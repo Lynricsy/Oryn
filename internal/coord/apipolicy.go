@@ -121,7 +121,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands")
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads")
 	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")

@@ -1904,6 +1904,25 @@ paths:
         '204': { description: 已移除 }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/mentionable-threads:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listMentionableThreads
+      summary: 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+      description: |
+        与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
+        全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+        其它 Bot 列它派出的。都不含已归档的线程与协调对话，新的在前，至多 100 条。不唤醒任何 orb。
+      responses:
+        '200':
+          description: 线程 id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MentionableThreadList' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/threads/{id}/attachments:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -14211,6 +14230,14 @@ components:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
           description: 第一处来源取自的线程；没有记录时省略
+    MentionableThreadList:
+      type: object
+      required: [threadIds]
+      properties:
+        threadIds:
+          type: array
+          description: 新的在前；标题、状态等取线程索引
+          items: { $ref: '#/components/schemas/ThreadId' }
     AgentAvatarList:
       type: object
       required: [agents]

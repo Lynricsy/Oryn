@@ -280,7 +280,7 @@ describe("列表组装", () => {
 		expect(mixed.filter((k) => k.startsWith("secrets:"))).toHaveLength(2);
 	});
 
-	it("能提及的线程：工作线程按项目 / Space / 亲属，Space 对话按本 Space，主 Bot 全部、其它 Bot 只列它派出的", () => {
+	it("能提及的线程：按控制面给的顺序，补标题后按标题过滤；索引里没有的与刚归档的跳过", () => {
 		const th = (id: string, extra: Partial<Thread> = {}): Thread => ({
 			id,
 			title: id,
@@ -294,36 +294,21 @@ describe("列表组装", () => {
 			updatedAt: 1,
 			...extra,
 		});
-		const all: Record<string, Thread> = {};
-		const put = (t: Thread) => {
-			all[t.id] = t;
-			return t;
+		const all: Record<string, Thread> = {
+			old: th("old", { title: "Old Space" }),
+			fresh: th("fresh", { title: "新的", updatedAt: 9 }),
+			gone: th("gone", { archivedAt: 3 }),
 		};
-		const self = put(
-			th("self", { projectId: "p1", spaceId: "s1", parentThreadId: "parent" }),
-		);
-		put(th("sameProject", { projectId: "p1", lastMessageAt: 9 }));
-		put(th("sameSpace", { projectId: "p2", spaceId: "s1", updatedAt: 5 }));
-		put(th("parent", {}));
-		put(th("child", { parentThreadId: "self" }));
-		put(th("otherProject", { projectId: "p2" }));
-		put(th("archived", { projectId: "p1", archivedAt: 3 }));
-		put(th("runner", { projectId: "p1", cwd: "/w" }));
-		put(th("botWork", { projectId: "p3", originBotId: "bot_x" }));
-		put(th("spaceChat", { kind: "space", spaceId: "s1" }));
-		const ids = (s: Thread, typed = "") =>
-			mentionableThreads(all, s, typed).map((t) => t.id);
-		expect(ids(self)).toEqual(["sameProject", "sameSpace", "parent", "child"]);
-		expect(ids(self, "SPACE")).toEqual(["sameSpace"]);
-		expect(ids(put(th("chat", { kind: "space", spaceId: "s1" })))).toEqual([
-			"sameSpace",
-			"self",
-		]);
-		// 主 Bot：全部工作线程（含 runner 线程，助手本来就能读），不含已归档与协调对话
-		expect(ids(put(th("asst", { kind: "assistant" })))).toHaveLength(8);
-		expect(
-			ids(put(th("botChat", { kind: "assistant", botId: "bot_x" }))),
-		).toEqual(["botWork"]);
+		const ids = (typed: string, limit?: number) =>
+			mentionableThreads(
+				all,
+				["old", "missing", "gone", "fresh"],
+				typed,
+				limit,
+			).map((t) => t.id);
+		expect(ids("")).toEqual(["old", "fresh"]);
+		expect(ids("SPACE")).toEqual(["old"]);
+		expect(ids("", 1)).toEqual(["old"]);
 		expect(mentionableThreads(all, undefined, "")).toEqual([]);
 	});
 

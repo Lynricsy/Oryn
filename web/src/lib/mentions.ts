@@ -13,7 +13,6 @@
  */
 import type { TFunction } from "i18next";
 import type { Thread } from "../api/client";
-import { PRIMARY_BOT_ID } from "./bots";
 import { GLYPH, modelGlyph } from "./composer-glyphs";
 import type { MentionTokenSpec } from "./composer-tokens";
 import { modelBrand, shortModelName } from "./model-brand";
@@ -425,45 +424,26 @@ export const MIXED_THREAD_CAP = 3;
 export const THREAD_LIST_CAP = 50;
 
 /**
- * 输入框所在线程能提及的线程（Chat 作用域；数据来自侧栏同一份线程索引，不问 Core：omp 的会话是单机的，
- * 套到 Oryn 上天然为空）。规则与控制面的读取范围对齐（`thread://` 由控制面应答，见 docs/protocol.md「线程提及」）：
- * - 工作线程：同一项目或同一 Space 的工作线程，以及父线程与子线程；runner 线程不列（读不到）；
- * - Space 协调对话：本 Space 的工作线程（runner 线程同样不列）；
- * - 全局助手（主 Bot）的对话：全部工作线程；其它 Bot 的对话：它派出的工作线程（`originBotId`）。
- * 都不含自己、已归档的线程与协调对话；按最近活动排序，`typed` 按标题过滤（不区分大小写），最多 `limit` 条。
+ * 输入框所在线程能提及的线程（Chat 作用域）：`ids` 是控制面按读取 / 联系范围算好的候选
+ * （`GET threads/{id}/mentionable-threads`，新的在前，见 docs/protocol.md「线程提及」），这里只按侧栏同一份线程索引
+ * 补齐标题与状态（索引里没有的跳过），`typed` 按标题过滤（不区分大小写），最多 `limit` 条。
  */
 export function mentionableThreads(
 	threads: Readonly<Record<string, Thread>>,
-	self: Thread | undefined,
+	ids: readonly string[] | undefined,
 	typed: string,
 	limit = THREAD_LIST_CAP,
 ): Thread[] {
-	if (!self) return [];
-	const kind = self.kind ?? "work";
-	const bot = self.botId ?? PRIMARY_BOT_ID;
-	const allowed = (t: Thread): boolean => {
-		if (kind === "assistant")
-			return bot === PRIMARY_BOT_ID || t.originBotId === bot;
-		if (t.cwd) return false;
-		if (kind === "space") return !!self.spaceId && t.spaceId === self.spaceId;
-		return (
-			(!!self.projectId && t.projectId === self.projectId) ||
-			(!!self.spaceId && t.spaceId === self.spaceId) ||
-			t.parentThreadId === self.id ||
-			self.parentThreadId === t.id
-		);
-	};
 	const q = typed.trim().toLowerCase();
 	const out: Thread[] = [];
-	for (const t of Object.values(threads)) {
-		if (t.id === self.id || (t.kind ?? "work") !== "work" || t.archivedAt)
-			continue;
+	for (const id of ids ?? []) {
+		if (out.length >= limit) break;
+		const t = threads[id];
+		if (!t || t.archivedAt) continue;
 		if (q && !t.title.toLowerCase().includes(q)) continue;
-		if (allowed(t)) out.push(t);
+		out.push(t);
 	}
-	const at = (t: Thread) => t.lastMessageAt ?? t.updatedAt;
-	out.sort((a, b) => at(b) - at(a));
-	return out.slice(0, limit);
+	return out;
 }
 
 /** 线程 → 候选（value `thread://<id>`，标签为标题）；`describe` 给出灰色说明（状态、最近活动）。 */

@@ -2890,11 +2890,11 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 
 ## 线程提及
 
-输入框 `@` 调色板的线程作用域（`@chat:`）列出可以提及的线程，选中后插入线程占位，发送时展开成 `thread://<线程 id>`。候选不问 Core（omp 的会话是单机的，orb 上只有当前这一个），由 Web 从侧栏同一份线程索引里挑（`lib/mentions.ts` 的 `mentionableThreads`）：
+输入框 `@` 调色板的线程作用域（`@chat:`）列出可以提及的线程，选中后插入线程占位，发送时展开成 `thread://<线程 id>`。候选不问 Core（omp 的会话是单机的，orb 上只有当前这一个），由控制面按下文的读取范围算好（`GET /api/v1/threads/{id}/mentionable-threads` → `{threadIds}`，新的在前，至多 100 条，不唤醒 orb），列出的线程选中后一定读得到；Web 从侧栏同一份线程索引补标题与状态、按标题过滤：
 
 |输入框所在的对话|能提及的线程（都不含自己、已归档的线程与协调对话）|
 |---|---|
-|工作线程|同一项目或同一 Space 的工作线程，以及父线程、子线程；runner 线程不列|
+|工作线程|同 `thread.list`：父线程、子线程，以及同一项目或同一 Space 的工作线程（双方有一边在全自动 orb 上时只列亲属）；runner 线程不列|
 |Space 协调对话|本 Space 的工作线程（runner 线程不列）|
 |全局助手（主 Bot）的对话|全部工作线程|
 |其它 Bot 的对话|它派出的工作线程（`originBotId`）|

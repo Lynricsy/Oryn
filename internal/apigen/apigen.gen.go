@@ -14093,6 +14093,12 @@ type MemoryUsageCounts struct {
 	OutputTokens int64 `json:"outputTokens"`
 }
 
+// MentionableThreadList defines model for MentionableThreadList.
+type MentionableThreadList struct {
+	// ThreadIds 新的在前；标题、状态等取线程索引
+	ThreadIds []ThreadID `json:"threadIds"`
+}
+
 // ModelCatalog defines model for ModelCatalog.
 type ModelCatalog struct {
 	// FetchedAt UTC 毫秒时间戳
@@ -27165,6 +27171,9 @@ type ServerInterface interface {
 	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
 	// (GET /api/v1/threads/{id}/main-messages)
 	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
+	// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+	// (GET /api/v1/threads/{id}/mentionable-threads)
+	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -30345,6 +30354,12 @@ func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id 
 // ListMainMessages 主线发给主人的消息（M41，从新到旧）
 // (GET /api/v1/threads/{id}/main-messages)
 func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+// (GET /api/v1/threads/{id}/mentionable-threads)
+func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45746,6 +45761,32 @@ func (siw *ServerInterfaceWrapper) ListMainMessages(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListMentionableThreads operation middleware
+func (siw *ServerInterfaceWrapper) ListMentionableThreads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMentionableThreads(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -46788,6 +46829,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/worktree/remove", wrapper.RemoveThreadWorktree)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/mentionable-threads", wrapper.ListMentionableThreads)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/attachments", wrapper.ListThreadAttachments)

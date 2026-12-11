@@ -3,7 +3,8 @@
  * Files / Models / Chat / Git / MCP / SSH / Secrets，下面是候选。解析、作用域与候选映射在 `lib/mentions.ts`。
  *
  * 数据：线程里经 `realtime.cmd(threadId, { type: "get_mention_candidates", token })` 向 Core 要候选（token 即 `@` 到光标的原文，
- * 防抖 120ms）；Chat 作用域不问 Core（omp 的会话是单机的），列侧栏线程索引里能提及的线程（`mentionableThreads`），
+ * 防抖 120ms）；Chat 作用域不问 Core（omp 的会话是单机的），列控制面给的可提及线程
+ * `GET /api/v1/threads/{id}/mentionable-threads`（与读取 / 联系范围一致，标题取侧栏线程索引，见 `mentionableThreads`），
  * 选中插入 `thread://<id>`，agent 经控制面读取（见 docs/protocol.md「线程提及」）；Secrets 作用域来自 Oryn 的对话密钥接口
  * `GET /api/v1/chat-secrets?projectId=`（键 `["chat-secrets", projectId]`，与设置页、粘贴保存共享缓存）。
  * 首页（没有 threadId）只有 Secrets 可用，其它作用域显示「进入线程后可用」。MCP 作用域只有资源（Core 不列工具），
@@ -165,16 +166,30 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			),
 	});
 	const secretsSettled = secretsQuery.isSuccess || secretsQuery.isError;
+	// Chat 作用域：控制面按读取 / 联系范围算好的候选（选中后一定读得到），标题与状态取侧栏同一份线程索引
+	const threadsQuery = useQuery({
+		queryKey: ["mentionable-threads", threadId],
+		enabled: open && sources.threads && threadId !== null,
+		staleTime: 30_000,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/threads/{id}/mentionable-threads", {
+					params: { path: { id: threadId ?? "" } },
+				}),
+			),
+	});
+	const threadsSettled = threadsQuery.isSuccess || threadsQuery.isError;
 	const pending =
 		open &&
-		((sources.core && !coreSettled) || (sources.secrets && !secretsSettled));
+		((sources.core && !coreSettled) ||
+			(sources.secrets && !secretsSettled) ||
+			(sources.threads && !threadsSettled));
 
 	const describeSecret = (s: ChatSecret) =>
 		[s.label, t(`mentions.secretScope.${s.scope}`)].filter(Boolean).join(" · ");
 	const matchedSecrets = sources.secrets
 		? filterSecrets(secretsQuery.data?.secrets ?? [], typed)
 		: [];
-	// Chat 作用域：侧栏同一份线程索引里能提及的线程（规则见 `mentionableThreads`）；只在需要时订阅
 	const threadIndex = useIndex((s) =>
 		open && sources.threads ? s.threads : NO_THREADS,
 	);
@@ -184,11 +199,9 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			formatRelative(th.lastMessageAt ?? th.updatedAt),
 		].join(" · ");
 	const matchedThreads = sources.threads
-		? mentionableThreads(
-				threadIndex,
-				threadId ? threadIndex[threadId] : undefined,
-				typed,
-			).map((th) => threadCandidate(th, describeThread))
+		? mentionableThreads(threadIndex, threadsQuery.data?.threadIds, typed).map(
+				(th) => threadCandidate(th, describeThread),
+			)
 		: [];
 	const entries = open
 		? buildMentionEntries({

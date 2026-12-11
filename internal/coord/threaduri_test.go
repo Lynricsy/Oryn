@@ -138,3 +138,56 @@ func TestThreadURIEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok, "主人亲发的消息记下提及")
 }
+
+// 输入框的线程候选与读取 / 联系范围一致：列出来的线程提及后一定读得到、发得出（回归：全自动 orb 上的平级线程曾被列出，
+// 选中后却被 thread.send 拒绝）；别的项目、全自动 orb 上的平级、runner 与已归档的线程不列。
+func TestMentionableThreadsMatchContact(t *testing.T) {
+	e := newEnv(t, true)
+	alpha, beta := e.project("alpha"), e.project("beta")
+	sp := e.space("S", "")
+	x := e.newOrb()
+	caller := e.threadOn(x, "", alpha, sp.ID)
+	sibling := e.threadOn(e.newOrb(), "", alpha, "")
+	inSpace := e.threadOn(e.newOrb(), "", beta, sp.ID)
+	other := e.threadOn(e.newOrb(), "", beta, "")
+	auto := e.newOrb()
+	require.NoError(t, e.st.Q.SetOrbAutomation(e.ctx, db.SetOrbAutomationParams{Automation: true, ID: auto}))
+	autoSibling := e.threadOn(auto, "", alpha, "")
+	_, runnerOrb, err := e.orbs.AddRunner("laptop", []apigen.RunnerDir{{Path: "/w/app", Name: "app"}}, nil)
+	require.NoError(t, err)
+	runner := e.threadOn(runnerOrb, "", alpha, sp.ID)
+	archived := e.threadOn(e.newOrb(), "", alpha, "")
+	require.NoError(t, e.th.Archive(e.ctx, archived.ID))
+
+	ids, err := e.c.MentionableThreads(e.ctx, caller.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{sibling.ID, inSpace.ID}, ids)
+	for _, id := range []string{other.ID, autoSibling.ID, runner.ID, archived.ID, caller.ID} {
+		assert.NotContains(t, ids, id)
+	}
+	for _, id := range ids {
+		require.NoError(t, e.st.Q.AddThreadMention(e.ctx, db.AddThreadMentionParams{ThreadID: caller.ID, TargetID: id, CreatedAt: 1}))
+		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: caller.ID, Target: id, Message: "hi"}))
+		require.NoError(t, err, id)
+		r := e.readURI(caller, "thread://"+id)
+		require.False(t, r.IsError, r.Content)
+	}
+
+	// Space 协调对话：本 Space 的非 runner 线程（含调用方所在线程），都读得到
+	chat := e.row(sp.ThreadID)
+	ids, err = e.c.MentionableThreads(e.ctx, chat.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{caller.ID, inSpace.ID}, ids)
+	for _, id := range ids {
+		r := e.readURI(chat, "thread://"+id)
+		require.False(t, r.IsError, r.Content)
+	}
+
+	// 全局助手：全部未归档的工作线程
+	ids, err = e.c.MentionableThreads(e.ctx, e.assistant().ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{caller.ID, sibling.ID, inSpace.ID, other.ID, autoSibling.ID, runner.ID}, ids)
+
+	_, err = e.c.MentionableThreads(e.ctx, "T-00000000-0000-7000-8000-000000000000")
+	assert.Equal(t, CodeNotFound, errCode(err))
+}

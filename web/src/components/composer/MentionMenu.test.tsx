@@ -19,15 +19,21 @@ import type { MentionTokenSpec } from "../../lib/composer-tokens";
 import { indexStore } from "../../state/stores";
 import { useMentionMenu } from "./MentionMenu";
 
-const { cmd, getSecrets } = vi.hoisted(() => ({
+const { cmd, getSecrets, getMentionable } = vi.hoisted(() => ({
 	cmd: vi.fn(),
 	getSecrets: vi.fn(),
+	getMentionable: vi.fn(),
 }));
 vi.mock("../../realtime/socket", () => ({
 	realtime: { cmd: (...args: unknown[]) => cmd(...args) },
 }));
 vi.mock("../../api/client", () => ({
-	api: { GET: (...args: unknown[]) => getSecrets(...args) },
+	api: {
+		GET: (path: string, ...args: unknown[]) =>
+			path.endsWith("/mentionable-threads")
+				? getMentionable(path, ...args)
+				: getSecrets(path, ...args),
+	},
 	unwrap: async (p: Promise<{ data: unknown }>) => (await p).data,
 }));
 
@@ -119,6 +125,8 @@ beforeEach(async () => {
 	await i18n.changeLanguage("zh-CN");
 	cmd.mockReset();
 	getSecrets.mockReset();
+	getMentionable.mockReset();
+	getMentionable.mockResolvedValue({ data: { threadIds: [] } });
 	getSecrets.mockResolvedValue({
 		data: {
 			secrets: [
@@ -348,7 +356,7 @@ describe("useMentionMenu（线程）", () => {
 		expect(screen.getByTestId("mention-menu")).toBeTruthy();
 	});
 
-	it("线程作用域列同项目的线程（不问 Core），Enter 插入 thread://<id> 占位；没有可提及的线程时写明", async () => {
+	it("线程作用域列控制面给的线程（不问 Core），Enter 插入 thread://<id> 占位；没有可提及的线程时写明", async () => {
 		const sib = "T-0193a1b2-0000-7000-8000-000000000a01";
 		const thread = (id: string, extra: Partial<Thread>): Thread => ({
 			id,
@@ -375,6 +383,8 @@ describe("useMentionMenu（线程）", () => {
 				}),
 			},
 		});
+		// 控制面只给同项目的；刚归档的线程索引里已标记，跳过
+		getMentionable.mockResolvedValue({ data: { threadIds: [sib, "T-old"] } });
 		const { onInsert, type, key } = setup({ threadId: T, initial: "" });
 		type("@chat:修复");
 		await waitFor(() =>
@@ -385,6 +395,10 @@ describe("useMentionMenu（线程）", () => {
 		expect(option("chat:thread://T-other")).toBeNull();
 		expect(option("chat:thread://T-old")).toBeNull();
 		expect(cmd).not.toHaveBeenCalled();
+		expect(getMentionable).toHaveBeenCalledWith(
+			"/api/v1/threads/{id}/mentionable-threads",
+			{ params: { path: { id: T } } },
+		);
 		key("Enter");
 		expect(onInsert).toHaveBeenCalledWith({
 			token: {

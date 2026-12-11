@@ -20,6 +20,7 @@
  */
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
+import { PRIMARY_BOT_ID } from "../lib/bots";
 import {
 	DESKTOP_ASK_DONE,
 	DESKTOP_ASK_SKIP,

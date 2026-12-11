@@ -125,48 +125,85 @@ type uriThread struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// listThreadURI 列出调用方可读的线程（新的在前）：工作线程同 thread.list；Space 协调者列本 Space 的；全局助手列全部
-// 工作线程，Bot 列它派出的。
-func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, error) {
-	var items []uriThread
+// mentionableThreads 是调用方能提及、也就读得到的线程（新的在前，至多 maxThreadList 条），与 uriTarget 的读取范围一致：
+// 工作线程同 thread.list（pullCandidates）；Space 协调者列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+// 其它 Bot 列它派出的。都不含已归档的线程与协调对话。
+func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread) ([]uriThread, error) {
+	items := []uriThread{}
 	if caller.Kind == threads.KindWork {
 		list, err := s.pullCandidates(ctx, caller)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for _, it := range list {
 			items = append(items, uriThread{URL: "thread://" + it.ID, Title: it.Title, State: string(it.State),
 				Relation: string(it.Relation), UpdatedAt: it.UpdatedAt})
 		}
-	} else {
-		f := threads.ListFilter{}
-		switch {
-		case caller.Kind == threads.KindSpace:
-			f.Space = derefStr(caller.SpaceID)
-			if f.Space == "" {
-				return "", errf(CodeForbidden, "space coordinator has no space")
-			}
-		case s.threadBotID(ctx, caller.ID) != bots.PrimaryID:
-			f.OriginBot = s.threadBotID(ctx, caller.ID)
-		}
-		list, err := s.th.List(ctx, f)
-		if err != nil {
-			return "", err
-		}
-		for _, t := range list {
-			if len(items) >= maxURIList {
-				break
-			}
-			at := t.UpdatedAt
-			if t.LastMessageAt != nil {
-				at = *t.LastMessageAt
-			}
-			items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: string(t.State), UpdatedAt: at})
-		}
+		return items, nil
 	}
-	if items == nil {
-		items = []uriThread{}
+	f := threads.ListFilter{}
+	space := caller.Kind == threads.KindSpace
+	switch {
+	case space:
+		f.Space = derefStr(caller.SpaceID)
+		if f.Space == "" {
+			return nil, errf(CodeForbidden, "space coordinator has no space")
+		}
+	case s.threadBotID(ctx, caller.ID) != bots.PrimaryID:
+		f.OriginBot = s.threadBotID(ctx, caller.ID)
 	}
+	list, err := s.th.List(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range list {
+		if len(items) >= maxThreadList {
+			break
+		}
+		if space {
+			// Space 协调者读不了 runner 线程（resolveTarget）
+			runner, err := s.isRunnerThread(ctx, db.Thread{Cwd: t.Cwd, OrbID: t.OrbID})
+			if err != nil {
+				return nil, err
+			}
+			if runner {
+				continue
+			}
+		}
+		at := t.UpdatedAt
+		if t.LastMessageAt != nil {
+			at = *t.LastMessageAt
+		}
+		items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: string(t.State), UpdatedAt: at})
+	}
+	return items, nil
+}
+
+// MentionableThreads 对应 `GET threads/{id}/mentionable-threads`：输入框 `@` 线程作用域的候选（只给 id，网页从线程索引取标题），
+// 范围同 mentionableThreads，选中后一定读得到。线程不存在 → not_found。
+func (s *Service) MentionableThreads(ctx context.Context, threadID string) ([]string, error) {
+	caller, err := s.getTarget(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.mentionableThreads(ctx, caller)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = strings.TrimPrefix(it.URL, "thread://")
+	}
+	return ids, nil
+}
+
+// listThreadURI 列出调用方可读的线程（mentionableThreads 的前 maxURIList 条）。
+func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, error) {
+	items, err := s.mentionableThreads(ctx, caller)
+	if err != nil {
+		return "", err
+	}
+	items = items[:min(len(items), maxURIList)]
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
 }
 
