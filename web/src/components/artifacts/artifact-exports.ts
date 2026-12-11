@@ -283,7 +283,7 @@ export function useExportLeaves(
 		};
 		const raw: MenuItem = {
 			key: "raw",
-			icon: "download",
+			icon: deliver === "save" ? "download" : "file",
 			label: t("artifacts.export.rawZip"),
 			attrs: { "data-menu": "export-raw" },
 			onSelect: () => void exportRaw(qc, a, t, deliver),
@@ -352,7 +352,8 @@ export function useExportLeaves(
 			? {
 					key: "png",
 					icon: "image",
-					label: t("artifacts.menu.png"),
+					label:
+						deliver === "save" ? t("artifacts.menu.png") : t("shareSheet.png"),
 					disabled: !render,
 					...unavailable,
 					onSelect: () => void downloadPng(a, t, deliver),

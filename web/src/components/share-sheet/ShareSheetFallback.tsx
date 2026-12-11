@@ -88,12 +88,20 @@ function FallbackBody({ p }: { p: ShareSheetPayload }): ReactNode {
 	};
 	return (
 		<div className="flex flex-col gap-3" data-testid="share-sheet-fallback">
-			{(p.title || p.url) && (
+			{(p.title || p.url || files.length > 0) && (
 				<div className="min-w-0">
 					{p.title && <p className="truncate font-medium text-sm">{p.title}</p>}
 					{p.url && (
 						<p className="truncate font-mono text-muted text-xs" title={p.url}>
 							{p.url}
+						</p>
+					)}
+					{files.length > 0 && (
+						<p
+							className="truncate text-muted text-xs"
+							data-testid="share-sheet-files"
+						>
+							{files.map((f) => f.name).join("、")}
 						</p>
 					)}
 				</div>

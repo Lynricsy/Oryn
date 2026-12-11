@@ -9854,7 +9854,9 @@
 		"takeCopy": "Take a copy",
 		"takeCopyHint": "An exported file leaves Oryn's control and can't be revoked.",
 		"shareCopy": "Share a copy…",
+		"png": "PNG image",
 		"shareLink": "Share link",
+		"shareLinkAction": "Share link…",
 		"failed": "Sharing failed"
 	}
 }

@@ -9854,7 +9854,9 @@
 		"takeCopy": "带走副本",
 		"takeCopyHint": "导出的文件脱离 Oryn 的管控，撤销不了。",
 		"shareCopy": "分享副本…",
+		"png": "PNG 图片",
 		"shareLink": "分享链接",
+		"shareLinkAction": "分享链接…",
 		"failed": "分享失败"
 	}
 }

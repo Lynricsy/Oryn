@@ -451,7 +451,7 @@ export function useThreadActions(threadId: string): {
 		{
 			key: "systemShare",
 			icon: "systemShare",
-			label: t("shareSheet.action"),
+			label: t("shareSheet.shareLinkAction"),
 			onSelect: () =>
 				void openShareSheet({
 					title: parseTitleCard(thread?.title ?? "").text || undefined,
