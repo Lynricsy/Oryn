@@ -122,6 +122,8 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// threads
 	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads")
+	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
+	set("threads", opRead, none, "resolveThreadRefs")
 	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")

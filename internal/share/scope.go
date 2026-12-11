@@ -352,7 +352,12 @@ func fromDB(e db.Entry) transcript.Entry {
 	return transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 }
 
-// toThreads / fromThreads 在两个同形的条目类型之间做字段拷贝。
-func toThreads(e transcript.Entry) threads.Entry { return threads.Entry(e) }
+// toThreads / fromThreads 在两种条目类型之间做字段拷贝：threads.Entry 另有 Embeds（M51），由调用方按公开规则填写
+// （见 embeds.go），fromThreads 丢掉它。
+func toThreads(e transcript.Entry) threads.Entry {
+	return threads.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.TS, Payload: e.Payload}
+}
 
-func fromThreads(e threads.Entry) transcript.Entry { return transcript.Entry(e) }
+func fromThreads(e threads.Entry) transcript.Entry {
+	return transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.TS, Payload: e.Payload}
+}

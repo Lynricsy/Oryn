@@ -10,9 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
-	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -134,13 +132,17 @@ type uriThread struct {
 func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q string) ([]uriThread, error) {
 	items := []uriThread{}
 	if caller.Kind == threads.KindWork {
-		list, err := s.pullCandidates(ctx, caller, q)
+		list, err := s.pullableThreads(ctx, caller, q)
 		if err != nil {
 			return nil, err
 		}
-		for _, it := range list {
-			items = append(items, uriThread{URL: "thread://" + it.ID, Title: it.Title, State: string(it.State),
-				Relation: string(it.Relation), UpdatedAt: it.UpdatedAt})
+		for _, r := range list {
+			t := r.Thread
+			at := t.UpdatedAt
+			if t.LastMessageAt != nil {
+				at = *t.LastMessageAt
+			}
+			items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: t.State, Relation: r.Relation, UpdatedAt: at})
 		}
 		return items, nil
 	}
@@ -220,49 +222,6 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 	}
 	items = items[:min(len(items), maxURIList)]
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
-}
-
-// pullCandidates 是调用方可以 thread.pull（也是可以读）的线程，新的在前，至多 maxThreadList 条：SQL 在 LIMIT 之前就按 pull
-// 规则排除 runner 与全自动 orb 上的平级线程（否则较新的禁入线程会把可取的挤出前 100 条），再逐个按 pullRelation 复核。
-// q 非空时只留标题包含它的（不区分大小写）；为了在上限之前过滤，这时 SQL 不设上限，由这里数够为止。
-func (s *Service) pullCandidates(ctx context.Context, c db.Thread, q string) ([]apigen.LinkCtlThreadListItem, error) {
-	auto, err := s.automationThread(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	lim := int64(maxThreadList)
-	if q != "" {
-		lim = -1 // SQLite：LIMIT -1 = 不设上限
-	}
-	rows, err := s.st.Q.ListThreadPullCandidates(ctx, db.ListThreadPullCandidatesParams{ID: c.ID, ParentID: derefStr(c.ParentThreadID),
-		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), Lim: lim})
-	if err != nil {
-		return nil, err
-	}
-	out := []apigen.LinkCtlThreadListItem{}
-	for _, t := range rows {
-		if len(out) >= maxThreadList {
-			break
-		}
-		if !titleMatches(t.Title, q) {
-			continue
-		}
-		rel, err := s.pullRelation(ctx, c, t)
-		var ce *link.CtlError
-		if errors.As(err, &ce) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		at := t.UpdatedAt
-		if t.LastMessageAt != nil {
-			at = *t.LastMessageAt
-		}
-		out = append(out, apigen.LinkCtlThreadListItem{ID: t.ID, Title: t.Title, State: apigen.ThreadState(t.State),
-			Relation: rel, UpdatedAt: at, URL: s.threadURL(t.ID)})
-	}
-	return out, nil
 }
 
 // contactTarget 是 orb 内 thread.send / thread.get 的目标校验：父线程、直接子线程，或主人在调用方线程里提及过、且在读取

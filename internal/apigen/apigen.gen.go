@@ -2609,6 +2609,7 @@ const (
 	MethodProfileMode         LinkCtlMethod = "profile.mode"
 	MethodProjectScriptsGet   LinkCtlMethod = "project.scripts.get"
 	MethodProjectScriptsSet   LinkCtlMethod = "project.scripts.set"
+	MethodRefsList            LinkCtlMethod = "refs.list"
 	MethodResumeRun           LinkCtlMethod = "resume.run"
 	MethodSSHCall             LinkCtlMethod = "ssh.call"
 	MethodScheduleDelete      LinkCtlMethod = "schedule.delete"
@@ -2706,6 +2707,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodProjectScriptsGet:
 		return true
 	case MethodProjectScriptsSet:
+		return true
+	case MethodRefsList:
 		return true
 	case MethodResumeRun:
 		return true
@@ -5675,6 +5678,24 @@ func (e ThreadPullState) Valid() bool {
 	case ThreadPullStateMerged:
 		return true
 	case ThreadPullStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadRefStatus.
+const (
+	ThreadRefOk          ThreadRefStatus = "ok"
+	ThreadRefUnavailable ThreadRefStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ThreadRefStatus enum.
+func (e ThreadRefStatus) Valid() bool {
+	switch e {
+	case ThreadRefOk:
+		return true
+	case ThreadRefUnavailable:
 		return true
 	default:
 		return false
@@ -10943,6 +10964,9 @@ type DraftKind string
 
 // Entry 会话 JSONL 的一行（已复制入库）
 type Entry struct {
+	// Embeds 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+	Embeds []EntryEmbed `json:"embeds,omitempty"`
+
 	// EntryID 行内 `id`；无 id 的行为合成 id `__title__` / `__session__`
 	EntryID string `json:"entryId"`
 
@@ -10959,6 +10983,20 @@ type Entry struct {
 	// TS 行内 `timestamp` 换算的毫秒；无则省略
 	TS   *TimestampMs `json:"ts,omitempty"`
 	Type string       `json:"type"`
+}
+
+// EntryEmbed 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+// Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
+type EntryEmbed struct {
+	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
+	Mime   string `json:"mime"`
+	Sha256 string `json:"sha256"`
+
+	// Size 字节数（≤ 100 MiB）
+	Size int64 `json:"size"`
+
+	// Target CommonMark 链接目的地的值（同 mdast `image.url`）：去掉 `<…>`、处理反斜杠转义与字符引用；不做百分号解码，不去 `?query` / `#fragment`
+	Target string `json:"target"`
 }
 
 // EntryPage defines model for EntryPage.
@@ -12228,10 +12266,14 @@ type LinkCtlDesktopStateParams struct {
 
 // LinkCtlEntriesAppendParams `lines` 为 `[baseOffset, endOffset)` 内以 `\n` 结尾的完整行（不含 `\n`）
 type LinkCtlEntriesAppendParams struct {
-	BaseOffset int64    `json:"baseOffset"`
-	EndOffset  int64    `json:"endOffset"`
-	File       string   `json:"file"`
-	Lines      []string `json:"lines"`
+	BaseOffset int64 `json:"baseOffset"`
+
+	// Embeds M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+	// `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
+	Embeds    []LinkCtlEntryEmbed `json:"embeds,omitempty"`
+	EndOffset int64               `json:"endOffset"`
+	File      string              `json:"file"`
+	Lines     []string            `json:"lines"`
 
 	// ThreadID `T-<uuidv7>`
 	//
@@ -12287,6 +12329,15 @@ type LinkCtlEntryCursor struct {
 
 	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）
 	Offset int64 `json:"offset"`
+}
+
+// LinkCtlEntryEmbed defines model for LinkCtlEntryEmbed.
+type LinkCtlEntryEmbed struct {
+	Line   int    `json:"line"`
+	Mime   string `json:"mime"`
+	Sha256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	Target string `json:"target"`
 }
 
 // LinkCtlError defines model for LinkCtlError.
@@ -12727,6 +12778,32 @@ type LinkCtlProjectScriptsGetParams = map[string]interface{}
 type LinkCtlProjectScriptsSetParams struct {
 	Resume *string `json:"resume,omitempty"`
 	Setup  *string `json:"setup,omitempty"`
+}
+
+// LinkCtlRefItem `refs.list` 的一项；`title` / `detail` 是不可信文本
+type LinkCtlRefItem struct {
+	Detail *string `json:"detail,omitempty"`
+	Kind   string  `json:"kind"`
+
+	// Ref 可直接写进回复的地址，如 `oryn://thread/T-…`
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
+}
+
+// LinkCtlRefsListParams M51 orbd→orynd 请求：列出调用方线程可以在回复里引用的控制面对象（`oryn://<kind>/<id>`），由 Core 扩展命令 `list_refs`
+// 与 orb 内 `oryn refs` 发出；orbd.sock 与 runner.sock 都提供。每类至多 100 项。密钥只给 id 与 label，永不含值；
+// 不可信线程只列它里面粘贴的线程级密钥。
+type LinkCtlRefsListParams struct {
+	// Kind 只列这一类（`thread` / `project` / `artifact` / `secret` / `box` / `model`）；省略 = 全部
+	Kind *string `json:"kind,omitempty"`
+
+	// ThreadID 调用方线程
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlRefsListResult defines model for LinkCtlRefsListResult.
+type LinkCtlRefsListResult struct {
+	Items []LinkCtlRefItem `json:"items"`
 }
 
 // LinkCtlRequest defines model for LinkCtlRequest.
@@ -19146,6 +19223,48 @@ type ThreadPullPatch struct {
 	Listening bool `json:"listening"`
 }
 
+// ThreadRef 一个 `oryn://` 引用的解析结果；`title` / `detail` 来自控制面数据（可能是 agent 或主人写的不可信文本）
+type ThreadRef struct {
+	// Detail 次要信息（artifact 的 kind 与版本、密钥作用域、项目仓库、box 状态、模型 provider 等）
+	Detail *string `json:"detail,omitempty"`
+
+	// Href 站内路由（`/t/<id>`、`/artifacts/<id>`、`/projects/<id>`、`/boxes/<name>`、`/items/<n>`）；没有时省略
+	Href *string `json:"href,omitempty"`
+
+	// ID 规范 id（别名解析后的线程 / 项目 id、artifact id、密钥 id、box 名、事项编号、模型 selector）
+	ID *string `json:"id,omitempty"`
+
+	// Kind `thread` / `artifact` / `secret` / `project` / `box` / `item` / `model`；不认得的原样返回
+	Kind string `json:"kind"`
+
+	// Ref 请求里的原文
+	Ref string `json:"ref"`
+
+	// State 状态（线程 ThreadState、box 状态、事项状态）；没有时省略
+	State  *string         `json:"state,omitempty"`
+	Status ThreadRefStatus `json:"status"`
+
+	// Title 显示名（线程标题、artifact 标题、密钥 label 或 id、项目名、box 名、事项标题、模型名）
+	Title *string `json:"title,omitempty"`
+
+	// Version artifact 的版本（请求带 `?v=` 时为该版本，否则为最新）
+	Version *int `json:"version,omitempty"`
+}
+
+// ThreadRefStatus defines model for ThreadRef.Status.
+type ThreadRefStatus string
+
+// ThreadRefsResolveRequest defines model for ThreadRefsResolveRequest.
+type ThreadRefsResolveRequest struct {
+	// Refs `oryn://<kind>/<id>[?v=N]` 原文
+	Refs []string `json:"refs"`
+}
+
+// ThreadRefsResolveResult defines model for ThreadRefsResolveResult.
+type ThreadRefsResolveResult struct {
+	Refs []ThreadRef `json:"refs"`
+}
+
 // ThreadScheduleRun 该线程由「新建线程」定时的第 `run` 次运行创建
 type ThreadScheduleRun struct {
 	Run int64 `json:"run"`
@@ -22569,6 +22688,9 @@ type ForkThreadJSONRequestBody = ForkThreadRequest
 
 // PutThreadPullJSONRequestBody defines body for PutThreadPull for application/json ContentType.
 type PutThreadPullJSONRequestBody = ThreadPullPatch
+
+// ResolveThreadRefsJSONRequestBody defines body for ResolveThreadRefs for application/json ContentType.
+type ResolveThreadRefsJSONRequestBody = ThreadRefsResolveRequest
 
 // PutThreadScheduleJSONRequestBody defines body for PutThreadSchedule for application/json ContentType.
 type PutThreadScheduleJSONRequestBody = ScheduleInput
@@ -27180,6 +27302,9 @@ type ServerInterface interface {
 	// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
 	// (GET /api/v1/threads/{id}/mentionable-threads)
 	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams)
+	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+	// (POST /api/v1/threads/{id}/refs/resolve)
+	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -30366,6 +30491,12 @@ func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, 
 // ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
 // (GET /api/v1/threads/{id}/mentionable-threads)
 func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+// (POST /api/v1/threads/{id}/refs/resolve)
+func (_ Unimplemented) ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45809,6 +45940,32 @@ func (siw *ServerInterfaceWrapper) ListMentionableThreads(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// ResolveThreadRefs operation middleware
+func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveThreadRefs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -46857,6 +47014,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/attachments", wrapper.ListThreadAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)

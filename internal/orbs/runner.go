@@ -53,10 +53,11 @@ var (
 const CodeRunnerUnsupported = "runner_unsupported"
 
 // runnerRequests / runnerNotifies 是 runner 的 link 上放行的 orbd→orynd ctl 请求与通知：只有 runner 形态的 orbd
-// 正常流程会发的（转录上报、agent 状态、终端缺口、指标，以及 runner.sock 转来的 artifact.call 与 library.put——处理器
-// 按线程校验调用方：artifact.call 只看得到自己线程的 artifact，library.put 的调用方须是本 orb 上未归档的工作线程，
-// 字节经同一 link 的 library.fetch 取回）。thread.* / schedule.* / project.scripts.* 只经 orbd.sock 转发，
-// runner 不监听 orbd.sock；其余文件库方法（library.sync 等）只属于协调宿主；setup / 受管服务 / 桌面的通知 runner 也没有。
+// 正常流程会发的（转录上报、agent 状态、终端缺口、指标，以及 runner.sock 转来的 artifact.call、library.put 与 refs.list——
+// 处理器按线程校验调用方：artifact.call 只看得到自己线程的 artifact，library.put 与 refs.list 的调用方须是本 orb 上未归档的
+// 工作线程，library.put 的字节经同一 link 的 library.fetch 取回，refs.list 只回可引用对象的元数据、密钥永不含值）。
+// thread.* / schedule.* / project.scripts.* 只经 orbd.sock 转发，runner 不监听 orbd.sock；其余文件库方法（library.sync 等）只属于协调宿主；
+// setup / 受管服务 / 桌面的通知 runner 也没有。
 // 被攻破的 runner 发其余方法时，请求回 runner_unsupported，通知丢弃（S2：控制面的密钥与建 orb 的能力不去 runner）。
 // computer.update（M19）同样不在表里：工具执行器只在普通 orb 上，runner 发来的一律丢弃。SSH（M21）只走 `ssh` 流，
 // 不需要 ctl 请求（ssh.call 的 ssh_exec_many 工具 runner 不注册）。
@@ -66,6 +67,7 @@ var (
 		string(apigen.MethodEntriesAppend):  true,
 		string(apigen.MethodArtifactCall):   true,
 		string(apigen.MethodLibraryPut):     true,
+		string(apigen.MethodRefsList):       true,
 	}
 	runnerNotifies = map[string]bool{
 		string(apigen.MethodHello):            true,

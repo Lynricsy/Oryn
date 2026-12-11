@@ -358,21 +358,28 @@ func TestRunnerAgentStartCwd(t *testing.T) {
 	assert.Equal(t, "1", rec.Env["ORYN_SSH"])
 }
 
-// M14 1.7：runner.sock 只认 artifact.call（原样转成 ctl artifact.call）与 library.put（M21，见 TestRunnerLibraryPut），
-// thread.* / setup.* 等回 method_not_found。
+// M14 1.7：runner.sock 只认 artifact.call（原样转成 ctl artifact.call）、library.put（M21，见 TestRunnerLibraryPut）与
+// refs.list（M51，原样转成 ctl refs.list），thread.* / setup.* 等回 method_not_found。
 func TestRunnerArtifactSocket(t *testing.T) {
 	f := newRunnerHome(t)
 	startRunnerRT(t, f, nil)
 	f.cp.waitNotif(t, 0, "hello", nil)
 	forwarded := make(chan apigen.LinkCtlArtifactCallParams, 1)
+	refsForwarded := make(chan apigen.LinkCtlRefsListParams, 1)
 	f.cp.extra = func(method string, params json.RawMessage) (any, bool, error) {
-		if method != string(apigen.MethodArtifactCall) {
-			return nil, false, nil
+		switch method {
+		case string(apigen.MethodArtifactCall):
+			var p apigen.LinkCtlArtifactCallParams
+			_ = json.Unmarshal(params, &p)
+			forwarded <- p
+			return apigen.LinkCtlArtifactCallResult{Text: "ok"}, true, nil
+		case string(apigen.MethodRefsList):
+			var p apigen.LinkCtlRefsListParams
+			_ = json.Unmarshal(params, &p)
+			refsForwarded <- p
+			return apigen.LinkCtlRefsListResult{Items: []apigen.LinkCtlRefItem{{Ref: "oryn://thread/" + thread1, Kind: "thread", Title: "t"}}}, true, nil
 		}
-		var p apigen.LinkCtlArtifactCallParams
-		_ = json.Unmarshal(params, &p)
-		forwarded <- p
-		return apigen.LinkCtlArtifactCallResult{Text: "ok"}, true, nil
+		return nil, false, nil
 	}
 	sock := orbsock.RunnerPath(f.home)
 	waitSock(t, sock)
@@ -399,6 +406,18 @@ func TestRunnerArtifactSocket(t *testing.T) {
 		assert.Equal(t, apigen.LinkCtlArtifactCallParams{ThreadID: thread1, Op: "list_artifacts", Params: map[string]any{"query": "报告"}}, p)
 	default:
 		t.Fatal("artifact.call 没有转到控制面")
+	}
+
+	raw, err = orbsock.Call(ctx, sock, orbsock.MethodRefsList, apigen.LinkCtlRefsListParams{ThreadID: thread1, Kind: new("thread")}, nil)
+	require.NoError(t, err)
+	var refs apigen.LinkCtlRefsListResult
+	require.NoError(t, json.Unmarshal(raw, &refs))
+	assert.Equal(t, []apigen.LinkCtlRefItem{{Ref: "oryn://thread/" + thread1, Kind: "thread", Title: "t"}}, refs.Items)
+	select {
+	case p := <-refsForwarded:
+		assert.Equal(t, apigen.LinkCtlRefsListParams{ThreadID: thread1, Kind: new("thread")}, p)
+	default:
+		t.Fatal("refs.list 没有转到控制面")
 	}
 }
 

@@ -9785,5 +9785,15 @@
 			"restored": "已恢复备忘；恢复前的文本也留了一版。",
 			"openThread": "看对话"
 		}
+	},
+	"embed": {
+		"unavailable": "不可用",
+		"unavailableAt": "{{path}}（不可用）",
+		"videoFailed": "视频无法播放：{{name}}",
+		"audioFailed": "音频无法播放：{{name}}",
+		"openInFiles": "在文件中打开",
+		"open": "打开",
+		"download": "下载",
+		"refUnavailable": "对象不存在或无权查看"
 	}
 }

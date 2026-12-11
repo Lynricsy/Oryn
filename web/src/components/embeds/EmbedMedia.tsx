@@ -1,0 +1,276 @@
+/**
+ * 内嵌媒体（M51）：`![说明](本地媒体路径)` 与 http(s) 的视频 / 音频，不论位置都内嵌。
+ *
+ * 来源优先级：该条目 `Entry.embeds` 里 target 精确相等的快照 → `assets.blob(sha)`（分享页自动换成公开地址）；
+ * 没有快照时活读线程 orb 上的文件（`useLocalFile`，只读页不活读）；http(s) 目标直接用地址（`referrerPolicy=no-referrer`）。
+ * 都没有时是「不可用」占位：显示文件名，悬停看路径。
+ *
+ * - 图片：`<img>`，点击进正文的灯箱画廊（`Markdown` 统一处理）。SVG 不直接加载（blob / 文件接口都不内联 SVG）：
+ *   取回文本经 `sanitizeSvgMarkup` 清洗后作 `data:` 图片显示。
+ * - 视频：按宽高比预留放映框（元数据到之前按 16:9），`preload=metadata`；加载失败时给说明，本地文件再给「在文件中打开」。
+ * - 音频：原生播放条，下面一行文件名。
+ * 流式中还在长的段不挂载（`live`），只显示文件名占位，不发请求。
+ */
+import { useQuery } from "@tanstack/react-query";
+import { type CSSProperties, type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { rawFetch } from "../../api/client";
+import { sanitizeSvgMarkup } from "../../lib/ask-form";
+import { useAssetUrls } from "../../lib/asset-urls";
+import {
+	fileNameOf,
+	type MediaKind,
+	type MediaType,
+	mediaKindOfMime,
+} from "../../lib/embed-target";
+import { uiStore } from "../../state/ui";
+import { Icon, type IconName } from "../ui/icons";
+import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
+
+const KIND_ICON: Record<MediaKind, IconName> = {
+	image: "image",
+	video: "videoCamera",
+	audio: "waveform",
+};
+
+export type MediaSource =
+	| { kind: "local"; path: string }
+	| { kind: "http"; url: string };
+
+/** 不可用 / 还没挂载时的占位：图标 + 文件名，悬停看路径。 */
+export function MediaPlaceholder({
+	kind,
+	name,
+	hint,
+	unavailable,
+}: {
+	kind: MediaKind;
+	name: string;
+	hint: string;
+	unavailable: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<span
+			data-embed-media="missing"
+			className="md-embed-missing"
+			title={unavailable ? t("embed.unavailableAt", { path: hint }) : hint}
+		>
+			<Icon name={KIND_ICON[kind]} size={14} className="shrink-0" />
+			<span className={unavailable ? "line-through decoration-1" : undefined}>
+				{name}
+			</span>
+			{unavailable && <span className="sr-only">{t("embed.unavailable")}</span>}
+		</span>
+	);
+}
+
+export function EmbedMedia({
+	env,
+	target,
+	source,
+	media,
+	alt,
+	title,
+	solo,
+	live,
+}: {
+	env: EmbedEnv;
+	/** agent 写的原始目标（快照按它对号） */
+	target: string;
+	source: MediaSource;
+	media: MediaType;
+	alt: string;
+	title?: string;
+	solo: boolean;
+	live: boolean;
+}): ReactNode {
+	const assets = useAssetUrls();
+	const snap = source.kind === "local" ? snapshotOf(env, target) : undefined;
+	const file = useLocalFile(
+		env,
+		source.kind === "local" ? source.path : "",
+		source.kind === "local" && !snap && !live,
+	);
+	const raw = source.kind === "local" ? source.path : source.url;
+	const name = fileNameOf(raw.replace(/[?#].*$/, ""));
+	const kind = (snap && mediaKindOfMime(snap.mime)) || media.kind;
+	const src = snap
+		? assets.blob(snap.sha256)
+		: source.kind === "http"
+			? source.url
+			: file.url;
+	const [failed, setFailed] = useState<string | null>(null);
+	if (live || (!src && file.pending))
+		return (
+			<MediaPlaceholder
+				kind={kind}
+				name={alt || name}
+				hint={raw}
+				unavailable={false}
+			/>
+		);
+	if (!src || (failed === src && kind === "image"))
+		return <MediaPlaceholder kind={kind} name={name} hint={raw} unavailable />;
+	const wrap = solo ? "md-embed md-embed-block" : "md-embed";
+	const svg = (snap?.mime ?? media.mime) === "image/svg+xml";
+	const onError = () => setFailed(src);
+	// 本地文件放不了时的出路：在文件面板打开（只读页与没有路径时不给）
+	const openFile =
+		source.kind === "local" && !env.readOnly && file.path
+			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
+			: undefined;
+	return (
+		<span className={wrap} data-embed-media={kind}>
+			{kind === "image" ? (
+				svg ? (
+					<SvgImage src={src} alt={alt} title={title} name={name} hint={raw} />
+				) : (
+					<img
+						src={src}
+						alt={alt}
+						title={title}
+						loading="lazy"
+						referrerPolicy="no-referrer"
+						onError={onError}
+					/>
+				)
+			) : failed === src ? (
+				<MediaFailed kind={kind} name={name} hint={raw} onOpen={openFile} />
+			) : kind === "video" ? (
+				<EmbedVideo src={src} label={alt || name} onError={onError} />
+			) : (
+				<EmbedAudio src={src} label={alt || name} onError={onError} />
+			)}
+			{kind !== "image" && failed !== src && (
+				<span className="md-embed-caption" title={raw}>
+					{alt || name}
+				</span>
+			)}
+		</span>
+	);
+}
+
+/** 放映框最高 20rem；元数据到之前按 16:9 预留。 */
+const VIDEO_MAX_REM = 20;
+
+function EmbedVideo({
+	src,
+	label,
+	onError,
+}: {
+	src: string;
+	label: string;
+	onError(): void;
+}): ReactNode {
+	const [ratio, setRatio] = useState(16 / 9);
+	const style: CSSProperties = {
+		aspectRatio: String(ratio),
+		width: `min(100%, ${VIDEO_MAX_REM * ratio}rem)`,
+	};
+	return (
+		// biome-ignore lint/a11y/useMediaCaption: agent 产出的录像没有字幕轨可配
+		<video
+			className="md-embed-video"
+			style={style}
+			src={src}
+			controls
+			// `<video>` / `<audio>` 没有 referrerpolicy 属性；页面级 `Referrer-Policy: same-origin` 已保证跨站请求不带 Referer
+			preload="metadata"
+			aria-label={label}
+			onLoadedMetadata={(e) => {
+				const v = e.currentTarget;
+				if (v.videoWidth > 0 && v.videoHeight > 0)
+					setRatio(v.videoWidth / v.videoHeight);
+			}}
+			onError={onError}
+		/>
+	);
+}
+
+function EmbedAudio({
+	src,
+	label,
+	onError,
+}: {
+	src: string;
+	label: string;
+	onError(): void;
+}): ReactNode {
+	return (
+		// biome-ignore lint/a11y/useMediaCaption: agent 产出的音频没有字幕轨可配
+		<audio
+			className="md-embed-audio"
+			src={src}
+			controls
+			preload="metadata"
+			aria-label={label}
+			onError={onError}
+		/>
+	);
+}
+
+/** 视频 / 音频加载失败：说明 + 本地文件的「在文件中打开」。 */
+function MediaFailed({
+	kind,
+	name,
+	hint,
+	onOpen,
+}: {
+	kind: MediaKind;
+	name: string;
+	hint: string;
+	onOpen?(): void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<span className="md-embed-failed" title={hint}>
+			<Icon name={KIND_ICON[kind]} size={18} className="text-faint" />
+			<span>
+				{kind === "video"
+					? t("embed.videoFailed", { name })
+					: t("embed.audioFailed", { name })}
+			</span>
+			{onOpen && (
+				<button type="button" className="md-embed-action" onClick={onOpen}>
+					{t("embed.openInFiles")}
+				</button>
+			)}
+		</span>
+	);
+}
+
+/** SVG：取回文本、清洗后作 `data:` 图片显示（`<img>` 里的 SVG 不执行脚本、不加载外部资源）。 */
+function SvgImage({
+	src,
+	alt,
+	title,
+	name,
+	hint,
+}: {
+	src: string;
+	alt: string;
+	title?: string;
+	name: string;
+	hint: string;
+}): ReactNode {
+	const q = useQuery({
+		queryKey: ["embed-svg", src],
+		queryFn: async () => {
+			const clean = sanitizeSvgMarkup(await (await rawFetch(src)).text());
+			if (!clean) throw new Error("svg rejected");
+			return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}`;
+		},
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	});
+	if (q.data) return <img src={q.data} alt={alt} title={title} />;
+	return (
+		<MediaPlaceholder
+			kind="image"
+			name={name}
+			hint={hint}
+			unavailable={q.isError}
+		/>
+	);
+}

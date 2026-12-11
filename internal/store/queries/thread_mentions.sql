@@ -1,4 +1,4 @@
--- Owner mentions of other threads (thread://<id>); see 0119_thread_mentions.sql.
+-- Owner mentions of other threads (thread://<id>); see 0120_thread_mentions.sql.
 
 -- name: AddThreadMention :exec
 INSERT INTO thread_mentions (thread_id, target_id, created_at)

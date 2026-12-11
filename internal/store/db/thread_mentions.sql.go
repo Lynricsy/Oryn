@@ -23,7 +23,7 @@ type AddThreadMentionParams struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// Owner mentions of other threads (thread://<id>); see 0119_thread_mentions.sql.
+// Owner mentions of other threads (thread://<id>); see 0120_thread_mentions.sql.
 func (q *Queries) AddThreadMention(ctx context.Context, arg AddThreadMentionParams) error {
 	_, err := q.db.ExecContext(ctx, addThreadMention, arg.ThreadID, arg.TargetID, arg.CreatedAt)
 	return err

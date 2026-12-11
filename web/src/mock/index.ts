@@ -1,4 +1,5 @@
 /** 安装 mock 模式：替换 `fetch` 与 `WebSocket`，由浏览器内 MockServer 应答。 */
+import { embedDataUrl } from "./embeds";
 import { MockServer, type MockSocket } from "./server";
 
 export const mockServer = new MockServer();
@@ -66,11 +67,16 @@ export function installMock() {
 	);
 	// 项目仓库的文件图片（README 里的相对图片等）换成 data: 地址（M24）
 	// 桌面任务栏的应用图标（M25）换成占位 SVG 的 data: 地址
+	// 助手正文内嵌的快照（M51，`/api/v1/blobs/<sha>` 与分享页的公开 blob）换成 data: 地址
 	interceptSrc(
 		HTMLImageElement,
 		(v) =>
-			mockServer.repo.blobDataUrl(v) ?? mockServer.desktop.iconDataUrl(v) ?? v,
+			mockServer.repo.blobDataUrl(v) ??
+			mockServer.desktop.iconDataUrl(v) ??
+			embedDataUrl(v) ??
+			v,
 	);
+	interceptSrc(HTMLMediaElement, (v) => embedDataUrl(v) ?? v);
 	console.info("[oryn] mock 模式已启用");
 }
 
@@ -78,7 +84,10 @@ export function installMock() {
  * mock 里没有服务器应答的地址：拦截某类元素的 `src`（属性与 `setAttribute` 两条路），交给 `resolve` 换成可加载的地址。
  */
 function interceptSrc(
-	ctor: typeof HTMLIFrameElement | typeof HTMLImageElement,
+	ctor:
+		| typeof HTMLIFrameElement
+		| typeof HTMLImageElement
+		| typeof HTMLMediaElement,
 	resolve: (src: string) => string,
 ) {
 	const desc = Object.getOwnPropertyDescriptor(ctor.prototype, "src");

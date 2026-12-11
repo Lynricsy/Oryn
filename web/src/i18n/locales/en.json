@@ -9785,5 +9785,15 @@
 			"restored": "Notes restored; the text before the restore was kept as a version.",
 			"openThread": "Open chat"
 		}
+	},
+	"embed": {
+		"unavailable": "Unavailable",
+		"unavailableAt": "{{path}} (unavailable)",
+		"videoFailed": "Can't play {{name}}",
+		"audioFailed": "Can't play {{name}}",
+		"openInFiles": "Open in Files",
+		"open": "Open",
+		"download": "Download",
+		"refUnavailable": "Doesn't exist or you can't view it"
 	}
 }

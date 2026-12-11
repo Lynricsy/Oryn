@@ -1,0 +1,171 @@
+package threads
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// embedSink 记下推送的条目（含 embeds）。
+type embedSink struct {
+	nopSink
+	mu      sync.Mutex
+	entries []Entry
+}
+
+func (s *embedSink) Entries(_ string, es []Entry, _ *string, _ int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, es...)
+}
+
+func (s *embedSink) take() map[string]Entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]Entry{}
+	for _, e := range s.entries {
+		out[e.EntryID] = e
+	}
+	s.entries = nil
+	return out
+}
+
+func embedMsg(id, parent, role, text string) string {
+	b, _ := json.Marshal(map[string]any{
+		"type": "message", "id": id, "parentId": parent,
+		"message": map[string]any{"role": role, "content": []map[string]any{{"type": "text", "text": text}}},
+	})
+	return string(b)
+}
+
+func shaOf(c byte) string { return strings.Repeat(string(c), 64) }
+
+func (f *fixture) appendEmbeds(th *thread, orbID string, base int64, embeds []apigen.LinkCtlEntryEmbed, lines ...string) int64 {
+	f.t.Helper()
+	end := base
+	for _, l := range lines {
+		end += int64(len(l) + 1)
+	}
+	raw, _ := json.Marshal(apigen.LinkCtlEntriesAppendParams{ThreadID: th.id, File: "main.jsonl", BaseOffset: base, EndOffset: end, Lines: lines, Embeds: embeds})
+	res, err := f.s.onAppend(f.ctx, orbID, raw)
+	require.NoError(f.t, err)
+	require.True(f.t, res.(apigen.LinkCtlEntriesAppendResult).Accepted)
+	return end
+}
+
+// M51：入库时校验 orbd 上报的 embeds，只把合格的、落在助手消息行上的写进 entry_embeds 与 blob_refs；推送与 REST 分页的条目都带上。
+func TestIngestEntryEmbeds(t *testing.T) {
+	f := newFixture(t, Config{})
+	sink := &embedSink{}
+	f.s.SetSink(sink)
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+
+	user := embedMsg("u1", "", "user", "![u](u.png)")
+	asst := embedMsg("a1", "u1", "assistant", "![a](a.png) ![v](<my clip.mp4>)")
+	good := apigen.LinkCtlEntryEmbed{Line: 1, Target: "a.png", Sha256: shaOf('a'), Size: 3, Mime: "image/png"}
+	clip := apigen.LinkCtlEntryEmbed{Line: 1, Target: "my clip.mp4", Sha256: shaOf('c'), Size: 100 << 20, Mime: "video/mp4"}
+	embeds := []apigen.LinkCtlEntryEmbed{
+		good, clip,
+		{Line: 0, Target: "u.png", Sha256: shaOf('b'), Size: 1, Mime: "image/png"},                            // user 消息不接受
+		{Line: 2, Target: "a.png", Sha256: shaOf('b'), Size: 1, Mime: "image/png"},                            // 下标越界
+		{Line: -1, Target: "a.png", Sha256: shaOf('b'), Size: 1, Mime: "image/png"},                           // 下标越界
+		{Line: 1, Target: "b.png", Sha256: strings.Repeat("A", 64), Size: 1, Mime: "image/png"},               // sha 不是小写 hex
+		{Line: 1, Target: "c.png", Sha256: shaOf('b')[:63], Size: 1, Mime: "image/png"},                       // sha 长度不对
+		{Line: 1, Target: "d.png", Sha256: shaOf('b'), Size: 1, Mime: "text/html"},                            // mime 不在白名单
+		{Line: 1, Target: "e.png", Sha256: shaOf('b'), Size: 1, Mime: "video/mp4"},                            // mime 与扩展名不符
+		{Line: 1, Target: "f.mp4", Sha256: shaOf('b'), Size: 100<<20 + 1, Mime: "video/mp4"},                  // 超过 100 MiB
+		{Line: 1, Target: strings.Repeat("x", 1021) + ".png", Sha256: shaOf('b'), Size: 1, Mime: "image/png"}, // target 过长
+		{Line: 1, Target: "a.png", Sha256: shaOf('b'), Size: 1, Mime: "image/png"},                            // 同一行同一 target 取第一条
+	}
+	f.appendEmbeds(th, orb, 0, embeds, user, asst)
+
+	want := []apigen.EntryEmbed{
+		{Target: "a.png", Sha256: shaOf('a'), Size: 3, Mime: "image/png"},
+		{Target: "my clip.mp4", Sha256: shaOf('c'), Size: 100 << 20, Mime: "video/mp4"},
+	}
+	pushed := sink.take()
+	assert.ElementsMatch(t, want, pushed["a1"].Embeds, "实时推送带 embeds")
+	assert.Empty(t, pushed["u1"].Embeds)
+
+	page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	byID := map[string]Entry{}
+	for _, e := range page.Entries {
+		byID[e.EntryID] = e
+	}
+	assert.ElementsMatch(t, want, byID["a1"].Embeds, "REST 分页带 embeds")
+	assert.Empty(t, byID["u1"].Embeds)
+	b, _ := json.Marshal(byID["u1"])
+	assert.NotContains(t, string(b), "embeds", "没有快照时省略字段")
+
+	before, err := f.s.EntriesBefore(f.ctx, th.id, 1<<40, 0)
+	require.NoError(t, err)
+	require.Len(t, before.Entries, 2)
+	assert.ElementsMatch(t, want, before.Entries[1].Embeds)
+	rng, err := f.s.EntriesRange(f.ctx, th.id, 0, 1<<40, 10)
+	require.NoError(t, err)
+	require.Len(t, rng, 2)
+	assert.ElementsMatch(t, want, rng[1].Embeds, "WS 订阅补发带 embeds")
+
+	for _, sha := range []string{shaOf('a'), shaOf('c')} {
+		orbs, err := f.st.Q.ListBlobRefOrbs(f.ctx, sha)
+		require.NoError(t, err)
+		assert.Equal(t, []string{orb}, orbs, "快照 sha 登记到线程上")
+	}
+	orbs, err := f.st.Q.ListBlobRefOrbs(f.ctx, shaOf('b'))
+	require.NoError(t, err)
+	assert.Empty(t, orbs, "丢弃的 embeds 不登记")
+}
+
+// 第一次快照为准：reset 重发（内容相同或改写）与带新 embeds 的重发都不覆盖；旧 orbd 入库过、没有快照的条目在重发时补上。
+func TestIngestEntryEmbedsFirstWins(t *testing.T) {
+	f := newFixture(t, Config{})
+	sink := &embedSink{}
+	f.s.SetSink(sink)
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	a1 := embedMsg("a1", "", "assistant", "![a](a.png)")
+	a2 := embedMsg("a2", "a1", "assistant", "![b](b.png)")
+	first := apigen.LinkCtlEntryEmbed{Line: 0, Target: "a.png", Sha256: shaOf('1'), Size: 1, Mime: "image/png"}
+	f.appendEmbeds(th, orb, 0, []apigen.LinkCtlEntryEmbed{first}, a1)
+	f.appendEmbeds(th, orb, int64(len(a1)+1), nil, a2) // 旧 orbd：没有 embeds
+	sink.take()
+
+	reset := func() {
+		raw, _ := json.Marshal(apigen.LinkCtlEntriesResetParams{ThreadID: th.id, File: "main.jsonl"})
+		f.s.onReset(f.ctx, orb, raw)
+	}
+	reset()
+	a1changed := embedMsg("a1", "", "assistant", "![a](a.png) 改写过")
+	f.appendEmbeds(th, orb, 0, []apigen.LinkCtlEntryEmbed{
+		{Line: 0, Target: "a.png", Sha256: shaOf('2'), Size: 2, Mime: "image/png"},
+		{Line: 1, Target: "b.png", Sha256: shaOf('3'), Size: 3, Mime: "image/png"},
+	}, a1changed, a2)
+
+	pushed := sink.take()
+	assert.Equal(t, []apigen.EntryEmbed{{Target: "a.png", Sha256: shaOf('1'), Size: 1, Mime: "image/png"}}, pushed["a1"].Embeds,
+		"改写后重推的条目仍带第一次的快照")
+	rows, err := f.st.Q.ListEntryEmbeds(f.ctx, db.ListEntryEmbedsParams{ThreadID: th.id, EntryIds: []string{"a1", "a2"}})
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.EntryID+" "+r.Target] = r.Sha256
+	}
+	assert.Equal(t, map[string]string{"a1 a.png": shaOf('1'), "a2 b.png": shaOf('3')}, got,
+		"a1 不被覆盖；内容未变的 a2 在 reset 重发时补上快照")
+
+	page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	for _, e := range page.Entries {
+		require.Len(t, e.Embeds, 1, fmt.Sprintf("%s 带快照", e.EntryID))
+	}
+}

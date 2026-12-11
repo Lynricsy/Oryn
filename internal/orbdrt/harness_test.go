@@ -98,6 +98,8 @@ type notif struct {
 type cpFile struct {
 	offset int64
 	lines  []string
+	// embeds 是收到的快照，Line 已换算成 lines 里的全局下标。
+	embeds []apigen.LinkCtlEntryEmbed
 }
 
 type fakeCP struct {
@@ -310,6 +312,10 @@ func (cp *fakeCP) onRequest(_ context.Context, method string, params json.RawMes
 		f := cp.file(p.ThreadID, p.File)
 		if p.BaseOffset != f.offset {
 			return apigen.LinkCtlEntriesAppendResult{Accepted: false, Offset: f.offset}, nil
+		}
+		for _, e := range p.Embeds {
+			e.Line += len(f.lines)
+			f.embeds = append(f.embeds, e)
 		}
 		f.lines = append(f.lines, p.Lines...)
 		f.offset = p.EndOffset
