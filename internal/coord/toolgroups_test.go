@@ -13,13 +13,13 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// newConvPrompt 是一组都没加载的全局助手对话的系统提示词开头：基础提示词、写作块指引与按需工具目录。
+// newConvPrompt 是一组都没加载的全局助手对话的系统提示词开头：基础提示词、写作块与内嵌引用指引、按需工具目录。
 func newConvPrompt(t *testing.T, e *env, threadID string, web bool) string {
 	t.Helper()
 	row, err := e.st.Q.GetThread(e.ctx, threadID)
 	require.NoError(t, err)
 	_, avail := splitTools(ToolDefs(e.c.assistantToolSet(e.ctx, row, false)), nil)
-	return SystemPrompt(nil, "", threadID, web) + "\n\n" + viewTools().WritingGuide + "\n\n" + toolGroupsPrompt(avail, nil)
+	return SystemPrompt(nil, "", threadID, web) + "\n\n" + viewTools().WritingGuide + "\n\n" + viewTools().EmbedGuide + "\n\n" + toolGroupsPrompt(avail, nil)
 }
 
 // agentTools 返回对话在跑的 agent 当前的宿主工具名（get_active_tools）。

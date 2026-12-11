@@ -59,7 +59,9 @@ const (
 type viewToolsFile struct {
 	Guide        string `json:"guide"`
 	WritingGuide string `json:"writingGuide"`
-	Tools        []struct {
+	// EmbedGuide 是 M51 内嵌与引用的写法（`# Embeds and references`），与 WritingGuide 同条件注入
+	EmbedGuide string `json:"embedGuide"`
+	Tools      []struct {
 		Name        string          `json:"name"`
 		Label       string          `json:"label"`
 		Description string          `json:"description"`
@@ -67,12 +69,14 @@ type viewToolsFile struct {
 	} `json:"tools"`
 }
 
-// viewTools 解析一次内嵌的 view-tools.json（文件随二进制发布，由 schema 包的测试保证合法）。
+// viewTools 解析一次内嵌的 view-tools.json（文件随二进制发布，由 schema 包的测试保证合法）。指引段去掉首尾空白，
+// 拼进系统提示词时段间一律只隔一个空行（oryn-orb.ts 的 loadViewTools 同样处理）。
 var viewTools = sync.OnceValue(func() viewToolsFile {
 	var f viewToolsFile
 	if err := json.Unmarshal(schema.ViewTools, &f); err != nil {
 		panic("coord: schema/view-tools.json 无法解析: " + err.Error())
 	}
+	f.WritingGuide, f.EmbedGuide = strings.TrimSpace(f.WritingGuide), strings.TrimSpace(f.EmbedGuide)
 	return f
 })
 

@@ -49,6 +49,8 @@ var sockToCtl = map[string]struct {
 	orbsock.MethodTodoRemove:     {apigen.MethodTodoRemove, decodeAs[apigen.LinkCtlTodoRemoveParams], 0},
 	orbsock.MethodProfileList:    {apigen.MethodDesktopProfileList, decodeAs[apigen.LinkCtlProfileListParams], 0},
 	orbsock.MethodProfileUse:     {apigen.MethodDesktopProfileUse, decodeAs[apigen.LinkCtlProfileUseParams], profileUseTimeout},
+	// M51：runner.sock 也经 handleThreadSock 转发它（serveRunnerSocket），其余线程类方法 runner 不提供
+	orbsock.MethodRefsList: {apigen.MethodRefsList, decodeAs[apigen.LinkCtlRefsListParams], 0},
 }
 
 func decodeAs[T any](raw json.RawMessage) (any, error) {
@@ -59,7 +61,7 @@ func decodeAs[T any](raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
-// handleThreadSock 处理线程、定时、跟进登记、项目待办与浏览器 Profile 的十七个方法；ok=false 表示不是这类方法。
+// handleThreadSock 处理线程、定时、跟进登记、项目待办、浏览器 Profile 与可引用对象的十八个方法；ok=false 表示不是这类方法。
 func (r *Runtime) handleThreadSock(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
 	if method == orbsock.MethodThreadWait {
 		var p orbsock.ThreadWaitParams

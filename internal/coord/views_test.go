@@ -45,6 +45,7 @@ func TestViewToolsInProfile(t *testing.T) {
 		assert.NotContains(t, toolNames(p.Tools), ToolRenderUI, "视图工具按需加载，开局不在工具表里")
 		listed := strings.Contains(p.SystemPrompt, "- views (render_ui, render_html): ")
 		assert.Equal(t, listed, strings.Contains(p.SystemPrompt, "# Writing blocks"), "写作块指引跟随生成式 UI 开关")
+		assert.Equal(t, listed, strings.Contains(p.SystemPrompt, "# Embeds and references"), "内嵌引用指引跟随生成式 UI 开关")
 		assert.NotContains(t, p.SystemPrompt, "# Views (render_ui / render_html)", "用法在加载之后才给")
 		return listed
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -154,6 +155,8 @@ type Service struct {
 	bots *bots.Service
 	// items 是 M49 的事项服务（缺省只读写库、不通知；server 用 SetWorkItems 换成接好了 WS 通知的那份）。
 	items *workitems.Service
+	// refs 是 M51 控制面引用的发现（SetRefs 设置）；nil 时 refs.list 回 coordinator_unavailable。
+	refs *refs.Service
 	// itemMailMu 保护事项通知的投递（item_mail.go）：同一时刻只有一个 flushItemMail，与应答落库互斥。
 	itemMailMu sync.Mutex
 	itemMail   itemMailState

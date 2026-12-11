@@ -14,6 +14,7 @@ const maxViewToolsCompact = 22 << 10
 type viewToolsDoc struct {
 	Guide        string `json:"guide"`
 	WritingGuide string `json:"writingGuide"`
+	EmbedGuide   string `json:"embedGuide"`
 	Tools        []struct {
 		Name        string         `json:"name"`
 		Label       string         `json:"label"`
@@ -34,6 +35,9 @@ func TestViewToolsContract(t *testing.T) {
 	}
 	if !strings.HasPrefix(doc.WritingGuide, "# Writing blocks") {
 		t.Fatalf("writingGuide 开头不对: %q", doc.WritingGuide[:min(len(doc.WritingGuide), 40)])
+	}
+	if !strings.HasPrefix(doc.EmbedGuide, "# Embeds and references") {
+		t.Fatalf("embedGuide 开头不对: %q", doc.EmbedGuide[:min(len(doc.EmbedGuide), 40)])
 	}
 	if len(doc.Tools) != 2 || doc.Tools[0].Name != "render_ui" || doc.Tools[1].Name != "render_html" {
 		t.Fatalf("工具名单不对: %+v", doc.Tools)

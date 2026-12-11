@@ -115,6 +115,11 @@ const (
 	MethodProfileList = "profile.list"
 	MethodProfileUse  = "profile.use"
 
+	// 可引用的控制面对象（M51）：refs.list → ctl refs.list（LinkCtlRefsListParams → LinkCtlRefsListResult），threadId 恒为
+	// 调用方线程；由 Core 扩展工具 list_refs 与 orb 内 `oryn refs [kind]` 发出，控制面按调用方线程的可见性列出可以写成
+	// `oryn://<kind>/<id>` 的对象（密钥只有 id 与名字）。orbd.sock 与 runner.sock 都提供。
+	MethodRefsList = "refs.list"
+
 	// Agent 沙箱（M30，docs/plan-m30.md C5）：sandbox.call（SandboxCallParams）由 orbd 在 link 上打开一条 `sandbox` 流转给
 	// 控制面，op 与 params 原样放进请求行；exec 的输出作为 stdout / stderr 日志流回，结果是控制面回的 result 原文，
 	// 控制面的错误码原样透传。threadId 恒为调用方线程。只在 orbd.sock 上，runner.sock 与沙箱自身不提供。
