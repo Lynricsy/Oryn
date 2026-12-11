@@ -24,6 +24,8 @@ const SKIP: Record<string, true> = {
 	definition: true,
 	image: true,
 	imageReference: true,
+	// `$$IMG1$$` 等回指令牌（`embeds.ts`）
+	orynAtom: true,
 };
 
 /** 名字的整词匹配（长名优先）；没有名字时为 null。 */

@@ -50,7 +50,9 @@ import { MockBoxes } from "./boxes";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockDesktop } from "./desktop";
+import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
 import {
+	ARTIFACT_IDS,
 	assistant,
 	buildM9Transcripts,
 	buildM11bTranscripts,
@@ -1274,6 +1276,13 @@ export class MockServer {
 			);
 		this.entries.set(MAIN_THREAD, buildMainTranscript());
 		const zoo = buildToolZooTranscript();
+		// M51 内嵌与引用的演示回合接在工具样例之后
+		zoo.push(
+			...embedDemoEntries(zoo.at(-1), {
+				mainThread: MAIN_THREAD,
+				artifact: ARTIFACT_IDS.web,
+			}),
+		);
 		this.entries.set(TOOL_ZOO_THREAD, zoo);
 		for (const [id, list] of Object.entries({
 			...buildM9Transcripts(),
@@ -1701,9 +1710,17 @@ export class MockServer {
 					leafEntryId: scope.leaf,
 				});
 			}
-			// mock 的转录图片都是内联 base64，没有 blob 存储
-			if (pub[2])
-				return publicJson({ code: "not_found", message: "blob" }, 404);
+			// mock 的转录图片都是内联 base64；blob 只有 M51 的演示快照，且须登记在分享范围内的条目里
+			if (pub[2]) {
+				const sha = pub[2].slice("blobs/".length);
+				const shared = scope.entries.some((e) =>
+					e.embeds?.some((x) => x.sha256 === sha),
+				);
+				return (
+					(shared && embedBlobResponse(sha)) ||
+					publicJson({ code: "not_found", message: "blob" }, 404)
+				);
+			}
 			const attachments = [...this.attachments.values()]
 				.map((a) => a.meta)
 				.filter(
@@ -2847,6 +2864,32 @@ export class MockServer {
 			}
 			return res;
 		}
+		const refsMatch = /^threads\/([^/]+)\/refs\/resolve$/.exec(p);
+		if (refsMatch && m === "POST") {
+			const tid = refsMatch[1] ?? "";
+			if (!this.threads.has(tid))
+				return json({ code: "not_found", message: "thread" }, 404);
+			const b = await body();
+			const refs = Array.isArray(b.refs)
+				? b.refs.filter((r): r is string => typeof r === "string")
+				: [];
+			if (refs.length === 0 || refs.length > 100)
+				return json({ code: "invalid_request", message: "refs" }, 400);
+			return json({
+				refs: resolveMockRefs(tid, refs, {
+					threads: this.threads,
+					projects: this.projects,
+					artifact: (id) => this.artifacts.lookup(id),
+					box: (name) => this.boxes.refInfo(name),
+				}),
+			});
+		}
+		const blobMatch = /^blobs\/([0-9a-f]{64})$/.exec(p);
+		if (blobMatch && m === "GET")
+			return (
+				embedBlobResponse(blobMatch[1] ?? "") ??
+				json({ code: "not_found", message: "blob" }, 404)
+			);
 		const entriesMatch = /^threads\/([^/]+)\/entries$/.exec(p);
 		if (entriesMatch && m === "GET") {
 			const list = this.entries.get(entriesMatch[1] ?? "");

@@ -1,0 +1,328 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Entry, Orb } from "../../api/client";
+import i18n from "../../i18n";
+import { AssetUrlContext } from "../../lib/asset-urls";
+import { getThreadStore } from "../../state/stores";
+import { Markdown } from "../markdown/Markdown";
+import { atomsBefore, EMPTY_ATOMS } from "./atoms";
+import { type EmbedEnv, markdownEmbeds } from "./index";
+
+const T = "T-embeds-0001";
+const ORB = "orb-embeds-0001";
+const SHA = "a".repeat(64);
+const t = i18n.t.bind(i18n);
+
+let posts: { path: string; body: unknown }[] = [];
+let resolveReply: (refs: string[]) => unknown = (refs) =>
+	refs.map((ref) => ({ ref, kind: "thread", status: "unavailable" }));
+
+beforeEach(() => {
+	posts = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req =
+				input instanceof Request
+					? input
+					: new Request(new URL(String(input), location.origin), init);
+			const url = new URL(req.url);
+			const body =
+				req.method === "POST"
+					? JSON.parse(await req.clone().text())
+					: undefined;
+			posts.push({ path: url.pathname, body });
+			if (url.pathname.endsWith("/refs/resolve"))
+				return Response.json({
+					refs: resolveReply((body as { refs: string[] }).refs),
+				});
+			return Response.json(
+				{ code: "not_found", message: "x" },
+				{ status: 404 },
+			);
+		}),
+	);
+	act(() => {
+		getThreadStore(T)
+			.getState()
+			.patchLocal({
+				orb: { id: ORB, state: "ready", stateChangedAt: 1 } as Orb,
+			});
+	});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+function env(patch: Partial<EmbedEnv> = {}): EmbedEnv {
+	return {
+		threadId: T,
+		cwd: "/home/user/repo",
+		readOnly: false,
+		snapshots: [],
+		atoms: EMPTY_ATOMS,
+		...patch,
+	};
+}
+
+function wrap(node: ReactNode): ReactNode {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return (
+		<QueryClientProvider client={client}>
+			<MemoryRouter>{node}</MemoryRouter>
+		</QueryClientProvider>
+	);
+}
+
+describe("EmbedMedia", () => {
+	it("快照优先：target 与原文精确相等时用 blob 地址，不活读", () => {
+		const e = env({
+			snapshots: [
+				{ target: "out/chart.png", sha256: SHA, size: 10, mime: "image/png" },
+			],
+		});
+		const { container } = render(
+			wrap(
+				<Markdown embeds={markdownEmbeds(e)} text={"![图表](out/chart.png)"} />,
+			),
+		);
+		expect(container.querySelector("img")?.getAttribute("src")).toBe(
+			`/api/v1/blobs/${SHA}`,
+		);
+		expect(posts).toEqual([]);
+	});
+
+	it("分享页的快照走公开 blob 地址", () => {
+		const e = env({
+			readOnly: true,
+			snapshots: [
+				{ target: "/tmp/a.webm", sha256: SHA, size: 10, mime: "video/webm" },
+			],
+		});
+		const { container } = render(
+			<AssetUrlContext.Provider
+				value={{ blob: (sha) => `/pub/${sha}`, attachment: () => null }}
+			>
+				{wrap(
+					<Markdown embeds={markdownEmbeds(e)} text={"![录屏](/tmp/a.webm)"} />,
+				)}
+			</AssetUrlContext.Provider>,
+		);
+		const video = container.querySelector("video");
+		expect(video?.getAttribute("src")).toBe(`/pub/${SHA}`);
+		expect(video?.getAttribute("preload")).toBe("metadata");
+	});
+
+	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={"![图表](out/chart.png)"}
+				/>,
+			),
+		);
+		const src = container.querySelector("img")?.getAttribute("src") ?? "";
+		expect(src).toContain(`/api/v1/orbs/${ORB}/fs/file?`);
+		expect(new URL(src, location.origin).searchParams.get("path")).toBe(
+			"/home/user/repo/out/chart.png",
+		);
+	});
+
+	it("没有快照也读不到（分享页 / 没有 orb）时是不可用占位：文件名，悬停看路径", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env({ readOnly: true }))}
+					text={"![图表](out/chart.png)"}
+				/>,
+			),
+		);
+		expect(container.querySelector("img")).toBeNull();
+		const ph = container.querySelector('[data-embed-media="missing"]');
+		expect(ph?.textContent).toContain("chart.png");
+		expect(ph?.getAttribute("title")).toContain("out/chart.png");
+		expect(posts).toEqual([]);
+	});
+
+	it("流式中还在长的段不挂载媒体，只显示占位", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					streaming
+					text={"![图表](out/chart.png)"}
+				/>,
+			),
+		);
+		expect(container.querySelector("img")).toBeNull();
+		expect(
+			container.querySelector('[data-embed-media="missing"]'),
+		).not.toBeNull();
+	});
+});
+
+describe("FileRef", () => {
+	it("句中是药丸（文字优先），独占一段是卡片（打开、下载）", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={
+						"改了 [入口](src/main.ts) 这个文件\n\n[README.md](/home/user/repo/README.md)"
+					}
+				/>,
+			),
+		);
+		const [pill, card] = container.querySelectorAll('[data-embed-ref="file"]');
+		expect(pill?.textContent).toContain("入口");
+		expect(pill?.getAttribute("title")).toBe("/home/user/repo/src/main.ts");
+		expect(card?.textContent).toContain("README.md");
+		expect(screen.getByRole("button", { name: /打开|Open/ })).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: /README\.md/ }).getAttribute("href"),
+		).toContain(encodeURIComponent("/home/user/repo/README.md"));
+	});
+});
+
+describe("ObjectRef", () => {
+	it("分享页不发 resolve：只显示 agent 写的文字，autolink 显示 kind/id，不可点", async () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env({ readOnly: true }))}
+					text={
+						"见 [那个线程](oryn://thread/T-abc) 与 <oryn://artifact/art_01X>"
+					}
+				/>,
+			),
+		);
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		expect(posts).toEqual([]);
+		const texts = [...container.querySelectorAll(".md-ref-text")].map(
+			(el) => el.textContent,
+		);
+		expect(texts).toEqual(["那个线程", "artifact/art_01X"]);
+		expect(container.querySelector("a")).toBeNull();
+	});
+
+	it("同一条消息里的引用合并成一次请求；unavailable 显示删除线的不可点药丸", async () => {
+		resolveReply = (refs) =>
+			refs.map((ref) => ({ ref, kind: "thread", status: "unavailable" }));
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={"[甲](oryn://thread/T-a) 和 [乙](oryn://project/current)"}
+				/>,
+			),
+		);
+		await waitFor(() =>
+			expect(container.querySelectorAll(".line-through")).toHaveLength(2),
+		);
+		const resolves = posts.filter((p) => p.path.endsWith("/refs/resolve"));
+		expect(resolves).toEqual([
+			{
+				path: `/api/v1/threads/${T}/refs/resolve`,
+				body: { refs: ["oryn://thread/T-a", "oryn://project/current"] },
+			},
+		]);
+		const pill = container.querySelector('[data-embed-ref="oryn-thread"]');
+		expect(pill?.getAttribute("title")).toBe(t("embed.refUnavailable"));
+		expect(pill?.tagName).toBe("SPAN");
+		expect(container.querySelector("a")).toBeNull();
+	});
+
+	it("解析成功：链接文字优先，按 href 站内跳转", async () => {
+		resolveReply = (refs) =>
+			refs.map((ref) => ({
+				ref,
+				kind: "box",
+				status: "ok",
+				id: "web-1",
+				title: "web-1",
+				href: "/boxes/web-1",
+			}));
+		render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={"部署在 [生产机](oryn://box/web-1) 上"}
+				/>,
+			),
+		);
+		const link = await screen.findByRole("link", { name: "生产机" });
+		expect(link.getAttribute("href")).toBe("/boxes/web-1");
+	});
+});
+
+describe("AtomRef", () => {
+	const entries = [
+		{
+			seq: 1,
+			file: "s.jsonl",
+			entryId: "u1",
+			type: "message",
+			payload: {
+				type: "message",
+				message: {
+					role: "user",
+					content: [
+						{ type: "text", text: "看图" },
+						{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+					],
+					richText: [
+						"看图 ",
+						{ type: "image", n: 1, ref: 1 },
+						{ type: "secret", id: "github-token", n: 2 },
+					],
+				},
+			},
+		},
+		{
+			seq: 2,
+			file: "s.jsonl",
+			entryId: "a1",
+			type: "message",
+			payload: { type: "message", message: { role: "assistant", content: [] } },
+		},
+	] as unknown as Entry[];
+
+	it("按之前的用户消息对号：IMG 独占一段内嵌原图，SEC 只显示名字，找不到的原样显示文字", () => {
+		const e = env({ atoms: atomsBefore(entries, "a1") });
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(e)}
+					text={"$$IMG1$$\n\n密钥 $$SEC2$$ 与 $$IMG9$$"}
+				/>,
+			),
+		);
+		expect(container.querySelector("img")?.getAttribute("src")).toBe(
+			"data:image/png;base64,iVBORw0KGgo=",
+		);
+		const secret = container.querySelector('[data-token="secret"]');
+		expect(secret?.textContent).toContain("github-token");
+		expect(secret?.querySelector("[data-raw]")?.textContent).toBe("$$SEC2$$");
+		expect(container.querySelector("[data-atom-missing]")?.textContent).toBe(
+			"$$IMG9$$",
+		);
+		expect(container.querySelector(".katex")).toBeNull();
+	});
+
+	it("只看该条目之前的用户消息", () => {
+		expect(atomsBefore(entries, "u1").size).toBe(0);
+		expect([...atomsBefore(entries, "a1").keys()].sort()).toEqual([
+			"IMG1",
+			"SEC2",
+		]);
+	});
+});

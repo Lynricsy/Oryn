@@ -89,7 +89,7 @@ function isLocalExecutionDraft(text: string): boolean {
 	return next === undefined || /[ \t\n\r]/.test(next);
 }
 
-type MentionView = Pick<UserToken, "glyph" | "label" | "href"> & {
+export type MentionView = Pick<UserToken, "glyph" | "label" | "href"> & {
 	category: TokenCategory;
 };
 
@@ -128,8 +128,8 @@ function refView(
 	};
 }
 
-/** 提及的图标、标签与类别；Core 不认的 URL 返回 null（照常是正文）。 */
-function mentionView(
+/** 提及的图标、标签与类别；Core 不认的 URL 返回 null（照常是正文）。助手正文里的 Core 内部地址（M51）也用它。 */
+export function mentionView(
 	url: string,
 	repo: string | undefined,
 	labels: MentionLabels | undefined,
@@ -233,7 +233,7 @@ function humanizeModelId(id: string): string {
  * 模型药丸的标签：显示名（richText 给的 → 模型目录里的 → 由 id 规整的）去掉品牌系列名（`shortModelName`），
  * 再接上选择器末尾的 `:effort` / `:speed`。
  */
-function modelLabel(selector: string, name: string | undefined): string {
+export function modelLabel(selector: string, name: string | undefined): string {
 	const tail = selector.slice(selector.lastIndexOf("/") + 1);
 	const [id = tail, ...modifiers] = tail.split(":");
 	const short = shortModelName(

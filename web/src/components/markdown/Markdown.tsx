@@ -24,7 +24,12 @@ import {
 	useRef,
 	useState,
 } from "react";
-import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import ReactMarkdown, {
+	type Components,
+	defaultUrlTransform,
+	type Options,
+	type UrlTransform,
+} from "react-markdown";
 import { Link } from "react-router";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -41,6 +46,11 @@ import type {
 	SelectionSource,
 } from "../../lib/context-menu/types";
 import { cssColor } from "../../lib/css-color";
+import {
+	ATOM_TOKEN_RE,
+	EMBED_HREF_SCHEMES,
+	stripPendingTokenSuffix,
+} from "../../lib/embed-target";
 import { splitFrontmatter } from "../../lib/frontmatter";
 import { useHighlighted } from "../../lib/highlight";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
@@ -48,6 +58,7 @@ import { THEME_EVENT } from "../../state/theme";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { parseItemHref, WorkItemLink } from "../workitems/item-link";
+import { remarkEmbeds } from "./embeds";
 import { FrontmatterFields } from "./Frontmatter";
 import { remarkMentions } from "./mentions";
 import { MarkdownSourceContext, MdTable } from "./Table";
@@ -75,6 +86,45 @@ const schema = {
 			["className", "math-display"],
 		],
 	},
+};
+
+/**
+ * 有内嵌与引用能力（`MarkdownProps.embeds`，M51）时的清洗白名单：href 只额外放行固定的 scheme 集合
+ * （`oryn issue pr session git mcp ssh file`），src 只额外放行 `file`（本地路径是相对地址，本来就放行）；
+ * `javascript:` 等照旧剥掉。另放行 remark 插件（`embeds.ts`）写的标记属性。
+ */
+const embedSchema = {
+	...schema,
+	protocols: {
+		...defaultSchema.protocols,
+		href: [...(defaultSchema.protocols?.href ?? []), ...EMBED_HREF_SCHEMES],
+		src: [...(defaultSchema.protocols?.src ?? []), "file"],
+	},
+	attributes: {
+		...schema.attributes,
+		a: [
+			...(defaultSchema.attributes?.a ?? []),
+			"dataTarget",
+			"dataSolo",
+			"dataAuto",
+		],
+		img: [...(defaultSchema.attributes?.img ?? []), "dataTarget", "dataSolo"],
+		span: [...schema.attributes.span, "dataAtom", "dataSolo"],
+		div: [
+			...(defaultSchema.attributes?.div ?? []),
+			["className", "math-display", "md-solo"],
+		],
+	},
+};
+
+const HREF_SCHEMES = new Set<string>(EMBED_HREF_SCHEMES);
+
+/** 与 `embedSchema` 同一集合的 urlTransform（react-markdown 缺省只放行 http(s)、mailto 等）。 */
+const embedUrlTransform: UrlTransform = (url, key) => {
+	const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[1]?.toLowerCase();
+	if (scheme && (key === "src" ? scheme === "file" : HREF_SCHEMES.has(scheme)))
+		return url;
+	return defaultUrlTransform(url);
 };
 
 interface MathPlugins {
@@ -449,9 +499,25 @@ function MdCode({
 	return <CodeBlock code={text} lang={lang} streaming={streaming} />;
 }
 
-function MdImageSwitch(props: ComponentProps<"img">): ReactNode {
+function MdImageSwitch(
+	props: ComponentProps<"img"> & { node?: unknown },
+): ReactNode {
 	const { images } = useContext(MarkdownRenderContext);
-	return images ? <MdImage {...props} /> : <MdImageLink {...props} />;
+	const embeds = useContext(EmbedContext);
+	const live = useContext(ChunkLiveContext);
+	if (!images) return <MdImageLink {...props} />;
+	const target = attr(props, "data-target");
+	if (embeds && target !== undefined) {
+		const out = embeds.image({
+			target,
+			alt: props.alt ?? "",
+			title: props.title,
+			solo: attr(props, "data-solo") !== undefined,
+			live,
+		});
+		if (out !== undefined) return out;
+	}
+	return <MdImage {...props} />;
 }
 
 function MdTableWrap({
@@ -569,20 +635,28 @@ const MemoMarkdownChunk = memo(function MemoMarkdownChunk({
 	source,
 	remarkPlugins,
 	rehypePlugins,
+	urlTransform,
+	live,
 }: {
 	source: string;
 	remarkPlugins: PluggableList;
 	rehypePlugins: PluggableList;
+	urlTransform?: UrlTransform;
+	/** 流式中还在长的末块：内嵌与卡片先不挂载 */
+	live: boolean;
 }): ReactNode {
 	return (
 		<MarkdownSourceContext.Provider value={source}>
-			<ReactMarkdown
-				remarkPlugins={remarkPlugins}
-				rehypePlugins={rehypePlugins}
-				components={MARKDOWN_COMPONENTS}
-			>
-				{source}
-			</ReactMarkdown>
+			<ChunkLiveContext.Provider value={live}>
+				<ReactMarkdown
+					remarkPlugins={remarkPlugins}
+					rehypePlugins={rehypePlugins}
+					components={MARKDOWN_COMPONENTS}
+					urlTransform={urlTransform}
+				>
+					{source}
+				</ReactMarkdown>
+			</ChunkLiveContext.Provider>
 		</MarkdownSourceContext.Provider>
 	);
 });
@@ -615,25 +689,110 @@ export interface MarkdownMentions {
 
 const MentionContext = createContext<MarkdownMentions | null>(null);
 
+/** 链接（含 autolink）的引用：`data-target` 是 mdast 节点的原始目标（见 `embeds.ts`）。 */
+export interface MarkdownEmbedLink {
+	target: string;
+	/** urlTransform / 清洗之后的 href（目标被剥掉时为 undefined） */
+	href?: string;
+	/** agent 写的链接文字（纯文本）；autolink 时为空串 */
+	text: string;
+	children: ReactNode;
+	/** 独占一段：块级卡片形态 */
+	solo: boolean;
+	/** 流式中还在长的段：不挂载卡片与媒体、不发请求 */
+	live: boolean;
+}
+
+export interface MarkdownEmbedImage {
+	target: string;
+	alt: string;
+	title?: string;
+	solo: boolean;
+	live: boolean;
+}
+
+export interface MarkdownEmbedAtom {
+	/** 令牌名（`IMG1`） */
+	name: string;
+	solo: boolean;
+	live: boolean;
+}
+
+/**
+ * 助手正文的内嵌与引用能力（M51，`docs/plan-m51.md` 契约 1）：由调用方注入渲染（`components/embeds`），
+ * Markdown 只负责认出引用、判定「独占一段」与放行 scheme。不给时（非助手正文的二十多处复用）行为与原先完全相同。
+ * `link` / `image` 返回 undefined 时走缺省渲染（http(s) 链接与图片等）。
+ */
+export interface MarkdownEmbeds {
+	link(p: MarkdownEmbedLink): ReactNode | undefined;
+	image(p: MarkdownEmbedImage): ReactNode | undefined;
+	atom(p: MarkdownEmbedAtom): ReactNode;
+}
+
+const EmbedContext = createContext<MarkdownEmbeds | null>(null);
+const ChunkLiveContext = createContext(false);
+
+/** react-markdown 交给组件的标记属性（`data-*`，见 `embeds.ts`）；没有时 undefined。 */
+function attr(props: object, name: string): string | undefined {
+	const v = (props as Record<string, unknown>)[name];
+	return typeof v === "string" ? v : undefined;
+}
+
+/** hast 节点的纯文本（链接文字）。 */
+function hastText(node: unknown): string {
+	if (!node || typeof node !== "object") return "";
+	const n = node as { type?: string; value?: unknown; children?: unknown[] };
+	if (n.type === "text") return typeof n.value === "string" ? n.value : "";
+	return (n.children ?? []).map(hastText).join("");
+}
+
 function MdSpan({
 	node: _node,
 	children,
 	...rest
 }: ComponentProps<"span"> & { node?: unknown }): ReactNode {
 	const mentions = useContext(MentionContext);
-	const name = "data-mention" in rest ? rest["data-mention"] : undefined;
-	if (typeof name === "string" && mentions?.names.includes(name))
+	const embeds = useContext(EmbedContext);
+	const live = useContext(ChunkLiveContext);
+	const atom = attr(rest, "data-atom");
+	if (atom !== undefined && embeds)
+		return embeds.atom({
+			name: atom,
+			solo: attr(rest, "data-solo") !== undefined,
+			live,
+		});
+	const name = attr(rest, "data-mention");
+	if (name !== undefined && mentions?.names.includes(name))
 		return mentions.render(name);
 	return <span {...rest}>{children}</span>;
 }
 
-function MdLink({ href, children }: ComponentProps<"a">): ReactNode {
+function MdLink({
+	href,
+	children,
+	node,
+	...rest
+}: ComponentProps<"a"> & { node?: unknown }): ReactNode {
 	const rel = useContext(RelativeUrlContext);
+	const embeds = useContext(EmbedContext);
+	const live = useContext(ChunkLiveContext);
 	const to = rel && href && isRelativeUrl(href) ? rel.link(href) : null;
 	if (to !== null) return <Link to={to}>{children}</Link>;
 	// 事项链接（M49，Bot 写的 `[#12 标题](/items/12)`）站内打开；仓库文档（有 relativeTo）里 `/items/…` 是仓库路径，不算
 	const item = rel ? null : parseItemHref(href);
 	if (item !== null) return <WorkItemLink n={item}>{children}</WorkItemLink>;
+	const target = attr(rest, "data-target");
+	if (embeds && target !== undefined) {
+		const out = embeds.link({
+			target,
+			href,
+			text: attr(rest, "data-auto") !== undefined ? "" : hastText(node),
+			children,
+			solo: attr(rest, "data-solo") !== undefined,
+			live,
+		});
+		if (out !== undefined) return out;
+	}
 	return (
 		<a href={href} target="_blank" rel="noopener noreferrer">
 			{children}
@@ -703,6 +862,11 @@ export interface MarkdownProps {
 	images?: boolean;
 	/** 正文里整词出现的这些名字换成芯片（链接、代码里的不换）；流式中不要给，免得每个增量都重扫 */
 	mentions?: MarkdownMentions;
+	/**
+	 * 内嵌与引用（M51，只给助手正文）：本地媒体内嵌、文件 / 控制面对象 / Core 地址的药丸与卡片、`$$IMG1$$` 回指令牌。
+	 * 要求引用稳定（memo）；`images={false}` 时整个能力不启用（不发任何请求）。
+	 */
+	embeds?: MarkdownEmbeds;
 }
 
 export const Markdown = memo(function Markdown({
@@ -712,7 +876,9 @@ export const Markdown = memo(function Markdown({
 	document = false,
 	images = true,
 	mentions,
+	embeds: embedsProp,
 }: MarkdownProps): ReactNode {
+	const embeds = images ? (embedsProp ?? null) : null;
 	const assets = useAssetUrls();
 	const root = useRef<HTMLDivElement | null>(null);
 	// 正文里的链接、图片、行内代码各有自己的菜单组
@@ -733,13 +899,10 @@ export const Markdown = memo(function Markdown({
 			const target = e.target;
 			if (!(target instanceof Element)) return;
 			const img = target.closest("img");
-			if (!img || !el.contains(img)) return;
-			const anchor = img.closest("a");
-			if (anchor && el.contains(anchor)) return;
-			const all = Array.from(el.querySelectorAll("img")).filter((node) => {
-				const a = node.closest("a");
-				return !(a && el.contains(a));
-			});
+			if (!img || !el.contains(img) || skipLightbox(img, el)) return;
+			const all = Array.from(el.querySelectorAll("img")).filter(
+				(node) => !skipLightbox(node, el),
+			);
 			const items: LightboxImage[] = [];
 			let clickedIdx = 0;
 			for (const node of all) {
@@ -761,30 +924,45 @@ export const Markdown = memo(function Markdown({
 	const doc = useMemo(() => splitFrontmatter(text), [text]);
 	const source = useMemo(() => {
 		const raw = doc ? doc.body : text;
-		return raw.includes("blob:sha256:")
+		const body = raw.includes("blob:sha256:")
 			? raw.replace(BLOB_RE, (_, sha: string) => assets.blob(sha))
 			: raw;
-	}, [doc, text, assets]);
-	const math = useMath(useMemo(() => MATH_RE.test(source), [source]));
+		// 流式中途藏起 `$$` 令牌未闭合的尾巴（`$$I`…），等下一个增量补齐
+		return embeds && streaming ? stripPendingTokenSuffix(body) : body;
+	}, [doc, text, assets, embeds, streaming]);
+	// `$$IMG1$$` 等回指令牌不是公式：有内嵌能力时判定前先去掉
+	const math = useMath(
+		useMemo(
+			() =>
+				MATH_RE.test(
+					embeds && source.includes("$$")
+						? source.replace(ATOM_TOKEN_RE, "")
+						: source,
+				),
+			[source, embeds],
+		),
+	);
 	const mentionNames = mentions?.names;
+	const hasEmbeds = embeds !== null;
 	const remarkPlugins = useMemo<PluggableList>(() => {
 		const list: PluggableList = [
 			remarkGfm,
 			...(document ? [] : [remarkBreaks]),
 			...(math?.remark ?? []),
 		];
+		if (hasEmbeds) list.push(remarkEmbeds);
 		if (mentionNames && mentionNames.length > 0)
 			list.push([remarkMentions, { names: mentionNames }]);
 		return list;
-	}, [document, math, mentionNames]);
+	}, [document, math, mentionNames, hasEmbeds]);
 	// 内嵌 HTML 先解析成元素再统一清洗；先清洗再交给 KaTeX，避免其输出被剥掉样式类
 	const rehypePlugins = useMemo<PluggableList>(
 		() => [
 			...(document ? [rehypeRaw] : []),
-			[rehypeSanitize, schema],
+			[rehypeSanitize, hasEmbeds ? embedSchema : schema],
 			...(math?.rehype ?? []),
 		],
-		[document, math],
+		[document, math, hasEmbeds],
 	);
 	const renderCtx = useMemo(() => ({ streaming, images }), [streaming, images]);
 	const chunks = useMemo(
@@ -804,15 +982,19 @@ export const Markdown = memo(function Markdown({
 			<RelativeUrlContext.Provider value={relativeTo ?? null}>
 				<MentionContext.Provider value={mentions ?? null}>
 					<MarkdownRenderContext.Provider value={renderCtx}>
-						{chunks.map((chunk, idx) => (
-							<MemoMarkdownChunk
-								// biome-ignore lint/suspicious/noArrayIndexKey: 顶层块按文档顺序稳定追加，完成块不变
-								key={idx}
-								source={chunk}
-								remarkPlugins={remarkPlugins}
-								rehypePlugins={rehypePlugins}
-							/>
-						))}
+						<EmbedContext.Provider value={embeds}>
+							{chunks.map((chunk, idx) => (
+								<MemoMarkdownChunk
+									// biome-ignore lint/suspicious/noArrayIndexKey: 顶层块按文档顺序稳定追加，完成块不变
+									key={idx}
+									source={chunk}
+									remarkPlugins={remarkPlugins}
+									rehypePlugins={rehypePlugins}
+									urlTransform={hasEmbeds ? embedUrlTransform : undefined}
+									live={streaming && idx === chunks.length - 1}
+								/>
+							))}
+						</EmbedContext.Provider>
 					</MarkdownRenderContext.Provider>
 				</MentionContext.Provider>
 			</RelativeUrlContext.Provider>
@@ -826,6 +1008,15 @@ export const Markdown = memo(function Markdown({
 		</div>
 	);
 });
+
+/**
+ * 不进正文灯箱画廊的图片：链接里的（徽章、截图链接）、按钮与卡片里的（artifact 缩略图等），以及标了
+ * `data-lightbox-skip` 的（内嵌引用自己管点击的缩略图）。
+ */
+function skipLightbox(img: Element, root: Element): boolean {
+	const host = img.closest("a, button, [data-lightbox-skip]");
+	return host !== null && root.contains(host);
+}
 
 function markdownGroups(
 	req: ContextRequest,
