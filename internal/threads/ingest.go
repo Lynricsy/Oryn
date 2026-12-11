@@ -37,6 +37,8 @@ type ParsedEntry struct {
 	TurnTS *int64
 	// Title 非空时为标题槽中的标题。
 	Title string
+	// Assistant 为真时该条目是一条 role=assistant 的消息：只有它可以带 embeds（M51 快照）。
+	Assistant bool
 	// OffBranch 为真时该条目写在活动分支之外（omp 的 `activeLeafId` 字段，如迟到的 model_usage）：
 	// 叶子应取 ActiveLeaf 而不是该条目本身；ActiveLeaf 为 nil 表示叶子被清空。
 	OffBranch  bool
@@ -246,6 +248,7 @@ func ParseLine(line string) (ParsedEntry, error) {
 		}
 		switch m.Role {
 		case "assistant":
+			p.Assistant = true
 			if m.Usage != nil {
 				u, clamped := m.Usage.record(ts, m.Provider, m.Model, "", m.StopReason)
 				u.DurationMs, u.TTFTMs = roundMs(m.Duration), roundMs(m.TTFT)

@@ -1,0 +1,97 @@
+package threads
+
+// M51 快照入库（docs/plan-m51.md 契约 2）：orbd 在 entries.append 里以 embeds 上报助手消息里 `![…](本地媒体路径)` 的快照，
+// 控制面在入库事务里写 entry_embeds 与 blob_refs，提交后走现有的 fetchBlobs 拉取 blob。第一次上报为准：重发、
+// reset 重发都不覆盖（ON CONFLICT DO NOTHING）。Entry.embeds 在 REST 分页与 WS 推送里都按条目批量查出附上。
+
+import (
+	"context"
+	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/embedref"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// embedsByLine 校验 orbd 上报的 embeds 并按行下标分组；不合格的条目丢弃（不信任 orbd）：
+// 下标须落在本批 lines 内，sha256 为 64 位小写 hex，size 在 [0, 100 MiB]，target 非空、合法 UTF-8、≤ 1024 字节，
+// mime 须是按 target 扩展名得出的白名单类型。同一行同一 target 只取第一条，每行至多 embedref.MaxPerLine 条。
+func embedsByLine(es []apigen.LinkCtlEntryEmbed, lines int) map[int][]apigen.EntryEmbed {
+	var out map[int][]apigen.EntryEmbed
+	for _, e := range es {
+		if e.Line < 0 || e.Line >= lines || !validSha256(e.Sha256) || e.Size < 0 || e.Size > embedref.MaxBytes ||
+			e.Target == "" || len(e.Target) > embedref.MaxTargetBytes || !utf8.ValidString(e.Target) {
+			continue
+		}
+		if mime, _, ok := embedref.MediaOf(e.Target); !ok || mime != e.Mime {
+			continue
+		}
+		cur := out[e.Line]
+		if len(cur) >= embedref.MaxPerLine || hasTarget(cur, e.Target) {
+			continue
+		}
+		if out == nil {
+			out = map[int][]apigen.EntryEmbed{}
+		}
+		out[e.Line] = append(cur, apigen.EntryEmbed{Target: e.Target, Sha256: e.Sha256, Size: e.Size, Mime: e.Mime})
+	}
+	return out
+}
+
+func hasTarget(es []apigen.EntryEmbed, target string) bool {
+	for _, e := range es {
+		if e.Target == target {
+			return true
+		}
+	}
+	return false
+}
+
+func validSha256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// EmbedsOf 返回线程里这些条目 id 登记的快照（条目 id → embeds）；ids 为空时不查库。
+func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string) (map[string][]apigen.EntryEmbed, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListEntryEmbeds(ctx, db.ListEntryEmbedsParams{ThreadID: threadID, EntryIds: ids})
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	out := make(map[string][]apigen.EntryEmbed, len(rows))
+	for _, r := range rows {
+		out[r.EntryID] = append(out[r.EntryID], apigen.EntryEmbed{Target: r.Target, Sha256: r.Sha256, Size: r.Size, Mime: r.Mime})
+	}
+	return out, nil
+}
+
+// withEmbeds 给 es 里的消息条目附上登记的快照：一次批量查询（不是每条一次），没有消息条目时不查库。
+func withEmbeds(ctx context.Context, q *db.Queries, threadID string, es []Entry) error {
+	var ids []string
+	for _, e := range es {
+		if e.Type == "message" {
+			ids = append(ids, e.EntryID)
+		}
+	}
+	by, err := EmbedsOf(ctx, q, threadID, ids)
+	if err != nil || len(by) == 0 {
+		return err
+	}
+	for i := range es {
+		if es[i].Type == "message" {
+			es[i].Embeds = by[es[i].EntryID]
+		}
+	}
+	return nil
+}

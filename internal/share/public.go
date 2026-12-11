@@ -14,7 +14,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
-	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // 匿名条目分页的默认与上限；每页 payload 合计约 publicPageBytes（至少一条），超出即截在此处、hasMore 为真。
@@ -36,10 +35,10 @@ func publicTitle(t string) string {
 
 // EntryPage 是 `GET public/shares/{slug}/entries` 的响应（与 apigen.PublicEntryPage 同形，payload 保持原始字节）。
 type EntryPage struct {
-	Entries     []transcript.Entry `json:"entries"`
-	HasMore     bool               `json:"hasMore"`
-	LastSeq     int64              `json:"lastSeq"`
-	LeafEntryID *string            `json:"leafEntryId,omitempty"`
+	Entries     []threads.Entry `json:"entries"`
+	HasMore     bool            `json:"hasMore"`
+	LastSeq     int64           `json:"lastSeq"`
+	LeafEntryID *string         `json:"leafEntryId,omitempty"`
 	// release 归还这页占用的全局读取预算（readbudget.go）。
 	release func()
 }
@@ -144,11 +143,16 @@ func (s *Service) PublicEntries(ctx context.Context, slug string, after int64, l
 	if err != nil {
 		return EntryPage{}, err
 	}
-	return EntryPage{Entries: es, HasMore: more, LastSeq: sc.until, LeafEntryID: sc.leaf, release: release}, nil
+	out, err := withPublicEmbeds(ctx, s.st.Q, sc.thread.ID, es)
+	if err != nil {
+		release()
+		return EntryPage{}, err
+	}
+	return EntryPage{Entries: out, HasMore: more, LastSeq: sc.until, LeafEntryID: sc.leaf, release: release}, nil
 }
 
-// PublicBlob 对应 `GET public/shares/{slug}/blobs/{sha256}`：只放行范围内活动分支上的条目引用的 blob。
-// 返回的文件由调用方关闭。
+// PublicBlob 对应 `GET public/shares/{slug}/blobs/{sha256}`：只放行范围内活动分支上的条目引用的 blob——公开内容里写着
+// `blob:sha256:<sha>`，或公开的助手消息为它登记过快照（M51）。返回的文件由调用方关闭。
 func (s *Service) PublicBlob(ctx context.Context, slug, sha string) (db.Blob, *os.File, error) {
 	if !validSha(sha) {
 		return db.Blob{}, nil, ErrNotFound
@@ -163,6 +167,9 @@ func (s *Service) PublicBlob(ctx context.Context, slug, sha string) (db.Blob, *o
 	}
 	// 授权以清洗后的公开内容为准：隐藏条目里的引用不算（B8）
 	ok, err := sc.references(ctx, s.st.Q, []byte("blob:sha256:"+sha))
+	if err == nil && !ok {
+		ok, err = sc.embedded(ctx, s.st.Q, sha)
+	}
 	if err != nil {
 		return db.Blob{}, nil, err
 	}
@@ -236,9 +243,10 @@ func (s *Service) WSHandler() http.Handler {
 						return nil, func() {}, nil
 					}
 					after = es[len(es)-1].Seq
-					out := make([]threads.Entry, len(es))
-					for i, e := range es {
-						out[i] = toThreads(e)
+					out, err := withPublicEmbeds(ctx, s.st.Q, sc.thread.ID, es)
+					if err != nil {
+						release()
+						return nil, nil, err
 					}
 					return out, release, nil
 				}, nil
@@ -250,7 +258,11 @@ func (s *Service) WSHandler() http.Handler {
 					return threads.Entry{}, false
 				}
 				pe, ok := publicEntry(keys, fromThreads(e))
-				return toThreads(pe), ok
+				out := toThreads(pe)
+				if ok && pe.Type == "message" {
+					out.Embeds = publicEmbeds(pe.Payload, e.Embeds)
+				}
+				return out, ok
 			},
 		}, max(after, 0), rev)
 	})

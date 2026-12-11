@@ -607,6 +607,16 @@ type EntryCursor struct {
 	ByteOffset int64  `json:"byteOffset"`
 }
 
+type EntryEmbed struct {
+	ThreadID  string `json:"threadId"`
+	EntryID   string `json:"entryId"`
+	Target    string `json:"target"`
+	Sha256    string `json:"sha256"`
+	Size      int64  `json:"size"`
+	Mime      string `json:"mime"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type GateRecipient struct {
 	BotID       string `json:"botId"`
 	Address     string `json:"address"`
