@@ -359,14 +359,34 @@ jobs:
       ORYN_VERSION_CONFIG: '{"version":"${{ needs.prepare.outputs.version }}"}'
     steps: *android-steps
 
-  # 冒烟：模拟器里装 foss debug 包并启动，90 秒内事件日志出现 launcher.ready 即过
+  # 冒烟（web/src-tauri/ci/android-smoke.sh，断言与命令见脚本文件头）：模拟器里装 foss debug 包，冷启动到连接页（launcher.ready）；
+  # 再经 debug 包的 e2e 入口（缓存目录的 e2e-url）打开 runner 上 vite preview 提供的 mock Web UI（adb reverse），
+  # 经 WebView 远程调试在页面里调宿主命令，断言事件日志与前台 Activity
   android-smoke:
     needs: [android, android-release]
     if: ${{ !cancelled() && (needs.android.result == 'success' || needs.android-release.result == 'success') }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+
+      - name: 安装 web 依赖
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      # mock 模式（浏览器内假 REST / WS）的 Web UI，由冒烟脚本在 runner 本机以 vite preview 提供
+      - name: 构建 mock Web UI
+        working-directory: web
+        run: VITE_MOCK=1 bunx vite build --outDir dist-e2e
+
       - name: 启用 KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -378,27 +398,13 @@ jobs:
           name: android-foss
           path: dist
 
-      - name: 写冒烟脚本
+      - name: 定位 x86_64 debug APK
         shell: bash
         run: |
-          cat > "$RUNNER_TEMP/smoke.sh" <<'SH'
           set -euo pipefail
-          apk=$(ls dist/*-x86_64-debug.apk | head -1)
-          adb install -r -g "$apk"
-          adb shell am start -W -n com.lynricsy.oryn/.MainActivity
-          for _ in $(seq 1 90); do
-            if adb shell run-as com.lynricsy.oryn cat cache/events.jsonl 2>/dev/null | grep -q '"launcher.ready"'; then
-              echo "smoke ok"
-              adb shell run-as com.lynricsy.oryn cat cache/events.jsonl
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::90 秒内没有 launcher.ready"
-          adb shell run-as com.lynricsy.oryn cat cache/events.jsonl || true
-          adb logcat -d | grep -iE 'oryn|FATAL EXCEPTION|panic' | tail -200 || true
-          exit 1
-          SH
+          apk=$(find dist -maxdepth 1 -name '*-x86_64-debug.apk' | sort | sed -n 1p)
+          [[ -n $apk ]] || { echo "::error::android-foss 产物里没有 x86_64 debug APK"; exit 1; }
+          echo "SMOKE_APK=$apk" >> "$GITHUB_ENV"
 
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -407,7 +413,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
-          script: bash "$RUNNER_TEMP/smoke.sh"
+          script: bash web/src-tauri/ci/android-smoke.sh "$SMOKE_APK" web/dist-e2e
 
   # iOS：PR / 手动 / 发布都跑。ios-build 不签名编译模拟器包、断言产物，把包和 mock Web UI 打成产物 ios-sim-build；
   # 五项模拟器检查（ios-sim 矩阵）各占一台 runner，互不共享模拟器状态，失败时「Re-run failed jobs」只重跑失败的那一项。
