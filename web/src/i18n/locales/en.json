@@ -5859,6 +5859,7 @@
 			"rename": "Rename",
 			"delete": "Delete",
 			"download": "Download",
+			"share": "Share…",
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
@@ -9398,7 +9399,8 @@
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
 		"copyMarkdown": "Copy as Markdown table",
-		"copyImage": "Copy as image"
+		"copyImage": "Copy as image",
+		"shareImage": "Share as image"
 	},
 	"contextMenu": {
 		"explain": "Explain",
@@ -9589,6 +9591,8 @@
 		"copyMarkdown": "Copy as Markdown",
 		"downloadMd": "Download .md",
 		"downloadDocx": "Download .docx",
+		"shareText": "Share text",
+		"shareDocx": "Share as .docx",
 		"saveArtifact": "Save as artifact",
 		"savedAsArtifact": "Saved as artifact",
 		"openArtifact": "Open",
@@ -9828,5 +9832,29 @@
 		"open": "Open",
 		"download": "Download",
 		"refUnavailable": "Doesn't exist or you can't view it"
+	},
+	"shareSheet": {
+		"action": "Share…",
+		"title": "Share",
+		"copyLink": "Copy link",
+		"copyText": "Copy text",
+		"copyFailed": "Couldn't copy. Copy it manually",
+		"save": "Save",
+		"saveAll_one": "Save {{count}} file",
+		"saveAll_other": "Save {{count}} files",
+		"mail": "Send by email",
+		"mailBodyCopied": "The body is too long and was copied to the clipboard. Paste it into the email",
+		"qr": "Show QR code",
+		"hideQr": "Hide QR code",
+		"qrLabel": "QR code of the link",
+		"qrHint": "Scan it with another device's camera to open",
+		"forDevices": "For your devices",
+		"forDevicesHint": "Opens only where you're signed in.",
+		"forOthers": "For others",
+		"takeCopy": "Take a copy",
+		"takeCopyHint": "An exported file leaves Oryn's control and can't be revoked.",
+		"shareCopy": "Share a copy…",
+		"shareLink": "Share link",
+		"failed": "Sharing failed"
 	}
 }

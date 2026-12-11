@@ -5859,6 +5859,7 @@
 			"rename": "重命名",
 			"delete": "删除",
 			"download": "下载",
+			"share": "分享…",
 			"copyPath": "复制路径",
 			"toArtifact": "转为 artifact",
 			"refresh": "刷新",
@@ -9398,7 +9399,8 @@
 	"markdownTable": {
 		"copyCsv": "复制为 CSV",
 		"copyMarkdown": "复制为 Markdown 表格",
-		"copyImage": "复制为图片"
+		"copyImage": "复制为图片",
+		"shareImage": "分享为图片"
 	},
 	"contextMenu": {
 		"explain": "解释",
@@ -9589,6 +9591,8 @@
 		"copyMarkdown": "复制为 Markdown",
 		"downloadMd": "下载 .md",
 		"downloadDocx": "下载 .docx",
+		"shareText": "分享文字",
+		"shareDocx": "分享为 .docx",
 		"saveArtifact": "存为 Artifact",
 		"savedAsArtifact": "已存为 Artifact",
 		"openArtifact": "打开",
@@ -9828,5 +9832,29 @@
 		"open": "打开",
 		"download": "下载",
 		"refUnavailable": "对象不存在或无权查看"
+	},
+	"shareSheet": {
+		"action": "分享…",
+		"title": "分享",
+		"copyLink": "复制链接",
+		"copyText": "复制文字",
+		"copyFailed": "复制失败，请手动复制",
+		"save": "保存",
+		"saveAll_one": "保存 {{count}} 个文件",
+		"saveAll_other": "保存 {{count}} 个文件",
+		"mail": "用邮件发送",
+		"mailBodyCopied": "正文太长，已复制到剪贴板，请粘贴进邮件",
+		"qr": "显示二维码",
+		"hideQr": "收起二维码",
+		"qrLabel": "链接的二维码",
+		"qrHint": "用另一台设备的相机扫码打开",
+		"forDevices": "给自己的设备",
+		"forDevicesHint": "只有登录了你的账号才能打开。",
+		"forOthers": "给别人看",
+		"takeCopy": "带走副本",
+		"takeCopyHint": "导出的文件脱离 Oryn 的管控，撤销不了。",
+		"shareCopy": "分享副本…",
+		"shareLink": "分享链接",
+		"failed": "分享失败"
 	}
 }

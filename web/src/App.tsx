@@ -2,6 +2,7 @@ import { lazy, type ReactNode, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppShell } from "./components/layout/AppShell";
+import { ShareSheetFallback } from "./components/share-sheet/ShareSheetFallback";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { Spinner } from "./components/ui/primitives";
@@ -276,6 +277,7 @@ export function App(): ReactNode {
 			</Suspense>
 			<ContextMenuHost />
 			<ConfirmHost />
+			<ShareSheetFallback />
 		</ErrorBoundary>
 	);
 }
