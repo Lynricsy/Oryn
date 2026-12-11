@@ -31,6 +31,9 @@ func TestOf(t *testing.T) {
 	}
 }
 
+// allow 是总是放行的同意 Gate（有 Gate 才会重试）。
+var allow = decision.Options{Gate: func(context.Context) error { return nil }}
+
 func questions() map[string]decision.Question {
 	return map[string]decision.Question{
 		"s": {Instructions: map[string]string{"memory": "甲"}, Levels: []string{"无关", "有用"}},
@@ -54,7 +57,7 @@ func TestTypeSafeWire(t *testing.T) {
 		_, _ = io.WriteString(w, `{"model":"jev-1.14.0","answers":{"s":{"type":"score","score":0.7},"n":{"type":"noul","noul":0.2}},"usage":{"input_tokens":42}}`)
 	}))
 	defer srv.Close()
-	res, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL+"/", "k", " jev-1.14.0", map[string]string{"owner_question": "q"}, questions())
+	res, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL+"/", "k", " jev-1.14.0", map[string]string{"owner_question": "q"}, questions(), allow)
 	require.NoError(t, err)
 	assert.Equal(t, decision.Result{Answers: map[string]float64{"s": 0.7, "n": 0.2}, Model: "jev-1.14.0", InputTokens: 42}, res)
 }
@@ -74,11 +77,11 @@ func TestGeminiWire(t *testing.T) {
 		_, _ = io.WriteString(w, `{"answers":{"s":{"score":1},"n":{"noul":1}}}`)
 	}))
 	defer srv.Close()
-	res, err := decision.Gemini.Ask(context.Background(), srv.Client(), srv.URL, "k", "models/gemini-decision-1", "共享", questions())
+	res, err := decision.Gemini.Ask(context.Background(), srv.Client(), srv.URL, "k", "models/gemini-decision-1", "共享", questions(), allow)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]float64{"s": 1, "n": 1}, res.Answers)
 
-	_, err = decision.Gemini.Ask(context.Background(), srv.Client(), srv.URL, "k", "gemini-decision-1", map[string]string{"a": "b"}, questions())
+	_, err = decision.Gemini.Ask(context.Background(), srv.Client(), srv.URL, "k", "gemini-decision-1", map[string]string{"a": "b"}, questions(), allow)
 	require.Error(t, err)
 	assert.EqualValues(t, 1, calls.Load())
 }
@@ -95,7 +98,7 @@ func TestRejectsIncompleteAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
 			defer srv.Close()
-			_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "secret-key", "jev-1.14.0", "s", questions())
+			_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "secret-key", "jev-1.14.0", "s", questions(), allow)
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), "secret-key")
 		})
@@ -118,7 +121,7 @@ func TestTypeSafeRetries(t *testing.T) {
 			_, _ = io.WriteString(w, `{"answers":{"s":{"score":1},"n":{"noul":0}}}`)
 		}))
 		defer srv.Close()
-		_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "secret-key", "jev-1.14.0", "s", questions())
+		_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "secret-key", "jev-1.14.0", "s", questions(), allow)
 		return n.Load(), err
 	}
 	n, err := run(t, http.StatusTooManyRequests, 529)
@@ -147,13 +150,13 @@ func TestRetryAfterBeyondBudget(t *testing.T) {
 	}))
 	defer srv.Close()
 	start := time.Now()
-	_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "k", "jev-1.14.0", "s", questions())
+	_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "k", "jev-1.14.0", "s", questions(), allow)
 	var se *decision.StatusError
 	require.True(t, errors.As(err, &se))
 	assert.EqualValues(t, 1, n.Load())
 	assert.Less(t, time.Since(start), 2*time.Second)
 
-	_, err = decision.Gemini.Ask(context.Background(), srv.Client(), srv.URL, "k", "gemini-decision-1", "s", questions())
+	_, err = decision.Gemini.Ask(context.Background(), srv.Client(), srv.URL, "k", "gemini-decision-1", "s", questions(), allow)
 	require.Error(t, err)
 	assert.EqualValues(t, 2, n.Load(), "Gemini 不重试")
 }
@@ -167,8 +170,46 @@ func TestNoRedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	defer srv.Close()
-	_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "k", "jev-1.14.0", "s", questions())
+	_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "k", "jev-1.14.0", "s", questions(), allow)
 	require.Error(t, err)
 	assert.False(t, hit.Load())
 	assert.True(t, strings.Contains(err.Error(), "307"))
+}
+
+// TestGateBeforeEveryAttempt：每次外发之前都过 Gate；收到 429 之后撤回同意，重试不再发出，返回 Gate 的错误。
+func TestGateBeforeEveryAttempt(t *testing.T) {
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent.Add(1)
+		w.Header().Set("retry-after-ms", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	revoked := errors.New("已撤回")
+	var checks atomic.Int32
+	gate := decision.Options{Gate: func(context.Context) error {
+		if checks.Add(1) > 1 {
+			return revoked
+		}
+		return nil
+	}}
+	_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "k", "jev-1.14.0", "s", questions(), gate)
+	require.ErrorIs(t, err, revoked)
+	assert.EqualValues(t, 1, sent.Load(), "撤回之后不再外发")
+	assert.EqualValues(t, 2, checks.Load())
+}
+
+// TestNoGateNoRetry：没有 Gate 时只发一次（适配器没有同意来源，不能在重试前重新判定）。
+func TestNoGateNoRetry(t *testing.T) {
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent.Add(1)
+		w.Header().Set("retry-after-ms", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	_, err := decision.TypeSafe.Ask(context.Background(), srv.Client(), srv.URL, "k", "jev-1.14.0", "s", questions(), decision.Options{})
+	var se *decision.StatusError
+	require.ErrorAs(t, err, &se)
+	assert.EqualValues(t, 1, sent.Load())
 }

@@ -3,7 +3,8 @@
 //
 // 协议按模型名认出（Of）：
 //   - jev-*：TypeSafe System One，`POST <base>/v1/systemone`，`Authorization: Bearer`，请求体 `{model, state, questions}`；
-//     state 可以是字符串或 JSON 对象。按 TypeSafe SDK 的默认策略重试 408 / 429 / 5xx 与网络错误。
+//     state 可以是字符串或 JSON 对象。调用方给了同意 Gate 时，按 TypeSafe SDK 的默认策略重试 408 / 429 / 5xx 与网络错误，
+//     每次重试前重新过 Gate（见 Options）。
 //   - gemini-decision*：Gemini Decisions，`POST <base>/v1beta/decisions`，`x-goog-api-key`，请求体
 //     `{model: "models/<名>", input, questions}`；input 只能是字符串。不重试（配额按月计，429 多半是额度用尽）。
 package decision
@@ -105,9 +106,17 @@ var errRetryable = errors.New("可重试")
 // maxResponse 是应答正文上限。
 const maxResponse = 4 << 20
 
+// Options 是一次调用的可选项。
+type Options struct {
+	// Gate 在每次发出请求之前调用（首发与每次重试都调，AI 数据同意的撤回对下一次外发立即生效）；返回错误时不发送，
+	// Ask 原样返回这个错误。没有 Gate 时只发一次、不重试：调用方只能在别处为这一次外发判定同意（例如工程记忆的
+	// 重排适配器，同意只在记忆中转那一层判定，适配器的外发必须落在那次判定之内）。
+	Gate func(context.Context) error
+}
+
 // Ask 向 baseURL 上的判断模型提问。任何一题缺答案、类型不对或越界都使整批失败，不返回部分结果。
 // 错误不包含上游正文、密钥或题目内容；不跟随重定向（重定向会把题目原样重放到未经同意判定的主机）。
-func (p *Protocol) Ask(ctx context.Context, client *http.Client, baseURL, key, model string, state any, questions map[string]Question) (Result, error) {
+func (p *Protocol) Ask(ctx context.Context, client *http.Client, baseURL, key, model string, state any, questions map[string]Question, opts Options) (Result, error) {
 	for id, q := range questions {
 		if len(q.Levels) == 1 {
 			return Result{}, fmt.Errorf("题目 %s 的评分档位不足", id)
@@ -117,17 +126,26 @@ func (p *Protocol) Ask(ctx context.Context, client *http.Client, baseURL, key, m
 	if err != nil {
 		return Result{}, err
 	}
+	retries := p.retries
+	if opts.Gate == nil {
+		retries = 0
+	}
 	guarded := *client
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx, cancel := context.WithTimeout(ctx, p.budget)
 	defer cancel()
 	url := strings.TrimRight(baseURL, "/") + p.path
 	for attempt := 0; ; attempt++ {
+		if opts.Gate != nil {
+			if err := opts.Gate(ctx); err != nil {
+				return Result{}, err
+			}
+		}
 		res, wait, err := p.once(ctx, &guarded, url, key, body, questions)
 		if err == nil {
 			return res, nil
 		}
-		if attempt >= p.retries || !retryable(err) {
+		if attempt >= retries || !retryable(err) {
 			return Result{}, err
 		}
 		if wait <= 0 {
