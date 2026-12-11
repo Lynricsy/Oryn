@@ -180,6 +180,39 @@ func TestSnapshotRunnerConfinedToWorkdir(t *testing.T) {
 	assert.Empty(t, snapTargets(tl, filepath.Join(wd, "in.png")), "工作目录未知")
 }
 
+// runner 的范围检查与打开之间把路径上的目录换成指向范围外的符号链接：不上报（打开经 openConfined，按目录句柄逐段解析）。
+func TestSnapshotRunnerSwapRace(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	wd := filepath.Join(root, "repo")
+	dir := filepath.Join(wd, "d")
+	out, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "in.png"), []byte("inside"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(out, "in.png"), []byte("OUTSIDE"), 0o644))
+
+	tl := snapTailer(t, wd)
+	tl.t.r.runner = &runnerState{dirs: []string{root}, wt: &worktreeStore{}}
+	t.Cleanup(func() { confineOpenHook = nil })
+	var restore func()
+	confineOpenHook = func() {
+		require.NoError(t, os.Rename(dir, dir+".orig"))
+		require.NoError(t, os.Symlink(out, dir))
+		restore = func() {
+			require.NoError(t, os.Remove(dir))
+			require.NoError(t, os.Rename(dir+".orig", dir))
+		}
+	}
+	got := snapTargets(tl, "d/in.png")
+	confineOpenHook = nil
+	require.NotNil(t, restore, "runner 的快照须经 openConfined 打开")
+	restore()
+	assert.Empty(t, got, "换成范围外链接时不上报")
+
+	assert.Contains(t, snapTargets(tl, "d/in.png"), "d/in.png", "不换时照常上报")
+}
+
 func TestSnapshotCancelled(t *testing.T) {
 	wd := t.TempDir()
 	tl := snapTailer(t, wd)
