@@ -340,7 +340,8 @@ func TestStatus(t *testing.T) {
 	assert.Nil(t, st.MemoryCount)
 }
 
-// TestSettingsDecideKey:判断模型 key 加密存库、不回显；省略 key 时保留，空串清除；远端明文 http 拒绝。
+// TestSettingsDecideKey:判断模型 key 加密存库、不回显；省略 key 时保留，空串清除；远端明文 http 拒绝；
+// 换到另一个接收方（Google → TypeSafe）时省略 key 不会把旧 key 带过去。
 func TestSettingsDecideKey(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, true)
@@ -358,6 +359,21 @@ func TestSettingsDecideKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, out.Decide.HasKey, "省略 key 时保留")
 	assert.Equal(t, "other", out.Decide.Model)
+
+	// 已有 Google key，换成 Jev 预设但 key 留空：拒绝，配置与 key 不变；重新填写 TypeSafe key 才接受
+	_, err = e.svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: "https://api.typesafe.ai", Model: "jev-1.14.0"})
+	var invalid *memory.Error
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, "invalid_request", invalid.Code)
+	out, err = e.svc.Settings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "other", out.Decide.Model)
+	assert.True(t, out.Decide.HasKey)
+	tsKey := "ts-secret"
+	out, err = e.svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: "https://api.typesafe.ai", Model: "jev-1.14.0", APIKey: &tsKey})
+	require.NoError(t, err)
+	assert.Equal(t, "jev-1.14.0", out.Decide.Model)
+	assert.True(t, out.Decide.HasKey)
 
 	empty := ""
 	out, err = e.svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: ownermem.DefaultDecideBaseURL, Model: "other", APIKey: &empty})

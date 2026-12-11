@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -277,7 +278,8 @@ func (s *Service) DeleteEndpoint(ctx context.Context, kind apigen.MemoryEndpoint
 
 // PutEndpoint 修改嵌入或重排接口（R17），返回修改后的全部接口配置。bank 已有记忆（embedLocked）时修改嵌入的
 // model 或 dimensions：不带 reembed → 409 `embed_locked`；带 reembed → 先探测 Hindsight，仍能连上 → 409 `hindsight_running`
-// （对外只有一个别名 oryn-embed，运行中切换会让新旧向量混在一起），连不上（API 已停）才接受。地址与 key 不受限制。
+// （对外只有一个别名 oryn-embed，运行中切换会让新旧向量混在一起），连不上（API 已停）才接受。地址不受限制；
+// 省略 key 时沿用旧 key，但地址或模型换到另一个接收方（aiconsent.EndpointRecipient 不同）时 400，须重新填写或清除 key。
 func (s *Service) PutEndpoint(ctx context.Context, kind apigen.MemoryEndpointKind, in apigen.MemoryEndpointUpdate) (apigen.MemoryEndpoints, error) {
 	if err := s.putEndpoint(ctx, kind, in); err != nil {
 		return apigen.MemoryEndpoints{}, err
@@ -328,6 +330,19 @@ func (s *Service) putEndpoint(ctx context.Context, kind apigen.MemoryEndpointKin
 		}
 	case in.ClearKey != nil && *in.ClearKey:
 	case cur != nil:
+		if len(cur.ApiKeyEnc) > 0 {
+			// 旧 key 只能留给同一个接收方：换到另一家（例如本机适配器上 gemini-decision-* 换成 jev-*，或换了第三方主机）
+			// 时省略 key 会把它发给新的接收方
+			prefix := aiconsent.PrefixMemoryRerank
+			if kind == apigen.MemoryEndpointEmbed {
+				prefix = aiconsent.PrefixMemoryEmbed
+			}
+			before, _ := aiconsent.EndpointRecipient(prefix, cur.BaseUrl, cur.Model)
+			after, _ := aiconsent.EndpointRecipient(prefix, base, model)
+			if before != after {
+				return errInvalid("接口地址或模型换到了另一个接收方，旧 key 不会带过去：请重新填写 key 或清除 key")
+			}
+		}
 		keyEnc = cur.ApiKeyEnc
 	}
 	return s.cfg.Q.UpsertMemoryEndpoint(ctx, db.UpsertMemoryEndpointParams{

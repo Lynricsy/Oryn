@@ -956,8 +956,16 @@ func TestMemoryAdminEndpointsReembed(t *testing.T) {
 	assert.Equal(t, "qwen3-embed", eps.Embed.Model)
 	assert.Nil(t, eps.Rerank)
 
-	// 只改地址与 key 不受限制，key 省略保留原值
-	eps, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointEmbed, apigen.MemoryEndpointUpdate{BaseURL: "https://embed2.example.com/v1", Model: "qwen3-embed", Dimensions: &dims})
+	// 只改地址不受限制，但换到另一个接收方时旧 key 不会带过去：省略 key → 400，重新填写 → 接受
+	moved := apigen.MemoryEndpointUpdate{BaseURL: "https://embed2.example.com/v1", Model: "qwen3-embed", Dimensions: &dims}
+	_, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointEmbed, moved)
+	assert.Equal(t, "invalid_request", memErr(t, err).Code)
+	moved.APIKey = new("sk-embed2")
+	eps, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointEmbed, moved)
+	require.NoError(t, err)
+	assert.True(t, eps.Embed.HasKey)
+	// 同一主机换路径：同一个接收方，省略 key 保留原值
+	eps, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointEmbed, apigen.MemoryEndpointUpdate{BaseURL: "https://embed2.example.com/v2", Model: "qwen3-embed", Dimensions: &dims})
 	require.NoError(t, err)
 	assert.True(t, eps.Embed.HasKey)
 
@@ -979,6 +987,32 @@ func TestMemoryAdminEndpointsReembed(t *testing.T) {
 	eps, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointEmbed, apigen.MemoryEndpointUpdate{BaseURL: eps.Embed.BaseURL, Model: eps.Embed.Model, Dimensions: &other, ClearKey: &clear})
 	require.NoError(t, err)
 	assert.False(t, eps.Embed.HasKey)
+}
+
+// TestMemoryAdminRerankKeyStaysWithRecipient：本机重排适配器上把 gemini-decision-* 换成 jev-*，接收方从 Google 变成
+// TypeSafe；省略 key 时不能把 Google key 带给 TypeSafe（400），重新填写或清除 key 才接受。
+func TestMemoryAdminRerankKeyStaysWithRecipient(t *testing.T) {
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	const adapter = "http://127.0.0.1:27183"
+	_, err := e.svc.PutEndpoint(ctx, apigen.MemoryEndpointRerank, apigen.MemoryEndpointUpdate{BaseURL: adapter, Model: "gemini-decision-1", APIKey: new("AIza-google")})
+	require.NoError(t, err)
+	_, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointRerank, apigen.MemoryEndpointUpdate{BaseURL: adapter, Model: "gemini-decision-2"})
+	require.NoError(t, err, "同一接收方换模型，省略 key 保留原值")
+
+	_, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointRerank, apigen.MemoryEndpointUpdate{BaseURL: adapter, Model: "jev-1.14.0"})
+	assert.Equal(t, "invalid_request", memErr(t, err).Code)
+	eps, err := e.svc.Endpoints(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "gemini-decision-2", eps.Rerank.Model, "被拒时不改配置")
+
+	clear := true
+	eps, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointRerank, apigen.MemoryEndpointUpdate{BaseURL: adapter, Model: "jev-1.14.0", ClearKey: &clear})
+	require.NoError(t, err)
+	assert.False(t, eps.Rerank.HasKey)
+	eps, err = e.svc.PutEndpoint(ctx, apigen.MemoryEndpointRerank, apigen.MemoryEndpointUpdate{BaseURL: adapter, Model: "jev-1.14.0", APIKey: new("ts-key")})
+	require.NoError(t, err)
+	assert.True(t, eps.Rerank.HasKey)
 }
 
 // v5：重排可选。没配重排接口为 rrf，配了为 cohere；与已部署的不同时 needsRestart 并给出 .env 片段，确认重启后清除。
