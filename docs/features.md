@@ -417,6 +417,15 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
 - 升级说明：之前在 orb 里由 Core 本地授权过的 OAuth 服务器，升级后要在「设置 → MCP 授权」里再授权一次。runner 不受影响，仍由那台机器自己授权。
 - 细节见 [deploy.md「MCP OAuth」](deploy.md#mcp-oauthm43)。
 
+### 只给 Bots 用的 MCP 服务器
+
+全局 `mcp.json` 里给服务器条目加上 `"botsOnly": true`，它就只交给全局助手与专职 Bot：适合钱包、付款这类必须经守门人审查的服务器。
+
+- Bots 照常经出站代理访问它，每次 `tools/call` 都过守门人，工具可以设成「底线」。
+- 工作 orb、不可信 orb（项目白名单放行了也一样）与 runner 拿到的 `mcp.json` 里没有这个条目，也没有通往它的出站路由；项目层 `mcp.json` 里标了的条目同样不下发（Bots 只读全局层）。
+- 值写成 `false` 或 `null` 才算没标；写错（如 `"yes"`）按标了处理。同名条目只要有一份标了，全部不下发。`mcp.json` 解析不了而又出现了 `botsOnly` 时，整个文件不下发给 orb 与 runner。
+- 标记只管配置下发，不是网络隔离：服务器本身应只监听控制面本机（如 `link-cli serve` 默认的 `127.0.0.1`），别让 orb 能从网络上直接连到它。
+
 ### 项目级中央配置
 
 每个项目在控制面另有一层 Agent 配置，内容可以是规则、技能、子 Agent、命令、提示片段、扩展、hook、工具、`mcp.json`、`config.yml` 与 `AGENTS.md`。在项目设置的「Agent」分组里编辑，或用 `oryn config push|pull --project <项目>` 同步。

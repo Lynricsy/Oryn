@@ -256,3 +256,59 @@ func TestMCPRouteKey(t *testing.T) {
 	assert.NotEqual(t, MCPRouteKey(a), MCPRouteKey(c))
 	assert.Regexp(t, `^o[0-9a-f]{16}$`, MCPRouteKey(a))
 }
+
+// botsOnly：标了的条目（值不是 false / null，写错也算标了）从 mcpServers 里删掉，其余字节原样；同名条目一份标了就全删。
+func TestStripBotsOnlyMCP(t *testing.T) {
+	in := "{\n" +
+		"  \"disabledServers\": [\"x\"],\n" +
+		"  \"mcpServers\": {\n" +
+		"    \"wallet\": {\"url\": \"http://127.0.0.1:54321/mcp\", \"botsOnly\": true},\n" +
+		"    \"plain\": {\"url\": \"https://plain.example.com/mcp\"},\n" +
+		"    \"alipay\": {\"url\": \"http://127.0.0.1:9/mcp\", \"botsOnly\": \"yes\"},\n" +
+		"    \"off\": {\"url\": \"https://off.example.com/mcp\", \"botsOnly\": false},\n" +
+		"    \"nul\": {\"url\": \"https://nul.example.com/mcp\", \"botsOnly\": null}\n" +
+		"  }\n" +
+		"}\n"
+	want := "{\n" +
+		"  \"disabledServers\": [\"x\"],\n" +
+		"  \"mcpServers\": {\n" +
+		"    \"plain\": {\"url\": \"https://plain.example.com/mcp\"},\n" +
+		"    \"off\": {\"url\": \"https://off.example.com/mcp\", \"botsOnly\": false},\n" +
+		"    \"nul\": {\"url\": \"https://nul.example.com/mcp\", \"botsOnly\": null}\n" +
+		"  }\n" +
+		"}\n"
+	out, removed, err := StripBotsOnlyMCP([]byte(in))
+	require.NoError(t, err)
+	assert.Equal(t, want, string(out))
+	assert.Equal(t, []string{"alipay", "wallet"}, removed)
+
+	cases := []struct{ name, in, want string }{
+		{"末尾一条", `{"mcpServers": {"a": {"url": "https://a"}, "b": {"url": "https://b", "botsOnly": true}}}`,
+			`{"mcpServers": {"a": {"url": "https://a"}}}`},
+		{"全部删掉", "{\"mcpServers\": {\n  \"a\": {\"botsOnly\": true},\n  \"b\": {\"botsOnly\": 1}\n}}",
+			"{\"mcpServers\": {\n}}"},
+		{"同名一份标了就全删", `{"mcpServers": {"w": {"url": "https://a"}, "w": {"url": "https://b", "botsOnly": true}, "k": {"url": "https://k"}}}`,
+			`{"mcpServers": {"k": {"url": "https://k"}}}`},
+		{"两个 mcpServers 都处理", `{"mcpServers": {"w": {"botsOnly": true}}, "mcpServers": {"w": {}, "k": {}}}`,
+			`{"mcpServers": {}, "mcpServers": {"k": {}}}`},
+	}
+	for _, c := range cases {
+		out, _, err := StripBotsOnlyMCP([]byte(c.in))
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.want, string(out), c.name)
+		assert.True(t, json.Valid(out), c.name)
+	}
+
+	// 没有标记：原样返回同一份内容
+	plain := []byte(`{"mcpServers": {"a": {"url": "https://a", "headers": {"botsOnly": "x"}}}}`)
+	out, removed, err = StripBotsOnlyMCP(plain)
+	require.NoError(t, err)
+	assert.Equal(t, string(plain), string(out))
+	assert.Empty(t, removed)
+	out, _, err = StripBotsOnlyMCP(nil)
+	require.NoError(t, err)
+	assert.Empty(t, out)
+
+	_, _, err = StripBotsOnlyMCP([]byte(`{"mcpServers": {"a": {"botsOnly": true},}}`))
+	require.Error(t, err)
+}

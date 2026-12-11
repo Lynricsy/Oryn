@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -480,6 +482,139 @@ func mcpServerSpans(content []byte) (map[string][][2]int, error) {
 		}
 	}
 	return spans, nil
+}
+
+// MCPBotsOnlyKey 是 mcp.json 服务器条目上「仅 Bots 可用」的标记字段。标了的服务器只交给协调宿主上的全局助手与专职
+// Bot（经出站代理 /mcp/，每次 tools/call 过守门人）；工作 orb、runner 与项目层一律不下发（StripBotsOnlyMCP）。
+const MCPBotsOnlyKey = "botsOnly"
+
+// StripBotsOnlyMCP 删掉 mcp.json 里标了 botsOnly 的服务器条目，返回新内容与删掉的名字（按名字排序）。同名条目只要有
+// 一份标了就全部删掉（失败关闭）。只改动 mcpServers 对象内部：其余成员的字节与留下的条目原样保留。内容为空或没有要删的
+// 条目时 out 就是 content；不是合法 JSON 返回错误。
+func StripBotsOnlyMCP(content []byte) (out []byte, removed []string, err error) {
+	if len(bytes.TrimSpace(content)) == 0 {
+		return content, nil, nil
+	}
+	top, _, err := jsonMembers(content)
+	if err != nil {
+		return nil, nil, err
+	}
+	marked := map[string]bool{}
+	var objs []jsonMember
+	for _, t := range top {
+		if t.key != "mcpServers" {
+			continue
+		}
+		obj := content[t.start:t.end]
+		servers, ok, err := jsonMembers(obj)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue
+		}
+		objs = append(objs, t)
+		for _, s := range servers {
+			if mcpBotsOnly(obj[s.start:s.end]) {
+				marked[s.key] = true
+			}
+		}
+	}
+	if len(marked) == 0 {
+		return content, nil, nil
+	}
+	splices := make([]byteSplice, 0, len(objs))
+	for _, t := range objs {
+		repl, err := removeMembers(content[t.start:t.end], marked)
+		if err != nil {
+			return nil, nil, err
+		}
+		splices = append(splices, byteSplice{t.start, t.end, repl})
+	}
+	return spliceBytes(content, splices), slices.Sorted(maps.Keys(marked)), nil
+}
+
+// mcpBotsOnly 报告服务器条目是否标了 botsOnly：任一同名字段的值不是 false 或 null 即算标了（写成 "yes"、1 也按标了
+// 处理，失败关闭）。条目不是对象时为假。
+func mcpBotsOnly(raw []byte) bool {
+	members, ok, err := jsonMembers(raw)
+	if err != nil || !ok {
+		return false
+	}
+	for _, m := range members {
+		if m.key != MCPBotsOnlyKey {
+			continue
+		}
+		if v := string(bytes.TrimSpace(raw[m.start:m.end])); v != "false" && v != "null" {
+			return true
+		}
+	}
+	return false
+}
+
+// removeMembers 从 JSON 对象 obj 里删掉键在 drop 里的成员，保留其余成员及其前后的空白与换行：删掉的成员连同它前面的
+// 逗号一起去掉；第一个留下的成员接在原第一个成员的前导空白之后。obj 不是对象时原样返回。
+func removeMembers(obj []byte, drop map[string]bool) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(obj))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("mcp.json: %w", err)
+	}
+	if tok != json.Delim('{') {
+		return obj, nil
+	}
+	// 每个成员：start 是上一个值之后（第一个成员是 `{` 之后）的位置，keyStart 是键的引号，end 是值之后的位置。
+	// start 不取解码器的偏移：dec.More 会越过空白，第一个成员的前导空白就丢了。
+	type member struct {
+		start, keyStart, end int
+		drop                 bool
+	}
+	var members []member
+	prev := bytes.IndexByte(obj, '{') + 1
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("mcp.json: %w", err)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, fmt.Errorf("mcp.json: %w", err)
+		}
+		keyStart := prev
+		for keyStart < len(obj) && (obj[keyStart] == ',' || isJSONSpace(obj[keyStart])) {
+			keyStart++
+		}
+		k, _ := key.(string)
+		end := int(dec.InputOffset())
+		members = append(members, member{start: prev, keyStart: keyStart, end: end, drop: drop[k]})
+		prev = end
+	}
+	if len(members) == 0 {
+		return obj, nil
+	}
+	first := members[0]
+	var buf bytes.Buffer
+	buf.Write(obj[:first.start])
+	kept := false
+	for _, m := range members {
+		if m.drop {
+			continue
+		}
+		if kept {
+			buf.Write(obj[m.start:m.end])
+		} else {
+			buf.Write(obj[first.start:first.keyStart])
+			buf.Write(obj[m.keyStart:m.end])
+			kept = true
+		}
+	}
+	buf.Write(obj[members[len(members)-1].end:])
+	return buf.Bytes(), nil
+}
+
+// isJSONSpace 报告 c 是否是 JSON 的空白字符。
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // MCPCanonical 把 MCP 服务器地址规范化成控制面统一 OAuth（M43）的服务器标识：scheme 与主机小写，去掉默认端口、
