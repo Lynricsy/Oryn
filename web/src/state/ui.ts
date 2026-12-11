@@ -2,6 +2,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Schemas } from "../api/client";
+import type { Attachment } from "../lib/attachments";
 import {
 	loadSectionPaths,
 	SECTION_PATHS_KEY,
@@ -100,13 +101,18 @@ export function hasUnseenChanges(sig: ChangesSig | undefined): boolean {
 	return !!sig && sig.current !== "" && sig.current !== sig.seen;
 }
 
-/** 交给首屏输入框的提示：正文、（可选的）项目与执行位置（box 页「新线程」预选的 box / app，M23）。 */
+/**
+ * 交给首屏输入框的提示：正文、（可选的）项目与执行位置（box 页「新线程」预选的 box / app，M23）。
+ * 系统分享进来选了「新线程」（M52）时另带已上传的附件：首屏随之切到工作线程（附件进不了全局助手对话）。
+ */
 export interface HomeSeed {
 	text: string;
 	projectId?: string;
 	executor?: Schemas["ThreadExecutorBox"];
 	/** 从项目待办派发：建线程时带上，服务端把待办挂到新线程；只在同时给了 `projectId` 时有意义 */
 	todoId?: string;
+	/** 已上传、尚未绑定的附件（系统分享进来的文件） */
+	attachments?: Attachment[];
 }
 
 export const COLLAPSED_CARDS_KEY = "oryn.panel.collapsed";

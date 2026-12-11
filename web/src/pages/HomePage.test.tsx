@@ -16,8 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import type { Attachment } from "../lib/attachments";
 import { GLYPH } from "../lib/composer-glyphs";
-import { shareIntakeStore } from "../state/share-intake";
 import { resetThreadStores } from "../state/stores";
+import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
 
 /**
@@ -184,7 +184,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	resetThreadStores();
-	shareIntakeStore.setState({ pending: null });
+	uiStore.getState().takeHomeSeed();
 });
 
 function Where() {
@@ -552,7 +552,7 @@ describe("执行位置胶囊直接显示默认落点", () => {
 	});
 });
 
-describe("系统分享预填新建线程框", () => {
+describe("系统分享选了「新线程」：经 seedHome 预填新建线程框", () => {
 	const shot: Attachment = {
 		id: "att_s1",
 		name: "shot.png",
@@ -568,39 +568,33 @@ describe("系统分享预填新建线程框", () => {
 		}) as HTMLTextAreaElement;
 	}
 
-	it("待取的分享：文字进输入框、附件成为条目、导入失败给出提示，然后取走", () => {
-		shareIntakeStore.getState().set({
-			id: "s-1",
+	it("文字进输入框、附件成为条目，种子随即取走", () => {
+		uiStore.getState().seedHome({
 			text: "https://example.com/post",
 			attachments: [shot],
-			failed: [
-				{ name: "big.mov", reason: "too_large" },
-				{ name: "x.bin", reason: "io" },
-			],
 		});
 		renderHome();
 		expect(prompt().value).toBe("https://example.com/post");
 		expect(screen.getByText("shot.png")).toBeInTheDocument();
-		expect(screen.getByRole("alert")).toHaveTextContent(
-			i18n.t("mobile.shareFailed", { count: 2 }),
-		);
-		expect(shareIntakeStore.getState().pending).toBeNull();
+		expect(uiStore.getState().homeSeed).toBeNull();
 	});
 
-	it("已有内容时换行追加；没有失败项不显示提示", () => {
+	it("首屏偏好是全局助手时切回工作线程：分享来的线程附件可以发送", async () => {
+		defaultTarget = "assistant";
 		renderHome();
-		fireEvent.change(prompt(), { target: { value: "看看这个" } });
+		await waitFor(() => expect(stage().dataset.target).toBe("assistant"));
 		act(() => {
-			shareIntakeStore.getState().set({
-				id: "s-2",
+			uiStore.getState().seedHome({
 				text: "分享的文字",
-				attachments: [],
-				failed: [],
+				attachments: [shot],
 			});
 		});
-		expect(prompt().value).toBe("看看这个\n分享的文字");
-		expect(screen.queryByRole("alert")).toBeNull();
-		expect(shareIntakeStore.getState().pending).toBeNull();
+		expect(prompt().value).toBe("分享的文字");
+		await waitFor(() => expect(stage().dataset.target).not.toBe("assistant"));
+		expect(screen.getByText("shot.png")).toBeInTheDocument();
+		expect(
+			screen.queryByText(i18n.t("attachments.notForAssistant")),
+		).toBeNull();
 	});
 });
 

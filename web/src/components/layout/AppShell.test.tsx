@@ -21,6 +21,7 @@ import type { Thread } from "../../api/client";
 import { qk, useMe } from "../../api/queries";
 import {
 	createHost,
+	type HostIntake,
 	host,
 	type MobileHost,
 	type NativeRailTap,
@@ -411,7 +412,11 @@ describe("桌面壳里（M6）", () => {
 });
 
 describe("移动壳里（M7）", () => {
-	const h = host as { kind: "web" | "tauri"; mobile: MobileHost | null };
+	const h = host as {
+		kind: "web" | "tauri";
+		mobile: MobileHost | null;
+		intake: HostIntake | null;
+	};
 	let mobile: MobileHost;
 	let onShare: ((s: ShareIntake) => void) | undefined;
 	beforeEach(() => {
@@ -447,6 +452,7 @@ describe("移动壳里（M7）", () => {
 	afterEach(() => {
 		h.kind = "web";
 		h.mobile = null;
+		h.intake = null;
 		document.body.style.backgroundColor = "";
 		delete document.documentElement.dataset.conn;
 		vi.restoreAllMocks();
@@ -482,20 +488,93 @@ describe("移动壳里（M7）", () => {
 		});
 	});
 
-	it("分享进来：存入 share-intake、跳到首页、shareAck", async () => {
+	it("旧壳的分享（legacy）：交给首屏输入框（seedHome 带附件）、跳到首页、立即 shareAck", async () => {
 		mount();
+		const att = {
+			id: "att_1",
+			name: "a.png",
+			mime: "image/png",
+			size: 3,
+			sha256: "0".repeat(64),
+			createdAt: 0,
+		};
 		const share: ShareIntake = {
 			id: "s1",
+			source: "share",
 			text: "m7 share",
-			attachments: [],
-			failed: [],
+			files: [],
+			rejected: [],
+			legacy: { attachments: [att], failed: [] },
 		};
 		act(() => onShare?.(share));
 		await waitFor(() =>
 			expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/),
 		);
-		expect(shareIntakeStore.getState().pending).toEqual(share);
+		expect(uiStore.getState().homeSeed).toEqual({
+			text: "m7 share",
+			attachments: [att],
+		});
+		expect(shareIntakeStore.getState().pending).toBeNull();
 		expect(mobile.shareAck).toHaveBeenCalledWith("s1");
+		uiStore.getState().takeHomeSeed();
+	});
+
+	it("新壳的分享：存入 share-intake 等落点选择页，不跳转、不确认；鉴权后把落点同步给壳", async () => {
+		const intake: HostIntake = {
+			import: vi.fn(),
+			ack: vi.fn(),
+			setTargets: vi.fn(),
+		};
+		h.intake = intake;
+		const targets = [
+			{
+				kind: "assistant",
+				title: "全局助手",
+				avatar: { kind: "assistant" },
+				pool: "library",
+			},
+		];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL) => {
+				const url = new URL(
+					input instanceof Request ? input.url : String(input),
+					"http://x",
+				);
+				if (url.pathname === "/api/v1/intake/targets")
+					return Response.json({
+						targets,
+						projects: [],
+						limits: { attachmentBytes: 1, libraryBytes: 1, maxFiles: 20 },
+					});
+				if (url.pathname === "/api/v1/settings/ai-data-consent")
+					return Response.json({
+						recipients: [],
+						consentedAt: null,
+						consentedRecipientIds: [],
+						required: false,
+					});
+				return Response.json({ threads: [], projects: [] });
+			}),
+		);
+		mount();
+		await waitFor(() =>
+			expect(intake.setTargets).toHaveBeenCalledWith(targets),
+		);
+		act(() =>
+			onShare?.({
+				id: "abcdefgh",
+				source: "share",
+				text: "hi",
+				files: [],
+				rejected: [],
+			}),
+		);
+		expect(shareIntakeStore.getState().pending?.id).toBe("abcdefgh");
+		expect(await screen.findByTestId("intake-picker")).toBeInTheDocument();
+		expect(screen.getByTestId("where")).toHaveTextContent("/t/T-1");
+		expect(mobile.shareAck).not.toHaveBeenCalled();
+		expect(intake.ack).not.toHaveBeenCalled();
 	});
 
 	it("连接状态写到 <html data-conn>；侧栏玻璃带屏幕同心圆角类", () => {

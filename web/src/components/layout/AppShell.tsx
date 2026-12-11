@@ -14,8 +14,9 @@
  * 只有明确的鉴权失效（`me` 401、WS unauthorized、请求钩子的 401 事件）才交给 `host.reauth` 由壳重新换取 App 会话
  * （壳里没有可用的 Passkey，不去 `/login`）；`me` 的网络错误 / 5xx 显示失败与重试，已有身份时保留当前界面；
  * 线程索引变化后 300ms 去抖把待处理 / 未读计数交给托盘（`host.setStatus`），界面语言变化同步给壳。
- * 移动壳（M7）：系统栏颜色跟随页面底色（`host.mobile.setChrome`）；系统分享进来的内容存入 share-intake 并跳到首页
- * 由新建线程框预填，随即 `shareAck`；Viewport Segments 双段（折叠屏半开）时侧栏走悬浮抽屉。
+ * 移动壳（M7）：系统栏颜色跟随页面底色（`host.mobile.setChrome`）；系统分享进来的内容（M52）：新壳先发元数据，存入 share-intake
+ * 由落点选择页（`IntakePicker`）处理，启动后与回到前台时把落点同步给壳；旧壳（bridge < 15）已上传好的分享仍交给首屏输入框、
+ * 随即 `shareAck`；Viewport Segments 双段（折叠屏半开）时侧栏走悬浮抽屉。
  * 连接状态写到 `<html data-conn>`（验收观察面）。左侧玻璃侧栏贴着屏幕左缘，左两角与屏幕圆角同心（`.dc-*`）。
  * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
  */
@@ -31,6 +32,7 @@ import { ApiError, UNAUTHORIZED_EVENT } from "../../api/client";
 import { useRealtimeComposerSync } from "../../api/composer-queries";
 import { useRealtimeGitHubSync } from "../../api/github-queries";
 import { useRealtimeAssistantIdentitySync } from "../../api/identity-queries";
+import { useIntakeTargetsSync } from "../../api/intake-queries";
 import { useLanguageSync } from "../../api/language-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
 import { useMe } from "../../api/queries";
@@ -44,6 +46,7 @@ import { releaseSplash } from "../../lib/boot-splash";
 import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
 import { computeHostStatus } from "../../lib/host-status";
+import { hostIntakeSource } from "../../lib/intake";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
@@ -57,9 +60,11 @@ import {
 import { useSelectionActionsSync } from "../../state/selection-actions";
 import { shareIntakeStore } from "../../state/share-intake";
 import { connectionStore, indexStore, useConnection } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
 import { AiDataConsentGate } from "../consent/AiDataConsentGate";
+import { IntakePicker } from "../intake/IntakePicker";
 import { NotificationToasts } from "../notify/NotificationToasts";
 import { PaletteHost } from "../palette/PaletteHost";
 import { togglePalette } from "../palette/palette-state";
@@ -99,15 +104,31 @@ function useHostBridge() {
 
 	useEffect(() => host.onNavigate((path) => navRef.current(path)), []);
 
-	// 移动壳：系统栏跟随页面底色；分享进来的内容交给新建线程框，确认后壳清掉缓存
+	// 移动壳：系统栏跟随页面底色；分享进来的内容交给落点选择页，旧壳的分享交给首屏输入框并立即确认
 	useEffect(() => {
 		const mobile = host.mobile;
 		if (!mobile) return;
 		const offChrome = watchChrome(window, (c) => mobile.setChrome(c));
 		const offShare = host.onShare((s) => {
-			shareIntakeStore.getState().set(s);
-			navRef.current("/");
-			mobile.shareAck(s.id);
+			if (s.legacy) {
+				uiStore.getState().seedHome({
+					text: s.text ?? "",
+					attachments: s.legacy.attachments,
+				});
+				if (s.legacy.failed.length > 0)
+					showToast({
+						tone: "err",
+						text: tRef.current("mobile.shareFailed", {
+							count: s.legacy.failed.length,
+						}),
+					});
+				navRef.current("/");
+				mobile.shareAck(s.id);
+				return;
+			}
+			// 新形状只会来自 bridge ≥ 15 的壳，此时 host.intake 一定在
+			if (host.intake)
+				shareIntakeStore.getState().set(hostIntakeSource(s, host.intake));
 		});
 		return () => {
 			offChrome();
@@ -262,6 +283,8 @@ export function AppShell(): ReactNode {
 	useSelectionActionsSync(me.isSuccess);
 	// 全局语言设置：鉴权通过后拉取服务端偏好并同步到 i18n
 	useLanguageSync(me.isSuccess);
+	// 分享进来的落点（M52）：鉴权通过后与回到前台时同步给壳（Android 的直达分享目标）
+	useIntakeTargetsSync(me.isSuccess);
 	const here = useRef("");
 	here.current = location.pathname + location.search;
 	// 双段抽屉的进出场（挂载与过渡状态）；钩子必须在下面的提前返回之前
@@ -470,6 +493,7 @@ export function AppShell(): ReactNode {
 			<NotificationToasts />
 			<PaletteHost />
 			<ThreadRowDialogs />
+			<IntakePicker />
 			<ConsentDialog />
 			<AiDataConsentGate />
 			{/* macOS 全屏：左上角自绘红绿灯，指针移上去才出现（不在全屏 / 不在桌面壳里时为空） */}
