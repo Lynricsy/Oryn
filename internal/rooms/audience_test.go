@@ -86,6 +86,19 @@ func TestParse(t *testing.T) {
 		{"Bot 行裸名是域名", "open alice.dev", "b_xm", false, "", AudienceOpen, ""},
 		{"Bot 行裸名后接句号", "Ask Alice.", "b_xm", false, "", AudienceNamed, "b_alice"},
 		{"Bot 行裸名是作者自己", "小明在此", "b_xm", false, "", AudienceOpen, ""},
+		{"行内代码里的 @all", "跑一下 `notify @all` 的脚本", "", true, "", AudienceOpen, ""},
+		{"双反引号代码里有单反引号", "``a ` @all``", "", true, "", AudienceOpen, ""},
+		{"代码外的点名照常", "`x := 1` @Alice 看看", "", true, "", AudienceNamed, "b_alice"},
+		{"未闭合的反引号按普通字符", "`@Alice 看看", "", true, "", AudienceNamed, "b_alice"},
+		{"行内代码不跨空行", "`a\n\n@Alice 看看 `", "", true, "", AudienceNamed, "b_alice"},
+		{"围栏代码里的点名", "看这段\n```go\n// @Alice @all\n```\n怎么样", "", true, "", AudienceOpen, ""},
+		{"围栏之后的点名照常", "~~~\n@all\n~~~\n@小明 看下", "", true, "", AudienceNamed, "b_xm"},
+		{"未闭合的围栏到末尾", "```\n@Alice\n", "", true, "", AudienceOpen, ""},
+		{"短围栏关不上长围栏", "````\n```\n@Alice\n```\n````\n@小明", "", true, "", AudienceNamed, "b_xm"},
+		{"引用里的围栏", "> ```\n> @Alice\n> ```\n@小明", "", true, "", AudienceNamed, "b_xm"},
+		{"引用结束围栏随之结束", "> ```\n> @Alice\n@小明 看下", "", true, "", AudienceNamed, "b_xm"},
+		{"Bot 行代码里的裸名", "改成 `alice := load()` 就行", "b_xm", false, "", AudienceOpen, ""},
+		{"Bot 行围栏里的裸全名", "```\n小明.run()\n```", "b_alice", false, "", AudienceOpen, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
