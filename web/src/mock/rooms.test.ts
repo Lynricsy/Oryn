@@ -167,6 +167,143 @@ describe("MockRooms", () => {
 	});
 });
 
+describe("MockRooms 白板", () => {
+	type Board = Schemas["RoomBoard"];
+	const room = M46_IDS.empty;
+
+	it("从没写过是 v0；改写成新的一版、写系统行并推事件，boardVersion 跟上；同文原样返回；清空也是一版", async () => {
+		expect((await call<Board>("GET", `rooms/${room}/board`)).body).toEqual({
+			version: 0,
+			text: "",
+		});
+		const put = await call<Board>("PUT", `rooms/${room}/board`, {
+			text: "  ## 分工\n- 写手：标题  ",
+			baseVersion: 0,
+		});
+		expect(put.body).toMatchObject({
+			version: 1,
+			text: "## 分工\n- 写手：标题",
+			authorKind: "owner",
+		});
+		const after = await call<Schemas["Room"]>("GET", `rooms/${room}`);
+		expect(after.body.boardVersion).toBe(1);
+		expect(after.body.lastMessage).toMatchObject({
+			authorKind: "system",
+			text: "主人更新了白板（v1）",
+		});
+		expect(sent).toEqual([
+			{ type: "room.message", roomId: room, seq: after.body.seq },
+			{ type: "rooms.changed", roomId: room },
+		]);
+		// 改白板不叫醒任何成员
+		expect(after.body.members.some((m) => m.working)).toBe(false);
+		sent = [];
+		const same = await call<Board>("PUT", `rooms/${room}/board`, {
+			text: "## 分工\n- 写手：标题",
+			baseVersion: 1,
+		});
+		expect(same.body.version).toBe(1);
+		expect(sent).toEqual([]);
+		const cleared = await call<Board>("PUT", `rooms/${room}/board`, {
+			text: "   ",
+			baseVersion: 1,
+		});
+		expect(cleared.body).toMatchObject({ version: 2, text: "" });
+		const last = (await call<Schemas["Room"]>("GET", `rooms/${room}`)).body
+			.lastMessage;
+		expect(last?.text).toBe("主人清空了白板（v2）");
+	});
+
+	it("baseVersion 不是当前版本 → 409 board_conflict；超长 → 400；已归档 → 409 room_archived", async () => {
+		const conflict = await call<{ code: string }>(
+			"PUT",
+			`rooms/${M46_IDS.launch}/board`,
+			{ text: "草稿", baseVersion: 2 },
+		);
+		expect(conflict.status).toBe(409);
+		expect(conflict.body.code).toBe("board_conflict");
+		const long = await call<{ code: string }>("PUT", `rooms/${room}/board`, {
+			text: "字".repeat(4001),
+			baseVersion: 0,
+		});
+		expect(long.status).toBe(400);
+		const ok = await call("PUT", `rooms/${room}/board`, {
+			text: "字".repeat(4000),
+			baseVersion: 0,
+		});
+		expect(ok.status).toBe(200);
+		const archived = await call<{ code: string }>(
+			"PUT",
+			`rooms/${M46_IDS.archived}/board`,
+			{ text: "x", baseVersion: 1 },
+		);
+		expect(archived.status).toBe(409);
+		expect(archived.body.code).toBe("room_archived");
+		// 已归档的房间也能读
+		expect(
+			(await call<Board>("GET", `rooms/${M46_IDS.archived}/board`)).body
+				.version,
+		).toBe(1);
+	});
+
+	it("只留最近 20 版（从新到旧）；恢复旧版是新的一版并注明出处；不保留的版本 → 404", async () => {
+		for (let i = 1; i <= 22; i++) {
+			const res = await call("PUT", `rooms/${room}/board`, {
+				text: `第 ${i} 版`,
+				baseVersion: i - 1,
+			});
+			expect(res.status).toBe(200);
+		}
+		const list = await call<Schemas["RoomBoardVersionList"]>(
+			"GET",
+			`rooms/${room}/board/versions`,
+		);
+		expect(list.body.items.map((b) => b.version)).toEqual(
+			Array.from({ length: 20 }, (_, i) => 22 - i),
+		);
+		const gone = await call("POST", `rooms/${room}/board/restore`, {
+			version: 2,
+			baseVersion: 22,
+		});
+		expect(gone.status).toBe(404);
+		const stale = await call<{ code: string }>(
+			"POST",
+			`rooms/${room}/board/restore`,
+			{ version: 5, baseVersion: 21 },
+		);
+		expect(stale.body.code).toBe("board_conflict");
+		const restored = await call<Board>("POST", `rooms/${room}/board/restore`, {
+			version: 5,
+			baseVersion: 22,
+		});
+		expect(restored.body).toMatchObject({
+			version: 23,
+			text: "第 5 版",
+			authorKind: "owner",
+			restoredFrom: 5,
+		});
+		const last = (await call<Schemas["Room"]>("GET", `rooms/${room}`)).body
+			.lastMessage;
+		expect(last?.text).toBe("主人把白板恢复为 v5 的内容（v23）");
+	});
+
+	it("成员 Bot 改写：作者是该 Bot，系统行用 Bot 名", async () => {
+		const board = rooms.botWriteBoard(room, M46_IDS.writer, "标题：周会纪要");
+		expect(board).toMatchObject({
+			version: 1,
+			authorKind: "bot",
+			botId: M46_IDS.writer,
+		});
+		const last = (await call<Schemas["Room"]>("GET", `rooms/${room}`)).body
+			.lastMessage;
+		expect(last).toMatchObject({
+			authorKind: "system",
+			botId: M46_IDS.writer,
+			text: "写手更新了白板（v1）",
+		});
+	});
+});
+
 describe("MockServer：Bot 归档联动房间成员", () => {
 	it("归档写手：它所在房间里离席并写系统行；取消归档后回来", async () => {
 		vi.useRealTimers();

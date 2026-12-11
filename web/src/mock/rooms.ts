@@ -1,11 +1,14 @@
 /**
  * mock 的群聊房间（M46，与控制面同形）：`GET / POST rooms`、`GET / PATCH rooms/{id}`、`POST rooms/{id}/archive | unarchive`、
- * `PUT rooms/{id}/members`、`GET / POST rooms/{id}/messages`、`POST rooms/{id}/read`。
+ * `PUT rooms/{id}/members`、`GET / POST rooms/{id}/messages`、`POST rooms/{id}/read`、
+ * `GET / PUT rooms/{id}/board`、`GET rooms/{id}/board/versions`、`POST rooms/{id}/board/restore`。
  * - 建房间、改成员、归档 / 取消归档都写一条系统行（文案同 orynd），推 `rooms.changed`（写了行的另推 `room.message`）。
  * - 主人发言：写行、推 `room.message`；活跃成员 ≥ 2 时按受众（`@名字` / `@所有人` / 回复某成员的帖；都没有时 mock 判官挑第一个活跃成员）
  *   让 1–2 个成员「思考」（`working`，推 `rooms.changed`），稍后各回一帖（推 `room.message` 与 `rooms.changed`）。
  * - Bot 归档 / 取消归档（`MockBots` 联动 `botArchived`）：成员标 `bot_archived` 或恢复，写系统行。
  * - 行分页从新到旧，`cursor` 是上一页的 `nextCursor`（只返回 seq 小于它的行）。
+ * - 白板：每次改写（或恢复旧版）是新的一版，保留最近 20 版；`baseVersion` 不是当前版本 → 409 `board_conflict`；
+ *   正文与当前相同时原样返回；写成功写一条系统行并推 `rooms.changed`。改白板不叫醒任何成员。
  */
 import type { Schemas } from "../api/client";
 import { mentionName } from "../components/room/room-model";
@@ -14,11 +17,14 @@ import { M44_IDS, M46_IDS } from "./fixtures";
 type Room = Schemas["Room"];
 type RoomMember = Schemas["RoomMember"];
 type RoomMessage = Schemas["RoomMessage"];
+type RoomBoard = Schemas["RoomBoard"];
 type Json = Record<string, unknown>;
 
 const MIN_MEMBERS = 2;
 const MAX_MEMBERS = 6;
 const MAX_TEXT = 8000;
+const BOARD_MAX = 4000;
+const BOARD_KEEP = 20;
 
 export interface RoomsDeps {
 	broadcast(msg: Json): void;
@@ -58,6 +64,8 @@ interface RoomRecord {
 	members: RoomMember[];
 	messages: RoomMessage[];
 	ownerReadSeq: number;
+	/** 白板保留的版本（从旧到新，至多 20 版） */
+	board: RoomBoard[];
 	archivedAt?: number;
 	createdAt: number;
 	updatedAt: number;
@@ -197,6 +205,28 @@ function fixtureRooms(now: number): RoomRecord[] {
 			],
 			messages: launch,
 			ownerReadSeq: 7,
+			board: [
+				{
+					version: 1,
+					authorKind: "owner",
+					text: "## 分工\n- 研究员：核对 RAGBench-2 的结论\n- 写手：改发布说明第二节\n- 全局助手：Release 等定稿后再发",
+					updatedAt: at(3),
+				},
+				{
+					version: 2,
+					authorKind: "bot",
+					botId: M44_IDS.researcher,
+					text: "## 分工\n- 研究员：核对 RAGBench-2 的结论\n- 写手：改发布说明第二节\n- 全局助手：Release 等定稿后再发\n\n## 结论\n- RAGBench-2 的引用粒度打分内部复现 +3.1，可以写进说明（注明内部复现）",
+					updatedAt: at(7),
+				},
+				{
+					version: 3,
+					authorKind: "bot",
+					botId: M46_IDS.writer,
+					text: "## 分工\n- 研究员：核对 RAGBench-2 的结论\n- 写手：改发布说明第二节\n- 全局助手：Release 等定稿后再发\n\n## 结论\n- RAGBench-2 的引用粒度打分内部复现 +3.1，可以写进说明（注明内部复现）\n\n## 待办\n- [x] 第二节按「内部复现」口径改写（写手）\n- [ ] 补 changelog 链接（全局助手）",
+					updatedAt: at(10),
+				},
+			],
 			createdAt: launchStart,
 			updatedAt: at(16),
 		},
@@ -216,6 +246,7 @@ function fixtureRooms(now: number): RoomRecord[] {
 				}),
 			],
 			ownerReadSeq: 1,
+			board: [],
 			createdAt: now - 2 * 60 * MIN,
 			updatedAt: now - 2 * 60 * MIN,
 		},
@@ -235,6 +266,7 @@ function fixtureRooms(now: number): RoomRecord[] {
 			],
 			messages: left,
 			ownerReadSeq: 5,
+			board: [],
 			createdAt: leftStart,
 			updatedAt: leftStart + 90 * MIN,
 		},
@@ -258,6 +290,14 @@ function fixtureRooms(now: number): RoomRecord[] {
 				}),
 			],
 			ownerReadSeq: 2,
+			board: [
+				{
+					version: 1,
+					authorKind: "owner",
+					text: "复盘结论：回滚预案要提前在预发演练一遍。",
+					updatedAt: oldStart + 20 * MIN,
+				},
+			],
 			archivedAt: oldStart + 30 * MIN,
 			createdAt: oldStart,
 			updatedAt: oldStart + 30 * MIN,
@@ -291,10 +331,103 @@ export class MockRooms {
 			...(last ? { lastMessage: last } : {}),
 			seq,
 			ownerReadSeq: r.ownerReadSeq,
+			boardVersion: r.board[r.board.length - 1]?.version ?? 0,
 			...(r.archivedAt ? { archivedAt: r.archivedAt } : {}),
 			createdAt: r.createdAt,
 			updatedAt: r.updatedAt,
 		};
+	}
+
+	/** 白板的当前版本（从没写过是 version 0、空正文）。 */
+	private boardOf(r: RoomRecord): RoomBoard {
+		return r.board[r.board.length - 1] ?? { version: 0, text: "" };
+	}
+
+	/** 写白板的新一版（只留最近 20 版），写系统行、推 `rooms.changed`。 */
+	private writeBoard(
+		r: RoomRecord,
+		p: Omit<RoomBoard, "version" | "updatedAt">,
+		say: (version: number) => string,
+	): RoomBoard {
+		const board: RoomBoard = {
+			...p,
+			version: this.boardOf(r).version + 1,
+			updatedAt: Date.now(),
+		};
+		r.board.push(board);
+		if (r.board.length > BOARD_KEEP)
+			r.board.splice(0, r.board.length - BOARD_KEEP);
+		this.append(r, {
+			authorKind: "system",
+			...(p.botId ? { botId: p.botId } : {}),
+			text: say(board.version),
+		});
+		this.changed(r.id);
+		return board;
+	}
+
+	/** 成员 Bot 用工具整体改写白板（mock 里给演示与测试用；同主人改写的校验）。 */
+	botWriteBoard(
+		roomId: string,
+		botId: string,
+		text: string,
+	): RoomBoard | undefined {
+		const r = this.find(roomId);
+		if (!r || r.archivedAt) return undefined;
+		const clean = text.trim();
+		if (clean === this.boardOf(r).text) return this.boardOf(r);
+		const name = this.deps.botName(botId);
+		return this.writeBoard(r, { authorKind: "bot", botId, text: clean }, (v) =>
+			clean ? `${name}更新了白板（v${v}）` : `${name}清空了白板（v${v}）`,
+		);
+	}
+
+	/** `rooms/{id}/board…`：读、整体改写、版本列表、恢复旧版。 */
+	private async board(
+		req: Request,
+		r: RoomRecord,
+		rest: string,
+		m: string,
+	): Promise<Response | null> {
+		const cur = this.boardOf(r);
+		if (rest === "board/versions")
+			return m === "GET"
+				? json({
+						items: [...r.board].reverse(),
+					} satisfies Schemas["RoomBoardVersionList"])
+				: null;
+		if (rest === "board" && m === "GET") return json(cur);
+		const restore = rest === "board/restore" && m === "POST";
+		if (!restore && !(rest === "board" && m === "PUT")) return null;
+		if (r.archivedAt) return fail(409, "room_archived", "房间已归档");
+		const b = (await req.json()) as Partial<
+			Schemas["RoomBoardInput"] & Schemas["RoomBoardRestore"]
+		>;
+		if (restore) {
+			const from = r.board.find((x) => x.version === b.version);
+			if (!from) return fail(404, "not_found", "这一版已不保留");
+			if (b.baseVersion !== cur.version)
+				return fail(409, "board_conflict", "白板已被更新");
+			if (from.text === cur.text) return json(cur);
+			return json(
+				this.writeBoard(
+					r,
+					{ authorKind: "owner", text: from.text, restoredFrom: from.version },
+					(v) => `主人把白板恢复为 v${from.version} 的内容（v${v}）`,
+				),
+			);
+		}
+		const text = typeof b.text === "string" ? b.text.trim() : "";
+		if ([...text].length > BOARD_MAX)
+			return fail(400, "invalid_request", "白板至多 4000 个字符");
+		if (b.baseVersion !== cur.version)
+			return fail(409, "board_conflict", "白板已被更新");
+		if (text === cur.text) return json(cur);
+		return json(
+			this.writeBoard(r, { authorKind: "owner", text }, (v) =>
+				text ? `主人更新了白板（v${v}）` : `主人清空了白板（v${v}）`,
+			),
+		);
 	}
 
 	private find(id: string): RoomRecord | undefined {
@@ -458,6 +591,7 @@ export class MockRooms {
 				createdBy: "owner",
 				members: ids.map((botId) => ({ botId, active: true, working: false })),
 				messages: [],
+				board: [],
 				ownerReadSeq: 0,
 				createdAt: now,
 				updatedAt: now,
@@ -583,6 +717,8 @@ export class MockRooms {
 			this.wake(r, msg);
 			return json(msg, 201);
 		}
+		if (rest === "board" || rest.startsWith("board/"))
+			return this.board(req, r, rest, m);
 		if (rest === "read" && m === "POST") {
 			const b = (await req.json()) as Partial<Schemas["RoomReadInput"]>;
 			const max = r.messages[r.messages.length - 1]?.seq ?? 0;

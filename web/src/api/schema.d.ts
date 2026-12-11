@@ -5848,6 +5848,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rooms/{id}/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+         * @description 已归档的房间也能读。不存在 → 404 `not_found`。
+         */
+        get: operations["getRoomBoard"];
+        /**
+         * 主人整体改写白板
+         * @description 正文去首尾空白后 0–4000 个字符（空即清空）；`baseVersion` 是改之前看到的版本。正文与当前相同时原样返回，
+         *     不产生新版本。白板已被改过（当前版本不是 `baseVersion`）→ 409 `board_conflict`；已归档 → 409 `room_archived`；
+         *     超长 → 400 `invalid_request`；不存在 → 404 `not_found`。成功后写一条系统行，广播 `rooms.changed` 与 `room.message`。
+         *     改白板不唤醒任何成员。
+         */
+        put: operations["putRoomBoard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/board/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+         * @description 不存在 → 404 `not_found`。
+         */
+        get: operations["listRoomBoardVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/board/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把白板恢复为某个旧版本的正文（作为新的一版）
+         * @description `version` 须是仍保留的版本（否则 404 `not_found`）；与当前正文相同时原样返回。冲突、归档与通知同 `putRoomBoard`。
+         */
+        post: operations["restoreRoomBoard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/computer": {
         parameters: {
             query?: never;
@@ -13416,6 +13492,11 @@ export interface components {
              * @description 主人读到的行号
              */
             ownerReadSeq: number;
+            /**
+             * Format: int64
+             * @description 白板的当前版本；0 = 从没写过
+             */
+            boardVersion: number;
             /** @description 归档时刻；省略 = 未归档 */
             archivedAt?: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -13504,6 +13585,54 @@ export interface components {
             audience?: components["schemas"]["RoomAudience"];
             card?: components["schemas"]["RoomCard"];
             createdAt: components["schemas"]["TimestampMs"];
+        };
+        /** @description 房间白板的一个版本：主人与成员 Bot 共同维护的 Markdown（结论、分工、待办） */
+        RoomBoard: {
+            /**
+             * Format: int64
+             * @description 版本号，房间内从 1 递增；0 = 从没写过（其余字段省略、正文为空）
+             */
+            version: number;
+            /** @description 正文（Markdown，至多 4000 个字符；空 = 清空了） */
+            text: string;
+            /**
+             * @description 写这一版的是主人还是成员 Bot
+             * @enum {string}
+             */
+            authorKind?: "owner" | "bot";
+            /** @description 写这一版的 Bot；主人写的省略 */
+            botId?: components["schemas"]["BotId"];
+            /**
+             * Format: int64
+             * @description 这一版是主人从哪一版恢复的；不是恢复的省略
+             */
+            restoredFrom?: number;
+            updatedAt?: components["schemas"]["TimestampMs"];
+        };
+        RoomBoardInput: {
+            /** @description 新的正文（去首尾空白后 0–4000 个字符，空即清空） */
+            text: string;
+            /**
+             * Format: int64
+             * @description 改之前看到的版本；与当前版本不一致 → 409 `board_conflict`
+             */
+            baseVersion: number;
+        };
+        RoomBoardRestore: {
+            /**
+             * Format: int64
+             * @description 要恢复的旧版本
+             */
+            version: number;
+            /**
+             * Format: int64
+             * @description 恢复之前看到的当前版本
+             */
+            baseVersion: number;
+        };
+        RoomBoardVersionList: {
+            /** @description 从新到旧，至多 20 版（含当前版本） */
+            items: components["schemas"]["RoomBoard"][];
         };
         /** @description 一行的受众（审计用）；判官跑完后补写 */
         RoomAudience: {
@@ -28032,6 +28161,110 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRoomBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前白板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putRoomBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomBoardInput"];
+            };
+        };
+        responses: {
+            /** @description 改后的白板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRoomBoardVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoardVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreRoomBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomBoardRestore"];
+            };
+        };
+        responses: {
+            /** @description 恢复后的白板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoard"];
+                };
             };
             default: components["responses"]["Error"];
         };

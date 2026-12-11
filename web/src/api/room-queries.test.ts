@@ -17,6 +17,7 @@ import {
 	type Room,
 	type RoomMessage,
 	roomKeys,
+	usePutRoomBoard,
 	useRealtimeRoomsSync,
 } from "./room-queries";
 
@@ -32,13 +33,31 @@ const line = (seq: number): RoomMessage => ({
 	createdAt: seq,
 });
 
+const roomOf = (p: Partial<Room>): Room => ({
+	id: ROOM,
+	shortId: "k3v9q2ma",
+	name: "发布前对齐",
+	createdBy: "owner",
+	members: [],
+	unread: 0,
+	seq: 0,
+	ownerReadSeq: 0,
+	boardVersion: 0,
+	createdAt: 0,
+	updatedAt: 0,
+	...p,
+});
+
 /** 服务端的全部行（从旧到新）；`GET messages` 从新到旧按 limit / cursor 切。 */
 let rows: RoomMessage[] = [];
 let calls: URL[] = [];
+/** `rooms/{id}/board` 的回应 */
+let boardReply: () => Response;
 
 beforeEach(() => {
 	rows = [];
 	calls = [];
+	boardReply = () => Response.json({ version: 0, text: "" });
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -52,6 +71,7 @@ beforeEach(() => {
 			}
 			if (url.pathname.endsWith("/read"))
 				return new Response(null, { status: 204 });
+			if (url.pathname.endsWith("/board")) return boardReply();
 			return Response.json({});
 		}),
 	);
@@ -117,20 +137,6 @@ describe("mergeRoomMessages / markRoomRead", () => {
 		expect(loaded(qc)).toEqual([3, 2, 1]);
 	});
 
-	const roomOf = (p: Partial<Room>): Room => ({
-		id: ROOM,
-		shortId: "k3v9q2ma",
-		name: "发布前对齐",
-		createdBy: "owner",
-		members: [],
-		unread: 0,
-		seq: 0,
-		ownerReadSeq: 0,
-		createdAt: 0,
-		updatedAt: 0,
-		...p,
-	});
-
 	it("已读：先在列表缓存里清掉未读，再 POST read", async () => {
 		const qc = new QueryClient();
 		const room = roomOf({ unread: 2, ownerReadSeq: 3, seq: 5 });
@@ -151,7 +157,7 @@ describe("mergeRoomMessages / markRoomRead", () => {
 });
 
 describe("useRealtimeRoomsSync", () => {
-	it("rooms.changed 带 roomId：该房间、列表与它的行失效；null：全部房间查询失效；room.message：补拉并让列表失效", async () => {
+	it("rooms.changed 带 roomId：该房间、列表、它的行与白板失效；null：全部房间查询失效；room.message：补拉并让列表失效", async () => {
 		const qc = seeded([1]);
 		const spy = vi.spyOn(qc, "invalidateQueries");
 		let changed: (id: string | undefined | null) => void = () => undefined;
@@ -175,6 +181,8 @@ describe("useRealtimeRoomsSync", () => {
 			roomKeys.room(ROOM),
 			roomKeys.lists,
 			roomKeys.messages(ROOM),
+			roomKeys.board(ROOM),
+			roomKeys.boardVersions(ROOM),
 		]);
 		spy.mockClear();
 		changed(null);
@@ -184,5 +192,59 @@ describe("useRealtimeRoomsSync", () => {
 		message(ROOM, 2);
 		expect(keys()).toEqual([roomKeys.room(ROOM), roomKeys.lists]);
 		await vi.waitFor(() => expect(loaded(qc)).toEqual([2, 1]));
+	});
+});
+
+describe("usePutRoomBoard", () => {
+	function setup() {
+		const qc = new QueryClient();
+		const room = roomOf({ boardVersion: 3 });
+		qc.setQueryData(roomKeys.room(ROOM), room);
+		qc.setQueryData(roomKeys.list(false), { rooms: [room] });
+		const spy = vi.spyOn(qc, "invalidateQueries");
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			createElement(QueryClientProvider, { client: qc }, children);
+		const { result } = renderHook(() => usePutRoomBoard(ROOM), { wrapper });
+		const keys = () => spy.mock.calls.map((c) => c[0]?.queryKey);
+		return { qc, result, keys };
+	}
+
+	it("写成功：白板缓存换成返回的版本，房间（单项与列表）的 boardVersion 跟上，版本列表失效", async () => {
+		boardReply = () =>
+			Response.json({
+				version: 4,
+				text: "结论",
+				authorKind: "owner",
+				updatedAt: 1,
+			} satisfies Schemas["RoomBoard"]);
+		const { qc, result, keys } = setup();
+		await result.current.mutateAsync({ text: "结论", baseVersion: 3 });
+		expect(qc.getQueryData(roomKeys.board(ROOM))).toMatchObject({
+			version: 4,
+			text: "结论",
+		});
+		expect(qc.getQueryData<Room>(roomKeys.room(ROOM))?.boardVersion).toBe(4);
+		expect(
+			qc.getQueryData<Schemas["RoomList"]>(roomKeys.list(false))?.rooms[0]
+				?.boardVersion,
+		).toBe(4);
+		expect(keys()).toContainEqual(roomKeys.boardVersions(ROOM));
+	});
+
+	it("409 board_conflict：白板与版本列表失效（好基于最新版继续），房间缓存不动", async () => {
+		boardReply = () =>
+			Response.json(
+				{ code: "board_conflict", message: "白板已被更新" },
+				{ status: 409 },
+			);
+		const { qc, result, keys } = setup();
+		await expect(
+			result.current.mutateAsync({ text: "草稿", baseVersion: 3 }),
+		).rejects.toMatchObject({ status: 409, code: "board_conflict" });
+		expect(keys()).toEqual([
+			roomKeys.board(ROOM),
+			roomKeys.boardVersions(ROOM),
+		]);
+		expect(qc.getQueryData<Room>(roomKeys.room(ROOM))?.boardVersion).toBe(3);
 	});
 });
