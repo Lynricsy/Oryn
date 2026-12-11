@@ -9,7 +9,7 @@
 ```bash
 # 来源一：GitHub Release v<版本> 与 GHCR（二进制已嵌入 Web UI，静态链接；发版流程见 desktop.md「发版」）
 sha256sum -c --ignore-missing oryn-server_<版本>_SHA256SUMS
-tar -xzf oryn-server_<版本>_linux-x64.tar.gz      # 解出 orynd orbd oryn gemini-rerank oryn-push-gateway omp；ARM64 用 linux-arm64
+tar -xzf oryn-server_<版本>_linux-x64.tar.gz      # 解出 orynd orbd oryn decision-rerank oryn-push-gateway omp；ARM64 用 linux-arm64
 sudo install -m 0755 oryn-server_<版本>_linux-x64/{orynd,oryn} /usr/local/bin/
 docker pull ghcr.io/lynricsy/oryn-orb:<版本>     # 多架构，与二进制同版本
 
@@ -468,7 +468,7 @@ orb 内的 git 请求经 orbd 的本机代理（`127.0.0.1:7811`）到达控制�
 
 ### AI 数据同意（App Store 5.1.2(i)）
 
-主人在「设置 → 隐私与数据」同意之前，orynd 不把数据发给任何第三方 AI 服务。接收方按当前配置推导（设置页列出的就是这些，id 规则在 `internal/aiconsent`）：模型上游 `model:<provider>@<主机>`（没有 baseUrl 也不在内置表里、以环境变量降级的 provider 是 `model:<provider>`）、记忆的嵌入 / 重排接口 `memory-embed:<主机>` / `memory-rerank:<主机>`、助手记忆的判断模型 `memory-decide:<主机>`，以及全局助手联网 `web:public`。本机、内网、链路本地、CGNAT 与单标签主机名上的上游不算第三方，不需要同意；本机的 `gemini-rerank` 适配器会把重排请求转给 Google，按 `memory-rerank:generativelanguage.googleapis.com` 判定。
+主人在「设置 → 隐私与数据」同意之前，orynd 不把数据发给任何第三方 AI 服务。接收方按当前配置推导（设置页列出的就是这些，id 规则在 `internal/aiconsent`）：模型上游 `model:<provider>@<主机>`（没有 baseUrl 也不在内置表里、以环境变量降级的 provider 是 `model:<provider>`）、记忆的嵌入 / 重排接口 `memory-embed:<主机>` / `memory-rerank:<主机>`、助手记忆的判断模型 `memory-decide:<主机>`，以及全局助手联网 `web:public`。本机、内网、链路本地、CGNAT 与单标签主机名上的上游不算第三方，不需要同意；本机的 `decision-rerank` 适配器按模型名把重排请求转给判断模型的官方上游：`gemini-decision-*` 按 `memory-rerank:generativelanguage.googleapis.com` 判定，`jev-*` 按 `memory-rerank:api.typesafe.ai` 判定。
 
 每个出站卡点在发出第一个字节之前现读同意记录（不缓存，同意与撤回对下一个请求立即生效）；没有同意、撤回之后、或出现了新的接收方（新的 provider、模型条目自带的新 `baseUrl` 主机）时一律拒绝：
 
@@ -1338,7 +1338,7 @@ bank 里已有记忆时，管理页的嵌入模型与维度只读。只有勾选
 
 **主题与注入**：每天一次主题整理，保留固定的「主人画像」，另有至多 12 个动态主题。主题生成时只读事实与 observation，不读其他主题（否则会照抄自己的旧内容）。助手启动时把主题（合计约 8,000 字）与最近 14 天的活动附在系统提示词末尾，按对话存快照，1 小时内重新拉起沿用快照。
 
-**判断模型接口**：`recall_memory` 先在 Hindsight 召回前 50 条（关掉 Hindsight 自带的重排），再交给判断模型逐条打 0–3 分：≥ 2.0 正常给出，1.5–2.0 标注「部分相关」，< 1.5 不给。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。没有配置、超时或返回 429 时，退回 Hindsight 的原始排序并标注「未经重排」，召回不会因此失败。
+**判断模型接口**：`recall_memory` 先在 Hindsight 召回前 50 条（关掉 Hindsight 自带的重排），再交给判断模型逐条打 0–3 分：≥ 2.0 正常给出，1.5–2.0 标注「部分相关」，< 1.5 不给。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注「未经重排」，召回不会因此失败。
 
 **成本**（2026-11-17 用主人 16 天的真实会话实测，抽取与主题模型为 `gemini-3.5-flash-lite`；按 token 计，价格以所用模型的发布价换算）：
 
@@ -1347,7 +1347,7 @@ bank 里已有记忆时，管理页的嵌入模型与维度只读。只有勾选
 | 回填 79 个会话（117 个文档、453 条记忆）：写入 + 整理 | 约 135 万 token |
 | 首次主题整理：一次 reflect + 9 个主题全量生成 | 约 293 万 token（每个主题约 31 万，输入约一半命中缓存） |
 | 之后的日常 | 只刷新有新事实的主题（增量），同一主题间隔不少于 20 小时，「主人画像」每周至少刷新一次 |
-| 每次 `recall_memory` 的判断模型重排（50 条候选） | 探查时按发布价约 $0.0008 |
+| 每次 `recall_memory` 的判断模型重排（50 条候选） | Gemini 探查时按发布价约 $0.0008；Jev 实测约 1.4 万输入 token，按发布价约 $0.0006 |
 
 24 小时与 7 天的用量在状态卡里按 Hindsight 的 `llm-requests` 统计显示。
 
@@ -1359,7 +1359,14 @@ ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_BANK=oryn-ow
   go test -tags ownermem_eval ./internal/ownermem/ -run Eval -v
 ```
 
-不带构建标签时 `go test ./...` 不运行它。
+换判断模型或改重排提示词时，先用不需要 Hindsight 的离线候选池对照（`internal/ownermem/testdata/eval/pools.json`，按设计文档的真实负例改写的合成数据）。判断模型地址缺省按模型名取官方地址：
+
+```bash
+ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_DECIDE_MODEL=jev-1.14.0 \
+  go test -tags ownermem_eval ./internal/ownermem/ -run EvalPools -v
+```
+
+不带构建标签时 `go test ./...` 不运行它们。
 
 ## 15. SSH 主机与控制面网关（M18）
 
@@ -1473,7 +1480,7 @@ ORYN_AGY_LIVE=1 ORYN_AGY_DIR=/var/lib/oryn-antigravity \
 
 artifact 帧（`a-<令牌>.oryn.ling.plus`）与发布页（`p-<slug>.oryn.ling.plus`）运行在不透明源里，CSP 用显式的自身源。改动帧响应头后在 `web/` 跑 `bun run probe:artifact-browser`：它用 WebKit 与 Chromium 打开真实的查看器、网页 artifact 与发布页（CI 的 go 任务也会跑）。只在 Chromium 里验证会漏掉 Safari 与 macOS / iOS App 的问题。
 
-升级流程：在 `/root/Oryn/src` 检出目标提交并放好与 `core/source.json` 哈希一致的 `build/core/x64/omp`，改 `ops/build-production.sh` 头部的提交、版本、基础镜像与目标镜像，运行它（只构建与离线冒烟，不碰运行中的服务）；再改 `ops/install-production.sh` 头部的版本与镜像并运行：停控制面与 provider，先把 `data/` 整目录归档、把 `bin/`、`lib/`、`etc/` 原样（保留属主、权限与 ACL）拷到 `backups/pre-<版本>/`，然后才改 `etc/provider.yaml` 的 `image` 并安装新产物，启动后数据库迁移随 orynd 自动执行。备份只收紧备份根目录（0700），里面的文件保持原权限：`gemini-rerank` 以动态非特权账号运行，拷回的二进制必须仍是 0755。
+升级流程：在 `/root/Oryn/src` 检出目标提交并放好与 `core/source.json` 哈希一致的 `build/core/x64/omp`，改 `ops/build-production.sh` 头部的提交、版本、基础镜像与目标镜像，运行它（只构建与离线冒烟，不碰运行中的服务）；再改 `ops/install-production.sh` 头部的版本与镜像并运行：停控制面与 provider，先把 `data/` 整目录归档、把 `bin/`、`lib/`、`etc/` 原样（保留属主、权限与 ACL）拷到 `backups/pre-<版本>/`，然后才改 `etc/provider.yaml` 的 `image` 并安装新产物，启动后数据库迁移随 orynd 自动执行。备份只收紧备份根目录（0700），里面的文件保持原权限：`decision-rerank` 以动态非特权账号运行，拷回的二进制必须仍是 0755。
 
 回滚：
 
@@ -1500,7 +1507,7 @@ systemctl start oryn-prod.service && systemctl restart oryn-prod-rerank.service 
 | Orb link TLS | `172.30.240.1:20433`，仅生产专用网桥可访问 |
 | 协调沙箱出站代理 | `18549`，由协调宿主按需在自己的网络命名空间内监听 |
 | Hindsight API | `127.0.0.1:22004` |
-| Gemini Decisions 重排适配器 | `127.0.0.1:27183/v1/rerank`，仅回环 |
+| 判断模型重排适配器（Gemini Decisions / TypeSafe Jev） | `127.0.0.1:27183/v1/rerank`，仅回环 |
 
 AliDNS 的 `oryn`、`oyrn`、`*.oryn` 均仅使用 default 线路 A 记录指向 `64.20.45.163`，TTL 600；不配置国内分流。1Panel 站点 12 承载主域名及通配域名，站点 13 承载别名。证书 5 覆盖三个名称，启用自动续期；面板每六小时检查，剩余有效期不足 30 天时续签并自动发布到绑定站点。部署时已演练一次重新签发和双站点自动发布。
 
@@ -1542,11 +1549,11 @@ curl --fail https://oryn.ling.plus/healthz
 
 记忆服务使用独立 Compose 项目 `oryn-prod-hindsight`：Hindsight 1.2.1 与 pgroonga / pgvector PostgreSQL。工程记忆 bank `oryn`、助手主人记忆 bank `oryn-owner` 共用 `gemini-embedding-2`，通过 Google 官方 OpenAI 兼容接口 `/v1beta/openai` 调用，固定 1536 维。切换时已停记忆 API、备份并执行全 schema `reembed`；即使事实表为空，也要迁移 mental model 等其它向量列。旧本地 Qwen 嵌入服务不再运行。助手记忆的全局开关保持原值，不因换模型自动开启。
 
-工程记忆使用 `gemini-decision-1` 重排。Hindsight 继续走已有 Cohere 兼容协议，中转目标为本机 `gemini-rerank` 适配器；适配器与助手记忆复用 `internal/geminidecision` 的原生 Decisions 客户端。助手记忆自己的判断模型也配置为 `gemini-decision-1`；它召回时关闭 Hindsight 重排，避免重复判定。
+工程记忆使用 `gemini-decision-1` 重排。Hindsight 继续走已有 Cohere 兼容协议，中转目标为本机 `decision-rerank` 适配器；适配器与助手记忆复用 `internal/decision` 的判断模型客户端。助手记忆自己的判断模型也配置为 `gemini-decision-1`；它召回时关闭 Hindsight 重排，避免重复判定。
 
-适配器只监听回环，固定调用 Google `/v1beta/decisions`，以动态非特权账号运行，不能读取控制面数据、配置、CLI 凭据或数据库目录。Google key 只由控制面从加密存储注入当前请求，再转换为 `x-goog-api-key`，适配器不落盘、不记录密钥或记忆正文、不跟随重定向、不重试。候选的 0–3 期望分映射为 0–1 分数，同分保持原序；缺分、越界或上游失败使整批明确失败，不返回伪造结果。Google 嵌入和判断请求按官方账户计费。
+适配器只监听回环，按模型名固定调用官方上游：`gemini-decision-*` 走 Google `/v1beta/decisions`（key 转换为 `x-goog-api-key`，不重试），`jev-*` 走 TypeSafe `/v1/systemone`（Bearer；按官方 SDK 默认策略对 408、429、5xx 至多重试 2 次、总预算 8 秒；候选按每块 100 条或 64 KiB 切块、至多 4 块并发），其他模型名直接 400。它以动态非特权账号运行，不能读取控制面数据、配置、CLI 凭据或数据库目录。key 只由控制面从加密存储注入当前请求，适配器不落盘、不记录密钥或记忆正文、不跟随重定向。候选的 0–3 期望分映射为 0–1 分数，同分保持原序；缺分、越界或上游失败使整批明确失败，不返回伪造结果。Google 嵌入和判断请求按官方账户计费。
 
-`gemini-rerank` 随 `make build` 生成，通用 systemd 模板在 `deploy/systemd/oryn-gemini-rerank.service`；本机实际单元位于 `/root/Oryn/systemd/oryn-prod-rerank.service`。适配器无上游地址参数，不能用来代理任意 URL。Hindsight 的管理页会显示 Cohere 兼容传输与实际模型名 `gemini-decision-1`，并非调用 Cohere 的模型。
+`decision-rerank` 随 `make build` 生成，通用 systemd 模板在 `deploy/systemd/oryn-decision-rerank.service`；本机实际单元位于 `/root/Oryn/systemd/oryn-prod-rerank.service`。适配器无上游地址参数，不能用来代理任意 URL。它原名 `gemini-rerank`，改名后升级时要把本机单元的 `ExecStart` 改成新的 `decision-rerank` 路径、删掉旧二进制，再 `systemctl daemon-reload` 并重启 `oryn-prod-rerank.service`；监听地址不变，Hindsight 与记忆中转的配置都不用动。Hindsight 的管理页会显示 Cohere 兼容传输与实际模型名 `gemini-decision-1`，并非调用 Cohere 的模型。
 
 Hindsight API 的健康检查直接访问容器内 `/health/ready`，`dc up --wait` 会等待迁移与数据库连接就绪，不只检查进程是否运行。模型协议、嵌入维度和重排方式统一由管理页生成的 `.env` 提供，不在 Compose 中固定覆盖，避免后续换模型时出现配置不一致。
 

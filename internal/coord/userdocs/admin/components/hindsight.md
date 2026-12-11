@@ -153,7 +153,7 @@ dc run --rm --no-deps -v /var/backups/oryn:/backups:ro api hindsight-admin resto
 
 在「设置 → 记忆」的「助手记忆」里打开开关，填写你的名字与别名。它们写进 bank 的抽取说明，抽取时统一写成“主人”；别名填不全时，同一个人会被拆成两个实体。首次开启回填最近 30 天内有活动的对话与线程，进度显示在状态卡里。
 
-`recall_memory` 先在 Hindsight 召回前 50 条，再交给判断模型逐条打分。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。没有配置、超时或返回 429 时，退回 Hindsight 的原始排序并标注为未经重排，召回不会因此失败。
+`recall_memory` 先在 Hindsight 召回前 50 条，再交给判断模型逐条打分。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注为未经重排，召回不会因此失败。
 
 写入的时机、内容与主题整理见[主人记忆](skill://oryn-docs/guide/assistant/owner-memory.md)。24 小时与 7 天的用量在状态卡里显示。下表是一次实测的成本（2026-11-17 用 16 天的真实会话测得，抽取与主题模型为 `gemini-3.5-flash-lite`，按 token 计）：
 
@@ -162,7 +162,7 @@ dc run --rm --no-deps -v /var/backups/oryn:/backups:ro api hindsight-admin resto
 | 回填 79 个会话（117 个文档、453 条记忆）：写入 + 整理 | 约 135 万 token |
 | 首次主题整理：一次 reflect + 9 个主题全量生成 | 约 293 万 token |
 | 之后的日常 | 只刷新有新事实的主题，同一主题间隔不少于 20 小时，主人画像主题每周至少刷新一次 |
-| 每次 `recall_memory` 的判断模型重排（50 条候选） | 按发布价约 $0.0008 |
+| 每次 `recall_memory` 的判断模型重排（50 条候选） | Gemini 按发布价约 $0.0008；Jev 约 1.4 万输入 token，按发布价（$0.042 / 百万输入 token）约 $0.0006 |
 
 ## 限制
 

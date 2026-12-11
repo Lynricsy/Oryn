@@ -24,7 +24,7 @@
 | `orynd` | 控制面 |
 | `orbd` | 环境内守护进程；`--runner` 模式接入个人机器 |
 | `oryn` | 命令行客户端与宿主机 Provider 执行器 |
-| `gemini-rerank` | 把 Hindsight 的 Cohere 重排请求转换为 Gemini Decisions 请求的适配器 |
+| `decision-rerank` | 把 Hindsight 的 Cohere 重排请求转换为判断模型请求的适配器：`gemini-decision-*` 转给 Gemini Decisions，`jev-*` 转给 TypeSafe Jev |
 | `oryn-push-gateway` | 自建推送网关，见[移动推送与自建推送网关](skill://oryn-docs/admin/components/push-gateway.md) |
 | `oryn-push-gateway.service` | 推送网关的 systemd 单元 |
 | `omp` | 钉定版本的 Oryn Core，供[协调宿主](skill://oryn-docs/admin/components/coordinator.md)使用，已按 `core/source.json` 校验 |

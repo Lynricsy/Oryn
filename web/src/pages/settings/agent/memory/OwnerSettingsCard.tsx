@@ -2,7 +2,7 @@
  * 「助手记忆」的设置（M17 R18）：助手记忆开关、主人的名字与别名（`OwnerSettingsCard`，放在「助手记忆」分组里），
  * 判断模型接口（`OwnerDecideCard`，单独一组）。
  * 开关即改即存（沿用已保存的名字）；名字与别名改完点「保存」。名字写入时一律归为「主人」，最多 16 个、每个不超过 64 字。
- * 判断模型（Google Decisions API，用于召回重排）的 key 只写不读：只显示是否已设置，留空保存 = 保留原 key，可单独清除；
+ * 判断模型（召回重排：Google Gemini Decisions 或 TypeSafe Jev，服务端按模型名认协议）的 key 只写不读：只显示是否已设置，留空保存 = 保留原 key，可单独清除；
  * 删除接口后召回改按 RRF 顺序给出并标注未经重排。
  */
 import { type ReactNode, useEffect, useState } from "react";
@@ -37,6 +37,23 @@ export const OWNER_NAME_MAX_CHARS = 64;
 export const DEFAULT_DECIDE_BASE_URL =
 	"https://generativelanguage.googleapis.com";
 export const DEFAULT_DECIDE_MODEL = "gemini-decision-1";
+/**
+ * 判断模型的预设：只填入地址与模型，不保存。Jev 写固定版本号：服务端的分档阈值按版本标定，别名 `jev-latest` 会随发版变。
+ */
+export const DECIDE_PRESETS = [
+	{
+		id: "gemini",
+		label: "Google Gemini Decisions",
+		baseUrl: DEFAULT_DECIDE_BASE_URL,
+		model: DEFAULT_DECIDE_MODEL,
+	},
+	{
+		id: "jev",
+		label: "TypeSafe Jev",
+		baseUrl: "https://api.typesafe.ai",
+		model: "jev-1.14.0",
+	},
+] as const;
 
 /** 「助手记忆」分组的内容：开关一行 + 名字与别名面板。 */
 export function OwnerSettingsCard({
@@ -244,6 +261,25 @@ export function OwnerDecideCard({
 							? t("memoryPage.owner.decide.configuredHint")
 							: t("memoryPage.owner.decide.unsetHint")}
 					</p>
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="text-[12.5px] text-muted">
+							{t("memoryPage.owner.decide.presets")}
+						</span>
+						{DECIDE_PRESETS.map((p) => (
+							<Button
+								key={p.id}
+								size="sm"
+								variant="ghost"
+								disabled={busy}
+								onClick={() => {
+									setBaseUrl(p.baseUrl);
+									setModel(p.model);
+								}}
+							>
+								{p.label}
+							</Button>
+						))}
+					</div>
 					<FormField label={t("memoryPage.owner.decide.baseUrl")}>
 						{(p) => (
 							<TextInput

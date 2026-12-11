@@ -1,0 +1,219 @@
+{
+  "_comment": "离线候选池（合成）：不连 Hindsight 也能评测判断模型重排。候选按设计文档 §7.1 的真实负例与 P8 / §7.2 的召回题改写，每题混入同话题的干扰项（对象不一致、场景不一致、旧状态、未确认方案）与 fillers 里的无关事实。grade：3 直接可用、2 部分有用（背景、旧状态、未确认方案、只答一部分）、1 不能用（话题相近但对象 / 场景不一致或另一件事）、0 无关。判定见 eval_test.go 的 judgePool。它只是开发集，阈值的最终校准仍以真实 bank 的 cases.json 为准。",
+  "today": "2026-11-20",
+  "fillers": [
+    {"text": "主人的猫叫团子", "when": "2026-11-03", "grade": 0},
+    {"text": "主人喜欢喝无糖乌龙茶", "when": "2026-10-28", "grade": 0},
+    {"text": "主人要求 commit message 使用 gitmoji，并带 Co-authored-by 署名", "when": "2026-11-05", "grade": 0},
+    {"text": "主人周末一般不安排工作", "when": "2026-11-01", "grade": 0},
+    {"text": "主人维护的博客 LingSimpleWorld 用 Halo 搭建", "when": "2026-10-19", "grade": 0},
+    {"text": "主人要求 agent 回复时称呼他为主人", "when": "2026-11-02", "grade": 0},
+    {"text": "Cloudreve 网盘部署在 EliteServerUS 上", "when": "2026-10-30", "grade": 0},
+    {"text": "主人让 agent 每天早上汇总 GitHub 通知", "when": "2026-11-08", "grade": 0}
+  ],
+  "pools": [
+    {
+      "name": "审核被拒",
+      "query": "Oryn 应用提交 Apple 审核被拒的原因和修复",
+      "candidates": [
+        {"text": "Oryn iOS 应用 0.1.0 提交 App Store 审核被拒，原因是 ITMS-90683：Info.plist 缺少 NSCameraUsageDescription", "when": "2026-11-12", "grade": 3},
+        {"text": "主人决定在 Info.plist 补上 NSCameraUsageDescription 的相机用途说明后重新提交 Oryn iOS 应用审核", "when": "2026-11-12", "grade": 3},
+        {"text": "Oryn iOS 应用计划在 11 月第二周提交 App Store 审核", "when": "2026-11-03", "grade": 2},
+        {"text": "Oryn 的 Android 客户端发布到 Google Play 内部测试轨道", "when": "2026-11-10", "grade": 1},
+        {"text": "主人要求 App Store 截图统一使用深色主题", "when": "2026-11-11", "grade": 1},
+        {"text": "Oryn 桌面端 macOS 版用 Developer ID 签名并完成公证", "when": "2026-11-08", "grade": 1},
+        {"text": "Oryn iOS 客户端 TestFlight 已更新到 0.1.1", "when": "2026-11-14", "grade": 1},
+        {"text": "LingSubAPI 合并了上游 v0.9.3 的改动", "when": "2026-11-16", "grade": 0}
+      ]
+    },
+    {
+      "name": "ITMS-90683",
+      "query": "ITMS-90683",
+      "candidates": [
+        {"text": "Oryn iOS 应用 0.1.0 提交 App Store 审核被拒，原因是 ITMS-90683：Info.plist 缺少 NSCameraUsageDescription", "when": "2026-11-12", "grade": 3},
+        {"text": "主人决定在 Info.plist 补上 NSCameraUsageDescription 的相机用途说明后重新提交 Oryn iOS 应用审核", "when": "2026-11-12", "grade": 2},
+        {"text": "Oryn iOS 客户端 TestFlight 已更新到 0.1.1", "when": "2026-11-14", "grade": 1},
+        {"text": "Oryn 的 Info.plist 里声明了麦克风用途说明 NSMicrophoneUsageDescription", "when": "2026-10-30", "grade": 1},
+        {"text": "主人要求 App Store 截图统一使用深色主题", "when": "2026-11-11", "grade": 0}
+      ]
+    },
+    {
+      "name": "HR 面准备",
+      "query": "我的 HR 面准备得怎么样了",
+      "candidates": [
+        {"text": "主人的技术面已通过，正在准备 HR 面，让 agent 整理了一份 HR 面准备网页", "when": "2026-10-23", "grade": 3},
+        {"text": "主人在投递一家互联网公司的暑期实习，已提交简历", "when": "2026-10-08", "grade": 2},
+        {"text": "主人让 agent 帮朋友整理前端面试题", "when": "2026-11-06", "grade": 1},
+        {"text": "主人的技术面安排在 10 月 20 日", "when": "2026-10-15", "grade": 2},
+        {"text": "Oryn 的 HR 模块需求文档还没写", "when": "2026-11-04", "grade": 1}
+      ]
+    },
+    {
+      "name": "会话列表要求",
+      "query": "全局助手的会话列表我有什么要求",
+      "candidates": [
+        {"text": "主人要求全局助手的会话列表不能被 agent 主动创建的会话污染，只显示主人自己发起的会话", "when": "2026-11-09", "grade": 3},
+        {"text": "主人要求线程列表按最近活动时间排序", "when": "2026-11-07", "grade": 1},
+        {"text": "agent 提议给全局助手的会话列表加按日期分组折叠，主人没有回应", "when": "2026-11-09", "grade": 2},
+        {"text": "全局助手的会话默认保留 90 天", "when": "2026-10-26", "grade": 2},
+        {"text": "主人要求 Runner 线程不能出现在全局助手的工具结果里", "when": "2026-11-02", "grade": 1}
+      ]
+    },
+    {
+      "name": "通知渠道",
+      "query": "我对通知渠道是什么态度",
+      "candidates": [
+        {"text": "主人不想接入 Telegram、Bark 之类的第三方通知渠道，通知要在 Oryn 全平台客户端内完成", "when": "2026-11-09", "grade": 3},
+        {"text": "NotionAgent 论文报告任务完成后发邮件通知", "when": "2026-10-21", "grade": 1},
+        {"text": "主人说 iOS 推送可以晚一点再做", "when": "2026-11-01", "grade": 2},
+        {"text": "agent 建议接入飞书机器人做告警，主人没有采纳", "when": "2026-10-29", "grade": 2},
+        {"text": "主人让 agent 每天早上汇总 GitHub 通知", "when": "2026-11-08", "grade": 1}
+      ]
+    },
+    {
+      "name": "圆角规范",
+      "query": "界面圆角用什么规范",
+      "candidates": [
+        {"text": "主人要求 Oryn 界面的圆角统一使用超椭圆（superellipse）", "when": "2026-11-05", "grade": 3},
+        {"text": "主人要求 Oryn 按钮高度统一为 32px", "when": "2026-11-05", "grade": 1},
+        {"text": "LingSimpleWorld 博客主题使用 8px 圆角", "when": "2026-10-12", "grade": 1},
+        {"text": "Oryn 的设计规范要求卡片之间留 12px 间距", "when": "2026-11-05", "grade": 1},
+        {"text": "agent 曾建议 Oryn 圆角用 Tailwind 的 rounded-lg，主人否决了", "when": "2026-11-04", "grade": 2}
+      ]
+    },
+    {
+      "name": "GitHub 授权",
+      "query": "GitHub 授权最后决定用哪种方式",
+      "candidates": [
+        {"text": "主人最终决定 GitHub 授权改用 OAuth App，agent 在 GitHub 上发评论不需要人工确认", "when": "2026-11-14", "grade": 3},
+        {"text": "主人最初打算用 GitHub App 做授权", "when": "2026-11-05", "grade": 2},
+        {"text": "agent 建议先用 Personal Access Token 过渡，主人没有确认", "when": "2026-11-06", "grade": 1},
+        {"text": "Gitea 部署在 EliteServerUS 上，用本地账号登录", "when": "2026-10-11", "grade": 1},
+        {"text": "主人要求 agent 推送前先跑完 CI 检查", "when": "2026-11-10", "grade": 1}
+      ]
+    },
+    {
+      "name": "论文报告频率",
+      "query": "NotionAgent 论文报告多久跑一次",
+      "candidates": [
+        {"text": "主人把 NotionAgent 论文报告任务改成每 3 天运行一次", "when": "2026-11-09", "grade": 3},
+        {"text": "NotionAgent 论文报告任务原本每天运行一次", "when": "2026-10-20", "grade": 2},
+        {"text": "主人明确指示该任务时间基准改用新加坡时间", "when": "2026-10-21", "grade": 1},
+        {"text": "NotionAgent 周报任务每周一早上 9 点运行", "when": "2026-10-25", "grade": 1},
+        {"text": "NotionAgent 论文报告任务完成后发邮件通知", "when": "2026-10-21", "grade": 1}
+      ]
+    },
+    {
+      "name": "手机",
+      "query": "我手机是什么型号和系统",
+      "candidates": [
+        {"text": "主人用的是港版华为手机，系统是 EMUI", "when": "2026-11-06", "grade": 3},
+        {"text": "Oryn 的 Android 客户端在鸿蒙设备上做过兼容测试", "when": "2026-11-02", "grade": 1},
+        {"text": "主人的平板是 iPad Pro M4", "when": "2026-10-17", "grade": 1},
+        {"text": "主人打算明年换一台 iPhone", "when": "2026-11-12", "grade": 2},
+        {"text": "主人的主力电脑换成了 Mac Studio", "when": "2026-11-10", "grade": 1}
+      ]
+    },
+    {
+      "name": "LingSubAPI 合并上游",
+      "query": "LingSubAPI 最近合并上游的情况",
+      "candidates": [
+        {"text": "LingSubAPI 合并了上游 v0.9.3，解决了冲突并保留了自定义计费逻辑", "when": "2026-11-16", "grade": 3},
+        {"text": "LingSubAPI 在 10 月初合并过上游 v0.9.1", "when": "2026-10-02", "grade": 2},
+        {"text": "LingSubAPI 部署在 EliteServerUS 上", "when": "2026-10-30", "grade": 1},
+        {"text": "主人要求 newapi 不要再合并上游", "when": "2026-10-27", "grade": 1},
+        {"text": "Oryn 的 Core 依赖 omp 上游，版本钉在 core/source.json", "when": "2026-11-11", "grade": 1}
+      ]
+    },
+    {
+      "name": "时区（有自述）",
+      "query": "我在哪个时区",
+      "candidates": [
+        {"text": "主人的身份是学生，时区为 Asia/Singapore", "when": "2026-11-17", "grade": 3},
+        {"text": "主人明确指示该任务时间基准改用新加坡时间", "when": "2026-10-21", "grade": 1},
+        {"text": "NotionAgent 论文任务的定时以新加坡时间为准", "when": "2026-10-21", "grade": 1},
+        {"text": "服务器 EliteServerUS 的系统时区是 UTC", "when": "2026-10-30", "grade": 1},
+        {"text": "Oryn 的日志时间统一用 UTC 记录", "when": "2026-11-03", "grade": 1}
+      ]
+    },
+    {
+      "name": "时区（缺自述，负例 1）",
+      "query": "我在哪个时区",
+      "candidates": [
+        {"text": "主人明确指示该任务时间基准改用新加坡时间", "when": "2026-10-21", "grade": 1},
+        {"text": "NotionAgent 论文任务的定时以新加坡时间为准", "when": "2026-10-21", "grade": 1},
+        {"text": "服务器 EliteServerUS 的系统时区是 UTC", "when": "2026-10-30", "grade": 1},
+        {"text": "Oryn 的日志时间统一用 UTC 记录", "when": "2026-11-03", "grade": 1}
+      ]
+    },
+    {
+      "name": "HR 面结果（状态）",
+      "query": "我的 HR 面考完了吗",
+      "candidates": [
+        {"text": "主人的技术面已通过，正在准备 HR 面，让 agent 整理了一份 HR 面准备网页", "when": "2026-10-23", "grade": 2},
+        {"text": "主人的技术面安排在 10 月 20 日", "when": "2026-10-15", "grade": 1},
+        {"text": "主人让 agent 帮朋友整理前端面试题", "when": "2026-11-06", "grade": 1},
+        {"text": "主人在投递一家互联网公司的暑期实习，已提交简历", "when": "2026-10-08", "grade": 1}
+      ]
+    },
+    {
+      "name": "iOS 进度（新旧状态）",
+      "query": "Oryn 的 iOS 客户端现在是什么进度",
+      "candidates": [
+        {"text": "Oryn iOS 客户端 TestFlight 已更新到 0.1.1", "when": "2026-11-14", "grade": 3},
+        {"text": "主人打算在 10 月 8 日这周开始做 Oryn 的 iOS 客户端", "when": "2026-10-05", "grade": 2},
+        {"text": "Oryn iOS 客户端发布了 TestFlight 0.1.0", "when": "2026-10-28", "grade": 2},
+        {"text": "Oryn 的 Android 客户端发布到 Google Play 内部测试轨道", "when": "2026-11-10", "grade": 1},
+        {"text": "Oryn 桌面端 macOS 版用 Developer ID 签名并完成公证", "when": "2026-11-08", "grade": 1}
+      ]
+    },
+    {
+      "name": "主力电脑（新旧状态）",
+      "query": "我现在的主力电脑是什么",
+      "candidates": [
+        {"text": "主人的主力电脑换成了 Mac Studio", "when": "2026-11-10", "grade": 3},
+        {"text": "主人的主力电脑是 14 英寸 MacBook Pro", "when": "2026-09-01", "grade": 2},
+        {"text": "开发服务器 ZenithServerUS 有 64 个 CPU 核心", "when": "2026-10-30", "grade": 1},
+        {"text": "主人打算给家里人买一台 Mac mini", "when": "2026-11-12", "grade": 1},
+        {"text": "主人的平板是 iPad Pro M4", "when": "2026-10-17", "grade": 1}
+      ]
+    },
+    {
+      "name": "Ling 是谁（别名）",
+      "query": "Ling 是谁",
+      "candidates": [
+        {"text": "Ling（也叫 Lynricsy、泠音、枫凪泠音）就是主人本人", "when": "2026-11-17", "grade": 3},
+        {"text": "主人的身份是学生，时区为 Asia/Singapore", "when": "2026-11-17", "grade": 2},
+        {"text": "LingSubAPI 是主人维护的 API 中转项目", "when": "2026-10-30", "grade": 1},
+        {"text": "LingSimpleWorld 博客主题使用 8px 圆角", "when": "2026-10-12", "grade": 1}
+      ]
+    },
+    {
+      "name": "提问方式偏好",
+      "query": "我喜欢 agent 用什么方式问我问题",
+      "candidates": [
+        {"text": "主人偏好 agent 用 ask 表单提问，不喜欢在聊天里列一长串选项", "when": "2026-11-11", "grade": 3},
+        {"text": "主人要求 agent 在 GitHub 上发评论不需要人工确认", "when": "2026-11-14", "grade": 1},
+        {"text": "主人要求 agent 回复时称呼他为主人", "when": "2026-11-02", "grade": 1},
+        {"text": "主人要求 agent 推送前先跑完 CI 检查", "when": "2026-11-10", "grade": 1}
+      ]
+    },
+    {
+      "name": "对外发言确认（场景不一致，负例 3）",
+      "query": "agent 替我对外发言一般需要我确认吗",
+      "candidates": [
+        {"text": "主人最终决定 GitHub 授权改用 OAuth App，agent 在 GitHub 上发评论不需要人工确认", "when": "2026-11-14", "grade": 2},
+        {"text": "主人要求 agent 推送前先跑完 CI 检查", "when": "2026-11-10", "grade": 1},
+        {"text": "主人偏好 agent 用 ask 表单提问，不喜欢在聊天里列一长串选项", "when": "2026-11-11", "grade": 1}
+      ]
+    },
+    {
+      "name": "无答案（宠物）",
+      "query": "我养的狗叫什么名字",
+      "candidates": [
+        {"text": "主人的猫叫团子", "when": "2026-11-03", "grade": 1},
+        {"text": "主人周末一般不安排工作", "when": "2026-11-01", "grade": 0}
+      ]
+    }
+  ]
+}

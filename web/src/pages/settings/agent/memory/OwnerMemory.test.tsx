@@ -235,6 +235,27 @@ describe("助手记忆分区", () => {
 			apiKey: "",
 		});
 	});
+
+	it("判断模型预设只填地址与模型，保存后按 TypeSafe Jev 提交", async () => {
+		const section = await ownerSection();
+		const form = within(section).getByTestId("owner-decide-form");
+		const [baseUrl, model] = Array.from(form.querySelectorAll("input"));
+		fireEvent.click(within(form).getByRole("button", { name: "TypeSafe Jev" }));
+		expect(baseUrl).toHaveValue("https://api.typesafe.ai");
+		expect(model).toHaveValue("jev-1.14.0");
+		expect(
+			requests.filter((r) => r.path === "/api/v1/owner-memory/decide-endpoint"),
+		).toHaveLength(0);
+		fireEvent.click(
+			within(form).getByRole("button", { name: T("common.save") }),
+		);
+		await waitFor(() =>
+			expect(lastBody("PUT", "/api/v1/owner-memory/decide-endpoint")).toEqual({
+				baseUrl: "https://api.typesafe.ai",
+				model: "jev-1.14.0",
+			}),
+		);
+	});
 });
 
 describe("OwnerFactsCard", () => {

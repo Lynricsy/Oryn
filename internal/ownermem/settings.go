@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -127,6 +128,13 @@ func (s *Service) PutDecideEndpoint(ctx context.Context, in apigen.OwnerMemoryDe
 			key = nil
 		} else if key, err = s.cfg.Box.Seal(decideKeyAAD, []byte(*in.APIKey)); err != nil {
 			return apigen.OwnerMemorySettings{}, err
+		}
+	} else if len(key) > 0 && st.DecideBaseUrl != nil && st.DecideModel != nil {
+		// 旧 key 只能留给同一个接收方：换到另一家（Google → TypeSafe，或本机 → 第三方）时省略 key 会把它发给新的接收方
+		before, _ := aiconsent.EndpointRecipient(aiconsent.PrefixMemoryDecide, *st.DecideBaseUrl, *st.DecideModel)
+		after, _ := aiconsent.EndpointRecipient(aiconsent.PrefixMemoryDecide, base, model)
+		if before != after {
+			return apigen.OwnerMemorySettings{}, errInvalid("接口地址或模型换到了另一个接收方，旧 key 不会带过去：请重新填写 key")
 		}
 	}
 	if err := s.cfg.Q.SetOwnerMemoryDecide(ctx, db.SetOwnerMemoryDecideParams{
