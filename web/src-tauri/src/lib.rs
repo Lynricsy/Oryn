@@ -461,13 +461,17 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     // 已配对时把凭据读取与 app_session 网络往返和 WebView 初始化并行（T1/T2），WebView 就绪瞬间即可直接 navigate。
     // 状态切到 Connecting 必须在 Desktop 交给 Tauri（manage）之前同步完成：连接页的 launcher_state 只能在那之后拿到锁，
     // 首个快照必是启动画面，不会读到初始的 Connect 而闪出连接表单。网络请求留到下面的任务里发。
-    let skip_prefetch = cfg!(all(debug_assertions, target_os = "ios"))
-        && std::env::var_os("ORYN_E2E_URL").is_some();
-    let begun = if skip_prefetch {
+    // CI 的端到端检查（仅 debug 构建，见 mobile::e2e_url）：有地址时不预取，WebView 就绪后直接打开它
+    #[cfg(debug_assertions)]
+    let e2e = mobile::e2e_url(&handle);
+    #[cfg(debug_assertions)]
+    let begun = if e2e.is_some() {
         None
     } else {
         core.begin_prefetch()
     };
+    #[cfg(not(debug_assertions))]
+    let begun = core.begin_prefetch();
     let d = Arc::new(Desktop::new(core, nav, false, version));
     app.manage(d.clone());
     // 分享出去的暂存区（Android 上 app_cache_dir 就是 `context.cacheDir`，与 FileProvider 的 cache-path 一致）
@@ -517,9 +521,10 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
             Some((req.gen, req.server, res))
         };
         let (_, prefetched) = tokio::join!(start.webview_up.wait(), prefetch_fut);
-        // CI 的端到端检查（仅 debug 构建；没设 ORYN_E2E_URL 时立即返回）：mock Web UI 当作已配对的服务器直接打开
-        #[cfg(all(debug_assertions, target_os = "ios"))]
-        if mobile::e2e_open(&start).await {
+        // CI 的端到端检查：mock Web UI 当作已配对的服务器直接打开
+        #[cfg(debug_assertions)]
+        if let Some(url) = e2e {
+            mobile::e2e_open(&start, &url).await;
             return;
         }
         if let Some((gen, server, res)) = prefetched {

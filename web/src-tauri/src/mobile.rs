@@ -821,35 +821,53 @@ mod ios {
             Err(e) => fail(e.to_string()),
         }
     }
-
-    /// CI 用（仅 debug 构建）：环境变量 `ORYN_E2E_URL=<http(s) 地址>` 时不读令牌、不配对，
-    /// 把它当作已配对服务器的页面打开（[`crate::session::Core::open_unpaired`]：与生产相同的 `open_remote`，
-    /// 远程能力与 `MOBILE_HOST_PERMISSIONS` 照常注入），结果记到事件日志 `e2e.open`。返回是否接管了启动。
-    #[cfg(debug_assertions)]
-    pub async fn e2e_open(d: &crate::host::Desktop) -> bool {
-        let Ok(raw) = std::env::var("ORYN_E2E_URL") else {
-            return false;
-        };
-        let res = match tauri::Url::parse(&raw) {
-            Ok(u) if matches!(u.scheme(), "http" | "https") => {
-                let origin = u.origin().ascii_serialization();
-                d.core.lock().await.open_unpaired(&origin, u.as_str())
-            }
-            _ => Err("ORYN_E2E_URL is not an http(s) URL".to_string()),
-        };
-        let ok = res.is_ok();
-        eventlog::log(
-            "e2e.open",
-            json!({"url": raw, "ok": ok, "error": res.err()}),
-        );
-        true
-    }
 }
 
 #[cfg(all(debug_assertions, target_os = "ios"))]
-pub use ios::{e2e_open, header_demo};
+pub use ios::header_demo;
 #[cfg(target_os = "ios")]
 pub use ios::{header_reset, listen as listen_ios, rail_reset, sink_reset, tab_bar_reset};
+
+/// Android 调试构建的端到端地址文件（应用缓存目录下；CI 冒烟 `ci/android-smoke.sh` 以 `run-as` 写入）。
+#[cfg(all(debug_assertions, target_os = "android"))]
+const E2E_URL_FILE: &str = "e2e-url";
+
+/// CI 用（仅 debug 构建）：端到端检查要直接打开的地址；没有时返回 `None`，启动照常。
+/// iOS 读环境变量 `ORYN_E2E_URL`（`simctl` / XCUITest 传入）；Android 的 `am start` 传不了环境变量，
+/// 读应用缓存目录（`context.cacheDir`）里的 [`E2E_URL_FILE`]，内容是一行地址。
+#[cfg(debug_assertions)]
+pub fn e2e_url(app: &AppHandle) -> Option<String> {
+    #[cfg(target_os = "ios")]
+    let raw = {
+        let _ = app;
+        std::env::var("ORYN_E2E_URL").ok()
+    };
+    #[cfg(target_os = "android")]
+    let raw = {
+        let dir = app.path().app_cache_dir().ok()?;
+        std::fs::read_to_string(dir.join(E2E_URL_FILE)).ok()
+    };
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// CI 用（仅 debug 构建）：不读令牌、不配对，把 [`e2e_url`] 给的地址当作已配对服务器的页面打开
+/// （[`crate::session::Core::open_unpaired`]：与生产相同的 `open_remote`，远程能力与 `MOBILE_HOST_PERMISSIONS` 照常注入），
+/// 结果记到事件日志 `e2e.open`。只收 http(s)。
+#[cfg(debug_assertions)]
+pub async fn e2e_open(d: &Desktop, raw: &str) {
+    let res = match tauri::Url::parse(raw) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") => {
+            let origin = u.origin().ascii_serialization();
+            d.core.lock().await.open_unpaired(&origin, u.as_str())
+        }
+        _ => Err("e2e url is not an http(s) URL".to_string()),
+    };
+    let ok = res.is_ok();
+    eventlog::log(
+        "e2e.open",
+        json!({"url": raw, "ok": ok, "error": res.err()}),
+    );
+}
 
 // ---------------------------------------------------------------- Android 原生插件
 
