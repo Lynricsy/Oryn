@@ -448,23 +448,59 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		expect(screen.getByText(i18n.t("deskPanel.watching"))).toBeInTheDocument();
 	});
 
-	it("全屏：对舞台 requestFullscreen；不支持时退到面板最大化", async () => {
+	it("全屏：对整个面板 requestFullscreen、键盘锁不锁 Esc；全屏中按钮退出全屏；被拒绝时退到面板最大化", async () => {
 		const { threadId } = setup(READY);
 		mount(threadId);
-		const stage = screen.getByTestId("desktop-stage");
-		const req = vi.fn().mockResolvedValue(undefined);
-		stage.requestFullscreen = req;
-		await act(async () => {
-			fireEvent.click(screen.getByTestId("desktop-fullscreen"));
+		const panel = screen.getByTestId("desktop-panel");
+		let fsEl: Element | null = null;
+		const fire = (el: Element | null) => {
+			fsEl = el;
+			document.dispatchEvent(new Event("fullscreenchange"));
+		};
+		Object.defineProperty(document, "fullscreenElement", {
+			configurable: true,
+			get: () => fsEl,
 		});
-		expect(req).toHaveBeenCalled();
-		expect(uiStore.getState().panelMax).toBe(false);
+		const lock = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "keyboard", {
+			configurable: true,
+			value: { lock, unlock: vi.fn() },
+		});
+		const exit = vi.fn(async () => fire(null));
+		document.exitFullscreen = exit;
+		const req = vi.fn(async () => fire(panel));
+		panel.requestFullscreen = req;
+		try {
+			const button = screen.getByTestId("desktop-fullscreen");
+			await act(async () => {
+				fireEvent.click(button);
+			});
+			expect(req).toHaveBeenCalledTimes(1);
+			const codes = lock.mock.calls[0]?.[0] as string[];
+			expect(codes).toContain("KeyW");
+			expect(codes).not.toContain("Escape");
+			expect(codes).not.toContain("F11");
+			expect(panel).toHaveAttribute("data-fullscreen");
+			expect(button).toHaveAccessibleName(i18n.t("deskPanel.exitFullscreen"));
+			expect(uiStore.getState().panelMax).toBe(false);
 
-		req.mockRejectedValue(new Error("denied"));
-		await act(async () => {
-			fireEvent.click(screen.getByTestId("desktop-fullscreen"));
-		});
-		expect(uiStore.getState().panelMax).toBe(true);
+			await act(async () => {
+				fireEvent.click(button);
+			});
+			expect(exit).toHaveBeenCalledTimes(1);
+			expect(req).toHaveBeenCalledTimes(1);
+			expect(button).toHaveAccessibleName(i18n.t("deskPanel.fullscreen"));
+
+			req.mockRejectedValue(new Error("denied"));
+			await act(async () => {
+				fireEvent.click(button);
+			});
+			expect(uiStore.getState().panelMax).toBe(true);
+		} finally {
+			Reflect.deleteProperty(document, "fullscreenElement");
+			Reflect.deleteProperty(document, "exitFullscreen");
+			Reflect.deleteProperty(navigator, "keyboard");
+		}
 	});
 
 	it("「更多」里切缩放：适应 → setScale(fit) 并记住", () => {
@@ -1160,7 +1196,7 @@ describe("DesktopPanel 全屏与 noVNC 鼠标捕获", () => {
 		};
 		canvas.addEventListener("mousedown", onMouse);
 		canvas.addEventListener("mouseup", onMouse);
-		const stage = screen.getByTestId("desktop-stage");
+		const stage = screen.getByTestId("desktop-panel");
 		const req = vi.fn(async () => setFullscreen(stage));
 		stage.requestFullscreen = req;
 		return { canvas, stage, req, seen };

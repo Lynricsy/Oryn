@@ -13,15 +13,27 @@ function applyInert() {
 	inerted.clear();
 	const top = stack[stack.length - 1];
 	if (!top || typeof document === "undefined") return;
-	for (const child of Array.from(document.body.children)) {
-		if (child === top || child.contains(top) || child.hasAttribute("inert"))
-			continue;
-		child.setAttribute("inert", "");
-		inerted.add(child);
+	// 宿主一般是 body 的直接子节点；全屏时挂在全屏元素里（见 overlayRoot），逐层往上把旁支都设 inert
+	for (
+		let node: Element = top;
+		node !== document.body && node.parentElement;
+		node = node.parentElement
+	) {
+		for (const sib of Array.from(node.parentElement.children)) {
+			if (sib === node || sib.hasAttribute("inert")) continue;
+			sib.setAttribute("inert", "");
+			inerted.add(sib);
+		}
 	}
 }
 
-/** 登记一个打开的模态宿主（body 的直接子节点）；返回撤销函数。 */
+/** 模态的挂载点：有元素全屏时挂进它（全屏元素之外的内容不会显示），否则挂在 body。 */
+export function overlayRoot(): HTMLElement {
+	const fs = document.fullscreenElement;
+	return fs instanceof HTMLElement ? fs : document.body;
+}
+
+/** 登记一个打开的模态宿主（挂在 {@link overlayRoot} 下）；返回撤销函数。 */
 export function pushModal(host: HTMLElement): () => void {
 	stack.push(host);
 	applyInert();

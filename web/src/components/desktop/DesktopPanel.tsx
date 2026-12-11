@@ -2,15 +2,21 @@
  * Desktop 标签（M8 4.3）：orb 的 X11 桌面经 `/api/v1/orbs/<id>/desktop/ws`（noVNC）显示并可操作。
  *
  * 工具条（h-11，结构照 Portal）：Profile 菜单 + 连接状态点；弹性空白；可控制 / 仅观看开关；剪贴板；键盘（仅触屏）；
- * 更多（缩放「跟随面板 / 适应」、启动 / 关闭浏览器、重新连接）；全屏。舞台下方是任务栏（M25，{@link DesktopDock}）；
+ * 更多（缩放「跟随面板 / 适应」、启动 / 关闭浏览器、重新连接）；全屏 / 退出全屏。任务栏（M25，{@link DesktopDock}）：
+ * 面板宽度达到 {@link DOCK_INLINE_MIN} 时嵌在工具条中间，否则在舞台下方单独一行，尽量把高度留给舞台；
  * orbd 没有上报应用（旧 orbd）时没有任务栏，浏览器未运行时舞台中央给「启动浏览器」。
  * 工具条下按需一行 Profile 横幅：被占用（选只读或接管）、只读副本（含被接管）、装载失败（重试）、保存结果。
+ * 横幅都压成紧凑的一两行：说明超出时截断，行尾给「展开」；面板够宽时 agent 请求的「完成」「跳过」放在标题行右侧。
  *
  * 何时连接：面板挂载、orb `ready`、`desktop.displayReady`、页面在前台四者同时成立；页面转入后台满 60 秒断开，回到前台再连。
  * 意外断开（关闭码不是 4401 / 4409 / 4410 / 4429）且仍满足条件：按 1、2、5 秒重试三次，之后显示「重新连接」。
  *
  * 键盘：舞台本身可 Tab 聚焦（noVNC 的画布是 tabIndex=-1，进不了 Tab 序列），在舞台上按 Enter 把焦点交给画布开始操作；
  * 在桌面里单独按一下 Ctrl+Alt（按下再松开，中间没有别的键）交还焦点到舞台，再 Tab 即可离开。
+ *
+ * 全屏：全屏的是整个面板（工具条、横幅、任务栏都在），不只是舞台：工具条上始终有「退出全屏」，agent 的请求在全屏里照样能作答，
+ * 对话框挂进全屏元素（lib/modal.ts 的 overlayRoot）。键盘锁只锁 {@link LOCK_CODES}（不含 Esc 与 F11），Esc 总能直接退出全屏；
+ * 全屏不可用（被拒绝、iOS）时退到面板最大化。
  *
  * 剪贴板（安全审查 F3）：本机 → 桌面只在用户往舞台粘贴（Ctrl/⌘+V 触发的 `paste` 事件）或在弹层里点「发送」时发送；
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
@@ -33,7 +39,15 @@
  * 就连接（连接会唤醒 park 的屏），没就绪时舞台显示「正在启动这块屏」，绝不显示别的屏；换屏即重建会话。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Orb, Schemas } from "../../api/client";
 import {
@@ -117,10 +131,104 @@ function usePageAway(ms: number): boolean {
 	return away;
 }
 
-type KeyboardLock = { lock?(): Promise<void>; unlock?(): void };
+type KeyboardLock = {
+	lock?(codes?: string[]): Promise<void>;
+	unlock?(): void;
+};
 
 function keyboardApi(): KeyboardLock | undefined {
 	return (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
+}
+
+/**
+ * 全屏时交给桌面的键（Keyboard Lock）：字母、数字、功能键与 Tab、Meta、Alt、方向键等，Ctrl+W、Ctrl+T、Alt+← 这类浏览器快捷键因此进桌面。
+ * 不含 Escape 与 F11：Esc 总能退出全屏。锁了 Esc 要长按才退出，没人知道；有的网页壳（WebView）根本退不出来，输入全被桌面吞掉。
+ */
+const LOCK_CODES: string[] = [
+	..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c) => `Key${c}`),
+	..."0123456789".split("").map((c) => `Digit${c}`),
+	...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12].map((n) => `F${n}`),
+	"Tab",
+	"Backquote",
+	"Backspace",
+	"MetaLeft",
+	"MetaRight",
+	"AltLeft",
+	"AltRight",
+	"ContextMenu",
+	"ArrowLeft",
+	"ArrowRight",
+	"ArrowUp",
+	"ArrowDown",
+	"Home",
+	"End",
+	"PageUp",
+	"PageDown",
+];
+
+/** 面板宽度达到它时任务栏嵌进工具条（省出舞台下方一行），agent 请求的按钮放标题行右侧。 */
+export const DOCK_INLINE_MIN = 640;
+
+/** 元素宽度，随尺寸变化更新（没有 ResizeObserver 的环境只量一次）。 */
+function useWidth(ref: RefObject<HTMLElement | null>): number {
+	const [width, setWidth] = useState(0);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		setWidth(el.clientWidth);
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref]);
+	return width;
+}
+
+/** 横幅里至多 `lines` 行的说明；放不下时行尾给「展开 / 收起」。 */
+function ClampText({
+	lines,
+	className = "",
+	children,
+}: {
+	lines: 1 | 2;
+	className?: string;
+	children: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const ref = useRef<HTMLParagraphElement>(null);
+	const [open, setOpen] = useState(false);
+	const [over, setOver] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 文字变了要重新量
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || open) return;
+		const measure = () => setOver(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [open, children]);
+	return (
+		<div className="flex items-end gap-2">
+			<p
+				ref={ref}
+				className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${open ? "" : lines === 1 ? "line-clamp-1" : "line-clamp-2"} ${className}`}
+			>
+				{children}
+			</p>
+			{(over || open) && (
+				<button
+					type="button"
+					aria-expanded={open}
+					className="shrink-0 rounded-sm font-medium underline-offset-2 hover:underline"
+					onClick={() => setOpen((v) => !v)}
+				>
+					{open ? t("deskPanel.collapse") : t("deskPanel.expand")}
+				</button>
+			)}
+		</div>
+	);
 }
 
 /** 舞台遮罩：orb 不在 ready、桌面未就绪、连接失败或已满。 */
@@ -313,6 +421,10 @@ function DesktopView({
 		!isMain && (screenState !== "ready" || !desktop.displayReady);
 
 	const stageRef = useRef<HTMLDivElement>(null);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const wide = useWidth(rootRef) >= DOCK_INLINE_MIN;
+	// 本面板正处于全屏
+	const [fs, setFs] = useState(false);
 	const screenRef = useRef<HTMLDivElement>(null);
 	const sessionRef = useRef<DesktopSession | null>(null);
 	const [status, setStatus] = useState<DesktopStatus>("closed");
@@ -522,7 +634,7 @@ function DesktopView({
 		};
 	}, []);
 
-	// 全屏结束时释放键盘锁。全屏里 noVNC 的鼠标捕获收不回来（见 capture.ts）：
+	// 记下是否全屏；全屏结束时释放键盘锁。全屏里 noVNC 的鼠标捕获收不回来（见 capture.ts）：
 	// 舞台上松开鼠标、退出全屏时兜底释放，免得退出后第一次点击被它的代理层吞掉
 	useEffect(() => {
 		const stage = stageRef.current;
@@ -540,6 +652,9 @@ function DesktopView({
 			releaseStaleCapture({ ...last, button: e.button, buttons: e.buttons });
 		};
 		const onChange = () => {
+			setFs(
+				!!rootRef.current && document.fullscreenElement === rootRef.current,
+			);
 			if (document.fullscreenElement) return;
 			keyboardApi()?.unlock?.();
 			releaseStaleCapture(last);
@@ -559,14 +674,18 @@ function DesktopView({
 		};
 	}, []);
 
-	const fullscreen = async () => {
-		const stage = stageRef.current;
-		if (stage?.requestFullscreen && document.fullscreenEnabled !== false) {
+	const toggleFullscreen = async () => {
+		if (fs) {
+			await document.exitFullscreen?.().catch(() => {});
+			return;
+		}
+		const root = rootRef.current;
+		if (root?.requestFullscreen && document.fullscreenEnabled !== false) {
 			try {
-				await stage.requestFullscreen();
-				// 让 Esc、Ctrl+W 等进桌面（不支持时忽略）
+				await root.requestFullscreen();
+				// 让 Ctrl+W 等进桌面（不支持时忽略）；不锁 Esc，见 LOCK_CODES
 				await keyboardApi()
-					?.lock?.()
+					?.lock?.(LOCK_CODES)
 					.catch(() => {});
 				return;
 			} catch {
@@ -672,7 +791,7 @@ function DesktopView({
 					</Button>
 				}
 			>
-				{t("deskPanel.control.agentHint")}
+				<ClampText lines={1}>{t("deskPanel.control.agentHint")}</ClampText>
 			</Callout>
 		);
 	} else if (ctl.state === "user") {
@@ -692,11 +811,41 @@ function DesktopView({
 					</Button>
 				}
 			>
-				{t("deskPanel.control.userHint")}
+				<ClampText lines={1}>{t("deskPanel.control.userHint")}</ClampText>
 			</Callout>
 		);
 	} else if (ctl.state === "ask" && ctl.ask) {
 		const done = answered === ctl.ask.requestId;
+		const askActions = (
+			<>
+				<Button
+					size="sm"
+					variant="primary"
+					icon="check"
+					disabled={done || !onAnswerAsk}
+					onClick={() => answerAsk(DESKTOP_ASK_DONE)}
+				>
+					{t("deskPanel.control.done")}
+				</Button>
+				<Button
+					size="sm"
+					disabled={done || !onAnswerAsk}
+					onClick={() => answerAsk(DESKTOP_ASK_SKIP)}
+				>
+					{t("deskPanel.control.skip")}
+				</Button>
+				{ctl.userHeld && (
+					<Button
+						size="sm"
+						variant="ghost"
+						disabled={ctlMut.isPending}
+						onClick={() => ctlMut.mutate("release")}
+					>
+						{t("deskPanel.control.release")}
+					</Button>
+				)}
+			</>
+		);
 		controlBanner = (
 			<div data-testid="desktop-ask">
 				<Callout
@@ -706,39 +855,16 @@ function DesktopView({
 					title={t("deskPanel.control.askTitle", {
 						kind: t(`deskPanel.control.kind.${ctl.ask.kind}`),
 					})}
+					// 够宽时按钮放标题行右侧，省出单独的一行
+					actions={wide ? askActions : undefined}
 				>
-					<p className="whitespace-pre-wrap break-words text-fg">
+					<ClampText lines={2} className="text-fg">
 						{ctl.ask.reason}
-					</p>
-					<p className="mt-0.5">{t("deskPanel.control.askHint")}</p>
-					<div className="mt-2 flex flex-wrap gap-1.5">
-						<Button
-							size="sm"
-							variant="primary"
-							icon="check"
-							disabled={done || !onAnswerAsk}
-							onClick={() => answerAsk(DESKTOP_ASK_DONE)}
-						>
-							{t("deskPanel.control.done")}
-						</Button>
-						<Button
-							size="sm"
-							disabled={done || !onAnswerAsk}
-							onClick={() => answerAsk(DESKTOP_ASK_SKIP)}
-						>
-							{t("deskPanel.control.skip")}
-						</Button>
-						{ctl.userHeld && (
-							<Button
-								size="sm"
-								variant="ghost"
-								disabled={ctlMut.isPending}
-								onClick={() => ctlMut.mutate("release")}
-							>
-								{t("deskPanel.control.release")}
-							</Button>
-						)}
-					</div>
+					</ClampText>
+					<ClampText lines={1}>{t("deskPanel.control.askHint")}</ClampText>
+					{!wide && (
+						<div className="mt-1.5 flex flex-wrap gap-1.5">{askActions}</div>
+					)}
 				</Callout>
 			</div>
 		);
@@ -829,10 +955,26 @@ function DesktopView({
 		);
 	}
 
+	// 同一个任务栏，按面板宽度放进工具条或舞台下方
+	const dock = (
+		<DesktopDock
+			orbId={orb.id}
+			screen={screen}
+			desktop={desktop}
+			controlLocked={ctl.locked}
+			onTakeOver={takeOverAsync}
+			onError={setDockError}
+			placement={wide ? "toolbar" : "bottom"}
+		/>
+	);
+
 	return (
 		<div
-			className="flex h-full min-h-0 flex-col"
+			ref={rootRef}
+			// 全屏时这一整块进顶层：底色自己画，不然是浏览器默认的黑底
+			className="flex h-full min-h-0 flex-col bg-panel"
 			data-testid="desktop-panel"
+			data-fullscreen={fs || undefined}
 			style={{
 				paddingBottom: "max(var(--safe-bottom), var(--kb-inset))",
 			}}
@@ -863,6 +1005,12 @@ function DesktopView({
 					/>
 				</span>
 				<span className="min-w-2 flex-1" />
+				{wide && (
+					<>
+						{dock}
+						<span className="min-w-2 flex-1" />
+					</>
+				)}
 				<IconButton
 					data-testid="desktop-control"
 					icon={control ? "cursor" : "eye"}
@@ -908,11 +1056,12 @@ function DesktopView({
 				/>
 				<IconButton
 					data-testid="desktop-fullscreen"
-					icon="maximize"
+					icon={fs ? "minimize" : "maximize"}
 					box="sm"
 					size={15}
-					label={t("deskPanel.fullscreen")}
-					onClick={() => void fullscreen()}
+					label={fs ? t("deskPanel.exitFullscreen") : t("deskPanel.fullscreen")}
+					active={fs}
+					onClick={() => void toggleFullscreen()}
 				/>
 			</div>
 			{(controlBanner ||
@@ -1031,14 +1180,7 @@ function DesktopView({
 					) : null}
 				</div>
 			</div>
-			<DesktopDock
-				orbId={orb.id}
-				screen={screen}
-				desktop={desktop}
-				controlLocked={ctl.locked}
-				onTakeOver={takeOverAsync}
-				onError={setDockError}
-			/>
+			{!wide && dock}
 			{kbOpen && control && (
 				<SoftKeyboard
 					onKey={(sym, down) => sessionRef.current?.sendKey(sym, down)}
