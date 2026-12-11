@@ -35,7 +35,7 @@ type msgAttachments struct {
 	delivered [][]string
 }
 
-func (a *msgAttachments) Check(context.Context, []string) error                      { return nil }
+func (a *msgAttachments) Check(context.Context, []string) error                       { return nil }
 func (a *msgAttachments) BindTx(context.Context, *db.Queries, string, []string) error { return nil }
 func (a *msgAttachments) DeleteThread(context.Context, string) error                  { return nil }
 func (a *msgAttachments) Deliver(_ context.Context, _, threadID string, ids []string) ([]threads.DeliveredAttachment, error) {

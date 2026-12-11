@@ -813,6 +813,8 @@ func (s *Server) init(ctx context.Context) error {
 		shareFrameSrc = "'self'"
 	}
 	mounts["/s/*"] = s.Share.PageHandler(webui.Handler(shareFrameSrc, ""))
+	// M52 PWA 分享目标：没被 Service Worker 接住的表单 303 到 /intake?lost=1；GET /intake 仍是 SPA 页
+	mounts[webui.IntakeRoute] = webui.IntakeLost()
 	// WOPI 端点（M32）：引擎凭访问令牌回调，不经 /api/v1 的鉴权组
 	mounts[artifacts.WOPIPathPrefix+"*"] = s.Artifacts.WOPIHandler()
 	mounts["/f/*"] = s.Share.FileHandler()
