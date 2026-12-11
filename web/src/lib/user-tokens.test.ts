@@ -158,6 +158,40 @@ describe("userTokens", () => {
 		).toEqual(["Core 的标题", "#1"]);
 	});
 
+	it("线程提及 thread://<id>：标签是线程的现标题（优先于发送时记下的），不在索引里写 id 前缀；非法 id 照常是正文", () => {
+		const id = "T-0193a1b2-0000-7000-8000-000000000b01";
+		rememberSentTokens([
+			{
+				kind: "mention",
+				display: `${GLYPH.session}\u2009旧标题`,
+				value: `thread://${id}`,
+				category: "chat",
+			},
+		]);
+		const text = `看 thread://${id} 还有 thread://T-nope`;
+		const live = userTokens(
+			text,
+			{},
+			{ threadTitle: (x) => (x === id ? "  修复登录 重定向  " : undefined) },
+		);
+		expect(
+			live.map((t) => [t.kind, t.raw, t.label, t.glyph, t.category]),
+		).toEqual([
+			["mention", `thread://${id}`, "修复登录 重定向", GLYPH.session, "chat"],
+		]);
+		expect(userTokens(text).map((t) => t.label)).toEqual(["旧标题"]);
+		const fresh = "T-0193a1b2-0000-7000-8000-000000000b02";
+		expect(userTokens(`thread://${fresh}`).map((t) => t.label)).toEqual([
+			"0193a1b2",
+		]);
+		const long = userTokens(
+			`thread://${id}`,
+			{},
+			{ threadTitle: () => "一".repeat(40) },
+		);
+		expect(long[0]?.label).toBe(`${"一".repeat(27)}…`);
+	});
+
 	it("本地执行草稿（! / $ 开头）不认提及与模型，密钥照认", () => {
 		expect(kinds("! cat pr://1 ^openai/gpt-6 @s:tok")).toEqual([
 			["secret", "@s:tok", "#tok"],

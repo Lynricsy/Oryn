@@ -3,12 +3,14 @@
  * Core 候选 → 输入框占位描述（每个类别）、首页 / 线程的列表组装。
  */
 import { describe, expect, it } from "vitest";
+import type { Thread } from "../api/client";
 import { brandGlyph, GLYPH } from "./composer-glyphs";
 import {
 	buildMentionEntries,
 	filterSecrets,
 	isDirectoryCandidate,
 	type MentionCandidate,
+	mentionableThreads,
 	mentionScopeToken,
 	mentionTokenSpec,
 	mentionTrigger,
@@ -247,6 +249,83 @@ describe("列表组装", () => {
 		cand("models", "^a/b ", "a/b"),
 		cand("files", "@a.ts ", "a.ts"),
 	];
+
+	it("Chat 作用域只列线程；其它作用域丢掉 Core 的 chat 候选（保留 @chat: 跳转行）；混排各附至多 3 条线程与密钥", () => {
+		const threads = ["a", "b", "c", "d"].map((x) =>
+			cand("chat", `thread://T-${x}`, x),
+		);
+		const withChat = [
+			...core,
+			cand("chat", "session://abc ", "旧会话"),
+			cand("chat", "@chat:", "Chat"),
+		];
+		const keys = (o: Partial<Parameters<typeof buildMentionEntries>[0]>) =>
+			buildMentionEntries({
+				inThread: true,
+				scope: undefined,
+				typed: "",
+				core: withChat,
+				secrets,
+				threads,
+				canCreate: true,
+				...o,
+			}).map((e) => e.key);
+		expect(keys({ scope: "chat", typed: "x" })).toEqual(
+			threads.map((c) => `chat:${c.value}`),
+		);
+		expect(keys({})).not.toContain("chat:session://abc ");
+		expect(keys({})).toContain("chat:@chat:");
+		const mixed = keys({ typed: "q" });
+		expect(mixed.filter((k) => k.startsWith("chat:thread://"))).toHaveLength(3);
+		expect(mixed.filter((k) => k.startsWith("secrets:"))).toHaveLength(2);
+	});
+
+	it("能提及的线程：工作线程按项目 / Space / 亲属，Space 对话按本 Space，主 Bot 全部、其它 Bot 只列它派出的", () => {
+		const th = (id: string, extra: Partial<Thread> = {}): Thread => ({
+			id,
+			title: id,
+			titleSource: "user",
+			state: "idle",
+			stateChangedAt: 1,
+			pinned: false,
+			labels: [],
+			unread: false,
+			createdAt: 1,
+			updatedAt: 1,
+			...extra,
+		});
+		const all: Record<string, Thread> = {};
+		const put = (t: Thread) => {
+			all[t.id] = t;
+			return t;
+		};
+		const self = put(
+			th("self", { projectId: "p1", spaceId: "s1", parentThreadId: "parent" }),
+		);
+		put(th("sameProject", { projectId: "p1", lastMessageAt: 9 }));
+		put(th("sameSpace", { projectId: "p2", spaceId: "s1", updatedAt: 5 }));
+		put(th("parent", {}));
+		put(th("child", { parentThreadId: "self" }));
+		put(th("otherProject", { projectId: "p2" }));
+		put(th("archived", { projectId: "p1", archivedAt: 3 }));
+		put(th("runner", { projectId: "p1", cwd: "/w" }));
+		put(th("botWork", { projectId: "p3", originBotId: "bot_x" }));
+		put(th("spaceChat", { kind: "space", spaceId: "s1" }));
+		const ids = (s: Thread, typed = "") =>
+			mentionableThreads(all, s, typed).map((t) => t.id);
+		expect(ids(self)).toEqual(["sameProject", "sameSpace", "parent", "child"]);
+		expect(ids(self, "SPACE")).toEqual(["sameSpace"]);
+		expect(ids(put(th("chat", { kind: "space", spaceId: "s1" })))).toEqual([
+			"sameSpace",
+			"self",
+		]);
+		// 主 Bot：全部工作线程（含 runner 线程，助手本来就能读），不含已归档与协调对话
+		expect(ids(put(th("asst", { kind: "assistant" })))).toHaveLength(8);
+		expect(
+			ids(put(th("botChat", { kind: "assistant", botId: "bot_x" }))),
+		).toEqual(["botWork"]);
+		expect(mentionableThreads(all, undefined, "")).toEqual([]);
+	});
 
 	it("Secrets 作用域：顶部固定「新建密钥…」，查询作为名字提示", () => {
 		const out = buildMentionEntries({

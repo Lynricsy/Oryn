@@ -12,9 +12,11 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../../api/client";
 import i18n from "../../i18n";
 import { GLYPH } from "../../lib/composer-glyphs";
 import type { MentionTokenSpec } from "../../lib/composer-tokens";
+import { indexStore } from "../../state/stores";
 import { useMentionMenu } from "./MentionMenu";
 
 const { cmd, getSecrets } = vi.hoisted(() => ({
@@ -344,6 +346,73 @@ describe("useMentionMenu（线程）", () => {
 		expect(input.value).toBe("@x");
 		type("@xy");
 		expect(screen.getByTestId("mention-menu")).toBeTruthy();
+	});
+
+	it("线程作用域列同项目的线程（不问 Core），Enter 插入 thread://<id> 占位；没有可提及的线程时写明", async () => {
+		const sib = "T-0193a1b2-0000-7000-8000-000000000a01";
+		const thread = (id: string, extra: Partial<Thread>): Thread => ({
+			id,
+			title: id,
+			titleSource: "user",
+			state: "idle",
+			stateChangedAt: 1,
+			pinned: false,
+			labels: [],
+			unread: false,
+			createdAt: 1,
+			updatedAt: 1,
+			...extra,
+		});
+		indexStore.setState({
+			threads: {
+				[T]: thread(T, { projectId: "prj_1" }),
+				[sib]: thread(sib, { projectId: "prj_1", title: "修复登录重定向" }),
+				"T-other": thread("T-other", { projectId: "prj_2", title: "修复别的" }),
+				"T-old": thread("T-old", {
+					projectId: "prj_1",
+					title: "修复旧的",
+					archivedAt: 5,
+				}),
+			},
+		});
+		const { onInsert, type, key } = setup({ threadId: T, initial: "" });
+		type("@chat:修复");
+		await waitFor(() =>
+			expect(
+				option(`chat:thread://${sib}`)?.getAttribute("aria-selected"),
+			).toBe("true"),
+		);
+		expect(option("chat:thread://T-other")).toBeNull();
+		expect(option("chat:thread://T-old")).toBeNull();
+		expect(cmd).not.toHaveBeenCalled();
+		key("Enter");
+		expect(onInsert).toHaveBeenCalledWith({
+			token: {
+				kind: "mention",
+				glyph: GLYPH.session,
+				label: "修复登录重定向",
+				value: `thread://${sib}`,
+				category: "chat",
+			},
+			range: { start: 0, end: 8 },
+		});
+
+		indexStore.setState({
+			threads: { [T]: thread(T, { projectId: "prj_1" }) },
+		});
+		type("@chat:");
+		expect(await screen.findByText(i18n.t("mentions.noThreads"))).toBeTruthy();
+	});
+
+	it("MCP 作用域没有资源时写明只能引用资源", async () => {
+		cmd.mockResolvedValue(items());
+		const { type } = setup({ threadId: T, initial: "" });
+		type("@mcp:");
+		expect(
+			await screen.findByText(i18n.t("mentions.noMcpResources")),
+		).toBeTruthy();
+		type("@mcp:abc");
+		expect(await screen.findByText(i18n.t("mentions.empty"))).toBeTruthy();
 	});
 });
 
