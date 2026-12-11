@@ -305,6 +305,8 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 | 终端 | `oryn` CLI | `thread attach` 流式交互，`sync` 把远端改动实时镜像到本机 |
 | Chrome | 浏览器中继扩展 | 让 agent 复用本机 Chrome 的登录态与内网；按标签页授权，新标签与高危操作在扩展里非阻塞审批，见 [features.md](docs/features.md#本机浏览器中继chrome-扩展) |
 
+各端都能把线程链接、图片、表格、写作块、artifact 导出物与文件交给系统分享面板；没有系统分享面板的地方（Linux 壳、部分浏览器）给出复制、保存、邮件与二维码，见 [features.md](docs/features.md#系统分享)。
+
 各端滚动条统一为 Oryn 自绘的细胶囊样式（无箭头、透明轨道、随明暗主题变色），应用、文档与 Office 查看器、HTML 视图和终端外观一致，Windows 上不再出现系统滚动条；手机、平板等纯触屏设备保留系统的浮层滚动条，不占版面。
 
 ## 架构与安全
