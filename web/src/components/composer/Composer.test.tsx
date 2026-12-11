@@ -6,7 +6,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Thread } from "../../api/client";
@@ -20,7 +20,11 @@ import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import { ThreadPage } from "../../pages/ThreadPage";
-import { resetComposerDrafts } from "../../state/composer-drafts";
+import {
+	insertIntoComposer,
+	patchComposerDraft,
+	resetComposerDrafts,
+} from "../../state/composer-drafts";
 import {
 	getThreadStore,
 	indexStore,
@@ -411,6 +415,24 @@ describe("Composer", () => {
 			expect(box().value).toBe("head tail");
 			remount();
 			expect(box().value).toBe("head tail");
+		});
+
+		it("挂载前就排好的 insert（分享进来后跳到线程页）在 StrictMode 下只接一次", () => {
+			patchComposerDraft(A, { text: "draft" });
+			insertIntoComposer(A, "shared text");
+			const client = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			render(
+				<StrictMode>
+					<QueryClientProvider client={client}>
+						<MemoryRouter>
+							<Composer threadId={A} />
+						</MemoryRouter>
+					</QueryClientProvider>
+				</StrictMode>,
+			);
+			expect(box().value).toBe("draft\n\nshared text");
 		});
 	});
 });

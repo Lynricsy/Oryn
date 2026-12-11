@@ -441,10 +441,13 @@ export const Composer = memo(function Composer({
 		el.setSelectionRange(el.value.length, el.value.length);
 	}, [quote]);
 
-	// 「引用到输入框」：接到正文末尾（与原文空一行），光标放到最后
+	// 「引用到输入框」：接到正文末尾（与原文空一行），光标放到最后。挂载时就带着 insert（分享进来先选落点再跳到线程页）
+	// 会被 StrictMode 或同一线程的另一个输入区重复执行：只认 store 里还没被取走的那一份
 	useEffect(() => {
 		if (!insert) return;
-		const prev = getComposerDraft(threadId).text;
+		const draft = getComposerDraft(threadId);
+		if (draft.insert !== insert) return;
+		const prev = draft.text;
 		const next = prev.trim()
 			? `${prev.replace(/\s+$/, "")}\n\n${insert.text}`
 			: insert.text;
