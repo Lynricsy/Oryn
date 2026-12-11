@@ -66,9 +66,10 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 		tc.space = &sp
 	}
 	// M40：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
-	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。
+	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。摘要先遮掉本对话取过的卡（填卡的 computer_* 调用带着原值）。
 	if class := toolIntentClass[c.Name]; class != "" {
-		return s.withIntent(ctx, tc, c.Name, class, string(c.Args), func(ctx context.Context) threads.HostToolResult {
+		summary := s.walletCards.mask(c.ThreadID, string(c.Args), s.cfg.Now())
+		return s.withIntent(ctx, tc, c.Name, class, summary, func(ctx context.Context) threads.HostToolResult {
 			return s.runHostTool(ctx, tc)
 		})
 	}
