@@ -9,6 +9,9 @@
 // headerMenu 载荷 {open, page?}、headerProbe（调试）；交互经 trigger("event", {type: "header", op, key, menu?, id?}) 回到 Rust。
 // 可替换图标：appIconGet 应答 {supported, current}（current = 资源名或 null 表示默认），appIconSet 载荷 {name: <资源名|null>}。
 // 系统分享面板（M52）：share 载荷 {title?, text?, url?, files, anchor?}，面板关闭后应答 {result: "shared" | "dismissed"}（见 ShareSheet.swift）。
+// 分享进来（M52 S3，见 IntakeHost.swift）：intakePrefsSet {server, lang}、intakeTargetsSet {targets} 应答 {published}、
+// intakePending（最早的一份待处理分享经 trigger("event", {type: "share", share}) 交给壳）、shareAck {id}（删掉组容器里的那份）。
+// Handoff（M52 S5）：setActivity {activity: {url, title} | null}，NSUserActivity `com.lynricsy.oryn.view` 的 webpageURL 与标题。
 // 系统通知（Communication Notifications / INSendMessageIntent）：notify 载荷 {id, title, body, path, lang, timestamp?, avatar?}
 // 应答 {posted, reason?}；openNotificationSettings 打开系统通知设置；点击经 trigger("event", {type: "notificationtap", id, path}) 回传。
 // 推送（APNs，经官方推送网关；插件 JSON 契约 K5，登记编排在 Rust）：pushState 应答 PushState；pushEnable（异步，忽略 vapid /
@@ -61,6 +64,8 @@ class OrynMobilePlugin: Plugin {
   private var traceHeaderHits = false
   /// 上次应答 / 通知 Rust 时的通知权限（回到前台复查用）；只在主线程读写。
   private var lastPermission: String?
+  /// 当前可接力的页面（Handoff）；只在主线程读写。
+  private var activity: NSUserActivity?
 
   override init() {
     super.init()
@@ -371,6 +376,71 @@ class OrynMobilePlugin: Plugin {
         invoke.resolve(ShareSheetOut(result: completed ? "shared" : "dismissed"))
       }
       presenter.present(sheet, animated: true)
+    }
+  }
+
+  // MARK: - 分享进来（M52 S3）
+
+  @objc public func intakePrefsSet(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(IntakePrefsArgs.self)
+    IntakeHost.shared.setPrefs(args)
+    invoke.resolve()
+  }
+
+  /// 系统 donate 完才应答，Rust 侧异步等待。
+  @objc public func intakeTargetsSet(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(IntakeTargetsArgs.self)
+    IntakeHost.shared.setTargets(args.targets) { published in
+      invoke.resolve(IntakeTargetsOut(published: published))
+    }
+  }
+
+  @objc public func intakePending(_ invoke: Invoke) {
+    IntakeHost.shared.pending { [weak self] event in
+      try? self?.trigger("event", data: event)
+    }
+    invoke.resolve()
+  }
+
+  @objc public func shareAck(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ShareAckArgs.self)
+    IntakeHost.shared.ack(args.id)
+    invoke.resolve()
+  }
+
+  // MARK: - Handoff（M52 S5）
+
+  /// 发布或撤下可接力的页面。`url` 必须是 http(s)（NSUserActivity 收到别的 scheme 会抛 Objective-C 异常），否则以 `invalid` 拒绝。
+  /// 挂到根视图控制器的 userActivity 上，由 UIKit 在 App 回到前台时重新设为当前活动。
+  @objc public func setActivity(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ActivityArgs.self)
+    var url: URL?
+    if let a = args.activity {
+      guard let u = URL(string: a.url), let scheme = u.scheme?.lowercased(), scheme == "https" || scheme == "http",
+        u.host != nil
+      else {
+        invoke.reject("invalid")
+        return
+      }
+      url = u
+    }
+    DispatchQueue.main.async {
+      self.activity?.invalidate()
+      self.activity = nil
+      if let a = args.activity, let url {
+        let next = NSUserActivity(activityType: ActivityArgs.activityType)
+        next.webpageURL = url
+        next.title = a.title
+        next.isEligibleForHandoff = true
+        next.isEligibleForSearch = false
+        next.isEligibleForPublicIndexing = false
+        self.activity = next
+        self.manager.viewController?.userActivity = next
+        next.becomeCurrent()
+      } else {
+        self.manager.viewController?.userActivity = nil
+      }
+      invoke.resolve()
     }
   }
 
