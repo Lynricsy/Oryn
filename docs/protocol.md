@@ -6436,7 +6436,7 @@ host_activity_set({ path: string, title: string } | null)
 主人身份向已有线程发一条消息，agent 忙时排队。
 
 - 请求 `{message, key, attachments?, files?}`：`message` 非空、上限同 WS `prompt` 帧；`key` 匹配 `^[A-Za-z0-9_-]{8,64}$`；`attachments`（工作线程）与 `files`（助手、Bot、Space）各至多 20 个。
-- 实现为 `CommandKeyed(id, key, {"type":"prompt", message, "streamingBehavior":"followUp", orynAttachments|orynFiles})`，受理即回 202 `{threadId, queued: true}`。同一个 `key` 重发只投递一次。
+- 实现为 `CommandKeyed(id, key, {"type":"prompt", message, "streamingBehavior":"followUp", orynAttachments|orynFiles})`，受理即回 202 `{threadId, queued: true}`。同一个 `key` 重发只投递一次：首个请求还在受理中时，重发等它的同步结果，受理了才回 202；首个被拒时重发按新命令下发，回它自己的结果。所以 202 一定表示消息已受理，客户端可以据此删掉本地暂存。WS 的带 key 命令同此规则。
 - `message` 为空或只有空白、以 `/` 开头（与 omp 判定斜杠命令一致，不去前导空白；斜杠命令只在 Oryn 的输入框里执行）、`key` 不合法 → 400 `invalid_request`；线程已归档 → 409 `archived`；其余错误走 `writeThreadErr`（线程不存在 404、429 `queue_full`、工作线程带 `files` → 400 `invalid`、协调对话带 `attachments` → 400 `coordinator_restricted`）。被拒的请求不记键，重发按新请求处理。
 - 受理不随客户端断开中途放弃（命令以不可取消的上下文下发）；结果未知时用同一个 `key` 重试。
 - Cookie 加 CSRF 或设备令牌（访问令牌被令牌闸门 403 `token_forbidden`）；不打 `external` 标签；全局助手 `opDeny`（「use send_message」）。

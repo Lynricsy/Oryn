@@ -284,4 +284,18 @@ func TestPostThreadMessageQueueFull(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, r.status, string(r.body))
 	}
 	assert.True(t, full, "队列始终没满")
+
+	// 队列满时同一个 key 并发重发（iOS 扩展结果未知时会用同一个 key 重试）：两次都必须是 429，
+	// 不能有一次在首个请求被拒之前就回 202（客户端会据此删掉唯一的暂存）。
+	var wg sync.WaitGroup
+	statuses := make([]int, 2)
+	for i := range statuses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses[i] = e.post(e.dev, env.Thread.ID, map[string]any{"message": "m", "key": "queue-dup-0001"}).status
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, []int{http.StatusTooManyRequests, http.StatusTooManyRequests}, statuses)
 }
