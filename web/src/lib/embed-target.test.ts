@@ -64,6 +64,7 @@ describe("classifyTarget", () => {
 			ref: { kind: "thread", id: "self" },
 		});
 		for (const url of [
+			"agent://Explorer",
 			"issue://12",
 			"pr://o/r/3",
 			"session://abc",

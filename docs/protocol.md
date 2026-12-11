@@ -6229,7 +6229,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - `[文字](本地路径)`：文件引用。
 - `oryn://<kind>/<id>`：控制面对象。`kind` 取 `thread`、`artifact`（可带 `?v=N`）、`secret`、`project`、`box`、`item`、`model`（id 可以含 `/`）。别名有 `thread/self`、`project/current`。
 - 另外还认：
-  - `issue:// pr:// session:// git:// mcp:// ssh://`
+  - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
 - **本地路径**：绝对路径、`~/…`、`file://…`（百分号解码），或相对会话 cwd 的路径；`?query` 与 `#fragment` 不算路径。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。

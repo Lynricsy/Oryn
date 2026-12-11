@@ -191,6 +191,30 @@ describe("FileRef", () => {
 	});
 });
 
+describe("CoreRef", () => {
+	it("agent:// 与 session:// 同 @ 提及：句中是药丸，独占一段是卡片", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={
+						"交给 [探路](agent://Explorer) 去查了\n\n<agent://Explorer>\n\n见 [上次](session://abc123)"
+					}
+				/>,
+			),
+		);
+		const refs = container.querySelectorAll('[data-embed-ref="core"]');
+		expect(refs).toHaveLength(3);
+		const [pill, card, session] = refs;
+		expect(pill?.textContent).toContain("探路");
+		expect(pill?.getAttribute("title")).toBe("agent://Explorer");
+		expect(pill?.classList.contains("md-ref-card")).toBe(false);
+		expect(card?.classList.contains("md-ref-card")).toBe(true);
+		expect(card?.textContent).toContain("Explorer");
+		expect(session?.textContent).toContain("上次");
+	});
+});
+
 describe("ObjectRef", () => {
 	it("分享页不发 resolve：只显示 agent 写的文字，autolink 显示 kind/id，不可点", async () => {
 		const { container } = render(

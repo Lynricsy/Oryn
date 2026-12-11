@@ -115,8 +115,9 @@ export function parseOrynRef(raw: string): OrynRef | null {
 	};
 }
 
-/** Core 内部地址的 scheme（同 `@` 提及）。 */
+/** Core 内部地址的 scheme（同 `@` 提及，`lib/user-tokens` 的 `MENTION_URL_RE`）。 */
 export const CORE_SCHEMES = [
+	"agent",
 	"issue",
 	"pr",
 	"session",
