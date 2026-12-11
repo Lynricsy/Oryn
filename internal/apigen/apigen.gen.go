@@ -2408,6 +2408,48 @@ func (e ImageContentType) Valid() bool {
 	}
 }
 
+// Defines values for IntakeTargetKind.
+const (
+	IntakeTargetKindAssistant IntakeTargetKind = "assistant"
+	IntakeTargetKindBot       IntakeTargetKind = "bot"
+	IntakeTargetKindSpace     IntakeTargetKind = "space"
+	IntakeTargetKindThread    IntakeTargetKind = "thread"
+)
+
+// Valid indicates whether the value is a known member of the IntakeTargetKind enum.
+func (e IntakeTargetKind) Valid() bool {
+	switch e {
+	case IntakeTargetKindAssistant:
+		return true
+	case IntakeTargetKindBot:
+		return true
+	case IntakeTargetKindSpace:
+		return true
+	case IntakeTargetKindThread:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for IntakeTargetPool.
+const (
+	IntakeTargetPoolAttachments IntakeTargetPool = "attachments"
+	IntakeTargetPoolLibrary     IntakeTargetPool = "library"
+)
+
+// Valid indicates whether the value is a known member of the IntakeTargetPool enum.
+func (e IntakeTargetPool) Valid() bool {
+	switch e {
+	case IntakeTargetPoolAttachments:
+		return true
+	case IntakeTargetPoolLibrary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobOp.
 const (
 	Delete         JobOp = "delete"
@@ -3016,13 +3058,13 @@ func (e LinkStreamFsT) Valid() bool {
 
 // Defines values for LinkStreamLibraryT.
 const (
-	Library LinkStreamLibraryT = "library"
+	LinkStreamLibraryTLibrary LinkStreamLibraryT = "library"
 )
 
 // Valid indicates whether the value is a known member of the LinkStreamLibraryT enum.
 func (e LinkStreamLibraryT) Valid() bool {
 	switch e {
-	case Library:
+	case LinkStreamLibraryTLibrary:
 		return true
 	default:
 		return false
@@ -11860,6 +11902,65 @@ type ImageContent struct {
 
 // ImageContentType defines model for ImageContent.Type.
 type ImageContentType string
+
+// IntakeLimits defines model for IntakeLimits.
+type IntakeLimits struct {
+	// AttachmentBytes 附件池单文件上限（同 `getAttachmentLimits`）
+	AttachmentBytes int64 `json:"attachmentBytes"`
+
+	// LibraryBytes 助手文件库单文件上限
+	LibraryBytes int64 `json:"libraryBytes"`
+
+	// MaxFiles 一次分享至多几个文件（20）
+	MaxFiles int `json:"maxFiles"`
+}
+
+// IntakeProject defines model for IntakeProject.
+type IntakeProject struct {
+	// ID `prj_<ulid>`
+	ID   ProjectID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// IntakeTarget defines model for IntakeTarget.
+type IntakeTarget struct {
+	Avatar NotificationAvatar `json:"avatar"`
+
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID *BotID `json:"botId,omitempty"`
+
+	// Kind `thread` = 工作线程；`assistant` = 全局助手主线；`bot` = 专职 Bot 的主线；`space` = Space 的协调对话
+	Kind IntakeTargetKind `json:"kind"`
+
+	// Pool 文件上传到哪个池：工作线程是附件（`orynAttachments`），全局助手、Bot、Space 是助手文件库（`orynFiles`）
+	Pool IntakeTargetPool `json:"pool"`
+
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// Title 已去掉标题卡前缀；未命名的工作线程为空串（客户端显示本地化的占位）。全局助手与 Bot 是 Bot 的名字，Space 是 Space 名
+	Title string `json:"title"`
+}
+
+// IntakeTargetKind `thread` = 工作线程；`assistant` = 全局助手主线；`bot` = 专职 Bot 的主线；`space` = Space 的协调对话
+type IntakeTargetKind string
+
+// IntakeTargetPool 文件上传到哪个池：工作线程是附件（`orynAttachments`），全局助手、Bot、Space 是助手文件库（`orynFiles`）
+type IntakeTargetPool string
+
+// IntakeTargets defines model for IntakeTargets.
+type IntakeTargets struct {
+	Limits   IntakeLimits    `json:"limits"`
+	Projects []IntakeProject `json:"projects"`
+
+	// Targets 已按展示顺序排好
+	Targets []IntakeTarget `json:"targets"`
+}
 
 // JobDeleteParams defines model for JobDeleteParams.
 type JobDeleteParams = map[string]interface{}
@@ -26516,6 +26617,9 @@ type ServerInterface interface {
 	// UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 	// (PATCH /api/v1/github/triggers/{id})
 	UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath)
+	// ListIntakeTargets 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
+	// (GET /api/v1/intake/targets)
+	ListIntakeTargets(w http.ResponseWriter, r *http.Request)
 	// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
 	// (GET /api/v1/mcp/oauth)
 	ListMcpOAuthServers(w http.ResponseWriter, r *http.Request)
@@ -28856,6 +28960,12 @@ func (_ Unimplemented) DeleteGitHubTrigger(w http.ResponseWriter, r *http.Reques
 // UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 // (PATCH /api/v1/github/triggers/{id})
 func (_ Unimplemented) UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListIntakeTargets 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
+// (GET /api/v1/intake/targets)
+func (_ Unimplemented) ListIntakeTargets(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -36735,6 +36845,20 @@ func (siw *ServerInterfaceWrapper) UpdateGitHubTrigger(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateGitHubTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListIntakeTargets operation middleware
+func (siw *ServerInterfaceWrapper) ListIntakeTargets(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListIntakeTargets(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -47406,6 +47530,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/attachments/limits", wrapper.GetAttachmentLimits)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/intake/targets", wrapper.ListIntakeTargets)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/attachments/{id}", wrapper.DeleteAttachment)

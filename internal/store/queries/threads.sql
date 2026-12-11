@@ -54,6 +54,14 @@ WHERE (CAST(sqlc.narg(state) AS TEXT) IS NULL OR state = CAST(sqlc.narg(state) A
   AND (CAST(sqlc.narg(q) AS TEXT) IS NULL OR title LIKE '%' || CAST(sqlc.narg(q) AS TEXT) || '%')
 ORDER BY pinned DESC, COALESCE(last_message_at, updated_at) DESC, id;
 
+-- M52 GET intake/targets: the 8 most recent unarchived, visible work threads, by the owner's last prompt (threads the
+-- owner never prompted fall back to updated_at).
+-- name: ListIntakeThreads :many
+SELECT * FROM threads
+WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0
+ORDER BY COALESCE(last_prompt_at, updated_at) DESC, id
+LIMIT 8;
+
 -- name: ListThreadsByOrb :many
 SELECT * FROM threads WHERE orb_id = @orb_id ORDER BY created_at;
 

@@ -6424,7 +6424,9 @@ host_activity_set({ path: string, title: string } | null)
 落点列表的唯一来源（页面选择页、Android 直达目标、iOS 扩展）。
 
 - 返回 `{targets: IntakeTarget[], projects: [{id, name}], limits: {attachmentBytes, libraryBytes, maxFiles: 20}}`。`IntakeTarget{kind: thread|assistant|bot|space, threadId?, botId?, spaceId?, title, avatar: NotificationAvatar, pool: attachments|library}`，`title` 已去掉标题卡前缀。
-- 顺序：全局助手 → 最近 8 条未归档工作线程（`last_prompt_at` 降序，空值按 `updated_at`）→ 未归档 Bot → 未归档 Space。
+- 顺序：全局助手 → 最近 8 条未归档、未隐藏的工作线程（`last_prompt_at` 降序，空值按 `updated_at`）→ 未归档的专职 Bot（按创建先后）→ 未归档 Space（按名字）。
+- 标题与头像：工作线程取去掉标题卡前缀的标题（未命名的为空串，客户端显示本地化的占位）、头像是标题卡图标加线程色；Space 的标题是 Space 名，头像取协调对话的标题卡图标与线程色；助手与 Bot 的标题是 Bot 的名字（主 Bot 没设名字时跟随 agent 身份，都没有为 `Assistant`），头像是 Bot 自己的设置。规则与通知头像相同（`notify.ThreadAvatar` / `notify.BotAvatar` / `notify.BotName`）。
+- `limits.attachmentBytes` 同 `getAttachmentLimits`（`attachments.max_mb`），`libraryBytes` 是文件库的单文件上限 100 MiB。
 - 不创建主线：助手或 Bot 的主线还没有时省略 `threadId`，客户端选中后再调 `GET /api/v1/assistant/main` 或 `GET /api/v1/bots/{id}/main`。
 - 工作线程的池是 `attachments`，助手、Bot、Space 是 `library`。「新线程」不在列表里，客户端固定放第一项，池是 `attachments`。
 - Cookie 或设备令牌；全局助手的 `oryn` 工具不开放（`opDeny`）。

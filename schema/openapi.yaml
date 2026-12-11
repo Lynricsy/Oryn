@@ -3282,6 +3282,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AttachmentLimits' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/intake/targets:
+    get:
+      tags: [attachments]
+      operationId: listIntakeTargets
+      summary: 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
+      description: |
+        顺序：全局助手 → 最近 8 条未归档的工作线程（主人最后一次发话时间降序，没有发过话的按更新时间）→ 未归档的 Bot → 未归档的 Space。
+        「新线程」不在列表里，客户端固定放在第一项，池是 `attachments`。
+        不创建主线：全局助手或 Bot 的主线还没有时省略 `threadId`，客户端选中后再调 `getAssistantMain` / `getBotMain`。
+        `projects` 是未归档的项目，供「新线程」选择。
+      responses:
+        '200':
+          description: 落点
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntakeTargets' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/attachments/{id}:
     parameters:
       - { $ref: '#/components/parameters/AttachmentIdPath' }
@@ -22030,6 +22047,60 @@ components:
           allOf:
             - $ref: '#/components/schemas/NotificationAvatar'
           description: 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认
+    IntakeTargets:
+      type: object
+      required: [targets, projects, limits]
+      properties:
+        targets:
+          type: array
+          description: 已按展示顺序排好
+          items: { $ref: '#/components/schemas/IntakeTarget' }
+        projects:
+          type: array
+          items: { $ref: '#/components/schemas/IntakeProject' }
+        limits: { $ref: '#/components/schemas/IntakeLimits' }
+    IntakeTarget:
+      type: object
+      required: [kind, title, avatar, pool]
+      properties:
+        kind:
+          type: string
+          enum: [thread, assistant, bot, space]
+          description: '`thread` = 工作线程；`assistant` = 全局助手主线；`bot` = 专职 Bot 的主线；`space` = Space 的协调对话'
+        threadId:
+          $ref: '#/components/schemas/ThreadId'
+          description: 落点线程；全局助手或 Bot 的主线还没创建时省略
+        botId: { $ref: '#/components/schemas/BotId' }
+        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        title:
+          type: string
+          description: 已去掉标题卡前缀；未命名的工作线程为空串（客户端显示本地化的占位）。全局助手与 Bot 是 Bot 的名字，Space 是 Space 名
+        avatar: { $ref: '#/components/schemas/NotificationAvatar' }
+        pool:
+          type: string
+          enum: [attachments, library]
+          description: 文件上传到哪个池：工作线程是附件（`orynAttachments`），全局助手、Bot、Space 是助手文件库（`orynFiles`）
+    IntakeProject:
+      type: object
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/ProjectId' }
+        name: { type: string }
+    IntakeLimits:
+      type: object
+      required: [attachmentBytes, libraryBytes, maxFiles]
+      properties:
+        attachmentBytes:
+          type: integer
+          format: int64
+          description: 附件池单文件上限（同 `getAttachmentLimits`）
+        libraryBytes:
+          type: integer
+          format: int64
+          description: 助手文件库单文件上限
+        maxFiles:
+          type: integer
+          description: 一次分享至多几个文件（20）
     NotificationAvatar:
       type: object
       required: [kind]

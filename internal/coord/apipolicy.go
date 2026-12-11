@@ -137,6 +137,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
 	// 视图帧（M33）：只有浏览器里的 HTML 视图用，令牌就是帧的访问凭证
 	set("threads", opDeny, deny(denyClient), "openViewFrame")
+	// M52 分享进来的落点：只给 App 的选择页、Android 直达目标与 iOS 分享扩展用
+	set("threads", opDeny, deny(denyClient), "listIntakeTargets")
 
 	// thread-files
 	set("thread-files", opRead, none, "getOrbFsRoots", "statOrbFs", "listOrbGitCommits")

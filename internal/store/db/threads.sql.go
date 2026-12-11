@@ -601,6 +601,85 @@ func (q *Queries) ListDeletedOrbsWithThreads(ctx context.Context) ([]string, err
 	return items, nil
 }
 
+const listIntakeThreads = `-- name: ListIntakeThreads :many
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads
+WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0
+ORDER BY COALESCE(last_prompt_at, updated_at) DESC, id
+LIMIT 8
+`
+
+// M52 GET intake/targets: the 8 most recent unarchived, visible work threads, by the owner's last prompt (threads the
+// owner never prompted fall back to updated_at).
+func (q *Queries) ListIntakeThreads(ctx context.Context) ([]Thread, error) {
+	rows, err := q.db.QueryContext(ctx, listIntakeThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Thread{}
+	for rows.Next() {
+		var i Thread
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.OrbID,
+			&i.Title,
+			&i.TitleSource,
+			&i.State,
+			&i.StateChangedAt,
+			&i.ParentThreadID,
+			&i.ForkedFromEntryID,
+			&i.SessionDir,
+			&i.LeafEntryID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Color,
+			&i.Pinned,
+			&i.SnoozedUntil,
+			&i.ArchivedAt,
+			&i.Unread,
+			&i.LastSeq,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastMessageAt,
+			&i.StartupFrames,
+			&i.ForkOp,
+			&i.TranscriptRev,
+			&i.ShortCode,
+			&i.Kind,
+			&i.SpaceID,
+			&i.ShippedAt,
+			&i.ScheduleID,
+			&i.ScheduleRun,
+			&i.Cwd,
+			&i.Worktree,
+			&i.Main,
+			&i.Hidden,
+			&i.Research,
+			&i.AgentRole,
+			&i.AppendSystemPrompt,
+			&i.AllowedTools,
+			&i.ToolGroups,
+			&i.LastPromptAt,
+			&i.StartupAfter,
+			&i.Untrusted,
+			&i.WorkspaceArchiveID,
+			&i.BotID,
+			&i.OriginBotID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrbThreadTitlesByOrbs = `-- name: ListOrbThreadTitlesByOrbs :many
 SELECT orb_id, title FROM threads
 WHERE orb_id IN (/*SLICE:orb_ids*/?)
