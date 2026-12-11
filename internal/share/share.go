@@ -92,6 +92,8 @@ type Service struct {
 	exports chan struct{}
 	// reads 是全部分享读取共用的在途正文字节预算（readbudget.go）。
 	reads *readBudget
+	// cards 是预览卡片的渲染与落盘缓存（card.go，UseCards 装配；nil = 一律回品牌图）。
+	cards *cards
 }
 
 // New 创建分享服务。
@@ -306,6 +308,7 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	s.hub.ClosePublic(id)
+	s.cards.drop(sh.Slug)
 	s.th.Publish(ctx, sh.ThreadID)
 	return nil
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -201,11 +202,21 @@ func TestE2EM5Share(t *testing.T) {
 	assert.Equal(t, keys[0], ident.Roles[0].Key)
 	assert.Equal(t, avatar, ident.Roles[0].AvatarImage)
 	assert.NotContains(t, string(body), th.ID)
-	code, hdr, _ = s.anonGet("/s/" + snap.Slug)
+	code, hdr, body = s.anonGet("/s/" + snap.Slug)
 	assert.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "noindex, nofollow", hdr.Get("X-Robots-Tag"))
+	assert.Equal(t, "no-store", hdr.Get("Cache-Control"))
 	// 未启用 portal：分享页的 HTML 视图帧在主域 /_af/ 回退路径，frame-src 放行 'self'（M33）
 	assert.Contains(t, hdr.Get("Content-Security-Policy"), "frame-src 'self';")
+	// M52：<head> 里有预览 meta，图片指向本分享的 card.png
+	assert.Contains(t, string(body), `<meta name="twitter:card" content="summary_large_image">`)
+	assert.Contains(t, string(body), `/s/`+snap.Slug+`/card.png?v=`)
+	assert.NotContains(t, string(body), "hello from m5", "meta 不含对话正文")
+	code, hdr, body = s.anonGet("/s/" + snap.Slug + "/card.png")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "image/png", hdr.Get("Content-Type"))
+	assert.Equal(t, "noindex, nofollow", hdr.Get("X-Robots-Tag"))
+	assert.True(t, bytes.HasPrefix(body, []byte("\x89PNG")), "卡片（或渲染不了时的品牌图）是 PNG")
 	code, hdr, body = s.anonGet("/s/" + snap.Slug + ".md")
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "text/markdown; charset=utf-8", hdr.Get("Content-Type"))
