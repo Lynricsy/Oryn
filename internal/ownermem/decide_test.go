@@ -19,40 +19,66 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 )
 
-// fakeDecide 是假 Decisions 服务：按候选文本给分，记录请求。
+// fakeDecide 是假判断模型服务（Gemini Decisions 与 TypeSafe Jev 两种协议）：按候选文本给分，记录请求。
 type fakeDecide struct {
 	srv *httptest.Server
 
-	mu     sync.Mutex
-	status int
-	delay  time.Duration
-	scores map[string]float64 // 候选文本 -> 期望分（缺省 0）
-	keys   []string
-	bodies []map[string]any
+	mu       sync.Mutex
+	status   int
+	delay    time.Duration
+	scores   map[string]float64 // 候选文本 -> 期望分（缺省 0）
+	volatile map[string]float64 // 候选文本 -> 易变状态的概率（Jev，缺省 0）
+	current  float64            // 问题问当前状态的概率（Jev）
+	// onRequest 在收到每个请求时调用（持锁，测试用来模拟请求途中撤回同意）
+	onRequest func()
+	keys      []string
+	bodies    []map[string]any
 }
 
 func newFakeDecide(t *testing.T) *fakeDecide {
 	t.Helper()
-	f := &fakeDecide{status: http.StatusOK, scores: map[string]float64{}}
+	f := &fakeDecide{status: http.StatusOK, scores: map[string]float64{}, volatile: map[string]float64{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		status, delay := f.status, f.delay
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		f.keys = append(f.keys, r.Header.Get("x-goog-api-key"))
 		f.bodies = append(f.bodies, body)
 		answers := map[string]any{}
-		if r.URL.Path == "/v1beta/decisions" {
+		switch r.URL.Path {
+		case "/v1beta/decisions":
+			f.keys = append(f.keys, r.Header.Get("x-goog-api-key"))
 			for id, q := range body["questions"].(map[string]any) {
 				instr := q.(map[string]any)["instructions"].(string)
 				fact := strings.TrimPrefix(strings.SplitN(instr, "\n", 2)[0], "候选事实：")
 				answers[id] = map[string]any{"type": "score", "score": f.scores[fact]}
 			}
-		} else {
+		case "/v1/systemone":
+			f.keys = append(f.keys, r.Header.Get("Authorization"))
+			for id, q := range body["questions"].(map[string]any) {
+				switch instr := q.(map[string]any)["instructions"].(type) {
+				case string:
+					answers[id] = map[string]any{"type": "noul", "noul": f.current}
+				case map[string]any:
+					fact := instr["memory"].(string)
+					if strings.HasPrefix(id, "v") {
+						answers[id] = map[string]any{"type": "noul", "noul": f.volatile[fact]}
+					} else {
+						answers[id] = map[string]any{"type": "score", "score": f.scores[fact]}
+					}
+				}
+			}
+		default:
 			status = http.StatusNotFound
+		}
+		if f.onRequest != nil {
+			f.onRequest()
 		}
 		f.mu.Unlock()
 		time.Sleep(delay)
+		if status != http.StatusOK {
+			w.Header().Set("retry-after-ms", "5")
+		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]any{"answers": answers})
 	}))
@@ -68,13 +94,18 @@ func decideEnv(t *testing.T) (*env, *fakeDecide) {
 
 func decideEnvWith(t *testing.T, consent aiconsent.Checker) (*env, *fakeDecide) {
 	t.Helper()
+	return decideEnvModel(t, consent, "gemini-decision-1")
+}
+
+func decideEnvModel(t *testing.T, consent aiconsent.Checker, model string) (*env, *fakeDecide) {
+	t.Helper()
 	e := newEnv(t, true, func(c *ownermem.Config) {
 		c.HTTP = &http.Client{Timeout: 300 * time.Millisecond}
 		c.AIConsent = consent
 	})
 	d := newFakeDecide(t)
 	key := "AQ.decide"
-	_, err := e.svc.PutDecideEndpoint(context.Background(), apigen.OwnerMemoryDecideUpdate{BaseURL: d.srv.URL, Model: "gemini-decision-1", APIKey: &key})
+	_, err := e.svc.PutDecideEndpoint(context.Background(), apigen.OwnerMemoryDecideUpdate{BaseURL: d.srv.URL, Model: model, APIKey: &key})
 	require.NoError(t, err)
 	return e, d
 }
@@ -192,6 +223,111 @@ func TestDecideFallback(t *testing.T) {
 	check(e.svc)
 
 	check(newEnv(t, true).svc)
+}
+
+// TestJevRequestShape：jev-* 走 TypeSafe（Bearer）；state 分字段放规则与主人的问题；每条候选一个 score 题（原文写在
+// instructions 对象里）和一个「易变状态」noul，另加一道「问当前状态」noul；接收方按 TypeSafe 判定同意。
+func TestJevRequestShape(t *testing.T) {
+	var asked []string
+	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(_ context.Context, r string) error {
+		asked = append(asked, r)
+		return nil
+	}), "jev-1.14.0")
+	d.scores = map[string]float64{"甲": 2.5}
+	res := e.svc.RerankTexts(context.Background(), "主人住在哪", []string{"甲", "乙"})
+	require.NoError(t, res.Err)
+	require.True(t, res.Reranked)
+	require.Len(t, res.Items, 1)
+	assert.Equal(t, "甲", res.Items[0].Fact.Text)
+	assert.Equal(t, []string{"memory-decide:api.typesafe.ai"}, asked)
+
+	require.Len(t, d.bodies, 1)
+	assert.Equal(t, "Bearer AQ.decide", d.keys[0])
+	body := d.bodies[0]
+	assert.Equal(t, "jev-1.14.0", body["model"])
+	state := body["state"].(map[string]any)
+	assert.Equal(t, "主人住在哪", state["owner_question"])
+	assert.Contains(t, state["rules"], "对象是否一致")
+	qs := body["questions"].(map[string]any)
+	require.Len(t, qs, 5, "两条候选各两题，加一道问当前状态")
+	f0 := qs["f0"].(map[string]any)
+	assert.Equal(t, "score", f0["type"])
+	assert.Equal(t, []any{"无关", "不能用", "部分有用", "直接可用"}, f0["criteria"])
+	assert.Equal(t, "甲", f0["instructions"].(map[string]any)["memory"])
+	assert.Equal(t, "noul", qs["v1"].(map[string]any)["type"])
+	assert.Equal(t, "乙", qs["v1"].(map[string]any)["instructions"].(map[string]any)["memory"])
+	assert.Equal(t, "noul", qs["current"].(map[string]any)["type"])
+}
+
+// TestJevSupersede：问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为部分相关、排到后面；
+// 长期事实与没有时间的候选不受影响；问的不是当前状态时不降。
+func TestJevSupersede(t *testing.T) {
+	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(context.Context, string) error { return nil }), "jev-1.14.0")
+	d.scores = map[string]float64{"新状态": 2.8, "旧状态": 2.9, "两天前": 2.7, "长期事实": 2.5, "没有时间": 2.6}
+	d.volatile = map[string]float64{"新状态": 0.9, "旧状态": 0.9, "两天前": 0.9, "长期事实": 0.1, "没有时间": 0.9}
+	texts := []string{"旧状态", "长期事实", "新状态", "没有时间", "两天前"}
+	when := []string{"2026-09-01T00:00:00Z", "2026-09-01T00:00:00Z", "2026-11-10T08:00:00+08:00", "", "2026-11-08T00:00:00Z"}
+	rank := func() ([]string, []bool) {
+		t.Helper()
+		res := e.svc.RerankAt(context.Background(), "我现在的主力电脑是什么", texts, when)
+		require.NoError(t, res.Err)
+		var got []string
+		var partial []bool
+		for _, it := range res.Items {
+			got = append(got, it.Fact.Text)
+			partial = append(partial, it.Partial)
+		}
+		return got, partial
+	}
+
+	d.mu.Lock()
+	d.current = 0.9
+	d.mu.Unlock()
+	got, partial := rank()
+	assert.Equal(t, []string{"新状态", "两天前", "没有时间", "长期事实", "旧状态"}, got)
+	assert.Equal(t, []bool{false, false, false, false, true}, partial)
+
+	d.mu.Lock()
+	d.current = 0.2
+	d.mu.Unlock()
+	got, partial = rank()
+	assert.Equal(t, []string{"旧状态", "新状态", "两天前", "没有时间", "长期事实"}, got)
+	assert.Equal(t, []bool{false, false, false, false, false}, partial)
+}
+
+// TestJevRevokeStopsRetry：Jev 收到 429 准备重试时主人撤回了同意，重试不再发出；按 RRF 顺序给出并带同意错误。
+func TestJevRevokeStopsRetry(t *testing.T) {
+	var granted atomic.Bool
+	granted.Store(true)
+	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(_ context.Context, r string) error {
+		if !granted.Load() {
+			return &aiconsent.DeniedError{Recipient: r}
+		}
+		return nil
+	}), "jev-1.14.0")
+	d.mu.Lock()
+	d.status = http.StatusTooManyRequests
+	d.mu.Unlock()
+	sent := func() int {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return len(d.bodies)
+	}
+
+	// 同意一直在：429 之后重试 2 次，共 3 次
+	res := e.svc.RerankTexts(context.Background(), "q", []string{"甲"})
+	require.Error(t, res.Err)
+	assert.Equal(t, 3, sent())
+
+	// 第一次请求收到 429 之后撤回：重试前现查同意，不再外发
+	d.mu.Lock()
+	d.bodies = nil
+	d.onRequest = func() { granted.Store(false) }
+	d.mu.Unlock()
+	res = e.svc.RerankTexts(context.Background(), "q", []string{"甲"})
+	assert.True(t, aiconsent.IsDenied(res.Err), res.Err)
+	assert.False(t, res.Reranked)
+	assert.Equal(t, 1, sent(), "撤回之后不再外发")
 }
 
 // TestRecallTiersAndSources：recall_memory 的结果带出处（主人陈述 / 角色未确认 / 明确记忆 / 来源未确认）与分档标注；

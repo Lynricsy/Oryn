@@ -109,7 +109,7 @@ func TestDeriveAIRecipients(t *testing.T) {
 		}, got, "本机的重排接口不列出")
 	})
 
-	t.Run("本机的 gemini-rerank 适配器按 Google 列出", func(t *testing.T) {
+	t.Run("本机的 decision-rerank 适配器按 Google 列出", func(t *testing.T) {
 		got := deriveAIRecipients(aiRecipientSources{MemoryRerankURL: "http://127.0.0.1:27183", MemoryRerankModel: "gemini-decision-1"})
 		assert.Equal(t, []apigen.AiDataRecipient{
 			{ID: "memory-rerank:generativelanguage.googleapis.com", Name: "Google", Host: host("generativelanguage.googleapis.com"), Purposes: mem},

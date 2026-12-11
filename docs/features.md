@@ -856,7 +856,7 @@ orb 与 Runner 里的 agent 共用一个自托管的 [Hindsight](https://github.
 
 - **隔离**：控制面网关替 agent 填写项目标签，同一项目的各个线程共享记忆，不同项目互不可见。
 - **全局层**：写进全局层的内容（个人偏好、跨项目经验）先进候选队列，主人批准后才对所有项目生效。
-- **模型中转**：Hindsight 自己调用的模型、嵌入与重排全部经控制面中转，可在同一协议内随时换模型。Gemini Decisions 重排使用随项目构建的 `gemini-rerank` 适配器。
+- **模型中转**：Hindsight 自己调用的模型、嵌入与重排全部经控制面中转，可在同一协议内随时换模型。判断模型重排（Gemini Decisions 或 TypeSafe Jev，按模型名选）使用随项目构建的 `decision-rerank` 适配器。
 - **管理**：「更多 → Agent → 记忆」可以浏览、搜索、按线程遗忘、审核候选、刷新 mental model、查看用量和导出；删除项目时，它的记忆一并删除。
 
 部署见 [`deploy.md` 第 14 节](deploy.md#14-hindsight-记忆服务m16)。

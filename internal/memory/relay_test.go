@@ -417,7 +417,7 @@ func TestRelayUsagePerProtocol(t *testing.T) {
 }
 
 // TestRelayEndpointRequiresConsent：第三方嵌入 / 重排接口须主人已同意；没有同意时 403 ai_consent_required、上游 0 个请求，
-// 撤回后再次拒绝。本机的 gemini-rerank 适配器（模型 gemini-decision-*）按 Google 判定。
+// 撤回后再次拒绝。本机的 decision-rerank 适配器（模型 gemini-decision-*）按 Google 判定。
 func TestRelayEndpointRequiresConsent(t *testing.T) {
 	var mu sync.Mutex
 	granted := map[string]bool{}
@@ -474,7 +474,7 @@ func TestRelayEndpointRequiresConsent(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, embed().Code, "撤回之后立即拒绝")
 	assert.Equal(t, 1, e.up.count())
 
-	// 本机的 gemini-rerank 适配器：地址在回环上，接收方仍是 Google
+	// 本机的 decision-rerank 适配器：地址在回环上，接收方仍是 Google
 	e.endpoint(t, apigen.MemoryEndpointRerank, e.up.srv.URL+"/rr", "gemini-decision-1", keyRerank)
 	w = rerank()
 	assert.Equal(t, http.StatusForbidden, w.Code)

@@ -39,7 +39,7 @@ flowchart LR
 | 环境镜像 `oryn-orb` | Arch Linux 开发镜像，与二进制同版本发布在 GHCR（`ghcr.io/lynricsy/oryn-orb:<版本>`，多架构，每天重建，Docker Provider 自动拉取新构建）；也可在同一版本的源码里用 `make image` 构建 | Docker 宿主机 |
 | 反向代理 | 为主域名与 Portal 泛域名提供 HTTPS | 控制面主机 |
 
-服务端发布包 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz` 里还有 `gemini-rerank`、`oryn-push-gateway` 与 `omp`，分别是 Hindsight 的重排适配器、自建推送网关与协调宿主用的 Oryn Core。
+服务端发布包 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz` 里还有 `decision-rerank`、`oryn-push-gateway` 与 `omp`，分别是 Hindsight 的重排适配器、自建推送网关与协调宿主用的 Oryn Core。
 
 ## 系统前提
 

@@ -1,12 +1,12 @@
 [Unit]
-Description=Oryn Gemini Decisions 重排适配器
+Description=Oryn 判断模型重排适配器（Gemini Decisions / TypeSafe Jev）
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=exec
 DynamicUser=yes
-ExecStart=/usr/local/bin/gemini-rerank -listen 127.0.0.1:27183
+ExecStart=/usr/local/bin/decision-rerank -listen 127.0.0.1:27183
 Restart=always
 RestartSec=2
 MemoryMax=256M

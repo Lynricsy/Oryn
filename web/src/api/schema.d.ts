@@ -7241,8 +7241,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * 配置判断模型接口（Google Decisions API，用于召回重排）
-         * @description 远端地址必须用 `https://`，否则 400 `insecure_url`。key 加密保存，之后只返回 `hasKey`。
+         * 配置判断模型接口（用于召回重排：Google Gemini Decisions 或 TypeSafe Jev）
+         * @description 协议按模型名认：`jev-*` 走 TypeSafe System One（`POST <baseUrl>/v1/systemone`，Bearer 鉴权），其余走 Gemini Decisions（`POST <baseUrl>/v1beta/decisions`）。远端地址必须用 `https://`，否则 400 `insecure_url`。key 加密保存，之后只返回 `hasKey`。
          */
         put: operations["putOwnerMemoryDecideEndpoint"];
         post?: never;
@@ -12228,9 +12228,9 @@ export interface components {
             createdAt: number;
         };
         OwnerMemoryDecideEndpoint: {
-            /** @description Decisions API 根地址（不含 `/v1beta`） */
+            /** @description 判断模型接口根地址，如 `https://generativelanguage.googleapis.com`、`https://api.typesafe.ai`（不含 `/v1beta`、`/v1`） */
             baseUrl: string;
-            /** @description 如 `gemini-decision-1` */
+            /** @description 如 `gemini-decision-1`、`jev-1.14.0`；`jev-*` 走 TypeSafe 协议 */
             model: string;
             hasKey: boolean;
         };

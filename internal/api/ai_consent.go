@@ -103,7 +103,7 @@ type aiRecipientSources struct {
 //     它们分别改写成独立的出站路由（`<key>.m<i>`），不列就会出现「同意框只写了 A、实际发给了 B」；
 //     记忆用途选中的 provider 在它的每条上游上追加 memory；
 //   - 记忆的嵌入 / 重排接口 → memory-embed:<host> / memory-rerank:<host>，助手记忆的判断模型 → memory-decide:<host>
-//     （aiconsent.EndpointRecipient：本机的 gemini-rerank 适配器转发到 Google，按 Google 列出）；
+//     （aiconsent.EndpointRecipient：本机的 decision-rerank 适配器按模型名转发到 Google 或 TypeSafe，按那个上游列出）；
 //   - 助手联网 → web:public。
 //
 // id 规则在 aiconsent（ModelRecipient、EndpointRecipient），出站卡点用同一套规则判定。上游换了主机，id 随之变化，
