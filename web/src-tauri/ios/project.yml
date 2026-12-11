@@ -42,6 +42,8 @@ targets:
       - path: ../../ios/NotificationService/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../../plugins/oryn-mobile/ios/Sources/Shared
+        # 分享进来的组容器、令牌与清单代码只给主 App 与分享扩展；NSE 用不到，也不带 App Group 偏好的调用（隐私清单为空）
+        excludes: ["Intake*.swift"]
       - path: ../../plugins/oryn-mobile/android/src/main/assets/fonts/SymbolsNerdFontMono-Regular.ttf
         buildPhase: resources
     configFiles:
@@ -66,6 +68,60 @@ targets:
       base:
         PRODUCT_NAME: NotificationService
         PRODUCT_BUNDLE_IDENTIFIER: {{app.identifier}}.NotificationService
+        {{#if apple.development-team}}
+        DEVELOPMENT_TEAM: {{apple.development-team}}
+        {{/if}}
+  # M52：分享扩展（Share Extension），系统分享面板里的「Oryn」（Swift 在 web/src-tauri/ios/ShareExtension，纯逻辑在
+  # plugins/oryn-mobile/ios/Sources/Shared 的 Intake*.swift，与主 App 共用）。与主 App 经 App Group `group.com.lynricsy.oryn`
+  # 交换偏好与待处理分享，设备令牌从主 App 的默认钥匙串组 `<Team ID>.com.lynricsy.oryn` 读（契约见 docs/protocol.md「iOS 分享扩展」）。
+  # 签名来自 ShareExtension/Signing.xcconfig（发版时由 ci/ios-share.sh 写成手动签名），target 名同样不得含 `_iOS`。
+  # 激活规则用字典写法：文字；网址 1 个；图片、视频、文件各至多 20 个。IntentsSupported 让系统在分享面板顶部按主 App donate 的
+  # INSendMessageIntent 给出会话建议行，扩展经 extensionContext.intent 取到所选会话。
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../../ios/ShareExtension
+        excludes: ["PrivacyInfo.xcprivacy"]
+      - path: ../../ios/ShareExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: ../../plugins/oryn-mobile/ios/Sources/Shared
+      - path: ../../plugins/oryn-mobile/android/src/main/assets/fonts/SymbolsNerdFontMono-Regular.ttf
+        buildPhase: resources
+    configFiles:
+      debug: ../../ios/ShareExtension/Signing.xcconfig
+      release: ../../ios/ShareExtension/Signing.xcconfig
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Oryn
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleShortVersionString: "{{apple.bundle-version-short}}"
+        CFBundleVersion: "{{apple.bundle-version}}"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            IntentsSupported: [INSendMessageIntent]
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+        OrynAppIdentifierPrefix: $(AppIdentifierPrefix)
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.lynricsy.oryn
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.lynricsy.oryn
+    settings:
+      base:
+        PRODUCT_NAME: ShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: {{app.identifier}}.share
         {{#if apple.development-team}}
         DEVELOPMENT_TEAM: {{apple.development-team}}
         {{/if}}
@@ -151,6 +207,7 @@ targets:
       - sdk: {{this}}.framework{{/each}}{{/if}}
       - sdk: WebKit.framework
       - target: NotificationService
+      - target: ShareExtension
     preBuildScripts:
       {{~#each ios-pre-build-scripts}}{{#if this.path}}
       - path {{this.path}}{{/if}}{{#if this.script}}
