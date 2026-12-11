@@ -24,7 +24,8 @@
  * 几何变了就发、页面就绪时重发一次（`rail.ts`）；旧壳不发，页面照旧。
  */
 
-import type { Attachment } from "./attachments";
+import type { IntakeTarget } from "../api/intake-queries";
+import type { AssistantFile, Attachment } from "./attachments";
 
 export type HostPlatform = "linux" | "macos" | "windows" | "android" | "ios";
 
@@ -171,12 +172,69 @@ export interface MobileInfo extends Partial<DeviceGeometry> {
 	};
 }
 
-/** 系统分享进来的内容：壳已把文件上传为附件（M7 计划 2.8）。 */
+/**
+ * 分享从哪里来（M52）：`share` 系统分享面板；`text` Android 选中文字菜单；`open` 打开方式、拖到图标、「发送到」；
+ * `service` macOS 服务菜单；`extension` iOS 扩展存下的待处理分享。
+ */
+export type ShareSource = "share" | "text" | "open" | "service" | "extension";
+
+const SHARE_SOURCES: readonly ShareSource[] = [
+	"share",
+	"text",
+	"open",
+	"service",
+	"extension",
+];
+
+/** 壳暂存、尚未上传的一个文件。 */
+export interface ShareFile {
+	name: string;
+	mime: string;
+	size: number;
+}
+
+/** 壳拒收或导入失败的一个文件（`reason` 是壳或服务端给的原因码 / 文本）。 */
+export interface ShareRejected {
+	name: string;
+	reason: string;
+}
+
+/**
+ * 系统分享进来的内容（M52 计划 2.2）。bridge ≥ 15 的壳先发元数据：`files` 还在壳的暂存里，页面选好落点后经
+ * `host.intake.import` 按池导入，预填或放弃之后才 `host.intake.ack`。
+ * 旧壳（bridge < 15，M7 计划 2.8）已把文件上传为附件，原样放在 `legacy` 里（此时 `files`、`rejected` 为空）。
+ */
 export interface ShareIntake {
 	id: string;
+	source: ShareSource;
 	text: string | null;
-	attachments: Attachment[];
-	failed: { name: string; reason: string }[];
+	files: ShareFile[];
+	rejected: ShareRejected[];
+	/** Android 直达快捷方式、iOS 建议行、扩展里已选好的落点 */
+	target?: { threadId: string };
+	/** 仅 `extension`：扩展里选了落点但没发出时写下的话 */
+	note?: string;
+	legacy?: { attachments: Attachment[]; failed: ShareRejected[] };
+}
+
+/** 分享进来的文件上传到哪个池：工作线程的附件，或助手文件库（全局助手、Bot、Space）。 */
+export type IntakePool = "attachments" | "library";
+
+/** `host_share_import` 的结果：按池给出已上传的附件或库文件，以及没传上去的文件。 */
+export interface HostShareImport {
+	attachments?: Attachment[];
+	files?: AssistantFile[];
+	failed: ShareRejected[];
+}
+
+/** 分享进来的落点协作（壳 bridge ≥ 15）。 */
+export interface HostIntake {
+	/** 把这次分享的文件上传到给定的池（不带 threadId）；同一个 id 可以导入不止一次（换落点时）。拒绝原样交给调用方。 */
+	import(id: string, pool: IntakePool): Promise<HostShareImport>;
+	/** 预填完成或主人放弃之后调用：壳删掉暂存。 */
+	ack(id: string): void;
+	/** 把落点列表交给壳（Android 发布直达分享目标）。 */
+	setTargets(targets: IntakeTarget[]): void;
 }
 
 /** 交给系统分享面板的内容（`host.shareSheet`；页面入口见 `share-sheet.ts` 的 `openShareSheet`）。 */
@@ -488,12 +546,14 @@ export interface Host {
 	onRailTap(cb: (e: NativeRailTap) => void): () => void;
 	/** 交给系统分享面板（壳 bridge ≥ 14；其它情况为 `unsupported`）。 */
 	shareSheet(p: HostShareSheet): Promise<HostShareSheetResult>;
+	/** 分享进来的按池导入、确认与落点同步（tauri 壳 bridge ≥ 15）；其它情况为 null，旧壳的分享走 `legacy`。 */
+	intake: HostIntake | null;
 	desktop: DesktopHost | null;
 	mobile: MobileHost | null;
 }
 
-/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`）。 */
-export const BRIDGE = 14;
+/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后）。 */
+export const BRIDGE = 15;
 export const HOST_EVENT = "oryn:host";
 
 export type Invoke = <T>(
@@ -569,6 +629,7 @@ function webHost(win: Window): Host {
 		desktop: null,
 		mobile: null,
 		shareSheet: async () => "unsupported",
+		intake: null,
 	};
 }
 
@@ -699,26 +760,66 @@ export function parseRailTap(v: unknown): NativeRailTap | null {
 	return null;
 }
 
-function parseShare(v: unknown): ShareIntake | null {
-	if (!v || typeof v !== "object") return null;
-	const o = v as Record<string, unknown>;
-	if (typeof o.id !== "string" || !o.id) return null;
-	const failed = Array.isArray(o.failed)
-		? o.failed.flatMap((f) =>
+/** 解析一组 `{name, reason}`（壳拒收的、导入失败的）；畸形项丢弃。 */
+export function parseRejected(v: unknown): ShareRejected[] {
+	return Array.isArray(v)
+		? v.flatMap((f) =>
 				f && typeof f === "object" && typeof f.name === "string"
 					? [{ name: f.name as string, reason: String(f.reason ?? "") }]
 					: [],
 			)
 		: [];
+}
+
+/** 解析 `share` 事件：带 `attachments` 的是旧壳（bridge < 15）的形状，放进 `legacy`；其余按新形状读，缺 id 整条丢弃。 */
+export function parseShare(v: unknown): ShareIntake | null {
+	if (!v || typeof v !== "object") return null;
+	const o = v as Record<string, unknown>;
+	if (typeof o.id !== "string" || !o.id) return null;
+	const text = typeof o.text === "string" && o.text ? o.text : null;
+	if (Array.isArray(o.attachments))
+		return {
+			id: o.id,
+			source: "share",
+			text,
+			files: [],
+			rejected: [],
+			legacy: {
+				attachments: o.attachments.filter(
+					(a) => a && typeof a === "object" && typeof a.id === "string",
+				) as Attachment[],
+				failed: parseRejected(o.failed),
+			},
+		};
+	const files: ShareFile[] = Array.isArray(o.files)
+		? o.files.flatMap((f) =>
+				f && typeof f === "object" && typeof f.name === "string"
+					? [
+							{
+								name: f.name as string,
+								mime:
+									typeof f.mime === "string" && f.mime
+										? f.mime
+										: "application/octet-stream",
+								size: num(f.size),
+							},
+						]
+					: [],
+			)
+		: [];
+	const target = o.target as { threadId?: unknown } | null | undefined;
+	const threadId =
+		target && typeof target === "object" && typeof target.threadId === "string"
+			? target.threadId
+			: "";
 	return {
 		id: o.id,
-		text: typeof o.text === "string" && o.text ? o.text : null,
-		attachments: Array.isArray(o.attachments)
-			? (o.attachments.filter(
-					(a) => a && typeof a === "object" && typeof a.id === "string",
-				) as Attachment[])
-			: [],
-		failed,
+		source: SHARE_SOURCES.find((s) => s === o.source) ?? "share",
+		text,
+		files,
+		rejected: parseRejected(o.rejected),
+		...(threadId ? { target: { threadId } } : {}),
+		...(typeof o.note === "string" && o.note ? { note: o.note } : {}),
 	};
 }
 
@@ -1087,6 +1188,20 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 				return "unsupported";
 			}
 		},
+		intake:
+			bridge >= 15
+				? {
+						// 用 invoke 不用 call：导入失败要交给选择页逐个列出
+						import: (id, pool) =>
+							invoke<HostShareImport>("host_share_import", { id, pool }),
+						ack: (id) => {
+							void call("host_share_ack", { id });
+						},
+						setTargets: (targets) => {
+							void call("host_intake_targets_set", { targets });
+						},
+					}
+				: null,
 		mobile: isMobile
 			? mobileHost(
 					invoke,
