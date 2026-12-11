@@ -7,8 +7,10 @@ package transcript
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -380,16 +382,21 @@ func hiddenByDisplay(e Entry) bool {
 	return false
 }
 
-// Snippet 把 Markdown 文本压成一行摘要：去掉反引号围栏行与行首的 `#` / `>` / `-` / `*` / `+` 标记，
-// 空白折叠为单个空格；超过 maxRunes 个字符时截断并以 "…" 结尾（结果至多 maxRunes 个字符）。
+// Snippet 把 Markdown 文本压成一行摘要：去掉反引号围栏行与行首的 `#` / `>` / `-` / `*` / `+` 标记，链接与图片降级成
+// 文字（plainLinks；围栏代码块里不动），空白折叠为单个空格；超过 maxRunes 个字符时截断并以 "…" 结尾（结果至多 maxRunes 个字符）。
 func Snippet(text string, maxRunes int) string {
 	var parts []string
+	fence := false
 	for _, line := range strings.Split(text, "\n") {
 		l := strings.TrimSpace(line)
 		if strings.HasPrefix(l, "```") || strings.HasPrefix(l, "~~~") {
+			fence = !fence
 			continue
 		}
 		l = stripMarkers(l)
+		if !fence {
+			l = plainLinks(l)
+		}
 		if l != "" {
 			parts = append(parts, l)
 		}
@@ -427,4 +434,139 @@ func stripMarkers(l string) string {
 			return l
 		}
 	}
+}
+
+// plainLinks 把一行里的 Markdown 链接降级成读得懂的文字（M51 契约 5）：`![说明](目标)` → 说明，没有说明时取目标的文件名；
+// `[文字](目标)` → 文字；`<oryn://k/id>` → `k/id`。行内代码（反引号对）原样保留、里面不处理；`$$IMG1$$` 等令牌与
+// 其它 autolink 不变。不成对的 `[`、`]`、`(` 原样保留。反斜杠转义的字符原样复制（不当作语法）。
+func plainLinks(l string) string {
+	if !strings.ContainsAny(l, "[<") {
+		return l
+	}
+	var b strings.Builder
+	for i := 0; i < len(l); {
+		switch c := l[i]; {
+		case c == '\\' && i+1 < len(l):
+			b.WriteString(l[i : i+2])
+			i += 2
+		case c == '`':
+			n := len(l[i:]) - len(strings.TrimLeft(l[i:], "`"))
+			end := codeSpanEnd(l, i+n, n)
+			if end < 0 {
+				// 没有配对的反引号串：这串反引号只是文字
+				end = i + n
+			}
+			b.WriteString(l[i:end])
+			i = end
+		case c == '<' && strings.HasPrefix(l[i:], "<oryn://"):
+			j := strings.IndexAny(l[i+1:], "<> \t")
+			if j < 0 || l[i+1+j] != '>' {
+				b.WriteByte(c)
+				i++
+				continue
+			}
+			b.WriteString(strings.TrimPrefix(l[i+1:i+1+j], "oryn://"))
+			i += j + 2
+		case c == '[' || c == '!' && strings.HasPrefix(l[i:], "!["):
+			image, open := c == '!', i
+			if image {
+				open++
+			}
+			text, target, end := mdLink(l, open)
+			if end < 0 {
+				b.WriteByte(c)
+				i++
+				continue
+			}
+			if image {
+				text = cmp.Or(strings.TrimSpace(text), targetName(target))
+			} else {
+				text = plainLinks(text)
+			}
+			b.WriteString(text)
+			i = end
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}
+
+// codeSpanEnd 返回从 from 起第一串恰好 n 个反引号之后的位置；没有时 -1。
+func codeSpanEnd(l string, from, n int) int {
+	for i := from; i < len(l); {
+		if l[i] != '`' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(l) && l[j] == '`' {
+			j++
+		}
+		if j-i == n {
+			return j
+		}
+		i = j
+	}
+	return -1
+}
+
+// mdLink 解析 l[open:] 处的 `[文字](目标 "可选标题")`（l[open] 是 `[`）：文字里的方括号须成对；目标可写成 `<…>`，
+// 圆括号须成对。返回文字、目标与链接之后的位置；不成链接时 end = -1。
+func mdLink(l string, open int) (text, target string, end int) {
+	depth := 0
+	closeBracket := -1
+	for i := open; i < len(l) && closeBracket < 0; i++ {
+		switch l[i] {
+		case '\\':
+			i++
+		case '[':
+			depth++
+		case ']':
+			if depth--; depth == 0 {
+				closeBracket = i
+			}
+		}
+	}
+	if closeBracket < 0 || closeBracket+1 >= len(l) || l[closeBracket+1] != '(' {
+		return "", "", -1
+	}
+	depth = 0
+	angle := false
+	for i := closeBracket + 1; i < len(l); i++ {
+		switch c := l[i]; {
+		case c == '\\':
+			i++
+		case angle:
+			angle = c != '>'
+		case c == '<':
+			angle = true
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth--; depth == 0 {
+				dest := strings.TrimSpace(l[closeBracket+2 : i])
+				if strings.HasPrefix(dest, "<") {
+					if k := strings.IndexByte(dest, '>'); k > 0 {
+						dest = dest[1:k]
+					}
+				} else if k := strings.IndexAny(dest, " \t"); k >= 0 {
+					dest = dest[:k]
+				}
+				return l[open+1 : closeBracket], dest, i + 1
+			}
+		}
+	}
+	return "", "", -1
+}
+
+// targetName 是图片目标的文件名：去掉 `?query` 与 `#片段` 后取最后一段；取不到时返回目标原文。
+func targetName(target string) string {
+	p, _, _ := strings.Cut(target, "?")
+	p, _, _ = strings.Cut(p, "#")
+	if name := path.Base(p); name != "." && name != "/" && name != "" {
+		return name
+	}
+	return target
 }

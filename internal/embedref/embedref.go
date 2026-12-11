@@ -1,0 +1,461 @@
+// Package embedref 是 M51「Agent 输出里的内嵌与引用」的目标规则（docs/plan-m51.md 契约 1、2）：
+// 从助手正文里提取 `![说明](目标)` 的目标、按扩展名判定媒体类型、把本地目标解析成绝对路径。
+// 纯函数，无 I/O：orbd 的 tailer 用它决定给哪些文件做快照，控制面用它校验上报值、判定分享页上哪些快照可见。
+// Web 端 `web/src/lib/embed-target.ts` 按同一套规则实现，两边须一致。
+//
+// 目标字符串取 CommonMark 链接目的地的值：去掉 `<…>` 尖括号、处理反斜杠转义与字符引用（与 mdast 的 image.url 相同），
+// 不做百分号解码、不解析路径。Entry.embeds 的 target 就是它，Web 按它与渲染出的图片节点对号。
+package embedref
+
+import (
+	"bytes"
+	"encoding/json"
+	"html"
+	"net/url"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const (
+	// MaxBytes 是单个快照文件的上限（100 MiB）。
+	MaxBytes = 100 << 20
+	// MaxPerLine 是一行会话 JSONL（一条助手消息）最多上报的快照数。
+	MaxPerLine = 16
+	// MaxTargetBytes 是 target 字符串的上限；更长的目标不上报，控制面也不接受。
+	MaxTargetBytes = 1024
+)
+
+// Kind 是媒体大类。
+type Kind string
+
+const (
+	Image Kind = "image"
+	Video Kind = "video"
+	Audio Kind = "audio"
+)
+
+type media struct {
+	mime string
+	kind Kind
+}
+
+// extMedia 是媒体扩展名白名单（契约 1，不区分大小写）→ MIME。
+var extMedia = map[string]media{
+	".png": {"image/png", Image}, ".jpg": {"image/jpeg", Image}, ".jpeg": {"image/jpeg", Image},
+	".gif": {"image/gif", Image}, ".webp": {"image/webp", Image}, ".avif": {"image/avif", Image},
+	".svg": {"image/svg+xml", Image},
+	".mp4": {"video/mp4", Video}, ".m4v": {"video/mp4", Video}, ".webm": {"video/webm", Video},
+	".mov": {"video/quicktime", Video}, ".ogv": {"video/ogg", Video},
+	".mp3": {"audio/mpeg", Audio}, ".wav": {"audio/wav", Audio}, ".ogg": {"audio/ogg", Audio},
+	".oga": {"audio/ogg", Audio}, ".opus": {"audio/opus", Audio}, ".flac": {"audio/flac", Audio},
+	".m4a": {"audio/mp4", Audio}, ".aac": {"audio/aac", Audio},
+}
+
+// mimeKind 是白名单 MIME → 大类（控制面校验 orbd 上报的 mime 用）。
+var mimeKind = func() map[string]Kind {
+	m := make(map[string]Kind, len(extMedia))
+	for _, v := range extMedia {
+		m[v.mime] = v.kind
+	}
+	return m
+}()
+
+// KindOfMIME 返回白名单 MIME 的大类；不在白名单里（含带参数、大小写不同的写法）时 ok=false。
+func KindOfMIME(mime string) (Kind, bool) {
+	k, ok := mimeKind[mime]
+	return k, ok
+}
+
+// MediaOf 按目标路径部分的扩展名（小写；`?query`、`#fragment` 不算路径）判定媒体类型。
+// 带 scheme 的目标只认 file:（取 URL 的路径）；http(s)、data:、blob:、oryn: 等一律不是本地媒体。
+func MediaOf(target string) (mime string, kind Kind, ok bool) {
+	p, ok := localPath(target)
+	if !ok {
+		return "", "", false
+	}
+	m, ok := extMedia[strings.ToLower(path.Ext(p))]
+	return m.mime, m.kind, ok
+}
+
+var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+// localPath 返回目标的本地路径部分（未解析）：file: URL 取百分号解码后的路径（主机须为空或 localhost、路径须为绝对路径），
+// 其它目标去掉 `?` / `#` 之后的部分；其它 scheme 与空路径 ok=false。
+func localPath(target string) (string, bool) {
+	if strings.ContainsRune(target, 0) {
+		return "", false
+	}
+	if m := schemeRe.FindString(target); m != "" {
+		if !strings.EqualFold(m, "file:") {
+			return "", false
+		}
+		u, err := url.Parse(target)
+		if err != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || !strings.HasPrefix(u.Path, "/") {
+			return "", false
+		}
+		return u.Path, true
+	}
+	p := target
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	return p, p != ""
+}
+
+// Resolve 把目标解析成绝对路径（filepath.Clean 过）：绝对路径、`~` / `~/…`（相对 home）、file: URL，
+// 以及相对路径（相对 cwd，即会话的工作目录）。home / cwd 为空时对应形式解析失败；带其它 scheme 的目标失败。
+// 不访问文件系统，不展开符号链接。
+func Resolve(target, home, cwd string) (string, bool) {
+	p, ok := localPath(target)
+	if !ok {
+		return "", false
+	}
+	switch {
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		if home == "" {
+			return "", false
+		}
+		return filepath.Join(home, p[1:]), true
+	case filepath.IsAbs(p):
+		return filepath.Clean(p), true
+	case cwd == "" || !filepath.IsAbs(cwd):
+		return "", false
+	default:
+		return filepath.Join(cwd, p), true
+	}
+}
+
+// MessageTargets 解析一行会话 JSONL（或条目 payload）：是 `type:"message"`、`message.role:"assistant"` 时，
+// 依次返回其 `content[]` 中 `type:"text"` 块里全部图片语法的目标（去重，保持首次出现的顺序，不按媒体过滤）；
+// 其余行返回 nil。content 是字符串或解析失败时同样返回 nil。
+func MessageTargets(line []byte) []string {
+	// 绝大多数行没有图片语法：先做子串预筛，免得每行都反序列化（`!`、`[` 在 JSON 字符串里不转义）
+	if !bytes.Contains(line, []byte("![")) || !bytes.Contains(line, []byte(`"assistant"`)) {
+		return nil
+	}
+	var m struct {
+		Type    string `json:"type"`
+		Message *struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Type != "message" || m.Message == nil || m.Message.Role != "assistant" {
+		return nil
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(m.Message.Content, &blocks) != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, b := range blocks {
+		if b.Type != "text" {
+			continue
+		}
+		for _, t := range Targets(b.Text) {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// Targets 返回 Markdown 文本里 `![alt](目标 "title")` 的全部目标（按出现顺序，可重复，空目标不计）。
+// 围栏代码块（``` 与 ~~~，闭合围栏不短于开启围栏；未闭合的延续到文末）与行内代码 span 里的内容不处理。
+// 只认内联形式，不认引用式图片（`![alt][ref]`）；缩进代码块不识别（与列表续行难以区分，误认的后果只是多做一个快照）。
+func Targets(text string) []string {
+	var out []string
+	var fenceCh byte
+	fenceN := 0
+	paraStart := -1 // 当前段落（非代码、非空行的连续行）起点；-1 = 不在段落里
+	flush := func(end int) {
+		if paraStart >= 0 {
+			out = scanInline(text[paraStart:end], out)
+			paraStart = -1
+		}
+	}
+	for pos := 0; pos < len(text); {
+		end := strings.IndexByte(text[pos:], '\n')
+		next := len(text)
+		if end < 0 {
+			end = len(text)
+		} else {
+			end += pos
+			next = end + 1
+		}
+		line := text[pos:end]
+		switch {
+		case fenceN > 0:
+			if closesFence(line, fenceCh, fenceN) {
+				fenceN = 0
+			}
+		case strings.TrimSpace(line) == "":
+			flush(pos)
+		default:
+			if ch, n, ok := opensFence(line); ok {
+				flush(pos)
+				fenceCh, fenceN = ch, n
+			} else if paraStart < 0 {
+				paraStart = pos
+			}
+		}
+		pos = next
+	}
+	flush(len(text))
+	return out
+}
+
+// fenceBody 去掉行首的缩进、引用块标记与一个列表标记，返回可能是围栏的部分。
+func fenceBody(line string) string {
+	s := strings.TrimLeft(line, " \t>")
+	switch {
+	case len(s) > 1 && strings.IndexByte("-*+", s[0]) >= 0 && (s[1] == ' ' || s[1] == '\t'):
+		s = strings.TrimLeft(s[1:], " \t")
+	default:
+		i := 0
+		for i < len(s) && i < 9 && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(s) && (s[i] == '.' || s[i] == ')') && (s[i+1] == ' ' || s[i+1] == '\t') {
+			s = strings.TrimLeft(s[i+1:], " \t")
+		}
+	}
+	return s
+}
+
+func runLen(s string, i int, c byte) int {
+	n := 0
+	for i+n < len(s) && s[i+n] == c {
+		n++
+	}
+	return n
+}
+
+// opensFence 判定开启围栏：至少 3 个 ` 或 ~；反引号围栏的信息串里不能再有反引号。
+func opensFence(line string) (byte, int, bool) {
+	s := fenceBody(line)
+	if s == "" || (s[0] != '`' && s[0] != '~') {
+		return 0, 0, false
+	}
+	n := runLen(s, 0, s[0])
+	if n < 3 || (s[0] == '`' && strings.IndexByte(s[n:], '`') >= 0) {
+		return 0, 0, false
+	}
+	return s[0], n, true
+}
+
+// closesFence 判定闭合围栏：同种字符、不短于开启围栏，其后只有空白。
+func closesFence(line string, ch byte, n int) bool {
+	s := fenceBody(line)
+	m := runLen(s, 0, ch)
+	return m >= n && strings.TrimSpace(s[m:]) == ""
+}
+
+func isPunct(c byte) bool {
+	return c >= '!' && c <= '/' || c >= ':' && c <= '@' || c >= '[' && c <= '`' || c >= '{' && c <= '~'
+}
+
+// codeSpanEnd 在 s[i] 起的反引号串处尝试匹配行内代码：返回闭合串之后的位置；没有等长的闭合串时 ok=false（反引号按字面）。
+func codeSpanEnd(s string, i int) (int, bool) {
+	n := runLen(s, i, '`')
+	for j := i + n; j < len(s); {
+		k := strings.IndexByte(s[j:], '`')
+		if k < 0 {
+			break
+		}
+		k += j
+		m := runLen(s, k, '`')
+		if m == n {
+			return k + m, true
+		}
+		j = k + m
+	}
+	return i + n, false
+}
+
+// scanInline 在一个段落里找图片语法，把目标追加到 out。
+func scanInline(s string, out []string) []string {
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) && isPunct(s[i+1]) {
+				i += 2
+			} else {
+				i++
+			}
+		case '`':
+			i, _ = codeSpanEnd(s, i)
+		case '!':
+			if i+1 < len(s) && s[i+1] == '[' {
+				if t, end, ok := parseImage(s, i+2); ok {
+					if t != "" {
+						out = append(out, t)
+					}
+					i = end
+					continue
+				}
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+// parseImage 从 `![` 之后的位置解析 `alt](目的地 标题)`，返回目标值与图片语法之后的位置。
+func parseImage(s string, i int) (string, int, bool) {
+	// 说明文字：方括号成对嵌套，反斜杠转义与行内代码里的方括号不算
+	depth := 1
+	for depth > 0 {
+		if i >= len(s) {
+			return "", 0, false
+		}
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) && isPunct(s[i+1]) {
+				i += 2
+				continue
+			}
+		case '`':
+			if end, ok := codeSpanEnd(s, i); ok {
+				i = end
+				continue
+			}
+			i += runLen(s, i, '`')
+			continue
+		case '[':
+			depth++
+		case ']':
+			depth--
+		}
+		i++
+	}
+	if i >= len(s) || s[i] != '(' {
+		return "", 0, false
+	}
+	i = skipSpace(s, i+1)
+	var dest string
+	if i < len(s) && s[i] == '<' {
+		j := i + 1
+		for ; j < len(s) && s[j] != '>'; j++ {
+			switch s[j] {
+			case '\n', '<':
+				return "", 0, false
+			case '\\':
+				if j+1 < len(s) && isPunct(s[j+1]) {
+					j++
+				}
+			}
+		}
+		if j >= len(s) {
+			return "", 0, false
+		}
+		dest, i = s[i+1:j], j+1
+	} else {
+		j, parens := i, 0
+	loop:
+		for ; j < len(s); j++ {
+			c := s[j]
+			switch {
+			case c <= ' ' || c == 0x7f:
+				break loop
+			case c == '\\':
+				if j+1 < len(s) && isPunct(s[j+1]) {
+					j++
+				}
+			case c == '(':
+				parens++
+			case c == ')':
+				if parens == 0 {
+					break loop
+				}
+				parens--
+			}
+		}
+		if parens != 0 {
+			return "", 0, false
+		}
+		dest, i = s[i:j], j
+	}
+	// 可选标题：与目的地之间至少一个空白
+	if k := skipSpace(s, i); k > i && k < len(s) && (s[k] == '"' || s[k] == '\'' || s[k] == '(') {
+		closer := s[k]
+		if closer == '(' {
+			closer = ')'
+		}
+		j := k + 1
+		for ; j < len(s) && s[j] != closer; j++ {
+			if s[j] == '\\' && j+1 < len(s) && isPunct(s[j+1]) {
+				j++
+			} else if s[k] == '(' && s[j] == '(' {
+				return "", 0, false
+			}
+		}
+		if j >= len(s) {
+			return "", 0, false
+		}
+		i = j + 1
+	}
+	i = skipSpace(s, i)
+	if i >= len(s) || s[i] != ')' {
+		return "", 0, false
+	}
+	return unescape(dest), i + 1, true
+}
+
+// skipSpace 跳过空格、制表符与至多一个换行（链接目的地与标题之间允许换行，但不能跨段落）。
+func skipSpace(s string, i int) int {
+	nl := false
+	for i < len(s) {
+		switch s[i] {
+		case ' ', '\t':
+		case '\n':
+			if nl {
+				return i
+			}
+			nl = true
+		default:
+			return i
+		}
+		i++
+	}
+	return i
+}
+
+var entityRe = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});`)
+
+// unescape 处理目的地里的反斜杠转义（ASCII 标点）与字符引用，得到 CommonMark 的目的地值。
+func unescape(s string) string {
+	if strings.IndexByte(s, '\\') < 0 && strings.IndexByte(s, '&') < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s) && isPunct(s[i+1]):
+			i++
+			b.WriteByte(s[i])
+		case c == '&':
+			if m := entityRe.FindString(s[i:]); m != "" && strings.HasPrefix(s[i:], m) {
+				b.WriteString(html.UnescapeString(m))
+				i += len(m) - 1
+			} else {
+				b.WriteByte(c)
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -33,8 +34,8 @@ const (
 	threadPullWait = 2 * time.Minute
 )
 
-// registerOrbMethods 注册 orb 内 `oryn thread …` / `oryn schedule …` / `oryn library put` / `oryn follow add` / `oryn todo …`
-// 经 orbd.sock 转来的十三个 ctl 请求。
+// registerOrbMethods 注册 orb 内 `oryn thread …` / `oryn schedule …` / `oryn library put` / `oryn follow add` / `oryn todo …` /
+// `oryn refs` 经 orbd.sock 转来的 ctl 请求（refs.list 也经 runner.sock 转来，见 orbs.runnerRequests）。
 func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestFunc)) {
 	handle(string(apigen.MethodThreadCreate), s.onThreadCreate)
 	handle(string(apigen.MethodThreadSend), s.onThreadSend)
@@ -51,6 +52,7 @@ func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestF
 	handle(string(apigen.MethodTodoAdd), s.onTodoAdd)
 	handle(string(apigen.MethodTodoEdit), s.onTodoEdit)
 	handle(string(apigen.MethodTodoRemove), s.onTodoRemove)
+	handle(string(apigen.MethodRefsList), s.onRefsList)
 }
 
 func ctlErr(code, msg string) *link.CtlError { return &link.CtlError{Code: code, Message: msg} }
@@ -160,8 +162,7 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 // maxThreadList 是 thread.list 一次列出的线程上限。
 const maxThreadList = 100
 
-// onThreadList 列出调用方可以 thread.pull 的线程：SQL 在 LIMIT 之前就按 pull 规则排除 runner 与全自动 orb 上的平级线程
-// （否则较新的禁入线程会把可取的挤出前 100 条），再逐个按 pullRelation 复核。
+// onThreadList 列出调用方可以 thread.pull 的线程（pullableThreads）。
 func (s *Service) onThreadList(ctx context.Context, orbID string, params json.RawMessage) (any, error) {
 	var p apigen.LinkCtlThreadListParams
 	if err := decodeParams(params, &p); err != nil {
@@ -171,6 +172,27 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 	if err != nil {
 		return nil, err
 	}
+	rel, err := s.pullableThreads(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	res := apigen.LinkCtlThreadListResult{Threads: make([]apigen.LinkCtlThreadListItem, 0, len(rel))}
+	for _, r := range rel {
+		t := r.Thread
+		at := t.UpdatedAt
+		if t.LastMessageAt != nil {
+			at = *t.LastMessageAt
+		}
+		res.Threads = append(res.Threads, apigen.LinkCtlThreadListItem{ID: t.ID, Title: t.Title, State: apigen.ThreadState(t.State),
+			Relation: apigen.LinkCtlThreadListItemRelation(r.Relation), UpdatedAt: at, URL: s.threadURL(t.ID)})
+	}
+	return res, nil
+}
+
+// pullableThreads 列出 c 可以 thread.pull 的线程（至多 maxThreadList 条）及关系：SQL 在 LIMIT 之前就按 pull 规则排除 runner
+// 与全自动 orb 上的平级线程（否则较新的禁入线程会把可取的挤出前 100 条），再逐个按 pullRelation 复核。thread.list 与
+// refs.list 的 thread 类（RefThreads）共用。
+func (s *Service) pullableThreads(ctx context.Context, c db.Thread) ([]refs.Related, error) {
 	auto, err := s.automationThread(ctx, c)
 	if err != nil {
 		return nil, err
@@ -180,7 +202,7 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 	if err != nil {
 		return nil, err
 	}
-	res := apigen.LinkCtlThreadListResult{Threads: []apigen.LinkCtlThreadListItem{}}
+	var out []refs.Related
 	for _, t := range rows {
 		rel, err := s.pullRelation(ctx, c, t)
 		var ce *link.CtlError
@@ -190,14 +212,9 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 		if err != nil {
 			return nil, err
 		}
-		at := t.UpdatedAt
-		if t.LastMessageAt != nil {
-			at = *t.LastMessageAt
-		}
-		res.Threads = append(res.Threads, apigen.LinkCtlThreadListItem{ID: t.ID, Title: t.Title, State: apigen.ThreadState(t.State),
-			Relation: rel, UpdatedAt: at, URL: s.threadURL(t.ID)})
+		out = append(out, refs.Related{Thread: t, Relation: string(rel)})
 	}
-	return res, nil
+	return out, nil
 }
 
 // automationThread 报告线程所在 orb 是否标为全自动（M18 D3）；没有 orb 时为假。

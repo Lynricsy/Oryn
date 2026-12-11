@@ -278,6 +278,31 @@ func TestSnippet(t *testing.T) {
 	assert.Empty(t, Snippet("x", 0))
 }
 
+// M51 契约 5：摘要里的图片、链接与 oryn:// autolink 降级成文字；行内代码与围栏代码块里不动，$$IMG1$$ 等令牌原样。
+func TestSnippetLinks(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"图片取说明", "看 ![登录页截图](/tmp/shot.png) 这里", "看 登录页截图 这里"},
+		{"图片没说明取文件名", "![](~/out/demo%20v2.mp4)", "demo%20v2.mp4"},
+		{"图片文件名去掉查询与片段", "![](https://x.test/a/b.png?w=1#top)", "b.png"},
+		{"尖括号目标与标题", `![ ](<my file.png> "标题")`, "my file.png"},
+		{"链接取文字", "改动在 [src/a.ts](src/a.ts) 与 [线程](oryn://thread/T-1)", "改动在 src/a.ts 与 线程"},
+		{"oryn autolink", "见 <oryn://artifact/art_01J> 与 <oryn://model/anthropic/claude-x>", "见 artifact/art_01J 与 model/anthropic/claude-x"},
+		{"其它 autolink 不变", "<https://x.test>", "<https://x.test>"},
+		{"链接文字里的图片", "[![logo](l.png)](https://x.test)", "logo"},
+		{"目标里的成对括号", "[wiki](https://x.test/A_(b)) 后", "wiki 后"},
+		{"令牌原样", "截图 $$IMG1$$ 与 $$SEC2$$", "截图 $$IMG1$$ 与 $$SEC2$$"},
+		{"行内代码不动", "用 `![x](y.png)` 与 ``a ` [b](c)`` 写", "用 `![x](y.png)` 与 ``a ` [b](c)`` 写"},
+		{"不成对的反引号只是文字", "a ` [b](c)", "a ` b"},
+		{"围栏代码块里不动", "前\n```\n[a](b) <oryn://thread/T-1>\n```\n后 [c](d)", "前 [a](b) <oryn://thread/T-1> 后 c"},
+		{"不成链接原样", "[a] (b) [c]( ![d] <oryn://x y>", "[a] (b) [c]( ![d] <oryn://x y>"},
+		{"转义的方括号", `\[a](b)`, `\[a](b)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Snippet(tc.in, 200), "Snippet(%q)", tc.in)
+		})
+	}
+}
+
 func TestMarkdownGolden(t *testing.T) {
 	toolResult := func(id, name, out string, isErr bool) json.RawMessage {
 		return msg("toolResult", []any{text(out)}, map[string]any{"toolCallId": id, "toolName": name, "isError": isErr})

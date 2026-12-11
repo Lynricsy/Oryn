@@ -25,6 +25,8 @@ type Entry struct {
 	Type     string          `json:"type"`
 	TS       *int64          `json:"ts,omitempty"`
 	Payload  json.RawMessage `json:"payload"`
+	// Embeds 是该条目（助手消息）登记的媒体快照（M51；见 embeds.go）；没有时省略。
+	Embeds []apigen.EntryEmbed `json:"embeds,omitempty"`
 }
 
 func entryFromDB(e db.Entry) Entry {

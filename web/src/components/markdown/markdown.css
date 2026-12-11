@@ -81,13 +81,17 @@
 .md h3 {
 	font-size: 1.06em;
 }
-.md a {
+/* 内嵌引用（`[data-embed-ref]` 及其中的动作，M51）与线程 chip 有自己的配色；`:where` 保持特异度不变 */
+.md a:where(:not([data-embed-ref], [data-embed-ref] *, [data-thread-chip])) {
 	color: var(--brand);
 	text-decoration: underline;
 	text-decoration-color: color-mix(in oklab, var(--brand) 45%, transparent);
 	text-underline-offset: 3px;
 }
-.md a:hover {
+.md
+	a:where(
+		:not([data-embed-ref], [data-embed-ref] *, [data-thread-chip])
+	):hover {
 	text-decoration-color: currentColor;
 }
 .md blockquote {
@@ -390,4 +394,148 @@
 	margin-left: 1px;
 	animation: oryn-caret 1s steps(1) infinite;
 	color: var(--brand);
+}
+
+/* ---- 内嵌与引用（M51，components/embeds） ---- */
+/* 独占一段的引用：段落改成 div（卡片 / 播放器不能放进 <p>），间距同段落 */
+.md .md-solo {
+	margin: 0.55em 0;
+}
+.md-embed {
+	display: inline;
+}
+/* 句中的图片不撑满正文宽（没有固有尺寸的 SVG 会按容器宽放大） */
+.md-embed > img {
+	max-height: 8rem;
+	width: auto;
+	vertical-align: middle;
+}
+.md-embed-block {
+	display: block;
+}
+.md-embed-block > img {
+	display: block;
+	max-height: 28rem;
+	width: auto;
+	border: 1px solid var(--line);
+}
+/* 放映框：宽高比由行内 style 预留（元数据到之前按 16:9） */
+.md-embed-video {
+	display: block;
+	max-width: 100%;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--inset);
+}
+.md-embed-audio {
+	display: block;
+	width: min(100%, 26rem);
+	height: 40px;
+}
+.md-embed-caption {
+	display: block;
+	margin-top: 4px;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--text-faint);
+	overflow-wrap: anywhere;
+}
+/* 不可用 / 还没挂载的媒体：图标 + 文件名，悬停看路径 */
+.md-embed-missing {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	max-width: 100%;
+	padding: 0 0.45em;
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-xs);
+	color: var(--text-muted);
+	font-size: 0.9em;
+	vertical-align: baseline;
+}
+.md-embed-failed {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	width: min(100%, 24rem);
+	min-height: 96px;
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raised);
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 1.5;
+	text-align: center;
+}
+.md-embed-action {
+	color: var(--accent-ink);
+	font: 600 12px / 1.4 var(--sans);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+.md-embed-action:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+	border-radius: var(--r-xs);
+}
+/* 只读页与认不出的引用：只显示 agent 写的文字，不可点 */
+.md-ref-text {
+	color: var(--text-muted);
+	text-decoration: underline dotted;
+	text-decoration-color: var(--text-faint);
+	text-underline-offset: 3px;
+}
+.md-ref-card {
+	vertical-align: top;
+}
+.md-ref-artifact {
+	width: min(100%, 18rem);
+}
+/* 找不到原子的 `$$IMG1$$`：原样显示文字令牌，不当公式 */
+.md-atom-raw {
+	font-family: var(--mono);
+	font-size: 0.88em;
+	color: var(--text-muted);
+}
+/* 句中的图片原子：药丸，悬停 / 聚焦显示缩略图，点开看大图 */
+.md-atom-img {
+	position: relative;
+	display: inline;
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	cursor: zoom-in;
+}
+.md-atom-img:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+	border-radius: var(--r-xs);
+}
+.md-atom-thumb {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 6px);
+	z-index: 20;
+	display: none;
+	padding: 3px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--panel);
+	box-shadow: var(--shadow-md);
+}
+.md-atom-img:hover .md-atom-thumb,
+.md-atom-img:focus-visible .md-atom-thumb {
+	display: block;
+}
+.md-atom-thumb img {
+	display: block;
+	max-width: 12rem;
+	max-height: 8rem;
+	border-radius: var(--r-xs);
+	cursor: zoom-in;
 }

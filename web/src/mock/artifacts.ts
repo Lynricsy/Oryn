@@ -733,6 +733,12 @@ export class MockArtifacts {
 		this.publish.seed();
 	}
 
+	/** M51 `refs/resolve` 的 mock：artifact 的元数据；不存在或在「最近删除」里时 undefined。 */
+	lookup(id: string): Artifact | undefined {
+		const meta = this.items.get(id)?.meta;
+		return meta && meta.deletedAt === undefined ? meta : undefined;
+	}
+
 	/** 写入时的线程标题快照（构造时 MockServer 还没登记线程，退到夹具列表）。 */
 	private label(threadId: string): string {
 		return (

@@ -27,8 +27,8 @@ func publicFilter(e threads.Entry) (threads.Entry, bool) {
 	if strings.HasPrefix(e.EntryID, "__") {
 		return threads.Entry{}, false
 	}
-	pe, ok := transcript.Public(transcript.Entry(e))
-	return threads.Entry(pe), ok
+	pe, ok := transcript.Public(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.TS, Payload: e.Payload})
+	return threads.Entry{Seq: pe.Seq, File: pe.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload}, ok
 }
 
 // pubServer 起一个把 `?share=&thread=&after=&rev=` 交给 hub.ServePublic 的服务（share 服务的 WSHandler 的替身）。
