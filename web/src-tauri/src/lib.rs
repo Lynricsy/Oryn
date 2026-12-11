@@ -9,14 +9,20 @@ mod chrome;
 mod config;
 mod deeplink;
 mod eventlog;
+mod handoff;
+#[cfg(target_os = "macos")]
+mod handoff_mac;
 mod host;
 mod i18n;
+mod intake;
 #[cfg(mobile)]
 mod mobile;
 mod mobile_logic;
 mod notify;
 mod pushgw;
 mod secrets;
+#[cfg(target_os = "macos")]
+mod services_mac;
 mod session;
 #[cfg(target_os = "macos")]
 mod share_mac;
@@ -34,8 +40,7 @@ mod tray;
 #[cfg(desktop)]
 mod updater;
 
-#[cfg(desktop)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(desktop)]
 use std::time::Duration;
@@ -58,6 +63,8 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// argv 里只要出现 `oryn:` 链接，就只当作「打开这个链接」处理，其它参数一律忽略：Windows 上协议注册为
 /// `"exe" "%1"`，转发了原始引号的调用方能借链接往 argv 里塞 `--server=…`、`--quit` 之类的标志。
+/// 不以 `-` 开头的参数是要分享进来的文件（Linux 的「打开方式」`%F`、Windows 的「发送到」、拖到图标）；
+/// 认不出的 `-` 参数（如 macOS 的 `-psn_…`）忽略。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Args {
     /// `--server <url>`：预填并直接连接。
@@ -68,6 +75,8 @@ pub struct Args {
     pub smoke: bool,
     /// `--autostart`：由开机自启拉起。
     pub autostart: bool,
+    /// 要分享进来的文件（相对路径按启动目录解析，见 [`Args::files_in`]）。
+    pub files: Vec<PathBuf>,
     /// 因 argv 里有深链接而被忽略的其它参数（记 `deeplink.args_ignored`）。
     pub ignored: Vec<String>,
 }
@@ -100,11 +109,19 @@ impl Args {
                 other => {
                     if let Some(v) = other.strip_prefix("--server=") {
                         out.server = Some(v.to_string());
+                    } else if !other.starts_with('-') && !other.is_empty() {
+                        out.files.push(PathBuf::from(other));
                     }
                 }
             }
         }
         out
+    }
+
+    /// 文件参数按 `cwd`（这个进程或第二个实例的启动目录）解析成绝对路径。移动端没有命令行。
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub fn files_in(&self, cwd: &Path) -> Vec<PathBuf> {
+        self.files.iter().map(|f| cwd.join(f)).collect()
     }
 }
 
@@ -193,6 +210,13 @@ pub fn run() {
             host::host_open_external,
             host::host_share_stage,
             host::host_share_sheet,
+            host::host_activity_set,
+            #[cfg(desktop)]
+            host::host_share_ack,
+            #[cfg(desktop)]
+            host::host_share_import,
+            #[cfg(desktop)]
+            host::host_intake_targets_set,
             #[cfg(desktop)]
             host::host_info,
             #[cfg(desktop)]
@@ -356,6 +380,20 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     let _ = d.shortcut.apply(&handle, &shortcut_cfg);
 
     deeplink::setup(&handle, !args.smoke);
+
+    // 分享进来：启动完成之前到的（macOS「打开方式」）与命令行里的文件；页面就绪时下发
+    #[cfg(target_os = "macos")]
+    {
+        services_mac::install(&handle);
+        handoff_mac::install(&handle);
+    }
+    for s in host::take_early_shares() {
+        d.intake.received(s);
+    }
+    if !args.smoke {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        host::share_paths(&handle, &args.files_in(&cwd));
+    }
 
     let server = if args.smoke {
         None
@@ -548,7 +586,7 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
 }
 
 #[cfg(desktop)]
-fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
+fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
     eventlog::log("instance.second", json!({"args": argv}));
     // argv[0] 是程序路径；带深链接时 --quit 等标志同样忽略
     let args = Args::parse(argv.into_iter().skip(1));
@@ -559,6 +597,11 @@ fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
     }
     // 登录时自启撞上已在运行的实例：不弹窗口
     if args.autostart {
+        return;
+    }
+    // 「打开方式」/「发送到」/ 拖到图标又带来文件：交给已在运行的这个实例（它会显示主窗口）
+    if !args.files.is_empty() {
+        host::share_paths(app, &args.files_in(Path::new(&cwd)));
         return;
     }
     // 深链接 URL 已由插件的 deep-link feature 转给 on_open_url
@@ -601,6 +644,16 @@ fn on_run_event(app: &AppHandle, event: RunEvent, smoke: bool) {
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => host::show_main(app),
+        // 「打开方式」、拖到 Dock 图标：只取文件（`oryn:` 链接与接力由深链接插件处理）
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let paths: Vec<PathBuf> = urls
+                .iter()
+                .filter(|u| u.scheme() == "file")
+                .filter_map(|u| u.to_file_path().ok())
+                .collect();
+            host::share_paths(app, &paths);
+        }
         RunEvent::Exit if smoke => {
             let _ = std::fs::remove_dir_all(smoke_dir());
         }
@@ -610,6 +663,8 @@ fn on_run_event(app: &AppHandle, event: RunEvent, smoke: bool) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::Args;
 
     fn parse(v: &[&str]) -> Args {
@@ -626,6 +681,7 @@ mod tests {
                 quit: false,
                 smoke: true,
                 autostart: false,
+                files: Vec::new(),
                 ignored: Vec::new(),
             }
         );
@@ -637,6 +693,41 @@ mod tests {
         assert_eq!(parse(&["--server"]).server, None);
         assert!(parse(&["--autostart"]).autostart);
         assert!(!parse(&["oryn://x", "--autostart"]).autostart);
+    }
+
+    /// 不以 `-` 开头的参数是文件；`--server` 的值不算；认不出的 `-` 参数忽略；相对路径按启动目录解析。
+    #[test]
+    fn file_args() {
+        let a = parse(&[
+            "/home/u/a.png",
+            "--server",
+            "https://a.example",
+            "-psn_0_12345",
+            "notes/b.md",
+            "--unknown",
+            "",
+        ]);
+        assert_eq!(a.server.as_deref(), Some("https://a.example"));
+        assert_eq!(
+            a.files,
+            [PathBuf::from("/home/u/a.png"), PathBuf::from("notes/b.md")]
+        );
+        assert_eq!(
+            a.files_in(Path::new("/work")),
+            [
+                PathBuf::from("/home/u/a.png"),
+                PathBuf::from("/work/notes/b.md")
+            ]
+        );
+        assert!(parse(&["--autostart"]).files.is_empty());
+    }
+
+    /// argv 里有深链接时文件同样被忽略：链接优先，不能借它把文件塞进来。
+    #[test]
+    fn deep_link_beats_files() {
+        let a = parse(&["/etc/passwd", "oryn://thread/x", "b.txt"]);
+        assert!(a.files.is_empty());
+        assert_eq!(a.ignored, ["/etc/passwd", "b.txt"]);
     }
 
     #[test]

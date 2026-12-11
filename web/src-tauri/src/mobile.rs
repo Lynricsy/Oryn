@@ -13,9 +13,8 @@ use tauri_plugin_oryn_mobile::{HeaderMenuCmd, HeaderShow, HeaderSpec, RailSpec, 
 use crate::api::{HttpApi, Pool};
 use crate::eventlog;
 use crate::host::{self, Desktop};
-use crate::mobile_logic::{
-    self, IntakeTarget, MobileCore, MobileInfo, Platform, ShareImport, Transport,
-};
+use crate::intake::{IntakeTarget, ShareImport};
+use crate::mobile_logic::{self, MobileCore, MobileInfo, Platform, Transport};
 use crate::secrets::TokenStore;
 use crate::session::Connection;
 #[cfg(target_os = "android")]
@@ -106,7 +105,7 @@ fn retry_push(app: &AppHandle) {
 
 /// 已进入应用时下发待处理的分享（新形状只发元数据、不需要连接；旧形状要先上传，没有连接时留着）。
 async fn deliver_share(app: &AppHandle, d: &Desktop, m: &MobileRt) {
-    if !m.core.has_incoming_share() {
+    if !m.core.intake.has_incoming() {
         return;
     }
     let conn = connection(d).await;
@@ -119,11 +118,44 @@ async fn deliver_share_with_conn(
     m: &MobileRt,
     conn: Option<&Connection>,
 ) {
-    if !m.core.has_incoming_share() {
+    if !m.core.intake.has_incoming() {
         return;
     }
-    if let Some(event) = m.core.process_share(conn, d.lang()).await {
+    if let Some(event) = m.core.intake.process(conn, d.lang()).await {
         host::emit(app, event);
+    }
+}
+
+/// iOS：把已配对的服务器与语言写进组内偏好（分享扩展据此读令牌、选界面语言）。`server` 用配置里的原字符串，
+/// 与令牌存储的账户名逐字相同。
+#[cfg(target_os = "ios")]
+pub async fn intake_prefs(app: &AppHandle, d: &Desktop) {
+    let server = d.core.lock().await.config().server_url.clone();
+    let Some(p) = ios::plugin(app) else { return };
+    let lang = d.lang();
+    if let Err(e) = p.intake_prefs_set(server.as_deref(), Some(lang.as_str())) {
+        eventlog::log("intake.prefs_error", json!({"error": e.to_string()}));
+    }
+}
+
+/// iOS：解除配对（注销、吊销、换服务器、令牌丢失）时清空组内偏好与组容器里的待处理分享。
+#[cfg(target_os = "ios")]
+pub fn intake_prefs_clear(app: &AppHandle) {
+    let Some(p) = ios::plugin(app) else { return };
+    if let Err(e) = p.intake_prefs_set(None, None) {
+        eventlog::log("intake.prefs_error", json!({"error": e.to_string()}));
+    }
+}
+
+/// iOS：分享槽空着时让 Swift 扫描组容器，发来最早的一条待处理分享（`host_ready`、回到前台、每次确认之后）。
+#[cfg(target_os = "ios")]
+fn intake_rescan(app: &AppHandle, m: &MobileRt) {
+    if !m.core.intake.is_idle() {
+        return;
+    }
+    let Some(p) = ios::plugin(app) else { return };
+    if let Err(e) = p.intake_pending() {
+        eventlog::log("intake.pending_error", json!({"error": e.to_string()}));
     }
 }
 
@@ -140,11 +172,16 @@ pub fn host_ready(app: &AppHandle, d: Arc<Desktop>, bridge: u32) {
     if let Err(e) = m.core.native().0.clear_history() {
         eventlog::log("history.error", json!({"error": e.to_string()}));
     }
-    if let Some(event) = m.core.page_ready(bridge) {
+    if let Some(event) = m.core.intake.page_ready(bridge) {
         host::emit(app, event);
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        #[cfg(target_os = "ios")]
+        {
+            intake_prefs(&app, &d).await;
+            intake_rescan(&app, &m);
+        }
         let conn = connection(&d).await;
         // T4：推送同步与分享文件上传并行执行，避免待发分享被多步推送登记阻塞。
         let push_fut = async {
@@ -201,10 +238,14 @@ pub async fn host_push_disable(
     Ok(info(&d, &m).await)
 }
 
-/// 页面预填完成或主人放弃之后确认（bridge 15）；旧页面一收到就确认。
+/// 页面预填完成或主人放弃之后确认（bridge 15）；旧页面一收到就确认。iOS 随后接着发组容器里的下一条待处理分享。
 #[tauri::command]
-pub async fn host_share_ack(id: String, m: State<'_, Arc<MobileRt>>) -> Res<()> {
-    m.core.share_ack(&id);
+pub async fn host_share_ack(id: String, app: AppHandle, m: State<'_, Arc<MobileRt>>) -> Res<()> {
+    m.core.intake.ack(&id);
+    #[cfg(target_os = "ios")]
+    intake_rescan(&app, &m);
+    #[cfg(target_os = "android")]
+    let _ = app;
     Ok(())
 }
 
@@ -218,10 +259,10 @@ pub async fn host_share_import(
     m: State<'_, Arc<MobileRt>>,
 ) -> Res<ShareImport> {
     let conn = connection(&d).await.ok_or("not_connected")?;
-    m.core.share_import(&conn, &id, pool).await
+    m.core.intake.import(&conn, &id, pool).await
 }
 
-/// 页面启动与回到前台时同步 `listIntakeTargets` 的结果（bridge 15）：Android 发布直达分享目标，iOS 在 S3 实现。
+/// 页面启动与回到前台时同步 `listIntakeTargets` 的结果（bridge 15）：Android 发布直达分享目标，iOS 写组内快照并捐建议行。
 #[tauri::command]
 pub async fn host_intake_targets_set(
     targets: Vec<IntakeTarget>,
@@ -581,15 +622,27 @@ mod ios {
     use tauri::{AppHandle, Manager};
     use tauri_plugin_oryn_mobile::{Event, IntakeShortcut, OrynMobile, PushState};
 
-    use super::{runtime, sync_push};
+    use super::{deliver_share, intake_rescan, runtime, sync_push};
+    use crate::intake::Staging;
     use crate::mobile_logic::{self, Native, Transport};
     use crate::{eventlog, host};
 
-    /// [`Native`] 的 iOS 实现：四个推送命令直接调插件（Swift 侧 APNs，见 K5）；分享与 toast 是空操作（iOS 没有）。
+    /// [`Native`] 的 iOS 实现：推送命令直接调插件（Swift 侧 APNs，见 K5）；分享的暂存是组容器里的待处理分享，
+    /// 落点发布是组内快照加建议行。iOS 没有 toast。
+    #[derive(Clone)]
     pub struct IosNative(pub OrynMobile<tauri::Wry>);
 
     fn err(e: tauri_plugin_oryn_mobile::Error) -> String {
         e.to_string()
+    }
+
+    impl Staging for IosNative {
+        fn discard(&self, id: &str) {
+            if let Err(e) = self.0.share_ack(id) {
+                eventlog::log("share.ack_error", json!({"error": e.to_string()}));
+            }
+        }
+        fn toast(&self, _text: &str) {}
     }
 
     impl Native for IosNative {
@@ -609,11 +662,12 @@ mod ios {
         fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String> {
             self.0.push_mark_synced(endpoint, id, server).map_err(err)
         }
-        fn share_ack(&self, _id: &str) {}
-        fn toast(&self, _text: &str) {}
-        /// iOS 的建议行（donate `INSendMessageIntent`）在 S3 随分享扩展一起做。
-        async fn intake_targets(&self, _targets: &[IntakeShortcut]) -> Result<u32, String> {
-            Ok(0)
+        async fn intake_targets(&self, targets: &[IntakeShortcut]) -> Result<u32, String> {
+            self.0
+                .intake_targets_set(targets)
+                .await
+                .map(|r| r.published)
+                .map_err(err)
         }
     }
 
@@ -642,8 +696,8 @@ mod ios {
 
     /// 插件事件：底栏点击转成页面事件 `{type:"tabbar", id}`，页头交互转成 `{type:"header", op, key, …}`，
     /// 竖栏点击转成 `{type:"railtap", key, part, …}`；
-    /// 推送状态变化（APNs 令牌到了、权限变了）让页面重取并同步订阅，回到前台时同步订阅（暂时失败后重新登记），
-    /// 网关的 challenge 交给登记流程。
+    /// 推送状态变化（APNs 令牌到了、权限变了）让页面重取并同步订阅，回到前台时同步订阅（暂时失败后重新登记）
+    /// 并扫描组容器里的待处理分享，网关的 challenge 交给登记流程，组容器里的待处理分享（`share`）收下并下发。
     pub fn listen(app: &AppHandle) {
         let Some(p) = plugin(app) else { return };
         let handle = app.clone();
@@ -704,7 +758,18 @@ mod ios {
                 };
                 let app = handle.clone();
                 tauri::async_runtime::spawn(async move {
+                    intake_rescan(&app, &m);
                     sync_push(&app, &d, &m, false).await;
+                });
+            }
+            Event::Share { share } => {
+                let (Some(d), Some(m)) = (host::desktop(&handle), runtime(&handle)) else {
+                    return;
+                };
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    m.core.intake.received(share);
+                    deliver_share(&app, &d, &m).await;
                 });
             }
             // 不记 nonce
@@ -910,6 +975,7 @@ mod android {
     use super::{deliver_share, runtime, sync_push};
     use crate::eventlog;
     use crate::host;
+    use crate::intake::Staging;
     use crate::mobile_logic::{self, MainWindowLife, Native, Transport};
     use crate::webview::{self, RemoteOrigin};
 
@@ -970,10 +1036,22 @@ mod android {
     }
 
     /// [`Native`] 的 Android 实现：oryn-mobile 插件。
+    #[derive(Clone)]
     pub struct AndroidNative(pub OrynMobile<tauri::Wry>);
 
     fn err(e: tauri_plugin_oryn_mobile::Error) -> String {
         e.to_string()
+    }
+
+    impl Staging for AndroidNative {
+        fn discard(&self, id: &str) {
+            if let Err(e) = self.0.share_ack(id) {
+                eventlog::log("share.ack_error", json!({"error": e.to_string()}));
+            }
+        }
+        fn toast(&self, text: &str) {
+            let _ = self.0.toast(text);
+        }
     }
 
     impl Native for AndroidNative {
@@ -992,14 +1070,6 @@ mod android {
         }
         fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String> {
             self.0.push_mark_synced(endpoint, id, server).map_err(err)
-        }
-        fn share_ack(&self, id: &str) {
-            if let Err(e) = self.0.share_ack(id) {
-                eventlog::log("share.ack_error", json!({"error": e.to_string()}));
-            }
-        }
-        fn toast(&self, text: &str) {
-            let _ = self.0.toast(text);
         }
         async fn intake_targets(&self, targets: &[IntakeShortcut]) -> Result<u32, String> {
             self.0
@@ -1046,7 +1116,7 @@ mod android {
             } => m.core.challenge_received(&challenge_id, &nonce),
             Event::Share { share } => {
                 tauri::async_runtime::spawn(async move {
-                    m.core.share_received(share);
+                    m.core.intake.received(share);
                     deliver_share(&app, &d, &m).await;
                 });
             }

@@ -1,8 +1,9 @@
 //! `oryn://` 深链接解析与接线。
 
 /// 解析深链接：`oryn://thread/<T-…>` → `/t/<id>`；`oryn://`、`oryn://open` → `/`；
-/// `oryn://stats` → `/stats/usage`；`oryn://automations` → `/settings/automations`；其余 `None`。
-/// scheme 与主机名不分大小写，忽略查询与片段与单个尾斜杠；落点是封闭集合，不透传任意路径
+/// `oryn://stats` → `/stats/usage`；`oryn://automations` → `/settings/automations`；
+/// `oryn://go?path=<百分号编码的站内路径>` → 该路径（M52「在 App 中打开」，须是合法的站内路径）；其余 `None`。
+/// scheme 与主机名不分大小写，忽略查询与片段与单个尾斜杠；除 `go` 外落点是封闭集合，不透传任意路径
 /// （`oryn://stats/evil`、`oryn://statsx` 均为 `None`）。
 pub fn parse(url: &str) -> Option<String> {
     let url = url.trim();
@@ -12,6 +13,9 @@ pub fn parse(url: &str) -> Option<String> {
         .map(|_| &url[7..])?;
     let rest = rest.split(['?', '#']).next().unwrap_or("");
     let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.eq_ignore_ascii_case("go") {
+        return parse_go(url);
+    }
     if rest.is_empty() || rest.eq_ignore_ascii_case("open") {
         return Some("/".into());
     }
@@ -26,6 +30,16 @@ pub fn parse(url: &str) -> Option<String> {
         return None;
     }
     Some(format!("/t/{id}"))
+}
+
+/// `oryn://go?path=…`：只取第一个 `path`，解码后必须是合法的站内路径（[`crate::session::is_app_path`]）。
+fn parse_go(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let path = u
+        .query_pairs()
+        .find(|(k, _)| k == "path")
+        .map(|(_, v)| v.into_owned())?;
+    crate::session::is_app_path(&path).then_some(path)
 }
 
 /// 配对二维码 / 链接：`oryn://pair?server=<encodeURIComponent(origin)>` → 服务器地址原文（只认 http / https，
@@ -64,8 +78,21 @@ mod wiring {
     use crate::eventlog;
     use crate::host;
 
-    /// 处理一个 `oryn:` 链接：配对链接 → 预填连接页等用户确认（来源不可信，不直接连接）；站内链接 → 打开路径。
+    /// 处理系统交来的一个链接：配对链接 → 预填连接页等用户确认（来源不可信，不直接连接）；站内链接 → 打开路径；
+    /// http(s)（iOS 上 tao 把 Handoff 的 `webpageURL` 转成这里）→ 按接力校验；`file:`（macOS「打开方式」）
+    /// 由 `RunEvent::Opened` 交给分享进来，这里不重复处理。
     pub fn open_url(app: &AppHandle, url: &str) {
+        let scheme = url::Url::parse(url.trim())
+            .map(|u| u.scheme().to_string())
+            .unwrap_or_default();
+        match scheme.as_str() {
+            "file" => return,
+            "http" | "https" => {
+                crate::handoff::receive(app, url.trim());
+                return;
+            }
+            _ => {}
+        }
         if let Some(server) = super::parse_pair(url) {
             eventlog::log("pair.link", json!({"server": server, "source": "deeplink"}));
             host::propose_from_link(app, server);
@@ -182,6 +209,42 @@ mod tests {
             "oryn://automations/x",
             "oryn://automationsx",
             "oryn://settings/automations",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_go() {
+        let t = "/t/T-01932f6e-8d1a-7c3b-9f2e-0123456789ab";
+        for (url, want) in [
+            (
+                "oryn://go?path=%2Ft%2FT-01932f6e-8d1a-7c3b-9f2e-0123456789ab",
+                t,
+            ),
+            (
+                "ORYN://Go/?path=%2Fstats%2Fusage%3Fr%3D7d",
+                "/stats/usage?r=7d",
+            ),
+            (
+                "oryn://go?x=1&path=/settings/automations#f",
+                "/settings/automations",
+            ),
+            ("oryn://go?path=%2F", "/"),
+            ("oryn://go?path=%2F%E4%B8%AD", "/中"),
+        ] {
+            assert_eq!(parse(url).as_deref(), Some(want), "{url}");
+        }
+        for bad in [
+            "oryn://go",
+            "oryn://go?path=",
+            "oryn://go?path=t%2Fx",
+            "oryn://go?path=%2F%2Fevil.example%2Fx",
+            "oryn://go?path=https%3A%2F%2Fevil.example",
+            "oryn://go?path=%2Fa%5Cb",
+            "oryn://go?path=%2Fa%0Ab",
+            "oryn://go/x?path=%2F",
+            "oryn://gox?path=%2F",
         ] {
             assert_eq!(parse(bad), None, "{bad}");
         }

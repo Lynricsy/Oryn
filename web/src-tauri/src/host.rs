@@ -8,9 +8,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[cfg(desktop)]
-use serde::Deserialize;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -38,8 +36,10 @@ pub const MAIN: &str = "main";
 /// 13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件（iOS 27.1+），
 /// 14 = 系统分享面板 `host_share_stage` / `host_share_sheet`（全平台注册；Linux 报 `unsupported`），
 /// 15 = 分享进来先发元数据、按池导入（`host_share_import`）、落点同步（`host_intake_targets_set`），
-/// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状））。
-pub const BRIDGE: u32 = 15;
+/// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状），
+/// 16 = Handoff `host_activity_set`（iOS、macOS；其它平台空操作），桌面也收分享进来（打开方式、拖到图标、
+/// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`）。
+pub const BRIDGE: u32 = 16;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;
@@ -103,11 +103,21 @@ pub struct Desktop {
     /// 最近一次开启 / 关闭开机自启的失败；成功时清空。
     #[cfg(desktop)]
     autostart_error: Mutex<Option<String>>,
+    /// 分享进来（桌面只记路径、没有旧流程）。
+    #[cfg(desktop)]
+    pub intake: crate::intake::Intake<crate::intake::InPlace, HttpApi>,
 }
 
 impl Desktop {
     pub fn new(core: SessionCore, nav: SharedNav, smoke: bool, version: String) -> Self {
         let cfg = core.config();
+        #[cfg(desktop)]
+        let intake = crate::intake::Intake::new(
+            crate::intake::InPlace,
+            core.api(),
+            eventlog::handle(),
+            false,
+        );
         let prefs = Prefs {
             #[cfg(desktop)]
             close_to_tray: cfg.close_to_tray,
@@ -151,6 +161,8 @@ impl Desktop {
             updater: Default::default(),
             #[cfg(desktop)]
             autostart_error: Mutex::new(None),
+            #[cfg(desktop)]
+            intake,
         }
     }
 
@@ -413,6 +425,57 @@ pub fn open_path(app: &AppHandle, path: &str) {
         emit(app, json!({"type": "navigate", "path": path}));
     }
     eventlog::log("open", json!({"path": path, "delivered": delivered}));
+}
+
+/// 启动完成（[`Desktop`] 交给 Tauri）之前到的分享：`setup` 里取走。
+#[cfg(desktop)]
+static EARLY: Mutex<Vec<tauri_plugin_oryn_mobile::ShareIntake>> = Mutex::new(Vec::new());
+
+/// 取走启动完成之前到的分享（`setup` 调用）。
+#[cfg(desktop)]
+pub fn take_early_shares() -> Vec<tauri_plugin_oryn_mobile::ShareIntake> {
+    std::mem::take(&mut *EARLY.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// 桌面收到一次分享（命令行、第二个实例转来的路径、macOS「打开方式」与服务菜单）：显示主窗口，页面就绪时下发。
+#[cfg(desktop)]
+pub fn share_in(app: &AppHandle, s: tauri_plugin_oryn_mobile::ShareIntake) {
+    let Some(d) = desktop(app) else {
+        EARLY.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+        return;
+    };
+    d.intake.received(s);
+    show_main(app);
+    deliver_share(app, d);
+}
+
+/// 一批路径（`source = open`）变成一次分享；没有路径时什么也不做。
+#[cfg(desktop)]
+pub fn share_paths(app: &AppHandle, paths: &[std::path::PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let s = crate::intake::from_paths(
+        crate::intake::desktop_id(eventlog::now_ms()),
+        tauri_plugin_oryn_mobile::ShareSource::Open,
+        None,
+        paths,
+    );
+    share_in(app, s);
+}
+
+/// 页面就绪时把待下发的分享发给它（桌面只发新形状的元数据，不需要连接）。
+#[cfg(desktop)]
+fn deliver_share(app: &AppHandle, d: Arc<Desktop>) {
+    if !d.intake.has_incoming() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(event) = d.intake.process(None, d.lang()).await {
+            emit(&app, event);
+        }
+    });
 }
 
 /// 配对链接（二维码被系统相机扫到、网页里点到的 `oryn://pair`）：来源不可信，只把服务器预填进连接页等用户确认，
@@ -814,6 +877,11 @@ pub async fn host_ready(
     let visible = {
         refresh_tray(&app, &d);
         crate::updater::start_loop(&app, &d);
+        // 尚未确认的分享重发给新页面，待下发的随后发
+        if let Some(event) = d.intake.page_ready(bridge) {
+            emit(&app, event);
+        }
+        deliver_share(&app, d.inner().clone());
         main_window_flags(&app).0
     };
     // 移动端：页面在前台才会调用；另清掉返回栈、同步推送订阅、下发分享
@@ -884,7 +952,10 @@ pub async fn host_set_language(
     d.set_prefs(|p| p.lang = lang);
     #[cfg(desktop)]
     refresh_tray(&app, &d);
-    #[cfg(mobile)]
+    // iOS：分享扩展跟随主 App 的语言
+    #[cfg(target_os = "ios")]
+    crate::mobile::intake_prefs(&app, &d).await;
+    #[cfg(target_os = "android")]
     let _ = app;
     Ok(())
 }
@@ -1011,6 +1082,69 @@ pub async fn host_open_external(
     let ok = app.opener().open_url(&url, None::<&str>).is_ok();
     eventlog::log("open.external", json!({"url": logged, "ok": ok}));
     Ok(())
+}
+
+// ---------------------------------------------------------------- 分享进来（桌面，M52 S4）
+
+/// 页面预填完成或主人放弃之后确认。桌面只记了路径，没有暂存要删。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_share_ack(id: String, d: State<'_, Arc<Desktop>>) -> Res<()> {
+    d.intake.ack(&id);
+    Ok(())
+}
+
+/// 把已下发的分享按落点的池上传：只认壳发出、尚未确认的 id（否则 `unknown_share`），路径由壳自己持有，页面给不了路径。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_share_import(
+    id: String,
+    pool: crate::api::Pool,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::intake::ShareImport> {
+    let conn = d.core.lock().await.connection().ok_or("not_connected")?;
+    d.intake.import(&conn, &id, pool).await
+}
+
+/// 桌面没有系统直达分享目标：收下不做事（页面在启动与回到前台时照常同步）。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_intake_targets_set(targets: serde::de::IgnoredAny) -> Res<()> {
+    let _ = targets;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- Handoff（M52 S5）
+
+/// 页面给的当前活动：站内路径与页面标题。
+#[derive(Debug, Deserialize)]
+pub struct HostActivity {
+    path: String,
+    title: String,
+}
+
+/// 发布（或 `null` 撤掉）当前页面的 Handoff 活动：`webpageURL` = 已配对服务器的 origin + 路径。
+/// iOS 交给 Swift、macOS 交给 AppKit；其它平台什么也不做。没有配对或路径不合法时 `invalid_activity`。
+#[tauri::command]
+pub async fn host_activity_set(
+    app: AppHandle,
+    activity: Option<HostActivity>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<()> {
+    if !crate::handoff::SUPPORTED {
+        return Ok(());
+    }
+    let activity = match activity {
+        None => None,
+        Some(a) => {
+            let server = d.core.lock().await.config().server_url.clone();
+            Some(
+                crate::handoff::activity(server.as_deref(), &a.path, &a.title)
+                    .ok_or("invalid_activity")?,
+            )
+        }
+    };
+    crate::handoff::publish(&app, activity).await
 }
 
 // ---------------------------------------------------------------- 分享出去（M52）
