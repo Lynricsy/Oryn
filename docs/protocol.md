@@ -6210,6 +6210,98 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 |`forbidden`、`request_too_large`、`invalid_json`、`invalid_request`|403 / 413 / 400 / 400|网关：不是经出站代理来的请求、请求体超过 32 MiB、不是 JSON、`messages` 为空或 agy 拒绝参数（`-32602`）|
 |`antigravity_login_required` 等|见上文错误映射|网关的 OpenAI 形错误，经 `/llm/antigravity/` 返回给 omp|
 
+## M51：Agent 输出里的内嵌与引用
+
+计划 `docs/plan-m51.md`。被引用的对象按持有者解析：
+
+- orb 文件由 orbd 快照或活读。
+- Core 会话里的令牌由 Web 对号。
+- 控制面对象由控制面按线程解析。
+
+迁移 `0119_entry_embeds.sql`。
+
+### 写法（agent 侧，`schema/view-tools.json` 的 `embedGuide`）
+
+- `![说明](目标)`：目标是媒体时内嵌。媒体按扩展名判断：
+  - 图片：png jpg jpeg gif webp avif svg
+  - 视频：mp4 m4v webm mov ogv
+  - 音频：mp3 wav ogg oga opus flac m4a aac
+- `[文字](本地路径)`：文件引用。
+- `oryn://<kind>/<id>`：控制面对象。`kind` 取 `thread`、`artifact`（可带 `?v=N`）、`secret`、`project`、`box`、`item`、`model`（id 可以含 `/`）。别名有 `thread/self`、`project/current`。
+- 另外还认：
+  - `issue:// pr:// session:// git:// mcp:// ssh://`
+  - `$$IMG|VID|ATT|MDL|SEC<n>$$`
+- **本地路径**：绝对路径、`~/…`、`file://…`（百分号解码），或相对会话 cwd 的路径；`?query` 与 `#fragment` 不算路径。
+- **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
+- **注入**：与 `writingGuide` 同条件、同位置。
+  - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
+  - 全局助手：`coord/profile.go`。
+  - 两处都跟随「生成式 UI」开关。
+
+### 快照
+
+- **触发**：orbd tailer 每读到一行 `type: message`、`role: assistant` 的完整行，用 `internal/embedref` 从 text 块里提取 `![…](本地媒体)` 的目标。提取时跳过围栏代码与行内代码，不认带 scheme 的目标（`file://` 除外）。
+- **限制**：
+  - 必须是普通文件（跟随符号链接，`O_NONBLOCK` 打开以防 FIFO）。
+  - 单个不超过 100 MiB，每行最多 16 个。
+  - Runner 只认线程工作目录之内的文件。
+  - 工作目录未知时（本进程还没起过 agent）：Runner 不快照，orb 跳过相对路径。
+- **复制**：边算 sha256 边写进 `<ompAgentDir>/blobs/<sha>`（先写临时文件再 rename，已存在就跳过）；tailer 按 `(路径, 大小, mtime)` 缓存 sha。任何失败只记 debug 日志并跳过，不阻塞行的复制。
+- **上报**：`entries.append` 增加可选字段 `embeds: [{line, target, sha256, size, mime}]`。
+  - `line` 是该行在本批 `lines` 中的下标。
+  - `target` 是 CommonMark 链接目的地的值（同 mdast `image.url`：去掉尖括号，处理反斜杠转义与字符引用；不做百分号解码）。
+  - `mime` 按扩展名决定。
+- **控制面校验**：逐项检查，不合格的丢弃：
+  - 下标在本批之内，所在行是 assistant 消息。
+  - sha 是 64 位 hex。
+  - mime 等于扩展名对应的类型。
+  - size 不超过 100 MiB。
+  - target 不超过 1024 字节，且是合法 UTF-8。
+  - 每行最多 16 项，同一个 target 只取第一项。
+- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
+- **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
+- **blob 内联**：`GET /blobs/{sha}` 与分享页的 blob 接口：
+  - 栅格图片照旧内联。
+  - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。
+  - SVG 永不内联，Web 取回文本、清洗后显示。
+- **分享页**：返回的 `embeds` 与 blob 授权，都要求 target 仍出现在清洗后的公开正文里（不在代码 span 里）、且条目在分享范围内。
+- **CSP**：Web 的 `media-src` 放行 `https:`，与 `img-src` 同一口径。
+
+### 控制面对象
+
+- **ctl `refs.list`**：`LinkCtlRefsListParams{threadId, kind?}` → `{items: [{ref, kind, title, detail?}]}`，orbd.sock 与 runner.sock 都提供（runner link 白名单加上 `refs.list`）。agent 侧入口是 Core 扩展命令 `list_refs [kind]`（orb 与 Runner 都有，essential），orb 内另有 `oryn refs [kind] [--json]`。各类范围如下，每类最多 100 项：
+
+| kind | 范围 |
+|---|---|
+| `thread` | 自己（排在第一）+ `thread.list` 的规则 |
+| `project` | 所属项目 |
+| `artifact` | 同 `list_artifacts`（Runner 与没有项目的线程只有自己的） |
+| `secret` | 可信线程：本线程的线程级密钥、本项目与全局的命名密钥（id 与 label）。不可信线程：只有它里面粘贴的。永不含值 |
+| `box` | `box.call` 可见的 box；全自动 orb 为空 |
+| `model` | 模型目录缓存；读不到时为空 |
+
+  `item` 或不认得的 kind 返回 `invalid_params`。
+- **`POST /api/v1/threads/{id}/refs/resolve`**（`resolveThreadRefs`）：
+  - 请求：`{refs}`，最多 100 个，每个 ≤ 512 字节，超出回 400 `invalid_request`；线程不存在回 404。
+  - 返回：`ThreadRef[]`，与请求按位置一一对应。
+  - 判定规则：
+    - 对象存在即为 `ok`。回收站里的 artifact、超过最新版本的 `?v=`、不可解析的密钥都回 `unavailable`；不存在、无权和不合法也一律回 `unavailable`，不区分。
+    - 密钥的解析与注册一致：线程级 → 本项目 → 全局。不可信线程（线程或所在 orb 的 `untrusted`）只认粘贴在本线程的密钥；未绑定的线程级密钥不解析。
+  - 只给主人；全局助手的策略是 read。
+- **Web**：
+  - 同一线程在同一轮事件循环里的请求合并成一次 POST，按 ref 缓存。
+  - `$$SEC<n>$$` 按用户消息 richText 里 secret 原子的 `n` 对号，命名密钥显示 id，线程级密钥显示 `#n`。
+  - 分享页不发解析请求。
+
+### 降级
+
+- `transcript.Snippet`（推送、房间通知、Bot 摘要、对外接口的 `lastAssistantText`）：
+  - `![说明](目标)` 变成说明文字，没有说明时用文件名。
+  - `[文字](目标)` 变成文字。
+  - `<oryn://k/id>` 变成 `k/id`。
+  - 代码 span 里的不动。
+- Markdown 导出与复制保留原文。
+
 ## 可续传 agent 流
 
 orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号和确认，断线后从对端确认的位置续发（实现：`internal/agentlink`、`internal/orbdrt/agent.go`、`internal/threads/agent.go`）。

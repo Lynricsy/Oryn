@@ -1,6 +1,6 @@
 # M51：Agent 输出里的内嵌与引用（实施计划）
 
-> 状态：实施中（2026-12-11）。主人 2026-12-11 拍板：
+> 状态：已落地（2026-12-11）。协议见 [`protocol.md`](protocol.md)「M51：Agent 输出里的内嵌与引用」。主人 2026-12-11 拍板：
 >
 > - 语法用标准 Markdown 加统一地址。
 > - 图片、视频直接内嵌，不做成引用卡片。
@@ -262,3 +262,28 @@ Core（omp TUI）已经能把模型输出里的 `$$IMG1$$` 等渲染成药丸，
 
 - 2026-12-11：计划落定。
 - 偏离：主人选的是「新增 `oryn refs`」，但 Runner 没有 `oryn` CLI，所以发现入口以扩展命令 `list_refs` 为主（orb 和 Runner 通用），`oryn refs` 只作为 orb 内的 CLI 别名。
+- S0：`LinkCtlMethod` 枚举补了 `refs.list`（`apigen.MethodRefsList`）。
+- S1：`EntryEmbed.target` 定为 CommonMark 链接目的地的值（同 mdast `image.url`），不再是「未解码的原文」，Web 拿 mdast 节点的 url 精确比对。在契约之外还做了这些：
+  - 控制面校验更严：mime 必须等于扩展名对应的类型，target 必须是合法 UTF-8，同一行里重复的 target 只取第一项。
+  - 旧 orbd 入库的条目在重发时可以补上快照。
+  - 分享页只放行仍出现在公开正文里的 target。
+  - 已知限制：
+    - 主键里没有 `file`，主会话与子 agent 的同 id 同 target 共用第一次快照。
+    - 不认缩进代码块与引用式图片。
+    - 工作目录未知时 Runner 不快照，orb 跳过相对路径。
+- S2：
+  - 列举里，自己的线程用真实 id 排第一；别名只写在 `embedGuide` 里。
+  - `item` 不进 `refs.list`。
+  - `list_refs` 注册成 essential。
+  - 读取两份指引时都先去掉首尾空白再拼接。
+- S3：
+  - `<video>`/`<audio>` 没有 `referrerpolicy` 属性，靠页面的 `Referrer-Policy: same-origin` 达到同样效果。
+  - 为了让外链音视频能播放，CSP 的 `media-src` 放行了 `https:`。
+  - SVG 清洗后改用 `data:` 地址，放进 `<img>` 显示。
+  - `SharePage.tsx` 不用改：转录上下文本来就是只读的，降级在 `AssistantText` 里完成。
+- S4 验证：
+  - `go build ./...` 与 vet 通过。
+  - `go test` 通过：refs、embedref、coord、api、threads、share、transcript、orbs、orbsock、store、realtime、cmd/oryn、orbdrt、schema。
+  - 跑测试时去掉了这台 orb 自带的 `ORYN_THREAD_ID`/`GH_CONFIG_DIR`/`ORYN_ORB`，并跳过 `TestRunnerWhoamiRejected`：它占用的 7811 端口被真 orbd 占着。基线提交上同样会失败，与本改动无关。
+  - `bun run check` 通过；21 个相关 vitest 文件、239 个用例通过。
+  - 用 mock 在浏览器里实拍，各形态都正常。
