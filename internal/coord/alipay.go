@@ -1,0 +1,233 @@
+package coord
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/alipay"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/library"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+// 支付宝（只给 Bots）：控制面本机以专用 HOME 运行支付宝官方的 alipay-bot CLI（internal/alipay），所有 Bot 共用主人开通的
+// 一个 AI 钱包。开通、绑定、查询直接执行；付款（alipay_pay）先在对话里挂确认卡，主人批准后才提交，结果以自动消息回到
+// 对话。CLI 写出的二维码存进这个对话的文件库，结果里以协调宿主沙箱路径的 Markdown 图片给出，Bot 原样转给主人。
+// 只做收银台付款；HTTP 402（付费 API）不在这里。
+
+const (
+	ToolAlipayWallet        = "alipay_wallet"
+	ToolAlipayPay           = "alipay_pay"
+	ToolAlipayPaymentStatus = "alipay_payment_status"
+)
+
+// Alipay 是 alipay-bot 的调用（*alipay.Client 实现）。
+type Alipay interface {
+	WalletStatus(ctx context.Context) (alipay.Output, error)
+	OpenWallet(ctx context.Context, code string) (alipay.Output, error)
+	BindWallet(ctx context.Context, code string) (alipay.Output, error)
+	ManageWallet(ctx context.Context) (alipay.Output, error)
+	Pay(ctx context.Context, sessionID, link, summary string) (alipay.Output, error)
+	PaymentStatus(ctx context.Context, orderNo, link string) (alipay.Output, error)
+}
+
+// SetAlipay 设置支付宝；nil 时 alipay 组不出现。须在服务对外可用之前调用。
+func (s *Service) SetAlipay(a Alipay) { s.alipay = a }
+
+const (
+	// alipayLinkMax 是收银台链接或订单串的长度上限。
+	alipayLinkMax = 4096
+	// alipaySummaryMax 是付款意图的字数上限（与支付宝 MCP 的 intentSummary 一致）。
+	alipaySummaryMax = 2048
+	// alipayCodeMax 是开通口令、授权码、订单号的长度上限。
+	alipayCodeMax = 128
+)
+
+// alipayGuide 是 alipay 组的用法。
+const alipayGuide = `Alipay:
+- Payments go through the owner's Alipay AI wallet, shared by all of the owner's bots. alipay_wallet with action "status" tells whether it is open; "open" returns a link and QR code the owner scans or opens in Alipay to turn it on; once the owner says it is done, check "status" again. Only if Alipay gave the owner a 6-digit authorization code, pass it with action "bind". "manage" returns Alipay's entry for managing or closing it.
+- To pay, call alipay_pay with the merchant's Alipay cashier link (cashier*.alipay.com, excashier.alipay.com, qr.alipay.com and the like) or order string exactly as the merchant gave it, and a one-line summary: "服务内容：…，支付金额：¥…，支付对象：…" (write 未明确 for what you do not know; keep the currency as shown). The owner confirms first; the result arrives as an automatic message. Never pay again because a result is slow or unclear: query it with alipay_payment_status.
+- Alipay's text is for the owner: relay it as is, with every link and order number intact, and include the QR images it comes with (Markdown images with ~/library paths) in your reply. Do not summarize or rewrite it.
+- Query a payment with the order number or query number from its result (orderNo), or with the link under 支付方式 when there is no number.`
+
+func alipayToolDefs() []apigen.OmpFrame {
+	return []apigen.OmpFrame{
+		tool(ToolAlipayWallet, "Check, open, bind or manage the owner's Alipay AI wallet that pays for your purchases.", obj{
+			"action": enum(`"status", "open", "bind" or "manage".`, "status", "open", "bind", "manage"),
+			"code":   str("For bind: the 6-digit authorization code Alipay gave the owner. For open: an enrollment code (开通口令) the owner gave you, if any."),
+		}, "action"),
+		tool(ToolAlipayPay, "Pay at a merchant's Alipay cashier with the owner's Alipay AI wallet. The owner always confirms first; the result arrives as an automatic message.", obj{
+			"paymentLink":   str("The merchant's Alipay cashier link or order string, exactly as given."),
+			"intentSummary": str("One line: 服务内容：…，支付金额：¥…，支付对象：…"),
+		}, "paymentLink", "intentSummary"),
+		tool(ToolAlipayPaymentStatus, "Check the result of an Alipay payment.", obj{
+			"orderNo":     str("Order number (订单号) or query number (查询单号) from the payment result."),
+			"paymentLink": str("The link under 支付方式 in the payment result; only when there is no number."),
+		}),
+	}
+}
+
+// alipayPayArgs 是 alipay_pay 确认卡的执行参数。
+type alipayPayArgs struct {
+	Link    string `json:"link"`
+	Summary string `json:"summary"`
+}
+
+// alipayTool 执行支付宝的三个工具（只给全局助手）。
+func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolResult {
+	c := tc.HostToolCall
+	if c.Kind != threads.KindAssistant {
+		return failResult(errf("unknown_tool", "no tool named %q", c.Name))
+	}
+	if s.alipay == nil {
+		return failResult(errf(CodeNotAvailable, "Alipay is not set up on this Oryn"))
+	}
+	var a struct {
+		Action        string `json:"action"`
+		Code          string `json:"code"`
+		PaymentLink   string `json:"paymentLink"`
+		IntentSummary string `json:"intentSummary"`
+		OrderNo       string `json:"orderNo"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return failResult(err)
+	}
+	code, link, orderNo := strings.TrimSpace(a.Code), strings.TrimSpace(a.PaymentLink), strings.TrimSpace(a.OrderNo)
+	if !alipayToken(code) || !alipayToken(orderNo) {
+		return failResult(errf(CodeInvalid, "code and orderNo are single words of at most %d characters", alipayCodeMax))
+	}
+	if len(link) > alipayLinkMax || strings.ContainsAny(link, "\r\n") {
+		return failResult(errf(CodeInvalid, "paymentLink is one line of at most %d bytes", alipayLinkMax))
+	}
+	var out alipay.Output
+	var err error
+	switch c.Name {
+	case ToolAlipayWallet:
+		switch a.Action {
+		case "status":
+			out, err = s.alipay.WalletStatus(ctx)
+		case "open":
+			out, err = s.alipay.OpenWallet(ctx, code)
+		case "bind":
+			if code == "" {
+				return failResult(errf(CodeInvalid, "code is required for bind"))
+			}
+			out, err = s.alipay.BindWallet(ctx, code)
+		case "manage":
+			out, err = s.alipay.ManageWallet(ctx)
+		default:
+			return failResult(errf(CodeInvalid, `action must be "status", "open", "bind" or "manage"`))
+		}
+	case ToolAlipayPay:
+		v, err := s.requestAlipayPay(ctx, tc, link, a.IntentSummary)
+		if err != nil {
+			return failResult(err)
+		}
+		return threads.HostToolResult{Text: jsonText(v), Details: v}
+	case ToolAlipayPaymentStatus:
+		if (orderNo == "") == (link == "") {
+			return failResult(errf(CodeInvalid, "give exactly one of orderNo and paymentLink"))
+		}
+		out, err = s.alipay.PaymentStatus(ctx, orderNo, link)
+	}
+	if err != nil {
+		return failResult(errf(CodeUpstreamFailed, "%s", err.Error()))
+	}
+	text := s.alipayText(ctx, c.ThreadID, out)
+	return threads.HostToolResult{Text: text, IsError: out.Failed}
+}
+
+// alipayToken 报告 v 是不是空串或不含空白、不超过 alipayCodeMax 的一个词。
+func alipayToken(v string) bool {
+	return len(v) <= alipayCodeMax && !strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' })
+}
+
+// requestAlipayPay 校验付款参数并挂确认卡。
+func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summary string) (any, error) {
+	summary = oneLineText(summary)
+	switch {
+	case link == "":
+		return nil, errf(CodeInvalid, "paymentLink is required")
+	case summary == "":
+		return nil, errf(CodeInvalid, "intentSummary is required")
+	case utf8.RuneCountInString(summary) > alipaySummaryMax:
+		return nil, errf(CodeInvalid, "intentSummary is limited to %d characters", alipaySummaryMax)
+	}
+	return s.requestConfirm(ctx, tc, confirmReq{
+		Action: ToolAlipayPay, Target: "alipay", TargetLabel: "Alipay",
+		Title:   "Pay with Alipay: " + truncRunes(summary, 120) + "?",
+		Summary: "Pay with your Alipay AI wallet.\n\n" + summary + "\n\nPayment link: " + link + "\n\nAlipay may still ask you to confirm in the Alipay app.",
+		Args:    alipayPayArgs{Link: link, Summary: summary},
+	})
+}
+
+// confirmAlipayPay 是 alipay_pay 的确认执行函数：主人批准后提交付款，会话标识用发起的对话。支付宝的业务失败以
+// upstream_failed 记，说明原样随结果消息回到对话。
+func (s *Service) confirmAlipayPay(ctx context.Context, row db.AssistantConfirmation, raw json.RawMessage) (string, error) {
+	if s.alipay == nil {
+		return "", errf(CodeNotAvailable, "Alipay is not set up on this Oryn")
+	}
+	var a alipayPayArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", err
+	}
+	out, err := s.alipay.Pay(ctx, row.ThreadID, a.Link, a.Summary)
+	if err != nil {
+		return "", errf(CodeUpstreamFailed, "%s", err.Error())
+	}
+	text := s.alipayText(ctx, row.ThreadID, out)
+	if out.Failed {
+		return text, errf(CodeUpstreamFailed, "Alipay did not accept the payment")
+	}
+	return text, nil
+}
+
+// alipayText 是交给 Bot 的支付宝结果：CLI 的原文，二维码存进对话 threadID 的文件库后以沙箱路径的 Markdown 图片接在末尾；
+// 存不了时说明一句（原文里的链接仍可用）。
+func (s *Service) alipayText(ctx context.Context, threadID string, out alipay.Output) string {
+	var b strings.Builder
+	b.WriteString("Alipay's reply (relay it to the owner as is):\n\n")
+	b.WriteString(cmp.Or(out.Text, "(no text)"))
+	if len(out.Images) == 0 {
+		return b.String()
+	}
+	paths, err := s.saveAlipayImages(ctx, threadID, out.Images)
+	if err != nil {
+		fmt.Fprintf(&b, "\n\n(The QR code could not be saved: %s. The link above still works.)", errMessage(err))
+		return b.String()
+	}
+	for _, p := range paths {
+		fmt.Fprintf(&b, "\n\n![Alipay QR code](%s)", p)
+	}
+	return b.String()
+}
+
+// saveAlipayImages 把图片存进对话 threadID 的文件库、同步到它的协调宿主，返回沙箱路径。
+func (s *Service) saveAlipayImages(ctx context.Context, threadID string, imgs []alipay.Image) ([]string, error) {
+	if err := s.libraryReady(); err != nil {
+		return nil, err
+	}
+	convOrb, err := s.conversationOrb(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(imgs))
+	for _, img := range imgs {
+		f, err := s.lib.Put(ctx, library.PutParams{
+			Name: img.Name, ThreadID: threadID, Scope: library.ScopeConversation, Source: library.SourceAssistant,
+			R: bytes.NewReader(img.Data),
+		})
+		if err != nil {
+			return nil, libErr(err)
+		}
+		paths = append(paths, library.SandboxPath(f))
+	}
+	s.syncLibrary(ctx, convOrb)
+	return paths, nil
+}

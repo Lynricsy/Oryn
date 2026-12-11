@@ -177,6 +177,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolWalletCard:
 		// 钱包（只给全局助手，toolWalletCard 自己核对）；结果只有文本，不带 Details
 		return s.toolWalletCard(ctx, tc)
+	case ToolAlipayWallet, ToolAlipayPay, ToolAlipayPaymentStatus:
+		// 支付宝（只给全局助手，alipayTool 自己核对）
+		return s.alipayTool(ctx, tc)
 	case ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers:
 		// M46：群聊房间（只给全局助手，roomTool 自己核对）
 		return s.roomTool(ctx, tc)

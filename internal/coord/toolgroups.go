@@ -114,6 +114,14 @@ var toolGroups = []toolGroup{
 		guide:   func() string { return walletGuide },
 		has:     func(n string) bool { return n == ToolWalletCard },
 	},
+	{
+		name:    "alipay",
+		summary: "pay at a merchant's Alipay cashier (支付宝收银台) with the owner's Alipay AI wallet, after the owner confirms; open or check that wallet.",
+		guide:   func() string { return alipayGuide },
+		has: func(n string) bool {
+			return n == ToolAlipayWallet || n == ToolAlipayPay || n == ToolAlipayPaymentStatus
+		},
+	},
 }
 
 // onDemandHeader 是系统提示词里目录的开头。
@@ -256,6 +264,7 @@ func (s *Service) assistantToolSet(ctx context.Context, row db.Thread, restricte
 		Main:       row.Main == 1,
 		Views:      !restricted && s.generativeUI(ctx),
 		NoComputer: key == "",
+		Alipay:     s.alipay != nil,
 		Computer:   s.computerDefs(ctx, key),
 	}
 }
