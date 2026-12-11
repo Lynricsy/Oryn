@@ -1527,6 +1527,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/refs/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+         * @description Web 渲染助手正文里的 `oryn://<kind>/<id>` 时调用，结果与请求按位置一一对应。规则按**该线程**：
+         *     `thread/self`、`project/current` 是别名；密钥沿用对话密钥的解析优先级（线程级 → 本项目 → 全局）与不可信线程规则；
+         *     不存在、无权、kind 不认得或 id 不合法一律 `status = unavailable`，不区分。只读，不改任何状态。
+         */
+        post: operations["resolveThreadRefs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/shares": {
         parameters: {
             query?: never;
@@ -14641,6 +14665,52 @@ export interface components {
             /** @description 行内 `timestamp` 换算的毫秒；无则省略 */
             ts?: components["schemas"]["TimestampMs"];
             payload: components["schemas"]["OmpFrame"];
+            /** @description 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略 */
+            embeds?: components["schemas"]["EntryEmbed"][];
+        };
+        /**
+         * @description 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+         *     Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
+         */
+        EntryEmbed: {
+            /** @description agent 写的原始目标（未解码、未解析） */
+            target: string;
+            sha256: string;
+            /**
+             * Format: int64
+             * @description 字节数（≤ 100 MiB）
+             */
+            size: number;
+            /** @description 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac） */
+            mime: string;
+        };
+        ThreadRefsResolveRequest: {
+            /** @description `oryn://<kind>/<id>[?v=N]` 原文 */
+            refs: string[];
+        };
+        ThreadRefsResolveResult: {
+            refs: components["schemas"]["ThreadRef"][];
+        };
+        /** @description 一个 `oryn://` 引用的解析结果；`title` / `detail` 来自控制面数据（可能是 agent 或主人写的不可信文本） */
+        ThreadRef: {
+            /** @description 请求里的原文 */
+            ref: string;
+            /** @description `thread` / `artifact` / `secret` / `project` / `box` / `item` / `model`；不认得的原样返回 */
+            kind: string;
+            /** @enum {string} */
+            status: "ok" | "unavailable";
+            /** @description 规范 id（别名解析后的线程 / 项目 id、artifact id、密钥 id、box 名、事项编号、模型 selector） */
+            id?: string;
+            /** @description 显示名（线程标题、artifact 标题、密钥 label 或 id、项目名、box 名、事项标题、模型名） */
+            title?: string;
+            /** @description 次要信息（artifact 的 kind 与版本、密钥作用域、项目仓库、box 状态、模型 provider 等） */
+            detail?: string;
+            /** @description 状态（线程 ThreadState、box 状态、事项状态）；没有时省略 */
+            state?: string;
+            /** @description 站内路由（`/t/<id>`、`/artifacts/<id>`、`/projects/<id>`、`/boxes/<name>`、`/items/<n>`）；没有时省略 */
+            href?: string;
+            /** @description artifact 的版本（请求带 `?v=` 时为该版本，否则为最新） */
+            version?: number;
         };
         EntryPage: {
             entries: components["schemas"]["Entry"][];
@@ -18193,6 +18263,19 @@ export interface components {
             /** Format: int64 */
             endOffset: number;
             lines: string[];
+            /**
+             * @description M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+             *     `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
+             */
+            embeds?: components["schemas"]["LinkCtlEntryEmbed"][];
+        };
+        LinkCtlEntryEmbed: {
+            line: number;
+            target: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            mime: string;
         };
         /** @description `accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发 */
         LinkCtlEntriesAppendResult: {
@@ -19116,6 +19199,28 @@ export interface components {
             updatedAt: number;
             /** @description 线程在 Web 上的地址（`<public_url>/t/<id>`） */
             url: string;
+        };
+        /**
+         * @description M51 orbd→orynd 请求：列出调用方线程可以在回复里引用的控制面对象（`oryn://<kind>/<id>`），由 Core 扩展命令 `list_refs`
+         *     与 orb 内 `oryn refs` 发出；orbd.sock 与 runner.sock 都提供。每类至多 100 项。密钥只给 id 与 label，永不含值；
+         *     不可信线程只列它里面粘贴的线程级密钥。
+         */
+        LinkCtlRefsListParams: {
+            /** @description 调用方线程 */
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 只列这一类（`thread` / `project` / `artifact` / `secret` / `box` / `model`）；省略 = 全部 */
+            kind?: string;
+        };
+        LinkCtlRefsListResult: {
+            items: components["schemas"]["LinkCtlRefItem"][];
+        };
+        /** @description `refs.list` 的一项；`title` / `detail` 是不可信文本 */
+        LinkCtlRefItem: {
+            /** @description 可直接写进回复的地址，如 `oryn://thread/T-…` */
+            ref: string;
+            kind: string;
+            title: string;
+            detail?: string;
         };
         /** @description `schedule.get` / `schedule.delete` 的参数（M9）：只作用于调用方线程自己的线程内定时；结果分别为 `LinkCtlScheduleResult` / `LinkCtlOkResult` */
         LinkCtlScheduleParams: {
@@ -21670,6 +21775,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttachmentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveThreadRefs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadRefsResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description 解析结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadRefsResolveResult"];
                 };
             };
             default: components["responses"]["Error"];
