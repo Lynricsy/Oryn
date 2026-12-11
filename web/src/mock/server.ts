@@ -3041,6 +3041,13 @@ export class MockServer {
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			return this.startRestore(t);
 		}
+		const messageMatch = /^threads\/([^/]+)\/messages$/.exec(p);
+		if (messageMatch && m === "POST") {
+			const t = this.threads.get(messageMatch[1] ?? "");
+			if (!t)
+				return json({ code: "not_found", message: "thread not found" }, 404);
+			return this.postThreadMessage(t, await body());
+		}
 		const threadMatch = /^threads\/([^/]+)(?:\/(fork|wake))?$/.exec(p);
 		if (threadMatch) {
 			const id = threadMatch[1] ?? "";
@@ -3807,6 +3814,83 @@ export class MockServer {
 		if (lines.length === 0) return message;
 		const block = `<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n${lines.join("\n")}\n</oryn-attachments>`;
 		return message ? `${message}\n\n${block}` : block;
+	}
+
+	/** `POST threads/{id}/messages` 已受理的幂等键（按线程）；被拒的请求不记键，同 orynd 的 `CommandKeyed`。 */
+	private readonly messageKeys = new Map<string, Set<string>>();
+
+	/**
+	 * `POST threads/{id}/messages`（M52）：主人身份发一条消息，同 orynd `internal/api/thread_messages.go`：
+	 * 空消息、`/` 开头、key 不合法 → 400；归档 → 409；同一个 key 重发只投递一次；工作线程不收 `files`、
+	 * 协调对话（助手、Bot、Space）不收 `attachments`。附件或文件找不到时 mock 同步回 404（orynd 的附件投递是异步失败）。
+	 */
+	private postThreadMessage(t: Thread, b: Json): Response {
+		const message = typeof b.message === "string" ? b.message : "";
+		const key = typeof b.key === "string" ? b.key : "";
+		if (!message.trim())
+			return json(
+				{ code: "invalid_request", message: "message 不能为空" },
+				400,
+			);
+		if (message.startsWith("/"))
+			return json(
+				{ code: "invalid_request", message: "message 不能以 / 开头" },
+				400,
+			);
+		if (!/^[A-Za-z0-9_-]{8,64}$/.test(key))
+			return json(
+				{
+					code: "invalid_request",
+					message: "key 须为 8–64 个 [A-Za-z0-9_-] 字符",
+				},
+				400,
+			);
+		if (t.archivedAt)
+			return json({ code: "archived", message: "thread is archived" }, 409);
+		const accepted = { threadId: t.id, queued: true };
+		const keys = this.messageKeys.get(t.id) ?? new Set<string>();
+		if (keys.has(key)) return json(accepted, 202);
+		if ((t.kind ?? "work") === "work") {
+			if (Array.isArray(b.files) && b.files.length > 0)
+				return json(
+					{
+						code: "invalid",
+						message:
+							"orynFiles is only accepted in assistant and Space conversations",
+					},
+					400,
+				);
+		} else if (Array.isArray(b.attachments) && b.attachments.length > 0)
+			return json(
+				{
+					code: "coordinator_restricted",
+					message: "coordinator conversations do not accept attachments",
+				},
+				400,
+			);
+		const files = this.library.deliver(t.id, b.files);
+		if (!files)
+			return json(
+				{ code: "not_found", message: "library file not found" },
+				404,
+			);
+		const text = this.withAttachments(
+			t.id,
+			this.withDraftEdits(t.id, message),
+			b.attachments,
+			files,
+		);
+		if (text === null)
+			return json(
+				{ code: "attachment_not_found", message: "attachment not found" },
+				404,
+			);
+		keys.add(key);
+		this.messageKeys.set(t.id, keys);
+		this.composer.learn(t.id, message);
+		this.bots.endFirstRun(t.id);
+		void this.runPrompt(t.id, text);
+		return json(accepted, 202);
 	}
 
 	/** `POST threads` 按执行位置建线程（runner、box、已有 orb 或新 orb）。 */
