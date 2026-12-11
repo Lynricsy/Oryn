@@ -642,4 +642,4 @@ responses:
 - 验收：
   - Android：`android-smoke` 4a–4d 全过（INTAKE 动态快捷方式、SEND 文本出选择页、PROCESS_TEXT `source = text`、直达快捷方式不出选择页并预填）；`m7-accept.ts` 同步为 A26。
   - 浏览器（mock，假移动壳）：四类落点各预填一次。新线程（首页输入框）、工作线程（附件池、文件卡片、导入失败的逐个列出）、全局助手（主线、文件库池）、Space（协调对话、文件库池）；Space 输入框经回形针上传文件并发出，消息带附件。
-  - iOS：S2 不含 iOS 入口（扩展在 S3）。x86Sim 上装 S2 与 S1 的 `ios-sim-build`，带 `ORYN_E2E_URL` 打开 mock 首页，空闲时 WebContent 的 CPU 两者相同（30–57%，转译运行），截图正常（`~/orb-backup/m52/x86sim-s2-mock-home.png`）。CI 上 `ios-sim` 的截图卡死、Duo 超时在 main 上同样出现，与本里程碑无关。
+  - iOS：S2 不含 iOS 入口（扩展在 S3）。x86Sim 上装 S2 与 S1 的 `ios-sim-build`，带 `ORYN_E2E_URL` 打开 mock 首页，截图正常（`~/orb-backup/m52/x86sim-s2-mock-home.png`）；空闲时 WebContent 的 CPU 各采样三次（转译运行），S2 为 30–57%、S1 为 33–47%，区间重叠。CI 上 #35 的 `ios-sim` 截图超时（e2e、header、push 轮流出现）重跑后通过，根因未证实；同日 main 上另有 `ios-sim (duo)` 折叠往返与 `ios-sim (push)` 推送探针失败，症状不同。
