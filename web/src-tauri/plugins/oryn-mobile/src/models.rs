@@ -678,6 +678,45 @@ pub struct AssistantAvatarSyncArgs {
     pub image: Option<String>,
 }
 
+/// 系统分享面板的锚点：触发按钮的视口矩形（CSS px，WebView 左上为原点），供 iPad 浮层与 macOS picker 定位。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ShareSheetAnchor {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// 交给系统分享面板的一个文件：壳暂存目录（`<cache>/share-out/<token>/`）里的绝对路径。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareSheetFile {
+    pub path: String,
+    pub name: String,
+    pub mime: String,
+}
+
+/// `share` 的参数（M52 分享出去）；壳已校验过：`url` 只会是 http(s)，至少有一项非空。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareSheetArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub files: Vec<ShareSheetFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<ShareSheetAnchor>,
+}
+
+/// `share` 的返回：`shared` 或 `dismissed`（Android 不回报取消，启动选择器即 `shared`）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ShareSheetResult {
+    pub result: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

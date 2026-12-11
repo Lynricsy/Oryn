@@ -35,9 +35,11 @@ const DESKTOP_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-change-server",
     "allow-host-open-external",
     "allow-host-window",
+    "allow-host-share-stage",
+    "allow-host-share-sheet",
 ];
 
-/// 移动端：没有托盘、快捷键与更新器的命令，另有推送、外链、分享确认、系统栏、下沉侧栏、原生底栏、原生页头、原生竖栏、可替换图标等十七个。
+/// 移动端：没有托盘、快捷键与更新器的命令，另有推送、外链、分享确认、系统分享面板、系统栏、下沉侧栏、原生底栏、原生页头、原生竖栏、可替换图标等十九个。
 #[cfg_attr(desktop, allow(dead_code))]
 const MOBILE_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-ready",
@@ -64,6 +66,8 @@ const MOBILE_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-rail-set",
     "allow-host-app-icon-get",
     "allow-host-app-icon-set",
+    "allow-host-share-stage",
+    "allow-host-share-sheet",
 ];
 
 /// 已开放宿主命令、允许主框架导航的服务器 origin（Android 的导航处理与 [`TauriShell`] 共用）。
@@ -498,7 +502,7 @@ mod tests {
         assert!(s.starts_with("window.__ORYN_HOST__ = Object.freeze({"));
         assert!(s.contains("\"version\":\"9.8.7-rc.1\""));
         assert!(s.contains("\"kind\":\"tauri\""));
-        assert!(s.contains("\"bridge\":13"));
+        assert!(s.contains("\"bridge\":14"));
         assert!(s.contains("host_open_external"));
         assert!(s.contains("window!==window.top"));
         assert!(!s.contains("chrome"));
@@ -528,9 +532,13 @@ mod tests {
             &Url::parse("http://tauri.localhost/").unwrap(),
             &Url::parse("https://tauri.localhost/").unwrap()
         ));
-        assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 12);
+        assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 14);
         assert!(DESKTOP_HOST_PERMISSIONS.contains(&"allow-host-open-external"));
-        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 24);
+        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 26);
+        for p in ["allow-host-share-stage", "allow-host-share-sheet"] {
+            assert!(DESKTOP_HOST_PERMISSIONS.contains(&p));
+            assert!(MOBILE_HOST_PERMISSIONS.contains(&p));
+        }
     }
     /// 两个平台的远程权限都对应 `build.rs` 里声明的命令；移动端连接页能力只在移动平台生效、
     /// 除系统栏颜色外不含任何宿主命令。

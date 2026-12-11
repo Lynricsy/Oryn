@@ -18,6 +18,11 @@ mod notify;
 mod pushgw;
 mod secrets;
 mod session;
+#[cfg(target_os = "macos")]
+mod share_mac;
+mod share_sheet;
+#[cfg(target_os = "windows")]
+mod share_win;
 mod webview;
 
 #[cfg(desktop)]
@@ -186,6 +191,8 @@ pub fn run() {
             host::host_reauth,
             host::host_change_server,
             host::host_open_external,
+            host::host_share_stage,
+            host::host_share_sheet,
             #[cfg(desktop)]
             host::host_info,
             #[cfg(desktop)]
@@ -300,6 +307,15 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     let (shortcut_cfg, lang) = (core.config().shortcut.clone(), core.config().lang());
     let d = Arc::new(Desktop::new(core, nav, args.smoke, version));
     app.manage(d.clone());
+    // 分享出去的暂存区：冒烟模式放进临时目录，与正式运行互不干扰
+    let cache = if args.smoke {
+        Ok(smoke_dir())
+    } else {
+        handle.path().app_cache_dir()
+    };
+    if let Ok(cache) = cache {
+        d.share_out.init(&cache);
+    }
     if !visible {
         host::refresh_visibility(&handle);
     }
@@ -454,6 +470,10 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     };
     let d = Arc::new(Desktop::new(core, nav, false, version));
     app.manage(d.clone());
+    // 分享出去的暂存区（Android 上 app_cache_dir 就是 `context.cacheDir`，与 FileProvider 的 cache-path 一致）
+    if let Ok(cache) = handle.path().app_cache_dir() {
+        d.share_out.init(&cache);
+    }
 
     // 推送网关（M28）：账本在配置目录，设备密钥与设备令牌同一存储后端（另一个实例），应用标识即 APNs topic / FCM app_id
     let app_id = handle.config().identifier.clone();

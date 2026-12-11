@@ -1,5 +1,6 @@
 //! Oryn 移动端原生能力的 Rust 侧：Android 上是 Keystore 保险库、系统通知、UnifiedPush / FCM、分享接收、系统栏颜色；
-//! iOS 上是 APNs 推送、下沉侧栏的原生底栏与线程页的原生页头（iOS 26+）、iPhone Duo 的原生竖栏（iOS 27.1+）以及可替换图标（Swift 实现在 `ios/`）。
+//! iOS 上是 APNs 推送、下沉侧栏的原生底栏与线程页的原生页头（iOS 26+）、iPhone Duo 的原生竖栏（iOS 27.1+）以及可替换图标（Swift 实现在 `ios/`）；
+//! 两端都有系统分享面板（`share`，M52 分享出去）。
 //!
 //! 命令表为空（见 `build.rs`）：远程页面拿不到任何原生命令；这里的方法只给壳的 Rust 代码调用。
 //! 数据形状在 [`models`]，不依赖平台；插件句柄与注册只在 Android / iOS 上存在。
@@ -179,6 +180,13 @@ mod native {
                 "pushMarkSynced",
                 json!({"endpoint": endpoint, "id": id, "server": server}),
             )
+        }
+
+        /// 系统分享面板（M52）：Android 是 `Intent.createChooser`，iOS 是 `UIActivityViewController`；
+        /// 等面板关闭（iOS）或启动选择器（Android）后应答，不占线程。
+        pub async fn share(&self, args: &ShareSheetArgs) -> Result<ShareSheetResult> {
+            ensure_activity()?;
+            Ok(self.0.run_mobile_plugin_async("share", args).await?)
         }
     }
 
