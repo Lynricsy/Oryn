@@ -29,6 +29,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -123,11 +124,18 @@ func newEvalEnv(t *testing.T) *evalEnv {
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
-	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}})
-	_, err = svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{
-		BaseURL: env("ORYN_OWNERMEM_EVAL_DECIDE_URL", DefaultDecideBaseURL),
-		Model:   env("ORYN_OWNERMEM_EVAL_DECIDE_MODEL", DefaultDecideModel), APIKey: &dkey,
+	decideURL := env("ORYN_OWNERMEM_EVAL_DECIDE_URL", DefaultDecideBaseURL)
+	decideModel := env("ORYN_OWNERMEM_EVAL_DECIDE_MODEL", DefaultDecideModel)
+	// 运行评测并给出判断模型 key，就是授权把评测数据发给这一个接收方；只放行它，其余接收方照常拒绝
+	allowed, _ := aiconsent.EndpointRecipient(aiconsent.PrefixMemoryDecide, decideURL, decideModel)
+	consent := aiconsent.CheckerFunc(func(_ context.Context, recipient string) error {
+		if recipient != allowed {
+			return &aiconsent.DeniedError{Recipient: recipient}
+		}
+		return nil
 	})
+	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}, AIConsent: consent})
+	_, err = svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: decideURL, Model: decideModel, APIKey: &dkey})
 	require.NoError(t, err)
 	return &evalEnv{base: base, key: key, bank: env("ORYN_OWNERMEM_EVAL_BANK", "omem-real"), svc: svc, http: &http.Client{Timeout: 5 * time.Minute}}
 }
