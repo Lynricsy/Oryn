@@ -1,4 +1,4 @@
-// gemini-rerank 把 Hindsight 的 Cohere 重排请求转换为判断模型请求，按模型名选上游：gemini-decision-* 转给
+// decision-rerank 把 Hindsight 的 Cohere 重排请求转换为判断模型请求，按模型名选上游：gemini-decision-* 转给
 // Gemini Decisions，jev-* 转给 TypeSafe System One（Jev）。上游固定为官方地址，没有地址参数，不能用来代理任意 URL。
 package main
 

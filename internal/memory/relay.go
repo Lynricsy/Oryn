@@ -325,7 +325,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "接口地址无效")
 		return
 	}
-	// AI 数据同意：第三方接口须主人已同意，拒绝时不发出请求（本机的 gemini-rerank 适配器按 Google 判定）
+	// AI 数据同意：第三方接口须主人已同意，拒绝时不发出请求（本机的 decision-rerank 适配器按模型名对应的上游判定）
 	prefix := aiconsent.PrefixMemoryEmbed
 	if kind == apigen.MemoryEndpointRerank {
 		prefix = aiconsent.PrefixMemoryRerank

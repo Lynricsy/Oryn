@@ -15,7 +15,7 @@
 | Linux x64 | `oryn-server_<版本>_linux-x64.tar.gz` |
 | Linux ARM64 | `oryn-server_<版本>_linux-arm64.tar.gz` |
 
-每个包解出一个同名目录，内含 `orynd`、`orbd`、`oryn`、`gemini-rerank`、`oryn-push-gateway`、`omp` 与 `oryn-push-gateway.service`；同一 Release 里的 `oryn-server_<版本>_SHA256SUMS` 用来校验。以 Linux x64 为例：
+每个包解出一个同名目录，内含 `orynd`、`orbd`、`oryn`、`decision-rerank`、`oryn-push-gateway`、`omp` 与 `oryn-push-gateway.service`；同一 Release 里的 `oryn-server_<版本>_SHA256SUMS` 用来校验。以 Linux x64 为例：
 
 ```bash
 sha256sum -c --ignore-missing oryn-server_<版本>_SHA256SUMS

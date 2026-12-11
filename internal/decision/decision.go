@@ -1,5 +1,5 @@
 // Package decision 实现判断模型（Gemini Decisions、TypeSafe Jev 这类不生成文本、只对类型化问题给出校准概率的模型）
-// 的调用协议，工程记忆的重排适配器（cmd/gemini-rerank）与助手记忆的召回重排（internal/ownermem）共用。
+// 的调用协议，工程记忆的重排适配器（cmd/decision-rerank）与助手记忆的召回重排（internal/ownermem）共用。
 //
 // 协议按模型名认出（Of）：
 //   - jev-*：TypeSafe System One，`POST <base>/v1/systemone`，`Authorization: Bearer`，请求体 `{model, state, questions}`；

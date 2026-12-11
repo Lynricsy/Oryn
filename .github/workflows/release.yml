@@ -1,7 +1,7 @@
 name: release
 
 # Oryn 的统一发版：一个 tag、一个 Release，服务端、orb 镜像、桌面与移动 App 同一个版本号——
-# 服务端二进制（orynd / orbd / oryn / gemini-rerank，Linux 包另附钉定版本的 Oryn Core `omp`）、GHCR 上的 orb 镜像
+# 服务端二进制（orynd / orbd / oryn / decision-rerank，Linux 包另附钉定版本的 Oryn Core `omp`）、GHCR 上的 orb 镜像
 # ghcr.io/<owner>/oryn-orb:<标签>、Windows / macOS / Linux 安装包、Android APK / AAB，以及 iOS TestFlight。
 # - 推送 tag `v<版本>` 或预发布 `v<版本>-rc.N`（<版本> 须与 web/src-tauri/Cargo.toml 的 version 一致，后者只写 x.y.z，是全产品唯一的版本来源）：
 #   `prepare` 校验 tag，并按平台判断客户端要不要重建 → `release` 建草稿 Release → 并行：`server` 交叉编译服务端并上传，
@@ -253,8 +253,8 @@ jobs:
             if [[ $goos == linux ]]; then install -m 0755 "build/core/${plat#linux-}/omp" "$dir/omp"; fi
             tar -C "$RUNNER_TEMP/pkg" -czf "dist/$base.tar.gz" "$base"
           }
-          pkg linux amd64 linux-x64 oryn-server orynd orbd oryn gemini-rerank oryn-push-gateway
-          pkg linux arm64 linux-arm64 oryn-server orynd orbd oryn gemini-rerank oryn-push-gateway
+          pkg linux amd64 linux-x64 oryn-server orynd orbd oryn decision-rerank oryn-push-gateway
+          pkg linux arm64 linux-arm64 oryn-server orynd orbd oryn decision-rerank oryn-push-gateway
           # Runner 还支持 Apple 芯片的 macOS（docs/deploy.md 第 11 节），那里只需要 orbd
           pkg darwin arm64 darwin-arm64 orbd orbd
           (cd dist && sha256sum -- *.tar.gz > "oryn-server_${LABEL}_SHA256SUMS")

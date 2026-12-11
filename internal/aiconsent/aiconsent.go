@@ -106,7 +106,7 @@ func EndpointRecipient(prefix, baseURL, model string) (id string, thirdParty boo
 		return "", false
 	}
 	if IsLocalHost(host) {
-		// 随项目构建的重排适配器（cmd/gemini-rerank）只监听回环，却把请求按模型名转给判断模型的官方上游，没有别的上游：
+		// 随项目构建的重排适配器（cmd/decision-rerank）只监听回环，却把请求按模型名转给判断模型的官方上游，没有别的上游：
 		// 接口地址在本机、模型是判断模型时，真正的接收方是那个上游
 		p := decision.Of(model)
 		if p == nil {
