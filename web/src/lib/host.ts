@@ -1188,8 +1188,9 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 				return "unsupported";
 			}
 		},
+		// 桌面壳在 S4 才有分享进来（`host_share_import` 等不在桌面权限表里），先只给移动端
 		intake:
-			bridge >= 15
+			isMobile && bridge >= 15
 				? {
 						// 用 invoke 不用 call：导入失败要交给选择页逐个列出
 						import: (id, pool) =>

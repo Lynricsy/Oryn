@@ -509,9 +509,12 @@ describe("移动壳（M7）", () => {
 		]);
 	});
 
-	it("intake：只给 bridge ≥ 15 的壳；import / ack / setTargets 的命令与参数，import 的拒绝交给调用方", async () => {
+	it("intake：只给 bridge ≥ 15 的移动壳（桌面 S4 才有）；import / ack / setTargets 的命令与参数，import 的拒绝交给调用方", async () => {
 		expect(createHost(mobileWindow({ bridge: 14 }).win).intake).toBeNull();
 		expect(createHost(fakeWindow().win).intake).toBeNull();
+		expect(
+			createHost(mobileWindow({ platform: "macos", bridge: 15 }).win).intake,
+		).toBeNull();
 
 		const att = { id: "att_1", name: "a.png", size: 3, mime: "image/png" };
 		const f = mobileWindow({
