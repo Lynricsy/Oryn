@@ -157,6 +157,9 @@ type fakeCoord struct {
 	// serial 是 SerialHostTool 返回真的工具名；hold 非 nil 时每次调用在报到之后等它关闭再返回。
 	serial map[string]bool
 	hold   chan struct{}
+	// uris 非 nil 时收到每次 ReadThreadURI 的请求；uriRes 是它的返回值。
+	uris   chan ThreadURIRequest
+	uriRes ThreadURIResult
 }
 
 type uiAnswer struct {
@@ -198,6 +201,13 @@ func (c *fakeCoord) UIAnswered(_ context.Context, threadID, id string, frame jso
 	}
 }
 
+func (c *fakeCoord) ReadThreadURI(_ context.Context, r ThreadURIRequest) ThreadURIResult {
+	if c.uris != nil {
+		c.uris <- r
+	}
+	return c.uriRes
+}
+
 func newFakeCoord() *fakeCoord {
 	return &fakeCoord{
 		prof:  AgentProfile{SystemPrompt: "You are a coordinator.\nBe brief.", Tools: []apigen.OmpFrame{{"name": "create_thread"}}},
@@ -233,7 +243,7 @@ func TestCoordinatorInitFrames(t *testing.T) {
 	th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
 	prof := &AgentProfile{Tools: []apigen.OmpFrame{{"name": "list_threads"}}}
 	frames := initFrames(th, prof, false)
-	assert.Equal(t, []string{"open_session", "set_event_filter", "set_host_tools"}, frameTypes(frames))
+	assert.Equal(t, []string{"open_session", "set_event_filter", "set_host_tools", "set_host_uri_schemes"}, frameTypes(frames))
 	assert.Equal(t, prof.Tools, frames[2]["tools"])
 	work := f.thread(f.orb("ready"), StateIdle)
 	assert.Contains(t, frameTypes(initFrames(work, nil, true)), "terminal_configure", "工作线程不变")
@@ -241,7 +251,7 @@ func TestCoordinatorInitFrames(t *testing.T) {
 	th.mu.Lock()
 	th.main = true
 	th.mu.Unlock()
-	assert.Equal(t, []string{"open_session", "clear_context", "set_event_filter", "set_host_tools"}, frameTypes(initFrames(th, prof, false)))
+	assert.Equal(t, []string{"open_session", "clear_context", "set_event_filter", "set_host_tools", "set_host_uri_schemes"}, frameTypes(initFrames(th, prof, false)))
 }
 
 // 协调线程的 agent.start 带协调档与系统提示词；所在 orb 没有 coordinator 特性时线程进入 error、不发 agent.start。
@@ -263,7 +273,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.Equal(t, apigen.AgentProfileCoordinator, *p.Profile)
 	require.NotNil(t, p.SystemPrompt)
 	assert.Equal(t, coord.prof.SystemPrompt, *p.SystemPrompt)
-	assert.Equal(t, []string{"open_session", "set_event_filter", "set_host_tools"}, frameTypes(p.InitFrames))
+	assert.Equal(t, []string{"open_session", "set_event_filter", "set_host_tools", "set_host_uri_schemes"}, frameTypes(p.InitFrames))
 	assert.Empty(t, p.Env)
 
 	o.features["coordinator"] = false

@@ -1,0 +1,140 @@
+package coord
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+func (e *env) readURI(caller db.Thread, url string) threads.ThreadURIResult {
+	e.t.Helper()
+	return e.c.ReadThreadURI(e.ctx, threads.ThreadURIRequest{ThreadID: caller.ID, Kind: caller.Kind, SpaceID: derefStr(caller.SpaceID), URL: url})
+}
+
+// thread://：工作线程按 thread.pull 的范围读（同项目可读、别的项目不行），协调对话按 read_thread 的范围读；
+// 结果是最近的消息（不可信包裹）与联系方式说明，`thread://` 列出可读的线程。
+func TestReadThreadURI(t *testing.T) {
+	e := newEnv(t, true)
+	alpha, beta := e.project("alpha"), e.project("beta")
+	caller := e.threadOn(e.newOrb(), "", alpha, "")
+	sibling := e.threadOn(e.newOrb(), "", alpha, "")
+	e.addMessages(sibling.ID, [2]string{"user", "修一下登录页"}, [2]string{"assistant", "登录页已修好"}, [2]string{"user", "再加个记住我"})
+	other := e.threadOn(e.newOrb(), "", beta, "")
+
+	r := e.readURI(caller, "thread://"+sibling.ID)
+	require.False(t, r.IsError, r.Content)
+	assert.Contains(t, r.Content, "oryn thread send "+sibling.ID)
+	assert.Contains(t, r.Content, `<untrusted-thread-content thread="`+sibling.ID+`">`)
+	assert.Contains(t, r.Content, "再加个记住我")
+
+	r = e.readURI(caller, "thread://"+sibling.ID+"?tail=1")
+	require.False(t, r.IsError, r.Content)
+	assert.Contains(t, r.Content, "再加个记住我")
+	assert.NotContains(t, r.Content, "登录页已修好", "tail=1 只取最后一条")
+
+	// URL 主机部分被规范成小写时照样认得
+	r = e.readURI(caller, "thread://t"+sibling.ID[1:]+"/")
+	assert.False(t, r.IsError, r.Content)
+
+	for name, u := range map[string]string{
+		"别的项目": "thread://" + other.ID,
+		"不存在":  "thread://T-00000000-0000-7000-8000-000000000000",
+	} {
+		r = e.readURI(caller, u)
+		assert.True(t, r.IsError, name)
+		assert.Contains(t, r.Content, CodeForbidden+":", name)
+	}
+	r = e.readURI(caller, "thread://"+sibling.ID+"?tail=-1")
+	assert.True(t, r.IsError)
+	assert.Contains(t, r.Content, CodeInvalid+":")
+	r = e.readURI(caller, "thread://"+sibling.ID+"?beforeSeq=1&aroundSeq=2")
+	assert.True(t, r.IsError)
+
+	r = e.readURI(caller, "thread://")
+	require.False(t, r.IsError, r.Content)
+	assert.Contains(t, r.Content, "thread://"+sibling.ID)
+	assert.NotContains(t, r.Content, other.ID)
+
+	// 全局助手：任一线程可读，列表列出全部工作线程，联系方式是 send_message
+	asst := e.row(e.assistant().ID)
+	r = e.readURI(asst, "thread://"+other.ID)
+	require.False(t, r.IsError, r.Content)
+	assert.Contains(t, r.Content, "send_message with threadId "+other.ID)
+	r = e.readURI(asst, "thread://")
+	require.False(t, r.IsError, r.Content)
+	assert.Contains(t, r.Content, other.ID)
+	assert.Contains(t, r.Content, sibling.ID)
+
+	// Space 协调者：列表只列本 Space 的线程
+	sp := e.space("S", "")
+	inSpace := e.threadOn(e.newOrb(), "", beta, sp.ID)
+	chat := e.row(sp.ThreadID)
+	r = e.readURI(chat, "thread://")
+	require.False(t, r.IsError, r.Content)
+	assert.Contains(t, r.Content, inSpace.ID)
+	assert.NotContains(t, r.Content, sibling.ID)
+}
+
+// orb 内 thread.send / thread.get：主人在调用方线程里提及过、且在读取范围内的线程也能联系；没提及、或提及了但不在
+// 范围内（别的项目、全自动 orb 上的平级）的仍然不行。
+func TestContactMentionedThread(t *testing.T) {
+	e := newEnv(t, true)
+	alpha, beta := e.project("alpha"), e.project("beta")
+	x := e.newOrb()
+	caller := e.threadOn(x, "", alpha, "")
+	sibling := e.threadOn(e.newOrb(), "", alpha, "")
+	other := e.threadOn(e.newOrb(), "", beta, "")
+	auto := e.newOrb()
+	require.NoError(t, e.st.Q.SetOrbAutomation(e.ctx, db.SetOrbAutomationParams{Automation: true, ID: auto}))
+	autoSibling := e.threadOn(auto, "", alpha, "")
+
+	send := func(to string) error {
+		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: caller.ID, Target: to, Message: "hello"}))
+		return err
+	}
+	get := func(to string) error {
+		_, err := e.c.onThreadGet(e.ctx, x, raw(apigen.LinkCtlThreadGetParams{ThreadID: caller.ID, Target: to}))
+		return err
+	}
+	assert.Equal(t, CodeForbidden, ctlCode(t, send(sibling.ID)), "没提及")
+	assert.Equal(t, CodeForbidden, ctlCode(t, get(sibling.ID)), "没提及")
+
+	for _, id := range []string{sibling.ID, other.ID, autoSibling.ID} {
+		require.NoError(t, e.st.Q.AddThreadMention(e.ctx, db.AddThreadMentionParams{ThreadID: caller.ID, TargetID: id, CreatedAt: 1}))
+	}
+	require.NoError(t, send(sibling.ID), "提及过的同项目线程")
+	require.NoError(t, get(sibling.ID))
+	assert.Equal(t, CodeForbidden, ctlCode(t, send(other.ID)), "提及了但在别的项目")
+	assert.Equal(t, CodeForbidden, ctlCode(t, send(autoSibling.ID)), "提及了但在全自动 orb 上")
+}
+
+// 端到端（真实 fakeomp）：agent 启动时登记 thread://，模型读 thread://<同项目线程> 时控制面应答；主人这条消息同时记下提及。
+func TestThreadURIEndToEnd(t *testing.T) {
+	e := newEnv(t, false)
+	alpha := e.project("alpha")
+	caller := e.threadOn(e.newOrb(), "", alpha, "")
+	sibling := e.threadOn(e.newOrb(), "", alpha, "")
+	e.addMessages(sibling.ID, [2]string{"user", "旧需求"})
+
+	msg, err := json.Marshal(map[string]string{"type": "prompt", "message": "readuri thread://" + sibling.ID})
+	require.NoError(t, err)
+	require.NoError(t, e.th.Command(e.ctx, caller.ID, msg, nil))
+	var text string
+	require.Eventually(t, func() bool {
+		text, _ = e.c.lastAssistantText(e.ctx, e.row(caller.ID), 2000)
+		return text != ""
+	}, 30*time.Second, 50*time.Millisecond)
+	assert.True(t, strings.HasPrefix(text, "uri:ok:Thread "+sibling.ID+"."), text)
+	ok, err := e.st.Q.HasThreadMention(e.ctx, db.HasThreadMentionParams{ThreadID: caller.ID, TargetID: sibling.ID})
+	require.NoError(t, err)
+	assert.True(t, ok, "主人亲发的消息记下提及")
+}

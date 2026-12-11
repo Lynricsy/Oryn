@@ -71,13 +71,13 @@ func TestInitFramesConfigureTerminal(t *testing.T) {
 	th := f.thread(f.orb("ready"), StateIdle)
 
 	fs := initFrames(th, nil, true)
-	assert.Equal(t, []string{"open_session", "set_event_filter", "set_ask_dialog", "set_subagent_subscription", "terminal_configure"}, frameTypes(fs))
+	assert.Equal(t, []string{"open_session", "set_event_filter", "set_ask_dialog", "set_subagent_subscription", "terminal_configure", "set_host_uri_schemes"}, frameTypes(fs))
 	assert.Equal(t, apigen.OmpFrame{"type": "terminal_configure", "interactiveCommands": true, "agentTools": true}, fs[4])
 
 	level := "high"
 	th.thinking = &level
 	fs = initFrames(th, nil, true)
-	assert.Equal(t, []string{"open_session", "set_event_filter", "set_ask_dialog", "set_subagent_subscription", "terminal_configure"}, frameTypes(fs))
+	assert.Equal(t, []string{"open_session", "set_event_filter", "set_ask_dialog", "set_subagent_subscription", "terminal_configure", "set_host_uri_schemes"}, frameTypes(fs))
 	assert.Equal(t, "high", fs[0]["thinkingLevel"])
 }
 

@@ -43,7 +43,7 @@ func TestInitFramesResearch(t *testing.T) {
 	th, err := f.s.get(f.ctx, out.ID)
 	require.NoError(t, err)
 	frames := initFrames(th, &AgentProfile{}, false)
-	assert.Equal(t, []string{"open_session", "clear_context", "set_event_filter", "set_host_tools"}, frameTypes(frames))
+	assert.Equal(t, []string{"open_session", "clear_context", "set_event_filter", "set_host_tools", "set_host_uri_schemes"}, frameTypes(frames))
 	assert.Equal(t, []apigen.OmpFrame{}, frames[3]["tools"], "空工具表照样下发")
 }
 

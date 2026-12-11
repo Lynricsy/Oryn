@@ -1988,6 +1988,12 @@ type ThreadLabel struct {
 	Label    string `json:"label"`
 }
 
+type ThreadMention struct {
+	ThreadID  string `json:"threadId"`
+	TargetID  string `json:"targetId"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type ThreadPull struct {
 	ThreadID         string `json:"threadId"`
 	RepoID           int64  `json:"repoId"`

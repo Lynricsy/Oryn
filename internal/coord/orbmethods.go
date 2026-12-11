@@ -160,8 +160,7 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 // maxThreadList 是 thread.list 一次列出的线程上限。
 const maxThreadList = 100
 
-// onThreadList 列出调用方可以 thread.pull 的线程：SQL 在 LIMIT 之前就按 pull 规则排除 runner 与全自动 orb 上的平级线程
-// （否则较新的禁入线程会把可取的挤出前 100 条），再逐个按 pullRelation 复核。
+// onThreadList 列出调用方可以 thread.pull 的线程（pullCandidates）。
 func (s *Service) onThreadList(ctx context.Context, orbID string, params json.RawMessage) (any, error) {
 	var p apigen.LinkCtlThreadListParams
 	if err := decodeParams(params, &p); err != nil {
@@ -171,33 +170,11 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 	if err != nil {
 		return nil, err
 	}
-	auto, err := s.automationThread(ctx, c)
+	list, err := s.pullCandidates(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.st.Q.ListThreadPullCandidates(ctx, db.ListThreadPullCandidatesParams{ID: c.ID, ParentID: derefStr(c.ParentThreadID),
-		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), Lim: maxThreadList})
-	if err != nil {
-		return nil, err
-	}
-	res := apigen.LinkCtlThreadListResult{Threads: []apigen.LinkCtlThreadListItem{}}
-	for _, t := range rows {
-		rel, err := s.pullRelation(ctx, c, t)
-		var ce *link.CtlError
-		if errors.As(err, &ce) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		at := t.UpdatedAt
-		if t.LastMessageAt != nil {
-			at = *t.LastMessageAt
-		}
-		res.Threads = append(res.Threads, apigen.LinkCtlThreadListItem{ID: t.ID, Title: t.Title, State: apigen.ThreadState(t.State),
-			Relation: rel, UpdatedAt: at, URL: s.threadURL(t.ID)})
-	}
-	return res, nil
+	return apigen.LinkCtlThreadListResult{Threads: list}, nil
 }
 
 // automationThread 报告线程所在 orb 是否标为全自动（M18 D3）；没有 orb 时为假。
@@ -333,7 +310,7 @@ func (s *Service) onThreadSend(ctx context.Context, orbID string, params json.Ra
 	defer func() {
 		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionSendMessage), p.Target, "", p.Message, err)
 	}()
-	if _, err = s.relative(ctx, c, p.Target); err != nil {
+	if _, err = s.contactTarget(ctx, c, p.Target); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(p.Message) == "" {
@@ -358,7 +335,7 @@ func (s *Service) onThreadGet(ctx context.Context, orbID string, params json.Raw
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.relative(ctx, c, p.Target); err != nil {
+	if _, err := s.contactTarget(ctx, c, p.Target); err != nil {
 		return nil, err
 	}
 	return s.threadInfo(ctx, p.Target)
