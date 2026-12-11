@@ -15700,11 +15700,11 @@ type OwnerMemoryCuration struct {
 
 // OwnerMemoryDecideEndpoint defines model for OwnerMemoryDecideEndpoint.
 type OwnerMemoryDecideEndpoint struct {
-	// BaseURL Decisions API 根地址（不含 `/v1beta`）
+	// BaseURL 判断模型接口根地址，如 `https://generativelanguage.googleapis.com`、`https://api.typesafe.ai`（不含 `/v1beta`、`/v1`）
 	BaseURL string `json:"baseUrl"`
 	HasKey  bool   `json:"hasKey"`
 
-	// Model 如 `gemini-decision-1`
+	// Model 如 `gemini-decision-1`、`jev-1.14.0`；`jev-*` 走 TypeSafe 协议
 	Model string `json:"model"`
 }
 
@@ -26795,7 +26795,7 @@ type ServerInterface interface {
 	// DeleteOwnerMemoryDecideEndpoint 删除判断模型接口（召回改按 RRF 顺序给出并标注未经重排）
 	// (DELETE /api/v1/owner-memory/decide-endpoint)
 	DeleteOwnerMemoryDecideEndpoint(w http.ResponseWriter, r *http.Request)
-	// PutOwnerMemoryDecideEndpoint 配置判断模型接口（Google Decisions API，用于召回重排）
+	// PutOwnerMemoryDecideEndpoint 配置判断模型接口（用于召回重排：Google Gemini Decisions 或 TypeSafe Jev）
 	// (PUT /api/v1/owner-memory/decide-endpoint)
 	PutOwnerMemoryDecideEndpoint(w http.ResponseWriter, r *http.Request)
 	// ListOwnerMemoryExclusions 不进助手记忆的对话与项目
@@ -29417,7 +29417,7 @@ func (_ Unimplemented) DeleteOwnerMemoryDecideEndpoint(w http.ResponseWriter, r 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutOwnerMemoryDecideEndpoint 配置判断模型接口（Google Decisions API，用于召回重排）
+// PutOwnerMemoryDecideEndpoint 配置判断模型接口（用于召回重排：Google Gemini Decisions 或 TypeSafe Jev）
 // (PUT /api/v1/owner-memory/decide-endpoint)
 func (_ Unimplemented) PutOwnerMemoryDecideEndpoint(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
