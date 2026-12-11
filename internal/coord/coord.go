@@ -133,6 +133,10 @@ type Service struct {
 	// 授权卡片不可用。
 	mcpAuth     MCPAuth
 	mcpProjects ProjectConfigHomes
+	// wallet 取 Link spend request 的虚拟卡（SetWallet 设置）；nil 时 wallet_card 不可用。walletCards 是各对话取到过的
+	// 卡号，用来拒绝把它带进别的工具（wallet.go）。
+	wallet      Wallet
+	walletCards walletGuard
 	// models 是中央模型目录与内置子代理来源（SetModelCatalog 设置）；nil 时 list_models 返回 coordinator_unavailable。
 	models ModelCatalog
 	// refreshPolicy 以当前设置刷新协调宿主的出站策略（M19；orbs 为 nil 时为 nil，测试可替换）。

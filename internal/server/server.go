@@ -649,6 +649,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.SetMCPGate(s.Coord)
 	s.Coord.SetMCPTools(s.Orbs.MCPTools())
 	s.Coord.OnGateExec(gate.SurfaceMCP, mcpGateExec(s.Orbs))
+	// 钱包：wallet_card 由控制面直连协调宿主的 Link MCP 服务器取一次性虚拟卡
+	s.Coord.SetWallet(s.Orbs)
 	// M42 S6：守门人设置写入（设置页整体替换、卡上「批准并记住」）后通知其它客户端刷新
 	s.Coord.OnGateChanged(s.Hub.AssistantGateChanged)
 	// M48 现场：跨 Bot 的「等你的」可能变了 → attention.changed（节流在 Hub 里）；电脑屏上的 desktop_ask_user 看 orb 事件

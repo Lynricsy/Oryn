@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -406,4 +408,57 @@ func TestRevokeChatSecretUnwrittenRequeued(t *testing.T) {
 func TestUnregisterSecretManaged(t *testing.T) {
 	route, _ := RouteCommand(json.RawMessage(`{"type":"oryn_unregister_secret","secretId":"x"}`))
 	assert.Equal(t, RouteManaged, route)
+}
+
+// RegisterSecrets（宿主工具交出凭据之前）：逐个下发 oryn_register_secret 并等到应答才注册下一个、才返回；失败应答回错误、
+// 不再注册后面的；没有在跑的 agent 与工作线程直接报错（调用方据此不交出原值）。
+func TestRegisterSecrets(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.SetCoordinator(newFakeCoord())
+	th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+	vals := []secrets.ChatValue{{ID: "w-number", Value: "4111111111111111", Ephemeral: true}, {ID: "w-cvc", Value: "123", Ephemeral: true}}
+	answer := func(frame map[string]any, success bool) {
+		t.Helper()
+		id, _ := frame["id"].(string)
+		require.NotEmpty(t, id, "要等应答的注册帧带 id")
+		resp := fmt.Sprintf(`{"type":"response","id":%q,"command":"oryn_register_secret","success":%t,"error":"nope"}`, id, success)
+		env, err := omprpc.ParseEnvelope([]byte(resp))
+		require.NoError(t, err)
+		f.s.onResponse(f.ctx, th, env, json.RawMessage(resp))
+	}
+	pending := func(done chan error) {
+		t.Helper()
+		select {
+		case <-done:
+			t.Fatal("应答之前就返回了")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- f.s.RegisterSecrets(f.ctx, th.id, vals) }()
+	first := recvJSON(t, a)
+	assert.Equal(t, map[string]any{"type": "oryn_register_secret", "id": first["id"], "secretId": "w-number", "value": "4111111111111111", "ephemeral": true}, first)
+	pending(done)
+	assert.Empty(t, sent(a), "第一个应答之前不发第二个")
+	answer(first, true)
+	second := recvJSON(t, a)
+	assert.Equal(t, "w-cvc", second["secretId"])
+	pending(done)
+	answer(second, true)
+	require.NoError(t, <-done)
+
+	go func() { done <- f.s.RegisterSecrets(f.ctx, th.id, vals) }()
+	answer(recvJSON(t, a), false)
+	err := <-done
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nope")
+	assert.Empty(t, sent(a), "失败后不再注册")
+
+	idle := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
+	assert.Error(t, f.s.RegisterSecrets(f.ctx, idle.id, vals), "没有在跑的 agent")
+	w := f.thread(f.orb("ready"), StateIdle)
+	assert.Error(t, f.s.RegisterSecrets(f.ctx, w.id, vals), "工作线程")
 }

@@ -36,6 +36,9 @@ func (c toolCtx) inSpace() bool { return c.space != nil }
 // 失败时 IsError、Text 以错误码开头。
 func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) threads.HostToolResult {
 	tc := toolCtx{HostToolCall: c}
+	if s.walletLeak(c.ThreadID, c.Name, c.Args) {
+		return failResult(errf(CodeForbidden, walletLeakText))
+	}
 	// M26：研究员对话的工具表随运行变化，放行以控制面记下的当前管线为准（表外一律 unknown_tool）；受限的主线只放行
 	// 只读工具与 tell_owner
 	if c.Research != "" {
@@ -170,6 +173,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolRequestMCPAuthorization:
 		// M43：MCP 授权卡片（只给全局助手，经 oryn 转来；toolRequestMCPAuthorization 自己核对）
 		v, err = s.toolRequestMCPAuthorization(ctx, tc)
+	case ToolWalletCard:
+		// 钱包（只给全局助手，toolWalletCard 自己核对）；结果只有文本，不带 Details
+		return s.toolWalletCard(ctx, tc)
 	case ToolSayInRoom, ToolReadRoom, ToolCreateRoom, ToolSetRoomMembers:
 		// M46：群聊房间（只给全局助手，roomTool 自己核对）
 		return s.roomTool(ctx, tc)

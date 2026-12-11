@@ -504,6 +504,8 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	defs = append(defs, itemToolDefs()...)
 	if !o.NoComputer {
 		defs = append(defs, computerToolDefs()...)
+		// 钱包的卡只能在电脑的浏览器里用（wallet 组）
+		defs = append(defs, walletToolDef())
 	}
 	if o.Memory {
 		defs = append(defs, memoryToolDefs(o.BotMemory)...)
