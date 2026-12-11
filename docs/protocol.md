@@ -4988,8 +4988,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 ```
 
 - 触发者是唤醒它的那一行的作者：`owner`、`system` 或 Bot 名。
-- 正文是 `shown_through` 之后、至多最近 24 行。更早的、它没看过的行只写条数（第二行，没有时省略）。
+- 正文是 `shown_through` 之后、至多最近 24 行，合计至多 16000 字（按排好的行算，含引文）：超出时从最旧的行起略去，最新一行总保留。更早的、略去的行都只写条数（第二行，没有时省略），游标照常推到最后一行。
 - 每行 `#seq 作者: 正文`：主人标 `(owner)`，自己标 `(you)`，卡片帖前缀 `[card · <state>]`。回复另起一行引文，≤200 字。
+- Bot 帖与系统行的正文超过 2000 字时截断，另起一行写 `[… <N> more characters not shown; read_room with before=<seq+1> and limit=1 shows the whole post]`。主人的行不截断（正文本来至多 8000 字）。
 - 收尾：
   - 窗口里有点到它的行（`everyone` 或点名）：`You were mentioned: please respond in the room.`；收尾期再加 `This round is wrapping up: keep it short.`
   - 没点到、在收尾期：`This round is wrapping up: do not post unless it is necessary.`

@@ -145,6 +145,41 @@ func TestRoomDeliveryForgery(t *testing.T) {
 	assert.Regexp(t, `\n</room-data-[0-9a-f]{16}>`, sec)
 }
 
+// 投递里 Bot 的长帖截到 roomLineMax 字并写明怎样读全文；主人的行不截断。房间行合计超过 roomDeliveryMax 字时从最旧的行起
+// 略去，计入「没展示」的条数，最新一行总保留。
+func TestRoomDeliveryBudget(t *testing.T) {
+	f := newRoomFixture(t, "Alice", "Bob")
+	r := f.room("Alice", "Bob")
+	f.post(r, "@Alice go")
+	a := f.only("Alice")
+	long := "@Bob " + strings.Repeat("长", 2500)
+	res := f.say("Alice", r, long, false)
+	require.False(t, res.IsError, res.Text)
+	b := f.only("Bob")
+	seq := f.rows(r)[2].Seq
+	assert.Contains(t, b.text, strings.Repeat("长", roomLineMax-5))
+	assert.NotContains(t, b.text, strings.Repeat("长", roomLineMax-4), "Bot 的帖截到 roomLineMax 字")
+	assert.Contains(t, b.text, fmt.Sprintf("\n    [… 505 more characters not shown; read_room with before=%d and limit=1 shows the whole post]\n", seq+1))
+	f.end(a, threads.TurnCompleted)
+	f.end(b, threads.TurnCompleted)
+
+	// 主人连发三行 7000 字（open，判官不挑人），再 @Bob：最新的行与放得下的两行长文展示，最旧的长文与之前的行只写条数
+	big := strings.Repeat("a", 7000)
+	var olds []db.RoomMessage
+	for range 3 {
+		olds = append(olds, f.post(r, big))
+	}
+	assert.Empty(t, f.take(), "判官不挑人时谁也不叫醒")
+	last := f.post(r, "@Bob short")
+	b = f.only("Bob")
+	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): @Bob short\n", last.Seq))
+	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): %s\n", olds[2].Seq, big), "主人的行不截断")
+	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): ", olds[1].Seq))
+	assert.NotContains(t, b.text, fmt.Sprintf("#%d owner (owner): ", olds[0].Seq), "放不下的旧行略去")
+	assert.Contains(t, b.text, "(1 earlier line(s) not shown; use read_room if you need them)\n")
+	assert.Equal(t, last.Seq, f.member(r, "Bob").ShownThrough, "略去的行也算展示过")
+}
+
 // 近况的房间节：每个房间只带该 Bot 自己最近 3 帖（旧的在前），合计不超过 1500 字；不在房间里时没有这一节。
 func TestRoomBrief(t *testing.T) {
 	f := newRoomFixture(t, "Alice", "Bob", "Carol")

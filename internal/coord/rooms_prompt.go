@@ -189,9 +189,17 @@ func roomCardLabel(r db.RoomMessage) string {
 	return "[card]"
 }
 
-// roomLineText 返回房间行里的正文：卡片帖加前缀，续行缩进。
+// roomLineText 返回投递里房间行的正文：Bot 帖与系统行超过 roomLineMax 字时截断，另起一行写明省略的字数与读全文的
+// read_room 参数；卡片帖加前缀，续行缩进。
 func roomLineText(r db.RoomMessage) string {
-	text := roomBody(r.Text)
+	text := r.Text
+	if r.AuthorKind != rooms.AuthorOwner {
+		if n := utf8.RuneCountInString(text); n > roomLineMax {
+			text = fmt.Sprintf("%s\n[… %d more characters not shown; read_room with before=%d and limit=1 shows the whole post]",
+				truncRunes(text, roomLineMax), n-roomLineMax, r.Seq+1)
+		}
+	}
+	text = roomBody(text)
 	if r.Kind == rooms.KindCard {
 		text = roomCardLabel(r) + " " + text
 	}
