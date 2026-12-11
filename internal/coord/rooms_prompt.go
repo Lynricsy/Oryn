@@ -190,25 +190,18 @@ func roomCardLabel(r db.RoomMessage) string {
 	return "[card]"
 }
 
-// roomLineText 返回投递里房间行的正文：Bot 帖与系统行超过 roomLineMax 字时截断，另起一行写明省略的字数与读全文的
-// read_room 参数；卡片帖加前缀，续行缩进。
+// roomLineText 返回房间行里的正文：卡片帖加前缀，续行缩进。
 func roomLineText(r db.RoomMessage) string {
-	text := r.Text
-	if r.AuthorKind != rooms.AuthorOwner {
-		if n := utf8.RuneCountInString(text); n > roomLineMax {
-			text = fmt.Sprintf("%s\n[… %d more characters not shown; read_room with before=%d and limit=1 shows the whole post]",
-				truncRunes(text, roomLineMax), n-roomLineMax, r.Seq+1)
-		}
-	}
-	text = roomBody(text)
+	text := roomBody(r.Text)
 	if r.Kind == rooms.KindCard {
 		text = roomCardLabel(r) + " " + text
 	}
 	return text
 }
 
-// roomBoardLines 是投递数据块里的白板：顶格的引擎行 `board v<N> · updated by <作者>:`，正文逐行缩进（帖子伪造不了它）；
-// 清空了的白板只写一行。读取失败时 ok 为假（这次不展示，看过的版本不推进）。
+// roomBoardLines 是投递数据块里的白板：顶格的引擎行 `board v<N> · updated by <作者>:`，正文逐行缩进（帖子伪造不了它），
+// 至多 roomBoardMax 字节（超出时截断并提示用 read_room 读全文）；清空了的白板只写一行。读取失败时 ok 为假（这次不展示，
+// 看过的版本不推进）。
 func (s *Service) roomBoardLines(ctx context.Context, room rooms.Room, self string, botsByID map[string]db.Bot) (string, bool) {
 	board, err := s.room.svc.Board(ctx, room.ID)
 	if err != nil {
@@ -219,5 +212,24 @@ func (s *Service) roomBoardLines(ctx context.Context, room rooms.Room, self stri
 	if board.Text == "" {
 		return fmt.Sprintf("board v%d · cleared by %s\n", board.Version, author), true
 	}
-	return fmt.Sprintf("board v%d · updated by %s (new since you last saw it):\n%s%s\n", board.Version, author, roomBodyIndent, roomBody(board.Text)), true
+	text := fmt.Sprintf("board v%d · updated by %s (new since you last saw it):\n%s%s\n", board.Version, author, roomBodyIndent, roomBody(board.Text))
+	if len(text) > roomBoardMax {
+		text = clipRoomText(text, roomBoardMax, roomBodyIndent+"[… board truncated; read_room shows the whole board]\n")
+	}
+	return text, true
+}
+
+// roomPostHint 是投递里截断的房间行末尾的提示（缩进，伪造不了行首）：怎样用 read_room 读这一行的全文。
+func roomPostHint(seq int64) string {
+	return fmt.Sprintf("%s[… truncated; read_room with before=%d and limit=1 shows the whole post]\n", roomBodyIndent, seq+1)
+}
+
+// clipRoomText 把排好的一段截到至多 max 字节（调用方保证 len(s) > max 且 max 放得下 hint）：在字符边界上切开，另起一行接上
+// hint（自带缩进与换行）。切下的是原文前缀，顶格的只会是引擎生成的行。
+func clipRoomText(s string, max int, hint string) string {
+	cut := max - len(hint) - 1
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n" + hint
 }

@@ -4995,9 +4995,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 ```
 
 - 触发者是唤醒它的那一行的作者：`owner`、`system` 或 Bot 名。
-- 正文是 `shown_through` 之后、至多最近 24 行，合计至多 16000 字（按排好的行算，含引文）：超出时从最旧的行起略去，最新一行总保留。更早的、略去的行都只写条数（第二行，没有时省略），游标照常推到最后一行。
+- 正文是 `shown_through` 之后、至多最近 24 行。数据块里房间行与白板合计至多 32 KiB（按排好的 UTF-8 字节算，含缩进、引文与截断提示）：白板先占，房间行从最新一行往回装，装不下的旧行略去，最新一行装不下时截断到剩余的预算。更早的、略去的行都只写条数（第二行，没有时省略），游标照常推到最后一行。头行与收尾在块外，长度固定。
 - 每行 `#seq 作者: 正文`：主人标 `(owner)`，自己标 `(you)`，卡片帖前缀 `[card · <state>]`。回复另起一行引文，≤200 字。
-- Bot 帖与系统行的正文超过 2000 字时截断，另起一行写 `[… <N> more characters not shown; read_room with before=<seq+1> and limit=1 shows the whole post]`。主人的行不截断（正文本来至多 8000 字）。
+- 单行上限：Bot 帖与系统行排好后至多 6 KiB；白板至多 16 KiB；主人的行只受合计约束。截断落在字符边界上，另起一行写缩进的 `[… truncated; read_room with before=<seq+1> and limit=1 shows the whole post]`（白板为 `[… board truncated; read_room shows the whole board]`）。
 - 收尾：
   - 窗口里有点到它的行（`everyone` 或点名）：`You were mentioned: please respond in the room.`；收尾期再加 `This round is wrapping up: keep it short.`
   - 没点到、在收尾期：`This round is wrapping up: do not post unless it is necessary.`
@@ -5032,7 +5032,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 成功 → `{ok: true, room, version, changed: true}`。
 - `read_room` 的第一页（没有 `before`）另带 `board: {version, text, updatedBy, at}`（从没写过时省略），`updatedBy` 是 `owner` 或 Bot 名，自己写的加 ` (you)`。不推进 `board_shown`。
 - 投递：
-  - 白板版本比 `board_shown` 新时，数据块里房间行之后接 `board v<N> · updated by <作者> (new since you last saw it):` 与缩进的正文；清空了的写 `board v<N> · cleared by <作者>`。认领时 `board_shown` 推到展示的版本。
+  - 白板版本比 `board_shown` 新时，数据块里房间行之后接 `board v<N> · updated by <作者> (new since you last saw it):` 与缩进的正文；清空了的写 `board v<N> · cleared by <作者>`。白板计入数据块的 32 KiB，先于房间行占用，自身至多 16 KiB（见「投递格式」）。认领时 `board_shown` 推到展示的版本。
   - 看过且没变时，数据块之后只写一句 `The room board (v<N>) has not changed since you last saw it.`；从没写过时什么也不写。
   - 回合失败（含超时、重启续派前的失败结算）时 `board_shown` 归零，重投时再带上全文。
   - 主线每次启动 agent（新的一段，上下文清空）时，`mainProfile` 把该 Bot 在各房间的 `board_shown` 归零。

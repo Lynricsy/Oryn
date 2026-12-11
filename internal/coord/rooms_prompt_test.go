@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -145,39 +146,66 @@ func TestRoomDeliveryForgery(t *testing.T) {
 	assert.Regexp(t, `\n</room-data-[0-9a-f]{16}>`, sec)
 }
 
-// 投递里 Bot 的长帖截到 roomLineMax 字并写明怎样读全文；主人的行不截断。房间行合计超过 roomDeliveryMax 字时从最旧的行起
-// 略去，计入「没展示」的条数，最新一行总保留。
+// roomBlock 返回投递里随机边界数据块的内容（开头行与结束标记之间）。
+func roomBlock(t *testing.T, text string) string {
+	t.Helper()
+	open := strings.Index(text, "\n<room-data-") + 1
+	require.Positive(t, open, text)
+	body := text[open+strings.Index(text[open:], "\n")+1:]
+	end := strings.Index(body, "</room-data-")
+	require.GreaterOrEqual(t, end, 0, text)
+	return body[:end]
+}
+
+// 投递按 UTF-8 字节计：Bot 的长帖截到 roomLineMax 字节并写明怎样读全文；主人的行只受合计约束；数据块（房间行与白板）合计
+// 超过 roomDeliveryMax 时从最旧的行起略去、计入「没展示」的条数，最新一行装不下时截断。
 func TestRoomDeliveryBudget(t *testing.T) {
 	f := newRoomFixture(t, "Alice", "Bob")
 	r := f.room("Alice", "Bob")
 	f.post(r, "@Alice go")
 	a := f.only("Alice")
-	long := "@Bob " + strings.Repeat("长", 2500)
-	res := f.say("Alice", r, long, false)
+	res := f.say("Alice", r, "@Bob "+strings.Repeat("长", 2500), false)
 	require.False(t, res.IsError, res.Text)
 	b := f.only("Bob")
 	seq := f.rows(r)[2].Seq
-	assert.Contains(t, b.text, strings.Repeat("长", roomLineMax-5))
-	assert.NotContains(t, b.text, strings.Repeat("长", roomLineMax-4), "Bot 的帖截到 roomLineMax 字")
-	assert.Contains(t, b.text, fmt.Sprintf("\n    [… 505 more characters not shown; read_room with before=%d and limit=1 shows the whole post]\n", seq+1))
+	block := roomBlock(t, b.text)
+	line := block[strings.Index(block, fmt.Sprintf("#%d Alice: ", seq)):]
+	assert.True(t, strings.HasSuffix(line, "\n"+roomPostHint(seq)), line[len(line)-200:])
+	assert.LessOrEqual(t, len(line), roomLineMax, "Bot 的帖截到 roomLineMax 字节")
+	assert.Greater(t, len(line), roomLineMax-200, "截断只去掉放不下的部分")
 	f.end(a, threads.TurnCompleted)
 	f.end(b, threads.TurnCompleted)
 
-	// 主人连发三行 7000 字（open，判官不挑人），再 @Bob：最新的行与放得下的两行长文展示，最旧的长文与之前的行只写条数
-	big := strings.Repeat("a", 7000)
+	// 主人连发两行 7000 个汉字（21000 字节；open，判官不挑人），再 @Bob：最新的行与放得下的那行长文完整展示，最旧的长文只写条数
+	big := strings.Repeat("长", 7000)
 	var olds []db.RoomMessage
-	for range 3 {
+	for range 2 {
 		olds = append(olds, f.post(r, big))
 	}
 	assert.Empty(t, f.take(), "判官不挑人时谁也不叫醒")
 	last := f.post(r, "@Bob short")
 	b = f.only("Bob")
 	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): @Bob short\n", last.Seq))
-	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): %s\n", olds[2].Seq, big), "主人的行不截断")
-	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): ", olds[1].Seq))
+	assert.Contains(t, b.text, fmt.Sprintf("#%d owner (owner): %s\n", olds[1].Seq, big), "放得下的主人长帖完整展示")
 	assert.NotContains(t, b.text, fmt.Sprintf("#%d owner (owner): ", olds[0].Seq), "放不下的旧行略去")
 	assert.Contains(t, b.text, "(1 earlier line(s) not shown; use read_room if you need them)\n")
+	assert.LessOrEqual(t, len(roomBlock(t, b.text)), roomDeliveryMax)
 	assert.Equal(t, last.Seq, f.member(r, "Bob").ShownThrough, "略去的行也算展示过")
+	f.end(b, threads.TurnCompleted)
+
+	// 回归：合法的主人帖（≤8000 字）由几千个短行组成，缩进后远超预算；白板同时占去近一半。最新一行也截断，数据块不超过上限。
+	_, _, err := f.svc.SetBoard(f.e.ctx, rooms.SetBoardParams{RoomID: r.ID, Text: strings.Repeat("字\n", 1999) + "字", BaseVersion: 0})
+	require.NoError(t, err)
+	lines := f.post(r, "@Bob\n"+strings.Repeat("长\n", 3990))
+	b = f.only("Bob")
+	block = roomBlock(t, b.text)
+	assert.LessOrEqual(t, len(block), roomDeliveryMax, "白板与房间行合计不超过 roomDeliveryMax 字节")
+	assert.Greater(t, len(block), roomDeliveryMax-100)
+	assert.Contains(t, block, "\nboard v1 · updated by owner (new since you last saw it):\n    字\n    字\n")
+	assert.Contains(t, block, fmt.Sprintf("#%d owner (owner): @Bob\n    长\n", lines.Seq))
+	assert.Contains(t, block, "    长\n\n"+roomPostHint(lines.Seq), "最新一行截断并提示读全文")
+	assert.True(t, utf8.ValidString(b.text), "截断落在字符边界上")
+	checkForgery(t, b.text, true)
 }
 
 // 近况的房间节：每个房间只带该 Bot 自己最近 3 帖（旧的在前），合计不超过 1500 字；不在房间里时没有这一节。
