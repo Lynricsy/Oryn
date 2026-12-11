@@ -611,4 +611,17 @@ responses:
 
 ## 执行记录
 
-（实施时逐步追加。）
+### S0（2026-12-11）
+
+- 计划与 `protocol.md`「M52：系统分享」章节合入分支 `feat/m52-system-share`（PR #34）。
+- x86Sim：`iphone18pm` 原本关机，`start` 后约 1 分钟到主屏、`snapshot` 有应答。`gh workflow run mobile.yml --ref main`（运行 48787013139）产出 `ios-sim-build`，`web/src-tauri/ci/x86sim.sh install` 装上后启动到连接页（截图留在 orb 的 `~/orb-backup/m52/x86sim-launcher.png`：「Connect to a server」、服务器地址框、Scan、Connect，版本 0.2.3）。x86Sim 装包时只保留 arm64 切片并 ad-hoc 签名，`entitlements kept for 0 binaries`：无签名的模拟器包不带 entitlements，S3.1 的探针 2、3 要改装设备包。
+- 同一次运行里 `android (gms)` 与 `ios-sim (duo)` 在 main 上失败，与本里程碑无关。
+
+### S1（2026-12-11）
+
+- 偏离计划：
+  - 线程菜单里的系统分享项叫「分享链接…」，artifact 菜单里叫「分享副本…」：两处都已有叫「分享…」的公开分享项，同名会让人分不清。
+  - 自绘菜单挂在 `App.tsx`（与 `ConfirmHost` 同处），分享页之外的路由也能用。
+  - 线程对话框的「给别人看」在协调对话里隐藏：服务端本来就拒绝协调对话的公开分享（`internal/api/shares.go`）。
+  - Android 的 `host_share_stage` 收到的是 JSON 数字数组（Tauri 在 Android 上只有 postMessage），壳两种形态都接。
+  - Android 与 Windows 不回报取消：调起即算 `shared`。
