@@ -2201,7 +2201,13 @@ export class MockServer {
 				return new Response(null, { status: 204 });
 			}
 			const b = (await body()) as Schemas["ProjectWebhookInput"];
-			const u = URL.canParse(b.url) ? new URL(b.url) : null;
+			// 不用 URL.canParse（Chrome 120+）：mock 也跑在 CI 的 Android 模拟器（WebView 113）里
+			let u: URL | null = null;
+			try {
+				u = new URL(b.url);
+			} catch {
+				// 不是合法地址：下面按 null 拒收
+			}
 			if (
 				!u ||
 				(u.protocol !== "http:" && u.protocol !== "https:") ||
