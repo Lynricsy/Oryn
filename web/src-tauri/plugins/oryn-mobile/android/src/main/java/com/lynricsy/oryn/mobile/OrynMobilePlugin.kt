@@ -2,12 +2,15 @@ package com.lynricsy.oryn.mobile
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
+import android.os.Parcelable
 import android.provider.Settings
 import android.view.RoundedCorner
 import android.view.View
@@ -15,6 +18,7 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.graphics.Insets as CoreInsets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -30,6 +34,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
 import org.unifiedpush.android.connector.UnifiedPush
+import java.io.File
 
 @InvokeArg
 class ServerArgs {
@@ -87,6 +92,31 @@ class IdArgs {
 @InvokeArg
 class TextArgs {
   lateinit var text: String
+}
+
+@InvokeArg
+class ShareSheetFileArg {
+  lateinit var path: String
+  var name: String = ""
+  var mime: String = ""
+}
+
+@InvokeArg
+class ShareSheetAnchorArg {
+  var x: Double = 0.0
+  var y: Double = 0.0
+  var w: Double = 0.0
+  var h: Double = 0.0
+}
+
+@InvokeArg
+class ShareSheetArgs {
+  var title: String? = null
+  var text: String? = null
+  var url: String? = null
+  var files: Array<ShareSheetFileArg> = arrayOf()
+  /** Android 的选择器不用锚点（底部弹出）；只为解析 Rust 给的整份参数。 */
+  var anchor: ShareSheetAnchorArg? = null
 }
 
 /**
@@ -477,6 +507,60 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
     val act = activity
     act.runOnUiThread { Toast.makeText(act, args.text, Toast.LENGTH_SHORT).show() }
     invoke.resolve()
+  }
+
+  /**
+   * 系统分享面板（M52 分享出去）：`ACTION_SEND` / `ACTION_SEND_MULTIPLE` 套 `Intent.createChooser`。
+   * 文件是 Rust 暂存在 `cacheDir/share-out/<token>/` 里的（Rust 已按当前批的 token 校验），这里再按规范路径确认一次，
+   * 经 FileProvider 的 `share-out` cache-path 只读授权。系统不回报选择器里的取消：启动成功即应答 `shared`。
+   */
+  @Command
+  fun share(invoke: Invoke) {
+    val args = invoke.parseArgs(ShareSheetArgs::class.java)
+    val act = activity
+    val root = File(act.cacheDir, ShareOut.DIR)
+    val files = args.files.map { File(it.path) }
+    if (files.any { !it.isFile || !ShareOut.isUnder(root, it) }) {
+      invoke.reject("invalid_file")
+      return
+    }
+    val uris = try {
+      files.map { FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", it) }
+    } catch (_: IllegalArgumentException) {
+      invoke.reject("unsupported")
+      return
+    }
+    val send = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
+    send.type = ShareOut.intentType(args.files.map { it.mime })
+    ShareOut.composeText(args.text, args.url)?.let { send.putExtra(Intent.EXTRA_TEXT, it) }
+    args.title?.let {
+      // EXTRA_TITLE 是选择器预览区的标题，EXTRA_SUBJECT 给邮件之类的目标
+      send.putExtra(Intent.EXTRA_TITLE, it)
+      send.putExtra(Intent.EXTRA_SUBJECT, it)
+    }
+    when (uris.size) {
+      0 -> {}
+      1 -> send.putExtra(Intent.EXTRA_STREAM, uris[0])
+      else -> send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    }
+    if (uris.isNotEmpty()) {
+      // ClipData 让选择器能画缩略图，并把读权限一并授给目标
+      val clip = ClipData.newRawUri(args.title ?: "", uris[0])
+      uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+      send.clipData = clip
+      send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = Intent.createChooser(send, args.title)
+    // 不把内容分享回自己（MainActivity 声明了 SEND / SEND_MULTIPLE 的接收入口）
+    chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf<Parcelable>(ComponentName(act, act.javaClass)))
+    act.runOnUiThread {
+      try {
+        act.startActivity(chooser)
+        invoke.resolve(JSObject().apply { put("result", "shared") })
+      } catch (_: Exception) {
+        invoke.reject("unsupported")
+      }
+    }
   }
 
   // ---- 分享 ----
