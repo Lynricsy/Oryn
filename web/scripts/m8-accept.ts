@@ -2907,6 +2907,41 @@ async function b17App() {
 		!!(await rectOf(s, sel("[data-testid=desktop-fullscreen]"))),
 		"退出后全屏按钮可见，面板回到正常布局",
 	);
+	await trayRoundTrip(x, s, th.orb, siteId);
+}
+
+/**
+ * 全屏中关窗隐藏到托盘（WM_DELETE_WINDOW，「关闭时隐藏到托盘」缺省开着）再唤出（第二实例）：窗口与网页都应已退出全屏。
+ * 回归：壳隐藏前只撤窗口全屏时，运行时不把这一侧同步回网页，唤出后网页仍停在全屏布局（全屏元素仍在、按钮仍是「退出全屏」）。
+ * 不用全局快捷键：X 的按键抓取让窗口先收到失焦，快捷键判成「显示」而不是「隐藏」。
+ */
+async function trayRoundTrip(x: XEnv, s: Surface, orb: string, siteId: string) {
+	const visible = async () =>
+		(
+			await xsh(x, "xdotool search --onlyvisible --name '^Oryn$'")
+		).stdout.trim();
+	await xEnterFullscreen(x, s, orb, siteId, "B17-app-tray");
+	await xsh(x, `xdotool windowquit ${s.wid}`);
+	await waitFor("关窗隐藏到托盘", async () => !(await visible()), 5_000, 200);
+	await appOnce(x, []);
+	const wid = await appWindow(x);
+	await Bun.sleep(800);
+	await xshot("B17-app-tray-reopened");
+	check(
+		(await s.eval<string | null>(FS_ID)) === null,
+		"全屏中隐藏到托盘再唤出：网页已退出元素全屏",
+	);
+	const wm = (await xsh(x, `xprop -id ${wid} _NET_WM_STATE`)).stdout;
+	check(
+		!wm.includes("_NET_WM_STATE_FULLSCREEN"),
+		`全屏中隐藏到托盘再唤出：窗口不是全屏（${wm.trim()}）`,
+	);
+	check(
+		(await s.eval<string | null>(
+			`document.querySelector("[data-testid=desktop-fullscreen]")?.getAttribute("aria-label") ?? null`,
+		)) === "全屏",
+		"唤出后全屏按钮回到「全屏」（面板退出了全屏布局）",
+	);
 }
 
 /** 宿主上一条裸 CDP 连接（只发 Runtime.evaluate / Storage.setCookies，不像 Playwright 那样接管页面）。 */
