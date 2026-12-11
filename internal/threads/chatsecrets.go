@@ -147,3 +147,35 @@ func (s *Service) RevokeChatSecret(id string, revoked []secrets.ChatRevoked) {
 		t.mu.Unlock()
 	}
 }
+
+// RegisterSecrets 在协调线程在跑的 agent 里逐个注册 vals（oryn_register_secret），每个都等到 Core 的成功应答才注册下一个。
+// 宿主工具要把凭据交给模型时用它（钱包的 wallet_card）：先注册、再在工具结果里写原值，Core 把结果交给模型之前把注册过的
+// 值遮成别名（$$SECRET…$$），模型之后在工具参数里写别名，Core 执行前还原。Core 处理 oryn_register_secret 不等当前回合，
+// 所以在宿主工具调用里也能用；必须在写回该调用的结果之前返回成功，否则结果里的原值会原样交给模型。
+// 没有在跑的 agent（无从注册）、工作线程、或任何一个注册失败都返回错误：调用方此时不得把原值写进结果。
+// 注册只在 Core 内存里：agent 重启后丢失，不补注册（与对话密钥不同，控制面不保存这些值）。
+func (s *Service) RegisterSecrets(ctx context.Context, threadID string, vals []secrets.ChatValue) error {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	kind, live := t.kind, t.agentReady() && !t.stopping
+	t.mu.Unlock()
+	if kind == KindWork {
+		return errf(CodeCoordinatorRestricted, "secrets are registered for coordinator threads only")
+	}
+	if !live {
+		return errf("agent_unavailable", "the agent is not running")
+	}
+	for _, v := range vals {
+		frame, err := json.Marshal(registerSecretFrame{Type: "oryn_register_secret", SecretID: v.ID, Value: v.Value, Ephemeral: v.Ephemeral})
+		if err != nil {
+			return err
+		}
+		if _, _, err := s.call(ctx, t, frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}

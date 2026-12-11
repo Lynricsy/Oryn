@@ -17,6 +17,10 @@ var _ orbs.MCPGate = (*Service)(nil)
 // MCPReview 实现 orbs.MCPGate：OwnerTurn / TurnTag / Research / Variant 取对话当前的事实（threads.TurnOrigin，与
 // HostToolCall 同名字段同一口径）；对话不在内存里时按自动回合审查。
 func (s *Service) MCPReview(ctx context.Context, c orbs.MCPGateCall) egress.MCPVerdict {
+	if s.walletLeak(c.ThreadID, "mcp/"+c.Tool, c.Args) {
+		// 卡号不进守门人（判官、gate_reviews）也不出代理
+		return egress.MCPVerdict{Text: "Not run: " + walletLeakText + "."}
+	}
 	o, ok := s.th.TurnOrigin(c.ThreadID)
 	res := s.GateReview(ctx, GateCall{
 		ThreadID: c.ThreadID, OwnerTurn: ok && o.OwnerTurn, TurnTag: o.TurnTag, Research: o.Research, Variant: o.Variant,

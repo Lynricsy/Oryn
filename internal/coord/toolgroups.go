@@ -108,6 +108,12 @@ var toolGroups = []toolGroup{
 		summary: "group chat rooms with other bots: create a room or change who is in one (the owner confirms first).",
 		has:     func(n string) bool { return n == ToolCreateRoom || n == ToolSetRoomMembers },
 	},
+	{
+		name:    "wallet",
+		summary: "pay at a merchant's checkout with a one-time virtual card from the owner's Link wallet, after the owner approves the purchase in Link.",
+		guide:   func() string { return walletGuide },
+		has:     func(n string) bool { return n == ToolWalletCard },
+	},
 }
 
 // onDemandHeader 是系统提示词里目录的开头。

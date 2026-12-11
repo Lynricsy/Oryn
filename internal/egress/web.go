@@ -183,7 +183,8 @@ type mcpRequest struct {
 
 // readMCPRequest 读取并严格解析 /mcp/ 请求（后台研究过滤与守门人共用）：GET（SSE 流）与 DELETE（结束会话）不读体，
 // 返回 nil；其它 HTTP 方法 405。POST 的体必须是单个 JSON-RPC 对象（批量数组、对象后还有内容、压缩体、超过
-// limit 一律拒绝），并与 Mcp-Method / Mcp-Name 请求头一致。handled 为真时已写出 4xx；为假时请求体已复原。
+// limit 一律拒绝），并与 Mcp-Method / Mcp-Name 请求头一致；取支付卡凭据的 tools/call（paymentCredentialCall）回
+// JSON-RPC 错误、不转发。handled 为真时已写出响应；为假时请求体已复原。
 //
 // 上游可能用大小写不敏感的解码（Go 的 encoding/json 按 Unicode 折叠匹配字段名），所以 method、params 与 params 里的
 // name、arguments 只认精确的键：同一层里按大小写折叠相同的键、或与这几个名字折叠相同而写法不同的键一律 400，
@@ -254,7 +255,99 @@ func readMCPRequest(w http.ResponseWriter, r *http.Request, limit int64) (m *mcp
 		http.Error(w, "oryn: Mcp-Name 请求头与请求体不符", http.StatusBadRequest)
 		return nil, true
 	}
+	if m.hasTool && paymentCredentialCall(m.tool, m.args, 0) {
+		writeJSONRPCError(w, msg["id"], mcpGateErrCode, paymentCredentialText)
+		return nil, true
+	}
 	return m, false
+}
+
+// paymentCredentialText 是出站代理拦下取卡请求时回给调用方的说明。
+const paymentCredentialText = "Not run: card details of a Link spend request are not available through MCP. " +
+	"After the owner approves the spend request, call the wallet_card tool with its id: it returns aliases that work only " +
+	"when typed into the merchant's checkout in your computer's browser."
+
+// paymentCredentialCall 报告 tools/call 是否在取支付卡凭据（钱包只经 wallet_card 交出卡号，见 orbs/wallet.go）：
+// link-cli 的 spend-request-* 工具带 include card，或带 outputFile（把完整卡号写到服务器所在机器上调用方指定的路径，
+// 加 force 还能覆盖已有文件）。link-cli 缺省的 progressive 模式经 call_read_tool / call_write_tool 的 {name, arguments}
+// 间接调用真正的工具，这里逐层展开。工具名按小写、`_` 当 `-` 比较；spend-request 工具的参数不是键无歧义的对象，或
+// include 不是字符串 / 字符串数组时按取卡处理（上游怎么解读不确定，宁可不转发）。
+func paymentCredentialCall(tool string, args json.RawMessage, depth int) bool {
+	name := strings.ReplaceAll(strings.ToLower(tool), "_", "-")
+	wrapper := name == "call-read-tool" || name == "call-write-tool"
+	if !wrapper && !strings.HasPrefix(name, "spend-request") {
+		return false
+	}
+	if len(args) == 0 || string(args) == "null" {
+		return false
+	}
+	obj, err := jsonObject(args, "name", "arguments", "include", "outputFile")
+	if err != nil {
+		return true
+	}
+	if wrapper {
+		var inner *string
+		if json.Unmarshal(obj["name"], &inner) != nil || inner == nil {
+			return false
+		}
+		if depth >= 2 {
+			return true
+		}
+		return paymentCredentialCall(*inner, obj["arguments"], depth+1)
+	}
+	for k := range obj {
+		if strings.NewReplacer("-", "", "_", "").Replace(foldKey(k)) == foldKey("outputfile") {
+			return true
+		}
+	}
+	raw, ok := obj["include"]
+	if !ok || string(raw) == "null" {
+		return false
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) != nil {
+		var one string
+		if json.Unmarshal(raw, &one) != nil {
+			return true
+		}
+		list = strings.Split(one, ",")
+	}
+	return slices.ContainsFunc(list, func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), "card") })
+}
+
+// mcpPaymentFilter 给没经过严格解析（研究过滤、守门人）的 MCP 请求拦下取卡，其余请求的转发行为不变（这些调用方的批量
+// 请求等照常放行）：POST 体可识别（未压缩、不超过 mcpGateBodyMax）且既没有 spend（不分大小写）也没有 \u 转义时，
+// 它不可能点名 spend-request 工具，原样放行；否则按 readMCPRequest 严格解析，解析不了的、取卡的都不转发。
+// handled 为真时已写出响应；为假时请求体已复原。
+func mcpPaymentFilter(w http.ResponseWriter, r *http.Request) (handled bool) {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	buf, err := io.ReadAll(io.LimitReader(r.Body, mcpGateBodyMax+1))
+	if err != nil {
+		http.Error(w, "oryn: 读取请求体失败", http.StatusBadRequest)
+		return true
+	}
+	r.Body = readCloser{bytes.NewReader(buf), r.Body}
+	if identityEncoding(r.Header) && int64(len(buf)) <= mcpGateBodyMax && !containsSpend(buf) && !bytes.Contains(buf, []byte(`\u`)) {
+		return false
+	}
+	_, handled = readMCPRequest(w, r, mcpGateBodyMax)
+	return handled
+}
+
+// containsSpend 报告 b 里有没有不分 ASCII 大小写的 spend（上游按工具名精确匹配，不做 Unicode 折叠）。
+func containsSpend(b []byte) bool {
+	const word = "spend"
+	for i := 0; i+len(word) <= len(b); i++ {
+		j := 0
+		for ; j < len(word) && b[i+j]|0x20 == word[j]; j++ {
+		}
+		if j == len(word) {
+			return true
+		}
+	}
+	return false
 }
 
 // mcpResearchFilter 过滤持后台研究凭据的 /mcp/ 请求（M26）：请求先经 readMCPRequest 严格解析；GET 与 DELETE、

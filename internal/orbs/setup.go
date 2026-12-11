@@ -1,6 +1,7 @@
 package orbs
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -637,6 +638,32 @@ func rewriteOrbMCP(plan *SetupPlan, files []apigen.LinkCtlOmpHomeFile, env map[s
 	return nil
 }
 
+// withoutBotsOnlyMCP 返回删掉了 mcp.json 里 botsOnly 服务器的文件表（agentcfg.StripBotsOnlyMCP），用于下发给工作 orb、
+// runner 的全局层与项目层：这些服务器只交给协调宿主上的 Bots（coordinatorMCP 读的是未经此函数的原始全局层）。
+// 有改动时返回新表，不改入参；mcp.json 解析不了而又出现了标记字段时整个文件不下发（失败关闭）。
+func withoutBotsOnlyMCP(files map[string][]byte) map[string][]byte {
+	raw, ok := files[agentcfg.MCPFile]
+	if !ok {
+		return files
+	}
+	out, removed, err := agentcfg.StripBotsOnlyMCP(raw)
+	switch {
+	case err == nil && len(removed) == 0:
+		return files
+	case err != nil && !bytes.Contains(raw, []byte(`"`+agentcfg.MCPBotsOnlyKey+`"`)):
+		// 解析不了、也没有标记：原样下发（omp 自己也读不了）
+		return files
+	}
+	files = maps.Clone(files)
+	if err != nil {
+		slog.Warn("orbs: mcp.json 无法解析且含 botsOnly 标记，不下发", "err", err)
+		delete(files, agentcfg.MCPFile)
+		return files
+	}
+	files[agentcfg.MCPFile] = out
+	return files
+}
+
 // ProjectConfigOf 读项目层并生成下发清单（按路径排序，没有文件时是非 nil 的空清单）。orb 随 setup.run / omphome.apply
 // 下发；runner 线程用 RunnerProjectConfigOf。
 func ProjectConfigOf(projects ProjectConfigs, projectID string) (*apigen.LinkCtlProjectConfig, error) {
@@ -644,7 +671,7 @@ func ProjectConfigOf(projects ProjectConfigs, projectID string) (*apigen.LinkCtl
 	if err != nil {
 		return nil, fmt.Errorf("读取项目 omp 配置: %w", err)
 	}
-	return &apigen.LinkCtlProjectConfig{Files: ompFiles(files, modes)}, nil
+	return &apigen.LinkCtlProjectConfig{Files: ompFiles(withoutBotsOnlyMCP(files), modes)}, nil
 }
 
 // RunnerProjectConfigOf 是 runner 线程随 agent.start 交付的项目层（M21）：项目层文件并入 extra（如线程项目主机合成的
@@ -665,6 +692,7 @@ func RunnerProjectConfigOf(projects ProjectConfigs, projectID string, extra map[
 	for p, b := range extra {
 		files[p], modes[p] = b, 0o600
 	}
+	files = withoutBotsOnlyMCP(files)
 	withheld := screen(files)
 	if len(files) == 0 {
 		return nil, withheld, nil
@@ -689,6 +717,7 @@ func (d *DefaultSetup) renderHome(resolver agentcfg.Resolver, opts agentcfg.Rend
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("读取 omp-home: %w", err)
 	}
 	delete(files, "ssh.json") // M18：orb 内的 ssh.json 由 SSH 网关生成；旧部署可能在中央配置里存过原始文件
+	files = withoutBotsOnlyMCP(files)
 	modes, err := d.Home.Modes()
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("读取 omp-home 权限: %w", err)

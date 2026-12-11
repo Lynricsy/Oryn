@@ -53,6 +53,7 @@ var intentFreeTools = map[string]string{
 	ToolCreateRoom:      "confirmation card, at most once via assistant_confirmations CAS",
 	ToolSetRoomMembers:  "confirmation card, at most once via assistant_confirmations CAS",
 	ToolItemList:        "read",
+	ToolWalletCard:      "read; the result holds card details and must never be stored",
 }
 
 func TestIntentClassCoversEveryAssistantTool(t *testing.T) {

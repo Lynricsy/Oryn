@@ -103,29 +103,41 @@ func (s *Service) ReplayMCP(ctx context.Context, request json.RawMessage) (strin
 	if err := json.Unmarshal(request, &req); err != nil || req.Server == "" {
 		return "", errors.New("the recorded MCP request is invalid")
 	}
+	rt, err := s.coordMCPRoute(ctx, req.Server)
+	if err != nil {
+		return "", err
+	}
+	if rt.Headers, err = s.mcpRouteHeaders(ctx, rt); err != nil {
+		return "", err
+	}
+	return CallMCP(ctx, rt, req.Body)
+}
+
+// coordMCPRoute 按服务器名取协调宿主出站策略里的 MCP 路由（请求头是配置原样，OAuth 令牌未注入）；没有这个服务器或
+// 没有协调宿主时返回 ErrMCPServerGone。
+func (s *Service) coordMCPRoute(ctx context.Context, server string) (egress.MCPRoute, error) {
 	o, err := s.st.Q.GetCoordinatorOrb(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrMCPServerGone
+		return egress.MCPRoute{}, ErrMCPServerGone
 	}
 	if err != nil {
-		return "", fmt.Errorf("读取协调 orb: %w", err)
+		return egress.MCPRoute{}, fmt.Errorf("读取协调 orb: %w", err)
 	}
 	for _, rt := range s.policyFor(o.ID).MCP {
-		if rt.Name == req.Server {
-			// OAuth 路由（M43）现取令牌：路由里只有配置的请求头，令牌由控制面注入
-			var auth func(context.Context, string) (string, error)
-			if s.mcpAuth != nil {
-				auth = s.mcpAuth.AccessToken
-			}
-			headers, err := mcpAuthHeaders(ctx, rt, auth)
-			if err != nil {
-				return "", err
-			}
-			rt.Headers = headers
-			return CallMCP(ctx, rt, req.Body)
+		if rt.Name == server {
+			return rt, nil
 		}
 	}
-	return "", ErrMCPServerGone
+	return egress.MCPRoute{}, ErrMCPServerGone
+}
+
+// mcpRouteHeaders 返回控制面直连服务器 rt 时要带的请求头：OAuth 路由（M43）现取令牌，路由里只有配置的请求头。
+func (s *Service) mcpRouteHeaders(ctx context.Context, rt egress.MCPRoute) (map[string]string, error) {
+	var auth func(context.Context, string) (string, error)
+	if s.mcpAuth != nil {
+		auth = s.mcpAuth.AccessToken
+	}
+	return mcpAuthHeaders(ctx, rt, auth)
 }
 
 // CallMCP 以 mcpprobe.CallTool 把 tools/call 请求体 body 发到服务器 rt（独立会话），返回结果文本。

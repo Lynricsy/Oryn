@@ -416,15 +416,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// M42：助手凭据的 MCP 请求经守门人（研究凭据已由上面的白名单过滤；M43 免凭据的普通 orb 不是助手，不经守门人）
 	var mg *mcpGated
+	parsed := t.mcpAllow != nil
 	if t.mcpKey != "" && t.mcpAllow == nil && !t.mcpCaller.Orb {
 		if g, ok := h.R.(MCPGate); ok {
 			var handled bool
 			if mg, handled = h.mcpGate(w, r, t, g); handled {
 				return
 			}
+			parsed = true
 			// 要读应答：让 Transport 自己协商并解压
 			t.stripEncoding = true
 		}
+	}
+	// 取支付卡凭据的 tools/call 不论调用方一律不转发（readMCPRequest 里判断）：研究过滤与守门人已经严格解析过，其余 MCP
+	// 请求（免凭据的普通 orb、没有守门人挂钩时）经 mcpPaymentFilter
+	if t.mcpKey != "" && !parsed && mcpPaymentFilter(w, r) {
+		return
 	}
 	used, ok, untrustedDenied := h.substitute(r, t)
 	if untrustedDenied {
