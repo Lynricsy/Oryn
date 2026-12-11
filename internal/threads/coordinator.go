@@ -120,6 +120,8 @@ type Coordinator interface {
 	// UIAnswered 收到主人对控制面发起的待答请求（RequestUI）的应答；response 是 extension_ui_response 帧。
 	// 在后台调用，每个请求至多一次。
 	UIAnswered(ctx context.Context, threadID, requestID string, response json.RawMessage)
+	// ReadThreadURI 解析调用方线程的一次 thread:// 读取（见 threaduri.go）；ctx 在 Core 取消或超时时结束。
+	ReadThreadURI(ctx context.Context, r ThreadURIRequest) ThreadURIResult
 }
 
 // SetCoordinator 设置协调服务；须在服务对外可用之前调用。

@@ -6,6 +6,9 @@
  * - 裸 `@查询` 不限类别：文件在前，其余类别各取前两条混排；
  * - 按查询子串过滤（label / value / description，不区分大小写）；
  * - 普通候选的 value 尾随一个空格，目录不带（同 Core）。
+ *
+ * 与真实 orb 对齐：chat 类为空（orb 上只有当前这一个 omp 会话，Web 的线程作用域改用线程索引）；mcp 类为空
+ * （常见的 MCP 服务器只提供工具，Core 只列资源）。
  */
 
 interface Candidate {
@@ -48,24 +51,6 @@ const OTHERS: Candidate[] = [
 		group: "models",
 	})),
 	{
-		value: "agent://Scout ",
-		label: "Scout",
-		description: "running · pid 4211",
-		group: "chat",
-	},
-	{
-		value: "session://01a25df4-15dd-7f14-aca9-0824fda14847 ",
-		label: "修复登录重定向循环",
-		description: "2h",
-		group: "chat",
-	},
-	{
-		value: "session://01a25df4-1a69-70d8-8658-45bcef26b056 ",
-		label: "Refactor composer paste handling",
-		description: "3d",
-		group: "chat",
-	},
-	{
 		value: "git://diff ",
 		label: "Uncommitted changes",
 		description: "4 files",
@@ -100,18 +85,6 @@ const OTHERS: Candidate[] = [
 		label: "#34",
 		description: "Mention palette overflows on narrow screens",
 		group: "vcs",
-	},
-	{
-		value: "mcp://github ",
-		label: "GitHub",
-		description: "github",
-		group: "mcp",
-	},
-	{
-		value: "mcp://docs/readme ",
-		label: "Project README",
-		description: "docs://readme",
-		group: "mcp",
 	},
 	{
 		value: "ssh://nas/ ",

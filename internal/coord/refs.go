@@ -19,7 +19,7 @@ func (s *Service) SetRefs(r *refs.Service) { s.refs = r }
 
 // RefThreads 实现 refs.Threads：调用方线程可以引用的别的线程，与 thread.list 相同（亲属与同项目 / 同 Space 的可取线程）。
 func (s *Service) RefThreads(ctx context.Context, caller db.Thread) ([]refs.Related, error) {
-	return s.pullableThreads(ctx, caller)
+	return s.pullableThreads(ctx, caller, "")
 }
 
 // onRefsList 处理 refs.list：调用方须是发起 link 的 orb（含 runner 的常驻 orb）上未归档的工作线程，否则 forbidden；

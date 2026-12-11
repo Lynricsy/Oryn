@@ -577,7 +577,7 @@
 		"scope": {
 			"files": "Files",
 			"models": "Models",
-			"chat": "Chat",
+			"chat": "Threads",
 			"git": "Git",
 			"mcp": "MCP",
 			"ssh": "SSH",
@@ -585,6 +585,8 @@
 		},
 		"loading": "Searching…",
 		"empty": "No matches",
+		"noThreads": "No threads to mention here yet",
+		"noMcpResources": "No connected MCP server offers resources (@mcp references resources, not tools)",
 		"noSecrets": "No saved secrets yet",
 		"needsThread": "Available once you are in a thread",
 		"homeHint": "Files, models and more are available in a thread; press Tab for Secrets",

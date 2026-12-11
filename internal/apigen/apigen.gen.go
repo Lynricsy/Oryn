@@ -14170,6 +14170,12 @@ type MemoryUsageCounts struct {
 	OutputTokens int64 `json:"outputTokens"`
 }
 
+// MentionableThreadList defines model for MentionableThreadList.
+type MentionableThreadList struct {
+	// ThreadIds 新的在前；标题、状态等取线程索引
+	ThreadIds []ThreadID `json:"threadIds"`
+}
+
 // ModelCatalog defines model for ModelCatalog.
 type ModelCatalog struct {
 	// FetchedAt UTC 毫秒时间戳
@@ -22147,6 +22153,12 @@ type ListMainMessagesParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListMentionableThreadsParams defines parameters for ListMentionableThreads.
+type ListMentionableThreadsParams struct {
+	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
 // ListWorkItemsParams defines parameters for ListWorkItems.
 type ListWorkItemsParams struct {
 	// BotID 只看这个 Bot 的（主 Bot 传 `bot_primary`）
@@ -27287,6 +27299,9 @@ type ServerInterface interface {
 	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
 	// (GET /api/v1/threads/{id}/main-messages)
 	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
+	// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+	// (GET /api/v1/threads/{id}/mentionable-threads)
+	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams)
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -30470,6 +30485,12 @@ func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id 
 // ListMainMessages 主线发给主人的消息（M41，从新到旧）
 // (GET /api/v1/threads/{id}/main-messages)
 func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+// (GET /api/v1/threads/{id}/mentionable-threads)
+func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45877,6 +45898,48 @@ func (siw *ServerInterfaceWrapper) ListMainMessages(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListMentionableThreads operation middleware
+func (siw *ServerInterfaceWrapper) ListMentionableThreads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMentionableThreadsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMentionableThreads(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResolveThreadRefs operation middleware
 func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
 
@@ -46945,6 +47008,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/worktree/remove", wrapper.RemoveThreadWorktree)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/mentionable-threads", wrapper.ListMentionableThreads)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/attachments", wrapper.ListThreadAttachments)

@@ -337,6 +337,11 @@ func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame 
 			frames = append(frames, apigen.OmpFrame{"type": "terminal_configure", "interactiveCommands": true, "agentTools": true})
 		}
 	}
+	// thread:// 由控制面应答（threaduri.go）。runner 线程不登记：runner 跑的 Core 随那台机器的 orbd 版本而定，
+	// 不保证认这条命令，初始化帧失败会让 agent 启动失败
+	if t.cwd == "" {
+		frames = append(frames, hostURISchemesFrame())
+	}
 	return frames
 }
 
@@ -1229,6 +1234,10 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		if t.kind != KindWork {
 			cancelHostCallLocked(t, line)
 		}
+	case "host_uri_request":
+		s.hostURIRequestLocked(t, line)
+	case "host_uri_cancel":
+		cancelHostURILocked(t, line)
 	case "session_info_update":
 		if title := cleanTitle(derefStr(x.Title)); title != "" {
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
@@ -1743,6 +1752,10 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	t, err := s.get(ctx, threadID)
 	if err != nil {
 		return nil, err
+	}
+	if origin == originUser {
+		// 主人亲发的消息里提到的线程：记下，agent 才能联系它（thread.send 等，见 threaduri.go）
+		s.recordThreadMentions(ctx, t.id, cmdType, frame)
 	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {

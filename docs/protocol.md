@@ -1192,7 +1192,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |`agent.start` 协调档|`LinkCtlAgentStartParams.profile = coordinator`、`systemPrompt`|**只有协调宿主接受**：普通 orbd 收到非空 `profile` → `invalid_params`；协调宿主要求 `profile = coordinator` 且 `systemPrompt` 含换行，`env` 必须为空。协调宿主把 `systemPrompt` 原子写到 `<home>/.oryn/coordinator/prompts/<threadId>.md`（0600），argv 只带该路径（omp 对不含换行的 `--system-prompt` 值按文件读取），正文不出现在 `/proc/<pid>/cmdline`。omp 参数恰为 `--mode rpc-ui --cwd <cwd> --session-dir <dir> --no-tools --tools read,write --no-skills --no-extensions --no-rules --no-context-files --no-lsp --config <overlay.yml> --system-prompt <提示词文件>`（`--tools read,write` 自 M13 起，见「M13：全局助手文件库进协调宿主」），环境从零构造（`HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING=1 ORYN_NERD_GLYPHS=1 ORYN_THREAD_ID`；`PI_INTENT_TRACING=1` 让工具调用照旧带 intent（Core 19 起 RPC 默认关闭）；`ORYN_NERD_GLYPHS=1` 让标题卡片用 Nerd 字形而非 emoji（Core `oryn-v19.0.1-4` 起）；Core 19 起 omp 的原生文件锁在 Linux 上本就是旁路文件 + OFD 锁，不再设 `PI_FILE_LOCK_BACKEND`，见 Oryn Core 的 ORYN.md）|
 |hello `features`|`LinkCtlHelloParams.features`|普通 orbd 追加 `threads`（orb 内线程与定时方法）。`coordinator` **只由** `orynd coordinator-host` 上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`（后两项自 M13），`onRequest` 只认 `setup.run / resume.run / agent.start / agent.stop / shutdown / omphome.apply / library.sync / library.fetch`|
 |`thread.create`|`LinkCtlThreadCreateParams{threadId, prompt, title?, type?}` → `LinkCtlThreadInfo`|orbd→orynd 请求。`threadId` 一律是**调用方**线程（须属于本 orb、`kind = work`、未归档，否则 `forbidden`）。新线程取调用方的项目与 Space，`parentThreadId` = 调用方，新 orb；首条提示词前加来源头行 `[Oryn message from thread "" (<调用方 id>) — sent by an agent, not typed by the owner]`。限额检查与创建在同一把锁下（并发请求不能越过限额）|
-|`thread.send` / `thread.get`|`LinkCtlThreadSendParams{threadId, target, message, steer?}` → `LinkCtlOkResult`；`LinkCtlThreadGetParams{threadId, target}` → `LinkCtlThreadInfo`|`target` 须是调用方的父线程或直接子线程且 `kind = work`，否则 `forbidden`。`send` 以自动化身份投递，正文前加 `[Oryn message from thread "" (<id>) — sent by an agent, not typed by the owner]`（名称恒为空串：标题由 agent 控制，不进头行；界面按 id 取当前标题）|
+|`thread.send` / `thread.get`|`LinkCtlThreadSendParams{threadId, target, message, steer?}` → `LinkCtlOkResult`；`LinkCtlThreadGetParams{threadId, target}` → `LinkCtlThreadInfo`|`target` 须是调用方的父线程或直接子线程且 `kind = work`，或主人在调用方线程里提及过、且在 `thread.pull` 的范围内（见「线程提及」），否则 `forbidden`。`send` 以自动化身份投递，正文前加 `[Oryn message from thread "" (<id>) — sent by an agent, not typed by the owner]`（名称恒为空串：标题由 agent 控制，不进头行；界面按 id 取当前标题）|
 |`LinkCtlThreadInfo`|`{id, title, state, settled, lastAssistantText?(≤8000), url}`|`settled` = `state ∈ {idle, awaiting_input, error}`|
 |`thread.pull`|`LinkCtlThreadPullParams{threadId, target, have[≤256], bundlePath}` → `LinkCtlThreadPullResult{branch?, head, snapshot, dirty, bundled}`|orb 内 `oryn thread pull <id>` 经 `orbd.sock` 转来（orbd 转发上限 15 分钟）。`target` 须是调用方的父线程、直接子线程，或同一项目 / 同一 Space 的工作线程，否则 `forbidden`；平级互取时任一方所在 orb 标为全自动（`orbs.automation`）→ `forbidden`；目标跑在 runner 上 → `runner_unsupported`；目标没有 orb → `no_orb`。控制面对目标 orb 调 `POST /sync/prepare{have}`（目标冻结或停机时先唤醒，至多 2 分钟；目标仓库只多出 `refs/oryn/sync/*` 与悬空的快照提交），有 bundle 时把 `GET /sync/bundle` 的字节以 `PUT /fs/file?overwrite=false` 写到调用方 orb 的 `bundlePath`（≤512MiB）。CLI 在本仓库 git 目录下的临时目录收 bundle，带 fsck fetch 进本次调用独有的 `refs/oryn/pull-tmp/<临时目录名>/*`，校验后在一个 `git update-ref --stdin` 事务里同时写 `refs/oryn/threads/<id>/head`（对方已提交的工作）与 `.../snapshot`（另含未提交改动，没有时同 head），两者要么都更新、要么都不变；无论成败都删掉临时 ref 与文件。不动工作区、index 与当前分支。`have` 依次是本仓库的 HEAD、上次取回的这两个 ref、`refs/remotes`、`refs/heads`；两边没有共同提交 → `sync_no_common`|
 |`thread.list`|`LinkCtlThreadListParams{threadId}` → `LinkCtlThreadListResult{threads: [{id, title, state, relation, updatedAt, url}]}`|orb 内 `oryn thread list` 经 `orbd.sock` 转来。列出调用方可以 `thread.pull` 的线程：未归档、未隐藏、有 orb、不在 runner 上的工作线程中，调用方的子线程、父线程，以及（调用方不在全自动 orb 上时）同项目 / 同 Space 且所在 orb 不是全自动的线程；这些条件在 SQL 的 `LIMIT 100` 之前生效（按 `COALESCE(last_message_at, updated_at)` 倒序），被排除的线程挤不掉可取的线程，之后再逐条按 `thread.pull` 的规则复核。`relation` 依次取 `parent`、`child`、`project`、`space` 中第一个成立的；`title` 是不可信文本|
@@ -2887,6 +2887,29 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 - 明文只出现在 `POST /api/v1/chat-secrets` 的请求体、`chat_secrets.value_enc`（加密）与 agent 流上的 `oryn_register_secret` 帧里；接口与列表从不返回值，消息帧、转录、`startup_frames`、实时广播与日志里只有 `@s:<id>`。
 - 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析。不可信线程只解析在它里面粘贴的线程级密钥。
 - 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启。
+
+## 线程提及
+
+输入框 `@` 调色板的线程作用域（`@chat:`）列出可以提及的线程，选中后插入线程占位，发送时展开成 `thread://<线程 id>`。候选不问 Core（omp 的会话是单机的，orb 上只有当前这一个），由控制面按下文的读取范围算好（`GET /api/v1/threads/{id}/mentionable-threads?q=` → `{threadIds}`，不唤醒 orb）：先按 `q` 过滤标题（不区分大小写）、按最近活动排序（不看置顶），再取前 100 条，所以再旧的线程也能按标题搜到；列出的线程选中后一定读得到。Web 输入停顿 120ms 后带上已输入的文字请求，从侧栏同一份线程索引补标题与状态：
+
+|输入框所在的对话|能提及的线程（都不含自己、已归档的线程与协调对话）|
+|---|---|
+|工作线程|同 `thread.list`：父线程、子线程，以及同一项目或同一 Space 的工作线程（双方有一边在全自动 orb 上时只列亲属）；runner 线程不列|
+|Space 协调对话|本 Space 的工作线程（runner 线程不列）|
+|全局助手（主 Bot）的对话|全部工作线程|
+|其它 Bot 的对话|它派出的工作线程（`originBotId`）|
+
+转录与排队条把 `thread://<id>` 认回线程占位，标签取线程索引里的现标题（不在索引里时写 id 前缀）。
+
+**读取**。agent 启动时控制面在初始化帧末尾发 `set_host_uri_schemes{schemes:[{scheme:"thread"}]}`（runner 线程不发：runner 跑的 Core 随那台机器的 orbd 而定），模型 `read thread://<id>` 时 Core 发 `host_uri_request{id, operation:"read", url}`，控制面（`threads/threaduri.go` → `coord.ReadThreadURI`）按调用方原有的读取范围解析，写回 `host_uri_result{id, content, contentType:"text/plain", isError?}`；Core 发 `host_uri_cancel{targetId}` 时结果作废，单次上限 20 秒，`operation` 不是 `read` 时报错。读取范围不因提及而放宽：
+
+- 工作线程：同 `thread.pull`（父线程、子线程、同项目、同 Space；全自动 orb 上的线程只与亲属互通；runner 线程不作目标）；
+- Space 协调对话：同其 `read_thread`（任一非 runner 的工作线程）；
+- 全局助手与各 Bot：同其 `read_thread`（任一线程）。
+
+`thread://<id>` 返回一行联系说明（工作线程：`oryn thread send <id> "…"`；协调对话：`send_message`）和 `read_thread` 同形的 JSON（`thread{id,title,state,kind}`、`messages[{seq,role,text}]`），包在 `<untrusted-thread-content thread="<id>">` 里；查询参数 `tail`（默认 6，最多 30）、`beforeSeq`、`aroundSeq`（后两者互斥）。主机部分被规范成小写（`thread://t-…`）也认。`thread://` 不带 id 时列出可读的线程（工作线程同 `thread.list`；Space 协调对话列本 Space 的；全局助手列全部工作线程，其它 Bot 列它派出的；至多 50 条）。协调对话的 `read_thread` 工具描述里也写明了 `thread://<id>` 的含义。
+
+**联系**。主人亲发的带正文命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`、`set_goal`、`set_loop_mode`）里出现的 `thread://<id>` 在受理时记入 `thread_mentions(thread_id, target_id, created_at)`（迁移 `0120_thread_mentions.sql`；自己与不存在的线程不记）；自动化投递（定时、agent 间消息、回报）里的不算。orb 内的 `thread.send`、`thread.get`（`oryn thread send / show / wait`）因此也能联系被提及的线程，仍须在 `thread.pull` 的范围内。协调对话本来就有 `send_message`。
 
 ## M19：全局助手三层执行与主线对话
 

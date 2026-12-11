@@ -3,8 +3,12 @@
  * Files / Models / Chat / Git / MCP / SSH / Secrets，下面是候选。解析、作用域与候选映射在 `lib/mentions.ts`。
  *
  * 数据：线程里经 `realtime.cmd(threadId, { type: "get_mention_candidates", token })` 向 Core 要候选（token 即 `@` 到光标的原文，
- * 防抖 120ms）；Secrets 作用域来自 Oryn 的对话密钥接口 `GET /api/v1/chat-secrets?projectId=`（键 `["chat-secrets", projectId]`，
- * 与设置页、粘贴保存共享缓存）。首页（没有 threadId）只有 Secrets 可用，其它作用域显示「进入线程后可用」。
+ * 防抖 120ms）；Chat 作用域不问 Core（omp 的会话是单机的），列控制面给的可提及线程
+ * `GET /api/v1/threads/{id}/mentionable-threads`（与读取 / 联系范围一致，标题取侧栏线程索引，见 `mentionableThreads`），
+ * 选中插入 `thread://<id>`，agent 经控制面读取（见 docs/protocol.md「线程提及」）；Secrets 作用域来自 Oryn 的对话密钥接口
+ * `GET /api/v1/chat-secrets?projectId=`（键 `["chat-secrets", projectId]`，与设置页、粘贴保存共享缓存）。
+ * 首页（没有 threadId）只有 Secrets 可用，其它作用域显示「进入线程后可用」。MCP 作用域只有资源（Core 不列工具），
+ * 没有服务器提供资源时空列表写明这一点。
  *
  * 作用域：语法指明的（`@m:` 等命名空间、`@./` 等路径、`@#`）就是当前作用域；裸 `@查询` 不限作用域（Core 混排，Files 在前），
  * 也可以被「钉」在 Files（草稿里没有记号，调色板记住这个 `@` 的位置）。切换作用域时改写草稿里的记号，保留已输入的查询。
@@ -38,9 +42,10 @@ import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type ChatSecret, chatSecretKeys } from "../../api/chat-secret-queries";
-import { api, unwrap } from "../../api/client";
+import { api, type Thread, unwrap } from "../../api/client";
 import { GLYPH } from "../../lib/composer-glyphs";
 import type { MentionTokenSpec } from "../../lib/composer-tokens";
+import { formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	buildMentionEntries,
@@ -51,6 +56,7 @@ import {
 	type MentionEntry,
 	type MentionRowView,
 	type MentionScopeId,
+	mentionableThreads,
 	mentionCategory,
 	mentionLabels,
 	mentionRowView,
@@ -62,12 +68,15 @@ import {
 	nextMentionScope,
 	secretCandidate,
 	shortcutScope,
+	threadCandidate,
 } from "../../lib/mentions";
 import { type TokenCategory, tokenTone } from "../../lib/token-style";
 import { useDebounced } from "../../lib/use-debounced";
 import { realtime } from "../../realtime/socket";
+import { useIndex } from "../../state/stores";
 
 const DEBOUNCE_MS = 120;
+const NO_THREADS: Readonly<Record<string, Thread>> = {};
 
 export interface MentionMenuOptions {
 	/** 线程输入框传线程 id；首页新建线程不传（只有 Secrets 作用域可用） */
@@ -157,14 +166,52 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			),
 	});
 	const secretsSettled = secretsQuery.isSuccess || secretsQuery.isError;
+	// Chat 作用域：控制面按读取 / 联系范围算好的候选（选中后一定读得到），标题过滤在服务端的条数上限之前做（`q`），
+	// 所以再旧的线程也搜得到；标题与状态取侧栏同一份线程索引。防抖期间沿用上一次的结果，本地再按标题筛一遍
+	const threadQ = typed.trim();
+	const debouncedThreadQ = useDebounced(threadQ, DEBOUNCE_MS);
+	const threadsQuery = useQuery({
+		queryKey: ["mentionable-threads", threadId, debouncedThreadQ],
+		enabled: open && sources.threads && threadId !== null,
+		staleTime: 30_000,
+		placeholderData: keepPreviousData,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/threads/{id}/mentionable-threads", {
+					params: {
+						path: { id: threadId ?? "" },
+						query: debouncedThreadQ ? { q: debouncedThreadQ } : {},
+					},
+				}),
+			),
+	});
+	const threadsSettled =
+		debouncedThreadQ === threadQ &&
+		!threadsQuery.isPlaceholderData &&
+		(threadsQuery.isSuccess || threadsQuery.isError);
 	const pending =
 		open &&
-		((sources.core && !coreSettled) || (sources.secrets && !secretsSettled));
+		((sources.core && !coreSettled) ||
+			(sources.secrets && !secretsSettled) ||
+			(sources.threads && !threadsSettled));
 
 	const describeSecret = (s: ChatSecret) =>
 		[s.label, t(`mentions.secretScope.${s.scope}`)].filter(Boolean).join(" · ");
 	const matchedSecrets = sources.secrets
 		? filterSecrets(secretsQuery.data?.secrets ?? [], typed)
+		: [];
+	const threadIndex = useIndex((s) =>
+		open && sources.threads ? s.threads : NO_THREADS,
+	);
+	const describeThread = (th: Thread) =>
+		[
+			t(`threadState.${th.state}`, { defaultValue: th.state }),
+			formatRelative(th.lastMessageAt ?? th.updatedAt),
+		].join(" · ");
+	const matchedThreads = sources.threads
+		? mentionableThreads(threadIndex, threadsQuery.data?.threadIds, typed).map(
+				(th) => threadCandidate(th, describeThread),
+			)
 		: [];
 	const entries = open
 		? buildMentionEntries({
@@ -173,6 +220,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 				typed,
 				core: sources.core ? core.data?.items : undefined,
 				secrets: matchedSecrets.map((s) => secretCandidate(s, describeSecret)),
+				threads: matchedThreads,
 				canCreate: o.onCreateSecret !== undefined,
 			})
 		: [];
@@ -346,7 +394,11 @@ function MentionMenu({
 					: entries.length === 0
 						? pending
 							? t("mentions.loading")
-							: t("mentions.empty")
+							: typed.trim() === "" && scope === "chat"
+								? t("mentions.noThreads")
+								: typed.trim() === "" && scope === "mcp"
+									? t("mentions.noMcpResources")
+									: t("mentions.empty")
 						: null;
 	return (
 		<div

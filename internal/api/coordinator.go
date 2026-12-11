@@ -151,3 +151,21 @@ func (s *Server) CreateAssistantConversation(w http.ResponseWriter, r *http.Requ
 	}
 	WriteJSON(w, http.StatusCreated, apigen.ThreadEnvelope{Thread: t})
 }
+
+// ListMentionableThreads 对应 `GET threads/{id}/mentionable-threads`：输入框 `@` 线程作用域的候选（见 coord.MentionableThreads）。
+func (s *Server) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.ListMentionableThreadsParams) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	var q string
+	if params.Q != nil {
+		q = *params.Q
+	}
+	ids, err := svc.MentionableThreads(r.Context(), id, q)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.MentionableThreadList{ThreadIds: ids})
+}

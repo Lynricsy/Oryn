@@ -20,7 +20,7 @@ export function CoreRef({
 	solo: boolean;
 }): ReactNode {
 	const env = useContext(TokenEnvContext);
-	const view = mentionView(url, env.repo, env.labels);
+	const view = mentionView(url, env.repo, env.labels, env.threadTitle);
 	if (!view)
 		return (
 			<span className="md-ref-text" title={url}>

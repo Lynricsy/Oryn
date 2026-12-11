@@ -1508,6 +1508,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/mentionable-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+         * @description 与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
+         *     全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+         *     其它 Bot 列它派出的。都不含已归档的线程与协调对话。先按 `q` 过滤标题、按最近活动排序（新的在前，不看置顶），
+         *     再取前 100 条，所以再旧的线程也能按标题搜到。不唤醒任何 orb。
+         */
+        get: operations["listMentionableThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/attachments": {
         parameters: {
             query?: never;
@@ -11251,6 +11276,10 @@ export interface components {
             commands: components["schemas"]["SlashCommandInfo"][];
             /** @description 第一处来源取自的线程；没有记录时省略 */
             fromThreadId?: components["schemas"]["ThreadId"];
+        };
+        MentionableThreadList: {
+            /** @description 新的在前；标题、状态等取线程索引 */
+            threadIds: components["schemas"]["ThreadId"][];
         };
         AgentAvatarList: {
             /** @description 先内置（固定顺序），再自定义（按名字），最后遗留项（按名字） */
@@ -21753,6 +21782,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMentionableThreads: {
+        parameters: {
+            query?: {
+                /** @description 标题须包含的文字（不区分大小写）；省略或空 = 不过滤 */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 线程 id */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionableThreadList"];
+                };
             };
             default: components["responses"]["Error"];
         };
