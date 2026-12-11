@@ -671,7 +671,7 @@ Bot 会定期看一眼自己负责的那摊事，发现值得你看的就出一�
 
 以下文件统一进入文件库：
 
-- 助手对话里的附件；
+- 助手对话与 Space 协调对话里的附件（M52 起 Space 的输入框也能附文件，协调者开新线程时可以把它们带过去）；
 - 助手写到 `~/library/out/` 的文件和生图结果（`~/tmp/`），用 `save_file` 存入；
 - 从工作线程的 orb（`fetch_thread_file`）或助手的电脑（`computer_download`、`computer_record`）取回的文件；
 - `export_artifact` 的导出物；

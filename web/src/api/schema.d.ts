@@ -28356,7 +28356,7 @@ export interface operations {
     listAssistantFiles: {
         parameters: {
             query?: {
-                /** @description 只看该助手对话可见的文件（它自己的 + 库内共享的） */
+                /** @description 只看该对话（助手对话或 Space 的协调对话）可见的文件（它自己的 + 库内共享的） */
                 threadId?: components["schemas"]["ThreadId"];
                 scope?: components["schemas"]["AssistantFileScope"];
             };
@@ -28383,7 +28383,7 @@ export interface operations {
             query: {
                 /** @description 原始文件名（服务端净化后 ≤200 字节） */
                 name: string;
-                /** @description 所属助手对话；缺省 = 随 `createAssistantConversation` 的 `files` 绑定 */
+                /** @description 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定 */
                 threadId?: components["schemas"]["ThreadId"];
             };
             header?: never;

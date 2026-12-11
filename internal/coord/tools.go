@@ -442,7 +442,7 @@ type createThreadArgs struct {
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinkingLevel"`
 	OrbType       string `json:"orbType"`
-	// Files 是要带给新线程的文件库 id（M13 4.4，只有全局助手可用）：逐个复制成附件，随首条提示词投递进新线程的 orb。
+	// Files 是要带给新线程的文件库 id（M13 4.4；M52 起 Space 协调者也可用）：逐个复制成附件，随首条提示词投递进新线程的 orb。
 	Files []string `json:"files"`
 	// M19：执行位置、Space、role 与标签。除 role 外仅全局助手可用（Space 协调者的 role 用于选择 subagent 配置，其余忽略）。
 	assistantCreateArgs

@@ -7010,7 +7010,7 @@ paths:
       parameters:
         - name: threadId
           in: query
-          description: 只看该助手对话可见的文件（它自己的 + 库内共享的）
+          description: 只看该对话（助手对话或 Space 的协调对话）可见的文件（它自己的 + 库内共享的）
           schema: { $ref: '#/components/schemas/ThreadId' }
         - name: scope
           in: query
@@ -7038,7 +7038,7 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 1024 }
         - name: threadId
           in: query
-          description: 所属助手对话；缺省 = 随 `createAssistantConversation` 的 `files` 绑定
+          description: 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定
           schema: { $ref: '#/components/schemas/ThreadId' }
       requestBody:
         required: true

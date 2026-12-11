@@ -63,7 +63,7 @@ func TestAssistantFilesREST(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, row.StartupFrames)
 
-	// 上传：threadId 须是助手对话
+	// 上传：threadId 须是助手对话或 Space 的协调对话（M52，见本测试末尾）
 	work := ids.Thread()
 	require.NoError(t, e.st.Q.CreateThread(t.Context(), db.CreateThreadParams{Kind: "work", ID: work, TitleSource: "auto", State: "idle", SessionDir: "/s/" + work, CreatedAt: 1, UpdatedAt: 1}))
 	code, body = e.uploadFile("a.txt", work, []byte("hi"))
@@ -165,4 +165,16 @@ func TestAssistantFilesREST(t *testing.T) {
 	resp.Body.Close()
 	assert.Equal(t, 404, resp.StatusCode)
 	assert.Empty(t, e.listFiles(""))
+
+	// M52：Space 的协调对话也接受上传，文件属于这个对话
+	code, body = e.do("POST", "/api/v1/spaces", map[string]any{"name": "Alpha"})
+	require.Equal(t, 201, code, string(body))
+	var sp apigen.Space
+	require.NoError(t, json.Unmarshal(body, &sp))
+	code, body = e.uploadFile("shot.png", sp.ThreadID, []byte("png"))
+	require.Equal(t, 201, code, string(body))
+	var f3 apigen.AssistantFile
+	require.NoError(t, json.Unmarshal(body, &f3))
+	require.NotNil(t, f3.ThreadID)
+	assert.Equal(t, sp.ThreadID, *f3.ThreadID)
 }

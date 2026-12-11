@@ -404,6 +404,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		"model":         str("Model as provider/id."),
 		"thinkingLevel": str("Thinking level."),
 		"orbType":       str("Orb type."),
+		// M52：Space 协调者也能把本对话收到的文件（附件块路径里的 afl_ 段就是 id）交给派出的线程
+		"files": obj{"type": "array", "items": obj{"type": "string"},
+			"description": "Library file ids (afl_…) to attach to the first message; the new thread can read them in its orb."},
 	}
 	if inSpace {
 		createProps["role"] = str(`Optional agent role (subagent profile, excluding cycle roles) to configure the thread's prompt, tools, and default model. Omit or pass "default" for most tasks.`)
@@ -419,8 +422,6 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	sendRequired := []string{"threadId", "message"}
 	listProjectsProps := obj{}
 	if !inSpace {
-		createProps["files"] = obj{"type": "array", "items": obj{"type": "string"},
-			"description": "Library file ids (afl_…) to attach to the first message; the new thread can read them in its orb."}
 		maps.Copy(createProps, assistantCreateProps())
 		// M19：助手可以向 Space 的协调对话发话（threadId 与 space 二选一）
 		sendDesc = "Send a message to a work thread, or to a Space's coordinator (pass space instead of threadId). You get a report when it settles."

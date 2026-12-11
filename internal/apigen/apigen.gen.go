@@ -21247,7 +21247,7 @@ type GetAssistantAttentionParams struct {
 
 // ListAssistantFilesParams defines parameters for ListAssistantFiles.
 type ListAssistantFilesParams struct {
-	// ThreadID 只看该助手对话可见的文件（它自己的 + 库内共享的）
+	// ThreadID 只看该对话（助手对话或 Space 的协调对话）可见的文件（它自己的 + 库内共享的）
 	ThreadID *ThreadID           `form:"threadId,omitempty" json:"threadId,omitempty"`
 	Scope    *AssistantFileScope `form:"scope,omitempty" json:"scope,omitempty"`
 }
@@ -21257,7 +21257,7 @@ type UploadAssistantFileParams struct {
 	// Name 原始文件名（服务端净化后 ≤200 字节）
 	Name string `form:"name" json:"name"`
 
-	// ThreadID 所属助手对话；缺省 = 随 `createAssistantConversation` 的 `files` 绑定
+	// ThreadID 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
 }
 

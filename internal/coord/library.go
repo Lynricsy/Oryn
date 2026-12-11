@@ -226,13 +226,14 @@ func (s *Service) toolShareFile(ctx context.Context, c toolCtx) (any, error) {
 
 // ---- create_thread{files} ----
 
-// threadAttachments 把助手可见的库文件逐个复制成尚未绑定的附件（随后由建线程绑定到新线程）。
+// threadAttachments 把本对话可见的库文件（本对话的与 shared）逐个复制成尚未绑定的附件（随后由建线程绑定到新线程）。
+// 全局助手与 Space 协调者（M52）可用。
 func (s *Service) threadAttachments(ctx context.Context, c toolCtx, files []string) ([]string, error) {
 	if len(files) == 0 {
 		return nil, nil
 	}
-	if c.Kind != threads.KindAssistant {
-		return nil, errf(CodeForbidden, "files can only be attached by the global assistant")
+	if c.Kind != threads.KindAssistant && c.Kind != threads.KindSpace {
+		return nil, errf(CodeForbidden, "files can only be attached by the global assistant or a Space coordinator")
 	}
 	if err := s.libraryReady(); err != nil {
 		return nil, err

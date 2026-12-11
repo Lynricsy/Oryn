@@ -165,6 +165,18 @@ func TestCreateThreadWithFiles(t *testing.T) {
 	assert.Equal(t, newID, *a.ThreadID, "附件绑定到新线程")
 
 	errText(t, e.call(other, ToolCreateThread, `{"prompt":"steal","files":["`+f.ID+`"]}`, true), CodeNotFound)
+
+	// M52：Space 协调者也能带本对话的文件（分享进来的）；助手的私有文件对它不可见
+	chat := e.spaceChat(e.space("Alpha", ""))
+	sf, err := lib.Put(e.ctx, library.PutParams{Name: "shot.png", ThreadID: chat.ID, Source: library.SourceUpload, R: strings.NewReader("png")})
+	require.NoError(t, err)
+	r = e.call(chat, ToolCreateThread, `{"prompt":"use the screenshot","files":["`+sf.ID+`"]}`, true)
+	spaceNew := details(t, r)["threadId"].(string)
+	got, err := att.List(e.ctx, spaceNew)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, sf.Sha256, got[0].Sha256)
+	errText(t, e.call(chat, ToolCreateThread, `{"prompt":"steal","files":["`+f.ID+`"]}`, true), CodeNotFound)
 }
 
 // M13 4.6：orb 内 `oryn library put` 经 library.put 存入的文件是 scope=shared、source=orb、sourceThreadId=调用方；
