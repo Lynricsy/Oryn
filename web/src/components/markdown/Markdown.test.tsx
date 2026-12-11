@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
-import { Markdown, type RelativeUrls } from "./Markdown";
+import { Markdown, type MarkdownEmbeds, type RelativeUrls } from "./Markdown";
 
 describe("Markdown", () => {
 	it("单个换行渲染为换行（与 omp 自带 Web 端的 breaks: true 一致）", () => {
@@ -210,5 +210,147 @@ describe("Markdown", () => {
 		]);
 		expect(container.querySelector("code")?.textContent).toBe("bg_1");
 		expect(container.querySelector("a")?.textContent).toBe("bg_1");
+	});
+});
+
+/** 假能力：把 Markdown 认出的引用画成可断言的标记；oryn 与其它 scheme 的链接返回 undefined，走缺省 `<a>`。 */
+const FAKE: MarkdownEmbeds = {
+	link: ({ target, text, solo, live }) =>
+		/^[a-z]+:/.test(target) ? undefined : (
+			<span
+				data-testid="ref"
+				data-kind="link"
+				data-target={target}
+				data-solo={String(solo)}
+				data-live={String(live)}
+			>
+				{text}
+			</span>
+		),
+	image: ({ target, solo }) =>
+		target.startsWith("http") ? undefined : (
+			<span
+				data-testid="ref"
+				data-kind="image"
+				data-target={target}
+				data-solo={String(solo)}
+			/>
+		),
+	atom: ({ name, solo }) => (
+		<span
+			data-testid="ref"
+			data-kind="atom"
+			data-target={name}
+			data-solo={String(solo)}
+		/>
+	),
+};
+
+const refs = () =>
+	screen.queryAllByTestId("ref").map((el) => ({
+		kind: el.dataset.kind,
+		target: el.dataset.target,
+		solo: el.dataset.solo === "true",
+	}));
+
+describe("Markdown 内嵌与引用（embeds）", () => {
+	it("独占一段：段落、列表项、引用块里只剩一个引用时是块级，句中是行内；块级段落不是 <p>", () => {
+		render(
+			<Markdown
+				embeds={FAKE}
+				text={
+					"[a](src/a.ts)\n\n- ![b](out/b.png)\n- 见 [c](c.md) 文件\n\n> $$IMG1$$\n\n看 $$IMG2$$ 和 ![d](d.png)"
+				}
+			/>,
+		);
+		expect(refs()).toEqual([
+			{ kind: "link", target: "src/a.ts", solo: true },
+			{ kind: "image", target: "out/b.png", solo: true },
+			{ kind: "link", target: "c.md", solo: false },
+			{ kind: "atom", target: "IMG1", solo: true },
+			{ kind: "atom", target: "IMG2", solo: false },
+			{ kind: "image", target: "d.png", solo: false },
+		]);
+		const first = screen.getAllByTestId("ref")[0];
+		expect(first?.closest("p")).toBeNull();
+		expect(first?.closest("div.md-solo")).not.toBeNull();
+	});
+
+	it("目标取 mdast 的原始地址（尖括号、转义已处理，不百分号编码）；代码里的不处理", () => {
+		render(
+			<Markdown
+				embeds={FAKE}
+				text={"![x](<shots/a b.png>) [y](docs/\\(1\\).md) `$$IMG1$$`"}
+			/>,
+		);
+		expect(refs().map((r) => r.target)).toEqual([
+			"shots/a b.png",
+			"docs/(1).md",
+		]);
+		expect(screen.getByText("$$IMG1$$").tagName).toBe("CODE");
+	});
+
+	it("$$IMG1$$ 不走 KaTeX，同一段里的 $$x^2$$ 仍是公式", async () => {
+		const { container } = render(
+			<Markdown embeds={FAKE} text={"看 $$IMG1$$ 与 $$x^2$$"} />,
+		);
+		await waitFor(() =>
+			expect(container.querySelector(".katex")).not.toBeNull(),
+		);
+		expect(container.querySelectorAll(".katex")).toHaveLength(1);
+		expect(refs()).toEqual([{ kind: "atom", target: "IMG1", solo: false }]);
+	});
+
+	it("只有令牌时不加载 KaTeX；没有能力的面保持原样（令牌仍按公式）", async () => {
+		const { container, unmount } = render(
+			<Markdown embeds={FAKE} text={"$$IMG1$$"} />,
+		);
+		expect(refs()).toEqual([{ kind: "atom", target: "IMG1", solo: true }]);
+		expect(container.querySelector(".katex")).toBeNull();
+		unmount();
+		const plain = render(<Markdown text={"$$IMG1$$"} />);
+		await waitFor(() =>
+			expect(plain.container.querySelector(".katex")).not.toBeNull(),
+		);
+	});
+
+	it("自定义 scheme 穿过清洗与 urlTransform，javascript: 仍被剥掉；没有能力时 oryn:// 照旧剥掉", () => {
+		const { container, unmount } = render(
+			<Markdown
+				embeds={FAKE}
+				text={
+					"[t](oryn://thread/self) [i](issue://12) [f](file:///tmp/a.txt) [x](javascript:alert(1)) [v](vbscript:x)"
+				}
+			/>,
+		);
+		const hrefs = [...container.querySelectorAll("a")].map((a) =>
+			a.getAttribute("href"),
+		);
+		expect(hrefs.slice(0, 3)).toEqual([
+			"oryn://thread/self",
+			"issue://12",
+			"file:///tmp/a.txt",
+		]);
+		expect(hrefs.slice(3).some((h) => h?.includes("script"))).toBe(false);
+		unmount();
+		const plain = render(<Markdown text={"[t](oryn://thread/self)"} />);
+		expect(plain.container.querySelector("a")?.getAttribute("href")).not.toBe(
+			"oryn://thread/self",
+		);
+	});
+
+	it("images={false} 时整个能力不启用：引用不交给 embeds", () => {
+		render(
+			<Markdown embeds={FAKE} images={false} text={"[a](src/a.ts) $$IMG1$$"} />,
+		);
+		expect(refs()).toEqual([]);
+	});
+
+	it("流式中：末段的引用标 live，未闭合的令牌尾巴先藏起", () => {
+		const { container } = render(
+			<Markdown embeds={FAKE} streaming text={"见 [a](a.md) 和 $$IM"} />,
+		);
+		expect(screen.getByTestId("ref").dataset.live).toBe("true");
+		expect(container.textContent).not.toContain("$$IM");
 	});
 });

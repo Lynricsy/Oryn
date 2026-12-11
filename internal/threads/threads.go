@@ -1185,6 +1185,9 @@ func (s *Service) Entries(ctx context.Context, id string, after int64, limit int
 	for _, e := range rows {
 		page.Entries = append(page.Entries, entryFromDB(e))
 	}
+	if err := withEmbeds(ctx, s.st.Q, id, page.Entries); err != nil {
+		return EntryPage{}, err
+	}
 	return page, nil
 }
 
@@ -1214,6 +1217,9 @@ func (s *Service) EntriesBefore(ctx context.Context, id string, before int64, li
 	page.Entries = make([]Entry, len(rows))
 	for i, e := range rows {
 		page.Entries[len(rows)-1-i] = entryFromDB(e)
+	}
+	if err := withEmbeds(ctx, s.st.Q, id, page.Entries); err != nil {
+		return EntryPage{}, err
 	}
 	return page, nil
 }
@@ -1321,9 +1327,10 @@ func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf 
 	return out, nil
 }
 
-// EntriesRange 返回 after < seq ≤ upTo 的条目（WS 订阅补发用）。
+// EntriesRange 返回 after < seq ≤ upTo 的条目（WS 订阅补发用），消息条目带上登记的快照。
 func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64, limit int) ([]Entry, error) {
-	rows, err := s.st.Reader().ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
+	rq := s.st.Reader()
+	rows, err := rq.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -1333,6 +1340,9 @@ func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64
 			break
 		}
 		out = append(out, entryFromDB(e))
+	}
+	if err := withEmbeds(ctx, rq, id, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

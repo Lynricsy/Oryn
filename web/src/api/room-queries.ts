@@ -1,9 +1,11 @@
 /**
- * 群聊房间（M46）的查询与写入：房间列表与单个房间、房间的行（从新到旧按 seq 分页）、建 / 改 / 归档 / 成员 / 发言 / 已读。
- * - 实时：`rooms.changed {roomId?}` 让该房间（及列表）失效，房间页开着时连行一起重拉（卡片帖状态、在忙都随之更新）；
+ * 群聊房间（M46）的查询与写入：房间列表与单个房间、房间的行（从新到旧按 seq 分页）、建 / 改 / 归档 / 成员 / 发言 / 已读、
+ * 共享白板（当前版本、保留的版本、整体改写、恢复旧版）。
+ * - 实时：`rooms.changed {roomId?}` 让该房间（及列表）失效，房间页开着时连行与白板一起重拉（卡片帖状态、在忙、白板版本都随之更新）；
  *   `room.message {roomId, seq}` 按 seq 补拉：已加载了该房间最新的行时只取缺的那几行并入首页，接不上（缺口太大、还没加载）
  *   才让行查询失效；房间列表（最新一行、未读）一并失效。WS 每次（重新）连上都以 null 通知，全部房间查询失效。
  * - 主人发言成功后把返回的行直接并入首页（`room.message` 推送之外的兜底，推送到时按 seq 去重）。
+ * - 白板写成功后用返回的版本更新白板缓存与房间的 `boardVersion`，版本列表、房间与列表失效。
  */
 import {
 	type InfiniteData,
@@ -15,12 +17,13 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { api, type Schemas, unwrap } from "./client";
+import { ApiError, api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
 
 export type Room = Schemas["Room"];
 export type RoomMember = Schemas["RoomMember"];
 export type RoomMessage = Schemas["RoomMessage"];
+export type RoomBoard = Schemas["RoomBoard"];
 type RoomMessagePage = Schemas["RoomMessagePage"];
 type MessagesData = InfiniteData<RoomMessagePage, number | undefined>;
 
@@ -32,6 +35,8 @@ export const ROOM_NAME_MAX = 72;
 export const ROOM_TOPIC_MAX = 280;
 /** 每页行数（服务端上限 500）。 */
 export const ROOM_MESSAGES_PAGE = 100;
+/** 白板正文（去首尾空白后）的字符数上限（同服务端）。 */
+export const ROOM_BOARD_MAX = 4000;
 
 export const roomKeys = {
 	/** 前缀：全部房间查询 */
@@ -42,6 +47,8 @@ export const roomKeys = {
 	list: (archived: boolean) => ["rooms", "list", archived] as const,
 	room: (id: string) => ["rooms", "room", id] as const,
 	messages: (id: string) => ["rooms", "messages", id] as const,
+	board: (id: string) => ["rooms", "board", id] as const,
+	boardVersions: (id: string) => ["rooms", "boardVersions", id] as const,
 };
 
 /** 房间列表：最近活跃的在前；`archived` 时只列已归档的。 */
@@ -309,6 +316,91 @@ export async function markRoomRead(
 	});
 }
 
+/** 白板（当前版本；从没写过时 `version` 为 0、正文为空）。 */
+export function useRoomBoard(id: string) {
+	return useQuery({
+		queryKey: roomKeys.board(id),
+		enabled: Boolean(id),
+		staleTime: 30_000,
+		queryFn: () =>
+			unwrap(api.GET("/api/v1/rooms/{id}/board", { params: { path: { id } } })),
+	});
+}
+
+/** 白板保留的版本（至多 20 版，含当前版本，从新到旧）；看历史时才取。 */
+export function useRoomBoardVersions(id: string, enabled: boolean) {
+	return useQuery({
+		queryKey: roomKeys.boardVersions(id),
+		enabled: Boolean(id) && enabled,
+		staleTime: 30_000,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/rooms/{id}/board/versions", {
+					params: { path: { id } },
+				}),
+			),
+	});
+}
+
+/** 写白板（改写或恢复）成功：返回的版本写进白板缓存、房间的 `boardVersion` 跟上；版本列表、房间与列表失效。 */
+function boardWritten(qc: QueryClient, id: string, board: RoomBoard): void {
+	qc.setQueryData(roomKeys.board(id), board);
+	const room = qc.getQueryData<Room>(roomKeys.room(id));
+	if (room && room.boardVersion !== board.version)
+		putRoom(qc, { ...room, boardVersion: board.version });
+	void qc.invalidateQueries({ queryKey: roomKeys.boardVersions(id) });
+	void qc.invalidateQueries({ queryKey: roomKeys.room(id) });
+	void qc.invalidateQueries({ queryKey: roomKeys.lists });
+}
+
+/** 白板写入失败：冲突（别人先改了）时重拉白板与版本列表，好让主人基于最新版继续。 */
+function boardWriteFailed(qc: QueryClient, id: string, err: unknown): void {
+	if (!isBoardConflict(err)) return;
+	void qc.invalidateQueries({ queryKey: roomKeys.board(id) });
+	void qc.invalidateQueries({ queryKey: roomKeys.boardVersions(id) });
+}
+
+/** 409 `board_conflict`：白板在 `baseVersion` 之后又被改过。 */
+export function isBoardConflict(err: unknown): boolean {
+	return (
+		err instanceof ApiError &&
+		err.status === 409 &&
+		err.code === "board_conflict"
+	);
+}
+
+/** 主人整体改写白板（`baseVersion` 是开始编辑时看到的版本）。 */
+export function usePutRoomBoard(id: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (body: Schemas["RoomBoardInput"]) =>
+			unwrap(
+				api.PUT("/api/v1/rooms/{id}/board", {
+					params: { path: { id } },
+					body,
+				}),
+			),
+		onSuccess: (board) => boardWritten(qc, id, board),
+		onError: (err) => boardWriteFailed(qc, id, err),
+	});
+}
+
+/** 把白板恢复为某个保留的旧版本（作为新的一版；`baseVersion` 是当前版本）。 */
+export function useRestoreRoomBoard(id: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (body: Schemas["RoomBoardRestore"]) =>
+			unwrap(
+				api.POST("/api/v1/rooms/{id}/board/restore", {
+					params: { path: { id } },
+					body,
+				}),
+			),
+		onSuccess: (board) => boardWritten(qc, id, board),
+		onError: (err) => boardWriteFailed(qc, id, err),
+	});
+}
+
 /** 房间查询与服务端对账（见文件头）。在应用壳里调用一次。 */
 export function useRealtimeRoomsSync(
 	client: Pick<RealtimeClient, "onRoomsChanged" | "onRoomMessage"> = realtime,
@@ -323,6 +415,10 @@ export function useRealtimeRoomsSync(
 			invalidateRealtime(qc, client, { queryKey: roomKeys.room(roomId) });
 			invalidateRealtime(qc, client, { queryKey: roomKeys.lists });
 			invalidateRealtime(qc, client, { queryKey: roomKeys.messages(roomId) });
+			invalidateRealtime(qc, client, { queryKey: roomKeys.board(roomId) });
+			invalidateRealtime(qc, client, {
+				queryKey: roomKeys.boardVersions(roomId),
+			});
 		});
 		const offMessage = client.onRoomMessage((roomId, seq) => {
 			void catchUpRoom(qc, roomId, seq);

@@ -121,7 +121,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands")
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads")
+	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
+	set("threads", opRead, none, "resolveThreadRefs")
 	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
@@ -230,6 +232,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("rooms", opDeny, deny(denyNative("read_room")), "listRoomMessages")
 	set("rooms", opDeny, deny(denyNative("say_in_room")), "postRoomMessage")
 	set("rooms", opDeny, deny("the read mark is the owner's own"), "markRoomRead")
+	set("rooms", opDeny, deny(denyNative("read_room (its first page includes the board)")), "getRoomBoard", "listRoomBoardVersions")
+	set("rooms", opDeny, deny(denyNative("update_room_board")), "putRoomBoard")
+	set("rooms", opDeny, deny("only the owner restores an earlier board version, in Oryn"), "restoreRoomBoard")
 	// M44 电脑绑定：读与暂停同 assistant/computer；唤醒走 computer_status；重置与改绑只有主人能做
 	set("assistant", opRead, none, "getBotComputer")
 	// M48：这个 Bot 能碰到什么是主人视角的汇总（设置 → Bots）；Bot 要知道自己的能力看系统提示词与工具表

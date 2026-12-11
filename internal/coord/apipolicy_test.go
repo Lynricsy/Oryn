@@ -75,8 +75,8 @@ func TestAPIPolicyComplete(t *testing.T) {
 		switch {
 		case rt.Method == "GET" && p.Class != opRead:
 			t.Errorf("%s: GET 只能是 read 或 deny", op)
-		case rt.Method != "GET" && p.Class == opRead && op != "previewSchedule":
-			t.Errorf("%s: 非 GET 的 read 只能是 previewSchedule", op)
+		case rt.Method != "GET" && p.Class == opRead && op != "previewSchedule" && op != "resolveThreadRefs":
+			t.Errorf("%s: 非 GET 的 read 只能是 previewSchedule 与 resolveThreadRefs", op)
 		case rt.Method == "DELETE" && p.Class == opRead:
 			t.Errorf("%s: DELETE 不能是 read", op)
 		}
@@ -96,7 +96,7 @@ func TestAPIPolicyComplete(t *testing.T) {
 			t.Errorf("%s: ConfirmWhen 只用于 write 且必须有 ConfirmNote", op)
 		}
 	}
-	want := map[opClass]int{opRead: 166, opWrite: 94, opConfirm: 76, opDeny: 213}
+	want := map[opClass]int{opRead: 168, opWrite: 94, opConfirm: 76, opDeny: 217}
 	for c, n := range want {
 		if counts[c] != n {
 			t.Errorf("%s 数量 = %d, want %d", c, counts[c], n)

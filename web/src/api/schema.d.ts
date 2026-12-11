@@ -1508,6 +1508,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/mentionable-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+         * @description 与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
+         *     全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+         *     其它 Bot 列它派出的。都不含已归档的线程与协调对话。先按 `q` 过滤标题、按最近活动排序（新的在前，不看置顶），
+         *     再取前 100 条，所以再旧的线程也能按标题搜到。不唤醒任何 orb。
+         */
+        get: operations["listMentionableThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/attachments": {
         parameters: {
             query?: never;
@@ -1521,6 +1546,30 @@ export interface paths {
         get: operations["listThreadAttachments"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/refs/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+         * @description Web 渲染助手正文里的 `oryn://<kind>/<id>` 时调用，结果与请求按位置一一对应。规则按**该线程**：
+         *     `thread/self`、`project/current` 是别名；密钥沿用对话密钥的解析优先级（线程级 → 本项目 → 全局）与不可信线程规则；
+         *     不存在、无权、kind 不认得或 id 不合法一律 `status = unavailable`，不区分。只读，不改任何状态。
+         */
+        post: operations["resolveThreadRefs"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5793,6 +5842,82 @@ export interface paths {
          * @description 推进了才广播 `rooms.changed`。不存在 → 404 `not_found`。
          */
         post: operations["markRoomRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+         * @description 已归档的房间也能读。不存在 → 404 `not_found`。
+         */
+        get: operations["getRoomBoard"];
+        /**
+         * 主人整体改写白板
+         * @description 正文去首尾空白后 0–4000 个字符（空即清空）；`baseVersion` 是改之前看到的版本。正文与当前相同时原样返回，
+         *     不产生新版本。白板已被改过（当前版本不是 `baseVersion`）→ 409 `board_conflict`；已归档 → 409 `room_archived`；
+         *     超长 → 400 `invalid_request`；不存在 → 404 `not_found`。成功后写一条系统行，广播 `rooms.changed` 与 `room.message`。
+         *     改白板不唤醒任何成员。
+         */
+        put: operations["putRoomBoard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/board/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+         * @description 不存在 → 404 `not_found`。
+         */
+        get: operations["listRoomBoardVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/board/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把白板恢复为某个旧版本的正文（作为新的一版）
+         * @description `version` 须是仍保留的版本（否则 404 `not_found`）；与当前正文相同时原样返回。冲突、归档与通知同 `putRoomBoard`。
+         */
+        post: operations["restoreRoomBoard"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11228,6 +11353,10 @@ export interface components {
             /** @description 第一处来源取自的线程；没有记录时省略 */
             fromThreadId?: components["schemas"]["ThreadId"];
         };
+        MentionableThreadList: {
+            /** @description 新的在前；标题、状态等取线程索引 */
+            threadIds: components["schemas"]["ThreadId"][];
+        };
         AgentAvatarList: {
             /** @description 先内置（固定顺序），再自定义（按名字），最后遗留项（按名字） */
             agents: components["schemas"]["AgentAvatar"][];
@@ -13363,6 +13492,11 @@ export interface components {
              * @description 主人读到的行号
              */
             ownerReadSeq: number;
+            /**
+             * Format: int64
+             * @description 白板的当前版本；0 = 从没写过
+             */
+            boardVersion: number;
             /** @description 归档时刻；省略 = 未归档 */
             archivedAt?: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -13451,6 +13585,54 @@ export interface components {
             audience?: components["schemas"]["RoomAudience"];
             card?: components["schemas"]["RoomCard"];
             createdAt: components["schemas"]["TimestampMs"];
+        };
+        /** @description 房间白板的一个版本：主人与成员 Bot 共同维护的 Markdown（结论、分工、待办） */
+        RoomBoard: {
+            /**
+             * Format: int64
+             * @description 版本号，房间内从 1 递增；0 = 从没写过（其余字段省略、正文为空）
+             */
+            version: number;
+            /** @description 正文（Markdown，至多 4000 个字符；空 = 清空了） */
+            text: string;
+            /**
+             * @description 写这一版的是主人还是成员 Bot
+             * @enum {string}
+             */
+            authorKind?: "owner" | "bot";
+            /** @description 写这一版的 Bot；主人写的省略 */
+            botId?: components["schemas"]["BotId"];
+            /**
+             * Format: int64
+             * @description 这一版是主人从哪一版恢复的；不是恢复的省略
+             */
+            restoredFrom?: number;
+            updatedAt?: components["schemas"]["TimestampMs"];
+        };
+        RoomBoardInput: {
+            /** @description 新的正文（去首尾空白后 0–4000 个字符，空即清空） */
+            text: string;
+            /**
+             * Format: int64
+             * @description 改之前看到的版本；与当前版本不一致 → 409 `board_conflict`
+             */
+            baseVersion: number;
+        };
+        RoomBoardRestore: {
+            /**
+             * Format: int64
+             * @description 要恢复的旧版本
+             */
+            version: number;
+            /**
+             * Format: int64
+             * @description 恢复之前看到的当前版本
+             */
+            baseVersion: number;
+        };
+        RoomBoardVersionList: {
+            /** @description 从新到旧，至多 20 版（含当前版本） */
+            items: components["schemas"]["RoomBoard"][];
         };
         /** @description 一行的受众（审计用）；判官跑完后补写 */
         RoomAudience: {
@@ -14641,6 +14823,52 @@ export interface components {
             /** @description 行内 `timestamp` 换算的毫秒；无则省略 */
             ts?: components["schemas"]["TimestampMs"];
             payload: components["schemas"]["OmpFrame"];
+            /** @description 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略 */
+            embeds?: components["schemas"]["EntryEmbed"][];
+        };
+        /**
+         * @description 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+         *     Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
+         */
+        EntryEmbed: {
+            /** @description CommonMark 链接目的地的值（同 mdast `image.url`）：去掉 `<…>`、处理反斜杠转义与字符引用；不做百分号解码，不去 `?query` / `#fragment` */
+            target: string;
+            sha256: string;
+            /**
+             * Format: int64
+             * @description 字节数（≤ 100 MiB）
+             */
+            size: number;
+            /** @description 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac） */
+            mime: string;
+        };
+        ThreadRefsResolveRequest: {
+            /** @description `oryn://<kind>/<id>[?v=N]` 原文 */
+            refs: string[];
+        };
+        ThreadRefsResolveResult: {
+            refs: components["schemas"]["ThreadRef"][];
+        };
+        /** @description 一个 `oryn://` 引用的解析结果；`title` / `detail` 来自控制面数据（可能是 agent 或主人写的不可信文本） */
+        ThreadRef: {
+            /** @description 请求里的原文 */
+            ref: string;
+            /** @description `thread` / `artifact` / `secret` / `project` / `box` / `item` / `model`；不认得的原样返回 */
+            kind: string;
+            /** @enum {string} */
+            status: "ok" | "unavailable";
+            /** @description 规范 id（别名解析后的线程 / 项目 id、artifact id、密钥 id、box 名、事项编号、模型 selector） */
+            id?: string;
+            /** @description 显示名（线程标题、artifact 标题、密钥 label 或 id、项目名、box 名、事项标题、模型名） */
+            title?: string;
+            /** @description 次要信息（artifact 的 kind 与版本、密钥作用域、项目仓库、box 状态、模型 provider 等） */
+            detail?: string;
+            /** @description 状态（线程 ThreadState、box 状态、事项状态）；没有时省略 */
+            state?: string;
+            /** @description 站内路由（`/t/<id>`、`/artifacts/<id>`、`/projects/<id>`、`/boxes/<name>`、`/items/<n>`）；没有时省略 */
+            href?: string;
+            /** @description artifact 的版本（请求带 `?v=` 时为该版本，否则为最新） */
+            version?: number;
         };
         EntryPage: {
             entries: components["schemas"]["Entry"][];
@@ -18085,7 +18313,7 @@ export interface components {
          *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -18193,6 +18421,19 @@ export interface components {
             /** Format: int64 */
             endOffset: number;
             lines: string[];
+            /**
+             * @description M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+             *     `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
+             */
+            embeds?: components["schemas"]["LinkCtlEntryEmbed"][];
+        };
+        LinkCtlEntryEmbed: {
+            line: number;
+            target: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            mime: string;
         };
         /** @description `accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发 */
         LinkCtlEntriesAppendResult: {
@@ -19116,6 +19357,28 @@ export interface components {
             updatedAt: number;
             /** @description 线程在 Web 上的地址（`<public_url>/t/<id>`） */
             url: string;
+        };
+        /**
+         * @description M51 orbd→orynd 请求：列出调用方线程可以在回复里引用的控制面对象（`oryn://<kind>/<id>`），由 Core 扩展命令 `list_refs`
+         *     与 orb 内 `oryn refs` 发出；orbd.sock 与 runner.sock 都提供。每类至多 100 项。密钥只给 id 与 label，永不含值；
+         *     不可信线程只列它里面粘贴的线程级密钥。
+         */
+        LinkCtlRefsListParams: {
+            /** @description 调用方线程 */
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 只列这一类（`thread` / `project` / `artifact` / `secret` / `box` / `model`）；省略 = 全部 */
+            kind?: string;
+        };
+        LinkCtlRefsListResult: {
+            items: components["schemas"]["LinkCtlRefItem"][];
+        };
+        /** @description `refs.list` 的一项；`title` / `detail` 是不可信文本 */
+        LinkCtlRefItem: {
+            /** @description 可直接写进回复的地址，如 `oryn://thread/T-…` */
+            ref: string;
+            kind: string;
+            title: string;
+            detail?: string;
         };
         /** @description `schedule.get` / `schedule.delete` 的参数（M9）：只作用于调用方线程自己的线程内定时；结果分别为 `LinkCtlScheduleResult` / `LinkCtlOkResult` */
         LinkCtlScheduleParams: {
@@ -21652,6 +21915,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMentionableThreads: {
+        parameters: {
+            query?: {
+                /** @description 标题须包含的文字（不区分大小写）；省略或空 = 不过滤 */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 线程 id */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionableThreadList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listThreadAttachments: {
         parameters: {
             query?: never;
@@ -21670,6 +21959,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttachmentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveThreadRefs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadRefsResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description 解析结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadRefsResolveResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -27845,6 +28161,110 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRoomBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前白板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putRoomBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomBoardInput"];
+            };
+        };
+        responses: {
+            /** @description 改后的白板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoard"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRoomBoardVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoardVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreRoomBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomBoardRestore"];
+            };
+        };
+        responses: {
+            /** @description 恢复后的白板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomBoard"];
+                };
             };
             default: components["responses"]["Error"];
         };

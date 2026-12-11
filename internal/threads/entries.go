@@ -129,6 +129,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		entry  Entry
 		// user：主会话文件里新写入、落在活动分支上的 role = user 条目（交给 MessageObserver）
 		user bool
+		// embeds：推送前要查出该条目登记的快照（带了 embeds 的助手消息，或重发的助手消息——库里可能有首次的快照）
+		embeds bool
 	}
 	var out []ingested
 	main := isMainFile(p.File)
@@ -141,18 +143,29 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var lastMsg, lastPrompt *int64
 	var rev int64
 	// 先在写事务外解析 JSON 与扫描 blob 引用，缩短 SQLite 写锁持有时间。
+	// embeds（M51）先校验、按行分组，只有解析成功的助手消息行可以带；lineEmbeds 与 parsed 按下标对齐（没有任何快照时为 nil）。
+	byLine := embedsByLine(p.Embeds, len(p.Lines))
 	parsed := make([]ParsedEntry, 0, len(p.Lines))
-	for _, line := range p.Lines {
+	var lineEmbeds [][]apigen.EntryEmbed
+	for i, line := range p.Lines {
 		pe, err := ParseLine(line)
 		if err != nil {
 			slog.Warn("threads: 跳过无法解析的会话行", "thread", t.id, "file", p.File, "err", err)
 			continue
 		}
 		parsed = append(parsed, pe)
+		if es := byLine[i]; len(es) > 0 && pe.Assistant {
+			if lineEmbeds == nil {
+				lineEmbeds = make([][]apigen.EntryEmbed, len(p.Lines))
+			}
+			lineEmbeds[len(parsed)-1] = es
+		}
 	}
+	var embedBlobs []string
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		out, leaf, titled, lastMsg, lastPrompt, leafJumped, jumped, rev = nil, t.leaf, false, nil, nil, false, nil, 0
-		for _, pe := range parsed {
+		embedBlobs = nil
+		for i, pe := range parsed {
 			var old []byte
 			if resetting {
 				if e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: t.id, File: p.File, EntryID: pe.EntryID}); err == nil {
@@ -166,6 +179,27 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				return err
 			}
 			isNew := seq > prevLast
+			var embeds []apigen.EntryEmbed
+			if lineEmbeds != nil {
+				embeds = lineEmbeds[i]
+			}
+			// 快照先于「内容未变就跳过」写入：旧 orbd 入库过的条目在 reset 重发时也能补上快照；已有的不覆盖（第一次为准）。
+			// 新登记的 sha 同一事务登记到线程上（线程删除前不回收），提交后与正文里的 blob 引用一起拉取
+			for _, e := range embeds {
+				n, err := q.InsertEntryEmbed(ctx, db.InsertEntryEmbedParams{
+					ThreadID: t.id, EntryID: pe.EntryID, Target: e.Target, Sha256: e.Sha256, Size: e.Size, Mime: e.Mime, CreatedAt: now,
+				})
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					continue
+				}
+				if err := q.InsertBlobRef(ctx, db.InsertBlobRefParams{Sha256: e.Sha256, ThreadID: t.id}); err != nil {
+					return err
+				}
+				embedBlobs = append(embedBlobs, e.Sha256)
+			}
 			if !isNew && old != nil && string(old) == string(pe.Payload) {
 				continue
 			}
@@ -190,7 +224,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			out = append(out, ingested{parsed: pe, entry: Entry{
 				Seq: seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload,
-			}, user: main && isNew && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__")})
+			}, user: main && isNew && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__"),
+				embeds: pe.Assistant && (len(embeds) > 0 || !isNew)})
 			if !main {
 				continue
 			}
@@ -255,6 +290,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 
 	var blobs []string
 	var msgs []UserMessage
+	var embedIDs []string
 	entries := make([]Entry, 0, len(out))
 	for _, in := range out {
 		entries = append(entries, in.entry)
@@ -262,11 +298,25 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			t.lastSeq = in.entry.Seq
 		}
 		blobs = append(blobs, in.parsed.BlobRefs...)
+		if in.embeds {
+			embedIDs = append(embedIDs, in.entry.EntryID)
+		}
 		if main {
 			t.live.ApplyEntry(in.entry.EntryID, in.parsed.Type, in.parsed.Payload)
 		}
 		if in.user {
 			msgs = appendUserMessage(msgs, in.entry, *in.parsed.TurnTS, now)
+		}
+	}
+	blobs = append(blobs, embedBlobs...)
+	// 推送的条目带上库里登记的快照（第一次为准，不一定是本批上报的）；查不到只记日志，条目照常推送，客户端回落到活读
+	if by, err := EmbedsOf(ctx, s.st.Q, t.id, embedIDs); err != nil {
+		slog.Warn("threads: 读取条目快照失败", "thread", t.id, "err", err)
+	} else if len(by) > 0 {
+		for i := range entries {
+			if entries[i].Type == "message" {
+				entries[i].Embeds = by[entries[i].EntryID]
+			}
 		}
 	}
 	// 先登记缺失 blob 的拉取，再推送条目：客户端收到条目后立即请求的 GET blobs/{sha} 能等到在途的拉取

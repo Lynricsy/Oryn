@@ -607,6 +607,16 @@ type EntryCursor struct {
 	ByteOffset int64  `json:"byteOffset"`
 }
 
+type EntryEmbed struct {
+	ThreadID  string `json:"threadId"`
+	EntryID   string `json:"entryId"`
+	Target    string `json:"target"`
+	Sha256    string `json:"sha256"`
+	Size      int64  `json:"size"`
+	Mime      string `json:"mime"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type GateRecipient struct {
 	BotID       string `json:"botId"`
 	Address     string `json:"address"`
@@ -1615,6 +1625,18 @@ type Room struct {
 	TriggerID         *string `json:"triggerId"`
 	TriggerPosts      int64   `json:"triggerPosts"`
 	TriggerDispatches int64   `json:"triggerDispatches"`
+	BoardVersion      int64   `json:"boardVersion"`
+}
+
+type RoomBoardVersion struct {
+	RoomID       string  `json:"roomId"`
+	Version      int64   `json:"version"`
+	Text         string  `json:"text"`
+	AuthorKind   string  `json:"authorKind"`
+	BotID        *string `json:"botId"`
+	TurnKey      *string `json:"turnKey"`
+	RestoredFrom *int64  `json:"restoredFrom"`
+	CreatedAt    int64   `json:"createdAt"`
 }
 
 type RoomMember struct {
@@ -1631,6 +1653,7 @@ type RoomMember struct {
 	RunningTag        *string `json:"runningTag"`
 	RunningSince      *int64  `json:"runningSince"`
 	SeenThrough       int64   `json:"seenThrough"`
+	BoardShown        int64   `json:"boardShown"`
 }
 
 type RoomMessage struct {
@@ -1986,6 +2009,12 @@ type ThreadIssue struct {
 type ThreadLabel struct {
 	ThreadID string `json:"threadId"`
 	Label    string `json:"label"`
+}
+
+type ThreadMention struct {
+	ThreadID  string `json:"threadId"`
+	TargetID  string `json:"targetId"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 type ThreadPull struct {

@@ -261,6 +261,12 @@ export class MockBoxes {
 		if (this.isBoxOrb(orbId)) this.deps.changed();
 	}
 
+	/** M51 `refs/resolve` 的 mock：box 名与期望状态；不存在时 undefined。 */
+	refInfo(name: string): { name: string; desired: string } | undefined {
+		const box = this.find(name);
+		return box ? { name: box.name, desired: box.desired } : undefined;
+	}
+
 	async handle(
 		req: Request,
 		p: string,

@@ -20,6 +20,7 @@
  */
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
+import { PRIMARY_BOT_ID } from "../lib/bots";
 import {
 	DESKTOP_ASK_DONE,
 	DESKTOP_ASK_SKIP,
@@ -50,7 +51,9 @@ import { MockBoxes } from "./boxes";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockDesktop } from "./desktop";
+import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
 import {
+	ARTIFACT_IDS,
 	assistant,
 	buildM9Transcripts,
 	buildM11bTranscripts,
@@ -1274,6 +1277,13 @@ export class MockServer {
 			);
 		this.entries.set(MAIN_THREAD, buildMainTranscript());
 		const zoo = buildToolZooTranscript();
+		// M51 内嵌与引用的演示回合接在工具样例之后
+		zoo.push(
+			...embedDemoEntries(zoo.at(-1), {
+				mainThread: MAIN_THREAD,
+				artifact: ARTIFACT_IDS.web,
+			}),
+		);
 		this.entries.set(TOOL_ZOO_THREAD, zoo);
 		for (const [id, list] of Object.entries({
 			...buildM9Transcripts(),
@@ -1701,9 +1711,17 @@ export class MockServer {
 					leafEntryId: scope.leaf,
 				});
 			}
-			// mock 的转录图片都是内联 base64，没有 blob 存储
-			if (pub[2])
-				return publicJson({ code: "not_found", message: "blob" }, 404);
+			// mock 的转录图片都是内联 base64；blob 只有 M51 的演示快照，且须登记在分享范围内的条目里
+			if (pub[2]) {
+				const sha = pub[2].slice("blobs/".length);
+				const shared = scope.entries.some((e) =>
+					e.embeds?.some((x) => x.sha256 === sha),
+				);
+				return (
+					(shared && embedBlobResponse(sha)) ||
+					publicJson({ code: "not_found", message: "blob" }, 404)
+				);
+			}
 			const attachments = [...this.attachments.values()]
 				.map((a) => a.meta)
 				.filter(
@@ -2372,6 +2390,49 @@ export class MockServer {
 			}
 			return json(this.agentAvatarList());
 		}
+		// 输入框 `@` 线程作用域的候选（同 orynd `listMentionableThreads`）：工作线程列亲属、同项目、同 Space 的（双方有一边在
+		// 全自动 orb 上时只列亲属，runner 线程不列）；Space 协调对话列本 Space 的非 runner 线程；主 Bot 列全部，其它 Bot 列它派出的
+		const mentionable = p.match(/^threads\/([^/]+)\/mentionable-threads$/);
+		if (mentionable && m === "GET") {
+			const self = this.threads.get(decodeURIComponent(mentionable[1] ?? ""));
+			if (!self) return json({ code: "not_found", message: "线程不存在" }, 404);
+			const kind = self.kind ?? "work";
+			const auto = (t: Thread) =>
+				!!t.orbId && this.orbs.get(t.orbId)?.automation === true;
+			const allowed = (t: Thread): boolean => {
+				if (kind === "assistant")
+					return (
+						(self.botId ?? PRIMARY_BOT_ID) === PRIMARY_BOT_ID ||
+						t.originBotId === self.botId
+					);
+				if (t.cwd) return false;
+				if (kind === "space")
+					return !!self.spaceId && t.spaceId === self.spaceId;
+				if (t.parentThreadId === self.id || self.parentThreadId === t.id)
+					return true;
+				if (auto(self) || auto(t)) return false;
+				return (
+					(!!self.projectId && t.projectId === self.projectId) ||
+					(!!self.spaceId && t.spaceId === self.spaceId)
+				);
+			};
+			const at = (t: Thread) => t.lastMessageAt ?? t.updatedAt;
+			// 同 orynd：先按标题过滤、按最近活动排序（不看置顶），再取前 100 条
+			const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+			const threadIds = [...this.threads.values()]
+				.filter(
+					(t) =>
+						t.id !== self.id &&
+						(t.kind ?? "work") === "work" &&
+						!t.archivedAt &&
+						(!q || t.title.toLowerCase().includes(q)) &&
+						allowed(t),
+				)
+				.sort((a, b) => at(b) - at(a))
+				.slice(0, 100)
+				.map((t) => t.id);
+			return json({ threadIds } satisfies Schemas["MentionableThreadList"]);
+		}
 		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
 		if (p === "slash-commands" && m === "GET")
 			return json({
@@ -2847,6 +2908,32 @@ export class MockServer {
 			}
 			return res;
 		}
+		const refsMatch = /^threads\/([^/]+)\/refs\/resolve$/.exec(p);
+		if (refsMatch && m === "POST") {
+			const tid = refsMatch[1] ?? "";
+			if (!this.threads.has(tid))
+				return json({ code: "not_found", message: "thread" }, 404);
+			const b = await body();
+			const refs = Array.isArray(b.refs)
+				? b.refs.filter((r): r is string => typeof r === "string")
+				: [];
+			if (refs.length === 0 || refs.length > 100)
+				return json({ code: "invalid_request", message: "refs" }, 400);
+			return json({
+				refs: resolveMockRefs(tid, refs, {
+					threads: this.threads,
+					projects: this.projects,
+					artifact: (id) => this.artifacts.lookup(id),
+					box: (name) => this.boxes.refInfo(name),
+				}),
+			});
+		}
+		const blobMatch = /^blobs\/([0-9a-f]{64})$/.exec(p);
+		if (blobMatch && m === "GET")
+			return (
+				embedBlobResponse(blobMatch[1] ?? "") ??
+				json({ code: "not_found", message: "blob" }, 404)
+			);
 		const entriesMatch = /^threads\/([^/]+)\/entries$/.exec(p);
 		if (entriesMatch && m === "GET") {
 			const list = this.entries.get(entriesMatch[1] ?? "");

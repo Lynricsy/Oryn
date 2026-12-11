@@ -577,7 +577,7 @@
 		"scope": {
 			"files": "Files",
 			"models": "Models",
-			"chat": "Chat",
+			"chat": "Threads",
 			"git": "Git",
 			"mcp": "MCP",
 			"ssh": "SSH",
@@ -585,6 +585,8 @@
 		},
 		"loading": "Searching…",
 		"empty": "No matches",
+		"noThreads": "No threads to mention here yet",
+		"noMcpResources": "No connected MCP server offers resources (@mcp references resources, not tools)",
 		"noSecrets": "No saved secrets yet",
 		"needsThread": "Available once you are in a thread",
 		"homeHint": "Files, models and more are available in a thread; press Tab for Secrets",
@@ -9698,6 +9700,39 @@
 			},
 			"open": "Confirm in your chat with {{name}}",
 			"readOnly": "Answer it in the private chat; nothing said in the room counts as approval."
+		},
+		"board": {
+			"title": "Whiteboard",
+			"open": "Whiteboard",
+			"openVersion": "Whiteboard (v{{n}})",
+			"version": "v{{n}}",
+			"empty": "The whiteboard is empty",
+			"emptyHint": "Note decisions, who does what and to-dos; member Bots can update it too.",
+			"edit": "Edit",
+			"history": "History",
+			"back": "Back to whiteboard",
+			"label": "Whiteboard text",
+			"placeholder": "Note decisions, owners and to-dos in Markdown…",
+			"count": "{{n}} / {{max}}",
+			"tooLong": "{{n}} characters over the limit",
+			"shortcut": "⌘ / Ctrl + Enter to save · Esc to cancel",
+			"updated": "{{name}} · {{time}}",
+			"restoredFrom": "Restored from v{{n}}",
+			"current": "Current",
+			"conflict": "The whiteboard was updated (now v{{n}}). Your draft is still here.",
+			"conflictFetching": "The whiteboard was updated; fetching the latest version…",
+			"loadLatest": "Load latest",
+			"keepDraft": "Continue on latest",
+			"latestPreview": "See the latest version",
+			"restore": "Restore this version",
+			"restoreFailed": "Couldn't restore",
+			"restoreConflict": "The whiteboard just changed and the list was refreshed. Check which version to restore.",
+			"versionsEmpty": "No versions yet",
+			"loadFailed": "Couldn't load the whiteboard",
+			"blank": "(blank)",
+			"showText": "Show v{{n}}",
+			"hideText": "Hide v{{n}}",
+			"archived": "This room is archived; the whiteboard is read-only."
 		}
 	},
 	"proactive": {
@@ -9783,5 +9818,15 @@
 			"restored": "Notes restored; the text before the restore was kept as a version.",
 			"openThread": "Open chat"
 		}
+	},
+	"embed": {
+		"unavailable": "Unavailable",
+		"unavailableAt": "{{path}} (unavailable)",
+		"videoFailed": "Can't play {{name}}",
+		"audioFailed": "Can't play {{name}}",
+		"openInFiles": "Open in Files",
+		"open": "Open",
+		"download": "Download",
+		"refUnavailable": "Doesn't exist or you can't view it"
 	}
 }

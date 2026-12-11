@@ -6,6 +6,7 @@
  * 识别规则与 Core 一致：
  * - 密钥 `@s:<id>`：`atoms/parse.ts` 的 `SECRET_MENTION_RE`；
  * - 提及 `agent:// session:// git:// pr:// issue:// mcp:// ssh://`：`atoms/parse.ts` 的 `MENTION_URL_RE` 与 `mentionAtom` 的校验；
+ *   另认 Oryn 的线程提及 `thread://<线程 id>`（Core 不认，标签取线程的现标题）；
  *   `pr://` / `issue://` 另认 Oryn `#` 引用菜单写出的 `[主机/]owner/repo/N`（`RefMenu`）；
  * - 模型 `^<selector>`：`session/model-mention-syntax.ts` 的 `MODEL_MENTION_RE`（Core 只认已知模型；这里没有模型表，
  *   只认 richText 里出现过的选择器，或形如 `provider/id` 的）；
@@ -64,7 +65,10 @@ export interface UserTokenHints {
 const SECRET_RE =
 	/(^|[\s"'`(<=])@s:([a-z0-9][a-z0-9._-]{0,63})(?![a-z0-9._-])/g;
 const MENTION_URL_RE =
-	/(^|[\s"'`(<=])((?:agent|session|git|pr|issue|mcp|ssh):\/\/[^\s"'`()<>\p{Cc}]+)/gu;
+	/(^|[\s"'`(<=])((?:agent|session|thread|git|pr|issue|mcp|ssh):\/\/[^\s"'`()<>\p{Cc}]+)/gu;
+/** Oryn 线程 id（`T-<uuidv7>`），`thread://` 提及的主体 */
+const THREAD_ID_RE =
+	/^T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MODEL_RE = /(^|\s)\^([^\s^]+)(?=\s|$)/g;
 const FILE_RE = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g;
 const FILE_BOUNDARY = /[\s([{<"'`]/;
@@ -89,8 +93,10 @@ function isLocalExecutionDraft(text: string): boolean {
 	return next === undefined || /[ \t\n\r]/.test(next);
 }
 
-type MentionView = Pick<UserToken, "glyph" | "label" | "href"> & {
+export type MentionView = Pick<UserToken, "glyph" | "label" | "href"> & {
 	category: TokenCategory;
+	/** 标签取自当前数据（线程的现标题）：优先于发送时记下的标签 */
+	live?: boolean;
 };
 
 /**
@@ -128,11 +134,12 @@ function refView(
 	};
 }
 
-/** 提及的图标、标签与类别；Core 不认的 URL 返回 null（照常是正文）。 */
-function mentionView(
+/** 提及的图标、标签与类别；Core 不认的 URL 返回 null（照常是正文）。助手正文里的 Core 内部地址（M51）也用它。 */
+export function mentionView(
 	url: string,
 	repo: string | undefined,
 	labels: MentionLabels | undefined,
+	threadTitle: ((id: string) => string | undefined) | undefined,
 ): MentionView | null {
 	const sep = url.indexOf("://");
 	const scheme = url.slice(0, sep);
@@ -159,6 +166,17 @@ function mentionView(
 			return rest.includes("/")
 				? null
 				: { glyph: GLYPH.session, label: rest.slice(0, 8), category: "chat" };
+		case "thread": {
+			// Oryn 的线程提及（Core 不认这个 scheme，由控制面应答 `read thread://`）：标签是线程的现标题，不在索引里时写 id 前缀
+			const id = rest.replace(/\/+$/, "");
+			if (!THREAD_ID_RE.test(id)) return null;
+			// 与输入框占位同一上限（`mentions.ts` 的 28 字）
+			const full = threadTitle?.(id)?.replace(/\s+/g, " ").trim();
+			const title = full && full.length > 28 ? `${full.slice(0, 27)}…` : full;
+			return title
+				? { glyph: GLYPH.session, label: title, category: "chat", live: true }
+				: { glyph: GLYPH.session, label: id.slice(2, 10), category: "chat" };
+		}
 		case "git": {
 			const slash = rest.indexOf("/");
 			const ref = slash === -1 ? "" : rest.slice(slash + 1);
@@ -233,7 +251,7 @@ function humanizeModelId(id: string): string {
  * 模型药丸的标签：显示名（richText 给的 → 模型目录里的 → 由 id 规整的）去掉品牌系列名（`shortModelName`），
  * 再接上选择器末尾的 `:effort` / `:speed`。
  */
-function modelLabel(selector: string, name: string | undefined): string {
+export function modelLabel(selector: string, name: string | undefined): string {
 	const tail = selector.slice(selector.lastIndexOf("/") + 1);
 	const [id = tail, ...modifiers] = tail.split(":");
 	const short = shortModelName(
@@ -251,6 +269,8 @@ export interface UserTokenEnv {
 	modelName?: (selector: string) => string | undefined;
 	/** Git 改动提及的短标签文案（同输入框占位）；缺省英文 */
 	labels?: MentionLabels;
+	/** 线程 id → 现标题（`thread://` 提及的标签）；不在索引里时 undefined */
+	threadTitle?: (id: string) => string | undefined;
 }
 
 /** 认出 `text` 里的全部记号，按位置排序、互不重叠（同 Core：先到先得，同起点取长的）。 */
@@ -298,11 +318,14 @@ export function userTokens(
 	if (!local && text.includes("://"))
 		for (const m of text.matchAll(MENTION_URL_RE)) {
 			const url = (m[2] ?? "").replace(/[.,;:!?]+$/, "");
-			const view = mentionView(url, repo, labels);
-			if (!view) continue;
+			const found = mentionView(url, repo, labels, env.threadTitle);
+			if (!found) continue;
+			const { live, ...view } = found;
 			add(m.index + (m[1] ?? "").length, url, "mention", {
 				...view,
-				label: hints.mentions?.get(url) || sentMentionLabel(url) || view.label,
+				label: live
+					? view.label
+					: hints.mentions?.get(url) || sentMentionLabel(url) || view.label,
 				tone: "mention",
 				title: url,
 			});

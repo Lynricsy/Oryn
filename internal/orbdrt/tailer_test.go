@@ -74,7 +74,7 @@ func TestReadBatchCapsLinesPerBatch(t *testing.T) {
 	var off int64
 	batches, lines := 0, 0
 	for off < size {
-		got, end, blocked, err := readBatch(fh, off)
+		got, end, blocked, err := readBatch(fh, off, nil)
 		require.NoError(t, err)
 		require.Nil(t, blocked)
 		require.NotEmpty(t, got)

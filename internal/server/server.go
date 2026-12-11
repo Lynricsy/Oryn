@@ -58,6 +58,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/realtime"
+	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/rooms"
@@ -921,6 +922,15 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
+	// M51：agent 回复里 `oryn://` 控制面引用的解析（REST）与发现（orb / Runner 的 refs.list，经 coord 校验调用方）。
+	// 没有中央模型目录时 Models 留 nil 接口（不是装着 nil 指针的接口），模型引用一律 unavailable
+	refsCfg := refs.Config{Store: s.Store, Artifacts: s.Artifacts, Boxes: s.Boxes, Threads: s.Coord}
+	if s.API.Auth.ModelCatalog != nil {
+		refsCfg.Models = s.API.Auth.ModelCatalog
+	}
+	refsSvc := refs.New(refsCfg)
+	s.Coord.SetRefs(refsSvc)
+	s.API.Refs = &api.RefsDeps{Service: refsSvc}
 	if s.Portal != nil {
 		s.API.PortalShares = &api.PortalDeps{Service: s.Portal}
 	}

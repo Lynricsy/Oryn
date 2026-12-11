@@ -192,6 +192,74 @@ func (s *Server) MarkRoomRead(w http.ResponseWriter, r *http.Request, id apigen.
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// GetRoomBoard 对应 `GET rooms/{id}/board`：当前白板（从没写过时 version 0）。
+func (s *Server) GetRoomBoard(w http.ResponseWriter, r *http.Request, id apigen.RoomIDPath) {
+	svc, ok := s.roomsSvc(w)
+	if !ok {
+		return
+	}
+	b, err := svc.Board(r.Context(), id)
+	if err != nil {
+		writeRoomErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, roomBoardJSON(b))
+}
+
+// PutRoomBoard 对应 `PUT rooms/{id}/board`：主人整体改写白板（带上看到的版本）。
+func (s *Server) PutRoomBoard(w http.ResponseWriter, r *http.Request, id apigen.RoomIDPath) {
+	svc, ok := s.roomsSvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.RoomBoardInput
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	b, _, err := svc.SetBoard(r.Context(), rooms.SetBoardParams{RoomID: id, Text: req.Text, BaseVersion: req.BaseVersion})
+	if err != nil {
+		writeRoomErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, roomBoardJSON(b))
+}
+
+// ListRoomBoardVersions 对应 `GET rooms/{id}/board/versions`：保留的版本，从新到旧。
+func (s *Server) ListRoomBoardVersions(w http.ResponseWriter, r *http.Request, id apigen.RoomIDPath) {
+	svc, ok := s.roomsSvc(w)
+	if !ok {
+		return
+	}
+	list, err := svc.BoardVersions(r.Context(), id)
+	if err != nil {
+		writeRoomErr(w, r, err)
+		return
+	}
+	out := apigen.RoomBoardVersionList{Items: make([]apigen.RoomBoard, 0, len(list))}
+	for _, b := range list {
+		out.Items = append(out.Items, roomBoardJSON(b))
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// RestoreRoomBoard 对应 `POST rooms/{id}/board/restore`：把旧版本的正文恢复为新的一版。
+func (s *Server) RestoreRoomBoard(w http.ResponseWriter, r *http.Request, id apigen.RoomIDPath) {
+	svc, ok := s.roomsSvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.RoomBoardRestore
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	b, _, err := svc.RestoreBoard(r.Context(), id, req.Version, req.BaseVersion)
+	if err != nil {
+		writeRoomErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, roomBoardJSON(b))
+}
+
 // roomsSvc 取房间服务；未启用时已写出 501。
 func (s *Server) roomsSvc(w http.ResponseWriter) (*rooms.Service, bool) {
 	if s.Rooms == nil || s.Rooms.Service == nil {
@@ -208,6 +276,10 @@ func writeRoomErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusNotFound, "not_found", "房间不存在")
 	case errors.Is(err, rooms.ErrArchived):
 		WriteError(w, http.StatusConflict, "room_archived", "房间已归档")
+	case errors.Is(err, rooms.ErrBoardConflict):
+		WriteError(w, http.StatusConflict, "board_conflict", "白板已被更新，请载入最新版本后再改")
+	case errors.Is(err, rooms.ErrBoardVersionNotFound):
+		WriteError(w, http.StatusNotFound, "not_found", "白板版本不存在或已不保留")
 	case errors.Is(err, rooms.ErrTooFewMembers):
 		WriteError(w, http.StatusBadRequest, "invalid_request", "房间至少要有 2 个 Bot")
 	case errors.Is(err, rooms.ErrTooManyMembers):
@@ -225,7 +297,7 @@ func roomJSON(room rooms.Room) apigen.Room {
 	out := apigen.Room{
 		ID: room.ID, ShortID: room.ShortID, Name: room.Name, Topic: room.Topic, CreatedBy: room.CreatedBy,
 		Members: make([]apigen.RoomMember, 0, len(room.Members)), Unread: room.Unread, Seq: room.Seq,
-		OwnerReadSeq: room.OwnerReadSeq, ArchivedAt: room.ArchivedAt, CreatedAt: room.CreatedAt, UpdatedAt: room.UpdatedAt,
+		OwnerReadSeq: room.OwnerReadSeq, BoardVersion: room.BoardVersion, ArchivedAt: room.ArchivedAt, CreatedAt: room.CreatedAt, UpdatedAt: room.UpdatedAt,
 	}
 	for _, m := range room.Members {
 		mem := apigen.RoomMember{BotID: m.BotID, Active: m.InactiveReason == nil, Working: m.RunningTag != nil}
@@ -259,6 +331,15 @@ func roomMessageJSON(m db.RoomMessage) apigen.RoomMessage {
 		if json.Unmarshal([]byte(*m.Card), &c) == nil {
 			out.Card = &c
 		}
+	}
+	return out
+}
+
+func roomBoardJSON(b db.RoomBoardVersion) apigen.RoomBoard {
+	out := apigen.RoomBoard{Version: b.Version, Text: b.Text, BotID: b.BotID, RestoredFrom: b.RestoredFrom}
+	if b.Version > 0 {
+		kind := apigen.RoomBoardAuthorKind(b.AuthorKind)
+		out.AuthorKind, out.UpdatedAt = &kind, &b.CreatedAt
 	}
 	return out
 }

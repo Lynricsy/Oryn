@@ -12,6 +12,7 @@
  * （`@"带空格的路径` 例外：未闭合的双引号里可以有空格）。只看光标所在行。
  */
 import type { TFunction } from "i18next";
+import type { Thread } from "../api/client";
 import { GLYPH, modelGlyph } from "./composer-glyphs";
 import type { MentionTokenSpec } from "./composer-tokens";
 import { modelBrand, shortModelName } from "./model-brand";
@@ -417,26 +418,69 @@ export type MentionEntry =
 
 /** 不限作用域、线程里混排时最多附几条密钥（Core 不知道 Oryn 的密钥）。 */
 export const MIXED_SECRET_CAP = 3;
+/** 不限作用域、线程里混排时最多附几条线程。 */
+export const MIXED_THREAD_CAP = 3;
+/** 线程作用域最多列几条。 */
+export const THREAD_LIST_CAP = 50;
 
-/** 当前作用域需要哪些数据源。 */
+/**
+ * 输入框所在线程能提及的线程（Chat 作用域）：`ids` 是控制面按读取 / 联系范围算好的候选
+ * （`GET threads/{id}/mentionable-threads`，新的在前，见 docs/protocol.md「线程提及」），这里只按侧栏同一份线程索引
+ * 补齐标题与状态（索引里没有的跳过），`typed` 按标题过滤（不区分大小写），最多 `limit` 条。
+ */
+export function mentionableThreads(
+	threads: Readonly<Record<string, Thread>>,
+	ids: readonly string[] | undefined,
+	typed: string,
+	limit = THREAD_LIST_CAP,
+): Thread[] {
+	const q = typed.trim().toLowerCase();
+	const out: Thread[] = [];
+	for (const id of ids ?? []) {
+		if (out.length >= limit) break;
+		const t = threads[id];
+		if (!t || t.archivedAt) continue;
+		if (q && !t.title.toLowerCase().includes(q)) continue;
+		out.push(t);
+	}
+	return out;
+}
+
+/** 线程 → 候选（value `thread://<id>`，标签为标题）；`describe` 给出灰色说明（状态、最近活动）。 */
+export function threadCandidate(
+	t: Thread,
+	describe?: (t: Thread) => string | undefined,
+): MentionCandidate {
+	return {
+		value: `thread://${t.id}`,
+		label: t.title.trim() || t.id,
+		description: describe?.(t),
+		group: "chat",
+	};
+}
+
+/** 当前作用域需要哪些数据源（`threads`：输入框所在线程能提及的线程，见 {@link mentionableThreads}）。 */
 export function mentionSources(o: {
 	inThread: boolean;
 	scope: MentionScopeId | undefined;
 	typed: string;
-}): { core: boolean; secrets: boolean } {
-	if (o.scope === "secrets") return { core: false, secrets: true };
-	if (!o.inThread) return { core: false, secrets: o.scope === undefined };
-	return {
-		core: true,
-		secrets: o.scope === undefined && o.typed.trim() !== "",
-	};
+}): { core: boolean; secrets: boolean; threads: boolean } {
+	if (o.scope === "secrets")
+		return { core: false, secrets: true, threads: false };
+	if (!o.inThread)
+		return { core: false, secrets: o.scope === undefined, threads: false };
+	if (o.scope === "chat") return { core: false, secrets: false, threads: true };
+	const mixed = o.scope === undefined && o.typed.trim() !== "";
+	return { core: true, secrets: mixed, threads: mixed };
 }
 
 /**
  * 组装列表：
  * - Secrets 作用域：顶部固定「新建密钥…」（`canCreate` 时），其下是匹配的密钥；
- * - 线程里其它作用域：Core 候选（Files 作用域只留文件类，Core 对非空的裸 `@查询` 会混排）；
- *   不限作用域且有输入时再附最多 {@link MIXED_SECRET_CAP} 条匹配的密钥；
+ * - Chat 作用域：能提及的线程（`threads`）；
+ * - 线程里其它作用域：Core 候选（Files 作用域只留文件类，Core 对非空的裸 `@查询` 会混排）；Core 的 chat 类候选
+ *   （orb 上的 omp 会话与本机 agent，在 Oryn 里没有意义）一律不列，`@chat:` 跳转行保留；
+ *   不限作用域且有输入时再附最多 {@link MIXED_THREAD_CAP} 条线程与 {@link MIXED_SECRET_CAP} 条密钥；
  * - 首页（不在线程里）：不限作用域列匹配的密钥，其它作用域为空（界面提示「进入线程后可用」）。
  */
 export function buildMentionEntries(o: {
@@ -445,6 +489,7 @@ export function buildMentionEntries(o: {
 	typed: string;
 	core: readonly MentionCandidate[] | undefined;
 	secrets: readonly MentionCandidate[] | undefined;
+	threads?: readonly MentionCandidate[];
 	canCreate: boolean;
 }): MentionEntry[] {
 	const out: MentionEntry[] = [];
@@ -470,17 +515,25 @@ export function buildMentionEntries(o: {
 			for (const s of o.secrets ?? []) out.push(cand(s));
 		return out;
 	}
+	if (o.scope === "chat") {
+		for (const c of o.threads ?? []) out.push(cand(c));
+		return out;
+	}
 	const want = o.scope && mentionScope(o.scope).category;
 	const seen = new Set<string>();
 	for (const c of o.core ?? []) {
 		if (want && mentionCategory(c.group) !== want) continue;
+		if (mentionCategory(c.group) === "chat" && !shortcutScope(c)) continue;
 		const e = cand(c);
 		if (seen.has(e.key)) continue;
 		seen.add(e.key);
 		out.push(e);
 	}
-	if (o.scope === undefined && o.typed.trim() !== "")
+	if (o.scope === undefined && o.typed.trim() !== "") {
+		for (const c of (o.threads ?? []).slice(0, MIXED_THREAD_CAP))
+			out.push(cand(c));
 		for (const s of (o.secrets ?? []).slice(0, MIXED_SECRET_CAP))
 			out.push(cand(s));
+	}
 	return out;
 }

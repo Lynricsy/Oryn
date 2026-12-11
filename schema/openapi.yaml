@@ -1904,6 +1904,31 @@ paths:
         '204': { description: 已移除 }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/mentionable-threads:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listMentionableThreads
+      summary: 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+      description: |
+        与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
+        全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+        其它 Bot 列它派出的。都不含已归档的线程与协调对话。先按 `q` 过滤标题、按最近活动排序（新的在前，不看置顶），
+        再取前 100 条，所以再旧的线程也能按标题搜到。不唤醒任何 orb。
+      parameters:
+        - name: q
+          in: query
+          description: 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: 线程 id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MentionableThreadList' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/threads/{id}/attachments:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -1917,6 +1942,33 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AttachmentList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/refs/resolve:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: resolveThreadRefs
+      summary: 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+      description: |
+        Web 渲染助手正文里的 `oryn://<kind>/<id>` 时调用，结果与请求按位置一一对应。规则按**该线程**：
+        `thread/self`、`project/current` 是别名；密钥沿用对话密钥的解析优先级（线程级 → 本项目 → 全局）与不可信线程规则；
+        不存在、无权、kind 不认得或 id 不合法一律 `status = unavailable`，不区分。只读，不改任何状态。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThreadRefsResolveRequest' }
+      responses:
+        '200':
+          description: 解析结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadRefsResolveResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/shares:
     parameters:
@@ -6809,6 +6861,86 @@ paths:
             schema: { $ref: '#/components/schemas/RoomReadInput' }
       responses:
         '204': { description: 已记录 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/board:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    get:
+      tags: [rooms]
+      operationId: getRoomBoard
+      summary: 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+      description: 已归档的房间也能读。不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 当前白板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoard' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [rooms]
+      operationId: putRoomBoard
+      summary: 主人整体改写白板
+      description: |
+        正文去首尾空白后 0–4000 个字符（空即清空）；`baseVersion` 是改之前看到的版本。正文与当前相同时原样返回，
+        不产生新版本。白板已被改过（当前版本不是 `baseVersion`）→ 409 `board_conflict`；已归档 → 409 `room_archived`；
+        超长 → 400 `invalid_request`；不存在 → 404 `not_found`。成功后写一条系统行，广播 `rooms.changed` 与 `room.message`。
+        改白板不唤醒任何成员。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomBoardInput' }
+      responses:
+        '200':
+          description: 改后的白板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoard' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/board/versions:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    get:
+      tags: [rooms]
+      operationId: listRoomBoardVersions
+      summary: 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+      description: 不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 版本列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoardVersionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/board/restore:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    post:
+      tags: [rooms]
+      operationId: restoreRoomBoard
+      summary: 把白板恢复为某个旧版本的正文（作为新的一版）
+      description: |
+        `version` 须是仍保留的版本（否则 404 `not_found`）；与当前正文相同时原样返回。冲突、归档与通知同 `putRoomBoard`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomBoardRestore' }
+      responses:
+        '200':
+          description: 恢复后的白板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoard' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/computer:
     get:
@@ -14211,6 +14343,14 @@ components:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
           description: 第一处来源取自的线程；没有记录时省略
+    MentionableThreadList:
+      type: object
+      required: [threadIds]
+      properties:
+        threadIds:
+          type: array
+          description: 新的在前；标题、状态等取线程索引
+          items: { $ref: '#/components/schemas/ThreadId' }
     AgentAvatarList:
       type: object
       required: [agents]
@@ -17042,7 +17182,7 @@ components:
     Room:
       type: object
       description: M46：一个房间。主人隐式在场，不占成员名额。
-      required: [id, shortId, name, createdBy, members, unread, seq, ownerReadSeq, createdAt, updatedAt]
+      required: [id, shortId, name, createdBy, members, unread, seq, ownerReadSeq, boardVersion, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/RoomId' }
         shortId:
@@ -17073,6 +17213,10 @@ components:
           type: integer
           format: int64
           description: 主人读到的行号
+        boardVersion:
+          type: integer
+          format: int64
+          description: 白板的当前版本；0 = 从没写过
         archivedAt:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -17209,6 +17353,67 @@ components:
         audience: { $ref: '#/components/schemas/RoomAudience' }
         card: { $ref: '#/components/schemas/RoomCard' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
+    RoomBoard:
+      type: object
+      description: 房间白板的一个版本：主人与成员 Bot 共同维护的 Markdown（结论、分工、待办）
+      required: [version, text]
+      properties:
+        version:
+          type: integer
+          format: int64
+          description: 版本号，房间内从 1 递增；0 = 从没写过（其余字段省略、正文为空）
+        text:
+          type: string
+          description: 正文（Markdown，至多 4000 个字符；空 = 清空了）
+        authorKind:
+          type: string
+          enum: [owner, bot]
+          x-enum-varnames: [RoomBoardAuthorOwner, RoomBoardAuthorBot]
+          description: 写这一版的是主人还是成员 Bot
+        botId:
+          allOf:
+            - $ref: '#/components/schemas/BotId'
+          description: 写这一版的 Bot；主人写的省略
+        restoredFrom:
+          type: integer
+          format: int64
+          description: 这一版是主人从哪一版恢复的；不是恢复的省略
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    RoomBoardInput:
+      type: object
+      required: [text, baseVersion]
+      properties:
+        text:
+          type: string
+          maxLength: 16000
+          description: 新的正文（去首尾空白后 0–4000 个字符，空即清空）
+        baseVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 改之前看到的版本；与当前版本不一致 → 409 `board_conflict`
+    RoomBoardRestore:
+      type: object
+      required: [version, baseVersion]
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 要恢复的旧版本
+        baseVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 恢复之前看到的当前版本
+    RoomBoardVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: 从新到旧，至多 20 版（含当前版本）
+          items: { $ref: '#/components/schemas/RoomBoard' }
     RoomAudience:
       type: object
       description: 一行的受众（审计用）；判官跑完后补写
@@ -18793,6 +18998,72 @@ components:
           description: 行内 `timestamp` 换算的毫秒；无则省略
         payload:
           $ref: '#/components/schemas/OmpFrame'
+        embeds:
+          type: array
+          description: 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+          items: { $ref: '#/components/schemas/EntryEmbed' }
+    EntryEmbed:
+      type: object
+      description: |
+        助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+        Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
+      required: [target, sha256, size, mime]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: CommonMark 链接目的地的值（同 mdast `image.url`）：去掉 `<…>`、处理反斜杠转义与字符引用；不做百分号解码，不去 `?query` / `#fragment`
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        size:
+          type: integer
+          format: int64
+          description: 字节数（≤ 100 MiB）
+        mime:
+          type: string
+          description: 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
+    ThreadRefsResolveRequest:
+      type: object
+      required: [refs]
+      properties:
+        refs:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 512
+          description: '`oryn://<kind>/<id>[?v=N]` 原文'
+    ThreadRefsResolveResult:
+      type: object
+      required: [refs]
+      properties:
+        refs:
+          type: array
+          items: { $ref: '#/components/schemas/ThreadRef' }
+    ThreadRef:
+      type: object
+      description: 一个 `oryn://` 引用的解析结果；`title` / `detail` 来自控制面数据（可能是 agent 或主人写的不可信文本）
+      required: [ref, kind, status]
+      properties:
+        ref: { type: string, description: 请求里的原文 }
+        kind:
+          type: string
+          description: '`thread` / `artifact` / `secret` / `project` / `box` / `item` / `model`；不认得的原样返回'
+        status:
+          type: string
+          enum: [ok, unavailable]
+          x-enum-varnames: [ThreadRefOk, ThreadRefUnavailable]
+        id: { type: string, description: 规范 id（别名解析后的线程 / 项目 id、artifact id、密钥 id、box 名、事项编号、模型 selector） }
+        title: { type: string, description: 显示名（线程标题、artifact 标题、密钥 label 或 id、项目名、box 名、事项标题、模型名） }
+        detail: { type: string, description: 次要信息（artifact 的 kind 与版本、密钥作用域、项目仓库、box 状态、模型 provider 等） }
+        state: { type: string, description: 状态（线程 ThreadState、box 状态、事项状态）；没有时省略 }
+        href:
+          type: string
+          description: '站内路由（`/t/<id>`、`/artifacts/<id>`、`/projects/<id>`、`/boxes/<name>`、`/items/<n>`）；没有时省略'
+        version:
+          type: integer
+          description: 'artifact 的版本（请求带 `?v=` 时为该版本，否则为最新）'
     EntryPage:
       type: object
       required: [entries, lastSeq, hasMore]
@@ -23396,6 +23667,7 @@ components:
         - thread.get
         - thread.pull
         - thread.list
+        - refs.list
         - schedule.get
         - schedule.put
         - schedule.delete
@@ -23456,6 +23728,7 @@ components:
         - MethodThreadGet
         - MethodThreadPull
         - MethodThreadList
+        - MethodRefsList
         - MethodScheduleGet
         - MethodSchedulePut
         - MethodScheduleDelete
@@ -23624,6 +23897,22 @@ components:
         lines:
           type: array
           items: { type: string }
+        embeds:
+          type: array
+          maxItems: 1600
+          description: |
+            M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+            `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
+          items: { $ref: '#/components/schemas/LinkCtlEntryEmbed' }
+    LinkCtlEntryEmbed:
+      type: object
+      required: [line, target, sha256, size, mime]
+      properties:
+        line: { type: integer }
+        target: { type: string }
+        sha256: { type: string }
+        size: { type: integer, format: int64 }
+        mime: { type: string }
     LinkCtlEntriesAppendResult:
       type: object
       description: '`accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发'
@@ -24924,6 +25213,37 @@ components:
         url:
           type: string
           description: 线程在 Web 上的地址（`<public_url>/t/<id>`）
+    LinkCtlRefsListParams:
+      type: object
+      description: |
+        M51 orbd→orynd 请求：列出调用方线程可以在回复里引用的控制面对象（`oryn://<kind>/<id>`），由 Core 扩展命令 `list_refs`
+        与 orb 内 `oryn refs` 发出；orbd.sock 与 runner.sock 都提供。每类至多 100 项。密钥只给 id 与 label，永不含值；
+        不可信线程只列它里面粘贴的线程级密钥。
+      required: [threadId]
+      properties:
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 调用方线程
+        kind:
+          type: string
+          description: 只列这一类（`thread` / `project` / `artifact` / `secret` / `box` / `model`）；省略 = 全部
+    LinkCtlRefsListResult:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/LinkCtlRefItem' }
+    LinkCtlRefItem:
+      type: object
+      description: '`refs.list` 的一项；`title` / `detail` 是不可信文本'
+      required: [ref, kind, title]
+      properties:
+        ref: { type: string, description: '可直接写进回复的地址，如 `oryn://thread/T-…`' }
+        kind: { type: string }
+        title: { type: string }
+        detail: { type: string }
     LinkCtlScheduleParams:
       type: object
       description: '`schedule.get` / `schedule.delete` 的参数（M9）：只作用于调用方线程自己的线程内定时；结果分别为 `LinkCtlScheduleResult` / `LinkCtlOkResult`'

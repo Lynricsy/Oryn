@@ -16,7 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import type { Orb, ThreadState } from "../../api/client";
+import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf } from "../../lib/async-jobs";
@@ -34,7 +34,7 @@ import {
 } from "../../lib/custom-messages";
 import { splitDrafts } from "../../lib/draft-blocks";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
-import { joinPath, orbFileSource } from "../../lib/file-source";
+import { joinPath } from "../../lib/file-source";
 import {
 	formatBytes,
 	formatCost,
@@ -53,6 +53,7 @@ import {
 } from "../../lib/oryn-message";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
+import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
@@ -61,12 +62,7 @@ import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import { patchComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
-import {
-	indexStore,
-	peekThreadStore,
-	useIndex,
-	useThread,
-} from "../../state/stores";
+import { useIndex, useThread } from "../../state/stores";
 import { viewAwaitOf } from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
 import {
@@ -77,6 +73,7 @@ import {
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import type { ToolResultLike, ViewHost } from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
+import { useMarkdownEmbeds } from "../embeds";
 import { Markdown } from "../markdown/Markdown";
 import { Badge, Callout, Stat } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
@@ -1129,29 +1126,6 @@ function toolResultLike(raw: unknown): ToolResultLike | undefined {
 	};
 }
 
-/**
- * 线程 orb 上文件的下载地址（`desktop_record` 卡片内嵌播放的录像）。调用时读 store 快照，不给每张工具卡多加一个订阅：
- * 卡片随转录上下文重渲染时会重新取。orb 的选取与 `useOrbOf` 相同（线程快照与索引里较新的一份）。
- * 线程没有 orb 或 orb 已删除时为 null；orb 停机时走停机预览（与文件面板一致），打开转录不会唤醒它。
- */
-function threadOrbFileUrl(threadId: string, path: string): string | null {
-	const s = peekThreadStore(threadId)?.getState();
-	const orbId = s?.thread?.orbId ?? s?.orb?.id;
-	if (!orbId) return null;
-	const fromIndex: Orb | undefined = indexStore.getState().orbs[orbId];
-	const fromThread = s?.orb?.id === orbId ? s.orb : undefined;
-	const orb =
-		fromIndex && fromThread
-			? fromIndex.stateChangedAt >= fromThread.stateChangedAt
-				? fromIndex
-				: fromThread
-			: (fromIndex ?? fromThread);
-	if (!orb || orb.state === "deleted") return null;
-	return orbFileSource(orbId, threadId, {
-		offline: orb.state === "stopped",
-	}).downloadUrl(path);
-}
-
 const NO_VIEW_ANSWERS: ReadonlyMap<string, ViewAnswer> = new Map();
 
 /**
@@ -1561,6 +1535,8 @@ export function assistantEdges(
 /**
  * 助手正文：显示长度平滑追上到达的文字（见 smooth-text.ts），结束后整段。
  * 正文里的 ```draft-email / draft-message / draft-doc 围栏切出来渲染成写作块；没有写作块时与普通 Markdown 完全相同。
+ * 内嵌与引用（M51，`components/embeds`）：给 Markdown 注入本线程的能力——该条目的快照（`Entry.embeds`）、
+ * 之前用户消息的原子、会话工作目录、只读标志（分享页不活读、不解析控制面对象）。流式中还在长的段不挂卡片与媒体。
  */
 const AssistantText = memo(function AssistantText({
 	text,
@@ -1577,11 +1553,30 @@ const AssistantText = memo(function AssistantText({
 	/** 所在回复的时间（毫秒）：正文里的任务提及按它定到那时已启动的那次运行 */
 	at?: number;
 }): ReactNode {
+	const ctx = useTranscriptContext();
+	const entries = useThread(ctx.threadId, (s) => s.entries);
+	const threadCwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
 	const shown = useSmoothText(text, streaming);
 	const mentions = useFleetMentions(shown, streaming, at);
+	const embeds = useMarkdownEmbeds({
+		entries,
+		entryId,
+		text,
+		threadId: ctx.threadId,
+		threadCwd,
+		readOnly: ctx.readOnly === true,
+		openArtifact: ctx.openArtifact,
+	});
 	const segs = useMemo(() => splitDrafts(shown), [shown]);
 	if (!segs.some((s) => s.type === "draft"))
-		return <Markdown text={shown} streaming={streaming} mentions={mentions} />;
+		return (
+			<Markdown
+				text={shown}
+				streaming={streaming}
+				mentions={mentions}
+				embeds={embeds}
+			/>
+		);
 	return (
 		<>
 			{segs.map((s, k) =>
@@ -1592,6 +1587,7 @@ const AssistantText = memo(function AssistantText({
 						text={s.text}
 						streaming={streaming && k === segs.length - 1}
 						mentions={mentions}
+						embeds={embeds}
 					/>
 				) : (
 					<div key={`d${s.ordinal}`} className="my-3 first:mt-0 last:mb-0">

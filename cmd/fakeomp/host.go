@@ -136,6 +136,29 @@ func (s *server) handleHost(typ, id string, line []byte) bool {
 		}
 		s.mu.Unlock()
 		s.ok(id, typ, map[string]any{"tools": tools})
+	case "set_host_uri_schemes":
+		var c struct {
+			Schemes []struct {
+				Scheme string `json:"scheme"`
+			} `json:"schemes"`
+		}
+		if err := json.Unmarshal(line, &c); err != nil {
+			s.fail(id, typ, "invalid set_host_uri_schemes: "+err.Error())
+			return true
+		}
+		names := make([]string, 0, len(c.Schemes))
+		for _, sc := range c.Schemes {
+			names = append(names, sc.Scheme)
+		}
+		s.ok(id, typ, map[string]any{"schemes": names})
+	case "host_uri_result":
+		s.mu.Lock()
+		ch := s.hostWait[id]
+		delete(s.hostWait, id)
+		s.mu.Unlock()
+		if ch != nil {
+			ch <- json.RawMessage(line)
+		}
 	case "host_tool_result":
 		s.mu.Lock()
 		ch := s.hostWait[id]
@@ -163,10 +186,11 @@ func (s *server) handleHost(typ, id string, line []byte) bool {
 	return true
 }
 
-// specialStep 是提示词中的一行 `hosttool <name> <json>` 或 `probe <op> [<arg>]`。
+// specialStep 是提示词中的一行 `hosttool <name> <json>`、`readuri <url>` 或 `probe <op> [<arg>]`。
 type specialStep struct {
 	host bool
-	name string         // 宿主工具名或 probe 操作
+	uri  bool           // readuri：经 host_uri_request 读宿主 URI（name 是 URL）
+	name string         // 宿主工具名、URL 或 probe 操作
 	args map[string]any // 宿主工具参数
 	arg  string         // probe 参数
 }
@@ -193,6 +217,8 @@ func parseSpecial(message, self string) []specialStep {
 				}
 			}
 			steps = append(steps, specialStep{host: true, name: name, args: args})
+		} else if rest, ok := strings.CutPrefix(l, "readuri "); ok {
+			steps = append(steps, specialStep{uri: true, name: strings.TrimSpace(rest)})
 		} else if rest, ok := strings.CutPrefix(l, "probe "); ok {
 			op, arg, _ := strings.Cut(strings.TrimSpace(rest), " ")
 			steps = append(steps, specialStep{name: op, arg: strings.TrimSpace(arg)})
@@ -216,6 +242,15 @@ func (t *turn) runSpecial(p promptReq, steps []specialStep) {
 	t.commit(mid, id)
 	var lines []string
 	for _, st := range steps {
+		if st.uri {
+			line, ok := t.readURI(st.name)
+			if !ok {
+				t.finish("aborted")
+				return
+			}
+			lines = append(lines, line)
+			continue
+		}
 		if !st.host {
 			lines = append(lines, "probe:"+st.name+":"+t.s.probe(t.ctx, st.name, st.arg))
 			continue
@@ -297,6 +332,38 @@ func (t *turn) hostCall(st specialStep) (string, bool) {
 		status = "error"
 	}
 	return "host:" + st.name + ":" + status + ":" + truncRunes(text.String(), 200), true
+}
+
+// readURI 发一次 host_uri_request{operation: read} 并等待 host_uri_result；回合被中断时发 host_uri_cancel 并返回 false。
+// 结果行：`uri:<ok|error>:<内容前 300 字符>`。
+func (t *turn) readURI(url string) (string, bool) {
+	t.s.mu.Lock()
+	t.s.hostSeq++
+	id := "u-" + strconv.Itoa(t.s.hostSeq)
+	ch := make(chan json.RawMessage, 1)
+	t.s.hostWait[id] = ch
+	t.s.mu.Unlock()
+	t.s.emit(map[string]any{"type": "host_uri_request", "id": id, "operation": "read", "url": url})
+	var raw json.RawMessage
+	select {
+	case raw = <-ch:
+	case <-t.ctx.Done():
+		t.s.mu.Lock()
+		delete(t.s.hostWait, id)
+		t.s.mu.Unlock()
+		t.s.emit(map[string]any{"type": "host_uri_cancel", "id": "u-cancel-" + id, "targetId": id})
+		return "", false
+	}
+	var r struct {
+		Content string `json:"content"`
+		IsError bool   `json:"isError"`
+	}
+	_ = json.Unmarshal(raw, &r)
+	status := "ok"
+	if r.IsError {
+		status = "error"
+	}
+	return "uri:" + status + ":" + truncRunes(r.Content, 300), true
 }
 
 func truncRunes(s string, n int) string {

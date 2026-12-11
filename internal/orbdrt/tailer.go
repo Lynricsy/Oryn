@@ -76,6 +76,9 @@ type tailer struct {
 
 	// fullScans 是全量核对（列目录）的次数，测试据此断言空闲时不做周期全量扫描。
 	fullScans atomic.Int64
+
+	// embedSHA 缓存快照过的文件版本 → sha256（M51，embeds.go）：重发（游标不符、reset）时不重复复制。只归 run 的 goroutine。
+	embedSHA map[embedKey]string
 }
 
 const (
@@ -590,7 +593,8 @@ func (tl *tailer) appendFrom(ctx context.Context, c *conn, rel, abs string, f *t
 	}
 	defer fh.Close()
 	for {
-		lines, end, blocked, err := readBatch(fh, f.offset)
+		var cands []lineTargets
+		lines, end, blocked, err := readBatch(fh, f.offset, collectEmbeds(&cands))
 		if err != nil {
 			return err
 		}
@@ -600,7 +604,7 @@ func (tl *tailer) appendFrom(ctx context.Context, c *conn, rel, abs string, f *t
 			}
 			return nil
 		}
-		params := encodeAppend(tl.t.id, rel, f.offset, end, lines)
+		params := encodeAppend(tl.t.id, rel, f.offset, end, lines, tl.snapshots(ctx, cands))
 		var res apigen.LinkCtlEntriesAppendResult
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		err = c.ctl.Call(cctx, "entries.append", params, &res)
@@ -647,7 +651,8 @@ func (tl *tailer) block(rel string, f *tfile, b *blockedLine) {
 
 // readBatch 从 off 起读取一批完整行，返回各行的 JSON 字符串编码与批末偏移。
 // 遇到编码后超过 entryLineLimit 的行时批次在它之前结束，并返回该行（不越过它）。
-func readBatch(fh *os.File, off int64) ([][]byte, int64, *blockedLine, error) {
+// onLine 非 nil 时对每条纳入本批的行以（批内下标、原始字节）调用一次；它不得持有 raw。
+func readBatch(fh *os.File, off int64, onLine func(int, []byte)) ([][]byte, int64, *blockedLine, error) {
 	if _, err := fh.Seek(off, io.SeekStart); err != nil {
 		return nil, off, nil, err
 	}
@@ -675,6 +680,9 @@ func readBatch(fh *os.File, off int64) ([][]byte, int64, *blockedLine, error) {
 		}
 		if len(lines) > 0 && size+len(enc) > maxBatchBytes {
 			break // 留给下一批
+		}
+		if onLine != nil {
+			onLine(len(lines), line)
 		}
 		lines = append(lines, enc)
 		size += len(enc)
@@ -723,7 +731,8 @@ func encodeString(b []byte) []byte {
 }
 
 // encodeAppend 手工拼出 entries.append 的 params，避免对大批次再做一次带 HTML 转义的编码。
-func encodeAppend(threadID, file string, base, end int64, lines [][]byte) json.RawMessage {
+// embeds 为空时不写该字段（旧控制面不认识它也无妨，见契约 2「旧 orbd」）。
+func encodeAppend(threadID, file string, base, end int64, lines [][]byte, embeds []apigen.LinkCtlEntryEmbed) json.RawMessage {
 	size := 128 + len(threadID) + len(file)
 	for _, l := range lines {
 		size += len(l) + 1
@@ -737,6 +746,14 @@ func encodeAppend(threadID, file string, base, end int64, lines [][]byte) json.R
 	out = strconv.AppendInt(out, base, 10)
 	out = append(out, `,"endOffset":`...)
 	out = strconv.AppendInt(out, end, 10)
+	if len(embeds) > 0 {
+		// 每条 target ≤ 1024 字节（JSON 转义后至多约 6KiB）、每行至多 16 条：单行批次的 embeds 不到 100KiB，在下面编译期保证的
+		// 1MiB 信封余量之内；多行批次（≤ maxBatchBytes）离 ctl 行上限的余量更大
+		if b, err := json.Marshal(embeds); err == nil {
+			out = append(out, `,"embeds":`...)
+			out = append(out, b...)
+		}
+	}
 	out = append(out, `,"lines":[`...)
 	for i, l := range lines {
 		if i > 0 {

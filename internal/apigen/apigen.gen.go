@@ -2609,6 +2609,7 @@ const (
 	MethodProfileMode         LinkCtlMethod = "profile.mode"
 	MethodProjectScriptsGet   LinkCtlMethod = "project.scripts.get"
 	MethodProjectScriptsSet   LinkCtlMethod = "project.scripts.set"
+	MethodRefsList            LinkCtlMethod = "refs.list"
 	MethodResumeRun           LinkCtlMethod = "resume.run"
 	MethodSSHCall             LinkCtlMethod = "ssh.call"
 	MethodScheduleDelete      LinkCtlMethod = "schedule.delete"
@@ -2706,6 +2707,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodProjectScriptsGet:
 		return true
 	case MethodProjectScriptsSet:
+		return true
+	case MethodRefsList:
 		return true
 	case MethodResumeRun:
 		return true
@@ -4910,6 +4913,24 @@ func (e RoomAudienceKind) Valid() bool {
 	}
 }
 
+// Defines values for RoomBoardAuthorKind.
+const (
+	RoomBoardAuthorBot   RoomBoardAuthorKind = "bot"
+	RoomBoardAuthorOwner RoomBoardAuthorKind = "owner"
+)
+
+// Valid indicates whether the value is a known member of the RoomBoardAuthorKind enum.
+func (e RoomBoardAuthorKind) Valid() bool {
+	switch e {
+	case RoomBoardAuthorBot:
+		return true
+	case RoomBoardAuthorOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoomMemberInactiveReason.
 const (
 	RoomMemberInactiveBotArchived RoomMemberInactiveReason = "bot_archived"
@@ -5675,6 +5696,24 @@ func (e ThreadPullState) Valid() bool {
 	case ThreadPullStateMerged:
 		return true
 	case ThreadPullStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadRefStatus.
+const (
+	ThreadRefOk          ThreadRefStatus = "ok"
+	ThreadRefUnavailable ThreadRefStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ThreadRefStatus enum.
+func (e ThreadRefStatus) Valid() bool {
+	switch e {
+	case ThreadRefOk:
+		return true
+	case ThreadRefUnavailable:
 		return true
 	default:
 		return false
@@ -10943,6 +10982,9 @@ type DraftKind string
 
 // Entry 会话 JSONL 的一行（已复制入库）
 type Entry struct {
+	// Embeds 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+	Embeds []EntryEmbed `json:"embeds,omitempty"`
+
 	// EntryID 行内 `id`；无 id 的行为合成 id `__title__` / `__session__`
 	EntryID string `json:"entryId"`
 
@@ -10959,6 +11001,20 @@ type Entry struct {
 	// TS 行内 `timestamp` 换算的毫秒；无则省略
 	TS   *TimestampMs `json:"ts,omitempty"`
 	Type string       `json:"type"`
+}
+
+// EntryEmbed 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+// Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
+type EntryEmbed struct {
+	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
+	Mime   string `json:"mime"`
+	Sha256 string `json:"sha256"`
+
+	// Size 字节数（≤ 100 MiB）
+	Size int64 `json:"size"`
+
+	// Target CommonMark 链接目的地的值（同 mdast `image.url`）：去掉 `<…>`、处理反斜杠转义与字符引用；不做百分号解码，不去 `?query` / `#fragment`
+	Target string `json:"target"`
 }
 
 // EntryPage defines model for EntryPage.
@@ -12228,10 +12284,14 @@ type LinkCtlDesktopStateParams struct {
 
 // LinkCtlEntriesAppendParams `lines` 为 `[baseOffset, endOffset)` 内以 `\n` 结尾的完整行（不含 `\n`）
 type LinkCtlEntriesAppendParams struct {
-	BaseOffset int64    `json:"baseOffset"`
-	EndOffset  int64    `json:"endOffset"`
-	File       string   `json:"file"`
-	Lines      []string `json:"lines"`
+	BaseOffset int64 `json:"baseOffset"`
+
+	// Embeds M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+	// `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
+	Embeds    []LinkCtlEntryEmbed `json:"embeds,omitempty"`
+	EndOffset int64               `json:"endOffset"`
+	File      string              `json:"file"`
+	Lines     []string            `json:"lines"`
 
 	// ThreadID `T-<uuidv7>`
 	//
@@ -12287,6 +12347,15 @@ type LinkCtlEntryCursor struct {
 
 	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）
 	Offset int64 `json:"offset"`
+}
+
+// LinkCtlEntryEmbed defines model for LinkCtlEntryEmbed.
+type LinkCtlEntryEmbed struct {
+	Line   int    `json:"line"`
+	Mime   string `json:"mime"`
+	Sha256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	Target string `json:"target"`
 }
 
 // LinkCtlError defines model for LinkCtlError.
@@ -12727,6 +12796,32 @@ type LinkCtlProjectScriptsGetParams = map[string]interface{}
 type LinkCtlProjectScriptsSetParams struct {
 	Resume *string `json:"resume,omitempty"`
 	Setup  *string `json:"setup,omitempty"`
+}
+
+// LinkCtlRefItem `refs.list` 的一项；`title` / `detail` 是不可信文本
+type LinkCtlRefItem struct {
+	Detail *string `json:"detail,omitempty"`
+	Kind   string  `json:"kind"`
+
+	// Ref 可直接写进回复的地址，如 `oryn://thread/T-…`
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
+}
+
+// LinkCtlRefsListParams M51 orbd→orynd 请求：列出调用方线程可以在回复里引用的控制面对象（`oryn://<kind>/<id>`），由 Core 扩展命令 `list_refs`
+// 与 orb 内 `oryn refs` 发出；orbd.sock 与 runner.sock 都提供。每类至多 100 项。密钥只给 id 与 label，永不含值；
+// 不可信线程只列它里面粘贴的线程级密钥。
+type LinkCtlRefsListParams struct {
+	// Kind 只列这一类（`thread` / `project` / `artifact` / `secret` / `box` / `model`）；省略 = 全部
+	Kind *string `json:"kind,omitempty"`
+
+	// ThreadID 调用方线程
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlRefsListResult defines model for LinkCtlRefsListResult.
+type LinkCtlRefsListResult struct {
+	Items []LinkCtlRefItem `json:"items"`
 }
 
 // LinkCtlRequest defines model for LinkCtlRequest.
@@ -14091,6 +14186,12 @@ type MemoryUsageCounts struct {
 	Calls        int64 `json:"calls"`
 	InputTokens  int64 `json:"inputTokens"`
 	OutputTokens int64 `json:"outputTokens"`
+}
+
+// MentionableThreadList defines model for MentionableThreadList.
+type MentionableThreadList struct {
+	// ThreadIds 新的在前；标题、状态等取线程索引
+	ThreadIds []ThreadID `json:"threadIds"`
 }
 
 // ModelCatalog defines model for ModelCatalog.
@@ -17509,6 +17610,9 @@ type Room struct {
 	// ArchivedAt 归档时刻；省略 = 未归档
 	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
 
+	// BoardVersion 白板的当前版本；0 = 从没写过
+	BoardVersion int64 `json:"boardVersion"`
+
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
 
@@ -17567,6 +17671,54 @@ type RoomAudienceFallback string
 
 // RoomAudienceKind `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
 type RoomAudienceKind string
+
+// RoomBoard 房间白板的一个版本：主人与成员 Bot 共同维护的 Markdown（结论、分工、待办）
+type RoomBoard struct {
+	// AuthorKind 写这一版的是主人还是成员 Bot
+	AuthorKind *RoomBoardAuthorKind `json:"authorKind,omitempty"`
+
+	// BotID 写这一版的 Bot；主人写的省略
+	BotID *BotID `json:"botId,omitempty"`
+
+	// RestoredFrom 这一版是主人从哪一版恢复的；不是恢复的省略
+	RestoredFrom *int64 `json:"restoredFrom,omitempty"`
+
+	// Text 正文（Markdown，至多 4000 个字符；空 = 清空了）
+	Text string `json:"text"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt *TimestampMs `json:"updatedAt,omitempty"`
+
+	// Version 版本号，房间内从 1 递增；0 = 从没写过（其余字段省略、正文为空）
+	Version int64 `json:"version"`
+}
+
+// RoomBoardAuthorKind 写这一版的是主人还是成员 Bot
+type RoomBoardAuthorKind string
+
+// RoomBoardInput defines model for RoomBoardInput.
+type RoomBoardInput struct {
+	// BaseVersion 改之前看到的版本；与当前版本不一致 → 409 `board_conflict`
+	BaseVersion int64 `json:"baseVersion"`
+
+	// Text 新的正文（去首尾空白后 0–4000 个字符，空即清空）
+	Text string `json:"text"`
+}
+
+// RoomBoardRestore defines model for RoomBoardRestore.
+type RoomBoardRestore struct {
+	// BaseVersion 恢复之前看到的当前版本
+	BaseVersion int64 `json:"baseVersion"`
+
+	// Version 要恢复的旧版本
+	Version int64 `json:"version"`
+}
+
+// RoomBoardVersionList defines model for RoomBoardVersionList.
+type RoomBoardVersionList struct {
+	// Items 从新到旧，至多 20 版（含当前版本）
+	Items []RoomBoard `json:"items"`
+}
 
 // RoomCard 确认卡的只读摘要（不含参数原文）
 type RoomCard struct {
@@ -19138,6 +19290,48 @@ type ThreadPullState string
 // ThreadPullPatch defines model for ThreadPullPatch.
 type ThreadPullPatch struct {
 	Listening bool `json:"listening"`
+}
+
+// ThreadRef 一个 `oryn://` 引用的解析结果；`title` / `detail` 来自控制面数据（可能是 agent 或主人写的不可信文本）
+type ThreadRef struct {
+	// Detail 次要信息（artifact 的 kind 与版本、密钥作用域、项目仓库、box 状态、模型 provider 等）
+	Detail *string `json:"detail,omitempty"`
+
+	// Href 站内路由（`/t/<id>`、`/artifacts/<id>`、`/projects/<id>`、`/boxes/<name>`、`/items/<n>`）；没有时省略
+	Href *string `json:"href,omitempty"`
+
+	// ID 规范 id（别名解析后的线程 / 项目 id、artifact id、密钥 id、box 名、事项编号、模型 selector）
+	ID *string `json:"id,omitempty"`
+
+	// Kind `thread` / `artifact` / `secret` / `project` / `box` / `item` / `model`；不认得的原样返回
+	Kind string `json:"kind"`
+
+	// Ref 请求里的原文
+	Ref string `json:"ref"`
+
+	// State 状态（线程 ThreadState、box 状态、事项状态）；没有时省略
+	State  *string         `json:"state,omitempty"`
+	Status ThreadRefStatus `json:"status"`
+
+	// Title 显示名（线程标题、artifact 标题、密钥 label 或 id、项目名、box 名、事项标题、模型名）
+	Title *string `json:"title,omitempty"`
+
+	// Version artifact 的版本（请求带 `?v=` 时为该版本，否则为最新）
+	Version *int `json:"version,omitempty"`
+}
+
+// ThreadRefStatus defines model for ThreadRef.Status.
+type ThreadRefStatus string
+
+// ThreadRefsResolveRequest defines model for ThreadRefsResolveRequest.
+type ThreadRefsResolveRequest struct {
+	// Refs `oryn://<kind>/<id>[?v=N]` 原文
+	Refs []string `json:"refs"`
+}
+
+// ThreadRefsResolveResult defines model for ThreadRefsResolveResult.
+type ThreadRefsResolveResult struct {
+	Refs []ThreadRef `json:"refs"`
 }
 
 // ThreadScheduleRun 该线程由「新建线程」定时的第 `run` 次运行创建
@@ -22028,6 +22222,12 @@ type ListMainMessagesParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListMentionableThreadsParams defines parameters for ListMentionableThreads.
+type ListMentionableThreadsParams struct {
+	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
 // ListWorkItemsParams defines parameters for ListWorkItems.
 type ListWorkItemsParams struct {
 	// BotID 只看这个 Bot 的（主 Bot 传 `bot_primary`）
@@ -22438,6 +22638,12 @@ type CreateRoomJSONRequestBody = RoomCreate
 // UpdateRoomJSONRequestBody defines body for UpdateRoom for application/json ContentType.
 type UpdateRoomJSONRequestBody = RoomUpdate
 
+// PutRoomBoardJSONRequestBody defines body for PutRoomBoard for application/json ContentType.
+type PutRoomBoardJSONRequestBody = RoomBoardInput
+
+// RestoreRoomBoardJSONRequestBody defines body for RestoreRoomBoard for application/json ContentType.
+type RestoreRoomBoardJSONRequestBody = RoomBoardRestore
+
 // PutRoomMembersJSONRequestBody defines body for PutRoomMembers for application/json ContentType.
 type PutRoomMembersJSONRequestBody = RoomMembersInput
 
@@ -22557,6 +22763,9 @@ type ForkThreadJSONRequestBody = ForkThreadRequest
 
 // PutThreadPullJSONRequestBody defines body for PutThreadPull for application/json ContentType.
 type PutThreadPullJSONRequestBody = ThreadPullPatch
+
+// ResolveThreadRefsJSONRequestBody defines body for ResolveThreadRefs for application/json ContentType.
+type ResolveThreadRefsJSONRequestBody = ThreadRefsResolveRequest
 
 // PutThreadScheduleJSONRequestBody defines body for PutThreadSchedule for application/json ContentType.
 type PutThreadScheduleJSONRequestBody = ScheduleInput
@@ -26829,6 +27038,18 @@ type ServerInterface interface {
 	// ArchiveRoom 归档房间（取消进行中的触发，不影响成员 Bot；已归档时原样返回）
 	// (POST /api/v1/rooms/{id}/archive)
 	ArchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// GetRoomBoard 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+	// (GET /api/v1/rooms/{id}/board)
+	GetRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// PutRoomBoard 主人整体改写白板
+	// (PUT /api/v1/rooms/{id}/board)
+	PutRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// RestoreRoomBoard 把白板恢复为某个旧版本的正文（作为新的一版）
+	// (POST /api/v1/rooms/{id}/board/restore)
+	RestoreRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// ListRoomBoardVersions 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+	// (GET /api/v1/rooms/{id}/board/versions)
+	ListRoomBoardVersions(w http.ResponseWriter, r *http.Request, id RoomIDPath)
 	// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 	// (PUT /api/v1/rooms/{id}/members)
 	PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath)
@@ -27165,6 +27386,12 @@ type ServerInterface interface {
 	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
 	// (GET /api/v1/threads/{id}/main-messages)
 	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
+	// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+	// (GET /api/v1/threads/{id}/mentionable-threads)
+	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams)
+	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+	// (POST /api/v1/threads/{id}/refs/resolve)
+	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -29676,6 +29903,30 @@ func (_ Unimplemented) ArchiveRoom(w http.ResponseWriter, r *http.Request, id Ro
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetRoomBoard 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+// (GET /api/v1/rooms/{id}/board)
+func (_ Unimplemented) GetRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutRoomBoard 主人整体改写白板
+// (PUT /api/v1/rooms/{id}/board)
+func (_ Unimplemented) PutRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreRoomBoard 把白板恢复为某个旧版本的正文（作为新的一版）
+// (POST /api/v1/rooms/{id}/board/restore)
+func (_ Unimplemented) RestoreRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListRoomBoardVersions 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+// (GET /api/v1/rooms/{id}/board/versions)
+func (_ Unimplemented) ListRoomBoardVersions(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 // (PUT /api/v1/rooms/{id}/members)
 func (_ Unimplemented) PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
@@ -30345,6 +30596,18 @@ func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id 
 // ListMainMessages 主线发给主人的消息（M41，从新到旧）
 // (GET /api/v1/threads/{id}/main-messages)
 func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+// (GET /api/v1/threads/{id}/mentionable-threads)
+func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
+// (POST /api/v1/threads/{id}/refs/resolve)
+func (_ Unimplemented) ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42275,6 +42538,110 @@ func (siw *ServerInterfaceWrapper) ArchiveRoom(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetRoomBoard operation middleware
+func (siw *ServerInterfaceWrapper) GetRoomBoard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRoomBoard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRoomBoard operation middleware
+func (siw *ServerInterfaceWrapper) PutRoomBoard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRoomBoard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreRoomBoard operation middleware
+func (siw *ServerInterfaceWrapper) RestoreRoomBoard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreRoomBoard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRoomBoardVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListRoomBoardVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRoomBoardVersions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutRoomMembers operation middleware
 func (siw *ServerInterfaceWrapper) PutRoomMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -45746,6 +46113,74 @@ func (siw *ServerInterfaceWrapper) ListMainMessages(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListMentionableThreads operation middleware
+func (siw *ServerInterfaceWrapper) ListMentionableThreads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMentionableThreadsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMentionableThreads(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveThreadRefs operation middleware
+func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveThreadRefs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -46790,7 +47225,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/worktree/remove", wrapper.RemoveThreadWorktree)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/mentionable-threads", wrapper.ListMentionableThreads)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/attachments", wrapper.ListThreadAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)
@@ -47511,6 +47952,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/rooms/{id}/read", wrapper.MarkRoomRead)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms/{id}/board", wrapper.GetRoomBoard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/rooms/{id}/board", wrapper.PutRoomBoard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms/{id}/board/versions", wrapper.ListRoomBoardVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms/{id}/board/restore", wrapper.RestoreRoomBoard)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

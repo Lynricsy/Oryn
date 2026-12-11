@@ -44,9 +44,9 @@ func tellOwnerDef() apigen.OmpFrame {
 }
 
 // SerialHostTool 实现 threads.Coordinator：tell_owner 与 say_in_room 在本对话内按模型写的顺序一条一条落库（M46：每回合
-// 帖数上限的计数与写入也因此不会并发穿过）。
+// 帖数上限的计数与写入也因此不会并发穿过）；update_room_board 同理（每回合改写次数的计数与写入）。
 func (s *Service) SerialHostTool(name string) bool {
-	return name == ToolTellOwner || name == ToolSayInRoom
+	return name == ToolTellOwner || name == ToolSayInRoom || name == ToolUpdateRoomBoard
 }
 
 // SetMainPush 设置主线消息的推送（server 接到 notify）：tell_owner 与送达兜底写入后，没有客户端在看主线时调用（D3）。

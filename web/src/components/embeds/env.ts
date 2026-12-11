@@ -1,0 +1,79 @@
+/**
+ * 内嵌引用（M51）的环境与本地文件定位。
+ *
+ * `EmbedEnv` 由助手正文（`MessageView` 的 `AssistantText`）按条目给出：线程、会话工作目录、该条目的快照、
+ * 用户消息原子与只读标志（分享页）。本地文件的活读地址经线程 orb 的 `fs/file`（`lib/thread-orb`）：
+ * orb 已删返回 null，已停机走停机预览（不唤醒）。相对路径以会话工作目录为基准；不知道时（旧会话没有 session 条目、
+ * 也没有线程 cwd）取 orb 的工作目录（`fs/roots`，同一 orb / 线程只问一次）。
+ */
+import { useQuery } from "@tanstack/react-query";
+import type { Schemas } from "../../api/client";
+import { resolveLocalPath } from "../../lib/embed-target";
+import { orbFileSource } from "../../lib/file-source";
+import { threadOrb, threadOrbFileUrl } from "../../lib/thread-orb";
+import type { AtomTable } from "./atoms";
+
+export type EntryEmbed = Schemas["EntryEmbed"];
+
+export interface EmbedEnv {
+	threadId: string;
+	/** Core 会话的工作目录（session 条目），没有时取线程 cwd；都没有时 undefined */
+	cwd?: string;
+	/** 只读（匿名分享页）：快照媒体照常，活读与控制面对象只显示文字，不发请求 */
+	readOnly: boolean;
+	/** 该条目的快照（`Entry.embeds`） */
+	snapshots: readonly EntryEmbed[];
+	/** 该条目之前用户消息里的原子 */
+	atoms: AtomTable;
+	/** 打开 artifact（线程页右面板）；不给时 artifact 卡片走站内路由 */
+	openArtifact?(id: string): void;
+}
+
+/** 快照：`target` 与 agent 写的原始目标精确相等。 */
+export function snapshotOf(
+	env: EmbedEnv,
+	target: string,
+): EntryEmbed | undefined {
+	return env.snapshots.find((e) => e.target === target);
+}
+
+export interface LocalFile {
+	/** 解析后的路径（绝对或 `~/…`）；还不知道基准时为 null */
+	path: string | null;
+	/** 活读地址；只读页、没有 orb、orb 已删时为 null */
+	url: string | null;
+	/** 还在问 orb 的工作目录 */
+	pending: boolean;
+}
+
+/**
+ * 本地文件的路径与活读地址。`enabled` 为假（只读页、流式中的段、已有快照）时不发任何请求，`url` 为 null。
+ */
+export function useLocalFile(
+	env: EmbedEnv,
+	path: string,
+	enabled: boolean,
+): LocalFile {
+	const direct = resolveLocalPath(path, env.cwd);
+	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
+	const needRoot = orb !== null && direct === null;
+	const root = useQuery({
+		queryKey: ["orb-workdir", orb?.orbId, env.threadId, orb?.offline],
+		queryFn: async () => {
+			if (!orb) return null;
+			const roots = await orbFileSource(orb.orbId, env.threadId, {
+				offline: orb.offline,
+			}).roots();
+			return roots[0]?.path ?? null;
+		},
+		enabled: needRoot,
+		staleTime: Number.POSITIVE_INFINITY,
+	});
+	const resolved =
+		direct ?? (root.data ? resolveLocalPath(path, root.data) : null);
+	return {
+		path: resolved,
+		url: orb && resolved ? threadOrbFileUrl(env.threadId, resolved) : null,
+		pending: needRoot && root.isPending,
+	};
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/attachments"
+	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -36,6 +37,20 @@ func InlineImage(mime string) (string, bool) {
 	mt, _, _ := strings.Cut(mime, ";")
 	mt = strings.ToLower(strings.TrimSpace(mt))
 	return mt, inlineImageMimes[mt]
+}
+
+// InlineMedia 是转录 blob（GET blobs/{sha} 与公开 blob）的内联判定（M51）：sniffed 是 blob 按内容探测的类型，
+// embedMime 是条目快照为它登记的类型（没有时为空串）。安全栅格图片照 InlineImage 按探测类型内联；此外登记类型是
+// 白名单里的视频、音频时按登记类型内联（探测认不出 mov、opus 等容器；响应带 nosniff，内容不符只会播放失败）。
+// SVG 永不内联（Web 取回文本后清洗再显示）。附件与仓库读取仍只用 InlineImage。
+func InlineMedia(sniffed, embedMime string) (string, bool) {
+	if mt, ok := InlineImage(sniffed); ok {
+		return mt, true
+	}
+	if k, ok := embedref.KindOfMIME(embedMime); ok && (k == embedref.Video || k == embedref.Audio) {
+		return embedMime, true
+	}
+	return "", false
 }
 
 // encodeURIComponent 与 JS 同名函数一致：除 A-Z a-z 0-9 - _ . ! ~ * ' ( ) 外按 UTF-8 字节百分号编码。
