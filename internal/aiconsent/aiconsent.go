@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/decision"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -45,14 +46,6 @@ const (
 
 // LocalProviders 是没写 baseUrl 时默认连本机的 provider，不是第三方。
 var LocalProviders = map[string]bool{"ollama": true, "lmstudio": true}
-
-// decisionsModelPrefix / decisionsHost：Gemini Decisions 的模型名前缀与它的上游主机。随项目构建的 gemini-rerank 适配器
-// （cmd/gemini-rerank）只监听回环，却把重排请求原样转给 Google，没有别的上游；接口地址在本机、模型是 gemini-decision-*
-// 时，真正的接收方是 Google。
-const (
-	decisionsModelPrefix = "gemini-decision"
-	decisionsHost        = "generativelanguage.googleapis.com"
-)
 
 // URLHost 返回地址的小写主机名；解析不了时为空。
 func URLHost(raw string) string {
@@ -113,10 +106,13 @@ func EndpointRecipient(prefix, baseURL, model string) (id string, thirdParty boo
 		return "", false
 	}
 	if IsLocalHost(host) {
-		if !strings.HasPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/"), decisionsModelPrefix) {
+		// 随项目构建的重排适配器（cmd/gemini-rerank）只监听回环，却把请求按模型名转给判断模型的官方上游，没有别的上游：
+		// 接口地址在本机、模型是判断模型时，真正的接收方是那个上游
+		p := decision.Of(model)
+		if p == nil {
 			return "", false
 		}
-		host = decisionsHost
+		host = p.Host
 	}
 	return prefix + host, true
 }

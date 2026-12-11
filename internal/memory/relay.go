@@ -349,7 +349,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	// 不跟随重定向：307 / 308 会把记忆文本原样重放到 Location 的主机，那台主机没有经过 AI 数据同意判定（同 geminidecision）
+	// 不跟随重定向：307 / 308 会把记忆文本原样重放到 Location 的主机，那台主机没有经过 AI 数据同意判定（同 internal/decision）
 	guarded := *h.s.cfg.HTTP
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := guarded.Do(req)

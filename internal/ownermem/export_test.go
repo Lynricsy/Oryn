@@ -14,6 +14,18 @@ func (s *Service) RerankTexts(ctx context.Context, query string, texts []string)
 	return s.rerank(ctx, query, cands)
 }
 
+// RerankAt（仅测试）同 RerankTexts，when[i] 是候选 i 的 mentioned_at（空串表示没有）。
+func (s *Service) RerankAt(ctx context.Context, query string, texts, when []string) rerankResult {
+	cands := make([]hsFact, len(texts))
+	for i, t := range texts {
+		cands[i] = hsFact{ID: fmt.Sprintf("c%d", i), Text: t}
+		if when[i] != "" {
+			cands[i].MentionedAt = &when[i]
+		}
+	}
+	return s.rerank(ctx, query, cands)
+}
+
 // SetAfterDueCheck（仅测试）设置写入通过最后一次资格检查之后的回调。
 func (s *Service) SetAfterDueCheck(fn func(threadID string)) { s.afterDueCheck = fn }
 

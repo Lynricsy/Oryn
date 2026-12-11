@@ -48,9 +48,11 @@ func TestRecipientIDs(t *testing.T) {
 	}{
 		{PrefixMemoryEmbed, "https://api.openai.com/v1", "text-embedding-3-small", "memory-embed:api.openai.com", true},
 		{PrefixMemoryRerank, "http://127.0.0.1:8000", "bge-reranker", "", false},
-		// 本机的 gemini-rerank 适配器把请求转给 Google
+		// 本机的重排适配器按模型名把请求转给判断模型的官方上游
 		{PrefixMemoryRerank, "http://127.0.0.1:27183", "gemini-decision-1", "memory-rerank:generativelanguage.googleapis.com", true},
+		{PrefixMemoryRerank, "http://127.0.0.1:27183", "jev-1.14.0", "memory-rerank:api.typesafe.ai", true},
 		{PrefixMemoryDecide, "https://generativelanguage.googleapis.com", "models/gemini-decision-1", "memory-decide:generativelanguage.googleapis.com", true},
+		{PrefixMemoryDecide, "https://api.typesafe.ai", "jev-1.14.0", "memory-decide:api.typesafe.ai", true},
 		{PrefixMemoryEmbed, "not a url", "x", "", false},
 	} {
 		id, third := EndpointRecipient(tc.prefix, tc.base, tc.model)
