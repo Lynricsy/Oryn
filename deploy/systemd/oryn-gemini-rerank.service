@@ -1,5 +1,5 @@
 [Unit]
-Description=Oryn Gemini Decisions 重排适配器
+Description=Oryn 判断模型重排适配器（Gemini Decisions / TypeSafe Jev）
 After=network-online.target
 Wants=network-online.target
 
