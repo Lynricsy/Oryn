@@ -186,6 +186,24 @@ func TestJevChunkFailureFailsBatch(t *testing.T) {
 	}
 }
 
+// TestJevNoRetry：适配器没有同意来源，429 时不重试、不排队，直接 502（重试交给经过记忆中转同意判定的下一次重排）。
+func TestJevNoRetry(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("retry-after-ms", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+	r := httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(`{"model":"jev-1.14.0","query":"q","documents":["甲"]}`))
+	r.Header.Set("Authorization", "Bearer test-only-key")
+	w := httptest.NewRecorder()
+	rerankHandler(upstream.Client(), fixed(upstream.URL))(w, r)
+	if w.Code != http.StatusBadGateway || calls.Load() != 1 {
+		t.Fatalf("应只发一次并返回 502：HTTP %d，上游收到 %d 次", w.Code, calls.Load())
+	}
+}
+
 // TestUnknownModelNeverCallsUpstream：认不出的模型名（不是 gemini-decision-* 或 jev-*）直接 400，不转发：
 // AI 数据同意只把这两类模型的本机适配器认作第三方接收方。
 func TestUnknownModelNeverCallsUpstream(t *testing.T) {

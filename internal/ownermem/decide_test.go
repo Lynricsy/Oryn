@@ -29,8 +29,10 @@ type fakeDecide struct {
 	scores   map[string]float64 // 候选文本 -> 期望分（缺省 0）
 	volatile map[string]float64 // 候选文本 -> 易变状态的概率（Jev，缺省 0）
 	current  float64            // 问题问当前状态的概率（Jev）
-	keys     []string
-	bodies   []map[string]any
+	// onRequest 在收到每个请求时调用（持锁，测试用来模拟请求途中撤回同意）
+	onRequest func()
+	keys      []string
+	bodies    []map[string]any
 }
 
 func newFakeDecide(t *testing.T) *fakeDecide {
@@ -69,8 +71,14 @@ func newFakeDecide(t *testing.T) *fakeDecide {
 		default:
 			status = http.StatusNotFound
 		}
+		if f.onRequest != nil {
+			f.onRequest()
+		}
 		f.mu.Unlock()
 		time.Sleep(delay)
+		if status != http.StatusOK {
+			w.Header().Set("retry-after-ms", "5")
+		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]any{"answers": answers})
 	}))
@@ -285,6 +293,41 @@ func TestJevSupersede(t *testing.T) {
 	got, partial = rank()
 	assert.Equal(t, []string{"旧状态", "新状态", "两天前", "没有时间", "长期事实"}, got)
 	assert.Equal(t, []bool{false, false, false, false, false}, partial)
+}
+
+// TestJevRevokeStopsRetry：Jev 收到 429 准备重试时主人撤回了同意，重试不再发出；按 RRF 顺序给出并带同意错误。
+func TestJevRevokeStopsRetry(t *testing.T) {
+	var granted atomic.Bool
+	granted.Store(true)
+	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(_ context.Context, r string) error {
+		if !granted.Load() {
+			return &aiconsent.DeniedError{Recipient: r}
+		}
+		return nil
+	}), "jev-1.14.0")
+	d.mu.Lock()
+	d.status = http.StatusTooManyRequests
+	d.mu.Unlock()
+	sent := func() int {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return len(d.bodies)
+	}
+
+	// 同意一直在：429 之后重试 2 次，共 3 次
+	res := e.svc.RerankTexts(context.Background(), "q", []string{"甲"})
+	require.Error(t, res.Err)
+	assert.Equal(t, 3, sent())
+
+	// 第一次请求收到 429 之后撤回：重试前现查同意，不再外发
+	d.mu.Lock()
+	d.bodies = nil
+	d.onRequest = func() { granted.Store(false) }
+	d.mu.Unlock()
+	res = e.svc.RerankTexts(context.Background(), "q", []string{"甲"})
+	assert.True(t, aiconsent.IsDenied(res.Err), res.Err)
+	assert.False(t, res.Reranked)
+	assert.Equal(t, 1, sent(), "撤回之后不再外发")
 }
 
 // TestRecallTiersAndSources：recall_memory 的结果带出处（主人陈述 / 角色未确认 / 明确记忆 / 来源未确认）与分档标注；

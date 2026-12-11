@@ -1338,7 +1338,7 @@ bank 里已有记忆时，管理页的嵌入模型与维度只读。只有勾选
 
 **主题与注入**：每天一次主题整理，保留固定的「主人画像」，另有至多 12 个动态主题。主题生成时只读事实与 observation，不读其他主题（否则会照抄自己的旧内容）。助手启动时把主题（合计约 8,000 字）与最近 14 天的活动附在系统提示词末尾，按对话存快照，1 小时内重新拉起沿用快照。
 
-**判断模型接口**：`recall_memory` 先在 Hindsight 召回前 50 条（关掉 Hindsight 自带的重排），再交给判断模型逐条打 0–3 分：≥ 2.0 正常给出，1.5–2.0 标注「部分相关」，< 1.5 不给。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注「未经重排」，召回不会因此失败。
+**判断模型接口**：`recall_memory` 先在 Hindsight 召回前 50 条（关掉 Hindsight 自带的重排），再交给判断模型逐条打 0–3 分：≥ 2.0 正常给出，1.5–2.0 标注「部分相关」，< 1.5 不给。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒；每次重试之前都重新确认 AI 数据同意，中途撤回就不再发送。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注「未经重排」，召回不会因此失败。
 
 **成本**（2026-11-17 用主人 16 天的真实会话实测，抽取与主题模型为 `gemini-3.5-flash-lite`；按 token 计，价格以所用模型的发布价换算）：
 
@@ -1551,7 +1551,7 @@ curl --fail https://oryn.ling.plus/healthz
 
 工程记忆使用 `gemini-decision-1` 重排。Hindsight 继续走已有 Cohere 兼容协议，中转目标为本机 `decision-rerank` 适配器；适配器与助手记忆复用 `internal/decision` 的判断模型客户端。助手记忆自己的判断模型也配置为 `gemini-decision-1`；它召回时关闭 Hindsight 重排，避免重复判定。
 
-适配器只监听回环，按模型名固定调用官方上游：`gemini-decision-*` 走 Google `/v1beta/decisions`（key 转换为 `x-goog-api-key`，不重试），`jev-*` 走 TypeSafe `/v1/systemone`（Bearer；按官方 SDK 默认策略对 408、429、5xx 至多重试 2 次、总预算 8 秒；候选按每块 100 条或 64 KiB 切块、至多 4 块并发），其他模型名直接 400。它以动态非特权账号运行，不能读取控制面数据、配置、CLI 凭据或数据库目录。key 只由控制面从加密存储注入当前请求，适配器不落盘、不记录密钥或记忆正文、不跟随重定向。候选的 0–3 期望分映射为 0–1 分数，同分保持原序；缺分、越界或上游失败使整批明确失败，不返回伪造结果。Google 嵌入和判断请求按官方账户计费。
+适配器只监听回环，按模型名固定调用官方上游：`gemini-decision-*` 走 Google `/v1beta/decisions`（key 转换为 `x-goog-api-key`，不重试），`jev-*` 走 TypeSafe `/v1/systemone`（Bearer；候选按每块 100 条或 64 KiB 切块、各块同时发出）。适配器没有同意来源，同意由记忆中转在转发这次重排之前判定，所以它不重试、不排队，失败直接回 502，其他模型名直接 400。它以动态非特权账号运行，不能读取控制面数据、配置、CLI 凭据或数据库目录。key 只由控制面从加密存储注入当前请求，适配器不落盘、不记录密钥或记忆正文、不跟随重定向。候选的 0–3 期望分映射为 0–1 分数，同分保持原序；缺分、越界或上游失败使整批明确失败，不返回伪造结果。Google 嵌入和判断请求按官方账户计费。
 
 `decision-rerank` 随 `make build` 生成，通用 systemd 模板在 `deploy/systemd/oryn-decision-rerank.service`；本机实际单元位于 `/root/Oryn/systemd/oryn-prod-rerank.service`。适配器无上游地址参数，不能用来代理任意 URL。它原名 `gemini-rerank`，改名后升级时要把本机单元的 `ExecStart` 改成新的 `decision-rerank` 路径、删掉旧二进制，再 `systemctl daemon-reload` 并重启 `oryn-prod-rerank.service`；监听地址不变，Hindsight 与记忆中转的配置都不用动。Hindsight 的管理页会显示 Cohere 兼容传输与实际模型名 `gemini-decision-1`，并非调用 Cohere 的模型。
 

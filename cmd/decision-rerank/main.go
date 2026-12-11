@@ -34,13 +34,12 @@ type result struct {
 // upstreams 给出各协议的上游根地址（生产是官方地址，测试换成假服务）。
 type upstreams func(*decision.Protocol) string
 
+// jevChunkDocs、jevChunkBytes：Jev 每个请求最多带的候选数与候选正文字节数。Jev 每个请求的上下文上限 64k token，
+// 候选正文按 64 KiB 切块，中文约 2.2 万 token、英文或代码约 1.6–3 万 token，加上每题的提问仍在上限以内。
+// 最多 1000 个候选，所以至多 10 块。
 const (
-	// jevChunkDocs、jevChunkBytes：Jev 每个请求最多带的候选数与候选正文字节数。Jev 每个请求的上下文上限 64k token，
-	// 候选正文按 64 KiB 切块，中文约 2.2 万 token、英文或代码约 1.6–3 万 token，加上每题的提问仍在上限以内。
 	jevChunkDocs  = 100
 	jevChunkBytes = 64 << 10
-	// jevParallel 是同一次重排并发的 Jev 请求数（TypeSafe 按组织限每秒请求数与 token 数）。
-	jevParallel = 4
 )
 
 var levels = []string{"无关", "话题相近但不能回答", "部分有用", "直接可用"}
@@ -143,7 +142,8 @@ func geminiScores(ctx context.Context, client *http.Client, base, key string, in
 	for i, text := range in.Documents {
 		questions[fmt.Sprintf("f%d", i)] = decision.Question{Instructions: geminiPrefix + text + geminiSuffix, Levels: levels}
 	}
-	res, err := decision.Gemini.Ask(ctx, client, base, key, in.Model, rules+"\n问题：\n"+in.Query, questions)
+	// 适配器没有同意来源，不带 Gate：只发一次、不重试（同意由记忆中转在转发这次重排之前判定）
+	res, err := decision.Gemini.Ask(ctx, client, base, key, in.Model, rules+"\n问题：\n"+in.Query, questions, decision.Options{})
 	if err != nil {
 		return nil, err
 	}
@@ -154,14 +154,14 @@ func geminiScores(ctx context.Context, client *http.Client, base, key string, in
 	return scores, nil
 }
 
-// jevScores 按候选数与正文字节切块并发打分：state 分字段放规则与问题，候选原文写在各自题目的 instructions 对象里。
-// 任何一块失败都使整批失败（不拼部分结果）。
+// jevScores 按候选数与正文字节切块打分：state 分字段放规则与问题，候选原文写在各自题目的 instructions 对象里。
+// 各块立刻同时发出、不排队、不重试：适配器没有同意来源，AI 数据同意由记忆中转在转发这次重排之前判定，适配器的
+// 每次外发都必须落在那次判定之内（撤回之后不能再由排队或重试的请求发出去）。任何一块失败都使整批失败（不拼部分结果）。
 func jevScores(ctx context.Context, client *http.Client, base, key string, in rerankRequest) ([]float64, error) {
 	state := map[string]string{"rules": rules, "query": in.Query}
 	scores := make([]float64, len(in.Documents))
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	sem := make(chan struct{}, jevParallel)
 	var wg sync.WaitGroup
 	for start := 0; start < len(in.Documents); {
 		end, size := start, 0
@@ -171,12 +171,6 @@ func jevScores(ctx context.Context, client *http.Client, base, key string, in re
 		}
 		lo, hi := start, end // 本块的范围；start 随后被改写，闭包不能直接引用它
 		wg.Go(func() {
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
 			questions := make(map[string]decision.Question, hi-lo)
 			for i := lo; i < hi; i++ {
 				questions[fmt.Sprintf("f%d", i)] = decision.Question{
@@ -184,7 +178,7 @@ func jevScores(ctx context.Context, client *http.Client, base, key string, in re
 					Levels:       levels,
 				}
 			}
-			res, err := decision.TypeSafe.Ask(ctx, client, base, key, in.Model, state, questions)
+			res, err := decision.TypeSafe.Ask(ctx, client, base, key, in.Model, state, questions, decision.Options{})
 			if err != nil {
 				cancel(err)
 				return
