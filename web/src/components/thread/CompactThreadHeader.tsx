@@ -295,7 +295,7 @@ export function CompactThreadHeader({
 		[
 			...pick(["archiveShipped", "fork", "swapOrb", "attachments"]),
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
-			...pick(["link"]),
+			...pick(["link", "systemShare"]),
 		],
 		pick(["debug", "delete"]),
 	];

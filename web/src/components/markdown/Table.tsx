@@ -1,7 +1,7 @@
 /**
  * Markdown 表格：圆角描边的横向滚动框，外面再包一层 flex 居中容器。
  * 容器上给了 `--md-table-max`（转录里的助手正文）时，表格框可按内容需要放宽到这个宽度、两侧对称伸出正文列；
- * 没给时与正文同宽。悬停 / 聚焦时右上角出现三个复制按钮：CSV、Markdown 表格、图片（PNG）。
+ * 没给时与正文同宽。悬停 / 聚焦时右上角出现复制按钮（CSV、Markdown 表格、图片 PNG）与「分享图片」（交给系统分享面板，M52）。
  */
 import {
 	createContext,
@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { copyToClipboard } from "../../lib/clipboard";
+import { openShareSheet } from "../../lib/share-sheet";
 import { showToast } from "../../state/toasts";
 import { Icon, type IconName } from "../ui/icons";
 import {
@@ -127,6 +128,24 @@ export const MdTable = memo(function MdTable({
 							}}
 						/>
 					)}
+					<ToolButton
+						icon="systemShare"
+						label={t("markdownTable.shareImage")}
+						run={async () => {
+							const f = frame.current;
+							const el = table.current;
+							if (!f || !el) return false;
+							try {
+								const blob = await tableToPng(f, el);
+								await openShareSheet({
+									files: [{ name: `table-${Date.now()}.png`, blob }],
+								});
+								return true;
+							} catch {
+								return false;
+							}
+						}}
+					/>
 				</div>
 			</div>
 		</div>

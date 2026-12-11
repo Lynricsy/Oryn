@@ -15,8 +15,10 @@ import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
+import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
 import { THREAD_COLORS } from "../../lib/thread-color";
+import { parseTitleCard } from "../../lib/title";
 import { deleteThread, patchThread } from "../../state/actions";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
@@ -191,6 +193,16 @@ export function threadRowGroups(
 					icon: "copy",
 					label: t("thread.copyLink"),
 					onSelect: () => void copyWithToast(link),
+				},
+				{
+					key: "systemShare",
+					icon: "systemShare",
+					label: t("shareSheet.action"),
+					onSelect: () =>
+						void openShareSheet({
+							title: parseTitleCard(thread.title ?? "").text || undefined,
+							url: link,
+						}),
 				},
 			],
 		},

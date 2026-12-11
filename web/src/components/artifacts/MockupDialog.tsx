@@ -1,6 +1,6 @@
 /**
  * 画布样机导出对话框（M29 D1）：选择画框、格式（PNG / PDF）、缩放（1x–3x）、圆角、背景与外观开关，
- * 调用 `GET /api/v1/artifacts/{id}/export?format=mockup-png|mockup-pdf&…` 下载结果并用 toast 报进度与失败。
+ * 调用 `GET /api/v1/artifacts/{id}/export?format=mockup-png|mockup-pdf&…`，结果下载或交给系统分享面板（M52），用 toast 报进度与失败。
  */
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -18,6 +18,7 @@ import {
 	parseCanvasDoc,
 } from "../../lib/artifacts/canvas-doc";
 import { dispositionName, downloadBlob } from "../../lib/artifacts/download";
+import { openShareSheet } from "../../lib/share-sheet";
 import { showToast } from "../../state/toasts";
 import {
 	Button,
@@ -29,6 +30,7 @@ import {
 	Radio,
 	TextInput,
 } from "../ui/primitives";
+import type { Deliver } from "./artifact-exports";
 
 export type MockupFormat = "mockup-png" | "mockup-pdf";
 export type MockupBgMode = "light" | "dark" | "transparent" | "custom";
@@ -48,11 +50,12 @@ export interface MockupExportRequest {
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
-/** 触发样机导出请求与浏览器下载，并用 toast 报告进度、成功与失败（可重试）。 */
+/** 触发样机导出请求，结果下载或交给系统分享面板，并用 toast 报告进度、成功与失败（可重试）。 */
 export async function downloadMockup(
 	a: Pick<Artifact, "id" | "title" | "version">,
 	req: MockupExportRequest,
 	t: TFunction,
+	deliver: Deliver = "save",
 ): Promise<boolean> {
 	const id = `artifact-mockup:${a.id}`;
 	showToast({
@@ -84,11 +87,11 @@ export async function downloadMockup(
 		const blob = await unwrap(Promise.resolve(res));
 		const ext = req.format === "mockup-pdf" ? "pdf" : "png";
 		const fallback = `${a.title.replaceAll("/", "_")}-v${a.version}-mockup.${ext}`;
-		downloadBlob(
-			blob,
+		const name =
 			dispositionName(res.response.headers.get("Content-Disposition")) ??
-				fallback,
-		);
+			fallback;
+		if (deliver === "save") downloadBlob(blob, name);
+		else await openShareSheet({ title: a.title, files: [{ name, blob }] });
 		showToast({ id, text: t("artifacts.mockup.done", { title: a.title }) });
 		return true;
 	} catch (e) {
@@ -101,7 +104,7 @@ export async function downloadMockup(
 			}),
 			action: {
 				label: t("artifacts.export.retry"),
-				run: () => void downloadMockup(a, req, t),
+				run: () => void downloadMockup(a, req, t, deliver),
 			},
 		});
 		return false;
@@ -176,7 +179,7 @@ export function MockupDialog({
 		else setExcluded(new Set());
 	};
 
-	const submit = async () => {
+	const submit = async (deliver: Deliver) => {
 		if (!canSubmit) return;
 		setBusy(true);
 		try {
@@ -193,7 +196,7 @@ export function MockupDialog({
 				shell,
 				long,
 			};
-			const ok = await downloadMockup(artifact, req, t);
+			const ok = await downloadMockup(artifact, req, t, deliver);
 			if (ok) onClose();
 		} finally {
 			setBusy(false);
@@ -218,10 +221,18 @@ export function MockupDialog({
 						{t("common.cancel")}
 					</Button>
 					<Button
+						icon="systemShare"
+						data-testid="mockup-share"
+						disabled={!canSubmit}
+						onClick={() => void submit("share")}
+					>
+						{t("shareSheet.action")}
+					</Button>
+					<Button
 						variant="primary"
 						data-testid="mockup-download"
 						disabled={!canSubmit}
-						onClick={() => void submit()}
+						onClick={() => void submit("save")}
 					>
 						{busy
 							? t("artifacts.mockup.downloading")

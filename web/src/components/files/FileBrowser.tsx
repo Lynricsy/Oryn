@@ -30,6 +30,7 @@ import {
 	joinPath,
 	parentPath,
 } from "../../lib/file-source";
+import { openShareSheet } from "../../lib/share-sheet";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
@@ -437,6 +438,18 @@ export function FileBrowser({
 			case "download":
 				if (entry) download(entry.path);
 				return;
+			case "share": {
+				const url = entry && source.downloadUrl(entry.path);
+				if (!entry || !url) return;
+				void run(async () => {
+					const res = await fetch(url, { credentials: "same-origin" });
+					if (!res.ok) throw new Error(`HTTP ${res.status}`);
+					await openShareSheet({
+						files: [{ name: entry.name, blob: await res.blob() }],
+					});
+				});
+				return;
+			}
 			case "copyPath":
 				if (entry) void navigator.clipboard?.writeText(entry.path);
 				return;
