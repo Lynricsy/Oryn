@@ -11,18 +11,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri_plugin_oryn_mobile::{
     CornerRadii, HeaderIcon, HeaderItem, HeaderMenu, HeaderMenuCmd, HeaderMenuKind, HeaderOp,
-    HeaderPalette, HeaderSeg, HeaderShow, HeaderSpec, Insets, Permission, PushChannel, PushState,
-    RailPart, RailSpec, ShareIntake, TabBarFrame, TabBarIcon, TabBarItem, TabBarSpec,
+    HeaderPalette, HeaderSeg, HeaderShow, HeaderSpec, Insets, IntakeShortcut, Permission,
+    PushChannel, PushState, RailPart, RailSpec, ShareFile, ShareIntake, TabBarFrame, TabBarIcon,
+    TabBarItem, TabBarSpec,
 };
 
 pub use tauri_plugin_oryn_mobile::PushTransport as Transport;
 
-use crate::api::{Api, ApiError, GatewayCall, GatewayInfo, GatewayReply, PushSubscription};
+use crate::api::{Api, ApiError, GatewayCall, GatewayInfo, GatewayReply, Pool, PushSubscription};
 use crate::config::TokenStoreKind;
+use crate::deeplink::valid_thread_id;
 use crate::eventlog::EventLog;
 use crate::i18n::{self, Lang};
 use crate::pushgw::{self, DeviceKey, Grant, Ledger, Revoke};
@@ -855,6 +857,13 @@ pub fn rail_tap_event(
 
 // ---------------------------------------------------------------- 分享
 
+/// 页面从这个 bridge 起认分享的新形状（先发元数据、按池导入，`host_share_ack` 在预填或放弃之后）。
+pub const META_SHARE_BRIDGE: u32 = 15;
+/// 发布为系统直达分享目标的落点数（Android Sharing Shortcuts）。
+pub const INTAKE_SHORTCUTS: usize = 4;
+/// 直达目标标题的上限（字符）。
+const INTAKE_TITLE_MAX: usize = 64;
+
 /// 上传失败或被原生侧拒收的文件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ShareFailed {
@@ -863,7 +872,7 @@ pub struct ShareFailed {
     pub reason: String,
 }
 
-/// 下发给页面的分享（`{type:"share", share}` 的 `share`）。
+/// 旧形状（页面 bridge < 15）下发给页面的分享（`{type:"share", share}` 的 `share`）：文件已上传到附件池。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ShareOut {
     pub id: String,
@@ -879,46 +888,139 @@ impl ShareOut {
     }
 }
 
+/// 分享 id：壳生成，同时用作投递的幂等键（`^[A-Za-z0-9_-]{8,64}$`）。
+pub fn valid_share_id(id: &str) -> bool {
+    (8..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 新形状（页面 bridge ≥ 15）的 `share` 事件：只有元数据，文件留在暂存里等页面按落点的池导入。
+pub fn meta_event(s: &ShareIntake) -> Value {
+    let files: Vec<Value> = s
+        .files
+        .iter()
+        .map(|f| {
+            let mime = if f.mime.is_empty() {
+                "application/octet-stream"
+            } else {
+                f.mime.as_str()
+            };
+            json!({"name": f.name, "mime": mime, "size": f.size})
+        })
+        .collect();
+    let mut share = json!({
+        "id": s.id,
+        "source": s.source,
+        "text": s.text,
+        "files": files,
+        "rejected": s.rejected,
+    });
+    if let Some(t) = &s.target {
+        share["target"] = json!({"threadId": t.thread_id});
+    }
+    if let Some(note) = &s.note {
+        share["note"] = json!(note);
+    }
+    json!({"type": "share", "share": share})
+}
+
+/// 已下发、等页面确认的分享。
+#[derive(Debug, Clone, PartialEq)]
+enum Delivered {
+    /// 新形状：文件还在暂存里，`host_share_import` 按池上传。
+    Meta(ShareIntake),
+    /// 旧形状：已上传到附件池。
+    Legacy(ShareOut),
+}
+
+impl Delivered {
+    fn id(&self) -> &str {
+        match self {
+            Delivered::Meta(s) => &s.id,
+            Delivered::Legacy(o) => &o.id,
+        }
+    }
+
+    fn event(&self) -> Value {
+        match self {
+            Delivered::Meta(s) => meta_event(s),
+            Delivered::Legacy(o) => o.event(),
+        }
+    }
+}
+
 /// 分享槽：同一时刻只保留最新一次（新的到来时旧的作废）。
-/// 每次收到分享代次加一；上传跨网络 await，完成时只接受仍是最新代次的结果——不能拿 `incoming` 是否为空判断，
+/// 每次收到分享代次加一；旧形状的上传跨网络 await，完成时只接受仍是最新代次的结果——不能拿 `incoming` 是否为空判断，
 /// 较新的分享可能也已被取走上传、甚至已下发（代码审查第 4 条）。
+/// 不变式：`ready` 有值时 `incoming` 为空（[`Self::receive`] 清掉 `ready`，[`Self::set_ready`] 只接受最新代次）。
 #[derive(Debug, Default)]
 pub struct Shares {
-    /// 收到、尚未上传（未进入应用时在这里等待）。
+    /// 收到、尚未下发（未进入应用或页面还没就绪时在这里等待）。
     incoming: Option<ShareIntake>,
-    /// 已上传、等页面确认。
-    ready: Option<ShareOut>,
+    /// 已下发、等页面确认（新形状时也等页面导入）。
+    ready: Option<Delivered>,
     /// 最近一次收到的分享的代次。
     latest: u64,
 }
 
 impl Shares {
-    /// 收下新分享；返回被它取代、需要清掉缓存的旧分享 id。
+    /// 收下新分享；返回被它取代、需要清掉暂存的旧分享 id。
     pub fn receive(&mut self, s: ShareIntake) -> Vec<String> {
         let mut stale: Vec<String> = Vec::new();
         stale.extend(self.incoming.take().map(|s| s.id));
-        stale.extend(self.ready.take().map(|s| s.id));
+        stale.extend(self.ready.take().map(|d| d.id().to_string()));
         self.incoming = Some(s);
         self.latest += 1;
         stale
     }
 
-    /// 取走待上传的分享与它的代次（[`Self::set_ready`] 时交回）。
+    /// 取走待下发的分享与它的代次（[`Self::set_meta`] / [`Self::set_legacy`] 时交回）。
     pub fn take_incoming(&mut self) -> Option<(ShareIntake, u64)> {
         self.incoming.take().map(|s| (s, self.latest))
     }
 
-    /// 上传完成。上传期间又收到过新分享（代次已变）时这份作废：返回 `Err(它的 id)`。
-    pub fn set_ready(&mut self, out: ShareOut, generation: u64) -> Result<(), String> {
+    /// 新形状已下发、等页面导入与确认。
+    pub fn set_meta(&mut self, s: ShareIntake, generation: u64) -> Result<(), String> {
+        self.set_ready(Delivered::Meta(s), generation)
+    }
+
+    /// 旧形状上传完成。上传期间又收到过新分享（代次已变）时这份作废：返回 `Err(它的 id)`。
+    pub fn set_legacy(&mut self, out: ShareOut, generation: u64) -> Result<(), String> {
+        self.set_ready(Delivered::Legacy(out), generation)
+    }
+
+    fn set_ready(&mut self, d: Delivered, generation: u64) -> Result<(), String> {
         if generation != self.latest {
-            return Err(out.id);
+            return Err(d.id().to_string());
         }
-        self.ready = Some(out);
+        self.ready = Some(d);
         Ok(())
     }
 
-    pub fn ready(&self) -> Option<&ShareOut> {
-        self.ready.as_ref()
+    /// 等页面确认的分享事件（页面重新就绪时重发）。
+    pub fn ready_event(&self) -> Option<Value> {
+        self.ready.as_ref().map(Delivered::event)
+    }
+
+    /// 新形状等确认的那一次的暂存文件；只认壳自己发出、尚未确认的 id（id 来自页面）。
+    pub fn importable(&self, id: &str) -> Option<Vec<ShareFile>> {
+        match &self.ready {
+            Some(Delivered::Meta(s)) if s.id == id => Some(s.files.clone()),
+            _ => None,
+        }
+    }
+
+    /// 已按新形状下发、页面却换成了旧页面（bridge < 15）：放回待下发，改走旧流程。
+    pub fn requeue_meta(&mut self) -> bool {
+        if !matches!(self.ready, Some(Delivered::Meta(_))) {
+            return false;
+        }
+        if let Some(Delivered::Meta(s)) = self.ready.take() {
+            self.incoming = Some(s);
+        }
+        true
     }
 
     pub fn has_incoming(&self) -> bool {
@@ -927,13 +1029,63 @@ impl Shares {
 
     /// 页面确认；只认当前待确认的那一次（id 来自页面，不能拿去删任意目录）。
     pub fn ack(&mut self, id: &str) -> bool {
-        if self.ready.as_ref().is_some_and(|r| r.id == id) {
+        if self.ready.as_ref().is_some_and(|d| d.id() == id) {
             self.ready = None;
             true
         } else {
             false
         }
     }
+}
+
+/// `host_share_import` 的结果：附件池给 `attachments`，文件库给 `files`（服务端 JSON 原样），另列上传失败的文件。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShareImport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<Value>>,
+    pub failed: Vec<ShareFailed>,
+}
+
+/// 页面同步来的一个落点（`IntakeTarget`；其余字段忽略）。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeTarget {
+    pub kind: String,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub avatar: Value,
+}
+
+/// 要发布为直达分享目标的落点：按页面给的顺序取前 [`INTAKE_SHORTCUTS`] 个带合法线程 id 的（同一线程只取一次），
+/// 标题去首尾空白并截到 [`INTAKE_TITLE_MAX`] 字符，空标题的跳过。
+pub fn intake_shortcuts(targets: &[IntakeTarget]) -> Vec<IntakeShortcut> {
+    let mut out: Vec<IntakeShortcut> = Vec::with_capacity(INTAKE_SHORTCUTS);
+    for t in targets {
+        if out.len() == INTAKE_SHORTCUTS {
+            break;
+        }
+        if !matches!(t.kind.as_str(), "thread" | "assistant" | "bot" | "space") {
+            continue;
+        }
+        let Some(id) = t.thread_id.as_deref().filter(|id| valid_thread_id(id)) else {
+            continue;
+        };
+        let title: String = t.title.trim().chars().take(INTAKE_TITLE_MAX).collect();
+        if title.is_empty() || out.iter().any(|s| s.thread_id == id) {
+            continue;
+        }
+        out.push(IntakeShortcut {
+            kind: t.kind.clone(),
+            thread_id: id.to_string(),
+            title,
+            avatar: t.avatar.clone(),
+        });
+    }
+    out
 }
 
 // ---------------------------------------------------------------- 网关登记的错误码（K6）
@@ -1061,8 +1213,14 @@ pub trait Native: Send + Sync + 'static {
     fn push_disable(&self) -> Result<PushState, String>;
     /// 记下已登记的端点、订阅 id 与服务器（Android 的后台任务在 App 不在前台时据此重新登记 UnifiedPush）。
     fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String>;
+    /// 删掉某次分享的暂存（页面确认、或被新分享取代）。
     fn share_ack(&self, id: &str);
     fn toast(&self, text: &str);
+    /// 把落点发布为系统直达分享目标；返回实际发布的个数（没有这项能力的平台返回 0）。
+    fn intake_targets(
+        &self,
+        targets: &[IntakeShortcut],
+    ) -> impl Future<Output = Result<u32, String>> + Send;
 }
 
 #[derive(Default)]
@@ -1074,6 +1232,10 @@ struct Inner {
     /// 最近一次同步以暂时失败结束、还没到上限：等退避后再同步（[`MobileCore::retry_after`]）。
     retry_pending: bool,
     shares: Shares,
+    /// 当前页面 `host_ready` 报的 bridge（页面还没就绪过为 `None`）：决定分享发新形状还是旧形状。
+    page_bridge: Option<u32>,
+    /// 上次发布成功的直达目标与个数（页面每次回到前台都同步一次，没变就不再重绘头像）。
+    intake_published: Option<(Vec<IntakeShortcut>, u32)>,
     corner_radii: CornerRadii,
     insets: Insets,
     safe_area: Insets,
@@ -1762,11 +1924,22 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         self.set_sync_error(None);
     }
 
-    /// 原生侧收到系统分享。
-    pub fn share_received(&self, s: ShareIntake) {
+    /// 原生侧收到系统分享。id 不合法的整个丢弃；直达落点的线程 id 不合法时只去掉落点。
+    pub fn share_received(&self, mut s: ShareIntake) {
+        if !valid_share_id(&s.id) {
+            self.log
+                .log("share.invalid", json!({"files": s.files.len()}));
+            return;
+        }
+        s.target = s.target.filter(|t| valid_thread_id(&t.thread_id));
         self.log.log(
             "share.received",
-            json!({"text": s.text.is_some(), "files": s.files.len(), "rejected": s.rejected.len()}),
+            json!({
+                "source": s.source,
+                "files": s.files.len(),
+                "text": s.text.is_some(),
+                "target": s.target.is_some(),
+            }),
         );
         let stale = self.inner().shares.receive(s);
         for id in stale {
@@ -1778,9 +1951,42 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         self.inner().shares.has_incoming()
     }
 
-    /// 已进入应用时上传待处理的分享；返回要发给页面的 `share` 事件（没有待处理或已作废时 `None`）。
+    /// 页面就绪（`host_ready`）：记下它的 bridge；返回要重发的、尚未确认的分享事件。
+    /// 已按新形状下发而新页面是旧页面（bridge < 15）时放回待下发，由随后的 [`Self::process_share`] 走旧流程。
+    pub fn page_ready(&self, bridge: u32) -> Option<Value> {
+        let mut inner = self.inner();
+        inner.page_bridge = Some(bridge);
+        if bridge < META_SHARE_BRIDGE && inner.shares.requeue_meta() {
+            return None;
+        }
+        inner.shares.ready_event()
+    }
+
+    /// 已进入应用、页面就绪时下发待处理的分享；返回要发给页面的 `share` 事件（没有待处理、页面未就绪或已作废时 `None`）。
+    /// 页面 bridge ≥ 15 只发元数据，等页面选落点后 [`Self::share_import`]；更旧的页面照旧先上传到附件池再发旧形状。
     pub async fn process_share(&self, conn: &Connection, lang: Lang) -> Option<Value> {
-        let (intake, generation) = self.inner().shares.take_incoming()?;
+        let (intake, generation, bridge) = {
+            let mut inner = self.inner();
+            let bridge = inner.page_bridge?;
+            let (intake, generation) = inner.shares.take_incoming()?;
+            (intake, generation, bridge)
+        };
+        if bridge >= META_SHARE_BRIDGE {
+            let id = intake.id.clone();
+            let event = meta_event(&intake);
+            // 中间没有 await，代次不会变
+            return match self.inner().shares.set_meta(intake, generation) {
+                Ok(()) => {
+                    self.log
+                        .log("share.delivered", json!({"id": id, "shape": "meta"}));
+                    Some(event)
+                }
+                Err(stale) => {
+                    self.native.share_ack(&stale);
+                    None
+                }
+            };
+        }
         if !intake.files.is_empty() {
             self.native.toast(i18n::share_importing(lang));
         }
@@ -1792,26 +1998,10 @@ impl<N: Native, A: Api> MobileCore<N, A> {
                 reason: r.reason.clone(),
             })
             .collect();
-        let mut attachments = Vec::with_capacity(intake.files.len());
-        for f in &intake.files {
-            match self
-                .api
-                .upload_attachment(&conn.base, &conn.token, &f.name, Path::new(&f.path))
-                .await
-            {
-                Ok(att) => attachments.push(att),
-                Err(e) => {
-                    self.log.log(
-                        "share.upload_error",
-                        json!({"name": f.name, "error": e.to_string()}),
-                    );
-                    failed.push(ShareFailed {
-                        name: f.name.clone(),
-                        reason: "upload".into(),
-                    });
-                }
-            }
-        }
+        let (attachments, upload_failed) = self
+            .upload_files(conn, Pool::Attachments, &intake.files)
+            .await;
+        failed.extend(upload_failed);
         self.log.log(
             "share.uploaded",
             json!({"count": attachments.len(), "failed": failed.len()}),
@@ -1823,9 +2013,14 @@ impl<N: Native, A: Api> MobileCore<N, A> {
             failed,
         };
         let event = out.event();
-        let ready = self.inner().shares.set_ready(out, generation);
+        let id = out.id.clone();
+        let ready = self.inner().shares.set_legacy(out, generation);
         match ready {
-            Ok(()) => Some(event),
+            Ok(()) => {
+                self.log
+                    .log("share.delivered", json!({"id": id, "shape": "legacy"}));
+                Some(event)
+            }
             Err(stale) => {
                 self.native.share_ack(&stale);
                 None
@@ -1833,17 +2028,102 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         }
     }
 
-    /// 尚未被页面确认的分享事件（`host_ready` 时重发）。
-    pub fn ready_share_event(&self) -> Option<Value> {
-        self.inner().shares.ready().map(ShareOut::event)
+    /// 逐个流式上传；失败的记 `upload`。
+    async fn upload_files(
+        &self,
+        conn: &Connection,
+        pool: Pool,
+        files: &[ShareFile],
+    ) -> (Vec<Value>, Vec<ShareFailed>) {
+        let mut ok = Vec::with_capacity(files.len());
+        let mut failed = Vec::new();
+        for f in files {
+            match self
+                .api
+                .upload(&conn.base, &conn.token, pool, &f.name, Path::new(&f.path))
+                .await
+            {
+                Ok(v) => ok.push(v),
+                Err(e) => {
+                    self.log.log(
+                        "share.upload_error",
+                        json!({"name": f.name, "pool": pool.as_str(), "error": e.to_string()}),
+                    );
+                    failed.push(ShareFailed {
+                        name: f.name.clone(),
+                        reason: "upload".into(),
+                    });
+                }
+            }
+        }
+        (ok, failed)
     }
 
-    /// `host_share_ack`：确认后删掉原生侧的缓存目录。
+    /// `host_share_import`：把已下发（新形状）、尚未确认的那次分享的文件上传到 `pool`；不带 `threadId`，随消息发出时才绑定。
+    /// 只认壳自己发出的 id，否则 `unknown_share`；同一个 id 可以导入不止一次（主人换落点时）。
+    pub async fn share_import(
+        &self,
+        conn: &Connection,
+        id: &str,
+        pool: Pool,
+    ) -> Result<ShareImport, String> {
+        let files = self
+            .inner()
+            .shares
+            .importable(id)
+            .ok_or_else(|| "unknown_share".to_string())?;
+        let (uploaded, failed) = self.upload_files(conn, pool, &files).await;
+        self.log.log(
+            "share.import",
+            json!({"id": id, "pool": pool.as_str(), "ok": uploaded.len(), "failed": failed.len()}),
+        );
+        Ok(match pool {
+            Pool::Attachments => ShareImport {
+                attachments: Some(uploaded),
+                files: None,
+                failed,
+            },
+            Pool::Library => ShareImport {
+                attachments: None,
+                files: Some(uploaded),
+                failed,
+            },
+        })
+    }
+
+    /// `host_share_ack`：页面预填完成或主人放弃之后确认，删掉原生侧的暂存。
     pub fn share_ack(&self, id: &str) {
         if self.inner().shares.ack(id) {
             self.native.share_ack(id);
-            self.log.log("share.delivered", json!({"id": id}));
+            self.log.log("share.ack", json!({"id": id}));
         }
+    }
+
+    /// `host_intake_targets_set`：把落点里前 [`INTAKE_SHORTCUTS`] 个带线程的发布为系统直达分享目标；
+    /// 与上次发布成功的一样就不再调原生侧。
+    pub async fn intake_targets_set(&self, targets: &[IntakeTarget]) -> Result<u32, String> {
+        let list = intake_shortcuts(targets);
+        let cached = self
+            .inner()
+            .intake_published
+            .as_ref()
+            .filter(|(prev, _)| *prev == list)
+            .map(|(_, n)| *n);
+        let published = match cached {
+            Some(n) => n,
+            None => {
+                let n = self.native.intake_targets(&list).await.inspect_err(|e| {
+                    self.log.log("intake.targets_error", json!({"error": e}));
+                })?;
+                self.inner().intake_published = Some((list, n));
+                n
+            }
+        };
+        self.log.log(
+            "intake.targets",
+            json!({"count": targets.len(), "published": published}),
+        );
+        Ok(published)
     }
 }
 
@@ -1854,7 +2134,7 @@ mod tests {
     use crate::eventlog::testing::{memory, Buffer};
     use crate::pushgw::tests::verify;
     use crate::secrets::testing::FakeStore;
-    use tauri_plugin_oryn_mobile::{Event, ShareFile, ShareRejected};
+    use tauri_plugin_oryn_mobile::{Event, ShareRejected, ShareSource, ShareTarget};
 
     const LAUNCHER: &str = "http://tauri.localhost";
     const SERVER: &str = "https://oryn.example.com";
@@ -3038,6 +3318,21 @@ mod tests {
         let Event::Share { share } = e else { panic!() };
         assert_eq!(share.files[0].name, "a.png");
         assert_eq!(share.rejected[0].reason, "too_large");
+        // 旧 Kotlin 不带 source：按系统分享面板处理
+        assert_eq!(share.source, ShareSource::Share);
+        assert_eq!(share.target, None);
+        let e: Event = serde_json::from_value(json!({
+            "type": "share",
+            "share": {"id": "1765400000000-9", "source": "text", "text": "选中的字", "files": [], "rejected": [],
+                      "target": {"threadId": "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"}}
+        }))
+        .unwrap();
+        let Event::Share { share } = e else { panic!() };
+        assert_eq!(share.source, ShareSource::Text);
+        assert_eq!(
+            share.target.unwrap().thread_id,
+            "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
+        );
         let e: Event = serde_json::from_value(json!({
             "type": "insets", "cornerRadii": {"tl": 40.5, "tr": 40.5, "bl": 40.5, "br": 40.5},
             "insets": {"top": 0, "right": 0, "bottom": 48, "left": 0},
@@ -3090,6 +3385,8 @@ mod tests {
         acked: Mutex<Vec<String>>,
         toasts: Mutex<Vec<String>>,
         enabled_with: Mutex<Vec<(Option<String>, Transport)>>,
+        /// 每次 `intake_targets` 收到的列表。
+        intake: Mutex<Vec<Vec<IntakeShortcut>>>,
     }
 
     impl Native for Arc<FakeNative> {
@@ -3138,6 +3435,10 @@ mod tests {
         fn toast(&self, text: &str) {
             self.toasts.lock().unwrap().push(text.into());
         }
+        async fn intake_targets(&self, targets: &[IntakeShortcut]) -> Result<u32, String> {
+            self.intake.lock().unwrap().push(targets.to_vec());
+            Ok(targets.len() as u32)
+        }
     }
 
     type Core = MobileCore<Arc<FakeNative>, FakeApi>;
@@ -3161,6 +3462,8 @@ mod tests {
         unsubscribe: Mutex<VecDeque<ApiError>>,
         unsubscribed: Mutex<Vec<String>>,
         uploads: Mutex<Vec<(String, String, Vec<u8>)>>,
+        /// 每次上传的池（与 `uploads` 一一对应）。
+        pools: Mutex<Vec<Pool>>,
         /// 这些文件名的上传失败。
         fail_names: Vec<&'static str>,
         /// `GET /api/v1/push/gateway`；`None` = `{origin: GW, hostKey: HOST_A}`。
@@ -3225,10 +3528,11 @@ mod tests {
                 None => Ok(()),
             }
         }
-        async fn upload_attachment(
+        async fn upload(
             &self,
             _: &str,
             token: &str,
+            pool: Pool,
             name: &str,
             path: &Path,
         ) -> Result<Value, ApiError> {
@@ -3245,7 +3549,12 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((token.into(), name.into(), bytes.clone()));
-            Ok(json!({"id": format!("att_{n}"), "name": name, "size": bytes.len()}))
+            self.pools.lock().unwrap().push(pool);
+            let prefix = match pool {
+                Pool::Attachments => "att",
+                Pool::Library => "af",
+            };
+            Ok(json!({"id": format!("{prefix}_{n}"), "name": name, "size": bytes.len()}))
         }
         async fn push_gateway(&self, _: &str, token: &str) -> Result<GatewayInfo, ApiError> {
             assert_eq!(token, "odt_secret");
@@ -4111,6 +4420,11 @@ mod tests {
         );
     }
 
+    const S1: &str = "1765400000000-1";
+    const S2: &str = "1765400000000-2";
+    const S3: &str = "1765400000000-3";
+    const THREAD: &str = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab";
+
     fn intake(dir: &Path, id: &str, names: &[&str]) -> ShareIntake {
         let files = names
             .iter()
@@ -4128,17 +4442,25 @@ mod tests {
             .collect();
         ShareIntake {
             id: id.into(),
+            source: ShareSource::Share,
             text: Some("m7 share".into()),
             files,
             rejected: vec![ShareRejected {
                 name: "huge.bin".into(),
                 reason: "too_large".into(),
             }],
+            target: None,
+            note: None,
         }
     }
 
+    fn acked(r: &Rig) -> Vec<String> {
+        r.native.acked.lock().unwrap().clone()
+    }
+
+    /// 旧页面（bridge < 15）：先上传到附件池再发旧形状，页面一收到就确认。
     #[tokio::test]
-    async fn share_waits_uploads_delivers_and_acks() {
+    async fn legacy_page_uploads_delivers_and_acks() {
         let dir = tempfile::tempdir().unwrap();
         let r = rig(FakeApi {
             fail_names: vec!["bad.png"],
@@ -4146,17 +4468,20 @@ mod tests {
         });
         // 未进入应用：先存着
         r.core
-            .share_received(intake(dir.path(), "s1", &["m7.png", "bad.png"]));
+            .share_received(intake(dir.path(), S1, &["m7.png", "bad.png"]));
         assert!(r.core.has_incoming_share());
-        assert_eq!(r.core.ready_share_event(), None);
+        // 页面还没就绪：不知道该发哪种形状，留在待下发里
+        assert_eq!(r.core.process_share(&conn(), Lang::En).await, None);
+        assert!(r.core.has_incoming_share());
+        assert_eq!(r.core.page_ready(14), None);
         assert!(r.api.uploads.lock().unwrap().is_empty());
 
-        // 进入应用后上传并下发
+        // 页面就绪后上传并下发
         let event = r.core.process_share(&conn(), Lang::En).await.unwrap();
         assert_eq!(
             event,
             json!({"type": "share", "share": {
-                "id": "s1", "text": "m7 share",
+                "id": S1, "text": "m7 share",
                 "attachments": [{"id": "att_0", "name": "m7.png", "size": 6}],
                 "failed": [{"name": "huge.bin", "reason": "too_large"}, {"name": "bad.png", "reason": "upload"}]
             }})
@@ -4170,52 +4495,233 @@ mod tests {
                 b"m7.png".to_vec()
             )]
         );
+        assert_eq!(r.api.pools.lock().unwrap().as_slice(), [Pool::Attachments]);
         assert_eq!(
             r.native.toasts.lock().unwrap().as_slice(),
             ["Importing into Oryn…"]
         );
-        // 页面确认前，每次 host_ready 重发同一事件
-        assert_eq!(r.core.ready_share_event(), Some(event));
+        // 页面确认前，每次 host_ready 重发同一事件（旧页面也认得旧形状，不再放回待下发）
+        assert_eq!(r.core.page_ready(14), Some(event.clone()));
+        assert_eq!(r.core.page_ready(15), Some(event));
         assert_eq!(r.core.process_share(&conn(), Lang::En).await, None);
+        // 旧形状不能再按池导入
+        assert_eq!(
+            r.core.share_import(&conn(), S1, Pool::Library).await,
+            Err("unknown_share".into())
+        );
 
         // 页面给的未知 id 不删任何东西
         r.core.share_ack("../../shared_prefs");
-        assert!(r.native.acked.lock().unwrap().is_empty());
-        r.core.share_ack("s1");
-        assert_eq!(r.native.acked.lock().unwrap().as_slice(), ["s1"]);
-        assert_eq!(r.core.ready_share_event(), None);
+        assert!(acked(&r).is_empty());
+        r.core.share_ack(S1);
+        assert_eq!(acked(&r), [S1]);
+        assert_eq!(r.core.page_ready(14), None);
         assert_eq!(
             events(&r.log),
             [
                 "share.received",
                 "share.upload_error",
                 "share.uploaded",
-                "share.delivered"
+                "share.delivered",
+                "share.ack"
             ]
         );
         let ev = r.log.events();
+        assert_eq!(ev[0]["source"], "share");
         assert_eq!(ev[0]["text"], true);
         assert_eq!(ev[0]["files"], 2);
-        assert_eq!(ev[0]["rejected"], 1);
+        assert_eq!(ev[0]["target"], false);
         assert_eq!(ev[2]["count"], 1);
         assert_eq!(ev[2]["failed"], 2);
+        assert_eq!(ev[3]["shape"], "legacy");
+    }
+
+    /// 新页面：先发元数据，页面选了落点才按池上传；导入可重复（换落点），确认之后才删暂存。
+    #[tokio::test]
+    async fn meta_share_imports_by_pool_then_acks() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig(FakeApi {
+            fail_names: vec!["bad.png"],
+            ..FakeApi::default()
+        });
+        assert_eq!(r.core.page_ready(15), None);
+        let mut s = intake(dir.path(), S1, &["m7.png", "bad.png"]);
+        s.source = ShareSource::Text;
+        s.target = Some(ShareTarget {
+            thread_id: THREAD.into(),
+        });
+        s.files[1].mime = String::new();
+        r.core.share_received(s);
+        let event = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        assert_eq!(
+            event,
+            json!({"type": "share", "share": {
+                "id": S1, "source": "text", "text": "m7 share",
+                "files": [
+                    {"name": "m7.png", "mime": "application/octet-stream", "size": 6},
+                    {"name": "bad.png", "mime": "application/octet-stream", "size": 7}
+                ],
+                "rejected": [{"name": "huge.bin", "reason": "too_large"}],
+                "target": {"threadId": THREAD}
+            }})
+        );
+        // 下发元数据不上传、不弹「正在导入」
+        assert!(r.api.uploads.lock().unwrap().is_empty());
+        assert!(r.native.toasts.lock().unwrap().is_empty());
+        assert_eq!(r.core.page_ready(15), Some(event));
+
+        let got = r
+            .core
+            .share_import(&conn(), S1, Pool::Attachments)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&got).unwrap(),
+            json!({
+                "attachments": [{"id": "att_0", "name": "m7.png", "size": 6}],
+                "failed": [{"name": "bad.png", "reason": "upload"}]
+            })
+        );
+        // 导入后仍未确认：暂存还在，可以换个池再导入一次
+        assert!(acked(&r).is_empty());
+        let got = r
+            .core
+            .share_import(&conn(), S1, Pool::Library)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&got).unwrap(),
+            json!({
+                "files": [{"id": "af_1", "name": "m7.png", "size": 6}],
+                "failed": [{"name": "bad.png", "reason": "upload"}]
+            })
+        );
+        assert_eq!(
+            r.api.pools.lock().unwrap().as_slice(),
+            [Pool::Attachments, Pool::Library]
+        );
+        assert!(acked(&r).is_empty());
+
+        r.core.share_ack(S1);
+        assert_eq!(acked(&r), [S1]);
+        assert_eq!(r.core.page_ready(15), None);
+        // 确认之后这个 id 不再认
+        assert_eq!(
+            r.core.share_import(&conn(), S1, Pool::Attachments).await,
+            Err("unknown_share".into())
+        );
+        assert_eq!(
+            events(&r.log),
+            [
+                "share.received",
+                "share.delivered",
+                "share.upload_error",
+                "share.import",
+                "share.upload_error",
+                "share.import",
+                "share.ack"
+            ]
+        );
+        let ev = r.log.events();
+        assert_eq!(ev[0]["source"], "text");
+        assert_eq!(ev[0]["target"], true);
+        assert_eq!(ev[1]["shape"], "meta");
+        assert_eq!(ev[3]["pool"], "attachments");
+        assert_eq!(ev[3]["ok"], 1);
+        assert_eq!(ev[3]["failed"], 1);
+        assert_eq!(ev[5]["pool"], "library");
+    }
+
+    /// 主人在选择页取消：不导入直接确认，暂存随即删掉。
+    #[tokio::test]
+    async fn cancel_acks_and_drops_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig(FakeApi::default());
+        r.core.page_ready(15);
+        r.core.share_received(intake(dir.path(), S1, &["m7.png"]));
+        r.core.process_share(&conn(), Lang::En).await.unwrap();
+        r.core.share_ack(S1);
+        assert_eq!(acked(&r), [S1]);
+        assert!(r.api.uploads.lock().unwrap().is_empty());
+    }
+
+    /// 页面给的 id 不是壳发出的、或还没下发：`unknown_share`，什么也不上传、不删。
+    #[tokio::test]
+    async fn unknown_share_id_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig(FakeApi::default());
+        r.core.page_ready(15);
+        r.core.share_received(intake(dir.path(), S1, &["m7.png"]));
+        // 收到了但还没下发
+        assert_eq!(
+            r.core.share_import(&conn(), S1, Pool::Attachments).await,
+            Err("unknown_share".into())
+        );
+        r.core.process_share(&conn(), Lang::En).await.unwrap();
+        for id in ["../../shared_prefs", S2, ""] {
+            assert_eq!(
+                r.core.share_import(&conn(), id, Pool::Attachments).await,
+                Err("unknown_share".into())
+            );
+            r.core.share_ack(id);
+        }
+        assert!(acked(&r).is_empty());
+        assert!(r.api.uploads.lock().unwrap().is_empty());
+        // id 不合法的分享整个不收；落点线程 id 不合法时只去掉落点
+        r.core.share_received(intake(dir.path(), "short", &[]));
+        assert!(acked(&r).is_empty());
+        let mut s = intake(dir.path(), S2, &[]);
+        s.target = Some(ShareTarget {
+            thread_id: "../t/x".into(),
+        });
+        r.core.share_received(s);
+        assert_eq!(acked(&r), [S1]);
+        let ev = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        assert_eq!(ev["share"]["id"], S2);
+        assert!(ev["share"].get("target").is_none());
+    }
+
+    /// 已按新形状下发，页面却换成旧页面（服务器回退）：放回待下发，改走旧流程。
+    #[tokio::test]
+    async fn meta_share_falls_back_when_page_downgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig(FakeApi::default());
+        r.core.page_ready(15);
+        r.core.share_received(intake(dir.path(), S1, &["m7.png"]));
+        let meta = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        assert!(meta["share"].get("attachments").is_none());
+        assert_eq!(r.core.page_ready(14), None);
+        assert!(r.core.has_incoming_share());
+        let legacy = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        assert_eq!(legacy["share"]["attachments"][0]["id"], "att_0");
+        assert!(acked(&r).is_empty());
     }
 
     #[tokio::test]
     async fn newer_share_replaces_older() {
         let dir = tempfile::tempdir().unwrap();
         let r = rig(FakeApi::default());
-        r.core.share_received(intake(dir.path(), "s1", &[]));
-        r.core.share_received(intake(dir.path(), "s2", &[]));
-        assert_eq!(r.native.acked.lock().unwrap().as_slice(), ["s1"]);
+        r.core.page_ready(14);
+        r.core.share_received(intake(dir.path(), S1, &[]));
+        r.core.share_received(intake(dir.path(), S2, &[]));
+        assert_eq!(acked(&r), [S1]);
         let ev = r.core.process_share(&conn(), Lang::ZhCn).await.unwrap();
-        assert_eq!(ev["share"]["id"], "s2");
+        assert_eq!(ev["share"]["id"], S2);
         // 只有文字：不弹「正在导入」
         assert!(r.native.toasts.lock().unwrap().is_empty());
         // 待确认时又来一次：旧的作废
-        r.core.share_received(intake(dir.path(), "s3", &[]));
-        assert_eq!(r.native.acked.lock().unwrap().as_slice(), ["s1", "s2"]);
-        assert_eq!(r.core.ready_share_event(), None);
+        r.core.share_received(intake(dir.path(), S3, &[]));
+        assert_eq!(acked(&r), [S1, S2]);
+        assert_eq!(r.core.page_ready(14), None);
+        // 新形状待确认（可能正在导入）时来新的：同样作废，旧 id 不能再导入
+        r.core.page_ready(15);
+        r.core.process_share(&conn(), Lang::ZhCn).await.unwrap();
+        r.core.share_received(intake(dir.path(), S1, &[]));
+        assert_eq!(acked(&r), [S1, S2, S3]);
+        assert_eq!(
+            r.core.share_import(&conn(), S3, Pool::Attachments).await,
+            Err("unknown_share".into())
+        );
 
         // 上传期间又来新的：上传完的那份作废，不下发
         let out = |id: &str| ShareOut {
@@ -4228,7 +4734,7 @@ mod tests {
         shares.receive(intake(dir.path(), "a", &[]));
         let (_, ga) = shares.take_incoming().unwrap();
         shares.receive(intake(dir.path(), "b", &[]));
-        assert_eq!(shares.set_ready(out("a"), ga), Err("a".into()));
+        assert_eq!(shares.set_legacy(out("a"), ga), Err("a".into()));
         assert!(shares.has_incoming());
 
         // 代码审查第 4 条：新分享也已被取走上传（incoming 又空了），旧的大文件后完成也必须作废
@@ -4236,16 +4742,86 @@ mod tests {
         shares.receive(intake(dir.path(), "a", &[]));
         let (_, ga) = shares.take_incoming().unwrap();
         shares.receive(intake(dir.path(), "b", &[]));
-        let (_, gb) = shares.take_incoming().unwrap();
+        let (b, gb) = shares.take_incoming().unwrap();
         assert!(!shares.has_incoming());
         // b 尚在上传时 a 先完成
-        assert_eq!(shares.set_ready(out("a"), ga), Err("a".into()));
-        assert!(shares.ready().is_none());
+        assert_eq!(shares.set_legacy(out("a"), ga), Err("a".into()));
+        assert!(shares.ready_event().is_none());
         // b 完成并被页面确认之后 a 才完成
-        assert_eq!(shares.set_ready(out("b"), gb), Ok(()));
+        assert_eq!(shares.set_meta(b, gb), Ok(()));
+        assert!(shares.importable("b").is_some());
         assert!(shares.ack("b"));
-        assert_eq!(shares.set_ready(out("a"), ga), Err("a".into()));
-        assert!(shares.ready().is_none());
+        assert_eq!(shares.set_legacy(out("a"), ga), Err("a".into()));
+        assert!(shares.ready_event().is_none());
+    }
+
+    fn target(kind: &str, thread: Option<&str>, title: &str) -> IntakeTarget {
+        IntakeTarget {
+            kind: kind.into(),
+            thread_id: thread.map(str::to_string),
+            title: title.into(),
+            avatar: json!({"kind": "thread", "icon": "🦊", "color": "teal"}),
+        }
+    }
+
+    #[test]
+    fn intake_shortcuts_take_first_four_valid_threads() {
+        let t = |n: u8| format!("T-01932f6e-8d1a-7c3b-9f2e-0123456789{n:02x}");
+        let targets = vec![
+            // 主线还没创建：没有线程，跳过
+            target("assistant", None, "Assistant"),
+            target("thread", Some(&t(1)), "  一  "),
+            target("thread", Some("T-../../x"), "bad id"),
+            target("weird", Some(&t(2)), "unknown kind"),
+            target("thread", Some(&t(3)), "   "),
+            target("thread", Some(&t(1)), "dup"),
+            target("bot", Some(&t(4)), &"长".repeat(100)),
+            target("space", Some(&t(5)), "Space"),
+            target("thread", Some(&t(6)), "four"),
+            target("thread", Some(&t(7)), "five"),
+        ];
+        let got = intake_shortcuts(&targets);
+        let ids: Vec<&str> = got.iter().map(|s| s.thread_id.as_str()).collect();
+        assert_eq!(ids, [t(1), t(4), t(5), t(6)]);
+        assert_eq!(got[0].title, "一");
+        assert_eq!(got[0].kind, "thread");
+        assert_eq!(got[1].title.chars().count(), 64);
+        assert_eq!(got[1].kind, "bot");
+        assert_eq!(got[0].avatar["icon"], "🦊");
+        // 页面给的 IntakeTarget 带的其余字段忽略
+        let parsed: IntakeTarget = serde_json::from_value(json!({
+            "kind": "space", "threadId": THREAD, "spaceId": "S-x", "title": "S",
+            "avatar": {"kind": "system"}, "pool": "library"
+        }))
+        .unwrap();
+        assert_eq!(parsed.thread_id.as_deref(), Some(THREAD));
+    }
+
+    #[tokio::test]
+    async fn intake_targets_publish_once_per_change() {
+        let r = rig(FakeApi::default());
+        let list = vec![target("thread", Some(THREAD), "A")];
+        assert_eq!(r.core.intake_targets_set(&list).await, Ok(1));
+        assert_eq!(r.core.intake_targets_set(&list).await, Ok(1));
+        assert_eq!(r.native.intake.lock().unwrap().len(), 1);
+        let changed = vec![target("thread", Some(THREAD), "B")];
+        assert_eq!(r.core.intake_targets_set(&changed).await, Ok(1));
+        assert_eq!(r.core.intake_targets_set(&[]).await, Ok(0));
+        let calls = r.native.intake.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1][0].title, "B");
+        // 空列表也要下发：原生侧据此移除旧目标
+        assert!(calls[2].is_empty());
+        assert_eq!(
+            events(&r.log),
+            [
+                "intake.targets",
+                "intake.targets",
+                "intake.targets",
+                "intake.targets"
+            ]
+        );
+        assert_eq!(r.log.events()[0]["published"], 1);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-share-import"
+description = "Enables the host_share_import command without any pre-configured scope."
+commands.allow = ["host_share_import"]
+
+[[permission]]
+identifier = "deny-host-share-import"
+description = "Denies the host_share_import command without any pre-configured scope."
+commands.deny = ["host_share_import"]

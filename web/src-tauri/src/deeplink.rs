@@ -46,8 +46,8 @@ pub fn parse_pair(url: &str) -> Option<String> {
     (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")).then_some(server)
 }
 
-/// `^T-[0-9a-fA-F-]{36}$`。
-fn valid_thread_id(id: &str) -> bool {
+/// `^T-[0-9a-fA-F-]{36}$`（分享直达的落点也用它校验）。
+pub fn valid_thread_id(id: &str) -> bool {
     id.strip_prefix("T-").is_some_and(|rest| {
         rest.len() == 36 && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
     })

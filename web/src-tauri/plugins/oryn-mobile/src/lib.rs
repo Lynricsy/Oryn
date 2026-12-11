@@ -222,6 +222,19 @@ mod native {
             self.call("shareAck", json!({"id": id}))
         }
 
+        /// 把落点发布为直达分享目标（M52 S2）：`<share-target>` 类别的 long-lived 动态快捷方式，
+        /// 并移除不在这份列表里的旧目标。头像绘制可能要短超时拉一次全局助手头像，故异步等待。
+        pub async fn intake_targets_set(
+            &self,
+            targets: &[IntakeShortcut],
+        ) -> Result<IntakeTargetsResult> {
+            ensure_activity()?;
+            Ok(self
+                .0
+                .run_mobile_plugin_async("intakeTargetsSet", json!({"targets": targets}))
+                .await?)
+        }
+
         pub fn toast(&self, text: &str) -> Result<()> {
             self.call("toast", json!({"text": text}))
         }

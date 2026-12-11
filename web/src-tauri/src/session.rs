@@ -1096,10 +1096,11 @@ mod tests {
                 .push((token.into(), id.into()));
             Ok(())
         }
-        async fn upload_attachment(
+        async fn upload(
             &self,
             _: &str,
             _: &str,
+            _: crate::api::Pool,
             _: &str,
             _: &std::path::Path,
         ) -> Result<serde_json::Value, ApiError> {
