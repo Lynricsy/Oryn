@@ -99,7 +99,8 @@ func (tl *tailer) snapshots(ctx context.Context, cands []lineTargets) []apigen.L
 	return out
 }
 
-// snapshot 解析目标、校验后把文件存成 blob，返回 sha256 与字节数。root 非空时（runner）目标须在它之下。
+// snapshot 解析目标、校验后把文件存成 blob，返回 sha256 与字节数。root 非空时（runner）目标须在它之下（不含 .git，
+// 同 confined），且经 openConfined 打开：检查之后、打开之前把路径上的目录项换成指向范围外的符号链接时打不开。
 func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (string, int64, error) {
 	r := tl.t.r
 	abs, ok := embedref.Resolve(target, r.home, cwd)
@@ -110,7 +111,7 @@ func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (strin
 	if err != nil {
 		return "", 0, err
 	}
-	if root != "" && !within(real, root) {
+	if root != "" && !confined(real, root) {
 		return "", 0, errEmbedOutside
 	}
 	// 先按路径检查类型与大小：FIFO、设备文件在打开时就可能阻塞。非阻塞打开后再按句柄复查，
@@ -118,11 +119,20 @@ func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (strin
 	if err := checkEmbedFile(os.Stat(real)); err != nil {
 		return "", 0, err
 	}
-	f, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return "", 0, err
+	var f *os.File
+	if root != "" {
+		c, err := openConfined(root, abs, real)
+		if err != nil {
+			return "", 0, err
+		}
+		defer c.Close()
+		f = c.f
+	} else {
+		if f, err = os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK, 0); err != nil {
+			return "", 0, err
+		}
+		defer f.Close()
 	}
-	defer f.Close()
 	fi, err := f.Stat()
 	if err := checkEmbedFile(fi, err); err != nil {
 		return "", 0, err
