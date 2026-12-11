@@ -25,6 +25,8 @@
 #      c. `am start -a PROCESS_TEXT --es android.intent.extra.PROCESS_TEXT …` → `share.received{source: text}`，同样出选择页后取消；
 #      d. SEND 带 `--es android.intent.extra.shortcut.ID <a 里的一个工作线程快捷方式>` → `share.received{target: true}`，
 #         不出选择页，`location.pathname` 进 `/t/<该线程>`，输入框预填分享的文字，`share.ack{id}`。
+#   5. 「在 App 中打开」（M52 S5）：`am start -a VIEW -d 'oryn://go?path=<百分号编码的路径>'` → `deeplink{path}`、
+#      `open{delivered: true}`，`location.pathname` 进该路径；不合法的路径（`//evil.example`）→ `deeplink{path: null}`，没有 `open`。
 set -euo pipefail
 
 apk=${1:?用法：android-smoke.sh <apk> <mock Web UI 目录>}
@@ -276,6 +278,24 @@ until_cdp "输入框预填了分享的文字" \
   "[...document.querySelectorAll('textarea')].some((t) => t.value.includes('direct-share'))" 15
 until_cdp "仍没有选择页" "!($PICKER)" 5
 wait_event share.ack ".id == \"$share_id\"" 20 "$after"
+
+# ---------------------------------------------------------------- 5. oryn://go（S5）
+
+echo "== 5. oryn://go?path=… 进入站内路径"
+# 此刻页面在 4d 的线程里；换到另一个路径才能看出导航生效
+after=$(mark)
+# 设备上的 sh 会解释 ? 与 &：整条命令交给 adb shell，链接再加单引号
+adb shell "am start -a android.intent.action.VIEW -d 'oryn://go?path=%2Fstats%2Fusage' $PKG" >/dev/null
+wait_event deeplink '.path == "/stats/usage"' 20 "$after"
+wait_event open '.path == "/stats/usage" and .delivered == true' 20 "$after"
+until_cdp "进入 /stats/usage" "location.pathname === '/stats/usage'" 15
+after=$(mark)
+adb shell "am start -a android.intent.action.VIEW -d 'oryn://go?path=%2F%2Fevil.example%2Fx' $PKG" >/dev/null
+wait_event deeplink '.path == null' 20 "$after"
+sleep 2
+bad=$(events | tail -n +"$((after + 1))" | jq -cR 'fromjson? | select(.event == "open")')
+[[ -z $bad ]] || fail "不合法的 oryn://go 路径也打开了页面：$bad"
+echo "  不合法的路径被拒绝"
 
 echo "android smoke ok"
 events
