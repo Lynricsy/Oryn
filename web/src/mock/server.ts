@@ -2373,6 +2373,46 @@ export class MockServer {
 			}
 			return json(this.agentAvatarList());
 		}
+		// 输入框 `@` 线程作用域的候选（同 orynd `listMentionableThreads`）：工作线程列亲属、同项目、同 Space 的（双方有一边在
+		// 全自动 orb 上时只列亲属，runner 线程不列）；Space 协调对话列本 Space 的非 runner 线程；主 Bot 列全部，其它 Bot 列它派出的
+		const mentionable = p.match(/^threads\/([^/]+)\/mentionable-threads$/);
+		if (mentionable && m === "GET") {
+			const self = this.threads.get(decodeURIComponent(mentionable[1] ?? ""));
+			if (!self) return json({ code: "not_found", message: "线程不存在" }, 404);
+			const kind = self.kind ?? "work";
+			const auto = (t: Thread) =>
+				!!t.orbId && this.orbs.get(t.orbId)?.automation === true;
+			const allowed = (t: Thread): boolean => {
+				if (kind === "assistant")
+					return (
+						(self.botId ?? PRIMARY_BOT_ID) === PRIMARY_BOT_ID ||
+						t.originBotId === self.botId
+					);
+				if (t.cwd) return false;
+				if (kind === "space")
+					return !!self.spaceId && t.spaceId === self.spaceId;
+				if (t.parentThreadId === self.id || self.parentThreadId === t.id)
+					return true;
+				if (auto(self) || auto(t)) return false;
+				return (
+					(!!self.projectId && t.projectId === self.projectId) ||
+					(!!self.spaceId && t.spaceId === self.spaceId)
+				);
+			};
+			const at = (t: Thread) => t.lastMessageAt ?? t.updatedAt;
+			const threadIds = [...this.threads.values()]
+				.filter(
+					(t) =>
+						t.id !== self.id &&
+						(t.kind ?? "work") === "work" &&
+						!t.archivedAt &&
+						allowed(t),
+				)
+				.sort((a, b) => at(b) - at(a))
+				.slice(0, 100)
+				.map((t) => t.id);
+			return json({ threadIds } satisfies Schemas["MentionableThreadList"]);
+		}
 		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
 		if (p === "slash-commands" && m === "GET")
 			return json({
