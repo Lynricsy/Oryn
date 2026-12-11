@@ -397,6 +397,26 @@ func (s Sandbox) validate() []error {
 	return errs
 }
 
+// Alipay 是 Bots 的支付宝 AI 付（官方 alipay-bot CLI）的配置；BotPath 为空时不启用。不进 opsconf，改动要重启。
+type Alipay struct {
+	// BotPath 是 alipay-bot 的绝对路径（用 @alipay/agent-payment 的 install-cli 以 Home 为 HOME 装出，
+	// 在 <home>/.local/bin/alipay-bot）。
+	BotPath string `yaml:"bot_path"`
+	// Home 是运行 alipay-bot 的 HOME（钱包凭据在这里）；空 = <data_dir>/alipay（见 Orynd.AlipayHome）。
+	Home string `yaml:"home"`
+}
+
+func (a Alipay) validate() []error {
+	var errs []error
+	if a.BotPath != "" && !filepath.IsAbs(a.BotPath) {
+		errs = append(errs, fmt.Errorf("alipay.bot_path %q 必须是绝对路径", a.BotPath))
+	}
+	if a.Home != "" && !filepath.IsAbs(a.Home) {
+		errs = append(errs, fmt.Errorf("alipay.home %q 必须是绝对路径", a.Home))
+	}
+	return errs
+}
+
 // Antigravity 是 M50 Antigravity 订阅模型供应商（控制面里的 agy 网关）的配置；不进 opsconf，改动要重启。
 type Antigravity struct {
 	// Dir 存 agy 的凭据、会话库、网关账本与托管的二进制；空 = <data_dir>/antigravity（见 Orynd.AntigravityDir）。
@@ -629,6 +649,7 @@ type Orynd struct {
 	Swap         Swap         `yaml:"swap"`
 	AccessTokens AccessTokens `yaml:"access_tokens"`
 	Workspace    Workspace    `yaml:"workspace"`
+	Alipay       Alipay       `yaml:"alipay"`
 }
 
 // CoordinatorDir 返回协调宿主目录（未配置时为 <data_dir>/coordinator）。
@@ -659,6 +680,14 @@ func (c Orynd) AntigravityDir() string {
 		return c.Antigravity.Dir
 	}
 	return filepath.Join(c.DataDir, "antigravity")
+}
+
+// AlipayHome 返回运行 alipay-bot 的 HOME（未配置时为 <data_dir>/alipay）。
+func (c Orynd) AlipayHome() string {
+	if c.Alipay.Home != "" {
+		return c.Alipay.Home
+	}
+	return filepath.Join(c.DataDir, "alipay")
 }
 
 // DefaultOrynd 返回带默认值的配置。
@@ -869,6 +898,7 @@ func (c Orynd) Validate() error {
 	errs = append(errs, c.Antigravity.validate()...)
 	errs = append(errs, c.BrowserProxy.validate()...)
 	errs = append(errs, c.AccessTokens.validate()...)
+	errs = append(errs, c.Alipay.validate()...)
 	return errors.Join(errs...)
 }
 

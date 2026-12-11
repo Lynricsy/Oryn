@@ -1566,3 +1566,44 @@ Hindsight API 的健康检查直接访问容器内 `/health/ready`，`dc up --wa
 全部新增业务 bind mount 的源目录均位于 `/root/Oryn`。Docker 的镜像、Orb 可写层与项目快照仍由现有 Docker data-root 管理，**不包含在 `/root/Oryn` 的普通目录备份里**，也不能用 `docker prune` 清理。宿主服务链接、系统账号，以及复用的 1Panel 站点、证书和面板数据库仍在各自系统目录；本次未为它们新增容器挂载。
 
 停止本实例只操作 `oryn-prod*` 单元和 `/root/Oryn/hindsight/dc`；不要停止 `oryn-dev-*`、Docker 或 OpenResty。DNS 回滚工具 `/root/Oryn/ops/dns-manage.py rollback` 仅处理本次新增记录，并会拒绝覆盖后续修改。撤销 DNS 或站点前应先确认已无客户端与 Portal 使用这些域名。
+
+## 18. 支付宝 AI 付（Bots）
+
+Bots 可以用主人开通的支付宝 AI 钱包，在支付宝收银台付款（行为见 [features.md「Bots 的支付宝」](features.md#bots-的支付宝)）。控制面在本机运行支付宝官方的 `alipay-bot` CLI（`@alipay/agent-payment` 的「办公智能体支付」），用专用的 HOME。开通凭据只在这个 HOME 里，orb 和协调宿主沙箱里都没有。
+
+### 安装
+
+以运行 orynd 的账号执行（HOME 用下面配置里的 `home`）：
+
+```bash
+sudo env HOME=/var/lib/oryn/alipay npx -y @alipay/agent-payment@1.0.34 install-cli
+```
+
+装好的 CLI 在 `<home>/.local/bin/alipay-bot`。安装器还会改 `<home>/.bashrc` 里的 PATH，这一步对 orynd 没有影响。
+
+支付宝的 CLI 首次运行时会在 `<home>/.payguard/` 装好并拉起常驻的 PayGuard 安全进程（含 KyaTool 与 crashpad），崩溃转储写到**运行账号真实家目录**的 `~/.data/PayGuard/`。它们不受 orynd 管理，停用本功能后需要手动结束并删除。CLI 还会把二维码写到 `/tmp/openclaw/alipay-bot-cli/`，这个路径是写死的。orynd 读出二维码后会删掉这些文件。
+
+### 配置
+
+`orynd.yaml` 的 `alipay` 段（不进「设置 → 控制面」，改完重启 orynd）：
+
+```yaml
+alipay:
+  bot_path: /var/lib/oryn/alipay/.local/bin/alipay-bot   # 空 = 不启用
+  home: ""                                              # 缺省 <data_dir>/alipay
+```
+
+| 键 | 默认 | 校验 | 含义 |
+|---|---|---|---|
+| `bot_path` | 空 | 绝对路径 | `alipay-bot` 的位置；空时 Bots 没有 `alipay` 工具组 |
+| `home` | `<data_dir>/alipay` | 绝对路径 | 运行 CLI 的 HOME，钱包凭据在这里；不存在时 orynd 建成 0700 |
+
+CLI 只拿到 `HOME`、`PATH`（`<home>/.local/bin` 加系统目录）与 `LANG`，不继承 orynd 的其它环境变量。调用按顺序一次一个，单次最多 2 分钟。
+
+### 开通
+
+不用在控制面上操作。主人对 Bot 说「开启支付宝支付功能」，Bot 会给出支付宝的开通链接和二维码，主人用手机支付宝扫码完成开通，Bot 再查一次状态确认；支付宝给了 6 位授权码时，告诉 Bot 完成绑定。所有 Bot 共用这一个钱包，报给支付宝的智能体名是 `Oryn`。
+
+### 备份与撤销
+
+`<home>` 里有钱包凭据，备份时和数据目录一起处理。要撤销授权，可以让 Bot 调 `alipay_wallet` 的 `manage` 取得支付宝的管理入口，也可以直接在支付宝里关闭 AI 付；之后删除 `<home>`，结束 PayGuard 进程。

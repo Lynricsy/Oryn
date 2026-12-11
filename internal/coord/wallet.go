@@ -24,8 +24,9 @@ import (
 // 出站代理拦下经 MCP 直接取卡的请求（egress.paymentCredentialCall），卡号只有这一条路。
 //
 // 卡号在对话里登记（walletGuard，进程内存）：之后同一对话 computer_* 以外的宿主工具、经守门人的 MCP 调用参数里出现
-// 卡号一律不执行，免得别名被还原后写进别的系统（意图记录、守门人记录与判官、对外消息）。控制面重启后登记丢失，Core 里的
-// 别名还在；卡是一次性、限定金额与商家的，残余风险据此接受。
+// 卡号一律不执行，免得别名被还原后写进别的系统（意图记录、守门人记录与判官、对外消息）。computer_* 放行（填卡只能经它），
+// 但它的意图摘要先遮掉卡号与 CVC（walletGuard.mask）再落库。控制面重启后登记丢失，Core 里的别名还在；卡是一次性、
+// 限定金额与商家的，残余风险据此接受。截图、录屏拍到的卡号遮不了，只靠用法约束。
 
 // ToolWalletCard 是取 spend request 虚拟卡的宿主工具。
 const ToolWalletCard = "wallet_card"
@@ -48,42 +49,93 @@ type walletGuard struct {
 }
 
 type walletEntry struct {
-	number string
-	until  time.Time
+	number, cvc string
+	until       time.Time
 }
 
-func (g *walletGuard) add(threadID, number string, until time.Time) {
+func (g *walletGuard) add(threadID string, e walletEntry) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.m == nil {
 		g.m = map[string][]walletEntry{}
 	}
-	g.m[threadID] = append(g.m[threadID], walletEntry{number: number, until: until})
+	g.m[threadID] = append(g.m[threadID], e)
 }
 
-// leaks 报告 args 里是否出现对话 threadID 登记过、尚未到期的卡号；顺带清掉到期的。
-func (g *walletGuard) leaks(threadID string, args []byte, now time.Time) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+// liveLocked 返回对话 threadID 登记过、尚未到期的卡，顺带清掉到期的。调用方持有 g.mu。
+func (g *walletGuard) liveLocked(threadID string, now time.Time) []walletEntry {
 	list := g.m[threadID]
-	if len(list) == 0 {
-		return false
-	}
 	kept := list[:0]
-	leak := false
 	for _, e := range list {
-		if !now.Before(e.until) {
-			continue
+		if now.Before(e.until) {
+			kept = append(kept, e)
 		}
-		kept = append(kept, e)
-		leak = leak || bytes.Contains(args, []byte(e.number))
 	}
 	if len(kept) == 0 {
 		delete(g.m, threadID)
-	} else {
-		g.m[threadID] = kept
+		return nil
 	}
-	return leak
+	g.m[threadID] = kept
+	return kept
+}
+
+// leaks 报告 args 里是否出现对话 threadID 登记过、尚未到期的卡号。
+func (g *walletGuard) leaks(threadID string, args []byte, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, e := range g.liveLocked(threadID, now) {
+		if bytes.Contains(args, []byte(e.number)) {
+			return true
+		}
+	}
+	return false
+}
+
+// walletMasked 是意图摘要里替换卡号与 CVC 的占位符。
+const walletMasked = "[card detail]"
+
+// mask 把 text 里对话 threadID 登记过、尚未到期的卡号与 CVC 换成 walletMasked。CVC 只有 3～4 位，只换前后都不是数字的
+// 那一段；误换别处的同样数字只影响摘要的可读性。
+func (g *walletGuard) mask(threadID, text string, now time.Time) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, e := range g.liveLocked(threadID, now) {
+		text = strings.ReplaceAll(text, e.number, walletMasked)
+		text = replaceDigitRun(text, e.cvc, walletMasked)
+	}
+	return text
+}
+
+// replaceDigitRun 把 text 里恰好等于数字串 run（前后都不是 ASCII 数字）的片段换成 repl；run 为空时原样返回。
+func replaceDigitRun(text, run, repl string) string {
+	if run == "" {
+		return text
+	}
+	isDigit := func(i int) bool { return i >= 0 && i < len(text) && text[i] >= '0' && text[i] <= '9' }
+	var b strings.Builder
+	last := 0
+	for i := 0; ; {
+		j := strings.Index(text[i:], run)
+		if j < 0 {
+			break
+		}
+		at := i + j
+		end := at + len(run)
+		if !isDigit(at-1) && !isDigit(end) {
+			b.WriteString(text[last:at])
+			b.WriteString(repl)
+			last = end
+		}
+		i = at + 1
+		if i >= len(text) {
+			break
+		}
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 // walletLeakText 是参数里带卡号的调用被拒绝时给 Bot 的说明。
@@ -102,6 +154,7 @@ const walletGuide = `Wallet:
 - Payments go through the owner's Link wallet: an MCP server running link-cli. Create a spend request there for the exact merchant, amount and items, and ask the owner to approve it in the Link app. Never approve it yourself, and never treat it as approved before Link reports it.
 - After approval, call wallet_card with that server's name and the spend request id. The card number and CVC come back as secret aliases ($$SECRET…$$), with the expiry and billing address.
 - Type the aliases into the merchant's card fields with your computer's browser tools. Every other tool refuses them, and the MCP server will not give you card details directly.
+- Once the card fields are filled, do not take screenshots or record the screen until the payment is submitted: the masking covers text only, so a picture of the page shows the real card number.
 - The card is single-use and limited to the approved amount and merchant. If checkout fails or the total changes, create a new spend request rather than retrying with another amount.`
 
 // walletToolDef 是 wallet_card 的定义。
@@ -158,7 +211,7 @@ func (s *Service) toolWalletCard(ctx context.Context, tc toolCtx) threads.HostTo
 	if t, err := time.Parse(time.RFC3339, sr.Card.ValidUntil); err == nil && t.After(s.cfg.Now()) {
 		until = t
 	}
-	s.walletCards.add(c.ThreadID, sr.Card.Number, until)
+	s.walletCards.add(c.ThreadID, walletEntry{number: sr.Card.Number, cvc: sr.Card.CVC, until: until})
 	return threads.HostToolResult{Text: walletCardText(sr)}
 }
 

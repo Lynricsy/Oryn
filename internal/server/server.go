@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agy"
 	"github.com/Lynricsy/Oryn/internal/agy/host"
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
+	"github.com/Lynricsy/Oryn/internal/alipay"
 	"github.com/Lynricsy/Oryn/internal/api"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
@@ -652,6 +653,14 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnGateExec(gate.SurfaceMCP, mcpGateExec(s.Orbs))
 	// 钱包：wallet_card 由控制面直连协调宿主的 Link MCP 服务器取一次性虚拟卡
 	s.Coord.SetWallet(s.Orbs)
+	// 支付宝：Bots 经 alipay-bot 开通 AI 钱包、在支付宝收银台付款（配置了 alipay.bot_path 才启用）
+	if cfg.Alipay.BotPath != "" {
+		ap, err := alipay.New(cfg.Alipay.BotPath, cfg.AlipayHome())
+		if err != nil {
+			return fmt.Errorf("支付宝：%w", err)
+		}
+		s.Coord.SetAlipay(ap)
+	}
 	// M42 S6：守门人设置写入（设置页整体替换、卡上「批准并记住」）后通知其它客户端刷新
 	s.Coord.OnGateChanged(s.Hub.AssistantGateChanged)
 	// M48 现场：跨 Bot 的「等你的」可能变了 → attention.changed（节流在 Hub 里）；电脑屏上的 desktop_ask_user 看 orb 事件

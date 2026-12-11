@@ -138,6 +138,8 @@ type Service struct {
 	// 卡号，用来拒绝把它带进别的工具（wallet.go）。
 	wallet      Wallet
 	walletCards walletGuard
+	// alipay 调用支付宝 alipay-bot（SetAlipay 设置）；nil 时 alipay 组不出现（alipay.go）。
+	alipay Alipay
 	// models 是中央模型目录与内置子代理来源（SetModelCatalog 设置）；nil 时 list_models 返回 coordinator_unavailable。
 	models ModelCatalog
 	// refreshPolicy 以当前设置刷新协调宿主的出站策略（M19；orbs 为 nil 时为 nil，测试可替换）。
@@ -280,6 +282,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// M46：Bot 建房间、改成员（R2：不论回合来源一律出卡）
 	s.onConfirm(ToolCreateRoom, s.confirmCreateRoom)
 	s.onConfirm(ToolSetRoomMembers, s.confirmSetRoomMembers)
+	// 支付宝付款（主人确认后才提交）
+	s.onConfirm(ToolAlipayPay, s.confirmAlipayPay)
 	// M49：自动回合里 force 关闭、取消主人建的事项、重开主人取消的事项
 	s.onConfirm(actionUpdateItem, s.confirmUpdateItem)
 	if o != nil {

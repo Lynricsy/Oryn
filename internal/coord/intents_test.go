@@ -49,16 +49,19 @@ var intentFreeTools = map[string]string{
 	ToolRequestMCPAuthorization: "confirmation card, at most once via assistant_confirmations CAS",
 	ToolRenderUI:                "recorded in toolView only while awaiting an answer", ToolRenderHTML: "recorded in toolView only while awaiting an answer",
 	ToolSayInRoom: "idempotent per tool call (room_messages.tool_call_id)", ToolReadRoom: "read",
-	ToolUpdateRoomBoard: "same text is a no-op and every write checks the board version (room_board_versions)",
-	ToolCreateRoom:      "confirmation card, at most once via assistant_confirmations CAS",
-	ToolSetRoomMembers:  "confirmation card, at most once via assistant_confirmations CAS",
-	ToolItemList:        "read",
-	ToolWalletCard:      "read; the result holds card details and must never be stored",
+	ToolUpdateRoomBoard:     "same text is a no-op and every write checks the board version (room_board_versions)",
+	ToolCreateRoom:          "confirmation card, at most once via assistant_confirmations CAS",
+	ToolSetRoomMembers:      "confirmation card, at most once via assistant_confirmations CAS",
+	ToolItemList:            "read",
+	ToolWalletCard:          "read; the result holds card details and must never be stored",
+	ToolAlipayWallet:        "status / open / manage only read or hand out Alipay's entry links; bind takes a one-shot code, and the args must not be stored",
+	ToolAlipayPay:           "confirmation card, at most once via assistant_confirmations CAS",
+	ToolAlipayPaymentStatus: "read",
 }
 
 func TestIntentClassCoversEveryAssistantTool(t *testing.T) {
 	var names []string
-	for _, d := range ToolDefs(ToolSet{Memory: true, Main: true, Views: true}) {
+	for _, d := range ToolDefs(ToolSet{Memory: true, Main: true, Views: true, Alipay: true}) {
 		names = append(names, frameName(d))
 	}
 	for _, d := range skillNativeDefs() {

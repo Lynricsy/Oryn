@@ -73,7 +73,7 @@ func TestToolWalletCard(t *testing.T) {
 func TestWalletLeakGuard(t *testing.T) {
 	e := newEnv(t, true)
 	conv, other := e.assistant(), e.assistant()
-	e.c.walletCards.add(conv.ID, "4111111111111111", e.clk.Now().Add(time.Hour))
+	e.c.walletCards.add(conv.ID, walletEntry{number: "4111111111111111", cvc: "123", until: e.clk.Now().Add(time.Hour)})
 
 	args, _ := json.Marshal(map[string]string{"threadId": "T-x", "message": "card 4111111111111111"})
 	res := e.call(conv, ToolSendMessage, string(args), true)
@@ -92,6 +92,22 @@ func TestWalletLeakGuard(t *testing.T) {
 
 	e.clk.Add(2 * time.Hour)
 	assert.False(t, e.c.walletLeak(conv.ID, ToolSendMessage, args), "到期后清掉")
+}
+
+// 填卡的 computer_* 调用照常执行，但意图摘要里的卡号与 CVC 先遮掉再落库：CVC 只遮单独的那段数字；别的对话、到期之后原样。
+func TestWalletIntentSummaryMasked(t *testing.T) {
+	e := newEnv(t, true)
+	conv := e.assistant()
+	e.c.walletCards.add(conv.ID, walletEntry{number: "4111111111111111", cvc: "123", until: e.clk.Now().Add(time.Hour)})
+	args := `{"code":"fill('#card','4111111111111111'); fill('#cvc','123'); total(41234); 123"}`
+	e.call(conv, computerToolPrefix+"eval", args, true)
+	rows := e.intentRows(conv.ID)
+	require.Len(t, rows, 1)
+	assert.Equal(t, `{"code":"fill('#card','[card detail]'); fill('#cvc','[card detail]'); total(41234); [card detail]"}`, rows[0].Summary)
+
+	assert.Equal(t, "a 123 b", e.c.walletCards.mask("T-other", "a 123 b", e.clk.Now()), "别的对话")
+	e.clk.Add(2 * time.Hour)
+	assert.Equal(t, "4111111111111111 123", e.c.walletCards.mask(conv.ID, "4111111111111111 123", e.clk.Now()), "到期后原样")
 }
 
 // 结果文本写原值（Core 交给模型之前遮成别名）并说明用法。

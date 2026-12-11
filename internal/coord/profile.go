@@ -362,6 +362,8 @@ type ToolSet struct {
 	NoComputer bool
 	// Computer 是助手的电脑里的工具（已改名为 computer_<name>），追加在末尾。
 	Computer []apigen.OmpFrame
+	// Alipay 为真时（控制面配置了 alipay-bot）追加支付宝工具（alipay 组）。
+	Alipay bool
 }
 
 // ToolDefs 返回宿主工具表（set_host_tools 的 tools）。
@@ -507,6 +509,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		defs = append(defs, computerToolDefs()...)
 		// 钱包的卡只能在电脑的浏览器里用（wallet 组）
 		defs = append(defs, walletToolDef())
+	}
+	if o.Alipay {
+		defs = append(defs, alipayToolDefs()...)
 	}
 	if o.Memory {
 		defs = append(defs, memoryToolDefs(o.BotMemory)...)
