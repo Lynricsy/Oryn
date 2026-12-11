@@ -59,17 +59,22 @@ describe("登录后的去处（M4 4.3）", () => {
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
-	it("站内路径走路由内跳转，非站内地址回首页", () => {
+	it("站内路径（连同查询串）走路由内跳转，非站内地址与协议相对地址回首页", () => {
 		const replace = vi.spyOn(fullPage, "replace").mockImplementation(() => {});
 		const navigate = vi.fn();
 		goAfterLogin("/t/T-1", navigate);
 		goAfterLogin("https://evil.example/portal/auth?t=1", navigate);
 		// 只认 `/portal/auth?` 前缀：别的 portal 开头的站内路径照常走路由
 		goAfterLogin("/portal/authx", navigate);
+		// PWA 分享：未登录时被送去登录，回来要带着 ?pwa= 才取得回分享
+		goAfterLogin("/intake?pwa=abcdefgh", navigate);
+		goAfterLogin("//evil.example/x", navigate);
 		expect(navigate.mock.calls).toEqual([
 			["/t/T-1", { replace: true }],
 			["/", { replace: true }],
 			["/portal/authx", { replace: true }],
+			["/intake?pwa=abcdefgh", { replace: true }],
+			["/", { replace: true }],
 		]);
 		expect(replace).not.toHaveBeenCalled();
 	});
@@ -136,6 +141,15 @@ describe("密码 + 验证器", () => {
 		);
 	}
 
+	it("浏览器里的登录页给出「在 App 中打开」，指向 oryn://go 的 next 路径", () => {
+		mount(
+			`/login?next=${encodeURIComponent("/t/T-1?tab=files")}`,
+			<LoginPage />,
+		);
+		expect(
+			screen.getByRole("link", { name: i18n.t("openInApp.action") }),
+		).toHaveAttribute("href", "oryn://go?path=%2Ft%2FT-1%3Ftab%3Dfiles");
+	});
 	const t = (key: ParseKeys): string => i18n.t(key);
 	const typeInto = (label: string | RegExp, value: string) =>
 		fireEvent.change(screen.getByLabelText(label), { target: { value } });

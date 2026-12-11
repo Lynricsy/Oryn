@@ -188,7 +188,7 @@ describe("ThreadHeader 信息面板开关", () => {
 });
 
 describe("ThreadHeader More Actions", () => {
-	it("「复制链接」「分享链接…」之后是「成本与用量」，跳到按本线程筛选的统计页", () => {
+	it("「复制链接」「分享链接…」「在 App 中打开」（浏览器里才有）之后是「成本与用量」，跳到按本线程筛选的统计页", () => {
 		const id = "T-hdr-cost";
 		getThreadStore(id)
 			.getState()
@@ -213,7 +213,10 @@ describe("ThreadHeader More Actions", () => {
 		fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
 		const names = screen.getAllByRole("menuitem").map((m) => m.textContent);
 		expect(names.indexOf("分享链接…")).toBe(names.indexOf("复制链接") + 1);
-		expect(names.indexOf("成本与用量")).toBe(names.indexOf("分享链接…") + 1);
+		expect(names.indexOf("在 App 中打开")).toBe(names.indexOf("分享链接…") + 1);
+		expect(names.indexOf("成本与用量")).toBe(
+			names.indexOf("在 App 中打开") + 1,
+		);
 		fireEvent.click(screen.getByRole("menuitem", { name: "成本与用量" }));
 		expect(screen.getByTestId("where")).toHaveTextContent(
 			`/stats/usage?thread=${id}&range=all`,

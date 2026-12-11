@@ -43,6 +43,7 @@ import { useRealtimeScheduleSync } from "../../api/schedule-queries";
 import { useRealtimeSshSync } from "../../api/ssh-queries";
 import { useRealtimeWorkItemsSync } from "../../api/workitem-queries";
 import { releaseSplash } from "../../lib/boot-splash";
+import { handoffActivity, handoffThreadId } from "../../lib/handoff";
 import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
 import { computeHostStatus } from "../../lib/host-status";
@@ -51,6 +52,7 @@ import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
 import { SECTION_ORDER } from "../../lib/sections";
+import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
 import {
@@ -59,7 +61,12 @@ import {
 } from "../../state/notifications";
 import { useSelectionActionsSync } from "../../state/selection-actions";
 import { shareIntakeStore } from "../../state/share-intake";
-import { connectionStore, indexStore, useConnection } from "../../state/stores";
+import {
+	connectionStore,
+	indexStore,
+	useConnection,
+	useIndex,
+} from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
@@ -84,7 +91,7 @@ const DRAWER_MS = 260;
 /** 托盘状态的去抖间隔：流式期间索引频繁变化（activity），不逐次打扰壳。 */
 const HOST_STATUS_DEBOUNCE_MS = 300;
 
-/** 桌面壳：启动握手、壳发起的跳转、托盘状态与界面语言（web 下全部无操作）。 */
+/** 壳：启动握手、壳发起的跳转、分享进来、托盘状态与界面语言（web 下全部无操作）。 */
 function useHostBridge() {
 	const { t, i18n } = useTranslation();
 	const navigate = useNavigate();
@@ -104,37 +111,39 @@ function useHostBridge() {
 
 	useEffect(() => host.onNavigate((path) => navRef.current(path)), []);
 
-	// 移动壳：系统栏跟随页面底色；分享进来的内容交给落点选择页，旧壳的分享交给首屏输入框并立即确认
+	// 移动壳：系统栏跟随页面底色
 	useEffect(() => {
 		const mobile = host.mobile;
 		if (!mobile) return;
-		const offChrome = watchChrome(window, (c) => mobile.setChrome(c));
-		const offShare = host.onShare((s) => {
-			if (s.legacy) {
-				uiStore.getState().seedHome({
-					text: s.text ?? "",
-					attachments: s.legacy.attachments,
-				});
-				if (s.legacy.failed.length > 0)
-					showToast({
-						tone: "err",
-						text: tRef.current("mobile.shareFailed", {
-							count: s.legacy.failed.length,
-						}),
-					});
-				navRef.current("/");
-				mobile.shareAck(s.id);
-				return;
-			}
-			// 新形状只会来自 bridge ≥ 15 的壳，此时 host.intake 一定在
-			if (host.intake)
-				shareIntakeStore.getState().set(hostIntakeSource(s, host.intake));
-		});
-		return () => {
-			offChrome();
-			offShare();
-		};
+		return watchChrome(window, (c) => mobile.setChrome(c));
 	}, []);
+
+	// 分享进来（移动壳；桌面壳 bridge ≥ 16）：新形状交给落点选择页；旧移动壳（legacy）的分享交给首屏输入框并立即确认
+	useEffect(
+		() =>
+			host.onShare((s) => {
+				if (s.legacy) {
+					uiStore.getState().seedHome({
+						text: s.text ?? "",
+						attachments: s.legacy.attachments,
+					});
+					if (s.legacy.failed.length > 0)
+						showToast({
+							tone: "err",
+							text: tRef.current("mobile.shareFailed", {
+								count: s.legacy.failed.length,
+							}),
+						});
+					navRef.current("/");
+					host.mobile?.shareAck(s.id);
+					return;
+				}
+				// 新形状只会来自有分享进来的壳（移动 bridge ≥ 15、桌面 bridge ≥ 16），此时 host.intake 一定在
+				if (host.intake)
+					shareIntakeStore.getState().set(hostIntakeSource(s, host.intake));
+			}),
+		[],
+	);
 
 	useEffect(() => {
 		if (host.kind !== "tauri") return;
@@ -167,6 +176,27 @@ function useHostBridge() {
 		};
 	}, [i18n]);
 }
+
+/**
+ * 跨设备接力（Handoff，M52 计划 5.3）：路由变化时把当前页面交给壳，线程页带线程标题、其余页面用「Oryn」；
+ * 不接力的页面（`/intake`、设置）与壳卸载时交 null。浏览器与 bridge < 16 的壳由 `host.setActivity` 自己跳过。
+ */
+function useHandoff() {
+	const { t } = useTranslation();
+	const { pathname, search } = useLocation();
+	const threadId = handoffThreadId(pathname);
+	const rawTitle = useIndex((s) =>
+		threadId ? s.threads[threadId]?.title : undefined,
+	);
+	const title = threadId
+		? parseTitleCard(rawTitle ?? "").text || t("thread.untitled")
+		: "Oryn";
+	useEffect(() => {
+		host.setActivity(handoffActivity(pathname, search, title));
+	}, [pathname, search, title]);
+	useEffect(() => () => host.setActivity(null), []);
+}
+
 /** 焦点在可编辑区域（输入框、文本域、CodeMirror、contenteditable）时不抢快捷键：macOS 下 Ctrl+B 是光标左移。 */
 function inEditable(target: EventTarget | null): boolean {
 	return (
@@ -252,6 +282,7 @@ export function AppShell(): ReactNode {
 	useGlobalShortcuts();
 	useSectionTracker();
 	useHostBridge();
+	useHandoff();
 	// 定时查询跟着 WS 推送与重连对账（M9 审查 W6）
 	useRealtimeScheduleSync();
 	// GitHub 集成状态（M14）同理
@@ -340,11 +371,14 @@ export function AppShell(): ReactNode {
 	useEffect(() => {
 		const onUnauthorized = () => {
 			if (host.kind === "tauri") host.reauth(here.current);
-			else navigate(`/login?next=${encodeURIComponent(location.pathname)}`);
+			else
+				navigate(
+					`/login?next=${encodeURIComponent(location.pathname + location.search)}`,
+				);
 		};
 		window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
 		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-	}, [navigate, location.pathname]);
+	}, [navigate, location.pathname, location.search]);
 
 	// 浏览器：沿用旧判定，`me` 任何失败都回登录页
 	const unauthorized = me.isError || conn === "unauthorized";
@@ -393,7 +427,7 @@ export function AppShell(): ReactNode {
 	if (redirecting) {
 		return (
 			<Navigate
-				to={`/login?next=${encodeURIComponent(location.pathname)}`}
+				to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
 				replace
 			/>
 		);

@@ -399,7 +399,7 @@ describe("移动壳（M7）", () => {
 			["host_open_external", { url: "http://localhost:7600/rel" }],
 		]);
 	});
-	it("share / mobile / insets 事件到回调；畸形与桌面壳上的同名事件被忽略", () => {
+	it("share / mobile / insets 事件到回调；畸形与桌面壳上的 mobile / insets 被忽略，桌面壳的 share 照常下发", () => {
 		const f = mobileWindow();
 		const h = createHost(f.win);
 		const share = vi.fn();
@@ -451,12 +451,27 @@ describe("移动壳（M7）", () => {
 			],
 		]);
 
+		// 桌面壳 S4 起也收分享进来（打开方式、拖到图标、「发送到」、服务菜单）；mobile / insets 仍只给移动壳
 		const d = fakeWindow({ tauri: true });
 		const desk = createHost(d.win);
 		const s2 = vi.fn();
+		const m2 = vi.fn();
 		desk.onShare(s2);
-		d.emit({ type: "share", share: { id: "x", attachments: [], failed: [] } });
-		expect(s2).not.toHaveBeenCalled();
+		desk.onMobile(m2);
+		d.emit({ type: "share", share: { id: "abcdefgh", source: "open" } });
+		d.emit({ type: "mobile" });
+		expect(s2.mock.calls).toEqual([
+			[
+				{
+					id: "abcdefgh",
+					source: "open",
+					text: null,
+					files: [],
+					rejected: [],
+				},
+			],
+		]);
+		expect(m2).not.toHaveBeenCalled();
 	});
 
 	it("share 新形状（bridge ≥ 15）：元数据、拒收、落点与附言；未知 source 按 share，畸形文件丢弃", () => {
@@ -509,12 +524,15 @@ describe("移动壳（M7）", () => {
 		]);
 	});
 
-	it("intake：只给 bridge ≥ 15 的移动壳（桌面 S4 才有）；import / ack / setTargets 的命令与参数，import 的拒绝交给调用方", async () => {
+	it("intake：移动壳 bridge ≥ 15、桌面壳 bridge ≥ 16；import / ack / setTargets 的命令与参数，import 的拒绝交给调用方", async () => {
 		expect(createHost(mobileWindow({ bridge: 14 }).win).intake).toBeNull();
 		expect(createHost(fakeWindow().win).intake).toBeNull();
 		expect(
 			createHost(mobileWindow({ platform: "macos", bridge: 15 }).win).intake,
 		).toBeNull();
+		expect(
+			createHost(mobileWindow({ platform: "windows", bridge: 16 }).win).intake,
+		).not.toBeNull();
 
 		const att = { id: "att_1", name: "a.png", size: 3, mime: "image/png" };
 		const f = mobileWindow({
@@ -785,8 +803,31 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 15（分享进来按池导入）", () => {
-			expect(BRIDGE).toBe(15);
+		it("本页宿主协议版本为 16（Handoff 接力页面）", () => {
+			expect(BRIDGE).toBe(16);
+		});
+
+		it("setActivity：bridge ≥ 16 下发 host_activity_set（相同的不重发，null 照发）；旧壳与浏览器无操作", async () => {
+			const old = mobileWindow({ platform: "ios", bridge: 15 });
+			createHost(old.win).setActivity({ path: "/t/T-1", title: "a" });
+			createHost(fakeWindow().win).setActivity({ path: "/", title: "b" });
+			await Promise.resolve();
+			expect(old.invoke).not.toHaveBeenCalled();
+
+			const f = mobileWindow({ platform: "ios", bridge: 16 });
+			const h = createHost(f.win);
+			const a = { path: "/t/T-1?tab=files", title: "修 bug" };
+			h.setActivity(a);
+			h.setActivity({ ...a });
+			h.setActivity(null);
+			h.setActivity(null);
+			h.setActivity({ ...a, title: "改名了" });
+			await Promise.resolve();
+			expect(f.invoke.mock.calls).toEqual([
+				["host_activity_set", { activity: a }],
+				["host_activity_set", { activity: null }],
+				["host_activity_set", { activity: { ...a, title: "改名了" } }],
+			]);
 		});
 
 		it("shareSheet：bridge ≥ 14 先逐个 host_share_stage 原始字节再 host_share_sheet；旧壳直接 unsupported", async () => {

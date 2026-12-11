@@ -1,10 +1,11 @@
 /**
- * `public/sw.js`（手写、不经打包）在假的 `self` 上加载，逐个分支驱动 push / notificationclick。
+ * `public/sw.js`（手写、不经打包）在假的 `self` 上加载，逐个分支驱动 push / notificationclick / fetch。
  * 假窗口按是否装着应用接收器（`lib/push.ts`）应答 `oryn.probe` / `oryn.navigate`；
- * 没有接收器的窗口（匿名分享页、登录页）不应答。
+ * 没有接收器的窗口（匿名分享页、登录页）不应答。Cache Storage 与 `Response` 用内存替身（`test/intake-cache.ts`）。
  */
 import { describe, expect, it, vi } from "vitest";
 import SOURCE from "../../public/sw.js?raw";
+import { FakeResponse, fakeCaches } from "../test/intake-cache";
 
 interface FakeWindow {
 	url: string;
@@ -26,6 +27,7 @@ function loadWorker({
 	fetchStatus = 200 as number | Error,
 	fetchImpl = undefined as (() => Promise<unknown>) | undefined,
 	live = false,
+	caches = fakeCaches(),
 } = {}) {
 	const handlers = new Map<string, Handler>();
 	// live：通知中心按 tag 保存最近一条（同 tag 后到的替换先到的），getNotifications 读它
@@ -56,8 +58,10 @@ function loadWorker({
 			if (fetchStatus instanceof Error) throw fetchStatus;
 			return { ok: fetchStatus < 300, status: fetchStatus };
 		}),
+		caches,
+		crypto: globalThis.crypto,
 	};
-	new Function("self", SOURCE)(self);
+	new Function("self", "Response", SOURCE)(self, FakeResponse);
 	/** 派发事件并等 `waitUntil` 里的 promise 落地。 */
 	const dispatch = async (type: string, event: Record<string, unknown>) => {
 		let pending: Promise<unknown> = Promise.resolve();
@@ -69,7 +73,18 @@ function loadWorker({
 		});
 		await pending;
 	};
-	return { self, dispatch, center };
+	/** 派发 fetch 事件；处理器没有调 `respondWith` 时为 undefined。 */
+	const fetchEvent = async (request: Record<string, unknown>) => {
+		let responded: Promise<FakeResponse> | undefined;
+		handlers.get("fetch")?.({
+			request,
+			respondWith: (p: Promise<FakeResponse>) => {
+				responded = p;
+			},
+		});
+		return responded ? await responded : undefined;
+	};
+	return { self, dispatch, center, fetchEvent };
 }
 
 /**
@@ -603,5 +618,128 @@ describe("service worker：同 tag 迟到的旧通知", () => {
 		await w.dispatch("push", older);
 		await w.dispatch("push", newer);
 		expect(w.center.get("oryn-T1")).toMatchObject({ data: { id: "ntf_B" } });
+	});
+});
+
+describe("service worker：PWA 分享目标（POST /intake）", () => {
+	const post = (
+		form: FormData | (() => Promise<FormData>),
+		path = "/intake",
+	) => ({
+		method: "POST",
+		url: `https://oryn.test${path}`,
+		formData: typeof form === "function" ? form : async () => form,
+	});
+	const shareForm = (files: File[] = []) => {
+		const form = new FormData();
+		form.set("title", "标题");
+		form.set("text", "看看这个");
+		form.set("url", "https://example.com/a");
+		for (const f of files) form.append("files", f);
+		return form;
+	};
+
+	it("其它请求一律不接：GET /intake、别的路径的 POST、别的源的 /intake", async () => {
+		const w = loadWorker();
+		expect(
+			await w.fetchEvent({ method: "GET", url: "https://oryn.test/intake" }),
+		).toBeUndefined();
+		expect(
+			await w.fetchEvent(post(shareForm(), "/api/v1/attachments")),
+		).toBeUndefined();
+		expect(
+			await w.fetchEvent({
+				...post(shareForm()),
+				url: "https://evil.example/intake",
+			}),
+		).toBeUndefined();
+	});
+
+	it("存进 Cache Storage（meta 与逐个文件，空文件域跳过）并 303 到 /intake?pwa=<id>", async () => {
+		const caches = fakeCaches();
+		const w = loadWorker({ caches });
+		const pdf = new File(["%PDF"], "报告 1.pdf", { type: "application/pdf" });
+		const empty = new File([], "");
+		const r = await w.fetchEvent(post(shareForm([pdf, empty])));
+		expect(r?.status).toBe(303);
+		const loc = new URL(r?.headers.get("location") ?? "");
+		expect(loc.origin + loc.pathname).toBe("https://oryn.test/intake");
+		const id = loc.searchParams.get("pwa") ?? "";
+		expect(id).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+		const store = caches.stores.get("oryn-intake");
+		const base = `https://oryn.test/__oryn_intake/${id}/`;
+		expect([...(store?.keys() ?? [])].sort()).toEqual([
+			`${base}0`,
+			`${base}meta`,
+		]);
+		expect(await store?.get(`${base}meta`)?.json()).toMatchObject({
+			title: "标题",
+			text: "看看这个",
+			url: "https://example.com/a",
+			files: 1,
+			dropped: [],
+		});
+		const file = store?.get(`${base}0`);
+		expect(file?.body).toBe(pdf);
+		expect(file?.headers.get("x-oryn-name")).toBe(
+			encodeURIComponent("报告 1.pdf"),
+		);
+		expect(file?.headers.get("content-type")).toBe("application/pdf");
+	});
+
+	it("超过 20 个文件：只存前 20 个，其余的名字记进 dropped", async () => {
+		const caches = fakeCaches();
+		const w = loadWorker({ caches });
+		const files = Array.from(
+			{ length: 22 },
+			(_, i) => new File(["x"], `f${i}.txt`),
+		);
+		const r = await w.fetchEvent(post(shareForm(files)));
+		const id = new URL(r?.headers.get("location") ?? "").searchParams.get(
+			"pwa",
+		);
+		const meta = await caches.stores
+			.get("oryn-intake")
+			?.get(`https://oryn.test/__oryn_intake/${id}/meta`)
+			?.json();
+		expect(meta).toMatchObject({ files: 20, dropped: ["f20.txt", "f21.txt"] });
+	});
+
+	it("读不出表单或存不下（配额）：303 到 /intake?lost=1，不留半截", async () => {
+		const w = loadWorker();
+		const bad = await w.fetchEvent(
+			post(async () => {
+				throw new TypeError("bad body");
+			}),
+		);
+		expect(bad?.headers.get("location")).toBe(
+			"https://oryn.test/intake?lost=1",
+		);
+
+		const caches = fakeCaches({ failPut: 2 });
+		const full = loadWorker({ caches });
+		const r = await full.fetchEvent(
+			post(shareForm([new File(["a"], "a.txt"), new File(["b"], "b.txt")])),
+		);
+		expect(r?.headers.get("location")).toBe("https://oryn.test/intake?lost=1");
+		expect(caches.stores.get("oryn-intake")?.size).toBe(0);
+	});
+
+	it("新的分享到来时清掉存满一天没被取走的旧分享，新近的留着", async () => {
+		const caches = fakeCaches();
+		const store = await caches.open("oryn-intake");
+		const old = `${(Date.now() - 25 * 3600_000).toString(36)}-aaaaaaaa`;
+		const fresh = `${(Date.now() - 3600_000).toString(36)}-bbbbbbbb`;
+		for (const id of [old, fresh])
+			await store.put(
+				`https://oryn.test/__oryn_intake/${id}/meta`,
+				new FakeResponse("{}"),
+			);
+		const w = loadWorker({ caches });
+		await w.fetchEvent(post(shareForm()));
+		const keys = [...(caches.stores.get("oryn-intake")?.keys() ?? [])];
+		expect(keys.some((k) => k.includes(old))).toBe(false);
+		expect(keys.some((k) => k.includes(fresh))).toBe(true);
+		expect(keys).toHaveLength(2);
 	});
 });

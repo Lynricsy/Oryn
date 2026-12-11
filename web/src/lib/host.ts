@@ -227,14 +227,20 @@ export interface HostShareImport {
 	failed: ShareRejected[];
 }
 
-/** 分享进来的落点协作（壳 bridge ≥ 15）。 */
+/** 分享进来的落点协作（移动壳 bridge ≥ 15；桌面壳 bridge ≥ 16）。 */
 export interface HostIntake {
 	/** 把这次分享的文件上传到给定的池（不带 threadId）；同一个 id 可以导入不止一次（换落点时）。拒绝原样交给调用方。 */
 	import(id: string, pool: IntakePool): Promise<HostShareImport>;
 	/** 预填完成或主人放弃之后调用：壳删掉暂存。 */
 	ack(id: string): void;
-	/** 把落点列表交给壳（Android 发布直达分享目标）。 */
+	/** 把落点列表交给壳（Android 发布直达分享目标，iOS 写进分享扩展的快照并 donate 建议行；桌面壳无操作）。 */
 	setTargets(targets: IntakeTarget[]): void;
+}
+
+/** 可接力的当前页面（Handoff）：`path` 是站内路径（含查询串），`title` 是给系统看的页面标题。 */
+export interface HostActivity {
+	path: string;
+	title: string;
 }
 
 /** 交给系统分享面板的内容（`host.shareSheet`；页面入口见 `share-sheet.ts` 的 `openShareSheet`）。 */
@@ -530,7 +536,7 @@ export interface Host {
 	setStatus(s: HostStatus): void;
 	setLanguage(lang: string): void;
 	reauth(path: string): void;
-	/** 系统分享进来的内容（仅移动壳会触发）。 */
+	/** 系统分享进来的内容（移动壳；桌面壳 bridge ≥ 16 起也会触发：打开方式、拖到图标、「发送到」、服务菜单）。 */
 	onShare(cb: (s: ShareIntake) => void): () => void;
 	/** 推送状态变了，调用方重取 `mobile.info()`（仅移动壳）。 */
 	onMobile(cb: () => void): () => void;
@@ -546,14 +552,19 @@ export interface Host {
 	onRailTap(cb: (e: NativeRailTap) => void): () => void;
 	/** 交给系统分享面板（壳 bridge ≥ 14；其它情况为 `unsupported`）。 */
 	shareSheet(p: HostShareSheet): Promise<HostShareSheetResult>;
-	/** 分享进来的按池导入、确认与落点同步（tauri 壳 bridge ≥ 15）；其它情况为 null，旧壳的分享走 `legacy`。 */
+	/** 分享进来的按池导入、确认与落点同步（移动壳 bridge ≥ 15、桌面壳 bridge ≥ 16）；其它情况为 null，旧壳的分享走 `legacy`。 */
 	intake: HostIntake | null;
+	/**
+	 * 当前可接力的页面（Handoff，壳 bridge ≥ 16；壳只在 iOS 与 macOS 上发布，其它平台空操作）；`null` = 当前页面不接力。
+	 * 与上一次相同时不重发；浏览器与旧壳无操作。
+	 */
+	setActivity(a: HostActivity | null): void;
 	desktop: DesktopHost | null;
 	mobile: MobileHost | null;
 }
 
-/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后）。 */
-export const BRIDGE = 15;
+/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令）。 */
+export const BRIDGE = 16;
 export const HOST_EVENT = "oryn:host";
 
 export type Invoke = <T>(
@@ -630,6 +641,7 @@ function webHost(win: Window): Host {
 		mobile: null,
 		shareSheet: async () => "unsupported",
 		intake: null,
+		setActivity: noop,
 	};
 }
 
@@ -1063,7 +1075,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 		else if (d.type === "navigate" && typeof d.path === "string")
 			navigate.emit(d.path);
 		else if (d.type === "update") update.emit();
-		else if (isMobile && d.type === "share") {
+		else if (d.type === "share") {
 			const s = parseShare(d.share);
 			if (s) share.emit(s);
 		} else if (isMobile && d.type === "mobile") mobileChanged.emit();
@@ -1094,6 +1106,8 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 			return undefined;
 		}
 	};
+	/** 上一次交给壳的接力页面（`undefined` = 还没发过），相同的不重发。 */
+	let activityKey: string | undefined;
 	const openExternal = (url: string) => {
 		void call("host_open_external", { url });
 	};
@@ -1188,9 +1202,9 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 				return "unsupported";
 			}
 		},
-		// 桌面壳在 S4 才有分享进来（`host_share_import` 等不在桌面权限表里），先只给移动端
+		// 移动壳 bridge 15 起、桌面壳 bridge 16 起（S4）才有分享进来；bridge 15 的桌面壳权限表里没有这几个命令
 		intake:
-			isMobile && bridge >= 15
+			bridge >= (isMobile ? 15 : 16)
 				? {
 						// 用 invoke 不用 call：导入失败要交给选择页逐个列出
 						import: (id, pool) =>
@@ -1203,6 +1217,13 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 						},
 					}
 				: null,
+		setActivity: (activity) => {
+			if (bridge < 16) return;
+			const key = activity ? `${activity.path}\n${activity.title}` : "";
+			if (key === activityKey) return;
+			activityKey = key;
+			void call("host_activity_set", { activity });
+		},
 		mobile: isMobile
 			? mobileHost(
 					invoke,

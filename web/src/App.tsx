@@ -8,6 +8,7 @@ import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { Spinner } from "./components/ui/primitives";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { HomePage } from "./pages/HomePage";
+import { IntakePage } from "./pages/IntakePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
 import {
 	loadArtifactOpenPage,
@@ -174,6 +175,8 @@ export function App(): ReactNode {
 					<Route path="/s/:slug" element={<SharePage />} />
 					<Route element={<AppShell />}>
 						<Route index element={<HomePage />} />
+						{/* PWA 分享目标的中转页（M52）：取回 Service Worker 存下的分享，交给落点选择页 */}
+						<Route path="intake" element={<IntakePage />} />
 						<Route path="t/:threadId" element={<ThreadPage />} />
 						<Route path="space/:spaceId" element={<SpacePage />} />
 						{/* 多 Bot（M44）：`/assistant` 落到主 Bot；`/assistant/b/<botId>` 是该 Bot 的主线 */}

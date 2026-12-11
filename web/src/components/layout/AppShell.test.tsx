@@ -188,6 +188,11 @@ function Where() {
 	);
 }
 
+/** 登录页的查询串（看 `next` 带了什么）。 */
+function LoginWhere() {
+	return <p data-testid="login">{useLocation().search}</p>;
+}
+
 describe("桌面壳里（M6）", () => {
 	const h = host as { kind: "web" | "tauri" };
 	beforeEach(() => {
@@ -408,6 +413,124 @@ describe("桌面壳里（M6）", () => {
 			await vi.advanceTimersByTimeAsync(300);
 		});
 		expect(setStatus).toHaveBeenCalledTimes(calls);
+	});
+
+	it("Handoff：线程页交带查询串的路径与线程标题；设置交 null，其它页面标题是 Oryn；卸载交 null", async () => {
+		let onNav: ((path: string) => void) | undefined;
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+			onNav = cb;
+			return () => {};
+		});
+		const setActivity = vi
+			.spyOn(host, "setActivity")
+			.mockImplementation(() => {});
+		indexStore.setState({
+			threads: {
+				"T-1": {
+					id: "T-1",
+					title: "修 bug",
+					titleSource: "user",
+					state: "idle",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 2,
+				} as Thread,
+			},
+		});
+		const view = mount(null);
+		expect(setActivity).toHaveBeenLastCalledWith({
+			path: "/t/T-1?tab=files",
+			title: "修 bug",
+		});
+		act(() => onNav?.("/settings/desktop"));
+		expect(setActivity).toHaveBeenLastCalledWith(null);
+		act(() => onNav?.("/projects"));
+		expect(setActivity).toHaveBeenLastCalledWith({
+			path: "/projects",
+			title: "Oryn",
+		});
+		view.unmount();
+		expect(setActivity).toHaveBeenLastCalledWith(null);
+	});
+
+	it("桌面壳的分享（S4，打开方式 / 发送到）：交给落点选择页的 store，不确认、不同步落点", () => {
+		const hi = host as { intake: HostIntake | null };
+		const intake: HostIntake = {
+			import: vi.fn(),
+			ack: vi.fn(),
+			setTargets: vi.fn(),
+		};
+		hi.intake = intake;
+		let onShare: ((s: ShareIntake) => void) | undefined;
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		vi.spyOn(host, "onShare").mockImplementation((cb) => {
+			onShare = cb;
+			return () => {};
+		});
+		// 只看交给 store 的内容，不渲染选择页（选择页另有测试）
+		const set = vi
+			.spyOn(shareIntakeStore.getState(), "set")
+			.mockImplementation(() => {});
+		try {
+			mount(null);
+			act(() =>
+				onShare?.({
+					id: "abcdefgh",
+					source: "open",
+					text: null,
+					files: [{ name: "a.pdf", mime: "application/pdf", size: 3 }],
+					rejected: [],
+				}),
+			);
+			expect(set).toHaveBeenCalledTimes(1);
+			expect(set.mock.calls[0]?.[0]).toMatchObject({
+				id: "abcdefgh",
+				source: "open",
+				files: [{ name: "a.pdf", mime: "application/pdf", size: 3 }],
+			});
+			expect(intake.ack).not.toHaveBeenCalled();
+			// 桌面壳没有直达分享目标：不取落点同步给壳
+			expect(intake.setTargets).not.toHaveBeenCalled();
+		} finally {
+			hi.intake = null;
+		}
+	});
+});
+
+describe("浏览器里去登录页（M52 PWA 分享）", () => {
+	it("未登录：next 带着查询串（/intake?pwa=…），登录回来取得回分享", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json(
+					{ code: "unauthorized", message: "no session" },
+					{ status: 401 },
+				),
+			),
+		);
+		render(
+			<QueryClientProvider
+				client={
+					new QueryClient({ defaultOptions: { queries: { retry: false } } })
+				}
+			>
+				<MemoryRouter initialEntries={["/intake?pwa=abcdefgh"]}>
+					<Routes>
+						<Route path="/login" element={<LoginWhere />} />
+						<Route element={<AppShell />}>
+							<Route path="*" element={null} />
+						</Route>
+					</Routes>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByTestId("login")).toHaveTextContent(
+			`?next=${encodeURIComponent("/intake?pwa=abcdefgh")}`,
+		);
 	});
 });
 

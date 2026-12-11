@@ -30,14 +30,15 @@ export function useIntakeTargets(enabled: boolean) {
 }
 
 /**
- * 启动后（鉴权通过）与回到前台时取一次落点，交给壳（`host.intake.setTargets`）；壳不支持（浏览器、旧壳）时不取。
+ * 启动后（鉴权通过）与回到前台时取一次落点，交给壳（`host.intake.setTargets`）；壳不支持（浏览器、旧壳）时不取，
+ * 桌面壳也不取（它没有直达分享目标，`host_intake_targets_set` 是空操作）。
  * 取失败不提示：下次回到前台再试，壳里沿用上一份。
  */
 export function useIntakeTargetsSync(authed: boolean): void {
 	const qc = useQueryClient();
 	useEffect(() => {
 		const intake = host.intake;
-		if (!authed || !intake) return;
+		if (!authed || !intake || !host.mobile) return;
 		const sync = () => {
 			if (!host.isForeground()) return;
 			void qc
