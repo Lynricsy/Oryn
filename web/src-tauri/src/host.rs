@@ -316,8 +316,20 @@ pub fn start_visible(autostart: bool, start_hidden: bool, paired: bool) -> bool 
 }
 
 /// 显示并聚焦主窗口。
+/// Linux：从隐藏中唤出前先撤掉 GTK 的全屏状态。WebKitGTK 的元素全屏直接让 GTK 窗口全屏，tao 不知道
+/// （`is_fullscreen()` 仍为假），隐藏时网页退出了全屏，窗口却会按全屏重新映射。我们藏起的窗口唤出时不该是全屏。
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
+        #[cfg(target_os = "linux")]
+        if !w.is_visible().unwrap_or(true) {
+            let g = w.clone();
+            let _ = app.run_on_main_thread(move || {
+                use gtk::prelude::GtkWindowExt;
+                if let Ok(gw) = g.gtk_window() {
+                    gw.unfullscreen();
+                }
+            });
+        }
         let _ = w.show();
         #[cfg(desktop)]
         let _ = w.unminimize();
@@ -327,13 +339,35 @@ pub fn show_main(app: &AppHandle) {
     refresh_visibility(app);
 }
 
-/// 隐藏主窗口（先保存窗口状态）。
+/// 隐藏主窗口（先保存窗口状态，其间撤掉窗口全屏）。
+/// Windows / Linux 上网页的元素全屏要一起退：运行时只有网页→窗口方向的同步（WebView 的全屏元素变化 → `set_fullscreen`），
+/// 只撤窗口的话唤出后网页仍停在全屏布局、键盘锁也没放。没有全屏元素时这句什么也不做。
+/// 撤窗口全屏是异步的（要等窗口管理器确认）：确认前就隐藏，再显示时窗口会按全屏重新映射，所以等它真正退出（至多 1 秒）再隐藏。
 #[cfg(desktop)]
 pub fn hide_main(app: &AppHandle) {
     save_window_state(app);
-    if let Some(w) = main_window(app) {
-        let _ = w.hide();
+    let Some(w) = main_window(app) else {
+        return refresh_visibility(app);
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = w.eval("document.fullscreenElement&&document.exitFullscreen().catch(()=>{})");
+        if w.is_fullscreen().unwrap_or(false) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..50 {
+                    if !w.is_fullscreen().unwrap_or(false) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                let _ = w.hide();
+                refresh_visibility(&app);
+            });
+            return;
+        }
     }
+    let _ = w.hide();
     refresh_visibility(app);
 }
 
@@ -350,9 +384,9 @@ pub fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     flags
 }
 
-/// 保存窗口状态（见 [`window_state_flags`]）。调用方都是即将隐藏、退出或重启：Windows / Linux 上先退出全屏，
-/// 隐藏到托盘再唤出时不会是一个没有标题栏按钮的全屏窗口。退出全屏在 GTK 上是异步的，这次保存可能仍是整块屏幕的
-/// 尺寸（插件只在最大化 / 最小化时跳过尺寸），下次启动由 [`heal_restored_geometry`] 改为最大化。
+/// 保存窗口状态（见 [`window_state_flags`]）。调用方都是即将隐藏、退出或重启：Windows / Linux 上先撤掉窗口全屏再存。
+/// 撤全屏是异步的（GTK 要等窗口管理器确认），这次保存可能仍是整块屏幕的尺寸（插件只在最大化 / 最小化时跳过尺寸），
+/// 下次启动由 [`heal_restored_geometry`] 改为最大化。
 #[cfg(desktop)]
 pub fn save_window_state(app: &AppHandle) {
     use tauri_plugin_window_state::AppHandleExt;
