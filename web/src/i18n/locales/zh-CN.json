@@ -6121,6 +6121,7 @@
 		"remove": "移除 {{name}}",
 		"waitUpload": "附件仍在上传，请稍候再发送",
 		"notForAssistant": "系统分享的附件只能发给普通线程",
+		"notForThread": "助手文件库里的文件只能发给全局助手、Bot 与 Space 对话",
 		"inMessage": "消息附件",
 		"title": "附件",
 		"empty": "这个线程还没有附件",
@@ -9858,5 +9859,34 @@
 		"shareLink": "分享链接",
 		"shareLinkAction": "分享链接…",
 		"failed": "分享失败"
+	},
+	"intake": {
+		"title": "分享到 Oryn",
+		"summary": "分享的内容",
+		"empty": "没有文字或文件",
+		"rejected": "没有收下的文件",
+		"rejectedItem": "{{name}}（{{reason}}）",
+		"separator": "、",
+		"newThread": "新线程",
+		"newThreadHint": "在首页新建线程，内容先放进输入框",
+		"project": "项目",
+		"noProject": "不选项目",
+		"kind": {
+			"thread": "线程",
+			"assistant": "全局助手",
+			"bot": "Bot",
+			"space": "Space"
+		},
+		"loading": "正在取最近的对话…",
+		"retry": "重试",
+		"importing": "正在导入…",
+		"importingPercent": "正在导入 {{percent}}%",
+		"importFailed_one": "{{count}} 个文件没有导入：{{names}}",
+		"importFailed_other": "{{count}} 个文件没有导入：{{names}}",
+		"reason": {
+			"tooLarge": "超过大小上限",
+			"tooMany": "超过文件个数上限",
+			"uploadFailed": "上传失败"
+		}
 	}
 }

@@ -2,7 +2,7 @@
  * 线程输入区：发送 / steer / 排队 / 中断按键（`lib/composer.ts`）、`/` 命令菜单、`!`/`!!` bash、文件附件。
  * 是输入坞玻璃托盘里的一节（透明、无边框）：输入框、工具行（附件、模式、模型、发送）、页脚行（模式状态；上下文、成本、速度读数）。
  * `coordinator`（协调对话，M9）：没有模式条；`!` 前缀按普通文本发送；命令菜单与斜杠命令按服务端白名单过滤。
- * 协调对话里只有全局助手对话（M13）有附件：文件传进助手文件库，以 `orynFiles` 携带；Space 聊天没有附件。
+ * 协调对话里全局助手对话（M13）与 Space 协调对话（M52）有附件：文件传进助手文件库，以 `orynFiles` 携带。
  * 线程的项目已绑定 GitHub 时（M14），键入 `#` 弹出该仓库的 issue / PR 候选（`RefMenu`），选中即换成 `issue://owner/repo/N` / `pr://owner/repo/N`
  * 留在输入框里（`RefHighlight` 画底色）；
  * `/` 命令菜单打开时（整段以 `/` 开头）与协调对话里不启用。
@@ -210,11 +210,14 @@ export const Composer = memo(function Composer({
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	useRoleShortcut(threadId);
-	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
-	const canAttach = !coordinator || assistant;
+	const kind = useIndex((s) => s.threads[threadId]?.kind);
+	const assistant = kind === "assistant";
+	// 全局助手、Bot 与 Space 的协调对话走助手文件库（`orynFiles`）；工作线程走附件（`orynAttachments`）
+	const library = assistant || kind === "space";
+	const canAttach = !coordinator || library;
 	const att = useAttachments({
 		threadId,
-		library: assistant,
+		library,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
 		onAdd: (added) => tok.insertAttachments(added),
 	});

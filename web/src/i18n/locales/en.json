@@ -6121,6 +6121,7 @@
 		"remove": "Remove {{name}}",
 		"waitUpload": "Attachments are still uploading — send once they finish",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
+		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
 		"inMessage": "Message attachments",
 		"title": "Attachments",
 		"empty": "This thread has no attachments yet",
@@ -9858,5 +9859,34 @@
 		"shareLink": "Share link",
 		"shareLinkAction": "Share link…",
 		"failed": "Sharing failed"
+	},
+	"intake": {
+		"title": "Share to Oryn",
+		"summary": "Shared content",
+		"empty": "No text or files",
+		"rejected": "Files not accepted",
+		"rejectedItem": "{{name}} ({{reason}})",
+		"separator": ", ",
+		"newThread": "New thread",
+		"newThreadHint": "Start a thread from Home with this in the composer",
+		"project": "Project",
+		"noProject": "No project",
+		"kind": {
+			"thread": "Thread",
+			"assistant": "Assistant",
+			"bot": "Bot",
+			"space": "Space"
+		},
+		"loading": "Loading recent conversations…",
+		"retry": "Retry",
+		"importing": "Importing…",
+		"importingPercent": "Importing {{percent}}%",
+		"importFailed_one": "{{count}} file was not imported: {{names}}",
+		"importFailed_other": "{{count}} files were not imported: {{names}}",
+		"reason": {
+			"tooLarge": "too large",
+			"tooMany": "too many files",
+			"uploadFailed": "upload failed"
+		}
 	}
 }

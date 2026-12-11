@@ -576,7 +576,7 @@ describe("已随消息发出的附件不因移除草稿条目而删除（WC1-01�
 	});
 });
 
-describe("全局助手对话的附件（M13 4.2）", () => {
+describe("全局助手与 Space 对话的附件（M13 4.2、M52）", () => {
 	const K = "T-0193a1b2-0000-7000-8000-0000000000e3";
 	const S = "T-0193a1b2-0000-7000-8000-0000000000e4";
 	const th = (id: string, kind: Thread["kind"]): Thread => ({
@@ -639,9 +639,36 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 		expect(frame).not.toHaveProperty("orynAttachments");
 	});
 
-	it("Space 聊天（协调对话）仍然没有附件入口", () => {
+	it("Space 协调对话（M52）也有附件入口：文件传进助手文件库，发送带 orynFiles", async () => {
+		uploadLib.mockResolvedValue({
+			id: "afl_s",
+			name: "spec.pdf",
+			mime: "application/pdf",
+			size: 1,
+			sha256: "0".repeat(64),
+			scope: "conversation",
+			source: "upload",
+			createdAt: 1,
+		});
 		wrap(<Composer threadId={S} coordinator />);
-		expect(screen.queryByTestId("attach-file-input")).toBeNull();
+		const file = new File(["x"], "spec.pdf", { type: "application/pdf" });
+		type("按这个排期");
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [file] },
+			});
+		});
+		expect(uploadLib).toHaveBeenCalledWith(
+			file,
+			expect.objectContaining({ threadId: S }),
+		);
+		expect(upload).not.toHaveBeenCalled();
+		await act(async () => {
+			enter();
+		});
+		const [frame] = framesOf("prompt");
+		expect(frame).toMatchObject({ orynFiles: ["afl_s"] });
+		expect(frame).not.toHaveProperty("orynAttachments");
 	});
 
 	it("附件菜单「当作演示学成技能」：视频进助手文件库，草稿接上固定提示，不自动发送（M47）", async () => {

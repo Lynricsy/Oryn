@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
 import type { ArtifactSelectionRef } from "../lib/artifacts/prompt";
-import type { Attachment } from "../lib/attachments";
+import type { AssistantFile, Attachment } from "../lib/attachments";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
 import { uiStore } from "./ui";
@@ -182,12 +182,13 @@ export function takeComposerFiles(threadId: string): File[] {
 
 /**
  * 回退（rewind）带回的一项附件：旧消息上已绑定到本线程的附件（`attachment`，直接复用 id，不重传），
- * 和 / 或它的内联图片副本（`image`，取自 Core 的 `editorImages`）。
+ * 和 / 或它的内联图片副本（`image`，取自 Core 的 `editorImages`）。系统分享进来、已上传到助手文件库的文件是 `libraryFile`。
  */
 export interface RestoredAttachment {
 	name: string;
 	size: number;
 	attachment?: Attachment;
+	libraryFile?: AssistantFile;
 	image?: ImageContent;
 }
 
@@ -195,9 +196,10 @@ export interface RestoredAttachment {
  * 输入区附件列表的恢复操作：`add` 加入一次回退带回的附件（以 `tag` 标记这一批）；`drop` 撤销那次回退时去掉这一批；
  * `unsent` 放回发送失败的那批条目（原样、按 key 去重，仍属本草稿）。失败回执可能在输入区卸载（切线程、跨断点）后才到，
  * 所以经这里交给当前或下一次挂上的输入区。附件列表在输入区组件里，挂上后按顺序取走。
+ * `add` 带 `shared`：系统分享进来、尚未绑定的上传（M52）——不插附件占位，移除时同普通上传一样删掉。
  */
 export type ComposerRestoreOp =
-	| { kind: "add"; tag: string; items: RestoredAttachment[] }
+	| { kind: "add"; tag: string; items: RestoredAttachment[]; shared?: boolean }
 	| { kind: "drop"; tag: string }
 	| { kind: "unsent"; items: readonly AttachmentItem[] };
 
