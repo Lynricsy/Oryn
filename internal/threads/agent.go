@@ -1208,6 +1208,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.onResponse(ctx, t, env, frame)
 		return
 	}
+	// 音频块与 data URL 在实时帧里裁掉（见 elideLiveMedia）：其后的实时缓冲、广播、observer 与活动都只拿改写后的帧
+	line = elideLiveMedia(line)
+	frame = line
 	var x frameHeadExtra
 	_ = json.Unmarshal(line, &x)
 
