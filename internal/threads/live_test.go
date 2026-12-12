@@ -79,7 +79,8 @@ func TestLiveLateToolFramesAfterToolResult(t *testing.T) {
 }
 
 // 后台任务（async bash / task）的调用立即返回 toolResult，任务却继续按原 toolCallId 推 update，可持续几十分钟；
-// 期间子 agent 的 toolResult 把它挤出 doneTools。没有 start 的帧不得开槽位，否则这张卡在快照里永远「运行中」。
+// 期间主会话的 toolResult 足够多时它会被挤出 doneTools（Reset 也会清空 doneTools）。没有 start 的帧不得开槽位，
+// 否则这张卡在快照里永远「运行中」。
 func TestLiveAsyncToolUpdatesAfterDoneEviction(t *testing.T) {
 	l := NewLive()
 	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"job","toolName":"bash"}`))
