@@ -1185,12 +1185,6 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 	return true
 }
 
-// frameHeadExtra 是线程服务（而非实时缓冲）关心的帧字段。
-type frameHeadExtra struct {
-	Type  string  `json:"type"`
-	Title *string `json:"title"`
-}
-
 func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []byte) {
 	env, err := omprpc.ParseEnvelope(line)
 	if err != nil {
@@ -1211,12 +1205,19 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	// 音频块与 data URL 在实时帧里裁掉（见 elideLiveMedia）：其后的实时缓冲、广播、observer 与活动都只拿改写后的帧
 	line = elideLiveMedia(line)
 	frame = line
-	var x frameHeadExtra
-	_ = json.Unmarshal(line, &x)
+	h, activity := decodeAgentFrame(env.Type, frame)
+	var title string
+	if env.Type == "session_info_update" {
+		var info struct {
+			Title *string `json:"title"`
+		}
+		_ = json.Unmarshal(line, &info)
+		title = cleanTitle(derefStr(info.Title))
+	}
 
 	t.mu.Lock()
-	eff := t.live.ApplyFrame(frame)
-	switch x.Type {
+	eff := t.live.applyFrame(frame, h)
+	switch env.Type {
 	case "agent_start":
 		t.settled = false
 		s.clearCrashLocked(t)
@@ -1245,7 +1246,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "host_uri_cancel":
 		cancelHostURILocked(t, line)
 	case "session_info_update":
-		if title := cleanTitle(derefStr(x.Title)); title != "" {
+		if title != "" {
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
@@ -1275,7 +1276,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.refreshStateLocked(t)
 	}
 	s.recompute(ctx, t)
-	s.setActivityLocked(ctx, t, frameActivity(x.Type, line))
+	s.setActivityLocked(ctx, t, activity)
 	t.mu.Unlock()
 	if eff.AgentActivity {
 		s.touchAgent(orbID)

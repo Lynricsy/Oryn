@@ -254,6 +254,21 @@ func TestLiveSubagentsKeyedByID(t *testing.T) {
 	assert.Empty(t, l.Subagents())
 }
 
+func TestLiveInvalidSubagentPayload(t *testing.T) {
+	l := NewLive()
+	first := raw(`{"type":"subagent_progress","payload":{"progress":{"id":"A"}}}`)
+	l.ApplyFrame(first)
+	for _, frame := range []string{
+		`{"type":"subagent_progress","payload":{"id":"A","progress":false}}`,
+		`{"type":"subagent_progress","payload":{"id":"A"},"payload":null}`,
+		`{"type":"subagent_progress","payload":{"id":"A"},"payload":{"index":0}}`,
+	} {
+		eff := l.ApplyFrame(raw(frame))
+		assert.True(t, eff.AgentActivity, "%s 仍算 agent 活动", frame)
+		assert.Equal(t, []json.RawMessage{first}, l.Subagents(), "%s 不覆盖快照", frame)
+	}
+}
+
 // 下一条消息预测只保留最新一帧的 choices；撤回帧、新回合与 live.reset 都清掉，快照里便不会出现过期预测。
 func TestLiveComposerPrediction(t *testing.T) {
 	l := NewLive()
