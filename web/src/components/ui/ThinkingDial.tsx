@@ -422,6 +422,8 @@ export function ThinkingMenu({
 				<button
 					type="button"
 					aria-label={t("model.thinkingButton", { level })}
+					// 托盘光效（ThinkingAura）以它的中心为特效原点
+					data-thinking-trigger=""
 					title={t("model.levelLabel", { level })}
 					// 触发器固定为正方形 + rounded-full：任何浏览器、任何行高下都是正圆
 					style={badge ? { width: size + 4, height: size + 4 } : undefined}

@@ -1814,7 +1814,10 @@ main.pt-safe[data-safe-bleed] {
 		opacity: 0;
 	}
 }
-/* 托盘光效：盖住托盘的 1px 描边（inset: -1px），圆角跟随托盘 */
+/*
+ * 托盘光效（ThinkingAura）：外层盖住托盘的 1px 描边（inset: -1px）、画外沿辉光；里层 .lv-aura-fill 按托盘圆角裁切，
+ * 铺满整块输入框。--ox / --oy 是级别按钮中心（组件量好写进来），默认按输入坞布局落在右下；cqw 是托盘宽度。
+ */
 .lv-aura {
 	position: absolute;
 	inset: -1px;
@@ -1827,22 +1830,22 @@ main.pt-safe[data-safe-bleed] {
 	inset: 0;
 	border-radius: inherit;
 	opacity: 0;
-	animation: lv-aura-glow 1100ms var(--ease) forwards;
+	animation: lv-fade-peak 1300ms var(--ease) forwards;
 }
 .lv-aura-max .lv-aura-glow {
 	box-shadow:
 		inset 0 0 0 1px color-mix(in oklab, var(--caution) 65%, transparent),
-		inset 0 -20px 30px -22px var(--caution),
-		0 12px 32px -14px color-mix(in oklab, var(--caution) 75%, transparent);
+		inset 0 -24px 36px -24px var(--caution),
+		0 14px 36px -14px color-mix(in oklab, var(--caution) 75%, transparent);
 }
 .lv-aura-persistent .lv-aura-glow {
-	animation-duration: 2100ms;
+	animation-duration: 2600ms;
 	box-shadow:
-		inset 0 0 0 1px color-mix(in oklab, var(--persist) 45%, transparent),
-		inset 0 0 30px -14px var(--persist),
-		0 0 40px -12px color-mix(in oklab, var(--persist) 65%, transparent);
+		inset 0 0 0 1px color-mix(in oklab, var(--persist) 50%, transparent),
+		inset 0 0 36px -14px var(--persist),
+		0 0 48px -12px color-mix(in oklab, var(--persist) 70%, transparent);
 }
-@keyframes lv-aura-glow {
+@keyframes lv-fade-peak {
 	0% {
 		opacity: 0;
 	}
@@ -1853,48 +1856,269 @@ main.pt-safe[data-safe-bleed] {
 		opacity: 0;
 	}
 }
-/* 彗星描边：遮罩只留 2px 的边，里面一块远大于托盘的锥形渐变方块绕托盘中心转一圈 */
-.lv-aura-ring {
+.lv-aura-fill {
+	--ox: calc(100% - 64px);
+	--oy: calc(100% - 56px);
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
-	padding: 2px;
+	container-type: size;
 	border-radius: inherit;
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
-	opacity: 0;
-	animation: lv-aura-ring 1900ms ease-out forwards;
 }
-.lv-aura-ring::before {
-	content: "";
+.lv-aura-fill > * {
 	position: absolute;
-	left: 50%;
-	top: 50%;
-	width: 160%;
-	aspect-ratio: 1;
-	translate: -50% -50%;
-	background: conic-gradient(
-		transparent 0turn,
-		transparent 0.6turn,
-		color-mix(in oklab, var(--persist) 70%, transparent) 0.8turn,
-		var(--persist-2) 0.93turn,
-		oklch(1 0 0) 0.975turn,
-		transparent 1turn
-	);
-	animation: lv-spin 1900ms cubic-bezier(0.45, 0.05, 0.25, 1) forwards;
+	opacity: 0;
 }
-@keyframes lv-aura-ring {
+/* ---- max「点燃」 ---- */
+.lv-heat {
+	inset: 0;
+	background: linear-gradient(
+		to top,
+		color-mix(in oklab, var(--caution) 34%, transparent),
+		color-mix(in oklab, var(--caution) 10%, transparent) 55%,
+		transparent 85%
+	);
+	transform-origin: 50% 100%;
+	animation: lv-heat 1300ms var(--ease) forwards;
+}
+@keyframes lv-heat {
 	0% {
+		transform: scaleY(0.15);
 		opacity: 0;
 	}
-	10%,
-	75% {
+	30% {
+		transform: scaleY(1);
 		opacity: 1;
 	}
 	100% {
+		transform: scaleY(1.05);
+		opacity: 0;
+	}
+}
+/* 从级别按钮漫开的一团暖光 */
+.lv-bloom {
+	left: var(--ox);
+	top: var(--oy);
+	width: 180cqw;
+	aspect-ratio: 1;
+	translate: -50% -50%;
+	border-radius: 50%;
+	corner-shape: round;
+	background: radial-gradient(
+		circle closest-side,
+		color-mix(in oklab, var(--caution) 38%, transparent),
+		color-mix(in oklab, var(--caution) 12%, transparent) 45%,
+		transparent 100%
+	);
+	animation: lv-bloom 1000ms var(--ease) forwards;
+}
+@keyframes lv-bloom {
+	0% {
+		transform: scale(0.02);
+		opacity: 1;
+	}
+	100% {
+		transform: scale(1);
+		opacity: 0;
+	}
+}
+.lv-ember {
+	left: var(--x);
+	bottom: -4px;
+	width: var(--s);
+	height: var(--s);
+	margin-left: calc(var(--s) / -2);
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--caution);
+	box-shadow: 0 0 6px var(--caution);
+	animation: lv-ember var(--dur) cubic-bezier(0.2, 0.6, 0.3, 1) var(--delay)
+		forwards;
+}
+@keyframes lv-ember {
+	0% {
+		transform: translate(0, 0) scale(1);
+		opacity: 0;
+	}
+	15% {
+		opacity: 1;
+	}
+	100% {
+		transform: translate(var(--dx), calc(var(--rise) * -1)) scale(0.3);
+		opacity: 0;
+	}
+}
+/* ---- persistent「跃迁」 ---- */
+/* 紫青极光：几团柔光铺满托盘、横向流动 */
+.lv-aurora {
+	inset: -30% -25%;
+	background:
+		radial-gradient(
+			35% 70% at 22% 35%,
+			color-mix(in oklab, var(--persist) 30%, transparent),
+			transparent 70%
+		),
+		radial-gradient(
+			40% 80% at 60% 75%,
+			color-mix(in oklab, var(--persist-2) 26%, transparent),
+			transparent 70%
+		),
+		radial-gradient(
+			30% 60% at 88% 30%,
+			color-mix(in oklab, var(--persist) 24%, transparent),
+			transparent 70%
+		);
+	animation: lv-aurora 2600ms ease-in-out forwards;
+}
+@keyframes lv-aurora {
+	0% {
+		transform: translateX(10%) scale(0.95);
+		opacity: 0;
+	}
+	30% {
+		opacity: 1;
+	}
+	70% {
+		opacity: 0.8;
+	}
+	100% {
+		transform: translateX(-10%) scale(1.05);
+		opacity: 0;
+	}
+}
+/* 从级别按钮扩散到整块托盘的冲击波 */
+.lv-ripple {
+	left: var(--ox);
+	top: var(--oy);
+	width: 240cqw;
+	aspect-ratio: 1;
+	translate: -50% -50%;
+	border-radius: 50%;
+	corner-shape: round;
+	background: radial-gradient(
+		circle closest-side,
+		transparent 84%,
+		color-mix(in oklab, var(--persist) 55%, transparent) 92%,
+		color-mix(in oklab, var(--persist-2) 45%, transparent) 96%,
+		transparent 100%
+	);
+	animation: lv-ripple 1300ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+.lv-ripple-2 {
+	animation-duration: 1700ms;
+	animation-delay: 220ms;
+}
+@keyframes lv-ripple {
+	0% {
+		transform: scale(0.02);
+		opacity: 1;
+	}
+	70% {
+		opacity: 0.8;
+	}
+	100% {
+		transform: scale(1);
+		opacity: 0;
+	}
+}
+/* 斜扫而过的一束光 */
+.lv-sheen {
+	top: -20%;
+	bottom: -20%;
+	left: 0;
+	width: 30cqw;
+	background: linear-gradient(
+		100deg,
+		transparent,
+		color-mix(in oklab, var(--persist-2) 22%, transparent) 35%,
+		oklch(1 0 0 / 0.35) 50%,
+		color-mix(in oklab, var(--persist) 22%, transparent) 65%,
+		transparent
+	);
+	animation: lv-sheen 1500ms cubic-bezier(0.45, 0.05, 0.25, 1) 300ms forwards;
+}
+@keyframes lv-sheen {
+	0% {
+		transform: translateX(-40cqw) skewX(-18deg);
+		opacity: 0;
+	}
+	15%,
+	85% {
+		opacity: 1;
+	}
+	100% {
+		transform: translateX(110cqw) skewX(-18deg);
+		opacity: 0;
+	}
+}
+/* 从按钮方向往左掠过的光迹 */
+.lv-streak {
+	right: 0;
+	top: var(--y);
+	width: var(--w);
+	height: 1.5px;
+	border-radius: 999px;
+	background: linear-gradient(
+		to left,
+		transparent,
+		var(--persist) 70%,
+		oklch(1 0 0 / 0.9)
+	);
+	animation: lv-streak var(--dur) cubic-bezier(0.3, 0.1, 0.4, 1) var(--delay)
+		forwards;
+}
+.lv-streak.lv-alt {
+	background: linear-gradient(
+		to left,
+		transparent,
+		var(--persist-2) 70%,
+		oklch(1 0 0 / 0.9)
+	);
+}
+@keyframes lv-streak {
+	0% {
+		transform: translateX(var(--w));
+		opacity: 0;
+	}
+	15% {
+		opacity: 1;
+	}
+	80% {
+		opacity: 0.9;
+	}
+	100% {
+		transform: translateX(-110cqw);
+		opacity: 0;
+	}
+}
+/* 闪烁的星尘 */
+.lv-star {
+	left: var(--x);
+	top: var(--y);
+	width: var(--s);
+	height: var(--s);
+	margin: calc(var(--s) / -2);
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--persist);
+	box-shadow: 0 0 6px var(--persist);
+	animation: lv-star 900ms ease-in-out var(--delay) forwards;
+}
+.lv-star.lv-alt {
+	background: var(--persist-2);
+	box-shadow: 0 0 6px var(--persist-2);
+}
+@keyframes lv-star {
+	0% {
+		transform: scale(0);
+		opacity: 0;
+	}
+	40% {
+		transform: scale(1.3);
+		opacity: 1;
+	}
+	100% {
+		transform: scale(0);
 		opacity: 0;
 	}
 }
