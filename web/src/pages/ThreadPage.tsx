@@ -32,6 +32,7 @@ import {
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { useChromeSides } from "../components/layout/WindowControls";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
 import {
 	PlanProposalDialog,
@@ -278,7 +279,8 @@ export function ThreadScreen({
 	const panelMax = useUi((s) => s.panelMax);
 	const dialog = useUi((s) => s.dialog);
 	const closeDialog = useUi((s) => s.close);
-	const sidebarShown = useSidebarShown();
+	const chrome = useChromeSides();
+	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
 	const known = useIndex((s) => Boolean(s.threads[threadId]));
 	const entries = useThread(threadId, (s) => s.entries);

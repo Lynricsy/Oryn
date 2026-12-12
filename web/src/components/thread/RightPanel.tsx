@@ -30,6 +30,7 @@ import { type Artifact, useThreadArtifacts } from "../../api/artifact-queries";
 import {
 	nativeItems,
 	useNativeHeaderActive,
+	useNativeHeaderAvailable,
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../../lib/native-header";
@@ -535,7 +536,8 @@ export function ThreadViewMenu({
 	const { t } = useTranslation();
 	const dots = useTabDots(threadId, tabs, shown);
 	const slotRef = useRef<HTMLButtonElement>(null);
-	const frame = useSlotFrame(slotRef, round);
+	const nativeOn = useNativeHeaderAvailable();
+	const frame = useSlotFrame(slotRef, round && nativeOn);
 	const rail = useRail() !== null && round;
 	const native = useNativeHeaderActive() && round && !rail;
 	const pending = tabs.find((id) => id !== shown && dots[id]);
@@ -749,7 +751,7 @@ export const RightPanel = memo(function RightPanel({
 			</div>
 			<div className="min-h-0 flex-1">
 				{shown === "info" ? (
-					<InfoPanel threadId={threadId} />
+					<InfoPanel threadId={threadId} compact={viewMenu} />
 				) : (
 					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
 					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位

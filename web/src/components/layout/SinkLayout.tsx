@@ -216,6 +216,16 @@ export function SinkLayout({
 		return () => window.removeEventListener("popstate", onPop);
 	}, [sink]);
 
+	// 卡片过渡期间（JS 模式）带 data-moving；挂载时不算移动，减少动效时一步到位也不算
+	useLayoutEffect(() => {
+		const card = cardRef.current;
+		const moved = settled.current !== open;
+		settled.current = open;
+		if (!moved || !sink || native || reduce || !card) return;
+		gliding.current?.();
+		gliding.current = glide(card);
+	}, [open, reduce, native, sink]);
+
 	// 焦点：打开时移入侧栏，关闭后还原
 	useLayoutEffect(() => {
 		// 退出下沉模式等同卸载：丢掉待还原的焦点，回来时不会把焦点拉回很久以前的元素
@@ -365,16 +375,6 @@ export function SinkLayout({
 		if (cardRef.current) markMoving(cardRef.current, open);
 	}, [open, reduce, native, sink]);
 
-	// 卡片过渡期间（JS 模式）带 data-moving；挂载时不算移动，减少动效时一步到位也不算
-	useLayoutEffect(() => {
-		const card = cardRef.current;
-		const moved = settled.current !== open;
-		settled.current = open;
-		if (!moved || !sink || native || reduce || !card) return;
-		gliding.current?.();
-		gliding.current = glide(card);
-	}, [open, reduce, native, sink]);
-
 	// 触摸手势（非原生模式）：跟手写 --sink-p，松手吸附
 	useEffect(() => {
 		const card = cardRef.current;
@@ -389,7 +389,7 @@ export function SinkLayout({
 		let dragging = false;
 		let last = { x: 0, t: 0, v: 0 };
 		let progress = 0;
-		const width = () => sinkWidth(sideRef.current);
+		let width = 0;
 		const end = () => {
 			start = null;
 			if (!dragging) return;
@@ -444,6 +444,8 @@ export function SinkLayout({
 					start = null;
 					return;
 				}
+				// 横滑确定后、写入样式前只量一次，避免后续每个触摸事件强制刷新布局。
+				width = sinkWidth(sideRef.current);
 				dragging = true;
 				gliding.current?.();
 				gliding.current = null;
@@ -454,8 +456,9 @@ export function SinkLayout({
 			const dt = now - last.t;
 			if (dt > 0)
 				last = { x: touch.clientX, t: now, v: (touch.clientX - last.x) / dt };
-			const w = width();
-			progress = sinkProgress(start.p, dx, w);
+			const next = sinkProgress(start.p, dx, width);
+			if (progress === next) return;
+			progress = next;
 			card.style.setProperty("--sink-p", String(progress));
 		};
 		card.addEventListener("touchstart", onStart, { passive: true });

@@ -7,7 +7,14 @@
  *   以及报告 / btw 入口。
  */
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useDeferredValue,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
@@ -1485,7 +1492,13 @@ function ProjectTodoGroup({
 	);
 }
 
-export function InfoPanel({ threadId }: { threadId: string }): ReactNode {
+export function InfoPanel({
+	threadId,
+	compact = false,
+}: {
+	threadId: string;
+	compact?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<aside
@@ -1496,6 +1509,24 @@ export function InfoPanel({ threadId }: { threadId: string }): ReactNode {
 				<OrbSection threadId={threadId} />
 				<ContextSection threadId={threadId} />
 			</div>
+			<InfoDetails threadId={threadId} compact={compact} />
+		</aside>
+	);
+}
+
+// 手机先提交首屏的环境和上下文；下方各组可中断渲染，返回时不必等整列挂载。
+function InfoDetails({
+	threadId,
+	compact,
+}: {
+	threadId: string;
+	compact: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const ready = useDeferredValue(true, !compact);
+	if (!ready) return null;
+	return (
+		<>
 			<TodoSection threadId={threadId} />
 			<ProjectTodoSection threadId={threadId} />
 			<SubagentSection threadId={threadId} />
@@ -1521,6 +1552,6 @@ export function InfoPanel({ threadId }: { threadId: string }): ReactNode {
 					/>
 				))}
 			</div>
-		</aside>
+		</>
 	);
 }

@@ -260,9 +260,10 @@ export function ChromeLead({ show }: { show: boolean }): ReactNode {
 		v.chrome.controls === "native-left" &&
 		(!v.flags.fullscreen || v.chrome.fullscreenLights);
 	// 会挪动页头横坐标的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度，以及页头自己是不是最左侧表面
-	const layout = useUi(
-		(s) =>
-			`${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${show}`,
+	const layout = useUi((s) =>
+		native
+			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${show}`
+			: "",
 	);
 	useLightsLead(ref, v?.chrome.inset ?? { left: 0, top: 0 }, native, layout);
 	if (!v) return null;

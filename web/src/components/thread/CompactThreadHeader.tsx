@@ -126,19 +126,19 @@ export function CompactThreadHeader({
 	const probeRef = useRef<HTMLSpanElement>(null);
 	const native = useNativeHeaderActive();
 	const veilH = safeTop > 0 ? safeTop + 8 : veil;
-	const theme = useHeaderTheme(probeRef);
+	const nativeOn = useNativeHeaderAvailable();
+	const theme = useHeaderTheme(probeRef, nativeOn);
 	const dark = theme?.dark ?? isDark();
-	const leadFrame = useSlotFrame(leadRef);
-	const titleFrame = useSlotFrame(capsuleRef);
+	const leadFrame = useSlotFrame(leadRef, nativeOn);
+	const titleFrame = useSlotFrame(capsuleRef, nativeOn);
 	useHeaderCover(
 		headerRef,
 		visible,
-		useUi((s) => s.sidebarOpen),
+		useUi((s) => nativeOn && s.sidebarOpen),
 	);
 
 	const card = parseTitleCard(thread?.title ?? "");
 	// 原生页头画不了 Nerd 字形：可能接管原生页头时先在网页里画成模板图（见 nerd-mask.ts）
-	const nativeOn = useNativeHeaderAvailable();
 	const titleMask = useNerdMask(card.icon, nativeOn);
 	const projectMask = useNerdMask(project?.icon ?? undefined, nativeOn);
 	const hue = threadHue(thread?.color);

@@ -334,13 +334,17 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			// 最大化只对内容标签有意义
 			panelMax: panelTab === "info" ? false : s.panelMax,
 		})),
-	setThreadTab: (threadTab) => {
-		if (threadTab === "agent") set({ threadTab });
-		else {
-			get().setPanelTab(threadTab);
-			set({ threadTab });
-		}
-	},
+	// 一次发布同级标签和面板状态，避免订阅者先看到旧视图和新面板的组合。
+	setThreadTab: (threadTab) =>
+		set((s) => {
+			if (s.threadTab === threadTab) return s;
+			if (threadTab === "agent") return { threadTab };
+			return {
+				threadTab,
+				panelTab: threadTab,
+				panelMax: threadTab === "info" ? false : s.panelMax,
+			};
+		}),
 	setPanelWidth: (width, persist = true) => {
 		const panelWidth = clampPanelWidth(width, viewportWidth());
 		if (persist) {
@@ -486,11 +490,13 @@ export function useSidebarToggleShown(): boolean {
  * 侧栏此刻是否占着屏幕左上角：expanded 的列展开、medium 的推入列打开、compact 的下沉侧栏打开（双段视口的悬浮抽屉不算）。
  * 桌面 App 无系统标题栏时，左侧的窗口控件（红绿灯 / 左侧自绘按钮）这时由侧栏顶部承载，否则由页头承载。
  */
-export function useSidebarShown(): boolean {
+export function useSidebarShown(enabled = true): boolean {
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
-	const collapsed = useUi((s) => s.sidebarCollapsed);
-	const open = useUi((s) => s.sidebarOpen);
-	if (segments !== null) return false;
-	return bp === "expanded" ? !collapsed : open;
+	return useUi(
+		(s) =>
+			enabled &&
+			segments === null &&
+			(bp === "expanded" ? !s.sidebarCollapsed : s.sidebarOpen),
+	);
 }
