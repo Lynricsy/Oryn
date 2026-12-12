@@ -25,6 +25,8 @@ const (
 	// profileUseTimeout 是 profile.use 的上限（M36）：控制面切换 Profile 的整体上限 hookTimeout（150s，含保存旧 Profile、
 	// 装载新 Profile），再启动浏览器等 DevTools 就绪（orbd 的 browserStartWait，30s），加余量。CLI 侧不设更短的上限。
 	profileUseTimeout = 4 * time.Minute
+	// repoAddTimeout 是 repo.add 的上限（M53）：控制面至多等克隆 5 分钟（超时回 pending），加余量。
+	repoAddTimeout = 6 * time.Minute
 )
 
 // sockToCtl 把 orbd.sock 的方法名映射到 ctl 方法、其参数类型的解码器与转发上限（0 = ctlForwardTimeout）。
@@ -33,7 +35,7 @@ var sockToCtl = map[string]struct {
 	decode  func(json.RawMessage) (any, error)
 	timeout time.Duration
 }{
-	orbsock.MethodThreadNew:      {apigen.MethodThreadCreate, decodeAs[apigen.LinkCtlThreadCreateParams], 0},
+	orbsock.MethodThreadNew:      {apigen.MethodThreadCreate, decodeAs[orbsock.ThreadCreateParams], 0},
 	orbsock.MethodThreadSend:     {apigen.MethodThreadSend, decodeAs[apigen.LinkCtlThreadSendParams], 0},
 	orbsock.MethodThreadGet:      {apigen.MethodThreadGet, decodeAs[apigen.LinkCtlThreadGetParams], 0},
 	orbsock.MethodThreadPull:     {apigen.MethodThreadPull, decodeAs[apigen.LinkCtlThreadPullParams], threadPullTimeout},
@@ -47,6 +49,8 @@ var sockToCtl = map[string]struct {
 	orbsock.MethodTodoAdd:        {apigen.MethodTodoAdd, decodeAs[apigen.LinkCtlTodoAddParams], 0},
 	orbsock.MethodTodoEdit:       {apigen.MethodTodoEdit, decodeAs[apigen.LinkCtlTodoEditParams], 0},
 	orbsock.MethodTodoRemove:     {apigen.MethodTodoRemove, decodeAs[apigen.LinkCtlTodoRemoveParams], 0},
+	orbsock.MethodRepoList:       {apigen.MethodRepoList, decodeAs[apigen.LinkCtlRepoListParams], 0},
+	orbsock.MethodRepoAdd:        {apigen.MethodRepoAdd, decodeAs[apigen.LinkCtlRepoAddParams], repoAddTimeout},
 	orbsock.MethodProfileList:    {apigen.MethodDesktopProfileList, decodeAs[apigen.LinkCtlProfileListParams], 0},
 	orbsock.MethodProfileUse:     {apigen.MethodDesktopProfileUse, decodeAs[apigen.LinkCtlProfileUseParams], profileUseTimeout},
 	// M51：runner.sock 也经 handleThreadSock 转发它（serveRunnerSocket），其余线程类方法 runner 不提供
@@ -61,7 +65,7 @@ func decodeAs[T any](raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
-// handleThreadSock 处理线程、定时、跟进登记、项目待办、浏览器 Profile 与可引用对象的十八个方法；ok=false 表示不是这类方法。
+// handleThreadSock 处理线程、定时、跟进登记、项目待办、关联仓库、浏览器 Profile 与可引用对象的二十个方法；ok=false 表示不是这类方法。
 func (r *Runtime) handleThreadSock(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
 	if method == orbsock.MethodThreadWait {
 		var p orbsock.ThreadWaitParams

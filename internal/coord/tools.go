@@ -454,6 +454,8 @@ type createThreadArgs struct {
 	OrbType       string `json:"orbType"`
 	// Files 是要带给新线程的文件库 id（M13 4.4；M52 起 Space 协调者也可用）：逐个复制成附件，随首条提示词投递进新线程的 orb。
 	Files []string `json:"files"`
+	// Linked 是目标项目里要挂载的关联仓库的挂载名（M53）：nil = 项目的缺省挂载，空数组 = 不挂。
+	Linked *[]string `json:"linked"`
 	// M19：执行位置、Space、role 与标签。除 role 外仅全局助手可用（Space 协调者的 role 用于选择 subagent 配置，其余忽略）。
 	assistantCreateArgs
 }
@@ -473,7 +475,8 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	// 首条提示词前加来源头行（C9.3），与 send_message 同形；标题只作占位，由 omp 按普通线程的规则自动命名后取代
-	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID}
+	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
+		LinkedNames: a.Linked}
 	if a.Model != "" {
 		m, ok := parseModelRef(a.Model)
 		if !ok {

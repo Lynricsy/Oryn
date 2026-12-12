@@ -496,7 +496,7 @@ func TestSockThreadMethodsForward(t *testing.T) {
 	calls := make(chan call, 16)
 	cp.extra = func(method string, params json.RawMessage) (any, bool, error) {
 		if !strings.HasPrefix(method, "thread.") && !strings.HasPrefix(method, "schedule.") && !strings.HasPrefix(method, "follow.") &&
-			!strings.HasPrefix(method, "todo.") {
+			!strings.HasPrefix(method, "todo.") && !strings.HasPrefix(method, "repo.") {
 			return nil, false, nil
 		}
 		var m map[string]any
@@ -527,6 +527,8 @@ func TestSockThreadMethodsForward(t *testing.T) {
 		{orbsock.MethodTodoAdd, "todo.add"},
 		{orbsock.MethodTodoEdit, "todo.edit"},
 		{orbsock.MethodTodoRemove, "todo.remove"},
+		{orbsock.MethodRepoList, "repo.list"},
+		{orbsock.MethodRepoAdd, "repo.add"},
 	} {
 		raw, err := orbsock.Call(ctx, sock, tc.sock, map[string]any{"threadId": "T-a", "target": "T-b", "prompt": "p", "message": "m"}, nil)
 		require.NoError(t, err, tc.sock)
@@ -551,6 +553,20 @@ func TestSockThreadMethodsForward(t *testing.T) {
 	assert.Equal(t, "follow.add", c.method)
 	assert.Equal(t, map[string]any{"threadId": "T-a", "title": "上游修复", "question": "foo#123 是否已发布",
 		"quote": "跟进这个上游修复", "kind": "interest"}, c.params)
+
+	// M53：thread.new 的 linked 为 `[]`（不挂关联仓库）时须原样转给控制面，不能被 omitempty 吃成省略（缺省挂载）。
+	for _, tc := range []struct {
+		linked *[]string
+		want   any
+	}{{&[]string{}, []any{}}, {&[]string{"core"}, []any{"core"}}, {nil, nil}} {
+		_, err = orbsock.Call(ctx, sock, orbsock.MethodThreadNew, orbsock.ThreadCreateParams{
+			LinkCtlThreadCreateParams: apigen.LinkCtlThreadCreateParams{ThreadID: "T-a", Prompt: "p"}, Linked: tc.linked}, nil)
+		require.NoError(t, err)
+		c = <-calls
+		got, ok := c.params["linked"]
+		assert.Equal(t, tc.want != nil, ok)
+		assert.Equal(t, tc.want, got)
+	}
 }
 
 // v1 4.1：thread.wait 在第三次轮询 settled 后返回；到时回 timeout；调用方断开即停止轮询。

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -42,6 +43,9 @@ type threadNewOptions struct {
 	shareDir              bool
 	// box 是 box 的名字或 id（M23）：线程开在这台 box 上；app 非空时工作目录是该 app 的线上目录，否则是机器本身。
 	box, app string
+	// link 是新 orb 上要挂载的关联仓库的挂载名（M53，可重复）；noLink 不挂任何关联仓库。两者都没给 = 项目的缺省挂载。
+	link   []string
+	noLink bool
 }
 
 var threadNewOpts threadNewOptions
@@ -164,8 +168,19 @@ func threadNew(ctx context.Context, c *apiClient, prompt string, o threadNewOpti
 	case o.takeover:
 		req.ProfileMode = new(apigen.BrowserProfileModeTakeover)
 	}
+	if err := linkedProjects(ctx, c, o, &req); err != nil {
+		return apigen.Thread{}, err
+	}
 	var env apigen.ThreadEnvelope
-	if err := c.do(ctx, http.MethodPost, "/api/v1/threads", req, &env); err != nil {
+	// linkedProjects 的 `[]`（不挂）不能被生成类型的 omitempty 吃掉，外层同名字段优先
+	body := struct {
+		apigen.CreateThreadRequest
+		LinkedProjects *[]string `json:"linkedProjects,omitempty"`
+	}{CreateThreadRequest: req}
+	if req.LinkedProjects != nil {
+		body.LinkedProjects = &req.LinkedProjects
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/threads", body, &env); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
 			switch ae.Code {
@@ -178,6 +193,46 @@ func threadNew(ctx context.Context, c *apiClient, prompt string, o threadNewOpti
 		return apigen.Thread{}, err
 	}
 	return env.Thread, nil
+}
+
+// linkedProjects 把 --link / --no-link 填进请求（M53）：--no-link → 空列表（不挂）；--link 按挂载名在 --project 的关联里
+// 换成项目 id；都没给时不动（项目的缺省挂载）。
+func linkedProjects(ctx context.Context, c *apiClient, o threadNewOptions, req *apigen.CreateThreadRequest) error {
+	if err := checkLinkOptions(o); err != nil {
+		return err
+	}
+	switch {
+	case o.noLink:
+		req.LinkedProjects = []string{}
+	case len(o.link) > 0:
+		if req.ProjectID == nil {
+			return errors.New("--link 需要 --project")
+		}
+		var list apigen.ProjectLinkList
+		if err := c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(*req.ProjectID)+"/links", nil, &list); err != nil {
+			return err
+		}
+		req.LinkedProjects = make([]string, 0, len(o.link))
+		for _, name := range o.link {
+			i := slices.IndexFunc(list.Links, func(l apigen.ProjectLink) bool { return l.MountName == name })
+			if i < 0 {
+				return fmt.Errorf("项目没有挂载名为 %q 的关联", name)
+			}
+			req.LinkedProjects = append(req.LinkedProjects, list.Links[i].LinkedProjectID)
+		}
+	}
+	return nil
+}
+
+// checkLinkOptions 校验 --link / --no-link 的组合（不发请求）。
+func checkLinkOptions(o threadNewOptions) error {
+	if o.noLink && len(o.link) > 0 {
+		return errors.New("--link 与 --no-link 不能同时使用")
+	}
+	if (o.noLink || len(o.link) > 0) && (o.orb != "" || o.runner != "" || o.box != "") {
+		return errors.New("--link / --no-link 只对新建 orb 有效，不能与 --orb / --runner / --box 同时使用")
+	}
+	return nil
 }
 
 // checkBoxOptions 校验 --box / --app 的组合（不发请求）。
@@ -705,10 +760,10 @@ func newThreadRestoreCmd(client func() (*apiClient, error)) *cobra.Command {
 	return cmd
 }
 
-// orbThreadNewRejected 是 orb 内 `thread new` 不接受的参数（只接受 --title、--type、--json）。
+// orbThreadNewRejected 是 orb 内 `thread new` 不接受的参数（只接受 --title、--type、--link、--no-link、--json）。
 var orbThreadNewRejected = []string{"project", "no-project", "provider", "orb", "label", "browser-profile", "readonly", "takeover", "space", "runner", "dir", "worktree", "share-dir"}
 
-// orbThreadNewCmd 是 orb 内的 `thread new`：项目与 Space 取调用方的，自带新 orb。
+// orbThreadNewCmd 是 orb 内的 `thread new`：项目与 Space 取调用方的，自带新 orb；--link / --no-link 选新 orb 上挂载的关联仓库。
 func orbThreadNewCmd(cmd *cobra.Command, prompt string) error {
 	var bad []string
 	for _, name := range orbThreadNewRejected {
@@ -717,10 +772,20 @@ func orbThreadNewCmd(cmd *cobra.Command, prompt string) error {
 		}
 	}
 	if len(bad) > 0 {
-		return usageErr("orb 内的 `thread new` 只接受 --title、--type、--json（不支持 %s）", strings.Join(bad, " "))
+		return usageErr("orb 内的 `thread new` 只接受 --title、--type、--link、--no-link、--json（不支持 %s）", strings.Join(bad, " "))
 	}
 	o := threadNewOpts
-	info, err := orbThreadNew(cmd.Context(), prompt, o.title, o.orbType)
+	if o.noLink && len(o.link) > 0 {
+		return usageErr("--link 与 --no-link 不能同时使用")
+	}
+	var linked *[]string
+	switch {
+	case o.noLink:
+		linked = &[]string{}
+	case len(o.link) > 0:
+		linked = &o.link
+	}
+	info, err := orbThreadNew(cmd.Context(), prompt, o.title, o.orbType, linked)
 	if err != nil {
 		return err
 	}
@@ -789,6 +854,8 @@ func init() {
 	f.BoolVar(&threadNewOpts.shareDir, "share-dir", false, "允许与其它未归档线程共用 --dir")
 	f.StringVar(&threadNewOpts.box, "box", "", "在 box 上开线程（名字或 id；与 --runner / --orb / --provider / --type 互斥）")
 	f.StringVar(&threadNewOpts.app, "app", "", "与 --box 同用：工作目录是该 app 的线上目录（缺省为机器本身）")
+	f.StringArrayVar(&threadNewOpts.link, "link", nil, "新 orb 上挂载的关联仓库（挂载名，可重复；缺省按项目设置）")
+	f.BoolVar(&threadNewOpts.noLink, "no-link", false, "新 orb 上不挂载任何关联仓库")
 	lf := threadListCmd.Flags()
 	lf.BoolVar(&threadListOpts.json, "json", false, "以 JSON 输出")
 	lf.BoolVar(&threadListOpts.archived, "archived", false, "只列已归档线程")

@@ -69,6 +69,9 @@ var threadErrStatus = map[string]int{
 	// M39：工作区保存与恢复
 	threads.CodeWorkspaceRestoring: http.StatusConflict,
 	threads.CodeWorkspaceSaved:     http.StatusConflict,
+	// M53：中途挂载关联仓库
+	threads.CodeMountLimit:     http.StatusConflict,
+	threads.CodeMountNameTaken: http.StatusConflict,
 }
 
 func writeThreadErr(w http.ResponseWriter, err error) {

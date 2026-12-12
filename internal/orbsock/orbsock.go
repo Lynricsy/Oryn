@@ -108,6 +108,12 @@ const (
 	MethodTodoEdit   = "todo.edit"
 	MethodTodoRemove = "todo.remove"
 
+	// 关联仓库（M53）：repo.list → ctl repo.list（LinkCtlRepoListParams → LinkCtlRepoListResult）、repo.add → ctl repo.add
+	// （LinkCtlRepoAddParams → LinkCtlRepoAddResult），threadId 恒为调用方线程；由 orb 内 `oryn repo ls|add` 发出。
+	// repo.add 阻塞到克隆结束（控制面至多等 5 分钟，超时回 state = pending）。只在 orbd.sock 上，runner.sock 不提供。
+	MethodRepoList = "repo.list"
+	MethodRepoAdd  = "repo.add"
+
 	// 浏览器 Profile（M36）：profile.list → ctl desktop.profile.list（LinkCtlProfileListParams → LinkCtlProfileListResult）、
 	// profile.use → ctl desktop.profile.use（LinkCtlProfileUseParams → LinkCtlProfileUseResult，name 空串 = 不用 Profile），
 	// threadId 恒为调用方线程；由 orb 内 `oryn profile ls|use|none` 发出，只列出与换用主人允许 agent 选用的 Profile。
@@ -359,6 +365,13 @@ type ThreadWaitParams struct {
 	ThreadID       string `json:"threadId"`
 	Target         string `json:"target"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
+}
+
+// ThreadCreateParams 是 thread.new 的参数：同 apigen.LinkCtlThreadCreateParams，只是 linked 为指针（M53）。生成的类型对
+// linked 带 omitempty，`[]`（不挂关联仓库）经 CLI → orbd → 控制面两次编码会丢成省略（项目的缺省挂载）；外层同名字段优先。
+type ThreadCreateParams struct {
+	apigen.LinkCtlThreadCreateParams
+	Linked *[]string `json:"linked,omitempty"`
 }
 
 // GithubPrepareParams 是 github.prepare 的参数（M15）：threadId 恒为调用方线程；level 为 push | pr；
