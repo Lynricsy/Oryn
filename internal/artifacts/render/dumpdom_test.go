@@ -45,8 +45,19 @@ func TestDumpDOMCap(t *testing.T) {
 
 func TestDumpDOMRejectsPDF(t *testing.T) {
 	r := &Renderer{}
-	if _, err := r.run(context.Background(), Job{ArtifactID: "a", Width: 10, Height: 10, PDF: true, DumpDOM: true}, nil); err == nil {
+	if _, err := r.run(context.Background(), Job{ArtifactID: "a", Width: 10, Height: 10, PDF: true, DumpDOM: true}); err == nil {
 		t.Fatal("PDF+DumpDOM accepted")
+	}
+}
+
+// 自带 HTML 的作业只有作业根：给了路径或查询串的在排队之前就被拒绝。
+func TestHTMLJobRejectsPath(t *testing.T) {
+	r := &Renderer{}
+	for _, j := range []Job{{Path: "x.html"}, {Query: "view=thumbnail"}} {
+		j.HTML, j.Width, j.Height = []byte("<p>x</p>"), 10, 10
+		if _, err := r.run(context.Background(), j); err == nil {
+			t.Fatalf("%+v accepted", j)
+		}
 	}
 }
 

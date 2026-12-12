@@ -399,7 +399,7 @@ describe("移动壳（M7）", () => {
 			["host_open_external", { url: "http://localhost:7600/rel" }],
 		]);
 	});
-	it("share / mobile / insets 事件到回调；畸形与桌面壳上的同名事件被忽略", () => {
+	it("share / mobile / insets 事件到回调；畸形与桌面壳上的 mobile / insets 被忽略，桌面壳的 share 照常下发", () => {
 		const f = mobileWindow();
 		const h = createHost(f.win);
 		const share = vi.fn();
@@ -430,9 +430,14 @@ describe("移动壳（M7）", () => {
 			[
 				{
 					id: "s1",
+					source: "share",
 					text: "hi",
-					attachments: [att],
-					failed: [{ name: "b.bin", reason: "too_large" }],
+					files: [],
+					rejected: [],
+					legacy: {
+						attachments: [att],
+						failed: [{ name: "b.bin", reason: "too_large" }],
+					},
 				},
 			],
 		]);
@@ -446,12 +451,125 @@ describe("移动壳（M7）", () => {
 			],
 		]);
 
+		// 桌面壳 S4 起也收分享进来（打开方式、拖到图标、「发送到」、服务菜单）；mobile / insets 仍只给移动壳
 		const d = fakeWindow({ tauri: true });
 		const desk = createHost(d.win);
 		const s2 = vi.fn();
+		const m2 = vi.fn();
 		desk.onShare(s2);
-		d.emit({ type: "share", share: { id: "x", attachments: [], failed: [] } });
-		expect(s2).not.toHaveBeenCalled();
+		desk.onMobile(m2);
+		d.emit({ type: "share", share: { id: "abcdefgh", source: "open" } });
+		d.emit({ type: "mobile" });
+		expect(s2.mock.calls).toEqual([
+			[
+				{
+					id: "abcdefgh",
+					source: "open",
+					text: null,
+					files: [],
+					rejected: [],
+				},
+			],
+		]);
+		expect(m2).not.toHaveBeenCalled();
+	});
+
+	it("share 新形状（bridge ≥ 15）：元数据、拒收、落点与附言；未知 source 按 share，畸形文件丢弃", () => {
+		const f = mobileWindow({ bridge: 15 });
+		const h = createHost(f.win);
+		const share = vi.fn();
+		h.onShare(share);
+		f.emit({
+			type: "share",
+			share: {
+				id: "abcdefgh",
+				source: "text",
+				text: "选中的字",
+				files: [{ name: "a.png", mime: "image/png", size: 12 }, { size: 1 }],
+				rejected: [{ name: "big.mov", reason: "too_large" }],
+				target: { threadId: "T-1" },
+				note: "看看",
+			},
+		});
+		f.emit({
+			type: "share",
+			share: {
+				id: "ijklmnop",
+				source: "nope",
+				text: "",
+				files: [{ name: "x" }],
+			},
+		});
+		expect(share.mock.calls).toEqual([
+			[
+				{
+					id: "abcdefgh",
+					source: "text",
+					text: "选中的字",
+					files: [{ name: "a.png", mime: "image/png", size: 12 }],
+					rejected: [{ name: "big.mov", reason: "too_large" }],
+					target: { threadId: "T-1" },
+					note: "看看",
+				},
+			],
+			[
+				{
+					id: "ijklmnop",
+					source: "share",
+					text: null,
+					files: [{ name: "x", mime: "application/octet-stream", size: 0 }],
+					rejected: [],
+				},
+			],
+		]);
+	});
+
+	it("intake：移动壳 bridge ≥ 15、桌面壳 bridge ≥ 16；import / ack / setTargets 的命令与参数，import 的拒绝交给调用方", async () => {
+		expect(createHost(mobileWindow({ bridge: 14 }).win).intake).toBeNull();
+		expect(createHost(fakeWindow().win).intake).toBeNull();
+		expect(
+			createHost(mobileWindow({ platform: "macos", bridge: 15 }).win).intake,
+		).toBeNull();
+		expect(
+			createHost(mobileWindow({ platform: "windows", bridge: 16 }).win).intake,
+		).not.toBeNull();
+
+		const att = { id: "att_1", name: "a.png", size: 3, mime: "image/png" };
+		const f = mobileWindow({
+			bridge: 15,
+			invoke: () => ({ attachments: [att], failed: [] }),
+		});
+		const intake = createHost(f.win).intake;
+		expect(intake).not.toBeNull();
+		expect(await intake?.import("abcdefgh", "library")).toEqual({
+			attachments: [att],
+			failed: [],
+		});
+		intake?.ack("abcdefgh");
+		const target = {
+			kind: "thread" as const,
+			threadId: "T-1",
+			title: "t",
+			avatar: { kind: "thread" as const },
+			pool: "attachments" as const,
+		};
+		intake?.setTargets([target]);
+		await Promise.resolve();
+		expect(f.invoke.mock.calls).toEqual([
+			["host_share_import", { id: "abcdefgh", pool: "library" }],
+			["host_share_ack", { id: "abcdefgh" }],
+			["host_intake_targets_set", { targets: [target] }],
+		]);
+
+		const bad = mobileWindow({
+			bridge: 15,
+			invoke: () => {
+				throw new Error("unknown_share");
+			},
+		});
+		await expect(
+			createHost(bad.win).intake?.import("x", "attachments"),
+		).rejects.toThrow("unknown_share");
 	});
 
 	it("rail 事件：竖排时给出边、矩形与安全区；不竖排或矩形为空时回调 null，桌面壳忽略", () => {
@@ -685,8 +803,75 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 13（iPhone Duo 原生竖栏）", () => {
-			expect(BRIDGE).toBe(13);
+		it("本页宿主协议版本为 16（Handoff 接力页面）", () => {
+			expect(BRIDGE).toBe(16);
+		});
+
+		it("setActivity：bridge ≥ 16 下发 host_activity_set（相同的不重发，null 照发）；旧壳与浏览器无操作", async () => {
+			const old = mobileWindow({ platform: "ios", bridge: 15 });
+			createHost(old.win).setActivity({ path: "/t/T-1", title: "a" });
+			createHost(fakeWindow().win).setActivity({ path: "/", title: "b" });
+			await Promise.resolve();
+			expect(old.invoke).not.toHaveBeenCalled();
+
+			const f = mobileWindow({ platform: "ios", bridge: 16 });
+			const h = createHost(f.win);
+			const a = { path: "/t/T-1?tab=files", title: "修 bug" };
+			h.setActivity(a);
+			h.setActivity({ ...a });
+			h.setActivity(null);
+			h.setActivity(null);
+			h.setActivity({ ...a, title: "改名了" });
+			await Promise.resolve();
+			expect(f.invoke.mock.calls).toEqual([
+				["host_activity_set", { activity: a }],
+				["host_activity_set", { activity: null }],
+				["host_activity_set", { activity: { ...a, title: "改名了" } }],
+			]);
+		});
+
+		it("shareSheet：bridge ≥ 14 先逐个 host_share_stage 原始字节再 host_share_sheet；旧壳直接 unsupported", async () => {
+			const old = mobileWindow({ platform: "ios", bridge: 13 });
+			expect(
+				await createHost(old.win).shareSheet({ url: "https://x.test" }),
+			).toBe("unsupported");
+			expect(old.invoke).not.toHaveBeenCalled();
+
+			const f = mobileWindow({ platform: "android", bridge: 14 });
+			f.invoke.mockImplementation(async (cmd: string) =>
+				cmd === "host_share_stage" ? { token: "tok1" } : "shared",
+			);
+			const r = await createHost(f.win).shareSheet({
+				title: "T",
+				url: "https://x.test/a",
+				files: [{ name: "报告 1.pdf", blob: new Blob(["abc"]) }],
+				anchor: new DOMRect(1, 2, 3, 4),
+			});
+			expect(r).toBe("shared");
+			const [stageCmd, bytes, opts] = f.invoke.mock.calls[0] as unknown as [
+				string,
+				Uint8Array,
+				{ headers: Record<string, string> },
+			];
+			expect(stageCmd).toBe("host_share_stage");
+			expect(Array.from(bytes)).toEqual([97, 98, 99]);
+			expect(opts.headers["x-oryn-name"]).toBe(
+				encodeURIComponent("报告 1.pdf"),
+			);
+			expect(opts.headers["x-oryn-mime"]).toBe("application/octet-stream");
+			expect(f.invoke).toHaveBeenLastCalledWith("host_share_sheet", {
+				title: "T",
+				text: null,
+				url: "https://x.test/a",
+				files: ["tok1"],
+				anchor: { x: 1, y: 2, w: 3, h: 4 },
+			});
+
+			// 壳报错（Linux 的 unsupported、配额超限）一律交给调用方退到自绘菜单
+			f.invoke.mockRejectedValue("unsupported");
+			expect(await createHost(f.win).shareSheet({ text: "x" })).toBe(
+				"unsupported",
+			);
 		});
 
 		it("syncAssistantAvatar 在 bridge 9 旧壳上静默跳过，bridge 10 正常下发 host_sync_assistant_avatar", () => {

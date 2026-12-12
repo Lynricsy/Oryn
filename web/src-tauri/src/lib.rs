@@ -9,15 +9,26 @@ mod chrome;
 mod config;
 mod deeplink;
 mod eventlog;
+mod handoff;
+#[cfg(target_os = "macos")]
+mod handoff_mac;
 mod host;
 mod i18n;
+mod intake;
 #[cfg(mobile)]
 mod mobile;
 mod mobile_logic;
 mod notify;
 mod pushgw;
 mod secrets;
+#[cfg(target_os = "macos")]
+mod services_mac;
 mod session;
+#[cfg(target_os = "macos")]
+mod share_mac;
+mod share_sheet;
+#[cfg(target_os = "windows")]
+mod share_win;
 mod webview;
 
 #[cfg(desktop)]
@@ -29,8 +40,7 @@ mod tray;
 #[cfg(desktop)]
 mod updater;
 
-#[cfg(desktop)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(desktop)]
 use std::time::Duration;
@@ -53,6 +63,8 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// argv 里只要出现 `oryn:` 链接，就只当作「打开这个链接」处理，其它参数一律忽略：Windows 上协议注册为
 /// `"exe" "%1"`，转发了原始引号的调用方能借链接往 argv 里塞 `--server=…`、`--quit` 之类的标志。
+/// 不以 `-` 开头的参数是要分享进来的文件（Linux 的「打开方式」`%U`、Windows 的「发送到」、拖到图标）；
+/// 认不出的 `-` 参数（如 macOS 的 `-psn_…`）忽略。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Args {
     /// `--server <url>`：预填并直接连接。
@@ -63,6 +75,8 @@ pub struct Args {
     pub smoke: bool,
     /// `--autostart`：由开机自启拉起。
     pub autostart: bool,
+    /// 要分享进来的文件（相对路径按启动目录解析，见 [`Args::files_in`]）。
+    pub files: Vec<PathBuf>,
     /// 因 argv 里有深链接而被忽略的其它参数（记 `deeplink.args_ignored`）。
     pub ignored: Vec<String>,
 }
@@ -72,6 +86,20 @@ fn is_deep_link(arg: &str) -> bool {
     arg.trim()
         .get(..5)
         .is_some_and(|p| p.eq_ignore_ascii_case("oryn:"))
+}
+
+/// 一个参数是不是要分享进来的文件：`-` 开头的是标志；`file:` URI（Linux 的 `%U`）转成路径；其它 URL 不收。
+fn file_arg(arg: &str) -> Option<PathBuf> {
+    if arg.is_empty() || arg.starts_with('-') {
+        return None;
+    }
+    if arg
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+    {
+        return url::Url::parse(arg).ok()?.to_file_path().ok();
+    }
+    (!arg.contains("://")).then(|| PathBuf::from(arg))
 }
 
 impl Args {
@@ -95,11 +123,19 @@ impl Args {
                 other => {
                     if let Some(v) = other.strip_prefix("--server=") {
                         out.server = Some(v.to_string());
+                    } else if let Some(f) = file_arg(other) {
+                        out.files.push(f);
                     }
                 }
             }
         }
         out
+    }
+
+    /// 文件参数按 `cwd`（这个进程或第二个实例的启动目录）解析成绝对路径。移动端没有命令行。
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub fn files_in(&self, cwd: &Path) -> Vec<PathBuf> {
+        self.files.iter().map(|f| cwd.join(f)).collect()
     }
 }
 
@@ -186,6 +222,15 @@ pub fn run() {
             host::host_reauth,
             host::host_change_server,
             host::host_open_external,
+            host::host_share_stage,
+            host::host_share_sheet,
+            host::host_activity_set,
+            #[cfg(desktop)]
+            host::host_share_ack,
+            #[cfg(desktop)]
+            host::host_share_import,
+            #[cfg(desktop)]
+            host::host_intake_targets_set,
             #[cfg(desktop)]
             host::host_info,
             #[cfg(desktop)]
@@ -204,6 +249,10 @@ pub fn run() {
             mobile::host_push_disable,
             #[cfg(mobile)]
             mobile::host_share_ack,
+            #[cfg(mobile)]
+            mobile::host_share_import,
+            #[cfg(mobile)]
+            mobile::host_intake_targets_set,
             #[cfg(mobile)]
             mobile::host_set_chrome,
             #[cfg(mobile)]
@@ -300,6 +349,15 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     let (shortcut_cfg, lang) = (core.config().shortcut.clone(), core.config().lang());
     let d = Arc::new(Desktop::new(core, nav, args.smoke, version));
     app.manage(d.clone());
+    // 分享出去的暂存区：冒烟模式放进临时目录，与正式运行互不干扰
+    let cache = if args.smoke {
+        Ok(smoke_dir())
+    } else {
+        handle.path().app_cache_dir()
+    };
+    if let Ok(cache) = cache {
+        d.share_out.init(&cache);
+    }
     if !visible {
         host::refresh_visibility(&handle);
     }
@@ -336,6 +394,20 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     let _ = d.shortcut.apply(&handle, &shortcut_cfg);
 
     deeplink::setup(&handle, !args.smoke);
+
+    // 分享进来：启动完成之前到的（macOS「打开方式」）与命令行里的文件；页面就绪时下发
+    #[cfg(target_os = "macos")]
+    {
+        services_mac::install(&handle);
+        handoff_mac::install(&handle);
+    }
+    for s in host::take_early_shares() {
+        d.intake.received(s);
+    }
+    if !args.smoke {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        host::share_paths(&handle, &args.files_in(&cwd));
+    }
 
     let server = if args.smoke {
         None
@@ -445,15 +517,23 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     // 已配对时把凭据读取与 app_session 网络往返和 WebView 初始化并行（T1/T2），WebView 就绪瞬间即可直接 navigate。
     // 状态切到 Connecting 必须在 Desktop 交给 Tauri（manage）之前同步完成：连接页的 launcher_state 只能在那之后拿到锁，
     // 首个快照必是启动画面，不会读到初始的 Connect 而闪出连接表单。网络请求留到下面的任务里发。
-    let skip_prefetch = cfg!(all(debug_assertions, target_os = "ios"))
-        && std::env::var_os("ORYN_E2E_URL").is_some();
-    let begun = if skip_prefetch {
+    // CI 的端到端检查（仅 debug 构建，见 mobile::e2e_url）：有地址时不预取，WebView 就绪后直接打开它
+    #[cfg(debug_assertions)]
+    let e2e = mobile::e2e_url(&handle);
+    #[cfg(debug_assertions)]
+    let begun = if e2e.is_some() {
         None
     } else {
         core.begin_prefetch()
     };
+    #[cfg(not(debug_assertions))]
+    let begun = core.begin_prefetch();
     let d = Arc::new(Desktop::new(core, nav, false, version));
     app.manage(d.clone());
+    // 分享出去的暂存区（Android 上 app_cache_dir 就是 `context.cacheDir`，与 FileProvider 的 cache-path 一致）
+    if let Ok(cache) = handle.path().app_cache_dir() {
+        d.share_out.init(&cache);
+    }
 
     // 推送网关（M28）：账本在配置目录，设备密钥与设备令牌同一存储后端（另一个实例），应用标识即 APNs topic / FCM app_id
     let app_id = handle.config().identifier.clone();
@@ -497,9 +577,10 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
             Some((req.gen, req.server, res))
         };
         let (_, prefetched) = tokio::join!(start.webview_up.wait(), prefetch_fut);
-        // CI 的端到端检查（仅 debug 构建；没设 ORYN_E2E_URL 时立即返回）：mock Web UI 当作已配对的服务器直接打开
-        #[cfg(all(debug_assertions, target_os = "ios"))]
-        if mobile::e2e_open(&start).await {
+        // CI 的端到端检查：mock Web UI 当作已配对的服务器直接打开
+        #[cfg(debug_assertions)]
+        if let Some(url) = e2e {
+            mobile::e2e_open(&start, &url).await;
             return;
         }
         if let Some((gen, server, res)) = prefetched {
@@ -519,7 +600,7 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
 }
 
 #[cfg(desktop)]
-fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
+fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
     eventlog::log("instance.second", json!({"args": argv}));
     // argv[0] 是程序路径；带深链接时 --quit 等标志同样忽略
     let args = Args::parse(argv.into_iter().skip(1));
@@ -530,6 +611,11 @@ fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
     }
     // 登录时自启撞上已在运行的实例：不弹窗口
     if args.autostart {
+        return;
+    }
+    // 「打开方式」/「发送到」/ 拖到图标又带来文件：交给已在运行的这个实例（它会显示主窗口）
+    if !args.files.is_empty() {
+        host::share_paths(app, &args.files_in(Path::new(&cwd)));
         return;
     }
     // 深链接 URL 已由插件的 deep-link feature 转给 on_open_url
@@ -572,6 +658,16 @@ fn on_run_event(app: &AppHandle, event: RunEvent, smoke: bool) {
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => host::show_main(app),
+        // 「打开方式」、拖到 Dock 图标：只取文件（`oryn:` 链接与接力由深链接插件处理）
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let paths: Vec<PathBuf> = urls
+                .iter()
+                .filter(|u| u.scheme() == "file")
+                .filter_map(|u| u.to_file_path().ok())
+                .collect();
+            host::share_paths(app, &paths);
+        }
         RunEvent::Exit if smoke => {
             let _ = std::fs::remove_dir_all(smoke_dir());
         }
@@ -581,6 +677,8 @@ fn on_run_event(app: &AppHandle, event: RunEvent, smoke: bool) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::Args;
 
     fn parse(v: &[&str]) -> Args {
@@ -597,6 +695,7 @@ mod tests {
                 quit: false,
                 smoke: true,
                 autostart: false,
+                files: Vec::new(),
                 ignored: Vec::new(),
             }
         );
@@ -608,6 +707,50 @@ mod tests {
         assert_eq!(parse(&["--server"]).server, None);
         assert!(parse(&["--autostart"]).autostart);
         assert!(!parse(&["oryn://x", "--autostart"]).autostart);
+    }
+
+    /// 不以 `-` 开头的参数是文件（`file:` URI 转成路径，其它 URL 不收）；`--server` 的值不算；认不出的 `-` 参数忽略；
+    /// 相对路径按启动目录解析。
+    #[test]
+    fn file_args() {
+        let a = parse(&[
+            "/home/u/a.png",
+            "--server",
+            "https://a.example",
+            "-psn_0_12345",
+            "notes/b.md",
+            "--unknown",
+            "",
+            "file:///home/u/%E5%9B%BE%20c.txt",
+            "https://evil.example/x",
+            "file://remote-host/x",
+        ]);
+        assert_eq!(a.server.as_deref(), Some("https://a.example"));
+        assert_eq!(
+            a.files,
+            [
+                PathBuf::from("/home/u/a.png"),
+                PathBuf::from("notes/b.md"),
+                PathBuf::from("/home/u/图 c.txt")
+            ]
+        );
+        assert_eq!(
+            a.files_in(Path::new("/work")),
+            [
+                PathBuf::from("/home/u/a.png"),
+                PathBuf::from("/work/notes/b.md"),
+                PathBuf::from("/home/u/图 c.txt")
+            ]
+        );
+        assert!(parse(&["--autostart"]).files.is_empty());
+    }
+
+    /// argv 里有深链接时文件同样被忽略：链接优先，不能借它把文件塞进来。
+    #[test]
+    fn deep_link_beats_files() {
+        let a = parse(&["/etc/passwd", "oryn://thread/x", "b.txt"]);
+        assert!(a.files.is_empty());
+        assert_eq!(a.ignored, ["/etc/passwd", "b.txt"]);
     }
 
     #[test]

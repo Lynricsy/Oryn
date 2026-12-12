@@ -92,10 +92,16 @@ MIUI / HyperOS、ColorOS、OriginOS、EMUI / HarmonyOS 等会在后台杀掉分�
 
 - **深链接**：`oryn://thread/<线程 id>` 打开该线程，`oryn://open` 打开首页，`oryn://pair?server=…` 预填服务器地址并等你确认（见「首次运行与配对」）。
 - **主框架导航**：App 主窗口只会停在连接页、所连服务器的页面或 `about:blank`。`blob:` 只认服务器自己 origin 下的，`data:` 一律拦截；其它 http(s) 链接交给系统浏览器。portal 页面因此不能用 `window.open(blob:…)` 把整个 App 换成无地址栏的伪造界面。
-- **系统分享**：在任意 App 里「分享 → Oryn」，文本进入新建线程框，图片与文件（单个 ≤100MiB，最多 20 个）先上传为附件再预填。
+- **系统分享**：在任意 App 里「分享 → Oryn」（文本、图片与文件，单个 ≤100MiB，最多 20 个），Oryn 先打开落点选择页：新线程（可选项目）、最近的工作线程、全局助手、Bot 与 Space 的协调对话。选好之后文件才上传到对应的池（工作线程与新线程是附件，全局助手、Bot、Space 是助手文件库），再预填进那里的输入框，由你补话后发送；取消则丢弃这次分享。文件在你选好落点或取消之前一直暂存在应用缓存目录的 `share/` 下，确认后删除；新分享会取代还没处理完的旧分享，暂存超过 7 天的在 App 启动时清掉。
+- **直达分享目标**：选择页的落点列表里前 4 个（已有线程的）会发布成系统分享面板顶部的直达目标，带线程的图标；通知过的线程也会出现在这一行。从直达目标分享时跳过选择页，直接进入那个线程并预填。
+- **选中文字「问 Oryn」**：在任意 App 里选中文字，文字菜单里的「问 Oryn」（英文系统是「Ask Oryn」）把选中的文字交给同一个选择页。
+- **新旧版本兼容**：选择页要求服务器的页面也是新版本（宿主桥 15 起）。连到更旧的服务器时，App 照旧把文件先上传为附件、文本与附件直接进首页的新建线程框，直达目标与选中文字同样落在那里。
+- **iOS 分享扩展**：iOS 上系统分享面板里的「Oryn」是一个分享扩展，在扩展里就能选落点：新线程（可选项目）、全局助手、最近的工作线程、Bot 与 Space（列表先显示上次的快照，再用设备令牌向服务器刷新）。写了一句话就在扩展里直接发出，不离开当前 App：文件上传到落点的池，已有线程经 `POST /api/v1/threads/{id}/messages` 投递（同一次分享重试只投递一次），新线程经 `POST /api/v1/threads` 按首页缺省执行环境新建；消息正文是你写的话，分享里带文字或网址时另起一段附在后面。没写话、写的是斜杠命令、合计超过 50 MiB、上传或投递失败、你中途点了「停止」时，这次分享存进 App Group 容器，下次打开 Oryn 时以同一个选择页预填（选过的落点直接进入），保留 7 天。没配对或设备已被吊销时扩展只提示先打开 Oryn 完成连接。系统分享面板顶部的会话建议行来自 App 为落点 donate 的 `INSendMessageIntent`，从建议行进来时扩展里预先选好那个线程。扩展的文案跟随 Oryn 的界面语言（中文 / 英文）。
+- **Handoff（iOS 发送端）**：页面（宿主桥 16 起）把当前可接力的页面交给原生，App 以 `NSUserActivity`（类型 `com.lynricsy.oryn.view`，`webpageURL` = 已配对服务器 + 站内路径）发布；同一 Apple ID 的另一台设备上没装 Oryn 时用浏览器打开该网址。接收端的校验见 [protocol.md](protocol.md)「深链接与 Handoff」。
+- **分享出去**：线程链接、图片、文件等的「分享…」调起系统分享面板（Android 是系统选择器，iOS 是 `UIActivityViewController`，iPad 上锚在点的按钮上），选择器里不会出现 Oryn 自己。Android 不回报选择器里的取消，弹出即算分享过。要分享的文件先暂存在应用缓存目录的 `share-out/` 下（一次至多 10 个、合计 64 MiB），下一次分享开始和 App 启动时清空。iOS 尚未真机验收。
 - **附件**：输入区的回形针选文件，相机图标直接拍照（拉起系统相机）。
 - **下载**：附件与文件面板的下载交给系统下载管理器，保存到「下载」目录。同名文件已存在时另存为「名字 (1).扩展名」，从不覆盖或删除已有文件。
-- **分享接收的边界**：只收其它应用 provider 给的 `content://`，按 provider 的归属 uid 判断（`content://0@<本包>…` 这类带用户前缀的地址也认得出是本应用自己的）；本应用的 FileProvider 只开放拍照目录 `Android/data/<包>/files/Pictures/`。
+- **分享接收的边界**：只收其它应用 provider 给的 `content://`，按 provider 的归属 uid 判断（`content://0@<本包>…` 这类带用户前缀的地址也认得出是本应用自己的）；本应用的 FileProvider 只开放拍照目录 `Android/data/<包>/files/Pictures/` 与分享出去的暂存目录 `cache/share-out/`（只读授给选择器选中的应用）。
 - **配置变更**：旋转、改窗口大小、折叠、深色模式、显示大小都在 `configChanges` 里，不重建页面。改字体大小等其它变更会让系统重建 Activity：插件改绑到新的 WebView（下载、inset、系统栏照常），连接页发现会话还在就重新换取并回到原来的页面。
 - **Activity 被销毁、进程保留**（开发者选项「不保留活动」，或系统为省内存只回收 Activity）：Tauri 会删掉唯一的窗口并请求退出，壳把这次退出拦下（`ExitRequested{code: None}` → `prevent_exit`），进程留在后台、会话状态不丢。若放行，tao 走 `std::process::exit`，在部分设备 / 模拟器上会死在 EGL 的静态析构里（`FORTIFY: pthread_mutex_lock called on a destroyed mutex`）。切回来时 Android 在同一进程里新建 Activity，插件报 `activity` 事件，壳为它重建主窗口，之后与改字体大小一样：插件改绑、连接页按设备令牌换取会话并回到销毁前的页面，不重新配对。没有 Activity 的这段时间里壳不调用原生插件（推送令牌变化改由后台任务登记）。
 - **退出**：返回键在根页面结束 Activity，进程同样留在后台（同上一条：没有窗口、不发请求），下次打开在同一进程里重建并回到原来的页面；从「最近任务」划掉或系统回收进程时整个进程被杀，下次打开是冷启动，按已存的令牌直接进入应用。
@@ -155,7 +161,7 @@ PR 与手动触发只产出 debug APK（workflow artifacts）并跑冒烟与 iOS
 ### 工作流的安全约束
 
 - 第三方 action 一律钉到完整提交 SHA；checkout 不保留凭据；workflow 级权限为空，只有建 / 发 Release 与上传资产的 job 有 `contents: write`（`release.yml` 调用 `mobile.yml` 时把令牌权限上限设为 `contents: write`）。
-- secret 只出现在用到它的那一步的 `env` 里：`ANDROID_GOOGLE_SERVICES_JSON` 只给「写入 google-services.json」，三个签名 secret 只给 tag 发布时的「构建签名的 release APK + AAB」；密钥解码到 `$RUNNER_TEMP` 下的临时目录，`keystore.properties` 与 `.jks` 在该步骤结束时删除。iOS 的三个签名 secret 只给「签名构建 IPA」（tauri 建临时钥匙串），推送扩展的描述文件 `IOS_NSE_MOBILE_PROVISION` 只给「推送扩展的版本号与签名」（`ci/ios-nse.sh`），App Store Connect 的 `.p8` 只在「上传 TestFlight」期间写进 `~/.appstoreconnect/private_keys`，步骤结束即删除。
+- secret 只出现在用到它的那一步的 `env` 里：`ANDROID_GOOGLE_SERVICES_JSON` 只给「写入 google-services.json」，三个签名 secret 只给 tag 发布时的「构建签名的 release APK + AAB」；密钥解码到 `$RUNNER_TEMP` 下的临时目录，`keystore.properties` 与 `.jks` 在该步骤结束时删除。iOS 的三个签名 secret 只给「签名构建 IPA」（tauri 建临时钥匙串），推送扩展的描述文件 `IOS_NSE_MOBILE_PROVISION` 只给「推送扩展的版本号与签名」（`ci/ios-nse.sh`），分享扩展的描述文件 `IOS_SHARE_MOBILE_PROVISION` 只给「分享扩展的版本号与签名」（`ci/ios-share.sh`），App Store Connect 的 `.p8` 只在「上传 TestFlight」期间写进 `~/.appstoreconnect/private_keys`，步骤结束即删除。
 
 ### Secrets
 
@@ -169,8 +175,9 @@ Android 与 iOS 的签名 secret 放在受保护的 environment `mobile-release`
 | `ANDROID_GOOGLE_SERVICES_JSON` | Firebase 控制台下载的 `google-services.json` 全文（须含 `com.lynricsy.oryn` 客户端） |
 | `IOS_CERTIFICATE` | 「Apple Distribution」证书从钥匙串导出的 `.p12`，base64 单行：`base64 -i dist.p12` |
 | `IOS_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设的口令 |
-| `IOS_MOBILE_PROVISION` | `com.lynricsy.oryn` 的「App Store Connect」描述文件（`.mobileprovision`）的 base64 |
+| `IOS_MOBILE_PROVISION` | `com.lynricsy.oryn` 的「App Store Connect」描述文件（`.mobileprovision`）的 base64；App ID 要开 App Groups（M52 起） |
 | `IOS_NSE_MOBILE_PROVISION` | `com.lynricsy.oryn.NotificationService`（推送通知服务扩展）的「App Store Connect」描述文件的 base64；缺它 `ios-release` 在凭据检查处失败 |
+| `IOS_SHARE_MOBILE_PROVISION` | `com.lynricsy.oryn.share`（分享扩展，M52）的「App Store Connect」描述文件的 base64，App ID 要开 App Groups 与 Keychain Sharing；缺它 `ios-release` 在凭据检查处失败 |
 
 Firebase 服务账号与 APNs key 都不进 CI：它们只在推送网关上（[push-gateway.md](push-gateway.md)）。
 
@@ -204,7 +211,7 @@ keytool -list -v -keystore .dev/android-release.jks -storepass "$PW" | grep 'SHA
 
 ## 附录 A：iOS
 
-Team ID（`XDPWT9ABRD`）写在 `tauri.conf.json` 的 `bundle.iOS.developmentTeam`。App ID `com.lynricsy.oryn` 应开启 Push Notifications、Associated Domains 与 Communication Notifications（供下面的 APNs、Universal Links 与通信通知头像用；变更能力后须重新导出 `IOS_MOBILE_PROVISION`）；App Store Connect 里需先建好同一套装 ID 的 App 记录，`ios-release` 才能上传。
+Team ID（`XDPWT9ABRD`）写在 `tauri.conf.json` 的 `bundle.iOS.developmentTeam`。App ID `com.lynricsy.oryn` 应开启 Push Notifications、Associated Domains、Communication Notifications 与 App Groups（供下面的 APNs、Universal Links、通信通知头像与分享扩展用；变更能力后须重新导出 `IOS_MOBILE_PROVISION`）；App Store Connect 里需先建好同一套装 ID 的 App 记录，`ios-release` 才能上传。
 
 首次上传后，App Store Connect 的 TestFlight 页会要求回答出口合规问题（构建显示「缺少合规证明」）。iOS 包里的 Rust 网络栈用 rustls 自带的 TLS 实现，不只是系统加密，所以 `ITSAppUsesNonExemptEncryption` 没有预先写死，由发布者按实际情况作答。
 
@@ -240,7 +247,7 @@ CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取�
 
 ### 隐私清单
 
-主包与 NSE 各带一份 `PrivacyInfo.xcprivacy`（源文件 `web/src-tauri/ios/PrivacyInfo.xcprivacy` 与 `web/src-tauri/ios/NotificationService/PrivacyInfo.xcprivacy`），由 XcodeGen 模板 `web/src-tauri/ios/project.yml` 显式放进各自 target 的 resources 阶段，落在 `Oryn.app/` 与 `Oryn.app/PlugIns/NotificationService.appex/` 根目录。`ios-build`（模拟器包）与 `ios-release`（IPA）都断言两份清单在包里且通过 `plutil -lint`；缺清单或漏报 required reason API 时 App Store Connect 以 ITMS-91053 退回。
+主包、NSE 与分享扩展各带一份 `PrivacyInfo.xcprivacy`（源文件 `web/src-tauri/ios/PrivacyInfo.xcprivacy`、`web/src-tauri/ios/NotificationService/PrivacyInfo.xcprivacy` 与 `web/src-tauri/ios/ShareExtension/PrivacyInfo.xcprivacy`），由 XcodeGen 模板 `web/src-tauri/ios/project.yml` 显式放进各自 target 的 resources 阶段，落在 `Oryn.app/`、`Oryn.app/PlugIns/NotificationService.appex/` 与 `Oryn.app/PlugIns/ShareExtension.appex/` 根目录。`ios-build`（模拟器包）与 `ios-release`（IPA）都断言三份清单在包里且通过 `plutil -lint`；缺清单或漏报 required reason API 时 App Store Connect 以 ITMS-91053 退回。
 
 收集与追踪：
 
@@ -248,11 +255,11 @@ CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取�
 - 开发者收集的数据只有设备 ID（`NSPrivacyCollectedDataTypeDeviceID`）：APNs 设备令牌经官方推送网关 `https://push.oryn.best` 登记（网关另存设备与主机公钥、App ID 与时间戳，推送内容端到端加密，网关看不到；见 [push-gateway.md](push-gateway.md)）。不关联用户身份、不用于追踪，用途为 App 功能。NSE 只在本机解密，清单里没有收集项。
 - 用户发给自己服务器（orynd）的对话、附件等不算开发者收集，所以不写进清单：服务器由用户自托管，开发者收不到这些内容。服务器把内容转给第三方模型提供商，由服务器所有者在 `models.yml` 里配置，由 App 内的同意提示与隐私政策（<https://docs.oryn.best/privacy/>）披露。App Store Connect 的「App 隐私」问卷按同一口径填写。
 
-主包声明的 required reason API（NSE 的源码 `ios/NotificationService` 与 `Sources/Shared` 不调用这些 API，`NSPrivacyAccessedAPITypes` 为空）：
+主包声明的 required reason API（NSE 的源码 `ios/NotificationService` 与它编进去的 `Sources/Shared`（不含 `Intake*.swift`）不调用这些 API，`NSPrivacyAccessedAPITypes` 为空；分享扩展只声明 UserDefaults 的 `1C8F.1`：它读写 App Group 套件里的 `server`、`lang`、`targets`，取文件大小用 `URLResourceValues.fileSize`，不取时间戳）：
 
 | 类别 | 理由 | 依据 |
 | --- | --- | --- |
-| UserDefaults | `CA92.1`（只有本 App 读写） | `PushStore.swift` 用 `UserDefaults.standard` 存推送状态；没有 App Group 套件 |
+| UserDefaults | `CA92.1`（只有本 App 读写）、`1C8F.1`（同一 App Group 的 App 与扩展读写） | `PushStore.swift` 用 `UserDefaults.standard` 存推送状态；`Shared/IntakeShared.swift` 的 `IntakePrefs` 读写 App Group `group.com.lynricsy.oryn` 的套件，与分享扩展共用 |
 | FileTimestamp | `C617.1`（App 容器内的文件）、`3B52.1`（用户分享进来的文件） | Rust 壳的 `std::fs` / `tokio::fs` 读写容器里的配置、事件日志与推送登记（`config.rs`、`eventlog.rs`、`pushgw.rs`），上传分享文件时取文件大小（`api.rs` 的 `upload_attachment`）。同一份 Rust 代码的 macOS 发布包 `llvm-nm -u` 引用了 `_stat`、`_fstat`、`_lstat` |
 | SystemBootTime | `35F9.1`（测 App 内事件的间隔） | `SinkFollow.swift` 用 `CACurrentMediaTime()`（以 `mach_absolute_time` 为时基）算开合动画的逐帧进度；Rust 的 `Instant` 在 Apple 平台用同一时钟（`clock_gettime(CLOCK_UPTIME_RAW)`）。二者都不在 Apple 列出的符号里，macOS 包也没有引用 `_mach_absolute_time`，这一项是保守声明 |
 
@@ -263,6 +270,18 @@ CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取�
 - 新增 Swift 代码、tauri 插件或 Rust 依赖后，对照 Apple 的 [required reason API 列表](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) 复核：Swift 源码搜 `UserDefaults`、`systemUptime`、`mach_absolute_time`、`attributesOfItem`、`modificationDate`、`creationDate`、`volumeAvailableCapacity`、`systemFreeSize`、`activeInputModes`；Rust 一侧在 macOS 上对构建出的 `Oryn.app/Oryn` 与 `PlugIns/NotificationService.appex/NotificationService` 跑 `nm -u`，找 `_stat`、`_fstat`、`_fstatat`、`_lstat`、`_getattrlist*`、`_fgetattrlist`、`_statfs`、`_statvfs`、`_fstatfs`、`_fstatvfs`、`_mach_absolute_time`。新出现的类别写进对应 target 的清单，理由取 Apple 文档里与实际用途相符的代码。
 - 引入自带二进制的第三方 SDK（xcframework 等）时，SDK 应带自己的隐私清单；没有的话把它的用法并进主包清单。
 - App 开始向开发者运营的服务发送新的数据（例如新增崩溃上报或分析）时，在 `NSPrivacyCollectedDataTypes` 里补上对应类型，同步更新 App Store Connect 的「App 隐私」问卷与隐私政策。
+
+### 分享扩展（M52）
+
+契约见 [protocol.md](protocol.md)「iOS 分享扩展」，计划见 `docs/plan-m52.md` 的 S3。
+
+- **工程**：`web/src-tauri/ios/project.yml` 的 `ShareExtension` target（包名 `com.lynricsy.oryn.share`、显示名 `Oryn`、扩展点 `com.apple.share-services`），主 target 依赖它。激活规则是字典写法：文字；网址 1 个；图片、视频、文件各至多 20 个。`NSExtensionAttributes.IntentsSupported = [INSendMessageIntent]`，系统据此在分享面板顶部给出会话建议行。源码在 `web/src-tauri/ios/ShareExtension`（`ShareViewController` 入口、SwiftUI 的 `ShareView`、状态与网络在 `ShareModel`、读分享内容在 `ShareItems`，文案在 `en.lproj` / `zh-Hans.lproj`），纯逻辑在 `plugins/oryn-mobile/ios/Sources/Shared/IntakeShared.swift`（只依赖 Foundation，与主 App 共用，NSE 不编）。
+- **组容器**：主包与扩展的 entitlements 都有 App Group `group.com.lynricsy.oryn`（主包的由 `ci/ios-entitlements.sh` 合并，扩展的在模板里）。组内偏好 `server` / `lang` / `targets` 由主 App 写（壳在 `host_ready`、改语言时调插件的 `intakePrefsSet`，注销、吊销、换服务器时传 `null`，原生随之清空偏好与全部待处理分享；`host_intake_targets_set` 走 `intakeTargetsSet`，写落点快照并 donate 建议行），扩展打开时先显示快照，刷新后写回。
+- **令牌**：扩展不另存令牌，按组内偏好的 `server` 从主 App 的默认钥匙串组 `<Team ID>.com.lynricsy.oryn` 读壳写下的设备令牌（service `com.lynricsy.oryn`，account = 服务器 origin）；扩展的 `keychain-access-groups` 列了这个组。主包 `keychain-access-groups` 的第一项仍是它（App Group 排在其后，不改变默认组），旧令牌不用搬。
+- **待处理分享**：扩展读到的文件在 `loadFileRepresentation` 的回调里拷进 `<组容器>/intake-staging/<id>/`；按下主按钮时先写 `manifest.json` 并把整个目录改名成 `<组容器>/intake/<id>/`，再上传，发出去之后删掉它，所以扩展中途被系统结束时下次打开 Oryn 仍能接着处理。主 App 的 `intakePending`（壳在页面就绪、回到前台与每次确认之后调用）删掉超过 7 天与清单不合法的目录，把最早的一份以 `source = extension` 的 `share` 事件交给壳，一次只交一份；页面选好落点后壳从组容器读文件流式上传，`shareAck` 时删掉那份目录。
+- **上传**：扩展在前台用 `URLSession.upload(for:fromFile:)` 从文件流式上传并显示进度，不用后台会话（它的完成回调要唤醒主 App，tao 的应用代理不转发）。缩略图用 ImageIO 降采样，不整图解码。
+- **签名与 CI**：`ci/ios-share.sh` 在 `tauri ios init` 之后把扩展的两个版本号设成与主包相同；有 `IOS_SHARE_MOBILE_PROVISION` 时先核对描述文件的 application-identifier、App Group 与钥匙串组，再写手动签名的 `ios/ShareExtension/Signing.xcconfig` 并并进 `ExportOptions.plist`。`ios-build` 断言 `PlugIns/ShareExtension.appex` 的包名、显示名、扩展点、`IntentsSupported`、激活规则、两份文案与隐私清单，以及主包 `NSUserActivityTypes` 含 `com.lynricsy.oryn.view`；`ios-release` 另断言扩展的版本号与主包一致、主包与扩展都签进了 App Group、扩展的 `keychain-access-groups` 含主包的默认组。`ios-sim (push-unit)` 跑 `IntakeSharedTests`（组容器、清单、事件、偏好、快照、预选、消息、出路、请求）与 `IntakeAppleTests`（扩展读壳写下的令牌、建议行头像 ≥ 360 px）。
+- **开发期自测**：x86Sim 上用 `web/src-tauri/ci/x86sim-share-check.sh` 与桩服务 `ci/ios-share-stub.mjs`（见 [development.md](development.md) 的 x86Sim 一节）；`Shared/IntakeShared.swift` 只依赖 Foundation，Linux 上的 swift 也能编译并跑 `IntakeSharedTests`。
 
 ### APNs 推送与 Notification Service Extension
 
@@ -277,11 +296,14 @@ iOS 只有一条推送通道：官方推送网关（`https://push.oryn.best`）�
 
 Apple 门户（一次性）：
 
-1. Certificates, IDs & Profiles → Identifiers → `com.lynricsy.oryn`：勾选 **Push Notifications**（不需要建证书，网关用 APNs key）。保存后到 Profiles 重新生成 `com.lynricsy.oryn` 的 App Store Connect 描述文件，下载后 `base64 -i Oryn.mobileprovision | gh secret set IOS_MOBILE_PROVISION --env mobile-release`。
+1. Certificates, IDs & Profiles → Identifiers → `com.lynricsy.oryn`：勾选 **Push Notifications**（不需要建证书，网关用 APNs key）与 **App Groups**（选中下面第 5 步建的 `group.com.lynricsy.oryn`）。保存后到 Profiles 重新生成 `com.lynricsy.oryn` 的 App Store Connect 描述文件，下载后 `base64 -i Oryn.mobileprovision | gh secret set IOS_MOBILE_PROVISION --env mobile-release`。
 2. Identifiers → 加号 → App IDs → App：显式 Bundle ID `com.lynricsy.oryn.NotificationService`，描述随意，不勾任何能力（也不需要 App Group）。
 3. Profiles → 加号 → Distribution → App Store Connect → 选 `com.lynricsy.oryn.NotificationService` 与同一张 Apple Distribution 证书，下载后 `base64 -i NotificationService.mobileprovision | gh secret set IOS_NSE_MOBILE_PROVISION --env mobile-release`。
 4. APNs key（Keys → 加号 → Apple Push Notifications service，Sandbox & Production）只放在网关上，见 [push-gateway.md](push-gateway.md)；不进 CI。
+5. Identifiers → 加号 → App Groups：`group.com.lynricsy.oryn`（M52 分享扩展；先建它，第 1、6 步才能选中）。
+6. Identifiers → 加号 → App IDs → App：显式 Bundle ID `com.lynricsy.oryn.share`，勾选 **App Groups**（选中 `group.com.lynricsy.oryn`）与 **Keychain Sharing**。
+7. Profiles → 加号 → Distribution → App Store Connect → 选 `com.lynricsy.oryn.share` 与同一张 Apple Distribution 证书，下载后 `base64 -i ShareExtension.mobileprovision | gh secret set IOS_SHARE_MOBILE_PROVISION --env mobile-release`。
 
-没做 1–3 时：`ios-build` 与 `ios-sim` 照常通过（模拟器包不签名），但 `ios-release` 在「检查签名与上传凭据」失败、整次 Release 不发布；只做了 3 没做 1 时，签名导出会因描述文件缺 `aps-environment` 失败。
+没做 1–3、5–7 时：`ios-build` 与 `ios-sim` 照常通过（模拟器包不签名），但 `ios-release` 在「检查签名与上传凭据」失败、整次 Release 不发布；只做了 3 没做 1 时，签名导出会因描述文件缺 `aps-environment` 失败；做了 7 但第 1 步没给主包开 App Groups 时，签名导出因主包描述文件缺 App Group 失败，或在「校验 IPA」处被拦下。
 
-尚未完成：APNs 推送与 NSE 的真机验收（TestFlight：锁屏收到带真实标题与头像的通知、前台不重复弹、关闭后不再收到）；Share Extension（App Group 容器 + 同一条上传预填流程）；Universal Links（`/.well-known/apple-app-site-association`）；Keychain 令牌存储的真机验证；iOS 通信通知头像的真机验收；iPhone / iPad / iPhone Duo 真机验收（Duo 目前只有模拟器上的折叠往返，原生底栏与页头在 Duo 外屏上的几何没有单独比像素）。
+尚未完成：APNs 推送与 NSE 的真机验收（TestFlight：锁屏收到带真实标题与头像的通知、前台不重复弹、关闭后不再收到）；分享扩展的真机验收（TestFlight：分享面板出现 Oryn 与最近线程的建议行，发给已有线程、新线程、不写话三条出路，锁屏后与大文件）；Handoff 的真机验收（iPhone ↔ iPad ↔ Mac）；Universal Links（`/.well-known/apple-app-site-association`）；Keychain 令牌存储的真机验证；iOS 通信通知头像的真机验收；iPhone / iPad / iPhone Duo 真机验收（Duo 目前只有模拟器上的折叠往返，原生底栏与页头在 Duo 外屏上的几何没有单独比像素）。

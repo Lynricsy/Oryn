@@ -1,5 +1,7 @@
 //! Oryn 移动端原生能力的 Rust 侧：Android 上是 Keystore 保险库、系统通知、UnifiedPush / FCM、分享接收、系统栏颜色；
-//! iOS 上是 APNs 推送、下沉侧栏的原生底栏与线程页的原生页头（iOS 26+）、iPhone Duo 的原生竖栏（iOS 27.1+）以及可替换图标（Swift 实现在 `ios/`）。
+//! iOS 上是 APNs 推送、下沉侧栏的原生底栏与线程页的原生页头（iOS 26+）、iPhone Duo 的原生竖栏（iOS 27.1+）、可替换图标、
+//! 分享扩展的待处理分享与组内偏好、Handoff（Swift 实现在 `ios/`）；
+//! 两端都有系统分享面板（`share`，M52 分享出去）与落点发布（`intakeTargetsSet`）。
 //!
 //! 命令表为空（见 `build.rs`）：远程页面拿不到任何原生命令；这里的方法只给壳的 Rust 代码调用。
 //! 数据形状在 [`models`]，不依赖平台；插件句柄与注册只在 Android / iOS 上存在。
@@ -180,6 +182,32 @@ mod native {
                 json!({"endpoint": endpoint, "id": id, "server": server}),
             )
         }
+
+        /// 系统分享面板（M52）：Android 是 `Intent.createChooser`，iOS 是 `UIActivityViewController`；
+        /// 等面板关闭（iOS）或启动选择器（Android）后应答，不占线程。
+        pub async fn share(&self, args: &ShareSheetArgs) -> Result<ShareSheetResult> {
+            ensure_activity()?;
+            Ok(self.0.run_mobile_plugin_async("share", args).await?)
+        }
+
+        /// 页面预填或放弃之后删掉某次分享的暂存：Android 是 `cacheDir/share/<id>/`，iOS 是组容器的 `intake/<id>/`。
+        pub fn share_ack(&self, id: &str) -> Result<()> {
+            self.call("shareAck", json!({"id": id}))
+        }
+
+        /// 把落点发布给系统（M52）：Android 是 `<share-target>` 类别的 long-lived 动态快捷方式（并移除不在列表里的旧目标），
+        /// iOS 是写组内偏好 `targets` 并为每项捐一条发出方向的 `INSendMessageIntent`。头像绘制可能要短超时拉一次
+        /// 全局助手头像，故异步等待。
+        pub async fn intake_targets_set(
+            &self,
+            targets: &[IntakeShortcut],
+        ) -> Result<IntakeTargetsResult> {
+            ensure_activity()?;
+            Ok(self
+                .0
+                .run_mobile_plugin_async("intakeTargetsSet", json!({"targets": targets}))
+                .await?)
+        }
     }
 
     #[cfg(target_os = "android")]
@@ -208,10 +236,6 @@ mod native {
 
         pub fn clear_history(&self) -> Result<()> {
             self.call("clearHistory", ())
-        }
-
-        pub fn share_ack(&self, id: &str) -> Result<()> {
-            self.call("shareAck", json!({"id": id}))
         }
 
         pub fn toast(&self, text: &str) -> Result<()> {
@@ -289,6 +313,23 @@ mod native {
                 .run_mobile_plugin_async::<IgnoredAny>("appIconSet", json!({ "name": name }))
                 .await?;
             Ok(())
+        }
+
+        /// 组内偏好（M52 分享扩展读）：`server` 是已配对的服务器（与令牌存储用的同一个字符串）。
+        /// `server = None` = 注销 / 吊销 / 换服务器：Swift 清空组内偏好并删掉组容器里全部待处理分享。
+        pub fn intake_prefs_set(&self, server: Option<&str>, lang: Option<&str>) -> Result<()> {
+            self.call("intakePrefsSet", json!({"server": server, "lang": lang}))
+        }
+
+        /// 扫描组容器里的待处理分享：过期与损坏的删掉，其余经插件事件 `share`（`source = extension`）发来，一次一条。
+        pub fn intake_pending(&self) -> Result<()> {
+            self.call("intakePending", ())
+        }
+
+        /// Handoff：`Some((url, title))` 时创建 `com.lynricsy.oryn.view` 活动并 `becomeCurrent`，`None` 时撤掉。
+        pub fn set_activity(&self, activity: Option<(&str, &str)>) -> Result<()> {
+            let activity = activity.map(|(url, title)| json!({"url": url, "title": title}));
+            self.call("setActivity", json!({ "activity": activity }))
         }
     }
 }

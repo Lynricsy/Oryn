@@ -1254,8 +1254,9 @@ export function validateAskForm(
 
 /**
  * 按 omp RPC `extension_ui_response.formData` 协议构造提交载荷：
- * 文本类控件（含 `type="number"`）与单选控件一律回传 `string`（数值转换由 Core 完成），
- * 多选控件（含 checkbox）一律回传 `string[]`。
+ * 文本类控件（含 `type="number"`）与单选控件一律回传 `string`（数值转换由 Core 完成）；
+ * 只有 2 项及以上的多选（checkbox 组、`<select multiple>`）回传 `string[]`，
+ * 与 Core `isArrayChoice` 一致。独立复选框（仅 1 项的多选）勾选时回传该项的值，未勾选时省略。
  */
 export function buildAskFormData(
 	doc: AskFormDoc,
@@ -1268,9 +1269,15 @@ export function buildAskFormData(
 			out[f.name] = v.text;
 			continue;
 		}
-		if (f.multi) {
+		if (f.multi && f.options.length > 1) {
 			const other = f.other ? v.text.trim() : "";
 			out[f.name] = other ? [...v.selected, other] : [...v.selected];
+			continue;
+		}
+		if (f.multi) {
+			// 仅 1 项的多选：Core 要求单个字符串，未勾选则省略
+			const picked = v.selected[0];
+			if (picked !== undefined) out[f.name] = picked;
 			continue;
 		}
 		// 单选 radio 或单选 <select>

@@ -2,8 +2,11 @@ package share
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,20 +61,23 @@ func allowRead(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// PageHandler 挂在 `/s/*`：`/s/<slug>` 交给 spa（返回 index.html），`/s/<slug>.md` 导出 Markdown；
-// 分享不存在 / 已撤销 → HTTP 404 极简页。只接受 GET / HEAD。
+// PageHandler 挂在 `/s/*`：`/s/<slug>` 交给 spa（返回 index.html，<head> 里注入预览 meta），`/s/<slug>.md` 导出 Markdown，
+// `/s/<slug>/card.png` 是预览卡片（card.go）；分享不存在 / 已撤销 → HTTP 404 极简页。只接受 GET / HEAD。
 func (s *Service) PageHandler(spa http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !allowRead(w, r) {
 			return
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/s/")
-		md := strings.HasSuffix(rest, ".md")
-		slug := strings.TrimSuffix(rest, ".md")
 		if r.URL.RawPath != "" {
-			slug = "" // 含编码字符的路径不可能是 slug
+			rest = "" // 含编码字符的路径不可能是 slug
 		}
-		sh, err := s.activeBySlug(r.Context(), slug)
+		if slug, ok := strings.CutSuffix(rest, "/card.png"); ok {
+			s.serveCard(w, r, slug)
+			return
+		}
+		md := strings.HasSuffix(rest, ".md")
+		sh, err := s.activeBySlug(r.Context(), strings.TrimSuffix(rest, ".md"))
 		if err != nil {
 			writeNotFoundPage(w, r)
 			return
@@ -80,33 +86,67 @@ func (s *Service) PageHandler(spa http.Handler) http.Handler {
 			s.serveMarkdown(w, r, sh)
 			return
 		}
-		setPublicHeaders(w.Header())
-		r2 := r.Clone(r.Context())
-		r2.URL.Path, r2.URL.RawPath = "/", ""
-		spa.ServeHTTP(&noStoreWriter{ResponseWriter: w}, r2)
+		var meta []byte
+		if info, err := s.cardInfo(r.Context(), sh); err == nil {
+			meta = s.meta(sh.Slug, info)
+		} else if !errors.Is(err, ErrNotFound) {
+			slog.Warn("分享页：读预览内容失败，不带预览 meta", "share", sh.ID, "err", err)
+		}
+		serveSPA(w, r, spa, meta)
 	})
 }
 
-// noStoreWriter 在写出响应头时把 Cache-Control 定为 no-store（SPA 处理器会把 index.html 设成 no-cache）。
-type noStoreWriter struct {
-	http.ResponseWriter
-	wrote bool
+// serveSPA 让 spa 回 index.html（路径改成 /），在 </head> 前插入 meta，再以 no-store 与 noindex 写出。
+// 条件请求与 Range 头一律去掉：SPA 的 ETag 只对应 index.html，注入后的内容每个分享各不相同（Slack 一类抓取方用 Range
+// 只取开头，整页照样只有几 KiB）。
+func serveSPA(w http.ResponseWriter, r *http.Request, spa http.Handler, meta []byte) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path, r2.URL.RawPath = "/", ""
+	for _, k := range []string{"If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "Range", "If-Range"} {
+		r2.Header.Del(k)
+	}
+	rec := &capture{header: http.Header{}, code: http.StatusOK}
+	spa.ServeHTTP(rec, r2)
+	h := w.Header()
+	for k, v := range rec.header {
+		h[k] = v
+	}
+	for _, k := range []string{"Content-Length", "ETag", "Last-Modified"} {
+		h.Del(k)
+	}
+	setPublicHeaders(h)
+	body := rec.body.Bytes()
+	if rec.code == http.StatusOK && len(meta) > 0 && h.Get("Content-Encoding") == "" &&
+		strings.HasPrefix(h.Get("Content-Type"), "text/html") {
+		if i := bytes.Index(body, []byte("</head>")); i >= 0 {
+			body = slices.Concat(body[:i], meta, body[i:])
+		}
+	}
+	w.WriteHeader(rec.code)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
 }
 
-func (w *noStoreWriter) WriteHeader(code int) {
-	if !w.wrote {
-		w.wrote = true
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	}
-	w.ResponseWriter.WriteHeader(code)
+// capture 收下 SPA 处理器的整个响应（index.html 只有几 KiB），供注入 meta 后再写出。
+type capture struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+	wrote  bool
 }
 
-func (w *noStoreWriter) Write(b []byte) (int, error) {
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
+func (c *capture) Header() http.Header { return c.header }
+
+func (c *capture) WriteHeader(code int) {
+	if !c.wrote {
+		c.wrote, c.code = true, code
 	}
-	return w.ResponseWriter.Write(b)
+}
+
+func (c *capture) Write(b []byte) (int, error) {
+	c.wrote = true
+	return c.body.Write(b)
 }
 
 // maxMarkdownExports 是同时在写的 `.md` 导出数：导出要按分支逐页读完整个转录，满了回 503，不排队。

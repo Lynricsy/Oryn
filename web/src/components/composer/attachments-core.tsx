@@ -38,7 +38,10 @@ import {
 import { LEARN_DEMO_ACCEPT } from "../../lib/learn-from-demo";
 import { useCoarsePointer } from "../../lib/viewport";
 import type { ImageContent } from "../../omp/types";
-import type { ComposerRestoreOp } from "../../state/composer-drafts";
+import type {
+	ComposerRestoreOp,
+	RestoredAttachment,
+} from "../../state/composer-drafts";
 import { Icon } from "../ui/icons";
 import { describeError, Menu } from "../ui/primitives";
 
@@ -257,19 +260,25 @@ export function useAttachments({
 	);
 
 	// 去向改变（首屏换对象）：本机选的文件取消在途上传、删掉旧上传、按新去向重传；
-	// 系统分享进来的已上传附件（线程附件）不能随助手对话发送，切到助手时标为错误，切回来恢复
+	// 别处已上传好的条目（系统分享、回退带回）去不了新去向：线程附件切到助手、库文件切到普通线程时标为错误，切回来恢复
 	useEffect(() => {
 		if (libraryRef.current === library) return;
 		libraryRef.current = library;
 		for (const it of itemsRef.current) {
 			if (it.status === "preparing") continue;
 			if (!it.source) {
-				if (library && it.attachment && it.status === "done")
+				const blocked = library ? !!it.attachment : !!it.libraryFile;
+				const movable = !!it.attachment || !!it.libraryFile;
+				if (movable && blocked && it.status === "done")
 					update(it.key, {
 						status: "error",
-						error: t("attachments.notForAssistant"),
+						error: t(
+							library
+								? "attachments.notForAssistant"
+								: "attachments.notForThread",
+						),
 					});
-				else if (!library && it.attachment && it.status === "error")
+				else if (movable && !blocked && it.status === "error")
 					update(it.key, { status: "done", error: undefined });
 				continue;
 			}
@@ -382,41 +391,103 @@ export function useAttachments({
 	);
 
 	/**
-	 * 已在别处上传好的附件（系统分享）：直接作为完成条目加入；图片不做内联副本，只作为文件附件。
-	 * 它们是线程附件，助手文件库模式下不能发送（标为错误，切回普通去向时恢复）。分享进来的不插附件占位
-	 * （分享的文字原样进输入框，附件只在附件条上）。
+	 * 加入一批别处已上传好的条目（复用 id，不重传；有内联副本的图片照旧随 `images` 发送），返回不被去向挡住的那些。
+	 * 线程附件只能随普通线程发送、库文件只能随助手文件库模式发送：去向不符的标为错误（切回去向时恢复）。
 	 */
-	const addUploaded = useCallback(
-		(list: Attachment[]) => {
+	const pushReady = useCallback(
+		(list: readonly RestoredAttachment[], tag: string | undefined) => {
 			setError(null);
-			for (const attachment of list) {
+			const added: AddedAttachment[] = [];
+			for (const r of list) {
 				const live = itemsRef.current.filter((i) => i.status !== "error");
 				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
 					setError(
 						t("attachments.tooMany", { max: MAX_ATTACHMENTS_PER_MESSAGE }),
 					);
-					return;
+					break;
 				}
+				const lib = libraryRef.current;
+				const blocked = lib
+					? r.attachment !== undefined
+					: r.libraryFile !== undefined;
+				const fileImage =
+					(r.attachment ?? r.libraryFile)?.mime.startsWith("image/") === true;
+				const key = `att-${++seq}`;
+				if (!blocked)
+					added.push({
+						key,
+						name: r.name,
+						image: r.image !== undefined || fileImage,
+					});
 				push({
-					key: `att-${++seq}`,
-					name: attachment.name,
-					size: attachment.size,
-					status: libraryRef.current ? "error" : "done",
+					key,
+					name: r.name,
+					size: r.size,
+					status: blocked ? "error" : "done",
 					progress: 1,
-					attachment,
-					fileOnly: attachment.mime.startsWith("image/"),
-					...(libraryRef.current
-						? { error: t("attachments.notForAssistant") }
+					...(tag !== undefined ? { restoredTag: tag } : {}),
+					...(r.attachment ? { attachment: r.attachment } : {}),
+					...(r.libraryFile ? { libraryFile: r.libraryFile } : {}),
+					...(r.image
+						? {
+								image: {
+									type: "image",
+									data: r.image.data,
+									mimeType: r.image.mimeType,
+									// 尺寸只在本机压缩时得知；恢复的副本不用它
+									width: 0,
+									height: 0,
+									inlineBytes: r.image.data.length,
+									name: r.name,
+								},
+							}
+						: {}),
+					fileOnly: !r.image && fileImage,
+					...(blocked
+						? {
+								error: t(
+									lib
+										? "attachments.notForAssistant"
+										: "attachments.notForThread",
+								),
+							}
 						: {}),
 				});
 			}
+			return added;
 		},
 		[push, t],
 	);
 
 	/**
-	 * 回退带回的附件：`add` 以完成条目加入（复用旧附件 id，不重传；有内联副本的图片照旧随 `images` 发送）；
-	 * 线程附件在助手文件库模式下不能发送，同 `addUploaded` 标为错误。`drop`（撤销那次回退）去掉这一批，不删除上传。
+	 * 已在别处上传好的文件（系统分享）：线程附件或助手文件库的文件，直接作为完成条目加入；图片不做内联副本，只作为文件附件。
+	 * 分享进来的不插附件占位（分享的文字原样进输入框，附件只在附件条上），移除时同本机上传一样删掉。
+	 */
+	const addUploaded = useCallback(
+		(uploaded: { attachments?: Attachment[]; files?: AssistantFile[] }) => {
+			pushReady(
+				[
+					...(uploaded.attachments ?? []).map((attachment) => ({
+						name: attachment.name,
+						size: attachment.size,
+						attachment,
+					})),
+					...(uploaded.files ?? []).map((libraryFile) => ({
+						name: libraryFile.name,
+						size: libraryFile.size,
+						libraryFile,
+					})),
+				],
+				undefined,
+			);
+		},
+		[pushReady],
+	);
+
+	/**
+	 * 回退带回的附件：`add` 以完成条目加入并插附件占位；去向不符的同 `addUploaded` 标为错误。
+	 * `add` 带 `shared`（系统分享进来的上传）时同 `addUploaded`：不插占位、不记批次。
+	 * `drop`（撤销那次回退）去掉这一批，不删除上传。
 	 * `unsent`：发送失败时放回先前清掉的条目（清空时没有删除上传），同 key 的不重复加入。
 	 */
 	const applyRestore = useCallback(
@@ -432,56 +503,13 @@ export function useAttachments({
 				]);
 				return;
 			}
-			setError(null);
-			const added: AddedAttachment[] = [];
-			for (const r of op.items) {
-				const live = itemsRef.current.filter((i) => i.status !== "error");
-				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-					setError(
-						t("attachments.tooMany", { max: MAX_ATTACHMENTS_PER_MESSAGE }),
-					);
-					break;
-				}
-				const blocked = libraryRef.current && r.attachment !== undefined;
-				const key = `att-${++seq}`;
-				if (!blocked)
-					added.push({
-						key,
-						name: r.name,
-						image:
-							r.image !== undefined ||
-							r.attachment?.mime.startsWith("image/") === true,
-					});
-				push({
-					key,
-					name: r.name,
-					size: r.size,
-					status: blocked ? "error" : "done",
-					progress: 1,
-					restoredTag: op.tag,
-					...(r.attachment ? { attachment: r.attachment } : {}),
-					...(r.image
-						? {
-								image: {
-									type: "image",
-									data: r.image.data,
-									mimeType: r.image.mimeType,
-									// 尺寸只在本机压缩时得知；恢复的副本不用它
-									width: 0,
-									height: 0,
-									inlineBytes: r.image.data.length,
-									name: r.name,
-								},
-							}
-						: {}),
-					fileOnly:
-						!r.image && r.attachment?.mime.startsWith("image/") === true,
-					...(blocked ? { error: t("attachments.notForAssistant") } : {}),
-				});
+			if (op.shared) {
+				pushReady(op.items, undefined);
+				return;
 			}
-			onAddRef.current?.(added);
+			onAddRef.current?.(pushReady(op.items, op.tag));
 		},
-		[commit, push, t],
+		[commit, pushReady],
 	);
 
 	const remove = useCallback(

@@ -1189,7 +1189,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |`DELETE /api/v1/assistant/files/{id}`|`deleteAssistantFile`|—|`204`（已复制成附件的不受影响）|
 |`GET /api/v1/assistant/files/{id}/content?inline=`|`getAssistantFileContent`|支持 `Range`|响应头同 `getAttachmentContent`|
 
-全局助手对话的 WS `cmd` 消息命令（`prompt` / `steer` / `follow_up` / `abort_and_prompt`）可带 Oryn 扩展字段 `orynFiles: string[]`（≤20 个互不相同的 `afl_…`）：控制面从帧里删除该字段，在一个事务里把文件绑定到本对话（标记为已发送，未归属的文件归入本对话；不存在 → `not_found`，属于别的对话且未共享 → `invalid`，任一失败全部不绑定），再在 `message` 末尾追加 `<oryn-attachments>` 块（格式同附件块），列出协调宿主沙箱里的路径：对话文件 `~/library/threads/<threadId>/<id>/<name>`，共享文件 `~/library/shared/<id>/<name>`（`library.SandboxPath`）。Space 聊天带 `orynFiles` → `coordinator_restricted`；工作线程带 → `invalid`；`orynAttachments` 在所有协调对话上仍然 `coordinator_restricted`。`createAssistantConversation` 的 `files` 走同一规则，且与线程行同一事务绑定，首条消息（`prompt` + 附件块 + `images`）随线程行落库为首批命令。
+全局助手对话与 Space 的协调对话（M52 起）的 WS `cmd` 消息命令（`prompt` / `steer` / `follow_up` / `abort_and_prompt`）可带 Oryn 扩展字段 `orynFiles: string[]`（≤20 个互不相同的 `afl_…`）：控制面从帧里删除该字段，在一个事务里把文件绑定到本对话（标记为已发送，未归属的文件归入本对话；不存在 → `not_found`，属于别的对话且未共享 → `invalid`，任一失败全部不绑定），再在 `message` 末尾追加 `<oryn-attachments>` 块（格式同附件块），列出协调宿主沙箱里的路径：对话文件 `~/library/threads/<threadId>/<id>/<name>`，共享文件 `~/library/shared/<id>/<name>`（`library.SandboxPath`）。工作线程带 `orynFiles` → `invalid`；`orynAttachments` 在所有协调对话上仍然 `coordinator_restricted`。`uploadAssistantFile` 的 `threadId` 可以是助手对话或 Space 的协调对话。`createAssistantConversation` 的 `files` 走同一规则，且与线程行同一事务绑定，首条消息（`prompt` + 附件块 + `images`）随线程行落库为首批命令。
 
 `createAssistantConversation` 认领备用助手对话（见 deploy.md「协调 orb 不参与空闲冻结」）时同样持久：解除隐藏（`threads.hidden = 0`）、绑定 `files`、把首批命令（与备用对话不同的 `set_model` / `set_thinking_level`，再是首条消息）写进 `startup_frames` 在同一个事务里；提交后才排队下发。响应返回后控制面在 agent 接收前重启，加载线程时按原顺序重发；prompt 的应答（没有首条消息时是最后一条命令的应答）之后才清除。事务失败时什么也不下发，备用对话保持隐藏、原样可用。
 
@@ -2442,7 +2442,7 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 |`share_file`|`{id, shared}`|只能操作本对话的或共享的文件（其余 → `not_found`）；别的对话的或不属于任何对话的共享文件不能改成私有（`forbidden`）。结果为改后的文件项（`path` 随 scope 变化）|
 |`create_thread`|新增 `files: string[]`|每个文件须属于本对话或已共享（否则 `not_found`），逐个复制成尚未绑定的附件（`library.CopyToAttachment(id, "")`），作为 `CreateParams.Attachments` 随新线程的首条提示词持久化为 `orynAttachments`，建线程时绑定到新线程|
 
-Space 协调者的工具表里没有这三个工具，也没有 `create_thread.files`；照样调用 → `unknown_tool` / `forbidden`。
+Space 协调者的工具表里没有 `save_file`、`list_files`、`share_file`，照样调用 → `unknown_tool`。M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
 
 ### 启动前还原受管文件
 
@@ -6378,6 +6378,126 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - `<oryn://k/id>` 变成 `k/id`。
   - 代码 span 里的不动。
 - Markdown 导出与复制保留原文。
+
+## M52：系统分享
+
+计划 `docs/plan-m52.md`。三条线：分享进来（从别的 App 把文本、图片、文件交给 Oryn 并选落点）、分享出去（交给系统分享面板）、跨设备接力（Handoff 与二维码）。
+
+命名：`share` 已指公开分享（`share.*`、`ShareDialog`、`/s/<slug>`、`thread_shares`），不改。分享进来用 `intake`（`IntakePicker`、`/api/v1/intake/targets`、文案 `intake.*`；既有的 `ShareIntake` 类型与壳事件 `share` 保留原名），分享出去用 `shareSheet`（`Host.shareSheet`、`host_share_sheet`、文案 `shareSheet.*`、菜单项 key `systemShare`）。
+
+分享进来的是材料，不是指令：除 iOS 扩展里主人亲手写了话的情况外，分享只做预填，由主人在输入框里补话并发送。
+
+### 宿主桥（BRIDGE 13 → 16）
+
+| 版本 | 新增 | 平台 |
+|---|---|---|
+| 14 | 命令 `host_share_stage`、`host_share_sheet` | 全平台；Linux 返回 `unsupported` |
+| 15 | 事件 `share` 的新形状；命令 `host_share_import`、`host_intake_targets_set`；`host_share_ack` 改在预填或放弃之后调用 | 移动端，桌面随后 |
+| 16 | 命令 `host_activity_set` | iOS、macOS |
+
+壳按 `host_ready` 收到的页面版本决定发新形状还是旧形状；页面遇到 bridge < 15 的壳，分享仍直接进首页新建线程框。
+
+```ts
+// 事件（壳 → 页面），页面 bridge ≥ 15 时
+{ type: "share", share: {
+    id: string,                  // 壳生成，^[A-Za-z0-9_-]{8,64}$，同时用作投递的幂等键
+    source: "share" | "text" | "open" | "service" | "extension",
+    text: string | null,
+    files: { name: string, mime: string, size: number }[],   // 尚未上传，至多 20 个
+    rejected: { name: string, reason: string }[],
+    target?: { threadId: string },   // Android 直达、iOS 建议行、扩展里已选好的落点
+    note?: string,                   // 仅 extension：扩展里已选落点但没发出时写下的话
+} }
+
+// 命令（页面 → 壳）
+host_share_import({ id, pool: "attachments" | "library" })
+  -> { attachments?: Attachment[], files?: AssistantFile[], failed: { name, reason }[] }
+host_share_ack({ id })
+host_intake_targets_set({ targets: IntakeTarget[] })
+host_share_stage(<原始字节>, 头 x-oryn-name / x-oryn-mime) -> { token: string }
+host_share_sheet({ title?, text?, url?, files?: string[], anchor?: { x, y, w, h } })
+  -> "shared" | "dismissed"                              // 不支持的平台报错 "unsupported"
+host_activity_set({ path: string, title: string } | null)
+```
+
+- `source`：`share` 系统分享面板；`text` Android 选中文字菜单；`open` 打开方式、拖到图标、「发送到」；`service` macOS 服务菜单；`extension` iOS 扩展存下的待处理分享。
+- `host_share_import` 按池上传且不带 `threadId`（未绑定，24 小时内没随消息发出就被回收）：`attachments` 走 `POST /api/v1/attachments`，`library` 走 `POST /api/v1/assistant/files`。只接受壳自己发出的 `id`，页面不能给路径；`id` 只经顶层页面的事件下发，portal 的 iframe 拿不到。
+- `host_share_ack` 之后壳才删暂存。
+- `host_share_stage` 把页面给的字节写进壳的私有缓存目录 `share-out/<token>/<净化后的文件名>`，下一批暂存开始时与启动时清空；一批至多 10 个文件、合计 64 MiB。`host_share_sheet` 的 `files` 是 stage 返回的 token，`url` 只收 `http(s)`；它用单独的限流桶。
+- `anchor` 是触发按钮的视口矩形（CSS 像素），供 macOS 的 picker 与 iPad 的浮层定位。
+- 页面入口唯一函数是 `web/src/lib/share-sheet.ts` 的 `openShareSheet`：壳里走 `host.shareSheet`；普通浏览器里 `navigator.canShare` 为真时走 `navigator.share`；其余情况与 `unsupported` 打开自绘菜单（复制、保存、邮件、二维码）。壳里不调用 `navigator.share`。
+
+### `GET /api/v1/intake/targets`（`listIntakeTargets`）
+
+落点列表的唯一来源（页面选择页、Android 直达目标、iOS 扩展）。
+
+- 返回 `{targets: IntakeTarget[], projects: [{id, name}], limits: {attachmentBytes, libraryBytes, maxFiles: 20}}`。`IntakeTarget{kind: thread|assistant|bot|space, threadId?, botId?, spaceId?, title, avatar: NotificationAvatar, pool: attachments|library}`，`title` 已去掉标题卡前缀。
+- 顺序：全局助手 → 最近 8 条未归档、未隐藏的工作线程（`last_prompt_at` 降序，空值按 `updated_at`）→ 未归档的专职 Bot（按创建先后）→ 未归档 Space（按名字）。
+- 标题与头像：工作线程取去掉标题卡前缀的标题（未命名的为空串，客户端显示本地化的占位）、头像是标题卡图标加线程色；Space 的标题是 Space 名，头像取协调对话的标题卡图标与线程色；助手与 Bot 的标题是 Bot 的名字（主 Bot 没设名字时跟随 agent 身份，都没有为 `Assistant`），头像是 Bot 自己的设置。规则与通知头像相同（`notify.ThreadAvatar` / `notify.BotAvatar` / `notify.BotName`）。
+- `limits.attachmentBytes` 同 `getAttachmentLimits`（`attachments.max_mb`），`libraryBytes` 是文件库的单文件上限 100 MiB。
+- 不创建主线：助手或 Bot 的主线还没有时省略 `threadId`，客户端选中后再调 `GET /api/v1/assistant/main` 或 `GET /api/v1/bots/{id}/main`。
+- 工作线程的池是 `attachments`，助手、Bot、Space 是 `library`。「新线程」不在列表里，客户端固定放第一项，池是 `attachments`。
+- Cookie 或设备令牌；全局助手的 `oryn` 工具不开放（`opDeny`）。
+
+### `POST /api/v1/threads/{id}/messages`（`postThreadMessage`）
+
+主人身份向已有线程发一条消息，agent 忙时排队。
+
+- 请求 `{message, key, attachments?, files?}`：`message` 非空、上限同 WS `prompt` 帧；`key` 匹配 `^[A-Za-z0-9_-]{8,64}$`；`attachments`（工作线程）与 `files`（助手、Bot、Space）各至多 20 个。
+- 实现为 `CommandKeyed(id, key, {"type":"prompt", message, "streamingBehavior":"followUp", orynAttachments|orynFiles})`，受理即回 202 `{threadId, queued: true}`。同一个 `key` 重发只投递一次：首个请求还在受理中时，重发等它的同步结果，受理了才回 202；首个被拒时重发按新命令下发，回它自己的结果。所以 202 一定表示消息已受理，客户端可以据此删掉本地暂存。WS 的带 key 命令同此规则。
+- `message` 为空或只有空白、以 `/` 开头（与 omp 判定斜杠命令一致，不去前导空白；斜杠命令只在 Oryn 的输入框里执行）、`key` 不合法 → 400 `invalid_request`；线程已归档 → 409 `archived`；其余错误走 `writeThreadErr`（线程不存在 404、429 `queue_full`、工作线程带 `files` → 400 `invalid`、协调对话带 `attachments` → 400 `coordinator_restricted`）。被拒的请求不记键，重发按新请求处理。
+- 受理不随客户端断开中途放弃（命令以不可取消的上下文下发）；结果未知时用同一个 `key` 重试。
+- Cookie 加 CSRF 或设备令牌（访问令牌被令牌闸门 403 `token_forbidden`）；不打 `external` 标签；全局助手 `opDeny`（「use send_message」）。
+
+### Space 协调对话的文件
+
+- `orynFiles`（助手文件库）在 Space 协调对话里生效；`orynAttachments` 仍拒收（`coordinator_restricted`）。
+- `POST /api/v1/assistant/files?threadId=` 接受 `kind = space` 的线程。
+- Space 协调者的 `create_thread` 有 `files` 参数，可见范围与助手相同（本对话的文件与 `shared`）。
+
+### 公开分享页的预览
+
+- `GET /s/<slug>` 的 HTML 在 `</head>` 前注入 `og:type = website`、`og:site_name = Oryn`、`og:title`、`og:description`、`og:url`（分享地址）、`og:image`（`<public_url>/s/<slug>/card.png?v=<摘要>`，查询串只为让抓取方在内容变化后换图）、`og:image:width = 1200`、`og:image:height = 630`、`twitter:card = summary_large_image`，属性值做 HTML 转义。标题是 `publicTitle`（快照取创建时的标题，去掉 Nerd 字形图标），描述是固定文案加 agent 名（`A conversation with <名字>, shared from Oryn.`，没设名字时 `A conversation shared from Oryn.`），不含对话正文。转给 SPA 时去掉条件请求与 `Range` 头，响应去掉 SPA 的 `ETag`，仍是 `no-store`。
+- `GET|HEAD /s/<slug>/card.png`：1200×630 PNG。分享不存在或已撤销 → 404。`ETag` 是标题、标题卡图标与代码、线程色、agent 身份（快照取创建时固化的身份）与版式版本的摘要，`If-None-Match` 命中回 304；`Cache-Control: public, max-age=1800`。
+- 卡片由 `internal/artifacts/render` 的自带 HTML 作业（`render.Job.HTML`）渲染内嵌模板：代理只在作业根回这段 HTML，CSP 只放行内联样式与 `data:` 图片（agent 头像），不加载任何外部资源。
+- 每个（slug，摘要）只渲染一次，结果落盘 `<data_dir>/share-cards/<slug>-<摘要>.png`（换摘要时删旧文件，撤销时删，启动时清掉不对应活跃分享的）；全局同时只跑一个渲染，拿不到名额不排队；渲染器不可用、超时（15 秒）或正忙时回内嵌的固定品牌图并标 `Cache-Control: no-store`、不带 `ETag`。
+- `X-Robots-Tag: noindex, nofollow` 不变（页面与卡片都带）。
+
+### PWA
+
+- manifest 的 `share_target`：`POST /intake`，`multipart/form-data`，参数 `title`、`text`、`url`、`files`。Service Worker 接住后存进 Cache Storage，303 到 `/intake?pwa=<id>`。
+- 没被 SW 接住时服务端回 303 到 `/intake?lost=1`，页面提示重试。
+
+### 深链接与 Handoff
+
+- `oryn://go?path=<百分号编码的站内路径>`：路径经 `session::valid_app_path` 校验后走 `host::open_path`。
+- Handoff 活动类型 `com.lynricsy.oryn.view`，`webpageURL = <已配对服务器 origin><路径>`，`title` 为页面标题，`userInfo` 为空。
+- 接收：`webpageURL` 的 origin 必须等于已配对的服务器、路径过 `valid_app_path`，然后 `open_path`；否则忽略并记事件日志 `handoff.rejected`。
+
+### iOS 分享扩展
+
+| 项 | 值 |
+|---|---|
+| App Group | `group.com.lynricsy.oryn` |
+| 扩展包名 / target / 显示名 | `com.lynricsy.oryn.share` / `ShareExtension` / `Oryn` |
+| 激活规则 | 文本；网址 1 个；图片、视频、文件各至多 20 个 |
+| 令牌 | 从主 App 的钥匙串组 `$(AppIdentifierPrefix)com.lynricsy.oryn` 读 |
+| 组内偏好 | `server`、`lang`、`targets`（`IntakeTargets` 的 JSON 与取回时间） |
+| 待处理分享 | `<组容器>/intake/<id>/manifest.json` 与同目录文件 |
+
+`manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}]}`。
+
+- 选已有落点且写了话：上传到落点的池 → `postThreadMessage`（`key` = 分享 id）→ 关闭。结果未知时用同一 `key` 重试一次。
+- 选「新线程」且写了话：上传到附件池 → `POST /api/v1/threads`（`executor: {kind: "new_orb"}`，可带 `projectId`）→ 关闭。结果未知时不重发。
+- 没写话、上传失败、合计超过 50 MiB 或结果未知：写进组容器成为待处理分享，主 App 下次打开时以 `source = extension` 下发并预填。待处理分享保留 7 天。
+- 没配对或 401：只提示先打开 Oryn 完成连接。
+- 消息正文 = 主人写的话；分享里带文字或网址时另起一段附在后面。
+
+### Android
+
+- `res/xml/shortcuts.xml` 声明 `<share-target>`，类别 `com.lynricsy.oryn.category.INTAKE`，`mimeType="*/*"`；`host_intake_targets_set` 把列表前 4 项发布为直达目标。
+- 快捷方式 id 沿用通知会话的规则，完整线程 id 存在 `extras`；分享到达时按 `Intent.EXTRA_SHORTCUT_ID` 查回放进 `target`。
+- `ACTION_PROCESS_TEXT`（「问 Oryn」/「Ask Oryn」）→ `source = "text"`。
 
 ## 可续传 agent 流
 

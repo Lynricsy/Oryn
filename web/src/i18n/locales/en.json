@@ -5860,6 +5860,7 @@
 			"rename": "Rename",
 			"delete": "Delete",
 			"download": "Download",
+			"share": "Share…",
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
@@ -6121,6 +6122,7 @@
 		"remove": "Remove {{name}}",
 		"waitUpload": "Attachments are still uploading — send once they finish",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
+		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
 		"inMessage": "Message attachments",
 		"title": "Attachments",
 		"empty": "This thread has no attachments yet",
@@ -9409,7 +9411,8 @@
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
 		"copyMarkdown": "Copy as Markdown table",
-		"copyImage": "Copy as image"
+		"copyImage": "Copy as image",
+		"shareImage": "Share as image"
 	},
 	"contextMenu": {
 		"explain": "Explain",
@@ -9600,6 +9603,8 @@
 		"copyMarkdown": "Copy as Markdown",
 		"downloadMd": "Download .md",
 		"downloadDocx": "Download .docx",
+		"shareText": "Share text",
+		"shareDocx": "Share as .docx",
 		"saveArtifact": "Save as artifact",
 		"savedAsArtifact": "Saved as artifact",
 		"openArtifact": "Open",
@@ -9839,5 +9844,65 @@
 		"open": "Open",
 		"download": "Download",
 		"refUnavailable": "Doesn't exist or you can't view it"
+	},
+	"shareSheet": {
+		"action": "Share…",
+		"title": "Share",
+		"copyLink": "Copy link",
+		"copyText": "Copy text",
+		"copyFailed": "Couldn't copy. Copy it manually",
+		"save": "Save",
+		"saveAll_one": "Save {{count}} file",
+		"saveAll_other": "Save {{count}} files",
+		"mail": "Send by email",
+		"mailBodyCopied": "The body is too long and was copied to the clipboard. Paste it into the email",
+		"qr": "Show QR code",
+		"hideQr": "Hide QR code",
+		"qrLabel": "QR code of the link",
+		"qrHint": "Scan it with another device's camera to open",
+		"forDevices": "For your devices",
+		"forDevicesHint": "Opens only where you're signed in.",
+		"forOthers": "For others",
+		"takeCopy": "Take a copy",
+		"takeCopyHint": "An exported file leaves Oryn's control and can't be revoked.",
+		"shareCopy": "Share a copy…",
+		"png": "PNG image",
+		"shareLink": "Share link",
+		"shareLinkAction": "Share link…",
+		"failed": "Sharing failed"
+	},
+	"intake": {
+		"title": "Share to Oryn",
+		"summary": "Shared content",
+		"empty": "No text or files",
+		"rejected": "Files not accepted",
+		"rejectedItem": "{{name}} ({{reason}})",
+		"separator": ", ",
+		"newThread": "New thread",
+		"newThreadHint": "Start a thread from Home with this in the composer",
+		"project": "Project",
+		"noProject": "No project",
+		"kind": {
+			"thread": "Thread",
+			"assistant": "Assistant",
+			"bot": "Bot",
+			"space": "Space"
+		},
+		"loading": "Loading recent conversations…",
+		"retry": "Retry",
+		"importing": "Importing…",
+		"importingPercent": "Importing {{percent}}%",
+		"importFailed_one": "{{count}} file was not imported: {{names}}",
+		"importFailed_other": "{{count}} files were not imported: {{names}}",
+		"reason": {
+			"tooLarge": "too large",
+			"tooMany": "too many files",
+			"uploadFailed": "upload failed"
+		},
+		"lostTitle": "This share didn't arrive",
+		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
+	},
+	"openInApp": {
+		"action": "Open in app"
 	}
 }

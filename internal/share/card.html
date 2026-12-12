@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{width:1200px;height:630px;overflow:hidden}
+body{font-family:system-ui,"Noto Sans","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;color:#18181b;
+  background:linear-gradient(135deg,oklch(0.985 0.012 var(--h)) 0%,oklch(0.93 var(--c) var(--h)) 100%);
+  display:flex;flex-direction:column;padding:64px 80px 60px 96px;position:relative}
+.bar{position:absolute;left:0;top:0;bottom:0;width:20px;background:oklch(0.62 calc(var(--c) * 3) var(--h))}
+.brand{display:flex;align-items:center;gap:16px;color:#18181b}
+.brand svg{width:48px;height:48px}
+.brand span{font-size:32px;font-weight:650;letter-spacing:-0.01em}
+.main{flex:1;display:flex;align-items:center;gap:44px;min-height:0}
+.icon{flex:none;width:148px;height:148px;border-radius:36px;display:flex;align-items:center;justify-content:center;
+  font-size:88px;line-height:1;background:oklch(1 0 0 / 0.7);box-shadow:0 2px 12px oklch(0.4 0.05 var(--h) / 0.12);
+  font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",system-ui,sans-serif}
+.text{min-width:0;display:flex;flex-direction:column;gap:18px}
+.code{align-self:flex-start;font:600 24px/1 ui-monospace,"JetBrains Mono","DejaVu Sans Mono",monospace;letter-spacing:0.04em;
+  padding:10px 16px;border-radius:12px;color:oklch(0.38 calc(var(--c) * 2.5) var(--h));background:oklch(0.62 calc(var(--c) * 3) var(--h) / 0.14)}
+.title{font-size:64px;font-weight:720;line-height:1.15;letter-spacing:-0.02em;display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.who{display:flex;align-items:center;gap:20px}
+.avatar{flex:none;width:64px;height:64px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;
+  font-size:34px;font-weight:650;color:#fff;background:oklch(0.55 calc(var(--c) * 3) var(--h))}
+.avatar.glyph{background:oklch(1 0 0 / 0.75);color:#18181b}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.name{font-size:30px;font-weight:620}
+.note{font-size:24px;color:#52525b}
+</style>
+</head>
+<body style="--h:{{.Hue}};--c:{{.Chroma}}">
+<div class="bar"></div>
+<div class="brand">
+<svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M20.1 4.52A12 12 0 1 0 20.1 27.48Z"/><path d="M24.5 4H25.9A1.1 1.1 0 0 1 27 5.1V26.9A1.1 1.1 0 0 1 25.9 28H24.5A1.1 1.1 0 0 1 23.4 26.9V5.1A1.1 1.1 0 0 1 24.5 4Z"/></svg>
+<span>Oryn</span>
+</div>
+<div class="main">
+{{- if .Icon}}
+<div class="icon">{{.Icon}}</div>
+{{- end}}
+<div class="text">
+{{- if .Code}}
+<div class="code">{{.Code}}</div>
+{{- end}}
+<div class="title">{{.Title}}</div>
+</div>
+</div>
+<div class="who">
+{{- if .AvatarImage}}
+<div class="avatar"><img src="{{.AvatarImage}}" alt=""></div>
+{{- else if .AvatarIcon}}
+<div class="avatar glyph">{{.AvatarIcon}}</div>
+{{- else}}
+<div class="avatar">{{.Initial}}</div>
+{{- end}}
+<div>
+<div class="name">{{.Name}}</div>
+<div class="note">Shared conversation</div>
+</div>
+</div>
+</body>
+</html>

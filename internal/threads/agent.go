@@ -1786,13 +1786,13 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			return nil, err
 		}
 		if len(files) > 0 {
-			// 助手对话引用文件库：绑定到本对话，消息末尾追加沙箱路径的附件块
+			// 助手对话与 Space 协调对话（M52）引用文件库：绑定到本对话，消息末尾追加沙箱路径的附件块
 			if frame, err = s.withLibraryFiles(ctx, t, frame, files); err != nil {
 				return nil, err
 			}
 		}
 	} else if len(files) > 0 {
-		return nil, errf("invalid", orynFilesKey+" is only accepted in assistant conversations")
+		return nil, errf("invalid", orynFilesKey+" is only accepted in assistant and Space conversations")
 	}
 	// M18：orb 线程的 SSH 主机由 Oryn 集中管理并下发，agent 自己改 ssh.json 会被下一次下发覆盖；
 	// 旧版 runner 的线程管理的是那台机器自己的 ssh.json，照常放行。

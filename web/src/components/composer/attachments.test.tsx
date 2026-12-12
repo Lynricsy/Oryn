@@ -270,7 +270,11 @@ describe("addUploaded（系统分享）", () => {
 	it("已上传的附件直接成为完成条目：不再上传、不做内联副本，图片标「仅文件」", () => {
 		const { result } = renderHook(() => useAttachments());
 		const photo = { ...meta("att_p", "p.jpg"), mime: "image/jpeg" };
-		act(() => result.current.addUploaded([meta("att_d", "d.pdf"), photo]));
+		act(() =>
+			result.current.addUploaded({
+				attachments: [meta("att_d", "d.pdf"), photo],
+			}),
+		);
 		expect(upload).not.toHaveBeenCalled();
 		expect(prepare).not.toHaveBeenCalled();
 		expect(result.current.items).toMatchObject([
@@ -285,7 +289,11 @@ describe("addUploaded（系统分享）", () => {
 	it("已上传与 fileOnly 的图片附件均显示小预览缩略图而非类型图标，点击打开灯箱", () => {
 		const { result } = renderHook(() => useAttachments());
 		const photo = { ...meta("att_p", "photo.jpg"), mime: "image/jpeg" };
-		act(() => result.current.addUploaded([meta("att_d", "doc.pdf"), photo]));
+		act(() =>
+			result.current.addUploaded({
+				attachments: [meta("att_d", "doc.pdf"), photo],
+			}),
+		);
 		const { container } = render(
 			<AttachmentStrip items={result.current.items} onRemove={() => {}} />,
 		);
@@ -310,7 +318,7 @@ describe("addUploaded（系统分享）", () => {
 	it("超过每条消息的上限后停止追加并报错", () => {
 		const { result } = renderHook(() => useAttachments());
 		const list = Array.from({ length: 22 }, (_, i) => meta(`att_${i}`, `${i}`));
-		act(() => result.current.addUploaded(list));
+		act(() => result.current.addUploaded({ attachments: list }));
 		expect(result.current.items).toHaveLength(20);
 		expect(result.current.error).toBe(
 			i18n.t("attachments.tooMany", { max: 20 }),
@@ -409,7 +417,11 @@ describe("useAttachments 助手文件库模式", () => {
 		);
 		const txt = new File(["abc"], "a.txt", { type: "text/plain" });
 		await act(() => result.current.addFiles([txt]));
-		act(() => result.current.addUploaded([meta("att_s", "shared.txt")]));
+		act(() =>
+			result.current.addUploaded({
+				attachments: [meta("att_s", "shared.txt")],
+			}),
+		);
 		expect(result.current.attachmentIds).toEqual(["att_1", "att_s"]);
 
 		await act(async () => rerender({ library: true }));
@@ -462,6 +474,52 @@ describe("useAttachments 助手文件库模式", () => {
 		expect(txtItem).toBeDefined();
 		act(() => result.current.remove(txtItem?.key ?? ""));
 		expect(signal?.aborted).toBe(true);
+	});
+
+	it("分享来的库文件：助手文件库模式下直接可发；切到普通线程时标为错误，切回来恢复；不插附件占位", async () => {
+		const onAdd = vi.fn();
+		const { result, rerender } = renderHook(
+			({ library }) => useAttachments({ library, onAdd }),
+			{ initialProps: { library: true } },
+		);
+		act(() =>
+			result.current.applyRestore({
+				kind: "add",
+				tag: "share:s1",
+				items: [
+					{ name: "n.txt", size: 3, libraryFile: libFile("afl_s", "n.txt") },
+				],
+				shared: true,
+			}),
+		);
+		expect(onAdd).not.toHaveBeenCalled();
+		expect(uploadLib).not.toHaveBeenCalled();
+		expect(result.current.fileIds).toEqual(["afl_s"]);
+		expect(result.current.items[0]?.restoredTag).toBeUndefined();
+
+		await act(async () => rerender({ library: false }));
+		expect(result.current.fileIds).toEqual([]);
+		expect(result.current.items[0]).toMatchObject({
+			status: "error",
+			error: i18n.t("attachments.notForThread"),
+		});
+		await act(async () => rerender({ library: true }));
+		expect(result.current.fileIds).toEqual(["afl_s"]);
+
+		// 分享来的未绑定上传：移除时删掉
+		const key = result.current.items[0]?.key ?? "";
+		act(() => result.current.remove(key));
+		expect(delLib).toHaveBeenCalledWith("afl_s");
+	});
+
+	it("普通线程里加入库文件（addUploaded）标为错误，不随消息发送", () => {
+		const { result } = renderHook(() => useAttachments());
+		act(() =>
+			result.current.addUploaded({ files: [libFile("afl_x", "x.txt")] }),
+		);
+		expect(result.current.fileIds).toEqual([]);
+		expect(result.current.hasFiles).toBe(false);
+		expect(result.current.items[0]?.status).toBe("error");
 	});
 });
 

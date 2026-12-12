@@ -41,7 +41,7 @@ func (r *Renderer) Preflight(ctx context.Context) {
 }
 
 func (r *Renderer) preflight(ctx context.Context) error {
-	out, err := r.run(ctx, Job{Width: preflightWidth, Height: preflightHeight}, preflightPage)
+	out, err := r.run(ctx, Job{Width: preflightWidth, Height: preflightHeight, HTML: preflightPage})
 	if err != nil {
 		return err
 	}

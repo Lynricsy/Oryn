@@ -28,7 +28,8 @@ enum NotificationAvatarRenderer {
   private static let neutralPalette = Palette(background: rgb(0xEEF0F4), foreground: rgb(0x1F2430))
   private static let assistantPalette = Palette(background: rgb(0xE8EFFC), foreground: rgb(0x2B5CE6))
   private static let systemPalette = Palette(background: rgb(0x1F2430), foreground: .white)
-  private static let avatarPx: CGFloat = 128
+  /// 通知头像的边长（像素）；分享建议行（INSendMessageIntent 的群组图像）要求至少 360，由调用方传 `px`。
+  static let defaultPx: CGFloat = 128
   private static let assistantHashAccount = "assistant_avatar_hash"
   private static let assistantImageAccount = "assistant_avatar_img"
   private static let maxCachedAvatarBytes = 64 * 1024
@@ -90,31 +91,32 @@ enum NotificationAvatarRenderer {
     return digest.prefix(4).map { String(format: "%02x", $0) }.joined()
   }
 
-  static func renderPNG(_ avatar: NotifyAvatarArgs) -> Data? {
-    if let base64 = avatar.image, !base64.isEmpty, let image = decodeCircularImage(base64) {
+  /// 绘制圆形头像 PNG，边长 `px` 像素。全局助手的共享缓存图固定是 128 像素，命中时原样返回。
+  static func renderPNG(_ avatar: NotifyAvatarArgs, px: CGFloat = defaultPx) -> Data? {
+    if let base64 = avatar.image, !base64.isEmpty, let image = decodeCircularImage(base64, px) {
       return image.pngData()
     }
     switch avatar.kind {
     case "assistant":
       if let icon = avatar.icon, !icon.isEmpty {
-        if let img = renderIconImage(icon, palette: assistantPalette) {
+        if let img = renderIconImage(icon, palette: assistantPalette, px) {
           return img.pngData()
         }
       }
       if let hash = avatar.hash, !hash.isEmpty, let cached = loadCachedAssistantAvatar(hash: hash) {
         return cached
       }
-      return renderSparkleImage(palette: assistantPalette).pngData()
+      return renderSparkleImage(palette: assistantPalette, px).pngData()
     case "thread":
       let palette = avatar.color.flatMap { threadPalettes[$0] } ?? neutralPalette
       if let icon = avatar.icon, !icon.isEmpty {
-        if let img = renderIconImage(icon, palette: palette) {
+        if let img = renderIconImage(icon, palette: palette, px) {
           return img.pngData()
         }
       }
-      return renderBrandMarkImage(palette: palette).pngData()
+      return renderBrandMarkImage(palette: palette, px).pngData()
     default:
-      return renderBrandMarkImage(palette: systemPalette).pngData()
+      return renderBrandMarkImage(palette: systemPalette, px).pngData()
     }
   }
   static func isNerdGlyph(_ icon: String) -> Bool {
@@ -132,14 +134,14 @@ enum NotificationAvatarRenderer {
     )
   }
 
-  private static func renderer() -> UIGraphicsImageRenderer {
+  private static func renderer(_ avatarPx: CGFloat) -> UIGraphicsImageRenderer {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1.0
     format.opaque = false
     return UIGraphicsImageRenderer(size: CGSize(width: avatarPx, height: avatarPx), format: format)
   }
 
-  private static func decodeCircularImage(_ raw: String) -> UIImage? {
+  private static func decodeCircularImage(_ raw: String, _ avatarPx: CGFloat = defaultPx) -> UIImage? {
     let clean: String
     if let range = raw.range(of: "base64,") {
       clean = String(raw[range.upperBound...])
@@ -168,7 +170,7 @@ enum NotificationAvatarRenderer {
     }
     let side = min(source.size.width, source.size.height)
     guard side > 0 else { return nil }
-    return renderer().image { _ in
+    return renderer(avatarPx).image { _ in
       let rect = CGRect(x: 0, y: 0, width: avatarPx, height: avatarPx)
       UIBezierPath(ovalIn: rect).addClip()
       let scale = avatarPx / side
@@ -200,15 +202,15 @@ enum NotificationAvatarRenderer {
     return nil
   }
 
-  private static func renderIconImage(_ icon: String, palette: Palette) -> UIImage? {
+  private static func renderIconImage(_ icon: String, palette: Palette, _ avatarPx: CGFloat) -> UIImage? {
     if isNerdGlyph(icon) {
-      return renderNerdGlyphImage(icon, palette: palette)
+      return renderNerdGlyphImage(icon, palette: palette, avatarPx)
     }
-    return renderGlyphImage(icon, palette: palette)
+    return renderGlyphImage(icon, palette: palette, avatarPx)
   }
 
   /// 使用打包的 Symbols Nerd Font 绘制 PUA 字形并按真实墨迹边界居中；缺字体或缺字形时返回 nil 以安全回落，绝不画豆腐块。
-  private static func renderNerdGlyphImage(_ glyph: String, palette: Palette) -> UIImage? {
+  private static func renderNerdGlyphImage(_ glyph: String, palette: Palette, _ avatarPx: CGFloat) -> UIImage? {
     guard let cgFont = nerdCGFont else { return nil }
     let ctFont = CTFontCreateWithGraphicsFont(cgFont, avatarPx * 0.56, nil, nil)
     var chars = Array(glyph.utf16)
@@ -224,7 +226,7 @@ enum NotificationAvatarRenderer {
     ]
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: glyph, attributes: attrs))
     var drew = false
-    let img = renderer().image { ctx in
+    let img = renderer(avatarPx).image { ctx in
       let rect = CGRect(x: 0, y: 0, width: avatarPx, height: avatarPx)
       palette.background.setFill()
       UIBezierPath(ovalIn: rect).fill()
@@ -247,8 +249,8 @@ enum NotificationAvatarRenderer {
     return drew ? img : nil
   }
 
-  private static func renderGlyphImage(_ glyph: String, palette: Palette) -> UIImage {
-    renderer().image { _ in
+  private static func renderGlyphImage(_ glyph: String, palette: Palette, _ avatarPx: CGFloat) -> UIImage {
+    renderer(avatarPx).image { _ in
       let rect = CGRect(x: 0, y: 0, width: avatarPx, height: avatarPx)
       palette.background.setFill()
       UIBezierPath(ovalIn: rect).fill()
@@ -261,8 +263,8 @@ enum NotificationAvatarRenderer {
       text.draw(at: CGPoint(x: (avatarPx - size.width) / 2, y: (avatarPx - size.height) / 2))
     }
   }
-  private static func renderSparkleImage(palette: Palette) -> UIImage {
-    renderer().image { _ in
+  private static func renderSparkleImage(palette: Palette, _ avatarPx: CGFloat) -> UIImage {
+    renderer(avatarPx).image { _ in
       let rect = CGRect(x: 0, y: 0, width: avatarPx, height: avatarPx)
       palette.background.setFill()
       UIBezierPath(ovalIn: rect).fill()
@@ -296,8 +298,8 @@ enum NotificationAvatarRenderer {
     return path
   }
 
-  private static func renderBrandMarkImage(palette: Palette) -> UIImage {
-    renderer().image { context in
+  private static func renderBrandMarkImage(palette: Palette, _ avatarPx: CGFloat) -> UIImage {
+    renderer(avatarPx).image { context in
       let rect = CGRect(x: 0, y: 0, width: avatarPx, height: avatarPx)
       palette.background.setFill()
       UIBezierPath(ovalIn: rect).fill()

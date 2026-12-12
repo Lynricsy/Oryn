@@ -168,8 +168,7 @@ struct Pairing {
     in_flight: Option<u64>,
 }
 
-/// 已进入应用时的服务器与设备令牌（移动端编排推送订阅与分享上传用）。
-#[cfg_attr(not(mobile), allow(dead_code))]
+/// 已进入应用时的服务器与设备令牌（推送订阅与分享进来的上传用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
     pub base: String,
@@ -211,13 +210,17 @@ pub struct Core<A: Api, S: Shell> {
     auto_open_browser: bool,
 }
 
-/// 站内路径校验：以 `/` 开头、不以 `//` 开头、无反斜杠与控制字符、≤2048；不合法 → `/`。
-pub fn valid_app_path(path: &str) -> String {
-    let ok = path.starts_with('/')
+/// 站内路径：以 `/` 开头、不以 `//` 开头、无反斜杠与控制字符、≤2048。
+pub fn is_app_path(path: &str) -> bool {
+    path.starts_with('/')
         && !path.starts_with("//")
         && path.len() <= 2048
-        && !path.chars().any(|c| c == '\\' || c.is_control());
-    if ok {
+        && !path.chars().any(|c| c == '\\' || c.is_control())
+}
+
+/// 站内路径校验（见 [`is_app_path`]）；不合法 → `/`。
+pub fn valid_app_path(path: &str) -> String {
+    if is_app_path(path) {
         path.to_string()
     } else {
         "/".to_string()
@@ -762,10 +765,10 @@ impl<A: Api, S: Shell> Core<A, S> {
         }
     }
 
-    /// 调试构建的端到端检查（iOS 的 `ORYN_E2E_URL`，见 `mobile.rs`）：不读令牌、不配对、不换取，
+    /// 调试构建的端到端检查（`mobile.rs` 的 `e2e_url`：iOS 的 `ORYN_E2E_URL`、Android 的缓存目录文件）：不读令牌、不配对、不换取，
     /// 把 `url` 当作已配对服务器的页面，经与 [`Self::enter_app`] 相同的 `open_remote`（为 `origin` 开放宿主命令 + 主框架导航）打开。
     /// 之后页面的 `host_ready` 照常把状态推进到 `Connected`；不起看门狗（没有换取可重试）。
-    #[cfg(any(test, all(debug_assertions, target_os = "ios")))]
+    #[cfg(any(test, all(debug_assertions, mobile)))]
     pub fn open_unpaired(&mut self, origin: &str, url: &str) -> Result<(), String> {
         self.set_state(LauncherState::Connecting {
             server_url: origin.to_string(),
@@ -992,7 +995,6 @@ impl<A: Api, S: Shell> Core<A, S> {
     }
 
     /// 已进入应用时的服务器与令牌；连接页阶段、读不到令牌时 `None`。
-    #[cfg_attr(not(mobile), allow(dead_code))]
     pub fn connection(&self) -> Option<Connection> {
         let LauncherState::Connected { server_url } = &self.state else {
             return None;
@@ -1096,13 +1098,17 @@ mod tests {
                 .push((token.into(), id.into()));
             Ok(())
         }
-        async fn upload_attachment(
+        async fn upload(
             &self,
             _: &str,
             _: &str,
+            _: crate::api::Pool,
             _: &str,
             _: &std::path::Path,
         ) -> Result<serde_json::Value, ApiError> {
+            unreachable!("session does not upload")
+        }
+        async fn attachment_limit(&self, _: &str, _: &str) -> Result<u64, ApiError> {
             unreachable!("session does not upload")
         }
         async fn push_gateway(

@@ -89,6 +89,27 @@ object NotificationAvatarRenderer {
     }
   }
 
+  /**
+   * 把圆形头像包成自适应图标的位图（直达分享目标用 `IconCompat.createWithAdaptiveBitmap`）：画布 108 份里只有中间 72 份
+   * 一定可见，启动器再按自己的形状裁切。所以头像缩进中间 72 份，四周铺头像的底色（取圆内靠上边缘的一点），
+   * 裁成圆、方或水滴形都看不出接缝。
+   */
+  fun adaptive(avatar: Bitmap): Bitmap {
+    val size = AVATAR_PX * 108 / 72
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val edge = avatar.getPixel(avatar.width / 2, avatar.height / 16)
+    canvas.drawColor(if (Color.alpha(edge) == 0xFF) edge else Color.WHITE)
+    val inset = (size - AVATAR_PX) / 2
+    canvas.drawBitmap(
+      avatar,
+      null,
+      Rect(inset, inset, inset + AVATAR_PX, inset + AVATAR_PX),
+      Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+    )
+    return out
+  }
+
   private fun renderThread(context: Context, av: PushPayload.Avatar): Bitmap {
     val palette = av.color?.let { THREAD_PALETTE[it] } ?: NEUTRAL_PALETTE
     val icon = av.icon?.takeIf { it.isNotEmpty() }

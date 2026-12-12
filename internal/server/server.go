@@ -824,6 +824,8 @@ func (s *Server) init(ctx context.Context) error {
 		shareFrameSrc = "'self'"
 	}
 	mounts["/s/*"] = s.Share.PageHandler(webui.Handler(shareFrameSrc, ""))
+	// M52 PWA 分享目标：没被 Service Worker 接住的表单 303 到 /intake?lost=1；GET /intake 仍是 SPA 页
+	mounts[webui.IntakeRoute] = webui.IntakeLost()
 	// WOPI 端点（M32）：引擎凭访问令牌回调，不经 /api/v1 的鉴权组
 	mounts[artifacts.WOPIPathPrefix+"*"] = s.Artifacts.WOPIHandler()
 	mounts["/f/*"] = s.Share.FileHandler()
@@ -859,6 +861,11 @@ func (s *Server) init(ctx context.Context) error {
 	go renderer.Preflight(runCtx)
 	// 缩略图（新版本后延迟入队）、render.png 与 screenshot_artifact 都经 Service 用这个渲染器
 	s.Artifacts.UseRenderer(runCtx, renderer)
+	// M52 公开分享页的预览卡片：同一个渲染器渲染内嵌模板，结果落盘在 <data_dir>/share-cards
+	if err := s.Share.UseCards(runCtx, renderer, filepath.Join(cfg.DataDir, "share-cards")); err != nil {
+		cancel()
+		return err
+	}
 	deps := api.Deps{
 		Config:         cfg,
 		Store:          s.Store,

@@ -1,5 +1,6 @@
 /*
- * Oryn service worker（M5 计划 6.4）：只处理 Web Push 与通知点击，没有 fetch 处理器（不做离线缓存）。
+ * Oryn service worker（M5 计划 6.4）：处理 Web Push 与通知点击；fetch 处理器只接 PWA 分享目标的 `POST /intake`（M52 计划 4.3），
+ * 其余请求一律不 `respondWith`，照常走网络（不做离线缓存）。
  * 手写 JS，不经打包；由 `lib/push.ts` 的 registerServiceWorker() 注册为 `/sw.js`。
  *
  * 同源窗口不一定是 Oryn 应用：匿名分享页 `/s/<slug>`、登录 / 配对页都没有站内通知与跳转的接收器。
@@ -13,6 +14,9 @@
  *   `POST /api/v1/notifications/{id}/answer`，结果以同 tag 的通知替换原通知（失败时保留原文与按钮）。
  * - 撤回：`{kind: "withdraw", id, tag}` 把仍显示着同一 id、未作答的通知换成「已在别处作答」。
  *   换而不关：推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」。
+ * - 分享目标：manifest 的 `share_target` 把分享 POST 到 `/intake`（`title`、`text`、`url`、`files`）。这里把表单存进
+ *   Cache Storage（存法见 `lib/pwa-intake.ts`），303 到 `/intake?pwa=<id>`，页面取回后删掉；存不下或读不出表单时 303 到
+ *   `/intake?lost=1`。没被这里接住（刚安装、worker 未接管）的同一请求由服务端回 303 到 `/intake?lost=1`。
  */
 
 const SAFARI = /^((?!chrome|android).)*safari/i;
@@ -24,6 +28,13 @@ const ICON = "/icon-192.png";
 /** 与服务端 `pushActions` 一致：2–3 个按钮。 */
 const MAX_ACTIONS = 3;
 const NOTIFICATION_ID = /^ntf_[0-9A-Za-z]{1,64}$/;
+const INTAKE_PATH = "/intake";
+const INTAKE_CACHE = "oryn-intake";
+const INTAKE_PREFIX = "/__oryn_intake/";
+/** 至多存 20 个文件（落点选择页与服务端的上限），其余丢弃。 */
+const INTAKE_MAX_FILES = 20;
+/** 没被页面取走的分享（例如登录没完成就关了）存满一天后在下一次分享时清掉。 */
+const INTAKE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** 固定文案按浏览器语言（service worker 拿不到界面语言设置）。 */
 const TEXT = /^zh\b/i.test(self.navigator.language ?? "")
@@ -229,6 +240,100 @@ async function appWindows(windows) {
 		.map((win, i) => ({ win, reply: replies[i] }))
 		.filter((x) => x.reply?.app === true);
 }
+
+/** 分享 id：`<创建时间的 36 进制>-<随机串>`，清理时按前缀判定过期，不用读 meta。 */
+function intakeId() {
+	const rand = Array.from(self.crypto.getRandomValues(new Uint8Array(9)))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+	return `${Date.now().toString(36)}-${rand}`;
+}
+
+/** 删掉同一份分享的全部条目（`id` 为 null 时删掉存满一天的全部分享）。 */
+async function dropIntakes(cache, id) {
+	const now = Date.now();
+	const keys = await cache.keys();
+	await Promise.all(
+		keys
+			.filter((k) => {
+				const path = new URL(k.url).pathname;
+				if (!path.startsWith(INTAKE_PREFIX)) return false;
+				const kid = path.slice(INTAKE_PREFIX.length).split("/")[0];
+				if (id !== null) return kid === id;
+				const born = Number.parseInt(kid.split("-")[0], 36);
+				return !(now - born < INTAKE_TTL_MS);
+			})
+			.map((k) => cache.delete(k)),
+	);
+}
+
+/** 把分享表单存进 Cache Storage，303 到取回页；任何一步失败都清掉半截并 303 到 `lost=1`。 */
+async function stashIntake(request) {
+	const to = (query) =>
+		Response.redirect(`${self.location.origin}${INTAKE_PATH}?${query}`, 303);
+	let cache = null;
+	let id = null;
+	try {
+		const form = await request.formData();
+		const field = (name) => {
+			const v = form.get(name);
+			return typeof v === "string" ? v : "";
+		};
+		// 没选文件的空文件域在表单里是一个无名、零字节的文件
+		const all = form
+			.getAll("files")
+			.filter((f) => typeof f !== "string" && (f.name || f.size > 0));
+		const files = all.slice(0, INTAKE_MAX_FILES);
+		cache = await self.caches.open(INTAKE_CACHE);
+		await dropIntakes(cache, null);
+		id = intakeId();
+		const base = `${self.location.origin}${INTAKE_PREFIX}${id}/`;
+		for (const [i, f] of files.entries())
+			await cache.put(
+				`${base}${i}`,
+				new Response(f, {
+					headers: {
+						"content-type": f.type || "application/octet-stream",
+						"x-oryn-name": encodeURIComponent(f.name),
+					},
+				}),
+			);
+		// meta 最后写：页面只认有 meta 的分享，半截的不会被取到
+		await cache.put(
+			`${base}meta`,
+			new Response(
+				JSON.stringify({
+					createdAt: Date.now(),
+					title: field("title"),
+					text: field("text"),
+					url: field("url"),
+					files: files.length,
+					// 超出个数上限没存的文件名，页面列为「超过文件个数上限」
+					dropped: all.slice(INTAKE_MAX_FILES).map((f) => f.name),
+				}),
+				{ headers: { "content-type": "application/json" } },
+			),
+		);
+		return to(`pwa=${id}`);
+	} catch {
+		if (cache && id) await dropIntakes(cache, id).catch(() => undefined);
+		return to("lost=1");
+	}
+}
+
+self.addEventListener("fetch", (event) => {
+	const req = event.request;
+	if (req.method !== "POST") return;
+	let url;
+	try {
+		url = new URL(req.url);
+	} catch {
+		return;
+	}
+	if (url.origin !== self.location.origin || url.pathname !== INTAKE_PATH)
+		return;
+	event.respondWith(stashIntake(req));
+});
 
 self.addEventListener("push", (event) => {
 	const d = payloadOf(event);

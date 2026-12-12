@@ -86,6 +86,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	views: "square.grid.2x2",
 	archive: "archivebox",
 	share: "square.and.arrow.up",
+	systemShare: "square.and.arrow.up",
 	tree: "point.3.connected.trianglepath.dotted",
 	device: "laptopcomputer.and.iphone",
 	box: "cube",

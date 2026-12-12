@@ -42,10 +42,11 @@ func (s *Service) libraryBlockTx(ctx context.Context, q *db.Queries, threadID st
 	return out, nil
 }
 
-// withLibraryFiles 处理协调线程客户端命令上的 orynFiles：只有全局助手对话接受。
+// withLibraryFiles 处理协调线程客户端命令上的 orynFiles：全局助手对话与 Space 的协调对话（M52）接受，两者跑在同一台
+// 协调宿主上，文件库同步到同一处。
 func (s *Service) withLibraryFiles(ctx context.Context, t *thread, frame json.RawMessage, ids []string) (json.RawMessage, error) {
-	if t.kind != KindAssistant {
-		return nil, errf(CodeCoordinatorRestricted, "only assistant conversations accept "+orynFilesKey)
+	if t.kind != KindAssistant && t.kind != KindSpace {
+		return nil, errf(CodeCoordinatorRestricted, "only assistant and Space conversations accept "+orynFilesKey)
 	}
 	var out []byte
 	err := s.st.Tx(ctx, func(q *db.Queries) error {

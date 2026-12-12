@@ -82,7 +82,26 @@ func TestAssistantPromptWithLibraryFiles(t *testing.T) {
 	assert.Empty(t, sent(a))
 }
 
-// orynAttachments 在助手对话上仍然拒绝；Space 聊天不接受 orynFiles；工作线程不接受 orynFiles；
+// M52：Space 的协调对话也接受 orynFiles，绑定到本对话，消息末尾是沙箱路径的附件块，并同步进协调宿主。
+func TestSpacePromptWithLibraryFiles(t *testing.T) {
+	f := newFixture(t, Config{})
+	lib := &fakeLibrary{}
+	f.s.SetLibrary(lib)
+	th := f.coordThread(f.orb("ready"), KindSpace, StateIdle)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"分享进来的","orynFiles":["afl_1"]}`), noReply))
+	m := frameMessage(t, recvFrame(t, a))
+	assert.NotContains(t, m, orynFilesKey)
+	assert.Equal(t, "分享进来的\n\n"+attachmentBlockHead+
+		"- ~/library/threads/"+th.id+"/afl_1/a.txt (text/plain, 3 bytes)\n"+
+		"</oryn-attachments>", m["message"])
+	assert.Equal(t, []fakeBind{{threadID: th.id, ids: []string{"afl_1"}, inTx: true}}, lib.binds)
+	assert.Equal(t, []string{th.orbID}, lib.syncs)
+}
+
+// orynAttachments 在助手对话与 Space 聊天上仍然拒绝；工作线程不接受 orynFiles；
 // 非消息命令、重复 id 都是非法帧。
 func TestLibraryFilesRestrictions(t *testing.T) {
 	f := newFixture(t, Config{})
@@ -102,7 +121,8 @@ func TestLibraryFilesRestrictions(t *testing.T) {
 	}{
 		{asst, `{"type":"prompt","message":"x","orynAttachments":["att_1"]}`, CodeCoordinatorRestricted},
 		{asst, `{"type":"prompt","message":"x","orynAttachments":["att_1"],"orynFiles":["afl_1"]}`, CodeCoordinatorRestricted},
-		{space, `{"type":"prompt","message":"x","orynFiles":["afl_1"]}`, CodeCoordinatorRestricted},
+		{space, `{"type":"prompt","message":"x","orynAttachments":["att_1"]}`, CodeCoordinatorRestricted},
+		{space, `{"type":"prompt","message":"x","orynAttachments":["att_1"],"orynFiles":["afl_1"]}`, CodeCoordinatorRestricted},
 		{work, `{"type":"prompt","message":"x","orynFiles":["afl_1"]}`, "invalid"},
 		{asst, `{"type":"set_session_name","name":"x","orynFiles":["afl_1"]}`, RouteInvalidFrame},
 		{asst, `{"type":"compact","orynFiles":["afl_1"]}`, RouteInvalidFrame},

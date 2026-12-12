@@ -1,14 +1,14 @@
 //! 宿主命令（连接页与远程页面调用的 IPC）与托盘 / 通知 / 深链接共用的窗口操作。
 //!
 //! 远程能力只含 `host_*`：它们可能被 portal iframe 里的任意页面调用（Linux / Android 上无法区分），
-//! 所以没有任何返回令牌、读写文件或执行命令的命令；更换服务器只把窗口带回连接页由用户确认。
+//! 所以没有任何返回令牌、读写任意文件或执行命令的命令；更换服务器只把窗口带回连接页由用户确认。
+//! 唯一写盘的 `host_share_stage` 只写进私有缓存目录里壳自己生成的 token 目录（`share-out/<token>/`），
+//! `host_share_sheet` 只接受当前批的 token，交给系统分享面板的路径全由壳决定（见 [`crate::share_sheet`]）。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[cfg(desktop)]
-use serde::Deserialize;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -33,12 +33,20 @@ pub const MAIN: &str = "main";
 /// 错误码增加 `gateway_*`，10 = 移动端全局助手头像原生共享缓存同步（`host_sync_assistant_avatar`），
 /// 11 = 桌面端开放 `host_open_external`，全平台统一外链打开，
 /// 12 = 桌面端开机自启与启动时隐藏：settings 带 autostart / startHidden，host_info 带 autostartError，
-/// 13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件（iOS 27.1+））。
-pub const BRIDGE: u32 = 13;
+/// 13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件（iOS 27.1+），
+/// 14 = 系统分享面板 `host_share_stage` / `host_share_sheet`（全平台注册；Linux 报 `unsupported`），
+/// 15 = 分享进来先发元数据、按池导入（`host_share_import`）、落点同步（`host_intake_targets_set`），
+/// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状），
+/// 16 = Handoff `host_activity_set`（iOS、macOS；其它平台空操作），桌面也收分享进来（打开方式、拖到图标、
+/// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`）。
+pub const BRIDGE: u32 = 16;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;
 const OPEN_REFILL_MS: f64 = 2_000.0;
+/// `host_share_sheet` 的令牌桶（与 `open_bucket` 分开）：突发 3，每 2 秒补 1。
+const SHARE_BURST: f64 = 3.0;
+const SHARE_REFILL_MS: f64 = 2_000.0;
 
 pub type SessionCore = Core<HttpApi, TauriShell>;
 /// 同步回调（窗口事件、托盘、通知）需要读的偏好，镜像自配置。
@@ -63,6 +71,9 @@ pub struct Desktop {
     pub version: String,
     pub notifier: Notifier,
     open_bucket: Mutex<Bucket>,
+    /// 分享出去的暂存区（`<app_cache_dir>/share-out`，setup 时定下根目录并清空）。
+    pub share_out: crate::share_sheet::Outbox,
+    share_bucket: Mutex<Bucket>,
     nav_recovery: Mutex<crate::mobile_logic::NavRecovery>,
     /// 主 WebView 已建好（移动端会话启动前要等它，见 [`crate::mobile_logic::WebviewGate`]）。
     #[cfg(mobile)]
@@ -92,11 +103,21 @@ pub struct Desktop {
     /// 最近一次开启 / 关闭开机自启的失败；成功时清空。
     #[cfg(desktop)]
     autostart_error: Mutex<Option<String>>,
+    /// 分享进来（桌面只记路径、没有旧流程）。
+    #[cfg(desktop)]
+    pub intake: crate::intake::Intake<crate::intake::InPlace, HttpApi>,
 }
 
 impl Desktop {
     pub fn new(core: SessionCore, nav: SharedNav, smoke: bool, version: String) -> Self {
         let cfg = core.config();
+        #[cfg(desktop)]
+        let intake = crate::intake::Intake::new(
+            crate::intake::InPlace,
+            core.api(),
+            eventlog::handle(),
+            false,
+        );
         let prefs = Prefs {
             #[cfg(desktop)]
             close_to_tray: cfg.close_to_tray,
@@ -113,6 +134,8 @@ impl Desktop {
             version,
             notifier: Notifier::default(),
             open_bucket: Mutex::new(Bucket::new(OPEN_BURST, OPEN_REFILL_MS)),
+            share_out: Default::default(),
+            share_bucket: Mutex::new(Bucket::new(SHARE_BURST, SHARE_REFILL_MS)),
             nav_recovery: Mutex::new(crate::mobile_logic::NavRecovery::default()),
             #[cfg(mobile)]
             webview_up: Default::default(),
@@ -138,6 +161,8 @@ impl Desktop {
             updater: Default::default(),
             #[cfg(desktop)]
             autostart_error: Mutex::new(None),
+            #[cfg(desktop)]
+            intake,
         }
     }
 
@@ -176,6 +201,14 @@ impl Desktop {
     /// 申请一次系统浏览器打开配额（`host_open_external` 与主框架逃逸兜底共用同一令牌桶）。
     pub fn take_open_token(&self) -> bool {
         self.open_bucket
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(eventlog::now_ms())
+    }
+
+    /// 申请一次系统分享面板配额（`host_share_sheet` 独用）。
+    fn take_share_token(&self) -> bool {
+        self.share_bucket
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take(eventlog::now_ms())
@@ -468,6 +501,57 @@ pub fn open_path(app: &AppHandle, path: &str) {
         emit(app, json!({"type": "navigate", "path": path}));
     }
     eventlog::log("open", json!({"path": path, "delivered": delivered}));
+}
+
+/// 启动完成（[`Desktop`] 交给 Tauri）之前到的分享：`setup` 里取走。
+#[cfg(desktop)]
+static EARLY: Mutex<Vec<tauri_plugin_oryn_mobile::ShareIntake>> = Mutex::new(Vec::new());
+
+/// 取走启动完成之前到的分享（`setup` 调用）。
+#[cfg(desktop)]
+pub fn take_early_shares() -> Vec<tauri_plugin_oryn_mobile::ShareIntake> {
+    std::mem::take(&mut *EARLY.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// 桌面收到一次分享（命令行、第二个实例转来的路径、macOS「打开方式」与服务菜单）：显示主窗口，页面就绪时下发。
+#[cfg(desktop)]
+pub fn share_in(app: &AppHandle, s: tauri_plugin_oryn_mobile::ShareIntake) {
+    let Some(d) = desktop(app) else {
+        EARLY.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+        return;
+    };
+    d.intake.received(s);
+    show_main(app);
+    deliver_share(app, d);
+}
+
+/// 一批路径（`source = open`）变成一次分享；没有路径时什么也不做。
+#[cfg(desktop)]
+pub fn share_paths(app: &AppHandle, paths: &[std::path::PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let s = crate::intake::from_paths(
+        crate::intake::desktop_id(eventlog::now_ms()),
+        tauri_plugin_oryn_mobile::ShareSource::Open,
+        None,
+        paths,
+    );
+    share_in(app, s);
+}
+
+/// 页面就绪时把待下发的分享发给它（桌面只发新形状的元数据，不需要连接）。
+#[cfg(desktop)]
+fn deliver_share(app: &AppHandle, d: Arc<Desktop>) {
+    if !d.intake.has_incoming() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(event) = d.intake.process(None, d.lang()).await {
+            emit(&app, event);
+        }
+    });
 }
 
 /// 配对链接（二维码被系统相机扫到、网页里点到的 `oryn://pair`）：来源不可信，只把服务器预填进连接页等用户确认，
@@ -869,12 +953,17 @@ pub async fn host_ready(
     let visible = {
         refresh_tray(&app, &d);
         crate::updater::start_loop(&app, &d);
+        // 尚未确认的分享重发给新页面，待下发的随后发
+        if let Some(event) = d.intake.page_ready(bridge) {
+            emit(&app, event);
+        }
+        deliver_share(&app, d.inner().clone());
         main_window_flags(&app).0
     };
     // 移动端：页面在前台才会调用；另清掉返回栈、同步推送订阅、下发分享
     #[cfg(mobile)]
     let visible = {
-        crate::mobile::host_ready(&app, d.inner().clone());
+        crate::mobile::host_ready(&app, d.inner().clone(), bridge);
         true
     };
     Ok(HostReady {
@@ -939,7 +1028,10 @@ pub async fn host_set_language(
     d.set_prefs(|p| p.lang = lang);
     #[cfg(desktop)]
     refresh_tray(&app, &d);
-    #[cfg(mobile)]
+    // iOS：分享扩展跟随主 App 的语言
+    #[cfg(target_os = "ios")]
+    crate::mobile::intake_prefs(&app, &d).await;
+    #[cfg(target_os = "android")]
     let _ = app;
     Ok(())
 }
@@ -1066,6 +1158,190 @@ pub async fn host_open_external(
     let ok = app.opener().open_url(&url, None::<&str>).is_ok();
     eventlog::log("open.external", json!({"url": logged, "ok": ok}));
     Ok(())
+}
+
+// ---------------------------------------------------------------- 分享进来（桌面，M52 S4）
+
+/// 页面预填完成或主人放弃之后确认。桌面只记了路径，没有暂存要删。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_share_ack(id: String, d: State<'_, Arc<Desktop>>) -> Res<()> {
+    d.intake.ack(&id);
+    Ok(())
+}
+
+/// 把已下发的分享按落点的池上传：只认壳发出、尚未确认的 id（否则 `unknown_share`），路径由壳自己持有，页面给不了路径。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_share_import(
+    id: String,
+    pool: crate::api::Pool,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::intake::ShareImport> {
+    let conn = d.core.lock().await.connection().ok_or("not_connected")?;
+    d.intake.import(&conn, &id, pool).await
+}
+
+/// 桌面没有系统直达分享目标：收下不做事（页面在启动与回到前台时照常同步）。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_intake_targets_set(targets: serde::de::IgnoredAny) -> Res<()> {
+    let _ = targets;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- Handoff（M52 S5）
+
+/// 页面给的当前活动：站内路径与页面标题。
+#[derive(Debug, Deserialize)]
+pub struct HostActivity {
+    path: String,
+    title: String,
+}
+
+/// 发布（或 `null` 撤掉）当前页面的 Handoff 活动：`webpageURL` = 已配对服务器的 origin + 路径。
+/// iOS 交给 Swift、macOS 交给 AppKit；其它平台什么也不做。没有配对或路径不合法时 `invalid_activity`。
+#[tauri::command]
+pub async fn host_activity_set(
+    app: AppHandle,
+    activity: Option<HostActivity>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<()> {
+    if !crate::handoff::SUPPORTED {
+        return Ok(());
+    }
+    let activity = match activity {
+        None => None,
+        Some(a) => {
+            let server = d.core.lock().await.config().server_url.clone();
+            Some(
+                crate::handoff::activity(server.as_deref(), &a.path, &a.title)
+                    .ok_or("invalid_activity")?,
+            )
+        }
+    };
+    crate::handoff::publish(&app, activity).await
+}
+
+// ---------------------------------------------------------------- 分享出去（M52）
+
+/// `host_share_stage` 的请求头：文件名（页面用 `encodeURIComponent` 编码）与 MIME。
+const SHARE_NAME_HEADER: &str = "x-oryn-name";
+const SHARE_MIME_HEADER: &str = "x-oryn-mime";
+
+/// 把页面给的一个文件暂存进壳的私有缓存目录，交回 token（见 [`crate::share_sheet`]）；不记名字与内容。
+/// 请求体是原始字节：桌面与 iOS 走自定义协议 IPC，到这里是 `InvokeBody::Raw`；Android 的 IPC 只有 postMessage，
+/// `Uint8Array` 被序列化成数字数组，到这里是 `InvokeBody::Json`。
+#[tauri::command]
+pub async fn host_share_stage(
+    request: tauri::ipc::Request<'_>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::share_sheet::StageOut> {
+    let decoded;
+    let bytes: &[u8] = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b,
+        tauri::ipc::InvokeBody::Json(v) => {
+            decoded = crate::share_sheet::json_bytes(v).ok_or("invalid_body")?;
+            &decoded
+        }
+    };
+    let header = |k: &str| {
+        request
+            .headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let name = crate::share_sheet::decode_name(header(SHARE_NAME_HEADER));
+    let token = d.share_out.stage(&name, header(SHARE_MIME_HEADER), bytes)?;
+    eventlog::log("share_sheet.stage", json!({ "size": bytes.len() }));
+    Ok(crate::share_sheet::StageOut { token })
+}
+
+/// 调起系统分享面板，交回 `shared` / `dismissed`。错误码：`invalid_url`、`invalid_file`、`empty`、`rate_limited`，
+/// 以及 `unsupported`（Linux 没有系统分享面板；原生调用失败），页面据此退到自绘菜单。
+/// 无论成败，这次调用都封住当前批：下一次 `host_share_stage` 先清空暂存目录。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn host_share_sheet(
+    app: AppHandle,
+    title: Option<String>,
+    text: Option<String>,
+    url: Option<String>,
+    files: Option<Vec<String>>,
+    anchor: Option<tauri_plugin_oryn_mobile::ShareSheetAnchor>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<&'static str> {
+    let args = d.share_out.take(crate::share_sheet::SheetRequest {
+        title,
+        text,
+        url,
+        files,
+        anchor,
+    })?;
+    if cfg!(target_os = "linux") {
+        eventlog::log("share_sheet.result", json!({ "result": "unsupported" }));
+        return Err("unsupported".into());
+    }
+    if !d.take_share_token() {
+        eventlog::log("share_sheet.result", json!({ "result": "rate_limited" }));
+        return Err("rate_limited".into());
+    }
+    eventlog::log(
+        "share_sheet.shown",
+        json!({
+            "platform": webview::host_platform(),
+            "files": args.files.len(),
+            "url": args.url.is_some(),
+            "text": args.text.is_some(),
+        }),
+    );
+    let result = share_native(&app, args).await;
+    eventlog::log(
+        "share_sheet.result",
+        json!({ "result": result.unwrap_or("unsupported") }),
+    );
+    result.ok_or_else(|| "unsupported".into())
+}
+
+/// 移动端经 oryn-mobile 插件。Android 的选择器不回报取消，启动成功即 `shared`；iOS 按
+/// `completionWithItemsHandler` 的 `completed` 回报。插件拒绝（路径不在暂存目录、没有 Activity）一律 `None`。
+#[cfg(mobile)]
+async fn share_native(
+    app: &AppHandle,
+    args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    use tauri_plugin_oryn_mobile::OrynMobileExt;
+    match app.oryn_mobile().share(&args).await {
+        Ok(r) if r.result == "dismissed" => Some("dismissed"),
+        Ok(_) => Some("shared"),
+        Err(_) => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn share_native(
+    app: &AppHandle,
+    args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    crate::share_mac::show(app, args).await
+}
+
+#[cfg(target_os = "windows")]
+async fn share_native(
+    app: &AppHandle,
+    args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    crate::share_win::show(app, args).await
+}
+
+/// Linux 没有标准的系统分享面板（没有 `org.freedesktop.portal.Share`）；`host_share_sheet` 在此之前已返回。
+#[cfg(target_os = "linux")]
+async fn share_native(
+    _app: &AppHandle,
+    _args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    None
 }
 
 #[cfg(all(test, desktop))]

@@ -19,6 +19,9 @@ fn main() {
             "host_check_update",
             "host_install_update",
             "host_change_server",
+            // 系统分享面板（M52）：全平台注册，Linux 报 unsupported
+            "host_share_stage",
+            "host_share_sheet",
             // 桌面自绘标题栏（无系统标题栏）：连接页（capabilities/launcher-desktop.json）与远程页面都可用
             "host_window",
             // 移动端（M7）：只在移动端注册，远程能力按平台给权限（webview::HOST_PERMISSIONS）
@@ -27,6 +30,11 @@ fn main() {
             "host_push_disable",
             "host_open_external",
             "host_share_ack",
+            // 分享进来（M52）：按池导入与落点同步；移动端 S2 起，桌面 S4 起（host_share_ack 同）
+            "host_share_import",
+            "host_intake_targets_set",
+            // Handoff（M52 S5）：全平台注册，iOS 与 macOS 之外空操作
+            "host_activity_set",
             "host_set_chrome",
             "host_open_notification_settings",
             "host_sync_assistant_avatar",

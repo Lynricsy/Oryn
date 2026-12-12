@@ -142,3 +142,15 @@ func TestStaticETagAndNotModified(t *testing.T) {
 		}
 	}
 }
+
+// M52：没被 Service Worker 接住的分享表单 303 到 /intake?lost=1，不缓存。
+func TestIntakeLost(t *testing.T) {
+	rec := httptest.NewRecorder()
+	IntakeLost().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/intake", strings.NewReader("title=x")))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/intake?lost=1" {
+		t.Fatalf("status %d, Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+}

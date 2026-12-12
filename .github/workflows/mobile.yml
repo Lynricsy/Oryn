@@ -13,7 +13,7 @@ name: mobile
 #   发布 Release 在 release.yml 的 `publish` 里，等服务端与桌面端也成功后才做。
 #   debug APK 只作为 workflow artifact（冒烟与下载调试用），从不上传到 Release：它可调试、允许明文流量，装错会泄露设备令牌。
 # - 签名 secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS，IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD /
-#   IOS_MOBILE_PROVISION / IOS_NSE_MOBILE_PROVISION）只存在 environment `mobile-release` 里，该 environment 的部署规则只允许 `v*` tag；
+#   IOS_MOBILE_PROVISION / IOS_NSE_MOBILE_PROVISION / IOS_SHARE_MOBILE_PROVISION）只存在 environment `mobile-release` 里，该 environment 的部署规则只允许 `v*` tag；
 #   只有声明了它的 `android-release` / `ios-release` 能取到这些值，PR / 手动 / 分支运行一律拿不到。
 # flavor 由 gradle 属性 `orynDistribution=foss|gms` 选择（`ORG_GRADLE_PROJECT_orynDistribution`）；gms 需要
 # `app/google-services.json`，由 secret ANDROID_GOOGLE_SERVICES_JSON 在构建前写入（没有该 secret 时跳过 gms）。
@@ -54,6 +54,13 @@ on:
       - "web/src/components/thread/RightPanel.tsx"
       - "web/src/pages/ThreadPage.tsx"
       - "web/public/webview-check.js"
+      # Android 冒烟（android-smoke.sh）驱动的分享进来：选择页、页面侧的分享状态与 mock 的落点列表
+      - "web/src/components/intake/**"
+      - "web/src/lib/intake.ts"
+      - "web/src/state/share-intake.ts"
+      - "web/src/api/intake-queries.ts"
+      - "web/src/components/layout/AppShell.tsx"
+      - "web/src/mock/**"
       - ".github/workflows/mobile.yml"
   workflow_dispatch:
     inputs:
@@ -359,14 +366,35 @@ jobs:
       ORYN_VERSION_CONFIG: '{"version":"${{ needs.prepare.outputs.version }}"}'
     steps: *android-steps
 
-  # 冒烟：模拟器里装 foss debug 包并启动，90 秒内事件日志出现 launcher.ready 即过
+  # 冒烟（web/src-tauri/ci/android-smoke.sh，断言与命令见脚本文件头）：模拟器里装 foss debug 包，冷启动到连接页（launcher.ready）；
+  # 再经 debug 包的 e2e 入口（缓存目录的 e2e-url）打开 runner 上 vite preview 提供的 mock Web UI（adb reverse），
+  # 经 WebView 远程调试在页面里调宿主命令（分享出去调起系统选择器），再以 am start 发 SEND / PROCESS_TEXT / 直达快捷方式（分享进来），
+  # 断言事件日志、页面 DOM、前台 Activity 与 dumpsys shortcut
   android-smoke:
     needs: [android, android-release]
     if: ${{ !cancelled() && (needs.android.result == 'success' || needs.android-release.result == 'success') }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+
+      - name: 安装 web 依赖
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      # mock 模式（浏览器内假 REST / WS）的 Web UI，由冒烟脚本在 runner 本机以 vite preview 提供
+      - name: 构建 mock Web UI
+        working-directory: web
+        run: VITE_MOCK=1 bunx vite build --outDir dist-e2e
+
       - name: 启用 KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -378,27 +406,13 @@ jobs:
           name: android-foss
           path: dist
 
-      - name: 写冒烟脚本
+      - name: 定位 x86_64 debug APK
         shell: bash
         run: |
-          cat > "$RUNNER_TEMP/smoke.sh" <<'SH'
           set -euo pipefail
-          apk=$(ls dist/*-x86_64-debug.apk | head -1)
-          adb install -r -g "$apk"
-          adb shell am start -W -n com.lynricsy.oryn/.MainActivity
-          for _ in $(seq 1 90); do
-            if adb shell run-as com.lynricsy.oryn cat cache/events.jsonl 2>/dev/null | grep -q '"launcher.ready"'; then
-              echo "smoke ok"
-              adb shell run-as com.lynricsy.oryn cat cache/events.jsonl
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::90 秒内没有 launcher.ready"
-          adb shell run-as com.lynricsy.oryn cat cache/events.jsonl || true
-          adb logcat -d | grep -iE 'oryn|FATAL EXCEPTION|panic' | tail -200 || true
-          exit 1
-          SH
+          apk=$(find dist -maxdepth 1 -name '*-x86_64-debug.apk' | sort | sed -n 1p)
+          [[ -n $apk ]] || { echo "::error::android-foss 产物里没有 x86_64 debug APK"; exit 1; }
+          echo "SMOKE_APK=$apk" >> "$GITHUB_ENV"
 
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -407,7 +421,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
-          script: bash "$RUNNER_TEMP/smoke.sh"
+          script: bash web/src-tauri/ci/android-smoke.sh "$SMOKE_APK" web/dist-e2e
 
   # iOS：PR / 手动 / 发布都跑。ios-build 不签名编译模拟器包、断言产物，把包和 mock Web UI 打成产物 ios-sim-build；
   # 五项模拟器检查（ios-sim 矩阵）各占一台 runner，互不共享模拟器状态，失败时「Re-run failed jobs」只重跑失败的那一项。
@@ -458,8 +472,8 @@ jobs:
         run: VITE_MOCK=1 bunx vite build --outDir dist-e2e
 
       # 自定义 XcodeGen 模板（tauri.conf.json 的 bundle.iOS.template = web/src-tauri/ios/project.yml）在 init 时多生成
-      # Notification Service Extension；ios-nse.sh 把它的版本号设成与主包一致（模拟器包不签名，没有描述文件）
-      - name: 生成 iOS 工程（未入库时）、装入 App 图标、权限与推送扩展版本
+      # Notification Service Extension 与分享扩展（M52）；ios-nse.sh / ios-share.sh 把它们的版本号设成与主包一致（模拟器包不签名，没有描述文件）
+      - name: 生成 iOS 工程（未入库时）、装入 App 图标、权限与扩展版本
         working-directory: web
         shell: bash
         env:
@@ -470,6 +484,7 @@ jobs:
           bash src-tauri/ci/ios-appicon.sh
           bash src-tauri/ci/ios-entitlements.sh
           bash src-tauri/ci/ios-nse.sh "$VERSION"
+          bash src-tauri/ci/ios-share.sh "$VERSION"
 
       # beforeBuildCommand 的 `tsc -b` 峰值约 3 GB，macOS 机器上 Node 按物理内存算出的默认堆上限不够（OOM，退出码 134）
       - name: 不签名编译模拟器包
@@ -497,9 +512,10 @@ jobs:
           import plistlib, sys
           with open(sys.argv[1], "rb") as f:
               types = plistlib.load(f).get("NSUserActivityTypes") or []
-          if "INSendMessageIntent" not in types:
-              print("::error::Info.plist 的 NSUserActivityTypes 缺 INSendMessageIntent（见 web/src-tauri/Info.ios.plist）", file=sys.stderr)
-              sys.exit(1)
+          for want in ("INSendMessageIntent", "com.lynricsy.oryn.view"):
+              if want not in types:
+                  print(f"::error::Info.plist 的 NSUserActivityTypes 缺 {want}（见 web/src-tauri/Info.ios.plist）", file=sys.stderr)
+                  sys.exit(1)
           PY
           bash web/src-tauri/ci/check-appicon.sh "$app/Assets.car" "iOS 模拟器包" "$plist"
           appex="$app/PlugIns/NotificationService.appex"
@@ -508,8 +524,46 @@ jobs:
           if [[ "$nse_bid" != "com.lynricsy.oryn.NotificationService" ]]; then echo "::error::NotificationService.appex 的包名是 ${nse_bid}"; exit 1; fi
           nse_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$appex/Info.plist" 2>/dev/null || true)
           if [[ -z "$nse_name" || "$nse_name" == *'$('* ]]; then echo "::error::NotificationService.appex 缺少有效的 CFBundleDisplayName（App Store Connect 90360）"; exit 1; fi
-          # 隐私清单（App Store Connect 对未声明的 required reason API 以 ITMS-91053 退回）：主包与扩展各一份，且是合法 plist
-          for manifest in "$app/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"; do
+          # 分享扩展（M52）：包名、显示名、扩展点、会话建议与激活规则（字典写法）；两个版本号与主包一致在 ios-release 的 IPA 上断言
+          share="$app/PlugIns/ShareExtension.appex"
+          [[ -d "$share" ]] || { echo "::error::包里没有 PlugIns/ShareExtension.appex（见 web/src-tauri/ios/project.yml）"; exit 1; }
+          python3 - "$share/Info.plist" "$plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              info = plistlib.load(f)
+          with open(sys.argv[2], "rb") as f:
+              main = plistlib.load(f)
+          def fail(msg):
+              print(f"::error::ShareExtension.appex {msg}", file=sys.stderr)
+              sys.exit(1)
+          if info.get("CFBundleIdentifier") != "com.lynricsy.oryn.share":
+              fail(f"的包名是 {info.get('CFBundleIdentifier')!r}，应为 com.lynricsy.oryn.share")
+          if info.get("CFBundleDisplayName") != "Oryn":
+              fail(f"的显示名是 {info.get('CFBundleDisplayName')!r}，应为 Oryn")
+          ext = info.get("NSExtension") or {}
+          if ext.get("NSExtensionPointIdentifier") != "com.apple.share-services":
+              fail(f"的扩展点是 {ext.get('NSExtensionPointIdentifier')!r}")
+          if not str(ext.get("NSExtensionPrincipalClass", "")).endswith(".ShareViewController"):
+              fail(f"的 NSExtensionPrincipalClass 是 {ext.get('NSExtensionPrincipalClass')!r}")
+          attrs = ext.get("NSExtensionAttributes") or {}
+          if "INSendMessageIntent" not in (attrs.get("IntentsSupported") or []):
+              fail("的 IntentsSupported 缺 INSendMessageIntent（分享面板的会话建议行）")
+          rule = attrs.get("NSExtensionActivationRule")
+          want = {
+              "NSExtensionActivationSupportsText": True,
+              "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+              "NSExtensionActivationSupportsImageWithMaxCount": 20,
+              "NSExtensionActivationSupportsMovieWithMaxCount": 20,
+              "NSExtensionActivationSupportsFileWithMaxCount": 20,
+          }
+          if not isinstance(rule, dict) or any(rule.get(k) != v for k, v in want.items()):
+              fail(f"的激活规则不是约定的字典：{rule!r}")
+          PY
+          for lproj in en zh-Hans; do
+            plutil -lint "$share/$lproj.lproj/Localizable.strings" || { echo "::error::ShareExtension.appex 缺 ${lproj}.lproj/Localizable.strings"; exit 1; }
+          done
+          # 隐私清单（App Store Connect 对未声明的 required reason API 以 ITMS-91053 退回）：主包与两个扩展各一份，且是合法 plist
+          for manifest in "$app/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy" "$share/PrivacyInfo.xcprivacy"; do
             [[ -f "$manifest" ]] || { echo "::error::包里没有 ${manifest#"$app"/}（见 web/src-tauri/ios/project.yml 与 docs/mobile.md「隐私清单」）"; exit 1; }
             plutil -lint "$manifest" || { echo "::error::${manifest#"$app"/} 不是合法的 plist"; exit 1; }
           done
@@ -561,8 +615,9 @@ jobs:
             timeout: 105
           - check: duo
             timeout: 45
+          # 新建模拟器的第 1 轮最多等授权框 16 分钟（240 × 4 秒，见 PushE2ETests.swift）
           - check: push
-            timeout: 60
+            timeout: 90
           - check: push-unit
             timeout: 30
     steps:
@@ -686,7 +741,7 @@ jobs:
 
   # 发版：以 Apple Distribution 证书 + App Store Connect 描述文件手动签名，导出 app-store-connect 的 IPA 并上传 TestFlight。
   # IPA 不上传到 Release：它只能经 TestFlight / App Store 安装。签名 secrets（IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD /
-  # IOS_MOBILE_PROVISION，以及 Notification Service Extension 的描述文件 IOS_NSE_MOBILE_PROVISION）只放在 environment mobile-release；
+  # IOS_MOBILE_PROVISION，以及 Notification Service Extension 与分享扩展的描述文件 IOS_NSE_MOBILE_PROVISION / IOS_SHARE_MOBILE_PROVISION）只放在 environment mobile-release；
   # 上传用的 App Store Connect API 密钥与 desktop.yml 公证共用
   # 仓库级 APPLE_API_ISSUER / APPLE_API_KEY / APPLE_API_KEY_P8。Team ID 写在 tauri.conf.json 的 bundle.iOS.developmentTeam。
   # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以等 ios-build（编译、产物与隐私清单断言）与 ios-sim 五项模拟器检查全部通过再签名上传。
@@ -712,12 +767,12 @@ jobs:
       - name: 检查签名与上传凭据
         shell: bash
         env:
-          HAS_SIGN: ${{ secrets.IOS_CERTIFICATE != '' && secrets.IOS_CERTIFICATE_PASSWORD != '' && secrets.IOS_MOBILE_PROVISION != '' && secrets.IOS_NSE_MOBILE_PROVISION != '' }}
+          HAS_SIGN: ${{ secrets.IOS_CERTIFICATE != '' && secrets.IOS_CERTIFICATE_PASSWORD != '' && secrets.IOS_MOBILE_PROVISION != '' && secrets.IOS_NSE_MOBILE_PROVISION != '' && secrets.IOS_SHARE_MOBILE_PROVISION != '' }}
           HAS_API: ${{ secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_P8 != '' }}
         run: |
           set -euo pipefail
           if [[ "$HAS_SIGN" != "true" ]]; then
-            echo "::error::发布 iOS 需要 environment mobile-release 里的 IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD / IOS_MOBILE_PROVISION / IOS_NSE_MOBILE_PROVISION（推送扩展的描述文件，见 docs/mobile.md 附录 A）"
+            echo "::error::发布 iOS 需要 environment mobile-release 里的 IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD / IOS_MOBILE_PROVISION / IOS_NSE_MOBILE_PROVISION（推送扩展的描述文件）/ IOS_SHARE_MOBILE_PROVISION（分享扩展的描述文件），见 docs/mobile.md 附录 A"
             exit 1
           fi
           if [[ "$HAS_API" != "true" ]]; then
@@ -776,6 +831,17 @@ jobs:
           bash src-tauri/ci/ios-nse.sh "$VERSION" "$build"
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
+      # 分享扩展（M52）同样：两个版本号与主包相同，以 IOS_SHARE_MOBILE_PROVISION 手动签名（ios-share.sh 先核对描述文件的 App Group 与钥匙串组；
+      # secret 只进这一步）。
+      - name: 分享扩展的版本号与签名
+        working-directory: web
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUMBER: ${{ steps.nse.outputs.build }}
+          IOS_SHARE_MOBILE_PROVISION: ${{ secrets.IOS_SHARE_MOBILE_PROVISION }}
+        run: bash src-tauri/ci/ios-share.sh "$VERSION" "$BUILD_NUMBER"
+
       # tauri 从 IOS_* 建临时钥匙串并装主包的描述文件（只同步名字含 _iOS 的 target）。
       - name: 签名构建 IPA（app-store-connect）
         working-directory: web
@@ -816,9 +882,10 @@ jobs:
           import plistlib, sys
           with open(sys.argv[1], "rb") as f:
               types = plistlib.load(f).get("NSUserActivityTypes") or []
-          if "INSendMessageIntent" not in types:
-              print("::error::Info.plist 的 NSUserActivityTypes 缺 INSendMessageIntent（见 web/src-tauri/Info.ios.plist）", file=sys.stderr)
-              sys.exit(1)
+          for want in ("INSendMessageIntent", "com.lynricsy.oryn.view"):
+              if want not in types:
+                  print(f"::error::Info.plist 的 NSUserActivityTypes 缺 {want}（见 web/src-tauri/Info.ios.plist）", file=sys.stderr)
+                  sys.exit(1)
           PY
           signer=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
           if [[ "$signer" != Apple\ Distribution:* && "$signer" != iPhone\ Distribution:* ]]; then
@@ -839,12 +906,26 @@ jobs:
             echo "::error::NotificationService.appex 的版本 ${nse_ver} / ${nse_build} 与主包 ${ver} / ${build} 不一致（App Store Connect 会退回）"
             exit 1
           fi
-          for manifest in "$app/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"; do
+          share="$app/PlugIns/ShareExtension.appex"
+          [[ -d "$share" ]] || { echo "::error::IPA 里没有 PlugIns/ShareExtension.appex"; exit 1; }
+          share_plist="$share/Info.plist"
+          share_bid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$share_plist")
+          share_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$share_plist" 2>/dev/null || true)
+          share_ver=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$share_plist")
+          share_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$share_plist")
+          if [[ "$share_bid" != "com.lynricsy.oryn.share" ]]; then echo "::error::ShareExtension.appex 的包名是 ${share_bid}"; exit 1; fi
+          if [[ "$share_name" != "Oryn" ]]; then echo "::error::ShareExtension.appex 的显示名是「${share_name}」，应为 Oryn"; exit 1; fi
+          if [[ "$share_ver" != "$ver" || "$share_build" != "$build" ]]; then
+            echo "::error::ShareExtension.appex 的版本 ${share_ver} / ${share_build} 与主包 ${ver} / ${build} 不一致（App Store Connect 会退回）"
+            exit 1
+          fi
+          for manifest in "$app/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy" "$share/PrivacyInfo.xcprivacy"; do
             [[ -f "$manifest" ]] || { echo "::error::IPA 里没有 ${manifest#"$app"/}（见 web/src-tauri/ios/project.yml 与 docs/mobile.md「隐私清单」）"; exit 1; }
             plutil -lint "$manifest" || { echo "::error::${manifest#"$app"/} 不是合法的 plist"; exit 1; }
           done
           nse_ent_xml=$(codesign -d --entitlements - --xml "$appex" 2>/dev/null)
-          python3 - "$ent_xml" "$nse_ent_xml" <<'PY'
+          share_ent_xml=$(codesign -d --entitlements - --xml "$share" 2>/dev/null)
+          python3 - "$ent_xml" "$nse_ent_xml" "$share_ent_xml" <<'PY'
           import plistlib, sys
           def load(raw, what):
               raw = raw.encode("utf-8")
@@ -854,6 +935,7 @@ jobs:
               return plistlib.loads(raw)
           ent = load(sys.argv[1], "主包")
           nse = load(sys.argv[2], " NotificationService.appex ")
+          share = load(sys.argv[3], " ShareExtension.appex ")
           key = "com.apple.developer.usernotifications.communication"
           if ent.get(key) is not True:
               print(f"::error::IPA 签名缺少 {key}=true（请确认 ios-entitlements.sh 已执行且 IOS_MOBILE_PROVISION 已启用 Communication Notifications）", file=sys.stderr)
@@ -864,6 +946,20 @@ jobs:
           groups = nse.get("keychain-access-groups") or []
           if not any(g.endswith(".com.lynricsy.oryn.push") for g in groups):
               print(f"::error::NotificationService.appex 的 keychain-access-groups 缺 <Team ID>.com.lynricsy.oryn.push：{groups}", file=sys.stderr)
+              sys.exit(1)
+          # 分享扩展（M52）：主包与扩展都签进了同一个 App Group；扩展能读主包默认钥匙串组里的设备令牌
+          app_group = "group.com.lynricsy.oryn"
+          for what, e, hint in (("主包", ent, "IOS_MOBILE_PROVISION"), ("ShareExtension.appex", share, "IOS_SHARE_MOBILE_PROVISION")):
+              if app_group not in (e.get("com.apple.security.application-groups") or []):
+                  print(f"::error::{what}的签名缺 App Group {app_group}（请确认 {hint} 已启用 App Groups 并重新导出）：{e.get('com.apple.security.application-groups')}", file=sys.stderr)
+                  sys.exit(1)
+          main_groups = ent.get("keychain-access-groups") or []
+          share_groups = share.get("keychain-access-groups") or []
+          if not main_groups or not main_groups[0].endswith(".com.lynricsy.oryn"):
+              print(f"::error::主包 keychain-access-groups 的第一项（设备令牌所在的默认组）应为 <Team ID>.com.lynricsy.oryn：{main_groups}", file=sys.stderr)
+              sys.exit(1)
+          if main_groups[0] not in share_groups:
+              print(f"::error::ShareExtension.appex 的 keychain-access-groups 缺 {main_groups[0]}（读不到设备令牌）：{share_groups}", file=sys.stderr)
               sys.exit(1)
           PY
           bash web/src-tauri/ci/check-appicon.sh "$app/Assets.car" "iOS IPA" "$plist"
