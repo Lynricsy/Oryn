@@ -407,8 +407,11 @@ type thread struct {
 	unread               bool
 	leaf                 *string
 	lastSeq              int64
-	resetting            map[string]bool
-	ignored              map[string]bool // fork_from 产物：移出前被 tail 到的文件，丢弃
+	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
+	trailUntil int64
+	trailSeqs  []int64
+	resetting  map[string]bool
+	ignored    map[string]bool // fork_from 产物：移出前被 tail 到的文件，丢弃
 	// forking > 0 时有 fork_from 在途：其间新出现的主会话文件暂存在 held，不入库（见 onAppend / endForkLocked）。
 	forking  int
 	held     map[string][]apigen.LinkCtlEntriesAppendParams

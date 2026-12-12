@@ -638,42 +638,9 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 	var snap threads.Snapshot
 	var mine *sub
 	var subCtx context.Context
-	var tailErr error
-	after := afterSeq
-	err := h.svc.Subscribe(c.ctx, threadID, func(s threads.Snapshot) {
-		if (clientRev != nil && *clientRev != s.TranscriptRev) || (clientRev == nil && afterSeq > 0 && s.TranscriptRev > 0) {
-			s.FullReplay, after = true, 0
-		}
-		if tail > 0 && after > 0 && s.LastSeq-after > int64(tail) {
-			// seq 递增但可能因删除留下空洞：跨度不超过 tail 时条目必不足 tail 条，不必查库；否则看最新第 tail+1 条
-			// 是否落在游标之后（其 seq = TailStart(tail+1)+1；不足 tail+1 条时 TailStart 为 0，必不触发）
-			start, err := h.svc.TailStart(c.ctx, threadID, tail+1)
-			if err != nil {
-				tailErr = err
-				return
-			}
-			if start >= after {
-				s.FullReplay, after = true, 0
-			}
-		}
-		if tail > 0 && after == 0 {
-			start, err := h.svc.TailStart(c.ctx, threadID, tail)
-			if err != nil {
-				tailErr = err
-				return
-			}
-			s.WindowStart, after = start, start
-			if start > 0 {
-				// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
-				trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
-				if err != nil {
-					tailErr = err
-					return
-				}
-				s.WindowTrail = trail
-			}
-		}
-		snap = s
+	var after int64
+	err := h.svc.SubscribeWindow(c.ctx, threadID, afterSeq, clientRev, tail, func(s threads.Snapshot, cursor int64) {
+		snap, after = s, cursor
 		var subCancel context.CancelFunc
 		if after < s.LastSeq {
 			subCtx, subCancel = context.WithCancel(c.ctx)
@@ -697,9 +664,6 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		h.mu.Unlock()
 		c.sendReplay(s)
 	})
-	if err == nil {
-		err = tailErr
-	}
 	if err != nil {
 		if mine != nil && mine.cancel != nil {
 			mine.cancel()

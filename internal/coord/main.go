@@ -248,12 +248,7 @@ func (s *Service) mainBriefMessages(ctx context.Context, th db.Thread) ([]db.Ent
 	if err != nil {
 		return nil, err
 	}
-	var seqs []int64
-	for _, e := range transcript.ActiveBranch(heads, th.LeafEntryID) {
-		if e.Type == "message" {
-			seqs = append(seqs, e.Seq)
-		}
-	}
+	seqs := transcript.BranchSeqs(heads, th.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" })
 	if len(seqs) > mainBriefScan {
 		seqs = seqs[len(seqs)-mainBriefScan:]
 	}

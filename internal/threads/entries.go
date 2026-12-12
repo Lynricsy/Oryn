@@ -284,6 +284,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if err != nil {
 		return apigen.LinkCtlEntriesAppendResult{}, err
 	}
+	// 同一 ID 可原位覆盖父链、类型或正文，不能只靠 lastSeq / transcriptRev 判新旧。
+	if main && len(parsed) > 0 {
+		t.trailSeqs = nil
+	}
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
 	}
@@ -459,6 +463,7 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 // 调用方持有 t.mu。
 func (s *Service) announceTranscriptLocked(ctx context.Context, t *thread, leaf *string, rev int64) {
 	leafChanged := !eqPtr(leaf, t.leaf)
+	t.trailSeqs = nil
 	t.leaf, t.transcriptRev = leaf, rev
 	s.out().TranscriptReset(t.id, rev)
 	if leafChanged {
@@ -496,6 +501,7 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 		}
 		slog.Warn("threads: 切换分支后递增转录版本失败", "thread", t.id, "err", err)
 	}
+	t.trailSeqs = nil
 	t.leaf = leaf
 	if err := s.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
 		slog.Warn("threads: 写入叶子失败", "thread", t.id, "err", err)

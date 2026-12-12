@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -44,62 +44,76 @@ func isSynthetic(id string) bool { return strings.HasPrefix(id, "__") }
 // 合成 id 的条目与子 agent 文件不在结果里；遇到环或断链即停止回溯。
 // 只用到 Seq / File / EntryID / ParentID 与各文件最后一条的 Payload（其余 Payload 可为空），输入应按 seq 升序。
 func ActiveBranch(entries []Entry, leaf *string) []Entry {
-	type fileEntries struct {
-		first int64
-		byID  map[string]Entry
-		last  string
+	path := branchPath(entries, leaf, nil)
+	if len(path) == 0 {
+		return nil
 	}
-	files := map[string]*fileEntries{}
-	for _, e := range entries {
+	out := make([]Entry, len(path))
+	for i, e := range path {
+		out[i] = *e
+	}
+	return out
+}
+
+// BranchSeqs 只取活动分支上的序号。keep 只影响输出，不剪断中间的消息或改变文件和叶子的选择。
+func BranchSeqs(entries []Entry, leaf *string, keep func(*Entry) bool) []int64 {
+	path := branchPath(entries, leaf, keep)
+	seqs := make([]int64, len(path))
+	for i, e := range path {
+		seqs[i] = e.Seq
+	}
+	return seqs
+}
+
+func branchPath(entries []Entry, leaf *string, keep func(*Entry) bool) []*Entry {
+	type fileEntries struct {
+		byID map[string]*Entry
+		last *Entry
+	}
+	files := make(map[string]*fileEntries)
+	var ordered []*fileEntries
+	for i := range entries {
+		e := &entries[i]
 		if !IsMainFile(e.File) || isSynthetic(e.EntryID) {
 			continue
 		}
 		f := files[e.File]
 		if f == nil {
-			f = &fileEntries{first: e.Seq, byID: map[string]Entry{}}
+			f = &fileEntries{byID: make(map[string]*Entry)}
 			files[e.File] = f
+			ordered = append(ordered, f)
 		}
 		f.byID[e.EntryID] = e
-		f.last = e.EntryID
+		f.last = e
 	}
-	names := make([]string, 0, len(files))
-	for n := range files {
-		names = append(names, n)
-	}
-	sort.Slice(names, func(i, j int) bool { return files[names[i]].first < files[names[j]].first })
-	empty := leaf != nil && *leaf == ""
-	var out []Entry
-	for i, n := range names {
-		f := files[n]
-		if empty && i == len(names)-1 {
+	var out []*Entry
+	for i, f := range ordered {
+		if leaf != nil && *leaf == "" && i == len(ordered)-1 {
 			break
 		}
-		start := f.last
-		if to, off := offBranchLeaf(f.byID[f.last].Payload); off {
+		start := f.last.EntryID
+		if leaf != nil && f.byID[*leaf] != nil {
+			start = *leaf
+		} else if to, off := offBranchLeaf(f.last.Payload); off {
 			start = to
 		}
-		if leaf != nil {
-			if _, ok := f.byID[*leaf]; ok {
-				start = *leaf
-			}
-		}
-		var chain []Entry
-		seen := map[string]bool{}
-		for id := start; id != "" && !seen[id]; {
-			e, ok := f.byID[id]
-			if !ok {
+		// 每个文件只回溯一次。取走节点兼作环检测，不再复制整条链、另建 visited 表。
+		begin := len(out)
+		for id := start; id != ""; {
+			e := f.byID[id]
+			if e == nil {
 				break
 			}
-			seen[id] = true
-			chain = append(chain, e)
+			delete(f.byID, id)
+			if keep == nil || keep(e) {
+				out = append(out, e)
+			}
 			if e.ParentID == nil {
 				break
 			}
 			id = *e.ParentID
 		}
-		for i := len(chain) - 1; i >= 0; i-- {
-			out = append(out, chain[i])
-		}
+		slices.Reverse(out[begin:])
 	}
 	return out
 }

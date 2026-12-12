@@ -138,3 +138,25 @@ func TestEntryPagesDuringWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []Entry{}, rows)
 }
+
+// 原位改写末条的父指针不改变叶子、序号或转录版本；重复打开必须沿新父链取来源。
+func TestWindowTrailAfterSameSeqRewrite(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	const a = `{"type":"model_change","id":"a","modelId":"A"}`
+	const b = `{"type":"model_change","id":"b","modelId":"B"}`
+	_, end := f.appendLines(th, orb, "main.jsonl", 0, a, b, msgLine("u", "a", "user", 3))
+	check := func(want string) {
+		t.Helper()
+		require.NoError(t, f.s.SubscribeWindow(f.ctx, th.id, 0, nil, 1, func(s Snapshot, after int64) {
+			require.EqualValues(t, 2, after)
+			require.Len(t, s.WindowTrail, 1)
+			require.Equal(t, want, s.WindowTrail[0].EntryID)
+		}))
+	}
+	check("a")
+	check("a")
+	f.appendLines(th, orb, "main.jsonl", end, msgLine("u", "b", "user", 3))
+	check("b")
+}

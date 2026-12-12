@@ -1096,6 +1096,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	t.queue = nil
 	// 在途的 startAgent 据此不再发 agent.start，迟到的成功应答补发 agent.stop（见 thread.deleting）
 	t.deleting = true
+	t.trailSeqs = nil
 	t.mu.Unlock()
 	s.dropThreadKey(id) // M21：runner 线程的 SSH 公钥随线程删除失效
 	if ctl, ok := s.orbs.Ctl(orbID); ok && orbID != "" {
@@ -1313,19 +1314,14 @@ func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Ent
 	if err != nil {
 		return nil, err
 	}
-	branchLinks := transcript.ActiveBranch(links, row.LeafEntryID)
-	if len(branchLinks) == 0 {
+	seqs := transcript.BranchSeqs(links, row.LeafEntryID, nil)
+	if len(seqs) == 0 {
 		return nil, nil
 	}
-	bySeq := make(map[int64]transcript.Entry, len(branchLinks))
-	seqs := make([]int64, 0, min(len(branchLinks), activeBranchPage))
-	for i := 0; i < len(branchLinks); i += activeBranchPage {
-		end := min(i+activeBranchPage, len(branchLinks))
-		seqs = seqs[:0]
-		for _, e := range branchLinks[i:end] {
-			seqs = append(seqs, e.Seq)
-		}
-		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: id, Seqs: seqs})
+	bySeq := make(map[int64]transcript.Entry, len(seqs))
+	for i := 0; i < len(seqs); i += activeBranchPage {
+		end := min(i+activeBranchPage, len(seqs))
+		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: id, Seqs: seqs[i:end]})
 		if err != nil {
 			return nil, err
 		}
@@ -1333,9 +1329,9 @@ func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Ent
 			bySeq[e.Seq] = transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 		}
 	}
-	out := make([]transcript.Entry, 0, len(branchLinks))
-	for _, e := range branchLinks {
-		if full, ok := bySeq[e.Seq]; ok {
+	out := make([]transcript.Entry, 0, len(seqs))
+	for _, seq := range seqs {
+		if full, ok := bySeq[seq]; ok {
 			out = append(out, full)
 		}
 	}
@@ -1360,39 +1356,42 @@ func (s *Service) TailStart(ctx context.Context, id string, n int) (int64, error
 	return s.st.Reader().GetTailStartSeq(ctx, db.GetTailStartSeqParams{ThreadID: id, N: int64(n)})
 }
 
-// WindowTrail 返回活动分支上 seq ≤ until 的来源轨迹条目（model_change 与合法的模型来源记录，按分支顺序；payload 完整，
-// 不带 ts）。带 tail 订阅时窗口之前的条目不补发，客户端沿它们走到窗口起点，作为回合头 role 判定的轨迹初值
-// （docs/protocol.md「M9.6：模型选择来源」）。leaf 同快照的 leafEntryId。只查库、不取线程锁（hub 在 Subscribe 的回调里调用它）。
-func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf *string) ([]Entry, error) {
-	if until <= 0 {
-		return nil, nil
-	}
-	srcs, err := s.st.Reader().ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: id, UntilSeq: until})
+// windowTrailLocked 取窗口前活动分支上的来源轨迹，作为首个可见回合的角色判定初值（M9.6）。
+// 持有 t.mu。每次都从稀疏索引读原始来源；同一窗口重复打开可跳过完整父链读取与回溯。
+func (s *Service) windowTrailLocked(ctx context.Context, t *thread, until int64) ([]Entry, error) {
+	srcs, err := s.st.Reader().ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: t.id, UntilSeq: until})
 	if err != nil || len(srcs) == 0 {
 		return nil, err
 	}
-	payloads := make(map[int64][]byte, len(srcs))
-	for _, r := range srcs {
-		payloads[r.Seq] = r.Payload
+	bySeq := make(map[int64]*db.ListModelSourceEntriesRow, len(srcs))
+	for i := range srcs {
+		bySeq[srcs[i].Seq] = &srcs[i]
 	}
-	// 活动分支要按全部条目定（叶子在窗口里），再截到 until
-	heads, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
-	if err != nil {
-		return nil, err
+	seqs := t.trailSeqs
+	if seqs == nil || t.trailUntil != until {
+		// 叶子可能在窗口里，先沿完整父链走，再仅保留窗口前的来源。
+		heads, err := s.st.MainBranchLinks(ctx, t.id, math.MaxInt64)
+		if err != nil {
+			return nil, err
+		}
+		seqs = transcript.BranchSeqs(heads, t.leaf, func(e *transcript.Entry) bool {
+			return (e.Type == "model_change" || e.Type == "custom") && bySeq[e.Seq] != nil
+		})
+		// 每线程最多保留 2 KiB 序号；删除期间历史可能在锁外分批缩短，不得回填。
+		if !t.deleting && len(seqs) <= 256 {
+			t.trailUntil, t.trailSeqs = until, seqs
+		}
 	}
 	var out []Entry
-	for _, e := range transcript.ActiveBranch(heads, leaf) {
-		p, ok := payloads[e.Seq]
-		if !ok || e.Seq > until {
-			continue
-		}
-		e.Payload = p
+	for _, seq := range seqs {
+		r := bySeq[seq]
+		e := transcript.Entry{Seq: seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, Payload: r.Payload}
 		if e.Type == "custom" {
 			if _, ok := transcript.ParseModelSource(e); !ok {
 				continue
 			}
 		}
-		out = append(out, Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, Payload: p})
+		out = append(out, Entry{Seq: seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, Payload: e.Payload})
 	}
 	return out, nil
 }
@@ -1429,7 +1428,7 @@ type Snapshot struct {
 	FullReplay    bool  `json:"fullReplay"`
 	// WindowStart 是带 tail 订阅时的补发窗口起点（M19）：只补发 seq > WindowStart 的条目；0 = 没有开窗。
 	WindowStart int64 `json:"windowStart,omitempty"`
-	// WindowTrail 是开窗时窗口之前活动分支上的来源轨迹条目（见 WindowTrail）；没有开窗或没有这类条目时省略。
+	// WindowTrail 是开窗时窗口之前活动分支上的来源轨迹条目；没有开窗或没有这类条目时省略。
 	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
@@ -1453,6 +1452,47 @@ type AgentSnapshot struct {
 // TH2-13：将相对较重的只读 DB 元数据加载（线程摘要与 orb 详情）移出 t.mu.Lock()，
 // 仅在锁内截取内存态实时字段并调用 fn，大幅缩短流式输出期间的线程锁争用。
 func (s *Service) Subscribe(ctx context.Context, id string, fn func(Snapshot)) error {
+	return s.subscribe(ctx, id, func(snap Snapshot, _ *thread) error {
+		fn(snap)
+		return nil
+	})
+}
+
+// SubscribeWindow 在快照锁内确定私有订阅的回放范围。fn 的第二个参数是实际补发游标。
+func (s *Service) SubscribeWindow(ctx context.Context, id string, after int64, rev *int64, tail int, fn func(Snapshot, int64)) error {
+	return s.subscribe(ctx, id, func(snap Snapshot, t *thread) error {
+		if (rev != nil && *rev != snap.TranscriptRev) || (rev == nil && after > 0 && snap.TranscriptRev > 0) {
+			snap.FullReplay, after = true, 0
+		}
+		if tail > 0 && after > 0 && snap.LastSeq-after > int64(tail) {
+			// 删除会留下空洞，跨度过大时按最新第 tail+1 条判断实际缺口。
+			start, err := s.TailStart(ctx, id, tail+1)
+			if err != nil {
+				return err
+			}
+			if start >= after {
+				snap.FullReplay, after = true, 0
+			}
+		}
+		if tail > 0 && after == 0 && snap.LastSeq > int64(tail) {
+			start, err := s.TailStart(ctx, id, tail)
+			if err != nil {
+				return err
+			}
+			snap.WindowStart, after = start, start
+			if start > 0 {
+				snap.WindowTrail, err = s.windowTrailLocked(ctx, t, start)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		fn(snap, after)
+		return nil
+	})
+}
+
+func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *thread) error) error {
 	t, err := s.get(ctx, id)
 	if err != nil {
 		return err
@@ -1503,8 +1543,7 @@ func (s *Service) Subscribe(ctx context.Context, id string, fn func(Snapshot)) e
 		PendingUI:          nonNilFrames(l.PendingUI()), DisplayUI: nonNilFrames(l.DisplayUI()),
 		Subagents: nonNilFrames(l.Subagents()), Live: nonNilFrames(l.LiveFrames()),
 	}
-	fn(snap)
-	return nil
+	return fn(snap, t)
 }
 
 func nonNilFrames(f []json.RawMessage) []json.RawMessage {
