@@ -33,16 +33,19 @@ final class PushE2ETests: E2ECase {
     var tapped = false
     let expectAlert = env["E2E_ALERT"] == "1"
     _ = poll(timeout: expectAlert ? 240 : 30) {
+      var target: XCUIElement?
       tolerateBusy {
         for alert in [springboard.alerts.firstMatch, app.alerts.firstMatch] where alert.exists {
           let button = alert.buttons.matching(allow).firstMatch
           if button.exists && button.isHittable {
-            button.tap()
-            tapped = true
+            target = button
             return
           }
         }
       }
+      guard let target else { return false }
+      // tap 在合成触摸前还会取一次快照找按钮：这一步主线程忙被吞掉时点击没有发生，不算点过，下一次接着找
+      tapped = !tolerateBusy { target.tap() }
       return tapped
     }
     if expectAlert && !tapped {
@@ -59,11 +62,19 @@ final class PushE2ETests: E2ECase {
   }
 
   /// 跑一段 XCUITest 查询；其中「主线程忙、取不到快照」的失败记为预期内的失败（非严格：没发生也不算错）。
+  /// 返回这段里是否出现过这种失败。
   @MainActor
-  private func tolerateBusy(_ body: () -> Void) {
+  @discardableResult
+  private func tolerateBusy(_ body: () -> Void) -> Bool {
+    var busy = false
     let options = XCTExpectedFailure.Options()
     options.isStrict = false
-    options.issueMatcher = { $0.compactDescription.contains("main thread busy") }
+    options.issueMatcher = { issue in
+      guard issue.compactDescription.contains("main thread busy") else { return false }
+      busy = true
+      return true
+    }
     XCTExpectFailure("XCUITest 取快照时主线程忙", options: options, failingBlock: body)
+    return busy
   }
 }
