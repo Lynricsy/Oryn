@@ -1433,6 +1433,20 @@ describe("行测高不逐行强制布局", () => {
 			(r) => r.dataset.entryId,
 		);
 
+	it("切回已有缓存的长线程：首屏直接贴底，下一帧补挂上方行不改变阅读位置", async () => {
+		const { tree } = setup();
+		render(tree(range(1, 200)));
+		const el = screen.getByTestId("transcript");
+		const rows = rowsInDom(el);
+		expect(rows).toContain("E200");
+		expect(rows.length).toBeGreaterThanOrEqual(4);
+		expect(rows.length).toBeLessThanOrEqual(5);
+		expect(el.scrollHeight - el.scrollTop).toBe(600);
+		await waitFor(() => expect(rowsInDom(el)).toContain("E194"));
+		expect(rowsInDom(el)).toContain("E200");
+		expect(el.scrollHeight - el.scrollTop).toBe(600);
+	});
+
 	it("打开线程（F15-02）：首轮条目到达时只挂视口内的行（一并测高、强制布局常数次、直接挂底部），overscan 行下一帧再挂", async () => {
 		const { model, tree } = setup();
 		// 线程页先挂上空转录，补发的条目随后整批到达

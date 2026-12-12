@@ -270,14 +270,14 @@ export function AppShell(): ReactNode {
 	const location = useLocation();
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
-	const sidebarOpen = useUi((s) => s.sidebarOpen);
-	// 列侧栏（expanded / medium）是否展开；双段走下面的抽屉，compact 走下沉侧栏
-	const shown = useSidebarShown();
 	const conn = useConnection((s) => s.status);
 	// 双段（折叠屏半开）：线程页占两段，侧栏退成悬浮抽屉；手机（compact）是下沉式侧栏
 	const segments = useViewportSegments();
 	const drawerMode = segments !== null;
 	const sink = bp === "compact" && !drawerMode;
+	// 下沉模式只有 SinkLayout 负责开合，壳和 Outlet 不应随卡片一起重渲染。
+	const sidebarOpen = useUi((s) => drawerMode && s.sidebarOpen);
+	const shown = useSidebarShown(!sink);
 	// iPhone Duo 竖栏（合上的外屏、横放的内屏）：分区底栏竖排在系统给的一侧
 	const rail = useRail() !== null;
 	useGlobalShortcuts();

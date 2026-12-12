@@ -30,6 +30,7 @@ import { type Artifact, useThreadArtifacts } from "../../api/artifact-queries";
 import {
 	nativeItems,
 	useNativeHeaderActive,
+	useNativeHeaderAvailable,
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../../lib/native-header";
@@ -452,11 +453,13 @@ export function ThreadTabStrip({
 				'[role="tab"][aria-selected="true"]',
 			);
 			if (!el) return;
-			plate.style.transitionDuration = animate ? "" : "0ms";
-			plate.style.left = `${el.offsetLeft}px`;
-			plate.style.width = `${el.offsetWidth}px`;
-			plate.style.opacity = "1";
+			const left = el.offsetLeft;
+			const width = el.offsetWidth;
 			if (animate) el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+			plate.style.transitionDuration = animate ? "" : "0ms";
+			plate.style.translate = `${left}px`;
+			plate.style.width = `${width}px`;
+			plate.style.opacity = "1";
 		};
 		place(placed.current);
 		placed.current = true;
@@ -487,7 +490,7 @@ export function ThreadTabStrip({
 			<span
 				ref={plateRef}
 				aria-hidden
-				className="absolute top-1 left-0 h-7 rounded-full bg-hover opacity-0 shadow-xs ring-1 ring-border transition-[left,width] duration-200 ease-out"
+				className="absolute top-1 left-0 h-7 rounded-full bg-hover opacity-0 shadow-xs ring-1 ring-border transition-[translate,width] duration-200 ease-out"
 			/>
 			{tabs.map((id) => (
 				<button
@@ -535,7 +538,8 @@ export function ThreadViewMenu({
 	const { t } = useTranslation();
 	const dots = useTabDots(threadId, tabs, shown);
 	const slotRef = useRef<HTMLButtonElement>(null);
-	const frame = useSlotFrame(slotRef, round);
+	const nativeOn = useNativeHeaderAvailable();
+	const frame = useSlotFrame(slotRef, round && nativeOn);
 	const rail = useRail() !== null && round;
 	const native = useNativeHeaderActive() && round && !rail;
 	const pending = tabs.find((id) => id !== shown && dots[id]);
@@ -749,7 +753,7 @@ export const RightPanel = memo(function RightPanel({
 			</div>
 			<div className="min-h-0 flex-1">
 				{shown === "info" ? (
-					<InfoPanel threadId={threadId} />
+					<InfoPanel threadId={threadId} compact={viewMenu} />
 				) : (
 					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
 					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位

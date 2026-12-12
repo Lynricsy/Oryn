@@ -13,14 +13,15 @@ export interface TitleCard {
 }
 
 const CARD = /^(\S+) ([A-Z0-9]{1,6}): (\S.*)$/su;
+let graphemes: Intl.Segmenter | undefined;
 
 function isSingleGlyph(s: string): boolean {
 	// ASCII 开头的不是图标（如「Fix BUG: x」）
 	if (/^[\x20-\x7e]/.test(s)) return false;
 	if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
-		const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+		graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
 		let n = 0;
-		for (const _ of seg.segment(s)) if (++n > 1) return false;
+		for (const _ of graphemes.segment(s)) if (++n > 1) return false;
 		return n === 1;
 	}
 	return [...s].length <= 2;

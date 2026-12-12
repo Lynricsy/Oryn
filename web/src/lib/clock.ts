@@ -85,8 +85,8 @@ function getBucket(ms: number): Bucket {
  */
 export function useSharedClock(intervalMs: number, active = true): number {
 	installVisibilityTracking();
-	const inactiveNow = useRef<number>(0);
-	if (!active && inactiveNow.current === 0) inactiveNow.current = Date.now();
+	// 停用时定格在上次显示的时间，避免分区切走时整列重算，或倒退到第一次停用时。
+	const last = useRef<number | null>(null);
 	const subscribe = useCallback(
 		(onStoreChange: () => void) => {
 			if (!active) return () => {};
@@ -103,9 +103,9 @@ export function useSharedClock(intervalMs: number, active = true): number {
 		[intervalMs, active],
 	);
 	const getSnapshot = useCallback(() => {
-		if (!active) return inactiveNow.current;
-		const b = getBucket(intervalMs);
-		return b.now;
+		if (active) last.current = getBucket(intervalMs).now;
+		last.current ??= Date.now();
+		return last.current;
 	}, [intervalMs, active]);
 	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

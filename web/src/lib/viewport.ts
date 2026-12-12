@@ -28,36 +28,49 @@ export function breakpointFor(width: number): Breakpoint {
  */
 export const RIGHT_COLUMN_AUTO_OPEN = 1200;
 
-function subscribeResize(cb: () => void) {
-	window.addEventListener("resize", cb);
-	return () => window.removeEventListener("resize", cb);
+// React 会在提交 DOM 后再次核对外部快照。此时读 innerWidth / 计算样式会强制布局；
+// 只在有人订阅期间缓存，并在首次订阅时补读，覆盖渲染到订阅之间的窗口变化。
+function resizeSnapshot<T>(read: () => T) {
+	const listeners = new Set<() => void>();
+	let value: T;
+	function refresh() {
+		if (!listeners.size) return;
+		const next = read();
+		if (next === value) return;
+		value = next;
+		for (const cb of listeners) cb();
+	}
+	function subscribe(cb: () => void) {
+		if (!listeners.size) {
+			window.addEventListener("resize", refresh);
+			value = read();
+		}
+		listeners.add(cb);
+		return () => {
+			listeners.delete(cb);
+			if (!listeners.size) window.removeEventListener("resize", refresh);
+		};
+	}
+	return { subscribe, get: () => (listeners.size ? value : read()), refresh };
 }
+
+const breakpoint = resizeSnapshot(() => breakpointFor(window.innerWidth));
 
 export function useBreakpoint(): Breakpoint {
 	return useSyncExternalStore(
-		subscribeResize,
-		() => breakpointFor(window.innerWidth),
+		breakpoint.subscribe,
+		breakpoint.get,
 		() => "expanded",
 	);
 }
 
 // 顶部安全区（状态栏 / 灵动岛）的 px：env() 与 --safe-top 只能在 CSS 里取，用一个隐藏探针读计算值。
-// 不缓存数值：没人订阅时（不在线程页）转屏不会有人清缓存，回来会沿用旧值而 env() 已经变了；每次读计算值，number 本身就稳定
 let safeTopProbe: HTMLDivElement | null = null;
-const safeAreaListeners = new Set<() => void>();
+const safeTop = resizeSnapshot(readSafeTop);
 
 /** 移动壳更新 `--host-safe-*` 后通知安全区订阅者重读计算值（避免未触发 window resize 时页头停留在 0）。 */
 export function notifySafeAreaChange(): void {
-	for (const cb of [...safeAreaListeners]) cb();
-}
-
-function subscribeSafeTop(cb: () => void) {
-	const offResize = subscribeResize(cb);
-	safeAreaListeners.add(cb);
-	return () => {
-		offResize();
-		safeAreaListeners.delete(cb);
-	};
+	safeTop.refresh();
 }
 
 function readSafeTop(): number {
@@ -73,7 +86,7 @@ function readSafeTop(): number {
 
 /** 顶部安全区高度（px）：铺满整屏的移动 WebView（iOS / Android）里是状态栏 / 灵动岛 / 挖孔的高度，其它宿主通常为 0。 */
 export function useSafeTop(): number {
-	return useSyncExternalStore(subscribeSafeTop, readSafeTop, () => 0);
+	return useSyncExternalStore(safeTop.subscribe, safeTop.get, () => 0);
 }
 
 /** 左右双段视口：左段宽、铰链宽（两段之间的缝）、右段宽（px）。 */

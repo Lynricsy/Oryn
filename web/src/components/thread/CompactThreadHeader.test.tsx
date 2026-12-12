@@ -54,6 +54,7 @@ vi.mock("../../lib/native-header", async (orig) => {
 		...(await orig<typeof NativeHeaderModule>()),
 		nativeHeader: { setPart: nh.setPart },
 		useNativeHeaderActive: () => nh.active,
+		useNativeHeaderAvailable: () => true,
 		useNativeHeaderEngaged: () => nh.active,
 		useNativeHeaderMenu: () => null,
 		useNativeHeaderPart: (part: string, value: unknown, on = true) => {

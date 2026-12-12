@@ -1375,6 +1375,7 @@ main.pt-safe[data-safe-bleed] {
 		background: var(--bg);
 	}
 	.sink-card {
+		will-change: translate;
 		--sink-p: 0;
 		background: var(--bg);
 		translate: calc(var(--sink-w) * var(--sink-p)) 0;
@@ -2051,6 +2052,18 @@ main.pt-safe[data-safe-bleed] {
 		var(--sh-xl);
 }
 
+/* 进度只给本层平移用，逐帧变化不能把样式失效传播到整棵转录和分区列表。 */
+@property --sink-p {
+	syntax: "<number>";
+	inherits: false;
+	initial-value: 0;
+}
+@property --section-i {
+	syntax: "<number>";
+	inherits: false;
+	initial-value: 0;
+}
+
 /* 首页舞台（M13 R15）：光场 / 线的色相与点阵颜色注册成可插值的自定义属性，换对象时渐变过去（见 @layer components 的 .home-stage） */
 @property --field-h {
 	syntax: "<number>";
@@ -2263,11 +2276,20 @@ main.pt-safe[data-safe-bleed] {
 	}
 }
 
-/* 隐藏面（inert 的离屏侧栏分区、收起的侧栏、被面板遮住的转录）与后台/最小化窗口暂停全部 CSS 动画，后台零 GPU 占用 */
-[inert],
-[inert] *,
-[inert] *::before,
-[inert] *::after,
+/* inert 在每次开合时切换，只暂停循环动画。不要给整棵转录、列表和每个伪元素改写动画样式。
+ * 一次性入场动画正常结束，避免回到原视图时继续播放。整个窗口进入后台仍全部暂停。 */
+[inert] :is(.animate-spin, .animate-ping, .animate-pulse),
+[inert] :is(.orb-spin, .orb-breathe, .orb-fade),
+[inert] :is(.agent-ring-spin, .agent-ring-breathe, .caret-blink, .typing-dot),
+[inert] :is(.view-composing-sweep, .file-drop-icon, .wb-composing),
+[inert]
+	:is(.tv-spin, .tv-ask-wait-dot, .tv-gh-job-icon, .tv-mcp-bar--indet > i),
+[inert] :is(.home-dots, .tv-card--running)::before,
+[inert] :is(.home-line, .attachment-indeterminate)::after,
+[inert] :is(.stream-caret, .think-caret)::after,
+[inert] :is(.tv-job-dot, .tv-wait-pulse, .tv-dbg-dot--run)::after,
+[inert] :is(.tv-ask-wait-dot, .tv-gi-pending)::after,
+[inert] .think-caret .md > :last-child::after,
 :root[data-page-hidden] *,
 :root[data-page-hidden] *::before,
 :root[data-page-hidden] *::after {

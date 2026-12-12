@@ -126,19 +126,19 @@ export function CompactThreadHeader({
 	const probeRef = useRef<HTMLSpanElement>(null);
 	const native = useNativeHeaderActive();
 	const veilH = safeTop > 0 ? safeTop + 8 : veil;
-	const theme = useHeaderTheme(probeRef);
+	const nativeOn = useNativeHeaderAvailable();
+	const theme = useHeaderTheme(probeRef, nativeOn);
 	const dark = theme?.dark ?? isDark();
-	const leadFrame = useSlotFrame(leadRef);
-	const titleFrame = useSlotFrame(capsuleRef);
+	const leadFrame = useSlotFrame(leadRef, nativeOn);
+	const titleFrame = useSlotFrame(capsuleRef, nativeOn);
 	useHeaderCover(
 		headerRef,
 		visible,
-		useUi((s) => s.sidebarOpen),
+		useUi((s) => nativeOn && s.sidebarOpen),
 	);
 
 	const card = parseTitleCard(thread?.title ?? "");
 	// 原生页头画不了 Nerd 字形：可能接管原生页头时先在网页里画成模板图（见 nerd-mask.ts）
-	const nativeOn = useNativeHeaderAvailable();
 	const titleMask = useNerdMask(card.icon, nativeOn);
 	const projectMask = useNerdMask(project?.icon ?? undefined, nativeOn);
 	const hue = threadHue(thread?.color);
@@ -364,7 +364,7 @@ export function CompactThreadHeader({
 	// 原生页头的胶囊第二行：与上面的 meta / marks 一一对应
 	const nativeMeta: NativeSeg[] = [];
 	if (space) nativeMeta.push({ text: space.name, icon: { symbol: "target" } });
-	if (project) {
+	if (nativeOn && project) {
 		const colors = avatarHex(nameHue(project.name), dark);
 		const initial = { glyph: firstGrapheme(project.name), ...colors };
 		nativeMeta.push({
@@ -395,10 +395,11 @@ export function CompactThreadHeader({
 	if ((thread?.pulls?.length ?? 0) > 0)
 		nativeMarks.push({ symbol: "arrow.triangle.pull" });
 	const hueDot: NativeIcon | undefined =
-		hue !== undefined ? { dot: markHex(hue, dark) } : undefined;
-	const titleIcon: NativeIcon | undefined = card.icon
-		? (glyphTile(card.icon, titleMask, glyphHex(dark)) ?? hueDot)
-		: hueDot;
+		nativeOn && hue !== undefined ? { dot: markHex(hue, dark) } : undefined;
+	const titleIcon: NativeIcon | undefined =
+		nativeOn && card.icon
+			? (glyphTile(card.icon, titleMask, glyphHex(dark)) ?? hueDot)
+			: hueDot;
 
 	// 原生回传的 id 在本次渲染的菜单项里按路径找（渲染期更新）：不缓存旧闭包，上一个线程的回调不会被执行
 	const latestMenu = useRef({ quick, status, groups });

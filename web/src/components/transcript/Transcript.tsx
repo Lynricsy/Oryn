@@ -137,6 +137,7 @@ const READ_TRAVEL = 24;
 const EARLIER_H = 44;
 /** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
 const OVERSCAN = 6;
+const ESTIMATED_ROW_HEIGHT = 96;
 /** 定位条目后描边的时长与寻找工具卡的最多帧数。 */
 const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
@@ -1083,14 +1084,22 @@ export const Transcript = memo(function Transcript({
 	const resizeQueued = useRef(false);
 	// 首屏分帧挂载：条目首次到达的那次提交只挂视口内的行（它们的排版、Markdown 解析与绘制已占满一帧），
 	// 视口外的 overscan 行推迟到下一帧另起一个任务再挂；此后照常带 overscan。在这之前滚动，可见范围照样跟着滚动位置取。
-	// 只在行首次出现时定一次：那时视口高度还没量到（滚动容器与行同一次挂载，如切回缓存着条目的线程）就没有「视口内」
-	// 可言，照常带 overscan，免得量到后把刚挂上的行卸掉、下一帧再挂回来
-	const viewKnown = useRef(false);
-	const firstRows = useRef<"none" | "deferred" | "full">("none");
-	if (firstRows.current === "none" && rows.length > 0)
-		firstRows.current = viewKnown.current ? "deferred" : "full";
-	const [overscanDone, setOverscanDone] = useState(false);
-	const deferOverscan = firstRows.current === "deferred" && !overscanDone;
+	// 切回有缓存的线程时，虚拟列表初始高度为零会把整屏 Markdown 留到布局阶段同步挂载。
+	// 用视口高度预排最后一屏，让 React 在导航期间可中断地渲染；提交时由实际容器尺寸校正。
+	// 已有翻页窗口时，挂载后可能马上恢复历史阅读位置，沿用实测范围和两侧预加载。
+	// 估算整列都在首屏和预加载区内时无需拆帧。保留实测路径，避免折叠行初测
+	// 高度为零时，起点二分查找落在同坐标的中间行，漏掉前面的消息。
+	const [initialRect] = useState(() => {
+		if (!rows.length || startAtTop || rewind || hasEarlier) return;
+		const height = window.innerHeight;
+		if (count <= Math.ceil(height / ESTIMATED_ROW_HEIGHT) + OVERSCAN) return;
+		return { width: 0, height };
+	});
+	const [overscanDone, setOverscanDone] = useState(
+		rows.length > 0 && !initialRect,
+	);
+	const deferOverscan =
+		rows.length > 0 && !overscanDone && !startAtTop && !rewind;
 	useEffect(() => {
 		if (!deferOverscan) return;
 		const frame = requestAnimationFrame(() => setOverscanDone(true));
@@ -1098,9 +1107,10 @@ export const Transcript = memo(function Transcript({
 	}, [deferOverscan]);
 	const virtualizer = useVirtualizer({
 		count,
+		...(initialRect && { initialRect }),
 		getScrollElement: () => scrollRef.current,
-		estimateSize: () => 96,
-		overscan: deferOverscan ? 0 : OVERSCAN,
+		estimateSize: () => ESTIMATED_ROW_HEIGHT,
+		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
 		getItemKey: (i) => {
@@ -1599,8 +1609,7 @@ export const Transcript = memo(function Transcript({
 	// 可见范围按本次提交后的滚动位置取（同一提交的 layout effect 会把 scrollTop 写到那里）：贴底时内容一下长出
 	// 一屏以上（打开线程的首轮补发）随后必定直接到底；并入更早一页后恢复距底距离。否则先按旧位置挂上并测量一批
 	// 随即被换掉的行（首轮是开头几行，翻页是新并入的最早几行），到位后再换一批
-	const view = virtualizer.scrollRect?.height;
-	viewKnown.current = Boolean(view);
+	const view = virtualizer.scrollRect?.height ?? initialRect?.height;
 	const following = stick.current && !hold.current && !rewind;
 	const el = scrollRef.current;
 	restore.current =
@@ -1615,9 +1624,10 @@ export const Transcript = memo(function Transcript({
 			repositioning.current = true;
 		} else if (
 			following &&
-			total - view - (virtualizer.scrollOffset ?? 0) > view
+			((initialRect && deferOverscan) ||
+				total - view - (virtualizer.scrollOffset ?? 0) > view)
 		) {
-			virtualizer.scrollOffset = total - view;
+			virtualizer.scrollOffset = Math.max(0, total - view);
 			repositioning.current = true;
 		}
 	}
