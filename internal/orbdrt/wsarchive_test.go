@@ -590,3 +590,175 @@ func TestWorkspaceArchiveTruncatedImportKeepsTarget(t *testing.T) {
 	assert.Equal(t, before, after)
 	assert.Empty(t, tmpResidue(t, dst.rt))
 }
+
+// wsLinked 在 home 下建关联仓库 ~/workspace/linked/core：上游 2 个提交，克隆后本地再提交一次（未推送），已跟踪文件有未提交
+// 改动，另有未跟踪文件与被忽略的 node_modules/；另记一个克隆失败的挂载 broken（目录里留着残留）。linked-repos.json 记下两者。
+func wsLinked(t *testing.T, home string) string {
+	t.Helper()
+	up := filepath.Join(t.TempDir(), "core-up")
+	require.NoError(t, os.MkdirAll(up, 0o755))
+	gitRun(t, up, "init", "-q")
+	wsWrite(t, filepath.Join(up, ".gitignore"), "node_modules/\n", 0o644)
+	for i := 1; i <= 2; i++ {
+		wsWrite(t, filepath.Join(up, "core.txt"), fmt.Sprintf("v%d\n", i), 0o644)
+		gitRun(t, up, "add", ".")
+		gitRun(t, up, "commit", "-q", "-m", fmt.Sprintf("c%d", i))
+	}
+	root := filepath.Join(home, "workspace", "linked")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	gitRun(t, root, "clone", "-q", "file://"+up, "core")
+	core := filepath.Join(root, "core")
+	wsWrite(t, filepath.Join(core, "local.txt"), "unpushed\n", 0o644)
+	gitRun(t, core, "add", "local.txt")
+	gitRun(t, core, "commit", "-q", "-m", "unpushed")
+	wsWrite(t, filepath.Join(core, "core.txt"), "dirty\n", 0o644)
+	wsWrite(t, filepath.Join(core, "new", "u.txt"), "untracked\n", 0o644)
+	wsWrite(t, filepath.Join(core, "node_modules", "dep.js"), "ignored\n", 0o644)
+	wsWrite(t, filepath.Join(root, "broken", "partial"), "leftover\n", 0o644)
+	recs, err := json.Marshal([]linkedRecord{
+		{Mount: "core", Path: core, ProjectID: "prj_core", Name: "core", Ok: true},
+		{Mount: "broken", Path: filepath.Join(root, "broken"), ProjectID: "prj_broken", Name: "broken", Error: "git clone: failed"},
+	})
+	require.NoError(t, err)
+	wsWrite(t, filepath.Join(home, ".oryn", "linked-repos.json"), string(recs), 0o644)
+	return core
+}
+
+// wsTarNames 列出 tar 里的条目名。
+func wsTarNames(t *testing.T, body []byte) []string {
+	t.Helper()
+	tr := tar.NewReader(bytes.NewReader(body))
+	var out []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		require.NoError(t, err)
+		out = append(out, hdr.Name)
+	}
+}
+
+// M53 S4：关联仓库走 linked/<挂载名>/ 段往返：未提交改动、未推送提交与未跟踪文件都在，被忽略的文件不在，比对一致；克隆失败的
+// 挂载不导出。导入记下 linked-repos.json（验收沙箱上也能比对），之后对关联仓库的改动与删除报 linked.<名>…。
+func TestWorkspaceArchiveLinkedRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	src, dst := wsStart(t), wsStart(t)
+	wsPartialStaged(t, src.rt.home)
+	wsCommon(t, src.rt.home)
+	srcCore := wsLinked(t, src.rt.home)
+	dstCore := filepath.Join(dst.rt.home, "workspace", "linked", "core")
+	wsWrite(t, filepath.Join(dstCore, "stale.txt"), "stale\n", 0o644)
+
+	body, short, full := src.export(t)
+	srcIns := src.inspect(t)
+	require.Contains(t, srcIns.Linked, "core")
+	assert.NotContains(t, srcIns.Linked, "broken", "克隆失败的挂载不导出")
+	l := srcIns.Linked["core"]
+	assert.True(t, strings.HasPrefix(l.Head, "ref:refs/heads/"))
+	assert.NotEmpty(t, l.Refs)
+	assert.NotEmpty(t, l.IndexTree)
+	assert.NotEmpty(t, l.Status)
+	assert.NotEmpty(t, l.Tree)
+	assert.NotEmpty(t, l.TreeEntries)
+	assert.Equal(t, srcIns, full.Inspect)
+	assert.Nil(t, short.Inspect.Linked["core"].TreeEntries, "trailer 不带逐项清单")
+	names := wsTarNames(t, body)
+	assert.Contains(t, names, "linked/core/.git/HEAD")
+	assert.Contains(t, names, "linked/core/new/u.txt")
+	assert.NotContains(t, names, "linked/core/node_modules/dep.js")
+	for _, n := range names {
+		assert.False(t, strings.HasPrefix(n, "linked/broken"), n)
+	}
+
+	dst.importTar(t, body)
+	assert.Empty(t, tmpResidue(t, dst.rt))
+	dstIns := dst.inspect(t)
+	assert.True(t, wsinspect.Diff(srcIns, dstIns).OK(), "mismatch: %s", wsinspect.Diff(srcIns, dstIns))
+	assert.Equal(t, srcIns.Linked, dstIns.Linked)
+
+	assert.NoFileExists(t, filepath.Join(dstCore, "stale.txt"), "关联仓库目录整体替换")
+	assert.Equal(t, "dirty\n", readFile(t, filepath.Join(dstCore, "core.txt")))
+	assert.FileExists(t, filepath.Join(dstCore, "new", "u.txt"))
+	assert.NoFileExists(t, filepath.Join(dstCore, "node_modules", "dep.js"), "被忽略的文件不导出")
+	index := filepath.Join(dstCore, ".git", "index")
+	saved := readFile(t, index)
+	for _, args := range [][]string{{"log", "--all", "--format=%H %s"}, {"status", "--porcelain=v2", "--branch"}, {"diff"}} {
+		assert.Equal(t, string(wsGitRaw(t, srcCore, args...)), string(wsGitRaw(t, dstCore, args...)), "git %v", args)
+	}
+	require.NoError(t, os.WriteFile(index, []byte(saved), 0o644))
+	assert.Contains(t, string(wsGitRaw(t, dstCore, "log", "--format=%s", "@{u}..")), "unpushed", "未推送的提交仍在")
+
+	mounts := dst.rt.readyLinkedMounts()
+	require.Len(t, mounts, 1, "导入把关联仓库记为克隆成功")
+	assert.Equal(t, apigen.FsLinkedRoot{MountName: "core", Path: dstCore}, mounts[0])
+	assert.Equal(t, dstCore, dst.rt.setupEnvSnapshot()["ORYN_LINKED_CORE"])
+	assert.Contains(t, readFile(t, dst.rt.linkedOverlayPath()), dstCore)
+
+	// 字节不同 → linked.core.tree 带首个差异路径；挂载没了 → linked.core
+	wsWrite(t, filepath.Join(dstCore, "new", "u.txt"), "changed\n", 0o644)
+	assert.Equal(t, wsinspect.Mismatch{Field: "linked.core.tree", Path: "new/u.txt"}, wsinspect.Diff(srcIns, dst.inspect(t)))
+	require.NoError(t, os.RemoveAll(dstCore))
+	assert.Equal(t, wsinspect.Mismatch{Field: "linked.core"}, wsinspect.Diff(srcIns, dst.inspect(t)))
+}
+
+// M53 S4：plain 模式（~/workspace 不是仓库）遍历 ~/workspace 时不把挂载目录收进 repo/ 段，关联仓库只在 linked/ 段里一份；
+// 导入清空 ~/workspace 后关联仓库照样恢复。
+func TestWorkspaceArchiveLinkedPlain(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	src, dst := wsStart(t), wsStart(t)
+	wsPlain(t, src.rt.home)
+	wsCommon(t, src.rt.home)
+	wsLinked(t, src.rt.home)
+
+	body, _, full := src.export(t)
+	assert.Equal(t, apigen.WorkspaceArchivePlain, full.Mode)
+	names := wsTarNames(t, body)
+	assert.Contains(t, names, "repo/notes.md")
+	assert.Contains(t, names, "linked/core/core.txt")
+	for _, n := range names {
+		assert.False(t, strings.HasPrefix(n, "repo/linked/core") || strings.HasPrefix(n, "repo/linked/broken"), "挂载目录不进 repo/ 段：%s", n)
+	}
+	for _, e := range full.Inspect.TreeEntries {
+		assert.False(t, strings.HasPrefix(e.Path, "linked/"), e.Path)
+	}
+
+	dst.importTar(t, body)
+	srcIns, dstIns := src.inspect(t), dst.inspect(t)
+	assert.True(t, wsinspect.Diff(srcIns, dstIns).OK(), "mismatch: %s", wsinspect.Diff(srcIns, dstIns))
+	assert.Equal(t, srcIns, dstIns)
+	assert.Equal(t, "dirty\n", readFile(t, filepath.Join(dst.rt.home, "workspace", "linked", "core", "core.txt")))
+	assert.FileExists(t, filepath.Join(dst.rt.home, "workspace", "notes.md"))
+}
+
+// M53 S4：导入校验 linked/ 段：挂载名不合规、manifest 与归档里的关联仓库不一致、关联仓库没有 .git → 400。
+func TestWorkspaceArchiveLinkedRejects(t *testing.T) {
+	s := wsStart(t)
+	man := func(linked ...string) string {
+		m := apigen.WorkspaceArchiveManifest{Version: 1, Mode: apigen.WorkspaceArchivePlain, Root: apigen.WorkspaceRootWorkspace,
+			Threads: []apigen.ThreadID{}, Inspect: apigen.WorkspaceInspect{Linked: map[string]apigen.WorkspaceLinkedInspect{}}}
+		for _, l := range linked {
+			m.Inspect.Linked[l] = apigen.WorkspaceLinkedInspect{}
+		}
+		b, err := json.Marshal(m)
+		require.NoError(t, err)
+		return string(b)
+	}
+	cases := map[string][]wsTarEnt{
+		"bad_name":     {{name: "linked/Bad/", typ: tar.TypeDir}, {name: wsManifestName, typ: tar.TypeReg, body: man()}},
+		"not_in_man":   {{name: "linked/core/.git/HEAD", typ: tar.TypeReg, body: "ref: refs/heads/main\n"}, {name: wsManifestName, typ: tar.TypeReg, body: man()}},
+		"missing_dir":  {{name: wsManifestName, typ: tar.TypeReg, body: man("core")}},
+		"missing_.git": {{name: "linked/core/a.txt", typ: tar.TypeReg, body: "a\n"}, {name: wsManifestName, typ: tar.TypeReg, body: man("core")}},
+	}
+	for name, ents := range cases {
+		t.Run(name, func(t *testing.T) {
+			resp, b := s.o.do(http.MethodPut, "/workspace/import", nil, bytes.NewReader(wsTarBytes(t, ents...)), nil)
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(b))
+			assert.NoDirExists(t, filepath.Join(s.rt.home, "workspace", "linked", "core"))
+		})
+	}
+}

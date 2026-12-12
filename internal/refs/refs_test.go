@@ -363,6 +363,14 @@ func TestList(t *testing.T) {
 	require.Len(t, projects, 1)
 	assert.Equal(t, apigen.LinkCtlRefItem{Ref: "oryn://project/prj_a", Kind: "project", Title: "Alpha", Detail: new("https://github.com/o/a")}, projects[0])
 	assert.Empty(t, listRefs(t, e, "T-bare", "project"))
+	// M53：线程 orb 上挂载的关联项目排在线程的项目之后；没有项目的线程也列出它 orb 上的挂载
+	_, err := e.st.Q.InsertOrbRepo(e.ctx, db.InsertOrbRepoParams{OrbID: "orb-plain", ProjectID: "prj_b", MountName: "beta", CreatedAt: 1})
+	require.NoError(t, err)
+	linked := apigen.LinkCtlRefItem{Ref: "oryn://project/prj_b", Kind: "project", Title: "Beta", Detail: new("linked · ~/workspace/linked/beta")}
+	assert.Equal(t, []apigen.LinkCtlRefItem{projects[0], linked}, listRefs(t, e, "T-main", "project"))
+	assert.Equal(t, []apigen.LinkCtlRefItem{linked}, listRefs(t, e, "T-bare", "project"))
+	_, err = e.st.DB.ExecContext(e.ctx, `DELETE FROM orb_repos`)
+	require.NoError(t, err)
 
 	arts := listRefs(t, e, "T-main", "artifact")
 	assert.Equal(t, []string{"oryn://artifact/" + artA, "oryn://artifact/" + artB}, refsOf(arts))

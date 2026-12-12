@@ -53,8 +53,8 @@ export interface FileSource {
 		upload: boolean;
 		download: boolean;
 	};
-	/** `label` 为 i18n 键（`files.roots.*`）。 */
-	roots(): Promise<{ label: string; path: string }[]>;
+	/** `label` 为 i18n 键（`files.roots.*`）；`name` 非空时标签直接显示它（关联仓库的挂载名，M53），`label` 作说明。 */
+	roots(): Promise<{ label: string; path: string; name?: string }[]>;
 	list(path: string): Promise<FileEntry[]>;
 	stat(path: string): Promise<FileEntry>;
 	readText(
@@ -383,9 +383,19 @@ export function orbFileSource(
 				}),
 			);
 			const workspace = { label: "files.roots.workspace", path: r.workdir };
-			return r.home === r.workdir
-				? [workspace]
-				: [workspace, { label: "files.roots.home", path: r.home }];
+			// 关联仓库（M53）排在工作区与主目录之后，显示名是挂载名
+			const linked = (r.linked ?? []).map((l) => ({
+				label: "files.roots.linked",
+				name: l.mountName,
+				path: l.path,
+			}));
+			return [
+				workspace,
+				...(r.home === r.workdir
+					? []
+					: [{ label: "files.roots.home", path: r.home }]),
+				...linked,
+			];
 		},
 		async list(path) {
 			const r = await unwrap(

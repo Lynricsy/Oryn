@@ -100,6 +100,8 @@ type stubOrbs struct {
 	// boxStopped 是 BoxStopped 报告的结果（按 orb id）；wakeErr 是 Wake 的返回值。
 	boxStopped map[string]bool
 	wakeErr    error
+	// mountErr 非 nil 时 MountLinked 返回它（M53，见 linked_test.go）。
+	mountErr error
 }
 
 func (o *stubOrbs) Features(orbID string) (string, []string) {

@@ -106,9 +106,11 @@ type Orbs struct {
 	// importErr / exportErr 非 nil 时 WorkspaceImport / WorkspaceExport 返回它；setupChanged 是导入结果的 setupInputsChanged
 	// （M39，FailImport / FailExport / SetupChanged）。
 	importErr, exportErr error
-	setupChanged bool
+	setupChanged         bool
 	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
 	exports, imports []string
+	// mountErr 非 nil 时 MountLinked 返回它（FailMount，M53）。
+	mountErr error
 }
 
 // callGate 是一个 ctl 方法的闸门：请求到达时关闭 arrived，等 release 关闭后才处理。
@@ -914,6 +916,53 @@ func (o *Orbs) DeleteUnused(ctx context.Context, orbID, except string) (bool, er
 		return false, err
 	}
 	return true, o.Delete(ctx, orbID)
+}
+
+// MountLinked 实现 threads.Orbs（M53）：写入 orb_repos（pending）并发布 linked_repos 事件；不下发 linked.apply
+// （测试用 SetLinkedState 模拟克隆结果）。FailMount 设置的错误非 nil 时直接返回它。
+func (o *Orbs) MountLinked(ctx context.Context, orbID string, mounts []orbs.LinkedMount) error {
+	o.mu.Lock()
+	failErr := o.mountErr
+	o.mu.Unlock()
+	if failErr != nil {
+		return failErr
+	}
+	added := false
+	for _, m := range mounts {
+		n, err := o.st.Q.InsertOrbRepo(ctx, db.InsertOrbRepoParams{OrbID: orbID, ProjectID: m.ProjectID, MountName: m.MountName, CreatedAt: time.Now().UnixMilli()})
+		if err != nil {
+			return err
+		}
+		added = added || n > 0
+	}
+	if added {
+		o.emit(threads.OrbEvent{OrbID: orbID, Kind: threads.OrbEventLinkedRepos})
+	}
+	return nil
+}
+
+// CopyLinked 实现 threads.Orbs（M53）：复制来源 orb 的挂载，新行为 pending。
+func (o *Orbs) CopyLinked(ctx context.Context, fromOrb, toOrb string) error {
+	return o.st.Q.CopyOrbRepos(ctx, db.CopyOrbReposParams{ToOrb: toOrb, Now: time.Now().UnixMilli(), FromOrb: fromOrb})
+}
+
+// SyncLinked 实现 threads.Orbs（M53）：替身不跑克隆，无操作。
+func (o *Orbs) SyncLinked(context.Context, string) error { return nil }
+
+// FailMount 让之后的 MountLinked 返回 err（nil 恢复成功）。
+func (o *Orbs) FailMount(err error) {
+	o.mu.Lock()
+	o.mountErr = err
+	o.mu.Unlock()
+}
+
+// SetLinkedState 把 orb 上挂载的状态改成 state（模拟克隆结果）并发布 linked_repos 事件。
+func (o *Orbs) SetLinkedState(ctx context.Context, orbID, mount, state string, errMsg *string) error {
+	if err := o.st.Q.SetOrbRepoState(ctx, db.SetOrbRepoStateParams{State: state, Error: errMsg, OrbID: orbID, MountName: mount}); err != nil {
+		return err
+	}
+	o.emit(threads.OrbEvent{OrbID: orbID, Kind: threads.OrbEventLinkedRepos})
+	return nil
 }
 
 // ---- fake orbd ----

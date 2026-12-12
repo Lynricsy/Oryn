@@ -69,6 +69,9 @@ var threadErrStatus = map[string]int{
 	// M39：工作区保存与恢复
 	threads.CodeWorkspaceRestoring: http.StatusConflict,
 	threads.CodeWorkspaceSaved:     http.StatusConflict,
+	// M53：中途挂载关联仓库
+	threads.CodeMountLimit:     http.StatusConflict,
+	threads.CodeMountNameTaken: http.StatusConflict,
 }
 
 func writeThreadErr(w http.ResponseWriter, err error) {
@@ -126,6 +129,9 @@ func (s *Server) ListThreads(w http.ResponseWriter, r *http.Request, params apig
 	if params.OriginBot != nil {
 		f.OriginBot = *params.OriginBot
 	}
+	if params.LinkedProject != nil {
+		f.LinkedProject = *params.LinkedProject
+	}
 	list, err := svc.List(r.Context(), f)
 	if err != nil {
 		writeThreadErr(w, err)
@@ -158,6 +164,8 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != nil {
 		p.ProjectID = *req.ProjectID
 	}
+	// 省略（nil）= 项目的缺省挂载；`[]` = 不挂
+	p.LinkedProjects = req.LinkedProjects
 	if req.ThinkingLevel != nil {
 		p.ThinkingLevel = *req.ThinkingLevel
 	}

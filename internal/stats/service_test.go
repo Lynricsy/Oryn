@@ -29,8 +29,10 @@ type fakeOrbs struct {
 	ensureErr error
 	status    string
 	commits   string
-	ensures   []string
-	reqs      []string
+	// mountStatus 是带 mount 参数（关联仓库，M53）的 /git/status 应答；没有该挂载名时用 status。
+	mountStatus map[string]string
+	ensures     []string
+	reqs        []string
 	// workdirs 记录每个请求的 X-Oryn-Workdir（M11b；没带为空串）。
 	workdirs []string
 
@@ -58,6 +60,9 @@ func (o *fakeOrbs) Do(_ context.Context, orbID string, req *http.Request) (*http
 	o.reqs = append(o.reqs, orbID+" "+req.URL.Path+"?"+req.URL.RawQuery)
 	o.workdirs = append(o.workdirs, req.Header.Get(orbs.HeaderWorkdir))
 	body := o.status
+	if m, ok := o.mountStatus[req.URL.Query().Get("mount")]; ok {
+		body = m
+	}
 	if req.URL.Path == "/git/commits" {
 		body = o.commits
 	}

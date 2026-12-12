@@ -49,6 +49,7 @@ func (r *Runtime) githubCall(ctx context.Context, params json.RawMessage) (any, 
 // githubPrepare 处理 orbd.sock 的 github.prepare：先向控制面现查项目当前的门禁配置（失败即本次失败，什么都不执行），
 // 再查询线程是否为发布任务（决定能否在默认分支上），然后在调用方线程的工作目录里按这份门禁执行 RunPrepare；通过时
 // 带上门禁哈希上报控制面（上报失败即整体失败：未登记的 SHA 推送时会被出站代理拦下），再把结果回给调用方。
+// mount 非空（M53）时改在该关联仓库里执行，门禁取关联项目的；挂载须在 linked-repos.json 里且克隆成功。
 func (r *Runtime) githubPrepare(ctx context.Context, params json.RawMessage) (any, error) {
 	var p orbsock.GithubPrepareParams
 	if err := decodeSock(params, &p); err != nil {
@@ -63,15 +64,20 @@ func (r *Runtime) githubPrepare(ctx context.Context, params json.RawMessage) (an
 	if p.SkipChecks && strings.TrimSpace(p.Reason) == "" {
 		return nil, orbsock.Errorf(orbsock.CodeInvalidParams, "skipChecks requires a non-empty reason")
 	}
+	dir := r.threadWorkdir(p.ThreadID)
+	if p.Mount != "" {
+		if dir = r.readyLinkedDir(p.Mount); dir == "" {
+			return nil, orbsock.Errorf(orbsock.CodeInvalidParams, "linked repository %q is not mounted on this orb (see `oryn repo ls`)", p.Mount)
+		}
+	}
 	// 先确认连得上控制面：离线时跑完也无法登记，白白改写提交。
 	if r.current() == nil {
 		return nil, orbsock.Errorf(orbsock.CodeOffline, "orbd is not connected to the control plane")
 	}
-	gates, gatesHash, err := r.prepareGates(ctx, p.ThreadID)
+	gates, gatesHash, err := r.prepareGates(ctx, p.ThreadID, p.Mount)
 	if err != nil {
 		return nil, err
 	}
-	dir := r.threadWorkdir(p.ThreadID)
 	// 与 agent 命令相同的环境：基础环境 + setup 下发的环境，经登录 shell 求值（~/.profile 里的工具链生效）。
 	env := r.baseEnv()
 	maps.Copy(env, r.setupEnvSnapshot())
@@ -109,19 +115,23 @@ func (r *Runtime) githubPrepare(ctx context.Context, params json.RawMessage) (an
 	return res, nil
 }
 
-// prepareGates 向控制面现查项目当前的门禁配置与其哈希（M15）：ctl github.call 的 github_gates（同一线程 id，不带参数），
-// 答复 details 里的 `gates`（未配置为 null）与 `gatesHash`。setup / resume 时下发的那份不再作为命令来源：项目门禁经
-// PATCH 改动后，它要到下次 setup 才更新，拿它回落会在查询短暂失败时照旧跑旧命令，又按新门禁登记通过。所以查询超时、
-// 出错或答复无法解析时本次 github_prepare 直接失败（不执行任何命令），错误说明原因，agent 重试即可；skipChecks 同样
-// 需要这次查询（通过记录要绑定门禁哈希）。
-func (r *Runtime) prepareGates(ctx context.Context, threadID string) (apigen.GitHubGates, string, error) {
+// prepareGates 向控制面现查项目当前的门禁配置与其哈希（M15）：ctl github.call 的 github_gates（同一线程 id；mount 非空时
+// 带 `{"mount": mount}`，取该关联项目的，M53），答复 details 里的 `gates`（未配置为 null）与 `gatesHash`。setup / resume
+// 时下发的那份不再作为命令来源：项目门禁经 PATCH 改动后，它要到下次 setup 才更新，拿它回落会在查询短暂失败时照旧跑旧
+// 命令，又按新门禁登记通过。所以查询超时、出错或答复无法解析时本次 github_prepare 直接失败（不执行任何命令），错误说明
+// 原因，agent 重试即可；skipChecks 同样需要这次查询（通过记录要绑定门禁哈希）。
+func (r *Runtime) prepareGates(ctx context.Context, threadID, mount string) (apigen.GitHubGates, string, error) {
 	fail := func(code, msg string) (apigen.GitHubGates, string, error) {
 		return apigen.GitHubGates{}, "", &orbsock.Error{Code: code,
 			Message: "github_prepare could not read the project's current gate configuration from the control plane (" + msg +
 				"); nothing was run. Retry github_prepare."}
 	}
+	params := map[string]any{}
+	if mount != "" {
+		params["mount"] = mount
+	}
 	raw, err := r.ctlForwardFor(ctx, apigen.MethodGithubCall, apigen.LinkCtlGithubCallParams{
-		ThreadID: threadID, Tool: "github_gates", Params: map[string]any{},
+		ThreadID: threadID, Tool: "github_gates", Params: params,
 	}, githubGatesQueryTimeout)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -197,4 +207,15 @@ func (r *Runtime) threadWorkdir(id string) string {
 		}
 	}
 	return r.currentWorkdir()
+}
+
+// readyLinkedDir 是挂载名对应的、克隆成功且检出仍在的关联仓库目录（M53）；不在 linked-repos.json 里、克隆失败或目录
+// 已不在时为空串。
+func (r *Runtime) readyLinkedDir(mount string) string {
+	for _, m := range r.readyLinkedMounts() {
+		if m.MountName == mount {
+			return m.Path
+		}
+	}
+	return ""
 }

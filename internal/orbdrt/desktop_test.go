@@ -924,10 +924,8 @@ func TestDesktopAgentConfig(t *testing.T) {
 	pid := startAgent(t, e.cp, thread1, nil)
 	e.cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 	args := procArgs(t, pid)
-	i := indexOf(args, "--config")
-	require.GreaterOrEqual(t, i, 0, "argv %v", args)
-	require.Less(t, i+1, len(args))
-	assert.Equal(t, overlay, args[i+1])
+	// 关联仓库覆盖层（M53）在前，桌面覆盖层紧随其后。
+	assert.Equal(t, []string{e.rt.linkedOverlayPath(), overlay, e.rt.browserRelayOverlayPath(thread1)}, configArgs(args))
 	assert.Contains(t, procEnv(t, pid), "DISPLAY=:1")
 }
 

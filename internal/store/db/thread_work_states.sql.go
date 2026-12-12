@@ -10,23 +10,43 @@ import (
 )
 
 const deleteThreadWorkState = `-- name: DeleteThreadWorkState :exec
+DELETE FROM thread_work_states WHERE thread_id = ?1 AND project_id = ?2
+`
+
+type DeleteThreadWorkStateParams struct {
+	ThreadID  string `json:"threadId"`
+	ProjectID string `json:"projectId"`
+}
+
+func (q *Queries) DeleteThreadWorkState(ctx context.Context, arg DeleteThreadWorkStateParams) error {
+	_, err := q.db.ExecContext(ctx, deleteThreadWorkState, arg.ThreadID, arg.ProjectID)
+	return err
+}
+
+const deleteThreadWorkStates = `-- name: DeleteThreadWorkStates :exec
 DELETE FROM thread_work_states WHERE thread_id = ?1
 `
 
-func (q *Queries) DeleteThreadWorkState(ctx context.Context, threadID string) error {
-	_, err := q.db.ExecContext(ctx, deleteThreadWorkState, threadID)
+func (q *Queries) DeleteThreadWorkStates(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, deleteThreadWorkStates, threadID)
 	return err
 }
 
 const getThreadWorkState = `-- name: GetThreadWorkState :one
-SELECT thread_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states WHERE thread_id = ?1
+SELECT thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states WHERE thread_id = ?1 AND project_id = ?2
 `
 
-func (q *Queries) GetThreadWorkState(ctx context.Context, threadID string) (ThreadWorkState, error) {
-	row := q.db.QueryRowContext(ctx, getThreadWorkState, threadID)
+type GetThreadWorkStateParams struct {
+	ThreadID  string `json:"threadId"`
+	ProjectID string `json:"projectId"`
+}
+
+func (q *Queries) GetThreadWorkState(ctx context.Context, arg GetThreadWorkStateParams) (ThreadWorkState, error) {
+	row := q.db.QueryRowContext(ctx, getThreadWorkState, arg.ThreadID, arg.ProjectID)
 	var i ThreadWorkState
 	err := row.Scan(
 		&i.ThreadID,
+		&i.ProjectID,
 		&i.Head,
 		&i.Uncommitted,
 		&i.UncommittedTruncated,
@@ -42,12 +62,12 @@ func (q *Queries) GetThreadWorkState(ctx context.Context, threadID string) (Thre
 }
 
 const listProjectThreadWorkStates = `-- name: ListProjectThreadWorkStates :many
-SELECT thread_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states
-WHERE thread_id IN (SELECT id FROM threads WHERE project_id = ?1)
+SELECT thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states WHERE project_id = ?1
 `
 
-// Sampled threads of a project (re-checked after the project repo changes).
-func (q *Queries) ListProjectThreadWorkStates(ctx context.Context, projectID *string) ([]ThreadWorkState, error) {
+// Samples taken against a project's repo (re-checked after the project repo changes), whether the thread belongs to the
+// project or mounts it as a linked repo.
+func (q *Queries) ListProjectThreadWorkStates(ctx context.Context, projectID string) ([]ThreadWorkState, error) {
 	rows, err := q.db.QueryContext(ctx, listProjectThreadWorkStates, projectID)
 	if err != nil {
 		return nil, err
@@ -58,6 +78,7 @@ func (q *Queries) ListProjectThreadWorkStates(ctx context.Context, projectID *st
 		var i ThreadWorkState
 		if err := rows.Scan(
 			&i.ThreadID,
+			&i.ProjectID,
 			&i.Head,
 			&i.Uncommitted,
 			&i.UncommittedTruncated,
@@ -83,7 +104,7 @@ func (q *Queries) ListProjectThreadWorkStates(ctx context.Context, projectID *st
 }
 
 const listThreadWorkStates = `-- name: ListThreadWorkStates :many
-SELECT thread_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states
+SELECT thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states
 `
 
 func (q *Queries) ListThreadWorkStates(ctx context.Context) ([]ThreadWorkState, error) {
@@ -97,6 +118,47 @@ func (q *Queries) ListThreadWorkStates(ctx context.Context) ([]ThreadWorkState, 
 		var i ThreadWorkState
 		if err := rows.Scan(
 			&i.ThreadID,
+			&i.ProjectID,
+			&i.Head,
+			&i.Uncommitted,
+			&i.UncommittedTruncated,
+			&i.Boundary,
+			&i.Commits,
+			&i.CommitsTruncated,
+			&i.SampledAt,
+			&i.State,
+			&i.Unpushed,
+			&i.CheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadWorkStatesByThread = `-- name: ListThreadWorkStatesByThread :many
+SELECT thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states WHERE thread_id = ?1 ORDER BY project_id
+`
+
+func (q *Queries) ListThreadWorkStatesByThread(ctx context.Context, threadID string) ([]ThreadWorkState, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadWorkStatesByThread, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadWorkState{}
+	for rows.Next() {
+		var i ThreadWorkState
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ProjectID,
 			&i.Head,
 			&i.Uncommitted,
 			&i.UncommittedTruncated,
@@ -123,7 +185,7 @@ func (q *Queries) ListThreadWorkStates(ctx context.Context) ([]ThreadWorkState, 
 
 const setThreadWorkVerdict = `-- name: SetThreadWorkVerdict :execrows
 UPDATE thread_work_states SET state = ?1, unpushed = ?2, checked_at = ?3
-WHERE thread_id = ?4 AND sampled_at = ?5
+WHERE thread_id = ?4 AND project_id = ?5 AND sampled_at = ?6
 `
 
 type SetThreadWorkVerdictParams struct {
@@ -131,6 +193,7 @@ type SetThreadWorkVerdictParams struct {
 	Unpushed  *int64 `json:"unpushed"`
 	CheckedAt *int64 `json:"checkedAt"`
 	ThreadID  string `json:"threadId"`
+	ProjectID string `json:"projectId"`
 	SampledAt int64  `json:"sampledAt"`
 }
 
@@ -141,6 +204,7 @@ func (q *Queries) SetThreadWorkVerdict(ctx context.Context, arg SetThreadWorkVer
 		arg.Unpushed,
 		arg.CheckedAt,
 		arg.ThreadID,
+		arg.ProjectID,
 		arg.SampledAt,
 	)
 	if err != nil {
@@ -170,9 +234,9 @@ func (q *Queries) ThreadPullHeadMatches(ctx context.Context, arg ThreadPullHeadM
 
 const upsertThreadWorkSample = `-- name: UpsertThreadWorkSample :exec
 
-INSERT INTO thread_work_states (thread_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-ON CONFLICT (thread_id) DO UPDATE SET
+INSERT INTO thread_work_states (thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+ON CONFLICT (thread_id, project_id) DO UPDATE SET
     head = excluded.head,
     uncommitted = excluded.uncommitted,
     uncommitted_truncated = excluded.uncommitted_truncated,
@@ -184,6 +248,7 @@ ON CONFLICT (thread_id) DO UPDATE SET
 
 type UpsertThreadWorkSampleParams struct {
 	ThreadID             string  `json:"threadId"`
+	ProjectID            string  `json:"projectId"`
 	Head                 *string `json:"head"`
 	Uncommitted          int64   `json:"uncommitted"`
 	UncommittedTruncated int64   `json:"uncommittedTruncated"`
@@ -193,11 +258,13 @@ type UpsertThreadWorkSampleParams struct {
 	SampledAt            int64   `json:"sampledAt"`
 }
 
-// Thread work states (migration 0089): local facts sampled on the orb plus the verdict checked against the project repo.
+// Thread work states (migrations 0089, 0122): local facts sampled on the orb plus the verdict checked against the project
+// repo, one row per (thread, project): the thread's own project and each linked project mounted on its orb.
 // Record one sample; verdict columns keep their old values until SetThreadWorkVerdict.
 func (q *Queries) UpsertThreadWorkSample(ctx context.Context, arg UpsertThreadWorkSampleParams) error {
 	_, err := q.db.ExecContext(ctx, upsertThreadWorkSample,
 		arg.ThreadID,
+		arg.ProjectID,
 		arg.Head,
 		arg.Uncommitted,
 		arg.UncommittedTruncated,

@@ -107,6 +107,25 @@ describe("buildShipPrompt", () => {
 			"Update the open pull request for this work: commit any uncommitted changes that belong to this task, push the branch to origin, and reply with what was pushed.",
 		);
 	});
+	it("关联仓库：带 dir 时最前面加一句目录，其余不变；不带时没有这句", () => {
+		const dir = "~/workspace/linked/oryn-core";
+		const head =
+			"Work in `~/workspace/linked/oryn-core` (the linked repository), not the main repository.\n";
+		for (const [withDir, without] of [
+			[
+				buildShipPrompt({ base: "oryn", update: false, dir }),
+				buildShipPrompt({ base: "oryn", update: false }),
+			],
+			[
+				buildShipPrompt({ update: true, dir }),
+				buildShipPrompt({ update: true }),
+			],
+			[buildHostedShipPrompt("oryn", dir), buildHostedShipPrompt("oryn")],
+		]) {
+			expect(withDir).toBe(head + without);
+			expect(without).not.toContain("linked repository");
+		}
+	});
 	it("托管项目：rebase 后先跑检查再推上基线、实质冲突问人、不强推", () => {
 		const p = buildHostedShipPrompt("main");
 		expect(p.startsWith("Ship the current work to `main`:\n1. ")).toBe(true);

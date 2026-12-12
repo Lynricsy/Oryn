@@ -28,6 +28,8 @@ func (m Mismatch) String() string {
 }
 
 // Diff 按固定顺序逐字段比较 want（源端）与 got（恢复端），返回第一处不一致。treeEntries 不参与比较，只用来定位 tree 的差异路径。
+// 关联仓库（M53）在 tree 之后按挂载名逐个比对，字段名形如 `linked.<挂载名>.head`；源端有、恢复端没有的挂载报 `linked.<挂载名>`。
+// 只在恢复端出现的挂载不算不一致：那是恢复端按挂载清单新克隆的（源端当时克隆失败或还没克隆完），源端没有要恢复的内容。
 func Diff(want, got apigen.WorkspaceInspect) Mismatch {
 	switch {
 	case want.Mode != got.Mode:
@@ -64,7 +66,35 @@ func Diff(want, got apigen.WorkspaceInspect) Mismatch {
 	if want.Tree != got.Tree {
 		return Mismatch{Field: "tree", Path: FirstEntryDiff(want.TreeEntries, got.TreeEntries)}
 	}
+	for _, m := range slices.Sorted(maps.Keys(want.Linked)) {
+		g, ok := got.Linked[m]
+		if !ok {
+			return Mismatch{Field: "linked." + m}
+		}
+		if f, path := diffLinked(want.Linked[m], g); f != "" {
+			return Mismatch{Field: "linked." + m + "." + f, Path: path}
+		}
+	}
 	return Mismatch{}
+}
+
+// diffLinked 逐字段比较一个关联仓库的比对项，返回第一处不同的字段名（tree 不同时另返回首个差异路径）；相同时为空串。
+func diffLinked(w, g apigen.WorkspaceLinkedInspect) (string, string) {
+	switch {
+	case w.Head != g.Head:
+		return "head", ""
+	case !slices.Equal(w.Refs, g.Refs):
+		return "refs", ""
+	case w.IndexTree != g.IndexTree:
+		return "indexTree", ""
+	case w.Status != g.Status:
+		return "status", ""
+	case w.Shallow != g.Shallow:
+		return "shallow", ""
+	case w.Tree != g.Tree:
+		return "tree", FirstEntryDiff(w.TreeEntries, g.TreeEntries)
+	}
+	return "", ""
 }
 
 // FirstEntryDiff 返回两份清单（均按路径字节序排序）中按路径顺序第一条不同的路径：任一字段不同、或只在一边出现。

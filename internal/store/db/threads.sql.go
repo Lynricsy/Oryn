@@ -837,9 +837,10 @@ WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0 AND orb_id IS NOT NUL
   AND (parent_thread_id = CAST(?1 AS TEXT) OR id = CAST(?2 AS TEXT)
        OR (CAST(?3 AS BOOLEAN)
            AND orb_id NOT IN (SELECT o.id FROM orbs o WHERE o.automation)
-           AND (project_id = CAST(?4 AS TEXT) OR space_id = CAST(?5 AS TEXT))))
+           AND (project_id = CAST(?4 AS TEXT) OR space_id = CAST(?5 AS TEXT)
+                OR project_id IN (SELECT r.project_id FROM orb_repos r WHERE r.orb_id = CAST(?6 AS TEXT)))))
 ORDER BY COALESCE(last_message_at, updated_at) DESC, id
-LIMIT CAST(?6 AS INTEGER)
+LIMIT CAST(?7 AS INTEGER)
 `
 
 type ListThreadPullCandidatesParams struct {
@@ -848,6 +849,7 @@ type ListThreadPullCandidatesParams struct {
 	Siblings  bool   `json:"siblings"`
 	ProjectID string `json:"projectId"`
 	SpaceID   string `json:"spaceId"`
+	OrbID     string `json:"orbId"`
 	Lim       int64  `json:"lim"`
 }
 
@@ -855,7 +857,8 @@ type ListThreadPullCandidatesParams struct {
 // threads cannot push allowed ones out: unarchived, visible, with an orb, other than @id, not on a runner (no cwd, orb
 // kind not 'runner' = orbs.KindRunner); @id's children or its parent (” = none), or, when @siblings (the caller is not
 // on an automation orb), threads in @project_id / @space_id (” = none) whose orb is not an automation orb. Most recent
-// activity first. The service re-checks each row with the same rule.
+// activity first. Threads of a project linked-mounted on the caller's orb @orb_id (” = none) count as siblings too
+// (one-way: mounting B lets A's thread see B's threads, not the reverse). The service re-checks each row with the same rule.
 func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPullCandidatesParams) ([]Thread, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadPullCandidates,
 		arg.ID,
@@ -863,6 +866,7 @@ func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPu
 		arg.Siblings,
 		arg.ProjectID,
 		arg.SpaceID,
+		arg.OrbID,
 		arg.Lim,
 	)
 	if err != nil {

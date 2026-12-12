@@ -112,7 +112,11 @@ func (r *Runtime) handleFsRoots(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apigen.FsRoots{Home: root, Workdir: wd})
+	out := apigen.FsRoots{Home: root, Workdir: wd}
+	if r.runner == nil {
+		out.Linked = r.readyLinkedMounts() // M53：克隆成功的关联仓库
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (r *Runtime) handleFsList(w http.ResponseWriter, req *http.Request) {

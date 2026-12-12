@@ -359,6 +359,24 @@ func (q *Queries) MarkRepoCommitNoThread(ctx context.Context, arg MarkRepoCommit
 	return err
 }
 
+const threadPushedBase = `-- name: ThreadPushedBase :one
+SELECT EXISTS (
+    SELECT 1 FROM repo_pushes rp
+    JOIN threads t ON t.id = rp.thread_id
+    JOIN projects p ON p.id = t.project_id
+    WHERE rp.thread_id = ?1 AND rp.project_id = t.project_id AND p.hosted = 1
+      AND COALESCE(p.base_branch, '') <> '' AND rp.ref = 'refs/heads/' || p.base_branch
+) AS pushed
+`
+
+// Whether the thread pushed its own (hosted) project's base branch: one half of the shipped verdict (M53).
+func (q *Queries) ThreadPushedBase(ctx context.Context, threadID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, threadPushedBase, threadID)
+	var pushed bool
+	err := row.Scan(&pushed)
+	return pushed, err
+}
+
 const upsertProjectRepo = `-- name: UpsertProjectRepo :exec
 INSERT INTO project_repos (project_id, kind, remote_url, github_repo_id, default_branch, synced_at, size_bytes,
                            error_code, error_message, error_at, created_at, updated_at)

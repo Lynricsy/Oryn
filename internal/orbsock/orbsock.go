@@ -108,6 +108,12 @@ const (
 	MethodTodoEdit   = "todo.edit"
 	MethodTodoRemove = "todo.remove"
 
+	// 关联仓库（M53）：repo.list → ctl repo.list（LinkCtlRepoListParams → LinkCtlRepoListResult）、repo.add → ctl repo.add
+	// （LinkCtlRepoAddParams → LinkCtlRepoAddResult），threadId 恒为调用方线程；由 orb 内 `oryn repo ls|add` 发出。
+	// repo.add 阻塞到克隆结束（控制面至多等 5 分钟，超时回 state = pending）。只在 orbd.sock 上，runner.sock 不提供。
+	MethodRepoList = "repo.list"
+	MethodRepoAdd  = "repo.add"
+
 	// 浏览器 Profile（M36）：profile.list → ctl desktop.profile.list（LinkCtlProfileListParams → LinkCtlProfileListResult）、
 	// profile.use → ctl desktop.profile.use（LinkCtlProfileUseParams → LinkCtlProfileUseResult，name 空串 = 不用 Profile），
 	// threadId 恒为调用方线程；由 orb 内 `oryn profile ls|use|none` 发出，只列出与换用主人允许 agent 选用的 Profile。
@@ -362,12 +368,13 @@ type ThreadWaitParams struct {
 }
 
 // GithubPrepareParams 是 github.prepare 的参数（M15）：threadId 恒为调用方线程；level 为 push | pr；
-// skipChecks 时 reason 必填。
+// skipChecks 时 reason 必填；mount 是关联仓库的挂载名（M53），省略 = 主仓库。
 type GithubPrepareParams struct {
 	ThreadID   string `json:"threadId"`
 	Level      string `json:"level"`
 	SkipChecks bool   `json:"skipChecks,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	Mount      string `json:"mount,omitempty"`
 }
 
 // DesignOpenParams 是 design.open 的参数：没有 ID 时新建一个空设计画布（Title 为空用缺省标题）；

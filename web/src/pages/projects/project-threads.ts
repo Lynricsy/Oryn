@@ -1,16 +1,21 @@
 /**
  * 项目的线程（M24）：索引里的实时线程并上本项目的归档线程，供线程子页与项目主页的「最近线程」使用；
  * 以及线程子页的状态筛选与搜索。协调对话（Space 聊天、助手对话）不算项目线程。
+ * 挂载了本项目仓库的别的项目的线程（M53，跨项目）也算：线程行带「跨项目」徽标。
  */
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import type { Thread } from "../../api/client";
+import { api, type Thread, unwrap } from "../../api/client";
 import { useArchivedThreads } from "../../api/queries";
 import { promptedAt } from "../../lib/inbox";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
-/** 合并索引与归档列表：同一 id 以索引为准（实时），按最后一次提示降序（agent 干活时不换位）。 */
+/**
+ * 合并索引与归档列表：同一 id 以索引为准（实时），按最后一次提示降序（agent 干活时不换位）。
+ * 收本项目的线程与挂载了本项目仓库的线程；`archived` 可以是几份归档列表拼起来的，重复的 id 只留一条。
+ */
 export function mergeProjectThreads(
 	index: Readonly<Record<string, Thread>>,
 	archived: readonly Thread[] | undefined,
@@ -20,11 +25,19 @@ export function mergeProjectThreads(
 	for (const t of archived ?? []) byId.set(t.id, t);
 	for (const t of Object.values(index)) byId.set(t.id, t);
 	return [...byId.values()]
-		.filter((t) => t.projectId === projectId && !isCoordinatorThread(t))
+		.filter(
+			(t) =>
+				(t.projectId === projectId ||
+					t.linkedRepos?.some((r) => r.projectId === projectId)) &&
+				!isCoordinatorThread(t),
+		)
 		.sort((a, b) => promptedAt(b) - promptedAt(a));
 }
 
-/** 本项目的线程：索引 + 只拉本项目的归档线程（`GET /threads?archived=true&project=<id>`）。 */
+/**
+ * 本项目的线程：索引 + 本项目的归档线程（`GET /threads?archived=true&project=<id>`）
+ * + 挂载了本项目的归档线程（`GET /threads?archived=true&linkedProject=<id>`）。
+ */
 export function useProjectThreads(projectId: string): {
 	threads: Thread[];
 	archivedPending: boolean;
@@ -32,15 +45,31 @@ export function useProjectThreads(projectId: string): {
 } {
 	const index = useIndex((s) => s.threads);
 	const archived = useArchivedThreads(true, projectId);
-	const archivedThreads = archived.data?.threads;
+	const linked = useQuery({
+		queryKey: ["threads", { archived: true, linkedProject: projectId }],
+		staleTime: 30_000,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/threads", {
+					params: { query: { archived: true, linkedProject: projectId } },
+				}),
+			),
+	});
+	const own = archived.data?.threads;
+	const viaLink = linked.data?.threads;
 	const threads = useMemo(
-		() => mergeProjectThreads(index, archivedThreads, projectId),
-		[index, archivedThreads, projectId],
+		() =>
+			mergeProjectThreads(
+				index,
+				own && viaLink ? [...own, ...viaLink] : (own ?? viaLink),
+				projectId,
+			),
+		[index, own, viaLink, projectId],
 	);
 	return {
 		threads,
-		archivedPending: archived.isPending,
-		archivedError: archived.error,
+		archivedPending: archived.isPending || linked.isPending,
+		archivedError: archived.error ?? linked.error,
 	};
 }
 

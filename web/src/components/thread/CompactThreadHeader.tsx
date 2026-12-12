@@ -47,7 +47,7 @@ import { useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { boxThreadLabel } from "../boxes/box-model";
 import { useSessionCost } from "../composer/ComposerMeta";
-import { openPull, prIcon, prStatusText } from "../github/PrChip";
+import { openPull, prIcon, prRepoLabel, prStatusText } from "../github/PrChip";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { firstGrapheme, nameHue, ProjectBadge, StatusDot } from "../ui/data";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
@@ -259,9 +259,9 @@ export function CompactThreadHeader({
 		});
 	for (const p of thread?.pulls ?? [])
 		status.push({
-			key: `pr-${p.number}`,
+			key: `pr-${p.repo}-${p.number}`,
 			icon: prIcon(p),
-			label: `#${p.number} ${p.title}`,
+			label: `${prRepoLabel(p, project?.github?.fullName, thread?.linkedRepos) ?? ""}#${p.number} ${p.title}`,
 			sub: prStatusText(p, t),
 			onSelect: () => openPull(p),
 		});

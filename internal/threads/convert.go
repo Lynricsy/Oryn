@@ -218,11 +218,26 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	out.GithubTask = task
-	switch w, err := q.GetThreadWorkState(ctx, t.ID); {
-	case err == nil:
-		out.WorkState = workStateAPI(w)
-	case !errors.Is(err, sql.ErrNoRows):
+	// 推送状态：主项目那一行是 Thread.workState，关联项目的行进各自的 LinkedRepo.workState（M53）
+	workRows, err := q.ListThreadWorkStatesByThread(ctx, t.ID)
+	if err != nil {
 		return apigen.Thread{}, err
+	}
+	works := make(map[string]db.ThreadWorkState, len(workRows))
+	for _, w := range workRows {
+		works[workKey(t.ID, w.ProjectID)] = w
+	}
+	if w, ok := works[workKey(t.ID, deref(t.ProjectID))]; ok && t.ProjectID != nil {
+		out.WorkState = workStateAPI(w)
+	}
+	if orbID, err := s.linkedOrb(ctx, t); err != nil {
+		return apigen.Thread{}, err
+	} else if orbID != "" {
+		repos, err := q.ListOrbRepos(ctx, orbID)
+		if err != nil {
+			return apigen.Thread{}, err
+		}
+		out.LinkedRepos = linkedReposAPI(t.ID, repos, works)
 	}
 	if t.Main == 1 {
 		// 主线有多条提醒，单数的 schedule 摘要不适用
@@ -236,6 +251,70 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	return out, nil
+}
+
+// linkedOrb 返回承载线程关联仓库挂载的 orb（M53）：线程的 orb；orb 已回收时取工作区归档的来源 orb；都没有时为空。
+func (s *Service) linkedOrb(ctx context.Context, t db.Thread) (string, error) {
+	if t.OrbID != nil && *t.OrbID != "" {
+		return *t.OrbID, nil
+	}
+	if t.WorkspaceArchiveID == nil {
+		return "", nil
+	}
+	a, err := s.st.Reader().GetWorkspaceArchive(ctx, *t.WorkspaceArchiveID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return a.OrbID, nil
+}
+
+// linkedOrbOf 同 linkedOrb，归档 → 来源 orb 取自预加载的 archiveOrbs（列表批量转换用）。
+func linkedOrbOf(t db.Thread, archiveOrbs map[string]string) string {
+	if t.OrbID != nil && *t.OrbID != "" {
+		return *t.OrbID
+	}
+	if t.WorkspaceArchiveID != nil {
+		return archiveOrbs[*t.WorkspaceArchiveID]
+	}
+	return ""
+}
+
+// mountsProject 报告挂载清单里有没有 projectID。
+func mountsProject(repos []db.ListOrbReposRow, projectID string) bool {
+	for _, r := range repos {
+		if r.ProjectID == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// workKey 是推送状态行在按线程与项目分组的表里的键（线程 id + NUL + 项目 id）。
+func workKey(threadID, projectID string) string { return threadID + "\x00" + projectID }
+
+// linkedReposAPI 把 orb 的挂载行转成 Thread.linkedRepos（按挂载名排序，与查询一致），并带上线程在各关联项目仓库上的
+// 推送状态（works 以 workKey 为键）；没有挂载时为 nil（字段省略）。
+func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[string]db.ThreadWorkState) []apigen.LinkedRepo {
+	if len(repos) == 0 {
+		return nil
+	}
+	out := make([]apigen.LinkedRepo, len(repos))
+	for i, r := range repos {
+		out[i] = apigen.LinkedRepo{
+			ProjectID: r.ProjectID, ProjectName: r.Name, MountName: r.MountName,
+			State: apigen.LinkedRepoState(r.State), Error: r.Error, BaseBranch: r.BaseBranch,
+		}
+		if repo := orbs.RepoLabel(r.RepoUrl, r.Hosted); repo != "" {
+			out[i].Repo = &repo
+		}
+		if w, ok := works[workKey(threadID, r.ProjectID)]; ok {
+			out[i].WorkState = workStateAPI(w)
+		}
+	}
+	return out
 }
 
 // workStateAPI 把推送状态行转成 API 形状：未推送数只在 unpushed 时给出。

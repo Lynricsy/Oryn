@@ -968,13 +968,19 @@ func (r *Runtime) agentEnv(cwd, threadID string) map[string]string {
 }
 
 // orbAgentArgs 是 orb 形态（非 runner、非协调宿主）工作线程 omp 的启动参数：rpc-ui、工作目录与会话目录、orb 环境说明扩展、
-// 项目级中央配置（M12.2，C1）、记忆覆盖层（memOverlay 为空时不加）与桌面覆盖层（高于用户的全局 / 项目设置）。
+// 项目级中央配置（M12.2，C1）、记忆覆盖层（memOverlay 为空时不加）、关联仓库覆盖层（M53，把已挂载的关联仓库加进额外工作区根；
+// omp 在 RPC 模式下监视它，中途挂载不用重启）与桌面覆盖层（高于用户的全局 / 项目设置）。
 // env 须已合并 agent.start 下发的环境：项目层的变量在其后设置，env 密钥不能覆盖。swap.probe 用同一组参数在会话副本上拉起 omp。
 func (r *Runtime) orbAgentArgs(env map[string]string, cwd, dir, memOverlay string) []string {
 	args := []string{"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", dir, "-e", r.extensionPath()}
 	args = r.applyProjectConfig(env, args)
 	if memOverlay != "" {
 		args = append(args, "--config", memOverlay)
+	}
+	if p, err := r.ensureLinkedOverlay(); err == nil {
+		args = append(args, "--config", p)
+	} else {
+		r.log.Warn("prepare linked repositories overlay failed", "err", err)
 	}
 	if r.desk != nil {
 		// 桌面覆盖层：browser 工具附着到桌面上的 Chromium、启用 computer 工具。

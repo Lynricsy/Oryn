@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/links/mountname"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
@@ -72,13 +73,13 @@ func sockErr(err error) error {
 	return &exitCodeError{code: 2, err: err}
 }
 
-// orbThreadNew 在本项目开一个新线程（自带新 orb）。
-func orbThreadNew(ctx context.Context, prompt, title, orbType string) (apigen.LinkCtlThreadInfo, error) {
+// orbThreadNew 在本项目开一个新线程（自带新 orb）。linked 是要挂载的关联仓库的挂载名：nil = 项目的缺省挂载，空 = 不挂。
+func orbThreadNew(ctx context.Context, prompt, title, orbType string, linked *[]string) (apigen.LinkCtlThreadInfo, error) {
 	caller, err := callerThread()
 	if err != nil {
 		return apigen.LinkCtlThreadInfo{}, err
 	}
-	p := apigen.LinkCtlThreadCreateParams{ThreadID: caller, Prompt: prompt}
+	p := apigen.LinkCtlThreadCreateParams{ThreadID: caller, Prompt: prompt, Linked: linked}
 	if title != "" {
 		p.Title = &title
 	}
@@ -260,6 +261,9 @@ func threadPull(ctx context.Context, dir, target string) (apigen.LinkCtlThreadPu
 		}
 	}()
 	p := apigen.LinkCtlThreadPullParams{ThreadID: caller, Target: target, Have: have, BundlePath: bundle}
+	if m := linkedMount(top); m != "" {
+		p.Mount = &m
+	}
 	if err := sockCall(ctx, orbsock.MethodThreadPull, p, &res, nil); err != nil {
 		var se *orbsock.Error
 		if errors.As(err, &se) && se.Code == "sync_no_common" {
@@ -290,6 +294,25 @@ func threadPull(ctx context.Context, dir, target string) (apigen.LinkCtlThreadPu
 		}
 	}
 	return res, publishPull(ctx, top, ns, res.Head, res.Snapshot)
+}
+
+// linkedMount 返回仓库顶层目录 top 对应的关联仓库挂载名（M53）：top 是 $HOME/workspace/linked/<名> 时为 <名>，否则为空
+// （主仓库或别的目录）。家目录经符号链接时两种写法都认。
+func linkedMount(top string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	roots := []string{filepath.Join(home, "workspace", "linked")}
+	if real, err := filepath.EvalSymlinks(roots[0]); err == nil && real != roots[0] {
+		roots = append(roots, real)
+	}
+	for _, root := range roots {
+		if rel, ok := strings.CutPrefix(filepath.Clean(top), root+string(filepath.Separator)); ok && mountname.Valid(rel) {
+			return rel
+		}
+	}
+	return ""
 }
 
 // publishPull 在一个 ref 事务里写 ns 下的 head 与 snapshot：要么都更新，要么都不变（并发 pull 不会留下一新一旧）。

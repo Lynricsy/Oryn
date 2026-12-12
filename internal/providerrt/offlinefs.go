@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -23,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/links/mountname"
 )
 
 // 停机 orb 只读预览（offline fs）：provider 长轮询 `/provider/v1/fs/claim` 取得请求，由驱动读取停机 orb 的文件，
@@ -550,7 +552,8 @@ func (ix *fsIndex) entry(abs string, n *fsNode) apigen.FsEntry {
 	return e
 }
 
-// roots：工作目录取 workdirs 中第一个解析后为 OrbHome 内目录的候选；都不是时为 OrbHome。
+// roots：工作目录取 workdirs 中第一个解析后为 OrbHome 内目录的候选；都不是时为 OrbHome。linked 是 ~/workspace/linked 下
+// 挂载名合规且有 .git 的目录（M53 关联仓库），按挂载名排序；停机预览读不到 ~/.oryn/linked-repos.json，以检出为准。
 func (ix *fsIndex) roots(workdirs []string) apigen.FsRoots {
 	res := apigen.FsRoots{Home: OrbHome, Workdir: OrbHome}
 	for _, w := range workdirs {
@@ -561,6 +564,13 @@ func (ix *fsIndex) roots(workdirs []string) apigen.FsRoots {
 		if _, n, err := ix.eval(abs); err == nil && n.typ == apigen.FsEntryTypeDir {
 			res.Workdir = abs
 			break
+		}
+	}
+	if n, _ := ix.lookup(OrbHome + "/workspace/linked"); n != nil && n != ancestorNode && n.typ == apigen.FsEntryTypeDir {
+		for _, name := range slices.Sorted(maps.Keys(n.children)) {
+			if c := n.children[name]; c.typ == apigen.FsEntryTypeDir && c.children[".git"] != nil && mountname.Valid(name) {
+				res.Linked = append(res.Linked, apigen.FsLinkedRoot{MountName: name, Path: OrbHome + "/workspace/linked/" + name})
+			}
 		}
 	}
 	return res

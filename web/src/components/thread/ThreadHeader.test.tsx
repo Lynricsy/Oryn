@@ -153,6 +153,39 @@ describe("ThreadHeader 公开徽标", () => {
 	});
 });
 
+describe("ThreadHeader PR 徽标", () => {
+	it("主仓库与关联仓库各有一个 #7：两个徽标都在，关联仓库的带仓库名", () => {
+		const pull = (repo: string) => ({
+			repo,
+			number: 7,
+			title: "x",
+			state: "open" as const,
+			draft: false,
+			url: `https://github.com/${repo}/pull/7`,
+			listening: true,
+		});
+		renderHeader("T-hdr-pr", {
+			title: "重连",
+			projectId: PROJECT.id,
+			pulls: [pull("oryn-demo/webapp"), pull("Lynricsy/oryn-core")],
+			linkedRepos: [
+				{
+					projectId: "P-core",
+					projectName: "oryn-core",
+					mountName: "oryn-core",
+					repo: "Lynricsy/oryn-core",
+					state: "ready",
+				},
+			],
+		});
+		const chips = screen.getAllByTestId("pr-chip");
+		expect(chips).toHaveLength(2);
+		expect(chips[0]).toHaveAccessibleName(/^PR #7 · /);
+		expect(chips[1]).toHaveAccessibleName(/^PR oryn-core#7 · /);
+		expect(chips[1]).toHaveTextContent("oryn-core#7");
+	});
+});
+
 describe("ThreadHeader 信息面板开关", () => {
 	const initialWidth = window.innerWidth;
 	afterEach(() => {

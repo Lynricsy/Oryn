@@ -35,7 +35,7 @@ const (
 )
 
 // registerOrbMethods 注册 orb 内 `oryn thread …` / `oryn schedule …` / `oryn library put` / `oryn follow add` / `oryn todo …` /
-// `oryn refs` 经 orbd.sock 转来的 ctl 请求（refs.list 也经 runner.sock 转来，见 orbs.runnerRequests）。
+// `oryn repo …` / `oryn refs` 经 orbd.sock 转来的 ctl 请求（refs.list 也经 runner.sock 转来，见 orbs.runnerRequests）。
 func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestFunc)) {
 	handle(string(apigen.MethodThreadCreate), s.onThreadCreate)
 	handle(string(apigen.MethodThreadSend), s.onThreadSend)
@@ -52,6 +52,8 @@ func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestF
 	handle(string(apigen.MethodTodoAdd), s.onTodoAdd)
 	handle(string(apigen.MethodTodoEdit), s.onTodoEdit)
 	handle(string(apigen.MethodTodoRemove), s.onTodoRemove)
+	handle(string(apigen.MethodRepoList), s.onRepoList)
+	handle(string(apigen.MethodRepoAdd), s.onRepoAdd)
 	handle(string(apigen.MethodRefsList), s.onRefsList)
 }
 
@@ -116,11 +118,12 @@ func (s *Service) pullSource(ctx context.Context, c db.Thread, targetID string) 
 	return t, nil
 }
 
-var errPullDenied = ctlErr(CodeForbidden, "only threads of the same project or Space, and this thread's parent and children, can be pulled from")
+var errPullDenied = ctlErr(CodeForbidden, "only threads of the same project or Space, of projects whose repositories this orb mounts, and this thread's parent and children, can be pulled from")
 
-// pullRelation 判定 c 能否取 t 的改动，能取时返回关系（依次取父线程、子线程、同一项目、同一 Space 中第一个成立的）。
-// 平级（同项目 / 同 Space）互取有两条例外：全自动 orb 上的线程（入口可能由不可信输入驱动）只能与亲属互取 → forbidden；
-// 跑在 runner 上的线程一律不作目标（不把主人机器上的未提交内容搬进 orb）→ runner_unsupported。
+// pullRelation 判定 c 能否取 t 的改动，能取时返回关系（依次取父线程、子线程、同一项目、同一 Space、关联中第一个成立的；
+// 关联 = c 的 orb 挂载了 t 的项目，单向生效）。平级（同项目 / 同 Space / 关联）互取有两条例外：全自动 orb 上的线程（入口
+// 可能由不可信输入驱动）只能与亲属互取 → forbidden；跑在 runner 上的线程一律不作目标（不把主人机器上的未提交内容搬进 orb）
+// → runner_unsupported。
 func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
 	if t.Kind != threads.KindWork || t.ID == c.ID {
 		return "", errPullDenied
@@ -136,9 +139,16 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 	case c.SpaceID != nil && t.SpaceID != nil && *c.SpaceID == *t.SpaceID:
 		rel = apigen.ThreadRelationSpace
 	default:
-		return "", errPullDenied
+		linked, err := s.orbMounts(ctx, c, t.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		if !linked {
+			return "", errPullDenied
+		}
+		rel = apigen.ThreadRelationLinked
 	}
-	if rel == apigen.ThreadRelationProject || rel == apigen.ThreadRelationSpace {
+	if rel == apigen.ThreadRelationProject || rel == apigen.ThreadRelationSpace || rel == apigen.ThreadRelationLinked {
 		for _, x := range []db.Thread{c, t} {
 			auto, err := s.automationThread(ctx, x)
 			if err != nil {
@@ -157,6 +167,23 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 		return "", ctlErr(threads.CodeRunnerUnsupported, t.ID+" runs on a runner; its changes cannot be pulled into an orb")
 	}
 	return rel, nil
+}
+
+// orbMounts 报告 c 的 orb 是否挂载了 projectID 的仓库（M53；projectID 为 nil 或 c 没有 orb 时为假）。
+func (s *Service) orbMounts(ctx context.Context, c db.Thread, projectID *string) (bool, error) {
+	if projectID == nil || c.OrbID == nil {
+		return false, nil
+	}
+	rows, err := s.st.Q.ListOrbRepos(ctx, *c.OrbID)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range rows {
+		if r.ProjectID == *projectID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // maxThreadList 是 thread.list 一次列出的线程上限。
@@ -203,7 +230,7 @@ func (s *Service) pullableThreads(ctx context.Context, c db.Thread, q string) ([
 		lim = -1 // SQLite：LIMIT -1 = 不设上限
 	}
 	rows, err := s.st.Q.ListThreadPullCandidates(ctx, db.ListThreadPullCandidatesParams{ID: c.ID, ParentID: derefStr(c.ParentThreadID),
-		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), Lim: lim})
+		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), OrbID: derefStr(c.OrbID), Lim: lim})
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +350,7 @@ func (s *Service) onThreadCreate(ctx context.Context, orbID string, params json.
 	if p.Type != nil {
 		cp.Type = *p.Type
 	}
+	cp.LinkedNames = p.Linked
 	t, cerr := s.th.Create(ctx, cp)
 	if cerr != nil {
 		err = asCtlErr(cerr)
@@ -394,7 +422,7 @@ func (s *Service) onThreadGet(ctx context.Context, orbID string, params json.Raw
 
 // onThreadPull 把可取线程（见 pullSource）仓库的改动取到调用方 orb：在目标 orb 上 /sync/prepare（快照未提交改动、按调用方的 have
 // 打包缺少的对象），有 bundle 时把它原样写到调用方 orb 的 bundlePath（不覆盖），由调用方自己 fetch。目标 orb 只多出
-// refs/oryn/sync/* 与悬空的快照提交，工作区、index 与分支不变。
+// refs/oryn/sync/* 与悬空的快照提交，工作区、index 与分支不变。取目标的哪个仓库见 pullMount（M53）。
 func (s *Service) onThreadPull(ctx context.Context, orbID string, params json.RawMessage) (any, error) {
 	var p apigen.LinkCtlThreadPullParams
 	if err := decodeParams(params, &p); err != nil {
@@ -418,11 +446,15 @@ func (s *Service) onThreadPull(ctx context.Context, orbID string, params json.Ra
 		}
 		return nil, ctlErr(CodeNoOrb, "thread "+t.ID+" has no orb (it never started, or its orb was deleted)")
 	}
+	mount, err := s.pullMount(ctx, c, t, p.Mount)
+	if err != nil {
+		return nil, err
+	}
 	m, err := s.machinesOr()
 	if err != nil {
 		return nil, asCtlErr(err)
 	}
-	body, err := json.Marshal(apigen.OrbSyncPrepareRequest{Have: p.Have})
+	body, err := json.Marshal(apigen.OrbSyncPrepareRequest{Have: p.Have, Mount: mount})
 	if err != nil {
 		return nil, err
 	}
@@ -447,6 +479,44 @@ func (s *Service) onThreadPull(ctx context.Context, orbID string, params json.Ra
 	}
 	res.Bundled = true
 	return res, nil
+}
+
+// pullMount 决定 thread.pull 取来源线程 t 的哪个仓库（M53），返回来源 orb 上的挂载名（nil = 来源主仓库）。要取的项目：
+// mount 为空时是调用方线程的项目，否则是调用方 orb 上该挂载名的项目（没有这个挂载 → invalid_params）。来源线程的项目就是它
+// → 来源主仓库；来源 orb 已挂载它且就绪 → 来源那边的挂载；都不是 → invalid_params（不把别的项目的提交取进这个仓库）。
+// 调用方没有项目且 mount 为空时没有可比的项目，取来源主仓库。
+func (s *Service) pullMount(ctx context.Context, c, t db.Thread, mount *string) (*string, error) {
+	want := derefStr(c.ProjectID)
+	if mount != nil && *mount != "" {
+		if c.OrbID == nil {
+			return nil, ctlErr("invalid_params", "this orb has no linked repository "+*mount)
+		}
+		r, err := s.st.Q.GetOrbRepoByMount(ctx, db.GetOrbRepoByMountParams{OrbID: *c.OrbID, MountName: *mount})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ctlErr("invalid_params", "this orb has no linked repository "+*mount)
+		}
+		if err != nil {
+			return nil, err
+		}
+		want = r.ProjectID
+	}
+	if want == "" || derefStr(t.ProjectID) == want {
+		return nil, nil
+	}
+	rows, err := s.st.Q.ListOrbRepos(ctx, *t.OrbID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if r.ProjectID == want && r.State == string(apigen.LinkedRepoReady) {
+			return &r.MountName, nil
+		}
+	}
+	name := want
+	if p, err := s.st.Q.GetProject(ctx, want); err == nil {
+		name = p.Name
+	}
+	return nil, ctlErr("invalid_params", "thread "+t.ID+" has no checkout of project "+name)
 }
 
 // ownSchedule 返回调用方线程上的线程内定时（没有 → nil）。

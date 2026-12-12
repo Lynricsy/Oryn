@@ -27,9 +27,10 @@ const (
 	pushBookTimeout  = 30 * time.Second // 推送后记账（afterHostedPush）的时限
 )
 
-// Shipper 是自动交付入口（*threads.Service 实现）：线程把提交推上基线分支后标为已交付。
+// Shipper 是自动交付入口（*github.Service 实现）：线程把提交推上主项目的基线分支后，按线程的全部交付（还有没有打开的
+// 关联 PR，M53）判定是否标为已交付。
 type Shipper interface {
-	MarkShipped(ctx context.Context, id string, at int64) error
+	ShipIfComplete(ctx context.Context, threadID string, at int64) error
 }
 
 // serveHostedPush 服务托管仓库的一次 POST receive-pack：在每项目推送锁内前后各取一次 ref 快照，求差得到 ref 变化，
@@ -164,12 +165,22 @@ func (s *Service) afterHostedPush(ctx context.Context, prj db.Project, pusher eg
 	}
 	base := "refs/heads/" + deref(prj.BaseBranch)
 	for _, u := range updates {
-		if u.Ref == base && !isZeroSHA(u.New) {
-			if err := s.cfg.Ships.MarkShipped(ctx, pusher.ThreadID, now.UnixMilli()); err != nil {
-				slog.Warn("托管仓库：自动标记已交付", "project", prj.ID, "thread", pusher.ThreadID, "err", err)
-			}
+		if u.Ref != base || isZeroSHA(u.New) {
+			continue
+		}
+		// 只有推线程主项目的基线才算交付（M53：推关联的托管项目的基线不算）；还有打开的关联 PR 时由 Shipper 暂缓
+		th, err := s.st.Q.GetThread(ctx, pusher.ThreadID)
+		if err != nil {
+			slog.Warn("托管仓库：读取推送线程", "project", prj.ID, "thread", pusher.ThreadID, "err", err)
 			return
 		}
+		if th.ProjectID == nil || *th.ProjectID != prj.ID {
+			return
+		}
+		if err := s.cfg.Ships.ShipIfComplete(ctx, pusher.ThreadID, now.UnixMilli()); err != nil {
+			slog.Warn("托管仓库：自动标记已交付", "project", prj.ID, "thread", pusher.ThreadID, "err", err)
+		}
+		return
 	}
 }
 

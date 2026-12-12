@@ -70,6 +70,7 @@ type RunnerOptions struct {
 var runnerUnsupported = map[string]bool{
 	string(apigen.MethodSetupRun):          true,
 	string(apigen.MethodResumeRun):         true,
+	string(apigen.MethodLinkedApply):       true,
 	string(apigen.MethodProjectScriptsGet): true,
 	string(apigen.MethodProjectScriptsSet): true,
 	string(apigen.MethodSnapshotPrepare):   true,

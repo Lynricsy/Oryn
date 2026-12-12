@@ -1,6 +1,6 @@
 /**
  * 项目分区各页测试共用的桩（M24）：两个项目、setup 记录与 orb 工厂；按路径记账的 fetch 桩（项目、已归档项目、
- * 线程、用量统计、项目记忆开关、项目快照与 Agent 配置、仓库镜像状态、项目待办……）；与 App 里项目路由一致的 `mount`。
+ * 线程、用量统计、项目记忆开关、项目快照与 Agent 配置、仓库镜像状态、项目待办、项目关联……）；与 App 里项目路由一致的 `mount`。
  * 用例改 `kit` 上的字段准备数据，`resetKit()`（放在 beforeEach）还原默认值并装上 fetch 桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import { vi } from "vitest";
 import type { Orb, Project, Schemas, Thread } from "../../api/client";
 import type { ProjectTodo } from "../../api/project-todos-queries";
 import type { UsageStat, UsageStats } from "../../api/stats-queries";
+import { MockProjectLinks } from "../../mock/project-links";
 import { ProjectCreatePage } from "./ProjectCreatePage";
 import { ProjectHomePage } from "./ProjectHomePage";
 import { ProjectsOverviewPage } from "./ProjectsOverviewPage";
@@ -164,7 +165,17 @@ export const kit = {
 	repoStatus: NO_REPO as Schemas["ProjectRepoStatus"],
 	/** 项目待办：项目 id → 服务端顺序的清单（未完成在前） */
 	todos: {} as Record<string, ProjectTodo[]>,
+	/** 项目关联：直接用 mock 后端（语义同服务端：缺省挂载名、冲突、上限、反向） */
+	links: newLinks(),
 };
+
+/** 空的项目关联后端；项目表取桩里的未归档与已归档项目。 */
+function newLinks(): MockProjectLinks {
+	return new MockProjectLinks({
+		changed: () => undefined,
+		projects: () => [...kit.projects, ...kit.archived],
+	});
+}
 
 /** 项目级 Agent 配置（M12.2）：按项目存扁平文件；PUT 回带一条 possible_secret 警告。 */
 async function projectAgentConfig(
@@ -380,6 +391,14 @@ export async function handle(req: Request): Promise<Response> {
 		path,
 	);
 	if (todos) return projectTodos(req, todos[1] ?? "", todos[2], body ?? {});
+	if (/^\/api\/v1\/projects\/[^/]+\/links(?:\/[^/]+)?$/.test(path)) {
+		const res = await kit.links.handle(
+			path.slice("/api/v1/".length),
+			req.method,
+			async () => body ?? {},
+		);
+		if (res) return res;
+	}
 	// 建线程：回一个最小线程；带 todoId 时同服务端把待办挂到新线程
 	if (path === "/api/v1/threads" && req.method === "POST") {
 		const thread: Thread = {
@@ -456,6 +475,7 @@ export function resetKit(): void {
 	kit.snapshots = [];
 	kit.agentFiles = {};
 	kit.todos = {};
+	kit.links = newLinks();
 	kit.usage = usageByProject({});
 	kit.memoryProjects = [];
 	kit.writes = [];

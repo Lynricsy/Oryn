@@ -1029,7 +1029,7 @@
 		"schedulePaused": "Schedule paused",
 		"scheduleRun": "Created by run #{{run}} of the schedule “{{name}}”",
 		"pr": {
-			"label": "PR #{{number}} · {{status}}",
+			"label": "PR {{repo}}#{{number}} · {{status}}",
 			"state": {
 				"open": "Open",
 				"draft": "Draft",
@@ -1407,7 +1407,7 @@
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
 		"lostTitle": "What doesn't move to another provider",
-		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, each thread's session, and ~/orb-backup/.",
+		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, the linked repositories under ~/workspace/linked/ (same rule), each thread's session, and ~/orb-backup/.",
 		"lost": {
 			"ignored": "Files ignored by .gitignore (dependency folders, build output); the new orb's setup or project snapshot provides them again.",
 			"home": "Home-directory files outside ~/workspace (except ~/orb-backup/).",
@@ -5853,7 +5853,8 @@
 			"agentConfig": "Agent config",
 			"projectAgentConfig": "Project agent config",
 			"fsRoot": "Root",
-			"repo": "Repository"
+			"repo": "Repository",
+			"linked": "Linked repository"
 		},
 		"orbDeleted": "The orb has been deleted; only the agent config is available.",
 		"agentConfigSaved": "Saved. Agent config applies to new orbs and on the next wake.",
@@ -6020,6 +6021,10 @@
 		}
 	},
 	"changes": {
+		"repo": {
+			"label": "Repository",
+			"main": "Main repository"
+		},
 		"scope": {
 			"label": "Change scope",
 			"all": "All changes",
@@ -7158,6 +7163,7 @@
 			"add_todo": "Added a project todo",
 			"edit_todo": "Corrected a project todo it added",
 			"remove_todo": "Withdrew a project todo it added",
+			"repo_add": "Mounted a linked repository",
 			"add_item": "Created an item",
 			"update_item": "Updated an item",
 			"update_profile": "Changed its own identity",
@@ -7761,9 +7767,60 @@
 		"fromTodo": "From todo",
 		"detach": "Don't link this todo"
 	},
+	"projectLinks": {
+		"title": "Linked projects",
+		"intro": "New threads in this project can mount a linked project's repository at ~/workspace/linked/<mount name>, so one agent can read and change both and commit and open PRs in each. Links apply to this project only and are not transitive; a project can link at most 8 projects.",
+		"add": "Link a project",
+		"empty": "No linked projects yet.",
+		"project": "Project",
+		"pickProject": "Choose a project",
+		"noCandidates": "No projects to link: a project must be unarchived, have a repository or an Oryn-hosted one, and not be linked already.",
+		"mountName": "Mount name",
+		"mountNameFor": "Mount name for {{name}}",
+		"mountNameHint": "Mounted at ~/workspace/linked/{{name}}",
+		"mountNameRule": "A mount name starts with a lowercase letter or digit, contains only lowercase letters, digits, . _ -, and is at most 40 characters.",
+		"mountedAs": "mount name",
+		"autoMount": "Mount in new threads by default",
+		"autoMountBadge": "Default",
+		"note": "Note",
+		"noteFor": "Note for {{name}}",
+		"notePlaceholder": "A one-line note for the agent",
+		"reverse": "Also link this project from the other one",
+		"linkedBy": "Projects that link this one",
+		"unavailable": "The other project is archived or has no repository",
+		"unavailableShort": "Unavailable",
+		"hosted": "Hosted by Oryn",
+		"limit": "A project can link at most 8 projects.",
+		"manage": "Manage",
+		"deleteLabel": "Remove link to {{name}}",
+		"deleteConfirm": "Remove the link to {{name}}?",
+		"deleteBody": "Threads that already mounted it keep it; the other project's link to this one stays.",
+		"errors": {
+			"mountNameConflict": "This mount name clashes with another link of this project (same name, or the same environment variable name).",
+			"invalid": "Couldn't save: the mount name or note is not valid, or the other project is archived or has no repository.",
+			"linkLimit": "Limit reached: this project or the other one already links 8 projects."
+		}
+	},
+	"linkedRepos": {
+		"title": "Linked repositories",
+		"state": {
+			"pending": "Cloning",
+			"ready": "Ready",
+			"failed": "Failed"
+		},
+		"orbTooOld": "This orb's image is too old for linked repositories",
+		"pick": "Linked repositories",
+		"pickHint": "Mounted at ~/workspace/linked/<mount name>",
+		"failedWith": "Failed: {{error}}",
+		"summary_one": "{{count}} repo",
+		"summary_other": "{{count}} repos",
+		"mount": "Mount",
+		"mountHint": "Pick one of the project's linked repositories to clone into ~/workspace/linked/<mount name>. Cloning runs in the background; the agent sees it from its next turn."
+	},
 	"projectHome": {
 		"noThreads": "No threads in this project yet.",
 		"shipped": "Shipped",
+		"crossProject": "Cross-project",
 		"status": "Project status",
 		"recentThreads": "Recent threads",
 		"viewAll": "View all",
@@ -7789,6 +7846,7 @@
 			"environment": "Environment",
 			"agent": "Agent",
 			"github": "GitHub",
+			"linked": "Linked projects",
 			"schedules": "Schedules",
 			"ssh": "SSH hosts",
 			"secrets": "Secrets & env vars"

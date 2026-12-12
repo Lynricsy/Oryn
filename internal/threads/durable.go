@@ -448,6 +448,13 @@ func (s *Service) runForkCopy(ctx context.Context, t *thread, op forkOp) {
 			return
 		}
 	}
+	// 新 orb 接替来源的关联仓库挂载（M53）：快照里已有检出，runPhase 下发清单时 orbd 跳过克隆。复用已建 orb 时同样复制（幂等）。
+	if err := s.orbs.CopyLinked(ctx, op.SrcOrb, o.ID); err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("threads: 复制 fork copy 的关联仓库挂载失败", "thread", t.id, "orb", o.ID, "err", err)
+		}
+		return // 保留阶段：重启后复用这台 orb 再复制
+	}
 	next := forkOp{Stage: forkStageCopy, Src: op.Src, SrcOrb: op.SrcOrb, ForkAt: op.ForkAt}
 	t.mu.Lock()
 	n, err := s.st.Q.SetThreadOrbAndForkOp(ctx, db.SetThreadOrbAndForkOpParams{OrbID: &o.ID, ForkOp: next.bytes(), UpdatedAt: s.now(), ID: t.id})

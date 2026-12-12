@@ -125,7 +125,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
 	set("threads", opRead, none, "resolveThreadRefs")
 	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
-	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
+	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace",
+		"mountThreadLinkedRepo")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
@@ -154,9 +155,11 @@ func buildAPIPolicy() map[string]opPolicy {
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
 		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
-		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos")
+		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
+		"listProjectLinks")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
-		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos")
+		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos",
+		"putProjectLink")
 	set("projects", opWrite, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyProjectAgentConfigBatch")
 	set("projects", opWrite, opPolicy{
 		// M38：untrustedCredentials 放宽不可信线程（访问令牌、webhook）的凭据边界，同门禁一样要主人在场；
@@ -171,7 +174,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	}, "updateProject")
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
-		"deleteProjectTodo", "clearDoneProjectTodos")
+		"deleteProjectTodo", "clearDoneProjectTodos", "deleteProjectLink")
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
 
 	// spaces
@@ -271,8 +274,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves every thread on this orb (archived ones included) to a new orb of the requested type " +
 		"once their current turns end: services restart, in-memory process state is lost and the browser reopens. " +
 		"The previous orb is kept for a while so the swap can be rolled back. " +
-		"With a different provider the workspace is exported and imported instead of snapshotted: files ignored by .gitignore " +
-		"(dependencies, build output), files outside ~/workspace other than ~/orb-backup, and system packages are not carried over."}, "swapOrb")
+		"With a different provider the workspace is exported and imported instead of snapshotted: the repository and the linked repositories " +
+		"mounted under ~/workspace/linked are carried over, but files ignored by .gitignore " +
+		"(dependencies, build output), files outside ~/workspace other than ~/orb-backup, and system packages are not."}, "swapOrb")
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
 		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")

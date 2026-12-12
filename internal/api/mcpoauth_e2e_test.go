@@ -233,7 +233,7 @@ type e2eResolver struct {
 
 func (r e2eResolver) Policy() egress.Policy                          { return r.pol }
 func (e2eResolver) SecretByID(string) (string, []string, bool)       { return "", nil, false }
-func (e2eResolver) GitToken(string) (string, bool)                   { return "", false }
+func (e2eResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (e2eResolver) GitHubToken() (string, bool)                      { return "", false }
 func (e2eResolver) GitHubTokenRejected(string)                       {}
 func (e2eResolver) GitHubWriteBegin(egress.GitHubWrite) string       { return "denied in test" }

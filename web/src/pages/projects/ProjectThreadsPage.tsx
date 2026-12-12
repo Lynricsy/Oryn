@@ -131,7 +131,12 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 					<Card>
 						<ul className="-mx-2 p-2">
 							{shown.map((th) => (
-								<ProjectThreadRow key={th.id} thread={th} now={now} />
+								<ProjectThreadRow
+									key={th.id}
+									thread={th}
+									projectId={project.id}
+									now={now}
+								/>
 							))}
 						</ul>
 					</Card>

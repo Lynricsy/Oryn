@@ -338,9 +338,16 @@ export function unlinkThreadPull(
 	);
 }
 
-/** 输入框 `#` 引用的候选（M14）：已绑定项目仓库的 issue / PR；`q` 为空时是最近更新的打开项，纯数字时只查该编号。 */
-export function useGitHubRefs(projectId: string, q: string, enabled: boolean) {
-	return useQuery({
+/**
+ * 输入框 `#` 引用的候选（M14）：已绑定项目仓库的 issue / PR；`q` 为空时是最近更新的打开项，纯数字时只查该编号。
+ * 返回查询选项：主项目与各关联项目（M53）的候选由调用方用 `useQueries` 一起取。
+ */
+export function githubRefsQuery(
+	projectId: string,
+	q: string,
+	enabled: boolean,
+) {
+	return {
 		queryKey: githubKeys.refs(projectId, q),
 		enabled: enabled && projectId !== "",
 		queryFn: () =>
@@ -350,5 +357,5 @@ export function useGitHubRefs(projectId: string, q: string, enabled: boolean) {
 				}),
 			),
 		staleTime: 15_000,
-	});
+	};
 }

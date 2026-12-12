@@ -52,6 +52,13 @@ export const projects: Project[] = [
 		name: "oryn-core",
 		description: "Oryn 的 agent 内核（omp 分支）",
 		repoUrl: "https://github.com/Lynricsy/oryn-core",
+		// M53：已绑定 GitHub，关联仓库的 `#` 候选与 PR 徽标用它
+		github: {
+			repoId: 1002,
+			fullName: "Lynricsy/oryn-core",
+			bound: true,
+			listen: { reviews: true, comments: true, ci: true },
+		},
 		baseBranch: "oryn",
 		shallowClone: false,
 		snapshots: true,
@@ -1146,6 +1153,25 @@ function m9Threads(): Thread[] {
 	];
 }
 
+/** M53：主 orb 挂载了 oryn-core（与 mock/project-links.ts 的预置关联一致）。 */
+const MAIN_ORB_LINKED: Schemas["LinkedRepo"][] = [
+	{
+		projectId: "prj_01JCZ00000000000000AGENT",
+		projectName: "oryn-core",
+		mountName: "oryn-core",
+		repo: "Lynricsy/oryn-core",
+		baseBranch: "oryn",
+		state: "ready",
+		// 关联仓库里还有没推送的提交与没提交的改动（「还没推送」按仓库合并）
+		workState: {
+			state: "unpushed",
+			unpushed: 1,
+			uncommitted: 2,
+			sampledAt: NOW - 5 * MIN,
+		},
+	},
+];
+
 export const threads: Thread[] = [
 	thread({
 		id: MAIN_THREAD,
@@ -1158,19 +1184,30 @@ export const threads: Thread[] = [
 		color: "blue",
 		childCount: 2,
 		childDoneCount: 1,
-		// M14：线程 orb 的提交成了 PR #128 的头提交
+		// M14：线程 orb 的提交成了 PR 的头提交；M53：主仓库与关联仓库 oryn-core 各有一个 #7
 		pulls: [
 			{
 				repo: "oryn-demo/webapp",
-				number: 128,
+				number: 7,
 				title: "修复登录重定向循环",
 				state: "open",
 				draft: false,
-				url: "https://github.com/oryn-demo/webapp/pull/128",
+				url: "https://github.com/oryn-demo/webapp/pull/7",
 				checks: "success",
 				listening: true,
 			},
+			{
+				repo: "Lynricsy/oryn-core",
+				number: 7,
+				title: "RPC 暴露重连所需的会话序号",
+				state: "open",
+				draft: false,
+				url: "https://github.com/Lynricsy/oryn-core/pull/7",
+				checks: "pending",
+				listening: true,
+			},
 		],
+		linkedRepos: MAIN_ORB_LINKED,
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a002",
@@ -1183,6 +1220,7 @@ export const threads: Thread[] = [
 		state: "working",
 		lastMessageAt: NOW - MIN,
 		activity: "读 socket.ts 定位重连逻辑",
+		linkedRepos: MAIN_ORB_LINKED,
 	}),
 	// M37：主 orb 上一个已归档的线程（更换 Orb 时一起搬，对话框里带「已归档」标记）
 	thread({

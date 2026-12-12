@@ -1,6 +1,6 @@
 /**
  * 项目主页（M24，`/projects/<id>`）：描述与仓库行、状态条，最近线程与「提交到 <基线>」（宽时两列等高并排，窄时堆叠）、
- * 项目待办（整行）、文件、README、服务。镜像不能读（没有仓库、控制面没有 git、克隆失败或进行中、空仓库）时，
+ * 项目待办（整行）、关联项目（有关联时）、文件、README、服务。镜像不能读（没有仓库、控制面没有 git、克隆失败或进行中、空仓库）时，
  * 提交 / 文件 / README 三块换成一条说明，线程卡独占整行，其余照常。页头是复制链接 / 复制 clone 命令 / 项目设置
  * 三个图标钮与「新建线程」。设置在 `…/settings/<分组>`。
  */
@@ -15,6 +15,7 @@ import {
 	NewThreadButton,
 	SettingsButton,
 } from "./home/HeaderActions";
+import { LinkedProjectsCard } from "./home/LinkedProjectsCard";
 import { ProjectIntro } from "./home/ProjectIntro";
 import { ReadmeCard } from "./home/ReadmeCard";
 import { RecentCommitsCard } from "./home/RecentCommitsCard";
@@ -65,6 +66,7 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 					)}
 				</div>
 				<TodosCard project={project} />
+				<LinkedProjectsCard project={project} />
 				{readable && (
 					<>
 						<FilesSection projectId={project.id} refName={branch} />

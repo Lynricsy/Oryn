@@ -445,16 +445,28 @@ func (s *Service) listKind(ctx context.Context, t db.Thread, kind string) ([]api
 			out = append(out, item(KindThread, r.Thread.ID, cmp.Or(r.Thread.Title, r.Thread.ID), r.Relation+" · "+r.Thread.State))
 		}
 	case KindProject:
-		if t.ProjectID == nil {
-			return nil, nil
+		// 线程的项目在前，之后是线程 orb 上挂载的关联项目（M53，按挂载名）
+		if t.ProjectID != nil {
+			p, err := q.GetProject(ctx, *t.ProjectID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if err == nil {
+				out = append(out, item(KindProject, p.ID, p.Name, deref(p.RepoUrl)))
+			}
 		}
-		p, err := q.GetProject(ctx, *t.ProjectID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		} else if err != nil {
+		if t.OrbID == nil {
+			return out, nil
+		}
+		rows, err := q.ListOrbRepos(ctx, *t.OrbID)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, item(KindProject, p.ID, p.Name, deref(p.RepoUrl)))
+		for _, r := range rows {
+			if t.ProjectID == nil || r.ProjectID != *t.ProjectID {
+				out = append(out, item(KindProject, r.ProjectID, r.Name, "linked · ~/workspace/linked/"+r.MountName))
+			}
+		}
 	case KindArtifact:
 		if s.cfg.Artifacts == nil {
 			return nil, nil

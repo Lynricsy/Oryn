@@ -31,7 +31,7 @@ type hostedEgressResolver struct {
 
 func (r hostedEgressResolver) Policy() egress.Policy                          { return r.pol }
 func (hostedEgressResolver) SecretByID(string) (string, []string, bool)       { return "", nil, false }
-func (hostedEgressResolver) GitToken(string) (string, bool)                   { return "", false }
+func (hostedEgressResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (hostedEgressResolver) GitHubToken() (string, bool)                      { return "", false }
 func (hostedEgressResolver) GitHubTokenRejected(string)                       {}
 func (hostedEgressResolver) GitHubWriteBegin(egress.GitHubWrite) string       { return "" }
@@ -64,7 +64,7 @@ func TestHostedEgressCloneAndPush(t *testing.T) {
 	thread := e.thread(t, a)
 	route := egress.HostedGitRoute{Host: "oryn.test", Repo: egress.NormalizeRepo("/git/" + a + ".git"), ProjectID: a}
 	px := httptest.NewServer(egress.NewHandler("orb-1", hostedEgressResolver{
-		pol: egress.Policy{HostedGit: &route}, svc: e.svc, thread: thread,
+		pol: egress.Policy{HostedGit: []egress.HostedGitRoute{route}}, svc: e.svc, thread: thread,
 	}))
 	t.Cleanup(px.Close)
 	proxy := "http.proxy=" + px.URL
@@ -131,7 +131,7 @@ func TestHostedEgressLFS(t *testing.T) {
 	thread := e.thread(t, a)
 	route := egress.HostedGitRoute{Host: "oryn.test", Repo: egress.NormalizeRepo("/git/" + a + ".git"), ProjectID: a}
 	px := httptest.NewServer(egress.NewHandler("orb-1", hostedEgressResolver{
-		pol: egress.Policy{HostedGit: &route}, svc: e.svc, thread: thread,
+		pol: egress.Policy{HostedGit: []egress.HostedGitRoute{route}}, svc: e.svc, thread: thread,
 	}))
 	t.Cleanup(px.Close)
 	proxy := "http.proxy=" + px.URL

@@ -409,6 +409,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		// M52：Space 协调者也能把本对话收到的文件（附件块路径里的 afl_ 段就是 id）交给派出的线程
 		"files": obj{"type": "array", "items": obj{"type": "string"},
 			"description": "Library file ids (afl_…) to attach to the first message; the new thread can read them in its orb."},
+		// M53：新 orb 上挂载哪些关联仓库
+		"linked": obj{"type": "array", "items": obj{"type": "string"},
+			"description": "Mount names of the target project's linked repositories to clone into the new thread's orb (~/workspace/linked/<name>); omit for the project's defaults, [] for none."},
 	}
 	if inSpace {
 		createProps["role"] = str(`Optional agent role (subagent profile, excluding cycle roles) to configure the thread's prompt, tools, and default model. Omit or pass "default" for most tasks.`)

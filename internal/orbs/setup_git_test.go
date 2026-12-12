@@ -105,9 +105,10 @@ func (s stubGitHub) GitHubWriteBegin(context.Context, string, egress.GitHubWrite
 func (s stubGitHub) GitHubWriteEnd(context.Context, string, egress.GitHubWrite, int, []string) {}
 func (s stubGitHub) GitHubCIRead(string, egress.CIRead)                                        {}
 func (s stubGitHub) GitHubTokenRejected(context.Context, string, string)                       {}
-func (s stubGitHub) Prepared(context.Context, string, string, string) egress.PrepareState {
+func (s stubGitHub) Prepared(context.Context, string, string, string, string) egress.PrepareState {
 	return egress.PrepareNone
 }
+func (s stubGitHub) RepoName(context.Context, string, string) (string, error)        { return "", nil }
 func (s stubGitHub) ImplAuthorized(context.Context, string) bool                     { return false }
 func (s stubGitHub) HeadSHA(context.Context, string, string, string) (string, error) { return "", nil }
 func (s stubGitHub) DefaultBranch(context.Context, string, string) (string, error)   { return "", nil }
@@ -423,25 +424,25 @@ func TestEgressResolverGitHubToken(t *testing.T) {
 	r := func(g stubGitHub) egressResolver {
 		return egressResolver{s: &Service{st: st, secrets: gitVault{}, github: g}, orbID: "orb-x"}
 	}
-	tok, ok := r(stubGitHub{tok: "scoped", state: GitHubTokenOK}).GitToken("github.com")
+	tok, ok := r(stubGitHub{tok: "scoped", state: GitHubTokenOK}).GitToken("github.com", "")
 	assert.True(t, ok)
 	assert.Equal(t, "scoped", tok)
 	tok, ok = r(stubGitHub{tok: "scoped", state: GitHubTokenOK}).GitHubToken()
 	assert.True(t, ok)
 	assert.Equal(t, "scoped", tok)
 
-	_, ok = r(stubGitHub{state: GitHubTokenUnavailable}).GitToken("GitHub.com")
+	_, ok = r(stubGitHub{state: GitHubTokenUnavailable}).GitToken("GitHub.com", "")
 	assert.False(t, ok, "不可用时不得回落到 PAT")
 	_, ok = r(stubGitHub{state: GitHubTokenUnavailable}).GitHubToken()
 	assert.False(t, ok)
 
-	tok, ok = r(stubGitHub{state: GitHubTokenUnmanaged}).GitToken("github.com")
+	tok, ok = r(stubGitHub{state: GitHubTokenUnmanaged}).GitToken("github.com", "")
 	assert.True(t, ok)
 	assert.Equal(t, "tok", tok, "不归 GitHub 集成管时回落到密钥库的 PAT")
 	_, ok = r(stubGitHub{state: GitHubTokenUnmanaged}).GitHubToken()
 	assert.False(t, ok)
 
-	tok, ok = r(stubGitHub{tok: "scoped", state: GitHubTokenOK}).GitToken("gitlab.com")
+	tok, ok = r(stubGitHub{tok: "scoped", state: GitHubTokenOK}).GitToken("gitlab.com", "")
 	assert.True(t, ok)
 	assert.Equal(t, "tok", tok, "其它主机不经 GitHub 集成")
 }
@@ -474,17 +475,17 @@ func TestPlanHostedRepo(t *testing.T) {
 	assert.True(t, p.Params.Repo.Shallow)
 	assert.Equal(t, []string{"gitlab.com", "oryn.example.com/git/" + hosted + ".git"}, p.Params.GitHosts,
 		"托管仓库主机没有令牌也经代理；其它主机不收窄")
-	assert.Equal(t, &egress.HostedGitRoute{Host: "oryn.example.com", Repo: "git/" + lower, ProjectID: hosted}, p.Egress.HostedGit)
+	assert.Equal(t, []egress.HostedGitRoute{{Host: "oryn.example.com", Repo: "git/" + lower, ProjectID: hosted}}, p.Egress.HostedGit)
 	assert.Empty(t, p.Egress.GitRepos, "托管项目没有 repoUrl：其它主机只读")
 
 	p = plan("http://localhost:8080", hosted)
 	assert.Contains(t, p.Params.GitHosts, "localhost:8080/git/"+hosted+".git")
-	assert.Equal(t, &egress.HostedGitRoute{Host: "localhost:8080", Repo: "git/" + lower, ProjectID: hosted}, p.Egress.HostedGit)
+	assert.Equal(t, []egress.HostedGitRoute{{Host: "localhost:8080", Repo: "git/" + lower, ProjectID: hosted}}, p.Egress.HostedGit)
 
 	p = plan("https://H.example/oryn/", hosted)
 	assert.Equal(t, "https://h.example/oryn/git/"+hosted+".git", p.Params.Repo.URL, "主机小写，与 insteadOf 条目一致")
 	assert.Contains(t, p.Params.GitHosts, "h.example/oryn/git/"+hosted+".git")
-	assert.Equal(t, &egress.HostedGitRoute{Host: "h.example", Repo: "oryn/git/" + lower, ProjectID: hosted}, p.Egress.HostedGit)
+	assert.Equal(t, []egress.HostedGitRoute{{Host: "h.example", Repo: "oryn/git/" + lower, ProjectID: hosted}}, p.Egress.HostedGit)
 
 	p = plan("", hosted)
 	assert.Nil(t, p.Params.Repo, "没有 public_url 时不下发托管仓库")

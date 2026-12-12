@@ -591,6 +591,11 @@ func (h *Hub) ProjectTodosChanged(projectID string) {
 	h.toAll(apigen.WsServerProjectTodosChanged{Type: apigen.WsServerProjectTodosChangedTypeProjectTodosChanged, ProjectID: projectID})
 }
 
+// ProjectLinksChanged 实现 links.Config.Changed：某个项目的关联变了（M53），广播给全部私有连接。
+func (h *Hub) ProjectLinksChanged(projectID string) {
+	h.toAll(apigen.WsServerProjectLinksChanged{Type: apigen.WsServerProjectLinksChangedTypeProjectLinksChanged, ProjectID: projectID})
+}
+
 // WorkItemsChanged 实现 workitems.Config.Changed：某个 Bot 的事项变了，广播给全部私有连接（M49）。
 func (h *Hub) WorkItemsChanged(botID string) {
 	h.toAll(apigen.WsServerWorkItemsChanged{Type: apigen.WsServerWorkItemsChangedTypeWorkItemsChanged, BotID: botID})

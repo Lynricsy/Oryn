@@ -124,7 +124,7 @@ func (s *Service) Record(ctx context.Context, threadID, projectID string, smp Sa
 		return err
 	}
 	if err := s.st.Q.UpsertThreadWorkSample(ctx, db.UpsertThreadWorkSampleParams{
-		ThreadID: threadID, Head: optional(smp.Head), Uncommitted: int64(smp.Uncommitted),
+		ThreadID: threadID, ProjectID: projectID, Head: optional(smp.Head), Uncommitted: int64(smp.Uncommitted),
 		UncommittedTruncated: boolInt(smp.UncommittedTruncated), Boundary: optional(smp.Boundary),
 		Commits: string(commits), CommitsTruncated: boolInt(smp.CommitsTruncated), SampledAt: smp.SampledAt,
 	}); err != nil {
@@ -137,14 +137,15 @@ func (s *Service) Record(ctx context.Context, threadID, projectID string, smp Sa
 	return nil
 }
 
-// Clear 删掉线程的推送状态（线程的工作目录不在仓库里）；原先有状态时推送线程摘要。
-func (s *Service) Clear(ctx context.Context, threadID string) error {
-	if _, err := s.st.Q.GetThreadWorkState(ctx, threadID); errors.Is(err, sql.ErrNoRows) {
+// Clear 删掉线程在项目 projectID 仓库上的推送状态（对应的目录不是仓库）；原先有状态时推送线程摘要。
+func (s *Service) Clear(ctx context.Context, threadID, projectID string) error {
+	key := db.GetThreadWorkStateParams{ThreadID: threadID, ProjectID: projectID}
+	if _, err := s.st.Q.GetThreadWorkState(ctx, key); errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	if err := s.st.Q.DeleteThreadWorkState(ctx, threadID); err != nil {
+	if err := s.st.Q.DeleteThreadWorkState(ctx, db.DeleteThreadWorkStateParams(key)); err != nil {
 		return err
 	}
 	s.pub.Publish(ctx, threadID)
@@ -156,7 +157,7 @@ func (s *Service) Clear(ctx context.Context, threadID string) error {
 func (s *Service) recheckProject(ctx context.Context, projectID string) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	rows, err := s.st.Q.ListProjectThreadWorkStates(ctx, &projectID)
+	rows, err := s.st.Q.ListProjectThreadWorkStates(ctx, projectID)
 	if err != nil {
 		return err
 	}
@@ -182,7 +183,7 @@ func (s *Service) check(ctx context.Context, threadID, projectID string, kick bo
 		return false, err
 	}
 	defer release()
-	row, err := s.st.Q.GetThreadWorkState(ctx, threadID)
+	row, err := s.st.Q.GetThreadWorkState(ctx, db.GetThreadWorkStateParams{ThreadID: threadID, ProjectID: projectID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -198,7 +199,7 @@ func (s *Service) check(ctx context.Context, threadID, projectID string, kick bo
 		return false, nil
 	}
 	n, err := s.st.Q.SetThreadWorkVerdict(ctx, db.SetThreadWorkVerdictParams{
-		State: state, Unpushed: unpushed, CheckedAt: checkedAt, ThreadID: row.ThreadID, SampledAt: row.SampledAt,
+		State: state, Unpushed: unpushed, CheckedAt: checkedAt, ThreadID: row.ThreadID, ProjectID: row.ProjectID, SampledAt: row.SampledAt,
 	})
 	return changed && n > 0, err
 }

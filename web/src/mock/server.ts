@@ -103,10 +103,11 @@ import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
-import { handleOrbFetch } from "./orbfs";
+import { handleOrbFetch, seedLinkedRepo } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
+import { MockProjectLinks } from "./project-links";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
@@ -892,6 +893,12 @@ export class MockServer {
 		projects: () => this.projects,
 		threads: this.threads,
 	});
+	/** 项目关联（M53）：两端项目各推一条 `project_links.changed`。 */
+	readonly projectLinks = new MockProjectLinks({
+		changed: (projectId) =>
+			this.broadcast({ type: "project_links.changed", projectId }),
+		projects: () => this.projects,
+	});
 	/** 项目仓库镜像（M24）。 */
 	readonly repo = new MockRepo({
 		changed: (projectId) =>
@@ -1254,6 +1261,10 @@ export class MockServer {
 			);
 		for (const t of fixtureThreads) {
 			this.threads.set(t.id, { ...t, portalUrlTemplate: MOCK_PORTAL_TEMPLATE });
+			// M53：克隆好的关联仓库在 orb 文件树里（文件面板的根、改动面板的 `mount=`）
+			if (t.orbId)
+				for (const r of t.linkedRepos ?? [])
+					if (r.state === "ready") seedLinkedRepo(t.orbId, r.mountName);
 			this.entries.set(t.id, []);
 			if (t.orbId && !this.orbs.has(t.orbId)) {
 				const ids = fixtureThreads
@@ -2644,6 +2655,8 @@ export class MockServer {
 		}
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
+		const linksRes = await this.projectLinks.handle(p, m, body);
+		if (linksRes) return linksRes;
 		const repoRes = await this.repo.handle(req, p, m, url);
 		if (repoRes) return repoRes;
 		const githubRes = await this.github.handle(p, m, body, url);
@@ -2889,12 +2902,17 @@ export class MockServer {
 			const archived = url.searchParams.get("archived") === "true";
 			// project=none 只留无项目线程；其它值按项目 id 过滤；不给则不过滤
 			const project = url.searchParams.get("project");
+			// linkedProject（M53）：只留挂载了该项目的线程
+			const linkedProject = url.searchParams.get("linkedProject");
 			return json({
 				threads: [...this.threads.values()].filter(
 					(t) =>
 						Boolean(t.archivedAt) === archived &&
 						(project === null ||
-							(project === "none" ? !t.projectId : t.projectId === project)),
+							(project === "none" ? !t.projectId : t.projectId === project)) &&
+						(linkedProject === null ||
+							(t.linkedRepos?.some((r) => r.projectId === linkedProject) ??
+								false)),
 				),
 			});
 		}
@@ -3035,6 +3053,12 @@ export class MockServer {
 		}
 		if (p === "workspace-archives/usage" && m === "GET")
 			return json(this.archiveUsage());
+		const linkedMatch = /^threads\/([^/]+)\/linked-repos$/.exec(p);
+		if (linkedMatch && m === "POST") {
+			const t = this.threads.get(linkedMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			return this.mountLinkedRepo(t, await body());
+		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {
 			const t = this.threads.get(restoreMatch[1] ?? "");
@@ -3953,8 +3977,11 @@ export class MockServer {
 			projectId: typeof b.projectId === "string" ? b.projectId : undefined,
 			parentThreadId: typeof b.parent === "string" ? b.parent : undefined,
 			portalUrlTemplate: MOCK_PORTAL_TEMPLATE,
+			...this.newOrbLinkedRepos(b),
 		};
 		this.entries.set(id, []);
+		if (orbId)
+			for (const r of t.linkedRepos ?? []) seedLinkedRepo(orbId, r.mountName);
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],
@@ -3991,7 +4018,18 @@ export class MockServer {
 				this.orbs.set(orbId, next);
 				this.broadcast({ type: "orb", orb: next });
 			}
-			this.upsertThread({ ...t, state: "idle" });
+			this.upsertThread({
+				...t,
+				state: "idle",
+				...(t.linkedRepos
+					? {
+							linkedRepos: t.linkedRepos.map((r) => ({
+								...r,
+								state: "ready" as const,
+							})),
+						}
+					: {}),
+			});
 			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
 			const loop = this.loopStarts.get(id);
 			if (loop !== undefined)
@@ -4002,6 +4040,83 @@ export class MockServer {
 			if (prompt) await this.runPrompt(id, prompt);
 		})();
 		return t;
+	}
+
+	/**
+	 * 新 orb 的工作线程挂载的关联仓库（M53，同 `internal/threads`）：`linkedProjects` 省略取项目里可用且缺省挂载的关联，
+	 * 给了就按项目 id 取；先是 `pending`，orb 就绪时转 `ready`。
+	 */
+	private newOrbLinkedRepos(b: Json): Pick<Thread, "linkedRepos"> {
+		const kind = (b.executor as Json | undefined)?.kind;
+		if (typeof b.projectId !== "string" || (kind && kind !== "new_orb"))
+			return {};
+		const sel = Array.isArray(b.linkedProjects)
+			? (b.linkedProjects as string[])
+			: null;
+		const repos = this.projectLinks
+			.links(b.projectId)
+			.filter(
+				(l) =>
+					l.available && (sel ? sel.includes(l.linkedProjectId) : l.autoMount),
+			)
+			.map((l): Schemas["LinkedRepo"] => ({
+				projectId: l.linkedProjectId,
+				projectName: l.linkedProjectName,
+				mountName: l.mountName,
+				...(l.repo ? { repo: l.repo } : {}),
+				state: "pending",
+			}));
+		return repos.length > 0 ? { linkedRepos: repos } : {};
+	}
+
+	/**
+	 * 主人在信息面板中途挂载（M53，同 `internal/threads.MountLinkedRepo`）：新挂载回 202（`pending`，片刻后转 `ready`），
+	 * 已挂载回 200 与现有的那条；没有项目、项目没有这条可用关联、线程不在自己的 orb 上 → 400 `invalid`；orb 已回收 →
+	 * 409 `workspace_saved`；已挂 8 个 → 409 `mount_limit`。
+	 */
+	private mountLinkedRepo(t: Thread, b: Json): Response {
+		const invalid = (message: string) =>
+			json({ code: "invalid", message }, 400);
+		if (!t.projectId) return invalid("thread has no project");
+		const orbId = t.orbId;
+		if (!orbId)
+			return t.workspace
+				? json({ code: "workspace_saved", message: "orb released" }, 409)
+				: invalid("thread has no orb");
+		const orb = this.orbs.get(orbId);
+		if (orb?.kind === "runner" || orb?.box)
+			return invalid("linked repositories need the thread's own orb");
+		const link = this.projectLinks
+			.links(t.projectId)
+			.find((l) => l.linkedProjectId === b.projectId);
+		if (!link?.available)
+			return invalid("project has no available linked repository");
+		const repos = t.linkedRepos ?? [];
+		const cur = repos.find((r) => r.projectId === link.linkedProjectId);
+		if (cur) return json(cur);
+		if (repos.length >= 8)
+			return json({ code: "mount_limit", message: "8 mounted" }, 409);
+		const repo: Schemas["LinkedRepo"] = {
+			projectId: link.linkedProjectId,
+			projectName: link.linkedProjectName,
+			mountName: link.mountName,
+			...(link.repo ? { repo: link.repo } : {}),
+			state: "pending",
+		};
+		this.upsertThread({ ...t, linkedRepos: [...repos, repo] });
+		seedLinkedRepo(orbId, repo.mountName);
+		void (async () => {
+			await sleep(this.delay * 8);
+			const now = this.threads.get(t.id);
+			if (!now) return;
+			this.upsertThread({
+				...now,
+				linkedRepos: (now.linkedRepos ?? []).map((r) =>
+					r.projectId === repo.projectId ? { ...r, state: "ready" } : r,
+				),
+			});
+		})();
+		return json(repo, 202);
 	}
 
 	// ------------------------------------------------------------ runner（M11b）
