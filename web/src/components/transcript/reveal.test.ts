@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Entry } from "../../api/client";
+import { dropThreadStore, getThreadStore } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
-import { findRevealHit, registerRevealer, revealEntry } from "./reveal";
+import {
+	findRevealHit,
+	registerRevealer,
+	revealEntry,
+	revealWhenReady,
+} from "./reveal";
 
 function entry(seq: number, message: Record<string, unknown>): Entry {
 	return {
@@ -85,5 +91,40 @@ describe("revealEntry", () => {
 		expect(revealEntry("T-x", { entryId: "e1", seq: 1 })).toBe(false);
 		offB();
 		expect(revealEntry("T-x", { entryId: "e1", seq: 1 })).toBe(false);
+	});
+});
+
+describe("revealWhenReady", () => {
+	it("跨二十页定位不等待轮询；取代旧定位后不被迟到页重新唤醒", async () => {
+		vi.useFakeTimers();
+		const id = "T-deep";
+		const store = getThreadStore(id);
+		store.setState({ windowStart: 10500 });
+		const hits: string[] = [];
+		const off = registerRevealer(id, (target) => {
+			const { windowStart } = store.getState();
+			if (windowStart < target.seq) {
+				hits.push(target.entryId);
+				return true;
+			}
+			setTimeout(() => store.setState({ windowStart: windowStart - 500 }), 5);
+			return false;
+		});
+		try {
+			const old = revealWhenReady(id, { entryId: "old", seq: 3 });
+			await vi.advanceTimersByTimeAsync(2);
+			const next = revealWhenReady(id, { entryId: "new", seq: 501 });
+			await vi.advanceTimersByTimeAsync(130);
+			expect(hits).toEqual(["new"]);
+			expect(await old).toBe(false);
+			expect(await next).toBe(true);
+			store.setState({ windowStart: 0 });
+			await vi.advanceTimersByTimeAsync(500);
+			expect(hits).toEqual(["new"]);
+		} finally {
+			off();
+			dropThreadStore(id);
+			vi.useRealTimers();
+		}
 	});
 });
