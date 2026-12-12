@@ -412,7 +412,11 @@ delete process.env.ORYN_RUNNER;
 		"- /h/workspace/linked/hosted：项目「H」。\n规则：",
 		"（如 oryn-core/src/x.ts）",
 		"`oryn repo ls`",
+		"读关联仓库用 `git://…?repo=<path>`",
+		"`write conflict://*` 用同一份内容时不能跨仓库，逐编号写。",
 	]) {
+		if (out.includes("`git://` 地址读的是主仓库")) fail("升钉后不应再说 git:// 只读主仓库");
+
 		if (!out.includes(want)) fail(`关联仓库一节缺少 ${JSON.stringify(want)}：\n${out}`);
 	}
 	process.env.ORYN_RUNNER = "1";

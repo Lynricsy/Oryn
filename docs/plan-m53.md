@@ -499,7 +499,12 @@ LinkCtlLinkedRepoResult:
   - `linked` 关系排在同 Space 之后判断（只有前面都不成立时才多查一次库）。
   - 在 orb 外 `oryn thread new --link` 也支持：经 `GET projects/{id}/links` 换算挂载名，需要 `--project`。
 
+### S8（2026-12-12）
+
+- 主人同意先合并发版：oryn-core PR #1 合并（`c78fef59`），`ORYN.md` 条目标注版本后打 tag `oryn-v19.5.1-3`（`95537d1c`），release 工作流四个产物全部成功。
+- 分支先合入 `origin/main`（其中已有 Core 19.5.1-2 的升钉，PR #42；没有冲突），再把 `core/source.json` 钉到 `oryn-v19.5.1-3`；`omp-rpc-types.d.ts` 与 -2 相同（这次没有新 RPC），`web/src/omp/rpc-types.d.ts` 不变。
+- 提示词按 1.8：`git://` 一句换成「读关联仓库用 `git://…?repo=<path>`」，加「`write conflict://*` 用同一份内容时不能跨仓库，逐编号写」；`testdata/view_tools.ts` 同步断言。
+
 ### 待办
 
-- S8：等 Core PR #1 合并并随 tag 发布、`core/source.json` 升钉后再做（两句提示词与「升钉后」的三项真实 orb 验证）。
-- 「Verification」里的真实 orb 七项没有做：需要部署本分支的控制面与 orb 镜像。计划「Assumptions」里两条未实测的假设（覆盖层是否顶掉主人自己的 `additionalDirectories`、中途挂载是否靠 Core 轮询配置生效）也在那一步确认。
+- 「Verification」里的真实 orb 七项（含升钉后的三项）没有做：需要部署本分支的控制面与 orb 镜像。计划「Assumptions」里两条未实测的假设（覆盖层是否顶掉主人自己的 `additionalDirectories`、中途挂载是否靠 Core 轮询配置生效）也在那一步确认。
