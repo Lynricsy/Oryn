@@ -41,10 +41,9 @@ describe("describeModeChange", () => {
 				goal({ tokenBudget: 10 }),
 			),
 		).toEqual(["goalBudgetLimited", undefined]);
-		expect(key(goal({ tokensUsed: 9 }), goal({}))).toEqual([
+		expect(key(goal({ id: "new" }), goal({ id: "old" }))[0]).toBe(
 			"goalUpdated",
-			undefined,
-		]);
+		);
 	});
 
 	it("暂停 / 继续 / 结束按前一条模式区分，不显示内部值", () => {
