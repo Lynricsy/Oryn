@@ -118,6 +118,8 @@ type Service struct {
 	coord Coordinator
 	// attach 由 SetAttachments 在服务对外可用之前设置；nil = 不支持附件。
 	attach Attachments
+	// links 解析建线程时的关联仓库挂载（M53，SetLinks；nil = 新线程不挂关联仓库）。
+	links LinkResolver
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
 	profiles Profiles
 	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
@@ -309,6 +311,18 @@ func (s *Service) SetRunnerAgent(r RunnerAgent) { s.runnerAgent = r }
 
 // SetProfiles 设置浏览器 Profile 服务（M8）；须在 API 对外服务之前调用。未设置时建线程不能指定 Profile。
 func (s *Service) SetProfiles(p Profiles) { s.profiles = p }
+
+// LinkResolver 把建线程时的关联仓库选择解析成挂载清单（M53，internal/links.Service 实现）。错误带 Coded()
+// （invalid、not_found 等），Create 原样映射成线程错误。
+type LinkResolver interface {
+	// Resolve 按项目 id 选：sel == nil → 项目里 autoMount 且可用的关联；否则逐个须是可用的关联。
+	Resolve(ctx context.Context, projectID string, sel *[]string) ([]orbs.LinkedMount, error)
+	// ResolveNames 同 Resolve，按挂载名选（orb 内派线程）。
+	ResolveNames(ctx context.Context, projectID string, names *[]string) ([]orbs.LinkedMount, error)
+}
+
+// SetLinks 设置项目关联服务（M53）；须在服务对外可用之前调用。未设置时新线程不挂关联仓库。
+func (s *Service) SetLinks(l LinkResolver) { s.links = l }
 
 // SetAfterSpacePrecheck 设置 Create / Patch 在 Space 预检之后、写引用的事务之前调用的钩子（仅测试：其它包的回归测试
 // 在这里同步执行完整的 DeleteSpace，契约 C4）。须在服务对外可用之前调用。
@@ -1177,6 +1191,18 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 }
 
 func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
+	if ev.Kind == OrbEventLinkedRepos {
+		// 只有挂载清单或状态变化：线程状态不受影响，重推该 orb 上各线程（linkedRepos 随之更新）
+		rows, err := s.st.Q.ListThreadsByOrb(ctx, &ev.OrbID)
+		if err != nil {
+			slog.Warn("threads: 读取 orb 线程失败", "orb", ev.OrbID, "err", err)
+			return
+		}
+		for _, r := range rows {
+			s.Publish(ctx, r.ID)
+		}
+		return
+	}
 	if ev.Kind == OrbEventSetup || ev.Kind == OrbEventServices || ev.Kind == OrbEventDesktop || ev.Kind == OrbEventPool {
 		// 只有运行记录 / 服务镜像变化：线程状态不受影响。事件里的 orb 行可能早于随后的状态变化，重读一次再推送，
 		// 也不覆盖状态缓存。

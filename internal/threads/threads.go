@@ -92,6 +92,11 @@ type CreateParams struct {
 	// OriginBotID 是派出这条线程的 Bot（M48，写 threads.origin_bot_id；主 Bot 为 bots.PrimaryID）；空 = 没有 Bot 来源
 	// （主人手动建的、Space 协调者派出的、不交给助手的自动来料）。注意与 bot_id 的 NULL = 主 Bot 相反。
 	OriginBotID string
+	// LinkedProjects / LinkedNames 是新 orb 上要挂载的关联仓库（M53；至多一个非 nil）：前者按项目 id（REST），后者按
+	// 挂载名（orb 内派线程）。nil = 取项目里 autoMount 的关联；指向空切片 = 不挂。只对新开 orb 的工作线程有效：
+	// Runner、box、挂到已有 orb 时给非空列表 → invalid；不可信线程给非空列表 → invalid，省略时不挂。
+	LinkedProjects *[]string
+	LinkedNames    *[]string
 }
 
 // maxRoleLen 是新建线程时 role 名的长度上限（字节），与 role 头像接口的校验一致。
@@ -247,6 +252,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	title := cleanTitle(p.Title)
+	if p.LinkedProjects != nil && p.LinkedNames != nil {
+		return apigen.Thread{}, errf("invalid", "linked projects and linked names are mutually exclusive")
+	}
+	explicitLinked := (p.LinkedProjects != nil && len(*p.LinkedProjects) > 0) || (p.LinkedNames != nil && len(*p.LinkedNames) > 0)
+	if explicitLinked && (p.RunnerID != "" || p.OrbID != "") {
+		return apigen.Thread{}, errf("invalid", "linked repositories need a new orb")
+	}
 	explicitProfile := p.BrowserProfileID != nil && *p.BrowserProfileID != ""
 	if p.OrbID != "" && explicitProfile {
 		return apigen.Thread{}, errf("invalid", "browserProfileId cannot be set when attaching to an existing orb")
@@ -308,6 +320,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, errf("invalid", "cwd is only valid for threads on a box")
 		}
 	default:
+		mounts, err := s.resolveLinked(ctx, p, explicitLinked)
+		if err != nil {
+			return apigen.Thread{}, err
+		}
 		var profileID string
 		switch {
 		case s.profiles != nil:
@@ -344,6 +360,15 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			orb = o
 		}
 		newOrb = true
+		if len(mounts) > 0 {
+			// 挂载行先于线程行写入：orb 的 setup 计划在 ready 之前读到它们；失败时按建 orb 失败处理并回收这台 orb
+			if err := s.orbs.MountLinked(ctx, orb.ID, mounts); err != nil {
+				if derr := s.orbs.Delete(context.WithoutCancel(ctx), orb.ID); derr != nil {
+					slog.Warn("threads: 删除挂载关联仓库失败后的 orb 失败", "orb", orb.ID, "err", derr)
+				}
+				return apigen.Thread{}, errf("orb_create_failed", "mount linked repositories: "+err.Error())
+			}
+		}
 	}
 
 	id := ids.Thread()
@@ -496,6 +521,41 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	return out, nil
 }
 
+// resolveLinked 解析新 orb 要挂载的关联仓库（M53）。不可信线程不挂，显式给了非空列表则拒绝；没有项目或未接入关联服务时
+// 省略即不挂、显式非空则拒绝；其余按 LinkedProjects / LinkedNames 经 LinkResolver 解析（nil = 项目的缺省挂载）。
+func (s *Service) resolveLinked(ctx context.Context, p CreateParams, explicit bool) ([]orbs.LinkedMount, error) {
+	switch {
+	case p.Untrusted:
+		if explicit {
+			return nil, errf("invalid", "untrusted threads cannot mount linked repositories")
+		}
+		return nil, nil
+	case p.ProjectID == "":
+		if explicit {
+			return nil, errf("invalid", "linked repositories need a project")
+		}
+		return nil, nil
+	case s.links == nil:
+		if explicit {
+			return nil, errf("invalid", "linked repositories are not supported")
+		}
+		return nil, nil
+	}
+	var (
+		mounts []orbs.LinkedMount
+		err    error
+	)
+	if p.LinkedNames != nil {
+		mounts, err = s.links.ResolveNames(ctx, p.ProjectID, p.LinkedNames)
+	} else {
+		mounts, err = s.links.Resolve(ctx, p.ProjectID, p.LinkedProjects)
+	}
+	if err != nil {
+		return nil, asThreadErr(err)
+	}
+	return mounts, nil
+}
+
 // boxThreadsChanged 通知 box 页线程数变了（M23；Config.BoxThreadsChanged 为 nil 时无操作）。
 func (s *Service) boxThreadsChanged() {
 	if s.cfg.BoxThreadsChanged != nil {
@@ -591,6 +651,8 @@ type ListFilter struct {
 	Space string
 	// OriginBot 非空时只列 origin_bot_id 等于它的线程（M48）。
 	OriginBot string
+	// LinkedProject 非空时只列 orb（或已保存工作区的来源 orb）挂载了该项目的线程（M53）。
+	LinkedProject string
 }
 
 // List 返回线程列表（置顶优先、最近活动优先）。
@@ -669,6 +731,23 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 			reasons[fr.OrbID] = newThreadError(apigen.OrbFailed, orbs.ParseFailureDetail(fr.Detail))
 		}
 	}
+	// 关联仓库（M53）：线程 orb 的挂载；orb 已回收的线程取其工作区归档的来源 orb
+	archRows, err := rq.ListArchiveOrbs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	archiveOrbs := make(map[string]string, len(archRows))
+	for _, a := range archRows {
+		archiveOrbs[a.ID] = a.OrbID
+	}
+	repoRows, err := rq.ListAllOrbRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orbRepos := map[string][]db.ListOrbReposRow{}
+	for _, r := range repoRows {
+		orbRepos[r.OrbID] = append(orbRepos[r.OrbID], db.ListOrbReposRow(r))
+	}
 	archived := false
 	if f.Archived != nil {
 		archived = *f.Archived
@@ -702,6 +781,10 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		if q != "" && !strings.Contains(strings.ToLower(t.Title), q) && !anyContains(labels[t.ID], q) {
 			continue
 		}
+		repos := orbRepos[linkedOrbOf(t, archiveOrbs)]
+		if f.LinkedProject != "" && !mountsProject(repos, f.LinkedProject) {
+			continue
+		}
 		api := ThreadToAPI(t, labels[t.ID])
 		api.PortalURLTemplate = s.portalTemplate(t.ID)
 		api.Error = s.threadError(ctx, t, reasons)
@@ -722,6 +805,7 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		if w, ok := works[t.ID+"\x00"+deref(t.ProjectID)]; ok {
 			api.WorkState = workStateAPI(w)
 		}
+		api.LinkedRepos = linkedReposAPI(repos)
 		if includeBothArchived && t.ArchivedAt != nil {
 			archOut = append(archOut, api)
 		} else {

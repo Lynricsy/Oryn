@@ -351,6 +351,7 @@ func (s *Server) init(ctx context.Context) error {
 			s.Hub.ProjectLinksChanged(id)
 		}
 	}}, s.Store)
+	s.Threads.SetLinks(s.Links)
 	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化与归档连带（主线、卡片、定时）。s.Hub、s.Coord 在后面才构造，回调晚绑定
 	s.Bots = bots.New(bots.Config{
 		IdentityChanged: func(botID string) {
