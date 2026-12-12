@@ -76,7 +76,7 @@ dispatch 驱动的配置键、脚本收到的环境变量、操作名、输出�
 |---|---|
 | 机器不存在 | 创建，并以分离方式启动 `orbd run`，环境里带 `ORYN_URL`、`ORYN_ORB_ID`、`ORYN_ORB_TOKEN` |
 | 机器来自快照 | 启动 `orbd` 之前把 `$HOME/.oryn/orb-token` 覆盖为本次令牌或删除它，否则 `orbd` 会读到源环境的令牌 |
-| 机器已存在（解冻、开机或已在运行） | 恢复运行后，以 `orbd` 的用户原子写入 `$HOME/.oryn/orb-token`：内容为 `ORYN_ORB_TOKEN`，权限 0600，先写临时文件再 `mv`；然后向 `orbd` 发 `SIGHUP` |
+| 机器已存在（解冻、开机或已在运行） | 恢复运行后，以 `orbd` 的用户原子写入 `$HOME/.oryn/orb-token`：内容为 `ORYN_ORB_TOKEN`，权限 0600，先写临时文件再 `mv`；解冻或一直在运行的，再向 `orbd` 发 `SIGHUP`。刚开机、刚启动的 `orbd` 不要发：它可能还没注册信号处理，会被 `SIGHUP` 杀掉；它的首次拨号会读这个文件 |
 | `ORYN_ORB_CA_PEM` 非空 | 新建机器时把它原样作为同名环境变量传给 `orbd`；`orbd` 只信这一张 CA，不用系统根证书 |
 | `ORB_SNAPSHOT_ID` 非空 | 在输出里单独打一行快照标记，见下一节 |
 

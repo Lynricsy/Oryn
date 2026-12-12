@@ -97,6 +97,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "orbd: unknown command %q\n", args[0])
 		return 2
 	}
+	// 信号最先注册：初始化（ConfigFromEnv、New 起 SSH 网关等）要几百毫秒，其间到达的 SIGHUP 若还没注册会按默认动作
+	// 杀掉进程。先到的信号在缓冲里等 runtime 建好再处理（建好之前的 Redial 无害：首次拨号本来就读最新令牌）。
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	ro, err := parseRun(args[1:], stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "orbd:", err)
@@ -127,8 +131,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
 		for sig := range sigs {
 			if sig == syscall.SIGHUP {

@@ -18,7 +18,8 @@ import (
 // Dispatch 驱动：每个任务执行一次配置的脚本（无参数），输入经环境变量传递，
 // 与 Amp 的 dispatch 契约同形。退出码 0 = 成功，stdout / stderr 作为输出。
 // 脚本须在 spawn 后于机器内以分离方式启动 `orbd run`；对已存在的机器（解冻 / 启动 / 已在运行），
-// 脚本须把 ORYN_ORB_TOKEN 写入机器内 orbd 用户的 `$HOME/.oryn/orb-token`（0600，原子替换）并向 orbd 发 SIGHUP，
+// 脚本须把 ORYN_ORB_TOKEN 写入机器内 orbd 用户的 `$HOME/.oryn/orb-token`（0600，原子替换），解冻或一直在运行的再向
+// orbd 发 SIGHUP（刚启动的 orbd 可能还没注册信号处理，不发），
 // 因为每次 spawn 都会轮换 orb 令牌（见 docs/deploy.md）。spawn 时脚本应打一行 SnapshotUsedMarker（见下）说明是否真的用了快照。
 //
 // 脚本在独立进程组中运行：任务超时（ctx 结束）时整组 SIGKILL；脚本退出后若仍有后代进程占着输出管道，
