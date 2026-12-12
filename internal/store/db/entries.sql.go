@@ -216,6 +216,56 @@ func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]Entr
 	return items, nil
 }
 
+const listReplayEntries = `-- name: ListReplayEntries :many
+SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4
+`
+
+type ListReplayEntriesParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	UntilSeq int64  `json:"untilSeq"`
+	Limit    int64  `json:"limit"`
+}
+
+// Snapshot replay includes subagents but must not load payloads appended after the snapshot.
+func (q *Queries) ListReplayEntries(ctx context.Context, arg ListReplayEntriesParams) ([]Entry, error) {
+	rows, err := q.db.QueryContext(ctx, listReplayEntries,
+		arg.ThreadID,
+		arg.AfterSeq,
+		arg.UntilSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Entry{}
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+			&i.Stale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markEntriesStale = `-- name: MarkEntriesStale :execrows
 UPDATE entries SET stale = 1 WHERE thread_id = ?1 AND file = ?2
 `

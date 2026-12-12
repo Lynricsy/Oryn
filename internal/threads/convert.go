@@ -55,6 +55,19 @@ func parseModel(s *string) *apigen.ModelRef {
 
 // ThreadToAPI 把线程行转换成 API 形态。
 func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
+	return threadSummaryAPI(db.ListThreadSummariesRow{
+		ID: t.ID, ProjectID: t.ProjectID, OrbID: t.OrbID, Title: t.Title, TitleSource: t.TitleSource,
+		State: t.State, StateChangedAt: t.StateChangedAt, ParentThreadID: t.ParentThreadID,
+		ForkedFromEntryID: t.ForkedFromEntryID, LeafEntryID: t.LeafEntryID, Model: t.Model,
+		ThinkingLevel: t.ThinkingLevel, Color: t.Color, Pinned: t.Pinned, SnoozedUntil: t.SnoozedUntil,
+		ArchivedAt: t.ArchivedAt, Unread: t.Unread, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		LastMessageAt: t.LastMessageAt, LastPromptAt: t.LastPromptAt, Kind: t.Kind, SpaceID: t.SpaceID,
+		ShippedAt: t.ShippedAt, ScheduleID: t.ScheduleID, ScheduleRun: t.ScheduleRun, Cwd: t.Cwd,
+		Worktree: t.Worktree, Main: t.Main, BotID: t.BotID, OriginBotID: t.OriginBotID,
+	}, labels)
+}
+
+func threadSummaryAPI(t db.ListThreadSummariesRow, labels []string) apigen.Thread {
 	if labels == nil {
 		labels = []string{}
 	}
@@ -195,7 +208,6 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	out := ThreadToAPI(t, labels)
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t, map[string]*apigen.ThreadError{})
-	out.Workspace = s.workspaceView(ctx, t)
 	cs, err := q.CountDirectChildrenSummary(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
@@ -223,16 +235,29 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	works := make(map[string]db.ThreadWorkState, len(workRows))
+	works := make(map[workKey]*apigen.ThreadWorkState, len(workRows))
 	for _, w := range workRows {
-		works[workKey(t.ID, w.ProjectID)] = w
+		works[workKey{t.ID, w.ProjectID}] = workStateAPI(db.ListThreadWorkStatesRow{
+			State: w.State, Uncommitted: w.Uncommitted, UncommittedTruncated: w.UncommittedTruncated,
+			Unpushed: w.Unpushed, SampledAt: w.SampledAt, CheckedAt: w.CheckedAt,
+		})
 	}
-	if w, ok := works[workKey(t.ID, deref(t.ProjectID))]; ok && t.ProjectID != nil {
-		out.WorkState = workStateAPI(w)
+	if t.ProjectID != nil {
+		out.WorkState = works[workKey{t.ID, *t.ProjectID}]
 	}
-	if orbID, err := s.linkedOrb(ctx, t); err != nil {
-		return apigen.Thread{}, err
-	} else if orbID != "" {
+	orbID := deref(t.OrbID)
+	if orbID == "" && t.WorkspaceArchiveID != nil {
+		archives, err := listArchives(ctx, q, []string{*t.WorkspaceArchiveID})
+		if err != nil {
+			return apigen.Thread{}, err
+		}
+		a := archives[*t.WorkspaceArchiveID]
+		orbID = a.OrbID
+		if t.OrbID == nil {
+			out.Workspace = workspaceSummary(a)
+		}
+	}
+	if orbID != "" {
 		repos, err := q.ListOrbRepos(ctx, orbID)
 		if err != nil {
 			return apigen.Thread{}, err
@@ -253,33 +278,23 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	return out, nil
 }
 
-// linkedOrb 返回承载线程关联仓库挂载的 orb（M53）：线程的 orb；orb 已回收时取工作区归档的来源 orb；都没有时为空。
-func (s *Service) linkedOrb(ctx context.Context, t db.Thread) (string, error) {
-	if t.OrbID != nil && *t.OrbID != "" {
-		return *t.OrbID, nil
+func listArchives(ctx context.Context, q *db.Queries, ids []string) (map[string]db.ListArchiveOrbsRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	if t.WorkspaceArchiveID == nil {
-		return "", nil
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
 	}
-	a, err := s.st.Reader().GetWorkspaceArchive(ctx, *t.WorkspaceArchiveID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return "", nil
-	case err != nil:
-		return "", err
+	rows, err := q.ListArchiveOrbs(ctx, string(raw))
+	if err != nil {
+		return nil, err
 	}
-	return a.OrbID, nil
-}
-
-// linkedOrbOf 同 linkedOrb，归档 → 来源 orb 取自预加载的 archiveOrbs（列表批量转换用）。
-func linkedOrbOf(t db.Thread, archiveOrbs map[string]string) string {
-	if t.OrbID != nil && *t.OrbID != "" {
-		return *t.OrbID
+	out := make(map[string]db.ListArchiveOrbsRow, len(rows))
+	for _, a := range rows {
+		out[a.ID] = a
 	}
-	if t.WorkspaceArchiveID != nil {
-		return archiveOrbs[*t.WorkspaceArchiveID]
-	}
-	return ""
+	return out, nil
 }
 
 // mountsProject 报告挂载清单里有没有 projectID。
@@ -292,12 +307,11 @@ func mountsProject(repos []db.ListOrbReposRow, projectID string) bool {
 	return false
 }
 
-// workKey 是推送状态行在按线程与项目分组的表里的键（线程 id + NUL + 项目 id）。
-func workKey(threadID, projectID string) string { return threadID + "\x00" + projectID }
+type workKey struct{ thread, project string }
 
 // linkedReposAPI 把 orb 的挂载行转成 Thread.linkedRepos（按挂载名排序，与查询一致），并带上线程在各关联项目仓库上的
 // 推送状态（works 以 workKey 为键）；没有挂载时为 nil（字段省略）。
-func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[string]db.ThreadWorkState) []apigen.LinkedRepo {
+func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[workKey]*apigen.ThreadWorkState) []apigen.LinkedRepo {
 	if len(repos) == 0 {
 		return nil
 	}
@@ -310,15 +324,13 @@ func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[strin
 		if repo := orbs.RepoLabel(r.RepoUrl, r.Hosted); repo != "" {
 			out[i].Repo = &repo
 		}
-		if w, ok := works[workKey(threadID, r.ProjectID)]; ok {
-			out[i].WorkState = workStateAPI(w)
-		}
+		out[i].WorkState = works[workKey{threadID, r.ProjectID}]
 	}
 	return out
 }
 
 // workStateAPI 把推送状态行转成 API 形状：未推送数只在 unpushed 时给出。
-func workStateAPI(w db.ThreadWorkState) *apigen.ThreadWorkState {
+func workStateAPI(w db.ListThreadWorkStatesRow) *apigen.ThreadWorkState {
 	out := &apigen.ThreadWorkState{
 		State: apigen.ThreadWorkStateState(w.State), Uncommitted: int(w.Uncommitted), SampledAt: w.SampledAt, CheckedAt: w.CheckedAt,
 	}
@@ -393,31 +405,6 @@ func threadPullAPI(r db.ListThreadPullsRow) apigen.ThreadPull {
 	if r.Checks != nil {
 		c := apigen.ThreadPullChecks(*r.Checks)
 		out.Checks = &c
-	}
-	return out
-}
-
-// childCounts 返回 父线程 id → [子线程数, 处于 idle 的子线程数]。
-func (s *Service) childCounts(ctx context.Context) (map[string][2]int, error) {
-	all, err := s.st.Reader().ListThreads(ctx, db.ListThreadsParams{})
-	if err != nil {
-		return nil, err
-	}
-	return childCountsOf(all), nil
-}
-
-func childCountsOf(all []db.Thread) map[string][2]int {
-	out := map[string][2]int{}
-	for _, t := range all {
-		if t.ParentThreadID == nil {
-			continue
-		}
-		c := out[*t.ParentThreadID]
-		c[0]++
-		if t.State == StateIdle {
-			c[1]++
-		}
-		out[*t.ParentThreadID] = c
 	}
 	return out
 }

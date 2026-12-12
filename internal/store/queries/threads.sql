@@ -54,6 +54,32 @@ WHERE (CAST(sqlc.narg(state) AS TEXT) IS NULL OR state = CAST(sqlc.narg(state) A
   AND (CAST(sqlc.narg(q) AS TEXT) IS NULL OR title LIKE '%' || CAST(sqlc.narg(q) AS TEXT) || '%')
 ORDER BY pinned DESC, COALESCE(last_message_at, updated_at) DESC, id;
 
+-- List payloads never include startup frames, fork operations, prompts or tool policies.
+-- Counts must include children excluded by the outer filters (including hidden and archived children).
+-- name: ListThreadSummaries :many
+SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_changed_at,
+       t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
+       t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
+       t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.workspace_archive_id,
+       CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
+       CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
+FROM threads t LEFT JOIN (
+    SELECT parent_thread_id, COUNT(*) AS total, SUM(state = 'idle') AS done
+    FROM threads WHERE parent_thread_id IS NOT NULL GROUP BY parent_thread_id
+) c ON c.parent_thread_id = t.id
+WHERE t.hidden = 0
+  AND (CAST(@state AS TEXT) = '' OR t.state = @state)
+  AND (CAST(@kind AS TEXT) = 'all' OR t.kind = @kind)
+  AND (CAST(@space AS TEXT) = '' OR t.space_id = @space)
+  AND (CAST(@origin AS TEXT) = '' OR t.origin_bot_id = @origin)
+  AND (CAST(@project AS TEXT) = '' OR CASE WHEN @project = 'none' THEN t.project_id IS NULL ELSE t.project_id = @project END)
+  AND (CAST(sqlc.narg(archived) AS BOOLEAN) IS NULL OR (t.archived_at IS NOT NULL) = CAST(sqlc.narg(archived) AS BOOLEAN))
+ORDER BY t.archived_at IS NOT NULL, t.pinned DESC, COALESCE(t.last_message_at, t.updated_at) DESC, t.id;
+
+-- name: GetEntryPageHead :one
+SELECT last_seq, leaf_entry_id FROM threads WHERE id = @id;
+
 -- M52 GET intake/targets: the 8 most recent unarchived, visible work threads, by the owner's last prompt (threads the
 -- owner never prompted fall back to updated_at).
 -- name: ListIntakeThreads :many
@@ -140,8 +166,8 @@ DELETE FROM thread_labels WHERE thread_id = @thread_id;
 -- name: ListThreadLabels :many
 SELECT label FROM thread_labels WHERE thread_id = @thread_id ORDER BY label;
 
--- name: ListAllThreadLabels :many
-SELECT * FROM thread_labels ORDER BY thread_id, label;
+-- name: ListLabelsForThreads :many
+SELECT * FROM thread_labels WHERE thread_id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) ORDER BY thread_id, label;
 
 -- M9: spaces, coordinator limits, new_thread schedule retention.
 

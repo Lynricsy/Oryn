@@ -25,6 +25,10 @@ DELETE FROM entries WHERE thread_id = @thread_id AND file = @file AND stale = 1;
 -- name: ListEntriesAfter :many
 SELECT * FROM entries WHERE thread_id = @thread_id AND seq > @after_seq ORDER BY seq LIMIT @limit;
 
+-- Snapshot replay includes subagents but must not load payloads appended after the snapshot.
+-- name: ListReplayEntries :many
+SELECT * FROM entries WHERE thread_id = @thread_id AND seq > @after_seq AND seq <= @until_seq ORDER BY seq LIMIT @limit;
+
 -- Earlier page (M19): rows before before_seq, newest first; the service reverses them.
 -- name: ListEntriesBefore :many
 SELECT * FROM entries WHERE thread_id = @thread_id AND seq < @before_seq ORDER BY seq DESC LIMIT @limit;

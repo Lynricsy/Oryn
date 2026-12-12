@@ -35,6 +35,14 @@ func TestMessageBranchCursorAndReply(t *testing.T) {
 	}
 	b, err := s.MessageBranch(ctx, id)
 	require.NoError(t, err)
+	full, err := s.ActiveBranch(ctx, id)
+	require.NoError(t, err)
+	var seqs []int64
+	for _, e := range full {
+		seqs = append(seqs, e.Seq)
+	}
+	require.Equal(t, []int64{1, 4, 5, 2, 3}, seqs)
+	require.JSONEq(t, `{"message":{"role":"assistant","content":"answer"}}`, string(full[2].Payload))
 	// 外部状态须按最后一条消息判定落库延时，而不是按上一回合的回复。
 	role, text, err := b.Latest(ctx, true)
 	require.NoError(t, err)

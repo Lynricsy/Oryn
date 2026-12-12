@@ -52,10 +52,11 @@ FROM orb_repos r JOIN projects p ON p.id = r.project_id
 WHERE r.orb_id = @orb_id
 ORDER BY r.mount_name;
 
--- name: ListAllOrbRepos :many
+-- name: ListReposForOrbs :many
 SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, r.created_at,
     p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
 FROM orb_repos r JOIN projects p ON p.id = r.project_id
+WHERE r.orb_id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)))
 ORDER BY r.orb_id, r.mount_name;
 
 -- name: GetOrbRepoByMount :one
@@ -77,6 +78,13 @@ UPDATE orb_repos SET state = @state, error = @error WHERE orb_id = @orb_id AND m
 -- name: ListOrbIDsByRepoProject :many
 SELECT orb_id FROM orb_repos WHERE project_id = @project_id;
 
--- Source orb of each live workspace archive (linked repos of a thread whose orb was reclaimed).
+-- Keep the latest operation regardless of kind: a newer transfer supersedes an older restore.
 -- name: ListArchiveOrbs :many
-SELECT id, orb_id FROM workspace_archives WHERE deleted_at IS NULL;
+SELECT a.id, a.orb_id, a.state, a.ready_at, a.size_bytes, a.expires_at, a.deleted_at,
+       CAST(COALESCE(op.kind, '') AS TEXT) AS kind, CAST(COALESCE(op.stage, '') AS TEXT) AS stage,
+       op.finished_at, op.error_code, op.error
+FROM workspace_archives a
+LEFT JOIN swap_ops op ON op.id = (
+    SELECT s.id FROM swap_ops s WHERE s.archive_id = a.id ORDER BY s.created_at DESC, s.id DESC LIMIT 1
+)
+WHERE a.id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)));

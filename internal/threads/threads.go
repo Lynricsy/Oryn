@@ -628,7 +628,7 @@ func (s *Service) insertThread(ctx context.Context, row db.CreateThreadParams, l
 
 // Get 返回线程的 API 形态。
 func (s *Service) Get(ctx context.Context, id string) (apigen.Thread, error) {
-	row, err := s.st.Q.GetThread(ctx, id)
+	row, err := s.st.Reader().GetThread(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return apigen.Thread{}, ErrNotFound
 	}
@@ -662,11 +662,33 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 
 func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bool) ([]apigen.Thread, error) {
 	rq := s.st.Reader()
-	all, err := rq.ListThreads(ctx, db.ListThreadsParams{})
+	kind := f.Kind
+	if kind == "" {
+		kind = KindWork
+	}
+	var archived *bool
+	if !includeBothArchived {
+		archived = new(deref(f.Archived))
+	}
+	all, err := rq.ListThreadSummaries(ctx, db.ListThreadSummariesParams{
+		State: f.State, Kind: kind, Space: f.Space, Origin: f.OriginBot, Project: f.Project, Archived: archived,
+	})
 	if err != nil {
 		return nil, err
 	}
-	labelRows, err := rq.ListAllThreadLabels(ctx)
+	if len(all) == 0 {
+		return []apigen.Thread{}, nil
+	}
+	ids := make([]string, len(all))
+	for i := range all {
+		ids[i] = all[i].ID
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	threadIDs := string(raw)
+	labelRows, err := rq.ListLabelsForThreads(ctx, threadIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -674,7 +696,19 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	for _, l := range labelRows {
 		labels[l.ThreadID] = append(labels[l.ThreadID], l.Label)
 	}
-	children := childCountsOf(all)
+	// 保留 Go 的 Unicode 大小写和字面子串匹配；SQLite LIKE 的通配符和大小写规则不同。
+	if q := strings.ToLower(f.Q); q != "" {
+		matches := all[:0]
+		for _, t := range all {
+			if strings.Contains(strings.ToLower(t.Title), q) || anyContains(labels[t.ID], q) {
+				matches = append(matches, t)
+			}
+		}
+		all = matches
+		if len(all) == 0 {
+			return []apigen.Thread{}, nil
+		}
+	}
 	shareRows, err := rq.ListActiveThreadShareCounts(ctx)
 	if err != nil {
 		return nil, err
@@ -715,14 +749,14 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	for _, r := range taskRows {
 		tasks[r.ThreadID] = issueTaskAPI(r)
 	}
-	workRows, err := rq.ListThreadWorkStates(ctx)
+	workRows, err := rq.ListThreadWorkStates(ctx, threadIDs)
 	if err != nil {
 		return nil, err
 	}
-	// 键是 workKey(线程 id, 项目 id)：主仓库一行，关联仓库各一行
-	works := make(map[string]db.ThreadWorkState, len(workRows))
+	// 主仓库一行，关联仓库各一行。
+	works := make(map[workKey]*apigen.ThreadWorkState, len(workRows))
 	for _, w := range workRows {
-		works[workKey(w.ThreadID, w.ProjectID)] = w
+		works[workKey{w.ThreadID, w.ProjectID}] = workStateAPI(w)
 	}
 	// 批量预加载所有 failed 状态存活 orb 的失败原因，消除循环内 N+1 查询。
 	reasons := map[string]*apigen.ThreadError{}
@@ -731,16 +765,34 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 			reasons[fr.OrbID] = newThreadError(apigen.OrbFailed, orbs.ParseFailureDetail(fr.Detail))
 		}
 	}
-	// 关联仓库（M53）：线程 orb 的挂载；orb 已回收的线程取其工作区归档的来源 orb
-	archRows, err := rq.ListArchiveOrbs(ctx)
+	var archiveIDs []string
+	for i := range all {
+		t := &all[i]
+		if t.WorkspaceArchiveID != nil && deref(t.OrbID) == "" {
+			archiveIDs = append(archiveIDs, *t.WorkspaceArchiveID)
+		}
+	}
+	archives, err := listArchives(ctx, rq, archiveIDs)
 	if err != nil {
 		return nil, err
 	}
-	archiveOrbs := make(map[string]string, len(archRows))
-	for _, a := range archRows {
-		archiveOrbs[a.ID] = a.OrbID
+	ids = ids[:0]
+	for i := range all {
+		t := &all[i]
+		if id := deref(t.OrbID); id != "" {
+			ids = append(ids, id)
+		} else if t.WorkspaceArchiveID != nil {
+			a := archives[*t.WorkspaceArchiveID]
+			if a.DeletedAt == nil && a.OrbID != "" {
+				ids = append(ids, a.OrbID)
+			}
+		}
 	}
-	repoRows, err := rq.ListAllOrbRepos(ctx)
+	orbIDs, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	repoRows, err := rq.ListReposForOrbs(ctx, string(orbIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -748,49 +800,32 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	for _, r := range repoRows {
 		orbRepos[r.OrbID] = append(orbRepos[r.OrbID], db.ListOrbReposRow(r))
 	}
-	archived := false
-	if f.Archived != nil {
-		archived = *f.Archived
-	}
-	kind := f.Kind
-	if kind == "" {
-		kind = KindWork
-	}
-	q := strings.ToLower(f.Q)
-	var liveOut, archOut []apigen.Thread
-	if includeBothArchived {
-		liveOut = make([]apigen.Thread, 0, len(all))
-	} else {
-		liveOut = make([]apigen.Thread, 0, len(all))
-	}
+	out := make([]apigen.Thread, 0, len(all))
 	for _, t := range all {
-		// 备用助手对话认领之前对用户不可见（见 CoordinatorParams.Hidden）
-		if t.Hidden != 0 || (!includeBothArchived && (t.ArchivedAt != nil) != archived) || (f.State != "" && t.State != f.State) {
-			continue
+		orbID := deref(t.OrbID)
+		var workspace *apigen.ThreadWorkspace
+		if orbID == "" && t.WorkspaceArchiveID != nil {
+			a := archives[*t.WorkspaceArchiveID]
+			// 挂载取未删除归档的来源，不要求归档已 ready。
+			if a.DeletedAt == nil {
+				orbID = a.OrbID
+			}
+			if t.OrbID == nil {
+				workspace = workspaceSummary(a)
+			}
 		}
-		if (kind != "all" && t.Kind != kind) || (f.Space != "" && (t.SpaceID == nil || *t.SpaceID != f.Space)) ||
-			(f.OriginBot != "" && (t.OriginBotID == nil || *t.OriginBotID != f.OriginBot)) {
-			continue
-		}
-		switch {
-		case f.Project == "none" && t.ProjectID != nil:
-			continue
-		case f.Project != "" && f.Project != "none" && (t.ProjectID == nil || *t.ProjectID != f.Project):
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(t.Title), q) && !anyContains(labels[t.ID], q) {
-			continue
-		}
-		repos := orbRepos[linkedOrbOf(t, archiveOrbs)]
+		repos := orbRepos[orbID]
 		if f.LinkedProject != "" && !mountsProject(repos, f.LinkedProject) {
 			continue
 		}
-		api := ThreadToAPI(t, labels[t.ID])
+		api := threadSummaryAPI(t, labels[t.ID])
 		api.PortalURLTemplate = s.portalTemplate(t.ID)
-		api.Error = s.threadError(ctx, t, reasons)
-		api.Workspace = s.workspaceView(ctx, t)
-		if c, ok := children[t.ID]; ok {
-			api.ChildCount, api.ChildDoneCount = &c[0], &c[1]
+		if t.State == StateError {
+			api.Error = s.threadError(ctx, db.Thread{ID: t.ID, State: t.State, OrbID: t.OrbID}, reasons)
+		}
+		api.Workspace = workspace
+		if t.ChildCount > 0 {
+			api.ChildCount, api.ChildDoneCount = new(int(t.ChildCount)), new(int(t.ChildDone))
 		}
 		api.Activity = s.activityPtr(t.ID)
 		if n := shares[t.ID]; n > 0 {
@@ -802,20 +837,11 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		}
 		api.Pulls = pulls[t.ID]
 		api.GithubTask = tasks[t.ID]
-		if w, ok := works[workKey(t.ID, deref(t.ProjectID))]; ok {
-			api.WorkState = workStateAPI(w)
-		}
+		api.WorkState = works[workKey{t.ID, deref(t.ProjectID)}]
 		api.LinkedRepos = linkedReposAPI(t.ID, repos, works)
-		if includeBothArchived && t.ArchivedAt != nil {
-			archOut = append(archOut, api)
-		} else {
-			liveOut = append(liveOut, api)
-		}
+		out = append(out, api)
 	}
-	if includeBothArchived && len(archOut) > 0 {
-		return append(liveOut, archOut...), nil
-	}
-	return liveOut, nil
+	return out, nil
 }
 
 func anyContains(ls []string, q string) bool {
@@ -1251,14 +1277,15 @@ func (s *Service) Entries(ctx context.Context, id string, after int64, limit int
 		limit = entriesBatch
 	}
 	limit = min(limit, 500)
-	row, err := s.st.Q.GetThread(ctx, id)
+	rq := s.st.Reader()
+	row, err := rq.GetEntryPageHead(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EntryPage{}, ErrNotFound
 	}
 	if err != nil {
 		return EntryPage{}, err
 	}
-	rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit + 1)})
+	rows, err := rq.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit + 1)})
 	if err != nil {
 		return EntryPage{}, err
 	}
@@ -1270,7 +1297,7 @@ func (s *Service) Entries(ctx context.Context, id string, after int64, limit int
 	for _, e := range rows {
 		page.Entries = append(page.Entries, entryFromDB(e))
 	}
-	if err := withEmbeds(ctx, s.st.Q, id, page.Entries); err != nil {
+	if err := withEmbeds(ctx, rq, id, page.Entries); err != nil {
 		return EntryPage{}, err
 	}
 	return page, nil
@@ -1283,14 +1310,15 @@ func (s *Service) EntriesBefore(ctx context.Context, id string, before int64, li
 		limit = entriesBatch
 	}
 	limit = min(limit, 500)
-	row, err := s.st.Q.GetThread(ctx, id)
+	rq := s.st.Reader()
+	row, err := rq.GetEntryPageHead(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EntryPage{}, ErrNotFound
 	}
 	if err != nil {
 		return EntryPage{}, err
 	}
-	rows, err := s.st.Q.ListEntriesBefore(ctx, db.ListEntriesBeforeParams{ThreadID: id, BeforeSeq: before, Limit: int64(limit + 1)})
+	rows, err := rq.ListEntriesBefore(ctx, db.ListEntriesBeforeParams{ThreadID: id, BeforeSeq: before, Limit: int64(limit + 1)})
 	if err != nil {
 		return EntryPage{}, err
 	}
@@ -1303,7 +1331,7 @@ func (s *Service) EntriesBefore(ctx context.Context, id string, before int64, li
 	for i, e := range rows {
 		page.Entries[len(rows)-1-i] = entryFromDB(e)
 	}
-	if err := withEmbeds(ctx, s.st.Q, id, page.Entries); err != nil {
+	if err := withEmbeds(ctx, rq, id, page.Entries); err != nil {
 		return EntryPage{}, err
 	}
 	return page, nil
@@ -1312,46 +1340,31 @@ func (s *Service) EntriesBefore(ctx context.Context, id string, before int64, li
 // activeBranchPage 是 ActiveBranch 逐页读条目的页大小。
 const activeBranchPage = 500
 
-// ActiveBranch 读出线程全部条目（按 seq 升序分页），返回当前叶子所在活动分支上的主会话条目（transcript.ActiveBranch）。
+// ActiveBranch 分批读取当前活动分支的全部主会话条目，按分支顺序返回。
 // 线程不存在 → ErrNotFound。
 func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Entry, error) {
-	rq := s.st.Reader()
-	row, err := rq.GetThread(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	b, err := s.MessageBranch(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	// 先按覆盖索引只取主会话链路定出活动分支，再按 seq 分批取正文（跳过子 agent 文件与废弃分支的大 payload）。
-	links, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
-	if err != nil {
-		return nil, err
-	}
-	branchLinks := transcript.ActiveBranch(links, row.LeafEntryID)
-	if len(branchLinks) == 0 {
+	if len(b.links) == 0 {
 		return nil, nil
 	}
-	bySeq := make(map[int64]transcript.Entry, len(branchLinks))
-	seqs := make([]int64, 0, min(len(branchLinks), activeBranchPage))
-	for i := 0; i < len(branchLinks); i += activeBranchPage {
-		end := min(i+activeBranchPage, len(branchLinks))
+	// 链路已独占且只用一次，用原切片承接正文。逐批复序，避免额外的全历史映射。
+	out := b.links[:0]
+	seqs := make([]int64, 0, min(len(b.links), activeBranchPage))
+	for i := 0; i < len(b.links); i += activeBranchPage {
+		end := min(i+activeBranchPage, len(b.links))
 		seqs = seqs[:0]
-		for _, e := range branchLinks[i:end] {
+		for _, e := range b.links[i:end] {
 			seqs = append(seqs, e.Seq)
 		}
-		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: id, Seqs: seqs})
+		rows, err := b.load(ctx, seqs)
 		if err != nil {
 			return nil, err
 		}
 		for _, e := range rows {
-			bySeq[e.Seq] = transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
-		}
-	}
-	out := make([]transcript.Entry, 0, len(branchLinks))
-	for _, e := range branchLinks {
-		if full, ok := bySeq[e.Seq]; ok {
-			out = append(out, full)
+			out = append(out, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
 		}
 	}
 	return out, nil
@@ -1415,15 +1428,12 @@ func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf 
 // EntriesRange 返回 after < seq ≤ upTo 的条目（WS 订阅补发用），消息条目带上登记的快照。
 func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64, limit int) ([]Entry, error) {
 	rq := s.st.Reader()
-	rows, err := rq.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
+	rows, err := rq.ListReplayEntries(ctx, db.ListReplayEntriesParams{ThreadID: id, AfterSeq: after, UntilSeq: upTo, Limit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Entry, 0, len(rows))
 	for _, e := range rows {
-		if e.Seq > upTo {
-			break
-		}
 		out = append(out, entryFromDB(e))
 	}
 	if err := withEmbeds(ctx, rq, id, out); err != nil {

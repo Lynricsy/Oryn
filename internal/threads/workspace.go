@@ -684,27 +684,20 @@ func (s *Service) swapNotice(ctx context.Context, opID string, msgs ...string) {
 
 // ---- 视图 ----
 
-// workspaceView 是 Thread.workspace：线程没有 orb 且挂在 ready 的归档上时给出（saved / restoring / restore_failed），
-// 否则 nil。状态取该归档最近一次恢复：未结束 → restoring，failed → restore_failed（带原因）。
-func (s *Service) workspaceView(ctx context.Context, t db.Thread) *apigen.ThreadWorkspace {
-	if t.OrbID != nil || t.WorkspaceArchiveID == nil {
-		return nil
-	}
-	rq := s.st.Reader()
-	a, err := rq.GetWorkspaceArchive(ctx, *t.WorkspaceArchiveID)
-	if err != nil || a.State != archiveStateReady {
+// workspaceSummary 只用于没有 orb 的线程；仅 ready 的归档显示工作区，状态取最近一次搬迁。
+func workspaceSummary(a db.ListArchiveOrbsRow) *apigen.ThreadWorkspace {
+	if a.State != archiveStateReady {
 		return nil
 	}
 	w := &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
-	op, err := rq.GetLatestSwapOpByArchive(ctx, a.ID)
-	if err != nil || op.Kind != SwapKindRestore {
+	if a.Kind != SwapKindRestore {
 		return w
 	}
 	switch {
-	case op.FinishedAt == nil:
+	case a.FinishedAt == nil:
 		w.State = apigen.ThreadWorkspaceRestoring
-	case op.Stage == SwapStageFailed:
-		w.State, w.ErrorCode, w.Error = apigen.ThreadWorkspaceRestoreFailed, op.ErrorCode, op.Error
+	case a.Stage == SwapStageFailed:
+		w.State, w.ErrorCode, w.Error = apigen.ThreadWorkspaceRestoreFailed, a.ErrorCode, a.Error
 	}
 	return w
 }

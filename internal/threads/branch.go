@@ -23,22 +23,22 @@ type MessageBranch struct {
 
 // MessageBranch 取线程最新叶子的活动链，线程不存在时返回 ErrNotFound。
 func (s *Service) MessageBranch(ctx context.Context, id string) (MessageBranch, error) {
-	th, err := s.st.Reader().GetThread(ctx, id)
+	head, err := s.st.Reader().GetEntryPageHead(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MessageBranch{}, ErrNotFound
 	}
 	if err != nil {
 		return MessageBranch{}, err
 	}
-	return s.messageBranch(ctx, th)
+	return s.messageBranch(ctx, id, head.LeafEntryID)
 }
 
-func (s *Service) messageBranch(ctx context.Context, th db.Thread) (MessageBranch, error) {
-	links, err := s.st.MainBranchLinks(ctx, th.ID, math.MaxInt64)
+func (s *Service) messageBranch(ctx context.Context, id string, leaf *string) (MessageBranch, error) {
+	links, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
 	if err != nil {
 		return MessageBranch{}, err
 	}
-	return MessageBranch{q: s.st.Reader(), threadID: th.ID, links: transcript.ActiveBranch(links, th.LeafEntryID)}, nil
+	return MessageBranch{q: s.st.Reader(), threadID: id, links: transcript.ActiveBranch(links, leaf)}, nil
 }
 
 // After 返回指定条目之后的分支。游标不在活动链上时 ok 为假。
@@ -138,7 +138,7 @@ func (b MessageBranch) load(ctx context.Context, seqs []int64) ([]db.Entry, erro
 
 // RecentBranchMessages 取指定叶子所在分支的末 n 条消息，旧在前，含工具结果及无文本的消息。
 func (s *Service) RecentBranchMessages(ctx context.Context, th db.Thread, n int) ([]db.Entry, error) {
-	b, err := s.messageBranch(ctx, th)
+	b, err := s.messageBranch(ctx, th.ID, th.LeafEntryID)
 	if err != nil {
 		return nil, err
 	}
