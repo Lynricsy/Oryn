@@ -580,6 +580,7 @@ func killWait(pid int, done <-chan struct{}) {
 // ctx 结束时它们的进程组都被 SIGKILL。
 func (d *desktop) run(ctx context.Context) {
 	defer d.closeLogs()
+	defer d.recorder().waitForExit()
 	defer d.killBrowser()
 	failures := 0
 	for ctx.Err() == nil {

@@ -839,8 +839,12 @@ func TestDesktopProfileModeCtl(t *testing.T) {
 	assert.NotContains(t, string(raw), "Thread B")
 	assert.NotContains(t, string(raw), "T-0193a5d2")
 	// 浏览器照常运行；desktop.state 重发，带只读原因，不带接管方。
+	// 启动期异步发出的 desktop.state（仍是 exclusive、dirty）可能晚于 n 才到，所以按只读模式挑出这次重发的那条。
 	assert.Equal(t, pid, e.rt.desk.browserPid())
-	_, raw = e.cp.waitNotif(t, n, string(apigen.MethodDesktopState), nil)
+	_, raw = e.cp.waitNotif(t, n, string(apigen.MethodDesktopState), func(p json.RawMessage) bool {
+		var s apigen.LinkCtlDesktopStateParams
+		return json.Unmarshal(p, &s) == nil && s.ProfileMode != nil && *s.ProfileMode == apigen.BrowserProfileAccessReadonly
+	})
 	assert.NotContains(t, string(raw), "Thread B")
 	var st apigen.LinkCtlDesktopStateParams
 	require.NoError(t, json.Unmarshal(raw, &st))

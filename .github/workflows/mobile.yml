@@ -8,8 +8,10 @@ name: mobile
 #   原生底栏的裁切要和真实网页的卡片一起看，只在这里检查），ios-duo-check.sh 是 iPhone Duo 折叠往返，
 #   ios-push-check.sh 是推送探针（AppDelegate 的 APNs 注册回调钩子、网关 challenge 的前台处理、Notification Service Extension 解密），
 #   ios-push-unit.sh 是推送共享代码单测。不签名、拿不到签名 secret。
+#   PR 只跑与改动相关的部分（prepare 调 .github/scripts/ci-scope.sh，规则与各组路径见脚本）：原生改动全跑；只改了模拟器检查会加载的网页时，
+#   只跑加载网页的 Android foss 构建与冒烟、iOS 构建与 ios-sim (e2e / duo)；只属于另一端的原生改动不跑这一端。发版与手动触发总是全跑。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`android-release` 额外以发布密钥构建签名的分架构 release APK（arm64-v8a / armeabi-v7a / x86_64）
-#   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA 并上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
+#   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA（与模拟器检查并行），`ios-testflight` 等 `ios-sim` 全部通过后上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
 #   发布 Release 在 release.yml 的 `publish` 里，等服务端与桌面端也成功后才做。
 #   debug APK 只作为 workflow artifact（冒烟与下载调试用），从不上传到 Release：它可调试、允许明文流量，装错会泄露设备令牌。
 # - 签名 secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS，IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD /
@@ -31,37 +33,12 @@ on:
         description: 产物文件名里的版本标签（tag 去掉 v，预发布带 -rc.N 后缀）
         type: string
         required: true
+  # 粗筛：web/ 以外的改动都与移动端无关；细分由 prepare 的「检查范围」决定
   pull_request:
     paths:
-      - "web/src-tauri/**"
-      - "web/src/launcher/**"
-      - "web/launcher.html"
-      # 端到端检查（ios-e2e-check.sh）驱动的网页侧：原生底栏与原生页头的桥、控制器、下沉侧栏与线程页头
-      - "web/src/lib/host.ts"
-      - "web/src/lib/native-tab-bar.ts"
-      - "web/src/lib/native-header.ts"
-      - "web/src/lib/native-sink.ts"
-      - "web/src/lib/viewport.ts"
-      - "web/src/components/layout/SinkLayout.tsx"
-      - "web/src/components/layout/SectionTabBar.tsx"
-      # 首页的侧栏钮由原生页头接管（只有侧栏钮的 spec，key = home）
-      - "web/src/pages/HomePage.tsx"
-      # 下沉侧栏的宽度、根滚动模式与卡片的开合样式都在这里
-      - "web/src/index.css"
-      - "web/src/components/layout/SectionPanes.tsx"
-      - "web/src/components/thread/CompactThreadHeader.tsx"
-      - "web/src/components/thread/ThreadHeader.tsx"
-      - "web/src/components/thread/RightPanel.tsx"
-      - "web/src/pages/ThreadPage.tsx"
-      - "web/public/webview-check.js"
-      # Android 冒烟（android-smoke.sh）驱动的分享进来：选择页、页面侧的分享状态与 mock 的落点列表
-      - "web/src/components/intake/**"
-      - "web/src/lib/intake.ts"
-      - "web/src/state/share-intake.ts"
-      - "web/src/api/intake-queries.ts"
-      - "web/src/components/layout/AppShell.tsx"
-      - "web/src/mock/**"
+      - "web/**"
       - ".github/workflows/mobile.yml"
+      - ".github/scripts/ci-scope.sh"
   workflow_dispatch:
     inputs:
       export_ios_project:
@@ -88,9 +65,13 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       label: ${{ steps.meta.outputs.label }}
       is_release: ${{ steps.meta.outputs.is_release }}
+      android_dists: ${{ steps.scope.outputs.android_dists }}
+      ios_checks: ${{ steps.scope.outputs.ios_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # PR 的合并提交与它的第一父提交（目标分支），供「检查范围」比较
+          fetch-depth: 2
           persist-credentials: false
       - name: 读取版本
         id: meta
@@ -123,17 +104,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "版本 ${version}（产物标签 ${label}）；发布：${is_release}${TAG:+（$TAG）}" >> "$GITHUB_STEP_SUMMARY"
 
+      # PR 按改动决定跑哪些 Android 发行版与哪几项 iOS 模拟器检查；发版（workflow_call）与手动触发全跑
+      - name: 检查范围
+        id: scope
+        run: bash .github/scripts/ci-scope.sh mobile
+
   # PR / 手动触发的构建：只读令牌，只出 debug 包。与 android-release 共用 strategy 与 steps（YAML 锚点），
   # 两者只差权限与触发条件——job 级 permissions 不能按表达式切换，所以拆成两个 job。
   android:
     needs: prepare
-    if: needs.prepare.outputs.is_release != 'true'
+    if: needs.prepare.outputs.is_release != 'true' && needs.prepare.outputs.android_dists != '[]'
     permissions:
       contents: read
     strategy: &android-strategy
       fail-fast: false
       matrix:
-        dist: [foss, gms]
+        # PR 只改了冒烟加载的网页时只有 foss（冒烟装的包）；发版总是 foss 与 gms
+        dist: ${{ fromJSON(needs.prepare.outputs.android_dists) }}
     name: android (${{ matrix.dist }})
     runs-on: ubuntu-24.04
     env:
@@ -176,11 +163,17 @@ jobs:
             echo "sign=$HAS_KEYSTORE"
           } >> "$GITHUB_OUTPUT"
 
+      # Gradle 依赖缓存：Maven Central 对 runner 共用 IP 限流（429 Too Many Requests）会让 :buildSrc 解析失败，
+      # 同一 PR 的后续推送与重跑从缓存取依赖。发版构建不读写缓存，签名包只用当次从仓库取的依赖。
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         if: steps.plan.outputs.build == 'true'
         with:
           distribution: temurin
           java-version: "17"
+          cache: ${{ needs.prepare.outputs.is_release != 'true' && 'gradle' || '' }}
+          cache-dependency-path: |
+            web/src-tauri/**/*.gradle*
+            web/src-tauri/**/gradle-wrapper.properties
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.plan.outputs.build == 'true'
@@ -427,9 +420,10 @@ jobs:
 
   # iOS：PR / 手动 / 发布都跑。ios-build 不签名编译模拟器包、断言产物，把包和 mock Web UI 打成产物 ios-sim-build；
   # 五项模拟器检查（ios-sim 矩阵）各占一台 runner，互不共享模拟器状态，失败时「Re-run failed jobs」只重跑失败的那一项。
-  # 签名构建见下方 ios-release，它等五项全部通过。
+  # 签名构建见下方 ios-release（与本项并行），上传 TestFlight 的 ios-testflight 等五项全部通过。
   ios-build:
     needs: prepare
+    if: needs.prepare.outputs.ios_checks != '[]'
     # macos-latest 仍是 Xcode 26.x（iOS 26.x SDK），App Store 自 2027-04 起只收 iOS 27 SDK 构建的包（ITMS-90725）；
     # iPhone Duo 要 27.1 SDK 才铺满整块屏，并且要 27.1 的模拟器运行时跑 ios-sim (duo) 的折叠往返
     runs-on: xcode-27
@@ -600,28 +594,19 @@ jobs:
 
   # 五项模拟器检查，各自的结果、截图与 xcresult 在产物 ios-screenshot-<项> 里（含 <项>/.complete：脚本跑完全部断言且通过才写）。
   ios-sim:
-    needs: ios-build
+    needs: [prepare, ios-build]
     name: ios-sim (${{ matrix.check }})
     runs-on: xcode-27
-    timeout-minutes: ${{ matrix.timeout }}
+    # 各项时限：e2e 的脚本与测试的等待、按住时长都乘以 E2E_WAIT_SCALE（缺省 4，见 ios-e2e-check.sh），时限随之放宽；
+    # push 在新建模拟器的第 1 轮最多等授权框 16 分钟（240 × 4 秒，见 PushE2ETests.swift）
+    timeout-minutes: ${{ fromJSON('{"header":30,"e2e":105,"duo":45,"push":90,"push-unit":30}')[matrix.check] }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - check: header
-            timeout: 30
-          # 脚本与测试的等待、按住时长都乘以 E2E_WAIT_SCALE（缺省 4，见 ios-e2e-check.sh），时限随之放宽
-          - check: e2e
-            timeout: 105
-          - check: duo
-            timeout: 45
-          # 新建模拟器的第 1 轮最多等授权框 16 分钟（240 × 4 秒，见 PushE2ETests.swift）
-          - check: push
-            timeout: 90
-          - check: push-unit
-            timeout: 30
+        # PR 只改了网页时只有加载网页的 e2e 与 duo；原生改动、发版与手动触发是全部五项
+        check: ${{ fromJSON(needs.prepare.outputs.ios_checks) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -746,9 +731,10 @@ jobs:
   # IOS_MOBILE_PROVISION，以及 Notification Service Extension 与分享扩展的描述文件 IOS_NSE_MOBILE_PROVISION / IOS_SHARE_MOBILE_PROVISION）只放在 environment mobile-release；
   # 上传用的 App Store Connect API 密钥与 desktop.yml 公证共用
   # 仓库级 APPLE_API_ISSUER / APPLE_API_KEY / APPLE_API_KEY_P8。Team ID 写在 tauri.conf.json 的 bundle.iOS.developmentTeam。
-  # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以等 ios-build（编译、产物与隐私清单断言）与 ios-sim 五项模拟器检查全部通过再签名上传。
+  # 签名构建与模拟器检查并行（只依赖 prepare），省掉排在 ios-sim 后面的约 15 分钟；IPA 存为短期 workflow artifact。
+  # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以由下面的 ios-testflight 等 ios-sim 五项模拟器检查全部通过后再上传。
   ios-release:
-    needs: [prepare, ios-sim]
+    needs: prepare
     if: needs.prepare.outputs.is_release == 'true'
     environment: mobile-release
     # 与 ios-build 同一镜像：上传的 IPA 必须由 iOS 27 SDK 构建（ITMS-90725），且与 ios-build 同为 27.1+（iPhone Duo 铺满整块屏）
@@ -968,19 +954,45 @@ jobs:
           echo "path=$ipa" >> "$GITHUB_OUTPUT"
           echo "- iOS：\`${bid}\` ${ver}（build ${build}），签名者 ${signer}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # App Store 分发签名的 IPA 只能经 TestFlight / App Store 安装；只留到本次运行用完
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-ipa
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # 上传 TestFlight：等 ios-build（编译、产物与隐私清单断言）、ios-sim 五项模拟器检查与签名构建全部通过。
+  # 上传用的 APPLE_API_* 是仓库级 secret，本 job 不声明 environment，拿不到签名证书与描述文件。
+  ios-testflight:
+    needs: [prepare, ios-sim, ios-release]
+    if: needs.prepare.outputs.is_release == 'true'
+    # altool 随 Xcode 提供；与签名构建同一镜像
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-ipa
+          path: ${{ runner.temp }}/ios-ipa
+
       # altool 只从固定目录找 AuthKey_<Key ID>.p8；写入后无论成败都删除
       - name: 上传 TestFlight
         shell: bash
         env:
-          IPA: ${{ steps.ipa.outputs.path }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           set -euo pipefail
+          ipa=$(find "$RUNNER_TEMP/ios-ipa" -name '*.ipa' | head -1)
+          [[ -n $ipa ]] || { echo "::error::产物 ios-ipa 里没有 IPA"; exit 1; }
           keydir="$HOME/.appstoreconnect/private_keys"
           mkdir -p "$keydir"
           trap 'rm -rf "$keydir"' EXIT
           (umask 077 && printf '%s' "$APPLE_API_KEY_P8" > "$keydir/AuthKey_${APPLE_API_KEY}.p8")
-          xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
           echo "- 已上传 TestFlight，App Store Connect 处理完成后（通常 5–30 分钟）内部测试组可安装" >> "$GITHUB_STEP_SUMMARY"

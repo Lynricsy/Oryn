@@ -707,11 +707,7 @@ func (s *session) fail(ctx context.Context, c conv.Classified, out responder, tr
 		s.firstGenFails = 0
 	}
 	if c.Kind == conv.KindQuota {
-		go func() {
-			qctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			_, _ = s.e.host.RefreshQuota(qctx)
-		}()
+		s.e.refreshQuotaAsync()
 	}
 	if c.Account != "" {
 		switch {

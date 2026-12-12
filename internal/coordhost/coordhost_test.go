@@ -1123,6 +1123,33 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 	t.Logf("egress requests: %v", *paths)
 }
 
+// 无网络命名空间时，保留的监听应跨暂停和唤醒交给子进程，不能当作端口冲突，也不能在换代间释放。
+func TestEgressPrebound(t *testing.T) {
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	e := newEnv(t, func(c *Config) {
+		c.EgressPort = ln.Addr().(*net.TCPAddr).Port
+		c.EgressListener = ln
+	}, func(h *Host) { h.noNS = true })
+	require.NoError(t, e.h.Check(t.Context()))
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	succeeded(t, e.runJob("pause", map[string]string{"mode": "freeze"}), e.h)
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+
+	// TCP 握手本身不能证明唤醒后的子进程接管了监听；确认请求能穿过 link 到控制面再返回。
+	fakeLLM(t, e.f.egress, "after wake")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post("http://"+ln.Addr().String()+"/chat/completions", "application/json", strings.NewReader("{}"))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "after wake")
+}
+
 // 没有网络命名空间时出站代理端口落在宿主回环上：被别的进程占着时 Check / Status 立刻报不可用并写明原因，spawn 任务
 // 失败且不拉起子进程（不再走「子进程启动即退出 → 崩溃 3 次 → 连接超时」）；端口释放后照常启动，自己的子进程占着
 // 端口时仍是可用。

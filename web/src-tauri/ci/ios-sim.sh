@@ -75,6 +75,9 @@ duo_setup() {
   git -C "$work" init -q duoctl
   git -C "$work/duoctl" fetch -q --depth 1 https://github.com/skarol/duoctl.git "$duoctl_rev"
   git -C "$work/duoctl" checkout -q FETCH_HEAD
+  # CoreDevice 651.32 有时整组 LCD 都不带 active（run 48988765220），但逐屏 backlightState 仍能区分内外屏。
+  # 在固定版 duoctl 的公共读屏处兼容这种返回，让折叠、状态、截图、转向和点按都选同一块屏。
+  git -C "$work/duoctl" apply "$sim_dir/ios-duoctl-display.patch" || return 1
   local pick
   pick=$(xcrun simctl list runtimes available -j | jq -c '
     [.runtimes[] | select(.platform == "iOS")
