@@ -495,7 +495,12 @@ func checkManifest(full []byte, trailer string, threads []string) ([]byte, error
 	if err := json.Unmarshal(raw, &tm); err != nil {
 		return nil, fmt.Errorf("manifest trailer: %w", err)
 	}
+	// 逐项清单只在 tar 里的那份（顶层与各关联仓库段）；去掉后应与 trailer 逐字节相同
 	fm.Inspect.TreeEntries = nil
+	for m, l := range fm.Inspect.Linked {
+		l.TreeEntries = nil
+		fm.Inspect.Linked[m] = l
+	}
 	a, _ := json.Marshal(fm)
 	b, _ := json.Marshal(tm)
 	if !bytes.Equal(a, b) {
@@ -620,8 +625,9 @@ func (s *Service) Inspect(ctx context.Context, orbID string, threads []string) (
 	return s.o.WorkspaceInspect(ctx, orbID, threads, false)
 }
 
-// Check 比较 orb 当前的比对项与归档的源端比对项（manifest），返回第一处不一致（零值 = 一致）。tree 不一致时再取一次
-// 带逐项清单的比对项，并从归档文件里读出源端清单，报出首个差异路径（Mismatch.Path）。删盘前验收（S5）与恢复（S6）用它。
+// Check 比较 orb 当前的比对项与归档的源端比对项（manifest），返回第一处不一致（零值 = 一致）。tree（含关联仓库的
+// linked.<挂载名>.tree）不一致时再取一次带逐项清单的比对项，并从归档文件里读出源端清单，报出首个差异路径（Mismatch.Path）。
+// 删盘前验收（S5）与恢复（S6）用它。
 func (s *Service) Check(ctx context.Context, archiveID, orbID string) (wsinspect.Mismatch, error) {
 	a, err := s.Get(ctx, archiveID)
 	if err != nil {
@@ -640,7 +646,13 @@ func (s *Service) Check(ctx context.Context, archiveID, orbID string) (wsinspect
 		return wsinspect.Mismatch{}, err
 	}
 	m := wsinspect.Diff(man.Inspect, got)
-	if m.Field != "tree" {
+	mount, linked := strings.CutPrefix(m.Field, "linked.")
+	if linked {
+		var ok bool
+		if mount, ok = strings.CutSuffix(mount, ".tree"); !ok {
+			return m, nil
+		}
+	} else if m.Field != "tree" {
 		return m, nil
 	}
 	withEntries, err := s.o.WorkspaceInspect(ctx, orbID, threads, true)
@@ -648,40 +660,44 @@ func (s *Service) Check(ctx context.Context, archiveID, orbID string) (wsinspect
 		slog.Warn("取逐项清单失败，只报字段", "archive", a.ID, "orb", orbID, "err", err)
 		return m, nil
 	}
-	src, err := s.sourceEntries(a)
+	src, err := s.sourceInspect(a)
 	if err != nil {
 		slog.Warn("读归档里的逐项清单失败，只报字段", "archive", a.ID, "err", err)
 		return m, nil
 	}
-	m.Path = wsinspect.FirstEntryDiff(src, withEntries.TreeEntries)
+	if linked {
+		m.Path = wsinspect.FirstEntryDiff(src.Linked[mount].TreeEntries, withEntries.Linked[mount].TreeEntries)
+		return m, nil
+	}
+	m.Path = wsinspect.FirstEntryDiff(src.TreeEntries, withEntries.TreeEntries)
 	return m, nil
 }
 
-// sourceEntries 解密归档文件，读出 tar 末尾 manifest.json 里的源端逐项清单。
-func (s *Service) sourceEntries(a db.WorkspaceArchive) ([]apigen.WorkspaceTreeEntry, error) {
+// sourceInspect 解密归档文件，读出 tar 末尾 manifest.json 里带逐项清单的源端比对项。
+func (s *Service) sourceInspect(a db.WorkspaceArchive) (apigen.WorkspaceInspect, error) {
 	f, err := os.Open(s.Path(a.ID))
 	if err != nil {
-		return nil, err
+		return apigen.WorkspaceInspect{}, err
 	}
 	defer f.Close()
 	plain, err := s.cfg.Box.OpenStream(f, aad(a.ID))
 	if err != nil {
-		return nil, err
+		return apigen.WorkspaceInspect{}, err
 	}
 	tp := newTarTap()
 	_, err = io.Copy(tp, plain)
 	raw, err := tp.finish(err)
 	if err != nil {
-		return nil, err
+		return apigen.WorkspaceInspect{}, err
 	}
 	if raw == nil {
-		return nil, fmt.Errorf("archive %s has no %s", a.ID, manifestName)
+		return apigen.WorkspaceInspect{}, fmt.Errorf("archive %s has no %s", a.ID, manifestName)
 	}
 	var m apigen.WorkspaceArchiveManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
+		return apigen.WorkspaceInspect{}, err
 	}
-	return m.Inspect.TreeEntries, nil
+	return m.Inspect, nil
 }
 
 // ---- 释放、启动清理与用量 ----
