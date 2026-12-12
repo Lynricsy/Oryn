@@ -1,0 +1,240 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToolView } from "./ToolView";
+import type { ToolResultLike } from "./types";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SHA = "a".repeat(64);
+const PNG_SHA = "b".repeat(64);
+
+describe("read 的音视频结果", () => {
+	it("转录里的音频是 blob 引用：点播放时取回并按块声明的类型包成对象 URL 再播放", async () => {
+		const fetched: string[] = [];
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			fetched.push(String(input));
+			return new Response(new Uint8Array([1, 2, 3]), {
+				headers: { "Content-Type": "application/octet-stream" },
+			});
+		});
+		const made: Blob[] = [];
+		URL.createObjectURL = vi.fn((b: Blob) => {
+			made.push(b);
+			return "blob:obj-1";
+		});
+		URL.revokeObjectURL = vi.fn();
+		const play = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockResolvedValue(undefined);
+		const result: ToolResultLike = {
+			content: [
+				{ type: "text", text: "Audio: a.wav · 0:03" },
+				{
+					type: "audio",
+					data: `blob:sha256:${SHA}`,
+					mimeType: "audio/wav",
+					durationSeconds: 3,
+				},
+			],
+			details: { resolvedPath: "/work/a.wav" },
+		};
+		const { unmount } = render(
+			<ToolView
+				name="read"
+				args={{ path: "a.wav" }}
+				result={result}
+				defaultOpen
+			/>,
+		);
+		// 打开对话不取音频；已知时长先显示
+		expect(fetched).toEqual([]);
+		expect(document.body).toHaveTextContent("0:03");
+		expect(document.querySelector(".tv-meta")).toHaveTextContent("音频");
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "播放" }));
+		});
+		expect(fetched).toEqual([`/api/v1/blobs/${SHA}`]);
+		expect(made[0]?.type).toBe("audio/wav");
+		expect(screen.getByTestId("tts-audio")).toHaveAttribute(
+			"src",
+			"blob:obj-1",
+		);
+		expect(play).toHaveBeenCalledTimes(1);
+		unmount();
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:obj-1");
+	});
+
+	it("实时帧里音频数据已被裁掉：有 orb 上的源文件就放它，没有就提示入库后回放", () => {
+		const result: ToolResultLike = {
+			content: [
+				{ type: "text", text: "Audio: a.wav" },
+				{ type: "audio", data: "", mimeType: "audio/wav", orynElided: 4096 },
+			],
+			details: { resolvedPath: "/work/a.wav" },
+		};
+		const { unmount } = render(
+			<ToolView
+				name="read"
+				args={{ path: "a.wav" }}
+				result={result}
+				defaultOpen
+				host={{ orbFileUrl: (p) => `/orb${p}` }}
+			/>,
+		);
+		expect(screen.getByTestId("tts-audio")).toHaveAttribute(
+			"src",
+			"/orb/work/a.wav",
+		);
+		unmount();
+		render(
+			<ToolView
+				name="read"
+				args={{ path: "a.wav" }}
+				result={result}
+				defaultOpen
+			/>,
+		);
+		expect(screen.queryByTestId("tts-audio")).toBeNull();
+		expect(document.body).toHaveTextContent("约 3 KB");
+	});
+
+	it("视频引用：宿主能放 orb 文件时内嵌 preload=none 的播放器，否则显示联系表预览；事实行给出时长、分辨率与声音", () => {
+		const result: ToolResultLike = {
+			content: [
+				{ type: "text", text: "Video: clip.mp4" },
+				{
+					type: "video",
+					videoId: "vid_r_abc",
+					sourcePath: "local://attached-video-1.mp4",
+					mimeType: "video/mp4",
+					preview: {
+						type: "image",
+						data: `blob:sha256:${PNG_SHA}`,
+						mimeType: "image/png",
+					},
+					metadata: {
+						durationSeconds: 65,
+						width: 640,
+						height: 360,
+						hasAudio: true,
+					},
+				},
+			],
+			details: { resolvedPath: "/work/clip.mp4" },
+		};
+		const { container, unmount } = render(
+			<ToolView
+				name="read"
+				args={{ path: "clip.mp4" }}
+				result={result}
+				defaultOpen
+				host={{ orbFileUrl: (p) => `/orb${p}` }}
+			/>,
+		);
+		const video = container.querySelector("video");
+		expect(video).toHaveAttribute("src", "/orb/work/clip.mp4");
+		expect(video).toHaveAttribute("preload", "none");
+		expect(container.querySelector(".tv-meta")).toHaveTextContent("视频");
+		expect(document.body).toHaveTextContent("1:05 · 640×360 · 有声音");
+		unmount();
+		const shared = render(
+			<ToolView
+				name="read"
+				args={{ path: "clip.mp4" }}
+				result={result}
+				defaultOpen
+			/>,
+		);
+		expect(shared.container.querySelector("video")).toBeNull();
+		expect(screen.getByAltText("视频预览拼图")).toHaveAttribute(
+			"src",
+			`/api/v1/blobs/${PNG_SHA}`,
+		);
+	});
+});
+
+describe("video_read 卡片", () => {
+	const args = {
+		action: "read",
+		video_id: "vid_1",
+		start_seconds: 1,
+		end_seconds: 2.5,
+		modalities: ["frames", "audio"],
+	};
+
+	it("入库后的帧按时间戳显示缩略图，音频片段可播放；实时帧里被裁掉的帧给出待显示说明", () => {
+		const result: ToolResultLike = {
+			content: [{ type: "text", text: "2 frames + audio slice" }],
+			providerMetadata: {
+				type: "video_read",
+				execution: "client",
+				output: {
+					frames: [
+						{ timestamp_seconds: 1, image_url: `blob:sha256:${PNG_SHA}` },
+						{ timestamp_seconds: 1.5, image_url: "", orynElided: 900 },
+					],
+					audio: { start_seconds: 1, audio_url: `blob:sha256:${SHA}` },
+				},
+			},
+		};
+		const { container } = render(
+			<ToolView name="video_read" args={args} result={result} defaultOpen />,
+		);
+		expect(container.querySelector(".tv-sum")).toHaveTextContent("vid_1");
+		expect(container.querySelector(".tv-sum")).toHaveTextContent("0:01–0:02.5");
+		expect(container.querySelector(".tv-meta")).toHaveTextContent("2 帧");
+		const imgs = container.querySelectorAll("img.tv-img");
+		expect(imgs).toHaveLength(1);
+		expect(imgs[0]).toHaveAttribute("src", `/api/v1/blobs/${PNG_SHA}`);
+		expect(document.body).toHaveTextContent("1 帧画面已交给模型");
+		expect(screen.getByTestId("tts-audio")).toBeInTheDocument();
+		expect(document.body).toHaveTextContent("音频片段从 0:01 开始");
+	});
+
+	it("未知 video_id 的诊断按错误显示；元数据给出时长、分辨率、帧率与声音", () => {
+		const diag =
+			"Unknown video_id. Only videos attached to this conversation can be read.";
+		const { unmount } = render(
+			<ToolView
+				name="video_read"
+				args={args}
+				result={{
+					content: [{ type: "text", text: diag }],
+					providerMetadata: {
+						type: "video_read",
+						execution: "client",
+						output: diag,
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(document.body).toHaveTextContent(diag);
+		unmount();
+		const { container } = render(
+			<ToolView
+				name="video_read"
+				args={{ action: "metadata", video_id: "vid_1" }}
+				result={{
+					content: [{ type: "text", text: "1m 5s · 640×360" }],
+					providerMetadata: {
+						type: "video_metadata",
+						execution: "client",
+						output: {
+							duration_seconds: 65,
+							width: 640,
+							height: 360,
+							source_fps: 29.97,
+							has_audio: false,
+						},
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(container.querySelector(".tv-sum")).toHaveTextContent("视频信息");
+		const body = container.querySelector(".tv-body");
+		for (const s of ["1:05", "640×360", "29.97 fps", "无声"])
+			expect(body).toHaveTextContent(s);
+	});
+});

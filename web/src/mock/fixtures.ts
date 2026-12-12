@@ -2286,7 +2286,41 @@ interface ZooCall {
 	details?: unknown;
 	isError?: boolean;
 	image?: boolean;
+	/** 追加在文本之后的内容块（音频、视频引用）。 */
+	blocks?: unknown[];
+	providerMetadata?: unknown;
 }
+
+/** 演示用的短提示音（8 kHz、8 位单声道、0.6 秒 440 Hz，逐渐减弱）WAV 的 base64。 */
+function toneWavBase64(): string {
+	const rate = 8000;
+	const n = Math.round(rate * 0.6);
+	const buf = new Uint8Array(44 + n);
+	const v = new DataView(buf.buffer);
+	const ascii = (at: number, s: string) => {
+		for (let i = 0; i < s.length; i++) buf[at + i] = s.charCodeAt(i);
+	};
+	ascii(0, "RIFF");
+	v.setUint32(4, 36 + n, true);
+	ascii(8, "WAVEfmt ");
+	v.setUint32(16, 16, true);
+	v.setUint16(20, 1, true);
+	v.setUint16(22, 1, true);
+	v.setUint32(24, rate, true);
+	v.setUint32(28, rate, true);
+	v.setUint16(32, 1, true);
+	v.setUint16(34, 8, true);
+	ascii(36, "data");
+	v.setUint32(40, n, true);
+	for (let i = 0; i < n; i++)
+		buf[44 + i] =
+			128 +
+			Math.round(90 * (1 - i / n) * Math.sin((2 * Math.PI * 440 * i) / rate));
+	let bin = "";
+	for (const b of buf) bin += String.fromCharCode(b);
+	return btoa(bin);
+}
+const TONE_WAV = toneWavBase64();
 
 /** 工具样例线程名下的两台沙箱（M30，`mock/sandboxes.ts`）：一台联网运行中，一台断网、已因空闲回收。 */
 export const ZOO_SANDBOX_IDS = {
@@ -4607,6 +4641,112 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 			},
 			{
 				name: "read",
+				args: { path: "docs/standup.wav" },
+				text: "Audio: docs/standup.wav (audio/wav, 9.4 KB, 0:01)",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/standup.wav`,
+					contentType: "audio/wav",
+					fileSize: 9_644,
+				},
+				blocks: [
+					{
+						type: "audio",
+						data: TONE_WAV,
+						mimeType: "audio/wav",
+						durationSeconds: 0.6,
+					},
+				],
+			},
+			{
+				name: "read",
+				args: { path: "docs/demo-reconnect.mp4" },
+				text: "Video: docs/demo-reconnect.mp4 (video/mp4, 2.1 MB, 1:05, 1280×720, h264, 30 fps, aac)\nAttached for native video_read inspection (video_id: vid_r_3k9x2m).",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/demo-reconnect.mp4`,
+					contentType: "video/mp4",
+					fileSize: 2_202_009,
+				},
+				blocks: [
+					{
+						type: "video",
+						videoId: "vid_r_3k9x2m",
+						sourcePath: "local://attached-video-9f2c41aa0b7d3e51.mp4",
+						mimeType: "video/mp4",
+						preview: { type: "image", data: ZOO_PNG, mimeType: "image/png" },
+						metadata: {
+							durationSeconds: 65,
+							width: 1280,
+							height: 720,
+							sourceFps: 30,
+							hasAudio: true,
+						},
+					},
+				],
+			},
+			{
+				name: "video_read",
+				args: {
+					action: "read",
+					video_id: "vid_r_3k9x2m",
+					start_seconds: 12,
+					end_seconds: 14,
+					modalities: ["frames", "audio"],
+					frames: { fps: 1 },
+				},
+				text: "2 frames + audio slice",
+				details: {
+					action: "read",
+					videoId: "vid_r_3k9x2m",
+					startSeconds: 12,
+					endSeconds: 14,
+					frameCount: 2,
+					hasAudio: true,
+				},
+				providerMetadata: {
+					type: "video_read",
+					execution: "client",
+					output: {
+						frames: [
+							{
+								timestamp_seconds: 12,
+								image_url: `data:image/png;base64,${ZOO_PNG}`,
+							},
+							{
+								timestamp_seconds: 13,
+								image_url: `data:image/png;base64,${ZOO_PNG}`,
+							},
+						],
+						audio: {
+							start_seconds: 12,
+							end_seconds: 14,
+							audio_url: `data:audio/wav;base64,${TONE_WAV}`,
+						},
+					},
+				},
+			},
+			{
+				name: "video_read",
+				args: { action: "metadata", video_id: "vid_r_3k9x2m" },
+				text: "1m 5s · 1280×720 · 30 fps · audio",
+				details: {
+					action: "metadata",
+					videoId: "vid_r_3k9x2m",
+					hasAudio: true,
+				},
+				providerMetadata: {
+					type: "video_metadata",
+					execution: "client",
+					output: {
+						duration_seconds: 65,
+						width: 1280,
+						height: 720,
+						source_fps: 30,
+						has_audio: true,
+					},
+				},
+			},
+			{
+				name: "read",
 				args: { path: "xd://github" },
 				text: "# github\n\nGitHub 操作：仓库、PR、搜索与 Actions。\n\n## 操作\n\n| op | 用途 |\n| --- | --- |\n| `search_prs` | 搜索 PR |\n| `file_read` | 读仓库里的文件 |\n| `run_watch` | 盯 CI 直到结束 |\n\n写法：`write xd://github` 内容为 JSON 参数。",
 			},
@@ -5527,6 +5667,7 @@ export function buildToolZooTranscript(): Entry[] {
 			const content: unknown[] = c.text ? [{ type: "text", text: c.text }] : [];
 			if (c.image)
 				content.push({ type: "image", data: ZOO_PNG, mimeType: "image/png" });
+			if (c.blocks) content.push(...c.blocks);
 			push("message", {
 				message: {
 					role: "toolResult",
@@ -5535,6 +5676,9 @@ export function buildToolZooTranscript(): Entry[] {
 					content,
 					details: c.details ?? {},
 					isError: c.isError === true,
+					...(c.providerMetadata
+						? { providerMetadata: c.providerMetadata }
+						: {}),
 					timestamp: ts + 4000,
 				},
 			});

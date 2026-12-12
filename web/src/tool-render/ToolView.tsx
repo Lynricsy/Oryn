@@ -94,6 +94,7 @@ const TOOL_ICON: Record<string, IconName> = {
 	ida: "cpu",
 	desktop_record: "videoCamera",
 	computer_record: "videoCamera",
+	video_read: "videoCamera",
 	[XDEV_DOCS_TOOL]: "info",
 	[XDEV_DEVICE_TOOL]: "device",
 	// 视图（M33）直出、不出卡片头部；图标只在其它列出工具的地方用到
@@ -147,6 +148,7 @@ const TOOL_CAT: Record<string, ToolCat> = {
 	security_scan: "exec",
 	ida: "exec",
 	tts: "exec",
+	video_read: "read",
 	[XDEV_DOCS_TOOL]: "read",
 	[VIEW_TOOL_UI]: "agent",
 	[VIEW_TOOL_HTML]: "agent",

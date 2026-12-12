@@ -5620,6 +5620,43 @@ button.tv-term-row:hover {
 	font-variant-numeric: tabular-nums;
 }
 
+/* ---- 结果里的音视频（read / video_read / 通用结果） ---- */
+
+.tv-media {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.tv-media-video {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+/* 联系表是多帧拼图：比单张缩略图放宽些，仍不超过卡片宽 */
+.tv-media-sheet {
+	max-width: min(100%, 28rem);
+	max-height: 16rem;
+	object-fit: contain;
+}
+
+.tv-tts-player[aria-busy] .tv-tts-play {
+	animation: tv-media-busy 1s ease-in-out infinite;
+}
+
+@keyframes tv-media-busy {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tv-tts-player[aria-busy] .tv-tts-play {
+		animation: none;
+	}
+}
+
 /* ---- artifact / oryn ---- */
 
 .tv-art-note {

@@ -3,7 +3,12 @@
  * `globalThis` feature probes, no host package imports.
  */
 import { normalizeLanguage } from "../lib/highlight";
-import type { ToolResultImage, ToolResultLike } from "./types";
+import type {
+	ToolResultAudio,
+	ToolResultImage,
+	ToolResultLike,
+	ToolResultVideo,
+} from "./types";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -255,6 +260,42 @@ export function resultImagesOf(
 		}
 	}
 	return images;
+}
+
+/** 结果里的音频块（`data`、`mimeType` 为字符串的）。 */
+export function resultAudiosOf(
+	result: ToolResultLike | undefined,
+): ToolResultAudio[] {
+	if (!result) return [];
+	const out: ToolResultAudio[] = [];
+	for (const block of result.content) {
+		const a = block as Partial<ToolResultAudio>;
+		if (
+			block.type === "audio" &&
+			typeof a.data === "string" &&
+			typeof a.mimeType === "string"
+		)
+			out.push(a as ToolResultAudio);
+	}
+	return out;
+}
+
+/** 结果里的视频引用块（`videoId`、`sourcePath` 为字符串的）。 */
+export function resultVideosOf(
+	result: ToolResultLike | undefined,
+): ToolResultVideo[] {
+	if (!result) return [];
+	const out: ToolResultVideo[] = [];
+	for (const block of result.content) {
+		const v = block as Partial<ToolResultVideo>;
+		if (
+			block.type === "video" &&
+			typeof v.videoId === "string" &&
+			typeof v.sourcePath === "string"
+		)
+			out.push(v as ToolResultVideo);
+	}
+	return out;
 }
 
 /** `result.details` when it is a plain object; renderers narrow field-by-field. */

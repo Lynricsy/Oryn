@@ -1123,6 +1123,7 @@ function toolResultLike(raw: unknown): ToolResultLike | undefined {
 			: [],
 		details: raw.details,
 		isError: raw.isError === true,
+		providerMetadata: raw.providerMetadata,
 	};
 }
 
