@@ -88,6 +88,11 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # internal/orbdrt 的扩展实跑测试（designtools、githubciwait、office、sandboxtools、toolgroups、viewtools）
+      # 找不到 bun 时 t.Skip；各片都装上，包换片时也不会悄悄变成跳过
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
       - name: 安装 git-lfs
         run: git lfs version || (sudo apt-get update && sudo apt-get install -y git-lfs)
       - name: go test（${{ matrix.shard }}）
