@@ -111,15 +111,13 @@ type factRef struct {
 // 三类写入都是 INSERT OR IGNORE：同一 (thread_id, entry_seq) 已有行、或 ukey 已被别的线程（含已删线程）占用时不再写——
 // fork 拷贝来的历史因此只记在先入库的线程名下。回合只记主会话文件里的 user 消息。
 func writeFacts(ctx context.Context, q *db.Queries, threadID string, seq int64, file string, pe ParsedEntry, now int64) error {
-	_, err := writeFactsFor(ctx, q, threadID, seq, file, pe, now, nil)
-	return err
+	return writeFactsFor(ctx, q, threadID, seq, file, pe, now, nil)
 }
 
-// writeFactsFor 同 writeFacts；want 非 nil 时只写 (表, 键) 在 want 里的事实行。返回实际写入的行。
+// writeFactsFor 同 writeFacts；want 非 nil 时只写其中的 (表, 键)，并移除实际写入的键。
 // 去重键用条目里的原始时间，事实时间按 clampFactTS 钳制。
-func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int64, file string, pe ParsedEntry, now int64, want map[factRef]bool) ([]factRef, error) {
+func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int64, file string, pe ParsedEntry, now int64, want map[factRef]bool) error {
 	tid := threadID
-	var wrote []factRef
 	at := func(tbl factTable, ts int64) (int64, factRef, bool) {
 		if ts == 0 {
 			ts = now
@@ -128,8 +126,8 @@ func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int6
 		return clampFactTS(ts, now), r, want == nil || want[r]
 	}
 	record := func(r factRef, n int64, err error) error {
-		if err == nil && n > 0 {
-			wrote = append(wrote, r)
+		if want != nil && err == nil && n > 0 {
+			delete(want, r)
 		}
 		return err
 	}
@@ -142,7 +140,7 @@ func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int6
 				CostUsd: u.CostUSD, DurationMs: u.DurationMs, TtftMs: u.TTFTMs, IsSubagent: IsSubagentFile(file),
 			})
 			if err := record(r, n, err); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
@@ -152,7 +150,7 @@ func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int6
 				ThreadID: &tid, EntrySeq: seq, Ts: ts, Tool: c.Tool, IsError: c.IsError, Ukey: &r.ukey,
 			})
 			if err := record(r, n, err); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
@@ -160,11 +158,11 @@ func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int6
 		if ts, r, ok := at(factTurn, *pe.TurnTS); ok {
 			n, err := q.InsertTurn(ctx, db.InsertTurnParams{ThreadID: &tid, EntrySeq: seq, Ts: ts, Ukey: &r.ukey})
 			if err := record(r, n, err); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return wrote, nil
+	return nil
 }
 
 // deleteFactsAt 删除一条条目（thread, seq）派生的全部事实行（reset 重发且内容变了时先清再写），返回放出的去重键：
@@ -218,6 +216,9 @@ func deleteOrphanFacts(ctx context.Context, q *db.Queries, threadID string, now 
 // 条目重建事实行，与 BackfillFacts 按创建时间升序分配键的结果一致。这样仍在某个活转录里的用量恰好计一次。
 // 键已被别的行占着（新内容又写出了它，或已删线程的冻结行持有它）时不动：冻结行已计过一次，副本不再补记。
 func restoreFacts(ctx context.Context, q *db.Queries, released []factRef, now int64) error {
+	if len(released) == 0 {
+		return nil
+	}
 	want := map[factRef]bool{}
 	byID := map[string][]factRef{}
 	for _, r := range released {
@@ -249,16 +250,12 @@ func restoreFacts(ctx context.Context, q *db.Queries, released []factRef, now in
 			return err
 		}
 		for _, c := range cands {
-			pe, err := ParseLine(string(c.Payload))
+			pe, err := parseEntry(c.Payload)
 			if err != nil {
 				continue
 			}
-			wrote, err := writeFactsFor(ctx, q, c.ThreadID, c.Seq, c.File, pe, now, want)
-			if err != nil {
+			if err := writeFactsFor(ctx, q, c.ThreadID, c.Seq, c.File, pe, now, want); err != nil {
 				return err
-			}
-			for _, w := range wrote {
-				delete(want, w)
 			}
 			if !slices.ContainsFunc(byID[id], func(r factRef) bool { return want[r] }) {
 				break
@@ -316,7 +313,7 @@ func RebuildThreadFacts(ctx context.Context, st *store.Store, threadID string, n
 	rq := st.Reader()
 	var after int64
 	for first := true; ; first = false {
-		// 读分页与 ParseLine 移出写事务，缩短 SQLite 写锁持有时间。
+		// 读分页与条目解析移出写事务，缩短 SQLite 写锁持有时间。
 		rows, err := rq.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: threadID, AfterSeq: after, Limit: rebuildPage})
 		if err != nil {
 			return err
@@ -326,14 +323,14 @@ func RebuildThreadFacts(ctx context.Context, st *store.Store, threadID string, n
 		batch := make([]parsedRow, 0, len(rows))
 		for _, e := range rows {
 			next = e.Seq
-			pe, err := ParseLine(string(e.Payload))
+			pe, err := parseEntry(e.Payload)
 			if err != nil {
 				continue
 			}
 			batch = append(batch, parsedRow{seq: e.Seq, file: e.File, pe: pe})
 		}
 		if first || len(batch) > 0 {
-			err = st.Tx(ctx, func(q *db.Queries) error {
+			err = st.BatchTx(ctx, len(batch), func(q *db.Queries) error {
 				if first {
 					if err := q.DeleteThreadUsage(ctx, threadID); err != nil {
 						return err

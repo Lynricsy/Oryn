@@ -22,14 +22,14 @@ import (
 const factsOrb = "orb-facts"
 
 type factsEnv struct {
-	t       *testing.T
+	t       testing.TB
 	ctx     context.Context
 	st      *store.Store
 	s       *Service
 	offsets map[string]int64 // threadID + "\x00" + file → 下一次追加的 baseOffset
 }
 
-func newFactsEnv(t *testing.T) *factsEnv {
+func newFactsEnv(t testing.TB) *factsEnv {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir())
@@ -219,7 +219,95 @@ func turnLines(p string, parent string, ts int64) []string {
 	}
 }
 
+// 计时区间只含入库；每批 ID 都是新的，避免测到冲突重发。多行批含三类事实和分支外用量。
+func BenchmarkIngestBatch(b *testing.B) {
+	for _, n := range []int{1, 10, 100} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			e := newFactsEnv(b)
+			e.thread("T-1", threadOpt{})
+			th, err := e.s.get(e.ctx, "T-1")
+			require.NoError(b, err)
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			p := apigen.LinkCtlEntriesAppendParams{ThreadID: th.id, File: "main.jsonl", Lines: make([]string, 0, n)}
+			var parent string
+			var id int
+			for b.Loop() {
+				b.StopTimer()
+				p.BaseOffset = p.EndOffset
+				p.Lines = p.Lines[:0]
+				for len(p.Lines) < n {
+					id++
+					prefix := strconv.Itoa(id) + "-"
+					ts := factsT0 + int64(id)*10
+					if n == 1 {
+						p.Lines = append(p.Lines, asstLine(prefix+"a2", parent, ts, 120, 0.5, "stop"))
+					} else {
+						p.Lines = append(p.Lines, turnLines(prefix, parent, ts)...)
+					}
+					parent = prefix + "a2"
+				}
+				for _, line := range p.Lines {
+					p.EndOffset += int64(len(line) + 1)
+				}
+				b.StartTimer()
+				if _, err := e.s.ingestLocked(e.ctx, th, factsOrb, p); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkRebuildThreadFacts(b *testing.B) {
+	for _, size := range []int{0, 8192} {
+		b.Run(fmt.Sprintf("toolBytes=%d", size), func(b *testing.B) {
+			e := newFactsEnv(b)
+			e.thread("T-1", threadOpt{})
+			var lines []string
+			var parent string
+			for i := range 20 {
+				prefix := strconv.Itoa(i) + "-"
+				turn := turnLines(prefix, parent, factsT0+int64(i)*10)
+				if size > 0 {
+					turn[2] = strings.Replace(turn[2], `"content":[]`, `"content":"`+strings.Repeat("x", size)+`"`, 1)
+				}
+				lines = append(lines, turn...)
+				parent = prefix + "a2"
+			}
+			e.appendLines("T-1", "main.jsonl", lines...)
+			for b.Loop() {
+				if err := RebuildThreadFacts(e.ctx, e.st, "T-1", nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // ---- 测试
+
+// 重用 INSERT ... RETURNING 时，后续行失败也要回滚先前的条目和事实，允许从原游标重发。
+func TestIngestBatchRollback(t *testing.T) {
+	e := newFactsEnv(t)
+	e.thread("T-1", threadOpt{})
+	_, err := e.st.DB.ExecContext(e.ctx, `CREATE TEMP TRIGGER fail_batch BEFORE INSERT ON entries
+		WHEN NEW.entry_id = 'xa2' BEGIN SELECT RAISE(ABORT, 'reject xa2'); END`)
+	require.NoError(t, err)
+	lines := turnLines("x", "", factsT0)
+	raw, err := json.Marshal(apigen.LinkCtlEntriesAppendParams{ThreadID: "T-1", File: "main.jsonl", EndOffset: 100, Lines: lines})
+	require.NoError(t, err)
+	_, err = e.s.onAppend(e.ctx, factsOrb, raw)
+	require.ErrorContains(t, err, "reject xa2")
+	assert.Empty(t, e.rows(`SELECT entry_id FROM entries`))
+	assert.Equal(t, factTotals{}, e.totals(""))
+
+	_, err = e.st.DB.ExecContext(e.ctx, `DROP TRIGGER fail_batch`)
+	require.NoError(t, err)
+	e.appendLines("T-1", "main.jsonl", lines...)
+	assert.Equal(t, []string{"1|xu", "2|xa1", "3|xt", "4|xa2", "5|xm"}, e.rows(`SELECT seq, entry_id FROM entries ORDER BY seq`))
+	assert.Equal(t, factTotals{cost: 0.875, requests: 3, tools: 1, turns: 1}, e.totals(""))
+}
 
 func TestParseLineFacts(t *testing.T) {
 	p, err := ParseLine(`{"type":"model_usage","id":"m1","parentId":"u1","activeLeafId":"a1","timestamp":"2026-11-12T10:00:03.000Z","purpose":"title","api":"x","provider":"openai","model":"gpt","stopReason":"error","usage":{"input":4,"output":2,"cacheRead":1,"cacheWrite":3,"cost":{"total":0.5}}}`)

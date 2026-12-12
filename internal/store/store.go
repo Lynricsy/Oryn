@@ -169,7 +169,13 @@ func migrate(ctx context.Context, conn *sql.DB) error {
 
 // Tx 在一个写事务（BEGIN IMMEDIATE）中执行 fn；fn 返回错误或 panic 时回滚。
 // fn 内只能使用传入的 q（见 Store 的并发说明）。
-func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) (err error) {
+func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) error {
+	return s.BatchTx(ctx, 1, fn)
+}
+
+// BatchTx 与 Tx 的事务边界相同；批内多行重复执行静态 SQL 时，在本事务的连接上复用预编译语句。
+// rows 仅用于判断是否启用缓存，不拆分事务。fn 须串行使用 q，不能借用写池（见 Store）。
+func (s *Store) BatchTx(ctx context.Context, rows int, fn func(q *db.Queries) error) (err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -183,7 +189,12 @@ func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) (err error
 			_ = tx.Rollback()
 		}
 	}()
-	if err = fn(s.Q.WithTx(tx)); err != nil {
+	var conn db.DBTX = tx
+	if rows > 1 {
+		// tx.PrepareContext 创建的语句由 database/sql 在 Commit 或 Rollback 时一并关闭。
+		conn = &stmtCacheDB{db: tx, stmts: make(map[string]*sql.Stmt)}
+	}
+	if err = fn(db.New(conn)); err != nil {
 		return err
 	}
 	return tx.Commit()
