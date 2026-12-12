@@ -60,6 +60,14 @@ const fetchMock = vi.fn(
 						kind: "chat",
 						thinking: ["low", "medium", "high"],
 					},
+					{
+						provider: "r",
+						id: "auto-router:low",
+						selector: "r/auto-router:low",
+						name: "Auto Router Low",
+						kind: "chat",
+						thinking: ["low", "high"],
+					},
 				],
 				fetchedAt: 1,
 				stale: false,
@@ -268,6 +276,46 @@ describe("RolesPage", () => {
 				modelRoles: { default: "openai/gpt-5" },
 			}),
 		);
+	});
+
+	it("思考级别：目录 id 字面以档位名结尾时整串是模型，改级别在其后追加", async () => {
+		home.files["config.yml"] = "modelRoles:\n  default: r/auto-router:low\n";
+		renderPage(<RolesPage />);
+		fireEvent.click(await screen.findByRole("button", { name: "设置 默认" }));
+		const model = screen.getByRole("button", { name: "默认 的模型" });
+		await waitFor(() => expect(model).toBeEnabled());
+		fireEvent.click(model);
+		// 目录读到之前还认不出字面 id，等它读到
+		await waitFor(() =>
+			expect(
+				document.querySelector(
+					'[data-model-picker] button[data-model="r/auto-router:low"]',
+				),
+			).toHaveAttribute("aria-current"),
+		);
+		const levels = screen.getByRole("radiogroup", { name: "思考级别" });
+		expect(within(levels).queryByRole("radio", { checked: true })).toBeNull();
+		fireEvent.click(within(levels).getByRole("radio", { name: /^高/ }));
+		await waitFor(() =>
+			expect(lastConfig()).toEqual({
+				modelRoles: { default: "r/auto-router:low:high" },
+			}),
+		);
+		// 回显：仍选中字面 id 的模型行，级别勾在「高」
+		fireEvent.click(model);
+		await waitFor(() =>
+			expect(
+				within(screen.getByRole("radiogroup", { name: "思考级别" })).getByRole(
+					"radio",
+					{ checked: true },
+				),
+			).toHaveTextContent("高"),
+		);
+		expect(
+			document.querySelector(
+				'[data-model-picker] button[data-model="r/auto-router:low"]',
+			),
+		).toHaveAttribute("aria-current");
 	});
 
 	it("失败回退链：从目录选、手填、上移、移除；写 retry.fallbackChains.<role>，删空时删除键并保留其余配置", async () => {

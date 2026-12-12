@@ -8,9 +8,9 @@
  * - `ModelPatternInput`：单个值，外观同 `Select` 的触发按钮，选中即提交（未改动不提交），旁边的清除按钮提交空串；
  * - `ModelPatternList`：多个值（子 agent：从第一个可用的启动，失败时依次换用其后的），每项一枚可移除的标签，「添加」打开选择器，选中即追加一项。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { modelSelector, parseModelInput } from "../../lib/model-picker";
+import { chatModels, useModelCatalog } from "../../api/model-catalog-queries";
 import { splitThinkingSuffix } from "../../lib/model-roles";
 import { ModelField } from "../model-picker/ModelField";
 import {
@@ -27,14 +27,6 @@ import { ModelPickerPopover } from "../model-picker/ModelPickerPopover";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 
-/** 当前值在选择器里对应的行：`@role` → 对象行，恰好是 `provider/id` → 模型行，其余 → 自由输入。 */
-function selectedKey(value: string): string | undefined {
-	if (!value) return undefined;
-	if (value.startsWith("@")) return entryKey(value);
-	const ref = parseModelInput(value);
-	return ref && modelSelector(ref) === value ? modelKey(ref) : customKey(value);
-}
-
 /** 模式选择器：`@role` 对象行 + 目录模型 + 任意模式的自由输入；选中项回调它的模式文本。 */
 export function PatternPicker({
 	value,
@@ -50,8 +42,27 @@ export function PatternPicker({
 		name: `@${r}`,
 		face: <Icon name="user" size={14} />,
 	}));
-	const { base, level } = splitThinkingSuffix(value);
-	const selected = selectedKey(base);
+	const catalog = useModelCatalog();
+	const bySelector = useMemo(
+		() =>
+			new Map(
+				chatModels(catalog.data).map((m) => [`${m.provider}/${m.id}`, m]),
+			),
+		[catalog.data],
+	);
+	// 目录 id 可能字面以档位名结尾（如 `r/auto-router:low`）：整串在目录里就不切后缀
+	const { base, level } = bySelector.has(value)
+		? { base: value, level: undefined }
+		: splitThinkingSuffix(value);
+	// 选中行：`@role` → 对象行，目录里的 `provider/id` → 模型行，其余 → 自由输入
+	const hit = bySelector.get(base);
+	const selected = !base
+		? undefined
+		: base.startsWith("@")
+			? entryKey(base)
+			: hit
+				? modelKey(hit)
+				: customKey(base);
 	const patternOf = (target: PickTarget): string =>
 		target.kind === "entry"
 			? target.entry.key
@@ -66,8 +77,11 @@ export function PatternPicker({
 				: target.kind === "custom"
 					? splitThinkingSuffix(target.value).level
 					: undefined,
+		// 只有手填的模式替换已有后缀；目录行与对象行的选择器是完整 id，直接追加
 		onChange: (target, next) =>
-			onPick(`${splitThinkingSuffix(patternOf(target)).base}:${next}`),
+			onPick(
+				`${target.kind === "custom" ? splitThinkingSuffix(target.value).base : patternOf(target)}:${next}`,
+			),
 	};
 	return (
 		<ModelPicker
