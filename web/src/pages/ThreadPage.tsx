@@ -31,6 +31,7 @@ import {
 	useDockMorph,
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
 import {
@@ -951,6 +952,8 @@ export function ThreadScreen({
 										}}
 									/>
 								)}
+								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
+								<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
 							</div>
 						</div>
 					</div>
