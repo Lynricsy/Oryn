@@ -31,6 +31,7 @@ import {
 	useDockMorph,
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
 import {
 	PlanProposalDialog,
@@ -481,6 +482,10 @@ export function ThreadScreen({
 	const topInset = tabRow || subheader ? headerVeil + TAB_ROW : headerVeil;
 	const showPanelColumn = expanded && panelOpen && !coordinator;
 	const panelFull = showPanelColumn && panelMax && panelTab !== "info";
+	// 桌面已在面板里显示（触屏上是盖满屏幕的全屏页）：对话里不放实时预览卡，也不多占一个观看者名额
+	const desktopShown =
+		panelTab === "desktop" &&
+		((peer && threadTab === "desktop") || showPanelColumn || dual);
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
 	// 手机与 medium 线程页看转录时内容铺到状态栏下面（灵动岛下、iPhone Duo 内屏竖放顶上那一条状态栏旁也看得到对话）：
@@ -896,6 +901,13 @@ export function ThreadScreen({
 											threadId={threadId}
 											req={firstUi}
 											queued={pendingUi.length - 1}
+										/>
+									)}
+									{!coordinator && !desktopShown && (
+										<DesktopLiveCard
+											key={`live:${threadId}`}
+											threadId={threadId}
+											paused={mini || away}
 										/>
 									)}
 									{!coordinator && (

@@ -25,7 +25,8 @@ import i18n from "../../i18n";
 import { acceptOrbPush, getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { ConfirmHost } from "../ui/ConfirmHost";
-import DesktopPanel, { AWAY_MS, OrbDesktop, RETRY_MS } from "./DesktopPanel";
+import DesktopPanel, { OrbDesktop, RETRY_MS } from "./DesktopPanel";
+import { AWAY_MS } from "./page-away";
 import type { DesktopHandlers } from "./session";
 
 const answerUi = vi.hoisted(() => vi.fn(() => true));
@@ -41,6 +42,7 @@ interface FakeSession {
 	h: DesktopHandlers;
 	setViewOnly: ReturnType<typeof vi.fn>;
 	setScale: ReturnType<typeof vi.fn>;
+	holdRemoteSize: ReturnType<typeof vi.fn>;
 	paste: ReturnType<typeof vi.fn>;
 	sendKey: ReturnType<typeof vi.fn>;
 	focus: ReturnType<typeof vi.fn>;
@@ -83,6 +85,7 @@ vi.mock("./session", () => ({
 			h,
 			setViewOnly: vi.fn(),
 			setScale: vi.fn(),
+			holdRemoteSize: vi.fn(),
 			// 与真实会话一致：发出返回 true（只看 / 未连上时 false）
 			paste: vi.fn(() => true),
 			sendKey: vi.fn(),
@@ -1349,6 +1352,87 @@ describe("DesktopPanel 控制状态", () => {
 		expect(screen.queryByTestId("desktop-ask")).toBeNull();
 	});
 
+	it("ask 且用户持有控制：「完成」作答后一并交还（没有单独的「交还」按钮）；「跳过」同样交还", async () => {
+		const ask = {
+			threadId: "T-asker",
+			requestId: "req-8",
+			kind: "sign_in" as const,
+			reason: "登录 GitHub",
+		};
+		const { threadId } = setup({
+			...READY,
+			control: { state: "ask", userHeld: true, ask },
+		});
+		mount(threadId);
+		const banner = screen.getByTestId("desktop-ask");
+		expect(
+			within(banner).queryByRole("button", {
+				name: i18n.t("deskPanel.control.release"),
+			}),
+		).toBeNull();
+		fireEvent.click(
+			within(banner).getByRole("button", {
+				name: i18n.t("deskPanel.control.done"),
+			}),
+		);
+		expect(answerUi).toHaveBeenLastCalledWith("T-asker", {
+			type: "extension_ui_response",
+			id: "req-8",
+			value: "完成",
+		});
+		await waitFor(() => expect(controlCalls()).toHaveLength(1));
+		expect(controlCalls()[0]?.body).toEqual({ action: "release" });
+
+		// 新的一条请求：「跳过」
+		push({
+			desktop: {
+				...READY,
+				control: {
+					state: "ask",
+					userHeld: true,
+					ask: { ...ask, requestId: "req-9" },
+				},
+			},
+		});
+		fireEvent.click(
+			within(screen.getByTestId("desktop-ask")).getByRole("button", {
+				name: i18n.t("deskPanel.control.skip"),
+			}),
+		);
+		expect(answerUi).toHaveBeenLastCalledWith("T-asker", {
+			type: "extension_ui_response",
+			id: "req-9",
+			value: "跳过",
+		});
+		await waitFor(() => expect(controlCalls()).toHaveLength(2));
+		expect(controlCalls()[1]?.body).toEqual({ action: "release" });
+	});
+
+	it("ask 但用户没持有控制：作答不发 release", async () => {
+		const { threadId } = setup({
+			...READY,
+			control: {
+				state: "ask",
+				userHeld: false,
+				ask: {
+					threadId: "T-asker",
+					requestId: "req-10",
+					kind: "check",
+					reason: "过人机验证",
+				},
+			},
+		});
+		mount(threadId);
+		fireEvent.click(
+			within(screen.getByTestId("desktop-ask")).getByRole("button", {
+				name: i18n.t("deskPanel.control.done"),
+			}),
+		);
+		expect(answerUi).toHaveBeenCalled();
+		await act(async () => {});
+		expect(controlCalls()).toHaveLength(0);
+	});
+
 	it("orb 不在 ready 时忽略镜像里的控制状态", () => {
 		const { threadId } = setup(
 			{ ...READY, control: { state: "agent", userHeld: false } },
@@ -1452,5 +1536,167 @@ describe("OrbDesktop 按屏（M45）", () => {
 		rerender(view(orb, SHORT));
 		expect(first.close).toHaveBeenCalled();
 		expect(last().screen).toBe(SHORT);
+	});
+});
+
+describe("触屏全屏页", () => {
+	const controlCalls = () =>
+		requests.filter((r) => r.path.endsWith("/desktop/control"));
+
+	beforeEach(() => {
+		vi.stubGlobal(
+			"matchMedia",
+			vi.fn((q: string) => ({
+				matches: q === "(pointer: coarse)",
+				addEventListener: () => {},
+				removeEventListener: () => {},
+			})),
+		);
+		uiStore.setState({ desktopScale: "fit", panelTab: "desktop" });
+	});
+
+	it("铺满视口：挂到 body、没有全屏按钮；「返回」回到对话（窄屏切回 agent，宽屏换回信息标签）", () => {
+		const { threadId } = setup(READY);
+		const { container } = mount(threadId);
+		const panel = screen.getByTestId("desktop-panel");
+		expect(panel).toHaveAttribute("data-immersive");
+		expect(container.contains(panel)).toBe(false);
+		expect(panel.parentElement).toBe(document.body);
+		expect(screen.queryByTestId("desktop-fullscreen")).toBeNull();
+		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
+			i18n.t("rightPanel.tabs.desktop"),
+		);
+
+		act(() => uiStore.setState({ threadTab: "desktop" }));
+		fireEvent.click(screen.getByTestId("desktop-back"));
+		expect(uiStore.getState().threadTab).toBe("agent");
+		expect(uiStore.getState().panelTab).toBe("desktop");
+		fireEvent.click(screen.getByTestId("desktop-back"));
+		expect(uiStore.getState().panelTab).toBe("info");
+	});
+
+	it("主按钮：agent 操作时「接管」；接管后变「交还」，操作期间临时跟随并记住远端分辨率，交还后回到适应并还原", async () => {
+		const { threadId } = setup({
+			...READY,
+			control: { state: "agent", userHeld: false },
+		});
+		mount(threadId);
+		const s = last();
+		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
+			i18n.t("deskPanel.control.agentPill"),
+		);
+		// 顶栏标题已说明 agent 在操作，舞台上不再挂同一句
+		act(() => s.h.onStatus("connected"));
+		expect(screen.queryByTestId("desktop-watching")).toBeNull();
+		expect(s.setScale).toHaveBeenLastCalledWith("fit");
+		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
+
+		fireEvent.click(screen.getByTestId("desktop-take"));
+		await waitFor(() =>
+			expect(screen.getByTestId("desktop-release")).toBeInTheDocument(),
+		);
+		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
+			i18n.t("deskPanel.control.userTitle"),
+		);
+		expect(s.setScale).toHaveBeenLastCalledWith("follow");
+		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(true);
+		// 先切缩放再记住：改尺寸请求还没得到应答时记下的仍是原分辨率
+		expect(s.setScale.mock.invocationCallOrder.at(-1)).toBeLessThan(
+			s.holdRemoteSize.mock.invocationCallOrder.at(-1) ?? 0,
+		);
+
+		fireEvent.click(screen.getByTestId("desktop-release"));
+		await waitFor(() =>
+			expect(screen.queryByTestId("desktop-release")).toBeNull(),
+		);
+		expect(controlCalls().map((c) => c.body)).toEqual([
+			{ action: "take" },
+			{ action: "release" },
+		]);
+		expect(s.setScale).toHaveBeenLastCalledWith("fit");
+		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
+		// 先退出跟随再还原
+		expect(s.setScale.mock.invocationCallOrder.at(-1)).toBeLessThan(
+			s.holdRemoteSize.mock.invocationCallOrder.at(-1) ?? 0,
+		);
+	});
+
+	it("偏好本来就是跟随：操作期间不记分辨率；仅观看时不切跟随", () => {
+		uiStore.setState({ desktopScale: "follow", desktopControl: false });
+		const { threadId } = setup({
+			...READY,
+			control: { state: "user", userHeld: true, userSince: 1 },
+		});
+		mount(threadId);
+		const s = last();
+		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
+		act(() => uiStore.setState({ desktopControl: true }));
+		expect(s.setScale).toHaveBeenLastCalledWith("follow");
+		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
+	});
+
+	it("agent 的请求：顶栏标题只说「桌面」、没有主按钮，原因与「完成」「跳过」在横幅里", () => {
+		const { threadId } = setup({
+			...READY,
+			control: {
+				state: "ask",
+				userHeld: false,
+				ask: {
+					threadId: "T-asker",
+					requestId: "req-11",
+					kind: "code",
+					reason: "输入短信验证码",
+				},
+			},
+		});
+		mount(threadId);
+		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
+			i18n.t("rightPanel.tabs.desktop"),
+		);
+		expect(screen.queryByTestId("desktop-take")).toBeNull();
+		expect(screen.queryByTestId("desktop-release")).toBeNull();
+		expect(screen.getByTestId("desktop-ask")).toHaveTextContent(
+			"输入短信验证码",
+		);
+		// 作答请求期间也算在操作：临时跟随
+		expect(last().setScale).toHaveBeenLastCalledWith("follow");
+		expect(last().holdRemoteSize).toHaveBeenLastCalledWith(true);
+	});
+
+	it("「应用」在舞台底部浮出任务栏，点画面收起", () => {
+		const { threadId } = setup({
+			...READY,
+			apps: [{ id: "chromium", name: "Chromium", running: false }],
+		} as Schemas["OrbDesktop"]);
+		mount(threadId);
+		expect(screen.queryByTestId("desktop-dock")).toBeNull();
+		fireEvent.click(screen.getByTestId("desktop-apps"));
+		expect(screen.getByTestId("desktop-apps-tray")).toContainElement(
+			screen.getByTestId("desktop-dock"),
+		);
+		fireEvent.pointerDown(screen.getByTestId("desktop-stage"));
+		expect(screen.queryByTestId("desktop-dock")).toBeNull();
+	});
+
+	it("「更多」弹层：Profile、仅观看开关、剪贴板（打开剪贴板弹层）、缩放", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		fireEvent.click(screen.getByTestId("desktop-more"));
+		const sheet = screen.getByTestId("desktop-sheet");
+		expect(sheet).toHaveTextContent(i18n.t("deskPanel.profile.title"));
+		expect(within(sheet).getByTestId("desktop-sheet-fit")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		fireEvent.click(within(sheet).getByTestId("desktop-sheet-control"));
+		expect(uiStore.getState().desktopControl).toBe(false);
+		expect(screen.queryByTestId("desktop-sheet")).toBeNull();
+		act(() => uiStore.setState({ desktopControl: true }));
+		fireEvent.click(screen.getByTestId("desktop-more"));
+		fireEvent.click(screen.getByTestId("desktop-sheet-clipboard"));
+		expect(
+			screen.getByRole("dialog", { name: i18n.t("deskPanel.clip.title") }),
+		).toBeInTheDocument();
 	});
 });

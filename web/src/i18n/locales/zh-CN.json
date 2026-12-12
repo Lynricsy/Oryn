@@ -6736,6 +6736,13 @@
 		"stopBrowser": "关闭浏览器",
 		"reconnect": "重新连接",
 		"more": "更多",
+		"back": "返回对话",
+		"apps": "应用",
+		"live": {
+			"title": "Agent 正在用电脑",
+			"hint": "点开实时查看，随时可以接管",
+			"open": "打开桌面实时查看"
+		},
 		"fullscreen": "全屏",
 		"exitFullscreen": "退出全屏（Esc）",
 		"expand": "展开",

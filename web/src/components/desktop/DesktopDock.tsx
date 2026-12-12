@@ -228,6 +228,7 @@ export function DesktopDock({
 	onTakeOver,
 	onError,
 	placement = "bottom",
+	onAction,
 }: {
 	orbId: string;
 	/** 屏幕 id（M45；`main` 或共享电脑上专职 Bot 的屏） */
@@ -242,6 +243,8 @@ export function DesktopDock({
 	onError: (error: unknown) => void;
 	/** 舞台下方单独一行，或嵌进顶部工具条 */
 	placement?: "bottom" | "toolbar";
+	/** 一次启动或窗口操作成功之后（触屏全屏页据此收起浮出的任务栏） */
+	onAction?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const iconSize = useBreakpoint() === "compact" ? 20 : 22;
@@ -298,6 +301,7 @@ export function DesktopDock({
 			}
 			onError(null);
 			await op();
+			onAction?.();
 		} catch (e) {
 			onError(e);
 		}
