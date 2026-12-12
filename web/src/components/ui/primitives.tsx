@@ -162,6 +162,8 @@ export function Dialog({
 	wide,
 	size,
 	wrapTitle,
+	header,
+	divided,
 	bodyTestId,
 }: {
 	open: boolean;
@@ -174,6 +176,10 @@ export function Dialog({
 	size?: "xl";
 	/** 标题折行而不是单行截断：确认框的标题是带名字的问句，截断会吞掉关键信息 */
 	wrapTitle?: boolean;
+	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
+	header?: ReactNode;
+	/** 页头与页脚各加一道发丝线，和滚动的正文分开（正文长、页脚是一组操作时用） */
+	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
 	bodyTestId?: string;
 }) {
@@ -251,12 +257,18 @@ export function Dialog({
 				aria-label={typeof title === "string" ? title : undefined}
 				className={`pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col rounded-t-xl bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"} pb-safe`}
 			>
-				<div className="flex items-start gap-3 pt-5 pr-4 pb-2 pl-5">
-					<h2
-						className={`min-w-0 flex-1 pt-0.5 font-semibold text-base text-fg tracking-tight ${wrapTitle ? "text-pretty break-words" : "truncate"}`}
-					>
-						{title}
-					</h2>
+				<div
+					className={`flex items-start gap-3 pt-5 pr-4 pl-5 ${divided ? "border-border/70 border-b pb-4" : "pb-2"}`}
+				>
+					{header ? (
+						<div className="min-w-0 flex-1">{header}</div>
+					) : (
+						<h2
+							className={`min-w-0 flex-1 pt-0.5 font-semibold text-base text-fg tracking-tight ${wrapTitle ? "text-pretty break-words" : "truncate"}`}
+						>
+							{title}
+						</h2>
+					)}
 					{onClose && (
 						<IconButton
 							icon="close"
@@ -271,12 +283,14 @@ export function Dialog({
 				<div
 					ref={bodyRef}
 					data-testid={bodyTestId}
-					className={`min-h-0 flex-1 overflow-y-auto px-5 pt-1 ${footer ? "pb-2" : "pb-5"}`}
+					className={`min-h-0 flex-1 overflow-y-auto px-5 ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`}`}
 				>
 					{children}
 				</div>
 				{footer && (
-					<div className="flex flex-wrap justify-end gap-2 px-5 pt-3 pb-5">
+					<div
+						className={`flex flex-wrap justify-end gap-2 px-5 pb-5 ${divided ? "border-border/70 border-t pt-4" : "pt-3"}`}
+					>
 						{footer}
 					</div>
 				)}

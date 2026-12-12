@@ -1271,9 +1271,29 @@
 	},
 	"plan": {
 		"title": "计划提案：{{title}}",
-		"feedback": "修改意见…",
+		"feedback": "例如：先补测试再改重连逻辑；第 3 步拆成两步…",
 		"saveHint": "相对路径按 agent 的工作目录解析。",
 		"continueWith": "继续使用",
+		"kind": "计划提案",
+		"copyPath": "复制计划文件路径",
+		"feedbackLabel": "需要怎么改",
+		"sendFeedback": "发送修改意见",
+		"savePath": "保存到",
+		"mode": {
+			"label": "执行方式",
+			"execute": {
+				"title": "全新会话",
+				"hint": "清空上下文，只带着计划开始"
+			},
+			"compact": {
+				"title": "压缩上下文",
+				"hint": "先把规划过程提炼成摘要再执行"
+			},
+			"keep_context": {
+				"title": "保留上下文",
+				"hint": "在完整的规划转录上直接执行"
+			}
+		},
 		"pending": "待审计划：{{title}}",
 		"review": "审阅",
 		"option": {
@@ -1762,7 +1782,9 @@
 		"steer": "引导这个子 agent…",
 		"hierarchy": "派发层级",
 		"parent": "上级",
-		"children": "下级 {{n}} 个"
+		"children": "下级 {{n}} 个",
+		"empty": "还没有消息",
+		"emptyLive": "子 agent 开始工作后，转录会出现在这里。"
 	},
 	"btw": {
 		"title": "旁路提问",

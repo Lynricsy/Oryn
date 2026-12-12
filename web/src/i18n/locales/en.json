@@ -1271,9 +1271,29 @@
 	},
 	"plan": {
 		"title": "Plan proposal: {{title}}",
-		"feedback": "What should change…",
+		"feedback": "e.g. Add the tests before touching the reconnect logic; split step 3 in two…",
 		"saveHint": "Relative paths resolve against the agent's working directory.",
 		"continueWith": "Continue with",
+		"kind": "Plan proposal",
+		"copyPath": "Copy plan file path",
+		"feedbackLabel": "What should change",
+		"sendFeedback": "Send feedback",
+		"savePath": "Save to",
+		"mode": {
+			"label": "How to execute",
+			"execute": {
+				"title": "Fresh session",
+				"hint": "Clears context and starts from the plan alone"
+			},
+			"compact": {
+				"title": "Compact context",
+				"hint": "Distills the planning transcript first"
+			},
+			"keep_context": {
+				"title": "Keep context",
+				"hint": "Executes on the full planning transcript"
+			}
+		},
 		"pending": "Plan awaiting review: {{title}}",
 		"review": "Review",
 		"option": {
@@ -1762,7 +1782,9 @@
 		"steer": "Steer this subagent…",
 		"hierarchy": "Spawn hierarchy",
 		"parent": "Spawned by",
-		"children": "Spawned {{n}}"
+		"children": "Spawned {{n}}",
+		"empty": "No messages yet",
+		"emptyLive": "The transcript appears here once the subagent starts working."
 	},
 	"btw": {
 		"title": "Side questions",
