@@ -58,6 +58,7 @@ const THINKING_LEVELS: Record<string, true> = {
 	high: true,
 	xhigh: true,
 	max: true,
+	persistent: true,
 	auto: true,
 };
 

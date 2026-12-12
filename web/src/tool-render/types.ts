@@ -28,15 +28,52 @@ export interface ToolResultImage {
 	mimeType: string;
 }
 
+/**
+ * 音频块（omp `AudioContent`，GPT-6.3 Astra 的原生音频输入）。`data` 在转录条目里是 `blob:sha256:<hex>` 引用；
+ * 实时帧里控制面把内联 base64 裁掉（`data` 为空串、`orynElided` 为原 base64 字节数），回合入库后才能回放。
+ */
+export interface ToolResultAudio {
+	type: "audio";
+	data: string;
+	/** e.g. "audio/wav"；`audio/pcm` 是无头 PCM，浏览器放不了。 */
+	mimeType: string;
+	durationSeconds?: number;
+	/** 源文件的绝对路径或会话 `local://` 地址。 */
+	sourcePath?: string;
+	orynElided?: number;
+}
+
+/** 视频引用块（omp `VideoReferenceContent`）：视频本身不随结果走，只带 id、源路径、联系表预览与探测元数据。 */
+export interface ToolResultVideo {
+	type: "video";
+	videoId: string;
+	/** 绝对路径或会话 `local://` 地址。 */
+	sourcePath: string;
+	mimeType: string;
+	/** 联系表（多帧拼图）预览。 */
+	preview?: ToolResultImage;
+	metadata?: {
+		durationSeconds?: number;
+		width?: number;
+		height?: number;
+		sourceFps?: number;
+		hasAudio?: boolean;
+	};
+}
+
 export type ToolResultBlock =
 	| ToolResultText
 	| ToolResultImage
+	| ToolResultAudio
+	| ToolResultVideo
 	| { type: string };
 
 export interface ToolResultLike {
 	content: readonly ToolResultBlock[];
 	details?: unknown;
 	isError?: boolean;
+	/** 原生工具（`video_read`）交给模型的结构化输出（`{ type, execution, output }`）。 */
+	providerMetadata?: unknown;
 }
 
 /** 后台任务的状态：Core 的四种，加上「已结束」（Core 不再记录、也没收到终态）。 */
@@ -78,6 +115,11 @@ export interface ToolRenderHost {
 	 * 只读的分享页不提供，卡片只显示路径。
 	 */
 	orbFileUrl?(path: string): string | null;
+	/**
+	 * 把这次调用所在会话的 `local://` 地址解析成 orb 上的路径（`~/…`，可交给 `orbFileUrl`）；不是 `local://`、
+	 * 不知道所属会话时 null。只读的分享页不提供。
+	 */
+	localPath?(url: string): string | null;
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;
 	/** 助手文件库里某个文件的内容地址（`computer_record` 卡片内嵌播放存进文件库的录像）；只读的分享页不提供。 */

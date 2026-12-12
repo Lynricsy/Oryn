@@ -17,6 +17,7 @@ import {
 	ircNoticeMessage,
 	parseAgentCrash,
 } from "../lib/custom-messages";
+import type { SessionFiles } from "../lib/local-url";
 import { openingText, splitReaction } from "../lib/reaction";
 import {
 	advanceTrail,
@@ -289,6 +290,8 @@ export interface TranscriptModel {
 	viewAnswers: ViewAnswers;
 	/** 被 agent 崩溃打断的工具调用（见 `TranscriptHistory.interruptedTools`）。 */
 	interruptedTools: ReadonlySet<string>;
+	/** 工具结果所属的会话文件（解析 `local://` 用）。 */
+	sessionFiles: SessionFiles;
 }
 
 const NO_IDS: ReadonlySet<string> = new Set();
@@ -410,6 +413,8 @@ export interface TranscriptHistory {
 	trail: SourceTrail;
 	/** 主会话文件里条目的 id：在途消息的提交帧报出的条目已在其中即被接替，不再渲染。 */
 	mainEntryIds: Set<string>;
+	/** 工具结果条目所属的会话文件与最后一个主会话文件。 */
+	sessionFiles: SessionFiles;
 	/** 还没等到回复的可回应用户消息在 `items` 里的下标：在途回复的回应记到它上面。 */
 	reactAt?: number;
 }
@@ -499,15 +504,21 @@ export function buildTranscriptHistory(
 		addReceipt(seen, it);
 	}
 	const toolResults = new Map<string, JsonRecord>();
+	const resultFiles = new Map<string, string>();
+	let mainFile: string | undefined;
 	const mainEntryIds = new Set<string>();
 	for (const e of s.entries) {
 		const id = toolResultIdOf(e);
 		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
 			toolResults.set(id, e.payload.message);
+			resultFiles.set(id, e.file);
 			const answer = resultAnswerOf(e.payload.message);
 			if (answer) addAnswer(seen, id, answer, e.seq);
 		}
-		if (isMainFile(e.file)) mainEntryIds.add(e.entryId);
+		if (isMainFile(e.file)) {
+			mainEntryIds.add(e.entryId);
+			mainFile = e.file;
+		}
 	}
 	const viewAnswers: ViewAnswers = new Map();
 	for (const [id, blocks] of seen)
@@ -562,6 +573,7 @@ export function buildTranscriptHistory(
 		lastSeq,
 		trail,
 		mainEntryIds,
+		sessionFiles: { byTool: resultFiles, main: mainFile },
 		reactAt,
 	};
 }
@@ -659,6 +671,7 @@ export function buildTranscript(
 			liveTools: s.liveTools,
 			viewAnswers: mergeAnswers(history.viewAnswers, extra),
 			interruptedTools: history.interruptedTools,
+			sessionFiles: history.sessionFiles,
 		};
 	const head = history.items.slice(0, at);
 	const target = reacted ? head[reacted.at] : undefined;
@@ -670,6 +683,7 @@ export function buildTranscript(
 		liveTools: s.liveTools,
 		viewAnswers: mergeAnswers(history.viewAnswers, extra),
 		interruptedTools: history.interruptedTools,
+		sessionFiles: history.sessionFiles,
 	};
 }
 

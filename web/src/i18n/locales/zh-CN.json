@@ -1635,7 +1635,8 @@
 			"medium": "中",
 			"high": "高",
 			"xhigh": "超高",
-			"max": "极限"
+			"max": "极限",
+			"persistent": "持久"
 		}
 	},
 	"speed": {
@@ -4112,6 +4113,8 @@
 		},
 		"read": {
 			"image": "图片",
+			"audio": "音频",
+			"video": "视频",
 			"entries_one": "{{count}} 项",
 			"entries_other": "{{count}} 项",
 			"partial": "{{shown}} / {{total}} 行",
@@ -4442,6 +4445,31 @@
 			"seek": "播放进度",
 			"loadFailed": "音频加载失败：环境可能已删除，或文件已被清理",
 			"redirected": "已改存"
+		},
+		"media": {
+			"audioFailed": "音频加载失败：数据可能已被清理",
+			"videoFailed": "视频加载失败：环境可能已删除，或文件已被移走",
+			"elided": "音频（约 {{size}}）已交给模型；实时流里不带数据，本轮记入转录后即可回放",
+			"noAudio": "没有可回放的音频数据",
+			"unplayable": "浏览器无法直接播放 {{type}}",
+			"video": "视频",
+			"previewGrid": "视频预览拼图",
+			"storedInOrb": "视频保存在线程的环境里",
+			"hasAudio": "有声音",
+			"silent": "无声"
+		},
+		"videoRead": {
+			"metadata": "视频信息",
+			"read": "看视频",
+			"frames": "画面",
+			"audio": "声音",
+			"frameCount_one": "{{count}} 帧",
+			"frameCount_other": "{{count}} 帧",
+			"framesPending_one": "{{count}} 帧画面已交给模型；本轮记入转录后显示",
+			"framesPending_other": "{{count}} 帧画面已交给模型；本轮记入转录后显示",
+			"framesFailed_one": "{{count}} 帧画面加载失败：数据可能已被清理",
+			"framesFailed_other": "{{count}} 帧画面加载失败：数据可能已被清理",
+			"audioFrom": "音频片段从 {{at}} 开始"
 		},
 		"desktopRecord": {
 			"start": "开始录制桌面",

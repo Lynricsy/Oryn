@@ -13143,7 +13143,7 @@ components:
           items: { $ref: '#/components/schemas/ModelRef' }
         thinking:
           type: string
-          description: 思考级别（off / low / medium / high / xhigh / max）；省略 = 默认
+          description: 思考级别（off / low / medium / high / xhigh / max / persistent）；省略 = 默认
         implAuth: { type: boolean }
         commentOnlyReviews: { type: boolean }
         autocloseHours: { type: integer, minimum: 1, maximum: 720 }
@@ -14503,7 +14503,7 @@ components:
         defaultThinkingLevel:
           type: string
           description: >-
-            config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / auto）；
+            config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / persistent / auto）；
             没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别
     RoleIdentityInput:
       type: object
@@ -16114,7 +16114,7 @@ components:
           description: 全局助手的默认模型；省略 = 跟随服务端默认（coordinator.model → config.yml 的 modelRoles.default）。改动同时切换主线对话，已有其他助手对话不变
         thinkingLevel:
           type: string
-          description: 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变
+          description: 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变
         systemPrompt:
           type: string
           maxLength: 8000

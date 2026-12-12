@@ -31,6 +31,7 @@ import {
 	useDockMorph,
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
@@ -446,6 +447,7 @@ export function ThreadScreen({
 			threadId,
 			toolResults: model.toolResults,
 			interruptedTools: model.interruptedTools,
+			sessionFiles: model.sessionFiles,
 			openSubagent: (id) => uiStore.getState().open({ kind: "subagent", id }),
 			forkFrom: (entryId) => uiStore.getState().open({ kind: "fork", entryId }),
 			rewindTo: (entryId) => rewindWithToast(threadId, entryId),
@@ -464,6 +466,7 @@ export function ThreadScreen({
 			threadId,
 			model.toolResults,
 			model.interruptedTools,
+			model.sessionFiles,
 			coordinator,
 			view,
 			navigate,
@@ -953,6 +956,8 @@ export function ThreadScreen({
 										}}
 									/>
 								)}
+								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
+								<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
 							</div>
 						</div>
 					</div>

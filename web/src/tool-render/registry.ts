@@ -46,6 +46,7 @@ import { taskRenderer } from "./tools/task";
 import { terminalRenderer } from "./tools/terminal";
 import { todoRenderer } from "./tools/todo";
 import { ttsRenderer } from "./tools/tts";
+import { videoReadRenderer } from "./tools/video-read";
 import { waitRenderer } from "./tools/wait";
 import { webSearchRenderer } from "./tools/web-search";
 import { writeRenderer } from "./tools/write";
@@ -99,6 +100,7 @@ const RENDERERS: Record<string, ToolRenderer> = {
 	grep: grepRenderer,
 	search: grepRenderer,
 	task: taskRenderer,
+	video_read: videoReadRenderer,
 	terminal: terminalRenderer,
 	todo: todoRenderer,
 	web_search: webSearchRenderer,

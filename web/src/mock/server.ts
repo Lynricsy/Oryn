@@ -193,6 +193,7 @@ const MOCK_ROLE_MODELS = [
 	{ provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" },
 	{ provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
 	{ provider: "openai-codex", id: "gpt-6-astra", name: "GPT-6 Astra" },
+	{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
 	{ provider: "google", id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
 	{ provider: "deepseek", id: "deepseek-flash", name: "DeepSeek Flash" },
 ];
@@ -252,6 +253,15 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 		"medium",
 		"high",
 		"xhigh",
+	]),
+	// persistent（长时自主）档位：只有 Codex 通道的 GPT-6.3 Astra 支持
+	mockCatalogModel("openai-codex", "gpt-6.3-astra", "GPT-6.3 Astra", "chat", [
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+		"max",
+		"persistent",
 	]),
 	mockCatalogModel("google", "gemini-4-carbon", "Gemini 4 Carbon", "chat", [
 		"low",
@@ -321,6 +331,19 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 		"embedding",
 	),
 ];
+
+/** 切模型后会话状态里的可选档位（同 omp：off 加目录里的档位；不推理的模型为空）；目录里没有的模型保持原值。 */
+function mockThinkingCaps(provider: string, id: string): Partial<SessionState> {
+	const m = MOCK_CATALOG_MODELS.find(
+		(x) => x.provider === provider && x.id === id,
+	);
+	if (!m) return {};
+	return {
+		availableThinkingLevels: (m.reasoning
+			? ["off", ...(m.thinking ?? [])]
+			: []) as SessionState["availableThinkingLevels"],
+	};
+}
 
 /** mock 的 cycleOrder（同 `get_settings`）。 */
 const MOCK_CYCLE = ["Hyacinthia", "Nahida", "Mare", "Cyrene", "Arianna"];
@@ -5488,6 +5511,7 @@ export class MockServer {
 					...state,
 					model: { ...m, api: "mock" } as unknown as SessionState["model"],
 					...mockSpeedCaps(m.provider),
+					...mockThinkingCaps(m.provider, m.id),
 				});
 				// 与真 Core 一致：RPC set_model 记成 default role，且没有来源记录
 				this.appendRaw(threadId, "model_change", {
@@ -5529,6 +5553,7 @@ export class MockServer {
 						api: "mock",
 					} as unknown as SessionState["model"],
 					...mockSpeedCaps(pick.model.provider),
+					...mockThinkingCaps(pick.model.provider, pick.model.id),
 					...(level
 						? {
 								thinkingLevel: level,

@@ -7,10 +7,11 @@
  * 输出段是播放器（音频在线程 orb 上、路径是绝对路径且宿主给了 `orbFileUrl` 时；`preload="none"`，
  * 点播放才取文件，不唤醒冻结的 orb），只读分享页只给文件路径；后端、音色、编码收在次要行。
  */
-import { type CSSProperties, type ReactNode, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
 import { formatBytes } from "../../lib/format";
+import { AudioPlayer } from "../audio-player";
 import {
 	Badge,
 	ErrorBlock,
@@ -28,7 +29,6 @@ import {
 	str,
 	truncate,
 } from "../util";
-import { formatClock } from "./desktop-record";
 
 /** Core 成功正文的开头：`Saved <bytes> bytes to <displayPath> (model=…` / `(voice=…`。 */
 const SAVED_RE = /^Saved \d+ bytes to (.+?) \((?:model|voice)=/;
@@ -107,92 +107,6 @@ function Input({ args, result }: ToolRenderProps): ReactNode {
 				</span>
 			)}
 		</>
-	);
-}
-
-/** 播放器：播放 / 暂停、可拖动的进度、已播 / 总时长。加载失败时换成 `failed`。 */
-function AudioPlayer({
-	src,
-	failed: failedView,
-}: {
-	src: string;
-	failed: ReactNode;
-}): ReactNode {
-	const { t } = useTranslation();
-	const ref = useRef<HTMLAudioElement>(null);
-	const [playing, setPlaying] = useState(false);
-	const [time, setTime] = useState(0);
-	const [duration, setDuration] = useState<number | null>(null);
-	const [failed, setFailed] = useState(false);
-	if (failed) return failedView;
-	const toggle = () => {
-		const el = ref.current;
-		if (!el) return;
-		// 加载中被 pause() 打断的 play() 以 AbortError 拒绝：是正常暂停，不是加载失败
-		if (el.paused)
-			void el.play().catch((e: unknown) => {
-				if (!(e instanceof DOMException && e.name === "AbortError"))
-					setFailed(true);
-			});
-		else el.pause();
-	};
-	const pct = duration ? Math.min(100, (time / duration) * 100) : 0;
-	return (
-		<div className="tv-tts-player" data-playing={playing ? "" : undefined}>
-			{/* biome-ignore lint/a11y/useMediaCaption: 合成语音的原文就在输入段，没有单独的字幕轨 */}
-			<audio
-				ref={ref}
-				src={src}
-				preload="none"
-				data-testid="tts-audio"
-				onPlay={() => setPlaying(true)}
-				onPause={() => setPlaying(false)}
-				onEnded={() => setPlaying(false)}
-				onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-				onLoadedMetadata={(e) =>
-					setDuration(
-						Number.isFinite(e.currentTarget.duration)
-							? e.currentTarget.duration
-							: null,
-					)
-				}
-				onError={() => setFailed(true)}
-			/>
-			<button
-				type="button"
-				className="tv-tts-play"
-				aria-label={
-					playing ? t("toolRender.tts.pause") : t("toolRender.tts.play")
-				}
-				onClick={toggle}
-			>
-				<Icon name={playing ? "pause" : "play"} size={13} />
-			</button>
-			<input
-				type="range"
-				className="tv-tts-seek"
-				min={0}
-				max={duration ?? 0}
-				step={0.05}
-				value={time}
-				disabled={duration === null}
-				aria-label={t("toolRender.tts.seek")}
-				style={{ "--tv-tts-p": `${pct}%` } as CSSProperties}
-				onChange={(e) => {
-					const el = ref.current;
-					const v = Number(e.currentTarget.value);
-					if (el) el.currentTime = v;
-					setTime(v);
-				}}
-			/>
-			<span className="tv-tts-time">
-				{formatClock(time * 1000)}
-				<span className="tv-faint">
-					{" / "}
-					{duration === null ? "–:––" : formatClock(duration * 1000)}
-				</span>
-			</span>
-		</div>
 	);
 }
 

@@ -45,7 +45,7 @@ import {
 	TextArea,
 	Toggle,
 } from "../../components/ui/primitives";
-import { type DIAL_LEVELS, LevelGlyph } from "../../components/ui/ThinkingDial";
+import { LevelGlyph, type LevelKey } from "../../components/ui/ThinkingDial";
 import {
 	Group,
 	GroupList,
@@ -229,7 +229,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 	const thinkingLabel = (l: string) =>
 		l === ""
 			? t("assistantSettings.thinkingDefault")
-			: t(`model.levels.${l as (typeof DIAL_LEVELS)[number] | "auto" | "max"}`);
+			: t(`model.levels.${l as LevelKey}`);
 	const thinkingItems: MenuItem[] = thinkingOptions.map((l) => ({
 		key: l || "default",
 		label: thinkingLabel(l),

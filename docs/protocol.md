@@ -6159,7 +6159,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 - 请求体上限 32 MiB（超过 413 `request_too_large`，不是 JSON 400 `invalid_json`，`messages` 为空 400 `invalid_request`）。取 `model`、`messages`、`stream`、`reasoning_effort`、`tools`、`tool_choice`；`max_completion_tokens`、采样参数与 `stop` 忽略（ACP 没有对应的开关）。
 - 进会话之前先过闸门：本机不能运行 agy、没启用或没确认风险、账号不是 `ok`、名单为空时直接回错误映射里账号对应的一行（停用 403 `antigravity_suspended`，要求验证 403 `antigravity_verification_required`，其余 401 `antigravity_login_required`，消息说明原因），不改账号状态。名单非空而 `model` 不在名单里 → 404 `model_not_found`。
 - `stream: true`（omp）回 SSE；`stream: false`（记忆中转等非 omp 客户端）缓冲到回合结束或挂起，回一个 `chat.completion`（`message{role, content, reasoning_content?, tool_calls?}`、`finish_reason`、`usage`；有工具调用而没有正文时 `content` 为 null）。出错时回错误映射的 HTTP 状态与正文。
-- `reasoning_effort` → `thought_level`：在模型档位里就用它；`minimal` 取最低档，`xhigh` / `max` 取最高档；其余或空取默认档；模型不支持档位时不发。agy 只广播带档位后缀的模型值时用 `<id>-<档位>`。模型或档位与会话当前的不同时发 `session/set_config_option`，不重建会话。agy 对参数回 `-32602` 时 400 `invalid_request`。
+- `reasoning_effort` → `thought_level`：在模型档位里就用它；`minimal` 取最低档，`xhigh` / `max` 取最高档；其余（包括 `persistent`，它不是推理深度）或空取默认档；模型不支持档位时不发。agy 只广播带档位后缀的模型值时用 `<id>-<档位>`。模型或档位与会话当前的不同时发 `session/set_config_option`，不重建会话。agy 对参数回 `-32602` 时 400 `invalid_request`。
 - `tool_choice`：`"none"` 时模型若仍调工具，MCP 桥直接回一条错误结果（`Tool calls are not allowed for this request. …`），回合继续；`"required"` 与指定函数只在输入末尾追加一句要求，尽力而为。
 
 **SSE**：

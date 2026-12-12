@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import { formatBytes } from "../../lib/format";
+import { hasResultMedia, ResultMedia } from "../media";
 import {
 	CodeLines,
 	type CodeRow,
@@ -29,8 +30,10 @@ import {
 	languageFromPath,
 	num,
 	replaceTabs,
+	resultAudiosOf,
 	resultImagesOf,
 	resultTextOf,
+	resultVideosOf,
 	splitPathSel,
 	str,
 	stripAnsi,
@@ -345,7 +348,9 @@ function Meta({ args, result }: ToolRenderProps): ReactNode {
 	const info = readInfo(result);
 	const text = resultTextOf(result);
 	let main: ReactNode = null;
-	if (resultImagesOf(result).length > 0) main = t("toolRender.read.image");
+	if (resultVideosOf(result).length > 0) main = t("toolRender.read.video");
+	else if (resultAudiosOf(result).length > 0) main = t("toolRender.read.audio");
+	else if (resultImagesOf(result).length > 0) main = t("toolRender.read.image");
 	else if (info.isDirectory) {
 		const { entries } = parseDirListing(splitReadText(text).body);
 		const n = entries.filter((e) => !e.more).length;
@@ -402,7 +407,7 @@ function HeadAside({ lang, info }: { lang: string | null; info: ReadInfo }) {
 	return parts.length > 0 ? <span>{parts.join(" · ")}</span> : null;
 }
 
-function Result({ args, result, running }: ToolRenderProps): ReactNode {
+function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { path, sel, from, to } = readArgs(args);
 	if (!path && !result) return null;
@@ -449,8 +454,9 @@ function Result({ args, result, running }: ToolRenderProps): ReactNode {
 	const infoNotes = notes.filter((n) => !truncNotes.includes(n));
 
 	let body: ReactNode;
-	if (resultImagesOf(result).length > 0) {
-		// `Read image file [image/png]` 只留类型，其后的尺寸等说明照录
+	if (resultImagesOf(result).length > 0 || hasResultMedia(result)) {
+		// `Read image file [image/png]` 只留类型，其后的尺寸等说明照录；音视频的说明行（`Video: …`、
+		// `Attached for native video_read …`）照录成一行
 		const caption = text
 			.split("\n")
 			.map((l) => l.trim().replace(/^Read (?:image|SVG) file \[(.+?)\]/, "$1"))
@@ -459,6 +465,7 @@ function Result({ args, result, running }: ToolRenderProps): ReactNode {
 		body = (
 			<>
 				<ResultImages result={result} />
+				<ResultMedia result={result} path={info.resolvedPath} host={host} />
 				{caption && <div className="tv-read-caption">{caption}</div>}
 			</>
 		);

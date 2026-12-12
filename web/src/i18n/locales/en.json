@@ -1635,7 +1635,8 @@
 			"medium": "Medium",
 			"high": "High",
 			"xhigh": "Extra high",
-			"max": "Max"
+			"max": "Max",
+			"persistent": "Persistent"
 		}
 	},
 	"speed": {
@@ -4112,6 +4113,8 @@
 		},
 		"read": {
 			"image": "Image",
+			"audio": "Audio",
+			"video": "Video",
 			"entries_one": "{{count}} entry",
 			"entries_other": "{{count}} entries",
 			"partial": "{{shown}} / {{total}} lines",
@@ -4442,6 +4445,31 @@
 			"seek": "Playback position",
 			"loadFailed": "Couldn't load the audio: the environment may have been deleted, or the file cleaned up",
 			"redirected": "saved elsewhere"
+		},
+		"media": {
+			"audioFailed": "Couldn't load the audio: the data may have been cleaned up",
+			"videoFailed": "Couldn't load the video: the environment may have been deleted, or the file moved",
+			"elided": "Audio (about {{size}}) was sent to the model; the live stream carries no data, so it can be replayed once this turn is saved to the transcript",
+			"noAudio": "No audio data to replay",
+			"unplayable": "The browser can't play {{type}} directly",
+			"video": "Video",
+			"previewGrid": "Video preview grid",
+			"storedInOrb": "The video is kept in the thread's environment",
+			"hasAudio": "with sound",
+			"silent": "silent"
+		},
+		"videoRead": {
+			"metadata": "Video info",
+			"read": "Watch video",
+			"frames": "frames",
+			"audio": "audio",
+			"frameCount_one": "{{count}} frame",
+			"frameCount_other": "{{count}} frames",
+			"framesPending_one": "{{count}} frame was sent to the model; it shows once this turn is saved to the transcript",
+			"framesPending_other": "{{count}} frames were sent to the model; they show once this turn is saved to the transcript",
+			"framesFailed_one": "{{count}} frame couldn't be loaded: the data may have been cleaned up",
+			"framesFailed_other": "{{count}} frames couldn't be loaded: the data may have been cleaned up",
+			"audioFrom": "Audio clip starts at {{at}}"
 		},
 		"desktopRecord": {
 			"start": "Start recording the desktop",

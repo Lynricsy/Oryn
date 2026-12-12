@@ -25,6 +25,7 @@ import { ModelLogo } from "../ui/ModelLogo";
 import { Menu, type MenuItem } from "../ui/primitives";
 import { ThinkingMenu } from "../ui/ThinkingDial";
 import { PromptCacheReadout } from "./PromptCacheReadout";
+import { useThinkingBurst } from "./ThinkingAura";
 import { ThreadModelPicker } from "./ThreadModelPicker";
 
 /**
@@ -77,7 +78,7 @@ export function useSessionCost(threadId: string): {
 /**
  * 当前模型：厂商 logo + 名字（认得出品牌时去掉系列名，logo 已说明），点击在按钮上方弹出模型选择器（统一的 `ModelPicker`，
  * 顶部可切换角色；`/model` 也开这个）；右侧思考级别圆圈是单独的按钮，点开选级别（选项按模型能力，模型不推理时不显示圆圈）。
- * 悬停提示与读屏用全名。
+ * 悬停提示与读屏用全名。选中 max / persistent 时圆圈处放一次爆发（托盘另有 ThinkingAura 光效），之后火苗 / 彗星常驻微动。
  */
 export const ModelChip = memo(function ModelChip({
 	threadId,
@@ -111,6 +112,7 @@ export const ModelChip = memo(function ModelChip({
 		"";
 	const effective =
 		configured && configured !== "auto" ? configured : thinking.thinkingLevel;
+	const burst = useThinkingBurst(threadId);
 	const picking = useUi((s) => s.dialog?.kind === "model");
 	const query = useUi((s) =>
 		s.dialog?.kind === "model" ? s.dialog.query : undefined,
@@ -160,6 +162,8 @@ export const ModelChip = memo(function ModelChip({
 						})
 					}
 					className="text-muted"
+					live
+					burst={burst}
 				/>
 			)}
 			{picking && (

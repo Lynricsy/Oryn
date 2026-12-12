@@ -216,6 +216,7 @@ func TestParseDefaultThinkingLevel(t *testing.T) {
 		{"defaultThinkingLevel: auto\n", "auto"},
 		{"defaultThinkingLevel: off\n", "off"},
 		{"defaultThinkingLevel: ' xhigh '\n", "xhigh"},
+		{"defaultThinkingLevel: persistent\n", "persistent"},
 		{"defaultThinkingLevel: huge\n", "high"},
 		{"defaultThinkingLevel: 3\n", "high"},
 		{"defaultThinkingLevel: [low\n", "high"},
