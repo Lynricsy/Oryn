@@ -102,7 +102,7 @@ func (s *Service) frozenScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 		sc.title = *sh.Title
 	}
 	idx, err := s.cachedIndex(ctx, "S\x00"+sh.ID, func(ctx context.Context) (*branchIndex, error) {
-		rows, err := s.st.Q.ListThreadShareEntries(ctx, sh.ID)
+		rows, err := s.st.Reader().ListThreadShareEntries(ctx, sh.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -122,8 +122,11 @@ func (s *Service) frozenScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 }
 
 func newBranchIndex(seqs []int64, digest map[int64][]byte) *branchIndex {
-	sorted := slices.Clone(seqs)
-	slices.Sort(sorted)
+	sorted := seqs
+	if !slices.IsSorted(seqs) {
+		sorted = slices.Clone(seqs)
+		slices.Sort(sorted)
+	}
 	return &branchIndex{branch: seqs, sorted: sorted, digest: digest}
 }
 

@@ -751,7 +751,7 @@ FROM (
   WHERE i.thread_id = ?1 AND i.seq <= ?2 AND instr(i.file, '/') = 0 AND substr(i.entry_id, 1, 2) <> '__'
   GROUP BY i.file
 ) AS t
-JOIN entries AS e ON e.thread_id = ?1 AND e.seq = t.seq
+CROSS JOIN entries AS e ON e.thread_id = ?1 AND e.seq = t.seq
 ORDER BY e.seq
 `
 
@@ -769,6 +769,7 @@ type ListMainFileTailLeavesRow struct {
 // activeLeafId metadata of each main-session file's last non-synthetic entry (seq <= until_seq); payloads stay in SQLite.
 // leaf_kind: empty = no activeLeafId (entry is on the branch), "text" = points at leaf_id, anything else (null, non-string) = points nowhere.
 // Payloads without the key skip JSON parsing; invalid JSON counts as no key.
+// Keep the per-file aggregate outside the PK lookup. Reversing the loops can re-scan the entire thread for each entry.
 func (q *Queries) ListMainFileTailLeaves(ctx context.Context, arg ListMainFileTailLeavesParams) ([]ListMainFileTailLeavesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listMainFileTailLeaves, arg.ThreadID, arg.UntilSeq)
 	if err != nil {
