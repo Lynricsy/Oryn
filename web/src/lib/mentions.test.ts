@@ -57,7 +57,7 @@ describe("mentionTrigger", () => {
 		expect(at("@S:git")).toMatchObject({ scope: "secrets", typed: "git" });
 		expect(at("@chat:")).toMatchObject({ scope: "chat", typed: "" });
 		expect(at("@git:pr:12")?.scope).toBe("git");
-		expect(at("@mcp:x")?.scope).toBe("mcp");
+		expect(at("@int:x")?.scope).toBe("mcp");
 		expect(at("@ssh:")?.scope).toBe("ssh");
 		// 不认识的前缀不是命名空间（文件名带冒号、Windows 盘符）
 		expect(at("@src:42")).toMatchObject({ typed: "src:42" });
@@ -218,7 +218,9 @@ describe("候选 → 占位描述", () => {
 
 	it("MCP、SSH、密钥", () => {
 		expect(
-			mentionTokenSpec(cand("mcp", "mcp://docs/readme ", "Readme", "docs")),
+			mentionTokenSpec(
+				cand("integrations", "mcp://docs/readme ", "Readme", "docs"),
+			),
 		).toMatchObject({ glyph: GLYPH.mcp, label: "Readme", category: "mcp" });
 		expect(
 			mentionTokenSpec(cand("ssh", "ssh://my%20box/ ", "my box")),

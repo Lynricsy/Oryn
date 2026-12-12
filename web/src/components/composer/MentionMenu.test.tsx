@@ -419,14 +419,14 @@ describe("useMentionMenu（线程）", () => {
 		expect(await screen.findByText(i18n.t("mentions.noThreads"))).toBeTruthy();
 	});
 
-	it("MCP 作用域没有资源时写明只能引用资源", async () => {
+	it("集成作用域没有资源时写明只能引用资源", async () => {
 		cmd.mockResolvedValue(items());
 		const { type } = setup({ threadId: T, initial: "" });
-		type("@mcp:");
+		type("@int:");
 		expect(
 			await screen.findByText(i18n.t("mentions.noMcpResources")),
 		).toBeTruthy();
-		type("@mcp:abc");
+		type("@int:abc");
 		expect(await screen.findByText(i18n.t("mentions.empty"))).toBeTruthy();
 	});
 });
