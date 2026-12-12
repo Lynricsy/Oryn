@@ -1,5 +1,5 @@
---- a/bin/duoctl
-+++ b/bin/duoctl
+--- a/skills/duoctl/scripts/duoctl
++++ b/skills/duoctl/scripts/duoctl
 @@ -117,5 +117,10 @@
  def active_display(udid):
 -    for display in displays(udid):
