@@ -374,12 +374,18 @@ func TestServeStream(t *testing.T) {
 	r, _ = open(t, sess, "example.com:443")
 	assert.Equal(t, CodeProxyMissing, replyCode(r))
 
+	// 额度在服务端转发结束后才归还（tun.Run），客户端关掉流之后要等它回到 0，否则下一条可能拿到 tunnel_limit
+	drained := func() {
+		t.Helper()
+		require.Eventually(t, func() bool { return e.svc.orbTunnels(orb).Count() == 0 }, 5*time.Second, 10*time.Millisecond)
+	}
 	e.override(orb, &pid)
 	r, st := open(t, sess, "Example.COM.:443")
 	require.True(t, r.Ok, "%+v", r)
 	echoes(t, st)
 	assert.Contains(t, up.seen(), "example.com:443", "主机名小写、去掉结尾的点后原样交给代理")
 	_ = st.Close()
+	drained()
 
 	for _, target := range []string{
 		"127.0.0.1:80", "10.1.2.3:443", "192.168.1.1:80", "169.254.169.254:80", "100.64.0.1:80", "[::1]:443", "[fe80::1]:80",
@@ -395,12 +401,12 @@ func TestServeStream(t *testing.T) {
 	}
 	for _, target := range []string{"8.8.8.8:443", "[2606:4700::1111]:443", "sub.example.co.uk:8443"} {
 		r, st := open(t, sess, target)
-		assert.True(t, r.Ok, target)
+		assert.True(t, r.Ok, "%s: %+v", target, r)
 		_ = st.Close()
+		drained()
 	}
 
 	// 额度：每台 orb 2 条
-	require.Eventually(t, func() bool { return e.svc.orbTunnels(orb).Count() == 0 }, 5*time.Second, 10*time.Millisecond)
 	r1, st1 := open(t, sess, "a.example.com:443")
 	r2, _ := open(t, sess, "b.example.com:443")
 	r3, _ := open(t, sess, "c.example.com:443")
