@@ -11,7 +11,7 @@ name: mobile
 #   PR 只跑与改动相关的部分（prepare 调 .github/scripts/ci-scope.sh，规则与各组路径见脚本）：原生改动全跑；只改了模拟器检查会加载的网页时，
 #   只跑加载网页的 Android foss 构建与冒烟、iOS 构建与 ios-sim (e2e / duo)；只属于另一端的原生改动不跑这一端。发版与手动触发总是全跑。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`android-release` 额外以发布密钥构建签名的分架构 release APK（arm64-v8a / armeabi-v7a / x86_64）
-#   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA 并上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
+#   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA（与模拟器检查并行），`ios-testflight` 等 `ios-sim` 全部通过后上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
 #   发布 Release 在 release.yml 的 `publish` 里，等服务端与桌面端也成功后才做。
 #   debug APK 只作为 workflow artifact（冒烟与下载调试用），从不上传到 Release：它可调试、允许明文流量，装错会泄露设备令牌。
 # - 签名 secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS，IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD /
@@ -414,7 +414,7 @@ jobs:
 
   # iOS：PR / 手动 / 发布都跑。ios-build 不签名编译模拟器包、断言产物，把包和 mock Web UI 打成产物 ios-sim-build；
   # 五项模拟器检查（ios-sim 矩阵）各占一台 runner，互不共享模拟器状态，失败时「Re-run failed jobs」只重跑失败的那一项。
-  # 签名构建见下方 ios-release，它等五项全部通过。
+  # 签名构建见下方 ios-release（与本项并行），上传 TestFlight 的 ios-testflight 等五项全部通过。
   ios-build:
     needs: prepare
     if: needs.prepare.outputs.ios_checks != '[]'
@@ -725,9 +725,10 @@ jobs:
   # IOS_MOBILE_PROVISION，以及 Notification Service Extension 与分享扩展的描述文件 IOS_NSE_MOBILE_PROVISION / IOS_SHARE_MOBILE_PROVISION）只放在 environment mobile-release；
   # 上传用的 App Store Connect API 密钥与 desktop.yml 公证共用
   # 仓库级 APPLE_API_ISSUER / APPLE_API_KEY / APPLE_API_KEY_P8。Team ID 写在 tauri.conf.json 的 bundle.iOS.developmentTeam。
-  # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以等 ios-build（编译、产物与隐私清单断言）与 ios-sim 五项模拟器检查全部通过再签名上传。
+  # 签名构建与模拟器检查并行（只依赖 prepare），省掉排在 ios-sim 后面的约 15 分钟；IPA 存为短期 workflow artifact。
+  # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以由下面的 ios-testflight 等 ios-sim 五项模拟器检查全部通过后再上传。
   ios-release:
-    needs: [prepare, ios-sim]
+    needs: prepare
     if: needs.prepare.outputs.is_release == 'true'
     environment: mobile-release
     # 与 ios-build 同一镜像：上传的 IPA 必须由 iOS 27 SDK 构建（ITMS-90725），且与 ios-build 同为 27.1+（iPhone Duo 铺满整块屏）
@@ -947,19 +948,45 @@ jobs:
           echo "path=$ipa" >> "$GITHUB_OUTPUT"
           echo "- iOS：\`${bid}\` ${ver}（build ${build}），签名者 ${signer}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # App Store 分发签名的 IPA 只能经 TestFlight / App Store 安装；只留到本次运行用完
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-ipa
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # 上传 TestFlight：等 ios-build（编译、产物与隐私清单断言）、ios-sim 五项模拟器检查与签名构建全部通过。
+  # 上传用的 APPLE_API_* 是仓库级 secret，本 job 不声明 environment，拿不到签名证书与描述文件。
+  ios-testflight:
+    needs: [prepare, ios-sim, ios-release]
+    if: needs.prepare.outputs.is_release == 'true'
+    # altool 随 Xcode 提供；与签名构建同一镜像
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-ipa
+          path: ${{ runner.temp }}/ios-ipa
+
       # altool 只从固定目录找 AuthKey_<Key ID>.p8；写入后无论成败都删除
       - name: 上传 TestFlight
         shell: bash
         env:
-          IPA: ${{ steps.ipa.outputs.path }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           set -euo pipefail
+          ipa=$(find "$RUNNER_TEMP/ios-ipa" -name '*.ipa' | head -1)
+          [[ -n $ipa ]] || { echo "::error::产物 ios-ipa 里没有 IPA"; exit 1; }
           keydir="$HOME/.appstoreconnect/private_keys"
           mkdir -p "$keydir"
           trap 'rm -rf "$keydir"' EXIT
           (umask 077 && printf '%s' "$APPLE_API_KEY_P8" > "$keydir/AuthKey_${APPLE_API_KEY}.p8")
-          xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
           echo "- 已上传 TestFlight，App Store Connect 处理完成后（通常 5–30 分钟）内部测试组可安装" >> "$GITHUB_STEP_SUMMARY"
