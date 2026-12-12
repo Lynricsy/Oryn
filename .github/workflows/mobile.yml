@@ -422,8 +422,8 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          # WebView 切换到统计页时模拟器曾整机掉线。冒烟只需 GLES，避开 Vulkan 和已弃用的 swiftshader_indirect。
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -no-snapshot
+          # 统计页切换时 SwiftShader 在开关 Vulkan 两种配置下都出现过整机掉线。改用 Mesa 软件渲染。
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu lavapipe -no-snapshot
           script: bash web/src-tauri/ci/android-smoke.sh "$SMOKE_APK" web/dist-e2e
 
   # iOS：PR / 手动 / 发布都跑。ios-build 不签名编译模拟器包、断言产物，把包和 mock Web UI 打成产物 ios-sim-build；
