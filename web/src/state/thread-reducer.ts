@@ -432,19 +432,18 @@ function btwOrderOf(btw: Record<string, RpcBtwHistoryRecord>): string[] {
 		.map((r) => r.id);
 }
 
+/**
+ * 叠加层的工具只由 `tool_execution_start`（带 `startedAt`）开：没见过 start 的 update / stream / end 一律丢弃。它们属于
+ * 已被 toolResult 清除的调用（后台任务的调用立即返回，任务仍按原 toolCallId 推进度，结束时也没有 end），或 `live.reset`
+ * 丢掉 start 的调用；开出来的卡片等不到结果，会一直显示运行中（与服务端 `Live` 的槽位同一规则）。
+ */
 function setTool(
 	s: ThreadViewState,
 	id: string,
 	patch: Partial<LiveTool> & { toolName?: string },
 ): ThreadViewState {
-	if (
-		s.liveSuppressed &&
-		!s.liveTools[id] &&
-		patch.ended === undefined &&
-		patch.startedAt === undefined
-	)
-		return s;
 	const prev = s.liveTools[id];
+	if (!prev && patch.startedAt === undefined) return s;
 	const tool: LiveTool = {
 		toolCallId: id,
 		toolName: patch.toolName ?? prev?.toolName ?? "tool",

@@ -74,10 +74,12 @@ type Live struct {
 	ingested      map[string]struct{}
 	ingestedOrder []string
 
+	// tools 的槽位只由 tool_execution_start 开：没有槽位时的 update / stream / end 一律丢弃。它们属于已被 toolResult
+	// 清除的调用（后台任务的调用立即返回，任务却按原 toolCallId 继续推进度，可持续几十分钟），或 Reset 丢掉 start 的调用；
+	// 重建出的槽位等不到下一条 toolResult，会以「运行中」一直留在快照里，直到 agent 进程结束。
 	tools map[string]*toolSlot
-	// doneTools / doneOrder 是最近已被 toolResult 条目清除的工具调用（按清除顺序，至多 doneToolsCap 个）。
-	// Core 的 tool_execution_* 帧与条目经不同通道到达，晚于条目的帧不得重建槽位：重建的槽位连同帧里累积的
-	// details（如 bash trace）会一直留在快照里，直到 agent 进程结束。
+	// doneTools / doneOrder 是最近已被 toolResult 条目清除的工具调用（按清除顺序，至多 doneToolsCap 个）：
+	// 帧与条目经不同通道到达，晚于 toolResult 条目的 start 不得重开槽位。
 	doneTools map[string]struct{}
 	doneOrder []string
 	subagents map[string]*subSlot // 子 agent id → 最新帧
@@ -231,11 +233,14 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		if h.ToolCallID == "" {
 			break
 		}
-		if _, done := l.doneTools[h.ToolCallID]; done {
-			break
-		}
 		t := l.tools[h.ToolCallID]
 		if t == nil {
+			if h.Type != "tool_execution_start" {
+				break
+			}
+			if _, done := l.doneTools[h.ToolCallID]; done {
+				break
+			}
 			t = &toolSlot{seq: l.seq}
 			l.tools[h.ToolCallID] = t
 		}
