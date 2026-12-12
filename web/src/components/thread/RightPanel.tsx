@@ -453,11 +453,13 @@ export function ThreadTabStrip({
 				'[role="tab"][aria-selected="true"]',
 			);
 			if (!el) return;
-			plate.style.transitionDuration = animate ? "" : "0ms";
-			plate.style.left = `${el.offsetLeft}px`;
-			plate.style.width = `${el.offsetWidth}px`;
-			plate.style.opacity = "1";
+			const left = el.offsetLeft;
+			const width = el.offsetWidth;
 			if (animate) el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+			plate.style.transitionDuration = animate ? "" : "0ms";
+			plate.style.translate = `${left}px`;
+			plate.style.width = `${width}px`;
+			plate.style.opacity = "1";
 		};
 		place(placed.current);
 		placed.current = true;
@@ -488,7 +490,7 @@ export function ThreadTabStrip({
 			<span
 				ref={plateRef}
 				aria-hidden
-				className="absolute top-1 left-0 h-7 rounded-full bg-hover opacity-0 shadow-xs ring-1 ring-border transition-[left,width] duration-200 ease-out"
+				className="absolute top-1 left-0 h-7 rounded-full bg-hover opacity-0 shadow-xs ring-1 ring-border transition-[translate,width] duration-200 ease-out"
 			/>
 			{tabs.map((id) => (
 				<button

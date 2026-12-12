@@ -12,6 +12,7 @@ import {
 	readSegments,
 	setMinScale,
 	settleViewport,
+	useBreakpoint,
 	useSafeTop,
 	useViewportSegments,
 } from "./viewport";
@@ -190,6 +191,30 @@ describe("settleViewport", () => {
 		expect(setup({ offsetTop: 0, focusedBottom: 480 })).not.toHaveBeenCalled();
 		expect(setup({ offsetTop: 200, scale: 2 })).not.toHaveBeenCalled();
 	});
+});
+
+it("多个断点订阅者随窗口跨档更新，最后卸载后再挂载不沿用旧宽度", () => {
+	window.innerWidth = 390;
+	const first = renderHook(useBreakpoint);
+	const second = renderHook(useBreakpoint);
+	expect(first.result.current).toBe("compact");
+	act(() => {
+		window.innerWidth = 600;
+		window.dispatchEvent(new Event("resize"));
+	});
+	expect(first.result.current).toBe("medium");
+	expect(second.result.current).toBe("medium");
+	first.unmount();
+	act(() => {
+		window.innerWidth = 840;
+		window.dispatchEvent(new Event("resize"));
+	});
+	expect(second.result.current).toBe("expanded");
+	second.unmount();
+	window.innerWidth = 599;
+	const next = renderHook(useBreakpoint);
+	expect(next.result.current).toBe("compact");
+	next.unmount();
 });
 
 describe("useViewportSegments", () => {

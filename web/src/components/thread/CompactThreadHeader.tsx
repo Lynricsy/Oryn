@@ -364,7 +364,7 @@ export function CompactThreadHeader({
 	// 原生页头的胶囊第二行：与上面的 meta / marks 一一对应
 	const nativeMeta: NativeSeg[] = [];
 	if (space) nativeMeta.push({ text: space.name, icon: { symbol: "target" } });
-	if (project) {
+	if (nativeOn && project) {
 		const colors = avatarHex(nameHue(project.name), dark);
 		const initial = { glyph: firstGrapheme(project.name), ...colors };
 		nativeMeta.push({
@@ -395,10 +395,11 @@ export function CompactThreadHeader({
 	if ((thread?.pulls?.length ?? 0) > 0)
 		nativeMarks.push({ symbol: "arrow.triangle.pull" });
 	const hueDot: NativeIcon | undefined =
-		hue !== undefined ? { dot: markHex(hue, dark) } : undefined;
-	const titleIcon: NativeIcon | undefined = card.icon
-		? (glyphTile(card.icon, titleMask, glyphHex(dark)) ?? hueDot)
-		: hueDot;
+		nativeOn && hue !== undefined ? { dot: markHex(hue, dark) } : undefined;
+	const titleIcon: NativeIcon | undefined =
+		nativeOn && card.icon
+			? (glyphTile(card.icon, titleMask, glyphHex(dark)) ?? hueDot)
+			: hueDot;
 
 	// 原生回传的 id 在本次渲染的菜单项里按路径找（渲染期更新）：不缓存旧闭包，上一个线程的回调不会被执行
 	const latestMenu = useRef({ quick, status, groups });
