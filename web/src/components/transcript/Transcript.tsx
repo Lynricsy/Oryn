@@ -137,6 +137,7 @@ const READ_TRAVEL = 24;
 const EARLIER_H = 44;
 /** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
 const OVERSCAN = 6;
+const ESTIMATED_ROW_HEIGHT = 96;
 /** 定位条目后描边的时长与寻找工具卡的最多帧数。 */
 const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
@@ -1086,14 +1087,16 @@ export const Transcript = memo(function Transcript({
 	// 切回有缓存的线程时，虚拟列表初始高度为零会把整屏 Markdown 留到布局阶段同步挂载。
 	// 用视口高度预排最后一屏，让 React 在导航期间可中断地渲染；提交时由实际容器尺寸校正。
 	// 已有翻页窗口时，挂载后可能马上恢复历史阅读位置，沿用实测范围和两侧预加载。
-	const [initialRect] = useState(() =>
-		rows.length && !startAtTop && !rewind && !hasEarlier
-			? { width: 0, height: window.innerHeight }
-			: undefined,
-	);
-	// 短线程整组都在预加载范围内，不拆帧；长线程初次测高时多留一行，覆盖末尾 footer 占位。
+	// 估算整列都在首屏和预加载区内时无需拆帧。保留实测路径，避免折叠行初测
+	// 高度为零时，起点二分查找落在同坐标的中间行，漏掉前面的消息。
+	const [initialRect] = useState(() => {
+		if (!rows.length || startAtTop || rewind || hasEarlier) return;
+		const height = window.innerHeight;
+		if (count <= Math.ceil(height / ESTIMATED_ROW_HEIGHT) + OVERSCAN) return;
+		return { width: 0, height };
+	});
 	const [overscanDone, setOverscanDone] = useState(
-		rows.length > 0 && (!initialRect || rows.length <= OVERSCAN),
+		rows.length > 0 && !initialRect,
 	);
 	const deferOverscan =
 		rows.length > 0 && !overscanDone && !startAtTop && !rewind;
@@ -1106,7 +1109,7 @@ export const Transcript = memo(function Transcript({
 		count,
 		...(initialRect && { initialRect }),
 		getScrollElement: () => scrollRef.current,
-		estimateSize: () => 96,
+		estimateSize: () => ESTIMATED_ROW_HEIGHT,
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
