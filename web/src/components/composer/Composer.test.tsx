@@ -6,7 +6,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Thread } from "../../api/client";
@@ -20,7 +20,11 @@ import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import { ThreadPage } from "../../pages/ThreadPage";
-import { resetComposerDrafts } from "../../state/composer-drafts";
+import {
+	insertIntoComposer,
+	patchComposerDraft,
+	resetComposerDrafts,
+} from "../../state/composer-drafts";
 import {
 	getThreadStore,
 	indexStore,
@@ -412,6 +416,24 @@ describe("Composer", () => {
 			remount();
 			expect(box().value).toBe("head tail");
 		});
+
+		it("挂载前就排好的 insert（分享进来后跳到线程页）在 StrictMode 下只接一次", () => {
+			patchComposerDraft(A, { text: "draft" });
+			insertIntoComposer(A, "shared text");
+			const client = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			render(
+				<StrictMode>
+					<QueryClientProvider client={client}>
+						<MemoryRouter>
+							<Composer threadId={A} />
+						</MemoryRouter>
+					</QueryClientProvider>
+				</StrictMode>,
+			);
+			expect(box().value).toBe("draft\n\nshared text");
+		});
 	});
 });
 
@@ -576,7 +598,7 @@ describe("已随消息发出的附件不因移除草稿条目而删除（WC1-01�
 	});
 });
 
-describe("全局助手对话的附件（M13 4.2）", () => {
+describe("全局助手与 Space 对话的附件（M13 4.2、M52）", () => {
 	const K = "T-0193a1b2-0000-7000-8000-0000000000e3";
 	const S = "T-0193a1b2-0000-7000-8000-0000000000e4";
 	const th = (id: string, kind: Thread["kind"]): Thread => ({
@@ -639,9 +661,36 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 		expect(frame).not.toHaveProperty("orynAttachments");
 	});
 
-	it("Space 聊天（协调对话）仍然没有附件入口", () => {
+	it("Space 协调对话（M52）也有附件入口：文件传进助手文件库，发送带 orynFiles", async () => {
+		uploadLib.mockResolvedValue({
+			id: "afl_s",
+			name: "spec.pdf",
+			mime: "application/pdf",
+			size: 1,
+			sha256: "0".repeat(64),
+			scope: "conversation",
+			source: "upload",
+			createdAt: 1,
+		});
 		wrap(<Composer threadId={S} coordinator />);
-		expect(screen.queryByTestId("attach-file-input")).toBeNull();
+		const file = new File(["x"], "spec.pdf", { type: "application/pdf" });
+		type("按这个排期");
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [file] },
+			});
+		});
+		expect(uploadLib).toHaveBeenCalledWith(
+			file,
+			expect.objectContaining({ threadId: S }),
+		);
+		expect(upload).not.toHaveBeenCalled();
+		await act(async () => {
+			enter();
+		});
+		const [frame] = framesOf("prompt");
+		expect(frame).toMatchObject({ orynFiles: ["afl_s"] });
+		expect(frame).not.toHaveProperty("orynAttachments");
 	});
 
 	it("附件菜单「当作演示学成技能」：视频进助手文件库，草稿接上固定提示，不自动发送（M47）", async () => {

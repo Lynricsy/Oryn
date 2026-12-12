@@ -162,7 +162,6 @@ import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import type { RpcAvailableSlashCommand } from "../omp/types";
 import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
-import { shareIntakeStore, useShareIntake } from "../state/share-intake";
 import {
 	uiStore,
 	useSidebarShown,
@@ -466,23 +465,9 @@ export function HomePage(): ReactNode {
 		ref.current?.focus();
 	}, []);
 
-	// 系统分享进来的内容（M7 计划 4.6）：先取走（StrictMode 重跑 effect 时不会重复预填），
-	// 文字追加进提示词、已上传的附件加入条目，导入失败的文件给出提示
-	const pendingShare = useShareIntake((s) => s.pending);
-	const addUploaded = att.addUploaded;
-	useEffect(() => {
-		if (!pendingShare) return;
-		const share = shareIntakeStore.getState().take();
-		if (!share) return;
-		const text = share.text;
-		if (text) setPrompt((p) => (p ? `${p}\n${text}` : text));
-		addUploaded(share.attachments);
-		if (share.failed.length > 0)
-			setError(t("mobile.shareFailed", { count: share.failed.length }));
-	}, [pendingShare, addUploaded, t]);
-
-	// 别处交给首屏的提示（Artifacts 空态磁贴、把评论发给新线程）：取走后写进输入框（与项目）并聚焦
+	// 别处交给首屏的提示（Artifacts 空态磁贴、把评论发给新线程、系统分享选了「新线程」）：取走后写进输入框（与项目）并聚焦
 	const homeSeed = useUi((s) => s.homeSeed);
+	const addUploaded = att.addUploaded;
 	useEffect(() => {
 		if (!homeSeed) return;
 		const seed = uiStore.getState().takeHomeSeed();
@@ -505,15 +490,18 @@ export function HomePage(): ReactNode {
 				...(seed.executor.app ? { app: seed.executor.app } : {}),
 			});
 			setRunnerPick(null);
-			setPicked({ kind: "role", role: "default" });
 		}
+		// 系统分享进来的附件是线程附件：对象同样切回工作线程
+		if (seed.executor || seed.attachments)
+			setPicked({ kind: "role", role: "default" });
+		if (seed.attachments) addUploaded({ attachments: seed.attachments });
 		requestAnimationFrame(() => {
 			const el = ref.current;
 			if (!el) return;
 			el.focus();
 			el.setSelectionRange(seed.text.length, seed.text.length);
 		});
-	}, [homeSeed]);
+	}, [homeSeed, addUploaded]);
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {

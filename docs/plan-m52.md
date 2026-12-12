@@ -630,3 +630,16 @@ responses:
   - 浏览器（mock）：线程页头、行菜单、artifact「分享副本…」三种格式、表格「分享为图片」、写作块「分享文字」、图片右键、文件树「分享…」都走到自绘菜单；保存得到对应文件，邮件链接带标题与正文。
   - Android：`android-smoke` 调起系统选择器（`host_share_sheet`），PR #34 的 CI 移动端全部通过。
   - CI 里遇到的与本里程碑无关的失败：`go` 的 `internal/browserproxy` `TestServeStream`（连开三条隧道时前面的关闭异步释放，CI 上第三条撞上每 orb 2 条的额度，偶发）；`android (foss)` 安装 NDK 时压缩包损坏；`ios-sim (push)` 新模拟器上没弹系统授权框。后两项重跑通过。
+
+### S2（2026-12-11）
+
+- 分支 `feat/m52-s2`（PR #35，叠在 #34 上）。
+- 偏离计划：桌面壳的分享进来在 S4，S2 期间页面的 `host.intake` 只给移动壳（桌面的权限表里还没有 `host_share_import` 等命令）。
+- 验收中发现并修复：
+  - 分享选了已有线程后跳到线程页，输入区挂载时插入文字已在草稿里，StrictMode 或同一线程的另一个输入区会再接一遍：改为只认 store 里还没被取走的那份 `insert`（`Composer.test.tsx` 有回归用例）。
+  - 壳下发分享前一律先要连接，调试构建的端到端打开（不配对）收不到分享：新形状只发元数据，不再需要连接；旧形状没有连接时在取出之前返回，分享留在待下发里（`mobile_logic.rs` 单测）。
+  - CI 的 Android 模拟器是 WebView 113，没有 `URL.canParse`（Chrome 120+）；mock 拦下每张图片都调它，带图片的线程页直接进错误边界。冒烟 4d 第一次进到线程页才暴露（main 上 11 月起就有）；mock 改成 `try new URL`。用 Chrome 113 复现并验证。生产代码 `NotificationsSettings.tsx` 也用 `URL.canParse`，真机 WebView 会自动更新，未改。
+- 验收：
+  - Android：`android-smoke` 4a–4d 全过（INTAKE 动态快捷方式、SEND 文本出选择页、PROCESS_TEXT `source = text`、直达快捷方式不出选择页并预填）；`m7-accept.ts` 同步为 A26。
+  - 浏览器（mock，假移动壳）：四类落点各预填一次。新线程（首页输入框）、工作线程（附件池、文件卡片、导入失败的逐个列出）、全局助手（主线、文件库池）、Space（协调对话、文件库池）；Space 输入框经回形针上传文件并发出，消息带附件。
+  - iOS：S2 不含 iOS 入口（扩展在 S3）。x86Sim 上装 S2 与 S1 的 `ios-sim-build`，带 `ORYN_E2E_URL` 打开 mock 首页，截图正常（`~/orb-backup/m52/x86sim-s2-mock-home.png`）；空闲时 WebContent 的 CPU 各采样三次（转译运行），S2 为 30–57%、S1 为 33–47%，区间重叠。CI 上 #35 的 `ios-sim` 截图超时（e2e、header、push 轮流出现）重跑后通过，根因未证实；同日 main 上另有 `ios-sim (duo)` 折叠往返与 `ios-sim (push)` 推送探针失败，症状不同。

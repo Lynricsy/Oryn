@@ -97,6 +97,7 @@ import {
 } from "./fixtures";
 import { MockGate } from "./gate";
 import { MockGitHub } from "./github";
+import { intakeTargets } from "./intake";
 import { MockLibrary } from "./library";
 import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
@@ -2200,7 +2201,13 @@ export class MockServer {
 				return new Response(null, { status: 204 });
 			}
 			const b = (await body()) as Schemas["ProjectWebhookInput"];
-			const u = URL.canParse(b.url) ? new URL(b.url) : null;
+			// 不用 URL.canParse（Chrome 120+）：mock 也跑在 CI 的 Android 模拟器（WebView 113）里
+			let u: URL | null = null;
+			try {
+				u = new URL(b.url);
+			} catch {
+				// 不是合法地址：下面按 null 拒收
+			}
 			if (
 				!u ||
 				(u.protocol !== "http:" && u.protocol !== "https:") ||
@@ -3691,6 +3698,17 @@ export class MockServer {
 		// 同 orynd.yaml 的 attachments.max_mb 缺省值（1 GiB）
 		const maxBytes = 1024 * 1024 * 1024;
 		if (p === "attachments/limits" && m === "GET") return json({ maxBytes });
+		if (p === "intake/targets" && m === "GET")
+			return json(
+				intakeTargets({
+					threads: this.threads.values(),
+					bots: this.bots.activeBots(),
+					botName: (id) => this.bots.name(id),
+					spaces: this.automation.spaces,
+					projects: this.projects,
+					attachmentBytes: maxBytes,
+				}),
+			);
 		if (p === "attachments" && m === "POST") {
 			const data = await req.blob();
 			if (data.size > maxBytes)

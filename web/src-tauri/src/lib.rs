@@ -212,6 +212,10 @@ pub fn run() {
             #[cfg(mobile)]
             mobile::host_share_ack,
             #[cfg(mobile)]
+            mobile::host_share_import,
+            #[cfg(mobile)]
+            mobile::host_intake_targets_set,
+            #[cfg(mobile)]
             mobile::host_set_chrome,
             #[cfg(mobile)]
             mobile::host_open_notification_settings,

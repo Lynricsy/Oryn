@@ -1687,6 +1687,22 @@ scenario("A14", async () => {
 	check(!chips, "没有新增附件");
 });
 
+const PICKER = '[data-testid="intake-picker"]';
+
+/** 选择页里点「新线程」（落点行的无障碍名以标题开头，后接说明）。 */
+async function pickNewThread(p: Page) {
+	await p.waitForSelector(PICKER, { timeout: 15_000 });
+	await p
+		.locator(PICKER)
+		.getByRole("button", { name: /^(新线程|New thread)/ })
+		.first()
+		.click();
+}
+
+/**
+ * 分享进来（M52 S2，页面 bridge ≥ 15）：壳先发元数据（`share.delivered{shape: meta}`），页面出选择页；
+ * 选「新线程」后按附件池导入（`share.import`），预填首页输入框，最后 `share.ack` 删暂存。
+ */
 scenario("A15", async () => {
 	await ensurePaired();
 	launch();
@@ -1697,8 +1713,14 @@ scenario("A15", async () => {
 	);
 	await ev("share.received", {
 		after,
-		where: (e) => e.text === true && e.files === 0,
+		where: (e) =>
+			e.source === "share" && e.text === true && e.files === 0 && !e.target,
 	});
+	let delivered = await ev("share.delivered", {
+		after,
+		where: (e) => e.shape === "meta",
+	});
+	await pickNewThread(p);
 	await waitFor("DOM 路径 /", async () => (await domPath()) === "/", 15_000);
 	await waitFor(
 		"输入框含分享文本",
@@ -1708,6 +1730,7 @@ scenario("A15", async () => {
 			),
 		10_000,
 	);
+	await ev("share.ack", { after, where: (e) => e.id === delivered.id });
 	await p.fill("textarea", "");
 
 	const img = `m7-${RUN}.png`;
@@ -1737,9 +1760,26 @@ scenario("A15", async () => {
 	must(
 		`${q(ADB)} -s ${SERIAL} shell ${asShell}am start -a android.intent.action.SEND -t image/png -d ${uri} --eu android.intent.extra.STREAM ${uri} --grant-read-uri-permission -n ${ACTIVITY}`,
 	);
-	await ev("share.uploaded", {
+	await ev("share.received", {
 		after,
-		where: (e) => e.count === 1,
+		where: (e) => e.source === "share" && e.files === 1,
+	});
+	delivered = await ev("share.delivered", {
+		after,
+		where: (e) => e.shape === "meta",
+	});
+	// 元数据先到：选定落点之前什么也没上传
+	const attPicked =
+		sql<{ n: number }>("select count(*) n from attachments")[0]?.n ?? 0;
+	check(attPicked === attBefore, `选定落点前 attachments 表 ${attPicked}`);
+	await pickNewThread(p);
+	await ev("share.import", {
+		after,
+		where: (e) =>
+			e.id === delivered.id &&
+			e.pool === "attachments" &&
+			e.ok === 1 &&
+			e.failed === 0,
 		timeoutMs: 30_000,
 	});
 	await waitFor(
@@ -1753,12 +1793,165 @@ scenario("A15", async () => {
 		attAfter === attBefore + 1,
 		`attachments 表 ${attBefore} → ${attAfter}`,
 	);
-	await ev("share.delivered", { after });
+	await ev("share.ack", { after, where: (e) => e.id === delivered.id });
 	await waitFor(
 		"分享缓存已清空",
 		() => !runAs("ls cache/share 2>/dev/null").stdout,
 		10_000,
 	);
+	await p.fill("textarea", "");
+});
+
+/** 本包带 INTAKE 类别的动态快捷方式 id（`dumpsys shortcut` 的 ShortcutInfo 跨多行：id 与 flags 在首行，categories 在后面）。 */
+function intakeShortcuts(): string[] {
+	const ids: string[] = [];
+	let inPkg = false;
+	let id = "";
+	let dyn = false;
+	for (const line of ash("dumpsys shortcut").stdout.split("\n")) {
+		const pkg = line.match(/^\s*Package: (\S+)/);
+		if (pkg) {
+			inPkg = pkg[1] === PKG;
+			id = "";
+			continue;
+		}
+		if (!inPkg) continue;
+		const si = line.match(
+			/ShortcutInfo \{id=([^,]+), flags=0x[0-9a-f]+ \[(\w*)\]/,
+		);
+		if (si) {
+			id = si[1] ?? "";
+			dyn = (si[2] ?? "").includes("Dyn");
+		}
+		if (id && dyn && line.includes(`${PKG}.category.INTAKE`)) {
+			ids.push(id);
+			id = "";
+		}
+	}
+	return ids;
+}
+
+/** Escape 关掉选择页（Dialog 的 onClose，即「取消」），等它消失与壳的 ack。 */
+async function cancelPicker(p: Page, id: unknown) {
+	const after = mark();
+	await p.evaluate(() =>
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+	);
+	await waitFor(
+		"选择页关闭",
+		() => p.evaluate((s) => !document.querySelector(s), PICKER),
+		10_000,
+	);
+	await ev("share.ack", { after, where: (e) => e.id === id });
+}
+
+/**
+ * M52 S2 选中文字菜单与直达分享目标（与 CI 的 web/src-tauri/ci/android-smoke.sh 第 4 步相同）：
+ * 页面同步落点后壳发布 INTAKE 类别的动态快捷方式（`intake.targets`）；PROCESS_TEXT → `share.received{source: text}` 与选择页；
+ * SEND 带 `android.intent.extra.shortcut.ID` → 不出选择页，进入该工作线程并预填，`share.ack`。
+ */
+scenario("A26", async () => {
+	await ensurePaired();
+	await ensureThread();
+	const opened = mark();
+	killApp();
+	launch();
+	const p = await page();
+	await ev("intake.targets", {
+		after: opened,
+		where: (e) => typeof e.published === "number" && e.published >= 1,
+		timeoutMs: 30_000,
+	});
+	const shortcuts = await waitFor(
+		"INTAKE 类别的动态快捷方式",
+		() => {
+			const ids = intakeShortcuts();
+			return ids.length > 0 ? ids : undefined;
+		},
+		10_000,
+	);
+	note(`INTAKE 快捷方式 ${shortcuts.join(" ")}`);
+
+	let after = mark();
+	must(
+		`${q(ADB)} -s ${SERIAL} shell am start -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT m7-text -n ${ACTIVITY}`,
+	);
+	await ev("share.received", {
+		after,
+		where: (e) => e.source === "text" && e.text === true,
+	});
+	let delivered = await ev("share.delivered", {
+		after,
+		where: (e) => e.shape === "meta",
+	});
+	await p.waitForSelector(PICKER, { timeout: 15_000 });
+	await cancelPicker(p, delivered.id);
+
+	// 快捷方式 id 是「oryn-」加线程 id 末 12 位（Notifier 的规则），对回落点列表里的工作线程
+	const threads = await p.evaluate(async () => {
+		const r = await fetch("/api/v1/intake/targets");
+		const j = (await r.json()) as {
+			targets: { kind: string; threadId?: string }[];
+		};
+		return j.targets
+			.filter((t) => t.kind === "thread" && t.threadId)
+			.map((t) => t.threadId as string);
+	});
+	let sid = "";
+	let thread = "";
+	for (const s of shortcuts) {
+		if (!s.startsWith("oryn-") || s === "oryn-assistant") continue;
+		const hit = threads.find((t) => t.endsWith(s.slice("oryn-".length)));
+		if (hit) {
+			sid = s;
+			thread = hit;
+			break;
+		}
+	}
+	check(
+		sid !== "",
+		`快捷方式 ${sid || "（无）"} → 线程 ${thread || "（无）"}（落点里的工作线程 ${threads.join(" ")}）`,
+	);
+	after = mark();
+	must(
+		`${q(ADB)} -s ${SERIAL} shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT m7-direct --es android.intent.extra.shortcut.ID ${sid} -n ${ACTIVITY}`,
+	);
+	await ev("share.received", {
+		after,
+		where: (e) => e.source === "share" && e.target === true,
+	});
+	delivered = await ev("share.delivered", {
+		after,
+		where: (e) => e.shape === "meta",
+	});
+	const path = `/t/${thread}`;
+	await waitFor(
+		`DOM 路径 ${path}（途中不出选择页）`,
+		async () => {
+			const [at, picker] = await p.evaluate(
+				(s) => [location.pathname, !!document.querySelector(s)] as const,
+				PICKER,
+			);
+			if (picker) throw new Error("直达分享出现了选择页");
+			return at === path;
+		},
+		20_000,
+	);
+	await waitFor(
+		"线程输入框预填了分享的文字",
+		() =>
+			p.evaluate(() =>
+				[...document.querySelectorAll("textarea")].some((t) =>
+					t.value.includes("m7-direct"),
+				),
+			),
+		15_000,
+	);
+	check(
+		!(await p.evaluate((s) => !!document.querySelector(s), PICKER)),
+		"没有选择页",
+	);
+	await ev("share.ack", { after, where: (e) => e.id === delivered.id });
 	await p.fill("textarea", "");
 });
 

@@ -2856,6 +2856,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
+         * @description 顺序：全局助手 → 最近 8 条未归档的工作线程（主人最后一次发话时间降序，没有发过话的按更新时间）→ 未归档的 Bot → 未归档的 Space。
+         *     「新线程」不在列表里，客户端固定放在第一项，池是 `attachments`。
+         *     不创建主线：全局助手或 Bot 的主线还没有时省略 `threadId`，客户端选中后再调 `getAssistantMain` / `getBotMain`。
+         *     `projects` 是未归档的项目，供「新线程」选择。
+         */
+        get: operations["listIntakeTargets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/attachments/{id}": {
         parameters: {
             query?: never;
@@ -16990,6 +17013,49 @@ export interface components {
             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
             avatar?: components["schemas"]["NotificationAvatar"];
         };
+        IntakeTargets: {
+            /** @description 已按展示顺序排好 */
+            targets: components["schemas"]["IntakeTarget"][];
+            projects: components["schemas"]["IntakeProject"][];
+            limits: components["schemas"]["IntakeLimits"];
+        };
+        IntakeTarget: {
+            /**
+             * @description `thread` = 工作线程；`assistant` = 全局助手主线；`bot` = 专职 Bot 的主线；`space` = Space 的协调对话
+             * @enum {string}
+             */
+            kind: "thread" | "assistant" | "bot" | "space";
+            /** @description 落点线程；全局助手或 Bot 的主线还没创建时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            botId?: components["schemas"]["BotId"];
+            spaceId?: components["schemas"]["SpaceId"];
+            /** @description 已去掉标题卡前缀；未命名的工作线程为空串（客户端显示本地化的占位）。全局助手与 Bot 是 Bot 的名字，Space 是 Space 名 */
+            title: string;
+            avatar: components["schemas"]["NotificationAvatar"];
+            /**
+             * @description 文件上传到哪个池：工作线程是附件（`orynAttachments`），全局助手、Bot、Space 是助手文件库（`orynFiles`）
+             * @enum {string}
+             */
+            pool: "attachments" | "library";
+        };
+        IntakeProject: {
+            id: components["schemas"]["ProjectId"];
+            name: string;
+        };
+        IntakeLimits: {
+            /**
+             * Format: int64
+             * @description 附件池单文件上限（同 `getAttachmentLimits`）
+             */
+            attachmentBytes: number;
+            /**
+             * Format: int64
+             * @description 助手文件库单文件上限
+             */
+            libraryBytes: number;
+            /** @description 一次分享至多几个文件（20） */
+            maxFiles: number;
+        };
         NotificationAvatar: {
             /**
              * @description `thread` = 普通线程图标；`assistant` = 全局助手头像（含主线动态与助手线程）；`system` = 系统默认
@@ -23735,6 +23801,27 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listIntakeTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 落点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeTargets"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteAttachment: {
         parameters: {
             query?: never;
@@ -28356,7 +28443,7 @@ export interface operations {
     listAssistantFiles: {
         parameters: {
             query?: {
-                /** @description 只看该助手对话可见的文件（它自己的 + 库内共享的） */
+                /** @description 只看该对话（助手对话或 Space 的协调对话）可见的文件（它自己的 + 库内共享的） */
                 threadId?: components["schemas"]["ThreadId"];
                 scope?: components["schemas"]["AssistantFileScope"];
             };
@@ -28383,7 +28470,7 @@ export interface operations {
             query: {
                 /** @description 原始文件名（服务端净化后 ≤200 字节） */
                 name: string;
-                /** @description 所属助手对话；缺省 = 随 `createAssistantConversation` 的 `files` 绑定 */
+                /** @description 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定 */
                 threadId?: components["schemas"]["ThreadId"];
             };
             header?: never;

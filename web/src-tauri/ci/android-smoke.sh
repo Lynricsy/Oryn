@@ -17,6 +17,14 @@
 #      等 `e2e.open{ok}` 与 `web.ready`。
 #   3. 分享出去（M52 S1）：页面里调 `host_share_sheet` → 事件 `share_sheet.shown` 与 `share_sheet.result{shared}`，
 #      前台 Activity 是系统选择器（ChooserActivity，包名 android 或 com.android.intentresolver）；按返回键回到 Oryn。
+#   4. 分享进来（M52 S2，事件名见 docs/protocol.md「M52：系统分享」）：
+#      a. 页面启动时同步落点（host_intake_targets_set）→ 事件 `intake.targets{published ≥ 1}`，
+#         `dumpsys shortcut` 里本包有 INTAKE 类别（com.lynricsy.oryn.category.INTAKE）的动态快捷方式；
+#      b. `am start -a SEND -t text/plain --es android.intent.extra.TEXT …` → `share.received{source: share}`、
+#         `share.delivered{shape: meta}`，DOM 出现 `[data-testid=intake-picker]`；Escape 取消 → 选择页消失、`share.ack{id}`；
+#      c. `am start -a PROCESS_TEXT --es android.intent.extra.PROCESS_TEXT …` → `share.received{source: text}`，同样出选择页后取消；
+#      d. SEND 带 `--es android.intent.extra.shortcut.ID <a 里的一个工作线程快捷方式>` → `share.received{target: true}`，
+#         不出选择页，`location.pathname` 进 `/t/<该线程>`，输入框预填分享的文字，`share.ack{id}`。
 set -euo pipefail
 
 apk=${1:?用法：android-smoke.sh <apk> <mock Web UI 目录>}
@@ -55,12 +63,13 @@ fail() {
 
 # wait_event <事件名> <jq 条件> <秒> [起始行]：等到起始行之后出现满足条件的事件，打印它；超时失败
 wait_event() {
-  local name=$1 cond=$2 secs=$3 after=${4:-0} hit
+  local name=$1 cond=$2 secs=$3 after=${4:-0} hit i
   for ((i = 0; i < secs; i++)); do
     hit=$(events | tail -n +"$((after + 1))" |
       jq -cR --arg n "$name" "fromjson? | select(.event == \$n and ($cond))" | sed -n 1p)
     if [[ -n $hit ]]; then
       echo "  事件 $hit"
+      EV=$hit
       return 0
     fi
     sleep 1
@@ -154,10 +163,10 @@ adb reverse "tcp:$PORT" "tcp:$PORT"
 
 adb shell am force-stop "$PKG"
 write_cache e2e-url "$ORIGIN/"
-after=$(mark)
+opened=$(mark)
 adb shell am start -W -n "$ACT"
-wait_event e2e.open '.ok == true' 60 "$after"
-wait_event web.ready 'true' 60 "$after"
+wait_event e2e.open '.ok == true' 60 "$opened"
+wait_event web.ready 'true' 60 "$opened"
 until_cdp "是 $ORIGIN 且有宿主桥" \
   "location.origin === '$ORIGIN' && typeof window.__TAURI__?.core?.invoke === 'function'" 30
 
@@ -177,6 +186,96 @@ wait_event share_sheet.result '.result == "shared"' 15 "$after"
 adb shell input keyevent KEYCODE_BACK
 until_fg " Oryn" "^$PKG/" 15
 echo "  invoke 结果 $(cdp 'window.__smokeShare' 2>&1 || true)"
+
+# ---------------------------------------------------------------- 4. 分享进来（S2）
+
+# 本包带 INTAKE 类别的动态快捷方式 id（dumpsys 的 ShortcutInfo 跨多行：id 与 flags 在首行，categories 在后面的行）
+intake_shortcuts() {
+  { adb shell dumpsys shortcut | tr -d '\r' |
+    awk -v pkg="$PKG" -v cat="$PKG.category.INTAKE" '
+      $1 == "Package:" { inpkg = ($2 == pkg); id = "" }
+      inpkg && match($0, /ShortcutInfo \{id=[^,]+/) {
+        id = substr($0, RSTART + 17, RLENGTH - 17)
+        dyn = ($0 ~ /flags=0x[0-9a-f]+ \[[A-Za-z]*Dyn/)
+      }
+      inpkg && id != "" && dyn && index($0, cat) { print id; id = "" }
+    '; } || true
+}
+
+# 关掉选择页（Escape 走 Dialog 的 onClose，即「取消」）：选择页消失，壳收到 ack 删暂存
+cancel_picker() {
+  local id=$1 since
+  since=$(mark)
+  cdp "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })), true" >/dev/null ||
+    fail "页面里发 Escape 失败"
+  until_cdp "选择页已关闭" "!document.querySelector('[data-testid=intake-picker]')" 10
+  wait_event share.ack ".id == \"$id\"" 15 "$since"
+}
+
+PICKER="!!document.querySelector('[data-testid=intake-picker]')"
+
+echo "== 4a. 落点同步与直达分享目标"
+wait_event intake.targets '.published >= 1' 60 "$opened"
+mapfile -t shortcuts < <(intake_shortcuts)
+[[ ${#shortcuts[@]} -gt 0 ]] || { adb shell dumpsys shortcut | tr -d '\r' | sed -n "/Package: $PKG/,/Package: /p"; fail "dumpsys shortcut 里没有 INTAKE 类别的动态快捷方式"; }
+echo "  INTAKE 快捷方式 ${shortcuts[*]}"
+
+echo "== 4b. ACTION_SEND 文本 → 选择页"
+after=$(mark)
+adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT hi -n "$ACT" >/dev/null
+wait_event share.received '.source == "share" and .text == true and .files == 0 and .target == false' 20 "$after"
+wait_event share.delivered '.shape == "meta"' 20 "$after"
+share_id=$(jq -r .id <<<"$EV")
+until_cdp "出现选择页" "$PICKER" 20
+cancel_picker "$share_id"
+
+echo "== 4c. ACTION_PROCESS_TEXT（选中文字菜单）"
+after=$(mark)
+adb shell am start -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT hello -n "$ACT" >/dev/null
+wait_event share.received '.source == "text" and .text == true' 20 "$after"
+wait_event share.delivered '.shape == "meta"' 20 "$after"
+share_id=$(jq -r .id <<<"$EV")
+until_cdp "出现选择页" "$PICKER" 20
+cancel_picker "$share_id"
+
+echo "== 4d. 直达快捷方式 → 不出选择页、进入该线程并预填"
+# 快捷方式 id 是「oryn-」加线程 id 末 12 位（Notifier 的规则），对回页面落点列表里的工作线程
+threads=$(cdp "fetch('/api/v1/intake/targets').then((r) => r.json())
+  .then((j) => j.targets.filter((t) => t.kind === 'thread' && t.threadId).map((t) => t.threadId))") ||
+  fail "页面里取不到 intake/targets"
+sid='' thread=''
+for s in "${shortcuts[@]}"; do
+  [[ $s == oryn-* && $s != oryn-assistant ]] || continue
+  thread=$(jq -r --arg x "${s#oryn-}" '[.[] | select(endswith($x))][0] // empty' <<<"$threads")
+  if [[ -n $thread ]]; then
+    sid=$s
+    break
+  fi
+done
+[[ -n $sid ]] || fail "INTAKE 快捷方式（${shortcuts[*]}）对不上落点列表里的工作线程（$threads）"
+echo "  快捷方式 $sid → 线程 $thread"
+after=$(mark)
+adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT direct-share \
+  --es android.intent.extra.shortcut.ID "$sid" -n "$ACT" >/dev/null
+wait_event share.received '.source == "share" and .target == true' 20 "$after"
+wait_event share.delivered '.shape == "meta"' 20 "$after"
+share_id=$(jq -r .id <<<"$EV")
+arrived=
+for _ in $(seq 1 20); do
+  state=$(cdp "[location.pathname, $PICKER]" 2>/dev/null) || state='[]'
+  [[ $(jq -r '.[1] // false' <<<"$state") == false ]] || fail "直达分享出现了选择页"
+  if [[ $(jq -r '.[0] // ""' <<<"$state") == "/t/$thread" ]]; then
+    arrived=1
+    break
+  fi
+  sleep 1
+done
+[[ -n $arrived ]] || fail "20 秒内没有进入 /t/$thread（最后 $state）"
+echo "  页面进入 /t/$thread"
+until_cdp "输入框预填了分享的文字" \
+  "[...document.querySelectorAll('textarea')].some((t) => t.value.includes('direct-share'))" 15
+until_cdp "仍没有选择页" "!($PICKER)" 5
+wait_event share.ack ".id == \"$share_id\"" 20 "$after"
 
 echo "android smoke ok"
 events

@@ -36,8 +36,10 @@ pub const MAIN: &str = "main";
 /// 11 = 桌面端开放 `host_open_external`，全平台统一外链打开，
 /// 12 = 桌面端开机自启与启动时隐藏：settings 带 autostart / startHidden，host_info 带 autostartError，
 /// 13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件（iOS 27.1+），
-/// 14 = 系统分享面板 `host_share_stage` / `host_share_sheet`（全平台注册；Linux 报 `unsupported`））。
-pub const BRIDGE: u32 = 14;
+/// 14 = 系统分享面板 `host_share_stage` / `host_share_sheet`（全平台注册；Linux 报 `unsupported`），
+/// 15 = 分享进来先发元数据、按池导入（`host_share_import`）、落点同步（`host_intake_targets_set`），
+/// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状））。
+pub const BRIDGE: u32 = 15;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;
@@ -893,7 +895,7 @@ pub async fn host_ready(
     // 移动端：页面在前台才会调用；另清掉返回栈、同步推送订阅、下发分享
     #[cfg(mobile)]
     let visible = {
-        crate::mobile::host_ready(&app, d.inner().clone());
+        crate::mobile::host_ready(&app, d.inner().clone(), bridge);
         true
     };
     Ok(HostReady {

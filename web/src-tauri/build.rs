@@ -30,6 +30,9 @@ fn main() {
             "host_push_disable",
             "host_open_external",
             "host_share_ack",
+            // 分享进来（M52 S2）：按池导入与落点同步，移动端先开放
+            "host_share_import",
+            "host_intake_targets_set",
             "host_set_chrome",
             "host_open_notification_settings",
             "host_sync_assistant_avatar",

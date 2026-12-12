@@ -10,10 +10,12 @@ use serde_json::json;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_oryn_mobile::{HeaderMenuCmd, HeaderShow, HeaderSpec, RailSpec, TabBarSpec};
 
-use crate::api::HttpApi;
+use crate::api::{HttpApi, Pool};
 use crate::eventlog;
 use crate::host::{self, Desktop};
-use crate::mobile_logic::{self, MobileCore, MobileInfo, Platform, Transport};
+use crate::mobile_logic::{
+    self, IntakeTarget, MobileCore, MobileInfo, Platform, ShareImport, Transport,
+};
 use crate::secrets::TokenStore;
 use crate::session::Connection;
 #[cfg(target_os = "android")]
@@ -102,18 +104,21 @@ fn retry_push(app: &AppHandle) {
     });
 }
 
-/// 已进入应用时上传并下发待处理的分享。
+/// 已进入应用时下发待处理的分享（新形状只发元数据、不需要连接；旧形状要先上传，没有连接时留着）。
 async fn deliver_share(app: &AppHandle, d: &Desktop, m: &MobileRt) {
     if !m.core.has_incoming_share() {
         return;
     }
-    let Some(conn) = connection(d).await else {
-        return;
-    };
-    deliver_share_with_conn(app, d, m, &conn).await;
+    let conn = connection(d).await;
+    deliver_share_with_conn(app, d, m, conn.as_ref()).await;
 }
 
-async fn deliver_share_with_conn(app: &AppHandle, d: &Desktop, m: &MobileRt, conn: &Connection) {
+async fn deliver_share_with_conn(
+    app: &AppHandle,
+    d: &Desktop,
+    m: &MobileRt,
+    conn: Option<&Connection>,
+) {
     if !m.core.has_incoming_share() {
         return;
     }
@@ -123,8 +128,8 @@ async fn deliver_share_with_conn(app: &AppHandle, d: &Desktop, m: &MobileRt, con
 }
 
 /// `host_ready` 的移动端部分：清返回栈（返回键不会退回连接页）、配对后自动启用一次推送或强制登记一次订阅、
-/// 重发 / 继续分享。
-pub fn host_ready(app: &AppHandle, d: Arc<Desktop>) {
+/// 按页面的 bridge 重发 / 继续分享。
+pub fn host_ready(app: &AppHandle, d: Arc<Desktop>, bridge: u32) {
     // 页面加载完重发最近一次的竖栏几何：探针只在几何变了时上报，新页面错过了启动时那一次
     #[cfg(target_os = "ios")]
     if let Some(rail) = ios::rail() {
@@ -135,7 +140,7 @@ pub fn host_ready(app: &AppHandle, d: Arc<Desktop>) {
     if let Err(e) = m.core.native().0.clear_history() {
         eventlog::log("history.error", json!({"error": e.to_string()}));
     }
-    if let Some(event) = m.core.ready_share_event() {
+    if let Some(event) = m.core.page_ready(bridge) {
         host::emit(app, event);
     }
     let app = app.clone();
@@ -148,11 +153,7 @@ pub fn host_ready(app: &AppHandle, d: Arc<Desktop>) {
             }
             retry_push(&app);
         };
-        let share_fut = async {
-            if let Some(conn) = conn.as_ref() {
-                deliver_share_with_conn(&app, &d, &m, conn).await;
-            }
-        };
+        let share_fut = deliver_share_with_conn(&app, &d, &m, conn.as_ref());
         tokio::join!(push_fut, share_fut);
     });
 }
@@ -200,10 +201,33 @@ pub async fn host_push_disable(
     Ok(info(&d, &m).await)
 }
 
+/// 页面预填完成或主人放弃之后确认（bridge 15）；旧页面一收到就确认。
 #[tauri::command]
 pub async fn host_share_ack(id: String, m: State<'_, Arc<MobileRt>>) -> Res<()> {
     m.core.share_ack(&id);
     Ok(())
+}
+
+/// 把已下发的分享按落点的池上传（bridge 15）：只认壳发出、尚未确认的 id（否则 `unknown_share`），文件由壳自己持有，
+/// 页面给不了路径。
+#[tauri::command]
+pub async fn host_share_import(
+    id: String,
+    pool: Pool,
+    d: State<'_, Arc<Desktop>>,
+    m: State<'_, Arc<MobileRt>>,
+) -> Res<ShareImport> {
+    let conn = connection(&d).await.ok_or("not_connected")?;
+    m.core.share_import(&conn, &id, pool).await
+}
+
+/// 页面启动与回到前台时同步 `listIntakeTargets` 的结果（bridge 15）：Android 发布直达分享目标，iOS 在 S3 实现。
+#[tauri::command]
+pub async fn host_intake_targets_set(
+    targets: Vec<IntakeTarget>,
+    m: State<'_, Arc<MobileRt>>,
+) -> Res<()> {
+    m.core.intake_targets_set(&targets).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -555,7 +579,7 @@ mod ios {
 
     use serde_json::json;
     use tauri::{AppHandle, Manager};
-    use tauri_plugin_oryn_mobile::{Event, OrynMobile, PushState};
+    use tauri_plugin_oryn_mobile::{Event, IntakeShortcut, OrynMobile, PushState};
 
     use super::{runtime, sync_push};
     use crate::mobile_logic::{self, Native, Transport};
@@ -587,6 +611,10 @@ mod ios {
         }
         fn share_ack(&self, _id: &str) {}
         fn toast(&self, _text: &str) {}
+        /// iOS 的建议行（donate `INSendMessageIntent`）在 S3 随分享扩展一起做。
+        async fn intake_targets(&self, _targets: &[IntakeShortcut]) -> Result<u32, String> {
+            Ok(0)
+        }
     }
 
     /// 当前页面的 `host_sink_set` 是否生效：原生底栏与页头的非空 set 以它为前提（整页导航时由 `sink_reset` 清掉）。
@@ -877,7 +905,7 @@ mod android {
 
     use serde_json::json;
     use tauri::{AppHandle, Manager};
-    use tauri_plugin_oryn_mobile::{Event, OrynMobile, PushState};
+    use tauri_plugin_oryn_mobile::{Event, IntakeShortcut, OrynMobile, PushState};
 
     use super::{deliver_share, runtime, sync_push};
     use crate::eventlog;
@@ -972,6 +1000,13 @@ mod android {
         }
         fn toast(&self, text: &str) {
             let _ = self.0.toast(text);
+        }
+        async fn intake_targets(&self, targets: &[IntakeShortcut]) -> Result<u32, String> {
+            self.0
+                .intake_targets_set(targets)
+                .await
+                .map(|r| r.published)
+                .map_err(err)
         }
     }
 

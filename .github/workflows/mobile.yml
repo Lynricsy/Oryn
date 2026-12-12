@@ -54,6 +54,13 @@ on:
       - "web/src/components/thread/RightPanel.tsx"
       - "web/src/pages/ThreadPage.tsx"
       - "web/public/webview-check.js"
+      # Android 冒烟（android-smoke.sh）驱动的分享进来：选择页、页面侧的分享状态与 mock 的落点列表
+      - "web/src/components/intake/**"
+      - "web/src/lib/intake.ts"
+      - "web/src/state/share-intake.ts"
+      - "web/src/api/intake-queries.ts"
+      - "web/src/components/layout/AppShell.tsx"
+      - "web/src/mock/**"
       - ".github/workflows/mobile.yml"
   workflow_dispatch:
     inputs:
@@ -361,7 +368,8 @@ jobs:
 
   # 冒烟（web/src-tauri/ci/android-smoke.sh，断言与命令见脚本文件头）：模拟器里装 foss debug 包，冷启动到连接页（launcher.ready）；
   # 再经 debug 包的 e2e 入口（缓存目录的 e2e-url）打开 runner 上 vite preview 提供的 mock Web UI（adb reverse），
-  # 经 WebView 远程调试在页面里调宿主命令，断言事件日志与前台 Activity
+  # 经 WebView 远程调试在页面里调宿主命令（分享出去调起系统选择器），再以 am start 发 SEND / PROCESS_TEXT / 直达快捷方式（分享进来），
+  # 断言事件日志、页面 DOM、前台 Activity 与 dumpsys shortcut
   android-smoke:
     needs: [android, android-release]
     if: ${{ !cancelled() && (needs.android.result == 'success' || needs.android-release.result == 'success') }}

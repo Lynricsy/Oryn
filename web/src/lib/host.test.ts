@@ -430,9 +430,14 @@ describe("移动壳（M7）", () => {
 			[
 				{
 					id: "s1",
+					source: "share",
 					text: "hi",
-					attachments: [att],
-					failed: [{ name: "b.bin", reason: "too_large" }],
+					files: [],
+					rejected: [],
+					legacy: {
+						attachments: [att],
+						failed: [{ name: "b.bin", reason: "too_large" }],
+					},
 				},
 			],
 		]);
@@ -452,6 +457,101 @@ describe("移动壳（M7）", () => {
 		desk.onShare(s2);
 		d.emit({ type: "share", share: { id: "x", attachments: [], failed: [] } });
 		expect(s2).not.toHaveBeenCalled();
+	});
+
+	it("share 新形状（bridge ≥ 15）：元数据、拒收、落点与附言；未知 source 按 share，畸形文件丢弃", () => {
+		const f = mobileWindow({ bridge: 15 });
+		const h = createHost(f.win);
+		const share = vi.fn();
+		h.onShare(share);
+		f.emit({
+			type: "share",
+			share: {
+				id: "abcdefgh",
+				source: "text",
+				text: "选中的字",
+				files: [{ name: "a.png", mime: "image/png", size: 12 }, { size: 1 }],
+				rejected: [{ name: "big.mov", reason: "too_large" }],
+				target: { threadId: "T-1" },
+				note: "看看",
+			},
+		});
+		f.emit({
+			type: "share",
+			share: {
+				id: "ijklmnop",
+				source: "nope",
+				text: "",
+				files: [{ name: "x" }],
+			},
+		});
+		expect(share.mock.calls).toEqual([
+			[
+				{
+					id: "abcdefgh",
+					source: "text",
+					text: "选中的字",
+					files: [{ name: "a.png", mime: "image/png", size: 12 }],
+					rejected: [{ name: "big.mov", reason: "too_large" }],
+					target: { threadId: "T-1" },
+					note: "看看",
+				},
+			],
+			[
+				{
+					id: "ijklmnop",
+					source: "share",
+					text: null,
+					files: [{ name: "x", mime: "application/octet-stream", size: 0 }],
+					rejected: [],
+				},
+			],
+		]);
+	});
+
+	it("intake：只给 bridge ≥ 15 的移动壳（桌面 S4 才有）；import / ack / setTargets 的命令与参数，import 的拒绝交给调用方", async () => {
+		expect(createHost(mobileWindow({ bridge: 14 }).win).intake).toBeNull();
+		expect(createHost(fakeWindow().win).intake).toBeNull();
+		expect(
+			createHost(mobileWindow({ platform: "macos", bridge: 15 }).win).intake,
+		).toBeNull();
+
+		const att = { id: "att_1", name: "a.png", size: 3, mime: "image/png" };
+		const f = mobileWindow({
+			bridge: 15,
+			invoke: () => ({ attachments: [att], failed: [] }),
+		});
+		const intake = createHost(f.win).intake;
+		expect(intake).not.toBeNull();
+		expect(await intake?.import("abcdefgh", "library")).toEqual({
+			attachments: [att],
+			failed: [],
+		});
+		intake?.ack("abcdefgh");
+		const target = {
+			kind: "thread" as const,
+			threadId: "T-1",
+			title: "t",
+			avatar: { kind: "thread" as const },
+			pool: "attachments" as const,
+		};
+		intake?.setTargets([target]);
+		await Promise.resolve();
+		expect(f.invoke.mock.calls).toEqual([
+			["host_share_import", { id: "abcdefgh", pool: "library" }],
+			["host_share_ack", { id: "abcdefgh" }],
+			["host_intake_targets_set", { targets: [target] }],
+		]);
+
+		const bad = mobileWindow({
+			bridge: 15,
+			invoke: () => {
+				throw new Error("unknown_share");
+			},
+		});
+		await expect(
+			createHost(bad.win).intake?.import("x", "attachments"),
+		).rejects.toThrow("unknown_share");
 	});
 
 	it("rail 事件：竖排时给出边、矩形与安全区；不竖排或矩形为空时回调 null，桌面壳忽略", () => {
@@ -685,8 +785,8 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 14（系统分享面板）", () => {
-			expect(BRIDGE).toBe(14);
+		it("本页宿主协议版本为 15（分享进来按池导入）", () => {
+			expect(BRIDGE).toBe(15);
 		});
 
 		it("shareSheet：bridge ≥ 14 先逐个 host_share_stage 原始字节再 host_share_sheet；旧壳直接 unsupported", async () => {

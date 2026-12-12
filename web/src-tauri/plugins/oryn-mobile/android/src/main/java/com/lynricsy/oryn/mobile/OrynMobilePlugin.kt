@@ -119,6 +119,19 @@ class ShareSheetArgs {
   var anchor: ShareSheetAnchorArg? = null
 }
 
+@InvokeArg
+class IntakeTargetArg {
+  var kind: String = ""
+  var threadId: String = ""
+  var title: String = ""
+  var avatar: JSObject? = null
+}
+
+@InvokeArg
+class IntakeTargetsArgs {
+  var targets: Array<IntakeTargetArg> = arrayOf()
+}
+
 /**
  * Oryn 的原生能力（只供 Rust 经 `run_mobile_plugin` 调用；插件的 JS 命令表为空，远程页面调不到）。
  * Kotlin → Rust 的事件统一经 `trigger("event", {type, …})`：resume / stop / push / pushchallenge / share / insets / recreated / activity。
@@ -217,6 +230,8 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
   override fun load(webView: WebView) {
     bind(activity, webView)
     migrateToFcm(activity)
+    val app = activity.applicationContext
+    Thread { ShareIntake.sweep(app) }.start()
   }
 
   /**
@@ -501,6 +516,21 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
     invoke.resolve()
   }
 
+  /**
+   * 把页面同步来的落点（Rust 已截到前 4 个带线程的）发布为直达分享目标，并移除不在其中的旧目标（M52 S2）。
+   * 头像绘制可能短超时拉一次全局助手头像，放到后台线程，做完再应答实际发布的个数。
+   */
+  @Command
+  fun intakeTargetsSet(invoke: Invoke) {
+    val args = invoke.parseArgs(IntakeTargetsArgs::class.java)
+    val targets = args.targets.mapNotNull { IntakeRules.target(it.kind, it.threadId, it.title, it.avatar) }
+    val app = activity.applicationContext
+    Thread {
+      val published = IntakeShortcuts.publish(app, targets)
+      invoke.resolve(JSObject().apply { put("published", published) })
+    }.start()
+  }
+
   @Command
   fun toast(invoke: Invoke) {
     val args = invoke.parseArgs(TextArgs::class.java)
@@ -567,7 +597,7 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
 
   private fun handleIntent(intent: Intent?) {
     if (intent == null) return
-    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+    val source = IntakeRules.sourceFor(intent.action) ?: return
     // Activity 重建时 activity.intent 仍是同一个分享，打标记避免重复导入
     if (intent.getBooleanExtra(INTENT_CONSUMED, false)) return
     intent.putExtra(INTENT_CONSUMED, true)
@@ -581,7 +611,12 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
       EventLog.log(
         app,
         "share.intent",
-        mapOf("files" to (share?.getJSONArray("files")?.length() ?: 0), "text" to (share?.isNull("text") == false)),
+        mapOf(
+          "source" to source,
+          "files" to (share?.getJSONArray("files")?.length() ?: 0),
+          "text" to (share?.isNull("text") == false),
+          "target" to (share?.has("target") == true),
+        ),
       )
       if (share != null) shares.offer(share)
     }.start()

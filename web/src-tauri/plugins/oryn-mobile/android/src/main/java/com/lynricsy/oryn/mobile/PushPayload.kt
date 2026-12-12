@@ -227,6 +227,9 @@ object PushPayload {
     }
   }
 
+  /** 合法线程路径 `/t/<T-…>` 的完整线程 id；其余 null（会话快捷方式据此登记为直达分享目标）。 */
+  fun threadOf(path: String): String? = THREAD_LINK.find(path)?.groupValues?.get(1)
+
   private const val STATS = "/stats"
   private const val AUTOMATIONS = "/settings/automations"
 

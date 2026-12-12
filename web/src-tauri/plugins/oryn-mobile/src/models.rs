@@ -116,17 +116,64 @@ pub struct ShareRejected {
     pub reason: String,
 }
 
-/// 一次系统分享（`ACTION_SEND` / `SEND_MULTIPLE`）。
+/// 分享从哪里来（M52）：`share` = 系统分享面板；`text` = Android 选中文字菜单；`open` = 打开方式、拖到图标、「发送到」；
+/// `service` = macOS 服务菜单；`extension` = iOS 扩展存下的待处理分享。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShareSource {
+    #[default]
+    Share,
+    Text,
+    Open,
+    Service,
+    Extension,
+}
+
+/// 分享已选好的落点（Android 直达快捷方式、iOS 建议行或扩展里选的线程）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareTarget {
+    pub thread_id: String,
+}
+
+/// 一次系统分享（`ACTION_SEND` / `SEND_MULTIPLE` / `PROCESS_TEXT`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareIntake {
     pub id: String,
+    #[serde(default)]
+    pub source: ShareSource,
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]
     pub files: Vec<ShareFile>,
     #[serde(default)]
     pub rejected: Vec<ShareRejected>,
+    #[serde(default)]
+    pub target: Option<ShareTarget>,
+    /// 仅 `extension`：扩展里已选落点但没发出时写下的话。
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// 发布为系统直达分享目标的一个落点（`intakeTargetsSet` 的一项；Rust 已校验线程 id 与标题）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeShortcut {
+    /// `thread` / `assistant` / `bot` / `space`。
+    pub kind: String,
+    pub thread_id: String,
+    pub title: String,
+    /// `NotificationAvatar` 原样（原生侧自行校验字段）。
+    #[serde(default)]
+    pub avatar: serde_json::Value,
+}
+
+/// `intakeTargetsSet` 的应答：实际发布的直达目标数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeTargetsResult {
+    #[serde(default)]
+    pub published: u32,
 }
 
 /// 原生底栏一项的图标：SF Symbol 名、单个字形，或 PNG 的 base64（不带 `data:` 前缀）。

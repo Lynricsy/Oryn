@@ -10,7 +10,6 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
-import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import java.util.Locale
@@ -209,7 +208,9 @@ object Notifier {
       .addMessage(body, ts, sender)
     // Android 11+ / HyperOS 会话通知要求绑定 long-lived Conversation Shortcut：
     // 缺少 shortcutId 时系统会退回普通 MessagingStyle 样式（左侧显示 App 图标，展开后像群聊）。
-    val shortcutId = pushConversationShortcut(context, senderKey, senderName, sender, senderIcon, intent)
+    // 同一快捷方式也是直达分享目标（M52）：线程 id 取自路径，全局助手主线沿用已发布的直达目标里登记的
+    val threadId = PushPayload.threadOf(model.path) ?: IntakeShortcuts.threadFor(context, senderKey)
+    val shortcutId = pushConversationShortcut(context, senderKey, senderName, sender, senderIcon, intent, threadId)
     val builder = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_stat_oryn)
       .setLargeIcon(avatarBitmap)
@@ -243,7 +244,8 @@ object Notifier {
 
   /**
    * 推送 / 更新一条 long-lived 会话快捷方式，让系统将通知识别为单聊 Conversation Notification
-   *（左侧显示发送者大圆头像 + 右下角 Oryn 应用角标，展开态也不套群聊壳）。失败时返回 null 静默降级。
+   *（左侧显示发送者大圆头像 + 右下角 Oryn 应用角标，展开态也不套群聊壳）。知道线程 id 时同时是直达分享目标
+   *（[IntakeShortcuts.conversation]），覆盖页面发布的同名目标也不丢类别与线程 id。失败时返回 null 静默降级。
    */
   private fun pushConversationShortcut(
     context: Context,
@@ -252,16 +254,11 @@ object Notifier {
     sender: Person,
     icon: IconCompat,
     intent: Intent,
+    threadId: String?,
   ): String? {
     if (shortcutId.isBlank() || label.isBlank()) return null
     return try {
-      val shortcut = ShortcutInfoCompat.Builder(context, shortcutId)
-        .setShortLabel(label)
-        .setLongLived(true)
-        .setIcon(icon)
-        .setPerson(sender)
-        .setIntent(intent)
-        .build()
+      val shortcut = IntakeShortcuts.conversation(context, shortcutId, label, sender, icon, intent, threadId)
       ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
       shortcutId
     } catch (_: Exception) {

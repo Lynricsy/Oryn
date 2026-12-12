@@ -646,8 +646,7 @@ func (s *Service) threadTitle(ctx context.Context, th apigen.Thread) string {
 	return ""
 }
 
-// assistantName 是助手对话通知的标题：对话所属 Bot（M44；botID 空 = 主 Bot）的名字。主 Bot 未设置名字时跟随 agent 身份
-// （与客户端的回落一致），都没有则为 Assistant。
+// assistantName 是助手对话通知的标题：对话所属 Bot（M44；botID 空 = 主 Bot）的显示名（见 BotName）；读不到 Bot 时按主 Bot。
 func (s *Service) assistantName(ctx context.Context, botID string) string {
 	var b db.Bot
 	var err error
@@ -656,14 +655,27 @@ func (s *Service) assistantName(ctx context.Context, botID string) string {
 	} else {
 		b, err = s.st.Q.GetPrimaryBot(ctx)
 	}
-	if err == nil && b.Name != nil && *b.Name != "" {
+	if err != nil {
+		b = db.Bot{IsPrimary: 1}
+	}
+	return BotName(b, func() string {
+		if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil {
+			return *g.AgentName
+		}
+		return ""
+	})
+}
+
+// BotName 是 Bot 的显示名：Bot 自己的名字；主 Bot 未设置名字时跟随 agent 身份（agentName 只在这时才调用，与客户端的
+// 回落一致）；都没有则为 Assistant。通知与分享进来的落点列表（M52）共用。
+func BotName(b db.Bot, agentName func() string) string {
+	if b.Name != nil && *b.Name != "" {
 		return *b.Name
 	}
-	if err == nil && b.IsPrimary == 0 {
-		return "Assistant"
-	}
-	if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil && *g.AgentName != "" {
-		return *g.AgentName
+	if b.IsPrimary != 0 {
+		if n := agentName(); n != "" {
+			return n
+		}
 	}
 	return "Assistant"
 }

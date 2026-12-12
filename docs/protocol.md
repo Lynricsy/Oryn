@@ -1189,7 +1189,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |`DELETE /api/v1/assistant/files/{id}`|`deleteAssistantFile`|—|`204`（已复制成附件的不受影响）|
 |`GET /api/v1/assistant/files/{id}/content?inline=`|`getAssistantFileContent`|支持 `Range`|响应头同 `getAttachmentContent`|
 
-全局助手对话的 WS `cmd` 消息命令（`prompt` / `steer` / `follow_up` / `abort_and_prompt`）可带 Oryn 扩展字段 `orynFiles: string[]`（≤20 个互不相同的 `afl_…`）：控制面从帧里删除该字段，在一个事务里把文件绑定到本对话（标记为已发送，未归属的文件归入本对话；不存在 → `not_found`，属于别的对话且未共享 → `invalid`，任一失败全部不绑定），再在 `message` 末尾追加 `<oryn-attachments>` 块（格式同附件块），列出协调宿主沙箱里的路径：对话文件 `~/library/threads/<threadId>/<id>/<name>`，共享文件 `~/library/shared/<id>/<name>`（`library.SandboxPath`）。Space 聊天带 `orynFiles` → `coordinator_restricted`；工作线程带 → `invalid`；`orynAttachments` 在所有协调对话上仍然 `coordinator_restricted`。`createAssistantConversation` 的 `files` 走同一规则，且与线程行同一事务绑定，首条消息（`prompt` + 附件块 + `images`）随线程行落库为首批命令。
+全局助手对话与 Space 的协调对话（M52 起）的 WS `cmd` 消息命令（`prompt` / `steer` / `follow_up` / `abort_and_prompt`）可带 Oryn 扩展字段 `orynFiles: string[]`（≤20 个互不相同的 `afl_…`）：控制面从帧里删除该字段，在一个事务里把文件绑定到本对话（标记为已发送，未归属的文件归入本对话；不存在 → `not_found`，属于别的对话且未共享 → `invalid`，任一失败全部不绑定），再在 `message` 末尾追加 `<oryn-attachments>` 块（格式同附件块），列出协调宿主沙箱里的路径：对话文件 `~/library/threads/<threadId>/<id>/<name>`，共享文件 `~/library/shared/<id>/<name>`（`library.SandboxPath`）。工作线程带 `orynFiles` → `invalid`；`orynAttachments` 在所有协调对话上仍然 `coordinator_restricted`。`uploadAssistantFile` 的 `threadId` 可以是助手对话或 Space 的协调对话。`createAssistantConversation` 的 `files` 走同一规则，且与线程行同一事务绑定，首条消息（`prompt` + 附件块 + `images`）随线程行落库为首批命令。
 
 `createAssistantConversation` 认领备用助手对话（见 deploy.md「协调 orb 不参与空闲冻结」）时同样持久：解除隐藏（`threads.hidden = 0`）、绑定 `files`、把首批命令（与备用对话不同的 `set_model` / `set_thinking_level`，再是首条消息）写进 `startup_frames` 在同一个事务里；提交后才排队下发。响应返回后控制面在 agent 接收前重启，加载线程时按原顺序重发；prompt 的应答（没有首条消息时是最后一条命令的应答）之后才清除。事务失败时什么也不下发，备用对话保持隐藏、原样可用。
 
@@ -2442,7 +2442,7 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 |`share_file`|`{id, shared}`|只能操作本对话的或共享的文件（其余 → `not_found`）；别的对话的或不属于任何对话的共享文件不能改成私有（`forbidden`）。结果为改后的文件项（`path` 随 scope 变化）|
 |`create_thread`|新增 `files: string[]`|每个文件须属于本对话或已共享（否则 `not_found`），逐个复制成尚未绑定的附件（`library.CopyToAttachment(id, "")`），作为 `CreateParams.Attachments` 随新线程的首条提示词持久化为 `orynAttachments`，建线程时绑定到新线程|
 
-Space 协调者的工具表里没有这三个工具，也没有 `create_thread.files`；照样调用 → `unknown_tool` / `forbidden`。
+Space 协调者的工具表里没有 `save_file`、`list_files`、`share_file`，照样调用 → `unknown_tool`。M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
 
 ### 启动前还原受管文件
 
@@ -6432,7 +6432,9 @@ host_activity_set({ path: string, title: string } | null)
 落点列表的唯一来源（页面选择页、Android 直达目标、iOS 扩展）。
 
 - 返回 `{targets: IntakeTarget[], projects: [{id, name}], limits: {attachmentBytes, libraryBytes, maxFiles: 20}}`。`IntakeTarget{kind: thread|assistant|bot|space, threadId?, botId?, spaceId?, title, avatar: NotificationAvatar, pool: attachments|library}`，`title` 已去掉标题卡前缀。
-- 顺序：全局助手 → 最近 8 条未归档工作线程（`last_prompt_at` 降序，空值按 `updated_at`）→ 未归档 Bot → 未归档 Space。
+- 顺序：全局助手 → 最近 8 条未归档、未隐藏的工作线程（`last_prompt_at` 降序，空值按 `updated_at`）→ 未归档的专职 Bot（按创建先后）→ 未归档 Space（按名字）。
+- 标题与头像：工作线程取去掉标题卡前缀的标题（未命名的为空串，客户端显示本地化的占位）、头像是标题卡图标加线程色；Space 的标题是 Space 名，头像取协调对话的标题卡图标与线程色；助手与 Bot 的标题是 Bot 的名字（主 Bot 没设名字时跟随 agent 身份，都没有为 `Assistant`），头像是 Bot 自己的设置。规则与通知头像相同（`notify.ThreadAvatar` / `notify.BotAvatar` / `notify.BotName`）。
+- `limits.attachmentBytes` 同 `getAttachmentLimits`（`attachments.max_mb`），`libraryBytes` 是文件库的单文件上限 100 MiB。
 - 不创建主线：助手或 Bot 的主线还没有时省略 `threadId`，客户端选中后再调 `GET /api/v1/assistant/main` 或 `GET /api/v1/bots/{id}/main`。
 - 工作线程的池是 `attachments`，助手、Bot、Space 是 `library`。「新线程」不在列表里，客户端固定放第一项，池是 `attachments`。
 - Cookie 或设备令牌；全局助手的 `oryn` 工具不开放（`opDeny`）。

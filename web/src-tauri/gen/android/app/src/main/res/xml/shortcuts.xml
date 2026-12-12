@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  直达分享目标（Android Sharing Shortcuts，M52）：带 INTAKE 类别的动态快捷方式出现在系统分享面板的直达行。
+  快捷方式由插件运行时发布（IntakeShortcuts.publish：页面同步来的落点前 4 个；Notifier：通知的会话快捷方式），
+  这里只声明类别与接收的类型；点中后分享 intent 带 EXTRA_SHORTCUT_ID，插件按它查回线程 id 交给页面直达。
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="com.lynricsy.oryn.MainActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="com.lynricsy.oryn.category.INTAKE" />
+    </share-target>
+</shortcuts>
