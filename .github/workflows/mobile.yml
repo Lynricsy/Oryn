@@ -415,6 +415,8 @@ jobs:
           echo "SMOKE_APK=$apk" >> "$GITHUB_ENV"
 
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        # 正常连启动约 2 分钟；限时兜底任何 adb 卡死，免得耗满整个 job 的 40 分钟
+        timeout-minutes: 15
         with:
           api-level: 34
           target: google_apis
