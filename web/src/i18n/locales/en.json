@@ -7791,7 +7791,9 @@
 		"pickHint": "Mounted at ~/workspace/linked/<mount name>",
 		"failedWith": "Failed: {{error}}",
 		"summary_one": "{{count}} repo",
-		"summary_other": "{{count}} repos"
+		"summary_other": "{{count}} repos",
+		"mount": "Mount",
+		"mountHint": "Pick one of the project's linked repositories to clone into ~/workspace/linked/<mount name>. Cloning runs in the background; the agent sees it from its next turn."
 	},
 	"projectHome": {
 		"noThreads": "No threads in this project yet.",

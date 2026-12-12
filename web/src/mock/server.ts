@@ -3053,6 +3053,12 @@ export class MockServer {
 		}
 		if (p === "workspace-archives/usage" && m === "GET")
 			return json(this.archiveUsage());
+		const linkedMatch = /^threads\/([^/]+)\/linked-repos$/.exec(p);
+		if (linkedMatch && m === "POST") {
+			const t = this.threads.get(linkedMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			return this.mountLinkedRepo(t, await body());
+		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {
 			const t = this.threads.get(restoreMatch[1] ?? "");
@@ -4061,6 +4067,56 @@ export class MockServer {
 				state: "pending",
 			}));
 		return repos.length > 0 ? { linkedRepos: repos } : {};
+	}
+
+	/**
+	 * 主人在信息面板中途挂载（M53，同 `internal/threads.MountLinkedRepo`）：新挂载回 202（`pending`，片刻后转 `ready`），
+	 * 已挂载回 200 与现有的那条；没有项目、项目没有这条可用关联、线程不在自己的 orb 上 → 400 `invalid`；orb 已回收 →
+	 * 409 `workspace_saved`；已挂 8 个 → 409 `mount_limit`。
+	 */
+	private mountLinkedRepo(t: Thread, b: Json): Response {
+		const invalid = (message: string) =>
+			json({ code: "invalid", message }, 400);
+		if (!t.projectId) return invalid("thread has no project");
+		const orbId = t.orbId;
+		if (!orbId)
+			return t.workspace
+				? json({ code: "workspace_saved", message: "orb released" }, 409)
+				: invalid("thread has no orb");
+		const orb = this.orbs.get(orbId);
+		if (orb?.kind === "runner" || orb?.box)
+			return invalid("linked repositories need the thread's own orb");
+		const link = this.projectLinks
+			.links(t.projectId)
+			.find((l) => l.linkedProjectId === b.projectId);
+		if (!link?.available)
+			return invalid("project has no available linked repository");
+		const repos = t.linkedRepos ?? [];
+		const cur = repos.find((r) => r.projectId === link.linkedProjectId);
+		if (cur) return json(cur);
+		if (repos.length >= 8)
+			return json({ code: "mount_limit", message: "8 mounted" }, 409);
+		const repo: Schemas["LinkedRepo"] = {
+			projectId: link.linkedProjectId,
+			projectName: link.linkedProjectName,
+			mountName: link.mountName,
+			...(link.repo ? { repo: link.repo } : {}),
+			state: "pending",
+		};
+		this.upsertThread({ ...t, linkedRepos: [...repos, repo] });
+		seedLinkedRepo(orbId, repo.mountName);
+		void (async () => {
+			await sleep(this.delay * 8);
+			const now = this.threads.get(t.id);
+			if (!now) return;
+			this.upsertThread({
+				...now,
+				linkedRepos: (now.linkedRepos ?? []).map((r) =>
+					r.projectId === repo.projectId ? { ...r, state: "ready" } : r,
+				),
+			});
+		})();
+		return json(repo, 202);
 	}
 
 	// ------------------------------------------------------------ runner（M11b）

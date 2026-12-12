@@ -1,13 +1,19 @@
 /**
  * 信息面板「关联仓库」入口行（M53）：线程 orb 上挂载的关联仓库（`Thread.linkedRepos`），行右侧是个数，
- * 展开后每个仓库一行：挂载名、项目名、状态（克隆中 / 就绪 / 失败与原因）。线程没有挂载时不渲染。
+ * 展开后每个仓库一行：挂载名、项目名、状态（克隆中 / 就绪 / 失败与原因）。线程在自己的 orb 上（不是 Runner、box、
+ * 协调宿主）且主项目还有没挂的可用关联时，展开后行上有「挂载」按钮：点开列出可挂的关联，选中即请求
+ * （`POST threads/{id}/linked-repos`，克隆在后台进行，状态经线程更新推回）。既没有挂载又没有可挂的关联时不渲染。
  */
-import type { ReactNode } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Schemas } from "../../api/client";
+import { api, type Schemas, unwrap } from "../../api/client";
+import { useProjectLinks } from "../../api/project-links-queries";
 import { useThread } from "../../state/stores";
 import { Badge, ListRow, StatusDot, type Tone } from "../ui/data";
+import { Button, ErrorText, IconButton } from "../ui/primitives";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { useOrbOf } from "./ThreadHeader";
 
 type LinkedRepo = Schemas["LinkedRepo"];
 
@@ -71,6 +77,32 @@ function RepoRow({ repo }: { repo: LinkedRepo }): ReactNode {
 	);
 }
 
+/**
+ * 线程主项目里还能中途挂载的关联（可用且还没挂）；线程不在自己的 orb 上（没有 orb、Runner、box、协调宿主、沙箱）
+ * 或没有项目时为空，也不查询。
+ */
+function useMountable(
+	threadId: string,
+	repos: readonly LinkedRepo[],
+): Schemas["ProjectLink"][] {
+	const projectId = useThread(threadId, (s) =>
+		s.thread?.kind === "work" ? s.thread.projectId : undefined,
+	);
+	const orb = useOrbOf(threadId);
+	const ownOrb =
+		!!orb &&
+		orb.state !== "deleted" &&
+		orb.kind !== "runner" &&
+		!orb.box &&
+		!orb.coordinator &&
+		!orb.sandbox;
+	const links = useProjectLinks(projectId ?? "", ownOrb);
+	if (!ownOrb || !projectId) return [];
+	return (links.data?.links ?? []).filter(
+		(l) => l.available && !repos.some((r) => r.projectId === l.linkedProjectId),
+	);
+}
+
 export function LinkedReposSection({
 	threadId,
 }: {
@@ -79,13 +111,26 @@ export function LinkedReposSection({
 	const { t } = useTranslation();
 	const repos = useThread(threadId, (s) => s.thread?.linkedRepos) ?? NO_REPOS;
 	const { expanded, onToggle } = useExpandedKey("linkedRepos:expanded");
-	if (repos.length === 0) return null;
+	const mountable = useMountable(threadId, repos);
+	const [picking, setPicking] = useState(false);
+	const mount = useMutation({
+		mutationFn: (projectId: string) =>
+			unwrap(
+				api.POST("/api/v1/threads/{id}/linked-repos", {
+					params: { path: { id: threadId } },
+					body: { projectId },
+				}),
+			),
+		onSuccess: () => setPicking(false),
+	});
+	if (repos.length === 0 && mountable.length === 0) return null;
 	// 行右侧先报最要紧的状态（有失败报失败，否则有克隆中的报克隆中），再报个数
 	const alert = repos.some((r) => r.state === "failed")
 		? "failed"
 		: repos.some((r) => r.state === "pending")
 			? "pending"
 			: null;
+	const showPicker = picking && mountable.length > 0;
 	return (
 		<InfoRow
 			icon="link"
@@ -93,6 +138,21 @@ export function LinkedReposSection({
 			testId="info-linked-repos"
 			expanded={expanded}
 			onToggle={onToggle}
+			action={
+				mountable.length > 0 && (
+					<IconButton
+						icon="plus"
+						size={13}
+						box="xs"
+						label={t("linkedRepos.mount")}
+						active={showPicker}
+						onClick={() => {
+							mount.reset();
+							setPicking((v) => !v);
+						}}
+					/>
+				)
+			}
 			status={
 				<InfoTags
 					tags={[
@@ -120,11 +180,36 @@ export function LinkedReposSection({
 				/>
 			}
 		>
-			<ul className="-mx-1.5 flex flex-col gap-px">
-				{repos.map((r) => (
-					<RepoRow key={r.projectId} repo={r} />
-				))}
-			</ul>
+			{repos.length > 0 && (
+				<ul className="-mx-1.5 flex flex-col gap-px">
+					{repos.map((r) => (
+						<RepoRow key={r.projectId} repo={r} />
+					))}
+				</ul>
+			)}
+			{showPicker && (
+				<div className="mt-2 flex flex-col gap-1.5" data-testid="linked-mount">
+					<p className="text-faint text-xs">{t("linkedRepos.mountHint")}</p>
+					<ul className="flex flex-col gap-1">
+						{mountable.map((l) => (
+							<li key={l.linkedProjectId}>
+								<Button
+									size="sm"
+									className="w-full justify-start"
+									disabled={mount.isPending}
+									onClick={() => mount.mutate(l.linkedProjectId)}
+								>
+									<span className="font-mono">{l.mountName}</span>
+									<span className="min-w-0 truncate text-faint">
+										{l.linkedProjectName}
+									</span>
+								</Button>
+							</li>
+						))}
+					</ul>
+					<ErrorText error={mount.error} />
+				</div>
+			)}
 		</InfoRow>
 	);
 }

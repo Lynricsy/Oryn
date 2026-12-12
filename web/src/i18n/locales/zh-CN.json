@@ -7791,7 +7791,9 @@
 		"pickHint": "挂载到 ~/workspace/linked/<挂载名>",
 		"failedWith": "失败：{{error}}",
 		"summary_one": "{{count}} 个",
-		"summary_other": "{{count}} 个"
+		"summary_other": "{{count}} 个",
+		"mount": "挂载",
+		"mountHint": "选一个主项目的关联仓库挂到 ~/workspace/linked/<挂载名>；克隆在后台进行，agent 下一轮就能看到它。"
 	},
 	"projectHome": {
 		"noThreads": "这个项目还没有线程。",
