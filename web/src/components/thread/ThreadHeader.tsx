@@ -16,9 +16,11 @@ import type { Orb, Schemas } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { isDark, markHex } from "../../lib/native-header";
 import { swapBlock } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
+import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
 import {
 	hueVar,
@@ -442,10 +444,19 @@ export function useThreadActions(threadId: string): {
 			key: "link",
 			icon: "copy",
 			label: t("thread.copyLink"),
-			onSelect: () =>
-				void navigator.clipboard?.writeText(`${location.origin}/t/${threadId}`),
+			onSelect: () => void copyWithToast(`${location.origin}/t/${threadId}`),
 			// 原生菜单选中时由原生直接写剪贴板（经事件回到网页时已没有用户手势）
 			native: { copy: `${location.origin}/t/${threadId}` },
+		},
+		{
+			key: "systemShare",
+			icon: "systemShare",
+			label: t("shareSheet.shareLinkAction"),
+			onSelect: () =>
+				void openShareSheet({
+					title: parseTitleCard(thread?.title ?? "").text || undefined,
+					url: `${location.origin}/t/${threadId}`,
+				}),
 		},
 		{
 			key: "costUsage",

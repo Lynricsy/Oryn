@@ -762,10 +762,10 @@ impl<A: Api, S: Shell> Core<A, S> {
         }
     }
 
-    /// 调试构建的端到端检查（iOS 的 `ORYN_E2E_URL`，见 `mobile.rs`）：不读令牌、不配对、不换取，
+    /// 调试构建的端到端检查（`mobile.rs` 的 `e2e_url`：iOS 的 `ORYN_E2E_URL`、Android 的缓存目录文件）：不读令牌、不配对、不换取，
     /// 把 `url` 当作已配对服务器的页面，经与 [`Self::enter_app`] 相同的 `open_remote`（为 `origin` 开放宿主命令 + 主框架导航）打开。
     /// 之后页面的 `host_ready` 照常把状态推进到 `Connected`；不起看门狗（没有换取可重试）。
-    #[cfg(any(test, all(debug_assertions, target_os = "ios")))]
+    #[cfg(any(test, all(debug_assertions, mobile)))]
     pub fn open_unpaired(&mut self, origin: &str, url: &str) -> Result<(), String> {
         self.set_state(LauncherState::Connecting {
             server_url: origin.to_string(),

@@ -179,6 +179,19 @@ export interface ShareIntake {
 	failed: { name: string; reason: string }[];
 }
 
+/** 交给系统分享面板的内容（`host.shareSheet`；页面入口见 `share-sheet.ts` 的 `openShareSheet`）。 */
+export interface HostShareSheet {
+	title?: string;
+	text?: string;
+	url?: string;
+	files?: { name: string; blob: Blob }[];
+	/** 触发按钮的视口矩形（CSS px） */
+	anchor?: DOMRect;
+}
+
+/** `unsupported`：浏览器、旧壳（bridge < 14）、Linux 壳或原生调用失败，调用方打开自绘菜单。 */
+export type HostShareSheetResult = "shared" | "dismissed" | "unsupported";
+
 /** 原生底栏的一项（iOS 26+，见 `native-tab-bar.ts`）。 */
 export interface NativeTabBarItem {
 	id: string;
@@ -473,17 +486,21 @@ export interface Host {
 	onHeader(cb: (e: NativeHeaderEvent) => void): () => void;
 	/** 原生竖栏上的点按（仅 iOS 移动壳；见 `native-rail.ts`）。 */
 	onRailTap(cb: (e: NativeRailTap) => void): () => void;
+	/** 交给系统分享面板（壳 bridge ≥ 14；其它情况为 `unsupported`）。 */
+	shareSheet(p: HostShareSheet): Promise<HostShareSheetResult>;
 	desktop: DesktopHost | null;
 	mobile: MobileHost | null;
 }
 
-/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件）。 */
-export const BRIDGE = 13;
+/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`）。 */
+export const BRIDGE = 14;
 export const HOST_EVENT = "oryn:host";
 
 export type Invoke = <T>(
 	cmd: string,
-	args?: Record<string, unknown>,
+	/** 对象参数，或原始字节（壳侧以 `tauri::ipc::Request` 读取，例如 `host_share_stage`） */
+	args?: Record<string, unknown> | Uint8Array,
+	options?: { headers?: Record<string, string> },
 ) => Promise<T>;
 
 declare global {
@@ -551,6 +568,7 @@ function webHost(win: Window): Host {
 		onRailTap: () => noop,
 		desktop: null,
 		mobile: null,
+		shareSheet: async () => "unsupported",
 	};
 }
 
@@ -1041,6 +1059,34 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 		onRail: (cb) => rail.add(cb),
 		onHeader: (cb) => header.add(cb),
 		onRailTap: (cb) => railTap.add(cb),
+		shareSheet: async (p) => {
+			if (bridge < 14) return "unsupported";
+			try {
+				// 文件先逐个暂存进壳的私有缓存目录，换回 token；分享面板只认本批 token
+				const files: string[] = [];
+				for (const f of p.files ?? []) {
+					const bytes = new Uint8Array(await f.blob.arrayBuffer());
+					const r = await invoke<{ token: string }>("host_share_stage", bytes, {
+						headers: {
+							"x-oryn-name": encodeURIComponent(f.name),
+							"x-oryn-mime": f.blob.type || "application/octet-stream",
+						},
+					});
+					files.push(r.token);
+				}
+				const a = p.anchor;
+				return await invoke<"shared" | "dismissed">("host_share_sheet", {
+					title: p.title || null,
+					text: p.text || null,
+					url: p.url || null,
+					files,
+					anchor: a ? { x: a.x, y: a.y, w: a.width, h: a.height } : null,
+				});
+			} catch (e) {
+				console.warn("[host] share sheet failed", e);
+				return "unsupported";
+			}
+		},
 		mobile: isMobile
 			? mobileHost(
 					invoke,

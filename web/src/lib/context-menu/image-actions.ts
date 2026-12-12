@@ -1,10 +1,12 @@
 /**
- * 图片的上下文菜单组：复制图片（剪贴板只收 PNG，其它格式先转一次）、下载、引用到输入框（作为附件）。
+ * 图片的上下文菜单组：复制图片（剪贴板只收 PNG，其它格式先转一次）、下载、分享（交给系统分享面板，M52）、
+ * 引用到输入框（作为附件）。
  */
 import i18n from "../../i18n";
 import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
+import { openShareSheet } from "../share-sheet";
 import type { MenuGroup } from "./types";
 
 async function fetchBlob(src: string): Promise<Blob> {
@@ -120,6 +122,24 @@ export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
 		icon: "download",
 		label: i18n.t("contextMenu.downloadImage"),
 		onSelect: () => downloadImage(src),
+	});
+	items.push({
+		key: "shareImage",
+		icon: "systemShare",
+		label: i18n.t("shareSheet.action"),
+		onSelect: () =>
+			void fetchBlob(src).then(
+				(blob) =>
+					openShareSheet({
+						files: [
+							{
+								name: `image-${Date.now()}.${extOf(src, blob.type)}`,
+								blob,
+							},
+						],
+					}),
+				() => showToast({ text: i18n.t("shareSheet.failed"), tone: "err" }),
+			),
 	});
 	if (askThreadId)
 		items.push({

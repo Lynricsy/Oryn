@@ -685,8 +685,52 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 13（iPhone Duo 原生竖栏）", () => {
-			expect(BRIDGE).toBe(13);
+		it("本页宿主协议版本为 14（系统分享面板）", () => {
+			expect(BRIDGE).toBe(14);
+		});
+
+		it("shareSheet：bridge ≥ 14 先逐个 host_share_stage 原始字节再 host_share_sheet；旧壳直接 unsupported", async () => {
+			const old = mobileWindow({ platform: "ios", bridge: 13 });
+			expect(
+				await createHost(old.win).shareSheet({ url: "https://x.test" }),
+			).toBe("unsupported");
+			expect(old.invoke).not.toHaveBeenCalled();
+
+			const f = mobileWindow({ platform: "android", bridge: 14 });
+			f.invoke.mockImplementation(async (cmd: string) =>
+				cmd === "host_share_stage" ? { token: "tok1" } : "shared",
+			);
+			const r = await createHost(f.win).shareSheet({
+				title: "T",
+				url: "https://x.test/a",
+				files: [{ name: "报告 1.pdf", blob: new Blob(["abc"]) }],
+				anchor: new DOMRect(1, 2, 3, 4),
+			});
+			expect(r).toBe("shared");
+			const [stageCmd, bytes, opts] = f.invoke.mock.calls[0] as unknown as [
+				string,
+				Uint8Array,
+				{ headers: Record<string, string> },
+			];
+			expect(stageCmd).toBe("host_share_stage");
+			expect(Array.from(bytes)).toEqual([97, 98, 99]);
+			expect(opts.headers["x-oryn-name"]).toBe(
+				encodeURIComponent("报告 1.pdf"),
+			);
+			expect(opts.headers["x-oryn-mime"]).toBe("application/octet-stream");
+			expect(f.invoke).toHaveBeenLastCalledWith("host_share_sheet", {
+				title: "T",
+				text: null,
+				url: "https://x.test/a",
+				files: ["tok1"],
+				anchor: { x: 1, y: 2, w: 3, h: 4 },
+			});
+
+			// 壳报错（Linux 的 unsupported、配额超限）一律交给调用方退到自绘菜单
+			f.invoke.mockRejectedValue("unsupported");
+			expect(await createHost(f.win).shareSheet({ text: "x" })).toBe(
+				"unsupported",
+			);
 		});
 
 		it("syncAssistantAvatar 在 bridge 9 旧壳上静默跳过，bridge 10 正常下发 host_sync_assistant_avatar", () => {

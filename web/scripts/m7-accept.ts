@@ -1762,6 +1762,63 @@ scenario("A15", async () => {
 	await p.fill("textarea", "");
 });
 
+/**
+ * M52 S1 分享出去（与 CI 的 web/src-tauri/ci/android-smoke.sh 第 3 步相同）：页面里调 `host_share_sheet`（只带网址）→
+ * 事件 `share_sheet.shown` 与 `share_sheet.result{shared}`（Android 的选择器不回报取消，启动成功即 shared），
+ * 前台是系统选择器（ChooserActivity，包名 android 或 com.android.intentresolver）；返回键回到 Oryn。
+ */
+scenario("A25", async () => {
+	await ensurePaired();
+	launch();
+	const p = await page();
+	const after = mark();
+	// 不等 invoke 的结果：Promise 留在页面上，evaluate 立即返回
+	await p.evaluate(() => {
+		const w = window as unknown as {
+			__TAURI__: {
+				core: { invoke: (cmd: string, args: unknown) => Promise<unknown> };
+			};
+			__m7Share?: unknown;
+		};
+		w.__m7Share = "pending";
+		w.__TAURI__.core
+			.invoke("host_share_sheet", {
+				title: "m7",
+				text: null,
+				url: "https://example.com",
+				files: [],
+				anchor: null,
+			})
+			.then(
+				(r) => {
+					w.__m7Share = r;
+				},
+				(e) => {
+					w.__m7Share = `error:${e}`;
+				},
+			);
+	});
+	await ev("share_sheet.shown", {
+		after,
+		where: (e) => e.platform === "android" && e.url === true && e.files === 0,
+	});
+	const chooser = await waitFor(
+		"系统选择器到前台",
+		() => {
+			const fg = foreground();
+			return fg.includes("ChooserActivity") ? fg : undefined;
+		},
+		15_000,
+	);
+	note(`前台 ${chooser}`);
+	await ev("share_sheet.result", {
+		after,
+		where: (e) => e.result === "shared",
+	});
+	ash("input keyevent KEYCODE_BACK");
+	await waitFor("回到 Oryn", () => ours(), 15_000);
+});
+
 scenario("A16", async () => {
 	await ensurePaired();
 	const T = await ensureThread();

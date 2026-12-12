@@ -33,6 +33,7 @@ import {
 } from "../../lib/draft-blocks";
 import type { DraftEditRef } from "../../lib/draft-edits";
 import { isTopModal, pushModal, trapTab } from "../../lib/modal";
+import { openShareSheet } from "../../lib/share-sheet";
 import { flushDraftSaves, resetDraft } from "../../state/draft-saves";
 import { showToast } from "../../state/toasts";
 import { Markdown } from "../markdown/Markdown";
@@ -142,7 +143,8 @@ export function WritingBlock({
 
 	const base = draftFileBase(title);
 
-	const downloadDocx = async () => {
+	/** Word 文件：下载，或交给系统分享面板（M52）。 */
+	const docx = async (deliver: "save" | "share") => {
 		try {
 			const { exportDocx } = await import("../../lib/artifacts/export-docx");
 			const out = await exportDocx({
@@ -150,7 +152,12 @@ export function WritingBlock({
 				markdown: markdownNow(),
 				readFile: () => Promise.reject(new Error("no local files")),
 			});
-			downloadBlob(out.blob, `${base}.docx`);
+			if (deliver === "save") downloadBlob(out.blob, `${base}.docx`);
+			else
+				await openShareSheet({
+					title,
+					files: [{ name: `${base}.docx`, blob: out.blob }],
+				});
 		} catch (e) {
 			showToast({
 				text: `${t("writingBlock.exportFailed")}: ${describeError(e, t)}`,
@@ -262,7 +269,24 @@ export function WritingBlock({
 			key: "downloadDocx",
 			icon: "download",
 			label: t("writingBlock.downloadDocx"),
-			onSelect: () => void downloadDocx(),
+			onSelect: () => void docx("save"),
+		},
+		{
+			key: "systemShare",
+			icon: "systemShare",
+			label: t("shareSheet.action"),
+			children: [
+				{
+					key: "text",
+					label: t("writingBlock.shareText"),
+					onSelect: () => void openShareSheet({ title, text: markdownNow() }),
+				},
+				{
+					key: "docx",
+					label: t("writingBlock.shareDocx"),
+					onSelect: () => void docx("share"),
+				},
+			],
 		},
 		...(readOnly
 			? []

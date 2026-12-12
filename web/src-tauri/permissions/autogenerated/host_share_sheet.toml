@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-share-sheet"
+description = "Enables the host_share_sheet command without any pre-configured scope."
+commands.allow = ["host_share_sheet"]
+
+[[permission]]
+identifier = "deny-host-share-sheet"
+description = "Denies the host_share_sheet command without any pre-configured scope."
+commands.deny = ["host_share_sheet"]

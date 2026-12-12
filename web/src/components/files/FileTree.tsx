@@ -23,6 +23,7 @@ import { openContextMenu } from "../../lib/context-menu/store";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { type FileEntry, isDirEntry, isWithin } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
+import { SHARE_MAX_BYTES } from "../../lib/share-sheet";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon, type IconName } from "../ui/icons";
 import { describeError, Spinner } from "../ui/primitives";
@@ -39,6 +40,7 @@ export type FileAction =
 	| "rename"
 	| "delete"
 	| "download"
+	| "share"
 	| "copyPath"
 	| "publish"
 	| "toArtifact";
@@ -70,7 +72,11 @@ export function actionsFor(
 	}
 	if (entry) {
 		if (caps.write && caps.rename) out.push("rename");
-		if (!dir && caps.download) out.push("download");
+		if (!dir && caps.download) {
+			out.push("download");
+			// 超出壳暂存上限的文件只给下载（M52）
+			if (entry.size <= SHARE_MAX_BYTES) out.push("share");
+		}
 		if (!dir && caps.publish) out.push("publish");
 		if (
 			!dir &&
@@ -91,6 +97,7 @@ const ACTION_ICON: Record<FileAction, IconName> = {
 	rename: "edit",
 	delete: "trash",
 	download: "download",
+	share: "systemShare",
 	copyPath: "copy",
 	publish: "globe",
 	toArtifact: "fileText",
