@@ -1075,7 +1075,8 @@ declare const enum Effort {
 	Medium = "medium",
 	High = "high",
 	XHigh = "xhigh",
-	Max = "max"
+	Max = "max",
+	Persistent = "persistent"
 }
 interface ModelIdentity {
 	/** Vendor lineage id, `"unknown"` when unclassified. */
@@ -1104,6 +1105,10 @@ declare class PipeStreams {
 	 * keeps.
 	 */
 	read(id: number, from?: number | undefined | null): PipeStreamChunk | null;
+	/** `list()` after indexing redirected files' new bytes. */
+	scan(): Promise<Array<PipeStreamInfo>>;
+	/** Read complete lines by absolute line number. */
+	readLines(id: number, request: PipeStreamLineRequest): Promise<PipeStreamLines | null>;
 }
 interface PipeStreamChunk {
 	/**
@@ -1119,8 +1124,12 @@ interface PipeStreamChunk {
 	open: boolean;
 }
 interface PipeStreamInfo {
-	/** Stream number, from 1. */
+	/**
+	 * Stream number: 0 = a job's own stdout+stderr, then pipes and redirected
+	 * files from 1.
+	 */
 	id: number;
+	kind: "output" | "pipe" | "file";
 	/**
 	 * Source text of the stage writing into the pipe, or of the command whose
 	 * redirection opened the file.
@@ -1132,14 +1141,12 @@ interface PipeStreamInfo {
 	 */
 	consumer: string;
 	/**
-	 * Bytes written so far, including those no longer retained; a file's
-	 * size now.
+	 * Bytes written so far, including those no longer retained. A file opened
+	 * for append excludes the bytes that predate the tap.
 	 */
 	total: number;
 	/** Whether bytes may still arrive; for a file, whether the run goes on. */
 	open: boolean;
-	/** The stream is a file a command redirected its output into. */
-	file: boolean;
 	/**
 	 * Run-trace node key (`unit:0:node`) of the stage writing into the pipe,
 	 * or of the command whose redirection opened the file. Absent when the
@@ -1152,6 +1159,45 @@ interface PipeStreamInfo {
 	 * unreadable).
 	 */
 	modified: number;
+	/**
+	 * Complete LF-terminated lines so far (absolute; for a file, as of the last
+	 * scan).
+	 */
+	lines: number;
+	/** Bytes after the last LF are pending. */
+	partial: boolean;
+	/** Smallest line number still readable (≥ 1). */
+	firstKeptLine: number;
+	/** A NUL byte was seen; no lines are read. */
+	binary: boolean;
+	/** The file was truncated or replaced; its continuation is this stream. */
+	replacedBy?: number;
+}
+interface PipeStreamLineRequest {
+	/** First wanted absolute line number (≥ 1). */
+	from: number;
+	max: number;
+	/**
+	 * Return the newest `max` complete lines numbered ≥ `from` instead of the
+	 * first.
+	 */
+	newest?: boolean;
+	/** Per-line byte cut; default 4096. */
+	maxLineBytes?: number;
+}
+interface PipeStreamLines {
+	id: number;
+	/** Absolute number of `lines[0]` (meaningful when `lines` is non-empty). */
+	from: number;
+	lines: Array<string>;
+	/** Absolute numbers of lines cut at `maxLineBytes`. */
+	clipped: Array<number>;
+	firstKeptLine: number;
+	/** Watermark (`PipeStreamInfo.lines`) at read time. */
+	total: number;
+	partial: boolean;
+	open: boolean;
+	binary: boolean;
 }
 type KnownApi = "openai-completions" | "openai-responses" | "openrouter" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-vertex" | "google-interactions" | "kiro-api" | "ollama-chat" | "cursor-agent" | "factory-droid-agent" | "gitlab-duo-agent" | "devin-agent" | "antigravity-acp" | "apple-foundation-models";
 type Api = KnownApi | (string & {});
@@ -1183,7 +1229,7 @@ interface ThinkingConfig {
 	/** Provider-specific transport used to encode the selected effort. */
 	mode: ThinkingControlMode;
 	/**
-	 * Supported user-facing efforts, ordered least → most intensive. Never
+	 * Supported depths, least → most intensive, then any opt-in mode. Never
 	 * empty: a reasoning model without a controllable effort surface carries
 	 * `thinking: undefined` instead of an empty list.
 	 */
@@ -1334,6 +1380,12 @@ interface Usage {
 	 * token, and on transcripts recorded before the frame was read.
 	 */
 	aiuMissing?: boolean;
+	/**
+	 * Set when the provider finished without reporting token counts: the counts, `totalTokens` and `cost` are
+	 * unknown, not zero. `contextTokens` and `credits` may still be reported. Absent on calls that failed before
+	 * producing or billing anything.
+	 */
+	tokensMissing?: boolean;
 	cost: {
 		input: number;
 		output: number;
@@ -1617,6 +1669,8 @@ interface OpenAICompat {
 	strictResponsesPairing?: boolean;
 	/** Whether the Responses API accepts the `detail: "original"` image hint. Default: true for OpenAI, Azure OpenAI, and Codex; false for other hosts. Explicit overrides win. */
 	supportsImageDetailOriginal?: boolean;
+	/** Whether the Responses API accepts the native `video_read` tool and `input_video_reference` user inputs. Default: rule-detected (`true` for GPT-6.3 Astra on Responses APIs). */
+	supportsVideoRead?: boolean;
 	/**
 	 * Whether the Responses endpoint accepts `configuration_update` input items
 	 * that change `reasoning.effort` mid-conversation while the request-level
@@ -1666,6 +1720,8 @@ interface OpenAICompat {
 	nativeKimiK3Reasoning?: boolean;
 	/** GLM-5.2 accepts Z.ai's `reasoning_effort` dialect alongside binary thinking. */
 	zaiReasoningEffortDialect?: boolean;
+	/** Send `thinking.clear_thinking: false` so Z.ai keeps earlier assistant reasoning in context. */
+	zaiPreservedThinking?: boolean;
 	/** Clamp the requested max output tokens to the model's advertised ceiling. */
 	clampOutputToModelMax?: boolean;
 	/** Strip image inputs before encoding (text-only serving of a multimodal id). */
@@ -1924,6 +1980,8 @@ interface BedrockCompat {
 	promptCacheMode?: "none" | "automatic" | "explicit";
 	/** Whether this wire may revise already-streamed text (`stream-revision` axis). Unassigned: append-only. */
 	streamRevision?: "none" | "possible";
+	/** Whether the model can return a readable reasoning summary (Converse `reasoning.summary`). */
+	supportsReasoningSummary?: boolean;
 	/** Whether explicit cachePoint blocks accept `ttl: "1h"`; omitted TTL means Bedrock's 5-minute default. */
 	supportsLongPromptCacheRetention?: boolean;
 	/**
@@ -1975,6 +2033,8 @@ interface ResolvedBedrockCompat {
 	promptCacheMode: NonNullable<BedrockCompat["promptCacheMode"]>;
 	/** See {@link BedrockCompat.streamRevision}. */
 	streamRevision?: BedrockCompat["streamRevision"];
+	/** See {@link BedrockCompat.supportsReasoningSummary}. */
+	supportsReasoningSummary?: BedrockCompat["supportsReasoningSummary"];
 	supportsLongPromptCacheRetention: boolean;
 	promptCacheMinimumTokens: number;
 	promptCacheMaximumCheckpoints: number;
@@ -2057,6 +2117,13 @@ interface ResolvedOpenAISharedCompat {
 	 */
 	foldUserAfterToolResult: boolean;
 	/**
+	 * Pre-wrap tool result text in a JSON object string (`{"output":…}` /
+	 * `{"error":…}`). Rule-owned: OpenRouter translates raw string tool outputs
+	 * into Gemini's `functionResponse.response` Struct with a loose parser that
+	 * extracts `{…}`, `}…{`, JSONL, and `k: "v"` fragments and drops surrounding text.
+	 */
+	wrapToolResultJson: boolean;
+	/**
 	 * Replay each call of a multi-call assistant turn as its own assistant
 	 * message followed by its result. Rule-owned: vLLM's Llama 3 chat templates
 	 * reject an assistant message with more than one tool call.
@@ -2100,7 +2167,7 @@ interface ResolvedOpenAISharedCompat {
 	/** Retry without strict tools when the host rejects a strict grammar as too large (OpenRouter-Anthropic compiled-grammar overflow). */
 	retryWithoutStrictOnGrammarError: boolean;
 }
-type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripDeepseekSpecialTokens" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsConfigurationUpdate" | "supportsSteering" | "stripImageInput" | "whenThinking">> & {
+type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripDeepseekSpecialTokens" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "stripImageInput" | "whenThinking">> & {
 	vercelGatewayRouting?: OpenAICompat["vercelGatewayRouting"];
 	extraBody?: OpenAICompat["extraBody"];
 	cacheControlFormat?: OpenAICompat["cacheControlFormat"];
@@ -2122,6 +2189,8 @@ interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompat {
 	supportsLongPromptCacheRetention: boolean;
 	strictResponsesPairing: boolean;
 	supportsImageDetailOriginal: boolean;
+	/** Whether the Responses endpoint accepts the native `video_read` tool and `input_video_reference` user inputs. */
+	supportsVideoRead?: boolean;
 	supportsObfuscationOptOut: boolean;
 	/**
 	 * Whether `reasoning.context: "all_turns"` (full cross-turn reasoning
@@ -2341,8 +2410,8 @@ interface OllamaCompat {
 	supportsSamplingParams?: boolean;
 }
 type ResolvedOllamaCompat = Required<Pick<OllamaCompat, "stripThinkingHistory">> & Pick<OllamaCompat, "supportsSamplingParams">;
-type CompatConfigOf<TApi extends Api> = TApi extends "openai-completions" | "openrouter" | "openai-responses" | "azure-openai-responses" | "openai-codex-responses" ? OpenAICompat : TApi extends "anthropic-messages" ? AnthropicCompat : TApi extends "bedrock-converse-stream" ? BedrockCompat : TApi extends "devin-agent" ? DevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? GoogleCompat : TApi extends "ollama-chat" ? OllamaCompat : undefined;
-type CompatOf<TApi extends Api> = TApi extends "openrouter" ? ResolvedOpenRouterCompat : TApi extends "openai-completions" ? ResolvedOpenAICompat : TApi extends "openai-responses" | "azure-openai-responses" | "openai-codex-responses" ? ResolvedOpenAIResponsesCompat : TApi extends "anthropic-messages" ? ResolvedAnthropicCompat : TApi extends "bedrock-converse-stream" ? ResolvedBedrockCompat : TApi extends "devin-agent" ? ResolvedDevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? ResolvedGoogleCompat : TApi extends "ollama-chat" ? ResolvedOllamaCompat : undefined;
+type CompatConfigOf<TApi extends Api> = TApi extends "openai-completions" | "openrouter" | "openai-responses" | "azure-openai-responses" | "openai-codex-responses" | "openai-images" ? OpenAICompat : TApi extends "anthropic-messages" ? AnthropicCompat : TApi extends "bedrock-converse-stream" ? BedrockCompat : TApi extends "devin-agent" ? DevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? GoogleCompat : TApi extends "ollama-chat" ? OllamaCompat : undefined;
+type CompatOf<TApi extends Api> = TApi extends "openrouter" ? ResolvedOpenRouterCompat : TApi extends "openai-completions" ? ResolvedOpenAICompat : TApi extends "openai-images" ? ResolvedOpenAICompat | undefined : TApi extends "openai-responses" | "azure-openai-responses" | "openai-codex-responses" ? ResolvedOpenAIResponsesCompat : TApi extends "anthropic-messages" ? ResolvedAnthropicCompat : TApi extends "bedrock-converse-stream" ? ResolvedBedrockCompat : TApi extends "devin-agent" ? ResolvedDevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? ResolvedGoogleCompat : TApi extends "ollama-chat" ? ResolvedOllamaCompat : undefined;
 interface SnapcompactShapeConfig {
 	variant: string;
 	frameSize?: number;
@@ -2478,6 +2547,8 @@ interface Model<TApi extends Api = Api> {
 	requiresGlyphTokenization?: boolean;
 	/** Whether this model requires Cursor's tool-schema combiner projection. */
 	requiresCursorToolSchemaProjection?: boolean;
+	/** Whether Cursor history rebuilds this model's reasoning from its stored thinking blocks. */
+	replaysCursorThinkingFromContent?: boolean;
 	/** Whether advertised tool schemas occupy every model request's context (false for deferred catalogs). */
 	toolSchemasInContext?: boolean;
 	/** Whether this model requires tool-result images hoisted into sibling user content blocks. */
@@ -2529,7 +2600,7 @@ interface Model<TApi extends Api = Api> {
 	 * the consumer's fallback policy.
 	 */
 	tokenizer?: ModelTokenizer;
-	input: ("text" | "image")[];
+	input: ("text" | "image" | "audio")[];
 	/**
 	 * Decoder family used for image inputs when it has narrower format support
 	 * than OMP's general image pipeline. `stb` local backends reject WebP.
@@ -2679,8 +2750,18 @@ interface Model<TApi extends Api = Api> {
 	transport?: "pi-native";
 	/** Standard Responses is opt-in and catalog-gated; either model/request false vetoes true. Codex keeps its independent policy. */
 	preferWebsockets?: boolean;
-	/** Codex Responses Lite transport: send the lite marker and carry instructions/tools as input items (mirrors codex-rs `use_responses_lite`). */
+	/**
+	 * Codex discovery's `use_responses_lite` (codex-rs sends Responses Lite for these models).
+	 * Informational: omp's turns and compaction both use full Responses unless `PI_CODEX_RESPONSES_LITE` opts in.
+	 */
 	useResponsesLite?: boolean;
+	/** Explicit Codex `supported_reasoning_levels` evidence. Absent lists defer to the bundled policy. */
+	supportsPersistentThinking?: boolean;
+	/** Codex turn budget for a user-selected persistent turn, in seconds. */
+	persistentTurnBudget?: {
+		budgetSeconds: number;
+		refreshIntervalSeconds?: number;
+	};
 	/**
 	 * Service-tier ids the provider advertises for this model (Codex discovery
 	 * `service_tiers[].id`, or an OpenAI-compatible `/v1/models` row's
@@ -2794,6 +2875,15 @@ type RichTextAtom = {
 	readonly ref?: number;
 	readonly dims?: RichTextPixelSize;
 	readonly blob?: string;
+	readonly link?: string;
+} | {
+	readonly type: "audio";
+	readonly n: number;
+	/** Session-scoped wire reference number (`$$AUD<ref>$$`), assigned at submission. */
+	readonly ref?: number;
+	readonly duration?: number;
+	/** Normalized 0–1 amplitude peaks for waveform rendering in composer chips and hovercards. */
+	readonly waveform?: readonly number[];
 	readonly link?: string;
 } | {
 	readonly type: "paste";
@@ -2994,6 +3084,20 @@ interface ShellTrace {
 	diags?: ShellTraceDiag[];
 }
 type TspTone = "neutral" | "accent" | "info" | "success" | "warning" | "error" | "pending" | "muted" | "user";
+type TspTapeState = "run" | "ok" | "err";
+interface TspTapeCommand {
+	/** Epoch ms it began. */
+	t0: number;
+	/** Epoch ms it ended; absent while it runs. */
+	t1?: number;
+	state: TspTapeState;
+	/** The program its literal command word names (`rg`, `python3`); absent when that word expands at run time. */
+	name?: string;
+	/** Its source on one line: `rg -n 'fn main' src`. */
+	label: string;
+	/** How many times it ran, when more than once. */
+	runs?: number;
+}
 interface AgentProgress {
 	index: number;
 	id: string;
@@ -3009,6 +3113,8 @@ interface AgentProgress {
 	/** Intent the model attached to the current call; undefined when that call carried none. */
 	currentToolIntent?: string;
 	currentToolStartMs?: number;
+	/** Slowest finished and oldest running bash invocations, for the Work Tape's highlight. */
+	currentToolCommands?: TspTapeCommand[];
 	recentTools: {
 		tool: string;
 		args: string;
@@ -3018,6 +3124,8 @@ interface AgentProgress {
 		/** Lines an edit call added and removed, by its diff; absent for other calls and failed ones. */
 		added?: number;
 		removed?: number;
+		/** Long-running bash invocation selected from the finished call's trace. */
+		commands?: TspTapeCommand[];
 		endMs: number;
 	}[];
 	recentOutput: string[];
@@ -3294,14 +3402,6 @@ type MessageCreateParams = {
 	fallback_credit_token?: string;
 	/** Message threads beta: start or continue a server-held conversation. */
 	thread?: ThreadParam;
-	/**
-	 * Resumption beta ({@link RESUMPTION_BETA}): `{type: "enabled"}` opts a reply
-	 * into resumption tokens; with `token`, the request continues that paused reply.
-	 */
-	resumption?: {
-		type: "enabled";
-		token?: string;
-	};
 	/** Cache-diagnosis beta (`cache-diagnosis-2026-04-07`): the response this request follows. */
 	diagnostics?: {
 		previous_message_id: string | null;
@@ -3316,11 +3416,6 @@ type StopDetails = {
 	explanation?: string | null;
 	fallback_credit_token?: string | null;
 	fallback_has_prefill_claim?: boolean | null;
-	/** Resumption beta: `available` carries the token that continues this paused reply. */
-	resumption?: {
-		type: string;
-		token?: string | null;
-	} | null;
 };
 declare const kStreamingPartialJson: unique symbol;
 interface TokenTaskBudget {
@@ -3338,6 +3433,20 @@ declare const SERVICE_TIER_FAMILIES: readonly [
 ];
 type ServiceTierFamily = (typeof SERVICE_TIER_FAMILIES)[number];
 type ServiceTierByFamily = Partial<Record<ServiceTierFamily, ServiceTier>>;
+interface ProviderRetry {
+	/** Epoch ms the wait began. */
+	at: number;
+	/** 1-based number of the attempt that failed. */
+	attempt: number;
+	/** Attempts the provider makes before surfacing the failure; undefined when it does not bound them. */
+	maxAttempts?: number;
+	/** HTTP status of the failed attempt, when it got a response. */
+	status?: number;
+	/** First line of the failure (at most 200 characters), when it has one. */
+	reason?: string;
+	/** Wait before the next attempt (ms). */
+	delayMs: number;
+}
 interface TextContent {
 	type: "text";
 	text: string;
@@ -3431,6 +3540,42 @@ interface ImageContent {
 	 */
 	url?: string;
 }
+interface AudioContent {
+	type: "audio";
+	/** Base64-encoded audio bytes. */
+	data: string;
+	/** Audio media type (e.g. `audio/mpeg`, `audio/wav`, `audio/mp4`, `audio/ogg`, `audio/webm`, `audio/pcm`). */
+	mimeType: string;
+	/** Optional audio format descriptor (required for headerless `audio/pcm`). */
+	format?: {
+		type: string;
+		sampleRate?: number;
+	};
+	/** Probed duration in seconds, when available. */
+	durationSeconds?: number;
+	/** Local path or `local://` session URL where the source file is kept. */
+	sourcePath?: string;
+}
+interface VideoReferenceContent {
+	type: "video";
+	/** Client video identifier (1..64 UTF-8 bytes) referenced by `input_video_reference` and `video_read` calls. */
+	videoId: string;
+	/** Local path or `local://` session URL where the video file is kept. */
+	sourcePath: string;
+	/** Container MIME type (e.g. `video/mp4`). */
+	mimeType: string;
+	/** Contact-sheet preview image used for UI display and fallback on models without native `video_read`. */
+	preview?: ImageContent;
+	/** Optional probed stream metadata. */
+	metadata?: {
+		durationSeconds?: number;
+		width?: number;
+		height?: number;
+		sourceFps?: number;
+		hasAudio?: boolean;
+	};
+}
+type UserContentBlock = TextContent | ImageContent | AudioContent | VideoReferenceContent;
 type ComputerAction = {
 	type: "click";
 	button: "left" | "right" | "wheel" | "back" | "forward";
@@ -3483,7 +3628,41 @@ interface ComputerToolCallMetadata {
 	actions: ComputerAction[];
 	pendingSafetyChecks: ComputerSafetyCheck[];
 }
-type ToolCallProviderMetadata = ComputerToolCallMetadata;
+interface VideoMetadataToolCallMetadata {
+	type: "video_metadata";
+	providerItemId: string;
+	execution: "client" | "server";
+	videoId?: string;
+	fileId?: string;
+}
+interface VideoReadFrameCrop {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+interface VideoReadFrameSize {
+	width: number;
+	height: number;
+}
+interface VideoReadFrameOptions {
+	fps: number;
+	crop?: VideoReadFrameCrop | null;
+	size?: VideoReadFrameSize | null;
+}
+interface VideoReadToolCallMetadata {
+	type: "video_read";
+	providerItemId: string;
+	execution: "client" | "server";
+	videoId?: string;
+	fileId?: string;
+	startSeconds: number;
+	endSeconds: number;
+	modalities: ("frames" | "audio")[];
+	frames?: VideoReadFrameOptions | null;
+	compression?: number | null;
+}
+type ToolCallProviderMetadata = ComputerToolCallMetadata | VideoMetadataToolCallMetadata | VideoReadToolCallMetadata;
 type ComputerScreenshotRef = {
 	type: "computer_screenshot";
 	image_url: string;
@@ -3498,7 +3677,36 @@ interface ComputerToolResultMetadata {
 	screenshot: ComputerScreenshotRef;
 	acknowledgedSafetyChecks: ComputerSafetyCheck[];
 }
-type ToolResultProviderMetadata = ComputerToolResultMetadata;
+interface VideoMetadataWireOutput {
+	duration_seconds: number;
+	width: number;
+	height: number;
+	source_fps?: number | null;
+	has_audio: boolean;
+}
+interface VideoMetadataToolResultMetadata {
+	type: "video_metadata";
+	execution: "client" | "server";
+	output: VideoMetadataWireOutput | string;
+}
+interface VideoReadFrameWireOutput {
+	timestamp_seconds: number;
+	image_url: string;
+}
+interface VideoReadAudioWireOutput {
+	start_seconds: number;
+	audio_url: string;
+}
+interface VideoReadMediaWireOutput {
+	frames?: VideoReadFrameWireOutput[] | null;
+	audio?: VideoReadAudioWireOutput | null;
+}
+interface VideoReadToolResultMetadata {
+	type: "video_read";
+	execution: "client" | "server";
+	output: VideoReadMediaWireOutput | string;
+}
+type ToolResultProviderMetadata = ComputerToolResultMetadata | VideoMetadataToolResultMetadata | VideoReadToolResultMetadata;
 interface ToolCall {
 	type: "toolCall";
 	id: string;
@@ -3652,7 +3860,7 @@ interface ProviderInputTransformation {
 }
 interface UserMessage {
 	role: "user";
-	content: string | (TextContent | ImageContent)[];
+	content: string | UserContentBlock[];
 	/** Structured prompt; projected to provider content only at the request boundary. */
 	richText?: readonly RichTextPart[];
 	/** Original sender and body of a parent-agent IRC steer, for transcript presentation only. */
@@ -3678,7 +3886,7 @@ interface UserMessage {
 }
 interface DeveloperMessage {
 	role: "developer";
-	content: string | (TextContent | ImageContent)[];
+	content: string | UserContentBlock[];
 	/** Who initiated this message for billing/attribution semantics. */
 	attribution?: MessageAttribution;
 	/** True if the message was injected by the system (e.g., auto-continue) and initiates a fresh run rather than continuing the current one. */
@@ -3730,6 +3938,37 @@ interface ContextSnapshot {
 	compactionEpoch?: number;
 	lastMessageTimestamp?: number;
 }
+interface RefusalStreamEvent {
+	/** Monotonic milliseconds from the request start specified by the timeline's clock. */
+	elapsedMs: number;
+	event: string;
+	index?: number;
+	blockType?: string;
+	deltaType?: string;
+	/** UTF-16 code units in the observed primary block-start or delta string; zero is meaningful. */
+	chars?: number;
+	toolName?: string;
+	toolId?: string;
+	messageId?: string;
+	stopReason?: string;
+	category?: string;
+	inputTokens?: number;
+	cacheReadTokens?: number;
+	cacheWriteTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+	replayed?: boolean;
+	incomplete?: boolean;
+}
+interface RefusalTimeline {
+	/** SSE decoder dispatch versus an already-decoded transport iterator (not reconstructed SSE). */
+	readonly source: "sse" | "sdk";
+	/** Dispatch of the returned response's fetch, or messages.create for an opaque transport. */
+	readonly clock: "fetch" | "client";
+	/** Epoch milliseconds at this response's clock origin (performance.timeOrigin + monotonic start). */
+	readonly startedAt: number;
+	readonly events: readonly RefusalStreamEvent[];
+}
 interface AssistantMessage {
 	role: "assistant";
 	content: (TextContent | ThinkingContent | RedactedThinkingContent | AnthropicFallbackContent | AnthropicServerToolContent | ImageContent | ToolCall)[];
@@ -3743,6 +3982,8 @@ interface AssistantMessage {
 	responseId?: string;
 	/** Provider request id (Anthropic's `request-id` response header); provider support asks for it when a request is refused or fails. */
 	requestId?: string;
+	/** Payload-free stream observations of this refused response; present only with dumpRefusals. */
+	refusalTimeline?: RefusalTimeline;
 	/**
 	 * Name of the upstream provider an aggregator routed this request to, as
 	 * reported in the response (e.g. OpenRouter's top-level `provider` field:
@@ -3800,6 +4041,11 @@ interface AssistantMessage {
 	 */
 	errorFromAgentLoop?: boolean;
 	/**
+	 * True when the run threw this error and nothing marks it as a provider failure (no HTTP status,
+	 * no error kind): a bug, hook, or gate in the harness, not a failed request. The agent logs its stack.
+	 */
+	errorInternal?: boolean;
+	/**
 	 * Stable identifiers for request features the provider silently dropped
 	 * during this turn (e.g. `"priority"`). Set when a server-side rejection
 	 * triggered an in-provider fallback retry that succeeded without the
@@ -3825,18 +4071,40 @@ interface AssistantMessage {
 	ttft?: number;
 	/** Local wall-clock time the response finished streaming (ms since epoch); stamped by the session at message_end so prompt→yield timing never depends on provider-reported duration. */
 	completedAt?: number;
+	/** Retries the provider made on its own before this response, oldest first; stamped by the session at message_end. */
+	providerRetries?: ProviderRetry[];
+	/**
+	 * Longest silence of the stream (ms): the widest gap between data frames after the
+	 * first, or from the last one (the response headers, when no frame came) to the end.
+	 * Stamped by the session at message_end, only when it reached the session's notice threshold.
+	 */
+	longestSilenceMs?: number;
 }
 interface ToolResultMessage<TDetails = unknown> {
 	role: "toolResult";
 	toolCallId: string;
 	toolName: string;
-	content: (TextContent | ImageContent)[];
+	content: UserContentBlock[];
 	details?: TDetails;
 	isError: boolean;
 	/** Who initiated this message for billing/attribution semantics. */
 	attribution?: MessageAttribution;
 	/** Timestamp when output was pruned (ms since epoch). Undefined if unpruned. */
 	prunedAt?: number;
+	/**
+	 * Timestamp when this tool result and its paired toolCall block were collapsed
+	 * out of LLM context together (ms since epoch). Persisted for transcript display,
+	 * omitted from provider requests and token counts.
+	 */
+	collapsedAt?: number;
+	/**
+	 * Set when this result is the stub left behind by collapsing a paired
+	 * `toolCall` exchange: the call keeps an empty argument object and this
+	 * result carries a one-line note. Unlike `collapsedAt`, a stub still reaches
+	 * the provider — dropping it would orphan the kept `toolCall` — so it is
+	 * excluded from collapse planning without being hidden from the request.
+	 */
+	collapsedStub?: boolean;
 	/** Provider-native metadata required to faithfully replay this result. */
 	providerMetadata?: ToolResultProviderMetadata;
 	/**
@@ -4003,7 +4271,7 @@ interface CustomAgentMessages {
 }
 type AgentMessage = Message | CustomAgentMessages[keyof CustomAgentMessages];
 interface AgentToolResult<T = any, _TInput = unknown> {
-	content: (TextContent | ImageContent)[];
+	content: UserContentBlock[];
 	details?: T;
 	isError?: boolean;
 	/** Provider-native metadata that must survive into history replay unchanged. */
@@ -4178,6 +4446,7 @@ declare const ThinkingLevel: {
 	readonly High: Effort.High;
 	readonly XHigh: Effort.XHigh;
 	readonly Max: Effort.Max;
+	readonly Persistent: Effort.Persistent;
 };
 type ThinkingLevel = (typeof ThinkingLevel)[keyof typeof ThinkingLevel];
 interface CompactionResult<T = unknown> {
@@ -4335,6 +4604,13 @@ interface ProviderDiscoveryState {
 	models: string[];
 	error?: string;
 }
+declare const CACHE_RETENTION_SETTING_VALUES: readonly [
+	"auto",
+	"short",
+	"long",
+	"none"
+];
+type CacheRetentionSettingValue = (typeof CACHE_RETENTION_SETTING_VALUES)[number];
 interface AiuTotals {
 	reportedZero?: true;
 	/** Reported charge in nano-AIU (1e9 = 1 credit). */
@@ -4342,7 +4618,897 @@ interface AiuTotals {
 	/** Calls whose model declares a billing frame (`reports-aiu`) that never arrived; positive makes `nano` a lower bound. */
 	unknownCalls: number;
 }
+type JobOutputKind = "output" | "pipe" | "file";
+interface JobOutputStreamInfo {
+	readonly id: number;
+	readonly kind: JobOutputKind;
+	readonly label: string;
+	readonly lines: number;
+	readonly partial: boolean;
+	readonly firstKeptLine: number;
+	readonly bytes: number;
+	readonly open: boolean;
+	readonly binary: boolean;
+	readonly modified?: number;
+	readonly replacedBy?: number;
+}
+interface JobOutputReadRequest {
+	readonly from: number;
+	readonly max: number;
+	readonly newest?: boolean;
+}
+interface JobOutputLines {
+	readonly from: number;
+	readonly lines: readonly string[];
+	readonly clipped: readonly number[];
+	readonly firstKeptLine: number;
+	readonly total: number;
+	readonly partial: boolean;
+	readonly open: boolean;
+	readonly binary: boolean;
+}
+interface JobOutputSet {
+	list(): Promise<readonly JobOutputStreamInfo[]>;
+	readLines(streamId: number, request: JobOutputReadRequest): Promise<JobOutputLines | undefined>;
+}
+interface JobResultTail {
+	readonly streamId: number;
+	readonly uri: string;
+	readonly from: number;
+	readonly lines: readonly string[];
+	readonly fragment?: string;
+}
+type JobWidgetState = 
+/** The cheap model is writing the spec; the view holds the model-free fallback meanwhile. */
+"authoring"
+/** The spec's rules drive the view. */
+ | "live"
+/** No spec (no model, authoring failed, nothing to read yet): last line and rates only. */
+ | "fallback";
+interface JobWidgetTrend {
+	/** `▲ 15%`, `▼ 3.2 ms`. */
+	text: string;
+	/** `success` when the move is toward `better`, `error` away from it, `muted` without a direction. */
+	tone: "success" | "error" | "muted";
+}
+interface JobWidgetHeadline {
+	/** Formatted value with its unit. */
+	text: string;
+	/** What the value is, when the title does not already say it (`decode`, `p50`). */
+	label?: string;
+	trend?: JobWidgetTrend;
+}
+interface JobWidgetSparkBlock {
+	kind: "spark";
+	/** What the series measures (`tok/s · nvfp4 b1`). */
+	label: string;
+	/** At most 48 values, oldest first, already downsampled. */
+	values: number[];
+	/** Domain of the chart; covers the values and every mark. */
+	min: number;
+	max: number;
+	/** Horizontal reference lines in value units (a target, a baseline). */
+	marks?: {
+		value: number;
+		label: string;
+		tone?: TspTone;
+	}[];
+	/** Latest value, formatted (`186 tok/s`). */
+	last: string;
+	/** Per-point tooltip text, same length as `values` (`12:04:31 · 186 tok/s`). */
+	tips?: string[];
+	tone?: TspTone;
+}
+interface JobWidgetBarsBlock {
+	kind: "bars";
+	label: string;
+	items: {
+		label: string;
+		value: number;
+		text: string;
+		tone?: TspTone;
+	}[];
+	/** The value a full bar stands for. */
+	max: number;
+}
+interface JobWidgetMeterBlock {
+	kind: "meter";
+	label: string;
+	/** 0–1. */
+	value: number;
+	/** `7/9 trials`. */
+	text: string;
+	tone?: TspTone;
+}
+interface JobWidgetStatBlock {
+	kind: "stat";
+	items: {
+		label: string;
+		text: string;
+		tone?: TspTone;
+		trend?: JobWidgetTrend;
+	}[];
+}
+interface JobWidgetGridBlock {
+	kind: "grid";
+	label: string;
+	items: {
+		label: string;
+		text: string;
+		tone: TspTone;
+	}[];
+}
+interface JobWidgetTextBlock {
+	kind: "text";
+	text: string;
+}
+type JobWidgetBlock = JobWidgetSparkBlock | JobWidgetBarsBlock | JobWidgetMeterBlock | JobWidgetStatBlock | JobWidgetGridBlock | JobWidgetTextBlock;
+interface JobWidgetView {
+	/** Short name of what is being watched (`loadtest · 3 models`). */
+	title: string;
+	headline?: JobWidgetHeadline;
+	/** What the job is doing now: a subagent's stage, or the last line of output. */
+	stage?: string;
+	/** Top to bottom; the first block is the primary one, and compact views show only it. */
+	blocks: JobWidgetBlock[];
+	state: JobWidgetState;
+	/** Epoch ms of the newest data the view reflects. */
+	updatedAt: number;
+}
+interface JobTextChunk {
+	/** Offset of `text`'s first unit; past the requested `from` when older text was dropped. */
+	start: number;
+	/** Offset just past `text`: the next read's `from`. */
+	end: number;
+	text: string;
+	/** Whether more text may arrive. */
+	open: boolean;
+}
+interface JobTextSource {
+	/** Stable id a widget rule names in `from`: `out`, `pipe:1`, `file:2`, `tools`, `cargo-bench:pipe:1`. */
+	readonly id: string;
+	/** What the text is, for the widget author (`cargo nextest run … → tail -n 5`). */
+	readonly label: string;
+	read(from: number): JobTextChunk;
+}
+interface JobWidgetBrief {
+	kind: "bash" | "task";
+	/** bash: the full command line. */
+	command?: string;
+	/** bash: seconds until the command is killed; absent when it has no timeout. */
+	timeoutSec?: number;
+	/** task: the assignment the subagent was given. */
+	task?: string;
+	/** The model's intent line on the call that started the job. */
+	intent?: string;
+	/** task: what the subagent says is worth watching, from its completion probe. */
+	watch?: string;
+	/** task: the subagent's current stage, from its completion probe. */
+	stage?: string;
+}
+interface JobWidgetInputs {
+	/** The job's text sources now; a task's list grows as its subagent starts jobs. */
+	sources(): readonly JobTextSource[];
+	brief(): JobWidgetBrief;
+}
+type AsyncJobType = "bash" | "task" | "eval" | "extension";
+type AsyncJobOrigin = "command" | "shellChild" | "eval";
+interface AsyncJobDetails extends Record<string, unknown> {
+	/** Images recovered from command output, independent of text truncation. */
+	images?: ImageContent[];
+	/** Tool output metadata needed when a completion is delivered or recovered later. */
+	meta?: OutputMeta;
+}
+interface AsyncJob {
+	readonly generation: number;
+	origin?: AsyncJobOrigin;
+	holdsRun?: boolean;
+	deadlineAt?: number;
+	quietEligible?: boolean;
+	quiet?: boolean;
+	outputs?: JobOutputSet;
+	resultTail?: JobResultTail;
+	/** Unused long-first-wait credit: this job spent its nonzero foreground window before promotion. */
+	foregroundWindowSpent?: boolean;
+	id: string;
+	type: AsyncJobType;
+	status: "running" | "completed" | "failed" | "cancelled";
+	startTime: number;
+	/** When the job's run settled; `endTime - startTime` is its frozen run duration. */
+	endTime?: number;
+	/** Compatibility timestamp set after the job body has fully settled, including cancellation. */
+	endedAt?: number;
+	label: string;
+	/**
+	 * What the job is for, in the model's words: the `i` intent on the call
+	 * that started it, as one line of plain text. Job views lead with it over
+	 * the `label`. Only tools whose call starts a single job set it.
+	 */
+	intent?: string;
+	/**
+	 * The user's request a `/tan` job carries out, verbatim. The owner never ran
+	 * that work, so its completion reaches the owner as a breadcrumb and a hidden
+	 * record linking the output, never as an `async-result` turn, and the job
+	 * never holds the owner's run open ({@link holdsOwnerRun}).
+	 */
+	request?: string;
+	abortController: AbortController;
+	promise: Promise<void>;
+	resultText?: string;
+	errorText?: string;
+	/**
+	 * Parsed structured completion for a job whose work selected an output
+	 * schema. Set from the body's {@link AsyncJobRunResult} or from an
+	 * {@link AsyncJobError}. The job row is the carrier — every delivery
+	 * attempt, redelivery, and `proc://` snapshot reads it from here.
+	 */
+	structured?: StructuredSubagentOutput;
+	/** Latest progress text the running job reported (a bash job's output tail). */
+	progressText?: string;
+	/** Latest tool-render details reported by the running job. */
+	latestDetails?: AsyncJobDetails;
+	/**
+	 * Registry id of the agent that owns the job (e.g. "Main", "AuthLoader"):
+	 * the one that registered it, or the parent a finishing subagent handed it
+	 * to ({@link AsyncJobManagerApi.transferJobs}). Used by scoped cancel/list
+	 * APIs so a subagent's teardown does not cancel its parent's jobs, and to
+	 * route the result. Undefined for callers that don't supply an id (e.g.
+	 * legacy tests, SDK consumers without an agent context).
+	 */
+	ownerId?: string;
+	/**
+	 * Registry id of the subagent this job runs (task/tan/vibe jobs). Lets
+	 * job-view code link a job row to its AgentRegistry ref even when the job
+	 * id differs from the agent id (vibe turn jobs, tan clones).
+	 */
+	agentId?: string;
+	/**
+	 * Whether this job's turn published the agent's `<agentId>.md` output. A
+	 * follow-up turn that neither yielded nor produced a message result writes
+	 * none, so `agent://<agentId>` still holds an earlier turn's output; job
+	 * bodies that know this report it so deliveries advertise only the handles
+	 * that answer for this turn. Undefined where the body does not report it.
+	 */
+	agentOutputPublished?: boolean;
+	/** The process the job runs, when it spawns one. */
+	process?: AsyncJobProcess;
+	/** What the job's live widget reads; set by bash and task jobs. */
+	widgetInputs?: JobWidgetInputs;
+	/**
+	 * Job is registered but parked behind a caller-managed gate (e.g. a task
+	 * batch semaphore). Queued jobs do not count toward the running-job limit
+	 * until the caller invokes `markRunning()` from the run context.
+	 */
+	queued?: boolean;
+	/**
+	 * Job backs a foreground tool call that may still auto-background. It is
+	 * hidden from job listings and its delivery is suppressed until
+	 * {@link AsyncJobManager.backgroundJob} promotes it; a call that finishes in
+	 * the foreground hands it to {@link AsyncJobManager.releaseForegroundJob}.
+	 */
+	foreground?: boolean;
+	/**
+	 * Disposal closure for a detached spawn's temporary artifacts directory
+	 * that `runStructuredSubagent()` retained past completion (so a
+	 * delayed `agent://<id>` handle in an `async-result` delivery still
+	 * resolves). The manager invokes and clears this exactly once — on
+	 * eviction or manager disposal — so the retained directory does not
+	 * outlive the job row it was kept alive for.
+	 */
+	retainedArtifactsCleanup?: () => Promise<void>;
+}
+interface AsyncJobProcess {
+	/** Stable PID of a lone external eligible for service adoption, never a pipeline stage. */
+	readonly adoptablePid?: number;
+	/** Full command line; the job label is cut to 120 characters. */
+	readonly command: string;
+	/** Directory the command started in. */
+	readonly cwd: string;
+	/** Live pids the command spawned, in spawn order; empty before it starts and after it ends. */
+	pids(): readonly number[];
+	/**
+	 * The command's output that never reaches its own: copies of the bytes crossing its pipes and the files it
+	 * redirects into, kept with the job row (`proc://<id>/streams`).
+	 */
+	readonly streams?: PipeStreams;
+	/** Milliseconds since the UNIX epoch the command last wrote its own output; undefined before it wrote. */
+	outputModified?(): number | undefined;
+	/**
+	 * The run's shell trace: the live one while it runs, the final one once it ended. Undefined before the first
+	 * poll, and always with the shell visualization off.
+	 */
+	trace?(): ShellTrace | undefined;
+}
 type ConfiguredThinkingLevel = ThinkingLevel | "auto";
+interface SourceMeta {
+	/** Provider ID that loaded this item */
+	provider: string;
+	/** Provider display name (for UI) */
+	providerName: string;
+	/** Absolute path to the source file */
+	path: string;
+	/** Whether this came from user-level, project-level, or native config */
+	level: "user" | "project" | "native";
+	/**
+	 * Registry or CLI source that supplied a plugin root, when the provider
+	 * tracks it (currently `claude-plugins`: `"omp"` for omp's own registry,
+	 * `"plugin-dir"` for `--plugin-dir`).
+	 */
+	origin?: string;
+	/**
+	 * Plugin or package name supplying this item, for registry-backed providers
+	 * (`claude-plugins` and `agent-plugins` use the plugin name, `omp-plugins`
+	 * the extension package directory name, `skillshare` the package name).
+	 * Preferred by `skillNamespace` in `extensibility/skills.ts` over parsing
+	 * the item's path, since installed plugin caches
+	 * (`~/.omp/plugins/cache/plugins/<marketplace>/<plugin>/<version>/skills/...`)
+	 * put the version, not the plugin name, in the path segment owning `skills/`.
+	 */
+	pluginName?: string;
+	/**
+	 * Filesystem-resolved plugin root supplying this item. Body read paths
+	 * substitute `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in Markdown
+	 * bodies with it, matching Claude Code's in-body resolution (#20165).
+	 */
+	pluginRoot?: string;
+}
+interface SubagentProgressPayload {
+	index: number;
+	agent: string;
+	agentSource: AgentSource;
+	task: string;
+	parentToolCallId?: string;
+	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
+	parentSubagentId?: string;
+	assignment?: string;
+	progress: AgentProgress$1;
+	sessionFile?: string;
+	/** See {@link SubagentLifecyclePayload.detached}. */
+	detached?: boolean;
+}
+type SubagentRunEnd = "completed" | "failed" | "aborted";
+interface SubagentLifecyclePayload {
+	id: string;
+	agent: string;
+	agentSource: AgentSource;
+	description?: string;
+	status: "started" | SubagentRunEnd;
+	sessionFile?: string;
+	parentToolCallId?: string;
+	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
+	parentSubagentId?: string;
+	index: number;
+	/**
+	 * Spawn runs as a detached background job: the parent turn keeps working
+	 * while this agent runs. Sync task spawns (parent blocked on the call) and
+	 * eval `agent()` bridge spawns (rendered inside their eval cell) leave this
+	 * unset — surfaces like the subagent HUD only list detached spawns.
+	 */
+	detached?: boolean;
+}
+type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
+interface TodoItem {
+	content: string;
+	status: TodoStatus;
+	details?: string;
+	notes?: string[];
+}
+interface TodoPhase {
+	name: string;
+	tasks: TodoItem[];
+}
+interface CustomAgentMessages {
+	bashExecution: BashExecutionMessage;
+	pythonExecution: PythonExecutionMessage;
+	custom: CustomMessage$1;
+	hookMessage: HookMessage$1;
+	branchSummary: BranchSummaryMessage;
+	compactionSummary: CompactionSummaryMessage;
+	fileMention: FileMentionMessage;
+}
+type CustomMessageContent = string | (TextContent | ImageContent)[];
+interface BashExecutionMessage {
+	role: "bashExecution";
+	command: string;
+	output: string;
+	exitCode: number | undefined;
+	cancelled: boolean;
+	truncated: boolean;
+	/** Images extracted from terminal graphics in the command's stdout. */
+	images?: ImageContent[];
+	meta?: OutputMeta;
+	timestamp: number;
+	/** If true, this message is excluded from LLM context (!! prefix) */
+	excludeFromContext?: boolean;
+	/** Command ended in a different working directory than it started in; next command resets cwd. */
+	movedCwd?: boolean;
+	/** Command ended with `set -e` enabled; next command starts with it off. */
+	errexit?: boolean;
+}
+interface PythonExecutionMessage {
+	role: "pythonExecution";
+	code: string;
+	output: string;
+	exitCode: number | undefined;
+	cancelled: boolean;
+	truncated: boolean;
+	meta?: OutputMeta;
+	timestamp: number;
+	/** If true, this message is excluded from LLM context ($ prefix) */
+	excludeFromContext?: boolean;
+}
+interface CustomMessage$1<T = unknown> {
+	role: "custom";
+	customType: string;
+	content: CustomMessageContent;
+	display: boolean;
+	details?: T;
+	/** Who initiated this message for billing/attribution semantics. */
+	attribution?: MessageAttribution;
+	/** Rendered and saved, never sent to the model (like `!!` bash rows). */
+	excludeFromContext?: boolean;
+	timestamp: number;
+}
+interface HookMessage$1<T = unknown> {
+	role: "hookMessage";
+	customType: string;
+	content: CustomMessageContent;
+	display: boolean;
+	details?: T;
+	/** Who initiated this message for billing/attribution semantics. */
+	attribution?: MessageAttribution;
+	timestamp: number;
+}
+interface FileMentionMessage {
+	role: "fileMention";
+	files: Array<{
+		path: string;
+		content: string;
+		lineCount?: number;
+		/** File size in bytes, if known. */
+		byteSize?: number;
+		/** Why the file contents were omitted from auto-read. */
+		skippedReason?: "tooLarge" | "binary";
+		image?: ImageContent;
+		audio?: AudioContent;
+		video?: VideoReferenceContent;
+	}>;
+	timestamp: number;
+}
+interface ContextUsage {
+	/** Estimated context tokens. */
+	tokens: number;
+	contextWindow: number;
+	/** Context usage as percentage of context window. */
+	percent: number;
+}
+type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
+type MentionCategoryId = "files" | "models" | "chat" | "vcs" | "integrations" | "ssh" | "secrets";
+interface Rule {
+	/** Rule name (derived from filename) */
+	name: string;
+	/** Absolute path to rule file */
+	path: string;
+	/** Rule content (after frontmatter stripped) */
+	content: string;
+	/** Globs this rule applies to (if any) */
+	globs?: string[];
+	/** Whether to always include this rule */
+	alwaysApply?: boolean;
+	/** Description (for agent-requested rules) */
+	description?: string;
+	/** Regex condition(s) that can trigger TTSR interruption. */
+	condition?: string[];
+	/** ast-grep pattern condition(s) that can trigger TTSR interruption (edit/write streams only). */
+	astCondition?: string[];
+	/**
+	 * Judged-rule question: asked of the `judge` model role once an in-scope output completes,
+	 * never mid-stream. A yes delivers the rule as a non-interrupting warning; `condition` /
+	 * `astCondition`, when also set, only gate whether the question is asked.
+	 */
+	question?: string;
+	/** Optional stream scope tokens (for example: text, thinking, tool:edit(*.ts)). */
+	scope?: string[];
+	/** Lowercased agent-name globs this rule applies to (absent = every agent). */
+	agents?: string[];
+	/** Per-rule TTSR interrupt mode override (falls back to global ttsr.interruptMode). */
+	interruptMode?: "never" | "prose-only" | "tool-only" | "always";
+	/** Per-rule TTSR repeat override (falls back to global ttsr.repeatMode); `always` is a one-turn gap, so the retry or continuation its own reminder spawns cannot re-fire it. */
+	repeatMode?: "once" | "after-gap" | "always";
+	/** Source metadata */
+	_source: SourceMeta;
+}
+interface WorkPoolYieldItem {
+	id: string;
+	index: number;
+}
+type PromptCacheRefresh = "prewarm" | "replay";
+type CacheWarmingMode = "off" | "streaming" | "idle";
+type CacheWarmingRentMethod = PromptCacheRefresh;
+interface CacheWarmingRefreshStart {
+	phase: "streaming" | "idle";
+	method: CacheWarmingRentMethod;
+	provider: string;
+	model: string;
+}
+interface CacheWarmingRefreshEnd extends CacheWarmingRefreshStart {
+	outcome: "hit" | "miss" | "error" | "aborted";
+	/** Present only when onWarmed recorded this refresh, including an aborted one the provider had already accepted. */
+	usage?: Usage;
+	/** Why warming stopped; absent when warming continues (the refresh rescheduled, or a new request replaced the run). */
+	warmingStopReason?: string;
+}
+interface PublishedShellJob {
+	readonly id: string;
+	readonly token: number;
+	readonly label: string;
+	readonly pid?: number;
+	readonly deadlineAt?: number;
+	readonly observeOnly: boolean;
+	readonly streams: boolean;
+}
+interface RetryErrorUpdate {
+	entryId: string;
+	persistenceKey?: string;
+	note: string;
+	retryRecovery: AssistantRetryRecovery;
+}
+type AgentSessionEvent = AgentEvent | {
+	type: "agent_pause";
+	/** Messages of the model loop that stopped, as its `agent_end` would carry them. */
+	messages: AgentMessage[];
+	/**
+	 * True when the model finished its turn and something outside it resumes the run:
+	 * queued input, a peer message, a background-job result or a child agent. False
+	 * while the session continues the model's own work (retry, compaction continuation,
+	 * stop-time reminders, hook continuations).
+	 */
+	yielded: boolean;
+	/**
+	 * True when nothing the session scheduled resumes the run: it waits only on outside
+	 * work (a background job, child agent or peer message; see {@link WakeSources}).
+	 */
+	awaiting: boolean;
+} | {
+	type: "auto_compaction_start";
+	reason: "threshold" | "overflow" | "idle" | "incomplete";
+	action: "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
+} | {
+	type: "auto_compaction_end";
+	action: "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
+	result: CompactionResult | undefined;
+	aborted: boolean;
+	willRetry: boolean;
+	errorMessage?: string;
+	/** True when compaction was skipped for a benign reason. */
+	skipped?: boolean;
+} | {
+	type: "manual_compaction_start";
+	/** The `/compact <mode>` subcommand, when one was given. */
+	mode?: string;
+} | {
+	type: "manual_compaction_end";
+	/** Present when the compaction committed. */
+	result?: CompactionResult;
+	/** True when the compaction was cancelled (abort, or a `session_before_compact` hook). */
+	aborted: boolean;
+	/** True when there was nothing to compact; `errorMessage` says why. */
+	skipped?: boolean;
+	errorMessage?: string;
+} | {
+	type: "auto_retry_start";
+	attempt: number;
+	maxAttempts: number;
+	delayMs: number;
+	errorMessage: string;
+	errorId?: number;
+} | {
+	type: "auto_retry_end";
+	success: boolean;
+	attempt: number;
+	finalError?: string;
+	retryErrors?: RetryErrorUpdate[];
+} | ({
+	type: "cache_warming_start";
+} & CacheWarmingRefreshStart) | ({
+	type: "cache_warming_end";
+} & CacheWarmingRefreshEnd) | {
+	type: "retry_fallback_applied";
+	from: string;
+	to: string;
+	role: string;
+	reason?: string;
+} | {
+	type: "retry_fallback_succeeded";
+	model: string;
+	role: string;
+} | {
+	type: "model_changed";
+} | {
+	type: "config_warnings_changed";
+} | {
+	type: "advisor_cost_changed";
+} | {
+	type: "advisor_yielded";
+} | {
+	type: "advisor_catchup_start";
+	advisors: string[];
+} | {
+	type: "advisor_catchup_end";
+} | {
+	type: "ttsr_triggered";
+	rules: Rule[];
+} | {
+	type: "todo_reminder";
+	todos: TodoItem[];
+	attempt: number;
+	maxAttempts: number;
+} | {
+	type: "todo_auto_clear";
+} | {
+	type: "irc_message";
+	message: CustomMessage$1;
+} | {
+	type: "notice";
+	level: "info" | "warning" | "error";
+	message: string;
+	source?: string;
+} | {
+	type: "thinking_level_changed";
+	thinkingLevel: ThinkingLevel | undefined;
+	/** The user-configured selector when it differs from the effective level. */
+	configured?: ConfiguredThinkingLevel;
+	/** The level `auto` resolved to this turn, once classified. */
+	resolved?: Effort;
+} | {
+	type: "goal_updated";
+	goal: Goal | null;
+	state?: GoalModeState;
+}
+/**
+ * Coalesced authoritative snapshot of the user-restorable queue whenever its
+ * displayable contents change. Remote UIs subscribe instead of polling
+ * get_queue; advisor cards and internal steers are deliberately absent (same
+ * filter as get_queue).
+ */
+ | {
+	type: "queue_update";
+	steering: SessionQueuedMessage[];
+	followUp: SessionQueuedMessage[];
+	display: QueueDisplaySnapshot;
+};
+interface QueueDisplaySnapshot {
+	steering: readonly string[];
+	followUp: readonly string[];
+	liveSteered: number;
+	richText?: {
+		steering: readonly (RichText | undefined)[];
+		followUp: readonly (RichText | undefined)[];
+	};
+}
+type CompactionMethod = "remote" | "snapcompact" | "handoff" | "soft" | "spotlight" | "shake" | "smolscan";
+interface IdleMaintenancePlan {
+	/** Epoch ms the armed idle compaction fires; absent when none is armed. */
+	compactionAt?: number;
+	/** An idle compaction started by this scheduler is running. */
+	compacting: boolean;
+}
+interface RetryFallbackRole {
+	/** Selector the role is assigned (the chain's primary). */
+	primary: string;
+	/** Fallback selectors walked after the primary; empty explicitly disables fallbacks. */
+	chain: string[];
+}
+interface SessionLeaseReport {
+	held: string[];
+	unknown: string[];
+}
+type MemoryBackendId = "off" | "local" | "hindsight" | "mnemopi" | "sharpshooter";
+interface LogoutAccount {
+	credentialId: number;
+	provider: string;
+	label: string;
+	detail: string;
+	type: "api_key" | "oauth";
+	active: boolean;
+	connection?: {
+		disconnectLabel: string;
+		manage?: {
+			label: string;
+			url: string;
+		};
+	};
+}
+type RpcGoalOp = "get" | "create" | "resume" | "pause" | "drop";
+interface RpcGoalResult {
+	goal: Goal | null;
+	state: GoalModeState | null;
+}
+interface RpcModelPickerRole {
+	role: string;
+	/** The role's display tag. */
+	label: string;
+	/** Auto-selected: the role has no configured model. */
+	auto?: boolean;
+}
+interface RpcModelPickerRow {
+	provider: string;
+	id: string;
+	name: string;
+	/** The quick role this row applies (`@` search); the client passes it to `set_model`. */
+	role?: string;
+	/** Visible roles the model holds, built-in order first. */
+	roles?: RpcModelPickerRole[];
+	/** Steps of the model's thinking slider, low to high; absent when it has no effort to pick. */
+	thinking?: ConfiguredThinkingLevel[];
+	/** Model rows: the session's level as this model would run it. Quick-role rows: the role's explicit level. */
+	thinkingLevel?: ConfiguredThinkingLevel;
+	/** The session's context exceeds the model's window. */
+	overContext?: boolean;
+	/** The session runs this row: its model, or under `@` its active quick role. */
+	current?: boolean;
+}
+interface RpcModelPickerResult {
+	rows: RpcModelPickerRow[];
+	/** Leading rows in the Recent block; 0 when there is no such split. */
+	recent: number;
+	/** Matching rows before the limit. */
+	total: number;
+}
+interface RpcMessagesPage {
+	messages: AgentMessage[];
+	nextCursor?: string;
+	totalMessages: number;
+}
+interface ExtensionAskDialogOption {
+	label: string;
+	description?: string;
+	preview?: string;
+}
+interface ExtensionAskDialogQuestion {
+	id: string;
+	question: string;
+	header?: string;
+	options: ExtensionAskDialogOption[];
+	multi?: boolean;
+	recommended?: number;
+}
+interface ExtensionAskDialogResultItem {
+	id: string;
+	question: string;
+	options: string[];
+	multi: boolean;
+	selectedOptions: string[];
+	customInput?: string;
+	customInputImages?: ImageContent[];
+	note?: string;
+	noteImages?: ImageContent[];
+	/** Label of the option the note is on; unset when it is on the custom answer. */
+	noteOption?: string;
+	timedOut?: boolean;
+}
+interface ExtensionAskDialogSubmitResult {
+	kind: "submit";
+	results: ExtensionAskDialogResultItem[];
+}
+interface ExtensionAskDialogChatResult {
+	kind: "chat";
+}
+type ExtensionAskDialogResult = ExtensionAskDialogSubmitResult | ExtensionAskDialogChatResult;
+type UsageLimitState = {
+	/** Requests are served on the provider's low-priority (slow) lane. */
+	stage: "low_priority";
+	/** Epoch seconds when the limit that was hit resets. */
+	resetsAtSec: number;
+	/** Percent of the low-priority allowance still available, when reported. */
+	allowanceLeftPercent?: number;
+} | {
+	/** Requests run on a short wrap-up allowance past the limit. */
+	stage: "wrap_up";
+	/** Epoch seconds when the limit that was hit resets, if reported. */
+	resetsAtSec?: number;
+	/** Whether paid extra usage serves requests once the allowance is spent. */
+	extraUsage: boolean;
+};
+interface ScheduledPrompt {
+	/** Session-unique number `/schedule cancel` takes. */
+	readonly id: number;
+	readonly text: string;
+	/** Epoch ms the prompt is sent at. */
+	readonly dueAt: number;
+	readonly createdAt: number;
+}
+interface SubagentEventPayload {
+	id: string;
+	event: AgentSessionEvent;
+}
+type AsyncJobSnapshotItem = Pick<AsyncJob, "id" | "type" | "status" | "label" | "intent" | "startTime" | "endTime" | "endedAt" | "agentId" | "ownerId"> & {
+	cancellationPending?: boolean;
+	resultPreview?: string;
+	errorPreview?: string;
+	previewTruncated?: boolean;
+	/** Full command line of a job that runs a process; `label` is cut to 120 characters. */
+	command?: string;
+	/** The job's live widget (frozen once it settles), when a spec or fallback exists. */
+	widget?: JobWidgetView;
+	/** One line on what the command does and when it ends, while widgets are on (`JobWidgetRegistry.caption`). */
+	caption?: string;
+	/**
+	 * A running task job's latest completion self-estimate (0–100) from the subagent
+	 * completion probe (`task.completionProbe`); absent until the first estimate and once settled.
+	 */
+	completionPercent?: number;
+};
+interface HandedOffJob {
+	deadlineAt?: number;
+	observeOnly?: boolean;
+	id: string;
+	/** The job's command, cut like {@link AsyncJobSnapshotItem.label}. */
+	label: string;
+}
+interface ContextUsageBreakdown {
+	contextWindow: number;
+	anchored: boolean;
+	usedTokens: number;
+	systemPromptTokens: number;
+	systemToolsTokens: number;
+	systemContextTokens: number;
+	instructionFilesTokens: number;
+	skillsTokens: number;
+	messagesTokens: number;
+}
+interface SessionStats {
+	/** Entire session journal, including pre-compaction entries and sibling branches. */
+	history?: UsageStatistics & {
+		sampledAt: number;
+	};
+	sessionFile: string | undefined;
+	sessionId: string;
+	userMessages: number;
+	assistantMessages: number;
+	toolCalls: number;
+	toolResults: number;
+	totalMessages: number;
+	tokens: {
+		input: number;
+		output: number;
+		reasoning: number;
+		cacheRead: number;
+		cacheWrite: number;
+		total: number;
+	};
+	premiumRequests: number;
+	cost: number;
+	credits?: {
+		cost: number;
+		committedCost: number;
+		acuCost: number;
+	};
+	/** Calls whose provider reported no token counts (`Usage.tokensMissing`): `tokens` and `cost` undercount them. */
+	tokensMissingCalls?: number;
+	/** Server-reported AI credits of the session and its subagent tree; absent until a call reported or missed one. */
+	aiu?: AiuTotals;
+	/** Concrete provider-routed model ids with finalized turn counts. */
+	routedModels?: Record<string, number>;
+	/** Failed edits by the engine's `errorKind`. */
+	editRejections?: Record<string, number>;
+	contextUsage?: ContextUsage;
+}
+type RestoredQueuedMessage = {
+	text: string;
+	richText?: RichText;
+	images?: ImageContent[];
+	audios?: AudioContent[];
+};
+interface RestoredQueuedMessageWithDelivery extends RestoredQueuedMessage {
+	mode: "steer" | "followUp";
+	timestamp: number;
+}
+interface SessionQueuedMessage extends RestoredQueuedMessage {
+	id: string;
+	editable: boolean;
+	timestamp: number;
+}
 type AgentSource = "bundled" | "user" | "project";
 type StructuredSubagentSchemaMode = "permissive" | "strict";
 type StructuredSubagentSchemaSource = "caller" | "agent" | "session" | "none";
@@ -4531,6 +5697,8 @@ interface SingleResult {
 		lineCount: number;
 		charCount: number;
 	};
+	/** Bash jobs still running when the agent finished, now the parent's (`task.pendingJobs: handoff`). */
+	handedOffJobs?: HandedOffJob[];
 }
 interface TaskToolDetails {
 	projectAgentsDir: string | null;
@@ -4543,50 +5711,13 @@ interface TaskToolDetails {
 	async?: {
 		state: "running" | "completed" | "failed";
 		jobId: string;
+		jobIds?: readonly string[];
 		type: "task";
 	};
 }
 interface NestedRepoPatch {
 	relativePath: string;
 	patch: string;
-}
-declare const COMPACTION_METHOD_CHOICES: readonly [
-	{
-		readonly value: "remote";
-		readonly label: "Server compaction";
-		readonly description: "Use provider-native server compaction (OpenAI Responses compact, Anthropic compaction beta, including on Bedrock) when the active route supports it";
-	},
-	{
-		readonly value: "snapcompact";
-		readonly label: "Snapcompact";
-		readonly description: "Archive history onto dense bitmap images the active vision model reads back; no LLM call";
-	},
-	{
-		readonly value: "handoff";
-		readonly label: "Handoff";
-		readonly description: "Generate a handoff document and continue from it as the compaction summary";
-	},
-	{
-		readonly value: "soft";
-		readonly label: "Soft compaction";
-		readonly description: "Summarize in place with a compaction model without using server compaction";
-	},
-	{
-		readonly value: "shake";
-		readonly label: "Shake";
-		readonly description: "Drop recoverable heavy content in place without an LLM call";
-	}
-];
-type CompactionMethod = (typeof COMPACTION_METHOD_CHOICES)[number]["value"];
-interface WorkPoolYieldItem {
-	id: string;
-	index: number;
-}
-interface RetryFallbackRole {
-	/** Selector the role is assigned (the chain's primary). */
-	primary: string;
-	/** Fallback selectors walked after the primary; empty explicitly disables fallbacks. */
-	chain: string[];
 }
 interface RuntimeIdentity {
 	/** omp package version. */
@@ -4624,6 +5755,15 @@ interface SessionHeader {
 	 */
 	additionalDirectories?: string[];
 	parentSession?: string;
+	/** What created this session from `parentSession`. Absent on sessions written before it was recorded. */
+	forkTrigger?: SessionForkTrigger;
+	/** A rewind, edit or retry: the last entry it kept from `parentSession` (null: none, it went back to the start). */
+	forkedAt?: string | null;
+	/**
+	 * A rewind, edit or retry: the session whose own turns it went back into, the one it branches off in the
+	 * conversation. `parentSession` is the session it was made from, which itself may have gone back past there.
+	 */
+	branchOf?: string;
 	/**
 	 * Set, to the `parentSession` id, when this session is that same conversation
 	 * continued in a new file because it could not keep writing its own (another
@@ -4656,6 +5796,19 @@ interface SessionSpend {
 	subagents: number;
 	aiu?: AiuTotals;
 }
+type SessionForkTrigger = (typeof SESSION_FORK_TRIGGERS)[number];
+declare const SESSION_FORK_TRIGGERS: readonly [
+	"rewind",
+	"edit",
+	"retry",
+	"fork",
+	"btw",
+	"tan",
+	"transfer",
+	"collab",
+	"task",
+	"linked"
+];
 interface SessionEntryBase$1 {
 	type: string;
 	id: string;
@@ -4693,7 +5846,7 @@ type JudgmentRecordAnswer = number | [
 	confidence: number
 ];
 interface JudgmentRecord {
-	/** `sha256` of the canonical state (and image digests): the cache's `states.id`. */
+	/** Hex `sha256` of the canonical state (and image digests): the cache's `judgment_state.hash`. */
 	state: string;
 	/** Answers the request produced, by question id; empty when it failed. */
 	answers: Record<string, JudgmentRecordAnswer>;
@@ -4830,6 +5983,11 @@ interface PersistedSessionInit {
 	systemPrompt: string[];
 	/** Initial task/user message */
 	task: string;
+	/**
+	 * Shared `context` of the `task` call that spawned it. Only the system prompt carries it, so the
+	 * agent's view shows it above the transcript. Absent when the spawn had none, or on older files.
+	 */
+	context?: string;
 	/** Tools available to the agent */
 	tools: string[];
 	/** Names in `tools` presented as tool commands instead of top-level tools (absent from older files). */
@@ -4846,6 +6004,11 @@ interface PersistedSessionInit {
 	perCallModelIdentity?: string;
 	/** Configured thinking selector, or null when unset; required for per-call revival. */
 	perCallThinkingLevel?: ConfiguredThinkingLevel | null;
+	/**
+	 * True when an `effort` hint held the spawn to `task.maxEffort` / `task.maxEffortByModel`; cold revival holds
+	 * the session to the live ceiling again. Absent on per-call workers (their revival applies it) and on older files.
+	 */
+	taskEffortCeiling?: boolean;
 	/** Subagent's `subagent:<id>` retry fallback role as installed at spawn; cold revival reinstalls it. Absent when none was installed or on older files. */
 	retryFallback?: RetryFallbackRole;
 	/** Whether the agent definition is read-only, allowing an exact zero-LoC attribution. */
@@ -4856,12 +6019,21 @@ interface PersistedSessionInit {
 	outputSchemaMode?: StructuredSubagentSchemaMode;
 	/** Whether revival must retain only the explicitly persisted tool names. */
 	restrictToolNames?: boolean;
+	/** MCP servers the subagent was limited to (`[]` = none); absent = every server, or an older file. */
+	mcpServers?: string[];
 	/** Spawn allowlist the subagent ran with ("" = none, "*" = any, else CSV); absent on pre-spawns files. */
 	spawns?: string;
 	/** The agent's `readSummarize` setting (`false` = read summarization disabled); absent uses the session default. */
 	readSummarize?: boolean;
 	/** The agent's `memory` setting (`false` = memory backend and autolearn off); absent uses the session default. */
 	memory?: boolean;
+	/**
+	 * Names of the skills the subagent was given, recorded when its agent declares a `skills` allowlist; cold revival
+	 * restores exactly these instead of rediscovering every skill. Absent when the agent declares none.
+	 */
+	skills?: string[];
+	/** Names in {@link skills} the subagent kept out of its `<skills>` listing; revival keeps them unlisted. */
+	hiddenSkills?: string[];
 	/** Effective advisor for this subagent: `"on"` = advisor-role model, else an explicit model pattern; absent = unadvised. */
 	advisor?: string;
 	/** Effective thresholds for a child with an explicit compaction override. */
@@ -4869,6 +6041,8 @@ interface PersistedSessionInit {
 		thresholdPercent: number;
 		thresholdTokens: number;
 	};
+	/** Effective `providers.cacheRetention` for a child with an explicit `task.agentCacheRetentionOverrides` entry. */
+	cacheRetention?: CacheRetentionSettingValue;
 	/** True when the subagent ran inside an isolation worktree: never revivable, transcript-only after park. Absent on older files. */
 	isolated?: boolean;
 	/** Work-pool yield items of the last model call; revival restores them so the yield tool matches. Absent when none. */
@@ -4935,796 +6109,6 @@ interface GoalModeState {
 	reason?: "completed";
 	goal: Goal;
 }
-interface ContextUsage {
-	/** Estimated context tokens. */
-	tokens: number;
-	contextWindow: number;
-	/** Context usage as percentage of context window. */
-	percent: number;
-}
-type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
-interface TodoItem {
-	content: string;
-	status: TodoStatus;
-	details?: string;
-	notes?: string[];
-}
-interface TodoPhase {
-	name: string;
-	tasks: TodoItem[];
-}
-interface CustomAgentMessages {
-	bashExecution: BashExecutionMessage;
-	pythonExecution: PythonExecutionMessage;
-	custom: CustomMessage$1;
-	hookMessage: HookMessage$1;
-	branchSummary: BranchSummaryMessage;
-	compactionSummary: CompactionSummaryMessage;
-	fileMention: FileMentionMessage;
-}
-type CustomMessageContent = string | (TextContent | ImageContent)[];
-interface BashExecutionMessage {
-	role: "bashExecution";
-	command: string;
-	output: string;
-	exitCode: number | undefined;
-	cancelled: boolean;
-	truncated: boolean;
-	/** Images extracted from terminal graphics in the command's stdout. */
-	images?: ImageContent[];
-	meta?: OutputMeta;
-	timestamp: number;
-	/** If true, this message is excluded from LLM context (!! prefix) */
-	excludeFromContext?: boolean;
-	/** Command ended in a different working directory than it started in; next command resets cwd. */
-	movedCwd?: boolean;
-	/** Command ended with `set -e` enabled; next command starts with it off. */
-	errexit?: boolean;
-}
-interface PythonExecutionMessage {
-	role: "pythonExecution";
-	code: string;
-	output: string;
-	exitCode: number | undefined;
-	cancelled: boolean;
-	truncated: boolean;
-	meta?: OutputMeta;
-	timestamp: number;
-	/** If true, this message is excluded from LLM context ($ prefix) */
-	excludeFromContext?: boolean;
-}
-interface CustomMessage$1<T = unknown> {
-	role: "custom";
-	customType: string;
-	content: CustomMessageContent;
-	display: boolean;
-	details?: T;
-	/** Who initiated this message for billing/attribution semantics. */
-	attribution?: MessageAttribution;
-	/** Rendered and saved, never sent to the model (like `!!` bash rows). */
-	excludeFromContext?: boolean;
-	timestamp: number;
-}
-interface HookMessage$1<T = unknown> {
-	role: "hookMessage";
-	customType: string;
-	content: CustomMessageContent;
-	display: boolean;
-	details?: T;
-	/** Who initiated this message for billing/attribution semantics. */
-	attribution?: MessageAttribution;
-	timestamp: number;
-}
-interface FileMentionMessage {
-	role: "fileMention";
-	files: Array<{
-		path: string;
-		content: string;
-		lineCount?: number;
-		/** File size in bytes, if known. */
-		byteSize?: number;
-		/** Why the file contents were omitted from auto-read. */
-		skippedReason?: "tooLarge" | "binary";
-		image?: ImageContent;
-	}>;
-	timestamp: number;
-}
-type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
-type MentionCategoryId = "files" | "models" | "chat" | "vcs" | "mcp" | "ssh" | "secrets";
-interface SourceMeta {
-	/** Provider ID that loaded this item */
-	provider: string;
-	/** Provider display name (for UI) */
-	providerName: string;
-	/** Absolute path to the source file */
-	path: string;
-	/** Whether this came from user-level, project-level, or native config */
-	level: "user" | "project" | "native";
-	/**
-	 * Registry or CLI source that supplied a plugin root, when the provider
-	 * tracks it (currently `claude-plugins`: `"omp"` for omp's own registry,
-	 * `"plugin-dir"` for `--plugin-dir`).
-	 */
-	origin?: string;
-	/**
-	 * Plugin or package name supplying this item, for registry-backed providers
-	 * (`claude-plugins` and `agent-plugins` use the plugin name, `omp-plugins`
-	 * the extension package directory name, `skillshare` the package name).
-	 * Preferred by `skillNamespace` in `extensibility/skills.ts` over parsing
-	 * the item's path, since installed plugin caches
-	 * (`~/.omp/plugins/cache/plugins/<marketplace>/<plugin>/<version>/skills/...`)
-	 * put the version, not the plugin name, in the path segment owning `skills/`.
-	 */
-	pluginName?: string;
-	/**
-	 * Filesystem-resolved plugin root supplying this item. Body read paths
-	 * substitute `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in Markdown
-	 * bodies with it, matching Claude Code's in-body resolution (#20165).
-	 */
-	pluginRoot?: string;
-}
-interface Rule {
-	/** Rule name (derived from filename) */
-	name: string;
-	/** Absolute path to rule file */
-	path: string;
-	/** Rule content (after frontmatter stripped) */
-	content: string;
-	/** Globs this rule applies to (if any) */
-	globs?: string[];
-	/** Whether to always include this rule */
-	alwaysApply?: boolean;
-	/** Description (for agent-requested rules) */
-	description?: string;
-	/** Regex condition(s) that can trigger TTSR interruption. */
-	condition?: string[];
-	/** ast-grep pattern condition(s) that can trigger TTSR interruption (edit/write streams only). */
-	astCondition?: string[];
-	/**
-	 * Judged-rule question: asked of the `judge` model role once an in-scope output completes,
-	 * never mid-stream. A yes delivers the rule as a non-interrupting warning; `condition` /
-	 * `astCondition`, when also set, only gate whether the question is asked.
-	 */
-	question?: string;
-	/** Optional stream scope tokens (for example: text, thinking, tool:edit(*.ts)). */
-	scope?: string[];
-	/** Lowercased agent-name globs this rule applies to (absent = every agent). */
-	agents?: string[];
-	/** Per-rule TTSR interrupt mode override (falls back to global ttsr.interruptMode). */
-	interruptMode?: "never" | "prose-only" | "tool-only" | "always";
-	/** Per-rule TTSR repeat override (falls back to global ttsr.repeatMode); `always` is a one-turn gap, so the retry or continuation its own reminder spawns cannot re-fire it. */
-	repeatMode?: "once" | "after-gap" | "always";
-	/** Source metadata */
-	_source: SourceMeta;
-}
-type JobWidgetState = 
-/** The cheap model is writing the spec; the view holds the model-free fallback meanwhile. */
-"authoring"
-/** The spec's rules drive the view. */
- | "live"
-/** No spec (no model, authoring failed, nothing to read yet): last line and rates only. */
- | "fallback";
-interface JobWidgetTrend {
-	/** `▲ 15%`, `▼ 3.2 ms`. */
-	text: string;
-	/** `success` when the move is toward `better`, `error` away from it, `muted` without a direction. */
-	tone: "success" | "error" | "muted";
-}
-interface JobWidgetHeadline {
-	/** Formatted value with its unit. */
-	text: string;
-	/** What the value is, when the title does not already say it (`decode`, `p50`). */
-	label?: string;
-	trend?: JobWidgetTrend;
-}
-interface JobWidgetSparkBlock {
-	kind: "spark";
-	/** What the series measures (`tok/s · nvfp4 b1`). */
-	label: string;
-	/** At most 48 values, oldest first, already downsampled. */
-	values: number[];
-	/** Domain of the chart; covers the values and every mark. */
-	min: number;
-	max: number;
-	/** Horizontal reference lines in value units (a target, a baseline). */
-	marks?: {
-		value: number;
-		label: string;
-		tone?: TspTone;
-	}[];
-	/** Latest value, formatted (`186 tok/s`). */
-	last: string;
-	/** Per-point tooltip text, same length as `values` (`12:04:31 · 186 tok/s`). */
-	tips?: string[];
-	tone?: TspTone;
-}
-interface JobWidgetBarsBlock {
-	kind: "bars";
-	label: string;
-	items: {
-		label: string;
-		value: number;
-		text: string;
-		tone?: TspTone;
-	}[];
-	/** The value a full bar stands for. */
-	max: number;
-}
-interface JobWidgetMeterBlock {
-	kind: "meter";
-	label: string;
-	/** 0–1. */
-	value: number;
-	/** `7/9 trials`. */
-	text: string;
-	tone?: TspTone;
-}
-interface JobWidgetStatBlock {
-	kind: "stat";
-	items: {
-		label: string;
-		text: string;
-		tone?: TspTone;
-		trend?: JobWidgetTrend;
-	}[];
-}
-interface JobWidgetGridBlock {
-	kind: "grid";
-	label: string;
-	items: {
-		label: string;
-		text: string;
-		tone: TspTone;
-	}[];
-}
-interface JobWidgetTextBlock {
-	kind: "text";
-	text: string;
-}
-type JobWidgetBlock = JobWidgetSparkBlock | JobWidgetBarsBlock | JobWidgetMeterBlock | JobWidgetStatBlock | JobWidgetGridBlock | JobWidgetTextBlock;
-interface JobWidgetView {
-	/** Short name of what is being watched (`loadtest · 3 models`). */
-	title: string;
-	headline?: JobWidgetHeadline;
-	/** What the job is doing now: a subagent's stage, or the last line of output. */
-	stage?: string;
-	/** Top to bottom; the first block is the primary one, and compact views show only it. */
-	blocks: JobWidgetBlock[];
-	state: JobWidgetState;
-	/** Epoch ms of the newest data the view reflects. */
-	updatedAt: number;
-}
-interface SessionLeaseReport {
-	held: string[];
-	unknown: string[];
-}
-type CacheWarmingMode = "off" | "streaming" | "idle";
-type CacheWarmingRentMethod = "prewarm" | "replay";
-interface CacheWarmingRefreshStart {
-	phase: "streaming" | "idle";
-	method: CacheWarmingRentMethod;
-	provider: string;
-	model: string;
-}
-interface CacheWarmingRefreshEnd extends CacheWarmingRefreshStart {
-	outcome: "hit" | "miss" | "error" | "aborted";
-	/** Present only when onWarmed recorded this refresh, including an aborted one the provider had already accepted. */
-	usage?: Usage;
-	/**
-	 * Why warming stopped; absent when warming continues (the refresh rescheduled, a rejected pre-warm fell back
-	 * to a replay, or a new request replaced the run).
-	 */
-	warmingStopReason?: string;
-}
-interface RetryErrorUpdate {
-	entryId: string;
-	persistenceKey?: string;
-	note: string;
-	retryRecovery: AssistantRetryRecovery;
-}
-interface JobTextChunk {
-	/** Offset of `text`'s first unit; past the requested `from` when older text was dropped. */
-	start: number;
-	/** Offset just past `text`: the next read's `from`. */
-	end: number;
-	text: string;
-	/** Whether more text may arrive. */
-	open: boolean;
-}
-interface JobTextSource {
-	/** Stable id a widget rule names in `from`: `out`, `pipe:1`, `file:2`, `tools`, `cargo-bench:pipe:1`. */
-	readonly id: string;
-	/** What the text is, for the widget author (`cargo nextest run … → tail -n 5`). */
-	readonly label: string;
-	read(from: number): JobTextChunk;
-}
-interface JobWidgetBrief {
-	kind: "bash" | "task";
-	/** bash: the full command line. */
-	command?: string;
-	/** bash: seconds until the command is killed; absent when it has no timeout. */
-	timeoutSec?: number;
-	/** task: the assignment the subagent was given. */
-	task?: string;
-	/** The model's intent line on the call that started the job. */
-	intent?: string;
-	/** task: what the subagent says is worth watching, from its completion probe. */
-	watch?: string;
-	/** task: the subagent's current stage, from its completion probe. */
-	stage?: string;
-}
-interface JobWidgetInputs {
-	/** The job's text sources now; a task's list grows as its subagent starts jobs. */
-	sources(): readonly JobTextSource[];
-	brief(): JobWidgetBrief;
-}
-type AsyncJobType = "bash" | "task" | "eval";
-interface AsyncJobDetails extends Record<string, unknown> {
-	/** Images recovered from command output, independent of text truncation. */
-	images?: ImageContent[];
-	/** Tool output metadata needed when a completion is delivered or recovered later. */
-	meta?: OutputMeta;
-}
-interface AsyncJob {
-	id: string;
-	type: AsyncJobType;
-	status: "running" | "completed" | "failed" | "cancelled";
-	startTime: number;
-	/** When the job's run settled; `endTime - startTime` is its frozen run duration. */
-	endTime?: number;
-	/** Compatibility timestamp set after the job body has fully settled, including cancellation. */
-	endedAt?: number;
-	label: string;
-	/**
-	 * What the job is for, in the model's words: the `i` intent on the call
-	 * that started it, as one line of plain text. Job views lead with it over
-	 * the `label`. Only tools whose call starts a single job set it.
-	 */
-	intent?: string;
-	/**
-	 * The user's request a `/tan` job carries out, verbatim. The owner never ran
-	 * that work, so its completion reaches the owner as a breadcrumb and a hidden
-	 * record linking the output, never as an `async-result` turn.
-	 */
-	request?: string;
-	abortController: AbortController;
-	promise: Promise<void>;
-	resultText?: string;
-	errorText?: string;
-	/**
-	 * Parsed structured completion for a job whose work selected an output
-	 * schema. Set from the body's {@link AsyncJobRunResult} or from an
-	 * {@link AsyncJobError}. The job row is the carrier — every delivery
-	 * attempt, redelivery, and `proc://` snapshot reads it from here.
-	 */
-	structured?: StructuredSubagentOutput;
-	/** Latest progress text the running job reported (a bash job's output tail). */
-	progressText?: string;
-	/** Latest tool-render details reported by the running job. */
-	latestDetails?: AsyncJobDetails;
-	/**
-	 * Registry id of the agent that registered the job (e.g. "Main",
-	 * "AuthLoader"). Used by scoped cancel/list APIs so a subagent's teardown
-	 * does not cancel its parent's jobs. Undefined for callers that don't
-	 * supply an id (e.g. legacy tests, SDK consumers without an agent context).
-	 */
-	ownerId?: string;
-	/**
-	 * Registry id of the subagent this job runs (task/tan/vibe jobs). Lets
-	 * job-view code link a job row to its AgentRegistry ref even when the job
-	 * id differs from the agent id (vibe turn jobs, tan clones).
-	 */
-	agentId?: string;
-	/**
-	 * Whether this job's turn published the agent's `<agentId>.md` output. A
-	 * follow-up turn that neither yielded nor produced a message result writes
-	 * none, so `agent://<agentId>` still holds an earlier turn's output; job
-	 * bodies that know this report it so deliveries advertise only the handles
-	 * that answer for this turn. Undefined where the body does not report it.
-	 */
-	agentOutputPublished?: boolean;
-	/** The process the job runs, when it spawns one. */
-	process?: AsyncJobProcess;
-	/** What the job's live widget reads; set by bash and task jobs. */
-	widgetInputs?: JobWidgetInputs;
-	/**
-	 * Job is registered but parked behind a caller-managed gate (e.g. a task
-	 * batch semaphore). Queued jobs do not count toward the running-job limit
-	 * until the caller invokes `markRunning()` from the run context.
-	 */
-	queued?: boolean;
-	/**
-	 * Job backs a foreground tool call that may still auto-background. It is
-	 * hidden from job listings and its delivery is suppressed until
-	 * {@link AsyncJobManager.backgroundJob} promotes it; a call that finishes in
-	 * the foreground hands it to {@link AsyncJobManager.releaseForegroundJob}.
-	 */
-	foreground?: boolean;
-	/**
-	 * Disposal closure for a detached spawn's temporary artifacts directory
-	 * that `runStructuredSubagent()` retained past completion (so a
-	 * delayed `agent://<id>` handle in an `async-result` delivery still
-	 * resolves). The manager invokes and clears this exactly once — on
-	 * eviction or manager disposal — so the retained directory does not
-	 * outlive the job row it was kept alive for.
-	 */
-	retainedArtifactsCleanup?: () => Promise<void>;
-}
-interface AsyncJobProcess {
-	/** Full command line; the job label is cut to 120 characters. */
-	readonly command: string;
-	/** Directory the command started in. */
-	readonly cwd: string;
-	/** Live pids the command spawned, in spawn order; empty before it starts and after it ends. */
-	pids(): readonly number[];
-	/**
-	 * The command's output that never reaches its own: copies of the bytes crossing its pipes and the files it
-	 * redirects into, kept with the job row (`proc://<id>/streams`).
-	 */
-	readonly streams?: PipeStreams;
-	/** Milliseconds since the UNIX epoch the command last wrote its own output; undefined before it wrote. */
-	outputModified?(): number | undefined;
-	/**
-	 * The run's shell trace: the live one while it runs, the final one once it ended. Undefined before the first
-	 * poll, and always with the shell visualization off.
-	 */
-	trace?(): ShellTrace | undefined;
-}
-type MemoryBackendId = "off" | "local" | "hindsight" | "mnemopi" | "sharpshooter";
-interface SubagentProgressPayload {
-	index: number;
-	agent: string;
-	agentSource: AgentSource;
-	task: string;
-	parentToolCallId?: string;
-	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
-	parentSubagentId?: string;
-	assignment?: string;
-	progress: AgentProgress$1;
-	sessionFile?: string;
-	/** See {@link SubagentLifecyclePayload.detached}. */
-	detached?: boolean;
-}
-type SubagentRunEnd = "completed" | "failed" | "aborted";
-interface SubagentLifecyclePayload {
-	id: string;
-	agent: string;
-	agentSource: AgentSource;
-	description?: string;
-	status: "started" | SubagentRunEnd;
-	sessionFile?: string;
-	parentToolCallId?: string;
-	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
-	parentSubagentId?: string;
-	index: number;
-	/**
-	 * Spawn runs as a detached background job: the parent turn keeps working
-	 * while this agent runs. Sync task spawns (parent blocked on the call) and
-	 * eval `agent()` bridge spawns (rendered inside their eval cell) leave this
-	 * unset — surfaces like the subagent HUD only list detached spawns.
-	 */
-	detached?: boolean;
-}
-interface SubagentEventPayload {
-	id: string;
-	event: AgentSessionEvent;
-}
-type AsyncJobSnapshotItem = Pick<AsyncJob, "id" | "type" | "status" | "label" | "intent" | "startTime" | "endTime" | "endedAt" | "agentId" | "ownerId"> & {
-	cancellationPending?: boolean;
-	resultPreview?: string;
-	errorPreview?: string;
-	previewTruncated?: boolean;
-	/** Full command line of a job that runs a process; `label` is cut to 120 characters. */
-	command?: string;
-	/** The job's live widget (frozen once it settles), when a spec or fallback exists. */
-	widget?: JobWidgetView;
-	/** One line on what the command does and when it ends, while widgets are on (`JobWidgetRegistry.caption`). */
-	caption?: string;
-};
-interface ContextUsageBreakdown {
-	contextWindow: number;
-	anchored: boolean;
-	usedTokens: number;
-	systemPromptTokens: number;
-	systemToolsTokens: number;
-	systemContextTokens: number;
-	instructionFilesTokens: number;
-	skillsTokens: number;
-	messagesTokens: number;
-}
-interface SessionStats {
-	/** Entire session journal, including pre-compaction entries and sibling branches. */
-	history?: UsageStatistics & {
-		sampledAt: number;
-	};
-	sessionFile: string | undefined;
-	sessionId: string;
-	userMessages: number;
-	assistantMessages: number;
-	toolCalls: number;
-	toolResults: number;
-	totalMessages: number;
-	tokens: {
-		input: number;
-		output: number;
-		reasoning: number;
-		cacheRead: number;
-		cacheWrite: number;
-		total: number;
-	};
-	premiumRequests: number;
-	cost: number;
-	credits?: {
-		cost: number;
-		committedCost: number;
-		acuCost: number;
-	};
-	/** Server-reported AI credits of the session and its subagent tree; absent until a call reported or missed one. */
-	aiu?: AiuTotals;
-	/** Concrete provider-routed model ids with finalized turn counts. */
-	routedModels?: Record<string, number>;
-	/** Failed edits by the engine's `errorKind`. */
-	editRejections?: Record<string, number>;
-	contextUsage?: ContextUsage;
-}
-type RestoredQueuedMessage = {
-	text: string;
-	richText?: RichText;
-	images?: ImageContent[];
-};
-interface RestoredQueuedMessageWithDelivery extends RestoredQueuedMessage {
-	mode: "steer" | "followUp";
-	timestamp: number;
-}
-interface SessionQueuedMessage extends RestoredQueuedMessage {
-	id: string;
-	editable: boolean;
-	timestamp: number;
-}
-type AgentSessionEvent = AgentEvent | {
-	type: "agent_pause";
-	/** Messages of the model loop that stopped, as its `agent_end` would carry them. */
-	messages: AgentMessage[];
-	/**
-	 * True when the model finished its turn and something outside it resumes the run:
-	 * queued input, a peer message, a background-job result or a child agent. False
-	 * while the session continues the model's own work (retry, compaction continuation,
-	 * stop-time reminders, hook continuations).
-	 */
-	yielded: boolean;
-	/**
-	 * True when nothing the session scheduled resumes the run: it waits only on outside
-	 * work (a background job, child agent or peer message; see {@link WakeSources}).
-	 */
-	awaiting: boolean;
-} | {
-	type: "auto_compaction_start";
-	reason: "threshold" | "overflow" | "idle" | "incomplete";
-	action: "context-full" | "remote" | "handoff" | "shake" | "snapcompact";
-} | {
-	type: "auto_compaction_end";
-	action: "context-full" | "remote" | "handoff" | "shake" | "snapcompact";
-	result: CompactionResult | undefined;
-	aborted: boolean;
-	willRetry: boolean;
-	errorMessage?: string;
-	/** True when compaction was skipped for a benign reason. */
-	skipped?: boolean;
-} | {
-	type: "manual_compaction_start";
-	/** The `/compact <mode>` subcommand, when one was given. */
-	mode?: string;
-} | {
-	type: "manual_compaction_end";
-	/** Present when the compaction committed. */
-	result?: CompactionResult;
-	/** True when the compaction was cancelled (abort, or a `session_before_compact` hook). */
-	aborted: boolean;
-	/** True when there was nothing to compact; `errorMessage` says why. */
-	skipped?: boolean;
-	errorMessage?: string;
-} | {
-	type: "auto_retry_start";
-	attempt: number;
-	maxAttempts: number;
-	delayMs: number;
-	errorMessage: string;
-	errorId?: number;
-} | {
-	type: "auto_retry_end";
-	success: boolean;
-	attempt: number;
-	finalError?: string;
-	retryErrors?: RetryErrorUpdate[];
-} | ({
-	type: "cache_warming_start";
-} & CacheWarmingRefreshStart) | ({
-	type: "cache_warming_end";
-} & CacheWarmingRefreshEnd) | {
-	type: "retry_fallback_applied";
-	from: string;
-	to: string;
-	role: string;
-	reason?: string;
-} | {
-	type: "retry_fallback_succeeded";
-	model: string;
-	role: string;
-} | {
-	type: "model_changed";
-} | {
-	type: "config_warnings_changed";
-} | {
-	type: "advisor_cost_changed";
-} | {
-	type: "advisor_yielded";
-} | {
-	type: "ttsr_triggered";
-	rules: Rule[];
-} | {
-	type: "todo_reminder";
-	todos: TodoItem[];
-	attempt: number;
-	maxAttempts: number;
-} | {
-	type: "todo_auto_clear";
-} | {
-	type: "irc_message";
-	message: CustomMessage$1;
-} | {
-	type: "notice";
-	level: "info" | "warning" | "error";
-	message: string;
-	source?: string;
-} | {
-	type: "thinking_level_changed";
-	thinkingLevel: ThinkingLevel | undefined;
-	/** The user-configured selector when it differs from the effective level. */
-	configured?: ConfiguredThinkingLevel;
-	/** The level `auto` resolved to this turn, once classified. */
-	resolved?: Effort;
-} | {
-	type: "goal_updated";
-	goal: Goal | null;
-	state?: GoalModeState;
-}
-/**
- * Coalesced authoritative snapshot of the user-restorable queue whenever its
- * displayable contents change. Remote UIs subscribe instead of polling
- * get_queue; advisor cards and internal steers are deliberately absent (same
- * filter as get_queue).
- */
- | {
-	type: "queue_update";
-	steering: SessionQueuedMessage[];
-	followUp: SessionQueuedMessage[];
-	display: QueueDisplaySnapshot;
-};
-interface QueueDisplaySnapshot {
-	steering: readonly string[];
-	followUp: readonly string[];
-	liveSteered: number;
-}
-interface IdleMaintenancePlan {
-	/** Epoch ms the armed idle compaction fires; absent when none is armed. */
-	compactionAt?: number;
-	/** An idle compaction started by this scheduler is running. */
-	compacting: boolean;
-}
-type UsageLimitState = {
-	/** Requests are served on the provider's low-priority (slow) lane. */
-	stage: "low_priority";
-	/** Epoch seconds when the limit that was hit resets. */
-	resetsAtSec: number;
-	/** Percent of the low-priority allowance still available, when reported. */
-	allowanceLeftPercent?: number;
-} | {
-	/** Requests run on a short wrap-up allowance past the limit. */
-	stage: "wrap_up";
-	/** Epoch seconds when the limit that was hit resets, if reported. */
-	resetsAtSec?: number;
-	/** Whether paid extra usage serves requests once the allowance is spent. */
-	extraUsage: boolean;
-};
-interface ScheduledPrompt {
-	/** Session-unique number `/schedule cancel` takes. */
-	readonly id: number;
-	readonly text: string;
-	/** Epoch ms the prompt is sent at. */
-	readonly dueAt: number;
-	readonly createdAt: number;
-}
-interface ExtensionAskDialogOption {
-	label: string;
-	description?: string;
-	preview?: string;
-}
-interface ExtensionAskDialogQuestion {
-	id: string;
-	question: string;
-	header?: string;
-	options: ExtensionAskDialogOption[];
-	multi?: boolean;
-	recommended?: number;
-}
-interface ExtensionAskDialogResultItem {
-	id: string;
-	question: string;
-	options: string[];
-	multi: boolean;
-	selectedOptions: string[];
-	customInput?: string;
-	customInputImages?: ImageContent[];
-	note?: string;
-	noteImages?: ImageContent[];
-	/** Label of the option the note is on; unset when it is on the custom answer. */
-	noteOption?: string;
-	timedOut?: boolean;
-}
-interface ExtensionAskDialogSubmitResult {
-	kind: "submit";
-	results: ExtensionAskDialogResultItem[];
-}
-interface ExtensionAskDialogChatResult {
-	kind: "chat";
-}
-type ExtensionAskDialogResult = ExtensionAskDialogSubmitResult | ExtensionAskDialogChatResult;
-interface LogoutAccount {
-	credentialId: number;
-	provider: string;
-	label: string;
-	detail: string;
-	type: "api_key" | "oauth";
-	active: boolean;
-	connection?: {
-		disconnectLabel: string;
-		manage?: {
-			label: string;
-			url: string;
-		};
-	};
-}
-type RpcGoalOp = "get" | "create" | "resume" | "pause" | "drop";
-interface RpcGoalResult {
-	goal: Goal | null;
-	state: GoalModeState | null;
-}
-interface RpcModelPickerRole {
-	role: string;
-	/** The role's display tag. */
-	label: string;
-	/** Auto-selected: the role has no configured model. */
-	auto?: boolean;
-}
-interface RpcModelPickerRow {
-	provider: string;
-	id: string;
-	name: string;
-	/** The quick role this row applies (`@` search); the client passes it to `set_model`. */
-	role?: string;
-	/** Visible roles the model holds, built-in order first. */
-	roles?: RpcModelPickerRole[];
-	/** Steps of the model's thinking slider, low to high; absent when it has no effort to pick. */
-	thinking?: ConfiguredThinkingLevel[];
-	/** Model rows: the session's level as this model would run it. Quick-role rows: the role's explicit level. */
-	thinkingLevel?: ConfiguredThinkingLevel;
-	/** The session's context exceeds the model's window. */
-	overContext?: boolean;
-	/** The session runs this row: its model, or under `@` its active quick role. */
-	current?: boolean;
-}
-interface RpcModelPickerResult {
-	rows: RpcModelPickerRow[];
-	/** Leading rows in the Recent block; 0 when there is no such split. */
-	recent: number;
-	/** Matching rows before the limit. */
-	total: number;
-}
-interface RpcMessagesPage {
-	messages: AgentMessage[];
-	nextCursor?: string;
-	totalMessages: number;
-}
 declare const debugSchema: FluentType<{
 	action: "output" | "sessions" | "modules" | "pause" | "continue" | "scopes" | "threads" | "attach" | "launch" | "evaluate" | "terminate" | "variables" | "disassemble" | "stack_trace" | "read_memory" | "loaded_sources" | "set_breakpoint" | "remove_breakpoint" | "set_instruction_breakpoint" | "remove_instruction_breakpoint" | "data_breakpoint_info" | "set_data_breakpoint" | "remove_data_breakpoint" | "step_over" | "step_in" | "step_out" | "write_memory" | "custom_request";
 	offset?: number | undefined;
@@ -5735,10 +6119,10 @@ declare const debugSchema: FluentType<{
 	access_type?: "write" | "read" | "readWrite" | undefined;
 	levels?: number | undefined;
 	timeout?: number | undefined;
-	line?: number | undefined;
 	args?: string[] | undefined;
 	condition?: string | undefined;
 	pid?: number | undefined;
+	line?: number | undefined;
 	port?: number | undefined;
 	host?: string | undefined;
 	command?: string | undefined;
@@ -5772,10 +6156,10 @@ declare const debugSchema: FluentType<{
 	access_type?: "write" | "read" | "readWrite" | undefined;
 	levels?: number | undefined;
 	timeout?: number | undefined;
-	line?: number | undefined;
 	args?: string[] | undefined;
 	condition?: string | undefined;
 	pid?: number | undefined;
+	line?: number | undefined;
 	port?: number | undefined;
 	host?: string | undefined;
 	command?: string | undefined;
@@ -5925,6 +6309,7 @@ interface OutputMeta {
 	minimized?: MinimizedMeta;
 }
 interface BashResult extends OutputSummary {
+	backgroundJobs?: readonly PublishedShellJob[];
 	exitCode: number | undefined;
 	cancelled: boolean;
 	/** True when the command was killed by its timeout deadline (not a user abort). */
@@ -6224,7 +6609,7 @@ interface OrynToolDef {
 	parameters: unknown;
 }
 interface OrynToolCallResult {
-	content: (TextContent | ImageContent)[];
+	content: AgentToolResult["content"];
 	details?: unknown;
 	isError?: boolean;
 }
@@ -6398,6 +6783,18 @@ export type RpcCommand = {
 	id?: string;
 	type: "set_slow_mode";
 	enabled: boolean;
+} | {
+	id?: string;
+	type: "set_sampling_override";
+	parameter: "temperature" | "topP" | "topK";
+	value: number | null;
+} | {
+	id?: string;
+	type: "get_session_oauth_accounts";
+} | {
+	id?: string;
+	type: "set_session_oauth_account";
+	credentialId: number | null;
 } | {
 	id?: string;
 	type: "goal";
@@ -6807,6 +7204,7 @@ export type RpcCommand = {
 } | {
 	id?: string;
 	type: "get_usage";
+	force?: boolean;
 } | {
 	id?: string;
 	type: "get_settings_schema";
@@ -6819,6 +7217,23 @@ export type RpcCommand = {
 	type: "get_mention_candidates";
 	token: string;
 	lock?: OrynMentionLock;
+} | {
+	id?: string;
+	type: "get_atom_refs";
+} | {
+	id?: string;
+	type: "get_secrets";
+} | {
+	id?: string;
+	type: "save_secret";
+	name?: string;
+	value: string;
+	ephemeral?: boolean;
+	overwrite?: boolean;
+} | {
+	id?: string;
+	type: "delete_secret";
+	name: string;
 } | {
 	id?: string;
 	type: "get_workspace_presets";
@@ -7363,6 +7778,8 @@ export interface RpcSessionState {
 	steeringMode: "all" | "one-at-a-time";
 	followUpMode: "all" | "one-at-a-time";
 	interruptMode: "immediate" | "wait";
+	/** Texts that, submitted alone, are the continue shortcut (`resume`) rather than a prompt. */
+	continueShortcuts: string[];
 	sessionFile?: string;
 	cwd: string;
 	sessionId: string;
@@ -7390,6 +7807,8 @@ export interface RpcSessionState {
 	slowModeScope?: "session" | "global";
 	/** Usage-limit stage of the active model's account; absent outside wrap-up and low priority. */
 	usageLimit?: UsageLimitState;
+	/** Effective sampling values and session-scoped overrides (`/sampling`). */
+	sampling?: RpcSamplingState;
 	tokensPerSecond: number | null;
 	messageCount: number;
 	queuedMessageCount: number;
@@ -7859,6 +8278,7 @@ export interface RpcDequeueResult {
 export interface RpcQueuedMessage {
 	id: string;
 	text: string;
+	richText?: RichText;
 	images?: ImageContent[];
 	editable: boolean;
 	timestamp: number;
@@ -8225,6 +8645,12 @@ export interface RpcMcpServerInfo {
 	 * a queryable per-server error store.
 	 */
 	lastError?: string;
+	/** Configured `process.platform` restriction when present in the server config. */
+	platforms?: string[];
+	/** True when discovery skipped this server because its `platforms` list omits the host OS. */
+	platformSkipped?: boolean;
+	/** Human-readable reason when skipped by platform filter. */
+	platformReason?: string;
 	/**
 	 * OAuth credential state derived from the config and stored credentials:
 	 * "none" (no OAuth configured), "authorized" (usable credential or static
@@ -8308,6 +8734,8 @@ export interface RpcMcpServerInput {
 	headers?: Record<string, string>;
 	/** MCP request timeout in milliseconds (maps to the config's `timeout`). */
 	timeoutMs?: number;
+	/** Optional `process.platform` values the server runs on (`darwin`, `linux`, `win32`). */
+	platforms?: string[];
 }
 /** Result of `mcp_add`: the refreshed live view of the just-added server. */
 export interface RpcMcpAddResult {
@@ -8915,7 +9343,119 @@ export interface RpcReloadPluginsResult {
 export interface RpcForceToolState {
 	tool: string | null;
 }
+export interface RpcAtomRefInfo {
+	kind: "IMG" | "VID" | "ATT" | "MDL" | "SEC";
+	n: number;
+	label: string;
+	detail?: string;
+	sourcePath?: string;
+	selector?: string;
+	secretId?: string;
+	ephemeral?: boolean;
+	dims?: {
+		w: number;
+		h: number;
+	};
+}
+export interface RpcAtomRefsResult {
+	refs: Record<string, RpcAtomRefInfo>;
+}
+export interface RpcStoredSecretMeta {
+	id: string;
+	createdAt: number;
+	updatedAt: number;
+	active?: boolean;
+}
+export interface RpcSessionEphemeralSecret {
+	id: string;
+	n: number;
+}
+export interface RpcSecretsResult {
+	mode: "auto" | "on" | "off";
+	enabled: boolean;
+	encrypted: boolean;
+	saved: RpcStoredSecretMeta[];
+	ephemeral: RpcSessionEphemeralSecret[];
+}
+export interface RpcSaveSecretResult {
+	id: string;
+	ephemeral: boolean;
+	n?: number;
+	encrypted: boolean;
+	ref: string;
+}
+export interface RpcSamplingState {
+	temperature?: number;
+	topP?: number;
+	topK?: number;
+	overrides: {
+		temperature?: number;
+		topP?: number;
+		topK?: number;
+	};
+}
+export interface RpcSessionOAuthAccount {
+	credentialId: number;
+	label: string;
+	active: boolean;
+	email?: string;
+	accountId?: string;
+}
+export interface RpcSessionOAuthAccountsResult {
+	provider: string;
+	providerName: string;
+	pinned: boolean;
+	accounts: RpcSessionOAuthAccount[];
+}
 export type RpcResponse = {
+	id?: string;
+	type: "response";
+	command: "set_sampling_override";
+	success: true;
+	data: RpcSamplingState;
+} | {
+	id?: string;
+	type: "response";
+	command: "get_session_oauth_accounts";
+	success: true;
+	data: RpcSessionOAuthAccountsResult | null;
+} | {
+	id?: string;
+	type: "response";
+	command: "set_session_oauth_account";
+	success: true;
+	data: {
+		pinned: boolean;
+		changed: boolean;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "get_atom_refs";
+	success: true;
+	data: RpcAtomRefsResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "get_secrets";
+	success: true;
+	data: RpcSecretsResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "save_secret";
+	success: true;
+	data: RpcSaveSecretResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "delete_secret";
+	success: true;
+	data: {
+		deleted: boolean;
+		id: string;
+	};
+} | {
 	id?: string;
 	type: "response";
 	command: "get_gitlab_diff_slice";
@@ -10738,6 +11278,8 @@ export type RpcExtensionUIRequest = {
 	checkedIndices?: number[];
 	/** Leading options that get a marker; trailing ones are actions. */
 	markableCount?: number;
+	/** The select asks for a permission (such as a tool approval), not an answer. Omitted otherwise. */
+	approval?: boolean;
 	timeout?: number;
 } | {
 	type: "extension_ui_request";

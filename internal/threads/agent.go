@@ -261,6 +261,9 @@ type pendingCmd struct {
 	internal chan json.RawMessage
 	// after 在应答到达后、持有线程锁时执行（如 get_state 刷新缓冲）。
 	after func(t *thread, resp omprpc.Envelope, data json.RawMessage)
+	// refreshesState 标记控制面内部刷新缓存 state 的 get_state（refreshStateLocked）：它在途时缓存的 state 已知过时，
+	// 快照省略 state，让订阅方自己补拉（见 stateRefreshPendingLocked）。
+	refreshesState bool
 	// leafBefore / revBefore 是 switch_leaf / navigate_tree 受理时的叶子与转录版本：
 	// 之后得到的新叶子与 leafBefore 不同即视为切换了分支；若在此期间 oryn-leaf 入库已将叶子切到位并推进过版本，则不重复推进。
 	leafBefore *string
@@ -1361,6 +1364,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		if r.Success && t.live.pendingAsync {
 			s.refreshStateLocked(t)
 		}
+	case "set_todos":
+		// 面板编辑的清单同样只在 get_state 里：刷新快照用的 state，重新订阅时不回退到编辑前的清单
+		if r.Success {
+			s.refreshStateLocked(t)
+		}
 	case "omfg":
 		// M12.2：用户发起的 omfg 保存成功后回写中央配置，回写结果并进应答再交付
 		if s.omfgSaveLocked(t, p, env, frame, r) {
@@ -1541,7 +1549,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 		return
 	}
 	frame := []byte(`{"type":"get_state"}`)
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
 		}
@@ -1566,6 +1574,17 @@ func (s *Service) refreshStateLocked(t *thread) {
 		}
 		s.syncModelLocked(t, data)
 	}})
+}
+
+// stateRefreshPendingLocked 报告是否有内部刷新 state 的 get_state 在途：期间缓存的 state 已过时（例如 todo 工具刚改了清单），
+// 应答只写缓存、不推送给订阅方，所以这时订阅拿到的快照不能带旧 state。调用方持有 t.mu。
+func (t *thread) stateRefreshPendingLocked() bool {
+	for _, p := range t.pending {
+		if p.refreshesState {
+			return true
+		}
+	}
+	return false
 }
 
 // queryLeafLocked 在 navigate_tree 成功后向 agent 发内部 get_tree，以应答的 leafId（即 sessionManager.getLeafId()，

@@ -2241,6 +2241,7 @@ export function mainState(): SessionState {
 		steeringMode: "all",
 		followUpMode: "all",
 		interruptMode: "immediate",
+		continueShortcuts: [".", "c"],
 		cwd: "/home/user/workspace/repo",
 		sessionId: "s1",
 		autoCompactionEnabled: true,
