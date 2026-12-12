@@ -75,11 +75,12 @@ const THINKING_LEVELS = [
 	"high",
 	"xhigh",
 	"max",
+	"persistent",
 ] as const;
 
 /**
  * 解析 `:level` 后缀（omp `parseThinkingSuffix` + `MAX_THINKING_SUFFIX_OPTIONS`）：
- * 完整名、无歧义的 ≥2 字符缩写（`xhi`、`med`），以及 `max`、`auto`。
+ * 完整名、无歧义的 ≥2 字符缩写（`xhi`、`med`、`pe`），以及 `max`、`auto`。
  */
 export function parseThinkingLevel(value: string): string | undefined {
 	if ((THINKING_LEVELS as readonly string[]).includes(value)) return value;
@@ -289,27 +290,33 @@ export function resolveRoleValue(
 	return {};
 }
 
-/** 思考强度从低到高（omp THINKING_EFFORTS）。 */
+/** 推理深度从低到高（omp STANDARD_EFFORTS）；persistent 是长时自主模式，不是深度，不在其中。 */
 const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /**
  * 把级别落到具体模型上（omp `resolveThinkingLevelForModel` → `clampThinkingLevelForModel`）：
  * off、auto 原样；`supported`（目录里的级别，从低到高）未知时原样；模型不能调节思考（空数组）时 undefined；
- * 模型不支持的级别取不超过它的最高一档，没有就取最低一档。
+ * 模型不支持的深度取不超过它的最高一档，没有就取最低一档；
+ * 模型不支持 persistent 时只回退到模型自带的默认档位 `defaultLevel`（它也不在目录里或未知时 undefined），不降成 max。
  */
 export function clampThinking(
 	level: string | undefined,
 	supported: readonly string[] | undefined,
+	defaultLevel?: string | null,
 ): string | undefined {
 	if (level === undefined || supported === undefined) return level;
 	if (supported.length === 0) return undefined;
 	if (level === "off" || level === "auto" || supported.includes(level))
 		return level;
+	if (level === "persistent")
+		return defaultLevel && supported.includes(defaultLevel)
+			? defaultLevel
+			: undefined;
 	const at = EFFORT_ORDER.indexOf(level);
 	if (at < 0) return undefined;
 	let out: string | undefined;
 	for (const l of supported) {
-		if (EFFORT_ORDER.indexOf(l) > at) break;
+		if (l === "persistent" || EFFORT_ORDER.indexOf(l) > at) break;
 		out = l;
 	}
 	return out ?? supported[0];
@@ -323,8 +330,8 @@ export function clampThinking(
 
 /**
  * 新会话的起始档位（Core `newSessionThinkingLevel`，会话以 default role 的模型开场）：default role 选择器显式带的档位 →
- * 配置为 auto 时 auto → default 模型的默认档位 → 配置的 defaultThinkingLevel；再像 Core `setThinkingLevel` 那样
- * 落到 default 模型上（切模型时 `#reapplyThinkingLevel` 沿用的是这个落地后的档位，不是配置原值）。
+ * 配置为 auto 时 auto、为 persistent 时 persistent（都不让位给模型默认档位）→ default 模型的默认档位 → 配置的 defaultThinkingLevel；
+ * 再像 Core `setThinkingLevel` 那样落到 default 模型上（切模型时 `#reapplyThinkingLevel` 沿用的是这个落地后的档位，不是配置原值）。
  * auto、off 不收窄；`defaultSupported` 是 default 模型目录里的级别，未知时具体档位推不出来。
  * 返回 null：default 模型不能调节思考，会话没有档位（Core 里是 undefined，切模型时改用目标模型的默认档位）。
  */
@@ -338,12 +345,13 @@ export function sessionStartThinking(
 	if (defaultExplicit) level = defaultExplicit;
 	else if (configured === undefined) return undefined;
 	else if (configured === "auto") return "auto";
+	else if (configured === "persistent") level = configured;
 	else if (defaultModelLevel === undefined) return undefined;
 	else level = defaultModelLevel ?? configured;
 	if (level === "auto" || level === "off") return level;
 	if (defaultSupported === undefined) return undefined;
 	if (defaultSupported.length === 0) return null;
-	return clampThinking(level, defaultSupported);
+	return clampThinking(level, defaultSupported, defaultModelLevel);
 }
 
 /**
@@ -359,7 +367,9 @@ export function switchedThinking(
 	if (start === undefined) return undefined;
 	if (start === null) return modelLevel ?? undefined;
 	if (start === "auto" || start === "off") return start;
-	return supported === undefined ? undefined : clampThinking(start, supported);
+	return supported === undefined
+		? undefined
+		: clampThinking(start, supported, modelLevel);
 }
 
 /** `get_settings` 的 `cycleOrder` 值 → 角色顺序；不是字符串数组时用默认值。 */

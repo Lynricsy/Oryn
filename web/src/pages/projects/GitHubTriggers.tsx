@@ -73,6 +73,7 @@ export const TRIGGER_THINKING = [
 	"high",
 	"xhigh",
 	"max",
+	"persistent",
 ] as const;
 
 const DEFAULT_AUTOCLOSE_HOURS = 4;

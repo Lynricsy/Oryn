@@ -4,6 +4,7 @@ import {
 	ACCENT_HUE,
 	buildRoleSlots,
 	type CurrentModel,
+	clampThinking,
 	currentRoleIndex,
 	DEFAULT_CYCLE_ORDER,
 	hashHue,
@@ -18,9 +19,11 @@ import {
 	resolveRoleValue,
 	roleHue,
 	rolePalette,
+	sessionStartThinking,
 	slotSelector,
 	splitThinkingSuffix,
 	stepRole,
+	switchedThinking,
 } from "./model-roles";
 import type { SourceTrail } from "./turn-role";
 
@@ -128,6 +131,49 @@ describe("选择器解析", () => {
 		expect(splitThinkingSuffix("openrouter/x:exacto")).toEqual({
 			base: "openrouter/x:exacto",
 		});
+	});
+
+	it("persistent 后缀：完整名与无歧义缩写 pe / pers", () => {
+		expect(
+			splitThinkingSuffix("openai-codex/gpt-6.3-astra:persistent"),
+		).toEqual({ base: "openai-codex/gpt-6.3-astra", level: "persistent" });
+		expect(parseThinkingLevel("pe")).toBe("persistent");
+		expect(parseThinkingLevel("pers")).toBe("persistent");
+	});
+
+	const ASTRA = ["low", "medium", "high", "xhigh", "max", "persistent"];
+	const OPUS = ["low", "medium", "high", "xhigh", "max"];
+
+	it("persistent 支持时原样保留", () => {
+		expect(clampThinking("persistent", ASTRA)).toBe("persistent");
+	});
+
+	it("不支持时回退到模型默认档位，不降成 max；默认档位缺失或不在目录里时没有档位", () => {
+		expect(clampThinking("persistent", OPUS, "high")).toBe("high");
+		expect(clampThinking("persistent", OPUS, null)).toBeUndefined();
+		expect(clampThinking("persistent", OPUS, undefined)).toBeUndefined();
+		expect(
+			clampThinking("persistent", ["low", "medium"], "max"),
+		).toBeUndefined();
+	});
+
+	it("收窄普通深度时不会落到 persistent 上", () => {
+		expect(clampThinking("max", ["low", "high", "persistent"])).toBe("high");
+		expect(clampThinking("xhigh", ["max", "persistent"])).toBe("max");
+	});
+
+	it("配置默认档位为 persistent 时新会话不让位给模型默认档位", () => {
+		expect(sessionStartThinking(undefined, "persistent", "medium", ASTRA)).toBe(
+			"persistent",
+		);
+		expect(sessionStartThinking(undefined, "persistent", "medium", OPUS)).toBe(
+			"medium",
+		);
+	});
+
+	it("切到不支持的模型时回退到它的默认档位", () => {
+		expect(switchedThinking("persistent", "high", OPUS)).toBe("high");
+		expect(switchedThinking("persistent", null, ASTRA)).toBe("persistent");
 	});
 
 	it("带 :level 的选择器（omp 没给 selected 时）解析出模型与显式级别", () => {

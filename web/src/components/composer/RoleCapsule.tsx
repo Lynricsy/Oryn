@@ -188,7 +188,10 @@ export function useRoleOptions(): RoleOption[] {
 					o.model ? caps?.defaultLevel : undefined,
 					o.model ? caps?.thinking : undefined,
 				);
-			return { ...o, thinking: clampThinking(level, caps?.thinking) };
+			return {
+				...o,
+				thinking: clampThinking(level, caps?.thinking, caps?.defaultLevel),
+			};
 		};
 		return options.map(withThinking).map((o) => {
 			const to = aliasTarget(o.selector);
@@ -329,13 +332,16 @@ export const RoleCapsule = memo(function RoleCapsule({
 	const defaultLevelOf = (target: Target): string | undefined => {
 		if (target.kind === "role")
 			return roles.find((r) => r.role === target.role)?.thinking;
-		if (target.kind === "assistant")
+		if (target.kind === "assistant") {
+			const assistantCaps = capsOf(target.model ?? assistantDefaultModel);
 			return assistantDefaultThinking
 				? clampThinking(
 						assistantDefaultThinking,
-						capsOf(target.model ?? assistantDefaultModel)?.thinking,
+						assistantCaps?.thinking,
+						assistantCaps?.defaultLevel,
 					)
 				: undefined;
+		}
 		const caps = capsOf(target.model);
 		return clampThinking(
 			defaultModel &&
@@ -343,6 +349,7 @@ export const RoleCapsule = memo(function RoleCapsule({
 				? (start ?? undefined)
 				: switchedThinking(start, caps?.defaultLevel, caps?.thinking),
 			caps?.thinking,
+			caps?.defaultLevel,
 		);
 	};
 	const defaultLevel = defaultLevelOf(value);
