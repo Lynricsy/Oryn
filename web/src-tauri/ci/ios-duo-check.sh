@@ -101,16 +101,16 @@ pose() {
 }
 # posed <cover|inner> <jq 条件>：duoctl state 读到的当前屏是它，且铰链角度满足条件（读不到角度时 null 不满足）
 posed() { duo state | jq -e --arg s "$1" "(.activeScreen == \$s) and (.hingeAngle != null) and ($2)"; }
-# screens <标记>：duoctl 判当前屏用的 devicectl 屏幕列表（name / active / primary）写进摘要，原文存 duo-screens-<标记>.json。
+# screens <标记>：记录 devicectl 每块屏的活动标记与背光状态，原文存 duo-screens-<标记>.json。
 # run 46422754343 首次合上后 120 秒里一直 no display is active：区分合上前屏就没亮（休眠、没起来）还是合上后外屏没接上
 screens() {
   sim_run 120 xcrun devicectl device info displays -d "$udid" --json-output - >"$out/duo-screens-$1.json" || true
-  echo "- ${1} 屏幕：\`$(jq -c '[.result.displays[] | {name, active, primary}]' "$out/duo-screens-$1.json" 2>/dev/null || echo 'devicectl 没有返回')\`" |
+  echo "- ${1} 屏幕：\`$(jq -c '[.result.displays[] | {name, active, backlightState, primary}]' "$out/duo-screens-$1.json" 2>/dev/null || echo 'devicectl 没有返回')\`" |
     tee -a "$summary"
 }
 shot() { sim_shot_retry "$out/duo-$1.png" 60 || fail "$1" "duoctl screenshot 连续两次各 60 秒没有返回"; }
 
-duo_setup || fail setup "没有支持 iPhone Duo 的 iOS 运行时（需要 Xcode 27.1+）"
+duo_setup || fail setup "duoctl 准备失败或没有支持 iPhone Duo 的 iOS 运行时（需要 Xcode 27.1+）"
 echo "### iPhone Duo 折叠往返（跨 600px 断点）" >>"$summary"
 echo "模拟器：iPhone Duo（iOS ${duo_os}），duoctl ${duoctl_rev:0:7}" | tee -a "$summary"
 echo >>"$summary"
