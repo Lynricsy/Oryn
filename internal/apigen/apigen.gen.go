@@ -817,6 +817,7 @@ const (
 	ActionPublishArtifact     AutomationActionAction = "publish_artifact"
 	ActionPutThreadFile       AutomationActionAction = "put_thread_file"
 	ActionRemoveTodo          AutomationActionAction = "remove_todo"
+	ActionRepoAdd             AutomationActionAction = "repo_add"
 	ActionRevokeShare         AutomationActionAction = "revoke_share"
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
@@ -899,6 +900,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionPutThreadFile:
 		return true
 	case ActionRemoveTodo:
+		return true
+	case ActionRepoAdd:
 		return true
 	case ActionRevokeShare:
 		return true
@@ -2645,6 +2648,7 @@ const (
 	MethodLibraryFetch        LinkCtlMethod = "library.fetch"
 	MethodLibraryPut          LinkCtlMethod = "library.put"
 	MethodLibrarySync         LinkCtlMethod = "library.sync"
+	MethodLinkedApply         LinkCtlMethod = "linked.apply"
 	MethodMetricsSample       LinkCtlMethod = "metrics.sample"
 	MethodOmpHomeApply        LinkCtlMethod = "omphome.apply"
 	MethodPortalConfigure     LinkCtlMethod = "portal.configure"
@@ -2652,6 +2656,8 @@ const (
 	MethodProjectScriptsGet   LinkCtlMethod = "project.scripts.get"
 	MethodProjectScriptsSet   LinkCtlMethod = "project.scripts.set"
 	MethodRefsList            LinkCtlMethod = "refs.list"
+	MethodRepoAdd             LinkCtlMethod = "repo.add"
+	MethodRepoList            LinkCtlMethod = "repo.list"
 	MethodResumeRun           LinkCtlMethod = "resume.run"
 	MethodSSHCall             LinkCtlMethod = "ssh.call"
 	MethodScheduleDelete      LinkCtlMethod = "schedule.delete"
@@ -2738,6 +2744,8 @@ func (e LinkCtlMethod) Valid() bool {
 		return true
 	case MethodLibrarySync:
 		return true
+	case MethodLinkedApply:
+		return true
 	case MethodMetricsSample:
 		return true
 	case MethodOmpHomeApply:
@@ -2751,6 +2759,10 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodProjectScriptsSet:
 		return true
 	case MethodRefsList:
+		return true
+	case MethodRepoAdd:
+		return true
+	case MethodRepoList:
 		return true
 	case MethodResumeRun:
 		return true
@@ -2801,6 +2813,48 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodWorktreeAdd:
 		return true
 	case MethodWorktreeRemove:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LinkCtlRepoAddResultState.
+const (
+	LinkCtlRepoAddResultStateFailed  LinkCtlRepoAddResultState = "failed"
+	LinkCtlRepoAddResultStatePending LinkCtlRepoAddResultState = "pending"
+	LinkCtlRepoAddResultStateReady   LinkCtlRepoAddResultState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlRepoAddResultState enum.
+func (e LinkCtlRepoAddResultState) Valid() bool {
+	switch e {
+	case LinkCtlRepoAddResultStateFailed:
+		return true
+	case LinkCtlRepoAddResultStatePending:
+		return true
+	case LinkCtlRepoAddResultStateReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LinkCtlRepoMountedState.
+const (
+	LinkCtlRepoMountedStateFailed  LinkCtlRepoMountedState = "failed"
+	LinkCtlRepoMountedStatePending LinkCtlRepoMountedState = "pending"
+	LinkCtlRepoMountedStateReady   LinkCtlRepoMountedState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlRepoMountedState enum.
+func (e LinkCtlRepoMountedState) Valid() bool {
+	switch e {
+	case LinkCtlRepoMountedStateFailed:
+		return true
+	case LinkCtlRepoMountedStatePending:
+		return true
+	case LinkCtlRepoMountedStateReady:
 		return true
 	default:
 		return false
@@ -2891,6 +2945,7 @@ func (e LinkCtlSwapProbeReason) Valid() bool {
 // Defines values for LinkCtlThreadListItemRelation.
 const (
 	ThreadRelationChild   LinkCtlThreadListItemRelation = "child"
+	ThreadRelationLinked  LinkCtlThreadListItemRelation = "linked"
 	ThreadRelationParent  LinkCtlThreadListItemRelation = "parent"
 	ThreadRelationProject LinkCtlThreadListItemRelation = "project"
 	ThreadRelationSpace   LinkCtlThreadListItemRelation = "space"
@@ -2900,6 +2955,8 @@ const (
 func (e LinkCtlThreadListItemRelation) Valid() bool {
 	switch e {
 	case ThreadRelationChild:
+		return true
+	case ThreadRelationLinked:
 		return true
 	case ThreadRelationParent:
 		return true
@@ -3110,6 +3167,27 @@ const (
 func (e LinkStreamSSHT) Valid() bool {
 	switch e {
 	case SSH:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LinkedRepoState.
+const (
+	LinkedRepoFailed  LinkedRepoState = "failed"
+	LinkedRepoPending LinkedRepoState = "pending"
+	LinkedRepoReady   LinkedRepoState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the LinkedRepoState enum.
+func (e LinkedRepoState) Valid() bool {
+	switch e {
+	case LinkedRepoFailed:
+		return true
+	case LinkedRepoPending:
+		return true
+	case LinkedRepoReady:
 		return true
 	default:
 		return false
@@ -6971,6 +7049,21 @@ const (
 func (e WsServerPongType) Valid() bool {
 	switch e {
 	case Pong:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerProjectLinksChangedType.
+const (
+	WsServerProjectLinksChangedTypeProjectLinksChanged WsServerProjectLinksChangedType = "project_links.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerProjectLinksChangedType enum.
+func (e WsServerProjectLinksChangedType) Valid() bool {
+	switch e {
+	case WsServerProjectLinksChangedTypeProjectLinksChanged:
 		return true
 	default:
 		return false
@@ -10857,7 +10950,11 @@ type CreateThreadRequest struct {
 	Executor ThreadExecutor `json:"executor"`
 	Images   []ImageContent `json:"images,omitempty"`
 	Labels   []string       `json:"labels,omitempty"`
-	Model    *ModelRef      `json:"model,omitempty"`
+
+	// LinkedProjects M53：新 orb 上挂载的关联项目（项目 id，须是 `projectId` 的可用关联）。省略 = 取项目里 `autoMount` 的关联；`[]` = 不挂。
+	// 只对新开 orb 的工作线程有效：Runner、box、挂到已有 orb 时给非空列表 → 400 `invalid`；不可信线程给非空列表 → 400 `invalid`（省略时不挂）。
+	LinkedProjects []ProjectID `json:"linkedProjects,omitempty"`
+	Model          *ModelRef   `json:"model,omitempty"`
 
 	// ProfileMode 选用方式，缺省 `exclusive`；没有解析出 Profile 时忽略
 	ProfileMode *BrowserProfileMode `json:"profileMode,omitempty"`
@@ -11277,6 +11374,14 @@ type FsEntryTargetType string
 // FsEntryType `Lstat` 的类型；符号链接为 `symlink`，其指向见 `target` / `targetType`
 type FsEntryType string
 
+// FsLinkedRoot defines model for FsLinkedRoot.
+type FsLinkedRoot struct {
+	MountName string `json:"mountName"`
+
+	// Path 绝对路径
+	Path string `json:"path"`
+}
+
 // FsListing defines model for FsListing.
 type FsListing struct {
 	// Entries 目录在前、按名不分大小写排序
@@ -11308,6 +11413,9 @@ type FsRenameRequest struct {
 type FsRoots struct {
 	// Home orb 内 `$HOME` 的绝对路径
 	Home string `json:"home"`
+
+	// Linked M53：克隆成功的关联仓库（`$HOME/workspace/linked/<mountName>`），按挂载名排序；没有时省略
+	Linked []FsLinkedRoot `json:"linked,omitempty"`
 
 	// Workdir orb 当前工作目录的绝对路径（有仓库时为检出目录）
 	Workdir string `json:"workdir"`
@@ -11847,6 +11955,9 @@ type GitIdentitySettings struct {
 
 // GitPathsRequest defines model for GitPathsRequest.
 type GitPathsRequest struct {
+	// Mount 同 `GitMountQuery`
+	Mount *string `json:"mount,omitempty"`
+
 	// Paths 仓库内相对路径；拒绝空串、NUL、绝对路径与 `..` 段
 	Paths []string `json:"paths"`
 
@@ -12640,6 +12751,43 @@ type LinkCtlLibrarySyncResult struct {
 	Missing []string `json:"missing"`
 }
 
+// LinkCtlLinkedApplyResult `linked.apply` 的结果（M53）
+type LinkCtlLinkedApplyResult struct {
+	LinkedRepos []LinkCtlLinkedRepoResult `json:"linkedRepos"`
+}
+
+// LinkCtlLinkedRepo M53：一个关联仓库的挂载（见 `LinkCtlSetupRunParams.linkedRepos`）
+type LinkCtlLinkedRepo struct {
+	BaseBranch *string `json:"baseBranch,omitempty"`
+	Branch     *string `json:"branch,omitempty"`
+	Mount      string  `json:"mount"`
+
+	// Name 关联项目的名字
+	Name         string   `json:"name"`
+	Note         *string  `json:"note,omitempty"`
+	PreviousUrls []string `json:"previousUrls,omitempty"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID ProjectID `json:"projectId"`
+
+	// Repo owner/repo 或仓库地址，给提示词用
+	Repo    *string `json:"repo,omitempty"`
+	Shallow bool    `json:"shallow"`
+	URL     string  `json:"url"`
+}
+
+// LinkCtlLinkedRepoResult defines model for LinkCtlLinkedRepoResult.
+type LinkCtlLinkedRepoResult struct {
+	// Error 克隆失败原因
+	Error *string `json:"error,omitempty"`
+	Head  *string `json:"head,omitempty"`
+
+	// LfsError LFS 对象没取下；ok 仍为 true
+	LfsError *string `json:"lfsError,omitempty"`
+	Mount    string  `json:"mount"`
+	Ok       bool    `json:"ok"`
+}
+
 // LinkCtlMethod `ctl` 方法（括号内为方向与形态）：
 // `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 // `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
@@ -12669,6 +12817,10 @@ type LinkCtlLibrarySyncResult struct {
 // `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
 // `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
 // `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
+// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
+// `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
 // `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12716,6 +12868,10 @@ type LinkCtlNotification struct {
 	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
 	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
 	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
+	// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+	// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
+	// `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12925,6 +13081,72 @@ type LinkCtlRefsListResult struct {
 	Items []LinkCtlRefItem `json:"items"`
 }
 
+// LinkCtlRepoAddParams orbd→orynd（M53）：把调用方线程所属项目里挂载名为 `name` 的关联仓库挂到本 orb，阻塞到克隆结束（最多 5 分钟，超时返回 `state: pending`）。
+// 不在关联里、对方不可用、orb 已挂 8 个 → `invalid_params`；不可信线程、全自动线程 → `forbidden`；每线程每小时 6 次，超出 → `rate_limited`。
+type LinkCtlRepoAddParams struct {
+	Name string `json:"name"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlRepoAddResult defines model for LinkCtlRepoAddResult.
+type LinkCtlRepoAddResult struct {
+	Error *string `json:"error,omitempty"`
+	Name  string  `json:"name"`
+
+	// Path `~/workspace/linked/<name>`
+	Path  string                    `json:"path"`
+	State LinkCtlRepoAddResultState `json:"state"`
+}
+
+// LinkCtlRepoAddResultState defines model for LinkCtlRepoAddResult.State.
+type LinkCtlRepoAddResultState string
+
+// LinkCtlRepoAvailable defines model for LinkCtlRepoAvailable.
+type LinkCtlRepoAvailable struct {
+	// Name 挂载名
+	Name    string  `json:"name"`
+	Note    string  `json:"note"`
+	Project string  `json:"project"`
+	Repo    *string `json:"repo,omitempty"`
+}
+
+// LinkCtlRepoListParams orbd→orynd（M53）：列出调用方 orb 已挂载的关联仓库，以及调用方线程所属项目里可用但还没挂的关联。
+type LinkCtlRepoListParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlRepoListResult defines model for LinkCtlRepoListResult.
+type LinkCtlRepoListResult struct {
+	Available []LinkCtlRepoAvailable `json:"available"`
+	Mounted   []LinkCtlRepoMounted   `json:"mounted"`
+}
+
+// LinkCtlRepoMounted defines model for LinkCtlRepoMounted.
+type LinkCtlRepoMounted struct {
+	Error *string `json:"error,omitempty"`
+
+	// Name 挂载名
+	Name string `json:"name"`
+
+	// Path `~/workspace/linked/<name>`
+	Path string `json:"path"`
+
+	// Project 关联项目的名字
+	Project string                  `json:"project"`
+	Repo    *string                 `json:"repo,omitempty"`
+	State   LinkCtlRepoMountedState `json:"state"`
+}
+
+// LinkCtlRepoMountedState defines model for LinkCtlRepoMounted.State.
+type LinkCtlRepoMountedState string
+
 // LinkCtlRequest defines model for LinkCtlRequest.
 type LinkCtlRequest struct {
 	// ID 发起方内单调递增；双方各自独立编号
@@ -12959,6 +13181,10 @@ type LinkCtlRequest struct {
 	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
 	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
 	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
+	// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+	// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
+	// `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -13113,7 +13339,12 @@ type LinkCtlSetupRunParams struct {
 	GitHosts []string `json:"gitHosts"`
 
 	// GitIdentity orb 内 `git config --global user.name / user.email`；不得含换行或控制字符
-	GitIdentity *GitIdentity         `json:"gitIdentity,omitempty"`
+	GitIdentity *GitIdentity `json:"gitIdentity,omitempty"`
+
+	// LinkedRepos M53：该 orb 的完整关联仓库挂载清单（不论状态）。orbd 在 resume 脚本之前（`deferResume` 的 `setup.run` 不执行）逐项克隆到
+	// `$HOME/workspace/linked/<mount>`（已有检出只修正 origin），写 `~/.oryn/linked-repos.json`、`~/.oryn/linked-overlay.yml`，
+	// 并把成功项的 `ORYN_LINKED_<KEY>` 并进 setup 环境。orb 的 hello 不含 `linked-repos` 时控制面清空本字段。
+	LinkedRepos []LinkCtlLinkedRepo  `json:"linkedRepos,omitempty"`
 	OmpHome     []LinkCtlOmpHomeFile `json:"ompHome"`
 
 	// ProjectConfig 项目级 omp 配置（M12.2）。出现即表示 orb 属于某个项目：orbd 把 `$HOME/.oryn/project-config/.omp/` 镜像成 `files`，目录里不在其中的文件一律删除
@@ -13131,6 +13362,9 @@ type LinkCtlSetupRunResult struct {
 	// BaseCommit 结束时检出的提交（40 位十六进制，M11a）；无仓库省略
 	BaseCommit *string `json:"baseCommit,omitempty"`
 	DurationMs int64   `json:"durationMs"`
+
+	// LinkedRepos M53：关联仓库步骤的逐项结果；`deferResume` 的 `setup.run` 不执行该步骤，省略
+	LinkedRepos []LinkCtlLinkedRepoResult `json:"linkedRepos,omitempty"`
 
 	// Ok setup 脚本失败（含超时）时为 false；orb 仍可使用，agent 照常启动以便修复脚本
 	Ok bool `json:"ok"`
@@ -13288,7 +13522,9 @@ type LinkCtlTerminalGapParams struct {
 // 在调用方线程的项目（与 Space）里新建一个子线程（`parentThreadId` = 调用方），新 orb；结果 `LinkCtlThreadInfo`。
 // 调用方须属于本 orb、`kind = work`、未归档，否则 `forbidden`；超出子线程数 / 深度 / 全库速率 → `rate_limited`。
 type LinkCtlThreadCreateParams struct {
-	Prompt string `json:"prompt"`
+	// Linked M53：新线程所属项目里要挂载的关联仓库的挂载名；省略 = 项目的缺省挂载，`[]` = 不挂
+	Linked []string `json:"linked,omitempty"`
+	Prompt string   `json:"prompt"`
 
 	// ThreadID 调用方线程
 	ThreadID ThreadID `json:"threadId"`
@@ -13343,7 +13579,7 @@ type LinkCtlThreadListItem struct {
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
 	ID ThreadID `json:"id"`
 
-	// Relation 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space
+	// Relation 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space、调用方 orb 挂载了它的项目（M53，单向）
 	Relation LinkCtlThreadListItemRelation `json:"relation"`
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
@@ -13363,7 +13599,7 @@ type LinkCtlThreadListItem struct {
 	URL string `json:"url"`
 }
 
-// LinkCtlThreadListItemRelation 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space
+// LinkCtlThreadListItemRelation 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space、调用方 orb 挂载了它的项目（M53，单向）
 type LinkCtlThreadListItemRelation string
 
 // LinkCtlThreadListParams orbd→orynd 请求：列出调用方可以 `thread.pull` 的线程（规则见 `LinkCtlThreadPullParams`），由 orb 内 `oryn thread list` 发出。
@@ -13390,6 +13626,10 @@ type LinkCtlThreadPullParams struct {
 
 	// Have 调用方仓库已有的提交（HEAD、远端与本地分支等）；目标据此只打包调用方缺少的对象
 	Have []string `json:"have"`
+
+	// Mount M53：调用方 cwd 所在关联仓库的挂载名（cwd 在主仓库时省略）。要取的项目是调用方线程的项目（省略时）或该挂载的项目；
+	// 来源线程的项目就是它 → 取来源主仓库；来源 orb 已挂载且就绪 → 取来源那边的关联仓库；都不是 → `invalid_params`。
+	Mount *string `json:"mount,omitempty"`
 
 	// Target `T-<uuidv7>`
 	//
@@ -13760,6 +14000,28 @@ type LinkStreamSSH struct {
 
 // LinkStreamSSHT defines model for LinkStreamSSH.T.
 type LinkStreamSSHT string
+
+// LinkedRepo M53：线程 orb 上挂载的一个关联仓库
+type LinkedRepo struct {
+	BaseBranch *string `json:"baseBranch,omitempty"`
+
+	// Error 克隆失败原因（`orb_too_old` = orb 镜像不支持）；就绪但 LFS 对象没取下时也写在这里
+	Error     *string `json:"error,omitempty"`
+	MountName string  `json:"mountName"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID   ProjectID       `json:"projectId"`
+	ProjectName string          `json:"projectName"`
+	Repo        *string         `json:"repo,omitempty"`
+	State       LinkedRepoState `json:"state"`
+
+	// WorkState 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
+	// 用项目的托管仓库或镜像（只看 refs/heads 与 refs/tags）判断，不依赖 orb 本地可能过期的 `origin/*`。
+	WorkState *ThreadWorkState `json:"workState,omitempty"`
+}
+
+// LinkedRepoState defines model for LinkedRepo.State.
+type LinkedRepoState string
 
 // MainMessage 主线里发给主人的一条消息（M41）
 type MainMessage struct {
@@ -14312,6 +14574,12 @@ type ModelCatalog struct {
 type ModelRef struct {
 	ID       string `json:"id"`
 	Provider string `json:"provider"`
+}
+
+// MountLinkedRepoRequest defines model for MountLinkedRepoRequest.
+type MountLinkedRepoRequest struct {
+	// ProjectID `prj_<ulid>`
+	ProjectID ProjectID `json:"projectId"`
 }
 
 // Notification defines model for Notification.
@@ -15607,6 +15875,9 @@ type OrbSyncPrepareRequest struct {
 	// Have 本地已有的提交（用于确定 bundle 的边界）
 	Have []string `json:"have,omitempty"`
 
+	// Mount M53：改取关联仓库 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400
+	Mount *string `json:"mount,omitempty"`
+
 	// Root 仓库所在目录（同 `GitRootQuery` 的路径规则）；缺省 = orb 当前工作目录
 	Root *string `json:"root,omitempty"`
 }
@@ -16287,6 +16558,48 @@ type ProjectGitHubBindStatus string
 
 // ProjectID `prj_<ulid>`
 type ProjectID = string
+
+// ProjectLink M53：项目 `projectId` 可以挂载项目 `linkedProjectId` 的仓库（按方向分别存）
+type ProjectLink struct {
+	// AutoMount 本项目的新线程缺省挂载
+	AutoMount bool `json:"autoMount"`
+
+	// Available 对方未归档且有仓库
+	Available bool  `json:"available"`
+	Hosted    *bool `json:"hosted,omitempty"`
+
+	// LinkedProjectID `prj_<ulid>`
+	LinkedProjectID   ProjectID `json:"linkedProjectId"`
+	LinkedProjectName string    `json:"linkedProjectName"`
+
+	// MountName 挂载目录 `~/workspace/linked/<mountName>`
+	MountName string `json:"mountName"`
+
+	// Note 给 agent 的一句话说明
+	Note string `json:"note"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID ProjectID `json:"projectId"`
+
+	// Repo GitHub 仓库写 owner/repo，其它写仓库地址；托管仓库省略
+	Repo *string `json:"repo,omitempty"`
+}
+
+// ProjectLinkList defines model for ProjectLinkList.
+type ProjectLinkList struct {
+	// LinkedBy 关联了本项目的项目，按名字排序
+	LinkedBy []ProjectLinkRef `json:"linkedBy"`
+	Links    []ProjectLink    `json:"links"`
+}
+
+// ProjectLinkRef defines model for ProjectLinkRef.
+type ProjectLinkRef struct {
+	MountName string `json:"mountName"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID   ProjectID `json:"projectId"`
+	ProjectName string    `json:"projectName"`
+}
 
 // ProjectList defines model for ProjectList.
 type ProjectList struct {
@@ -17488,6 +17801,16 @@ type PutBoxSecretRequest struct {
 	// Secret 缺省 true；false = 明文环境变量（API 可读回）
 	Secret *bool  `json:"secret,omitempty"`
 	Value  string `json:"value"`
+}
+
+// PutProjectLinkRequest defines model for PutProjectLinkRequest.
+type PutProjectLinkRequest struct {
+	AutoMount *bool   `json:"autoMount,omitempty"`
+	MountName *string `json:"mountName,omitempty"`
+	Note      *string `json:"note,omitempty"`
+
+	// Reverse 同时在对方项目里关联本项目（对方已有则不动）
+	Reverse *bool `json:"reverse,omitempty"`
 }
 
 // ReauthResult defines model for ReauthResult.
@@ -19101,6 +19424,9 @@ type Thread struct {
 	// LeafEntryID 活动分支的叶子条目。省略 = 未知（按最后一条条目回溯）；空串 = 明确的空分支（回退到了会话第一条消息之前，当前会话文件不在活动分支上）
 	LeafEntryID *string `json:"leafEntryId,omitempty"`
 
+	// LinkedRepos M53：线程的 orb（orb 已回收时为归档的来源 orb）挂载的关联仓库，按挂载名排序；没有时省略。`workState` 仍只表示主仓库
+	LinkedRepos []LinkedRepo `json:"linkedRepos,omitempty"`
+
 	// Main 是否为某个 Bot 的主线对话（M19；M44 起每个 Bot 一条，见 `botId`）；不是则省略
 	Main  *bool     `json:"main,omitempty"`
 	Model *ModelRef `json:"model,omitempty"`
@@ -19576,7 +19902,7 @@ type ThreadWorkState struct {
 type ThreadWorkStateState string
 
 // ThreadWorkspace M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
-// 同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+// `~/workspace/linked/<挂载名>` 下各关联仓库（M53，规则同工作区根）、同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
 type ThreadWorkspace struct {
 	// ArchiveID `wsa_<ulid>`（M39 工作区归档）
 	ArchiveID WorkspaceArchiveID `json:"archiveId"`
@@ -20112,6 +20438,10 @@ type WorkspaceInspect struct {
 	// IndexTree 暂存区树：在索引副本上 `write-tree --missing-ok`（新对象写进临时对象目录，源仓库不变）；`plain` 为空串
 	IndexTree string `json:"indexTree"`
 
+	// Linked M53：挂载名 → 该关联仓库（`~/workspace/linked/<挂载名>`，归档段 `linked/<挂载名>/`）的比对项，字段含义同顶层同名字段；
+	// 只含 `~/.oryn/linked-repos.json` 里克隆成功且有检出的挂载，没有时省略。差异路径形如 `linked.<挂载名>.head`
+	Linked map[string]WorkspaceLinkedInspect `json:"linked,omitempty"`
+
 	// Mode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
 	Mode WorkspaceArchiveMode `json:"mode"`
 
@@ -20135,6 +20465,17 @@ type WorkspaceInspect struct {
 	Tree string `json:"tree"`
 
 	// TreeEntries `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径
+	TreeEntries []WorkspaceTreeEntry `json:"treeEntries,omitempty"`
+}
+
+// WorkspaceLinkedInspect M53：一个关联仓库的比对项（见 `WorkspaceInspect.linked`）
+type WorkspaceLinkedInspect struct {
+	Head        string               `json:"head"`
+	IndexTree   string               `json:"indexTree"`
+	Refs        []WorkspaceRef       `json:"refs"`
+	Shallow     string               `json:"shallow"`
+	Status      string               `json:"status"`
+	Tree        string               `json:"tree"`
 	TreeEntries []WorkspaceTreeEntry `json:"treeEntries,omitempty"`
 }
 
@@ -20778,6 +21119,16 @@ type WsServerPong struct {
 // WsServerPongType defines model for WsServerPong.Type.
 type WsServerPongType string
 
+// WsServerProjectLinksChanged M53：项目的关联变了（新建、修改、删除）；关联两端的项目各发一条，发给全部私有连接。客户端让该项目的关联查询失效，WS 每次重新 open 后整体失效一次
+type WsServerProjectLinksChanged struct {
+	// ProjectID `prj_<ulid>`
+	ProjectID ProjectID                       `json:"projectId"`
+	Type      WsServerProjectLinksChangedType `json:"type"`
+}
+
+// WsServerProjectLinksChangedType defines model for WsServerProjectLinksChanged.Type.
+type WsServerProjectLinksChangedType string
+
 // WsServerProjectRepoChanged M24：项目仓库镜像状态变了（开始 / 结束克隆或拉取、出错、被删除）；发给全部私有连接。客户端让该项目的仓库查询失效，WS 每次重新 open 后对全部项目失效一次
 type WsServerProjectRepoChanged struct {
 	// ProjectID `prj_<ulid>`
@@ -21076,6 +21427,9 @@ type GitHubTriggerIDPath = string
 
 // GitLightQuery defines model for GitLightQuery.
 type GitLightQuery = bool
+
+// GitMountQuery defines model for GitMountQuery.
+type GitMountQuery = string
 
 // GitRootQuery defines model for GitRootQuery.
 type GitRootQuery = string
@@ -21767,6 +22121,10 @@ type ListOrbGitCommitsParams struct {
 	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
 	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
 
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
 	// Base 基线分支名（如 `main`）
 	Base  *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
 	Limit *int          `form:"limit,omitempty" json:"limit,omitempty"`
@@ -21783,7 +22141,11 @@ type ListOrbGitCommitsParams struct {
 // GetOrbGitDiffParams defines parameters for GetOrbGitDiff.
 type GetOrbGitDiffParams struct {
 	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
-	Root  *GitRootQuery  `form:"root,omitempty" json:"root,omitempty"`
+	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
 	Scope *GitScopeQuery `form:"scope,omitempty" json:"scope,omitempty"`
 
 	// Commit `scope=commit` 时必填
@@ -21818,7 +22180,11 @@ type StageOrbGitParams struct {
 // GetOrbGitStatusParams defines parameters for GetOrbGitStatus.
 type GetOrbGitStatusParams struct {
 	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
-	Root  *GitRootQuery  `form:"root,omitempty" json:"root,omitempty"`
+	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
 	Scope *GitScopeQuery `form:"scope,omitempty" json:"scope,omitempty"`
 
 	// Commit `scope=commit` 时必填
@@ -22309,6 +22675,9 @@ type ListThreadsParams struct {
 
 	// OriginBot M48：只返回 `originBotId` 等于该 Bot 的线程（主 Bot 传 `bot_primary`）
 	OriginBot *BotID `form:"originBot,omitempty" json:"originBot,omitempty"`
+
+	// LinkedProject M53：只返回挂载了该项目（关联仓库）的线程；可与 `archived` 叠加
+	LinkedProject *ProjectID `form:"linkedProject,omitempty" json:"linkedProject,omitempty"`
 }
 
 // ListThreadsParamsKind defines parameters for ListThreads.
@@ -22732,6 +23101,9 @@ type ApplyProjectAgentConfigBatchJSONRequestBody = AgentConfigBatch
 // CreateGitHubTriggerJSONRequestBody defines body for CreateGitHubTrigger for application/json ContentType.
 type CreateGitHubTriggerJSONRequestBody = GitHubTriggerInput
 
+// PutProjectLinkJSONRequestBody defines body for PutProjectLink for application/json ContentType.
+type PutProjectLinkJSONRequestBody = PutProjectLinkRequest
+
 // PutProjectSecretJSONRequestBody defines body for PutProjectSecret for application/json ContentType.
 type PutProjectSecretJSONRequestBody = ProjectSecretPut
 
@@ -22890,6 +23262,9 @@ type ForkThreadJSONRequestBody = ForkThreadRequest
 
 // PutThreadPullJSONRequestBody defines body for PutThreadPull for application/json ContentType.
 type PutThreadPullJSONRequestBody = ThreadPullPatch
+
+// MountThreadLinkedRepoJSONRequestBody defines body for MountThreadLinkedRepo for application/json ContentType.
+type MountThreadLinkedRepoJSONRequestBody = MountLinkedRepoRequest
 
 // PostThreadMessageJSONRequestBody defines body for PostThreadMessage for application/json ContentType.
 type PostThreadMessageJSONRequestBody = PostThreadMessageRequest
@@ -25431,6 +25806,40 @@ func (t *WsServerMessage) MergeWsServerProjectTodosChanged(v WsServerProjectTodo
 	return err
 }
 
+// AsWsServerProjectLinksChanged returns the union data inside the WsServerMessage as a WsServerProjectLinksChanged
+func (t WsServerMessage) AsWsServerProjectLinksChanged() (WsServerProjectLinksChanged, error) {
+	var body WsServerProjectLinksChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerProjectLinksChanged overwrites any union data inside the WsServerMessage as the provided WsServerProjectLinksChanged
+func (t *WsServerMessage) FromWsServerProjectLinksChanged(v WsServerProjectLinksChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"project_links.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerProjectLinksChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerProjectLinksChanged
+func (t *WsServerMessage) MergeWsServerProjectLinksChanged(v WsServerProjectLinksChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"project_links.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerWorkItemsChanged returns the union data inside the WsServerMessage as a WsServerWorkItemsChanged
 func (t WsServerMessage) AsWsServerWorkItemsChanged() (WsServerWorkItemsChanged, error) {
 	var body WsServerWorkItemsChanged
@@ -25807,6 +26216,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerPlanResolved()
 	case "pong":
 		return t.AsWsServerPong()
+	case "project_links.changed":
+		return t.AsWsServerProjectLinksChanged()
 	case "project_repo.changed":
 		return t.AsWsServerProjectRepoChanged()
 	case "project_todos.changed":
@@ -27030,6 +27441,15 @@ type ServerInterface interface {
 	// CreateGitHubTrigger 新建触发规则（项目未绑定 → 409 `github_not_bound`；`mention` 规则要求 Agent 已连接 → 409 `github_agent_required`）
 	// (POST /api/v1/projects/{id}/github/triggers)
 	CreateGitHubTrigger(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ListProjectLinks 项目的关联项目（M53）
+	// (GET /api/v1/projects/{id}/links)
+	ListProjectLinks(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// DeleteProjectLink 删除一条关联（只删这一个方向；已挂载的线程不受影响）
+	// (DELETE /api/v1/projects/{id}/links/{linkedProjectId})
+	DeleteProjectLink(w http.ResponseWriter, r *http.Request, id ProjectIDPath, linkedProjectID ProjectID)
+	// PutProjectLink 新建或修改一条关联（M53）
+	// (PUT /api/v1/projects/{id}/links/{linkedProjectId})
+	PutProjectLink(w http.ResponseWriter, r *http.Request, id ProjectIDPath, linkedProjectID ProjectID)
 	// GetProjectRepo 项目仓库镜像状态（M24；未归档项目按需在后台克隆或拉取，不阻塞）
 	// (GET /api/v1/projects/{id}/repo)
 	GetProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -27516,6 +27936,9 @@ type ServerInterface interface {
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
+	// MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
+	// (POST /api/v1/threads/{id}/linked-repos)
+	MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
 	// (GET /api/v1/threads/{id}/main-messages)
 	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
@@ -29763,6 +30186,24 @@ func (_ Unimplemented) CreateGitHubTrigger(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListProjectLinks 项目的关联项目（M53）
+// (GET /api/v1/projects/{id}/links)
+func (_ Unimplemented) ListProjectLinks(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteProjectLink 删除一条关联（只删这一个方向；已挂载的线程不受影响）
+// (DELETE /api/v1/projects/{id}/links/{linkedProjectId})
+func (_ Unimplemented) DeleteProjectLink(w http.ResponseWriter, r *http.Request, id ProjectIDPath, linkedProjectID ProjectID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutProjectLink 新建或修改一条关联（M53）
+// (PUT /api/v1/projects/{id}/links/{linkedProjectId})
+func (_ Unimplemented) PutProjectLink(w http.ResponseWriter, r *http.Request, id ProjectIDPath, linkedProjectID ProjectID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetProjectRepo 项目仓库镜像状态（M24；未归档项目按需在后台克隆或拉取，不阻塞）
 // (GET /api/v1/projects/{id}/repo)
 func (_ Unimplemented) GetProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
@@ -30732,6 +31173,12 @@ func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, 
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
 func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
+// (POST /api/v1/threads/{id}/linked-repos)
+func (_ Unimplemented) MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -39022,6 +39469,19 @@ func (siw *ServerInterfaceWrapper) ListOrbGitCommits(w http.ResponseWriter, r *h
 		return
 	}
 
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "base" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "base", r.URL.Query(), &params.Base, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -39112,6 +39572,19 @@ func (siw *ServerInterfaceWrapper) GetOrbGitDiff(w http.ResponseWriter, r *http.
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
 		}
 		return
 	}
@@ -39287,6 +39760,19 @@ func (siw *ServerInterfaceWrapper) GetOrbGitStatus(w http.ResponseWriter, r *htt
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
 		}
 		return
 	}
@@ -41156,6 +41642,102 @@ func (siw *ServerInterfaceWrapper) CreateGitHubTrigger(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateGitHubTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectLinks operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectLinks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectLinks(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteProjectLink operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProjectLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "linkedProjectId" -------------
+	var linkedProjectID ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "linkedProjectId", chi.URLParam(r, "linkedProjectId"), &linkedProjectID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "linkedProjectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProjectLink(w, r, id, linkedProjectID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutProjectLink operation middleware
+func (siw *ServerInterfaceWrapper) PutProjectLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "linkedProjectId" -------------
+	var linkedProjectID ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "linkedProjectId", chi.URLParam(r, "linkedProjectId"), &linkedProjectID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "linkedProjectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutProjectLink(w, r, id, linkedProjectID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -45703,6 +46285,19 @@ func (siw *ServerInterfaceWrapper) ListThreads(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// ------------- Optional query parameter "linkedProject" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "linkedProject", r.URL.Query(), &params.LinkedProject, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "linkedProject"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "linkedProject", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListThreads(w, r, params)
 	}))
@@ -46211,6 +46806,32 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutThreadPull(w, r, id, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MountThreadLinkedRepo operation middleware
+func (siw *ServerInterfaceWrapper) MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MountThreadLinkedRepo(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -47359,6 +47980,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Patch(options.BaseURL+"/api/v1/projects/{id}/todos/{todoId}", wrapper.UpdateProjectTodo)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/links", wrapper.ListProjectLinks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{id}/links/{linkedProjectId}", wrapper.DeleteProjectLink)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/projects/{id}/links/{linkedProjectId}", wrapper.PutProjectLink)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/providers", wrapper.ListProviders)
 	})
 	r.Group(func(r chi.Router) {
@@ -47408,6 +48038,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/messages", wrapper.PostThreadMessage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/linked-repos", wrapper.MountThreadLinkedRepo)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/workspace/restore", wrapper.RestoreThreadWorkspace)

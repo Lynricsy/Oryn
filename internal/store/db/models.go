@@ -1171,6 +1171,15 @@ type OrbEvent struct {
 	Detail    string `json:"detail"`
 }
 
+type OrbRepo struct {
+	OrbID     string  `json:"orbId"`
+	ProjectID string  `json:"projectId"`
+	MountName string  `json:"mountName"`
+	State     string  `json:"state"`
+	Error     *string `json:"error"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
 type OrbSample struct {
 	OrbID         string  `json:"orbId"`
 	Ts            int64   `json:"ts"`
@@ -1400,6 +1409,16 @@ type Project struct {
 	Hosted                  bool    `json:"hosted"`
 	UntrustedCredentials    string  `json:"untrustedCredentials"`
 	AgentAutoResume         *bool   `json:"agentAutoResume"`
+}
+
+type ProjectLink struct {
+	ProjectID       string `json:"projectId"`
+	LinkedProjectID string `json:"linkedProjectId"`
+	MountName       string `json:"mountName"`
+	AutoMount       bool   `json:"autoMount"`
+	Note            string `json:"note"`
+	CreatedAt       int64  `json:"createdAt"`
+	UpdatedAt       int64  `json:"updatedAt"`
 }
 
 type ProjectPrebuild struct {
@@ -2065,6 +2084,7 @@ type ThreadShareIdentity struct {
 
 type ThreadWorkState struct {
 	ThreadID             string  `json:"threadId"`
+	ProjectID            string  `json:"projectId"`
 	Head                 *string `json:"head"`
 	Uncommitted          int64   `json:"uncommitted"`
 	UncommittedTruncated int64   `json:"uncommittedTruncated"`

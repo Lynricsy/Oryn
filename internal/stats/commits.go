@@ -175,7 +175,7 @@ func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 		return err
 	}
 	if !st.Repo {
-		if err := s.clearWork(ctx, threadID); err != nil {
+		if err := s.clearWork(ctx, threadID, *t.ProjectID); err != nil {
 			return err
 		}
 		return s.st.Tx(ctx, func(q *db.Queries) error { return q.DeleteThreadCommits(ctx, threadID) })
@@ -255,12 +255,12 @@ func (s *Service) recordWork(ctx context.Context, threadID, projectID string, w 
 	return s.cfg.Work.Record(ctx, threadID, projectID, w)
 }
 
-// clearWork 清掉线程的推送状态（工作目录不在仓库里；未配置时跳过）。
-func (s *Service) clearWork(ctx context.Context, threadID string) error {
+// clearWork 清掉线程在项目 projectID 仓库上的推送状态（对应目录不是仓库；未配置时跳过）。
+func (s *Service) clearWork(ctx context.Context, threadID, projectID string) error {
 	if s.cfg.Work == nil {
 		return nil
 	}
-	return s.cfg.Work.Clear(ctx, threadID)
+	return s.cfg.Work.Clear(ctx, threadID, projectID)
 }
 
 // gitGet 经 orb 的 fs 流 GET orbd 的 git 接口并解析 JSON 应答；cwd 非空时带 X-Oryn-Workdir。

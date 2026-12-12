@@ -657,9 +657,10 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	if err != nil {
 		return nil, err
 	}
+	// 键是 线程 id + NUL + 项目 id：主仓库一行，关联仓库各一行
 	works := make(map[string]db.ThreadWorkState, len(workRows))
 	for _, w := range workRows {
-		works[w.ThreadID] = w
+		works[w.ThreadID+"\x00"+w.ProjectID] = w
 	}
 	// 批量预加载所有 failed 状态存活 orb 的失败原因，消除循环内 N+1 查询。
 	reasons := map[string]*apigen.ThreadError{}
@@ -718,7 +719,7 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		}
 		api.Pulls = pulls[t.ID]
 		api.GithubTask = tasks[t.ID]
-		if w, ok := works[t.ID]; ok {
+		if w, ok := works[t.ID+"\x00"+deref(t.ProjectID)]; ok {
 			api.WorkState = workStateAPI(w)
 		}
 		if includeBothArchived && t.ArchivedAt != nil {

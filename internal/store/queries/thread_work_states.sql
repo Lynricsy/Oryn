@@ -1,10 +1,11 @@
--- Thread work states (migration 0089): local facts sampled on the orb plus the verdict checked against the project repo.
+-- Thread work states (migrations 0089, 0122): local facts sampled on the orb plus the verdict checked against the project
+-- repo, one row per (thread, project): the thread's own project and each linked project mounted on its orb.
 
 -- Record one sample; verdict columns keep their old values until SetThreadWorkVerdict.
 -- name: UpsertThreadWorkSample :exec
-INSERT INTO thread_work_states (thread_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at)
-VALUES (@thread_id, @head, @uncommitted, @uncommitted_truncated, @boundary, @commits, @commits_truncated, @sampled_at)
-ON CONFLICT (thread_id) DO UPDATE SET
+INSERT INTO thread_work_states (thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at)
+VALUES (@thread_id, @project_id, @head, @uncommitted, @uncommitted_truncated, @boundary, @commits, @commits_truncated, @sampled_at)
+ON CONFLICT (thread_id, project_id) DO UPDATE SET
     head = excluded.head,
     uncommitted = excluded.uncommitted,
     uncommitted_truncated = excluded.uncommitted_truncated,
@@ -16,21 +17,27 @@ ON CONFLICT (thread_id) DO UPDATE SET
 -- Write a verdict; skipped when a newer sample replaced the one it was computed from.
 -- name: SetThreadWorkVerdict :execrows
 UPDATE thread_work_states SET state = @state, unpushed = @unpushed, checked_at = @checked_at
-WHERE thread_id = @thread_id AND sampled_at = @sampled_at;
+WHERE thread_id = @thread_id AND project_id = @project_id AND sampled_at = @sampled_at;
 
 -- name: DeleteThreadWorkState :exec
+DELETE FROM thread_work_states WHERE thread_id = @thread_id AND project_id = @project_id;
+
+-- name: DeleteThreadWorkStates :exec
 DELETE FROM thread_work_states WHERE thread_id = @thread_id;
 
 -- name: GetThreadWorkState :one
-SELECT * FROM thread_work_states WHERE thread_id = @thread_id;
+SELECT * FROM thread_work_states WHERE thread_id = @thread_id AND project_id = @project_id;
+
+-- name: ListThreadWorkStatesByThread :many
+SELECT * FROM thread_work_states WHERE thread_id = @thread_id ORDER BY project_id;
 
 -- name: ListThreadWorkStates :many
 SELECT * FROM thread_work_states;
 
--- Sampled threads of a project (re-checked after the project repo changes).
+-- Samples taken against a project's repo (re-checked after the project repo changes), whether the thread belongs to the
+-- project or mounts it as a linked repo.
 -- name: ListProjectThreadWorkStates :many
-SELECT * FROM thread_work_states
-WHERE thread_id IN (SELECT id FROM threads WHERE project_id = @project_id);
+SELECT * FROM thread_work_states WHERE project_id = @project_id;
 
 -- Whether a linked open or merged PR has head as its head commit (fork PRs, squash merges).
 -- name: ThreadPullHeadMatches :one

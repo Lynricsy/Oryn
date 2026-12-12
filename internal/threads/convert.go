@@ -218,11 +218,13 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	out.GithubTask = task
-	switch w, err := q.GetThreadWorkState(ctx, t.ID); {
-	case err == nil:
-		out.WorkState = workStateAPI(w)
-	case !errors.Is(err, sql.ErrNoRows):
-		return apigen.Thread{}, err
+	if t.ProjectID != nil {
+		switch w, err := q.GetThreadWorkState(ctx, db.GetThreadWorkStateParams{ThreadID: t.ID, ProjectID: *t.ProjectID}); {
+		case err == nil:
+			out.WorkState = workStateAPI(w)
+		case !errors.Is(err, sql.ErrNoRows):
+			return apigen.Thread{}, err
+		}
 	}
 	if t.Main == 1 {
 		// 主线有多条提醒，单数的 schedule 摘要不适用

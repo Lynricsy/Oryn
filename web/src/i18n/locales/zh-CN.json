@@ -7136,6 +7136,7 @@
 			"add_todo": "添加项目待办",
 			"edit_todo": "更正自己登记的项目待办",
 			"remove_todo": "撤回自己登记的项目待办",
+			"repo_add": "挂载关联仓库",
 			"add_item": "建事项",
 			"update_item": "改事项",
 			"update_profile": "修改自己的身份",

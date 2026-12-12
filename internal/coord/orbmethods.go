@@ -203,7 +203,7 @@ func (s *Service) pullableThreads(ctx context.Context, c db.Thread, q string) ([
 		lim = -1 // SQLite：LIMIT -1 = 不设上限
 	}
 	rows, err := s.st.Q.ListThreadPullCandidates(ctx, db.ListThreadPullCandidatesParams{ID: c.ID, ParentID: derefStr(c.ParentThreadID),
-		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), Lim: lim})
+		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), OrbID: derefStr(c.OrbID), Lim: lim})
 	if err != nil {
 		return nil, err
 	}

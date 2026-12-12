@@ -1529,6 +1529,66 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/links:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectLinks
+      summary: 项目的关联项目（M53）
+      description: '`links` 是本项目可以挂载的关联项目（按 `mountName` 排序），`linkedBy` 是关联了本项目的项目。项目不存在 → 404 `not_found`。'
+      responses:
+        '200':
+          description: 关联清单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectLinkList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/links/{linkedProjectId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+      - name: linkedProjectId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/ProjectId' }
+    put:
+      tags: [projects]
+      operationId: putProjectLink
+      summary: 新建或修改一条关联（M53）
+      description: |
+        新建时 `mountName` 省略取缺省、`autoMount` 省略为 `false`；更新时省略的字段不变。`reverse: true` 且对方还没有关联本项目时，
+        同一事务在对方项目里建一条（`autoMount: false`，缺省挂载名，`note` 为空）；对方已有则不动。
+        任一项目不存在 → 404 `not_found`；自己关联自己、对方没有仓库也不是托管仓库、对方已归档、挂载名不合规、`note` 超过 500 字符 → 400 `invalid`；
+        挂载名（或换算出的环境变量名 `ORYN_LINKED_<KEY>`）与已有关联冲突 → 409 `mount_name_conflict`；本项目已有 8 条且这是新建 → 409 `link_limit`。
+        `reverse` 一侧建不了时整个请求按同样的错误码失败。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutProjectLinkRequest' }
+      responses:
+        '200':
+          description: 写入后的关联
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectLink' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProjectLink
+      summary: 删除一条关联（只删这一个方向；已挂载的线程不受影响）
+      description: 项目或关联不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- providers
   /api/v1/providers:
@@ -1677,6 +1737,10 @@ paths:
           in: query
           description: M48：只返回 `originBotId` 等于该 Bot 的线程（主 Bot 传 `bot_primary`）
           schema: { $ref: '#/components/schemas/BotId' }
+        - name: linkedProject
+          in: query
+          description: M53：只返回挂载了该项目（关联仓库）的线程；可与 `archived` 叠加
+          schema: { $ref: '#/components/schemas/ProjectId' }
       responses:
         '200':
           description: 线程列表（按 `updatedAt` 降序）
@@ -1890,6 +1954,38 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadMessageAccepted' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/linked-repos:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: mountThreadLinkedRepo
+      summary: 给线程的 orb 挂载一个关联项目的仓库（M53）
+      description: |
+        写入挂载（`pending`）后立即返回，克隆在后台进行，状态变化随线程更新推送；该项目已挂载时回 200 与现有挂载。
+        线程或项目不存在 → 404 `not_found`；线程没有项目、项目没有这条关联、对方不可用、线程在 Runner / box / 协调宿主上、线程不可信 → 400 `invalid`；
+        orb 已挂 8 个 → 409 `mount_limit`；线程的 orb 已回收 → 409 `workspace_saved`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MountLinkedRepoRequest' }
+      responses:
+        '200':
+          description: 已挂载过
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkedRepo' }
+        '202':
+          description: 已登记，克隆在后台进行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkedRepo' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/workspace/restore:
     parameters:
@@ -2519,6 +2615,7 @@ paths:
       description: '`base` 缺省时控制面以 orb 所属项目的 `baseBranch` 补上；仍无则 orbd 依次取 `origin/HEAD`、`main`、`master`。`root` 不是 git 仓库时返回 `repo=false` 与 `candidates`。'
       parameters:
         - { $ref: '#/components/parameters/GitRootQuery' }
+        - { $ref: '#/components/parameters/GitMountQuery' }
         - { $ref: '#/components/parameters/GitScopeQuery' }
         - { $ref: '#/components/parameters/GitCommitQuery' }
         - { $ref: '#/components/parameters/GitBaseQuery' }
@@ -2541,6 +2638,7 @@ paths:
       summary: 单个文件的 unified diff（≤1MiB，按行截断）
       parameters:
         - { $ref: '#/components/parameters/GitRootQuery' }
+        - { $ref: '#/components/parameters/GitMountQuery' }
         - { $ref: '#/components/parameters/GitScopeQuery' }
         - { $ref: '#/components/parameters/GitCommitQuery' }
         - { $ref: '#/components/parameters/GitBaseQuery' }
@@ -2564,6 +2662,7 @@ paths:
       summary: 基线（merge-base）到 HEAD 的提交，新到旧
       parameters:
         - { $ref: '#/components/parameters/GitRootQuery' }
+        - { $ref: '#/components/parameters/GitMountQuery' }
         - { $ref: '#/components/parameters/GitBaseQuery' }
         - name: limit
           in: query
@@ -11336,6 +11435,13 @@ components:
       in: query
       description: 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
       schema: { type: string, maxLength: 4096 }
+    GitMountQuery:
+      name: mount
+      in: query
+      description: |
+        M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+        控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+      schema: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
     GitScopeQuery:
       name: scope
       in: query
@@ -13743,6 +13849,28 @@ components:
           type: array
           description: '`tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径'
           items: { $ref: '#/components/schemas/WorkspaceTreeEntry' }
+        linked:
+          type: object
+          description: |
+            M53：挂载名 → 该关联仓库（`~/workspace/linked/<挂载名>`，归档段 `linked/<挂载名>/`）的比对项，字段含义同顶层同名字段；
+            只含 `~/.oryn/linked-repos.json` 里克隆成功且有检出的挂载，没有时省略。差异路径形如 `linked.<挂载名>.head`
+          additionalProperties: { $ref: '#/components/schemas/WorkspaceLinkedInspect' }
+    WorkspaceLinkedInspect:
+      type: object
+      description: M53：一个关联仓库的比对项（见 `WorkspaceInspect.linked`）
+      required: [head, refs, indexTree, status, shallow, tree]
+      properties:
+        head: { type: string }
+        refs:
+          type: array
+          items: { $ref: '#/components/schemas/WorkspaceRef' }
+        indexTree: { type: string }
+        status: { type: string }
+        shallow: { type: string }
+        tree: { type: string }
+        treeEntries:
+          type: array
+          items: { $ref: '#/components/schemas/WorkspaceTreeEntry' }
     WorkspaceArchiveManifest:
       type: object
       description: |
@@ -13793,7 +13921,7 @@ components:
       type: object
       description: |
         M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
-        同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+        `~/workspace/linked/<挂载名>` 下各关联仓库（M53，规则同工作区根）、同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
       required: [state, archiveId, savedAt, sizeBytes]
       properties:
         state: { $ref: '#/components/schemas/ThreadWorkspaceState' }
@@ -18745,6 +18873,13 @@ components:
           description: |
             从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
             须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
+        linkedProjects:
+          type: array
+          maxItems: 8
+          description: |
+            M53：新 orb 上挂载的关联项目（项目 id，须是 `projectId` 的可用关联）。省略 = 取项目里 `autoMount` 的关联；`[]` = 不挂。
+            只对新开 orb 的工作线程有效：Runner、box、挂到已有 orb 时给非空列表 → 400 `invalid`；不可信线程给非空列表 → 400 `invalid`（省略时不挂）。
+          items: { $ref: '#/components/schemas/ProjectId' }
     DraftKind:
       type: string
       enum: [email, message, doc]
@@ -18894,6 +19029,11 @@ components:
             - $ref: '#/components/schemas/ThreadWorkspace'
           readOnly: true
           description: M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送
+        linkedRepos:
+          type: array
+          readOnly: true
+          description: M53：线程的 orb（orb 已回收时为归档的来源 orb）挂载的关联仓库，按挂载名排序；没有时省略。`workState` 仍只表示主仓库
+          items: { $ref: '#/components/schemas/LinkedRepo' }
     ThreadWorkState:
       type: object
       description: |
@@ -20699,7 +20839,7 @@ components:
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
-            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo]
+            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -20708,7 +20848,7 @@ components:
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
-            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo]
+            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -20870,6 +21010,66 @@ components:
           type: array
           description: 未完成的按排序在前，已完成的按完成时间倒序在后
           items: { $ref: '#/components/schemas/ProjectTodo' }
+    ProjectLink:
+      type: object
+      description: M53：项目 `projectId` 可以挂载项目 `linkedProjectId` 的仓库（按方向分别存）
+      required: [projectId, linkedProjectId, linkedProjectName, mountName, autoMount, note, available]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        linkedProjectId: { $ref: '#/components/schemas/ProjectId' }
+        linkedProjectName: { type: string }
+        repo: { type: string, description: 'GitHub 仓库写 owner/repo，其它写仓库地址；托管仓库省略' }
+        hosted: { type: boolean }
+        mountName: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$', description: '挂载目录 `~/workspace/linked/<mountName>`' }
+        autoMount: { type: boolean, description: 本项目的新线程缺省挂载 }
+        note: { type: string, maxLength: 500, description: 给 agent 的一句话说明 }
+        available: { type: boolean, description: 对方未归档且有仓库 }
+    ProjectLinkRef:
+      type: object
+      required: [projectId, projectName, mountName]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        projectName: { type: string }
+        mountName: { type: string }
+    ProjectLinkList:
+      type: object
+      required: [links, linkedBy]
+      properties:
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectLink' }
+        linkedBy:
+          type: array
+          description: 关联了本项目的项目，按名字排序
+          items: { $ref: '#/components/schemas/ProjectLinkRef' }
+    PutProjectLinkRequest:
+      type: object
+      properties:
+        mountName: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
+        autoMount: { type: boolean }
+        note: { type: string, maxLength: 500 }
+        reverse: { type: boolean, description: 同时在对方项目里关联本项目（对方已有则不动） }
+    MountLinkedRepoRequest:
+      type: object
+      required: [projectId]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+    LinkedRepo:
+      type: object
+      description: M53：线程 orb 上挂载的一个关联仓库
+      required: [projectId, projectName, mountName, state]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        projectName: { type: string }
+        mountName: { type: string }
+        repo: { type: string }
+        baseBranch: { type: string }
+        state:
+          type: string
+          enum: [pending, ready, failed]
+          x-enum-varnames: [LinkedRepoPending, LinkedRepoReady, LinkedRepoFailed]
+        error: { type: string, description: '克隆失败原因（`orb_too_old` = orb 镜像不支持）；就绪但 LFS 对象没取下时也写在这里' }
+        workState: { $ref: '#/components/schemas/ThreadWorkState' }
     ProjectTodoCreate:
       type: object
       required: [text]
@@ -21526,6 +21726,16 @@ components:
         workdir:
           type: string
           description: orb 当前工作目录的绝对路径（有仓库时为检出目录）
+        linked:
+          type: array
+          description: M53：克隆成功的关联仓库（`$HOME/workspace/linked/<mountName>`），按挂载名排序；没有时省略
+          items: { $ref: '#/components/schemas/FsLinkedRoot' }
+    FsLinkedRoot:
+      type: object
+      required: [mountName, path]
+      properties:
+        mountName: { type: string }
+        path: { type: string, description: 绝对路径 }
     FsEntry:
       type: object
       required: [path, name, type, size, mtime, mode]
@@ -21718,6 +21928,9 @@ components:
         root:
           type: string
           description: 同 `GitRootQuery`
+        mount:
+          type: string
+          description: 同 `GitMountQuery`
         paths:
           type: array
           minItems: 1
@@ -22468,6 +22681,10 @@ components:
           type: string
           maxLength: 4096
           description: 仓库所在目录（同 `GitRootQuery` 的路径规则）；缺省 = orb 当前工作目录
+        mount:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,39}$'
+          description: M53：改取关联仓库 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400
         have:
           type: array
           maxItems: 256
@@ -22704,6 +22921,7 @@ components:
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
         - $ref: '#/components/schemas/WsServerProjectTodosChanged'
+        - $ref: '#/components/schemas/WsServerProjectLinksChanged'
         - $ref: '#/components/schemas/WsServerWorkItemsChanged'
         - $ref: '#/components/schemas/WsServerArtifactsChanged'
         - $ref: '#/components/schemas/WsServerArtifactVersion'
@@ -22749,6 +22967,7 @@ components:
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
           project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
+          project_links.changed: '#/components/schemas/WsServerProjectLinksChanged'
           work_items.changed: '#/components/schemas/WsServerWorkItemsChanged'
           artifacts.changed: '#/components/schemas/WsServerArtifactsChanged'
           artifact.version: '#/components/schemas/WsServerArtifactVersion'
@@ -23123,6 +23342,13 @@ components:
       required: [type, projectId]
       properties:
         type: { type: string, enum: [project_todos.changed], x-enum-varnames: [WsServerProjectTodosChangedTypeProjectTodosChanged] }
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+    WsServerProjectLinksChanged:
+      type: object
+      description: M53：项目的关联变了（新建、修改、删除）；关联两端的项目各发一条，发给全部私有连接。客户端让该项目的关联查询失效，WS 每次重新 open 后整体失效一次
+      required: [type, projectId]
+      properties:
+        type: { type: string, enum: [project_links.changed], x-enum-varnames: [WsServerProjectLinksChangedTypeProjectLinksChanged] }
         projectId: { $ref: '#/components/schemas/ProjectId' }
     WsServerWorkItemsChanged:
       type: object
@@ -23758,6 +23984,10 @@ components:
         `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
         `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
         `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+        `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
+        按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+        `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
+        `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
         `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
         `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
         `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -23826,6 +24056,9 @@ components:
         - todo.add
         - todo.edit
         - todo.remove
+        - linked.apply
+        - repo.list
+        - repo.add
         - desktop.proxy
         - desktop.profile.list
         - desktop.profile.use
@@ -23887,6 +24120,9 @@ components:
         - MethodTodoAdd
         - MethodTodoEdit
         - MethodTodoRemove
+        - MethodLinkedApply
+        - MethodRepoList
+        - MethodRepoAdd
         - MethodDesktopProxy
         - MethodDesktopProfileList
         - MethodDesktopProfileUse
@@ -24171,6 +24407,40 @@ components:
           type: array
           description: 仓库改名 / 转移前的地址（M14）；工作目录的 origin 等于其中之一时改到 `url`
           items: { type: string }
+    LinkCtlLinkedRepo:
+      type: object
+      description: M53：一个关联仓库的挂载（见 `LinkCtlSetupRunParams.linkedRepos`）
+      required: [mount, url, shallow, projectId, name]
+      properties:
+        mount: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
+        url: { type: string }
+        branch: { type: string }
+        shallow: { type: boolean }
+        previousUrls:
+          type: array
+          items: { type: string }
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        name: { type: string, description: 关联项目的名字 }
+        repo: { type: string, description: 'owner/repo 或仓库地址，给提示词用' }
+        baseBranch: { type: string }
+        note: { type: string }
+    LinkCtlLinkedRepoResult:
+      type: object
+      required: [mount, ok]
+      properties:
+        mount: { type: string }
+        ok: { type: boolean }
+        error: { type: string, description: 克隆失败原因 }
+        lfsError: { type: string, description: 'LFS 对象没取下；ok 仍为 true' }
+        head: { type: string }
+    LinkCtlLinkedApplyResult:
+      type: object
+      description: '`linked.apply` 的结果（M53）'
+      required: [linkedRepos]
+      properties:
+        linkedRepos:
+          type: array
+          items: { $ref: '#/components/schemas/LinkCtlLinkedRepoResult' }
     LinkCtlSetupScripts:
       type: object
       properties:
@@ -24229,6 +24499,13 @@ components:
       properties:
         workdir: { type: string }
         repo: { $ref: '#/components/schemas/LinkCtlSetupRepo' }
+        linkedRepos:
+          type: array
+          description: |
+            M53：该 orb 的完整关联仓库挂载清单（不论状态）。orbd 在 resume 脚本之前（`deferResume` 的 `setup.run` 不执行）逐项克隆到
+            `$HOME/workspace/linked/<mount>`（已有检出只修正 origin），写 `~/.oryn/linked-repos.json`、`~/.oryn/linked-overlay.yml`，
+            并把成功项的 `ORYN_LINKED_<KEY>` 并进 setup 环境。orb 的 hello 不含 `linked-repos` 时控制面清空本字段。
+          items: { $ref: '#/components/schemas/LinkCtlLinkedRepo' }
         gitHosts:
           type: array
           description: 为每个主机写 git `url."http://127.0.0.1:7811/git/<host>/".insteadOf "https://<host>/"`
@@ -24350,6 +24627,57 @@ components:
       properties:
         threadId: { $ref: '#/components/schemas/ThreadId' }
         todoId: { $ref: '#/components/schemas/ProjectTodoId' }
+    LinkCtlRepoListParams:
+      type: object
+      description: orbd→orynd（M53）：列出调用方 orb 已挂载的关联仓库，以及调用方线程所属项目里可用但还没挂的关联。
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlRepoListResult:
+      type: object
+      required: [mounted, available]
+      properties:
+        mounted:
+          type: array
+          items: { $ref: '#/components/schemas/LinkCtlRepoMounted' }
+        available:
+          type: array
+          items: { $ref: '#/components/schemas/LinkCtlRepoAvailable' }
+    LinkCtlRepoMounted:
+      type: object
+      required: [name, path, project, state]
+      properties:
+        name: { type: string, description: 挂载名 }
+        path: { type: string, description: '`~/workspace/linked/<name>`' }
+        project: { type: string, description: 关联项目的名字 }
+        repo: { type: string }
+        state: { type: string, enum: [pending, ready, failed] }
+        error: { type: string }
+    LinkCtlRepoAvailable:
+      type: object
+      required: [name, project, note]
+      properties:
+        name: { type: string, description: 挂载名 }
+        project: { type: string }
+        repo: { type: string }
+        note: { type: string }
+    LinkCtlRepoAddParams:
+      type: object
+      description: |
+        orbd→orynd（M53）：把调用方线程所属项目里挂载名为 `name` 的关联仓库挂到本 orb，阻塞到克隆结束（最多 5 分钟，超时返回 `state: pending`）。
+        不在关联里、对方不可用、orb 已挂 8 个 → `invalid_params`；不可信线程、全自动线程 → `forbidden`；每线程每小时 6 次，超出 → `rate_limited`。
+      required: [threadId, name]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        name: { type: string }
+    LinkCtlRepoAddResult:
+      type: object
+      required: [name, path, state]
+      properties:
+        name: { type: string }
+        path: { type: string, description: '`~/workspace/linked/<name>`' }
+        state: { type: string, enum: [pending, ready, failed] }
+        error: { type: string }
     LinkCtlProfileListParams:
       type: object
       description: |
@@ -24536,6 +24864,10 @@ components:
         setupChanged:
           type: boolean
           description: '本次 `repo.update` 前后 `.oryn/setup`、`.agents/setup`、`.oryn/services.yaml` 任一有变化，或基线不是快进（走了 reset），即为 true（M11a 审查修复）；为 true 时控制面不以来源快照为父发布新快照'
+        linkedRepos:
+          type: array
+          description: M53：关联仓库步骤的逐项结果；`deferResume` 的 `setup.run` 不执行该步骤，省略
+          items: { $ref: '#/components/schemas/LinkCtlLinkedRepoResult' }
     LinkCtlResumeRunParams:
       description: 同 `setup.run`，但不 clone、不跑 setup
       allOf:
@@ -25218,6 +25550,10 @@ components:
         type:
           type: string
           description: orb 类型名；缺省取项目默认
+        linked:
+          type: array
+          description: M53：新线程所属项目里要挂载的关联仓库的挂载名；省略 = 项目的缺省挂载，`[]` = 不挂
+          items: { type: string }
     LinkCtlThreadInfo:
       type: object
       description: '`thread.create` / `thread.get` 的结果'
@@ -25286,6 +25622,11 @@ components:
         bundlePath:
           type: string
           description: 调用方 orb 内 bundle 的写入路径（绝对路径，在 `$HOME` 之内，父目录须已存在）
+        mount:
+          type: string
+          description: |
+            M53：调用方 cwd 所在关联仓库的挂载名（cwd 在主仓库时省略）。要取的项目是调用方线程的项目（省略时）或该挂载的项目；
+            来源线程的项目就是它 → 取来源主仓库；来源 orb 已挂载且就绪 → 取来源那边的关联仓库；都不是 → `invalid_params`。
     LinkCtlThreadPullResult:
       type: object
       description: '`thread.pull` 的结果：目标仓库的状态（取自 `/sync/prepare`）'
@@ -25335,9 +25676,9 @@ components:
         state: { $ref: '#/components/schemas/ThreadState' }
         relation:
           type: string
-          enum: [parent, child, project, space]
-          x-enum-varnames: [ThreadRelationParent, ThreadRelationChild, ThreadRelationProject, ThreadRelationSpace]
-          description: 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space
+          enum: [parent, child, project, space, linked]
+          x-enum-varnames: [ThreadRelationParent, ThreadRelationChild, ThreadRelationProject, ThreadRelationSpace, ThreadRelationLinked]
+          description: 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space、调用方 orb 挂载了它的项目（M53，单向）
         updatedAt:
           type: integer
           format: int64
