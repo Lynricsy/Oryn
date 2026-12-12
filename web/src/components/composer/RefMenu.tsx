@@ -12,7 +12,10 @@
  * 不会插入上一次查询的另一个编号，也不会把半截 `#查询` 当消息发出去。
  * 面板与列表项的样式与 `@` 提及调色板一致（字形 + 编号 + 标题 + 状态）。
  * 手打的 `pr://` / `issue://` 地址（以及接入占位之前存下的草稿）不在占位表里，由 `RefHighlight` 画出与占位相同的药丸底色。
+ * 关联仓库（M53）：`linkedProjectIds` 里已绑定 GitHub 的项目各取一次候选，排在主仓库之后；列表里它们的编号带仓库名。
  */
+
+import { useQueries } from "@tanstack/react-query";
 import {
 	memo,
 	type ReactNode,
@@ -25,7 +28,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { useGitHubRefs } from "../../api/github-queries";
+import { githubRefsQuery } from "../../api/github-queries";
+import { useProjects } from "../../api/queries";
 import { GLYPH } from "../../lib/composer-glyphs";
 import type { MentionTokenSpec } from "../../lib/composer-tokens";
 import { isImeKeyEvent } from "../../lib/ime";
@@ -84,6 +88,8 @@ export interface RefMenuModel {
 	entries: GitHubRef[];
 	active: number;
 	pending: boolean;
+	/** 主项目绑定的 `owner/repo`：列表里属于它的候选只写 `#N` */
+	repo?: string;
 	/** 菜单处理了这次按键时返回 true（已 `preventDefault`），调用方随即返回 */
 	onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 	pick: (r: GitHubRef) => void;
@@ -91,8 +97,10 @@ export interface RefMenuModel {
 }
 
 export function useRefMenu(o: {
-	/** 未绑定项目传 undefined（不启用） */
+	/** 未绑定项目传 undefined（主仓库不取候选） */
 	projectId: string | undefined;
+	/** 关联仓库所属的项目 id（M53）：其中已绑定 GitHub 的也取候选；不启用时省略 */
+	linkedProjectIds?: readonly string[];
 	/** 项目绑定仓库的 `owner/repo`（`project.github.fullName`）：同仓库的引用标签只写 `#N` */
 	repo?: string;
 	text: string;
@@ -103,7 +111,15 @@ export function useRefMenu(o: {
 		range: { start: number; end: number },
 	) => void;
 }): RefMenuModel {
-	const token = o.projectId ? refToken(o.text, o.caret) : null;
+	const projects = useProjects().data?.projects;
+	const linkedIds = (o.linkedProjectIds ?? []).filter(
+		(id) =>
+			id !== o.projectId &&
+			projects?.some((p) => p.id === id && p.github?.bound === true),
+	);
+	// 主仓库在前
+	const ids = o.projectId ? [o.projectId, ...linkedIds] : linkedIds;
+	const token = ids.length > 0 ? refToken(o.text, o.caret) : null;
 	// Esc 关掉时记下当时的文本；文本一离开这个值就清掉记录（渲染期派生），
 	// 之后再改回同样的文本也会重新弹出，不会一直算「已收起」
 	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
@@ -115,11 +131,13 @@ export function useRefMenu(o: {
 		const id = setTimeout(() => setQuery(raw), DEBOUNCE_MS);
 		return () => clearTimeout(id);
 	}, [raw]);
-	const refs = useGitHubRefs(o.projectId ?? "", query, open);
+	const refs = useQueries({
+		queries: ids.map((id) => githubRefsQuery(id, query, open)),
+	});
 	// 防抖期间 query 仍是上一次的值，refs 也是旧查询的结果：只展示、只允许选中与当前输入一致的候选
 	const current = open && query === raw;
-	const entries = current ? (refs.data?.refs ?? []) : [];
-	const loading = open && (!current || refs.isPending);
+	const entries = current ? refs.flatMap((r) => r.data?.refs ?? []) : [];
+	const loading = open && (!current || refs.some((r) => r.isPending));
 	// 高亮项按查询词记：查询变了回到第一项（渲染期派生，不用 effect）
 	const [cursor, setCursor] = useState({ query, index: 0 });
 	const active =
@@ -172,6 +190,7 @@ export function useRefMenu(o: {
 		entries,
 		active,
 		pending: loading,
+		repo: o.repo,
 		onKeyDown,
 		pick,
 		dismiss,
@@ -239,11 +258,14 @@ export function RefMenu({
 	entries,
 	active,
 	pending,
+	repo,
 	onPick,
 }: {
 	entries: GitHubRef[];
 	active: number;
 	pending: boolean;
+	/** 主项目绑定的 `owner/repo`（`RefMenuModel.repo`）：别的仓库的候选编号带仓库名 */
+	repo?: string;
 	onPick: (r: GitHubRef) => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -277,7 +299,7 @@ export function RefMenu({
 					const selected = i === active;
 					return (
 						<button
-							key={r.number}
+							key={r.url}
 							type="button"
 							role="option"
 							aria-selected={selected}
@@ -296,7 +318,7 @@ export function RefMenu({
 								{r.kind === "pull" ? GLYPH.pr : GLYPH.issue}
 							</span>
 							<span className="shrink-0 font-medium font-mono text-fg tabular-nums">
-								{`#${r.number}`}
+								{refTokenSpec(r, repo).label}
 							</span>
 							<span className="min-w-0 flex-1 truncate text-muted">
 								{r.title}

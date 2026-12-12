@@ -284,7 +284,7 @@ export const ThreadRow = memo(function ThreadRow({
 					<ThreadStateIcon
 						state={displayState}
 						size={14}
-						work={thread.workState}
+						work={thread}
 						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
 						error={thread.state === "error" ? thread.error : undefined}
 					/>

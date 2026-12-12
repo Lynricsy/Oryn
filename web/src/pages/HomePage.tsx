@@ -426,6 +426,8 @@ export function HomePage(): ReactNode {
 			projects.data?.projects.find((p) => p.id === projectId)?.github?.bound
 				? projectId
 				: undefined,
+		// 关联仓库（M53）：首屏当前会挂载的那些也取候选
+		linkedProjectIds: linkedChecked,
 		text: prompt,
 		caret,
 		repo: projects.data?.projects.find((p) => p.id === projectId)?.github
@@ -1093,6 +1095,7 @@ export function HomePage(): ReactNode {
 									entries={refMenu.entries}
 									active={refMenu.active}
 									pending={refMenu.pending}
+									repo={refMenu.repo}
 									onPick={refMenu.pick}
 								/>
 							)}

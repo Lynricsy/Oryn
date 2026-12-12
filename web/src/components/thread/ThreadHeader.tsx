@@ -37,7 +37,7 @@ import { useIndex, useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
-import { PrChip } from "../github/PrChip";
+import { PrChip, prRepoLabel } from "../github/PrChip";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
@@ -805,7 +805,18 @@ export const ThreadHeader = memo(function ThreadHeader({
 			{editing === null &&
 				thread?.pulls
 					?.slice(0, 2)
-					.map((p) => <PrChip key={p.number} threadId={threadId} pull={p} />)}
+					.map((p) => (
+						<PrChip
+							key={`${p.repo}#${p.number}`}
+							threadId={threadId}
+							pull={p}
+							repoLabel={prRepoLabel(
+								p,
+								project?.github?.fullName,
+								thread.linkedRepos,
+							)}
+						/>
+					))}
 			{editing === null && thread?.githubTask && (
 				<GitHubTaskChip task={thread.githubTask} />
 			)}

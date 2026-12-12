@@ -247,6 +247,7 @@ export const Composer = memo(function Composer({
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];
 	const threadProjectId = useIndex((s) => s.threads[threadId]?.projectId);
+	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
 	const project = useThreadProject(threadProjectId);
 	const [caret, setCaret] = useState(0);
 	const tok = useComposerTokens({
@@ -270,11 +271,13 @@ export const Composer = memo(function Composer({
 		() => cardTokens(tokensInText(text, tokens)),
 		[text, tokens],
 	);
+	const refsOn = !coordinator && !text.startsWith("/");
 	const refMenu = useRefMenu({
-		projectId:
-			!coordinator && project?.github?.bound && !text.startsWith("/")
-				? project.id
-				: undefined,
+		projectId: refsOn && project?.github?.bound ? project.id : undefined,
+		// 关联仓库（M53）：克隆就绪的那些也取候选
+		linkedProjectIds: refsOn
+			? linkedRepos?.filter((r) => r.state === "ready").map((r) => r.projectId)
+			: undefined,
 		text,
 		caret,
 		repo: project?.github?.fullName,
@@ -1266,6 +1269,7 @@ export const Composer = memo(function Composer({
 					entries={refMenu.entries}
 					active={refMenu.active}
 					pending={refMenu.pending}
+					repo={refMenu.repo}
 					onPick={refMenu.pick}
 				/>
 			)}

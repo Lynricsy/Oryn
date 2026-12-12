@@ -1029,7 +1029,7 @@
 		"schedulePaused": "定时已暂停",
 		"scheduleRun": "由定时「{{name}}」第 {{run}} 次运行建出",
 		"pr": {
-			"label": "PR #{{number}} · {{status}}",
+			"label": "PR {{repo}}#{{number}} · {{status}}",
 			"state": {
 				"open": "打开",
 				"draft": "草稿",
@@ -5831,7 +5831,8 @@
 			"agentConfig": "Agent 配置",
 			"projectAgentConfig": "项目 Agent 配置",
 			"fsRoot": "根目录",
-			"repo": "仓库"
+			"repo": "仓库",
+			"linked": "关联仓库"
 		},
 		"orbDeleted": "orb 已删除，只能查看 Agent 配置。",
 		"agentConfigSaved": "已保存。Agent 配置对新 orb 与下次唤醒生效。",
@@ -5998,6 +5999,10 @@
 		}
 	},
 	"changes": {
+		"repo": {
+			"label": "仓库",
+			"main": "主仓库"
+		},
 		"scope": {
 			"label": "改动范围",
 			"all": "全部改动",
@@ -7791,6 +7796,7 @@
 	"projectHome": {
 		"noThreads": "这个项目还没有线程。",
 		"shipped": "已交付",
+		"crossProject": "跨项目",
 		"status": "项目状态",
 		"recentThreads": "最近线程",
 		"viewAll": "查看全部",

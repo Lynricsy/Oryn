@@ -1029,7 +1029,7 @@
 		"schedulePaused": "Schedule paused",
 		"scheduleRun": "Created by run #{{run}} of the schedule “{{name}}”",
 		"pr": {
-			"label": "PR #{{number}} · {{status}}",
+			"label": "PR {{repo}}#{{number}} · {{status}}",
 			"state": {
 				"open": "Open",
 				"draft": "Draft",
@@ -5831,7 +5831,8 @@
 			"agentConfig": "Agent config",
 			"projectAgentConfig": "Project agent config",
 			"fsRoot": "Root",
-			"repo": "Repository"
+			"repo": "Repository",
+			"linked": "Linked repository"
 		},
 		"orbDeleted": "The orb has been deleted; only the agent config is available.",
 		"agentConfigSaved": "Saved. Agent config applies to new orbs and on the next wake.",
@@ -5998,6 +5999,10 @@
 		}
 	},
 	"changes": {
+		"repo": {
+			"label": "Repository",
+			"main": "Main repository"
+		},
 		"scope": {
 			"label": "Change scope",
 			"all": "All changes",
@@ -7791,6 +7796,7 @@
 	"projectHome": {
 		"noThreads": "No threads in this project yet.",
 		"shipped": "Shipped",
+		"crossProject": "Cross-project",
 		"status": "Project status",
 		"recentThreads": "Recent threads",
 		"viewAll": "View all",

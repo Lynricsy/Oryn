@@ -89,7 +89,7 @@ describe("mock work items", () => {
 		const ws = (await call("GET", "work-items/15")).json as unknown as Item;
 		expect(ws.links.find((l) => l.derived)).toMatchObject({
 			kind: "pr",
-			ref: "oryn-demo/webapp#128",
+			ref: "oryn-demo/webapp#7",
 			viaThreadId: ws.links[0]?.ref,
 		});
 		// 按 id 也能取

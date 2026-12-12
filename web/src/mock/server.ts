@@ -103,7 +103,7 @@ import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
-import { handleOrbFetch } from "./orbfs";
+import { handleOrbFetch, seedLinkedRepo } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
@@ -1261,6 +1261,10 @@ export class MockServer {
 			);
 		for (const t of fixtureThreads) {
 			this.threads.set(t.id, { ...t, portalUrlTemplate: MOCK_PORTAL_TEMPLATE });
+			// M53：克隆好的关联仓库在 orb 文件树里（文件面板的根、改动面板的 `mount=`）
+			if (t.orbId)
+				for (const r of t.linkedRepos ?? [])
+					if (r.state === "ready") seedLinkedRepo(t.orbId, r.mountName);
 			this.entries.set(t.id, []);
 			if (t.orbId && !this.orbs.has(t.orbId)) {
 				const ids = fixtureThreads
@@ -2898,12 +2902,17 @@ export class MockServer {
 			const archived = url.searchParams.get("archived") === "true";
 			// project=none 只留无项目线程；其它值按项目 id 过滤；不给则不过滤
 			const project = url.searchParams.get("project");
+			// linkedProject（M53）：只留挂载了该项目的线程
+			const linkedProject = url.searchParams.get("linkedProject");
 			return json({
 				threads: [...this.threads.values()].filter(
 					(t) =>
 						Boolean(t.archivedAt) === archived &&
 						(project === null ||
-							(project === "none" ? !t.projectId : t.projectId === project)),
+							(project === "none" ? !t.projectId : t.projectId === project)) &&
+						(linkedProject === null ||
+							(t.linkedRepos?.some((r) => r.projectId === linkedProject) ??
+								false)),
 				),
 			});
 		}
@@ -3965,6 +3974,8 @@ export class MockServer {
 			...this.newOrbLinkedRepos(b),
 		};
 		this.entries.set(id, []);
+		if (orbId)
+			for (const r of t.linkedRepos ?? []) seedLinkedRepo(orbId, r.mountName);
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],

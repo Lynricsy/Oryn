@@ -19,12 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import {
-	ApiError,
-	type Schemas,
-	type ThreadState,
-	type ThreadWorkState,
-} from "../../api/client";
+import { ApiError, type Schemas, type ThreadState } from "../../api/client";
 import {
 	focusablesIn,
 	isTopModal,
@@ -34,7 +29,11 @@ import {
 } from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
 import { useCoarsePointer } from "../../lib/viewport";
-import { workAlert, workStateDetails } from "../../lib/work-state";
+import {
+	type WorkRepos,
+	workAlert,
+	workStateDetails,
+} from "../../lib/work-state";
 import { Floating } from "./Floating";
 import { Icon, type IconName } from "./icons";
 import { OrbBead } from "./OrbBead";
@@ -984,17 +983,17 @@ export function ThreadStateIcon({
 }: {
 	state: ThreadState;
 	size?: number;
-	/** 线程仓库的推送状态：空闲且工作还没推送（或正在核对）时，淡色对钩换成上传图标 */
-	work?: ThreadWorkState;
+	/** 线程各仓库的推送状态（主仓库与关联仓库）：空闲且工作还没推送（或正在核对）时，淡色对钩换成上传图标 */
+	work?: WorkRepos;
 	/** 线程的 `error`：出错的原因是 agent 崩溃时提示文案换成「上一轮异常结束」 */
 	error?: Pick<Schemas["ThreadError"], "kind">;
 }) {
 	const { t } = useTranslation();
 	const label = threadStateLabel(t, state, error);
-	const alert = workAlert(state, work);
+	const alert = work ? workAlert(state, work) : null;
 	// 槽宽固定为 size：工作中的转圈比其它字形小 2px，状态切换时后面的标题不能跟着挪动
 	if (alert && work) {
-		const text = [label, ...workStateDetails(t, work)].join(" · ");
+		const text = `${label} · ${workStateDetails(t, work)}`;
 		return (
 			<span
 				role="img"

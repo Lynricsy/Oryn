@@ -2,6 +2,7 @@
  * 线程页头的 PR 徽标（M14）：线程关联的 GitHub PR——图标（已合并用 merge，其余 pullRequest）、`#编号`（页头够宽时）、
  * CI 汇总的状态点。关闭与草稿用弱化前景色；已合并保持默认前景色（不用强调色）。点开是菜单：在 GitHub 打开、
  * 暂停 / 恢复事件回流、取消关联。线程随 `index.patch` 更新，操作后不需要手动刷新。
+ * PR 不在线程主项目的仓库里（关联仓库，M53）时编号前带仓库名：`oryn-core#12`（见 `prRepoLabel`）。
  */
 import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
@@ -49,17 +50,38 @@ export function openPull(pull: ThreadPull): void {
 	window.open(pull.url, "_blank", "noopener");
 }
 
+/**
+ * 编号前的仓库名（`owner/repo` 的最后一段）：PR 的仓库不是线程主项目的仓库时给出，主仓库的 PR 为 `undefined`。
+ * `mainRepo` 是主项目绑定的 `owner/repo`；主项目没有绑定（托管、未绑定或还没读到）时，只给属于某个关联仓库的 PR 加。
+ */
+export function prRepoLabel(
+	pull: ThreadPull,
+	mainRepo: string | undefined,
+	linked: readonly Schemas["LinkedRepo"][] | undefined,
+): string | undefined {
+	const repo = pull.repo.toLowerCase();
+	if (mainRepo) {
+		if (mainRepo.toLowerCase() === repo) return undefined;
+	} else if (!linked?.some((r) => r.repo?.toLowerCase() === repo))
+		return undefined;
+	return pull.repo.slice(pull.repo.lastIndexOf("/") + 1);
+}
+
 export function PrChip({
 	threadId,
 	pull,
+	repoLabel,
 }: {
 	threadId: string;
 	pull: ThreadPull;
+	/** 编号前的仓库名（`prRepoLabel`）；主仓库的 PR 省略 */
+	repoLabel?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [error, setError] = useState<string | null>(null);
 	const faint = pull.state === "closed" || pull.draft;
 	const label = t("thread.pr.label", {
+		repo: repoLabel ?? "",
 		number: pull.number,
 		status: prStatusText(pull, t),
 	});
@@ -109,7 +131,7 @@ export function PrChip({
 					>
 						<Icon name={prIcon(pull)} size={12} aria-hidden />
 						<span aria-hidden className="hidden tabular-nums @md/header:inline">
-							{`#${pull.number}`}
+							{`${repoLabel ?? ""}#${pull.number}`}
 						</span>
 						{pull.checks && (
 							<span data-checks={pull.checks} className="inline-flex">

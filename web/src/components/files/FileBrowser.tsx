@@ -68,6 +68,8 @@ interface Root {
 	key: string;
 	source: FileSource;
 	label: string;
+	/** 直接显示的名字（关联仓库的挂载名）；省略时显示 `label` 的译文 */
+	name?: string;
 	path: string;
 }
 
@@ -571,11 +573,15 @@ export function FileBrowser({
 							type="button"
 							role="tab"
 							aria-selected={on}
-							title={r.path || undefined}
+							title={
+								r.name
+									? `${t(r.label as "files.roots.linked")} · ${r.path}`
+									: r.path || undefined
+							}
 							className={`${tabClass(on)} ${on ? "bg-hover" : ""}`}
 							onClick={() => persist({ root: r.key, selected: null })}
 						>
-							{t(r.label as "files.roots.home")}
+							{r.name ?? t(r.label as "files.roots.home")}
 						</button>
 					);
 				})}
