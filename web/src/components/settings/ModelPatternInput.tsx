@@ -3,12 +3,15 @@
  * 子 agent 的 advisor / prewalk）：都打开统一选择器（`ModelPicker free="pattern"`），目录里的对话模型可直接选，
  * 搜索框里也能写任何 omp 的模型模式（`provider/id`、通配、`:level` 后缀、逗号分隔的候选，经「使用 …」行提交）；
  * 给了 `roles` 时对象区列出 `@<role>`（引用角色模型）。`PatternPicker` 也供角色的失败回退链（`FallbackChainList`）使用。
+ * 思考级别：检视栏按高亮项的模型能力列出级别，点一档 = 提交「该项的模式:级别」（如 `openai/gpt-5:high`）；
+ * 值末尾的 `:level` 不算进选中项（`provider/id:high` 仍选中目录里的模型行），直接选模型行 = 去掉级别后缀。
  * - `ModelPatternInput`：单个值，外观同 `Select` 的触发按钮，选中即提交（未改动不提交），旁边的清除按钮提交空串；
  * - `ModelPatternList`：多个值（子 agent：从第一个可用的启动，失败时依次换用其后的），每项一枚可移除的标签，「添加」打开选择器，选中即追加一项。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { modelSelector, parseModelInput } from "../../lib/model-picker";
+import { splitThinkingSuffix } from "../../lib/model-roles";
 import { ModelField } from "../model-picker/ModelField";
 import {
 	customKey,
@@ -16,6 +19,9 @@ import {
 	ModelPicker,
 	modelKey,
 	type PickerEntry,
+	type PickerThinking,
+	type PickTarget,
+	targetKey,
 } from "../model-picker/ModelPicker";
 import { ModelPickerPopover } from "../model-picker/ModelPickerPopover";
 import { Icon } from "../ui/icons";
@@ -44,20 +50,32 @@ export function PatternPicker({
 		name: `@${r}`,
 		face: <Icon name="user" size={14} />,
 	}));
+	const { base, level } = splitThinkingSuffix(value);
+	const selected = selectedKey(base);
+	const patternOf = (target: PickTarget): string =>
+		target.kind === "entry"
+			? target.entry.key
+			: target.kind === "model"
+				? target.model.selector
+				: target.value;
+	const thinking: PickerThinking = {
+		// 选中项 = 当前值的级别；手填的模式 = 它自带的后缀；其余项未单独指定
+		value: (target) =>
+			targetKey(target) === selected
+				? level
+				: target.kind === "custom"
+					? splitThinkingSuffix(target.value).level
+					: undefined,
+		onChange: (target, next) =>
+			onPick(`${splitThinkingSuffix(patternOf(target)).base}:${next}`),
+	};
 	return (
 		<ModelPicker
 			free="pattern"
 			entries={entries}
-			selected={selectedKey(value)}
-			onPick={(target) =>
-				onPick(
-					target.kind === "entry"
-						? target.entry.key
-						: target.kind === "model"
-							? target.model.selector
-							: target.value,
-				)
-			}
+			selected={selected}
+			thinking={thinking}
+			onPick={(target) => onPick(patternOf(target))}
 		/>
 	);
 }

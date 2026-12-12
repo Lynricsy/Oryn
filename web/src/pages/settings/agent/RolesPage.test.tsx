@@ -58,6 +58,7 @@ const fetchMock = vi.fn(
 						selector: "openai/gpt-5",
 						name: "GPT-5",
 						kind: "chat",
+						thinking: ["low", "medium", "high"],
 					},
 				],
 				fetchedAt: 1,
@@ -229,6 +230,44 @@ describe("RolesPage", () => {
 		expect(model).toHaveTextContent("anthropic/*:high");
 		fireEvent.click(screen.getByRole("button", { name: "清除默认 的模型" }));
 		await waitFor(() => expect(lastConfig()).toEqual({}));
+	});
+
+	it("思考级别：`:level` 后缀仍选中模型行，检视栏改级别写回后缀；直接选模型行去掉后缀", async () => {
+		home.files["config.yml"] = "modelRoles:\n  default: openai/gpt-5:high\n";
+		renderPage(<RolesPage />);
+		fireEvent.click(await screen.findByRole("button", { name: "设置 默认" }));
+		const model = screen.getByRole("button", { name: "默认 的模型" });
+		await waitFor(() => expect(model).toBeEnabled());
+		fireEvent.click(model);
+		const levels = await screen.findByRole("radiogroup", { name: "思考级别" });
+		expect(
+			document.querySelector(
+				'[data-model-picker] button[data-model="openai/gpt-5"]',
+			),
+		).toHaveAttribute("aria-current");
+		expect(
+			within(levels).getByRole("radio", { checked: true }),
+		).toHaveTextContent("高");
+		fireEvent.click(within(levels).getByRole("radio", { name: /^低/ }));
+		await waitFor(() =>
+			expect(lastConfig()).toEqual({
+				modelRoles: { default: "openai/gpt-5:low" },
+			}),
+		);
+		fireEvent.click(model);
+		const gpt = await waitFor(() => {
+			const el = document.querySelector<HTMLElement>(
+				'[data-model-picker] button[data-model="openai/gpt-5"]',
+			);
+			if (!el) throw new Error("no gpt-5 row");
+			return el;
+		});
+		fireEvent.click(gpt);
+		await waitFor(() =>
+			expect(lastConfig()).toEqual({
+				modelRoles: { default: "openai/gpt-5" },
+			}),
+		);
 	});
 
 	it("失败回退链：从目录选、手填、上移、移除；写 retry.fallbackChains.<role>，删空时删除键并保留其余配置", async () => {
