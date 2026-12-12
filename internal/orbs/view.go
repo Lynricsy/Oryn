@@ -17,19 +17,84 @@ import (
 // 活动 link 的特性不在这里（本函数只读库），由调用方用 Service.LiveFeatures 覆盖。
 // REST（GET orbs…）与实时推送（WS `orb`、thread.snapshot）共用这一个转换。
 func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
-	threadIDs, err := q.ListThreadIDsByOrb(ctx, &o.ID)
+	var data viewData
+	ids, err := q.ListThreadIDsByOrb(ctx, &o.ID)
 	if err != nil {
 		return apigen.Orb{}, err
 	}
-	if threadIDs == nil {
-		threadIDs = []string{}
+	data.threads = ids
+	p, err := q.GetProvider(ctx, o.ProviderID)
+	if err == nil {
+		data.provider = providerView{name: &p.Name, types: ProviderTypes(p)}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return apigen.Orb{}, err
+	}
+	if !IsRunner(o) && !o.Coordinator {
+		login, err := q.GetOrbGithubLogin(ctx, o.ID)
+		if err == nil {
+			data.login = &login
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return apigen.Orb{}, err
+		}
+	}
+	for _, ph := range []apigen.SetupPhase{apigen.SetupPhaseSetup, apigen.SetupPhaseResume} {
+		row, err := q.LatestOrbSetupRun(ctx, db.LatestOrbSetupRunParams{OrbID: o.ID, Phase: string(ph)})
+		if err == nil {
+			data.addRun(db.ListOrbSetupRunsRow(row))
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return apigen.Orb{}, err
+		}
+	}
+	if o.State != StateDeleted {
+		if data.services, err = q.ListOrbServices(ctx, o.ID); err != nil {
+			return apigen.Orb{}, err
+		}
+		if len(data.services) > 0 {
+			if data.shares, err = q.ListPortalSharesByOrb(ctx, o.ID); err != nil {
+				return apigen.Orb{}, err
+			}
+		}
+		if data.desktops, err = q.ListOrbDesktops(ctx, o.ID); err != nil {
+			return apigen.Orb{}, err
+		}
+	}
+	return data.view(ctx, q, o)
+}
+
+type providerView struct {
+	name  *string
+	types []apigen.OrbType
+}
+
+type viewData struct {
+	threads       []string
+	provider      providerView
+	login         *string
+	setup, resume *apigen.OrbSetupRun
+	services      []db.OrbService
+	shares        []db.PortalShare
+	desktops      []db.OrbDesktop
+}
+
+func (d *viewData) addRun(row db.ListOrbSetupRunsRow) {
+	run := SetupRunView(row)
+	if run.Phase == apigen.SetupPhaseSetup {
+		d.setup = &run
+	} else {
+		d.resume = &run
+	}
+}
+
+func (d *viewData) view(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
+	if d.threads == nil {
+		d.threads = []string{}
 	}
 	v := apigen.Orb{
 		ID: o.ID, ProviderID: o.ProviderID, Type: o.Type, Cpus: float32(o.Cpus), MemoryMB: int(o.MemoryMb),
 		Image: o.Image, ProjectID: o.ProjectID, State: apigen.OrbState(o.State), StateChangedAt: o.StateChangedAt,
 		SnapshotOf: o.SnapshotOf, LastAgentActivityAt: o.LastAgentActivityAt, LastUserInteractionAt: o.LastUserInteractionAt,
 		OrbdVersion: o.OrbdVersion, AgentVersion: o.AgentVersion, CreatedAt: o.CreatedAt, DeletedAt: o.DeletedAt,
-		ThreadIds: threadIDs,
+		ThreadIds: d.threads, ProviderName: d.provider.name, GithubLogin: d.login, LastSetup: d.setup, LastResume: d.resume,
 	}
 	if o.Coordinator {
 		yes := true
@@ -57,34 +122,16 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 			return apigen.Orb{}, err
 		}
 	}
-	p, err := q.GetProvider(ctx, o.ProviderID)
-	switch {
-	case err == nil:
-		v.ProviderName = &p.Name
-		// 嵌套 Docker（M11a 4.1）：按 orb 的类型查 provider 上报的特性
-		for _, t := range ProviderTypes(p) {
-			if t.Name == o.Type && slices.Contains(t.Features, FeatureDocker) {
-				v.NestedDocker = new(true)
-			}
+	for _, t := range d.provider.types {
+		if t.Name == o.Type && slices.Contains(t.Features, FeatureDocker) {
+			v.NestedDocker = new(true)
+			break
 		}
-	case !errors.Is(err, sql.ErrNoRows):
-		return apigen.Orb{}, err
 	}
 	// 预热池状态：retiring 不对外暴露（只给出 warming / idle / claimed / prebuild）
 	switch ps := derefStr(o.PoolState); ps {
 	case PoolWarming, PoolIdle, PoolClaimed, PoolPrebuild:
 		v.Pool = new(apigen.OrbPoolState(ps))
-	}
-	// GitHub 账号（M15）：orb 的身份槽位已连接且可用时给出，与有没有项目、项目是否绑定无关（同 OrbSetup 下发凭据的条件）；
-	// runner 与协调 orb 不下发 GitHub 凭据
-	if !IsRunner(o) && !o.Coordinator {
-		login, err := q.GetOrbGithubLogin(ctx, o.ID)
-		switch {
-		case err == nil:
-			v.GithubLogin = &login
-		case !errors.Is(err, sql.ErrNoRows):
-			return apigen.Orb{}, err
-		}
 	}
 	if o.SnapshotOf != nil && *o.SnapshotOf != "" {
 		kind := apigen.OrbSnapshotKindFork
@@ -109,29 +156,13 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 			v.FailureReason = &reason
 		}
 	}
-	for _, ph := range []apigen.SetupPhase{apigen.SetupPhaseSetup, apigen.SetupPhaseResume} {
-		row, err := q.LatestOrbSetupRun(ctx, db.LatestOrbSetupRunParams{OrbID: o.ID, Phase: string(ph)})
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return apigen.Orb{}, err
-		}
-		run := SetupRunView(db.ListOrbSetupRunsRow(row))
-		if ph == apigen.SetupPhaseSetup {
-			v.LastSetup = &run
-		} else {
-			v.LastResume = &run
-		}
-	}
 	if o.State != StateDeleted {
-		services, portals, err := ServicesView(ctx, q, o.ID, time.Now().UnixMilli())
-		if err != nil {
-			return apigen.Orb{}, err
-		}
-		v.Services, v.Portals = services, portals
-		if v.Desktop, err = DesktopView(ctx, q, o.ID); err != nil {
-			return apigen.Orb{}, err
+		v.Services, v.Portals = serviceViews(o.ID, d.services, d.shares, time.Now().UnixMilli())
+		var err error
+		if len(d.desktops) > 0 && d.desktops[0].Screen == MainScreen {
+			if v.Desktop, err = desktopView(ctx, q, d.desktops[0]); err != nil {
+				return apigen.Orb{}, err
+			}
 		}
 		// 控制状态与应用 / 窗口只在 orb 运行时有意义：冻结 / 停机后镜像停在最后一次上报，不再对外给出
 		if v.Desktop != nil && o.State != StateReady {
@@ -142,7 +173,7 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 			v.Desktop.Proxy.Supported = false
 		}
 		// M45：共享电脑上的每块屏（main 一项复用上面裁剪过的 Orb.desktop）
-		if v.Screens, err = ScreensView(ctx, q, o, v.Desktop); err != nil {
+		if v.Screens, err = screenViews(ctx, q, o, v.Desktop, d.desktops); err != nil {
 			return apigen.Orb{}, err
 		}
 	}

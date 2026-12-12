@@ -224,7 +224,7 @@ func deref[T any](p *T) T {
 
 // swapView 把 swap_ops 行转成对外视图。
 func (s *Service) swapView(ctx context.Context, op db.SwapOp) (OrbSwap, error) {
-	tids, err := s.st.Q.ListSwapOpThreads(ctx, op.ID)
+	tids, err := s.st.Reader().ListSwapOpThreads(ctx, op.ID)
 	if err != nil {
 		return OrbSwap{}, err
 	}
@@ -275,7 +275,7 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 		want[id] = true
 	}
 	since := s.now() - swapFailedVisible.Milliseconds()
-	recent, err := s.st.Q.ListRecentSwapOps(ctx, since)
+	recent, err := s.st.Reader().ListRecentSwapOps(ctx, since)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +313,7 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 		}
 		out[id] = OrbSwapState{Swap: v}
 	}
-	retained, err := s.st.Q.ListRetainedSwapOps(ctx)
+	retained, err := s.st.Reader().ListRetainedSwapOps(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func (s *Service) rollbackOK(ctx context.Context, op db.SwapOp) (bool, error) {
 	if (op.Kind != SwapKindSnapshot && op.Kind != SwapKindTransfer) || op.RetainUntil == nil || *op.RetainUntil <= s.now() {
 		return false, nil
 	}
-	old, err := s.st.Q.GetOrb(ctx, *op.FromOrbID)
+	old, err := s.st.Reader().GetOrb(ctx, *op.FromOrbID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (old.DeletedAt != nil || old.State == orbs.StateDeleting || old.State == orbStateDeleted)) {
 		return false, nil
 	}

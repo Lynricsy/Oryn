@@ -32,16 +32,15 @@ func (s *Server) ListOrbs(w http.ResponseWriter, r *http.Request, params apigen.
 		writeOrbErr(w, err)
 		return
 	}
-	out := apigen.OrbList{Orbs: make([]apigen.Orb, 0, len(rows))}
-	for _, o := range rows {
-		v, err := s.orbView(r, o, swaps)
-		if err != nil {
-			writeOrbErr(w, err)
-			return
-		}
-		out.Orbs = append(out.Orbs, v)
+	views, err := orbs.Views(ctx, s.Store.Reader(), rows)
+	if err != nil {
+		writeOrbErr(w, err)
+		return
 	}
-	WriteJSON(w, http.StatusOK, out)
+	for i := range views {
+		s.decorateOrb(r, &views[i], swaps)
+	}
+	WriteJSON(w, http.StatusOK, apigen.OrbList{Orbs: views})
 }
 
 // GetOrb 实现 GET /api/v1/orbs/{id}。
@@ -64,11 +63,12 @@ func (s *Server) writeOrb(w http.ResponseWriter, r *http.Request, id string, sta
 		writeOrbErr(w, err)
 		return
 	}
-	v, err := s.orbView(r, o, swaps)
+	v, err := orbs.View(r.Context(), s.Store.Reader(), o)
 	if err != nil {
 		writeOrbErr(w, err)
 		return
 	}
+	s.decorateOrb(r, &v, swaps)
 	WriteJSON(w, status, v)
 }
 
@@ -80,22 +80,17 @@ func (s *Server) orbSwapStates(r *http.Request, ids ...string) (map[string]threa
 	return s.Threads.Service.SwapStates(r.Context(), ids...)
 }
 
-// orbView 是 orbs.View 加上活动 link 上报的特性（M11b：Orb.features）、swaps 里的搬迁状态（M37）与预计回收时刻（M39）。
-func (s *Server) orbView(r *http.Request, o db.Orb, swaps map[string]threads.OrbSwapState) (apigen.Orb, error) {
-	v, err := orbs.View(r.Context(), s.Store.Q, o)
-	if err != nil {
-		return v, err
-	}
+// decorateOrb 用活动 link 的特性覆盖库中记录，并补上搬迁状态与预计回收时刻。
+func (s *Server) decorateOrb(r *http.Request, v *apigen.Orb, swaps map[string]threads.OrbSwapState) {
 	if s.Orbs != nil && s.Orbs.Service != nil {
-		if f, ok := s.Orbs.Service.LiveFeatures(o.ID); ok {
+		if f, ok := s.Orbs.Service.LiveFeatures(v.ID); ok {
 			v.Features = f
 		}
 	}
-	threads.ApplySwapState(&v, swaps[o.ID])
+	threads.ApplySwapState(v, swaps[v.ID])
 	if a := s.wsArchives(); a != nil {
-		a.ApplyReclaim(r.Context(), &v)
+		a.ApplyReclaim(r.Context(), v)
 	}
-	return v, nil
 }
 
 // rejectManagedOrb 在 id 是有专属归属的 orb 时回 409 并返回 true：box 的 orb 回 orb_is_box（M23：启停与删除只经
