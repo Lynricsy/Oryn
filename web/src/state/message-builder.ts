@@ -120,35 +120,25 @@ const lastLargeParseAt = new Map<string, number>();
 export function applyMessageUpdateBatch(
 	live: LiveMessage,
 	frames: readonly JsonRecord[],
+	start = 0,
+	end = frames.length,
 ): LiveMessage {
-	if (frames.length === 0) return live;
-	const first = frames[0];
-	if (frames.length === 1 && first) return applyMessageUpdate(live, first);
+	if (start === end) return live;
+	const first = frames[start];
+	if (end === start + 1 && first) return applyMessageUpdate(live, first);
 	let cur = live;
-	let message: JsonRecord | null = null;
-	let content: unknown[] | null = null;
-	let partialJson: Record<number, string> | null = null;
+	let draft: {
+		content: unknown[];
+		partialJson: Record<number, string>;
+	} | null = null;
 	let endedBlocks: number[] | null = null;
 	let dirtyToolIndices: Set<number> | null = null;
 	const clonedBlocks = new Set<number>();
 
-	const ensureDraft = (): {
-		content: unknown[];
-		partialJson: Record<number, string>;
-	} => {
-		if (!message || !content || !partialJson) {
-			const src = cur.message;
-			const nextContent = Array.isArray(src.content) ? [...src.content] : [];
-			message = { ...src, content: nextContent };
-			content = nextContent;
-			partialJson = { ...cur.partialJson };
-		}
-		return { content, partialJson };
-	};
-
 	const commitDraft = () => {
-		if (!message) return;
-		if (dirtyToolIndices && partialJson && content) {
+		if (!draft) return;
+		const { content, partialJson } = draft;
+		if (dirtyToolIndices) {
 			const now = Date.now();
 			for (const idx of dirtyToolIndices) {
 				const text = partialJson[idx];
@@ -171,18 +161,18 @@ export function applyMessageUpdateBatch(
 		}
 		cur = {
 			...cur,
-			message,
-			partialJson: partialJson ?? cur.partialJson,
+			message: { ...cur.message, content },
+			partialJson,
 			endedBlocks: endedBlocks ?? cur.endedBlocks,
 		};
-		message = null;
-		content = null;
-		partialJson = null;
+		draft = null;
 		endedBlocks = null;
 		clonedBlocks.clear();
 	};
 
-	for (const frame of frames) {
+	for (let i = start; i < end; i++) {
+		const frame = frames[i];
+		if (!frame) continue;
 		const ev = isRecord(frame.assistantMessageEvent)
 			? frame.assistantMessageEvent
 			: null;
@@ -211,7 +201,12 @@ export function applyMessageUpdateBatch(
 			continue;
 		}
 
-		const draft = ensureDraft();
+		draft ??= {
+			content: Array.isArray(cur.message.content)
+				? [...cur.message.content]
+				: [],
+			partialJson: { ...cur.partialJson },
+		};
 		if (marksEnd) {
 			const list: number[] = endedBlocks ?? [...(cur.endedBlocks ?? [])];
 			if (!list.includes(idx)) list.push(idx);

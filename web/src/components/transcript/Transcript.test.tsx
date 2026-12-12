@@ -39,7 +39,7 @@ import {
 	waitingPendingPrompts,
 } from "./pending-prompt";
 import { revealWhenReady } from "./reveal";
-import { layoutTurns, Transcript } from "./Transcript";
+import { createRowLayout, layoutTurns, Transcript } from "./Transcript";
 
 function assistant(
 	text: string,
@@ -140,6 +140,38 @@ describe("layoutTurns", () => {
 			});
 		const { userStarts } = layoutTurns([auto(1), user(2), auto(3)]);
 		expect([...userStarts]).toEqual([1]);
+	});
+
+	it("流式行首变化、模型切换、中间行替换及落盘都更新布局", () => {
+		const layout = createRowLayout();
+		const lead = user(1);
+		const tool: TranscriptItem = {
+			kind: "tool",
+			key: "lt",
+			seq: 3,
+			toolCallId: "x",
+			toolName: "bash",
+		};
+		const start = user(2);
+		const rows = [lead, start, tool];
+		const first = layout([...rows, msg(4, assistant("a", u), true)]);
+		const next = layout([...rows, msg(4, assistant("ab", u), true)]);
+		expect(next.getItemKey(3)).toBe("e4");
+		expect(next.turns.footers.size).toBe(0);
+		const thinking = msg(
+			4,
+			assistant("", u, { content: [{ type: "thinking", thinking: "x" }] }),
+			true,
+		);
+		expect(layout([...rows, thinking]).gaps[3]).toBeLessThan(
+			first.gaps[3] ?? 0,
+		);
+		const other = msg(4, assistant("", u, { model: "other" }), true);
+		expect(layout([...rows, other]).turns.models.get(2)?.model).toBe("other");
+		const changed = layout([lead, msg(2, assistant("b", u)), tool, other]);
+		expect(changed.turns.openStart).toBe(1);
+		const ended = layout([...rows, msg(4, assistant("done", u))]);
+		expect(ended.turns.footers.get(3)?.input).toBe(100);
 	});
 
 	it("回合还在进行（最后一行是流式消息或运行中工具）时不挂脚注", () => {

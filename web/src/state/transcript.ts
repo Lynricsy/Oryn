@@ -391,7 +391,7 @@ function withoutLandedIrc(
 
 /**
  * 转录的历史段：只由条目、叶子、行键与内联提示决定。流式批次只换叠加层（在途消息、运行中工具），
- * 调用方按这些输入单独缓存本段，`buildTranscript` 每批只做与历史长度无关的叠加，历史行、工具结果与作答的引用保持不变。
+ * 调用方按这些输入单独缓存本段，`buildTranscript` 每批只构建叠加行，历史行、工具结果与作答的引用保持不变。
  */
 export interface TranscriptHistory {
 	/** 活动分支的行与插在其间的内联提示；从 `overlayAt` 起是排在在途项之后的提示。 */
@@ -527,25 +527,27 @@ export function buildTranscriptHistory(
 	const lastSeq =
 		s.entries.length > 0 ? (s.entries[s.entries.length - 1]?.seq ?? 0) : 0;
 	// 内联提示按到达时的 lastSeq 插在历史行之间；排不进去的（到达时已在分支末尾之后）排在在途项之后
-	const out: TranscriptItem[] = [];
-	let ni = 0;
 	const notices = withoutLandedIrc(s.notices, items);
+	const out: TranscriptItem[] = notices.length === 0 ? items : [];
+	let ni = 0;
 	const noticeItem = (n: Notice): TranscriptItem => ({
 		kind: "notice",
 		key: n.key,
 		seq: n.afterSeq + 0.1,
 		notice: n,
 	});
-	for (const it of items) {
-		while (
-			ni < notices.length &&
-			(notices[ni]?.afterSeq ?? 0) < it.seq &&
-			it.seq <= lastSeq
-		) {
-			out.push(noticeItem(notices[ni] as Notice));
-			ni++;
+	if (notices.length > 0) {
+		for (const it of items) {
+			while (
+				ni < notices.length &&
+				(notices[ni]?.afterSeq ?? 0) < it.seq &&
+				it.seq <= lastSeq
+			) {
+				out.push(noticeItem(notices[ni] as Notice));
+				ni++;
+			}
+			out.push(it);
 		}
-		out.push(it);
 	}
 	const overlayAt = out.length;
 	for (; ni < notices.length; ni++) out.push(noticeItem(notices[ni] as Notice));
@@ -580,7 +582,7 @@ export function buildTranscriptHistory(
 
 /**
  * 历史段 + 叠加层（在途消息、运行中工具）。`history` 须由同一份条目、叶子、行键与提示得到；
- * 流式时调用方缓存历史段并传入，每批的代价只与叠加层大小有关。
+ * 流式时调用方缓存历史段并传入；有叠加行时只复制一次历史行数组，不重算历史。
  */
 export function buildTranscript(
 	s: Pick<
@@ -597,17 +599,18 @@ export function buildTranscript(
 ): TranscriptModel {
 	const { lastSeq, toolResults } = history;
 	const overlay: TranscriptItem[] = [];
-	const calledIds = new Set<string>();
+	const calledIds = s.liveToolOrder.length > 0 ? new Set<string>() : null;
 	const extra: AnswerSeen = new Map();
 	// 在途消息：等条目接替的已结束消息（landing）在前，正在进行的一条在后；行键与在途时相同，交接不重挂载
-	const landing = s.landing ?? [];
-	const inflight = s.liveMessage ? [...landing, s.liveMessage] : landing;
+	const landingCount = s.landing?.length ?? 0;
 	// 表情回应接着历史段配对：在途的用户消息直接记；回应历史里的用户消息时换掉那一行的副本（历史行不改）
 	let reactAt = history.reactAt;
 	let reactLive: MessageItem | undefined;
 	let reacted: { at: number; emoji: string } | undefined;
-	for (const live of inflight) {
+	for (let i = 0; i <= landingCount; i++) {
+		const live = i < landingCount ? s.landing?.[i] : s.liveMessage;
 		if (
+			!live ||
 			hiddenMessage(live.message) ||
 			(live.entryId !== undefined && history.mainEntryIds.has(live.entryId))
 		)
@@ -638,7 +641,7 @@ export function buildTranscript(
 			reactLive = undefined;
 			reactAt = undefined;
 		}
-		toolCallIdsOf(live.message, calledIds);
+		if (calledIds) toolCallIdsOf(live.message, calledIds);
 		addReceipt(extra, item);
 	}
 	for (const id of s.liveToolOrder) {
@@ -647,7 +650,7 @@ export function buildTranscript(
 			!tool ||
 			toolResults.has(id) ||
 			history.calledIds.has(id) ||
-			calledIds.has(id)
+			calledIds?.has(id)
 		)
 			continue;
 		overlay.push({
@@ -663,22 +666,22 @@ export function buildTranscript(
 		if (answer) addAnswer(extra, id, answer, lastSeq + 0.7);
 	}
 
-	const at = history.overlayAt;
-	if (overlay.length === 0)
-		return {
-			items: history.items,
-			toolResults,
-			liveTools: s.liveTools,
-			viewAnswers: mergeAnswers(history.viewAnswers, extra),
-			interruptedTools: history.interruptedTools,
-			sessionFiles: history.sessionFiles,
-		};
-	const head = history.items.slice(0, at);
-	const target = reacted ? head[reacted.at] : undefined;
-	if (reacted && target?.kind === "message")
-		head[reacted.at] = { ...target, reaction: reacted.emoji };
+	let items = history.items;
+	if (overlay.length > 0) {
+		const at = history.overlayAt;
+		items = history.items.concat(overlay);
+		// 尾部提示必须排在在途项之后；只挪这一小段，不切出整个历史前缀。
+		if (at < history.items.length) {
+			items.copyWithin(at + overlay.length, at, history.items.length);
+			let i = at;
+			for (const item of overlay) items[i++] = item;
+		}
+		const target = reacted ? items[reacted.at] : undefined;
+		if (reacted && target?.kind === "message")
+			items[reacted.at] = { ...target, reaction: reacted.emoji };
+	}
 	return {
-		items: [...head, ...overlay, ...history.items.slice(at)],
+		items,
 		toolResults,
 		liveTools: s.liveTools,
 		viewAnswers: mergeAnswers(history.viewAnswers, extra),

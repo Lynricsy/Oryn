@@ -87,6 +87,34 @@ describe("尾部窗口（M19）", () => {
 		expect(s.windowStart).toBe(0);
 	});
 
+	it("追加保留批内同序号的到达顺序，前插和重叠页按序号取末条", () => {
+		const first = { ...entry(6), entryId: "first" };
+		const last = { ...entry(6), entryId: "last" };
+		const appended = applyEntries(initialThreadState(TID), {
+			entries: [first, entry(5), last],
+		});
+		expect(appended.entries).toEqual([entry(5), first, last]);
+		const earlier = prependEntries(appended, {
+			entries: [entry(3), entry(2)],
+			hasMore: true,
+		});
+		expect(earlier.entries).toEqual([entry(2), entry(3), entry(5), last]);
+		expect(earlier.windowStart).toBe(1);
+		const updated = { ...entry(3), entryId: "new" };
+		const merged = applyEntries(earlier, {
+			entries: [entry(3), entry(7), updated, entry(4)],
+		});
+		expect(merged.entries).toEqual([
+			entry(2),
+			updated,
+			entry(4),
+			entry(5),
+			last,
+			entry(7),
+		]);
+		expect(merged.lastSeq).toBe(7);
+	});
+
 	it("并入后新条目照常追加在末尾", () => {
 		let s = prependEntries(windowed(), {
 			entries: range(401, 900),

@@ -513,7 +513,7 @@ describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
 			leafEntryId: undefined,
 			liveTools: {},
 			liveToolOrder: [],
-			notices: [notice("n0", 0), notice("n1", n)],
+			notices: [notice("n0", 0), notice("n1", n), notice("n2", n)],
 		};
 		const history = buildTranscriptHistory(s);
 		const prev = buildTranscript({ ...s, liveMessage: live(0) }, history);
@@ -538,7 +538,11 @@ describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
 		expect(rebuilt.map((it) => it.key)).toEqual(["live-0"]);
 		// 提示：afterSeq=0 的排在最前，到达时已在末尾之后的排在在途行之后
 		expect(next.items[0]?.key).toBe("n0");
-		expect(next.items.slice(-2).map((it) => it.key)).toEqual(["live-0", "n1"]);
+		expect(next.items.slice(-3).map((it) => it.key)).toEqual([
+			"live-0",
+			"n1",
+			"n2",
+		]);
 	});
 
 	it("叠加层带来的作答并入历史作答，不改动缓存的历史段", () => {
