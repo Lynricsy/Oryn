@@ -319,7 +319,8 @@ export function clampThinking(
 		if (l === "persistent" || EFFORT_ORDER.indexOf(l) > at) break;
 		out = l;
 	}
-	return out ?? supported[0];
+	// 都比它高时取最低深度（omp minimumSupportedEffort），persistent 不是深度，不当兜底
+	return out ?? EFFORT_ORDER.find((l) => supported.includes(l));
 }
 
 /*

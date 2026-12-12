@@ -160,6 +160,7 @@ describe("选择器解析", () => {
 	it("收窄普通深度时不会落到 persistent 上", () => {
 		expect(clampThinking("max", ["low", "high", "persistent"])).toBe("high");
 		expect(clampThinking("xhigh", ["max", "persistent"])).toBe("max");
+		expect(clampThinking("high", ["persistent"])).toBeUndefined();
 	});
 
 	it("配置默认档位为 persistent 时新会话不让位给模型默认档位", () => {
