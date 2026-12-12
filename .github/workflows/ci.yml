@@ -39,12 +39,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    env:
-      # M9：协调宿主的沙箱测试在条件不满足时不得跳过（Landlock ABI < 2 即失败）
-      ORYN_REQUIRE_SANDBOX: "1"
-      # M24：项目仓库镜像的 git 测试与 orb setup 的 Git LFS 测试在没有 git / git-lfs 时不得跳过
-      ORYN_REQUIRE_GIT: "1"
-      ORYN_REQUIRE_GIT_LFS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,9 +57,53 @@ jobs:
       - name: 生成物一致性
         run: make check-gen
       - run: go vet ./...
+
+  # go test 按包分成三片各占一台 runner：单台 4 核跑全部包要 14 分钟以上，且包之间争 CPU 会放大测试里的时序问题。
+  # 分片按 2026-12 的单包耗时手工配平：internal/server 单包约 7 分钟，独占一片；core 是其余最慢的六个包；
+  # rest 是除前两片以外的所有包（由 go list 算出，新增的包自动落进来，不会漏测）。
+  go-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    name: go-test (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [server, core, rest]
+    env:
+      # M9：协调宿主的沙箱测试在条件不满足时不得跳过（Landlock ABI < 2 即失败）
+      ORYN_REQUIRE_SANDBOX: "1"
+      # M24：项目仓库镜像的 git 测试与 orb setup 的 Git LFS 测试在没有 git / git-lfs 时不得跳过
+      ORYN_REQUIRE_GIT: "1"
+      ORYN_REQUIRE_GIT_LFS: "1"
+      SHARD: ${{ matrix.shard }}
+      SHARD_SERVER: ./internal/server
+      SHARD_CORE: ./internal/threads ./internal/api ./internal/coord ./internal/orbs ./internal/artifacts ./internal/github
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
       - name: 安装 git-lfs
         run: git lfs version || (sudo apt-get update && sudo apt-get install -y git-lfs)
-      - run: go test ./...
+      - name: go test（${{ matrix.shard }}）
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra server <<<"$SHARD_SERVER"
+          read -ra core <<<"$SHARD_CORE"
+          case $SHARD in
+            server) list=$(go list "${server[@]}") ;;
+            core) list=$(go list "${core[@]}") ;;
+            rest) list=$(go list ./... | grep -vxF -f <(go list "${server[@]}" "${core[@]}")) ;;
+          esac
+          mapfile -t pkgs <<<"$list"
+          echo "本片 ${#pkgs[@]} 个包"
+          go test "${pkgs[@]}"
 
   # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
   # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
