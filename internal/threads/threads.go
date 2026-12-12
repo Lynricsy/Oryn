@@ -1424,8 +1424,13 @@ func (s *Service) Subscribe(ctx context.Context, id string, fn func(Snapshot)) e
 	}
 	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, Orb: orbSnap, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
 	l := t.live
+	state := l.State
+	if t.stateRefreshPendingLocked() {
+		// 缓存的 state 已知过时、刷新应答又不推送：省略 state，客户端见快照不带 state 即自行补拉 get_state
+		state = nil
+	}
 	snap.Agent = AgentSnapshot{
-		Status: t.agentStatus, Working: l.working, State: l.State, Queue: l.Queue, PlanProposal: l.PlanProposal,
+		Status: t.agentStatus, Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,
 		PendingUI:          nonNilFrames(l.PendingUI()), DisplayUI: nonNilFrames(l.DisplayUI()),
 		Subagents: nonNilFrames(l.Subagents()), Live: nonNilFrames(l.LiveFrames()),

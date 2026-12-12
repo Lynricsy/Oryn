@@ -99,6 +99,10 @@ func TestSettledWithoutAsyncWorkDoesNotQuery(t *testing.T) {
 func TestTodoToolEndRefreshesSnapshotState(t *testing.T) {
 	f := newFixture(t, Config{})
 	th, a, _ := readyThread(f)
+	// 上一回合结束时缓存的 state：还没有待办
+	th.mu.Lock()
+	th.live.SetState(raw(`{"isStreaming":false,"isSettled":true,"todoPhases":[]}`))
+	th.mu.Unlock()
 	f.frame(th, `{"type":"agent_start"}`)
 	sent(a) // 清空就绪时的命令
 	f.frame(th, `{"type":"tool_execution_start","toolCallId":"b1","toolName":"bash"}`)
@@ -109,8 +113,14 @@ func TestTodoToolEndRefreshesSnapshotState(t *testing.T) {
 	f.frame(th, `{"type":"tool_execution_end","toolCallId":"t1","toolName":"todo"}`)
 	getState := lastSent(sent(a), "get_state")
 	require.NotEmpty(t, getState, "todo 工具结束即刷新")
+	var inFlight Snapshot
+	require.NoError(t, f.s.Subscribe(f.ctx, th.id, func(s Snapshot) { inFlight = s }))
+	assert.Empty(t, inFlight.Agent.State, "刷新在途时省略已过时的 state，客户端据此补拉")
 	state := `{"isStreaming":true,"isSettled":false,"todoPhases":[{"name":"S1","tasks":[{"content":"a","status":"in_progress"}]}]}`
 	f.respond(th, getState, true, state)
+	var fresh Snapshot
+	require.NoError(t, f.s.Subscribe(f.ctx, th.id, func(s Snapshot) { fresh = s }))
+	assert.JSONEq(t, state, string(fresh.Agent.State), "刷新完成后快照带新清单")
 	th.mu.Lock()
 	defer th.mu.Unlock()
 	assert.JSONEq(t, state, string(th.live.State), "快照里的 state 带上新清单")
