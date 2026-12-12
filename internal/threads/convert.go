@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/links"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -300,7 +299,7 @@ func linkedReposAPI(repos []db.ListOrbReposRow) []apigen.LinkedRepo {
 			ProjectID: r.ProjectID, ProjectName: r.Name, MountName: r.MountName,
 			State: apigen.LinkedRepoState(r.State), Error: r.Error, BaseBranch: r.BaseBranch,
 		}
-		if repo := links.RepoLabel(r.RepoUrl, r.Hosted); repo != "" {
+		if repo := orbs.RepoLabel(r.RepoUrl, r.Hosted); repo != "" {
 			out[i].Repo = &repo
 		}
 	}

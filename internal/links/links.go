@@ -71,17 +71,6 @@ func Available(archivedAt *int64, repoURL *string, hosted bool) bool {
 	return archivedAt == nil && (hosted || (repoURL != nil && *repoURL != ""))
 }
 
-// RepoLabel 是仓库的展示值：GitHub 仓库写 owner/repo，其它写仓库地址；托管仓库或没有仓库时为空。
-func RepoLabel(repoURL *string, hosted bool) string {
-	if hosted || repoURL == nil || *repoURL == "" {
-		return ""
-	}
-	if host, path, ok := orbs.HTTPSRepo(*repoURL); ok && host == "github.com" {
-		return path
-	}
-	return *repoURL
-}
-
 // DefaultMountName 是关联项目 p 的缺省挂载名（未去重）：仓库地址最后一段；托管项目用项目名。
 func DefaultMountName(p db.Project) string {
 	if p.Hosted || p.RepoUrl == nil || *p.RepoUrl == "" {
@@ -362,7 +351,7 @@ func linkAPI(r db.ListProjectLinksRow) apigen.ProjectLink {
 	if r.Hosted {
 		out.Hosted = &r.Hosted
 	}
-	if l := RepoLabel(r.RepoUrl, r.Hosted); l != "" {
+	if l := orbs.RepoLabel(r.RepoUrl, r.Hosted); l != "" {
 		out.Repo = &l
 	}
 	return out

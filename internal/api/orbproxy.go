@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 type proxyBufPool struct{ pool sync.Pool }
@@ -156,7 +157,25 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 	q.Del("offline")
 	if opt.injectBase && q.Get("base") == "" {
 		q.Del("base")
-		if base := s.orbBaseBranch(clientCtx, orbID); base != "" {
+		base := ""
+		if mount := q.Get("mount"); mount != "" {
+			// M53：关联仓库的改动按该关联项目的基线比较；orb 没有这个挂载 → 404
+			row, err := s.Store.Q.GetOrbRepoByMount(clientCtx, db.GetOrbRepoByMountParams{OrbID: orbID, MountName: mount})
+			if errors.Is(err, sql.ErrNoRows) {
+				WriteError(w, http.StatusNotFound, "not_found", "orb has no linked repository "+mount)
+				return
+			}
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			if row.BaseBranch != nil {
+				base = strings.TrimSpace(*row.BaseBranch)
+			}
+		} else {
+			base = s.orbBaseBranch(clientCtx, orbID)
+		}
+		if base != "" {
 			q.Set("base", base)
 		}
 	}

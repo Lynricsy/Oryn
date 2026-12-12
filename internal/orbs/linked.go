@@ -286,7 +286,7 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 				slog.Warn("托管关联仓库的克隆地址不能写进 orb 的 git 配置", "project", r.ProjectID, "url", clone)
 			}
 		case r.RepoUrl != nil && *r.RepoUrl != "":
-			lr.URL, lr.Branch, lr.Repo = *r.RepoUrl, nonEmpty(r.BaseBranch), new(linkedRepoLabel(*r.RepoUrl))
+			lr.URL, lr.Branch, lr.Repo = *r.RepoUrl, nonEmpty(r.BaseBranch), new(RepoLabel(r.RepoUrl, false))
 			if prev := prevURLs(r.GithubPrevUrls); len(prev) > 0 {
 				lr.PreviousUrls = prev
 			}
@@ -302,10 +302,13 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 	return out, nil
 }
 
-// linkedRepoLabel 是关联仓库给提示词与界面的展示值：GitHub 仓库写 owner/repo，其它写原地址（同 links.RepoLabel）。
-func linkedRepoLabel(repoURL string) string {
-	if host, path, ok := HTTPSRepo(repoURL); ok && host == "github.com" {
+// RepoLabel 是仓库给提示词与界面的展示值：GitHub 仓库写 owner/repo，其它写仓库地址；托管仓库或没有仓库时为空。
+func RepoLabel(repoURL *string, hosted bool) string {
+	if hosted || repoURL == nil || *repoURL == "" {
+		return ""
+	}
+	if host, path, ok := HTTPSRepo(*repoURL); ok && host == "github.com" {
 		return path
 	}
-	return repoURL
+	return *repoURL
 }
