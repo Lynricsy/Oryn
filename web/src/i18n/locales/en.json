@@ -6736,7 +6736,17 @@
 		"stopBrowser": "Close browser",
 		"reconnect": "Reconnect",
 		"more": "More",
+		"back": "Back to chat",
+		"apps": "Apps",
+		"live": {
+			"title": "Agent is using the computer",
+			"hint": "Tap to watch live; take over anytime",
+			"open": "Open the desktop to watch live"
+		},
 		"fullscreen": "Full screen",
+		"exitFullscreen": "Exit full screen (Esc)",
+		"expand": "More",
+		"collapse": "Less",
 		"toWatch": "Switch to view only (no keyboard or mouse)",
 		"toControl": "Switch to control",
 		"watching": "View only",

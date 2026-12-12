@@ -216,6 +216,8 @@ impl Desktop {
                 "window.restored",
                 json!({"width": size.width, "height": size.height, "x": pos.x, "y": pos.y}),
             );
+            #[cfg(not(target_os = "macos"))]
+            heal_restored_geometry(window);
         }
     }
 
@@ -314,8 +316,20 @@ pub fn start_visible(autostart: bool, start_hidden: bool, paired: bool) -> bool 
 }
 
 /// 显示并聚焦主窗口。
+/// Linux：从隐藏中唤出前先撤掉 GTK 的全屏状态。WebKitGTK 的元素全屏直接让 GTK 窗口全屏，tao 不知道
+/// （`is_fullscreen()` 仍为假），隐藏时网页退出了全屏，窗口却会按全屏重新映射。我们藏起的窗口唤出时不该是全屏。
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
+        #[cfg(target_os = "linux")]
+        if !w.is_visible().unwrap_or(true) {
+            let g = w.clone();
+            let _ = app.run_on_main_thread(move || {
+                use gtk::prelude::GtkWindowExt;
+                if let Ok(gw) = g.gtk_window() {
+                    gw.unfullscreen();
+                }
+            });
+        }
         let _ = w.show();
         #[cfg(desktop)]
         let _ = w.unminimize();
@@ -325,29 +339,91 @@ pub fn show_main(app: &AppHandle) {
     refresh_visibility(app);
 }
 
-/// 隐藏主窗口（先保存窗口状态）。
+/// 隐藏主窗口（先保存窗口状态，其间撤掉窗口全屏）。
+/// Windows / Linux 上网页的元素全屏要一起退：运行时只有网页→窗口方向的同步（WebView 的全屏元素变化 → `set_fullscreen`），
+/// 只撤窗口的话唤出后网页仍停在全屏布局、键盘锁也没放。没有全屏元素时这句什么也不做。
+/// 撤窗口全屏是异步的（要等窗口管理器确认）：确认前就隐藏，再显示时窗口会按全屏重新映射，所以等它真正退出（至多 1 秒）再隐藏。
 #[cfg(desktop)]
 pub fn hide_main(app: &AppHandle) {
     save_window_state(app);
-    if let Some(w) = main_window(app) {
-        let _ = w.hide();
+    let Some(w) = main_window(app) else {
+        return refresh_visibility(app);
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = w.eval("document.fullscreenElement&&document.exitFullscreen().catch(()=>{})");
+        if w.is_fullscreen().unwrap_or(false) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..50 {
+                    if !w.is_fullscreen().unwrap_or(false) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                let _ = w.hide();
+                refresh_visibility(&app);
+            });
+            return;
+        }
     }
+    let _ = w.hide();
     refresh_visibility(app);
 }
 
 /// 窗口状态插件保存 / 恢复的项：不记「可见」；也不记「装饰」——主窗口固定无系统标题栏（macOS 为 Overlay），
 /// 旧版本存下的 `decorated: true` 不能把标题栏恢复回来。
+/// Windows / Linux 也不记「全屏」：那里的全屏只来自网页元素全屏（WebView 把整个窗口带进全屏），重启后网页里没有全屏元素，
+/// 恢复成全屏的窗口没有标题栏按钮、盖住任务栏，也没有任何退出入口。macOS 的全屏是系统的一等窗口状态（页面自绘红绿灯可退出），照旧恢复。
 #[cfg(desktop)]
 pub fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     use tauri_plugin_window_state::StateFlags;
-    StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS
+    let flags = StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS;
+    #[cfg(not(target_os = "macos"))]
+    let flags = flags & !StateFlags::FULLSCREEN;
+    flags
 }
 
-/// 保存窗口状态（见 [`window_state_flags`]）。
+/// 保存窗口状态（见 [`window_state_flags`]）。调用方都是即将隐藏、退出或重启：Windows / Linux 上先撤掉窗口全屏再存。
+/// 撤全屏是异步的（GTK 要等窗口管理器确认），这次保存可能仍是整块屏幕的尺寸（插件只在最大化 / 最小化时跳过尺寸），
+/// 下次启动由 [`heal_restored_geometry`] 改为最大化。
 #[cfg(desktop)]
 pub fn save_window_state(app: &AppHandle) {
     use tauri_plugin_window_state::AppHandleExt;
+    #[cfg(not(target_os = "macos"))]
+    if let Some(w) = main_window(app) {
+        if w.is_fullscreen().unwrap_or(false) {
+            let _ = w.set_fullscreen(false);
+        }
+    }
     let _ = app.save_window_state(window_state_flags());
+}
+
+/// 修复全屏中退出留下的窗口几何（Windows / Linux）：插件把整块屏幕存成了窗口的位置与尺寸，恢复出来是一个盖满显示器的
+/// 普通窗口（底部压在任务栏下）。盖满所在显示器时改为最大化。
+/// 在恢复后的几何稳定下来时（[`Desktop::log_window_restored`]）调用一次：刚建好时 GTK 外框还是 0×0。
+#[cfg(all(desktop, not(target_os = "macos")))]
+fn heal_restored_geometry(w: &WebviewWindow) {
+    if w.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(Some(m)), Ok(size), Ok(pos)) =
+        (w.current_monitor(), w.outer_size(), w.outer_position())
+    else {
+        return;
+    };
+    let (mp, ms) = (m.position(), m.size());
+    let covers = pos.x <= mp.x
+        && pos.y <= mp.y
+        && pos.x + size.width as i32 >= mp.x + ms.width as i32
+        && pos.y + size.height as i32 >= mp.y + ms.height as i32;
+    if covers {
+        eventlog::log(
+            "window.healed",
+            json!({"width": size.width, "height": size.height, "x": pos.x, "y": pos.y}),
+        );
+        let _ = w.maximize();
+    }
 }
 
 /// 重新读取窗口状态；变化时推给页面（`window` 事件）。

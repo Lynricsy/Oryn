@@ -25,7 +25,13 @@ import {
 	type ThreadState,
 	type ThreadWorkState,
 } from "../../api/client";
-import { focusablesIn, isTopModal, pushModal, trapTab } from "../../lib/modal";
+import {
+	focusablesIn,
+	isTopModal,
+	overlayRoot,
+	pushModal,
+	trapTab,
+} from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
 import { useCoarsePointer } from "../../lib/viewport";
 import { workAlert, workStateDetails } from "../../lib/work-state";
@@ -144,7 +150,7 @@ export const Spinner = memo(function Spinner({ size = 14 }: { size?: number }) {
  * 模态对话框：Esc / 点遮罩关闭；compact 屏上为底部抽屉（贴屏幕底边，下两角与屏幕圆角同心，见 index.css 的 `.dc-*`）。
  * 版式：一整块纸面，标题、正文、按钮之间不画分隔线，只靠留白分层；四边 20px 内边距配 32px 圆角（正文里的卡片用
  * 12px 圆角，与外框同心）；标题 16px 半粗，关闭按钮是右上角的小圆钮。正文超高时只有正文滚动。
- * 渲染到 body 下；打开时把焦点移入对话框、Tab 在其中循环、背景 `inert`，关闭后焦点回到打开前的元素。
+ * 渲染到 body 下（有元素全屏时渲染进全屏元素，打开那一刻定下，见 `overlayRoot`）；打开时把焦点移入对话框、Tab 在其中循环、背景 `inert`，关闭后焦点回到打开前的元素。
  * 不给 `onClose` 即不可关闭（必须在正文或按钮里作出选择）：没有关闭钮，Esc 与点遮罩都不起作用。
  */
 export function Dialog({
@@ -186,6 +192,10 @@ export function Dialog({
 			document.activeElement instanceof HTMLElement
 				? document.activeElement
 				: null;
+	// 挂载点随打开定下：打开期间全屏进出不把对话框换个父节点重建（会丢掉输入）
+	const rootRef = useRef<HTMLElement | null>(null);
+	if (!open) rootRef.current = null;
+	else if (!rootRef.current) rootRef.current = overlayRoot();
 	useLayoutEffect(() => {
 		const host = hostRef.current;
 		const panel = panelRef.current;
@@ -272,7 +282,7 @@ export function Dialog({
 				)}
 			</div>
 		</div>,
-		document.body,
+		rootRef.current ?? document.body,
 	);
 }
 
