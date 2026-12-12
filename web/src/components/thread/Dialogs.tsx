@@ -1,6 +1,13 @@
 /** 线程内的模态对话框：会话树、fork、更换 orb（`SwapOrbDialog`）、报告、子 agent、btw、goal、标签、改名、附件（含公开发布）、分享、计划提案、调试、setup 日志。模型选择器锚在输入坞模型按钮上（`ThreadModelPicker`）。 */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useShareOverview } from "../../api/share-queries";
@@ -18,7 +25,6 @@ import {
 } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
-import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import type { ReportKind } from "../../lib/slash";
 import type {
 	OmpCommand,
@@ -91,6 +97,7 @@ import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
 import { SetupLogDialog } from "./EnvBanner";
 import { JobDialog } from "./JobDialog";
+import { PlanTierPicker } from "./PlanTierPicker";
 import { JOBS_POLL_MS, JobsReport, jobsRunning } from "./reports/JobsReport";
 import {
 	ConfirmStrip,
@@ -645,7 +652,7 @@ export function openSubagent(row: SubagentNode["row"]) {
 		);
 }
 
-/** 对话框里的上级 / 下级入口：状态头像 + agent 名 + 标签，点开即换成它的对话框。 */
+/** 对话框页头的上级 / 下级入口：状态头像 + agent 名 + 标签，点开即换成它的对话框。 */
 function SubagentLink({ node }: { node: SubagentNode }) {
 	const { t } = useTranslation();
 	const { row } = node;
@@ -655,15 +662,15 @@ function SubagentLink({ node }: { node: SubagentNode }) {
 		<button
 			type="button"
 			onClick={() => openSubagent(row)}
-			className="inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-sm bg-inset pr-2 pl-0.5 text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
+			className="inline-flex h-6 min-w-0 max-w-64 shrink-0 items-center gap-1.5 rounded-full bg-inset pr-2.5 pl-0.5 text-muted text-xs ring-1 ring-border/60 transition-colors duration-150 hover:bg-hover hover:text-fg"
 		>
 			<AgentAvatar
 				agent={row.agent}
 				state={state}
-				size={14}
+				size={18}
 				title={agentStateLabel(t, state, row.archiveReason) ?? name}
 			/>
-			<span className="shrink-0 font-medium">{name}</span>
+			<span className="shrink-0 font-medium text-fg">{name}</span>
 			{row.description && (
 				<span className="min-w-0 truncate text-faint">{row.description}</span>
 			)}
@@ -752,12 +759,15 @@ export function SubagentDialog({
 			labelEntry: () => undefined,
 		};
 	}, [messages, threadId]);
-	const act = async (frame: OmpCommand) => {
+	/** 发一条控制命令；失败时错误显示在页脚，返回是否成功（引导成功才清空输入）。 */
+	const act = async (frame: OmpCommand): Promise<boolean> => {
 		setError(null);
 		try {
 			await realtime.cmd(threadId, frame);
+			return true;
 		} catch (e) {
 			setError(e);
+			return false;
 		}
 	};
 	const agent = sub?.agent ?? saved?.agent;
@@ -772,155 +782,210 @@ export function SubagentDialog({
 			: "unknown";
 	const modelRole = self?.row.progress?.modelRole;
 	const model = self?.row.progress?.resolvedModel;
+	const visible = useMemo(
+		() =>
+			messages.filter(
+				(m) =>
+					m.role !== "toolResult" &&
+					!(
+						(m.role === "custom" || m.role === "hookMessage") &&
+						m.display === false
+					),
+			),
+		[messages],
+	);
+	const sendSteer = () => {
+		const message = steer.trim();
+		if (!controllable || !message) return;
+		void act({ type: "steer_subagent", subagentId: id, message }).then(
+			(ok) => ok && setSteer(""),
+		);
+	};
+	const dot = (
+		<span aria-hidden className="text-ghost">
+			·
+		</span>
+	);
 	return (
 		<Dialog
 			open
 			wide
+			divided
 			onClose={onClose}
 			title={`${agent ?? t("subagent.title")} · ${description ?? id}`}
-			footer={
-				<>
-					<Button
-						size="sm"
-						disabled={!controllable}
-						onClick={() =>
-							void act({ type: "cancel_subagent", subagentId: id })
-						}
-					>
-						{t("subagent.cancel")}
-					</Button>
-					<Button
-						size="sm"
-						variant="danger"
-						disabled={!controllable}
-						onClick={() => void act({ type: "abort_subagent", agentId: id })}
-					>
-						{t("subagent.abort")}
-					</Button>
-					<Button
-						size="sm"
-						disabled={!controllable}
-						onClick={() => void act({ type: "revive_subagent", agentId: id })}
-					>
-						{t("subagent.revive")}
-					</Button>
-				</>
-			}
-		>
-			{(sub || saved) && (
-				<div className="mb-3 flex flex-col gap-1.5">
-					<div className="flex min-w-0 items-center gap-2">
+			header={
+				<header className="flex min-w-0 flex-col gap-3">
+					<div className="flex min-w-0 items-start gap-3">
 						<AgentAvatar
 							agent={agent ?? ""}
 							state={state}
-							size={24}
+							size={36}
 							title={
 								agentStateLabel(t, state, archiveReason) ??
 								agent ??
 								t("subagent.title")
 							}
 						/>
-						{agent && <Badge>{agent}</Badge>}
-						<span
-							className="min-w-0 truncate font-mono text-fg text-xs"
-							title={id}
-						>
-							{id.slice(id.lastIndexOf(".") + 1)}
-						</span>
-						{(modelRole || model) && (
-							<span className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 text-faint text-xs">
+						<div className="min-w-0 flex-1">
+							<h2 className="line-clamp-2 text-pretty break-words font-semibold text-[17px] text-fg leading-6 tracking-tight">
+								{description ?? agent ?? t("subagent.title")}
+							</h2>
+							<div
+								data-testid="subagent-meta"
+								className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-faint text-xs"
+							>
+								{agent && <Badge>{agent}</Badge>}
+								<span
+									className="min-w-0 truncate font-mono text-muted"
+									title={id}
+								>
+									{id.slice(id.lastIndexOf(".") + 1)}
+								</span>
 								{modelRole && (
-									<span title={t("subagent.modelRole")}>{modelRole}</span>
+									<>
+										{dot}
+										<span title={t("subagent.modelRole")}>{modelRole}</span>
+									</>
 								)}
 								{model && (
-									<span
-										className="inline-flex min-w-0 items-center gap-1"
-										title={t("subagent.model", { model })}
-									>
-										<ModelLogo model={model} size={12} />
-										<span className="truncate">
-											{shortModelName(
-												model.split("/").pop() ?? model,
-												modelBrand(model),
-											)}
+									<>
+										{dot}
+										<span
+											className="inline-flex min-w-0 items-center gap-1"
+											title={t("subagent.model", { model })}
+										>
+											<ModelLogo model={model} size={12} />
+											<span className="truncate">
+												{shortModelName(
+													model.split("/").pop() ?? model,
+													modelBrand(model),
+												)}
+											</span>
 										</span>
-									</span>
+									</>
 								)}
-							</span>
-						)}
+							</div>
+						</div>
 					</div>
-					{description && (
-						<p className="m-0 text-muted text-sm">{description}</p>
+					{/* 派发层级：宽屏与标题左缘对齐（头像 36px + 间距 12px） */}
+					{(parent || children.length > 0) && (
+						<nav
+							aria-label={t("subagent.hierarchy")}
+							className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:pl-12"
+						>
+							{parent && (
+								<>
+									<span className="text-faint text-xs">
+										{t("subagent.parent")}
+									</span>
+									<div className="flex min-w-0">
+										<SubagentLink node={parent} />
+									</div>
+								</>
+							)}
+							{children.length > 0 && (
+								<>
+									<span className="self-start text-faint text-xs leading-6">
+										{t("subagent.children", { n: children.length })}
+									</span>
+									<div className="flex min-w-0 flex-wrap gap-1.5">
+										{children.map((c) => (
+											<SubagentLink key={c.row.key} node={c} />
+										))}
+									</div>
+								</>
+							)}
+						</nav>
 					)}
+				</header>
+			}
+			footer={
+				<div className="flex w-full flex-col gap-2">
+					<ErrorText error={error} />
+					<div className="flex w-full flex-wrap items-center gap-2">
+						<form
+							className="flex min-w-0 flex-1 basis-64 items-center gap-2"
+							onSubmit={(e) => {
+								e.preventDefault();
+								sendSteer();
+							}}
+						>
+							<TextInput
+								className="min-w-0 flex-1"
+								placeholder={t("subagent.steer")}
+								value={steer}
+								disabled={!controllable}
+								onChange={(e) => setSteer(e.target.value)}
+							/>
+							<Button
+								type="submit"
+								variant="accent"
+								icon="send"
+								aria-label={t("common.send")}
+								title={t("common.send")}
+								className="w-8 shrink-0 px-0"
+								disabled={!controllable || !steer.trim()}
+							/>
+						</form>
+						<span aria-hidden className="h-5 w-px bg-border max-sm:hidden" />
+						<div className="flex shrink-0 items-center gap-1 max-sm:w-full max-sm:justify-end">
+							<Button
+								variant="ghost"
+								icon="xCircle"
+								disabled={!controllable}
+								onClick={() =>
+									void act({ type: "cancel_subagent", subagentId: id })
+								}
+							>
+								{t("subagent.cancel")}
+							</Button>
+							<Button
+								variant="ghost"
+								icon="restart"
+								disabled={!controllable}
+								onClick={() =>
+									void act({ type: "revive_subagent", agentId: id })
+								}
+							>
+								{t("subagent.revive")}
+							</Button>
+							<Button
+								variant="danger"
+								icon="stop"
+								disabled={!controllable}
+								onClick={() =>
+									void act({ type: "abort_subagent", agentId: id })
+								}
+							>
+								{t("subagent.abort")}
+							</Button>
+						</div>
+					</div>
 				</div>
-			)}
-			{(parent || children.length > 0) && (
-				<nav
-					aria-label={t("subagent.hierarchy")}
-					className="mb-3 flex flex-col gap-1.5"
-				>
-					{parent && (
-						<div className="flex min-w-0 items-center gap-2">
-							<span className="shrink-0 text-faint text-xs">
-								{t("subagent.parent")}
-							</span>
-							<SubagentLink node={parent} />
-						</div>
-					)}
-					{children.length > 0 && (
-						<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-							<span className="shrink-0 text-faint text-xs">
-								{t("subagent.children", { n: children.length })}
-							</span>
-							{children.map((c) => (
-								<SubagentLink key={c.row.key} node={c} />
-							))}
-						</div>
-					)}
-				</nav>
-			)}
-			<ErrorText error={error ?? msgs.error} />
-			{msgs.isLoading && <Spinner />}
+			}
+		>
+			<ErrorText error={msgs.error} />
 			<TranscriptContext.Provider value={ctx}>
-				{/* inline-size 容器：助手正文表格的伸出宽度（.md-wide 的 100cqw）以这里为界，不按视口算 */}
-				<div className="@container flex flex-col gap-2">
-					{messages
-						.filter(
-							(m) =>
-								m.role !== "toolResult" &&
-								!(
-									(m.role === "custom" || m.role === "hookMessage") &&
-									m.display === false
-								),
-						)
-						.map((m, i) => (
+				{visible.length > 0 ? (
+					// inline-size 容器：助手正文表格的伸出宽度（.md-wide 的 100cqw）以这里为界，不按视口算
+					<div className="@container flex flex-col gap-2">
+						{visible.map((m, i) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: 子 agent 消息无稳定 id
 							<MessageView key={i} message={m} live={false} />
 						))}
-				</div>
+					</div>
+				) : msgs.isLoading ? (
+					<div className="flex justify-center py-12">
+						<Spinner />
+					</div>
+				) : (
+					!msgs.error && (
+						<EmptyState icon="message" title={t("subagent.empty")}>
+							{controllable ? t("subagent.emptyLive") : undefined}
+						</EmptyState>
+					)
+				)}
 			</TranscriptContext.Provider>
-			<form
-				className="mt-3 flex gap-2"
-				onSubmit={(e) => {
-					e.preventDefault();
-					if (!controllable || !steer.trim()) return;
-					void act({
-						type: "steer_subagent",
-						subagentId: id,
-						message: steer.trim(),
-					}).then(() => setSteer(""));
-				}}
-			>
-				<TextInput
-					placeholder={t("subagent.steer")}
-					value={steer}
-					disabled={!controllable}
-					onChange={(e) => setSteer(e.target.value)}
-				/>
-				<Button type="submit" disabled={!controllable || !steer.trim()}>
-					{t("common.send")}
-				</Button>
-			</form>
 		</Dialog>
 	);
 }
@@ -1713,7 +1778,16 @@ function DebugDialog({
 // ---------------------------------------------------------------- 计划提案
 
 type PlanChoice = "execute" | "compact" | "keep_context" | "save" | "refine";
+/** 三种执行方式（批准即派发）；仅保存与提修改意见是另外两条路，不在这组单选里。 */
+type PlanMode = "execute" | "compact" | "keep_context";
+const PLAN_MODES: readonly PlanMode[] = ["execute", "compact", "keep_context"];
+/** 页脚的三种状态：选执行方式（默认）、写修改意见、填保存路径。 */
+type PlanStep = "decide" | "refine" | "save";
 
+/**
+ * 计划提案：页头是计划标题与计划文件路径，正文是计划本身，页脚是审批台——先选执行方式（新会话 / 压缩 / 保留上下文，
+ * 各带一句区别说明）与执行档位，再一键执行；「提修改意见」「仅保存」切换到各自的输入步骤，可返回。
+ */
 export function PlanProposalDialog({
 	threadId,
 	proposal,
@@ -1722,7 +1796,11 @@ export function PlanProposalDialog({
 	proposal: RpcPlanProposalFrame;
 }) {
 	const { t } = useTranslation();
-	const [choice, setChoice] = useState<PlanChoice | null>(null);
+	const modeName = useId();
+	const [step, setStep] = useState<PlanStep>("decide");
+	// 从修改意见 / 保存步骤返回时，焦点回到选中的执行方式（触发的「返回」钮随步骤卸载，不接住焦点就掉到 body）
+	const [returned, setReturned] = useState(false);
+	const [mode, setMode] = useState<PlanMode>("execute");
 	const [feedback, setFeedback] = useState("");
 	// 相对路径由 Core 按会话工作目录解析（同 omp TUI），默认文件名即可直接保存
 	const [savePath, setSavePath] = useState(proposal.suggestedFileName);
@@ -1737,13 +1815,6 @@ export function PlanProposalDialog({
 	const reviewNonce = useUi((s) => s.planReviewNonce);
 	const [hiddenAt, setHiddenAt] = useState<number | null>(null);
 	const hidden = hiddenAt === reviewNonce;
-	const options: PlanChoice[] = [
-		"execute",
-		"compact",
-		"keep_context",
-		"save",
-		"refine",
-	];
 	const submit = async (c: PlanChoice) => {
 		setBusy(true);
 		setError(null);
@@ -1776,6 +1847,11 @@ export function PlanProposalDialog({
 			setBusy(false);
 		}
 	};
+	const goto = (s: PlanStep) => {
+		setError(null);
+		setReturned(s === "decide");
+		setStep(s);
+	};
 	if (hidden) {
 		// 输入坞玻璃托盘里的一节：透明、无边框、无外边距
 		return (
@@ -1796,91 +1872,225 @@ export function PlanProposalDialog({
 			</div>
 		);
 	}
+	const back = (
+		<Button
+			variant="ghost"
+			icon="back"
+			className="-ml-2.5"
+			disabled={busy}
+			onClick={() => goto("decide")}
+		>
+			{t("common.back")}
+		</Button>
+	);
+	let footer: ReactNode;
+	if (step === "refine")
+		footer = (
+			<form
+				className="flex w-full flex-col gap-3"
+				onSubmit={(e) => {
+					e.preventDefault();
+					if (!busy && feedback.trim()) void submit("refine");
+				}}
+			>
+				<Field label={t("plan.feedbackLabel")}>
+					<TextArea
+						rows={4}
+						mono={false}
+						autoFocus
+						placeholder={t("plan.feedback")}
+						value={feedback}
+						onChange={(e) => setFeedback(e.target.value)}
+						onKeyDown={(e) => {
+							// ⌘/Ctrl + Enter 发送；单独 Enter 照常换行
+							if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+								e.preventDefault();
+								e.currentTarget.form?.requestSubmit();
+							}
+						}}
+					/>
+				</Field>
+				<ErrorText error={error} />
+				<div className="flex items-center gap-2">
+					{back}
+					<Button
+						type="submit"
+						variant="accent"
+						icon="paperPlane"
+						className="ml-auto"
+						disabled={busy || !feedback.trim()}
+					>
+						{t("plan.sendFeedback")}
+					</Button>
+				</div>
+			</form>
+		);
+	else if (step === "save")
+		footer = (
+			<form
+				className="flex w-full flex-col gap-3"
+				onSubmit={(e) => {
+					e.preventDefault();
+					if (!busy && savePath.trim()) void submit("save");
+				}}
+			>
+				<Field label={t("plan.savePath")} hint={t("plan.saveHint")}>
+					<TextInput
+						autoFocus
+						className="font-mono"
+						spellCheck={false}
+						value={savePath}
+						onChange={(e) => setSavePath(e.target.value)}
+					/>
+				</Field>
+				<ErrorText error={error} />
+				<div className="flex items-center gap-2">
+					{back}
+					<Button
+						type="submit"
+						variant="accent"
+						icon="download"
+						className="ml-auto"
+						disabled={busy || !savePath.trim()}
+					>
+						{t("plan.option.save")}
+					</Button>
+				</div>
+			</form>
+		);
+	else
+		footer = (
+			<div className="flex w-full flex-col gap-3">
+				<fieldset className="m-0 min-w-0 border-0 p-0">
+					<legend className="mb-2 p-0 text-faint text-xs">
+						{t("plan.mode.label")}
+					</legend>
+					<div className="grid gap-2 sm:grid-cols-3">
+						{PLAN_MODES.map((m) => (
+							// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
+							<label
+								key={m}
+								className="flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg border border-border px-3 py-2 transition-[background-color,border-color] duration-150 hover:bg-raised has-checked:border-border-strong has-checked:bg-raised has-disabled:cursor-default sm:py-2.5"
+							>
+								<Radio
+									name={modeName}
+									value={m}
+									className="mt-0.5"
+									checked={mode === m}
+									autoFocus={returned && mode === m}
+									disabled={busy}
+									onChange={() => setMode(m)}
+								/>
+								{/* 窄屏一行：名称 + 截断的说明；宽屏名称与说明上下两行 */}
+								<span className="flex min-w-0 flex-1 items-baseline gap-2 sm:flex-col sm:items-start sm:gap-0.5">
+									<span className="shrink-0 font-medium text-fg text-sm">
+										{t(`plan.mode.${m}.title`)}
+									</span>
+									<span className="min-w-0 truncate text-muted text-xs sm:whitespace-normal sm:leading-snug">
+										{t(`plan.mode.${m}.hint`)}
+									</span>
+								</span>
+							</label>
+						))}
+					</div>
+				</fieldset>
+				<ErrorText error={error} />
+				<div className="flex flex-wrap items-center gap-2">
+					<Button
+						variant="ghost"
+						icon="edit"
+						className="-ml-2.5"
+						disabled={busy}
+						onClick={() => goto("refine")}
+					>
+						{t("plan.option.refine")}
+					</Button>
+					<Button
+						variant="ghost"
+						icon="download"
+						disabled={busy}
+						onClick={() => goto("save")}
+					>
+						{t("plan.option.save")}
+					</Button>
+					{/* 执行档位与执行钮成一组：「交给谁」紧挨「执行」；窄屏这组独占一行，胶囊在左、执行钮撑满余下 */}
+					<div className="ml-auto flex min-w-0 items-center gap-2 max-sm:w-full">
+						{tiers && (
+							<>
+								<span className="shrink-0 text-faint text-xs max-sm:hidden">
+									{t("plan.continueWith")}
+								</span>
+								<PlanTierPicker
+									threadId={threadId}
+									tiers={tiers}
+									value={tier}
+									onChange={setTier}
+									disabled={busy}
+								/>
+							</>
+						)}
+						<Button
+							variant="accent"
+							className="shrink-0 max-sm:flex-1"
+							disabled={busy}
+							onClick={() => void submit(mode)}
+						>
+							{busy ? (
+								<Spinner size={13} />
+							) : (
+								<Icon name="play" size={14} weight="fill" aria-hidden />
+							)}
+							{t(`plan.option.${mode}`)}
+						</Button>
+					</div>
+				</div>
+			</div>
+		);
 	return (
 		<Dialog
 			open
 			wide
+			divided
 			onClose={() => setHiddenAt(uiStore.getState().planReviewNonce)}
 			title={t("plan.title", { title: proposal.title })}
-			footer={
-				<div className="flex w-full flex-col gap-2">
-					{choice === "refine" && (
-						<TextArea
-							rows={3}
-							autoFocus
-							placeholder={t("plan.feedback")}
-							value={feedback}
-							onChange={(e) => setFeedback(e.target.value)}
-						/>
-					)}
-					{choice === "save" && (
-						<>
-							<TextInput
-								value={savePath}
-								onChange={(e) => setSavePath(e.target.value)}
-							/>
-							<p className="text-faint text-xs">{t("plan.saveHint")}</p>
-						</>
-					)}
-					{tiers && choice !== "save" && choice !== "refine" && (
-						<div className="flex min-w-0 items-center gap-2 text-sm">
-							<span className="shrink-0 text-faint">
-								{t("plan.continueWith")}
+			header={
+				<div className="flex min-w-0 items-start gap-3">
+					<span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-accent-soft text-accent-ink">
+						<Icon name="list" size={18} weight="bold" aria-hidden />
+					</span>
+					<div className="min-w-0 flex-1">
+						<h2
+							className="line-clamp-2 text-pretty break-words font-semibold text-[17px] text-fg leading-6 tracking-tight"
+							title={proposal.title}
+						>
+							{proposal.title}
+						</h2>
+						<div className="flex min-w-0 items-center gap-1.5 text-faint text-xs">
+							<span className="shrink-0">{t("plan.kind")}</span>
+							<span aria-hidden className="text-ghost">
+								·
 							</span>
-							<Select
-								size="sm"
-								className="w-64 max-w-full"
-								aria-label={t("plan.continueWith")}
-								value={tier}
-								onChange={setTier}
-								options={tiers.map((x) => ({
-									value: x.role,
-									label: `${
-										Object.hasOwn(BUILTIN_ROLE_NAMES, x.role)
-											? t(`roles.names.${x.role as BuiltinRole}`)
-											: x.role
-									} · ${shortModelName(x.name, modelBrand(x.model, x.provider))}`,
-								}))}
+							<span
+								className="min-w-0 truncate font-mono"
+								title={proposal.planFilePath}
+							>
+								{proposal.planFilePath}
+							</span>
+							<CopyButton
+								text={proposal.planFilePath}
+								ariaLabel={t("plan.copyPath")}
 							/>
 						</div>
-					)}
-					<ErrorText error={error} />
-					{/* 手机上五个按钮一行放不下：主操作「执行」独占一行，其余两两成列，不留单个孤零零的折行按钮 */}
-					<div className="flex flex-wrap justify-end gap-2 max-sm:grid max-sm:grid-cols-2">
-						{options.map((o) => (
-							<Button
-								key={o}
-								className={o === "execute" ? "max-sm:col-span-2" : undefined}
-								variant={o === "execute" ? "accent" : "secondary"}
-								disabled={
-									busy || (choice === o && o === "refine" && !feedback.trim())
-								}
-								onClick={() => {
-									if ((o === "refine" || o === "save") && choice !== o) {
-										setChoice(o);
-										return;
-									}
-									void submit(o);
-								}}
-							>
-								{t(`plan.option.${o}`)}
-							</Button>
-						))}
 					</div>
 				</div>
 			}
+			footer={footer}
 		>
 			{/* 打开时 Dialog 把焦点给正文第一个可聚焦元素：给可滚动的计划正文本身，方向键即可滚动。
 			    计划是 agent 推来的、焦点是程序移入的，此处不画焦点环（否则关闭钮 / 代码块复制钮会顶着粗环出现）；
 			    Tab 之后的按钮仍有全局 :focus-visible 环 */}
 			{/* biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动区域需要能用键盘聚焦以便方向键滚动 */}
 			<div tabIndex={0} className="outline-none">
-				<div className="mb-3 flex min-w-0 items-center gap-1.5 font-mono text-faint text-xs">
-					<Icon name="fileText" size={13} aria-hidden className="shrink-0" />
-					<span className="min-w-0 truncate" title={proposal.planFilePath}>
-						{proposal.planFilePath}
-					</span>
-				</div>
 				<Markdown text={proposal.planContent} />
 			</div>
 		</Dialog>

@@ -190,7 +190,7 @@ describe("SubagentDialog", () => {
 		);
 	});
 
-	it("第一行：状态头像、类型 badge、等宽短名，右侧是所用 role 与模型短名；第二行是 description", () => {
+	it("页头：状态头像、标题是 description；元信息行是类型 badge、等宽短名、所用 role 与模型短名", () => {
 		setup({
 			agentStatus: "ready",
 			entries: ENTRIES,
@@ -207,19 +207,23 @@ describe("SubagentDialog", () => {
 		});
 		const avatar = headerAvatar();
 		expect(avatar).toHaveAttribute("data-state", "running");
-		const first = avatar.parentElement as HTMLElement;
-		expect(within(first).getByText("scout")).toBeInTheDocument();
-		const short = within(first).getByText("0-Scout");
+		const header = screen.getByRole("dialog").querySelector("header");
+		if (!header) throw new Error("对话框里没有页头");
+		expect(
+			within(header).getByRole("heading", { name: TITLE }),
+		).toBeInTheDocument();
+		const meta = within(header).getByTestId("subagent-meta");
+		expect(within(meta).getByText("scout")).toBeInTheDocument();
+		const short = within(meta).getByText("0-Scout");
 		expect(short).toHaveClass("font-mono");
-		expect(within(first).getByText("smol")).toBeInTheDocument();
+		expect(within(meta).getByText("smol")).toBeInTheDocument();
 		const model = "anthropic/claude-sonnet-4-5";
 		expect(
-			within(first).getByTitle(i18n.t("subagent.model", { model })),
+			within(meta).getByTitle(i18n.t("subagent.model", { model })),
 		).toHaveTextContent(shortModelName("claude-sonnet-4-5", modelBrand(model)));
 		// 状态由头像表示，不再有状态徽标与说明条
 		expect(screen.queryByText("running")).toBeNull();
 		expect(screen.queryByRole("status")).toBeNull();
-		expect(first.nextElementSibling).toHaveTextContent(TITLE);
 	});
 
 	it("嵌套子 agent 的短名是 id 的最后一段，完整 id 进悬停提示", () => {
@@ -232,9 +236,9 @@ describe("SubagentDialog", () => {
 			undefined,
 			"FixTest1.Leaf2",
 		);
-		const first = headerAvatar().parentElement as HTMLElement;
-		expect(within(first).getByText("task")).toBeInTheDocument();
-		expect(within(first).getByText("Leaf2")).toHaveAttribute(
+		const meta = screen.getByTestId("subagent-meta");
+		expect(within(meta).getByText("task")).toBeInTheDocument();
+		expect(within(meta).getByText("Leaf2")).toHaveAttribute(
 			"title",
 			"FixTest1.Leaf2",
 		);
