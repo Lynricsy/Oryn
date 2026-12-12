@@ -227,22 +227,31 @@ func TestForgetOrbFinishesCleanupBeforeReturning(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, `{"turns":[{"match":"SLOW","times":1,"steps":[{"text":"partial\n"},{"waitCancel":true}]}]}`)
 	msgs := []msg{sysMsg(), userMsg("SLOW")}
-	first := e.chatAsync("orb-1", "c1", chatReq(msgs...))
-	var s *session
-	eventually(t, func() bool { s = e.sessionOf("orb-1", "c1"); return s != nil && turnOf(s) != nil }, "回合应在进行")
+	// 等到首段正文，确认 fakeagy 已经接下唯一一次 SLOW，正在等取消。
+	first := e.post(t.Context(), "orb-1", "c1", chatReq(msgs...))
+	defer first.Body.Close()
+	s := e.onlySession()
+	require.NotNil(t, turnOf(s), "回合应在进行")
+	news := len(e.frames("session/new"))
 	queued := e.chatAsync("orb-1", "c1", chatReq(msgs...))
 	eventually(t, func() bool { return s.waiters.Load() == 1 }, "同键请求应在排队")
-	e.svc.ForgetOrb("orb-1")
-	g := e.eng()
-	require.Zero(t, g.liveSessions(), "返回时 worker 已关、名额已还")
-	ents, _ := os.ReadDir(g.ledgerDir)
-	require.Empty(t, ents)
-	<-first
-	news := len(e.frames("session/new"))
+	// 旧会话退场就会唤醒排队者，早于 ForgetOrb 扫完盘上账本。先在出列后的准入复核处
+	// 挡住它，否则这里可能数到新 worker，或读到它刚写的新账本。
+	func() {
+		e.svc.mu.Lock()
+		defer e.svc.mu.Unlock()
+		e.svc.ForgetOrb("orb-1")
+		g := e.eng()
+		require.Zero(t, g.liveSessions(), "返回时 worker 已关、名额已还")
+		ents, err := os.ReadDir(g.ledgerDir)
+		require.NoError(t, err)
+		require.Empty(t, ents)
+	}()
+	require.Equal(t, "partial\n", parseResponse(t, first).content)
 	r := <-queued
 	require.Equal(t, http.StatusOK, r.status)
 	require.Empty(t, e.frames("session/resume"), "同键的请求只能在旧对象退场后拿到新对象，从头重放")
-	require.GreaterOrEqual(t, len(e.frames("session/new")), news)
+	require.Len(t, e.frames("session/new"), news+1)
 	require.NotSame(t, s, e.sessionOf("orb-1", "c1"))
 }
 
