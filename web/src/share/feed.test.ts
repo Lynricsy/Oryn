@@ -95,6 +95,32 @@ afterEach(() => {
 });
 
 describe("ShareFeed 快照", () => {
+	it("停止快照加载会取消在途分页，重新启动不受旧请求影响", async () => {
+		let started: AbortSignal | undefined;
+		let calls = 0;
+		vi.stubGlobal("fetch", (_req: Request, init: RequestInit) => {
+			if (++calls === 1 && init.signal) {
+				const signal = init.signal;
+				started = signal;
+				return new Promise<Response>((_, reject) => {
+					signal.addEventListener("abort", () => reject(signal.reason));
+				});
+			}
+			return Promise.resolve(
+				Response.json({ entries: [entry(3)], hasMore: false, lastSeq: 3 }),
+			);
+		});
+		const feed = new ShareFeed(SLUG, SNAPSHOT, vi.fn());
+		feed.start();
+		await vi.waitFor(() => expect(started).toBeDefined());
+		feed.stop();
+		expect(started?.aborted).toBe(true);
+		feed.start();
+		await vi.waitFor(() => expect(store().lastSeq).toBe(3));
+		feed.stop();
+		expect(calls).toBe(2);
+	});
+
 	it("按 after 翻页直到 hasMore=false，首页与合成快照一起落地", async () => {
 		const urls: string[] = [];
 		vi.stubGlobal(

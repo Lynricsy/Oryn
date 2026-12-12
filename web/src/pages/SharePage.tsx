@@ -435,11 +435,19 @@ function ShareView({
 			agentNames: agentList,
 		};
 	}, [entries]);
-	const unknown = referenced
-		.filter((id) => !share.attachments.some((a) => a.id === id))
-		.join(",");
-	const pending = referenced.some(
-		(id) => !share.attachments.find((a) => a.id === id)?.url,
+	// 附件表只随元数据变更，流式增量无需重扫整份引用和附件列表。
+	const urls = useMemo(() => {
+		const byId = new Map<string, string | undefined>();
+		for (const a of share.attachments)
+			if (!byId.has(a.id)) byId.set(a.id, a.url);
+		return byId;
+	}, [share.attachments]);
+	const { unknown, pending } = useMemo(
+		() => ({
+			unknown: referenced.filter((id) => !urls.has(id)).join(","),
+			pending: referenced.some((id) => !urls.get(id)),
+		}),
+		[referenced, urls],
 	);
 	useQuery({
 		...shareQuery(slug),
@@ -580,10 +588,21 @@ function ShareView({
 		() => ({
 			blob: (sha) =>
 				`/api/v1/public/shares/${slug}/blobs/${encodeURIComponent(sha)}`,
-			attachment: (id) =>
-				share.attachments.find((a) => a.id === id)?.url ?? null,
+			attachment: (id) => urls.get(id) ?? null,
 		}),
-		[slug, share.attachments],
+		[slug, urls],
+	);
+	const footer = useMemo(
+		() => (
+			<>
+				{live && <WorkingFooter threadId={key} />}
+				<p className="flex items-center justify-center gap-1.5 pt-6 pb-4 text-2xs text-faint">
+					<BrandMark size={12} />
+					{t("share.page.footer")}
+				</p>
+			</>
+		),
+		[key, live, t],
 	);
 
 	return (
@@ -601,15 +620,7 @@ function ShareView({
 									items={model.items}
 									insetTop={HEADER_VEIL}
 									startAtTop={!live}
-									footer={
-										<>
-											{live && <WorkingFooter threadId={key} />}
-											<p className="flex items-center justify-center gap-1.5 pt-6 pb-4 text-2xs text-faint">
-												<BrandMark size={12} />
-												{t("share.page.footer")}
-											</p>
-										</>
-									}
+									footer={footer}
 								/>
 							) : (
 								<div className="flex flex-1 items-center justify-center text-muted">
