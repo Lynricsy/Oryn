@@ -1387,7 +1387,7 @@
 			"rollback": "换完后旧 orb 保留一段时间供回滚；回滚会丢掉换之后在新 orb 上的全部改动。"
 		},
 		"lostTitle": "换到其它 provider 会丢的东西",
-		"lostHint": "只搬工作区备份里的内容：仓库的整个 .git 与未被忽略的文件、各线程的会话、~/orb-backup/。",
+		"lostHint": "只搬工作区备份里的内容：仓库的整个 .git 与未被忽略的文件、~/workspace/linked/ 下的关联仓库（规则相同）、各线程的会话、~/orb-backup/。",
 		"lost": {
 			"ignored": "被 .gitignore 忽略的文件（依赖目录、构建产物），由新 orb 的 setup 或项目快照重新提供。",
 			"home": "~/workspace 之外的家目录文件（~/orb-backup/ 除外）。",

@@ -1387,7 +1387,7 @@
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
 		"lostTitle": "What doesn't move to another provider",
-		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, each thread's session, and ~/orb-backup/.",
+		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, the linked repositories under ~/workspace/linked/ (same rule), each thread's session, and ~/orb-backup/.",
 		"lost": {
 			"ignored": "Files ignored by .gitignore (dependency folders, build output); the new orb's setup or project snapshot provides them again.",
 			"home": "Home-directory files outside ~/workspace (except ~/orb-backup/).",
