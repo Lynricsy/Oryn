@@ -17,6 +17,8 @@ import {
 	activeBranch,
 	buildTranscript,
 	buildTranscriptHistory,
+	snapshotBranch,
+	snapshotTrail,
 	type TranscriptItem,
 } from "./transcript";
 
@@ -403,6 +405,38 @@ describe("mode_change 带上前一条模式", () => {
 describe("activeBranch 的叶子", () => {
 	const ids = (files: Entry[][]) => files.map((f) => f.map((e) => e.entryId));
 
+	it("同一数组原位改写分叉、断链或叶子指针后，重新取实际路径", () => {
+		const root = entry("a", "message", user("原问题"));
+		const fork = entry("a", "message", user("新问题"));
+		const leaf = entry("a", "message", reply("答"), root.entryId);
+		const entries = [root, fork, leaf];
+		expect(activeBranch(entries, leaf.entryId)).toEqual([[root, leaf]]);
+		entries[1] = { ...fork, parentId: "missing" };
+		leaf.parentId = fork.entryId;
+		expect(activeBranch(entries, leaf.entryId)).toEqual([[entries[1], leaf]]);
+		const usage = entry("a", "model_usage", { activeLeafId: root.entryId });
+		entries.push(usage, { ...root, entryId: "__title__" });
+		expect(activeBranch(entries, undefined)).toEqual([[root]]);
+		usage.payload.activeLeafId = "missing";
+		expect(activeBranch(entries, undefined)).toEqual([[]]);
+	});
+
+	it("按文件独立回溯，重复 id 取末条，环只走一圈，合成条目不参与", () => {
+		const old = entry("a", "message", user("旧"));
+		const b = { ...old, file: "b" };
+		const child = entry("a", "message", reply("答"), old.entryId);
+		const latest = { ...old, parentId: child.entryId };
+		const entries = [
+			old,
+			b,
+			child,
+			latest,
+			{ ...b, file: "sub/c" },
+			{ ...child, entryId: "__session__" },
+		];
+		expect(activeBranch(entries, old.entryId)).toEqual([[child, latest], [b]]);
+	});
+
 	it("空串 = 明确的空分支：当前会话文件为空，更早的文件照常；之后从根分叉的新消息成为新分支，旧分支不再显示", () => {
 		const older = chain("a.jsonl", [["message", user("旧文件")]]);
 		const current = chain("b.jsonl", [
@@ -481,6 +515,59 @@ describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
 		});
 		return { p, c };
 	}
+
+	it("角色和上下文复用历史分支；切叶子或窗口初值后不沿用旧轨迹", () => {
+		const { p: entries, c } = counted(longThread(600));
+		const start = { fallback: true, tracked: true };
+		const history = buildTranscriptHistory({
+			entries,
+			leafEntryId: "h600",
+			startTrail: start,
+			notices: [],
+		});
+		c.n = 0;
+		expect(snapshotBranch(entries, "h600")[0]?.length).toBe(600);
+		expect(snapshotTrail(entries, "h600", start)).toBe(history.trail);
+		expect(c.n).toBe(0);
+		expect(snapshotTrail(entries, "h600", EMPTY_TRAIL)).toBe(EMPTY_TRAIL);
+		expect(snapshotBranch(entries, "h2")[0]?.map((e) => e.entryId)).toEqual([
+			"h1",
+			"h2",
+		]);
+		expect(snapshotBranch(entries, "")).toEqual([[]]);
+	});
+
+	it("内联提示插入后，在途回应仍指向原用户消息", () => {
+		const entries = longThread(5);
+		const history = buildTranscriptHistory({
+			entries,
+			notices: [notice("before", 0), notice("tail", 5)],
+		});
+		expect(history.items[history.reactAt ?? -1]?.key).toBe("e5");
+	});
+
+	it("长历史只读取一次用户正文，同时供回执与回应配对使用", () => {
+		let reads = 0;
+		const entries = longThread(600);
+		const first = entries[0];
+		if (!first) throw new Error("缺少用户消息");
+		first.payload.message = {
+			role: "user",
+			content: [
+				{
+					type: "text",
+					get text() {
+						reads++;
+						return buildViewReceipt("tc1", pick2, "B");
+					},
+				},
+			],
+		};
+		const history = buildTranscriptHistory({ entries, notices: [] });
+		expect(history.viewAnswers.get("tc1")?.get("1")).toEqual(pick2);
+		expect(messages(history.items)[1]?.reacts).toBe(true);
+		expect(reads).toBe(1);
+	});
 
 	const live = (i: number, extra: Partial<LiveMessage> = {}): LiveMessage => ({
 		rowKey: "live-0",

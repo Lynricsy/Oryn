@@ -14,6 +14,7 @@ import {
 } from "../../lib/context-segments";
 import { formatCount, formatTokens } from "../../lib/format";
 import { useThread } from "../../state/stores";
+import { snapshotBranch } from "../../state/transcript";
 import { Badge, type Tone } from "../ui/data";
 
 const PART_COLOR: Record<ContextPartId, string> = {
@@ -50,7 +51,7 @@ export function useContextParts(
 	return useMemo(
 		() =>
 			breakdown && breakdown.usedTokens > 0
-				? contextParts(breakdown, entries.length > 0 ? entries : null, leaf)
+				? contextParts(breakdown, entries, leaf, snapshotBranch)
 				: null,
 		[breakdown, entries, leaf],
 	);
