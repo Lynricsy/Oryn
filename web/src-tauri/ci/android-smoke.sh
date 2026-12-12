@@ -56,10 +56,16 @@ mark() { events | wc -l | tr -d ' '; }
 
 fail() {
   echo "::error::$*"
+  # 模拟器掉线后 adb shell 会立即报 device not found，adb logcat 却会无限期 waiting for device：
+  # 先确认设备仍在线，诊断命令再各自限时，失败要尽快落地而不是耗到 job 超时
+  if ! timeout 10 adb get-state >/dev/null 2>&1; then
+    echo "::error::模拟器已不在线（adb get-state 失败），跳过事件日志与 logcat"
+    exit 1
+  fi
   echo "---- 事件日志"
   events || true
   echo "---- logcat"
-  adb logcat -d | grep -iE 'oryn|FATAL EXCEPTION|panic|chromium' | tail -200 || true
+  { timeout 30 adb logcat -d || true; } | grep -iE 'oryn|FATAL EXCEPTION|panic|chromium' | tail -200 || true
   exit 1
 }
 
