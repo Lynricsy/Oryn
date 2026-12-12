@@ -975,6 +975,14 @@ M8 的桌面只有一个浏览器；M25 让它成为完整的远程桌面：镜�
 |`QuicAllowed`|`false`|不用 QUIC / HTTP/3（UDP 不经代理）|
 |`WebRtcIPHandling`|`disable_non_proxied_udp`|WebRTC 不走非代理的 UDP。策略是静态的，**直连时同样生效**|
 |`MaxConnectionsPerProxy`|`99`|所有连接共用一个「代理」，Chromium 默认每个代理只开 32 条|
+|`AutofillCreditCardEnabled`|`false`|不保存、不自动填充信用卡（填过的卡号不进 Profile）|
+|`TranslateEnabled`|`false`|不弹翻译气泡|
+|`PasswordManagerEnabled` / `AutofillAddressEnabled`|`false`|不弹保存密码、保存地址；Profile 里已存的密码仍可填|
+|`DefaultNotificationsSetting` / `DefaultGeolocationSetting`|`2`|网站请求通知、定位时直接拒绝，不弹授权框|
+|`PromptForDownloadLocation`|`false`|下载直接存默认目录，不弹另存为对话框|
+|`DefaultBrowserSettingEnabled`、`SigninInterceptionEnabled`、`PrivacySandboxPromptEnabled`、`PromotionsEnabled`、`FeedbackSurveysEnabled`、`ShoppingListEnabled`、`EnableMediaRouter`|`false`|不出默认浏览器信息栏、登录拦截、隐私沙盒、推广、调查问卷、购物追踪与投屏入口|
+
+从 `TranslateEnabled` 起的几行只为不让气泡、信息栏、对话框挡住 agent 操作的页面。安全提示保持默认：`--no-sandbox` 的「不受支持的命令行标志」警告条（见 `internal/orbdrt/desktop.go` 的 `browserArgs`）与密码泄露检测都不关。
 
 Linux 上的受管策略按系统目录读取、不分实例：设计预览的 headless Chromium、agent 自己起的发行版 Chromium 也读这份策略、也连转发器（由转发器按来源分流，见下）。
 
