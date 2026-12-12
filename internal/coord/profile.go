@@ -416,7 +416,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	if inSpace {
 		createProps["role"] = str(`Optional agent role (subagent profile, excluding cycle roles) to configure the thread's prompt, tools, and default model. Omit or pass "default" for most tasks.`)
 		createProps["model"] = str("Optional model override as provider/id (use list_models to see available models). Overrides the role's default model; omit to use the role or default.")
-		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto")
+		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
 	}
 	sendDesc := "Send a message to a work thread. You get a report when it settles."
 	sendProps := obj{

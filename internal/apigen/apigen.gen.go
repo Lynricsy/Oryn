@@ -9082,7 +9082,7 @@ type AssistantSettings struct {
 	// SystemPrompt 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效
 	SystemPrompt *string `json:"systemPrompt,omitempty"`
 
-	// ThinkingLevel 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变
+	// ThinkingLevel 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变
 	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
 
 	// WebAccess 联网总开关：关闭时协调宿主的正向代理拒绝一切 CONNECT 与转发（`web_search`、读网页随之失败）
@@ -11854,7 +11854,7 @@ type GitHubTrigger struct {
 	ReviewerBots  []string `json:"reviewerBots,omitempty"`
 	RunCount      int64    `json:"runCount"`
 
-	// Thinking 思考级别（off / low / medium / high / xhigh / max）；省略 = 默认
+	// Thinking 思考级别（off / low / medium / high / xhigh / max / persistent）；省略 = 默认
 	Thinking *string `json:"thinking,omitempty"`
 
 	// UpdatedAt UTC 毫秒时间戳
@@ -18037,7 +18037,7 @@ type RoleIdentityList struct {
 	// ConfigError config.yml 解析失败的原因；出现时 roles 按缺省 cycleOrder 给出
 	ConfigError *string `json:"configError,omitempty"`
 
-	// DefaultThinkingLevel config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / auto）； 没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别
+	// DefaultThinkingLevel config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / persistent / auto）； 没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别
 	DefaultThinkingLevel string `json:"defaultThinkingLevel"`
 
 	// Roles 先是 cycleOrder 里的 role（按其顺序），再是遗留项（按 role 升序）

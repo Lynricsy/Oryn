@@ -20,6 +20,7 @@ func TestPragmaThinkingAliases(t *testing.T) {
 	for alias, want := range map[string]string{
 		"off": "off", "none": "off", "no": "off", "lo": "low", "Low": "low", "med": "medium",
 		"medium": "medium", "hi": "high", "high": "high", "xhi": "xhigh", "xhigh": "xhigh", "max": "max",
+		"pe": "persistent", "pers": "persistent", "Persistent": "persistent",
 	} {
 		got, ok := resolveThinking(alias)
 		assert.True(t, ok, alias)

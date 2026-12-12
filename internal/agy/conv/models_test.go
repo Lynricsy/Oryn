@@ -66,7 +66,7 @@ func TestAgyModelValueAndEffort(t *testing.T) {
 	assert.Equal(t, "gemini-4-hydrogen", AgyModelValue("gemini-4-hydrogen", "low", "low", adv))
 
 	e := []string{"low", "medium", "high"}
-	for req, want := range map[string]string{"": "medium", "high": "high", "minimal": "low", "none": "low", "xhigh": "high", "max": "high", "bogus": "medium"} {
+	for req, want := range map[string]string{"": "medium", "high": "high", "minimal": "low", "none": "low", "xhigh": "high", "max": "high", "persistent": "medium", "bogus": "medium"} {
 		assert.Equal(t, want, MapEffort(req, e, "medium"), req)
 	}
 	assert.Equal(t, "low", MapEffort("", []string{"low", "high"}, "medium"))

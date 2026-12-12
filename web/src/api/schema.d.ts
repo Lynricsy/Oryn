@@ -10538,7 +10538,7 @@ export interface components {
             maintainers?: string[];
             reviewerBots?: string[];
             models?: components["schemas"]["ModelRef"][];
-            /** @description 思考级别（off / low / medium / high / xhigh / max）；省略 = 默认 */
+            /** @description 思考级别（off / low / medium / high / xhigh / max / persistent）；省略 = 默认 */
             thinking?: string;
             implAuth?: boolean;
             commentOnlyReviews?: boolean;
@@ -11477,7 +11477,7 @@ export interface components {
             roles: components["schemas"]["RoleIdentity"][];
             /** @description config.yml 解析失败的原因；出现时 roles 按缺省 cycleOrder 给出 */
             configError?: string;
-            /** @description config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / auto）； 没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别 */
+            /** @description config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / persistent / auto）； 没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别 */
             defaultThinkingLevel: string;
         };
         RoleIdentityInput: {
@@ -12659,7 +12659,7 @@ export interface components {
             computer: components["schemas"]["AssistantComputerSettings"];
             /** @description 全局助手的默认模型；省略 = 跟随服务端默认（coordinator.model → config.yml 的 modelRoles.default）。改动同时切换主线对话，已有其他助手对话不变 */
             model?: components["schemas"]["ModelRef"];
-            /** @description 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变 */
+            /** @description 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变 */
             thinkingLevel?: string;
             /** @description 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效 */
             systemPrompt?: string;

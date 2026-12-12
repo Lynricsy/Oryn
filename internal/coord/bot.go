@@ -163,7 +163,7 @@ func botToolDefs() []apigen.OmpFrame {
 			"avatarImage": str("A data:image/(png|webp|jpeg);base64 URL of at most 128KiB as your avatar (replaces an avatar icon)."),
 		}),
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
-			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "default"),
+			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", "default"),
 		}, "level"),
 		tool(ToolWriteSkill, "Write one of your own skills: instructions you load when its description matches the task (the result gives its skill:// URL; only you see your skills). Writing a skill that exists replaces it (older versions are kept); delete removes it. In automatic turns the owner confirms the change first. "+
 			"A skill learned from a recording or demonstration video MUST be written with source: \"demonstration\"; the owner then always reviews its full text on a confirmation card first, even in their own turn.", obj{
