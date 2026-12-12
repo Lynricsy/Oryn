@@ -34,7 +34,7 @@ export type ThreadKindOf = (
 ) => "work" | "space" | "assistant" | undefined;
 
 /** 去掉 search 与 hash，只留 pathname。 */
-function pathOnly(path: string): string {
+export function pathOnly(path: string): string {
 	const cut = path.search(/[?#]/);
 	return cut < 0 ? path : path.slice(0, cut);
 }
