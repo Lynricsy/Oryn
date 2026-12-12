@@ -85,3 +85,22 @@ func TestCompressMiddleware(t *testing.T) {
 	assert.Equal(t, http.StatusNotModified, rec.Code)
 	assert.Empty(t, rec.Header().Get("Content-Encoding"))
 }
+
+func TestCompressedJSONResponse(t *testing.T) {
+	text := strings.Repeat("中文<>&", 256)
+	h := compressMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		WriteJSON(w, http.StatusCreated, map[string]string{"text": text})
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	gr, err := gzip.NewReader(rec.Body)
+	require.NoError(t, err)
+	got, err := io.ReadAll(gr)
+	require.NoError(t, err)
+	require.NoError(t, gr.Close())
+	assert.Equal(t, `{"text":"`+strings.Repeat(`中文\u003c\u003e\u0026`, 256)+`"}`+"\n", string(got))
+}
