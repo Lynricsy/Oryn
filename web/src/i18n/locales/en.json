@@ -7740,6 +7740,40 @@
 		"fromTodo": "From todo",
 		"detach": "Don't link this todo"
 	},
+	"projectLinks": {
+		"title": "Linked projects",
+		"intro": "New threads in this project can mount a linked project's repository at ~/workspace/linked/<mount name>, so one agent can read and change both and commit and open PRs in each. Links apply to this project only and are not transitive; a project can link at most 8 projects.",
+		"add": "Link a project",
+		"empty": "No linked projects yet.",
+		"project": "Project",
+		"pickProject": "Choose a project",
+		"noCandidates": "No projects to link: a project must be unarchived, have a repository or an Oryn-hosted one, and not be linked already.",
+		"mountName": "Mount name",
+		"mountNameFor": "Mount name for {{name}}",
+		"mountNameHint": "Mounted at ~/workspace/linked/{{name}}",
+		"mountNameRule": "A mount name starts with a lowercase letter or digit, contains only lowercase letters, digits, . _ -, and is at most 40 characters.",
+		"mountedAs": "mount name",
+		"autoMount": "Mount in new threads by default",
+		"autoMountBadge": "Default",
+		"note": "Note",
+		"noteFor": "Note for {{name}}",
+		"notePlaceholder": "A one-line note for the agent",
+		"reverse": "Also link this project from the other one",
+		"linkedBy": "Projects that link this one",
+		"unavailable": "The other project is archived or has no repository",
+		"unavailableShort": "Unavailable",
+		"hosted": "Hosted by Oryn",
+		"limit": "A project can link at most 8 projects.",
+		"manage": "Manage",
+		"deleteLabel": "Remove link to {{name}}",
+		"deleteConfirm": "Remove the link to {{name}}?",
+		"deleteBody": "Threads that already mounted it keep it; the other project's link to this one stays.",
+		"errors": {
+			"mountNameConflict": "This mount name clashes with another link of this project (same name, or the same environment variable name).",
+			"invalid": "Couldn't save: the mount name or note is not valid, or the other project is archived or has no repository.",
+			"linkLimit": "Limit reached: this project or the other one already links 8 projects."
+		}
+	},
 	"projectHome": {
 		"noThreads": "No threads in this project yet.",
 		"shipped": "Shipped",
@@ -7768,6 +7802,7 @@
 			"environment": "Environment",
 			"agent": "Agent",
 			"github": "GitHub",
+			"linked": "Linked projects",
 			"schedules": "Schedules",
 			"ssh": "SSH hosts",
 			"secrets": "Secrets & env vars"

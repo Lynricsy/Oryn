@@ -34,6 +34,7 @@ import { useRealtimeGitHubSync } from "../../api/github-queries";
 import { useRealtimeAssistantIdentitySync } from "../../api/identity-queries";
 import { useIntakeTargetsSync } from "../../api/intake-queries";
 import { useLanguageSync } from "../../api/language-queries";
+import { useRealtimeProjectLinksSync } from "../../api/project-links-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
 import { useMe } from "../../api/queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
@@ -292,6 +293,8 @@ export function AppShell(): ReactNode {
 	useRealtimeRepoSync();
 	// 项目待办同理
 	useRealtimeProjectTodosSync();
+	// 项目关联（M53）同理
+	useRealtimeProjectLinksSync();
 	// Boxes（M23）同理
 	useRealtimeBoxSync();
 	// Bot 身份（M41 / M44）：设置保存或 Bot 用 update_profile 自己改时推送带 botId 的 `assistant.identity.changed`，重连时全部失效

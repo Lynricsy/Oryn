@@ -7740,6 +7740,40 @@
 		"fromTodo": "来自待办",
 		"detach": "不关联这条待办"
 	},
+	"projectLinks": {
+		"title": "关联项目",
+		"intro": "关联后，本项目的新线程可以把对方项目的仓库挂载到 ~/workspace/linked/<挂载名>，同一个 agent 能同时读、改两边，分别提交与开 PR。关联只对本项目生效、不传递，每个项目最多关联 8 个项目。",
+		"add": "添加关联",
+		"empty": "还没有关联项目。",
+		"project": "项目",
+		"pickProject": "选择项目",
+		"noCandidates": "没有可关联的项目：对方需未归档、绑定了仓库或是 Oryn 托管仓库，且尚未关联。",
+		"mountName": "挂载名",
+		"mountNameFor": "「{{name}}」的挂载名",
+		"mountNameHint": "挂载到 ~/workspace/linked/{{name}}",
+		"mountNameRule": "挂载名须以小写字母或数字开头，只含小写字母、数字与 . _ -，最长 40 个字符。",
+		"mountedAs": "挂载名",
+		"autoMount": "新线程缺省挂载",
+		"autoMountBadge": "缺省挂载",
+		"note": "说明",
+		"noteFor": "「{{name}}」的说明",
+		"notePlaceholder": "给 agent 的一句话说明",
+		"reverse": "同时在对方项目里关联本项目",
+		"linkedBy": "关联了本项目的项目",
+		"unavailable": "对方项目已归档或没有仓库",
+		"unavailableShort": "不可用",
+		"hosted": "Oryn 托管仓库",
+		"limit": "每个项目最多关联 8 个项目。",
+		"manage": "管理",
+		"deleteLabel": "删除与「{{name}}」的关联",
+		"deleteConfirm": "删除与「{{name}}」的关联？",
+		"deleteBody": "已经挂载了它的线程不受影响；对方项目里关联本项目的那一条不会一并删除。",
+		"errors": {
+			"mountNameConflict": "挂载名与本项目的另一条关联冲突（挂载名相同，或换算成环境变量名后相同）。",
+			"invalid": "无法保存：挂载名或说明不合规，或对方项目已归档、没有仓库。",
+			"linkLimit": "已达上限：本项目或对方项目已关联 8 个项目。"
+		}
+	},
 	"projectHome": {
 		"noThreads": "这个项目还没有线程。",
 		"shipped": "已交付",
@@ -7768,6 +7802,7 @@
 			"environment": "环境",
 			"agent": "Agent",
 			"github": "GitHub",
+			"linked": "关联项目",
 			"schedules": "定时任务",
 			"ssh": "SSH 主机",
 			"secrets": "密钥与环境变量"

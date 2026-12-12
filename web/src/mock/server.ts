@@ -107,6 +107,7 @@ import { handleOrbFetch } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
+import { MockProjectLinks } from "./project-links";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
@@ -891,6 +892,12 @@ export class MockServer {
 			this.broadcast({ type: "project_todos.changed", projectId }),
 		projects: () => this.projects,
 		threads: this.threads,
+	});
+	/** 项目关联（M53）：两端项目各推一条 `project_links.changed`。 */
+	readonly projectLinks = new MockProjectLinks({
+		changed: (projectId) =>
+			this.broadcast({ type: "project_links.changed", projectId }),
+		projects: () => this.projects,
 	});
 	/** 项目仓库镜像（M24）。 */
 	readonly repo = new MockRepo({
@@ -2644,6 +2651,8 @@ export class MockServer {
 		}
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
+		const linksRes = await this.projectLinks.handle(p, m, body);
+		if (linksRes) return linksRes;
 		const repoRes = await this.repo.handle(req, p, m, url);
 		if (repoRes) return repoRes;
 		const githubRes = await this.github.handle(p, m, body, url);

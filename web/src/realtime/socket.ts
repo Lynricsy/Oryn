@@ -471,6 +471,23 @@ export class RealtimeClient {
 		for (const cb of [...this.projectTodosListeners]) cb(projectId);
 	}
 
+	/** 项目关联变更的监听者（M53）：收到 `project_links.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
+	private readonly projectLinksListeners = new Set<
+		(projectId: string | null) => void
+	>();
+
+	/** 订阅「某个项目的关联变了」；连接（重新）建立时以 null 通知（全部项目）。返回取消订阅。 */
+	onProjectLinksChanged(cb: (projectId: string | null) => void): () => void {
+		this.projectLinksListeners.add(cb);
+		return () => {
+			this.projectLinksListeners.delete(cb);
+		};
+	}
+
+	private emitProjectLinksChanged(projectId: string | null) {
+		for (const cb of [...this.projectLinksListeners]) cb(projectId);
+	}
+
 	/** 房间变更的监听者（M46）：收到 `rooms.changed` 时带消息里的 `roomId`（省略 = 全部），每次连接建立时带 null。 */
 	private readonly roomsListeners = new Set<
 		(roomId: string | undefined | null) => void
@@ -979,6 +996,7 @@ export class RealtimeClient {
 				this.emitSshChanged();
 				this.emitProjectRepoChanged(null);
 				this.emitProjectTodosChanged(null);
+				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
 				this.emitBotsChanged();
@@ -1468,6 +1486,9 @@ export class RealtimeClient {
 				return;
 			case "project_todos.changed":
 				this.emitProjectTodosChanged(msg.projectId);
+				return;
+			case "project_links.changed":
+				this.emitProjectLinksChanged(msg.projectId);
 				return;
 			case "artifacts.changed":
 				this.emitArtifactsChanged();
