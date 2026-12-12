@@ -2468,9 +2468,11 @@ interface ServiceStatus {
 	error?: string;
 }
 
+// 读 ~/.oryn 下的状态文件。家目录优先取 HOME（orbd 启动 omp 时总会设置；Bun 的 homedir() 不随运行时改写的 HOME 变化，
+// 测试据此指向临时目录）。
 function readOryn<T>(name: string): T | undefined {
 	try {
-		return JSON.parse(readFileSync(join(homedir(), ".oryn", name), "utf8")) as T;
+		return JSON.parse(readFileSync(join(process.env.HOME || homedir(), ".oryn", name), "utf8")) as T;
 	} catch {
 		return undefined;
 	}
@@ -2508,6 +2510,55 @@ function statusLines(): string[] {
 	const setup = setupLine();
 	const github = githubLine();
 	return [...(github ? [github] : []), ...(setup ? [setup] : []), ...serviceLines()];
+}
+
+// ---- 关联仓库（M53）----
+// orbd 在 resume 之前把 orb 挂载的关联仓库克隆到 ~/workspace/linked/<挂载名>，结果写在 ~/.oryn/linked-repos.json（含失败的项）。
+
+interface LinkedRepoRecord {
+	mount: string;
+	path: string;
+	name: string;
+	repo?: string;
+	baseBranch?: string;
+	note?: string;
+	ok: boolean;
+	error?: string;
+}
+
+function linkedReposGuide(): string | undefined {
+	const recs = readOryn<LinkedRepoRecord[]>("linked-repos.json");
+	if (!Array.isArray(recs) || recs.length === 0) {
+		return undefined;
+	}
+	const at = (r: LinkedRepoRecord) => r.path || `~/workspace/linked/${r.mount}`;
+	const lines = recs.map((r) => {
+		if (!r.ok) {
+			return `- ${at(r)}：挂载失败（${r.error || "未知错误"}），目录不可用。`;
+		}
+		const parts = [`项目「${r.name}」`];
+		if (r.repo) {
+			parts.push(r.repo);
+		}
+		if (r.baseBranch) {
+			parts.push(`基线分支 ${r.baseBranch}`);
+		}
+		return `- ${at(r)}：${parts.join("，")}。${r.note ?? ""}`;
+	});
+	const example = (recs.find((r) => r.ok) ?? recs[0]).mount;
+	return [
+		"# 关联仓库",
+		"这个线程除主仓库（~/workspace/repo）外还挂载了下面的关联仓库，它们是独立的 git 仓库：",
+		...lines,
+		"规则：",
+		"- 每个仓库分别提交、推送、开 PR。跨仓库的改动在各自的 PR 正文里写 `Depends on <owner>/<repo>#<N>`，并说明合并顺序。",
+		'- 关联仓库的 PR 与 issue 写全名：pr://<owner>/<repo>/<N>。提交用 commit.draft({ repo: "<path>" })。',
+		"- 关联仓库里的 git 命令用 `git -C <path> …`；`git://` 地址读的是主仓库。",
+		"- 关联仓库没有装依赖，也没有跑过它的 setup；需要时在它的目录里执行它自己的 `.oryn/setup`。",
+		'- 推送门禁按仓库所属项目算：对关联仓库运行 github_prepare 时带 repo: "<挂载名>"。',
+		`- 主人消息里以挂载名开头的路径（如 ${example}/src/x.ts）指关联仓库里的文件；裸 \`#N\` 指主仓库的 issue / PR，指向不明时两边核对或先问。`,
+		"- `oryn repo ls` 列出已挂载与可挂载的关联仓库；需要另一个关联仓库时 `oryn repo add <名字>`。",
+	].join("\n");
 }
 
 // ---- 视图（M33）----
@@ -3040,6 +3091,10 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		}
 		if (sandbox?.available) {
 			guide.push(SANDBOX_GUIDE(sandbox.backends.join("、")));
+		}
+		const linked = linkedReposGuide();
+		if (linked) {
+			guide.push(linked);
 		}
 		guide.push(...onDemand(ctx));
 		const designNow = designLines ? await designLines() : [];

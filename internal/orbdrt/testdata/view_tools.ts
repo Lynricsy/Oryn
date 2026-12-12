@@ -3,10 +3,11 @@
 // 没有 ORYN_VIEW_TOOLS 时不注册；注册的两个工具与契约文件一致、开局不激活；C3 的六种结果与 details.view.spec；子 agent 里
 // 工具从激活集去掉、execute 拒绝、load_tools 加载不了；视图指引在 load_tools 加载 views 之后才给（结果里与之后的系统提示词，
 // orb 与 Runner 两个分支，含角色白名单直接列出 render_ui 与不含的情形），之前只有目录一行；写作块与内嵌引用（M51）指引
-// 只给主 agent，不依赖视图工具；list_refs（M51）在 orb 与 Runner 上都经 ORYN_ARTIFACT_SOCK 发 refs.list 并排成表格。
+// 只给主 agent，不依赖视图工具；list_refs（M51）在 orb 与 Runner 上都经 ORYN_ARTIFACT_SOCK 发 refs.list 并排成表格；
+// 关联仓库一节（M53）只在 ~/.oryn/linked-repos.json 非空时出现在 orb 分支，失败的项单独写明，Runner 分支没有。
 // 用法：bun testdata/view_tools.ts <oryn-orb.ts 的路径> <view-tools.json 的路径>（由 viewtools_test.go 调用）。
 // 成功打印 OK，失败非零退出。
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -387,6 +388,38 @@ process.env.ORYN_RUNNER = "1";
 	if ((await s.prompt(sub)).includes(embedGuide)) fail("Runner 子 agent 不应追加内嵌引用指引");
 }
 delete process.env.ORYN_RUNNER;
+
+// ---- 关联仓库（M53）：linked-repos.json 非空时 orb 分支追加「# 关联仓库」一节；空数组或没有文件时不追加，Runner 不追加 ----
+{
+	const linkedFile = join(dir, ".oryn", "linked-repos.json");
+	if ((await load().prompt(main)).includes("# 关联仓库")) fail("没有 linked-repos.json 时不应追加关联仓库一节");
+	mkdirSync(join(dir, ".oryn"), { recursive: true });
+	writeFileSync(linkedFile, "[]");
+	if ((await load().prompt(main)).includes("# 关联仓库")) fail("linked-repos.json 为空数组时不应追加关联仓库一节");
+	writeFileSync(
+		linkedFile,
+		JSON.stringify([
+			{ mount: "broken", path: "/h/workspace/linked/broken", projectId: "prj_b", name: "B", repo: "", baseBranch: "", note: "", ok: false, error: "git clone: exit status 128" },
+			{ mount: "oryn-core", path: "/h/workspace/linked/oryn-core", projectId: "prj_c", name: "Core", repo: "acme/oryn-core", baseBranch: "oryn", note: "Agent 内核。", ok: true, error: "" },
+			{ mount: "hosted", path: "/h/workspace/linked/hosted", projectId: "prj_h", name: "H", repo: "", baseBranch: "", note: "", ok: true, error: "" },
+		]),
+	);
+	const out = await load().prompt(main);
+	for (const want of [
+		"# 关联仓库\n这个线程除主仓库（~/workspace/repo）外还挂载了下面的关联仓库，它们是独立的 git 仓库：",
+		"- /h/workspace/linked/broken：挂载失败（git clone: exit status 128），目录不可用。",
+		"- /h/workspace/linked/oryn-core：项目「Core」，acme/oryn-core，基线分支 oryn。Agent 内核。",
+		"- /h/workspace/linked/hosted：项目「H」。\n规则：",
+		"（如 oryn-core/src/x.ts）",
+		"`oryn repo ls`",
+	]) {
+		if (!out.includes(want)) fail(`关联仓库一节缺少 ${JSON.stringify(want)}：\n${out}`);
+	}
+	process.env.ORYN_RUNNER = "1";
+	if ((await load().prompt(main)).includes("# 关联仓库")) fail("Runner 不应追加关联仓库一节");
+	delete process.env.ORYN_RUNNER;
+	rmSync(linkedFile);
+}
 
 // ---- list_refs（M51）：假的 orbd 控制口收 refs.list，回结果或错误；orb 与 Runner 都注册，没有 ORYN_ARTIFACT_SOCK 时不注册 ----
 if (load().tools.has("list_refs")) fail("没有 ORYN_ARTIFACT_SOCK 时不应注册 list_refs");
