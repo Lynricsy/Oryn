@@ -172,6 +172,17 @@ type GitHubAccess struct {
 	APIOrigin, GitOrigin, UploadsOrigin string
 	// Gates 是项目的推送 / PR 门禁；nil = 项目没有门禁（含无项目的 orb）。
 	Gates *GateConfig
+	// RepoGates 是 orb 挂载的关联项目（M53）各自的门禁：键是小写 owner/repo，只放已挂载的 GitHub 仓库；值为 nil 表示
+	// 该项目没有门禁。不在其中的仓库沿用 Gates。
+	RepoGates map[string]*GateConfig
+}
+
+// gatesFor 返回写往 repo（owner/repo）的门禁：repo 是已挂载的关联仓库时取该项目的，否则取主项目的 Gates。
+func (a *GitHubAccess) gatesFor(repo string) *GateConfig {
+	if g, ok := a.RepoGates[NormalizeRepo(repo)]; ok {
+		return g
+	}
+	return a.Gates
 }
 
 // defaultUploadsOrigin 是 GitHub 上传 API（release 附件）的上游。
@@ -278,8 +289,9 @@ const credentialQuery = "key"
 type Handler struct {
 	OrbID string
 	R     Resolver
-	// branches 缓存门禁查过的仓库默认分支（gate.go）。
-	branches branchCache
+	// branches 缓存门禁查过的仓库默认分支，repoNames 缓存数值 id / node id 换出的 owner/repo（gate.go）。
+	branches  branchCache
+	repoNames branchCache
 	// lfsTickets 是 batch 响应里改写过的同主机传输地址（lfs.go）：键 `<方法> http://<gitHost><路径>[?查询]`。
 	lfsMu      sync.Mutex
 	lfsTickets map[string]lfsTicket

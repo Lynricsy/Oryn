@@ -105,9 +105,10 @@ func (s stubGitHub) GitHubWriteBegin(context.Context, string, egress.GitHubWrite
 func (s stubGitHub) GitHubWriteEnd(context.Context, string, egress.GitHubWrite, int, []string) {}
 func (s stubGitHub) GitHubCIRead(string, egress.CIRead)                                        {}
 func (s stubGitHub) GitHubTokenRejected(context.Context, string, string)                       {}
-func (s stubGitHub) Prepared(context.Context, string, string, string) egress.PrepareState {
+func (s stubGitHub) Prepared(context.Context, string, string, string, string) egress.PrepareState {
 	return egress.PrepareNone
 }
+func (s stubGitHub) RepoName(context.Context, string, string) (string, error)        { return "", nil }
 func (s stubGitHub) ImplAuthorized(context.Context, string) bool                     { return false }
 func (s stubGitHub) HeadSHA(context.Context, string, string, string) (string, error) { return "", nil }
 func (s stubGitHub) DefaultBranch(context.Context, string, string) (string, error)   { return "", nil }

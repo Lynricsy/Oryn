@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -239,6 +240,8 @@ type linkedPlan struct {
 	repos         []gitRepo
 	hostedEntries []string
 	projects      []string
+	// gates 是已挂载的 GitHub 仓库（小写 owner/repo）各自项目的门禁（egress.GitHubAccess.RepoGates）；没有时为 nil。
+	gates map[string]*egress.GateConfig
 }
 
 // planLinked 把 orb 挂载的关联仓库（M53）写进 plan：每个可用的挂载一条 LinkCtlLinkedRepo（不论挂载状态，orbd 已有
@@ -292,6 +295,12 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 			}
 			if host, path, ok := HTTPSRepo(*r.RepoUrl); ok {
 				out.repos = append(out.repos, gitRepo{host: host, path: path})
+			}
+			if name, ok := GitHubRepoName(r.RepoUrl); ok {
+				if out.gates == nil {
+					out.gates = map[string]*egress.GateConfig{}
+				}
+				out.gates[name] = gateConfig(ParseGitHubGates(r.GithubGates))
 			}
 			out.projects = append(out.projects, r.ProjectID)
 		default:

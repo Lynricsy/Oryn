@@ -1687,16 +1687,20 @@ function registerGitHub(pi: ExtensionAPI) {
 				level: z.enum(["push", "pr"]),
 				skip_checks: z.boolean().optional().describe("only for verified pre-existing breakage unrelated to your change"),
 				reason: z.string().max(2000).optional().describe("required with skip_checks"),
+				repo: z.string().optional().describe("关联仓库的挂载名；省略 = 主仓库"),
 			}),
 			loadMode: "essential",
 			defaultInactive: inToolGroup("github_prepare"),
 			approval: "read",
 			async execute(_toolCallId, params, signal) {
-				const p = params as { level: string; skip_checks?: boolean; reason?: string };
+				const p = params as { level: string; skip_checks?: boolean; reason?: string; repo?: string };
 				try {
 					const reply = await artifactSockCall(
 						sock,
-						{ method: "github.prepare", params: { threadId, level: p.level, skipChecks: p.skip_checks ?? false, reason: p.reason ?? "" } },
+						{
+							method: "github.prepare",
+							params: { threadId, level: p.level, skipChecks: p.skip_checks ?? false, reason: p.reason ?? "", mount: p.repo ?? "" },
+						},
 						signal,
 					);
 					if (!reply.ok) {

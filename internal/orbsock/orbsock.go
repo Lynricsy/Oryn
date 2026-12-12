@@ -375,12 +375,13 @@ type ThreadCreateParams struct {
 }
 
 // GithubPrepareParams 是 github.prepare 的参数（M15）：threadId 恒为调用方线程；level 为 push | pr；
-// skipChecks 时 reason 必填。
+// skipChecks 时 reason 必填；mount 是关联仓库的挂载名（M53），省略 = 主仓库。
 type GithubPrepareParams struct {
 	ThreadID   string `json:"threadId"`
 	Level      string `json:"level"`
 	SkipChecks bool   `json:"skipChecks,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	Mount      string `json:"mount,omitempty"`
 }
 
 // DesignOpenParams 是 design.open 的参数：没有 ID 时新建一个空设计画布（Title 为空用缺省标题）；

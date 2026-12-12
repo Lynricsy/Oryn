@@ -116,6 +116,19 @@ func gateConfig(g *apigen.GitHubGates) *egress.GateConfig {
 	}
 }
 
+// GitHubRepoName 是仓库地址在 github.com 上的小写 owner/repo（门禁按仓库所属项目选，M53）；不是 https://github.com 的仓库
+// 地址时 ok 为假。
+func GitHubRepoName(repoURL *string) (string, bool) {
+	if repoURL == nil {
+		return "", false
+	}
+	host, path, ok := HTTPSRepo(*repoURL)
+	if !ok || host != "github.com" {
+		return "", false
+	}
+	return egress.NormalizeRepo(path), true
+}
+
 // GitHubGatesHash 是项目门禁配置（projects.github_gates）的规范化哈希：ParseGitHubGates 读出后重新编码的 JSON（与
 // EncodeGitHubGates 存入的规范形状相同；未配置为 `null`）的 sha256，小写十六进制。github_prepare 的通过记录绑定这个哈希，
 // 出站门禁只认与项目当前哈希相同的记录：门禁改动之后（包括 prepare 与上报之间、上报之后）旧记录不再放行。

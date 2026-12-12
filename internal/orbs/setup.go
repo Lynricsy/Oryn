@@ -467,6 +467,7 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		repos = append(repos, *projectRepo)
 	}
 	var linkedProjects []string
+	var linkedGates map[string]*egress.GateConfig
 	if prj != nil && !orb.Untrusted {
 		lk, err := d.planLinked(ctx, prj.ID, orb.ID, &plan)
 		if err != nil {
@@ -474,7 +475,7 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		}
 		repos = append(repos, lk.repos...)
 		hostedEntries = append(hostedEntries, lk.hostedEntries...)
-		linkedProjects = lk.projects
+		linkedProjects, linkedGates = lk.projects, lk.gates
 	}
 	// git 提交身份：项目覆盖（两项齐全）> 所有者默认 > 不下发（orb 现有配置不动）。
 	p.GitIdentity = projectIdentity
@@ -549,7 +550,7 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		if gs, ok := d.GitHub.OrbSetup(ctx, orb); ok {
 			uploads := true
 			p.Gh = &apigen.LinkCtlSetupGh{Login: gs.Login, Uploads: &uploads}
-			plan.Egress.GitHub = &egress.GitHubAccess{APIOrigin: gs.APIOrigin, GitOrigin: gs.GitOrigin, Gates: gateConfig(projectGates)}
+			plan.Egress.GitHub = &egress.GitHubAccess{APIOrigin: gs.APIOrigin, GitOrigin: gs.GitOrigin, Gates: gateConfig(projectGates), RepoGates: linkedGates}
 			if gs.Agent || p.GitIdentity == nil {
 				p.GitIdentity = &gs.GitIdentity
 			}
