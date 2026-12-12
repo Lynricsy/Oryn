@@ -32,6 +32,7 @@ const nb = vi.hoisted(() => ({
 // 换掉控制器实例与钩子，buildTabBarSpec 等其余导出用真的
 vi.mock("../../lib/native-tab-bar", async (importOriginal) => ({
 	...(await importOriginal<typeof NativeTabBarModule>()),
+	hasNativeTabBar: true,
 	nativeTabBar: nb.bar,
 	useNativeTabBarEngaged: () => nb.engaged,
 	useNativeTabBarShown: () => nb.shown,

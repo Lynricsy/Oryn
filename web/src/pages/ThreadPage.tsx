@@ -10,6 +10,7 @@
 import {
 	type CSSProperties,
 	type KeyboardEvent,
+	memo,
 	type PointerEvent,
 	type ReactNode,
 	useCallback,
@@ -189,6 +190,48 @@ function PanelResizer() {
 	);
 }
 
+// 列宽拖动和进出场只更新面板列，不逐帧重渲染 ThreadScreen、输入坞及所有附属卡片。
+const PanelColumn = memo(function PanelColumn({
+	threadId,
+	open,
+	full,
+	left,
+}: {
+	threadId: string;
+	open: boolean;
+	full: boolean;
+	left: boolean;
+}) {
+	const { mounted, shown } = usePresence(open, PANEL_ANIM_MS);
+	const width = useUi((s) => (mounted ? s.panelWidth : 0));
+	const chrome = useMemo(() => ({ left, right: open }), [left, open]);
+	const close = useCallback(() => uiStore.getState().setPanel(false), []);
+	if (!mounted) return null;
+	return (
+		<div
+			inert={!open}
+			data-panel={shown ? "shown" : "collapsed"}
+			className={`relative h-full min-w-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${
+				!shown
+					? "ml-0 w-0 shrink-0"
+					: full
+						? "ml-2 flex-1"
+						: "ml-2 w-[var(--pw-eff)] shrink-0"
+			}`}
+			style={{ "--pw": `${width}px`, "--pw-eff": PANEL_W } as CSSProperties}
+		>
+			{shown && !full && <PanelResizer />}
+			<div
+				className={`h-full transition-opacity duration-[260ms] ease-out ${full ? "w-full" : "w-[var(--pw-eff)]"} ${shown ? "opacity-100" : "opacity-0"}`}
+			>
+				<Sheet inset className={`h-full ${DC_SHEET_RIGHT}`}>
+					<RightPanel threadId={threadId} onClose={close} chrome={chrome} />
+				</Sheet>
+			</div>
+		</div>
+	);
+});
+
 /** 页头的布局参数（`ThreadScreen` 交给调用方给的页头）。 */
 export interface ScreenHeaderLayout {
 	/** 非 expanded 宽度时在页头左侧显示侧边栏开关 */
@@ -234,6 +277,27 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownCount = 0;
 
+// 同级标签的订阅只在当前页头里挂一份；orb / artifact 更新时不牵动整张转录纸面。
+const AgentViews = memo(function AgentViews({
+	threadId,
+	compact,
+}: {
+	threadId: string;
+	compact: boolean;
+}) {
+	const { tabs } = useThreadTabs(threadId, true);
+	return compact ? (
+		<ThreadViewMenu threadId={threadId} tabs={tabs} shown="agent" round />
+	) : (
+		<ThreadTabStrip
+			threadId={threadId}
+			tabs={tabs}
+			shown="agent"
+			onSelect={(id) => uiStore.getState().setThreadTab(id)}
+		/>
+	);
+});
+
 export function ThreadScreen({
 	threadId,
 	variant,
@@ -273,11 +337,14 @@ export function ThreadScreen({
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
 	const segments = useViewportSegments();
-	const threadTab = useUi((s) => s.threadTab);
-	const panelOpen = useUi((s) => s.panelOpen);
-	const panelTab = useUi((s) => s.panelTab);
-	const panelWidth = useUi((s) => s.panelWidth);
-	const panelMax = useUi((s) => s.panelMax);
+	const dual = segments !== null && !coordinator;
+	const expanded = bp === "expanded" && !dual;
+	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
+	const peer = !expanded && !dual && !coordinator;
+	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
+	const showPanelColumn = useUi((s) => expanded && !coordinator && s.panelOpen);
+	const panelTab = useUi((s) => (showPanelColumn || dual ? s.panelTab : null));
+	const panelMax = useUi((s) => showPanelColumn && s.panelMax);
 	const dialog = useUi((s) => s.dialog);
 	const closeDialog = useUi((s) => s.close);
 	const chrome = useChromeSides();
@@ -473,30 +540,20 @@ export function ThreadScreen({
 		],
 	);
 
-	const dual = segments !== null && !coordinator;
-	const expanded = bp === "expanded" && !dual;
-	// 窄屏：转录（agent）与面板各标签是同级标签（协调对话没有面板）
-	const peer = !expanded && !dual && !coordinator;
-	const onAgent = !peer || threadTab === "agent";
-	const { tabs: peerTabs } = useThreadTabs(threadId, true);
 	// 手机不常驻标签条（视图菜单在页头右上角）；medium 仍是页头下方一行标签条
 	const tabRow = peer && bp !== "compact";
 	// 手机线程页头是悬浮的三件式（侧栏钮 / 标题胶囊 / 视图钮，比宽页头高）；协调对话的页头由调用方给，仍是 48px
 	const compactHeader = bp === "compact" && !dual && !header;
 	const headerVeil = compactHeader ? COMPACT_HEADER_VEIL : HEADER_VEIL;
 	const topInset = tabRow || subheader ? headerVeil + TAB_ROW : headerVeil;
-	const showPanelColumn = expanded && panelOpen && !coordinator;
 	const panelFull = showPanelColumn && panelMax && panelTab !== "info";
-	// 桌面已在面板里显示（触屏上是盖满屏幕的全屏页）：对话里不放实时预览卡，也不多占一个观看者名额
-	const desktopShown =
-		panelTab === "desktop" &&
-		((peer && threadTab === "desktop") || showPanelColumn || dual);
+	// 并排看桌面时不放预览卡；同级面板盖住输入坞时只暂停连接，卡片仍占位，转录底部留白不变。
+	const desktopShown = panelTab === "desktop";
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
-	// 手机与 medium 线程页看转录时内容铺到状态栏下面（灵动岛下、iPhone Duo 内屏竖放顶上那一条状态栏旁也看得到对话）：
-	// 壳不让出顶部安全区，页头往下推、转录留白加上它，状态栏那一带只盖轻模糊的纱。协调对话（Space / 助手）的 48px 页头同理。
-	// expanded 的外框自己吃掉安全区（AppShell 的 safe-consumed），不在此列
-	const bleed = (bp === "compact" || bp === "medium") && !dual && !away;
+	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
+	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
+	const bleed = !expanded && !dual && !hidden;
 	const bleedTop = bleed ? safeTop : 0;
 	const rootElRef = useRef<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
@@ -508,8 +565,6 @@ export function ThreadScreen({
 			delete main.dataset.safeBleed;
 		};
 	}, [bleed]);
-	// 面板列的进出场：打开时挂载后下一帧再展开，收起时先走完 260ms 的收窄再卸载（与左栏同一套时长与缓动）
-	const column = usePresence(showPanelColumn, PANEL_ANIM_MS);
 	const firstUi = pendingUi[0];
 	// 回退在途（switch_leaf 未应答）时到来的待答请求：多是重答已答 Ask 的表单，挂到回退条旁边作答
 	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
@@ -517,17 +572,10 @@ export function ThreadScreen({
 	// 转录可见时它在最左；面板列展开时面板在最右，最大化时面板也在最左；窄屏切到面板标签时同级面板两端都占
 	const chromeLeft = !sidebarShown && !dual;
 	const transcriptShown = !panelFull && onAgent;
-	// RightPanel 是 memo 的：这几组 props 只在真正变化时换引用（面板列的 left 只在最大化时才跟侧栏有关）
-	const panelLeft = chromeLeft && panelFull;
-	const panelColumnChrome = useMemo(
-		() => ({ left: panelLeft, right: showPanelColumn }),
-		[panelLeft, showPanelColumn],
-	);
 	const peerChrome = useMemo(
 		() => ({ left: chromeLeft, right: true }),
 		[chromeLeft],
 	);
-	const closePanel = useCallback(() => uiStore.getState().setPanel(false), []);
 
 	// 输入坞高度（含软键盘内边距）→ 转录底部留白，最后一条消息不被玻璃托盘遮住。
 	// 收成胶囊时不改留白（改了会让内容高度跳动、把阅读位置推到底部又触发展开），只另记胶囊那一档的高度给「回到底部」定位
@@ -713,21 +761,22 @@ export function ThreadScreen({
 	return (
 		<div
 			ref={setRootRef}
-			className="@container relative flex h-full min-w-0 flex-1"
+			// 只有并排列的 PANEL_W 用 100cqw。窄屏不让整页的样式解析延迟到布局阶段。
+			className={`relative flex h-full min-w-0 flex-1 ${expanded && !coordinator ? "@container" : ""}`}
 		>
 			{/*
 			 * 对话纸面不做圆角裁剪（overflow-visible）：Chromium 里圆角 overflow 裁剪的后代 backdrop-filter 上的 mask-image
 			 * 会被忽略，页头渐进模糊就成了整条硬切的色带。圆角裁剪只给转录（下面的 morph-late 层），页头纱与输入坞渐隐各自收角。
 			 * 外层只管布局：最大化面板或窄屏切到面板标签时「切走」（保持挂载），双段视口里固定为左段宽。
 			 * 切走不用 display:none：那会让 react-virtual 把在屏行测成 0、总高缩水，恢复显示时滚动偏移被钳住、
-			 * 再被测高补偿推走（M7 A9：阅读位置漂移几百到上千像素）。改为叠在原处、仍参与布局但透明且 inert，
-			 * 行高与滚动偏移原样保留；贴底时新消息照常跟随。
+			 * 再被测高补偿推走（M7 A9：阅读位置漂移几百到上千像素）。同级标签切走只透明且 inert，仍在正常流里，
+			 * 面板覆盖其上；只有最大化和外层相邻标签需要让出位置。行高与滚动偏移原样保留，贴底照常跟随。
 			 */}
 			<div
 				data-testid="transcript-pane"
 				data-pane={dual ? "primary" : undefined}
 				inert={away}
-				className={`h-full min-w-0 ${dual ? "" : "flex-1"} flex ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+				className={`flex h-full min-w-0 ${dual ? "" : "flex-1"} ${hidden || panelFull ? "absolute inset-0" : "relative"} ${away ? "pointer-events-none opacity-0" : ""}`}
 				style={dual ? { width: segments.left, flex: "none" } : undefined}
 				{...fileDrop.bind}
 			>
@@ -798,15 +847,7 @@ export function ThreadScreen({
 								chromeRight={transcriptShown}
 								visible={!away}
 								viewMenu={
-									peer &&
-									onAgent && (
-										<ThreadViewMenu
-											threadId={threadId}
-											tabs={peerTabs}
-											shown="agent"
-											round
-										/>
-									)
+									peer && onAgent && <AgentViews threadId={threadId} compact />
 								}
 							/>
 						) : (
@@ -829,12 +870,7 @@ export function ThreadScreen({
 						    手机的视图菜单同理 */}
 						{tabRow && onAgent && (
 							<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
-								<ThreadTabStrip
-									threadId={threadId}
-									tabs={peerTabs}
-									shown="agent"
-									onSelect={(id) => uiStore.getState().setThreadTab(id)}
-								/>
+								<AgentViews threadId={threadId} compact={false} />
 							</div>
 						)}
 					</div>
@@ -964,7 +1000,7 @@ export function ThreadScreen({
 				</Sheet>
 			</div>
 			{peer && !onAgent && (
-				<Sheet inset={false} className="h-full min-w-0 flex-1">
+				<Sheet inset={false} className="absolute inset-0 min-w-0 pt-safe">
 					<RightPanel threadId={threadId} peer chrome={peerChrome} />
 				</Sheet>
 			)}
@@ -980,40 +1016,13 @@ export function ThreadScreen({
 					</Sheet>
 				</div>
 			)}
-			{column.mounted && (
-				// 与左栏同一做法：外层宽度与左侧 8px 缝一起过渡，内层固定宽度，左缘贴着外层左缘随之滑入 / 滑出并淡入淡出；
-				// 外层不裁剪，免得裁掉纸面描边与投影
-				<div
-					inert={!showPanelColumn}
-					data-panel={column.shown ? "shown" : "collapsed"}
-					className={`relative h-full min-w-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${
-						!column.shown
-							? "ml-0 w-0 shrink-0"
-							: panelFull
-								? "ml-2 flex-1"
-								: "ml-2 w-[var(--pw-eff)] shrink-0"
-					}`}
-					style={
-						{
-							"--pw": `${panelWidth}px`,
-							"--pw-eff": PANEL_W,
-						} as CSSProperties
-					}
-				>
-					{column.shown && !panelFull && <PanelResizer />}
-					<div
-						className={`h-full transition-opacity duration-[260ms] ease-out ${panelFull ? "w-full" : "w-[var(--pw-eff)]"} ${column.shown ? "opacity-100" : "opacity-0"}`}
-					>
-						{/* 面板列是最右侧纸面：右上 / 右下角离屏幕边 8px */}
-						<Sheet inset className={`h-full ${DC_SHEET_RIGHT}`}>
-							<RightPanel
-								threadId={threadId}
-								onClose={closePanel}
-								chrome={panelColumnChrome}
-							/>
-						</Sheet>
-					</div>
-				</div>
+			{expanded && !coordinator && (
+				<PanelColumn
+					threadId={threadId}
+					open={showPanelColumn}
+					full={panelFull}
+					left={chromeLeft && panelFull}
+				/>
 			)}
 			<ThreadDialogs threadId={threadId} />
 			<SideAskHost threadId={threadId} />

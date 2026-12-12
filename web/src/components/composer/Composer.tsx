@@ -752,12 +752,10 @@ export const Composer = memo(function Composer({
 				if (composerMounted(threadId)) ui.open({ kind: "btw" });
 				return;
 			case "open_changes":
-				ui.setPanelTab("changes");
-				ui.setPanel(true);
+				ui.openPanel("changes");
 				return;
 			case "open_subagents": {
-				ui.setPanelTab("info");
-				ui.setPanel(true);
+				ui.openPanel("info");
 				if (ui.collapsedCards.subagents) ui.toggleCard("subagents");
 				// 子 agent 卡没有内容时不显示：说明一下，免得看起来没反应
 				const s = getThreadStore(threadId).getState();

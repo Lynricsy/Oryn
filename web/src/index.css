@@ -958,7 +958,7 @@ main.pt-safe[data-safe-bleed] {
 	}
 	/*
 	 * 页头渐进模糊（iOS 式）：页头本身不再有底色和硬边，背后是一块比页头略高的「纱」（48px 页头 + 16px 渐隐）。
-	 * 纱由 6 层 backdrop-filter 叠成，模糊自上而下 16→0.75px，每层只经 mask 露出一条带、与相邻层交叠，
+	 * 纱由 3 层 backdrop-filter 叠成，模糊自上而下 14→1.5px，每层只经 mask 露出一条带、与相邻层交叠，
 	 * 页头一行底下最糊（表格线、文字块仍看得出轮廓），过了页头下沿 16px 内清楚到 0，没有分界线；
 	 * 最上面再盖一层从顶部淡着色到透明的底。高度由 ThreadHeader 的 HEADER_VEIL 内联给出，转录的 insetTop 用同一个值。
 	 * 注意：Chromium 里祖先若是「圆角 + overflow 裁剪」，后代 backdrop-filter 上的 mask-image 会被忽略
@@ -1001,9 +1001,6 @@ main.pt-safe[data-safe-bleed] {
 		bottom: 0;
 		--b: 1.5px;
 		--m: linear-gradient(to bottom, transparent 0%, #000 45%, transparent 100%);
-	}
-	.veil > i:nth-child(n + 4) {
-		display: none;
 	}
 	.veil > i {
 		-webkit-backdrop-filter: blur(var(--b));
@@ -1347,18 +1344,24 @@ main.pt-safe[data-safe-bleed] {
 	}
 	/*
 	 * 手机左抽屉的压暗：不用整屏遮罩（遮罩铺在抽屉下面，玻璃会把压暗的底色透上来，整块灰蒙蒙），
-	 * 而是抽屉外壳上一圈超大的外投影。外投影只画在边框盒之外、跟着圆角走，所以抽屉底下不变暗、其余区域变暗，
-	 * 并且随抽屉一起滑动。展开时颜色从透明过渡到遮罩色，与模糊层同时长。
+	 * 而是抽屉外壳的独立伪元素画一圈外投影，只插值透明度。玻璃的祖先始终不透明，不切换 backdrop root。
 	 */
 	.drawer-spot {
 		border-radius: var(--side-r);
-		box-shadow: 0 0 0 100vmax transparent;
-		transition:
-			translate 260ms ease-out,
-			box-shadow 260ms ease-out;
+		transition: translate 260ms ease-out;
 	}
-	.drawer-spot[data-shown] {
+	.drawer-spot::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		pointer-events: none;
 		box-shadow: 0 0 0 100vmax color-mix(in oklab, var(--scrim) 70%, transparent);
+		opacity: 0;
+		transition: opacity 260ms ease-out;
+	}
+	.drawer-spot[data-shown]::before {
+		opacity: 1;
 	}
 	/*
 	 * 手机下沉式侧栏（compact）：侧栏常驻底层（页面底色、无外框无圆角），内容是一张卡片，
@@ -1371,9 +1374,7 @@ main.pt-safe[data-safe-bleed] {
 	 *   圆角是「盖角」：`::before` 在四角画出圆弧外那一小块，颜色取底层的页面底色（卡片角后面露出的就是它）；
 	 *   `::after` 是同圆角的透明盒，只画外面的发丝线与投影，叠在盖角之上，角上的投影与真裁剪时一样。
 	 * - 内容的矩形裁剪（`.sink-content` 的 overflow: clip）常驻：矩形裁剪不影响页头纱的 mask，开合时也不用切。
-	 * - 卡片在动（JS 手势与过渡，`data-moving`）时卡片里的 backdrop-filter 全部撤掉：卡片一动，每层模糊（页头纱 6 层、
-	 *   玻璃钮、输入坞，共约 10 层）每帧都要重算，桌面 Chromium 软件渲染下逐帧 GPU 绘制约 1ms → 0.1ms；停稳立即恢复。
-	 *   iOS 根滚动模式（WebKit，原生驱动）不设 `data-moving`，模糊照旧。
+	 * - 保持玻璃、顶纱和输入坞的底色与模糊不变。开合首尾撤换滤镜会拆建图层，文字与底色也会闪变。
 	 */
 	.sink-root {
 		/* 87%：底栏胶囊尽量宽；24rem 上限让 440pt 的大屏也按 87% 走，卡片露出的关闭条仍 ≥ 44px */
@@ -1399,11 +1400,11 @@ main.pt-safe[data-safe-bleed] {
 		--edge-tr: max(var(--r-2xl), var(--device-r-tr));
 		--edge-br: max(var(--r-2xl), var(--device-r-br));
 		--edge-bl: max(var(--r-2xl), var(--device-r-bl));
+		will-change: opacity;
 		opacity: 0;
 	}
 	.sink-card:is([data-open], [data-dragging], [data-moving]) > .sink-edge {
 		opacity: 1;
-		will-change: opacity;
 	}
 	.sink-edge::before,
 	.sink-edge::after {
@@ -1422,25 +1423,6 @@ main.pt-safe[data-safe-bleed] {
 		box-shadow:
 			0 0 0 1px var(--line),
 			var(--sh-xl);
-	}
-	.sink-card[data-moving] .veil > i,
-	.sink-card[data-moving] .glass::before,
-	.sink-card[data-moving] .glass-dock::before {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
-	/* 没了模糊，底下的字会清楚地透上来：移动的这一小段把玻璃与纱的底色加厚，近似磨砂的观感 */
-	.sink-card[data-moving] .glass::before,
-	.sink-card[data-moving] .glass-dock::before {
-		background: color-mix(in oklab, var(--panel) 90%, transparent);
-	}
-	.sink-card[data-moving] .veil::after {
-		background: linear-gradient(
-			to bottom,
-			color-mix(in oklab, var(--panel) 92%, transparent),
-			color-mix(in oklab, var(--panel) 70%, transparent) 60%,
-			transparent
-		);
 	}
 	/* 名字色相方块（头像、项目徽标）：比中性色饱和一档 */
 	.avatar {
@@ -2787,7 +2769,7 @@ main.pt-safe[data-safe-bleed] {
 [inert] :is(.stream-caret, .think-caret)::after,
 [inert] :is(.tv-job-dot, .tv-wait-pulse, .tv-dbg-dot--run)::after,
 [inert] :is(.tv-ask-wait-dot, .tv-gi-pending)::after,
-[inert] .think-caret .md > :last-child::after,
+[inert] .think-caret .md > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
 :root[data-page-hidden] *,
 :root[data-page-hidden] *::before,
 :root[data-page-hidden] *::after {
@@ -2799,6 +2781,17 @@ main.pt-safe[data-safe-bleed] {
 .tx-row,
 .sb-row {
 	contain: layout style;
+}
+/* 长分组首屏以下的行保留真实占位。活动摘要恰好多一行，状态变化时不能沿用旧高度。 */
+@supports (contain-intrinsic-height: 2rem) {
+	.section-pane .sb-row:nth-child(n + 33),
+	.section-pane .sb-conversation:nth-child(n + 33) {
+		content-visibility: auto;
+		contain-intrinsic-height: 2rem;
+	}
+	.section-pane .sb-row[data-busy]:nth-child(n + 33) {
+		contain-intrinsic-height: 3rem;
+	}
 }
 
 /*

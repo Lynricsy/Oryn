@@ -74,7 +74,7 @@ import { useContextTarget } from "../lib/context-menu/registry";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 /** 从查看器返回时要恢复的位置（同一个地址才恢复；用过即清）。 */
 let returnTo: { path: string; scrollTop: number; id: string } | null = null;
@@ -115,7 +115,7 @@ function TitleBar({ trash }: { trash: boolean }): ReactNode {
 	const bp = useBreakpoint();
 	const navigate = useNavigate();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	// 总览页的标题是正文里的大标题，这一条只留窗口控件、侧栏开关（可拖动窗口）；回收站保留面包屑
 	return (
 		<header

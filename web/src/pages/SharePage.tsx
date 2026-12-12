@@ -246,9 +246,6 @@ function ShareHeader({
 				<i />
 				<i />
 				<i />
-				<i />
-				<i />
-				<i />
 			</div>
 			<BrandMark size={18} />
 			{card.icon && <TitleGlyph icon={card.icon} size={18} />}

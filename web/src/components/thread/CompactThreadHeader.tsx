@@ -472,9 +472,6 @@ export function CompactThreadHeader({
 				<i />
 				<i />
 				<i />
-				<i />
-				<i />
-				<i />
 			</div>
 			{/* 原生页头的调色板：读这几个元素的计算颜色（useHeaderTheme） */}
 			<span ref={probeRef} hidden>

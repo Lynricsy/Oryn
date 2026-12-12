@@ -248,7 +248,7 @@ describe("开关", () => {
 		expect(card()).toHaveAttribute("data-instant");
 	});
 
-	it("开合过渡期间卡片带 data-moving（撤掉卡片里的模糊）：后代的过渡结束不算，卡片自己的 translate 结束即撤；挂载时不带", () => {
+	it("开合过渡期间卡片带 data-moving 保持圆角：后代的过渡结束不算，卡片自己的 translate 结束即撤；挂载时不带", () => {
 		mount();
 		expect(card()).not.toHaveAttribute("data-moving");
 		const ended = (el: Element, propertyName: string) => {
@@ -312,6 +312,40 @@ describe("触摸手势", () => {
 		touch(card(), "touchEnd", 260);
 		expect(card()).not.toHaveAttribute("data-dragging");
 		expect(card().style.getPropertyValue("--sink-p")).toBe("");
+		expect(uiStore.getState().sidebarOpen).toBe(true);
+	});
+
+	it("滑入中途反向接管，从屏幕上的位置左移，不先跳到全开", () => {
+		mount();
+		act(() => uiStore.getState().setSidebar(true));
+		vi.spyOn(side(), "getBoundingClientRect").mockReturnValue(
+			DOMRect.fromRect({ width: 340 }),
+		);
+		vi.spyOn(card(), "getBoundingClientRect").mockReturnValue(
+			DOMRect.fromRect({ x: 160, width: 390 }),
+		);
+		const strip = screen.getByTestId("sink-close");
+		touch(strip, "touchStart", 350, 300, 100);
+		touch(strip, "touchMove", 330, 300, 200);
+		expect(Number(card().style.getPropertyValue("--sink-p"))).toBeCloseTo(
+			140 / 340,
+		);
+		touch(strip, "touchEnd", 330);
+		expect(uiStore.getState().sidebarOpen).toBe(false);
+	});
+
+	it("减少动效时过半吸附与原位回弹都立即结束", () => {
+		vi.stubGlobal("matchMedia", () => ({
+			matches: true,
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		}));
+		mount();
+		swipe(card(), 4, 60);
+		expect(card()).not.toHaveAttribute("data-moving");
+		expect(uiStore.getState().sidebarOpen).toBe(false);
+		swipe(card(), 4, 260);
+		expect(card()).not.toHaveAttribute("data-moving");
 		expect(uiStore.getState().sidebarOpen).toBe(true);
 	});
 

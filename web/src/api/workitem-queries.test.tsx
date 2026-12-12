@@ -122,6 +122,15 @@ describe("useRealtimeWorkItemsSync", () => {
 		expect(b.stale()).toHaveLength(5);
 	});
 
+	it("只有活动变化时不失效；批量补丁移除被链接的线程时失效", () => {
+		indexStore.getState().setAll(fixtureThreads, 1);
+		const { stale } = setup();
+		indexStore.getState().patch([{ ...T, activity: "更新进度" }], [], 2);
+		expect(stale()).toEqual([]);
+		indexStore.getState().patch([], [T.id], 3);
+		expect(stale()).toEqual(["workItems/item/1", "workItems/list/bot_a/open"]);
+	});
+
 	it("被链接的线程状态变了才失效链接到它的单条与列表", () => {
 		indexStore.getState().setAll(fixtureThreads, 1);
 		const { stale } = setup();

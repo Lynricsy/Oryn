@@ -153,8 +153,7 @@ function useUnseenChanges(
 	orbId: string | undefined,
 	viewing: boolean,
 ): boolean {
-	const ready = useOrbOf(threadId)?.state === "ready";
-	const sig = useUi((s) => s.changesSig[threadId]);
+	const unseen = useUi((s) => hasUnseenChanges(s.changesSig[threadId]));
 	const check = useRef<(() => void) | null>(null);
 
 	useEffect(() => {
@@ -164,7 +163,7 @@ function useUnseenChanges(
 	}, [viewing, threadId]);
 
 	useEffect(() => {
-		if (!orbId || !ready || viewing) return;
+		if (!orbId || viewing) return;
 		const ctl = new AbortController();
 		let seen = viewedChanges === threadId;
 		viewedChanges = null;
@@ -201,13 +200,13 @@ function useUnseenChanges(
 			clearInterval(timer);
 			check.current = null;
 		};
-	}, [threadId, orbId, ready, viewing]);
+	}, [threadId, orbId, viewing]);
 
-	useWorkspaceActivity(orbId && ready && !viewing ? threadId : undefined, () =>
+	useWorkspaceActivity(orbId && !viewing ? threadId : undefined, () =>
 		check.current?.(),
 	);
 
-	return !viewing && hasUnseenChanges(sig);
+	return !viewing && unseen;
 }
 
 /**
@@ -321,7 +320,7 @@ function useUnseenArtifacts(
 	viewing: boolean,
 ): boolean {
 	const list = useThreadArtifacts(threadId).data;
-	const sig = list ? artifactsSignature(list) : null;
+	const sig = useMemo(() => (list ? artifactsSignature(list) : null), [list]);
 	useEffect(() => {
 		if (sig !== null) uiStore.getState().noteArtifacts(threadId, sig, viewing);
 	}, [threadId, sig, viewing]);
@@ -350,12 +349,13 @@ function useTabDots(
 	const { t } = useTranslation();
 	const orbId = useThread(threadId, (s) => s.thread?.orbId);
 	const attention = useTerminals(threadId, (s) => s.attention);
-	const profileStatus = useOrbOf(threadId)?.desktop?.profile?.status;
+	const orb = useOrbOf(threadId);
+	const profileStatus = orb?.desktop?.profile?.status;
 	const deskAttention = profileStatus === "in_use" || profileStatus === "error";
-	// 没有「改动」标签（runner 没有 git）时不做后台检查
+	// orb 未就绪或没有「改动」标签（runner 没有 git）时不做后台检查。
 	const unseen = useUnseenChanges(
 		threadId,
-		tabs.includes("changes") ? orbId : undefined,
+		orb?.state === "ready" && tabs.includes("changes") ? orbId : undefined,
 		shown === "changes",
 	);
 	const awaiting = useThread(

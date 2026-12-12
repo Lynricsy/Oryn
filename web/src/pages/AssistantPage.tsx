@@ -65,7 +65,7 @@ import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
 import { TAIL_ENTRIES, useIndex, useThread } from "../state/stores";
 import {
 	uiStore,
-	useSidebarShown,
+	usePageChromeLeft,
 	useSidebarToggleShown,
 	useUi,
 } from "../state/ui";
@@ -479,7 +479,7 @@ function MainlineLayout({
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const sideOpen = useUi((s) => s.botSideOpen);
 	// 现场列首次展开后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没展开过就不挂（省掉它的查询）
 	const [sideMounted, setSideMounted] = useState(sideOpen);

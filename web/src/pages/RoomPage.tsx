@@ -40,7 +40,7 @@ import {
 } from "../components/ui/primitives";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
-import { useSidebarShown } from "../state/ui";
+import { usePageChromeLeft } from "../state/ui";
 import { DC_SHEET_RIGHT, type ScreenHeaderLayout } from "./ThreadPage";
 
 export function RoomPage(): ReactNode {
@@ -48,7 +48,7 @@ export function RoomPage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
-	const sidebarShown = useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
 	// 手机与 medium 的内容铺到状态栏下面（同协调对话页）
@@ -57,7 +57,7 @@ export function RoomPage(): ReactNode {
 		sidebarToggle: !expanded,
 		veil: HEADER_VEIL,
 		safeTop: bleedTop,
-		chromeLeft: !sidebarShown,
+		chromeLeft,
 		chromeRight: true,
 	};
 	const room = useRoom(roomId);
