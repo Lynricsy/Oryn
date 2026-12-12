@@ -136,7 +136,8 @@ func (s *Service) signal() {
 
 // SampleCommits 读线程所在 orb 的 git 状态并整体替换 thread_commits 中该线程的行。线程须为工作线程、有 orb、
 // 所属项目有仓库；orb 不可用时什么都不做（不唤醒、不计交互）。解析不出基线（或不是仓库）时只清空该线程的提交行，
-// 绝不取 /git/commits——没有基线时它退化为整段 HEAD 历史。
+// 绝不取 /git/commits——没有基线时它退化为整段 HEAD 历史。主仓库之后对 orb 上每个就绪的关联仓库（M53）再采一次，
+// 只用于推送状态（不写 thread_commits）；关联仓库采样失败只记日志。
 func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 	if s.orbs == nil {
 		return nil
@@ -161,41 +162,31 @@ func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 	if err := s.orbs.EnsureUsable(ctx, orbID, "git", false, 0); err != nil {
 		return err
 	}
-	base := ""
-	if p.BaseBranch != nil {
-		base = *p.BaseBranch
+	if err := s.sampleMain(ctx, t, deref(p.BaseBranch)); err != nil {
+		return err
 	}
-	q := url.Values{"scope": {"uncommitted"}}
-	if base != "" {
-		q.Set("base", base)
-	}
-	var st apigen.GitStatus
-	// runner 线程（M11b）：git 面板的根是线程的工作目录，经 X-Oryn-Workdir 告诉 orbd
-	if err := s.gitGet(ctx, orbID, t.Cwd, "/git/status", q, &st); err != nil {
+	s.sampleLinked(ctx, threadID, orbID)
+	return nil
+}
+
+// sampleMain 采样线程的主仓库：替换 thread_commits，并上报主项目的推送状态。
+func (s *Service) sampleMain(ctx context.Context, t db.Thread, base string) error {
+	threadID, projectID := t.ID, *t.ProjectID
+	st, list, at, err := s.sampleRepo(ctx, *t.OrbID, t.Cwd, "", base)
+	if err != nil {
 		return err
 	}
 	if !st.Repo {
-		if err := s.clearWork(ctx, threadID, *t.ProjectID); err != nil {
+		if err := s.clearWork(ctx, threadID, projectID); err != nil {
 			return err
 		}
 		return s.st.Tx(ctx, func(q *db.Queries) error { return q.DeleteThreadCommits(ctx, threadID) })
 	}
-	work := workstate.Sample{
-		Head: deref(st.Head), Uncommitted: len(st.Files), UncommittedTruncated: st.Truncated, SampledAt: s.Now(),
-	}
-	if st.Base == nil {
+	if list == nil {
 		if err := s.st.Tx(ctx, func(q *db.Queries) error { return q.DeleteThreadCommits(ctx, threadID) }); err != nil {
 			return err
 		}
-		return s.recordWork(ctx, threadID, *t.ProjectID, work)
-	}
-	q = url.Values{"limit": {fmt.Sprint(MaxSampledCommits)}}
-	if base != "" {
-		q.Set("base", base)
-	}
-	var list apigen.GitCommitList
-	if err := s.gitGet(ctx, orbID, t.Cwd, "/git/commits", q, &list); err != nil {
-		return err
+		return s.recordWork(ctx, threadID, projectID, workSample(st, nil, at))
 	}
 	// orbd 的应答不可信：sha 格式或时间不合法的行丢弃
 	minTs := t.CreatedAt - commitTsBefore.Milliseconds()
@@ -218,18 +209,82 @@ func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 			}
 		}
 		if dropped > 0 {
-			slog.Warn("丢弃不合法的提交采样", "thread", threadID, "orb", orbID, "dropped", dropped)
+			slog.Warn("丢弃不合法的提交采样", "thread", threadID, "orb", *t.OrbID, "dropped", dropped)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	work := workSample(st, list, at)
 	if s.cfg.CommitsSampled != nil {
 		s.cfg.CommitsSampled(threadID, work.Head)
 	}
-	// 推送状态的提交数要「基线以来的全部提交」：近似基线（浅克隆、无共同祖先）不算边界；时间不合法的提交照样算，
-	// 那只是统计口径的过滤。sha 不合法的丢弃并按截断处理（列表不完整）。
+	return s.recordWork(ctx, threadID, projectID, work)
+}
+
+// sampleLinked 对 orb 上每个就绪、关联项目未归档的关联仓库带 mount 采样，按该项目的基线上报推送状态（M53）。
+func (s *Service) sampleLinked(ctx context.Context, threadID, orbID string) {
+	rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+	if err != nil {
+		slog.Warn("读取 orb 的关联仓库失败", "thread", threadID, "orb", orbID, "err", err)
+		return
+	}
+	for _, r := range rows {
+		if r.State != "ready" || r.ArchivedAt != nil {
+			continue
+		}
+		st, list, at, err := s.sampleRepo(ctx, orbID, nil, r.MountName, deref(r.BaseBranch))
+		if err == nil {
+			if st.Repo {
+				err = s.recordWork(ctx, threadID, r.ProjectID, workSample(st, list, at))
+			} else {
+				err = s.clearWork(ctx, threadID, r.ProjectID)
+			}
+		}
+		if err != nil {
+			slog.Warn("采样关联仓库失败", "thread", threadID, "orb", orbID, "mount", r.MountName, "err", err)
+		}
+	}
+}
+
+// sampleRepo 读一个仓库的 git 状态，有基线时再读基线以来的提交（list 为 nil 表示没有基线或不是仓库）；at 是读到
+// 状态时的采样时间。mount 为空是主仓库（cwd 非空时是 runner 线程的工作目录，M11b），否则是关联仓库
+// $HOME/workspace/linked/<mount>。
+func (s *Service) sampleRepo(ctx context.Context, orbID string, cwd *string, mount, base string) (st apigen.GitStatus, list *apigen.GitCommitList, at int64, err error) {
+	withRepo := func(q url.Values) url.Values {
+		if base != "" {
+			q.Set("base", base)
+		}
+		if mount != "" {
+			q.Set("mount", mount)
+		}
+		return q
+	}
+	if err := s.gitGet(ctx, orbID, cwd, "/git/status", withRepo(url.Values{"scope": {"uncommitted"}}), &st); err != nil {
+		return st, nil, 0, err
+	}
+	at = s.Now()
+	if !st.Repo || st.Base == nil {
+		return st, nil, at, nil
+	}
+	list = &apigen.GitCommitList{}
+	if err := s.gitGet(ctx, orbID, cwd, "/git/commits", withRepo(url.Values{"limit": {fmt.Sprint(MaxSampledCommits)}}), list); err != nil {
+		return st, nil, at, err
+	}
+	return st, list, at, nil
+}
+
+// workSample 由一个仓库的 git 状态、提交列表（nil = 没有基线）与采样时间得出推送状态的采样。提交数要「基线以来的全部提交」：
+// 近似基线（浅克隆、无共同祖先）不算边界；时间不合法的提交照样算，那只是统计口径的过滤。sha 不合法的丢弃并按截断
+// 处理（列表不完整）。
+func workSample(st apigen.GitStatus, list *apigen.GitCommitList, at int64) workstate.Sample {
+	work := workstate.Sample{
+		Head: deref(st.Head), Uncommitted: len(st.Files), UncommittedTruncated: st.Truncated, SampledAt: at,
+	}
+	if list == nil {
+		return work
+	}
 	if !st.Base.Approximate {
 		work.Boundary = st.Base.MergeBase
 	}
@@ -244,7 +299,7 @@ func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 		}
 		work.Commits = append(work.Commits, c.Sha)
 	}
-	return s.recordWork(ctx, threadID, *t.ProjectID, work)
+	return work
 }
 
 // recordWork 把推送状态的采样交给 workstate（未配置时跳过）。

@@ -18,13 +18,14 @@ import (
 type fakeReach struct {
 	mu      sync.Mutex
 	reach   repos.Reach
+	byProj  map[string]repos.Reach // 非空时按项目给结果（M53：主仓库与关联仓库各自核对）
 	ok      bool
 	calls   []string // head boundary complete
 	commits [][]string
 	kicks   []string
 }
 
-func (f *fakeReach) HeadReach(_ context.Context, _, head, boundary string, commits []string, complete bool) (repos.Reach, bool, error) {
+func (f *fakeReach) HeadReach(_ context.Context, projectID, head, boundary string, commits []string, complete bool) (repos.Reach, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c := "false"
@@ -33,6 +34,9 @@ func (f *fakeReach) HeadReach(_ context.Context, _, head, boundary string, commi
 	}
 	f.calls = append(f.calls, head+" "+boundary+" "+c)
 	f.commits = append(f.commits, commits)
+	if r, ok := f.byProj[projectID]; ok {
+		return r, f.ok, nil
+	}
 	return f.reach, f.ok, nil
 }
 
@@ -161,4 +165,47 @@ func TestSampleWorkStateNotRepo(t *testing.T) {
 	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM thread_work_states`).Scan(&n))
 	assert.Zero(t, n)
 	assert.Equal(t, 2, p.n())
+}
+
+// M53：主仓库之后对就绪的关联仓库带 mount、按关联项目的基线再采一次，推送状态按 (线程, 项目) 各一行、互不覆盖；
+// 关联仓库不写 thread_commits；没就绪的挂载不采样；关联仓库不再是仓库时只清它那一行。
+func TestSampleWorkStateLinked(t *testing.T) {
+	sampled := commitTestNow.UnixMilli()
+	r := &fakeReach{ok: true, byProj: map[string]repos.Reach{
+		"prj_a": {ReadAt: sampled + 1, Pushed: true},
+		"prj_b": {ReadAt: sampled + 1, Unpushed: 1},
+	}}
+	f, s, _, _ := workFixture(t, r)
+	f.exec(`UPDATE projects SET repo_url = 'https://git.example/core.git', base_branch = 'dev' WHERE id = 'prj_b'`)
+	f.exec(`INSERT INTO projects (id, name, created_at, updated_at, repo_url) VALUES ('prj_c', 'gamma', 1, 1, 'https://git.example/c.git')`)
+	f.exec(`INSERT INTO orb_repos (orb_id, project_id, mount_name, state, created_at) VALUES ('orb-1', 'prj_b', 'core', 'ready', 1), ('orb-1', 'prj_c', 'c', 'pending', 1)`)
+	o := s.orbs.(*fakeOrbs)
+	o.mountStatus = map[string]string{"core": `{"repo":true,"head":"` + sha1A + `","base":{"name":"dev","ref":"refs/remotes/origin/dev","mergeBase":"` + mergeBase + `"},` +
+		`"files":[],"scope":"uncommitted","truncated":false}`}
+
+	require.NoError(t, s.SampleCommits(f.ctx, "W"))
+	assert.Equal(t, []string{
+		"orb-1 /git/status?base=main&scope=uncommitted", "orb-1 /git/commits?base=main&limit=200",
+		"orb-1 /git/status?base=dev&mount=core&scope=uncommitted", "orb-1 /git/commits?base=dev&limit=200&mount=core",
+	}, o.requests())
+	states := func() map[string]string {
+		t.Helper()
+		rows, err := f.st.Q.ListThreadWorkStatesByThread(f.ctx, "W")
+		require.NoError(t, err)
+		out := map[string]string{}
+		for _, row := range rows {
+			out[row.ProjectID] = row.State + " " + deref(row.Head)
+		}
+		return out
+	}
+	assert.Equal(t, map[string]string{"prj_a": "pushed " + sha1B, "prj_b": "unpushed " + sha1A}, states())
+	assert.Equal(t, []string{sha1A, sha1B}, commitRows(t, f, "W"), "thread_commits 只来自主仓库")
+
+	// 主仓库再采一次（变为未推送）不动关联仓库那一行；关联仓库不再是仓库时只清它
+	r.mu.Lock()
+	r.byProj["prj_a"] = repos.Reach{ReadAt: sampled + 1, Unpushed: 2}
+	r.mu.Unlock()
+	o.mountStatus["core"] = `{"repo":false,"files":[],"scope":"uncommitted","truncated":false}`
+	require.NoError(t, s.SampleCommits(f.ctx, "W"))
+	assert.Equal(t, map[string]string{"prj_a": "unpushed " + sha1B}, states())
 }

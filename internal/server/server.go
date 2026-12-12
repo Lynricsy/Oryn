@@ -714,7 +714,7 @@ func (s *Server) init(ctx context.Context) error {
 			s.Work.ProjectChanged(projectID)
 		},
 		PublicURL: cfg.PublicURL,
-		Ships:     s.Threads,
+		Ships:     s.GitHub,
 		Box:       box,
 	}, s.Store, s.Vault, s.GitHub); err != nil {
 		return err

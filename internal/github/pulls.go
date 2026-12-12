@@ -86,13 +86,14 @@ func (s *Service) link(ctx context.Context, threadID string, repoID, number int6
 	return true, nil
 }
 
-// onMerged 把关联线程标为已交付（时间 = 合并时间，不归档）并发一条通知；通知失败只记日志。
+// onMerged 在线程的全部关联 PR 都已了结时把线程标为已交付（ShipIfComplete，时间 = 合并时间，不归档），并发一条通知；
+// 通知失败只记日志。
 func (s *Service) onMerged(ctx context.Context, threadID string, pull db.GithubPull) error {
 	at := s.nowMs()
 	if pull.MergedAt != nil {
 		at = *pull.MergedAt
 	}
-	if err := s.th.MarkShipped(ctx, threadID, at); err != nil {
+	if err := s.ShipIfComplete(ctx, threadID, at); err != nil {
 		if errors.Is(err, threads.ErrNotFound) {
 			return nil
 		}
@@ -106,6 +107,32 @@ func (s *Service) onMerged(ctx context.Context, threadID string, pull db.GithubP
 	// R15：线程的 issue 任务置为 merged（已在终态时不覆盖）并冻结 orb
 	s.finishThreadTask(ctx, threadID, taskMerged)
 	return nil
+}
+
+// ShipIfComplete 按线程的全部交付判定是否已交付（M53：一个线程可能在主仓库与关联仓库各开 PR）：还有打开的关联 PR
+// 时不交付；否则有已合并的关联 PR，或线程把提交推上了主项目（托管仓库）的基线分支，就以 at 标为已交付。关闭未合并的
+// PR 不计。线程已交付时 MarkShipped 不改动。也供托管仓库推送后调用（repos.Shipper）。
+func (s *Service) ShipIfComplete(ctx context.Context, threadID string, at int64) error {
+	pulls, err := s.st.Q.ListThreadPulls(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	merged := false
+	for _, p := range pulls {
+		switch p.State {
+		case "open":
+			return nil
+		case "merged":
+			merged = true
+		}
+	}
+	if !merged {
+		pushed, err := s.st.Q.ThreadPushedBase(ctx, threadID)
+		if err != nil || !pushed {
+			return err
+		}
+	}
+	return s.th.MarkShipped(ctx, threadID, at)
 }
 
 // onPullRequest 处理 pull_request 事件：PR 入库，同仓库的打开 PR 按头提交关联到采到该提交的线程。
@@ -156,8 +183,14 @@ func (s *Service) onPullRequest(ctx context.Context, action string, body []byte)
 		merged = &p
 	}
 	for _, l := range live {
-		if merged != nil {
+		switch {
+		case merged != nil:
 			if err := s.onMerged(ctx, l.ThreadID, *merged); err != nil {
+				return "", err
+			}
+		case action == "closed":
+			// 关闭未合并：这个 PR 不再挡着线程的其它交付（M53）
+			if err := s.ShipIfComplete(ctx, l.ThreadID, s.nowMs()); err != nil && !errors.Is(err, threads.ErrNotFound) {
 				return "", err
 			}
 		}
