@@ -92,7 +92,7 @@ func BenchmarkBranchRead(b *testing.B) {
 			ctx := b.Context()
 			tool := []byte(`{"message":{"role":"toolResult","content":"` + strings.Repeat("x", 8192) + `"}}`)
 			answer := []byte(`{"message":{"role":"assistant","content":"done"}}`)
-			require.NoError(b, s.st.Tx(ctx, func(q *db.Queries) error {
+			require.NoError(b, s.st.BatchTx(ctx, count, func(q *db.Queries) error {
 				p := db.UpsertEntryParams{ThreadID: th.ID, File: "main.jsonl", Type: "message"}
 				for i := 1; i <= count; i++ {
 					p.EntryID, p.Payload = strconv.Itoa(i), tool

@@ -46,20 +46,21 @@ func isSynthetic(id string) bool { return strings.HasPrefix(id, "__") }
 func ActiveBranch(entries []Entry, leaf *string) []Entry {
 	type fileEntries struct {
 		first int64
-		byID  map[string]Entry
+		byID  map[string]int
 		last  string
 	}
 	files := map[string]*fileEntries{}
-	for _, e := range entries {
+	for i := range entries {
+		e := &entries[i]
 		if !IsMainFile(e.File) || isSynthetic(e.EntryID) {
 			continue
 		}
 		f := files[e.File]
 		if f == nil {
-			f = &fileEntries{first: e.Seq, byID: map[string]Entry{}}
+			f = &fileEntries{first: e.Seq, byID: map[string]int{}}
 			files[e.File] = f
 		}
-		f.byID[e.EntryID] = e
+		f.byID[e.EntryID] = i
 		f.last = e.EntryID
 	}
 	names := make([]string, 0, len(files))
@@ -68,14 +69,16 @@ func ActiveBranch(entries []Entry, leaf *string) []Entry {
 	}
 	sort.Slice(names, func(i, j int) bool { return files[names[i]].first < files[names[j]].first })
 	empty := leaf != nil && *leaf == ""
-	var out []Entry
+	// 每个文件只回溯一次。访问后删除索引即能截断环，无需复制整行到哈希表或再建访问集合。
+	var chain []int
 	for i, n := range names {
 		f := files[n]
 		if empty && i == len(names)-1 {
 			break
 		}
+		base := len(chain)
 		start := f.last
-		if to, off := offBranchLeaf(f.byID[f.last].Payload); off {
+		if to, off := offBranchLeaf(entries[f.byID[f.last]].Payload); off {
 			start = to
 		}
 		if leaf != nil {
@@ -83,23 +86,29 @@ func ActiveBranch(entries []Entry, leaf *string) []Entry {
 				start = *leaf
 			}
 		}
-		var chain []Entry
-		seen := map[string]bool{}
-		for id := start; id != "" && !seen[id]; {
-			e, ok := f.byID[id]
+		for id := start; id != ""; {
+			idx, ok := f.byID[id]
 			if !ok {
 				break
 			}
-			seen[id] = true
-			chain = append(chain, e)
+			delete(f.byID, id)
+			chain = append(chain, idx)
+			e := &entries[idx]
 			if e.ParentID == nil {
 				break
 			}
 			id = *e.ParentID
 		}
-		for i := len(chain) - 1; i >= 0; i-- {
-			out = append(out, chain[i])
+		for lo, hi := base, len(chain)-1; lo < hi; lo, hi = lo+1, hi-1 {
+			chain[lo], chain[hi] = chain[hi], chain[lo]
 		}
+	}
+	if len(chain) == 0 {
+		return nil
+	}
+	out := make([]Entry, len(chain))
+	for i, idx := range chain {
+		out[i] = entries[idx]
 	}
 	return out
 }
