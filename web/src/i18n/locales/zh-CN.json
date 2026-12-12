@@ -4467,6 +4467,8 @@
 			"frameCount_other": "{{count}} 帧",
 			"framesPending_one": "{{count}} 帧画面已交给模型；本轮记入转录后显示",
 			"framesPending_other": "{{count}} 帧画面已交给模型；本轮记入转录后显示",
+			"framesFailed_one": "{{count}} 帧画面加载失败：数据可能已被清理",
+			"framesFailed_other": "{{count}} 帧画面加载失败：数据可能已被清理",
 			"audioFrom": "音频片段从 {{at}} 开始"
 		},
 		"desktopRecord": {

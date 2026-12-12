@@ -4467,6 +4467,8 @@
 			"frameCount_other": "{{count}} frames",
 			"framesPending_one": "{{count}} frame was sent to the model; it shows once this turn is saved to the transcript",
 			"framesPending_other": "{{count}} frames were sent to the model; they show once this turn is saved to the transcript",
+			"framesFailed_one": "{{count}} frame couldn't be loaded: the data may have been cleaned up",
+			"framesFailed_other": "{{count}} frames couldn't be loaded: the data may have been cleaned up",
 			"audioFrom": "Audio clip starts at {{at}}"
 		},
 		"desktopRecord": {

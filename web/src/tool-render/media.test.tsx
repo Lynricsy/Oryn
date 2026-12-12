@@ -162,9 +162,25 @@ describe("video_read 卡片", () => {
 		modalities: ["frames", "audio"],
 	};
 
-	it("入库后的帧按时间戳显示缩略图，音频片段可播放；实时帧里被裁掉的帧给出待显示说明", () => {
+	it("历史回放：帧与音频的 blob 里是整串 data URL 文本，取回校验后显示与播放；被裁掉、取回失败的帧各给说明", async () => {
+		const BAD_SHA = "c".repeat(64);
+		// omp externalizeImageDataUrlSync：blob 内容是 data URL 的 UTF-8 文本，不是解码后的字节
+		const bodies: Record<string, string> = {
+			[PNG_SHA]: "data:image/jpeg;base64,/9j/AAA=",
+			[SHA]: "data:audio/wav;base64,UklGRg==",
+			[BAD_SHA]: "<html>not a data url</html>",
+		};
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const sha = String(input).split("/").pop() ?? "";
+			return new Response(bodies[sha] ?? "", {
+				headers: { "Content-Type": "application/octet-stream" },
+			});
+		});
+		const play = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockResolvedValue(undefined);
 		const result: ToolResultLike = {
-			content: [{ type: "text", text: "2 frames + audio slice" }],
+			content: [{ type: "text", text: "3 frames + audio slice" }],
 			providerMetadata: {
 				type: "video_read",
 				execution: "client",
@@ -172,6 +188,7 @@ describe("video_read 卡片", () => {
 					frames: [
 						{ timestamp_seconds: 1, image_url: `blob:sha256:${PNG_SHA}` },
 						{ timestamp_seconds: 1.5, image_url: "", orynElided: 900 },
+						{ timestamp_seconds: 2, image_url: `blob:sha256:${BAD_SHA}` },
 					],
 					audio: { start_seconds: 1, audio_url: `blob:sha256:${SHA}` },
 				},
@@ -182,13 +199,21 @@ describe("video_read 卡片", () => {
 		);
 		expect(container.querySelector(".tv-sum")).toHaveTextContent("vid_1");
 		expect(container.querySelector(".tv-sum")).toHaveTextContent("0:01–0:02.5");
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("2 帧");
+		expect(container.querySelector(".tv-meta")).toHaveTextContent("3 帧");
+		await screen.findByText(/1 帧画面加载失败/);
 		const imgs = container.querySelectorAll("img.tv-img");
 		expect(imgs).toHaveLength(1);
-		expect(imgs[0]).toHaveAttribute("src", `/api/v1/blobs/${PNG_SHA}`);
+		expect(imgs[0]).toHaveAttribute("src", "data:image/jpeg;base64,/9j/AAA=");
 		expect(document.body).toHaveTextContent("1 帧画面已交给模型");
-		expect(screen.getByTestId("tts-audio")).toBeInTheDocument();
 		expect(document.body).toHaveTextContent("音频片段从 0:01 开始");
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "播放" }));
+		});
+		expect(screen.getByTestId("tts-audio")).toHaveAttribute(
+			"src",
+			"data:audio/wav;base64,UklGRg==",
+		);
+		expect(play).toHaveBeenCalledTimes(1);
 	});
 
 	it("未知 video_id 的诊断按错误显示；元数据给出时长、分辨率、帧率与声音", () => {

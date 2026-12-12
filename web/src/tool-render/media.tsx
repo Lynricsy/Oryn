@@ -58,26 +58,48 @@ export function parseDataUrl(
 	return m ? { mimeType: m[1] ?? "", data: m[2] ?? "" } : null;
 }
 
+const BASE64 = /^[A-Za-z0-9+/=\s]*$/;
+
 /**
- * 音频数据的取回函数：blob 引用取回后按 `mime` 包成对象 URL；内联 base64 直接给 data URL；
- * 空串（实时帧里已裁掉）或类型放不了时 null。
+ * 取回外置成 blob 的 data URL：omp 把 `video_read` 输出里的 `image_url` / `audio_url` 整串按 UTF-8 文本存进
+ * blob（`externalizeImageDataUrlSync`），与音频块、图片块存解码后的原始字节不同。取回文本后校验是 base64 data URL。
+ */
+export async function fetchDataUrlBlob(
+	url: string,
+): Promise<{ mimeType: string; data: string }> {
+	const d = parseDataUrl((await (await rawFetch(url)).text()).trim());
+	if (!d || !BASE64.test(d.data)) throw new Error("blob is not a data URL");
+	return d;
+}
+
+/**
+ * 音频数据的取回函数：blob 引用取回后按 `mime` 包成对象 URL（`dataUrlBlob` 时 blob 里是 data URL 文本，
+ * 取回后按其中的类型给 data 地址）；内联 base64 直接给 data URL；空串（实时帧里已裁掉）或类型放不了时 null。
  */
 export function audioLoader(
 	data: string,
 	mimeType: string,
 	blob: AssetUrls["blob"],
+	dataUrlBlob = false,
 ): (() => Promise<string>) | null {
 	const mime = playableAudioMime(mimeType);
 	if (!mime || !data) return null;
 	const m = BLOB_REF.exec(data);
 	if (m) {
 		const url = blob(m[1] ?? "");
+		if (dataUrlBlob)
+			return async () => {
+				const d = await fetchDataUrlBlob(url);
+				const real = playableAudioMime(d.mimeType);
+				if (!real) throw new Error(`unplayable ${d.mimeType}`);
+				return `data:${real};base64,${d.data}`;
+			};
 		return async () => {
 			const bytes = await (await rawFetch(url)).blob();
 			return URL.createObjectURL(new Blob([bytes], { type: mime }));
 		};
 	}
-	if (!/^[A-Za-z0-9+/=\s]*$/.test(data)) return null;
+	if (!BASE64.test(data)) return null;
 	return () => Promise.resolve(`data:${mime};base64,${data}`);
 }
 
@@ -96,6 +118,7 @@ export function MediaAudio({
 	mimeType,
 	duration,
 	elided,
+	dataUrlBlob,
 	path,
 	host,
 }: {
@@ -104,6 +127,8 @@ export function MediaAudio({
 	duration?: number;
 	/** 实时帧里被裁掉的 base64 字节数。 */
 	elided?: number;
+	/** blob 引用里存的是 data URL 文本（`video_read` 的 `audio_url`）。 */
+	dataUrlBlob?: boolean;
 	/** 源文件（绝对路径）：数据不在时放 orb 上的它。 */
 	path?: string | null;
 	host?: ToolRenderHost;
@@ -111,7 +136,7 @@ export function MediaAudio({
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
 	const failed = <Note tone="err">{t("toolRender.media.audioFailed")}</Note>;
-	const load = audioLoader(data, mimeType, assets.blob);
+	const load = audioLoader(data, mimeType, assets.blob, dataUrlBlob);
 	if (load)
 		return (
 			<AudioPlayer

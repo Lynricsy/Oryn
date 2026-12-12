@@ -3,13 +3,16 @@
  * 取本会话附上或读过的视频的元数据（`action: "metadata"`），或某段时间的帧与音频（`action: "read"`）。
  * 交给模型的结构化输出在结果的 `providerMetadata.output`：元数据是 `{ duration_seconds, width, height,
  * source_fps?, has_audio }`，读取是 `{ frames?: [{ timestamp_seconds, image_url }], audio?: { start_seconds,
- * audio_url } }`，出错（未知 id、范围不合法）时是一句诊断。转录条目里帧与音频是 `blob:sha256:` 引用；
+ * audio_url } }`，出错（未知 id、范围不合法）时是一句诊断。转录条目里帧与音频是 `blob:sha256:` 引用，blob 里存的是
+ * 整串 data URL 的 UTF-8 文本（不是解码后的字节），取回文本、校验类型与 base64 后再显示；
  * 实时帧里的 data URL 已被控制面裁掉（空串 + `orynElided`），帧与音频要等回合入库后才显示。
  * 头部：视频 id 与所读区间、模态；读数是帧数与音频。输出段是帧缩略图（带时间戳）与音频片段播放器。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MediaAudio, parseDataUrl } from "../media";
+import { useAssetUrls } from "../../lib/asset-urls";
+import { rasterMime } from "../../lib/image-src";
+import { fetchDataUrlBlob, MediaAudio, parseDataUrl } from "../media";
 import { Badge, ErrorBlock, Note, ResultImages } from "../parts";
 import type {
 	ToolRenderer,
@@ -33,26 +36,91 @@ function clock(sec: number): string {
 	return frac >= 0.05 ? `${whole}.${Math.round(frac * 10) % 10}` : whole;
 }
 
-/** 帧：时间戳与可显示的图片块（数据被裁掉时 image 为 null）。 */
+/** 帧：时间戳，内联的图片块（data URL 直接拆出），或入库后的 blob 引用（取回后才是图片）；都没有时数据已被裁掉。 */
 interface Frame {
 	at: number | null;
 	image: ToolResultImage | null;
+	sha: string | null;
 }
 
-/** blob 引用或 data URL → 图片块；空串（实时帧里已裁掉）等 null。帧是 JPEG，入库后的引用丢了类型，按 JPEG 记。 */
-function imageOf(url: string): ToolResultImage | null {
-	if (url.startsWith("blob:sha256:"))
-		return { type: "image", data: url, mimeType: "image/jpeg" };
-	const d = parseDataUrl(url);
-	return d ? { type: "image", data: d.data, mimeType: d.mimeType } : null;
+const BLOB_REF = /^blob:sha256:([0-9a-f]{64})$/;
+
+/** data URL 里的栅格图（类型不在白名单时 null）。 */
+function rasterOf(
+	d: { mimeType: string; data: string } | null,
+): ToolResultImage | null {
+	const mime = d ? rasterMime(d.mimeType) : null;
+	return d && mime ? { type: "image", data: d.data, mimeType: mime } : null;
 }
 
 function framesOf(out: Record<string, unknown>): Frame[] {
 	if (!Array.isArray(out.frames)) return [];
-	return out.frames.filter(isRecord).map((f) => ({
-		at: num(f.timestamp_seconds),
-		image: imageOf(str(f.image_url) ?? ""),
-	}));
+	return out.frames.filter(isRecord).map((f) => {
+		const url = str(f.image_url) ?? "";
+		return {
+			at: num(f.timestamp_seconds),
+			image: rasterOf(parseDataUrl(url)),
+			sha: BLOB_REF.exec(url)?.[1] ?? null,
+		};
+	});
+}
+
+/**
+ * 帧缩略图：blob 引用的帧在挂载时取回 data URL 文本（取不回或不是栅格图的记为失败），与内联的帧一起按时间排开；
+ * 被裁掉的帧与失败的帧各给一行说明。
+ */
+function FrameGallery({ frames }: { frames: Frame[] }): ReactNode {
+	const { t } = useTranslation();
+	const assets = useAssetUrls();
+	const shas = frames.flatMap((f) => (f.sha ? [f.sha] : [])).join(",");
+	const [fetched, setFetched] = useState<
+		Readonly<Record<string, ToolResultImage | false>>
+	>({});
+	useEffect(() => {
+		if (!shas) return;
+		let live = true;
+		for (const sha of shas.split(","))
+			fetchDataUrlBlob(assets.blob(sha))
+				.then(rasterOf, () => null)
+				.then((img) => {
+					if (live) setFetched((p) => ({ ...p, [sha]: img ?? false }));
+				});
+		return () => {
+			live = false;
+		};
+	}, [shas, assets]);
+	const shown: { at: number | null; image: ToolResultImage }[] = [];
+	let pending = 0;
+	let failed = 0;
+	for (const f of frames) {
+		const got = f.sha ? fetched[f.sha] : undefined;
+		const image = f.image ?? got ?? null;
+		if (image) shown.push({ at: f.at, image });
+		else if (got === false) failed++;
+		else if (!f.sha) pending++;
+	}
+	return (
+		<>
+			{shown.length > 0 && (
+				<>
+					<ResultImages result={{ content: shown.map((f) => f.image) }} />
+					<div className="tv-read-caption">
+						{shown.map((f) => (f.at === null ? "…" : clock(f.at))).join(" · ")}
+					</div>
+				</>
+			)}
+			{pending > 0 && (
+				<Note>
+					{t("toolRender.videoRead.framesPending", { count: pending })}
+				</Note>
+			)}
+			{failed > 0 && (
+				<Note tone="err">
+					{t("toolRender.videoRead.framesFailed", { count: failed })}
+				</Note>
+			)}
+		</>
+	);
 }
 
 function rangeOf(args: Record<string, unknown>): string | null {
@@ -165,33 +233,17 @@ function Result({ result }: ToolRenderProps): ReactNode {
 	if (!Array.isArray(out.frames) && !isRecord(out.audio))
 		return <MetadataFacts out={out} />;
 	const frames = framesOf(out);
-	const shown = frames.filter((f) => f.image !== null);
 	const audio = isRecord(out.audio) ? out.audio : null;
 	const audioUrl = audio ? (str(audio.audio_url) ?? "") : "";
-	const audioData = audioUrl.startsWith("blob:sha256:")
+	// 入库后的 blob 里是 data URL 文本，真实类型取回后才知道；这里的类型只用于判定能否播放（片段是 WAV）
+	const audioData = BLOB_REF.test(audioUrl)
 		? { data: audioUrl, mimeType: "audio/wav" }
 		: (parseDataUrl(audioUrl) ?? { data: "", mimeType: "audio/wav" });
 	const audioFrom = audio ? num(audio.start_seconds) : null;
 	const audioTo = audio ? num(audio.end_seconds) : null;
 	return (
 		<>
-			{shown.length > 0 && (
-				<>
-					<ResultImages
-						result={{ content: shown.map((f) => f.image as ToolResultImage) }}
-					/>
-					<div className="tv-read-caption">
-						{shown.map((f) => (f.at === null ? "…" : clock(f.at))).join(" · ")}
-					</div>
-				</>
-			)}
-			{shown.length < frames.length && (
-				<Note>
-					{t("toolRender.videoRead.framesPending", {
-						count: frames.length - shown.length,
-					})}
-				</Note>
-			)}
+			{frames.length > 0 && <FrameGallery frames={frames} />}
 			{audio && (
 				<>
 					<MediaAudio
@@ -203,6 +255,7 @@ function Result({ result }: ToolRenderProps): ReactNode {
 								: undefined
 						}
 						elided={num(audio.orynElided) ?? undefined}
+						dataUrlBlob
 					/>
 					{audioFrom !== null && (
 						<div className="tv-read-caption">
