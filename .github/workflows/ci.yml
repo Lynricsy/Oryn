@@ -13,7 +13,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 按 PR 改动的文件决定下面各 job 跑不跑（.github/scripts/ci-scope.sh）；推送 main 一律全跑，兜住规则的疏漏
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.scope.outputs.go }}
+      web: ${{ steps.scope.outputs.web }}
+      probe: ${{ steps.scope.outputs.probe }}
+      desktop: ${{ steps.scope.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # PR 的合并提交与它的第一父提交（目标分支）
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: bash .github/scripts/ci-scope.sh ci
+
   go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -44,8 +66,26 @@ jobs:
       - name: 安装 git-lfs
         run: git lfs version || (sudo apt-get update && sudo apt-get install -y git-lfs)
       - run: go test ./...
-      # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
-      # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
+
+  # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
+  # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
+  # 与 go job 并行：它只用到 internal/artifacts 的探针服务与 make web 的产物
+  artifact-probe:
+    needs: changes
+    if: needs.changes.outputs.probe == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
       - name: 构建嵌入的 Web 产物（查看器与页面运行时）
         run: make web
       - name: 安装 Playwright 浏览器（WebKit、Chromium）
@@ -56,6 +96,8 @@ jobs:
         run: bun run probe:artifact-browser
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -75,6 +117,8 @@ jobs:
       - run: bun run build
 
   desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

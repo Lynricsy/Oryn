@@ -150,7 +150,7 @@ make android DIST=foss                                      # 仓库根目录：
 
 ## 发版
 
-移动端与服务端、桌面端共用 tag 与 Release，流程、判断规则与 tag 规则见 [desktop.md](desktop.md)「发版」：只有打进 App 的文件（Tauri 壳、连接页及其构建配置、`mobile.yml`）自上一个带 APK 的正式版起有改动（或 tag 说明带 `[clients]`）时才构建 APK / AAB 并上传 TestFlight，否则这一版沿用上一版的移动端。`mobile.yml` 的 `pull_request.paths` 还含线程页等服务器下发的页面，只决定 PR 跑不跑模拟器布局检查，不触发发版构建。
+移动端与服务端、桌面端共用 tag 与 Release，流程、判断规则与 tag 规则见 [desktop.md](desktop.md)「发版」：只有打进 App 的文件（Tauri 壳、连接页及其构建配置、`mobile.yml`）自上一个带 APK 的正式版起有改动（或 tag 说明带 `[clients]`）时才构建 APK / AAB 并上传 TestFlight，否则这一版沿用上一版的移动端。PR 跑哪些移动端检查由 `.github/scripts/ci-scope.sh` 按改动决定：原生改动全跑；只改了线程页等服务器下发、但模拟器检查会加载的页面时，只跑 Android foss 冒烟与 iOS 的 e2e / duo 两项；这些页面不触发发版构建。
 
 1. 改 `web/src-tauri/Cargo.toml` 的 `version`（只写 `x.y.z`；`versionCode` = `major*1000000 + minor*1000 + patch`，预发布与正式版相同）。
 2. 打 tag `v<版本>` 或预发布 `v<版本>-rc.N` 并推送。

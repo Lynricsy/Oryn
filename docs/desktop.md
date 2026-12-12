@@ -171,7 +171,7 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 
-PR 只要改动 `web/src-tauri/**`、`web/src/launcher/**`、`web/launcher.html` 或 `desktop.yml` 本身，就会跑一遍三平台构建和冒烟。构建产物作为 workflow artifacts 上传，不发布。
+PR 改到桌面端会打进 App 的文件（Tauri 壳与连接页、它们的构建依赖与配置，以及 `desktop.yml` 本身；只属于 Android / iOS 的原生文件除外，判断见 `.github/scripts/ci-scope.sh`）时，会跑一遍三平台构建和冒烟。构建产物作为 workflow artifacts 上传，不发布。
 
 ### 工作流的安全约束
 

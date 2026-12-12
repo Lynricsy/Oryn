@@ -8,6 +8,8 @@ name: mobile
 #   原生底栏的裁切要和真实网页的卡片一起看，只在这里检查），ios-duo-check.sh 是 iPhone Duo 折叠往返，
 #   ios-push-check.sh 是推送探针（AppDelegate 的 APNs 注册回调钩子、网关 challenge 的前台处理、Notification Service Extension 解密），
 #   ios-push-unit.sh 是推送共享代码单测。不签名、拿不到签名 secret。
+#   PR 只跑与改动相关的部分（prepare 调 .github/scripts/ci-scope.sh，规则与各组路径见脚本）：原生改动全跑；只改了模拟器检查会加载的网页时，
+#   只跑加载网页的 Android foss 构建与冒烟、iOS 构建与 ios-sim (e2e / duo)；只属于另一端的原生改动不跑这一端。发版与手动触发总是全跑。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`android-release` 额外以发布密钥构建签名的分架构 release APK（arm64-v8a / armeabi-v7a / x86_64）
 #   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA 并上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
 #   发布 Release 在 release.yml 的 `publish` 里，等服务端与桌面端也成功后才做。
@@ -31,37 +33,12 @@ on:
         description: 产物文件名里的版本标签（tag 去掉 v，预发布带 -rc.N 后缀）
         type: string
         required: true
+  # 粗筛：web/ 以外的改动都与移动端无关；细分由 prepare 的「检查范围」决定
   pull_request:
     paths:
-      - "web/src-tauri/**"
-      - "web/src/launcher/**"
-      - "web/launcher.html"
-      # 端到端检查（ios-e2e-check.sh）驱动的网页侧：原生底栏与原生页头的桥、控制器、下沉侧栏与线程页头
-      - "web/src/lib/host.ts"
-      - "web/src/lib/native-tab-bar.ts"
-      - "web/src/lib/native-header.ts"
-      - "web/src/lib/native-sink.ts"
-      - "web/src/lib/viewport.ts"
-      - "web/src/components/layout/SinkLayout.tsx"
-      - "web/src/components/layout/SectionTabBar.tsx"
-      # 首页的侧栏钮由原生页头接管（只有侧栏钮的 spec，key = home）
-      - "web/src/pages/HomePage.tsx"
-      # 下沉侧栏的宽度、根滚动模式与卡片的开合样式都在这里
-      - "web/src/index.css"
-      - "web/src/components/layout/SectionPanes.tsx"
-      - "web/src/components/thread/CompactThreadHeader.tsx"
-      - "web/src/components/thread/ThreadHeader.tsx"
-      - "web/src/components/thread/RightPanel.tsx"
-      - "web/src/pages/ThreadPage.tsx"
-      - "web/public/webview-check.js"
-      # Android 冒烟（android-smoke.sh）驱动的分享进来：选择页、页面侧的分享状态与 mock 的落点列表
-      - "web/src/components/intake/**"
-      - "web/src/lib/intake.ts"
-      - "web/src/state/share-intake.ts"
-      - "web/src/api/intake-queries.ts"
-      - "web/src/components/layout/AppShell.tsx"
-      - "web/src/mock/**"
+      - "web/**"
       - ".github/workflows/mobile.yml"
+      - ".github/scripts/ci-scope.sh"
   workflow_dispatch:
     inputs:
       export_ios_project:
@@ -88,9 +65,13 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       label: ${{ steps.meta.outputs.label }}
       is_release: ${{ steps.meta.outputs.is_release }}
+      android_dists: ${{ steps.scope.outputs.android_dists }}
+      ios_checks: ${{ steps.scope.outputs.ios_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # PR 的合并提交与它的第一父提交（目标分支），供「检查范围」比较
+          fetch-depth: 2
           persist-credentials: false
       - name: 读取版本
         id: meta
@@ -123,17 +104,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "版本 ${version}（产物标签 ${label}）；发布：${is_release}${TAG:+（$TAG）}" >> "$GITHUB_STEP_SUMMARY"
 
+      # PR 按改动决定跑哪些 Android 发行版与哪几项 iOS 模拟器检查；发版（workflow_call）与手动触发全跑
+      - name: 检查范围
+        id: scope
+        run: bash .github/scripts/ci-scope.sh mobile
+
   # PR / 手动触发的构建：只读令牌，只出 debug 包。与 android-release 共用 strategy 与 steps（YAML 锚点），
   # 两者只差权限与触发条件——job 级 permissions 不能按表达式切换，所以拆成两个 job。
   android:
     needs: prepare
-    if: needs.prepare.outputs.is_release != 'true'
+    if: needs.prepare.outputs.is_release != 'true' && needs.prepare.outputs.android_dists != '[]'
     permissions:
       contents: read
     strategy: &android-strategy
       fail-fast: false
       matrix:
-        dist: [foss, gms]
+        # PR 只改了冒烟加载的网页时只有 foss（冒烟装的包）；发版总是 foss 与 gms
+        dist: ${{ fromJSON(needs.prepare.outputs.android_dists) }}
     name: android (${{ matrix.dist }})
     runs-on: ubuntu-24.04
     env:
@@ -430,6 +417,7 @@ jobs:
   # 签名构建见下方 ios-release，它等五项全部通过。
   ios-build:
     needs: prepare
+    if: needs.prepare.outputs.ios_checks != '[]'
     # macos-latest 仍是 Xcode 26.x（iOS 26.x SDK），App Store 自 2027-04 起只收 iOS 27 SDK 构建的包（ITMS-90725）；
     # iPhone Duo 要 27.1 SDK 才铺满整块屏，并且要 27.1 的模拟器运行时跑 ios-sim (duo) 的折叠往返
     runs-on: xcode-27
@@ -600,28 +588,19 @@ jobs:
 
   # 五项模拟器检查，各自的结果、截图与 xcresult 在产物 ios-screenshot-<项> 里（含 <项>/.complete：脚本跑完全部断言且通过才写）。
   ios-sim:
-    needs: ios-build
+    needs: [prepare, ios-build]
     name: ios-sim (${{ matrix.check }})
     runs-on: xcode-27
-    timeout-minutes: ${{ matrix.timeout }}
+    # 各项时限：e2e 的脚本与测试的等待、按住时长都乘以 E2E_WAIT_SCALE（缺省 4，见 ios-e2e-check.sh），时限随之放宽；
+    # push 在新建模拟器的第 1 轮最多等授权框 16 分钟（240 × 4 秒，见 PushE2ETests.swift）
+    timeout-minutes: ${{ fromJSON('{"header":30,"e2e":105,"duo":45,"push":90,"push-unit":30}')[matrix.check] }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - check: header
-            timeout: 30
-          # 脚本与测试的等待、按住时长都乘以 E2E_WAIT_SCALE（缺省 4，见 ios-e2e-check.sh），时限随之放宽
-          - check: e2e
-            timeout: 105
-          - check: duo
-            timeout: 45
-          # 新建模拟器的第 1 轮最多等授权框 16 分钟（240 × 4 秒，见 PushE2ETests.swift）
-          - check: push
-            timeout: 90
-          - check: push-unit
-            timeout: 30
+        # PR 只改了网页时只有加载网页的 e2e 与 duo；原生改动、发版与手动触发是全部五项
+        check: ${{ fromJSON(needs.prepare.outputs.ios_checks) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
