@@ -12,7 +12,7 @@ import { useBreakpoint } from "../../lib/viewport";
 import { useIndex } from "../../state/stores";
 import {
 	uiStore,
-	useSidebarShown,
+	usePageChromeLeft,
 	useSidebarToggleShown,
 } from "../../state/ui";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
@@ -56,7 +56,7 @@ export function StatsTitleBar({
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const search = statsSearch(params);
 	const tabs = (
 		<nav

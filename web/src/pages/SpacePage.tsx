@@ -35,7 +35,7 @@ import {
 import { confirmAction } from "../lib/confirm";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
-import { useSidebarShown } from "../state/ui";
+import { usePageChromeLeft } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	type ScreenHeaderLayout,
@@ -247,7 +247,7 @@ export function SpacePage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
 	const [editing, setEditing] = useState(false);

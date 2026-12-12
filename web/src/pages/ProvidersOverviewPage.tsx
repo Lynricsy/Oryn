@@ -41,7 +41,7 @@ import {
 	withUnlimitedCount,
 } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 type NodeFilter = "all" | "online" | "offline" | "disabled";
 
@@ -100,7 +100,7 @@ export function ProvidersOverviewPage(): ReactNode {
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 
 	const overview = useProvidersOverview();
 	const [nodeFilter, setNodeFilter] = useState<NodeFilter>("all");
