@@ -20,9 +20,10 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
 
-// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录（~/.oryn/threads/<id>）与
-// ~/workspace 打成 S1 布局的 tar（threads/<id>/**、repo/**，末尾 manifest.json，trailer 带去掉 treeEntries 的 manifest），
-// 导入把它们解回目标 orb 的 $HOME。只为线程服务的恢复与跨 provider 热换测试：不比对 git 状态（inspect 只有 mode/root）。
+// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录（~/.oryn/threads/<id>）、
+// ~/workspace/linked/<挂载名>（M53 关联仓库）与 ~/workspace 的其余部分打成 S1 布局的 tar（threads/<id>/**、linked/<挂载名>/**、
+// repo/**，末尾 manifest.json，trailer 带去掉 treeEntries 的 manifest），导入把它们解回目标 orb 的 $HOME（关联仓库目录整体
+// 替换）。只为线程服务的恢复与跨 provider 热换测试：不比对 git 状态（inspect 只有 mode/root 与各关联仓库的挂载名）。
 
 // WorkspaceExport 实现 wsarchive.Orbs：orb 须有 link（同真实封装：没有 link → orbs.ErrOrbNotReady，不唤醒）；FailExport
 // 设置的错误非 nil 时返回它。
@@ -40,10 +41,13 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 	home := o.Home(orbID)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	add := func(src, prefix string) error {
+	add := func(src, prefix string, skip string) error {
 		return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
+			}
+			if err == nil && skip != "" && p == skip {
+				return filepath.SkipDir
 			}
 			if err != nil || !d.Type().IsRegular() {
 				return err
@@ -61,7 +65,8 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 		})
 	}
 	man := apigen.WorkspaceArchiveManifest{Version: 1, Root: "workspace", Mode: "plain", Threads: []apigen.ThreadID{},
-		Inspect: apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{}}}
+		Inspect: apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{},
+			Linked: fakeLinked(home)}}
 	sorted := append([]string(nil), threads...)
 	sort.Strings(sorted)
 	for _, id := range sorted {
@@ -69,13 +74,19 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 		if _, err := os.Stat(dir); err != nil {
 			return nil, &orbs.OrbdError{Status: http.StatusBadRequest, Code: "session_missing", Message: id}
 		}
-		if err := add(dir, "threads/"+id); err != nil {
+		if err := add(dir, "threads/"+id, ""); err != nil {
 			return nil, err
 		}
 		man.Threads = append(man.Threads, id)
 		man.Inspect.Threads[id] = id
 	}
-	if err := add(filepath.Join(home, "workspace"), "repo"); err != nil {
+	linkedDir := filepath.Join(home, "workspace", "linked")
+	for m := range man.Inspect.Linked {
+		if err := add(filepath.Join(linkedDir, m), "linked/"+m, ""); err != nil {
+			return nil, err
+		}
+	}
+	if err := add(filepath.Join(home, "workspace"), "repo", linkedDir); err != nil {
 		return nil, err
 	}
 	body, _ := json.Marshal(man)
@@ -137,6 +148,14 @@ func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, body io.Reader) 
 			dst = filepath.Join(home, ".oryn", "threads", filepath.FromSlash(rest))
 		case strings.HasPrefix(h.Name, "repo/"):
 			dst = filepath.Join(home, "workspace", filepath.FromSlash(strings.TrimPrefix(h.Name, "repo/")))
+		case strings.HasPrefix(h.Name, "linked/"):
+			rest := strings.TrimPrefix(h.Name, "linked/")
+			m, _, _ := strings.Cut(rest, "/")
+			if !replaced["linked/"+m] {
+				replaced["linked/"+m] = true
+				_ = os.RemoveAll(filepath.Join(home, "workspace", "linked", m))
+			}
+			dst = filepath.Join(home, "workspace", "linked", filepath.FromSlash(rest))
 		default:
 			continue
 		}
@@ -157,9 +176,29 @@ func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, body io.Reader) 
 	return res, nil
 }
 
-// WorkspaceInspect 实现 wsarchive.Orbs（替身不比对：只有 mode / root）。
-func (o *Orbs) WorkspaceInspect(context.Context, string, []string, bool) (apigen.WorkspaceInspect, error) {
-	return apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{}}, nil
+// WorkspaceInspect 实现 wsarchive.Orbs（替身不比对：只有 mode / root 与 ~/workspace/linked 下的挂载名）。
+func (o *Orbs) WorkspaceInspect(_ context.Context, orbID string, _ []string, _ bool) (apigen.WorkspaceInspect, error) {
+	return apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{},
+		Linked: fakeLinked(o.Home(orbID))}, nil
+}
+
+// fakeLinked 是替身的关联仓库比对项：~/workspace/linked 下每个目录一项（tree 记挂载名）；没有时为 nil。
+func fakeLinked(home string) map[string]apigen.WorkspaceLinkedInspect {
+	des, err := os.ReadDir(filepath.Join(home, "workspace", "linked"))
+	if err != nil {
+		return nil
+	}
+	var out map[string]apigen.WorkspaceLinkedInspect
+	for _, de := range des {
+		if !de.IsDir() {
+			continue
+		}
+		if out == nil {
+			out = map[string]apigen.WorkspaceLinkedInspect{}
+		}
+		out[de.Name()] = apigen.WorkspaceLinkedInspect{Refs: []apigen.WorkspaceRef{}, Tree: de.Name()}
+	}
+	return out
 }
 
 // FailImport 让之后的 WorkspaceImport 返回 err（nil 恢复成功）。

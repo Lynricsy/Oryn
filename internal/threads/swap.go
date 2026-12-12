@@ -954,6 +954,16 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 		s.publishOrbs(ctx, from, to)
 		s.swapNotice(ctx, op.ID, notices...)
 	}
+	// 新 orb 接替来源的关联仓库挂载（M53；恢复的来源是归档行的 orb，已软删但挂载行仍在）。幂等，重启续作时再复制一次无妨；
+	// 回滚时把新 orb 上中途挂载的仓库带回旧 orb。目标的 runPhase 按挂载清单克隆（快照热换已有检出则跳过）。
+	if from != "" && from != to {
+		if err := s.orbs.CopyLinked(ctx, from, to); err != nil {
+			if ctx.Err() != nil {
+				return errSwapStop
+			}
+			return err
+		}
+	}
 	if err := s.waitSwapTarget(ctx, op, to); err != nil {
 		return err
 	}
