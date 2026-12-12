@@ -2016,18 +2016,13 @@ export function PlanProposalDialog({
 					{/* 执行档位与执行钮成一组：「交给谁」紧挨「执行」；窄屏这组独占一行，胶囊在左、执行钮撑满余下 */}
 					<div className="ml-auto flex min-w-0 items-center gap-2 max-sm:w-full">
 						{tiers && (
-							<>
-								<span className="shrink-0 text-faint text-xs max-sm:hidden">
-									{t("plan.continueWith")}
-								</span>
-								<PlanTierPicker
-									threadId={threadId}
-									tiers={tiers}
-									value={tier}
-									onChange={setTier}
-									disabled={busy}
-								/>
-							</>
+							<PlanTierPicker
+								threadId={threadId}
+								tiers={tiers}
+								value={tier}
+								onChange={setTier}
+								disabled={busy}
+							/>
 						)}
 						<Button
 							variant="accent"

@@ -16,6 +16,7 @@ import {
 	useCallback,
 	useId,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -75,6 +76,8 @@ export function PlanTierPicker({
 	const listId = useId();
 	const [open, setOpen] = useState(false);
 	const close = useCallback(() => setOpen(false), []);
+	// 弹层在 mousedown 就把胶囊当外点关掉了：按下时记住当时开没开，随后的 click 据此切换，再点胶囊才能收起
+	const openAtDown = useRef<boolean | undefined>(undefined);
 	const queryable = useThread(threadId, agentQueryable);
 	// 与模型对话框同一份角色视图（共用缓存）：cycleOrder 定色相，role 配置给显示名
 	const view = useRoleView(threadId, queryable, true);
@@ -135,7 +138,14 @@ export function PlanTierPicker({
 				disabled={disabled}
 				data-role={current.tier.role}
 				style={{ "--role-h": current.hue } as CSSProperties}
-				onClick={() => setOpen((o) => !o)}
+				onMouseDown={() => {
+					openAtDown.current = open;
+				}}
+				onClick={() => {
+					const was = openAtDown.current ?? open;
+					openAtDown.current = undefined;
+					setOpen(!was);
+				}}
 				onKeyDown={(e) => {
 					if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !open) {
 						e.preventDefault();
