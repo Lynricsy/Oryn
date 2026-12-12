@@ -1,0 +1,172 @@
+package threads
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
+)
+
+// MessageBranch 保留完整的活动链（包括非消息游标），按需分批读取 message 正文。
+// 链路来自不同会话文件，顺序不一定是 seq 顺序。
+type MessageBranch struct {
+	q        *db.Queries
+	threadID string
+	links    []transcript.Entry
+}
+
+// MessageBranch 取线程最新叶子的活动链，线程不存在时返回 ErrNotFound。
+func (s *Service) MessageBranch(ctx context.Context, id string) (MessageBranch, error) {
+	th, err := s.st.Reader().GetThread(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MessageBranch{}, ErrNotFound
+	}
+	if err != nil {
+		return MessageBranch{}, err
+	}
+	return s.messageBranch(ctx, th)
+}
+
+func (s *Service) messageBranch(ctx context.Context, th db.Thread) (MessageBranch, error) {
+	links, err := s.st.MainBranchLinks(ctx, th.ID, math.MaxInt64)
+	if err != nil {
+		return MessageBranch{}, err
+	}
+	return MessageBranch{q: s.st.Reader(), threadID: th.ID, links: transcript.ActiveBranch(links, th.LeafEntryID)}, nil
+}
+
+// After 返回指定条目之后的分支。游标不在活动链上时 ok 为假。
+func (b MessageBranch) After(file, entryID string) (rest MessageBranch, ok bool) {
+	for i, e := range b.links {
+		if e.File == file && e.EntryID == entryID {
+			b.links = b.links[i+1:]
+			return b, true
+		}
+	}
+	return MessageBranch{}, false
+}
+
+// SplitAt 找到分支上第一条达到指定 seq 的可见消息，返回它之前、之后的两段（均不含该消息）。
+// 只读可能成为锚点的正文；没有可见锚点时全部归入 before。
+func (b MessageBranch) SplitAt(ctx context.Context, seq int64, visible func(transcript.Entry) bool) (before, after MessageBranch, err error) {
+	cut := len(b.links)
+	err = b.walk(ctx, false, seq, 1, func(e transcript.Entry) bool {
+		if !visible(e) {
+			return true
+		}
+		cut = slices.IndexFunc(b.links, func(link transcript.Entry) bool { return link.Seq == e.Seq })
+		return false
+	})
+	before, after = b, b
+	before.links, after.links = b.links[:cut], b.links[min(cut+1, len(b.links)):]
+	return before, after, err
+}
+
+// Forward 按分支顺序读消息，yield 返回假时停止。
+func (b MessageBranch) Forward(ctx context.Context, yield func(transcript.Entry) bool) error {
+	return b.walk(ctx, false, 0, 16, yield)
+}
+
+// Backward 从末尾回读消息，yield 返回假时停止。常用的最后一条回复只需取一条正文。
+func (b MessageBranch) Backward(ctx context.Context, yield func(transcript.Entry) bool) error {
+	return b.walk(ctx, true, 0, 1, yield)
+}
+
+func (b MessageBranch) walk(ctx context.Context, reverse bool, minSeq int64, batch int, yield func(transcript.Entry) bool) error {
+	const maxBatch = 64
+	seqs := make([]int64, 0, maxBatch)
+	for len(b.links) > 0 {
+		seqs = seqs[:0]
+		for len(b.links) > 0 && len(seqs) < batch {
+			var link transcript.Entry
+			if reverse {
+				n := len(b.links) - 1
+				link, b.links = b.links[n], b.links[:n]
+			} else {
+				link, b.links = b.links[0], b.links[1:]
+			}
+			if link.Type == "message" && link.Seq >= minSeq {
+				seqs = append(seqs, link.Seq)
+			}
+		}
+		rows, err := b.load(ctx, seqs)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			e := transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, TS: r.Ts, Payload: r.Payload}
+			if !yield(e) {
+				return nil
+			}
+		}
+		batch = min(batch*4, maxBatch)
+	}
+	return nil
+}
+
+// load 将 SQL 按 seq 升序返回的行还原为请求顺序。两次查询之间被删除的行跳过。
+func (b MessageBranch) load(ctx context.Context, seqs []int64) ([]db.Entry, error) {
+	if len(seqs) == 0 {
+		return nil, nil
+	}
+	rows, err := b.q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: b.threadID, Seqs: seqs})
+	if err != nil || len(rows) < 2 || slices.IsSorted(seqs) {
+		return rows, err
+	}
+	if slices.IsSortedFunc(seqs, func(a, b int64) int { return cmp.Compare(b, a) }) {
+		slices.Reverse(rows)
+		return rows, nil
+	}
+	bySeq := make(map[int64]int, len(rows))
+	for i := range rows {
+		bySeq[rows[i].Seq] = i
+	}
+	out := make([]db.Entry, 0, len(rows))
+	for _, seq := range seqs {
+		if i, ok := bySeq[seq]; ok {
+			out = append(out, rows[i])
+		}
+	}
+	return out, nil
+}
+
+// RecentBranchMessages 取指定叶子所在分支的末 n 条消息，旧在前，含工具结果及无文本的消息。
+func (s *Service) RecentBranchMessages(ctx context.Context, th db.Thread, n int) ([]db.Entry, error) {
+	b, err := s.messageBranch(ctx, th)
+	if err != nil {
+		return nil, err
+	}
+	seqs := make([]int64, 0, min(n, len(b.links)))
+	for i := len(b.links) - 1; i >= 0 && len(seqs) < n; i-- {
+		if b.links[i].Type == "message" {
+			seqs = append(seqs, b.links[i].Seq)
+		}
+	}
+	slices.Reverse(seqs)
+	return b.load(ctx, seqs)
+}
+
+// Latest 返回最后一条 user / assistant / toolResult 消息的角色。wantText 为真时还回溯到
+// 最后一条有正文的 assistant 消息（可能在之前的回合），返回未截断的正文。
+func (b MessageBranch) Latest(ctx context.Context, wantText bool) (role, text string, err error) {
+	err = b.Backward(ctx, func(e transcript.Entry) bool {
+		m, ok := transcript.ParseMessage(e)
+		if !ok {
+			return true
+		}
+		if role == "" && (m.Role == "user" || m.Role == "assistant" || m.Role == "toolResult") {
+			role = m.Role
+		}
+		if wantText && m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
+			text = m.Text
+		}
+		return role == "" || wantText && text == ""
+	})
+	return role, text, err
+}
