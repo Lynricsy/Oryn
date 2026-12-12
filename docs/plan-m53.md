@@ -435,3 +435,71 @@ LinkCtlLinkedRepoResult:
 - **Core 发版不在本计划内**：S1 的 PR 由主人合并并随 19.5.1 的 tag 发布，Oryn 升钉也由主人安排；S8 等它完成。S2 至 S7 与 S1、S8 无依赖，可以先全部落地。
 - **`resolveToCwd` 之类的 Core 内部工具函数**：S1 第 1 条写的是行为；若 `src/tools/path-utils.ts` 已有等价的解析函数就直接用，没有再自己写那三条规则。
 - **scout 锚点**：标「scout」的行号与函数体由子任务读出，计划作者没有逐行复读。若某处符号与描述不符，以「该步要达成的行为」为准重新定位，不要照行号硬改。
+
+## 执行记录
+
+### S0（2026-12-12）
+
+- 提交 `1e0148bb`：迁移 0122、`project_links.sql`、`thread_work_states` 按 (thread, project)、OpenAPI 全部契约。
+- 偏离计划：`mountThreadLinkedRepo` 归入线程写操作组（`guardThread`），而不是项目写操作组：`apipolicy_test` 要求线程路径的写操作必须带 `guardThread`。
+- 后续补正（`6161971f`）：`CreateThreadRequest.linkedProjects` 与 `LinkCtlThreadCreateParams.linked` 加 `x-go-type-skip-optional-pointer: false`，否则 Go 编码时 `[]`（不挂）被 omitempty 吃成省略（缺省挂载）。
+
+### S1（2026-12-12）
+
+- `Lynricsy/oryn-core` PR #1（`feat/linked-repos` → `oryn`），未合并、未打 tag。计划的 7 个测试文件共 101 个用例通过，`fmt:tools`、`lint:tools` 干净。
+- `bun run check:ts` 未通过，原因在 `origin/oryn` 基线上（`browser-relay` 13 个类型错误、`coding-agent/test/rpc-pr.test.ts` 缺 vitest），改动的文件没有类型错误。
+- 偏离计划：多一个纯格式提交（基线超宽行让 `check:tools` 失败）；`files.ts` 的 `buildFileItem` 加可选参数 `shownPath`；查询第一段同时匹配 cwd 下的真实目录和某个额外根时用 cwd 下的目录。
+
+### S2（2026-12-12）
+
+- 提交 `14b81001`（后端）、`8ae7df7f`（Web）。
+- 挂载名规则放在 `internal/links/mountname`（orbd 引用它不会把 store 带进去），不是 `internal/links` 里的单独文件。
+- 缺省挂载名按计划逐字实现：环境变量名冲突也加后缀（`oryn_core` 与 `oryn-core` 冲突）；项目名里的非 ASCII 字符各换成一个 `-`，结尾的 `-` 保留（「我的 Hosted 项目」→ `hosted---`）。
+- 设置页没有「待办相关分组」，`linked` 排在 `github` 之后。
+
+### S3（2026-12-12）
+
+- 提交 `9df945f2`（Web）、`3cdd6ff8`（threads）、`bc06e8d7`（orbd）、`68e761fe`（orbs / egress）、`b864781a`（orb 代理带 `mount` 时注入关联项目基线，计划 1.3 的这一条没有落在任何切片里，补上；展示值合并为 `orbs.RepoLabel`）。
+- 偏离计划：
+  - `MountLinked` 多一个哨兵 `ErrMountNameTaken`（orb 上另一项目占用同名挂载）；接口映射成 409 `mount_name_conflict`。
+  - 生成参数之前写入、仍 `pending` 却不在本次下发清单里的挂载（关联项目已归档或没有仓库）置 `failed`，原因 `project_unavailable`。
+  - orbd 的 `/sync/prepare` 认 `mount` 在 S3 一并做了（改 `requireRepo` 签名时顺带）。
+  - 提示词「# 关联仓库」一节在 S3 就写全（含 `github_prepare repo:` 与 `oryn repo ls/add` 两条）。
+  - 覆盖层也加在 `swap.probe` 的启动参数上（与工作线程共用 `orbAgentArgs`）。
+- 验收：`make check-gen`、`go vet ./...`、`go test ./internal/...`、Web `check && test && build`。已知与本里程碑无关的失败：`internal/orbdrt` `TestRunnerWhoamiRejected`（orb 内 7811 端口被真 orbd 占用）；`internal/providerrt` `TestDockerSpawnPidsLimitAndCA`、`TestProcessDriver`（在 `277dfac6` 上同样失败）。
+
+### S4（2026-12-12）
+
+- 提交 `c97fce24`、`a9d26374`。
+- `a9d26374` 修了一个真实缺陷：控制面 `checkManifest` 只清了顶层的逐项清单，带关联仓库的 orb 导出会因「manifest.json 与 trailer 不一致」失败；`Check` 对 `linked.<名>.tree` 也报首个差异路径。
+- 偏离计划：
+  - 只在恢复端出现的挂载不算不一致（来源当时克隆失败的挂载在新 orb 上可能成功，不丢数据）；来源有、恢复端缺的照报 `linked.<名>`。
+  - 导入把导入的挂载写进 `linked-repos.json` 记为成功（验收沙箱上没有这个文件）。
+  - 工作区根只跳过 `linked-repos.json` 记录的各挂载目录，不跳过整个 `linked/`。
+  - `internal/api/orbfs_offline.go` 不用改：离线根由 provider 的索引算出，API 原样转发。
+  - 热换回滚同样走 `CopyLinked`。
+
+### S5（2026-12-12）
+
+- 提交 `c2b82c4a`（门禁与推送归属）、`e0c3e428`（已交付与按仓库的推送状态）。
+- 偏离计划：`workstate.Sample` 不加 `ProjectID`（S0 起 `Record` / `Clear` 已带 `projectID` 参数）；没有地方需要 `DeleteThreadWorkStates`（删线程靠外键级联，没有改线程项目的功能）；`ShipIfComplete` 导出（实现 `repos.Shipper`）；关联项目已归档时 `github_gates` 按挂载名改取主项目门禁。
+- 已知限制：托管基线的推送记录依赖 `repo_pushes`，过了保留期才合并 PR 的线程用不上「推过基线」这一条。
+
+### S6（2026-12-12）
+
+- 提交 `f13047ac`。
+- 偏离计划：仓库选择放在改动面板第一行（统计行只在当前仓库有效时渲染，坏掉的关联仓库会切不回来）；选关联仓库时隐藏「同步 ▾」（`oryn sync` 只镜像主仓库）；切仓库时范围回到「全部改动」。
+- 未做：项目页线程行的 PR 摘要仍只显示 `#N`，不在 S6 的范围里。
+
+### S7（2026-12-12）
+
+- 提交 `b03de2b0`（CLI 与控制面）、`fad31e9e`（Web）。
+- 偏离计划：
+  - `thread pull` 不带 `mount` 且来源线程没有调用方项目的检出时，仍取来源主仓库（改前的行为；严格照计划会打断跨项目的父子 / 同 Space 互取）；带 `mount` 时严格按计划。
+  - `linked` 关系排在同 Space 之后判断（只有前面都不成立时才多查一次库）。
+  - 在 orb 外 `oryn thread new --link` 也支持：经 `GET projects/{id}/links` 换算挂载名，需要 `--project`。
+
+### 待办
+
+- S8：等 Core PR #1 合并并随 tag 发布、`core/source.json` 升钉后再做（两句提示词与「升钉后」的三项真实 orb 验证）。
+- 「Verification」里的真实 orb 七项没有做：需要部署本分支的控制面与 orb 镜像。计划「Assumptions」里两条未实测的假设（覆盖层是否顶掉主人自己的 `additionalDirectories`、中途挂载是否靠 Core 轮询配置生效）也在那一步确认。
