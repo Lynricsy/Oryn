@@ -46,9 +46,11 @@ go_skip=('docs/*' README.md CLA.md '.github/*' 'web/*')
 go_web=('web/sandbox/viewers/testdata/*' 'web/src/api/*' web/package.json web/bun.lock)
 
 # ---- ci.yml 的 web job（biome、tsc、vitest、vite build）----
-# web/ 下除 Tauri 工程（biome 与 tsconfig 都不含 src-tauri）；web 的测试读 schema/testdata 里与 Go 共用的向量
+# web/ 下除 Tauri 工程（biome 与 tsconfig 都不含 src-tauri）；web 的测试读 schema/testdata 里与 Go 共用的向量，
+# 以及 oryn-mobile 插件与原生共用的桥接夹具（host / native-header / native-rail / native-tab-bar 的测试）
 web_paths=('web/*' 'schema/testdata/*')
 web_skip=('web/src-tauri/*')
+web_tauri=('web/src-tauri/plugins/oryn-mobile/fixtures/*')
 
 # ---- 客户端（Tauri 壳）----
 # 打进各端 App 的连接页及其构建依赖与配置（同 release.yml 的客户端文件清单），改了算全部客户端的原生改动
@@ -137,7 +139,7 @@ for f in "${files[@]}"; do
 		reason="改了 $f"
 	fi
 	if ! matches "$f" "${go_skip[@]}" || matches "$f" "${go_web[@]}"; then go=true; fi
-	if matches "$f" "${web_paths[@]}" && ! matches "$f" "${web_skip[@]}"; then web=true; fi
+	if matches "$f" "${web_paths[@]}" && { ! matches "$f" "${web_skip[@]}" || matches "$f" "${web_tauri[@]}"; }; then web=true; fi
 	if matches "$f" "${android_only[@]}"; then
 		android=true
 	elif matches "$f" "${ios_only[@]}"; then
