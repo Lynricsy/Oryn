@@ -273,13 +273,21 @@ export default defineConfig(({ mode }) => ({
 										tags: ["$initial"],
 										priority: 10,
 									},
+									// 登录与事项跳转只需这些小模块，不应为共享依赖下载整份转录和工具渲染器。
 									{
+										name: "app-links",
+										test: /[\\/](?:open-in-app|item-link|CopyButton|webauthn)\.tsx?$/,
+										priority: 9,
+										minSize: 0,
+									},
+									{
+										// 桌面预览卡只依赖会话和可见性；完整桌面、文件面板和导出工具按需加载。
 										name: "app-thread-shared",
 										test: (id: string) =>
-											/[\\/]src[\\/](?:components[\\/](?:thread|transcript|composer|markdown|files|changes|schedule|github|runner|desktop|space|boxes|assistant)[\\/]|tool-render[\\/]|state[\\/]|lib[\\/])/.test(
+											/[\\/]src[\\/](?:components[\\/](?:thread|transcript|composer|markdown|schedule|github|runner|space|boxes|assistant)[\\/]|tool-render[\\/]|state[\\/]|lib[\\/]|components[\\/]desktop[\\/](?:session|page-away)\.ts$)/.test(
 												id,
 											) &&
-											!/file-type-icons|file-icon-map|ImageLightbox|WritingEditor|CanvasEditor|preview[\\/]|highlight-langs|mermaid|xterm|pdfjs|office[\\/]/.test(
+											!/lib[\\/]artifacts[\\/]|file-type-icons|file-icon-map|ImageLightbox|WritingEditor|CanvasEditor|preview[\\/]|highlight-langs|mermaid|xterm|pdfjs|office[\\/]/.test(
 												id,
 											),
 										minShareCount: 2,
