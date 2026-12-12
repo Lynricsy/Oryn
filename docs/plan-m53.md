@@ -504,6 +504,7 @@ LinkCtlLinkedRepoResult:
 - 主人同意先合并发版：oryn-core PR #1 合并（`c78fef59`），`ORYN.md` 条目标注版本后打 tag `oryn-v19.5.1-3`（`95537d1c`），release 工作流四个产物全部成功。
 - 分支先合入 `origin/main`（其中已有 Core 19.5.1-2 的升钉，PR #42；没有冲突），再把 `core/source.json` 钉到 `oryn-v19.5.1-3`；`omp-rpc-types.d.ts` 与 -2 相同（这次没有新 RPC），`web/src/omp/rpc-types.d.ts` 不变。
 - 提示词按 1.8：`git://` 一句换成「读关联仓库用 `git://…?repo=<path>`」，加「`write conflict://*` 用同一份内容时不能跨仓库，逐编号写」；`testdata/view_tools.ts` 同步断言。
+- 验收：合入 main 后 `make check-gen`、`go vet ./...`、`go test ./internal/... ./cmd/... ./core/...`、Web `check && test && build`。下载了真实 omp 后 `internal/coordhost` 的 `TestRealOmpTurnInSandbox*` 三个用例跑起来并失败（`~/.omp/run/session-owners` 不存在）；用 -2 的二进制在 `origin/main` 上同样失败，与本里程碑无关。其余失败同 S3 记录的环境性失败。
 
 ### 待办
 
