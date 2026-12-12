@@ -45,6 +45,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/links"
 	"github.com/Lynricsy/Oryn/internal/localgate"
 	"github.com/Lynricsy/Oryn/internal/mcpauth"
 	"github.com/Lynricsy/Oryn/internal/memory"
@@ -188,6 +189,8 @@ type Server struct {
 	WorkspaceArchives *wsarchive.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
+	// Links 是 M53 的项目关联。
+	Links *links.Service
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
 	Bots *bots.Service
 	// Rooms 是 M46 的群聊房间（房间、成员与房间行；调度引擎在 Coord 里）。
@@ -340,6 +343,12 @@ func (s *Server) init(ctx context.Context) error {
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
 		if s.Hub != nil {
 			s.Hub.ProjectTodosChanged(id)
+		}
+	}}, s.Store)
+	// M53 项目关联：同样晚绑定 s.Hub；关联两端的项目各推一条
+	s.Links = links.New(links.Config{Changed: func(id string) {
+		if s.Hub != nil {
+			s.Hub.ProjectLinksChanged(id)
 		}
 	}}, s.Store)
 	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化与归档连带（主线、卡片、定时）。s.Hub、s.Coord 在后面才构造，回调晚绑定
@@ -902,6 +911,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
+	s.API.Links = &api.LinksDeps{Service: s.Links}
 	// M47：Bot 导入导出。例程建成归 Bot 的定时，记忆写专职 Bot 的私有记忆；导入后广播 bots.changed、刷新相关 Bot 的对话
 	s.API.Bots = &api.BotsDeps{Service: s.Bots, Import: importer.New(importer.Config{
 		Store: s.Store, Bots: s.Bots, Schedules: s.Schedules, Coord: s.Coord, Memory: s.OwnerMemory,
