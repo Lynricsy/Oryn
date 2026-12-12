@@ -122,7 +122,7 @@ func selfTest(ctx context.Context, h *Host, out io.Writer) error {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.ExtraFiles = []*os.File{nil, pw} // fd 3（link）不提供；fd 4 = 状态管道
 	cmd.SysProcAttr = sysProcAttr(h.useNS)
-	if err := cmd.Start(); err != nil {
+	if err := h.startChild(cmd); err != nil {
 		_ = pw.Close()
 		return fmt.Errorf("start selftest: %w", err)
 	}
