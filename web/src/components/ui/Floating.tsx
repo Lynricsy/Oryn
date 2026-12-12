@@ -70,7 +70,7 @@ function fixedContainingBlock(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
-function place(
+function positioner(
 	el: HTMLDivElement,
 	anchorEl: Element,
 	side: "top" | "bottom",
@@ -78,31 +78,94 @@ function place(
 	gap: number,
 	cap: number,
 ) {
-	const a = anchorEl.getBoundingClientRect();
-	const vw = document.documentElement.clientWidth;
-	const vh = window.innerHeight;
-	if (align === "stretch")
-		el.style.width = `${Math.min(a.width, vw - 2 * EDGE)}px`;
-	el.style.maxHeight = `${cap}px`;
-	const natural = el.offsetHeight;
-	const below = vh - a.bottom - gap - EDGE;
-	const above = a.top - gap - EDGE;
-	let s = side;
-	if (s === "bottom" && natural > below && above > below) s = "top";
-	else if (s === "top" && natural > above && below > above) s = "bottom";
-	el.style.maxHeight = `${Math.max(Math.min(cap, s === "bottom" ? below : above), 96)}px`;
-	const h = el.offsetHeight;
-	const w = el.offsetWidth;
-	const left = align === "end" ? a.right - w : a.left;
-	// 退化路径（无 Popover API，如 iOS 15/16、macOS 12 的 WebKit）：fixed 元素若有 transform / filter / contain 等祖先，
-	// 定位基准就变成那个祖先而不是视口（如手机下沉卡片平移时），换算回它的坐标系
-	const cb = SUPPORTS_POPOVER ? null : fixedContainingBlock(el);
-	const r = cb?.getBoundingClientRect();
-	const dx = cb && r ? r.left + cb.clientLeft - cb.scrollLeft : 0;
-	const dy = cb && r ? r.top + cb.clientTop - cb.scrollTop : 0;
-	el.style.left = `${Math.round(Math.min(Math.max(left, EDGE), vw - EDGE - w) - dx)}px`;
-	el.style.top = `${Math.round((s === "bottom" ? a.bottom + gap : a.top - gap - h) - dy)}px`;
-	el.dataset.side = s;
+	const style = el.style;
+	// 首次测量前就带上上限；同一节点从 stretch 切回普通对齐时也要还原宽度。
+	if (align !== "stretch" && style.width) style.width = "";
+	let limit = Math.max(cap, 96);
+	style.maxHeight = `${limit}px`;
+	let width: number | undefined;
+	let left: number | undefined;
+	let top: number | undefined;
+
+	let measuredWidth = 0;
+	let measuredHeight = 0;
+	const sync = () => {
+		const a = anchorEl.getBoundingClientRect();
+		const vw = document.documentElement.clientWidth;
+		const below = window.innerHeight - a.bottom - gap - EDGE;
+		const above = a.top - gap - EDGE;
+		// 旧 WebKit 的 fixed 可能相对平移中的下沉卡片定位。包含块与锚点同批读取。
+		const cb = SUPPORTS_POPOVER ? null : fixedContainingBlock(el);
+		const r = cb === anchorEl ? a : cb?.getBoundingClientRect();
+		const dx = cb && r ? r.left + cb.clientLeft - cb.scrollLeft : 0;
+		const dy = cb && r ? r.top + cb.clientTop - cb.scrollTop : 0;
+
+		// 只有宽度改变导致重新换行，或原先被截断而现在有更大空间，才需在测量前改约束。
+		const stretch =
+			align === "stretch" ? Math.min(a.width, vw - 2 * EDGE) : undefined;
+		const rewrap = stretch !== width;
+		let natural = rewrap ? undefined : el.offsetHeight;
+		if (rewrap) {
+			width = stretch;
+			style.width = `${width}px`;
+		}
+		// 短菜单变长时也要能突破原先一侧的上限，重新判断是否翻面。只放宽到较大侧，
+		// 不能先恢复到 cap：瞬间拉长内部滚动区会把已滚到底的列表拽回去。
+		const roomiest = Math.max(above, below);
+		const available = Math.max(Math.min(cap, roomiest), 96);
+		if (
+			limit < available &&
+			(natural === undefined || natural >= Math.round(limit))
+		) {
+			limit = available;
+			style.maxHeight = `${limit}px`;
+			natural = undefined;
+		}
+		// offset 不含 pop-in 的缩放；同批读取后推算限高后的尺寸，不再改完上限又量一次。
+		natural ??= el.offsetHeight;
+		const w = el.offsetWidth;
+		const needed = Math.min(natural, Math.round(cap));
+		let s = side;
+		if (s === "bottom" && needed > below && above > below) s = "top";
+		else if (s === "top" && needed > above && below > above) s = "bottom";
+		const room = s === "bottom" ? below : above;
+		const nextLimit = Math.max(Math.min(cap, room), 96);
+		const h = Math.min(natural, Math.round(nextLimit));
+		const x = align === "end" ? a.right - w : a.left;
+		const y = s === "bottom" ? a.bottom + gap : a.top - gap - h;
+		const nextLeft = Math.round(
+			Math.min(Math.max(x, EDGE), vw - EDGE - w) - dx,
+		);
+		const nextTop = Math.round(y - dy);
+		measuredWidth = w;
+		measuredHeight = h;
+
+		if (limit !== nextLimit) {
+			limit = nextLimit;
+			style.maxHeight = `${limit}px`;
+		}
+		if (left !== nextLeft) {
+			left = nextLeft;
+			style.left = `${left}px`;
+		}
+		if (top !== nextTop) {
+			top = nextTop;
+			style.top = `${top}px`;
+		}
+		if (el.dataset.side !== s) el.dataset.side = s;
+	};
+	// 自己刚写的限高 / 宽度也会触发观察器。只跳过这次回报，不吞掉同时发生的内容或锚点变化。
+	const changed = (entries: ResizeObserverEntry[]) => {
+		const first = entries[0];
+		if (entries.length !== 1 || first?.target !== el) return true;
+		const box = first.borderBoxSize?.[0];
+		return (
+			!box ||
+			Math.round(box.inlineSize) !== measuredWidth ||
+			Math.round(box.blockSize) !== measuredHeight
+		);
+	};
+	return { sync, changed };
 }
 
 export function Floating({
@@ -126,43 +189,49 @@ export function Floating({
 		const node = el.current;
 		const anchorEl = anchor?.current ?? node?.parentElement;
 		if (!node || !anchorEl) return;
+		const { sync, changed } = positioner(
+			node,
+			anchorEl,
+			side,
+			align,
+			gap,
+			maxHeight,
+		);
+		// showPopover 仍在 layout effect 里同步执行，父组件可立即把焦点交给菜单项。
 		if (SUPPORTS_POPOVER && !node.matches(":popover-open")) node.showPopover();
-		// 首帧同步定位：显示前就落在正确位置，进入动画不从视口中央飞过来
-		place(node, anchorEl, side, align, gap, maxHeight);
 		// 事件驱动定位（ResizeObserver + scroll + resize），静止时零 rAF 空转；
-		// 仅在锚点祖先真正发生 CSS 过渡/动画（下沉卡片滑动、胶囊进出）时短暂逐帧跟随，结束即停。
-		let last = "";
+		// 仅在锚点祖先发生 CSS 过渡/动画（下沉卡片滑动、胶囊进出）时短暂逐帧跟随。
 		let frame = 0;
 		let animUntil = 0;
-		const sync = () => {
-			const a = anchorEl.getBoundingClientRect();
-			const c = SUPPORTS_POPOVER
-				? undefined
-				: fixedContainingBlock(node)?.getBoundingClientRect();
-			const key = `${a.left},${a.top},${a.width},${a.height},${c?.left},${c?.top},${window.innerWidth},${window.innerHeight}`;
-			if (key !== last) {
-				last = key;
-				place(node, anchorEl, side, align, gap, maxHeight);
-			}
-		};
+		let initial = typeof ResizeObserver !== "undefined";
 		const step = (now: number) => {
 			frame = 0;
 			sync();
 			if (now < animUntil) frame = requestAnimationFrame(step);
 		};
 		const schedule = () => {
-			if (!frame) frame = requestAnimationFrame(step);
+			if (!initial && !frame) frame = requestAnimationFrame(step);
 		};
-		const onResize = () => {
-			last = "";
-			schedule();
-		};
-		const onScroll = () => schedule();
-		const onMotion = (e: Event) => {
+		const onScroll = (e: Event) => {
+			// 内部列表滚动不挪动锚点。旧 WebKit 还要跟随浮层自身的 fixed 包含块滚动。
 			const target = e.target;
 			if (
-				!(target instanceof Node) ||
-				(!target.contains(anchorEl) && !anchorEl.contains(target))
+				target instanceof Node &&
+				(target.contains(anchorEl) ||
+					(!SUPPORTS_POPOVER && target.contains(node)))
+			)
+				schedule();
+		};
+		const onMotion = (e: Event) => {
+			const target = e.target;
+			// 弹层通常在锚点内部；自身 pop-in、子菜单与触发钮的悬停动画都不带动锚点。
+			if (!(target instanceof Element) || !target.contains(anchorEl)) return;
+			if (
+				"propertyName" in e &&
+				typeof e.propertyName === "string" &&
+				/^(color|background-color|border-.*-color|opacity|box-shadow)$/.test(
+					e.propertyName,
+				)
 			)
 				return;
 			if (e.type === "transitionrun" || e.type === "animationstart") {
@@ -170,16 +239,26 @@ export function Floating({
 			}
 			schedule();
 		};
-		const ro =
-			typeof ResizeObserver === "undefined"
-				? null
-				: new ResizeObserver(() => {
-						last = "";
-						schedule();
-					});
-		ro?.observe(node);
-		ro?.observe(anchorEl);
-		window.addEventListener("resize", onResize, { passive: true });
+		// 首次通知在浏览器排版后、绘制前到达，直接定位，不再同步强排一次又排队下一帧。
+		// 首轮从文档根深度开始，限高引起的尺寸变化可在绘制前继续投递给更深的浮层，
+		// 避免观察器循环错误。之后只观察锚点与浮层本身。
+		let ro: ResizeObserver | undefined;
+		if (!initial) {
+			sync();
+		} else {
+			ro = new ResizeObserver((entries) => {
+				if (initial) {
+					ro?.unobserve(document.documentElement);
+					initial = false;
+					sync();
+					if (animUntil) schedule();
+				} else if (changed(entries)) schedule();
+			});
+			ro.observe(document.documentElement);
+			ro.observe(anchorEl);
+			ro.observe(node, { box: "border-box" });
+		}
+		window.addEventListener("resize", schedule, { passive: true });
 		document.addEventListener("scroll", onScroll, {
 			capture: true,
 			passive: true,
@@ -195,7 +274,7 @@ export function Floating({
 		return () => {
 			if (frame) cancelAnimationFrame(frame);
 			ro?.disconnect();
-			window.removeEventListener("resize", onResize);
+			window.removeEventListener("resize", schedule);
 			document.removeEventListener("scroll", onScroll, true);
 			for (const ev of motionEvents)
 				document.removeEventListener(ev, onMotion, true);
@@ -208,8 +287,13 @@ export function Floating({
 			ref={el}
 			popover={SUPPORTS_POPOVER ? "manual" : undefined}
 			data-floating=""
-			// 顶层元素与 .glass 都自带 position；定位全由 place() 写内联样式
-			style={{ position: "fixed", ...(SUPPORTS_POPOVER ? {} : { zIndex: 60 }) }}
+			// 首轮定位前把 fixed 盒放在可见区域，避免父组件同步 focus() 时按静态位置滚动。
+			style={{
+				position: "fixed",
+				left: 0,
+				top: 0,
+				zIndex: SUPPORTS_POPOVER ? undefined : 60,
+			}}
 			className={`glass ${motion ? "pop-in" : ""} flex flex-col rounded-lg ${className}`}
 		>
 			{bare ? (
