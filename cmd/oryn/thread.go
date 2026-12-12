@@ -172,15 +172,7 @@ func threadNew(ctx context.Context, c *apiClient, prompt string, o threadNewOpti
 		return apigen.Thread{}, err
 	}
 	var env apigen.ThreadEnvelope
-	// linkedProjects 的 `[]`（不挂）不能被生成类型的 omitempty 吃掉，外层同名字段优先
-	body := struct {
-		apigen.CreateThreadRequest
-		LinkedProjects *[]string `json:"linkedProjects,omitempty"`
-	}{CreateThreadRequest: req}
-	if req.LinkedProjects != nil {
-		body.LinkedProjects = &req.LinkedProjects
-	}
-	if err := c.do(ctx, http.MethodPost, "/api/v1/threads", body, &env); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/api/v1/threads", req, &env); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
 			switch ae.Code {
@@ -203,7 +195,7 @@ func linkedProjects(ctx context.Context, c *apiClient, o threadNewOptions, req *
 	}
 	switch {
 	case o.noLink:
-		req.LinkedProjects = []string{}
+		req.LinkedProjects = new([]string{})
 	case len(o.link) > 0:
 		if req.ProjectID == nil {
 			return errors.New("--link 需要 --project")
@@ -212,14 +204,15 @@ func linkedProjects(ctx context.Context, c *apiClient, o threadNewOptions, req *
 		if err := c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(*req.ProjectID)+"/links", nil, &list); err != nil {
 			return err
 		}
-		req.LinkedProjects = make([]string, 0, len(o.link))
+		ids := make([]string, 0, len(o.link))
 		for _, name := range o.link {
 			i := slices.IndexFunc(list.Links, func(l apigen.ProjectLink) bool { return l.MountName == name })
 			if i < 0 {
 				return fmt.Errorf("项目没有挂载名为 %q 的关联", name)
 			}
-			req.LinkedProjects = append(req.LinkedProjects, list.Links[i].LinkedProjectID)
+			ids = append(ids, list.Links[i].LinkedProjectID)
 		}
+		req.LinkedProjects = &ids
 	}
 	return nil
 }

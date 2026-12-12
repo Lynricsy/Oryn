@@ -559,8 +559,8 @@ func TestSockThreadMethodsForward(t *testing.T) {
 		linked *[]string
 		want   any
 	}{{&[]string{}, []any{}}, {&[]string{"core"}, []any{"core"}}, {nil, nil}} {
-		_, err = orbsock.Call(ctx, sock, orbsock.MethodThreadNew, orbsock.ThreadCreateParams{
-			LinkCtlThreadCreateParams: apigen.LinkCtlThreadCreateParams{ThreadID: "T-a", Prompt: "p"}, Linked: tc.linked}, nil)
+		_, err = orbsock.Call(ctx, sock, orbsock.MethodThreadNew, apigen.LinkCtlThreadCreateParams{
+			ThreadID: "T-a", Prompt: "p", Linked: tc.linked}, nil)
 		require.NoError(t, err)
 		c = <-calls
 		got, ok := c.params["linked"]

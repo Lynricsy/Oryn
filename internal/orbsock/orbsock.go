@@ -367,13 +367,6 @@ type ThreadWaitParams struct {
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
 }
 
-// ThreadCreateParams 是 thread.new 的参数：同 apigen.LinkCtlThreadCreateParams，只是 linked 为指针（M53）。生成的类型对
-// linked 带 omitempty，`[]`（不挂关联仓库）经 CLI → orbd → 控制面两次编码会丢成省略（项目的缺省挂载）；外层同名字段优先。
-type ThreadCreateParams struct {
-	apigen.LinkCtlThreadCreateParams
-	Linked *[]string `json:"linked,omitempty"`
-}
-
 // GithubPrepareParams 是 github.prepare 的参数（M15）：threadId 恒为调用方线程；level 为 push | pr；
 // skipChecks 时 reason 必填；mount 是关联仓库的挂载名（M53），省略 = 主仓库。
 type GithubPrepareParams struct {

@@ -10953,8 +10953,8 @@ type CreateThreadRequest struct {
 
 	// LinkedProjects M53：新 orb 上挂载的关联项目（项目 id，须是 `projectId` 的可用关联）。省略 = 取项目里 `autoMount` 的关联；`[]` = 不挂。
 	// 只对新开 orb 的工作线程有效：Runner、box、挂到已有 orb 时给非空列表 → 400 `invalid`；不可信线程给非空列表 → 400 `invalid`（省略时不挂）。
-	LinkedProjects []ProjectID `json:"linkedProjects,omitempty"`
-	Model          *ModelRef   `json:"model,omitempty"`
+	LinkedProjects *[]ProjectID `json:"linkedProjects,omitempty"`
+	Model          *ModelRef    `json:"model,omitempty"`
 
 	// ProfileMode 选用方式，缺省 `exclusive`；没有解析出 Profile 时忽略
 	ProfileMode *BrowserProfileMode `json:"profileMode,omitempty"`
@@ -13523,8 +13523,8 @@ type LinkCtlTerminalGapParams struct {
 // 调用方须属于本 orb、`kind = work`、未归档，否则 `forbidden`；超出子线程数 / 深度 / 全库速率 → `rate_limited`。
 type LinkCtlThreadCreateParams struct {
 	// Linked M53：新线程所属项目里要挂载的关联仓库的挂载名；省略 = 项目的缺省挂载，`[]` = 不挂
-	Linked []string `json:"linked,omitempty"`
-	Prompt string   `json:"prompt"`
+	Linked *[]string `json:"linked,omitempty"`
+	Prompt string    `json:"prompt"`
 
 	// ThreadID 调用方线程
 	ThreadID ThreadID `json:"threadId"`

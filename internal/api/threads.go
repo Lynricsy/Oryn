@@ -164,10 +164,8 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != nil {
 		p.ProjectID = *req.ProjectID
 	}
-	if req.LinkedProjects != nil {
-		// 省略（nil）= 项目的缺省挂载；`[]` 解码为非 nil 的空切片 = 不挂
-		p.LinkedProjects = &req.LinkedProjects
-	}
+	// 省略（nil）= 项目的缺省挂载；`[]` = 不挂
+	p.LinkedProjects = req.LinkedProjects
 	if req.ThinkingLevel != nil {
 		p.ThinkingLevel = *req.ThinkingLevel
 	}

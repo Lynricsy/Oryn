@@ -350,9 +350,7 @@ func (s *Service) onThreadCreate(ctx context.Context, orbID string, params json.
 	if p.Type != nil {
 		cp.Type = *p.Type
 	}
-	if p.Linked != nil {
-		cp.LinkedNames = &p.Linked
-	}
+	cp.LinkedNames = p.Linked
 	t, cerr := s.th.Create(ctx, cp)
 	if cerr != nil {
 		err = asCtlErr(cerr)

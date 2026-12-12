@@ -174,7 +174,7 @@ func TestOnThreadCreateLinked(t *testing.T) {
 	le := newLinkedEnv(t)
 	x := le.newOrb()
 	caller := le.threadOn(x, "", le.main, "")
-	create := func(linked []string) (string, error) {
+	create := func(linked *[]string) (string, error) {
 		out, err := le.c.onThreadCreate(le.ctx, x, raw(apigen.LinkCtlThreadCreateParams{ThreadID: caller.ID, Prompt: "做", Linked: linked}))
 		if err != nil {
 			return "", err
@@ -186,7 +186,7 @@ func TestOnThreadCreateLinked(t *testing.T) {
 	orb, err := create(nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"core": "pending"}, le.mounted(orb), "省略：缺省挂载")
-	orb, err = create([]string{"docs"})
+	orb, err = create(&[]string{"docs"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"docs": "pending"}, le.mounted(orb))
 
@@ -196,7 +196,7 @@ func TestOnThreadCreateLinked(t *testing.T) {
 	row := le.row(out.(apigen.LinkCtlThreadInfo).ID)
 	assert.Empty(t, le.mounted(*row.OrbID), "[]：不挂")
 
-	_, err = create([]string{"nope"})
+	_, err = create(&[]string{"nope"})
 	assert.Equal(t, "invalid", ctlCode(t, err))
 }
 

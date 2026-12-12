@@ -35,7 +35,7 @@ var sockToCtl = map[string]struct {
 	decode  func(json.RawMessage) (any, error)
 	timeout time.Duration
 }{
-	orbsock.MethodThreadNew:      {apigen.MethodThreadCreate, decodeAs[orbsock.ThreadCreateParams], 0},
+	orbsock.MethodThreadNew:      {apigen.MethodThreadCreate, decodeAs[apigen.LinkCtlThreadCreateParams], 0},
 	orbsock.MethodThreadSend:     {apigen.MethodThreadSend, decodeAs[apigen.LinkCtlThreadSendParams], 0},
 	orbsock.MethodThreadGet:      {apigen.MethodThreadGet, decodeAs[apigen.LinkCtlThreadGetParams], 0},
 	orbsock.MethodThreadPull:     {apigen.MethodThreadPull, decodeAs[apigen.LinkCtlThreadPullParams], threadPullTimeout},

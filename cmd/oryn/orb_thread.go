@@ -79,7 +79,7 @@ func orbThreadNew(ctx context.Context, prompt, title, orbType string, linked *[]
 	if err != nil {
 		return apigen.LinkCtlThreadInfo{}, err
 	}
-	p := orbsock.ThreadCreateParams{LinkCtlThreadCreateParams: apigen.LinkCtlThreadCreateParams{ThreadID: caller, Prompt: prompt}, Linked: linked}
+	p := apigen.LinkCtlThreadCreateParams{ThreadID: caller, Prompt: prompt, Linked: linked}
 	if title != "" {
 		p.Title = &title
 	}

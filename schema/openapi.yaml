@@ -18880,6 +18880,7 @@ components:
             M53：新 orb 上挂载的关联项目（项目 id，须是 `projectId` 的可用关联）。省略 = 取项目里 `autoMount` 的关联；`[]` = 不挂。
             只对新开 orb 的工作线程有效：Runner、box、挂到已有 orb 时给非空列表 → 400 `invalid`；不可信线程给非空列表 → 400 `invalid`（省略时不挂）。
           items: { $ref: '#/components/schemas/ProjectId' }
+          x-go-type-skip-optional-pointer: false
     DraftKind:
       type: string
       enum: [email, message, doc]
@@ -25554,6 +25555,7 @@ components:
           type: array
           description: M53：新线程所属项目里要挂载的关联仓库的挂载名；省略 = 项目的缺省挂载，`[]` = 不挂
           items: { type: string }
+          x-go-type-skip-optional-pointer: false
     LinkCtlThreadInfo:
       type: object
       description: '`thread.create` / `thread.get` 的结果'
