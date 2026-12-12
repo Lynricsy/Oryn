@@ -21,10 +21,12 @@
  */
 import {
 	type ReactNode,
+	startTransition,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useOptimistic,
 	useRef,
 	useState,
 } from "react";
@@ -142,7 +144,9 @@ export function SectionTabBar({
 	const switchSection = useSwitchSection();
 	const rail = tone === "rail";
 	const tap = useSectionTap(rail);
-	const index = SECTION_ORDER.indexOf(section);
+	// 按下即移动底板，不等目标页面加载；导航提交或被打断后以路由为准。
+	const [selected, select] = useOptimistic(section);
+	const index = SECTION_ORDER.indexOf(selected);
 	// ── iOS 原生底栏（只在手机下沉侧栏层）：钩子无条件调用，副作用里判断 sink ──
 	const sink = tone === "glass";
 	const shown = useNativeTabBarShown();
@@ -278,15 +282,15 @@ export function SectionTabBar({
 					<span
 						aria-hidden
 						data-testid="section-tabbar-plate"
-						className={`absolute rounded-full bg-[var(--sb-sel)] duration-200 ease-[var(--ease)] ${rail ? "inset-x-0 transition-[top]" : "inset-y-0 transition-[left]"}`}
+						className={`absolute top-0 left-0 rounded-full bg-[var(--sb-sel)] transition-[translate] duration-200 ease-[var(--ease)] ${rail ? "h-1/4 w-full" : "h-full w-1/4"}`}
 						style={
 							rail
-								? { top: `${index * 25}%`, height: "25%" }
-								: { left: `${index * 25}%`, width: "25%" }
+								? { translate: `0 ${index * 100}%` }
+								: { translate: `${index * 100}%` }
 						}
 					/>
 					{SECTION_ORDER.map((key, i) => {
-						const on = key === section;
+						const on = key === selected;
 						const label = labels[key];
 						const keys = MAC ? `⌘${i + 1}` : `Ctrl+${i + 1}`;
 						return (
@@ -302,7 +306,12 @@ export function SectionTabBar({
 									else if (key === "projects") preloadRouteForPath("/projects");
 									else if (key === "more") preloadRouteForPath("/settings");
 								}}
-								onClick={() => tap(key)}
+								onClick={() => {
+									startTransition(() => {
+										select(key);
+										tap(key);
+									});
+								}}
 								className={`relative z-10 flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full text-2xs leading-none transition-colors duration-150 ${on ? "font-semibold text-accent-ink" : "font-medium text-muted hover:text-fg"}`}
 							>
 								<span className="relative inline-flex">

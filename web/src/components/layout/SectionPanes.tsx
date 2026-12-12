@@ -3,7 +3,7 @@
  * 轨道不滑、新分区 150ms 淡入，见 index.css 的 `.section-track`）。DOM 不卸载，所以滚动位置、分组展开都保留。
  * 非当前的 pane 带 `inert` + `aria-hidden`：不可聚焦、读屏忽略。
  */
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	SECTION_LABEL_KEYS,
@@ -16,7 +16,13 @@ import { ProjectsPane } from "./ProjectsPane";
 import { ThreadsPane } from "./ThreadsPane";
 import { useSection } from "./useSection";
 
-function Pane({ id, active }: { id: SectionId; active: boolean }): ReactNode {
+const Pane = memo(function Pane({
+	id,
+	active,
+}: {
+	id: SectionId;
+	active: boolean;
+}): ReactNode {
 	switch (id) {
 		case "threads":
 			return <ThreadsPane active={active} />;
@@ -27,7 +33,7 @@ function Pane({ id, active }: { id: SectionId; active: boolean }): ReactNode {
 		case "more":
 			return <MorePane active={active} />;
 	}
-}
+});
 
 export function SectionPanes(): ReactNode {
 	const { t } = useTranslation();

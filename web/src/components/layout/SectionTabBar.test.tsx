@@ -127,21 +127,21 @@ describe("SectionTabBar", () => {
 			},
 		});
 		mount("/t/T-1");
-		expect(plate().style.left).toBe("0%");
+		expect(plate().style.translate).toBe("0%");
 		// 与分区轨道同步：200ms、--ease
-		expect(plate().className).toContain("transition-[left]");
+		expect(plate().className).toContain("transition-[translate]");
 		expect(plate().className).toContain("duration-200");
 		expect(plate().className).toContain("ease-[var(--ease)]");
 		fireEvent.click(tab("more"));
 		expect(where()).toBe("/settings/secrets");
 		expect(current()).toEqual(["more"]);
-		expect(plate().style.left).toBe("75%");
+		expect(plate().style.translate).toBe("300%");
 		fireEvent.click(tab("projects"));
 		expect(where()).toBe("/projects/p1");
-		expect(plate().style.left).toBe("50%");
+		expect(plate().style.translate).toBe("200%");
 		fireEvent.click(tab("assistant"));
 		expect(where()).toBe("/assistant");
-		expect(plate().style.left).toBe("25%");
+		expect(plate().style.translate).toBe("100%");
 	});
 
 	it("桌面宽度下点已选中项不动", () => {
