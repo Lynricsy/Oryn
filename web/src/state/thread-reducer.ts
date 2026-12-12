@@ -522,8 +522,7 @@ export function toolResultIdOf(entry: Entry): string | undefined {
 	return str(m.toolCallId);
 }
 
-function strictlyOrdered(entries: Entry[]): boolean {
-	let prev = -Infinity;
+export function strictlyOrdered(entries: Entry[], prev = -Infinity): boolean {
 	for (const e of entries) {
 		if (e.seq <= prev) return false;
 		prev = e.seq;
@@ -576,6 +575,14 @@ export function mergeEntries(
 ): ThreadViewState {
 	if (incoming.length === 0) return s;
 	const entries = mergedEntries(s.entries, incoming);
+	// 历史回放通常没有叠加层。后台工具可不在 liveToolOrder 中，子 agent 也可单独存在。
+	if (
+		!s.liveMessage &&
+		s.landing.length === 0 &&
+		Object.keys(s.liveTools).length === 0 &&
+		Object.keys(s.subagents).length === 0
+	)
+		return { ...s, entries };
 	let toolIds: Set<string> | undefined;
 	// 条目按落盘顺序到达：盖住第 i 条在途消息时，它之前的已结束消息要么已被盖住，要么不会再落盘，一并清掉
 	const inflight = s.liveMessage ? [...s.landing, s.liveMessage] : s.landing;
@@ -652,20 +659,12 @@ export function applyEntries(
 	msg: Pick<WsEntries, "entries" | "leafEntryId">,
 ): ThreadViewState {
 	const next = mergeEntries(dropStaleEntries(s), msg.entries);
+	// 更早页可能先于补发到达，不能用已合并数组的末条来推进续传游标。
 	let lastSeq = next.lastSeq;
-	let hasUserEntry = false;
-	for (const e of msg.entries) {
-		if (e.seq > lastSeq) lastSeq = e.seq;
-		if (
-			e.type === "message" &&
-			isRecord(e.payload) &&
-			isRecord(e.payload.message) &&
-			e.payload.message.role === "user"
-		)
-			hasUserEntry = true;
-	}
+	for (const e of msg.entries) if (e.seq > lastSeq) lastSeq = e.seq;
 	const optimisticQueue =
-		hasUserEntry && next.optimisticQueue.some((o) => o.settled)
+		next.optimisticQueue.some((o) => o.settled) &&
+		msg.entries.some((e) => messageOf(e)?.role === "user")
 			? next.optimisticQueue.filter((o) => !o.settled)
 			: next.optimisticQueue;
 	return {

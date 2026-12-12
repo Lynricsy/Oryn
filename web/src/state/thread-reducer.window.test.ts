@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread, WsThreadSnapshot } from "../api/client";
-import { getThreadStore, loadEarlierEntries, reduceThread } from "./stores";
+import {
+	getThreadStore,
+	loadEarlierEntries,
+	reduceThread,
+	type ThreadMessage,
+} from "./stores";
 import {
 	applyEntries,
 	applySnapshot,
@@ -167,6 +172,54 @@ describe("尾部窗口（M19）", () => {
 		expect(s.awaitingReplay).toBe(false);
 		expect(s.entries).toEqual([]);
 		expect(s.lastSeq).toBe(0);
+	});
+
+	it("更早页抢在补发前到达，空收尾不能把页尾当作续传游标", () => {
+		const fresh = applySnapshot(
+			initialThreadState(TID),
+			snapshot({ windowStart: 900, fullReplay: true }),
+		);
+		const paged = prependEntries(fresh, {
+			entries: range(401, 900),
+			hasMore: true,
+		});
+		expect(applyEntries(paged, { entries: [] }).lastSeq).toBe(0);
+	});
+
+	it("批内连续回放保留空叶、稀疏游标与同序号覆盖，不跨重置合并", () => {
+		const store = getThreadStore(TID);
+		const replay = (entries: Entry[], leafEntryId?: string): ThreadMessage => ({
+			type: "entries",
+			msg: { entries, leafEntryId },
+		});
+		const batches: ThreadMessage[][] = [
+			[
+				replay([entry(1001)], "e1001"),
+				replay([], ""),
+				replay([entry(1003), entry(1005)]),
+			],
+			[
+				replay([entry(1006)]),
+				replay([entry(1008), entry(1007)]),
+				replay([{ ...entry(1008), entryId: "replacement" }]),
+			],
+			[
+				replay([entry(1009)]),
+				replay([entry(1010)]),
+				{ type: "transcript.reset", transcriptRev: 1 },
+				replay([]),
+				replay([entry(2)], "e2"),
+				replay([entry(4)]),
+			],
+		];
+		let expected = windowed();
+		store.setState(expected);
+		for (const batch of batches) {
+			expected = batch.reduce(reduceThread, expected);
+			store.getState().apply(batch);
+			expect(store.getState()).toMatchObject(expected);
+		}
+		store.setState(initialThreadState(TID));
 	});
 
 	it("没有条目要补发的快照不进入等待", () => {

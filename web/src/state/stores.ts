@@ -37,6 +37,7 @@ import {
 	type OptimisticQueuedMessage,
 	prependEntries,
 	type QueueLane,
+	strictlyOrdered,
 	type ThreadViewState,
 } from "./thread-reducer";
 
@@ -326,6 +327,31 @@ export function getThreadStore(threadId: string): StoreApi<ThreadStore> {
 				if (!m) {
 					i++;
 					continue;
+				}
+				// 连续补发只复制一次已加载的前缀。只合并严格递增的追加段；重叠或乱序
+				// 仍逐帧归约，保留同序号覆盖与行键交接的先后关系。
+				if (m.type === "entries" && messages[i + 1]?.type === "entries") {
+					let last = s.awaitingReplay ? 0 : (s.entries.at(-1)?.seq ?? 0);
+					let leafEntryId = m.msg.leafEntryId;
+					const pages: Entry[][] = [];
+					for (let j = i; j < messages.length; j++) {
+						const page = messages[j];
+						if (page?.type !== "entries") break;
+						const { entries } = page.msg;
+						if (!strictlyOrdered(entries, last)) break;
+						pages.push(entries);
+						last = entries.at(-1)?.seq ?? last;
+						leafEntryId = page.msg.leafEntryId ?? leafEntryId;
+					}
+					if (pages.length > 1) {
+						const entries: Entry[] = [];
+						for (const page of pages) {
+							for (const entry of page) entries.push(entry);
+						}
+						s = applyEntries(s, { entries, leafEntryId });
+						i += pages.length;
+						continue;
+					}
 				}
 				// 同批连续多条 message_update 合并为一次浅拷贝与批末 JSON 解析
 				if (
