@@ -8,6 +8,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import {
+	memo,
 	type ReactNode,
 	useDeferredValue,
 	useEffect,
@@ -101,8 +102,9 @@ import { SshSection } from "./SshSection";
 import { SettledFold, useSettled } from "./settle";
 import { useOrbOf } from "./ThreadHeader";
 
-// 稳定的空数组，避免 zustand 选择器每次返回新引用
+// 稳定的空数组，避免没有数据时分组和曲线因新引用而重算。
 const NO_PHASES: readonly TodoPhase[] = [];
+const NO_SAMPLES: readonly Schemas["OrbMetricSample"][] = [];
 
 type OrbService = Schemas["OrbService"];
 type SetupRun = NonNullable<Orb["lastSetup"]>;
@@ -427,7 +429,15 @@ function EnvFault({ orbId, run }: { orbId: string; run: SetupRun }) {
  * orb 规格一行：类型、核数、内存、提供方，GitHub 账号靠右；runner 换成 runner 名、主机与工作目录。
  * 可热换时类型本身是「更换 Orb…」的入口；符合闲置回收条件时末尾一项是预计释放时刻（悬停看完整说明）。
  */
-function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
+const OrbSpecs = memo(function OrbSpecs({
+	threadId,
+	orb,
+	box,
+}: {
+	threadId: string;
+	orb: Orb;
+	box: Schemas["Box"] | undefined;
+}) {
 	const { t } = useTranslation();
 	const runnerInfo = useRunnerOfOrb(orb);
 	const reclaim = orb.reclaimAt !== undefined && (
@@ -447,7 +457,6 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
 	const cls =
 		"mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[18px]";
-	const box = useBoxOfOrb(orb.box ? orb.id : undefined);
 	const boxText = boxThreadLabel(orb, { cwd }, box ? [box] : undefined, t);
 	// box 线程（M23）：先写 `<box> · <app 或 机器>`，其余同普通 orb；box 列表没到时与普通 orb 相同
 	if (boxText)
@@ -522,7 +531,7 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 			{reclaim}
 		</div>
 	);
-}
+});
 
 /**
  * orb 块里的热换（M37）提示行：搬迁进行中显示阶段（等待回合结束时可取消）；失败显示原因与「再试一次…」；
@@ -760,11 +769,8 @@ function OrbSection({ threadId }: { threadId: string }) {
 		orb.state !== "frozen";
 	const metrics = useOrbMetrics(pollMetrics ? orb.id : undefined);
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
-	const samples = metrics.data?.samples;
-	const cpuValues = useMemo(
-		() => (samples ? samples.map(cpuShare) : []),
-		[samples],
-	);
+	const samples = metrics.data?.samples ?? NO_SAMPLES;
+	const cpuValues = useMemo(() => samples.map(cpuShare), [samples]);
 	if (!orb) {
 		if (workspace)
 			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
@@ -775,7 +781,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 		);
 	}
 	const runner = orb.kind === "runner";
-	const sampleList = samples ?? [];
 	const uptime =
 		orb.state === "ready" && orb.stateChangedAt
 			? formatUptime(Date.now() - orb.stateChangedAt, i18n.language)
@@ -846,9 +851,9 @@ function OrbSection({ threadId }: { threadId: string }) {
 					failedRun={failedRun}
 				/>
 				<SwapNotice orb={orb} />
-				<OrbSpecs threadId={threadId} orb={orb} />
+				<OrbSpecs threadId={threadId} orb={orb} box={box} />
 			</InfoBlock>
-			{orb.state !== "deleted" && <OrbMetricTiles samples={sampleList} />}
+			{orb.state !== "deleted" && <OrbMetricTiles samples={samples} />}
 		</>
 	);
 }
@@ -951,9 +956,14 @@ function TodoSection({ threadId }: { threadId: string }) {
 					},
 		);
 	// 进度不计已放弃的条目
-	const tasks = phases.flatMap((p) => p.tasks);
-	const total = tasks.filter((x) => x.status !== "abandoned").length;
-	const done = tasks.filter((x) => x.status === "completed").length;
+	let total = 0;
+	let done = 0;
+	for (const phase of phases) {
+		for (const task of phase.tasks) {
+			if (task.status !== "abandoned") total++;
+			if (task.status === "completed") done++;
+		}
+	}
 	const fold = useCardFold("todos");
 	// 只有一个阶段时阶段名并进标题行，不再单独占一行
 	const single = phases.length === 1 ? phases[0]?.name || undefined : undefined;
@@ -1111,17 +1121,13 @@ function SubagentSection({ threadId }: { threadId: string }) {
 	const { nodes } = useSubagentTree(threadId);
 	const fold = useCardFold("subagents");
 	const [open, setOpen] = useState(false);
-	const states = new Map(
-		nodes.map((n) => [n.row.key, subagentVisualState(n.row)]),
-	);
-	const running = nodes.filter(
-		(n) => states.get(n.row.key) === "running",
-	).length;
+	let running = 0;
 	const settled = useSettled(
 		threadId,
 		"subagents",
 		nodes.map((n) => {
-			const state = states.get(n.row.key);
+			const state = subagentVisualState(n.row);
+			if (state === "running") running++;
 			return {
 				key: n.row.key,
 				active: state === "running" || state === "pending",
@@ -1129,22 +1135,23 @@ function SubagentSection({ threadId }: { threadId: string }) {
 			};
 		}),
 	);
-	// 先序序列 → 上级 key 到下级的映射；上级不在序列里（缺失 / 断环）的挂在根上
-	const keys = new Set(nodes.map((n) => n.row.key));
+	// subagentTree 已把缺失上级和环的断点挂在根上。没有子 agent 时不占位。
+	if (nodes.length === 0) return null;
 	const kids = new Map<string | undefined, SubagentNode[]>();
 	for (const n of nodes) {
-		const p = n.parent && keys.has(n.parent) ? n.parent : undefined;
-		const list = kids.get(p) ?? [];
-		list.push(n);
-		kids.set(p, list);
+		const list = kids.get(n.parent);
+		if (list) list.push(n);
+		else kids.set(n.parent, [n]);
 	}
-	// 没有子 agent 时不占位，等有了再出现
-	if (nodes.length === 0) return null;
 	const subtreeSettled = (n: SubagentNode): boolean =>
-		settled.has(n.row.key) && (kids.get(n.row.key) ?? []).every(subtreeSettled);
-	const roots = kids.get(undefined) ?? [];
-	const recent = roots.filter((n) => !subtreeSettled(n));
-	const folded = roots.filter(subtreeSettled);
+		settled.has(n.row.key) &&
+		(kids.get(n.row.key)?.every(subtreeSettled) ?? true);
+	const recent: SubagentNode[] = [];
+	const folded: SubagentNode[] = [];
+	for (const root of kids.get(undefined) ?? []) {
+		if (subtreeSettled(root)) folded.push(root);
+		else recent.push(root);
+	}
 	const listed = open ? [...recent, ...folded] : recent;
 	return (
 		<InfoGroup
@@ -1471,8 +1478,10 @@ function ProjectTodoGroup({
 	const readOnly = archived?.some((p) => p.id === projectId) ?? false;
 	// 与清单同一个查询键，不多发请求
 	const open =
-		useProjectTodos(projectId).data?.todos.filter((x) => !isTodoDone(x))
-			.length ?? 0;
+		useProjectTodos(projectId).data?.todos.reduce(
+			(count, todo) => (isTodoDone(todo) ? count : count + 1),
+			0,
+		) ?? 0;
 	const fold = useCardFold("projectTodos");
 	return (
 		<InfoGroup
@@ -1492,7 +1501,8 @@ function ProjectTodoGroup({
 	);
 }
 
-export function InfoPanel({
+// 标签集合或窗口控件更新不重算整列。各分组保持内容高度，超出时整列滚动。
+export const InfoPanel = memo(function InfoPanel({
 	threadId,
 	compact = false,
 }: {
@@ -1502,7 +1512,7 @@ export function InfoPanel({
 	const { t } = useTranslation();
 	return (
 		<aside
-			className="flex h-full w-full flex-col gap-5 overflow-y-auto bg-panel px-3 pt-3 pb-6"
+			className="flex h-full w-full flex-col gap-5 overflow-y-auto bg-panel px-3 pt-3 pb-6 *:shrink-0"
 			aria-label={t("nav.infoPanel")}
 		>
 			<div className="flex flex-col gap-2">
@@ -1512,7 +1522,7 @@ export function InfoPanel({
 			<InfoDetails threadId={threadId} compact={compact} />
 		</aside>
 	);
-}
+});
 
 // 手机先提交首屏的环境和上下文；下方各组可中断渲染，返回时不必等整列挂载。
 function InfoDetails({

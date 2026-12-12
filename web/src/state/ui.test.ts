@@ -157,6 +157,25 @@ describe("窄屏同级标签", () => {
 		expect(uiStore.getState().threadTab).toBe("info");
 	});
 
+	it("手机从对话直达终端时不先露出上一个面板，打开文件时直接显示选中的路径", () => {
+		window.innerWidth = 390;
+		const views: string[] = [];
+		const off = uiStore.subscribe((s) => {
+			if (s.threadTab !== "agent")
+				views.push(
+					s.threadTab === "files" ? (s.fileSel.t?.path ?? "") : s.threadTab,
+				);
+		});
+		try {
+			uiStore.getState().openPanel("terminal");
+			uiStore.getState().openFile("t", "src/index.ts");
+			expect(views).toEqual(["terminal", "src/index.ts"]);
+		} finally {
+			off();
+			uiStore.setState({ fileSel: {} });
+		}
+	});
+
 	it("窄屏下打开面板（终端、orb 胶囊等入口）切到面板当前标签；expanded 下只开面板列", () => {
 		window.innerWidth = 390;
 		uiStore.getState().setPanelTab("terminal");

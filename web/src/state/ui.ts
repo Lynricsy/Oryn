@@ -16,6 +16,7 @@ import {
 	useBreakpoint,
 	useViewportSegments,
 } from "../lib/viewport";
+import { useWindowChrome } from "../lib/window-chrome";
 
 export type DialogState =
 	| { kind: "tree" }
@@ -214,6 +215,8 @@ export interface UiState {
 	toggleSidebar(): void;
 	/** 打开面板；窄屏同级标签布局下同时切到面板当前标签（终端、信息胶囊等入口在手机上也能直达）。 */
 	setPanel(open: boolean): void;
+	/** 从页头、工具卡等直达指定标签，不能先打开上一个面板再切换。 */
+	openPanel(tab: PanelTab): void;
 	/** 切面板标签；正在看面板标签（threadTab 非 agent）时同级标签跟着切。 */
 	setPanelTab(tab: PanelTab): void;
 	/** 切窄屏同级标签；非 agent 时同时切面板标签。 */
@@ -267,6 +270,19 @@ export interface UiState {
 /** `openFile` 的请求序号（见 `UiState.fileSel`）。 */
 let fileSelSeq = 0;
 
+// 把目标内容、面板和同级标签一起提交，避免订阅者启动错误面板的查询或终端会话。
+function panelTarget(s: UiState, panelTab: PanelTab) {
+	return {
+		panelOpen: true,
+		panelTab,
+		threadTab:
+			s.threadTab !== "agent" || threadLayout() === "tabs"
+				? panelTab
+				: s.threadTab,
+		panelMax: panelTab !== "info" && s.panelMax,
+	};
+}
+
 export const uiStore = createStore<UiState>((set, get) => ({
 	dialog: null,
 	sidebarOpen: false,
@@ -281,8 +297,9 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	planReviewNonce: 0,
 	reviewPlan: () => set((s) => ({ planReviewNonce: s.planReviewNonce + 1 })),
 	open: (dialog) => set({ dialog }),
-	close: () => set({ dialog: null }),
-	setSidebar: (sidebarOpen) => set({ sidebarOpen }),
+	close: () => set((s) => (s.dialog ? { dialog: null } : s)),
+	setSidebar: (sidebarOpen) =>
+		set((s) => (s.sidebarOpen === sidebarOpen ? s : { sidebarOpen })),
 	sectionPaths: loadSectionPaths(),
 	noteSectionPath: (section, path) => {
 		const prev = get().sectionPaths;
@@ -327,6 +344,7 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				? { panelOpen, threadTab: s.panelTab }
 				: { panelOpen },
 		),
+	openPanel: (tab) => set((s) => panelTarget(s, tab)),
 	setPanelTab: (panelTab) =>
 		set((s) => ({
 			panelTab,
@@ -401,20 +419,19 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				: { portalPort: { ...s.portalPort, [threadId]: port } },
 		),
 	artifactSel: {},
-	openArtifact: (threadId, artifactId) => {
-		set((s) => ({ artifactSel: { ...s.artifactSel, [threadId]: artifactId } }));
-		get().setPanelTab("artifacts");
-		get().setPanel(true);
-	},
+	openArtifact: (threadId, artifactId) =>
+		set((s) => ({
+			...panelTarget(s, "artifacts"),
+			artifactSel: { ...s.artifactSel, [threadId]: artifactId },
+		})),
 	fileSel: {},
 	openFile: (threadId, path) => {
 		// 序号全局递增：清掉请求后再打开同一文件，n 也不会与 FileBrowser 已处理过的重复
 		fileSelSeq += 1;
 		set((s) => ({
+			...panelTarget(s, "files"),
 			fileSel: { ...s.fileSel, [threadId]: { path, n: fileSelSeq } },
 		}));
-		get().setPanelTab("files");
-		get().setPanel(true);
 	},
 	clearFileSel: (threadId, n) =>
 		set((s) => {
@@ -499,4 +516,13 @@ export function useSidebarShown(enabled = true): boolean {
 			segments === null &&
 			(bp === "expanded" ? !s.sidebarCollapsed : s.sidebarOpen),
 	);
+}
+
+/** 仅桌面壳左侧自绘控件需要页面跟随侧栏；原生红绿灯的让位由 ChromeLead 自己计算。 */
+export function usePageChromeLeft(): boolean {
+	const chrome = useWindowChrome();
+	const custom =
+		chrome?.chrome.controls === "custom-left" && !chrome.flags.fullscreen;
+	const shown = useSidebarShown(custom);
+	return custom && !shown;
 }

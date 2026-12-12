@@ -124,11 +124,6 @@ function DesktopAskBody({
 	const { t } = useTranslation();
 	const reply = (value: string) =>
 		answer({ type: "extension_ui_response", id: req.id, value });
-	const openDesktop = () => {
-		const ui = uiStore.getState();
-		ui.setPanelTab("desktop");
-		ui.setPanel(true);
-	};
 	return (
 		<div data-testid="desktop-ask-card" className="flex flex-col gap-2">
 			<p className="whitespace-pre-wrap break-words text-sm">{reason}</p>
@@ -145,7 +140,12 @@ function DesktopAskBody({
 				<Button size="sm" onClick={() => reply(DESKTOP_ASK_SKIP)}>
 					{t("deskPanel.control.skip")}
 				</Button>
-				<Button size="sm" variant="ghost" icon="monitor" onClick={openDesktop}>
+				<Button
+					size="sm"
+					variant="ghost"
+					icon="monitor"
+					onClick={() => uiStore.getState().openPanel("desktop")}
+				>
 					{t("deskPanel.control.openDesktop")}
 				</Button>
 			</div>
