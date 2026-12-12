@@ -15,6 +15,7 @@ import type {
 	WsEntries,
 	WsThreadSnapshot,
 } from "../api/client";
+import { asyncFrameOf } from "../lib/async-jobs";
 import type { ContextBreakdown } from "../lib/context-segments";
 import {
 	filterUnmatchedOptimistic,
@@ -432,19 +433,24 @@ function btwOrderOf(btw: Record<string, RpcBtwHistoryRecord>): string[] {
 		.map((r) => r.id);
 }
 
+/**
+ * 叠加层的工具只由 `tool_execution_start`（带 `startedAt`）开。没见过 start 的帧里，只收后台任务在调用结束后按原 toolCallId
+ * 继续推的进度（`details.async`，Core `onDetachedToolUpdate`）：记进 `liveTools` 给任务视图（`mergeJobs`）取输出尾巴与终态，
+ * 但不进 `liveToolOrder`，调用不在已加载的条目里时也不会在转录末尾开一张运行中的卡。其余的（`live.reset` 丢掉 start 的调用
+ * 等）一律丢弃：开出来的卡等不到结果，会一直显示运行中（与服务端 `Live` 的槽位同一规则）。
+ */
 function setTool(
 	s: ThreadViewState,
 	id: string,
 	patch: Partial<LiveTool> & { toolName?: string },
 ): ThreadViewState {
-	if (
-		s.liveSuppressed &&
-		!s.liveTools[id] &&
-		patch.ended === undefined &&
-		patch.startedAt === undefined
-	)
-		return s;
 	const prev = s.liveTools[id];
+	const detached =
+		!prev &&
+		patch.startedAt === undefined &&
+		isRecord(patch.partialResult) &&
+		asyncFrameOf(patch.partialResult.details) !== null;
+	if (!prev && patch.startedAt === undefined && !detached) return s;
 	const tool: LiveTool = {
 		toolCallId: id,
 		toolName: patch.toolName ?? prev?.toolName ?? "tool",
@@ -453,7 +459,8 @@ function setTool(
 		...prev,
 		...patch,
 	};
-	const liveToolOrder = prev ? s.liveToolOrder : [...s.liveToolOrder, id];
+	const liveToolOrder =
+		prev || detached ? s.liveToolOrder : [...s.liveToolOrder, id];
 	return { ...s, liveTools: { ...s.liveTools, [id]: tool }, liveToolOrder };
 }
 

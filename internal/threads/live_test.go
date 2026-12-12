@@ -62,6 +62,7 @@ func TestLiveLateToolFramesAfterToolResult(t *testing.T) {
 	l := NewLive()
 	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`))
 	l.ApplyEntry("", "message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":1}}`))
+	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_update","toolCallId":"c1","partialResult":{"details":{"trace":"x"}}}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"c1","result":{"details":{"trace":"x"}}}`))
 	assert.Empty(t, l.LiveFrames(), "迟到帧不重建已清除的槽位")
@@ -70,13 +71,34 @@ func TestLiveLateToolFramesAfterToolResult(t *testing.T) {
 	for i := range doneToolsCap {
 		l.ApplyEntry("", "message", raw(fmt.Sprintf(`{"message":{"role":"toolResult","toolCallId":"d%d","timestamp":1}}`, i)))
 	}
-	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"c1"}`))
-	assert.Len(t, l.LiveFrames(), 1)
 	assert.Len(t, l.doneTools, doneToolsCap)
 
 	// Reset（agent 重启）后忘掉旧进程的 id
 	l.Reset()
 	assert.Empty(t, l.doneTools)
+}
+
+// 后台任务（async bash / task）的调用立即返回 toolResult，任务却继续按原 toolCallId 推 update，可持续几十分钟；
+// 期间主会话的 toolResult 足够多时它会被挤出 doneTools（Reset 也会清空 doneTools）。没有 start 的帧不得开槽位，
+// 否则这张卡在快照里永远「运行中」。
+func TestLiveAsyncToolUpdatesAfterDoneEviction(t *testing.T) {
+	l := NewLive()
+	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"job","toolName":"bash"}`))
+	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"job","result":{"details":{"async":{"state":"running"}}}}`))
+	l.ApplyEntry("", "message", raw(`{"message":{"role":"toolResult","toolCallId":"job","timestamp":1}}`))
+	for i := range doneToolsCap + 1 {
+		l.ApplyEntry("", "message", raw(fmt.Sprintf(`{"message":{"role":"toolResult","toolCallId":"sub%d","timestamp":1}}`, i)))
+	}
+	l.ApplyFrame(raw(`{"type":"tool_execution_update","toolCallId":"job","partialResult":{"content":[{"type":"text","text":"tail"}]}}`))
+	l.ApplyFrame(raw(`{"type":"tool_stream_update","toolCallId":"job","update":{}}`))
+	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"job"}`))
+	assert.Empty(t, l.LiveFrames())
+
+	// Reset（gap）丢掉了仍在跑的调用的 start：之后的进度帧同样不开槽位，等它的 toolResult 条目
+	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c2","toolName":"bash"}`))
+	l.Reset()
+	l.ApplyFrame(raw(`{"type":"tool_execution_update","toolCallId":"c2"}`))
+	assert.Empty(t, l.LiveFrames())
 }
 
 // 在途消息只由提交帧（oryn_entry_committed）报的条目 id 接替：提交帧与条目先后不定，两种顺序都清除；

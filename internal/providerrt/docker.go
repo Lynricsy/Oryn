@@ -502,9 +502,15 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 	if err != nil {
 		return nil, err
 	}
+	// fresh：这次才启动的容器（含 docker 正在重启的）。其中的 orbd 刚开始初始化，可能还没注册 SIGHUP 处理，此时发
+	// SIGHUP 按默认动作杀掉它（退出码 129），orb 等不到 hello 就判失败。它的首次拨号本来就会读令牌文件：先于写入
+	// 读到旧令牌时被拒，按 link 退避片刻后重拨读到新令牌，不需要 SIGHUP。
+	fresh := false
 	if exists {
 		switch status {
-		case "running", "restarting":
+		case "running":
+		case "restarting":
+			fresh = true
 		case "paused":
 			if err := d.run(ctx, out, nil, "unpause", j.OrbID); err != nil {
 				return nil, err
@@ -513,6 +519,7 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 			if err := d.run(ctx, out, nil, "start", j.OrbID); err != nil {
 				return nil, err
 			}
+			fresh = true
 		case "dead":
 			if err := d.run(ctx, out, nil, "rm", "-f", j.OrbID); err != nil {
 				return nil, err
@@ -523,11 +530,13 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 		}
 	}
 	if exists {
-		// 已有容器：写入本次轮换后的令牌，再让 orbd 立即用它重建 link。
+		// 已有容器：写入本次轮换后的令牌；已在运行的 orbd 再经 SIGHUP 立即用它重建 link。
 		if err := d.writeToken(ctx, j.OrbID, p.Env.OrynOrbToken, out); err != nil {
 			return nil, err
 		}
-		d.hupOrbd(ctx, j.OrbID, out)
+		if !fresh {
+			d.hupOrbd(ctx, j.OrbID, out)
+		}
 		if snap == "" {
 			return nil, nil
 		}
