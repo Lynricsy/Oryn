@@ -209,6 +209,45 @@ export function groupThreads(
 	return g;
 }
 
+// 路由变化只更新链接及右键菜单的导航闭包，不穿透到行内容和子线程树。
+function ThreadLink({
+	thread,
+	depth,
+	children,
+}: {
+	thread: Thread;
+	depth: number;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const ctxRef = useContextTarget<HTMLAnchorElement>({
+		items: () =>
+			threadRowGroups(thread, { to: `/t/${thread.id}`, navigate, t }),
+	});
+	return (
+		<NavLink
+			ref={ctxRef}
+			data-ctx-touch=""
+			to={`/t/${thread.id}`}
+			onPointerEnter={preloadThreadPage}
+			onPointerDown={(e) => {
+				if (e.button !== 0) return;
+				preloadThreadPage();
+				realtime.prefetchThread(thread.id, { tail: TAIL_ENTRIES });
+			}}
+			onFocus={preloadThreadPage}
+			onClick={closeOnCompact}
+			className={({ isActive }) =>
+				`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`
+			}
+			style={{ paddingLeft: `${0.5 + depth}rem` }}
+		>
+			{children}
+		</NavLink>
+	);
+}
+
 export const ThreadRow = memo(function ThreadRow({
 	thread,
 	childMap,
@@ -230,14 +269,8 @@ export const ThreadRow = memo(function ThreadRow({
 	time?: string;
 }) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
-	const ctxRef = useContextTarget<HTMLAnchorElement>({
-		items: () =>
-			threadRowGroups(thread, { to: `/t/${thread.id}`, navigate, t }),
-	});
 	const card = parseTitleCard(thread.title);
 	const title = card.text || t("thread.untitled");
-	const stamp = time ?? formatRelative(activityOf(thread), now ?? Date.now());
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
 	const rawKids = childMap?.get(thread.id);
@@ -256,23 +289,7 @@ export const ThreadRow = memo(function ThreadRow({
 	const guideLeft = `calc(${0.5 + depth}rem + 6px)`;
 	return (
 		<>
-			<NavLink
-				ref={ctxRef}
-				data-ctx-touch=""
-				to={`/t/${thread.id}`}
-				onPointerEnter={preloadThreadPage}
-				onPointerDown={(e) => {
-					if (e.button !== 0) return;
-					preloadThreadPage();
-					realtime.prefetchThread(thread.id, { tail: TAIL_ENTRIES });
-				}}
-				onFocus={preloadThreadPage}
-				onClick={closeOnCompact}
-				className={({ isActive }) =>
-					`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`
-				}
-				style={{ paddingLeft: `${0.5 + depth}rem` }}
-			>
+			<ThreadLink thread={thread} depth={depth}>
 				{hue !== undefined && (
 					<span
 						aria-hidden
@@ -336,7 +353,7 @@ export const ThreadRow = memo(function ThreadRow({
 					) : thread.unread ? null : (
 						<span
 							aria-hidden
-							data-time={stamp}
+							data-time={time ?? formatRelative(activityOf(thread), now)}
 							className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
 						/>
 					)}
@@ -355,7 +372,7 @@ export const ThreadRow = memo(function ThreadRow({
 						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
 					/>
 				)}
-			</NavLink>
+			</ThreadLink>
 			{kids.map((c, i) => (
 				<TreeBranch
 					key={c.id}
@@ -365,9 +382,9 @@ export const ThreadRow = memo(function ThreadRow({
 				>
 					<ThreadRow
 						thread={c}
-						childMap={childMap}
+						childMap={childMap?.has(c.id) ? childMap : undefined}
 						depth={depth + 1}
-						ancestors={seen}
+						ancestors={childMap?.has(c.id) ? seen : undefined}
 						now={now}
 					/>
 				</TreeBranch>
@@ -486,7 +503,7 @@ function ScheduleStack({
 						<ThreadRow
 							key={th.id}
 							thread={th}
-							childMap={childMap}
+							childMap={childMap.has(th.id) ? childMap : undefined}
 							depth={1}
 							now={now}
 						/>
@@ -672,9 +689,15 @@ export const ThreadsPane = memo(function ThreadsPane({
 		const name = p?.name ?? id;
 		return { name, icon: <ProjectBadge name={name} icon={p?.icon} /> };
 	};
+	// 索引任一行变化都会重建 children；叶节点不依赖整张映射，保留 memo 命中。
 	const rows = (list: Thread[]) =>
 		list.map((th) => (
-			<ThreadRow key={th.id} thread={th} childMap={groups.children} now={now} />
+			<ThreadRow
+				key={th.id}
+				thread={th}
+				childMap={groups.children.has(th.id) ? groups.children : undefined}
+				now={now}
+			/>
 		));
 	const empty = useMemo(
 		() =>

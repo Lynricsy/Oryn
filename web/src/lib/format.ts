@@ -49,12 +49,22 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 	["minute", 60_000],
 ];
 
+// 长列表同一帧会格式化许多行；只保留当前语言的实例，切换语言后按需重建。
+let relative: { lang: string; formatter: Intl.RelativeTimeFormat } | undefined;
+
 export function formatRelative(ts: number, now = Date.now()): string {
 	const diff = ts - now;
-	const rtf = new Intl.RelativeTimeFormat(i18n.language, {
-		numeric: "auto",
-		style: "narrow",
-	});
+	const lang = i18n.language;
+	if (!relative || relative.lang !== lang) {
+		relative = {
+			lang,
+			formatter: new Intl.RelativeTimeFormat(lang, {
+				numeric: "auto",
+				style: "narrow",
+			}),
+		};
+	}
+	const rtf = relative.formatter;
 	for (const [unit, ms] of UNITS) {
 		if (Math.abs(diff) >= ms) return rtf.format(Math.round(diff / ms), unit);
 	}
@@ -150,7 +160,12 @@ export function withUnlimitedCount(text: string, n: number): string {
 		: text;
 }
 
+let count: { lang: string; formatter: Intl.NumberFormat } | undefined;
+
 /** 计数按界面语言分组（如 48,200）。 */
 export function formatCount(n: number): string {
-	return new Intl.NumberFormat(i18n.language).format(n);
+	const lang = i18n.language;
+	if (!count || count.lang !== lang)
+		count = { lang, formatter: new Intl.NumberFormat(lang) };
+	return count.formatter.format(n);
 }
