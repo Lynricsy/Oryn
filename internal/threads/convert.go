@@ -29,7 +29,7 @@ type Entry struct {
 	Embeds []apigen.EntryEmbed `json:"embeds,omitempty"`
 }
 
-func entryFromDB(e db.Entry) Entry {
+func entryFromDB(e *db.ListEntryPageAfterRow) Entry {
 	return Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 }
 

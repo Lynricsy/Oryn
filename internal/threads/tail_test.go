@@ -64,6 +64,39 @@ func TestEntriesBeforeAndTailStart(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
+// reset 后 seq 两端和页内都可能有空洞；末页恰好满时不能用 last_seq 或条数猜 hasMore。
+func TestEntryPagesWithSeqGaps(t *testing.T) {
+	f := newFixture(t, Config{})
+	const id = "T-sparse"
+	f.seedEntries(id, 10)
+	_, err := f.st.DB.ExecContext(f.ctx, `DELETE FROM entries WHERE thread_id = ? AND seq NOT IN (3, 5, 8)`, id)
+	require.NoError(t, err)
+	for i, want := range []int64{7, 4, 2, 0} {
+		n := i + 1
+		start, err := f.s.TailStart(f.ctx, id, n)
+		require.NoError(t, err)
+		assert.Equal(t, want, start, "TailStart(%d)", n)
+	}
+	for _, tc := range []struct {
+		read func(context.Context, string, int64, int) (EntryPage, error)
+		seq  int64
+		want []int64
+		more bool
+	}{
+		{f.s.Entries, 0, []int64{3, 5}, true},
+		{f.s.Entries, 4, []int64{5, 8}, false},
+		{f.s.EntriesBefore, 9, []int64{5, 8}, true},
+		{f.s.EntriesBefore, 7, []int64{3, 5}, false},
+	} {
+		page, err := tc.read(f.ctx, id, tc.seq, 2)
+		require.NoError(t, err)
+		require.Len(t, page.Entries, 2)
+		assert.Equal(t, tc.want, []int64{page.Entries[0].Seq, page.Entries[1].Seq})
+		assert.Equal(t, tc.more, page.HasMore, "seq=%d", tc.seq)
+		assert.EqualValues(t, 10, page.LastSeq)
+	}
+}
+
 // REST 分页（含消息快照）不应排在唯一的写连接后；WS 只补发快照上界以内的条目，含子 agent。
 func TestEntryPagesDuringWrite(t *testing.T) {
 	f := newFixture(t, Config{})

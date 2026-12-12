@@ -85,8 +85,11 @@ func (q *Queries) GetEntryCursor(ctx context.Context, arg GetEntryCursorParams) 
 }
 
 const getTailStartSeq = `-- name: GetTailStartSeq :one
-SELECT CAST(CASE WHEN COUNT(*) < CAST(?1 AS INTEGER) THEN 0 ELSE MIN(seq) - 1 END AS INTEGER) AS start_seq
-FROM (SELECT seq FROM entries WHERE thread_id = ?2 ORDER BY seq DESC LIMIT CAST(?1 AS INTEGER))
+SELECT CAST(CASE WHEN CAST(?1 AS INTEGER) > 0 THEN
+    COALESCE((SELECT e.seq - 1 FROM entries e WHERE e.thread_id = ?2
+              ORDER BY e.seq DESC LIMIT 1 OFFSET (CAST(?1 AS INTEGER) - 1)), 0)
+    ELSE (SELECT MIN(t.seq) - 1 FROM entries t WHERE t.thread_id = ?2 AND CAST(?1 AS INTEGER) < 0)
+END AS INTEGER) AS start_seq
 `
 
 type GetTailStartSeqParams struct {
@@ -162,7 +165,9 @@ func (q *Queries) ListEntriesAfter(ctx context.Context, arg ListEntriesAfterPara
 }
 
 const listEntriesBefore = `-- name: ListEntriesBefore :many
-SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3
+SELECT seq, file, entry_id, parent_id, type, ts, payload,
+       EXISTS(SELECT 1 FROM entries p WHERE p.thread_id = ?1 AND p.seq < ?2 LIMIT 1 OFFSET ?3) AS has_more
+FROM entries e WHERE e.thread_id = ?1 AND e.seq < ?2 ORDER BY e.seq DESC LIMIT ?3
 `
 
 type ListEntriesBeforeParams struct {
@@ -171,18 +176,28 @@ type ListEntriesBeforeParams struct {
 	Limit     int64  `json:"limit"`
 }
 
+type ListEntriesBeforeRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+	HasMore  bool    `json:"hasMore"`
+}
+
 // Earlier page (M19): rows before before_seq, newest first; the service reverses them.
-func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforeParams) ([]Entry, error) {
+func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforeParams) ([]ListEntriesBeforeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEntriesBefore, arg.ThreadID, arg.BeforeSeq, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Entry{}
+	items := []ListEntriesBeforeRow{}
 	for rows.Next() {
-		var i Entry
+		var i ListEntriesBeforeRow
 		if err := rows.Scan(
-			&i.ThreadID,
 			&i.Seq,
 			&i.File,
 			&i.EntryID,
@@ -190,7 +205,7 @@ func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforePa
 			&i.Type,
 			&i.Ts,
 			&i.Payload,
-			&i.Stale,
+			&i.HasMore,
 		); err != nil {
 			return nil, err
 		}
@@ -206,7 +221,8 @@ func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforePa
 }
 
 const listEntriesRange = `-- name: ListEntriesRange :many
-SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4
+SELECT seq, file, entry_id, parent_id, type, ts, payload FROM entries
+WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4
 `
 
 type ListEntriesRangeParams struct {
@@ -216,7 +232,17 @@ type ListEntriesRangeParams struct {
 	Limit    int64  `json:"limit"`
 }
 
-func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangeParams) ([]Entry, error) {
+type ListEntriesRangeRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+}
+
+func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangeParams) ([]ListEntriesRangeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEntriesRange,
 		arg.ThreadID,
 		arg.AfterSeq,
@@ -227,11 +253,10 @@ func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangePara
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Entry{}
+	items := []ListEntriesRangeRow{}
 	for rows.Next() {
-		var i Entry
+		var i ListEntriesRangeRow
 		if err := rows.Scan(
-			&i.ThreadID,
 			&i.Seq,
 			&i.File,
 			&i.EntryID,
@@ -239,7 +264,6 @@ func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangePara
 			&i.Type,
 			&i.Ts,
 			&i.Payload,
-			&i.Stale,
 		); err != nil {
 			return nil, err
 		}
@@ -268,6 +292,63 @@ func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]Entr
 	for rows.Next() {
 		var i EntryCursor
 		if err := rows.Scan(&i.ThreadID, &i.File, &i.ByteOffset); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEntryPageAfter = `-- name: ListEntryPageAfter :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload,
+       EXISTS(SELECT 1 FROM entries p WHERE p.thread_id = ?1 AND p.seq > ?2 LIMIT 1 OFFSET ?3) AS has_more
+FROM entries e WHERE e.thread_id = ?1 AND e.seq > ?2 ORDER BY e.seq LIMIT ?3
+`
+
+type ListEntryPageAfterParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListEntryPageAfterRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+	HasMore  bool    `json:"hasMore"`
+}
+
+// Probe the extra row on the covering (thread_id, seq) index in the same snapshot.
+// The uncorrelated EXISTS runs once; the next payload may be very large.
+func (q *Queries) ListEntryPageAfter(ctx context.Context, arg ListEntryPageAfterParams) ([]ListEntryPageAfterRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEntryPageAfter, arg.ThreadID, arg.AfterSeq, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntryPageAfterRow{}
+	for rows.Next() {
+		var i ListEntryPageAfterRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+			&i.HasMore,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -6,6 +6,7 @@ package threads
 
 import (
 	"context"
+	"encoding/json"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -65,7 +66,11 @@ func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string)
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := q.ListEntryEmbeds(ctx, db.ListEntryEmbedsParams{ThreadID: threadID, EntryIds: ids})
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListEntryEmbeds(ctx, db.ListEntryEmbedsParams{ThreadID: threadID, EntryIds: string(encoded)})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -76,13 +81,21 @@ func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string)
 	return out, nil
 }
 
-// withEmbeds 给 es 里的消息条目附上登记的快照：一次批量查询（不是每条一次），没有消息条目时不查库。
+// withEmbeds 只给消息附上快照；先按线程查主键前缀，常见的无快照线程不必收集和绑定整页消息 ID。
 func withEmbeds(ctx context.Context, q *db.Queries, threadID string, es []Entry) error {
 	var ids []string
-	for _, e := range es {
-		if e.Type == "message" {
-			ids = append(ids, e.EntryID)
+	for i := range es {
+		if es[i].Type != "message" {
+			continue
 		}
+		if ids == nil {
+			ok, err := q.HasEntryEmbeds(ctx, threadID)
+			if err != nil || !ok {
+				return err
+			}
+			ids = make([]string, 0, len(es)-i)
+		}
+		ids = append(ids, es[i].EntryID)
 	}
 	by, err := EmbedsOf(ctx, q, threadID, ids)
 	if err != nil || len(by) == 0 {

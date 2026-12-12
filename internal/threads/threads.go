@@ -1266,26 +1266,27 @@ func (s *Service) entryPage(ctx context.Context, id string, seq int64, limit int
 	if err != nil {
 		return EntryPage{}, err
 	}
-	var rows []db.Entry
-	if before {
-		rows, err = rq.ListEntriesBefore(ctx, db.ListEntriesBeforeParams{ThreadID: id, BeforeSeq: seq, Limit: int64(limit + 1)})
-	} else {
-		rows, err = rq.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: seq, Limit: int64(limit + 1)})
-	}
-	if err != nil {
-		return EntryPage{}, err
-	}
 	page := EntryPage{LastSeq: row.LastSeq, LeafEntryID: row.LeafEntryID}
-	if len(rows) > limit {
-		page.HasMore = true
-		rows = rows[:limit]
-	}
-	page.Entries = make([]Entry, len(rows))
-	for i, e := range rows {
-		if before {
-			i = len(rows) - 1 - i
+	if before {
+		rows, err := rq.ListEntriesBefore(ctx, db.ListEntriesBeforeParams{ThreadID: id, BeforeSeq: seq, Limit: int64(limit)})
+		if err != nil {
+			return EntryPage{}, err
 		}
-		page.Entries[i] = entryFromDB(e)
+		page.HasMore = len(rows) > 0 && rows[0].HasMore
+		page.Entries = make([]Entry, len(rows))
+		for i := range rows {
+			page.Entries[len(rows)-1-i] = entryFromDB((*db.ListEntryPageAfterRow)(&rows[i]))
+		}
+	} else {
+		rows, err := rq.ListEntryPageAfter(ctx, db.ListEntryPageAfterParams{ThreadID: id, AfterSeq: seq, Limit: int64(limit)})
+		if err != nil {
+			return EntryPage{}, err
+		}
+		page.HasMore = len(rows) > 0 && rows[0].HasMore
+		page.Entries = make([]Entry, len(rows))
+		for i := range rows {
+			page.Entries[i] = entryFromDB(&rows[i])
+		}
 	}
 	if err := withEmbeds(ctx, rq, id, page.Entries); err != nil {
 		return EntryPage{}, err
@@ -1404,8 +1405,9 @@ func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64
 		return nil, err
 	}
 	out := make([]Entry, len(rows))
-	for i, e := range rows {
-		out[i] = entryFromDB(e)
+	for i := range rows {
+		e := &rows[i]
+		out[i] = Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 	}
 	if err := withEmbeds(ctx, rq, id, out); err != nil {
 		return nil, err

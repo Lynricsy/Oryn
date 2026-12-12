@@ -154,7 +154,7 @@ func TestIngestEntryEmbedsFirstWins(t *testing.T) {
 	pushed := sink.take()
 	assert.Equal(t, []apigen.EntryEmbed{{Target: "a.png", Sha256: shaOf('1'), Size: 1, Mime: "image/png"}}, pushed["a1"].Embeds,
 		"改写后重推的条目仍带第一次的快照")
-	rows, err := f.st.Q.ListEntryEmbeds(f.ctx, db.ListEntryEmbedsParams{ThreadID: th.id, EntryIds: []string{"a1", "a2"}})
+	rows, err := f.st.Q.ListEntryEmbeds(f.ctx, db.ListEntryEmbedsParams{ThreadID: th.id, EntryIds: `["a1","a2"]`})
 	require.NoError(t, err)
 	got := map[string]string{}
 	for _, r := range rows {
@@ -168,4 +168,57 @@ func TestIngestEntryEmbedsFirstWins(t *testing.T) {
 	for _, e := range page.Entries {
 		require.Len(t, e.Embeds, 1, fmt.Sprintf("%s 带快照", e.EntryID))
 	}
+}
+
+func TestEntryPagesKeepSubagentPayloadAndSnapshots(t *testing.T) {
+	f := newFixture(t, Config{})
+	const id = "T-embeds"
+	f.seedEntries(id, 1)
+	payload := json.RawMessage(embedMsg("e0000", "parent", "assistant", strings.Repeat("text", 32<<10)))
+	for _, e := range []db.UpsertEntryParams{
+		{ThreadID: id, File: "b/sub.jsonl", EntryID: "e0000", Type: "custom", Payload: []byte(`{}`)},
+		{ThreadID: id, File: "a/sub.jsonl", EntryID: "e0000", Type: "message", ParentID: new("parent"), Ts: new(int64(42)), Payload: payload},
+	} {
+		_, err := f.st.Q.UpsertEntry(f.ctx, e)
+		require.NoError(t, err)
+	}
+	for _, target := range []string{"b.png", "a.png"} {
+		_, err := f.st.Q.InsertEntryEmbed(f.ctx, db.InsertEntryEmbedParams{ThreadID: id, EntryID: "e0000", Target: target, Sha256: shaOf('a'), Size: 1, Mime: "image/png"})
+		require.NoError(t, err)
+	}
+	embeds := []apigen.EntryEmbed{
+		{Target: "a.png", Sha256: shaOf('a'), Size: 1, Mime: "image/png"},
+		{Target: "b.png", Sha256: shaOf('a'), Size: 1, Mime: "image/png"},
+	}
+	want := []Entry{
+		{Seq: 1, File: "s.jsonl", EntryID: "e0000", Type: "message", Payload: json.RawMessage(`{"type":"message"}`), Embeds: embeds},
+		{Seq: 2, File: "b/sub.jsonl", EntryID: "e0000", Type: "custom", Payload: json.RawMessage(`{}`)},
+		{Seq: 3, File: "a/sub.jsonl", EntryID: "e0000", Type: "message", ParentID: new("parent"), TS: new(int64(42)), Payload: payload, Embeds: embeds},
+	}
+	page, err := f.s.Entries(f.ctx, id, 0, 2)
+	require.NoError(t, err)
+	assert.True(t, page.HasMore)
+	assert.Equal(t, want[:2], page.Entries)
+	before, err := f.s.EntriesBefore(f.ctx, id, 4, 3)
+	require.NoError(t, err)
+	assert.False(t, before.HasMore)
+	assert.Equal(t, want, before.Entries)
+	rows, err := f.s.EntriesRange(f.ctx, id, 0, 3, 3)
+	require.NoError(t, err)
+	assert.Equal(t, want, rows)
+}
+
+func TestEmbedsOfExactIDs(t *testing.T) {
+	f := newFixture(t, Config{})
+	const id = "T-exact"
+	f.seedEntries(id, 0)
+	const key = "引号\"\\\x00尾"
+	for _, entry := range []string{"引号\"\\", key, "01", "1"} {
+		_, err := f.st.Q.InsertEntryEmbed(f.ctx, db.InsertEntryEmbedParams{ThreadID: id, EntryID: entry, Target: "a.png", Sha256: shaOf('a'), Size: 1, Mime: "image/png"})
+		require.NoError(t, err)
+	}
+	got, err := EmbedsOf(f.ctx, f.st.Reader(), id, []string{key, "01", key})
+	require.NoError(t, err)
+	snapshot := []apigen.EntryEmbed{{Target: "a.png", Sha256: shaOf('a'), Size: 1, Mime: "image/png"}}
+	assert.Equal(t, map[string][]apigen.EntryEmbed{key: snapshot, "01": snapshot}, got)
 }
