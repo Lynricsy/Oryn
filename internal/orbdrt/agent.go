@@ -503,11 +503,10 @@ func sleepOr(ctx context.Context, done <-chan struct{}, d time.Duration) bool {
 	return true
 }
 
+// writeLine 只由 forward 串行调用；帧体只读，末尾余量归写方使用。
+// 普通帧在 ReadLine 去掉换行后恰有余量，直接补回，不再复制整帧。
 func writeLine(w io.Writer, data []byte) error {
-	buf := make([]byte, 0, len(data)+1)
-	buf = append(buf, data...)
-	buf = append(buf, '\n')
-	_, err := w.Write(buf)
+	_, err := w.Write(append(data, '\n'))
 	return err
 }
 
@@ -597,9 +596,11 @@ func (t *thread) pumpCommands(st *agentStream, p *proc) {
 				continue
 			default:
 			}
-			p.ui.observeIn(line)
-			if d := t.r.desk; d != nil && h.Type == "extension_ui_response" {
-				d.observeAgentCommand(line)
+			if h.Type == "extension_ui_response" {
+				p.ui.observeIn(line)
+				if d := t.r.desk; d != nil {
+					d.observeAgentCommand(line)
+				}
 			}
 			if err := p.w.WriteRaw(line); err != nil {
 				t.r.log.Debug("write omp stdin failed", "thread", t.id, "err", err)
@@ -612,7 +613,7 @@ func (t *thread) pumpCommands(st *agentStream, p *proc) {
 			continue
 		default:
 		}
-		if !p.cmds.push(line) {
+		if !p.cmds.push(queuedCommand{head: h, line: line}) {
 			t.rejectUndelivered(h)
 		}
 	}
@@ -626,18 +627,20 @@ func (t *thread) drainCommands(p *proc, q *cmdQueue) {
 	case <-p.exited:
 	}
 	for {
-		line, ok := q.pop()
+		cmd, ok := q.pop()
 		if !ok {
 			return
 		}
 		select {
 		case <-p.exited:
-			t.rejectUndelivered(parseCmdHead(line))
+			t.rejectUndelivered(cmd.head)
 			continue
 		default:
 		}
-		p.ui.observeIn(line)
-		if err := p.w.WriteRaw(line); err != nil {
+		if cmd.head.Type == "plan_approval" {
+			p.ui.observeIn(cmd.line)
+		}
+		if err := p.w.WriteRaw(cmd.line); err != nil {
 			t.r.log.Debug("write omp stdin failed", "thread", t.id, "err", err)
 		}
 	}
@@ -667,10 +670,15 @@ func (t *thread) rejectUndelivered(h cmdHead) {
 // 来重排启动 prompt：改动须两边同步。
 const undeliveredError = "agent process exited before the command was delivered"
 
+type queuedCommand struct {
+	head cmdHead
+	line []byte
+}
+
 // cmdQueue 是不设上限的 FIFO（控制面侧已限制排队命令数）；close 之后 pop 在取完剩余项后返回 false。
 type cmdQueue struct {
 	mu     sync.Mutex
-	items  [][]byte
+	items  []queuedCommand
 	closed bool
 	signal chan struct{}
 }
@@ -678,13 +686,13 @@ type cmdQueue struct {
 func newCmdQueue() *cmdQueue { return &cmdQueue{signal: make(chan struct{}, 1)} }
 
 // push 入队；队列已关闭（进程已退出）时不入队并返回 false。
-func (q *cmdQueue) push(line []byte) bool {
+func (q *cmdQueue) push(cmd queuedCommand) bool {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
 		return false
 	}
-	q.items = append(q.items, line)
+	q.items = append(q.items, cmd)
 	q.mu.Unlock()
 	q.notify()
 	return true
@@ -704,20 +712,20 @@ func (q *cmdQueue) notify() {
 	}
 }
 
-func (q *cmdQueue) pop() ([]byte, bool) {
+func (q *cmdQueue) pop() (queuedCommand, bool) {
 	for {
 		q.mu.Lock()
 		if len(q.items) > 0 {
-			line := q.items[0]
-			q.items[0] = nil
+			cmd := q.items[0]
+			q.items[0] = queuedCommand{}
 			q.items = q.items[1:]
 			q.mu.Unlock()
-			return line, true
+			return cmd, true
 		}
 		closed := q.closed
 		q.mu.Unlock()
 		if closed {
-			return nil, false
+			return queuedCommand{}, false
 		}
 		<-q.signal
 	}
@@ -1526,11 +1534,18 @@ func (p *proc) readStdout(t *thread, r io.Reader) {
 			}
 			continue
 		}
-		if env.Type == "extension_ui_request" {
+		switch env.Type {
+		case "extension_ui_request":
 			// 先改写再登记待答：新 agent 流重放的也是改写后的帧
 			frame = t.localizeAskImages(frame)
+			p.ui.observeOut(frame)
+		case "plan_proposal":
+			p.ui.observeOut(frame)
+		case omprpc.TypeResponse:
+			if p.ui.awaitingApproval(env.ID) {
+				p.ui.observeOut(frame)
+			}
 		}
-		p.ui.observeOut(frame)
 		p.observeTurn(env.Type, frame)
 		if d := t.r.desk; d != nil {
 			d.observeAgentFrame(t.id, env.Type, frame)

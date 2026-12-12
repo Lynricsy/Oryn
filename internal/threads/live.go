@@ -165,7 +165,6 @@ type frameHead struct {
 	Status      string            `json:"status"`
 	IsTerminal  *bool             `json:"isTerminal"`
 	Payload     json.RawMessage   `json:"payload"`
-	Message     json.RawMessage   `json:"message"`
 	StatusKey   string            `json:"statusKey"`
 	StatusText  string            `json:"statusText"`
 	WidgetKey   string            `json:"widgetKey"`

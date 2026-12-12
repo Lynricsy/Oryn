@@ -58,6 +58,12 @@ func (h *Hub) WatchPages(id string) []string {
 
 // ToWatchers 把消息发给正在观看 artifact id 的全部连接。
 func (h *Hub) ToWatchers(id string, msg any) {
+	h.mu.Lock()
+	empty := len(h.watches[id]) == 0
+	h.mu.Unlock()
+	if empty {
+		return
+	}
 	b, err := json.Marshal(msg)
 	if err != nil {
 		return

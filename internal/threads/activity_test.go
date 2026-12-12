@@ -59,11 +59,15 @@ func TestToolActivity(t *testing.T) {
 		{"web_search", `{"query":"oklch"}`, "", "oklch"},
 		{"todo", `{}`, "", "todo"},
 		{"x", `not json`, "", "x"},
+		{"read", `{"I":"wrong case","path":"a.ts","intent":42}`, "", "a.ts"},
+		{"read", `{"i":"old","i":null,"path":"new.ts"}`, "", "new.ts"},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, toolActivity(c.name, json.RawMessage(c.args), c.intent), "%s %s", c.name, c.args)
+		var args activityArgs
+		_ = json.Unmarshal([]byte(c.args), &args)
+		assert.Equal(t, c.want, toolActivity(c.name, args, c.intent), "%s %s", c.name, c.args)
 	}
-	got := toolActivity("read", nil, long)
+	got := toolActivity("read", activityArgs{}, long)
 	assert.Equal(t, maxActivityRunes, len([]rune(got)))
 	assert.Equal(t, "…", string([]rune(got)[maxActivityRunes-1:]))
 
@@ -73,6 +77,9 @@ func TestToolActivity(t *testing.T) {
 		[]byte(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"s.ts","i":"读 socket.ts"}}}}`)))
 	assert.Equal(t, "跑测试", frameActivity("tool_execution_start",
 		[]byte(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"x"},"intent":"跑测试"}`)))
+	assert.Equal(t, "a.ts", frameActivity("message_update",
+		[]byte(`{"assistantMessageEvent":{"type":"toolcall_\u0065nd","toolCall":{"name":"read","arguments":{"path":"a.ts"}}}}`)))
+	assert.Equal(t, "read", frameActivity("tool_execution_start", []byte(`{"toolName":"read","args":42}`)))
 	assert.Empty(t, frameActivity("agent_start", []byte(`{"type":"agent_start"}`)))
 }
 
