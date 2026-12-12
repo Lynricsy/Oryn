@@ -615,8 +615,9 @@ jobs:
             timeout: 105
           - check: duo
             timeout: 45
+          # 新建模拟器的第 1 轮最多等授权框 16 分钟（240 × 4 秒，见 PushE2ETests.swift）
           - check: push
-            timeout: 60
+            timeout: 90
           - check: push-unit
             timeout: 30
     steps:
