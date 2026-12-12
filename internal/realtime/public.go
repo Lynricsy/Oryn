@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"time"
+	"strconv"
 
 	"github.com/coder/websocket"
 
@@ -34,8 +34,6 @@ const (
 	maxPublicReplays = 16
 	// maxPublicPendingBranch 是补发期间暂存的分支事件上限：超过就不再逐个暂存，补发完成后直接让客户端重建（transcript.reset）。
 	maxPublicPendingBranch = 1024
-	// replayDrainPoll 是等发送队列回落时的检查间隔。
-	replayDrainPoll = 10 * time.Millisecond
 )
 
 // publicReplays 是全局的补发名额（maxPublicReplays）。
@@ -292,21 +290,23 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 	if err != nil {
 		return nil, err
 	}
-	type publicRawEntries struct {
+	// 在归还读取预算前一次编码整页；下一页到达时只追加游标，不再用 RawMessage 重新扫描、复制正文。
+	type replayPage struct {
 		Type        string          `json:"type"`
-		Entries     json.RawMessage `json:"entries"`
+		Entries     []threads.Entry `json:"entries"`
 		LeafEntryID *string         `json:"leafEntryId,omitempty"`
-		LastSeq     int64           `json:"lastSeq"`
 	}
 	var tip []branchLink
-	var prevJSON json.RawMessage
+	var prevJSON []byte
 	var prevLastSeq int64
 	flush := func(last int64) {
-		c.send(publicRawEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: prevJSON, LeafEntryID: snap.LeafEntryID, LastSeq: last})
+		b := append(prevJSON[:len(prevJSON)-1], `,"lastSeq":`...)
+		b = strconv.AppendInt(b, last, 10)
+		c.enqueue(append(b, '}'))
 		prevJSON = nil
 	}
 	for {
-		if err := h.waitReplayWindow(ctx, c, mine); err != nil {
+		if err := c.waitWindow(ctx, publicReplayWindow, mine); err != nil {
 			return nil, err
 		}
 		es, release, err := next(ctx, entriesBatch, publicReplayPageBytes)
@@ -315,14 +315,18 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 		}
 		// RT1-06：立刻序列化当页条目并归还 readBudget，绝不在持有一页预算的同时阻塞等下一页预算，
 		// 彻底消除多观众并发补发时的读取预算死锁/饥饿风险。
-		var curJSON json.RawMessage
+		var curJSON []byte
 		var curLastSeq int64
 		if len(es) > 0 {
-			if ls := linksOf(es); len(ls) > 0 {
-				tip = ls[len(ls)-1:]
+			// 初始化分支只需最后一条有效链接，不必为整页解析 activeLeafId。
+			for i := len(es) - 1; i >= 0; i-- {
+				if link, ok := branchLinkOf(es[i]); ok {
+					tip = []branchLink{link}
+					break
+				}
 			}
 			curLastSeq = es[len(es)-1].Seq
-			curJSON, err = json.Marshal(es)
+			curJSON, err = json.Marshal(replayPage{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: es, LeafEntryID: snap.LeafEntryID})
 		}
 		release()
 		if err != nil {
@@ -340,31 +344,6 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 			return tip, nil
 		}
 		prevJSON, prevLastSeq = curJSON, curLastSeq
-	}
-}
-
-// waitReplayWindow 等连接的发送队列（含尚未写出的快照，不含补发期间暂存、尚未放行的实时消息）回落到 publicReplayWindow 以下。
-func (h *Hub) waitReplayWindow(ctx context.Context, c *conn, mine *pubSub) error {
-	for {
-		h.mu.Lock()
-		stashed := mine.bufBytes
-		h.mu.Unlock()
-		c.mu.Lock()
-		queued, closed := c.pending-stashed+c.replay, c.closed
-		c.mu.Unlock()
-		if closed {
-			return context.Canceled
-		}
-		if queued <= publicReplayWindow {
-			return nil
-		}
-		t := time.NewTimer(replayDrainPoll)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		case <-t.C:
-		}
 	}
 }
 

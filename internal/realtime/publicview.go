@@ -103,16 +103,18 @@ func isOffBranch(payload json.RawMessage) bool {
 func linksOf(es []threads.Entry) []branchLink {
 	out := make([]branchLink, 0, len(es))
 	for _, e := range es {
-		if !transcript.IsMainFile(e.File) || strings.HasPrefix(e.EntryID, "__") || isOffBranch(e.Payload) {
-			continue
+		if link, ok := branchLinkOf(e); ok {
+			out = append(out, link)
 		}
-		l := branchLink{id: e.EntryID, file: e.File, root: e.ParentID == nil}
-		if e.ParentID != nil {
-			l.parent = *e.ParentID
-		}
-		out = append(out, l)
 	}
 	return out
+}
+
+func branchLinkOf(e threads.Entry) (branchLink, bool) {
+	if !transcript.IsMainFile(e.File) || strings.HasPrefix(e.EntryID, "__") || isOffBranch(e.Payload) {
+		return branchLink{}, false
+	}
+	return branchLink{id: e.EntryID, file: e.File, root: e.ParentID == nil, parent: deref(e.ParentID)}, true
 }
 
 // branchEvent 是一次分支相关的变化：一批新条目（entries=true）或一次线程叶子更新。
