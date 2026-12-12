@@ -98,7 +98,7 @@ describe("read 的音视频结果", () => {
 		expect(document.body).toHaveTextContent("约 3 KB");
 	});
 
-	it("视频引用：宿主能放 orb 文件时内嵌 preload=none 的播放器，否则显示联系表预览；事实行给出时长、分辨率与声音", () => {
+	it("视频引用：先放会话里的 local:// 持久副本，加载失败再试原文件，都失败退回联系表预览；分享页只有预览", () => {
 		const result: ToolResultLike = {
 			content: [
 				{ type: "text", text: "Video: clip.mp4" },
@@ -128,14 +128,29 @@ describe("read 的音视频结果", () => {
 				args={{ path: "clip.mp4" }}
 				result={result}
 				defaultOpen
-				host={{ orbFileUrl: (p) => `/orb${p}` }}
+				host={{
+					orbFileUrl: (p) => `/orb/${p}`,
+					localPath: (u) =>
+						u.startsWith("local://")
+							? `~/.oryn/threads/T-1/s/local/${u.slice(8)}`
+							: null,
+				}}
 			/>,
 		);
-		const video = container.querySelector("video");
-		expect(video).toHaveAttribute("src", "/orb/work/clip.mp4");
-		expect(video).toHaveAttribute("preload", "none");
+		const video = () => container.querySelector("video");
+		expect(video()).toHaveAttribute(
+			"src",
+			"/orb/~/.oryn/threads/T-1/s/local/attached-video-1.mp4",
+		);
+		expect(video()).toHaveAttribute("preload", "none");
 		expect(container.querySelector(".tv-meta")).toHaveTextContent("视频");
 		expect(document.body).toHaveTextContent("1:05 · 640×360 · 有声音");
+		fireEvent.error(video() as HTMLVideoElement);
+		expect(video()).toHaveAttribute("src", "/orb//work/clip.mp4");
+		fireEvent.error(video() as HTMLVideoElement);
+		expect(video()).toBeNull();
+		expect(screen.getByAltText("视频预览拼图")).toBeInTheDocument();
+		expect(document.body).toHaveTextContent("视频加载失败");
 		unmount();
 		const shared = render(
 			<ToolView
@@ -261,5 +276,20 @@ describe("video_read 卡片", () => {
 		const body = container.querySelector(".tv-body");
 		for (const s of ["1:05", "640×360", "29.97 fps", "无声"])
 			expect(body).toHaveTextContent(s);
+	});
+
+	it("区间的十分位按取整后进位：59.99 秒写成 1:00，59.94 秒写成 0:59.9", () => {
+		const { container } = render(
+			<ToolView
+				name="video_read"
+				args={{
+					action: "read",
+					video_id: "vid_1",
+					start_seconds: 59.94,
+					end_seconds: 59.99,
+				}}
+			/>,
+		);
+		expect(container.querySelector(".tv-sum")).toHaveTextContent("0:59.9–1:00");
 	});
 });

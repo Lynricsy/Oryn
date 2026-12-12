@@ -29,11 +29,12 @@ function outputOf(result: ToolResultLike | undefined): unknown {
 	return isRecord(pm) ? pm.output : undefined;
 }
 
-/** 秒数写成 `m:ss`；有小数时保留一位（`0:05.5`）。 */
+/** 秒数写成 `m:ss`；有小数时保留一位（`0:05.5`），先按十分位取整再拆（59.99 秒是 `1:00`）。 */
 function clock(sec: number): string {
-	const whole = formatClock(Math.floor(sec) * 1000);
-	const frac = sec - Math.floor(sec);
-	return frac >= 0.05 ? `${whole}.${Math.round(frac * 10) % 10}` : whole;
+	const ticks = Math.round(sec * 10);
+	const whole = formatClock(Math.floor(ticks / 10) * 1000);
+	const tenth = ticks % 10;
+	return tenth ? `${whole}.${tenth}` : whole;
 }
 
 /** 帧：时间戳，内联的图片块（data URL 直接拆出），或入库后的 blob 引用（取回后才是图片）；都没有时数据已被裁掉。 */

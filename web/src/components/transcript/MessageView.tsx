@@ -42,6 +42,7 @@ import {
 	formatTokens,
 } from "../../lib/format";
 import { imageSrc, rasterMime } from "../../lib/image-src";
+import { localUrlPath } from "../../lib/local-url";
 import {
 	describeOrynHeader,
 	type OrynAutomationItem,
@@ -1330,6 +1331,14 @@ export const ToolCard = memo(function ToolCard({
 						openArtifact: ctx.openArtifact,
 						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
+						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
+						localPath: (url: string) =>
+							localUrlPath(
+								ctx.threadId,
+								ctx.sessionFiles?.byTool.get(toolCallId) ??
+									ctx.sessionFiles?.main,
+								url,
+							),
 						openOrbFile: (path: string) =>
 							uiStore.getState().openFile(ctx.threadId, path),
 						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
@@ -1337,7 +1346,15 @@ export const ToolCard = memo(function ToolCard({
 						AgentAvatar,
 						view,
 					},
-		[ctx.readOnly, ctx.openSubagent, ctx.openArtifact, ctx.threadId, view],
+		[
+			ctx.readOnly,
+			ctx.openSubagent,
+			ctx.openArtifact,
+			ctx.threadId,
+			ctx.sessionFiles,
+			toolCallId,
+			view,
+		],
 	);
 	const cardView: ToolViewProps = {
 		rootRef: setRootRef,

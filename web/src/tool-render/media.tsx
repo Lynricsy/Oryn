@@ -103,13 +103,27 @@ export function audioLoader(
 	return () => Promise.resolve(`data:${mime};base64,${data}`);
 }
 
-/** orb 上能内嵌播放的地址：宿主给了 `orbFileUrl` 且是绝对路径（`local://` 等会话地址解析不了）。 */
+/** orb 上能内嵌播放的地址：宿主给了 `orbFileUrl` 且是绝对路径或 `~/…`。 */
 function orbSrc(
 	path: string | null | undefined,
 	host: ToolRenderHost | undefined,
 ): string | null {
-	if (!path?.startsWith("/") || !host?.orbFileUrl) return null;
+	if (!(path?.startsWith("/") || path?.startsWith("~/")) || !host?.orbFileUrl)
+		return null;
 	return host.orbFileUrl(path);
+}
+
+/**
+ * 媒体块 `sourcePath` 在 orb 上的路径：绝对路径原样；会话 `local://` 地址交给宿主解析（omp 为交给模型的音视频
+ * 在会话里留的持久副本）；其它（解析不了）null。
+ */
+function sourceOnOrb(
+	sourcePath: string | undefined,
+	host: ToolRenderHost | undefined,
+): string | null {
+	if (!sourcePath) return null;
+	if (sourcePath.startsWith("/")) return sourcePath;
+	return host?.localPath?.(sourcePath) ?? null;
 }
 
 /** 一段音频：能取回就给播放器，放不了时说明原因。 */
@@ -189,24 +203,34 @@ function frameStyle(v: ToolResultVideo["metadata"]): CSSProperties | undefined {
 	};
 }
 
-/** 一个视频引用：能放就内嵌播放（失败退回预览），否则联系表预览；下接 id 与事实行。 */
+/**
+ * 一个视频引用：能放就内嵌播放，否则联系表预览；下接文件、id 与事实行。播放依次试会话里的持久副本
+ * （`sourcePath`，多为 `local://`）与原文件（`path`），都加载失败时退回预览。
+ */
 export function MediaVideo({
 	video,
 	path,
 	host,
 }: {
 	video: ToolResultVideo;
-	/** 源文件的绝对路径（`sourcePath` 是 `local://` 时由调用方给出原文件）。 */
+	/** 原文件的绝对路径（`read` 的 `resolvedPath`）：持久副本放不了时再试它，也是事实行里显示的路径。 */
 	path?: string | null;
 	host?: ToolRenderHost;
 }): ReactNode {
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
-	const [failed, setFailed] = useState(false);
-	const shownPath = video.sourcePath.startsWith("/")
-		? video.sourcePath
-		: (path ?? null);
-	const src = failed ? null : orbSrc(shownPath, host);
+	const [attempt, setAttempt] = useState(0);
+	const kept = sourceOnOrb(video.sourcePath, host);
+	const candidates = [
+		...new Set(
+			[orbSrc(kept, host), orbSrc(path, host)].filter(
+				(s): s is string => s !== null,
+			),
+		),
+	];
+	const src = candidates[attempt] ?? null;
+	const failed = candidates.length > 0 && src === null;
+	const shownPath = path ?? kept;
 	const preview = video.preview
 		? imageSrc(video.preview.data, video.preview.mimeType, assets.blob)
 		: null;
@@ -226,7 +250,7 @@ export function MediaVideo({
 					controls
 					preload="none"
 					aria-label={t("toolRender.media.video")}
-					onError={() => setFailed(true)}
+					onError={() => setAttempt((a) => a + 1)}
 				/>
 			) : preview ? (
 				<img
@@ -284,7 +308,7 @@ export function ResultMedia({
 					mimeType={a.mimeType}
 					duration={a.durationSeconds}
 					elided={a.orynElided}
-					path={a.sourcePath?.startsWith("/") ? a.sourcePath : path}
+					path={sourceOnOrb(a.sourcePath, host) ?? path}
 					host={host}
 				/>
 			))}
