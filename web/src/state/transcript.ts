@@ -247,9 +247,39 @@ function messageItem(e: Entry, message: JsonRecord): TranscriptItem | null {
 	};
 }
 
-function entryItem(e: Entry): TranscriptItem | null {
+/** Core 也把用量记作 mode_change。只忽略记账字段，新增或移除的其它字段仍算真实变更。 */
+function sameGoal(a: JsonRecord, b: JsonRecord): boolean {
+	if (a.mode !== b.mode || (a.mode !== "goal" && a.mode !== "goal_paused"))
+		return false;
+	const current = isRecord(a.data) && a.data.goal;
+	const previous = isRecord(b.data) && b.data.goal;
+	if (!isRecord(current) || !isRecord(previous)) return false;
+	return sameGoalFields(current, previous) && sameGoalFields(previous, current);
+}
+
+function sameGoalFields(a: JsonRecord, b: JsonRecord): boolean {
+	for (const key in a) {
+		if (
+			key === "tokensUsed" ||
+			key === "timeUsedSeconds" ||
+			key === "updatedAt"
+		)
+			continue;
+		if (a[key] !== b[key]) return false;
+	}
+	return true;
+}
+
+function entryItem(
+	e: Entry,
+	prevMode: JsonRecord | undefined,
+): TranscriptItem | null {
 	const p = isRecord(e.payload) ? e.payload : {};
 	if (HIDDEN_ENTRY_TYPES[e.type]) return null;
+	if (e.type === "mode_change" && prevMode) {
+		if (sameGoal(p, prevMode)) return null;
+		return { kind: "meta", key: `e${e.seq}`, seq: e.seq, entry: p, prevMode };
+	}
 	if (e.type === "message")
 		return isRecord(p.message) ? messageItem(e, p.message) : null;
 	if (e.type === "compaction")
@@ -448,7 +478,7 @@ export function buildTranscriptHistory(
 		if (render) shown++;
 		for (const e of branch) {
 			if (render) {
-				const item = entryItem(e);
+				const item = entryItem(e, lastMode);
 				const rowKey = s.rowKeys?.[e.seq];
 				if (
 					rowKey &&
@@ -457,8 +487,6 @@ export function buildTranscriptHistory(
 					item.rowKey = rowKey;
 				if (item?.kind === "message" && item.message.role === "assistant")
 					item.trail = trail;
-				if (item?.kind === "meta" && e.type === "mode_change" && lastMode)
-					item.prevMode = lastMode;
 				if (item) {
 					if (item.kind === "meta" && e.type === "reset_boundary") {
 						// 尚无任何对话内容时或紧接另一条 reset_boundary 后不重复渲染「上下文已清空」

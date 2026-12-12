@@ -378,6 +378,52 @@ describe("buildTranscript 的条目可见性", () => {
 });
 
 describe("mode_change 带上前一条模式", () => {
+	const goal = (fields: JsonRecord = {}, mode = "goal") => ({
+		mode,
+		data: {
+			goal: { id: "g1", objective: "修好登录", status: "active", ...fields },
+		},
+	});
+
+	it("跨消息隐藏目标用量和重复快照，下一次真实变化仍对照最新快照", () => {
+		const usage = { tokensUsed: 1622, timeUsedSeconds: 22, updatedAt: 100 };
+		const entries = chain("a.jsonl", [
+			["mode_change", goal()],
+			["message", reply("检查登录流程")],
+			["mode_change", goal(usage)],
+			["mode_change", goal(usage)],
+			["mode_change", goal({ ...usage, updatedAt: 101 })],
+			["mode_change", goal({ ...usage, status: "complete" })],
+		]);
+		expect(build(entries)).toMatchObject([
+			{ kind: "meta", entry: goal() },
+			{ kind: "message" },
+			{
+				kind: "meta",
+				entry: goal({ status: "complete" }),
+				prevMode: goal({ ...usage, updatedAt: 101 }),
+			},
+		]);
+	});
+
+	it("保留目标替换、正文、预算和模式变化，暂停期间也不显示用量刷新", () => {
+		const paused = { status: "paused", tokenBudget: 5000 };
+		const entries = chain("a.jsonl", [
+			["mode_change", goal({ id: "old" })],
+			["mode_change", goal()],
+			["mode_change", goal({ objective: "验证登录" })],
+			["mode_change", goal({ objective: "验证登录", tokenBudget: 5000 })],
+			["mode_change", goal(paused, "goal_paused")],
+			["mode_change", goal({ ...paused, tokensUsed: 9 }, "goal_paused")],
+			["mode_change", goal({ status: "paused" }, "goal_paused")],
+			["mode_change", goal()],
+			["mode_change", { mode: "none" }],
+		]);
+		expect(build(entries).map((item) => item.seq)).toEqual(
+			entries.filter((_, index) => index !== 5).map((e) => e.seq),
+		);
+	});
+
 	it("同一轨迹上每条 mode_change 拿到前一条（跨会话文件延续），第一条没有", () => {
 		const a = chain("a.jsonl", [
 			["mode_change", { mode: "goal", data: { goal: { objective: "x" } } }],
