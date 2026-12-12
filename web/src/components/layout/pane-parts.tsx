@@ -116,7 +116,8 @@ export function Group({
 }: {
 	title: string;
 	icon: ReactNode;
-	children: ReactNode;
+	/** 大分组按需生成行，折叠时不为每次索引变更创建整组元素。 */
+	children: ReactNode | (() => ReactNode);
 	defaultOpen?: boolean;
 	/** 受控展开（已归档按展开与否决定是否拉取） */
 	open?: boolean;
@@ -155,7 +156,11 @@ export function Group({
 				</button>
 				{action}
 			</div>
-			{open && <div className="flex flex-col pb-1">{children}</div>}
+			{open && (
+				<div className="flex flex-col pb-1">
+					{typeof children === "function" ? children() : children}
+				</div>
+			)}
 		</div>
 	);
 }

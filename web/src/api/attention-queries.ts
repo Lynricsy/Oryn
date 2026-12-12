@@ -8,7 +8,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { type IndexState, indexStore } from "../state/stores";
+import { type IndexState, indexChangeIds, indexStore } from "../state/stores";
 import { api, type Thread, unwrap } from "./client";
 import { invalidateRealtime, isRealtimeReconciling } from "./realtime-sync";
 
@@ -34,12 +34,21 @@ export function useAttention(botId?: string, enabled = true) {
 	});
 }
 
-/** 线程索引里影响聚合的字段的签名：其余字段（标题、意图、未读…）变化不失效。 */
-function attentionSig(threads: Record<string, Thread>): string {
-	let s = "";
-	for (const t of Object.values(threads))
-		s += `${t.id}\u0000${t.state}\u0000${t.archivedAt ?? ""}\u0000${t.kind ?? ""}\u0000${t.botId ?? ""}\u0000${t.originBotId ?? ""}\u0001`;
-	return s;
+/** 只比较影响聚合的字段：标题、意图、未读等变化不失效。 */
+function attentionChanged(
+	a: Thread | undefined,
+	b: Thread | undefined,
+): boolean {
+	return (
+		a !== b &&
+		(!a ||
+			!b ||
+			a.state !== b.state ||
+			a.archivedAt !== b.archivedAt ||
+			a.kind !== b.kind ||
+			a.botId !== b.botId ||
+			a.originBotId !== b.originBotId)
+	);
 }
 
 /** 对账用到的 realtime 订阅（测试可换成假的）。 */
@@ -54,7 +63,7 @@ export type AttentionSyncClient = Pick<
 /** 「等你的」与服务端对账（见文件头）。在调 `realtime.connect()` 的应用壳里调用一次。 */
 export function useRealtimeAttentionSync(
 	client: AttentionSyncClient = realtime,
-	index: Pick<typeof indexStore, "subscribe" | "getState"> = indexStore,
+	index: Pick<typeof indexStore, "subscribe"> = indexStore,
 ): void {
 	const qc = useQueryClient();
 	useEffect(() => {
@@ -69,7 +78,6 @@ export function useRealtimeAttentionSync(
 			}
 			invalidateRealtime(qc, client, { queryKey: attentionKeys.all });
 		};
-		let sig = attentionSig(index.getState().threads);
 		const offs = [
 			client.onAttentionChanged(invalidateFromWs),
 			client.onSchedulesChanged(invalidateFromWs),
@@ -77,12 +85,13 @@ export function useRealtimeAttentionSync(
 			client.onBotsChanged(invalidateFromWs),
 			index.subscribe((s: IndexState, prev: IndexState) => {
 				if (s.threads === prev.threads) return;
-				const next = attentionSig(s.threads);
-				if (next === sig) return;
-				sig = next;
 				// 冷启动首次收到 WS `index` 快照（loaded: false -> true）只建立基线，不触发额外重拉
 				if (!prev.loaded && s.loaded) return;
-				void qc.invalidateQueries({ queryKey: attentionKeys.all });
+				for (const id of indexChangeIds(s, prev)) {
+					if (!attentionChanged(s.threads[id], prev.threads[id])) continue;
+					void qc.invalidateQueries({ queryKey: attentionKeys.all });
+					break;
+				}
 			}),
 		];
 		return () => {

@@ -229,6 +229,21 @@ describe("线程分区（M9 / M9.6）", () => {
 			`[data-schedule-stack="${M9_IDS.projectSchedule}"]`,
 		) as HTMLElement;
 
+	it("未活动分组在折叠期间收到新标题，展开后显示最新行", () => {
+		const old = th("old", { lastMessageAt: 1 });
+		indexStore.getState().setAll([old], 1);
+		mount();
+		act(() =>
+			indexStore.getState().patch([{ ...old, title: "新标题" }], [], 2),
+		);
+		expect(screen.queryByRole("link", { name: /新标题/ })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /未活动/ }));
+		expect(screen.getByRole("link", { name: /新标题/ })).toHaveAttribute(
+			"href",
+			"/t/old",
+		);
+	});
+
 	it("空间分组：Space 名链到 Space 页，计数 = 未归档工作线程数，聊天未读带未读点", async () => {
 		mount();
 		const link = await screen.findByRole("link", { name: /发布 M9/ });

@@ -71,6 +71,8 @@ export function useConnection<T>(selector: (s: ConnectionState) => T): T {
 
 export interface IndexState {
 	threads: Record<string, Thread>;
+	/** 本次索引更新涉及的线程；全量替换时不提供，由对账方比较两版索引。 */
+	changedThreadIds?: readonly string[];
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
@@ -89,26 +91,44 @@ export const indexStore = createStore<IndexState>((set) => ({
 	setAll: (threads, rev) =>
 		set({
 			threads: Object.fromEntries(threads.map((t) => [t.id, t])),
+			changedThreadIds: undefined,
 			rev,
 			loaded: true,
 		}),
 	patch: (upsert, remove, rev) =>
 		set((s) => {
 			const threads = { ...s.threads };
-			for (const t of upsert) threads[t.id] = t;
+			const changedThreadIds = remove.slice();
+			for (const t of upsert) {
+				threads[t.id] = t;
+				changedThreadIds.push(t.id);
+			}
 			for (const id of remove) delete threads[id];
-			return { threads, rev };
+			return { threads, changedThreadIds, rev };
 		}),
 	upsertThread: (thread) =>
-		set((s) => ({ threads: { ...s.threads, [thread.id]: thread } })),
+		set((s) => ({
+			threads: { ...s.threads, [thread.id]: thread },
+			changedThreadIds: [thread.id],
+		})),
 	upsertOrb: (orb) => set((s) => ({ orbs: { ...s.orbs, [orb.id]: orb } })),
 	removeThread: (id) =>
 		set((s) => {
 			const threads = { ...s.threads };
 			delete threads[id];
-			return { threads };
+			return { threads, changedThreadIds: [id] };
 		}),
 }));
+
+/** 增量对账只看本次触及的行；全量重连和直接替换 threads 还需找出消失的行。 */
+export function indexChangeIds(
+	s: IndexState,
+	prev: IndexState,
+): Iterable<string> {
+	if (s.changedThreadIds && s.changedThreadIds !== prev.changedThreadIds)
+		return s.changedThreadIds;
+	return new Set([...Object.keys(s.threads), ...Object.keys(prev.threads)]);
+}
 
 export function useIndex<T>(selector: (s: IndexState) => T): T {
 	return useStore(indexStore, selector);

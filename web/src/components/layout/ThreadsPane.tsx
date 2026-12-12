@@ -439,9 +439,10 @@ function ArchivedGroup({ now }: { now: number }) {
 			open={open}
 			onOpenChange={setOpen}
 		>
-			{archived.data?.threads.map((th) => (
-				<ThreadRow key={th.id} thread={th} now={now} />
-			))}
+			{open &&
+				archived.data?.threads.map((th) => (
+					<ThreadRow key={th.id} thread={th} now={now} />
+				))}
 			{archived.data?.threads.length === 0 && (
 				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
 			)}
@@ -523,18 +524,24 @@ function ScheduleStack({
 }
 
 /** 「空间」分组：每行 = 聊天的状态 + Space 名 + 聊天未读点 + 未归档线程数；标题行带「新建」。 */
-function SpacesGroup({ threads }: { threads: Record<string, Thread> }) {
+function SpacesGroup({
+	threads,
+	values,
+}: {
+	threads: Record<string, Thread>;
+	values: readonly Thread[];
+}) {
 	const { t } = useTranslation();
 	const spaces = useSpaces();
 	const [creating, setCreating] = useState(false);
 	const list = spaces.data?.spaces ?? [];
 	const counts = useMemo(() => {
 		const m = new Map<string, number>();
-		for (const th of Object.values(threads))
+		for (const th of values)
 			if (th.spaceId && !th.archivedAt && !isCoordinatorThread(th))
 				m.set(th.spaceId, (m.get(th.spaceId) ?? 0) + 1);
 		return m;
-	}, [threads]);
+	}, [values]);
 	return (
 		<>
 			<Group
@@ -605,14 +612,14 @@ function InboxEntry({
 	threads,
 	now,
 }: {
-	threads: Record<string, Thread>;
+	threads: readonly Thread[];
 	now: number;
 }): ReactNode {
 	const { t } = useTranslation();
 	const attention = useAttention();
 	const cards = botCards(attention.data?.waiting ?? []).length;
 	const count = useMemo(
-		() => inboxBadgeCount(Object.values(threads), now, cards),
+		() => inboxBadgeCount(threads, now, cards),
 		[threads, now, cards],
 	);
 	return (
@@ -637,6 +644,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 }): ReactNode {
 	const { t } = useTranslation();
 	const threads = useActiveThreads(active);
+	const threadValues = useMemo(() => Object.values(threads), [threads]);
 	const projects = useProjects();
 	const now = useNow(active);
 	// 项目变更没有实时推送：服务端会把带卡片的自动标题图标写进尚无图标的项目，
@@ -647,7 +655,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 			projects.data?.projects.filter((p) => !p.icon).map((p) => p.id),
 		);
 		if (iconless.size === 0) return "";
-		return Object.values(threads)
+		return threadValues
 			.filter(
 				(th) =>
 					th.projectId &&
@@ -657,11 +665,10 @@ export const ThreadsPane = memo(function ThreadsPane({
 			.map((th) => `${th.id}\u0000${th.title}`)
 			.sort()
 			.join("\u0001");
-	}, [threads, projects.data]);
+	}, [threadValues, projects.data]);
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
-	const threadValues = useMemo(() => Object.values(threads), [threads]);
 	const groups = useMemo(
 		() => groupThreads(threadValues, now),
 		[threadValues, now],
@@ -708,7 +715,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
-				<InboxEntry threads={threads} now={now} />
+				<InboxEntry threads={threadValues} now={now} />
 			</div>
 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
 				{groups.needsYou.length > 0 && (
@@ -717,12 +724,14 @@ export const ThreadsPane = memo(function ThreadsPane({
 						icon={<GroupIcon name="handPalm" />}
 						count={groups.needsYou.length}
 					>
-						{groups.needsYou.map((th) => (
-							<ThreadRow key={th.id} thread={th} now={now} />
-						))}
+						{() =>
+							groups.needsYou.map((th) => (
+								<ThreadRow key={th.id} thread={th} now={now} />
+							))
+						}
 					</Group>
 				)}
-				<SpacesGroup threads={threads} />
+				<SpacesGroup threads={threads} values={threadValues} />
 				{empty && (
 					<p className="px-3 py-4 text-faint text-sm">
 						{t("sidebar.noThreads")}
@@ -730,7 +739,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>
-						{rows(groups.pinned)}
+						{() => rows(groups.pinned)}
 					</Group>
 				)}
 				{groups.byProject.map((g) => {
@@ -742,16 +751,20 @@ export const ThreadsPane = memo(function ThreadsPane({
 							icon={head.icon}
 							count={g.threads.length + g.stacks.length}
 						>
-							{g.stacks.map((s) => (
-								<ScheduleStack
-									key={s.scheduleId}
-									stack={s}
-									name={stackNames.get(s.scheduleId)}
-									childMap={groups.children}
-									now={now}
-								/>
-							))}
-							{rows(g.threads)}
+							{() => (
+								<>
+									{g.stacks.map((s) => (
+										<ScheduleStack
+											key={s.scheduleId}
+											stack={s}
+											name={stackNames.get(s.scheduleId)}
+											childMap={groups.children}
+											now={now}
+										/>
+									))}
+									{rows(g.threads)}
+								</>
+							)}
 						</Group>
 					);
 				})}
@@ -785,7 +798,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 								</button>
 							}
 						>
-							{rows(groups.inactive)}
+							{() => rows(groups.inactive)}
 						</Group>
 					)}
 					{groups.snoozed.length > 0 && (
@@ -796,14 +809,16 @@ export const ThreadsPane = memo(function ThreadsPane({
 							defaultOpen={false}
 							count={groups.snoozed.length}
 						>
-							{groups.snoozed.map((th) => (
-								<ThreadRow
-									key={th.id}
-									thread={th}
-									now={now}
-									time={formatRelative(th.snoozedUntil ?? now, now)}
-								/>
-							))}
+							{() =>
+								groups.snoozed.map((th) => (
+									<ThreadRow
+										key={th.id}
+										thread={th}
+										now={now}
+										time={formatRelative(th.snoozedUntil ?? now, now)}
+									/>
+								))
+							}
 						</Group>
 					)}
 					<ArchivedGroup now={now} />
