@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, Thread } from "../api/client";
 import { isThreadBusy } from "./actions";
+import { mergeJobs } from "./jobs";
 import { parsePartialJson } from "./message-builder";
 import { reduceThread, type ThreadStore } from "./stores";
 import {
@@ -238,25 +239,61 @@ describe("帧 reducer：工具生命周期", () => {
 		expect(s.subagents).toEqual({});
 	});
 
-	it("没有 start 的工具帧不开叠加层卡片：后台任务在 toolResult 之后继续推的进度不会挂成永远运行中", () => {
-		// 后台 bash 的调用早已返回，toolResult 条目在补发窗口之外；任务仍按原 toolCallId 推进度，结束时不再有 end
+	it("没有 start、也不是后台任务进度的工具帧一律丢弃", () => {
+		// 例如 live.reset 丢掉了 start 的同步调用：开出来的卡等不到结果，会一直显示运行中
 		const s = frames(initialThreadState(TID), [
 			{
 				type: "tool_execution_update",
-				toolCallId: "job1",
+				toolCallId: "c1",
 				toolName: "bash",
 				partialResult: { content: [{ type: "text", text: "tail" }] },
 			},
 			{
 				type: "tool_stream_update",
-				toolCallId: "job1",
+				toolCallId: "c1",
 				toolName: "bash",
 				update: {},
 			},
-			{ type: "tool_execution_end", toolCallId: "job1", toolName: "bash" },
+			{ type: "tool_execution_end", toolCallId: "c1", toolName: "bash" },
 		]);
 		expect(s.liveTools).toEqual({});
 		expect(buildTranscript(s).items).toEqual([]);
+	});
+
+	it("后台任务在结果入库之后推的进度：交给任务视图，不在转录末尾开运行中的卡", () => {
+		const asyncDetails = (state: string) => ({
+			async: { state, jobId: "grep", type: "bash" },
+		});
+		let s = frames(initialThreadState(TID), [
+			{ type: "tool_execution_start", toolCallId: "job1", toolName: "bash" },
+		]);
+		const result = msgEntry("r1", {
+			role: "toolResult",
+			toolCallId: "job1",
+			toolName: "bash",
+			content: [{ type: "text", text: "started" }],
+			details: asyncDetails("running"),
+			isError: false,
+			timestamp: 5,
+		});
+		s = applyEntries(s, { entries: [result] });
+		expect(s.liveTools.job1).toBeUndefined();
+		s = applyFrame(s, {
+			type: "tool_execution_update",
+			toolCallId: "job1",
+			toolName: "bash",
+			partialResult: {
+				content: [{ type: "text", text: "D17 FAIL" }],
+				details: asyncDetails("completed"),
+			},
+		});
+		const job = mergeJobs(s.entries, s.liveTools, undefined, false).jobs.find(
+			(j) => j.toolCallId === "job1",
+		);
+		expect(job?.output).toBe("D17 FAIL");
+		expect(job?.status).toBe("completed");
+		// 调用不在已加载的条目里（补发窗口之外）时也不会变成末尾的孤儿卡
+		expect(buildTranscript({ ...s, entries: [] }).items).toEqual([]);
 	});
 
 	it("嵌套派发：按 id 区分同 index 的子 agent，lifecycle 与 progress 都合并 parentSubagentId", () => {
