@@ -483,8 +483,8 @@ func (s *Service) onThreadPull(ctx context.Context, orbID string, params json.Ra
 
 // pullMount 决定 thread.pull 取来源线程 t 的哪个仓库（M53），返回来源 orb 上的挂载名（nil = 来源主仓库）。要取的项目：
 // mount 为空时是调用方线程的项目，否则是调用方 orb 上该挂载名的项目（没有这个挂载 → invalid_params）。来源线程的项目就是它
-// → 来源主仓库；来源 orb 已挂载它且就绪 → 来源那边的挂载；都不是时，mount 非空 → invalid_params，mount 为空（调用方在
-// 主仓库里）沿用 M53 之前的行为取来源主仓库（亲属、同 Space 的线程可以属于别的项目）。调用方没有项目且 mount 为空时同样取主仓库。
+// → 来源主仓库；来源 orb 已挂载它且就绪 → 来源那边的挂载；都不是 → invalid_params（不把别的项目的提交取进这个仓库）。
+// 调用方没有项目且 mount 为空时没有可比的项目，取来源主仓库。
 func (s *Service) pullMount(ctx context.Context, c, t db.Thread, mount *string) (*string, error) {
 	want := derefStr(c.ProjectID)
 	if mount != nil && *mount != "" {
@@ -511,9 +511,6 @@ func (s *Service) pullMount(ctx context.Context, c, t db.Thread, mount *string) 
 		if r.ProjectID == want && r.State == string(apigen.LinkedRepoReady) {
 			return &r.MountName, nil
 		}
-	}
-	if mount == nil || *mount == "" {
-		return nil, nil
 	}
 	name := want
 	if p, err := s.st.Q.GetProject(ctx, want); err == nil {

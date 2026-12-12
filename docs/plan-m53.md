@@ -495,7 +495,7 @@ LinkCtlLinkedRepoResult:
 
 - 提交 `b03de2b0`（CLI 与控制面）、`fad31e9e`（Web）。
 - 偏离计划：
-  - `thread pull` 不带 `mount` 且来源线程没有调用方项目的检出时，仍取来源主仓库（改前的行为；严格照计划会打断跨项目的父子 / 同 Space 互取）；带 `mount` 时严格按计划。
+  - `thread pull` 起初在不带 `mount`、来源没有调用方项目的检出时回落取来源主仓库；审查后按契约 1.5 改回 `invalid_params`（会把别的项目的提交取进主仓库），补了拒绝测试。调用方线程没有项目时仍取来源主仓库（没有可比的项目）。
   - `linked` 关系排在同 Space 之后判断（只有前面都不成立时才多查一次库）。
   - 在 orb 外 `oryn thread new --link` 也支持：经 `GET projects/{id}/links` 换算挂载名，需要 `--project`。
 

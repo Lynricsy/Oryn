@@ -200,8 +200,8 @@ func TestOnThreadCreateLinked(t *testing.T) {
 	assert.Equal(t, "invalid", ctlCode(t, err))
 }
 
-// thread.pull 取哪个仓库：调用方在主仓库 → 来源的同项目仓库；调用方在关联仓库 → 来源主仓库（来源就是该项目）或来源的同项目
-// 关联仓库（须就绪）；来源没有该项目的检出、调用方没有这个挂载 → invalid_params。
+// thread.pull 取哪个仓库：调用方在主仓库 → 来源的同项目仓库（来源主仓库，或来源挂载的本项目）；调用方在关联仓库 → 来源主仓库
+// （来源就是该项目）或来源的同项目关联仓库（须就绪）；来源没有该项目的检出（不论带不带 mount）、调用方没有这个挂载 → invalid_params。
 func TestOnThreadPullMount(t *testing.T) {
 	le := newLinkedEnv(t)
 	x := le.newOrb()
@@ -215,6 +215,9 @@ func TestOnThreadPullMount(t *testing.T) {
 	z := le.newOrb()
 	mainPendingCore := le.threadOn(z, "", le.main, "")
 	le.mount(z, le.core, "core", "pending")
+	w := le.newOrb()
+	coreWithMain := le.threadOn(w, "", le.core, "")
+	le.mount(w, le.main, "app", "ready")
 
 	m := newFSMachines()
 	var prepared apigen.OrbSyncPrepareRequest
@@ -235,14 +238,16 @@ func TestOnThreadPullMount(t *testing.T) {
 		mount  *string
 		want   *string
 	}{
-		"主仓库 ← 同项目来源的主仓库":        {sameProject.ID, nil, nil},
-		"关联仓库 ← 该项目来源的主仓库":       {coreThread.ID, new("core"), nil},
-		"关联仓库 ← 来源的同项目关联仓库":      {mainWithCore.ID, new("core"), new("core-src")},
+		"主仓库 ← 同项目来源的主仓库":         {sameProject.ID, nil, nil},
+		"关联仓库 ← 该项目来源的主仓库":        {coreThread.ID, new("core"), nil},
+		"关联仓库 ← 来源的同项目关联仓库":       {mainWithCore.ID, new("core"), new("core-src")},
 		"主仓库 ← 来源主仓库（来源也挂了 core）": {mainWithCore.ID, nil, nil},
+		"主仓库 ← 别的项目来源挂载的本项目":      {coreWithMain.ID, nil, new("app")},
 	} {
 		require.NoError(t, pull(tc.target, tc.mount), name)
 		assert.Equal(t, tc.want, prepared.Mount, name)
 	}
+	assert.Equal(t, "invalid_params", ctlCode(t, pull(coreThread.ID, nil)), "不带 mount：来源没有调用方项目的检出，不把别的项目取进主仓库")
 	assert.Equal(t, "invalid_params", ctlCode(t, pull(sameProject.ID, new("core"))), "来源没有 core 的检出")
 	assert.Equal(t, "invalid_params", ctlCode(t, pull(mainPendingCore.ID, new("core"))), "来源的 core 还没就绪")
 	assert.Equal(t, "invalid_params", ctlCode(t, pull(sameProject.ID, new("nope"))), "调用方没有这个挂载")
