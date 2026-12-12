@@ -93,8 +93,9 @@ type engine struct {
 	keeping   bool // 保活循环在跑
 	closed    bool
 
-	stop chan struct{}
-	wg   sync.WaitGroup
+	life    context.Context // 后台任务随网关关停一起取消
+	endLife context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 func newEngine(svc *Service, h *host.Host, cfg config.Antigravity, version string) (*engine, error) {
@@ -107,7 +108,6 @@ func newEngine(svc *Service, h *host.Host, cfg config.Antigravity, version strin
 		slash:     conv.NewSlash(nil),
 		routes:    map[string]*session{}, sessions: map[string]*session{}, slots: map[*session]bool{}, zombies: map[*acp.Conn]int{},
 		slotFreed: make(chan struct{}), orbTurns: map[string]int{}, orbFreed: make(chan struct{}),
-		stop: make(chan struct{}),
 	}
 	if e.idle <= 0 {
 		e.idle = 5 * time.Minute
@@ -121,6 +121,7 @@ func newEngine(svc *Service, h *host.Host, cfg config.Antigravity, version strin
 	if err := os.MkdirAll(e.ledgerDir, 0o700); err != nil {
 		return nil, fmt.Errorf("antigravity: %w", err)
 	}
+	e.life, e.endLife = context.WithCancel(context.Background())
 	e.sup = h.Supervisor(e.ready)
 	e.touch = e.sup.Touch
 	h.Proxy().SetMCP(e.bridge)
@@ -242,6 +243,20 @@ func (e *engine) probe(ctx context.Context) ([]agyapi.Model, error) {
 		return nil, conv.NewError(conv.KindUpstream, "agy 没有给出模型名单")
 	}
 	return r, nil
+}
+
+// refreshQuotaAsync 不阻塞额度错误的响应。关停时取消并等查询退出，避免 agy 继续操作宿主目录。
+func (e *engine) refreshQuotaAsync() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	e.wg.Go(func() {
+		ctx, cancel := context.WithTimeout(e.life, time.Minute)
+		defer cancel()
+		_, _ = e.host.RefreshQuota(ctx)
+	})
 }
 
 // confirmSuspended 独立确认账号是否真被停用（计划第 4 节的熔断要有两处证据）：立即查一次额度，再不行开一个探测会话，
@@ -579,7 +594,7 @@ func (e *engine) keepalive(every time.Duration) {
 	defer t.Stop()
 	for {
 		select {
-		case <-e.stop:
+		case <-e.life.Done():
 			return
 		case <-t.C:
 		}
@@ -698,7 +713,7 @@ func (e *engine) close() {
 	}
 	e.closed = true
 	e.mu.Unlock()
-	close(e.stop)
+	e.endLife()
 	killAll(e.all(nil), false)
 	e.sup.Close()
 	e.bridge.Close()
@@ -719,7 +734,7 @@ func (e *engine) janitor() {
 	defer t.Stop()
 	for {
 		select {
-		case <-e.stop:
+		case <-e.life.Done():
 			return
 		case <-t.C:
 			e.sweep(time.Now())
