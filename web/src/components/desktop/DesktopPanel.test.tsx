@@ -1520,6 +1520,42 @@ describe("OrbDesktop 按屏（M45）", () => {
 		);
 	});
 
+	it("没有作答入口（助手的电脑页）且持有控制：请求的「完成」「跳过」不可用，仍有单独的「交还」", async () => {
+		render(
+			view(
+				sharedOrb("ready", {
+					...READY,
+					control: {
+						state: "ask",
+						userHeld: true,
+						ask: {
+							threadId: "T-bot",
+							requestId: "req-12",
+							kind: "sign_in",
+							reason: "登录",
+						},
+					},
+				}),
+				SHORT,
+			),
+		);
+		const banner = screen.getByTestId("desktop-ask");
+		expect(
+			within(banner).getByRole("button", {
+				name: i18n.t("deskPanel.control.done"),
+			}),
+		).toBeDisabled();
+		fireEvent.click(within(banner).getByTestId("desktop-release"));
+		await waitFor(() =>
+			expect(
+				requests.find((r) => r.path.endsWith("/desktop/control")),
+			).toMatchObject({
+				search: `?screen=${SHORT}`,
+				body: { action: "release" },
+			}),
+		);
+	});
+
 	it("非 main 屏 4409：提示电脑不支持分屏，不重试", () => {
 		render(view(sharedOrb("ready", READY), SHORT));
 		act(() => last().h.onStatus("closed", 4409));

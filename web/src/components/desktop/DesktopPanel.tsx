@@ -848,6 +848,18 @@ function DesktopView({
 				>
 					{t("deskPanel.control.skip")}
 				</Button>
+				{/* 这里不能作答（助手的电脑页没有作答入口）：「完成」「跳过」带不走交还，持有控制时单独给「交还」 */}
+				{ctl.userHeld && !onAnswerAsk && (
+					<Button
+						size="sm"
+						variant="ghost"
+						data-testid="desktop-release"
+						disabled={ctlMut.isPending}
+						onClick={() => ctlMut.mutate("release")}
+					>
+						{t("deskPanel.control.release")}
+					</Button>
+				)}
 			</>
 		);
 		controlBanner = (
