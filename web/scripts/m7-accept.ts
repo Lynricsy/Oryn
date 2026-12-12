@@ -1041,6 +1041,27 @@ scenario("A5", async () => {
 	await ev("deeplink", { after, where: (e) => e.path === null });
 	await sleep(2000);
 	check(since(after, "open").length === 0, "非法深链接没有 open");
+
+	// M52「在 App 中打开」：oryn://go?path=<百分号编码的站内路径>；设备上的 sh 会解释 ?，链接要再套一层引号
+	const go = (path: string) =>
+		`${q(ADB)} -s ${SERIAL} shell am start -a android.intent.action.VIEW -d ${q(q(`oryn://go?path=${encodeURIComponent(path)}`))} ${PKG}`;
+	after = mark();
+	must(go("/stats/usage"));
+	await ev("deeplink", { after, where: (e) => e.path === "/stats/usage" });
+	await ev("open", {
+		after,
+		where: (e) => e.path === "/stats/usage" && e.delivered === true,
+	});
+	await waitFor(
+		"oryn://go 后 DOM 路径",
+		async () => (await domPath()) === "/stats/usage",
+		10_000,
+	);
+	after = mark();
+	must(go("//evil.example/x"));
+	await ev("deeplink", { after, where: (e) => e.path === null });
+	await sleep(2000);
+	check(since(after, "open").length === 0, "oryn://go 的非法路径没有 open");
 });
 
 let PUSH_SUB = "";

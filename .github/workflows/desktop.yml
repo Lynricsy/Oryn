@@ -312,6 +312,52 @@ jobs:
           if [[ "$name" != "AppIcon" ]]; then echo "::error::CFBundleIconName 是「${name}」，应为 AppIcon（见 web/src-tauri/Info.plist）"; exit 1; fi
           bash web/src-tauri/ci/check-appicon.sh "$app/Contents/Resources/Assets.car" "macOS"
 
+      # M52 分享进来与 Handoff：「打开方式」（CFBundleDocumentTypes）、服务菜单（NSServices）与接力类型来自
+      # tauri.macos.conf.json / Info.macos.plist，漏合并时运行期才会发现
+      - name: 断言分享进来与 Handoff 的 Info.plist（macOS）
+        if: matrix.os == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          plist=web/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Oryn.app/Contents/Info.plist
+          pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
+          want() { if [[ "$(pb "$1")" != "$2" ]]; then echo "::error::Info.plist 的 $1 是「$(pb "$1")」，应为 $2（见 tauri.macos.conf.json、Info.macos.plist）"; exit 1; fi; }
+          want "CFBundleDocumentTypes:0:LSItemContentTypes:0" "public.data"
+          want "CFBundleDocumentTypes:0:LSHandlerRank" "Alternate"
+          want "NSServices:0:NSMessage" "orynSendText"
+          want "NSServices:1:NSMessage" "orynSendFiles"
+          want "NSServices:1:NSSendFileTypes:0" "public.item"
+          want "NSUserActivityTypes:0" "com.lynricsy.oryn.view"
+          want "CFBundleIconName" "AppIcon"
+
+      # M52 分享进来：Windows 的「发送到」由 NSIS 钩子建快捷方式（windows/hooks.nsh），Linux 的「打开方式」靠
+      # deb / rpm 里 desktop 文件的 %U 与 MimeType（linux/oryn.desktop）
+      - name: 断言「发送到」钩子（Windows）
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          nsi=$(find web/src-tauri/target/release/nsis -name installer.nsi | head -1)
+          if [[ -z "$nsi" ]]; then echo "::error::没找到 NSIS 脚本 installer.nsi"; exit 1; fi
+          grep -q 'hooks.nsh' "$nsi" || { echo "::error::$nsi 没有 !include windows/hooks.nsh"; exit 1; }
+          grep -q 'NSIS_HOOK_POSTINSTALL' "$nsi" || { echo "::error::$nsi 没有调用 NSIS_HOOK_POSTINSTALL"; exit 1; }
+          grep -q '\$SENDTO' web/src-tauri/windows/hooks.nsh
+
+      - name: 断言「打开方式」的 desktop 文件（Linux）
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=$(find web/src-tauri/target/release/bundle/deb -name "*.deb" | head -1)
+          dir=$(mktemp -d)
+          dpkg-deb -x "$deb" "$dir"
+          desktop=$(find "$dir/usr/share/applications" -name "*.desktop" | head -1)
+          cat "$desktop"
+          grep -Eq '^Exec=.* %U$' "$desktop" || { echo "::error::$desktop 的 Exec 没有 %U"; exit 1; }
+          for t in x-scheme-handler/oryn text/plain application/pdf image/png; do
+            grep -Eq "^MimeType=(.*;)?$t;" "$desktop" || { echo "::error::$desktop 的 MimeType 缺 $t"; exit 1; }
+          done
+
       - name: 验签（macOS）
         if: matrix.os == 'macos' && steps.sign.outputs.mac_sign != 'adhoc'
         shell: bash

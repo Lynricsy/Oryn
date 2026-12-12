@@ -6,6 +6,17 @@
 	"display": "standalone",
 	"background_color": "#eef0f4",
 	"theme_color": "#eef0f4",
+	"share_target": {
+		"action": "/intake",
+		"method": "POST",
+		"enctype": "multipart/form-data",
+		"params": {
+			"title": "title",
+			"text": "text",
+			"url": "url",
+			"files": [{ "name": "files", "accept": ["*/*"] }]
+		}
+	},
 	"icons": [
 		{
 			"src": "/icon-192.png",

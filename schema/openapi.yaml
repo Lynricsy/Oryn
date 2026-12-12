@@ -1861,6 +1861,36 @@ paths:
       responses:
         '202': { description: 已受理 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: postThreadMessage
+      summary: 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
+      description: |
+        等同 WS `cmd` 帧 `{type: "prompt", message, streamingBehavior: "followUp", orynAttachments | orynFiles}` 带幂等键 `key`
+        （见 docs/protocol.md「命令幂等键」）：受理即回 202，agent 忙时排队，未读、唤醒、暂持与 WS 相同。同一线程上重发同一个 `key`
+        只投递一次，客户端结果未知时用同一个 `key` 重试。
+        线程已归档 → 409 `archived`；`message` 以 `/` 开头 → 400 `invalid_request`（斜杠命令只在 Oryn 的输入框里执行）；
+        线程不存在 → 404；队列已满 → 429 `queue_full`；工作线程带 `files` → 400 `invalid`，助手、Bot、Space 的对话带 `attachments`
+        → 400 `coordinator_restricted`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostThreadMessageRequest' }
+      responses:
+        '202':
+          description: 已受理（排队或已下发）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadMessageAccepted' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/workspace/restore:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -12245,6 +12275,37 @@ components:
           type: boolean
           description: 为真且 agent 正在工作时作为插话投递
     ExternalMessageAccepted:
+      type: object
+      required: [threadId, queued]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        queued:
+          type: boolean
+          description: 恒为 true
+    PostThreadMessageRequest:
+      type: object
+      required: [message, key]
+      additionalProperties: false
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: 消息正文，不得以 `/` 开头；请求体上限同 WS 消息（16 MiB）
+        key:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{8,64}$'
+          description: 幂等键（iOS 分享扩展用分享 id）；同一线程上重发同一个 key 只投递一次
+        attachments:
+          type: array
+          maxItems: 20
+          description: 消息附件（工作线程；`POST /api/v1/attachments` 上传的未绑定附件）
+          items: { $ref: '#/components/schemas/AttachmentId' }
+        files:
+          type: array
+          maxItems: 20
+          description: 助手文件库的文件（全局助手、Bot、Space 的对话）
+          items: { $ref: '#/components/schemas/AssistantFileId' }
+    ThreadMessageAccepted:
       type: object
       required: [threadId, queued]
       properties:

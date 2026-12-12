@@ -129,7 +129,7 @@ pub struct GatewayReply {
 }
 
 /// 会话状态机与移动端编排依赖的接口；生产实现为 [`HttpApi`]，测试用假实现。
-/// 推送与上传只在移动端调用（桌面在单测里覆盖）。
+/// 推送只在移动端调用（桌面在单测里覆盖）；分享进来的上传与附件上限两端都用。
 pub trait Api: Send + Sync + 'static {
     fn healthz(&self, base: &str) -> impl Future<Output = Result<Health, ApiError>> + Send;
     fn pair_start(
@@ -176,7 +176,6 @@ pub trait Api: Send + Sync + 'static {
         id: &str,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// 按池流式上传分享进来的一个文件（不带 `threadId`，随消息发出时才绑定）。
-    #[cfg_attr(not(mobile), allow(dead_code))]
     fn upload(
         &self,
         base: &str,
@@ -185,6 +184,12 @@ pub trait Api: Send + Sync + 'static {
         name: &str,
         path: &Path,
     ) -> impl Future<Output = Result<Value, ApiError>> + Send;
+    /// `GET /api/v1/attachments/limits` 的 `maxBytes`：附件池的单文件上限。
+    fn attachment_limit(
+        &self,
+        base: &str,
+        token: &str,
+    ) -> impl Future<Output = Result<u64, ApiError>> + Send;
     /// `GET /api/v1/push/gateway`。404 `gateway_disabled` 原样返回；其它 404（旧 orynd 没有这个接口）
     /// 映射成 `gateway_unsupported`。
     #[cfg_attr(not(mobile), allow(dead_code))]
@@ -254,6 +259,9 @@ impl Api for HttpApi {
         path: &Path,
     ) -> Result<Value, ApiError> {
         upload(base, token, pool, name, path).await
+    }
+    async fn attachment_limit(&self, base: &str, token: &str) -> Result<u64, ApiError> {
+        attachment_limit(base, token).await
     }
     async fn push_gateway(&self, base: &str, token: &str) -> Result<GatewayInfo, ApiError> {
         push_gateway(base, token).await
@@ -694,6 +702,26 @@ pub async fn upload(
         return Err(status_error(resp).await);
     }
     resp.json::<Value>().await.map_err(network)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LimitsBody {
+    max_bytes: u64,
+}
+
+/// `GET /api/v1/attachments/limits`（Bearer 设备令牌）→ 附件的单文件字节上限。
+pub async fn attachment_limit(base: &str, token: &str) -> Result<u64, ApiError> {
+    let resp = client()
+        .get(endpoint(base, "/api/v1/attachments/limits"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(network)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    Ok(resp.json::<LimitsBody>().await.map_err(network)?.max_bytes)
 }
 
 #[cfg(test)]

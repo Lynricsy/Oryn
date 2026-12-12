@@ -1458,6 +1458,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
+         * @description 等同 WS `cmd` 帧 `{type: "prompt", message, streamingBehavior: "followUp", orynAttachments | orynFiles}` 带幂等键 `key`
+         *     （见 docs/protocol.md「命令幂等键」）：受理即回 202，agent 忙时排队，未读、唤醒、暂持与 WS 相同。同一线程上重发同一个 `key`
+         *     只投递一次，客户端结果未知时用同一个 `key` 重试。
+         *     线程已归档 → 409 `archived`；`message` 以 `/` 开头 → 400 `invalid_request`（斜杠命令只在 Oryn 的输入框里执行）；
+         *     线程不存在 → 404；队列已满 → 429 `queue_full`；工作线程带 `files` → 400 `invalid`，助手、Bot、Space 的对话带 `attachments`
+         *     → 400 `coordinator_restricted`。
+         */
+        post: operations["postThreadMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/workspace/restore": {
         parameters: {
             query?: never;
@@ -9869,6 +9896,21 @@ export interface components {
             steer?: boolean;
         };
         ExternalMessageAccepted: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 恒为 true */
+            queued: boolean;
+        };
+        PostThreadMessageRequest: {
+            /** @description 消息正文，不得以 `/` 开头；请求体上限同 WS 消息（16 MiB） */
+            message: string;
+            /** @description 幂等键（iOS 分享扩展用分享 id）；同一线程上重发同一个 key 只投递一次 */
+            key: string;
+            /** @description 消息附件（工作线程；`POST /api/v1/attachments` 上传的未绑定附件） */
+            attachments?: components["schemas"]["AttachmentId"][];
+            /** @description 助手文件库的文件（全局助手、Bot、Space 的对话） */
+            files?: components["schemas"]["AssistantFileId"][];
+        };
+        ThreadMessageAccepted: {
             threadId: components["schemas"]["ThreadId"];
             /** @description 恒为 true */
             queued: boolean;
@@ -21933,6 +21975,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postThreadMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostThreadMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理（排队或已下发） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadMessageAccepted"];
+                };
             };
             default: components["responses"]["Error"];
         };

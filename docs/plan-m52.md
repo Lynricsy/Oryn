@@ -643,3 +643,23 @@ responses:
   - Android：`android-smoke` 4a–4d 全过（INTAKE 动态快捷方式、SEND 文本出选择页、PROCESS_TEXT `source = text`、直达快捷方式不出选择页并预填）；`m7-accept.ts` 同步为 A26。
   - 浏览器（mock，假移动壳）：四类落点各预填一次。新线程（首页输入框）、工作线程（附件池、文件卡片、导入失败的逐个列出）、全局助手（主线、文件库池）、Space（协调对话、文件库池）；Space 输入框经回形针上传文件并发出，消息带附件。
   - iOS：S2 不含 iOS 入口（扩展在 S3）。x86Sim 上装 S2 与 S1 的 `ios-sim-build`，带 `ORYN_E2E_URL` 打开 mock 首页，截图正常（`~/orb-backup/m52/x86sim-s2-mock-home.png`）；空闲时 WebContent 的 CPU 各采样三次（转译运行），S2 为 30–57%、S1 为 33–47%，区间重叠。CI 上 #35 的 `ios-sim` 截图超时（e2e、header、push 轮流出现）重跑后通过，根因未证实；同日 main 上另有 `ios-sim (duo)` 折叠往返与 `ios-sim (push)` 推送探针失败，症状不同。
+
+### S3–S5（2026-12-11）
+
+- 分支 `feat/m52-s3-s5`（PR #39，叠在 #35 上）。四个切片并行：服务端、壳 Rust、iOS Swift、页面；接口由主 agent 先定（插件命令 `intakePrefsSet`、`intakeTargetsSet`、`intakePending`、`shareAck`、`setActivity`，插件事件 `share`，宿主桥 16 的 `host_activity_set`）。
+- 偏离计划：
+  - 桌面壳的分享进来要求壳 bridge ≥ 16（bridge 15 的桌面权限表里没有导入命令）；桌面不向壳同步落点列表（没有直达目标）。
+  - PWA 页面直接读 Cache Storage 取回表单，不经 SW 消息；被 SW 接住却没被取走的分享最长保留一天。
+  - Linux 的 `Exec` 用 `%U` 而非 `%F`：深链接 `x-scheme-handler/oryn` 靠它，argv 里的 `file:` URI 转成路径；改用自带的 `linux/oryn.desktop` 模板。macOS 服务菜单项名为 “Send to Oryn”。
+  - 预览卡片的 meta 多了 `og:type`、`og:image:width/height`，`og:image` 带 `?v=<摘要>`；代理的 CSP 加 `img-src data:`（头像内联，仍不加载外部资源）；卡片不画 Nerd 字形图标（渲染机通常没有这种字体）。
+  - iOS 扩展读主 App 默认钥匙串组里的令牌（account = 服务器 origin），`intakePrefsSet` 的 `server` 与 Rust 写令牌用的 `config.server_url` 必须完全一致；主 target 的 `dependencies` 加 `ShareExtension` 才会嵌进 `PlugIns/`。
+  - 用户文档（`internal/coord/userdocs`）直接在仓库里改了 web、iOS、桌面三页；它们由文档站 OrynDocSite 导出生成，文档站需要同步，否则下次导出会被覆盖。
+- 验收：
+  - 服务端：`postThreadMessage` 按计划 3.2 的列表逐条有测试；apipolicy `opDeny` 计数 219、接口清单 557；被拒的请求不记幂等键，受理不随客户端断开中途放弃。预览卡片在 KVM 沙箱里起 orynd 实测：`/s/<slug>` 的 meta 齐全且转义正确，`card.png` 1200×630、`ETag` 与 304、落盘复用、撤销后 404；`POST /intake` 303 到 `lost=1`（卡片图 `~/orb-backup/m52/share-card.png`）。本 orb 的 Chromium 受管代理策略（`/etc/chromium/policies/managed/oryn.json`）与渲染器的 Landlock 冲突，渲染器的 Chromium 测试在 orb 上必然失败，要在 KVM 沙箱或真实主机上跑；同机部署 orynd 与这份策略时同样会出问题。
+  - 桌面（Linux，`accept:m6 -- --only D18`）：带文件冷启动出选择页（页面就绪后才下发）；运行中再带文件启动由同一进程收到；选工作线程按附件池导入（大小与 sha256 一致）并预填。本地 `tauri build --bundles deb` 解开核对过 desktop 文件。
+  - PWA（orb 的 Chromium + mock，手动注册 SW）：向 `/intake` 提交 multipart（标题、文字、网址、两个文件）→ SW 303 → 选择页摘要正确 → 选工作线程后预填并挂上文件；`lost=1` 显示提示（截图 `~/orb-backup/m52/pwa-intake-*.png`）。
+  - `oryn://go`：iOS 在 x86Sim 上 `openurl "oryn://go?path=%2Fstats%2Fusage"` 从首页进入「统计 / 用量」，`path=//evil.example/x` 不导航（`~/orb-backup/m52/x86sim-oryn-go.png`）；Android 由 `android-smoke` 第 5 段断言。
+  - iOS 扩展（x86Sim）：`Shared/` 纯逻辑在 ZenithServerUS 的 Linux Swift 6.4.2 上 `swift test` 17 项通过；插件、扩展、NSE 用 iPhoneSimulator SDK 做过类型检查；CI 的 `ios-build` 断言 appex、包名、显示名、隐私清单与激活规则通过。探针 1（照片的分享面板出现 Oryn）通过过一次，之后面板报「Unable to Share」，不稳定；探针 2 只验证了主 App 一侧（组偏好写入读回，需先用 rcodesign 签入 entitlements）；探针 3 与扩展的三条出路在 x86Sim 上进不了扩展，未验证，留给 TestFlight。`ci/x86sim-share-check.sh` 与 `ci/ios-share-stub.mjs` 已入库。
+  - 只能真机：macOS 的「打开方式」、拖到 Dock、服务菜单与 Handoff（接收靠替换 tao 0.37.2 应用代理的两个方法，升级 tao 要核对，缺失时记 `handoff.unavailable` 并降级为只发不收）；Windows 的「发送到」；iOS 扩展的端到端；Android Chrome 安装 PWA 后的真实分享；链接贴进 Telegram 与 Discord 的预览。
+- 评审发现并修复：`CommandKeyed` 在首个请求还在同步受理时，同 key 的重发直接回成功（`postThreadMessage` 回 202）；首个随后被拒（如 `queue_full`）时这次 202 是假的，iOS 扩展据此会删掉唯一的暂存。现在受理中的重发等首个的同步结果，受理了才回成功，被拒则按新命令下发并如实返回（WS 的带 key 命令同此规则）。回归测试在 `internal/threads/keyed_test.go`（用可控的 dispatch 让首个停在受理中）与 `TestPostThreadMessageQueueFull`（队列满时并发同 key 两次都是 429）；把修复退回后前者变红。
+- CI：PR #39 上 `ios-sim (push)` 五轮挂四轮，同日 main 上的手动运行（48787013139）同样失败。一次诊断显示 App 在 20:55:37 发起通知授权，SpringBoard 到 21:03:39 才处理、21:03:40 才弹出授权框，脚本已先判定「没出现」；同一轮开头 `simctl terminate` 也卡了 66 秒。另一次（a6753ae）前 187 秒里对 SpringBoard 与 App 的弹框查询每次都在 0.1–0.5 秒内返回（App 主线程在响应），之后才出现「process main thread busy for 30.0s」。卡在模拟器的系统服务一侧；包里多了分享扩展是否让它更容易出现，没有证据也未排除。主人 2026-12-12 决定放宽：第 1 轮等授权框从 120 × 4 秒改为 240 × 4 秒，取快照时「main thread busy」记为预期内的失败、接着等，脚本等 `p-launched` 改为 360 × 4 秒，作业时限 60 → 90 分钟。其余失败（Maven 429、`hdiutil` 占用、Playwright 源 403、`internal/orbdrt` 的 `TestCDPFrontDoorHold`、`internal/agy` 的 `TestErrorMapping/quota`）与本里程碑的改动无关，重跑通过。

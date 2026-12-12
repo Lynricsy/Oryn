@@ -36,6 +36,7 @@
  * D11 会先退出主 App（同一总线上单实例），D12 再把它启动起来；D12 吊销设备后，再跑需要主 App 的场景会重新配对。
  * D16 先退出主 App，用一个未配对的 App（目录 chrome，停在连接页）测按钮 / 拖动 / 边缘拉伸 / 关闭，再回到主 App 测远程页面。
  * D17（M52）不等 orb 就绪，在 Oryn orb 里也能跑（嵌套的 orbd 出站端口与宿主冲突，依赖 orb 的场景跑不了）；跑之前 unset 宿主注入的 ORYN_*。
+ * D18（M52 S4 桌面分享进来）同样不等 orb：先退出主 App，带文件路径冷启动，再在运行中带路径起第二个实例，最后在选择页用键盘选工作线程。
  */
 import {
 	appendFileSync,
@@ -1877,6 +1878,126 @@ const D17_MORE_Y = 32;
 const D17_ITEM_DX = 80;
 const D17_ITEM_Y = 360;
 
+/**
+ * D18 桌面分享进来（M52 S4）：带文件路径冷启动 → 页面就绪后壳下发元数据（`share.delivered{shape: meta}`），出现选择页；
+ * 已运行时再带路径起第二个实例 → 同一个进程收到（`instance.second` 后 `share.received`，进程仍只有一个），新分享取代旧的；
+ * 选择页里用键盘选工作线程 → 壳按附件池上传（`share.import{pool: attachments}`，服务端多一条未绑定的附件，内容一致），
+ * 页面进入该线程并预填，随后 `share.ack`。选择页与预填见截图 D18-*。
+ */
+async function D18() {
+	// 同 D17：关掉助手联网，免得同意框挡住选择页
+	const cur = (await api("GET", "/api/v1/settings/assistant")).json as Record<
+		string,
+		unknown
+	>;
+	await api("PUT", "/api/v1/settings/assistant", { ...cur, webAccess: false });
+	await ensureMain();
+	const tid = await createThread({
+		prompt: "D18 分享落点",
+		executor: { kind: "new_orb", provider: "local" },
+	});
+	note(`落点线程 ${tid}`);
+	const dir = `${TMP}/d18`;
+	mkdirSync(dir, { recursive: true });
+	const a = `${dir}/冷启动 a.txt`;
+	const b = `${dir}/b.md`;
+	const c = `${dir}/second-${RUN}.txt`;
+	writeFileSync(a, "D18 cold a\n");
+	writeFileSync(b, "# D18 cold b\n");
+	const body = `D18 second instance ${RUN}\n`;
+	writeFileSync(c, body);
+
+	// 1. 带文件路径冷启动：页面就绪前收下，就绪后下发
+	await quit(MAIN);
+	MAIN = launch("app", [a, b, `${dir}/不存在.txt`]);
+	const got = await ev("share.received", {
+		after: MAIN.start,
+		where: (e) => e.source === "open",
+		timeoutMs: 20_000,
+	});
+	check(got.files === 2, `冷启动收下 2 个文件（${String(got.files)}）`);
+	const ready = await ev("web.ready", { after: MAIN.start, timeoutMs: 30_000 });
+	check(ready.bridge === 16, `页面 bridge = ${String(ready.bridge)}`);
+	const first = await ev("share.delivered", {
+		after: MAIN.start,
+		where: (e) => e.shape === "meta",
+		timeoutMs: 20_000,
+	});
+	check(got.i < ready.i, "分享早于页面就绪到达，就绪后才下发");
+	await sleep(2500);
+	screenshot("D18-cold-picker");
+
+	// 2. 运行中再带路径起第二个实例：转给同一个进程，取代上一次
+	const before = pids();
+	const m = mark();
+	const r = await once("app", [c]);
+	check(r.code === 0, `第二实例退出码 ${String(r.code)}`);
+	await ev("instance.second", { after: m });
+	const second = await ev("share.received", {
+		after: m,
+		where: (e) => e.source === "open" && e.files === 1,
+	});
+	const delivered = await ev("share.delivered", {
+		after: second.i,
+		where: (e) => e.shape === "meta",
+	});
+	check(delivered.id !== first.id, "新分享取代了冷启动的那次");
+	check(
+		before.length === 1 && pids().join() === before.join(),
+		`仍是同一个进程 ${pids().join(",")}`,
+	);
+	await sleep(2500);
+	screenshot("D18-second-picker");
+
+	// 3. 选择页里选工作线程：焦点从「新线程」开始，依次是项目选择（有项目时）与落点列表
+	const targets = (
+		await api("GET", "/api/v1/intake/targets", undefined, {
+			Cookie: `__Host-oryn_session=${WEB}`,
+		})
+	).json as { targets: { threadId?: string }[]; projects: unknown[] };
+	const at = targets.targets.findIndex((x) => x.threadId === tid);
+	if (at < 0) throw new Error(`落点列表里没有 ${tid}`);
+	const tabs = (targets.projects.length > 0 ? 1 : 0) + 1 + at;
+	const w = windowId();
+	sh(
+		`xdotool windowactivate --sync ${w} 2>/dev/null || xdotool windowraise ${w} windowfocus ${w}`,
+	);
+	await sleep(500);
+	const pickAt = mark();
+	sh(`xdotool key --delay 150 ${Array(tabs).fill("Tab").join(" ")} Return`);
+	const imp = await ev("share.import", {
+		after: pickAt,
+		where: (e) => e.id === delivered.id,
+		timeoutMs: 20_000,
+	});
+	check(
+		imp.pool === "attachments" && imp.ok === 1 && imp.failed === 0,
+		`按附件池导入 ${show(imp)}`,
+	);
+	await ev("share.ack", {
+		after: pickAt,
+		where: (e) => e.id === delivered.id,
+		timeoutMs: 20_000,
+	});
+	const name = c.split("/").pop() ?? "";
+	const rows = sql<{ thread_id: string | null; size: number; sha256: string }>(
+		`select thread_id, size, sha256 from attachments where name='${name}'`,
+	);
+	const sha = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+	check(
+		rows.length === 1 &&
+			rows[0].thread_id === null &&
+			rows[0].size === body.length &&
+			rows[0].sha256 === sha,
+		`服务端有一条未绑定的附件 ${JSON.stringify(rows)}`,
+	);
+	await sleep(2000);
+	screenshot("D18-thread-prefilled");
+	note(
+		"选择页与预填见截图 D18-cold-picker / D18-second-picker / D18-thread-prefilled",
+	);
+}
+
 const TESTS: [string, () => Promise<void>][] = [
 	["D1", D1],
 	["D2", D2],
@@ -1895,6 +2016,7 @@ const TESTS: [string, () => Promise<void>][] = [
 	["D15", D15],
 	["D16", D16],
 	["D17", D17],
+	["D18", D18],
 ];
 
 // ---------------------------------------------------------------- 主流程
@@ -1908,7 +2030,10 @@ try {
 		if (ONLY && !ONLY.has(id)) continue;
 		if (
 			id !== "D1" &&
-			(Number(id.slice(1)) <= 12 || id === "D16" || id === "D17") &&
+			(Number(id.slice(1)) <= 12 ||
+				id === "D16" ||
+				id === "D17" ||
+				id === "D18") &&
 			!existsSync(APP) &&
 			id !== "D5"
 		) {

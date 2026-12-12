@@ -161,6 +161,15 @@ artifacts:
 - 删除（移到「最近删除」，含删除并取消发布与 agent 的 `delete_artifact`）：编辑器仍打开着时回 423 `locked`，不删除，界面提示先关闭编辑器；编辑器已关闭、只剩宽限期或空闲过期的占用时不等清扫，先把工作副本落成「编辑器自动保存」版本、结束余下的会话再删除（此后引擎迟到的退出保存不再收），恢复后内容就是这份工作副本。
 - 去掉 `artifacts.office` 重启后，遗留的占用照常按上面的规则释放。
 
+### 公开分享页的预览卡片（M52）
+
+公开分享链接（`/s/<slug>`）贴进 Telegram、Discord、Slack 一类软件时显示的预览图是 `/s/<slug>/card.png`（1200×630），由控制面上渲染 artifact 缩略图的同一个无头 Chromium（`artifacts.render`，经 `orynd render-exec` 降权、强制代理与 Landlock 隔离）渲染一段内嵌在二进制里的模板，不加载任何外部资源。
+
+- **依赖渲染器**：渲染器不可用（找不到 Chromium、root 运行却没配 `artifacts.render.user`、启动自检没通过）、渲染超时（15 秒）或正忙时，卡片退回内嵌的固定品牌图，并以 `Cache-Control: no-store` 回给抓取方，下次抓取再试。渲染器是否可用看 orynd 启动日志里的「渲染自检」一行。
+- **字体**：卡片用渲染机上的系统字体。中文、日文标题需要装 CJK 字体（如 `noto-fonts-cjk`），标题卡的 emoji 图标需要彩色 emoji 字体（如 `noto-fonts-emoji`），否则显示为方框。Nerd Font 图标不画，只保留标题卡代码。
+- **缓存与磁盘**：每个分享按标题、图标、线程色与 agent 身份的摘要只渲染一次，结果落在 `<data_dir>/share-cards/`；标题或身份变了换新文件并删掉旧的，撤销分享时删掉，orynd 启动时清掉不再对应活跃分享的文件。全局同时只跑一个卡片渲染，未登录的人能触发的渲染次数因此不超过「活跃分享数 × 标题变更次数」。
+- 反代不要缓存 `/s/`：页面带 `no-store`，卡片带 `ETag` 与 `public, max-age=1800`，由抓取方自己缓存。
+
 ## 3. 反代（1Panel OpenResty）
 
 1. 在 1Panel「网站」中创建两个反向代理站点，或直接把 `deploy/openresty/oryn.conf` 放进 OpenResty 的 `conf.d`，把示例域名替换为实际域名：

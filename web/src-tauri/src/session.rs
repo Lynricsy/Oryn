@@ -168,8 +168,7 @@ struct Pairing {
     in_flight: Option<u64>,
 }
 
-/// 已进入应用时的服务器与设备令牌（移动端编排推送订阅与分享上传用）。
-#[cfg_attr(not(mobile), allow(dead_code))]
+/// 已进入应用时的服务器与设备令牌（推送订阅与分享进来的上传用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
     pub base: String,
@@ -211,13 +210,17 @@ pub struct Core<A: Api, S: Shell> {
     auto_open_browser: bool,
 }
 
-/// 站内路径校验：以 `/` 开头、不以 `//` 开头、无反斜杠与控制字符、≤2048；不合法 → `/`。
-pub fn valid_app_path(path: &str) -> String {
-    let ok = path.starts_with('/')
+/// 站内路径：以 `/` 开头、不以 `//` 开头、无反斜杠与控制字符、≤2048。
+pub fn is_app_path(path: &str) -> bool {
+    path.starts_with('/')
         && !path.starts_with("//")
         && path.len() <= 2048
-        && !path.chars().any(|c| c == '\\' || c.is_control());
-    if ok {
+        && !path.chars().any(|c| c == '\\' || c.is_control())
+}
+
+/// 站内路径校验（见 [`is_app_path`]）；不合法 → `/`。
+pub fn valid_app_path(path: &str) -> String {
+    if is_app_path(path) {
         path.to_string()
     } else {
         "/".to_string()
@@ -992,7 +995,6 @@ impl<A: Api, S: Shell> Core<A, S> {
     }
 
     /// 已进入应用时的服务器与令牌；连接页阶段、读不到令牌时 `None`。
-    #[cfg_attr(not(mobile), allow(dead_code))]
     pub fn connection(&self) -> Option<Connection> {
         let LauncherState::Connected { server_url } = &self.state else {
             return None;
@@ -1104,6 +1106,9 @@ mod tests {
             _: &str,
             _: &std::path::Path,
         ) -> Result<serde_json::Value, ApiError> {
+            unreachable!("session does not upload")
+        }
+        async fn attachment_limit(&self, _: &str, _: &str) -> Result<u64, ApiError> {
             unreachable!("session does not upload")
         }
         async fn push_gateway(

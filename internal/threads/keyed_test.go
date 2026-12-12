@@ -1,9 +1,12 @@
 package threads
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,4 +83,132 @@ func TestCommandKeyedRejectedIsNotRemembered(t *testing.T) {
 	prompts := framesOfType(t, sent(a), "prompt")
 	require.Len(t, prompts, 1)
 	assert.True(t, strings.Contains(prompts[0], key))
+}
+
+// gatedDispatch 是停在受理中的 dispatch：每次调用先报到 entered，再等 release 给出这次的同步结果。
+type gatedDispatch struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan error
+}
+
+func newGatedDispatch() *gatedDispatch {
+	return &gatedDispatch{entered: make(chan struct{}, 4), release: make(chan error, 4)}
+}
+
+func (g *gatedDispatch) dispatch(_ context.Context, _ string, _ json.RawMessage, _ func(json.RawMessage)) error {
+	g.calls.Add(1)
+	g.entered <- struct{}{}
+	return <-g.release
+}
+
+// keyedCall 在后台跑一次 commandKeyed，返回它的结果通道。
+func keyedCall(f *fixture, ctx context.Context, threadID, key string, d dispatchFunc, reply func(json.RawMessage)) <-chan error {
+	out := make(chan error, 1)
+	go func() {
+		out <- f.s.commandKeyed(ctx, threadID, key, json.RawMessage(`{"type":"prompt","message":"hi"}`), reply, d)
+	}()
+	return out
+}
+
+func waitEntered(t *testing.T, g *gatedDispatch) {
+	t.Helper()
+	select {
+	case <-g.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatch 没有被调用")
+	}
+}
+
+// 首次下发还在受理中时同 key 重发：不能先回成功。首个被拒（队列满）后重发按新命令下发，结果如实返回。
+func TestCommandKeyedDuplicateWaitsForRejection(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	const key = "k-0123456789"
+	g := newGatedDispatch()
+	nop := func(json.RawMessage) {}
+
+	first := keyedCall(f, f.ctx, th.id, key, g.dispatch, nop)
+	waitEntered(t, g)
+	second := keyedCall(f, f.ctx, th.id, key, g.dispatch, nop)
+	select {
+	case err := <-second:
+		t.Fatalf("首个请求受理前重发就返回了：%v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	full := errf("queue_full", "thread command queue is full")
+	g.release <- full
+	assert.ErrorIs(t, <-first, full)
+	// 重发接手成为新命令：再下发一次，仍然队列满 → 报错，不是成功
+	waitEntered(t, g)
+	g.release <- full
+	assert.ErrorIs(t, <-second, full)
+	assert.Equal(t, int32(2), g.calls.Load())
+}
+
+// 首个被拒、重发下发成功：重发返回成功，整个过程只受理一次。
+func TestCommandKeyedDuplicateRetriesAfterRejection(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	const key = "k-0123456789"
+	g := newGatedDispatch()
+	nop := func(json.RawMessage) {}
+
+	first := keyedCall(f, f.ctx, th.id, key, g.dispatch, nop)
+	waitEntered(t, g)
+	second := keyedCall(f, f.ctx, th.id, key, g.dispatch, nop)
+	g.release <- errf("queue_full", "thread command queue is full")
+	require.Error(t, <-first)
+	waitEntered(t, g)
+	g.release <- nil
+	require.NoError(t, <-second)
+
+	// 已受理：之后同 key 再发不再下发
+	require.NoError(t, f.s.commandKeyed(f.ctx, th.id, key, json.RawMessage(`{"type":"prompt","message":"hi"}`), nop, g.dispatch))
+	assert.Equal(t, int32(2), g.calls.Load())
+}
+
+// 首个受理成功：等着的重发不再下发，应答改投给它。
+func TestCommandKeyedDuplicateJoinsAccepted(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	const key = "k-0123456789"
+	var finish func(json.RawMessage)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	d := func(_ context.Context, _ string, _ json.RawMessage, reply func(json.RawMessage)) error {
+		finish = reply
+		entered <- struct{}{}
+		<-release
+		return nil
+	}
+	var got []json.RawMessage
+	first := keyedCall(f, f.ctx, th.id, key, d, func(json.RawMessage) { t.Error("应答应改投重发的调用方") })
+	<-entered
+	second := keyedCall(f, f.ctx, th.id, key, d, func(b json.RawMessage) { got = append(got, b) })
+	close(release)
+	require.NoError(t, <-first)
+	require.NoError(t, <-second)
+	finish(json.RawMessage(`{"success":true}`))
+	require.Len(t, got, 1)
+	assert.JSONEq(t, `{"success":true}`, string(got[0]))
+}
+
+// 等首个请求受理时调用方的 ctx 取消：立即返回 ctx 的错误，不影响首个请求。
+func TestCommandKeyedDuplicateWaitHonorsContext(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	const key = "k-0123456789"
+	g := newGatedDispatch()
+	nop := func(json.RawMessage) {}
+
+	first := keyedCall(f, f.ctx, th.id, key, g.dispatch, nop)
+	waitEntered(t, g)
+	ctx, cancel := context.WithCancel(f.ctx)
+	second := keyedCall(f, ctx, th.id, key, g.dispatch, nop)
+	cancel()
+	assert.ErrorIs(t, <-second, context.Canceled)
+	g.release <- nil
+	require.NoError(t, <-first)
+	assert.Equal(t, int32(1), g.calls.Load())
 }

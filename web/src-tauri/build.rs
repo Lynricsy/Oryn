@@ -30,9 +30,11 @@ fn main() {
             "host_push_disable",
             "host_open_external",
             "host_share_ack",
-            // 分享进来（M52 S2）：按池导入与落点同步，移动端先开放
+            // 分享进来（M52）：按池导入与落点同步；移动端 S2 起，桌面 S4 起（host_share_ack 同）
             "host_share_import",
             "host_intake_targets_set",
+            // Handoff（M52 S5）：全平台注册，iOS 与 macOS 之外空操作
+            "host_activity_set",
             "host_set_chrome",
             "host_open_notification_settings",
             "host_sync_assistant_avatar",

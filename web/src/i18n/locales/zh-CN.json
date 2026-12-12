@@ -9898,6 +9898,11 @@
 			"tooLarge": "超过大小上限",
 			"tooMany": "超过文件个数上限",
 			"uploadFailed": "上传失败"
-		}
+		},
+		"lostTitle": "这次分享没有送到",
+		"lostBody": "Oryn 没接住这次分享（刚装好或后台被系统回收）。请回到原来的 App 再分享一次。"
+	},
+	"openInApp": {
+		"action": "在 App 中打开"
 	}
 }

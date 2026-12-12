@@ -6444,9 +6444,10 @@ host_activity_set({ path: string, title: string } | null)
 主人身份向已有线程发一条消息，agent 忙时排队。
 
 - 请求 `{message, key, attachments?, files?}`：`message` 非空、上限同 WS `prompt` 帧；`key` 匹配 `^[A-Za-z0-9_-]{8,64}$`；`attachments`（工作线程）与 `files`（助手、Bot、Space）各至多 20 个。
-- 实现为 `CommandKeyed(id, key, {"type":"prompt", message, "streamingBehavior":"followUp", orynAttachments|orynFiles})`，受理即回 202 `{threadId, queued: true}`。同一个 `key` 重发只投递一次。
-- 线程已归档 → 409 `archived`；`message` 以 `/` 开头 → 400 `invalid_request`（斜杠命令只在 Oryn 的输入框里执行）；其余错误走 `writeThreadErr`（404、429 `queue_full`、池与线程类型不符 400）。
-- Cookie 加 CSRF 或设备令牌；不打 `external` 标签；全局助手 `opDeny`（「use send_message」）。
+- 实现为 `CommandKeyed(id, key, {"type":"prompt", message, "streamingBehavior":"followUp", orynAttachments|orynFiles})`，受理即回 202 `{threadId, queued: true}`。同一个 `key` 重发只投递一次：首个请求还在受理中时，重发等它的同步结果，受理了才回 202；首个被拒时重发按新命令下发，回它自己的结果。所以 202 一定表示消息已受理，客户端可以据此删掉本地暂存。WS 的带 key 命令同此规则。
+- `message` 为空或只有空白、以 `/` 开头（与 omp 判定斜杠命令一致，不去前导空白；斜杠命令只在 Oryn 的输入框里执行）、`key` 不合法 → 400 `invalid_request`；线程已归档 → 409 `archived`；其余错误走 `writeThreadErr`（线程不存在 404、429 `queue_full`、工作线程带 `files` → 400 `invalid`、协调对话带 `attachments` → 400 `coordinator_restricted`）。被拒的请求不记键，重发按新请求处理。
+- 受理不随客户端断开中途放弃（命令以不可取消的上下文下发）；结果未知时用同一个 `key` 重试。
+- Cookie 加 CSRF 或设备令牌（访问令牌被令牌闸门 403 `token_forbidden`）；不打 `external` 标签；全局助手 `opDeny`（「use send_message」）。
 
 ### Space 协调对话的文件
 
@@ -6456,10 +6457,11 @@ host_activity_set({ path: string, title: string } | null)
 
 ### 公开分享页的预览
 
-- `GET /s/<slug>` 的 HTML 在 `<head>` 注入 `og:title`、`og:description`、`og:image`、`og:url`、`og:site_name`、`twitter:card = summary_large_image`。标题是 `publicTitle`，描述是固定文案加身份名，不含对话正文。
-- `GET /s/<slug>/card.png`：1200×630。分享已撤销 → 404。`ETag` 是标题、图标、颜色、身份的摘要，`Cache-Control: public, max-age=1800`。
-- 每个（slug，摘要）只渲染一次，结果落盘 `<data_dir>/share-cards/`；全局同时只跑一个渲染；渲染器不可用、超时或正忙时回内嵌的固定品牌图并标 `Cache-Control: no-store`。
-- `X-Robots-Tag: noindex` 不变。
+- `GET /s/<slug>` 的 HTML 在 `</head>` 前注入 `og:type = website`、`og:site_name = Oryn`、`og:title`、`og:description`、`og:url`（分享地址）、`og:image`（`<public_url>/s/<slug>/card.png?v=<摘要>`，查询串只为让抓取方在内容变化后换图）、`og:image:width = 1200`、`og:image:height = 630`、`twitter:card = summary_large_image`，属性值做 HTML 转义。标题是 `publicTitle`（快照取创建时的标题，去掉 Nerd 字形图标），描述是固定文案加 agent 名（`A conversation with <名字>, shared from Oryn.`，没设名字时 `A conversation shared from Oryn.`），不含对话正文。转给 SPA 时去掉条件请求与 `Range` 头，响应去掉 SPA 的 `ETag`，仍是 `no-store`。
+- `GET|HEAD /s/<slug>/card.png`：1200×630 PNG。分享不存在或已撤销 → 404。`ETag` 是标题、标题卡图标与代码、线程色、agent 身份（快照取创建时固化的身份）与版式版本的摘要，`If-None-Match` 命中回 304；`Cache-Control: public, max-age=1800`。
+- 卡片由 `internal/artifacts/render` 的自带 HTML 作业（`render.Job.HTML`）渲染内嵌模板：代理只在作业根回这段 HTML，CSP 只放行内联样式与 `data:` 图片（agent 头像），不加载任何外部资源。
+- 每个（slug，摘要）只渲染一次，结果落盘 `<data_dir>/share-cards/<slug>-<摘要>.png`（换摘要时删旧文件，撤销时删，启动时清掉不对应活跃分享的）；全局同时只跑一个渲染，拿不到名额不排队；渲染器不可用、超时（15 秒）或正忙时回内嵌的固定品牌图并标 `Cache-Control: no-store`、不带 `ETag`。
+- `X-Robots-Tag: noindex, nofollow` 不变（页面与卡片都带）。
 
 ### PWA
 

@@ -139,6 +139,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyClient), "openViewFrame")
 	// M52 分享进来的落点：只给 App 的选择页、Android 直达目标与 iOS 分享扩展用
 	set("threads", opDeny, deny(denyClient), "listIntakeTargets")
+	// M52 主人身份的投递：给 iOS 分享扩展这类不连 WS 的客户端；助手向线程发话用 send_message
+	set("threads", opDeny, deny(denyNative("send_message")), "postThreadMessage")
 
 	// thread-files
 	set("thread-files", opRead, none, "getOrbFsRoots", "statOrbFs", "listOrbGitCommits")

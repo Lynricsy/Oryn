@@ -16125,6 +16125,21 @@ type PortalShareRequest struct {
 	Duration PortalShareDuration `json:"duration"`
 }
 
+// PostThreadMessageRequest defines model for PostThreadMessageRequest.
+type PostThreadMessageRequest struct {
+	// Attachments 消息附件（工作线程；`POST /api/v1/attachments` 上传的未绑定附件）
+	Attachments []AttachmentID `json:"attachments,omitempty"`
+
+	// Files 助手文件库的文件（全局助手、Bot、Space 的对话）
+	Files []AssistantFileID `json:"files,omitempty"`
+
+	// Key 幂等键（iOS 分享扩展用分享 id）；同一线程上重发同一个 key 只投递一次
+	Key string `json:"key"`
+
+	// Message 消息正文，不得以 `/` 开头；请求体上限同 WS 消息（16 MiB）
+	Message string `json:"message"`
+}
+
 // ProfileInUseConflict Profile 被另一台运行中的 orb 独占持有时的 409 体（`createThread` / `setOrbDesktopProfile` 以 `exclusive` 选用，
 // 或 `deleteBrowserProfile` 时仍被持有）。客户端据此让用户在「只读使用」与「接管」之间选择后重发。
 type ProfileInUseConflict struct {
@@ -19344,6 +19359,17 @@ type ThreadKind string
 // ThreadList defines model for ThreadList.
 type ThreadList struct {
 	Threads []Thread `json:"threads"`
+}
+
+// ThreadMessageAccepted defines model for ThreadMessageAccepted.
+type ThreadMessageAccepted struct {
+	// Queued 恒为 true
+	Queued bool `json:"queued"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
 }
 
 // ThreadPatch 只修改出现的字段；`color` 传空串清除，`snoozedUntil` 传 0 清除
@@ -22864,6 +22890,9 @@ type ForkThreadJSONRequestBody = ForkThreadRequest
 
 // PutThreadPullJSONRequestBody defines body for PutThreadPull for application/json ContentType.
 type PutThreadPullJSONRequestBody = ThreadPullPatch
+
+// PostThreadMessageJSONRequestBody defines body for PostThreadMessage for application/json ContentType.
+type PostThreadMessageJSONRequestBody = PostThreadMessageRequest
 
 // ResolveThreadRefsJSONRequestBody defines body for ResolveThreadRefs for application/json ContentType.
 type ResolveThreadRefsJSONRequestBody = ThreadRefsResolveRequest
@@ -27493,6 +27522,9 @@ type ServerInterface interface {
 	// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
 	// (GET /api/v1/threads/{id}/mentionable-threads)
 	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams)
+	// PostThreadMessage 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
+	// (POST /api/v1/threads/{id}/messages)
+	PostThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -30712,6 +30744,12 @@ func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, 
 // ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
 // (GET /api/v1/threads/{id}/mentionable-threads)
 func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostThreadMessage 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
+// (POST /api/v1/threads/{id}/messages)
+func (_ Unimplemented) PostThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -46279,6 +46317,32 @@ func (siw *ServerInterfaceWrapper) ListMentionableThreads(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// PostThreadMessage operation middleware
+func (siw *ServerInterfaceWrapper) PostThreadMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostThreadMessage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResolveThreadRefs operation middleware
 func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
 
@@ -47341,6 +47405,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/wake", wrapper.WakeThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/messages", wrapper.PostThreadMessage)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/workspace/restore", wrapper.RestoreThreadWorkspace)
