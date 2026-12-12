@@ -83,6 +83,7 @@ import {
 	Spec,
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
+import { LinkedReposSection } from "./LinkedReposSection";
 import { SandboxSection } from "./SandboxSection";
 import {
 	faultyServices,
@@ -1504,6 +1505,7 @@ export function InfoPanel({ threadId }: { threadId: string }): ReactNode {
 				<OrbRows threadId={threadId} />
 				<CapabilitiesRow threadId={threadId} />
 				<SshSection threadId={threadId} />
+				<LinkedReposSection threadId={threadId} />
 			</div>
 			<div className="-mt-2 flex flex-col">
 				{TOOL_ROWS.map(({ icon, report }) => (

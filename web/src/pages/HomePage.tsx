@@ -36,6 +36,7 @@ import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import { useComposerSuggestions } from "../api/composer-queries";
 import { useComposerPrefs } from "../api/identity-queries";
+import { useProjectLinks } from "../api/project-links-queries";
 import {
 	useBrowserProfiles,
 	useProjects,
@@ -125,6 +126,7 @@ import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
 import { Option, Popover, PopoverLabel } from "../components/ui/PickerPopover";
 import {
+	Checkbox,
 	describeError,
 	IconButton,
 	Spinner,
@@ -139,6 +141,11 @@ import {
 } from "../lib/composer-tokens";
 import { formatOrbCpus, formatOrbMemory } from "../lib/format";
 import { useImeComposition } from "../lib/ime";
+import {
+	effectiveLinkedSel,
+	linkedProjectsField,
+	toggleLinkedSel,
+} from "../lib/linked-selection";
 import { modelSelector } from "../lib/model-picker";
 import {
 	useHeaderCover,
@@ -322,6 +329,25 @@ export function HomePage(): ReactNode {
 		seedTodo && projectId === seedTodo.projectId && !assistantTarget
 			? seedTodo
 			: null;
+	// 关联仓库（M53）：只有新 orb 的工作线程能选。勾选记在所选项目名下，换项目即回到「没动过」（按缺省挂载）
+	const [linkedPick, setLinkedPick] = useState<{
+		projectId: string;
+		ids: string[];
+	} | null>(null);
+	const newOrb = !boxPick && !runnerPick && !assistantTarget;
+	const linkedSel =
+		linkedPick && linkedPick.projectId === projectId ? linkedPick.ids : null;
+	const projectLinks = useProjectLinks(projectId ?? "", newOrb).data?.links;
+	const linkable =
+		newOrb && projectId ? (projectLinks ?? []).filter((l) => l.available) : [];
+	const linkedChecked = effectiveLinkedSel(linkedSel, linkable);
+	const toggleLinked = (linkedProjectId: string) => {
+		if (projectId)
+			setLinkedPick({
+				projectId,
+				ids: toggleLinkedSel(linkedSel, linkable, linkedProjectId),
+			});
+	};
 	// `/plan|/vibe|/goal <任务>`：新线程以该模式开场，命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）
 	const started = assistantTarget ? null : startModePrompt(prompt);
 	const assistantRef = useRef(assistantTarget);
@@ -784,6 +810,9 @@ export function HomePage(): ReactNode {
 							: executor,
 					...(projectId ? { projectId } : {}),
 					...(linkedTodo ? { todoId: linkedTodo.id } : {}),
+					...(projectId
+						? linkedProjectsField(linkedSel, projectLinks, newOrb)
+						: {}),
 					...(att.contents.length > 0 ? { images: att.contents } : {}),
 					...(att.attachmentIds.length > 0
 						? { attachments: att.attachmentIds }
@@ -1152,6 +1181,37 @@ export function HomePage(): ReactNode {
 										/>
 									</div>
 								)}
+								{linkedChecked.length > 0 && (
+									<div
+										data-testid="home-linked-chip"
+										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
+									>
+										<Icon
+											name="link"
+											size={14}
+											aria-hidden
+											className="shrink-0 text-faint"
+										/>
+										<button
+											type="button"
+											className="shrink-0 text-faint hover:text-muted"
+											onClick={() => setPill("project")}
+										>
+											{t("linkedRepos.pick")}
+										</button>
+										<span className="flex min-w-0 flex-wrap gap-1">
+											{linkable
+												.filter((l) =>
+													linkedChecked.includes(l.linkedProjectId),
+												)
+												.map((l) => (
+													<Badge key={l.linkedProjectId}>
+														<span className="font-mono">{l.mountName}</span>
+													</Badge>
+												))}
+										</span>
+									</div>
+								)}
 								<SuggestionStrip
 									items={phraseStrip}
 									onPick={(it) => pickPhrase(it.text)}
@@ -1479,6 +1539,32 @@ export function HomePage(): ReactNode {
 														{p.name}
 													</Option>
 												))}
+											{linkable.length > 0 && (
+												<div data-testid="home-linked-pick">
+													<PopoverLabel>{t("linkedRepos.pick")}</PopoverLabel>
+													{linkable.map((l) => (
+														// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
+														<label
+															key={l.linkedProjectId}
+															title={t("linkedRepos.pickHint")}
+															className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 hover:bg-hover"
+														>
+															<Checkbox
+																checked={linkedChecked.includes(
+																	l.linkedProjectId,
+																)}
+																onChange={() => toggleLinked(l.linkedProjectId)}
+															/>
+															<span className="min-w-0 shrink truncate">
+																{l.linkedProjectName}
+															</span>
+															<span className="ml-auto min-w-0 shrink-[2] truncate font-mono text-faint text-xs">
+																{l.mountName}
+															</span>
+														</label>
+													))}
+												</div>
+											)}
 										</Popover>
 									)}
 								</div>

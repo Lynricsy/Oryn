@@ -7774,6 +7774,20 @@
 			"linkLimit": "Limit reached: this project or the other one already links 8 projects."
 		}
 	},
+	"linkedRepos": {
+		"title": "Linked repositories",
+		"state": {
+			"pending": "Cloning",
+			"ready": "Ready",
+			"failed": "Failed"
+		},
+		"orbTooOld": "This orb's image is too old for linked repositories",
+		"pick": "Linked repositories",
+		"pickHint": "Mounted at ~/workspace/linked/<mount name>",
+		"failedWith": "Failed: {{error}}",
+		"summary_one": "{{count}} repo",
+		"summary_other": "{{count}} repos"
+	},
 	"projectHome": {
 		"noThreads": "No threads in this project yet.",
 		"shipped": "Shipped",

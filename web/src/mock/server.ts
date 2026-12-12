@@ -3962,6 +3962,7 @@ export class MockServer {
 			projectId: typeof b.projectId === "string" ? b.projectId : undefined,
 			parentThreadId: typeof b.parent === "string" ? b.parent : undefined,
 			portalUrlTemplate: MOCK_PORTAL_TEMPLATE,
+			...this.newOrbLinkedRepos(b),
 		};
 		this.entries.set(id, []);
 		this.states.set(id, {
@@ -4000,7 +4001,18 @@ export class MockServer {
 				this.orbs.set(orbId, next);
 				this.broadcast({ type: "orb", orb: next });
 			}
-			this.upsertThread({ ...t, state: "idle" });
+			this.upsertThread({
+				...t,
+				state: "idle",
+				...(t.linkedRepos
+					? {
+							linkedRepos: t.linkedRepos.map((r) => ({
+								...r,
+								state: "ready" as const,
+							})),
+						}
+					: {}),
+			});
 			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
 			const loop = this.loopStarts.get(id);
 			if (loop !== undefined)
@@ -4011,6 +4023,33 @@ export class MockServer {
 			if (prompt) await this.runPrompt(id, prompt);
 		})();
 		return t;
+	}
+
+	/**
+	 * 新 orb 的工作线程挂载的关联仓库（M53，同 `internal/threads`）：`linkedProjects` 省略取项目里可用且缺省挂载的关联，
+	 * 给了就按项目 id 取；先是 `pending`，orb 就绪时转 `ready`。
+	 */
+	private newOrbLinkedRepos(b: Json): Pick<Thread, "linkedRepos"> {
+		const kind = (b.executor as Json | undefined)?.kind;
+		if (typeof b.projectId !== "string" || (kind && kind !== "new_orb"))
+			return {};
+		const sel = Array.isArray(b.linkedProjects)
+			? (b.linkedProjects as string[])
+			: null;
+		const repos = this.projectLinks
+			.links(b.projectId)
+			.filter(
+				(l) =>
+					l.available && (sel ? sel.includes(l.linkedProjectId) : l.autoMount),
+			)
+			.map((l): Schemas["LinkedRepo"] => ({
+				projectId: l.linkedProjectId,
+				projectName: l.linkedProjectName,
+				mountName: l.mountName,
+				...(l.repo ? { repo: l.repo } : {}),
+				state: "pending",
+			}));
+		return repos.length > 0 ? { linkedRepos: repos } : {};
 	}
 
 	// ------------------------------------------------------------ runner（M11b）

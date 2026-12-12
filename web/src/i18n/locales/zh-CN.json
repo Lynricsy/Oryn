@@ -7774,6 +7774,20 @@
 			"linkLimit": "已达上限：本项目或对方项目已关联 8 个项目。"
 		}
 	},
+	"linkedRepos": {
+		"title": "关联仓库",
+		"state": {
+			"pending": "克隆中",
+			"ready": "就绪",
+			"failed": "失败"
+		},
+		"orbTooOld": "这台 orb 的镜像太旧，不支持关联仓库",
+		"pick": "关联仓库",
+		"pickHint": "挂载到 ~/workspace/linked/<挂载名>",
+		"failedWith": "失败：{{error}}",
+		"summary_one": "{{count}} 个",
+		"summary_other": "{{count}} 个"
+	},
 	"projectHome": {
 		"noThreads": "这个项目还没有线程。",
 		"shipped": "已交付",

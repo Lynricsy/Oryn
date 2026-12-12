@@ -23,10 +23,12 @@ export const projectLinkKeys = {
 	list: (projectId: string) => ["projects", projectId, "links"] as const,
 };
 
-export function useProjectLinks(projectId: string) {
+/** 项目的关联；`enabled` 为假时不查询（首屏只在新 orb 的工作线程选了项目时才读）。 */
+export function useProjectLinks(projectId: string, enabled = true) {
 	return useQuery({
 		queryKey: projectLinkKeys.list(projectId),
 		staleTime: 30_000,
+		enabled: enabled && projectId !== "",
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/links", {

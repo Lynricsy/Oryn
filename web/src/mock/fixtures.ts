@@ -1146,6 +1146,18 @@ function m9Threads(): Thread[] {
 	];
 }
 
+/** M53：主 orb 挂载了 oryn-core（与 mock/project-links.ts 的预置关联一致）。 */
+const MAIN_ORB_LINKED: Schemas["LinkedRepo"][] = [
+	{
+		projectId: "prj_01JCZ00000000000000AGENT",
+		projectName: "oryn-core",
+		mountName: "oryn-core",
+		repo: "Lynricsy/oryn-core",
+		baseBranch: "oryn",
+		state: "ready",
+	},
+];
+
 export const threads: Thread[] = [
 	thread({
 		id: MAIN_THREAD,
@@ -1171,6 +1183,7 @@ export const threads: Thread[] = [
 				listening: true,
 			},
 		],
+		linkedRepos: MAIN_ORB_LINKED,
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a002",
@@ -1183,6 +1196,7 @@ export const threads: Thread[] = [
 		state: "working",
 		lastMessageAt: NOW - MIN,
 		activity: "读 socket.ts 定位重连逻辑",
+		linkedRepos: MAIN_ORB_LINKED,
 	}),
 	// M37：主 orb 上一个已归档的线程（更换 Orb 时一起搬，对话框里带「已归档」标记）
 	thread({
