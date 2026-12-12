@@ -188,9 +188,9 @@ func (s *Service) MCPRouteUsers(key string) map[string][]string {
 }
 
 // GitToken 返回 git 主机的令牌：github.com 且这台 orb 由 GitHub 集成下发凭据时用身份槽位的 OAuth 令牌（拿不到即失败，
-// 不回落到 PAT）；否则先用 orb 所属项目的 git/<host>/token，项目没有该条目才用全局的（M24 阶段 ④）。读 orb 行或项目
-// 令牌失败时拒绝，不回落到可能更宽的全局令牌。
-func (r egressResolver) GitToken(host string) (string, bool) {
+// 不回落到 PAT）；否则先用请求仓库所属项目（tokenProject）的 git/<host>/token，项目没有该条目才用全局的（M24 阶段 ④、
+// M53）。读 orb 行、挂载或项目令牌失败时拒绝，不回落到可能更宽的全局令牌。
+func (r egressResolver) GitToken(host, repo string) (string, bool) {
 	if strings.EqualFold(host, "github.com") && r.s.github != nil {
 		tok, st := r.githubToken()
 		switch st {
@@ -211,6 +211,10 @@ func (r egressResolver) GitToken(host string) (string, bool) {
 		return "", false
 	}
 	if pid != "" {
+		if pid, err = r.s.tokenProject(ctx, r.orbID, pid, host, repo); err != nil {
+			slog.Warn("读取 orb 挂载的关联仓库失败，拒绝 git 令牌", "orb", r.orbID, "host", host, "err", err)
+			return "", false
+		}
 		tok, found, err := r.s.secrets.ProjectGitToken(pid, host)
 		if err != nil {
 			slog.Warn("读取项目 git 令牌失败，拒绝", "orb", r.orbID, "project", pid, "host", host, "err", err)
@@ -236,6 +240,40 @@ func (s *Service) orbProjectID(ctx context.Context, orbID string) (string, error
 		return "", nil
 	}
 	return *orb.ProjectID, nil
+}
+
+// tokenProject 按请求的仓库选 git 令牌所属的项目（M53）：与主项目 pid 的仓库相同 → 主项目；与这台 orb 挂载的某个关联
+// 项目的仓库相同 → 该项目；否则（含 repo 为空）主项目。只有挂载的仓库命中时才读主项目行。
+func (s *Service) tokenProject(ctx context.Context, orbID, pid, host, repo string) (string, error) {
+	if repo == "" {
+		return pid, nil
+	}
+	rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+	if err != nil || len(rows) == 0 {
+		return pid, err
+	}
+	host, repo = strings.ToLower(host), egress.NormalizeRepo(repo)
+	same := func(u *string) bool {
+		if u == nil {
+			return false
+		}
+		h, p, ok := HTTPSRepo(*u)
+		return ok && h == host && egress.NormalizeRepo(p) == repo
+	}
+	for _, row := range rows {
+		if row.ProjectID == pid || !same(row.RepoUrl) {
+			continue
+		}
+		prj, err := s.st.Q.GetProject(ctx, pid)
+		if err != nil {
+			return "", err
+		}
+		if same(prj.RepoUrl) {
+			return pid, nil
+		}
+		return row.ProjectID, nil
+	}
+	return pid, nil
 }
 
 // GitHubToken 返回 GitHub API 令牌（M15：线程身份槽位的 OAuth 令牌）：只有这台 orb 由 GitHub 集成下发凭据且槽位可用时可用。

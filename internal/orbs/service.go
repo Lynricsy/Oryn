@@ -253,6 +253,8 @@ type Service struct {
 	httpTr   *http.Transport
 	// userTouched 是各 orb 经 TouchUserCoalesced 的写库状态：已成功写库的时间与在途写入（见 orbhttp.go）。
 	userTouched map[string]*userTouch
+	// linkedSync 是各 orb 的关联仓库同步锁（orbID → *sync.Mutex，见 linked.go SyncLinked）。
+	linkedSync sync.Map
 
 	hmu       sync.RWMutex
 	reqs      map[string]RequestFunc

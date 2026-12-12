@@ -47,7 +47,7 @@ func (f fakeR) HostedGit() (HostedGitServer, HostedPusher, error) {
 }
 
 func hostedPolicy() Policy {
-	return Policy{HostedGit: &HostedGitRoute{Host: "oryn.test", Repo: "git/prj_a", ProjectID: "prj_A"}}
+	return Policy{HostedGit: []HostedGitRoute{{Host: "oryn.test", Repo: "git/prj_a", ProjectID: "prj_A"}}}
 }
 
 func hostedDo(t *testing.T, r fakeR, method, target string) *httptest.ResponseRecorder {
@@ -190,4 +190,27 @@ func TestHostedGitLFSObjects(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Contains(t, rec.Body.String(), denyProxyNotGit)
 	assert.Len(t, hf.seen, 3)
+}
+
+// M53：主项目与挂载的托管关联项目各有一条路由，按仓库分别交给本地服务；同主机的第三个仓库拒绝。
+func TestHostedGitLinkedRoutes(t *testing.T) {
+	hf := &hostedFake{}
+	pol := Policy{HostedGit: []HostedGitRoute{
+		{Host: "oryn.test", Repo: "git/prj_a", ProjectID: "prj_A"},
+		{Host: "oryn.test", Repo: "git/prj_b", ProjectID: "prj_B"},
+	}}
+	r := fakeR{pol: pol, hosted: hf}
+
+	rec := hostedDo(t, r, http.MethodPost, "http://oryn.test/git/prj_A.git/git-upload-pack")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = hostedDo(t, r, http.MethodPost, "http://oryn.test/git/prj_B.git/git-receive-pack")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, hf.seen, 2)
+	assert.Equal(t, "prj_A", hf.seen[0].project)
+	assert.Equal(t, "prj_B", hf.seen[1].project)
+
+	rec = hostedDo(t, r, http.MethodPost, "http://oryn.test/git/prj_C.git/git-upload-pack")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), denyHostedOther)
+	assert.Len(t, hf.seen, 2)
 }

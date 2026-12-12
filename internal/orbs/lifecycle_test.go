@@ -95,6 +95,10 @@ func (o *fakeOrbd) connect() error {
 				return o.onSetup(o.orbID, method, p), nil
 			}
 			return apigen.LinkCtlSetupRunResult{Ok: true, SetupRan: method == "setup.run", DurationMs: 3}, nil
+		case "linked.apply":
+			var p apigen.LinkCtlSetupRunParams
+			_ = json.Unmarshal(params, &p)
+			return apigen.LinkCtlLinkedApplyResult{LinkedRepos: linkedOKResults(p.LinkedRepos)}, nil
 		case "shutdown", "portal.configure", "profile.mode", "snapshot.prepare", "omphome.apply", "agent.stop", "desktop.proxy":
 			return apigen.LinkCtlOkResult{Ok: true}, nil
 		}

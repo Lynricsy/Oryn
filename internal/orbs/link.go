@@ -626,6 +626,7 @@ func (s *Service) runPhase(l *orbLink) {
 		_, _, _ = s.transition(ctx, l.orbID, phase, StateFailed, map[string]any{"reason": reason})
 	}
 	gen := s.policyGeneration() // 读配置之前取代际：期间项目门禁被改时不写回旧策略（由 policyFor 按需重建）
+	planAt := s.now().UnixMilli()
 	var plan SetupPlan
 	if s.setup != nil {
 		plan, err = s.setup.Plan(ctx, orb)
@@ -638,6 +639,12 @@ func (s *Service) runPhase(l *orbLink) {
 		plan.Params = apigen.LinkCtlSetupRunParams{GitHosts: []string{}, OmpHome: []apigen.LinkCtlOmpHomeFile{}, Env: map[string]string{}}
 	}
 	hash := plan.ConfigHash
+	// 关联仓库（M53）：orbd 不认识时不下发清单，等着克隆的挂载直接置为 failed
+	linkedOK := slices.Contains(l.hello.Features, FeatureLinkedRepos)
+	if !linkedOK {
+		plan.Params.LinkedRepos = nil
+		s.failPendingLinked(ctx, l.orbID, linkedTooOld)
+	}
 	if plan.Params.Repo != nil && s.wantRepoUpdate(ctx, l, orb, everReady) {
 		plan.Params.Repo.Update = new(true)
 	}
@@ -670,6 +677,9 @@ func (s *Service) runPhase(l *orbLink) {
 	if method == apigen.MethodSetupRun && res.Ok && res.SetupRan {
 		// CP-5：只有真正跑过并成功的 setup 才改变环境已应用的配置；resume 与跳过的 setup 不算
 		s.recordAppliedHash(ctx, l.orbID, hash)
+	}
+	if linkedOK && !deferResume {
+		s.applyLinkedResults(ctx, l.orbID, planAt, plan.Params.LinkedRepos, res.LinkedRepos)
 	}
 	detail := map[string]any{"ok": res.Ok, "setupRan": res.SetupRan, "durationMs": res.DurationMs}
 	if !res.Ok {
@@ -710,6 +720,9 @@ func (s *Service) runPhase(l *orbLink) {
 			return
 		}
 		detail["resumeOk"] = rres.Ok
+		if linkedOK {
+			s.applyLinkedResults(ctx, l.orbID, planAt, rp.LinkedRepos, rres.LinkedRepos)
+		}
 	}
 	if tracked {
 		// 按最新的同意直接查（不从当前配置反推）：本次下发的 provider 在参数生成之后被撤回的，不进 ready，退回 connecting
@@ -747,6 +760,19 @@ func (s *Service) runPhase(l *orbLink) {
 			return
 		}
 	}
+	// 本阶段进行中才写入的挂载（例如线程认领了还在预热的池 orb）：进 ready 之前同步克隆一次，agent 启动时目录已在
+	if linkedOK && s.pendingLinked(ctx, l.orbID) {
+		unlock := s.lockLinked(l.orbID)
+		err := s.linkedApply(ctx, l, orb)
+		unlock()
+		if err != nil {
+			if l.ctl.Err() != nil {
+				linkLost("关联仓库同步")
+				return
+			}
+			slog.Warn("进 ready 前同步关联仓库失败（继续）", "orb", l.orbID, "err", err)
+		}
+	}
 	// M35：构建 orb 进 ready 即构建结束，按项目预热台数转为 idle 池 orb（D2），否则随后回收
 	prebuild := derefStr(orb.PoolState) == PoolPrebuild
 	keep := prebuild && s.prebuildKeep(ctx, orb)
@@ -769,6 +795,14 @@ func (s *Service) runPhase(l *orbLink) {
 		if !keep {
 			s.retirePoolOrb(ctx, l.orbID, PoolPrebuild, "prebuild_done")
 		}
+	}
+	if ready && s.pendingLinked(ctx, l.orbID) {
+		// 补同步之后、进 ready 之前又写入的挂载：SyncLinked 那时看到的不是 ready，不会处理（orbd 不支持时由它置为 failed）
+		go func() {
+			if err := s.SyncLinked(context.WithoutCancel(ctx), l.orbID); err != nil {
+				slog.Warn("同步关联仓库失败", "orb", l.orbID, "err", err)
+			}
+		}()
 	}
 	if ready && tracked {
 		// 复查到进 ready 之间同意又被撤回：WithdrawEnvKeys 那时看到的不是 ready，不会动它；这里按最新的同意再查一次

@@ -42,7 +42,7 @@ type ghRemoteResolver struct {
 
 func (r *ghRemoteResolver) Policy() egress.Policy                      { return r.pol }
 func (r *ghRemoteResolver) SecretByID(string) (string, []string, bool) { return "", nil, false }
-func (r *ghRemoteResolver) GitToken(host string) (string, bool) {
+func (r *ghRemoteResolver) GitToken(host, _ string) (string, bool) {
 	return ghRemoteGitToken, host == "github.com"
 }
 func (r *ghRemoteResolver) GitHubToken() (string, bool) { return ghRemoteAPIToken, true }

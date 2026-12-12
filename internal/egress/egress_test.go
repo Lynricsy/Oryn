@@ -23,12 +23,13 @@ type fakeR struct {
 	pol     Policy
 	secrets map[string][2]string // id → 值, 允许主机（逗号分隔）
 	git     map[string]string
-	gh      string       // 非空时 GitHubToken 返回它
-	rec     *writeRec    // 非 nil 时记录 GitHub 写操作回调
-	gl      *gateFake    // 门禁现查的状态（gate_test.go）；nil 时一律不放行
-	mem     *memFake     // 记忆通道（memory_test.go）；nil 时没有记忆通道
-	hosted  *hostedFake  // 托管仓库通道（hosted_test.go）；nil 时没有通道
-	consent *consentFake // AI 数据同意（consent_test.go）；nil 时一律拒绝
+	gitRepo map[string]string // "<host>/<仓库>" → 令牌，先于 git 查（M53 按仓库取令牌）
+	gh      string            // 非空时 GitHubToken 返回它
+	rec     *writeRec         // 非 nil 时记录 GitHub 写操作回调
+	gl      *gateFake         // 门禁现查的状态（gate_test.go）；nil 时一律不放行
+	mem     *memFake          // 记忆通道（memory_test.go）；nil 时没有记忆通道
+	hosted  *hostedFake       // 托管仓库通道（hosted_test.go）；nil 时没有通道
+	consent *consentFake      // AI 数据同意（consent_test.go）；nil 时一律拒绝
 
 	NoMCPAuth // MCP OAuth 路由的用例另包一层（mcp_oauth_test.go）
 }
@@ -45,8 +46,14 @@ func (f fakeR) SecretByID(id string) (string, []string, bool) {
 	}
 	return v[0], hosts, true
 }
-func (f fakeR) GitToken(h string) (string, bool) { v, ok := f.git[h]; return v, ok }
-func (f fakeR) GitHubToken() (string, bool)      { return f.gh, f.gh != "" }
+func (f fakeR) GitToken(h, repo string) (string, bool) {
+	if v, ok := f.gitRepo[h+"/"+repo]; ok {
+		return v, true
+	}
+	v, ok := f.git[h]
+	return v, ok
+}
+func (f fakeR) GitHubToken() (string, bool) { return f.gh, f.gh != "" }
 
 func (f fakeR) GitHubTokenRejected(tok string) {
 	if f.rec == nil {
@@ -848,4 +855,21 @@ func TestReceivePackWrites(t *testing.T) {
 	begins, ends = rec.take()
 	assert.Empty(t, begins)
 	assert.Empty(t, ends)
+}
+
+// M53：同一主机上主仓库与关联仓库各用自己项目的令牌——Resolver.GitToken 收到请求的仓库。
+func TestGitTokenPerRepo(t *testing.T) {
+	h := NewHandler("orb-x", fakeR{
+		git:     map[string]string{"gitlab.com": "main"},
+		gitRepo: map[string]string{"gitlab.com/team/core": "linked"},
+		pol:     Policy{GitRepos: map[string][]string{"gitlab.com": {"team/app", "team/core"}}},
+	})
+	for path, tok := range map[string]string{
+		"/git/gitlab.com/team/app.git/git-upload-pack":  "main",
+		"/git/gitlab.com/Team/Core.git/git-upload-pack": "linked",
+	} {
+		tg, st := h.resolve(httptest.NewRequest("POST", path, nil))
+		require.Equal(t, http.StatusOK, st, path)
+		assert.Equal(t, gitBasicAuth(tok), tg.auth, path)
+	}
 }

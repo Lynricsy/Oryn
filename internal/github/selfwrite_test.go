@@ -344,7 +344,7 @@ func (r svcResolver) IsOrynHook(repo string, id int64) bool {
 }
 func (r svcResolver) ReleaseThread() bool                      { return r.e.s.ReleaseThread(r.e.ctx, r.orbID) }
 func (svcResolver) SecretByID(string) (string, []string, bool) { return "", nil, false }
-func (svcResolver) GitToken(string) (string, bool)             { return "", false }
+func (svcResolver) GitToken(string, string) (string, bool)     { return "", false }
 
 // GitHubToken：tok 为空时每次经 OrbToken 现取（与 orbs 的 egressResolver 一致），否则固定用 tok。
 func (r svcResolver) GitHubToken() (string, bool) {

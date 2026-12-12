@@ -128,13 +128,17 @@ func GitHubGatesHash(raw *string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// InvalidateProjectPolicies 在项目门禁改动后作废该项目各 orb 缓存的出站策略：门禁是出站代理强制的安全边界，
-// 不能等到下次 setup / resume 才生效。作废后下一个出站请求由 policyFor 按当前配置重建（与 orynd 重启后相同）。
+// InvalidateProjectPolicies 在项目门禁改动后作废该项目各 orb（含挂载了它的 orb，M53）缓存的出站策略：门禁是出站代理
+// 强制的安全边界，不能等到下次 setup / resume 才生效。作废后下一个出站请求由 policyFor 按当前配置重建（与 orynd 重启后相同）。
 // 同时把策略代际加一：作废之前已读过配置、尚未写缓存的重建（policyFor、setup、omp-home 下发）不再写入旧策略
 // （见 setPolicy）。读 orb 列表失败时作废全部缓存（宁可多重建，不留旧门禁）。
 // orbd 侧 github_prepare 每次执行前经 ctl github.call（github_gates）现查命令，不受这里影响。
 func (s *Service) InvalidateProjectPolicies(ctx context.Context, projectID string) {
 	rows, err := s.st.Q.ListOrbs(ctx, nil)
+	var mounted []string
+	if err == nil {
+		mounted, err = s.st.Q.ListOrbIDsByRepoProject(ctx, projectID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.policyGen++
@@ -147,5 +151,8 @@ func (s *Service) InvalidateProjectPolicies(ctx context.Context, projectID strin
 		if o.ProjectID != nil && *o.ProjectID == projectID {
 			delete(s.policies, o.ID)
 		}
+	}
+	for _, id := range mounted {
+		delete(s.policies, id)
 	}
 }

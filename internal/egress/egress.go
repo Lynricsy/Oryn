@@ -124,9 +124,9 @@ type Policy struct {
 	// MCPOrbOpen 为真时 /mcp/ 不要求 MCPTokenHeader（M43）：只给可信的普通 orb（其 mcp.json 里的 OAuth 服务器改写成经
 	// 代理访问），等同助手凭据，不受研究白名单限制。协调宿主为假。
 	MCPOrbOpen bool
-	// HostedGit 非 nil 时是 orb 所属项目的 Oryn 托管仓库（M24 阶段 ③）：该主机上的 git 请求只放行这个仓库，
-	// 交给 Resolver.HostedGit 在本地服务，不转发、不注入令牌。
-	HostedGit *HostedGitRoute
+	// HostedGit 是 orb 可访问的 Oryn 托管仓库（M24 阶段 ③；M53 起含已挂载的托管关联项目）：主机等于其中某条 Host 的 git
+	// 请求只放行这些路由的 Repo，交给 Resolver.HostedGit 在本地服务，不转发、不注入令牌。
+	HostedGit []HostedGitRoute
 	// Untrusted 为真时这台 orb 不可信（M38 第 3a 节：令牌线程、webhook 运行及其子线程）：主人凭据只放行 Allow 里列出的。
 	// 模型路由上 provider 自己的 apiKey、/gh/（Agent 槽位）、github.com 的 git（GitHub 集成开放时）与托管仓库照常；
 	// 其余 host-bound 占位符、别的 git 主机令牌、/mcp/ 与 /memory/ 不在 Allow 里时回 403 CodeUntrustedDenied。
@@ -211,8 +211,9 @@ type Resolver interface {
 	Policy() Policy
 	// SecretByID 按密钥 id 返回明文与允许的上游主机列表（空 = 未绑定主机）。
 	SecretByID(id string) (value string, hosts []string, ok bool)
-	// GitToken 返回 git 主机的访问令牌（密钥 git/<host>/token）。
-	GitToken(host string) (token string, ok bool)
+	// GitToken 返回 git 主机的访问令牌（密钥 git/<host>/token）。repo 是请求的仓库（NormalizeRepo 形式，取不到为空），
+	// 用来选该仓库所属项目的令牌（M53 关联仓库）。
+	GitToken(host, repo string) (token string, ok bool)
 	// GitHubToken 返回这台 orb 的 GitHub API 令牌（M15：线程身份槽位的 OAuth 令牌，账号能做什么就能做什么，不按仓库限制）；
 	// 这台 orb 不由 GitHub 集成下发凭据或拿不到时 ok 为假。
 	GitHubToken() (token string, ok bool)
@@ -852,8 +853,7 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 	if !canonicalPath(rest) {
 		return target{}, http.StatusBadRequest
 	}
-	hg := pol.HostedGit
-	hosted := hg != nil && host == hg.Host
+	hosted := slices.ContainsFunc(pol.HostedGit, func(r HostedGitRoute) bool { return r.Host == host })
 	req, ok := classifyGit(r, rest, hosted)
 	if !ok {
 		if r.URL.Host == "" {
@@ -871,13 +871,14 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 	// 托管仓库（M24 阶段 ③）：public_url 主机上只放行本项目的仓库，在本地服务，不查令牌、不经 github.com 规则。
 	// 写操作（推送、LFS 上传与对象 PUT、锁的写操作）在只读评审线程里拒绝。
 	if hosted {
-		if req.repo != hg.Repo {
+		i := slices.IndexFunc(pol.HostedGit, func(r HostedGitRoute) bool { return r.Host == host && r.Repo == req.repo })
+		if i < 0 {
 			return target{deny: denyHostedOther, lfs: req.lfs}, http.StatusForbidden
 		}
 		if req.write && h.threadGates().ReviewOnly {
 			return target{deny: denyReviewOnly, lfs: req.lfs}, http.StatusForbidden
 		}
-		return target{hostedProject: hg.ProjectID, hostedEndpoint: req.endpoint, lfs: req.lfs}, http.StatusOK
+		return target{hostedProject: pol.HostedGit[i].ProjectID, hostedEndpoint: req.endpoint, lfs: req.lfs}, http.StatusOK
 	}
 	receivePack := req.endpoint == "git-receive-pack"
 	if deny, st := h.gitAllowed(pol, host, req.repo, req.write, receivePack); st != 0 {
@@ -888,7 +889,7 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 		const msg = "这台 orb 不可信，项目没有允许它使用这个 git 主机的令牌"
 		return target{deny: CodeUntrustedDenied + ": " + msg, untrustedDeny: msg, lfs: req.lfs}, http.StatusForbidden
 	}
-	tok, ok := h.R.GitToken(host)
+	tok, ok := h.R.GitToken(host, req.repo)
 	if !ok {
 		return target{lfs: req.lfs}, http.StatusNotFound
 	}

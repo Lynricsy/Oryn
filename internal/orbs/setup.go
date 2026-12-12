@@ -424,8 +424,8 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 	p := &plan.Params
 	var projectIdentity *apigen.GitIdentity
 	var projectRepo *gitRepo
-	// hostedEntry 是托管项目仓库的 GitHosts 条目（M24 阶段 ③）；非托管项目为空。
-	var hostedEntry string
+	// hostedEntries 是托管仓库的 GitHosts 条目（M24 阶段 ③；M53 起含挂载的托管关联项目）；没有托管仓库时为空。
+	var hostedEntries []string
 	// projectGates 只用于本次生成的出站策略；不随 setup 下发（github_prepare 在执行时向控制面现查）。
 	var projectGates *apigen.GitHubGates
 	if prj != nil {
@@ -450,7 +450,8 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 				// insteadOf 按字面前缀匹配：克隆地址用与条目相同的小写主机，public_url 主机带大写时也能命中。
 				scheme, _, _ := strings.Cut(clone, "://")
 				p.Repo.URL = strings.ToLower(scheme) + "://" + entry
-				hostedEntry, plan.Egress.HostedGit = entry, &route
+				hostedEntries = append(hostedEntries, entry)
+				plan.Egress.HostedGit = append(plan.Egress.HostedGit, route)
 			} else {
 				slog.Warn("托管仓库的克隆地址不能写进 orb 的 git 配置，orb 将直连（没有令牌，会失败）", "project", prj.ID, "url", clone)
 			}
@@ -459,6 +460,21 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		p.Scripts.Resume = nonEmpty(prj.ResumeScript)
 		projectIdentity = gitIdentity(prj.GitAuthorName, prj.GitAuthorEmail)
 		projectGates = ParseGitHubGates(prj.GithubGates)
+	}
+	// 关联仓库（M53）：这台 orb 挂载的关联项目各下发一条克隆项，并随主仓库一起放行；不可信 orb 不挂载。
+	repos := []gitRepo{}
+	if projectRepo != nil {
+		repos = append(repos, *projectRepo)
+	}
+	var linkedProjects []string
+	if prj != nil && !orb.Untrusted {
+		lk, err := d.planLinked(ctx, prj.ID, orb.ID, &plan)
+		if err != nil {
+			return plan, err
+		}
+		repos = append(repos, lk.repos...)
+		hostedEntries = append(hostedEntries, lk.hostedEntries...)
+		linkedProjects = lk.projects
 	}
 	// git 提交身份：项目覆盖（两项齐全）> 所有者默认 > 不下发（orb 现有配置不动）。
 	p.GitIdentity = projectIdentity
@@ -508,6 +524,14 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 				return plan, fmt.Errorf("读取项目 git 主机: %w", err)
 			}
 			hosts = unionHosts(hosts, phosts)
+			// 已挂载的关联项目的 git 令牌主机同样并入（令牌按请求的仓库取各自项目的，见 egressResolver.GitToken）
+			for _, id := range linkedProjects {
+				lh, err := d.Vault.ProjectGitHosts(id)
+				if err != nil {
+					return plan, fmt.Errorf("读取关联项目 git 主机: %w", err)
+				}
+				hosts = unionHosts(hosts, lh)
+			}
 		}
 		if orb.Untrusted {
 			env, hosts = filterUntrusted(allow, UntrustedEnv, env, hosts)
@@ -531,19 +555,22 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 			}
 		}
 	}
-	p.GitHosts = gitInsteadOf(projectRepo, hosts)
+	p.GitHosts = gitInsteadOf(repos, hosts)
 	if p.Gh != nil {
 		p.GitHosts = withGitHubHost(p.GitHosts)
 	}
 	// 托管仓库的条目不看令牌（出站代理在本地服务，不注入令牌），放在最后，与其它主机的条目一起按字典序排列。
-	if hostedEntry != "" {
-		p.GitHosts = append(p.GitHosts, hostedEntry)
+	if len(hostedEntries) > 0 {
+		p.GitHosts = append(p.GitHosts, hostedEntries...)
 		sort.Strings(p.GitHosts)
 	}
-	// git 出站策略（契约 §5）：有 https 项目仓库的 orb 只放行该仓库（读写）；否则任意仓库只读（GitRepos 为空）。
+	// git 出站策略（契约 §5）：有 https 项目仓库或关联仓库的 orb 只放行这些仓库（读写）；否则任意仓库只读（GitRepos 为空）。
 	// 下发了 GitHub 凭据时 github.com 不受此限（egress 按 Policy.GitHub 放行），其它 PAT 主机照旧。
-	if projectRepo != nil {
-		plan.Egress.GitRepos[projectRepo.host] = []string{egress.NormalizeRepo(projectRepo.path)}
+	for _, r := range repos {
+		n := egress.NormalizeRepo(r.path)
+		if !slices.Contains(plan.Egress.GitRepos[r.host], n) {
+			plan.Egress.GitRepos[r.host] = append(plan.Egress.GitRepos[r.host], n)
+		}
 	}
 	if d.Home != nil {
 		opts := agentcfg.RenderOptions{EnvConsent: d.envConsent(ctx)}
@@ -854,23 +881,23 @@ func ompFiles(files map[string][]byte, modes map[string]os.FileMode) []apigen.Li
 	return out
 }
 
-// gitRepo 是项目的 https 仓库：主机（小写）与仓库路径（保留原大小写，去掉 .git 后缀）。
+// gitRepo 是项目（或关联项目）的 https 仓库：主机（小写）与仓库路径（保留原大小写，去掉 .git 后缀）。
 type gitRepo struct{ host, path string }
 
-// gitInsteadOf 生成 setup 的 GitHosts 条目：有项目仓库时只覆盖该仓库地址（`host/owner/repo`，且仅当该主机
-// 配置了令牌），同主机其它地址照常直连公网；没有项目仓库时覆盖每个有令牌的主机（egress 只读放行）。
-func gitInsteadOf(repo *gitRepo, tokenHosts []string) []string {
+// gitInsteadOf 生成 setup 的 GitHosts 条目：有项目仓库或关联仓库时只覆盖这些仓库地址（`host/owner/repo`，且仅当该主机
+// 配置了令牌），同主机其它地址照常直连公网；一个都没有时覆盖每个有令牌的主机（egress 只读放行）。结果按字典序排列。
+func gitInsteadOf(repos []gitRepo, tokenHosts []string) []string {
 	out := []string{}
-	if repo != nil {
-		for _, h := range tokenHosts {
-			if strings.EqualFold(h, repo.host) {
-				out = append(out, repo.host+"/"+repo.path)
-				break
+	if len(repos) > 0 {
+		for _, r := range repos {
+			e := r.host + "/" + r.path
+			if slices.ContainsFunc(tokenHosts, func(h string) bool { return strings.EqualFold(h, r.host) }) && !slices.Contains(out, e) {
+				out = append(out, e)
 			}
 		}
-		return out
+	} else {
+		out = append(out, tokenHosts...)
 	}
-	out = append(out, tokenHosts...)
 	sort.Strings(out)
 	return out
 }
