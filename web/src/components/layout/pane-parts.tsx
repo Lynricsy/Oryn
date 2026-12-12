@@ -1,12 +1,25 @@
 /** 各分区侧栏共用的小件：行样式、标题卡图标、未读点、计数签、分组图标与可折叠分组、跳转后收起手机侧栏、分钟时钟。 */
 import {
+	createContext,
+	type MouseEvent,
 	type ReactNode,
 	useCallback,
+	useContext,
+	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	createPath,
+	type Location,
+	type NavigateFunction,
+	useHref,
+	useLocation,
+	useNavigate,
+} from "react-router";
 import type { Thread } from "../../api/client";
 import { useSharedClock } from "../../lib/clock";
 import { breakpointFor } from "../../lib/viewport";
@@ -76,25 +89,168 @@ export function closeOnCompact(): void {
 		uiStore.getState().setSidebar(false);
 }
 
+// 列表链接只用站内绝对路径。每个分区只订阅一次路由，按路径通知旧、新选中行；
+// 同一线程在「需要你」和项目下可同时出现。只在布局提交时切换，不能提前暴露 transition 的目标。
+class RowLinks {
+	private readonly listeners = new Map<string, Set<() => void>>();
+	private current: string;
+	path: string;
+	navigate: NavigateFunction;
+	readonly base: string;
+
+	constructor(location: Location, navigate: NavigateFunction, base: string) {
+		this.current = location.pathname.toLowerCase();
+		this.path = createPath(location);
+		this.navigate = navigate;
+		this.base = base;
+	}
+
+	private notify(pathname: string) {
+		// 同 NavLink 的非 end 匹配：完整路径或以 / 为界的父路径。
+		for (
+			let end = pathname.length;
+			end > 0;
+			end = pathname.lastIndexOf("/", end - 1)
+		) {
+			const set = this.listeners.get(pathname.slice(0, end));
+			if (set) for (const fn of set) fn();
+		}
+	}
+
+	commit(location: Location, navigate: NavigateFunction) {
+		this.navigate = navigate;
+		this.path = createPath(location);
+		const prev = this.current;
+		this.current = location.pathname.toLowerCase();
+		if (prev === this.current) return;
+		this.notify(prev);
+		this.notify(this.current);
+	}
+
+	matches(key: string) {
+		return (
+			this.current === key ||
+			(this.current.startsWith(key) && this.current[key.length] === "/")
+		);
+	}
+
+	subscribe(key: string, fn: () => void) {
+		const set = this.listeners.get(key) ?? new Set();
+		this.listeners.set(key, set);
+		set.add(fn);
+		return () => {
+			set.delete(fn);
+			if (!set.size) this.listeners.delete(key);
+		};
+	}
+}
+
+export const PaneLinksContext = createContext<RowLinks | null>(null);
+
+export function PaneLinks({ children }: { children: ReactNode }) {
+	const location = useLocation();
+	const navigate = useNavigate();
+	const base = useHref("/").replace(/\/$/, "");
+	const [links] = useState(() => new RowLinks(location, navigate, base));
+	useLayoutEffect(() => {
+		links.commit(location, navigate);
+	}, [links, location, navigate]);
+	return (
+		<PaneLinksContext.Provider value={links}>
+			{children}
+		</PaneLinksContext.Provider>
+	);
+}
+
+export function usePaneLink(to: string) {
+	const links = useContext(PaneLinksContext);
+	if (!links) throw new Error("usePaneLink requires PaneLinks");
+	const key = to.toLowerCase();
+	const isActive = useSyncExternalStore(
+		useCallback((fn) => links.subscribe(key, fn), [links, key]),
+		() => links.matches(key),
+	);
+	return {
+		links,
+		isActive,
+		anchor: {
+			href: links.base + to,
+			"aria-current": isActive ? ("page" as const) : undefined,
+			onClick(event: MouseEvent<HTMLAnchorElement>) {
+				closeOnCompact();
+				if (
+					event.defaultPrevented ||
+					event.button !== 0 ||
+					event.metaKey ||
+					event.ctrlKey ||
+					event.shiftKey ||
+					event.altKey ||
+					(event.currentTarget.target && event.currentTarget.target !== "_self")
+				)
+					return;
+				event.preventDefault();
+				links.navigate(to, { replace: links.path === to });
+			},
+		},
+	};
+}
+
 /** 相对时间的基准时刻：共享全局 60s 可见性时钟（后台暂停、非当前侧栏分区不订阅）。 */
 export function useNow(active = true): number {
 	return useSharedClock(60_000, active);
 }
 
-/** 仅在分区可见时订阅线程索引；切到其它分区时保持上一帧 DOM 与滚动位置，不被后台流式更新反复重算。 */
-export function useActiveThreads(active: boolean): Record<string, Thread> {
-	const last = useRef<Record<string, Thread>>(indexStore.getState().threads);
-	return useSyncExternalStore(
-		useCallback(
-			(onStoreChange) =>
-				active ? indexStore.subscribe(onStoreChange) : () => undefined,
-			[active],
-		),
-		() => {
-			if (active) last.current = indexStore.getState().threads;
-			return last.current;
-		},
-	);
+const inactive = () => () => {};
+
+/** 首批索引到达后，离屏分区保留上次显示的快照，重新激活时直接取最新索引。
+ * 有筛选条件的列表只因相关补丁更新：新旧两侧都要看，移出分区也应更新。
+ */
+export function useActiveThreads(
+	active: boolean,
+	includes?: (th: Thread) => boolean,
+): Record<string, Thread> {
+	const initial = indexStore.getState();
+	const last = useRef(initial.loaded ? initial.threads : null);
+	const live = active || !last.current;
+	const source = useMemo(() => {
+		// 只有订阅期间连续收到的补丁才可跳过；换 Bot、全量替换、漏过推送都取新快照。
+		let seen = indexStore.getState().threads;
+		let snapshot = seen;
+		return {
+			subscribe(onChange: () => void) {
+				return indexStore.subscribe((next, prev) => {
+					if (next.threads === prev.threads) return;
+					if (
+						includes &&
+						prev.loaded &&
+						seen === prev.threads &&
+						next.threadPatch &&
+						next.threadPatch !== prev.threadPatch &&
+						!next.threadPatch.some((id) => {
+							const a = prev.threads[id];
+							const b = next.threads[id];
+							return a !== b && ((a && includes(a)) || (b && includes(b)));
+						})
+					) {
+						seen = next.threads;
+						return;
+					}
+					onChange();
+				});
+			},
+			read() {
+				if (!active && last.current) return last.current;
+				const { threads, loaded } = indexStore.getState();
+				if (threads !== seen) {
+					seen = threads;
+					snapshot = threads;
+				}
+				if (loaded) last.current = snapshot;
+				return snapshot;
+			},
+		};
+	}, [active, includes]);
+	return useSyncExternalStore(live ? source.subscribe : inactive, source.read);
 }
 
 /**
@@ -116,7 +272,7 @@ export function Group({
 }: {
 	title: string;
 	icon: ReactNode;
-	children: ReactNode;
+	children: ReactNode | (() => ReactNode);
 	defaultOpen?: boolean;
 	/** 受控展开（已归档按展开与否决定是否拉取） */
 	open?: boolean;
@@ -155,7 +311,11 @@ export function Group({
 				</button>
 				{action}
 			</div>
-			{open && <div className="flex flex-col pb-1">{children}</div>}
+			{open && (
+				<div className="flex flex-col pb-1">
+					{typeof children === "function" ? children() : children}
+				</div>
+			)}
 		</div>
 	);
 }

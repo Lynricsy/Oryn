@@ -3,12 +3,19 @@
  * 多 Bot（M44）：列表与主线都按 Bot 取（`threadBotId`，没有 `botId` 的旧助手对话归主 Bot）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { useLocation, useNavigate } from "react-router";
 import type { Schemas, Thread } from "../api/client";
 import { patchThread } from "../state/actions";
 import { indexStore, useIndex } from "../state/stores";
 import { botPath, threadBotId } from "./bots";
+import { activityOf } from "./inbox";
 
 /** 「已归档」折叠组的查询键：`GET threads?archived=true&kind=assistant`（各 Bot 共用，客户端按 Bot 过滤）。 */
 export const archivedAssistantKey = [
@@ -16,34 +23,52 @@ export const archivedAssistantKey = [
 	{ archived: true, kind: "assistant" },
 ] as const;
 
-/** 某个 Bot 未归档的助手对话（不含主线），最近活动的在前。 */
-export function useAssistantConversations(botId: string): Thread[] {
-	const threads = useIndex((s) => s.threads);
-	return useMemo(
-		() =>
-			Object.values(threads)
-				.filter(
-					(t) =>
-						t.kind === "assistant" &&
-						!t.main &&
-						!t.archivedAt &&
-						threadBotId(t) === botId,
-				)
-				.sort(
-					(a, b) =>
-						(b.lastMessageAt ?? b.updatedAt) - (a.lastMessageAt ?? a.updatedAt),
-				),
-		[threads, botId],
-	);
+/** 从同一份侧栏快照取主线、各 Bot 的主线未读点与当前 Bot 的普通对话。 */
+export function selectAssistantConversations(
+	threads: Readonly<Record<string, Thread>>,
+	botId: string,
+) {
+	const conversations: Thread[] = [];
+	const unread = new Set<string>();
+	let main: Thread | undefined;
+	for (const thread of Object.values(threads)) {
+		if (thread.main) {
+			const owner = threadBotId(thread);
+			if (thread.unread) unread.add(owner);
+			if (owner === botId) main ??= thread;
+		} else if (
+			thread.kind === "assistant" &&
+			!thread.archivedAt &&
+			threadBotId(thread) === botId
+		) {
+			conversations.push(thread);
+		}
+	}
+	conversations.sort((a, b) => activityOf(b) - activityOf(a));
+	return { main, conversations, unread };
 }
 
 /** 线程索引里某个 Bot 的主线（每个 Bot 至多一条）；还没有时为 undefined，由 `ensureBotMain` 创建。 */
 export function useAssistantMain(botId: string): Thread | undefined {
-	return useIndex((s) => {
-		for (const t of Object.values(s.threads))
-			if (t.main && threadBotId(t) === botId) return t;
-		return undefined;
-	});
+	const select = useMemo(() => {
+		let previous: Record<string, Thread> | undefined;
+		let main: Thread | undefined;
+		return (threads: Record<string, Thread>) => {
+			if (threads === previous) return main;
+			previous = threads;
+			// 主线一旦找到，后面的流式补丁按 id 直取；删除或换 Bot 时重新找。
+			const known = main && threads[main.id];
+			if (known?.main && threadBotId(known) === botId) {
+				main = known;
+			} else {
+				main = Object.values(threads).find(
+					(t) => t.main && threadBotId(t) === botId,
+				);
+			}
+			return main;
+		};
+	}, [botId]);
+	return useIndex((s) => select(s.threads));
 }
 
 /**
@@ -57,8 +82,10 @@ export function useArchiveAssistantConversation(): (
 	const qc = useQueryClient();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
-	const here = useRef(pathname);
-	here.current = pathname;
+	const here = useRef({ pathname, navigate });
+	useLayoutEffect(() => {
+		here.current = { pathname, navigate };
+	}, [pathname, navigate]);
 	const alive = useRef(true);
 	useEffect(() => {
 		alive.current = true;
@@ -75,11 +102,11 @@ export function useArchiveAssistantConversation(): (
 					: old,
 			);
 			void qc.invalidateQueries({ queryKey: archivedAssistantKey });
-			if (alive.current && here.current === `/assistant/${threadId}`) {
+			if (alive.current && here.current.pathname === `/assistant/${threadId}`) {
 				const known = indexStore.getState().threads[threadId] ?? thread;
-				navigate(botPath(threadBotId(known)), { replace: true });
+				here.current.navigate(botPath(threadBotId(known)), { replace: true });
 			}
 		},
-		[qc, navigate],
+		[qc],
 	);
 }

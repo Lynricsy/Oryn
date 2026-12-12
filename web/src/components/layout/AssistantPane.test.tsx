@@ -193,6 +193,58 @@ const mainRequests = () =>
 	requests.filter((r) => r.url.pathname === "/api/v1/assistant/main");
 
 describe("AssistantPane", () => {
+	it("离屏保留首批索引快照，再激活时主线、对话和派出的线程一起追上", () => {
+		indexStore.setState({ threads: {}, loaded: false });
+		const qc = new QueryClient();
+		const tree = (active: boolean) => (
+			<QueryClientProvider client={qc}>
+				<MemoryRouter initialEntries={["/assistant/A"]}>
+					<AssistantPane active={active} />
+				</MemoryRouter>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(tree(false));
+		const update = (version: string) =>
+			indexStore.getState().setAll(
+				[
+					th("A", { title: `对话${version}` }),
+					th("M", { main: true, unread: version === "新" }),
+					th("W", {
+						kind: "work",
+						originBotId: "bot_primary",
+						title: `派出${version}`,
+					}),
+				],
+				1,
+			);
+		act(() => update("旧"));
+		const row = screen.getByRole("link", { current: "page" });
+		act(() => update("新"));
+		expect(row.textContent).toBe("对话旧");
+		expect(screen.getByText("派出旧")).toBeInTheDocument();
+		expect(within(mainRow()).queryByRole("img", { name: "未读" })).toBeNull();
+		rerender(tree(true));
+		expect(row.textContent).toBe("对话新");
+		expect(screen.getByText("派出新")).toBeInTheDocument();
+		expect(within(mainRow()).getByRole("img", { name: "未读" })).toBeTruthy();
+	});
+
+	it("增量补丁让会话与派出的线程移入、移出当前 Bot", async () => {
+		const other = { botId: "bot_else" };
+		const work = { kind: "work", originBotId: "bot_primary" } as const;
+		mount("/assistant/b/bot_primary");
+		await waitFor(() => expect(mainRow()).toBeInTheDocument());
+		const store = indexStore.getState();
+		act(() => store.upsertThread(th("other", { ...other, title: "外部对话" })));
+		expect(screen.queryByText("外部对话")).toBeNull();
+		act(() => store.patch([th("W-1", work), th("A-old", other)], [], 2));
+		expect(screen.getByText("W-1")).toBeVisible();
+		expect(screen.queryByText("旧的对话")).toBeNull();
+		act(() => store.patch([th("other", { title: "移入的对话" })], ["W-1"], 3));
+		expect(screen.getByText("移入的对话")).toBeVisible();
+		expect(screen.queryByText("W-1")).toBeNull();
+	});
+
 	it("顶部「N 件等你」：有等你的才显示，链到收件箱", async () => {
 		const w = (threadId: string) => ({
 			kind: "worker",
