@@ -104,30 +104,38 @@ func (q *Queries) ListProjectThreadWorkStates(ctx context.Context, projectID str
 }
 
 const listThreadWorkStates = `-- name: ListThreadWorkStates :many
-SELECT thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at, state, unpushed, checked_at FROM thread_work_states
+SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at
+FROM thread_work_states
 `
 
-func (q *Queries) ListThreadWorkStates(ctx context.Context) ([]ThreadWorkState, error) {
+type ListThreadWorkStatesRow struct {
+	ThreadID             string `json:"threadId"`
+	ProjectID            string `json:"projectId"`
+	State                string `json:"state"`
+	Uncommitted          int64  `json:"uncommitted"`
+	UncommittedTruncated int64  `json:"uncommittedTruncated"`
+	Unpushed             *int64 `json:"unpushed"`
+	SampledAt            int64  `json:"sampledAt"`
+	CheckedAt            *int64 `json:"checkedAt"`
+}
+
+func (q *Queries) ListThreadWorkStates(ctx context.Context) ([]ListThreadWorkStatesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadWorkStates)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ThreadWorkState{}
+	items := []ListThreadWorkStatesRow{}
 	for rows.Next() {
-		var i ThreadWorkState
+		var i ListThreadWorkStatesRow
 		if err := rows.Scan(
 			&i.ThreadID,
 			&i.ProjectID,
-			&i.Head,
+			&i.State,
 			&i.Uncommitted,
 			&i.UncommittedTruncated,
-			&i.Boundary,
-			&i.Commits,
-			&i.CommitsTruncated,
-			&i.SampledAt,
-			&i.State,
 			&i.Unpushed,
+			&i.SampledAt,
 			&i.CheckedAt,
 		); err != nil {
 			return nil, err
@@ -168,6 +176,54 @@ func (q *Queries) ListThreadWorkStatesByThread(ctx context.Context, threadID str
 			&i.SampledAt,
 			&i.State,
 			&i.Unpushed,
+			&i.CheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadWorkSummariesByThread = `-- name: ListThreadWorkSummariesByThread :many
+SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at
+FROM thread_work_states WHERE thread_id = ?1 ORDER BY project_id
+`
+
+type ListThreadWorkSummariesByThreadRow struct {
+	ThreadID             string `json:"threadId"`
+	ProjectID            string `json:"projectId"`
+	State                string `json:"state"`
+	Uncommitted          int64  `json:"uncommitted"`
+	UncommittedTruncated int64  `json:"uncommittedTruncated"`
+	Unpushed             *int64 `json:"unpushed"`
+	SampledAt            int64  `json:"sampledAt"`
+	CheckedAt            *int64 `json:"checkedAt"`
+}
+
+func (q *Queries) ListThreadWorkSummariesByThread(ctx context.Context, threadID string) ([]ListThreadWorkSummariesByThreadRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadWorkSummariesByThread, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadWorkSummariesByThreadRow{}
+	for rows.Next() {
+		var i ListThreadWorkSummariesByThreadRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ProjectID,
+			&i.State,
+			&i.Uncommitted,
+			&i.UncommittedTruncated,
+			&i.Unpushed,
+			&i.SampledAt,
 			&i.CheckedAt,
 		); err != nil {
 			return nil, err

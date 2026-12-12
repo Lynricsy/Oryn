@@ -102,6 +102,22 @@ func (q *Queries) GetTailStartSeq(ctx context.Context, arg GetTailStartSeqParams
 	return start_seq, err
 }
 
+const getThreadEntryCursor = `-- name: GetThreadEntryCursor :one
+SELECT last_seq, leaf_entry_id FROM threads WHERE id = ?1
+`
+
+type GetThreadEntryCursorRow struct {
+	LastSeq     int64   `json:"lastSeq"`
+	LeafEntryID *string `json:"leafEntryId"`
+}
+
+func (q *Queries) GetThreadEntryCursor(ctx context.Context, id string) (GetThreadEntryCursorRow, error) {
+	row := q.db.QueryRowContext(ctx, getThreadEntryCursor, id)
+	var i GetThreadEntryCursorRow
+	err := row.Scan(&i.LastSeq, &i.LeafEntryID)
+	return i, err
+}
+
 const listEntriesAfter = `-- name: ListEntriesAfter :many
 SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
 `
@@ -158,6 +174,55 @@ type ListEntriesBeforeParams struct {
 // Earlier page (M19): rows before before_seq, newest first; the service reverses them.
 func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforeParams) ([]Entry, error) {
 	rows, err := q.db.QueryContext(ctx, listEntriesBefore, arg.ThreadID, arg.BeforeSeq, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Entry{}
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+			&i.Stale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEntriesRange = `-- name: ListEntriesRange :many
+SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4
+`
+
+type ListEntriesRangeParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	UpTo     int64  `json:"upTo"`
+	Limit    int64  `json:"limit"`
+}
+
+func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangeParams) ([]Entry, error) {
+	rows, err := q.db.QueryContext(ctx, listEntriesRange,
+		arg.ThreadID,
+		arg.AfterSeq,
+		arg.UpTo,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -112,6 +112,7 @@ func TestOrbFailureWinsOverAgentFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.Error)
 	assert.Equal(t, apigen.OrbFailed, got.Error.Kind)
+	assert.Equal(t, got.Error, listedThread(t, f, th.id).Error, "批量读取时 orb_failed 也优先，缺少失败事件仍返回错误")
 }
 
 func TestFailReason(t *testing.T) {

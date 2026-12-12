@@ -1,8 +1,10 @@
 package threads
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,4 +62,46 @@ func TestEntriesBeforeAndTailStart(t *testing.T) {
 
 	_, err = f.s.EntriesBefore(f.ctx, "T-missing", 10, 0)
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+// REST 分页（含消息快照）不应排在唯一的写连接后；WS 只补发快照上界以内的条目，含子 agent。
+func TestEntryPagesDuringWrite(t *testing.T) {
+	f := newFixture(t, Config{})
+	const id = "T-window"
+	f.seedEntries(id, 1)
+	for _, file := range []string{"agent/sub.jsonl", "s.jsonl"} {
+		_, err := f.st.Q.UpsertEntry(f.ctx, db.UpsertEntryParams{ThreadID: id, File: file, EntryID: file, Type: "message", Payload: []byte(`{}`)})
+		require.NoError(t, err)
+	}
+	require.NoError(t, f.st.Q.SetThreadLeaf(f.ctx, db.SetThreadLeafParams{ID: id, LeafEntryID: new("s.jsonl")}))
+	tx, err := f.st.DB.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(f.ctx, `UPDATE threads SET leaf_entry_id = NULL WHERE id = ?`, id)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(f.ctx, time.Second)
+	defer cancel()
+	view, err := f.s.Get(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, new("s.jsonl"), view.LeafEntryID)
+	for _, tc := range []struct {
+		read func(context.Context, string, int64, int) (EntryPage, error)
+		want int64
+	}{{f.s.Entries, 3}, {f.s.EntriesBefore, 1}} {
+		page, err := tc.read(ctx, id, 2, 1)
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, page.LastSeq)
+		assert.Equal(t, new("s.jsonl"), page.LeafEntryID)
+		require.Len(t, page.Entries, 1)
+		assert.Equal(t, tc.want, page.Entries[0].Seq)
+		assert.False(t, page.HasMore)
+	}
+	rows, err := f.s.EntriesRange(ctx, id, 1, 2, 100)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "agent/sub.jsonl", rows[0].File)
+	rows, err = f.s.EntriesRange(ctx, id, 2, 2, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []Entry{}, rows)
 }

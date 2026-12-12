@@ -22,6 +22,12 @@ UPDATE entries SET stale = 1 WHERE thread_id = @thread_id AND file = @file;
 -- name: DeleteStaleEntries :execrows
 DELETE FROM entries WHERE thread_id = @thread_id AND file = @file AND stale = 1;
 
+-- name: GetThreadEntryCursor :one
+SELECT last_seq, leaf_entry_id FROM threads WHERE id = @id;
+
+-- name: ListEntriesRange :many
+SELECT * FROM entries WHERE thread_id = @thread_id AND seq > @after_seq AND seq <= @up_to ORDER BY seq LIMIT @limit;
+
 -- name: ListEntriesAfter :many
 SELECT * FROM entries WHERE thread_id = @thread_id AND seq > @after_seq ORDER BY seq LIMIT @limit;
 
