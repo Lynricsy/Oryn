@@ -161,6 +161,7 @@ type frameHead struct {
 	Method      string            `json:"method"`
 	TargetID    string            `json:"targetId"`
 	ToolCallID  string            `json:"toolCallId"`
+	ToolName    string            `json:"toolName"`
 	Status      string            `json:"status"`
 	IsTerminal  *bool             `json:"isTerminal"`
 	Payload     json.RawMessage   `json:"payload"`
@@ -230,6 +231,11 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		l.openEntry = h.EntryID
 		l.openMessage = append(l.openMessage, frame)
 	case "tool_execution_start", "tool_execution_update", "tool_stream_update", "tool_execution_end":
+		// todo 清单只在 get_state 里：回合中途改了清单也要刷新，否则回合内（重新）订阅的客户端拿到的快照 state
+		// 还是上次刷新（多为上一回合结束）时的旧清单，待办面板显示为空或过时，直到回合结束
+		if h.Type == "tool_execution_end" && h.ToolName == "todo" {
+			eff.RefreshState = true
+		}
 		if h.ToolCallID == "" {
 			break
 		}
@@ -350,7 +356,7 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 			l.pendingAsync = false
 			eff.RefreshState = true
 		}
-	case "model_changed", "thinking_level_changed", "goal_updated", "config_update":
+	case "model_changed", "thinking_level_changed", "goal_updated", "config_update", "todo_auto_clear":
 		eff.RefreshState = true
 	default:
 		eff.AgentActivity = h.Type != "notice"

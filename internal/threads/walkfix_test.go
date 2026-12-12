@@ -94,6 +94,47 @@ func TestSettledWithoutAsyncWorkDoesNotQuery(t *testing.T) {
 	assert.True(t, th.quiescentLocked())
 }
 
+// 待办清单只在 get_state 里：回合中途 todo 工具改了清单就刷新快照用的 state，否则回合内（重新）订阅的客户端
+// 拿到的还是上次刷新时的旧清单（待办面板为空），直到回合结束。别的工具不多发查询。
+func TestTodoToolEndRefreshesSnapshotState(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, _ := readyThread(f)
+	f.frame(th, `{"type":"agent_start"}`)
+	sent(a) // 清空就绪时的命令
+	f.frame(th, `{"type":"tool_execution_start","toolCallId":"b1","toolName":"bash"}`)
+	f.frame(th, `{"type":"tool_execution_end","toolCallId":"b1","toolName":"bash"}`)
+	assert.Empty(t, lastSent(sent(a), "get_state"), "其他工具结束不刷新")
+
+	f.frame(th, `{"type":"tool_execution_start","toolCallId":"t1","toolName":"todo"}`)
+	f.frame(th, `{"type":"tool_execution_end","toolCallId":"t1","toolName":"todo"}`)
+	getState := lastSent(sent(a), "get_state")
+	require.NotEmpty(t, getState, "todo 工具结束即刷新")
+	state := `{"isStreaming":true,"isSettled":false,"todoPhases":[{"name":"S1","tasks":[{"content":"a","status":"in_progress"}]}]}`
+	f.respond(th, getState, true, state)
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	assert.JSONEq(t, state, string(th.live.State), "快照里的 state 带上新清单")
+	assert.Equal(t, StateWorking, f.s.status(th), "回合仍在进行")
+}
+
+// 面板经 set_todos 改清单：成功应答后刷新快照用的 state；失败不刷新。
+func TestSetTodosResponseRefreshesState(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, _ := readyThread(f)
+	sent(a) // 清空就绪时的命令
+	for _, ok := range []bool{false, true} {
+		require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"set_todos","phases":[]}`), nil))
+		cmd := lastSent(sent(a), "set_todos")
+		require.NotEmpty(t, cmd)
+		f.respond(th, cmd, ok, `{"todoPhases":[]}`)
+		if ok {
+			assert.NotEmpty(t, lastSent(sent(a), "get_state"), "成功后刷新 state")
+		} else {
+			assert.Empty(t, lastSent(sent(a), "get_state"), "失败不刷新")
+		}
+	}
+}
+
 // M12.1 走查问题 3：setWidget / setStatus 按 key 保留最新值进快照，空内容即删除；live.reset（agent 退出）时清空。
 func TestSnapshotKeepsDisplayUI(t *testing.T) {
 	f := newFixture(t, Config{})

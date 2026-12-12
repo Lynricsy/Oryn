@@ -1361,6 +1361,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		if r.Success && t.live.pendingAsync {
 			s.refreshStateLocked(t)
 		}
+	case "set_todos":
+		// 面板编辑的清单同样只在 get_state 里：刷新快照用的 state，重新订阅时不回退到编辑前的清单
+		if r.Success {
+			s.refreshStateLocked(t)
+		}
 	case "omfg":
 		// M12.2：用户发起的 omfg 保存成功后回写中央配置，回写结果并进应答再交付
 		if s.omfgSaveLocked(t, p, env, frame, r) {
