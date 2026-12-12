@@ -100,9 +100,21 @@ describe("useRealtimeAttentionSync", () => {
 				),
 		);
 		expect(invalidate).toHaveBeenCalledTimes(5);
+		// 补丁中后面的线程也要检查；快照重排不算内容变化，快照删行算。
+		const a = th("W-1", {
+			originBotId: "bot_primary",
+			state: "awaiting_input",
+		});
+		const b = th("W-2");
+		indexStore.getState().patch([a, b], [], 2);
+		expect(invalidate).toHaveBeenCalledTimes(6);
+		indexStore.getState().setAll([b, a], 3);
+		expect(invalidate).toHaveBeenCalledTimes(6);
+		indexStore.getState().setAll([a], 4);
+		expect(invalidate).toHaveBeenCalledTimes(7);
 		unmount();
 		expect(fake.count()).toBe(0);
 		act(() => indexStore.getState().upsertThread(th("W-2")));
-		expect(invalidate).toHaveBeenCalledTimes(5);
+		expect(invalidate).toHaveBeenCalledTimes(7);
 	});
 });
