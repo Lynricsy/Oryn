@@ -1014,7 +1014,7 @@ Windows / macOS / Linux 桌面端与 Android、iOS 客户端共用一套 Tauri 2
 
 ### 本机浏览器中继（Chrome 扩展）
 
-需要复用日常 Chrome 的已登录态、访问本机 `localhost` / 公司内网或使用住宅 IP 时，可在 Chrome 中加载 `oryn-core/packages/browser-relay` 扩展并切换到「Oryn 云端模式」：
+需要复用日常 Chrome 的已登录态、访问本机 `localhost` / 公司内网或使用住宅 IP 时，从 [`core/source.json`](../core/source.json) 锁定 tag 的 [oryn-core Release](https://github.com/Lynricsy/oryn-core/releases) 下载 `omp-browser-relay-extension.zip`（已盖上同版本 omp 的版本号，可用同一 Release 的 `SHA256SUMS` 校验），解压后在 `chrome://extensions` 开启「开发者模式」，用「加载已解压的扩展程序」选中解压目录，再切换到「Oryn 云端模式」：
 
 - **免额外本地进程**：扩展通过配对码完成认证后直连 `orynd`，在线程页头或扩展弹窗中一键绑定到指定工作线程，不依赖桌面 App 或常驻 CLI；在「设置 → 设备」可随时吊销。
 - **与云端桌面并存**：工作线程的 `browser.open(...)` 默认仍走 orb 内的云端桌面 Chromium；需要操作本机 Chrome 时由 agent 显式使用 `app: "relay"`。
