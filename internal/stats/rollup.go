@@ -74,24 +74,30 @@ func sqlDim(group string) int64 {
 	return dimNone
 }
 
-// usageAgg 对一段求用量聚合：p 的 FromTs / ToTs 由 pt 覆盖。
-func usageAgg(ctx context.Context, q *db.Queries, p db.StatsUsageAggParams, pt part) ([]db.StatsUsageAggRow, error) {
+// eachUsageAgg 对一段求用量聚合，逐行交给 add，避免为转换行类型再复制整批汇总数据。
+func eachUsageAgg(ctx context.Context, q *db.Queries, p db.StatsUsageAggParams, pt part, add func(db.StatsUsageAggRow)) error {
 	if pt.raw {
 		p.FromTs, p.ToTs = pt.From, pt.To
-		return q.StatsUsageAgg(ctx, p)
+		rows, err := q.StatsUsageAgg(ctx, p)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			add(r)
+		}
+		return nil
 	}
 	rows, err := q.StatsUsageAggQ(ctx, db.StatsUsageAggQParams{
 		ByBucket: p.ByBucket, OffsetMs: p.OffsetMs, BucketMs: p.BucketMs, Dim: p.Dim,
 		FromQ: pt.From / quarterMs, ToQ: pt.To / quarterMs, Thread: p.Thread, Project: p.Project, Space: p.Space, Model: p.Model,
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	out := make([]db.StatsUsageAggRow, len(rows))
-	for i, r := range rows {
-		out[i] = db.StatsUsageAggRow(r)
+	for _, r := range rows {
+		add(db.StatsUsageAggRow(r))
 	}
-	return out, nil
+	return nil
 }
 
 // toolAgg 对一段求工具调用聚合：p 的 FromTs / ToTs 由 pt 覆盖。
