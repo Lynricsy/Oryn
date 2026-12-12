@@ -126,6 +126,34 @@ function sourceOnOrb(
 	return host?.localPath?.(sourcePath) ?? null;
 }
 
+/** orb 上的音频：依次试 `srcs`，一个加载失败就换下一个的播放器，全都失败时显示 `failed`。 */
+function OrbAudio({
+	srcs,
+	duration,
+	failed,
+}: {
+	srcs: readonly string[];
+	duration?: number;
+	failed: ReactNode;
+}): ReactNode {
+	const [src, ...rest] = srcs;
+	if (!src) return failed;
+	return (
+		<AudioPlayer
+			key={src}
+			src={src}
+			duration={duration}
+			failed={
+				rest.length > 0 ? (
+					<OrbAudio srcs={rest} duration={duration} failed={failed} />
+				) : (
+					failed
+				)
+			}
+		/>
+	);
+}
+
 /** 一段音频：能取回就给播放器，放不了时说明原因。 */
 export function MediaAudio({
 	data,
@@ -133,7 +161,7 @@ export function MediaAudio({
 	duration,
 	elided,
 	dataUrlBlob,
-	path,
+	paths = [],
 	host,
 }: {
 	data: string;
@@ -143,8 +171,8 @@ export function MediaAudio({
 	elided?: number;
 	/** blob 引用里存的是 data URL 文本（`video_read` 的 `audio_url`）。 */
 	dataUrlBlob?: boolean;
-	/** 源文件（绝对路径）：数据不在时放 orb 上的它。 */
-	path?: string | null;
+	/** 数据不在时依次试放的 orb 文件（会话里的持久副本在前，原文件在后；绝对路径或 `~/…`）。 */
+	paths?: readonly (string | null | undefined)[];
 	host?: ToolRenderHost;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -161,11 +189,13 @@ export function MediaAudio({
 			/>
 		);
 	// 数据不在（实时帧里已裁掉）或放不了（无头 PCM）时，源文件还在 orb 上就放它
-	const orb = orbSrc(path, host);
-	if (orb)
-		return (
-			<AudioPlayer key={orb} src={orb} duration={duration} failed={failed} />
-		);
+	const srcs = [
+		...new Set(
+			paths.map((p) => orbSrc(p, host)).filter((s): s is string => s !== null),
+		),
+	];
+	if (srcs.length > 0)
+		return <OrbAudio srcs={srcs} duration={duration} failed={failed} />;
 	if (!playableAudioMime(mimeType))
 		return <Note>{t("toolRender.media.unplayable", { type: mimeType })}</Note>;
 	return (
@@ -308,7 +338,7 @@ export function ResultMedia({
 					mimeType={a.mimeType}
 					duration={a.durationSeconds}
 					elided={a.orynElided}
-					path={sourceOnOrb(a.sourcePath, host) ?? path}
+					paths={[sourceOnOrb(a.sourcePath, host), path]}
 					host={host}
 				/>
 			))}

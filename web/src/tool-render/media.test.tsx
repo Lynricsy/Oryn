@@ -64,11 +64,17 @@ describe("read 的音视频结果", () => {
 		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:obj-1");
 	});
 
-	it("实时帧里音频数据已被裁掉：有 orb 上的源文件就放它，没有就提示入库后回放", () => {
+	it("实时帧里音频数据已被裁掉：先放会话里的持久副本，加载失败换原文件，都失败才报错；分享页提示入库后回放", () => {
 		const result: ToolResultLike = {
 			content: [
 				{ type: "text", text: "Audio: a.wav" },
-				{ type: "audio", data: "", mimeType: "audio/wav", orynElided: 4096 },
+				{
+					type: "audio",
+					data: "",
+					mimeType: "audio/wav",
+					orynElided: 4096,
+					sourcePath: "local://attached-audio-1.wav",
+				},
 			],
 			details: { resolvedPath: "/work/a.wav" },
 		};
@@ -78,13 +84,23 @@ describe("read 的音视频结果", () => {
 				args={{ path: "a.wav" }}
 				result={result}
 				defaultOpen
-				host={{ orbFileUrl: (p) => `/orb${p}` }}
+				host={{
+					orbFileUrl: (p) => `/orb/${p}`,
+					localPath: (u) => `~/s/local/${u.slice("local://".length)}`,
+				}}
 			/>,
 		);
-		expect(screen.getByTestId("tts-audio")).toHaveAttribute(
+		const audio = () => screen.queryByTestId("tts-audio");
+		expect(audio()).toHaveAttribute(
 			"src",
-			"/orb/work/a.wav",
+			"/orb/~/s/local/attached-audio-1.wav",
 		);
+		fireEvent.error(audio() as HTMLAudioElement);
+		expect(audio()).toHaveAttribute("src", "/orb//work/a.wav");
+		expect(document.body).not.toHaveTextContent("音频加载失败");
+		fireEvent.error(audio() as HTMLAudioElement);
+		expect(audio()).toBeNull();
+		expect(document.body).toHaveTextContent("音频加载失败");
 		unmount();
 		render(
 			<ToolView
