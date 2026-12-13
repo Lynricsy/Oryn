@@ -498,6 +498,8 @@ export function buildTranscriptHistory(
 					(item?.kind === "message" || item?.kind === "custom_message")
 				)
 					item.rowKey = rowKey;
+				if (item?.kind === "message" && item.message.role === "assistant")
+					item.trail = trail;
 				if (item?.kind === "meta" && e.type === "mode_change" && lastMode)
 					item.prevMode = lastMode;
 				if (item) {
@@ -521,16 +523,12 @@ export function buildTranscriptHistory(
 					if (item.kind === "message") {
 						toolCallIdsOf(item.message, calledIds);
 						if (collectUserMessage(seen, item)) reactAt = items.length;
-						if (item.message.role === "assistant") {
-							item.trail = trail;
-							if (reactAt !== undefined) {
-								const target = items[reactAt];
-								item.reacts = true;
-								const emoji = reactionOf(item.message);
-								if (emoji && target?.kind === "message")
-									target.reaction = emoji;
-								reactAt = undefined;
-							}
+						if (item.message.role === "assistant" && reactAt !== undefined) {
+							const target = items[reactAt];
+							item.reacts = true;
+							const emoji = reactionOf(item.message);
+							if (emoji && target?.kind === "message") target.reaction = emoji;
+							reactAt = undefined;
 						}
 					} else if (item.kind === "custom_message") {
 						const crash = parseAgentCrash(item.entry);
