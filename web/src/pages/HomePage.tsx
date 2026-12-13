@@ -223,6 +223,7 @@ function inEditable(target: EventTarget | null): boolean {
 /** 首页解析斜杠命令的上下文：还没有会话，开关类状态一律为关；orb 线程的 SSH 主机由 Oryn 管理。 */
 const NEW_THREAD_SLASH_CONTEXT: SlashContext = {
 	planModeEnabled: false,
+	preciseModeEnabled: false,
 	vibeEnabled: false,
 	loopEnabled: false,
 	agentsPaused: false,
@@ -349,8 +350,9 @@ export function HomePage(): ReactNode {
 				ids: toggleLinkedSel(linkedSel, linkable, linkedProjectId),
 			});
 	};
-	// `/plan|/vibe|/goal <任务>`：新线程以该模式开场，命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）
+	// 开场模式的命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）。
 	const started = assistantTarget ? null : startModePrompt(prompt);
+	const guided = started?.mode === "guided-goal";
 	const assistantRef = useRef(assistantTarget);
 	assistantRef.current = assistantTarget;
 	// 用户切换过全局助手与普通对象之后，三个胶囊的收起 / 展开才播动画（偏好读到后的初始对象直接到位）
@@ -738,15 +740,11 @@ export function HomePage(): ReactNode {
 				tokens,
 				attachmentRefs(att.items),
 			);
-			if (!text && !att.hasFiles) return false;
+			if (!guided && !text && !att.hasFiles) return false;
 			// 转录里认回占位时用输入框里的标签与编号（Core 的 richText 没带时）
 			rememberSentTokens(tokens);
-			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
-			if (
-				started &&
-				TEXT_ONLY_START_MODES[started.mode] &&
-				(att.hasFiles || !text)
-			) {
+			// 目标、引导访谈和循环由 Core 自行提交首轮，不接收附件；访谈可以从空白开始。
+			if (started && TEXT_ONLY_START_MODES[started.mode] && att.hasFiles) {
 				setError(t("newThread.textOnlyStart", { name: started.mode }));
 				return false;
 			}
@@ -938,7 +936,12 @@ export function HomePage(): ReactNode {
 			setConflict(null);
 			setDirConflict(null);
 			conflictReq.current = null;
-			addPendingPrompt(thread.id, text);
+			addPendingPrompt(
+				thread.id,
+				text,
+				0,
+				body.startMode === "guided-goal" ? "guided-goal" : undefined,
+			);
 			// 触屏：发送即收起软键盘，线程页也不再抢焦点（否则键盘会先收后弹闪一下）
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
 			// 托盘连续变形到线程页输入坞；旧快照里仍是刚发出的文字，清空放到导航那一刻
@@ -1395,7 +1398,8 @@ export function HomePage(): ReactNode {
 											busy ||
 											att.uploading ||
 											tok.pending ||
-											(!(started ? started.prompt : prompt.trim()) &&
+											(!guided &&
+												!(started ? started.prompt : prompt.trim()) &&
 												!att.hasFiles)
 										}
 										onClick={() => void submit()}

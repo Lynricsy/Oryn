@@ -515,10 +515,12 @@
 		"startMode": {
 			"plan": "计划模式开场：agent 先写计划、经你批准再动手",
 			"vibe": "vibe 模式开场：只读工具 + 直接驱动工作会话",
+			"precise": "精确模式开场：发现遗漏时自动继续，可能产生额外费用",
 			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进",
+			"guided-goal": "引导设定目标：可以先写个想法，也可以直接让 agent 提问",
 			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数或时长（如 5、30m）限制"
 		},
-		"textOnlyStart": "/{{name}} 只接收文字任务：去掉附件，或改用普通消息开场。",
+		"textOnlyStart": "/{{name}} 不支持图片或附件。请移除后再试，或改用普通消息开场。",
 		"threadOnlyCommand": "/{{name}} 作用于已开始的会话：先发一条消息开线程，再在线程里用它。",
 		"start": "开始",
 		"newOrb": "新 orb",
@@ -725,6 +727,7 @@
 			"tan": "派一个克隆会话在后台做旁支工作，进度见 /jobs",
 			"omfg": "吐槽 agent 的错误做法，生成一条防止再犯的规则",
 			"vibe": "vibe 模式：只读工具 + 直接驱动工作会话；带上文字则进入后发出",
+			"precise": "切换精确模式：结束前检查任务是否有遗漏，发现后自动继续，可能产生额外费用。带上任务则开启后发送。",
 			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长",
 			"goal": "目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop",
 			"guided-goal": "让 agent 在对话里先问你几个问题，再据此设定目标",
@@ -752,6 +755,7 @@
 		"attachmentsKept": "附件没有随 {{name}} 发出（这条命令不带附件），仍留在输入框里。",
 		"unavailable": {
 			"tui": "/{{name}} 只能在终端界面（TUI）里用，Oryn 里没有对应的界面。",
+			"precise": "当前线程的 Core 不支持 /precise。请升级 Core 后再试。",
 			"workspace": "/{{name}} 会直接改 agent 的工作目录，Oryn 跟不上线程和工作区的对应关系，所以这里不能用。要在别的目录工作，请新建线程。",
 			"stats": "/stats 会在 orb 里启动本地仪表盘，浏览器打不开。看会话统计请用 /session。",
 			"export": "/export 会把会话导出成 orb 里的 HTML 文件，Oryn 还没有下载入口，暂时不能用。",
@@ -907,6 +911,8 @@
 				"planExited": "已退出计划模式",
 				"planPaused": "计划模式已暂停",
 				"planResumed": "计划模式已继续",
+				"precise": "进入精确模式",
+				"preciseExited": "已退出精确模式",
 				"vibe": "进入 vibe 模式",
 				"vibeExited": "已退出 vibe 模式"
 			},
@@ -955,6 +961,7 @@
 		"todo_reminder": "todo 提醒",
 		"irc_message": "IRC 消息",
 		"notice": "提示",
+		"precise": "自动纠偏 {{progress}}",
 		"prompt_error": "本轮出错",
 		"extension_error": "扩展出错",
 		"command_output": "命令输出",
@@ -1141,6 +1148,11 @@
 		},
 		"pauseAgents": "暂停 agent",
 		"plan": "计划",
+		"precise": "精确",
+		"preciseHint": "精确模式：发现遗漏时自动继续，可能产生额外费用",
+		"preciseFailed": "未能确认精确模式已切换。请检查当前模式后重试。",
+		"exitPrecise": "请先退出精确模式，再开启计划、vibe 或目标模式。",
+		"preciseConflict": "请先退出计划或 vibe 模式，或结束当前目标。暂停目标仍会阻止开启精确模式。",
 		"prewalk": "prewalk",
 		"retrying": "重试 {{attempt}}/{{max}}",
 		"vibe": "vibe"

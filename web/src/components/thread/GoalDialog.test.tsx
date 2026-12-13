@@ -173,6 +173,17 @@ describe("GoalDialog", () => {
 		expect(within(set).queryByRole("textbox")).toBeNull();
 	});
 
+	it("精确模式下提示先退出，不显示会被拒绝的目标和访谈操作", async () => {
+		goal = { enabled: false };
+		getThreadStore(T).setState({
+			state: { preciseModeEnabled: true } as SessionState,
+		});
+		open();
+		const set = await section("设定目标");
+		expect(within(set).getByText(/先退出精确模式/)).toBeInTheDocument();
+		expect(within(set).queryByRole("button")).toBeNull();
+	});
+
 	it("没有目标：不单列空的「当前目标」，设定目标带上预算，可以引导式设定", async () => {
 		goal = { enabled: false };
 		open();

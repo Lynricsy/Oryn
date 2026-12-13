@@ -1,6 +1,6 @@
 /**
  * 转录里 mode_change 条目的可读说明。
- * Core 写入的 mode：none / plan / plan_paused / vibe / goal / goal_paused；目标每次改动（目标正文、预算、状态）
+ * Core 写入的 mode：none / plan / plan_paused / vibe / precise / goal / goal_paused；目标每次改动（目标正文、预算、状态）
  * 都会再写一条 goal（data.goal 是当时的目标），所以要和前一条 mode_change 对照才能说清这次变了什么。
  */
 import { formatTokens } from "../../lib/format";
@@ -24,6 +24,8 @@ type ModeName =
 	| "planExited"
 	| "planPaused"
 	| "planResumed"
+	| "precise"
+	| "preciseExited"
 	| "vibe"
 	| "vibeExited";
 
@@ -62,6 +64,8 @@ export function describeModeChange(
 			return k("planPaused");
 		case "vibe":
 			return k("vibe");
+		case "precise":
+			return k("precise");
 		case "goal":
 		case "goal_paused": {
 			const paused = mode === "goal_paused";
@@ -91,6 +95,7 @@ export function describeModeChange(
 			if (before === "goal" || before === "goal_paused") return k("goalEnded");
 			if (before === "plan" || before === "plan_paused") return k("planExited");
 			if (before === "vibe") return k("vibeExited");
+			if (before === "precise") return k("preciseExited");
 			return k("normal");
 		default:
 			return k("other", { mode });

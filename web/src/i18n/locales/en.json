@@ -515,10 +515,12 @@
 		"startMode": {
 			"plan": "Starts in plan mode: the agent plans first and waits for your approval",
 			"vibe": "Starts in vibe mode: read-only tools that drive worker sessions",
+			"precise": "Starts in precise mode: the agent continues if it missed anything. Extra charges may apply.",
 			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
+			"guided-goal": "Guided goal: share a rough idea or let the agent ask the first question",
 			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
 		},
-		"textOnlyStart": "/{{name}} takes a text task only: remove the attachments, or start with a normal message.",
+		"textOnlyStart": "/{{name}} doesn't accept images or attachments. Remove them or start with a regular message.",
 		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
 		"start": "Start",
 		"newOrb": "New orb",
@@ -725,6 +727,7 @@
 			"tan": "Run tangent work in a background clone session; track it with /jobs",
 			"omfg": "Complain about what the agent did wrong and turn it into a rule",
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
+			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
 			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
@@ -752,6 +755,7 @@
 		"attachmentsKept": "Attachments weren't sent with {{name}} (it doesn't take attachments); they're still in the composer.",
 		"unavailable": {
 			"tui": "/{{name}} only works in the terminal UI (TUI); Oryn has no equivalent screen.",
+			"precise": "This thread's Core doesn't support /precise. Upgrade Core and try again.",
 			"workspace": "/{{name}} changes the agent's working directory behind Oryn's back, so threads and workspaces would fall out of sync. To work in another directory, start a new thread.",
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
@@ -907,6 +911,8 @@
 				"planExited": "Left plan mode",
 				"planPaused": "Plan mode paused",
 				"planResumed": "Plan mode resumed",
+				"precise": "Entered precise mode",
+				"preciseExited": "Left precise mode",
 				"vibe": "Entered vibe mode",
 				"vibeExited": "Left vibe mode"
 			},
@@ -955,6 +961,7 @@
 		"todo_reminder": "Todo reminder",
 		"irc_message": "IRC message",
 		"notice": "Notice",
+		"precise": "Auto-correction {{progress}}",
 		"prompt_error": "Turn failed",
 		"extension_error": "Extension error",
 		"command_output": "Command output",
@@ -1141,6 +1148,11 @@
 		},
 		"pauseAgents": "Pause agents",
 		"plan": "Plan",
+		"precise": "Precise",
+		"preciseHint": "Precise mode: the agent continues if it missed anything. Extra charges may apply.",
+		"preciseFailed": "Couldn't confirm the precise mode change. Check the current mode and try again.",
+		"exitPrecise": "Turn off precise mode before starting plan, vibe or goal mode.",
+		"preciseConflict": "Exit plan or vibe mode, or end the current goal first. Paused goals also block precise mode.",
 		"prewalk": "Prewalk",
 		"retrying": "Retry {{attempt}}/{{max}}",
 		"vibe": "Vibe"

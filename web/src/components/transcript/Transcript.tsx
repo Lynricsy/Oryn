@@ -85,6 +85,7 @@ import {
 	flowGap,
 	GAP_FLOW,
 	GAP_PROC,
+	isGuidedGoalKickoff,
 	MemoMessageView,
 	summarizeTurn,
 	ToolCard,
@@ -990,16 +991,22 @@ export const Transcript = memo(function Transcript({
 		useTranscriptContext();
 	const pending = usePendingPrompts(threadId);
 	// 对应的 user 消息到了的不再画，避免同一句话出现两次
-	const pendingPrompts = useMemo(
-		() =>
-			pending.length === 0
-				? pending
-				: waitingPendingPrompts(
-						pending,
-						items.filter(claimsPendingPrompt).map((it) => it.seq),
-					),
-		[pending, items],
-	);
+	const pendingPrompts = useMemo(() => {
+		if (!pending.length) return pending;
+		// 访谈由 Core 合成的 developer 消息启动，不能拿之后的首个访谈回答抵掉它。
+		const guided = pending[0]?.startMode === "guided-goal";
+		if (
+			guided &&
+			!items.some(
+				(it) => it.kind === "message" && isGuidedGoalKickoff(it.message),
+			)
+		)
+			return pending;
+		return waitingPendingPrompts(
+			guided ? pending.slice(1) : pending,
+			items.filter(claimsPendingPrompt).map((it) => it.seq),
+		);
+	}, [pending, items]);
 	// 全部到了才一并丢掉暂存（逐条丢会让后面的气泡再认领一次前面的 user 行）
 	useEffect(() => {
 		if (pending.length > 0 && pendingPrompts.length === 0)

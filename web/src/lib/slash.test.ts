@@ -11,6 +11,7 @@ import {
 	resolveSlash,
 	type SlashContext,
 	startModePrompt,
+	TEXT_ONLY_START_MODES,
 	UNAVAILABLE_COMMANDS,
 } from "./slash";
 
@@ -92,6 +93,30 @@ describe("斜杠命令拦截映射", () => {
 			kind: "rpc",
 			frame: { type: "set_vibe_mode", enabled: false },
 		});
+	});
+
+	it("/precise 支持开关，已开启时只发任务，协调对话不能执行", () => {
+		const off = { ...ctx, preciseModeEnabled: false };
+		const on = { ...ctx, preciseModeEnabled: true };
+		expect(resolve("/precise", off)).toEqual({
+			kind: "rpc",
+			frame: { type: "set_precise_mode", enabled: true },
+		});
+		expect(resolve("/precise off", off)).toEqual({
+			kind: "rpc",
+			frame: { type: "set_precise_mode", enabled: false },
+		});
+		expect(resolve("/precise", on)).toEqual({
+			kind: "rpc",
+			frame: { type: "set_precise_mode", enabled: false },
+		});
+		expect(resolve("/precise 修登录", on)).toEqual({
+			kind: "mode_prompt",
+			frame: null,
+			prompt: "修登录",
+		});
+		expect(coordinatorAllows(resolve("/precise on", off))).toBe(false);
+		expect(coordinatorAllows(resolve("/precise 修登录", on))).toBe(false);
 	});
 
 	it("/tree 打开会话树", () => {
@@ -504,6 +529,25 @@ describe("输入框参数灰字", () => {
 });
 
 describe("新建线程开场模式", () => {
+	it("精确模式可带附件；引导目标只收文字，允许没有初始目标", () => {
+		expect(startModePrompt("/precise\n修登录")).toEqual({
+			mode: "precise",
+			prompt: "修登录",
+		});
+		expect(TEXT_ONLY_START_MODES.precise).toBeUndefined();
+		for (const arg of ["off", "ON", "false", "toggle", "1", "0"])
+			expect(startModePrompt(`/precise ${arg}`)).toBeNull();
+		expect(startModePrompt("/guided-goal")).toEqual({
+			mode: "guided-goal",
+			prompt: "",
+		});
+		expect(startModePrompt("/guided-goal set up CI")).toEqual({
+			mode: "guided-goal",
+			prompt: "set up CI",
+		});
+		expect(TEXT_ONLY_START_MODES["guided-goal"]).toBe(true);
+	});
+
 	it("/plan /vibe /goal 带任务时给出模式与去掉命令的任务", () => {
 		expect(startModePrompt("/plan 重构登录")).toEqual({
 			mode: "plan",

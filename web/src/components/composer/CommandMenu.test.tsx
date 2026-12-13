@@ -1,9 +1,10 @@
 /** 命令菜单：TUI 专属命令不列、参数提示、高亮项展开完整描述、参数阶段的用法。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
+import { mainState } from "../../mock/fixtures";
 import type { RpcAvailableSlashCommand } from "../../omp/types";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { Composer } from "./Composer";
@@ -21,6 +22,7 @@ vi.mock("../../realtime/socket", () => ({
 const A = "T-0193a1b2-0000-7000-8000-0000000000f2";
 
 const COMMANDS: RpcAvailableSlashCommand[] = [
+	{ name: "precise", source: "builtin", input: { hint: "[prompt]" } },
 	{ name: "hotkeys", source: "builtin", textModeExecutable: false },
 	{ name: "branch", source: "builtin", textModeExecutable: false },
 	{
@@ -86,6 +88,26 @@ describe("CommandMenu", () => {
 		expect(all).toContain("/branch");
 		expect(all).toContain("/git");
 		expect(all).toContain("/effort");
+	});
+
+	it("/precise 依据会话能力而非同名命令显示菜单和参数提示", () => {
+		const box = mount();
+		type(box, "/");
+		expect(labels()).not.toContain("/precise");
+		type(box, "/precise ");
+		expect(screen.queryByTestId("menu-usage")).toBeNull();
+		expect(screen.queryByTestId("composer-arg-hint")).toBeNull();
+		const state = { ...mainState(), preciseModeEnabled: false };
+		act(() =>
+			getThreadStore(A)
+				.getState()
+				.apply([{ type: "state", state }]),
+		);
+		expect(screen.getByTestId("menu-usage")).toHaveTextContent(
+			i18n.t("slash.desc.precise"),
+		);
+		type(box, "/prec");
+		expect(labels()).toEqual(["/precise"]);
 	});
 
 	it("命令名后显示参数提示：客户端命令用自带提示，omp 命令用 input.hint", () => {

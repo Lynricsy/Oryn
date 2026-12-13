@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type ConfigList, parseConfigList } from "../../lib/config-list";
 import type { Notice } from "../../state/thread-reducer";
+import { isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon, type IconName } from "../ui/icons";
@@ -116,10 +117,20 @@ export const MD_SIZE = "[&_.md]:text-sm! [&_.md]:leading-relaxed!";
 
 export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 	const { t } = useTranslation();
-	const label = t(`notice.${notice.kind}`);
+	// Core 的纠偏通知把次数放在英文前缀里；只识别明确的来源和格式，格式变化时仍显示原文。
+	const correction =
+		notice.kind === "notice" &&
+		isRecord(notice.detail) &&
+		notice.detail.source === "precise"
+			? /^Precise mode \((\d+\/\d+)\): /.exec(notice.text)
+			: null;
+	const label = correction
+		? t("notice.precise", { progress: correction[1] })
+		: t(`notice.${notice.kind}`);
 	const style = LEVEL_STYLE[notice.level];
-	const icon: IconName =
-		notice.kind === "command_output" && notice.level === "info"
+	const icon: IconName = correction
+		? "locate"
+		: notice.kind === "command_output" && notice.level === "info"
 			? "terminal"
 			: style.icon;
 	const url =
@@ -130,7 +141,10 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 			? String(notice.detail.url)
 			: null;
 	// 只去掉首尾空行：首行的缩进是对齐的一部分
-	const text = notice.text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+	const body = correction
+		? notice.text.slice(correction[0].length)
+		: notice.text;
+	const text = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 	const format = noticeBodyFormat(text);
 	// `/mcp list`、`/ssh list` 的固定格式行：渲染成表格
 	const list = notice.kind === "command_output" ? parseConfigList(text) : null;

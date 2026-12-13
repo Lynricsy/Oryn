@@ -1331,6 +1331,7 @@ export class MockServer {
 		for (const t of fixtureThreads)
 			this.states.set(t.id, {
 				...mainState(),
+				...(this.legacyThreads.has(t.id) ? {} : { preciseModeEnabled: false }),
 				todoPhases: t.id === MAIN_THREAD ? mainState().todoPhases : [],
 			});
 		const roleState = this.states.get(M96_IDS.roleThread);
@@ -4009,6 +4010,7 @@ export class MockServer {
 			...mainState(),
 			todoPhases: [],
 			planModeEnabled: b.startMode === "plan",
+			preciseModeEnabled: b.startMode === "precise",
 			// goal 开场：同 Core 受理 set_goal{objective}，目标即首条任务
 			goal:
 				b.startMode === "goal" && prompt
@@ -4060,7 +4062,7 @@ export class MockServer {
 					type: "loop_mode_update",
 					state: { enabled: true, state: "running", prompt: loop },
 				});
-			if (prompt) await this.runPrompt(id, prompt);
+			await this.startFirstTurn(id, b.startMode, prompt);
 		})();
 		return t;
 	}
@@ -4335,6 +4337,7 @@ export class MockServer {
 		this.entries.set(id, []);
 		this.states.set(id, {
 			...mainState(),
+			preciseModeEnabled: b.startMode === "precise",
 			todoPhases: [],
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
@@ -4345,9 +4348,16 @@ export class MockServer {
 		void (async () => {
 			await sleep(this.delay * 4);
 			this.upsertThread({ ...t, state: "idle" });
-			if (prompt) await this.runPrompt(id, prompt);
+			await this.startFirstTurn(id, b.startMode, prompt);
 		})();
 		return t;
+	}
+
+	private async startFirstTurn(id: string, mode: unknown, prompt: string) {
+		if (mode === "precise") this.appendRaw(id, "mode_change", { mode });
+		if (mode === "guided-goal")
+			await this.runPrompt(id, prompt, { guided: true });
+		else if (prompt) await this.runPrompt(id, prompt);
 	}
 
 	// ------------------------------------------------------------ WS
@@ -5774,7 +5784,69 @@ export class MockServer {
 							}
 						: { approved: frame.approved === true, dispatched: true },
 				);
+			case "get_precise_mode":
+			case "set_precise_mode": {
+				if (state.preciseModeEnabled === undefined)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						`Unknown command: ${type}`,
+					);
+				const enabled =
+					type === "get_precise_mode"
+						? state.preciseModeEnabled
+						: frame.enabled === true;
+				if (enabled !== state.preciseModeEnabled) {
+					if (
+						enabled &&
+						(state.planModeEnabled ||
+							state.goal?.enabled ||
+							state.goal?.goal.status === "paused")
+					)
+						return this.respond(
+							socket,
+							threadId,
+							id,
+							type,
+							undefined,
+							"Exit plan or goal mode first.",
+						);
+					this.states.set(threadId, { ...state, preciseModeEnabled: enabled });
+					this.appendRaw(threadId, "mode_change", {
+						mode: enabled ? "precise" : "none",
+					});
+					this.frame(threadId, { type: "config_update" });
+				}
+				return this.respond(socket, threadId, id, type, { enabled });
+			}
+			case "guided_goal":
+				if (state.preciseModeEnabled)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						"Exit precise mode first.",
+					);
+				this.respond(socket, threadId, id, type, { started: true });
+				await this.runPrompt(threadId, String(frame.initial ?? ""), {
+					guided: true,
+				});
+				return;
 			case "set_plan_mode":
+				if (frame.enabled && state.preciseModeEnabled)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						"Exit precise mode first.",
+					);
 				this.states.set(threadId, {
 					...state,
 					planModeEnabled: frame.enabled === true,
@@ -5981,7 +6053,11 @@ export class MockServer {
 	}
 
 	/** fakeomp 风格的一轮：流式帧 + 条目复制。 */
-	async runPrompt(threadId: string, text: string, opts?: { resume?: boolean }) {
+	async runPrompt(
+		threadId: string,
+		text: string,
+		opts?: { resume?: boolean; guided?: boolean },
+	) {
 		const d = this.delay;
 		const t = this.threads.get(threadId);
 		if (!t) return;
@@ -5991,7 +6067,20 @@ export class MockServer {
 		this.predictions.delete(threadId);
 		this.desktop.turn(t.orbId, true);
 		if (!opts?.resume) {
-			const userMsg = { role: "user", content: text, timestamp: Date.now() };
+			const userMsg = opts?.guided
+				? {
+						role: "developer",
+						synthetic: true,
+						attribution: "agent",
+						timestamp: Date.now(),
+						content: [
+							{
+								type: "text",
+								text: `\`/guided-goal\`: goal mode\n${text ? `<rough-goal>\n${text}\n</rough-goal>` : "No objective stated"}`,
+							},
+						],
+					}
+				: { role: "user", content: text, timestamp: Date.now() };
 			const uid = `m${this.idSeq++}`;
 			this.frame(threadId, {
 				type: "message_start",
@@ -6005,6 +6094,15 @@ export class MockServer {
 			});
 			await sleep(d);
 			this.commit(threadId, uid, this.appendEntry(threadId, userMsg));
+		}
+		if (opts?.guided) {
+			await this.runTextReply(
+				threadId,
+				text
+					? "怎样的结果才算达成这个目标？"
+					: "你希望这个线程帮你达成什么目标？",
+			);
+			return;
 		}
 		if (t.kind === "assistant") {
 			const notice = xdevMountNotice(Date.now());
@@ -6336,11 +6434,8 @@ export class MockServer {
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
 	}
 
-	/** 流式回一条只含一个 text 块的助手消息：说明 + 邮件写作块 + 收尾，然后结束这一轮。 */
+	/** 写作块示例。 */
 	private async runDraftReply(threadId: string) {
-		const d = this.delay;
-		const ts = Date.now();
-		const mid = `m${this.idSeq++}`;
 		const answer = [
 			"好的，我起草了一封邮件，可以直接在下面修改：",
 			"",
@@ -6359,6 +6454,13 @@ export class MockServer {
 			"",
 			"需要更正式或更简短的版本，告诉我即可。",
 		].join("\n");
+		await this.runTextReply(threadId, answer);
+	}
+
+	private async runTextReply(threadId: string, answer: string) {
+		const d = this.delay;
+		const ts = Date.now();
+		const mid = `m${this.idSeq++}`;
 		this.frame(threadId, {
 			type: "message_start",
 			messageId: mid,

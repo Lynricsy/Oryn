@@ -181,6 +181,10 @@ export const Composer = memo(function Composer({
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
 	const commands = useThread(threadId, (s) => s.commands);
+	const preciseSupported = useThread(
+		threadId,
+		(s) => typeof s.state?.preciseModeEnabled === "boolean",
+	);
 	const editorText = useThread(threadId, (s) => s.editorText);
 	const prediction = useThread(threadId, (s) => s.composerPrediction);
 	// 草稿与错误行存在组件外（按线程）：跨 compact 断点、切线程重新挂载时不丢
@@ -243,6 +247,7 @@ export const Composer = memo(function Composer({
 		text,
 		commands,
 		coordinator ? "coordinator" : "thread",
+		preciseSupported,
 	);
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];

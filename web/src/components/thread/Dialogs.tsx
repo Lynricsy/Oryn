@@ -1094,6 +1094,7 @@ function GoalDialog({
 	// 打开时 get_goal 照常重读（数据过期即重拉）；开着的时候目标也可能在对话框外变化（agent 完成、预算耗尽、
 	// 别的端暂停）：Core 的 goal_updated 帧进了线程 store 的 state.goal，另外每个 agent 回合结束时都重读一次
 	const goalSig = useThread(threadId, (s) => goalSignature(s.state?.goal));
+	const precise = useThread(threadId, (s) => s.state?.preciseModeEnabled);
 	const settled = useThread(threadId, (s) => !s.running);
 	const seen = useRef({ goalSig, settled });
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只由目标信号与回合结束触发
@@ -1334,10 +1335,10 @@ function GoalDialog({
 					<ReportSection
 						title={replacing ? t("goal.replaceTitle") : t("goal.newTitle")}
 					>
-						{/* 目标暂停时 Core 不接受新目标：只留一句说明，不摆一套禁用的表单 */}
-						{paused ? (
+						{/* 已有暂停目标或开启精确模式时，Core 不接受新目标。 */}
+						{paused || precise ? (
 							<Callout tone="neutral" role="status">
-								{t("goal.pausedBlocks")}
+								{precise ? t("mode.exitPrecise") : t("goal.pausedBlocks")}
 							</Callout>
 						) : (
 							<div className="flex flex-col gap-3">
