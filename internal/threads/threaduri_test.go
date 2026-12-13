@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 工作线程与协调对话都登记 thread://；runner 线程不登记（runner 上的 Core 不一定认这条命令）。
@@ -74,32 +73,4 @@ func TestHostURIRequest(t *testing.T) {
 	<-block
 	time.Sleep(50 * time.Millisecond)
 	assert.Empty(t, sent(a))
-}
-
-// 主人亲发的带正文命令里的 thread://<id> 记入 thread_mentions（自己与不存在的线程不记）；自动化投递里的不算。
-func TestRecordThreadMentions(t *testing.T) {
-	f := newFixture(t, Config{})
-	orb := f.orb("ready")
-	th := f.thread(orb, StateIdle)
-	a := fakeAgent(32)
-	attach(th, a, apigen.AgentStatusReady)
-	owner := f.thread(f.orb("ready"), StateIdle)
-	auto := f.thread(f.orb("ready"), StateIdle)
-	has := func(target string) bool {
-		t.Helper()
-		ok, err := f.st.Q.HasThreadMention(f.ctx, db.HasThreadMentionParams{ThreadID: th.id, TargetID: target})
-		require.NoError(t, err)
-		return ok
-	}
-
-	msg, _ := json.Marshal(map[string]string{"type": "prompt",
-		"message": "看看 thread://" + owner.id + " 和 thread://" + th.id + "，还有 thread://T-00000000-0000-7000-8000-000000000000"})
-	require.NoError(t, f.s.Command(f.ctx, th.id, msg, noReply))
-	assert.True(t, has(owner.id))
-	assert.False(t, has(th.id), "自己")
-	assert.False(t, has("T-00000000-0000-7000-8000-000000000000"), "不存在的线程")
-
-	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "agent 说看看 thread://" + auto.id}, nil)
-	require.NoError(t, err)
-	assert.False(t, has(auto.id), "自动化投递不算")
 }

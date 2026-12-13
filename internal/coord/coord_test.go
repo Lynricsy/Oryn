@@ -726,7 +726,7 @@ func raw(v any) json.RawMessage {
 	return b
 }
 
-// orb 内 agent 不在「一律放行」之内：只能以本 orb 的线程身份调用、只能联系父子线程、只能改自己线程的定时。
+// orb 内 agent 不在「一律放行」之内：只能以本 orb 的线程身份调用、只能联系 thread.pull 范围内的线程、只能改自己线程的定时。
 func TestOrbMethodsKinship(t *testing.T) {
 	e := newEnv(t, true)
 	alpha := e.project("alpha")
@@ -743,7 +743,7 @@ func TestOrbMethodsKinship(t *testing.T) {
 	assert.Equal(t, CodeForbidden, ctlCode(t, send(y, parent.ID, child.ID)), "调用方不属于发起 link 的 orb")
 	require.NoError(t, send(x, parent.ID, child.ID), "父 → 子")
 	require.NoError(t, send(y, child.ID, parent.ID), "子 → 父")
-	assert.Equal(t, CodeForbidden, ctlCode(t, send(x, parent.ID, stranger.ID)), "非亲属")
+	assert.Equal(t, CodeForbidden, ctlCode(t, send(x, parent.ID, stranger.ID)), "不同项目、不同 Space 的平级")
 	assert.Equal(t, CodeForbidden, ctlCode(t, send(x, parent.ID, sp.ThreadID)), "协调对话")
 	_, err := e.c.onThreadGet(e.ctx, x, raw(apigen.LinkCtlThreadGetParams{ThreadID: parent.ID, Target: child.ID}))
 	require.NoError(t, err)

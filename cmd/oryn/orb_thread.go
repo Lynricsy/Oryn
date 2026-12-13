@@ -93,7 +93,7 @@ func orbThreadNew(ctx context.Context, prompt, title, orbType string, linked *[]
 	return info, nil
 }
 
-// orbThreadSend 向亲属线程追加一条消息。
+// orbThreadSend 向可联系的线程（亲属、同项目 / 同 Space 与挂载的关联项目的线程）追加一条消息。
 func orbThreadSend(ctx context.Context, target, message string, steer bool) error {
 	caller, err := callerThread()
 	if err != nil {
@@ -109,7 +109,7 @@ func orbThreadSend(ctx context.Context, target, message string, steer bool) erro
 	return nil
 }
 
-// orbThreadGet 读取亲属线程的状态与最后一条回复。
+// orbThreadGet 读取可联系线程的状态与最后一条回复（范围同 orbThreadSend）。
 func orbThreadGet(ctx context.Context, target string) (apigen.LinkCtlThreadInfo, error) {
 	caller, err := callerThread()
 	if err != nil {

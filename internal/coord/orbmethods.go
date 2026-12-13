@@ -24,7 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// orb 内 agent 的限额（亲属规则之外的失控保护）。
+// orb 内 agent 的限额（联系范围之外的失控保护）。
 const (
 	maxOpenChildren   = 10
 	maxDepth          = 3
@@ -87,23 +87,6 @@ func (s *Service) caller(ctx context.Context, orbID, threadID string) (db.Thread
 	return t, nil
 }
 
-// relative 校验目标是调用方的父线程或子线程（且是工作线程）；否则 forbidden。
-func (s *Service) relative(ctx context.Context, caller db.Thread, targetID string) (db.Thread, error) {
-	t, err := s.st.Q.GetThread(ctx, targetID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return db.Thread{}, ctlErr(CodeForbidden, "thread not found or not related to the calling thread")
-	}
-	if err != nil {
-		return db.Thread{}, err
-	}
-	child := t.ParentThreadID != nil && *t.ParentThreadID == caller.ID
-	parent := caller.ParentThreadID != nil && *caller.ParentThreadID == t.ID
-	if t.Kind != threads.KindWork || (!child && !parent) {
-		return db.Thread{}, ctlErr(CodeForbidden, "only the thread's parent and the threads it started can be contacted")
-	}
-	return t, nil
-}
-
 // pullSource 取 thread.pull 的目标并按 pullRelation 校验。
 func (s *Service) pullSource(ctx context.Context, c db.Thread, targetID string) (db.Thread, error) {
 	t, err := s.st.Q.GetThread(ctx, targetID)
@@ -121,13 +104,32 @@ func (s *Service) pullSource(ctx context.Context, c db.Thread, targetID string) 
 
 var errPullDenied = ctlErr(CodeForbidden, "only threads of the same project or Space, of projects whose repositories this orb mounts, and this thread's parent and children, can be pulled from")
 
-// pullRelation 判定 c 能否取 t 的改动，能取时返回关系（依次取父线程、子线程、同一项目、同一 Space、关联中第一个成立的；
-// 关联 = c 的 orb 挂载了 t 的项目，单向生效）。平级（同项目 / 同 Space / 关联）互取有两条例外：全自动 orb 上的线程（入口
-// 可能由不可信输入驱动）只能与亲属互取 → forbidden；跑在 runner 上的线程一律不作目标（不把主人机器上的未提交内容搬进 orb）
-// → runner_unsupported。
+// pullRelation 判定 c 能否取 t 的改动，能取时返回关系：范围同 threadRelation，另外跑在 runner 上的线程一律不作目标（不把
+// 主人机器上的未提交内容搬进 orb）→ runner_unsupported。
 func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
-	if t.Kind != threads.KindWork || t.ID == c.ID {
+	rel, err := s.threadRelation(ctx, c, t)
+	if err != nil {
+		return "", err
+	}
+	if rel == "" {
 		return "", errPullDenied
+	}
+	runner, err := s.isRunnerThread(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	if runner {
+		return "", ctlErr(threads.CodeRunnerUnsupported, t.ID+" runs on a runner; its changes cannot be pulled into an orb")
+	}
+	return rel, nil
+}
+
+// threadRelation 是工作线程 c 与 t 的关系，thread.pull 与 thread.send / thread.get 共用（依次取父线程、子线程、同一项目、
+// 同一 Space、关联中第一个成立的；关联 = c 的 orb 挂载了 t 的项目，单向生效）；t 不是工作线程、是 c 自己或都不成立时为空。
+// 平级（同项目 / 同 Space / 关联）有一条例外：全自动 orb 上的线程（入口可能由不可信输入驱动）只与亲属互通 → forbidden。
+func (s *Service) threadRelation(ctx context.Context, c, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
+	if t.Kind != threads.KindWork || t.ID == c.ID {
+		return "", nil
 	}
 	var rel apigen.LinkCtlThreadListItemRelation
 	switch {
@@ -145,7 +147,7 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 			return "", err
 		}
 		if !linked {
-			return "", errPullDenied
+			return "", nil
 		}
 		rel = apigen.ThreadRelationLinked
 	}
@@ -156,16 +158,9 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 				return "", err
 			}
 			if auto {
-				return "", ctlErr(CodeForbidden, "threads started by automation can only pull from, and be pulled by, their parent and children")
+				return "", ctlErr(CodeForbidden, "threads started by automation can only reach, and be reached by, their parent and children")
 			}
 		}
-	}
-	runner, err := s.isRunnerThread(ctx, t)
-	if err != nil {
-		return "", err
-	}
-	if runner {
-		return "", ctlErr(threads.CodeRunnerUnsupported, t.ID+" runs on a runner; its changes cannot be pulled into an orb")
 	}
 	return rel, nil
 }

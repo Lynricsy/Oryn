@@ -12,7 +12,7 @@ import (
 )
 
 // M9：orb 内 `oryn thread …` / `oryn schedule …` 经 orbd.sock 转成 ctl 请求（v1 4.1）。
-// 参数与结果的 JSON 与 ctl 模型相同，orbd 只做转发；亲属规则、限额与审计都在控制面。
+// 参数与结果的 JSON 与 ctl 模型相同，orbd 只做转发；联系范围、限额与审计都在控制面。
 
 const (
 	// threadWaitDefault / threadWaitMax 是 thread.wait 的缺省与最大等待时长。

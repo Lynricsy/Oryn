@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -89,7 +90,7 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 func uriSendHint(caller db.Thread, id string) string {
 	page := "Older messages: thread://" + id + "?beforeSeq=<seq>; more at once: ?tail=<n> (max " + strconv.Itoa(maxReadTail) + ")."
 	if caller.Kind == threads.KindWork {
-		return "Thread " + id + ". To message it: `oryn thread send " + id + " \"<message>\"` (allowed when the owner mentioned it in this thread, or it is this thread's parent or child). " + page
+		return "Thread " + id + ". To message it: `oryn thread send " + id + " \"<message>\"`. " + page
 	}
 	return "Thread " + id + ". To message it: send_message with threadId " + id + ". " + page
 }
@@ -224,34 +225,38 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
 }
 
-// contactTarget 是 orb 内 thread.send / thread.get 的目标校验：父线程、直接子线程，或主人在调用方线程里提及过、且在读取
-// 范围内（pullRelation）的线程。
+// contactTarget 是 orb 内 thread.send / thread.get（`oryn thread send / show / wait`）的目标校验，范围同 threadRelation：
+// 父线程、子线程、同项目、同 Space 与本 orb 挂载了其仓库的项目的工作线程（全自动 orb 上的线程只与亲属互通）。跑在 runner
+// 上的线程只有亲属能联系：平级不向主人机器上的 agent 下指令。
 func (s *Service) contactTarget(ctx context.Context, caller db.Thread, targetID string) (db.Thread, error) {
-	t, rerr := s.relative(ctx, caller, targetID)
-	if rerr == nil {
-		return t, nil
-	}
-	mentioned, err := s.st.Q.HasThreadMention(ctx, db.HasThreadMentionParams{ThreadID: caller.ID, TargetID: targetID})
-	if err != nil {
-		return db.Thread{}, err
-	}
-	if !mentioned {
-		return db.Thread{}, errContactDenied
-	}
-	t, err = s.st.Q.GetThread(ctx, targetID)
+	t, err := s.st.Q.GetThread(ctx, targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Thread{}, errContactDenied
 	}
 	if err != nil {
 		return db.Thread{}, err
 	}
-	if _, err := s.pullRelation(ctx, caller, t); err != nil {
+	rel, err := s.threadRelation(ctx, caller, t)
+	if err != nil {
 		return db.Thread{}, err
+	}
+	switch rel {
+	case "":
+		return db.Thread{}, errContactDenied
+	case apigen.ThreadRelationParent, apigen.ThreadRelationChild:
+		return t, nil
+	}
+	runner, err := s.isRunnerThread(ctx, t)
+	if err != nil {
+		return db.Thread{}, err
+	}
+	if runner {
+		return db.Thread{}, ctlErr(threads.CodeRunnerUnsupported, t.ID+" runs on a runner; only its parent and children can contact it")
 	}
 	return t, nil
 }
 
-var errContactDenied = ctlErr(CodeForbidden, "only the thread's parent, the threads it started, and threads the owner mentioned in this thread can be contacted")
+var errContactDenied = ctlErr(CodeForbidden, "only threads of the same project or Space, of projects whose repositories this orb mounts, and this thread's parent and children, can be contacted")
 
 // uriInt 读一个可选的非负整数查询参数（缺省 0）。
 func uriInt(q url.Values, key string) (int64, error) {

@@ -24504,7 +24504,7 @@ components:
           type: string
           description: |
             `unknown_method`、`invalid_params`、`not_found`、`failed`、`timeout`、`cursor_mismatch` 等；`busy` = 对端同时在途的请求已达上限（每个 ctl 端点 32 个），本请求未执行，可稍后重试。
-            M9 orb 内方法另有：`forbidden`（非亲属线程、不属于本 orb 的调用方）、`rate_limited`、`invalid_schedule`、`thread_archived`、`schedule_name_taken`。
+            M9 orb 内方法另有：`forbidden`（不在联系 / 取改动范围内的线程、不属于本 orb 的调用方）、`rate_limited`、`invalid_schedule`、`thread_archived`、`schedule_name_taken`。
             M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
             以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
             `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
@@ -25938,7 +25938,8 @@ components:
       type: object
       description: |
         orbd→orynd 请求（M9）：以自动化身份向 `target` 追加一条消息（正文前加来源头行）；结果 `LinkCtlOkResult`。
-        `target` 须是调用方的父线程或直接子线程且 `kind = work`，否则 `forbidden`。
+        `target` 须在 `thread.pull` 的范围内（父线程、直接子线程、同项目、同 Space 与本 orb 挂载了其仓库的项目的工作线程；
+        全自动 orb 上的线程只与亲属互通），否则 `forbidden`；跑在 runner 上的线程只有亲属能联系，平级 → `runner_unsupported`。
       required: [threadId, target, message]
       properties:
         threadId:
@@ -25952,7 +25953,7 @@ components:
           description: 为真且目标正在工作时作为 steer 送达；否则排在当前回合之后
     LinkCtlThreadGetParams:
       type: object
-      description: orbd→orynd 请求（M9）：读取亲属线程的状态；结果 `LinkCtlThreadInfo`；亲属规则同 `thread.send`
+      description: orbd→orynd 请求（M9）：读取可联系线程的状态；结果 `LinkCtlThreadInfo`；范围同 `thread.send`
       required: [threadId, target]
       properties:
         threadId:
