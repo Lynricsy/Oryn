@@ -38,6 +38,7 @@ import {
 	EmptyState,
 	Spinner,
 } from "../components/ui/primitives";
+import { useIntentKey } from "../lib/intent";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { usePageChromeLeft } from "../state/ui";
@@ -124,6 +125,7 @@ function RoomBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
+	const intentKey = useIntentKey();
 	const nameOf = useBotNames();
 	const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
 	const archived = room.archivedAt !== undefined;
@@ -175,6 +177,7 @@ function RoomBody({
 					</div>
 				) : (
 					<RoomTimeline
+						intentKey={intentKey}
 						room={room}
 						messages={msgs.messages}
 						hasOlder={msgs.hasOlder}
@@ -191,6 +194,7 @@ function RoomBody({
 			</div>
 			<div className="absolute inset-x-0 top-0 z-30">
 				<RoomHeader
+					intentKey={intentKey}
 					room={room}
 					layout={layout}
 					compact={compact}

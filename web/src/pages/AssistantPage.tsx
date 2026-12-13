@@ -16,9 +16,11 @@
  * M49 事项：主线页（含窄屏「现场」标签）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
 import {
+	Activity,
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -59,6 +61,7 @@ import {
 	useAssistantMain,
 } from "../lib/assistant-conversations";
 import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
+import { intentGeneration, useIntentKey } from "../lib/intent";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
@@ -249,6 +252,10 @@ function AssistantHeader({
 	const [error, setError] = useState<unknown>(null);
 	// 记下是在哪个对话里打开的：从面板里跳到别的对话后自动收起
 	const [libraryFor, setLibraryFor] = useState<string | null>(null);
+	const intentKey = useIntentKey();
+	useLayoutEffect(() => {
+		if (intentKey) setLibraryFor(null);
+	}, [intentKey]);
 	// 主线标题是 Bot 的名字；其它对话的 omp 标题卡拆成 图标 + 标题 + 代码徽标（同线程页头）
 	const card = !main && current ? parseTitleCard(current.title) : undefined;
 	const title = main
@@ -272,10 +279,10 @@ function AssistantHeader({
 		disabled: !available,
 		onSelect: () => {
 			setError(null);
-			createAssistantConversation({ botId }).then(
-				(th) => navigate(`/assistant/${th.id}`),
-				setError,
-			);
+			const generation = intentGeneration();
+			createAssistantConversation({ botId }).then((th) => {
+				if (generation === intentGeneration()) navigate(`/assistant/${th.id}`);
+			}, setError);
 		},
 	};
 	// 主线不能归档，也不进助手记忆的近况：菜单只留「新对话」
@@ -484,9 +491,14 @@ function MainlineLayout({
 	// 现场列首次展开后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没展开过就不挂（省掉它的查询）
 	const [sideMounted, setSideMounted] = useState(sideOpen);
 	if (sideOpen && !sideMounted) setSideMounted(true);
-	const [tab, setTab] = useState<MainTab>("chat");
+	// null 也是聊天，但尚未打开过窄屏现场，不挂它的查询。首次打开后保留备忘草稿。
+	const [tab, setTab] = useState<MainTab | null>(null);
+	const intentKey = useIntentKey();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Bot 时回到聊天标签
-	useEffect(() => setTab("chat"), [botId]);
+	useLayoutEffect(() => setTab(null), [botId]);
+	useLayoutEffect(() => {
+		if (intentKey) setTab((current) => (current === null ? null : "chat"));
+	}, [intentKey]);
 	const waiting = useAttention(botId).data?.waiting.length ?? 0;
 	// 换 Bot 时备忘草稿、对话框等局部状态随之丢掉
 	const side = (column: boolean) => (
@@ -541,8 +553,10 @@ function MainlineLayout({
 				)}
 			</div>
 		);
-	const tabs = <MainTabs tab={tab} onTab={setTab} waiting={waiting} />;
-	const away = tab !== "chat";
+	const tabs = (
+		<MainTabs tab={tab ?? "chat"} onTab={setTab} waiting={waiting} />
+	);
+	const away = tab === "side";
 	return (
 		<div
 			data-testid="assistant-page"
@@ -557,28 +571,30 @@ function MainlineLayout({
 				{screen({ subheader: tabs, hidden: away })}
 				{firstRun("top-24")}
 			</div>
-			{away && (
-				<Sheet inset={false} className="flex h-full min-w-0 flex-1 flex-col">
-					<div className="relative z-10 shrink-0">
-						{header({
-							sidebarToggle: true,
-							veil: HEADER_VEIL + TAB_ROW,
-							chromeLeft,
-							chromeRight: true,
-						})}
-						<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
-							{tabs}
+			{tab !== null && (
+				<Activity mode={away ? "visible" : "hidden"}>
+					<Sheet inset={false} className="flex h-full min-w-0 flex-1 flex-col">
+						<div className="relative z-10 shrink-0">
+							{header({
+								sidebarToggle: true,
+								veil: HEADER_VEIL + TAB_ROW,
+								chromeLeft,
+								chromeRight: true,
+							})}
+							<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
+								{tabs}
+							</div>
 						</div>
-					</div>
-					<div
-						data-testid="bot-side"
-						className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-2 pb-safe sm:px-3"
-					>
-						<div className="mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6">
-							{side(false)}
+						<div
+							data-testid="bot-side"
+							className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-2 pb-safe sm:px-3"
+						>
+							<div className="mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6">
+								{side(false)}
+							</div>
 						</div>
-					</div>
-				</Sheet>
+					</Sheet>
+				</Activity>
 			)}
 		</div>
 	);

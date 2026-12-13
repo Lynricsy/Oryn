@@ -79,6 +79,11 @@ const RETRY_LIMIT_MS = 10_000;
 /** 正在等待的定位（同一时间只等一个：新的请求取代旧的，旧的以 false 结束） */
 let cancelPending: (() => void) | undefined;
 
+/** 新的显式导航已取代之前的搜索定位；旧页稍后到达也不能再把视口拉回去。 */
+export function cancelPendingReveal(): void {
+	cancelPending?.();
+}
+
 /**
  * 跳到线程后再定位（命令面板的对话内容命中、分享前密钥扫描命中的「定位」）：转录挂载、条目经 WS 到齐之前，
  * 翻页后立刻排队重试；未挂载、找不到或翻页失败时每 120ms 重试一次，直到找到或超过时限。
@@ -90,7 +95,7 @@ export function revealWhenReady(
 	target: RevealTarget,
 	limitMs = RETRY_LIMIT_MS,
 ): Promise<boolean> {
-	cancelPending?.();
+	cancelPendingReveal();
 	let deadline = Date.now() + limitMs;
 	let store = peekThreadStore(threadId);
 	let windowStart = store?.getState().windowStart;

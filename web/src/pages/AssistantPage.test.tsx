@@ -30,6 +30,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../api/client";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
+import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS, M44_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import {
@@ -88,6 +89,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 let server: MockServer;
 
 let go: NavigateFunction = () => undefined;
+let notify: (url: string) => void;
 /** 非空时，下一个 PATCH 先等它放行（手动 resolve）。 */
 let holdPatch: Promise<void> | null = null;
 /** 经过桩的请求（`METHOD /path`），断言发出的写请求用。 */
@@ -95,6 +97,7 @@ let requests: string[] = [];
 
 function Where() {
 	go = useNavigate();
+	notify = useIntentNavigation();
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
@@ -135,6 +138,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	cleanup();
 	vi.unstubAllGlobals();
 	localStorage.removeItem("oryn.mock.coordinator");
 	indexStore.getState().setAll([], 0);
@@ -271,6 +275,24 @@ describe("AssistantPage", () => {
 				screen.getByRole("menuitemradio", { name: "不进助手记忆" }),
 			).toHaveAttribute("aria-checked", "false"),
 		);
+	});
+
+	it("新建对话的响应晚于另一条通知：新对话仍创建，不抢走通知打开的页面", async () => {
+		const path = `/assistant/${M9_IDS.assistant}`;
+		mount(path);
+		await screen.findByTestId("screen");
+		fireEvent.click(screen.getByRole("button", { name: "对话操作" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "新对话" }));
+		// 在 POST 返回前，通知又指向当前对话（不能仅凭 pathname 判断是否已切走）。
+		act(() => notify(path));
+		await waitFor(() =>
+			expect(
+				Object.keys(indexStore.getState().threads).some((id) =>
+					id.startsWith("T-mock-coord-"),
+				),
+			).toBe(true),
+		);
+		expect(screen.getByTestId("where").textContent).toBe(path);
 	});
 
 	it("页头归档未完成时已切到别的对话：完成后留在新选的对话上", async () => {
@@ -592,6 +614,27 @@ describe("AssistantPage：主线的窄屏标签（M48）", () => {
 	});
 	afterEach(() => {
 		window.innerWidth = width;
+	});
+
+	it("同一 Bot 通知从现场回到聊天，聊天和未保存的备忘都保留", async () => {
+		const path = "/assistant/b/bot_primary";
+		mount(path);
+		const chat = await screen.findByTestId("screen");
+		const sideTab = within(chat).getByRole("tab", { name: /现场/ });
+		fireEvent.click(sideTab);
+		const notes = await screen.findByTestId("bot-side-notes");
+		await within(notes).findByTestId("bot-side-notes-preview");
+		fireEvent.click(within(notes).getByRole("button", { name: "备忘" }));
+		localStorage.removeItem("oryn.botSide.notesOpen");
+		fireEvent.change(within(notes).getByRole("textbox"), {
+			target: { value: "还未保存" },
+		});
+		act(() => notify(path));
+		expect(screen.getByTestId("assistant-chat")).not.toHaveAttribute("inert");
+		expect(screen.getByTestId("screen")).toBe(chat);
+		fireEvent.click(sideTab);
+		const reopened = screen.getByTestId("bot-side-notes");
+		expect(within(reopened).getByRole("textbox")).toHaveValue("还未保存");
 	});
 
 	it("「聊天 | 现场」：切到现场时聊天保持挂载但 inert；「现场」带等你的点；换 Bot 回到聊天", async () => {
