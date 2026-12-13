@@ -1,6 +1,6 @@
 /**
  * 设置 → 身份与头像（M9.6 / M13 / M41）：各卡的保存语义（整体替换、各字段互相带上）、全局助手不跟随 Agent 身份与底栏预览、
- * 主 Bot 的头衔与 persona（字数、超限禁止保存、413 错误）、角色头像链接卡、新对话默认对象、上传入口都先经裁剪对话框。
+ * 主 Bot 的头衔、工作内容与 persona（字数、超限禁止保存、413 错误）、角色头像链接卡、新对话默认对象、上传入口都先经裁剪对话框。
  * fetch 换成按路径记账的桩，图片解码与编码换成桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -350,8 +350,13 @@ describe("全局助手", () => {
 		await waitFor(() => expect(title).toHaveValue("私人助理"));
 	});
 
-	it("改名字或换头像：头衔与 persona 原样带回，不被整体替换清空", async () => {
-		assistant = { name: "小助", title: "私人助理", persona: "说话简洁" };
+	it("改名字或换头像：头衔、工作内容与 persona 原样带回，不被整体替换清空", async () => {
+		assistant = {
+			name: "小助",
+			title: "私人助理",
+			duties: "整理日程",
+			persona: "说话简洁",
+		};
 		mount();
 		const scope = card("assistant");
 		const name = within(scope).getByLabelText("名字");
@@ -362,10 +367,16 @@ describe("全局助手", () => {
 		pickAvatarGlyph(scope, "🐱");
 		await waitFor(() => expect(puts()).toHaveLength(2));
 		expect(puts().map((w) => w.body)).toEqual([
-			{ name: "阿布", title: "私人助理", persona: "说话简洁" },
 			{
 				name: "阿布",
 				title: "私人助理",
+				duties: "整理日程",
+				persona: "说话简洁",
+			},
+			{
+				name: "阿布",
+				title: "私人助理",
+				duties: "整理日程",
 				persona: "说话简洁",
 				avatarIcon: "🐱",
 			},
@@ -378,7 +389,7 @@ describe("全局助手", () => {
 		const scope = card("assistant");
 		const persona = within(scope).getByLabelText("Persona");
 		await waitFor(() => expect(persona).toBeEnabled());
-		const save = within(scope).getByRole("button", { name: "保存" });
+		const save = within(scope).getByRole("button", { name: "保存Persona" });
 		expect(save).toBeDisabled();
 		fireEvent.change(persona, { target: { value: "  先给结论\n再展开  " } });
 		expect(
@@ -411,11 +422,12 @@ describe("全局助手", () => {
 		expect(
 			within(scope).getByTestId("assistant-persona-count"),
 		).toHaveTextContent("30001 / 30000");
-		expect(within(scope).getByRole("button", { name: "保存" })).toBeDisabled();
+		const save = within(scope).getByRole("button", { name: "保存Persona" });
+		expect(save).toBeDisabled();
 		// 删回上限以内即可保存
 		fireEvent.change(persona, { target: { value: "字".repeat(30000) } });
 		expect(within(scope).queryByRole("alert")).toBeNull();
-		expect(within(scope).getByRole("button", { name: "保存" })).toBeEnabled();
+		expect(save).toBeEnabled();
 		expect(puts()).toEqual([]);
 	});
 
@@ -425,7 +437,7 @@ describe("全局助手", () => {
 		const persona = within(scope).getByLabelText("Persona");
 		await waitFor(() => expect(persona).toBeEnabled());
 		fireEvent.change(persona, { target: { value: "触发 413" } });
-		fireEvent.click(within(scope).getByRole("button", { name: "保存" }));
+		fireEvent.click(within(scope).getByRole("button", { name: "保存Persona" }));
 		expect(await within(scope).findByRole("alert")).toHaveTextContent(
 			"persona 太长",
 		);

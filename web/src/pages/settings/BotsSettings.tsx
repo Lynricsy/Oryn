@@ -1,7 +1,7 @@
 /**
  * 设置 → Bots（M44，「助手与 Agent」组）：主 Bot（即全局助手）与专职 Bot。
  * - 列表（`/settings/bots`）：未归档的 Bot（主 Bot 在前、标「主」），名字、头衔，行尾是详情与归档；已归档的折叠在下面，展开可取消归档。
- *   「新建 Bot」打开对话框（名字必填，头衔、persona、头像可选），建好后直接进它的主线（M49，那里是第一次对话的空状态）；
+ *   「新建 Bot」打开对话框（名字必填，头衔、工作内容、persona、头像可选），建好后直接进它的主线（M49，那里是第一次对话的空状态）；
  *   未归档的专职 Bot 超过 20 个时服务端照样新建，响应里的 `warning` 用轻提示显示。
  *   归档前先确认，说明后果（主线归档、定时暂停；取消归档恢复）；主 Bot 不能归档。
  * - 详情（`/settings/bots/<id>`）：身份（`BotIdentityCard`，`PUT bots/{id}/identity`）、技能（`BotSkillsCard`）、
@@ -68,6 +68,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { runeCount } from "../../lib/artifacts/editable";
 import {
 	botComputerPath,
 	botPath,
@@ -179,22 +180,33 @@ function BotRow({
 	);
 }
 
-/** 新建专职 Bot：名字必填；头衔、persona、头像可选。成功后关闭并进它的主线；响应带 `warning` 时用轻提示显示。 */
+/** 新建专职 Bot：名字必填；头衔、工作内容、persona、头像可选。成功后关闭并进它的主线；响应带 `warning` 时用轻提示显示。 */
 function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const create = useCreateBot();
 	const [name, setName] = useState("");
 	const [title, setTitle] = useState("");
+	const [duties, setDuties] = useState("");
 	const [persona, setPersona] = useState("");
 	const [avatar, setAvatar] = useState<Schemas["AvatarIdentity"]>({});
-	const tooLong = [...persona].length > PERSONA_LIMIT;
-	const ready = name.trim() !== "" && !tooLong && !create.isPending;
+	const dutiesTooLong =
+		duties.length > PERSONA_LIMIT && runeCount(duties) > PERSONA_LIMIT;
+	const personaTooLong =
+		persona.length > PERSONA_LIMIT && runeCount(persona) > PERSONA_LIMIT;
+	const ready =
+		name.trim() !== "" &&
+		!dutiesTooLong &&
+		!personaTooLong &&
+		!create.isPending;
 	const submit = () => {
 		if (!ready) return;
 		const body: Schemas["BotCreate"] = { name: name.trim() };
-		if (title.trim()) body.title = title.trim();
-		if (persona.trim()) body.persona = persona.trim();
+		const text = { title, duties, persona };
+		for (const key of ["title", "duties", "persona"] as const) {
+			const value = text[key].trim();
+			if (value) body[key] = value;
+		}
 		if (avatar.avatarImage) body.avatarImage = avatar.avatarImage;
 		else if (avatar.avatarIcon) body.avatarIcon = avatar.avatarIcon;
 		create.mutate(body, {
@@ -273,13 +285,42 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 						/>
 					)}
 				</FormField>
-				<FormField label={t("identity.persona")} optional={t("bots.optional")}>
+				<FormField
+					label={t("identity.duties")}
+					optional={t("bots.optional")}
+					aside={
+						dutiesTooLong
+							? t("identity.personaTooLong", { limit: PERSONA_LIMIT })
+							: undefined
+					}
+				>
 					{(p) => (
 						<TextArea
 							{...p}
 							mono={false}
 							rows={5}
-							aria-invalid={tooLong || undefined}
+							aria-invalid={dutiesTooLong || undefined}
+							placeholder={t("bots.dutiesPlaceholder")}
+							value={duties}
+							onChange={(e) => setDuties(e.target.value)}
+						/>
+					)}
+				</FormField>
+				<FormField
+					label={t("identity.persona")}
+					optional={t("bots.optional")}
+					aside={
+						personaTooLong
+							? t("identity.personaTooLong", { limit: PERSONA_LIMIT })
+							: undefined
+					}
+				>
+					{(p) => (
+						<TextArea
+							{...p}
+							mono={false}
+							rows={5}
+							aria-invalid={personaTooLong || undefined}
 							placeholder={t("bots.personaPlaceholder")}
 							value={persona}
 							onChange={(e) => setPersona(e.target.value)}
