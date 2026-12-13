@@ -190,12 +190,22 @@ describe("service worker", () => {
 	});
 
 	const click = { notification: { close: vi.fn(), data: { url: "/t/x" } } };
+	const nextClick = {
+		notification: { close: vi.fn(), data: { url: "/t/y" } },
+	};
 
 	it("点击通知：没有窗口时打开新窗口", async () => {
 		const { self, dispatch } = loadWorker();
 		const notification = { close: vi.fn(), data: { url: "/t/x" } };
 		await dispatch("notificationclick", { notification });
 		expect(notification.close).toHaveBeenCalled();
+		expect(self.clients.openWindow).toHaveBeenCalledWith("/t/x");
+	});
+
+	it("点击通知：无法枚举窗口也打开原目标", async () => {
+		const { self, dispatch } = loadWorker();
+		self.clients.matchAll.mockRejectedValueOnce(new TypeError("unavailable"));
+		await dispatch("notificationclick", click);
 		expect(self.clients.openWindow).toHaveBeenCalledWith("/t/x");
 	});
 
@@ -224,6 +234,75 @@ describe("service worker", () => {
 		expect(a.got).not.toContain("oryn.navigate");
 	});
 
+	it("点击通知：聚焦应用确认就跳转，不等低优先级分享页超时", async () => {
+		const app = appWin(true);
+		const { dispatch } = loadWorker({ windows: [shareWin(false), app] });
+		vi.useFakeTimers();
+		try {
+			// 冻结探询的超时计时器，只有不依赖分享页的交付才能完成。
+			await dispatch("notificationclick", click);
+			expect(app.focus).toHaveBeenCalled();
+		} finally {
+			vi.runOnlyPendingTimers();
+			vi.useRealTimers();
+		}
+	});
+
+	it("点击通知：前一次探询晚回不能把窗口跳回旧线程", async () => {
+		const app = appWin(true);
+		const { self, dispatch } = loadWorker({ windows: [app] });
+		const firstProbe = new Promise<MessagePort>((resolve) => {
+			app.postMessage.mockImplementationOnce((_, [port]) => resolve(port));
+		});
+		const first = dispatch("notificationclick", click);
+		const port = await firstProbe;
+		await dispatch("notificationclick", nextClick);
+		port.postMessage({ app: true, toasts: true });
+		await first;
+		expect(app.postMessage).toHaveBeenLastCalledWith(
+			{ type: "oryn.navigate", url: "/t/y" },
+			expect.any(Array),
+		);
+		expect(app.focus).toHaveBeenCalledTimes(1);
+		expect(self.clients.openWindow).not.toHaveBeenCalled();
+	});
+
+	it("点击通知：前一次跳转未获确认，超时后也不能打开旧线程", async () => {
+		const app = appWin(true);
+		const { self, dispatch } = loadWorker({ windows: [app] });
+		const firstNavigate = new Promise<void>((resolve) => {
+			app.postMessage
+				.mockImplementationOnce((_, [port]) => port.postMessage({ app: true }))
+				.mockImplementationOnce(() => resolve());
+		});
+		const first = dispatch("notificationclick", click);
+		await firstNavigate;
+		await dispatch("notificationclick", nextClick);
+		await first;
+		expect(app.focus).toHaveBeenCalledTimes(1);
+		expect(self.clients.openWindow).not.toHaveBeenCalled();
+	});
+
+	it("点击通知：确认跳转后窗口已关闭，聚焦失败则新开原目标", async () => {
+		const app = appWin(true);
+		app.focus.mockRejectedValueOnce(new TypeError("closed"));
+		const { self, dispatch } = loadWorker({ windows: [app] });
+		await dispatch("notificationclick", click);
+		expect(self.clients.openWindow).toHaveBeenCalledWith("/t/x");
+	});
+
+	it("点击通知：旧窗口聚焦失败晚于下一次点击，不再补开旧目标", async () => {
+		const app = appWin(true);
+		const { self, dispatch } = loadWorker({ windows: [app] });
+		app.focus.mockImplementationOnce(async () => {
+			await dispatch("notificationclick", nextClick);
+			throw new TypeError("closed");
+		});
+		await dispatch("notificationclick", click);
+		expect(app.focus).toHaveBeenCalledTimes(2);
+		expect(self.clients.openWindow).not.toHaveBeenCalled();
+	});
+
 	it("点击通知：只有分享页 / 登录页时新开窗口，不把分享页当成跳转成功", async () => {
 		const share = shareWin(true);
 		const { self, dispatch } = loadWorker({ windows: [share] });
@@ -245,6 +324,7 @@ describe("service worker", () => {
 		["\\\\evil.example/x", "/"],
 		["https://evil.example/t/x", "/"],
 		["//evil.example/t/x", "/"],
+		["https://oryn.test//evil.example/t/x", "/"],
 		["javascript:alert(1)", "/"],
 		[42, "/"],
 		["https://oryn.test/t/y?a=1#b", "/t/y?a=1#b"],

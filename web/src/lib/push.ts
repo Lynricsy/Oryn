@@ -90,8 +90,9 @@ export function registerServiceWorker(r: WorkerReceiver): () => void {
 		// 注册失败（如非安全上下文）只影响后台推送，不影响站内通知
 	});
 	return () => {
+		if (receiver !== r) return;
+		receiver = null;
 		navigator.serviceWorker.removeEventListener("message", onWorkerMessage);
-		if (receiver === r) receiver = null;
 	};
 }
 
