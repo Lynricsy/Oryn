@@ -146,8 +146,14 @@ mod native {
         }
 
         /// 清掉已投递的系统通知：`path` 为线程路径时只清该线程（按各平台的 tagFor 归组键），缺省清本应用全部。
-        pub fn clear_notifications(&self, args: &ClearNotificationsArgs) -> Result<()> {
-            self.call("clearNotifications", args)
+        /// iOS 要等 `getDeliveredNotifications` 回调才应答，同步调用会一直占着异步运行时的工作线程
+        /// （每次打开线程都调，系统通知服务慢时能把运行时占满，竖栏等异步命令随之卡住），所以异步等待。
+        pub async fn clear_notifications(&self, args: &ClearNotificationsArgs) -> Result<()> {
+            ensure_activity()?;
+            self.0
+                .run_mobile_plugin_async::<IgnoredAny>("clearNotifications", args)
+                .await?;
+            Ok(())
         }
 
         pub fn open_notification_settings(&self) -> Result<()> {
