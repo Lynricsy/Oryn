@@ -6840,12 +6840,15 @@
 			"closeWindow": "关闭「{{title}}」",
 			"newWindow": "新建窗口",
 			"takeConfirm": "接管桌面后再打开？",
-			"takeConfirmBody": "Agent 正在操作桌面。接管后它的浏览器操作会暂停，直到你交还。"
+			"takeConfirmBody": "Agent 正在工作，桌面暂时只能观看。接管后它的浏览器操作会暂停，直到你交还。"
 		},
 		"control": {
 			"agentTitle": "Agent 正在操作桌面",
 			"agentHint": "现在只能观看。接管后 agent 的浏览器操作会暂停，直到你交还。",
 			"agentPill": "Agent 正在操作",
+			"workingTitle": "Agent 工作中",
+			"workingHint": "它随时可能操作桌面，现在只能观看。接管后 agent 的浏览器操作会暂停，直到你交还。",
+			"workingPill": "Agent 工作中",
 			"take": "接管",
 			"userTitle": "你在操作桌面",
 			"userHint": "Agent 的浏览器操作已暂停，完成后点「交还」。10 分钟没有操作或关闭面板 1 分钟后会自动交还。",

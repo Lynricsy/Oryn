@@ -6821,7 +6821,7 @@
 		"apps": "Apps",
 		"live": {
 			"title": "Agent is using the computer",
-			"hint": "Tap to watch live; take over anytime",
+			"hint": "Open to watch live; take over anytime",
 			"open": "Open the desktop to watch live"
 		},
 		"fullscreen": "Full screen",
@@ -6840,12 +6840,15 @@
 			"closeWindow": "Close “{{title}}”",
 			"newWindow": "New window",
 			"takeConfirm": "Take over the desktop to continue?",
-			"takeConfirmBody": "The agent is using the desktop. Taking over pauses its browser actions until you hand control back."
+			"takeConfirmBody": "The agent is working, so the desktop is view-only for now. Taking over pauses its browser actions until you hand control back."
 		},
 		"control": {
 			"agentTitle": "The agent is using the desktop",
 			"agentHint": "You can only watch for now. Taking over pauses the agent's browser actions until you hand control back.",
 			"agentPill": "Agent in control",
+			"workingTitle": "The agent is working",
+			"workingHint": "It may use the desktop at any moment, so you can only watch for now. Taking over pauses the agent's browser actions until you hand control back.",
+			"workingPill": "Agent working",
 			"take": "Take over",
 			"userTitle": "You have control of the desktop",
 			"userHint": "The agent's browser actions are paused. Hand back when you're done. Control returns automatically after 10 minutes without input, or 1 minute after you close the panel.",

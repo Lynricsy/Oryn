@@ -1,7 +1,9 @@
 /**
- * 对话里的桌面实时预览卡（触屏）：agent 正在操作线程 orb 的桌面时（控制状态 agent，且 orbd 报 agentUsing：
+ * 对话里的桌面实时预览卡：agent 正在操作线程 orb 的桌面时（控制状态 agent，且 orbd 报 agentUsing：
  * 最近一分钟内经 CDP 发过浏览器命令或调用过 computer），输入坞里多一行：左侧小缩略图，
- * 右侧「Agent 正在用电脑」与提示；点整行打开桌面（触屏上就是 Desktop 的全屏页，见 DesktopPanel）。
+ * 右侧「Agent 正在用电脑」与提示；点整行（或键盘聚焦后回车）打开桌面：
+ * 手机上是 Desktop 的全屏页（见 DesktopPanel），宽屏打开右侧面板的 Desktop 标签，中等宽度切到 Desktop 同级标签。
+ * 桌面已经在旁边显示时调用方不渲染卡片（见 ThreadPage 的 desktopShown），收起面板或切走后卡片回来。
  *
  * 缩略图是一条只看的桌面连接（「适应」缩放、低画质，不发任何输入），占一个观看者名额（orbd 每屏 8 个）。
  * 只在 agent 操作中（`control.state == agent`）、orb ready、桌面就绪、卡片没被收起、页面在前台时连着；条件一消失就断开。
@@ -11,7 +13,6 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { deriveDesktopControl } from "../../lib/desktop-ask";
 import { MAIN_SCREEN } from "../../lib/desktop-screens";
-import { useCoarsePointer } from "../../lib/viewport";
 import { uiStore } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Icon } from "../ui/icons";
@@ -32,16 +33,12 @@ export function DesktopLiveCard({
 	paused: boolean;
 }): ReactNode {
 	const orb = useOrbOf(threadId);
-	const coarse = useCoarsePointer();
 	const away = usePageAway(AWAY_MS);
 	const desktop = orb?.desktop;
 	if (
-		!coarse ||
-		!orb ||
-		orb.state !== "ready" ||
+		orb?.state !== "ready" ||
 		!desktop?.displayReady ||
-		deriveDesktopControl(desktop.control).state !== "agent" ||
-		!desktop.control?.agentUsing
+		!deriveDesktopControl(desktop.control).agentUsing
 	)
 		return null;
 	return <LiveCard orbId={orb.id} live={!paused && !away} />;
@@ -88,7 +85,7 @@ function LiveCard({ orbId, live }: { orbId: string; live: boolean }) {
 			data-state={shown ? "connected" : "connecting"}
 			className="relative flex items-center gap-3 px-3 py-2"
 		>
-			{/* 缩略图不接收输入：触摸都落到下面盖满整行的按钮上 */}
+			{/* 缩略图不接收输入：点击与触摸都落到下面盖满整行的按钮上 */}
 			<div
 				aria-hidden
 				className="pointer-events-none relative h-12 w-[77px] shrink-0 overflow-hidden rounded-md border border-border bg-panel"

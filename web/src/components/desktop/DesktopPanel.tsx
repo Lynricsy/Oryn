@@ -785,13 +785,21 @@ function DesktopView({
 	const showClosed = closed && (gaveUp || fatal);
 	const text = closedText(closeCode, t, screen);
 
+	// 回合中但最近没碰桌面时只说「工作中」：仍锁定输入（agent 随时可能操作），但不说它正在操作桌面
+	const agentPill = ctl.agentUsing
+		? t("deskPanel.control.agentPill")
+		: t("deskPanel.control.workingPill");
 	let controlBanner: ReactNode = null;
 	if (ctl.state === "agent") {
 		controlBanner = (
 			<Callout
 				tone="neutral"
 				icon="robot"
-				title={t("deskPanel.control.agentTitle")}
+				title={
+					ctl.agentUsing
+						? t("deskPanel.control.agentTitle")
+						: t("deskPanel.control.workingTitle")
+				}
 				actions={
 					<Button
 						size="sm"
@@ -805,7 +813,11 @@ function DesktopView({
 					</Button>
 				}
 			>
-				<ClampText lines={1}>{t("deskPanel.control.agentHint")}</ClampText>
+				<ClampText lines={1}>
+					{ctl.agentUsing
+						? t("deskPanel.control.agentHint")
+						: t("deskPanel.control.workingHint")}
+				</ClampText>
 			</Callout>
 		);
 	} else if (ctl.state === "user") {
@@ -1087,9 +1099,7 @@ function DesktopView({
 						className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-full bg-panel/85 px-2 py-0.5 text-2xs text-muted shadow-xs"
 					>
 						<Icon name={ctl.locked ? "robot" : "eye"} size={11} aria-hidden />
-						{ctl.locked
-							? t("deskPanel.control.agentPill")
-							: t("deskPanel.watching")}
+						{ctl.locked ? agentPill : t("deskPanel.watching")}
 					</span>
 				)}
 			{orb.state !== "ready" || (isMain && !desktop.displayReady) ? (
@@ -1151,7 +1161,7 @@ function DesktopView({
 		// agent 的请求时标题只说「桌面」：请求的事项与原因在下面的横幅里
 		const title =
 			ctl.state === "agent"
-				? t("deskPanel.control.agentPill")
+				? agentPill
 				: ctl.state === "user"
 					? t("deskPanel.control.userTitle")
 					: t("rightPanel.tabs.desktop");

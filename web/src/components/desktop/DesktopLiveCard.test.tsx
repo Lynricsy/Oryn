@@ -5,6 +5,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Schemas, Thread } from "../../api/client";
+import i18n from "../../i18n";
 import { getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { DesktopLiveCard } from "./DesktopLiveCard";
@@ -114,7 +115,7 @@ describe("DesktopLiveCard", () => {
 		expect(uiStore.getState().panelOpen).toBe(true);
 	});
 
-	it("不是 agent 在操作、orb 不在 ready、桌面没就绪、不是触屏：不出现也不连", () => {
+	it("不是 agent 在操作、orb 不在 ready、桌面没就绪：不出现也不连", () => {
 		const cases: [Schemas["OrbDesktop"], Orb["state"]][] = [
 			// 回合中但最近没碰桌面（只在读代码、跑命令）
 			[{ ...AGENT, control: { state: "agent", userHeld: false } }, "ready"],
@@ -131,11 +132,23 @@ describe("DesktopLiveCard", () => {
 			expect(screen.queryByTestId("desktop-live-card")).toBeNull();
 			unmount();
 		}
+		expect(dialed).toHaveLength(0);
+	});
+
+	it("宽屏（鼠标）同样出现；点开右侧面板的 Desktop 标签", () => {
 		coarse(false);
+		uiStore.setState({ panelTab: "changes", panelOpen: false });
 		const { threadId } = setup(AGENT);
 		render(<DesktopLiveCard threadId={threadId} paused={false} />);
-		expect(screen.queryByTestId("desktop-live-card")).toBeNull();
-		expect(dialed).toHaveLength(0);
+		expect(screen.getByTestId("desktop-live-card")).toBeInTheDocument();
+		expect(dialed).toHaveLength(1);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("deskPanel.live.open") }),
+		);
+		expect(uiStore.getState()).toMatchObject({
+			panelTab: "desktop",
+			panelOpen: true,
+		});
 	});
 
 	it("收起时断开、展开再连；agent 停手（回合仍在进行）后卡片消失并断开", () => {
