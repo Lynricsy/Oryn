@@ -1491,6 +1491,8 @@ type ProjectTodo struct {
 	SourceThreadID *string `json:"sourceThreadId"`
 	CreatedAt      int64   `json:"createdAt"`
 	UpdatedAt      int64   `json:"updatedAt"`
+	DoneThreadID   *string `json:"doneThreadId"`
+	DoneCommit     *string `json:"doneCommit"`
 }
 
 type ProjectWebhook struct {

@@ -100,13 +100,15 @@ const (
 
 	// 项目待办：todo.list → ctl todo.list（LinkCtlTodoListParams → LinkCtlTodoListResult）、todo.add → ctl todo.add
 	// （LinkCtlTodoAddParams → LinkCtlTodoAddResult）、todo.edit → ctl todo.edit（LinkCtlTodoEditParams → LinkCtlTodoEditResult）、
-	// todo.remove → ctl todo.remove（LinkCtlTodoRemoveParams → LinkCtlOkResult），threadId 恒为调用方线程；由 orb 内
-	// `oryn todo ls|add|edit|rm` 发出，只作用于调用方线程所属项目，edit / remove 只限该线程自己登记、未完成且未派出的待办。
+	// todo.remove → ctl todo.remove（LinkCtlTodoRemoveParams → LinkCtlOkResult）、todo.done → ctl todo.done
+	// （LinkCtlTodoDoneParams → LinkCtlTodoDoneResult），threadId 恒为调用方线程；由 orb 内 `oryn todo ls|add|edit|rm|done` 发出，
+	// 只作用于调用方线程所属项目，edit / remove 只限该线程自己登记、未完成且未派出的待办，done 可勾选任何未完成的待办。
 	// 只在 orbd.sock 上，runner.sock 不提供。
 	MethodTodoList   = "todo.list"
 	MethodTodoAdd    = "todo.add"
 	MethodTodoEdit   = "todo.edit"
 	MethodTodoRemove = "todo.remove"
+	MethodTodoDone   = "todo.done"
 
 	// 关联仓库（M53）：repo.list → ctl repo.list（LinkCtlRepoListParams → LinkCtlRepoListResult）、repo.add → ctl repo.add
 	// （LinkCtlRepoAddParams → LinkCtlRepoAddResult），threadId 恒为调用方线程；由 orb 内 `oryn repo ls|add` 发出。

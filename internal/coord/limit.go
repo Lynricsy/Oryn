@@ -30,6 +30,8 @@ var (
 	todoAddRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	// todoFixRules 覆盖 orb 内的 todo.edit 与 todo.remove（键 `<线程>|todo_fix`，合计计数）。
 	todoFixRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
+	// todoDoneRules 覆盖 orb 内的 todo.done（键 `<线程>|todo_done`）：清理一批过时待办时要连着勾，额度比增改宽。
+	todoDoneRules = []rule{{30, 10 * time.Minute}, {100, 24 * time.Hour}}
 	// repoAddRules 覆盖 orb 内的 repo.add（键 `<线程>|repo_add`，M53）。
 	repoAddRules = []rule{{6, time.Hour}}
 	// itemWriteRules 覆盖 Bot 的 item_add / item_update（键 `<对话>|item`，M49）。

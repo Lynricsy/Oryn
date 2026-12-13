@@ -19,7 +19,7 @@ VALUES (@id, @project_id, @text, @position, @origin, sqlc.narg(source_thread_id)
 -- Writes back the mutable columns of one row.
 -- name: UpdateProjectTodo :execrows
 UPDATE project_todos SET text = @text, position = @position, done_at = sqlc.narg(done_at), thread_id = sqlc.narg(thread_id),
-    updated_at = @updated_at
+    done_thread_id = sqlc.narg(done_thread_id), done_commit = sqlc.narg(done_commit), updated_at = @updated_at
 WHERE id = @id AND project_id = @project_id;
 
 -- name: SetProjectTodoPosition :exec

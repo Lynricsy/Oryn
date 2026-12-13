@@ -15,7 +15,7 @@ import (
 type fakeTodos struct {
 	list   []apigen.ProjectTodo
 	adds   []todos.AddInput
-	fixes  []string // "<edit|remove> <项目> <线程> <待办>[ <文本>]"
+	fixes  []string // "<edit|remove|done> <项目> <线程> <待办>[ <文本或提交>]"
 	projs  []string
 	addErr error
 	fixErr error
@@ -49,6 +49,72 @@ func (f *fakeTodos) RemoveOwn(_ context.Context, projectID, threadID, id string)
 	}
 	f.fixes = append(f.fixes, "remove "+projectID+" "+threadID+" "+id)
 	return nil
+}
+
+func (f *fakeTodos) Complete(_ context.Context, projectID, threadID, id, commit string) (apigen.ProjectTodo, error) {
+	if f.fixErr != nil {
+		return apigen.ProjectTodo{}, f.fixErr
+	}
+	f.fixes = append(f.fixes, "done "+projectID+" "+threadID+" "+id+" "+commit)
+	return apigen.ProjectTodo{ID: id, Text: "t", Origin: apigen.ProjectTodoOriginOwner, DoneThreadID: &threadID}, nil
+}
+
+func TestOnTodoDone(t *testing.T) {
+	e := newEnv(t, true)
+	ft := &fakeTodos{}
+	e.c.SetTodos(ft)
+	x, y := e.newOrb(), e.newOrb()
+	prj := e.project("p")
+	th := e.threadOn(x, "", prj, "")
+	done := func(orb, thread string, commit *string) (any, error) {
+		return e.c.onTodoDone(e.ctx, orb, raw(apigen.LinkCtlTodoDoneParams{ThreadID: thread, TodoID: "ptd_x", Commit: commit}))
+	}
+	hash := "abc1234"
+
+	res, err := done(x, th.ID, &hash)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.LinkCtlTodoDoneResult{Todo: apigen.ProjectTodo{ID: "ptd_x", Text: "t", Origin: apigen.ProjectTodoOriginOwner,
+		DoneThreadID: &th.ID}}, res)
+	_, err = done(x, th.ID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"done " + prj + " " + th.ID + " ptd_x abc1234", "done " + prj + " " + th.ID + " ptd_x "}, ft.fixes)
+	acts := e.actions()
+	require.Len(t, acts, 2)
+	var sums []string
+	for _, a := range acts {
+		assert.Equal(t, string(apigen.ActionDoneTodo), a.Action)
+		assert.Equal(t, th.ID, deref(a.ActorThreadID))
+		sums = append(sums, a.Summary)
+	}
+	assert.ElementsMatch(t, []string{"ptd_x abc1234", "ptd_x"}, sums)
+
+	// 别的 orb：forbidden，不记审计
+	_, err = done(y, th.ID, nil)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	assert.Len(t, e.actions(), 2)
+
+	// 服务的错误码原样透传
+	ft.fixErr = &todos.Error{Code: todos.CodeInvalid, Message: "todo is already done"}
+	_, err = done(x, th.ID, nil)
+	assert.Equal(t, todos.CodeInvalid, ctlCode(t, err))
+	ft.fixErr = nil
+
+	// 与 todo.edit / remove 分开计数：每线程 30 次 / 10 分钟（上面已用掉 3 次）
+	for i := range 27 {
+		_, err := done(x, th.ID, nil)
+		require.NoError(t, err, i)
+	}
+	_, err = done(x, th.ID, nil)
+	assert.Equal(t, CodeRateLimited, ctlCode(t, err))
+	_, err = e.c.onTodoEdit(e.ctx, x, raw(apigen.LinkCtlTodoEditParams{ThreadID: th.ID, TodoID: "ptd_x", Text: "仍可改"}))
+	require.NoError(t, err)
+
+	// 全自动 orb：forbidden
+	z := e.newOrb()
+	auto := e.threadOn(z, "", prj, "")
+	e.setAutomation(z)
+	_, err = done(z, auto.ID, nil)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
 }
 
 // setAutomation 把 orb 标为全自动入口建立的。

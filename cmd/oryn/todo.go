@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"text/tabwriter"
 
@@ -12,8 +13,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// `oryn todo ls|add|edit|rm`：orb 内的 agent 看与加所在项目的待办，并能更正或撤回本线程自己登记、未完成、还没派给线程的那几条；
-// 经 orbd 本地控制口转成 ctl todo.list / todo.add / todo.edit / todo.remove。勾选、删除与改别人登记的待办由主人决定，这里不提供。
+// `oryn todo ls|add|edit|rm|done`：orb 内的 agent 看与加所在项目的待办，能更正或撤回本线程自己登记、未完成、还没派给线程的那几条，
+// 并能勾选项目里任何已经做完的待办（可附提交哈希）；经 orbd 本地控制口转成 ctl todo.list / todo.add / todo.edit / todo.remove /
+// todo.done。删除与改别人登记的待办由主人决定，这里不提供。
 
 var todoCmd = &cobra.Command{
 	Use:   "todo",
@@ -131,6 +133,47 @@ var todoRmCmd = &cobra.Command{
 	},
 }
 
+var todoDoneCmd = &cobra.Command{
+	Use:   "done <id>",
+	Short: "勾选一条已经做完的待办（任何人登记的都可以，可用 --commit 附上提交）",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		asJSON, _ := cmd.Flags().GetBool("json")
+		rev, _ := cmd.Flags().GetString("commit")
+		caller, err := todoCaller("done")
+		if err != nil {
+			return err
+		}
+		p := apigen.LinkCtlTodoDoneParams{ThreadID: caller, TodoID: args[0]}
+		if c := resolveCommit(cmd.Context(), rev); c != "" {
+			p.Commit = &c
+		}
+		var res apigen.LinkCtlTodoDoneResult
+		if err := sockCall(cmd.Context(), orbsock.MethodTodoDone, p, &res, nil); err != nil {
+			return sockErr(err)
+		}
+		if asJSON {
+			return printJSONTo(cmd.OutOrStdout(), res)
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), res.Todo.ID)
+		return nil
+	},
+}
+
+// resolveCommit 把 --commit 换成完整提交哈希：当前目录的 git 仓库认得它时（HEAD、分支名、短哈希）取 git 的结果；
+// 认不得（不在仓库里、提交在别的仓库）时原样交给控制面校验。
+func resolveCommit(ctx context.Context, rev string) string {
+	rev = strings.TrimSpace(rev)
+	if rev == "" {
+		return ""
+	}
+	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}").Output()
+	if err != nil {
+		return rev
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // todoCaller 返回调用方线程；不在 orb 内时是调用错误。
 func todoCaller(sub string) (string, error) {
 	if !inOrb() {
@@ -160,6 +203,8 @@ func init() {
 	todoLsCmd.Flags().Bool("json", false, "以 JSON 输出结果")
 	todoAddCmd.Flags().Bool("json", false, "以 JSON 输出结果")
 	todoEditCmd.Flags().Bool("json", false, "以 JSON 输出结果")
-	todoCmd.AddCommand(todoLsCmd, todoAddCmd, todoEditCmd, todoRmCmd)
+	todoDoneCmd.Flags().Bool("json", false, "以 JSON 输出结果")
+	todoDoneCmd.Flags().String("commit", "", "证明它已完成的提交（哈希，或当前仓库里的 HEAD、分支名等）")
+	todoCmd.AddCommand(todoLsCmd, todoAddCmd, todoEditCmd, todoRmCmd, todoDoneCmd)
 	root.AddCommand(todoCmd)
 }

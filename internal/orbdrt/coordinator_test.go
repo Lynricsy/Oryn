@@ -527,6 +527,7 @@ func TestSockThreadMethodsForward(t *testing.T) {
 		{orbsock.MethodTodoAdd, "todo.add"},
 		{orbsock.MethodTodoEdit, "todo.edit"},
 		{orbsock.MethodTodoRemove, "todo.remove"},
+		{orbsock.MethodTodoDone, "todo.done"},
 		{orbsock.MethodRepoList, "repo.list"},
 		{orbsock.MethodRepoAdd, "repo.add"},
 	} {

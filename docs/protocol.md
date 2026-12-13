@@ -3993,11 +3993,11 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ## 项目待办
 
-每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`。服务 `internal/todos`。
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0128_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`。服务 `internal/todos`。
 
 ### 模型
 
-- `ProjectTodo{id, text, origin: owner|assistant|agent, doneAt?, threadId?, sourceThreadId?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出。
+- `ProjectTodo{id, text, origin: owner|assistant|agent, doneAt?, threadId?, sourceThreadId?, doneThreadId?, doneCommit?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出；`doneThreadId` / `doneCommit` 只在 orb 内 agent 用 `todo.done` 勾选时给出（勾选它的线程、附上的小写提交哈希），主人勾选与交付自动完成时省略，重新打开时清空。
 - `ProjectTodoList{todos}`：未完成的按 `position` 升序在前，已完成的按 `doneAt` 倒序在后。
 - `ProjectTodoCreate{text 1–2000}`；`ProjectTodoPatch{text?, done?, threadId?}`（`threadId` 空串 = 解除关联）；`ProjectTodoOrder{ids ≤500}`。
 
@@ -4009,7 +4009,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 |`createProjectTodo`|`POST /api/v1/projects/{id}/todos`|新增，排在未完成末尾 → 201；全局助手调用记 `origin = assistant`，其它记 `owner`|
 |`reorderProjectTodos`|`PUT /api/v1/projects/{id}/todos`|`ids` 中存在且未完成的（去重）在前，其余未完成项按原相对顺序在后；未知或已完成的 id 忽略|
 |`clearDoneProjectTodos`|`DELETE /api/v1/projects/{id}/todos`|删除全部已完成的，返回剩下的|
-|`updateProjectTodo`|`PATCH /api/v1/projects/{id}/todos/{todoId}`|`done:false` 重新打开时排到未完成末尾；`threadId` 须是本项目的工作线程|
+|`updateProjectTodo`|`PATCH /api/v1/projects/{id}/todos/{todoId}`|`done:false` 重新打开时排到未完成末尾并清掉 `doneThreadId`、`doneCommit`；`threadId` 须是本项目的工作线程|
 |`deleteProjectTodo`|`DELETE /api/v1/projects/{id}/todos/{todoId}`|→ 204|
 
 错误：`invalid_request` 400（文本为空或超过 2000 字符、PATCH 三个字段都没给、`threadId` 不是本项目的工作线程）；`not_found` 404（项目或待办不存在）；`project_archived` 409（已归档项目的写操作，读照常）；`todo_limit` 409（项目已有 500 条）。
@@ -4025,7 +4025,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 `project_todos.changed{projectId}`：某项目的待办变了（增删改、排序、派发关联、交付自动完成），发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次。
 
-### ctl `todo.list` / `todo.add` / `todo.edit` / `todo.remove`
+### ctl `todo.list` / `todo.add` / `todo.edit` / `todo.remove` / `todo.done`
 
 |方法|方向|参数 → 结果|语义|
 |---|---|---|---|
@@ -4033,11 +4033,13 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 |`todo.add`|orbd→orynd 请求|`LinkCtlTodoAddParams{threadId, text}` → `LinkCtlTodoAddResult{todo}`|新增一条 `origin = agent`、`sourceThreadId` = 调用方线程的待办|
 |`todo.edit`|orbd→orynd 请求|`LinkCtlTodoEditParams{threadId, todoId, text}` → `LinkCtlTodoEditResult{todo}`|改调用方线程自己登记的一条待办的文本，位置、来源不变|
 |`todo.remove`|orbd→orynd 请求|`LinkCtlTodoRemoveParams{threadId, todoId}` → `LinkCtlOkResult`|撤回（删除）调用方线程自己登记的一条待办|
+|`todo.done`|orbd→orynd 请求|`LinkCtlTodoDoneParams{threadId, todoId, commit?}` → `LinkCtlTodoDoneResult{todo}`|勾选项目里任何一条未完成的待办，记 `doneThreadId` = 调用方线程、`doneCommit` = `commit`（小写）|
 
-- 由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
+- 由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
 - 校验顺序：调用方线程是本 orb 的未归档工作线程（否则 `forbidden`）；orb 不是全自动入口建立的（否则 `forbidden`）；线程属于某个项目（否则 `invalid_request`）；待办服务可用（否则 `coordinator_unavailable`）。`todo.add` 另按线程限速 10 次 / 10 分钟、40 次 / 24 小时（`rate_limited`），并记操作记录 `add_todo`（`AutomationAction.action` 追加）；服务的错误码原样透传。
-- `todo.edit` / `todo.remove` 只作用于 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且没有承接线程（`threadId` 为空）的待办，否则 `forbidden`（勾选、删除与改别人登记的待办由主人决定）；待办不在调用方项目里 → `not_found`。来源线程按调用方声明的 `threadId` 匹配：它取自 orb 内可改的 `ORYN_THREAD_ID`，控制面只能校验它属于发起 link 的 orb，所以这条规则防的是 agent 误改别人的条目，同一 orb 的多条线程之间不是安全边界（同 [Agent 沙箱](#m30agent-沙箱) 的说明）；真正隔离的是别的 orb 与主人、全局助手登记的条目（`origin` 不是 `agent`）。检查与写入在同一事务里，并发的勾选或派发不会被越过。两者合计按线程限速 10 次 / 10 分钟、40 次 / 24 小时（与 `todo.add` 分开计数），分别记 `edit_todo`（摘要为 `<待办 id> <新文本>`）与 `remove_todo`（摘要为待办 id）。
-- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id）、`oryn todo edit <id> <text> [--json]`（成功时打印待办 id）、`oryn todo rm <id>`（确认写到 stderr），只在 orb 内可用（否则用法错误，退出码 2）。
+- `todo.edit` / `todo.remove` 只作用于 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且没有承接线程（`threadId` 为空）的待办，否则 `forbidden`（删除与改别人登记的待办由主人决定；勾选走 `todo.done`）；待办不在调用方项目里 → `not_found`。来源线程按调用方声明的 `threadId` 匹配：它取自 orb 内可改的 `ORYN_THREAD_ID`，控制面只能校验它属于发起 link 的 orb，所以这条规则防的是 agent 误改别人的条目，同一 orb 的多条线程之间不是安全边界（同 [Agent 沙箱](#m30agent-沙箱) 的说明）；真正隔离的是别的 orb 与主人、全局助手登记的条目（`origin` 不是 `agent`）。检查与写入在同一事务里，并发的勾选或派发不会被越过。两者合计按线程限速 10 次 / 10 分钟、40 次 / 24 小时（与 `todo.add` 分开计数），分别记 `edit_todo`（摘要为 `<待办 id> <新文本>`）与 `remove_todo`（摘要为待办 id）。
+- `todo.done` 不看来源与承接线程：项目里未完成的待办都能勾（清理别人登记、早已修掉的条目；主人可以随时重新打开）。已完成 → `invalid_request`（不覆盖已有的勾选记录）；`commit` 去空白、转小写后须是 7–64 位十六进制，否则 `invalid_request`；不在调用方项目里 → `not_found`；已归档项目 → `project_archived`。按线程单独限速 30 次 / 10 分钟、100 次 / 24 小时，记 `done_todo`（摘要为 `<待办 id>[ <commit>]`）。
+- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id）、`oryn todo edit <id> <text> [--json]`（成功时打印待办 id）、`oryn todo rm <id>`（确认写到 stderr）、`oryn todo done <id> [--commit <rev>] [--json]`（成功时打印待办 id；`--commit` 先在当前目录用 `git rev-parse --verify <rev>^{commit}` 换成完整哈希，认不得时原样交给控制面校验），只在 orb 内可用（否则用法错误，退出码 2）。
 
 ## M38：访问令牌与对外线程 API
 
