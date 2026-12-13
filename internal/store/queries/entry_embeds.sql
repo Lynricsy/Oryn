@@ -6,10 +6,15 @@ INSERT INTO entry_embeds (thread_id, entry_id, target, sha256, size, mime, creat
 VALUES (@thread_id, @entry_id, @target, @sha256, @size, @mime, @created_at)
 ON CONFLICT DO NOTHING;
 
+-- Skip binding a page of message IDs when the thread has no snapshots.
+-- name: HasEntryEmbeds :one
+SELECT EXISTS(SELECT 1 FROM entry_embeds WHERE thread_id = @thread_id);
+
 -- Embeds of a batch of entries of one thread (Entry.embeds on REST pages and WS pushes).
+-- Bind one JSON array so every batch size uses the same prepared statement.
 -- name: ListEntryEmbeds :many
 SELECT entry_id, target, sha256, size, mime FROM entry_embeds
-WHERE thread_id = @thread_id AND entry_id IN (sqlc.slice('entry_ids'))
+WHERE thread_id = @thread_id AND entry_id IN (SELECT value FROM json_each(CAST(@entry_ids AS TEXT)))
 ORDER BY entry_id, target;
 
 -- Main-session entries (seq up to until_seq) of a thread that registered a snapshot with this sha (public share blob authorization).

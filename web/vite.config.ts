@@ -269,6 +269,12 @@ export default defineConfig(({ mode }) => ({
 										priority: 25,
 									},
 									{
+										name: "app-links",
+										test: /[\\/](?:open-in-app|item-link|CopyButton|webauthn)\.tsx?$/,
+										priority: 9,
+										minSize: 0,
+									},
+									{
 										name: "app-initial",
 										tags: ["$initial"],
 										priority: 10,

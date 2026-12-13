@@ -575,17 +575,7 @@ function cachedTurnUsage(messages: readonly JsonRecord[]): TurnUsage {
 	return usage;
 }
 
-/**
- * 按回合（以用户消息 / 会话分隔为界）切分：每个回合的第一条 agent 行在内容上方单独放一行头像
- * （`models` 给出该回合的模型，作为头像旁的身份文字；`trails` 是同一条消息挂的模型来源轨迹，回合头据此定 role）；
- * 回合最后一行是已结束的助手消息时，在它下面挂整回合的累计用量脚注（回合仍在进行时不挂）。
- * 连续的主人消息只有第一条放用户头像（`userStarts`）；自动消息不放，也不占掉其后主人消息的头像。
- * `openStart` 是最后一个助手回合的起点，且其后再没有用户消息 / 会话分隔（线程工作中时就是正在进行的回合）。
- * `hidden` 是模型 / 思考级别切换行：回合头的模型胶囊与思考角标、输入坞已经显示了它们，单独成行只是噪音；
- * 行照常参与上面的推导（各回合的思考级别取自其中的 thinking_level_change），只是不渲染。
- * 流式时每个增量都会重跑：已结束回合的汇总走 `cachedTurnUsage`，引用保持不变。
- */
-export function layoutTurns(items: readonly MainlineRow[]): {
+export interface TurnLayout {
 	starts: Set<number>;
 	userStarts: Set<number>;
 	footers: Map<number, TurnUsage>;
@@ -596,7 +586,19 @@ export function layoutTurns(items: readonly MainlineRow[]): {
 	thinkingSeen: boolean;
 	/** 不渲染的行（模型 / 思考级别切换），照常参与上面的推导 */
 	hidden: Set<number>;
-} {
+}
+
+/**
+ * 按回合（以用户消息 / 会话分隔为界）切分：每个回合的第一条 agent 行在内容上方单独放一行头像
+ * （`models` 给出该回合的模型，作为头像旁的身份文字；`trails` 是同一条消息挂的模型来源轨迹，回合头据此定 role）；
+ * 回合最后一行是已结束的助手消息时，在它下面挂整回合的累计用量脚注（回合仍在进行时不挂）。
+ * 连续的主人消息只有第一条放用户头像（`userStarts`）；自动消息不放，也不占掉其后主人消息的头像。
+ * `openStart` 是最后一个助手回合的起点，且其后再没有用户消息 / 会话分隔（线程工作中时就是正在进行的回合）。
+ * `hidden` 是模型 / 思考级别切换行：回合头的模型胶囊与思考角标、输入坞已经显示了它们，单独成行只是噪音；
+ * 行照常参与上面的推导（各回合的思考级别取自其中的 thinking_level_change），只是不渲染。
+ * 已结束回合的汇总走 `cachedTurnUsage`，引用保持不变。
+ */
+export function layoutTurns(items: readonly MainlineRow[]): TurnLayout {
 	const starts = new Set<number>();
 	const userStarts = new Set<number>();
 	const footers = new Map<number, TurnUsage>();
@@ -725,6 +727,66 @@ export function rowGaps(
 		prev = last;
 		return gap;
 	});
+}
+
+/** 末行仍是同一条流式助手消息时，正文变化只可能通过首块类别影响它的上边距。
+ * 逐行核对历史引用，不用首尾抽样：中间可能有翻页、分支替换或折叠展开。 */
+function sameLiveLayout(
+	prev: readonly MainlineRow[],
+	rows: readonly MainlineRow[],
+) {
+	if (prev.length !== rows.length) return false;
+	const last = rows.length - 1;
+	const a = prev[last];
+	const b = rows[last];
+	if (
+		a?.kind !== "message" ||
+		b?.kind !== "message" ||
+		!a.live ||
+		!b.live ||
+		a.message.role !== "assistant" ||
+		b.message.role !== "assistant" ||
+		rowKeyOf(a) !== rowKeyOf(b) ||
+		a.message.model !== b.message.model ||
+		a.message.provider !== b.message.provider ||
+		a.trail !== b.trail ||
+		rowEdges(a, false)[0] !== rowEdges(b, false)[0]
+	)
+		return false;
+	for (let i = 0; i < last; i++) if (prev[i] !== rows[i]) return false;
+	return true;
+}
+
+interface RowLayout {
+	turns: TurnLayout;
+	gaps: number[];
+	getItemKey: (i: number) => string;
+}
+
+function rowLayout(rows: readonly MainlineRow[]): RowLayout {
+	const turns = layoutTurns(rows);
+	return {
+		turns,
+		gaps: rowGaps(rows, turns.footers, turns.hidden),
+		// 键函数换引用会让虚拟列表重新估算整列。仅在所有行键不变时复用。
+		getItemKey: (i: number) => {
+			const row = rows[i];
+			return row ? rowKeyOf(row) : "__footer__";
+		},
+	};
+}
+
+/** 每个虚拟列表只保留最近一次布局；渲染仍然读当前 rows。 */
+export function createRowLayout(): (rows: readonly MainlineRow[]) => RowLayout {
+	let prev: readonly MainlineRow[] | undefined;
+	let layout: RowLayout | undefined;
+	return (rows: readonly MainlineRow[]) => {
+		if (!prev || !layout || (prev !== rows && !sameLiveLayout(prev, rows))) {
+			layout = rowLayout(rows);
+			prev = rows;
+		}
+		return layout;
+	};
 }
 
 /** 已发出、尚未作为 user 条目出现的消息（客户端暂存，对应的 user 行到达即清除）。 */
@@ -987,7 +1049,8 @@ export const Transcript = memo(function Transcript({
 		() => (mainline ? foldMainline(items, speech, tools) : items),
 		[mainline, items, speech, tools],
 	);
-	const turns = useMemo(() => layoutTurns(rows), [rows]);
+	const [layout] = useState(createRowLayout);
+	const { turns, gaps, getItemKey } = layout(rows);
 	const identities = useTurnIdentities();
 	// 线程工作中时，只有正在进行的那个助手回合的头像闪（历史回合一律静止）。
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
@@ -1051,10 +1114,6 @@ export const Transcript = memo(function Transcript({
 				: undefined,
 		[awaiting, entries, leafEntryId, startTrail],
 	);
-	const gaps = useMemo(
-		() => rowGaps(rows, turns.footers, turns.hidden),
-		[rows, turns],
-	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [atBottom, setAtBottom] = useState(true);
 	const stick = useRef(!startAtTop);
@@ -1114,10 +1173,7 @@ export const Transcript = memo(function Transcript({
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
-		getItemKey: (i) => {
-			const row = rows[i];
-			return row ? rowKeyOf(row) : "__footer__";
-		},
+		getItemKey,
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
 		measureElement: (el, entry, v) => {

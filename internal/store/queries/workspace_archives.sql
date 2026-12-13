@@ -11,6 +11,21 @@ VALUES (@id, @orb_id, sqlc.narg(project_id), @provider_id, @type, @github_identi
 -- name: GetWorkspaceArchive :one
 SELECT * FROM workspace_archives WHERE id = @id;
 
+-- name: GetThreadArchive :one
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at, deleted_at FROM workspace_archives WHERE id = @id;
+
+-- name: ListThreadArchives :many
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at, deleted_at FROM workspace_archives
+WHERE id IN (SELECT workspace_archive_id FROM threads WHERE workspace_archive_id IS NOT NULL);
+
+-- name: ListThreadRestores :many
+SELECT a.id AS archive_id, s.stage, s.finished_at, s.error_code, s.error
+FROM workspace_archives a JOIN swap_ops s ON s.id = (
+    SELECT op.id FROM swap_ops op WHERE op.archive_id = a.id ORDER BY op.created_at DESC, op.id DESC LIMIT 1
+)
+WHERE a.state = 'ready' AND s.kind = 'restore'
+  AND a.id IN (SELECT workspace_archive_id FROM threads WHERE workspace_archive_id IS NOT NULL);
+
 -- name: ListArchivesByState :many
 SELECT * FROM workspace_archives WHERE state = @state ORDER BY started_at, id;
 

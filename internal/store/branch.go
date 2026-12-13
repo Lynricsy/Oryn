@@ -21,6 +21,8 @@ func (s *Store) MainBranchLinks(ctx context.Context, threadID string, until int6
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
+	// 末条查询以分组结果驱动 CROSS JOIN，按 (thread_id, seq) 点查正文。普通 JOIN 可能被
+	// SQLite 反向规划为逐条重算文件末尾，单个长会话也会退化成平方级扫描。
 	tails, err := rq.ListMainFileTailLeaves(ctx, db.ListMainFileTailLeavesParams{ThreadID: threadID, UntilSeq: until})
 	if err != nil {
 		return nil, err

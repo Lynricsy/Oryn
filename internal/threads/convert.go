@@ -29,7 +29,7 @@ type Entry struct {
 	Embeds []apigen.EntryEmbed `json:"embeds,omitempty"`
 }
 
-func entryFromDB(e db.Entry) Entry {
+func entryFromDB(e *db.ListEntryPageAfterRow) Entry {
 	return Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 }
 
@@ -55,6 +55,18 @@ func parseModel(s *string) *apigen.ModelRef {
 
 // ThreadToAPI 把线程行转换成 API 形态。
 func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
+	return threadSummary(&db.ListThreadIndexRow{
+		ID: t.ID, ProjectID: t.ProjectID, OrbID: t.OrbID, Title: t.Title, TitleSource: t.TitleSource,
+		State: t.State, StateChangedAt: t.StateChangedAt, ParentThreadID: t.ParentThreadID, ForkedFromEntryID: t.ForkedFromEntryID,
+		LeafEntryID: t.LeafEntryID, Model: t.Model, ThinkingLevel: t.ThinkingLevel, Color: t.Color, Pinned: t.Pinned,
+		SnoozedUntil: t.SnoozedUntil, ArchivedAt: t.ArchivedAt, Unread: t.Unread, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		LastMessageAt: t.LastMessageAt, LastPromptAt: t.LastPromptAt, SpaceID: t.SpaceID, ShippedAt: t.ShippedAt,
+		Kind: t.Kind, Main: t.Main, BotID: t.BotID, OriginBotID: t.OriginBotID, ScheduleID: t.ScheduleID, ScheduleRun: t.ScheduleRun,
+		Cwd: t.Cwd, Worktree: t.Worktree,
+	}, labels)
+}
+
+func threadSummary(t *db.ListThreadIndexRow, labels []string) apigen.Thread {
 	if labels == nil {
 		labels = []string{}
 	}
@@ -152,17 +164,17 @@ func shortCode(threadID string) *string {
 // threadError 返回线程 state=error 的原因：所在 orb 为 failed 时为 {orb_failed, reason}；否则线程 failed
 // （agent 没能启动）时为 {agent_failed, reason}。reasons 缓存 orb id → orb 失败原因（nil = orb 未失败），供列表批量转换复用。
 // 只取 s.mu（agent 失败原因），不取线程锁：publish 在持有 t.mu 时经 threadAPI 调到这里。
-func (s *Service) threadError(ctx context.Context, t db.Thread, reasons map[string]*apigen.ThreadError) *apigen.ThreadError {
-	if t.State != StateError {
+func (s *Service) threadError(ctx context.Context, id, state string, orbID *string, reasons map[string]*apigen.ThreadError) *apigen.ThreadError {
+	if state != StateError {
 		return nil
 	}
-	if e := s.orbError(ctx, t.OrbID, reasons); e != nil {
+	if e := s.orbError(ctx, orbID, reasons); e != nil {
 		return e
 	}
-	if reason, ok := s.agentFailReason(t.ID); ok {
+	if reason, ok := s.agentFailReason(id); ok {
 		return newThreadError(apigen.AgentFailed, reason)
 	}
-	return s.agentCrashError(t.ID)
+	return s.agentCrashError(id)
 }
 
 // orbError 返回 orb 为 failed 时的 {orb_failed, reason}，否则 nil；结果按 orb id 缓存在 reasons 里。
@@ -186,16 +198,16 @@ func (s *Service) orbError(ctx context.Context, orbID *string, reasons map[strin
 }
 
 // threadAPI 读取线程行、标签与子线程计数（TH2-11：单线程走索引计数，不再全表扫描 threads）。
-func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, error) {
+func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apigen.Thread, error) {
 	q := s.st.Reader()
 	labels, err := q.ListThreadLabels(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	out := ThreadToAPI(t, labels)
+	// 与列表使用同一份摘要列；两条投影不一致时在编译期报错。
+	out := threadSummary((*db.ListThreadIndexRow)(t), labels)
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
-	out.Error = s.threadError(ctx, t, map[string]*apigen.ThreadError{})
-	out.Workspace = s.workspaceView(ctx, t)
+	out.Error = s.threadError(ctx, t.ID, t.State, t.OrbID, map[string]*apigen.ThreadError{})
 	cs, err := q.CountDirectChildrenSummary(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
@@ -219,21 +231,24 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	}
 	out.GithubTask = task
 	// 推送状态：主项目那一行是 Thread.workState，关联项目的行进各自的 LinkedRepo.workState（M53）
-	workRows, err := q.ListThreadWorkStatesByThread(ctx, t.ID)
+	workRows, err := q.ListThreadWorkSummariesByThread(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	works := make(map[string]db.ThreadWorkState, len(workRows))
+	works := make(map[workKey]db.ListThreadWorkStatesRow, len(workRows))
 	for _, w := range workRows {
-		works[workKey(t.ID, w.ProjectID)] = w
+		works[workKey{t.ID, w.ProjectID}] = db.ListThreadWorkStatesRow(w)
 	}
-	if w, ok := works[workKey(t.ID, deref(t.ProjectID))]; ok && t.ProjectID != nil {
+	if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok && t.ProjectID != nil {
 		out.WorkState = workStateAPI(w)
 	}
-	if orbID, err := s.linkedOrb(ctx, t); err != nil {
+	orbID, workspace, err := threadWorkspace(ctx, q, t)
+	if err != nil {
 		return apigen.Thread{}, err
-	} else if orbID != "" {
-		repos, err := q.ListOrbRepos(ctx, orbID)
+	}
+	out.Workspace = workspace
+	if orbID != "" {
+		repos, err := q.ListThreadOrbRepos(ctx, orbID)
 		if err != nil {
 			return apigen.Thread{}, err
 		}
@@ -253,37 +268,8 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	return out, nil
 }
 
-// linkedOrb 返回承载线程关联仓库挂载的 orb（M53）：线程的 orb；orb 已回收时取工作区归档的来源 orb；都没有时为空。
-func (s *Service) linkedOrb(ctx context.Context, t db.Thread) (string, error) {
-	if t.OrbID != nil && *t.OrbID != "" {
-		return *t.OrbID, nil
-	}
-	if t.WorkspaceArchiveID == nil {
-		return "", nil
-	}
-	a, err := s.st.Reader().GetWorkspaceArchive(ctx, *t.WorkspaceArchiveID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return "", nil
-	case err != nil:
-		return "", err
-	}
-	return a.OrbID, nil
-}
-
-// linkedOrbOf 同 linkedOrb，归档 → 来源 orb 取自预加载的 archiveOrbs（列表批量转换用）。
-func linkedOrbOf(t db.Thread, archiveOrbs map[string]string) string {
-	if t.OrbID != nil && *t.OrbID != "" {
-		return *t.OrbID
-	}
-	if t.WorkspaceArchiveID != nil {
-		return archiveOrbs[*t.WorkspaceArchiveID]
-	}
-	return ""
-}
-
 // mountsProject 报告挂载清单里有没有 projectID。
-func mountsProject(repos []db.ListOrbReposRow, projectID string) bool {
+func mountsProject(repos []db.ListThreadOrbReposRow, projectID string) bool {
 	for _, r := range repos {
 		if r.ProjectID == projectID {
 			return true
@@ -292,12 +278,11 @@ func mountsProject(repos []db.ListOrbReposRow, projectID string) bool {
 	return false
 }
 
-// workKey 是推送状态行在按线程与项目分组的表里的键（线程 id + NUL + 项目 id）。
-func workKey(threadID, projectID string) string { return threadID + "\x00" + projectID }
+type workKey struct{ threadID, projectID string }
 
 // linkedReposAPI 把 orb 的挂载行转成 Thread.linkedRepos（按挂载名排序，与查询一致），并带上线程在各关联项目仓库上的
 // 推送状态（works 以 workKey 为键）；没有挂载时为 nil（字段省略）。
-func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[string]db.ThreadWorkState) []apigen.LinkedRepo {
+func linkedReposAPI(threadID string, repos []db.ListThreadOrbReposRow, works map[workKey]db.ListThreadWorkStatesRow) []apigen.LinkedRepo {
 	if len(repos) == 0 {
 		return nil
 	}
@@ -310,7 +295,7 @@ func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[strin
 		if repo := orbs.RepoLabel(r.RepoUrl, r.Hosted); repo != "" {
 			out[i].Repo = &repo
 		}
-		if w, ok := works[workKey(threadID, r.ProjectID)]; ok {
+		if w, ok := works[workKey{threadID, r.ProjectID}]; ok {
 			out[i].WorkState = workStateAPI(w)
 		}
 	}
@@ -318,7 +303,7 @@ func linkedReposAPI(threadID string, repos []db.ListOrbReposRow, works map[strin
 }
 
 // workStateAPI 把推送状态行转成 API 形状：未推送数只在 unpushed 时给出。
-func workStateAPI(w db.ThreadWorkState) *apigen.ThreadWorkState {
+func workStateAPI(w db.ListThreadWorkStatesRow) *apigen.ThreadWorkState {
 	out := &apigen.ThreadWorkState{
 		State: apigen.ThreadWorkStateState(w.State), Uncommitted: int(w.Uncommitted), SampledAt: w.SampledAt, CheckedAt: w.CheckedAt,
 	}
@@ -397,18 +382,11 @@ func threadPullAPI(r db.ListThreadPullsRow) apigen.ThreadPull {
 	return out
 }
 
-// childCounts 返回 父线程 id → [子线程数, 处于 idle 的子线程数]。
-func (s *Service) childCounts(ctx context.Context) (map[string][2]int, error) {
-	all, err := s.st.Reader().ListThreads(ctx, db.ListThreadsParams{})
-	if err != nil {
-		return nil, err
-	}
-	return childCountsOf(all), nil
-}
-
-func childCountsOf(all []db.Thread) map[string][2]int {
+// 子线程计数包含被列表筛掉的线程。
+func childCountsOf(all []db.ListThreadIndexRow) map[string][2]int {
 	out := map[string][2]int{}
-	for _, t := range all {
+	for i := range all {
+		t := &all[i]
 		if t.ParentThreadID == nil {
 			continue
 		}

@@ -36,6 +36,7 @@ import {
 	loadStatsPage,
 	loadTagsPage,
 	loadThreadPage,
+	loadWorkItemPage,
 	preloadThreadPage,
 } from "./routes/preload";
 
@@ -64,7 +65,7 @@ const RoomPage = lazy(() =>
 );
 // 事项（M49）：`/items/:n` 解析所属 Bot，跳到它的主线打开事项对话框
 const WorkItemPage = lazy(() =>
-	import("./pages/WorkItemPage").then((m) => ({ default: m.WorkItemPage })),
+	loadWorkItemPage().then((m) => ({ default: m.WorkItemPage })),
 );
 
 // 项目分区（M9.6 / M24）：总览、新建、项目主页、线程子页与项目设置

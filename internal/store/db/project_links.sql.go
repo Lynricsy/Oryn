@@ -180,27 +180,21 @@ func (q *Queries) InsertOrbRepo(ctx context.Context, arg InsertOrbRepoParams) (i
 }
 
 const listAllOrbRepos = `-- name: ListAllOrbRepos :many
-SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, r.created_at,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, p.name, p.repo_url, p.hosted, p.base_branch
 FROM orb_repos r JOIN projects p ON p.id = r.project_id
 ORDER BY r.orb_id, r.mount_name
 `
 
 type ListAllOrbReposRow struct {
-	OrbID          string  `json:"orbId"`
-	ProjectID      string  `json:"projectId"`
-	MountName      string  `json:"mountName"`
-	State          string  `json:"state"`
-	Error          *string `json:"error"`
-	CreatedAt      int64   `json:"createdAt"`
-	Name           string  `json:"name"`
-	RepoUrl        *string `json:"repoUrl"`
-	Hosted         bool    `json:"hosted"`
-	BaseBranch     *string `json:"baseBranch"`
-	ShallowClone   bool    `json:"shallowClone"`
-	GithubPrevUrls string  `json:"githubPrevUrls"`
-	GithubGates    *string `json:"githubGates"`
-	ArchivedAt     *int64  `json:"archivedAt"`
+	OrbID      string  `json:"orbId"`
+	ProjectID  string  `json:"projectId"`
+	MountName  string  `json:"mountName"`
+	State      string  `json:"state"`
+	Error      *string `json:"error"`
+	Name       string  `json:"name"`
+	RepoUrl    *string `json:"repoUrl"`
+	Hosted     bool    `json:"hosted"`
+	BaseBranch *string `json:"baseBranch"`
 }
 
 func (q *Queries) ListAllOrbRepos(ctx context.Context) ([]ListAllOrbReposRow, error) {
@@ -218,49 +212,11 @@ func (q *Queries) ListAllOrbRepos(ctx context.Context) ([]ListAllOrbReposRow, er
 			&i.MountName,
 			&i.State,
 			&i.Error,
-			&i.CreatedAt,
 			&i.Name,
 			&i.RepoUrl,
 			&i.Hosted,
 			&i.BaseBranch,
-			&i.ShallowClone,
-			&i.GithubPrevUrls,
-			&i.GithubGates,
-			&i.ArchivedAt,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listArchiveOrbs = `-- name: ListArchiveOrbs :many
-SELECT id, orb_id FROM workspace_archives WHERE deleted_at IS NULL
-`
-
-type ListArchiveOrbsRow struct {
-	ID    string `json:"id"`
-	OrbID string `json:"orbId"`
-}
-
-// Source orb of each live workspace archive (linked repos of a thread whose orb was reclaimed).
-func (q *Queries) ListArchiveOrbs(ctx context.Context) ([]ListArchiveOrbsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listArchiveOrbs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListArchiveOrbsRow{}
-	for rows.Next() {
-		var i ListArchiveOrbsRow
-		if err := rows.Scan(&i.ID, &i.OrbID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -450,6 +406,58 @@ func (q *Queries) ListProjectLinks(ctx context.Context, projectID string) ([]Lis
 			&i.Hosted,
 			&i.BaseBranch,
 			&i.ArchivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadOrbRepos = `-- name: ListThreadOrbRepos :many
+SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, p.name, p.repo_url, p.hosted, p.base_branch
+FROM orb_repos r JOIN projects p ON p.id = r.project_id
+WHERE r.orb_id = ?1
+ORDER BY r.mount_name
+`
+
+type ListThreadOrbReposRow struct {
+	OrbID      string  `json:"orbId"`
+	ProjectID  string  `json:"projectId"`
+	MountName  string  `json:"mountName"`
+	State      string  `json:"state"`
+	Error      *string `json:"error"`
+	Name       string  `json:"name"`
+	RepoUrl    *string `json:"repoUrl"`
+	Hosted     bool    `json:"hosted"`
+	BaseBranch *string `json:"baseBranch"`
+}
+
+func (q *Queries) ListThreadOrbRepos(ctx context.Context, orbID string) ([]ListThreadOrbReposRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadOrbRepos, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadOrbReposRow{}
+	for rows.Next() {
+		var i ListThreadOrbReposRow
+		if err := rows.Scan(
+			&i.OrbID,
+			&i.ProjectID,
+			&i.MountName,
+			&i.State,
+			&i.Error,
+			&i.Name,
+			&i.RepoUrl,
+			&i.Hosted,
+			&i.BaseBranch,
 		); err != nil {
 			return nil, err
 		}

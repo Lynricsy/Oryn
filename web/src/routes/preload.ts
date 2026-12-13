@@ -38,6 +38,7 @@ export const loadProjectSettingsPage = () =>
 	import("../pages/projects/settings/ProjectSettingsPage");
 export const loadStatsPage = () => import("../pages/StatsPage");
 export const loadInboxPage = () => import("../pages/InboxPage");
+export const loadWorkItemPage = () => import("../pages/WorkItemPage");
 export const loadArtifactPage = () => import("../pages/ArtifactPage");
 export const loadArtifactsPage = () => import("../pages/ArtifactsPage");
 export const loadArtifactOpenPage = () => import("../pages/ArtifactOpenPage");
@@ -93,6 +94,7 @@ export function preloadRouteForPath(pathname: string): void {
 		fire("project-home", loadProjectHomePage);
 	else if (pathname.startsWith("/stats")) fire("stats", loadStatsPage);
 	else if (pathname.startsWith("/inbox")) fire("inbox", loadInboxPage);
+	else if (pathname.startsWith("/items/")) fire("work-item", loadWorkItemPage);
 	else if (pathname.startsWith("/artifacts/open/"))
 		fire("artifact-open", loadArtifactOpenPage);
 	else if (pathname === "/artifacts" || pathname === "/artifacts/trash")

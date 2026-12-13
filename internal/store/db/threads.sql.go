@@ -503,6 +503,92 @@ func (q *Queries) GetThreadByShortCode(ctx context.Context, shortCode string) (T
 	return i, err
 }
 
+const getThreadIndex = `-- name: GetThreadIndex :one
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
+       forked_from_entry_id, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until,
+       archived_at, unread, created_at, updated_at, last_message_at, last_prompt_at, space_id,
+       shipped_at, kind, main, bot_id, origin_bot_id, schedule_id, schedule_run, cwd, worktree,
+       hidden, workspace_archive_id
+FROM threads WHERE id = ?1
+`
+
+type GetThreadIndexRow struct {
+	ID                 string  `json:"id"`
+	ProjectID          *string `json:"projectId"`
+	OrbID              *string `json:"orbId"`
+	Title              string  `json:"title"`
+	TitleSource        string  `json:"titleSource"`
+	State              string  `json:"state"`
+	StateChangedAt     int64   `json:"stateChangedAt"`
+	ParentThreadID     *string `json:"parentThreadId"`
+	ForkedFromEntryID  *string `json:"forkedFromEntryId"`
+	LeafEntryID        *string `json:"leafEntryId"`
+	Model              *string `json:"model"`
+	ThinkingLevel      *string `json:"thinkingLevel"`
+	Color              *string `json:"color"`
+	Pinned             bool    `json:"pinned"`
+	SnoozedUntil       *int64  `json:"snoozedUntil"`
+	ArchivedAt         *int64  `json:"archivedAt"`
+	Unread             bool    `json:"unread"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	LastMessageAt      *int64  `json:"lastMessageAt"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
+	SpaceID            *string `json:"spaceId"`
+	ShippedAt          *int64  `json:"shippedAt"`
+	Kind               string  `json:"kind"`
+	Main               int64   `json:"main"`
+	BotID              *string `json:"botId"`
+	OriginBotID        *string `json:"originBotId"`
+	ScheduleID         *string `json:"scheduleId"`
+	ScheduleRun        *int64  `json:"scheduleRun"`
+	Cwd                *string `json:"cwd"`
+	Worktree           *string `json:"worktree"`
+	Hidden             int64   `json:"hidden"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
+}
+
+func (q *Queries) GetThreadIndex(ctx context.Context, id string) (GetThreadIndexRow, error) {
+	row := q.db.QueryRowContext(ctx, getThreadIndex, id)
+	var i GetThreadIndexRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.OrbID,
+		&i.Title,
+		&i.TitleSource,
+		&i.State,
+		&i.StateChangedAt,
+		&i.ParentThreadID,
+		&i.ForkedFromEntryID,
+		&i.LeafEntryID,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.Color,
+		&i.Pinned,
+		&i.SnoozedUntil,
+		&i.ArchivedAt,
+		&i.Unread,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LastMessageAt,
+		&i.LastPromptAt,
+		&i.SpaceID,
+		&i.ShippedAt,
+		&i.Kind,
+		&i.Main,
+		&i.BotID,
+		&i.OriginBotID,
+		&i.ScheduleID,
+		&i.ScheduleRun,
+		&i.Cwd,
+		&i.Worktree,
+		&i.Hidden,
+		&i.WorkspaceArchiveID,
+	)
+	return i, err
+}
+
 const listAllThreadLabels = `-- name: ListAllThreadLabels :many
 SELECT thread_id, label FROM thread_labels ORDER BY thread_id, label
 `
@@ -790,6 +876,109 @@ func (q *Queries) ListSpaceThreadTimes(ctx context.Context, spaceID string) ([]L
 	for rows.Next() {
 		var i ListSpaceThreadTimesRow
 		if err := rows.Scan(&i.CreatedAt, &i.ArchivedAt, &i.ShippedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadIndex = `-- name: ListThreadIndex :many
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
+       forked_from_entry_id, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until,
+       archived_at, unread, created_at, updated_at, last_message_at, last_prompt_at, space_id,
+       shipped_at, kind, main, bot_id, origin_bot_id, schedule_id, schedule_run, cwd, worktree,
+       hidden, workspace_archive_id
+FROM threads
+ORDER BY archived_at IS NOT NULL, pinned DESC, COALESCE(last_message_at, updated_at) DESC, id
+`
+
+type ListThreadIndexRow struct {
+	ID                 string  `json:"id"`
+	ProjectID          *string `json:"projectId"`
+	OrbID              *string `json:"orbId"`
+	Title              string  `json:"title"`
+	TitleSource        string  `json:"titleSource"`
+	State              string  `json:"state"`
+	StateChangedAt     int64   `json:"stateChangedAt"`
+	ParentThreadID     *string `json:"parentThreadId"`
+	ForkedFromEntryID  *string `json:"forkedFromEntryId"`
+	LeafEntryID        *string `json:"leafEntryId"`
+	Model              *string `json:"model"`
+	ThinkingLevel      *string `json:"thinkingLevel"`
+	Color              *string `json:"color"`
+	Pinned             bool    `json:"pinned"`
+	SnoozedUntil       *int64  `json:"snoozedUntil"`
+	ArchivedAt         *int64  `json:"archivedAt"`
+	Unread             bool    `json:"unread"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	LastMessageAt      *int64  `json:"lastMessageAt"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
+	SpaceID            *string `json:"spaceId"`
+	ShippedAt          *int64  `json:"shippedAt"`
+	Kind               string  `json:"kind"`
+	Main               int64   `json:"main"`
+	BotID              *string `json:"botId"`
+	OriginBotID        *string `json:"originBotId"`
+	ScheduleID         *string `json:"scheduleId"`
+	ScheduleRun        *int64  `json:"scheduleRun"`
+	Cwd                *string `json:"cwd"`
+	Worktree           *string `json:"worktree"`
+	Hidden             int64   `json:"hidden"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
+}
+
+func (q *Queries) ListThreadIndex(ctx context.Context) ([]ListThreadIndexRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadIndex)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadIndexRow{}
+	for rows.Next() {
+		var i ListThreadIndexRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.OrbID,
+			&i.Title,
+			&i.TitleSource,
+			&i.State,
+			&i.StateChangedAt,
+			&i.ParentThreadID,
+			&i.ForkedFromEntryID,
+			&i.LeafEntryID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Color,
+			&i.Pinned,
+			&i.SnoozedUntil,
+			&i.ArchivedAt,
+			&i.Unread,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastMessageAt,
+			&i.LastPromptAt,
+			&i.SpaceID,
+			&i.ShippedAt,
+			&i.Kind,
+			&i.Main,
+			&i.BotID,
+			&i.OriginBotID,
+			&i.ScheduleID,
+			&i.ScheduleRun,
+			&i.Cwd,
+			&i.Worktree,
+			&i.Hidden,
+			&i.WorkspaceArchiveID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

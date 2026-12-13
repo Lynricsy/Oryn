@@ -19,7 +19,7 @@ import { installNoFocusZoom, installViewportTracking } from "./lib/viewport";
 import { preloadRouteForPath } from "./routes/preload";
 import { installTheme } from "./state/theme";
 
-const PUBLIC_PATH = /^\/(?:login|setup|pair|s\/)(?:\/|$)/;
+const PUBLIC_PATH = /^\/(?:login|setup|pair|s)(?:\/|$)/i;
 
 async function boot() {
 	const root = document.getElementById("root");

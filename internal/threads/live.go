@@ -165,13 +165,13 @@ type frameHead struct {
 	Status      string            `json:"status"`
 	IsTerminal  *bool             `json:"isTerminal"`
 	Payload     json.RawMessage   `json:"payload"`
-	Message     json.RawMessage   `json:"message"`
 	StatusKey   string            `json:"statusKey"`
 	StatusText  string            `json:"statusText"`
 	WidgetKey   string            `json:"widgetKey"`
 	WidgetLines []json.RawMessage `json:"widgetLines"`
 	MessageID   string            `json:"messageId"`
 	EntryID     string            `json:"entryId"`
+	subagent    *subagentPayload
 }
 
 type messageHead struct {
@@ -195,10 +195,27 @@ type Effect struct {
 	Settled bool
 }
 
-// ApplyFrame 处理一条 omp 逻辑帧（response 帧不应传入）。
-func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
+func decodeLiveFrame(frame json.RawMessage) *frameHead {
 	var h frameHead
 	if json.Unmarshal(frame, &h) != nil {
+		return nil
+	}
+	if h.Type == "subagent_lifecycle" || h.Type == "subagent_progress" {
+		var p subagentPayload
+		if json.Unmarshal(h.Payload, &p) == nil {
+			h.subagent = &p
+		}
+	}
+	return &h
+}
+
+// ApplyFrame 处理一条 omp 逻辑帧（response 帧不应传入）。
+func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
+	return l.applyFrame(frame, decodeLiveFrame(frame))
+}
+
+func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
+	if h == nil {
 		return Effect{}
 	}
 	l.seq++
@@ -261,8 +278,8 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 			t.end = frame
 		}
 	case "subagent_lifecycle", "subagent_progress":
-		var p subagentPayload
-		if json.Unmarshal(h.Payload, &p) != nil {
+		p := h.subagent
+		if p == nil {
 			break
 		}
 		id := p.ID

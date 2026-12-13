@@ -289,7 +289,7 @@ func (s *Service) errorReason(ctx context.Context, t *thread) string {
 
 // publicShares 返回线程未撤销的公开分享数（0 时 nil，字段省略）。
 func (s *Service) publicShares(ctx context.Context, threadID string) *int {
-	n, err := s.st.Q.CountActiveThreadShares(ctx, threadID)
+	n, err := s.st.Reader().CountActiveThreadShares(ctx, threadID)
 	if err != nil || n == 0 {
 		return nil
 	}

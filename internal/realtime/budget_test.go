@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -111,6 +112,47 @@ func TestWaitReplayFollowsWrites(t *testing.T) {
 
 	c.close(websocket.StatusNormalClosure, "")
 	assert.ErrorIs(t, c.waitReplay(ctx, -1), context.Canceled, "连接关闭后不再等待")
+}
+
+// 同一连接的多个订阅共享窗口：同一次排空必须唤醒全部等待者，取消一个不应影响其余订阅。
+func TestReplayDrainBroadcast(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &conn{h: &Hub{}, replay: 100}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		canceled := make(chan error, 1)
+		go func() { canceled <- c.waitReplay(ctx, 0) }()
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { done <- c.waitReplay(t.Context(), 0) }()
+		}
+		synctest.Wait()
+		cancel()
+		require.ErrorIs(t, <-canceled, context.Canceled)
+		synctest.Wait()
+		require.Empty(t, done)
+		c.mu.Lock()
+		c.replay = 0
+		c.wakeReplayLocked()
+		c.mu.Unlock()
+		synctest.Wait()
+		require.Len(t, done, 2)
+		require.NoError(t, <-done)
+		require.NoError(t, <-done)
+	})
+}
+
+func TestPublicWindowExcludesBufferedLive(t *testing.T) {
+	c := &conn{h: &Hub{MaxPending: 1000}, public: true}
+	mine := &pubSub{buffering: true}
+	mine.stash(c, []byte("buffered"))
+	c.enqueue([]byte("page"))
+	c.sendReplay("snap")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// 4 字节页面和 6 字节快照占窗口，暂存的实时帧不占。已取消的上下文仅在需要等待时返回错误。
+	require.ErrorIs(t, c.waitWindow(ctx, 9, mine), context.Canceled)
+	require.NoError(t, c.waitWindow(ctx, 10, mine))
 }
 
 // 无需补发的订阅（afterSeq = lastSeq）同样受补发流控：此前的快照未写出时不再取、不再排入新快照，

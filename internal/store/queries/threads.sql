@@ -54,6 +54,23 @@ WHERE (CAST(sqlc.narg(state) AS TEXT) IS NULL OR state = CAST(sqlc.narg(state) A
   AND (CAST(sqlc.narg(q) AS TEXT) IS NULL OR title LIKE '%' || CAST(sqlc.narg(q) AS TEXT) || '%')
 ORDER BY pinned DESC, COALESCE(last_message_at, updated_at) DESC, id;
 
+-- name: ListThreadIndex :many
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
+       forked_from_entry_id, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until,
+       archived_at, unread, created_at, updated_at, last_message_at, last_prompt_at, space_id,
+       shipped_at, kind, main, bot_id, origin_bot_id, schedule_id, schedule_run, cwd, worktree,
+       hidden, workspace_archive_id
+FROM threads
+ORDER BY archived_at IS NOT NULL, pinned DESC, COALESCE(last_message_at, updated_at) DESC, id;
+
+-- name: GetThreadIndex :one
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
+       forked_from_entry_id, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until,
+       archived_at, unread, created_at, updated_at, last_message_at, last_prompt_at, space_id,
+       shipped_at, kind, main, bot_id, origin_bot_id, schedule_id, schedule_run, cwd, worktree,
+       hidden, workspace_archive_id
+FROM threads WHERE id = @id;
+
 -- M52 GET intake/targets: the 8 most recent unarchived, visible work threads, by the owner's last prompt (threads the
 -- owner never prompted fall back to updated_at).
 -- name: ListIntakeThreads :many

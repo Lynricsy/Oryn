@@ -2,7 +2,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -127,19 +126,30 @@ func (s *Server) GetHealthz(w http.ResponseWriter, _ *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "version": version.Version})
 }
 
-// WriteJSON 以 JSON 写出响应体。先编码进缓冲区再写头：编码失败（如值里有 NaN / ±Inf）时回 500 JSON 错误，
-// 而不是 200 加空体。
-func WriteJSON(w http.ResponseWriter, status int, v any) {
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(v); err != nil {
-		slog.Error("api: 编码 JSON 响应失败", "status", status, "err", err)
-		status = http.StatusInternalServerError
-		buf.Reset()
-		_ = json.NewEncoder(&buf).Encode(map[string]string{"code": "internal", "message": "failed to encode response"})
+// jsonResponse 在编码器第一次写出时才提交状态码，省去整份响应的二次缓冲和复制。
+type jsonResponse struct {
+	w      http.ResponseWriter
+	status int
+}
+
+func (r *jsonResponse) Write(p []byte) (int, error) {
+	if r.status != 0 {
+		r.w.WriteHeader(r.status)
+		r.status = 0
 	}
+	return r.w.Write(p)
+}
+
+// WriteJSON 以 JSON 写出响应体。编码失败（如值里有 NaN / ±Inf）时回 500 JSON 错误；
+// 已开始写出后的网络错误不能再追加错误体。
+func WriteJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(buf.Bytes())
+	out := jsonResponse{w: w, status: status}
+	if err := json.NewEncoder(&out).Encode(v); err != nil && out.status != 0 {
+		slog.Error("api: 编码 JSON 响应失败", "status", status, "err", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":"internal","message":"failed to encode response"}` + "\n"))
+	}
 }
 
 // WriteError 写出 {code, message} 错误体。

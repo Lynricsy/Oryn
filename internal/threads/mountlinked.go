@@ -8,7 +8,6 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
-	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 中途挂载关联仓库（M53）的错误码。
@@ -111,13 +110,13 @@ func (s *Service) MountLinkedRepo(ctx context.Context, threadID string, req Link
 
 // orbRepo 读 orb 上 projectID 的挂载（ok 为假 = 没有挂载）。
 func (s *Service) orbRepo(ctx context.Context, orbID, projectID string) (apigen.LinkedRepo, bool, error) {
-	rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+	rows, err := s.st.Q.ListThreadOrbRepos(ctx, orbID)
 	if err != nil {
 		return apigen.LinkedRepo{}, false, err
 	}
 	for i, r := range rows {
 		if r.ProjectID == projectID {
-			return linkedReposAPI("", []db.ListOrbReposRow{rows[i]}, nil)[0], true, nil
+			return linkedReposAPI("", rows[i:i+1], nil)[0], true, nil
 		}
 	}
 	return apigen.LinkedRepo{}, false, nil
