@@ -1603,6 +1603,7 @@ type ResearchSetting struct {
 	MineSince      *int64  `json:"mineSince"`
 	CappedDay      *string `json:"cappedDay"`
 	UpdatedAt      int64   `json:"updatedAt"`
+	ThinkingLevel  *string `json:"thinkingLevel"`
 }
 
 type ResearchTopic struct {

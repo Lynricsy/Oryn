@@ -173,14 +173,15 @@ func TestClearResearchModelResetsToDefaultRole(t *testing.T) {
 	def, _ := e.c.assistantDefaults(e.ctx)
 	require.Empty(t, def, "前提：助手没有显式默认模型")
 
-	a := "prov-a/model-a"
-	require.NoError(t, e.st.Q.UpsertResearchSettings(e.ctx, db.UpsertResearchSettingsParams{Model: &a, McpTools: "{}", UpdatedAt: 1}))
+	a, low := "prov-a/model-a", "low"
+	require.NoError(t, e.st.Q.UpsertResearchSettings(e.ctx, db.UpsertResearchSettingsParams{Model: &a, ThinkingLevel: &low, McpTools: "{}", UpdatedAt: 1}))
 	id, err := e.c.EnsureResearcher(e.ctx, research.RoleWeb)
 	require.NoError(t, err)
 	require.Equal(t, a, deref(e.row(id).Model), "研究员以研究专用模型 A 创建")
+	require.Equal(t, low, deref(e.row(id).ThinkingLevel), "研究员以研究专用思考档位创建")
 
 	require.NoError(t, e.st.Q.UpsertResearchSettings(e.ctx, db.UpsertResearchSettingsParams{Model: nil, McpTools: "{}", UpdatedAt: 2}))
-	require.NoError(t, e.c.SetResearcherModel(e.ctx, ""))
+	require.NoError(t, e.c.SetResearcherModel(e.ctx, "", ""))
 
 	row := e.row(id)
 	assert.Nil(t, row.Model, "清空研究模型后研究员线程仍记着旧模型 A")

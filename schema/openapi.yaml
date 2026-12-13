@@ -16832,6 +16832,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/ModelRef'
           description: 研究员用的模型；省略 = 与助手相同
+        thinkingLevel:
+          type: string
+          description: 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同
         dailyUsd:
           type: number
           minimum: 0.1

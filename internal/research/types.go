@@ -114,8 +114,8 @@ type Host interface {
 	PostFinding(ctx context.Context, f Finding)
 	// RefreshPolicy 以当前设置刷新协调宿主的出站策略（研究可用的 MCP 工具变化时）。
 	RefreshPolicy(ctx context.Context) error
-	// SetResearcherModel 改研究员用的模型（"provider/id"；空 = 协调对话的缺省模型）。
-	SetResearcherModel(ctx context.Context, model string) error
+	// SetResearcherModel 改研究员用的模型（"provider/id"）与思考档位；空 = 与全局助手相同。
+	SetResearcherModel(ctx context.Context, model, thinking string) error
 }
 
 // Notifier 发系统通知（*notify.Service 实现）。

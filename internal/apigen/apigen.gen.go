@@ -17918,6 +17918,9 @@ type ResearchSettings struct {
 	// Preferences 主人的研究偏好（自由文本，交给研究员）
 	Preferences string `json:"preferences"`
 
+	// ThinkingLevel 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+
 	// Web 公网话题跟进
 	Web bool `json:"web"`
 }

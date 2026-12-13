@@ -13207,6 +13207,8 @@ export interface components {
             mcp: boolean;
             /** @description 研究员用的模型；省略 = 与助手相同 */
             model?: components["schemas"]["ModelRef"];
+            /** @description 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同 */
+            thinkingLevel?: string;
             /** @description 研究员对话每日花费硬上限（美元，本地时区的自然日） */
             dailyUsd: number;
             /** @description 主人的研究偏好（自由文本，交给研究员） */
