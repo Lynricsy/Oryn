@@ -484,9 +484,12 @@ impl Shell for TauriShell {
         self.show_launcher();
     }
 
-    fn push_subscription_id(&self) -> Option<String> {
+    async fn push_subscription_id(&self) -> Option<String> {
         #[cfg(mobile)]
-        return crate::mobile::runtime(&self.app).and_then(|m| m.core.subscription_id());
+        return match crate::mobile::runtime(&self.app) {
+            Some(m) => m.core.subscription_id().await,
+            None => None,
+        };
         #[cfg(desktop)]
         None
     }

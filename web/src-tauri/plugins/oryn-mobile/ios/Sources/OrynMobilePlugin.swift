@@ -505,12 +505,13 @@ class OrynMobilePlugin: Plugin {
     }
   }
 
+  /// 清完即应答，不等权限查询（Rust 侧忽略应答体，同步调用不能被系统通知服务拖住）。
   @objc public func pushDisable(_ invoke: Invoke) {
     DispatchQueue.main.async { UIApplication.shared.unregisterForRemoteNotifications() }
     PushKeyStore.clear()
     PushStore.clear()
     PushLog.info("push.disable")
-    PushStore.state { invoke.resolve($0) }
+    invoke.resolve()
   }
 
   @objc public func pushMarkSynced(_ invoke: Invoke) throws {
