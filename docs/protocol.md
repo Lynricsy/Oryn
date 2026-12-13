@@ -607,7 +607,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 - `id` 是通知 id，只用于去重与补拉，不含标题、正文、线程 id 等任何内容。
 - 大小：FCM data 上限 4096 字节（[FCM 消息类型](https://firebase.google.com/docs/cloud-messaging/customize-messages/set-message-type)）。密文 = 明文 + 103 字节，base64 后再加 `v` / `id`，因此网关路径的明文上限为 2800 字节（Web Push 为 3000），超出时去掉 `body`；`e` 最长 3871 字符。
 - FCM 不设 `collapse_key`（非折叠消息）。依据 [FCM collapsible message types](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types)：每个注册令牌同时最多保留 4 个不同 collapse key 的离线消息，超出时「保留哪 4 个没有确定规则」，被淘汰的消息 App 不会得到任何通知；按线程分配 collapse key 会让离线期间第 5 个线程起的通知被静默丢弃。非折叠消息每台设备最多存 100 条，超出时全部丢弃，设备上线后 FCM 回调 [`FirebaseMessagingService.onDeletedMessages()`](https://firebase.google.com/docs/reference/android/com/google/firebase/messaging/FirebaseMessagingService#onDeletedMessages())，丢失总会被 App 察觉。
-- APNs 设 `apns-collapse-id`（按线程，见网关一节）：APNs 对离线设备每个 App 只保留最后一条，与 FCM 的 4 槽规则无关。iOS 本轮不补发离线期间被 APNs 丢弃的通知，打开 App 时的未读状态为准。
+- APNs 不设 `apns-collapse-id`：同一线程的每条通知在通知中心各自保留、按 `threadIdentifier`（线程 tag）叠成一组；线程被标为已读时 App 经 `host_clear_notifications` 清掉该线程已投递的通知。APNs 对离线设备每个 App 只保留最后一条，与 FCM 的 4 槽规则无关。iOS 本轮不补发离线期间被 APNs 丢弃的通知，打开 App 时的未读状态为准。
 - 补拉（Android）：`onDeletedMessages()` 里用设备令牌请求 `GET /api/v1/notifications?unread=true&limit=50`，按 `before=<本页最后一条的 createdAt>` 翻页到某页不足 50 条为止，总量上限 200 条；只取未读是为了让较早仍待回答的 `input` 不会被一页已读通知挤出窗口。对 `input` 还要求 `resolvedAt` 为空、且未显示过的通知按同一套流程显示系统通知。请求失败、或到达上限时最后一页仍是满页，再显示一条通用的「Oryn 有新通知」。TTL 过期（离线超过 24 小时）的消息不补发。
 - Android 合并通知以推送的 `tag` 为准；补拉和本地通知按路径分组：普通线程和助手对话按线程、房间按房间（同 Web Push），专职 Bot 主线按 `oryn-<botId>`，用量和研究预算为 `oryn-budget`，定时和 GitHub 为 `oryn-automations`。
 - Android 通知点击落点（封闭集合，只看 `url`）：`/t/<threadId>` → `oryn://thread/<threadId>`；`/stats` 下的路径 → `oryn://stats`（`/stats/usage`）；`/settings/automations` 下的路径 → `oryn://automations`（`/settings/automations`）。`/assistant/b/<botId>`、`/assistant/<threadId>`、`/assistant/rooms/<roomId>`、`/settings/assistant`、`/settings/git` 仅接受完整匹配，使用 `oryn://go?path=<百分号编码的站内路径>` 打开原页。其余回退到 `oryn://open`（首页）。
@@ -640,14 +640,14 @@ App Links（`/.well-known/assetlinks.json`）不启用：通知、分享与跳�
 - 设备请求头：`Oryn-Device-Key`（base64url 无填充的 65 字节未压缩点）、`Oryn-Timestamp`、`Oryn-Signature`（base64url 的 ECDSA P-256 / SHA-256 DER）。
 - 两种身份头恰有其一；同时出现或带查询串 → 400 `malformed`。
 - 签名输入：`oryn-push-gw/1\n<METHOD>\n<网关 origin><路径>\n<Oryn-Timestamp>\n<hex(SHA-256(请求体))>`，hex 小写，origin 为网关配置的 `public_origin`、无尾斜杠。签名只对该网关、该路径、该请求体有效。时钟差超过 5 分钟 → 401 `clock_skew`；其它验签失败 → 401 `bad_signature`。请求体上限 8 KiB。
-- `collapse = base64url(SHA-256(grant ‖ tag))` 的前 22 个字符，网关看不出线程。
+- `collapse = base64url(SHA-256(grant ‖ tag))` 的前 22 个字符，网关看不出线程（协议仍接受；orynd 目前不发，见下）。
 
 **orynd 侧**
 
 - 配置：`push: { gateway: { url: "https://push.oryn.best" } }`（缺省值），空串关闭。只能是不带路径的 origin，https 或回环主机的 http。只有手机登记了 `kind: gateway` 订阅时 orynd 才会访问网关，没开推送的实例不产生任何对外流量。
 - `GET /api/v1/push/gateway`（已鉴权）→ `{v: 1, origin, hostKey}`；关闭时 404 `gateway_disabled`。这里的 `origin` 只是 orynd 的选择，App 在发出任何网关请求前先核对它在不在本构建的受信列表里。
 - `POST /api/v1/push/subscriptions` 的 `{kind: "gateway", gateway, grant, keys}`：`grant` 匹配 `^[A-Za-z0-9_-]{22}$`，`keys` 校验同 Web Push，不得带 `endpoint`。`gateway` 不等于当前 origin → 409 `gateway_changed`。orynd 先以主机签名调 `POST /v1/grants/verify {grant}`：410 / 403 → 409 `gateway_grant_invalid`；网络错误或 5xx → 502 `gateway_unreachable`。通过后按 `endpoint = <origin>/v1/grants/<grant>` upsert（表结构不变）。
-- 投递：载荷按上文加密（明文上限 2800），以主机签名 `POST /v1/push {grant, id, collapse, e}`；撤回消息带 `withdraw: true`、不带 `collapse`。订阅的 endpoint 前缀不是当前 origin → 删除订阅、不发送。结果：202 成功；410 / 403 → 删除订阅；429 / 502 / 503 → 按 `Retry-After` 或退避重试；401 → 不重试，并告警提示检查时钟；其余失败不重试。
+- 投递：载荷按上文加密（明文上限 2800），以主机签名 `POST /v1/push {grant, id, e}`（不带 `collapse`，同一线程的通知逐条保留）；撤回消息带 `withdraw: true`。订阅的 endpoint 前缀不是当前 origin → 删除订阅、不发送。结果：202 成功；410 / 403 → 删除订阅；429 / 502 / 503 → 按 `Retry-After` 或退避重试；401 → 不重试，并告警提示检查时钟；其余失败不重试。
 - orynd 不主动吊销网关授权：订阅行删除后它不再发送，授权 90 天未用自然过期。吊销由手机直接找网关。
 
 **网关接口**

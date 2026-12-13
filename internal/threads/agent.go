@@ -846,6 +846,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	}
 	// 状态与流都到位才算就绪（二者经不同的 yamux 流到达，先后不定）
 	t.live.AgentReady()
+	t.advisorReadyLocked()
 	s.notifyReadyWaiters(t, apigen.AgentStatusReady)
 	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
 	s.registerChatSecretsLocked(t, nil)
@@ -1224,6 +1225,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.settled = false
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)
+		t.advisorTurnStartLocked()
 	case "message_start":
 		onMessageStartLocked(t, line)
 	case "session_settled":
@@ -1260,6 +1262,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
 		onRunEndLocked(t, line)
+		s.advisorTurnEndLocked(t, line)
+	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
+		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
 		s.onPromptResultLocked(t, line)
 	}

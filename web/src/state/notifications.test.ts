@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
 import i18n from "../i18n";
-import { host } from "../lib/host";
+import { host, type MobileHost } from "../lib/host";
 import {
 	type AppNotification,
 	notificationsStore,
@@ -519,5 +519,28 @@ describe("桌面壳里（M6）", () => {
 		expect(s().toasts).toHaveLength(1);
 		expect(notify).not.toHaveBeenCalled();
 		expect(FakeNotification.created).toHaveLength(0);
+	});
+});
+
+describe("移动壳里：已读时清掉通知中心的系统通知", () => {
+	const h = host as { mobile: MobileHost | null };
+	const clearNotifications = vi.fn();
+	beforeEach(() => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(() => new Promise<Response>(() => {})),
+		);
+		h.mobile = { clearNotifications } as unknown as MobileHost;
+	});
+	afterEach(() => {
+		h.mobile = null;
+		clearNotifications.mockReset();
+	});
+
+	it("线程已读只清该线程，全部已读清全部，单条（无线程）不清", () => {
+		s().onRead({ threadId: TID });
+		s().onRead();
+		s().onRead({ id: "x" });
+		expect(clearNotifications.mock.calls).toEqual([[TID], []]);
 	});
 });

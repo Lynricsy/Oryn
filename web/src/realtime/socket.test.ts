@@ -1173,12 +1173,23 @@ describe("RealtimeClient", () => {
 		describe("移动壳后台挂起（M7 4.9）", () => {
 			const mobileHost = host as { mobile: unknown };
 			let saved: unknown;
+			const clearNotifications = vi.fn();
 			beforeEach(() => {
 				saved = mobileHost.mobile;
-				mobileHost.mobile = {};
+				mobileHost.mobile = { clearNotifications };
 			});
 			afterEach(() => {
 				mobileHost.mobile = saved;
+				clearNotifications.mockReset();
+			});
+
+			it("前台看着线程（打开、回到前台）就清掉它已投递的系统通知；不看线程时不清", async () => {
+				await connected(client);
+				client.focus(TID);
+				setVisibility("hidden");
+				setVisibility("visible");
+				client.focus(null);
+				expect(clearNotifications.mock.calls).toEqual([[TID], [TID]]);
 			});
 
 			it("隐藏 30 秒后关闭连接并置 idle、不再重连；回前台立即重连并补订阅", async () => {

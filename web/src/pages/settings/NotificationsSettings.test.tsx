@@ -551,6 +551,7 @@ describe("NotificationsSettings 此设备（移动壳，M7）", () => {
 			setChrome: vi.fn(),
 			openNotificationSettings: vi.fn(),
 			syncAssistantAvatar: vi.fn(),
+			clearNotifications: vi.fn(),
 			changeServer: vi.fn(),
 			pushTransport: false,
 			sink: null,
@@ -594,14 +595,15 @@ describe("最近通知", () => {
 });
 
 describe("预算", () => {
-	it("预算分组在渠道之后、最近通知之前，告警开关在这里（编辑见 BudgetSettings.test）", async () => {
+	it("预算分组在通知摘要之后、最近通知之前，告警开关在这里（编辑见 BudgetSettings.test）", async () => {
 		mount();
 		const budget = await screen.findByRole("region", { name: "预算" });
 		const titles = screen
 			.getAllByRole("region")
 			.map((r) => r.getAttribute("aria-labelledby"))
 			.map((id) => (id ? document.getElementById(id)?.textContent : ""));
-		expect(titles.indexOf("预算")).toBe(titles.indexOf("渠道") + 1);
+		expect(titles.indexOf("通知摘要")).toBe(titles.indexOf("渠道") + 1);
+		expect(titles.indexOf("预算")).toBe(titles.indexOf("通知摘要") + 1);
 		expect(titles.indexOf("最近通知")).toBe(titles.indexOf("预算") + 1);
 		expect(
 			await within(budget).findByRole("switch", { name: "预算告警" }),
@@ -625,5 +627,56 @@ describe("纯函数", () => {
 			),
 		).toBe("Chrome · Android");
 		expect(uaSummary("")).toBe("—");
+	});
+});
+
+describe("通知摘要", () => {
+	const puts = () =>
+		calls.filter(
+			(c) =>
+				c.method === "PUT" &&
+				c.path === "/api/v1/settings/notification-summary",
+		);
+
+	it("缺省关闭；打开后才显示超时，超时在失焦时提交", async () => {
+		mount();
+		const toggle = await screen.findByRole("switch", {
+			name: "用小模型总结完成通知",
+		});
+		expect(toggle).not.toBeChecked();
+		expect(screen.queryByLabelText("超时（秒）")).toBeNull();
+
+		fireEvent.click(toggle);
+		await waitFor(() =>
+			expect(puts().map((c) => c.body)).toEqual([
+				{ enabled: true, timeoutSeconds: 8 },
+			]),
+		);
+		const input = await screen.findByLabelText("超时（秒）");
+		expect(input).toHaveValue(8);
+
+		fireEvent.change(input, { target: { value: "15" } });
+		fireEvent.blur(input);
+		await waitFor(() =>
+			expect(puts().map((c) => c.body)).toEqual([
+				{ enabled: true, timeoutSeconds: 8 },
+				{ enabled: true, timeoutSeconds: 15 },
+			]),
+		);
+	});
+
+	it("超时越界时提示范围且不提交", async () => {
+		mount();
+		fireEvent.click(
+			await screen.findByRole("switch", { name: "用小模型总结完成通知" }),
+		);
+		const input = await screen.findByLabelText("超时（秒）");
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		fireEvent.change(input, { target: { value: "0" } });
+		fireEvent.blur(input);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"请输入 1–60 的整数。",
+		);
+		expect(puts()).toHaveLength(1);
 	});
 });

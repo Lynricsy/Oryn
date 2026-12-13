@@ -22,6 +22,12 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
+	SUMMARY_TIMEOUT_MAX,
+	SUMMARY_TIMEOUT_MIN,
+	useNotificationSummarySettings,
+	useSetNotificationSummary,
+} from "../../api/notification-summary-queries";
+import {
 	type NotificationChannel,
 	notifyKeys,
 	useCreateChannel,
@@ -1187,6 +1193,91 @@ function RecentCard() {
 	);
 }
 
+/**
+ * 通知摘要（缺省关闭）：完成通知先请小模型把最后一条回复总结成一两句；超时（1–60 秒，缺省 8）或失败时用直接转换的纯文本。
+ * 超时在失焦或回车时提交，非法值不提交并提示范围。
+ */
+function SummaryGroup(): ReactNode {
+	const { t } = useTranslation();
+	const settings = useNotificationSummarySettings();
+	const set = useSetNotificationSummary();
+	const saved = settings.data;
+	const [draft, setDraft] = useState<string | null>(null);
+	const text = draft ?? (saved ? String(saved.timeoutSeconds) : "");
+	const seconds = Number(text);
+	const valid =
+		Number.isInteger(seconds) &&
+		seconds >= SUMMARY_TIMEOUT_MIN &&
+		seconds <= SUMMARY_TIMEOUT_MAX;
+	const commitTimeout = () => {
+		if (!saved || draft === null || !valid) return;
+		setDraft(null);
+		if (seconds !== saved.timeoutSeconds)
+			set.mutate({ ...saved, timeoutSeconds: seconds });
+	};
+	return (
+		<Group title={t("notifySettings.summary.title")}>
+			<GroupList>
+				<GroupRow
+					icon="brain"
+					title={t("notifySettings.summary.label")}
+					meta={t("notifySettings.summary.hint")}
+					trailing={
+						settings.isPending ? (
+							<Spinner />
+						) : saved ? (
+							<Toggle
+								hideLabel
+								checked={saved.enabled}
+								onChange={(enabled) => set.mutate({ ...saved, enabled })}
+								label={t("notifySettings.summary.label")}
+							/>
+						) : undefined
+					}
+				>
+					{settings.error || set.error ? (
+						<ErrorText error={settings.error ?? set.error} />
+					) : undefined}
+				</GroupRow>
+				{saved?.enabled && (
+					<GroupRow
+						icon="hourglass"
+						title={t("notifySettings.summary.timeout")}
+						meta={t("notifySettings.summary.timeoutHint")}
+						trailing={
+							<TextInput
+								type="number"
+								inputMode="numeric"
+								min={SUMMARY_TIMEOUT_MIN}
+								max={SUMMARY_TIMEOUT_MAX}
+								step={1}
+								className="w-20"
+								aria-label={t("notifySettings.summary.timeout")}
+								aria-invalid={!valid || undefined}
+								value={text}
+								onChange={(e) => setDraft(e.target.value)}
+								onBlur={commitTimeout}
+								onKeyDown={(e) => {
+									if (e.key === "Enter") commitTimeout();
+								}}
+							/>
+						}
+					>
+						{!valid && (
+							<p role="alert" className="text-err text-xs">
+								{t("notifySettings.summary.timeoutInvalid", {
+									min: SUMMARY_TIMEOUT_MIN,
+									max: SUMMARY_TIMEOUT_MAX,
+								})}
+							</p>
+						)}
+					</GroupRow>
+				)}
+			</GroupList>
+		</Group>
+	);
+}
+
 export default function NotificationsSettings(): ReactNode {
 	// 分组间距（30px）由设置页外壳给出
 	return (
@@ -1199,6 +1290,7 @@ export default function NotificationsSettings(): ReactNode {
 				<DeviceCard />
 			)}
 			<ChannelsCard />
+			<SummaryGroup />
 			<BudgetGroup />
 			<RecentCard />
 		</>

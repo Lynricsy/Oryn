@@ -403,6 +403,7 @@ type thread struct {
 	queue                [][]byte
 	pending              map[string]*pendingCmd
 	settled              bool
+	advisor              advisorTrack
 	state                string
 	unread               bool
 	leaf                 *string
@@ -909,7 +910,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		_ = s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
 	}
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
-		OriginBot: t.originBot}
+		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）

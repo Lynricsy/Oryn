@@ -38,8 +38,9 @@ pub const MAIN: &str = "main";
 /// 15 = 分享进来先发元数据、按池导入（`host_share_import`）、落点同步（`host_intake_targets_set`），
 /// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状），
 /// 16 = Handoff `host_activity_set`（iOS、macOS；其它平台空操作），桌面也收分享进来（打开方式、拖到图标、
-/// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`）。
-pub const BRIDGE: u32 = 16;
+/// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`，
+/// 17 = 移动端清除已投递通知 `host_clear_notifications`（页面在线程已读时调用））。
+pub const BRIDGE: u32 = 17;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;

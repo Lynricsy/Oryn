@@ -274,6 +274,10 @@ export const notificationsStore = createStore<NotificationsState>(
 			},
 			onRead: (target) => {
 				applyRead(target);
+				// 移动壳：已读（本机或别处，服务端广播）的线程不再在通知中心里留着已投递的系统通知；单条（无线程）的不清
+				if (!target) host.mobile?.clearNotifications();
+				else if ("threadId" in target)
+					host.mobile?.clearNotifications(target.threadId);
 				if (target) void get().load();
 			},
 			markRead: async (target) => {

@@ -60,6 +60,7 @@ const MOBILE_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-set-chrome",
     "allow-host-open-notification-settings",
     "allow-host-sync-assistant-avatar",
+    "allow-host-clear-notifications",
     "allow-host-tab-bar-set",
     "allow-host-tab-bar-cover",
     "allow-host-sink-set",
@@ -512,7 +513,7 @@ mod tests {
         assert!(s.starts_with("window.__ORYN_HOST__ = Object.freeze({"));
         assert!(s.contains("\"version\":\"9.8.7-rc.1\""));
         assert!(s.contains("\"kind\":\"tauri\""));
-        assert!(s.contains("\"bridge\":16"));
+        assert!(s.contains("\"bridge\":17"));
         assert!(s.contains("host_open_external"));
         assert!(s.contains("window!==window.top"));
         assert!(!s.contains("chrome"));
@@ -544,7 +545,7 @@ mod tests {
         ));
         assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 18);
         assert!(DESKTOP_HOST_PERMISSIONS.contains(&"allow-host-open-external"));
-        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 29);
+        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 30);
         // 分享出去、分享进来（桌面 S4 起）与 Handoff（其它平台空操作）：两端都有
         for p in [
             "allow-host-share-stage",

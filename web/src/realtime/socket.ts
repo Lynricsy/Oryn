@@ -820,6 +820,9 @@ export class RealtimeClient {
 	private sendFocus(force: boolean) {
 		const threadId = this.effectiveFocus();
 		if (!force && threadId === this.sentFocus) return;
+		// 移动壳：主人在前台看着这条线程（打开线程、回到前台、重连）就清掉它在通知中心里已投递的通知。
+		// 不能只靠 notifications.read：别处已读过的线程再打开时服务端不会再广播已读
+		if (threadId) host.mobile?.clearNotifications(threadId);
 		if (this.send({ type: "focus", threadId })) this.sentFocus = threadId;
 	}
 

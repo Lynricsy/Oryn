@@ -3641,6 +3641,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/notification-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 通知摘要设置 */
+        get: operations["getNotificationSummarySettings"];
+        /**
+         * 设置通知摘要（整体替换）
+         * @description 尚未初始化所有者 → 409。下一条完成通知起生效。
+         */
+        put: operations["putNotificationSummarySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/agent-auto-resume": {
         parameters: {
             query?: never;
@@ -11641,6 +11662,15 @@ export interface components {
         GenerativeUISettings: {
             /** @description M33：agent 是否可以用 render_ui / render_html 在对话里给出视图（关闭后不注册工具、不注入指引） */
             enabled: boolean;
+        };
+        NotificationSummarySettings: {
+            /**
+             * @description 线程完成通知是否先请小模型（config.yml 的 smol 角色，未配置时回落 default）把最后一条回复总结成一两句再推送（缺省关闭）。
+             *     只用于完成通知；等待作答与出错的通知保持原文。
+             */
+            enabled: boolean;
+            /** @description 单次总结的超时（秒，缺省 8）。超时或失败时用按 Markdown 直接转换的纯文本摘要，不会丢通知 */
+            timeoutSeconds: number;
         };
         SelectionAction: {
             id: string;
@@ -25341,6 +25371,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GenerativeUISettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getNotificationSummarySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前设置（尚未初始化所有者时为缺省值：关闭、8 秒） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSummarySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putNotificationSummarySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSummarySettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSummarySettings"];
                 };
             };
             default: components["responses"]["Error"];
