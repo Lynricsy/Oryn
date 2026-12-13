@@ -2228,7 +2228,7 @@ main.pt-safe[data-safe-bleed] {
 .boot-splash::before,
 .boot-splash-dots,
 .boot-splash-mark {
-	transition: opacity 280ms var(--ease);
+	transition: opacity 140ms var(--ease);
 }
 .boot-splash-mark {
 	position: relative;

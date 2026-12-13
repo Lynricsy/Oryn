@@ -11,7 +11,7 @@ describe("Markdown", () => {
 		expect(container.querySelectorAll("p")).toHaveLength(1);
 	});
 
-	it("文档模式按 GitHub 渲染：内嵌 HTML 清洗后保留对齐与尺寸、脚本被剥掉，徽章换行不断行", () => {
+	it("文档模式按 GitHub 渲染：内嵌 HTML 清洗后保留对齐与尺寸、脚本被剥掉，徽章换行不断行", async () => {
 		const { container } = render(
 			<Markdown
 				document
@@ -20,8 +20,12 @@ describe("Markdown", () => {
 				}
 			/>,
 		);
-		const div = container.querySelector(".md-doc > div");
-		expect(div?.getAttribute("align")).toBe("center");
+		await waitFor(() =>
+			expect(container.querySelector(".md-doc > div")).toHaveAttribute(
+				"align",
+				"center",
+			),
+		);
 		const [logo, ...badges] = container.querySelectorAll("img");
 		expect(logo?.getAttribute("width")).toBe("88");
 		expect(logo?.hasAttribute("onerror")).toBe(false);
@@ -48,6 +52,7 @@ describe("Markdown", () => {
 		});
 		const table = '| 名 | 说明 |\n   | - | - |\n   | **a** | x, "y"<br>z |';
 		render(<Markdown document text={`1. 列表\n\n   ${table}`} />);
+		await waitFor(() => expect(document.querySelector("td br")).not.toBeNull());
 		fireEvent.click(
 			screen.getByRole("button", {
 				name: i18n.t("markdownTable.copyMarkdown"),

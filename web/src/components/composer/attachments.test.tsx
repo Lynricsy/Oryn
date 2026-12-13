@@ -10,6 +10,7 @@ import {
 	render,
 	renderHook,
 	screen,
+	waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
@@ -286,7 +287,7 @@ describe("addUploaded（系统分享）", () => {
 		expect(result.current.uploading).toBe(false);
 	});
 
-	it("已上传与 fileOnly 的图片附件均显示小预览缩略图而非类型图标，点击打开灯箱", () => {
+	it("已上传与 fileOnly 的图片附件均显示小预览缩略图而非类型图标，点击打开灯箱", async () => {
 		const { result } = renderHook(() => useAttachments());
 		const photo = { ...meta("att_p", "photo.jpg"), mime: "image/jpeg" };
 		act(() =>
@@ -303,9 +304,11 @@ describe("addUploaded（系统分享）", () => {
 			"src",
 			"/api/v1/attachments/att_p/content?inline=true",
 		);
-		expect(
-			container.querySelectorAll('svg[data-file-icon="pdf"]'),
-		).toHaveLength(1);
+		await waitFor(() =>
+			expect(
+				container.querySelectorAll('svg[data-file-icon="pdf"]'),
+			).toHaveLength(1),
+		);
 		expect(container.querySelector('svg[data-file-icon="image"]')).toBeNull();
 		// 鼠标点击图片附件（含文字区）弹出灯箱预览
 		fireEvent.click(screen.getByText("photo.jpg"));
