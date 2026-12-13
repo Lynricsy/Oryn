@@ -49,6 +49,9 @@ func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 	// M49：主人在 Web 新建的 Bot 带首轮（create_bot 工具不带）
 	p := bots.CreateParams{Name: &req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage,
 		CreatedBy: bots.CreatedByOwner, FirstRun: true}
+	if req.Duties != nil {
+		p.Duties = *req.Duties
+	}
 	if req.Persona != nil {
 		p.Persona = *req.Persona
 	}
@@ -90,6 +93,9 @@ func (s *Server) PutBotIdentity(w http.ResponseWriter, r *http.Request, id apige
 		return
 	}
 	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage}
+	if req.Duties != nil {
+		p.Duties = *req.Duties
+	}
 	if req.Persona != nil {
 		p.Persona = *req.Persona
 	}
@@ -207,6 +213,9 @@ func (s *Server) botJSON(ctx context.Context, b db.Bot) apigen.Bot {
 		ID: b.ID, ShortID: bots.ShortID(b), IsPrimary: bots.IsPrimary(b), CreatedBy: b.CreatedBy,
 		ComputerBinding: b.ComputerBinding, Name: nonEmpty(b.Name), Title: nonEmpty(b.Title),
 		AvatarIcon: nonEmpty(b.AvatarIcon), AvatarImage: nonEmpty(b.AvatarImage), ArchivedAt: b.ArchivedAt, CreatedAt: b.CreatedAt,
+	}
+	if b.Duties != "" {
+		out.Duties = &b.Duties
 	}
 	if b.Persona != "" {
 		out.Persona = &b.Persona

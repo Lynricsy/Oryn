@@ -103,15 +103,28 @@ describe("设置 → Bots", () => {
 		fireEvent.change(within(dialog).getByLabelText("头衔"), {
 			target: { value: "每周汇总" },
 		});
+		const duties = within(dialog).getByLabelText("工作内容");
+		fireEvent.change(duties, { target: { value: "字".repeat(30001) } });
+		expect(create).toBeDisabled();
+		fireEvent.change(duties, { target: { value: " 每周五整理进展 " } });
+		fireEvent.change(within(dialog).getByLabelText("Persona"), {
+			target: { value: "简洁直接" },
+		});
 		fireEvent.click(create);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(calls.find((c) => c.method === "POST")).toEqual({
 			method: "POST",
 			path: "/api/v1/bots",
-			body: { name: "周报员", title: "每周汇总" },
+			body: {
+				name: "周报员",
+				title: "每周汇总",
+				duties: "每周五整理进展",
+				persona: "简洁直接",
+			},
 		});
 		const bot = server.bots.activeBots().find((b) => b.name === "周报员");
 		expect(bot?.firstRun).toBe(true);
+		expect(bot?.duties).toBe("每周五整理进展");
 		expect(screen.getByTestId("where")).toHaveTextContent(
 			`/assistant/b/${bot?.id}`,
 		);
@@ -224,6 +237,41 @@ describe("设置 → Bots", () => {
 		expect(
 			await screen.findByDisplayValue(/主人更关心评测方法/),
 		).toBeInTheDocument();
+	});
+
+	it("详情：保存工作内容带回名字、头衔与 persona，再改名字不丢工作内容", async () => {
+		mount(`/settings/bots/${M44_IDS.researcher}`);
+		const card = within(await screen.findByTestId("identity-assistant"));
+		const name = card.getByLabelText("名字");
+		await waitFor(() => expect(name).toHaveValue("研究员"));
+		const duties = card.getByLabelText("工作内容");
+		fireEvent.change(duties, {
+			target: { value: "  每周整理新论文\n列出评测方法  " },
+		});
+		fireEvent.click(card.getByRole("button", { name: "保存工作内容" }));
+		const identity = {
+			name: "研究员",
+			title: "论文与资料调研",
+			duties: "每周整理新论文\n列出评测方法",
+			persona: "用简洁的语言说明推荐理由。",
+		};
+		await waitFor(() => expect(duties).toHaveValue(identity.duties));
+		fireEvent.change(name, { target: { value: "论文助手" } });
+		fireEvent.blur(name);
+		await waitFor(() =>
+			expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+				"论文助手",
+			),
+		);
+		const writes = calls.filter(
+			(c) =>
+				c.method === "PUT" &&
+				c.path === `/api/v1/bots/${M44_IDS.researcher}/identity`,
+		);
+		expect(writes).toMatchObject([
+			{ body: identity },
+			{ body: { ...identity, name: "论文助手" } },
+		]);
 	});
 
 	it("详情的电脑卡：显示绑定与状态；改成「它自己的电脑」先确认并新建一台，改回共享时显示 note，改成不用电脑后链接消失", async () => {

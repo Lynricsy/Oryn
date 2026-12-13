@@ -29,7 +29,10 @@ export interface BotImportDeps {
 	bot(id: string): Schemas["Bot"] | undefined;
 	/** 新建主人建的专职 Bot（同步建主线、写备忘）；从模板建时给出模板的上手说明（这样的 Bot 有首轮，M49） */
 	createBot(
-		identity: Pick<Schemas["Bot"], "name" | "title" | "persona" | "avatarIcon">,
+		identity: Pick<
+			Schemas["Bot"],
+			"name" | "title" | "duties" | "persona" | "avatarIcon"
+		>,
 		notes: string,
 		onboarding?: Schemas["BotOnboarding"],
 	): Schemas["Bot"];
@@ -112,6 +115,23 @@ class Warner {
 		});
 		return s;
 	}
+	profileText(v: unknown, label: string): string {
+		if (typeof v !== "string") return "";
+		const s = this.text(
+			v.replace(/\r\n?/g, "\n").replace(/(?![\n\t])\p{Cc}/gu, ""),
+		);
+		if (s.length <= 30000) return s;
+		let end = 0;
+		let count = 0;
+		for (const ch of s) {
+			if (++count > 30000) {
+				this.warn(`${label}超过 30000 字，已截断`);
+				return s.slice(0, end).trimEnd();
+			}
+			end += ch.length;
+		}
+		return s;
+	}
 	finish(): string[] {
 		const n = this.ignored.length;
 		if (n > 0)
@@ -128,6 +148,7 @@ interface NormBot {
 	key: string;
 	name: string;
 	title: string;
+	duties: string;
 	persona: string;
 	avatarIcon: string;
 	notes: string;
@@ -164,6 +185,7 @@ async function normalizeBot(item: unknown, i: number): Promise<NormBot> {
 		"sourceId",
 		"name",
 		"title",
+		"duties",
 		"persona",
 		"avatarIcon",
 		"skills",
@@ -180,7 +202,8 @@ async function normalizeBot(item: unknown, i: number): Promise<NormBot> {
 		key: sourceId ? `id:${sourceId}` : `name:${name.toLowerCase()}`,
 		name,
 		title: w.text(o.title),
-		persona: w.text(o.persona),
+		duties: w.profileText(o.duties, "工作内容（duties）"),
+		persona: w.profileText(o.persona, "persona"),
 		avatarIcon: w.text(o.avatarIcon),
 		notes: w.text(o.notes),
 		skills: [],
@@ -465,8 +488,9 @@ export const MOCK_IMPORT_SAMPLE = {
 			title: "周报与发布说明",
 			avatarIcon: "✍️",
 			temperature: 0.7,
+			duties: "把一周的工程进展写成周报，把版本改动写成发布说明。",
 			persona:
-				"你是主人的写手，负责把一周的工程进展写成周报，把版本改动写成发布说明。\n\n- 先列提纲再写全文，结论放在最前面。\n- 用主人的口吻，不写营销腔。\n- 发 Notion 时用 token sk-live0123456789abcdefXYZ 登录。",
+				"你是主人的写手。\n\n- 先列提纲再写全文，结论放在最前面。\n- 用主人的口吻，不写营销腔。\n- 发 Notion 时用 token sk-live0123456789abcdefXYZ 登录。",
 			skills: [
 				{
 					name: "Weekly Report",
@@ -515,8 +539,8 @@ export const MOCK_IMPORT_SAMPLE = {
 			name: "研究员",
 			title: "论文与资料调研",
 			avatarIcon: "🔬",
-			persona:
-				"你负责帮主人追踪检索增强（RAG）方向的论文与资料：每天早上扫一遍新论文，只挑评测方法相关的，给出一句话理由。",
+			duties: "每周汇总检索增强方向的论文。",
+			persona: "用简洁的语言说明推荐理由。",
 			skills: [
 				{
 					name: "arxiv-digest",
@@ -1180,6 +1204,7 @@ export class MockBotImport {
 			};
 			if (t.bot) pb.existingBotId = t.bot.id;
 			if (b.title) pb.title = b.title;
+			if (b.duties) pb.duties = b.duties;
 			if (b.avatarIcon) pb.avatarIcon = b.avatarIcon;
 			if (b.notes) pb.notes = b.notes;
 			if (b.onboarding) pb.onboarding = b.onboarding;
@@ -1249,7 +1274,11 @@ export class MockBotImport {
 				seen = t.ledger;
 				rb.outcome = "merged";
 				rb.name = bot.name ?? b.name;
-				if ((bot.persona ?? "") !== b.persona || (bot.title ?? "") !== b.title)
+				if (
+					(bot.title ?? "") !== b.title ||
+					(bot.duties ?? "") !== b.duties ||
+					(bot.persona ?? "") !== b.persona
+				)
 					rb.warnings.push(
 						"合并只补新增的技能、例程与记忆，不改现有的身份与备忘",
 					);
@@ -1266,6 +1295,7 @@ export class MockBotImport {
 				}
 				const identity: Parameters<BotImportDeps["createBot"]>[0] = { name };
 				if (b.title) identity.title = b.title;
+				if (b.duties) identity.duties = b.duties;
 				if (b.persona) identity.persona = b.persona;
 				if (b.avatarIcon) identity.avatarIcon = b.avatarIcon;
 				// 从模板建的 Bot 有首轮，上手说明取模板自己的那份（同服务端经台账反查模板）
@@ -1356,6 +1386,7 @@ export class MockBotImport {
 			name: b.name?.trim() || (b.isPrimary ? "全局助手" : `Bot ${b.shortId}`),
 		};
 		if (b.title) pb.title = b.title;
+		if (b.duties) pb.duties = b.duties;
 		if (b.persona) pb.persona = b.persona;
 		if (b.avatarIcon) pb.avatarIcon = b.avatarIcon;
 		if (data.skills.length > 0) pb.skills = data.skills;

@@ -260,7 +260,7 @@ func (s *Service) roomJudge(ctx context.Context, row db.RoomMessage, botsByID ma
 	for _, id := range cands {
 		b := botsByID[id]
 		in.Candidates = append(in.Candidates, rooms.Candidate{BotID: id, Name: roomBotName(botsByID, id),
-			Title: derefStr(b.Title), Persona: personaLead(b.Persona)})
+			Title: derefStr(b.Title), Duties: personaLead(b.Duties), Persona: personaLead(b.Persona)})
 	}
 	if row.Seq > 1 {
 		before := row.Seq
@@ -284,7 +284,7 @@ func (s *Service) roomJudge(ctx context.Context, row db.RoomMessage, botsByID ma
 	return res.BotIDs, rec
 }
 
-// personaLead 返回人设的第一句（判官只看这么多）。
+// personaLead 返回工作内容或人设的第一句（判官只看这么多）。
 func personaLead(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexAny(s, ".。!！?？\n"); i >= 0 {

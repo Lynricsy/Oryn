@@ -151,7 +151,7 @@ func (e *m49Env) stepFirstRun(t *testing.T) {
 
 	// 主 Bot 用 create_bot 建的 Bot 不带首轮
 	e.m48.calm(t, e.mainA)
-	e.prompt(e.mainA, m47HostLine("create_bot", map[string]any{"name": "m49 工具建的", "persona": "只整理会议纪要。"}))
+	e.prompt(e.mainA, m47HostLine("create_bot", map[string]any{"name": "m49 工具建的", "duties": "只整理会议纪要。"}))
 	reply := e.m48.hostReply(t, e.mainA, "host:create_bot:")
 	require.True(t, strings.HasPrefix(reply, "host:create_bot:ok:"), reply)
 	m := regexp.MustCompile(`"botId":"([^"]+)"`).FindStringSubmatch(reply)

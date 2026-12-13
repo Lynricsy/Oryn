@@ -1,5 +1,5 @@
 /**
- * 身份设置（M9.6 / M13）的查询与写入：默认 Agent 身份、全局助手（主 Bot，M41 另有头衔与 persona）身份、用户头像、
+ * 身份设置（M9.6 / M13）的查询与写入：默认 Agent 身份、全局助手（主 Bot，另有头衔、工作内容与 persona）身份、用户头像、
  * role 头像、子 agent 头像、新对话输入框偏好。
  *
  * 新鲜期 5 分钟：转录里每个回合头都挂头像，虚拟列表滚动时反复挂载，默认的 0 会让每次挂载都重新请求。
@@ -39,7 +39,7 @@ export const identityKeys = {
 
 const SETTINGS_STALE_MS = 5 * 60_000;
 
-/** 身份的读写形状：主 Bot 身份（名字、头衔、persona、头像）；Agent 身份没有头衔与 persona，用户身份只有头像。 */
+/** 身份的读写形状：主 Bot 身份（名字、头衔、工作内容、persona、头像）；Agent 身份只有名字与头像，用户身份只有头像。 */
 type Identity = Schemas["AssistantIdentity"];
 type AvatarIdentity = Schemas["AvatarIdentity"];
 type RoleIdentityList = Schemas["RoleIdentityList"];
@@ -112,7 +112,7 @@ export function useIdentity(
 	});
 }
 
-/** 整体替换；调用方传完整对象（名字、头衔、persona + 头像），`{}` = 全部清除。 */
+/** 整体替换；调用方传完整对象（名字、头衔、工作内容、persona + 头像），`{}` = 全部清除。 */
 export async function saveIdentity(
 	qc: QueryClient,
 	who: IdentityOwner,
@@ -158,6 +158,7 @@ function identityOf(bot: Schemas["Bot"]): Identity {
 	for (const k of [
 		"name",
 		"title",
+		"duties",
 		"persona",
 		"avatarIcon",
 		"avatarImage",

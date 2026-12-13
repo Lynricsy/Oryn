@@ -19,6 +19,7 @@
  * 桌面与浏览器 Profile（M8）交给 `./desktop`：新建线程按 `browserProfileId` / `profileMode` 给新 orb 定 Profile。
  */
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
+import { runeCount } from "../lib/artifacts/editable";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
 import { PRIMARY_BOT_ID } from "../lib/bots";
 import {
@@ -461,13 +462,12 @@ function avatarFields(
 	return { avatar: { avatarIcon, avatarImage } };
 }
 
-/** 主 Bot 的头衔与 persona（M41，同 orynd）：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
- * persona ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
+/** Bot 头衔、工作内容与 persona：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
+ * 工作内容与 persona 各 ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
 function botProfile(
 	b: Schemas["AssistantIdentity"],
-): { profile: { title?: string; persona?: string } } | { error: Response } {
+): { profile: Schemas["AssistantIdentity"] } | { error: Response } {
 	const title = typeof b.title === "string" ? b.title.trim() : "";
-	const persona = typeof b.persona === "string" ? b.persona.trim() : "";
 	if ([...title].length > 80 || CONTROL_CHARS.test(title))
 		return {
 			error: json(
@@ -478,29 +478,32 @@ function botProfile(
 				400,
 			),
 		};
-	if ([...persona].length > 30000)
-		return {
-			error: json(
-				{ code: "too_large", message: "persona 超过 30000 个字符" },
-				413,
-			),
-		};
-	if (CONTROL_CHARS.test(persona.replace(/[\n\t]/g, "")))
-		return {
-			error: json(
-				{ code: "invalid_request", message: "persona 含控制字符" },
-				400,
-			),
-		};
-	return {
-		profile: {
-			...(title ? { title } : {}),
-			...(persona ? { persona } : {}),
-		},
-	};
+	const profile: Schemas["AssistantIdentity"] = {};
+	if (title) profile.title = title;
+	for (const key of ["duties", "persona"] as const) {
+		const raw = b[key];
+		const text = typeof raw === "string" ? raw.trim() : "";
+		if (!text) continue;
+		if (text.length > 30000 && runeCount(text) > 30000)
+			return {
+				error: json(
+					{ code: "too_large", message: `${key} 超过 30000 个字符` },
+					413,
+				),
+			};
+		if (/(?![\n\t])\p{Cc}/u.test(text))
+			return {
+				error: json(
+					{ code: "invalid_request", message: `${key} 含控制字符` },
+					400,
+				),
+			};
+		profile[key] = text;
+	}
+	return { profile };
 }
 
-/** 整份 Bot 身份的校验与清洗（名字、头衔、persona、头像；同 orynd，`settings/assistant-identity` 与 `bots/*` 共用）。 */
+/** 整份 Bot 身份的校验与清洗（名字、头衔、工作内容、persona、头像；同 orynd，`settings/assistant-identity` 与 `bots/*` 共用）。 */
 function botIdentity(
 	b: Schemas["AssistantIdentity"],
 ): { identity: Schemas["AssistantIdentity"] } | { error: Response } {
@@ -1015,7 +1018,7 @@ export class MockServer {
 	};
 	/** 全局 agent 身份（名字 + 头像，内存态）；都缺省 = 默认品牌标、不显示名字。 */
 	agentIdentity: Schemas["AgentIdentity"] = {};
-	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔与 persona（M41）。 */
+	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔、工作内容与 persona。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
@@ -2343,7 +2346,7 @@ export class MockServer {
 			const key = assistant ? "assistantIdentity" : "agentIdentity";
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["AssistantIdentity"];
-				// Agent 身份没有头衔与 persona：只取名字与头像
+				// Agent 身份只取名字与头像
 				const v = assistant
 					? botIdentity(b)
 					: botIdentity({

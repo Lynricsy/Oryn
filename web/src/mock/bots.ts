@@ -143,8 +143,9 @@ function researcherFixture(now: number): BotRecord {
 			computerBinding: "shared",
 			name: "研究员",
 			title: "论文与资料调研",
-			persona:
+			duties:
 				"你负责帮主人追踪检索增强（RAG）方向的论文与资料：每天早上扫一遍新论文，只挑评测方法相关的，给出一句话理由。",
+			persona: "用简洁的语言说明推荐理由。",
 			avatarIcon: "🔬",
 			createdAt: now - 6 * DAY,
 		},
@@ -707,7 +708,7 @@ export class MockBots {
 	/** 导入（M47）：新建主人建的专职 Bot（电脑绑定 `shared`），同步建出主线；备忘非空时写入。推 `bots.changed`。
 	 * 从模板建时给出模板的上手说明：这样的 Bot 有首轮（M49）。 */
 	importCreate(
-		identity: Pick<Bot, "name" | "title" | "persona" | "avatarIcon">,
+		identity: Pick<Bot, "name" | "title" | "duties" | "persona" | "avatarIcon">,
 		notes: string,
 		onboarding?: Schemas["BotOnboarding"],
 	): Bot {
@@ -885,6 +886,7 @@ export class MockBots {
 				const {
 					name: _name,
 					title: _title,
+					duties: _duties,
 					persona: _persona,
 					avatarIcon: _icon,
 					avatarImage: _image,

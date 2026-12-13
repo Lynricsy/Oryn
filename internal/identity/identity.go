@@ -67,13 +67,19 @@ func line(p *string, max int, field string) (*string, error) {
 }
 
 // Persona 去首尾空白；超过 MaxPersonaRunes 个字符 → too_large；含换行与制表符以外的控制字符 → invalid_request。
-func Persona(s string) (string, error) {
+func Persona(s string) (string, error) { return longText("persona", s) }
+
+// Duties 是工作内容（它负责什么、怎么做），规则同 Persona。
+func Duties(s string) (string, error) { return longText("duties", s) }
+
+// longText 校验多行身份文本：去首尾空白，≤MaxPersonaRunes 个字符，只允许换行与制表符这两种控制字符。
+func longText(field, s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if utf8.RuneCountInString(s) > MaxPersonaRunes {
-		return "", &Error{Code: CodeTooLarge, Message: "persona exceeds " + strconv.Itoa(MaxPersonaRunes) + " characters"}
+		return "", &Error{Code: CodeTooLarge, Message: field + " exceeds " + strconv.Itoa(MaxPersonaRunes) + " characters"}
 	}
 	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) >= 0 {
-		return "", invalid("persona must not contain control characters")
+		return "", invalid(field + " must not contain control characters")
 	}
 	return s, nil
 }
@@ -111,7 +117,7 @@ func Avatar(iconIn, imageIn *string) (icon, image *string, err error) {
 // Profile 是一个 Bot 的完整身份（规范化之后：空值为 nil / 空串）。
 type Profile struct {
 	Name, Title             *string
-	Persona                 string
+	Duties, Persona         string
 	AvatarIcon, AvatarImage *string
 }
 
@@ -123,6 +129,9 @@ func (p Profile) Normalize() (Profile, error) {
 		return Profile{}, err
 	}
 	if out.Title, err = Title(p.Title); err != nil {
+		return Profile{}, err
+	}
+	if out.Duties, err = Duties(p.Duties); err != nil {
 		return Profile{}, err
 	}
 	if out.Persona, err = Persona(p.Persona); err != nil {

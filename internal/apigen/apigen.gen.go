@@ -9003,10 +9003,13 @@ type AssistantIdentity struct {
 	// AvatarImage `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略
 	AvatarImage *string `json:"avatarImage,omitempty"`
 
+	// Duties 工作内容（它负责什么、怎么做这份工作；主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+	Duties *string `json:"duties,omitempty"`
+
 	// Name 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略
 	Name *string `json:"name,omitempty"`
 
-	// Persona persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+	// Persona persona（人格与说话方式；主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
 	Persona *string `json:"persona,omitempty"`
 
 	// Title 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略
@@ -9376,6 +9379,9 @@ type Bot struct {
 	// CreatedBy `owner`（主人建的，含主 Bot）或 `bot:<id>`（由那个 Bot 的工具建的）
 	CreatedBy string `json:"createdBy"`
 
+	// Duties 工作内容；省略 = 未设置
+	Duties *string `json:"duties,omitempty"`
+
 	// FirstRun M49：首轮还没结束（只有 Web「新建 Bot」与模板创建的 Bot 有首轮；主人第一个回合结束、主线静止且没有待答卡时结束，
 	// 之后广播 `bots.changed`）。Web 在它为真且对话为空时显示首轮空状态。省略 = 否
 	FirstRun *bool `json:"firstRun,omitempty"`
@@ -9464,10 +9470,13 @@ type BotCreate struct {
 	// AvatarImage `data:image/(png|webp|jpeg);base64,...`；空串等同省略
 	AvatarImage *string `json:"avatarImage,omitempty"`
 
+	// Duties 工作内容（这个 Bot 负责什么、怎么做，进它的系统提示词）；空串等同省略
+	Duties *string `json:"duties,omitempty"`
+
 	// Name 显示名（去首尾空白后 1–40 个字符，不含控制字符）
 	Name string `json:"name"`
 
-	// Persona persona（这个 Bot 的职责与风格，进它的系统提示词）；空串等同省略
+	// Persona persona（这个 Bot 的人格与说话方式，进它的系统提示词）；空串等同省略
 	Persona *string `json:"persona,omitempty"`
 
 	// Title 头衔；空串等同省略
@@ -9518,6 +9527,7 @@ type BotImportPreview struct {
 // BotImportPreviewBot defines model for BotImportPreviewBot.
 type BotImportPreviewBot struct {
 	AvatarIcon *string `json:"avatarIcon,omitempty"`
+	Duties     *string `json:"duties,omitempty"`
 
 	// ExistingBotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 	ExistingBotID *BotID `json:"existingBotId,omitempty"`
@@ -9777,9 +9787,12 @@ type BotPackageSchema string
 // BotPackageBot defines model for BotPackageBot.
 type BotPackageBot struct {
 	// AvatarIcon 单个字形（如 emoji）；不合法时丢弃
-	AvatarIcon *string            `json:"avatarIcon,omitempty"`
-	Memory     []BotPackageMemory `json:"memory,omitempty"`
-	Name       string             `json:"name"`
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// Duties 工作内容（第二人称写这个 Bot 负责什么、怎么做）
+	Duties *string            `json:"duties,omitempty"`
+	Memory []BotPackageMemory `json:"memory,omitempty"`
+	Name   string             `json:"name"`
 
 	// Notes 主线备忘
 	Notes *string `json:"notes,omitempty"`
@@ -9788,7 +9801,7 @@ type BotPackageBot struct {
 	// 汇报，把 `triggers` 当作建议向主人提议、主人同意后才建，从不自动建。
 	Onboarding *BotOnboarding `json:"onboarding,omitempty"`
 
-	// Persona persona（第二人称写这个 Bot 的职责与风格）
+	// Persona persona（第二人称写这个 Bot 的职责与风格；有 duties 时只写风格）
 	Persona  *string             `json:"persona,omitempty"`
 	Routines []BotPackageRoutine `json:"routines,omitempty"`
 	Secrets  []BotPackageSecret  `json:"secrets,omitempty"`

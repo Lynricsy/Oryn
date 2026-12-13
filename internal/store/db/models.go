@@ -302,6 +302,7 @@ type Bot struct {
 	ShortID            *string `json:"shortId"`
 	Patrol             *int64  `json:"patrol"`
 	FirstRun           int64   `json:"firstRun"`
+	Duties             string  `json:"duties"`
 }
 
 type BotImport struct {
