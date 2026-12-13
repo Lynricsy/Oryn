@@ -102,7 +102,7 @@ func (s *Service) runSummary(ctx context.Context, threadID string, pt *pendingTi
 	if th, err := s.th.Get(ctx, threadID); err == nil {
 		title = s.threadTitle(ctx, th)
 	}
-	text, err := summarize(ctx, s.cfg.Summary, summaryModelRef(set), deref(set.NotifySummaryThinking), title, source)
+	text, err := summarize(ctx, s.cfg.Summary, summaryModelRef(set), deref(set.NotifySummaryThinkingLevel), title, source)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Info("notify: 通知摘要失败，改用直接转换的摘要", "thread", threadID, "err", err)

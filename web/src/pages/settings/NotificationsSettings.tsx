@@ -21,7 +21,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { useModelCatalog } from "../../api/model-catalog-queries";
 import {
 	type NotificationSummarySettings,
 	SUMMARY_THINKING_LEVELS,
@@ -47,6 +46,8 @@ import { pickedModel } from "../../components/model-picker/ModelField";
 import {
 	ModelPicker,
 	modelKey,
+	type PickerThinking,
+	targetKey,
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
 import { kindIcon } from "../../components/notify/NotificationBell";
@@ -63,14 +64,12 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
-	type MenuItem,
 	Select,
 	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
-import { LevelGlyph, type LevelKey } from "../../components/ui/ThinkingDial";
 import {
 	FormField,
 	Group,
@@ -91,7 +90,6 @@ import {
 	subscribePush,
 	unsubscribePush,
 } from "../../lib/push";
-import { modelCapsOf } from "../../state/model-caps";
 import {
 	notificationsStore,
 	useNotifications,
@@ -1209,6 +1207,8 @@ function RecentCard() {
 /**
  * 通知摘要（缺省关闭）：完成通知先请模型把最后一条回复总结成一两句；超时（1–60 秒，缺省 8）或失败时用直接转换的纯文本。
  * 打开后可单独选模型（不选 = default 角色）与思考档位（不选 = 模型缺省）；都整体 PUT。
+ * 思考档位与研究员模型一样在选择器的检视栏里选：改已选中模型的档位 = 就地保存；点别的模型的档位 = 连同该档位换过去；
+ * 直接选模型行 = 换模型并去掉单独设的档位。检视栏的「自动」与直连调用没有的档位（persistent）都按「模型缺省」存。
  * 超时在失焦或回车时提交，非法值不提交并提示范围。
  */
 function SummaryGroup(): ReactNode {
@@ -1219,11 +1219,8 @@ function SummaryGroup(): ReactNode {
 	const [draft, setDraft] = useState<string | null>(null);
 	const [picking, setPicking] = useState(false);
 	const model = saved?.model;
-	const thinking = saved?.thinkingLevel ?? "";
-	const { data: catalog } = useModelCatalog();
-	const caps = model
-		? modelCapsOf(catalog, `${model.provider}/${model.id}`)
-		: undefined;
+	const thinking = saved?.thinkingLevel;
+	const selected = model ? modelKey(model) : undefined;
 	// 整体 PUT：清掉空的可选项（省略 = 不设）
 	const save = (patch: Partial<NotificationSummarySettings>) => {
 		if (!saved) return;
@@ -1232,32 +1229,25 @@ function SummaryGroup(): ReactNode {
 		if (!next.thinkingLevel) delete next.thinkingLevel;
 		set.mutate(next);
 	};
-	// 选了目录里已知的模型时按它支持的档位列（off 总可选：关不掉思考的模型由服务端换写法）；
-	// 已知不能调思考时只剩「模型缺省」
-	const thinkingUnsupported = caps !== undefined && caps.thinking.length === 0;
-	const thinkingOptions: readonly string[] = (() => {
-		const base: readonly string[] = thinkingUnsupported
-			? []
-			: caps
-				? SUMMARY_THINKING_LEVELS.filter(
-						(l) => l === "off" || caps.thinking.includes(l),
-					)
-				: SUMMARY_THINKING_LEVELS;
-		return thinking && !base.includes(thinking)
-			? ["", thinking, ...base]
-			: ["", ...base];
-	})();
-	const thinkingLabel = (l: string) =>
-		l === ""
-			? t("notifySettings.summary.thinkingDefault")
-			: t(`model.levels.${l as LevelKey}`);
-	const thinkingItems: MenuItem[] = thinkingOptions.map((l) => ({
-		key: l || "default",
-		label: thinkingLabel(l),
-		leading: <LevelGlyph level={l} size={14} />,
-		checked: l === thinking,
-		onSelect: () => save({ thinkingLevel: l || undefined }),
-	}));
+	const pickerThinking: PickerThinking = {
+		value: (target) =>
+			targetKey(target) === selected ? (thinking ?? "auto") : undefined,
+		onChange: (target, level) => {
+			const thinkingLevel = (
+				SUMMARY_THINKING_LEVELS as readonly string[]
+			).includes(level)
+				? level
+				: undefined;
+			if (targetKey(target) === selected) {
+				save({ thinkingLevel });
+				return;
+			}
+			const picked = pickedModel(target);
+			if (!picked) return;
+			save({ model: picked, thinkingLevel });
+			setPicking(false);
+		},
+	};
 	const text = draft ?? (saved ? String(saved.timeoutSeconds) : "");
 	const seconds = Number(text);
 	const valid =
@@ -1308,7 +1298,9 @@ function SummaryGroup(): ReactNode {
 										provider={model.provider}
 										size={12}
 									/>
-									<span className="truncate font-mono">{`${model.provider}/${model.id}`}</span>
+									<span className="truncate font-mono">
+										{`${model.provider}/${model.id}${thinking ? `:${thinking}` : ""}`}
+									</span>
 								</span>
 							) : (
 								t("notifySettings.summary.modelDefault")
@@ -1321,7 +1313,9 @@ function SummaryGroup(): ReactNode {
 										size="sm"
 										variant="ghost"
 										disabled={set.isPending}
-										onClick={() => save({ model: undefined })}
+										onClick={() =>
+											save({ model: undefined, thinkingLevel: undefined })
+										}
 									>
 										{t("notifySettings.summary.modelReset")}
 									</Button>
@@ -1343,24 +1337,13 @@ function SummaryGroup(): ReactNode {
 										>
 											<ModelPicker
 												free="model"
-												selected={model ? modelKey(model) : undefined}
+												selected={selected}
+												thinking={pickerThinking}
 												onPick={(target) => {
 													const picked = pickedModel(target);
 													if (!picked) return;
-													// 新模型已知不支持当前档位时一并清掉，免得把旧档位发给它（目录里没有的模型保留）
-													const next = modelCapsOf(
-														catalog,
-														`${picked.provider}/${picked.id}`,
-													);
-													const keep =
-														!next ||
-														(next.thinking.length > 0 &&
-															(thinking === "off" ||
-																next.thinking.includes(thinking)));
-													save({
-														model: picked,
-														thinkingLevel: keep ? thinking : undefined,
-													});
+													// 直接选模型行：换模型，不再单独指定档位
+													save({ model: picked, thinkingLevel: undefined });
 													setPicking(false);
 												}}
 											/>
@@ -1368,40 +1351,6 @@ function SummaryGroup(): ReactNode {
 									)}
 								</span>
 							</>
-						}
-					/>
-				)}
-				{saved?.enabled && (
-					<GroupRow
-						icon="brain"
-						title={t("notifySettings.summary.thinking")}
-						meta={
-							thinkingUnsupported
-								? t("notifySettings.summary.thinkingUnsupported")
-								: t("notifySettings.summary.thinkingHint")
-						}
-						trailing={
-							<Menu
-								side="bottom"
-								align="right"
-								items={thinkingItems}
-								className="inline-flex"
-								trigger={(p) => (
-									<Button
-										size="sm"
-										data-testid="summary-thinking"
-										disabled={set.isPending}
-										aria-label={t("model.thinkingButton", {
-											level: thinkingLabel(thinking),
-										})}
-										{...p}
-									>
-										<LevelGlyph level={thinking} size={13} />
-										<span>{thinkingLabel(thinking)}</span>
-										<Icon name="chevronDown" size={12} className="text-muted" />
-									</Button>
-								)}
-							/>
 						}
 					/>
 				)}

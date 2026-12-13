@@ -23,7 +23,7 @@ func (s *Server) GetNotificationSummarySettings(w http.ResponseWriter, r *http.R
 		return
 	}
 	out := apigen.NotificationSummarySettings{Enabled: row.NotifySummary == 1, TimeoutSeconds: int(row.NotifySummaryTimeoutMs / 1000),
-		ThinkingLevel: row.NotifySummaryThinking}
+		ThinkingLevel: row.NotifySummaryThinkingLevel}
 	if row.NotifySummaryModel != nil {
 		if p, id, ok := strings.Cut(*row.NotifySummaryModel, "/"); ok && p != "" && id != "" {
 			out.Model = &apigen.ModelRef{Provider: p, ID: id}
@@ -61,9 +61,18 @@ func (s *Server) PutNotificationSummarySettings(w http.ResponseWriter, r *http.R
 		}
 		model = new(m.Provider + "/" + m.ID)
 	}
-	if req.ThinkingLevel != nil && !gate.ThinkingLevelSupported(*req.ThinkingLevel) {
-		writeErr(w, r, errInvalid("thinkingLevel 须为 off / minimal / low / medium / high / xhigh / max"))
-		return
+	// 与研究员的 thinkingLevel 一样：空串 = 不设；选择器里的 auto 在直连调用里就是模型缺省，也存为不设。
+	// persistent 是会话层的模式，直连调用没有对应 → 400
+	var thinking *string
+	if req.ThinkingLevel != nil {
+		switch v := strings.TrimSpace(*req.ThinkingLevel); {
+		case v == "" || v == "auto":
+		case gate.ThinkingLevelSupported(v):
+			thinking = &v
+		default:
+			writeErr(w, r, errInvalid("thinkingLevel 须为 off / minimal / low / medium / high / xhigh / max（或 auto、空 = 不设）"))
+			return
+		}
 	}
 	var on int64
 	if *req.Enabled {
@@ -71,10 +80,10 @@ func (s *Server) PutNotificationSummarySettings(w http.ResponseWriter, r *http.R
 	}
 	n, err := s.Store.Q.SetOwnerNotificationSummary(r.Context(), db.SetOwnerNotificationSummaryParams{
 		NotifySummary: on, NotifySummaryTimeoutMs: int64(*req.TimeoutSeconds) * 1000,
-		NotifySummaryModel: model, NotifySummaryThinking: req.ThinkingLevel})
+		NotifySummaryModel: model, NotifySummaryThinkingLevel: thinking})
 	if !savedOwner(w, r, n, err) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, apigen.NotificationSummarySettings{Enabled: *req.Enabled, TimeoutSeconds: *req.TimeoutSeconds,
-		Model: req.Model, ThinkingLevel: req.ThinkingLevel})
+		Model: req.Model, ThinkingLevel: thinking})
 }

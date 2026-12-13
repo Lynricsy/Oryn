@@ -217,7 +217,7 @@ func TestSummaryModelSetting(t *testing.T) {
 			m := &fakeSummary{text: "PR 已合并"}
 			f, id := summaryFixture(t, m, true, 8)
 			_, err := f.st.Q.SetOwnerNotificationSummary(f.ctx, db.SetOwnerNotificationSummaryParams{
-				NotifySummary: 1, NotifySummaryTimeoutMs: 8000, NotifySummaryModel: tc.model, NotifySummaryThinking: tc.level})
+				NotifySummary: 1, NotifySummaryTimeoutMs: 8000, NotifySummaryModel: tc.model, NotifySummaryThinkingLevel: tc.level})
 			require.NoError(t, err)
 			f.settle(id)
 			<-f.summaryOf(id).done

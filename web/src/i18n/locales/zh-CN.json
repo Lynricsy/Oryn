@@ -6301,10 +6301,6 @@
 			"modelDefault": "未单独指定：用默认（default）角色的模型",
 			"modelChange": "更改",
 			"modelReset": "恢复默认",
-			"thinking": "思考档位",
-			"thinkingDefault": "模型缺省",
-			"thinkingHint": "档位越高越慢，注意别超过下面的超时。",
-			"thinkingUnsupported": "所选模型不支持调节思考档位。",
 			"timeout": "超时（秒）",
 			"timeoutHint": "总结超过这个时间就放弃，改发原文摘要。",
 			"timeoutInvalid": "请输入 {{min}}–{{max}} 的整数。"

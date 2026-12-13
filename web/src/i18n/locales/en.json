@@ -6301,10 +6301,6 @@
 			"modelDefault": "Not set: uses the default role's model",
 			"modelChange": "Change",
 			"modelReset": "Use default",
-			"thinking": "Thinking level",
-			"thinkingDefault": "Model default",
-			"thinkingHint": "Higher levels are slower; keep within the timeout below.",
-			"thinkingUnsupported": "The selected model does not support thinking levels.",
 			"timeout": "Timeout (seconds)",
 			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
 			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."

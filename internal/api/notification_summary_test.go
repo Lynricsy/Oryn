@@ -47,8 +47,8 @@ func TestNotificationSummarySettingsAPI(t *testing.T) {
 	for _, bad := range []map[string]any{
 		{}, {"enabled": true}, {"timeoutSeconds": 8}, {"enabled": nil, "timeoutSeconds": 8},
 		{"enabled": false, "timeoutSeconds": 0}, {"enabled": false, "timeoutSeconds": 61}, {"enabled": "true", "timeoutSeconds": 8},
-		{"enabled": true, "timeoutSeconds": 8, "thinkingLevel": "auto"},
-		{"enabled": true, "timeoutSeconds": 8, "thinkingLevel": ""},
+		{"enabled": true, "timeoutSeconds": 8, "thinkingLevel": "persistent"},
+		{"enabled": true, "timeoutSeconds": 8, "thinkingLevel": "bogus"},
 		{"enabled": true, "timeoutSeconds": 8, "model": map[string]any{"provider": "", "id": "x"}},
 		{"enabled": true, "timeoutSeconds": 8, "model": map[string]any{"provider": "a/b", "id": "x"}},
 	} {
@@ -58,6 +58,15 @@ func TestNotificationSummarySettingsAPI(t *testing.T) {
 	}
 	r = e.do("GET", notificationSummaryPath, c, nil)
 	assert.JSONEq(t, withModel, string(r.body), "被拒的请求不写库")
+
+	// 空串与 auto 都存为不设（模型缺省）
+	for _, unset := range []string{"", "auto"} {
+		r = e.do("PUT", notificationSummaryPath, c, map[string]any{"enabled": true, "timeoutSeconds": 15,
+			"model": map[string]any{"provider": "acme", "id": "org/mini"}, "thinkingLevel": unset})
+		require.Equal(t, 200, r.status, string(r.body))
+		r = e.do("GET", notificationSummaryPath, c, nil)
+		assert.JSONEq(t, `{"enabled":true,"timeoutSeconds":15,"model":{"provider":"acme","id":"org/mini"}}`, string(r.body), unset)
+	}
 
 	r = e.do("PUT", notificationSummaryPath, c, map[string]any{"enabled": true, "timeoutSeconds": 15})
 	require.Equal(t, 200, r.status, string(r.body))

@@ -572,7 +572,11 @@ export async function handleNotifyFetch(
 					},
 					400,
 				);
-			const level = b.thinkingLevel;
+			// 与服务端一致：空串与 auto = 不设
+			const level =
+				b.thinkingLevel === "" || b.thinkingLevel === "auto"
+					? undefined
+					: b.thinkingLevel;
 			if (
 				level !== undefined &&
 				!(SUMMARY_THINKING_LEVELS as readonly unknown[]).includes(level)

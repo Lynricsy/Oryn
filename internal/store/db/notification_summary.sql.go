@@ -11,14 +11,14 @@ import (
 
 const getOwnerNotificationSummary = `-- name: GetOwnerNotificationSummary :one
 
-SELECT notify_summary, notify_summary_timeout_ms, notify_summary_model, notify_summary_thinking FROM owner WHERE id = 1
+SELECT notify_summary, notify_summary_timeout_ms, notify_summary_model, notify_summary_thinking_level FROM owner WHERE id = 1
 `
 
 type GetOwnerNotificationSummaryRow struct {
-	NotifySummary          int64   `json:"notifySummary"`
-	NotifySummaryTimeoutMs int64   `json:"notifySummaryTimeoutMs"`
-	NotifySummaryModel     *string `json:"notifySummaryModel"`
-	NotifySummaryThinking  *string `json:"notifySummaryThinking"`
+	NotifySummary              int64   `json:"notifySummary"`
+	NotifySummaryTimeoutMs     int64   `json:"notifySummaryTimeoutMs"`
+	NotifySummaryModel         *string `json:"notifySummaryModel"`
+	NotifySummaryThinkingLevel *string `json:"notifySummaryThinkingLevel"`
 }
 
 // Notification summary: summarize a finished turn's last reply with a small model before pushing (off by default).
@@ -29,22 +29,22 @@ func (q *Queries) GetOwnerNotificationSummary(ctx context.Context) (GetOwnerNoti
 		&i.NotifySummary,
 		&i.NotifySummaryTimeoutMs,
 		&i.NotifySummaryModel,
-		&i.NotifySummaryThinking,
+		&i.NotifySummaryThinkingLevel,
 	)
 	return i, err
 }
 
 const setOwnerNotificationSummary = `-- name: SetOwnerNotificationSummary :execrows
 UPDATE owner SET notify_summary = ?1, notify_summary_timeout_ms = ?2,
-    notify_summary_model = ?3, notify_summary_thinking = ?4
+    notify_summary_model = ?3, notify_summary_thinking_level = ?4
 WHERE id = 1
 `
 
 type SetOwnerNotificationSummaryParams struct {
-	NotifySummary          int64   `json:"notifySummary"`
-	NotifySummaryTimeoutMs int64   `json:"notifySummaryTimeoutMs"`
-	NotifySummaryModel     *string `json:"notifySummaryModel"`
-	NotifySummaryThinking  *string `json:"notifySummaryThinking"`
+	NotifySummary              int64   `json:"notifySummary"`
+	NotifySummaryTimeoutMs     int64   `json:"notifySummaryTimeoutMs"`
+	NotifySummaryModel         *string `json:"notifySummaryModel"`
+	NotifySummaryThinkingLevel *string `json:"notifySummaryThinkingLevel"`
 }
 
 func (q *Queries) SetOwnerNotificationSummary(ctx context.Context, arg SetOwnerNotificationSummaryParams) (int64, error) {
@@ -52,7 +52,7 @@ func (q *Queries) SetOwnerNotificationSummary(ctx context.Context, arg SetOwnerN
 		arg.NotifySummary,
 		arg.NotifySummaryTimeoutMs,
 		arg.NotifySummaryModel,
-		arg.NotifySummaryThinking,
+		arg.NotifySummaryThinkingLevel,
 	)
 	if err != nil {
 		return 0, err

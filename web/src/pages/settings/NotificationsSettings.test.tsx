@@ -687,19 +687,35 @@ describe("通知摘要", () => {
 		);
 	});
 
-	it("换成不支持当前档位的模型时不带旧档位", async () => {
+	it("思考档位在选择器检视栏里选；直接选模型行去掉单独设的档位", async () => {
 		mount();
 		fireEvent.click(
 			await screen.findByRole("switch", { name: "用模型总结完成通知" }),
 		);
-		const pick = async (name: string) => {
+		const open = async () => {
 			fireEvent.click(await screen.findByRole("button", { name: "更改" }));
-			fireEvent.click(await screen.findByRole("button", { name }));
+			return screen.findByRole("dialog", { name: "总结模型" });
 		};
-		await pick("Claude Opus 5.5");
-		fireEvent.click(await screen.findByTestId("summary-thinking"));
-		fireEvent.click(await screen.findByRole("menuitemradio", { name: "高" }));
-		await pick("Claude Haiku 5");
+		fireEvent.click(
+			await within(await open()).findByRole("button", {
+				name: "Claude Opus 5.5",
+			}),
+		);
+		// 已选中的模型：改档位就地保存，弹层不关
+		fireEvent.click(
+			await within(await open()).findByRole("radio", { name: "高" }),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("summary-model")).toHaveTextContent(
+				"anthropic/claude-opus-5-5:high",
+			),
+		);
+		fireEvent.click(
+			within(screen.getByRole("dialog", { name: "总结模型" })).getByRole(
+				"button",
+				{ name: "Claude Haiku 5" },
+			),
+		);
 		await waitFor(() =>
 			expect(puts().map((c) => c.body)).toEqual([
 				{ enabled: true, timeoutSeconds: 8 },

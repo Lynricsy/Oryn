@@ -11672,7 +11672,8 @@ export interface components {
             /** @description 总结用的模型（不复用 smol 角色）；省略 = config.yml 的 default 角色 */
             model?: components["schemas"]["ModelRef"];
             /**
-             * @description 总结时的思考档位（off / minimal / low / medium / high / xhigh / max，其它值 → 400）；省略 = 不指定（模型缺省）。按模型的协议族写成 reasoning_effort（OpenAI）、
+             * @description 总结时的思考档位（off / minimal / low / medium / high / xhigh / max；省略、空串或 auto = 不指定，即模型缺省；persistent 等其它值 → 400）。
+             *     总结是控制面直连模型、不经 Core 会话，所以由控制面按模型的协议族写成 reasoning_effort（OpenAI）、
              *     adaptive / budget_tokens（Anthropic）或 thinkingLevel / thinkingBudget（Gemini），上游不认一种写法时换下一种
              */
             thinkingLevel?: string;
