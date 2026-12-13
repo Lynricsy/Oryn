@@ -104,8 +104,8 @@ var (
 	scheduleAfterFunc func(d time.Duration, f func()) (stop func())
 )
 
-// coordhostCommand 是拉起协调宿主子进程的命令；零值 = coordhost 默认（{os.Executable(), "coordinator-host"}）。e2e 注入。
-var coordhostCommand []string
+// coordhostConfig 供 e2e 注入协调宿主子进程命令与预绑定的出站监听。
+var coordhostConfig func(*coordhost.Config)
 
 // deskParkConfig 只供测试：非 nil 时在 desktop.New 之前改写桌面服务的 Config（M45 e2e 用它缩短 park 循环的周期、
 // 换掉空闲判定用的时钟）；零值 = desktop 默认（ParkIdle 15 分钟、ParkInterval 1 分钟、真实时钟）。
@@ -544,8 +544,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M9：协调宿主（进程内认领 @host 的任务）→ 定时 → 协调层；观察者按 notify、定时、协调的顺序注册。
 	// 协调层在构造时向 orbs 注册 orb 内的 thread.* / schedule.* ctl 方法，须在接受 link 之前。
 	hostCfg := coordhost.ConfigFrom(cfg, "")
-	if coordhostCommand != nil {
-		hostCfg.Command = coordhostCommand
+	if coordhostConfig != nil {
+		coordhostConfig(&hostCfg)
 	}
 	s.Host = coordhost.New(hostCfg, s.Store, s.Jobs, s.Orbs)
 	// 运行前闸门：本机沙箱（orynd schedule-gate 子进程，工作目录是数据目录 gates/ 的副本）与 SSH 网关两种执行位置

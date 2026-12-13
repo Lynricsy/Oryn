@@ -259,6 +259,8 @@ export function createNativeTabBar(
 	};
 }
 
+export const hasNativeTabBar = NATIVE_TAB_BAR && !!host.mobile?.tabBar;
+
 /** 本页的原生底栏控制器；没有原生能力时一切空操作。 */
 export const nativeTabBar: NativeTabBar = createNativeTabBar(
 	NATIVE_TAB_BAR ? (host.mobile?.tabBar ?? null) : null,

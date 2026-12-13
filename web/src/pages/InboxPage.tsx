@@ -68,7 +68,7 @@ import { patchThread } from "../state/actions";
 import { type AppNotification, useNotifications } from "../state/notifications";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 const GROUP_OPTIONS: readonly InboxGroupBy[] = ["state", "project"];
 
@@ -128,7 +128,7 @@ export function InboxPage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
 	const projects = useProjects();

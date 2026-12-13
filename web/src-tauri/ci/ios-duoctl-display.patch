@@ -1,0 +1,14 @@
+--- a/skills/duoctl/scripts/duoctl
++++ b/skills/duoctl/scripts/duoctl
+@@ -117,5 +117,10 @@
+ def active_display(udid):
+-    for display in displays(udid):
++    screens = displays(udid)
++    if not any("active" in d for d in screens):
++        lit = [d for d in screens if d.get("backlightState") == "activeOn"]
++        if len(lit) == 1:
++            return lit[0]
++    for display in screens:
+         if display.get("active"):
+             return display
+     raise DuoError("no display is active (is the simulator still booting?)")

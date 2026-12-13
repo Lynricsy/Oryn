@@ -21,7 +21,7 @@
  * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useOptimistic, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useRealtimeArtifactSync } from "../../api/artifact-queries";
@@ -84,7 +84,13 @@ import { Toasts } from "../ui/Toasts";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { SinkLayout } from "./SinkLayout";
-import { useSectionTracker, useSwitchSection } from "./useSection";
+import {
+	SectionPreview,
+	SetSectionPreview,
+	useSection,
+	useSectionTracker,
+	useSwitchSection,
+} from "./useSection";
 import { ChromeBar, FullscreenLights } from "./WindowControls";
 
 /** 手机抽屉进出场时长，与列侧栏的收起动画一致 */
@@ -264,6 +270,24 @@ function BottomDock(): ReactNode {
 }
 
 export function AppShell(): ReactNode {
+	return (
+		<SectionMotion>
+			<Shell />
+		</SectionMotion>
+	);
+}
+
+// children 引用不随乐观更新变化，慢路由挂起时不再等待整页就绪才滑动。
+function SectionMotion({ children }: { children: ReactNode }) {
+	const [selected, select] = useOptimistic(useSection());
+	return (
+		<SetSectionPreview value={select}>
+			<SectionPreview value={selected}>{children}</SectionPreview>
+		</SetSectionPreview>
+	);
+}
+
+function Shell(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const me = useMe();

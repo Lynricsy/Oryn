@@ -67,6 +67,8 @@ type Config struct {
 	Dir, OmpPath, User string
 	EgressPort         int
 	VerifyOmp          bool
+	// EgressListener 可选：无网络命名空间时继承预绑定的 127.0.0.1:EgressPort 监听，由调用方在宿主退出后关闭。
+	EgressListener *net.TCPListener
 	// DataDir / ConfigPath 只用于自检的 --deny-read。
 	DataDir, ConfigPath string
 	// Command 是子进程命令行前缀，默认 {os.Executable(), "coordinator-host"}。
@@ -394,6 +396,12 @@ func reachable(dir, who string) error {
 // 一启动就会退出，所以在启动前快速失败并写明原因。端口不自动更换（它同时写进 omp 的配置与沙箱的连接白名单）。
 // 自己的子进程正在运行时端口本就被它占着，不检查。
 func (h *Host) egressPortFree() error {
+	if ln := h.cfg.EgressListener; ln != nil {
+		if ln.Addr().String() != net.JoinHostPort("127.0.0.1", strconv.Itoa(h.cfg.EgressPort)) {
+			return unavailable("预绑定的出站代理地址 %s 与配置不符", ln.Addr())
+		}
+		return nil
+	}
 	h.mu.Lock()
 	for _, c := range h.children {
 		if c.alive() {
@@ -574,6 +582,20 @@ func (h *Host) childArgs(a account, ns bool, extra ...string) []string {
 		args = append(args, "--max-landlock-abi", strconv.Itoa(h.maxABI))
 	}
 	return append(args, extra...)
+}
+
+// startChild 在宿主网络下把预绑定监听作为 fd 5 交给子进程。只关闭本次复制的文件，原监听保留到下次唤醒。
+func (h *Host) startChild(cmd *exec.Cmd) error {
+	if !h.useNS && h.cfg.EgressListener != nil {
+		f, err := h.cfg.EgressListener.File()
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
+		cmd.Args = append(cmd.Args, "--inherit-egress")
+	}
+	return cmd.Start()
 }
 
 // prepare 做 spawn 与自检共用的前置：可用性检查（含账号独占）、降权目标、目录。
@@ -864,7 +886,7 @@ func (h *Host) start(orbID string, a account) error {
 	// 子进程退出前这个线程不会结束（goroutine 返回时被锁定的线程随之退出）。
 	go func() {
 		runtime.LockOSThread()
-		if err := cmd.Start(); err != nil {
+		if err := h.startChild(cmd); err != nil {
 			started <- err
 			close(c.done)
 			return

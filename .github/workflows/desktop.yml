@@ -2,6 +2,7 @@ name: desktop
 
 # 桌面 App（Tauri 2）的构建（M6 计划 8.2）；发版由 release.yml 统一调度，与服务端、移动端同一个 tag、同一个 Release。
 # - PR / 手动触发：`build` job 三平台构建 + 冒烟启动，产物上传为 workflow artifacts，不发布、不签名、拿不到任何签名 secret。
+#   PR 只在改到桌面端会打进 App 的文件时才构建（prepare 调 .github/scripts/ci-scope.sh，规则见脚本）：只属于 Android / iOS 的原生改动不构建。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`build-release` 三平台构建并把资产上传到调用方建好的草稿 Release；
 #   updater 清单 latest.json、发布 Release 与刷新 `desktop-updater` 都在 release.yml 的 `publish` 里，等服务端与移动端也成功后才做。
 # 签名均按 secrets 有无自动降级：没有更新私钥 → 不产出 .sig 与 latest.json；没有 Apple 证书 → macOS ad-hoc 签名。
@@ -19,12 +20,12 @@ on:
         description: release.yml 建好的草稿 Release 的 id，tauri-action 往这里上传资产
         type: string
         required: true
+  # 粗筛：web/ 以外的改动都与桌面端无关；细分由 prepare 的「检查范围」决定
   pull_request:
     paths:
-      - "web/src-tauri/**"
-      - "web/src/launcher/**"
-      - "web/launcher.html"
+      - "web/**"
       - ".github/workflows/desktop.yml"
+      - ".github/scripts/ci-scope.sh"
   workflow_dispatch:
 
 permissions: {}
@@ -41,9 +42,12 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       is_release: ${{ steps.meta.outputs.is_release }}
+      build: ${{ steps.scope.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # PR 的合并提交与它的第一父提交（目标分支），供「检查范围」比较
+          fetch-depth: 2
           persist-credentials: false
       - name: 读取版本
         id: meta
@@ -71,11 +75,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "版本 ${version}；发布：${is_release}${TAG:+（$TAG）}" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 检查范围
+        id: scope
+        run: bash .github/scripts/ci-scope.sh desktop
+
   # PR / 手动触发的构建：只读令牌，不签名。与 build-release 共用同一份 strategy 与 steps（YAML 锚点），
   # 两者只差权限与触发条件——job 级 permissions 不能按表达式切换，所以拆成两个 job。
   build:
     needs: prepare
-    if: needs.prepare.outputs.is_release != 'true'
+    if: needs.prepare.outputs.is_release != 'true' && needs.prepare.outputs.build == 'true'
     permissions:
       contents: read
     strategy: &build-strategy
