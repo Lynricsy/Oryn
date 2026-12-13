@@ -334,6 +334,7 @@ pub async fn host_clear_notifications(
             .native()
             .0
             .clear_notifications(&args)
+            .await
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "ios")]
@@ -342,6 +343,7 @@ pub async fn host_clear_notifications(
         let plugin = ios::plugin(&app).ok_or("unsupported")?;
         plugin
             .clear_notifications(&args)
+            .await
             .map_err(|e| e.to_string())?;
     }
     Ok(())
