@@ -72,8 +72,8 @@ export function useConnection<T>(selector: (s: ConnectionState) => T): T {
 
 export interface IndexState {
 	threads: Record<string, Thread>;
-	/** 本次索引更新涉及的线程；全量替换时不提供，由对账方比较两版索引。 */
-	changedThreadIds?: readonly string[];
+	/** 本次补丁触及的线程；全量快照为 null。只供订阅者与紧邻的上一个状态比较。 */
+	threadPatch: readonly string[] | null;
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
@@ -86,49 +86,57 @@ export interface IndexState {
 
 export const indexStore = createStore<IndexState>((set) => ({
 	threads: {},
+	threadPatch: null,
 	orbs: {},
 	rev: 0,
 	loaded: false,
 	setAll: (threads, rev) =>
 		set({
 			threads: Object.fromEntries(threads.map((t) => [t.id, t])),
-			changedThreadIds: undefined,
+			threadPatch: null,
 			rev,
 			loaded: true,
 		}),
 	patch: (upsert, remove, rev) =>
 		set((s) => {
+			if (!upsert.length && !remove.length) return { rev };
 			const threads = { ...s.threads };
-			const changedThreadIds = remove.slice();
+			const threadPatch: string[] = [];
 			for (const t of upsert) {
 				threads[t.id] = t;
-				changedThreadIds.push(t.id);
+				threadPatch.push(t.id);
 			}
-			for (const id of remove) delete threads[id];
-			return { threads, changedThreadIds, rev };
+			for (const id of remove) {
+				delete threads[id];
+				threadPatch.push(id);
+			}
+			return { threads, threadPatch, rev };
 		}),
 	upsertThread: (thread) =>
-		set((s) => ({
-			threads: { ...s.threads, [thread.id]: thread },
-			changedThreadIds: [thread.id],
-		})),
+		set((s) =>
+			s.threads[thread.id] === thread
+				? s
+				: {
+						threads: { ...s.threads, [thread.id]: thread },
+						threadPatch: [thread.id],
+					},
+		),
 	upsertOrb: (orb) => set((s) => ({ orbs: { ...s.orbs, [orb.id]: orb } })),
 	removeThread: (id) =>
 		set((s) => {
+			if (!s.threads[id]) return s;
 			const threads = { ...s.threads };
 			delete threads[id];
-			return { threads, changedThreadIds: [id] };
+			return { threads, threadPatch: [id] };
 		}),
 }));
 
-/** 增量对账只看本次触及的行；全量重连和直接替换 threads 还需找出消失的行。 */
-export function indexChangeIds(
-	s: IndexState,
-	prev: IndexState,
-): Iterable<string> {
-	if (s.changedThreadIds && s.changedThreadIds !== prev.changedThreadIds)
-		return s.changedThreadIds;
-	return new Set([...Object.keys(s.threads), ...Object.keys(prev.threads)]);
+/** 增量推送直接用补丁；重连全量替换时也要检查从快照消失的线程。 */
+export function changedThreadIds(s: IndexState, prev: IndexState) {
+	if (s.threadPatch && s.threadPatch !== prev.threadPatch) return s.threadPatch;
+	const ids = Object.keys(s.threads);
+	for (const id in prev.threads) if (!s.threads[id]) ids.push(id);
+	return ids;
 }
 
 export function useIndex<T>(selector: (s: IndexState) => T): T {

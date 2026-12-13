@@ -269,29 +269,45 @@ export default defineConfig(({ mode }) => ({
 										priority: 25,
 									},
 									{
-										name: "app-initial",
-										tags: ["$initial"],
-										priority: 10,
-									},
-									// 登录与事项跳转只需这些小模块，不应为共享依赖下载整份转录和工具渲染器。
-									{
 										name: "app-links",
 										test: /[\\/](?:open-in-app|item-link|CopyButton|webauthn)\.tsx?$/,
 										priority: 9,
 										minSize: 0,
 									},
 									{
-										// 桌面预览卡只依赖会话和可见性；完整桌面、文件面板和导出工具按需加载。
+										name: "app-initial",
+										tags: ["$initial"],
+										priority: 10,
+									},
+									// 按入口优先分离轻依赖。否则工具函数被递归收入线程包，
+									// 打开搜索或登录页也会下载整套转录、Markdown 和文件图标。
+									{
+										name: "palette",
+										test: /[\\/]CommandPalette\.tsx$/,
+										minSize: 0,
+										priority: 9,
+									},
+									{
+										name: "auth",
+										test: /[\\/]AuthPages\.tsx$/,
+										minSize: 0,
+										priority: 9,
+									},
+									// 头像编辑器也用虚拟列表，先归入设置依赖，避免 GlyphPicker 反向拉入转录。
+									{
+										name: "preferences",
+										test: /[\\/](?:IdentitySettings|workbench|UserAvatar)\.tsx$/,
+										priority: 8,
+									},
+									{
+										name: "thread-actions",
+										test: /[\\/](?:ThreadHeader|ScheduleDialog)\.tsx$/,
+										priority: 8,
+									},
+									{
 										name: "app-thread-shared",
-										test: (id: string) =>
-											/[\\/]src[\\/](?:components[\\/](?:thread|transcript|composer|markdown|schedule|github|runner|space|boxes|assistant)[\\/]|tool-render[\\/]|state[\\/]|lib[\\/]|components[\\/]desktop[\\/](?:session|page-away)\.ts$)/.test(
-												id,
-											) &&
-											!/lib[\\/]artifacts[\\/]|file-type-icons|file-icon-map|ImageLightbox|WritingEditor|CanvasEditor|preview[\\/]|highlight-langs|mermaid|xterm|pdfjs|office[\\/]/.test(
-												id,
-											),
+										test: /[\\/]src[\\/](?:components[\\/](?:transcript|thread|composer)[\\/]|tool-render[\\/])/,
 										minShareCount: 2,
-										minSize: 5_000,
 										priority: 5,
 									},
 								],

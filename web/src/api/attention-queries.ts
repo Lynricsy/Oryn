@@ -8,8 +8,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { type IndexState, indexChangeIds, indexStore } from "../state/stores";
-import { api, type Thread, unwrap } from "./client";
+import { changedThreadIds, type IndexState, indexStore } from "../state/stores";
+import { api, unwrap } from "./client";
 import { invalidateRealtime, isRealtimeReconciling } from "./realtime-sync";
 
 export const attentionKeys = {
@@ -32,23 +32,6 @@ export function useAttention(botId?: string, enabled = true) {
 		// 新鲜度全靠推送失效；挂载多处（侧栏入口、收件箱、右栏）时不重复拉
 		staleTime: 60_000,
 	});
-}
-
-/** 只比较影响聚合的字段：标题、意图、未读等变化不失效。 */
-function attentionChanged(
-	a: Thread | undefined,
-	b: Thread | undefined,
-): boolean {
-	return (
-		a !== b &&
-		(!a ||
-			!b ||
-			a.state !== b.state ||
-			a.archivedAt !== b.archivedAt ||
-			a.kind !== b.kind ||
-			a.botId !== b.botId ||
-			a.originBotId !== b.originBotId)
-	);
 }
 
 /** 对账用到的 realtime 订阅（测试可换成假的）。 */
@@ -87,10 +70,22 @@ export function useRealtimeAttentionSync(
 				if (s.threads === prev.threads) return;
 				// 冷启动首次收到 WS `index` 快照（loaded: false -> true）只建立基线，不触发额外重拉
 				if (!prev.loaded && s.loaded) return;
-				for (const id of indexChangeIds(s, prev)) {
-					if (!attentionChanged(s.threads[id], prev.threads[id])) continue;
-					void qc.invalidateQueries({ queryKey: attentionKeys.all });
-					break;
+				for (const id of changedThreadIds(s, prev)) {
+					const a = s.threads[id];
+					const b = prev.threads[id];
+					if (a === b) continue;
+					if (
+						!a ||
+						!b ||
+						a.state !== b.state ||
+						a.archivedAt !== b.archivedAt ||
+						a.kind !== b.kind ||
+						a.botId !== b.botId ||
+						a.originBotId !== b.originBotId
+					) {
+						void qc.invalidateQueries({ queryKey: attentionKeys.all });
+						break;
+					}
 				}
 			}),
 		];
