@@ -480,13 +480,11 @@ func (d *desktop) observeEvalComputer(threadID string, frame []byte) {
 	d.touchAgentUseLocked(time.Now())
 }
 
-// cdpCommand 在 CDP 前门转发客户端的一条数据消息（CDP 命令）之前调用：记一次 agent 使用桌面，
-// 返回用户是否持有控制（持有时命令要挂起）。
-func (d *desktop) cdpCommand() bool {
+// touchAgentUse 记一次 agent 操作桌面。CDP 前门在一条数据消息（CDP 命令）的首帧已送达 Chromium 之后调用：
+// 用户接管期间被挂起超时、回了错误的命令不算。
+func (d *desktop) touchAgentUse() {
 	d.mu.Lock()
-	held := d.ctl.userHeld
 	d.touchAgentUseLocked(time.Now())
-	return held
 }
 
 // touchAgentUseLocked 记一次 agent 操作桌面并释放 mu：已在用时只刷新时间；否则置 agentUsing、上报，

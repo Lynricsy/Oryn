@@ -206,7 +206,7 @@ func agentUsingIs(v bool) func(apigen.LinkCtlDesktopStateParams) bool {
 
 func TestDesktopAgentUsing(t *testing.T) {
 	e := newDeskEnv(t, func(c *Config) {
-		c.DesktopControlTimings = &DeskControlTimings{UserIdle: time.Hour, ViewerGrace: time.Hour, CDPHold: time.Second, AgentUse: 300 * time.Millisecond}
+		c.DesktopControlTimings = &DeskControlTimings{UserIdle: time.Hour, ViewerGrace: time.Hour, CDPHold: 300 * time.Millisecond, AgentUse: 300 * time.Millisecond}
 	})
 	d := e.rt.desk
 	const tid = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ad"
@@ -253,6 +253,24 @@ func TestDesktopAgentUsing(t *testing.T) {
 	require.Nil(t, r.Error)
 	e.wait("cdp using", agentUsingIs(true))
 	e.wait("cdp expired", agentUsingIs(false))
+
+	// 接管期间挂起超时、回了错误的命令没送达 Chromium：不置位，交还后也不会冒出来
+	d.takeControl()
+	r, _ = cdpRoundTrip(t, c, `{"id":2,"method":"Storage.getCookies"}`)
+	require.NotNil(t, r.Error)
+	d.releaseControl(false)
+	stillOff("被拒的命令不算")
+
+	// 挂起中交还、命令随后送达：置位
+	time.Sleep(cdpFailFastWindow)
+	d.takeControl()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		d.releaseControl(false)
+	}()
+	r, _ = cdpRoundTrip(t, c, `{"id":3,"method":"Storage.getCookies"}`)
+	require.Nil(t, r.Error)
+	e.wait("forwarded after release", agentUsingIs(true))
 }
 
 func TestDesktopControlAutoRelease(t *testing.T) {

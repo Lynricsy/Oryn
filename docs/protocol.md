@@ -814,7 +814,7 @@ orbd 是控制状态的唯一权威（`internal/orbdrt/deskcontrol.go`），随 
 
 `userHeld` 与 `state` 独立：`ask` 期间用户也可能持有控制，作答后回到 `user`。
 
-`agentUsing` 同样与 `state` 独立：agent 最近确实操作过这块屏。CDP 前门每转发一条客户端的 WebSocket 数据消息（CDP 命令），或线程 omp 的 `tool_execution_update` 里 eval 的 `cells[].statusEvents` 中 `op=computer` 的条数比该调用上次见到的多（每次 `computer` 调用追加一条，后续输出帧重复带着旧事件，因此按调用计数；回合结束或进程退出清掉该线程的计数），即置位；最后一次操作满 60s 清除。`state=agent` 只表示有线程在回合中，Web 手机端对话里的「Agent 正在用电脑」实时预览卡以 `state=agent` 且 `agentUsing` 为准。旧 orbd 不报，按 `false` 处理。限制：子 agent（`task`）里的 `computer` 调用不在父线程的帧里，只有经 CDP 的浏览器操作能被看到。
+`agentUsing` 同样与 `state` 独立：agent 最近确实操作过这块屏。CDP 前门每把一条客户端的 WebSocket 数据消息（CDP 命令）送达 Chromium（接管期间挂起超时、回了错误的不算），或线程 omp 的 `tool_execution_update` 里 eval 的 `cells[].statusEvents` 中 `op=computer` 的条数比该调用上次见到的多（每次 `computer` 调用追加一条，后续输出帧重复带着旧事件，因此按调用计数；回合结束或进程退出清掉该线程的计数），即置位；最后一次操作满 60s 清除。`state=agent` 只表示有线程在回合中，Web 手机端对话里的「Agent 正在用电脑」实时预览卡以 `state=agent` 且 `agentUsing` 为准。旧 orbd 不报，按 `false` 处理。限制：子 agent（`task`）里的 `computer` 调用不在父线程的帧里，只有经 CDP 的浏览器操作能被看到。
 
 - **接管 / 交还**：`POST /api/v1/orbs/{id}/desktop/control`（控制面 → orbd 本机 API `/desktop/control/take|release`）。Web 在用户持有控制且有输入时至多每 30s 再发一次 `take` 续期。
 - **自动交还**：最近一次 `take` 之后 10 分钟没有续期（用户离开；登录、二次验证这类人工步骤通常几分钟内完成），或该 orb 的 `desk` 流全部断开满 60s（覆盖页面刷新、网络抖动、移动端短暂切后台；从接管与最后一个观看者断开两者中较晚的时间算起）。
