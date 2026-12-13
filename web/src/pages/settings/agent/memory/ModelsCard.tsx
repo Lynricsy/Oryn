@@ -1,8 +1,10 @@
 /**
- * 「模型」分组（T1、U2、T3、R16）：五种用途各选一个模型，「默认」必选，其余对象区有「跟随默认」。
+ * 「模型」分组（T1、U2、T3、R16）：五种用途各选一个模型与思考档位，「默认」必选，其余对象区有「跟随默认」（连同档位）。
  * 每个用途是一个模型字段（`ModelField`），点开统一选择器；候选是控制面给的 `options`（中央模型目录里的对话模型，
- * 协议类型由控制面判定，写在行尾）；不能用于 Hindsight 的置灰并写明原因；已不在目录里的旧值是一条不可选的对象行。
- * 生效协议与 `.env` 里已部署的不同时，给出要改进 `.env` 的片段、「需要重启 Hindsight」与「我已重启」。
+ * 上游协议由控制面判定，写在行尾；思考档位是 Core 报告的）；不能用于 Hindsight 的置灰并写明原因；已不在目录里的旧值
+ * 是一条不可选的对象行。思考档位在检视栏里选：改已选中模型的档位 = 就地改草稿；点别的模型的档位 = 连同档位换过去；
+ * 直接选模型行 = 换模型、不单独指定档位。中转经 Core 网关，档位由 Core 换成上游自己的思考参数，换模型不用重启 Hindsight。
+ * 已部署的 `.env` 还是旧版（按模型协议写）时，给出要改进 `.env` 的片段、「需要重启 Hindsight」与「我已重启」。
  */
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,8 +36,12 @@ import {
 import type { PickerModel } from "../../../../lib/model-picker";
 import { MemoryError } from "./errors";
 
-/** 选择器的值：空串 = 跟随默认（「默认」用途里表示尚未选择）。 */
-type Draft = Record<MemoryPurpose, string>;
+/** 一个用途的草稿：model 是 `optionKey`，空串 = 跟随默认（「默认」用途里表示尚未选择）；thinking 空 = 不单独指定。 */
+interface DraftItem {
+	model: string;
+	thinking?: string;
+}
+type Draft = Record<MemoryPurpose, DraftItem>;
 /** 选择器对象区：「跟随默认」与已不在目录里的旧值。 */
 const FOLLOW = "follow";
 const MISSING = "missing";
@@ -50,8 +56,11 @@ function draftOf(models: MemoryModels): Draft {
 		const c = models.items.find((i) => i.purpose === p);
 		d[p] =
 			c && !c.followsDefault && c.providerKey && c.modelId
-				? optionKey(c.providerKey, c.modelId)
-				: "";
+				? {
+						model: optionKey(c.providerKey, c.modelId),
+						thinking: c.thinkingLevel,
+					}
+				: { model: "" };
 	}
 	return d;
 }
@@ -95,15 +104,20 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 					? undefined
 					: (o.reason ?? t("memoryPage.models.unknownReason")),
 				note: o.family ? t(`memoryPage.family.${o.family}`) : undefined,
+				thinking: o.thinking,
 			});
 		}
 		return m;
 	}, [models.options, t]);
 	const pickerModels = useMemo(() => [...byKey.values()], [byKey]);
-	const dirty = MEMORY_PURPOSES.some((p) => draft[p] !== saved[p]);
+	const dirty = MEMORY_PURPOSES.some(
+		(p) =>
+			draft[p].model !== saved[p].model ||
+			draft[p].thinking !== saved[p].thinking,
+	);
 	const unavailable = models.options.filter((o) => !o.family).length;
 	const restart = models.items.filter((i) => i.needsRestart);
-	const defaultName = byKey.get(draft.default)?.name;
+	const defaultName = byKey.get(draft.default.model)?.name;
 	const followName = defaultName
 		? t("memoryPage.models.followNamed", { name: defaultName })
 		: t("memoryPage.models.follow");
@@ -111,10 +125,10 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 	const save = () =>
 		put.mutate({
 			items: MEMORY_PURPOSES.map((purpose) => {
-				const key = draft[purpose];
-				if (!key) return { purpose };
-				const [providerKey, modelId] = JSON.parse(key) as [string, string];
-				return { purpose, providerKey, modelId };
+				const { model, thinking } = draft[purpose];
+				if (!model) return { purpose };
+				const [providerKey, modelId] = JSON.parse(model) as [string, string];
+				return { purpose, providerKey, modelId, thinkingLevel: thinking };
 			}),
 		});
 
@@ -124,7 +138,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 				<div className="grid gap-3 sm:grid-cols-2">
 					{MEMORY_PURPOSES.map((purpose) => {
 						const choice = models.items.find((i) => i.purpose === purpose);
-						const value = draft[purpose];
+						const { model: value, thinking } = draft[purpose];
 						const model = value ? byKey.get(value) : undefined;
 						const follows = value === "" && purpose !== "default";
 						// 草稿里的旧值已不在候选里（模型从目录消失）
@@ -183,7 +197,11 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 										<ModelField
 											{...p}
 											title={t(`memoryPage.purpose.${purpose}`)}
-											value={model?.selector ?? ""}
+											value={
+												model
+													? `${model.selector}${thinking ? `:${thinking}` : ""}`
+													: ""
+											}
 											models={pickerModels}
 											display={follows ? followName : missing}
 											placeholder={t("memoryPage.models.pick")}
@@ -193,6 +211,28 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 													entries={entries}
 													models={pickerModels}
 													selected={selected}
+													thinking={{
+														value: (target) =>
+															target.kind === "model" &&
+															modelKey(target.model) === selected
+																? thinking
+																: undefined,
+														// 已选中模型：就地改档位；别的模型：连同档位换过去并收起
+														onChange: (target, level) => {
+															if (target.kind !== "model") return;
+															setDraft((d) => ({
+																...d,
+																[purpose]: {
+																	model: optionKey(
+																		target.model.provider,
+																		target.model.id,
+																	),
+																	thinking: level,
+																},
+															}));
+															if (modelKey(target.model) !== selected) close();
+														},
+													}}
 													onPick={(target) => {
 														const next =
 															target.kind === "model"
@@ -205,7 +245,10 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 																	? ""
 																	: undefined;
 														if (next === undefined) return;
-														setDraft((d) => ({ ...d, [purpose]: next }));
+														setDraft((d) => ({
+															...d,
+															[purpose]: { model: next },
+														}));
 														close();
 													}}
 												/>
@@ -225,7 +268,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 					)}
 					<Button
 						variant="primary"
-						disabled={!dirty || draft.default === "" || put.isPending}
+						disabled={!dirty || draft.default.model === "" || put.isPending}
 						onClick={save}
 					>
 						{t("common.save")}

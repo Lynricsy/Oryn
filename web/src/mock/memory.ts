@@ -3,7 +3,7 @@
  * `MockServer.handleFetch` 在 runner 路由之前调 `handle`，不归这里的请求返回 null。
  * 初始：已连接本机 Hindsight 1.2.1、已生成 .env、总开关开、bank 里有记忆（嵌入已锁定）、两条待批准候选、一条删除待重试。
  * `localStorage["oryn.mock.memory"]` 设为 MemoryStatus 的某个 state（如 `unreachable`、`suspect_empty`）时状态固定为它，
- * 设为 `version` 时报告未验证的 1.3.0、设为 `restart` 时 retain 用途已换协议待重启（截图与验收用）。
+ * 设为 `version` 时报告未验证的 1.3.0、设为 `restart` 时已部署的 `.env` 还是旧版（retain 按 anthropic 协议写）待重启（截图与验收用）。
  * 改总开关或项目开关时经 `restart("memory")` 把运行中的线程记进 apply-status 的待重启列表。
  * 嵌入锁定时改模型或维度：不带 `reembed` 回 409 `embed_locked`；带 `reembed` 时只在状态为 `unreachable`（API 已停止）时接受，
  * 否则 409 `hindsight_running`。
@@ -109,21 +109,28 @@ export class MockMemory {
 	private readonly projectOverrides = new Map<string, boolean>([
 		[fixtureProjects[1]?.id ?? "", false],
 	]);
-	/** 用途 → 选定的模型（没有 = 跟随 default） */
+	/** 用途 → 选定的模型与思考档位（没有 = 跟随 default，连同档位） */
 	private readonly picks = new Map<
 		Purpose,
-		{ providerKey: string; modelId: string }
+		{ providerKey: string; modelId: string; thinkingLevel?: string }
 	>([
 		["default", { providerKey: "anthropic", modelId: "claude-haiku-4-5" }],
-		["reflect", { providerKey: "anthropic", modelId: "claude-sonnet-5" }],
+		[
+			"reflect",
+			{
+				providerKey: "anthropic",
+				modelId: "claude-sonnet-5",
+				thinkingLevel: "high",
+			},
+		],
 	]);
-	/** 用途 → `.env` 里已部署的协议类型 */
+	/** 用途 → `.env` 里已部署的协议类型（经 Core 网关后统一 openai；别的值是旧版 `.env`） */
 	private deployed: Record<Purpose, Family> = {
-		default: "anthropic",
-		retain: "anthropic",
-		reflect: "anthropic",
-		consolidation: "anthropic",
-		mental_model: "anthropic",
+		default: "openai",
+		retain: "openai",
+		reflect: "openai",
+		consolidation: "openai",
+		mental_model: "openai",
 	};
 	/** `.env` 里已部署的重排模式（v5：配了重排接口为 cohere，否则为 rrf） */
 	private deployedRerank: Schemas["MemoryEndpoints"]["rerankMode"] = "cohere";
@@ -153,12 +160,7 @@ export class MockMemory {
 
 	constructor(deps: MemoryDeps) {
 		this.deps = deps;
-		if (this.flag() === "restart") {
-			this.picks.set("retain", {
-				providerKey: "openrouter",
-				modelId: "deepseek/deepseek-v3.2",
-			});
-		}
+		if (this.flag() === "restart") this.deployed.retain = "anthropic";
 	}
 
 	/** 工程记忆已启用且已配置（有地址、已生成 .env）：助手记忆（M17）的前提。 */
@@ -267,11 +269,17 @@ export class MockMemory {
 				purpose,
 				followsDefault: purpose !== "default" && own === undefined,
 				...(pick
-					? { providerKey: pick.providerKey, modelId: pick.modelId }
+					? {
+							providerKey: pick.providerKey,
+							modelId: pick.modelId,
+							...(pick.thinkingLevel
+								? { thinkingLevel: pick.thinkingLevel }
+								: {}),
+						}
 					: {}),
 				...(family ? { family } : {}),
 				deployedFamily,
-				needsRestart: family !== undefined && family !== deployedFamily,
+				needsRestart: deployedFamily !== "openai",
 			};
 		});
 		const stale = items.filter((i) => i.needsRestart);
@@ -283,14 +291,14 @@ export class MockMemory {
 	}
 
 	/**
-	 * 与 orynd 同格式：协议类型待部署的用途各自的 LLM 行，加上重排模式待部署时的重排行（切到 cohere 连同三行
-	 * cohere 配置）。「我已重启」一起确认两部分，所以模型卡与接口卡共用这一份片段。
+	 * 与 orynd 同格式：旧版 `.env` 里协议不是 openai 的用途各自的 LLM 行（统一改成 openai），加上重排模式待部署时的
+	 * 重排行（切到 cohere 连同三行 cohere 配置）。「我已重启」一起确认两部分，所以模型卡与接口卡共用这一份片段。
 	 */
 	private restartSnippet(stale: Schemas["MemoryModelChoice"][]): string {
 		const llm = stale
 			.map((i) => {
 				const p = envPrefix(i.purpose);
-				return `${p}_PROVIDER=${i.family}\n${p}_MODEL=oryn-${i.purpose.replace("_", "-")}\n${p}_BASE_URL=${relayUrl(i.purpose, i.family)}\n`;
+				return `${p}_PROVIDER=openai\n${p}_MODEL=oryn-${i.purpose.replace("_", "-")}\n${p}_BASE_URL=${relayUrl(i.purpose)}\n`;
 			})
 			.join("");
 		if (!this.rerankPending()) return llm;
@@ -320,11 +328,10 @@ export class MockMemory {
 		];
 		for (const c of this.models().items) {
 			const p = envPrefix(c.purpose);
-			const family = c.family ?? "openai";
 			lines.push(
-				`${p}_PROVIDER=${family}`,
+				`${p}_PROVIDER=openai`,
 				`${p}_MODEL=oryn-${c.purpose.replace("_", "-")}`,
-				`${p}_BASE_URL=${relayUrl(c.purpose, family)}`,
+				`${p}_BASE_URL=${relayUrl(c.purpose)}`,
 				`${p}_API_KEY=${token}`,
 			);
 		}
@@ -446,7 +453,10 @@ export class MockMemory {
 		if (sub === "models" && m === "PUT") {
 			const b = (await body()) as Partial<Schemas["MemoryModelsUpdate"]>;
 			const items = Array.isArray(b.items) ? b.items : [];
-			const next = new Map<Purpose, { providerKey: string; modelId: string }>();
+			const next = new Map<
+				Purpose,
+				{ providerKey: string; modelId: string; thinkingLevel?: string }
+			>();
 			for (const i of items) {
 				if (!PURPOSES.includes(i.purpose))
 					return err(400, "invalid_request", `unknown purpose ${i.purpose}`);
@@ -458,9 +468,22 @@ export class MockMemory {
 						"unsupported_model",
 						`${i.providerKey}/${i.modelId}: not usable by Hindsight`,
 					);
+				const level = i.thinkingLevel?.trim();
+				if (
+					level &&
+					level !== "auto" &&
+					level !== "off" &&
+					!o.thinking?.includes(level)
+				)
+					return err(
+						400,
+						"invalid_request",
+						`${i.providerKey}/${i.modelId}: unsupported thinking level ${level}`,
+					);
 				next.set(i.purpose, {
 					providerKey: i.providerKey,
 					modelId: i.modelId ?? "",
+					...(level ? { thinkingLevel: level } : {}),
 				});
 			}
 			if (!next.has("default"))
@@ -470,8 +493,7 @@ export class MockMemory {
 			return json(this.models());
 		}
 		if (sub === "models/deployed" && m === "POST") {
-			for (const c of this.models().items)
-				if (c.family) this.deployed[c.purpose] = c.family;
+			for (const p of PURPOSES) this.deployed[p] = "openai";
 			this.deployedRerank = this.rerankMode();
 			return json(this.models());
 		}
@@ -700,9 +722,9 @@ function envPrefix(purpose: Purpose): string {
 		: `HINDSIGHT_API_${purpose.toUpperCase()}_LLM`;
 }
 
-/** 中转入口：协议决定 Hindsight 拼的路径，所以地址按协议分开。 */
-function relayUrl(purpose: Purpose, family: Family | undefined): string {
-	return `http://host.docker.internal:8080/memory-relay/v1/${purpose}/${family ?? "openai"}`;
+/** 中转入口：每种用途一个别名地址，经 Core 网关统一 OpenAI 兼容协议。 */
+function relayUrl(purpose: Purpose): string {
+	return `http://host.docker.internal:8080/memory-relay/v1/${purpose}`;
 }
 
 /** 重排中转地址：Hindsight 的 Cohere 客户端不拼路径，所以是完整端点。 */

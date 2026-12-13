@@ -2905,7 +2905,7 @@
 		},
 		"models": {
 			"title": "Models",
-			"hint": "Hindsight's model requests are relayed through orynd using Oryn's provider keys. Switching models within a protocol takes effect immediately; switching protocols needs a Hindsight restart.",
+			"hint": "Hindsight's model requests are relayed through orynd (the Core gateway) using Oryn's provider keys; pick the thinking level in the model picker's inspector. Changing a model or level takes effect immediately without restarting Hindsight.",
 			"needsRestartBadge": "Restart pending",
 			"pick": "Pick a model",
 			"followNamed": "Follow default ({{name}})",
@@ -2914,7 +2914,7 @@
 			"unknownReason": "unsupported protocol",
 			"unavailable": "{{n}} models can't be used by Hindsight (greyed out); the reason is in each option.",
 			"needsRestart": "Restart Hindsight",
-			"needsRestartHint": "{{purposes}} changed protocol. Apply the lines below to Hindsight's .env, restart Hindsight, then click “I've restarted”; until then requests for these purposes are rejected.",
+			"needsRestartHint": "Hindsight's .env is still the old format ({{purposes}} written per model protocol). Apply the lines below to .env (all openai), restart Hindsight, then click “I've restarted”; until then gemini-protocol requests are rejected.",
 			"restarted": "I've restarted"
 		},
 		"purpose": {

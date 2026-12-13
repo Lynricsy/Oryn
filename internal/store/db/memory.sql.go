@@ -623,7 +623,7 @@ func (q *Queries) ListMemoryEndpoints(ctx context.Context) ([]MemoryEndpoint, er
 
 const listMemoryModels = `-- name: ListMemoryModels :many
 
-SELECT purpose, provider_key, model_id, updated_at FROM memory_models ORDER BY purpose
+SELECT purpose, provider_key, model_id, updated_at, thinking_level FROM memory_models ORDER BY purpose
 `
 
 // ---------- models / endpoints ----------
@@ -641,6 +641,7 @@ func (q *Queries) ListMemoryModels(ctx context.Context) ([]MemoryModel, error) {
 			&i.ProviderKey,
 			&i.ModelID,
 			&i.UpdatedAt,
+			&i.ThinkingLevel,
 		); err != nil {
 			return nil, err
 		}
@@ -992,17 +993,19 @@ func (q *Queries) UpsertMemoryEndpoint(ctx context.Context, arg UpsertMemoryEndp
 }
 
 const upsertMemoryModel = `-- name: UpsertMemoryModel :exec
-INSERT INTO memory_models (purpose, provider_key, model_id, updated_at)
-VALUES (?1, ?2, ?3, ?4)
+INSERT INTO memory_models (purpose, provider_key, model_id, thinking_level, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5)
 ON CONFLICT (purpose) DO UPDATE SET
-    provider_key = excluded.provider_key, model_id = excluded.model_id, updated_at = excluded.updated_at
+    provider_key = excluded.provider_key, model_id = excluded.model_id, thinking_level = excluded.thinking_level,
+    updated_at = excluded.updated_at
 `
 
 type UpsertMemoryModelParams struct {
-	Purpose     string `json:"purpose"`
-	ProviderKey string `json:"providerKey"`
-	ModelID     string `json:"modelId"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Purpose       string  `json:"purpose"`
+	ProviderKey   string  `json:"providerKey"`
+	ModelID       string  `json:"modelId"`
+	ThinkingLevel *string `json:"thinkingLevel"`
+	UpdatedAt     int64   `json:"updatedAt"`
 }
 
 func (q *Queries) UpsertMemoryModel(ctx context.Context, arg UpsertMemoryModelParams) error {
@@ -1010,6 +1013,7 @@ func (q *Queries) UpsertMemoryModel(ctx context.Context, arg UpsertMemoryModelPa
 		arg.Purpose,
 		arg.ProviderKey,
 		arg.ModelID,
+		arg.ThinkingLevel,
 		arg.UpdatedAt,
 	)
 	return err

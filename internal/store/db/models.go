@@ -994,10 +994,11 @@ type MemoryEndpoint struct {
 }
 
 type MemoryModel struct {
-	Purpose     string `json:"purpose"`
-	ProviderKey string `json:"providerKey"`
-	ModelID     string `json:"modelId"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Purpose       string  `json:"purpose"`
+	ProviderKey   string  `json:"providerKey"`
+	ModelID       string  `json:"modelId"`
+	UpdatedAt     int64   `json:"updatedAt"`
+	ThinkingLevel *string `json:"thinkingLevel"`
 }
 
 type MemoryProject struct {

@@ -21,7 +21,7 @@ import (
 // RelayPathPrefix 是 Hindsight 调用模型、嵌入、重排的中转入口（不在 /api/v1 鉴权组内，凭中转令牌鉴权）。
 const RelayPathPrefix = "/memory-relay/v1/"
 
-// 中转入口里 LLM 用途以外的段：嵌入、重排，以及 gemini 协议共用的段。
+// 中转入口里 LLM 用途以外的段：嵌入、重排，以及旧版 `.env` 里 gemini 协议共用的段（只回 409，见 relay.go）。
 const (
 	RelayEmbed  = "embed"
 	RelayRerank = "rerank"
@@ -79,7 +79,7 @@ func PurposeAlias(p apigen.MemoryPurpose) string {
 	return "oryn-" + strings.ReplaceAll(string(p), "_", "-")
 }
 
-// PurposeForAlias 由别名模型名认出用途；gemini 的请求只能这样认（它们都走 RelayGemini 段）。
+// PurposeForAlias 由别名模型名认出用途（旧版 `.env` 的 gemini 请求只能这样认）。
 func PurposeForAlias(alias string) (apigen.MemoryPurpose, bool) {
 	for _, p := range Purposes {
 		if PurposeAlias(p) == alias {
@@ -92,9 +92,7 @@ func PurposeForAlias(alias string) (apigen.MemoryPurpose, bool) {
 // relayURL 是写进 `.env` 的中转地址 `<PublicURL>/memory-relay/v1/<段>`。中转按「段之后的路径 = 该协议的原生路径」接收
 // （步骤 0.2 实测）：
 //   - LLM 用途段（default、retain、reflect、consolidation、mental_model）：openai 协议拼 `/chat/completions`，
-//     部分调用拼 `/responses`；anthropic 协议拼 `/v1/messages`；
-//   - gemini：provider 忽略 `*_LLM_BASE_URL`，只认进程级的 `GOOGLE_GEMINI_BASE_URL`，段为 RelayGemini，
-//     路径 `/v1beta/models/<别名>:generateContent`，用途按 PurposeForAlias 认；
+//     部分调用拼 `/responses`；
 //   - embed：openai 协议拼 `/embeddings`；
 //   - rerank：值本身就是完整端点（段后带 rerankEndpoint）。
 func relayURL(publicURL, segment string) string {
@@ -117,20 +115,16 @@ type envInput struct {
 	publicURL    string
 	hindsightKey string
 	relayToken   string
-	families     map[apigen.MemoryPurpose]apigen.MemoryFamily
 	embedDims    *int64
 	// rerank 是重排模式：配了重排接口为 cohere，否则为 rrf（v5）；无效值按 rrf。
 	rerank apigen.MemoryEndpointsRerankMode
 }
 
-// purposeLines 是一种用途的四行 LLM 配置。
+// purposeLines 是一种用途的四行 LLM 配置。协议恒为 openai：中转经 Core 网关，由 Core 按所选模型换成上游协议。
 func purposeLines(in envInput, p apigen.MemoryPurpose) []envLine {
-	prefix, fam := purposeEnvPrefix(p), in.families[p]
-	if !fam.Valid() {
-		fam = apigen.MemoryFamilyOpenai
-	}
+	prefix := purposeEnvPrefix(p)
 	return []envLine{
-		{Key: prefix + "PROVIDER", Value: string(fam)},
+		{Key: prefix + "PROVIDER", Value: string(apigen.MemoryFamilyOpenai)},
 		{Key: prefix + "MODEL", Value: PurposeAlias(p)},
 		{Key: prefix + "BASE_URL", Value: relayURL(in.publicURL, string(p))},
 		{Key: prefix + "API_KEY", Value: in.relayToken, Secret: true},
@@ -167,17 +161,15 @@ func envLines(in envInput) []envLine {
 		{Key: "HINDSIGHT_API_LLM_OUTPUT_LANGUAGE", Value: OutputLanguage},
 		{Key: "HINDSIGHT_API_LLM_MAX_CONCURRENT", Value: llmConcurrency},
 		{Key: "HINDSIGHT_API_WORKER_MAX_SLOTS", Value: workerSlots},
-		{Value: "关闭 gemini 显式上下文缓存：中转不放行 cachedContents（上游按请求换真实模型与密钥，缓存对象无法跨请求复用），" +
-			"开着只会每次建缓存失败再回退；隐式缓存由上游自动命中，不受影响"},
+		{Value: "关闭显式上下文缓存：中转按请求换真实模型，缓存对象无法跨请求复用，开着只会每次建缓存失败再回退；" +
+			"隐式缓存由上游自动命中，不受影响"},
 		{Key: "HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED", Value: "false"},
-		{Value: "模型：每种用途写固定别名，经 orynd 中转替换成管理页选定的真实模型"},
+		{Value: "模型：每种用途写固定别名，经 orynd 中转（Core 网关）替换成管理页选定的真实模型与思考档位"},
 	}
 	for _, p := range Purposes {
 		lines = append(lines, purposeLines(in, p)...)
 	}
 	lines = append(lines,
-		envLine{Value: "gemini 协议不读上面的 *_LLM_BASE_URL，只读这一个进程级地址（按别名模型名区分用途）"},
-		envLine{Key: "GOOGLE_GEMINI_BASE_URL", Value: relayURL(in.publicURL, RelayGemini)},
 		envLine{Value: "嵌入（OpenAI 兼容）经 orynd 中转"},
 		envLine{Key: "HINDSIGHT_API_EMBEDDINGS_PROVIDER", Value: "openai"},
 		envLine{Key: "HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL", Value: relayURL(in.publicURL, RelayEmbed)},
@@ -244,37 +236,6 @@ func randomSecret(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(buf[:]), nil
 }
 
-// families 返回各用途当前选定模型的协议类型：没单独选的用途跟随 default，没选模型或没有目录解析器时按 openai。
-func (s *Service) families(ctx context.Context) (map[apigen.MemoryPurpose]apigen.MemoryFamily, error) {
-	rows, err := s.cfg.Q.ListMemoryModels(ctx)
-	if err != nil {
-		return nil, err
-	}
-	chosen := make(map[apigen.MemoryPurpose]db.MemoryModel, len(rows))
-	for _, r := range rows {
-		chosen[apigen.MemoryPurpose(r.Purpose)] = r
-	}
-	out := make(map[apigen.MemoryPurpose]apigen.MemoryFamily, len(Purposes))
-	for _, p := range Purposes {
-		out[p] = apigen.MemoryFamilyOpenai
-		row, ok := chosen[p]
-		if !ok {
-			row, ok = chosen[apigen.MemoryPurposeDefault]
-		}
-		if !ok || s.cfg.Family == nil {
-			continue
-		}
-		fam, err := s.cfg.Family(ctx, row.ProviderKey, row.ModelID)
-		if err != nil {
-			return nil, fmt.Errorf("查询用途 %s 的模型协议：%w", p, err)
-		}
-		if fam.Valid() {
-			out[p] = fam
-		}
-	}
-	return out, nil
-}
-
 // endpointsEnv 返回 `.env` 里与远端接口相关的值：已配置的嵌入维度（未配置时为 nil）与重排模式。
 func (s *Service) endpointsEnv(ctx context.Context) (*int64, apigen.MemoryEndpointsRerankMode, error) {
 	eps, err := s.cfg.Q.ListMemoryEndpoints(ctx)
@@ -303,11 +264,11 @@ func rerankModeOf(eps []db.MemoryEndpoint) apigen.MemoryEndpointsRerankMode {
 // deployedRerankKey 是 deployed_families JSON 里记录已部署重排模式的键，与各用途的协议类型存在一起（无需迁移）。
 const deployedRerankKey = "rerank"
 
-// deployedJSON 是写进 deployed_families 的内容：各用途的协议类型，加上重排模式。
-func deployedJSON(fams map[apigen.MemoryPurpose]apigen.MemoryFamily, rerank apigen.MemoryEndpointsRerankMode) (string, error) {
-	out := make(map[string]string, len(fams)+1)
-	for p, f := range fams {
-		out[string(p)] = string(f)
+// deployedJSON 是写进 deployed_families 的内容：各用途的协议类型（生成的 `.env` 恒为 openai），加上重排模式。
+func deployedJSON(rerank apigen.MemoryEndpointsRerankMode) (string, error) {
+	out := make(map[string]string, len(Purposes)+1)
+	for _, p := range Purposes {
+		out[string(p)] = string(apigen.MemoryFamilyOpenai)
 	}
 	out[deployedRerankKey] = string(rerank)
 	raw, err := json.Marshal(out)
@@ -345,14 +306,10 @@ func pendingRerank(st db.MemorySetting, eps []db.MemoryEndpoint) (apigen.MemoryE
 }
 
 // GenerateEnvFile 轮换 Hindsight API key 与中转令牌（旧值立即失效），返回完整的 `.env`（R3）。
-// 两个密钥只出现在这次的返回值里：库里只存 key 的密文与令牌的哈希。写进文件的各用途协议类型与重排模式记为已部署。
+// 两个密钥只出现在这次的返回值里：库里只存 key 的密文与令牌的哈希。写进文件的协议类型（openai）与重排模式记为已部署。
 func (s *Service) GenerateEnvFile(ctx context.Context) (apigen.MemoryEnvFile, error) {
 	if s.cfg.PublicURL == "" {
 		return apigen.MemoryEnvFile{}, &Error{Status: http.StatusConflict, Code: "public_url_missing", Message: "orynd 未配置 public_url，无法生成中转地址"}
-	}
-	fams, err := s.families(ctx)
-	if err != nil {
-		return apigen.MemoryEnvFile{}, err
 	}
 	dims, rerank, err := s.endpointsEnv(ctx)
 	if err != nil {
@@ -370,7 +327,7 @@ func (s *Service) GenerateEnvFile(ctx context.Context) (apigen.MemoryEnvFile, er
 	if err != nil {
 		return apigen.MemoryEnvFile{}, err
 	}
-	deployed, err := deployedJSON(fams, rerank)
+	deployed, err := deployedJSON(rerank)
 	if err != nil {
 		return apigen.MemoryEnvFile{}, err
 	}
@@ -391,22 +348,18 @@ func (s *Service) GenerateEnvFile(ctx context.Context) (apigen.MemoryEnvFile, er
 		return apigen.MemoryEnvFile{}, err
 	}
 	s.restartIfChanged(ctx, before, s.Enabled(ctx), nil)
-	in := envInput{publicURL: s.cfg.PublicURL, hindsightKey: key, relayToken: token, families: fams, embedDims: dims, rerank: rerank}
+	in := envInput{publicURL: s.cfg.PublicURL, hindsightKey: key, relayToken: token, embedDims: dims, rerank: rerank}
 	header := fmt.Sprintf("# Oryn 生成的 Hindsight 配置（deploy/hindsight/.env）。API key 与中转令牌只显示这一次，\n"+
 		"# 重新生成会让旧值立即失效。生成时间（Unix 秒）：%d\n\n", now)
 	return apigen.MemoryEnvFile{Content: header + renderEnv(envLines(in), false), GeneratedAt: now}, nil
 }
 
-// EnvSnippet 返回需要重启 Hindsight 时要改进 `.env` 的行，密钥写成「<保持原值>」：purposes 是协议类型变了的用途，
-// 各给出整组 LLM 配置；rerank 非空表示重排模式变了，切到 rrf 只改 provider 一行，切到 cohere 连同三行 cohere 配置。
+// EnvSnippet 返回需要重启 Hindsight 时要改进 `.env` 的行，密钥写成「<保持原值>」：purposes 是已部署协议不是 openai 的
+// 用途，各给出整组 LLM 配置；rerank 非空表示重排模式变了，切到 rrf 只改 provider 一行，切到 cohere 连同三行 cohere 配置。
 // 「我已重启」（ConfirmDeployed）把各用途的协议类型与重排模式一起记为已部署，所以模型卡与接口卡都给出这份完整片段，
 // 否则只按其中一张卡改了 `.env` 就确认，会把另一部分尚未部署的变化一起标成已部署。
 func (s *Service) EnvSnippet(ctx context.Context, purposes []apigen.MemoryPurpose, rerank apigen.MemoryEndpointsRerankMode) (string, error) {
-	fams, err := s.families(ctx)
-	if err != nil {
-		return "", err
-	}
-	in := envInput{publicURL: s.cfg.PublicURL, families: fams, rerank: rerank}
+	in := envInput{publicURL: s.cfg.PublicURL, rerank: rerank}
 	var lines []envLine
 	for _, p := range Purposes {
 		for _, want := range purposes {

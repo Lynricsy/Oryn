@@ -2905,7 +2905,7 @@
 		},
 		"models": {
 			"title": "模型",
-			"hint": "Hindsight 的模型请求经 orynd 中转，使用 Oryn 已配置的 provider 密钥。同一协议内换模型立即生效；换协议需要重启 Hindsight。",
+			"hint": "Hindsight 的模型请求经 orynd 中转（Core 网关），使用 Oryn 已配置的 provider 密钥；思考档位在模型选择器的检视栏里选。换模型或档位立即生效，不用重启 Hindsight。",
 			"needsRestartBadge": "待重启",
 			"pick": "选择模型",
 			"followNamed": "跟随默认（{{name}}）",
@@ -2914,7 +2914,7 @@
 			"unknownReason": "协议不受支持",
 			"unavailable": "有 {{n}} 个模型不能用于 Hindsight（灰色项），原因写在选项里。",
 			"needsRestart": "需要重启 Hindsight",
-			"needsRestartHint": "{{purposes}}换了协议类型。把下面几行改进 Hindsight 的 .env，重启 Hindsight 后点「我已重启」；在此之前，这些用途的请求会被拒绝。",
+			"needsRestartHint": "Hindsight 的 .env 还是旧版（{{purposes}}按模型协议写）。把下面几行改进 .env（统一 openai），重启 Hindsight 后点「我已重启」；在此之前，gemini 协议的请求会被拒绝。",
 			"restarted": "我已重启"
 		},
 		"purpose": {

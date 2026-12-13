@@ -118,6 +118,9 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) == 2 && args[0] == "auth-gateway" && args[1] == "stdio" {
+		return authGateway(ctx, stdin, stdout, stderr, getenv)
+	}
 	opts, showVersion, err := parseOptions(args, getenv, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

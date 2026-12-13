@@ -57,11 +57,12 @@ type Config struct {
 	PublicURL string
 	// Restart 在开关的生效值变化时调用，把受影响的运行中线程标为需重启；projectID 为 nil 表示全部线程。可为 nil。
 	Restart func(ctx context.Context, projectID *string)
-	// Family 按中央模型目录查出模型的协议类型；nil 或该用途没选模型时按 openai 处理。
+	// Family 按中央模型目录查出模型的上游协议；nil 或该用途没选模型时按 openai 处理。报错的模型不能用于记忆。
 	Family func(ctx context.Context, providerKey, modelID string) (apigen.MemoryFamily, error)
-	// Upstream 按中央模型目录查出模型的上游（模型中转用，见 relay.go）；nil 时 LLM 中转返回 503。
-	Upstream func(ctx context.Context, providerKey, modelID string) (ModelUpstream, error)
-	// AIConsent 是 AI 数据同意：中转发往第三方嵌入 / 重排接口之前现查（LLM 中转由 Upstream 的出站代理判定）；
+	// Gateway 把一个对话请求交给 Core 网关（`omp auth-gateway stdio`，见 relay.go）：path 是网关路由，body 里的
+	// model 是 `provider/id`；nil 时 LLM 中转返回 503。
+	Gateway func(ctx context.Context, path string, body []byte) (GatewayReply, error)
+	// AIConsent 是 AI 数据同意：中转发往第三方嵌入 / 重排接口之前现查（LLM 中转由 Core 网关的出站代理判定）；
 	// nil = 一律拒绝第三方接口。
 	AIConsent aiconsent.Checker
 }

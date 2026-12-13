@@ -259,28 +259,68 @@ describe("ModelsCard", () => {
 		expect(follow).toHaveAttribute("aria-current", "true");
 	});
 
-	it("换了协议：显示 .env 片段与「需要重启 Hindsight」，点「我已重启」后消失", async () => {
+	it("思考档位：检视栏里改已选中模型的档位，连同档位一起保存；直接选模型行 = 换模型、不单独指定档位", async () => {
 		const { container } = mount(<ModelsCard />);
+		const reflect = await purposeSelect(container, "reflect");
+		fireEvent.click(reflect);
+		const sonnet = await pickerModel("anthropic/claude-sonnet-5");
+		expect(sonnet).toHaveAttribute("aria-current", "true");
+		const levels = await screen.findByRole("radiogroup", {
+			name: T("model.thinking"),
+		});
+		expect(
+			within(levels).getByRole("radio", { checked: true }),
+		).toHaveAccessibleName(new RegExp(`^${T("model.levels.high")}`));
+		fireEvent.click(
+			within(levels).getByRole("radio", {
+				name: new RegExp(`^${T("model.levels.low")}`),
+			}),
+		);
+		// 就地改档位：选择器不关
+		expect(document.querySelector("[data-model-picker]")).not.toBeNull();
+		fireEvent.keyDown(sonnet, { key: "Escape" });
+		// 换 retain 的模型：直接选模型行，不带档位
 		const retain = await purposeSelect(container, "retain");
-		expect(screen.queryByText(T("memoryPage.models.needsRestart"))).toBeNull();
 		fireEvent.click(retain);
 		fireEvent.click(await pickerModel("openrouter/deepseek/deepseek-v3.2"));
 		expect(retain).toHaveTextContent("DeepSeek V3.2");
 		fireEvent.click(screen.getByRole("button", { name: T("common.save") }));
+		await waitFor(() =>
+			expect(
+				requests.some(
+					(r) => r.method === "PUT" && r.path === "/api/v1/memory/models",
+				),
+			).toBe(true),
+		);
+		const put = requests.find(
+			(r) => r.method === "PUT" && r.path === "/api/v1/memory/models",
+		);
+		const items = JSON.parse(put?.body ?? "{}").items;
+		expect(items).toContainEqual({
+			purpose: "reflect",
+			providerKey: "anthropic",
+			modelId: "claude-sonnet-5",
+			thinkingLevel: "low",
+		});
+		expect(items).toContainEqual({
+			purpose: "retain",
+			providerKey: "openrouter",
+			modelId: "deepseek/deepseek-v3.2",
+		});
+		// 经 Core 网关换模型不用重启 Hindsight
+		expect(screen.queryByText(T("memoryPage.models.needsRestart"))).toBeNull();
+	});
+
+	it("旧版 .env：显示 openai 片段与「需要重启 Hindsight」，点「我已重启」后消失", async () => {
+		localStorage.setItem(MOCK_KEY, "restart");
+		server = new MockServer(); // 标志在构造时读取
+		mount(<ModelsCard />);
 		expect(
 			await screen.findByText(T("memoryPage.models.needsRestart")),
 		).toBeInTheDocument();
 		expect(screen.getByTestId("memory-env-snippet").textContent).toMatch(
 			/HINDSIGHT_API_RETAIN_LLM_PROVIDER=openai/,
 		);
-		const put = requests.find(
-			(r) => r.method === "PUT" && r.path === "/api/v1/memory/models",
-		);
-		expect(JSON.parse(put?.body ?? "{}").items).toContainEqual({
-			purpose: "retain",
-			providerKey: "openrouter",
-			modelId: "deepseek/deepseek-v3.2",
-		});
 		fireEvent.click(
 			screen.getByRole("button", { name: T("memoryPage.models.restarted") }),
 		);
@@ -498,22 +538,15 @@ describe("EndpointsCard", () => {
 		expect(snippet).toMatch(/HINDSIGHT_API_RERANKER_COHERE_API_KEY=<保持原值>/);
 	});
 
-	it("协议与重排同时待部署：接口卡的片段也带上 LLM 行（「我已重启」会一起确认）", async () => {
-		const { container } = mount(
+	it("旧版 .env 与重排同时待部署：接口卡的片段也带上 LLM 行（「我已重启」会一起确认）", async () => {
+		localStorage.setItem(MOCK_KEY, "restart");
+		server = new MockServer(); // 标志在构造时读取
+		mount(
 			<>
 				<ModelsCard />
 				<EndpointsCard />
 			</>,
 		);
-		const retain = await purposeSelect(container, "retain");
-		fireEvent.click(retain);
-		fireEvent.click(await pickerModel("openrouter/deepseek/deepseek-v3.2"));
-		expect(screen.queryByTestId("memory-env-snippet")).toBeNull();
-		const [saveModels] = screen.getAllByRole("button", {
-			name: T("common.save"),
-		});
-		if (!saveModels) throw new Error("models save button missing");
-		fireEvent.click(saveModels);
 		expect(
 			(await screen.findByTestId("memory-env-snippet")).textContent,
 		).toMatch(/HINDSIGHT_API_RETAIN_LLM_PROVIDER=openai/);
