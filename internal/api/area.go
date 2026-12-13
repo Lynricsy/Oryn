@@ -74,6 +74,8 @@ type area struct {
 	Patrol *PatrolDeps
 	// Antigravity 是 M50 的 Antigravity 订阅模型供应商（antigravity.go）；nil 时回 501。
 	Antigravity *AntigravityDeps
+	// Payments 是 Bots 的付款后端（payments.go）；nil 时回 501。
+	Payments *PaymentsDeps
 	// Refs 是 M51 agent 回复里 `oryn://` 控制面引用的解析（refs.go）；nil 时回 501。
 	Refs *RefsDeps
 }

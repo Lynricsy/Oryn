@@ -40,7 +40,7 @@ import (
 // M39：workspace_archives；M42：gate_settings、gate_recipients、gate_reviews；M46：rooms、room_members、room_messages；
 // M47：composer_phrases、composer_habits、composer_pending、bot_imports；
 // M49 S4：owner_memory_changes、owner_memory_topic_versions、bot_notes_versions；M49 S3：bot_patrol_state、bot_suggestions；
-// M49 S1：work_items、work_item_links、work_item_events、work_item_counter；M50：antigravity_settings）。
+// M49 S1：work_items、work_item_links、work_item_events、work_item_counter；M50：antigravity_settings；支付：payment_settings）。
 var m2Tables = []string{
 	"access_token_audit", "access_token_projects", "access_token_threads", "access_tokens",
 	"agent_avatars", "antigravity_settings", "artifact_comment_threads", "artifact_comments", "artifact_consents", "artifact_data", "artifact_data_totals", "artifact_designs", "artifact_files", "artifact_office_holds", "artifact_office_sessions", "artifact_publications", "artifact_versions", "artifacts", "assistant_confirmations", "assistant_files", "assistant_inbox", "assistant_settings", "attachments", "blob_gc_state", "blob_refs", "blobs", "bot_imports", "bot_notes_versions", "bot_patrol_state", "bot_skills", "bot_suggestions", "bots", "box_activity", "box_apps", "box_deploys", "box_releases", "box_secrets", "boxes", "browser_profile_events", "browser_profiles", "browser_proxies", "budget", "budget_alerts", "chat_secrets", "composer_habits", "composer_pending", "composer_phrases", "config_overrides", "coord_actions", "device_pairings",
@@ -49,7 +49,7 @@ var m2Tables = []string{
 	"github_self_writes", "github_sender_runs", "github_triggers", "github_watches", "host_tool_intents", "jobs", "main_messages", "mcp_oauth_credentials", "mcp_oauth_states", "memory_candidates", "memory_documents", "memory_endpoints",
 	"memory_models", "memory_projects", "memory_settings", "memory_stale_holds", "memory_stale_models", "memory_tombstones", "memory_usage", "notification_channels", "notification_deliveries", "notifications", "orb_desktops",
 	"orb_events", "orb_repos", "orb_samples", "orb_services", "orb_setup_runs", "orbs", "owner", "owner_memory_changes", "owner_memory_chunks", "owner_memory_exclusions", "owner_memory_explicit",
-	"owner_memory_settings", "owner_memory_snapshots", "owner_memory_sources", "owner_memory_topic_versions", "owner_memory_topics", "passkeys", "portal_sessions", "portal_shares",
+	"owner_memory_settings", "owner_memory_snapshots", "owner_memory_sources", "owner_memory_topic_versions", "owner_memory_topics", "passkeys", "payment_settings", "portal_sessions", "portal_shares",
 	"project_links", "project_prebuilds", "project_repos", "project_snapshots", "project_todos", "project_webhooks", "projects", "providers", "published_files", "push_subscriptions", "recovery_codes", "repo_commit_threads", "repo_pushes",
 	"research_mined", "research_runs", "research_settings", "research_topics", "role_avatars", "room_board_versions", "room_members", "room_messages", "rooms", "runners", "sandboxes", "schedule_runs", "schedule_webhooks", "schedules",
 	"search_docs", "search_fts", "search_fts_config", "search_fts_content", "search_fts_data", "search_fts_docsize", "search_fts_idx", "search_state",

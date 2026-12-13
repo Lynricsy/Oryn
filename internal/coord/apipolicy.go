@@ -468,6 +468,12 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, none, "installAntigravityBinary", "signOutAntigravity")
 	set("settings", opDeny, deny(denyHuman), "putAntigravitySettings", "cancelAntigravityLogin")
 	set("settings", opDeny, deny(denyCredential), "beginAntigravityLogin", "finishAntigravityLogin")
+	// 付款后端：启用与退出要主人本人；Link 登录的验证地址是凭据；支付宝钱包经 alipay_wallet 工具；安装经确认卡
+	set("settings", opRead, none, "getPayments")
+	set("settings", opConfirm, none, "installAlipayCli", "installLinkCli")
+	set("settings", opDeny, deny(denyHuman), "putPaymentsSettings", "cancelLinkLogin", "signOutLink")
+	set("settings", opDeny, deny(denyCredential), "beginLinkLogin")
+	set("settings", opDeny, deny("use the alipay_wallet tool (alipay group) instead"), "alipayWallet")
 	// M47 输入框常用语与习惯：数据是主人亲手发的原话，只在控制面与 Web 之间流动、不进模型
 	set("settings", opDeny, deny("the owner's composer phrases and learned habits stay between Oryn and the owner's client; only the owner manages them in Settings"),
 		"getComposerSettings", "putComposerSettings", "listComposerPhrases", "createComposerPhrase", "updateComposerPhrase",

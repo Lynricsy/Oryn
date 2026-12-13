@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agy"
 	"github.com/Lynricsy/Oryn/internal/agy/host"
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
-	"github.com/Lynricsy/Oryn/internal/alipay"
 	"github.com/Lynricsy/Oryn/internal/api"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
@@ -57,6 +57,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbtls"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/patrol"
+	"github.com/Lynricsy/Oryn/internal/payments"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/realtime"
@@ -282,8 +283,20 @@ func (s *Server) init(ctx context.Context) error {
 	researchToken := ids.Token("mcr")
 	// AI 数据同意（App Store 5.1.2(i)）：各出站卡点发往第三方 AI 之前现查主人的同意记录（internal/aiconsent）
 	consent := aiconsent.NewGate(s.Store.Q)
+	// 支付（Bots 的支付宝与 Link）：凭据只在控制面。下发与协调服务读装饰过的配置（托管的 Link 作为 botsOnly MCP 补进
+	// mcp.json），文件编辑与变更检测仍读原件。s.Coord 在后面才构造，回调晚绑定。
+	pay, err := payments.New(payments.Config{
+		Store: s.Store, Home: s.Home, Alipay: cfg.Alipay, AlipayHome: cfg.AlipayHome(),
+		Link: cfg.Link, LinkDir: cfg.LinkDir(), LinkPort: cfg.LinkPort(),
+		OnChange: func() { s.Coord.RefreshAssistants(context.Background()) },
+	})
+	if err != nil {
+		return fmt.Errorf("支付：%w", err)
+	}
+	s.closers = append(s.closers, pay.Close)
+	botsHome := pay.BotsHome()
 	setup := &orbs.DefaultSetup{
-		Store: s.Store, Home: s.Home, Vault: s.Vault, Projects: s.ProjectHomes,
+		Store: s.Store, Home: botsHome, Vault: s.Vault, Projects: s.ProjectHomes,
 		CoordinatorEgressAddr:    fmt.Sprintf("127.0.0.1:%d", cfg.Coordinator.EgressPort),
 		CoordinatorWebAllow:      lowerAll(cfg.Coordinator.WebAllowHosts),
 		CoordinatorMCPToken:      mcpToken,
@@ -569,7 +582,13 @@ func (s *Server) init(ctx context.Context) error {
 		s.Store, s.Threads, s.Orbs, s.Host, s.Schedules)
 	s.Coord.SetLibrary(s.Library, s.LibrarySync)
 	s.Coord.SetArtifacts(s.Artifacts)
-	s.Coord.SetAgentConfig(s.Home, s.Vault)
+	s.Coord.SetAgentConfig(botsHome, s.Vault)
+	s.Coord.SetAlipay(pay.Alipay)
+	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
+		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.MCPFile) {
+			pay.Refresh()
+		}
+	})
 	s.Coord.SetMachines(coord.OrbMachines{Service: s.Orbs, Q: s.Store.Q})
 	// M45：Bot 的屏借用 Profile、Bot 归档时 park 它的屏
 	s.Coord.SetScreens(s.Desktop)
@@ -681,14 +700,6 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnGateExec(gate.SurfaceMCP, mcpGateExec(s.Orbs))
 	// 钱包：wallet_card 由控制面直连协调宿主的 Link MCP 服务器取一次性虚拟卡
 	s.Coord.SetWallet(s.Orbs)
-	// 支付宝：Bots 经 alipay-bot 开通 AI 钱包、在支付宝收银台付款（配置了 alipay.bot_path 才启用）
-	if cfg.Alipay.BotPath != "" {
-		ap, err := alipay.New(cfg.Alipay.BotPath, cfg.AlipayHome())
-		if err != nil {
-			return fmt.Errorf("支付宝：%w", err)
-		}
-		s.Coord.SetAlipay(ap)
-	}
 	// M42 S6：守门人设置写入（设置页整体替换、卡上「批准并记住」）后通知其它客户端刷新
 	s.Coord.OnGateChanged(s.Hub.AssistantGateChanged)
 	// M48 现场：跨 Bot 的「等你的」可能变了 → attention.changed（节流在 Hub 里）；电脑屏上的 desktop_ask_user 看 orb 事件
@@ -966,6 +977,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Repos = &api.ReposDeps{Service: s.Repos}
 	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
+	s.API.Payments = &api.PaymentsDeps{Service: pay}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
 	// M51：agent 回复里 `oryn://` 控制面引用的解析（REST）与发现（orb / Runner 的 refs.list，经 coord 校验调用方）。
 	// 没有中央模型目录时 Models 留 nil 接口（不是装着 nil 指针的接口），模型引用一律 unavailable

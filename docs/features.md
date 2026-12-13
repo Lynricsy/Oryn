@@ -439,8 +439,10 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
 
 ### Bots 的钱包（Link）
 
-把 Stripe 的 `link-cli --mcp` 作为 MCP 服务器加进全局 `mcp.json`（建议标 `botsOnly`），Bot 就能替主人付款。每一笔都要主人在 Link App 里批准，Bot 看不到真实卡号。
+在「设置 → 支付 → Link」里安装 `link-cli`、登录 Link（在 Link App 里批准设备码）并打开「启用 Link 钱包」，Bot 就能替主人付款。每一笔都要主人在 Link App 里批准，Bot 看不到真实卡号。部署细节见 [deploy.md 第 18 节](deploy.md#18-bots-的付款后端支付宝-ai-付link)。
 
+- 托管：控制面在本机运行 `link-cli serve`（只监听回环），作为名为 `link`、标了 `botsOnly` 的 MCP 服务器交给全局助手与 Bots；`mcp.json` 文件本身不变，工作 orb 与 runner 拿不到它。设置页显示账号、服务进程状态与是否已交给 Bots。
+- 也可以照旧自己运行 `link-cli` 并加进全局 `mcp.json`（建议标 `botsOnly`）。全局 `mcp.json` 里已有名为 `link` 的服务器时以它为准，托管的不交给 Bots。
 - 流程：Bot 在这个服务器上建 spend request（写明商家、金额与商品），主人在 Link App 里批准；Bot 再调宿主工具 `wallet_card`（`wallet` 组，有电脑的 Bot 才有），传服务器名与 spend request id。控制面直连这个服务器取一次性虚拟卡，先把卡号与 CVC 注册成 Core 的密钥，再交给 Bot：模型只看得到 `$$SECRET…$$` 别名，在电脑的浏览器工具里填进商家的结账页时才还原。
 - 卡号只有这一条路：出站代理拦下所有经 MCP 取卡的请求（`spend-request-*` 工具带 `include card` 或 `outputFile`，包括经 `call_read_tool` / `call_write_tool` 间接调用），不管是 Bots、后台研究还是工作 orb。
 - 同一对话取过卡之后，电脑工具以外的宿主工具、经守门人的 MCP 调用参数里出现这个卡号一律不执行，卡号不会进意图记录、守门人记录与判官。填卡的电脑工具照常执行，它的意图记录先把卡号与 CVC 换成 `[card detail]` 再落库。这份登记在控制面内存里，到卡的有效期为止；控制面重启后失效。
@@ -451,7 +453,7 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
 
 ### Bots 的支付宝
 
-控制面配置了 `alipay.bot_path`（见 [deploy.md 第 18 节](deploy.md#18-支付宝-ai-付bots)）后，Bot 多一个 `alipay` 工具组，可以用主人的支付宝 AI 钱包在支付宝收银台付款。整个流程只有支付宝的链接和二维码，没有卡号。
+在「设置 → 支付 → 支付宝」里安装 `alipay-bot`、打开「启用支付宝 AI 付」后，Bot 多一个 `alipay` 工具组，可以用主人的支付宝 AI 钱包在支付宝收银台付款（部署细节见 [deploy.md 第 18 节](deploy.md#18-bots-的付款后端支付宝-ai-付link)）。整个流程只有支付宝的链接和二维码，没有卡号。钱包可以在设置页直接开通（显示二维码）、输入授权码、查状态与取管理入口，也可以让 Bot 在对话里做。
 
 - **开通**：`alipay_wallet`。`status` 查是否已开通；`open` 给出支付宝的开通链接和二维码，主人用手机支付宝扫码或打开链接完成开通后，Bot 再查一次 `status` 确认（实测扫码后直接开通，不需要授权码）。支付宝给了 6 位授权码时，Bot 用 `bind` 交回去。`manage` 给出支付宝里管理、关闭 AI 付的入口。所有 Bot 共用一个钱包，凭据只在控制面本机。
 - **付款**：`alipay_pay` 接收商家给的支付宝收银台链接或订单串，加一句付款意图（服务内容、金额、支付对象）。Oryn 先在对话里出确认卡，主人批准后才提交给支付宝；支付宝那边可能还要主人在手机上确认或扫码。结果以自动消息回到对话，Bot 原样转给主人。

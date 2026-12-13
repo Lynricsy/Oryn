@@ -222,7 +222,7 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 		s.resetSpare(ctx)
 	}
 	if policyChanged {
-		s.refreshAssistants(ctx)
+		s.RefreshAssistants(ctx)
 	} else if promptChanged {
 		s.refreshConversations(ctx)
 	}
@@ -304,9 +304,9 @@ func (s *Service) syncMainModel(ctx context.Context, botID string, modelChanged 
 	}
 }
 
-// refreshAssistants 立即以新设置刷新协调宿主的出站策略（联网开关当场生效），并让全部未归档的助手对话在静止后重启
+// RefreshAssistants 立即以新设置刷新协调宿主的出站策略（联网开关当场生效），并让全部未归档的助手对话在静止后重启
 // agent（工具表、系统提示词与下发的 mcp.json 随之更新）。
-func (s *Service) refreshAssistants(ctx context.Context) {
+func (s *Service) RefreshAssistants(ctx context.Context) {
 	if o, err := s.st.Q.GetCoordinatorOrb(ctx); err == nil && s.refreshPolicy != nil {
 		if err := s.refreshPolicy(ctx, o.ID); err != nil {
 			slog.Warn("coord: 刷新协调宿主出站策略失败", "orb", o.ID, "err", err)

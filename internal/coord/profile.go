@@ -365,7 +365,7 @@ type ToolSet struct {
 	NoComputer bool
 	// Computer 是助手的电脑里的工具（已改名为 computer_<name>），追加在末尾。
 	Computer []apigen.OmpFrame
-	// Alipay 为真时（控制面配置了 alipay-bot）追加支付宝工具（alipay 组）。
+	// Alipay 为真时（已启用且能调用 alipay-bot）追加支付宝工具（alipay 组）。
 	Alipay bool
 }
 

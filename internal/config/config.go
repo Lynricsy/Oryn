@@ -397,7 +397,7 @@ func (s Sandbox) validate() []error {
 	return errs
 }
 
-// Alipay 是 Bots 的支付宝 AI 付（官方 alipay-bot CLI）的配置；BotPath 为空时不启用。不进 opsconf，改动要重启。
+// Alipay 是 Bots 的支付宝 AI 付配置。未指定 BotPath 时由 Oryn 安装；开关在支付设置里。
 type Alipay struct {
 	// BotPath 是 alipay-bot 的绝对路径（用 @alipay/agent-payment 的 install-cli 以 Home 为 HOME 装出，
 	// 在 <home>/.local/bin/alipay-bot）。
@@ -413,6 +413,27 @@ func (a Alipay) validate() []error {
 	}
 	if a.Home != "" && !filepath.IsAbs(a.Home) {
 		errs = append(errs, fmt.Errorf("alipay.home %q 必须是绝对路径", a.Home))
+	}
+	return errs
+}
+
+// Link 是 Bots 的 Link 钱包配置。未指定 CLIPath 时由 Oryn 安装。
+type Link struct {
+	CLIPath string `yaml:"cli_path"`
+	Dir     string `yaml:"dir"`
+	Port    int    `yaml:"port"`
+}
+
+func (l Link) validate() []error {
+	var errs []error
+	if l.CLIPath != "" && !filepath.IsAbs(l.CLIPath) {
+		errs = append(errs, fmt.Errorf("link.cli_path %q 必须是绝对路径", l.CLIPath))
+	}
+	if l.Dir != "" && !filepath.IsAbs(l.Dir) {
+		errs = append(errs, fmt.Errorf("link.dir %q 必须是绝对路径", l.Dir))
+	}
+	if l.Port < 0 || l.Port > 65535 {
+		errs = append(errs, fmt.Errorf("link.port %d 必须是 0 或 1–65535", l.Port))
 	}
 	return errs
 }
@@ -650,6 +671,7 @@ type Orynd struct {
 	AccessTokens AccessTokens `yaml:"access_tokens"`
 	Workspace    Workspace    `yaml:"workspace"`
 	Alipay       Alipay       `yaml:"alipay"`
+	Link         Link         `yaml:"link"`
 }
 
 // CoordinatorDir 返回协调宿主目录（未配置时为 <data_dir>/coordinator）。
@@ -688,6 +710,22 @@ func (c Orynd) AlipayHome() string {
 		return c.Alipay.Home
 	}
 	return filepath.Join(c.DataDir, "alipay")
+}
+
+// LinkDir 返回 Link 钱包的安装与凭据目录。
+func (c Orynd) LinkDir() string {
+	if c.Link.Dir != "" {
+		return c.Link.Dir
+	}
+	return filepath.Join(c.DataDir, "link")
+}
+
+// LinkPort 返回 link-cli serve 的回环监听端口。
+func (c Orynd) LinkPort() int {
+	if c.Link.Port != 0 {
+		return c.Link.Port
+	}
+	return 54321
 }
 
 // DefaultOrynd 返回带默认值的配置。
@@ -899,6 +937,7 @@ func (c Orynd) Validate() error {
 	errs = append(errs, c.BrowserProxy.validate()...)
 	errs = append(errs, c.AccessTokens.validate()...)
 	errs = append(errs, c.Alipay.validate()...)
+	errs = append(errs, c.Link.validate()...)
 	return errors.Join(errs...)
 }
 

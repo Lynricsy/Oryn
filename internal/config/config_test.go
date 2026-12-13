@@ -11,6 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLinkConfig(t *testing.T) {
+	c := DefaultOrynd()
+	c.PublicURL = "https://oryn.example.com"
+	c.DataDir = t.TempDir()
+	assert.Equal(t, filepath.Join(c.DataDir, "link"), c.LinkDir())
+	assert.Equal(t, 54321, c.LinkPort())
+	c.Link = Link{CLIPath: "/usr/bin/link-cli", Dir: "/srv/link", Port: 65535}
+	require.NoError(t, c.Validate())
+	assert.Equal(t, "/srv/link", c.LinkDir())
+	assert.Equal(t, 65535, c.LinkPort())
+	for _, cfg := range []Link{{Port: -1}, {Port: 65536}, {Dir: "rel"}, {CLIPath: "link-cli"}} {
+		c.Link = cfg
+		assert.Error(t, c.Validate(), "%+v", cfg)
+	}
+}
+
 func TestValidatePortalDomain(t *testing.T) {
 	cases := []struct {
 		public, domain string

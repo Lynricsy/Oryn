@@ -151,7 +151,7 @@ func (s *Service) walletLeak(threadID, name string, args []byte) bool {
 
 // walletGuide 是 wallet 组的用法。
 const walletGuide = `Wallet:
-- Payments go through the owner's Link wallet: an MCP server running link-cli. Create a spend request there for the exact merchant, amount and items, and ask the owner to approve it in the Link app. Never approve it yourself, and never treat it as approved before Link reports it.
+- Payments go through the owner's Link wallet: an MCP server running link-cli (named "link" when Oryn runs it for the owner). Create a spend request there for the exact merchant, amount and items, and ask the owner to approve it in the Link app. Never approve it yourself, and never treat it as approved before Link reports it.
 - After approval, call wallet_card with that server's name and the spend request id. The card number and CVC come back as secret aliases ($$SECRET…$$), with the expiry and billing address.
 - Type the aliases into the merchant's card fields with your computer's browser tools. Every other tool refuses them, and the MCP server will not give you card details directly.
 - Once the card fields are filled, do not take screenshots or record the screen until the payment is submitted: the masking covers text only, so a picture of the page shows the real card number.

@@ -5528,6 +5528,128 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AntigravityStatus' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments:
+    get:
+      tags: [settings]
+      operationId: getPayments
+      summary: Bots 付款后端（支付宝 AI 付、Link 钱包）的状态
+      description: |
+        两个后端各自的启用开关、CLI 安装与版本、是否已交给 Bots；Link 另有账号、进行中的登录与本机 MCP 服务进程状态。
+        不含任何凭据。安装进行中时客户端轮询本接口看进度。
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments/settings:
+    put:
+      tags: [settings]
+      operationId: putPaymentsSettings
+      summary: 启用或停用付款后端（只接受主人的网页会话或设备）
+      description: |
+        省略的字段不改。CLI 没装时启用 → 409 `not_installed`。启用、停用后全局助手与 Bots 的工具和 MCP 服务器随之更新，不必重启。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentsSettingsPatch' }
+      responses:
+        '200':
+          description: 更新后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments/alipay/install:
+    post:
+      tags: [settings]
+      operationId: installAlipayCli
+      summary: 安装或更新 `alipay-bot`（后台作业，进度见状态里的 `alipay.binary.install`）
+      description: |
+        以支付宝的专用 HOME 运行 `npx @alipay/agent-payment install-cli`，需要控制面本机有 Node.js。
+        已有进行中的安装 → 409 `install_busy`；`orynd.yaml` 配了 `alipay.bot_path` → 409 `path_configured`。
+      responses:
+        '202':
+          description: 已开始；返回当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments/alipay/wallet:
+    post:
+      tags: [settings]
+      operationId: alipayWallet
+      summary: 支付宝 AI 钱包的开通、绑定、查询与管理入口（只接受主人的网页会话或设备）
+      description: |
+        `status` 查是否已开通；`open` 取开通链接与二维码；`bind` 提交支付宝给的 6 位授权码（`code` 必填）；`manage` 取管理、关闭 AI 付的入口。
+        支付宝的业务失败以 `failed: true` 返回，说明在 `text` 里。CLI 没装 → 409 `not_installed`；CLI 运行失败 → 502 `upstream_failed`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlipayWalletRequest' }
+      responses:
+        '200':
+          description: 支付宝的回复
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlipayWalletResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments/link/install:
+    post:
+      tags: [settings]
+      operationId: installLinkCli
+      summary: 安装或更新 `link-cli`（后台作业，进度见状态里的 `link.binary.install`）
+      description: |
+        用 npm 把固定版本的 `@stripe/link-cli` 装进 Link 的专用目录，需要控制面本机有 Node.js。
+        已有进行中的安装 → 409 `install_busy`；`orynd.yaml` 配了 `link.cli_path` → 409 `path_configured`。
+      responses:
+        '202':
+          description: 已开始；返回当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments/link/login:
+    post:
+      tags: [settings]
+      operationId: beginLinkLogin
+      summary: 开始登录 Link（设备码；只接受主人的网页会话或设备）
+      description: |
+        返回的状态里 `link.login` 带验证地址与口令，主人在 Link App 里批准；控制面在后台等待批准，成功后 `link.account.state` 变成 `signed_in`、
+        `link.login` 消失。CLI 没装 → 409 `not_installed`；已登录 → 409 `already_signed_in`。
+      responses:
+        '200':
+          description: 带验证地址的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [settings]
+      operationId: cancelLinkLogin
+      summary: 放弃进行中的 Link 登录（只接受主人的网页会话或设备）
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/payments/link/account:
+    delete:
+      tags: [settings]
+      operationId: signOutLink
+      summary: 退出 Link 账号（删除控制面本机的 Link 凭据；只接受主人的网页会话或设备）
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentsStatus' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/mcp/servers/{name}:
     parameters:
       - name: name
@@ -16569,6 +16691,121 @@ components:
           maxItems: 200
           description: 整体替换主人追加的规则
           items: { $ref: '#/components/schemas/AntigravityCloakRule' }
+    PaymentsStatus:
+      type: object
+      description: Bots 付款后端的状态
+      required: [nodeAvailable, alipay, link]
+      properties:
+        nodeAvailable: { type: boolean, description: '控制面本机能找到 `npm` 与 `npx`（Oryn 安装 CLI 需要）' }
+        alipay: { $ref: '#/components/schemas/PaymentsAlipay' }
+        link: { $ref: '#/components/schemas/PaymentsLink' }
+    PaymentsAlipay:
+      type: object
+      required: [enabled, active, binary]
+      properties:
+        enabled: { type: boolean, description: 主人打开了开关 }
+        active: { type: boolean, description: '已交给 Bots（启用且 CLI 可用）：Bots 有 `alipay` 工具组' }
+        binary: { $ref: '#/components/schemas/PaymentsBinary' }
+    PaymentsLink:
+      type: object
+      required: [enabled, active, binary, account, server, serverName, conflict]
+      properties:
+        enabled: { type: boolean, description: 主人打开了开关 }
+        active: { type: boolean, description: '已交给 Bots：启用、已登录、服务进程在跑，且全局 `mcp.json` 里没有同名服务器' }
+        binary: { $ref: '#/components/schemas/PaymentsBinary' }
+        account: { $ref: '#/components/schemas/PaymentsLinkAccount' }
+        login: { $ref: '#/components/schemas/PaymentsLinkLogin' }
+        server: { $ref: '#/components/schemas/PaymentsLinkServer' }
+        serverName: { type: string, description: 交给 Bots 的 MCP 服务器名（`wallet_card` 用它） }
+        conflict: { type: boolean, description: '全局 `mcp.json` 里已有同名服务器：以它为准，托管的这个不交给 Bots' }
+    PaymentsBinary:
+      type: object
+      description: 一个付款 CLI
+      required: [managed]
+      properties:
+        path: { type: string, description: 空 = 没装 }
+        version: { type: string }
+        managed: { type: boolean, description: '由 Oryn 安装；为假且有 path 时来自 `orynd.yaml`（不能在这里安装）' }
+        install: { $ref: '#/components/schemas/PaymentsInstallJob' }
+    PaymentsInstallJob:
+      type: object
+      description: 最近一次安装或更新
+      required: [state, startedAt]
+      properties:
+        state:
+          type: string
+          enum: [running, done, failed]
+          x-enum-varnames: [PaymentsInstallRunning, PaymentsInstallDone, PaymentsInstallFailed]
+        version: { type: string }
+        error: { type: string, description: 失败原因（含安装输出的末尾几行） }
+        startedAt: { $ref: '#/components/schemas/TimestampMs' }
+        finishedAt: { $ref: '#/components/schemas/TimestampMs' }
+    PaymentsLinkAccount:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [signed_out, signed_in, unknown]
+          x-enum-varnames: [PaymentsLinkSignedOut, PaymentsLinkSignedIn, PaymentsLinkAccountUnknown]
+          description: '`unknown` = CLI 没装或查询失败'
+        error: { type: string }
+    PaymentsLinkLogin:
+      type: object
+      description: 进行中（或刚失败）的设备码登录
+      required: [state, verificationUrl, phrase]
+      properties:
+        state:
+          type: string
+          enum: [pending, expired, failed]
+          x-enum-varnames: [PaymentsLinkLoginPending, PaymentsLinkLoginExpired, PaymentsLinkLoginFailed]
+        verificationUrl: { type: string, description: 在 Link App 里批准的地址 }
+        phrase: { type: string, description: 核对用的口令（与 Link App 里显示的一致） }
+        error: { type: string }
+        expiresAt: { $ref: '#/components/schemas/TimestampMs' }
+    PaymentsLinkServer:
+      type: object
+      description: 控制面本机的 `link-cli serve` 进程
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [stopped, starting, running, failed]
+          x-enum-varnames: [PaymentsLinkServerStopped, PaymentsLinkServerStarting, PaymentsLinkServerRunning, PaymentsLinkServerFailed]
+        url: { type: string, description: 只监听本机回环 }
+        error: { type: string, description: 失败原因（含进程输出的末尾几行） }
+    PaymentsSettingsPatch:
+      type: object
+      properties:
+        alipayEnabled: { type: boolean }
+        linkEnabled: { type: boolean }
+    AlipayWalletRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [status, open, bind, manage]
+          x-enum-varnames: [AlipayWalletStatus, AlipayWalletOpen, AlipayWalletBind, AlipayWalletManage]
+        code: { type: string, maxLength: 128, description: '`bind` 时必填的授权码' }
+    AlipayWalletResult:
+      type: object
+      required: [text, failed, images]
+      properties:
+        text: { type: string, description: 支付宝回复的 Markdown 原文（链接、单号原样） }
+        failed: { type: boolean, description: 支付宝报告业务失败 }
+        images:
+          type: array
+          items: { $ref: '#/components/schemas/AlipayWalletImage' }
+    AlipayWalletImage:
+      type: object
+      required: [mime, data]
+      properties:
+        mime:
+          type: string
+          enum: [image/png, image/jpeg]
+          x-enum-varnames: [AlipayWalletImagePng, AlipayWalletImageJpeg]
+        data: { type: string, format: byte, description: base64 }
     AntigravityInstallJob:
       type: object
       description: 一次 `agy` 安装或更新

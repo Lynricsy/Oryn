@@ -36,6 +36,7 @@ const VIEWS: Record<SettingsSection, ComponentType> = {
 	assistant: lazy(() => import("./settings/AssistantSettings")),
 	bots: lazy(() => import("./settings/BotsSettings")),
 	"assistant-gate": lazy(() => import("./settings/GateSettings")),
+	payments: lazy(() => import("./settings/PaymentsSettings")),
 	"agent-models": lazy(() => import("./settings/agent/RolesPage")),
 	antigravity: lazy(() => import("./settings/AntigravitySettings")),
 	"agent-subagents": lazy(() => import("./settings/agent/SubagentsPage")),
