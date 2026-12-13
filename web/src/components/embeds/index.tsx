@@ -2,7 +2,8 @@
  * 助手正文的内嵌与引用（M51）：把 `EmbedEnv` 变成 `Markdown` 的 `embeds` 能力。
  * 目标分类见 `lib/embed-target`；规则见 `docs/plan-m51.md` 契约 1：
  * - `![说明](本地媒体)` 与 http(s) 视频 / 音频：内嵌（`EmbedMedia`）；其它 http(s) 图片维持原样。
- * - `![说明](本地非媒体)`、`[文字](本地路径)`：文件引用（`FileRef`）。
+ * - `[文字](本地媒体)` 独占一段（含表格格子、列表项）时同样内嵌预览（同 `$$IMG<n>$$`）；只读页没有快照时不活读，仍是文件引用。
+ * - `![说明](本地非媒体)`、其余 `[文字](本地路径)`：文件引用（`FileRef`）。
  * - `oryn://`：控制面对象（`ObjectRef`）；Core 内部地址：提及药丸（`CoreRef`）；`$$…$$`：原子（`AtomRef`）。
  * - 其它目标（http(s) 链接、mailto、锚点…）走 Markdown 的缺省渲染。
  */
@@ -20,7 +21,7 @@ import {
 } from "./atoms";
 import { CoreRef } from "./CoreRef";
 import { EmbedMedia } from "./EmbedMedia";
-import type { EmbedEnv } from "./env";
+import { type EmbedEnv, snapshotOf } from "./env";
 import { FileRef } from "./FileRef";
 import { ObjectRef } from "./ObjectRef";
 
@@ -32,6 +33,18 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 			const t = classifyTarget(target);
 			switch (t.kind) {
 				case "local":
+					if (solo && t.media && (!env.readOnly || snapshotOf(env, target)))
+						return (
+							<EmbedMedia
+								env={env}
+								target={target}
+								source={{ kind: "local", path: t.path }}
+								media={t.media}
+								alt={text}
+								solo
+								live={live}
+							/>
+						);
 					return (
 						<FileRef
 							env={env}

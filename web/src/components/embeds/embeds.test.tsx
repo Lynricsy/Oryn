@@ -189,6 +189,48 @@ describe("FileRef", () => {
 			screen.getByRole("link", { name: /README\.md/ }).getAttribute("href"),
 		).toContain(encodeURIComponent("/home/user/repo/README.md"));
 	});
+
+	it("链到本地图片的链接：表格格子 / 独占一段内嵌预览，句中仍是药丸", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={
+						"| 场景 | 说明 |\n|---|---|\n| [计划审批](docs/a.png) | 斜杠命令 |\n\n[全景](docs/b.png)\n\n见 [截图](docs/c.png) 这张"
+					}
+				/>,
+			),
+		);
+		const paths = [...container.querySelectorAll("img")].map((img) =>
+			new URL(img.getAttribute("src") ?? "", location.origin).searchParams.get(
+				"path",
+			),
+		);
+		expect(paths).toEqual([
+			"/home/user/repo/docs/a.png",
+			"/home/user/repo/docs/b.png",
+		]);
+		expect(container.querySelector("td img")?.getAttribute("alt")).toBe(
+			"计划审批",
+		);
+		const refs = container.querySelectorAll('[data-embed-ref="file"]');
+		expect(refs).toHaveLength(1);
+		expect(refs[0]?.textContent).toContain("截图");
+	});
+
+	it("分享页没有快照时独占一段的图片链接仍是文件引用，不发请求", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env({ readOnly: true }))}
+					text={"[全景](docs/b.png)"}
+				/>,
+			),
+		);
+		expect(container.querySelector("img")).toBeNull();
+		expect(container.querySelector('[data-embed-ref="file"]')).not.toBeNull();
+		expect(posts).toEqual([]);
+	});
 });
 
 describe("CoreRef", () => {
