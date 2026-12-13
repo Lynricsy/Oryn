@@ -506,6 +506,8 @@ export interface MobileHost {
 	openNotificationSettings(): void;
 	/** 把全局助手自定义头像同步到原生共享缓存（供后台推送按 hash 零网络显示）。 */
 	syncAssistantAvatar(a: { icon?: string; image?: string }): void;
+	/** 清掉通知中心里已投递的系统通知：给 threadId 只清该线程的，不给清本应用全部（bridge ≥ 17；旧壳空操作）。 */
+	clearNotifications(threadId?: string): void;
 	changeServer(): void;
 	pushTransport: boolean;
 	/** 下沉侧栏的根滚动跟随（iOS 且 bridge ≥ 8）；其它情况为 null，卡片用网页手势。 */
@@ -563,8 +565,8 @@ export interface Host {
 	mobile: MobileHost | null;
 }
 
-/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令）。 */
-export const BRIDGE = 16;
+/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令；17 = 移动端清除已投递通知 `host_clear_notifications`）。 */
+export const BRIDGE = 17;
 export const HOST_EVENT = "oryn:host";
 
 export type Invoke = <T>(
@@ -972,6 +974,7 @@ function mobileHost(
 	appIcon: boolean,
 	pushTransport: boolean,
 	syncAvatar: boolean,
+	clearDelivered: boolean,
 	rail: boolean,
 ): MobileHost {
 	return {
@@ -997,6 +1000,10 @@ function mobileHost(
 				icon: icon || null,
 				image: image || null,
 			});
+		},
+		clearNotifications: (threadId) => {
+			if (!clearDelivered) return;
+			void call("host_clear_notifications", { threadId: threadId ?? null });
 		},
 		changeServer: () => {
 			void call("host_change_server");
@@ -1254,6 +1261,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 					platform === "ios" && bridge >= 6,
 					bridge >= 9,
 					bridge >= 10,
+					bridge >= 17,
 					platform === "ios" && bridge >= 13,
 				)
 			: null,

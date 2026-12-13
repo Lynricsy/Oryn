@@ -551,6 +551,7 @@ describe("NotificationsSettings 此设备（移动壳，M7）", () => {
 			setChrome: vi.fn(),
 			openNotificationSettings: vi.fn(),
 			syncAssistantAvatar: vi.fn(),
+			clearNotifications: vi.fn(),
 			changeServer: vi.fn(),
 			pushTransport: false,
 			sink: null,

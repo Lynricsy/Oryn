@@ -313,6 +313,47 @@ pub async fn host_open_notification_settings(
     Ok(())
 }
 
+/// 清掉通知中心里已投递的系统通知（页面在线程被标为已读时调用）：给 `thread_id` 只清该线程，不给清本应用全部。
+/// 线程 id 只接受 `[A-Za-z0-9_-]`（1–64 字符），不合法的当作无效请求忽略（不会退化成清全部）。
+#[tauri::command]
+pub async fn host_clear_notifications(
+    app: AppHandle,
+    m: State<'_, Arc<MobileRt>>,
+    thread_id: Option<String>,
+) -> Res<()> {
+    let path = match thread_id {
+        Some(id) if valid_thread_id(&id) => Some(format!("/t/{id}")),
+        Some(_) => return Ok(()),
+        None => None,
+    };
+    let args = tauri_plugin_oryn_mobile::ClearNotificationsArgs { path };
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        m.core
+            .native()
+            .0
+            .clear_notifications(&args)
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let _ = &m;
+        let plugin = ios::plugin(&app).ok_or("unsupported")?;
+        plugin
+            .clear_notifications(&args)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn valid_thread_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// 同步全局助手头像到原生共享缓存（iOS 共享 Keychain / Android cacheDir），供后台推送按 8 位 hash 零网络命中。
 #[tauri::command]
 pub async fn host_sync_assistant_avatar(

@@ -61,6 +61,7 @@ beforeEach(() => {
 		setChrome: vi.fn(),
 		openNotificationSettings: vi.fn(),
 		syncAssistantAvatar: vi.fn(),
+		clearNotifications: vi.fn(),
 		changeServer: vi.fn(),
 		pushTransport: true,
 		sink: null,

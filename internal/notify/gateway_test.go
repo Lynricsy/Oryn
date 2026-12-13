@@ -323,7 +323,7 @@ func TestGatewaySender(t *testing.T) {
 	assert.Equal(t, info.HostKey, p0.Signer.Key, "以本机主机密钥签名")
 	assert.Equal(t, testGrant, p0.Body["grant"])
 	assert.Equal(t, n.ID, p0.Body["id"])
-	assert.Equal(t, pushproto.Collapse(testGrant, tag), p0.Body["collapse"])
+	assert.NotContains(t, p0.Body, "collapse", "同一线程的通知逐条保留，不按线程折叠")
 	assert.NotContains(t, p0.Body, "withdraw")
 	// 请求体里没有任何明文：标题、正文、线程 id（url / tag 都含它）、明文字段名都不出现
 	for _, leak := range []string{"推送测试", "选 A 还是 B", `\u63a8`, id, id[len(id)-12:], `"title"`, `"body"`, `"url"`, `"tag"`, `"kind"`, `"actions"`} {
@@ -337,7 +337,7 @@ func TestGatewaySender(t *testing.T) {
 	assert.Equal(t, sub.ID, subs[0].ID)
 	assert.NotNil(t, subs[0].LastSuccessAt)
 
-	// 请求在别处作答：撤回带 withdraw、不带 collapse（不顶掉同线程尚未送达的通知）
+	// 请求在别处作答：撤回带 withdraw、不带 collapse
 	f.s.InputResolved(id, "r1")
 	f.flush()
 	pushes = g.requests(pushproto.PathPush)
@@ -358,7 +358,7 @@ func TestGatewaySender(t *testing.T) {
 	require.Len(t, pushes, 3)
 	plain := gatewayPlain(t, c, pushes[2])
 	assert.LessOrEqual(t, len(plain), pushproto.MaxPlaintext)
-	assert.Equal(t, pushproto.Collapse(testGrant, "oryn-"+long[len(long)-12:]), pushes[2].Body["collapse"])
+	assert.NotContains(t, pushes[2].Body, "collapse")
 }
 
 // 投递结果：410 / 403 删订阅；429 按 Retry-After 重排；502 按退避重排；401 不重试。

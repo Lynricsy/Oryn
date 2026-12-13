@@ -729,6 +729,14 @@ pub struct AssistantAvatarSyncArgs {
     pub image: Option<String>,
 }
 
+/// `clearNotifications` 的参数：`path` 为线程路径（`/t/<id>`）时只清该线程已投递的系统通知，缺省清本应用全部。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearNotificationsArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 /// 系统分享面板的锚点：触发按钮的视口矩形（CSS px，WebView 左上为原点），供 iPad 浮层与 macOS picker 定位。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ShareSheetAnchor {

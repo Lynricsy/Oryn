@@ -38,6 +38,7 @@ fn main() {
             "host_set_chrome",
             "host_open_notification_settings",
             "host_sync_assistant_avatar",
+            "host_clear_notifications",
             "host_tab_bar_set",
             "host_tab_bar_cover",
             "host_sink_set",

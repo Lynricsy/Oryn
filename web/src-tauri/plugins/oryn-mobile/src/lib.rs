@@ -145,6 +145,11 @@ mod native {
             self.call("syncAssistantAvatar", args)
         }
 
+        /// 清掉已投递的系统通知：`path` 为线程路径时只清该线程（按各平台的 tagFor 归组键），缺省清本应用全部。
+        pub fn clear_notifications(&self, args: &ClearNotificationsArgs) -> Result<()> {
+            self.call("clearNotifications", args)
+        }
+
         pub fn open_notification_settings(&self) -> Result<()> {
             self.call("openNotificationSettings", ())
         }

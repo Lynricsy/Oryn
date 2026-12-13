@@ -65,6 +65,12 @@ class AssistantAvatarSyncArgs {
 }
 
 @InvokeArg
+class ClearNotificationsArgs {
+  /** 线程路径（`/t/<id>`）时只清该线程；null 清本应用的全部消息通知。 */
+  var path: String? = null
+}
+
+@InvokeArg
 class PushEnableArgs {
   var vapid: String? = null
   /** `default`（gms 包走 FCM、foss 包走 UnifiedPush）或 `unifiedpush`（gms 包手动切换）。 */
@@ -497,6 +503,14 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
       .putExtra(Settings.EXTRA_APP_PACKAGE, act.packageName)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     act.runOnUiThread { act.startActivity(intent) }
+    invoke.resolve()
+  }
+
+  /** 清掉通知栏里已显示的消息通知：给线程路径只清该线程，不给清全部（页面在线程已读时调用）。 */
+  @Command
+  fun clearNotifications(invoke: Invoke) {
+    val args = invoke.parseArgs(ClearNotificationsArgs::class.java)
+    Notifier.clear(activity, args.path)
     invoke.resolve()
   }
 

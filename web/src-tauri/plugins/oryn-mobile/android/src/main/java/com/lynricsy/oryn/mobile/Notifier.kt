@@ -164,6 +164,21 @@ object Notifier {
     return hit
   }
 
+  /**
+   * 清掉已显示的消息通知：`path` 为线程路径时只清该线程的那一条（tag 同 [PushPayload.tagFor]），null 清全部
+   * （只清本类发出的 [NOTIFY_ID]，不碰别的通知）。
+   */
+  fun clear(context: Context, path: String?) {
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    if (path != null) {
+      nm.cancel(PushPayload.tagFor(path, ""), NOTIFY_ID)
+      return
+    }
+    for (n in nm.activeNotifications) {
+      if (n.id == NOTIFY_ID) nm.cancel(n.tag, NOTIFY_ID)
+    }
+  }
+
   private fun show(context: Context, model: PushPayload.Model, lang: String?, state: State?): Boolean {
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PushPayload.deepLink(model.path)))
       .setPackage(context.packageName)

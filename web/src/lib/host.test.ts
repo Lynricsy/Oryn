@@ -834,8 +834,8 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 16（Handoff 接力页面）", () => {
-			expect(BRIDGE).toBe(16);
+		it("本页宿主协议版本为 17（移动端清除已投递通知）", () => {
+			expect(BRIDGE).toBe(17);
 		});
 
 		it("setActivity：bridge ≥ 16 下发 host_activity_set（相同的不重发，null 照发）；旧壳与浏览器无操作", async () => {
@@ -924,6 +924,20 @@ describe("移动壳（M7）", () => {
 					{ icon: "🦊", image: "data:image/webp;base64,AAA" },
 				],
 				["host_sync_assistant_avatar", { icon: null, image: null }],
+			]);
+		});
+
+		it("clearNotifications 在 bridge 16 旧壳上静默跳过，bridge 17 下发 host_clear_notifications（不给线程 = 全部）", () => {
+			const old = mobileWindow({ platform: "ios", bridge: 16 });
+			createHost(old.win).mobile?.clearNotifications("T-1");
+			expect(old.invoke).not.toHaveBeenCalled();
+
+			const cur = mobileWindow({ platform: "android", bridge: 17 });
+			createHost(cur.win).mobile?.clearNotifications("T-1");
+			createHost(cur.win).mobile?.clearNotifications();
+			expect(cur.invoke.mock.calls).toEqual([
+				["host_clear_notifications", { threadId: "T-1" }],
+				["host_clear_notifications", { threadId: null }],
 			]);
 		});
 

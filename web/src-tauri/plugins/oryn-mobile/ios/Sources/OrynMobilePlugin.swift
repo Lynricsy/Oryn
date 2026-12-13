@@ -46,6 +46,10 @@ struct AssistantAvatarSyncArgs: Decodable {
   let image: String?
 }
 
+struct ClearNotificationsArgs: Decodable {
+  let path: String?
+}
+
 class OrynMobilePlugin: Plugin {
   private weak var webview: WKWebView?
   /// `TabBarOverlay`（iOS 26+）；按 AnyObject 存，存储属性不能带可用性标注。只在主线程读写。
@@ -463,6 +467,14 @@ class OrynMobilePlugin: Plugin {
     let args = try invoke.parseArgs(AssistantAvatarSyncArgs.self)
     NotificationAvatarRenderer.syncAssistantAvatar(icon: args.icon, image: args.image)
     invoke.resolve()
+  }
+
+  /// 清掉通知中心里已投递的通知：给线程路径只清该线程，不给清本应用全部（页面在线程已读时调用）。
+  @objc public func clearNotifications(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ClearNotificationsArgs.self)
+    NotificationManager.shared.clearDelivered(path: args.path) {
+      invoke.resolve()
+    }
   }
 
   // MARK: - 推送（APNs）
