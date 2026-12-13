@@ -49,7 +49,12 @@ export function patchTodos(
 		(patch.done === false && isTodoDone(cur));
 	if (!flip) return todos.map((t) => (t.id === id ? next : t));
 	if (patch.done) next.doneAt = now;
-	else delete next.doneAt;
+	else {
+		// 重新打开：服务端一并清掉 agent 勾选时留下的线程与提交
+		delete next.doneAt;
+		delete next.doneThreadId;
+		delete next.doneCommit;
+	}
 	const rest = todos.filter((t) => t.id !== id);
 	return [
 		...rest.filter((t) => !isTodoDone(t)),

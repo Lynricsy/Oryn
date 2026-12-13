@@ -1,7 +1,8 @@
 /**
  * 项目待办清单：项目主页的「项目待办」卡片与线程信息面板的「项目待办」段共用。
  * - 未完成项按排序列出：勾选完成、点正文展开全文、菜单里编辑 / 上移 / 下移 / 解除线程关联 / 删除，整行可拖动排序
- *   （拖动是鼠标捷径，键盘与读屏用菜单里的上移 / 下移）；行下弱色小字给出承接它的线程与来源。
+ *   （拖动是鼠标捷径，键盘与读屏用菜单里的上移 / 下移）；行下弱色小字给出承接它的线程与来源，
+ *   agent 勾选的已完成项另给出勾选它的线程与附上的提交。
  * - 末尾一行「添加待办…」，点了换成输入框：Enter 提交并保持聚焦（连续添加），Shift+Enter 换行。
  * - 已完成项折叠在「已完成 N 条」下，可重新打开、删除或一次清除。
  * 已归档项目（`readOnly`）只读。
@@ -453,7 +454,10 @@ function OpenRow({
 	);
 }
 
-/** 行下弱色小字：承接它的线程（状态、标题、已交付）与来源（由线程 / 助手添加）。都没有时不渲染。 */
+/**
+ * 行下弱色小字：承接它的线程（状态、标题、已交付）、来源（由线程 / 助手添加），以及 agent 勾选时的勾选线程与提交
+ * （显示前 7 位，悬停看全哈希）。都没有时不渲染。
+ */
 function TodoMeta({
 	todo,
 	thread,
@@ -477,8 +481,29 @@ function TodoMeta({
 		) : todo.origin === "assistant" ? (
 			<span>{t("projectTodos.fromAssistant")}</span>
 		) : null;
+	const doneBy = todo.doneThreadId ? (
+		<span
+			data-testid="project-todo-done-by"
+			className="flex items-center gap-1.5"
+		>
+			<Link
+				to={`/t/${todo.doneThreadId}`}
+				className="hover:text-fg hover:underline"
+			>
+				{t("projectTodos.doneByAgent")}
+			</Link>
+			{todo.doneCommit && (
+				<code
+					title={t("projectTodos.doneCommit", { hash: todo.doneCommit })}
+					className="font-mono"
+				>
+					{todo.doneCommit.slice(0, 7)}
+				</code>
+			)}
+		</span>
+	) : null;
 	// 关联线程找不到（已删除，或归档列表还没到）时不显示
-	if (!thread && !origin) return null;
+	if (!thread && !origin && !doneBy) return null;
 	return (
 		<div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-faint text-xs">
 			{thread && (
@@ -505,6 +530,7 @@ function TodoMeta({
 				</span>
 			)}
 			{origin}
+			{doneBy}
 		</div>
 	);
 }

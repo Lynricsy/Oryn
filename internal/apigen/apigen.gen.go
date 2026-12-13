@@ -809,6 +809,7 @@ const (
 	ActionDeleteSpace         AutomationActionAction = "delete_space"
 	ActionDeleteThread        AutomationActionAction = "delete_thread"
 	ActionDeleteTrigger       AutomationActionAction = "delete_trigger"
+	ActionDoneTodo            AutomationActionAction = "done_todo"
 	ActionEditTodo            AutomationActionAction = "edit_todo"
 	ActionFollowTopic         AutomationActionAction = "follow_topic"
 	ActionForkThread          AutomationActionAction = "fork_thread"
@@ -884,6 +885,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionDeleteThread:
 		return true
 	case ActionDeleteTrigger:
+		return true
+	case ActionDoneTodo:
 		return true
 	case ActionEditTodo:
 		return true
@@ -2684,6 +2687,7 @@ const (
 	MethodThreadPull          LinkCtlMethod = "thread.pull"
 	MethodThreadSend          LinkCtlMethod = "thread.send"
 	MethodTodoAdd             LinkCtlMethod = "todo.add"
+	MethodTodoDone            LinkCtlMethod = "todo.done"
 	MethodTodoEdit            LinkCtlMethod = "todo.edit"
 	MethodTodoList            LinkCtlMethod = "todo.list"
 	MethodTodoRemove          LinkCtlMethod = "todo.remove"
@@ -2809,6 +2813,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodThreadSend:
 		return true
 	case MethodTodoAdd:
+		return true
+	case MethodTodoDone:
 		return true
 	case MethodTodoEdit:
 		return true
@@ -12837,9 +12843,10 @@ type LinkCtlLinkedRepoResult struct {
 // `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 // `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 // 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
-// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
-// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
+// 转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
+// 结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
+// 只作用于调用方线程所属项目，runner 的 link 拒绝）。
 // `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
 // 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
 // `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
@@ -12888,9 +12895,10 @@ type LinkCtlNotification struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
-	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
-	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
+	// 转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
+	// 结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
+	// 只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
 	// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
 	// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
@@ -13201,9 +13209,10 @@ type LinkCtlRequest struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
-	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
-	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
+	// 转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
+	// 结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
+	// 只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
 	// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
 	// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
@@ -13714,8 +13723,30 @@ type LinkCtlTodoAddResult struct {
 	Todo ProjectTodo `json:"todo"`
 }
 
+// LinkCtlTodoDoneParams orbd→orynd：勾选调用方线程所属项目里的一条未完成待办（谁登记的、有没有线程承接都可以），记下 `doneThreadId` = 调用方线程，
+// 可附 `commit`。已完成 → `invalid_request`；`commit` 不是 7–64 位十六进制 → `invalid_request`；不存在 → `not_found`。
+// 每线程 30 次 / 10 分钟、100 次 / 24 小时，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
+type LinkCtlTodoDoneParams struct {
+	// Commit 证明它已完成的提交哈希（7–64 位十六进制，大小写不限，存为小写）
+	Commit *string `json:"commit,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// TodoID `ptd_<ulid>`
+	TodoID ProjectTodoID `json:"todoId"`
+}
+
+// LinkCtlTodoDoneResult defines model for LinkCtlTodoDoneResult.
+type LinkCtlTodoDoneResult struct {
+	// Todo 一条项目待办（属于项目，不属于任何线程）
+	Todo ProjectTodo `json:"todo"`
+}
+
 // LinkCtlTodoEditParams orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
-// 其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
+// 其余 → `forbidden`（删除与改别人登记的待办由主人决定；勾选走 `todo.done`）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
 // 控制面只校验它属于发起 link 的 orb：防误改，同一 orb 的线程之间不是安全边界。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
 // 40 次 / 24 小时，超出 → `rate_limited`。
 type LinkCtlTodoEditParams struct {
@@ -17104,6 +17135,12 @@ type ProjectTodo struct {
 
 	// DoneAt 完成时间；未完成时省略
 	DoneAt *TimestampMs `json:"doneAt,omitempty"`
+
+	// DoneCommit agent 勾选时附上的提交哈希（小写十六进制）；没附或不是 agent 勾选的省略
+	DoneCommit *string `json:"doneCommit,omitempty"`
+
+	// DoneThreadID 由 orb 内 agent 勾选（`oryn todo done`）时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略
+	DoneThreadID *ThreadID `json:"doneThreadId,omitempty"`
 
 	// ID `ptd_<ulid>`
 	ID ProjectTodoID `json:"id"`

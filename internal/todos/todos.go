@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -149,7 +150,7 @@ func (s *Service) Patch(ctx context.Context, projectID, id string, p apigen.Proj
 			return err
 		}
 		up := db.UpdateProjectTodoParams{Text: cur.Text, Position: cur.Position, DoneAt: cur.DoneAt, ThreadID: cur.ThreadID,
-			UpdatedAt: now, ID: id, ProjectID: projectID}
+			DoneThreadID: cur.DoneThreadID, DoneCommit: cur.DoneCommit, UpdatedAt: now, ID: id, ProjectID: projectID}
 		if p.Text != nil {
 			up.Text = text
 		}
@@ -158,12 +159,12 @@ func (s *Service) Patch(ctx context.Context, projectID, id string, p apigen.Proj
 			case *p.Done && cur.DoneAt == nil:
 				up.DoneAt = &now
 			case !*p.Done && cur.DoneAt != nil:
-				// 重新打开：排到未完成的末尾。
+				// 重新打开：排到未完成的末尾，agent 勾选时留下的线程与提交一并清掉。
 				pos, err := q.MaxProjectTodoPosition(ctx, projectID)
 				if err != nil {
 					return err
 				}
-				up.DoneAt, up.Position = nil, pos+1
+				up.DoneAt, up.Position, up.DoneThreadID, up.DoneCommit = nil, pos+1, nil, nil
 			}
 		}
 		if p.ThreadID != nil {
@@ -286,7 +287,8 @@ func (s *Service) EditOwn(ctx context.Context, projectID, threadID, id, text str
 			return err
 		}
 		if _, err := q.UpdateProjectTodo(ctx, db.UpdateProjectTodoParams{Text: text, Position: cur.Position, DoneAt: cur.DoneAt,
-			ThreadID: cur.ThreadID, UpdatedAt: now, ID: id, ProjectID: projectID}); err != nil {
+			ThreadID: cur.ThreadID, DoneThreadID: cur.DoneThreadID, DoneCommit: cur.DoneCommit, UpdatedAt: now, ID: id,
+			ProjectID: projectID}); err != nil {
 			return err
 		}
 		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
@@ -318,8 +320,52 @@ func (s *Service) RemoveOwn(ctx context.Context, projectID, threadID, id string)
 	return nil
 }
 
+// commitRe 是 Complete 接受的提交哈希：7–64 位小写十六进制（SHA-1 短 / 全哈希与 SHA-256 仓库都覆盖）。
+var commitRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// Complete 由 orb 内 agent 勾选一条待办（`oryn todo done`）：项目里任何未完成的待办都可以，不论谁登记、是否有线程承接。
+// 记下勾选它的线程 threadID，commit 非空时一并记下（证明它已完成的提交哈希，存为小写）。已完成 → invalid_request（不覆盖
+// 别人的勾选记录）；不存在 → not_found。主人可以随时重新打开，重新打开时这两项清空。
+func (s *Service) Complete(ctx context.Context, projectID, threadID, id, commit string) (apigen.ProjectTodo, error) {
+	var hash *string
+	if c := strings.ToLower(strings.TrimSpace(commit)); c != "" {
+		if !commitRe.MatchString(c) {
+			return apigen.ProjectTodo{}, errf(CodeInvalid, "commit must be a 7-64 character hex commit hash")
+		}
+		hash = &c
+	}
+	now := s.now()
+	var row db.ProjectTodo
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		cur, err := q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(CodeNotFound, "todo not found")
+		}
+		if err != nil {
+			return err
+		}
+		if cur.DoneAt != nil {
+			return errf(CodeInvalid, "todo is already done")
+		}
+		if _, err := q.UpdateProjectTodo(ctx, db.UpdateProjectTodoParams{Text: cur.Text, Position: cur.Position, DoneAt: &now,
+			ThreadID: cur.ThreadID, DoneThreadID: &threadID, DoneCommit: hash, UpdatedAt: now, ID: id, ProjectID: projectID}); err != nil {
+			return err
+		}
+		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+		return err
+	})
+	if err != nil {
+		return apigen.ProjectTodo{}, err
+	}
+	s.Notify(projectID)
+	return toAPI(row), nil
+}
+
 // ownOpen 读一条 orb 内 agent 可以自行更正的待办：该线程登记的（origin = agent、sourceThreadId = threadID）、未完成、
-// 还没有线程承接。别人登记的、已完成的、已派给线程的 → forbidden（勾选、删除与改别人的待办由主人决定）；不存在 → not_found。
+// 还没有线程承接。别人登记的、已完成的、已派给线程的 → forbidden（删除与改别人的待办由主人决定，勾选见 Complete）；不存在 → not_found。
 // 在写入的同一事务里检查，并发的勾选或派发不会被越过。threadID 是调用方声明的线程（orb 内可改的 ORYN_THREAD_ID，
 // 控制面只校验它属于本 orb）：这里防的是误改，同一 orb 的线程之间不是安全边界；隔离靠 orb 与 origin。
 func ownOpen(ctx context.Context, q *db.Queries, projectID, threadID, id string) (db.ProjectTodo, error) {
@@ -439,6 +485,8 @@ func toAPI(r db.ProjectTodo) apigen.ProjectTodo {
 		DoneAt:         r.DoneAt,
 		ThreadID:       r.ThreadID,
 		SourceThreadID: r.SourceThreadID,
+		DoneThreadID:   r.DoneThreadID,
+		DoneCommit:     r.DoneCommit,
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
 	}

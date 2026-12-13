@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -16,6 +17,7 @@ type Todos interface {
 	Add(ctx context.Context, projectID string, in todos.AddInput) (apigen.ProjectTodo, error)
 	EditOwn(ctx context.Context, projectID, threadID, id, text string) (apigen.ProjectTodo, error)
 	RemoveOwn(ctx context.Context, projectID, threadID, id string) error
+	Complete(ctx context.Context, projectID, threadID, id, commit string) (apigen.ProjectTodo, error)
 }
 
 // SetTodos 设置项目待办服务；须在服务对外可用之前调用。未设置时 orb 内 todo.* 回 coordinator_unavailable。
@@ -136,4 +138,31 @@ func (s *Service) onTodoRemove(ctx context.Context, orbID string, params json.Ra
 		return nil, todoCtlErr(rerr)
 	}
 	return apigen.LinkCtlOkResult{Ok: true}, nil
+}
+
+// onTodoDone 勾选调用方线程所属项目里的一条未完成待办（谁登记的都可以，可附提交哈希），单独限速并记审计。
+func (s *Service) onTodoDone(ctx context.Context, orbID string, params json.RawMessage) (_ any, err error) {
+	var p apigen.LinkCtlTodoDoneParams
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	c, err := s.todoCaller(ctx, orbID, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	commit := ""
+	if p.Commit != nil {
+		commit = *p.Commit
+	}
+	defer func() {
+		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionDoneTodo), c.ID, "", strings.TrimSpace(p.TodoID+" "+commit), err)
+	}()
+	if !s.lim.allow(c.ID+"|todo_done", s.cfg.Now(), todoDoneRules) {
+		return nil, ctlErr(CodeRateLimited, "completing project todos is limited to 30 per 10 minutes and 100 per 24 hours per thread")
+	}
+	todo, derr := s.todos.Complete(ctx, *c.ProjectID, c.ID, p.TodoID, commit)
+	if derr != nil {
+		return nil, todoCtlErr(derr)
+	}
+	return apigen.LinkCtlTodoDoneResult{Todo: todo}, nil
 }

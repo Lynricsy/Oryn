@@ -49,6 +49,7 @@ var sockToCtl = map[string]struct {
 	orbsock.MethodTodoAdd:        {apigen.MethodTodoAdd, decodeAs[apigen.LinkCtlTodoAddParams], 0},
 	orbsock.MethodTodoEdit:       {apigen.MethodTodoEdit, decodeAs[apigen.LinkCtlTodoEditParams], 0},
 	orbsock.MethodTodoRemove:     {apigen.MethodTodoRemove, decodeAs[apigen.LinkCtlTodoRemoveParams], 0},
+	orbsock.MethodTodoDone:       {apigen.MethodTodoDone, decodeAs[apigen.LinkCtlTodoDoneParams], 0},
 	orbsock.MethodRepoList:       {apigen.MethodRepoList, decodeAs[apigen.LinkCtlRepoListParams], 0},
 	orbsock.MethodRepoAdd:        {apigen.MethodRepoAdd, decodeAs[apigen.LinkCtlRepoAddParams], repoAddTimeout},
 	orbsock.MethodProfileList:    {apigen.MethodDesktopProfileList, decodeAs[apigen.LinkCtlProfileListParams], 0},

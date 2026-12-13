@@ -20936,7 +20936,7 @@ components:
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
-            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add]
+            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add, done_todo]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -20945,7 +20945,7 @@ components:
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
-            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd]
+            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd, ActionDoneTodo]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -21097,6 +21097,14 @@ components:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
           description: '`origin = agent` 时登记它的线程（线程删除后仍保留 id）'
+        doneThreadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 由 orb 内 agent 勾选（`oryn todo done`）时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略
+        doneCommit:
+          type: string
+          pattern: '^[0-9a-f]{7,64}$'
+          description: agent 勾选时附上的提交哈希（小写十六进制）；没附或不是 agent 勾选的省略
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
     ProjectTodoList:
@@ -24078,9 +24086,10 @@ components:
         `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
         `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
         控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-        `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
-        `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
-        `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+        `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
+        转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
+        结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
+        只作用于调用方线程所属项目，runner 的 link 拒绝）。
         `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
         按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
         `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
@@ -24153,6 +24162,7 @@ components:
         - todo.add
         - todo.edit
         - todo.remove
+        - todo.done
         - linked.apply
         - repo.list
         - repo.add
@@ -24217,6 +24227,7 @@ components:
         - MethodTodoAdd
         - MethodTodoEdit
         - MethodTodoRemove
+        - MethodTodoDone
         - MethodLinkedApply
         - MethodRepoList
         - MethodRepoAdd
@@ -24704,7 +24715,7 @@ components:
       type: object
       description: |
         orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
-        其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
+        其余 → `forbidden`（删除与改别人登记的待办由主人决定；勾选走 `todo.done`）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
         控制面只校验它属于发起 link 的 orb：防误改，同一 orb 的线程之间不是安全边界。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
         40 次 / 24 小时，超出 → `rate_limited`。
       required: [threadId, todoId, text]
@@ -24724,6 +24735,22 @@ components:
       properties:
         threadId: { $ref: '#/components/schemas/ThreadId' }
         todoId: { $ref: '#/components/schemas/ProjectTodoId' }
+    LinkCtlTodoDoneParams:
+      type: object
+      description: |
+        orbd→orynd：勾选调用方线程所属项目里的一条未完成待办（谁登记的、有没有线程承接都可以），记下 `doneThreadId` = 调用方线程，
+        可附 `commit`。已完成 → `invalid_request`；`commit` 不是 7–64 位十六进制 → `invalid_request`；不存在 → `not_found`。
+        每线程 30 次 / 10 分钟、100 次 / 24 小时，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
+      required: [threadId, todoId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        todoId: { $ref: '#/components/schemas/ProjectTodoId' }
+        commit: { type: string, description: 证明它已完成的提交哈希（7–64 位十六进制，大小写不限，存为小写） }
+    LinkCtlTodoDoneResult:
+      type: object
+      required: [todo]
+      properties:
+        todo: { $ref: '#/components/schemas/ProjectTodo' }
     LinkCtlRepoListParams:
       type: object
       description: orbd→orynd（M53）：列出调用方 orb 已挂载的关联仓库，以及调用方线程所属项目里可用但还没挂的关联。

@@ -254,6 +254,58 @@ func TestEditOwnAndRemoveOwnOnlyTouchOwnOpenTodos(t *testing.T) {
 	assert.Equal(t, []string{"prj_a", "prj_a"}, e.changed)
 }
 
+// orb 内 agent 能勾选项目里任何未完成的待办并附提交；已完成的不覆盖，主人重新打开时清掉勾选记录。
+func TestCompleteAnyOpenTodo(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.thread(t, "T-work", "prj_a", "work")
+	owner := e.add(t, "prj_a", "主人登记、已派出的")
+	work := "T-work"
+	_, err := e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{ThreadID: &work})
+	require.NoError(t, err)
+	plain := e.add(t, "prj_a", "不附提交")
+	e.changed = nil
+
+	_, err = e.s.Complete(ctx, "prj_a", "T-me", owner.ID, "not-a-hash")
+	assert.Equal(t, CodeInvalid, code(err))
+	_, err = e.s.Complete(ctx, "prj_a", "T-me", owner.ID, "abc12")
+	assert.Equal(t, CodeInvalid, code(err), "短于 7 位")
+	_, err = e.s.Complete(ctx, "prj_b", "T-me", owner.ID, "")
+	assert.Equal(t, CodeNotFound, code(err), "别的项目里看不到")
+	assert.Empty(t, e.changed, "被拒绝的不通知")
+
+	got, err := e.s.Complete(ctx, "prj_a", "T-me", owner.ID, " ABCDEF1234 ")
+	require.NoError(t, err)
+	require.NotNil(t, got.DoneAt)
+	require.NotNil(t, got.DoneThreadID)
+	assert.Equal(t, "T-me", *got.DoneThreadID)
+	require.NotNil(t, got.DoneCommit)
+	assert.Equal(t, "abcdef1234", *got.DoneCommit, "去空白、转小写")
+	require.NotNil(t, got.ThreadID)
+	assert.Equal(t, "T-work", *got.ThreadID, "承接线程不变")
+
+	_, err = e.s.Complete(ctx, "prj_a", "T-other", owner.ID, "")
+	assert.Equal(t, CodeInvalid, code(err), "已完成的不覆盖别人的勾选记录")
+
+	got, err = e.s.Complete(ctx, "prj_a", "T-me", plain.ID, "")
+	require.NoError(t, err)
+	assert.NotNil(t, got.DoneThreadID)
+	assert.Nil(t, got.DoneCommit)
+	assert.Equal(t, []string{"prj_a", "prj_a"}, e.changed)
+
+	no := false
+	got, err = e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{Done: &no})
+	require.NoError(t, err)
+	assert.Nil(t, got.DoneAt)
+	assert.Nil(t, got.DoneThreadID, "重新打开清掉勾选线程")
+	assert.Nil(t, got.DoneCommit, "重新打开清掉提交")
+	yes := true
+	got, err = e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{Done: &yes})
+	require.NoError(t, err)
+	assert.NotNil(t, got.DoneAt)
+	assert.Nil(t, got.DoneThreadID, "主人勾选不记勾选线程")
+}
+
 func positionOf(t *testing.T, e *env, id string) int64 {
 	t.Helper()
 	row, err := e.st.Q.GetProjectTodo(context.Background(), db.GetProjectTodoParams{ID: id, ProjectID: "prj_a"})

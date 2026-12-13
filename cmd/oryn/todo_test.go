@@ -25,6 +25,8 @@ func runTodo(t *testing.T, args ...string) (string, error) {
 	}
 	_ = todoAddCmd.Flags().Set("json", "false")
 	_ = todoEditCmd.Flags().Set("json", "false")
+	_ = todoDoneCmd.Flags().Set("json", "false")
+	_ = todoDoneCmd.Flags().Set("commit", "")
 	err := root.ExecuteContext(context.Background())
 	return out.String(), err
 }
@@ -102,6 +104,48 @@ func TestTodoLs(t *testing.T) {
 	out, err = runTodo(t, "ls")
 	require.NoError(t, err)
 	assert.Equal(t, "本项目没有未完成的待办\n", out)
+}
+
+// --commit 在当前仓库里认得的（HEAD、短哈希）换成完整哈希，认不得的原样交给控制面。
+func TestTodoDone(t *testing.T) {
+	f := startFakeOrbd(t, func(_ context.Context, method string, params json.RawMessage, _ *orbsock.Responder) (any, error) {
+		require.Equal(t, orbsock.MethodTodoDone, method)
+		var p map[string]any
+		require.NoError(t, json.Unmarshal(params, &p))
+		if p["todoId"] == "ptd_DONE" {
+			return nil, orbsock.Errorf("invalid_request", "todo is already done")
+		}
+		return map[string]any{"todo": map[string]any{"id": p["todoId"], "text": "t", "origin": "owner", "doneAt": 2,
+			"doneThreadId": p["threadId"], "createdAt": 1, "updatedAt": 2}}, nil
+	})
+	t.Setenv("ORYN_THREAD_ID", "T-caller")
+	t.Setenv("ORYN_API_TOKEN", "")
+	repo := t.TempDir()
+	gitT(t, repo, "init", "-q")
+	gitT(t, repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "x")
+	head := gitT(t, repo, "rev-parse", "HEAD")
+	t.Chdir(repo)
+
+	out, err := runTodo(t, "done", "ptd_A")
+	require.NoError(t, err)
+	assert.Equal(t, "ptd_A\n", out)
+	assert.JSONEq(t, `{"threadId":"T-caller","todoId":"ptd_A"}`, string(f.reqs[0].Params), "不附提交时不带 commit")
+
+	_, err = runTodo(t, "done", "ptd_A", "--commit", "HEAD")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"threadId":"T-caller","todoId":"ptd_A","commit":"`+head+`"}`, string(f.reqs[1].Params))
+	_, err = runTodo(t, "done", "ptd_A", "--commit", head[:7])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"threadId":"T-caller","todoId":"ptd_A","commit":"`+head+`"}`, string(f.reqs[2].Params), "短哈希补全")
+	_, err = runTodo(t, "done", "ptd_A", "--commit", "deadbeef00", "--json")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"threadId":"T-caller","todoId":"ptd_A","commit":"deadbeef00"}`, string(f.reqs[3].Params), "别的仓库的提交原样传")
+
+	var ec *exitCodeError
+	_, err = runTodo(t, "done", "ptd_DONE")
+	require.ErrorAs(t, err, &ec)
+	assert.Equal(t, 2, ec.code)
+	assert.ErrorContains(t, err, "invalid_request")
 }
 
 func TestTodoEditAndRm(t *testing.T) {

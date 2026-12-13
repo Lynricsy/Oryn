@@ -85,7 +85,7 @@ func (q *Queries) DeleteProjectTodo(ctx context.Context, arg DeleteProjectTodoPa
 }
 
 const getProjectTodo = `-- name: GetProjectTodo :one
-SELECT id, project_id, text, position, done_at, thread_id, origin, source_thread_id, created_at, updated_at FROM project_todos WHERE id = ?1 AND project_id = ?2
+SELECT id, project_id, text, position, done_at, thread_id, origin, source_thread_id, created_at, updated_at, done_thread_id, done_commit FROM project_todos WHERE id = ?1 AND project_id = ?2
 `
 
 type GetProjectTodoParams struct {
@@ -107,6 +107,8 @@ func (q *Queries) GetProjectTodo(ctx context.Context, arg GetProjectTodoParams) 
 		&i.SourceThreadID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DoneThreadID,
+		&i.DoneCommit,
 	)
 	return i, err
 }
@@ -168,7 +170,7 @@ func (q *Queries) LinkProjectTodoThread(ctx context.Context, arg LinkProjectTodo
 }
 
 const listProjectTodos = `-- name: ListProjectTodos :many
-SELECT id, project_id, text, position, done_at, thread_id, origin, source_thread_id, created_at, updated_at FROM project_todos WHERE project_id = ?1
+SELECT id, project_id, text, position, done_at, thread_id, origin, source_thread_id, created_at, updated_at, done_thread_id, done_commit FROM project_todos WHERE project_id = ?1
 ORDER BY done_at IS NOT NULL, CASE WHEN done_at IS NULL THEN position END, done_at DESC, id
 `
 
@@ -193,6 +195,8 @@ func (q *Queries) ListProjectTodos(ctx context.Context, projectID string) ([]Pro
 			&i.SourceThreadID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DoneThreadID,
+			&i.DoneCommit,
 		); err != nil {
 			return nil, err
 		}
@@ -241,18 +245,20 @@ func (q *Queries) SetProjectTodoPosition(ctx context.Context, arg SetProjectTodo
 
 const updateProjectTodo = `-- name: UpdateProjectTodo :execrows
 UPDATE project_todos SET text = ?1, position = ?2, done_at = ?3, thread_id = ?4,
-    updated_at = ?5
-WHERE id = ?6 AND project_id = ?7
+    done_thread_id = ?5, done_commit = ?6, updated_at = ?7
+WHERE id = ?8 AND project_id = ?9
 `
 
 type UpdateProjectTodoParams struct {
-	Text      string  `json:"text"`
-	Position  int64   `json:"position"`
-	DoneAt    *int64  `json:"doneAt"`
-	ThreadID  *string `json:"threadId"`
-	UpdatedAt int64   `json:"updatedAt"`
-	ID        string  `json:"id"`
-	ProjectID string  `json:"projectId"`
+	Text         string  `json:"text"`
+	Position     int64   `json:"position"`
+	DoneAt       *int64  `json:"doneAt"`
+	ThreadID     *string `json:"threadId"`
+	DoneThreadID *string `json:"doneThreadId"`
+	DoneCommit   *string `json:"doneCommit"`
+	UpdatedAt    int64   `json:"updatedAt"`
+	ID           string  `json:"id"`
+	ProjectID    string  `json:"projectId"`
 }
 
 // Writes back the mutable columns of one row.
@@ -262,6 +268,8 @@ func (q *Queries) UpdateProjectTodo(ctx context.Context, arg UpdateProjectTodoPa
 		arg.Position,
 		arg.DoneAt,
 		arg.ThreadID,
+		arg.DoneThreadID,
+		arg.DoneCommit,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.ProjectID,

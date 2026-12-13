@@ -96,6 +96,30 @@ describe("ProjectTodoList", () => {
 		).toBeChecked();
 	});
 
+	it("agent 勾选的已完成项显示勾选线程与提交前 7 位", async () => {
+		const hash = "0123456789abcdef0123456789abcdef01234567";
+		kit.todos[ORYN.id] = [
+			A,
+			todo("ptd_D", "早修好了", {
+				doneAt: 6,
+				doneThreadId: "T-checker",
+				doneCommit: hash,
+			}),
+		];
+		show();
+		await waitFor(() => expect(rows()).toEqual([A.id]));
+		fireEvent.click(screen.getByRole("button", { name: "已完成 1 条" }));
+		const meta = within(row("ptd_D")).getByTestId("project-todo-done-by");
+		expect(
+			within(meta).getByRole("link", { name: "由线程勾选" }),
+		).toHaveAttribute("href", "/t/T-checker");
+		expect(within(meta).getByText("0123456")).toHaveAttribute(
+			"title",
+			`提交 ${hash}`,
+		);
+		expect(within(row(A.id)).queryByTestId("project-todo-done-by")).toBeNull();
+	});
+
 	it("添加：输入回车发 POST，输入框清空", async () => {
 		show();
 		await waitFor(() => expect(rows()).toHaveLength(2));
