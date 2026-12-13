@@ -59,7 +59,7 @@ func (q *Queries) EndBotFirstRun(ctx context.Context, arg EndBotFirstRunParams) 
 
 const getBot = `-- name: GetBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run FROM bots WHERE id = ?1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots WHERE id = ?1
 `
 
 // ---------- bots (M44: the primary bot plus special bots) ----------
@@ -86,12 +86,13 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.ShortID,
 		&i.Patrol,
 		&i.FirstRun,
+		&i.Duties,
 	)
 	return i, err
 }
 
 const getBotByShortID = `-- name: GetBotByShortID :one
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run FROM bots WHERE short_id = CAST(?1 AS TEXT)
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots WHERE short_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, error) {
@@ -117,6 +118,7 @@ func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, err
 		&i.ShortID,
 		&i.Patrol,
 		&i.FirstRun,
+		&i.Duties,
 	)
 	return i, err
 }
@@ -191,7 +193,7 @@ func (q *Queries) GetMainMessageByToolCall(ctx context.Context, arg GetMainMessa
 
 const getPrimaryBot = `-- name: GetPrimaryBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run FROM bots WHERE is_primary = 1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots WHERE is_primary = 1
 `
 
 // Bots (M41): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
@@ -218,21 +220,23 @@ func (q *Queries) GetPrimaryBot(ctx context.Context) (Bot, error) {
 		&i.ShortID,
 		&i.Patrol,
 		&i.FirstRun,
+		&i.Duties,
 	)
 	return i, err
 }
 
 const insertBot = `-- name: InsertBot :exec
-INSERT INTO bots (id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
+INSERT INTO bots (id, name, title, duties, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
                   updated_at, created_by, computer_binding, short_id, first_run)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
-        0, ?8, ?9, ?10, ?11, ?12, CAST(?13 AS TEXT), ?14)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+        0, ?9, ?10, ?11, ?12, ?13, CAST(?14 AS TEXT), ?15)
 `
 
 type InsertBotParams struct {
 	ID              string  `json:"id"`
 	Name            *string `json:"name"`
 	Title           *string `json:"title"`
+	Duties          string  `json:"duties"`
 	Persona         string  `json:"persona"`
 	AvatarIcon      *string `json:"avatarIcon"`
 	AvatarImage     *string `json:"avatarImage"`
@@ -252,6 +256,7 @@ func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 		arg.ID,
 		arg.Name,
 		arg.Title,
+		arg.Duties,
 		arg.Persona,
 		arg.AvatarIcon,
 		arg.AvatarImage,
@@ -376,7 +381,7 @@ func (q *Queries) ListBotSkillVersions(ctx context.Context, arg ListBotSkillVers
 }
 
 const listBots = `-- name: ListBots :many
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run FROM bots
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots
 WHERE CAST(?1 AS BOOLEAN) OR archived_at IS NULL
 ORDER BY is_primary DESC, created_at, id
 `
@@ -411,6 +416,7 @@ func (q *Queries) ListBots(ctx context.Context, includeArchived bool) ([]Bot, er
 			&i.ShortID,
 			&i.Patrol,
 			&i.FirstRun,
+			&i.Duties,
 		); err != nil {
 			return nil, err
 		}
@@ -708,14 +714,15 @@ func (q *Queries) UnarchiveBot(ctx context.Context, arg UnarchiveBotParams) (int
 }
 
 const updateBotIdentity = `-- name: UpdateBotIdentity :exec
-UPDATE bots SET name = ?1, title = ?2, persona = ?3,
-    avatar_icon = ?4, avatar_image = ?5, updated_at = ?6
-WHERE id = ?7
+UPDATE bots SET name = ?1, title = ?2, duties = ?3, persona = ?4,
+    avatar_icon = ?5, avatar_image = ?6, updated_at = ?7
+WHERE id = ?8
 `
 
 type UpdateBotIdentityParams struct {
 	Name        *string `json:"name"`
 	Title       *string `json:"title"`
+	Duties      string  `json:"duties"`
 	Persona     string  `json:"persona"`
 	AvatarIcon  *string `json:"avatarIcon"`
 	AvatarImage *string `json:"avatarImage"`
@@ -723,11 +730,12 @@ type UpdateBotIdentityParams struct {
 	ID          string  `json:"id"`
 }
 
-// Replaces the identity as a whole (name, title, persona, avatar).
+// Replaces the identity as a whole (name, title, duties, persona, avatar).
 func (q *Queries) UpdateBotIdentity(ctx context.Context, arg UpdateBotIdentityParams) error {
 	_, err := q.db.ExecContext(ctx, updateBotIdentity,
 		arg.Name,
 		arg.Title,
+		arg.Duties,
 		arg.Persona,
 		arg.AvatarIcon,
 		arg.AvatarImage,

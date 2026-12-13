@@ -83,12 +83,12 @@ type Package struct {
 // Bot 是归一化后的一个 Bot。
 type Bot struct {
 	// Key 是来源键：`id:<sourceId>` 或 `name:<小写名字>`，即台账的 source_key。
-	Key, SourceID                           string
-	Name, Title, Persona, AvatarIcon, Notes string
-	Skills                                  []Skill
-	Routines                                []Routine
-	Memory                                  []Memory
-	Secrets                                 []Secret
+	Key, SourceID                                   string
+	Name, Title, Duties, Persona, AvatarIcon, Notes string
+	Skills                                          []Skill
+	Routines                                        []Routine
+	Memory                                          []Memory
+	Secrets                                         []Secret
 	// Onboarding 是上手说明（M49；包里没有 = nil）。
 	Onboarding *Onboarding
 	Warnings   []string
@@ -305,7 +305,7 @@ func normalizeBot(item any, i int, now time.Time) (Bot, error) {
 		return Bot{}, invalid("bots[%d] 需要是对象", i)
 	}
 	var w warner
-	w.ignore("bots["+strconv.Itoa(i)+"]", obj, "sourceId", "name", "title", "persona", "avatarIcon", "skills", "routines",
+	w.ignore("bots["+strconv.Itoa(i)+"]", obj, "sourceId", "name", "title", "duties", "persona", "avatarIcon", "skills", "routines",
 		"memory", "notes", "secrets", "onboarding")
 	b := Bot{Name: text(&w, obj["name"], identity.MaxNameRunes, "名字", true)}
 	if b.Name == "" {
@@ -324,6 +324,7 @@ func normalizeBot(item any, i int, now time.Time) (Bot, error) {
 		b.Key = "name:" + strings.ToLower(b.Name)
 	}
 	b.Title = text(&w, obj["title"], identity.MaxTitleRunes, "头衔（title）", true)
+	b.Duties = text(&w, obj["duties"], identity.MaxPersonaRunes, "工作内容（duties）", false)
 	b.Persona = text(&w, obj["persona"], identity.MaxPersonaRunes, "persona", false)
 	if icon := text(&w, obj["avatarIcon"], 64, "头像图标", true); icon != "" {
 		if glyph.Single(icon, identity.MaxAvatarIconBytes) {

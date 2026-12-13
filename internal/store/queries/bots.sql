@@ -3,9 +3,9 @@
 -- name: GetPrimaryBot :one
 SELECT * FROM bots WHERE is_primary = 1;
 
--- Replaces the identity as a whole (name, title, persona, avatar).
+-- Replaces the identity as a whole (name, title, duties, persona, avatar).
 -- name: UpdateBotIdentity :exec
-UPDATE bots SET name = sqlc.narg(name), title = sqlc.narg(title), persona = @persona,
+UPDATE bots SET name = sqlc.narg(name), title = sqlc.narg(title), duties = @duties, persona = @persona,
     avatar_icon = sqlc.narg(avatar_icon), avatar_image = sqlc.narg(avatar_image), updated_at = @updated_at
 WHERE id = @id;
 
@@ -31,9 +31,9 @@ SELECT COUNT(*) FROM bots WHERE is_primary = 0 AND archived_at IS NULL;
 
 -- A special bot (is_primary = 0). created_by: owner | bot:<id>; computer_binding: shared | none | <orb id>.
 -- name: InsertBot :exec
-INSERT INTO bots (id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
+INSERT INTO bots (id, name, title, duties, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
                   updated_at, created_by, computer_binding, short_id, first_run)
-VALUES (@id, sqlc.narg(name), sqlc.narg(title), @persona, sqlc.narg(avatar_icon), sqlc.narg(avatar_image), sqlc.narg(effort),
+VALUES (@id, sqlc.narg(name), sqlc.narg(title), @duties, @persona, sqlc.narg(avatar_icon), sqlc.narg(avatar_image), sqlc.narg(effort),
         0, @speech_since, @created_at, @updated_at, @created_by, @computer_binding, CAST(@short_id AS TEXT), @first_run);
 
 -- M49: ends the bot's first run; 0 rows = not in its first run (already ended, or never had one).

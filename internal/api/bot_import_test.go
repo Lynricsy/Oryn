@@ -151,7 +151,7 @@ func skillNames(t *testing.T, svc *bots.Service, botID string) []string {
 func adaPackage(skills, routines []any) map[string]any {
 	return map[string]any{"schema": "oryn.bot", "version": 1, "source": map[string]any{"product": "Grok Bot"},
 		"bots": []any{map[string]any{
-			"sourceId": "grok-ada", "name": "Ada", "title": "研究员", "persona": "你是 Ada。", "avatarIcon": "🔬",
+			"sourceId": "grok-ada", "name": "Ada", "title": "研究员", "duties": "每周整理 AI 芯片论文。", "persona": "你是 Ada。", "avatarIcon": "🔬",
 			"notes": "主人关注 AI 芯片", "skills": skills, "routines": routines,
 			"memory":  []any{map[string]any{"content": "主人喜欢简短的结论"}, "上周查过 HBM 价格"},
 			"secrets": []any{map[string]any{"name": "SERP_API_KEY", "description": "搜索", "value": "sk-abcdefghijklmnopqrstuvwxyz"}},
@@ -427,6 +427,7 @@ func TestBotExportImportRoundTrip(t *testing.T) {
 	assert.Equal(t, a.Name, c.Name)
 	assert.Equal(t, a.Title, c.Title)
 	assert.Equal(t, a.Persona, c.Persona)
+	assert.Equal(t, "每周整理 AI 芯片论文。", c.Duties)
 	assert.Equal(t, a.AvatarIcon, c.AvatarIcon)
 	assert.Equal(t, bots.ComputerShared, c.ComputerBinding)
 	assert.Nil(t, c.Effort)

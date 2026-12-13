@@ -3249,12 +3249,12 @@ export interface paths {
         /**
          * 全局助手（主 Bot）身份（原始值）
          * @description M41：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
-         *     头衔与 persona 没有回落。
+         *     头衔、工作内容与 persona 没有回落。
          */
         get: operations["getAssistantIdentity"];
         /**
          * 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
-         * @description 名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`persona` ≤30000 个字符（超过 → 413 `too_large`），
+         * @description 名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`duties` 与 `persona` 各 ≤30000 个字符（超过 → 413 `too_large`），
          *     只允许换行与制表符这两种控制字符。其它非法值 → 400 `invalid_request`。写入后向全部私有连接广播 `assistant.identity.changed`。
          */
         put: operations["putAssistantIdentity"];
@@ -11476,7 +11476,9 @@ export interface components {
             name?: string;
             /** @description 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略 */
             title?: string;
-            /** @description persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
+            /** @description 工作内容（它负责什么、怎么做这份工作；主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
+            duties?: string;
+            /** @description persona（人格与说话方式；主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
             persona?: string;
             /** @description 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略 */
             avatarIcon?: string;
@@ -13404,6 +13406,8 @@ export interface components {
             name?: string;
             /** @description 头衔；省略 = 未设置 */
             title?: string;
+            /** @description 工作内容；省略 = 未设置 */
+            duties?: string;
             /** @description persona；省略 = 未设置 */
             persona?: string;
             /** @description 内置图标字形；省略 = 未设置 */
@@ -13431,7 +13435,9 @@ export interface components {
             name: string;
             /** @description 头衔；空串等同省略 */
             title?: string;
-            /** @description persona（这个 Bot 的职责与风格，进它的系统提示词）；空串等同省略 */
+            /** @description 工作内容（这个 Bot 负责什么、怎么做，进它的系统提示词）；空串等同省略 */
+            duties?: string;
+            /** @description persona（这个 Bot 的人格与说话方式，进它的系统提示词）；空串等同省略 */
             persona?: string;
             /** @description 内置图标字形；空串等同省略 */
             avatarIcon?: string;
@@ -13467,7 +13473,9 @@ export interface components {
             sourceId?: string;
             name: string;
             title?: string;
-            /** @description persona（第二人称写这个 Bot 的职责与风格） */
+            /** @description 工作内容（第二人称写这个 Bot 负责什么、怎么做） */
+            duties?: string;
+            /** @description persona（第二人称写这个 Bot 的职责与风格；有 duties 时只写风格） */
             persona?: string;
             /** @description 单个字形（如 emoji）；不合法时丢弃 */
             avatarIcon?: string;
@@ -13577,6 +13585,7 @@ export interface components {
             existingBotId?: components["schemas"]["BotId"];
             name: string;
             title?: string;
+            duties?: string;
             persona: string;
             avatarIcon?: string;
             notes?: string;
