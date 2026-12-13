@@ -68,8 +68,9 @@ type Config struct {
 	HTTP *http.Client
 	// PollHTTP 是 Telegram getUpdates 的客户端（默认超时 70s）。
 	PollHTTP *http.Client
-	// DoneDelay / InputDelay 是去抖时长（默认 3s / 2s）；TitleWait 是首轮无标题线程等待自动命名的最长时间（默认 8s）。
-	DoneDelay, InputDelay, TitleWait time.Duration
+	// DoneDelay / InputDelay 是去抖时长（默认 3s / 2s）；TitleWait 是首轮无标题线程等待自动命名的最长时间（默认 8s）；
+	// AdvisorWait 是完成通知等待 advisor 全部表态的最长时间（默认 90s，见 threads/advisor.go）。
+	DoneDelay, InputDelay, TitleWait, AdvisorWait time.Duration
 	// Gateway 是官方推送网关参数；Gateway.Origin 为空 = 关闭网关（不登记、不投递 gateway 订阅）。
 	Gateway GatewayConfig
 	// RoomWatched 报告主人是否正打开着房间（realtime Hub 的 room.watch，M46）；为真时不发该房间的通知。可为 nil。
@@ -77,13 +78,14 @@ type Config struct {
 }
 
 const (
-	defaultDoneDelay  = 3 * time.Second
-	defaultInputDelay = 2 * time.Second
-	defaultTitleWait  = 8 * time.Second
-	httpTimeout       = 15 * time.Second
-	pollTimeout       = 70 * time.Second
-	retention         = 30 * 24 * time.Hour
-	cleanupEvery      = time.Hour
+	defaultDoneDelay   = 3 * time.Second
+	defaultInputDelay  = 2 * time.Second
+	defaultTitleWait   = 8 * time.Second
+	defaultAdvisorWait = 90 * time.Second
+	httpTimeout        = 15 * time.Second
+	pollTimeout        = 70 * time.Second
+	retention          = 30 * 24 * time.Hour
+	cleanupEvery       = time.Hour
 )
 
 // 通知种类。
@@ -182,6 +184,8 @@ type pendingTimer struct {
 	waitingTitle bool
 	gen          uint64
 	titleGen     uint64
+	// waitingAdvisor（done）：本轮还有 advisor 没表态，定时器是等待上限；AdvisorsSettled 时改为普通去抖。
+	waitingAdvisor bool
 }
 
 type eventKind int
@@ -233,6 +237,9 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 	}
 	if cfg.TitleWait <= 0 {
 		cfg.TitleWait = defaultTitleWait
+	}
+	if cfg.AdvisorWait <= 0 {
+		cfg.AdvisorWait = defaultAdvisorWait
 	}
 	if cfg.Box == nil {
 		return nil, errors.New("notify: Config.Box is required")
@@ -370,8 +377,9 @@ func signal(ch chan struct{}) {
 // ---- Observer（持线程锁调用：只操作内存并入队）----
 
 var (
-	_ threads.Observer      = (*Service)(nil)
-	_ threads.TitleObserver = (*Service)(nil)
+	_ threads.Observer        = (*Service)(nil)
+	_ threads.TitleObserver   = (*Service)(nil)
+	_ threads.AdvisorObserver = (*Service)(nil)
 )
 
 // StateChanged 实现 threads.Observer：完成 / 出错排去抖定时器，其余状态变化取消它们。
@@ -390,7 +398,14 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}
-		s.armLocked(ev.ThreadID, done, s.cfg.DoneDelay, &pendingTimer{auto: ev.Auto, gen: gen, titleGen: tgen})
+		pt := &pendingTimer{auto: ev.Auto, gen: gen, titleGen: tgen}
+		if ev.AdvisorWait {
+			// advisor 可能还会提出意见并唤醒 agent：等它们全部表态（AdvisorsSettled）再去抖，最多等 AdvisorWait
+			pt.waitingAdvisor = true
+			s.armLocked(ev.ThreadID, done, s.cfg.AdvisorWait, pt)
+			return
+		}
+		s.armLocked(ev.ThreadID, done, s.cfg.DoneDelay, pt)
 	case ev.State == threads.StateError && ev.Prev != threads.StateError && !ev.Focused:
 		s.cancelLocked(ev.ThreadID, done)
 		s.armLocked(ev.ThreadID, errk, s.cfg.DoneDelay, &pendingTimer{reason: ev.Reason, gen: gen, titleGen: tgen})
@@ -460,6 +475,21 @@ func (s *Service) TitleUpdated(threadID string) {
 	s.queue = append(s.queue, event{kind: evEmit, threadID: threadID, key: done, timer: pt})
 	s.mu.Unlock()
 	signal(s.wake)
+}
+
+// AdvisorsSettled 实现 threads.AdvisorObserver：正在等 advisor 表态的完成通知改为普通去抖（被唤醒的 agent 回到 working
+// 时由 StateChanged 取消它）。
+func (s *Service) AdvisorsSettled(threadID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	done := timerKey{kind: KindDone}
+	pt := s.timers[threadID][done]
+	if pt == nil || !pt.waitingAdvisor {
+		return
+	}
+	next := *pt
+	next.waitingAdvisor = false
+	s.armLocked(threadID, done, s.cfg.DoneDelay, &next)
 }
 
 // TurnEnded 实现 threads.Observer（不关心）。

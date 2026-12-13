@@ -84,6 +84,8 @@ type StateEvent struct {
 	CardsOnly bool
 	// OriginBot 是派出这条线程的 Bot（threads.origin_bot_id，M48）；空 = 没有 Bot 来源。
 	OriginBot string
+	// AdvisorWait 为真表示本轮已结束但还有 advisor 没表态（见 advisor.go）：完成通知应等到 AdvisorObserver.AdvisorsSettled。
+	AdvisorWait bool
 }
 
 // Settled 报告这次变化是否是一个回合结束后回到静止：由 working 转入 idle，或转入只剩控制面确认卡的 awaiting_input（M42）。
@@ -159,9 +161,29 @@ func (l observerList) UserMessagesAppended(threadID string, msgs []UserMessage) 
 	}
 }
 
+func (l observerList) AdvisorsSettled(threadID string) {
+	for _, o := range l {
+		if ao, ok := o.(AdvisorObserver); ok {
+			ao.AdvisorsSettled(threadID)
+		}
+	}
+}
+
 func notifyTitle(o Observer, threadID string) {
 	if to, ok := o.(TitleObserver); ok {
 		to.TitleUpdated(threadID)
+	}
+}
+
+// AdvisorObserver 是 Observer 的可选扩展：AdvisorWait 的线程在本轮的 advisor 全部表态（或查询失败）时调用。
+// 与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
+type AdvisorObserver interface {
+	AdvisorsSettled(threadID string)
+}
+
+func notifyAdvisorsSettled(o Observer, threadID string) {
+	if ao, ok := o.(AdvisorObserver); ok {
+		ao.AdvisorsSettled(threadID)
 	}
 }
 
