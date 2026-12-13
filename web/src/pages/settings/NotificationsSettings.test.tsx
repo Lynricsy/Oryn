@@ -75,6 +75,28 @@ beforeEach(() => {
 				path: url.pathname,
 				body: text ? JSON.parse(text) : undefined,
 			});
+			if (url.pathname === "/api/v1/models/catalog")
+				return Response.json({
+					fetchedAt: 1,
+					stale: false,
+					models: [
+						{
+							provider: "anthropic",
+							id: "claude-opus-5-5",
+							selector: "anthropic/claude-opus-5-5",
+							name: "Claude Opus 5.5",
+							kind: "chat",
+							thinking: ["low", "high"],
+						},
+						{
+							provider: "anthropic",
+							id: "claude-haiku-5",
+							selector: "anthropic/claude-haiku-5",
+							name: "Claude Haiku 5",
+							kind: "chat",
+						},
+					],
+				});
 			if (url.pathname === "/api/v1/stats/budget")
 				return Response.json({
 					budget: { warnPct: 80, timezone: "UTC", enabled: true },
@@ -661,6 +683,42 @@ describe("通知摘要", () => {
 			expect(puts().map((c) => c.body)).toEqual([
 				{ enabled: true, timeoutSeconds: 8 },
 				{ enabled: true, timeoutSeconds: 15 },
+			]),
+		);
+	});
+
+	it("换成不支持当前档位的模型时不带旧档位", async () => {
+		mount();
+		fireEvent.click(
+			await screen.findByRole("switch", { name: "用模型总结完成通知" }),
+		);
+		const pick = async (name: string) => {
+			fireEvent.click(await screen.findByRole("button", { name: "更改" }));
+			fireEvent.click(await screen.findByRole("button", { name }));
+		};
+		await pick("Claude Opus 5.5");
+		fireEvent.click(await screen.findByTestId("summary-thinking"));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "高" }));
+		await pick("Claude Haiku 5");
+		await waitFor(() =>
+			expect(puts().map((c) => c.body)).toEqual([
+				{ enabled: true, timeoutSeconds: 8 },
+				{
+					enabled: true,
+					timeoutSeconds: 8,
+					model: { provider: "anthropic", id: "claude-opus-5-5" },
+				},
+				{
+					enabled: true,
+					timeoutSeconds: 8,
+					model: { provider: "anthropic", id: "claude-opus-5-5" },
+					thinkingLevel: "high",
+				},
+				{
+					enabled: true,
+					timeoutSeconds: 8,
+					model: { provider: "anthropic", id: "claude-haiku-5" },
+				},
 			]),
 		);
 	});

@@ -21,6 +21,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
+import { useModelCatalog } from "../../api/model-catalog-queries";
 import {
 	type NotificationSummarySettings,
 	SUMMARY_THINKING_LEVELS,
@@ -90,7 +91,7 @@ import {
 	subscribePush,
 	unsubscribePush,
 } from "../../lib/push";
-import { useModelCaps } from "../../state/model-caps";
+import { modelCapsOf } from "../../state/model-caps";
 import {
 	notificationsStore,
 	useNotifications,
@@ -1219,7 +1220,10 @@ function SummaryGroup(): ReactNode {
 	const [picking, setPicking] = useState(false);
 	const model = saved?.model;
 	const thinking = saved?.thinkingLevel ?? "";
-	const caps = useModelCaps(model ? `${model.provider}/${model.id}` : "");
+	const { data: catalog } = useModelCatalog();
+	const caps = model
+		? modelCapsOf(catalog, `${model.provider}/${model.id}`)
+		: undefined;
 	// 整体 PUT：清掉空的可选项（省略 = 不设）
 	const save = (patch: Partial<NotificationSummarySettings>) => {
 		if (!saved) return;
@@ -1343,7 +1347,20 @@ function SummaryGroup(): ReactNode {
 												onPick={(target) => {
 													const picked = pickedModel(target);
 													if (!picked) return;
-													save({ model: picked });
+													// 新模型已知不支持当前档位时一并清掉，免得把旧档位发给它（目录里没有的模型保留）
+													const next = modelCapsOf(
+														catalog,
+														`${picked.provider}/${picked.id}`,
+													);
+													const keep =
+														!next ||
+														(next.thinking.length > 0 &&
+															(thinking === "off" ||
+																next.thinking.includes(thinking)));
+													save({
+														model: picked,
+														thinkingLevel: keep ? thinking : undefined,
+													});
 													setPicking(false);
 												}}
 											/>
