@@ -28,6 +28,11 @@ import {
 } from "../../lib/file-source";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
+import {
+	anchorOf,
+	openShareSheet,
+	SHARE_MAX_BYTES,
+} from "../../lib/share-sheet";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
@@ -122,6 +127,24 @@ function download(file: AssistantFile) {
 	a.href = assistantFileContentUrl(file.id);
 	a.download = file.name;
 	a.click();
+}
+
+/** 取回文件交给系统分享面板（M52）；失败时 toast 提示。 */
+async function shareFile(file: AssistantFile, anchor?: DOMRect) {
+	try {
+		const blob = await (
+			await rawFetch(assistantFileContentUrl(file.id))
+		).blob();
+		await openShareSheet({
+			files: [{ name: file.name, blob }],
+			anchor,
+		});
+	} catch (e) {
+		showToast({
+			tone: "err",
+			text: e instanceof Error ? e.message : String(e),
+		});
+	}
 }
 
 const SOURCE_ICON = {
@@ -259,6 +282,14 @@ function FileRow({
 					label={t("library.download")}
 					onClick={() => download(file)}
 				/>
+				{file.size <= SHARE_MAX_BYTES && (
+					<IconButton
+						icon="systemShare"
+						data-testid="library-share"
+						label={t("shareSheet.action")}
+						onClick={(e) => void shareFile(file, anchorOf(e.currentTarget))}
+					/>
+				)}
 				{onToArtifact && (
 					<IconButton
 						icon="fileText"

@@ -97,7 +97,7 @@ func (q *Queries) GetResearchRun(ctx context.Context, id string) (ResearchRun, e
 const getResearchSettings = `-- name: GetResearchSettings :one
 
 
-SELECT id, enabled, web, mine, internal, mcp, model, daily_usd, preferences, mcp_tools, internal_cursor, mcp_cursor, mine_since, capped_day, updated_at FROM research_settings WHERE id = 1
+SELECT id, enabled, web, mine, internal, mcp, model, daily_usd, preferences, mcp_tools, internal_cursor, mcp_cursor, mine_since, capped_day, updated_at, thinking_level FROM research_settings WHERE id = 1
 `
 
 // M26: background research of the global assistant (settings, follow-up topics, runs, mining cursors).
@@ -121,6 +121,7 @@ func (q *Queries) GetResearchSettings(ctx context.Context) (ResearchSetting, err
 		&i.MineSince,
 		&i.CappedDay,
 		&i.UpdatedAt,
+		&i.ThinkingLevel,
 	)
 	return i, err
 }
@@ -661,25 +662,26 @@ func (q *Queries) UpsertResearchMined(ctx context.Context, arg UpsertResearchMin
 }
 
 const upsertResearchSettings = `-- name: UpsertResearchSettings :exec
-INSERT INTO research_settings (id, enabled, web, mine, internal, mcp, model, daily_usd, preferences, mcp_tools, updated_at)
-VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+INSERT INTO research_settings (id, enabled, web, mine, internal, mcp, model, thinking_level, daily_usd, preferences, mcp_tools, updated_at)
+VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 ON CONFLICT (id) DO UPDATE SET
     enabled = excluded.enabled, web = excluded.web, mine = excluded.mine, internal = excluded.internal,
-    mcp = excluded.mcp, model = excluded.model, daily_usd = excluded.daily_usd, preferences = excluded.preferences,
-    mcp_tools = excluded.mcp_tools, updated_at = excluded.updated_at
+    mcp = excluded.mcp, model = excluded.model, thinking_level = excluded.thinking_level, daily_usd = excluded.daily_usd,
+    preferences = excluded.preferences, mcp_tools = excluded.mcp_tools, updated_at = excluded.updated_at
 `
 
 type UpsertResearchSettingsParams struct {
-	Enabled     int64   `json:"enabled"`
-	Web         int64   `json:"web"`
-	Mine        int64   `json:"mine"`
-	Internal    int64   `json:"internal"`
-	Mcp         int64   `json:"mcp"`
-	Model       *string `json:"model"`
-	DailyUsd    float64 `json:"dailyUsd"`
-	Preferences string  `json:"preferences"`
-	McpTools    string  `json:"mcpTools"`
-	UpdatedAt   int64   `json:"updatedAt"`
+	Enabled       int64   `json:"enabled"`
+	Web           int64   `json:"web"`
+	Mine          int64   `json:"mine"`
+	Internal      int64   `json:"internal"`
+	Mcp           int64   `json:"mcp"`
+	Model         *string `json:"model"`
+	ThinkingLevel *string `json:"thinkingLevel"`
+	DailyUsd      float64 `json:"dailyUsd"`
+	Preferences   string  `json:"preferences"`
+	McpTools      string  `json:"mcpTools"`
+	UpdatedAt     int64   `json:"updatedAt"`
 }
 
 // Writes the owner-editable fields; cursors and capped_day stay.
@@ -691,6 +693,7 @@ func (q *Queries) UpsertResearchSettings(ctx context.Context, arg UpsertResearch
 		arg.Internal,
 		arg.Mcp,
 		arg.Model,
+		arg.ThinkingLevel,
 		arg.DailyUsd,
 		arg.Preferences,
 		arg.McpTools,

@@ -64,7 +64,7 @@ import {
 	formatRelative,
 } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 type BoxDialog =
 	| { kind: "rename" }
@@ -471,7 +471,7 @@ export function BoxPage(): ReactNode {
 	const { boxId = "" } = useParams();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const box = useBox(boxId);
 	// 对话框记下为哪台 Box 打开：同一页实例换了 boxId（后退 / 前进）就关掉，表单草稿不能落到另一台（渲染期派生）
 	const [dialog, setDialog] = useState<(BoxDialog & { boxId: string }) | null>(

@@ -20,13 +20,16 @@ import (
 )
 
 // 模型中转（步骤 2.5）：Hindsight 是 RelayPathPrefix 的唯一调用方，凭中转令牌鉴权。段之后的路径是该协议的原生路径
-// （附录 A 第 3 项实测，非流式）：
-//   - `<用途>/chat/completions`、`<用途>/responses`（openai）、`<用途>/v1/messages`（anthropic）；
-//   - `gemini/v1beta/models/<别名>:generateContent`（用途按别名认）；
+// （附录 A 第 3 项实测）：
+//   - `<用途>/chat/completions`、`<用途>/responses`（openai）、`<用途>/v1/messages`（anthropic）：经 Core 网关
+//     （Config.Gateway）转发，模型换成管理页选定的 `provider/id`，思考档位写进请求体，由 Core 换成上游自己的参数；
+//   - `gemini/v1beta/models/<别名>:…`：旧版按模型协议写的 `.env` 才会用到，Core 网关没有 gemini 协议，一律 409
+//     `family_mismatch`，请主人按新 `.env`（统一 openai）重启；
 //   - `embed/embeddings`、`rerank/v1/rerank`：按 memory_endpoints 转发；嵌入响应缺失的 `data[].index` 按位置补齐。
 // 其余路径一律 404，别的东西到不了上游。
 
-// ModelUpstream 是中央模型目录里一个模型的上游，由 orynd 用 models.yml 的出站路由实现（relayroute 包）。
+// ModelUpstream 是中央模型目录里一个模型的上游，由 orynd 用 models.yml 的出站路由实现（relayroute 包）；
+// 守门人等控制面直连模型的调用方用它。
 type ModelUpstream struct {
 	// Family 是模型的协议类型。
 	Family apigen.MemoryFamily
@@ -36,13 +39,25 @@ type ModelUpstream struct {
 	Forward http.Handler
 }
 
+// GatewayReply 是 Core 网关对一个对话请求的应答。
+type GatewayReply struct {
+	Status      int
+	ContentType string
+	Body        []byte
+}
+
+// Core 网关的对话路由（`omp auth-gateway` 的路径）。
+const (
+	gatewayChat      = "/v1/chat/completions"
+	gatewayResponses = "/v1/responses"
+	gatewayMessages  = "/v1/messages"
+)
+
 const (
 	// relayBodyMax 是中转请求体的上限（retain 的提示词、嵌入的批量输入）。
 	relayBodyMax = 32 << 20
 	// relayRespMax 是嵌入与重排响应的上限（要整体读入以便脱敏与计数）。
 	relayRespMax = 64 << 20
-	// usageCaptureMax 是为解析 usage 而留存的 LLM 响应字节上限；超出时只计调用次数。
-	usageCaptureMax = 8 << 20
 	// usageRetention 是用量行的保留期：页面只显示 7 天，多留一天余量。
 	usageRetention = 8 * 24 * time.Hour
 )
@@ -60,9 +75,6 @@ type relay struct {
 	// pruned 是最近一次清理过期用量时的小时（Unix 秒），每小时至多清理一次。
 	pruned atomic.Int64
 }
-
-// relayCredentialHeaders 是 Hindsight 各 SDK 放中转令牌的请求头（附录 A 第 3 项）；转发前一律删除。
-var relayCredentialHeaders = []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key"}
 
 // relayTokens 取出请求里所有可能是中转令牌的值：`Authorization: Bearer`、`x-api-key`、`x-goog-api-key`，
 // 以及 gemini 的 `?key=`（google-genai 实测用请求头，查询参数只作兼容）。
@@ -126,30 +138,21 @@ func (h *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.endpoint(w, r, apigen.MemoryEndpointRerank, native, body)
 		return
 	case RelayGemini:
-		// `/v1beta/models/<别名>:<方法>`：gemini 不读各用途的 BASE_URL，用途只能按别名认
-		alias, method, ok := strings.Cut(strings.TrimPrefix(native, "/v1beta/models/"), ":")
-		purpose, known := PurposeForAlias(alias)
-		if !strings.HasPrefix(native, "/v1beta/models/") || !ok || !known ||
-			(method != "generateContent" && method != "streamGenerateContent") {
+		// 旧版 `.env` 的 gemini 协议：按别名认出用途后让主人改 `.env` 重启（Core 网关不收 gemini 协议）
+		alias, _, ok := strings.Cut(strings.TrimPrefix(native, "/v1beta/models/"), ":")
+		if _, known := PurposeForAlias(alias); !strings.HasPrefix(native, "/v1beta/models/") || !ok || !known {
 			break
 		}
-		h.llm(w, r, purpose, apigen.MemoryFamilyGemini, body, func(model string) string {
-			return "/v1beta/models/" + model + ":" + method
-		}, method == "streamGenerateContent")
+		WriteError(w, http.StatusConflict, "family_mismatch",
+			"Hindsight 仍按 gemini 协议调用；记忆中转已统一为 OpenAI 兼容协议，请按管理页给出的 .env 片段修改并重启 Hindsight")
 		return
 	default:
 		purpose := apigen.MemoryPurpose(segment)
-		var fam apigen.MemoryFamily
-		switch native {
-		case "/chat/completions", "/responses":
-			fam = apigen.MemoryFamilyOpenai
-		case "/v1/messages":
-			fam = apigen.MemoryFamilyAnthropic
-		}
-		if !purpose.Valid() || fam == "" {
+		gw := map[string]string{"/chat/completions": gatewayChat, "/responses": gatewayResponses, "/v1/messages": gatewayMessages}[native]
+		if !purpose.Valid() || gw == "" {
 			break
 		}
-		h.llm(w, r, purpose, fam, body, func(string) string { return native }, false)
+		h.llm(w, r, purpose, gw, body)
 		return
 	}
 	WriteError(w, http.StatusNotFound, "not_found", "未知的中转路径")
@@ -194,12 +197,10 @@ func (s *Service) deployedFamily(ctx context.Context, p apigen.MemoryPurpose) (a
 	return apigen.MemoryFamilyOpenai, nil
 }
 
-// llm 中转一个 LLM 请求：查出用途选定的模型，核对协议类型，把别名换成真实模型，经 Upstream 转发并计用量。
-// reqFam 是请求所用的协议（由路径决定）；nativePath 按真实模型名给出转发的原生路径（gemini 的模型名在路径里）。
-func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.MemoryPurpose, reqFam apigen.MemoryFamily,
-	body []byte, nativePath func(model string) string, stream bool) {
+// llm 中转一个 LLM 请求：查出用途选定的模型与思考档位，改写请求体后交给 Core 网关，原样回写应答并计用量。
+func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.MemoryPurpose, path string, body []byte) {
 	ctx := r.Context()
-	if h.s.cfg.Upstream == nil {
+	if h.s.cfg.Gateway == nil {
 		WriteError(w, http.StatusServiceUnavailable, "relay_unavailable", "模型中转未装配")
 		return
 	}
@@ -213,78 +214,103 @@ func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.Memor
 		WriteError(w, http.StatusConflict, "model_not_selected", "管理页还没有为记忆选择模型")
 		return
 	}
-	deployed, err := h.s.deployedFamily(ctx, purpose)
+	if _, reason := h.s.familyOfModel(ctx, sel.ProviderKey, sel.ModelID); reason != "" {
+		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "解析模型上游失败："+reason)
+		return
+	}
+	level := ""
+	if sel.ThinkingLevel != nil {
+		level = *sel.ThinkingLevel
+	}
+	if body, err = gatewayBody(body, path, sel.ProviderKey+"/"+sel.ModelID, level); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是 JSON 对象")
+		return
+	}
+	reply, err := h.s.cfg.Gateway(ctx, path, body)
 	if err != nil {
-		slog.Warn("记忆中转：读取已部署协议失败", "err", err)
-		WriteError(w, http.StatusInternalServerError, "internal", "读取已部署协议失败")
-		return
-	}
-	up, err := h.s.cfg.Upstream(ctx, sel.ProviderKey, sel.ModelID)
-	if err != nil {
-		slog.Warn("记忆中转：解析模型上游失败", "purpose", purpose, "provider", sel.ProviderKey, "model", sel.ModelID, "err", err)
-		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "解析模型上游失败："+err.Error())
-		return
-	}
-	// R16：选定模型换了协议、而主人还没按新 `.env` 重启 Hindsight 并点「已重启」之前，该用途一律 409
-	if up.Family != deployed || reqFam != deployed {
-		WriteError(w, http.StatusConflict, "family_mismatch",
-			"用途 "+string(purpose)+" 选定模型的协议（"+string(up.Family)+"）与已部署的（"+string(deployed)+"）不一致，请按新的 .env 重启 Hindsight")
-		return
-	}
-	if reqFam != apigen.MemoryFamilyGemini {
-		var isStream bool
-		if body, isStream, err = replaceModel(body, sel.ModelID); err != nil {
-			WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是 JSON 对象")
+		if ctx.Err() != nil {
 			return
 		}
-		stream = stream || isStream
+		slog.Warn("记忆中转：Core 网关失败", "purpose", purpose, "provider", sel.ProviderKey, "model", sel.ModelID, "err", err)
+		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "Core 网关失败："+err.Error())
+		return
 	}
-	out := cleanRequest(r, nativePath(sel.ModelID), body)
-	rec := &captureWriter{ResponseWriter: w, limit: usageCaptureMax}
-	up.Forward.ServeHTTP(rec, out)
-	if rec.ok() {
-		var in, outTok int64
-		if !stream && !rec.truncated {
-			in, outTok = parseUsage(rec.buf.Bytes())
+	w.Header().Set("Content-Type", reply.ContentType)
+	w.WriteHeader(reply.Status)
+	_, _ = w.Write(reply.Body)
+	if reply.Status >= 200 && reply.Status < 300 {
+		var in, out int64
+		if reply.ContentType == "application/json" {
+			in, out = parseUsage(reply.Body)
 		}
-		h.record(context.WithoutCancel(ctx), string(purpose), in, outTok)
+		h.record(context.WithoutCancel(ctx), string(purpose), in, out)
 	}
 }
 
-// replaceModel 把请求体顶层的 `model` 换成真实模型名，并报告是否为流式请求（流式不解析用量，原样透传）。
-func replaceModel(body []byte, model string) ([]byte, bool, error) {
+// gatewayBody 把 Hindsight 的请求体改写给 Core 网关：model 换成 omp 选择器 `provider/id`；思考档位（空与 auto =
+// 不指定，交给 Core 按模型默认）按协议写进请求体，主人的设置覆盖 Hindsight 自带的：
+//   - chat completions：`reasoning_effort`（off 写 `none`）；
+//   - responses：`reasoning.effort`（off 写 `none`）；
+//   - anthropic messages：`output_config.effort`；off 写 `thinking: {type: disabled}` 并去掉 effort。
+func gatewayBody(body []byte, path, selector, level string) ([]byte, error) {
+	var m map[string]any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber() // 原样保留数字（seed 等大整数）
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return nil, errors.New("not a JSON object")
+	}
+	m["model"] = selector
+	if level == "" || level == "auto" {
+		return json.Marshal(m)
+	}
+	effort := level
+	if level == "off" {
+		effort = "none"
+	}
+	switch path {
+	case gatewayMessages:
+		oc, _ := m["output_config"].(map[string]any)
+		if level == "off" {
+			m["thinking"] = map[string]any{"type": "disabled"}
+			delete(oc, "effort")
+			if len(oc) == 0 {
+				delete(m, "output_config")
+			}
+			break
+		}
+		if oc == nil {
+			oc = map[string]any{}
+		}
+		oc["effort"] = level
+		m["output_config"] = oc
+		if t, _ := m["thinking"].(map[string]any); t["type"] == "disabled" {
+			delete(m, "thinking")
+		}
+	case gatewayResponses:
+		rs, _ := m["reasoning"].(map[string]any)
+		if rs == nil {
+			rs = map[string]any{}
+		}
+		rs["effort"] = effort
+		m["reasoning"] = rs
+	default:
+		m["reasoning_effort"] = effort
+	}
+	return json.Marshal(m)
+}
+
+// replaceModel 把请求体顶层的 `model` 换成真实模型名。
+func replaceModel(body []byte, model string) ([]byte, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(body, &m); err != nil || m == nil {
-		return nil, false, errors.New("not a JSON object")
+		return nil, errors.New("not a JSON object")
 	}
-	stream := bytes.Equal(bytes.TrimSpace(m["stream"]), []byte("true"))
 	mv, err := json.Marshal(model)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	m["model"] = mv
-	b, err := json.Marshal(m)
-	return b, stream, err
-}
-
-// cleanRequest 构造转发请求：原生路径、改写后的请求体，去掉中转令牌（各凭据头与 `key` 查询参数）、Cookie 与
-// Accept-Encoding（让 Transport 自己协商并解压，脱敏与用量解析读到的是明文）。
-func cleanRequest(r *http.Request, native string, body []byte) *http.Request {
-	out := r.Clone(r.Context())
-	out.URL.Path, out.URL.RawPath, out.RequestURI = native, "", ""
-	q := out.URL.Query()
-	q.Del("key")
-	out.URL.RawQuery = q.Encode()
-	for _, k := range relayCredentialHeaders {
-		out.Header.Del(k)
-	}
-	out.Header.Del("Cookie")
-	out.Header.Del("Accept-Encoding")
-	out.Header.Del("Content-Length")
-	out.Body = io.NopCloser(bytes.NewReader(body))
-	out.ContentLength = int64(len(body))
-	out.GetBody = nil
-	return out
+	return json.Marshal(m)
 }
 
 // endpoint 中转嵌入或重排请求到管理页配置的远端接口：别名换成配置的模型，注入配置的 key，响应里的 key 脱敏。
@@ -316,7 +342,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 		}
 		key = string(plain)
 	}
-	if body, _, err = replaceModel(body, ep.Model); err != nil {
+	if body, err = replaceModel(body, ep.Model); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是 JSON 对象")
 		return
 	}
@@ -444,42 +470,6 @@ func hopHeader(k string) bool {
 	}
 	return false
 }
-
-// captureWriter 在把响应写回 Hindsight 的同时留存至多 limit 字节，用于解析 usage；Unwrap 让流式响应照常 flush。
-type captureWriter struct {
-	http.ResponseWriter
-	status    int
-	limit     int
-	buf       bytes.Buffer
-	truncated bool
-}
-
-func (c *captureWriter) WriteHeader(code int) {
-	if c.status == 0 {
-		c.status = code
-	}
-	c.ResponseWriter.WriteHeader(code)
-}
-
-func (c *captureWriter) Write(p []byte) (int, error) {
-	if c.status == 0 {
-		c.status = http.StatusOK
-	}
-	if !c.truncated {
-		if c.buf.Len()+len(p) > c.limit {
-			c.truncated = true
-			c.buf.Reset()
-		} else {
-			c.buf.Write(p)
-		}
-	}
-	return c.ResponseWriter.Write(p)
-}
-
-func (c *captureWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
-
-// ok 报告上游返回了 2xx（只有成功的调用计入用量）。
-func (c *captureWriter) ok() bool { return c.status >= 200 && c.status < 300 }
 
 // usageBody 覆盖各协议响应里的用量字段（附录 A 第 3 项）。
 type usageBody struct {

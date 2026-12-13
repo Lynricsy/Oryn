@@ -1009,7 +1009,8 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// memory（M16）：agent.start 接受 memory 参数。computer（M19）：认识 computer.*（工具执行器）。
 	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
 	// workspace-archive（M39）：本机 API 的 /workspace/export、/workspace/import、/workspace/inspect（wsarchive.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive"}
+	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive", "linked-repos"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}
@@ -1098,6 +1099,12 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 			return r.coordinatorSetup(p)
 		}
 		return r.runSetup(ctx, p, method == "setup.run")
+	case string(apigen.MethodLinkedApply):
+		p, err := decode[apigen.LinkCtlSetupRunParams](params)
+		if err != nil {
+			return nil, err
+		}
+		return r.runLinkedApply(ctx, p)
 	case "agent.start":
 		p, err := decode[apigen.LinkCtlAgentStartParams](params)
 		if err != nil {

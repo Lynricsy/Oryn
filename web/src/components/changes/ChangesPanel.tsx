@@ -7,6 +7,8 @@
  * 已有请求在途时跳过后台刷新（慢 orb 上不堆积）；每个请求 30s 超时，面板卸载即取消，
  * 后台请求的取消 / 超时不报错。
  * 面板卸载即停止请求。不做 hunk 级暂存、提交与丢弃。
+ * 关联仓库（M53）：线程有就绪的关联仓库时第一行多一个仓库选择（主仓库 + 各挂载名），选择按线程记住；
+ * 选中关联仓库时请求带 `mount=`，推送状态、「推送」按钮都换成该仓库的。
  */
 import {
 	type FormEvent,
@@ -44,6 +46,7 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
+	Select,
 	Spinner,
 	TextInput,
 } from "../ui/primitives";
@@ -51,6 +54,7 @@ import { CommitPicker } from "./CommitPicker";
 import { FileDiff } from "./FileDiff";
 import {
 	type ChangeScope,
+	changesMountKey,
 	changesRootKey,
 	type GitCommit,
 	type GitFileChange,
@@ -60,6 +64,7 @@ import {
 	isAbort,
 	isValidBranch,
 	listGitCommits,
+	readChangesMount,
 	readChangesRoot,
 	setStaged,
 } from "./git";
@@ -143,6 +148,8 @@ export function SyncMenu({ threadId }: { threadId: string }): ReactNode {
 /** 后台轮询间隔。 */
 export const POLL_MS = 10_000;
 const SPLIT_MIN_WIDTH = 720;
+/** 仓库选择里主仓库的值（挂载名以字母数字开头，不会与它相同）。 */
+const MAIN_REPO = ":main";
 
 const STATUS_LETTER: Record<GitFileChange["status"], string> = {
 	added: "A",
@@ -285,7 +292,24 @@ export default function ChangesPanel({
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
 	const threadState = useIndex((s) => s.threads[threadId]?.state);
 	const workState = useIndex((s) => s.threads[threadId]?.workState);
-	const workNote = threadState === "working" ? null : workAlertOf(workState);
+	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
+	// 可选的关联仓库：只有克隆就绪的，按挂载名
+	const readyLinked = useMemo(
+		() =>
+			(linkedRepos ?? [])
+				.filter((r) => r.state === "ready")
+				.sort((a, b) => a.mountName.localeCompare(b.mountName)),
+		[linkedRepos],
+	);
+	const [mountSel, setMountSel] = useState<string | undefined>(() =>
+		readChangesMount(threadId),
+	);
+	// 记住的挂载已不在就绪列表里（失败、换了 orb）时回到主仓库
+	const linked = readyLinked.find((r) => r.mountName === mountSel);
+	const mount = linked?.mountName;
+	const repoWork = linked ? linked.workState : workState;
+	const workNote =
+		threadState === "working" ? null : workAlertOf({ workState: repoWork });
 	const [root, setRootState] = useState<string | undefined>(() =>
 		readChangesRoot(threadId),
 	);
@@ -309,8 +333,8 @@ export default function ChangesPanel({
 	const split = useWidthAtLeast(hostRef, SPLIT_MIN_WIDTH, SPLIT_MIN_WIDTH);
 
 	const target = useMemo<GitTarget | null>(
-		() => (orbId ? { orbId, threadId, root, base, scope } : null),
-		[orbId, threadId, root, base, scope],
+		() => (orbId ? { orbId, threadId, root, mount, base, scope } : null),
+		[orbId, threadId, root, mount, base, scope],
 	);
 	const seq = useRef(0);
 	const commitSeq = useRef(0);
@@ -331,7 +355,7 @@ export default function ChangesPanel({
 			if (!orbId) return;
 			try {
 				const r = await listGitCommits(
-					{ orbId, threadId, root, base },
+					{ orbId, threadId, root, mount, base },
 					bg,
 					lifetime.current?.signal,
 				);
@@ -341,7 +365,7 @@ export default function ChangesPanel({
 				// 列表只是选择器的辅助数据；失败时保留旧值，错误由 status 呈现
 			}
 		},
-		[orbId, threadId, root, base],
+		[orbId, threadId, root, mount, base],
 	);
 
 	const load = useCallback(
@@ -404,6 +428,16 @@ export default function ChangesPanel({
 		terminal: true,
 	});
 
+	/** 换仓库目录或关联仓库后的共同复位：分支名、选中文件与状态都属于原来的仓库。 */
+	const resetRepo = () => {
+		setSelected(null);
+		setStatus(null);
+		setScope({ scope: "all" });
+		// 分支名属于原来的仓库，换仓库后回到服务端推定的基线
+		setBase(undefined);
+		setBasePrompt(false);
+	};
+
 	const setRoot = (r: string | undefined) => {
 		try {
 			if (r) localStorage.setItem(changesRootKey(threadId), r);
@@ -411,12 +445,19 @@ export default function ChangesPanel({
 		} catch {
 			// 不可写时只保留在内存
 		}
-		setSelected(null);
-		setStatus(null);
-		// 分支名属于原来的仓库，换仓库后回到服务端推定的基线
-		setBase(undefined);
-		setBasePrompt(false);
+		resetRepo();
 		setRootState(r);
+	};
+
+	const setMount = (m: string | undefined) => {
+		try {
+			if (m) localStorage.setItem(changesMountKey(threadId), m);
+			else localStorage.removeItem(changesMountKey(threadId));
+		} catch {
+			// 不可写时只保留在内存
+		}
+		resetRepo();
+		setMountSel(m);
 	};
 
 	/** 换基线（`undefined` = 恢复默认）：回到「全部改动」范围查看相对它的改动。 */
@@ -432,7 +473,7 @@ export default function ChangesPanel({
 		setStaging(true);
 		try {
 			await setStaged(
-				{ orbId, threadId, root: status?.root ?? root },
+				{ orbId, threadId, root: status?.root ?? root, mount },
 				files,
 				on,
 			);
@@ -500,6 +541,23 @@ export default function ChangesPanel({
 	const header = (
 		<div className="flex shrink-0 flex-col gap-1.5 border-border border-b px-2 py-2">
 			<div className="flex items-center gap-1">
+				{readyLinked.length > 0 && (
+					<Select
+						aria-label={t("changes.repo.label")}
+						size="sm"
+						className="w-32 shrink-0"
+						value={mount ?? MAIN_REPO}
+						onChange={(v) => setMount(v === MAIN_REPO ? undefined : v)}
+						options={[
+							{ value: MAIN_REPO, label: t("changes.repo.main") },
+							...readyLinked.map((r) => ({
+								value: r.mountName,
+								label: r.mountName,
+								hint: r.projectName,
+							})),
+						]}
+					/>
+				)}
 				<CommitPicker
 					value={scope}
 					onChange={(s) => {
@@ -570,7 +628,7 @@ export default function ChangesPanel({
 							{t("changes.base.reset")}
 						</button>
 					)}
-					{root && (
+					{root && !mount && (
 						<button
 							type="button"
 							className={linkClass}
@@ -615,12 +673,17 @@ export default function ChangesPanel({
 						</>
 					)}
 					<div className="ml-auto flex items-center gap-1">
-						<ShipButton threadId={threadId} base={status?.base?.name ?? base} />
-						<SyncMenu threadId={threadId} />
+						<ShipButton
+							threadId={threadId}
+							base={status?.base?.name ?? base}
+							linked={linked}
+						/>
+						{/* `oryn sync` 镜像的是主仓库 */}
+						{!mount && <SyncMenu threadId={threadId} />}
 					</div>
 				</div>
 			)}
-			{status?.repo && workState && workNote && (
+			{status?.repo && repoWork && workNote && (
 				// 推送状态的细节：工作中时采样已过时，不显示
 				<p
 					data-work={workNote}
@@ -628,7 +691,7 @@ export default function ChangesPanel({
 				>
 					<Icon name="upload" size={11} aria-hidden className="shrink-0" />
 					<span className="min-w-0">
-						{workStateDetails(t, workState).join(" · ")}
+						{workStateDetails(t, { workState: repoWork })}
 					</span>
 				</p>
 			)}
@@ -670,7 +733,7 @@ export default function ChangesPanel({
 						))}
 					</div>
 				)}
-				{root && (
+				{root && !mount && (
 					<Button
 						size="sm"
 						variant="ghost"

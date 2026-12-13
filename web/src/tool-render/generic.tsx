@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { hasResultMedia, ResultMedia } from "./media";
 import {
 	EmptyNote,
 	ErrorBlock,
@@ -70,7 +71,7 @@ export function SmartText({
 }
 
 /**
- * 结果段：出错时错误块（首行醒目），否则图片 + 文本（{@link SmartText}）；成功却什么都没返回时给空状态。
+ * 结果段：出错时错误块（首行醒目），否则图片、音视频 + 文本（{@link SmartText}）；成功却什么都没返回时给空状态。
  * 没有结果（运行中）时不渲染。
  */
 export function SmartResult({
@@ -90,12 +91,13 @@ export function SmartResult({
 	const text = resultTextOf(result).trim();
 	if (result.isError)
 		return <ErrorBlock text={text || t("toolRender.generic.failed")} />;
-	const images = resultImagesOf(result).length > 0;
+	const images = resultImagesOf(result).length > 0 || hasResultMedia(result);
 	if (!text && !images)
 		return <EmptyNote>{empty ?? t("toolRender.generic.empty")}</EmptyNote>;
 	return (
 		<>
 			<ResultImages result={result} />
+			<ResultMedia result={result} />
 			{text && (
 				<SmartText text={text} maxLines={maxLines} markdown={markdown} />
 			)}

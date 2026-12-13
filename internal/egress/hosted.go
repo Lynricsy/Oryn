@@ -7,9 +7,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/lfs"
 )
 
-// 托管仓库（M24 阶段 ③）：orb 所属项目的托管仓库由控制面在本地服务，不转发上游、不注入令牌。
+// 托管仓库（M24 阶段 ③）：orb 所属项目（M53 起含已挂载的关联项目）的托管仓库由控制面在本地服务，不转发上游、不注入令牌。
 
-// HostedGitRoute 是 orb 所属项目的托管仓库：git 主机等于 Host 的请求只放行 Repo，在本地服务，不转发、不注入令牌。
+// HostedGitRoute 是 orb 可访问的一个托管仓库：git 主机等于 Host 的请求只放行 Repo，在本地服务，不转发、不注入令牌。
 type HostedGitRoute struct {
 	Host      string // public_url 的 host[:port]，小写
 	Repo      string // NormalizeRepo 形式，如 "git/prj_01jx…"（public_url 带路径前缀时含前缀）

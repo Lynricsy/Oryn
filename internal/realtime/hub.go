@@ -127,6 +127,8 @@ type conn struct {
 	pending int
 	// replay 是已排队、尚未写出的快照与补发批次的字节数，供补发流控（waitReplay）。
 	replay int
+	// 仅在有补发等待者时创建；写出或关闭时广播给同一连接上的所有订阅。
+	drain  chan struct{}
 	closed bool
 	// closing 为真时不再接受新消息，队列写完后以 closeCode 关闭（finish）。
 	closing     bool
@@ -144,12 +146,12 @@ type conn struct {
 }
 
 // sub 是连接对一个线程的订阅；补发条目期间实时事件先进 buf。由 Hub.mu 保护。
-// term 为真时接收该线程的 terminal_output（term.watch）；cancel 用于在 unsub / 重订 / 删线程时立即中止在途补发（F02-04）。
+// termPrefix 非空时接收 terminal_output（term.watch）；cancel 用于在 unsub / 重订 / 删线程时立即中止在途补发（F02-04）。
 type sub struct {
-	buffering bool
-	buf       [][]byte
-	term      bool
-	cancel    context.CancelFunc
+	buffering  bool
+	buf        [][]byte
+	termPrefix string
+	cancel     context.CancelFunc
 }
 
 // outMsg 是发送队列里的一条消息；replay 为真表示快照或补发批次（计入 conn.replay 而非 pending）。
@@ -273,23 +275,47 @@ func (c *conn) sendReplay(v any) {
 
 // waitReplay 等已排队未写出的快照与补发批次回落到 limit 字节以下；连接关闭或 ctx 结束时返回错误。
 func (c *conn) waitReplay(ctx context.Context, limit int) error {
+	return c.waitWindow(ctx, limit, nil)
+}
+
+// waitWindow 在检查预算的同一把锁内登记等待，避免写循环已排空却错过唤醒。
+// 匿名补发页计入 pending；补发结束前不会写出的实时消息不占窗口。
+func (c *conn) waitWindow(ctx context.Context, limit int, public *pubSub) error {
 	for {
+		if public != nil {
+			c.h.mu.Lock()
+		}
 		c.mu.Lock()
-		queued, closed := c.replay, c.closed
-		c.mu.Unlock()
-		if closed {
+		queued := c.replay
+		if public != nil {
+			queued += c.pending - public.bufBytes
+			c.h.mu.Unlock()
+		}
+		if c.closed {
+			c.mu.Unlock()
 			return context.Canceled
 		}
 		if queued <= limit {
+			c.mu.Unlock()
 			return nil
 		}
-		t := time.NewTimer(replayDrainPoll)
+		if c.drain == nil {
+			c.drain = make(chan struct{})
+		}
+		drain := c.drain
+		c.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return ctx.Err()
-		case <-t.C:
+		case <-drain:
 		}
+	}
+}
+
+func (c *conn) wakeReplayLocked() {
+	if c.drain != nil {
+		close(c.drain)
+		c.drain = nil
 	}
 }
 
@@ -397,6 +423,9 @@ func (c *conn) writeLoop() {
 			} else {
 				c.pending -= len(m.b)
 			}
+			if m.replay || c.public {
+				c.wakeReplayLocked()
+			}
 			c.mu.Unlock()
 		}
 		if len(q) > 0 {
@@ -435,6 +464,7 @@ func (c *conn) close(code websocket.StatusCode, reason string) {
 	}
 	c.closed = true
 	c.queue = nil
+	c.wakeReplayLocked()
 	c.mu.Unlock()
 	// 先完成关闭握手再取消 ctx：读写 ctx 被取消时 websocket 会不带状态码直接断开
 	go func() {
@@ -608,42 +638,9 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 	var snap threads.Snapshot
 	var mine *sub
 	var subCtx context.Context
-	var tailErr error
-	after := afterSeq
-	err := h.svc.Subscribe(c.ctx, threadID, func(s threads.Snapshot) {
-		if (clientRev != nil && *clientRev != s.TranscriptRev) || (clientRev == nil && afterSeq > 0 && s.TranscriptRev > 0) {
-			s.FullReplay, after = true, 0
-		}
-		if tail > 0 && after > 0 && s.LastSeq-after > int64(tail) {
-			// seq 递增但可能因删除留下空洞：跨度不超过 tail 时条目必不足 tail 条，不必查库；否则看最新第 tail+1 条
-			// 是否落在游标之后（其 seq = TailStart(tail+1)+1；不足 tail+1 条时 TailStart 为 0，必不触发）
-			start, err := h.svc.TailStart(c.ctx, threadID, tail+1)
-			if err != nil {
-				tailErr = err
-				return
-			}
-			if start >= after {
-				s.FullReplay, after = true, 0
-			}
-		}
-		if tail > 0 && after == 0 {
-			start, err := h.svc.TailStart(c.ctx, threadID, tail)
-			if err != nil {
-				tailErr = err
-				return
-			}
-			s.WindowStart, after = start, start
-			if start > 0 {
-				// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
-				trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
-				if err != nil {
-					tailErr = err
-					return
-				}
-				s.WindowTrail = trail
-			}
-		}
-		snap = s
+	var after int64
+	err := h.svc.SubscribeWindow(c.ctx, threadID, afterSeq, clientRev, tail, func(s threads.Snapshot, cursor int64) {
+		snap, after = s, cursor
 		var subCancel context.CancelFunc
 		if after < s.LastSeq {
 			subCtx, subCancel = context.WithCancel(c.ctx)
@@ -661,15 +658,12 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 			}
 			c.discard(old.buf)
 			// 同一连接重新订阅（如 transcript.reset 后）不关掉已开启的终端观看
-			mine.term = old.term
+			mine.termPrefix = old.termPrefix
 		}
 		m[c] = mine
 		h.mu.Unlock()
 		c.sendReplay(s)
 	})
-	if err == nil {
-		err = tailErr
-	}
 	if err != nil {
 		if mine != nil && mine.cancel != nil {
 			mine.cancel()
@@ -760,7 +754,13 @@ func (h *Hub) setTermWatch(c *conn, threadID string, on bool) bool {
 	if s == nil {
 		return false
 	}
-	s.term = on
+	if !on {
+		s.termPrefix = ""
+	} else if s.termPrefix == "" {
+		// 同一订阅的外层帧头固定，开启观看时只编码一次。
+		tid, _ := json.Marshal(threadID)
+		s.termPrefix = `{"type":"frame","threadId":` + string(tid) + `,"frame":`
+	}
 	return true
 }
 
@@ -774,25 +774,39 @@ type entriesMsg struct {
 
 // ---- threads.Sink ----
 
+// 只在有接收者时编码，编码期间不持有全局锁；投递时仍以锁内的当前订阅表为准。
+func (h *Hub) hasSubscribers(threadID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs[threadID]) != 0
+}
+
 // toThread 把消息投递给线程的全部订阅者（补发中的订阅先缓冲）。
 func (h *Hub) toThread(threadID string, v any) {
-	b, err := json.Marshal(v)
-	if err != nil {
+	if !h.hasSubscribers(threadID) {
 		return
 	}
+	if b, err := json.Marshal(v); err == nil {
+		h.sendThread(threadID, b)
+	}
+}
+
+func (h *Hub) sendThread(threadID string, b []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c, s := range h.subs[threadID] {
-		if s.buffering {
-			c.stash(&s.buf, b)
-			continue
-		}
-		c.enqueue(b)
+		h.deliverLocked(c, s, b)
 	}
 }
 
 // toAll 广播给全部连接（index 尚未发出的连接先缓冲）。
 func (h *Hub) toAll(v any) {
+	h.mu.Lock()
+	empty := len(h.conns) == 0
+	h.mu.Unlock()
+	if empty {
+		return
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return
@@ -822,6 +836,9 @@ func (h *Hub) patch(upsert []apigen.Thread, remove []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.rev++
+	if len(h.conns) == 0 {
+		return
+	}
 	b, err := json.Marshal(map[string]any{"type": "index.patch", "rev": h.rev, "upsert": upsert, "remove": remove})
 	if err != nil {
 		return
@@ -855,28 +872,56 @@ func (h *Hub) IndexRemove(id string) {
 
 // Entries 实现 threads.Sink。
 func (h *Hub) Entries(threadID string, es []threads.Entry, leaf *string, lastSeq int64) {
-	h.toThread(threadID, entriesMsg{Type: "entries", ThreadID: threadID, Entries: es, LeafEntryID: leaf, LastSeq: lastSeq})
-	h.mu.Lock()
-	if len(h.pubs[threadID]) > 0 {
-		h.publicEntriesLocked(threadID, es, leaf, lastSeq)
+	private, public := h.audience(threadID)
+	if private {
+		if b, err := json.Marshal(entriesMsg{Type: "entries", ThreadID: threadID, Entries: es, LeafEntryID: leaf, LastSeq: lastSeq}); err == nil {
+			h.sendThread(threadID, b)
+		}
 	}
+	if !public {
+		return
+	}
+	h.mu.Lock()
+	h.publicEntriesLocked(threadID, es, leaf, lastSeq)
 	h.mu.Unlock()
+}
+
+func (h *Hub) audience(threadID string) (private, public bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs[threadID]) != 0, len(h.pubs[threadID]) != 0
 }
 
 // Frame 实现 threads.Sink；白名单内、通过内容过滤（publicFrame）的帧另发给匿名连接（不带 threadId）。
 func (h *Hub) Frame(threadID string, frame json.RawMessage) {
-	h.toThread(threadID, map[string]any{"type": "frame", "threadId": threadID, "frame": frame})
-	h.mu.Lock()
-	if len(h.pubs[threadID]) > 0 {
-		if pf, ok := publicFrame(frame); ok {
-			b := make([]byte, 0, len(pf)+28)
-			b = append(b, `{"type":"frame","frame":`...)
-			b = append(b, pf...)
-			b = append(b, '}')
-			h.toPublicLocked(threadID, b)
-		}
+	// 线程服务在锁内同步广播。只对有接收方的一侧组帧，尤其不要在全局锁内解析大段工具输出。
+	private, public := h.audience(threadID)
+	if private {
+		h.sendThread(threadID, threadFrame(threadID, frame))
 	}
-	h.mu.Unlock()
+	if !public {
+		return
+	}
+	if pf, ok := publicFrame(frame); ok {
+		b := make([]byte, 0, len(pf)+28)
+		b = append(b, `{"type":"frame","frame":`...)
+		b = append(b, pf...)
+		b = append(b, '}')
+		h.mu.Lock()
+		h.toPublicLocked(threadID, b)
+		h.mu.Unlock()
+	}
+}
+
+// threadFrame 的输入已经由线程服务解析或编码，和终端输出一样直接嵌入；入队后不引用调用方的帧。
+func threadFrame(threadID string, frame json.RawMessage) []byte {
+	tid, _ := json.Marshal(threadID)
+	b := make([]byte, 0, len(frame)+len(tid)+40)
+	b = append(b, `{"type":"frame","threadId":`...)
+	b = append(b, tid...)
+	b = append(b, `,"frame":`...)
+	b = append(b, frame...)
+	return append(b, '}')
 }
 
 // UIResolved 实现 threads.Sink。
@@ -942,25 +987,34 @@ func (h *Hub) BrowserRelayClients(clients []apigen.BrowserRelayClient) {
 	})
 }
 
+func (h *Hub) terminalPrefix(threadID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.subs[threadID] {
+		if s.termPrefix != "" {
+			return s.termPrefix
+		}
+	}
+	return ""
+}
+
 // TermOutput 实现 threads.Sink：线上仍是普通的 `frame` 消息，但只发给开启了 term.watch 的订阅。
 // 连接待发超过 TermLag 时丢弃本帧、关闭其观看并发一条 term.lagged（客户端经 terminal_snapshot 重同步后重新开启）。
 func (h *Hub) TermOutput(threadID string, frame json.RawMessage) {
-	// 热路径：frame 已由线程服务解析过，是一行合法 JSON，直接拼接，不再整帧重编码
-	tid, err := json.Marshal(threadID)
-	if err != nil {
+	prefix := h.terminalPrefix(threadID)
+	if prefix == "" {
 		return
 	}
-	b := make([]byte, 0, len(frame)+len(tid)+40)
-	b = append(b, `{"type":"frame","threadId":`...)
-	b = append(b, tid...)
-	b = append(b, `,"frame":`...)
+	// frame 已由线程服务解析过。大帧仍在锁外拼接，投递时重新核对观看开关。
+	b := make([]byte, 0, len(prefix)+len(frame)+1)
+	b = append(b, prefix...)
 	b = append(b, frame...)
 	b = append(b, '}')
 	var lagged []byte
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c, s := range h.subs[threadID] {
-		if !s.term {
+		if s.termPrefix == "" {
 			continue
 		}
 		if c.admitSoft(len(b), h.TermLag) {
@@ -971,7 +1025,7 @@ func (h *Hub) TermOutput(threadID string, frame json.RawMessage) {
 			}
 			continue
 		}
-		s.term = false
+		s.termPrefix = ""
 		if lagged == nil {
 			lagged = termLaggedMsg(threadID)
 		}
@@ -981,11 +1035,14 @@ func (h *Hub) TermOutput(threadID string, frame json.RawMessage) {
 
 // TermLagged 实现 threads.Sink：orbd 丢弃过终端输出，通知该线程全部观看终端的连接（不改其观看开关）。
 func (h *Hub) TermLagged(threadID string) {
-	b := termLaggedMsg(threadID)
+	var b []byte
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c, s := range h.subs[threadID] {
-		if s.term {
+		if s.termPrefix != "" {
+			if b == nil {
+				b = termLaggedMsg(threadID)
+			}
 			h.deliverLocked(c, s, b)
 		}
 	}

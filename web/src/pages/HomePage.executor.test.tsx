@@ -209,6 +209,43 @@ const send = async (text: string) => {
 	fireEvent.keyDown(prompt(), { key: "Enter" });
 };
 
+it.each([
+	["/guided-goal", "guided-goal", ""],
+	["/guided-goal  提升首屏速度", "guided-goal", "提升首屏速度"],
+	["/precise 检查渲染性能", "precise", "检查渲染性能"],
+])("%s 以指定模式创建线程，不把命令作为首条消息", async (input, mode, text) => {
+	renderHome();
+	await screen.findByRole("button", { name: "local · medium" });
+	fireEvent.change(prompt(), { target: { value: input } });
+	expect(screen.getByTestId("home-start-mode-chip")).toBeVisible();
+	const button = screen.getByRole("button", { name: i18n.t("composer.send") });
+	expect(button).toBeEnabled();
+	fireEvent.click(button);
+	await waitFor(() => expect(posts).toHaveLength(1));
+	expect(posts[0]).toMatchObject({
+		path: "/api/v1/threads",
+		body: { prompt: text, startMode: mode },
+	});
+});
+
+it("只有引导访谈可以不写开场任务", async () => {
+	renderHome();
+	await screen.findByRole("button", { name: "local · medium" });
+	for (const value of ["/goal", "/precise", "/plan", "/loop"]) {
+		fireEvent.change(prompt(), { target: { value } });
+		expect(
+			screen.getByRole("button", { name: i18n.t("composer.send") }),
+		).toBeDisabled();
+	}
+	await send("/guided-goal");
+	await waitFor(() =>
+		expect(posts[0]?.body).toMatchObject({
+			startMode: "guided-goal",
+			prompt: "",
+		}),
+	);
+});
+
 it("运行中的 orb 不可选、编号不出现；只有声明 docker 的类型带徽标", async () => {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },

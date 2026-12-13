@@ -161,7 +161,7 @@ func TestProfileCustomSystemPrompt(t *testing.T) {
 	assert.Equal(t, base, pCleared.SystemPrompt)
 }
 
-// M41：主 Bot 的名字与头衔放在全局助手提示词最前，persona 在规则之后、主人自定义指令之前；Space 协调者与研究员不受影响。
+// M41：主 Bot 的名字与头衔放在全局助手提示词最前，工作内容与 persona 在规则之后、主人自定义指令之前；Space 协调者与研究员不受影响。
 func TestProfileBotIdentity(t *testing.T) {
 	e := newEnv(t, true)
 	conv := e.assistant()
@@ -179,14 +179,14 @@ func TestProfileBotIdentity(t *testing.T) {
 	assert.Equal(t, base, p.SystemPrompt)
 
 	require.NoError(t, e.st.Q.UpdateBotIdentity(e.ctx, db.UpdateBotIdentityParams{
-		ID: "bot_primary", Name: new("酒狐"), Title: new("工程搭档"), Persona: "说话简短，偶尔俏皮。",
+		ID: "bot_primary", Name: new("酒狐"), Title: new("工程搭档"), Duties: "负责服务器巡检。", Persona: "说话简短，偶尔俏皮。",
 	}))
 	custom := "始终使用简体中文回答。"
 	_, err = e.c.PutSettings(e.ctx, apigen.AssistantSettings{WebAccess: true, DisabledMcpServers: []string{}, SystemPrompt: &custom})
 	require.NoError(t, err)
 	p, err = e.c.AgentProfile(e.ctx, conv.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "Your name is 酒狐 (工程搭档). "+base+"\n\n"+botPersonaHeader+"说话简短，偶尔俏皮。\n\n"+assistantCustomPromptHeader+custom, p.SystemPrompt)
+	assert.Equal(t, "Your name is 酒狐 (工程搭档). "+base+"\n\n"+botDutiesHeader+"负责服务器巡检。\n\n"+botPersonaHeader+"说话简短，偶尔俏皮。\n\n"+assistantCustomPromptHeader+custom, p.SystemPrompt)
 
 	mp, err := e.c.AgentProfile(e.ctx, mainTh.ID)
 	require.NoError(t, err)

@@ -12,7 +12,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/rooms"
 	"github.com/Lynricsy/Oryn/internal/store/db"
-	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // M46 方案 6：群聊房间的通知。房间不是线程：通知没有 thread_id，kind = done，link = /assistant/rooms/<房间 id>，
@@ -135,14 +134,15 @@ func (s *Service) emitRoom(ctx context.Context, key roomKey, b *roomBatch, gen u
 		return
 	}
 	first := s.roomSpeaker(ctx, batch.firstBot)
-	body := transcript.Snippet(first+"："+batch.firstText, roomBodyRunes)
+	body := first + "：" + plainOneLine(batch.firstText, max(roomBodyRunes-utf8.RuneCountInString(first)-1, 1))
 	if batch.count > 1 {
 		last := first
 		if batch.lastBot != batch.firstBot {
 			last = s.roomSpeaker(ctx, batch.lastBot)
 		}
 		head := fmt.Sprintf("%s 等 %d 条新消息", first, batch.count)
-		body = head + "\n" + transcript.Snippet(last+"："+batch.lastText, max(roomBodyRunes-utf8.RuneCountInString(head)-1, 1))
+		lead := last + "："
+		body = head + "\n" + lead + plainOneLine(batch.lastText, max(roomBodyRunes-utf8.RuneCountInString(head)-1-utf8.RuneCountInString(lead), 1))
 	}
 	err = s.record(ctx, db.InsertNotificationParams{ID: ids.New("ntf"), Kind: KindDone, Title: room.Name, Body: body, Link: &link,
 		BotID: &batch.firstBot, CreatedAt: s.now()})

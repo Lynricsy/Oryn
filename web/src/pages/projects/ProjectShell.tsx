@@ -25,7 +25,7 @@ import {
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	uiStore,
-	useSidebarShown,
+	usePageChromeLeft,
 	useSidebarToggleShown,
 } from "../../state/ui";
 import { useProject } from "./useProject";
@@ -175,7 +175,7 @@ export function ProjectShell({
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
 			<header

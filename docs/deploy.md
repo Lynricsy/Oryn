@@ -161,6 +161,15 @@ artifacts:
 - 删除（移到「最近删除」，含删除并取消发布与 agent 的 `delete_artifact`）：编辑器仍打开着时回 423 `locked`，不删除，界面提示先关闭编辑器；编辑器已关闭、只剩宽限期或空闲过期的占用时不等清扫，先把工作副本落成「编辑器自动保存」版本、结束余下的会话再删除（此后引擎迟到的退出保存不再收），恢复后内容就是这份工作副本。
 - 去掉 `artifacts.office` 重启后，遗留的占用照常按上面的规则释放。
 
+### 公开分享页的预览卡片（M52）
+
+公开分享链接（`/s/<slug>`）贴进 Telegram、Discord、Slack 一类软件时显示的预览图是 `/s/<slug>/card.png`（1200×630），由控制面上渲染 artifact 缩略图的同一个无头 Chromium（`artifacts.render`，经 `orynd render-exec` 降权、强制代理与 Landlock 隔离）渲染一段内嵌在二进制里的模板，不加载任何外部资源。
+
+- **依赖渲染器**：渲染器不可用（找不到 Chromium、root 运行却没配 `artifacts.render.user`、启动自检没通过）、渲染超时（15 秒）或正忙时，卡片退回内嵌的固定品牌图，并以 `Cache-Control: no-store` 回给抓取方，下次抓取再试。渲染器是否可用看 orynd 启动日志里的「渲染自检」一行。
+- **字体**：卡片用渲染机上的系统字体。中文、日文标题需要装 CJK 字体（如 `noto-fonts-cjk`），标题卡的 emoji 图标需要彩色 emoji 字体（如 `noto-fonts-emoji`），否则显示为方框。Nerd Font 图标不画，只保留标题卡代码。
+- **缓存与磁盘**：每个分享按标题、图标、线程色与 agent 身份的摘要只渲染一次，结果落在 `<data_dir>/share-cards/`；标题或身份变了换新文件并删掉旧的，撤销分享时删掉，orynd 启动时清掉不再对应活跃分享的文件。全局同时只跑一个卡片渲染，未登录的人能触发的渲染次数因此不超过「活跃分享数 × 标题变更次数」。
+- 反代不要缓存 `/s/`：页面带 `no-store`，卡片带 `ETag` 与 `public, max-age=1800`，由抓取方自己缓存。
+
 ## 3. 反代（1Panel OpenResty）
 
 1. 在 1Panel「网站」中创建两个反向代理站点，或直接把 `deploy/openresty/oryn.conf` 放进 OpenResty 的 `conf.d`，把示例域名替换为实际域名：
@@ -306,14 +315,14 @@ orb 里的 agent 有 root（镜像给 `user` 配了免密 sudo），应把 orb �
 
 - orb 用令牌 `oot_…` 建立 link。令牌 = `HMAC(orb-token.key, orbID ":" 代数)`，**每次入队 spawn（创建、唤醒、从冻结停机前的解冻）都会轮换**，旧令牌立即失效，现有 link 同时被关闭。给 orb 拍快照（发布项目快照、连环境 fork）之后也会轮换一次，快照里残留的令牌随即作废：运行中的 orb 经一次只送令牌的 spawn 拿到新令牌并重连（项目快照的发布阶段会在新 link 上再跑一遍，setup 因完成标记直接跳过）；冻结或停机的 orb 只在库里轮换，下次唤醒时送达。
 - 控制面只在 orb 处于 `spawning / connecting / setting_up / resuming / ready / waking / stopping` 时接受 link；`frozen / stopped / failed / deleting / deleted` 一律拒绝。唤醒只能由 provider 执行 spawn 驱动，泄露的令牌无法把一台冻结或停机的 orb 拉起来，也活不过它的下一次唤醒。
-- 新令牌的下发：新建容器经环境变量 `ORYN_ORB_TOKEN`；已存在的机器写入 `$HOME/.oryn/orb-token`（orbd 每次拨号前优先读它）并向 orbd 发 `SIGHUP` 让它立即重连。docker 驱动对 unpause / start / 已在运行的容器执行 `docker exec -i <orb> sh -c 'umask 077; … cat > $HOME/.oryn/orb-token'`（令牌经 stdin，不进 argv 与任务输出），再 `docker exec <orb> pkill -HUP -x orbd`；从快照新建容器时，镜像里带着源 orb 的令牌文件，驱动在 `docker start` 之前用 `docker cp` 把它换成新 orb 的令牌。
+- 新令牌的下发：新建容器经环境变量 `ORYN_ORB_TOKEN`；已存在的机器写入 `$HOME/.oryn/orb-token`（orbd 每次拨号前优先读它），已在运行的 orbd 再收 `SIGHUP` 立即重连。docker 驱动对 unpause / start / 已在运行的容器执行 `docker exec -i <orb> sh -c 'umask 077; … cat > $HOME/.oryn/orb-token'`（令牌经 stdin，不进 argv 与任务输出），unpause 与已在运行的再 `docker exec <orb> pkill -HUP -x orbd`；刚 `docker start` 的容器不发：其中的 orbd 可能还没注册信号处理，`SIGHUP` 会把它杀掉（退出码 129），它的首次拨号本来就读令牌文件。从快照新建容器时，镜像里带着源 orb 的令牌文件，驱动在 `docker start` 之前用 `docker cp` 把它换成新 orb 的令牌。
 
 ### dispatch 驱动的脚本契约（令牌轮换部分）
 
 `ORB_OPERATION=spawn` 时脚本必须保证机器内的 orbd 用本次的 `ORYN_ORB_TOKEN` 连接：
 
 1. 机器不存在：创建并以分离方式启动 `orbd run`，环境里带 `ORYN_URL`、`ORYN_ORB_ID`、`ORYN_ORB_TOKEN`。若机器来自快照，启动 orbd **之前**把 `$HOME/.oryn/orb-token` 覆盖为本次令牌（或删除它），否则 orbd 会读到源 orb 的令牌。
-2. 机器已存在（解冻、开机或已在运行）：恢复运行后，以 orbd 的用户原子写入 `$HOME/.oryn/orb-token`（内容 = `ORYN_ORB_TOKEN`，权限 0600，先写临时文件再 `mv`），然后向 orbd 发 `SIGHUP`。
+2. 机器已存在（解冻、开机或已在运行）：恢复运行后，以 orbd 的用户原子写入 `$HOME/.oryn/orb-token`（内容 = `ORYN_ORB_TOKEN`，权限 0600，先写临时文件再 `mv`）；解冻或一直在运行的再向 orbd 发 `SIGHUP`，刚开机启动的不发。
 3. 环境变量 `ORYN_ORB_CA_PEM`：orynd 开启 `orb_tls` 时，这里是 link 用的 CA（PEM），没开时为空。新建机器时把它原样传给 orbd 的环境；orbd 只信这一张 CA，不用系统根证书。
 4. 任务带非空的 `ORB_SNAPSHOT_ID` 时，脚本**必须**在输出里单独打一行 `ORYN_SNAPSHOT_USED=1`（机器确实从快照创建）或 `ORYN_SNAPSHOT_USED=0`（退回了基础镜像），以最后一行为准。控制面按这一行判断快照血统，不信 orb 自报。没有这一行就视为来源未知：这台 orb 不继承快照血统，也不发布任何新快照（快照本身不退役）。所以不打标记的脚本，项目快照最多被复用到 `max_age`，期间不会增量刷新。
 5. 脚本退出码 0 = 成功。脚本在独立进程组中运行，任务超时（5 分钟）时整组被 `SIGKILL`；脚本退出后仍有后代进程占着 stdout / stderr 时，provider 至多再等 5 秒就返回（退出码 0 仍算成功），所以后台启动的 orbd 应把输出重定向到日志文件。
@@ -326,7 +335,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 
 - docker 驱动给新容器加 `--security-opt seccomp=<orb-seccomp.json>`（`internal/providerrt/orb-seccomp.json`）：moby 默认配置末尾追加一条规则，放行 `clone` / `unshare` 建 user namespace，供 Chromium 自己的沙箱使用（mount、setns、clone3 仍按默认只给有 CAP_SYS_ADMIN 的进程）。`extra_run_args` 里自带 `seccomp` 选项时不追加。代价是 orb 内进程能建 user namespace，内核暴露面略增，与 Chrome 官方推荐的容器配置相同。
 - orbd 启动时探测能否建 user namespace：能则 Chromium 与代码编辑器带沙箱运行；不能（升级前建的旧容器、dispatch 驱动的机器）都退回 `--no-sandbox`（Chromium 保留警告条）。新建的 orb 才有沙箱。
-- 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（源文件 `images/orb/chromium-policy.json`，root 所有、权限 0644，不随 Profile 传播，运行时不改写）禁止安装扩展，并把代理固定指向 orbd 的本地转发器 `http://127.0.0.1:7824`（M36 之前是固定直连）。被注入的 agent 因此无法往共享 Profile 里植入扩展或代理设置；出口由转发器按控制面下发的配置决定，见下文「桌面浏览器出口代理」。这条策略防的是经 Profile 归档长期驻留：orb 里的 agent 有 sudo，挡不住正在运行的 agent 改动本机。
+- 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（源文件 `images/orb/chromium-policy.json`，root 所有、权限 0644，不随 Profile 传播，运行时不改写）禁止安装扩展，并把代理固定指向 orbd 的本地转发器 `http://127.0.0.1:7824`（M36 之前是固定直连）。被注入的 agent 因此无法往共享 Profile 里植入扩展或代理设置；出口由转发器按控制面下发的配置决定，见下文「桌面浏览器出口代理」。这条策略防的是经 Profile 归档长期驻留：orb 里的 agent 有 sudo，挡不住正在运行的 agent 改动本机。同一份策略还关掉翻译、保存密码与地址、通知与定位授权、下载另存为对话框等会挡住页面的气泡，完整清单见 [protocol.md 的「镜像策略」](protocol.md#镜像策略)。
 - Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时 provider 按 `docker.pull_interval` 自动重新拉取同一标签（每天重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
 
 ### 桌面浏览器出口代理（M36）
@@ -1278,11 +1287,12 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 # 3. 管理页「连接」填 Hindsight 地址（同机为 http://127.0.0.1:8888），状态变为「正常」后打开开关
 ```
 
-- `.env` 每种用途（default / retain / reflect / consolidation / mental model）只写一个固定的别名模型和协议类型（openai / anthropic / gemini）。在同一协议内换模型立即生效。换了协议类型时，管理页会给出要替换的几行，并提示重启 Hindsight（`docker compose -f deploy/hindsight/compose.yaml up -d api`）；在点「我已重启」之前，该用途的中转一律返回 409。
+- `.env` 每种用途（default / retain / reflect / consolidation / mental model）只写一个固定的别名模型，协议统一为 `openai`。orynd 把请求交给控制面常驻的 Core 网关（钉住的 `omp auth-gateway stdio`），由 Core 换成所选模型的上游协议，并把管理页选的思考档位换成上游自己的思考参数。所以换模型（包括跨协议）、改思考档位都立即生效，不用重启 Hindsight。Core 网关需要协调宿主的 `omp_path`；没配时记忆的模型中转返回 503。
+- **从旧版 `.env` 迁移**：旧版按模型协议写各用途的 `*_LLM_PROVIDER`（anthropic / gemini），还可能有 `GOOGLE_GEMINI_BASE_URL`。升级后管理页会提示「需要重启 Hindsight」并给出要替换的几行（统一改成 openai），旧的 `GOOGLE_GEMINI_BASE_URL` 删掉。改完执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`，再点「我已重启」。在此之前，gemini 协议的用途请求会返回 409；anthropic 协议的用途照常可用。
 - 重排是可选的：管理页没配重排接口时 `.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`（Hindsight 自带，只按 RRF 分融合排序，不调用模型），配了才走 Cohere 兼容中转；cohere 的三行总是写出，rrf 下被忽略。之后添加或删除重排接口时，管理页同样给出要改的那一行（切到 cohere 时连同三行 cohere 配置），重启 Hindsight 后点「我已重启」。
-- 「我已重启」会把所有待部署的变化（各用途的协议类型和重排模式）一起确认。所以协议类型和重排模式同时变了时，模型卡和接口卡给出的是同一份完整片段，按其中任何一份改完 `.env` 再确认都可以。
+- 「我已重启」会把所有待部署的变化（旧版用途改成 openai、重排模式）一起确认。所以两者同时待部署时，模型卡和接口卡给出的是同一份完整片段，按其中任何一份改完 `.env` 再确认都可以。
 - 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言固定为简体中文。
-- `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转不放行 gemini 的 `cachedContents`，开着显式缓存只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
+- `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转按请求换真实模型，显式缓存对象无法跨请求复用，开着只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 

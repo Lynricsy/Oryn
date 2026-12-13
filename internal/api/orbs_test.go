@@ -162,3 +162,45 @@ func TestOrbsAndStatsAPI(t *testing.T) {
 
 	require.Equal(t, 204, e.do("POST", "/provider/v1/bye", e.provT, map[string]string{"instanceId": "i1"}, nil))
 }
+
+// 同一时刻结束的运行按 ID 决胜；冻结裁剪、分享过期与已删除机器的投影须与详情一致。
+func TestOrbListBatchMatchesDetail(t *testing.T) {
+	e := newOrbsEnv(t)
+	_, err := e.st.DB.Exec(`
+		INSERT INTO orbs(id,provider_id,type,cpus,memory_mb,image,state,state_changed_at,token_hash,created_at,deleted_at) VALUES
+		('a','prov_1','small',2,100,'i','ready',1,'a',3,NULL), ('b','prov_1','small',2,100,'i','frozen',1,'b',2,NULL),
+		('c','prov_1','small',2,100,'i','deleted',1,'c',1,1);
+		INSERT INTO threads(id,orb_id,session_dir,state_changed_at,created_at,updated_at) VALUES ('t2','a','d',1,1,1), ('t1','a','d',1,1,1);
+		INSERT INTO orb_setup_runs(id,orb_id,phase,trigger,started_at,finished_at,ok,setup_ran,duration_ms,has_repo_script,has_project_script)
+		VALUES ('r1','a','setup','auto',1,2,1,1,1,1,1), ('r2','a','setup','auto',1,2,0,1,1,1,1), ('r3','c','resume','auto',1,2,1,1,1,1,1);
+		INSERT INTO orb_services(orb_id,name,port,has_portal,doc,updated_at) SELECT id,'app',8000,1,'{"name":"app"}',1 FROM orbs;
+		INSERT INTO portal_shares(orb_id,port,created_at,expires_at) VALUES ('a',8000,1,9000000000000), ('b',8000,1,2);
+		INSERT INTO orb_desktops(orb_id,screen,reported,display_ready,browser,windows,updated_at)
+		SELECT id,screen,1,1,'stopped','[{"id":"w"}]',1 FROM orbs CROSS JOIN (SELECT 'main' screen UNION ALL SELECT 'bot1')`)
+	require.NoError(t, err)
+	var list apigen.OrbList
+	require.Equal(t, 200, e.do("GET", "/api/v1/orbs?includeDeleted=true", e.dev, nil, &list))
+	require.Len(t, list.Orbs, 3)
+	a, b, c := list.Orbs[0], list.Orbs[1], list.Orbs[2]
+	require.Equal(t, []string{"t1", "t2"}, a.ThreadIds)
+	require.Equal(t, "r2", a.LastSetup.ID)
+	require.Equal(t, "r3", c.LastResume.ID)
+	require.NotNil(t, a.Portals[0].Public)
+	require.Nil(t, b.Portals[0].Public)
+	require.Len(t, a.Screens, 2)
+	require.NotEmpty(t, a.Screens[1].Desktop.Windows)
+	require.Empty(t, b.Screens[1].Desktop.Windows)
+	require.Nil(t, c.Desktop)
+	require.Empty(t, c.Services)
+	for _, item := range list.Orbs {
+		row, err := e.st.Reader().GetOrb(t.Context(), item.ID)
+		require.NoError(t, err)
+		v, err := orbs.View(t.Context(), e.st.Reader(), row)
+		require.NoError(t, err)
+		data, err := json.Marshal(v)
+		require.NoError(t, err)
+		var detail apigen.Orb
+		require.NoError(t, json.Unmarshal(data, &detail))
+		require.Equal(t, detail, item)
+	}
+}

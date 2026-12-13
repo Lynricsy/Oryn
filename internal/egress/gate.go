@@ -69,8 +69,10 @@ type GateLookup interface {
 	// 返回错误时门禁按 strictThreadGates 处理。
 	ThreadGates() (ThreadGates, error)
 	// Prepared 报告该 orb 在 sha、level（push / pr）上的 github_prepare 通过记录；pr 级同时满足 push。通过记录绑定登记时
-	// 项目门禁配置的哈希，与项目当前配置不符的记录为 PrepareStale（不放行）。
-	Prepared(sha, level string) PrepareState
+	// 门禁配置的哈希，与 repo（owner/repo，取不到时为原样的 id 或空）所属项目当前配置不符的记录为 PrepareStale（不放行）。
+	Prepared(repo, sha, level string) PrepareState
+	// RepoName 把数值仓库 id 或仓库 node id 换成 owner/repo（门禁按仓库所属项目选，M53）。只在 orb 挂载了关联仓库时调用。
+	RepoName(repo string) (string, error)
 	// ImplAuthorized 报告该 orb 线程的任务是否已获得实现授权（R16）。
 	ImplAuthorized() bool
 	// HeadSHA 用该 orb 自己槽位的令牌查询分支当前指向的提交。repo 是 `owner/repo`、数值仓库 id 或仓库 node id；
@@ -90,8 +92,9 @@ type NoGateLookup struct{}
 func (NoGateLookup) ThreadGates() (ThreadGates, error) {
 	return ThreadGates{}, fmt.Errorf("egress: 没有 GitHub 门禁查询")
 }
-func (NoGateLookup) Prepared(string, string) PrepareState { return PrepareNone }
-func (NoGateLookup) ImplAuthorized() bool                 { return false }
+func (NoGateLookup) Prepared(string, string, string) PrepareState { return PrepareNone }
+func (NoGateLookup) RepoName(string) (string, error)              { return "", nil }
+func (NoGateLookup) ImplAuthorized() bool                         { return false }
 func (NoGateLookup) HeadSHA(string, string) (string, error) {
 	return "", fmt.Errorf("egress: 没有 GitHub 门禁查询")
 }
@@ -121,17 +124,34 @@ type gateRun struct {
 	thread  *ThreadGates
 }
 
-// active 报告门禁或线程限制是否开启：开启时无法解析的写请求一律拒绝（R19「失败即拒绝」）。
+// active 报告门禁或线程限制是否开启：开启时无法解析的写请求一律拒绝（R19「失败即拒绝」）。主项目或任一关联项目开了
+// 门禁都算开启（无法解析的请求不知道写往哪个仓库）。
 func (g *gateRun) active() bool {
-	if g.pushGate() || g.prGate() {
+	if gateOn(g.gh.Gates) {
 		return true
+	}
+	for _, c := range g.gh.RepoGates {
+		if gateOn(c) {
+			return true
+		}
 	}
 	tg := g.threadGates()
 	return tg.ReviewOnly || tg.CommentOnlyReviews || tg.ImplAuth
 }
 
-func (g *gateRun) pushGate() bool { return g.gh.Gates != nil && g.gh.Gates.Push }
-func (g *gateRun) prGate() bool   { return g.gh.Gates != nil && g.gh.Gates.PR }
+func gateOn(c *GateConfig) bool { return c != nil && (c.Push || c.PR) }
+
+// pushGate / prGate 报告写往 repo（GateLookup 的 repo 形式）的推送 / PR 门禁是否开启。
+func (g *gateRun) pushGate(repo string) bool {
+	c := g.gatesFor(repo)
+	return c != nil && c.Push
+}
+func (g *gateRun) prGate(repo string) bool {
+	c := g.gatesFor(repo)
+	return c != nil && c.PR
+}
+
+func (g *gateRun) gatesFor(repo string) *GateConfig { return g.gh.gatesFor(g.h.repoName(g.gh, repo)) }
 
 func (g *gateRun) threadGates() ThreadGates {
 	if g.thread == nil {
@@ -186,7 +206,7 @@ func (g *gateRun) check(w GitHubWrite, op *GitHubOp) (verdict string, denied boo
 		if g.threadGates().ReviewOnly {
 			return denyReviewOnly, true
 		}
-		if !g.pushGate() {
+		if !g.pushGate(opRepo(op)) {
 			return "", false
 		}
 		ref := op.RefName
@@ -204,7 +224,7 @@ func (g *gateRun) check(w GitHubWrite, op *GitHubOp) (verdict string, denied boo
 		if g.threadGates().ReviewOnly {
 			return denyReviewOnly, true
 		}
-		if g.pushGate() {
+		if g.pushGate(opRepo(op)) {
 			return denyRefUnknown, true
 		}
 	case CatPRMerge:
@@ -235,7 +255,7 @@ func (g *gateRun) prCreate(op *GitHubOp) (string, bool) {
 		}
 		verdict = GatePass
 	}
-	if !g.prGate() {
+	if !g.prGate(opRepo(op)) {
 		return verdict, false
 	}
 	repo, ref, ok := prHead(op)
@@ -246,14 +266,14 @@ func (g *gateRun) prCreate(op *GitHubOp) (string, bool) {
 	if err != nil || !isOID(sha) {
 		return fmt.Sprintf("PR 门禁：查询 head %s 的提交失败（%v）", ref, err), true
 	}
-	st := g.h.R.Prepared(sha, levelPR)
+	st := g.h.R.Prepared(g.h.repoName(g.gh, opRepo(op)), sha, levelPR)
 	switch st {
 	case PrepareStale:
 		return fmt.Sprintf("PR 门禁：head %s 的 %s 的 pr 级 github_prepare 通过记录早于项目门禁配置的改动；门禁配置已变，请重新运行 github_prepare level=pr", ref, short(sha)), true
 	case PrepareNone:
 		return fmt.Sprintf("PR 门禁：head %s 的 %s 没有 pr 级 github_prepare 通过记录；先运行 github_prepare level=pr", ref, short(sha)), true
 	}
-	if msg := prBodyProblem(op.Body, g.gh.Gates); msg != "" {
+	if msg := prBodyProblem(op.Body, g.gatesFor(opRepo(op))); msg != "" {
 		return "PR 门禁：" + msg, true
 	}
 	if st == PrepareSkipped {
@@ -276,7 +296,7 @@ func (g *gateRun) push(w GitHubWrite) (string, bool) {
 	if g.threadGates().ReviewOnly {
 		return denyReviewOnly, true
 	}
-	if !g.pushGate() {
+	if !g.pushGate(w.Repo) {
 		return "", false
 	}
 	verdict := ""
@@ -309,7 +329,7 @@ func (g *gateRun) branchUpdate(repo, ref, sha string) (string, bool) {
 	if strings.Trim(sha, "0") == "" {
 		return GatePass, false
 	}
-	switch g.h.R.Prepared(strings.ToLower(sha), levelPush) {
+	switch g.h.R.Prepared(g.h.repoName(g.gh, repo), strings.ToLower(sha), levelPush) {
 	case PreparePassed:
 		return GatePass, false
 	case PrepareSkipped:
@@ -448,4 +468,31 @@ func (h *Handler) defaultBranch(repo string) (string, error) {
 	h.branches.m[key] = branchEntry{name: name, at: time.Now()}
 	h.branches.mu.Unlock()
 	return name, nil
+}
+
+// repoName 把门禁的 repo 参数规范成 owner/repo 以便按仓库选门禁：orb 没有挂载 GitHub 关联仓库、或 repo 已是 owner/repo 时
+// 原样返回（不查询）；否则（数值 id、node id）经 GateLookup.RepoName 换出，带 defaultBranchTTL 的缓存；查询失败返回 ""
+// （门禁于是回落主项目的）且不缓存。
+func (h *Handler) repoName(gh *GitHubAccess, repo string) string {
+	if len(gh.RepoGates) == 0 || repo == "" || strings.Contains(repo, "/") {
+		return repo
+	}
+	h.repoNames.mu.Lock()
+	e, ok := h.repoNames.m[repo]
+	h.repoNames.mu.Unlock()
+	if ok && time.Since(e.at) < defaultBranchTTL {
+		return e.name
+	}
+	name, err := h.R.RepoName(repo)
+	if err != nil || name == "" {
+		slog.Warn("egress: 查询仓库名失败，按主项目门禁处理", "orb", h.OrbID, "repo", repo, "err", err)
+		return ""
+	}
+	h.repoNames.mu.Lock()
+	if h.repoNames.m == nil {
+		h.repoNames.m = map[string]branchEntry{}
+	}
+	h.repoNames.m[repo] = branchEntry{name: name, at: time.Now()}
+	h.repoNames.mu.Unlock()
+	return name
 }

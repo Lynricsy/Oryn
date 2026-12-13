@@ -55,7 +55,7 @@ func TestPrepareReport(t *testing.T) {
 	report := func(orbID, s, level string, skipped bool, reason *string) error {
 		return reportH(orbID, s, level, skipped, reason, hash)
 	}
-	pr := func(orbID, s, level string) egress.PrepareState { return e.s.Prepared(e.ctx, orbID, s, level) }
+	pr := func(orbID, s, level string) egress.PrepareState { return e.s.Prepared(e.ctx, orbID, "", s, level) }
 	rec := func(s string) db.GithubPrepare {
 		t.Helper()
 		recs, err := e.st.Q.ListGithubPrepares(e.ctx, db.ListGithubPreparesParams{Sha: s, OrbID: orb1, Levels: []string{"pr"}})

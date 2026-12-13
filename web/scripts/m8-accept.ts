@@ -2646,7 +2646,7 @@ async function xEnterFullscreen(
 		await xshot(`${tag}-click-swallowed`);
 		check(false, `${s.name}：第一次点全屏按钮就进入全屏（${why}）`);
 	}
-	check(id === "desktop-stage", `${s.name}：fullscreenElement = ${id}`);
+	check(id === "desktop-panel", `${s.name}：fullscreenElement = ${id}`);
 	await Bun.sleep(1000);
 	const wm = (await xsh(x, `xprop -id ${s.wid} _NET_WM_STATE`)).stdout;
 	check(
@@ -2778,18 +2778,21 @@ async function B17() {
 	if (fails.length) throw new Error(fails.join("；"));
 }
 
-/** 包一层 navigator.keyboard.lock / unlock，记下调用与 lock 的结果；没有该 API 时返回 false。 */
+/**
+ * 包一层 navigator.keyboard.lock / unlock，记下调用、lock 的结果与锁的键（`codes:` 一项，逗号分隔；不带参数即锁全部键，记 `codes:*`）；
+ * 没有该 API 时返回 false。
+ */
 function hookKeyboardLock(): boolean {
-	type K = { lock?(): Promise<void>; unlock?(): void };
+	type K = { lock?(codes?: string[]): Promise<void>; unlock?(): void };
 	const kb = (navigator as Navigator & { keyboard?: K }).keyboard;
 	const w = window as unknown as { __m8Kb: string[] };
 	w.__m8Kb = [];
 	if (!kb?.lock || !kb.unlock) return false;
 	const lock = kb.lock.bind(kb);
 	const unlock = kb.unlock.bind(kb);
-	kb.lock = () => {
-		w.__m8Kb.push("lock");
-		return lock().then(
+	kb.lock = (codes?: string[]) => {
+		w.__m8Kb.push("lock", `codes:${codes ? codes.join(",") : "*"}`);
+		return lock(codes).then(
 			() => {
 				w.__m8Kb.push("lock:ok");
 			},
@@ -2806,6 +2809,12 @@ function hookKeyboardLock(): boolean {
 	return true;
 }
 
+/** 键盘锁记录里锁的是否是一份明确的键表、且不含 Escape（Esc 必须留给浏览器退出全屏）。 */
+const lockSparesEsc = (calls: string[]) => {
+	const codes = calls.find((c) => c.startsWith("codes:"))?.slice(6);
+	return !!codes && codes !== "*" && !codes.split(",").includes("Escape");
+};
+
 /**
  * B17 headless 兼容路径：仅验证退出全屏后的清理。
  * Playwright 经 CDP 合成的按键直接送进渲染进程，不经过浏览器层的全屏处理（实测 headless Chromium 短按 / 长按 Esc
@@ -2821,7 +2830,7 @@ async function b17Headless() {
 				? ((document.fullscreenElement as HTMLElement).dataset.testid ?? "?")
 				: null,
 		);
-	// 记下面板对键盘锁的调用：进入全屏应 lock（让 Esc 进桌面），退出全屏应 unlock
+	// 记下面板对键盘锁的调用：进入全屏应 lock（只锁浏览器快捷键，不锁 Esc），退出全屏应 unlock
 	const hooked = await page.evaluate(hookKeyboardLock);
 	const kbCalls = () =>
 		page.evaluate(
@@ -2829,7 +2838,7 @@ async function b17Headless() {
 		);
 	await page.locator("[data-testid=desktop-fullscreen]").click();
 	const id = await waitFor("进入全屏", fsId, 5_000, 100);
-	check(id === "desktop-stage", `fullscreenElement = ${id}`);
+	check(id === "desktop-panel", `fullscreenElement = ${id}`);
 	if (hooked) {
 		await waitFor(
 			"全屏后取得键盘锁",
@@ -2838,6 +2847,7 @@ async function b17Headless() {
 			100,
 		);
 		check(true, "进入全屏后调用了 navigator.keyboard.lock");
+		check(lockSparesEsc(await kbCalls()), "键盘锁只锁明确的键表，不含 Escape");
 	} else note("浏览器没有 navigator.keyboard.lock，跳过键盘锁观察");
 	await page.evaluate(() => document.exitFullscreen());
 	await waitFor(
@@ -2897,6 +2907,41 @@ async function b17App() {
 		!!(await rectOf(s, sel("[data-testid=desktop-fullscreen]"))),
 		"退出后全屏按钮可见，面板回到正常布局",
 	);
+	await trayRoundTrip(x, s, th.orb, siteId);
+}
+
+/**
+ * 全屏中关窗隐藏到托盘（WM_DELETE_WINDOW，「关闭时隐藏到托盘」缺省开着）再唤出（第二实例）：窗口与网页都应已退出全屏。
+ * 回归：壳隐藏前只撤窗口全屏时，运行时不把这一侧同步回网页，唤出后网页仍停在全屏布局（全屏元素仍在、按钮仍是「退出全屏」）。
+ * 不用全局快捷键：X 的按键抓取让窗口先收到失焦，快捷键判成「显示」而不是「隐藏」。
+ */
+async function trayRoundTrip(x: XEnv, s: Surface, orb: string, siteId: string) {
+	const visible = async () =>
+		(
+			await xsh(x, "xdotool search --onlyvisible --name '^Oryn$'")
+		).stdout.trim();
+	await xEnterFullscreen(x, s, orb, siteId, "B17-app-tray");
+	await xsh(x, `xdotool windowquit ${s.wid}`);
+	await waitFor("关窗隐藏到托盘", async () => !(await visible()), 5_000, 200);
+	await appOnce(x, []);
+	const wid = await appWindow(x);
+	await Bun.sleep(800);
+	await xshot("B17-app-tray-reopened");
+	check(
+		(await s.eval<string | null>(FS_ID)) === null,
+		"全屏中隐藏到托盘再唤出：网页已退出元素全屏",
+	);
+	const wm = (await xsh(x, `xprop -id ${wid} _NET_WM_STATE`)).stdout;
+	check(
+		!wm.includes("_NET_WM_STATE_FULLSCREEN"),
+		`全屏中隐藏到托盘再唤出：窗口不是全屏（${wm.trim()}）`,
+	);
+	check(
+		(await s.eval<string | null>(
+			`document.querySelector("[data-testid=desktop-fullscreen]")?.getAttribute("aria-label") ?? null`,
+		)) === "全屏",
+		"唤出后全屏按钮回到「全屏」（面板退出了全屏布局）",
+	);
 }
 
 /** 宿主上一条裸 CDP 连接（只发 Runtime.evaluate / Storage.setCookies，不像 Playwright 那样接管页面）。 */
@@ -2932,7 +2977,7 @@ async function rawCdp(wsUrl: string) {
 }
 
 /**
- * B17 真跑②：同一 Xvfb 上的有界面 Chromium（非 headless），键盘锁下短按 / 长按 Esc。
+ * B17 真跑②：同一 Xvfb 上的有界面 Chromium（非 headless），键盘锁下短按 / 长按 Esc：键盘锁不含 Esc，两种按法都应直接退出全屏。
  * 浏览器以普通进程启动（独立用户目录 + --remote-debugging-port），观察只经一条裸 CDP 连接做 Runtime.evaluate。
  * 不用 Playwright 接管：实测 Playwright 启动或 connectOverCDP 接管的 Chromium 156 把元素全屏做成「标签页内全屏」
  * （fullscreenElement 有值，但窗口没有 _NET_WM_STATE_FULLSCREEN，浏览器工具栏仍在），与用户看到的真实全屏不同。
@@ -3051,16 +3096,18 @@ async function b17Headful() {
 			calls.includes("lock:ok"),
 			"进入全屏后 navigator.keyboard.lock() 成功",
 		);
-		check(!r.shortExit, "键盘锁生效：短按 Esc 不退出全屏");
+		check(lockSparesEsc(calls), "键盘锁只锁明确的键表，不含 Escape");
 		check(
-			r.shortRemote > 0,
-			`短按的 Esc 传进了远端页面（${r.shortRemote} 次）`,
+			r.shortExit,
+			r.shortExit
+				? "短按 Esc 即退出全屏（Esc 不在键盘锁里，用户不会被困）"
+				: "产品问题：短按 Esc 没有退出全屏",
 		);
 		check(
 			r.longExit,
 			r.longExit
-				? "长按 Esc 2.5 秒退出全屏（fullscreenElement = null）"
-				: "产品问题：键盘锁下长按 Esc 2.5 秒仍无法退出全屏，用户会被困在全屏里",
+				? "长按 Esc 2.5 秒同样退出全屏（fullscreenElement = null）"
+				: "产品问题：长按 Esc 2.5 秒仍无法退出全屏，用户会被困在全屏里",
 		);
 		check(
 			calls.includes("unlock"),

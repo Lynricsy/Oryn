@@ -17,13 +17,13 @@ import (
 	"github.com/Lynricsy/Oryn/internal/egress"
 )
 
-// fakeShips 记录 MarkShipped 的调用（线程 id）。
+// fakeShips 记录 ShipIfComplete 的调用（线程 id）。
 type fakeShips struct {
 	mu    sync.Mutex
 	calls []string
 }
 
-func (f *fakeShips) MarkShipped(_ context.Context, id string, _ int64) error {
+func (f *fakeShips) ShipIfComplete(_ context.Context, id string, _ int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, id)
@@ -37,13 +37,15 @@ func (f *fakeShips) got() []string {
 }
 
 // hostedPushServer 是托管项目的 ServeHostedGit 测试服务：/owner/r.git/<端点> 是主人入口，/orb/r.git/<端点> 是
-// orb-1（线程 thread）的入口，/gone/r.git/<端点> 同 orb 入口，但首次写响应时取消请求的 ctx（模拟客户端先断开）。
+// orb-1（线程 thread）的入口，/gone/r.git/<端点> 同 orb 入口，但首次写响应时取消请求的 ctx（模拟客户端先断开），
+// /linked/r.git/<端点> 是 orb-2 上另一个项目的线程 other（把本项目挂载为关联仓库，M53）的入口。
 type hostedPushServer struct {
 	*httptest.Server
 	env     *testEnv
 	id      string
 	dir     string
 	thread  string
+	other   string
 	ships   *fakeShips
 	mu      sync.Mutex
 	changed []string
@@ -68,12 +70,15 @@ func newHostedPushServer(t *testing.T) *hostedPushServer {
 	require.NoError(t, s.env.svc.RecordHosted(ctx, s.id, "main"))
 	s.dir = s.env.svc.dir(s.id)
 	s.thread = s.env.thread(t, s.id)
+	s.other = s.env.thread(t, s.env.project(t, ""))
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/r.git/")
 		var pusher egress.HostedPusher
 		switch who {
 		case "orb":
 			pusher = egress.HostedPusher{OrbID: "orb-1", ThreadID: s.thread}
+		case "linked":
+			pusher = egress.HostedPusher{OrbID: "orb-2", ThreadID: s.other}
 		case "gone":
 			pusher = egress.HostedPusher{OrbID: "orb-1", ThreadID: s.thread}
 			// 只在 POST git-receive-pack 写响应时取消 ctx，避免在握手 GET info/refs 阶段就把 git-http-backend 杀掉。
@@ -149,7 +154,7 @@ func TestHostedPushOrbAccounting(t *testing.T) {
 	assert.Equal(t, s.thread+"|push", s.env.links(t, s.id)[f1])
 	assert.Len(t, s.ships.got(), 1)
 
-	// 强推 main：再次交付（MarkShipped 自己幂等），旧值留存
+	// 强推 main：再次判定交付（已交付时不改动），旧值留存
 	mustClientGit(t, work, "checkout", "-q", "main")
 	mustClientGit(t, work, "commit", "-q", "--amend", "-m", "c1 (amended)")
 	mustClientGit(t, work, "push", "-q", "--force", "origin", "main")
@@ -183,6 +188,19 @@ func savedFor(t *testing.T, dir, rest string) []string {
 		}
 	}
 	return out
+}
+
+// M53：挂载了本项目的别的项目的线程推本项目的基线：记推送，但不算那个线程的交付。
+func TestHostedPushLinkedThread(t *testing.T) {
+	s := newHostedPushServer(t)
+	tmp := t.TempDir()
+	mustClientGit(t, tmp, "clone", "-q", s.url("linked"), "w")
+	work := filepath.Join(tmp, "w")
+	c1 := commitFile(t, work, "a.txt", "a\n", "c1")
+	mustClientGit(t, work, "push", "-q", "origin", "main")
+	assert.Equal(t, 1, s.pushRows(t))
+	assert.Equal(t, s.other+"|push", s.env.links(t, s.id)[c1])
+	assert.Empty(t, s.ships.got())
 }
 
 func TestHostedPushOwner(t *testing.T) {

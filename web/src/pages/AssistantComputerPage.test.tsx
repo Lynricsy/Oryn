@@ -46,6 +46,7 @@ vi.mock("../components/desktop/session", () => ({
 		return {
 			setViewOnly() {},
 			setScale() {},
+			holdRemoteSize() {},
 			paste: () => true,
 			sendKey() {},
 			focus() {},

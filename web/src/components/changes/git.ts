@@ -12,13 +12,19 @@ export type ChangeScope =
 	| { scope: "all" | "uncommitted" }
 	| { scope: "commit"; sha: string };
 
-/** 一个仓库：在哪台 orb、以哪个线程的身份（runner 线程的范围是它的工作目录）、哪个目录、对比哪个基线。 */
+/**
+ * 一个仓库：在哪台 orb、以哪个线程的身份（runner 线程的范围是它的工作目录）、哪个目录、对比哪个基线。
+ * 关联仓库（M53）用 `mount`：请求带 `mount=<挂载名>` 而不带 `root`（两者同时出现服务端回 400），
+ * 基线由控制面按挂载注入关联项目的 `baseBranch`。
+ */
 export interface GitRepo {
 	orbId: string;
 	/** 当前线程：请求都带 `thread`（runner 的 orb 必须带，控制面据此转发线程的工作目录） */
 	threadId: string;
-	/** 仓库所在目录；缺省 = 线程工作目录（普通 orb 为 orb 当前工作目录） */
+	/** 仓库所在目录；缺省 = 线程工作目录（普通 orb 为 orb 当前工作目录）。有 `mount` 时不发送 */
 	root?: string;
+	/** 关联仓库的挂载名（`$HOME/workspace/linked/<mount>`）；缺省 = 主仓库 */
+	mount?: string;
 	/** 基线分支名；缺省由服务端按项目 `baseBranch` / `origin/HEAD` / `main` / `master` 推定 */
 	base?: string;
 }
@@ -27,10 +33,15 @@ export interface GitTarget extends GitRepo {
 	scope: ChangeScope;
 }
 
-function scopeQuery({ threadId, root, base, scope }: GitTarget) {
+/** 仓库定位参数：关联仓库只带 `mount`，否则带 `root`。 */
+function repoQuery({ root, mount }: Pick<GitRepo, "root" | "mount">) {
+	return mount ? { mount } : { root };
+}
+
+function scopeQuery({ threadId, root, mount, base, scope }: GitTarget) {
 	return {
 		thread: threadId,
-		root,
+		...repoQuery({ root, mount }),
 		base,
 		scope: scope.scope,
 		commit: scope.scope === "commit" ? scope.sha : undefined,
@@ -53,6 +64,20 @@ export function changesRootKey(threadId: string): string {
 export function readChangesRoot(threadId: string): string | undefined {
 	try {
 		return localStorage.getItem(changesRootKey(threadId)) ?? undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** 线程在改动面板里选定的关联仓库（挂载名，M53）存在 localStorage 的键；未选 = 主仓库。 */
+export function changesMountKey(threadId: string): string {
+	return `oryn.changes.mount.${threadId}`;
+}
+
+/** 读取线程选定的关联仓库挂载名；未选或 localStorage 不可用时为 `undefined`。 */
+export function readChangesMount(threadId: string): string | undefined {
+	try {
+		return localStorage.getItem(changesMountKey(threadId)) ?? undefined;
 	} catch {
 		return undefined;
 	}
@@ -124,7 +149,7 @@ export function getGitDiff(
 
 /** `bg=true` 仅用于后台触发的刷新（HEAD 变化）；打开与手动刷新走前台。 */
 export function listGitCommits(
-	{ orbId, threadId, root, base }: GitRepo,
+	{ orbId, threadId, root, mount, base }: GitRepo,
 	bg = false,
 	signal?: AbortSignal,
 ): Promise<Schemas["GitCommitList"]> {
@@ -132,7 +157,12 @@ export function listGitCommits(
 		api.GET("/api/v1/orbs/{id}/git/commits", {
 			params: {
 				path: { id: orbId },
-				query: { thread: threadId, root, base, bg: bg || undefined },
+				query: {
+					thread: threadId,
+					...repoQuery({ root, mount }),
+					base,
+					bg: bg || undefined,
+				},
 			},
 			signal: requestSignal(signal),
 		}),
@@ -141,7 +171,7 @@ export function listGitCommits(
 
 /** 文件级暂存 / 取消暂存；重命名把新旧路径一起提交，否则只暂存了一半。 */
 export async function setStaged(
-	{ orbId, threadId, root }: Omit<GitRepo, "base">,
+	{ orbId, threadId, root, mount }: Omit<GitRepo, "base">,
 	files: GitFileChange[],
 	staged: boolean,
 ): Promise<void> {
@@ -149,7 +179,7 @@ export async function setStaged(
 		f.oldPath ? [f.oldPath, f.path] : [f.path],
 	);
 	if (paths.length === 0) return;
-	const body = { root, paths };
+	const body = { ...repoQuery({ root, mount }), paths };
 	const params = { path: { id: orbId }, query: { thread: threadId } };
 	await unwrap(
 		staged

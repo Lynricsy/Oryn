@@ -7,6 +7,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "./App";
+import { api, unwrap } from "./api/client";
 import { fetchMe, qk } from "./api/queries";
 import { ensureInitialLocale } from "./i18n";
 import { installVisibilityTracking } from "./lib/clock";
@@ -19,7 +20,13 @@ import { installNoFocusZoom, installViewportTracking } from "./lib/viewport";
 import { preloadRouteForPath } from "./routes/preload";
 import { installTheme } from "./state/theme";
 
-const PUBLIC_PATH = /^\/(?:login|setup|pair|s\/)(?:\/|$)/;
+declare global {
+	interface Window {
+		__ORYN_BOOT_ME__?: Promise<Response>;
+	}
+}
+
+const PUBLIC_PATH = /^\/(?:login|setup|pair|s)(?:\/|$)/i;
 
 async function boot() {
 	const root = document.getElementById("root");
@@ -39,9 +46,15 @@ async function boot() {
 	});
 	// 与 squircle / 词典加载并行提前发起身份查询，让 AppShell 挂载时身份已就绪或已在途
 	if (!PUBLIC_PATH.test(pathname)) {
+		// 只把首个请求交给原 REST 客户端解析（含 401 广播）；后续重取绝不复用启动应答。
+		const initial = window.__ORYN_BOOT_ME__;
+		delete window.__ORYN_BOOT_ME__;
 		void queryClient.prefetchQuery({
 			queryKey: qk.me,
-			queryFn: fetchMe,
+			queryFn: initial
+				? () => unwrap(api.GET("/api/v1/me", { fetch: () => initial }))
+				: fetchMe,
+			retry: false,
 			staleTime: 60_000,
 		});
 	}

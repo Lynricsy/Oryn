@@ -111,9 +111,10 @@ func (s *Service) PrepareReport(ctx context.Context, orbID string, p apigen.Link
 	return nil
 }
 
-// Prepared 报告 orb 在 sha、level 上的通过记录；pr 级的记录同时满足 push。只认 gates_hash 等于 orb 项目当前门禁哈希的
-// 记录（有多条时未跳过检查的优先，skipped 反映选中的那条）；只有旧哈希的记录时为 PrepareStale。查询失败按没有记录处理。
-func (s *Service) Prepared(ctx context.Context, orbID, sha, level string) egress.PrepareState {
+// Prepared 报告 orb 在 sha、level 上的通过记录；pr 级的记录同时满足 push。只认 gates_hash 等于 repo 所属项目（orb 已挂载的
+// 关联项目的 GitHub 仓库 → 该项目，否则 orb 的项目，见 repoGates）当前门禁哈希的记录（有多条时未跳过检查的优先，skipped
+// 反映选中的那条）；只有旧哈希的记录时为 PrepareStale。查询失败按没有记录处理。
+func (s *Service) Prepared(ctx context.Context, orbID, repo, sha, level string) egress.PrepareState {
 	var levels []string
 	switch level {
 	case levelPush:
@@ -131,7 +132,7 @@ func (s *Service) Prepared(ctx context.Context, orbID, sha, level string) egress
 	if len(recs) == 0 {
 		return egress.PrepareNone
 	}
-	raw, err := s.orbGates(ctx, orbID)
+	raw, err := s.repoGates(ctx, orbID, repo)
 	if err != nil {
 		slog.Warn("github: 读取项目门禁失败", "orb", orbID, "err", err)
 		return egress.PrepareNone

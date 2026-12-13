@@ -48,6 +48,43 @@ describe("mergeProjectThreads", () => {
 			mergeProjectThreads({ a: th("a", { projectId: "p" }) }, undefined, "p"),
 		).toHaveLength(1);
 	});
+
+	it("挂载了本项目仓库的别的项目的线程也收；两份归档列表里重复的只留一条", () => {
+		const mount = (projectId: string) => ({
+			projectId,
+			projectName: projectId,
+			mountName: projectId,
+			state: "ready" as const,
+		});
+		const index = {
+			x: th("x", {
+				projectId: "q",
+				linkedRepos: [mount("p")],
+				lastPromptAt: 3,
+			}),
+			y: th("y", {
+				projectId: "q",
+				linkedRepos: [mount("r")],
+				lastPromptAt: 4,
+			}),
+		};
+		const own = [th("a", { projectId: "p", archivedAt: 1, lastPromptAt: 1 })];
+		const viaLink = [
+			th("z", {
+				projectId: "q",
+				linkedRepos: [mount("p")],
+				archivedAt: 2,
+				lastPromptAt: 2,
+			}),
+		];
+		// z 在两份归档列表里各出现一次；y 挂的是别的项目，不收
+		const out = mergeProjectThreads(
+			index,
+			[...own, ...viaLink, ...viaLink],
+			"p",
+		);
+		expect(out.map((t) => t.id)).toEqual(["x", "z", "a"]);
+	});
 });
 
 describe("STATUS_FILTERS", () => {

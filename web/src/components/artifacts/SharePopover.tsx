@@ -1,6 +1,8 @@
 /**
  * artifact 的分享（计划 M14 8.3）：查看器顶栏的「分享 / 已分享」与卡片菜单的「分享…」打开同一份内容。
  * 顶栏是贴着按钮的弹层（`SharePopover`），卡片菜单没有锚点用对话框（`ArtifactShareDialog`）；`compact` 断点下两者都是底部抽屉。
+ * 内容分三栏（M52）：「给自己的设备」（应用内地址的系统分享、复制、二维码）、「给别人看」（下面的发布流程）、
+ * 「带走副本」（各导出格式取回后交给系统分享面板）。
  * - 未发布：三段访问级别（私有 / 访问码 / 公开，各带一句说明）与「发布」；首次发布前提示一次「已发布的页面是静态快照…」
  *   （`localStorage` 键 `oryn.artifacts.firstPublishSeen`）。
  * - 已发布：地址框（默认省略协议与结尾斜杠，聚焦时显示全文并全选）与复制（有访问码时复制「链接 + 换行 + 访问码：xxxx」）；
@@ -32,7 +34,9 @@ import {
 } from "../../api/artifact-queries";
 import type { ShareScan } from "../../api/share-queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { formatRelative } from "../../lib/format";
+import { anchorOf, openShareSheet } from "../../lib/share-sheet";
 import { useBreakpoint } from "../../lib/viewport";
 import { showToast } from "../../state/toasts";
 import { ScanFindings } from "../share/ScanFindings";
@@ -51,8 +55,13 @@ import {
 	Spinner,
 	Toggle,
 } from "../ui/primitives";
+import { QrCode } from "../ui/QrCode";
+import { useExportLeaves } from "./artifact-exports";
 
-export type ShareArtifact = Pick<Artifact, "id" | "title" | "version">;
+export type ShareArtifact = Pick<
+	Artifact,
+	"id" | "title" | "version" | "kind" | "type"
+>;
 
 /** 首次发布前的提示只显示一次。 */
 export const FIRST_PUBLISH_KEY = "oryn.artifacts.firstPublishSeen";
@@ -120,7 +129,13 @@ function AccessChoice({
 }
 
 /** 地址框与「复制链接」：聚焦时显示全文并全选；复制失败时给出手动复制。 */
-function UrlRow({ pub }: { pub: ArtifactPublication }): ReactNode {
+function UrlRow({
+	pub,
+	title,
+}: {
+	pub: ArtifactPublication;
+	title: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	const [focused, setFocused] = useState(false);
 	const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
@@ -156,6 +171,24 @@ function UrlRow({ pub }: { pub: ArtifactPublication }): ReactNode {
 					onBlur={() => setFocused(false)}
 					className="h-8 min-w-0 flex-1 rounded-md border border-border bg-inset px-2 font-mono text-xs outline-none focus-visible:border-border-strong"
 				/>
+				<IconButton
+					icon="systemShare"
+					box="sm"
+					size={14}
+					label={t("shareSheet.shareLink")}
+					data-testid="share-system"
+					onClick={(e) =>
+						void openShareSheet({
+							title,
+							// 有访问码时访问码随文字一起给出
+							text: pub.code
+								? t("artifacts.share.codeLine", { code: pub.code })
+								: undefined,
+							url: pub.url,
+							anchor: anchorOf(e.currentTarget),
+						})
+					}
+				/>
 				<Button
 					size="sm"
 					icon={copy === "copied" ? "check" : "copy"}
@@ -183,11 +216,140 @@ function UrlRow({ pub }: { pub: ArtifactPublication }): ReactNode {
 }
 
 /** 发布弹层与对话框共用的内容。 */
+/**
+ * 分享的三栏（M52 S1）：「给自己的设备」（应用内地址，登录后才能看）、「给别人看」（发布）、「带走副本」（导出文件交给系统分享面板）。
+ */
 export function SharePanel({
 	artifact,
 }: {
 	artifact: ShareArtifact;
 }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div className="flex flex-col gap-4">
+			<DevicesSection
+				title={artifact.title}
+				url={`${location.origin}/artifacts/${artifact.id}`}
+			/>
+			<section
+				aria-label={t("shareSheet.forOthers")}
+				className="flex flex-col gap-2 border-border border-t pt-3"
+			>
+				<h3 className="font-medium text-muted text-xs">
+					{t("shareSheet.forOthers")}
+				</h3>
+				<PublishPanel artifact={artifact} />
+			</section>
+			<CopySection artifact={artifact} />
+		</div>
+	);
+}
+
+/** 「给自己的设备」：应用内地址的系统分享、复制与二维码。 */
+function DevicesSection({
+	title,
+	url,
+}: {
+	title: string;
+	url: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [qr, setQr] = useState(false);
+	return (
+		<section
+			aria-label={t("shareSheet.forDevices")}
+			className="flex flex-col gap-2"
+			data-testid="share-for-devices"
+		>
+			<h3 className="font-medium text-muted text-xs">
+				{t("shareSheet.forDevices")}
+			</h3>
+			<div className="flex flex-wrap gap-1.5">
+				<Button
+					size="sm"
+					icon="systemShare"
+					data-testid="share-private-system"
+					onClick={(e) =>
+						void openShareSheet({
+							title,
+							url,
+							anchor: anchorOf(e.currentTarget),
+						})
+					}
+				>
+					{t("shareSheet.action")}
+				</Button>
+				<Button
+					size="sm"
+					icon="copy"
+					data-testid="share-private-copy"
+					onClick={() => void copyWithToast(url)}
+				>
+					{t("shareSheet.copyLink")}
+				</Button>
+				<Button
+					size="sm"
+					icon="qr"
+					aria-expanded={qr}
+					data-testid="share-private-qr"
+					onClick={() => setQr((v) => !v)}
+				>
+					{qr ? t("shareSheet.hideQr") : t("shareSheet.qr")}
+				</Button>
+			</div>
+			{qr && (
+				<div className="flex items-center gap-3">
+					<QrCode
+						text={url}
+						label={t("shareSheet.qrLabel")}
+						testId="share-private-qr-code"
+						className="h-28 w-28"
+					/>
+					<p className="text-faint text-xs">{t("shareSheet.qrHint")}</p>
+				</div>
+			)}
+			<p className="text-faint text-xs">{t("shareSheet.forDevicesHint")}</p>
+		</section>
+	);
+}
+
+/** 「带走副本」：各导出格式取回后交给系统分享面板。 */
+function CopySection({ artifact }: { artifact: ShareArtifact }): ReactNode {
+	const { t } = useTranslation();
+	const exports = useExportLeaves(artifact);
+	const png = exports.png("share");
+	const items = [...exports.formats("share"), ...(png ? [png] : [])];
+	return (
+		<section
+			aria-label={t("shareSheet.takeCopy")}
+			className="flex flex-col gap-2 border-border border-t pt-3"
+			data-testid="share-take-copy"
+		>
+			<h3 className="font-medium text-muted text-xs">
+				{t("shareSheet.takeCopy")}
+			</h3>
+			<div className="flex flex-wrap gap-1.5">
+				{items.map((i) => (
+					<Button
+						key={i.key}
+						size="sm"
+						icon="systemShare"
+						disabled={i.disabled}
+						title={i.title}
+						data-testid={`share-copy-${i.key}`}
+						onClick={i.onSelect}
+					>
+						{i.label}
+					</Button>
+				))}
+			</div>
+			<p className="text-faint text-xs">{t("shareSheet.takeCopyHint")}</p>
+		</section>
+	);
+}
+
+/** 「给别人看」：发布、访问级别、访问码与取消发布。 */
+function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 	const { t } = useTranslation();
 	const state = useArtifactPublication(artifact.id);
 	const publish = usePublishArtifact(artifact.id);
@@ -322,7 +484,7 @@ export function SharePanel({
 
 	return (
 		<div className="flex flex-col gap-3" data-testid="share-panel">
-			<UrlRow pub={pub} />
+			<UrlRow pub={pub} title={artifact.title} />
 			<AccessChoice
 				value={pub.access}
 				disabled={busy || held !== null}

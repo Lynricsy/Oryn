@@ -12,8 +12,8 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 import { formatRelative } from "../../lib/format";
+import { useIntentNavigation } from "../../lib/intent";
 import { focusablesIn } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import {
@@ -24,7 +24,6 @@ import {
 	useNotifications,
 } from "../../state/notifications";
 import { showToast } from "../../state/toasts";
-import { uiStore } from "../../state/ui";
 import { Floating } from "../ui/Floating";
 import { Icon, type IconName } from "../ui/icons";
 import {
@@ -136,11 +135,10 @@ function MarkAllRead(): ReactNode {
 
 function Body({ onDone, heading }: { onDone: () => void; heading: boolean }) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const navigate = useIntentNavigation();
 	const items = useNotifications((s) => s.items);
 	const open = (n: AppNotification) => {
 		onDone();
-		uiStore.getState().setSidebar(false);
 		navigate(n.url);
 		if (!n.readAt)
 			void notificationsStore

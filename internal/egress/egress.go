@@ -124,9 +124,9 @@ type Policy struct {
 	// MCPOrbOpen 为真时 /mcp/ 不要求 MCPTokenHeader（M43）：只给可信的普通 orb（其 mcp.json 里的 OAuth 服务器改写成经
 	// 代理访问），等同助手凭据，不受研究白名单限制。协调宿主为假。
 	MCPOrbOpen bool
-	// HostedGit 非 nil 时是 orb 所属项目的 Oryn 托管仓库（M24 阶段 ③）：该主机上的 git 请求只放行这个仓库，
-	// 交给 Resolver.HostedGit 在本地服务，不转发、不注入令牌。
-	HostedGit *HostedGitRoute
+	// HostedGit 是 orb 可访问的 Oryn 托管仓库（M24 阶段 ③；M53 起含已挂载的托管关联项目）：主机等于其中某条 Host 的 git
+	// 请求只放行这些路由的 Repo，交给 Resolver.HostedGit 在本地服务，不转发、不注入令牌。
+	HostedGit []HostedGitRoute
 	// Untrusted 为真时这台 orb 不可信（M38 第 3a 节：令牌线程、webhook 运行及其子线程）：主人凭据只放行 Allow 里列出的。
 	// 模型路由上 provider 自己的 apiKey、/gh/（Agent 槽位）、github.com 的 git（GitHub 集成开放时）与托管仓库照常；
 	// 其余 host-bound 占位符、别的 git 主机令牌、/mcp/ 与 /memory/ 不在 Allow 里时回 403 CodeUntrustedDenied。
@@ -172,6 +172,17 @@ type GitHubAccess struct {
 	APIOrigin, GitOrigin, UploadsOrigin string
 	// Gates 是项目的推送 / PR 门禁；nil = 项目没有门禁（含无项目的 orb）。
 	Gates *GateConfig
+	// RepoGates 是 orb 挂载的关联项目（M53）各自的门禁：键是小写 owner/repo，只放已挂载的 GitHub 仓库；值为 nil 表示
+	// 该项目没有门禁。不在其中的仓库沿用 Gates。
+	RepoGates map[string]*GateConfig
+}
+
+// gatesFor 返回写往 repo（owner/repo）的门禁：repo 是已挂载的关联仓库时取该项目的，否则取主项目的 Gates。
+func (a *GitHubAccess) gatesFor(repo string) *GateConfig {
+	if g, ok := a.RepoGates[NormalizeRepo(repo)]; ok {
+		return g
+	}
+	return a.Gates
 }
 
 // defaultUploadsOrigin 是 GitHub 上传 API（release 附件）的上游。
@@ -211,8 +222,9 @@ type Resolver interface {
 	Policy() Policy
 	// SecretByID 按密钥 id 返回明文与允许的上游主机列表（空 = 未绑定主机）。
 	SecretByID(id string) (value string, hosts []string, ok bool)
-	// GitToken 返回 git 主机的访问令牌（密钥 git/<host>/token）。
-	GitToken(host string) (token string, ok bool)
+	// GitToken 返回 git 主机的访问令牌（密钥 git/<host>/token）。repo 是请求的仓库（NormalizeRepo 形式，取不到为空），
+	// 用来选该仓库所属项目的令牌（M53 关联仓库）。
+	GitToken(host, repo string) (token string, ok bool)
 	// GitHubToken 返回这台 orb 的 GitHub API 令牌（M15：线程身份槽位的 OAuth 令牌，账号能做什么就能做什么，不按仓库限制）；
 	// 这台 orb 不由 GitHub 集成下发凭据或拿不到时 ok 为假。
 	GitHubToken() (token string, ok bool)
@@ -277,8 +289,9 @@ const credentialQuery = "key"
 type Handler struct {
 	OrbID string
 	R     Resolver
-	// branches 缓存门禁查过的仓库默认分支（gate.go）。
-	branches branchCache
+	// branches 缓存门禁查过的仓库默认分支，repoNames 缓存数值 id / node id 换出的 owner/repo（gate.go）。
+	branches  branchCache
+	repoNames branchCache
 	// lfsTickets 是 batch 响应里改写过的同主机传输地址（lfs.go）：键 `<方法> http://<gitHost><路径>[?查询]`。
 	lfsMu      sync.Mutex
 	lfsTickets map[string]lfsTicket
@@ -852,8 +865,7 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 	if !canonicalPath(rest) {
 		return target{}, http.StatusBadRequest
 	}
-	hg := pol.HostedGit
-	hosted := hg != nil && host == hg.Host
+	hosted := slices.ContainsFunc(pol.HostedGit, func(r HostedGitRoute) bool { return r.Host == host })
 	req, ok := classifyGit(r, rest, hosted)
 	if !ok {
 		if r.URL.Host == "" {
@@ -871,13 +883,14 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 	// 托管仓库（M24 阶段 ③）：public_url 主机上只放行本项目的仓库，在本地服务，不查令牌、不经 github.com 规则。
 	// 写操作（推送、LFS 上传与对象 PUT、锁的写操作）在只读评审线程里拒绝。
 	if hosted {
-		if req.repo != hg.Repo {
+		i := slices.IndexFunc(pol.HostedGit, func(r HostedGitRoute) bool { return r.Host == host && r.Repo == req.repo })
+		if i < 0 {
 			return target{deny: denyHostedOther, lfs: req.lfs}, http.StatusForbidden
 		}
 		if req.write && h.threadGates().ReviewOnly {
 			return target{deny: denyReviewOnly, lfs: req.lfs}, http.StatusForbidden
 		}
-		return target{hostedProject: hg.ProjectID, hostedEndpoint: req.endpoint, lfs: req.lfs}, http.StatusOK
+		return target{hostedProject: pol.HostedGit[i].ProjectID, hostedEndpoint: req.endpoint, lfs: req.lfs}, http.StatusOK
 	}
 	receivePack := req.endpoint == "git-receive-pack"
 	if deny, st := h.gitAllowed(pol, host, req.repo, req.write, receivePack); st != 0 {
@@ -888,7 +901,7 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 		const msg = "这台 orb 不可信，项目没有允许它使用这个 git 主机的令牌"
 		return target{deny: CodeUntrustedDenied + ": " + msg, untrustedDeny: msg, lfs: req.lfs}, http.StatusForbidden
 	}
-	tok, ok := h.R.GitToken(host)
+	tok, ok := h.R.GitToken(host, req.repo)
 	if !ok {
 		return target{lfs: req.lfs}, http.StatusNotFound
 	}
@@ -1071,21 +1084,25 @@ func redact(s string, pairs [][2]string) string {
 // 因此普通流式文本（SSE 事件以 \n\n 结尾）不会被延迟。
 type redactReader struct {
 	src   io.ReadCloser
-	pairs [][2]string
-	buf   []byte // 已读未输出
-	out   []byte // 待交付
+	pairs []redactPair
+	buf   []byte // 扣留的后缀，或随读错一起收到、尚未处理的字节
+	out   []byte // 待交付；与 buf 都可能指向 chunk，交付完才能复用
 	chunk []byte
 	eof   bool
 }
 
+type redactPair struct {
+	value, placeholder []byte
+}
+
 func newRedactReader(src io.ReadCloser, pairs [][2]string) *redactReader {
-	ps := make([][2]string, 0, len(pairs))
+	ps := make([]redactPair, 0, len(pairs))
 	for _, p := range pairs {
 		if p[0] != "" {
-			ps = append(ps, p)
+			ps = append(ps, redactPair{[]byte(p[0]), []byte(p[1])})
 		}
 	}
-	return &redactReader{src: src, pairs: ps, chunk: make([]byte, 32<<10)}
+	return &redactReader{src: src, pairs: ps}
 }
 
 func (r *redactReader) Read(p []byte) (int, error) {
@@ -1094,38 +1111,75 @@ func (r *redactReader) Read(p []byte) (int, error) {
 			if len(r.buf) == 0 {
 				return 0, io.EOF
 			}
-			r.out, r.buf = []byte(redact(string(r.buf), r.pairs)), nil
+			r.out, r.buf = r.replace(r.buf), nil
 			break
 		}
-		n, err := r.src.Read(r.chunk)
-		r.buf = append(r.buf, r.chunk[:n]...)
+		// 只前移扣留的后缀，给上游的读取窗口仍为完整的 32 KiB。
+		const size = 32 << 10
+		held := len(r.buf)
+		r.chunk = slices.Grow(r.chunk[:0], held+size)
+		copy(r.chunk[:held], r.buf)
+		n, err := r.src.Read(r.chunk[held : held+size])
+		r.buf = r.chunk[:held+n]
 		if err == io.EOF {
 			r.eof = true
 		} else if err != nil {
 			return 0, err
 		}
-		for _, pr := range r.pairs {
-			r.buf = bytes.ReplaceAll(r.buf, []byte(pr[0]), []byte(pr[1]))
-		}
-		hold := r.holdback()
-		r.out = append(r.out, r.buf[:len(r.buf)-hold]...)
-		r.buf = append(r.buf[:0:0], r.buf[len(r.buf)-hold:]...)
+		r.buf = r.replace(r.buf)
+		cut := len(r.buf) - r.holdback()
+		r.out, r.buf = r.buf[:cut], r.buf[cut:]
 	}
 	n := copy(p, r.out)
 	r.out = r.out[n:]
 	return n, nil
 }
 
+func (r *redactReader) replace(buf []byte) []byte {
+	for _, pr := range r.pairs {
+		// ReplaceAll 未命中时也复制整块；普通 SSE 事件直接交付原缓冲区。
+		old, repl := pr.value, pr.placeholder
+		dst, rest, found := bytes.Cut(buf, old)
+		if !found {
+			continue
+		}
+		if len(repl) > len(old) {
+			buf = bytes.ReplaceAll(buf, old, repl)
+			continue
+		}
+		// 占位符不长于原值时，就地压紧，不会覆盖还没扫描的部分。
+		for {
+			dst = append(dst, repl...)
+			before, after, found := bytes.Cut(rest, old)
+			dst = append(dst, before...)
+			if !found {
+				break
+			}
+			rest = after
+		}
+		buf = dst
+	}
+	return buf
+}
+
 // holdback 返回 buf 末尾中是某个真实值真前缀的最长后缀长度。
 func (r *redactReader) holdback() int {
 	best := 0
 	for _, pr := range r.pairs {
-		s := pr[0]
-		for l := min(len(s)-1, len(r.buf)); l > best; l-- {
-			if bytes.HasSuffix(r.buf, []byte(s[:l])) {
-				best = l
+		s := pr.value
+		// 只检查可能的起点，按后缀从长到短匹配。
+		tail := r.buf[max(0, len(r.buf)-len(s)+1):]
+		for len(tail) > best {
+			i := bytes.IndexByte(tail[:len(tail)-best], s[0])
+			if i < 0 {
 				break
 			}
+			tail = tail[i:]
+			if bytes.HasPrefix(s, tail) {
+				best = len(tail)
+				break
+			}
+			tail = tail[1:]
 		}
 	}
 	return best

@@ -79,10 +79,15 @@ const RETRY_LIMIT_MS = 10_000;
 /** 正在等待的定位（同一时间只等一个：新的请求取代旧的，旧的以 false 结束） */
 let cancelPending: (() => void) | undefined;
 
+/** 新的显式导航已取代之前的搜索定位；旧页稍后到达也不能再把视口拉回去。 */
+export function cancelPendingReveal(): void {
+	cancelPending?.();
+}
+
 /**
  * 跳到线程后再定位（命令面板的对话内容命中、分享前密钥扫描命中的「定位」）：转录挂载、条目经 WS 到齐之前，
- * 定位函数还没登记或找不到目标，每 120ms 重试一次，直到找到或超过时限（条目不在活动分支上时永远找不到，到时限放弃）。
- * 目标早于尾部窗口时，定位函数每次重试驱动向前翻页，直到条目并入；每并入一页（窗口起点前移）时限重新计起，
+ * 翻页后立刻排队重试；未挂载、找不到或翻页失败时每 120ms 重试一次，直到找到或超过时限。
+ * 目标早于尾部窗口时，定位函数每次重试驱动向前翻页，每并入一页（窗口起点前移）时限重新计起，
  * 长线程逐页补齐不会半途超时。结果：是否定位到（被新请求取代为 false）。
  */
 export function revealWhenReady(
@@ -90,26 +95,41 @@ export function revealWhenReady(
 	target: RevealTarget,
 	limitMs = RETRY_LIMIT_MS,
 ): Promise<boolean> {
-	cancelPending?.();
+	cancelPendingReveal();
 	let deadline = Date.now() + limitMs;
-	let windowStart = peekThreadStore(threadId)?.getState().windowStart;
+	let store = peekThreadStore(threadId);
+	let windowStart = store?.getState().windowStart;
 	return new Promise((resolve) => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let unsubscribe: (() => void) | undefined;
 		const finish = (found: boolean) => {
 			clearTimeout(timer);
+			unsubscribe?.();
 			if (cancelPending === cancel) cancelPending = undefined;
 			resolve(found);
 		};
 		const cancel = () => finish(false);
 		const attempt = () => {
-			if (revealEntry(threadId, target)) return finish(true);
-			const now = peekThreadStore(threadId)?.getState().windowStart;
+			const current = peekThreadStore(threadId);
+			if (!unsubscribe || current !== store) {
+				unsubscribe?.();
+				store = current;
+				unsubscribe = store?.subscribe((next, prev) => {
+					if (next.windowStart >= prev.windowStart) return;
+					// 等本次提交和请求的 finally 释放翻页锁，不在 store 通知里递归拉页。
+					clearTimeout(timer);
+					timer = setTimeout(attempt, 0);
+				});
+			}
+			const now = current?.getState().windowStart;
 			if (now !== windowStart) {
 				windowStart = now;
 				deadline = Date.now() + limitMs;
 			}
-			if (Date.now() >= deadline) finish(false);
-			else timer = setTimeout(attempt, RETRY_MS);
+			// 先安排兜底，再触发定位：同步并入的页面也能替换此定时器。
+			timer = setTimeout(attempt, RETRY_MS);
+			if (revealEntry(threadId, target)) finish(true);
+			else if (Date.now() >= deadline) finish(false);
 		};
 		cancelPending = cancel;
 		timer = setTimeout(attempt, 0);

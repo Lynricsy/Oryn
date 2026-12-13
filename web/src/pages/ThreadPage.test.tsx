@@ -15,6 +15,7 @@ import {
 import type { ReactNode } from "react";
 import {
 	MemoryRouter,
+	type NavigateFunction,
 	Route,
 	Routes,
 	useLocation,
@@ -179,10 +180,9 @@ function rect(x: number, y: number, width: number, height: number) {
 }
 
 /** 测试里驱动路由跳转：渲染后 `navigateTo` 指向当前路由的 navigate。 */
-let navigateTo: (to: string) => void = () => undefined;
+let navigateTo: NavigateFunction;
 function Nav() {
-	const navigate = useNavigate();
-	navigateTo = (to) => navigate(to);
+	navigateTo = useNavigate();
 	return null;
 }
 
@@ -200,6 +200,7 @@ function renderPage(width: number) {
 	window.innerWidth = width;
 	return render(
 		<MemoryRouter initialEntries={[`/t/${ID}`]}>
+			<Nav />
 			<Routes>
 				<Route path="/t/:threadId" element={<ThreadPage />} />
 			</Routes>
@@ -386,6 +387,24 @@ describe("ThreadPage 窄屏同级标签", () => {
 });
 
 describe("ThreadPage expanded", () => {
+	it("跨线程通知只退出遮挡聊天的最大化，随后重开面板不被同一意图反复收起", () => {
+		const other = "T-second";
+		getThreadStore(other).getState().patchLocal({ snapshotReceived: true });
+		uiStore.setState({ panelMax: true, panelTab: "files" });
+		renderPage(1280);
+		expect(pane()).toHaveAttribute("inert");
+		act(() => navigateTo(`/t/${other}`, { state: { orynIntent: true } }));
+		expect(pane()).not.toHaveAttribute("inert");
+		expect(uiStore.getState().panelOpen).toBe(true);
+		expect(uiStore.getState().panelTab).toBe("files");
+		act(() => uiStore.getState().togglePanelMax());
+		expect(pane()).toHaveAttribute("inert");
+		act(() =>
+			navigateTo(`/t/${other}`, { replace: true, state: { orynIntent: true } }),
+		);
+		expect(pane()).not.toHaveAttribute("inert");
+	});
+
 	it("三栏不变：没有同级标签条，面板列可关闭，最右侧纸面（面板）右侧两角同心", () => {
 		renderPage(1280);
 		expect(screen.queryByTestId("thread-tabs")).toBeNull();
@@ -442,7 +461,12 @@ describe("ThreadPage 双段视口", () => {
 });
 
 function Where() {
-	return <span data-testid="where">{useLocation().pathname}</span>;
+	const { pathname, search, hash, state } = useLocation();
+	return (
+		<span data-testid="where" data-intent={state?.orynIntent}>
+			{pathname + search + hash}
+		</span>
+	);
 }
 
 describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () => {
@@ -457,6 +481,7 @@ describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () =
 		return render(
 			<QueryClientProvider client={qc}>
 				<MemoryRouter initialEntries={["/t/T-c"]}>
+					<Nav />
 					<Routes>
 						<Route path="/t/:threadId" element={<ThreadPage />} />
 						<Route path="*" element={<Where />} />
@@ -471,6 +496,16 @@ describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () =
 	it("助手对话 → /assistant/<id>", () => {
 		open({ kind: "assistant" });
 		expect(screen.getByTestId("where")).toHaveTextContent("/assistant/T-c");
+	});
+
+	it("专职 Bot 通知规范跳转保留事项、片段和意图", () => {
+		open({ kind: "assistant", main: true, botId: "bot_r" });
+		act(() =>
+			navigateTo("/t/T-c?item=12#detail", { state: { orynIntent: true } }),
+		);
+		const where = screen.getByTestId("where");
+		expect(where).toHaveTextContent("/assistant/b/bot_r?item=12#detail");
+		expect(where).toHaveAttribute("data-intent", "true");
 	});
 
 	it("专职 Bot 的主线（通知点击的 /t/<id>）→ /assistant/b/<botId>；主 Bot 的主线保持 /assistant/<id>（M44）", () => {

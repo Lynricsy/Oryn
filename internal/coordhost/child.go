@@ -26,6 +26,7 @@ import (
 const (
 	linkFD   = 3
 	statusFD = 4
+	egressFD = 5 // 仅 --inherit-egress：预绑定的宿主回环监听
 	// ExitSandbox 是沙箱或命名空间准备失败时的退出码（原因写 stderr）。
 	ExitSandbox = 70
 )
@@ -62,6 +63,7 @@ func RunChild(args []string, stdout, stderr io.Writer) int {
 	home := fs.String("home", "", "沙箱内唯一可写的目录（协调 agent 的 HOME）")
 	omp := fs.String("omp", "", "omp 可执行文件")
 	egressAddr := fs.String("egress-addr", "127.0.0.1:7811", "模型代理监听地址")
+	inheritEgress := fs.Bool("inherit-egress", false, "从 fd 5 继承预绑定的出站代理监听")
 	uid := fs.Int("uid", -1, "降权到的 uid（-1 = 不切换用户）")
 	gid := fs.Int("gid", -1, "降权到的 gid")
 	netns := fs.Bool("netns", false, "运行在独立的网络命名空间里（先拉起回环）")
@@ -119,7 +121,20 @@ func RunChild(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	// 3. 模型代理的监听：在施加沙箱之前建好再交给 orbd，沙箱里因此不需要任何 TCP bind 权限（M9 L3）。
-	egressLn, err := net.Listen("tcp", *egressAddr)
+	var egressLn net.Listener
+	if *inheritEgress {
+		if *netns {
+			return fail("--inherit-egress cannot be used with --netns")
+		}
+		f := os.NewFile(egressFD, "egress")
+		egressLn, err = net.FileListener(f)
+		_ = f.Close()
+		if err == nil && egressLn.Addr().String() != *egressAddr {
+			return fail("inherited egress address %s does not match %s", egressLn.Addr(), *egressAddr)
+		}
+	} else {
+		egressLn, err = net.Listen("tcp", *egressAddr)
+	}
 	if err != nil {
 		return fail("egress listen %s: %v", *egressAddr, err)
 	}

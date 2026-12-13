@@ -6,6 +6,9 @@
 # - keychain-access-groups：依次为 $(AppIdentifierPrefix)com.lynricsy.oryn 与 $(AppIdentifierPrefix)com.lynricsy.oryn.push。
 #   第一项是默认组（新钥匙串项写在这里），保持旧设备令牌所在的组不变；第二项与 Notification Service Extension 共享
 #   推送接收端密钥（见 plugins/oryn-mobile/ios/Sources/Shared/PushKeyStore.swift）。
+# - com.apple.security.application-groups = [group.com.lynricsy.oryn]（M52）：与分享扩展共用组容器（组内偏好与待处理分享，
+#   见 plugins/oryn-mobile/ios/Sources/Shared/IntakeShared.swift）。钥匙串的默认组仍是 keychain-access-groups 的第一项
+#   （App Group 排在 keychain-access-groups 与 application-identifier 之后），设备令牌所在的组不变，扩展按它读令牌。
 # 只处理文件名以 `_iOS.entitlements` 结尾的那一个：NSE 的 entitlements 由 XcodeGen 模板（web/src-tauri/ios/project.yml）直接生成。
 # 仅在 Apple Developer Portal / 描述文件里勾选能力而不写入 target entitlements，codesign 不会把权限签入 IPA。
 # 用法（在 web/ 下）：[ORYN_APS_ENVIRONMENT=production] bash src-tauri/ci/ios-entitlements.sh [gen/apple 目录]
@@ -56,6 +59,7 @@ want = {
         "$(AppIdentifierPrefix)com.lynricsy.oryn",
         "$(AppIdentifierPrefix)com.lynricsy.oryn.push",
     ],
+    "com.apple.security.application-groups": ["group.com.lynricsy.oryn"],
 }
 
 rel = rel_paths[0]
@@ -92,5 +96,5 @@ for key, value in want.items():
         print(f"::error::{target} 回读校验失败：{key} = {verify.get(key)!r}，应为 {value!r}", file=sys.stderr)
         sys.exit(1)
 
-print(f"已写入 communication=true、aps-environment={aps}、keychain-access-groups（2 项）-> {rel}（共 {len(verify)} 项权限）")
+print(f"已写入 communication=true、aps-environment={aps}、keychain-access-groups（2 项）、application-groups -> {rel}（共 {len(verify)} 项权限）")
 PY

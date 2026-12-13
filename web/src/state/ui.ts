@@ -2,6 +2,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Schemas } from "../api/client";
+import type { Attachment } from "../lib/attachments";
 import {
 	loadSectionPaths,
 	SECTION_PATHS_KEY,
@@ -15,6 +16,7 @@ import {
 	useBreakpoint,
 	useViewportSegments,
 } from "../lib/viewport";
+import { useWindowChrome } from "../lib/window-chrome";
 
 export type DialogState =
 	| { kind: "tree" }
@@ -100,13 +102,18 @@ export function hasUnseenChanges(sig: ChangesSig | undefined): boolean {
 	return !!sig && sig.current !== "" && sig.current !== sig.seen;
 }
 
-/** 交给首屏输入框的提示：正文、（可选的）项目与执行位置（box 页「新线程」预选的 box / app，M23）。 */
+/**
+ * 交给首屏输入框的提示：正文、（可选的）项目与执行位置（box 页「新线程」预选的 box / app，M23）。
+ * 系统分享进来选了「新线程」（M52）时另带已上传的附件：首屏随之切到工作线程（附件进不了全局助手对话）。
+ */
 export interface HomeSeed {
 	text: string;
 	projectId?: string;
 	executor?: Schemas["ThreadExecutorBox"];
 	/** 从项目待办派发：建线程时带上，服务端把待办挂到新线程；只在同时给了 `projectId` 时有意义 */
 	todoId?: string;
+	/** 已上传、尚未绑定的附件（系统分享进来的文件） */
+	attachments?: Attachment[];
 }
 
 export const COLLAPSED_CARDS_KEY = "oryn.panel.collapsed";
@@ -208,6 +215,8 @@ export interface UiState {
 	toggleSidebar(): void;
 	/** 打开面板；窄屏同级标签布局下同时切到面板当前标签（终端、信息胶囊等入口在手机上也能直达）。 */
 	setPanel(open: boolean): void;
+	/** 从页头、工具卡等直达指定标签，不能先打开上一个面板再切换。 */
+	openPanel(tab: PanelTab): void;
 	/** 切面板标签；正在看面板标签（threadTab 非 agent）时同级标签跟着切。 */
 	setPanelTab(tab: PanelTab): void;
 	/** 切窄屏同级标签；非 agent 时同时切面板标签。 */
@@ -261,6 +270,19 @@ export interface UiState {
 /** `openFile` 的请求序号（见 `UiState.fileSel`）。 */
 let fileSelSeq = 0;
 
+// 把目标内容、面板和同级标签一起提交，避免订阅者启动错误面板的查询或终端会话。
+function panelTarget(s: UiState, panelTab: PanelTab) {
+	return {
+		panelOpen: true,
+		panelTab,
+		threadTab:
+			s.threadTab !== "agent" || threadLayout() === "tabs"
+				? panelTab
+				: s.threadTab,
+		panelMax: panelTab !== "info" && s.panelMax,
+	};
+}
+
 export const uiStore = createStore<UiState>((set, get) => ({
 	dialog: null,
 	sidebarOpen: false,
@@ -275,8 +297,9 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	planReviewNonce: 0,
 	reviewPlan: () => set((s) => ({ planReviewNonce: s.planReviewNonce + 1 })),
 	open: (dialog) => set({ dialog }),
-	close: () => set({ dialog: null }),
-	setSidebar: (sidebarOpen) => set({ sidebarOpen }),
+	close: () => set((s) => (s.dialog ? { dialog: null } : s)),
+	setSidebar: (sidebarOpen) =>
+		set((s) => (s.sidebarOpen === sidebarOpen ? s : { sidebarOpen })),
 	sectionPaths: loadSectionPaths(),
 	noteSectionPath: (section, path) => {
 		const prev = get().sectionPaths;
@@ -321,6 +344,7 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				? { panelOpen, threadTab: s.panelTab }
 				: { panelOpen },
 		),
+	openPanel: (tab) => set((s) => panelTarget(s, tab)),
 	setPanelTab: (panelTab) =>
 		set((s) => ({
 			panelTab,
@@ -328,13 +352,17 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			// 最大化只对内容标签有意义
 			panelMax: panelTab === "info" ? false : s.panelMax,
 		})),
-	setThreadTab: (threadTab) => {
-		if (threadTab === "agent") set({ threadTab });
-		else {
-			get().setPanelTab(threadTab);
-			set({ threadTab });
-		}
-	},
+	// 一次发布同级标签和面板状态，避免订阅者先看到旧视图和新面板的组合。
+	setThreadTab: (threadTab) =>
+		set((s) => {
+			if (s.threadTab === threadTab) return s;
+			if (threadTab === "agent") return { threadTab };
+			return {
+				threadTab,
+				panelTab: threadTab,
+				panelMax: threadTab === "info" ? false : s.panelMax,
+			};
+		}),
 	setPanelWidth: (width, persist = true) => {
 		const panelWidth = clampPanelWidth(width, viewportWidth());
 		if (persist) {
@@ -391,20 +419,19 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				: { portalPort: { ...s.portalPort, [threadId]: port } },
 		),
 	artifactSel: {},
-	openArtifact: (threadId, artifactId) => {
-		set((s) => ({ artifactSel: { ...s.artifactSel, [threadId]: artifactId } }));
-		get().setPanelTab("artifacts");
-		get().setPanel(true);
-	},
+	openArtifact: (threadId, artifactId) =>
+		set((s) => ({
+			...panelTarget(s, "artifacts"),
+			artifactSel: { ...s.artifactSel, [threadId]: artifactId },
+		})),
 	fileSel: {},
 	openFile: (threadId, path) => {
 		// 序号全局递增：清掉请求后再打开同一文件，n 也不会与 FileBrowser 已处理过的重复
 		fileSelSeq += 1;
 		set((s) => ({
+			...panelTarget(s, "files"),
 			fileSel: { ...s.fileSel, [threadId]: { path, n: fileSelSeq } },
 		}));
-		get().setPanelTab("files");
-		get().setPanel(true);
 	},
 	clearFileSel: (threadId, n) =>
 		set((s) => {
@@ -480,11 +507,22 @@ export function useSidebarToggleShown(): boolean {
  * 侧栏此刻是否占着屏幕左上角：expanded 的列展开、medium 的推入列打开、compact 的下沉侧栏打开（双段视口的悬浮抽屉不算）。
  * 桌面 App 无系统标题栏时，左侧的窗口控件（红绿灯 / 左侧自绘按钮）这时由侧栏顶部承载，否则由页头承载。
  */
-export function useSidebarShown(): boolean {
+export function useSidebarShown(enabled = true): boolean {
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
-	const collapsed = useUi((s) => s.sidebarCollapsed);
-	const open = useUi((s) => s.sidebarOpen);
-	if (segments !== null) return false;
-	return bp === "expanded" ? !collapsed : open;
+	return useUi(
+		(s) =>
+			enabled &&
+			segments === null &&
+			(bp === "expanded" ? !s.sidebarCollapsed : s.sidebarOpen),
+	);
+}
+
+/** 仅桌面壳左侧自绘控件需要页面跟随侧栏；原生红绿灯的让位由 ChromeLead 自己计算。 */
+export function usePageChromeLeft(): boolean {
+	const chrome = useWindowChrome();
+	const custom =
+		chrome?.chrome.controls === "custom-left" && !chrome.flags.fullscreen;
+	const shown = useSidebarShown(custom);
+	return custom && !shown;
 }

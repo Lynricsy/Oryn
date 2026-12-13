@@ -24,10 +24,12 @@ var judgeChain = []string{"smol", "default"}
 // ErrModelUnresolved 表示无法从 config.yml 解析出守门人模型；此时审查一律当失败（出卡）。
 var ErrModelUnresolved = errors.New("gate: guard model cannot be resolved")
 
-// ModelRef 是中央模型目录里的一个模型。
+// ModelRef 是中央模型目录里的一个模型。Level 是调用时用的思考档位（见 ThinkingLevelSupported）；
+// 空 = 不指定，请求里不写思考参数。ResolveModels 解析出的模型一律不带档位（选择器的 `:档位` 后缀被忽略）。
 type ModelRef struct {
 	Provider string
 	ID       string
+	Level    string
 }
 
 // String 返回 `provider/id`。

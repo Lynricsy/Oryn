@@ -30,6 +30,7 @@ import {
 	joinPath,
 	parentPath,
 } from "../../lib/file-source";
+import { openShareSheet } from "../../lib/share-sheet";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
@@ -67,6 +68,8 @@ interface Root {
 	key: string;
 	source: FileSource;
 	label: string;
+	/** 直接显示的名字（关联仓库的挂载名）；省略时显示 `label` 的译文 */
+	name?: string;
 	path: string;
 }
 
@@ -437,6 +440,18 @@ export function FileBrowser({
 			case "download":
 				if (entry) download(entry.path);
 				return;
+			case "share": {
+				const url = entry && source.downloadUrl(entry.path);
+				if (!entry || !url) return;
+				void run(async () => {
+					const res = await fetch(url, { credentials: "same-origin" });
+					if (!res.ok) throw new Error(`HTTP ${res.status}`);
+					await openShareSheet({
+						files: [{ name: entry.name, blob: await res.blob() }],
+					});
+				});
+				return;
+			}
 			case "copyPath":
 				if (entry) void navigator.clipboard?.writeText(entry.path);
 				return;
@@ -558,11 +573,15 @@ export function FileBrowser({
 							type="button"
 							role="tab"
 							aria-selected={on}
-							title={r.path || undefined}
+							title={
+								r.name
+									? `${t(r.label as "files.roots.linked")} · ${r.path}`
+									: r.path || undefined
+							}
 							className={`${tabClass(on)} ${on ? "bg-hover" : ""}`}
 							onClick={() => persist({ root: r.key, selected: null })}
 						>
-							{t(r.label as "files.roots.home")}
+							{r.name ?? t(r.label as "files.roots.home")}
 						</button>
 					);
 				})}

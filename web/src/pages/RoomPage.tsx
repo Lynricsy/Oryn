@@ -38,9 +38,10 @@ import {
 	EmptyState,
 	Spinner,
 } from "../components/ui/primitives";
+import { useIntentKey } from "../lib/intent";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
-import { useSidebarShown } from "../state/ui";
+import { usePageChromeLeft } from "../state/ui";
 import { DC_SHEET_RIGHT, type ScreenHeaderLayout } from "./ThreadPage";
 
 export function RoomPage(): ReactNode {
@@ -48,7 +49,7 @@ export function RoomPage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
-	const sidebarShown = useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
 	// 手机与 medium 的内容铺到状态栏下面（同协调对话页）
@@ -57,7 +58,7 @@ export function RoomPage(): ReactNode {
 		sidebarToggle: !expanded,
 		veil: HEADER_VEIL,
 		safeTop: bleedTop,
-		chromeLeft: !sidebarShown,
+		chromeLeft,
 		chromeRight: true,
 	};
 	const room = useRoom(roomId);
@@ -124,6 +125,7 @@ function RoomBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
+	const intentKey = useIntentKey();
 	const nameOf = useBotNames();
 	const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
 	const archived = room.archivedAt !== undefined;
@@ -175,6 +177,7 @@ function RoomBody({
 					</div>
 				) : (
 					<RoomTimeline
+						intentKey={intentKey}
 						room={room}
 						messages={msgs.messages}
 						hasOlder={msgs.hasOlder}
@@ -191,6 +194,7 @@ function RoomBody({
 			</div>
 			<div className="absolute inset-x-0 top-0 z-30">
 				<RoomHeader
+					intentKey={intentKey}
 					room={room}
 					layout={layout}
 					compact={compact}

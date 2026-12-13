@@ -1053,6 +1053,7 @@ func TestResolveModels(t *testing.T) {
 		{"guard 缺省回落 smol", "modelRoles: { smol: acme/small, default: acme/big }\n", "guard", "acme/small,acme/big", ""},
 		{"smol 通配再回落 default", "modelRoles: { smol: '*:low', default: 'acme/big:high' }\n", "guard", "acme/big", ""},
 		{"档位后缀去掉、模型 id 里的冒号保留", "modelRoles: { guard: 'ollama/llama3:8b:minimal' }\n", "guard", "ollama/llama3:8b", ""},
+		{"persistent 后缀同样去掉", "modelRoles: { guard: 'openai/gpt-6.3-astra:persistent' }\n", "guard", "openai/gpt-6.3-astra", ""},
 		{"@role 引用链与去重", "modelRoles: { guard: '@fast', fast: '@smol:low', smol: acme/small }\n", "guard", "acme/small", ""},
 		{"pi/role 别名", "modelRoles: { guard: pi/slow, slow: acme/slow-1 }\n", "guard", "acme/slow-1", ""},
 		{"judge 走 smol 再 default、不看 guard", "modelRoles: { guard: acme/guard-1, smol: acme/small, default: acme/big }\n", JudgeRole,

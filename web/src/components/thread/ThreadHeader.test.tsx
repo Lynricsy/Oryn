@@ -153,6 +153,39 @@ describe("ThreadHeader 公开徽标", () => {
 	});
 });
 
+describe("ThreadHeader PR 徽标", () => {
+	it("主仓库与关联仓库各有一个 #7：两个徽标都在，关联仓库的带仓库名", () => {
+		const pull = (repo: string) => ({
+			repo,
+			number: 7,
+			title: "x",
+			state: "open" as const,
+			draft: false,
+			url: `https://github.com/${repo}/pull/7`,
+			listening: true,
+		});
+		renderHeader("T-hdr-pr", {
+			title: "重连",
+			projectId: PROJECT.id,
+			pulls: [pull("oryn-demo/webapp"), pull("Lynricsy/oryn-core")],
+			linkedRepos: [
+				{
+					projectId: "P-core",
+					projectName: "oryn-core",
+					mountName: "oryn-core",
+					repo: "Lynricsy/oryn-core",
+					state: "ready",
+				},
+			],
+		});
+		const chips = screen.getAllByTestId("pr-chip");
+		expect(chips).toHaveLength(2);
+		expect(chips[0]).toHaveAccessibleName(/^PR #7 · /);
+		expect(chips[1]).toHaveAccessibleName(/^PR oryn-core#7 · /);
+		expect(chips[1]).toHaveTextContent("oryn-core#7");
+	});
+});
+
 describe("ThreadHeader 信息面板开关", () => {
 	const initialWidth = window.innerWidth;
 	afterEach(() => {
@@ -188,7 +221,7 @@ describe("ThreadHeader 信息面板开关", () => {
 });
 
 describe("ThreadHeader More Actions", () => {
-	it("「成本与用量」在「复制链接」之后，跳到按本线程筛选的统计页", () => {
+	it("「复制链接」「分享链接…」「在 App 中打开」（浏览器里才有）之后是「成本与用量」，跳到按本线程筛选的统计页", () => {
 		const id = "T-hdr-cost";
 		getThreadStore(id)
 			.getState()
@@ -212,7 +245,11 @@ describe("ThreadHeader More Actions", () => {
 		);
 		fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
 		const names = screen.getAllByRole("menuitem").map((m) => m.textContent);
-		expect(names.indexOf("成本与用量")).toBe(names.indexOf("复制链接") + 1);
+		expect(names.indexOf("分享链接…")).toBe(names.indexOf("复制链接") + 1);
+		expect(names.indexOf("在 App 中打开")).toBe(names.indexOf("分享链接…") + 1);
+		expect(names.indexOf("成本与用量")).toBe(
+			names.indexOf("在 App 中打开") + 1,
+		);
 		fireEvent.click(screen.getByRole("menuitem", { name: "成本与用量" }));
 		expect(screen.getByTestId("where")).toHaveTextContent(
 			`/stats/usage?thread=${id}&range=all`,

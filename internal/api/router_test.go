@@ -3,11 +3,13 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/webui"
 )
 
 // 鉴权中间件拒绝一切时，免鉴权路径仍可访问，受保护路径返回 401。
@@ -56,6 +58,22 @@ func TestRouterUnknownServerPathsAre404JSON(t *testing.T) {
 	assert.Equal(t, http.StatusNotImplemented, get("GET", "/api/v1/threads").Code, "已有路由照常分派")
 	for _, p := range []string{"/", "/t/x", "/orbs", "/settings/devices", "/apix"} {
 		rec := get("GET", p)
+		assert.Equal(t, http.StatusOK, rec.Code, p)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "text/html", p)
+	}
+}
+
+// M52：PWA 分享目标的兜底只接 POST（303 到 /intake?lost=1）；GET /intake 与 /intake?pwa= 仍回落到 SPA。
+func TestRouterIntakeFallback(t *testing.T) {
+	pass := func(next http.Handler) http.Handler { return next }
+	h := NewRouter(&Server{Deps: Deps{AuthMiddleware: pass, Mounts: map[string]http.Handler{webui.IntakeRoute: webui.IntakeLost()}}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/intake", strings.NewReader("--x--")))
+	assert.Equal(t, http.StatusSeeOther, rec.Code)
+	assert.Equal(t, "/intake?lost=1", rec.Header().Get("Location"))
+	for _, p := range []string{"/intake", "/intake?pwa=abc", "/intake?lost=1"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
 		assert.Equal(t, http.StatusOK, rec.Code, p)
 		assert.Contains(t, rec.Header().Get("Content-Type"), "text/html", p)
 	}

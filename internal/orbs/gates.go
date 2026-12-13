@@ -116,6 +116,19 @@ func gateConfig(g *apigen.GitHubGates) *egress.GateConfig {
 	}
 }
 
+// GitHubRepoName 是仓库地址在 github.com 上的小写 owner/repo（门禁按仓库所属项目选，M53）；不是 https://github.com 的仓库
+// 地址时 ok 为假。
+func GitHubRepoName(repoURL *string) (string, bool) {
+	if repoURL == nil {
+		return "", false
+	}
+	host, path, ok := HTTPSRepo(*repoURL)
+	if !ok || host != "github.com" {
+		return "", false
+	}
+	return egress.NormalizeRepo(path), true
+}
+
 // GitHubGatesHash 是项目门禁配置（projects.github_gates）的规范化哈希：ParseGitHubGates 读出后重新编码的 JSON（与
 // EncodeGitHubGates 存入的规范形状相同；未配置为 `null`）的 sha256，小写十六进制。github_prepare 的通过记录绑定这个哈希，
 // 出站门禁只认与项目当前哈希相同的记录：门禁改动之后（包括 prepare 与上报之间、上报之后）旧记录不再放行。
@@ -128,13 +141,17 @@ func GitHubGatesHash(raw *string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// InvalidateProjectPolicies 在项目门禁改动后作废该项目各 orb 缓存的出站策略：门禁是出站代理强制的安全边界，
-// 不能等到下次 setup / resume 才生效。作废后下一个出站请求由 policyFor 按当前配置重建（与 orynd 重启后相同）。
+// InvalidateProjectPolicies 在项目门禁改动后作废该项目各 orb（含挂载了它的 orb，M53）缓存的出站策略：门禁是出站代理
+// 强制的安全边界，不能等到下次 setup / resume 才生效。作废后下一个出站请求由 policyFor 按当前配置重建（与 orynd 重启后相同）。
 // 同时把策略代际加一：作废之前已读过配置、尚未写缓存的重建（policyFor、setup、omp-home 下发）不再写入旧策略
 // （见 setPolicy）。读 orb 列表失败时作废全部缓存（宁可多重建，不留旧门禁）。
 // orbd 侧 github_prepare 每次执行前经 ctl github.call（github_gates）现查命令，不受这里影响。
 func (s *Service) InvalidateProjectPolicies(ctx context.Context, projectID string) {
 	rows, err := s.st.Q.ListOrbs(ctx, nil)
+	var mounted []string
+	if err == nil {
+		mounted, err = s.st.Q.ListOrbIDsByRepoProject(ctx, projectID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.policyGen++
@@ -147,5 +164,8 @@ func (s *Service) InvalidateProjectPolicies(ctx context.Context, projectID strin
 		if o.ProjectID != nil && *o.ProjectID == projectID {
 			delete(s.policies, o.ID)
 		}
+	}
+	for _, id := range mounted {
+		delete(s.policies, id)
 	}
 }

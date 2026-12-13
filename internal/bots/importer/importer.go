@@ -158,7 +158,7 @@ func (s *Service) Preview(ctx context.Context, raw []byte) (apigen.BotImportPrev
 			return apigen.BotImportPreview{}, err
 		}
 		pb := apigen.BotImportPreviewBot{
-			Key: b.Key, Status: apigen.BotImportPreviewBotStatus(t.status), Name: b.Name, Title: opt(b.Title), Persona: b.Persona,
+			Key: b.Key, Status: apigen.BotImportPreviewBotStatus(t.status), Name: b.Name, Title: opt(b.Title), Duties: opt(b.Duties), Persona: b.Persona,
 			AvatarIcon: opt(b.AvatarIcon), Notes: opt(b.Notes), MemoryCount: len(b.Memory), Secrets: secretsAPI(b.Secrets),
 			Skills: make([]apigen.BotImportSkill, 0, len(b.Skills)), Routines: make([]apigen.BotImportRoutine, 0, len(b.Routines)),
 			Warnings: b.Warnings, Onboarding: b.Onboarding.API(),
@@ -303,7 +303,7 @@ func (s *Service) importBot(ctx context.Context, b Bot, bs apigen.BotImportBotSe
 		bot = *t.bot
 		rb = newReportBot(b, apigen.BotImportMerged)
 		rb.Name = name(bot)
-		if bot.Persona != b.Persona || deref(bot.Title) != b.Title {
+		if bot.Persona != b.Persona || bot.Duties != b.Duties || deref(bot.Title) != b.Title {
 			rb.Warnings = append(rb.Warnings, "合并只补新增的技能、例程与记忆，不改现有的身份与备忘")
 		}
 	} else {
@@ -352,7 +352,7 @@ func (s *Service) importBot(ctx context.Context, b Bot, bs apigen.BotImportBotSe
 // createBot 建 Bot；来自内置模板（来源键是某个内置模板的 id:oryn-template:<id>）的带首轮标志（M49），别的导入不带。
 func (s *Service) createBot(ctx context.Context, b Bot, botName string) (db.Bot, error) {
 	_, fromTemplate := TemplateIDOfKey(b.Key)
-	p := bots.CreateParams{Name: &botName, Title: opt(b.Title), Persona: b.Persona, AvatarIcon: opt(b.AvatarIcon),
+	p := bots.CreateParams{Name: &botName, Title: opt(b.Title), Duties: b.Duties, Persona: b.Persona, AvatarIcon: opt(b.AvatarIcon),
 		CreatedBy: bots.CreatedByOwner, FirstRun: fromTemplate}
 	var c bots.Created
 	var err error
@@ -513,6 +513,9 @@ func (s *Service) Export(ctx context.Context, botID string, withMemory bool) (ap
 		return apigen.BotPackage{}, err
 	}
 	pb := apigen.BotPackageBot{SourceID: &b.ID, Name: name(b), Title: b.Title, AvatarIcon: b.AvatarIcon}
+	if b.Duties != "" {
+		pb.Duties = &b.Duties
+	}
 	if b.Persona != "" {
 		pb.Persona = &b.Persona
 	}

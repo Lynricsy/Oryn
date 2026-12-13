@@ -55,12 +55,13 @@ SELECT e.seq,
     WHEN json_type(CAST(e.payload AS TEXT), '$.activeLeafId') = 'text' THEN json_extract(CAST(e.payload AS TEXT), '$.activeLeafId')
     ELSE ''
   END AS TEXT) AS leaf_id
+-- Keep the per-file aggregate outside the PK lookup. Reversing the loops can re-scan the entire thread for each entry.
 FROM (
   SELECT MAX(i.seq) AS seq FROM entries AS i
   WHERE i.thread_id = @thread_id AND i.seq <= @until_seq AND instr(i.file, '/') = 0 AND substr(i.entry_id, 1, 2) <> '__'
   GROUP BY i.file
 ) AS t
-JOIN entries AS e ON e.thread_id = @thread_id AND e.seq = t.seq
+CROSS JOIN entries AS e ON e.thread_id = @thread_id AND e.seq = t.seq
 ORDER BY e.seq;
 
 -- Main-session entries with after_seq < seq <= until_seq.
@@ -93,7 +94,7 @@ ORDER BY seq;
 -- Main-session model_change entries and Oryn model-source records up to until_seq (payload included).
 -- Explicit type IN ('model_change', 'custom') matches partial index entries_main_model.
 -- name: ListModelSourceEntries :many
-SELECT seq, type, payload FROM entries
+SELECT seq, file, entry_id, parent_id, type, payload FROM entries
 WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
   AND type IN ('model_change', 'custom')
   AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)

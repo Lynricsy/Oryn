@@ -36,11 +36,20 @@ Linux 运行时依赖：WebKitGTK 4.1、GTK 3、librsvg，托盘需要 `libayata
 - **启动画面**：已配对时启动不显示连接卡片，只在窗口中央显示一枚大品牌标（右侧竖线闪烁），底部点阵上有光扫过；Web UI 就绪后品牌标平移缩小，落到首页输入框上方的品牌标位置。连不上服务器或需要配对时，品牌标飞进连接卡片。系统开启「减少动态效果」时竖线不闪、光不扫，就绪后整体淡出。
 - **托盘**：关闭窗口时默认隐藏到托盘，可在「设置 → 桌面应用」关掉。托盘菜单显示待你处理和未读的线程（最多 5 条），另有「打开 Oryn」「新建线程」「检查更新…」「更换服务器…」「退出 Oryn」。有待处理或未读线程时，托盘图标带一个点。
 - **系统通知**：窗口隐藏或最小化时，线程跑完、等你回答或出错会弹系统通知，点击直接打开该线程。窗口在前台时只显示应用内提示。App 没在运行时不会有桌面通知，这时由服务器上配置的其它渠道（Telegram、Web Push 等）送达。
-- **深链接**：`oryn://thread/<线程 id>` 打开该线程，`oryn://` 打开首页。App 始终只有一个实例，再次启动或点击深链接都会唤起已运行的窗口。
+- **深链接**：`oryn://thread/<线程 id>` 打开该线程，`oryn://` 打开首页，`oryn://go?path=<百分号编码的站内路径>` 打开任意站内页面（网页与登录页的「在 App 中打开」用它；路径必须以 `/` 开头、不以 `//` 开头、不带反斜杠与控制字符，否则忽略）。App 始终只有一个实例，再次启动或点击深链接都会唤起已运行的窗口。
 - **全局快捷键**：默认 `Control+Alt+Space`，用来显示或隐藏主窗口。可在「设置 → 桌面应用」改成其它组合（格式如 `Control+Alt+K`），留空表示不注册。快捷键被别的程序占用时，设置页会显示原因并保留旧值。
-- **窗口位置与大小**：退出前自动保存，下次启动时恢复。
+- **窗口位置与大小**：退出前自动保存，下次启动时恢复。Windows 与 Linux 不恢复全屏：那里的全屏只来自网页里的元素全屏（如桌面面板的「全屏」），隐藏到托盘、退出或重启前会先退出全屏；在全屏中退出而存下了盖满整块屏幕的窗口尺寸时，下次启动改为最大化。
 - **退出**：托盘「退出 Oryn」，或在命令行运行 `oryn-desktop --quit`，后者让正在运行的实例正常退出。
 - **下载**：网页里的下载保存到系统「下载」目录，同名文件自动编号，完成后弹一条通知。
+- **分享出去**：线程链接、图片、文件等的「分享…」在 macOS 弹系统分享菜单（`NSSharingServicePicker`，锚在点的按钮上），在 Windows 弹系统「共享」面板（`DataTransferManager`，不需要 MSIX）。Windows 不回报你选了什么或取消了，面板弹出即算分享过。Linux 没有系统分享面板，页面改为显示 Oryn 自己的菜单（复制、保存、邮件、二维码）。要分享的文件先暂存在应用缓存目录的 `share-out/` 下（一次至多 10 个、合计 64 MiB），下一次分享开始和 App 启动时清空。macOS 与 Windows 的原生面板尚未真机验收，调用失败时同样退到 Oryn 自己的菜单。
+- **分享进来**（M52）：把文件交给 Oryn 后弹出「分享到 Oryn」选择页，选新线程、最近的工作线程、全局助手、Bot 或 Space 的协调对话，文件按落点上传到附件池或助手文件库并预填进那里的输入框，由你补话后发送。入口：
+  - Linux：文件管理器的「打开方式 → Oryn」（deb / rpm 的 desktop 文件声明了常见类型，`Exec` 带 `%U`）；也可在命令行 `oryn-desktop <文件…>`。
+  - Windows：资源管理器右键「发送到 → Oryn」（NSIS 安装包在 `SendTo` 目录建快捷方式，卸载时删除；MSI 没有这一项）、把文件拖到 Oryn 的快捷方式上。不注册「打开方式」（文件关联会抢默认程序）。
+  - macOS：Finder 的「打开方式 → Oryn」（对任何文件以「备选」身份登记，不会成为默认程序）、拖到 Dock 图标；选中文字或文件后右键「服务 → Send to Oryn」。
+  - App 已在运行时再次带文件启动，文件交给已运行的那个窗口；冷启动时先收下，页面就绪后再弹选择页。
+  - App 只记路径、不拷贝：一次至多 20 个可读的普通文件（目录、读不到的与第 21 个起列为没收下），大小在选落点时按目标的池核对（附件池按服务器的 `attachments.max_mb`，文件库单文件 100 MiB），超限的不上传、在页面上列出。同一时刻只保留最近一次分享，新的取代旧的。`oryn://` 链接与文件同时出现在命令行时只处理链接。
+  - 需要页面的宿主协议版本 16（服务器升级到 M52 S4 之后）；更旧的页面不显示选择页，分享留在内存里等新页面。macOS 与 Windows 的入口尚未真机验收。
+- **Handoff**（M52，macOS）：线程等页面会发布接力活动（`com.lynricsy.oryn.view`，地址是已配对服务器上的同一页面），同一 Apple ID 下的 iPhone / iPad 可以接着打开；从 iPhone / iPad 接力过来时，只认已配对服务器上的站内路径，其它一律忽略（事件日志 `handoff.rejected`）。接收依赖替换 tao 应用代理的两个方法，类名或方法变了时只发不收（事件日志 `handoff.unavailable`）。尚未真机验收。
 
 ### 窗口与标题栏
 
@@ -128,11 +137,12 @@ make web && make build                                     # bin/orynd bin/orbd 
 go run ./dev/tlsproxy -init -dir .dev/tls && sudo trust anchor --store .dev/tls/ca.crt
 cd web && bun run tauri build --no-bundle                  # D1 会构建全部安装包
 bun run accept:m6 [-- --only D2,D5]
+bun run accept:m6 -- --only D17,D18                       # M52：分享出去的自绘菜单、分享进来（不等 orb，Oryn orb 里也能跑，先 unset 宿主的 ORYN_*）
 M6_WM=openbox bun run accept:m6 -- --only D16             # 无系统标题栏：按钮、拖动、拉伸、关闭（需要窗口管理器与 ImageMagick 的 import 截图）
 sudo trust anchor --remove .dev/tls/ca.crt                 # 验收结束后撤销对本机 CA 的信任
 ```
 
-`web/scripts/m6-accept.ts` 在 `dbus-run-session` 和 `xvfb-run` 里运行，所需的服务全部在临时目录里自建：orynd（7610）、tlsproxy（7643）、process 驱动的 provider、私有的 gnome-keyring 与 dunst、一个只记录参数的假 `xdg-open`。跑完自动清理，结果和日志保存在 `/tmp/oryn-m6-accept/<run>/`。D11 需要两次签名的 release 构建，耗时较长，构建目录是 `.dev/m6-d11-target`。D14 / D15 只读取 CI 的结果，需要先推送 tag（见下）并登录 `gh`。D16 必须带 `M6_WM=openbox`：先用一个未配对的 App 在连接页上检查没有窗口管理器的标题栏框（`_NET_FRAME_EXTENTS` 全 0）、点最大化 / 还原后窗口尺寸变化、双击拖动区切换最大化、拖动顶栏能移动窗口、在按钮上按下拖动不会移动窗口、拖右缘能拉宽、关闭按钮把窗口藏到托盘，再在已配对的主 App 首页点一次最大化 / 还原；截图在 `<结果目录>/D16-*.png`。
+`web/scripts/m6-accept.ts` 在 `dbus-run-session` 和 `xvfb-run` 里运行，所需的服务全部在临时目录里自建：orynd（7610）、tlsproxy（7643）、process 驱动的 provider、私有的 gnome-keyring 与 dunst、一个只记录参数的假 `xdg-open`。跑完自动清理，结果和日志保存在 `/tmp/oryn-m6-accept/<run>/`。D11 需要两次签名的 release 构建，耗时较长，构建目录是 `.dev/m6-d11-target`。D14 / D15 只读取 CI 的结果，需要先推送 tag（见下）并登录 `gh`。D16 必须带 `M6_WM=openbox`：先用一个未配对的 App 在连接页上检查没有窗口管理器的标题栏框（`_NET_FRAME_EXTENTS` 全 0）、点最大化 / 还原后窗口尺寸变化、双击拖动区切换最大化、拖动顶栏能移动窗口、在按钮上按下拖动不会移动窗口、拖右缘能拉宽、关闭按钮把窗口藏到托盘，再在已配对的主 App 首页点一次最大化 / 还原；截图在 `<结果目录>/D16-*.png`。D18 带文件路径冷启动主 App（事件 `share.received{source: open}` 早于 `web.ready`、随后 `share.delivered{shape: meta}`），运行中再带路径起第二个实例（同一进程收到、新分享取代旧的），再用键盘在选择页选工作线程（`share.import{pool: attachments}`、服务端多一条内容一致的未绑定附件、`share.ack`）；截图在 `<结果目录>/D18-*.png`。
 
 D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次性**更新密钥：每次运行用 `tauri signer generate` 在临时目录里新生成一把，再用 `--config` 把 `plugins.updater.pubkey` 换成它的公钥，运行结束随临时目录一起删除。验收不读取、也不需要正式发版密钥。因此 D1 产出的安装包内置的是一次性公钥，只能用于验收，不能对外分发。
 
@@ -142,11 +152,11 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 1. 修改 `web/src-tauri/Cargo.toml` 的 `version`。这是全产品版本号的唯一来源，`tauri.conf.json` 不写版本，服务端的版本号由 tag 注入。
 2. 提交并推送到 `main`。
-3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。
+3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。反过来，紧急的服务端修复要跳过全部客户端时在说明里写 `[server-only]`（约 16 分钟发完，不必等客户端构建与模拟器检查）：客户端的基线不变，期间积累的客户端改动会在下一次正常发版时照常检测到并构建；但这次服务端若依赖新的壳或宿主桥接，就不能用它。两个标记不能同时出现。
 
 `.github/workflows/release.yml` 依次执行：
 
-- 校验 tag，并按平台判断客户端要不要重建：桌面端与移动端各自以**最近一个带该平台安装包的正式 Release**（不算预发布与只发了服务端的版本）为基线，比对基线到本次提交之间打进 App 的文件——`web/src-tauri/**`、连接页（`web/src/launcher/**`、`web/launcher.html` 与它引用的 `web/public/webview-check.js`）、连接页导入的宿主桥接（`web/src/lib/` 下的 `host.ts`、`host-chrome.ts`、`window-chrome.ts`、`device-corners.ts`、`pair-qr.ts`）、`web/vite.config.ts`、`web/package.json`、`web/bun.lock`，以及该平台的 `desktop.yml` / `mobile.yml`。`Cargo.toml` 与 `Cargo.lock` 按去掉应用自身版本号后的内容比较：第 1 步的改版本号不算改动。有改动、还没有这样的基线，或 tag 说明里带 `[clients]` 时构建，否则跳过；判断结果与改动的文件写在运行摘要里。连接页导入的文案、通用 UI 组件与样式只影响它的外观，不在清单里；只改它们时要客户端跟上就打 `[clients]`。连接页新增与壳交互的模块时，把它加进 `release.yml` 的清单。
+- 校验 tag，并按平台判断客户端要不要重建：桌面端与移动端各自以**最近一个带该平台安装包的正式 Release**（不算预发布与只发了服务端的版本）为基线，比对基线到本次提交之间打进 App 的文件——`web/src-tauri/**`、连接页（`web/src/launcher/**`、`web/launcher.html` 与它引用的 `web/public/webview-check.js`）、连接页导入的宿主桥接（`web/src/lib/` 下的 `host.ts`、`host-chrome.ts`、`window-chrome.ts`、`device-corners.ts`、`pair-qr.ts`）、`web/vite.config.ts`、`web/package.json`、`web/bun.lock`，以及该平台的 `desktop.yml` / `mobile.yml`。`Cargo.toml` 与 `Cargo.lock` 按去掉应用自身版本号后的内容比较：第 1 步的改版本号不算改动。有改动、还没有这样的基线，或 tag 说明里带 `[clients]` 时构建，否则跳过；tag 说明里带 `[server-only]` 时一律跳过。判断结果与改动的文件写在运行摘要里。连接页导入的文案、通用 UI 组件与样式只影响它的外观，不在清单里；只改它们时要客户端跟上就打 `[clients]`。连接页新增与壳交互的模块时，把它加进 `release.yml` 的清单。
 - 创建草稿 Release（标题 `Oryn <版本>`）。
 - 并行：
   - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`decision-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
@@ -161,7 +171,7 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 
-PR 只要改动 `web/src-tauri/**`、`web/src/launcher/**`、`web/launcher.html` 或 `desktop.yml` 本身，就会跑一遍三平台构建和冒烟。构建产物作为 workflow artifacts 上传，不发布。
+PR 改到桌面端会打进 App 的文件（Tauri 壳与连接页、它们的构建依赖与配置，以及 `desktop.yml` 本身；只属于 Android / iOS 的原生文件除外，判断见 `.github/scripts/ci-scope.sh`）时，会跑一遍三平台构建和冒烟。构建产物作为 workflow artifacts 上传，不发布。
 
 ### 工作流的安全约束
 

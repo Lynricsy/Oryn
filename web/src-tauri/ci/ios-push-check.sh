@@ -254,7 +254,8 @@ round() {
 
   # P1 钩子、自检与 challenge（App 在前台）
   req=""
-  if wait_req p-launched 300; then
+  # 测试等授权框 240 × wait_scale 秒（见 PushE2ETests.swift），这里多留出装包、冷启动与取快照重试的时间
+  if wait_req p-launched 360; then
     if jq -e '.alert == true' <<<"$req" >/dev/null; then
       round_auth=1
       note "系统授权框：已点「允许」"

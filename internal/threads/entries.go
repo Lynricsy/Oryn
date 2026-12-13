@@ -125,14 +125,13 @@ func (s *Service) endForkLocked(ctx context.Context, t *thread, product string) 
 // 叶子若在事务外单独写、写失败或在两者之间重启，就再也不会被补上。内存状态与推送在提交成功后才更新。
 func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p apigen.LinkCtlEntriesAppendParams) (apigen.LinkCtlEntriesAppendResult, error) {
 	type ingested struct {
-		parsed ParsedEntry
-		entry  Entry
+		parsed *ParsedEntry
+		seq    int64
 		// user：主会话文件里新写入、落在活动分支上的 role = user 条目（交给 MessageObserver）
 		user bool
 		// embeds：推送前要查出该条目登记的快照（带了 embeds 的助手消息，或重发的助手消息——库里可能有首次的快照）
 		embeds bool
 	}
-	var out []ingested
 	main := isMainFile(p.File)
 	resetting := t.resetting[p.File]
 	prevLast := t.lastSeq
@@ -162,10 +161,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		}
 	}
 	var embedBlobs []string
-	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		out, leaf, titled, lastMsg, lastPrompt, leafJumped, jumped, rev = nil, t.leaf, false, nil, nil, false, nil, 0
-		embedBlobs = nil
-		for i, pe := range parsed {
+	// 只记录实际需要推送的行和序号，提交后再组装 Entry，不在写事务中复制整批解析结果。
+	out := make([]ingested, 0, len(parsed))
+	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
+		for i := range parsed {
+			pe := &parsed[i]
 			var old []byte
 			if resetting {
 				if e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: t.id, File: p.File, EntryID: pe.EntryID}); err == nil {
@@ -209,7 +209,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					return err
 				}
 			}
-			if err := writeFacts(ctx, q, t.id, seq, p.File, pe, now); err != nil {
+			if err := writeFacts(ctx, q, t.id, seq, p.File, *pe, now); err != nil {
 				return err
 			}
 			// 新内容不再产出的旧键回到仍持有它的副本上
@@ -222,9 +222,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					return err
 				}
 			}
-			out = append(out, ingested{parsed: pe, entry: Entry{
-				Seq: seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload,
-			}, user: main && isNew && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__"),
+			out = append(out, ingested{parsed: pe, seq: seq,
+				user:   main && isNew && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__"),
 				embeds: pe.Assistant && (len(embeds) > 0 || !isNew)})
 			if !main {
 				continue
@@ -284,6 +283,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if err != nil {
 		return apigen.LinkCtlEntriesAppendResult{}, err
 	}
+	// 同一 ID 可原位覆盖父链、类型或正文，不能只靠 lastSeq / transcriptRev 判新旧。
+	if main && len(parsed) > 0 {
+		t.trailSeqs = nil
+	}
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
 	}
@@ -293,19 +296,19 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var embedIDs []string
 	entries := make([]Entry, 0, len(out))
 	for _, in := range out {
-		entries = append(entries, in.entry)
-		if in.entry.Seq > t.lastSeq {
-			t.lastSeq = in.entry.Seq
-		}
-		blobs = append(blobs, in.parsed.BlobRefs...)
+		pe := in.parsed
+		entry := Entry{Seq: in.seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload}
+		entries = append(entries, entry)
+		t.lastSeq = max(t.lastSeq, in.seq)
+		blobs = append(blobs, pe.BlobRefs...)
 		if in.embeds {
-			embedIDs = append(embedIDs, in.entry.EntryID)
+			embedIDs = append(embedIDs, pe.EntryID)
 		}
 		if main {
-			t.live.ApplyEntry(in.entry.EntryID, in.parsed.Type, in.parsed.Payload)
+			t.live.ApplyEntry(pe.EntryID, pe.Type, pe.Payload)
 		}
 		if in.user {
-			msgs = appendUserMessage(msgs, in.entry, *in.parsed.TurnTS, now)
+			msgs = appendUserMessage(msgs, entry, *pe.TurnTS, now)
 		}
 	}
 	blobs = append(blobs, embedBlobs...)
@@ -459,6 +462,7 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 // 调用方持有 t.mu。
 func (s *Service) announceTranscriptLocked(ctx context.Context, t *thread, leaf *string, rev int64) {
 	leafChanged := !eqPtr(leaf, t.leaf)
+	t.trailSeqs = nil
 	t.leaf, t.transcriptRev = leaf, rev
 	s.out().TranscriptReset(t.id, rev)
 	if leafChanged {
@@ -496,6 +500,7 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 		}
 		slog.Warn("threads: 切换分支后递增转录版本失败", "thread", t.id, "err", err)
 	}
+	t.trailSeqs = nil
 	t.leaf = leaf
 	if err := s.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
 		slog.Warn("threads: 写入叶子失败", "thread", t.id, "err", err)

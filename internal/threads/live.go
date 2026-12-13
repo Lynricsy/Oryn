@@ -74,10 +74,12 @@ type Live struct {
 	ingested      map[string]struct{}
 	ingestedOrder []string
 
+	// tools 的槽位只由 tool_execution_start 开：没有槽位时的 update / stream / end 一律丢弃。它们属于已被 toolResult
+	// 清除的调用（后台任务的调用立即返回，任务却按原 toolCallId 继续推进度，可持续几十分钟），或 Reset 丢掉 start 的调用；
+	// 重建出的槽位等不到下一条 toolResult，会以「运行中」一直留在快照里，直到 agent 进程结束。
 	tools map[string]*toolSlot
-	// doneTools / doneOrder 是最近已被 toolResult 条目清除的工具调用（按清除顺序，至多 doneToolsCap 个）。
-	// Core 的 tool_execution_* 帧与条目经不同通道到达，晚于条目的帧不得重建槽位：重建的槽位连同帧里累积的
-	// details（如 bash trace）会一直留在快照里，直到 agent 进程结束。
+	// doneTools / doneOrder 是最近已被 toolResult 条目清除的工具调用（按清除顺序，至多 doneToolsCap 个）：
+	// 帧与条目经不同通道到达，晚于 toolResult 条目的 start 不得重开槽位。
 	doneTools map[string]struct{}
 	doneOrder []string
 	subagents map[string]*subSlot // 子 agent id → 最新帧
@@ -159,16 +161,17 @@ type frameHead struct {
 	Method      string            `json:"method"`
 	TargetID    string            `json:"targetId"`
 	ToolCallID  string            `json:"toolCallId"`
+	ToolName    string            `json:"toolName"`
 	Status      string            `json:"status"`
 	IsTerminal  *bool             `json:"isTerminal"`
 	Payload     json.RawMessage   `json:"payload"`
-	Message     json.RawMessage   `json:"message"`
 	StatusKey   string            `json:"statusKey"`
 	StatusText  string            `json:"statusText"`
 	WidgetKey   string            `json:"widgetKey"`
 	WidgetLines []json.RawMessage `json:"widgetLines"`
 	MessageID   string            `json:"messageId"`
 	EntryID     string            `json:"entryId"`
+	subagent    *subagentPayload
 }
 
 type messageHead struct {
@@ -192,10 +195,27 @@ type Effect struct {
 	Settled bool
 }
 
-// ApplyFrame 处理一条 omp 逻辑帧（response 帧不应传入）。
-func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
+func decodeLiveFrame(frame json.RawMessage) *frameHead {
 	var h frameHead
 	if json.Unmarshal(frame, &h) != nil {
+		return nil
+	}
+	if h.Type == "subagent_lifecycle" || h.Type == "subagent_progress" {
+		var p subagentPayload
+		if json.Unmarshal(h.Payload, &p) == nil {
+			h.subagent = &p
+		}
+	}
+	return &h
+}
+
+// ApplyFrame 处理一条 omp 逻辑帧（response 帧不应传入）。
+func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
+	return l.applyFrame(frame, decodeLiveFrame(frame))
+}
+
+func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
+	if h == nil {
 		return Effect{}
 	}
 	l.seq++
@@ -228,14 +248,22 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		l.openEntry = h.EntryID
 		l.openMessage = append(l.openMessage, frame)
 	case "tool_execution_start", "tool_execution_update", "tool_stream_update", "tool_execution_end":
-		if h.ToolCallID == "" {
-			break
+		// todo 清单只在 get_state 里：回合中途改了清单也要刷新，否则回合内（重新）订阅的客户端拿到的快照 state
+		// 还是上次刷新（多为上一回合结束）时的旧清单，待办面板显示为空或过时，直到回合结束
+		if h.Type == "tool_execution_end" && h.ToolName == "todo" {
+			eff.RefreshState = true
 		}
-		if _, done := l.doneTools[h.ToolCallID]; done {
+		if h.ToolCallID == "" {
 			break
 		}
 		t := l.tools[h.ToolCallID]
 		if t == nil {
+			if h.Type != "tool_execution_start" {
+				break
+			}
+			if _, done := l.doneTools[h.ToolCallID]; done {
+				break
+			}
 			t = &toolSlot{seq: l.seq}
 			l.tools[h.ToolCallID] = t
 		}
@@ -250,8 +278,8 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 			t.end = frame
 		}
 	case "subagent_lifecycle", "subagent_progress":
-		var p subagentPayload
-		if json.Unmarshal(h.Payload, &p) != nil {
+		p := h.subagent
+		if p == nil {
 			break
 		}
 		id := p.ID
@@ -345,7 +373,7 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 			l.pendingAsync = false
 			eff.RefreshState = true
 		}
-	case "model_changed", "thinking_level_changed", "goal_updated", "config_update":
+	case "model_changed", "thinking_level_changed", "goal_updated", "config_update", "todo_auto_clear":
 		eff.RefreshState = true
 	default:
 		eff.AgentActivity = h.Type != "notice"

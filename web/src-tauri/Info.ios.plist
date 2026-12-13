@@ -7,10 +7,13 @@
 	     缺这个键 App Store Connect 会以 ITMS-90683 退回构建。 -->
 	<key>NSCameraUsageDescription</key>
 	<string>Oryn uses the camera to scan the pairing QR code shown on your computer and to take photos you attach to messages.</string>
-	<!-- Communication Notifications（INSendMessageIntent）：iOS 通知栏以消息样式展示发送者头像与会话归组 -->
+	<!-- NSUserActivityTypes：INSendMessageIntent 是 Communication Notifications（iOS 通知栏以消息样式展示发送者头像与会话归组）；
+	     com.lynricsy.oryn.view 是 Handoff（M52 S5）：插件的 setActivity 以它发布当前页面（webpageURL = 已配对服务器 + 站内路径），
+	     接收端的 tao 只把 webpageURL 转成 RunEvent::Opened，由 Rust 校验 origin 与路径 -->
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>
+		<string>com.lynricsy.oryn.view</string>
 	</array>
 	<!-- 推送接收端密钥（RFC 8291）所在的共享钥匙串访问组 = 本前缀 + com.lynricsy.oryn.push：App 与 Notification Service Extension
 	     （其 Info.plist 有同名键，见 ios/project.yml）都从这里取 <Team ID>.，构建时由 Xcode 展开（plugins/oryn-mobile/ios/Sources/Shared/PushKeyStore.swift） -->

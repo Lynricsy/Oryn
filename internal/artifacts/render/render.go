@@ -77,6 +77,9 @@ type Job struct {
 	PDF bool
 	// DumpDOM 为真时不截图，返回页面脚本跑完后的序列化 DOM（UTF-8 HTML，上限 4 MiB，超了报错）；与 PDF 互斥。
 	DumpDOM bool
+	// HTML 非空时渲染这段自带的 HTML（自检页、M52 分享预览卡片），不涉及任何 artifact，ArtifactID 与 Version 不用、
+	// Path 与 Query 须为空：代理只在作业根回这段 HTML，CSP 只放行内联样式与 data: 图片，页面不能加载任何外部资源。
+	HTML []byte
 }
 
 // Renderer 运行渲染作业。
@@ -181,11 +184,11 @@ func (r *Renderer) Run(ctx context.Context, j Job) ([]byte, error) {
 	if ok, reason := r.Status(); !ok {
 		return nil, fmt.Errorf("%w：%s", ErrUnavailable, reason)
 	}
-	return r.run(ctx, j, nil)
+	return r.run(ctx, j)
 }
 
-// run 执行一个作业；fixed 非空时是自检作业，代理直接回这段 HTML，不涉及任何 artifact。
-func (r *Renderer) run(ctx context.Context, j Job, fixed []byte) ([]byte, error) {
+// run 执行一个作业（自检不看 Status，直接调它）。
+func (r *Renderer) run(ctx context.Context, j Job) ([]byte, error) {
 	if r.setup != nil {
 		return nil, fmt.Errorf("%w：%s", ErrUnavailable, r.setup.Error())
 	}
@@ -203,6 +206,8 @@ func (r *Renderer) run(ctx context.Context, j Job, fixed []byte) ([]byte, error)
 		return nil, fmt.Errorf("render: 路径 %q 必须是不带查询串的相对路径", j.Path)
 	case strings.ContainsAny(j.Query, "# \t\r\n\x00"):
 		return nil, fmt.Errorf("render: 查询串 %q 不合法", j.Query)
+	case j.HTML != nil && (j.Path != "" || j.Query != ""):
+		return nil, errors.New("render: 自带 HTML 的作业只有作业根，不能给路径或查询串")
 	}
 	select {
 	case r.sem <- struct{}{}:
@@ -212,8 +217,8 @@ func (r *Renderer) run(ctx context.Context, j Job, fixed []byte) ([]byte, error)
 	defer func() { <-r.sem }()
 
 	token := newToken()
-	pj := &proxyJob{fixed: fixed}
-	if fixed == nil {
+	pj := &proxyJob{fixed: j.HTML}
+	if j.HTML == nil {
 		version, strict, err := r.cfg.Site.RenderTarget(ctx, j.ArtifactID, j.Version)
 		if err != nil {
 			return nil, err

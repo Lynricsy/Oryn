@@ -50,7 +50,18 @@ func Grid(loc *time.Location, from, to int64, grain string) ([]Bucket, error) {
 	}
 	cur := periodLabel(time.UnixMilli(from).In(loc), grain)
 	cs := localStart(loc, cur)
-	out := []Bucket{}
+	// 只估算容量，仍逐桶按本地日历计算边界。两端可能各有一段不足整桶的时间。
+	width := dayMs
+	switch grain {
+	case GrainHour:
+		width = hourMs
+	case GrainWeek:
+		width = 7 * dayMs
+	case GrainMonth:
+		width = 30 * dayMs
+	}
+	span := uint64(to) - uint64(from)
+	out := make([]Bucket, 0, min(MaxBuckets, span/uint64(width)+2))
 	for cs < to {
 		next := advance(cur, grain)
 		ns := localStart(loc, next)

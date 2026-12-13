@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { FileTypeIcon } from "../components/ui/FileTypeIcon";
 import { FILE_TYPE_ICONS } from "../components/ui/file-type-icons.gen";
@@ -77,7 +77,7 @@ describe("file-icon 解析（Catppuccin 主集 + Material 兜底）", () => {
 		expect(resolveEntryIconKey("link", "symlink")).toBe("symlink");
 	});
 
-	it("原型属性名（constructor / __proto__ / toString）作目录或文件名时不崩溃且正确回退", () => {
+	it("原型属性名（constructor / __proto__ / toString）作目录或文件名时不崩溃且正确回退", async () => {
 		for (const tricky of [
 			"constructor",
 			"__proto__",
@@ -93,16 +93,23 @@ describe("file-icon 解析（Catppuccin 主集 + Material 兜底）", () => {
 		const { container } = render(
 			<FileTypeIcon name="constructor" kind="dir" open size={15} />,
 		);
-		expect(container.querySelector("svg")?.getAttribute("data-file-icon")).toBe(
-			"_folder_open",
+		await waitFor(() =>
+			expect(container.querySelector("svg")).toHaveAttribute(
+				"data-file-icon",
+				"_folder_open",
+			),
 		);
 	});
 
-	it("FileTypeIcon 渲染出带主题变量的矢量 SVG", () => {
+	it("FileTypeIcon 渲染出带主题变量的矢量 SVG", async () => {
 		const { container } = render(<FileTypeIcon name="src/App.tsx" size={18} />);
+		await waitFor(() =>
+			expect(container.querySelector("svg")).toHaveAttribute(
+				"data-file-icon",
+				"typescript-react",
+			),
+		);
 		const svg = container.querySelector("svg");
-		expect(svg).not.toBeNull();
-		expect(svg?.getAttribute("data-file-icon")).toBe("typescript-react");
 		expect(svg?.getAttribute("width")).toBe("18");
 		expect(svg?.innerHTML).toContain("var(--ctp-");
 	});

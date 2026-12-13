@@ -1,11 +1,13 @@
 package com.lynricsy.oryn.mobile
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PushPayloadTest {
   private val thread = "T-0192f3a4-5b6c-7d8e-9f01-23456789abcd"
+  private val room = "room_01JCZ8M3W4X5Y6Z7A8B9C0D1E2"
 
   private fun parse(json: String) = PushPayload.parse(json.toByteArray(Charsets.UTF_8))
 
@@ -114,6 +116,59 @@ class PushPayloadTest {
   @Test
   fun deepLinkForValidThread() {
     assertEquals("oryn://thread/$thread", PushPayload.deepLink("/t/$thread"))
+  }
+
+  @Test
+  fun notificationClickPreservesAssistantAndSettingsDestinations() {
+    assertEquals("oryn://go?path=%2Fassistant%2Fb%2Fbot_writer", PushPayload.deepLink("/assistant/b/bot_writer"))
+    assertEquals("oryn://go?path=%2Fassistant%2F$thread", PushPayload.deepLink("/assistant/$thread"))
+    assertEquals("oryn://go?path=%2Fassistant%2Frooms%2F$room", PushPayload.deepLink("/assistant/rooms/$room"))
+    assertEquals("oryn://go?path=%2Fsettings%2Fassistant", PushPayload.deepLink("/settings/assistant"))
+    assertEquals("oryn://go?path=%2Fsettings%2Fgit", PushPayload.deepLink("/settings/git"))
+  }
+
+  @Test
+  fun notificationClickDoesNotForwardArbitraryPaths() {
+    for (path in listOf(
+      "//example.org", "/assistant/b/../bot_writer", "/assistant/b/bot_", "/assistant/b/bot_${"x".repeat(41)}",
+      "/assistant/b/bot_writer%2Fcomputer", "/assistant/b/bot_writer?x=1", "/assistant/b/bot_writer#x",
+      "/assistant/rooms/bot_writer", "/assistant/rooms/room_123", "/assistant/rooms/$room/extra",
+      "/assistant/T-123", "/assistant/T-${"-".repeat(36)}", "/assistant/$thread/extra",
+      "/settings/assistant/other", "/settings/git?x=1",
+    )) assertEquals(path, "oryn://open", PushPayload.deepLink(path))
+  }
+
+  @Test
+  fun localNotificationsGroupByConversationNotByNotificationId() {
+    assertEquals("oryn-23456789abcd", PushPayload.tagFor("/assistant/$thread", "n1"))
+    assertEquals("oryn-room-Z7A8B9C0D1E2", PushPayload.tagFor("/assistant/rooms/$room", "n1"))
+    assertEquals("oryn-bot_writer", PushPayload.tagFor("/assistant/b/bot_writer", "n1"))
+    assertEquals("oryn-budget", PushPayload.tagFor("/settings/assistant", "n1"))
+    assertEquals("oryn-automations", PushPayload.tagFor("/settings/git", "n1"))
+  }
+
+  @Test
+  fun assistantConversationHasItsOwnDirectShareThread() {
+    assertEquals(thread, PushPayload.threadOf("/assistant/$thread"))
+    assertNull(PushPayload.threadOf("/assistant/rooms/$room"))
+    assertNull(PushPayload.threadOf("/assistant/b/bot_writer"))
+    assertNull(PushPayload.threadOf("/settings/assistant"))
+  }
+
+  @Test
+  fun shortcutDestinationsStaySeparateEvenWhenThePushTagOrAvatarIsShared() {
+    val paths = listOf(
+      "/assistant/b/bot_writer", "/assistant/b/bot_editor", "/assistant/$thread", "/assistant/rooms/$room",
+      "/assistant/rooms/room_01JCZ8M3W4X5Y6Z7A8B9C0D1E3", "/settings/assistant", "/stats/usage",
+      "/settings/git", "/settings/automations",
+    )
+    val keys = paths.map(PushPayload::shortcutId)
+    assertEquals(paths.size, keys.toSet().size)
+    assertFalse(IntakeRules.ASSISTANT_SHORTCUT in keys)
+    assertEquals("oryn-23456789abcd", PushPayload.shortcutId("/assistant/$thread"))
+    val push = parse("""{"id":"n1","title":"t","url":"/assistant/b/bot_writer","tag":"oryn-23456789abcd"}""")!!
+    assertEquals("oryn-23456789abcd", push.tag)
+    assertEquals("oryn-bot_writer", PushPayload.shortcutId(push.path))
   }
 
   @Test

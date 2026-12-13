@@ -66,7 +66,7 @@ func (s *Server) ListAssistantFiles(w http.ResponseWriter, r *http.Request, para
 }
 
 // UploadAssistantFile 对应 `POST assistant/files?name=&threadId=`：请求体为原始字节（≤100MiB）。
-// threadId 给出时必须是全局助手对话；未随消息发送的文件 24h 后被清理。
+// threadId 给出时必须是全局助手对话或 Space 的协调对话（M52）；未随消息发送的文件 24h 后被清理。
 func (s *Server) UploadAssistantFile(w http.ResponseWriter, r *http.Request, params apigen.UploadAssistantFileParams) {
 	svc, ok := s.librarySvc(w)
 	if !ok {
@@ -88,8 +88,8 @@ func (s *Server) UploadAssistantFile(w http.ResponseWriter, r *http.Request, par
 			writeErr(w, r, err)
 			return
 		}
-		if t.Kind != threads.KindAssistant {
-			WriteError(w, http.StatusBadRequest, "invalid_request", "threadId 必须是全局助手对话")
+		if t.Kind != threads.KindAssistant && t.Kind != threads.KindSpace {
+			WriteError(w, http.StatusBadRequest, "invalid_request", "threadId 必须是全局助手对话或 Space 的协调对话")
 			return
 		}
 	}

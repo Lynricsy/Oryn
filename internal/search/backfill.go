@@ -46,7 +46,7 @@ func getState(ctx context.Context, q *db.Queries, key string) (string, bool, err
 
 // Indexing 报告历史条目是否仍在回填（索引版本还不是 IndexVersion）。
 func (s *Service) Indexing(ctx context.Context) (bool, error) {
-	v, _, err := getState(ctx, s.st.Q, stateVersion)
+	v, _, err := getState(ctx, s.st.Reader(), stateVersion)
 	if err != nil {
 		return false, err
 	}

@@ -1,5 +1,5 @@
 /**
- * 模式开关（计划 / goal / vibe / loop / prewalk / 暂停全部 agent）、模式状态（压缩、重试、扩展状态、命令错误）
+ * 模式开关（计划 / goal / vibe / 精确 / loop / prewalk / 暂停全部 agent）、模式状态（压缩、重试、扩展状态、命令错误）
  * 与扩展小部件；都嵌在线程输入坞的玻璃托盘里。
  */
 import {
@@ -111,7 +111,7 @@ function fitCount(widths: number[], avail: number): number {
 }
 
 /**
- * 六个模式开关：关时只显示图标，开时显示图标 + 文案。
+ * 模式开关：关时只显示图标，开时显示图标 + 文案。
  * 放不下的开关按顺序收进末尾的「更多」菜单，任何宽度下都不出现半截图标。
  * 宽度量的是一排不可见的同尺寸替身（不进无障碍树），开关开合、容器缩放时重算。
  */
@@ -132,6 +132,7 @@ export const ModeStrip = memo(function ModeStrip({
 		threadId,
 		useShallow((s) => ({
 			planModeEnabled: s.state?.planModeEnabled,
+			preciseModeEnabled: s.state?.preciseModeEnabled,
 			goal: s.state?.goal,
 			prewalkArmed: s.state?.prewalkArmed,
 			agentsPaused: s.state?.agentsPaused,
@@ -217,6 +218,19 @@ export const ModeStrip = memo(function ModeStrip({
 			onClick: () =>
 				void run({ type: "set_vibe_mode", enabled: !(vibe ?? false) }),
 		},
+	];
+	const precise = state.preciseModeEnabled;
+	if (typeof precise === "boolean") {
+		modes.push({
+			key: "precise",
+			on: precise,
+			icon: "locate",
+			label: t("mode.precise"),
+			title: t("mode.preciseHint"),
+			onClick: () => void run({ type: "set_precise_mode", enabled: !precise }),
+		});
+	}
+	modes.push(
 		{
 			key: "loop",
 			on: loop?.enabled ?? false,
@@ -253,10 +267,11 @@ export const ModeStrip = memo(function ModeStrip({
 					enabled: !(state?.agentsPaused ?? false),
 				}),
 		},
-	];
+	);
 	const shown = modes.slice(0, fit);
 	const rest = modes.slice(fit);
 	const restOn = rest.some((m) => m.on);
+	const preciseInMenu = precise && rest.some((m) => m.key === "precise");
 	const items: MenuItem[] = rest.map((m) => ({
 		key: m.key,
 		icon: m.icon,
@@ -297,11 +312,14 @@ export const ModeStrip = memo(function ModeStrip({
 						<button
 							type="button"
 							aria-label={t("mode.more")}
-							title={t("mode.more")}
+							aria-description={
+								preciseInMenu ? t("mode.preciseHint") : undefined
+							}
+							title={preciseInMenu ? t("mode.preciseHint") : t("mode.more")}
 							className={`relative inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md transition-colors duration-150 hover:bg-hover hover:text-fg ${restOn ? "text-accent-ink" : "text-faint"}`}
 							{...p}
 						>
-							<Icon name="more" size={15} />
+							<Icon name={preciseInMenu ? "locate" : "more"} size={15} />
 							{restOn && (
 								<span
 									aria-hidden

@@ -227,6 +227,56 @@ function stripUnusedPhosphorWeights(): Plugin {
 	};
 }
 
+// 生产 Web：把首屏提示附在已有的同步主题脚本上，不增加阻塞请求。内容散列使再次启动不必等 theme-init.js 的 304。
+function bootAssets(): Plugin {
+	return {
+		name: "oryn-boot-assets",
+		apply: "build",
+		enforce: "post",
+		generateBundle(_, bundle) {
+			const html = bundle["index.html"];
+			if (html?.type !== "asset") return;
+			const source = ["./public/theme-init.js", "./scripts/boot-start.js"]
+				.map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
+				.join("\n");
+			const ref = this.emitFile({ type: "asset", name: "startup.js", source });
+			const page = String(html.source);
+			const attributes = process.env.VITE_MOCK === "1" ? [] : ["data-auth"];
+			// 只取当前路由的静态闭包，不提前拉入编辑器、预览器等二次动态导入。
+			for (const chunk of Object.values(bundle)) {
+				if (chunk.type !== "chunk" || !chunk.isDynamicEntry) continue;
+				const route = /^(Thread|Space|Assistant|Room|Settings|Stats)Page$/.exec(
+					chunk.name,
+				)?.[1];
+				if (!route) continue;
+				const files = new Set<string>();
+				function collect(file: string) {
+					const entry = bundle[file];
+					if (
+						files.has(file) ||
+						page.includes(`"/${file}"`) ||
+						entry?.type !== "chunk"
+					)
+						return;
+					files.add(file);
+					for (const css of entry.viteMetadata?.importedCss ?? [])
+						files.add(css);
+					for (const dep of entry.imports) collect(dep);
+				}
+				collect(chunk.fileName);
+				if (files.size)
+					attributes.push(
+						`data-${route.toLowerCase()}="${[...files].join(" ")}"`,
+					);
+			}
+			html.source = page.replace(
+				'src="/theme-init.js"',
+				`src="/${this.getFileName(ref)}" ${attributes.join(" ")}`,
+			);
+		},
+	};
+}
+
 // `--mode launcher`（`bun run build:launcher`）只构建桌面壳内置的连接页（launcher.html → dist-launcher/），其余不变
 export default defineConfig(({ mode }) => ({
 	plugins: [
@@ -234,7 +284,9 @@ export default defineConfig(({ mode }) => ({
 		react(),
 		tailwindcss(),
 		// 桌面壳连接页不含文件预览，不带 pdf.js 与 Office 预览资源
-		...(mode === "launcher" ? [] : [pdfjsAssets(), officeAssets()]),
+		...(mode === "launcher"
+			? []
+			: [pdfjsAssets(), officeAssets(), bootAssets()]),
 	],
 	build:
 		mode === "launcher"
@@ -269,21 +321,45 @@ export default defineConfig(({ mode }) => ({
 										priority: 25,
 									},
 									{
+										name: "app-links",
+										test: /[\\/](?:open-in-app|item-link|CopyButton|webauthn)\.tsx?$/,
+										priority: 9,
+										minSize: 0,
+									},
+									{
 										name: "app-initial",
 										tags: ["$initial"],
 										priority: 10,
 									},
+									// 按入口优先分离轻依赖。否则工具函数被递归收入线程包，
+									// 打开搜索或登录页也会下载整套转录、Markdown 和文件图标。
+									{
+										name: "palette",
+										test: /[\\/]CommandPalette\.tsx$/,
+										minSize: 0,
+										priority: 9,
+									},
+									{
+										name: "auth",
+										test: /[\\/]AuthPages\.tsx$/,
+										minSize: 0,
+										priority: 9,
+									},
+									// 头像编辑器也用虚拟列表，先归入设置依赖，避免 GlyphPicker 反向拉入转录。
+									{
+										name: "preferences",
+										test: /[\\/](?:IdentitySettings|workbench|UserAvatar)\.tsx$/,
+										priority: 8,
+									},
+									{
+										name: "thread-actions",
+										test: /[\\/](?:ThreadHeader|ScheduleDialog)\.tsx$/,
+										priority: 8,
+									},
 									{
 										name: "app-thread-shared",
-										test: (id: string) =>
-											/[\\/]src[\\/](?:components[\\/](?:thread|transcript|composer|markdown|files|changes|schedule|github|runner|desktop|space|boxes|assistant)[\\/]|tool-render[\\/]|state[\\/]|lib[\\/])/.test(
-												id,
-											) &&
-											!/file-type-icons|file-icon-map|ImageLightbox|WritingEditor|CanvasEditor|preview[\\/]|highlight-langs|mermaid|xterm|pdfjs|office[\\/]/.test(
-												id,
-											),
+										test: /[\\/]src[\\/](?:components[\\/](?:transcript|thread|composer)[\\/]|tool-render[\\/])/,
 										minShareCount: 2,
-										minSize: 5_000,
 										priority: 5,
 									},
 								],

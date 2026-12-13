@@ -1718,11 +1718,14 @@ SELECT
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.calls) AS INTEGER) AS calls,
     CAST(TOTAL(x.errors) AS INTEGER) AS errors
-FROM tool_q x
-LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
-WHERE x.q >= ?5 AND x.q < ?6
-  AND (CAST(?7 AS TEXT) IS NULL OR (x.thread_id = CAST(?7 AS TEXT) AND x.thread_id <> ''))
-  AND (CAST(?8 AS TEXT) IS NULL
+FROM (
+    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.tool, u.calls, u.errors FROM tool_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
+    UNION ALL
+    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.tool, v.calls, v.errors FROM tool_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+) x
+LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
+    (CAST(?4 AS INTEGER) BETWEEN 2 AND 3 OR CAST(?8 AS TEXT) IS NOT NULL OR CAST(?9 AS TEXT) IS NOT NULL) THEN x.thread_id END
+WHERE (CAST(?8 AS TEXT) IS NULL
        OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
@@ -1734,9 +1737,9 @@ type StatsToolAggQParams struct {
 	OffsetMs int64   `json:"offsetMs"`
 	BucketMs int64   `json:"bucketMs"`
 	Dim      int64   `json:"dim"`
+	Thread   *string `json:"thread"`
 	FromQ    int64   `json:"fromQ"`
 	ToQ      int64   `json:"toQ"`
-	Thread   *string `json:"thread"`
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 }
@@ -1755,9 +1758,9 @@ func (q *Queries) StatsToolAggQ(ctx context.Context, arg StatsToolAggQParams) ([
 		arg.OffsetMs,
 		arg.BucketMs,
 		arg.Dim,
+		arg.Thread,
 		arg.FromQ,
 		arg.ToQ,
-		arg.Thread,
 		arg.Project,
 		arg.Space,
 	)
@@ -1870,11 +1873,14 @@ SELECT
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.turns) AS INTEGER) AS turns
-FROM turn_q x
-LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
-WHERE x.q >= ?5 AND x.q < ?6
-  AND (CAST(?7 AS TEXT) IS NULL OR (x.thread_id = CAST(?7 AS TEXT) AND x.thread_id <> ''))
-  AND (CAST(?8 AS TEXT) IS NULL
+FROM (
+    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.turns FROM turn_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
+    UNION ALL
+    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.turns FROM turn_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+) x
+LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
+    (CAST(?4 AS INTEGER) BETWEEN 2 AND 3 OR CAST(?8 AS TEXT) IS NOT NULL OR CAST(?9 AS TEXT) IS NOT NULL) THEN x.thread_id END
+WHERE (CAST(?8 AS TEXT) IS NULL
        OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
@@ -1886,9 +1892,9 @@ type StatsTurnAggQParams struct {
 	OffsetMs int64   `json:"offsetMs"`
 	BucketMs int64   `json:"bucketMs"`
 	Dim      int64   `json:"dim"`
+	Thread   *string `json:"thread"`
 	FromQ    int64   `json:"fromQ"`
 	ToQ      int64   `json:"toQ"`
-	Thread   *string `json:"thread"`
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 }
@@ -1906,9 +1912,9 @@ func (q *Queries) StatsTurnAggQ(ctx context.Context, arg StatsTurnAggQParams) ([
 		arg.OffsetMs,
 		arg.BucketMs,
 		arg.Dim,
+		arg.Thread,
 		arg.FromQ,
 		arg.ToQ,
-		arg.Thread,
 		arg.Project,
 		arg.Space,
 	)
@@ -2086,11 +2092,14 @@ SELECT
     CAST(TOTAL(x.ttft_n) AS INTEGER) AS ttft_n,
     CAST(TOTAL(x.timed_output_tokens) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
-FROM usage_q x
-LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
-WHERE x.q >= ?5 AND x.q < ?6
-  AND (CAST(?7 AS TEXT) IS NULL OR (x.thread_id = CAST(?7 AS TEXT) AND x.thread_id <> ''))
-  AND (CAST(?8 AS TEXT) IS NULL
+FROM (
+    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.provider, u.model, u.purpose, u.requests, u.request_errors, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.subagent_cost_usd, u.ttft_sum_ms, u.ttft_n, u.timed_output_tokens, u.duration_ms FROM usage_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
+    UNION ALL
+    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.provider, v.model, v.purpose, v.requests, v.request_errors, v.input_tokens, v.output_tokens, v.cache_read_tokens, v.cache_write_tokens, v.cost_usd, v.subagent_cost_usd, v.ttft_sum_ms, v.ttft_n, v.timed_output_tokens, v.duration_ms FROM usage_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+) x
+LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
+    (CAST(?4 AS INTEGER) BETWEEN 2 AND 3 OR CAST(?8 AS TEXT) IS NOT NULL OR CAST(?9 AS TEXT) IS NOT NULL) THEN x.thread_id END
+WHERE (CAST(?8 AS TEXT) IS NULL
        OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
@@ -2103,9 +2112,9 @@ type StatsUsageAggQParams struct {
 	OffsetMs int64   `json:"offsetMs"`
 	BucketMs int64   `json:"bucketMs"`
 	Dim      int64   `json:"dim"`
+	Thread   *string `json:"thread"`
 	FromQ    int64   `json:"fromQ"`
 	ToQ      int64   `json:"toQ"`
-	Thread   *string `json:"thread"`
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 	Model    *string `json:"model"`
@@ -2131,15 +2140,16 @@ type StatsUsageAggQRow struct {
 // Same parameters (from_q / to_q instead of from_ts / to_ts), dim codes and output as StatsUsageAgg, over the
 // 15-minute rollup usage_q (q = ts / 900000; ” instead of NULL; deleted threads already sit under thread_id ”).
 // bucket = (q * 900000 + offset_ms) / bucket_ms, exact when offset_ms and bucket_ms are multiples of 900000.
+// Mutually exclusive scans: a nullable OR cannot seek the (thread_id, q) index. Skip thread metadata when unused.
 func (q *Queries) StatsUsageAggQ(ctx context.Context, arg StatsUsageAggQParams) ([]StatsUsageAggQRow, error) {
 	rows, err := q.db.QueryContext(ctx, statsUsageAggQ,
 		arg.ByBucket,
 		arg.OffsetMs,
 		arg.BucketMs,
 		arg.Dim,
+		arg.Thread,
 		arg.FromQ,
 		arg.ToQ,
-		arg.Thread,
 		arg.Project,
 		arg.Space,
 		arg.Model,

@@ -55,6 +55,9 @@ const (
 	OrbEventDesktop = "desktop"
 	// OrbEventPool 表示 orb 的预热池状态或项目快照发布进展变化（只需推送 orb 更新，与 orbs.EventPool 同值；M11a）。
 	OrbEventPool = "pool"
+	// OrbEventLinkedRepos 表示 orb 的关联仓库挂载（orb_repos）有增加或状态变化（M53，与 orbs 的 linked_repos 同值）：
+	// 只需重推该 orb 上各线程的 linkedRepos。
+	OrbEventLinkedRepos = "linked_repos"
 )
 
 // orbEventResync 是线程服务自己排入的事件（不来自 orbs）：按库里的当前行重读 orb 状态，走 handleOrbEvent 的同一条路径。
@@ -179,4 +182,11 @@ type Orbs interface {
 	Pause(ctx context.Context, orbID, mode string) error
 	// SwapProbe 对 orb 发 ctl swap.probe（M37：改绑前验证线程的会话能在目标 orb 上续上；见 orbs.Service.SwapProbe）。
 	SwapProbe(ctx context.Context, orbID string, threads []apigen.LinkCtlSwapProbeThread, timeout time.Duration) (apigen.LinkCtlSwapProbeResult, error)
+	// MountLinked 给 orb 挂载关联仓库（M53）：写入 orb_repos（pending）并在后台同步；挂载总数超过上限时返回
+	// orbs.ErrMountLimit。
+	MountLinked(ctx context.Context, orbID string, mounts []orbs.LinkedMount) error
+	// CopyLinked 把来源 orb 的挂载复制给新 orb（分叉、热换、恢复；不触发同步，新 orb 的 setup 会带上）。
+	CopyLinked(ctx context.Context, fromOrb, toOrb string) error
+	// SyncLinked 对 orb 下发一次 linked.apply 并回写挂载状态（orb 不在 ready 时无操作）。
+	SyncLinked(ctx context.Context, orbID string) error
 }

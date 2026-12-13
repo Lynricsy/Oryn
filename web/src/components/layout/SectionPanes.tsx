@@ -1,10 +1,18 @@
 /**
- * 四个分区侧栏的滑动轨道：四个 pane 并排同时挂载，切换只改轨道的 `translate`（`--section-i`，200ms；减少动态时
+ * 四个分区侧栏的滑动轨道：四个槽位并排，内容首次进入后保留，切换只改轨道的 `translate`（`--section-i`，200ms；减少动态时
  * 轨道不滑、新分区 150ms 淡入，见 index.css 的 `.section-track`）。DOM 不卸载，所以滚动位置、分组展开都保留。
  * 非当前的 pane 带 `inert` + `aria-hidden`：不可聚焦、读屏忽略。
+ * 视觉滑动与底板同一帧启动，快照和数据订阅在路由提交时更新，慢页不会挡住触摸反馈。
  */
-import type { CSSProperties, ReactNode } from "react";
+import {
+	type CSSProperties,
+	memo,
+	type ReactNode,
+	useContext,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useBotWorkersReveal } from "../../lib/bot-workers";
 import {
 	SECTION_LABEL_KEYS,
 	SECTION_ORDER,
@@ -14,9 +22,22 @@ import { AssistantPane } from "./AssistantPane";
 import { MorePane } from "./MorePane";
 import { ProjectsPane } from "./ProjectsPane";
 import { ThreadsPane } from "./ThreadsPane";
-import { useSection } from "./useSection";
+import { SectionPreview, useSection } from "./useSection";
 
-function Pane({ id, active }: { id: SectionId; active: boolean }): ReactNode {
+const Pane = memo(function Pane({
+	id,
+	active,
+}: {
+	id: SectionId;
+	active: boolean;
+}): ReactNode {
+	// 助手侧栏还承接跨区的「展开并滚入视野」操作，不能等切换完才订阅它。
+	const reveal = useBotWorkersReveal();
+	const [visited, setVisited] = useState(active);
+	if (!visited) {
+		if (!active && !(id === "assistant" && reveal)) return null;
+		setVisited(true);
+	}
 	switch (id) {
 		case "threads":
 			return <ThreadsPane active={active} />;
@@ -27,11 +48,12 @@ function Pane({ id, active }: { id: SectionId; active: boolean }): ReactNode {
 		case "more":
 			return <MorePane active={active} />;
 	}
-}
+});
 
 export function SectionPanes(): ReactNode {
 	const { t } = useTranslation();
 	const section = useSection();
+	const selected = useContext(SectionPreview) ?? section;
 	return (
 		<div
 			data-testid="section-panes"
@@ -40,11 +62,11 @@ export function SectionPanes(): ReactNode {
 			<div
 				className="section-track"
 				style={
-					{ "--section-i": SECTION_ORDER.indexOf(section) } as CSSProperties
+					{ "--section-i": SECTION_ORDER.indexOf(selected) } as CSSProperties
 				}
 			>
 				{SECTION_ORDER.map((id) => {
-					const on = id === section;
+					const on = id === selected;
 					return (
 						<section
 							key={id}
@@ -56,7 +78,7 @@ export function SectionPanes(): ReactNode {
 							aria-label={t(SECTION_LABEL_KEYS[id])}
 							className="section-pane flex min-w-0 flex-col"
 						>
-							<Pane id={id} active={on} />
+							<Pane id={id} active={id === section} />
 						</section>
 					);
 				})}

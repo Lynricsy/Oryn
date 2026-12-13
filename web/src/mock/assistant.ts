@@ -58,6 +58,7 @@ const THINKING_LEVELS: Record<string, true> = {
 	high: true,
 	xhigh: true,
 	max: true,
+	persistent: true,
 	auto: true,
 };
 
@@ -378,6 +379,7 @@ export class MockAssistant {
 				internal: b.internal,
 				mcp: b.mcp,
 				...(b.model ? { model: b.model } : {}),
+				...(b.thinkingLevel ? { thinkingLevel: b.thinkingLevel } : {}),
 				dailyUsd: b.dailyUsd,
 				preferences: b.preferences ?? "",
 				mcpTools: b.mcpTools ?? {},

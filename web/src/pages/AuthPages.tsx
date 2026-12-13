@@ -25,6 +25,7 @@ import {
 	usePasswordEnrollForm,
 } from "../components/PasswordTotp";
 import { CopyButton } from "../components/ui/CopyButton";
+import { Icon } from "../components/ui/icons";
 import {
 	Button,
 	ErrorText,
@@ -32,6 +33,8 @@ import {
 	Spinner,
 	TextInput,
 } from "../components/ui/primitives";
+import { host } from "../lib/host";
+import { openInAppUrl } from "../lib/open-in-app";
 import { unwrapOptions } from "../lib/webauthn";
 
 /** 初始化令牌放在 URL 片段（`/setup#token=ost_…`），不进反代访问日志。 */
@@ -268,14 +271,18 @@ export const fullPage = {
 
 /**
  * 登录成功后的去处：`/portal/auth?…`（portal 握手的主域名端点，计划 M4 4.3）整页跳转到服务端，
- * 由它签发一次性码并回跳 portal 主机；其余站内路径走路由内跳转，非站内路径回首页。
+ * 由它签发一次性码并回跳 portal 主机；其余站内路径（连同查询串，例如 PWA 分享的 `/intake?pwa=…`）走路由内跳转，
+ * 非站内路径（含 `//` 开头的协议相对地址）回首页。
  */
 export function goAfterLogin(
 	next: string,
 	navigate: (to: string, opts: { replace: boolean }) => void,
 ): void {
 	if (next.startsWith("/portal/auth?")) fullPage.replace(next);
-	else navigate(next.startsWith("/") ? next : "/", { replace: true });
+	else
+		navigate(next.startsWith("/") && !next.startsWith("//") ? next : "/", {
+			replace: true,
+		});
 }
 
 export function LoginPage(): ReactNode {
@@ -439,6 +446,16 @@ export function LoginPage(): ReactNode {
 					</form>
 				)}
 				<ErrorText error={error} />
+				{/* 扫二维码到了手机浏览器的登录页（M52）：装了 App 的直接在 App 里打开要去的页面；已在壳里时不显示 */}
+				{host.kind === "web" && (
+					<a
+						href={openInAppUrl(next)}
+						className="inline-flex items-center justify-center gap-1.5 text-muted text-xs hover:text-fg"
+					>
+						<Icon name="device" size={12} aria-hidden />
+						{t("openInApp.action")}
+					</a>
+				)}
 			</div>
 		</AuthCard>
 	);

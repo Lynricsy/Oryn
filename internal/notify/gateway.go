@@ -199,7 +199,8 @@ func (s *Service) gatewaySender(sub db.PushSubscription) Sender { return gateway
 var errGatewayChanged = errors.New("push gateway changed; subscription dropped")
 
 // Send 加密载荷（明文上限 pushproto.MaxPlaintext，超出时去掉正文）后以主机签名 `POST /v1/push`。
-// 非撤回消息带 collapse（按线程，网关看不出线程）；撤回带 withdraw、不带 collapse，免得顶掉同线程尚未送达的通知。
+// 不带 collapse：同一线程的每条通知在 iOS 通知中心里各自保留、按 threadIdentifier 叠成一组（像聊天 App 那样逐条可见），
+// 而不是新的顶掉旧的；已读线程的通知由 App 清掉（host_clear_notifications）。撤回带 withdraw。
 func (g gatewaySender) Send(ctx context.Context, m Message) Result {
 	grant, ok := strings.CutPrefix(g.sub.Endpoint, g.s.cfg.Gateway.Origin+pushproto.PathGrants+"/")
 	if !ok || !pushproto.IDPattern.MatchString(grant) {
@@ -215,13 +216,7 @@ func (g gatewaySender) Send(ctx context.Context, m Message) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
-	req := pushproto.PushRequest{Grant: grant, ID: m.NotificationID, E: base64.RawURLEncoding.EncodeToString(ct)}
-	if m.Withdraw {
-		req.Withdraw = true
-	} else {
-		tag, _ := pushTag(m)
-		req.Collapse = pushproto.Collapse(grant, tag)
-	}
+	req := pushproto.PushRequest{Grant: grant, ID: m.NotificationID, E: base64.RawURLEncoding.EncodeToString(ct), Withdraw: m.Withdraw}
 	resp, err := g.s.gatewayPost(ctx, pushproto.PathPush, req)
 	if err != nil {
 		return netResult(err)

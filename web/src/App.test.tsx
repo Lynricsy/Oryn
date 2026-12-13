@@ -1,22 +1,26 @@
 /** 路由：鉴权跳转；项目分区（M9.6）的路由与 `/settings/projects` 的重定向；设置首页与旧设置地址的重定向；渲染异常由顶层错误边界接住。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode, useEffect } from "react";
 import type * as ReactRouter from "react-router";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { host } from "./lib/host";
 
 vi.mock("./realtime/socket", () => ({
 	realtime: {
 		connect: vi.fn(),
 		close: vi.fn(),
+		prepareIntent: vi.fn(),
+		prefetchThread: vi.fn(),
 		send: vi.fn(),
 		onSchedulesChanged: vi.fn(() => () => undefined),
 		onGitHubChanged: vi.fn(() => () => undefined),
 		onSshChanged: vi.fn(() => () => undefined),
 		onProjectRepoChanged: vi.fn(() => () => undefined),
 		onProjectTodosChanged: vi.fn(() => () => undefined),
+		onProjectLinksChanged: vi.fn(() => () => undefined),
 		onBoxesChanged: vi.fn(() => () => undefined),
 		onAssistantIdentityChanged: vi.fn(() => () => undefined),
 		onBotsChanged: vi.fn(() => () => undefined),
@@ -163,6 +167,70 @@ describe("路由与鉴权", () => {
 		signedOut();
 		renderAt("/pair");
 		expect(await screen.findByText("请先登录再批准设备。")).toBeInTheDocument();
+	});
+});
+
+describe("原生冷启动意图", () => {
+	const h = host as { kind: "tauri" | "web" };
+	afterEach(() => {
+		h.kind = "web";
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	it("严格模式握手只取一次，同拍点击先于旧回包，不访问旧项目", async () => {
+		h.kind = "tauri";
+		signedIn();
+		let navigate: ((path: string) => void) | undefined;
+		vi.spyOn(host, "onNavigate").mockImplementation((fn) => {
+			navigate = fn;
+			return () => {
+				navigate = undefined;
+			};
+		});
+		const ready = vi.spyOn(host, "ready").mockImplementation(async () => {
+			navigate?.("/projects/newest");
+			return "/projects/older";
+		});
+		const qc = new QueryClient();
+		render(
+			<StrictMode>
+				<QueryClientProvider client={qc}>
+					<MemoryRouter initialEntries={["/projects/wrong"]}>
+						<App />
+					</MemoryRouter>
+				</QueryClientProvider>
+			</StrictMode>,
+		);
+		expect(await screen.findByTestId("page")).toHaveTextContent("HOME newest");
+		expect(ready).toHaveBeenCalledTimes(1);
+	});
+
+	it("公开页不连接私有实时通道，仍能接收下一次站内点击", async () => {
+		h.kind = "tauri";
+		signedIn();
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		let navigate: ((path: string) => void) | undefined;
+		vi.spyOn(host, "onNavigate").mockImplementation((fn) => {
+			navigate = fn;
+			return () => {
+				navigate = undefined;
+			};
+		});
+		renderAt("/s/abc");
+		await act(async () => {});
+		expect(
+			vi
+				.mocked(fetch)
+				.mock.calls.some(
+					([r]) => r instanceof Request && r.url.endsWith("/me"),
+				),
+		).toBe(false);
+		act(() => navigate?.("/projects/p2?tab=tasks#latest"));
+		expect(await screen.findByTestId("page")).toHaveTextContent("HOME p2");
+		expect(screen.getByTestId("where")).toHaveTextContent(
+			"/projects/p2?tab=tasks#latest",
+		);
 	});
 });
 

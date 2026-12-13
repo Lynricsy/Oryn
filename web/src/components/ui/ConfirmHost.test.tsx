@@ -1,6 +1,6 @@
 /**
  * 应用内确认的宿主：标题 / 说明 / 动作词、初始焦点在「取消」、Esc 与取消结算为 false、确认为 true，
- * 新请求顶掉还开着的旧请求时旧的按取消结算。
+ * 新请求顶掉还开着的旧请求时旧的按取消结算；有元素全屏时对话框挂进全屏元素（不然看不见），全屏元素里的其余内容 inert。
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -67,5 +67,32 @@ describe("ConfirmHost", () => {
 			fireEvent.click(screen.getByTestId("confirm-ok"));
 		});
 		await expect(newer).resolves.toBe(true);
+	});
+
+	it("有元素全屏时挂进全屏元素，旁支 inert；关闭后撤销", async () => {
+		const fs = document.createElement("div");
+		const sibling = document.createElement("button");
+		fs.append(sibling);
+		document.body.append(fs);
+		Object.defineProperty(document, "fullscreenElement", {
+			configurable: true,
+			get: () => fs,
+		});
+		try {
+			render(<ConfirmHost />);
+			act(() => {
+				void confirmAction({ title: "接管桌面？", action: "接管" });
+			});
+			const dialog = screen.getByRole("dialog", { name: "接管桌面？" });
+			expect(fs.contains(dialog)).toBe(true);
+			expect(sibling).toHaveAttribute("inert");
+			await act(async () => {
+				fireEvent.click(screen.getByTestId("confirm-cancel"));
+			});
+			expect(sibling).not.toHaveAttribute("inert");
+		} finally {
+			Reflect.deleteProperty(document, "fullscreenElement");
+			fs.remove();
+		}
 	});
 });

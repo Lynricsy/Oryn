@@ -61,11 +61,13 @@ export function readTargetOf(
 	return n.threadId ? { threadId: n.threadId } : { id: n.id };
 }
 
-/** 与服务端推送载荷的 tag 同形：线程 id 末 12 位；没有线程时 budget → "oryn-budget"，其余 → "oryn-automations"。 */
+/** 与服务端推送按同一 tag 合并：线程或房间 id 末 12 位；其余按种类。 */
 export function notificationTag(
-	n: Pick<AppNotification, "threadId" | "kind">,
+	n: Pick<AppNotification, "threadId" | "kind"> & { url?: string },
 ): string {
 	if (n.threadId) return `oryn-${n.threadId.slice(-12)}`;
+	const room = n.url && roomRoute(n.url);
+	if (room) return `oryn-room-${room.slice(-12)}`;
 	return n.kind === "budget" ? "oryn-budget" : "oryn-automations";
 }
 
@@ -100,13 +102,16 @@ export interface NotificationsState {
 	setPushActive(on: boolean): void;
 }
 
-/** 站内跳转（AppShell 注入 react-router 的 navigate）；未注入时退回整页跳转。 */
-let navigateTo: (url: string) => void = (url) => {
-	location.assign(url);
-};
+/** AppShell 注入站内意图导航；已切到公开页时退回整页跳转。 */
+let navigateTo: ((url: string) => void) | undefined;
 
-export function setNotificationNavigator(fn: (url: string) => void) {
+export function setNotificationNavigator(
+	fn: (url: string) => void,
+): () => void {
 	navigateTo = fn;
+	return () => {
+		if (navigateTo === fn) navigateTo = undefined;
+	};
 }
 
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -114,6 +119,9 @@ const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const arrivedDuringLoad = new Set<AppNotification[]>();
 /** 每次已读（本地或其它设备）加一；`load()` 据此判断应答是否可能已过期。 */
 let readGeneration = 0;
+/** 多次刷新乱序返回时，只接受比已应用的快照更新的请求。 */
+let latestLoad = 0;
+let appliedLoad = 0;
 
 /** 系统通知（浏览器、桌面壳）的文字：系统字体画不了 Nerd 字形，标题卡片的 Nerd 图标去掉（服务端推送同样处理）。 */
 function systemNotificationText(n: AppNotification): {
@@ -132,7 +140,8 @@ function showSystemNotification(n: AppNotification) {
 	});
 	sys.onclick = () => {
 		window.focus();
-		navigateTo(n.url);
+		if (navigateTo) navigateTo(n.url);
+		else location.assign(n.url);
 		sys.close();
 	};
 }
@@ -171,6 +180,7 @@ export const notificationsStore = createStore<NotificationsState>(
 			loaded: false,
 			pushActive: false,
 			load: async () => {
+				const request = ++latestLoad;
 				const arrived: AppNotification[] = [];
 				const gen = readGeneration;
 				arrivedDuringLoad.add(arrived);
@@ -187,8 +197,13 @@ export const notificationsStore = createStore<NotificationsState>(
 				} finally {
 					arrivedDuringLoad.delete(arrived);
 				}
-				// 请求期间有过已读：应答未必反映它，再取一次
-				if (gen !== readGeneration) return get().load();
+				if (request < appliedLoad) return;
+				// 请求期间有过已读：应答未必反映它，只由最新请求负责重取。
+				if (gen !== readGeneration) {
+					if (request === latestLoad) return get().load();
+					return;
+				}
+				appliedLoad = request;
 				const ids = new Set(res.notifications.map((n) => n.id));
 				const extra = arrived.filter((n) => !ids.has(n.id));
 				set({
@@ -259,6 +274,10 @@ export const notificationsStore = createStore<NotificationsState>(
 			},
 			onRead: (target) => {
 				applyRead(target);
+				// 移动壳：已读（本机或别处，服务端广播）的线程不再在通知中心里留着已投递的系统通知；单条（无线程）的不清
+				if (!target) host.mobile?.clearNotifications();
+				else if ("threadId" in target)
+					host.mobile?.clearNotifications(target.threadId);
 				if (target) void get().load();
 			},
 			markRead: async (target) => {

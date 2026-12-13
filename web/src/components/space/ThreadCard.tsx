@@ -47,7 +47,7 @@ export function ThreadCard({
 		? projects.data?.projects?.find((p) => p.id === thread.projectId)
 		: undefined;
 	const awaiting = thread.state === "awaiting_input";
-	const alert = workAlert(thread.state, thread.workState);
+	const alert = workAlert(thread.state, thread);
 	const line =
 		thread.state === "working" && thread.activity
 			? thread.activity
@@ -89,16 +89,16 @@ export function ThreadCard({
 						/>
 					)}
 					<span className="min-w-0 truncate">{line}</span>
-					{alert && thread.workState && (
+					{alert && (
 						// 工作还没推送（或正在核对）：一句摘要，全文在 title
 						<span
 							data-work={alert}
-							title={workStateDetails(t, thread.workState).join(" · ")}
+							title={workStateDetails(t, thread)}
 							className={`inline-flex min-w-0 items-center gap-1 ${alert === "push" ? "text-warn" : ""}`}
 						>
 							<Icon name="upload" size={11} aria-hidden className="shrink-0" />
 							<span className="min-w-0 truncate">
-								{workStateSummary(t, thread.workState, alert)}
+								{workStateSummary(t, thread, alert)}
 							</span>
 						</span>
 					)}

@@ -42,6 +42,19 @@ ORDER BY created_at DESC;
 -- name: ListOrbsByState :many
 SELECT * FROM orbs WHERE state = @state ORDER BY created_at;
 
+-- The idle loop needs only activity times. Preselect possible retirements; recheck those before freezing.
+-- name: ListIdleOrbCandidates :many
+SELECT o.id, o.state_changed_at, o.last_agent_activity_at, o.last_user_interaction_at,
+       CAST(o.state = 'ready' AND o.computer = 0
+            AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
+            AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.archived_at IS NULL) AS BOOLEAN) AS retired
+FROM orbs o
+WHERE o.state = @state AND o.kind <> 'runner' AND o.box = 0 AND o.coordinator = 0 AND o.sandbox_network IS NULL
+ORDER BY o.created_at;
+
+-- name: ListMaintainedOrbIDs :many
+SELECT orb_id FROM workspace_archives WHERE state IN ('exporting', 'verifying');
+
 -- name: SetOrbState :exec
 UPDATE orbs SET state = @state, state_changed_at = @state_changed_at WHERE id = @id;
 
@@ -101,6 +114,14 @@ SELECT o.id AS orb_id,
                    ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
 FROM orbs o
 WHERE o.deleted_at IS NULL AND o.state = 'failed';
+
+-- name: ListFailedThreadOrbs :many
+SELECT o.id AS orb_id,
+    CAST(COALESCE((SELECT e.detail FROM orb_events e
+                   WHERE e.orb_id = o.id AND e.to_state = 'failed'
+                   ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
+FROM orbs o
+WHERE o.state = 'failed' AND o.id IN (SELECT orb_id FROM threads WHERE state = 'error' AND orb_id IS NOT NULL);
 
 -- name: ListOrbEventsSince :many
 SELECT * FROM orb_events WHERE orb_id = @orb_id AND ts >= @since ORDER BY id;

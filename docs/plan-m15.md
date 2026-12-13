@@ -158,7 +158,7 @@
   - 每条规则可以配置模型池（随机取一个）和思考级别；
   - 触发正文或跟进评论中单独成行的 `/model <别名>`、`/thinking <级别>` 用于覆盖，只认维护者（OWNER、MEMBER、COLLABORATOR 或规则维护者列表）；
   - 别名匹配顺序：完整 id，然后斜杠后的短名，最后子串；
-  - 思考级别别名：`off|none|no`、`lo|low`、`med|medium`、`hi|high`、`xhi|xhigh`、`max`。
+  - 思考级别别名：`off|none|no`、`lo|low`、`med|medium`、`hi|high`、`xhi|xhigh`、`max`、`pe|pers|persistent`。
 - **R15** issue 线程状态机：
   - 状态集合：`new`、`reproducing`、`fixing`、`reviewing`、`opened`、`needs_info`、`merged`、`closed`、`abandoned`，线程页头可见；
   - `issues.closed` 或 PR 合并时，状态变为 `closed` 或 `merged`，orb 立即冻结，线程不删除；cleanup 同样立即冻结；只有 `github_abort_task` 把冻结推迟到本回合结束（工具应答要先送到 agent）；发布线程不冻结（v8）；

@@ -1,13 +1,13 @@
-//! 移动端的纯逻辑：导航判定、推送状态归并与订阅同步（含官方推送网关的登记编排）、分享接收流程、`MobileInfo`、
-//! 原生底栏 / 页头 / 竖栏入参校验。
+//! 移动端的纯逻辑：导航判定、推送状态归并与订阅同步（含官方推送网关的登记编排）、落点发布、`MobileInfo`、
+//! 原生底栏 / 页头 / 竖栏入参校验。分享进来的流程在 [`crate::intake`]（桌面共用）。
 //!
 //! 不带平台 `cfg`、不依赖 Tauri：原生能力经 [`Native`]、网络经 [`Api`]，在主机上即可单测。
-//! 桌面不调用这里（只在单测里覆盖），故整体允许未使用。
+//! 桌面只用导航判定与外链（其余只在单测里覆盖），故整体允许未使用。
 #![cfg_attr(not(mobile), allow(dead_code))]
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -15,8 +15,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri_plugin_oryn_mobile::{
     CornerRadii, HeaderIcon, HeaderItem, HeaderMenu, HeaderMenuCmd, HeaderMenuKind, HeaderOp,
-    HeaderPalette, HeaderSeg, HeaderShow, HeaderSpec, Insets, Permission, PushChannel, PushState,
-    RailPart, RailSpec, ShareIntake, TabBarFrame, TabBarIcon, TabBarItem, TabBarSpec,
+    HeaderPalette, HeaderSeg, HeaderShow, HeaderSpec, Insets, IntakeShortcut, Permission,
+    PushChannel, PushState, RailPart, RailSpec, TabBarFrame, TabBarIcon, TabBarItem, TabBarSpec,
 };
 
 pub use tauri_plugin_oryn_mobile::PushTransport as Transport;
@@ -24,7 +24,7 @@ pub use tauri_plugin_oryn_mobile::PushTransport as Transport;
 use crate::api::{Api, ApiError, GatewayCall, GatewayInfo, GatewayReply, PushSubscription};
 use crate::config::TokenStoreKind;
 use crate::eventlog::EventLog;
-use crate::i18n::{self, Lang};
+use crate::intake::{self, Intake, IntakeTarget, Staging};
 use crate::pushgw::{self, DeviceKey, Grant, Ledger, Revoke};
 use crate::secrets::TokenStore;
 use crate::session::Connection;
@@ -853,89 +853,6 @@ pub fn rail_tap_event(
     Some(detail)
 }
 
-// ---------------------------------------------------------------- 分享
-
-/// 上传失败或被原生侧拒收的文件。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ShareFailed {
-    pub name: String,
-    /// `upload` / `too_large` / `too_many` / `unreadable`。
-    pub reason: String,
-}
-
-/// 下发给页面的分享（`{type:"share", share}` 的 `share`）。
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ShareOut {
-    pub id: String,
-    pub text: Option<String>,
-    /// 服务端返回的 Attachment JSON 原样。
-    pub attachments: Vec<Value>,
-    pub failed: Vec<ShareFailed>,
-}
-
-impl ShareOut {
-    pub fn event(&self) -> Value {
-        json!({"type": "share", "share": self})
-    }
-}
-
-/// 分享槽：同一时刻只保留最新一次（新的到来时旧的作废）。
-/// 每次收到分享代次加一；上传跨网络 await，完成时只接受仍是最新代次的结果——不能拿 `incoming` 是否为空判断，
-/// 较新的分享可能也已被取走上传、甚至已下发（代码审查第 4 条）。
-#[derive(Debug, Default)]
-pub struct Shares {
-    /// 收到、尚未上传（未进入应用时在这里等待）。
-    incoming: Option<ShareIntake>,
-    /// 已上传、等页面确认。
-    ready: Option<ShareOut>,
-    /// 最近一次收到的分享的代次。
-    latest: u64,
-}
-
-impl Shares {
-    /// 收下新分享；返回被它取代、需要清掉缓存的旧分享 id。
-    pub fn receive(&mut self, s: ShareIntake) -> Vec<String> {
-        let mut stale: Vec<String> = Vec::new();
-        stale.extend(self.incoming.take().map(|s| s.id));
-        stale.extend(self.ready.take().map(|s| s.id));
-        self.incoming = Some(s);
-        self.latest += 1;
-        stale
-    }
-
-    /// 取走待上传的分享与它的代次（[`Self::set_ready`] 时交回）。
-    pub fn take_incoming(&mut self) -> Option<(ShareIntake, u64)> {
-        self.incoming.take().map(|s| (s, self.latest))
-    }
-
-    /// 上传完成。上传期间又收到过新分享（代次已变）时这份作废：返回 `Err(它的 id)`。
-    pub fn set_ready(&mut self, out: ShareOut, generation: u64) -> Result<(), String> {
-        if generation != self.latest {
-            return Err(out.id);
-        }
-        self.ready = Some(out);
-        Ok(())
-    }
-
-    pub fn ready(&self) -> Option<&ShareOut> {
-        self.ready.as_ref()
-    }
-
-    pub fn has_incoming(&self) -> bool {
-        self.incoming.is_some()
-    }
-
-    /// 页面确认；只认当前待确认的那一次（id 来自页面，不能拿去删任意目录）。
-    pub fn ack(&mut self, id: &str) -> bool {
-        if self.ready.as_ref().is_some_and(|r| r.id == id) {
-            self.ready = None;
-            true
-        } else {
-            false
-        }
-    }
-}
-
 // ---------------------------------------------------------------- 网关登记的错误码（K6）
 
 /// 网关地址不在本构建的受信列表里。
@@ -1049,20 +966,24 @@ struct GwErrorBody {
 
 // ---------------------------------------------------------------- 编排
 
-/// 原生侧能力（oryn-mobile 插件的 Kotlin / Swift 实现；单测有假实现）。
-pub trait Native: Send + Sync + 'static {
-    fn push_state(&self) -> Result<PushState, String>;
+/// 原生侧能力（oryn-mobile 插件的 Kotlin / Swift 实现；单测有假实现）。分享的暂存也归它（[`Staging`]）。
+pub trait Native: Staging + Clone {
+    /// iOS 要等通知权限查询回调才有结果：异步，不占运行时线程。
+    fn push_state(&self) -> impl Future<Output = Result<PushState, String>> + Send;
     /// `vapid` 只有 UnifiedPush 用（gms 包缺省走 FCM、iOS 走 APNs 时为 `None`）。
     fn push_enable(
         &self,
         vapid: Option<&str>,
         transport: Transport,
     ) -> impl Future<Output = Result<PushState, String>> + Send;
-    fn push_disable(&self) -> Result<PushState, String>;
+    fn push_disable(&self) -> Result<(), String>;
     /// 记下已登记的端点、订阅 id 与服务器（Android 的后台任务在 App 不在前台时据此重新登记 UnifiedPush）。
     fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String>;
-    fn share_ack(&self, id: &str);
-    fn toast(&self, text: &str);
+    /// 把落点发布给系统（Android 直达分享目标、iOS 建议行）；返回实际发布的个数。
+    fn intake_targets(
+        &self,
+        targets: &[IntakeShortcut],
+    ) -> impl Future<Output = Result<u32, String>> + Send;
 }
 
 #[derive(Default)]
@@ -1073,19 +994,22 @@ struct Inner {
     transient: u32,
     /// 最近一次同步以暂时失败结束、还没到上限：等退避后再同步（[`MobileCore::retry_after`]）。
     retry_pending: bool,
-    shares: Shares,
+    /// 上次发布成功的直达目标与个数（页面每次回到前台都同步一次，没变就不再重绘头像）。
+    intake_published: Option<(Vec<IntakeShortcut>, u32)>,
     corner_radii: CornerRadii,
     insets: Insets,
     safe_area: Insets,
 }
 
-/// 推送订阅同步（含网关授权）与分享流程的编排（进程级一份）。
+/// 推送订阅同步（含网关授权）、分享与落点发布的编排（进程级一份）。
 pub struct MobileCore<N: Native, A: Api> {
     native: N,
     api: Arc<A>,
     log: EventLog,
     platform: Platform,
     inner: Mutex<Inner>,
+    /// 分享进来（暂存在原生侧；页面 bridge < 15 时走旧流程）。
+    pub intake: Intake<N, A>,
     /// 串行化订阅同步：插件事件、`host_ready`、回到前台可能同时触发。
     sync_lock: tokio::sync::Mutex<()>,
     /// 账本所在目录（`<app_config_dir>`）。
@@ -1114,6 +1038,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
     ) -> Self {
         let ledger = Ledger::load(&dir);
         Self {
+            intake: Intake::new(native.clone(), api.clone(), log.clone(), true),
             native,
             api,
             log,
@@ -1188,15 +1113,20 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         (g.corner_radii, g.insets, g.safe_area)
     }
 
-    pub fn push_view(&self) -> PushView {
-        let state = self.native.push_state().ok();
+    pub async fn push_view(&self) -> PushView {
+        let state = self.native.push_state().await.ok();
         let sync_error = self.inner().sync_error.clone();
         let grant = self.ledger().grant.clone();
         push_view(state.as_ref(), sync_error.as_deref(), grant.as_ref())
     }
 
-    pub fn info(&self, version: &str, token_store: TokenStoreKind, webview: &str) -> MobileInfo {
-        let push = self.push_view();
+    pub async fn info(
+        &self,
+        version: &str,
+        token_store: TokenStoreKind,
+        webview: &str,
+    ) -> MobileInfo {
+        let push = self.push_view().await;
         let g = self.inner();
         MobileInfo {
             version: version.to_string(),
@@ -1217,7 +1147,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         let Some(conn) = conn else { return false };
         let _serial = self.sync_lock.lock().await;
         self.flush_revokes().await;
-        let Ok(state) = self.native.push_state() else {
+        let Ok(state) = self.native.push_state().await else {
             return false;
         };
         if state.enabled && gateway_channel(state.channel) {
@@ -1670,7 +1600,11 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         let Some(conn) = conn else { return false };
         if self.take_auto_enable() {
             let eligible = self.platform == Platform::Ios
-                || self.native.push_state().is_ok_and(|s| s.fcm_available);
+                || self
+                    .native
+                    .push_state()
+                    .await
+                    .is_ok_and(|s| s.fcm_available);
             if eligible {
                 self.log.log("push.auto_enable", json!({}));
                 if let Err(e) = self.push_enable(Some(conn), Transport::Default).await {
@@ -1690,7 +1624,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         transport: Transport,
     ) -> Result<(), String> {
         let conn = conn.ok_or_else(|| "not_connected".to_string())?;
-        let prev = self.native.push_state().ok();
+        let prev = self.native.push_state().await.ok();
         let gateway_default =
             transport == Transport::Default && prev.as_ref().is_some_and(|s| s.fcm_available);
         let vapid = if self.platform == Platform::Android && !gateway_default {
@@ -1726,7 +1660,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
     /// `host_push_disable`：尽力吊销网关授权（失败进待吊销队列）→ 尽力删服务器上的订阅 → 无条件停用本机推送。
     pub async fn push_disable(&self, conn: Option<&Connection>) {
         self.retire_grant().await;
-        if let (Some(conn), Some(id)) = (conn, self.subscription_id()) {
+        if let (Some(conn), Some(id)) = (conn, self.subscription_id().await) {
             let _ = self
                 .api
                 .push_unsubscribe(&conn.base, &conn.token, &id)
@@ -1750,8 +1684,8 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         self.disable_local();
     }
 
-    pub fn subscription_id(&self) -> Option<String> {
-        self.native.push_state().ok()?.subscription_id
+    pub async fn subscription_id(&self) -> Option<String> {
+        self.native.push_state().await.ok()?.subscription_id
     }
 
     /// 只停用本机推送（令牌已失效或即将删除时）。
@@ -1762,88 +1696,35 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         self.set_sync_error(None);
     }
 
-    /// 原生侧收到系统分享。
-    pub fn share_received(&self, s: ShareIntake) {
-        self.log.log(
-            "share.received",
-            json!({"text": s.text.is_some(), "files": s.files.len(), "rejected": s.rejected.len()}),
-        );
-        let stale = self.inner().shares.receive(s);
-        for id in stale {
-            self.native.share_ack(&id);
-        }
-    }
-
-    pub fn has_incoming_share(&self) -> bool {
-        self.inner().shares.has_incoming()
-    }
-
-    /// 已进入应用时上传待处理的分享；返回要发给页面的 `share` 事件（没有待处理或已作废时 `None`）。
-    pub async fn process_share(&self, conn: &Connection, lang: Lang) -> Option<Value> {
-        let (intake, generation) = self.inner().shares.take_incoming()?;
-        if !intake.files.is_empty() {
-            self.native.toast(i18n::share_importing(lang));
-        }
-        let mut failed: Vec<ShareFailed> = intake
-            .rejected
-            .iter()
-            .map(|r| ShareFailed {
-                name: r.name.clone(),
-                reason: r.reason.clone(),
-            })
-            .collect();
-        let mut attachments = Vec::with_capacity(intake.files.len());
-        for f in &intake.files {
-            match self
-                .api
-                .upload_attachment(&conn.base, &conn.token, &f.name, Path::new(&f.path))
-                .await
-            {
-                Ok(att) => attachments.push(att),
-                Err(e) => {
-                    self.log.log(
-                        "share.upload_error",
-                        json!({"name": f.name, "error": e.to_string()}),
-                    );
-                    failed.push(ShareFailed {
-                        name: f.name.clone(),
-                        reason: "upload".into(),
-                    });
-                }
-            }
-        }
-        self.log.log(
-            "share.uploaded",
-            json!({"count": attachments.len(), "failed": failed.len()}),
-        );
-        let out = ShareOut {
-            id: intake.id,
-            text: intake.text,
-            attachments,
-            failed,
+    /// `host_intake_targets_set`：把落点里带线程的发布给系统（Android 前 [`intake::INTAKE_SHORTCUTS`] 个直达目标，
+    /// iOS 至多 [`intake::INTAKE_SUGGESTIONS`] 条建议行）；与上次发布成功的一样就不再调原生侧。
+    pub async fn intake_targets_set(&self, targets: &[IntakeTarget]) -> Result<u32, String> {
+        let max = match self.platform {
+            Platform::Ios => intake::INTAKE_SUGGESTIONS,
+            Platform::Android => intake::INTAKE_SHORTCUTS,
         };
-        let event = out.event();
-        let ready = self.inner().shares.set_ready(out, generation);
-        match ready {
-            Ok(()) => Some(event),
-            Err(stale) => {
-                self.native.share_ack(&stale);
-                None
+        let list = intake::intake_shortcuts(targets, max);
+        let cached = self
+            .inner()
+            .intake_published
+            .as_ref()
+            .filter(|(prev, _)| *prev == list)
+            .map(|(_, n)| *n);
+        let published = match cached {
+            Some(n) => n,
+            None => {
+                let n = self.native.intake_targets(&list).await.inspect_err(|e| {
+                    self.log.log("intake.targets_error", json!({"error": e}));
+                })?;
+                self.inner().intake_published = Some((list, n));
+                n
             }
-        }
-    }
-
-    /// 尚未被页面确认的分享事件（`host_ready` 时重发）。
-    pub fn ready_share_event(&self) -> Option<Value> {
-        self.inner().shares.ready().map(ShareOut::event)
-    }
-
-    /// `host_share_ack`：确认后删掉原生侧的缓存目录。
-    pub fn share_ack(&self, id: &str) {
-        if self.inner().shares.ack(id) {
-            self.native.share_ack(id);
-            self.log.log("share.delivered", json!({"id": id}));
-        }
+        };
+        self.log.log(
+            "intake.targets",
+            json!({"count": targets.len(), "published": published}),
+        );
+        Ok(published)
     }
 }
 
@@ -1854,7 +1735,7 @@ mod tests {
     use crate::eventlog::testing::{memory, Buffer};
     use crate::pushgw::tests::verify;
     use crate::secrets::testing::FakeStore;
-    use tauri_plugin_oryn_mobile::{Event, ShareFile, ShareRejected};
+    use tauri_plugin_oryn_mobile::{Event, ShareSource};
 
     const LAUNCHER: &str = "http://tauri.localhost";
     const SERVER: &str = "https://oryn.example.com";
@@ -1913,7 +1794,28 @@ mod tests {
     #[test]
     fn activity_event_parses() {
         let e: Event = serde_json::from_str(r#"{"type":"activity"}"#).unwrap();
-        assert_eq!(e, Event::Activity);
+        assert_eq!(e, Event::Activity { url: None });
+        for (encoded, expected) in [
+            ("%2Fassistant%2Fb%2Fbot_writer", "/assistant/b/bot_writer"),
+            (
+                "%2Fassistant%2FT-01932f6e-8d1a-7c3b-9f2e-0123456789ab",
+                "/assistant/T-01932f6e-8d1a-7c3b-9f2e-0123456789ab",
+            ),
+            (
+                "%2Fassistant%2Frooms%2Froom_01JHXD6210DF116EQG76310V0E",
+                "/assistant/rooms/room_01JHXD6210DF116EQG76310V0E",
+            ),
+            ("%2Fsettings%2Fassistant", "/settings/assistant"),
+        ] {
+            let e: Event = serde_json::from_value(json!({
+                "type": "activity", "url": format!("oryn://go?path={encoded}"),
+            }))
+            .unwrap();
+            let Event::Activity { url: Some(url) } = e else {
+                panic!("missing activity URL");
+            };
+            assert_eq!(crate::deeplink::parse(&url).as_deref(), Some(expected));
+        }
     }
 
     #[test]
@@ -3038,6 +2940,21 @@ mod tests {
         let Event::Share { share } = e else { panic!() };
         assert_eq!(share.files[0].name, "a.png");
         assert_eq!(share.rejected[0].reason, "too_large");
+        // 旧 Kotlin 不带 source：按系统分享面板处理
+        assert_eq!(share.source, ShareSource::Share);
+        assert_eq!(share.target, None);
+        let e: Event = serde_json::from_value(json!({
+            "type": "share",
+            "share": {"id": "1765400000000-9", "source": "text", "text": "选中的字", "files": [], "rejected": [],
+                      "target": {"threadId": "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"}}
+        }))
+        .unwrap();
+        let Event::Share { share } = e else { panic!() };
+        assert_eq!(share.source, ShareSource::Text);
+        assert_eq!(
+            share.target.unwrap().thread_id,
+            "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
+        );
         let e: Event = serde_json::from_value(json!({
             "type": "insets", "cornerRadii": {"tl": 40.5, "tr": 40.5, "bl": 40.5, "br": 40.5},
             "insets": {"top": 0, "right": 0, "bottom": 48, "left": 0},
@@ -3087,13 +3004,13 @@ mod tests {
         state: Mutex<PushState>,
         /// `push_enable` 之后的状态（缺省 `up_state()`）。
         enable_to: Mutex<Option<PushState>>,
-        acked: Mutex<Vec<String>>,
-        toasts: Mutex<Vec<String>>,
         enabled_with: Mutex<Vec<(Option<String>, Transport)>>,
+        /// 每次 `intake_targets` 收到的列表。
+        intake: Mutex<Vec<Vec<IntakeShortcut>>>,
     }
 
     impl Native for Arc<FakeNative> {
-        fn push_state(&self) -> Result<PushState, String> {
+        async fn push_state(&self) -> Result<PushState, String> {
             Ok(self.state.lock().unwrap().clone())
         }
         async fn push_enable(
@@ -3120,10 +3037,9 @@ mod tests {
             };
             Ok(s.clone())
         }
-        fn push_disable(&self) -> Result<PushState, String> {
-            let mut s = self.state.lock().unwrap();
-            *s = PushState::default();
-            Ok(s.clone())
+        fn push_disable(&self) -> Result<(), String> {
+            *self.state.lock().unwrap() = PushState::default();
+            Ok(())
         }
         fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String> {
             assert_eq!(server, SERVER);
@@ -3132,11 +3048,19 @@ mod tests {
             s.subscription_id = Some(id.into());
             Ok(())
         }
-        fn share_ack(&self, id: &str) {
-            self.acked.lock().unwrap().push(id.into());
+        async fn intake_targets(&self, targets: &[IntakeShortcut]) -> Result<u32, String> {
+            self.intake.lock().unwrap().push(targets.to_vec());
+            Ok(targets.len() as u32)
         }
-        fn toast(&self, text: &str) {
-            self.toasts.lock().unwrap().push(text.into());
+    }
+
+    /// 分享的编排在 `intake.rs` 单测；这里的用例不收分享。
+    impl Staging for Arc<FakeNative> {
+        fn discard(&self, _id: &str) {
+            unreachable!("push tests do not share")
+        }
+        fn toast(&self, _text: &str) {
+            unreachable!("push tests do not share")
         }
     }
 
@@ -3160,9 +3084,6 @@ mod tests {
         subscribed: Mutex<Vec<(String, PushSubscription)>>,
         unsubscribe: Mutex<VecDeque<ApiError>>,
         unsubscribed: Mutex<Vec<String>>,
-        uploads: Mutex<Vec<(String, String, Vec<u8>)>>,
-        /// 这些文件名的上传失败。
-        fail_names: Vec<&'static str>,
         /// `GET /api/v1/push/gateway`；`None` = `{origin: GW, hostKey: HOST_A}`。
         gateway: Mutex<Option<Result<GatewayInfo, ApiError>>>,
         /// 假网关：`/v1/info` 的应答体。
@@ -3225,27 +3146,18 @@ mod tests {
                 None => Ok(()),
             }
         }
-        async fn upload_attachment(
+        async fn upload(
             &self,
             _: &str,
-            token: &str,
-            name: &str,
-            path: &Path,
+            _: &str,
+            _: crate::api::Pool,
+            _: &str,
+            _: &std::path::Path,
         ) -> Result<Value, ApiError> {
-            if self.fail_names.contains(&name) {
-                return Err(ApiError::Status {
-                    status: 413,
-                    code: "too_large".into(),
-                    message: String::new(),
-                });
-            }
-            let bytes = std::fs::read(path).map_err(|e| ApiError::Network(e.to_string()))?;
-            let n = self.uploads.lock().unwrap().len();
-            self.uploads
-                .lock()
-                .unwrap()
-                .push((token.into(), name.into(), bytes.clone()));
-            Ok(json!({"id": format!("att_{n}"), "name": name, "size": bytes.len()}))
+            unreachable!("push tests do not upload")
+        }
+        async fn attachment_limit(&self, _: &str, _: &str) -> Result<u64, ApiError> {
+            unreachable!("push tests do not upload")
         }
         async fn push_gateway(&self, _: &str, token: &str) -> Result<GatewayInfo, ApiError> {
             assert_eq!(token, "odt_secret");
@@ -3467,8 +3379,8 @@ mod tests {
             r.native.enabled_with.lock().unwrap().as_slice(),
             [(Some("BVapid".to_string()), Transport::Default)]
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_1"));
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_1"));
         // 已同步：再触发不重复登记
         assert!(!r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(r.api.subscribed.lock().unwrap().len(), 1);
@@ -3479,16 +3391,16 @@ mod tests {
         // 服务器删掉过订阅、重建出新 id：页面要重取
         r.api.subscribe.lock().unwrap().push_back(Ok("ps_2".into()));
         assert!(r.core.sync_push(Some(&conn()), true).await);
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_2"));
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_2"));
         // 分发器换了端点：重新登记
         r.native.state.lock().unwrap().endpoint = Some("http://localhost:7680/upNew".into());
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(r.api.subscribed.lock().unwrap().len(), 4);
 
         r.core.push_disable(Some(&conn())).await;
         assert_eq!(r.api.unsubscribed.lock().unwrap().as_slice(), ["ps_1"]);
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
         // UnifiedPush 不碰网关
         assert!(r.gw().is_empty());
         let ev = r.log.events();
@@ -3506,21 +3418,21 @@ mod tests {
             .unwrap()
             .push_back(Err(ApiError::Network("offline".into())));
         assert!(!r.core.sync_push(Some(&conn()), false).await);
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         r.api
             .subscribe
             .lock()
             .unwrap()
             .push_back(Err(status(400, "push_invalid")));
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("push_invalid"))
         );
         // 下次成功即清掉错误
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         assert_eq!(r.state().synced_endpoint.as_deref(), Some(UP_ENDPOINT));
         assert_eq!(events(&r.log), ["push.sync_error", "push.synced"]);
     }
@@ -3536,7 +3448,7 @@ mod tests {
                 host_key: HOST_A.into(),
             }));
             assert!(r.core.sync_push(Some(&conn()), true).await);
-            let v = r.core.push_view();
+            let v = r.core.push_view().await;
             assert_eq!(
                 (v.state, v.error.as_deref()),
                 (PushViewState::Error, Some(GATEWAY_UNTRUSTED))
@@ -3553,7 +3465,7 @@ mod tests {
     async fn enroll_challenge_grant_subscribe() {
         let r = rig(FakeApi::default());
         r.set_state(fcm_state());
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(
             r.gw(),
@@ -3591,7 +3503,7 @@ mod tests {
             r.state().synced_endpoint.as_deref(),
             Some(endpoint.as_str())
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         let ledger = r.ledger();
         assert_eq!(
             ledger.grant,
@@ -3623,7 +3535,7 @@ mod tests {
             body(&r.call(1)),
             json!({"channel": "apns", "appId": APP_ID, "environment": apns_environment(), "token": APNS_TOKEN})
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 网关只配了另一个环境：不兼容
         let r = rig_with(FakeApi::default(), Platform::Ios, Duration::from_secs(5));
         r.set_state(apns_state());
@@ -3636,7 +3548,7 @@ mod tests {
             json!({"v": 1, "apns": {"topic": APP_ID, "environments": [other]}});
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(
-            r.core.push_view().error.as_deref(),
+            r.core.push_view().await.error.as_deref(),
             Some(GATEWAY_APP_MISMATCH)
         );
         assert_eq!(r.gw(), ["GET /v1/info"]);
@@ -3653,18 +3565,18 @@ mod tests {
             .push_enable(Some(&conn()), Transport::Default)
             .await
             .unwrap();
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!((v.state, v.error), (PushViewState::Registering, None));
         assert_eq!(r.core.retry_after(), Some(RETRY_BACKOFF[0]));
         // 连续暂时失败：未到上限仍是登记中并按退避重试，到上限变成可重试的错误、不再自动重试
         for backoff in &RETRY_BACKOFF[1..] {
             assert!(!r.core.sync_push(Some(&conn()), false).await);
-            assert_eq!(r.core.push_view().state, PushViewState::Registering);
+            assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
             assert_eq!(r.core.retry_after(), Some(*backoff));
         }
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(r.core.retry_after(), None);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("http_503"))
@@ -3672,7 +3584,7 @@ mod tests {
         // orynd 恢复，权限与令牌都没变：回到前台的同步照样登记成功并清掉错误
         *r.api.gateway.lock().unwrap() = None;
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!((v.state, v.error), (PushViewState::Active, None));
         assert_eq!(r.core.retry_after(), None);
         assert_eq!(r.api.subscribed.lock().unwrap().len(), 1);
@@ -3686,7 +3598,7 @@ mod tests {
         for _ in 0..TRANSIENT_LIMIT + 1 {
             assert!(!r.core.sync_push(Some(&conn()), true).await);
         }
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         assert_eq!(r.core.retry_after(), None);
         // 没连上服务器的同步不留待重试标记（退避重试必然收敛）
         *r.api.gateway.lock().unwrap() = Some(Err(status(503, "")));
@@ -3710,7 +3622,7 @@ mod tests {
             ));
             r.core.sync_push(Some(&conn()), false).await;
         }
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("unavailable"))
@@ -3723,7 +3635,7 @@ mod tests {
         *r.api.nonce.lock().unwrap() = NonceMode::Before;
         r.set_state(fcm_state());
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         assert_eq!(body(&r.call(2))["nonce"], NONCE);
         // 缓冲：形状不对的丢弃；至多 8 条，最旧的先出
         r.core.challenge_received("short", NONCE);
@@ -3749,7 +3661,7 @@ mod tests {
         *r.api.nonce.lock().unwrap() = NonceMode::Never;
         r.set_state(fcm_state());
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some(GATEWAY_CHALLENGE_TIMEOUT))
@@ -3766,7 +3678,7 @@ mod tests {
         assert!(r.core.sync_push(Some(&conn()), false).await);
         let first = r.ledger().grant.unwrap();
         r.native.state.lock().unwrap().fcm_token = Some("fcm-token-SECRET-2".into());
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(
             r.gw()[3..],
@@ -3782,7 +3694,7 @@ mod tests {
             r.state().synced_endpoint.as_deref(),
             Some(second.endpoint().as_str())
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
     }
 
     #[tokio::test]
@@ -3834,7 +3746,7 @@ mod tests {
             ]
         );
         assert_eq!(r.ledger().grant.unwrap().origin, GW2);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
     }
 
     #[tokio::test]
@@ -3851,8 +3763,8 @@ mod tests {
         r.api.subscribe.lock().unwrap().push_back(Ok("ps_2".into()));
         assert!(r.core.sync_push(Some(&conn()), true).await);
         assert_eq!(r.gw().len(), 6);
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_2"));
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_2"));
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 网关已判失效的授权不必再吊销
         assert!(!r.gw().iter().any(|c| c.starts_with("DELETE")));
         // 重登之后仍被拒：只重试一次，然后报错
@@ -3865,7 +3777,7 @@ mod tests {
         }
         assert!(r.core.sync_push(Some(&conn()), true).await);
         assert_eq!(r.gw().len(), 9);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("gateway_grant_invalid"))
@@ -3885,7 +3797,7 @@ mod tests {
         assert_eq!(r.api.unsubscribed.lock().unwrap().as_slice(), ["ps_1"]);
         let l = r.ledger();
         assert_eq!((l.grant, l.pending_revokes.len()), (None, 0));
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
 
         // 离线：吊销失败进队列，本机照样停用
         r.set_state(fcm_state());
@@ -3897,7 +3809,7 @@ mod tests {
             .unwrap()
             .push(("DELETE ", Err(ApiError::Network("offline".into()))));
         r.core.push_disable(None).await;
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
         assert_eq!(
             r.ledger().pending_revokes,
             [Revoke {
@@ -3926,7 +3838,7 @@ mod tests {
         let l = r.ledger();
         assert!(l.auto_pending && l.grant.is_none());
         assert_eq!(l.pending_revokes.len(), 1);
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
         r.core.flush_revokes().await;
         assert!(r.ledger().pending_revokes.is_empty());
     }
@@ -3950,7 +3862,7 @@ mod tests {
             [(None, Transport::Default)]
         );
         assert!(!r.ledger().auto_pending);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 之后的 host_ready 只强制登记，不再启用
         r.core.ready_push(Some(&conn())).await;
         assert_eq!(r.native.enabled_with.lock().unwrap().len(), 1);
@@ -3979,7 +3891,7 @@ mod tests {
             r.native.enabled_with.lock().unwrap().as_slice(),
             [(None, Transport::Default)]
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
     }
 
     #[tokio::test]
@@ -3993,7 +3905,7 @@ mod tests {
             r.set_state(fcm_state());
             *r.api.info.lock().unwrap() = info;
             assert!(r.core.sync_push(Some(&conn()), false).await);
-            let v = r.core.push_view();
+            let v = r.core.push_view().await;
             assert_eq!(
                 (v.state, v.error.as_deref()),
                 (PushViewState::Error, Some(GATEWAY_APP_MISMATCH))
@@ -4021,7 +3933,7 @@ mod tests {
                 .unwrap()
                 .push(("POST /v1/challenges", resp));
             r.core.sync_push(Some(&conn()), false).await;
-            assert_eq!(r.core.push_view().error.as_deref(), want);
+            assert_eq!(r.core.push_view().await.error.as_deref(), want);
         }
         // orynd 关了网关 / 旧 orynd：原样显示
         for code in ["gateway_disabled", "gateway_unsupported"] {
@@ -4029,7 +3941,7 @@ mod tests {
             r.set_state(fcm_state());
             *r.api.gateway.lock().unwrap() = Some(Err(status(404, code)));
             assert!(r.core.sync_push(Some(&conn()), false).await);
-            assert_eq!(r.core.push_view().error.as_deref(), Some(code));
+            assert_eq!(r.core.push_view().await.error.as_deref(), Some(code));
             assert!(r.gw().is_empty());
         }
     }
@@ -4064,8 +3976,8 @@ mod tests {
             ["GET /v1/info", "POST /v1/challenges", "POST /v1/grants"]
         );
         assert!(matches!(r.last_sub(), PushSubscription::Gateway { .. }));
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_1"));
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_1"));
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 之后不再删任何订阅
         assert!(!r.core.sync_push(Some(&conn()), true).await);
         assert_eq!(r.api.unsubscribed.lock().unwrap().len(), 2);
@@ -4100,7 +4012,7 @@ mod tests {
         assert_eq!(r.gw()[3], format!("DELETE /v1/grants/{}", g.grant));
         assert_eq!(r.ledger().grant, None);
         assert!(matches!(r.last_sub(), PushSubscription::WebPush { .. }));
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.channel, v.alt),
             (
@@ -4111,145 +4023,46 @@ mod tests {
         );
     }
 
-    fn intake(dir: &Path, id: &str, names: &[&str]) -> ShareIntake {
-        let files = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let path = dir.join(format!("{i}-{name}"));
-                std::fs::write(&path, name.as_bytes()).unwrap();
-                ShareFile {
-                    path: path.to_string_lossy().into_owned(),
-                    name: (*name).into(),
-                    mime: "application/octet-stream".into(),
-                    size: name.len() as u64,
-                }
-            })
-            .collect();
-        ShareIntake {
-            id: id.into(),
-            text: Some("m7 share".into()),
-            files,
-            rejected: vec![ShareRejected {
-                name: "huge.bin".into(),
-                reason: "too_large".into(),
-            }],
+    const THREAD: &str = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab";
+
+    fn target(kind: &str, thread: Option<&str>, title: &str) -> IntakeTarget {
+        IntakeTarget {
+            kind: kind.into(),
+            thread_id: thread.map(str::to_string),
+            title: title.into(),
+            avatar: json!({"kind": "thread", "icon": "🦊", "color": "teal"}),
         }
     }
 
     #[tokio::test]
-    async fn share_waits_uploads_delivers_and_acks() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = rig(FakeApi {
-            fail_names: vec!["bad.png"],
-            ..FakeApi::default()
-        });
-        // 未进入应用：先存着
-        r.core
-            .share_received(intake(dir.path(), "s1", &["m7.png", "bad.png"]));
-        assert!(r.core.has_incoming_share());
-        assert_eq!(r.core.ready_share_event(), None);
-        assert!(r.api.uploads.lock().unwrap().is_empty());
-
-        // 进入应用后上传并下发
-        let event = r.core.process_share(&conn(), Lang::En).await.unwrap();
-        assert_eq!(
-            event,
-            json!({"type": "share", "share": {
-                "id": "s1", "text": "m7 share",
-                "attachments": [{"id": "att_0", "name": "m7.png", "size": 6}],
-                "failed": [{"name": "huge.bin", "reason": "too_large"}, {"name": "bad.png", "reason": "upload"}]
-            }})
-        );
-        let uploads = r.api.uploads.lock().unwrap().clone();
-        assert_eq!(
-            uploads,
-            [(
-                "odt_secret".to_string(),
-                "m7.png".to_string(),
-                b"m7.png".to_vec()
-            )]
-        );
-        assert_eq!(
-            r.native.toasts.lock().unwrap().as_slice(),
-            ["Importing into Oryn…"]
-        );
-        // 页面确认前，每次 host_ready 重发同一事件
-        assert_eq!(r.core.ready_share_event(), Some(event));
-        assert_eq!(r.core.process_share(&conn(), Lang::En).await, None);
-
-        // 页面给的未知 id 不删任何东西
-        r.core.share_ack("../../shared_prefs");
-        assert!(r.native.acked.lock().unwrap().is_empty());
-        r.core.share_ack("s1");
-        assert_eq!(r.native.acked.lock().unwrap().as_slice(), ["s1"]);
-        assert_eq!(r.core.ready_share_event(), None);
+    async fn intake_targets_publish_once_per_change() {
+        let r = rig(FakeApi::default());
+        let list = vec![target("thread", Some(THREAD), "A")];
+        assert_eq!(r.core.intake_targets_set(&list).await, Ok(1));
+        assert_eq!(r.core.intake_targets_set(&list).await, Ok(1));
+        assert_eq!(r.native.intake.lock().unwrap().len(), 1);
+        let changed = vec![target("thread", Some(THREAD), "B")];
+        assert_eq!(r.core.intake_targets_set(&changed).await, Ok(1));
+        assert_eq!(r.core.intake_targets_set(&[]).await, Ok(0));
+        let calls = r.native.intake.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1][0].title, "B");
+        // 空列表也要下发：原生侧据此移除旧目标
+        assert!(calls[2].is_empty());
         assert_eq!(
             events(&r.log),
             [
-                "share.received",
-                "share.upload_error",
-                "share.uploaded",
-                "share.delivered"
+                "intake.targets",
+                "intake.targets",
+                "intake.targets",
+                "intake.targets"
             ]
         );
-        let ev = r.log.events();
-        assert_eq!(ev[0]["text"], true);
-        assert_eq!(ev[0]["files"], 2);
-        assert_eq!(ev[0]["rejected"], 1);
-        assert_eq!(ev[2]["count"], 1);
-        assert_eq!(ev[2]["failed"], 2);
+        assert_eq!(r.log.events()[0]["published"], 1);
     }
 
     #[tokio::test]
-    async fn newer_share_replaces_older() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = rig(FakeApi::default());
-        r.core.share_received(intake(dir.path(), "s1", &[]));
-        r.core.share_received(intake(dir.path(), "s2", &[]));
-        assert_eq!(r.native.acked.lock().unwrap().as_slice(), ["s1"]);
-        let ev = r.core.process_share(&conn(), Lang::ZhCn).await.unwrap();
-        assert_eq!(ev["share"]["id"], "s2");
-        // 只有文字：不弹「正在导入」
-        assert!(r.native.toasts.lock().unwrap().is_empty());
-        // 待确认时又来一次：旧的作废
-        r.core.share_received(intake(dir.path(), "s3", &[]));
-        assert_eq!(r.native.acked.lock().unwrap().as_slice(), ["s1", "s2"]);
-        assert_eq!(r.core.ready_share_event(), None);
-
-        // 上传期间又来新的：上传完的那份作废，不下发
-        let out = |id: &str| ShareOut {
-            id: id.into(),
-            text: None,
-            attachments: vec![],
-            failed: vec![],
-        };
-        let mut shares = Shares::default();
-        shares.receive(intake(dir.path(), "a", &[]));
-        let (_, ga) = shares.take_incoming().unwrap();
-        shares.receive(intake(dir.path(), "b", &[]));
-        assert_eq!(shares.set_ready(out("a"), ga), Err("a".into()));
-        assert!(shares.has_incoming());
-
-        // 代码审查第 4 条：新分享也已被取走上传（incoming 又空了），旧的大文件后完成也必须作废
-        let mut shares = Shares::default();
-        shares.receive(intake(dir.path(), "a", &[]));
-        let (_, ga) = shares.take_incoming().unwrap();
-        shares.receive(intake(dir.path(), "b", &[]));
-        let (_, gb) = shares.take_incoming().unwrap();
-        assert!(!shares.has_incoming());
-        // b 尚在上传时 a 先完成
-        assert_eq!(shares.set_ready(out("a"), ga), Err("a".into()));
-        assert!(shares.ready().is_none());
-        // b 完成并被页面确认之后 a 才完成
-        assert_eq!(shares.set_ready(out("b"), gb), Ok(()));
-        assert!(shares.ack("b"));
-        assert_eq!(shares.set_ready(out("a"), ga), Err("a".into()));
-        assert!(shares.ready().is_none());
-    }
-
-    #[test]
-    fn info_shape() {
+    async fn info_shape() {
         let r = rig(FakeApi::default());
         let radii = CornerRadii {
             tl: 32.0,
@@ -4273,7 +4086,8 @@ mod tests {
         assert!(!r.core.set_insets(radii, insets, safe_area));
         let info = r
             .core
-            .info("0.1.0", TokenStoreKind::Keystore, "144.0.7559.59");
+            .info("0.1.0", TokenStoreKind::Keystore, "144.0.7559.59")
+            .await;
         assert_eq!(
             serde_json::to_value(&info).unwrap(),
             json!({
@@ -4286,7 +4100,7 @@ mod tests {
         );
         // iOS 走同一个插件：推送状态来自原生（APNs），不再是 unsupported
         let ios = rig_with(FakeApi::default(), Platform::Ios, Duration::from_secs(5));
-        let info = ios.core.info("0.1.0", TokenStoreKind::Keychain, "");
+        let info = ios.core.info("0.1.0", TokenStoreKind::Keychain, "").await;
         assert_eq!(info.push.state, PushViewState::Disabled);
         assert_eq!(info.platform, "ios");
     }

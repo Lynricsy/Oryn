@@ -16,9 +16,13 @@ import type { Orb, Schemas } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
+import { host } from "../../lib/host";
 import { isDark, markHex } from "../../lib/native-header";
+import { openInAppUrl } from "../../lib/open-in-app";
 import { swapBlock } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
+import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
 import {
 	hueVar,
@@ -33,7 +37,7 @@ import { useIndex, useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
-import { PrChip } from "../github/PrChip";
+import { PrChip, prRepoLabel } from "../github/PrChip";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
@@ -97,11 +101,7 @@ function OrbChip({ orb, working }: { orb: Orb; working: boolean }): ReactNode {
 			aria-label={t("thread.orbState", { state })}
 			title={t("thread.orbState", { state })}
 			className={`ml-1.5 inline-flex h-[26px] shrink-0 items-center gap-[7px] rounded-full border px-2 font-medium text-xs transition-colors duration-150 @lg/header:pr-2.5 @lg/header:pl-[9px] ${failedRun ? "border-err/30 bg-err/5 text-err hover:bg-err/10" : "border-border bg-panel/60 text-fg hover:bg-hover"}`}
-			onClick={() => {
-				const ui = uiStore.getState();
-				ui.setPanelTab("info");
-				ui.setPanel(true);
-			}}
+			onClick={() => uiStore.getState().openPanel("info")}
 		>
 			{failedRun ? (
 				<span aria-hidden className="inline-grid h-3 w-3 place-items-center">
@@ -276,11 +276,7 @@ function RunnerChip({
 			aria-label={t("runner.chip", { name, cwd: cwd ?? "", state })}
 			title={cwd ? `${name} · ${cwd}` : name}
 			className="ml-1.5 inline-flex h-[26px] min-w-0 shrink items-center gap-[7px] rounded-full border border-border bg-panel/60 px-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover @lg/header:pr-2.5 @lg/header:pl-[9px]"
-			onClick={() => {
-				const ui = uiStore.getState();
-				ui.setPanelTab("info");
-				ui.setPanel(true);
-			}}
+			onClick={() => uiStore.getState().openPanel("info")}
 		>
 			<OrbBead state={orb.state} active={working} size={12} label={state} />
 			<span aria-hidden className="max-w-28 shrink-0 truncate">
@@ -442,11 +438,34 @@ export function useThreadActions(threadId: string): {
 			key: "link",
 			icon: "copy",
 			label: t("thread.copyLink"),
-			onSelect: () =>
-				void navigator.clipboard?.writeText(`${location.origin}/t/${threadId}`),
+			onSelect: () => void copyWithToast(`${location.origin}/t/${threadId}`),
 			// 原生菜单选中时由原生直接写剪贴板（经事件回到网页时已没有用户手势）
 			native: { copy: `${location.origin}/t/${threadId}` },
 		},
+		{
+			key: "systemShare",
+			icon: "systemShare",
+			label: t("shareSheet.shareLinkAction"),
+			onSelect: () =>
+				void openShareSheet({
+					title: parseTitleCard(thread?.title ?? "").text || undefined,
+					url: `${location.origin}/t/${threadId}`,
+				}),
+		},
+		// 浏览器里打开的线程页（M52）：装了 Oryn App 的设备在 App 里打开同一个线程；壳里不给
+		...(host.kind === "web"
+			? [
+					{
+						key: "openInApp",
+						icon: "device" as const,
+						label: t("openInApp.action"),
+						onSelect: () =>
+							window.location.assign(
+								openInAppUrl(`/t/${encodeURIComponent(threadId)}`),
+							),
+					},
+				]
+			: []),
 		{
 			key: "costUsage",
 			icon: "chart",
@@ -624,9 +643,6 @@ export const ThreadHeader = memo(function ThreadHeader({
 				<i />
 				<i />
 				<i />
-				<i />
-				<i />
-				<i />
 			</div>
 			<ChromeLead show={chromeLeft} />
 			{(sidebarToggle || sidebarCollapsed) && (
@@ -778,7 +794,18 @@ export const ThreadHeader = memo(function ThreadHeader({
 			{editing === null &&
 				thread?.pulls
 					?.slice(0, 2)
-					.map((p) => <PrChip key={p.number} threadId={threadId} pull={p} />)}
+					.map((p) => (
+						<PrChip
+							key={`${p.repo}#${p.number}`}
+							threadId={threadId}
+							pull={p}
+							repoLabel={prRepoLabel(
+								p,
+								project?.github?.fullName,
+								thread.linkedRepos,
+							)}
+						/>
+					))}
 			{editing === null && thread?.githubTask && (
 				<GitHubTaskChip task={thread.githubTask} />
 			)}

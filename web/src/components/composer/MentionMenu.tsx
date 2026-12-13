@@ -129,7 +129,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 	// 处在某个作用域时请 Core 锁定到它的类别（Secrets 不走 Core）；Files 只在有输入时带，裸 `@` Core 本来就锁文件
 	const lock =
 		scope && !(scope === "files" && typed === "")
-			? mentionScope(scope).category
+			? mentionScope(scope).core
 			: undefined;
 	const core = useQuery({
 		queryKey: ["rpc", threadId, "mention-candidates", debounced, lock],

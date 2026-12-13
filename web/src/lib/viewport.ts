@@ -28,36 +28,60 @@ export function breakpointFor(width: number): Breakpoint {
  */
 export const RIGHT_COLUMN_AUTO_OPEN = 1200;
 
-function subscribeResize(cb: () => void) {
-	window.addEventListener("resize", cb);
-	return () => window.removeEventListener("resize", cb);
+// React 会在提交 DOM 后再次核对外部快照。此时读 innerWidth / 计算样式会强制布局；
+// 只在有人订阅期间缓存，并在首次订阅时补读，覆盖渲染到订阅之间的窗口变化。
+function resizeSnapshot<T>(read: () => T, query?: string) {
+	const listeners = new Set<() => void>();
+	let value: T;
+	let mq: MediaQueryList | undefined;
+	function refresh() {
+		if (!listeners.size) return;
+		const next = read();
+		if (next === value) return;
+		value = next;
+		for (const cb of listeners) cb();
+	}
+	function subscribe(cb: () => void) {
+		if (!listeners.size) {
+			window.addEventListener("resize", refresh);
+			if (query) {
+				mq = window.matchMedia?.(query);
+				mq?.addEventListener?.("change", refresh);
+			}
+			value = read();
+		} else if (query) {
+			// 新订阅可能赶在折叠姿态变化的 resize 事件之前。
+			refresh();
+		}
+		listeners.add(cb);
+		return () => {
+			listeners.delete(cb);
+			if (listeners.size) return;
+			window.removeEventListener("resize", refresh);
+			mq?.removeEventListener?.("change", refresh);
+			mq = undefined;
+		};
+	}
+	return { subscribe, get: () => (listeners.size ? value : read()), refresh };
 }
+
+const breakpoint = resizeSnapshot(() => breakpointFor(window.innerWidth));
 
 export function useBreakpoint(): Breakpoint {
 	return useSyncExternalStore(
-		subscribeResize,
-		() => breakpointFor(window.innerWidth),
+		breakpoint.subscribe,
+		breakpoint.get,
 		() => "expanded",
 	);
 }
 
 // 顶部安全区（状态栏 / 灵动岛）的 px：env() 与 --safe-top 只能在 CSS 里取，用一个隐藏探针读计算值。
-// 不缓存数值：没人订阅时（不在线程页）转屏不会有人清缓存，回来会沿用旧值而 env() 已经变了；每次读计算值，number 本身就稳定
 let safeTopProbe: HTMLDivElement | null = null;
-const safeAreaListeners = new Set<() => void>();
+const safeTop = resizeSnapshot(readSafeTop);
 
 /** 移动壳更新 `--host-safe-*` 后通知安全区订阅者重读计算值（避免未触发 window resize 时页头停留在 0）。 */
 export function notifySafeAreaChange(): void {
-	for (const cb of [...safeAreaListeners]) cb();
-}
-
-function subscribeSafeTop(cb: () => void) {
-	const offResize = subscribeResize(cb);
-	safeAreaListeners.add(cb);
-	return () => {
-		offResize();
-		safeAreaListeners.delete(cb);
-	};
+	safeTop.refresh();
 }
 
 function readSafeTop(): number {
@@ -73,7 +97,7 @@ function readSafeTop(): number {
 
 /** 顶部安全区高度（px）：铺满整屏的移动 WebView（iOS / Android）里是状态栏 / 灵动岛 / 挖孔的高度，其它宿主通常为 0。 */
 export function useSafeTop(): number {
-	return useSyncExternalStore(subscribeSafeTop, readSafeTop, () => 0);
+	return useSyncExternalStore(safeTop.subscribe, safeTop.get, () => 0);
 }
 
 /** 左右双段视口：左段宽、铰链宽（两段之间的缝）、右段宽（px）。 */
@@ -99,16 +123,8 @@ export function readSegments(win: Window): DualSegments | null {
 
 const SEGMENTS_QUERY = "(horizontal-viewport-segments: 2)";
 
-/** 段数变化：折叠姿态改变时浏览器发 resize，也会让段数媒体查询变化，两个都订阅。 */
-function subscribeSegments(cb: () => void) {
-	window.addEventListener("resize", cb);
-	const mq = window.matchMedia?.(SEGMENTS_QUERY);
-	mq?.addEventListener?.("change", cb);
-	return () => {
-		window.removeEventListener("resize", cb);
-		mq?.removeEventListener?.("change", cb);
-	};
-}
+// 所有页面共享事件监听；没有等到 resize 的新订阅者也要能直接读到最新折叠姿态。
+const segments = resizeSnapshot(segmentsSnapshot, SEGMENTS_QUERY);
 
 // useSyncExternalStore 要求快照引用稳定：值不变时返回同一个对象
 let lastSegments: DualSegments | null = null;
@@ -130,7 +146,7 @@ function segmentsSnapshot(): DualSegments | null {
 
 /** 当前的左右双段视口（折叠屏半开 / 双屏设备横跨），否则 null。 */
 export function useViewportSegments(): DualSegments | null {
-	return useSyncExternalStore(subscribeSegments, segmentsSnapshot, () => null);
+	return useSyncExternalStore(segments.subscribe, segments.get, () => null);
 }
 /** 视觉视口缩放偏离 1 超过这个量就是双指放大：视觉视口变矮、偏移都不是软键盘造成的。 */
 const SCALE_EPS = 0.01;
@@ -206,10 +222,12 @@ export function installViewportTracking(): () => void {
 		const inset = needRuler
 			? keyboardInset(window, ruler.getBoundingClientRect().height)
 			: 0;
+		const bp = breakpointFor(window.innerWidth);
+		const count = readSegments(window) ? "2" : "1";
 		root.style.setProperty("--kb-inset", `${Math.round(inset)}px`);
 		root.style.setProperty("--vvh", `${Math.round(height)}px`);
-		root.dataset.bp = breakpointFor(window.innerWidth);
-		root.dataset.segments = readSegments(window) ? "2" : "1";
+		if (root.dataset.bp !== bp) root.dataset.bp = bp;
+		if (root.dataset.segments !== count) root.dataset.segments = count;
 		// 先写 --kb-inset 再判定：输入区按新的让位排版后，才知道拉回会不会把聚焦的输入框压到键盘底下
 		settleViewport(window);
 	};

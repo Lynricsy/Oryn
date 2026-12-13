@@ -38,7 +38,7 @@ orb 的环境由这些生命周期文件配置（仓库内 \`.agents/setup\`、\
 试跑：\`oryn orb setup run\`（setup）、\`oryn orb setup run --resume\`（resume）；查看日志：\`oryn orb setup logs [--resume]\`；项目脚本：\`oryn orb setup project-script get|set\`。
 需要持久的 PATH / 环境变量写进 \`~/.profile\`：agent 在启动时读取登录 shell 环境，所以只对之后启动的 agent 生效。
 仓库内脚本的改动只有合入项目基线分支后才对新 orb 生效。
-orb 长期不用会被保存并释放，之后在线程里发消息即在一台新 orb 上恢复（换到另一个 provider 时同样如此）：保存的是 \`~/workspace/repo\`（没有仓库时为 \`~/workspace\`）的整个 \`.git\` 与未被忽略的文件、各线程会话、以及 \`~/orb-backup/\`；被 \`.gitignore\` 忽略的文件（依赖、构建产物）、家目录其它位置、系统软件包与运行中的进程不保存，恢复后依赖由 setup 或项目快照重新提供。需要跨回收保留的未跟踪产物放进 \`~/orb-backup/\`。
+orb 长期不用会被保存并释放，之后在线程里发消息即在一台新 orb 上恢复（换到另一个 provider 时同样如此）：保存的是 \`~/workspace/repo\`（没有仓库时为 \`~/workspace\`）与 \`~/workspace/linked/\` 下各已挂载的关联仓库的整个 \`.git\` 与未被忽略的文件、各线程会话、以及 \`~/orb-backup/\`；被 \`.gitignore\` 忽略的文件（依赖、构建产物）、家目录其它位置、系统软件包与运行中的进程不保存，恢复后依赖由 setup 或项目快照重新提供。需要跨回收保留的未跟踪产物放进 \`~/orb-backup/\`。
 git 提交身份（user.name / user.email）由 Oryn 配置；git 报缺少身份时，请用户到 Oryn 设置（设置 → Git 身份，或项目设置）填写，不要自己编一个，也不要借用仓库历史里的作者。
 GitHub：~/.oryn/gh/identity.json 存在时，git 与 \`gh\` CLI 已经以该文件里的 GitHub 账号登录，可以访问这个账号能访问的仓库（读写权限以 GitHub 上该账号的权限为准）。不要运行 \`gh auth login\`，也不要向用户要令牌；你在 GitHub 上的写操作会被记录。等线程关联的 PR 的 CI 用 \`github_ci_wait\`（推送进度，结束时给出失败项与日志尾），不要用 \`gh pr checks --watch\`、\`gh run watch\` 或循环轮询；它返回过的失败不会在回合结束后再作为 GitHub 事件消息重复送达。
 用户要求配置 orb 环境、或 setup / resume 失败时，使用 \`oryn-setup\` 技能。
@@ -1687,16 +1687,20 @@ function registerGitHub(pi: ExtensionAPI) {
 				level: z.enum(["push", "pr"]),
 				skip_checks: z.boolean().optional().describe("only for verified pre-existing breakage unrelated to your change"),
 				reason: z.string().max(2000).optional().describe("required with skip_checks"),
+				repo: z.string().optional().describe("关联仓库的挂载名；省略 = 主仓库"),
 			}),
 			loadMode: "essential",
 			defaultInactive: inToolGroup("github_prepare"),
 			approval: "read",
 			async execute(_toolCallId, params, signal) {
-				const p = params as { level: string; skip_checks?: boolean; reason?: string };
+				const p = params as { level: string; skip_checks?: boolean; reason?: string; repo?: string };
 				try {
 					const reply = await artifactSockCall(
 						sock,
-						{ method: "github.prepare", params: { threadId, level: p.level, skipChecks: p.skip_checks ?? false, reason: p.reason ?? "" } },
+						{
+							method: "github.prepare",
+							params: { threadId, level: p.level, skipChecks: p.skip_checks ?? false, reason: p.reason ?? "", mount: p.repo ?? "" },
+						},
 						signal,
 					);
 					if (!reply.ok) {
@@ -2468,9 +2472,11 @@ interface ServiceStatus {
 	error?: string;
 }
 
+// 读 ~/.oryn 下的状态文件。家目录优先取 HOME（orbd 启动 omp 时总会设置；Bun 的 homedir() 不随运行时改写的 HOME 变化，
+// 测试据此指向临时目录）。
 function readOryn<T>(name: string): T | undefined {
 	try {
-		return JSON.parse(readFileSync(join(homedir(), ".oryn", name), "utf8")) as T;
+		return JSON.parse(readFileSync(join(process.env.HOME || homedir(), ".oryn", name), "utf8")) as T;
 	} catch {
 		return undefined;
 	}
@@ -2508,6 +2514,56 @@ function statusLines(): string[] {
 	const setup = setupLine();
 	const github = githubLine();
 	return [...(github ? [github] : []), ...(setup ? [setup] : []), ...serviceLines()];
+}
+
+// ---- 关联仓库（M53）----
+// orbd 在 resume 之前把 orb 挂载的关联仓库克隆到 ~/workspace/linked/<挂载名>，结果写在 ~/.oryn/linked-repos.json（含失败的项）。
+
+interface LinkedRepoRecord {
+	mount: string;
+	path: string;
+	name: string;
+	repo?: string;
+	baseBranch?: string;
+	note?: string;
+	ok: boolean;
+	error?: string;
+}
+
+function linkedReposGuide(): string | undefined {
+	const recs = readOryn<LinkedRepoRecord[]>("linked-repos.json");
+	if (!Array.isArray(recs) || recs.length === 0) {
+		return undefined;
+	}
+	const at = (r: LinkedRepoRecord) => r.path || `~/workspace/linked/${r.mount}`;
+	const lines = recs.map((r) => {
+		if (!r.ok) {
+			return `- ${at(r)}：挂载失败（${r.error || "未知错误"}），目录不可用。`;
+		}
+		const parts = [`项目「${r.name}」`];
+		if (r.repo) {
+			parts.push(r.repo);
+		}
+		if (r.baseBranch) {
+			parts.push(`基线分支 ${r.baseBranch}`);
+		}
+		return `- ${at(r)}：${parts.join("，")}。${r.note ?? ""}`;
+	});
+	const example = (recs.find((r) => r.ok) ?? recs[0]).mount;
+	return [
+		"# 关联仓库",
+		"这个线程除主仓库（~/workspace/repo）外还挂载了下面的关联仓库，它们是独立的 git 仓库：",
+		...lines,
+		"规则：",
+		"- 每个仓库分别提交、推送、开 PR。跨仓库的改动在各自的 PR 正文里写 `Depends on <owner>/<repo>#<N>`，并说明合并顺序。",
+		'- 关联仓库的 PR 与 issue 写全名：pr://<owner>/<repo>/<N>。提交用 commit.draft({ repo: "<path>" })。',
+		"- 关联仓库里的 git 命令用 `git -C <path> …`；读关联仓库用 `git://…?repo=<path>`（不带 `repo` 读的是主仓库）。",
+		"- `write conflict://*` 用同一份内容时不能跨仓库，逐编号写。",
+		"- 关联仓库没有装依赖，也没有跑过它的 setup；需要时在它的目录里执行它自己的 `.oryn/setup`。",
+		'- 推送门禁按仓库所属项目算：对关联仓库运行 github_prepare 时带 repo: "<挂载名>"。',
+		`- 主人消息里以挂载名开头的路径（如 ${example}/src/x.ts）指关联仓库里的文件；裸 \`#N\` 指主仓库的 issue / PR，指向不明时两边核对或先问。`,
+		"- `oryn repo ls` 列出已挂载与可挂载的关联仓库；需要另一个关联仓库时 `oryn repo add <名字>`。",
+	].join("\n");
 }
 
 // ---- 视图（M33）----
@@ -3040,6 +3096,10 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		}
 		if (sandbox?.available) {
 			guide.push(SANDBOX_GUIDE(sandbox.backends.join("、")));
+		}
+		const linked = linkedReposGuide();
+		if (linked) {
+			guide.push(linked);
 		}
 		guide.push(...onDemand(ctx));
 		const designNow = designLines ? await designLines() : [];

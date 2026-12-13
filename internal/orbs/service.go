@@ -253,6 +253,8 @@ type Service struct {
 	httpTr   *http.Transport
 	// userTouched 是各 orb 经 TouchUserCoalesced 的写库状态：已成功写库的时间与在途写入（见 orbhttp.go）。
 	userTouched map[string]*userTouch
+	// linkedSync 是各 orb 的关联仓库同步锁（orbID → *sync.Mutex，见 linked.go SyncLinked）。
+	linkedSync sync.Map
 
 	hmu       sync.RWMutex
 	reqs      map[string]RequestFunc
@@ -1844,7 +1846,8 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 // 两者都经冻结闸门（tryQuiesce）提交，空闲条件在提交事务内对最新的行复核（归档触发的冻结只由闸门确认静止）。
 func (s *Service) EvaluateIdle(ctx context.Context) {
 	// M37：在途搬迁的来源与目标不参与空闲评估（来源在等静止 / 拍快照，目标还没有线程，冻结会让搬迁卡住）
-	active, err := s.st.Q.ListSwapOrbIDsActive(ctx)
+	rq := s.st.Reader()
+	active, err := rq.ListSwapOrbIDsActive(ctx)
 	if err != nil {
 		slog.Warn("空闲评估读取在途搬迁失败", "err", err)
 		return
@@ -1855,34 +1858,31 @@ func (s *Service) EvaluateIdle(ctx context.Context) {
 	}
 	// M39：有进行中（exporting / verifying）归档的 orb 在维护中（回收的维护唤醒、跨 provider 热换的导出）：不冻结、不停机，
 	// 由归档的编排方在结束时决定它的去留
-	for _, state := range []string{"exporting", "verifying"} {
-		rows, err := s.st.Q.ListArchivesByState(ctx, state)
-		if err != nil {
-			slog.Warn("空闲评估读取进行中的工作区归档失败", "err", err)
-			return
-		}
-		for _, a := range rows {
-			swapping[a.OrbID] = true
-		}
+	maintained, err := rq.ListMaintainedOrbIDs(ctx)
+	if err != nil {
+		slog.Warn("空闲评估读取进行中的工作区归档失败", "err", err)
+		return
+	}
+	for _, id := range maintained {
+		swapping[id] = true
 	}
 	for _, state := range []string{StateReady, StateFrozen} {
-		orbs, err := s.st.Q.ListOrbsByState(ctx, state)
+		candidates, err := rq.ListIdleOrbCandidates(ctx, state)
 		if err != nil {
 			slog.Warn("空闲评估失败", "err", err)
 			return
 		}
-		for _, orb := range orbs {
-			if IsRunner(orb) || orb.Box != 0 || orb.Coordinator || IsSandbox(orb) || swapping[orb.ID] {
-				// runner 与 box 是常驻的：不冻结、不停机。协调 orb 同样常驻：全局助手要随时能立即回复，
-				// 冻结它就是结束协调宿主子进程与其中全部 omp，下一条消息要付完整的冷启动（见 coord.keepWarm）。
-				// 沙箱的空闲回收归 sandboxes 服务（到期即销毁），这里不冻结
+		for _, c := range candidates {
+			if swapping[c.ID] {
 				continue
 			}
+			orb := db.Orb{ID: c.ID, StateChangedAt: c.StateChangedAt, LastAgentActivityAt: c.LastAgentActivityAt, LastUserInteractionAt: c.LastUserInteractionAt}
 			idle := s.idleFrozenTooLong
 			reason := "idle"
 			if state == StateReady {
 				idle = s.idleReady
-				if !idle(orb) && s.retired(ctx, orb) {
+				// 前面的机器可能已耗时很久；只对可能全部归档的候选再按最新线程状态确认。
+				if c.Retired && !idle(orb) && s.retired(ctx, orb) {
 					// 线程全部归档：不等空闲计时，交给闸门确认静止后立即冻结（与 Amp 归档即暂停一致）
 					idle, reason = nil, "archived"
 				}

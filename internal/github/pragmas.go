@@ -47,7 +47,7 @@ func parsePragmas(body string) pragmas {
 	return p
 }
 
-// thinkingAliases 把思考级别的别名规范为 omp 的级别（off、low、medium、high、xhigh、max）。
+// thinkingAliases 把思考级别的别名规范为 omp 的级别（off、low、medium、high、xhigh、max、persistent）。
 var thinkingAliases = map[string]string{
 	"off": "off", "none": "off", "no": "off",
 	"lo": "low", "low": "low",
@@ -55,6 +55,7 @@ var thinkingAliases = map[string]string{
 	"hi": "high", "high": "high",
 	"xhi": "xhigh", "xhigh": "xhigh",
 	"max": "max",
+	"pe": "persistent", "pers": "persistent", "persistent": "persistent",
 }
 
 // resolveThinking 规范思考级别别名；不认识的返回 false。

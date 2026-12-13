@@ -2765,7 +2765,6 @@ interface SlideRun {
 	dur: string;
 	plateX: number;
 	btnX: number;
-	plateLeft: string;
 	activeId: string | undefined;
 	anim: string;
 	animDur: string;
@@ -2822,7 +2821,6 @@ async function R4() {
 					dur,
 					plateX: plate.getBoundingClientRect().x,
 					btnX: btn.getBoundingClientRect().x,
-					plateLeft: plate.style.left,
 					activeId: active?.dataset.section,
 					anim: cs?.animationName ?? "",
 					animDur: cs?.animationDuration ?? "",
@@ -2868,8 +2866,8 @@ async function R4() {
 			`起动延迟 ${ma.start?.toFixed(0)}ms（点击到第一帧移动：渲染路由的耗时）`,
 		);
 		check(
-			a.plateLeft === "75%" && Math.abs(a.plateX - a.btnX) <= 2,
-			`底板同步到第四格（left ${a.plateLeft}，x ${a.plateX.toFixed(1)} ≈ ${a.btnX.toFixed(1)}）`,
+			Math.abs(a.plateX - a.btnX) <= 2,
+			`底板同步到第四格（x ${a.plateX.toFixed(1)} ≈ ${a.btnX.toFixed(1)}）`,
 		);
 		check(a.activeId === "more", "当前 pane 为「更多」");
 		await tab(page, "threads").click();

@@ -42,8 +42,8 @@ object PushRecovery {
   }
 
   /**
-   * 列表响应 → 要显示的通知（旧 → 新，同 tag 后到的覆盖先到的）。列表里没有 `tag`，由 `url` 推出：线程按线程、
-   * 预算 `/stats/usage` → `oryn-budget`、定时 → `oryn-automations`。只跳过已读与已解决的 `input`。纯函数。
+   * 列表响应 → 要显示的通知（旧 → 新，同 tag 后到的覆盖先到的）。列表没有 `tag`，由 [PushPayload.tagFor] 按落点推导。
+   * 只跳过已读与已解决的 `input`。
    */
   fun pending(list: JSONObject, shown: (String) -> Boolean): List<PushPayload.Model> {
     val items = list.optJSONArray("notifications") ?: return emptyList()

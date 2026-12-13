@@ -10,7 +10,7 @@
 
 ## 安装扩展并切到云端模式
 
-在 Chrome 中加载 `oryn-core/packages/browser-relay` 扩展，切到「Oryn 云端模式」，输入当前 Oryn 服务器地址。
+从 [oryn-core 的 Release](https://github.com/Lynricsy/oryn-core/releases) 下载 `omp-browser-relay-extension.zip`，选与你的 Oryn 所带 Core 版本相同的 tag（Oryn 仓库 `core/source.json` 里的 `tag`）。解压后打开 `chrome://extensions`，开启「开发者模式」，点「加载已解压的扩展程序」选中解压出的目录。然后在扩展里切到「Oryn 云端模式」，输入当前 Oryn 服务器地址。
 
 ## 配对扩展
 

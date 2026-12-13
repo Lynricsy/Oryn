@@ -237,6 +237,9 @@ func TestCreateBotCardThenApprove(t *testing.T) {
 	e := newEnv(t, true)
 	conv := e.assistant()
 	r := e.call(conv, ToolCreateBot, `{"name":"Researcher","title":"papers","persona":"You read papers."}`, false)
+	require.True(t, r.IsError, "没有工作内容不建")
+	assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
+	r = e.call(conv, ToolCreateBot, `{"name":"Researcher","title":"papers","duties":"Summarize new papers.","persona":"Terse."}`, false)
 	require.False(t, r.IsError, r.Text)
 	var v map[string]any
 	require.NoError(t, json.Unmarshal([]byte(r.Text), &v))
@@ -251,6 +254,8 @@ func TestCreateBotCardThenApprove(t *testing.T) {
 	require.Len(t, list, 2)
 	nb := list[1]
 	assert.Equal(t, "Researcher", deref(nb.Name))
+	assert.Equal(t, "Summarize new papers.", nb.Duties)
+	assert.Equal(t, "Terse.", nb.Persona)
 	assert.Equal(t, bots.CreatedByBot(bots.PrimaryID), nb.CreatedBy)
 	main, err := e.st.Q.GetMainThreadByBot(e.ctx, nb.ID)
 	require.NoError(t, err)

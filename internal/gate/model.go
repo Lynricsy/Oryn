@@ -87,13 +87,26 @@ func CallTool(ctx context.Context, up memory.ModelUpstream, model, system, user 
 	if err != nil {
 		return nil, err
 	}
-	return CallToolVia(ctx, up.Forward, p, model, system, user, tool, timeout)
+	return CallToolVia(ctx, up.Forward, p, model, "", system, user, tool, timeout)
 }
 
-// CallToolVia 同 CallTool，但显式指定协议（用于能区分 `openai-responses` 的上游）。
-func CallToolVia(ctx context.Context, fwd http.Handler, p Protocol, model, system, user string, tool ToolSpec,
+// CallToolVia 同 CallTool，但显式指定协议（用于能区分 `openai-responses` 的上游），并按思考档位 level
+// （空 = 不指定，见 thinkingVariants）写思考参数：上游对一种写法回 400 时换下一种，每次尝试各自超时 timeout。
+func CallToolVia(ctx context.Context, fwd http.Handler, p Protocol, model, level, system, user string, tool ToolSpec,
 	timeout time.Duration) (json.RawMessage, error) {
-	body, err := call(ctx, fwd, p, model, system, user, &tool, timeout)
+	variants := thinkingVariants(p, level)
+	if len(variants) == 0 {
+		variants = []thinking{nil}
+	}
+	var body []byte
+	var err error
+	for i, think := range variants {
+		body, err = call(ctx, fwd, p, model, system, user, &tool, think, timeout)
+		var se *statusError
+		if err == nil || i == len(variants)-1 || !errors.As(err, &se) || se.status != http.StatusBadRequest {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -121,17 +134,22 @@ func CallText(ctx context.Context, up memory.ModelUpstream, model, system, user 
 // CallTextVia 同 CallText，但显式指定协议。
 func CallTextVia(ctx context.Context, fwd http.Handler, p Protocol, model, system, user string,
 	timeout time.Duration) (string, error) {
-	body, err := call(ctx, fwd, p, model, system, user, nil, timeout)
+	body, err := call(ctx, fwd, p, model, system, user, nil, nil, timeout)
 	if err != nil {
 		return "", err
 	}
 	return parseText(p, body)
 }
 
-// call 发一次审查请求，返回 2xx 的响应体。tool 为 nil 时是第一阶段的纯文本请求。
+// statusError 是上游的非 2xx 响应；不带上游正文（可能回显请求内容）。
+type statusError struct{ status int }
+
+func (e *statusError) Error() string { return fmt.Sprintf("gate: 审查模型返回 HTTP %d", e.status) }
+
+// call 发一次审查请求，返回 2xx 的响应体。tool 为 nil 时是第一阶段的纯文本请求；think 非 nil 时把思考参数写进请求体。
 func call(ctx context.Context, fwd http.Handler, p Protocol, model, system, user string, tool *ToolSpec,
-	timeout time.Duration) ([]byte, error) {
-	path, body, err := buildRequest(p, model, system, user, tool)
+	think thinking, timeout time.Duration) ([]byte, error) {
+	path, body, err := buildRequest(p, model, system, user, tool, think)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +171,7 @@ func call(ctx context.Context, fwd http.Handler, p Protocol, model, system, user
 	}
 	// 什么都没写时与 net/http 一样当 200（随后因空响应体报解析错误）
 	if s := rec.status; s != 0 && (s < 200 || s > 299) {
-		return nil, fmt.Errorf("gate: 审查模型返回 HTTP %d", rec.status)
+		return nil, &statusError{status: s}
 	}
 	if rec.truncated {
 		return nil, fmt.Errorf("gate: 审查模型响应超过 %d 字节", respMax)
@@ -163,7 +181,8 @@ func call(ctx context.Context, fwd http.Handler, p Protocol, model, system, user
 
 // buildRequest 按协议构造最小请求，返回原生路径与请求体。tool 非 nil 时强制调用它；
 // 为 nil 时不带工具、输出上限 textMaxTokens（第一阶段）。两种请求的系统提示与消息部分完全一致。
-func buildRequest(p Protocol, model, system, user string, tool *ToolSpec) (string, []byte, error) {
+// think 非 nil 时最后把思考参数写进请求体（可能改写 tool_choice 与 max_tokens）。
+func buildRequest(p Protocol, model, system, user string, tool *ToolSpec, think thinking) (string, []byte, error) {
 	var path string
 	var body map[string]any
 	switch p {
@@ -241,6 +260,9 @@ func buildRequest(p Protocol, model, system, user string, tool *ToolSpec) (strin
 		}
 	default:
 		return "", nil, fmt.Errorf("gate: 不支持的协议 %q", p)
+	}
+	if think != nil {
+		think(body)
 	}
 	b, err := json.Marshal(body)
 	return path, b, err

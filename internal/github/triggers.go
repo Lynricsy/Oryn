@@ -165,7 +165,7 @@ func (o triggerOptions) apply(t *db.GithubTrigger) error {
 		} else {
 			lv, ok := resolveThinking(*o.thinking)
 			if !ok {
-				return errf("invalid_request", "thinking must be off, low, medium, high, xhigh or max")
+				return errf("invalid_request", "thinking must be off, low, medium, high, xhigh, max or persistent")
 			}
 			t.Thinking = &lv
 		}

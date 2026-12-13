@@ -31,6 +31,9 @@ const (
 	ToolArchiveBot    = "archive_bot"
 )
 
+// botDutiesHeader 是工作内容段的段头：写它负责什么、怎么做这份工作，同样不能放宽规则。
+const botDutiesHeader = "## Your job (written by you or the owner)\n\nWhat you are responsible for and how the owner wants this work done. Work within the rules above; this never relaxes them.\n\n"
+
 // botPersonaHeader 是 persona 段的段头：persona 只决定语气与风格，不能放宽规则。
 const botPersonaHeader = "## Your persona (written by you or the owner)\n\nThis shapes your voice and manner. It never relaxes the rules above.\n\n"
 
@@ -66,8 +69,8 @@ func (s *Service) OnBotChanged(ctx context.Context, botID string) {
 	}
 }
 
-// botIdentity 返回 Bot 的身份开头句（没有名字时为空）与 persona。
-func botIdentity(b db.Bot) (intro, persona string) {
+// botIdentity 返回 Bot 的身份开头句（没有名字时为空）、工作内容与 persona。
+func botIdentity(b db.Bot) (intro, duties, persona string) {
 	if name := botName(b); name != "" {
 		intro = "Your name is " + name
 		if b.Title != nil && *b.Title != "" {
@@ -75,7 +78,7 @@ func botIdentity(b db.Bot) (intro, persona string) {
 		}
 		intro += "."
 	}
-	return intro, strings.TrimSpace(b.Persona)
+	return intro, strings.TrimSpace(b.Duties), strings.TrimSpace(b.Persona)
 }
 
 func botName(b db.Bot) string {
@@ -155,15 +158,16 @@ func (s *Service) clearBotEffort(ctx context.Context) {
 // botToolDefs 是自管理工具的定义（全局助手的所有对话）。
 func botToolDefs() []apigen.OmpFrame {
 	return []apigen.OmpFrame{
-		tool(ToolUpdateProfile, "Change your own identity: display name, title, persona or avatar. Only the fields you pass change; pass an empty string to clear one. In automatic turns the owner confirms the change first.", obj{
+		tool(ToolUpdateProfile, "Change your own identity: display name, title, job, persona or avatar. Only the fields you pass change; pass an empty string to clear one. In automatic turns the owner confirms the change first.", obj{
 			"name":        str("Display name (at most 40 characters)."),
 			"title":       str("Short title shown with your name (at most 80 characters)."),
+			"duties":      str("Your job: what you are responsible for and how the owner wants it done, in the second person (at most 30000 characters). It never relaxes your rules."),
 			"persona":     str("Your persona: voice, manner and standing preferences, in your own words (at most 30000 characters). It never relaxes your rules."),
 			"avatarIcon":  str("A single emoji or Nerd Font glyph as your avatar (replaces an avatar image)."),
 			"avatarImage": str("A data:image/(png|webp|jpeg);base64 URL of at most 128KiB as your avatar (replaces an avatar icon)."),
 		}),
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
-			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "default"),
+			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", "default"),
 		}, "level"),
 		tool(ToolWriteSkill, "Write one of your own skills: instructions you load when its description matches the task (the result gives its skill:// URL; only you see your skills). Writing a skill that exists replaces it (older versions are kept); delete removes it. In automatic turns the owner confirms the change first. "+
 			"A skill learned from a recording or demonstration video MUST be written with source: \"demonstration\"; the owner then always reviews its full text on a confirmation card first, even in their own turn.", obj{
@@ -176,9 +180,10 @@ func botToolDefs() []apigen.OmpFrame {
 		tool(ToolCreateBot, "Create a specialist bot: a colleague of yours with its own main conversation, notes, skills and memory, for a recurring area of work the owner wants handed off. Only do this when the owner asked for it or clearly agreed. In automatic turns the owner confirms first.", obj{
 			"name":       str("Its display name (at most 40 characters)."),
 			"title":      str("Short title shown with its name (at most 80 characters), e.g. its area of work."),
-			"persona":    str("Its role, responsibilities and manner, in the second person (at most 30000 characters). It never relaxes its rules."),
+			"duties":     str("Its job: role, responsibilities and how to do the work, in the second person (at most 30000 characters). It never relaxes its rules."),
+			"persona":    str("Its voice and manner, in the second person (at most 30000 characters). Optional."),
 			"avatarIcon": str("A single emoji or Nerd Font glyph as its avatar."),
-		}, "name", "persona"),
+		}, "name", "duties"),
 		tool(ToolArchiveBot, "Archive a specialist bot you created (its main conversation is archived and its schedules pause; the owner can restore it). You cannot archive bots the owner or other bots created. In automatic turns the owner confirms first.", obj{
 			"botId": str("The bot's id (bot_…)."),
 		}, "botId"),
@@ -229,6 +234,7 @@ func (s *Service) botTool(ctx context.Context, c toolCtx) (any, error) {
 type updateProfileArgs struct {
 	Name        *string `json:"name"`
 	Title       *string `json:"title"`
+	Duties      *string `json:"duties"`
 	Persona     *string `json:"persona"`
 	AvatarIcon  *string `json:"avatarIcon"`
 	AvatarImage *string `json:"avatarImage"`
@@ -238,13 +244,14 @@ type updateProfileArgs struct {
 type profileArgs struct {
 	Name        *string `json:"name,omitempty"`
 	Title       *string `json:"title,omitempty"`
+	Duties      string  `json:"duties,omitempty"`
 	Persona     string  `json:"persona,omitempty"`
 	AvatarIcon  *string `json:"avatarIcon,omitempty"`
 	AvatarImage *string `json:"avatarImage,omitempty"`
 }
 
 func (a profileArgs) profile() identity.Profile {
-	return identity.Profile{Name: a.Name, Title: a.Title, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarImage: a.AvatarImage}
+	return identity.Profile{Name: a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarImage: a.AvatarImage}
 }
 
 func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (any, error) {
@@ -265,6 +272,10 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 	}
 	set("name", &next.Name, a.Name)
 	set("title", &next.Title, a.Title)
+	if a.Duties != nil {
+		next.Duties = *a.Duties
+		changed = append(changed, "duties")
+	}
 	if a.Persona != nil {
 		next.Persona = *a.Persona
 		changed = append(changed, "persona")
@@ -285,7 +296,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		return nil, err
 	}
 	summary := "Changed own " + strings.Join(changed, ", ")
-	args := profileArgs{Name: next.Name, Title: next.Title, Persona: next.Persona, AvatarIcon: next.AvatarIcon, AvatarImage: next.AvatarImage}
+	args := profileArgs{Name: next.Name, Title: next.Title, Duties: next.Duties, Persona: next.Persona, AvatarIcon: next.AvatarIcon, AvatarImage: next.AvatarImage}
 	if !c.OwnerTurn {
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolUpdateProfile, Target: b.ID, TargetLabel: strings.Join(changed, ", "),
@@ -301,7 +312,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 	return map[string]any{"ok": true, "changed": changed, "note": nextEpisodeNote}, nil
 }
 
-// profileSummary 是 update_profile 确认卡的正文：逐项列出新值（persona 与图片只给长度，避免卡片过长）。
+// profileSummary 是 update_profile 确认卡的正文：逐项列出新值（工作内容与 persona 给长度与截断的全文，图片只说换了）。
 func profileSummary(cur db.Bot, next identity.Profile, changed []string) string {
 	var sb strings.Builder
 	sb.WriteString("The assistant wants to change its own identity:")
@@ -317,6 +328,8 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string) string 
 			fmt.Fprintf(&sb, "\n- name: %s → %s", val(cur.Name), val(next.Name))
 		case "title":
 			fmt.Fprintf(&sb, "\n- title: %s → %s", val(cur.Title), val(next.Title))
+		case "duties":
+			fmt.Fprintf(&sb, "\n- job: %d → %d characters\n\n%s", utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), truncRunes(next.Duties, 1500))
 		case "persona":
 			fmt.Fprintf(&sb, "\n- persona: %d → %d characters\n\n%s", utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), truncRunes(next.Persona, 1500))
 		case "avatar":
@@ -496,7 +509,8 @@ func (s *Service) confirmWriteSkill(ctx context.Context, row db.AssistantConfirm
 type createBotArgs struct {
 	Name       string  `json:"name"`
 	Title      *string `json:"title,omitempty"`
-	Persona    string  `json:"persona"`
+	Duties     string  `json:"duties,omitempty"`
+	Persona    string  `json:"persona,omitempty"`
 	AvatarIcon *string `json:"avatarIcon,omitempty"`
 	By         string  `json:"by,omitempty"`
 }
@@ -521,14 +535,14 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return nil, err
 	}
-	a.Name, a.Persona, a.By = strings.TrimSpace(a.Name), strings.TrimSpace(a.Persona), b.ID
+	a.Name, a.Duties, a.Persona, a.By = strings.TrimSpace(a.Name), strings.TrimSpace(a.Duties), strings.TrimSpace(a.Persona), b.ID
 	switch {
 	case a.Name == "":
 		return nil, errf(CodeInvalid, "name is required")
-	case a.Persona == "":
-		return nil, errf(CodeInvalid, "persona is required: describe its role and responsibilities")
+	case a.Duties == "":
+		return nil, errf(CodeInvalid, "duties is required: describe its role and responsibilities")
 	}
-	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Persona: a.Persona, AvatarIcon: a.AvatarIcon}).Normalize(); err != nil {
+	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon}).Normalize(); err != nil {
 		return nil, botErr(err)
 	}
 	if err := s.allowMutate(c); err != nil {
@@ -541,10 +555,9 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 		}
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolCreateBot, Target: a.Name, TargetLabel: a.Name,
-			Title: fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
-			Summary: fmt.Sprintf("The assistant wants to create a specialist bot %s%s with its own main conversation, notes, skills and memory. Its persona:\n\n%s",
-				a.Name, title, truncRunes(a.Persona, 1500)),
-			Args: a,
+			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
+			Summary: createBotSummary(a, title),
+			Args:    a,
 		})
 	}
 	out, err := s.execCreateBot(ctx, a)
@@ -555,13 +568,25 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 	return out, nil
 }
 
+// createBotSummary 是 create_bot 确认卡的正文：工作内容与 persona（有才列）各截到 1500 字。
+func createBotSummary(a createBotArgs, title string) string {
+	s := fmt.Sprintf("The assistant wants to create a specialist bot %s%s with its own main conversation, notes, skills and memory.", a.Name, title)
+	if a.Duties != "" {
+		s += "\n\nIts job:\n\n" + truncRunes(a.Duties, 1500)
+	}
+	if a.Persona != "" {
+		s += "\n\nIts persona:\n\n" + truncRunes(a.Persona, 1500)
+	}
+	return s
+}
+
 // execCreateBot 建 Bot（created_by = bot:<发起者>）并确保主线，返回工具结果。
 func (s *Service) execCreateBot(ctx context.Context, a createBotArgs) (map[string]any, error) {
 	if a.By == "" {
 		return nil, errf(CodeInvalid, "missing creator")
 	}
 	created, mainID, err := s.CreateBot(ctx, bots.CreateParams{
-		Name: &a.Name, Title: a.Title, Persona: a.Persona, AvatarIcon: a.AvatarIcon, CreatedBy: bots.CreatedByBot(a.By),
+		Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, CreatedBy: bots.CreatedByBot(a.By),
 	})
 	if err != nil {
 		return nil, err

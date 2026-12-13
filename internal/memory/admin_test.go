@@ -1091,7 +1091,8 @@ func TestMemoryAdminRerankOptional(t *testing.T) {
 	}
 }
 
-// R16：模型选择、协议不一致时 needsRestart 与 .env 片段，确认重启后清除；不在目录或协议不支持的模型 400。
+// R16：模型与思考档位的选择与校验；上游协议只作说明，换协议不用重启；旧版 `.env` 按模型协议部署时 needsRestart 与
+// 统一 openai 的片段，确认重启后清除；不在目录、协议不支持的模型或模型不支持的档位 400。
 func TestMemoryAdminModels(t *testing.T) {
 	ctx := context.Background()
 	fams := map[string]apigen.MemoryFamily{"openai": apigen.MemoryFamilyOpenai, "claude": apigen.MemoryFamilyAnthropic}
@@ -1105,7 +1106,7 @@ func TestMemoryAdminModels(t *testing.T) {
 	})
 	e.configure(t, "http://127.0.0.1:1")
 	catalog := []memory.CatalogModel{
-		{ProviderKey: "openai", ModelID: "gpt-x", Name: "GPT X"},
+		{ProviderKey: "openai", ModelID: "gpt-x", Name: "GPT X", Thinking: []string{"low", "high"}},
 		{ProviderKey: "openai", ModelID: "gpt-y", Name: "GPT Y"},
 		{ProviderKey: "claude", ModelID: "haiku", Name: "Haiku"},
 		{ProviderKey: "chatgpt", ModelID: "codex", Name: "Codex"},
@@ -1117,35 +1118,45 @@ func TestMemoryAdminModels(t *testing.T) {
 	assert.False(t, m.Items[0].FollowsDefault)
 	assert.True(t, m.Items[1].FollowsDefault)
 	require.Len(t, m.Options, 4)
+	assert.Equal(t, []string{"low", "high"}, m.Options[0].Thinking, "带上 Core 报告的档位")
 	assert.Nil(t, m.Options[3].Family)
 	assert.Contains(t, *m.Options[3].Reason, "ChatGPT")
 
-	sel := func(p apigen.MemoryPurpose, pk, id string) struct {
-		ModelID     *string              `json:"modelId,omitempty"`
-		ProviderKey *string              `json:"providerKey,omitempty"`
-		Purpose     apigen.MemoryPurpose `json:"purpose"`
-	} {
-		return struct {
-			ModelID     *string              `json:"modelId,omitempty"`
-			ProviderKey *string              `json:"providerKey,omitempty"`
-			Purpose     apigen.MemoryPurpose `json:"purpose"`
-		}{ModelID: &id, ProviderKey: &pk, Purpose: p}
+	type item = struct {
+		ModelID       *string              `json:"modelId,omitempty"`
+		ProviderKey   *string              `json:"providerKey,omitempty"`
+		Purpose       apigen.MemoryPurpose `json:"purpose"`
+		ThinkingLevel *string              `json:"thinkingLevel,omitempty"`
+	}
+	sel := func(p apigen.MemoryPurpose, pk, id, level string) item {
+		it := item{ModelID: &id, ProviderKey: &pk, Purpose: p}
+		if level != "" {
+			it.ThinkingLevel = &level
+		}
+		return it
 	}
 	up := apigen.MemoryModelsUpdate{}
-	up.Items = append(up.Items, sel(apigen.MemoryPurposeRetain, "openai", "gpt-y"))
+	up.Items = append(up.Items, sel(apigen.MemoryPurposeRetain, "openai", "gpt-y", ""))
 	_, err = e.svc.PutModels(ctx, up, catalog)
 	assert.Equal(t, "invalid_request", memErr(t, err).Code, "default 必须指定")
-	up.Items = append(up.Items, sel(apigen.MemoryPurposeDefault, "chatgpt", "codex"))
+	up.Items = append(up.Items, sel(apigen.MemoryPurposeDefault, "chatgpt", "codex", ""))
 	_, err = e.svc.PutModels(ctx, up, catalog)
 	assert.Equal(t, "unsupported_model", memErr(t, err).Code)
-	up.Items[1] = sel(apigen.MemoryPurposeDefault, "openai", "nope")
+	up.Items[1] = sel(apigen.MemoryPurposeDefault, "openai", "nope", "")
 	_, err = e.svc.PutModels(ctx, up, catalog)
 	assert.Equal(t, "unsupported_model", memErr(t, err).Code)
 	_, err = e.svc.PutModels(ctx, up, nil)
 	assert.Equal(t, "catalog_unavailable", memErr(t, err).Code)
+	up.Items[1] = sel(apigen.MemoryPurposeDefault, "openai", "gpt-x", "medium")
+	_, err = e.svc.PutModels(ctx, up, catalog)
+	assert.Equal(t, "invalid_request", memErr(t, err).Code, "模型没报告的档位")
+	up.Items[0] = sel(apigen.MemoryPurposeRetain, "openai", "gpt-y", "low")
+	up.Items[1] = sel(apigen.MemoryPurposeDefault, "openai", "gpt-x", "high")
+	_, err = e.svc.PutModels(ctx, up, catalog)
+	assert.Equal(t, "invalid_request", memErr(t, err).Code, "gpt-y 没报告任何档位")
 
-	up.Items[1] = sel(apigen.MemoryPurposeDefault, "openai", "gpt-x")
-	up.Items = append(up.Items, sel(apigen.MemoryPurposeReflect, "claude", "haiku"))
+	up.Items[0] = sel(apigen.MemoryPurposeRetain, "openai", "gpt-y", "off")
+	up.Items = append(up.Items, sel(apigen.MemoryPurposeReflect, "claude", "haiku", "auto"))
 	m, err = e.svc.PutModels(ctx, up, catalog)
 	require.NoError(t, err)
 	byP := map[apigen.MemoryPurpose]apigen.MemoryModelChoice{}
@@ -1153,12 +1164,28 @@ func TestMemoryAdminModels(t *testing.T) {
 		byP[it.Purpose] = it
 	}
 	assert.Equal(t, "gpt-y", *byP[apigen.MemoryPurposeRetain].ModelID)
-	assert.False(t, byP[apigen.MemoryPurposeRetain].NeedsRestart, "同协议换模型立即生效")
+	assert.Equal(t, "off", *byP[apigen.MemoryPurposeRetain].ThinkingLevel)
 	assert.True(t, byP[apigen.MemoryPurposeConsolidation].FollowsDefault)
 	assert.Equal(t, "gpt-x", *byP[apigen.MemoryPurposeConsolidation].ModelID)
-	assert.True(t, byP[apigen.MemoryPurposeReflect].NeedsRestart)
+	assert.Equal(t, "high", *byP[apigen.MemoryPurposeConsolidation].ThinkingLevel, "跟随 default 连同档位")
+	assert.Equal(t, apigen.MemoryFamilyAnthropic, *byP[apigen.MemoryPurposeReflect].Family, "上游协议只作说明")
+	for _, it := range m.Items {
+		assert.False(t, it.NeedsRestart, "换到别的上游协议也不用重启：%s", it.Purpose)
+	}
+	assert.Nil(t, m.EnvSnippet)
+
+	// 旧版 .env 按模型协议部署（reflect 写的 anthropic）：提示改成 openai 并重启，确认后清除
+	_, err = e.st.Q.SetMemoryDeployedFamilies(ctx, db.SetMemoryDeployedFamiliesParams{
+		DeployedFamilies: `{"default":"openai","reflect":"anthropic","rerank":"rrf"}`, UpdatedAt: 3,
+	})
+	require.NoError(t, err)
+	m, err = e.svc.Models(ctx, catalog)
+	require.NoError(t, err)
+	assert.True(t, m.Items[2].NeedsRestart)
+	assert.False(t, m.Items[0].NeedsRestart)
 	require.NotNil(t, m.EnvSnippet)
-	assert.Contains(t, *m.EnvSnippet, "HINDSIGHT_API_REFLECT_LLM_PROVIDER=anthropic")
+	assert.Contains(t, *m.EnvSnippet, "HINDSIGHT_API_REFLECT_LLM_PROVIDER=openai")
+	assert.NotContains(t, *m.EnvSnippet, "HINDSIGHT_API_LLM_PROVIDER", "只给需要改的用途")
 
 	m, err = e.svc.ConfirmDeployed(ctx, catalog)
 	require.NoError(t, err)
@@ -1166,14 +1193,6 @@ func TestMemoryAdminModels(t *testing.T) {
 		assert.False(t, it.NeedsRestart, it.Purpose)
 	}
 	assert.Nil(t, m.EnvSnippet)
-
-	// 不带 providerKey = 跟随 default
-	up = apigen.MemoryModelsUpdate{}
-	up.Items = append(up.Items, sel(apigen.MemoryPurposeDefault, "openai", "gpt-x"))
-	m, err = e.svc.PutModels(ctx, up, catalog)
-	require.NoError(t, err)
-	assert.True(t, m.Items[2].FollowsDefault)
-	assert.True(t, m.Items[2].NeedsRestart, "reflect 回到 openai，与已部署的 anthropic 不同")
 }
 
 // R18：用量按 24 小时与 7 天汇总，七种用途都有一项。

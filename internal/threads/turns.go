@@ -406,13 +406,7 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID string, ma
 	if err != nil {
 		return TurnEvent{}, false, err
 	}
-	branchLinks := transcript.ActiveBranch(links, row.LeafEntryID)
-	var msgSeqs []int64
-	for _, e := range branchLinks {
-		if e.Type == "message" {
-			msgSeqs = append(msgSeqs, e.Seq)
-		}
-	}
+	msgSeqs := transcript.BranchSeqs(links, row.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" })
 	if len(msgSeqs) == 0 {
 		return TurnEvent{}, false, nil
 	}

@@ -9,7 +9,8 @@ name: release
 #   `publish` 生成 updater 清单 latest.json（只在本次构建了桌面端时）并发布 Release；非预发布版本同时刷新滚动发布 `desktop-updater`。
 # - 客户端按需构建：App 只带连接页，配对后加载服务器自己的 Web UI（docs/desktop.md），只改服务端的版本不需要新客户端。
 #   每个平台以「最近一个带该平台安装包的正式 Release」为基线，比对基线到本次提交之间打进 App 的文件（Tauri 壳、连接页、
-#   构建它们的依赖与配置，以及该平台的工作流）：有改动、找不到基线，或注解 tag 的说明里带 `[clients]` 时才构建。
+#   构建它们的依赖与配置，以及该平台的工作流）：有改动、找不到基线，或注解 tag 的说明里带 `[clients]` 时才构建；
+#   说明里带 `[server-only]` 时一律不构建客户端（紧急的服务端修复），客户端改动留给下一次发版——基线不变，下次照常检测到。
 #   基线不用最近一个 Release：只发过预发布或只发过服务端的版本不能算客户端已经发出。
 # - 服务端与 orb 镜像必须成功；客户端只有「本次没选中」才允许跳过，选中了却失败或取消，Release 都停在草稿，
 #   不会出现只有一部分产物的已发布版本；修好后在 Actions 里「Re-run failed jobs」即可续跑。
@@ -41,6 +42,7 @@ jobs:
       desktop_base: ${{ steps.clients.outputs.desktop_base }}
       mobile: ${{ steps.clients.outputs.mobile }}
       mobile_base: ${{ steps.clients.outputs.mobile_base }}
+      server_only: ${{ steps.clients.outputs.server_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,13 +89,21 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # 注解 tag 的说明里带 [clients] 时强制构建全部客户端（经 API 读：checkout 拿到的 tag 不保证还是注解 tag）
+          # 注解 tag 的说明里带 [clients] 时强制构建全部客户端，带 [server-only] 时全部跳过
+          # （经 API 读：checkout 拿到的 tag 不保证还是注解 tag）
           force=false
+          skip=false
           ref=$(gh api "repos/${GH_REPO}/git/ref/tags/${GITHUB_REF_NAME}")
-          if [[ $(jq -r .object.type <<<"$ref") == tag ]] &&
-            gh api "repos/${GH_REPO}/git/tags/$(jq -r .object.sha <<<"$ref")" -q .message | grep -qF '[clients]'; then
-            force=true
+          if [[ $(jq -r .object.type <<<"$ref") == tag ]]; then
+            message=$(gh api "repos/${GH_REPO}/git/tags/$(jq -r .object.sha <<<"$ref")" -q .message)
+            if grep -qF '[clients]' <<<"$message"; then force=true; fi
+            if grep -qF '[server-only]' <<<"$message"; then skip=true; fi
           fi
+          if [[ $force == true && $skip == true ]]; then
+            echo "::error::tag 说明里同时带了 [clients] 与 [server-only]，只能选一个"
+            exit 1
+          fi
+          echo "server_only=$skip" >> "$GITHUB_OUTPUT"
           # 已发布的正式版，新的在前（草稿、预发布与滚动发布 desktop-updater 不算）
           mapfile -t published < <(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
             -q '.[].tagName | select(startswith("v"))')
@@ -139,6 +149,9 @@ jobs:
             done
             if [[ $force == true ]]; then
               why="tag 说明里带 [clients]"
+            elif [[ $skip == true ]]; then
+              build=false
+              why="tag 说明里带 [server-only]；客户端改动留到下一次发版"
             elif [[ -z $base ]]; then
               why="还没有带该平台安装包的正式版"
             else
@@ -396,17 +409,21 @@ jobs:
           DESKTOP_BASE: ${{ needs.prepare.outputs.desktop_base }}
           MOBILE: ${{ needs.prepare.outputs.mobile }}
           MOBILE_BASE: ${{ needs.prepare.outputs.mobile_base }}
+          SERVER_ONLY: ${{ needs.prepare.outputs.server_only }}
         run: |
           set -euo pipefail
           body=$(gh release view "$TAG" --json body -q .body)
           # 重跑时已经写过就不再追加
           if grep -qF '## 客户端' <<<"$body"; then exit 0; fi
           note=$'\n\n## 客户端\n\nApp 只带连接页，配对后加载服务器自己的 Web UI，界面随服务器升级。\n'
+          # 没有改动，还是 [server-only] 跳过了已有的改动
+          why="没有改动"
+          if [[ $SERVER_ONLY == true ]]; then why="本版本只发服务端"; fi
           if [[ $DESKTOP == false ]]; then
-            note+=$'\n'"- 桌面端没有改动，本版本不附安装包；安装与自动更新沿用 ${DESKTOP_BASE}。"
+            note+=$'\n'"- 桌面端${why}，本版本不附安装包；安装与自动更新沿用 ${DESKTOP_BASE:-此前的版本}。"
           fi
           if [[ $MOBILE == false ]]; then
-            note+=$'\n'"- 移动端没有改动，本版本不附 APK / AAB，也没有上传 TestFlight；沿用 ${MOBILE_BASE}。"
+            note+=$'\n'"- 移动端${why}，本版本不附 APK / AAB，也没有上传 TestFlight；沿用 ${MOBILE_BASE:-此前的版本}。"
           fi
           gh release edit "$TAG" --notes "${body}${note}"
       - name: 发布 Release

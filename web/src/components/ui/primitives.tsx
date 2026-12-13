@@ -19,16 +19,21 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { ApiError, type Schemas, type ThreadState } from "../../api/client";
 import {
-	ApiError,
-	type Schemas,
-	type ThreadState,
-	type ThreadWorkState,
-} from "../../api/client";
-import { focusablesIn, isTopModal, pushModal, trapTab } from "../../lib/modal";
+	focusablesIn,
+	isTopModal,
+	overlayRoot,
+	pushModal,
+	trapTab,
+} from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
 import { useCoarsePointer } from "../../lib/viewport";
-import { workAlert, workStateDetails } from "../../lib/work-state";
+import {
+	type WorkRepos,
+	workAlert,
+	workStateDetails,
+} from "../../lib/work-state";
 import { Floating } from "./Floating";
 import { Icon, type IconName } from "./icons";
 import { OrbBead } from "./OrbBead";
@@ -144,7 +149,7 @@ export const Spinner = memo(function Spinner({ size = 14 }: { size?: number }) {
  * 模态对话框：Esc / 点遮罩关闭；compact 屏上为底部抽屉（贴屏幕底边，下两角与屏幕圆角同心，见 index.css 的 `.dc-*`）。
  * 版式：一整块纸面，标题、正文、按钮之间不画分隔线，只靠留白分层；四边 20px 内边距配 32px 圆角（正文里的卡片用
  * 12px 圆角，与外框同心）；标题 16px 半粗，关闭按钮是右上角的小圆钮。正文超高时只有正文滚动。
- * 渲染到 body 下；打开时把焦点移入对话框、Tab 在其中循环、背景 `inert`，关闭后焦点回到打开前的元素。
+ * 渲染到 body 下（有元素全屏时渲染进全屏元素，打开那一刻定下，见 `overlayRoot`）；打开时把焦点移入对话框、Tab 在其中循环、背景 `inert`，关闭后焦点回到打开前的元素。
  * 不给 `onClose` 即不可关闭（必须在正文或按钮里作出选择）：没有关闭钮，Esc 与点遮罩都不起作用。
  */
 export function Dialog({
@@ -156,6 +161,8 @@ export function Dialog({
 	wide,
 	size,
 	wrapTitle,
+	header,
+	divided,
 	bodyTestId,
 }: {
 	open: boolean;
@@ -168,6 +175,10 @@ export function Dialog({
 	size?: "xl";
 	/** 标题折行而不是单行截断：确认框的标题是带名字的问句，截断会吞掉关键信息 */
 	wrapTitle?: boolean;
+	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
+	header?: ReactNode;
+	/** 页头与页脚各加一道发丝线，和滚动的正文分开（正文长、页脚是一组操作时用） */
+	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
 	bodyTestId?: string;
 }) {
@@ -186,6 +197,10 @@ export function Dialog({
 			document.activeElement instanceof HTMLElement
 				? document.activeElement
 				: null;
+	// 挂载点随打开定下：打开期间全屏进出不把对话框换个父节点重建（会丢掉输入）
+	const rootRef = useRef<HTMLElement | null>(null);
+	if (!open) rootRef.current = null;
+	else if (!rootRef.current) rootRef.current = overlayRoot();
 	useLayoutEffect(() => {
 		const host = hostRef.current;
 		const panel = panelRef.current;
@@ -241,12 +256,18 @@ export function Dialog({
 				aria-label={typeof title === "string" ? title : undefined}
 				className={`pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col rounded-t-xl bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"} pb-safe`}
 			>
-				<div className="flex items-start gap-3 pt-5 pr-4 pb-2 pl-5">
-					<h2
-						className={`min-w-0 flex-1 pt-0.5 font-semibold text-base text-fg tracking-tight ${wrapTitle ? "text-pretty break-words" : "truncate"}`}
-					>
-						{title}
-					</h2>
+				<div
+					className={`flex items-start gap-3 pt-5 pr-4 pl-5 ${divided ? "border-border/70 border-b pb-4" : "pb-2"}`}
+				>
+					{header ? (
+						<div className="min-w-0 flex-1">{header}</div>
+					) : (
+						<h2
+							className={`min-w-0 flex-1 pt-0.5 font-semibold text-base text-fg tracking-tight ${wrapTitle ? "text-pretty break-words" : "truncate"}`}
+						>
+							{title}
+						</h2>
+					)}
 					{onClose && (
 						<IconButton
 							icon="close"
@@ -261,18 +282,20 @@ export function Dialog({
 				<div
 					ref={bodyRef}
 					data-testid={bodyTestId}
-					className={`min-h-0 flex-1 overflow-y-auto px-5 pt-1 ${footer ? "pb-2" : "pb-5"}`}
+					className={`min-h-0 flex-1 overflow-y-auto px-5 ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`}`}
 				>
 					{children}
 				</div>
 				{footer && (
-					<div className="flex flex-wrap justify-end gap-2 px-5 pt-3 pb-5">
+					<div
+						className={`flex flex-wrap justify-end gap-2 px-5 pb-5 ${divided ? "border-border/70 border-t pt-4" : "pt-3"}`}
+					>
 						{footer}
 					</div>
 				)}
 			</div>
 		</div>,
-		document.body,
+		rootRef.current ?? document.body,
 	);
 }
 
@@ -974,17 +997,17 @@ export function ThreadStateIcon({
 }: {
 	state: ThreadState;
 	size?: number;
-	/** 线程仓库的推送状态：空闲且工作还没推送（或正在核对）时，淡色对钩换成上传图标 */
-	work?: ThreadWorkState;
+	/** 线程各仓库的推送状态（主仓库与关联仓库）：空闲且工作还没推送（或正在核对）时，淡色对钩换成上传图标 */
+	work?: WorkRepos;
 	/** 线程的 `error`：出错的原因是 agent 崩溃时提示文案换成「上一轮异常结束」 */
 	error?: Pick<Schemas["ThreadError"], "kind">;
 }) {
 	const { t } = useTranslation();
 	const label = threadStateLabel(t, state, error);
-	const alert = workAlert(state, work);
+	const alert = work ? workAlert(state, work) : null;
 	// 槽宽固定为 size：工作中的转圈比其它字形小 2px，状态切换时后面的标题不能跟着挪动
 	if (alert && work) {
-		const text = [label, ...workStateDetails(t, work)].join(" · ");
+		const text = `${label} · ${workStateDetails(t, work)}`;
 		return (
 			<span
 				role="img"

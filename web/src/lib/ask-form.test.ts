@@ -65,7 +65,7 @@ describe("ask-form：HTML 解析与提交语义", () => {
 		expect(agreeField?.kind === "choice" && agreeField.other).toBe(false);
 	});
 
-	it("默认值构造与提交数据类型符合 omp RPC 协议（文本与 number 传字符串、多选与复选传字符串数组）", () => {
+	it("默认值构造与提交数据类型符合 omp RPC 协议（文本与 number 传字符串、多选组传数组、独立复选传字符串或省略）", () => {
 		const doc = parseAskHtml(SAMPLE_HTML);
 		expect(doc).not.toBeNull();
 		if (!doc) return;
@@ -74,7 +74,6 @@ describe("ask-form：HTML 解析与提交语义", () => {
 		expect(buildAskFormData(doc, values)).toEqual({
 			store: "sqlite",
 			feat: ["a"],
-			agree: [],
 			region: "eu",
 			ttl_days: "30",
 			hook: "",
@@ -91,7 +90,7 @@ describe("ask-form：HTML 解析与提交语义", () => {
 		expect(buildAskFormData(doc, values)).toEqual({
 			store: "postgres",
 			feat: ["a", "b", "tracing"],
-			agree: ["yes"],
+			agree: "yes",
 			region: "eu",
 			ttl_days: "30",
 			hook: "",

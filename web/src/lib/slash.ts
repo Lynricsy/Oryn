@@ -28,6 +28,7 @@ export const UNAVAILABLE_COMMANDS = [
 /** 不可用的原因（i18n `slash.unavailable.<reason>`）。 */
 export type UnavailableReason =
 	| "tui"
+	| "precise"
 	| "workspace"
 	| "stats"
 	| "export"
@@ -57,7 +58,7 @@ export type ReportKind =
 
 export type SlashAction =
 	| { kind: "rpc"; frame: OmpCommand }
-	/** `/plan <prompt>`、`/vibe <prompt>`：先进入模式（已在模式里则 `frame` 为 null），再把 prompt 作为一条消息发出。 */
+	/** `/plan`、`/vibe`、`/precise` 带任务：先进入模式（已在模式里则 `frame` 为 null），再把任务作为一条消息发出。 */
 	| { kind: "mode_prompt"; frame: OmpCommand | null; prompt: string }
 	/** `/queue <消息>`：排到 agent 停下之后（`follow_up`，可带附件）。 */
 	| { kind: "queue"; message: string }
@@ -92,6 +93,8 @@ export type SlashAction =
 /** 解析时需要的当前状态（开关类命令取反、omp 公布的命令）。 */
 export interface SlashContext {
 	planModeEnabled: boolean;
+	/** 旧 Core 不提供这个字段；不能当作「支持但未开启」。 */
+	preciseModeEnabled?: boolean;
 	vibeEnabled: boolean;
 	loopEnabled: boolean;
 	agentsPaused: boolean;
@@ -116,17 +119,25 @@ export function parseSlash(text: string): ParsedSlash | null {
 }
 
 /** 新建线程能开场的模式（`CreateThreadRequest.startMode`）。 */
-export const START_MODES = ["plan", "vibe", "goal", "loop"] as const;
+export const START_MODES = [
+	"plan",
+	"vibe",
+	"precise",
+	"goal",
+	"guided-goal",
+	"loop",
+] as const;
 export type StartMode = (typeof START_MODES)[number];
 
-/** 只带文字开场的模式：任务交给 Core（`set_goal{objective}` / `set_loop_mode{args}`）由它提交第一轮，带不走附件。 */
+/** 由 Core 自己提交第一轮的模式，带不走附件。`guided-goal` 的初始想法可以留空。 */
 export const TEXT_ONLY_START_MODES: Partial<Record<StartMode, true>> = {
 	goal: true,
+	"guided-goal": true,
 	loop: true,
 };
 
 /**
- * 新建线程输入框里的 `/plan|/vibe|/goal|/loop <任务>`：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
+ * 新建线程输入框里的开场命令：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
  * 不是这几条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`），`/goal set <目标>` 同义；
  * `/goal` 的其它子命令（show、pause、budget…）操作已有目标，不算开场，返回 null。
  * `/loop` 的参数原样交给 Core 解析（次数 / 时长、任务）；`/loop on|off` 是开关，不算开场。
@@ -137,6 +148,13 @@ export function startModePrompt(
 	const parsed = parseSlash(text);
 	const mode = START_MODES.find((m) => m === parsed?.name);
 	if (!parsed || !mode) return null;
+	// 单独的开关只对已有线程生效，不能把 off 等当成任务发给模型。
+	if (
+		mode === "precise" &&
+		parsed.args &&
+		toggleArg(parsed.args, false) !== undefined
+	)
+		return null;
 	if (mode === "loop") {
 		const lower = parsed.args.toLowerCase();
 		return lower === "on" || lower === "off"
@@ -207,6 +225,7 @@ const REPORTS: Record<string, ReportKind> = {
 export const COMMAND_HINTS: Record<string, string> = {
 	plan: "[prompt]",
 	vibe: "[prompt]",
+	precise: "[prompt]",
 	queue: "<message>",
 	btw: "[question]",
 	tan: "<work>",
@@ -294,7 +313,7 @@ export function inlineArgHint(
 }
 
 function modeWithPrompt(
-	type: "set_plan_mode" | "set_vibe_mode",
+	type: "set_plan_mode" | "set_vibe_mode" | "set_precise_mode",
 	args: string,
 	enabled: boolean,
 ): SlashAction {
@@ -379,6 +398,10 @@ export function resolveSlash(
 			return modeWithPrompt("set_plan_mode", args, ctx.planModeEnabled);
 		case "vibe":
 			return modeWithPrompt("set_vibe_mode", args, ctx.vibeEnabled);
+		case "precise":
+			return typeof ctx.preciseModeEnabled === "boolean"
+				? modeWithPrompt("set_precise_mode", args, ctx.preciseModeEnabled)
+				: { kind: "unavailable", name, reason: "precise" };
 		case "plan-review":
 			return { kind: "review_plan" };
 		case "tree":
@@ -577,6 +600,7 @@ export const CLIENT_COMMANDS = [
 	"tan",
 	"omfg",
 	"vibe",
+	"precise",
 	"loop",
 	"goal",
 	"guided-goal",

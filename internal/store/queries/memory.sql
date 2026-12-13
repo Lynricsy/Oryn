@@ -30,10 +30,11 @@ WHERE id = 1;
 SELECT * FROM memory_models ORDER BY purpose;
 
 -- name: UpsertMemoryModel :exec
-INSERT INTO memory_models (purpose, provider_key, model_id, updated_at)
-VALUES (@purpose, @provider_key, @model_id, @updated_at)
+INSERT INTO memory_models (purpose, provider_key, model_id, thinking_level, updated_at)
+VALUES (@purpose, @provider_key, @model_id, sqlc.narg(thinking_level), @updated_at)
 ON CONFLICT (purpose) DO UPDATE SET
-    provider_key = excluded.provider_key, model_id = excluded.model_id, updated_at = excluded.updated_at;
+    provider_key = excluded.provider_key, model_id = excluded.model_id, thinking_level = excluded.thinking_level,
+    updated_at = excluded.updated_at;
 
 -- name: DeleteMemoryModel :exec
 DELETE FROM memory_models WHERE purpose = @purpose;

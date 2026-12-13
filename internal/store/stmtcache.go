@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"strings"
 	"sync"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // maxCachedStmts 限制单池最多缓存的预编译语句数；sqlc 静态查询总数有限（~450 条），
@@ -14,7 +16,7 @@ const maxCachedStmts = 512
 // stmtCacheDB 实现 db.DBTX，在 modernc.org/sqlite 纯 Go 驱动上懒缓存 *sql.Stmt，
 // 避免高频静态查询反复走 sqlite3_prepare_v2 词法分析与执行计划编译，同时不拖慢 Open 启动。
 type stmtCacheDB struct {
-	db     *sql.DB
+	db     db.DBTX
 	mu     sync.RWMutex
 	stmts  map[string]*sql.Stmt
 	closed bool

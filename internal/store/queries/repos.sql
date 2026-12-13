@@ -35,6 +35,16 @@ ON CONFLICT (project_id) DO UPDATE SET
 INSERT INTO repo_pushes (project_id, thread_id, orb_id, ref, old_sha, new_sha, pushed_at)
 VALUES (@project_id, @thread_id, @orb_id, @ref, @old_sha, @new_sha, @pushed_at);
 
+-- Whether the thread pushed its own (hosted) project's base branch: one half of the shipped verdict (M53).
+-- name: ThreadPushedBase :one
+SELECT EXISTS (
+    SELECT 1 FROM repo_pushes rp
+    JOIN threads t ON t.id = rp.thread_id
+    JOIN projects p ON p.id = t.project_id
+    WHERE rp.thread_id = @thread_id AND rp.project_id = t.project_id AND p.hosted = 1
+      AND COALESCE(p.base_branch, '') <> '' AND rp.ref = 'refs/heads/' || p.base_branch
+) AS pushed;
+
 -- name: ListPendingRepoPushes :many
 SELECT * FROM repo_pushes WHERE project_id = @project_id AND expanded_at IS NULL ORDER BY id;
 

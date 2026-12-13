@@ -34,7 +34,7 @@ type Site interface {
 	ServeRender(w http.ResponseWriter, r *http.Request, t Target, p string)
 }
 
-// proxyJob 是代理上登记的一个进行中的作业：要么是 artifact 的某个版本，要么（自检）是一段固定的 HTML。
+// proxyJob 是代理上登记的一个进行中的作业：要么是 artifact 的某个版本，要么是一段自带的 HTML（Job.HTML：自检页、分享预览卡片）。
 type proxyJob struct {
 	target Target
 	fixed  []byte
@@ -160,10 +160,11 @@ func (p *proxy) content(w http.ResponseWriter, r *http.Request) {
 	p.site.ServeRender(w, r, j.target, "/"+rest)
 }
 
-// serveFixed 提供自检作业的那一段固定 HTML（只有作业根）。
+// serveFixed 提供自带 HTML 作业的那一段 HTML（只有作业根）。CSP 不放行脚本与任何网络加载，只许内联样式与
+// data: 图片（卡片里的头像），所以页面渲染时不会再经代理发出请求。
 func serveFixed(w http.ResponseWriter, r *http.Request, rest string, body []byte) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	if rest != "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {

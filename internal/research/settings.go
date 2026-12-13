@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -60,6 +61,7 @@ func settingsToAPI(set settingsRow) apigen.ResearchSettings {
 			out.Model = &apigen.ModelRef{Provider: p, ID: id}
 		}
 	}
+	out.ThinkingLevel = set.ThinkingLevel
 	return out
 }
 
@@ -122,7 +124,7 @@ func (s *Service) Settings(ctx context.Context) (apigen.ResearchSettingsEnvelope
 }
 
 // PutSettings 整体改写设置。总开关由关变开且还没有挖掘起点时，从现在起算（只挖掘之后有新消息的对话）。保存后刷新
-// 出站策略（研究可用的 MCP 工具）、模型变化时改研究员的模型，并唤醒引擎。
+// 出站策略（研究可用的 MCP 工具）、模型或思考档位变化时改研究员的模型与档位，并唤醒引擎。
 func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (apigen.ResearchSettingsEnvelope, error) {
 	if in.DailyUsd < dailyUSDMin || in.DailyUsd > dailyUSDMax {
 		return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("dailyUsd must be between %g and %g", dailyUSDMin, dailyUSDMax))
@@ -165,6 +167,15 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (
 		m := in.Model.Provider + "/" + in.Model.ID
 		model = &m
 	}
+	var thinking *string
+	if in.ThinkingLevel != nil {
+		if v := strings.TrimSpace(*in.ThinkingLevel); v != "" {
+			if !agentcfg.ValidThinkingLevel(v) {
+				return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("invalid thinkingLevel %q", v))
+			}
+			thinking = &v
+		}
+	}
 	prev, err := s.loadSettings(ctx)
 	if err != nil {
 		return apigen.ResearchSettingsEnvelope{}, err
@@ -172,7 +183,8 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (
 	now := s.now().UnixMilli()
 	err = s.st.Q.UpsertResearchSettings(ctx, db.UpsertResearchSettingsParams{
 		Enabled: b2i(in.Enabled), Web: b2i(in.Web), Mine: b2i(in.Mine), Internal: b2i(in.Internal), Mcp: b2i(in.Mcp),
-		Model: model, DailyUsd: float64(in.DailyUsd), Preferences: in.Preferences, McpTools: string(toolsJSON), UpdatedAt: now,
+		Model: model, ThinkingLevel: thinking, DailyUsd: float64(in.DailyUsd), Preferences: in.Preferences,
+		McpTools: string(toolsJSON), UpdatedAt: now,
 	})
 	if err != nil {
 		return apigen.ResearchSettingsEnvelope{}, err
@@ -185,8 +197,8 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (
 	if err := s.cfg.Host.RefreshPolicy(ctx); err != nil {
 		slog.Warn("research: 刷新协调宿主的出站策略失败", "err", err)
 	}
-	if deref(prev.Model) != deref(model) {
-		if err := s.cfg.Host.SetResearcherModel(ctx, deref(model)); err != nil {
+	if deref(prev.Model) != deref(model) || deref(prev.ThinkingLevel) != deref(thinking) {
+		if err := s.cfg.Host.SetResearcherModel(ctx, deref(model), deref(thinking)); err != nil {
 			slog.Warn("research: 改研究员的模型失败", "err", err)
 		}
 	}

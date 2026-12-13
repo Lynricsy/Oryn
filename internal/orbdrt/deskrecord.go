@@ -110,6 +110,16 @@ func (rr *deskRecorder) active() bool {
 	return rr.cur != nil
 }
 
+// waitForExit 在显示栈退出、不能再开录之后调用。watch 已收到显示失效的通知，等它回收 ffmpeg 再关桌面日志。
+func (rr *deskRecorder) waitForExit() {
+	rr.mu.Lock()
+	rec := rr.cur
+	rr.mu.Unlock()
+	if rec != nil {
+		<-rec.finished
+	}
+}
+
 // start 开始普通录制：已在录回 errAlreadyRecording（主人在录演示回 errDemoRecording），屏已置 parked（正在 park 或已 park）
 // 回 errScreenParked，显示未就绪回 errDisplayNotReady，控制状态是 user / ask 回 errControlUser。
 func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartResult, error) {

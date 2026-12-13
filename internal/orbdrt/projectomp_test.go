@@ -300,7 +300,7 @@ func TestProjectConfigSetupAndAgentStart(t *testing.T) {
 	assert.Equal(t, root, rec.Env["ORYN_PROJECT_CONFIG_ROOT"])
 	i := indexOf(rec.Args, "-e")
 	require.GreaterOrEqual(t, i, 0, "argv %v", rec.Args)
-	require.Equal(t, []string{"-e", rt.extensionPath(), "--config", filepath.Join(base, "config.yml"), "--config", rt.browserRelayOverlayPath(thread1)}, rec.Args[i:], "--config 紧随 -e、排在末尾")
+	require.Equal(t, []string{"-e", rt.extensionPath(), "--config", filepath.Join(base, "config.yml"), "--config", rt.linkedOverlayPath(), "--config", rt.browserRelayOverlayPath(thread1)}, rec.Args[i:], "--config 紧随 -e、排在末尾")
 
 	require.NoError(t, cp.call(t, "resume.run", apigen.LinkCtlSetupRunParams{ProjectConfig: projCfg(
 		projFile("rules/b.md", "B", 0o644),
@@ -316,7 +316,7 @@ func TestProjectConfigSetupAndAgentStart(t *testing.T) {
 	rec = setupDump(t, dump, projThread2)
 	assert.Equal(t, "1", rec.Env["ORYN_CENTRAL_CONFIG"])
 	assert.NotContains(t, rec.Env, "ORYN_PROJECT_CONFIG_ROOT")
-	assert.Equal(t, []string{rt.browserRelayOverlayPath(projThread2)}, configArgs(rec.Args))
+	assert.Equal(t, []string{rt.linkedOverlayPath(), rt.browserRelayOverlayPath(projThread2)}, configArgs(rec.Args))
 }
 
 // 桌面 orb：项目层的 --config 排在桌面覆盖层之前（后者优先）。
@@ -334,6 +334,7 @@ func TestProjectConfigBeforeDesktopOverlay(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		filepath.Join(e.rt.projectConfigRoot(), ".omp", "config.yml"),
+		e.rt.linkedOverlayPath(),
 		e.rt.desktopOverlayPath(),
 		e.rt.browserRelayOverlayPath(thread1),
 	}, configs)

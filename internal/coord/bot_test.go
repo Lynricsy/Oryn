@@ -43,11 +43,12 @@ func TestUpdateProfileOwnerTurn(t *testing.T) {
 	withBots(e)
 	a := e.assistant()
 
-	r := e.call(a, ToolUpdateProfile, `{"name":" 酒狐 ","persona":"说话简短。","avatarIcon":"🦊"}`, true)
+	r := e.call(a, ToolUpdateProfile, `{"name":" 酒狐 ","duties":" 巡检服务器。 ","persona":"说话简短。","avatarIcon":"🦊"}`, true)
 	m := resultMap(t, r)
-	assert.Equal(t, []any{"name", "persona", "avatar"}, m["changed"])
+	assert.Equal(t, []any{"name", "duties", "persona", "avatar"}, m["changed"])
 	b := e.primary()
 	assert.Equal(t, "酒狐", deref(b.Name))
+	assert.Equal(t, "巡检服务器。", b.Duties)
 	assert.Equal(t, "说话简短。", b.Persona)
 	assert.Equal(t, "🦊", deref(b.AvatarIcon))
 
@@ -55,6 +56,7 @@ func TestUpdateProfileOwnerTurn(t *testing.T) {
 	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":"工程搭档","avatarImage":"`+png+`"}`, true))
 	b = e.primary()
 	assert.Equal(t, "酒狐", deref(b.Name), "没给的字段不变")
+	assert.Equal(t, "巡检服务器。", b.Duties, "没给的字段不变")
 	assert.Equal(t, "工程搭档", deref(b.Title))
 	assert.Nil(t, b.AvatarIcon, "换成图片后图标清除")
 	assert.Equal(t, png, deref(b.AvatarImage))
@@ -66,6 +68,7 @@ func TestUpdateProfileOwnerTurn(t *testing.T) {
 		`{}`: CodeInvalid,
 		`{"name":"` + strings.Repeat("名", 41) + `"}`:       CodeInvalid,
 		`{"persona":"` + strings.Repeat("字", 30001) + `"}`: "too_large",
+		`{"duties":"` + strings.Repeat("字", 30001) + `"}`:  "too_large",
 		`{"avatarIcon":"robot"}`:                           CodeInvalid,
 	} {
 		r := e.call(a, ToolUpdateProfile, args, true)

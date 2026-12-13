@@ -515,10 +515,12 @@
 		"startMode": {
 			"plan": "Starts in plan mode: the agent plans first and waits for your approval",
 			"vibe": "Starts in vibe mode: read-only tools that drive worker sessions",
+			"precise": "Starts in precise mode: the agent continues if it missed anything. Extra charges may apply.",
 			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
+			"guided-goal": "Guided goal: share a rough idea or let the agent ask the first question",
 			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
 		},
-		"textOnlyStart": "/{{name}} takes a text task only: remove the attachments, or start with a normal message.",
+		"textOnlyStart": "/{{name}} doesn't accept images or attachments. Remove them or start with a regular message.",
 		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
 		"start": "Start",
 		"newOrb": "New orb",
@@ -579,14 +581,14 @@
 			"models": "Models",
 			"chat": "Threads",
 			"git": "Git",
-			"mcp": "MCP",
+			"mcp": "Integrations",
 			"ssh": "SSH",
 			"secrets": "Secrets"
 		},
 		"loading": "Searching…",
 		"empty": "No matches",
 		"noThreads": "No threads to mention here yet",
-		"noMcpResources": "No connected MCP server offers resources (@mcp references resources, not tools)",
+		"noMcpResources": "Nothing to mention: no connected MCP server offers resources (@int references resources, not tools)",
 		"noSecrets": "No saved secrets yet",
 		"needsThread": "Available once you are in a thread",
 		"homeHint": "Files, models and more are available in a thread; press Tab for Secrets",
@@ -725,6 +727,7 @@
 			"tan": "Run tangent work in a background clone session; track it with /jobs",
 			"omfg": "Complain about what the agent did wrong and turn it into a rule",
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
+			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
 			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
@@ -752,6 +755,7 @@
 		"attachmentsKept": "Attachments weren't sent with {{name}} (it doesn't take attachments); they're still in the composer.",
 		"unavailable": {
 			"tui": "/{{name}} only works in the terminal UI (TUI); Oryn has no equivalent screen.",
+			"precise": "This thread's Core doesn't support /precise. Upgrade Core and try again.",
 			"workspace": "/{{name}} changes the agent's working directory behind Oryn's back, so threads and workspaces would fall out of sync. To work in another directory, start a new thread.",
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
@@ -907,6 +911,8 @@
 				"planExited": "Left plan mode",
 				"planPaused": "Plan mode paused",
 				"planResumed": "Plan mode resumed",
+				"precise": "Entered precise mode",
+				"preciseExited": "Left precise mode",
 				"vibe": "Entered vibe mode",
 				"vibeExited": "Left vibe mode"
 			},
@@ -955,6 +961,7 @@
 		"todo_reminder": "Todo reminder",
 		"irc_message": "IRC message",
 		"notice": "Notice",
+		"precise": "Auto-correction {{progress}}",
 		"prompt_error": "Turn failed",
 		"extension_error": "Extension error",
 		"command_output": "Command output",
@@ -1029,7 +1036,7 @@
 		"schedulePaused": "Schedule paused",
 		"scheduleRun": "Created by run #{{run}} of the schedule “{{name}}”",
 		"pr": {
-			"label": "PR #{{number}} · {{status}}",
+			"label": "PR {{repo}}#{{number}} · {{status}}",
 			"state": {
 				"open": "Open",
 				"draft": "Draft",
@@ -1141,6 +1148,11 @@
 		},
 		"pauseAgents": "Pause agents",
 		"plan": "Plan",
+		"precise": "Precise",
+		"preciseHint": "Precise mode: the agent continues if it missed anything. Extra charges may apply.",
+		"preciseFailed": "Couldn't confirm the precise mode change. Check the current mode and try again.",
+		"exitPrecise": "Turn off precise mode before starting plan, vibe or goal mode.",
+		"preciseConflict": "Exit plan or vibe mode, or end the current goal first. Paused goals also block precise mode.",
 		"prewalk": "Prewalk",
 		"retrying": "Retry {{attempt}}/{{max}}",
 		"vibe": "Vibe"
@@ -1271,9 +1283,29 @@
 	},
 	"plan": {
 		"title": "Plan proposal: {{title}}",
-		"feedback": "What should change…",
+		"feedback": "e.g. Add the tests before touching the reconnect logic; split step 3 in two…",
 		"saveHint": "Relative paths resolve against the agent's working directory.",
 		"continueWith": "Continue with",
+		"kind": "Plan proposal",
+		"copyPath": "Copy plan file path",
+		"feedbackLabel": "What should change",
+		"sendFeedback": "Send feedback",
+		"savePath": "Save to",
+		"mode": {
+			"label": "How to execute",
+			"execute": {
+				"title": "Fresh session",
+				"hint": "Clears context and starts from the plan alone"
+			},
+			"compact": {
+				"title": "Compact context",
+				"hint": "Distills the planning transcript first"
+			},
+			"keep_context": {
+				"title": "Keep context",
+				"hint": "Executes on the full planning transcript"
+			}
+		},
 		"pending": "Plan awaiting review: {{title}}",
 		"review": "Review",
 		"option": {
@@ -1387,7 +1419,7 @@
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
 		"lostTitle": "What doesn't move to another provider",
-		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, each thread's session, and ~/orb-backup/.",
+		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, the linked repositories under ~/workspace/linked/ (same rule), each thread's session, and ~/orb-backup/.",
 		"lost": {
 			"ignored": "Files ignored by .gitignore (dependency folders, build output); the new orb's setup or project snapshot provides them again.",
 			"home": "Home-directory files outside ~/workspace (except ~/orb-backup/).",
@@ -1615,7 +1647,8 @@
 			"medium": "Medium",
 			"high": "High",
 			"xhigh": "Extra high",
-			"max": "Max"
+			"max": "Max",
+			"persistent": "Persistent"
 		}
 	},
 	"speed": {
@@ -1762,7 +1795,9 @@
 		"steer": "Steer this subagent…",
 		"hierarchy": "Spawn hierarchy",
 		"parent": "Spawned by",
-		"children": "Spawned {{n}}"
+		"children": "Spawned {{n}}",
+		"empty": "No messages yet",
+		"emptyLive": "The transcript appears here once the subagent starts working."
 	},
 	"btw": {
 		"title": "Side questions",
@@ -2132,7 +2167,7 @@
 			"notifications": "push channels telegram webhook ntfy bark budget spend alert limit 通知 预算",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"assistant": "assistant identity avatar model thinking system prompt web mcp research computer memory 助手",
-			"bots": "bots dedicated primary bot new archive identity title persona avatar skills notes main conversation 专职",
+			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
 			"payments": "Alipay AI Pay Link Stripe wallet payments pay 支付宝 钱包 付款",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
@@ -2872,7 +2907,7 @@
 		},
 		"models": {
 			"title": "Models",
-			"hint": "Hindsight's model requests are relayed through orynd using Oryn's provider keys. Switching models within a protocol takes effect immediately; switching protocols needs a Hindsight restart.",
+			"hint": "Hindsight's model requests are relayed through orynd (the Core gateway) using Oryn's provider keys; pick the thinking level in the model picker's inspector. Changing a model or level takes effect immediately without restarting Hindsight.",
 			"needsRestartBadge": "Restart pending",
 			"pick": "Pick a model",
 			"followNamed": "Follow default ({{name}})",
@@ -2881,7 +2916,7 @@
 			"unknownReason": "unsupported protocol",
 			"unavailable": "{{n}} models can't be used by Hindsight (greyed out); the reason is in each option.",
 			"needsRestart": "Restart Hindsight",
-			"needsRestartHint": "{{purposes}} changed protocol. Apply the lines below to Hindsight's .env, restart Hindsight, then click “I've restarted”; until then requests for these purposes are rejected.",
+			"needsRestartHint": "Hindsight's .env is still the old format ({{purposes}} written per model protocol). Apply the lines below to .env (all openai), restart Hindsight, then click “I've restarted”; until then gemini-protocol requests are rejected.",
 			"restarted": "I've restarted"
 		},
 		"purpose": {
@@ -4092,6 +4127,8 @@
 		},
 		"read": {
 			"image": "Image",
+			"audio": "Audio",
+			"video": "Video",
 			"entries_one": "{{count}} entry",
 			"entries_other": "{{count}} entries",
 			"partial": "{{shown}} / {{total}} lines",
@@ -4422,6 +4459,31 @@
 			"seek": "Playback position",
 			"loadFailed": "Couldn't load the audio: the environment may have been deleted, or the file cleaned up",
 			"redirected": "saved elsewhere"
+		},
+		"media": {
+			"audioFailed": "Couldn't load the audio: the data may have been cleaned up",
+			"videoFailed": "Couldn't load the video: the environment may have been deleted, or the file moved",
+			"elided": "Audio (about {{size}}) was sent to the model; the live stream carries no data, so it can be replayed once this turn is saved to the transcript",
+			"noAudio": "No audio data to replay",
+			"unplayable": "The browser can't play {{type}} directly",
+			"video": "Video",
+			"previewGrid": "Video preview grid",
+			"storedInOrb": "The video is kept in the thread's environment",
+			"hasAudio": "with sound",
+			"silent": "silent"
+		},
+		"videoRead": {
+			"metadata": "Video info",
+			"read": "Watch video",
+			"frames": "frames",
+			"audio": "audio",
+			"frameCount_one": "{{count}} frame",
+			"frameCount_other": "{{count}} frames",
+			"framesPending_one": "{{count}} frame was sent to the model; it shows once this turn is saved to the transcript",
+			"framesPending_other": "{{count}} frames were sent to the model; they show once this turn is saved to the transcript",
+			"framesFailed_one": "{{count}} frame couldn't be loaded: the data may have been cleaned up",
+			"framesFailed_other": "{{count}} frames couldn't be loaded: the data may have been cleaned up",
+			"audioFrom": "Audio clip starts at {{at}}"
 		},
 		"desktopRecord": {
 			"start": "Start recording the desktop",
@@ -5833,7 +5895,8 @@
 			"agentConfig": "Agent config",
 			"projectAgentConfig": "Project agent config",
 			"fsRoot": "Root",
-			"repo": "Repository"
+			"repo": "Repository",
+			"linked": "Linked repository"
 		},
 		"orbDeleted": "The orb has been deleted; only the agent config is available.",
 		"agentConfigSaved": "Saved. Agent config applies to new orbs and on the next wake.",
@@ -5862,6 +5925,7 @@
 			"rename": "Rename",
 			"delete": "Delete",
 			"download": "Download",
+			"share": "Share…",
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
@@ -5999,6 +6063,10 @@
 		}
 	},
 	"changes": {
+		"repo": {
+			"label": "Repository",
+			"main": "Main repository"
+		},
 		"scope": {
 			"label": "Change scope",
 			"all": "All changes",
@@ -6123,6 +6191,7 @@
 		"remove": "Remove {{name}}",
 		"waitUpload": "Attachments are still uploading — send once they finish",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
+		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
 		"inMessage": "Message attachments",
 		"title": "Attachments",
 		"empty": "This thread has no attachments yet",
@@ -6226,6 +6295,18 @@
 		}
 	},
 	"notifySettings": {
+		"summary": {
+			"title": "Notification summary",
+			"label": "Summarize finished-turn notifications with a model",
+			"hint": "When a thread finishes, its last reply is condensed into a line or two before it is pushed. On timeout or failure the plain-text excerpt is sent instead. Questions and error notifications are unaffected.",
+			"model": "Summary model",
+			"modelDefault": "Not set: uses the default role's model",
+			"modelChange": "Change",
+			"modelReset": "Use default",
+			"timeout": "Timeout (seconds)",
+			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
+			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."
+		},
 		"device": {
 			"title": "This device",
 			"permission": "System notifications",
@@ -6738,7 +6819,17 @@
 		"stopBrowser": "Close browser",
 		"reconnect": "Reconnect",
 		"more": "More",
+		"back": "Back to chat",
+		"apps": "Apps",
+		"live": {
+			"title": "Agent is using the computer",
+			"hint": "Tap to watch live; take over anytime",
+			"open": "Open the desktop to watch live"
+		},
 		"fullscreen": "Full screen",
+		"exitFullscreen": "Exit full screen (Esc)",
+		"expand": "More",
+		"collapse": "Less",
 		"toWatch": "Switch to view only (no keyboard or mouse)",
 		"toControl": "Switch to control",
 		"watching": "View only",
@@ -7126,6 +7217,7 @@
 			"add_todo": "Added a project todo",
 			"edit_todo": "Corrected a project todo it added",
 			"remove_todo": "Withdrew a project todo it added",
+			"repo_add": "Mounted a linked repository",
 			"add_item": "Created an item",
 			"update_item": "Updated an item",
 			"update_profile": "Changed its own identity",
@@ -7729,9 +7821,60 @@
 		"fromTodo": "From todo",
 		"detach": "Don't link this todo"
 	},
+	"projectLinks": {
+		"title": "Linked projects",
+		"intro": "New threads in this project can mount a linked project's repository at ~/workspace/linked/<mount name>, so one agent can read and change both and commit and open PRs in each. Links apply to this project only and are not transitive; a project can link at most 8 projects.",
+		"add": "Link a project",
+		"empty": "No linked projects yet.",
+		"project": "Project",
+		"pickProject": "Choose a project",
+		"noCandidates": "No projects to link: a project must be unarchived, have a repository or an Oryn-hosted one, and not be linked already.",
+		"mountName": "Mount name",
+		"mountNameFor": "Mount name for {{name}}",
+		"mountNameHint": "Mounted at ~/workspace/linked/{{name}}",
+		"mountNameRule": "A mount name starts with a lowercase letter or digit, contains only lowercase letters, digits, . _ -, and is at most 40 characters.",
+		"mountedAs": "mount name",
+		"autoMount": "Mount in new threads by default",
+		"autoMountBadge": "Default",
+		"note": "Note",
+		"noteFor": "Note for {{name}}",
+		"notePlaceholder": "A one-line note for the agent",
+		"reverse": "Also link this project from the other one",
+		"linkedBy": "Projects that link this one",
+		"unavailable": "The other project is archived or has no repository",
+		"unavailableShort": "Unavailable",
+		"hosted": "Hosted by Oryn",
+		"limit": "A project can link at most 8 projects.",
+		"manage": "Manage",
+		"deleteLabel": "Remove link to {{name}}",
+		"deleteConfirm": "Remove the link to {{name}}?",
+		"deleteBody": "Threads that already mounted it keep it; the other project's link to this one stays.",
+		"errors": {
+			"mountNameConflict": "This mount name clashes with another link of this project (same name, or the same environment variable name).",
+			"invalid": "Couldn't save: the mount name or note is not valid, or the other project is archived or has no repository.",
+			"linkLimit": "Limit reached: this project or the other one already links 8 projects."
+		}
+	},
+	"linkedRepos": {
+		"title": "Linked repositories",
+		"state": {
+			"pending": "Cloning",
+			"ready": "Ready",
+			"failed": "Failed"
+		},
+		"orbTooOld": "This orb's image is too old for linked repositories",
+		"pick": "Linked repositories",
+		"pickHint": "Mounted at ~/workspace/linked/<mount name>",
+		"failedWith": "Failed: {{error}}",
+		"summary_one": "{{count}} repo",
+		"summary_other": "{{count}} repos",
+		"mount": "Mount",
+		"mountHint": "Pick one of the project's linked repositories to clone into ~/workspace/linked/<mount name>. Cloning runs in the background; the agent sees it from its next turn."
+	},
 	"projectHome": {
 		"noThreads": "No threads in this project yet.",
 		"shipped": "Shipped",
+		"crossProject": "Cross-project",
 		"status": "Project status",
 		"recentThreads": "Recent threads",
 		"viewAll": "View all",
@@ -7757,6 +7900,7 @@
 			"environment": "Environment",
 			"agent": "Agent",
 			"github": "GitHub",
+			"linked": "Linked projects",
 			"schedules": "Schedules",
 			"ssh": "SSH hosts",
 			"secrets": "Secrets & env vars"
@@ -7901,9 +8045,14 @@
 		},
 		"title": "Title",
 		"titlePlaceholder": "e.g. Personal assistant",
+		"duties": "Responsibilities",
+		"dutiesPlaceholder": "e.g. Check all servers daily and send a summary of alerts to the main conversation. Before changing settings or restarting a server, explain the impact and wait for my approval.",
+		"dutiesHint": "Describe what this bot is responsible for and how it should do the work. These instructions go into its system prompt and can't loosen the built-in rules. The bot can also edit them with update_profile. Changes take effect in the next conversation.",
+		"saveField": "Save {{field}}",
+		"revertField": "Revert {{field}}",
 		"persona": "Persona",
 		"personaPlaceholder": "e.g. Be brief and direct, lead with the answer; call me \"boss\"; say so when you're unsure.",
-		"personaHint": "The persona is the bot's personality and way of speaking. It goes into the global assistant's system prompt (it can't loosen the built-in rules). The bot can also change it itself with update_profile. Changes take effect from the next conversation.",
+		"personaHint": "The persona describes the bot's personality and way of speaking. It goes into its system prompt and can't loosen the built-in rules. The bot can also edit it with update_profile. Changes take effect in the next conversation.",
 		"personaTooLong": "Over the {{limit}}-character limit. Shorten it before saving.",
 		"personaRevert": "Revert"
 	},
@@ -7913,7 +8062,7 @@
 		"manage": "Manage bots",
 		"mainFailed": "Couldn't open this bot's main conversation",
 		"identityTitle": "Identity",
-		"identityHint": "Shown on this bot's main conversation, on its turns and in the bot switcher in the sidebar. Use the persona to describe its job and style.",
+		"identityHint": "Shown on this bot's main conversation, on its turns and in the bot switcher in the sidebar. Use Responsibilities to describe what it does and Persona to describe how it speaks.",
 		"namePlaceholder": "e.g. Researcher",
 		"primary": "Primary",
 		"archivedAt": "Archived {{when}}",
@@ -7930,7 +8079,8 @@
 		"createTitle": "New bot",
 		"createHint": "Each bot has its own main conversation, identity, skills and notes; your owner memory is shared by all bots.",
 		"optional": "Optional",
-		"personaPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
+		"dutiesPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
+		"personaPlaceholder": "Its personality and speaking style, e.g. stay calm and direct, lead with the answer, then explain why.",
 		"listTitle": "Bots",
 		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar strip at the top of the Bots sidebar.",
 		"archivedTitle": "Archived ({{n}})",
@@ -7942,7 +8092,7 @@
 		"activeState": "Active",
 		"archivedState": "Archived",
 		"entryTitle": "Identity, skills & notes",
-		"entryHint": "Name, title, avatar, persona, skills and main-conversation notes are edited under Bots.",
+		"entryHint": "Name, title, avatar, responsibilities, persona, skills and main-conversation notes are edited under Bots.",
 		"entryOpen": "Edit in Bots",
 		"handedTo": "Handed to “{{name}}”"
 	},
@@ -8030,7 +8180,7 @@
 		},
 		"preview": {
 			"injectionTitle": "This text becomes part of the bot's prompt",
-			"injectionBody": "The persona, notes, skills and routine instructions become the bot's prompt verbatim, and the bot will follow them. Read the full text below and only import what you trust. Routines are always imported paused; secrets keep only their names.",
+			"injectionBody": "The responsibilities, persona, notes, skills and routine instructions become the bot's prompt verbatim, and the bot will follow them. Read the full text below and only import what you trust. Routines are always imported paused; secrets keep only their names.",
 			"source": "Source: {{product}}",
 			"exportedAt": "exported {{when}}",
 			"packageWarnings": "Package warnings",
@@ -8043,6 +8193,7 @@
 			"conflictSkip": "Skip this bot",
 			"mergeHint": "This source was imported before: only new skills, routines and memory are added; the existing identity and notes stay as they are.",
 			"warnings": "Warnings",
+			"duties": "Responsibilities (full text)",
 			"persona": "Persona (full text)",
 			"empty": "(empty)",
 			"notes": "Main-thread notes",
@@ -9455,7 +9606,8 @@
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
 		"copyMarkdown": "Copy as Markdown table",
-		"copyImage": "Copy as image"
+		"copyImage": "Copy as image",
+		"shareImage": "Share as image"
 	},
 	"contextMenu": {
 		"explain": "Explain",
@@ -9646,6 +9798,8 @@
 		"copyMarkdown": "Copy as Markdown",
 		"downloadMd": "Download .md",
 		"downloadDocx": "Download .docx",
+		"shareText": "Share text",
+		"shareDocx": "Share as .docx",
 		"saveArtifact": "Save as artifact",
 		"savedAsArtifact": "Saved as artifact",
 		"openArtifact": "Open",
@@ -9885,5 +10039,65 @@
 		"open": "Open",
 		"download": "Download",
 		"refUnavailable": "Doesn't exist or you can't view it"
+	},
+	"shareSheet": {
+		"action": "Share…",
+		"title": "Share",
+		"copyLink": "Copy link",
+		"copyText": "Copy text",
+		"copyFailed": "Couldn't copy. Copy it manually",
+		"save": "Save",
+		"saveAll_one": "Save {{count}} file",
+		"saveAll_other": "Save {{count}} files",
+		"mail": "Send by email",
+		"mailBodyCopied": "The body is too long and was copied to the clipboard. Paste it into the email",
+		"qr": "Show QR code",
+		"hideQr": "Hide QR code",
+		"qrLabel": "QR code of the link",
+		"qrHint": "Scan it with another device's camera to open",
+		"forDevices": "For your devices",
+		"forDevicesHint": "Opens only where you're signed in.",
+		"forOthers": "For others",
+		"takeCopy": "Take a copy",
+		"takeCopyHint": "An exported file leaves Oryn's control and can't be revoked.",
+		"shareCopy": "Share a copy…",
+		"png": "PNG image",
+		"shareLink": "Share link",
+		"shareLinkAction": "Share link…",
+		"failed": "Sharing failed"
+	},
+	"intake": {
+		"title": "Share to Oryn",
+		"summary": "Shared content",
+		"empty": "No text or files",
+		"rejected": "Files not accepted",
+		"rejectedItem": "{{name}} ({{reason}})",
+		"separator": ", ",
+		"newThread": "New thread",
+		"newThreadHint": "Start a thread from Home with this in the composer",
+		"project": "Project",
+		"noProject": "No project",
+		"kind": {
+			"thread": "Thread",
+			"assistant": "Assistant",
+			"bot": "Bot",
+			"space": "Space"
+		},
+		"loading": "Loading recent conversations…",
+		"retry": "Retry",
+		"importing": "Importing…",
+		"importingPercent": "Importing {{percent}}%",
+		"importFailed_one": "{{count}} file was not imported: {{names}}",
+		"importFailed_other": "{{count}} files were not imported: {{names}}",
+		"reason": {
+			"tooLarge": "too large",
+			"tooMany": "too many files",
+			"uploadFailed": "upload failed"
+		},
+		"lostTitle": "This share didn't arrive",
+		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
+	},
+	"openInApp": {
+		"action": "Open in app"
 	}
 }

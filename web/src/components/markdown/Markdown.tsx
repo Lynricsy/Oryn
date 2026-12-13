@@ -19,7 +19,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
-	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -31,7 +31,7 @@ import ReactMarkdown, {
 	type UrlTransform,
 } from "react-markdown";
 import { Link } from "react-router";
-import rehypeRaw from "rehype-raw";
+import type rawHtml from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -162,24 +162,38 @@ function useMath(needed: boolean): MathPlugins | null {
 	return needed ? plugins : null;
 }
 
-/** 挂载 mermaid 产出的 SVG（securityLevel "strict" 下 mermaid 已自行清洗）。 */
-function SvgHost({ svg }: { svg: string }): ReactNode {
-	const ref = useRef<HTMLDivElement>(null);
+// 只有文档会解析内嵌 HTML。聊天不下载 parse5；加载期间仍走清洗链，不直接插入 HTML。
+type RawPlugin = typeof rawHtml;
+let rawPlugin: RawPlugin | undefined;
+function useDocumentHtml(enabled: boolean): RawPlugin | undefined {
+	const [plugin, setPlugin] = useState(() => rawPlugin);
 	useEffect(() => {
-		if (ref.current) ref.current.innerHTML = svg;
-	}, [svg]);
-	return <div ref={ref} className="md-mermaid" />;
+		if (!enabled || plugin) return;
+		let alive = true;
+		void import("rehype-raw").then(
+			({ default: raw }) => {
+				rawPlugin = raw;
+				if (alive) setPlugin(() => raw);
+			},
+			(error) => console.warn("文档 HTML 解析器加载失败", error),
+		);
+		return () => {
+			alive = false;
+		};
+	}, [enabled, plugin]);
+	return enabled ? plugin : undefined;
 }
 
-/** 主题切换计数：每次 THEME_EVENT 加一，作为 mermaid 重渲染的依赖。 */
-function useThemeVersion(): number {
-	const [version, setVersion] = useState(0);
-	useEffect(() => {
-		const onTheme = () => setVersion((v) => v + 1);
-		window.addEventListener(THEME_EVENT, onTheme);
-		return () => window.removeEventListener(THEME_EVENT, onTheme);
-	}, []);
-	return version;
+// 只复用已离屏的图，避免在虚拟列表滚回或切回线程时重新测量整张图。
+// 同一份 SVG 只能被一个实例取走，否则渐变、箭头等内部 id 会互相引用。
+const retiredDiagrams = new Map<string, string>();
+const MAX_DIAGRAMS = 8;
+const MAX_DIAGRAM_CHARS = 256_000;
+let diagramId = 0;
+
+function diagramTheme() {
+	const { theme, accent } = document.documentElement.dataset;
+	return `${theme}:${accent}`;
 }
 
 /** 图内字号：不超过界面正文 13px，免得图比散文（14.5px）还抢眼。 */
@@ -301,27 +315,60 @@ const MermaidBlock = memo(function MermaidBlock({
 }: {
 	code: string;
 }): ReactNode {
-	const id = useId().replace(/[^a-zA-Z0-9]/g, "");
-	const version = useThemeVersion();
+	const [theme, setTheme] = useState(diagramTheme);
 	const [svg, setSvg] = useState<string | null>(null);
-	const [failed, setFailed] = useState(false);
+	const previousCode = useRef(code);
 	useEffect(() => {
+		const change = () => setTheme(diagramTheme());
+		window.addEventListener(THEME_EVENT, change);
+		return () => window.removeEventListener(THEME_EVENT, change);
+	}, []);
+	useLayoutEffect(() => {
+		const key = `${theme}\0${code}`;
+		let output = retiredDiagrams.get(key);
+		if (output) retiredDiagrams.delete(key);
 		let alive = true;
-		void import("mermaid")
-			.then(async ({ default: mermaid }) => {
-				mermaid.initialize(mermaidConfig());
-				const out = await mermaid.render(`m${id}v${version}`, code);
-				if (alive) setSvg(out.svg);
-			})
-			.catch(() => {
-				if (alive) setFailed(true);
-			});
+		if (output) setSvg(output);
+		else {
+			// 仅换主题时保留旧图直到新图就绪，不在中间闪回源码。
+			if (code !== previousCode.current) setSvg(null);
+			void import("mermaid")
+				.then(async ({ default: mermaid }) => {
+					if (!alive) return;
+					mermaid.initialize(mermaidConfig());
+					const out = await mermaid.render(`orynDiagram${++diagramId}`, code);
+					if (!alive) return;
+					output = out.svg;
+					setSvg(output);
+				})
+				.catch(() => {
+					if (alive) setSvg(null);
+				});
+		}
+		previousCode.current = code;
 		return () => {
 			alive = false;
+			if (
+				!output ||
+				theme !== diagramTheme() ||
+				key.length + output.length > MAX_DIAGRAM_CHARS
+			)
+				return;
+			retiredDiagrams.set(key, output);
+			if (retiredDiagrams.size > MAX_DIAGRAMS) {
+				const oldest = retiredDiagrams.keys().next();
+				if (!oldest.done) retiredDiagrams.delete(oldest.value);
+			}
 		};
-	}, [code, id, version]);
-	if (failed || svg === null) return <CodeBlock code={code} lang="mermaid" />;
-	return <SvgHost svg={svg} />;
+	}, [code, theme]);
+	if (svg === null) return <CodeBlock code={code} lang="mermaid" />;
+	return (
+		<div
+			className="md-mermaid"
+			// biome-ignore lint/security/noDangerouslySetInnerHtml: 只挂载 Mermaid strict 模式清洗过的 SVG
+			dangerouslySetInnerHTML={{ __html: svg }}
+		/>
+	);
 });
 
 /** 代码块的来源：在转录行里时带上消息与回合信息。 */
@@ -956,13 +1003,14 @@ export const Markdown = memo(function Markdown({
 		return list;
 	}, [document, math, mentionNames, hasEmbeds]);
 	// 内嵌 HTML 先解析成元素再统一清洗；先清洗再交给 KaTeX，避免其输出被剥掉样式类
+	const rehypeRaw = useDocumentHtml(document && source.includes("<"));
 	const rehypePlugins = useMemo<PluggableList>(
 		() => [
-			...(document ? [rehypeRaw] : []),
+			...(rehypeRaw ? [rehypeRaw] : []),
 			[rehypeSanitize, hasEmbeds ? embedSchema : schema],
 			...(math?.rehype ?? []),
 		],
-		[document, math, hasEmbeds],
+		[rehypeRaw, math, hasEmbeds],
 	);
 	const renderCtx = useMemo(() => ({ streaming, images }), [streaming, images]);
 	const chunks = useMemo(

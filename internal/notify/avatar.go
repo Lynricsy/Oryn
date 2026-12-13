@@ -42,17 +42,15 @@ func (r *avatarResolver) resolve(ctx context.Context, n db.Notification) *apigen
 			return r.assistantAvatar(ctx, botID)
 		}
 		rawTitle := title
-		if th != nil && th.Title != "" {
-			rawTitle = th.Title
+		var color *string
+		if th != nil {
+			if th.Title != "" {
+				rawTitle = th.Title
+			}
+			color = th.Color
 		}
-		av := &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindThread}
-		if card, ok := glyph.ParseTitleCard(rawTitle); ok && card.Icon != "" {
-			av.Icon = new(card.Icon)
-		}
-		if th != nil && th.Color != nil && *th.Color != "" {
-			av.Color = new(*th.Color)
-		}
-		return av
+		av := ThreadAvatar(rawTitle, color)
+		return &av
 	}
 	if link != nil {
 		if _, ok := roomOf(*link); ok {
@@ -113,7 +111,6 @@ func (r *avatarResolver) thread(ctx context.Context, id string) *db.Thread {
 func (r *avatarResolver) assistantAvatar(ctx context.Context, botID string) *apigen.NotificationAvatar {
 	av, ok := r.bots[botID]
 	if !ok {
-		av = &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
 		var b db.Bot
 		var err error
 		if botID != "" {
@@ -121,19 +118,41 @@ func (r *avatarResolver) assistantAvatar(ctx context.Context, botID string) *api
 		} else {
 			b, err = r.s.st.Q.GetPrimaryBot(ctx)
 		}
+		a := apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
 		if err == nil {
-			switch {
-			case b.AvatarImage != nil && *b.AvatarImage != "":
-				av.Hash = new(avatarDigest("image", *b.AvatarImage))
-			case b.AvatarIcon != nil && *b.AvatarIcon != "":
-				av.Icon = new(*b.AvatarIcon)
-				av.Hash = new(avatarDigest("icon", *b.AvatarIcon))
-			}
+			a = BotAvatar(b)
 		}
+		av = &a
 		r.bots[botID] = av
 	}
 	cp := *av
 	return &cp
+}
+
+// ThreadAvatar 是普通线程（含 Space 的协调对话）的头像元数据：标题卡图标 + 线程色。rawTitle 是带标题卡前缀的原始标题。
+// 通知与分享进来的落点列表（M52）共用。
+func ThreadAvatar(rawTitle string, color *string) apigen.NotificationAvatar {
+	av := apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindThread}
+	if card, ok := glyph.ParseTitleCard(rawTitle); ok && card.Icon != "" {
+		av.Icon = new(card.Icon)
+	}
+	if color != nil && *color != "" {
+		av.Color = new(*color)
+	}
+	return av
+}
+
+// BotAvatar 是 Bot 自己的头像元数据（kind = assistant）。通知与分享进来的落点列表（M52）共用。
+func BotAvatar(b db.Bot) apigen.NotificationAvatar {
+	av := apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
+	switch {
+	case b.AvatarImage != nil && *b.AvatarImage != "":
+		av.Hash = new(avatarDigest("image", *b.AvatarImage))
+	case b.AvatarIcon != nil && *b.AvatarIcon != "":
+		av.Icon = new(*b.AvatarIcon)
+		av.Hash = new(avatarDigest("icon", *b.AvatarIcon))
+	}
+	return av
 }
 
 func avatarDigest(kind, val string) string {

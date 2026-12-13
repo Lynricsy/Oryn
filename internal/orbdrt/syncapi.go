@@ -187,12 +187,15 @@ func (r *Runtime) syncPrepare(ctx context.Context, body apigen.OrbSyncPrepareReq
 			return st, badRequest("invalid commit %q in have", h)
 		}
 	}
-	root := ""
+	var root, mount string
 	if body.Root != nil {
 		root = *body.Root
 	}
+	if body.Mount != nil {
+		mount = *body.Mount // M53：关联仓库
+	}
 	// sync 只在 orb 形态可用（runner 上 /sync/* 回 404），范围即 $HOME。
-	top, err := r.requireRepo(ctx, r.home, r.currentWorkdir(), root)
+	top, err := r.requireRepo(ctx, r.home, r.currentWorkdir(), root, mount)
 	if err != nil {
 		return st, err
 	}

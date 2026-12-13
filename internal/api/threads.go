@@ -69,6 +69,9 @@ var threadErrStatus = map[string]int{
 	// M39：工作区保存与恢复
 	threads.CodeWorkspaceRestoring: http.StatusConflict,
 	threads.CodeWorkspaceSaved:     http.StatusConflict,
+	// M53：中途挂载关联仓库
+	threads.CodeMountLimit:     http.StatusConflict,
+	threads.CodeMountNameTaken: http.StatusConflict,
 }
 
 func writeThreadErr(w http.ResponseWriter, err error) {
@@ -126,6 +129,9 @@ func (s *Server) ListThreads(w http.ResponseWriter, r *http.Request, params apig
 	if params.OriginBot != nil {
 		f.OriginBot = *params.OriginBot
 	}
+	if params.LinkedProject != nil {
+		f.LinkedProject = *params.LinkedProject
+	}
 	list, err := svc.List(r.Context(), f)
 	if err != nil {
 		writeThreadErr(w, err)
@@ -140,12 +146,16 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req apigen.CreateThreadRequest
+	// guided-goal 的空串表示从零开始访谈，须与缺少必填字段或 null 区分。
+	var req struct {
+		apigen.CreateThreadRequest
+		Prompt *string `json:"prompt"`
+	}
 	if !decodeThreadBody(w, r, &req) {
 		return
 	}
 	p := threads.CreateParams{
-		Prompt: req.Prompt, Images: req.Images, Model: req.Model, Labels: req.Labels, Attachments: req.Attachments,
+		Images: req.Images, Model: req.Model, Labels: req.Labels, Attachments: req.Attachments,
 		BrowserProfileID: req.BrowserProfileID,
 	}
 	if req.ProfileMode != nil {
@@ -158,6 +168,8 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != nil {
 		p.ProjectID = *req.ProjectID
 	}
+	// 省略（nil）= 项目的缺省挂载；`[]` = 不挂
+	p.LinkedProjects = req.LinkedProjects
 	if req.ThinkingLevel != nil {
 		p.ThinkingLevel = *req.ThinkingLevel
 	}
@@ -165,7 +177,17 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 		p.Role = *req.Role
 	}
 	if req.StartMode != nil {
+		if !req.StartMode.Valid() {
+			WriteError(w, http.StatusBadRequest, "invalid", "invalid startMode")
+			return
+		}
 		p.StartMode = string(*req.StartMode)
+	}
+	if req.Prompt != nil {
+		p.Prompt = *req.Prompt
+	} else if p.StartMode == threads.StartModeGuidedGoal {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "prompt required; use an empty string to start without an initial goal")
+		return
 	}
 	if req.Title != nil {
 		p.Title = *req.Title

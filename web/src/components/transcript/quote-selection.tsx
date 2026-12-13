@@ -167,6 +167,7 @@ export function useQuoteSelection({
 	quote: SelectionQuote | null;
 	take: () => void;
 	dismiss: () => void;
+	reset: () => void;
 	explain: (anchor: Anchor) => void;
 } {
 	const [quote, setQuote] = useState<SelectionQuote | null>(null);
@@ -300,6 +301,13 @@ export function useQuoteSelection({
 		setQuote(null);
 	}, []);
 
+	const reset = useCallback(() => {
+		const sel = document.getSelection();
+		if (sel?.anchorNode && rootRef.current?.contains(sel.anchorNode))
+			sel.removeAllRanges();
+		clear();
+	}, [rootRef, clear]);
+
 	/** 「解释」：解释卡锚在胶囊按钮上 */
 	const explain = useCallback((anchor: Anchor) => {
 		const cur = captured.current;
@@ -309,7 +317,7 @@ export function useQuoteSelection({
 		void runSideAsk({ kind: "explain" }, { ...cur.ask, anchor });
 	}, []);
 
-	return { quote, take, dismiss, explain };
+	return { quote, take, dismiss, reset, explain };
 }
 
 // 绝对定位 + left-1/2 的胶囊按收缩适配取宽，可用宽度只剩容器的一半：w-max 与 nowrap 保证按钮文字不被折成两行

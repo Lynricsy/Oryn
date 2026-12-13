@@ -56,6 +56,7 @@ const TYPE_ICON: Record<Job["type"], IconName> = {
 	bash: "terminal",
 	task: "robot",
 	eval: "code",
+	extension: "puzzle",
 };
 
 function JobItem({

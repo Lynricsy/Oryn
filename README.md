@@ -110,7 +110,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 - **agent 间 IRC 消息**：子 agent 之间的协作消息解析成一张卡片：头部是「发送方 › 接收方」两枚名签，加上转发 / 来信、进度、广播、工作池徽标与回复引用，悬停可复制；正文按 Markdown 排版，开头重复的署名自动去掉。实时到达的消息与落盘后的同一条只显示一次。
 - **转录动效**：贴底时平滑跟随新内容，往上滚一下立即停下；新消息与新块从下方淡入，流式正文匀速显现，思考块随思考自动展开、结束后合上成一行预览。打开线程、翻看历史不播放动画，系统开启「减少动态效果」时一律直接到位。桌面端（触控板、鼠标）转录滚到两端不再回弹，跟随不会停进最新内容下方的空白；触屏保留原生回弹。
 - **思考档位**：模型胶囊右下角的图标就是这一回合实际生效的档位；回合头已经标出的模型与档位切换不再另起一行。
-- **问卷与附件**：`ask` 问卷按 omp 原始 HTML 还原，支持富文本、表格、图片与内联 SVG，选项是卡片，推荐项带徽标；附件图片显示缩略图，点开是全屏灯箱（缩放、旋转、多图画廊、复制与下载）；文件树、附件、diff 与工具卡用 Catppuccin 文件类型图标。
+- **问卷与附件**：`ask` 问卷按 omp 原始 HTML 还原，支持富文本、表格、图片与内联 SVG，选项是卡片，推荐项带徽标；提交的答案与 Core 的字段规则一致：单选与独立复选框提交单个值（独立复选框未勾选时省略该字段），两项及以上的复选框组与多选列表提交数组；附件图片显示缩略图，点开是全屏灯箱（缩放、旋转、多图画廊、复制与下载）；文件树、附件、diff 与工具卡用 Catppuccin 文件类型图标。
 - **右键菜单与「解释」**：转录消息、代码块、链接与图片、工具卡、侧栏线程行、收件箱、终端、编辑器与改动列表都有右键菜单，部分界面也支持菜单键或长按；选中一段文字可让模型解释、翻译、就此提问或跑自定义快捷动作，走旁路提问复用主会话的前缀缓存，结果显示在选区旁的解释卡里。快捷动作在「设置 → 输入与快捷键」里增删排序。
 
 <picture>
@@ -120,7 +120,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 
 - **模型选择台**：首页对象胶囊、输入坞、定时、助手、模型角色与子 agent 设置共用一个三栏选择台：左侧竖轨按角色、常用与厂商分组，中间可搜索的列表，右侧检视栏显示能力标签并就地切换思考级别；收藏与最近使用存在本机。
 - **提示缓存读数**：页脚左侧与上下文占用排在一起，右侧是会话成本与输出速度。小圆环随缓存存活期倒计时消退，后面是剩余时间与当前上下文的缓存命中率；缓存失效时换成「缓存已冷 · 重写 128k」。点开看下一条消息读缓存与新发多少、缓存前缀大小、自动续期时刻与失效原因。
-- **输入框**：选中回复一键引用、`@` 提及（文件、模型、线程、Git、MCP、SSH、密钥，与 omp TUI 同款调色板；提及的线程 agent 可以读取、也能给它发消息）与 `#` 引用 GitHub issue / PR，都插入「图标 + 编号 / 短标签」的精致占位（按类型整体染色，额外信息放在附件条卡片里），发出后转录里仍是同款；粘贴长文本直接折叠成占位、不弹窗（输入框上方的面板里可改为包成块、存为附件或展开），粘贴的密钥自动识别（在输入框上方询问，不弹窗）并加密托管，模型只看到占位、工具执行时才还原（也能用 `/secret` 主动插入）；可选的「下一条消息预测」按 Tab 插入；空输入框上方有常用语小条，打字后灰字也会按你常发的短句补全（同一句至少发过 3 次才算习惯；习惯只记你亲手发的话，不进模型，可关可清空）；`/` 命令菜单给每条命令配图标（与 omp TUI 一致），skill、MCP prompt 等按来源区分，输入参数时光标后有灰字提示（如 `/btw [question]`），子命令边输边补全。详见 [features.md](docs/features.md#输入框)。
+- **输入框**：选中回复一键引用、`@` 提及（文件、模型、线程、Git、集成（`@int:`，含 MCP、computer、browser）、SSH、密钥，与 omp TUI 同款调色板；提及的线程 agent 可以读取、也能给它发消息）与 `#` 引用 GitHub issue / PR，都插入「图标 + 编号 / 短标签」的精致占位（按类型整体染色，额外信息放在附件条卡片里），发出后转录里仍是同款；粘贴长文本直接折叠成占位、不弹窗（输入框上方的面板里可改为包成块、存为附件或展开），粘贴的密钥自动识别（在输入框上方询问，不弹窗）并加密托管，模型只看到占位、工具执行时才还原（也能用 `/secret` 主动插入）；可选的「下一条消息预测」按 Tab 插入；空输入框上方有常用语小条，打字后灰字也会按你常发的短句补全（同一句至少发过 3 次才算习惯；习惯只记你亲手发的话，不进模型，可关可清空）；`/` 命令菜单给每条命令配图标（与 omp TUI 一致），skill、MCP prompt 等按来源区分，输入参数时光标后有灰字提示（如 `/btw [question]`），子命令边输边补全。详见 [features.md](docs/features.md#输入框)。
 - **回退（Esc Esc）**：在转录里原位框选要回到的位置，用户消息、助手回复与工具回合都能选；`←` / `→` 预览同一分叉点的兄弟分支，`f` 过滤，`Ctrl+O` 展开工具与思考块。原路径保留为分支，提示条上可撤销。
 - **计划模式**：输入 `/plan <任务>` 进入计划模式，agent 提交计划后弹出审批对话框，可选执行、压缩后执行、保留上下文执行、仅保存或提修改意见；和 omp TUI 一样可在「继续使用」里挑执行用的模型档位（默认是 `default`）。关掉后收成输入坞里的胶囊，`/plan-review` 重新打开。
 - **新建线程的 `/` 命令**：首页输入框同样有命令菜单。`/plan`、`/vibe`、`/goal`、`/loop <任务>` 让新线程直接以该模式开场（Core 确认开启后才开始，被拒绝时任务放回输入框）；技能（`/skill:<name>`）、自定义命令、文件命令与 MCP prompt 原样作为首条消息交给 agent 展开。菜单列的是控制面 omp 配置里的技能与命令，加上同一项目最近一个线程的 agent 上报过的命令（含仓库里的）。`/compact`、`/model` 这类作用于已有会话的命令要在线程里用；`/move`、`/wt`、`/session delete` 等在建线程时同样被控制面拦下。
@@ -280,7 +280,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 - **图形化 Agent 配置**：技能、子 Agent、模型角色、规则、扩展与 MCP 做成表单，保存后数秒内下发到所有运行中的环境。模型角色可以单独设「失败时回退到」的备用模型链。技能目录、扩展与工具子目录可以管理附属文件，也能把文件夹或 zip 整个导入。
 - **项目级配置**：每个项目另有一层规则与技能，镜像进环境但不写进仓库，`git status` 保持干净；还可以有自己的环境变量与 Git 令牌，只注入本项目的环境，同名时覆盖全局密钥。
 - **Antigravity 订阅模型**：有 Antigravity 订阅时，在「设置 → Antigravity」确认条款风险（Google 的条款不允许这种用法，账号可能被停用）、安装并登录 `agy`，订阅里的模型就像普通 provider 一样出现在模型目录里：任意角色可选、可调思考档位、带工具跑、进统计与回退链；登录凭据只在控制面。账号被 Google 停用时立即熔断，重新登录前不再发任何请求。见 [features.md](docs/features.md#antigravity-订阅模型)。
-- **Hindsight 记忆**：同一项目的线程共享记忆，不同项目互不可见；跨项目的经验要你批准才生效。
+- **Hindsight 记忆**：同一项目的线程共享记忆，不同项目互不可见；跨项目的经验要你批准才生效。记忆用的模型按用途选，可调思考档位，换模型或档位立即生效，不用重启 Hindsight。
 - **GitHub**：环境里 `git` 与 `gh` 免登录；PR 状态与 CI 结果显示在线程页头，评审与 CI 失败回流进线程，在转录里显示为独立的系统卡片，需要留意的事件标色、长正文自动折叠、评论里的图片不自动加载；分诊、PR 评审、发布哨兵三个自动化预设。
 - **SSH 主机**：登记一次，Agent 就能用主机名读写远端文件、并发执行命令；私钥留在控制面，每条命令记审计。
 
@@ -304,6 +304,12 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 | iOS | Tauri 2 App（[TestFlight](https://testflight.apple.com/join/8QRYdUua)） | iOS 26 原生 Liquid Glass：系统底栏悬浮在内容之上，页头视图菜单是系统液态玻璃菜单，标题菜单从胶囊里形变展开；iPhone Duo（iOS 27.1+）合上与展开横放时页头按钮和分区竖排进相机一侧的原生竖栏，折叠展开不重载页面；APNs 推送经官方网关，见 [附录 A](docs/mobile.md#附录-aios) |
 | 终端 | `oryn` CLI | `thread attach` 流式交互，`sync` 把远端改动实时镜像到本机 |
 | Chrome | 浏览器中继扩展 | 让 agent 复用本机 Chrome 的登录态与内网；按标签页授权，新标签与高危操作在扩展里非阻塞审批，见 [features.md](docs/features.md#本机浏览器中继chrome-扩展) |
+
+**从通知打开**：在浏览器、桌面端或移动端点通知，直接进入对应的工作线程、Bot 对话、群聊房间或设置页。连续点击时，以最后一次点击为准。对话已经打开时，点它的通知会回到聊天、补拉新消息并滚到最新一条，保留未发送的草稿。重复打开同一页不会增加返回次数。
+
+**通知内容**：回复里的 Markdown 会先转成纯文本再推送。加粗、代码、链接等标记会去掉，列表和表格保留分行。开启了 advisor 的线程，要等 advisor 对这一轮全部表态后才发完成通知，最多等 90 秒，避免先收到一条马上被纠正的答复。在「设置 → 通知 → 通知摘要」里可以打开小模型总结：回复会先由 `smol` 模型（未配置时用 `default`）总结成一两句再推送。这个功能默认关闭，超时默认 8 秒，可设 1–60 秒；超时或失败时改发纯文本版本。在 iOS 上，同一线程的每条通知都会保留下来并叠成一组。在 App 里打开或读完这个线程后，通知中心里它的通知会被清掉。
+
+各端都能把线程链接、图片、表格、写作块、artifact 导出物与文件交给系统分享面板；没有系统分享面板的地方（Linux 壳、部分浏览器）给出复制、保存、邮件与二维码，见 [features.md](docs/features.md#系统分享)。
 
 各端滚动条统一为 Oryn 自绘的细胶囊样式（无箭头、透明轨道、随明暗主题变色），应用、文档与 Office 查看器、HTML 视图和终端外观一致，Windows 上不再出现系统滚动条；手机、平板等纯触屏设备保留系统的浮层滚动条，不占版面。
 
@@ -411,6 +417,8 @@ EOF
 
 线程附件的单文件上限由 `orynd.yaml` 的 `attachments.max_mb` 配置（缺省 `1024`，即 1 GiB，最大 `10240`），改完要重启 orynd；超过 600 MiB 时，反代要给 `/api/v1/attachments` 放开请求体上限（示例配置已包含）。全局助手文件库仍是 100 MiB。
 
+**已有实例升级**：新版 `orynd` 首次打开旧库时自动应用 [迁移 0123](internal/store/migrations/0123_speech_search_range.sql)，无需手动重建全文索引。它只替换主线发言的索引更新触发器，不改写已有消息和索引。工具发言仍只检查 `seq > 当前线程现存最大 seq − 500` 的条目；兜底发言按锚点条目 ID 查找，不受这个窗口限制。
+
 ## CLI 速查
 
 <details>
@@ -504,6 +512,24 @@ oryn sandbox ls && oryn sandbox rm $id                       # 列出本机的�
 
 </details>
 
+## 后端性能基准
+
+在仓库根目录使用 [go.mod](go.mod) 指定的 Go 工具链运行。以下微基准自建测试数据，涉及 SQLite 的用例使用临时数据库，不需要启动 `orynd` 或连接生产实例。
+
+```bash
+# 消息入库与重算、线程和机器列表、长会话、空闲巡检、搜索索引与稀疏统计
+go test -p=1 ./internal/threads ./internal/coord ./internal/api ./internal/orbs ./internal/search ./internal/stats \
+  -run '^$' -bench '^Benchmark(IngestBatch|RebuildThreadFacts|ThreadList|BranchRead|OrbList|EvaluateIdle|SpeechIndex|UsageSparse)$' \
+  -benchmem -benchtime=60ms -count=1
+
+# Agent 帧、WebSocket 广播与出站流式替换
+go test -p=1 ./internal/orbdrt ./internal/threads ./internal/realtime ./internal/egress \
+  -run '^$' -bench '^Benchmark(AgentStdout|AgentWriteLine|AgentFrame|FrameFanout|RedactStream)$' \
+  -benchmem -benchtime=60ms -count=1 -cpu=1
+```
+
+每行的 `ns/op`、`B/op`、`allocs/op` 分别表示单次操作的耗时、累计分配字节数和分配次数。比较两个版本时，在同一台机器上用相同的 Go 版本和基准用例，把 `-count=1` 改成 `-count=6`，按同名场景比较中位数。微基准不代表线上请求延迟或进程常驻内存。
+
 ## 文档
 
 完整的使用与部署文档在 **[docs.oryn.best](https://docs.oryn.best)**；下表是仓库内的工程文档。
@@ -525,7 +551,7 @@ oryn sandbox ls && oryn sandbox rm $id                       # 列出本机的�
 
 - **Agent 内核**：[`Lynricsy/oryn-core`](https://github.com/Lynricsy/oryn-core)，fork 自 [`can1357/oh-my-pi`](https://github.com/can1357/oh-my-pi)（MIT）；钉定版本与 SHA-256 见 [`core/source.json`](core/source.json)。
 - **远程桌面客户端**：[`@novnc/novnc`](https://github.com/novnc/noVNC) `1.7.0`（MPL-2.0，未修改源码，按需独立分块加载）。
-- **本机浏览器扩展**：`oryn-core/packages/browser-relay`（Chrome MV3 扩展，支持「Oryn 云端模式」直连控制面，按标签页授权与非阻塞审批，见 [`docs/features.md`](docs/features.md#本机浏览器中继chrome-扩展)）。
+- **本机浏览器扩展**：`oryn-core/packages/browser-relay`（Chrome MV3 扩展，支持「Oryn 云端模式」直连控制面，按标签页授权与非阻塞审批）；构建好的 `omp-browser-relay-extension.zip` 随 Core 的 Release 发布，见 [`docs/features.md`](docs/features.md#本机浏览器中继chrome-扩展)。
 
 ## 许可证
 

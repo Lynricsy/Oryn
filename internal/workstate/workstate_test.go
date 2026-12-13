@@ -72,12 +72,12 @@ func TestColdMirrorThenUnpushed(t *testing.T) {
 	require.NoError(t, w.Record(ctx, "T", pid, workstate.Sample{
 		Head: head, Boundary: boundary, Commits: []string{head}, SampledAt: time.Now().UnixMilli(),
 	}))
-	row, err := st.Q.GetThreadWorkState(ctx, "T")
+	row, err := st.Q.GetThreadWorkState(ctx, db.GetThreadWorkStateParams{ThreadID: "T", ProjectID: pid})
 	require.NoError(t, err)
 	assert.NotEqual(t, workstate.StateUnverified, row.State, "镜像缺失时请求克隆，而不是放弃核对")
 
 	require.Eventually(t, func() bool {
-		row, err := st.Q.GetThreadWorkState(ctx, "T")
+		row, err := st.Q.GetThreadWorkState(ctx, db.GetThreadWorkStateParams{ThreadID: "T", ProjectID: pid})
 		return err == nil && row.State == workstate.StateUnpushed && row.Unpushed != nil && *row.Unpushed == 1
 	}, 20*time.Second, 20*time.Millisecond, "克隆完成后重新核对出 1 个未推送提交")
 
@@ -85,7 +85,7 @@ func TestColdMirrorThenUnpushed(t *testing.T) {
 	git(t, work, "push", "-q", "origin", "HEAD:refs/heads/feature")
 	rs.Kick(pid)
 	require.Eventually(t, func() bool {
-		row, err := st.Q.GetThreadWorkState(ctx, "T")
+		row, err := st.Q.GetThreadWorkState(ctx, db.GetThreadWorkStateParams{ThreadID: "T", ProjectID: pid})
 		return err == nil && row.State == workstate.StatePushed
 	}, 20*time.Second, 20*time.Millisecond)
 }
@@ -137,7 +137,7 @@ func TestCheckLockPerThread(t *testing.T) {
 	bctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	require.NoError(t, w.Record(bctx, "B", pid, workstate.Sample{Head: fast, SampledAt: 1}), "B 不等 A")
-	row, err := st.Q.GetThreadWorkState(ctx, "B")
+	row, err := st.Q.GetThreadWorkState(ctx, db.GetThreadWorkStateParams{ThreadID: "B", ProjectID: pid})
 	require.NoError(t, err)
 	assert.Equal(t, workstate.StatePushed, row.State)
 

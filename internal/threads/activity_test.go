@@ -59,21 +59,30 @@ func TestToolActivity(t *testing.T) {
 		{"web_search", `{"query":"oklch"}`, "", "oklch"},
 		{"todo", `{}`, "", "todo"},
 		{"x", `not json`, "", "x"},
+		{"read", `{"I":"wrong case","path":"a.ts","intent":42}`, "", "a.ts"},
+		{"read", `{"i":"old","i":null,"path":"new.ts"}`, "", "new.ts"},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, toolActivity(c.name, json.RawMessage(c.args), c.intent), "%s %s", c.name, c.args)
+		var args activityArgs
+		_ = json.Unmarshal([]byte(c.args), &args)
+		assert.Equal(t, c.want, toolActivity(c.name, args, c.intent), "%s %s", c.name, c.args)
 	}
-	got := toolActivity("read", nil, long)
+	got := toolActivity("read", activityArgs{}, long)
 	assert.Equal(t, maxActivityRunes, len([]rune(got)))
 	assert.Equal(t, "…", string([]rune(got)[maxActivityRunes-1:]))
 
-	assert.Empty(t, frameActivity("message_update", []byte(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","delta":"{\"i\":\"读"}}`)),
-		"流式增量里的参数不完整，不取")
-	assert.Equal(t, "读 socket.ts", frameActivity("message_update",
-		[]byte(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"s.ts","i":"读 socket.ts"}}}}`)))
-	assert.Equal(t, "跑测试", frameActivity("tool_execution_start",
-		[]byte(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"x"},"intent":"跑测试"}`)))
-	assert.Empty(t, frameActivity("agent_start", []byte(`{"type":"agent_start"}`)))
+	_, activity := decodeAgentFrame("message_update", raw(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","delta":"{\"i\":\"读"}}`))
+	assert.Empty(t, activity, "流式增量里的参数不完整，不取")
+	_, activity = decodeAgentFrame("message_update", raw(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"s.ts","i":"读 socket.ts"}}}}`))
+	assert.Equal(t, "读 socket.ts", activity)
+	_, activity = decodeAgentFrame("tool_execution_start", raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"x"},"intent":"跑测试"}`))
+	assert.Equal(t, "跑测试", activity)
+	_, activity = decodeAgentFrame("message_update", raw(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_\u0065nd","toolCall":{"name":"read","arguments":{"path":"a.ts"}}}}`))
+	assert.Equal(t, "a.ts", activity)
+	_, activity = decodeAgentFrame("tool_execution_start", raw(`{"type":"tool_execution_start","toolName":"read","args":42}`))
+	assert.Equal(t, "read", activity)
+	_, activity = decodeAgentFrame("agent_start", raw(`{"type":"agent_start"}`))
+	assert.Empty(t, activity)
 }
 
 // working 时记录最近一次工具调用的意图并推送（同值不重复推送），REST 列表同样带出；离开 working 清空。
@@ -123,6 +132,38 @@ func TestThreadActivityLifecycle(t *testing.T) {
 	ups = sink.snapshot()
 	assert.Nil(t, ups[len(ups)-1].Activity, "离开 working 的 index.patch 不带活动")
 	assert.Nil(t, listActivity(t, f, th.id))
+}
+
+// 信封无效时整帧丢弃；信封有效时，实时缓冲和活动各自判断自己的字段，互不否决。
+func TestOnFrameIndependentDecodeErrors(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	f.frame(th, `{"type":"agent_start"}`)
+	start := `{"type":"message_start","messageId":"m1"}`
+	f.frame(th, start)
+	sink := &termSink{}
+	f.s.SetSink(sink)
+
+	f.frame(th, `{"type":"tool_execution_start","id":42,"toolCallId":"invalid","intent":"丢弃"}`)
+	delta := `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"x"}}`
+	f.frame(th, delta)
+	badEvent := `{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","toolCall":{"name":42,"intent":"无效"}}}`
+	badIntent := `{"type":"tool_execution_start","toolCallId":"c1","toolName":"read","intent":42}`
+	f.frame(th, badEvent)
+	f.frame(th, badIntent)
+	assert.Nil(t, listActivity(t, f, th.id))
+
+	badUpdate := `{"type":"message_update","method":42,"assistantMessageEvent":{"type":"toolcall_end","toolCall":{"name":"read","arguments":{"path":"a.go"}}}}`
+	badStart := `{"type":"tool_execution_start","toolCallId":42,"toolName":"read","args":{"path":"b.go"}}`
+	f.frame(th, badUpdate)
+	assert.Equal(t, "a.go", derefStr(listActivity(t, f, th.id)))
+	f.frame(th, badStart)
+	assert.Equal(t, "b.go", derefStr(listActivity(t, f, th.id)))
+	_, frames, _, _ := sink.snapshot()
+	assert.Equal(t, []string{delta, badEvent, badIntent, badUpdate, badStart}, frames)
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	assert.Equal(t, []json.RawMessage{raw(start), raw(delta), raw(badEvent), raw(badIntent)}, th.live.LiveFrames())
 }
 
 // 自动标题带卡片图标：项目尚无图标时采用，已有图标（含先前采用的）不覆盖。

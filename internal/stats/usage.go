@@ -171,17 +171,16 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	// 每个片段拆成头 / 中 / 尾（rollup.go）；各段的本地序号都按片段 seg 映射到同一网格
 	for _, seg := range tp.segs {
 		for _, pt := range tp.parts(seg) {
-			rows, err := usageAgg(ctx, q, db.StatsUsageAggParams{
+			err := eachUsageAgg(ctx, q, db.StatsUsageAggParams{
 				ByBucket: tp.bucketed, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs, Dim: sd,
 				Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model,
-			}, pt)
-			if err != nil {
-				return apigen.UsageStats{}, err
-			}
-			for _, r := range rows {
+			}, pt, func(r db.StatsUsageAggRow) {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
 					get(cell{i, usageKey(dim, r.Key)}).addRow(r)
 				}
+			})
+			if err != nil {
+				return apigen.UsageStats{}, err
 			}
 			if !withTools {
 				continue
@@ -240,27 +239,47 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 		return out, nil
 	}
 
-	// 维度：按键合计、排序、折叠
-	byKey := map[string]*uacc{}
+	// 同一键的非空桶串在一起。按排名遍历这些桶，避免为稀疏序列探测「全部键 × 全部桶」。
+	type group struct {
+		key   string
+		total uacc
+		first int
+	}
+	type point struct {
+		slot, next int
+		value      *uacc
+	}
+	var points []point
+	if tp.bucketed {
+		points = make([]point, 0, len(cells))
+	}
+	byKey := make(map[string]*group)
+	var ranked []*group
 	for c, a := range cells {
-		if byKey[c.key] == nil {
-			byKey[c.key] = &uacc{}
+		g := byKey[c.key]
+		if g == nil {
+			g = &group{key: c.key, first: -1}
+			byKey[c.key] = g
+			ranked = append(ranked, g)
 		}
-		byKey[c.key].add(a)
+		g.total.add(a)
+		if tp.bucketed {
+			points = append(points, point{slot: c.slot, next: g.first, value: a})
+			g.first = len(points) - 1
+		}
 	}
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b string) int {
-		if c := cmp.Compare(byKey[b].cost, byKey[a].cost); c != 0 {
+	slices.SortFunc(ranked, func(a, b *group) int {
+		if c := cmp.Compare(b.total.cost, a.total.cost); c != 0 {
 			return c
 		}
-		return cmp.Compare(a, b)
+		return cmp.Compare(a.key, b.key)
 	})
-	kept, folded := keys, []string(nil)
-	if dim != GroupTotal && len(keys) > limit {
-		kept, folded = keys[:limit], keys[limit:]
+	if dim == GroupTotal {
+		limit = len(ranked)
+	}
+	kept := make([]string, min(limit, len(ranked)))
+	for i := range kept {
+		kept[i] = ranked[i].key
 	}
 	labels, err := usageLabels(ctx, q, dim, kept)
 	if err != nil {
@@ -274,13 +293,13 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 		return s
 	}
 	out.Groups = make([]apigen.UsageStat, 0, len(kept)+1)
-	for _, k := range kept {
-		out.Groups = append(out.Groups, stat(byKey[k], k))
+	for _, g := range ranked[:len(kept)] {
+		out.Groups = append(out.Groups, stat(&g.total, g.key))
 	}
-	if len(folded) > 0 {
+	if len(ranked) > len(kept) {
 		var other uacc
-		for _, k := range folded {
-			other.add(byKey[k])
+		for _, g := range ranked[len(kept):] {
+			other.add(&g.total)
 		}
 		out.Groups = append(out.Groups, stat(&other, OtherKey))
 	}
@@ -290,34 +309,41 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	if !tp.bucketed {
 		return out, nil
 	}
-	// series：稠密的桶，每点只列非零分组，键与顶层一致
-	isFolded := make(map[string]bool, len(folded))
-	for _, k := range folded {
-		isFolded[k] = true
-	}
-	out.Series = make([]apigen.UsageSeriesPoint, 0, len(tp.grid))
+	// 仍以全局排名顺序累加各桶，保持浮点加法顺序、折叠和空桶的线路形态。
+	out.Series = make([]apigen.UsageSeriesPoint, len(tp.grid))
 	for i, b := range tp.grid {
-		var pt, other uacc
-		groups := []apigen.UsageStat{}
-		for _, k := range kept {
-			if a := cells[cell{i, k}]; a != nil {
-				pt.add(a)
-				if !a.zero() {
-					groups = append(groups, stat(a, k))
-				}
+		out.Series[i] = apigen.UsageSeriesPoint{Key: b.Key, Start: b.Start, Groups: []apigen.UsageStat{}}
+	}
+	// 各单元格的全局合计已完成。拿首个分组的累加器保存桶合计，不给空桶分配累加器。
+	totals := make([]*uacc, len(tp.grid))
+	var others []uacc
+	if len(ranked) > len(kept) {
+		others = make([]uacc, len(tp.grid))
+	}
+	for rank, g := range ranked {
+		for j := g.first; j >= 0; j = points[j].next {
+			i, a := points[j].slot, points[j].value
+			if rank >= len(kept) {
+				others[i].add(a)
+			} else if !a.zero() {
+				out.Series[i].Groups = append(out.Series[i].Groups, stat(a, g.key))
+			}
+			if totals[i] == nil {
+				totals[i] = a
+			} else {
+				totals[i].add(a)
 			}
 		}
-		for _, k := range folded {
-			if a := cells[cell{i, k}]; a != nil {
-				pt.add(a)
-				other.add(a)
-			}
+	}
+	for i := range out.Series {
+		if others != nil && !others[i].zero() {
+			out.Series[i].Groups = append(out.Series[i].Groups, stat(&others[i], OtherKey))
 		}
-		if !other.zero() {
-			groups = append(groups, stat(&other, OtherKey))
+		a := totals[i]
+		if a == nil {
+			a = &uacc{}
 		}
-		ts := pt.stat(GroupTotal)
-		out.Series = append(out.Series, apigen.UsageSeriesPoint{Key: b.Key, Start: b.Start, Total: ts, Groups: groups})
+		out.Series[i].Total = a.stat(GroupTotal)
 	}
 	return out, nil
 }

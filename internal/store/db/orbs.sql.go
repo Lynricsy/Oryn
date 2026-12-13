@@ -451,6 +451,91 @@ func (q *Queries) InsertOrbSample(ctx context.Context, arg InsertOrbSampleParams
 	return err
 }
 
+const listFailedThreadOrbs = `-- name: ListFailedThreadOrbs :many
+SELECT o.id AS orb_id,
+    CAST(COALESCE((SELECT e.detail FROM orb_events e
+                   WHERE e.orb_id = o.id AND e.to_state = 'failed'
+                   ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
+FROM orbs o
+WHERE o.state = 'failed' AND o.id IN (SELECT orb_id FROM threads WHERE state = 'error' AND orb_id IS NOT NULL)
+`
+
+type ListFailedThreadOrbsRow struct {
+	OrbID  string `json:"orbId"`
+	Detail string `json:"detail"`
+}
+
+func (q *Queries) ListFailedThreadOrbs(ctx context.Context) ([]ListFailedThreadOrbsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedThreadOrbs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedThreadOrbsRow{}
+	for rows.Next() {
+		var i ListFailedThreadOrbsRow
+		if err := rows.Scan(&i.OrbID, &i.Detail); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdleOrbCandidates = `-- name: ListIdleOrbCandidates :many
+SELECT o.id, o.state_changed_at, o.last_agent_activity_at, o.last_user_interaction_at,
+       CAST(o.state = 'ready' AND o.computer = 0
+            AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
+            AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.archived_at IS NULL) AS BOOLEAN) AS retired
+FROM orbs o
+WHERE o.state = ?1 AND o.kind <> 'runner' AND o.box = 0 AND o.coordinator = 0 AND o.sandbox_network IS NULL
+ORDER BY o.created_at
+`
+
+type ListIdleOrbCandidatesRow struct {
+	ID                    string `json:"id"`
+	StateChangedAt        int64  `json:"stateChangedAt"`
+	LastAgentActivityAt   *int64 `json:"lastAgentActivityAt"`
+	LastUserInteractionAt *int64 `json:"lastUserInteractionAt"`
+	Retired               bool   `json:"retired"`
+}
+
+// The idle loop needs only activity times. Preselect possible retirements; recheck those before freezing.
+func (q *Queries) ListIdleOrbCandidates(ctx context.Context, state string) ([]ListIdleOrbCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listIdleOrbCandidates, state)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIdleOrbCandidatesRow{}
+	for rows.Next() {
+		var i ListIdleOrbCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StateChangedAt,
+			&i.LastAgentActivityAt,
+			&i.LastUserInteractionAt,
+			&i.Retired,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestFailedOrbReasons = `-- name: ListLatestFailedOrbReasons :many
 SELECT o.id AS orb_id,
     CAST(COALESCE((SELECT e.detail FROM orb_events e
@@ -479,6 +564,33 @@ func (q *Queries) ListLatestFailedOrbReasons(ctx context.Context) ([]ListLatestF
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMaintainedOrbIDs = `-- name: ListMaintainedOrbIDs :many
+SELECT orb_id FROM workspace_archives WHERE state IN ('exporting', 'verifying')
+`
+
+func (q *Queries) ListMaintainedOrbIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMaintainedOrbIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var orb_id string
+		if err := rows.Scan(&orb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, orb_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

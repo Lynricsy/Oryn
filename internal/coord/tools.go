@@ -362,7 +362,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sums, err := s.st.Q.ListScheduleSummaries(ctx)
+	sums, err := s.st.Reader().ListScheduleSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -452,8 +452,10 @@ type createThreadArgs struct {
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinkingLevel"`
 	OrbType       string `json:"orbType"`
-	// Files 是要带给新线程的文件库 id（M13 4.4，只有全局助手可用）：逐个复制成附件，随首条提示词投递进新线程的 orb。
+	// Files 是要带给新线程的文件库 id（M13 4.4；M52 起 Space 协调者也可用）：逐个复制成附件，随首条提示词投递进新线程的 orb。
 	Files []string `json:"files"`
+	// Linked 是目标项目里要挂载的关联仓库的挂载名（M53）：nil = 项目的缺省挂载，空数组 = 不挂。
+	Linked *[]string `json:"linked"`
 	// M19：执行位置、Space、role 与标签。除 role 外仅全局助手可用（Space 协调者的 role 用于选择 subagent 配置，其余忽略）。
 	assistantCreateArgs
 }
@@ -473,7 +475,8 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	// 首条提示词前加来源头行（C9.3），与 send_message 同形；标题只作占位，由 omp 按普通线程的规则自动命名后取代
-	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID}
+	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
+		LinkedNames: a.Linked}
 	if a.Model != "" {
 		m, ok := parseModelRef(a.Model)
 		if !ok {
@@ -1194,18 +1197,19 @@ func (s *Service) toolGetStats(ctx context.Context, c toolCtx) (any, error) {
 	}
 	f := stats.Filter{Project: project, Space: space, Thread: optStr(a.Thread), Model: optStr(a.Model)}
 	var v any
+	rq := s.st.Reader()
 	switch a.Kind {
 	case "usage":
 		if a.GroupBy == "" {
 			a.GroupBy = "model"
 		}
-		v, err = stats.Usage(ctx, s.st.Q, stats.UsageQuery{GroupBy: a.GroupBy, Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
+		v, err = stats.Usage(ctx, rq, stats.UsageQuery{GroupBy: a.GroupBy, Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
 	case "tools":
-		v, err = stats.Tools(ctx, s.st.Q, stats.ToolQuery{Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
+		v, err = stats.Tools(ctx, rq, stats.ToolQuery{Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
 	case "orbs":
-		v, err = stats.Orbs(ctx, s.st.Q, stats.OrbQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project}, s.cfg.Now().UnixMilli())
+		v, err = stats.Orbs(ctx, rq, stats.OrbQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project}, s.cfg.Now().UnixMilli())
 	case "output":
-		v, err = stats.Output(ctx, s.st.Q, stats.OutputQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project, Space: space})
+		v, err = stats.Output(ctx, rq, stats.OutputQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project, Space: space})
 	default:
 		return nil, errf(CodeInvalid, "kind must be usage, tools, orbs or output")
 	}
@@ -1236,7 +1240,7 @@ func (s *Service) statsProject(ctx context.Context, ref string) (*string, error)
 	if ref == "" || ref == "none" {
 		return optStr(ref), nil
 	}
-	if p, err := s.st.Q.GetProject(ctx, ref); err == nil {
+	if p, err := s.st.Reader().GetProject(ctx, ref); err == nil {
 		return &p.ID, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -1253,12 +1257,12 @@ func (s *Service) statsSpace(ctx context.Context, ref string) (*string, error) {
 	if ref == "" || ref == "none" {
 		return optStr(ref), nil
 	}
-	if sp, err := s.st.Q.GetSpace(ctx, ref); err == nil {
+	if sp, err := s.st.Reader().GetSpace(ctx, ref); err == nil {
 		return &sp.ID, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	sp, err := s.st.Q.GetSpaceByName(ctx, ref)
+	sp, err := s.st.Reader().GetSpaceByName(ctx, ref)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(CodeNotFound, "space %q not found", ref)
 	}

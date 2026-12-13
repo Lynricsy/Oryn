@@ -131,6 +131,19 @@ root 下 `e2e/ui-audit/global-setup.ts` 每次运行自动把 Chromium 放进本
 
 新写浮层一律用 `web/src/components/ui/Floating.tsx`，或基于它的 `Menu`、`Popover`。它通过 Popover API 进入顶层，并按锚点定位；玻璃画在不滚动的外壳上，内容在内层滚动。
 
+## iOS 自测：x86Sim
+
+开发期手动自测 iOS 包（M52 起），不进 CI。ZenithServerUS（Oryn 登记的 SSH 主机）上的 `x86sim` 用户装有 x86Sim，在 Linux 上运行苹果的 iOS 模拟器运行时，设备 `iphone18pm`（缺省）与 `iphoneduo`。
+
+- 服务器上不构建（没有 Rust 的 `aarch64-apple-ios-sim` 目标与 XcodeGen），沿用 `mobile.yml` 的 `ios-build` 产物 `ios-sim-build`（保留 3 天；过期了就 `gh workflow run mobile.yml --ref main` 重新跑一次）。
+- 脚本 `web/src-tauri/ci/x86sim.sh`：
+  - `install [<run-id>|<tgz>]`：取产物（缺省是 main 上最近一次成功的 mobile 运行）、传到服务器、设备没开就启动到主屏，再装 `com.lynricsy.oryn`；
+  - `launch`：启动 Oryn 并打印无障碍快照；
+  - `shot <out.png>`：截屏到本机；
+  - `sim <子命令…>`：透传 x86Sim，例如 `sim snapshot --compact`、`sim tap @e3`、`sim openurl oryn://…`、`sim get_app_container com.lynricsy.oryn groups`。
+- 设备刚开机时 `snapshot` 可能报 `no app answers`，等 SpringBoard 起来（`sim wait home`）。
+- 测不了：Handoff、APNs、真实签名。
+
 ## CLA 换版
 
 签署机器人（`.github/workflows/cla.yml`）把状态写成 `cla/<CLA.md 的 SHA-256 前 12 位>`，仓库规则集 `require-cla` 要求默认分支的合并必须通过这个 context。CLA 文本一改，context 就变；旧文本在 PR 头提交上留下的绿灯属于旧 context，满足不了新的必需检查。修改 `CLA.md` 时按下面的顺序操作：

@@ -1,14 +1,14 @@
 //! 宿主命令（连接页与远程页面调用的 IPC）与托盘 / 通知 / 深链接共用的窗口操作。
 //!
 //! 远程能力只含 `host_*`：它们可能被 portal iframe 里的任意页面调用（Linux / Android 上无法区分），
-//! 所以没有任何返回令牌、读写文件或执行命令的命令；更换服务器只把窗口带回连接页由用户确认。
+//! 所以没有任何返回令牌、读写任意文件或执行命令的命令；更换服务器只把窗口带回连接页由用户确认。
+//! 唯一写盘的 `host_share_stage` 只写进私有缓存目录里壳自己生成的 token 目录（`share-out/<token>/`），
+//! `host_share_sheet` 只接受当前批的 token，交给系统分享面板的路径全由壳决定（见 [`crate::share_sheet`]）。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[cfg(desktop)]
-use serde::Deserialize;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -33,12 +33,21 @@ pub const MAIN: &str = "main";
 /// 错误码增加 `gateway_*`，10 = 移动端全局助手头像原生共享缓存同步（`host_sync_assistant_avatar`），
 /// 11 = 桌面端开放 `host_open_external`，全平台统一外链打开，
 /// 12 = 桌面端开机自启与启动时隐藏：settings 带 autostart / startHidden，host_info 带 autostartError，
-/// 13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件（iOS 27.1+））。
-pub const BRIDGE: u32 = 13;
+/// 13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件（iOS 27.1+），
+/// 14 = 系统分享面板 `host_share_stage` / `host_share_sheet`（全平台注册；Linux 报 `unsupported`），
+/// 15 = 分享进来先发元数据、按池导入（`host_share_import`）、落点同步（`host_intake_targets_set`），
+/// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状），
+/// 16 = Handoff `host_activity_set`（iOS、macOS；其它平台空操作），桌面也收分享进来（打开方式、拖到图标、
+/// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`，
+/// 17 = 移动端清除已投递通知 `host_clear_notifications`（页面在线程已读时调用））。
+pub const BRIDGE: u32 = 17;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;
 const OPEN_REFILL_MS: f64 = 2_000.0;
+/// `host_share_sheet` 的令牌桶（与 `open_bucket` 分开）：突发 3，每 2 秒补 1。
+const SHARE_BURST: f64 = 3.0;
+const SHARE_REFILL_MS: f64 = 2_000.0;
 
 pub type SessionCore = Core<HttpApi, TauriShell>;
 /// 同步回调（窗口事件、托盘、通知）需要读的偏好，镜像自配置。
@@ -63,6 +72,9 @@ pub struct Desktop {
     pub version: String,
     pub notifier: Notifier,
     open_bucket: Mutex<Bucket>,
+    /// 分享出去的暂存区（`<app_cache_dir>/share-out`，setup 时定下根目录并清空）。
+    pub share_out: crate::share_sheet::Outbox,
+    share_bucket: Mutex<Bucket>,
     nav_recovery: Mutex<crate::mobile_logic::NavRecovery>,
     /// 主 WebView 已建好（移动端会话启动前要等它，见 [`crate::mobile_logic::WebviewGate`]）。
     #[cfg(mobile)]
@@ -92,11 +104,21 @@ pub struct Desktop {
     /// 最近一次开启 / 关闭开机自启的失败；成功时清空。
     #[cfg(desktop)]
     autostart_error: Mutex<Option<String>>,
+    /// 分享进来（桌面只记路径、没有旧流程）。
+    #[cfg(desktop)]
+    pub intake: crate::intake::Intake<crate::intake::InPlace, HttpApi>,
 }
 
 impl Desktop {
     pub fn new(core: SessionCore, nav: SharedNav, smoke: bool, version: String) -> Self {
         let cfg = core.config();
+        #[cfg(desktop)]
+        let intake = crate::intake::Intake::new(
+            crate::intake::InPlace,
+            core.api(),
+            eventlog::handle(),
+            false,
+        );
         let prefs = Prefs {
             #[cfg(desktop)]
             close_to_tray: cfg.close_to_tray,
@@ -113,6 +135,8 @@ impl Desktop {
             version,
             notifier: Notifier::default(),
             open_bucket: Mutex::new(Bucket::new(OPEN_BURST, OPEN_REFILL_MS)),
+            share_out: Default::default(),
+            share_bucket: Mutex::new(Bucket::new(SHARE_BURST, SHARE_REFILL_MS)),
             nav_recovery: Mutex::new(crate::mobile_logic::NavRecovery::default()),
             #[cfg(mobile)]
             webview_up: Default::default(),
@@ -138,6 +162,8 @@ impl Desktop {
             updater: Default::default(),
             #[cfg(desktop)]
             autostart_error: Mutex::new(None),
+            #[cfg(desktop)]
+            intake,
         }
     }
 
@@ -181,6 +207,14 @@ impl Desktop {
             .take(eventlog::now_ms())
     }
 
+    /// 申请一次系统分享面板配额（`host_share_sheet` 独用）。
+    fn take_share_token(&self) -> bool {
+        self.share_bucket
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(eventlog::now_ms())
+    }
+
     /// 记录 Oryn 页面已就绪的路由，并重置逃逸恢复状态。
     pub fn note_ready(&self, origin: &str, path: &str) {
         self.nav_recovery
@@ -216,6 +250,8 @@ impl Desktop {
                 "window.restored",
                 json!({"width": size.width, "height": size.height, "x": pos.x, "y": pos.y}),
             );
+            #[cfg(not(target_os = "macos"))]
+            heal_restored_geometry(window);
         }
     }
 
@@ -314,8 +350,20 @@ pub fn start_visible(autostart: bool, start_hidden: bool, paired: bool) -> bool 
 }
 
 /// 显示并聚焦主窗口。
+/// Linux：从隐藏中唤出前先撤掉 GTK 的全屏状态。WebKitGTK 的元素全屏直接让 GTK 窗口全屏，tao 不知道
+/// （`is_fullscreen()` 仍为假），隐藏时网页退出了全屏，窗口却会按全屏重新映射。我们藏起的窗口唤出时不该是全屏。
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
+        #[cfg(target_os = "linux")]
+        if !w.is_visible().unwrap_or(true) {
+            let g = w.clone();
+            let _ = app.run_on_main_thread(move || {
+                use gtk::prelude::GtkWindowExt;
+                if let Ok(gw) = g.gtk_window() {
+                    gw.unfullscreen();
+                }
+            });
+        }
         let _ = w.show();
         #[cfg(desktop)]
         let _ = w.unminimize();
@@ -325,29 +373,91 @@ pub fn show_main(app: &AppHandle) {
     refresh_visibility(app);
 }
 
-/// 隐藏主窗口（先保存窗口状态）。
+/// 隐藏主窗口（先保存窗口状态，其间撤掉窗口全屏）。
+/// Windows / Linux 上网页的元素全屏要一起退：运行时只有网页→窗口方向的同步（WebView 的全屏元素变化 → `set_fullscreen`），
+/// 只撤窗口的话唤出后网页仍停在全屏布局、键盘锁也没放。没有全屏元素时这句什么也不做。
+/// 撤窗口全屏是异步的（要等窗口管理器确认）：确认前就隐藏，再显示时窗口会按全屏重新映射，所以等它真正退出（至多 1 秒）再隐藏。
 #[cfg(desktop)]
 pub fn hide_main(app: &AppHandle) {
     save_window_state(app);
-    if let Some(w) = main_window(app) {
-        let _ = w.hide();
+    let Some(w) = main_window(app) else {
+        return refresh_visibility(app);
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = w.eval("document.fullscreenElement&&document.exitFullscreen().catch(()=>{})");
+        if w.is_fullscreen().unwrap_or(false) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..50 {
+                    if !w.is_fullscreen().unwrap_or(false) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                let _ = w.hide();
+                refresh_visibility(&app);
+            });
+            return;
+        }
     }
+    let _ = w.hide();
     refresh_visibility(app);
 }
 
 /// 窗口状态插件保存 / 恢复的项：不记「可见」；也不记「装饰」——主窗口固定无系统标题栏（macOS 为 Overlay），
 /// 旧版本存下的 `decorated: true` 不能把标题栏恢复回来。
+/// Windows / Linux 也不记「全屏」：那里的全屏只来自网页元素全屏（WebView 把整个窗口带进全屏），重启后网页里没有全屏元素，
+/// 恢复成全屏的窗口没有标题栏按钮、盖住任务栏，也没有任何退出入口。macOS 的全屏是系统的一等窗口状态（页面自绘红绿灯可退出），照旧恢复。
 #[cfg(desktop)]
 pub fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     use tauri_plugin_window_state::StateFlags;
-    StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS
+    let flags = StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS;
+    #[cfg(not(target_os = "macos"))]
+    let flags = flags & !StateFlags::FULLSCREEN;
+    flags
 }
 
-/// 保存窗口状态（见 [`window_state_flags`]）。
+/// 保存窗口状态（见 [`window_state_flags`]）。调用方都是即将隐藏、退出或重启：Windows / Linux 上先撤掉窗口全屏再存。
+/// 撤全屏是异步的（GTK 要等窗口管理器确认），这次保存可能仍是整块屏幕的尺寸（插件只在最大化 / 最小化时跳过尺寸），
+/// 下次启动由 [`heal_restored_geometry`] 改为最大化。
 #[cfg(desktop)]
 pub fn save_window_state(app: &AppHandle) {
     use tauri_plugin_window_state::AppHandleExt;
+    #[cfg(not(target_os = "macos"))]
+    if let Some(w) = main_window(app) {
+        if w.is_fullscreen().unwrap_or(false) {
+            let _ = w.set_fullscreen(false);
+        }
+    }
     let _ = app.save_window_state(window_state_flags());
+}
+
+/// 修复全屏中退出留下的窗口几何（Windows / Linux）：插件把整块屏幕存成了窗口的位置与尺寸，恢复出来是一个盖满显示器的
+/// 普通窗口（底部压在任务栏下）。盖满所在显示器时改为最大化。
+/// 在恢复后的几何稳定下来时（[`Desktop::log_window_restored`]）调用一次：刚建好时 GTK 外框还是 0×0。
+#[cfg(all(desktop, not(target_os = "macos")))]
+fn heal_restored_geometry(w: &WebviewWindow) {
+    if w.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(Some(m)), Ok(size), Ok(pos)) =
+        (w.current_monitor(), w.outer_size(), w.outer_position())
+    else {
+        return;
+    };
+    let (mp, ms) = (m.position(), m.size());
+    let covers = pos.x <= mp.x
+        && pos.y <= mp.y
+        && pos.x + size.width as i32 >= mp.x + ms.width as i32
+        && pos.y + size.height as i32 >= mp.y + ms.height as i32;
+    if covers {
+        eventlog::log(
+            "window.healed",
+            json!({"width": size.width, "height": size.height, "x": pos.x, "y": pos.y}),
+        );
+        let _ = w.maximize();
+    }
 }
 
 /// 重新读取窗口状态；变化时推给页面（`window` 事件）。
@@ -374,30 +484,107 @@ fn refresh_window_soon(app: &AppHandle) {
     });
 }
 
-/// 托盘 / 通知 / 深链接共用：显示主窗口；远程页面就绪 → 发 `navigate`，否则存为待开路径。
+/// 先在导航锁内记录到达顺序，再做可能阻塞的窗口操作；未就绪或未接收时留给下一次握手。
 pub fn open_path(app: &AppHandle, path: &str) {
-    let path = crate::session::valid_app_path(path);
-    show_main(app);
-    let Some(d) = desktop(app) else { return };
-    let delivered = {
-        let mut nav = d.nav();
-        if nav.web_ready {
-            true
-        } else {
-            nav.pending = Some(path.clone());
-            false
-        }
+    let path = if crate::session::is_app_path(path) {
+        path
+    } else {
+        "/"
     };
-    if delivered {
-        emit(app, json!({"type": "navigate", "path": path}));
-    }
+    let Some(d) = desktop(app) else { return };
+    let delivery = d.nav().queue(path);
+    deliver_path(app, &d, path, delivery);
+}
+
+pub fn deliver_path(app: &AppHandle, d: &Desktop, path: &str, delivery: crate::session::Delivery) {
+    // 移动端由系统唤起 Activity，插件回调可在 Java UI 线程上，不能同步再调窗口。
+    #[cfg(desktop)]
+    show_main(app);
+    let seq = delivery.seq;
+    let current = delivery.ready && d.nav().is_current(seq);
+    let delivered = current && main_window(app).is_some_and(|w| {
+        let detail = json!({"type": "navigate", "path": path, "intentSeq": seq});
+        if !delivery.ack {
+            // 旧页面没有确认能力，保持原来的一次投递语义。
+            if w.eval(webview::event_script(&detail)).is_ok() {
+                d.nav().delivered(seq);
+                return true;
+            }
+            return false;
+        }
+        // dispatchEvent 仅在页面监听器接收这次导航并 preventDefault 后返回 false。
+        let script = format!(
+            "!window.dispatchEvent(new CustomEvent('oryn:host',{{detail:{detail},cancelable:true}}))"
+        );
+        let nav = Arc::downgrade(&d.nav);
+        w.eval_with_callback(script, move |accepted| {
+            if accepted == "true" {
+                if let Some(nav) = nav.upgrade() {
+                    nav.lock().unwrap_or_else(|e| e.into_inner()).delivered(seq);
+                }
+            }
+        })
+        .is_ok()
+    });
     eventlog::log("open", json!({"path": path, "delivered": delivered}));
+}
+
+/// 启动完成（[`Desktop`] 交给 Tauri）之前到的分享：`setup` 里取走。
+#[cfg(desktop)]
+static EARLY: Mutex<Vec<tauri_plugin_oryn_mobile::ShareIntake>> = Mutex::new(Vec::new());
+
+/// 取走启动完成之前到的分享（`setup` 调用）。
+#[cfg(desktop)]
+pub fn take_early_shares() -> Vec<tauri_plugin_oryn_mobile::ShareIntake> {
+    std::mem::take(&mut *EARLY.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// 桌面收到一次分享（命令行、第二个实例转来的路径、macOS「打开方式」与服务菜单）：显示主窗口，页面就绪时下发。
+#[cfg(desktop)]
+pub fn share_in(app: &AppHandle, s: tauri_plugin_oryn_mobile::ShareIntake) {
+    let Some(d) = desktop(app) else {
+        EARLY.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+        return;
+    };
+    d.intake.received(s);
+    show_main(app);
+    deliver_share(app, d);
+}
+
+/// 一批路径（`source = open`）变成一次分享；没有路径时什么也不做。
+#[cfg(desktop)]
+pub fn share_paths(app: &AppHandle, paths: &[std::path::PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let s = crate::intake::from_paths(
+        crate::intake::desktop_id(eventlog::now_ms()),
+        tauri_plugin_oryn_mobile::ShareSource::Open,
+        None,
+        paths,
+    );
+    share_in(app, s);
+}
+
+/// 页面就绪时把待下发的分享发给它（桌面只发新形状的元数据，不需要连接）。
+#[cfg(desktop)]
+fn deliver_share(app: &AppHandle, d: Arc<Desktop>) {
+    if !d.intake.has_incoming() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(event) = d.intake.process(None, d.lang()).await {
+            emit(&app, event);
+        }
+    });
 }
 
 /// 配对链接（二维码被系统相机扫到、网页里点到的 `oryn://pair`）：来源不可信，只把服务器预填进连接页等用户确认，
 /// 绝不直接发起连接（见 [`Core::propose`]）。
 pub fn propose_from_link(app: &AppHandle, server: String) {
     let Some(d) = desktop(app) else { return };
+    #[cfg(desktop)]
     show_main(app);
     tauri::async_runtime::spawn(async move {
         d.core.lock().await.propose(&server);
@@ -520,15 +707,45 @@ async fn finish_enter_unlocked(
 }
 
 /// 启动状态机：已配对时在锁外完成 `app_session` 请求。
-pub async fn run_start(d: Arc<Desktop>, cli_server: Option<String>) {
+pub async fn run_start(
+    d: Arc<Desktop>,
+    #[cfg(desktop)] cli_server: Option<String>,
+    #[cfg(mobile)] wired: tokio::sync::oneshot::Receiver<()>,
+) {
     let (prep, api) = {
         let mut core = d.core.lock().await;
         (core.begin_start(), core.api())
     };
     let next = match prep {
+        #[cfg(desktop)]
         Ok(Some(req)) => finish_enter_unlocked(&d, Ok(Some(req)), api).await,
+        #[cfg(mobile)]
+        Ok(req) => {
+            let prefetched = match req {
+                Some(req) => {
+                    let result = api.app_session(&req.server, &req.token).await;
+                    Some((req.gen, req.server, result))
+                }
+                None => None,
+            };
+            // 移动端 WebView 异步创建，wry 在建好前会直接丢掉 navigate。
+            if wired.await.is_err() {
+                return;
+            }
+            d.webview_up.wait().await;
+            match prefetched {
+                Some((gen, server, result)) => {
+                    d.core.lock().await.finish_enter_app(gen, server, result)
+                }
+                None => Next::Idle,
+            }
+        }
         Err(next) => next,
-        Ok(None) => d.core.lock().await.start(cli_server.as_deref()).await,
+        #[cfg(desktop)]
+        Ok(None) => match cli_server {
+            Some(server) => d.core.lock().await.connect(&server).await,
+            None => Next::Idle,
+        },
     };
     schedule(d, next);
 }
@@ -590,6 +807,8 @@ pub struct HostReady {
     pub visible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent_seq: Option<u64>,
 }
 
 #[cfg(desktop)]
@@ -710,10 +929,14 @@ pub async fn launcher_state(app: AppHandle, d: State<'_, Arc<Desktop>>) -> Res<L
     }
     // 已进入过应用却又回到连接页 = WebView 被重建（Activity 重建）：重新换取会话回到应用
     #[cfg(mobile)]
-    if matches!(info.state, LauncherState::Connected { .. }) {
+    if matches!(info.state, LauncherState::Connected { .. }) || d.nav().interrupted {
         let d = d.inner().clone();
         tauri::async_runtime::spawn(async move {
-            let next = d.core.lock().await.launcher_loaded().await;
+            let (prep, api) = {
+                let mut core = d.core.lock().await;
+                (core.begin_launcher_loaded(), core.api())
+            };
+            let next = finish_enter_unlocked(&d, prep, api).await;
             schedule(d, next);
         });
     }
@@ -780,6 +1003,7 @@ pub async fn host_ready(
     bridge: u32,
     lang: String,
     path: String,
+    navigation_ack: Option<bool>,
     d: State<'_, Arc<Desktop>>,
 ) -> Res<HostReady> {
     let origin = main_window(&app)
@@ -787,24 +1011,34 @@ pub async fn host_ready(
         .map(|u| u.origin().ascii_serialization())
         .unwrap_or_default();
     d.note_ready(&origin, &path);
-    let pending_path = d.core.lock().await.host_ready(&origin, bridge, &lang);
+    let (pending_path, intent_seq) =
+        d.core
+            .lock()
+            .await
+            .host_ready(&origin, bridge, &lang, navigation_ack.unwrap_or(false));
     d.set_prefs(|p| p.lang = Lang::from_tag(&lang));
     #[cfg(desktop)]
     let visible = {
         refresh_tray(&app, &d);
         crate::updater::start_loop(&app, &d);
+        // 尚未确认的分享重发给新页面，待下发的随后发
+        if let Some(event) = d.intake.page_ready(bridge) {
+            emit(&app, event);
+        }
+        deliver_share(&app, d.inner().clone());
         main_window_flags(&app).0
     };
     // 移动端：页面在前台才会调用；另清掉返回栈、同步推送订阅、下发分享
     #[cfg(mobile)]
     let visible = {
-        crate::mobile::host_ready(&app, d.inner().clone());
+        crate::mobile::host_ready(&app, d.inner().clone(), bridge);
         true
     };
     Ok(HostReady {
         bridge: BRIDGE,
         visible,
         pending_path,
+        intent_seq,
     })
 }
 
@@ -863,7 +1097,10 @@ pub async fn host_set_language(
     d.set_prefs(|p| p.lang = lang);
     #[cfg(desktop)]
     refresh_tray(&app, &d);
-    #[cfg(mobile)]
+    // iOS：分享扩展跟随主 App 的语言
+    #[cfg(target_os = "ios")]
+    crate::mobile::intake_prefs(&app, &d).await;
+    #[cfg(target_os = "android")]
     let _ = app;
     Ok(())
 }
@@ -990,6 +1227,190 @@ pub async fn host_open_external(
     let ok = app.opener().open_url(&url, None::<&str>).is_ok();
     eventlog::log("open.external", json!({"url": logged, "ok": ok}));
     Ok(())
+}
+
+// ---------------------------------------------------------------- 分享进来（桌面，M52 S4）
+
+/// 页面预填完成或主人放弃之后确认。桌面只记了路径，没有暂存要删。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_share_ack(id: String, d: State<'_, Arc<Desktop>>) -> Res<()> {
+    d.intake.ack(&id);
+    Ok(())
+}
+
+/// 把已下发的分享按落点的池上传：只认壳发出、尚未确认的 id（否则 `unknown_share`），路径由壳自己持有，页面给不了路径。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_share_import(
+    id: String,
+    pool: crate::api::Pool,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::intake::ShareImport> {
+    let conn = d.core.lock().await.connection().ok_or("not_connected")?;
+    d.intake.import(&conn, &id, pool).await
+}
+
+/// 桌面没有系统直达分享目标：收下不做事（页面在启动与回到前台时照常同步）。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_intake_targets_set(targets: serde::de::IgnoredAny) -> Res<()> {
+    let _ = targets;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- Handoff（M52 S5）
+
+/// 页面给的当前活动：站内路径与页面标题。
+#[derive(Debug, Deserialize)]
+pub struct HostActivity {
+    path: String,
+    title: String,
+}
+
+/// 发布（或 `null` 撤掉）当前页面的 Handoff 活动：`webpageURL` = 已配对服务器的 origin + 路径。
+/// iOS 交给 Swift、macOS 交给 AppKit；其它平台什么也不做。没有配对或路径不合法时 `invalid_activity`。
+#[tauri::command]
+pub async fn host_activity_set(
+    app: AppHandle,
+    activity: Option<HostActivity>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<()> {
+    if !crate::handoff::SUPPORTED {
+        return Ok(());
+    }
+    let activity = match activity {
+        None => None,
+        Some(a) => {
+            let server = d.core.lock().await.config().server_url.clone();
+            Some(
+                crate::handoff::activity(server.as_deref(), &a.path, &a.title)
+                    .ok_or("invalid_activity")?,
+            )
+        }
+    };
+    crate::handoff::publish(&app, activity).await
+}
+
+// ---------------------------------------------------------------- 分享出去（M52）
+
+/// `host_share_stage` 的请求头：文件名（页面用 `encodeURIComponent` 编码）与 MIME。
+const SHARE_NAME_HEADER: &str = "x-oryn-name";
+const SHARE_MIME_HEADER: &str = "x-oryn-mime";
+
+/// 把页面给的一个文件暂存进壳的私有缓存目录，交回 token（见 [`crate::share_sheet`]）；不记名字与内容。
+/// 请求体是原始字节：桌面与 iOS 走自定义协议 IPC，到这里是 `InvokeBody::Raw`；Android 的 IPC 只有 postMessage，
+/// `Uint8Array` 被序列化成数字数组，到这里是 `InvokeBody::Json`。
+#[tauri::command]
+pub async fn host_share_stage(
+    request: tauri::ipc::Request<'_>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::share_sheet::StageOut> {
+    let decoded;
+    let bytes: &[u8] = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b,
+        tauri::ipc::InvokeBody::Json(v) => {
+            decoded = crate::share_sheet::json_bytes(v).ok_or("invalid_body")?;
+            &decoded
+        }
+    };
+    let header = |k: &str| {
+        request
+            .headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let name = crate::share_sheet::decode_name(header(SHARE_NAME_HEADER));
+    let token = d.share_out.stage(&name, header(SHARE_MIME_HEADER), bytes)?;
+    eventlog::log("share_sheet.stage", json!({ "size": bytes.len() }));
+    Ok(crate::share_sheet::StageOut { token })
+}
+
+/// 调起系统分享面板，交回 `shared` / `dismissed`。错误码：`invalid_url`、`invalid_file`、`empty`、`rate_limited`，
+/// 以及 `unsupported`（Linux 没有系统分享面板；原生调用失败），页面据此退到自绘菜单。
+/// 无论成败，这次调用都封住当前批：下一次 `host_share_stage` 先清空暂存目录。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn host_share_sheet(
+    app: AppHandle,
+    title: Option<String>,
+    text: Option<String>,
+    url: Option<String>,
+    files: Option<Vec<String>>,
+    anchor: Option<tauri_plugin_oryn_mobile::ShareSheetAnchor>,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<&'static str> {
+    let args = d.share_out.take(crate::share_sheet::SheetRequest {
+        title,
+        text,
+        url,
+        files,
+        anchor,
+    })?;
+    if cfg!(target_os = "linux") {
+        eventlog::log("share_sheet.result", json!({ "result": "unsupported" }));
+        return Err("unsupported".into());
+    }
+    if !d.take_share_token() {
+        eventlog::log("share_sheet.result", json!({ "result": "rate_limited" }));
+        return Err("rate_limited".into());
+    }
+    eventlog::log(
+        "share_sheet.shown",
+        json!({
+            "platform": webview::host_platform(),
+            "files": args.files.len(),
+            "url": args.url.is_some(),
+            "text": args.text.is_some(),
+        }),
+    );
+    let result = share_native(&app, args).await;
+    eventlog::log(
+        "share_sheet.result",
+        json!({ "result": result.unwrap_or("unsupported") }),
+    );
+    result.ok_or_else(|| "unsupported".into())
+}
+
+/// 移动端经 oryn-mobile 插件。Android 的选择器不回报取消，启动成功即 `shared`；iOS 按
+/// `completionWithItemsHandler` 的 `completed` 回报。插件拒绝（路径不在暂存目录、没有 Activity）一律 `None`。
+#[cfg(mobile)]
+async fn share_native(
+    app: &AppHandle,
+    args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    use tauri_plugin_oryn_mobile::OrynMobileExt;
+    match app.oryn_mobile().share(&args).await {
+        Ok(r) if r.result == "dismissed" => Some("dismissed"),
+        Ok(_) => Some("shared"),
+        Err(_) => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn share_native(
+    app: &AppHandle,
+    args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    crate::share_mac::show(app, args).await
+}
+
+#[cfg(target_os = "windows")]
+async fn share_native(
+    app: &AppHandle,
+    args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    crate::share_win::show(app, args).await
+}
+
+/// Linux 没有标准的系统分享面板（没有 `org.freedesktop.portal.Share`）；`host_share_sheet` 在此之前已返回。
+#[cfg(target_os = "linux")]
+async fn share_native(
+    _app: &AppHandle,
+    _args: tauri_plugin_oryn_mobile::ShareSheetArgs,
+) -> Option<&'static str> {
+    None
 }
 
 #[cfg(all(test, desktop))]

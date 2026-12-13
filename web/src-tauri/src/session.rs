@@ -4,6 +4,7 @@
 //! [`Next`] 安排。这样配对、换取、重试、吊销、版本过旧的全部分支都能在单测里确定性地走到。
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -118,8 +119,8 @@ pub trait Shell: Send + Sync + 'static {
     fn clear_web_data(&self, origin: &str);
     /// 重启应用（丢掉旧 origin 的远程能力）。
     fn restart(&self);
-    /// 本机已登记到服务器的推送订阅 id（移动端；桌面恒为 `None`）。
-    fn push_subscription_id(&self) -> Option<String>;
+    /// 本机已登记到服务器的推送订阅 id（移动端；桌面恒为 `None`）。要问原生侧的推送状态，所以是异步的。
+    fn push_subscription_id(&self) -> impl Future<Output = Option<String>> + Send;
     /// 停用本机推送并清掉原生侧的推送状态（移动端；桌面空操作）。删令牌之前调用。
     fn push_disable(&self);
 }
@@ -150,8 +151,82 @@ pub enum Next {
 pub struct Nav {
     /// 远程页面已调用 `host_ready`。
     pub web_ready: bool,
-    /// 待开路径（`host_ready` 或下一次 `enter_app` 取走）。
-    pub pending: Option<String>,
+    /// 最近一次显式打开。不在兑换跳转时清空：重建、超时重试仍要用它，新页面也要识别同页点击。
+    pending: Option<String>,
+    seq: u64,
+    /// 本次已随兑换 URL 带走的序号；旧页面不再重复导航。
+    redeemed: Option<u64>,
+    navigation_ack: bool,
+    /// 供同步系统回调做同源检查。只在配对、解除配对时变更。
+    pub server: Option<String>,
+    /// Android 改绑 WebView 时记下的旧页面，只给这一轮恢复用，绝不作为显式意图下发。
+    recovery: Option<String>,
+    /// 兑换跳转已发给旧 WebView，但尚未握手就被重建；新连接页必须另换一次码。
+    #[cfg(any(mobile, test))]
+    pub interrupted: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Delivery {
+    pub seq: u64,
+    pub ready: bool,
+    pub ack: bool,
+}
+
+impl Nav {
+    pub fn queue(&mut self, path: &str) -> Delivery {
+        self.seq += 1;
+        self.pending = Some(path.to_string());
+        self.recovery = None;
+        Delivery {
+            seq: self.seq,
+            ready: self.web_ready,
+            ack: self.navigation_ack,
+        }
+    }
+
+    pub fn is_current(&self, seq: u64) -> bool {
+        self.web_ready && self.seq == seq && self.pending.is_some()
+    }
+
+    /// 新页面开始加载后，旧文档迟到的 eval 结果不能再清掉留给新页面的意图。
+    pub fn delivered(&mut self, seq: u64) {
+        if self.is_current(seq) {
+            self.pending = None;
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub fn recreated(&mut self, url: Option<&str>) -> Option<&str> {
+        self.web_ready = false;
+        self.interrupted |= self.redeemed.take().is_some();
+        self.recovery =
+            url.and_then(|u| crate::mobile_logic::recreated_path(u, self.server.as_deref()));
+        self.recovery.as_deref()
+    }
+
+    fn ready(&mut self, ack: bool) -> (Option<String>, Option<u64>) {
+        self.web_ready = true;
+        self.navigation_ack = ack;
+        self.recovery = None;
+        #[cfg(any(mobile, test))]
+        {
+            self.interrupted = false;
+        }
+        let sent = self.redeemed.take() == Some(self.seq);
+        match self.pending.take() {
+            Some(path) if ack => (Some(path), Some(self.seq)),
+            Some(path) if !sent => (Some(path), None),
+            _ => (None, None),
+        }
+    }
+
+    fn disconnect(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
 }
 
 pub type SharedNav = Arc<Mutex<Nav>>;
@@ -168,8 +243,7 @@ struct Pairing {
     in_flight: Option<u64>,
 }
 
-/// 已进入应用时的服务器与设备令牌（移动端编排推送订阅与分享上传用）。
-#[cfg_attr(not(mobile), allow(dead_code))]
+/// 已进入应用时的服务器与设备令牌（推送订阅与分享进来的上传用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
     pub base: String,
@@ -211,13 +285,17 @@ pub struct Core<A: Api, S: Shell> {
     auto_open_browser: bool,
 }
 
-/// 站内路径校验：以 `/` 开头、不以 `//` 开头、无反斜杠与控制字符、≤2048；不合法 → `/`。
-pub fn valid_app_path(path: &str) -> String {
-    let ok = path.starts_with('/')
+/// 站内路径：以 `/` 开头、不以 `//` 开头、无反斜杠与控制字符、≤2048。
+pub fn is_app_path(path: &str) -> bool {
+    path.starts_with('/')
         && !path.starts_with("//")
         && path.len() <= 2048
-        && !path.chars().any(|c| c == '\\' || c.is_control());
-    if ok {
+        && !path.chars().any(|c| c == '\\' || c.is_control())
+}
+
+/// 站内路径校验（见 [`is_app_path`]）；不合法 → `/`。
+pub fn valid_app_path(path: &str) -> String {
+    if is_app_path(path) {
         path.to_string()
     } else {
         "/".to_string()
@@ -273,7 +351,15 @@ impl<A: Api, S: Shell> Core<A, S> {
         platform: String,
         auto_open_browser: bool,
     ) -> Self {
-        let server_url = config.server_url.clone().unwrap_or_default();
+        // 首个 launcher_state 不能闪出已配对的表单，也不能为此在建窗前同步读凭据库。
+        nav.lock().unwrap_or_else(|e| e.into_inner()).server = config.server_url.clone();
+        let state = match config.server_url.clone() {
+            Some(server_url) => LauncherState::Connecting { server_url },
+            None => LauncherState::Connect {
+                server_url: String::new(),
+                error: None,
+            },
+        };
         Self {
             api,
             shell,
@@ -281,10 +367,7 @@ impl<A: Api, S: Shell> Core<A, S> {
             vault,
             dir,
             config,
-            state: LauncherState::Connect {
-                server_url,
-                error: None,
-            },
+            state,
             pairing: None,
             epoch: 0,
             gen: 0,
@@ -341,44 +424,30 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.nav.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 启动：已配对 → 进入应用；否则连接页（命令行给了地址就直接连接）。
-    pub async fn start(&mut self, cli_server: Option<&str>) -> Next {
-        if self.config.server_url.is_some() {
-            let server = self.server();
-            match self.vault.get(&server) {
-                Ok(Some(token)) => return self.enter_app_with_token("/", Some(token)).await,
-                Ok(None) => {}
-                // 读不了凭据库 ≠ 没配对：报 keyring 错误并保留配置，「重试」重新走 enter_app 读令牌，
-                // 而不是落到连接页另起一轮配对
-                Err(e) => {
-                    self.fail(codes::KEYRING, e.to_string());
-                    return Next::Idle;
-                }
-            }
-        }
-        match cli_server {
-            Some(url) => self.connect(url).await,
-            // 只动初始的连接页状态：冷启动的配对链接（深链接）可能已先一步发起了连接
-            None => {
-                if matches!(self.state, LauncherState::Connect { error: None, .. }) {
-                    let server_url = self.server();
-                    self.set_state(LauncherState::Connect {
-                        server_url,
-                        error: None,
-                    });
-                }
-                Next::Idle
-            }
+    #[cfg(test)]
+    async fn start(&mut self, cli_server: Option<&str>) -> Next {
+        let prep = self.begin_start();
+        match (prep, cli_server) {
+            (Ok(None), Some(url)) => self.connect(url).await,
+            (prep, _) => self.run_begun(prep).await,
         }
     }
 
     /// 准备在锁外发起启动时的 `app_session`（已配对时返回 `Ok(Some(req))`，未配对时返回 `Ok(None)`）。
     pub fn begin_start(&mut self) -> Result<Option<EnterAppRequest>, Next> {
-        if self.config.server_url.is_some() {
-            let server = self.server();
+        if let Some(server) = self.config.server_url.clone() {
+            if self.gen != 0 || !matches!(self.state, LauncherState::Connecting { .. }) {
+                return Err(Next::Idle);
+            }
             match self.vault.get(&server) {
                 Ok(Some(token)) => return self.begin_enter_app("/", Some(token)).map(Some),
-                Ok(None) => {}
+                Ok(None) => {
+                    self.nav().server = None;
+                    self.set_state(LauncherState::Connect {
+                        server_url: server,
+                        error: None,
+                    });
+                }
                 Err(e) => {
                     self.fail(codes::KEYRING, e.to_string());
                     return Err(Next::Idle);
@@ -386,24 +455,6 @@ impl<A: Api, S: Shell> Core<A, S> {
             }
         }
         Ok(None)
-    }
-
-    /// 移动端冷启动预取：已配对时在锁内先置 `Connecting` 并取出令牌，调用方在等待 WebView 就绪期间就并行发起 `app_session`，
-    /// 结果交给 [`Self::finish_enter_app`]（期间被别的操作换代则作废）。
-    /// 状态必须先于连接页的 `launcher_state` 变成 `Connecting`：否则连接页读到初始的 `Connect`，
-    /// 在换取往返期间把预填了服务器地址的连接表单露出来。
-    /// 未配对、读不到令牌（含凭据库出错）或状态已被深链接改变时返回 `None`、不动状态，由调用方回落到正常 `start`。
-    #[cfg(any(mobile, test))]
-    pub fn begin_prefetch(&mut self) -> Option<(EnterAppRequest, Arc<A>)> {
-        if !matches!(self.state, LauncherState::Connect { error: None, .. }) {
-            return None;
-        }
-        let server = self.config.server_url.clone()?;
-        let Ok(Some(token)) = self.vault.get(&server) else {
-            return None;
-        };
-        let req = self.begin_enter_app("/", Some(token)).ok()?;
-        Some((req, self.api.clone()))
     }
 
     fn connect_error(
@@ -571,6 +622,7 @@ impl<A: Api, S: Shell> Core<A, S> {
             Ok(kind) => kind,
             Err(e) => return self.connect_error(server, codes::KEYRING, e.to_string()),
         };
+        self.nav().server = Some(server.clone());
         self.config.server_url = Some(server);
         self.config.device_id = Some(device_id.clone());
         self.config.token_store = kind;
@@ -641,10 +693,16 @@ impl<A: Api, S: Shell> Core<A, S> {
         });
     }
 
+    fn reset_navigation(&mut self) {
+        self.nav().disconnect();
+        self.last_path = "/".into();
+    }
+
     fn revoked(&mut self, server: String) -> Next {
         self.shell.push_disable();
         let _ = self.vault.delete(&server);
         self.shell.clear_web_data(&server);
+        self.reset_navigation();
         self.config.device_id = None;
         self.save_config();
         self.log.log("disconnect", json!({"reason": "revoked"}));
@@ -654,11 +712,7 @@ impl<A: Api, S: Shell> Core<A, S> {
 
     /// 用设备令牌换一次性码，把主窗口导航到兑换地址，并启动看门狗。
     pub async fn enter_app(&mut self, path: &str) -> Next {
-        self.enter_app_with_token(path, None).await
-    }
-
-    async fn enter_app_with_token(&mut self, path: &str, prefetched_token: Option<String>) -> Next {
-        let req = match self.begin_enter_app(path, prefetched_token) {
+        let req = match self.begin_enter_app(path, None) {
             Ok(req) => req,
             Err(next) => return next,
         };
@@ -682,9 +736,13 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.gen += 1;
         let gen = self.gen;
         self.last_path = valid_app_path(path);
-        self.set_state(LauncherState::Connecting {
-            server_url: server.clone(),
-        });
+        // 冷启动已是 Connecting，不再经 UI 线程同步查询窗口 URL、派发重复状态。
+        if !matches!(&self.state, LauncherState::Connecting { server_url } if *server_url == server)
+        {
+            self.set_state(LauncherState::Connecting {
+                server_url: server.clone(),
+            });
+        }
         let token = match prefetched_token {
             Some(t) => t,
             None => match self.vault.get(&server) {
@@ -692,6 +750,7 @@ impl<A: Api, S: Shell> Core<A, S> {
                 Ok(None) => {
                     self.shell.show_launcher();
                     self.shell.clear_web_data(&server);
+                    self.reset_navigation();
                     return Err(self.connect_error(server, codes::REVOKED, ""));
                 }
                 Err(e) => {
@@ -716,20 +775,20 @@ impl<A: Api, S: Shell> Core<A, S> {
         match result {
             Ok(code) => {
                 // 待开路径在请求返回后才取：等待期间点的深链接 / 通知 / 托盘线程要进这次兑换地址
-                let consumed = self.nav().pending.clone();
-                let target = consumed.clone().unwrap_or_else(|| self.last_path.clone());
-                let url = app_session_url(&server, &code, &target);
+                let (seq, target) = {
+                    let nav = self.nav();
+                    (nav.seq, nav.pending.clone())
+                };
+                let path = target.as_deref().unwrap_or(&self.last_path);
+                let url = app_session_url(&server, &code, path);
                 if let Err(e) = self.shell.open_remote(&server, &url) {
                     self.fail(codes::WEB_TIMEOUT, e);
                     return Next::Idle;
                 }
-                // 只清掉本次带走的那一个：导航发出后才到的路径留给新页面的 host_ready
-                {
-                    let mut nav = self.nav();
-                    if nav.pending == consumed {
-                        nav.pending = None;
-                    }
+                if let Some(target) = target {
+                    self.last_path = target;
                 }
+                self.nav().redeemed = Some(seq);
                 self.retry_attempt = 0;
                 self.log.log("session.minted", json!({"server": server}));
                 Next::Watchdog {
@@ -762,10 +821,10 @@ impl<A: Api, S: Shell> Core<A, S> {
         }
     }
 
-    /// 调试构建的端到端检查（iOS 的 `ORYN_E2E_URL`，见 `mobile.rs`）：不读令牌、不配对、不换取，
+    /// 调试构建的端到端检查（`mobile.rs` 的 `e2e_url`：iOS 的 `ORYN_E2E_URL`、Android 的缓存目录文件）：不读令牌、不配对、不换取，
     /// 把 `url` 当作已配对服务器的页面，经与 [`Self::enter_app`] 相同的 `open_remote`（为 `origin` 开放宿主命令 + 主框架导航）打开。
     /// 之后页面的 `host_ready` 照常把状态推进到 `Connected`；不起看门狗（没有换取可重试）。
-    #[cfg(any(test, all(debug_assertions, target_os = "ios")))]
+    #[cfg(any(test, all(debug_assertions, mobile)))]
     pub fn open_unpaired(&mut self, origin: &str, url: &str) -> Result<(), String> {
         self.set_state(LauncherState::Connecting {
             server_url: origin.to_string(),
@@ -838,19 +897,21 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.fail(codes::WEB_TIMEOUT, "");
     }
 
-    /// 远程页面就绪：停看门狗、状态 `Connected`、保存语言；返回并清空待开路径。
-    pub fn host_ready(&mut self, origin: &str, bridge: u32, lang: &str) -> Option<String> {
+    /// 远程页面就绪：停看门狗、状态 `Connected`、保存语言；一次性交接待开路径与可选序号。
+    pub fn host_ready(
+        &mut self,
+        origin: &str,
+        bridge: u32,
+        lang: &str,
+        navigation_ack: bool,
+    ) -> (Option<String>, Option<u64>) {
         self.gen += 1;
         let lang = Lang::from_tag(lang);
         if self.config.lang != lang.as_str() {
             self.config.lang = lang.as_str().to_string();
             self.save_config();
         }
-        let pending = {
-            let mut nav = self.nav();
-            nav.web_ready = true;
-            nav.pending.take()
-        };
+        let pending = self.nav().ready(navigation_ack);
         let server_url = self.server();
         self.set_state(LauncherState::Connected { server_url });
         self.log.log(
@@ -922,7 +983,7 @@ impl<A: Api, S: Shell> Core<A, S> {
             return self.enter_app("/").await;
         }
         if let Ok(Some(token)) = self.vault.get(&server) {
-            if let Some(id) = self.shell.push_subscription_id() {
+            if let Some(id) = self.shell.push_subscription_id().await {
                 let _ = self.api.push_unsubscribe(&server, &token, &id).await;
             }
             if let Some(device_id) = self.config.device_id.clone() {
@@ -933,6 +994,7 @@ impl<A: Api, S: Shell> Core<A, S> {
         let _ = self.vault.delete(&server);
         // 自我吊销可能失败（离线）：旧服务器的 App 会话 Cookie 不能留在 WebView 存储里
         self.shell.clear_web_data(&server);
+        self.reset_navigation();
         self.config.server_url = None;
         self.config.device_id = None;
         self.save_config();
@@ -945,20 +1007,26 @@ impl<A: Api, S: Shell> Core<A, S> {
         Next::Idle
     }
 
-    #[cfg_attr(not(mobile), allow(dead_code))]
+    #[cfg(any(mobile, test))]
     /// 连接页的脚本跑起来了（移动端 `launcher_state`）。此时状态仍是 `Connected` = 远程页面已就绪过、
     /// 主框架却回到了连接页：只有 WebView 被重建才会这样（Android 改字体大小等未声明的配置变更会重建 Activity，
-    /// wry 按创建时的地址重建 WebView）。用设备令牌重新换取会话回到应用，路径取待开路径（重建前所在页面）或上次的路径。
-    /// 冷启动时连接页脚本可能晚于兑换跳转才执行，那时状态是 `Connecting`，不重复换取。
-    pub async fn launcher_loaded(&mut self) -> Next {
-        if !matches!(self.state, LauncherState::Connected { .. }) {
-            return Next::Idle;
-        }
-        self.nav().web_ready = false;
-        let pending = self.nav().pending.clone();
-        self.log.log("session.restore", json!({"path": pending}));
-        let path = self.last_path.clone();
-        self.enter_app(&path).await
+    /// wry 按创建时的地址重建 WebView）。显式意图优先于旧页面，其次回到上次的路径。
+    /// 若 `Connecting`，只有明确发生过改绑且中断了兑换跳转才重新换取，冷启动连接页晚到不重复换取。
+    pub fn begin_launcher_loaded(&mut self) -> Result<Option<EnterAppRequest>, Next> {
+        let connected = matches!(self.state, LauncherState::Connected { .. });
+        let connecting = matches!(self.state, LauncherState::Connecting { .. });
+        let recovery = {
+            let mut nav = self.nav();
+            let interrupted = std::mem::take(&mut nav.interrupted);
+            if !(connected || interrupted && connecting) {
+                return Ok(None);
+            }
+            nav.web_ready = false;
+            nav.recovery.take()
+        };
+        self.log.log("session.restore", json!({"path": recovery}));
+        let path = recovery.unwrap_or_else(|| self.last_path.clone());
+        self.begin_enter_app(&path, None).map(Some)
     }
 
     #[cfg_attr(not(mobile), allow(dead_code))]
@@ -992,7 +1060,6 @@ impl<A: Api, S: Shell> Core<A, S> {
     }
 
     /// 已进入应用时的服务器与令牌；连接页阶段、读不到令牌时 `None`。
-    #[cfg_attr(not(mobile), allow(dead_code))]
     pub fn connection(&self) -> Option<Connection> {
         let LauncherState::Connected { server_url } = &self.state else {
             return None;
@@ -1096,13 +1163,17 @@ mod tests {
                 .push((token.into(), id.into()));
             Ok(())
         }
-        async fn upload_attachment(
+        async fn upload(
             &self,
             _: &str,
             _: &str,
+            _: crate::api::Pool,
             _: &str,
             _: &std::path::Path,
         ) -> Result<serde_json::Value, ApiError> {
+            unreachable!("session does not upload")
+        }
+        async fn attachment_limit(&self, _: &str, _: &str) -> Result<u64, ApiError> {
             unreachable!("session does not upload")
         }
         async fn push_gateway(
@@ -1154,7 +1225,7 @@ mod tests {
                 .unwrap()
                 .push(Call::Remote(origin.into(), url.into()));
             if let Some((nav, path)) = self.pending_on_remote.lock().unwrap().take() {
-                nav.lock().unwrap().pending = Some(path);
+                nav.lock().unwrap().queue(&path);
             }
             Ok(())
         }
@@ -1173,7 +1244,7 @@ mod tests {
         fn restart(&self) {
             self.calls.lock().unwrap().push(Call::Restart);
         }
-        fn push_subscription_id(&self) -> Option<String> {
+        async fn push_subscription_id(&self) -> Option<String> {
             self.push_id.lock().unwrap().clone()
         }
         fn push_disable(&self) {
@@ -1411,8 +1482,8 @@ mod tests {
         assert_eq!(started["verifyUrl"], format!("{SERVER}/pair"));
 
         // 远程页面就绪
-        r.nav.lock().unwrap().pending = Some("/t/T-1".into());
-        let pending = r.core.host_ready(SERVER, 1, "en");
+        r.nav.lock().unwrap().queue("/t/T-1");
+        let (pending, _) = r.core.host_ready(SERVER, 1, "en", false);
         assert_eq!(pending.as_deref(), Some("/t/T-1"));
         assert_eq!(
             r.core.state(),
@@ -1615,7 +1686,7 @@ mod tests {
             .lock()
             .unwrap()
             .push_back(Ok("oac_1".into()));
-        r.nav.lock().unwrap().pending = Some("/t/T-abc".into());
+        r.nav.lock().unwrap().queue("/t/T-abc");
         let next = r.core.start(None).await;
         assert!(matches!(next, Next::Watchdog { .. }));
         assert_eq!(
@@ -1625,9 +1696,18 @@ mod tests {
                 format!("{SERVER}/auth/app?code=oac_1&next=%2Ft%2FT-abc")
             )]
         );
-        // 待开路径被兑换地址带走
-        assert_eq!(r.nav.lock().unwrap().pending, None);
+        // 已随兑换 URL 带走，旧页面不重复导航。
+        assert_eq!(r.core.host_ready(SERVER, 1, "en", false), (None, None));
         assert_eq!(r.api.tokens_seen.lock().unwrap().as_slice(), ["odt_secret"]);
+    }
+
+    #[test]
+    fn paired_first_snapshot_is_connecting_but_missing_token_allows_pairing() {
+        let mut r = paired();
+        assert!(matches!(r.core.state(), LauncherState::Connecting { .. }));
+        r.store.map.lock().unwrap().clear();
+        assert!(matches!(r.core.begin_start(), Ok(None)));
+        assert!(matches!(r.core.state(), LauncherState::Connect { .. }));
     }
 
     #[tokio::test]
@@ -1662,6 +1742,7 @@ mod tests {
             },
         ] {
             let mut r = paired();
+            r.nav.lock().unwrap().queue("/t/old-account");
             r.api.app_session.lock().unwrap().push_back(Err(err));
             assert_eq!(r.core.start(None).await, Next::Idle);
             assert_eq!(
@@ -1672,6 +1753,7 @@ mod tests {
                 }
             );
             assert!(r.store.map.lock().unwrap().is_empty());
+            assert_eq!(r.nav.lock().unwrap().pending, None);
             let cfg = Config::load(r.dir.path());
             assert_eq!(cfg.device_id, None);
             assert_eq!(cfg.server_url.as_deref(), Some(SERVER));
@@ -1768,9 +1850,44 @@ mod tests {
         let Next::Watchdog { gen, .. } = r.core.start(None).await else {
             panic!()
         };
-        r.core.host_ready(SERVER, 1, "zh-CN");
+        r.core.host_ready(SERVER, 1, "zh-CN", false);
         r.core.watchdog_fired(gen);
         assert!(matches!(r.core.state(), LauncherState::Connected { .. }));
+    }
+
+    #[tokio::test]
+    async fn watchdog_retry_keeps_the_target_sent_for_redemption() {
+        let mut r = paired();
+        r.api.app_session.lock().unwrap().extend([
+            Ok("oac_first".into()),
+            Ok("oac_retry".into()),
+            Ok("oac_new".into()),
+        ]);
+        r.nav.lock().unwrap().queue("/assistant/b/bot_writer");
+        let Next::Watchdog { gen, .. } = r.core.start(None).await else {
+            panic!("expected first navigation");
+        };
+        r.core.watchdog_fired(gen);
+        let Next::Watchdog { gen, .. } = r.core.retry().await else {
+            panic!("expected retry");
+        };
+        assert_eq!(
+            r.shell.calls.lock().unwrap().last(),
+            Some(&Call::Remote(
+                SERVER.into(),
+                format!("{SERVER}/auth/app?code=oac_retry&next=%2Fassistant%2Fb%2Fbot_writer")
+            ))
+        );
+        r.core.watchdog_fired(gen);
+        r.nav.lock().unwrap().queue("/stats/usage");
+        r.core.retry().await;
+        assert_eq!(
+            r.shell.calls.lock().unwrap().last(),
+            Some(&Call::Remote(
+                SERVER.into(),
+                format!("{SERVER}/auth/app?code=oac_new&next=%2Fstats%2Fusage")
+            ))
+        );
     }
 
     #[tokio::test]
@@ -1784,11 +1901,11 @@ mod tests {
                 .push_back(Ok("oac_1".into()));
         }
         r.core.start(None).await;
-        r.core.host_ready(SERVER, 1, "en");
+        r.core.host_ready(SERVER, 1, "en", false);
         r.shell.now.store(10_000, Ordering::SeqCst);
         assert!(matches!(r.core.reauth("/t/x").await, Next::Watchdog { .. }));
         assert!(!r.nav.lock().unwrap().web_ready);
-        r.core.host_ready(SERVER, 1, "en");
+        r.core.host_ready(SERVER, 1, "en", false);
         r.shell.now.store(20_000, Ordering::SeqCst);
         assert!(matches!(
             r.core.reauth("//evil").await,
@@ -1840,12 +1957,14 @@ mod tests {
         assert_eq!(r.store.map.lock().unwrap().len(), 1);
 
         r.core.request_change();
+        r.nav.lock().unwrap().queue("/t/old-account");
         assert_eq!(r.core.change_server(true).await, Next::Idle);
         assert_eq!(
             r.api.revoked.lock().unwrap().as_slice(),
             [("odt_secret".to_string(), "dev_1".to_string())]
         );
         assert!(r.store.map.lock().unwrap().is_empty());
+        assert_eq!(r.nav.lock().unwrap().pending, None);
         let cfg = Config::load(r.dir.path());
         assert_eq!(cfg.server_url, None);
         assert_eq!(cfg.device_id, None);
@@ -1869,7 +1988,7 @@ mod tests {
         // 换码请求挂起期间，深链接 / 通知把线程 B 写进待开槽
         let click = async move {
             entered.notified().await;
-            nav.lock().unwrap().pending = Some("/t/T-B".into());
+            nav.lock().unwrap().queue("/t/T-B");
             release.send(()).unwrap();
         };
         let (next, ()) = tokio::join!(r.core.start(None), click);
@@ -1881,7 +2000,7 @@ mod tests {
                 format!("{SERVER}/auth/app?code=oac_1&next=%2Ft%2FT-B")
             )]
         );
-        assert_eq!(r.nav.lock().unwrap().pending, None);
+        assert_eq!(r.core.host_ready(SERVER, 1, "en", false), (None, None));
     }
 
     #[tokio::test]
@@ -1892,7 +2011,7 @@ mod tests {
             .lock()
             .unwrap()
             .push_back(Ok("oac_1".into()));
-        r.nav.lock().unwrap().pending = Some("/t/T-A".into());
+        r.nav.lock().unwrap().queue("/t/T-A");
         *r.shell.pending_on_remote.lock().unwrap() = Some((r.nav.clone(), "/t/T-C".into()));
         assert!(matches!(r.core.start(None).await, Next::Watchdog { .. }));
         assert_eq!(
@@ -1904,9 +2023,27 @@ mod tests {
         );
         // A 已随兑换地址带走；导航发出后才到的 C 留给新页面
         assert_eq!(
-            r.core.host_ready(SERVER, 1, "en").as_deref(),
+            r.core.host_ready(SERVER, 1, "en", false).0.as_deref(),
             Some("/t/T-C")
         );
+    }
+
+    #[tokio::test]
+    async fn same_path_clicked_again_during_navigation_reaches_new_page() {
+        let mut r = paired();
+        r.api
+            .app_session
+            .lock()
+            .unwrap()
+            .push_back(Ok("oac_1".into()));
+        r.nav.lock().unwrap().queue("/t/T-A");
+        *r.shell.pending_on_remote.lock().unwrap() = Some((r.nav.clone(), "/t/T-A".into()));
+        r.core.start(None).await;
+        assert_eq!(
+            r.core.host_ready(SERVER, 1, "en", false).0.as_deref(),
+            Some("/t/T-A")
+        );
+        assert_eq!(r.core.host_ready(SERVER, 1, "en", false), (None, None));
     }
 
     #[tokio::test]
@@ -2156,7 +2293,7 @@ mod tests {
         r.core.propose("https://evil.example");
         assert!(matches!(
             r.core.state(),
-            LauncherState::Connect { error: None, .. }
+            LauncherState::Connecting { server_url } if server_url == SERVER
         ));
     }
 
@@ -2170,13 +2307,16 @@ mod tests {
         }
         r.core.start(None).await;
         // 冷启动：兑换跳转已发出、远程页面尚未就绪时连接页脚本才跑
-        assert_eq!(r.core.launcher_loaded().await, Next::Idle);
+        assert!(matches!(r.core.begin_launcher_loaded(), Ok(None)));
         assert_eq!(r.shell.calls.lock().unwrap().len(), 1);
-        r.core.host_ready(SERVER, 3, "en");
-        // Activity 重建：插件把重建前的页面写进待开路径，新连接页加载
-        r.nav.lock().unwrap().pending = Some("/t/T-abc?x=1".into());
+        r.core.host_ready(SERVER, 3, "en", false);
+        r.nav
+            .lock()
+            .unwrap()
+            .recreated(Some("https://oryn.example.com/t/T-abc?x=1"));
+        let prep = r.core.begin_launcher_loaded();
         assert!(matches!(
-            r.core.launcher_loaded().await,
+            r.core.run_begun(prep).await,
             Next::Watchdog { .. }
         ));
         assert_eq!(
@@ -2189,6 +2329,94 @@ mod tests {
         assert!(!r.nav.lock().unwrap().web_ready);
         assert!(matches!(r.core.state(), LauncherState::Connecting { .. }));
         assert!(events(&r.log).contains(&"session.restore".to_string()));
+        assert_eq!(r.core.host_ready(SERVER, 16, "en", true), (None, None));
+    }
+
+    #[tokio::test]
+    async fn rebind_after_redemption_before_ready_replaces_interrupted_navigation_only_once() {
+        let mut r = paired();
+        r.api
+            .app_session
+            .lock()
+            .unwrap()
+            .push_back(Ok("oac_first".into()));
+        r.nav.lock().unwrap().queue("/settings/assistant");
+        let Next::Watchdog { gen, .. } = r.core.start(None).await else {
+            panic!("expected first navigation");
+        };
+        r.nav.lock().unwrap().recreated(None);
+        let req = r.core.begin_launcher_loaded().unwrap().unwrap();
+        assert!(matches!(r.core.begin_launcher_loaded(), Ok(None)));
+        r.core.watchdog_fired(gen);
+        r.core
+            .finish_enter_app(req.gen, req.server, Ok("oac_rebound".into()));
+        assert_eq!(
+            r.shell.calls.lock().unwrap().last(),
+            Some(&Call::Remote(
+                SERVER.into(),
+                format!("{SERVER}/auth/app?code=oac_rebound&next=%2Fsettings%2Fassistant")
+            ))
+        );
+    }
+
+    #[test]
+    fn explicit_click_outranks_recreated_path_until_ready() {
+        let mut r = paired();
+        r.core.host_ready(SERVER, 16, "en", true);
+        let click = {
+            let mut nav = r.nav.lock().unwrap();
+            nav.web_ready = false;
+            let click = nav.queue("/assistant/b/bot_writer");
+            nav.recreated(Some("https://oryn.example.com/t/T-A"));
+            click
+        };
+        let req = r.core.begin_launcher_loaded().unwrap().unwrap();
+        assert!(matches!(r.core.begin_launcher_loaded(), Ok(None)));
+        r.core
+            .finish_enter_app(req.gen, req.server, Ok("oac_2".into()));
+        assert_eq!(
+            r.shell.calls.lock().unwrap().last(),
+            Some(&Call::Remote(
+                SERVER.into(),
+                format!("{SERVER}/auth/app?code=oac_2&next=%2Fassistant%2Fb%2Fbot_writer")
+            ))
+        );
+        assert_eq!(
+            r.core.host_ready(SERVER, 16, "en", true),
+            (Some("/assistant/b/bot_writer".into()), Some(click.seq))
+        );
+        // 下一次配置重建只恢复用户当前所在位置，不重放先前点击。
+        r.nav
+            .lock()
+            .unwrap()
+            .recreated(Some("https://oryn.example.com/stats/usage"));
+        let req = r.core.begin_launcher_loaded().unwrap().unwrap();
+        r.core
+            .finish_enter_app(req.gen, req.server, Ok("oac_3".into()));
+        assert_eq!(
+            r.shell.calls.lock().unwrap().last(),
+            Some(&Call::Remote(
+                SERVER.into(),
+                format!("{SERVER}/auth/app?code=oac_3&next=%2Fstats%2Fusage")
+            ))
+        );
+        assert_eq!(r.core.host_ready(SERVER, 16, "en", true), (None, None));
+    }
+
+    #[test]
+    fn only_the_current_page_can_ack_the_latest_click() {
+        let mut nav = Nav::default();
+        nav.ready(true);
+        let a = nav.queue("/t/T-A");
+        let b = nav.queue("/t/T-B");
+        assert!(a.ready && a.ack);
+        nav.delivered(a.seq);
+        nav.web_ready = false;
+        nav.delivered(b.seq);
+        assert_eq!(nav.ready(true), (Some("/t/T-B".into()), Some(b.seq)));
+        let c = nav.queue("/t/T-A");
+        nav.delivered(c.seq);
+        assert_eq!(nav.ready(true), (None, None));
     }
 
     #[tokio::test]
@@ -2345,7 +2573,7 @@ mod tests {
             .push_back(Ok("oac_1".into()));
         r.core.start(None).await;
         assert_eq!(r.core.connection(), None);
-        r.core.host_ready(SERVER, 2, "en");
+        r.core.host_ready(SERVER, 2, "en", false);
         assert_eq!(
             r.core.connection(),
             Some(Connection {
@@ -2457,7 +2685,8 @@ mod tests {
     #[tokio::test]
     async fn prefetched_start_shows_connecting_then_enters_app() {
         let mut r = paired();
-        let (req, api) = r.core.begin_prefetch().expect("paired target");
+        let req = r.core.begin_start().unwrap().expect("paired target");
+        let api = r.core.api();
         assert_eq!(req.server, SERVER);
         assert_eq!(req.token, "odt_secret");
         // 换取往返期间连接页读到的必须是启动画面（Connecting），不是预填地址的连接表单
@@ -2476,7 +2705,7 @@ mod tests {
 
         // 未配对：不预取，状态仍是连接页
         let mut r2 = fresh();
-        assert!(r2.core.begin_prefetch().is_none());
+        assert!(matches!(r2.core.begin_start(), Ok(None)));
         assert!(matches!(
             r2.core.state(),
             LauncherState::Connect { error: None, .. }

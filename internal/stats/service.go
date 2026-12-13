@@ -56,7 +56,7 @@ type Config struct {
 // WorkRecorder 是推送状态的采样入口（*workstate.Service 实现）。
 type WorkRecorder interface {
 	Record(ctx context.Context, threadID, projectID string, smp workstate.Sample) error
-	Clear(ctx context.Context, threadID string) error
+	Clear(ctx context.Context, threadID, projectID string) error
 }
 
 // OrbClient 是提交采样用到的 orb 服务（*orbs.Service 实现）。计划里叫 Orbs，与 orb 统计函数 Orbs 同名，故改名。

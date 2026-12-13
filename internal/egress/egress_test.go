@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -23,12 +24,13 @@ type fakeR struct {
 	pol     Policy
 	secrets map[string][2]string // id → 值, 允许主机（逗号分隔）
 	git     map[string]string
-	gh      string       // 非空时 GitHubToken 返回它
-	rec     *writeRec    // 非 nil 时记录 GitHub 写操作回调
-	gl      *gateFake    // 门禁现查的状态（gate_test.go）；nil 时一律不放行
-	mem     *memFake     // 记忆通道（memory_test.go）；nil 时没有记忆通道
-	hosted  *hostedFake  // 托管仓库通道（hosted_test.go）；nil 时没有通道
-	consent *consentFake // AI 数据同意（consent_test.go）；nil 时一律拒绝
+	gitRepo map[string]string // "<host>/<仓库>" → 令牌，先于 git 查（M53 按仓库取令牌）
+	gh      string            // 非空时 GitHubToken 返回它
+	rec     *writeRec         // 非 nil 时记录 GitHub 写操作回调
+	gl      *gateFake         // 门禁现查的状态（gate_test.go）；nil 时一律不放行
+	mem     *memFake          // 记忆通道（memory_test.go）；nil 时没有记忆通道
+	hosted  *hostedFake       // 托管仓库通道（hosted_test.go）；nil 时没有通道
+	consent *consentFake      // AI 数据同意（consent_test.go）；nil 时一律拒绝
 
 	NoMCPAuth // MCP OAuth 路由的用例另包一层（mcp_oauth_test.go）
 }
@@ -45,8 +47,14 @@ func (f fakeR) SecretByID(id string) (string, []string, bool) {
 	}
 	return v[0], hosts, true
 }
-func (f fakeR) GitToken(h string) (string, bool) { v, ok := f.git[h]; return v, ok }
-func (f fakeR) GitHubToken() (string, bool)      { return f.gh, f.gh != "" }
+func (f fakeR) GitToken(h, repo string) (string, bool) {
+	if v, ok := f.gitRepo[h+"/"+repo]; ok {
+		return v, true
+	}
+	v, ok := f.git[h]
+	return v, ok
+}
+func (f fakeR) GitHubToken() (string, bool) { return f.gh, f.gh != "" }
 
 func (f fakeR) GitHubTokenRejected(tok string) {
 	if f.rec == nil {
@@ -442,6 +450,106 @@ func TestRedactReaderSplitAcrossChunks(t *testing.T) {
 	b, err := io.ReadAll(rr)
 	require.NoError(t, err)
 	assert.Equal(t, "abc oryn-ph-x def\n\n", string(b))
+}
+
+type redactSource struct {
+	*bytes.Reader
+	chunk int
+}
+
+func (s redactSource) Read(p []byte) (int, error) {
+	return s.Reader.Read(p[:min(len(p), s.chunk)])
+}
+
+func BenchmarkRedactStream(b *testing.B) {
+	pairs := [][2]string{
+		{"sk-test-0123456789abcdefghijklmnopqrstuvwxyz", "oryn-ph-a"},
+		{"key-b-0123456789abcdefghijklmnopqrstuvwxyz", "oryn-ph-b"},
+		{"key-c-0123456789abcdefghijklmnopqrstuvwxyz", "oryn-ph-c"},
+		{"key-d-0123456789abcdefghijklmnopqrstuvwxyz", "oryn-ph-d"},
+	}
+	for _, tc := range []struct {
+		chunk, rules int
+		split        bool
+	}{
+		{128, 1, false}, {128, 4, false},
+		{4096, 1, false}, {4096, 4, false},
+		{32768, 1, false}, {32768, 4, false},
+		{4096, 4, true},
+	} {
+		b.Run(fmt.Sprintf("chunk=%d/rules=%d/split=%t", tc.chunk, tc.rules, tc.split), func(b *testing.B) {
+			event := fmt.Sprintf("data: {\"delta\":\"%108s\"}\n\n", "token")
+			body := bytes.Repeat([]byte(event), 1024)
+			if tc.split {
+				for i := tc.chunk; i < len(body); i += tc.chunk {
+					copy(body[i-8:], pairs[0][0])
+				}
+			}
+			src := redactSource{bytes.NewReader(body), tc.chunk}
+			stream := io.NopCloser(src)
+			buf := make([]byte, 32<<10)
+			b.SetBytes(int64(len(body)))
+			for b.Loop() {
+				src.Reset(body)
+				r := newRedactReader(stream, pairs[:tc.rules])
+				for {
+					if _, err := r.Read(buf); err != nil {
+						if err != io.EOF {
+							b.Fatal(err)
+						}
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRedactReaderPartialReads(t *testing.T) {
+	// 输入块的末尾既匹配 ABC 又匹配 BC；先替换最长跨块值，再对结果应用下一条规则。
+	src := io.MultiReader(strings.NewReader("event\n\nABC"), strings.NewReader("D!ABC"))
+	r := newRedactReader(io.NopCloser(src), [][2]string{
+		{"", "ignored"}, {"BCX", "short"}, {"ABCD", "expanded"}, {"expanded", "replacement"},
+	})
+	buf := make([]byte, 3)
+	for _, want := range []string{"eve", "nt\n", "\n", "rep", "lac", "eme", "nt!", "ABC"} {
+		n, err := r.Read(buf)
+		require.NoError(t, err)
+		require.Equal(t, want, string(buf[:n]))
+	}
+	_, err := r.Read(buf)
+	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestRedactReaderDataWithError(t *testing.T) {
+	// 非 EOF 的读错先交给调用方，随错误读入的字节留到下次 Read，仍能跨块匹配。
+	src := io.MultiReader(strings.NewReader("before AB"), strings.NewReader("CD after AB"))
+	r := newRedactReader(io.NopCloser(iotest.DataErrReader(iotest.TimeoutReader(src))), [][2]string{{"ABCD", "hidden"}})
+	buf := make([]byte, 64)
+	n, err := r.Read(buf)
+	require.ErrorIs(t, err, iotest.ErrTimeout)
+	require.Zero(t, n)
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, "before hidden after AB", string(got))
+}
+
+func TestRedactReaderRepeatedMatches(t *testing.T) {
+	// 相邻、重叠的匹配按原顺序处理；同一条规则不会二次扫描自己的输出。
+	src := io.MultiReader(strings.NewReader("aaaabaaaa!AB"), strings.NewReader("CD."))
+	r := newRedactReader(io.NopCloser(src), [][2]string{{"aa", "a"}, {"ABCD", "MASK"}})
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, "aabaa!MASK.", string(got))
+}
+
+func TestRedactReaderSuffixAfterExpansion(t *testing.T) {
+	// 扩张后的输出分多次交付；ABX 不是前缀，仍须保留后一个 AB 直到下一块。
+	src := io.MultiReader(strings.NewReader(strings.Repeat("!", 4096)+"ABXAB"), strings.NewReader("CD123"))
+	r := newRedactReader(io.NopCloser(src), [][2]string{{"!", "expanded!"}, {"ABCD123", "mask"}})
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, strings.Repeat("expanded!", 4096)+"ABXmask", string(got))
 }
 
 // M15：/gh/api.github.com/… 注入身份槽位的令牌转发，保留路径里的 %2F，响应回显的令牌被抹掉。
@@ -848,4 +956,21 @@ func TestReceivePackWrites(t *testing.T) {
 	begins, ends = rec.take()
 	assert.Empty(t, begins)
 	assert.Empty(t, ends)
+}
+
+// M53：同一主机上主仓库与关联仓库各用自己项目的令牌——Resolver.GitToken 收到请求的仓库。
+func TestGitTokenPerRepo(t *testing.T) {
+	h := NewHandler("orb-x", fakeR{
+		git:     map[string]string{"gitlab.com": "main"},
+		gitRepo: map[string]string{"gitlab.com/team/core": "linked"},
+		pol:     Policy{GitRepos: map[string][]string{"gitlab.com": {"team/app", "team/core"}}},
+	})
+	for path, tok := range map[string]string{
+		"/git/gitlab.com/team/app.git/git-upload-pack":  "main",
+		"/git/gitlab.com/Team/Core.git/git-upload-pack": "linked",
+	} {
+		tg, st := h.resolve(httptest.NewRequest("POST", path, nil))
+		require.Equal(t, http.StatusOK, st, path)
+		assert.Equal(t, gitBasicAuth(tok), tg.auth, path)
+	}
 }

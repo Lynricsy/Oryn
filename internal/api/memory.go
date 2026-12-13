@@ -159,7 +159,7 @@ func (s *Server) memoryCatalog(r *http.Request) []memory.CatalogModel {
 	out := make([]memory.CatalogModel, 0, len(res.Models))
 	for _, m := range res.Models {
 		if m.Kind == "chat" {
-			out = append(out, memory.CatalogModel{ProviderKey: m.Provider, ModelID: m.ID, Name: m.Name})
+			out = append(out, memory.CatalogModel{ProviderKey: m.Provider, ModelID: m.ID, Name: m.Name, Thinking: m.Thinking})
 		}
 	}
 	return out

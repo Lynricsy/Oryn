@@ -21,11 +21,13 @@ import type { Thread } from "../../api/client";
 import { qk, useMe } from "../../api/queries";
 import {
 	createHost,
+	type HostIntake,
 	host,
 	type MobileHost,
 	type NativeRailTap,
 	type ShareIntake,
 } from "../../lib/host";
+import { useIntentKey, useIntentNavigation } from "../../lib/intent";
 import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
 import { shareIntakeStore } from "../../state/share-intake";
@@ -33,18 +35,21 @@ import { connectionStore, indexStore } from "../../state/stores";
 import { SIDEBAR_COLLAPSED_KEY, uiStore } from "../../state/ui";
 import { ModelPicker } from "../model-picker/ModelPicker";
 import { ThreadHeader } from "../thread/ThreadHeader";
-import { AppShell } from "./AppShell";
+import { AppShell, HostIntents } from "./AppShell";
 
 vi.mock("../../realtime/socket", () => ({
 	realtime: {
 		connect: vi.fn(),
 		close: vi.fn(),
+		prepareIntent: vi.fn(),
+		prefetchThread: vi.fn(),
 		send: vi.fn(),
 		onSchedulesChanged: vi.fn(() => () => undefined),
 		onGitHubChanged: vi.fn(() => () => undefined),
 		onSshChanged: vi.fn(() => () => undefined),
 		onProjectRepoChanged: vi.fn(() => () => undefined),
 		onProjectTodosChanged: vi.fn(() => () => undefined),
+		onProjectLinksChanged: vi.fn(() => () => undefined),
 		onBoxesChanged: vi.fn(() => () => undefined),
 		onAssistantIdentityChanged: vi.fn(() => () => undefined),
 		onBotsChanged: vi.fn(() => () => undefined),
@@ -93,7 +98,11 @@ const headerToggle = () => screen.queryByRole("button", { name: "侧边栏" });
 beforeEach(() => {
 	window.innerWidth = 1280;
 	localStorage.clear();
-	uiStore.setState({ sidebarCollapsed: false, sidebarOpen: false });
+	uiStore.setState({
+		sidebarCollapsed: false,
+		sidebarOpen: false,
+		sectionPaths: {},
+	});
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL) => {
@@ -187,6 +196,21 @@ function Where() {
 	);
 }
 
+function Reopen() {
+	const open = useIntentNavigation();
+	const intent = useIntentKey();
+	return (
+		<button type="button" onClick={() => open("/t/T-1")}>
+			{intent ? "已定位" : "重开"}
+		</button>
+	);
+}
+
+/** 登录页的查询串（看 `next` 带了什么）。 */
+function LoginWhere() {
+	return <p data-testid="login">{useLocation().search}</p>;
+}
+
 describe("桌面壳里（M6）", () => {
 	const h = host as { kind: "web" | "tauri" };
 	beforeEach(() => {
@@ -235,6 +259,7 @@ describe("桌面壳里（M6）", () => {
 		const view = render(
 			<QueryClientProvider client={qc}>
 				<MemoryRouter initialEntries={["/t/T-1?tab=files"]}>
+					<HostIntents />
 					<Routes>
 						<Route path="/login" element={<p>LOGIN</p>} />
 						<Route element={<AppShell />}>
@@ -367,6 +392,42 @@ describe("桌面壳里（M6）", () => {
 		expect(screen.getByTestId("where")).toHaveTextContent("/settings/desktop");
 	});
 
+	it("旧壳握手返回前点了另一条通知，迟到的待开路径不能抢回页面", async () => {
+		let onNav: ((path: string) => void) | undefined;
+		vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+			onNav = cb;
+			return () => {};
+		});
+		let resolve!: (path: string) => void;
+		vi.spyOn(host, "ready").mockReturnValue(
+			new Promise((r) => {
+				resolve = r;
+			}),
+		);
+		mount(null);
+		act(() => onNav?.("/t/new"));
+		await act(async () => resolve("/t/old"));
+		expect(screen.getByTestId("where")).toHaveTextContent("/t/new");
+	});
+
+	it("新点击与 401 同拍：重新鉴权保留通知的目标、查询和片段", async () => {
+		let onNav: ((path: string) => void) | undefined;
+		vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+			onNav = cb;
+			return () => {};
+		});
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		const { sent } = shellReauth();
+		mount(null);
+		await act(async () => {
+			onNav?.("/assistant/b/bot_x?item=8#details");
+			window.dispatchEvent(new Event("oryn:unauthorized"));
+		});
+		expect(sent()).toEqual([
+			["host_reauth", { path: "/assistant/b/bot_x?item=8#details" }],
+		]);
+	});
+
 	it("线程索引变化后去抖 300ms 把托盘状态交给 host.setStatus（相同状态不重发）", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		vi.spyOn(host, "ready").mockResolvedValue(null);
@@ -408,10 +469,132 @@ describe("桌面壳里（M6）", () => {
 		});
 		expect(setStatus).toHaveBeenCalledTimes(calls);
 	});
+
+	it("Handoff：线程页交带查询串的路径与线程标题；设置交 null，其它页面标题是 Oryn；卸载交 null", async () => {
+		let onNav: ((path: string) => void) | undefined;
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+			onNav = cb;
+			return () => {};
+		});
+		const setActivity = vi
+			.spyOn(host, "setActivity")
+			.mockImplementation(() => {});
+		indexStore.setState({
+			threads: {
+				"T-1": {
+					id: "T-1",
+					title: "修 bug",
+					titleSource: "user",
+					state: "idle",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 2,
+				} as Thread,
+			},
+		});
+		const view = mount(null);
+		expect(setActivity).toHaveBeenLastCalledWith({
+			path: "/t/T-1?tab=files",
+			title: "修 bug",
+		});
+		act(() => onNav?.("/settings/desktop"));
+		expect(setActivity).toHaveBeenLastCalledWith(null);
+		act(() => onNav?.("/projects"));
+		expect(setActivity).toHaveBeenLastCalledWith({
+			path: "/projects",
+			title: "Oryn",
+		});
+		view.unmount();
+		expect(setActivity).toHaveBeenLastCalledWith(null);
+	});
+
+	it("桌面壳的分享（S4，打开方式 / 发送到）：交给落点选择页的 store，不确认、不同步落点", () => {
+		const hi = host as { intake: HostIntake | null };
+		const intake: HostIntake = {
+			import: vi.fn(),
+			ack: vi.fn(),
+			setTargets: vi.fn(),
+		};
+		hi.intake = intake;
+		let onShare: ((s: ShareIntake) => void) | undefined;
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		vi.spyOn(host, "onShare").mockImplementation((cb) => {
+			onShare = cb;
+			return () => {};
+		});
+		// 只看交给 store 的内容，不渲染选择页（选择页另有测试）
+		const set = vi
+			.spyOn(shareIntakeStore.getState(), "set")
+			.mockImplementation(() => {});
+		try {
+			mount(null);
+			act(() =>
+				onShare?.({
+					id: "abcdefgh",
+					source: "open",
+					text: null,
+					files: [{ name: "a.pdf", mime: "application/pdf", size: 3 }],
+					rejected: [],
+				}),
+			);
+			expect(set).toHaveBeenCalledTimes(1);
+			expect(set.mock.calls[0]?.[0]).toMatchObject({
+				id: "abcdefgh",
+				source: "open",
+				files: [{ name: "a.pdf", mime: "application/pdf", size: 3 }],
+			});
+			expect(intake.ack).not.toHaveBeenCalled();
+			// 桌面壳没有直达分享目标：不取落点同步给壳
+			expect(intake.setTargets).not.toHaveBeenCalled();
+		} finally {
+			hi.intake = null;
+		}
+	});
+});
+
+describe("浏览器里去登录页（M52 PWA 分享）", () => {
+	it("未登录：next 带着查询串（/intake?pwa=…），登录回来取得回分享", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json(
+					{ code: "unauthorized", message: "no session" },
+					{ status: 401 },
+				),
+			),
+		);
+		render(
+			<QueryClientProvider
+				client={
+					new QueryClient({ defaultOptions: { queries: { retry: false } } })
+				}
+			>
+				<MemoryRouter initialEntries={["/intake?pwa=abcdefgh"]}>
+					<Routes>
+						<Route path="/login" element={<LoginWhere />} />
+						<Route element={<AppShell />}>
+							<Route path="*" element={null} />
+						</Route>
+					</Routes>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByTestId("login")).toHaveTextContent(
+			`?next=${encodeURIComponent("/intake?pwa=abcdefgh")}`,
+		);
+	});
 });
 
 describe("移动壳里（M7）", () => {
-	const h = host as { kind: "web" | "tauri"; mobile: MobileHost | null };
+	const h = host as {
+		kind: "web" | "tauri";
+		mobile: MobileHost | null;
+		intake: HostIntake | null;
+	};
 	let mobile: MobileHost;
 	let onShare: ((s: ShareIntake) => void) | undefined;
 	beforeEach(() => {
@@ -425,6 +608,7 @@ describe("移动壳里（M7）", () => {
 			setChrome: vi.fn(),
 			openNotificationSettings: vi.fn(),
 			syncAssistantAvatar: vi.fn(),
+			clearNotifications: vi.fn(),
 			changeServer: vi.fn(),
 			pushTransport: false,
 			sink: null,
@@ -447,6 +631,7 @@ describe("移动壳里（M7）", () => {
 	afterEach(() => {
 		h.kind = "web";
 		h.mobile = null;
+		h.intake = null;
 		document.body.style.backgroundColor = "";
 		delete document.documentElement.dataset.conn;
 		vi.restoreAllMocks();
@@ -464,6 +649,7 @@ describe("移动壳里（M7）", () => {
 		return render(
 			<QueryClientProvider client={qc}>
 				<MemoryRouter initialEntries={["/t/T-1"]}>
+					<HostIntents />
 					<Routes>
 						<Route element={<AppShell />}>
 							<Route path="*" element={<Where />} />
@@ -482,20 +668,93 @@ describe("移动壳里（M7）", () => {
 		});
 	});
 
-	it("分享进来：存入 share-intake、跳到首页、shareAck", async () => {
+	it("旧壳的分享（legacy）：交给首屏输入框（seedHome 带附件）、跳到首页、立即 shareAck", async () => {
 		mount();
+		const att = {
+			id: "att_1",
+			name: "a.png",
+			mime: "image/png",
+			size: 3,
+			sha256: "0".repeat(64),
+			createdAt: 0,
+		};
 		const share: ShareIntake = {
 			id: "s1",
+			source: "share",
 			text: "m7 share",
-			attachments: [],
-			failed: [],
+			files: [],
+			rejected: [],
+			legacy: { attachments: [att], failed: [] },
 		};
 		act(() => onShare?.(share));
 		await waitFor(() =>
 			expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/),
 		);
-		expect(shareIntakeStore.getState().pending).toEqual(share);
+		expect(uiStore.getState().homeSeed).toEqual({
+			text: "m7 share",
+			attachments: [att],
+		});
+		expect(shareIntakeStore.getState().pending).toBeNull();
 		expect(mobile.shareAck).toHaveBeenCalledWith("s1");
+		uiStore.getState().takeHomeSeed();
+	});
+
+	it("新壳的分享：存入 share-intake 等落点选择页，不跳转、不确认；鉴权后把落点同步给壳", async () => {
+		const intake: HostIntake = {
+			import: vi.fn(),
+			ack: vi.fn(),
+			setTargets: vi.fn(),
+		};
+		h.intake = intake;
+		const targets = [
+			{
+				kind: "assistant",
+				title: "全局助手",
+				avatar: { kind: "assistant" },
+				pool: "library",
+			},
+		];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL) => {
+				const url = new URL(
+					input instanceof Request ? input.url : String(input),
+					"http://x",
+				);
+				if (url.pathname === "/api/v1/intake/targets")
+					return Response.json({
+						targets,
+						projects: [],
+						limits: { attachmentBytes: 1, libraryBytes: 1, maxFiles: 20 },
+					});
+				if (url.pathname === "/api/v1/settings/ai-data-consent")
+					return Response.json({
+						recipients: [],
+						consentedAt: null,
+						consentedRecipientIds: [],
+						required: false,
+					});
+				return Response.json({ threads: [], projects: [] });
+			}),
+		);
+		mount();
+		await waitFor(() =>
+			expect(intake.setTargets).toHaveBeenCalledWith(targets),
+		);
+		act(() =>
+			onShare?.({
+				id: "abcdefgh",
+				source: "share",
+				text: "hi",
+				files: [],
+				rejected: [],
+			}),
+		);
+		expect(shareIntakeStore.getState().pending?.id).toBe("abcdefgh");
+		expect(await screen.findByTestId("intake-picker")).toBeInTheDocument();
+		expect(screen.getByTestId("where")).toHaveTextContent("/t/T-1");
+		expect(mobile.shareAck).not.toHaveBeenCalled();
+		expect(intake.ack).not.toHaveBeenCalled();
 	});
 
 	it("连接状态写到 <html data-conn>；侧栏玻璃带屏幕同心圆角类", () => {
@@ -645,6 +904,43 @@ describe("手机下沉式侧栏（compact）", () => {
 		).toHaveAttribute("aria-current", "true");
 		act(() => applyRail(document.documentElement, null));
 		spy.mockRestore();
+	});
+
+	it("侧栏里重开当前线程：最新消息定位后，返回一次就能离开线程", async () => {
+		window.innerWidth = 390;
+		window.history.replaceState({ idx: 0 }, "", "/inbox");
+		window.history.pushState({ idx: 1, key: "thread" }, "", "/t/T-1");
+		const qc = new QueryClient();
+		qc.setQueryData(qk.me, {
+			displayName: "Ada",
+			createdAt: 1,
+			auth: { kind: "web" },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<BrowserRouter>
+					<Reopen />
+					<Routes>
+						<Route element={<AppShell />}>
+							<Route path="*" element={<Where />} />
+						</Route>
+					</Routes>
+				</BrowserRouter>
+			</QueryClientProvider>,
+		);
+		act(() => uiStore.getState().setSidebar(true));
+		fireEvent.click(screen.getByRole("button", { name: "重开" }));
+		await screen.findByText("已定位");
+		await waitFor(() => expect(window.history.state.key).toBe("thread"));
+		await waitFor(() =>
+			expect(window.history.state.orynSidebar).toBeUndefined(),
+		);
+		expect(screen.getByTestId("sink-content")).not.toHaveAttribute("inert");
+		act(() => window.history.back());
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent("/inbox"),
+		);
+		window.history.replaceState(null, "", "/");
 	});
 
 	it("iPhone Duo 竖栏（真实历史）：首次点「助手」经 replace 重定向后，收起侧栏再按返回回到原线程，侧栏保持收起", async () => {

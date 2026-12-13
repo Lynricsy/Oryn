@@ -152,7 +152,7 @@ func AgyModelValue(id, effort, defaultEffort string, advertised []string) string
 }
 
 // MapEffort 把请求的 reasoning_effort 映射成 thought_level 的取值：在档位里就用它；minimal 取最低档，xhigh / max 取最高档；
-// 其余或空返回默认档。efforts 为空（模型不支持档位）时返回空串。
+// 其余（包括 persistent：它是持久模式而不是推理深度，照 omp 回退到默认档）或空返回默认档。efforts 为空（模型不支持档位）时返回空串。
 func MapEffort(requested string, efforts []string, def string) string {
 	if len(efforts) == 0 {
 		return ""

@@ -2,15 +2,21 @@
  * Desktop 标签（M8 4.3）：orb 的 X11 桌面经 `/api/v1/orbs/<id>/desktop/ws`（noVNC）显示并可操作。
  *
  * 工具条（h-11，结构照 Portal）：Profile 菜单 + 连接状态点；弹性空白；可控制 / 仅观看开关；剪贴板；键盘（仅触屏）；
- * 更多（缩放「跟随面板 / 适应」、启动 / 关闭浏览器、重新连接）；全屏。舞台下方是任务栏（M25，{@link DesktopDock}）；
+ * 更多（缩放「跟随面板 / 适应」、启动 / 关闭浏览器、重新连接）；全屏 / 退出全屏。任务栏（M25，{@link DesktopDock}）：
+ * 面板宽度达到 {@link DOCK_INLINE_MIN} 时嵌在工具条中间，否则在舞台下方单独一行，尽量把高度留给舞台；
  * orbd 没有上报应用（旧 orbd）时没有任务栏，浏览器未运行时舞台中央给「启动浏览器」。
  * 工具条下按需一行 Profile 横幅：被占用（选只读或接管）、只读副本（含被接管）、装载失败（重试）、保存结果。
+ * 横幅都压成紧凑的一两行：说明超出时截断，行尾给「展开」；面板够宽时 agent 请求的「完成」「跳过」放在标题行右侧。
  *
  * 何时连接：面板挂载、orb `ready`、`desktop.displayReady`、页面在前台四者同时成立；页面转入后台满 60 秒断开，回到前台再连。
  * 意外断开（关闭码不是 4401 / 4409 / 4410 / 4429）且仍满足条件：按 1、2、5 秒重试三次，之后显示「重新连接」。
  *
  * 键盘：舞台本身可 Tab 聚焦（noVNC 的画布是 tabIndex=-1，进不了 Tab 序列），在舞台上按 Enter 把焦点交给画布开始操作；
  * 在桌面里单独按一下 Ctrl+Alt（按下再松开，中间没有别的键）交还焦点到舞台，再 Tab 即可离开。
+ *
+ * 全屏：全屏的是整个面板（工具条、横幅、任务栏都在），不只是舞台：工具条上始终有「退出全屏」，agent 的请求在全屏里照样能作答，
+ * 对话框挂进全屏元素（lib/modal.ts 的 overlayRoot）。键盘锁只锁 {@link LOCK_CODES}（不含 Esc 与 F11），Esc 总能直接退出全屏；
+ * 全屏不可用（被拒绝、iOS）时退到面板最大化。
  *
  * 剪贴板（安全审查 F3）：本机 → 桌面只在用户往舞台粘贴（Ctrl/⌘+V 触发的 `paste` 事件）或在弹层里点「发送」时发送；
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
@@ -24,16 +30,31 @@
  * compact 默认「适应」（远端 1280x800 不变、整块桌面等比缩进面板，不需要本地平移）；也可切「跟随面板」让远端分辨率等于面板，
  * 网页按手机宽度排版、1:1 清晰；全屏与横屏能拿到更大的画面。软键盘打开时临时按「适应」缩放，远端分辨率不随键盘高度抖动。
  *
+ * 触屏全屏页（宿主给了 `onBack` 且主指针是触屏）：面板不嵌在页面里，而是铺满整个视口（挂到 body）。顶栏只有
+ * 「返回 · 状态 · 标题 · 应用 · 键盘 · 主按钮 · 更多」：主按钮在 agent 操作时是「接管」、用户操作时是「交还」；
+ * 任务栏收成「应用」按钮（点了在舞台底部浮出，操作一次或点画面收起）；Profile、可控制 / 仅观看、剪贴板、缩放、
+ * 浏览器启停、重新连接都在「更多」的底部弹层里。用户操作桌面（接管、作答 agent 的请求）期间临时按「跟随」缩放，
+ * 偏好是「适应」时结束后（含返回、断开）还原远端分辨率（session.holdRemoteSize），agent 回到原来的桌面尺寸。
+ *
  * 控制状态（orbd 权威，`Orb.desktop.control`，见 lib/desktop-ask.ts）：`agent` 时强制仅观看，横幅给「接管」；
  * `user` 时放开输入，横幅给「交还」，有输入时至多每 30 秒续期一次（orbd 10 分钟无续期自动交还）；
- * `ask` 时横幅显示 agent 的请求与「完成」「跳过」，作答与转录里的卡片是同一条 select 请求。
+ * `ask` 时横幅显示 agent 的请求与「完成」「跳过」，作答与转录里的卡片是同一条 select 请求；持有控制时作答同时交还。
  *
  * 按屏（M45）：{@link OrbDesktop} 的 `screen` 缺省 `main`（取顶层 `orb.desktop`，线程 orb 的行为不变）；其余屏取 `orb.screens[]`
  * 里那一项的桌面镜像，控制状态、浏览器、Profile、应用与窗口都只作用于这块屏，请求带 `screen`。非 main 屏不等 `displayReady`
  * 就连接（连接会唤醒 park 的屏），没就绪时舞台显示「正在启动这块屏」，绝不显示别的屏；换屏即重建会话。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { Orb, Schemas } from "../../api/client";
 import {
@@ -63,6 +84,7 @@ import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import {
 	Button,
+	Dialog,
 	EmptyState,
 	ErrorText,
 	IconButton,
@@ -70,11 +92,12 @@ import {
 	type MenuItem,
 	Spinner,
 } from "../ui/primitives";
-import { ClipboardPopover } from "./ClipboardPopover";
+import { ClipboardBody, ClipboardPopover } from "./ClipboardPopover";
 import { releaseStaleCapture } from "./capture";
 import { DesktopDock } from "./DesktopDock";
 import { KEYSYM, keysymOf } from "./keysym";
 import { ProfileMenu, useOrbProfileChoice } from "./ProfileMenu";
+import { AWAY_MS, usePageAway } from "./page-away";
 import { profileErrorText, profileStatusText } from "./profile-status";
 import { SoftKeyboard } from "./SoftKeyboard";
 import {
@@ -87,8 +110,6 @@ import {
 export const RETRY_MS = [1000, 2000, 5000] as const;
 /** 不重试的关闭码：吊销、旧 orbd、orb 已删除、观看者已满。 */
 const FATAL = new Set([4401, 4409, 4410, 4429]);
-/** 页面转入后台多久后断开。 */
-export const AWAY_MS = 60_000;
 
 const STATUS_TONE: Record<DesktopStatus, Tone> = {
 	connecting: "warn",
@@ -96,31 +117,104 @@ const STATUS_TONE: Record<DesktopStatus, Tone> = {
 	closed: "neutral",
 };
 
-/** 页面在后台满 `ms` 后为真；回到前台立即为假。挂载时已在后台则直接为真。 */
-function usePageAway(ms: number): boolean {
-	const [away, setAway] = useState(
-		() => document.visibilityState !== "visible",
-	);
-	useEffect(() => {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const onChange = () => {
-			clearTimeout(timer);
-			if (document.visibilityState === "visible") setAway(false);
-			else timer = setTimeout(() => setAway(true), ms);
-		};
-		document.addEventListener("visibilitychange", onChange);
-		return () => {
-			clearTimeout(timer);
-			document.removeEventListener("visibilitychange", onChange);
-		};
-	}, [ms]);
-	return away;
-}
-
-type KeyboardLock = { lock?(): Promise<void>; unlock?(): void };
+type KeyboardLock = {
+	lock?(codes?: string[]): Promise<void>;
+	unlock?(): void;
+};
 
 function keyboardApi(): KeyboardLock | undefined {
 	return (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
+}
+
+/**
+ * 全屏时交给桌面的键（Keyboard Lock）：字母、数字、功能键与 Tab、Meta、Alt、方向键等，Ctrl+W、Ctrl+T、Alt+← 这类浏览器快捷键因此进桌面。
+ * 不含 Escape 与 F11：Esc 总能退出全屏。锁了 Esc 要长按才退出，没人知道；有的网页壳（WebView）根本退不出来，输入全被桌面吞掉。
+ */
+const LOCK_CODES: string[] = [
+	..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c) => `Key${c}`),
+	..."0123456789".split("").map((c) => `Digit${c}`),
+	...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12].map((n) => `F${n}`),
+	"Tab",
+	"Backquote",
+	"Backspace",
+	"MetaLeft",
+	"MetaRight",
+	"AltLeft",
+	"AltRight",
+	"ContextMenu",
+	"ArrowLeft",
+	"ArrowRight",
+	"ArrowUp",
+	"ArrowDown",
+	"Home",
+	"End",
+	"PageUp",
+	"PageDown",
+];
+
+/** 面板宽度达到它时任务栏嵌进工具条（省出舞台下方一行），agent 请求的按钮放标题行右侧。 */
+export const DOCK_INLINE_MIN = 640;
+
+/** 元素宽度，随尺寸变化更新（没有 ResizeObserver 的环境只量一次）。 */
+function useWidth(ref: RefObject<HTMLElement | null>): number {
+	const [width, setWidth] = useState(0);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		setWidth(el.clientWidth);
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref]);
+	return width;
+}
+
+/** 横幅里至多 `lines` 行的说明；放不下时行尾给「展开 / 收起」。 */
+function ClampText({
+	lines,
+	className = "",
+	children,
+}: {
+	lines: 1 | 2;
+	className?: string;
+	children: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const ref = useRef<HTMLParagraphElement>(null);
+	const [open, setOpen] = useState(false);
+	const [over, setOver] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 文字变了要重新量
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || open) return;
+		const measure = () => setOver(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [open, children]);
+	return (
+		<div className="flex items-end gap-2">
+			<p
+				ref={ref}
+				className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${open ? "" : lines === 1 ? "line-clamp-1" : "line-clamp-2"} ${className}`}
+			>
+				{children}
+			</p>
+			{(over || open) && (
+				<button
+					type="button"
+					aria-expanded={open}
+					className="shrink-0 rounded-sm font-medium underline-offset-2 hover:underline"
+					onClick={() => setOpen((v) => !v)}
+				>
+					{open ? t("deskPanel.collapse") : t("deskPanel.expand")}
+				</button>
+			)}
+		</div>
+	);
 }
 
 /** 舞台遮罩：orb 不在 ready、桌面未就绪、连接失败或已满。 */
@@ -280,6 +374,7 @@ function DesktopView({
 	screenState,
 	onWake,
 	onAnswerAsk,
+	onBack,
 }: {
 	orb: Orb;
 	/** 屏幕 id（`main` 或共享电脑上专职 Bot 的 shortId） */
@@ -290,8 +385,11 @@ function DesktopView({
 	screenState: OrbScreenState | undefined;
 	onWake: () => Promise<unknown>;
 	onAnswerAsk?: (ask: Schemas["OrbDesktopAsk"], value: string) => boolean;
+	/** 给出即按触屏全屏页布局（见文件头），顶栏「返回」调它 */
+	onBack?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const immersive = onBack !== undefined;
 	const profile = desktop.profile;
 	const controlPref = useUi((s) => s.desktopControl);
 	const ctl = deriveDesktopControl(
@@ -313,6 +411,10 @@ function DesktopView({
 		!isMain && (screenState !== "ready" || !desktop.displayReady);
 
 	const stageRef = useRef<HTMLDivElement>(null);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const wide = useWidth(rootRef) >= DOCK_INLINE_MIN;
+	// 本面板正处于全屏
+	const [fs, setFs] = useState(false);
 	const screenRef = useRef<HTMLDivElement>(null);
 	const sessionRef = useRef<DesktopSession | null>(null);
 	const [status, setStatus] = useState<DesktopStatus>("closed");
@@ -332,6 +434,9 @@ function DesktopView({
 	const [notice, setNotice] = useState<string | null>(null);
 	// 任务栏操作的错误，显示在横幅区
 	const [dockError, setDockError] = useState<unknown>(null);
+	// 全屏页：浮出的任务栏、「更多」与剪贴板弹层
+	const [appsOpen, setAppsOpen] = useState(false);
+	const [sheet, setSheet] = useState<"more" | "clip" | null>(null);
 
 	const browser = useOrbBrowser(orb.id, screen);
 	const save = useSaveOrbDesktopProfile(orb.id, screen);
@@ -341,12 +446,17 @@ function DesktopView({
 		screen,
 	);
 
+	// 全屏页里用户操作桌面（接管、作答 agent 的请求）期间临时「跟随」：网页按手机宽度排版、1:1 清晰；
+	// 偏好是「适应」时结束后还原远端分辨率（见 session.holdRemoteSize）
+	const operating =
+		immersive && control && (ctl.state === "user" || ctl.state === "ask");
 	// 会话里读最新偏好（会话只在连接条件变化时重建）
-	const effectiveScale = kbOpen ? "fit" : scale;
+	const effectiveScale = kbOpen ? "fit" : operating ? "follow" : scale;
+	const holdSize = operating && scale === "fit";
 	// 软键盘打开时点画面不抢焦点，系统键盘不收起
 	const kbActive = kbOpen && control;
-	const prefs = useRef({ control, scale: effectiveScale, kbActive });
-	prefs.current = { control, scale: effectiveScale, kbActive };
+	const prefs = useRef({ control, scale: effectiveScale, kbActive, holdSize });
+	prefs.current = { control, scale: effectiveScale, kbActive, holdSize };
 	// 续期：用户持有控制时，舞台上的输入至多每 CONTROL_RENEW_MS 发一次 take
 	const renew = useRef({ held: ctl.userHeld, at: 0, send: () => {} });
 	renew.current.held = ctl.userHeld;
@@ -399,6 +509,7 @@ function DesktopView({
 		);
 		s.setViewOnly(!prefs.current.control);
 		s.setScale(prefs.current.scale);
+		s.holdRemoteSize(prefs.current.holdSize);
 		s.setFocusOnClick(!prefs.current.kbActive);
 		// 新连接：Xvnc 已在上一条连接断开时释放了它发过去的剪贴板
 		localClip.current = { seen: null, hold: false };
@@ -417,6 +528,19 @@ function DesktopView({
 	useEffect(() => {
 		sessionRef.current?.setScale(effectiveScale);
 	}, [effectiveScale]);
+	// 在缩放之后：开启时改尺寸请求还没得到应答，关闭时已退出跟随（见 holdRemoteSize）
+	useEffect(() => {
+		sessionRef.current?.holdRemoteSize(holdSize);
+	}, [holdSize]);
+
+	// 浮出的任务栏：点画面收起
+	useEffect(() => {
+		const stage = stageRef.current;
+		if (!appsOpen || !stage) return;
+		const close = () => setAppsOpen(false);
+		stage.addEventListener("pointerdown", close, true);
+		return () => stage.removeEventListener("pointerdown", close, true);
+	}, [appsOpen]);
 
 	useEffect(() => {
 		sessionRef.current?.setFocusOnClick(!kbActive);
@@ -446,10 +570,12 @@ function DesktopView({
 		await ctlMut.mutateAsync("take");
 	};
 	const takeOver = () => void takeOverAsync().catch(() => {});
+	// 「完成」「跳过」作答后一并交还控制（原来单独的「交还」合进来：做完的人不必再点一次）
 	const answerAsk = (value: string) => {
 		const ask = ctl.ask;
-		if (!ask || !onAnswerAsk) return;
-		if (onAnswerAsk(ask, value)) setAnswered(ask.requestId);
+		if (!ask || !onAnswerAsk?.(ask, value)) return;
+		setAnswered(ask.requestId);
+		if (ctl.userHeld) ctlMut.mutate("release");
 	};
 
 	// 舞台的键盘：Ctrl/⌘+V 让浏览器照常粘贴（不交给 noVNC），单独按一下 Ctrl+Alt 交还焦点。
@@ -522,7 +648,7 @@ function DesktopView({
 		};
 	}, []);
 
-	// 全屏结束时释放键盘锁。全屏里 noVNC 的鼠标捕获收不回来（见 capture.ts）：
+	// 记下是否全屏；全屏结束时释放键盘锁。全屏里 noVNC 的鼠标捕获收不回来（见 capture.ts）：
 	// 舞台上松开鼠标、退出全屏时兜底释放，免得退出后第一次点击被它的代理层吞掉
 	useEffect(() => {
 		const stage = stageRef.current;
@@ -540,6 +666,9 @@ function DesktopView({
 			releaseStaleCapture({ ...last, button: e.button, buttons: e.buttons });
 		};
 		const onChange = () => {
+			setFs(
+				!!rootRef.current && document.fullscreenElement === rootRef.current,
+			);
 			if (document.fullscreenElement) return;
 			keyboardApi()?.unlock?.();
 			releaseStaleCapture(last);
@@ -559,14 +688,18 @@ function DesktopView({
 		};
 	}, []);
 
-	const fullscreen = async () => {
-		const stage = stageRef.current;
-		if (stage?.requestFullscreen && document.fullscreenEnabled !== false) {
+	const toggleFullscreen = async () => {
+		if (fs) {
+			await document.exitFullscreen?.().catch(() => {});
+			return;
+		}
+		const root = rootRef.current;
+		if (root?.requestFullscreen && document.fullscreenEnabled !== false) {
 			try {
-				await stage.requestFullscreen();
-				// 让 Esc、Ctrl+W 等进桌面（不支持时忽略）
+				await root.requestFullscreen();
+				// 让 Ctrl+W 等进桌面（不支持时忽略）；不锁 Esc，见 LOCK_CODES
 				await keyboardApi()
-					?.lock?.()
+					?.lock?.(LOCK_CODES)
 					.catch(() => {});
 				return;
 			} catch {
@@ -672,7 +805,7 @@ function DesktopView({
 					</Button>
 				}
 			>
-				{t("deskPanel.control.agentHint")}
+				<ClampText lines={1}>{t("deskPanel.control.agentHint")}</ClampText>
 			</Callout>
 		);
 	} else if (ctl.state === "user") {
@@ -692,11 +825,43 @@ function DesktopView({
 					</Button>
 				}
 			>
-				{t("deskPanel.control.userHint")}
+				<ClampText lines={1}>{t("deskPanel.control.userHint")}</ClampText>
 			</Callout>
 		);
 	} else if (ctl.state === "ask" && ctl.ask) {
 		const done = answered === ctl.ask.requestId;
+		const askActions = (
+			<>
+				<Button
+					size="sm"
+					variant="primary"
+					icon="check"
+					disabled={done || !onAnswerAsk}
+					onClick={() => answerAsk(DESKTOP_ASK_DONE)}
+				>
+					{t("deskPanel.control.done")}
+				</Button>
+				<Button
+					size="sm"
+					disabled={done || !onAnswerAsk}
+					onClick={() => answerAsk(DESKTOP_ASK_SKIP)}
+				>
+					{t("deskPanel.control.skip")}
+				</Button>
+				{/* 这里不能作答（助手的电脑页没有作答入口）：「完成」「跳过」带不走交还，持有控制时单独给「交还」 */}
+				{ctl.userHeld && !onAnswerAsk && (
+					<Button
+						size="sm"
+						variant="ghost"
+						data-testid="desktop-release"
+						disabled={ctlMut.isPending}
+						onClick={() => ctlMut.mutate("release")}
+					>
+						{t("deskPanel.control.release")}
+					</Button>
+				)}
+			</>
+		);
 		controlBanner = (
 			<div data-testid="desktop-ask">
 				<Callout
@@ -706,39 +871,16 @@ function DesktopView({
 					title={t("deskPanel.control.askTitle", {
 						kind: t(`deskPanel.control.kind.${ctl.ask.kind}`),
 					})}
+					// 够宽时按钮放标题行右侧，省出单独的一行
+					actions={wide ? askActions : undefined}
 				>
-					<p className="whitespace-pre-wrap break-words text-fg">
+					<ClampText lines={2} className="text-fg">
 						{ctl.ask.reason}
-					</p>
-					<p className="mt-0.5">{t("deskPanel.control.askHint")}</p>
-					<div className="mt-2 flex flex-wrap gap-1.5">
-						<Button
-							size="sm"
-							variant="primary"
-							icon="check"
-							disabled={done || !onAnswerAsk}
-							onClick={() => answerAsk(DESKTOP_ASK_DONE)}
-						>
-							{t("deskPanel.control.done")}
-						</Button>
-						<Button
-							size="sm"
-							disabled={done || !onAnswerAsk}
-							onClick={() => answerAsk(DESKTOP_ASK_SKIP)}
-						>
-							{t("deskPanel.control.skip")}
-						</Button>
-						{ctl.userHeld && (
-							<Button
-								size="sm"
-								variant="ghost"
-								disabled={ctlMut.isPending}
-								onClick={() => ctlMut.mutate("release")}
-							>
-								{t("deskPanel.control.release")}
-							</Button>
-						)}
-					</div>
+					</ClampText>
+					<ClampText lines={1}>{t("deskPanel.control.askHint")}</ClampText>
+					{!wide && (
+						<div className="mt-1.5 flex flex-wrap gap-1.5">{askActions}</div>
+					)}
 				</Callout>
 			</div>
 		);
@@ -829,10 +971,374 @@ function DesktopView({
 		);
 	}
 
+	// 同一个任务栏：面板里按宽度放进工具条或舞台下方；全屏页里由「应用」浮出在舞台底部，操作一次即收起
+	const dock = (
+		<DesktopDock
+			orbId={orb.id}
+			screen={screen}
+			desktop={desktop}
+			controlLocked={ctl.locked}
+			onTakeOver={takeOverAsync}
+			onError={setDockError}
+			placement={wide && !immersive ? "toolbar" : "bottom"}
+			onAction={immersive ? () => setAppsOpen(false) : undefined}
+		/>
+	);
+
+	// 全屏页的顶栏已有 agent / 用户操作的标题与主按钮，横幅区只留 agent 的请求
+	const shownControl = immersive && ctl.state !== "ask" ? null : controlBanner;
+	const notes = (shownControl ||
+		banner ||
+		notice ||
+		save.error ||
+		choice.error ||
+		ctlMut.error ||
+		dockError !== null) && (
+		<div className="flex shrink-0 flex-col gap-1.5 border-border border-b px-2 py-2">
+			{shownControl}
+			{banner}
+			{notice && (
+				<Callout tone="ok" role="status">
+					{notice}
+				</Callout>
+			)}
+			<ErrorText
+				error={
+					save.error ??
+					choice.error ??
+					browser.error ??
+					ctlMut.error ??
+					dockError
+				}
+			/>
+		</div>
+	);
+
+	const sendClip = (text: string) => {
+		const sent = sessionRef.current?.paste(text) ?? false;
+		if (sent) localClip.current.hold = true;
+		return sent;
+	};
+	const clipDisabled = shownStatus !== "connected" || !control;
+
+	const kbButton = coarse && (
+		<IconButton
+			data-testid="desktop-keyboard"
+			icon="keyboard"
+			box={immersive ? "md" : "sm"}
+			size={immersive ? 17 : 15}
+			label={kbOpen ? t("deskPanel.kb.hide") : t("deskPanel.kb.show")}
+			active={kbOpen}
+			disabled={!control}
+			onClick={() => setKbOpen((v) => !v)}
+		/>
+	);
+
+	const profileMenu = (
+		<ProfileMenu
+			orbId={orb.id}
+			current={profile}
+			proxy={desktop.proxy}
+			browserRunning={running}
+			choice={choice}
+			onSave={() => void runSave()}
+			saving={save.isPending}
+		/>
+	);
+
+	const stage = (
+		<div
+			ref={stageRef}
+			data-testid="desktop-stage"
+			role="application"
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: 远端桌面是整块交互区；noVNC 画布 tabIndex=-1，舞台是键盘进入它的唯一入口
+			tabIndex={0}
+			aria-label={t("deskPanel.stage")}
+			aria-describedby={hintId}
+			onFocus={(e) => setStageFocused(e.target === e.currentTarget)}
+			onBlur={() => setStageFocused(false)}
+			// 画布铺满且没有圆角，它自己的焦点环会被舞台的圆角切掉四角：画布不画，改由舞台按自身圆角画（与舞台聚焦时同款外环）。
+			// 舞台底色与外面的面板同为 --panel（远端根窗口也是这个色），只靠一圈细边框分隔；全屏页里舞台贴边铺满，不画边框
+			className={
+				immersive
+					? "focus-inset relative h-full overflow-hidden bg-panel [&_canvas]:outline-none"
+					: "focus-inset relative h-full overflow-hidden rounded-lg border border-border bg-panel has-[canvas:focus-visible]:outline-2 has-[canvas:focus-visible]:outline-[var(--ring)] has-[canvas:focus-visible]:outline-offset-2 [&_canvas]:outline-none"
+			}
+		>
+			<div ref={screenRef} className="absolute inset-0" />
+			<span id={hintId} className="sr-only">
+				{t("deskPanel.stageHint")}
+			</span>
+			{stageFocused && shownStatus === "connected" && (
+				<span
+					data-testid="desktop-stage-hint"
+					className="pointer-events-none absolute top-2 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-panel/85 px-2.5 py-0.5 text-2xs text-muted shadow-xs"
+				>
+					<Icon name="keyboard" size={11} aria-hidden />
+					{t("deskPanel.stageHint")}
+				</span>
+			)}
+			{/* 全屏页的顶栏标题已说明 agent 在操作，舞台上只标「仅观看」 */}
+			{!control &&
+				shownStatus === "connected" &&
+				!(immersive && ctl.locked) && (
+					<span
+						data-testid="desktop-watching"
+						className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-full bg-panel/85 px-2 py-0.5 text-2xs text-muted shadow-xs"
+					>
+						<Icon name={ctl.locked ? "robot" : "eye"} size={11} aria-hidden />
+						{ctl.locked
+							? t("deskPanel.control.agentPill")
+							: t("deskPanel.watching")}
+					</span>
+				)}
+			{orb.state !== "ready" || (isMain && !desktop.displayReady) ? (
+				<OrbCover orb={orb} onWake={onWake} />
+			) : showClosed ? (
+				<StageCover testId="desktop-closed">
+					<span className="grid h-11 w-11 place-items-center rounded-full bg-inset">
+						<Icon name="monitor" size={20} className="text-faint" />
+					</span>
+					<div className="space-y-1">
+						<p className="font-medium text-fg text-sm">{text.title}</p>
+						<p className="max-w-xs text-muted text-xs">{text.hint}</p>
+					</div>
+					{closeCode !== 4409 && closeCode !== 4410 && closeCode !== 4401 && (
+						<Button icon="refresh" onClick={reconnect}>
+							{t("deskPanel.reconnect")}
+						</Button>
+					)}
+				</StageCover>
+			) : screenPending && shownStatus !== "connected" ? (
+				<ScreenCover state={screenState ?? "parked"} />
+			) : shownStatus === "connecting" || (shownStatus === "closed" && want) ? (
+				<StageCover testId="desktop-connecting">
+					<p className="flex items-center gap-2 text-muted text-sm">
+						<Spinner size={12} />
+						{t("deskPanel.connecting")}
+					</p>
+				</StageCover>
+			) : shownStatus === "connected" && !running && !hasDock ? (
+				<div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+					{desktop.browser === "starting" || browser.isPending ? (
+						<p className="flex items-center gap-2 rounded-full bg-panel/85 px-3 py-1.5 text-muted text-sm shadow-xs">
+							<Spinner size={12} />
+							{t("deskPanel.browserStarting")}
+						</p>
+					) : (
+						<Button
+							variant="ghost"
+							icon="browser"
+							data-testid="desktop-start-browser"
+							className="pointer-events-auto bg-panel/85 shadow-xs"
+							onClick={() => browser.mutate(true)}
+						>
+							{t("deskPanel.startBrowser")}
+						</Button>
+					)}
+				</div>
+			) : null}
+		</div>
+	);
+
+	const softKeyboard = kbOpen && control && (
+		<SoftKeyboard
+			onKey={(sym, down) => sessionRef.current?.sendKey(sym, down)}
+		/>
+	);
+
+	if (immersive) {
+		// agent 的请求时标题只说「桌面」：请求的事项与原因在下面的横幅里
+		const title =
+			ctl.state === "agent"
+				? t("deskPanel.control.agentPill")
+				: ctl.state === "user"
+					? t("deskPanel.control.userTitle")
+					: t("rightPanel.tabs.desktop");
+		const sheetItems: MenuItem[] = [
+			{
+				key: "control",
+				label: control ? t("deskPanel.toWatch") : t("deskPanel.toControl"),
+				icon: control ? "eye" : "cursor",
+				disabled: ctl.locked,
+				onSelect: () => uiStore.getState().setDesktopControl(!controlPref),
+			},
+			{
+				key: "clipboard",
+				label: t("deskPanel.clip.title"),
+				icon: "clipboard",
+				disabled: clipDisabled,
+				onSelect: () => setSheet("clip"),
+			},
+			...moreItems,
+		];
+		return createPortal(
+			<div
+				ref={rootRef}
+				data-testid="desktop-panel"
+				data-immersive=""
+				className="fixed inset-0 z-40 flex flex-col bg-panel pt-safe pr-safe pl-safe"
+				style={{
+					paddingBottom: "max(var(--safe-bottom), var(--kb-inset))",
+				}}
+			>
+				<div
+					role="toolbar"
+					aria-label={t("deskPanel.toolbar")}
+					className="flex h-12 shrink-0 items-center gap-1 border-border border-b px-1.5"
+				>
+					<IconButton
+						data-testid="desktop-back"
+						icon="back"
+						size={17}
+						label={t("deskPanel.back")}
+						onClick={onBack}
+					/>
+					<span
+						data-testid="desktop-status"
+						data-state={shownStatus}
+						className="ml-0.5 inline-flex shrink-0"
+					>
+						<StatusDot
+							tone={STATUS_TONE[shownStatus]}
+							pulse={shownStatus === "connecting"}
+							label={t(`deskPanel.status.${shownStatus}`)}
+						/>
+					</span>
+					<h2
+						data-testid="desktop-title"
+						className="min-w-0 flex-1 truncate px-1 font-semibold text-sm"
+					>
+						{title}
+					</h2>
+					{hasDock && (
+						<IconButton
+							data-testid="desktop-apps"
+							icon="appWindow"
+							size={17}
+							label={t("deskPanel.apps")}
+							active={appsOpen}
+							onClick={() => setAppsOpen((v) => !v)}
+						/>
+					)}
+					{kbButton}
+					{ctl.state === "agent" ? (
+						<Button
+							variant="primary"
+							icon="cursor"
+							data-testid="desktop-take"
+							className="ml-0.5"
+							disabled={ctlMut.isPending}
+							onClick={takeOver}
+						>
+							{t("deskPanel.control.take")}
+						</Button>
+					) : ctl.state === "user" ? (
+						<Button
+							variant="primary"
+							icon="check"
+							data-testid="desktop-release"
+							className="ml-0.5"
+							disabled={ctlMut.isPending}
+							onClick={() => ctlMut.mutate("release")}
+						>
+							{t("deskPanel.control.release")}
+						</Button>
+					) : null}
+					<IconButton
+						data-testid="desktop-more"
+						icon="more"
+						size={17}
+						label={t("deskPanel.more")}
+						aria-haspopup="dialog"
+						onClick={() => setSheet("more")}
+					/>
+				</div>
+				{notes}
+				<div className="relative min-h-0 flex-1">
+					{stage}
+					{appsOpen && hasDock && (
+						// 外层不拦触摸（不然盖住舞台底部一整条）；只有任务栏胶囊与窗口菜单接收输入
+						<div
+							data-testid="desktop-apps-tray"
+							className="pointer-events-none absolute inset-x-0 bottom-1 z-20 [&_[role=menu]]:pointer-events-auto [&_[role=toolbar]]:pointer-events-auto"
+						>
+							{dock}
+						</div>
+					)}
+				</div>
+				{softKeyboard}
+				<Dialog
+					open={sheet === "more"}
+					onClose={() => setSheet(null)}
+					title={t("rightPanel.tabs.desktop")}
+				>
+					<div data-testid="desktop-sheet" className="flex flex-col gap-2">
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-muted text-sm">
+								{t("deskPanel.profile.title")}
+							</span>
+							{profileMenu}
+						</div>
+						<div className="-mx-2 flex flex-col">
+							{sheetItems.map((item) => (
+								<button
+									key={item.key}
+									type="button"
+									data-testid={`desktop-sheet-${item.key}`}
+									aria-pressed={item.checked}
+									disabled={item.disabled}
+									className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-fg text-sm hover:bg-hover disabled:opacity-40"
+									onClick={() => {
+										setSheet(null);
+										item.onSelect?.();
+									}}
+								>
+									{item.icon && (
+										<Icon
+											name={item.icon}
+											size={16}
+											className="shrink-0 text-muted"
+										/>
+									)}
+									<span className="min-w-0 flex-1 truncate">{item.label}</span>
+									{item.checked && (
+										<Icon
+											name="check"
+											size={14}
+											weight="bold"
+											className="shrink-0 text-accent-ink"
+										/>
+									)}
+								</button>
+							))}
+						</div>
+					</div>
+				</Dialog>
+				<Dialog
+					open={sheet === "clip"}
+					onClose={() => setSheet(null)}
+					title={t("deskPanel.clip.title")}
+				>
+					<ClipboardBody
+						remoteText={remoteClip}
+						onSend={sendClip}
+						disabled={clipDisabled}
+					/>
+				</Dialog>
+				{choice.dialog}
+			</div>,
+			document.body,
+		);
+	}
+
 	return (
 		<div
-			className="flex h-full min-h-0 flex-col"
+			ref={rootRef}
+			// 全屏时这一整块进顶层：底色自己画，不然是浏览器默认的黑底
+			className="flex h-full min-h-0 flex-col bg-panel"
 			data-testid="desktop-panel"
+			data-fullscreen={fs || undefined}
 			style={{
 				paddingBottom: "max(var(--safe-bottom), var(--kb-inset))",
 			}}
@@ -842,15 +1348,7 @@ function DesktopView({
 				aria-label={t("deskPanel.toolbar")}
 				className="flex h-11 shrink-0 items-center gap-0.5 border-border border-b px-2"
 			>
-				<ProfileMenu
-					orbId={orb.id}
-					current={profile}
-					proxy={desktop.proxy}
-					browserRunning={running}
-					choice={choice}
-					onSave={() => void runSave()}
-					saving={save.isPending}
-				/>
+				{profileMenu}
 				<span
 					data-testid="desktop-status"
 					data-state={shownStatus}
@@ -863,6 +1361,12 @@ function DesktopView({
 					/>
 				</span>
 				<span className="min-w-2 flex-1" />
+				{wide && (
+					<>
+						{dock}
+						<span className="min-w-2 flex-1" />
+					</>
+				)}
 				<IconButton
 					data-testid="desktop-control"
 					icon={control ? "cursor" : "eye"}
@@ -875,25 +1379,10 @@ function DesktopView({
 				/>
 				<ClipboardPopover
 					remoteText={remoteClip}
-					disabled={shownStatus !== "connected" || !control}
-					onSend={(text) => {
-						const sent = sessionRef.current?.paste(text) ?? false;
-						if (sent) localClip.current.hold = true;
-						return sent;
-					}}
+					disabled={clipDisabled}
+					onSend={sendClip}
 				/>
-				{coarse && (
-					<IconButton
-						data-testid="desktop-keyboard"
-						icon="keyboard"
-						box="sm"
-						size={15}
-						label={kbOpen ? t("deskPanel.kb.hide") : t("deskPanel.kb.show")}
-						active={kbOpen}
-						disabled={!control}
-						onClick={() => setKbOpen((v) => !v)}
-					/>
-				)}
+				{kbButton}
 				<Menu
 					items={moreItems}
 					trigger={(p) => (
@@ -908,142 +1397,18 @@ function DesktopView({
 				/>
 				<IconButton
 					data-testid="desktop-fullscreen"
-					icon="maximize"
+					icon={fs ? "minimize" : "maximize"}
 					box="sm"
 					size={15}
-					label={t("deskPanel.fullscreen")}
-					onClick={() => void fullscreen()}
+					label={fs ? t("deskPanel.exitFullscreen") : t("deskPanel.fullscreen")}
+					active={fs}
+					onClick={() => void toggleFullscreen()}
 				/>
 			</div>
-			{(controlBanner ||
-				banner ||
-				notice ||
-				save.error ||
-				choice.error ||
-				ctlMut.error ||
-				dockError !== null) && (
-				<div className="flex shrink-0 flex-col gap-1.5 border-border border-b px-2 py-2">
-					{controlBanner}
-					{banner}
-					{notice && (
-						<Callout tone="ok" role="status">
-							{notice}
-						</Callout>
-					)}
-					<ErrorText
-						error={
-							save.error ??
-							choice.error ??
-							browser.error ??
-							ctlMut.error ??
-							dockError
-						}
-					/>
-				</div>
-			)}
-			<div className="min-h-0 flex-1 p-2">
-				<div
-					ref={stageRef}
-					data-testid="desktop-stage"
-					role="application"
-					// biome-ignore lint/a11y/noNoninteractiveTabindex: 远端桌面是整块交互区；noVNC 画布 tabIndex=-1，舞台是键盘进入它的唯一入口
-					tabIndex={0}
-					aria-label={t("deskPanel.stage")}
-					aria-describedby={hintId}
-					onFocus={(e) => setStageFocused(e.target === e.currentTarget)}
-					onBlur={() => setStageFocused(false)}
-					// 画布铺满且没有圆角，它自己的焦点环会被舞台的圆角切掉四角：画布不画，改由舞台按自身圆角画（与舞台聚焦时同款外环）。
-					// 舞台底色与外面的面板同为 --panel（远端根窗口也是这个色），只靠一圈细边框分隔
-					className="focus-inset relative h-full overflow-hidden rounded-lg border border-border bg-panel has-[canvas:focus-visible]:outline-2 has-[canvas:focus-visible]:outline-[var(--ring)] has-[canvas:focus-visible]:outline-offset-2 [&_canvas]:outline-none"
-				>
-					<div ref={screenRef} className="absolute inset-0" />
-					<span id={hintId} className="sr-only">
-						{t("deskPanel.stageHint")}
-					</span>
-					{stageFocused && shownStatus === "connected" && (
-						<span
-							data-testid="desktop-stage-hint"
-							className="pointer-events-none absolute top-2 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-panel/85 px-2.5 py-0.5 text-2xs text-muted shadow-xs"
-						>
-							<Icon name="keyboard" size={11} aria-hidden />
-							{t("deskPanel.stageHint")}
-						</span>
-					)}
-					{!control && shownStatus === "connected" && (
-						<span
-							data-testid="desktop-watching"
-							className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-full bg-panel/85 px-2 py-0.5 text-2xs text-muted shadow-xs"
-						>
-							<Icon name={ctl.locked ? "robot" : "eye"} size={11} aria-hidden />
-							{ctl.locked
-								? t("deskPanel.control.agentPill")
-								: t("deskPanel.watching")}
-						</span>
-					)}
-					{orb.state !== "ready" || (isMain && !desktop.displayReady) ? (
-						<OrbCover orb={orb} onWake={onWake} />
-					) : showClosed ? (
-						<StageCover testId="desktop-closed">
-							<span className="grid h-11 w-11 place-items-center rounded-full bg-inset">
-								<Icon name="monitor" size={20} className="text-faint" />
-							</span>
-							<div className="space-y-1">
-								<p className="font-medium text-fg text-sm">{text.title}</p>
-								<p className="max-w-xs text-muted text-xs">{text.hint}</p>
-							</div>
-							{closeCode !== 4409 &&
-								closeCode !== 4410 &&
-								closeCode !== 4401 && (
-									<Button icon="refresh" onClick={reconnect}>
-										{t("deskPanel.reconnect")}
-									</Button>
-								)}
-						</StageCover>
-					) : screenPending && shownStatus !== "connected" ? (
-						<ScreenCover state={screenState ?? "parked"} />
-					) : shownStatus === "connecting" ||
-						(shownStatus === "closed" && want) ? (
-						<StageCover testId="desktop-connecting">
-							<p className="flex items-center gap-2 text-muted text-sm">
-								<Spinner size={12} />
-								{t("deskPanel.connecting")}
-							</p>
-						</StageCover>
-					) : shownStatus === "connected" && !running && !hasDock ? (
-						<div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-							{desktop.browser === "starting" || browser.isPending ? (
-								<p className="flex items-center gap-2 rounded-full bg-panel/85 px-3 py-1.5 text-muted text-sm shadow-xs">
-									<Spinner size={12} />
-									{t("deskPanel.browserStarting")}
-								</p>
-							) : (
-								<Button
-									variant="ghost"
-									icon="browser"
-									data-testid="desktop-start-browser"
-									className="pointer-events-auto bg-panel/85 shadow-xs"
-									onClick={() => browser.mutate(true)}
-								>
-									{t("deskPanel.startBrowser")}
-								</Button>
-							)}
-						</div>
-					) : null}
-				</div>
-			</div>
-			<DesktopDock
-				orbId={orb.id}
-				screen={screen}
-				desktop={desktop}
-				controlLocked={ctl.locked}
-				onTakeOver={takeOverAsync}
-				onError={setDockError}
-			/>
-			{kbOpen && control && (
-				<SoftKeyboard
-					onKey={(sym, down) => sessionRef.current?.sendKey(sym, down)}
-				/>
-			)}
+			{notes}
+			<div className="min-h-0 flex-1 p-2">{stage}</div>
+			{!wide && dock}
+			{softKeyboard}
 			{choice.dialog}
 		</div>
 	);
@@ -1053,19 +1418,23 @@ function DesktopView({
  * 以 orb 为参数的桌面内核（M19）：线程页的 {@link DesktopPanel} 与助手的电脑页共用。
  * `screen`（M45）：看哪块屏，缺省 `main`；非 main 屏取 `orb.screens[]` 里那一项，还没上报过（第一次打开这块屏）时按已 park 处理，
  * 连接会把它建出来。`onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求，省略时作答按钮禁用。
+ * `onBack`：给出且主指针是触屏时按触屏全屏页布局（见文件头），顶栏「返回」调它；省略时总是嵌在页面里。
  */
 export function OrbDesktop({
 	orb,
 	screen = MAIN_SCREEN,
 	onWake,
 	onAnswerAsk,
+	onBack,
 }: {
 	orb: Orb | undefined;
 	screen?: string;
 	onWake: () => Promise<unknown>;
 	onAnswerAsk?: (ask: Schemas["OrbDesktopAsk"], value: string) => boolean;
+	onBack?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const immersive = useCoarsePointer() && onBack !== undefined;
 	if (!orb || orb.state === "deleted")
 		return (
 			<EmptyState icon="monitor" title={t("deskPanel.orbGone")}>
@@ -1081,9 +1450,9 @@ export function OrbDesktop({
 	const entry = screen === MAIN_SCREEN ? undefined : screenOf(orb, screen);
 	const desktop = screenDesktop(orb, screen) ?? PARKED_DESKTOP;
 	return (
-		// 换 orb 或换屏即重建：会话、重试计数与剪贴板都属于这块屏
+		// 换 orb、换屏或换布局即重建：会话、重试计数与剪贴板都属于这块屏，舞台元素随布局换了一个
 		<DesktopView
-			key={`${orb.id}/${screen}`}
+			key={`${orb.id}/${screen}/${immersive ? "page" : "panel"}`}
 			orb={orb}
 			screen={screen}
 			desktop={desktop}
@@ -1092,6 +1461,7 @@ export function OrbDesktop({
 			}
 			onWake={onWake}
 			onAnswerAsk={onAnswerAsk}
+			onBack={immersive ? onBack : undefined}
 		/>
 	);
 }
@@ -1101,6 +1471,13 @@ const PARKED_DESKTOP: NonNullable<Orb["desktop"]> = {
 	displayReady: false,
 	browser: "stopped",
 };
+
+/** 触屏全屏页的「返回」：回到对话（窄屏切回 agent 标签；宽屏面板换回信息标签，转录本来就在旁边）。 */
+function leaveDesktop() {
+	const ui = uiStore.getState();
+	if (ui.threadTab !== "agent") ui.setThreadTab("agent");
+	else ui.setPanelTab("info");
+}
 
 export default function DesktopPanel({
 	threadId,
@@ -1120,6 +1497,7 @@ export default function DesktopPanel({
 					value,
 				})
 			}
+			onBack={leaveDesktop}
 		/>
 	);
 }

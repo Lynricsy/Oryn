@@ -159,6 +159,7 @@ import { RocketLaunch } from "@phosphor-icons/react/dist/csr/RocketLaunch";
 import { SelectionBackground } from "@phosphor-icons/react/dist/csr/SelectionBackground";
 import { SelectionForeground } from "@phosphor-icons/react/dist/csr/SelectionForeground";
 import { Shapes } from "@phosphor-icons/react/dist/csr/Shapes";
+import { ShareFat } from "@phosphor-icons/react/dist/csr/ShareFat";
 import { ShareNetwork } from "@phosphor-icons/react/dist/csr/ShareNetwork";
 import { ShieldCheck } from "@phosphor-icons/react/dist/csr/ShieldCheck";
 import { ShieldChevron } from "@phosphor-icons/react/dist/csr/ShieldChevron";
@@ -329,6 +330,8 @@ const ICONS = {
 	restart: ArrowClockwise,
 	/** 公开分享（线程只读链接） */
 	share: ShareNetwork,
+	/** 交给系统分享面板（M52）；「公开分享」用 `share` */
+	systemShare: ShareFat,
 	/** 实时分享 */
 	broadcast: Broadcast,
 	/** 快照分享 */

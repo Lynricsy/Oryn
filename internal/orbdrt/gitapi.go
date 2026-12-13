@@ -180,14 +180,14 @@ func literal(p string) string { return ":(literal)" + p }
 
 func validBase(b string) bool { return baseRe.MatchString(b) && !strings.Contains(b, "..") }
 
-// gitQuery 是 status / diff 共用的查询参数。
+// gitQuery 是 status / diff 共用的查询参数。mount（M53）指 $HOME/workspace/linked/<mount>，与 root 互斥。
 type gitQuery struct {
-	root, scope, commit, base string
+	root, mount, scope, commit, base string
 }
 
 func parseGitQuery(req *http.Request) (gitQuery, error) {
 	q := req.URL.Query()
-	g := gitQuery{root: q.Get("root"), scope: q.Get("scope"), commit: q.Get("commit"), base: q.Get("base")}
+	g := gitQuery{root: q.Get("root"), mount: q.Get("mount"), scope: q.Get("scope"), commit: q.Get("commit"), base: q.Get("base")}
 	if g.scope == "" {
 		g.scope = string(apigen.All)
 	}
@@ -217,10 +217,19 @@ type repoLoc struct {
 }
 
 // locateRepo 解析 root（缺省工作目录 workdir）并找到仓库顶层；root 须在 scopeRoot（见 scope）之下，
-// 顶层不在 scopeRoot 之下时视为不在仓库内。
-func (r *Runtime) locateRepo(ctx context.Context, scopeRoot, workdir, root string) (repoLoc, error) {
+// 顶层不在 scopeRoot 之下时视为不在仓库内。mount（M53）非空时根是关联仓库目录 $HOME/workspace/linked/<mount>，
+// 与 root 同时给出回 400；目录不存在时与「不在仓库内」相同。
+func (r *Runtime) locateRepo(ctx context.Context, scopeRoot, workdir, root, mount string) (repoLoc, error) {
 	explicit := root != ""
-	if !explicit {
+	if mount != "" {
+		if explicit {
+			return repoLoc{}, badRequest("root and mount are mutually exclusive")
+		}
+		if root = r.linkedMountDir(mount); root == "" {
+			return repoLoc{}, badRequest("invalid mount %q", mount)
+		}
+	}
+	if root == "" {
 		root = workdir
 	}
 	abs, real, err := r.userPath(scopeRoot, root, true)
@@ -254,8 +263,8 @@ func (r *Runtime) locateRepo(ctx context.Context, scopeRoot, workdir, root strin
 	return loc, nil
 }
 
-func (r *Runtime) requireRepo(ctx context.Context, scopeRoot, workdir, root string) (string, error) {
-	loc, err := r.locateRepo(ctx, scopeRoot, workdir, root)
+func (r *Runtime) requireRepo(ctx context.Context, scopeRoot, workdir, root, mount string) (string, error) {
+	loc, err := r.locateRepo(ctx, scopeRoot, workdir, root, mount)
 	if err != nil {
 		return "", err
 	}
@@ -452,7 +461,7 @@ func (r *Runtime) handleGitStatus(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	key := strings.Join([]string{scopeRoot, wd, q.root, q.scope, q.commit, q.base, strconv.FormatBool(light)}, "\x00")
+	key := strings.Join([]string{scopeRoot, wd, q.root, q.mount, q.scope, q.commit, q.base, strconv.FormatBool(light)}, "\x00")
 	res, err := r.gitStatus.do(req.Context(), key, light, func(ctx context.Context) (apigen.GitStatus, error) {
 		return r.gitStatusOf(ctx, scopeRoot, wd, q, light)
 	})
@@ -479,7 +488,7 @@ func parseBoolQuery(req *http.Request, name string) (bool, error) {
 // gitStatusOf 计算一次 status。light 为真时是后台改动提示用的轻量版：不做重命名检测（免去对增删文件两两比对
 // 内容），不读未跟踪文件（不给行数，binary 恒为假）；已跟踪文件的增删行数照给，提示仍能发现已改文件的再次修改。
 func (r *Runtime) gitStatusOf(ctx context.Context, scopeRoot, wd string, q gitQuery, light bool) (apigen.GitStatus, error) {
-	loc, err := r.locateRepo(ctx, scopeRoot, wd, q.root)
+	loc, err := r.locateRepo(ctx, scopeRoot, wd, q.root, q.mount)
 	if err != nil {
 		return apigen.GitStatus{}, err
 	}
@@ -831,7 +840,7 @@ func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	top, err := r.requireRepo(ctx, scopeRoot, wd, q.root)
+	top, err := r.requireRepo(ctx, scopeRoot, wd, q.root, q.mount)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -955,7 +964,7 @@ func (r *Runtime) handleGitCommits(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	top, err := r.requireRepo(ctx, scopeRoot, wd, q.Get("root"))
+	top, err := r.requireRepo(ctx, scopeRoot, wd, q.Get("root"), q.Get("mount"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1023,15 +1032,18 @@ func (r *Runtime) readGitPaths(w http.ResponseWriter, req *http.Request) (string
 		spec.WriteString(literal(p))
 		spec.WriteByte(0)
 	}
-	root := ""
+	var root, mount string
 	if body.Root != nil {
 		root = *body.Root
+	}
+	if body.Mount != nil {
+		mount = *body.Mount
 	}
 	scopeRoot, wd, err := r.scope(req)
 	if err != nil {
 		return "", nil, err
 	}
-	top, err := r.requireRepo(req.Context(), scopeRoot, wd, root)
+	top, err := r.requireRepo(req.Context(), scopeRoot, wd, root, mount)
 	if err != nil {
 		return "", nil, err
 	}

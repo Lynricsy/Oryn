@@ -1,5 +1,7 @@
 //! Oryn 移动端原生能力的 Rust 侧：Android 上是 Keystore 保险库、系统通知、UnifiedPush / FCM、分享接收、系统栏颜色；
-//! iOS 上是 APNs 推送、下沉侧栏的原生底栏与线程页的原生页头（iOS 26+）、iPhone Duo 的原生竖栏（iOS 27.1+）以及可替换图标（Swift 实现在 `ios/`）。
+//! iOS 上是 APNs 推送、下沉侧栏的原生底栏与线程页的原生页头（iOS 26+）、iPhone Duo 的原生竖栏（iOS 27.1+）、可替换图标、
+//! 分享扩展的待处理分享与组内偏好、Handoff（Swift 实现在 `ios/`）；
+//! 两端都有系统分享面板（`share`，M52 分享出去）与落点发布（`intakeTargetsSet`）。
 //!
 //! 命令表为空（见 `build.rs`）：远程页面拿不到任何原生命令；这里的方法只给壳的 Rust 代码调用。
 //! 数据形状在 [`models`]，不依赖平台；插件句柄与注册只在 Android / iOS 上存在。
@@ -143,13 +145,25 @@ mod native {
             self.call("syncAssistantAvatar", args)
         }
 
+        /// 清掉已投递的系统通知：`path` 为线程路径时只清该线程（按各平台的 tagFor 归组键），缺省清本应用全部。
+        /// iOS 要等 `getDeliveredNotifications` 回调才应答，同步调用会一直占着异步运行时的工作线程
+        /// （每次打开线程都调，系统通知服务慢时能把运行时占满，竖栏等异步命令随之卡住），所以异步等待。
+        pub async fn clear_notifications(&self, args: &ClearNotificationsArgs) -> Result<()> {
+            ensure_activity()?;
+            self.0
+                .run_mobile_plugin_async::<IgnoredAny>("clearNotifications", args)
+                .await?;
+            Ok(())
+        }
+
         pub fn open_notification_settings(&self) -> Result<()> {
             self.call("openNotificationSettings", ())
         }
 
-        /// 推送状态（K5 `PushState`）。
-        pub fn push_state(&self) -> Result<PushState> {
-            self.run("pushState", ())
+        /// 推送状态（K5 `PushState`）。iOS 要等通知权限查询（`getNotificationSettings`）回调才应答：异步等待，不占线程。
+        pub async fn push_state(&self) -> Result<PushState> {
+            ensure_activity()?;
+            Ok(self.0.run_mobile_plugin_async("pushState", ()).await?)
         }
 
         /// 可能先弹系统通知权限、再等分发器选择 / 取推送令牌：异步等待，不占线程。
@@ -169,8 +183,9 @@ mod native {
                 .await?)
         }
 
-        pub fn push_disable(&self) -> Result<PushState> {
-            self.run("pushDisable", ())
+        /// 停用本机推送并清掉原生侧状态；应答体（Android 带停用后的状态）一律忽略，iOS 清完即应答、不等权限查询。
+        pub fn push_disable(&self) -> Result<()> {
+            self.call("pushDisable", ())
         }
 
         /// 记下已登记的端点、订阅 id 与服务器（Android 的推送服务在只有它存活时据此重新登记 UnifiedPush）。
@@ -179,6 +194,32 @@ mod native {
                 "pushMarkSynced",
                 json!({"endpoint": endpoint, "id": id, "server": server}),
             )
+        }
+
+        /// 系统分享面板（M52）：Android 是 `Intent.createChooser`，iOS 是 `UIActivityViewController`；
+        /// 等面板关闭（iOS）或启动选择器（Android）后应答，不占线程。
+        pub async fn share(&self, args: &ShareSheetArgs) -> Result<ShareSheetResult> {
+            ensure_activity()?;
+            Ok(self.0.run_mobile_plugin_async("share", args).await?)
+        }
+
+        /// 页面预填或放弃之后删掉某次分享的暂存：Android 是 `cacheDir/share/<id>/`，iOS 是组容器的 `intake/<id>/`。
+        pub fn share_ack(&self, id: &str) -> Result<()> {
+            self.call("shareAck", json!({"id": id}))
+        }
+
+        /// 把落点发布给系统（M52）：Android 是 `<share-target>` 类别的 long-lived 动态快捷方式（并移除不在列表里的旧目标），
+        /// iOS 是写组内偏好 `targets` 并为每项捐一条发出方向的 `INSendMessageIntent`。头像绘制可能要短超时拉一次
+        /// 全局助手头像，故异步等待。
+        pub async fn intake_targets_set(
+            &self,
+            targets: &[IntakeShortcut],
+        ) -> Result<IntakeTargetsResult> {
+            ensure_activity()?;
+            Ok(self
+                .0
+                .run_mobile_plugin_async("intakeTargetsSet", json!({"targets": targets}))
+                .await?)
         }
     }
 
@@ -208,10 +249,6 @@ mod native {
 
         pub fn clear_history(&self) -> Result<()> {
             self.call("clearHistory", ())
-        }
-
-        pub fn share_ack(&self, id: &str) -> Result<()> {
-            self.call("shareAck", json!({"id": id}))
         }
 
         pub fn toast(&self, text: &str) -> Result<()> {
@@ -289,6 +326,23 @@ mod native {
                 .run_mobile_plugin_async::<IgnoredAny>("appIconSet", json!({ "name": name }))
                 .await?;
             Ok(())
+        }
+
+        /// 组内偏好（M52 分享扩展读）：`server` 是已配对的服务器（与令牌存储用的同一个字符串）。
+        /// `server = None` = 注销 / 吊销 / 换服务器：Swift 清空组内偏好并删掉组容器里全部待处理分享。
+        pub fn intake_prefs_set(&self, server: Option<&str>, lang: Option<&str>) -> Result<()> {
+            self.call("intakePrefsSet", json!({"server": server, "lang": lang}))
+        }
+
+        /// 扫描组容器里的待处理分享：过期与损坏的删掉，其余经插件事件 `share`（`source = extension`）发来，一次一条。
+        pub fn intake_pending(&self) -> Result<()> {
+            self.call("intakePending", ())
+        }
+
+        /// Handoff：`Some((url, title))` 时创建 `com.lynricsy.oryn.view` 活动并 `becomeCurrent`，`None` 时撤掉。
+        pub fn set_activity(&self, activity: Option<(&str, &str)>) -> Result<()> {
+            let activity = activity.map(|(url, title)| json!({"url": url, "title": title}));
+            self.call("setActivity", json!({ "activity": activity }))
         }
     }
 }

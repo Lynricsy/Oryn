@@ -33,11 +33,12 @@ type Line struct {
 	Text   string
 }
 
-// Candidate 是判官可以选的一个成员。Persona 只放人设的第一句。
+// Candidate 是判官可以选的一个成员。Duties 与 Persona 只放工作内容与人设的第一句。
 type Candidate struct {
 	BotID   string
 	Name    string
 	Title   string
+	Duties  string
 	Persona string
 }
 
@@ -184,6 +185,9 @@ func judgeUser(in JudgeInput, boundary string) string {
 		fmt.Fprintf(&b, "- id: %s | name: %s", c.BotID, oneLine(c.Name, judgeFieldMax))
 		if t := oneLine(c.Title, judgeFieldMax); t != "" {
 			fmt.Fprintf(&b, " | title: %s", t)
+		}
+		if d := oneLine(c.Duties, judgeFieldMax); d != "" {
+			fmt.Fprintf(&b, " | job: %s", d)
 		}
 		if p := oneLine(c.Persona, judgeFieldMax); p != "" {
 			fmt.Fprintf(&b, " | persona: %s", p)

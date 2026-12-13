@@ -1,7 +1,9 @@
 /**
  * 设置 → 全局助手的「后台研究」分组（M26）：总开关、四条管线（公网话题跟进、自动挖掘、内部关联、MCP 检查）、
- * 研究员的模型（空 = 与助手相同）、每日花费上限与今天已花、研究偏好（1500 字）。
+ * 研究员的模型与思考档位（空 = 与助手相同）、每日花费上限与今天已花、研究偏好（1500 字）。
  * 都整体 PUT 研究设置；请求进行中先显示要改成的值。上限与偏好是文本输入：上限在失焦或回车时保存，偏好点保存。
+ * 思考档位在模型选择器的检视栏里选：改已选中模型的档位 = 就地保存；点别的模型的档位 = 连同该档位换过去；
+ * 直接选模型行 = 换模型并去掉单独设的档位（跟随助手）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,6 +19,8 @@ import { pickedModel } from "../../components/model-picker/ModelField";
 import {
 	ModelPicker,
 	modelKey,
+	type PickerThinking,
+	targetKey,
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
 import { GroupNote } from "../../components/settings/agent-config-ui";
@@ -97,6 +101,21 @@ function ResearchBody({
 	const prefsCount = [...prefsText].length;
 	const prefsOver = prefsCount > PREFERENCES_LIMIT;
 	const model = current.model;
+	const thinking = current.thinkingLevel;
+	const selected = model ? modelKey(model) : undefined;
+	const pickerThinking: PickerThinking = {
+		value: (target) => (targetKey(target) === selected ? thinking : undefined),
+		onChange: (target, level) => {
+			if (targetKey(target) === selected) {
+				save({ thinkingLevel: level });
+				return;
+			}
+			const picked = pickedModel(target);
+			if (!picked) return;
+			save({ model: picked, thinkingLevel: level });
+			setPicking(false);
+		},
+	};
 	return (
 		<div data-testid="research-card" className="flex flex-col gap-1.5">
 			<GroupList>
@@ -149,7 +168,9 @@ function ResearchBody({
 									provider={model.provider}
 									size={12}
 								/>
-								<span className="truncate font-mono">{`${model.provider}/${model.id}`}</span>
+								<span className="truncate font-mono">
+									{`${model.provider}/${model.id}${thinking ? `:${thinking}` : ""}`}
+								</span>
 							</span>
 						) : (
 							t("settings.research.modelDefault")
@@ -163,7 +184,7 @@ function ResearchBody({
 									variant="ghost"
 									disabled={busy}
 									onClick={() => {
-										const { model: _drop, ...rest } = current;
+										const { model: _m, thinkingLevel: _l, ...rest } = current;
 										put.mutate(rest);
 									}}
 								>
@@ -186,11 +207,13 @@ function ResearchBody({
 									>
 										<ModelPicker
 											free="model"
-											selected={model ? modelKey(model) : undefined}
+											selected={selected}
+											thinking={pickerThinking}
 											onPick={(target) => {
 												const picked = pickedModel(target);
 												if (!picked) return;
-												save({ model: picked });
+												// 直接选模型行：换模型，不再单独指定档位
+												save({ model: picked, thinkingLevel: undefined });
 												setPicking(false);
 											}}
 										/>

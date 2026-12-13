@@ -11,7 +11,7 @@ describe("Markdown", () => {
 		expect(container.querySelectorAll("p")).toHaveLength(1);
 	});
 
-	it("文档模式按 GitHub 渲染：内嵌 HTML 清洗后保留对齐与尺寸、脚本被剥掉，徽章换行不断行", () => {
+	it("文档模式按 GitHub 渲染：内嵌 HTML 清洗后保留对齐与尺寸、脚本被剥掉，徽章换行不断行", async () => {
 		const { container } = render(
 			<Markdown
 				document
@@ -20,8 +20,12 @@ describe("Markdown", () => {
 				}
 			/>,
 		);
-		const div = container.querySelector(".md-doc > div");
-		expect(div?.getAttribute("align")).toBe("center");
+		await waitFor(() =>
+			expect(container.querySelector(".md-doc > div")).toHaveAttribute(
+				"align",
+				"center",
+			),
+		);
 		const [logo, ...badges] = container.querySelectorAll("img");
 		expect(logo?.getAttribute("width")).toBe("88");
 		expect(logo?.hasAttribute("onerror")).toBe(false);
@@ -48,6 +52,7 @@ describe("Markdown", () => {
 		});
 		const table = '| 名 | 说明 |\n   | - | - |\n   | **a** | x, "y"<br>z |';
 		render(<Markdown document text={`1. 列表\n\n   ${table}`} />);
+		await waitFor(() => expect(document.querySelector("td br")).not.toBeNull());
 		fireEvent.click(
 			screen.getByRole("button", {
 				name: i18n.t("markdownTable.copyMarkdown"),
@@ -162,6 +167,34 @@ describe("Markdown", () => {
 		expect(
 			[...container.querySelectorAll("img")].map((i) => i.getAttribute("src")),
 		).toEqual(["/api/v1/blobs/abc", "https://e.com/b.png"]);
+	});
+
+	it("图表离屏再挂载不会闪回代码，同时可见的同图不共用 SVG 标识", async () => {
+		const text = "```mermaid\nflowchart LR\n  A --> B\n```";
+		vi.doMock("mermaid", () => ({
+			default: {
+				initialize: vi.fn(),
+				render: async (id: string) => ({ svg: `<svg id="${id}"></svg>` }),
+			},
+		}));
+		try {
+			const first = render(<Markdown text={text} />);
+			await waitFor(() =>
+				expect(first.container.querySelector(".md-mermaid svg")).not.toBeNull(),
+			);
+			first.unmount();
+			const next = render(<Markdown text={text} />);
+			const svg = next.container.querySelector(".md-mermaid svg");
+			expect(svg).not.toBeNull();
+			const other = render(<Markdown text={text} />);
+			await waitFor(() => {
+				const second = other.container.querySelector(".md-mermaid svg");
+				expect(second).not.toBeNull();
+				expect(second?.id).not.toBe(svg?.id);
+			});
+		} finally {
+			vi.doUnmock("mermaid");
+		}
 	});
 
 	it("images={false}：图片变成指向原图的链接；mermaid 围栏按普通代码块显示，不交给 mermaid（它会加载节点里的图片）", async () => {

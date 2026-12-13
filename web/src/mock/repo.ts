@@ -685,8 +685,13 @@ export class MockRepo {
 	 * `data:` 地址（内容同 blob 接口）。不是本仓库的 blob 地址或取不到内容时返回 null（原样加载）。
 	 */
 	blobDataUrl(raw: string): string | null {
-		if (!URL.canParse(raw, location.origin)) return null;
-		const url = new URL(raw, location.origin);
+		// 不用 URL.canParse（Chrome 120+）：CI 的 Android 模拟器是 WebView 113，mock 拦下每张图片都会走到这里
+		let url: URL;
+		try {
+			url = new URL(raw, location.origin);
+		} catch {
+			return null;
+		}
 		const m = /^\/api\/v1\/projects\/([^/]+)\/repo\/blob$/.exec(url.pathname);
 		const prj =
 			m &&

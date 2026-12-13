@@ -173,6 +173,7 @@ export class RealtimeClient {
 	private _inReconcile = false;
 	/** `prefetchThread` 建立的临时预订阅及其自动释放计时器。 */
 	private readonly prefetches = new Map<string, Timer>();
+	private intentPrefetch: string | undefined;
 	private networkBound = false;
 	private readonly subs = new Map<string, number>();
 	/** 带 `tail` 订阅的线程 → 窗口条数（M19）。 */
@@ -469,6 +470,23 @@ export class RealtimeClient {
 
 	private emitProjectTodosChanged(projectId: string | null) {
 		for (const cb of [...this.projectTodosListeners]) cb(projectId);
+	}
+
+	/** 项目关联变更的监听者（M53）：收到 `project_links.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
+	private readonly projectLinksListeners = new Set<
+		(projectId: string | null) => void
+	>();
+
+	/** 订阅「某个项目的关联变了」；连接（重新）建立时以 null 通知（全部项目）。返回取消订阅。 */
+	onProjectLinksChanged(cb: (projectId: string | null) => void): () => void {
+		this.projectLinksListeners.add(cb);
+		return () => {
+			this.projectLinksListeners.delete(cb);
+		};
+	}
+
+	private emitProjectLinksChanged(projectId: string | null) {
+		for (const cb of [...this.projectLinksListeners]) cb(projectId);
 	}
 
 	/** 房间变更的监听者（M46）：收到 `rooms.changed` 时带消息里的 `roomId`（省略 = 全部），每次连接建立时带 null。 */
@@ -802,6 +820,9 @@ export class RealtimeClient {
 	private sendFocus(force: boolean) {
 		const threadId = this.effectiveFocus();
 		if (!force && threadId === this.sentFocus) return;
+		// 移动壳：主人在前台看着这条线程（打开线程、回到前台、重连）就清掉它在通知中心里已投递的通知。
+		// 不能只靠 notifications.read：别处已读过的线程再打开时服务端不会再广播已读
+		if (threadId) host.mobile?.clearNotifications(threadId);
 		if (this.send({ type: "focus", threadId })) this.sentFocus = threadId;
 	}
 
@@ -979,6 +1000,7 @@ export class RealtimeClient {
 				this.emitSshChanged();
 				this.emitProjectRepoChanged(null);
 				this.emitProjectTodosChanged(null);
+				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
 				this.emitBotsChanged();
@@ -1144,6 +1166,22 @@ export class RealtimeClient {
 		this.sendSub(threadId);
 	}
 
+	/** 显式导航：打断退避但不打断正常取票。仅预订阅，不冒充已在前台看到目标。 */
+	prepareIntent(threadId?: string, opts?: { tail?: number }) {
+		if (this.closedByUser) return;
+		if (this.suspended && host.isForeground()) this.onVisibility();
+		else this.onWake(false);
+		if (this.intentPrefetch && this.intentPrefetch !== threadId)
+			this.releasePrefetch(this.intentPrefetch);
+		if (!threadId) return;
+		if (this.subs.has(threadId)) {
+			if (!this.prefetches.has(threadId)) this.resync(threadId);
+			return;
+		}
+		this.intentPrefetch = threadId;
+		this.startPrefetch(threadId, opts);
+	}
+
 	/**
 	 * 侧栏点击前（pointerdown）预订阅线程，提前 60–150ms 发出 `sub` 并预热快照与补发；
 	 * 若用户在 `PREFETCH_TTL_MS` 内真正进入线程，`subscribe()` 直接接管该订阅而不重复发 `sub`；
@@ -1151,6 +1189,10 @@ export class RealtimeClient {
 	 */
 	prefetchThread(threadId: string, opts?: { tail?: number }) {
 		if (this.ws?.readyState !== WebSocket.OPEN) return;
+		this.startPrefetch(threadId, opts);
+	}
+
+	private startPrefetch(threadId: string, opts?: { tail?: number }) {
 		const existing = this.prefetches.get(threadId);
 		if (existing !== undefined) {
 			clearTimeout(existing);
@@ -1177,6 +1219,7 @@ export class RealtimeClient {
 		if (timer === undefined) return;
 		clearTimeout(timer);
 		this.prefetches.delete(threadId);
+		if (this.intentPrefetch === threadId) this.intentPrefetch = undefined;
 		this.decrementSub(threadId);
 	}
 
@@ -1207,6 +1250,7 @@ export class RealtimeClient {
 			// 接管预订阅：直接复用已发出的 `sub` 与钉住的 store，不重复发包；若快照在预取期已到达则补通知终端中心
 			clearTimeout(prefetchTimer);
 			this.prefetches.delete(threadId);
+			if (this.intentPrefetch === threadId) this.intentPrefetch = undefined;
 			if (opts?.tail != null && !this.tails.has(threadId))
 				this.tails.set(threadId, opts.tail);
 			if (peekThreadStore(threadId)?.getState().snapshotReceived)
@@ -1468,6 +1512,9 @@ export class RealtimeClient {
 				return;
 			case "project_todos.changed":
 				this.emitProjectTodosChanged(msg.projectId);
+				return;
+			case "project_links.changed":
+				this.emitProjectLinksChanged(msg.projectId);
 				return;
 			case "artifacts.changed":
 				this.emitArtifactsChanged();

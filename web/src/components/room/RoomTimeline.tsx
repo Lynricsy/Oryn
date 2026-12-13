@@ -110,6 +110,7 @@ function ReplyQuote({
 }
 
 export function RoomTimeline({
+	intentKey,
 	room,
 	messages,
 	hasOlder,
@@ -122,6 +123,7 @@ export function RoomTimeline({
 	onReply,
 	onRead,
 }: {
+	intentKey?: string;
 	room: Room;
 	messages: readonly RoomMessage[];
 	hasOlder: boolean;
@@ -226,13 +228,7 @@ export function RoomTimeline({
 	}, []);
 	useEffect(() => () => cancelAnimationFrame(glide.current), []);
 
-	// 首屏直接到底；之后内容变高（新行、思考行、图片与代码高亮排版完成）时，贴底就跟上
-	const placed = useRef(false);
-	useLayoutEffect(() => {
-		if (placed.current || messages.length === 0) return;
-		placed.current = true;
-		scrollToEnd(false);
-	}, [messages.length, scrollToEnd]);
+	// 内容变高（新行、思考行、图片与代码高亮排版完成）时，贴底就跟上。
 	useEffect(() => {
 		const content = contentRef.current;
 		if (!content || typeof ResizeObserver === "undefined") return;
@@ -245,6 +241,26 @@ export function RoomTimeline({
 
 	// 加载更早的一页之后保持阅读位置：记下离底的距离，并入后还原
 	const fromBottom = useRef<number | null>(null);
+	const jumpToEnd = useCallback(
+		(smooth: boolean) => {
+			// 旧分页若还在路上，不能再用翻页前的阅读位置覆盖新的贴底意图。
+			fromBottom.current = null;
+			stick.current = true;
+			intentUntil.current = 0;
+			setAtBottom(true);
+			scrollToEnd(smooth);
+		},
+		[scrollToEnd],
+	);
+	// 首屏和每次新意图直接到底；后续消息由上面的 ResizeObserver 跟随。
+	const placed = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		if (placed.current !== null && (!intentKey || placed.current === intentKey))
+			return;
+		if (!messages.length) return;
+		placed.current = intentKey ?? "";
+		jumpToEnd(false);
+	}, [intentKey, jumpToEnd, messages.length]);
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
 		const keep = fromBottom.current;
@@ -440,12 +456,7 @@ export function RoomTimeline({
 					title={t("transcript.jumpToEnd")}
 					className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
 					style={{ bottom: dockH + 8 }}
-					onClick={() => {
-						stick.current = true;
-						intentUntil.current = 0;
-						setAtBottom(true);
-						scrollToEnd(true);
-					}}
+					onClick={() => jumpToEnd(true)}
 				>
 					<Icon name="arrowDown" size={14} />
 				</button>

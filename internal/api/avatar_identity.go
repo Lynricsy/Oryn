@@ -61,6 +61,9 @@ func (s *Server) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage}
+	if req.Duties != nil {
+		p.Duties = *req.Duties
+	}
 	if req.Persona != nil {
 		p.Persona = *req.Persona
 	}
@@ -74,6 +77,9 @@ func (s *Server) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 
 func assistantIdentityJSON(p identity.Profile) apigen.AssistantIdentity {
 	out := apigen.AssistantIdentity{Name: nonEmpty(p.Name), Title: nonEmpty(p.Title), AvatarIcon: nonEmpty(p.AvatarIcon), AvatarImage: nonEmpty(p.AvatarImage)}
+	if p.Duties != "" {
+		out.Duties = &p.Duties
+	}
 	if p.Persona != "" {
 		out.Persona = &p.Persona
 	}

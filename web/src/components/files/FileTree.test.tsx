@@ -189,6 +189,7 @@ describe("actionsFor 发布", () => {
 		name: "a.txt",
 		path: "/home/user/a.txt",
 		type: "file",
+		size: 1,
 	} as FileEntry;
 	const dir = { name: "d", path: "/home/user/d", type: "dir" } as FileEntry;
 	it("只有开了 publish 的来源、且只对文件提供「发布为公开链接」", () => {
@@ -199,9 +200,18 @@ describe("actionsFor 发布", () => {
 		);
 	});
 
-	it("不可写的来源只剩下载、复制路径与发布；根上没有任何操作", () => {
+	it("不可写的来源只剩下载、分享、复制路径与发布；根上没有任何操作", () => {
 		const ro = { ...caps, write: false, publish: true };
-		expect(actionsFor(file, ro)).toEqual(["download", "publish", "copyPath"]);
+		expect(actionsFor(file, ro)).toEqual([
+			"download",
+			"share",
+			"publish",
+			"copyPath",
+		]);
+		// 超出壳暂存上限（64 MiB）的文件只给下载
+		expect(
+			actionsFor({ ...file, size: 64 * 1024 * 1024 + 1 }, ro),
+		).not.toContain("share");
 		expect(actionsFor(dir, ro)).toEqual(["copyPath"]);
 		expect(actionsFor(null, ro)).toEqual([]);
 	});

@@ -13,6 +13,7 @@ import { ProjectGate, ProjectShell } from "../ProjectShell";
 import { AgentTab } from "./AgentTab";
 import { EnvironmentTab } from "./EnvironmentTab";
 import { GitHubTab } from "./GitHubTab";
+import { LinkedTab } from "./LinkedTab";
 import { OverviewTab } from "./OverviewTab";
 import { SchedulesTab } from "./SchedulesTab";
 import { SecretsTab } from "./SecretsTab";
@@ -23,6 +24,7 @@ export const SETTINGS_TABS = [
 	"environment",
 	"agent",
 	"github",
+	"linked",
 	"schedules",
 	"ssh",
 	"secrets",
@@ -34,6 +36,7 @@ const TAB_ICON: Record<ProjectSettingsTab, IconName> = {
 	environment: "wrench",
 	agent: "robot",
 	github: "github",
+	linked: "link",
 	schedules: "clock",
 	ssh: "hardDrives",
 	secrets: "key",
@@ -47,6 +50,7 @@ const TAB_BODY: Record<
 	environment: EnvironmentTab,
 	agent: AgentTab,
 	github: GitHubTab,
+	linked: LinkedTab,
 	schedules: SchedulesTab,
 	ssh: SshTab,
 	secrets: SecretsTab,

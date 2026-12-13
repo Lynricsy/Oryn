@@ -68,22 +68,26 @@ type Config struct {
 	HTTP *http.Client
 	// PollHTTP 是 Telegram getUpdates 的客户端（默认超时 70s）。
 	PollHTTP *http.Client
-	// DoneDelay / InputDelay 是去抖时长（默认 3s / 2s）；TitleWait 是首轮无标题线程等待自动命名的最长时间（默认 8s）。
-	DoneDelay, InputDelay, TitleWait time.Duration
+	// DoneDelay / InputDelay 是去抖时长（默认 3s / 2s）；TitleWait 是首轮无标题线程等待自动命名的最长时间（默认 8s）；
+	// AdvisorWait 是完成通知等待 advisor 全部表态的最长时间（默认 90s，见 threads/advisor.go）。
+	DoneDelay, InputDelay, TitleWait, AdvisorWait time.Duration
 	// Gateway 是官方推送网关参数；Gateway.Origin 为空 = 关闭网关（不登记、不投递 gateway 订阅）。
 	Gateway GatewayConfig
 	// RoomWatched 报告主人是否正打开着房间（realtime Hub 的 room.watch，M46）；为真时不发该房间的通知。可为 nil。
 	RoomWatched func(roomID string) bool
+	// Summary 是通知摘要的模型入口（见 summary.go）；nil = 不提供该功能。开关与超时存在 owner 表里，每次现读。
+	Summary SummaryModel
 }
 
 const (
-	defaultDoneDelay  = 3 * time.Second
-	defaultInputDelay = 2 * time.Second
-	defaultTitleWait  = 8 * time.Second
-	httpTimeout       = 15 * time.Second
-	pollTimeout       = 70 * time.Second
-	retention         = 30 * 24 * time.Hour
-	cleanupEvery      = time.Hour
+	defaultDoneDelay   = 3 * time.Second
+	defaultInputDelay  = 2 * time.Second
+	defaultTitleWait   = 8 * time.Second
+	defaultAdvisorWait = 90 * time.Second
+	httpTimeout        = 15 * time.Second
+	pollTimeout        = 70 * time.Second
+	retention          = 30 * 24 * time.Hour
+	cleanupEvery       = time.Hour
 )
 
 // 通知种类。
@@ -182,6 +186,19 @@ type pendingTimer struct {
 	waitingTitle bool
 	gen          uint64
 	titleGen     uint64
+	// waitingAdvisor（done）：本轮还有 advisor 没表态，定时器是等待上限；AdvisorsSettled 时改为普通去抖。
+	waitingAdvisor bool
+	// sum（done）：去抖期间的后台总结；awaitingSummary：定时器已到点、在等总结结束（见 summary.go）。
+	sum             *summaryJob
+	awaitingSummary bool
+}
+
+// release 停掉定时器并取消它的后台总结。
+func (pt *pendingTimer) release() {
+	pt.stop()
+	if pt.sum != nil {
+		pt.sum.cancel()
+	}
 }
 
 type eventKind int
@@ -233,6 +250,9 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 	}
 	if cfg.TitleWait <= 0 {
 		cfg.TitleWait = defaultTitleWait
+	}
+	if cfg.AdvisorWait <= 0 {
+		cfg.AdvisorWait = defaultAdvisorWait
 	}
 	if cfg.Box == nil {
 		return nil, errors.New("notify: Config.Box is required")
@@ -370,8 +390,9 @@ func signal(ch chan struct{}) {
 // ---- Observer（持线程锁调用：只操作内存并入队）----
 
 var (
-	_ threads.Observer      = (*Service)(nil)
-	_ threads.TitleObserver = (*Service)(nil)
+	_ threads.Observer        = (*Service)(nil)
+	_ threads.TitleObserver   = (*Service)(nil)
+	_ threads.AdvisorObserver = (*Service)(nil)
 )
 
 // StateChanged 实现 threads.Observer：完成 / 出错排去抖定时器，其余状态变化取消它们。
@@ -390,7 +411,15 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}
-		s.armLocked(ev.ThreadID, done, s.cfg.DoneDelay, &pendingTimer{auto: ev.Auto, gen: gen, titleGen: tgen})
+		pt := &pendingTimer{auto: ev.Auto, gen: gen, titleGen: tgen}
+		if ev.AdvisorWait {
+			// advisor 可能还会提出意见并唤醒 agent：等它们全部表态（AdvisorsSettled）再去抖，最多等 AdvisorWait
+			pt.waitingAdvisor = true
+			s.armLocked(ev.ThreadID, done, s.cfg.AdvisorWait, pt)
+			return
+		}
+		s.armLocked(ev.ThreadID, done, s.cfg.DoneDelay, pt)
+		s.startSummaryLocked(ev.ThreadID, pt)
 	case ev.State == threads.StateError && ev.Prev != threads.StateError && !ev.Focused:
 		s.cancelLocked(ev.ThreadID, done)
 		s.armLocked(ev.ThreadID, errk, s.cfg.DoneDelay, &pendingTimer{reason: ev.Reason, gen: gen, titleGen: tgen})
@@ -431,7 +460,7 @@ func (s *Service) Seen(threadID string) {
 		return
 	}
 	for k, pt := range tm {
-		pt.stop()
+		pt.release()
 		delete(tm, k)
 	}
 	delete(s.timers, threadID)
@@ -462,6 +491,22 @@ func (s *Service) TitleUpdated(threadID string) {
 	signal(s.wake)
 }
 
+// AdvisorsSettled 实现 threads.AdvisorObserver：正在等 advisor 表态的完成通知改为普通去抖（被唤醒的 agent 回到 working
+// 时由 StateChanged 取消它）。
+func (s *Service) AdvisorsSettled(threadID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	done := timerKey{kind: KindDone}
+	pt := s.timers[threadID][done]
+	if pt == nil || !pt.waitingAdvisor {
+		return
+	}
+	next := *pt
+	next.waitingAdvisor = false
+	s.armLocked(threadID, done, s.cfg.DoneDelay, &next)
+	s.startSummaryLocked(threadID, &next)
+}
+
 // TurnEnded 实现 threads.Observer（不关心）。
 func (s *Service) TurnEnded(threads.TurnEvent) {}
 
@@ -487,7 +532,7 @@ func (s *Service) cancelLocked(threadID string, key timerKey) {
 	if pt == nil {
 		return
 	}
-	pt.stop()
+	pt.release()
 	delete(tm, key)
 	if len(tm) == 0 {
 		delete(s.timers, threadID)
@@ -497,6 +542,12 @@ func (s *Service) cancelLocked(threadID string, key timerKey) {
 func (s *Service) fire(threadID string, key timerKey, pt *pendingTimer) {
 	s.mu.Lock()
 	if s.timers[threadID][key] != pt {
+		s.mu.Unlock()
+		return
+	}
+	if pt.sum != nil && !pt.sum.finished() {
+		// 总结还没结束：等它（至多单次超时），由 summaryFinished 入队，不在 emit 里等模型
+		pt.awaitingSummary = true
 		s.mu.Unlock()
 		return
 	}
@@ -594,7 +645,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 			}
 		} else {
 			s.armLocked(threadID, key, s.cfg.TitleWait, &pendingTimer{
-				auto: pt.auto, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen,
+				auto: pt.auto, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen, sum: pt.sum,
 			})
 			s.mu.Unlock()
 			s.dropUnreadIfNone(ctx, threadID)
@@ -605,7 +656,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
 	case KindDone:
-		p.Body = s.lastAssistantText(ctx, threadID)
+		p.Body = doneBody(s.lastAssistantText(ctx, threadID), pt.sum)
 	case KindError:
 		p.Body = pt.reason
 	case KindInput:
@@ -646,8 +697,7 @@ func (s *Service) threadTitle(ctx context.Context, th apigen.Thread) string {
 	return ""
 }
 
-// assistantName 是助手对话通知的标题：对话所属 Bot（M44；botID 空 = 主 Bot）的名字。主 Bot 未设置名字时跟随 agent 身份
-// （与客户端的回落一致），都没有则为 Assistant。
+// assistantName 是助手对话通知的标题：对话所属 Bot（M44；botID 空 = 主 Bot）的显示名（见 BotName）；读不到 Bot 时按主 Bot。
 func (s *Service) assistantName(ctx context.Context, botID string) string {
 	var b db.Bot
 	var err error
@@ -656,14 +706,27 @@ func (s *Service) assistantName(ctx context.Context, botID string) string {
 	} else {
 		b, err = s.st.Q.GetPrimaryBot(ctx)
 	}
-	if err == nil && b.Name != nil && *b.Name != "" {
+	if err != nil {
+		b = db.Bot{IsPrimary: 1}
+	}
+	return BotName(b, func() string {
+		if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil {
+			return *g.AgentName
+		}
+		return ""
+	})
+}
+
+// BotName 是 Bot 的显示名：Bot 自己的名字；主 Bot 未设置名字时跟随 agent 身份（agentName 只在这时才调用，与客户端的
+// 回落一致）；都没有则为 Assistant。通知与分享进来的落点列表（M52）共用。
+func BotName(b db.Bot, agentName func() string) string {
+	if b.Name != nil && *b.Name != "" {
 		return *b.Name
 	}
-	if err == nil && b.IsPrimary == 0 {
-		return "Assistant"
-	}
-	if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil && *g.AgentName != "" {
-		return *g.AgentName
+	if b.IsPrimary != 0 {
+		if n := agentName(); n != "" {
+			return n
+		}
 	}
 	return "Assistant"
 }
@@ -789,10 +852,14 @@ func (s *Service) Post(ctx context.Context, threadID, title, body string) error 
 }
 
 // PostThread 立即为线程生成一条通知（不去抖）：标题取线程标题，正文为 body；kind 只能是 done / input / error。
+// done 的正文按 Markdown 转成纯文本摘要（主线消息原文经它推送）；input / error 原样保留。
 // 线程不存在或已归档则不发。M14 的 GitHub 事件（PR 合并、回流暂停、CI 仍失败）经它送达。
 func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
+	}
+	if kind == KindDone {
+		body = plainSummary(body, maxPushBody)
 	}
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), Kind: kind, Body: body}
 	th, err := s.th.Get(ctx, threadID)
@@ -847,7 +914,7 @@ func pendingRow(d db.InsertNotificationDeliveryParams) db.NotificationDelivery {
 		Target: d.Target, Status: statusPending, NextAttemptAt: &next, CreatedAt: d.CreatedAt}
 }
 
-// lastAssistantText 返回最近一条有文本的 assistant 消息的摘要（≤200 字符），没有则空。
+// lastAssistantText 返回最近一条有文本的 assistant 消息的 Markdown 原文，没有则空。
 func (s *Service) lastAssistantText(ctx context.Context, threadID string) string {
 	rows, err := s.st.Reader().ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: threadID, Limit: 20})
 	if err != nil {
@@ -856,7 +923,7 @@ func (s *Service) lastAssistantText(ctx context.Context, threadID string) string
 	for _, r := range rows {
 		m, ok := transcript.ParseMessage(transcript.Entry{Seq: r.Seq, Type: "message", Payload: r.Payload})
 		if ok && m.Role == "assistant" && m.Text != "" {
-			return transcript.Snippet(m.Text, 200)
+			return m.Text
 		}
 	}
 	return ""

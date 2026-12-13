@@ -302,6 +302,7 @@ type Bot struct {
 	ShortID            *string `json:"shortId"`
 	Patrol             *int64  `json:"patrol"`
 	FirstRun           int64   `json:"firstRun"`
+	Duties             string  `json:"duties"`
 }
 
 type BotImport struct {
@@ -994,10 +995,11 @@ type MemoryEndpoint struct {
 }
 
 type MemoryModel struct {
-	Purpose     string `json:"purpose"`
-	ProviderKey string `json:"providerKey"`
-	ModelID     string `json:"modelId"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Purpose       string  `json:"purpose"`
+	ProviderKey   string  `json:"providerKey"`
+	ModelID       string  `json:"modelId"`
+	UpdatedAt     int64   `json:"updatedAt"`
+	ThinkingLevel *string `json:"thinkingLevel"`
 }
 
 type MemoryProject struct {
@@ -1171,6 +1173,15 @@ type OrbEvent struct {
 	Detail    string `json:"detail"`
 }
 
+type OrbRepo struct {
+	OrbID     string  `json:"orbId"`
+	ProjectID string  `json:"projectId"`
+	MountName string  `json:"mountName"`
+	State     string  `json:"state"`
+	Error     *string `json:"error"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
 type OrbSample struct {
 	OrbID         string  `json:"orbId"`
 	Ts            int64   `json:"ts"`
@@ -1212,34 +1223,38 @@ type OrbSetupRun struct {
 }
 
 type Owner struct {
-	ID                       int64   `json:"id"`
-	DisplayName              string  `json:"displayName"`
-	UserHandle               []byte  `json:"userHandle"`
-	CreatedAt                int64   `json:"createdAt"`
-	GitName                  *string `json:"gitName"`
-	GitEmail                 *string `json:"gitEmail"`
-	AgentAvatarIcon          *string `json:"agentAvatarIcon"`
-	AgentAvatarImage         *string `json:"agentAvatarImage"`
-	UserAvatarIcon           *string `json:"userAvatarIcon"`
-	UserAvatarImage          *string `json:"userAvatarImage"`
-	AgentName                *string `json:"agentName"`
-	AssistantName            *string `json:"assistantName"`
-	AssistantAvatarIcon      *string `json:"assistantAvatarIcon"`
-	AssistantAvatarImage     *string `json:"assistantAvatarImage"`
-	NewThreadTarget          string  `json:"newThreadTarget"`
-	AutoPublishArtifacts     int64   `json:"autoPublishArtifacts"`
-	GithubAutomationIdentity string  `json:"githubAutomationIdentity"`
-	SelectionActions         string  `json:"selectionActions"`
-	Language                 string  `json:"language"`
-	GenerativeUi             int64   `json:"generativeUi"`
-	AiConsentAt              *int64  `json:"aiConsentAt"`
-	AiConsentRecipients      string  `json:"aiConsentRecipients"`
-	PasswordHash             *string `json:"passwordHash"`
-	TotpSecretEnc            []byte  `json:"totpSecretEnc"`
-	TotpLastStep             int64   `json:"totpLastStep"`
-	AgentAutoResume          int64   `json:"agentAutoResume"`
-	ComposerLearning         int64   `json:"composerLearning"`
-	ComposerPhrasesEnabled   int64   `json:"composerPhrasesEnabled"`
+	ID                         int64   `json:"id"`
+	DisplayName                string  `json:"displayName"`
+	UserHandle                 []byte  `json:"userHandle"`
+	CreatedAt                  int64   `json:"createdAt"`
+	GitName                    *string `json:"gitName"`
+	GitEmail                   *string `json:"gitEmail"`
+	AgentAvatarIcon            *string `json:"agentAvatarIcon"`
+	AgentAvatarImage           *string `json:"agentAvatarImage"`
+	UserAvatarIcon             *string `json:"userAvatarIcon"`
+	UserAvatarImage            *string `json:"userAvatarImage"`
+	AgentName                  *string `json:"agentName"`
+	AssistantName              *string `json:"assistantName"`
+	AssistantAvatarIcon        *string `json:"assistantAvatarIcon"`
+	AssistantAvatarImage       *string `json:"assistantAvatarImage"`
+	NewThreadTarget            string  `json:"newThreadTarget"`
+	AutoPublishArtifacts       int64   `json:"autoPublishArtifacts"`
+	GithubAutomationIdentity   string  `json:"githubAutomationIdentity"`
+	SelectionActions           string  `json:"selectionActions"`
+	Language                   string  `json:"language"`
+	GenerativeUi               int64   `json:"generativeUi"`
+	AiConsentAt                *int64  `json:"aiConsentAt"`
+	AiConsentRecipients        string  `json:"aiConsentRecipients"`
+	PasswordHash               *string `json:"passwordHash"`
+	TotpSecretEnc              []byte  `json:"totpSecretEnc"`
+	TotpLastStep               int64   `json:"totpLastStep"`
+	AgentAutoResume            int64   `json:"agentAutoResume"`
+	ComposerLearning           int64   `json:"composerLearning"`
+	ComposerPhrasesEnabled     int64   `json:"composerPhrasesEnabled"`
+	NotifySummary              int64   `json:"notifySummary"`
+	NotifySummaryTimeoutMs     int64   `json:"notifySummaryTimeoutMs"`
+	NotifySummaryModel         *string `json:"notifySummaryModel"`
+	NotifySummaryThinkingLevel *string `json:"notifySummaryThinkingLevel"`
 }
 
 type OwnerMemoryChange struct {
@@ -1407,6 +1422,16 @@ type Project struct {
 	Hosted                  bool    `json:"hosted"`
 	UntrustedCredentials    string  `json:"untrustedCredentials"`
 	AgentAutoResume         *bool   `json:"agentAutoResume"`
+}
+
+type ProjectLink struct {
+	ProjectID       string `json:"projectId"`
+	LinkedProjectID string `json:"linkedProjectId"`
+	MountName       string `json:"mountName"`
+	AutoMount       bool   `json:"autoMount"`
+	Note            string `json:"note"`
+	CreatedAt       int64  `json:"createdAt"`
+	UpdatedAt       int64  `json:"updatedAt"`
 }
 
 type ProjectPrebuild struct {
@@ -1589,6 +1614,7 @@ type ResearchSetting struct {
 	MineSince      *int64  `json:"mineSince"`
 	CappedDay      *string `json:"cappedDay"`
 	UpdatedAt      int64   `json:"updatedAt"`
+	ThinkingLevel  *string `json:"thinkingLevel"`
 }
 
 type ResearchTopic struct {
@@ -2072,6 +2098,7 @@ type ThreadShareIdentity struct {
 
 type ThreadWorkState struct {
 	ThreadID             string  `json:"threadId"`
+	ProjectID            string  `json:"projectId"`
 	Head                 *string `json:"head"`
 	Uncommitted          int64   `json:"uncommitted"`
 	UncommittedTruncated int64   `json:"uncommittedTruncated"`

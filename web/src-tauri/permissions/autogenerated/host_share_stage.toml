@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-share-stage"
+description = "Enables the host_share_stage command without any pre-configured scope."
+commands.allow = ["host_share_stage"]
+
+[[permission]]
+identifier = "deny-host-share-stage"
+description = "Denies the host_share_stage command without any pre-configured scope."
+commands.deny = ["host_share_stage"]

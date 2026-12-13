@@ -15,8 +15,8 @@ func TestE2EAssistantIdentity(t *testing.T) {
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	ws := s.dial()
 	var got map[string]any
-	s.rest("PUT", "/api/v1/settings/assistant-identity", map[string]any{"name": "酒狐", "title": "工程搭档", "persona": "  说话简短。\n先给结论。  "}, &got, 200)
-	assert.Equal(t, map[string]any{"name": "酒狐", "title": "工程搭档", "persona": "说话简短。\n先给结论。"}, got)
+	s.rest("PUT", "/api/v1/settings/assistant-identity", map[string]any{"name": "酒狐", "title": "工程搭档", "duties": " 巡检服务器。 ", "persona": "  说话简短。\n先给结论。  "}, &got, 200)
+	assert.Equal(t, map[string]any{"name": "酒狐", "title": "工程搭档", "duties": "巡检服务器。", "persona": "说话简短。\n先给结论。"}, got)
 	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "assistant.identity.changed" })
 
 	s.rest("GET", "/api/v1/settings/assistant-identity", nil, &got, 200)

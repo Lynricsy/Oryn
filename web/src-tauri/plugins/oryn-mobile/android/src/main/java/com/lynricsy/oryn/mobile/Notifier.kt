@@ -10,14 +10,13 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
-import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import java.util.Locale
 
 /**
  * 系统通知。前台（壳的 `notify`）与后台推送（UnifiedPush / FCM，进程可能刚被拉起、插件未加载）
- * 共用这里；点击 → `oryn://…` 深链接 → deep-link 插件 → Rust `open_path`。
+ * 共用这里；点击 → `oryn://…` 深链接 → Rust（同进程新建 Activity 时由 [OrynMobilePlugin] 补送）。
  * 可一触作答的 input 另带作答按钮（[AnswerReceiver]），作答后按 [State] 重绘同一条通知；撤回见 [withdraw]。
  */
 object Notifier {
@@ -165,6 +164,21 @@ object Notifier {
     return hit
   }
 
+  /**
+   * 清掉已显示的消息通知：`path` 为线程路径时只清该线程的那一条（tag 同 [PushPayload.tagFor]），null 清全部
+   * （只清本类发出的 [NOTIFY_ID]，不碰别的通知）。
+   */
+  fun clear(context: Context, path: String?) {
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    if (path != null) {
+      nm.cancel(PushPayload.tagFor(path, ""), NOTIFY_ID)
+      return
+    }
+    for (n in nm.activeNotifications) {
+      if (n.id == NOTIFY_ID) nm.cancel(n.tag, NOTIFY_ID)
+    }
+  }
+
   private fun show(context: Context, model: PushPayload.Model, lang: String?, state: State?): Boolean {
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PushPayload.deepLink(model.path)))
       .setPackage(context.packageName)
@@ -191,11 +205,7 @@ object Notifier {
       .setKey("oryn-self")
       .setName(if (isZh(lang)) "我" else "Me")
       .build()
-    val senderKey = if (avatar.kind == PushPayload.AVATAR_ASSISTANT && !model.path.startsWith("/t/")) {
-      "oryn-assistant"
-    } else {
-      model.tag
-    }
+    val senderKey = PushPayload.shortcutId(model.path)
     val senderIcon = IconCompat.createWithBitmap(avatarBitmap)
     val sender = Person.Builder()
       .setKey(senderKey)
@@ -209,7 +219,9 @@ object Notifier {
       .addMessage(body, ts, sender)
     // Android 11+ / HyperOS 会话通知要求绑定 long-lived Conversation Shortcut：
     // 缺少 shortcutId 时系统会退回普通 MessagingStyle 样式（左侧显示 App 图标，展开后像群聊）。
-    val shortcutId = pushConversationShortcut(context, senderKey, senderName, sender, senderIcon, intent)
+    // 只给路径中有完整线程 id 的会话附上直达分享目标，不从别的快捷方式借用线程。
+    val threadId = PushPayload.threadOf(model.path)
+    val shortcutId = pushConversationShortcut(context, senderKey, senderName, sender, senderIcon, intent, threadId)
     val builder = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_stat_oryn)
       .setLargeIcon(avatarBitmap)
@@ -243,7 +255,8 @@ object Notifier {
 
   /**
    * 推送 / 更新一条 long-lived 会话快捷方式，让系统将通知识别为单聊 Conversation Notification
-   *（左侧显示发送者大圆头像 + 右下角 Oryn 应用角标，展开态也不套群聊壳）。失败时返回 null 静默降级。
+   *（左侧显示发送者大圆头像 + 右下角 Oryn 应用角标，展开态也不套群聊壳）。知道线程 id 时同时是直达分享目标
+   *（[IntakeShortcuts.conversation]），覆盖页面发布的同名目标也不丢类别与线程 id。失败时返回 null 静默降级。
    */
   private fun pushConversationShortcut(
     context: Context,
@@ -252,16 +265,11 @@ object Notifier {
     sender: Person,
     icon: IconCompat,
     intent: Intent,
+    threadId: String?,
   ): String? {
     if (shortcutId.isBlank() || label.isBlank()) return null
     return try {
-      val shortcut = ShortcutInfoCompat.Builder(context, shortcutId)
-        .setShortLabel(label)
-        .setLongLived(true)
-        .setIcon(icon)
-        .setPerson(sender)
-        .setIntent(intent)
-        .build()
+      val shortcut = IntakeShortcuts.conversation(context, shortcutId, label, sender, icon, intent, threadId)
       ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
       shortcutId
     } catch (_: Exception) {

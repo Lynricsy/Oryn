@@ -261,6 +261,9 @@ type pendingCmd struct {
 	internal chan json.RawMessage
 	// after 在应答到达后、持有线程锁时执行（如 get_state 刷新缓冲）。
 	after func(t *thread, resp omprpc.Envelope, data json.RawMessage)
+	// refreshesState 标记控制面内部刷新缓存 state 的 get_state（refreshStateLocked）：它在途时缓存的 state 已知过时，
+	// 快照省略 state，让订阅方自己补拉（见 stateRefreshPendingLocked）。
+	refreshesState bool
 	// leafBefore / revBefore 是 switch_leaf / navigate_tree 受理时的叶子与转录版本：
 	// 之后得到的新叶子与 leafBefore 不同即视为切换了分支；若在此期间 oryn-leaf 入库已将叶子切到位并推进过版本，则不重复推进。
 	leafBefore *string
@@ -281,6 +284,8 @@ type pendingCmd struct {
 	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
 	// 投递凭据（markSentLocked）。
 	beforeSend func(t *thread, line []byte)
+	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
+	onSendFailure func(t *thread, reason string)
 }
 
 // responseHead 是应答中本包关心的字段。
@@ -841,6 +846,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	}
 	// 状态与流都到位才算就绪（二者经不同的 yamux 流到达，先后不定）
 	t.live.AgentReady()
+	t.advisorReadyLocked()
 	s.notifyReadyWaiters(t, apigen.AgentStatusReady)
 	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
 	s.registerChatSecretsLocked(t, nil)
@@ -1182,12 +1188,6 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 	return true
 }
 
-// frameHeadExtra 是线程服务（而非实时缓冲）关心的帧字段。
-type frameHeadExtra struct {
-	Type  string  `json:"type"`
-	Title *string `json:"title"`
-}
-
 func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []byte) {
 	env, err := omprpc.ParseEnvelope(line)
 	if err != nil {
@@ -1205,16 +1205,27 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.onResponse(ctx, t, env, frame)
 		return
 	}
-	var x frameHeadExtra
-	_ = json.Unmarshal(line, &x)
+	// 音频块与 data URL 在实时帧里裁掉（见 elideLiveMedia）：其后的实时缓冲、广播、observer 与活动都只拿改写后的帧
+	line = elideLiveMedia(line)
+	frame = line
+	h, activity := decodeAgentFrame(env.Type, frame)
+	var title string
+	if env.Type == "session_info_update" {
+		var info struct {
+			Title *string `json:"title"`
+		}
+		_ = json.Unmarshal(line, &info)
+		title = cleanTitle(derefStr(info.Title))
+	}
 
 	t.mu.Lock()
-	eff := t.live.ApplyFrame(frame)
-	switch x.Type {
+	eff := t.live.applyFrame(frame, h)
+	switch env.Type {
 	case "agent_start":
 		t.settled = false
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)
+		t.advisorTurnStartLocked()
 	case "message_start":
 		onMessageStartLocked(t, line)
 	case "session_settled":
@@ -1239,7 +1250,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "host_uri_cancel":
 		cancelHostURILocked(t, line)
 	case "session_info_update":
-		if title := cleanTitle(derefStr(x.Title)); title != "" {
+		if title != "" {
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
@@ -1251,6 +1262,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
 		onRunEndLocked(t, line)
+		s.advisorTurnEndLocked(t, line)
+	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
+		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
 		s.onPromptResultLocked(t, line)
 	}
@@ -1269,7 +1283,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.refreshStateLocked(t)
 	}
 	s.recompute(ctx, t)
-	s.setActivityLocked(ctx, t, frameActivity(x.Type, line))
+	if t.state == StateWorking {
+		s.setActivityLocked(ctx, t, activity)
+	}
 	t.mu.Unlock()
 	if eff.AgentActivity {
 		s.touchAgent(orbID)
@@ -1361,6 +1377,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		if r.Success && t.live.pendingAsync {
 			s.refreshStateLocked(t)
 		}
+	case "set_todos":
+		// 面板编辑的清单同样只在 get_state 里：刷新快照用的 state，重新订阅时不回退到编辑前的清单
+		if r.Success {
+			s.refreshStateLocked(t)
+		}
 	case "omfg":
 		// M12.2：用户发起的 omfg 保存成功后回写中央配置，回写结果并进应答再交付
 		if s.omfgSaveLocked(t, p, env, frame, r) {
@@ -1408,6 +1429,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
 			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, fail)
+			}
 			s.deliver(p, resp)
 			s.failTagged(t.id, p, fail)
 		}
@@ -1541,7 +1565,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 		return
 	}
 	frame := []byte(`{"type":"get_state"}`)
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
 		}
@@ -1566,6 +1590,17 @@ func (s *Service) refreshStateLocked(t *thread) {
 		}
 		s.syncModelLocked(t, data)
 	}})
+}
+
+// stateRefreshPendingLocked 报告是否有内部刷新 state 的 get_state 在途：期间缓存的 state 已过时（例如 todo 工具刚改了清单），
+// 应答只写缓存、不推送给订阅方，所以这时订阅拿到的快照不能带旧 state。调用方持有 t.mu。
+func (t *thread) stateRefreshPendingLocked() bool {
+	for _, p := range t.pending {
+		if p.refreshesState {
+			return true
+		}
+	}
+	return false
 }
 
 // queryLeafLocked 在 navigate_tree 成功后向 agent 发内部 get_tree，以应答的 leafId（即 sessionManager.getLeafId()，
@@ -1786,13 +1821,13 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			return nil, err
 		}
 		if len(files) > 0 {
-			// 助手对话引用文件库：绑定到本对话，消息末尾追加沙箱路径的附件块
+			// 助手对话与 Space 协调对话（M52）引用文件库：绑定到本对话，消息末尾追加沙箱路径的附件块
 			if frame, err = s.withLibraryFiles(ctx, t, frame, files); err != nil {
 				return nil, err
 			}
 		}
 	} else if len(files) > 0 {
-		return nil, errf("invalid", orynFilesKey+" is only accepted in assistant conversations")
+		return nil, errf("invalid", orynFilesKey+" is only accepted in assistant and Space conversations")
 	}
 	// M18：orb 线程的 SSH 主机由 Oryn 集中管理并下发，agent 自己改 ssh.json 会被下一次下发覆盖；
 	// 旧版 runner 的线程管理的是那台机器自己的 ssh.json，照常放行。
@@ -2116,6 +2151,9 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 			continue
 		}
 		if err := s.enqueueLocked(t, head.frame, head.p); err != nil {
+			if head.p.onSendFailure != nil {
+				head.p.onSendFailure(t, err.Error())
+			}
 			s.failCmd(t, head.p, err.Error())
 		}
 	}

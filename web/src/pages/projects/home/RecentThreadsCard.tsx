@@ -40,7 +40,12 @@ export function RecentThreadsCard({
 				{recent.length > 0 ? (
 					<ul className="-mx-2">
 						{recent.map((th) => (
-							<ProjectThreadRow key={th.id} thread={th} now={now} />
+							<ProjectThreadRow
+								key={th.id}
+								thread={th}
+								projectId={project.id}
+								now={now}
+							/>
 						))}
 					</ul>
 				) : (

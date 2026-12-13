@@ -3,8 +3,8 @@
  * 各作用域下的列表组装。界面与数据获取在 `components/composer/MentionMenu.tsx`。
  *
  * 对照 omp `autocomplete/mentions/{parse,scopes,style}.ts`：
- * - 作用域栏 Files / Models / Chat / Git / MCP / SSH / Secrets，顺序即 Tab 轮换顺序；
- * - Files 是裸 `@查询`（没有命名空间，靠调色板「钉住」），其它作用域是 `@m:` / `@chat:` / `@git:` / `@mcp:` / `@ssh:` / `@s:`；
+ * - 作用域栏 Files / Models / Chat / Git / Integrations / SSH / Secrets，顺序即 Tab 轮换顺序；
+ * - Files 是裸 `@查询`（没有命名空间，靠调色板「钉住」），其它作用域是 `@m:` / `@chat:` / `@git:` / `@int:` / `@ssh:` / `@s:`；
  * - 语法本身也能落进某个作用域：`@"…`、`@./`、`@../`、`@~/`、`@/`、`@C:\` 是 Files，`@#12` 是 Git。
  *
  * 触发边界（同 `RefMenu` 的 `#` 规则）：`@` 须在行首、空白、`"` `'` `` ` `` `(` `<` `=` 之后，或紧跟非 ASCII 字符
@@ -36,40 +36,90 @@ export type MentionScopeId =
 	| "ssh"
 	| "secrets";
 
+/** omp 的提及类别（`get_mention_candidates` 的 `lock` 与候选的 `group`）。 */
+export type CoreMentionCategory =
+	| "files"
+	| "models"
+	| "chat"
+	| "vcs"
+	| "integrations"
+	| "ssh"
+	| "secrets";
+
 export interface MentionScopeDef {
 	id: MentionScopeId;
 	/** 草稿里的 `@<namespace>:`；Files 没有 */
 	namespace?: string;
+	/** 本端占位与列表的样式类别 */
 	category: TokenCategory;
+	/** 对应的 omp 提及类别：选中作用域时作为 `lock` 发给 Core，候选的 `group` 也是它 */
+	core: CoreMentionCategory;
 	glyph: string;
 }
 
 /** 全部作用域，顺序即 Tab 轮换顺序（同 omp `MENTION_SCOPES`）。 */
 export const MENTION_SCOPES: readonly MentionScopeDef[] = [
-	{ id: "files", category: "files", glyph: GLYPH.mentionFile },
-	{ id: "models", namespace: "m", category: "models", glyph: GLYPH.model },
-	{ id: "chat", namespace: "chat", category: "chat", glyph: GLYPH.session },
-	{ id: "git", namespace: "git", category: "vcs", glyph: GLYPH.branch },
-	{ id: "mcp", namespace: "mcp", category: "mcp", glyph: GLYPH.mcp },
-	{ id: "ssh", namespace: "ssh", category: "ssh", glyph: GLYPH.ssh },
-	{ id: "secrets", namespace: "s", category: "secrets", glyph: GLYPH.secret },
+	{ id: "files", category: "files", core: "files", glyph: GLYPH.mentionFile },
+	{
+		id: "models",
+		namespace: "m",
+		category: "models",
+		core: "models",
+		glyph: GLYPH.model,
+	},
+	{
+		id: "chat",
+		namespace: "chat",
+		category: "chat",
+		core: "chat",
+		glyph: GLYPH.session,
+	},
+	{
+		id: "git",
+		namespace: "git",
+		category: "vcs",
+		core: "vcs",
+		glyph: GLYPH.branch,
+	},
+	// omp 的 integrations：MCP 资源与可提及的 eval prelude（computer、browser）；本端样式沿用 mcp
+	{
+		id: "mcp",
+		namespace: "int",
+		category: "mcp",
+		core: "integrations",
+		glyph: GLYPH.mcp,
+	},
+	{
+		id: "ssh",
+		namespace: "ssh",
+		category: "ssh",
+		core: "ssh",
+		glyph: GLYPH.ssh,
+	},
+	{
+		id: "secrets",
+		namespace: "s",
+		category: "secrets",
+		core: "secrets",
+		glyph: GLYPH.secret,
+	},
 ];
 
 const SCOPE_BY_ID = new Map(MENTION_SCOPES.map((s) => [s.id, s]));
 const SCOPE_BY_NAMESPACE = new Map(
 	MENTION_SCOPES.filter((s) => s.namespace).map((s) => [s.namespace, s]),
 );
-const SCOPE_BY_CATEGORY = new Map(MENTION_SCOPES.map((s) => [s.category, s]));
+const CATEGORY_BY_GROUP = new Map<string, TokenCategory>(
+	MENTION_SCOPES.map((s) => [s.core, s.category]),
+);
 
 export function mentionScope(id: MentionScopeId): MentionScopeDef {
 	return SCOPE_BY_ID.get(id) as MentionScopeDef;
 }
 
-/** 认得的类别；Core 将来新增的类别按文件处理（只影响图标与颜色）。 */
+/** Core 候选 `group` 对应的本端类别；Core 将来新增的类别按文件处理（只影响图标与颜色）。 */
 export function mentionCategory(group: string): TokenCategory {
-	return SCOPE_BY_CATEGORY.has(group as TokenCategory)
-		? (group as TokenCategory)
-		: "files";
+	return CATEGORY_BY_GROUP.get(group) ?? "files";
 }
 
 /** 光标前正在输入的 `@` 提及。 */

@@ -9,6 +9,8 @@ type S = components["schemas"];
 
 const HOME = "/home/user";
 const REPO = `${HOME}/workspace/repo`;
+/** 关联仓库的挂载目录（M53）：`<LINKED>/<挂载名>` */
+const LINKED = `${HOME}/workspace/linked`;
 const MAX_FILE = 512 * 1024 * 1024;
 
 type Node =
@@ -24,6 +26,8 @@ interface OrbFs {
 		files: GitFile[];
 		commits: (S["GitCommit"] & { files: GitFile[] })[];
 	};
+	/** 关联仓库的 git 假数据（挂载名 → 数据），第一次访问时生成 */
+	linked: Map<string, OrbFs["git"]>;
 }
 
 const enc = new TextEncoder();
@@ -177,6 +181,57 @@ function seedGit(): OrbFs["git"] {
 	return { files, commits };
 }
 
+/** 关联仓库（M53）的 git 假数据：一个未推送的提交与两个未提交的文件。 */
+function linkedGit(fs: OrbFs, mount: string): OrbFs["git"] {
+	let git = fs.linked.get(mount);
+	if (git) return git;
+	const change = (
+		path: string,
+		status: GitFile["status"],
+		removed: string[],
+		added: string[],
+	): GitFile => ({
+		path,
+		status,
+		staged: "none",
+		binary: false,
+		additions: added.length,
+		deletions: removed.length,
+		patch: patchOf(path, removed, added),
+	});
+	git = {
+		files: [
+			change(
+				"packages/coding-agent/src/modes/rpc/rpc-mode.ts",
+				"modified",
+				["\treturn { ok: true };"],
+				["\treturn { ok: true, seq: session.seq };"],
+			),
+			change("notes/session-seq.md", "untracked", [], ["# 会话序号"]),
+		],
+		commits: [
+			{
+				sha: "7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d",
+				shortSha: "7c8d9e0",
+				subject: "feat(rpc): 暴露会话序号",
+				authorName: "Oryn Agent",
+				authorEmail: "agent@oryn.dev",
+				ts: NOW - 25 * 60_000,
+				files: [
+					change(
+						"packages/coding-agent/src/session/seq.ts",
+						"added",
+						[],
+						["export let seq = 0;"],
+					),
+				],
+			},
+		],
+	};
+	fs.linked.set(mount, git);
+	return git;
+}
+
 const orbs = new Map<string, OrbFs>();
 /** 额外的种子文件（orb id → 相对 `$HOME` 的路径 → 内容）；`resetOrbFs` 不清它，下次建树时照放。 */
 const extraSeeds = new Map<string, Record<string, string>>();
@@ -188,6 +243,18 @@ export function seedOrbFiles(
 ): void {
 	extraSeeds.set(orbId, { ...extraSeeds.get(orbId), ...files });
 	orbs.delete(orbId);
+}
+
+/** 给某台 orb 放一个克隆好的关联仓库（M53）：`~/workspace/linked/<mount>/` 下几份文件。 */
+export function seedLinkedRepo(orbId: string, mount: string): void {
+	const dir = `workspace/linked/${mount}`;
+	seedOrbFiles(orbId, {
+		[`${dir}/README.md`]: `# ${mount}\n\nOryn 的 agent 内核。\n`,
+		[`${dir}/packages/coding-agent/src/modes/rpc/rpc-mode.ts`]:
+			"export function hello() {\n\treturn { ok: true, seq: session.seq };\n}\n",
+		[`${dir}/packages/coding-agent/src/session/seq.ts`]:
+			"export let seq = 0;\n",
+	});
 }
 
 function orbFs(orbId: string): OrbFs {
@@ -224,6 +291,7 @@ function orbFs(orbId: string): OrbFs {
 		nodes,
 		workdir: orbId.endsWith("e8") ? `${HOME}/workspace` : REPO,
 		git: seedGit(),
+		linked: new Map(),
 	};
 	orbs.set(orbId, fs);
 	return fs;
@@ -323,8 +391,24 @@ async function handleFs(
 	url: URL,
 ): Promise<Response> {
 	const m = req.method.toUpperCase();
-	if (op === "roots" && m === "GET")
-		return json({ home: scope.home, workdir: scope.workdir });
+	if (op === "roots" && m === "GET") {
+		// 关联仓库（M53）：`~/workspace/linked/` 下的目录，按挂载名；runner 线程没有
+		const linked =
+			scope.home === HOME
+				? children(fs, LINKED)
+						.filter((p) => fs.nodes.get(p)?.type === "dir")
+						.sort()
+						.map((path) => ({
+							mountName: path.slice(LINKED.length + 1),
+							path,
+						}))
+				: [];
+		return json({
+			home: scope.home,
+			workdir: scope.workdir,
+			...(linked.length > 0 ? { linked } : {}),
+		} satisfies S["FsRoots"]);
+	}
 	let body: Record<string, unknown> = {};
 	if (m === "POST") {
 		try {
@@ -479,16 +563,48 @@ async function handleGit(
 	url: URL,
 ): Promise<Response> {
 	const m = req.method.toUpperCase();
-	const root = url.searchParams.get("root");
-	const inRepo = (r: string | null | undefined) => {
-		const p = normalize(r ?? scope.workdir);
-		return p !== null && (p === REPO || p.startsWith(`${REPO}/`));
-	};
-	const base: S["GitBase"] = {
+	// 暂存类请求的仓库参数在请求体里，其余在查询串里
+	const body =
+		m === "POST" ? ((await req.json()) as S["GitPathsRequest"]) : undefined;
+	const root = body ? (body.root ?? null) : url.searchParams.get("root");
+	const mount = body ? (body.mount ?? null) : url.searchParams.get("mount");
+	if (root !== null && mount !== null)
+		return fail(400, "invalid_request", "root and mount are exclusive");
+	let repoDir = REPO;
+	let git = fs.git;
+	let branch = "oryn/files-panel";
+	let base: S["GitBase"] = {
 		name: "main",
 		ref: "refs/remotes/origin/main",
 		mergeBase: "0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e",
 		approximate: false,
+	};
+	// 关联仓库（M53）：`$HOME/workspace/linked/<mount>`，基线是控制面注入的关联项目基线（mock 固定 oryn）；
+	// 目录不存在时与「不是仓库」相同
+	if (mount !== null) {
+		repoDir = `${LINKED}/${mount}`;
+		if (fs.nodes.get(repoDir)?.type !== "dir")
+			return op === "status"
+				? json({
+						repo: false,
+						scope: "all",
+						files: [],
+						truncated: false,
+					} satisfies S["GitStatus"])
+				: fail(409, "not_a_repo");
+		git = linkedGit(fs, mount);
+		branch = "oryn/session-seq";
+		base = {
+			name: "oryn",
+			ref: "refs/remotes/origin/oryn",
+			mergeBase: "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+			approximate: false,
+		};
+	}
+	const inRepo = (r: string | null | undefined) => {
+		if (mount !== null) return true;
+		const p = normalize(r ?? scope.workdir);
+		return p !== null && (p === REPO || p.startsWith(`${REPO}/`));
 	};
 	if (op === "status" && m === "GET") {
 		if (!inRepo(root))
@@ -502,19 +618,19 @@ async function handleGit(
 		const scope = (url.searchParams.get("scope") ?? "all") as S["GitScope"];
 		let files: GitFile[];
 		if (scope === "commit") {
-			const c = fs.git.commits.find((x) =>
+			const c = git.commits.find((x) =>
 				x.sha.startsWith(url.searchParams.get("commit") ?? "-"),
 			);
 			if (!c) return fail(500, "git_failed", "unknown commit");
 			files = c.files;
-		} else if (scope === "uncommitted") files = fs.git.files;
-		else files = [...fs.git.commits.flatMap((c) => c.files), ...fs.git.files];
+		} else if (scope === "uncommitted") files = git.files;
+		else files = [...git.commits.flatMap((c) => c.files), ...git.files];
 		const byPath = new Map(files.map((f) => [f.path, f]));
 		return json({
 			repo: true,
-			root: REPO,
-			branch: "oryn/files-panel",
-			head: fs.git.commits[0]?.sha,
+			root: repoDir,
+			branch,
+			head: git.commits[0]?.sha,
 			base,
 			scope,
 			files: [...byPath.values()].map(publicFile),
@@ -527,10 +643,10 @@ async function handleGit(
 		const scope = url.searchParams.get("scope");
 		const pool =
 			scope === "commit"
-				? (fs.git.commits.find((c) =>
+				? (git.commits.find((c) =>
 						c.sha.startsWith(url.searchParams.get("commit") ?? "-"),
 					)?.files ?? [])
-				: [...fs.git.files, ...fs.git.commits.flatMap((c) => c.files)];
+				: [...git.files, ...git.commits.flatMap((c) => c.files)];
 		const f = pool.find((x) => x.path === path);
 		if (!f)
 			return json({
@@ -550,13 +666,12 @@ async function handleGit(
 	if (op === "commits" && m === "GET") {
 		if (!inRepo(root)) return fail(409, "not_a_repo");
 		return json({
-			commits: fs.git.commits.map(({ files: _f, ...c }) => c),
+			commits: git.commits.map(({ files: _f, ...c }) => c),
 			truncated: false,
 		} satisfies S["GitCommitList"]);
 	}
-	if ((op === "stage" || op === "unstage") && m === "POST") {
-		const body = (await req.json()) as S["GitPathsRequest"];
-		for (const f of fs.git.files)
+	if ((op === "stage" || op === "unstage") && body) {
+		for (const f of git.files)
 			if (body.paths.includes(f.path))
 				f.staged = op === "stage" ? "full" : "none";
 		return new Response(null, { status: 204 });

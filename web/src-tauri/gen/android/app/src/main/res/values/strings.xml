@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">"Oryn"</string>
     <string name="main_activity_title">"Oryn"</string>
+    <!-- 选中文字菜单里的入口（ACTION_PROCESS_TEXT） -->
+    <string name="process_text_label">Ask Oryn</string>
 </resources>

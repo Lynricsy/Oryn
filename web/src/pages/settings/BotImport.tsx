@@ -4,7 +4,7 @@
  * 1. 来源：模板库（M49 起按分类分组，多于 8 个时可搜索；卡片是名字、一句话介绍、什么时候汇报、建议接的触发、「先报告再动手」、
  *    技能 / 例程数）；粘贴或上传 `.oryn-bot.json`（先在本地查空、2 MiB 与 JSON 语法）；
  *    「从别的助手」给出按当前语言的导出提示词与复制，主人把旧助手回的 JSON 粘回「粘贴或上传」。`?from=templates` 直接打开模板。
- * 2. 预览（`POST bots/import/preview`）：每个 Bot 的去向（新建 / 已导入将合并 / 同名冲突：改名新建或跳过）、persona 与备忘全文、
+ * 2. 预览（`POST bots/import/preview`）：每个 Bot 的去向（新建 / 已导入将合并 / 同名冲突：改名新建或跳过）、工作内容、persona 与备忘全文、
  *    上手说明（M49：第一次对话、什么时候汇报、建议接的触发——写明只是建议、不会自动建，指令可展开全文）、
  *    技能与例程逐项勾选并可展开全文（导入过的不可选）、记忆条数（默认不导；合并进主 Bot 时不可导）、需要重填的密钥与警告。
  *    全文预览是主要防线，顶部写明这些文字会进入 Bot 的提示词。
@@ -73,7 +73,7 @@ const LINK_BUTTON =
 /** 全文块：保留换行、原样显示（不渲染 Markdown：要让主人看到进入提示词的原文）。字体与字号由用处给出。 */
 const FULLTEXT =
 	"max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-inset px-3 py-2 text-fg leading-relaxed";
-/** 自然语言（persona、备忘）用正文字体；Markdown 正文与指令用等宽。 */
+/** 自然语言（工作内容、persona、备忘）用正文字体；Markdown 正文与指令用等宽。 */
 const PROSE = `${FULLTEXT} font-sans text-[13px]`;
 const CODE = `${FULLTEXT} font-mono text-xs`;
 
@@ -705,6 +705,14 @@ function BotPreviewCard({
 								))}
 							</ul>
 						</Callout>
+					)}
+					{bot.duties && (
+						<div className="flex flex-col gap-1.5">
+							<SectionTitle>{t("botImport.preview.duties")}</SectionTitle>
+							<pre data-testid="preview-duties" className={PROSE}>
+								{bot.duties}
+							</pre>
+						</div>
 					)}
 					<div className="flex flex-col gap-1.5">
 						<SectionTitle>{t("botImport.preview.persona")}</SectionTitle>

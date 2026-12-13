@@ -22,7 +22,8 @@ import (
 
 // ---- M11a 夹具：带仓库的项目 setup、模拟 orbd 完成标记与 repo.update 的假 setup 应答 ----
 
-// projSetup 给项目 orb 下发仓库（repo.update 只在有仓库时出现），并像 DefaultSetup 一样由同一次读到的项目行算配置哈希。
+// projSetup 给项目 orb 下发仓库（repo.update 只在有仓库时出现），并像 DefaultSetup 一样由同一次读到的项目行算配置哈希；
+// orb 挂载的关联仓库（M53）按挂载名下发。
 type projSetup struct{ st *store.Store }
 
 func (ps *projSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) {
@@ -38,6 +39,15 @@ func (ps *projSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) {
 			return plan, err
 		}
 		plan.ConfigHash = projectConfigHash(prj, orb.BaseImageID, orb.Type, stamps)
+		rows, err := ps.st.Q.ListOrbRepos(ctx, orb.ID)
+		if err != nil {
+			return plan, err
+		}
+		for _, r := range rows {
+			plan.Params.LinkedRepos = append(plan.Params.LinkedRepos, apigen.LinkCtlLinkedRepo{
+				Mount: r.MountName, URL: "https://example.com/linked/" + r.MountName, ProjectID: r.ProjectID, Name: r.Name,
+			})
+		}
 	}
 	return plan, nil
 }
@@ -62,6 +72,8 @@ type m11Env struct {
 	forgeUnprepared atomic.Bool
 	// setupChanged 让增量刷新回 setupChanged=true（S-P2-1）。
 	setupChanged atomic.Bool
+	// beforeSetup 非 nil 时在每次 setup.run / resume.run 应答之前调用（func(orbID, method string)）。
+	beforeSetup atomic.Value
 
 	mu      sync.Mutex
 	markers map[string]bool   // orb → setup.done 标记已在
@@ -111,6 +123,9 @@ func (e *m11Env) onSetup(orbID, method string, p apigen.LinkCtlSetupRunParams) a
 	if ch, _ := e.block.Load().(chan struct{}); ch != nil && method == "setup.run" {
 		<-ch
 	}
+	if fn, _ := e.beforeSetup.Load().(func(orbID, method string)); fn != nil {
+		fn(orbID, method)
+	}
 	snap, missing := e.spawnedFrom(orbID)
 	e.mu.Lock()
 	e.setups[orbID] = append(e.setups[orbID], p)
@@ -132,6 +147,10 @@ func (e *m11Env) onSetup(orbID, method string, p apigen.LinkCtlSetupRunParams) a
 			res.SetupChanged = new(true)
 		}
 		res.Ok = mode == modeRefresh
+	}
+	if p.DeferResume == nil || !*p.DeferResume {
+		// 与 orbd 一致：关联仓库步骤在 resume 脚本之前，deferResume 的 setup.run 不执行
+		res.LinkedRepos = linkedOKResults(p.LinkedRepos)
 	}
 	if res.Ok && method == "setup.run" {
 		e.mu.Lock()

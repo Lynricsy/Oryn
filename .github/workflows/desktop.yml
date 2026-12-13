@@ -2,6 +2,7 @@ name: desktop
 
 # 桌面 App（Tauri 2）的构建（M6 计划 8.2）；发版由 release.yml 统一调度，与服务端、移动端同一个 tag、同一个 Release。
 # - PR / 手动触发：`build` job 三平台构建 + 冒烟启动，产物上传为 workflow artifacts，不发布、不签名、拿不到任何签名 secret。
+#   PR 只在改到桌面端会打进 App 的文件时才构建（prepare 调 .github/scripts/ci-scope.sh，规则见脚本）：只属于 Android / iOS 的原生改动不构建。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`build-release` 三平台构建并把资产上传到调用方建好的草稿 Release；
 #   updater 清单 latest.json、发布 Release 与刷新 `desktop-updater` 都在 release.yml 的 `publish` 里，等服务端与移动端也成功后才做。
 # 签名均按 secrets 有无自动降级：没有更新私钥 → 不产出 .sig 与 latest.json；没有 Apple 证书 → macOS ad-hoc 签名。
@@ -19,12 +20,12 @@ on:
         description: release.yml 建好的草稿 Release 的 id，tauri-action 往这里上传资产
         type: string
         required: true
+  # 粗筛：web/ 以外的改动都与桌面端无关；细分由 prepare 的「检查范围」决定
   pull_request:
     paths:
-      - "web/src-tauri/**"
-      - "web/src/launcher/**"
-      - "web/launcher.html"
+      - "web/**"
       - ".github/workflows/desktop.yml"
+      - ".github/scripts/ci-scope.sh"
   workflow_dispatch:
 
 permissions: {}
@@ -41,9 +42,12 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       is_release: ${{ steps.meta.outputs.is_release }}
+      build: ${{ steps.scope.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # PR 的合并提交与它的第一父提交（目标分支），供「检查范围」比较
+          fetch-depth: 2
           persist-credentials: false
       - name: 读取版本
         id: meta
@@ -71,11 +75,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "版本 ${version}；发布：${is_release}${TAG:+（$TAG）}" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 检查范围
+        id: scope
+        run: bash .github/scripts/ci-scope.sh desktop
+
   # PR / 手动触发的构建：只读令牌，不签名。与 build-release 共用同一份 strategy 与 steps（YAML 锚点），
   # 两者只差权限与触发条件——job 级 permissions 不能按表达式切换，所以拆成两个 job。
   build:
     needs: prepare
-    if: needs.prepare.outputs.is_release != 'true'
+    if: needs.prepare.outputs.is_release != 'true' && needs.prepare.outputs.build == 'true'
     permissions:
       contents: read
     strategy: &build-strategy
@@ -311,6 +319,52 @@ jobs:
           name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist")
           if [[ "$name" != "AppIcon" ]]; then echo "::error::CFBundleIconName 是「${name}」，应为 AppIcon（见 web/src-tauri/Info.plist）"; exit 1; fi
           bash web/src-tauri/ci/check-appicon.sh "$app/Contents/Resources/Assets.car" "macOS"
+
+      # M52 分享进来与 Handoff：「打开方式」（CFBundleDocumentTypes）、服务菜单（NSServices）与接力类型来自
+      # tauri.macos.conf.json / Info.macos.plist，漏合并时运行期才会发现
+      - name: 断言分享进来与 Handoff 的 Info.plist（macOS）
+        if: matrix.os == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          plist=web/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Oryn.app/Contents/Info.plist
+          pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
+          want() { if [[ "$(pb "$1")" != "$2" ]]; then echo "::error::Info.plist 的 $1 是「$(pb "$1")」，应为 $2（见 tauri.macos.conf.json、Info.macos.plist）"; exit 1; fi; }
+          want "CFBundleDocumentTypes:0:LSItemContentTypes:0" "public.data"
+          want "CFBundleDocumentTypes:0:LSHandlerRank" "Alternate"
+          want "NSServices:0:NSMessage" "orynSendText"
+          want "NSServices:1:NSMessage" "orynSendFiles"
+          want "NSServices:1:NSSendFileTypes:0" "public.item"
+          want "NSUserActivityTypes:0" "com.lynricsy.oryn.view"
+          want "CFBundleIconName" "AppIcon"
+
+      # M52 分享进来：Windows 的「发送到」由 NSIS 钩子建快捷方式（windows/hooks.nsh），Linux 的「打开方式」靠
+      # deb / rpm 里 desktop 文件的 %U 与 MimeType（linux/oryn.desktop）
+      - name: 断言「发送到」钩子（Windows）
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          nsi=$(find web/src-tauri/target/release/nsis -name installer.nsi | head -1)
+          if [[ -z "$nsi" ]]; then echo "::error::没找到 NSIS 脚本 installer.nsi"; exit 1; fi
+          grep -q 'hooks.nsh' "$nsi" || { echo "::error::$nsi 没有 !include windows/hooks.nsh"; exit 1; }
+          grep -q 'NSIS_HOOK_POSTINSTALL' "$nsi" || { echo "::error::$nsi 没有调用 NSIS_HOOK_POSTINSTALL"; exit 1; }
+          grep -q '\$SENDTO' web/src-tauri/windows/hooks.nsh
+
+      - name: 断言「打开方式」的 desktop 文件（Linux）
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=$(find web/src-tauri/target/release/bundle/deb -name "*.deb" | head -1)
+          dir=$(mktemp -d)
+          dpkg-deb -x "$deb" "$dir"
+          desktop=$(find "$dir/usr/share/applications" -name "*.desktop" | head -1)
+          cat "$desktop"
+          grep -Eq '^Exec=.* %U$' "$desktop" || { echo "::error::$desktop 的 Exec 没有 %U"; exit 1; }
+          for t in x-scheme-handler/oryn text/plain application/pdf image/png; do
+            grep -Eq "^MimeType=(.*;)?$t;" "$desktop" || { echo "::error::$desktop 的 MimeType 缺 $t"; exit 1; }
+          done
 
       - name: 验签（macOS）
         if: matrix.os == 'macos' && steps.sign.outputs.mac_sign != 'adhoc'

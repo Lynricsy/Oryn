@@ -839,8 +839,12 @@ func TestDesktopProfileModeCtl(t *testing.T) {
 	assert.NotContains(t, string(raw), "Thread B")
 	assert.NotContains(t, string(raw), "T-0193a5d2")
 	// 浏览器照常运行；desktop.state 重发，带只读原因，不带接管方。
+	// 启动期异步发出的 desktop.state（仍是 exclusive、dirty）可能晚于 n 才到，所以按只读模式挑出这次重发的那条。
 	assert.Equal(t, pid, e.rt.desk.browserPid())
-	_, raw = e.cp.waitNotif(t, n, string(apigen.MethodDesktopState), nil)
+	_, raw = e.cp.waitNotif(t, n, string(apigen.MethodDesktopState), func(p json.RawMessage) bool {
+		var s apigen.LinkCtlDesktopStateParams
+		return json.Unmarshal(p, &s) == nil && s.ProfileMode != nil && *s.ProfileMode == apigen.BrowserProfileAccessReadonly
+	})
 	assert.NotContains(t, string(raw), "Thread B")
 	var st apigen.LinkCtlDesktopStateParams
 	require.NoError(t, json.Unmarshal(raw, &st))
@@ -924,10 +928,8 @@ func TestDesktopAgentConfig(t *testing.T) {
 	pid := startAgent(t, e.cp, thread1, nil)
 	e.cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 	args := procArgs(t, pid)
-	i := indexOf(args, "--config")
-	require.GreaterOrEqual(t, i, 0, "argv %v", args)
-	require.Less(t, i+1, len(args))
-	assert.Equal(t, overlay, args[i+1])
+	// 关联仓库覆盖层（M53）在前，桌面覆盖层紧随其后。
+	assert.Equal(t, []string{e.rt.linkedOverlayPath(), overlay, e.rt.browserRelayOverlayPath(thread1)}, configArgs(args))
 	assert.Contains(t, procEnv(t, pid), "DISPLAY=:1")
 }
 

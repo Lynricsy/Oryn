@@ -19,6 +19,7 @@
  * 桌面与浏览器 Profile（M8）交给 `./desktop`：新建线程按 `browserProfileId` / `profileMode` 给新 orb 定 Profile。
  */
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
+import { runeCount } from "../lib/artifacts/editable";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
 import { PRIMARY_BOT_ID } from "../lib/bots";
 import {
@@ -97,16 +98,18 @@ import {
 } from "./fixtures";
 import { MockGate } from "./gate";
 import { MockGitHub } from "./github";
+import { intakeTargets } from "./intake";
 import { MockLibrary } from "./library";
 import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
-import { handleOrbFetch } from "./orbfs";
+import { handleOrbFetch, seedLinkedRepo } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
 import { MockPayments } from "./payments";
+import { MockProjectLinks } from "./project-links";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
@@ -192,6 +195,7 @@ const MOCK_ROLE_MODELS = [
 	{ provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" },
 	{ provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
 	{ provider: "openai-codex", id: "gpt-6-astra", name: "GPT-6 Astra" },
+	{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
 	{ provider: "google", id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
 	{ provider: "deepseek", id: "deepseek-flash", name: "DeepSeek Flash" },
 ];
@@ -251,6 +255,15 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 		"medium",
 		"high",
 		"xhigh",
+	]),
+	// persistent（长时自主）档位：只有 Codex 通道的 GPT-6.3 Astra 支持
+	mockCatalogModel("openai-codex", "gpt-6.3-astra", "GPT-6.3 Astra", "chat", [
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+		"max",
+		"persistent",
 	]),
 	mockCatalogModel("google", "gemini-4-carbon", "Gemini 4 Carbon", "chat", [
 		"low",
@@ -320,6 +333,19 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 		"embedding",
 	),
 ];
+
+/** 切模型后会话状态里的可选档位（同 omp：off 加目录里的档位；不推理的模型为空）；目录里没有的模型保持原值。 */
+function mockThinkingCaps(provider: string, id: string): Partial<SessionState> {
+	const m = MOCK_CATALOG_MODELS.find(
+		(x) => x.provider === provider && x.id === id,
+	);
+	if (!m) return {};
+	return {
+		availableThinkingLevels: (m.reasoning
+			? ["off", ...(m.thinking ?? [])]
+			: []) as SessionState["availableThinkingLevels"],
+	};
+}
 
 /** mock 的 cycleOrder（同 `get_settings`）。 */
 const MOCK_CYCLE = ["Hyacinthia", "Nahida", "Mare", "Cyrene", "Arianna"];
@@ -437,13 +463,12 @@ function avatarFields(
 	return { avatar: { avatarIcon, avatarImage } };
 }
 
-/** 主 Bot 的头衔与 persona（M41，同 orynd）：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
- * persona ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
+/** Bot 头衔、工作内容与 persona：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
+ * 工作内容与 persona 各 ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
 function botProfile(
 	b: Schemas["AssistantIdentity"],
-): { profile: { title?: string; persona?: string } } | { error: Response } {
+): { profile: Schemas["AssistantIdentity"] } | { error: Response } {
 	const title = typeof b.title === "string" ? b.title.trim() : "";
-	const persona = typeof b.persona === "string" ? b.persona.trim() : "";
 	if ([...title].length > 80 || CONTROL_CHARS.test(title))
 		return {
 			error: json(
@@ -454,29 +479,32 @@ function botProfile(
 				400,
 			),
 		};
-	if ([...persona].length > 30000)
-		return {
-			error: json(
-				{ code: "too_large", message: "persona 超过 30000 个字符" },
-				413,
-			),
-		};
-	if (CONTROL_CHARS.test(persona.replace(/[\n\t]/g, "")))
-		return {
-			error: json(
-				{ code: "invalid_request", message: "persona 含控制字符" },
-				400,
-			),
-		};
-	return {
-		profile: {
-			...(title ? { title } : {}),
-			...(persona ? { persona } : {}),
-		},
-	};
+	const profile: Schemas["AssistantIdentity"] = {};
+	if (title) profile.title = title;
+	for (const key of ["duties", "persona"] as const) {
+		const raw = b[key];
+		const text = typeof raw === "string" ? raw.trim() : "";
+		if (!text) continue;
+		if (text.length > 30000 && runeCount(text) > 30000)
+			return {
+				error: json(
+					{ code: "too_large", message: `${key} 超过 30000 个字符` },
+					413,
+				),
+			};
+		if (/(?![\n\t])\p{Cc}/u.test(text))
+			return {
+				error: json(
+					{ code: "invalid_request", message: `${key} 含控制字符` },
+					400,
+				),
+			};
+		profile[key] = text;
+	}
+	return { profile };
 }
 
-/** 整份 Bot 身份的校验与清洗（名字、头衔、persona、头像；同 orynd，`settings/assistant-identity` 与 `bots/*` 共用）。 */
+/** 整份 Bot 身份的校验与清洗（名字、头衔、工作内容、persona、头像；同 orynd，`settings/assistant-identity` 与 `bots/*` 共用）。 */
 function botIdentity(
 	b: Schemas["AssistantIdentity"],
 ): { identity: Schemas["AssistantIdentity"] } | { error: Response } {
@@ -893,6 +921,12 @@ export class MockServer {
 		projects: () => this.projects,
 		threads: this.threads,
 	});
+	/** 项目关联（M53）：两端项目各推一条 `project_links.changed`。 */
+	readonly projectLinks = new MockProjectLinks({
+		changed: (projectId) =>
+			this.broadcast({ type: "project_links.changed", projectId }),
+		projects: () => this.projects,
+	});
 	/** 项目仓库镜像（M24）。 */
 	readonly repo = new MockRepo({
 		changed: (projectId) =>
@@ -986,7 +1020,7 @@ export class MockServer {
 	};
 	/** 全局 agent 身份（名字 + 头像，内存态）；都缺省 = 默认品牌标、不显示名字。 */
 	agentIdentity: Schemas["AgentIdentity"] = {};
-	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔与 persona（M41）。 */
+	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔、工作内容与 persona。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
@@ -1255,6 +1289,10 @@ export class MockServer {
 			);
 		for (const t of fixtureThreads) {
 			this.threads.set(t.id, { ...t, portalUrlTemplate: MOCK_PORTAL_TEMPLATE });
+			// M53：克隆好的关联仓库在 orb 文件树里（文件面板的根、改动面板的 `mount=`）
+			if (t.orbId)
+				for (const r of t.linkedRepos ?? [])
+					if (r.state === "ready") seedLinkedRepo(t.orbId, r.mountName);
 			this.entries.set(t.id, []);
 			if (t.orbId && !this.orbs.has(t.orbId)) {
 				const ids = fixtureThreads
@@ -1298,6 +1336,7 @@ export class MockServer {
 		for (const t of fixtureThreads)
 			this.states.set(t.id, {
 				...mainState(),
+				...(this.legacyThreads.has(t.id) ? {} : { preciseModeEnabled: false }),
 				todoPhases: t.id === MAIN_THREAD ? mainState().todoPhases : [],
 			});
 		const roleState = this.states.get(M96_IDS.roleThread);
@@ -2204,7 +2243,13 @@ export class MockServer {
 				return new Response(null, { status: 204 });
 			}
 			const b = (await body()) as Schemas["ProjectWebhookInput"];
-			const u = URL.canParse(b.url) ? new URL(b.url) : null;
+			// 不用 URL.canParse（Chrome 120+）：mock 也跑在 CI 的 Android 模拟器（WebView 113）里
+			let u: URL | null = null;
+			try {
+				u = new URL(b.url);
+			} catch {
+				// 不是合法地址：下面按 null 拒收
+			}
 			if (
 				!u ||
 				(u.protocol !== "http:" && u.protocol !== "https:") ||
@@ -2305,7 +2350,7 @@ export class MockServer {
 			const key = assistant ? "assistantIdentity" : "agentIdentity";
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["AssistantIdentity"];
-				// Agent 身份没有头衔与 persona：只取名字与头像
+				// Agent 身份只取名字与头像
 				const v = assistant
 					? botIdentity(b)
 					: botIdentity({
@@ -2641,6 +2686,8 @@ export class MockServer {
 		}
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
+		const linksRes = await this.projectLinks.handle(p, m, body);
+		if (linksRes) return linksRes;
 		const repoRes = await this.repo.handle(req, p, m, url);
 		if (repoRes) return repoRes;
 		const githubRes = await this.github.handle(p, m, body, url);
@@ -2886,12 +2933,17 @@ export class MockServer {
 			const archived = url.searchParams.get("archived") === "true";
 			// project=none 只留无项目线程；其它值按项目 id 过滤；不给则不过滤
 			const project = url.searchParams.get("project");
+			// linkedProject（M53）：只留挂载了该项目的线程
+			const linkedProject = url.searchParams.get("linkedProject");
 			return json({
 				threads: [...this.threads.values()].filter(
 					(t) =>
 						Boolean(t.archivedAt) === archived &&
 						(project === null ||
-							(project === "none" ? !t.projectId : t.projectId === project)),
+							(project === "none" ? !t.projectId : t.projectId === project)) &&
+						(linkedProject === null ||
+							(t.linkedRepos?.some((r) => r.projectId === linkedProject) ??
+								false)),
 				),
 			});
 		}
@@ -3032,11 +3084,24 @@ export class MockServer {
 		}
 		if (p === "workspace-archives/usage" && m === "GET")
 			return json(this.archiveUsage());
+		const linkedMatch = /^threads\/([^/]+)\/linked-repos$/.exec(p);
+		if (linkedMatch && m === "POST") {
+			const t = this.threads.get(linkedMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			return this.mountLinkedRepo(t, await body());
+		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {
 			const t = this.threads.get(restoreMatch[1] ?? "");
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			return this.startRestore(t);
+		}
+		const messageMatch = /^threads\/([^/]+)\/messages$/.exec(p);
+		if (messageMatch && m === "POST") {
+			const t = this.threads.get(messageMatch[1] ?? "");
+			if (!t)
+				return json({ code: "not_found", message: "thread not found" }, 404);
+			return this.postThreadMessage(t, await body());
 		}
 		const threadMatch = /^threads\/([^/]+)(?:\/(fork|wake))?$/.exec(p);
 		if (threadMatch) {
@@ -3695,6 +3760,17 @@ export class MockServer {
 		// 同 orynd.yaml 的 attachments.max_mb 缺省值（1 GiB）
 		const maxBytes = 1024 * 1024 * 1024;
 		if (p === "attachments/limits" && m === "GET") return json({ maxBytes });
+		if (p === "intake/targets" && m === "GET")
+			return json(
+				intakeTargets({
+					threads: this.threads.values(),
+					bots: this.bots.activeBots(),
+					botName: (id) => this.bots.name(id),
+					spaces: this.automation.spaces,
+					projects: this.projects,
+					attachmentBytes: maxBytes,
+				}),
+			);
 		if (p === "attachments" && m === "POST") {
 			const data = await req.blob();
 			if (data.size > maxBytes)
@@ -3795,6 +3871,83 @@ export class MockServer {
 		return message ? `${message}\n\n${block}` : block;
 	}
 
+	/** `POST threads/{id}/messages` 已受理的幂等键（按线程）；被拒的请求不记键，同 orynd 的 `CommandKeyed`。 */
+	private readonly messageKeys = new Map<string, Set<string>>();
+
+	/**
+	 * `POST threads/{id}/messages`（M52）：主人身份发一条消息，同 orynd `internal/api/thread_messages.go`：
+	 * 空消息、`/` 开头、key 不合法 → 400；归档 → 409；同一个 key 重发只投递一次；工作线程不收 `files`、
+	 * 协调对话（助手、Bot、Space）不收 `attachments`。附件或文件找不到时 mock 同步回 404（orynd 的附件投递是异步失败）。
+	 */
+	private postThreadMessage(t: Thread, b: Json): Response {
+		const message = typeof b.message === "string" ? b.message : "";
+		const key = typeof b.key === "string" ? b.key : "";
+		if (!message.trim())
+			return json(
+				{ code: "invalid_request", message: "message 不能为空" },
+				400,
+			);
+		if (message.startsWith("/"))
+			return json(
+				{ code: "invalid_request", message: "message 不能以 / 开头" },
+				400,
+			);
+		if (!/^[A-Za-z0-9_-]{8,64}$/.test(key))
+			return json(
+				{
+					code: "invalid_request",
+					message: "key 须为 8–64 个 [A-Za-z0-9_-] 字符",
+				},
+				400,
+			);
+		if (t.archivedAt)
+			return json({ code: "archived", message: "thread is archived" }, 409);
+		const accepted = { threadId: t.id, queued: true };
+		const keys = this.messageKeys.get(t.id) ?? new Set<string>();
+		if (keys.has(key)) return json(accepted, 202);
+		if ((t.kind ?? "work") === "work") {
+			if (Array.isArray(b.files) && b.files.length > 0)
+				return json(
+					{
+						code: "invalid",
+						message:
+							"orynFiles is only accepted in assistant and Space conversations",
+					},
+					400,
+				);
+		} else if (Array.isArray(b.attachments) && b.attachments.length > 0)
+			return json(
+				{
+					code: "coordinator_restricted",
+					message: "coordinator conversations do not accept attachments",
+				},
+				400,
+			);
+		const files = this.library.deliver(t.id, b.files);
+		if (!files)
+			return json(
+				{ code: "not_found", message: "library file not found" },
+				404,
+			);
+		const text = this.withAttachments(
+			t.id,
+			this.withDraftEdits(t.id, message),
+			b.attachments,
+			files,
+		);
+		if (text === null)
+			return json(
+				{ code: "attachment_not_found", message: "attachment not found" },
+				404,
+			);
+		keys.add(key);
+		this.messageKeys.set(t.id, keys);
+		this.composer.learn(t.id, message);
+		this.bots.endFirstRun(t.id);
+		void this.runPrompt(t.id, text);
+		return json(accepted, 202);
+	}
+
 	/** `POST threads` 按执行位置建线程（runner、box、已有 orb 或新 orb）。 */
 	private postThread(b: Json): Response {
 		const ids = Array.isArray(b.attachments) ? (b.attachments as string[]) : [];
@@ -3855,12 +4008,16 @@ export class MockServer {
 			projectId: typeof b.projectId === "string" ? b.projectId : undefined,
 			parentThreadId: typeof b.parent === "string" ? b.parent : undefined,
 			portalUrlTemplate: MOCK_PORTAL_TEMPLATE,
+			...this.newOrbLinkedRepos(b),
 		};
 		this.entries.set(id, []);
+		if (orbId)
+			for (const r of t.linkedRepos ?? []) seedLinkedRepo(orbId, r.mountName);
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],
 			planModeEnabled: b.startMode === "plan",
+			preciseModeEnabled: b.startMode === "precise",
 			// goal 开场：同 Core 受理 set_goal{objective}，目标即首条任务
 			goal:
 				b.startMode === "goal" && prompt
@@ -3893,7 +4050,18 @@ export class MockServer {
 				this.orbs.set(orbId, next);
 				this.broadcast({ type: "orb", orb: next });
 			}
-			this.upsertThread({ ...t, state: "idle" });
+			this.upsertThread({
+				...t,
+				state: "idle",
+				...(t.linkedRepos
+					? {
+							linkedRepos: t.linkedRepos.map((r) => ({
+								...r,
+								state: "ready" as const,
+							})),
+						}
+					: {}),
+			});
 			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
 			const loop = this.loopStarts.get(id);
 			if (loop !== undefined)
@@ -3901,9 +4069,86 @@ export class MockServer {
 					type: "loop_mode_update",
 					state: { enabled: true, state: "running", prompt: loop },
 				});
-			if (prompt) await this.runPrompt(id, prompt);
+			await this.startFirstTurn(id, b.startMode, prompt);
 		})();
 		return t;
+	}
+
+	/**
+	 * 新 orb 的工作线程挂载的关联仓库（M53，同 `internal/threads`）：`linkedProjects` 省略取项目里可用且缺省挂载的关联，
+	 * 给了就按项目 id 取；先是 `pending`，orb 就绪时转 `ready`。
+	 */
+	private newOrbLinkedRepos(b: Json): Pick<Thread, "linkedRepos"> {
+		const kind = (b.executor as Json | undefined)?.kind;
+		if (typeof b.projectId !== "string" || (kind && kind !== "new_orb"))
+			return {};
+		const sel = Array.isArray(b.linkedProjects)
+			? (b.linkedProjects as string[])
+			: null;
+		const repos = this.projectLinks
+			.links(b.projectId)
+			.filter(
+				(l) =>
+					l.available && (sel ? sel.includes(l.linkedProjectId) : l.autoMount),
+			)
+			.map((l): Schemas["LinkedRepo"] => ({
+				projectId: l.linkedProjectId,
+				projectName: l.linkedProjectName,
+				mountName: l.mountName,
+				...(l.repo ? { repo: l.repo } : {}),
+				state: "pending",
+			}));
+		return repos.length > 0 ? { linkedRepos: repos } : {};
+	}
+
+	/**
+	 * 主人在信息面板中途挂载（M53，同 `internal/threads.MountLinkedRepo`）：新挂载回 202（`pending`，片刻后转 `ready`），
+	 * 已挂载回 200 与现有的那条；没有项目、项目没有这条可用关联、线程不在自己的 orb 上 → 400 `invalid`；orb 已回收 →
+	 * 409 `workspace_saved`；已挂 8 个 → 409 `mount_limit`。
+	 */
+	private mountLinkedRepo(t: Thread, b: Json): Response {
+		const invalid = (message: string) =>
+			json({ code: "invalid", message }, 400);
+		if (!t.projectId) return invalid("thread has no project");
+		const orbId = t.orbId;
+		if (!orbId)
+			return t.workspace
+				? json({ code: "workspace_saved", message: "orb released" }, 409)
+				: invalid("thread has no orb");
+		const orb = this.orbs.get(orbId);
+		if (orb?.kind === "runner" || orb?.box)
+			return invalid("linked repositories need the thread's own orb");
+		const link = this.projectLinks
+			.links(t.projectId)
+			.find((l) => l.linkedProjectId === b.projectId);
+		if (!link?.available)
+			return invalid("project has no available linked repository");
+		const repos = t.linkedRepos ?? [];
+		const cur = repos.find((r) => r.projectId === link.linkedProjectId);
+		if (cur) return json(cur);
+		if (repos.length >= 8)
+			return json({ code: "mount_limit", message: "8 mounted" }, 409);
+		const repo: Schemas["LinkedRepo"] = {
+			projectId: link.linkedProjectId,
+			projectName: link.linkedProjectName,
+			mountName: link.mountName,
+			...(link.repo ? { repo: link.repo } : {}),
+			state: "pending",
+		};
+		this.upsertThread({ ...t, linkedRepos: [...repos, repo] });
+		seedLinkedRepo(orbId, repo.mountName);
+		void (async () => {
+			await sleep(this.delay * 8);
+			const now = this.threads.get(t.id);
+			if (!now) return;
+			this.upsertThread({
+				...now,
+				linkedRepos: (now.linkedRepos ?? []).map((r) =>
+					r.projectId === repo.projectId ? { ...r, state: "ready" } : r,
+				),
+			});
+		})();
+		return json(repo, 202);
 	}
 
 	// ------------------------------------------------------------ runner（M11b）
@@ -4099,6 +4344,7 @@ export class MockServer {
 		this.entries.set(id, []);
 		this.states.set(id, {
 			...mainState(),
+			preciseModeEnabled: b.startMode === "precise",
 			todoPhases: [],
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
@@ -4109,9 +4355,16 @@ export class MockServer {
 		void (async () => {
 			await sleep(this.delay * 4);
 			this.upsertThread({ ...t, state: "idle" });
-			if (prompt) await this.runPrompt(id, prompt);
+			await this.startFirstTurn(id, b.startMode, prompt);
 		})();
 		return t;
+	}
+
+	private async startFirstTurn(id: string, mode: unknown, prompt: string) {
+		if (mode === "precise") this.appendRaw(id, "mode_change", { mode });
+		if (mode === "guided-goal")
+			await this.runPrompt(id, prompt, { guided: true });
+		else if (prompt) await this.runPrompt(id, prompt);
 	}
 
 	// ------------------------------------------------------------ WS
@@ -5275,6 +5528,7 @@ export class MockServer {
 					...state,
 					model: { ...m, api: "mock" } as unknown as SessionState["model"],
 					...mockSpeedCaps(m.provider),
+					...mockThinkingCaps(m.provider, m.id),
 				});
 				// 与真 Core 一致：RPC set_model 记成 default role，且没有来源记录
 				this.appendRaw(threadId, "model_change", {
@@ -5316,6 +5570,7 @@ export class MockServer {
 						api: "mock",
 					} as unknown as SessionState["model"],
 					...mockSpeedCaps(pick.model.provider),
+					...mockThinkingCaps(pick.model.provider, pick.model.id),
 					...(level
 						? {
 								thinkingLevel: level,
@@ -5536,7 +5791,69 @@ export class MockServer {
 							}
 						: { approved: frame.approved === true, dispatched: true },
 				);
+			case "get_precise_mode":
+			case "set_precise_mode": {
+				if (state.preciseModeEnabled === undefined)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						`Unknown command: ${type}`,
+					);
+				const enabled =
+					type === "get_precise_mode"
+						? state.preciseModeEnabled
+						: frame.enabled === true;
+				if (enabled !== state.preciseModeEnabled) {
+					if (
+						enabled &&
+						(state.planModeEnabled ||
+							state.goal?.enabled ||
+							state.goal?.goal.status === "paused")
+					)
+						return this.respond(
+							socket,
+							threadId,
+							id,
+							type,
+							undefined,
+							"Exit plan or goal mode first.",
+						);
+					this.states.set(threadId, { ...state, preciseModeEnabled: enabled });
+					this.appendRaw(threadId, "mode_change", {
+						mode: enabled ? "precise" : "none",
+					});
+					this.frame(threadId, { type: "config_update" });
+				}
+				return this.respond(socket, threadId, id, type, { enabled });
+			}
+			case "guided_goal":
+				if (state.preciseModeEnabled)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						"Exit precise mode first.",
+					);
+				this.respond(socket, threadId, id, type, { started: true });
+				await this.runPrompt(threadId, String(frame.initial ?? ""), {
+					guided: true,
+				});
+				return;
 			case "set_plan_mode":
+				if (frame.enabled && state.preciseModeEnabled)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						"Exit precise mode first.",
+					);
 				this.states.set(threadId, {
 					...state,
 					planModeEnabled: frame.enabled === true,
@@ -5743,7 +6060,11 @@ export class MockServer {
 	}
 
 	/** fakeomp 风格的一轮：流式帧 + 条目复制。 */
-	async runPrompt(threadId: string, text: string, opts?: { resume?: boolean }) {
+	async runPrompt(
+		threadId: string,
+		text: string,
+		opts?: { resume?: boolean; guided?: boolean },
+	) {
 		const d = this.delay;
 		const t = this.threads.get(threadId);
 		if (!t) return;
@@ -5753,7 +6074,20 @@ export class MockServer {
 		this.predictions.delete(threadId);
 		this.desktop.turn(t.orbId, true);
 		if (!opts?.resume) {
-			const userMsg = { role: "user", content: text, timestamp: Date.now() };
+			const userMsg = opts?.guided
+				? {
+						role: "developer",
+						synthetic: true,
+						attribution: "agent",
+						timestamp: Date.now(),
+						content: [
+							{
+								type: "text",
+								text: `\`/guided-goal\`: goal mode\n${text ? `<rough-goal>\n${text}\n</rough-goal>` : "No objective stated"}`,
+							},
+						],
+					}
+				: { role: "user", content: text, timestamp: Date.now() };
 			const uid = `m${this.idSeq++}`;
 			this.frame(threadId, {
 				type: "message_start",
@@ -5767,6 +6101,15 @@ export class MockServer {
 			});
 			await sleep(d);
 			this.commit(threadId, uid, this.appendEntry(threadId, userMsg));
+		}
+		if (opts?.guided) {
+			await this.runTextReply(
+				threadId,
+				text
+					? "怎样的结果才算达成这个目标？"
+					: "你希望这个线程帮你达成什么目标？",
+			);
+			return;
 		}
 		if (t.kind === "assistant") {
 			const notice = xdevMountNotice(Date.now());
@@ -6098,11 +6441,8 @@ export class MockServer {
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
 	}
 
-	/** 流式回一条只含一个 text 块的助手消息：说明 + 邮件写作块 + 收尾，然后结束这一轮。 */
+	/** 写作块示例。 */
 	private async runDraftReply(threadId: string) {
-		const d = this.delay;
-		const ts = Date.now();
-		const mid = `m${this.idSeq++}`;
 		const answer = [
 			"好的，我起草了一封邮件，可以直接在下面修改：",
 			"",
@@ -6121,6 +6461,13 @@ export class MockServer {
 			"",
 			"需要更正式或更简短的版本，告诉我即可。",
 		].join("\n");
+		await this.runTextReply(threadId, answer);
+	}
+
+	private async runTextReply(threadId: string, answer: string) {
+		const d = this.delay;
+		const ts = Date.now();
+		const mid = `m${this.idSeq++}`;
 		this.frame(threadId, {
 			type: "message_start",
 			messageId: mid,

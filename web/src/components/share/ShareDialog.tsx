@@ -1,5 +1,8 @@
 /**
- * 线程公开分享对话框（M5 计划 5.3）：已有链接（复制 / 打开 / 两步撤销）+ 新建（快照 / 实时）。
+ * 线程分享对话框，分两栏（M52 S1）：
+ * - 「给自己的设备」：私有链接 `/t/<id>`（登录后才能看）的系统分享、复制与二维码；
+ * - 「给别人看」：公开分享（M5 计划 5.3）：已有链接（分享 / 复制 / 打开 / 两步撤销）+ 新建（快照 / 实时）。
+ *   协调对话不能公开分享，只显示第一栏。
  * 创建前服务端扫描公开范围内的疑似密钥：有命中时列出（规则、所在消息、脱敏预览、次数），
  * 每项可「定位」：关闭对话框并把转录滚到那条消息（工具输出则标出对应工具卡），预览保持脱敏；
  * 标题与附件名里的命中写成「标题」/「附件 <名>」（不对应转录条目，没有「定位」）；
@@ -20,12 +23,23 @@ import {
 	useThreadShares,
 } from "../../api/share-queries";
 import { copyToClipboard } from "../../lib/clipboard";
-import { peekThreadStore } from "../../state/stores";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
+import { anchorOf, openShareSheet } from "../../lib/share-sheet";
+import { parseTitleCard } from "../../lib/title";
+import { peekThreadStore, useThread } from "../../state/stores";
 import { revealEntry, revealWhenReady } from "../transcript/reveal";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
-import { Button, Dialog, ErrorText, Radio, Spinner } from "../ui/primitives";
+import {
+	Button,
+	Dialog,
+	ErrorText,
+	IconButton,
+	Radio,
+	Spinner,
+} from "../ui/primitives";
+import { QrCode } from "../ui/QrCode";
 import { ConfirmButton } from "./ConfirmButton";
 import { ScanFindings } from "./ScanFindings";
 import { ShareModeBadge, shortShareUrl } from "./share-url";
@@ -39,9 +53,12 @@ interface Fresh {
 function ShareRow({
 	share,
 	fresh,
+	title,
 }: {
 	share: ThreadShare;
 	fresh: Fresh["copy"] | null;
+	/** 线程标题（已去掉标题卡前缀），交给系统分享面板 */
+	title: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const revoke = useRevokeShare();
@@ -58,6 +75,20 @@ function ShareRow({
 						{shortShareUrl(share.url)}
 					</span>
 				</span>
+				<IconButton
+					icon="systemShare"
+					box="xs"
+					size={13}
+					label={t("shareSheet.shareLink")}
+					data-testid="share-row-system"
+					onClick={(e) =>
+						void openShareSheet({
+							title: title || undefined,
+							url: share.url,
+							anchor: anchorOf(e.currentTarget),
+						})
+					}
+				/>
 				<CopyButton text={share.url} ariaLabel={t("share.page.copyLink")} />
 				<a
 					href={share.url}
@@ -114,6 +145,12 @@ export function ShareDialog({
 	const [scan, setScan] = useState<ShareScan | null>(null);
 	const [ack, setAck] = useState(false);
 	const [fresh, setFresh] = useState<Fresh | null>(null);
+	const [qr, setQr] = useState(false);
+	const thread = useThread(threadId, (s) => s.thread);
+	// 协调对话（全局助手、Bot、Space）不能公开分享：只留「给自己的设备」
+	const publicShare = (thread?.kind ?? "work") === "work";
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const privateUrl = `${location.origin}/t/${threadId}`;
 	const list = shares.data?.shares ?? [];
 
 	const submit = async () => {
@@ -169,87 +206,154 @@ export function ShareDialog({
 			footer={
 				<>
 					<Button onClick={onClose}>{t("common.close")}</Button>
-					<Button
-						variant="primary"
-						icon="link"
-						disabled={create.isPending || (scan !== null && !ack)}
-						onClick={() => void submit().catch(() => {})}
-					>
-						{scan ? t("share.findings.createAnyway") : t("share.dialog.create")}
-					</Button>
+					{publicShare && (
+						<Button
+							variant="primary"
+							icon="link"
+							disabled={create.isPending || (scan !== null && !ack)}
+							onClick={() => void submit().catch(() => {})}
+						>
+							{scan
+								? t("share.findings.createAnyway")
+								: t("share.dialog.create")}
+						</Button>
+					)}
 				</>
 			}
 		>
 			<div className="flex flex-col gap-4">
-				<section aria-label={t("share.dialog.existing")}>
-					<h3 className="mb-1 font-medium text-muted text-xs">
-						{t("share.dialog.existing")}
-					</h3>
-					{shares.isPending && <Spinner />}
-					<ErrorText error={shares.error} />
-					{shares.isSuccess && list.length === 0 && (
-						<p className="py-1 text-faint text-sm">{t("share.dialog.none")}</p>
-					)}
-					{list.length > 0 && (
-						<ul className="divide-y divide-border">
-							{list.map((s) => (
-								<ShareRow
-									key={s.id}
-									share={s}
-									fresh={s.id === fresh?.id ? fresh.copy : null}
-								/>
-							))}
-						</ul>
-					)}
-				</section>
-				<section className="flex flex-col gap-2">
+				<section
+					aria-label={t("shareSheet.forDevices")}
+					className="flex flex-col gap-2"
+					data-testid="share-for-devices"
+				>
 					<h3 className="font-medium text-muted text-xs">
-						{t("share.dialog.newTitle")}
+						{t("shareSheet.forDevices")}
 					</h3>
-					<div className="grid gap-2 sm:grid-cols-2">
-						{(["snapshot", "live"] as const).map((v) => (
-							// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
-							<label
-								key={v}
-								className={`flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors duration-150 ${mode === v ? "border-accent bg-accent-soft" : "border-border bg-panel/60 hover:bg-hover"}`}
-							>
-								<Radio
-									name="share-mode"
-									checked={mode === v}
-									onChange={() => setMode(v)}
-									className="mt-0.5"
-								/>
-								<span className="min-w-0">
-									<span className="flex items-center gap-1.5 font-medium text-sm">
-										<Icon
-											name={v === "snapshot" ? "camera" : "broadcast"}
-											size={14}
-											aria-hidden
-											className="text-faint"
-										/>
-										{t(`share.mode.${v}`)}
-									</span>
-									<span className="block text-muted text-xs">
-										{t(`share.dialog.${v}Hint`)}
-									</span>
-								</span>
-							</label>
-						))}
+					<div className="flex flex-wrap gap-2">
+						<Button
+							icon="systemShare"
+							data-testid="share-private-system"
+							onClick={(e) =>
+								void openShareSheet({
+									title: title || undefined,
+									url: privateUrl,
+									anchor: anchorOf(e.currentTarget),
+								})
+							}
+						>
+							{t("shareSheet.action")}
+						</Button>
+						<Button
+							icon="copy"
+							data-testid="share-private-copy"
+							onClick={() => void copyWithToast(privateUrl)}
+						>
+							{t("shareSheet.copyLink")}
+						</Button>
+						<Button
+							icon="qr"
+							data-testid="share-private-qr"
+							aria-expanded={qr}
+							onClick={() => setQr((v) => !v)}
+						>
+							{qr ? t("shareSheet.hideQr") : t("shareSheet.qr")}
+						</Button>
 					</div>
-					<p className="text-faint text-xs" data-testid="share-identity-hint">
-						{t("share.identityHint")}
-					</p>
-					<p className="text-faint text-xs">{t("share.dialog.scope")}</p>
+					{qr && (
+						<div className="flex items-center gap-3">
+							<QrCode
+								text={privateUrl}
+								label={t("shareSheet.qrLabel")}
+								testId="share-private-qr-code"
+							/>
+							<p className="text-faint text-xs">{t("shareSheet.qrHint")}</p>
+						</div>
+					)}
+					<p className="text-faint text-xs">{t("shareSheet.forDevicesHint")}</p>
 				</section>
-				{scan && (
-					<ScanFindings
-						source={{ kind: "thread", threadId, onLocate: locate }}
-						scan={scan}
-						ack={ack}
-						onAck={setAck}
-					/>
+				{publicShare && (
+					<>
+						<h3 className="-mb-2 border-border border-t pt-3 font-medium text-fg text-sm">
+							{t("shareSheet.forOthers")}
+						</h3>
+						<section aria-label={t("share.dialog.existing")}>
+							<h3 className="mb-1 font-medium text-muted text-xs">
+								{t("share.dialog.existing")}
+							</h3>
+							{shares.isPending && <Spinner />}
+							<ErrorText error={shares.error} />
+							{shares.isSuccess && list.length === 0 && (
+								<p className="py-1 text-faint text-sm">
+									{t("share.dialog.none")}
+								</p>
+							)}
+							{list.length > 0 && (
+								<ul className="divide-y divide-border">
+									{list.map((s) => (
+										<ShareRow
+											key={s.id}
+											share={s}
+											fresh={s.id === fresh?.id ? fresh.copy : null}
+											title={title}
+										/>
+									))}
+								</ul>
+							)}
+						</section>
+						<section className="flex flex-col gap-2">
+							<h3 className="font-medium text-muted text-xs">
+								{t("share.dialog.newTitle")}
+							</h3>
+							<div className="grid gap-2 sm:grid-cols-2">
+								{(["snapshot", "live"] as const).map((v) => (
+									// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
+									<label
+										key={v}
+										className={`flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors duration-150 ${mode === v ? "border-accent bg-accent-soft" : "border-border bg-panel/60 hover:bg-hover"}`}
+									>
+										<Radio
+											name="share-mode"
+											checked={mode === v}
+											onChange={() => setMode(v)}
+											className="mt-0.5"
+										/>
+										<span className="min-w-0">
+											<span className="flex items-center gap-1.5 font-medium text-sm">
+												<Icon
+													name={v === "snapshot" ? "camera" : "broadcast"}
+													size={14}
+													aria-hidden
+													className="text-faint"
+												/>
+												{t(`share.mode.${v}`)}
+											</span>
+											<span className="block text-muted text-xs">
+												{t(`share.dialog.${v}Hint`)}
+											</span>
+										</span>
+									</label>
+								))}
+							</div>
+							<p
+								className="text-faint text-xs"
+								data-testid="share-identity-hint"
+							>
+								{t("share.identityHint")}
+							</p>
+							<p className="text-faint text-xs">{t("share.dialog.scope")}</p>
+						</section>
+						{scan && (
+							<ScanFindings
+								source={{ kind: "thread", threadId, onLocate: locate }}
+								scan={scan}
+								ack={ack}
+								onAck={setAck}
+							/>
+						)}
+						<ErrorText error={create.error} />
+					</>
 				)}
-				<ErrorText error={create.error} />
 			</div>
 		</Dialog>
 	);

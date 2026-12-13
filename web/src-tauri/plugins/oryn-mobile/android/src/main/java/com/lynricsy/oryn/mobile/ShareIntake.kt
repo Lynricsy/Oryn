@@ -16,9 +16,9 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 系统分享（`ACTION_SEND` / `SEND_MULTIPLE`）的接收：文本 + 至多 [MAX_FILES] 个文件，
- * 文件拷到 `cacheDir/share/<id>/<序号>-<文件名>` 后交给 Rust 上传；Rust 确认后 [ack] 删除目录。
- * 必须在后台线程调用 [intake]。
+ * 系统分享（`ACTION_SEND` / `SEND_MULTIPLE`）与选中文字菜单（`ACTION_PROCESS_TEXT`）的接收：文本 + 至多 [MAX_FILES] 个文件，
+ * 文件拷到 `cacheDir/share/<id>/<序号>-<文件名>` 后交给 Rust；页面选好落点后 Rust 按池上传，页面确认后 [ack] 删除目录。
+ * 从直达分享目标进来的带 `target`（[IntakeShortcuts.threadFor]）。必须在后台线程调用 [intake] 与 [sweep]。
  */
 object ShareIntake {
   const val MAX_FILES = 20
@@ -55,12 +55,16 @@ object ShareIntake {
 
   /** 解析分享 intent；不是分享或什么都没有时返回 null。 */
   fun intake(context: Context, intent: Intent): JSObject? {
-    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return null
-    val text = composeText(
-      intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
-      intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
-    )
-    val uris = streams(intent)
+    val source = IntakeRules.sourceFor(intent.action) ?: return null
+    val text = if (source == IntakeRules.SOURCE_TEXT) {
+      intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    } else {
+      composeText(
+        intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
+        intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+      )
+    }
+    val uris = if (IntakeRules.carriesStreams(intent.action)) streams(intent) else emptyList()
     if (text == null && uris.isEmpty()) return null
 
     val id = "${System.currentTimeMillis()}-${seq.incrementAndGet()}"
@@ -99,9 +103,13 @@ object ShareIntake {
     }
     val share = JSObject()
     share.put("id", id)
+    share.put("source", source)
     share.put("text", text ?: JSONObject.NULL)
     share.put("files", files)
     share.put("rejected", rejected)
+    IntakeShortcuts.threadFor(context, intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))?.let { thread ->
+      share.put("target", JSObject().apply { put("threadId", thread) })
+    }
     return share
   }
 
@@ -109,6 +117,13 @@ object ShareIntake {
   fun ack(context: Context, id: String) {
     if (!ID.matches(id)) return
     File(File(context.cacheDir, "share"), id).deleteRecursively()
+  }
+
+  /** 启动时清掉超过 7 天的暂存（进程被杀后内存里的分享槽没了，这些目录不会再被确认）。 */
+  fun sweep(context: Context, now: Long = System.currentTimeMillis()) {
+    File(context.cacheDir, "share").listFiles()?.forEach { dir ->
+      if (IntakeRules.stageExpired(dir.name, now)) dir.deleteRecursively()
+    }
   }
 
   @Suppress("DEPRECATION")

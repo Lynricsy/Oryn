@@ -6,7 +6,14 @@
  * 进度图在本 Space 线程的归档 / 交付 / 新建变化时重取（Space 没有实时推送，线程索引有）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
 import { useProjects } from "../api/queries";
@@ -33,9 +40,10 @@ import {
 	tabClass,
 } from "../components/ui/primitives";
 import { confirmAction } from "../lib/confirm";
+import { intentGeneration, useIntentKey } from "../lib/intent";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
-import { useSidebarShown } from "../state/ui";
+import { usePageChromeLeft } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	type ScreenHeaderLayout,
@@ -185,6 +193,7 @@ function SpaceHeader({
 								danger: true,
 								label: t("space.delete"),
 								onSelect: async () => {
+									const generation = intentGeneration();
 									if (
 										!(await confirmAction({
 											title: t("space.deleteConfirm", { name: space.name }),
@@ -195,7 +204,9 @@ function SpaceHeader({
 									)
 										return;
 									void del.mutateAsync(space.id).then(
-										() => navigate("/"),
+										() => {
+											if (generation === intentGeneration()) navigate("/");
+										},
 										() => undefined,
 									);
 								},
@@ -247,13 +258,17 @@ export function SpacePage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
+	const intentKey = useIntentKey();
 	const [editing, setEditing] = useState(false);
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
-	useEffect(() => setTab("chat"), [spaceId]);
+	useLayoutEffect(() => setTab("chat"), [spaceId]);
+	useLayoutEffect(() => {
+		if (intentKey) setTab("chat");
+	}, [intentKey]);
 	const s = space.data;
 	const header = useMemo(
 		() =>

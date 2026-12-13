@@ -44,7 +44,8 @@ const RETRY_FALLBACK_CHAINS: Path = ["retry", "fallbackChains"];
 
 /**
  * omp 的思考档位（`ThinkingLevel` 去掉 inherit，加 auto），与后端 `internal/agentcfg/roles.go` 的 `thinkingLevels`
- * 同一份取值；按 auto → off → … → max 排列，供各处档位下拉共用。
+ * 同一份取值；按 auto → off → … → max → persistent 排列，供各处档位下拉共用。
+ * persistent 是长时自主模式（GPT-6.3 Astra 等），模型不支持时 omp 回退到模型默认档位。
  */
 export const THINKING_LEVELS = [
 	"auto",
@@ -55,6 +56,7 @@ export const THINKING_LEVELS = [
 	"high",
 	"xhigh",
 	"max",
+	"persistent",
 ] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 

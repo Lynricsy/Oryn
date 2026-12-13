@@ -14,8 +14,7 @@
  *   在侧栏里点链接导航后标记留在栈里，日后返回落到它上面时自动再退一步。
  * - 打开时卡片 `inert`（不可点、读屏忽略），侧栏获得焦点；关闭后焦点还原到打开前的元素。触屏上不还原到输入框
  *   （关闭那一下是用户手势，聚焦输入框会弹出软键盘；原生侧栏钮不夺网页焦点，打开前的焦点常是首页的输入框）。
- * - `prefers-reduced-motion`：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，卡片里的 backdrop-filter 暂时撤掉
- *   （移动中每层模糊每帧都要重算，见 index.css）。
+ * - `prefers-reduced-motion`：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，保持圆角与投影直到落位。
  * - iOS 根滚动模式（bridge 8，`lib/native-sink.ts`）：挂载即请求原生跟随根滚动；接管后 `<html data-sink-native>`，
  *   文档可横向滚动；拖动与减速由系统处理，原生给松手落点，不装上面的 JS 手势。根滚动停稳后提交到 `sidebarOpen`；
  *   `sidebarOpen` 由别处改变时请求原生滚到对应一端；非本页引起的横向位移立即拉回。
@@ -36,6 +35,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { SIDEBAR_MARK } from "../../lib/intent";
 import {
 	createSinkScroll,
 	nativeSink,
@@ -88,8 +88,6 @@ export function blocksSwipe(target: Element | null, stop: Element): boolean {
 
 /** 速度阈值（px/ms）：快速一甩即按方向吸附。 */
 const FLING = 0.3;
-/** 历史记录里的标记字段。 */
-const MARK = "orynSidebar";
 
 /** 松手吸附：速度够快按方向，否则按过半与否。返回是否停在打开。 */
 export function settleSink(progress: number, velocity: number): boolean {
@@ -122,12 +120,7 @@ function useReducedMotion(): boolean {
 
 function marked(): boolean {
 	const st = window.history.state as Record<string, unknown> | null;
-	return !!st && st[MARK] === true;
-}
-
-/** 侧栏宽度（= 打开时卡片左缘的 x）；还没布局时退回视口宽。 */
-function sinkWidth(side: HTMLElement | null): number {
-	return side?.getBoundingClientRect().width || window.innerWidth;
+	return !!st && st[SIDEBAR_MARK] === true;
 }
 
 /** 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示圆角、投影（`.sink-edge`）。 */
@@ -139,7 +132,7 @@ function markMoving(card: HTMLElement, open: boolean) {
 const GLIDE_MS = 400;
 
 /**
- * JS 模式：卡片过渡到静止位期间带 `data-moving`（index.css 据此撤掉卡片里的 backdrop-filter），
+ * JS 模式：卡片过渡到静止位期间带 `data-moving`（保持圆角与投影），
  * 卡片自己的 translate 过渡结束即撤。返回立即结束的函数（再次开合、开始拖动、退出下沉模式时调用）。
  */
 function glide(card: HTMLElement): () => void {
@@ -176,7 +169,7 @@ export function SinkLayout({
 	children: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
-	const open = useUi((s) => s.sidebarOpen);
+	const open = useUi((s) => sink && s.sidebarOpen);
 	const reduce = useReducedMotion();
 	const engaged = useNativeTabBarEngaged();
 	const native = useNativeSinkEngaged();
@@ -194,7 +187,7 @@ export function SinkLayout({
 		if (open) {
 			if (!marked())
 				window.history.pushState(
-					{ ...(window.history.state ?? {}), [MARK]: true },
+					{ ...(window.history.state ?? {}), [SIDEBAR_MARK]: true },
 					"",
 				);
 			return;
@@ -215,6 +208,21 @@ export function SinkLayout({
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
 	}, [sink]);
+
+	// 卡片过渡期间（JS 模式）带 data-moving；挂载时不算移动，减少动效时一步到位也不算
+	useLayoutEffect(() => {
+		const card = cardRef.current;
+		const moved = settled.current !== open;
+		settled.current = open;
+		if (!sink || native || !card) return;
+		if (reduce) {
+			gliding.current?.();
+			gliding.current = null;
+		} else if (moved) {
+			gliding.current?.();
+			gliding.current = glide(card);
+		}
+	}, [open, reduce, native, sink]);
 
 	// 焦点：打开时移入侧栏，关闭后还原
 	useLayoutEffect(() => {
@@ -365,16 +373,6 @@ export function SinkLayout({
 		if (cardRef.current) markMoving(cardRef.current, open);
 	}, [open, reduce, native, sink]);
 
-	// 卡片过渡期间（JS 模式）带 data-moving；挂载时不算移动，减少动效时一步到位也不算
-	useLayoutEffect(() => {
-		const card = cardRef.current;
-		const moved = settled.current !== open;
-		settled.current = open;
-		if (!moved || !sink || native || reduce || !card) return;
-		gliding.current?.();
-		gliding.current = glide(card);
-	}, [open, reduce, native, sink]);
-
 	// 触摸手势（非原生模式）：跟手写 --sink-p，松手吸附
 	useEffect(() => {
 		const card = cardRef.current;
@@ -383,23 +381,24 @@ export function SinkLayout({
 			x: number;
 			y: number;
 			p: number;
-			t: number;
+			target: Element | null;
 			edge: boolean;
 		} | null = null;
 		let dragging = false;
 		let last = { x: 0, t: 0, v: 0 };
 		let progress = 0;
-		const width = () => sinkWidth(sideRef.current);
+		let width = 0;
 		const end = () => {
 			start = null;
 			if (!dragging) return;
 			dragging = false;
 			card.removeAttribute("data-dragging");
 			card.style.removeProperty("--sink-p");
-			// 松手后卡片从手指处过渡到吸附位（含原地弹回、不改开合的情形），仍在动
-			gliding.current = glide(card);
+			// 状态变更由布局副作用启动吸附；仅原位回弹需要在这里启动。
 			const next = settleSink(progress, last.v);
+			if (reduce) card.removeAttribute("data-moving");
 			if (next !== openRef.current) uiStore.getState().setSidebar(next);
+			else if (!reduce) gliding.current = glide(card);
 		};
 		const onStart = (e: TouchEvent) => {
 			const touch = e.touches[0];
@@ -408,24 +407,18 @@ export function SinkLayout({
 				return;
 			}
 			const isOpen = openRef.current;
-			// 打开时整张露出的卡片都可以拖；关闭时左缘直接认，其余位置让给自带手势的元素与文本选择
+			// 轻点与纵滚不读布局；只有判定为横滑后才检查祖先是否还能横滚。
 			const edge = !isOpen && touch.clientX <= SINK_EDGE;
-			if (!isOpen && !edge) {
-				const sel = window.getSelection?.();
-				if (sel && !sel.isCollapsed) return;
-				if (blocksSwipe(e.target instanceof Element ? e.target : null, card))
-					return;
-			}
 			const now = e.timeStamp || performance.now();
 			start = {
 				x: touch.clientX,
 				y: touch.clientY,
 				p: isOpen ? 1 : 0,
-				t: now,
+				target: e.target instanceof Element ? e.target : null,
 				edge,
 			};
 			last = { x: touch.clientX, t: now, v: 0 };
-			progress = start.p;
+			progress = -1; // 首次接管总要写入，哪怕恰好落在端点
 		};
 		const onMove = (e: TouchEvent) => {
 			const touch = e.touches[0];
@@ -444,6 +437,20 @@ export function SinkLayout({
 					start = null;
 					return;
 				}
+				if (mid) {
+					const sel = window.getSelection?.();
+					if ((sel && !sel.isCollapsed) || blocksSwipe(start.target, card)) {
+						start = null;
+						return;
+					}
+				}
+				// 横滑确定后、写入样式前只量一次，避免后续每个触摸事件强制刷新布局。
+				const side = sideRef.current?.getBoundingClientRect();
+				width = side?.width || window.innerWidth;
+				if (side?.width && card.hasAttribute("data-moving")) {
+					// 反向接住正在吸附的卡片：进度以当前画面为准，不是 store 的目标端点。
+					start.p = (card.getBoundingClientRect().left - side.left) / width;
+				}
 				dragging = true;
 				gliding.current?.();
 				gliding.current = null;
@@ -454,8 +461,9 @@ export function SinkLayout({
 			const dt = now - last.t;
 			if (dt > 0)
 				last = { x: touch.clientX, t: now, v: (touch.clientX - last.x) / dt };
-			const w = width();
-			progress = sinkProgress(start.p, dx, w);
+			const next = sinkProgress(start.p, dx, width);
+			if (progress === next) return;
+			progress = next;
 			card.style.setProperty("--sink-p", String(progress));
 		};
 		card.addEventListener("touchstart", onStart, { passive: true });
@@ -477,7 +485,7 @@ export function SinkLayout({
 			gliding.current = null;
 			card.removeAttribute("data-moving");
 		};
-	}, [native, sink]);
+	}, [native, sink, reduce]);
 
 	// 两种模式的元素树逐层同构（根 → 卡片 → 内容 → children），只换类名与属性：children 不随断点重挂载
 	return (

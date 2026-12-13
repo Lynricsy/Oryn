@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, Thread } from "../api/client";
 import { isThreadBusy } from "./actions";
+import { mergeJobs } from "./jobs";
 import { parsePartialJson } from "./message-builder";
 import { reduceThread, type ThreadStore } from "./stores";
 import {
@@ -236,6 +237,63 @@ describe("帧 reducer：工具生命周期", () => {
 			],
 		});
 		expect(s.subagents).toEqual({});
+	});
+
+	it("没有 start、也不是后台任务进度的工具帧一律丢弃", () => {
+		// 例如 live.reset 丢掉了 start 的同步调用：开出来的卡等不到结果，会一直显示运行中
+		const s = frames(initialThreadState(TID), [
+			{
+				type: "tool_execution_update",
+				toolCallId: "c1",
+				toolName: "bash",
+				partialResult: { content: [{ type: "text", text: "tail" }] },
+			},
+			{
+				type: "tool_stream_update",
+				toolCallId: "c1",
+				toolName: "bash",
+				update: {},
+			},
+			{ type: "tool_execution_end", toolCallId: "c1", toolName: "bash" },
+		]);
+		expect(s.liveTools).toEqual({});
+		expect(buildTranscript(s).items).toEqual([]);
+	});
+
+	it("后台任务在结果入库之后推的进度：交给任务视图，不在转录末尾开运行中的卡", () => {
+		const asyncDetails = (state: string) => ({
+			async: { state, jobId: "grep", type: "bash" },
+		});
+		let s = frames(initialThreadState(TID), [
+			{ type: "tool_execution_start", toolCallId: "job1", toolName: "bash" },
+		]);
+		const result = msgEntry("r1", {
+			role: "toolResult",
+			toolCallId: "job1",
+			toolName: "bash",
+			content: [{ type: "text", text: "started" }],
+			details: asyncDetails("running"),
+			isError: false,
+			timestamp: 5,
+		});
+		s = applyEntries(s, { entries: [result] });
+		expect(s.liveTools.job1).toBeUndefined();
+		s = applyFrame(s, {
+			type: "tool_execution_update",
+			toolCallId: "job1",
+			toolName: "bash",
+			partialResult: {
+				content: [{ type: "text", text: "D17 FAIL" }],
+				details: asyncDetails("completed"),
+			},
+		});
+		const job = mergeJobs(s.entries, s.liveTools, undefined, false).jobs.find(
+			(j) => j.toolCallId === "job1",
+		);
+		expect(job?.output).toBe("D17 FAIL");
+		expect(job?.status).toBe("completed");
+		// 调用不在已加载的条目里（补发窗口之外）时也不会变成末尾的孤儿卡
+		expect(buildTranscript({ ...s, entries: [] }).items).toEqual([]);
 	});
 
 	it("嵌套派发：按 id 区分同 index 的子 agent，lifecycle 与 progress 都合并 parentSubagentId", () => {
@@ -613,6 +671,83 @@ describe("帧覆盖面", () => {
 });
 
 describe("thread.snapshot", () => {
+	it("连续增量跨过整条替换与消息边界；工具参数保留上个可解析的残片", () => {
+		const s = applySnapshot(initialThreadState(TID), {
+			type: "thread.snapshot",
+			threadId: TID,
+			thread: { id: TID } as Thread,
+			agent: {
+				status: "ready",
+				pendingUi: [],
+				subagents: [],
+				live: [
+					upd({ type: "text_delta", contentIndex: 0, delta: "旧" }),
+					upd({ type: "text_delta", contentIndex: 0, delta: "文" }),
+					{
+						...upd({ type: "text_delta", contentIndex: 0, partial: {} }),
+						message: {
+							role: "assistant",
+							content: [{ type: "text", text: "新" }],
+						},
+					},
+					upd({ type: "text_delta", contentIndex: 0, delta: "内" }),
+					upd({ type: "text_delta", contentIndex: 0, delta: "容" }),
+					{ type: "message_end" },
+					{ type: "message_start", messageId: "m2" },
+					upd({ type: "thinking_delta", contentIndex: 0, delta: "思" }),
+					upd({ type: "thinking_delta", contentIndex: 0, delta: "考" }),
+					upd({ type: "thinking_end", contentIndex: 0 }),
+					upd({ type: "toolcall_start", contentIndex: 1 }),
+					upd({ type: "toolcall_delta", contentIndex: 1, delta: '{"x":1' }),
+					upd({ type: "toolcall_delta", contentIndex: 1, delta: "!" }),
+				],
+			},
+			lastSeq: 0,
+			transcriptRev: 0,
+			fullReplay: false,
+		});
+		expect(s.landing[0]?.message.content).toEqual([
+			{ type: "text", text: "新内容" },
+		]);
+		expect(s.liveMessage).toMatchObject({
+			rowKey: "live-1",
+			messageId: "m2",
+			endedBlocks: [0],
+			message: {
+				content: [
+					{ type: "thinking", thinking: "思考" },
+					{ type: "toolCall", arguments: { x: 1 } },
+				],
+			},
+			partialJson: { 1: '{"x":1!' },
+		});
+	});
+
+	it("从第二块恢复的连续增量沿用逐帧回放的空块与下标", () => {
+		const s = applySnapshot(initialThreadState(TID), {
+			type: "thread.snapshot",
+			threadId: TID,
+			thread: { id: TID } as Thread,
+			agent: {
+				status: "ready",
+				pendingUi: [],
+				subagents: [],
+				live: [
+					{ type: "message_start", messageId: "m1" },
+					upd({ type: "text_delta", contentIndex: 1, delta: "a" }),
+					upd({ type: "text_delta", contentIndex: 1, delta: "b" }),
+				],
+			},
+			lastSeq: 0,
+			transcriptRev: 0,
+			fullReplay: false,
+		});
+		expect(s.liveMessage?.message.content).toStrictEqual([
+			undefined,
+			{ type: "text", text: "ab" },
+		]);
+	});
+
 	it("迟到订阅者从 snapshot.live 拿到在途消息的已有帧", () => {
 		const s = applySnapshot(initialThreadState(TID), {
 			type: "thread.snapshot",
@@ -1247,6 +1382,24 @@ describe("oryn_entry_committed", () => {
 			timestamp,
 		}),
 		file,
+	});
+
+	it("乱序批次按 seq 展示，已结束消息仍按条目到达顺序交接行键", () => {
+		const s = frames(initialThreadState(TID), [
+			...say("A", 100),
+			commit("A", "a"),
+			...say("B", 200),
+			commit("B", "b"),
+		]);
+		const a = entryFor("a", 100);
+		const b = entryFor("b", 200);
+		const entries = [b, a];
+		const next = applyEntries(s, { entries });
+		expect(next.entries).toEqual([a, b]);
+		expect(entries).toEqual([b, a]);
+		expect(next.rowKeys).toEqual({ [b.seq]: s.liveMessage?.rowKey });
+		expect(next.landing).toEqual([]);
+		expect(next.liveMessage).toBeNull();
 	});
 
 	it("先提交帧后条目：时间戳不同也接替，行键沿用", () => {

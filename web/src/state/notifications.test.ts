@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
 import i18n from "../i18n";
-import { host } from "../lib/host";
+import { host, type MobileHost } from "../lib/host";
 import {
 	type AppNotification,
 	notificationsStore,
@@ -161,7 +161,7 @@ describe("通知 store", () => {
 	it("页面隐藏、已授权、本浏览器未订阅推送：弹系统通知，点击跳转", () => {
 		visibility = "hidden";
 		const navigate = vi.fn();
-		setNotificationNavigator(navigate);
+		const off = setNotificationNavigator(navigate);
 		const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
 		s().onNotification(note({ kind: "input", body: "" }));
 		expect(s().toasts).toEqual([]);
@@ -179,6 +179,33 @@ describe("通知 store", () => {
 		expect(focus).toHaveBeenCalled();
 		expect(navigate).toHaveBeenCalledWith(`/t/${TID}`);
 		expect(sys?.closed).toBe(true);
+		off();
+	});
+
+	it("本地系统通知按房间分组，不互相替换", () => {
+		visibility = "hidden";
+		for (const suffix of ["abcdefghijkl", "abcdefghijkl", "mnopqrstuvwx"]) {
+			s().onNotification(
+				note({ threadId: undefined, url: `/assistant/rooms/room_${suffix}` }),
+			);
+		}
+		expect(FakeNotification.created.map((n) => n.options.tag)).toEqual([
+			"oryn-room-abcdefghijkl",
+			"oryn-room-abcdefghijkl",
+			"oryn-room-mnopqrstuvwx",
+		]);
+	});
+
+	it("应用路由卸载后点击已发出的系统通知仍能打开落点", () => {
+		visibility = "hidden";
+		vi.spyOn(window, "focus").mockImplementation(() => {});
+		const navigate = vi.fn();
+		const off = setNotificationNavigator(navigate);
+		s().onNotification(note({ url: "/#latest" }));
+		off();
+		FakeNotification.created.at(-1)?.onclick?.();
+		expect(navigate).not.toHaveBeenCalled();
+		expect(location.hash).toBe("#latest");
 	});
 
 	it("页面隐藏但已有推送订阅：交给 service worker，页面不弹", () => {
@@ -273,6 +300,24 @@ describe("通知 store", () => {
 		await pending;
 		expect(s().items.map((n) => n.id)).toEqual(["live", "old"]);
 		expect(s().unread).toBe(4);
+	});
+
+	it("连续刷新通知：较早请求迟到不覆盖最新列表与未读数", async () => {
+		const responses: ((r: Response) => void)[] = [];
+		vi.stubGlobal(
+			"fetch",
+			() => new Promise<Response>((resolve) => responses.push(resolve)),
+		);
+		const first = s().load();
+		await until(() => responses.length === 1);
+		const second = s().load();
+		await until(() => responses.length === 2);
+		const latest = note({ id: "latest" });
+		responses[1]?.(Response.json({ notifications: [latest], unread: 1 }));
+		await second;
+		responses[0]?.(Response.json({ notifications: [], unread: 0 }));
+		await first;
+		expect(s()).toMatchObject({ items: [latest], unread: 1 });
 	});
 
 	it("load 期间又有已读：丢弃可能过期的应答，再取一次", async () => {
@@ -474,5 +519,28 @@ describe("桌面壳里（M6）", () => {
 		expect(s().toasts).toHaveLength(1);
 		expect(notify).not.toHaveBeenCalled();
 		expect(FakeNotification.created).toHaveLength(0);
+	});
+});
+
+describe("移动壳里：已读时清掉通知中心的系统通知", () => {
+	const h = host as { mobile: MobileHost | null };
+	const clearNotifications = vi.fn();
+	beforeEach(() => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(() => new Promise<Response>(() => {})),
+		);
+		h.mobile = { clearNotifications } as unknown as MobileHost;
+	});
+	afterEach(() => {
+		h.mobile = null;
+		clearNotifications.mockReset();
+	});
+
+	it("线程已读只清该线程，全部已读清全部，单条（无线程）不清", () => {
+		s().onRead({ threadId: TID });
+		s().onRead();
+		s().onRead({ id: "x" });
+		expect(clearNotifications.mock.calls).toEqual([[TID], []]);
 	});
 });

@@ -463,6 +463,10 @@ func ScreensView(ctx context.Context, q *db.Queries, o db.Orb, mainView *apigen.
 	if err != nil {
 		return nil, err
 	}
+	return screenViews(ctx, q, o, mainView, rows)
+}
+
+func screenViews(ctx context.Context, q *db.Queries, o db.Orb, mainView *apigen.OrbDesktop, rows []db.OrbDesktop) ([]apigen.OrbScreen, error) {
 	if !slices.ContainsFunc(rows, func(d db.OrbDesktop) bool { return d.Screen != MainScreen && d.Reported != 0 }) {
 		return nil, nil
 	}
@@ -476,6 +480,7 @@ func ScreensView(ctx context.Context, q *db.Queries, o db.Orb, mainView *apigen.
 		if d.Screen == MainScreen {
 			sc.Desktop = mainView
 		} else {
+			var err error
 			if sc.Desktop, err = desktopView(ctx, q, d); err != nil {
 				return nil, err
 			}

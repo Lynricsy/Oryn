@@ -16,8 +16,9 @@ import {
 } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { type IndexState, indexStore } from "../state/stores";
+import { changedThreadIds, type IndexState, indexStore } from "../state/stores";
 import { api, type Schemas, type Thread, unwrap } from "./client";
+import { isRealtimeReconciling } from "./realtime-sync";
 
 export type WorkItem = Schemas["WorkItem"];
 export type WorkItemStatus = Schemas["WorkItemStatus"];
@@ -181,14 +182,13 @@ function linkSig(t: Thread | undefined): string {
 	return `${t.state}\u0000${t.archivedAt ?? ""}\u0000${t.shippedAt ?? ""}\u0000${t.title}\u0000${pulls}`;
 }
 
-/** 事项链接到的线程（显式的线程链接与派生 PR 经由的线程）。 */
-function linkedThreads(item: WorkItem): string[] {
-	const out: string[] = [];
-	for (const l of item.links) {
-		if (l.kind === "thread") out.push(l.ref);
-		if (l.viaThreadId) out.push(l.viaThreadId);
-	}
-	return out;
+/** 事项链接到的线程（显式链接或派生 PR 的来源）是否命中变更集合。 */
+function linkedTo(item: WorkItem, changed: ReadonlySet<string>): boolean {
+	return item.links.some(
+		(l) =>
+			(l.kind === "thread" && changed.has(l.ref)) ||
+			(l.viaThreadId && changed.has(l.viaThreadId)),
+	);
 }
 
 /** 缓存数据（单条或列表）是否链接到其中某个线程。 */
@@ -200,7 +200,7 @@ function touches(data: unknown, changed: ReadonlySet<string>): boolean {
 			: "links" in data
 				? [data as WorkItem]
 				: [];
-	return items.some((it) => linkedThreads(it).some((id) => changed.has(id)));
+	return items.some((it) => linkedTo(it, changed));
 }
 
 /** 对账用到的 realtime 订阅（测试可换成假的）。 */
@@ -218,14 +218,14 @@ export function useRealtimeWorkItemsSync(
 	useEffect(() => {
 		const offs = [
 			client.onWorkItemsChanged((botId) => invalidateWorkItems(qc, botId)),
-			client.onAttentionChanged(() => invalidateWorkItems(qc, null)),
+			client.onAttentionChanged(() => {
+				// onopen 同步发出 attention 和 workItems(null)，后者已覆盖全部事项。
+				if (!isRealtimeReconciling(client)) invalidateWorkItems(qc, null);
+			}),
 			index.subscribe((s: IndexState, prev: IndexState) => {
 				if (s.threads === prev.threads) return;
 				const changed = new Set<string>();
-				for (const id of new Set([
-					...Object.keys(s.threads),
-					...Object.keys(prev.threads),
-				])) {
+				for (const id of changedThreadIds(s, prev)) {
 					const a = s.threads[id];
 					const b = prev.threads[id];
 					if (a !== b && linkSig(a) !== linkSig(b)) changed.add(id);

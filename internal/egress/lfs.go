@@ -228,7 +228,7 @@ func (h *Handler) lfsTicketTarget(r *http.Request, pol Policy, host string) (tar
 	if deny, st := h.gitAllowed(pol, tk.host, tk.repo, tk.write, false); st != 0 {
 		return target{deny: deny, lfs: true}, st, true
 	}
-	tok, ok := h.R.GitToken(tk.host)
+	tok, ok := h.R.GitToken(tk.host, tk.repo)
 	if !ok {
 		return target{lfs: true}, http.StatusNotFound, true
 	}

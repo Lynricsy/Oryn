@@ -22,6 +22,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
 	tan: "rocket",
 	omfg: "gavel",
 	vibe: "waveform",
+	precise: "locate",
 	loop: "loop",
 	goal: "target",
 	"guided-goal": "compass",

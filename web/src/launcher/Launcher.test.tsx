@@ -89,6 +89,16 @@ afterEach(async () => {
 });
 
 describe("连接页", () => {
+	it("启动快照晚于状态事件：不闪回旧连接表单", async () => {
+		render(<Launcher />);
+		push({ step: "connecting", serverUrl: SERVER });
+		await act(async () => {});
+		expect(screen.getByRole("status")).toHaveTextContent(
+			"正在进入 oryn.example.com",
+		);
+		expect(screen.queryByLabelText(/服务器地址/)).toBeNull();
+	});
+
 	it("connect：提交地址调用 launcher_connect，返回 pairing 后显示配对码与剩余时间", async () => {
 		vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		replies.launcher_connect = {

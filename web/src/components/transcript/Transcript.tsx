@@ -85,6 +85,7 @@ import {
 	flowGap,
 	GAP_FLOW,
 	GAP_PROC,
+	isGuidedGoalKickoff,
 	MemoMessageView,
 	summarizeTurn,
 	ToolCard,
@@ -137,6 +138,7 @@ const READ_TRAVEL = 24;
 const EARLIER_H = 44;
 /** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
 const OVERSCAN = 6;
+const ESTIMATED_ROW_HEIGHT = 96;
 /** 定位条目后描边的时长与寻找工具卡的最多帧数。 */
 const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
@@ -574,17 +576,7 @@ function cachedTurnUsage(messages: readonly JsonRecord[]): TurnUsage {
 	return usage;
 }
 
-/**
- * 按回合（以用户消息 / 会话分隔为界）切分：每个回合的第一条 agent 行在内容上方单独放一行头像
- * （`models` 给出该回合的模型，作为头像旁的身份文字；`trails` 是同一条消息挂的模型来源轨迹，回合头据此定 role）；
- * 回合最后一行是已结束的助手消息时，在它下面挂整回合的累计用量脚注（回合仍在进行时不挂）。
- * 连续的主人消息只有第一条放用户头像（`userStarts`）；自动消息不放，也不占掉其后主人消息的头像。
- * `openStart` 是最后一个助手回合的起点，且其后再没有用户消息 / 会话分隔（线程工作中时就是正在进行的回合）。
- * `hidden` 是模型 / 思考级别切换行：回合头的模型胶囊与思考角标、输入坞已经显示了它们，单独成行只是噪音；
- * 行照常参与上面的推导（各回合的思考级别取自其中的 thinking_level_change），只是不渲染。
- * 流式时每个增量都会重跑：已结束回合的汇总走 `cachedTurnUsage`，引用保持不变。
- */
-export function layoutTurns(items: readonly MainlineRow[]): {
+export interface TurnLayout {
 	starts: Set<number>;
 	userStarts: Set<number>;
 	footers: Map<number, TurnUsage>;
@@ -595,7 +587,19 @@ export function layoutTurns(items: readonly MainlineRow[]): {
 	thinkingSeen: boolean;
 	/** 不渲染的行（模型 / 思考级别切换），照常参与上面的推导 */
 	hidden: Set<number>;
-} {
+}
+
+/**
+ * 按回合（以用户消息 / 会话分隔为界）切分：每个回合的第一条 agent 行在内容上方单独放一行头像
+ * （`models` 给出该回合的模型，作为头像旁的身份文字；`trails` 是同一条消息挂的模型来源轨迹，回合头据此定 role）；
+ * 回合最后一行是已结束的助手消息时，在它下面挂整回合的累计用量脚注（回合仍在进行时不挂）。
+ * 连续的主人消息只有第一条放用户头像（`userStarts`）；自动消息不放，也不占掉其后主人消息的头像。
+ * `openStart` 是最后一个助手回合的起点，且其后再没有用户消息 / 会话分隔（线程工作中时就是正在进行的回合）。
+ * `hidden` 是模型 / 思考级别切换行：回合头的模型胶囊与思考角标、输入坞已经显示了它们，单独成行只是噪音；
+ * 行照常参与上面的推导（各回合的思考级别取自其中的 thinking_level_change），只是不渲染。
+ * 已结束回合的汇总走 `cachedTurnUsage`，引用保持不变。
+ */
+export function layoutTurns(items: readonly MainlineRow[]): TurnLayout {
 	const starts = new Set<number>();
 	const userStarts = new Set<number>();
 	const footers = new Map<number, TurnUsage>();
@@ -724,6 +728,66 @@ export function rowGaps(
 		prev = last;
 		return gap;
 	});
+}
+
+/** 末行仍是同一条流式助手消息时，正文变化只可能通过首块类别影响它的上边距。
+ * 逐行核对历史引用，不用首尾抽样：中间可能有翻页、分支替换或折叠展开。 */
+function sameLiveLayout(
+	prev: readonly MainlineRow[],
+	rows: readonly MainlineRow[],
+) {
+	if (prev.length !== rows.length) return false;
+	const last = rows.length - 1;
+	const a = prev[last];
+	const b = rows[last];
+	if (
+		a?.kind !== "message" ||
+		b?.kind !== "message" ||
+		!a.live ||
+		!b.live ||
+		a.message.role !== "assistant" ||
+		b.message.role !== "assistant" ||
+		rowKeyOf(a) !== rowKeyOf(b) ||
+		a.message.model !== b.message.model ||
+		a.message.provider !== b.message.provider ||
+		a.trail !== b.trail ||
+		rowEdges(a, false)[0] !== rowEdges(b, false)[0]
+	)
+		return false;
+	for (let i = 0; i < last; i++) if (prev[i] !== rows[i]) return false;
+	return true;
+}
+
+interface RowLayout {
+	turns: TurnLayout;
+	gaps: number[];
+	getItemKey: (i: number) => string;
+}
+
+function rowLayout(rows: readonly MainlineRow[]): RowLayout {
+	const turns = layoutTurns(rows);
+	return {
+		turns,
+		gaps: rowGaps(rows, turns.footers, turns.hidden),
+		// 键函数换引用会让虚拟列表重新估算整列。仅在所有行键不变时复用。
+		getItemKey: (i: number) => {
+			const row = rows[i];
+			return row ? rowKeyOf(row) : "__footer__";
+		},
+	};
+}
+
+/** 每个虚拟列表只保留最近一次布局；渲染仍然读当前 rows。 */
+export function createRowLayout(): (rows: readonly MainlineRow[]) => RowLayout {
+	let prev: readonly MainlineRow[] | undefined;
+	let layout: RowLayout | undefined;
+	return (rows: readonly MainlineRow[]) => {
+		if (!prev || !layout || (prev !== rows && !sameLiveLayout(prev, rows))) {
+			layout = rowLayout(rows);
+			prev = rows;
+		}
+		return layout;
+	};
 }
 
 /** 已发出、尚未作为 user 条目出现的消息（客户端暂存，对应的 user 行到达即清除）。 */
@@ -883,6 +947,7 @@ function TurnHead({
  */
 export const Transcript = memo(function Transcript({
 	items,
+	intentKey,
 	footer,
 	insetTop = 0,
 	insetBottom = 0,
@@ -895,6 +960,8 @@ export const Transcript = memo(function Transcript({
 	rewind,
 }: {
 	items: TranscriptItem[];
+	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
+	intentKey?: string;
 	footer?: ReactNode;
 	/** 顶部被玻璃页头覆盖的高度（px）。 */
 	insetTop?: number;
@@ -927,16 +994,22 @@ export const Transcript = memo(function Transcript({
 		useTranscriptContext();
 	const pending = usePendingPrompts(threadId);
 	// 对应的 user 消息到了的不再画，避免同一句话出现两次
-	const pendingPrompts = useMemo(
-		() =>
-			pending.length === 0
-				? pending
-				: waitingPendingPrompts(
-						pending,
-						items.filter(claimsPendingPrompt).map((it) => it.seq),
-					),
-		[pending, items],
-	);
+	const pendingPrompts = useMemo(() => {
+		if (!pending.length) return pending;
+		// 访谈由 Core 合成的 developer 消息启动，不能拿之后的首个访谈回答抵掉它。
+		const guided = pending[0]?.startMode === "guided-goal";
+		if (
+			guided &&
+			!items.some(
+				(it) => it.kind === "message" && isGuidedGoalKickoff(it.message),
+			)
+		)
+			return pending;
+		return waitingPendingPrompts(
+			guided ? pending.slice(1) : pending,
+			items.filter(claimsPendingPrompt).map((it) => it.seq),
+		);
+	}, [pending, items]);
 	// 全部到了才一并丢掉暂存（逐条丢会让后面的气泡再认领一次前面的 user 行）
 	useEffect(() => {
 		if (pending.length > 0 && pendingPrompts.length === 0)
@@ -986,7 +1059,8 @@ export const Transcript = memo(function Transcript({
 		() => (mainline ? foldMainline(items, speech, tools) : items),
 		[mainline, items, speech, tools],
 	);
-	const turns = useMemo(() => layoutTurns(rows), [rows]);
+	const [layout] = useState(createRowLayout);
+	const { turns, gaps, getItemKey } = layout(rows);
 	const identities = useTurnIdentities();
 	// 线程工作中时，只有正在进行的那个助手回合的头像闪（历史回合一律静止）。
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
@@ -1050,10 +1124,6 @@ export const Transcript = memo(function Transcript({
 				: undefined,
 		[awaiting, entries, leafEntryId, startTrail],
 	);
-	const gaps = useMemo(
-		() => rowGaps(rows, turns.footers, turns.hidden),
-		[rows, turns],
-	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [atBottom, setAtBottom] = useState(true);
 	const stick = useRef(!startAtTop);
@@ -1083,14 +1153,23 @@ export const Transcript = memo(function Transcript({
 	const resizeQueued = useRef(false);
 	// 首屏分帧挂载：条目首次到达的那次提交只挂视口内的行（它们的排版、Markdown 解析与绘制已占满一帧），
 	// 视口外的 overscan 行推迟到下一帧另起一个任务再挂；此后照常带 overscan。在这之前滚动，可见范围照样跟着滚动位置取。
-	// 只在行首次出现时定一次：那时视口高度还没量到（滚动容器与行同一次挂载，如切回缓存着条目的线程）就没有「视口内」
-	// 可言，照常带 overscan，免得量到后把刚挂上的行卸掉、下一帧再挂回来
-	const viewKnown = useRef(false);
-	const firstRows = useRef<"none" | "deferred" | "full">("none");
-	if (firstRows.current === "none" && rows.length > 0)
-		firstRows.current = viewKnown.current ? "deferred" : "full";
-	const [overscanDone, setOverscanDone] = useState(false);
-	const deferOverscan = firstRows.current === "deferred" && !overscanDone;
+	// 切回有缓存的线程时，虚拟列表初始高度为零会把整屏 Markdown 留到布局阶段同步挂载。
+	// 用视口高度预排最后一屏，让 React 在导航期间可中断地渲染；提交时由实际容器尺寸校正。
+	// 已有翻页窗口时，挂载后可能马上恢复历史阅读位置，沿用实测范围和两侧预加载。
+	// 短列表也预排，但保留全部预加载行，避免折叠行初测为零时漏掉同坐标的前几行。
+	const [initialRect] = useState(() => {
+		if (!rows.length || startAtTop || rewind || hasEarlier) return;
+		const height = window.innerHeight;
+		return { width: 0, height };
+	});
+	const [overscanDone, setOverscanDone] = useState(
+		rows.length > 0 &&
+			(!initialRect ||
+				count <=
+					Math.ceil(initialRect.height / ESTIMATED_ROW_HEIGHT) + OVERSCAN),
+	);
+	const deferOverscan =
+		rows.length > 0 && !overscanDone && !startAtTop && !rewind;
 	useEffect(() => {
 		if (!deferOverscan) return;
 		const frame = requestAnimationFrame(() => setOverscanDone(true));
@@ -1098,15 +1177,13 @@ export const Transcript = memo(function Transcript({
 	}, [deferOverscan]);
 	const virtualizer = useVirtualizer({
 		count,
+		...(initialRect && { initialRect }),
 		getScrollElement: () => scrollRef.current,
-		estimateSize: () => 96,
-		overscan: deferOverscan ? 0 : OVERSCAN,
+		estimateSize: () => ESTIMATED_ROW_HEIGHT,
+		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
-		getItemKey: (i) => {
-			const row = rows[i];
-			return row ? rowKeyOf(row) : "__footer__";
-		},
+		getItemKey,
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
 		measureElement: (el, entry, v) => {
@@ -1502,6 +1579,25 @@ export const Transcript = memo(function Transcript({
 		/** 命中收在折叠行里：被收起的那一行的 key */
 		inner?: string;
 	} | null>(null);
+	const jumpToEnd = useCallback(
+		(mode: "jump" | "snap") => {
+			stick.current = true;
+			intentUntil.current = 0;
+			setAtBottom(true);
+			scrollToEnd(mode);
+		},
+		[scrollToEnd],
+	);
+	// 首次挂载已贴底。同一线程再次打开时，取消旧选区的暂停及定位工具卡的逐帧滚动。
+	const lastIntent = useRef(intentKey);
+	const resetSelection = selection.reset;
+	useLayoutEffect(() => {
+		if (!intentKey || lastIntent.current === intentKey) return;
+		lastIntent.current = intentKey;
+		setRevealed(null);
+		resetSelection();
+		jumpToEnd("snap");
+	}, [intentKey, resetSelection, jumpToEnd]);
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
@@ -1575,7 +1671,9 @@ export const Transcript = memo(function Transcript({
 		scroll();
 		if (rewindScrollNonce === 0) return;
 		// 工具卡展开后虚拟列表需要下一帧完成 ResizeObserver 重测，再居中一次确保不偏出视口
-		const id = requestAnimationFrame(() => requestAnimationFrame(scroll));
+		let id = requestAnimationFrame(() => {
+			id = requestAnimationFrame(scroll);
+		});
 		return () => cancelAnimationFrame(id);
 	}, [rewindSelectedKey, rewindScrollNonce, virtualizer]);
 
@@ -1599,8 +1697,7 @@ export const Transcript = memo(function Transcript({
 	// 可见范围按本次提交后的滚动位置取（同一提交的 layout effect 会把 scrollTop 写到那里）：贴底时内容一下长出
 	// 一屏以上（打开线程的首轮补发）随后必定直接到底；并入更早一页后恢复距底距离。否则先按旧位置挂上并测量一批
 	// 随即被换掉的行（首轮是开头几行，翻页是新并入的最早几行），到位后再换一批
-	const view = virtualizer.scrollRect?.height;
-	viewKnown.current = Boolean(view);
+	const view = virtualizer.scrollRect?.height ?? initialRect?.height;
 	const following = stick.current && !hold.current && !rewind;
 	const el = scrollRef.current;
 	restore.current =
@@ -1615,9 +1712,10 @@ export const Transcript = memo(function Transcript({
 			repositioning.current = true;
 		} else if (
 			following &&
-			total - view - (virtualizer.scrollOffset ?? 0) > view
+			((initialRect && deferOverscan) ||
+				total - view - (virtualizer.scrollOffset ?? 0) > view)
 		) {
-			virtualizer.scrollOffset = total - view;
+			virtualizer.scrollOffset = Math.max(0, total - view);
 			repositioning.current = true;
 		}
 	}
@@ -1664,7 +1762,7 @@ export const Transcript = memo(function Transcript({
 					ref={measureRow}
 					// 行内菜单（消息操作）会溢出到相邻行：悬停 / 聚焦时把本行抬到兄弟行之上；
 					// 行是 inline-size 容器：助手正文的表格按行宽（100cqw）伸出正文列
-					className={`@container absolute left-0 w-full px-3 focus-within:z-10 hover:z-10 sm:px-5 ${rewindSelected ? "z-10" : ""}`}
+					className={`tx-row @container absolute left-0 w-full px-3 focus-within:z-10 hover:z-10 sm:px-5 ${rewindSelected ? "z-10" : ""}`}
 					style={{
 						// 纵向位置（top）由虚拟列表直接写，不经 React
 						// 行间距只来自本行上边距（见 rowGaps）；末尾的 footer 行再留一点底
@@ -1872,12 +1970,7 @@ export const Transcript = memo(function Transcript({
 						title={t("transcript.jumpToEnd")}
 						className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
 						style={{ bottom: trayTop + 8 }}
-						onClick={() => {
-							stick.current = true;
-							intentUntil.current = 0;
-							setAtBottom(true);
-							scrollToEnd("jump");
-						}}
+						onClick={() => jumpToEnd("jump")}
 					>
 						<Icon name="arrowDown" size={14} />
 					</button>

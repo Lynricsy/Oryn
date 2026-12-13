@@ -7,7 +7,6 @@ package db
 
 import (
 	"context"
-	"strings"
 )
 
 const getEntryEmbedMediaMime = `-- name: GetEntryEmbedMediaMime :one
@@ -22,6 +21,18 @@ func (q *Queries) GetEntryEmbedMediaMime(ctx context.Context, sha256 string) (st
 	var mime string
 	err := row.Scan(&mime)
 	return mime, err
+}
+
+const hasEntryEmbeds = `-- name: HasEntryEmbeds :one
+SELECT EXISTS(SELECT 1 FROM entry_embeds WHERE thread_id = ?1)
+`
+
+// Skip binding a page of message IDs when the thread has no snapshots.
+func (q *Queries) HasEntryEmbeds(ctx context.Context, threadID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasEntryEmbeds, threadID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertEntryEmbed = `-- name: InsertEntryEmbed :execrows
@@ -103,13 +114,13 @@ func (q *Queries) ListEntryEmbedSeqsBySha(ctx context.Context, arg ListEntryEmbe
 
 const listEntryEmbeds = `-- name: ListEntryEmbeds :many
 SELECT entry_id, target, sha256, size, mime FROM entry_embeds
-WHERE thread_id = ?1 AND entry_id IN (/*SLICE:entry_ids*/?)
+WHERE thread_id = ?1 AND entry_id IN (SELECT value FROM json_each(CAST(?2 AS TEXT)))
 ORDER BY entry_id, target
 `
 
 type ListEntryEmbedsParams struct {
-	ThreadID string   `json:"threadId"`
-	EntryIds []string `json:"entryIds"`
+	ThreadID string `json:"threadId"`
+	EntryIds string `json:"entryIds"`
 }
 
 type ListEntryEmbedsRow struct {
@@ -121,19 +132,9 @@ type ListEntryEmbedsRow struct {
 }
 
 // Embeds of a batch of entries of one thread (Entry.embeds on REST pages and WS pushes).
+// Bind one JSON array so every batch size uses the same prepared statement.
 func (q *Queries) ListEntryEmbeds(ctx context.Context, arg ListEntryEmbedsParams) ([]ListEntryEmbedsRow, error) {
-	query := listEntryEmbeds
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.ThreadID)
-	if len(arg.EntryIds) > 0 {
-		for _, v := range arg.EntryIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:entry_ids*/?", strings.Repeat(",?", len(arg.EntryIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:entry_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.db.QueryContext(ctx, listEntryEmbeds, arg.ThreadID, arg.EntryIds)
 	if err != nil {
 		return nil, err
 	}

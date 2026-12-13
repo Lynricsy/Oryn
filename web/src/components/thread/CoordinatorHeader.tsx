@@ -41,9 +41,6 @@ export function CoordinatorHeader({
 				<i />
 				<i />
 				<i />
-				<i />
-				<i />
-				<i />
 			</div>
 			<ChromeLead show={layout.chromeLeft} />
 			{(layout.sidebarToggle || sidebarCollapsed) && (

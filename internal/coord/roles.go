@@ -152,7 +152,7 @@ func (s *Service) loadSpaceRoles(ctx context.Context) spaceRoleCatalog {
 func (s *Service) applySpaceCreateRole(ctx context.Context, a createThreadArgs, p *threads.CreateParams) (string, error) {
 	thinking := strings.TrimSpace(a.ThinkingLevel)
 	if thinking != "" && !agentcfg.ValidThinkingLevel(thinking) {
-		return "", errf(CodeInvalid, "invalid thinkingLevel %q (must be one of: off, minimal, low, medium, high, xhigh, max, auto)", thinking)
+		return "", errf(CodeInvalid, "invalid thinkingLevel %q (must be one of: off, minimal, low, medium, high, xhigh, max, persistent, auto)", thinking)
 	}
 	p.ThinkingLevel = thinking
 
@@ -292,7 +292,7 @@ func formatSpaceRolesPrompt(specs []agentcfg.AgentSpec) string {
 	b.WriteString("Agent roles for create_thread:\n")
 	b.WriteString("- Most threads you dispatch should use `default` (omit `role` or pass `role: \"default\"`). Only specify a specialist agent role when the task clearly matches its specialty.\n")
 	b.WriteString("- Passing an agent role starts a standalone work thread with that subagent's prompt, tool set, and default model (not as a nested subagent). Cycle roles are not allowed.\n")
-	b.WriteString("- If you omit both `role` and `model`, the thread uses `default`. You can also pass `model` (as `provider/id`; call `list_models` to inspect available models) and/or `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) to override the role or default settings.\n")
+	b.WriteString("- If you omit both `role` and `model`, the thread uses `default`. You can also pass `model` (as `provider/id`; call `list_models` to inspect available models) and/or `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`, `auto`) to override the role or default settings.\n")
 	b.WriteString("- Available roles:\n")
 	b.WriteString("  - `default`: Standard full-capability work thread (use this for most tasks).")
 	for _, sp := range specs {

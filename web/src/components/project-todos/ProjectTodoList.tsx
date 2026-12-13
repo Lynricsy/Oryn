@@ -354,14 +354,14 @@ function OpenRow({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 首行文字变了要重量（宽度变化由 ResizeObserver 覆盖）
 	useLayoutEffect(() => {
 		const el = bodyRef.current;
-		if (!el || expanded || editing) return;
+		if (!el || multiline || expanded || editing) return;
 		const check = () => setClipped(el.scrollWidth > el.clientWidth);
-		check();
-		if (typeof ResizeObserver === "undefined") return;
+		// 首次观察本身会回调，避免面板刚挂载时同步强制布局。
+		if (typeof ResizeObserver === "undefined") return check();
 		const ro = new ResizeObserver(check);
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [first, expanded, editing]);
+	}, [first, multiline, expanded, editing]);
 	const expandable = multiline || clipped;
 	const body = expanded ? (
 		<span className="block whitespace-pre-wrap break-words">{todo.text}</span>

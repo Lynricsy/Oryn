@@ -34,7 +34,7 @@ export type ThreadKindOf = (
 ) => "work" | "space" | "assistant" | undefined;
 
 /** 去掉 search 与 hash，只留 pathname。 */
-function pathOnly(path: string): string {
+export function pathOnly(path: string): string {
 	const cut = path.search(/[?#]/);
 	return cut < 0 ? path : path.slice(0, cut);
 }
@@ -81,9 +81,11 @@ export function defaultSectionPath(section: SectionId): string {
 	}
 }
 
-/** `/t/<id>` 且该线程是协调对话（会被线程页重定向到别处）→ false；其余 true。 */
+/** `/t/<id>` 且该线程是协调对话（会被线程页重定向到别处）→ false；分享进来的中转页 `/intake`（一次性）→ false；其余 true。 */
 export function settles(path: string, kindOf: ThreadKindOf): boolean {
-	const m = /^\/t\/([^/]+)\/?$/.exec(pathOnly(path));
+	const p = pathOnly(path);
+	if (p === "/intake") return false;
+	const m = /^\/t\/([^/]+)\/?$/.exec(p);
 	if (!m?.[1]) return true;
 	const kind = kindOf(m[1]);
 	return kind !== "assistant" && kind !== "space";

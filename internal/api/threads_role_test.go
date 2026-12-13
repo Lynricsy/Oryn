@@ -132,3 +132,62 @@ func TestCreateThreadWithRole(t *testing.T) {
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "role": "a\nb"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
 }
+
+// 真正经过鉴权中间件，orb 停在 requested，检查已受理且可重启恢复的首批命令。
+func TestCreateThreadPreciseAndGuidedGoal(t *testing.T) {
+	e := newMessagesEnv(t)
+	e.orbs.Hold(true)
+	const path = "/api/v1/threads"
+	exec := map[string]any{"kind": "new_orb"}
+	images := []map[string]any{{"type": "image", "data": "AA==", "mimeType": "image/png"}}
+	attachments := []string{"att_01JZ0000000000000000000001"}
+	for _, mode := range []string{"precise", "guided-goal"} {
+		r := e.do("POST", path, h2Cred{}, map[string]any{"prompt": "task", "executor": exec, "startMode": mode})
+		assert.Equal(t, http.StatusUnauthorized, r.status, string(r.body))
+	}
+	for _, req := range []map[string]any{
+		{"startMode": "precise", "prompt": " "},
+		{"startMode": "guided-goal"},
+		{"startMode": "guided-goal", "prompt": nil},
+		{"startMode": "guided-goal", "prompt": "task", "images": images},
+		{"startMode": "guided-goal", "prompt": "", "attachments": attachments},
+	} {
+		req["executor"] = exec
+		r := e.do("POST", path, e.dev, req)
+		assert.Equal(t, http.StatusBadRequest, r.status, "%v: %s", req, r.body)
+	}
+	create := func(req map[string]any) []json.RawMessage {
+		t.Helper()
+		req["executor"] = exec
+		r := e.do("POST", path, e.dev, req)
+		require.Equal(t, http.StatusCreated, r.status, string(r.body))
+		var env apigen.ThreadEnvelope
+		r.json(t, &env)
+		row, err := e.st.Q.GetThread(e.ctx, env.Thread.ID)
+		require.NoError(t, err)
+		var frames []json.RawMessage
+		require.NoError(t, json.Unmarshal(row.StartupFrames, &frames))
+		return frames
+	}
+	frames := create(map[string]any{"startMode": "precise", "role": "Cyrene", "prompt": "", "images": images, "attachments": attachments})
+	require.Len(t, frames, 3)
+	assert.Contains(t, string(frames[0]), `"oryn_select_model"`)
+	assert.JSONEq(t, `{"type":"set_precise_mode","enabled":true}`, string(frames[1]))
+	var prompt map[string]any
+	require.NoError(t, json.Unmarshal(frames[2], &prompt))
+	assert.Equal(t, "prompt", prompt["type"])
+	assert.Equal(t, []any{images[0]}, prompt["images"])
+	assert.Equal(t, []any{attachments[0]}, prompt["orynAttachments"])
+	for _, text := range []string{"", " \t", " 目标 "} {
+		frames := create(map[string]any{"startMode": "guided-goal", "prompt": text})
+		require.Len(t, frames, 1)
+		var cmd map[string]any
+		require.NoError(t, json.Unmarshal(frames[0], &cmd))
+		assert.Equal(t, "guided_goal", cmd["type"])
+		if strings.TrimSpace(text) == "" {
+			assert.NotContains(t, cmd, "initial")
+		} else {
+			assert.Equal(t, "目标", cmd["initial"])
+		}
+	}
+}

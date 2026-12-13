@@ -62,6 +62,8 @@ const (
 	FeatureDocker = "docker"
 	// FeatureSetupDeferResume = orbd 支持 setup.run 的 deferResume（只跑 setup，resume 由控制面另行调 resume.run）。
 	FeatureSetupDeferResume = "setup-defer-resume"
+	// FeatureLinkedRepos = orbd 支持关联仓库（M53）：setup.run / resume.run 的 linkedRepos 与 linked.apply。
+	FeatureLinkedRepos = "linked-repos"
 )
 
 // EventPool 表示 orb 的预热池状态变化或项目快照发布进展（非状态事件，只需推送 orb 更新）。

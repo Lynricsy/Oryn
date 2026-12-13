@@ -43,10 +43,16 @@ export class ShareGoneError extends Error {
 	}
 }
 
-export async function fetchShare(slug: string): Promise<PublicShare> {
+export async function fetchShare(
+	slug: string,
+	signal?: AbortSignal,
+): Promise<PublicShare> {
 	try {
 		return await unwrap(
-			api.GET("/api/v1/public/shares/{slug}", { params: { path: { slug } } }),
+			api.GET("/api/v1/public/shares/{slug}", {
+				params: { path: { slug } },
+				signal,
+			}),
 		);
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 404) throw new ShareGoneError();
@@ -84,6 +90,7 @@ export class ShareFeed {
 	private readonly onShare: ((share: PublicShare) => void) | undefined;
 	private readonly key: string;
 	private stopped = true;
+	private request: AbortController | undefined;
 	private ws: WebSocket | null = null;
 	private attempts = 0;
 	private timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,6 +118,8 @@ export class ShareFeed {
 
 	stop(): void {
 		this.stopped = true;
+		this.request?.abort();
+		this.request = undefined;
 		clearTimeout(this.timer);
 		clearInterval(this.pingTimer);
 		const ws = this.ws;
@@ -136,11 +145,15 @@ export class ShareFeed {
 	private async loadPages(after: number, first: boolean): Promise<void> {
 		let cursor = after;
 		let head = first;
-		while (!this.stopped) {
+		// 停止后再启动时，旧请求即便晚到也不能覆盖新页面或安排重试。
+		const request = new AbortController();
+		this.request = request;
+		while (!request.signal.aborted) {
 			let page: Schemas["PublicEntryPage"];
 			try {
 				page = await unwrap(
 					api.GET("/api/v1/public/shares/{slug}/entries", {
+						signal: request.signal,
 						params: {
 							path: { slug: this.slug },
 							query: { after: cursor, limit: PAGE_LIMIT },
@@ -148,7 +161,7 @@ export class ShareFeed {
 					}),
 				);
 			} catch (e) {
-				if (this.stopped) return;
+				if (request.signal.aborted) return;
 				if (e instanceof ApiError && e.status === 404) return this.gone();
 				const n = this.attempts++;
 				this.timer = setTimeout(
@@ -157,7 +170,7 @@ export class ShareFeed {
 				);
 				return;
 			}
-			if (this.stopped) return;
+			if (request.signal.aborted) return;
 			this.attempts = 0;
 			const entries = {
 				type: "entries" as const,
@@ -238,12 +251,14 @@ export class ShareFeed {
 	/** 断开后复核链接：已撤销 → onGone；仍有效 → 交出新元数据；之后（含网络错误）按退避重连。 */
 	private async recheck(): Promise<void> {
 		const n = this.attempts++;
+		const request = new AbortController();
+		this.request = request;
 		try {
-			const fresh = await fetchShare(this.slug);
-			if (this.stopped) return;
+			const fresh = await fetchShare(this.slug, request.signal);
+			if (request.signal.aborted) return;
 			this.onShare?.(fresh);
 		} catch (e) {
-			if (this.stopped) return;
+			if (request.signal.aborted) return;
 			if (e instanceof ShareGoneError) return this.gone();
 		}
 		this.timer = setTimeout(() => this.connect(), backoffMs(n));

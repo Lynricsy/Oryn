@@ -39,7 +39,7 @@ import {
 	waitingPendingPrompts,
 } from "./pending-prompt";
 import { revealWhenReady } from "./reveal";
-import { layoutTurns, Transcript } from "./Transcript";
+import { createRowLayout, layoutTurns, Transcript } from "./Transcript";
 
 function assistant(
 	text: string,
@@ -140,6 +140,38 @@ describe("layoutTurns", () => {
 			});
 		const { userStarts } = layoutTurns([auto(1), user(2), auto(3)]);
 		expect([...userStarts]).toEqual([1]);
+	});
+
+	it("流式行首变化、模型切换、中间行替换及落盘都更新布局", () => {
+		const layout = createRowLayout();
+		const lead = user(1);
+		const tool: TranscriptItem = {
+			kind: "tool",
+			key: "lt",
+			seq: 3,
+			toolCallId: "x",
+			toolName: "bash",
+		};
+		const start = user(2);
+		const rows = [lead, start, tool];
+		const first = layout([...rows, msg(4, assistant("a", u), true)]);
+		const next = layout([...rows, msg(4, assistant("ab", u), true)]);
+		expect(next.getItemKey(3)).toBe("e4");
+		expect(next.turns.footers.size).toBe(0);
+		const thinking = msg(
+			4,
+			assistant("", u, { content: [{ type: "thinking", thinking: "x" }] }),
+			true,
+		);
+		expect(layout([...rows, thinking]).gaps[3]).toBeLessThan(
+			first.gaps[3] ?? 0,
+		);
+		const other = msg(4, assistant("", u, { model: "other" }), true);
+		expect(layout([...rows, other]).turns.models.get(2)?.model).toBe("other");
+		const changed = layout([lead, msg(2, assistant("b", u)), tool, other]);
+		expect(changed.turns.openStart).toBe(1);
+		const ended = layout([...rows, msg(4, assistant("done", u))]);
+		expect(ended.turns.footers.get(3)?.input).toBe(100);
 	});
 
 	it("回合还在进行（最后一行是流式消息或运行中工具）时不挂脚注", () => {
@@ -663,6 +695,35 @@ describe("首页建线程的「发送中」气泡", () => {
 		});
 		renderEmpty();
 		expect(pendingPromptStore.getState().prompts[T]).toHaveLength(1);
+	});
+
+	it("引导式目标的合成消息只确认开场内容，不吞掉随后排队的用户消息", () => {
+		const id = "T-interview";
+		addPendingPrompt(id, "改进加载", 0, "guided-goal");
+		addPendingPrompt(id, "保留缓存", 1);
+		renderEmpty(id, [
+			msg(2, {
+				role: "developer",
+				synthetic: true,
+				content: [
+					{
+						type: "text",
+						text: "`/guided-goal`: goal mode\n<rough-goal>\n改进加载\n</rough-goal>",
+					},
+				],
+			}),
+		]);
+		expect(screen.queryByText("改进加载")).toBeNull();
+		expect(screen.getByText("保留缓存")).toBeInTheDocument();
+	});
+
+	it("其它合成消息不能确认引导访谈已开始", () => {
+		const id = "T-interview-pending";
+		addPendingPrompt(id, "改进加载", 0, "guided-goal");
+		renderEmpty(id, [
+			msg(1, { role: "developer", synthetic: true, content: "提醒" }),
+		]);
+		expect(screen.getByText("改进加载")).toBeInTheDocument();
 	});
 
 	const skillRow = (attribution: string): TranscriptItem => ({
@@ -1432,6 +1493,20 @@ describe("行测高不逐行强制布局", () => {
 		[...el.querySelectorAll<HTMLElement>("[data-entry-id]")].map(
 			(r) => r.dataset.entryId,
 		);
+
+	it("切回已有缓存的长线程：首屏直接贴底，下一帧补挂上方行不改变阅读位置", async () => {
+		const { tree } = setup();
+		render(tree(range(1, 200)));
+		const el = screen.getByTestId("transcript");
+		const rows = rowsInDom(el);
+		expect(rows).toContain("E200");
+		expect(rows.length).toBeGreaterThanOrEqual(4);
+		expect(rows.length).toBeLessThanOrEqual(5);
+		expect(el.scrollHeight - el.scrollTop).toBe(600);
+		await waitFor(() => expect(rowsInDom(el)).toContain("E194"));
+		expect(rowsInDom(el)).toContain("E200");
+		expect(el.scrollHeight - el.scrollTop).toBe(600);
+	});
 
 	it("打开线程（F15-02）：首轮条目到达时只挂视口内的行（一并测高、强制布局常数次、直接挂底部），overscan 行下一帧再挂", async () => {
 		const { model, tree } = setup();

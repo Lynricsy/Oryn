@@ -1232,6 +1232,59 @@ export interface paths {
         patch: operations["updateProjectTodo"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目的关联项目（M53）
+         * @description `links` 是本项目可以挂载的关联项目（按 `mountName` 排序），`linkedBy` 是关联了本项目的项目。项目不存在 → 404 `not_found`。
+         */
+        get: operations["listProjectLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/links/{linkedProjectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                linkedProjectId: components["schemas"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 新建或修改一条关联（M53）
+         * @description 新建时 `mountName` 省略取缺省、`autoMount` 省略为 `false`；更新时省略的字段不变。`reverse: true` 且对方还没有关联本项目时，
+         *     同一事务在对方项目里建一条（`autoMount: false`，缺省挂载名，`note` 为空）；对方已有则不动。
+         *     任一项目不存在 → 404 `not_found`；自己关联自己、对方没有仓库也不是托管仓库、对方已归档、挂载名不合规、`note` 超过 500 字符 → 400 `invalid`；
+         *     挂载名（或换算出的环境变量名 `ORYN_LINKED_<KEY>`）与已有关联冲突 → 409 `mount_name_conflict`；本项目已有 8 条且这是新建 → 409 `link_limit`。
+         *     `reverse` 一侧建不了时整个请求按同样的错误码失败。
+         */
+        put: operations["putProjectLink"];
+        post?: never;
+        /**
+         * 删除一条关联（只删这一个方向；已挂载的线程不受影响）
+         * @description 项目或关联不存在 → 404 `not_found`。
+         */
+        delete: operations["deleteProjectLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/providers": {
         parameters: {
             query?: never;
@@ -1452,6 +1505,57 @@ export interface paths {
         put?: never;
         /** 唤醒线程所在 orb（异步） */
         post: operations["wakeThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
+         * @description 等同 WS `cmd` 帧 `{type: "prompt", message, streamingBehavior: "followUp", orynAttachments | orynFiles}` 带幂等键 `key`
+         *     （见 docs/protocol.md「命令幂等键」）：受理即回 202，agent 忙时排队，未读、唤醒、暂持与 WS 相同。同一线程上重发同一个 `key`
+         *     只投递一次，客户端结果未知时用同一个 `key` 重试。
+         *     线程已归档 → 409 `archived`；`message` 以 `/` 开头 → 400 `invalid_request`（斜杠命令只在 Oryn 的输入框里执行）；
+         *     线程不存在 → 404；队列已满 → 429 `queue_full`；工作线程带 `files` → 400 `invalid`，助手、Bot、Space 的对话带 `attachments`
+         *     → 400 `coordinator_restricted`。
+         */
+        post: operations["postThreadMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/linked-repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 给线程的 orb 挂载一个关联项目的仓库（M53）
+         * @description 写入挂载（`pending`）后立即返回，克隆在后台进行，状态变化随线程更新推送；该项目已挂载时回 200 与现有挂载。
+         *     线程或项目不存在 → 404 `not_found`；线程没有项目、项目没有这条关联、对方不可用、线程在 Runner / box / 协调宿主上、线程不可信 → 400 `invalid`；
+         *     orb 已挂 8 个 → 409 `mount_limit`；线程的 orb 已回收 → 409 `workspace_saved`。
+         */
+        post: operations["mountThreadLinkedRepo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2856,6 +2960,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
+         * @description 顺序：全局助手 → 最近 8 条未归档的工作线程（主人最后一次发话时间降序，没有发过话的按更新时间）→ 未归档的 Bot → 未归档的 Space。
+         *     「新线程」不在列表里，客户端固定放在第一项，池是 `attachments`。
+         *     不创建主线：全局助手或 Bot 的主线还没有时省略 `threadId`，客户端选中后再调 `getAssistantMain` / `getBotMain`。
+         *     `projects` 是未归档的项目，供「新线程」选择。
+         */
+        get: operations["listIntakeTargets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/attachments/{id}": {
         parameters: {
             query?: never;
@@ -3122,12 +3249,12 @@ export interface paths {
         /**
          * 全局助手（主 Bot）身份（原始值）
          * @description M41：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
-         *     头衔与 persona 没有回落。
+         *     头衔、工作内容与 persona 没有回落。
          */
         get: operations["getAssistantIdentity"];
         /**
          * 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
-         * @description 名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`persona` ≤30000 个字符（超过 → 413 `too_large`），
+         * @description 名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`duties` 与 `persona` 各 ≤30000 个字符（超过 → 413 `too_large`），
          *     只允许换行与制表符这两种控制字符。其它非法值 → 400 `invalid_request`。写入后向全部私有连接广播 `assistant.identity.changed`。
          */
         put: operations["putAssistantIdentity"];
@@ -3203,7 +3330,8 @@ export interface paths {
          *        里的非内置命令（技能、扩展、自定义 / MCP prompt、文件命令），含项目仓库里的命令；该线程 id 见 `fromThreadId`。
          *     2. 控制面的 omp 配置：项目级配置（给了 `projectId` 时）在前、全局在后，`skills/*\/SKILL.md` → `/skill:<name>`、
          *        `commands/*.md` → `/<文件名>`。
-         *     内置命令不列：首页只认开场模式（`/plan`、`/vibe`、`/goal`，客户端自带），其余内置命令都要在已开始的线程里用。
+         *     内置命令不列：首页的开场命令（`/plan`、`/vibe`、`/precise`、`/goal`、`/guided-goal`、`/loop`）由客户端提供，
+         *     其余内置命令都要在已开始的线程里用。
          *     `projectId` 指向不存在的项目 → 404 `not_found`。
          */
         get: operations["listSlashCommands"];
@@ -3506,6 +3634,27 @@ export interface paths {
          *     已有的视图照常显示。
          */
         put: operations["putGenerativeUISettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/notification-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 通知摘要设置 */
+        get: operations["getNotificationSummarySettings"];
+        /**
+         * 设置通知摘要（整体替换）
+         * @description 尚未初始化所有者 → 409。下一条完成通知起生效。
+         */
+        put: operations["putNotificationSummarySettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6988,11 +7137,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 每种用途选定的模型、协议类型与是否需要重启 Hindsight */
+        /** 每种用途选定的模型、思考档位、上游协议与是否需要重启 Hindsight */
         get: operations["getMemoryModels"];
         /**
-         * 修改各用途的模型（未列出或不带 providerKey 的用途跟随 default；default 必须指定）
+         * 修改各用途的模型与思考档位（未列出或不带 providerKey 的用途跟随 default，连同档位；default 必须指定）
          * @description 模型必须在中央模型目录里，且 provider 的协议属于 openai 兼容、anthropic 或 gemini 之一，否则 400 `unsupported_model`。
+         *     `thinkingLevel` 必须是 `auto`、`off` 或该模型在目录里报告的档位之一，否则 400 `invalid_request`。
          */
         put: operations["putMemoryModels"];
         post?: never;
@@ -7011,7 +7161,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 主人已按新 .env 重启 Hindsight：把各用途已部署的协议类型更新为当前选择 */
+        /** 主人已按新 .env 重启 Hindsight：把已部署的协议类型（openai）与重排模式记为当前配置 */
         post: operations["confirmMemoryModelsDeployed"];
         delete?: never;
         options?: never;
@@ -9993,6 +10143,21 @@ export interface components {
             /** @description 恒为 true */
             queued: boolean;
         };
+        PostThreadMessageRequest: {
+            /** @description 消息正文，不得以 `/` 开头；请求体上限同 WS 消息（16 MiB） */
+            message: string;
+            /** @description 幂等键（iOS 分享扩展用分享 id）；同一线程上重发同一个 key 只投递一次 */
+            key: string;
+            /** @description 消息附件（工作线程；`POST /api/v1/attachments` 上传的未绑定附件） */
+            attachments?: components["schemas"]["AttachmentId"][];
+            /** @description 助手文件库的文件（全局助手、Bot、Space 的对话） */
+            files?: components["schemas"]["AssistantFileId"][];
+        };
+        ThreadMessageAccepted: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 恒为 true */
+            queued: boolean;
+        };
         Project: {
             id: components["schemas"]["ProjectId"];
             name: string;
@@ -10539,7 +10704,7 @@ export interface components {
             maintainers?: string[];
             reviewerBots?: string[];
             models?: components["schemas"]["ModelRef"][];
-            /** @description 思考级别（off / low / medium / high / xhigh / max）；省略 = 默认 */
+            /** @description 思考级别（off / low / medium / high / xhigh / max / persistent）；省略 = 默认 */
             thinking?: string;
             implAuth?: boolean;
             commentOnlyReviews?: boolean;
@@ -11027,6 +11192,23 @@ export interface components {
             tree: string;
             /** @description `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径 */
             treeEntries?: components["schemas"]["WorkspaceTreeEntry"][];
+            /**
+             * @description M53：挂载名 → 该关联仓库（`~/workspace/linked/<挂载名>`，归档段 `linked/<挂载名>/`）的比对项，字段含义同顶层同名字段；
+             *     只含 `~/.oryn/linked-repos.json` 里克隆成功且有检出的挂载，没有时省略。差异路径形如 `linked.<挂载名>.head`
+             */
+            linked?: {
+                [key: string]: components["schemas"]["WorkspaceLinkedInspect"];
+            };
+        };
+        /** @description M53：一个关联仓库的比对项（见 `WorkspaceInspect.linked`） */
+        WorkspaceLinkedInspect: {
+            head: string;
+            refs: components["schemas"]["WorkspaceRef"][];
+            indexTree: string;
+            status: string;
+            shallow: string;
+            tree: string;
+            treeEntries?: components["schemas"]["WorkspaceTreeEntry"][];
         };
         /**
          * @description M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
@@ -11067,7 +11249,7 @@ export interface components {
         ThreadWorkspaceState: "saved" | "restoring" | "restore_failed";
         /**
          * @description M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
-         *     同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+         *     `~/workspace/linked/<挂载名>` 下各关联仓库（M53，规则同工作区根）、同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
          */
         ThreadWorkspace: {
             state: components["schemas"]["ThreadWorkspaceState"];
@@ -11437,7 +11619,9 @@ export interface components {
             name?: string;
             /** @description 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略 */
             title?: string;
-            /** @description persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
+            /** @description 工作内容（它负责什么、怎么做这份工作；主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
+            duties?: string;
+            /** @description persona（人格与说话方式；主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
             persona?: string;
             /** @description 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略 */
             avatarIcon?: string;
@@ -11461,7 +11645,7 @@ export interface components {
             roles: components["schemas"]["RoleIdentity"][];
             /** @description config.yml 解析失败的原因；出现时 roles 按缺省 cycleOrder 给出 */
             configError?: string;
-            /** @description config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / auto）； 没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别 */
+            /** @description config.yml 的 `defaultThinkingLevel`（off / minimal / low / medium / high / xhigh / max / persistent / auto）； 没写或取值不合法时为 omp 的缺省值 high。新会话没有显式级别时从它起步，客户端据此显示实际生效的思考级别 */
             defaultThinkingLevel: string;
         };
         RoleIdentityInput: {
@@ -11624,6 +11808,23 @@ export interface components {
         GenerativeUISettings: {
             /** @description M33：agent 是否可以用 render_ui / render_html 在对话里给出视图（关闭后不注册工具、不注入指引） */
             enabled: boolean;
+        };
+        NotificationSummarySettings: {
+            /**
+             * @description 线程完成通知是否先请模型（`model`，省略时用 config.yml 的 default 角色）把最后一条回复总结成一两句再推送（缺省关闭）。
+             *     只用于完成通知；等待作答与出错的通知保持原文。
+             */
+            enabled: boolean;
+            /** @description 总结用的模型（不复用 smol 角色）；省略 = config.yml 的 default 角色 */
+            model?: components["schemas"]["ModelRef"];
+            /**
+             * @description 总结时的思考档位（off / minimal / low / medium / high / xhigh / max；省略、空串或 auto = 不指定，即模型缺省；persistent 等其它值 → 400）。
+             *     总结是控制面直连模型、不经 Core 会话，所以由控制面按模型的协议族写成 reasoning_effort（OpenAI）、
+             *     adaptive / budget_tokens（Anthropic）或 thinkingLevel / thinkingBudget（Gemini），上游不认一种写法时换下一种
+             */
+            thinkingLevel?: string;
+            /** @description 单次总结的超时（秒，缺省 8）。超时或失败时用按 Markdown 直接转换的纯文本摘要，不会丢通知 */
+            timeoutSeconds: number;
         };
         SelectionAction: {
             id: string;
@@ -12120,7 +12321,7 @@ export interface components {
          */
         MemoryPurpose: "default" | "retain" | "reflect" | "consolidation" | "mental_model";
         /**
-         * @description 写进 Hindsight .env 的协议类型（`openai` = OpenAI 兼容 chat completions）
+         * @description 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
          * @enum {string}
          */
         MemoryFamily: "openai" | "anthropic" | "gemini";
@@ -12204,9 +12405,14 @@ export interface components {
             /** @description 生效的 provider（跟随 default 时是 default 的） */
             providerKey?: string;
             modelId?: string;
+            /** @description 生效的思考档位（跟随 default 时是 default 的）；省略 = 不单独指定，按 Core 对该模型的默认 */
+            thinkingLevel?: string;
             family?: components["schemas"]["MemoryFamily"];
             deployedFamily?: components["schemas"]["MemoryFamily"];
-            /** @description 生效协议与 .env 里已部署的不同；确认重启前该用途的中转返回 409 `family_mismatch` */
+            /**
+             * @description `.env` 里已部署的协议不是 openai（旧版按模型协议写 `.env`）。中转经 Core 网关，Hindsight 统一用 OpenAI 兼容协议；
+             *     按 envSnippet 改好并重启前，openai / anthropic 协议的请求照常中转，gemini 协议的请求返回 409 `family_mismatch`
+             */
             needsRestart: boolean;
         };
         MemoryModels: {
@@ -12215,7 +12421,7 @@ export interface components {
             envSnippet?: string;
             /**
              * @description 可选模型：中央模型目录里 kind 为 chat 的全部模型，由控制面按 omp-home `models.yml` 的 provider `api`（及内置 provider 表）
-             *     判定协议类型。`family` 缺省表示不能用于 Hindsight，`reason` 说明原因（如 ChatGPT 订阅接口、协议未知）。
+             *     判定上游协议。`family` 缺省表示不能用于 Hindsight，`reason` 说明原因（如 ChatGPT 订阅接口、协议未知）。
              */
             options: components["schemas"]["MemoryModelOption"][];
         };
@@ -12224,6 +12430,8 @@ export interface components {
             modelId: string;
             name: string;
             family?: components["schemas"]["MemoryFamily"];
+            /** @description Core 报告的该模型可选思考档位（不含 auto 与 off）；省略或为空 = 不能调节或未知 */
+            thinking?: string[];
             /** @description 不可选时给人看的原因 */
             reason?: string;
         };
@@ -12233,6 +12441,8 @@ export interface components {
                 /** @description 省略 = 跟随 default（default 不可省略） */
                 providerKey?: string;
                 modelId?: string;
+                /** @description 省略 = 不单独指定；跟随 default 的用途忽略 */
+                thinkingLevel?: string;
             }[];
         };
         MemoryEndpoint: {
@@ -12643,7 +12853,7 @@ export interface components {
             computer: components["schemas"]["AssistantComputerSettings"];
             /** @description 全局助手的默认模型；省略 = 跟随服务端默认（coordinator.model → config.yml 的 modelRoles.default）。改动同时切换主线对话，已有其他助手对话不变 */
             model?: components["schemas"]["ModelRef"];
-            /** @description 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变 */
+            /** @description 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变 */
             thinkingLevel?: string;
             /** @description 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效 */
             systemPrompt?: string;
@@ -13261,6 +13471,8 @@ export interface components {
             mcp: boolean;
             /** @description 研究员用的模型；省略 = 与助手相同 */
             model?: components["schemas"]["ModelRef"];
+            /** @description 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同 */
+            thinkingLevel?: string;
             /** @description 研究员对话每日花费硬上限（美元，本地时区的自然日） */
             dailyUsd: number;
             /** @description 主人的研究偏好（自由文本，交给研究员） */
@@ -13438,6 +13650,8 @@ export interface components {
             name?: string;
             /** @description 头衔；省略 = 未设置 */
             title?: string;
+            /** @description 工作内容；省略 = 未设置 */
+            duties?: string;
             /** @description persona；省略 = 未设置 */
             persona?: string;
             /** @description 内置图标字形；省略 = 未设置 */
@@ -13465,7 +13679,9 @@ export interface components {
             name: string;
             /** @description 头衔；空串等同省略 */
             title?: string;
-            /** @description persona（这个 Bot 的职责与风格，进它的系统提示词）；空串等同省略 */
+            /** @description 工作内容（这个 Bot 负责什么、怎么做，进它的系统提示词）；空串等同省略 */
+            duties?: string;
+            /** @description persona（这个 Bot 的人格与说话方式，进它的系统提示词）；空串等同省略 */
             persona?: string;
             /** @description 内置图标字形；空串等同省略 */
             avatarIcon?: string;
@@ -13501,7 +13717,9 @@ export interface components {
             sourceId?: string;
             name: string;
             title?: string;
-            /** @description persona（第二人称写这个 Bot 的职责与风格） */
+            /** @description 工作内容（第二人称写这个 Bot 负责什么、怎么做） */
+            duties?: string;
+            /** @description persona（第二人称写这个 Bot 的职责与风格；有 duties 时只写风格） */
             persona?: string;
             /** @description 单个字形（如 emoji）；不合法时丢弃 */
             avatarIcon?: string;
@@ -13611,6 +13829,7 @@ export interface components {
             existingBotId?: components["schemas"]["BotId"];
             name: string;
             title?: string;
+            duties?: string;
             persona: string;
             avatarIcon?: string;
             notes?: string;
@@ -14795,18 +15014,20 @@ export interface components {
             role?: string;
             /**
              * @description 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
-             *     `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
-             *     后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
-             *     prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
-             *     不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
-             *     `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
-             *     网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+             *     `plan` / `vibe` / `precise` 先发对应的 `set_plan_mode` / `set_vibe_mode` / `set_precise_mode`（`enabled: true`），
+             *     Core 确认开启（`enabled: true`）后才发首条提示词，可带图片和附件。
+             *     `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
+             *     以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
+             *     `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
+             *     Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+             *     `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
+             *     否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              * @enum {string}
              */
-            startMode?: "plan" | "vibe" | "goal" | "loop";
+            startMode?: "plan" | "vibe" | "precise" | "goal" | "guided-goal" | "loop";
             title?: string;
             labels?: string[];
-            /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空 */
+            /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。除 `guided-goal` 外，`prompt`、`images`、`attachments` 至少其一非空 */
             attachments?: components["schemas"]["AttachmentId"][];
             /**
              * @description 新 orb 选用的浏览器 Profile（M8；只对 `executor.kind = new_orb` 有效，挂到已有 orb 时给非空值 → 400 `invalid`）：
@@ -14822,6 +15043,11 @@ export interface components {
              *     须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
              */
             todoId?: components["schemas"]["ProjectTodoId"];
+            /**
+             * @description M53：新 orb 上挂载的关联项目（项目 id，须是 `projectId` 的可用关联）。省略 = 取项目里 `autoMount` 的关联；`[]` = 不挂。
+             *     只对新开 orb 的工作线程有效：Runner、box、挂到已有 orb 时给非空列表 → 400 `invalid`；不可信线程给非空列表 → 400 `invalid`（省略时不挂）。
+             */
+            linkedProjects?: components["schemas"]["ProjectId"][];
         };
         /**
          * @description 写作块类型（围栏语言 `draft-email` / `draft-message` / `draft-doc`）
@@ -14931,6 +15157,8 @@ export interface components {
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
             readonly workspace?: components["schemas"]["ThreadWorkspace"];
+            /** @description M53：线程的 orb（orb 已回收时为归档的来源 orb）挂载的关联仓库，按挂载名排序；没有时省略。`workState` 仍只表示主仓库 */
+            readonly linkedRepos?: components["schemas"]["LinkedRepo"][];
         };
         /**
          * @description 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
@@ -15723,6 +15951,12 @@ export interface components {
         };
         OrbDesktopControl: {
             state: components["schemas"]["OrbDesktopControlState"];
+            /**
+             * @description agent 最近确实操作过这块屏（与 `state` 独立）：CDP 前门转发了客户端的命令，或线程 eval 的实时输出里出现了新的
+             *     `computer` 调用；最后一次操作满 60s 清除。`state=agent` 只表示有线程在回合中，「Agent 正在用电脑」以两者同时成立为准。
+             *     只在为真时出现；省略（含旧 orbd）即为假
+             */
+            agentUsing?: boolean;
             /** @description 用户持有控制（`state=ask` 时也可能为真：作答后回到 `user`）；为真时 CDP 前门挂起 agent 的浏览器命令 */
             userHeld: boolean;
             /** @description `userHeld` 时：接管的时间 */
@@ -16195,7 +16429,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -16305,6 +16539,56 @@ export interface components {
         ProjectTodoList: {
             /** @description 未完成的按排序在前，已完成的按完成时间倒序在后 */
             todos: components["schemas"]["ProjectTodo"][];
+        };
+        /** @description M53：项目 `projectId` 可以挂载项目 `linkedProjectId` 的仓库（按方向分别存） */
+        ProjectLink: {
+            projectId: components["schemas"]["ProjectId"];
+            linkedProjectId: components["schemas"]["ProjectId"];
+            linkedProjectName: string;
+            /** @description GitHub 仓库写 owner/repo，其它写仓库地址；托管仓库省略 */
+            repo?: string;
+            hosted?: boolean;
+            /** @description 挂载目录 `~/workspace/linked/<mountName>` */
+            mountName: string;
+            /** @description 本项目的新线程缺省挂载 */
+            autoMount: boolean;
+            /** @description 给 agent 的一句话说明 */
+            note: string;
+            /** @description 对方未归档且有仓库 */
+            available: boolean;
+        };
+        ProjectLinkRef: {
+            projectId: components["schemas"]["ProjectId"];
+            projectName: string;
+            mountName: string;
+        };
+        ProjectLinkList: {
+            links: components["schemas"]["ProjectLink"][];
+            /** @description 关联了本项目的项目，按名字排序 */
+            linkedBy: components["schemas"]["ProjectLinkRef"][];
+        };
+        PutProjectLinkRequest: {
+            mountName?: string;
+            autoMount?: boolean;
+            note?: string;
+            /** @description 同时在对方项目里关联本项目（对方已有则不动） */
+            reverse?: boolean;
+        };
+        MountLinkedRepoRequest: {
+            projectId: components["schemas"]["ProjectId"];
+        };
+        /** @description M53：线程 orb 上挂载的一个关联仓库 */
+        LinkedRepo: {
+            projectId: components["schemas"]["ProjectId"];
+            projectName: string;
+            mountName: string;
+            repo?: string;
+            baseBranch?: string;
+            /** @enum {string} */
+            state: "pending" | "ready" | "failed";
+            /** @description 克隆失败原因（`orb_too_old` = orb 镜像不支持）；就绪但 LFS 对象没取下时也写在这里 */
+            error?: string;
+            workState?: components["schemas"]["ThreadWorkState"];
         };
         ProjectTodoCreate: {
             text: string;
@@ -16846,6 +17130,13 @@ export interface components {
             home: string;
             /** @description orb 当前工作目录的绝对路径（有仓库时为检出目录） */
             workdir: string;
+            /** @description M53：克隆成功的关联仓库（`$HOME/workspace/linked/<mountName>`），按挂载名排序；没有时省略 */
+            linked?: components["schemas"]["FsLinkedRoot"][];
+        };
+        FsLinkedRoot: {
+            mountName: string;
+            /** @description 绝对路径 */
+            path: string;
         };
         FsEntry: {
             /** @description 绝对路径 */
@@ -16979,6 +17270,8 @@ export interface components {
         GitPathsRequest: {
             /** @description 同 `GitRootQuery` */
             root?: string;
+            /** @description 同 `GitMountQuery` */
+            mount?: string;
             /** @description 仓库内相对路径；拒绝空串、NUL、绝对路径与 `..` 段 */
             paths: string[];
         };
@@ -17234,6 +17527,49 @@ export interface components {
             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
             avatar?: components["schemas"]["NotificationAvatar"];
         };
+        IntakeTargets: {
+            /** @description 已按展示顺序排好 */
+            targets: components["schemas"]["IntakeTarget"][];
+            projects: components["schemas"]["IntakeProject"][];
+            limits: components["schemas"]["IntakeLimits"];
+        };
+        IntakeTarget: {
+            /**
+             * @description `thread` = 工作线程；`assistant` = 全局助手主线；`bot` = 专职 Bot 的主线；`space` = Space 的协调对话
+             * @enum {string}
+             */
+            kind: "thread" | "assistant" | "bot" | "space";
+            /** @description 落点线程；全局助手或 Bot 的主线还没创建时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            botId?: components["schemas"]["BotId"];
+            spaceId?: components["schemas"]["SpaceId"];
+            /** @description 已去掉标题卡前缀；未命名的工作线程为空串（客户端显示本地化的占位）。全局助手与 Bot 是 Bot 的名字，Space 是 Space 名 */
+            title: string;
+            avatar: components["schemas"]["NotificationAvatar"];
+            /**
+             * @description 文件上传到哪个池：工作线程是附件（`orynAttachments`），全局助手、Bot、Space 是助手文件库（`orynFiles`）
+             * @enum {string}
+             */
+            pool: "attachments" | "library";
+        };
+        IntakeProject: {
+            id: components["schemas"]["ProjectId"];
+            name: string;
+        };
+        IntakeLimits: {
+            /**
+             * Format: int64
+             * @description 附件池单文件上限（同 `getAttachmentLimits`）
+             */
+            attachmentBytes: number;
+            /**
+             * Format: int64
+             * @description 助手文件库单文件上限
+             */
+            libraryBytes: number;
+            /** @description 一次分享至多几个文件（20） */
+            maxFiles: number;
+        };
         NotificationAvatar: {
             /**
              * @description `thread` = 普通线程图标；`assistant` = 全局助手头像（含主线动态与助手线程）；`system` = 系统默认
@@ -17445,6 +17781,8 @@ export interface components {
         OrbSyncPrepareRequest: {
             /** @description 仓库所在目录（同 `GitRootQuery` 的路径规则）；缺省 = orb 当前工作目录 */
             root?: string;
+            /** @description M53：改取关联仓库 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400 */
+            mount?: string;
             /** @description 本地已有的提交（用于确定 bundle 的边界） */
             have?: string[];
             /**
@@ -17614,7 +17952,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -18012,6 +18350,15 @@ export interface components {
              * @enum {string}
              */
             type: "project_todos.changed";
+            projectId: components["schemas"]["ProjectId"];
+        };
+        /** @description M53：项目的关联变了（新建、修改、删除）；关联两端的项目各发一条，发给全部私有连接。客户端让该项目的关联查询失效，WS 每次重新 open 后整体失效一次 */
+        WsServerProjectLinksChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "project_links.changed";
             projectId: components["schemas"]["ProjectId"];
         };
         /** @description M49：某个 Bot 的事项变了（新建、改字段或状态、评论、链接）；发给全部私有连接。客户端让该 Bot 的事项查询失效，WS 每次重新 open 后整体失效一次 */
@@ -18544,6 +18891,10 @@ export interface components {
          *     `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
          *     `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
          *     `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+         *     `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
+         *     按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+         *     `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
+         *     `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
          *     `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
          *     `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
          *     `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -18557,7 +18908,7 @@ export interface components {
          *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -18776,6 +19127,34 @@ export interface components {
             /** @description 仓库改名 / 转移前的地址（M14）；工作目录的 origin 等于其中之一时改到 `url` */
             previousUrls?: string[];
         };
+        /** @description M53：一个关联仓库的挂载（见 `LinkCtlSetupRunParams.linkedRepos`） */
+        LinkCtlLinkedRepo: {
+            mount: string;
+            url: string;
+            branch?: string;
+            shallow: boolean;
+            previousUrls?: string[];
+            projectId: components["schemas"]["ProjectId"];
+            /** @description 关联项目的名字 */
+            name: string;
+            /** @description owner/repo 或仓库地址，给提示词用 */
+            repo?: string;
+            baseBranch?: string;
+            note?: string;
+        };
+        LinkCtlLinkedRepoResult: {
+            mount: string;
+            ok: boolean;
+            /** @description 克隆失败原因 */
+            error?: string;
+            /** @description LFS 对象没取下；ok 仍为 true */
+            lfsError?: string;
+            head?: string;
+        };
+        /** @description `linked.apply` 的结果（M53） */
+        LinkCtlLinkedApplyResult: {
+            linkedRepos: components["schemas"]["LinkCtlLinkedRepoResult"][];
+        };
         LinkCtlSetupScripts: {
             setup?: string;
             resume?: string;
@@ -18813,6 +19192,12 @@ export interface components {
         LinkCtlSetupRunParams: {
             workdir: string;
             repo?: components["schemas"]["LinkCtlSetupRepo"];
+            /**
+             * @description M53：该 orb 的完整关联仓库挂载清单（不论状态）。orbd 在 resume 脚本之前（`deferResume` 的 `setup.run` 不执行）逐项克隆到
+             *     `$HOME/workspace/linked/<mount>`（已有检出只修正 origin），写 `~/.oryn/linked-repos.json`、`~/.oryn/linked-overlay.yml`，
+             *     并把成功项的 `ORYN_LINKED_<KEY>` 并进 setup 环境。orb 的 hello 不含 `linked-repos` 时控制面清空本字段。
+             */
+            linkedRepos?: components["schemas"]["LinkCtlLinkedRepo"][];
             /** @description 为每个主机写 git `url."http://127.0.0.1:7811/git/<host>/".insteadOf "https://<host>/"` */
             gitHosts: string[];
             scripts: components["schemas"]["LinkCtlSetupScripts"];
@@ -18895,6 +19280,49 @@ export interface components {
         LinkCtlTodoRemoveParams: {
             threadId: components["schemas"]["ThreadId"];
             todoId: components["schemas"]["ProjectTodoId"];
+        };
+        /** @description orbd→orynd（M53）：列出调用方 orb 已挂载的关联仓库，以及调用方线程所属项目里可用但还没挂的关联。 */
+        LinkCtlRepoListParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlRepoListResult: {
+            mounted: components["schemas"]["LinkCtlRepoMounted"][];
+            available: components["schemas"]["LinkCtlRepoAvailable"][];
+        };
+        LinkCtlRepoMounted: {
+            /** @description 挂载名 */
+            name: string;
+            /** @description `~/workspace/linked/<name>` */
+            path: string;
+            /** @description 关联项目的名字 */
+            project: string;
+            repo?: string;
+            /** @enum {string} */
+            state: "pending" | "ready" | "failed";
+            error?: string;
+        };
+        LinkCtlRepoAvailable: {
+            /** @description 挂载名 */
+            name: string;
+            project: string;
+            repo?: string;
+            note: string;
+        };
+        /**
+         * @description orbd→orynd（M53）：把调用方线程所属项目里挂载名为 `name` 的关联仓库挂到本 orb，阻塞到克隆结束（最多 5 分钟，超时返回 `state: pending`）。
+         *     不在关联里、对方不可用、orb 已挂 8 个 → `invalid_params`；不可信线程、全自动线程 → `forbidden`；每线程每小时 6 次，超出 → `rate_limited`。
+         */
+        LinkCtlRepoAddParams: {
+            threadId: components["schemas"]["ThreadId"];
+            name: string;
+        };
+        LinkCtlRepoAddResult: {
+            name: string;
+            /** @description `~/workspace/linked/<name>` */
+            path: string;
+            /** @enum {string} */
+            state: "pending" | "ready" | "failed";
+            error?: string;
         };
         /**
          * @description orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。
@@ -19026,6 +19454,8 @@ export interface components {
             repoUpdated?: boolean;
             /** @description 本次 `repo.update` 前后 `.oryn/setup`、`.agents/setup`、`.oryn/services.yaml` 任一有变化，或基线不是快进（走了 reset），即为 true（M11a 审查修复）；为 true 时控制面不以来源快照为父发布新快照 */
             setupChanged?: boolean;
+            /** @description M53：关联仓库步骤的逐项结果；`deferResume` 的 `setup.run` 不执行该步骤，省略 */
+            linkedRepos?: components["schemas"]["LinkCtlLinkedRepoResult"][];
         };
         /** @description 同 `setup.run`，但不 clone、不跑 setup */
         LinkCtlResumeRunParams: components["schemas"]["LinkCtlSetupRunParams"];
@@ -19511,6 +19941,8 @@ export interface components {
             title?: string;
             /** @description orb 类型名；缺省取项目默认 */
             type?: string;
+            /** @description M53：新线程所属项目里要挂载的关联仓库的挂载名；省略 = 项目的缺省挂载，`[]` = 不挂 */
+            linked?: string[];
         };
         /** @description `thread.create` / `thread.get` 的结果 */
         LinkCtlThreadInfo: {
@@ -19558,6 +19990,11 @@ export interface components {
             have: string[];
             /** @description 调用方 orb 内 bundle 的写入路径（绝对路径，在 `$HOME` 之内，父目录须已存在） */
             bundlePath: string;
+            /**
+             * @description M53：调用方 cwd 所在关联仓库的挂载名（cwd 在主仓库时省略）。要取的项目是调用方线程的项目（省略时）或该挂载的项目；
+             *     来源线程的项目就是它 → 取来源主仓库；来源 orb 已挂载且就绪 → 取来源那边的关联仓库；都不是 → `invalid_params`。
+             */
+            mount?: string;
         };
         /** @description `thread.pull` 的结果：目标仓库的状态（取自 `/sync/prepare`） */
         LinkCtlThreadPullResult: {
@@ -19590,10 +20027,10 @@ export interface components {
             title: string;
             state: components["schemas"]["ThreadState"];
             /**
-             * @description 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space
+             * @description 与调用方的关系（按此顺序取第一个成立的）：父线程、子线程、同一项目、同一 Space、调用方 orb 挂载了它的项目（M53，单向）
              * @enum {string}
              */
-            relation: "parent" | "child" | "project" | "space";
+            relation: "parent" | "child" | "project" | "space" | "linked";
             /**
              * Format: int64
              * @description 最近活动时间（毫秒；最后一条消息时间，没有消息时取更新时间）
@@ -19816,6 +20253,11 @@ export interface components {
         OrbThreadQuery: components["schemas"]["ThreadId"];
         /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
         GitRootQuery: string;
+        /**
+         * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+         *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+         */
+        GitMountQuery: string;
         GitScopeQuery: components["schemas"]["GitScope"];
         /** @description `scope=commit` 时必填 */
         GitCommitQuery: string;
@@ -21713,6 +22155,79 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listProjectLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 关联清单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectLinkList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putProjectLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                linkedProjectId: components["schemas"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutProjectLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description 写入后的关联 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectLink"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                linkedProjectId: components["schemas"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProviders: {
         parameters: {
             query?: never;
@@ -21884,6 +22399,8 @@ export interface operations {
                 space?: components["schemas"]["SpaceId"];
                 /** @description M48：只返回 `originBotId` 等于该 Bot 的线程（主 Bot 传 `bot_primary`） */
                 originBot?: components["schemas"]["BotId"];
+                /** @description M53：只返回挂载了该项目（关联仓库）的线程；可与 `archived` 叠加 */
+                linkedProject?: components["schemas"]["ProjectId"];
             };
             header?: never;
             path?: never;
@@ -22111,6 +22628,69 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postThreadMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostThreadMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理（排队或已下发） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadMessageAccepted"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    mountThreadLinkedRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MountLinkedRepoRequest"];
+            };
+        };
+        responses: {
+            /** @description 已挂载过 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedRepo"];
+                };
+            };
+            /** @description 已登记，克隆在后台进行 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedRepo"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -22953,6 +23533,11 @@ export interface operations {
                 thread?: components["parameters"]["OrbThreadQuery"];
                 /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
                 root?: components["parameters"]["GitRootQuery"];
+                /**
+                 * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+                 *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+                 */
+                mount?: components["parameters"]["GitMountQuery"];
                 scope?: components["parameters"]["GitScopeQuery"];
                 /** @description `scope=commit` 时必填 */
                 commit?: components["parameters"]["GitCommitQuery"];
@@ -22994,6 +23579,11 @@ export interface operations {
                 thread?: components["parameters"]["OrbThreadQuery"];
                 /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
                 root?: components["parameters"]["GitRootQuery"];
+                /**
+                 * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+                 *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+                 */
+                mount?: components["parameters"]["GitMountQuery"];
                 scope?: components["parameters"]["GitScopeQuery"];
                 /** @description `scope=commit` 时必填 */
                 commit?: components["parameters"]["GitCommitQuery"];
@@ -23037,6 +23627,11 @@ export interface operations {
                 thread?: components["parameters"]["OrbThreadQuery"];
                 /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
                 root?: components["parameters"]["GitRootQuery"];
+                /**
+                 * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+                 *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+                 */
+                mount?: components["parameters"]["GitMountQuery"];
                 /** @description 基线分支名（如 `main`） */
                 base?: components["parameters"]["GitBaseQuery"];
                 limit?: number;
@@ -23974,6 +24569,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttachmentLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listIntakeTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 落点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeTargets"];
                 };
             };
             default: components["responses"]["Error"];
@@ -25034,6 +25650,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GenerativeUISettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getNotificationSummarySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前设置（尚未初始化所有者时为缺省值：关闭、8 秒） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSummarySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putNotificationSummarySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSummarySettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSummarySettings"];
                 };
             };
             default: components["responses"]["Error"];
@@ -28776,7 +29438,7 @@ export interface operations {
     listAssistantFiles: {
         parameters: {
             query?: {
-                /** @description 只看该助手对话可见的文件（它自己的 + 库内共享的） */
+                /** @description 只看该对话（助手对话或 Space 的协调对话）可见的文件（它自己的 + 库内共享的） */
                 threadId?: components["schemas"]["ThreadId"];
                 scope?: components["schemas"]["AssistantFileScope"];
             };
@@ -28803,7 +29465,7 @@ export interface operations {
             query: {
                 /** @description 原始文件名（服务端净化后 ≤200 字节） */
                 name: string;
-                /** @description 所属助手对话；缺省 = 随 `createAssistantConversation` 的 `files` 绑定 */
+                /** @description 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定 */
                 threadId?: components["schemas"]["ThreadId"];
             };
             header?: never;

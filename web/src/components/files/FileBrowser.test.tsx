@@ -741,6 +741,7 @@ describe("FileBrowser 只读来源（停机 orb 的预览）", () => {
 			.map((el) => el.textContent);
 		expect(items).toEqual([
 			t("files.actions.download"),
+			t("files.actions.share"),
 			t("files.actions.copyPath"),
 		]);
 		fireEvent.keyDown(menu, { key: "Escape" });

@@ -337,7 +337,7 @@ type policyResolver struct {
 }
 
 func (p policyResolver) Policy() egress.Policy                            { return p.pol }
-func (p policyResolver) GitToken(string) (string, bool)                   { return "", false }
+func (p policyResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (p policyResolver) GitHubToken() (string, bool)                      { return "", false }
 func (p policyResolver) GitHubTokenRejected(string)                       {}
 func (p policyResolver) GitHubWriteBegin(egress.GitHubWrite) string       { return "" }

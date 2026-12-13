@@ -9,6 +9,7 @@
  */
 import {
 	type InfiniteData,
+	infiniteQueryOptions,
 	type QueryClient,
 	useInfiniteQuery,
 	useMutation,
@@ -66,11 +67,19 @@ export function useRooms(archived = false, enabled = true) {
 	});
 }
 
+function roomQuery(id: string) {
+	return {
+		queryKey: roomKeys.room(id),
+		queryFn: () =>
+			unwrap(api.GET("/api/v1/rooms/{id}", { params: { path: { id } } })),
+	};
+}
+
 /** 一个房间（含已归档的）；若列表缓存中已有该房间则先直接命中，消除列表进详情的串行等待。 */
 export function useRoom(id: string) {
 	const qc = useQueryClient();
 	return useQuery({
-		queryKey: roomKeys.room(id),
+		...roomQuery(id),
 		enabled: Boolean(id),
 		staleTime: 30_000,
 		initialData: () => {
@@ -84,8 +93,6 @@ export function useRoom(id: string) {
 		initialDataUpdatedAt: () =>
 			qc.getQueryState(roomKeys.list(false))?.dataUpdatedAt ??
 			qc.getQueryState(roomKeys.list(true))?.dataUpdatedAt,
-		queryFn: () =>
-			unwrap(api.GET("/api/v1/rooms/{id}", { params: { path: { id } } })),
 	});
 }
 
@@ -100,18 +107,64 @@ function fetchMessages(id: string, limit: number, cursor?: number) {
 	);
 }
 
+function messagesQuery(id: string) {
+	return infiniteQueryOptions({
+		queryKey: roomKeys.messages(id),
+		initialPageParam: undefined as number | undefined,
+		queryFn: ({ pageParam }) =>
+			fetchMessages(id, ROOM_MESSAGES_PAGE, pageParam),
+		getNextPageParam: (last) => last.nextCursor,
+	});
+}
+
+/** 通知到达时与路由分块并发取详情和消息；命中多页缓存时只补最新一页，不串行重读全部历史。 */
+export async function warmRoom(qc: QueryClient, id: string): Promise<void> {
+	const messages = roomKeys.messages(id);
+	const cached = qc.getQueryData<MessagesData>(messages);
+	const refresh = async () => {
+		if (!cached) {
+			await qc.prefetchInfiniteQuery({ ...messagesQuery(id), staleTime: 0 });
+			return;
+		}
+		try {
+			const page = await fetchMessages(id, ROOM_MESSAGES_PAGE);
+			qc.setQueryData<MessagesData>(messages, (data) => {
+				const first = data?.pages[0];
+				if (!data || !first) return data;
+				const top = page.items[0]?.seq ?? 0;
+				// 更晚的请求、实时推送或本机刚发的消息已到，不能用旧页覆盖它。
+				if ((first.items[0]?.seq ?? 0) > top) return data;
+				const oldest = page.items.at(-1)?.seq ?? 0;
+				// 有断层时先交最新页，沿新游标向前取，不能把两段不相邻的历史拼起来。
+				if (page.nextCursor == null || oldest > (first.items[0]?.seq ?? 0) + 1)
+					return { pages: [page], pageParams: [undefined] };
+				const items = [
+					...page.items,
+					...first.items.filter((m) => m.seq < oldest),
+				];
+				return {
+					...data,
+					pages: [{ ...first, items }, ...data.pages.slice(1)],
+				};
+			});
+		} catch {
+			await qc.invalidateQueries({ queryKey: messages });
+		}
+	};
+	await Promise.all([
+		qc.prefetchQuery({ ...roomQuery(id), staleTime: 0 }),
+		refresh(),
+	]);
+}
+
 /**
  * 房间的行：返回从旧到新排好、按 seq 去重的列表；`fetchOlder` 取更早一页（服务端从新到旧分页，游标是 seq）。
  */
 export function useRoomMessages(id: string) {
 	const q = useInfiniteQuery({
-		queryKey: roomKeys.messages(id),
+		...messagesQuery(id),
 		enabled: Boolean(id),
 		staleTime: 30_000,
-		initialPageParam: undefined as number | undefined,
-		queryFn: ({ pageParam }) =>
-			fetchMessages(id, ROOM_MESSAGES_PAGE, pageParam),
-		getNextPageParam: (last) => last.nextCursor,
 	});
 	const pages = q.data?.pages;
 	const messages = useMemo(() => {

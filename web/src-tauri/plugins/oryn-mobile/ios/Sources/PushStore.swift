@@ -5,7 +5,7 @@
 import Foundation
 import UserNotifications
 
-/// `pushState` / `pushEnable` / `pushDisable` 的应答与 `push` 事件里的状态；nil 字段不输出（Rust 侧按缺省为空）。
+/// `pushState` / `pushEnable` 的应答与 `push` 事件里的状态；nil 字段不输出（Rust 侧按缺省为空）。
 struct PushStateOut: Encodable {
   let permission: String
   let enabled: Bool

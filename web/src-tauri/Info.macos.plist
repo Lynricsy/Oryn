@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 只给 macOS（tauri.macos.conf.json 的 bundle.macOS.infoPlist 合并进来；两端通用的键在 Info.plist）。
+	     NSServices：「服务」菜单的「发送到 Oryn」，文字与文件各一项，由 services_mac.rs 的 OrynServiceProvider 接住（M52 S4）。
+	     NSUserActivityTypes：Handoff 的活动类型，与 iOS 的 Info.ios.plist 一致（M52 S5，handoff_mac.rs）。 -->
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Send to Oryn</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>orynSendText</string>
+			<key>NSPortName</key>
+			<string>Oryn</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Send to Oryn</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>orynSendFiles</string>
+			<key>NSPortName</key>
+			<string>Oryn</string>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.lynricsy.oryn.view</string>
+	</array>
+</dict>
+</plist>

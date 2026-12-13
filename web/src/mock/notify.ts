@@ -3,6 +3,7 @@
  * `MockServer.handleFetch` 开头先调 `handleNotifyFetch`，不归这里的请求返回 null。
  */
 import type { Schemas } from "../api/client";
+import { SUMMARY_THINKING_LEVELS } from "../api/notification-summary-queries";
 import { M48_ATTENTION_IDS } from "./attention";
 import { M9_IDS, MAIN_THREAD, NOW } from "./fixtures";
 
@@ -382,11 +383,18 @@ function olderNotifications(): Notification[] {
 
 let state = seed();
 
+/** 通知摘要设置（`owner.notify_summary*`），缺省关闭、8 秒、不选模型与思考档位。 */
+let summary: Schemas["NotificationSummarySettings"] = {
+	enabled: false,
+	timeoutSeconds: 8,
+};
+
 /** 测试用：恢复初始数据；`empty` = 不带任何渠道、订阅与通知。 */
 export function resetNotifyMock({ empty = false } = {}) {
 	state = empty
 		? { channels: [], subs: [], notifications: [], linkPolls: new Map() }
 		: seed();
+	summary = { enabled: false, timeoutSeconds: 8 };
 }
 
 const CHANNEL_KINDS = ["telegram", "webhook", "ntfy", "bark"] as const;
@@ -545,6 +553,46 @@ export async function handleNotifyFetch(
 				expiresAt: Date.now() + 10 * MIN,
 			});
 		}
+	}
+	if (p === "/api/v1/settings/notification-summary") {
+		if (m === "PUT") {
+			const b = await bodyOf(req);
+			const secs = b.timeoutSeconds;
+			if (
+				typeof b.enabled !== "boolean" ||
+				typeof secs !== "number" ||
+				!Number.isInteger(secs) ||
+				secs < 1 ||
+				secs > 60
+			)
+				return json(
+					{
+						code: "invalid_request",
+						message: "enabled 须为布尔值，timeoutSeconds 须为 1–60 的整数",
+					},
+					400,
+				);
+			// 与服务端一致：空串与 auto = 不设
+			const level =
+				b.thinkingLevel === "" || b.thinkingLevel === "auto"
+					? undefined
+					: b.thinkingLevel;
+			if (
+				level !== undefined &&
+				!(SUMMARY_THINKING_LEVELS as readonly unknown[]).includes(level)
+			)
+				return json(
+					{ code: "invalid_request", message: "thinkingLevel 不合法" },
+					400,
+				);
+			summary = {
+				enabled: b.enabled,
+				timeoutSeconds: secs,
+				...(b.model ? { model: b.model as Schemas["ModelRef"] } : {}),
+				...(level ? { thinkingLevel: level as string } : {}),
+			};
+		}
+		return json(summary);
 	}
 	if (p === "/api/v1/push/vapid-key" && m === "GET")
 		return json({

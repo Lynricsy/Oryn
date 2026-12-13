@@ -41,10 +41,9 @@ describe("describeModeChange", () => {
 				goal({ tokenBudget: 10 }),
 			),
 		).toEqual(["goalBudgetLimited", undefined]);
-		expect(key(goal({ tokensUsed: 9 }), goal({}))).toEqual([
+		expect(key(goal({ id: "new" }), goal({ id: "old" }))[0]).toBe(
 			"goalUpdated",
-			undefined,
-		]);
+		);
 	});
 
 	it("暂停 / 继续 / 结束按前一条模式区分，不显示内部值", () => {
@@ -54,6 +53,8 @@ describe("describeModeChange", () => {
 		expect(key({ mode: "none" }, { mode: "goal_paused" })[0]).toBe("goalEnded");
 		expect(key({ mode: "none" }, { mode: "plan" })[0]).toBe("planExited");
 		expect(key({ mode: "none" }, { mode: "vibe" })[0]).toBe("vibeExited");
+		expect(key({ mode: "precise" })[0]).toBe("precise");
+		expect(key({ mode: "none" }, { mode: "precise" })[0]).toBe("preciseExited");
 		expect(key({ mode: "none" })[0]).toBe("normal");
 		expect(key({ mode: "plan" }, { mode: "plan_paused" })[0]).toBe(
 			"planResumed",

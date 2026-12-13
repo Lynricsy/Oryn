@@ -100,6 +100,8 @@ type stubOrbs struct {
 	// boxStopped 是 BoxStopped 报告的结果（按 orb id）；wakeErr 是 Wake 的返回值。
 	boxStopped map[string]bool
 	wakeErr    error
+	// mountErr 非 nil 时 MountLinked 返回它（M53，见 linked_test.go）。
+	mountErr error
 }
 
 func (o *stubOrbs) Features(orbID string) (string, []string) {
@@ -243,10 +245,13 @@ func fakeAgent(n int) *agentConn {
 	return &agentConn{out: make(chan []byte, n), done: make(chan struct{})}
 }
 
+// attach 把假 agent 接到线程上并标为就绪。测试默认这个 agent 没有配置 advisor（已知），回合结束时不多发
+// get_advisor_status；advisor_test.go 另行覆盖查询路径。
 func attach(t *thread, a *agentConn, status apigen.AgentStatus) {
 	t.mu.Lock()
 	t.agent, t.agentStatus = a, status
 	t.live.AgentReady()
+	t.advisor.known = true
 	t.mu.Unlock()
 }
 

@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
+import { mainState } from "../../mock/fixtures";
 import { resetComposerDrafts } from "../../state/composer-drafts";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -253,6 +254,103 @@ describe("Composer 斜杠命令", () => {
 			},
 		]);
 		await vi.waitFor(() => expect(screen.queryByText("spec.txt")).toBeNull());
+	});
+
+	it("旧 Core 不显示精确模式开关，手输 /precise 保留草稿、不发消息", async () => {
+		reply();
+		const state = { ...mainState(), preciseModeEnabled: undefined };
+		getThreadStore(A)
+			.getState()
+			.apply([{ type: "state", state }]);
+		mount();
+		expect(
+			screen.queryByRole("button", { name: i18n.t("mode.precise") }),
+		).toBeNull();
+		await send("/precise 修登录");
+		expect(cmd).not.toHaveBeenCalled();
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			i18n.t("slash.unavailable.precise"),
+		);
+		expect(box().value).toBe("/precise 修登录");
+	});
+
+	it("/precise 确认开启后只发送一次正文和附件，模式栏跟随本端与其它端的快照", async () => {
+		const state = { ...mainState(), preciseModeEnabled: false };
+		const store = getThreadStore(A);
+		store.getState().apply([{ type: "state", state }]);
+		// 项目的 ES2023 lib 还没有 Promise.withResolvers。
+		let enable: (value: { enabled: boolean }) => void;
+		reply({
+			set_precise_mode: () =>
+				new Promise((resolve) => {
+					enable = resolve;
+				}),
+			get_state: () => ({ ...state, preciseModeEnabled: true }),
+		});
+		mount();
+		const toggle = screen.getByRole("button", { name: i18n.t("mode.precise") });
+		expect(toggle).toHaveAttribute("aria-pressed", "false");
+		await attachFile();
+		await send("/precise 修登录");
+		fireEvent.keyDown(box(), { key: "Enter" });
+		expect(framesOf("prompt")).toEqual([]);
+		expect(framesOf("set_precise_mode")).toEqual([
+			{ type: "set_precise_mode", enabled: true },
+		]);
+		await act(async () => enable({ enabled: true }));
+		expect(framesOf("prompt")).toEqual([
+			{
+				type: "prompt",
+				message: "修登录 [Attachment #1: spec.txt]",
+				streamingBehavior: "steer",
+				orynAttachments: ["att_1"],
+			},
+		]);
+		expect(box().value).toBe("");
+		expect(toggle).toHaveAttribute("aria-pressed", "true");
+		act(() => store.getState().apply([{ type: "state", state }]));
+		expect(toggle).toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("互斥模式拒绝开场时解释原因并保留任务", async () => {
+		getThreadStore(A)
+			.getState()
+			.apply([
+				{ type: "state", state: { ...mainState(), preciseModeEnabled: false } },
+			]);
+		reply({
+			set_precise_mode: () => {
+				throw new Error("Exit goal mode first.");
+			},
+		});
+		mount();
+		await send("/precise 检查部署");
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			i18n.t("mode.preciseConflict"),
+		);
+		expect(framesOf("prompt")).toEqual([]);
+		expect(box().value).toBe("/precise 检查部署");
+	});
+
+	it.each([
+		{ reason: "Core 未确认开启", enabled: false, snapshot: true },
+		{ reason: "其它端已关闭", enabled: true, snapshot: false },
+	])("$reason：保留草稿，不发消息", async ({ enabled, snapshot }) => {
+		const state = { ...mainState(), preciseModeEnabled: false };
+		getThreadStore(A)
+			.getState()
+			.apply([{ type: "state", state }]);
+		reply({
+			set_precise_mode: () => ({ enabled }),
+			get_state: () => ({ ...state, preciseModeEnabled: snapshot }),
+		});
+		mount();
+		await send("/precise 修登录");
+		expect(framesOf("prompt")).toEqual([]);
+		expect(box().value).toBe("/precise 修登录");
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			i18n.t("mode.preciseFailed"),
+		);
 	});
 
 	it("/queue 以 follow_up 发出并带附件", async () => {

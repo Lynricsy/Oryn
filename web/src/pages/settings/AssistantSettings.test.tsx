@@ -235,6 +235,55 @@ describe("设置 → 全局助手", () => {
 		});
 	});
 
+	it("后台研究：在模型选择器里选思考级别，连同模型保存；改已选中模型的级别就地保存；恢复默认一起清掉", async () => {
+		mount();
+		const change = await screen.findByRole("button", { name: "更换" });
+		await waitFor(() => expect(change).toBeEnabled());
+		fireEvent.click(change);
+		const sonnet = await waitFor(() => {
+			const el = document.querySelector<HTMLElement>(
+				'[data-model-picker] button[data-model="anthropic/claude-sonnet-5"]',
+			);
+			if (!el) throw new Error("no sonnet row");
+			return el;
+		});
+		fireEvent.mouseMove(sonnet);
+		const levels = await screen.findByRole("radiogroup", { name: "思考级别" });
+		fireEvent.click(within(levels).getByRole("radio", { name: /^高/ }));
+		await waitFor(() =>
+			expect(server.assistant.research).toMatchObject({
+				model: { provider: "anthropic", id: "claude-sonnet-5" },
+				thinkingLevel: "high",
+			}),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("research-model")).toHaveTextContent(
+				"anthropic/claude-sonnet-5:high",
+			),
+		);
+
+		// 已选中模型：就地改级别
+		fireEvent.click(screen.getByRole("button", { name: "更换" }));
+		const current = await screen.findByRole("radiogroup", { name: "思考级别" });
+		expect(
+			within(current).getByRole("radio", { checked: true }),
+		).toHaveTextContent("高");
+		fireEvent.click(within(current).getByRole("radio", { name: /^低/ }));
+		await waitFor(() =>
+			expect(server.assistant.research.thinkingLevel).toBe("low"),
+		);
+		expect(server.assistant.research.model).toEqual({
+			provider: "anthropic",
+			id: "claude-sonnet-5",
+		});
+
+		fireEvent.click(screen.getByRole("button", { name: "恢复为与助手相同" }));
+		await waitFor(() =>
+			expect(server.assistant.research.model).toBeUndefined(),
+		);
+		expect(server.assistant.research.thinkingLevel).toBeUndefined();
+	});
+
 	it("研究可用工具（M26）：列出工具、不预先勾选，勾一个保存后 PUT 只带它", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "助手使用 github" });

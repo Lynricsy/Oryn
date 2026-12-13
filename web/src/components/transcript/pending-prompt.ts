@@ -15,6 +15,8 @@ export interface PendingPrompt {
 	text: string;
 	/** 发送时线程已有条目的最大序号：此后到达的 user 行才可能是它。 */
 	afterSeq: number;
+	/** 引导访谈的首轮由 Core 合成，不会有对应的 user 条目。 */
+	startMode?: "guided-goal";
 }
 
 interface PendingPromptState {
@@ -33,13 +35,17 @@ export function addPendingPrompt(
 	threadId: string,
 	text: string,
 	afterSeq = 0,
+	startMode?: "guided-goal",
 ): number | undefined {
 	if (!text) return undefined;
 	const id = ++nextId;
 	pendingPromptStore.setState((s) => ({
 		prompts: {
 			...s.prompts,
-			[threadId]: [...(s.prompts[threadId] ?? NONE), { id, text, afterSeq }],
+			[threadId]: [
+				...(s.prompts[threadId] ?? NONE),
+				{ id, text, afterSeq, startMode },
+			],
 		},
 	}));
 	return id;

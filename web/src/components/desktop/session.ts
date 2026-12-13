@@ -19,6 +19,12 @@ export type DesktopStatus = "connecting" | "connected" | "closed";
 export interface DesktopSession {
 	setViewOnly(v: boolean): void;
 	setScale(mode: DesktopScale): void;
+	/**
+	 * 记住远端分辨率（触屏上用户操作桌面期间临时切「跟随」，见 DesktopPanel）：开启时（未连上则在连上时）记下远端当前分辨率，
+	 * 关闭或会话关闭时请求远端回到它。调用方先 {@link setScale} 再调它：开启时 RFB 的改尺寸请求还没得到应答，记下的仍是原分辨率；
+	 * 关闭时已退出跟随，RFB 不会又按容器尺寸改回去（仍在跟随就不还原）。
+	 */
+	holdRemoteSize(on: boolean): void;
 	/** 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false */
 	paste(text: string): boolean;
 	/** `down` 省略 = 按下再抬起 */
@@ -28,6 +34,30 @@ export interface DesktopSession {
 	setFocusOnClick(on: boolean): void;
 	close(): void;
 }
+
+/**
+ * noVNC 1.7 的内部字段与消息：包只导出 RFB 类，当前帧缓冲尺寸与「请求远端改分辨率」都不在公开 API 里
+ * （RFB 自己只按容器尺寸请求）。还原接管前的分辨率只能直接发同一条 SetDesktopSize 消息；版本锁在 1.7.0。
+ */
+interface RfbInternals {
+	_fbWidth: number;
+	_fbHeight: number;
+	_sock: unknown;
+	_screenID: number;
+	_screenFlags: number;
+	_supportsSetDesktopSize: boolean;
+}
+type RfbMessages = {
+	messages: {
+		setDesktopSize(
+			sock: unknown,
+			width: number,
+			height: number,
+			id: number,
+			flags: number,
+		): void;
+	};
+};
 
 export interface DesktopHandlers {
 	onStatus(s: DesktopStatus, closeCode?: number): void;
@@ -53,11 +83,15 @@ export function applyScale(rfb: RFB, mode: DesktopScale) {
 	rfb.resizeSession = mode === "follow";
 }
 
+/**
+ * `quality`：JPEG 画质（noVNC `qualityLevel`，0–9，缺省 6）；缩略图用低画质省流量。
+ */
 export function openDesktopSession(
 	target: HTMLElement,
 	orbId: string,
 	h: DesktopHandlers,
 	screen: string = MAIN_SCREEN,
+	quality?: number,
 ): DesktopSession {
 	if (import.meta.env.VITE_MOCK === "1")
 		return mockSession(target, orbId, h, screen);
@@ -66,6 +100,35 @@ export function openDesktopSession(
 	let viewOnly = false;
 	let focusOnClick = true;
 	let scale: DesktopScale = "follow";
+	// holdRemoteSize 开着；restore = 要还原的远端分辨率
+	let hold = false;
+	let restore: { w: number; h: number } | null = null;
+	let rfbClass: RfbMessages | null = null;
+	const remember = (r: RFB) => {
+		const i = r as unknown as RfbInternals;
+		restore = i._fbWidth > 0 ? { w: i._fbWidth, h: i._fbHeight } : null;
+	};
+	const giveBack = (r: RFB) => {
+		const size = restore;
+		restore = null;
+		if (r.resizeSession) return;
+		const i = r as unknown as RfbInternals;
+		if (
+			!size ||
+			!rfbClass ||
+			!i._supportsSetDesktopSize ||
+			(size.w === i._fbWidth && size.h === i._fbHeight)
+		)
+			return;
+		rfbClass.messages.setDesktopSize(
+			i._sock,
+			size.w,
+			size.h,
+			i._screenID,
+			i._screenFlags,
+		);
+	};
+	let live = false;
 	const emit = (s: DesktopStatus, code?: number) => {
 		if (!closed) h.onStatus(s, code);
 	};
@@ -87,13 +150,21 @@ export function openDesktopSession(
 			});
 			const r = new Rfb(target, ws, { shared: true });
 			rfb = r;
+			rfbClass = Rfb as unknown as RfbMessages;
 			r.focusOnClick = focusOnClick;
 			// 与远端根窗口底色（orbd 的 desktopBackground = 浅色 --panel）、舞台底色一致：适应模式的留边不显出色块
 			r.background = "var(--panel)";
 			r.viewOnly = viewOnly;
+			if (quality !== undefined) r.qualityLevel = quality;
 			applyScale(r, scale);
-			r.addEventListener("connect", () => emit("connected"));
+			// 连上时帧缓冲尺寸已知；跟随模式的改尺寸请求要等服务端声明支持（连上之后）才发，这时记下的仍是原分辨率
+			r.addEventListener("connect", () => {
+				live = true;
+				if (hold) remember(r);
+				emit("connected");
+			});
 			r.addEventListener("disconnect", () => {
+				live = false;
 				rfb = null;
 				emit("closed", code);
 			});
@@ -115,6 +186,13 @@ export function openDesktopSession(
 		setScale(mode) {
 			scale = mode;
 			if (rfb) applyScale(rfb, mode);
+		},
+		holdRemoteSize(on) {
+			if (on === hold) return;
+			hold = on;
+			if (!rfb || !live) return;
+			if (on) remember(rfb);
+			else giveBack(rfb);
 		},
 		paste(text) {
 			if (!rfb || viewOnly) return false;
@@ -138,6 +216,11 @@ export function openDesktopSession(
 			closed = true;
 			const r = rfb;
 			rfb = null;
+			// 记着远端分辨率时离开（返回、换屏、卸载）：断开前还原，不再按容器尺寸跟随
+			if (r && live && hold) {
+				r.resizeSession = false;
+				giveBack(r);
+			}
 			r?.disconnect();
 		},
 	};
@@ -269,6 +352,7 @@ function mockSession(
 	return {
 		setViewOnly() {},
 		setScale() {},
+		holdRemoteSize() {},
 		paste() {
 			return true;
 		},

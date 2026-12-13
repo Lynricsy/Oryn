@@ -199,14 +199,32 @@ type lineHead struct {
 // ParseLine 解析一行（不含结尾换行）。
 func ParseLine(line string) (ParsedEntry, error) {
 	line = strings.TrimRight(line, "\r\n")
+	payload := []byte(line)
+	p, err := parseEntry(payload)
+	if err != nil {
+		return ParsedEntry{}, err
+	}
+	p.Payload = payload
+	seen := map[string]bool{}
+	for _, m := range blobRefRe.FindAllStringSubmatch(line, -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			p.BlobRefs = append(p.BlobRefs, m[1])
+		}
+	}
+	return p, nil
+}
+
+// parseEntry 共用入库与事实重算的字段解析；重算直接读库里的字节，不保留正文也不扫描 blob。
+func parseEntry(payload []byte) (ParsedEntry, error) {
 	var h lineHead
-	if err := json.Unmarshal([]byte(line), &h); err != nil {
+	if err := json.Unmarshal(payload, &h); err != nil {
 		return ParsedEntry{}, err
 	}
 	if h.Type == "" {
 		return ParsedEntry{}, errors.New("缺少 type")
 	}
-	p := ParsedEntry{EntryID: h.ID, ParentID: h.ParentID, Type: h.Type, Payload: []byte(line)}
+	p := ParsedEntry{EntryID: h.ID, ParentID: h.ParentID, Type: h.Type}
 	if p.EntryID == "" {
 		switch h.Type {
 		case "title":
@@ -233,13 +251,6 @@ func ParseLine(line string) (ParsedEntry, error) {
 		}
 	}
 	p.TS = parseTS(h.Timestamp)
-	seen := map[string]bool{}
-	for _, m := range blobRefRe.FindAllStringSubmatch(line, -1) {
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			p.BlobRefs = append(p.BlobRefs, m[1])
-		}
-	}
 	if h.Type == "message" && h.Message != nil {
 		m := h.Message
 		ts := m.Timestamp
@@ -361,9 +372,13 @@ func parseTS(raw json.RawMessage) *int64 {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	var n int64
-	if json.Unmarshal(raw, &n) == nil {
-		return &n
+	// 时间字段是 JSON 原始值；常见的 ISO 字符串不必先按整数解码再丢弃类型错误。
+	if raw[0] != '"' {
+		var n int64
+		if json.Unmarshal(raw, &n) == nil {
+			return &n
+		}
+		return nil
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {

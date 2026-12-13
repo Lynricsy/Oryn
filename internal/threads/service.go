@@ -118,6 +118,8 @@ type Service struct {
 	coord Coordinator
 	// attach 由 SetAttachments 在服务对外可用之前设置；nil = 不支持附件。
 	attach Attachments
+	// links 解析建线程时的关联仓库挂载（M53，SetLinks；nil = 新线程不挂关联仓库）。
+	links LinkResolver
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
 	profiles Profiles
 	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
@@ -310,6 +312,18 @@ func (s *Service) SetRunnerAgent(r RunnerAgent) { s.runnerAgent = r }
 // SetProfiles 设置浏览器 Profile 服务（M8）；须在 API 对外服务之前调用。未设置时建线程不能指定 Profile。
 func (s *Service) SetProfiles(p Profiles) { s.profiles = p }
 
+// LinkResolver 把建线程时的关联仓库选择解析成挂载清单（M53，internal/links.Service 实现）。错误带 Coded()
+// （invalid、not_found 等），Create 原样映射成线程错误。
+type LinkResolver interface {
+	// Resolve 按项目 id 选：sel == nil → 项目里 autoMount 且可用的关联；否则逐个须是可用的关联。
+	Resolve(ctx context.Context, projectID string, sel *[]string) ([]orbs.LinkedMount, error)
+	// ResolveNames 同 Resolve，按挂载名选（orb 内派线程）。
+	ResolveNames(ctx context.Context, projectID string, names *[]string) ([]orbs.LinkedMount, error)
+}
+
+// SetLinks 设置项目关联服务（M53）；须在服务对外可用之前调用。未设置时新线程不挂关联仓库。
+func (s *Service) SetLinks(l LinkResolver) { s.links = l }
+
 // SetAfterSpacePrecheck 设置 Create / Patch 在 Space 预检之后、写引用的事务之前调用的钩子（仅测试：其它包的回归测试
 // 在这里同步执行完整的 DeleteSpace，契约 C4）。须在服务对外可用之前调用。
 func (s *Service) SetAfterSpacePrecheck(fn func()) { s.afterSpacePrecheck = fn }
@@ -389,12 +403,16 @@ type thread struct {
 	queue                [][]byte
 	pending              map[string]*pendingCmd
 	settled              bool
+	advisor              advisorTrack
 	state                string
 	unread               bool
 	leaf                 *string
 	lastSeq              int64
-	resetting            map[string]bool
-	ignored              map[string]bool // fork_from 产物：移出前被 tail 到的文件，丢弃
+	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
+	trailUntil int64
+	trailSeqs  []int64
+	resetting  map[string]bool
+	ignored    map[string]bool // fork_from 产物：移出前被 tail 到的文件，丢弃
 	// forking > 0 时有 fork_from 在途：其间新出现的主会话文件暂存在 held，不入库（见 onAppend / endForkLocked）。
 	forking  int
 	held     map[string][]apigen.LinkCtlEntriesAppendParams
@@ -892,7 +910,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		_ = s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
 	}
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
-		OriginBot: t.originBot}
+		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）
@@ -928,11 +946,11 @@ func (s *Service) MarkSpoke(ctx context.Context, threadID string) {
 
 // publish 读出线程最新行并推送 index.patch；备用对话（hidden）在认领之前不推送。调用方持有 t.mu（或线程尚未对外可见）。
 func (s *Service) publish(ctx context.Context, id string) {
-	row, err := s.st.Q.GetThread(ctx, id)
+	row, err := s.st.Reader().GetThreadIndex(ctx, id)
 	if err != nil || row.Hidden != 0 {
 		return
 	}
-	api, err := s.threadAPI(ctx, row)
+	api, err := s.threadAPI(ctx, &row)
 	if err != nil {
 		return
 	}
@@ -1177,6 +1195,18 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 }
 
 func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
+	if ev.Kind == OrbEventLinkedRepos {
+		// 只有挂载清单或状态变化：线程状态不受影响，重推该 orb 上各线程（linkedRepos 随之更新）
+		rows, err := s.st.Q.ListThreadsByOrb(ctx, &ev.OrbID)
+		if err != nil {
+			slog.Warn("threads: 读取 orb 线程失败", "orb", ev.OrbID, "err", err)
+			return
+		}
+		for _, r := range rows {
+			s.Publish(ctx, r.ID)
+		}
+		return
+	}
 	if ev.Kind == OrbEventSetup || ev.Kind == OrbEventServices || ev.Kind == OrbEventDesktop || ev.Kind == OrbEventPool {
 		// 只有运行记录 / 服务镜像变化：线程状态不受影响。事件里的 orb 行可能早于随后的状态变化，重读一次再推送，
 		// 也不覆盖状态缓存。

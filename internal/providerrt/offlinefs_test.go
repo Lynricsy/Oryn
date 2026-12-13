@@ -262,6 +262,26 @@ func TestOfflineIndexRoots(t *testing.T) {
 	assert.Equal(t, "/home/user/zdir", ix.roots([]string{"", "/home/user/zdir/"}).Workdir)
 }
 
+// M53：~/workspace/linked 下挂载名合规且有 .git 的目录是关联仓库根，按挂载名排序；没有该目录时省略。
+func TestOfflineIndexLinkedRoots(t *testing.T) {
+	ix, err := buildIndex(bytes.NewReader(makeTar(t,
+		tarEntry{name: "user/workspace/repo/.git/HEAD", typ: tar.TypeReg, body: "ref: refs/heads/main\n"},
+		tarEntry{name: "user/workspace/linked/zeta/.git/HEAD", typ: tar.TypeReg, body: "ref: refs/heads/main\n"},
+		tarEntry{name: "user/workspace/linked/core/.git", typ: tar.TypeReg, body: "gitdir: ../../.git/modules/core\n"},
+		tarEntry{name: "user/workspace/linked/Bad/.git/HEAD", typ: tar.TypeReg, body: "x"},
+		tarEntry{name: "user/workspace/linked/partial/x.txt", typ: tar.TypeReg, body: "x"},
+		tarEntry{name: "user/workspace/linked/file.txt", typ: tar.TypeReg, body: "x"},
+	)), nil)
+	require.NoError(t, err)
+	r := ix.roots([]string{"/home/user/workspace/repo"})
+	assert.Equal(t, "/home/user/workspace/repo", r.Workdir)
+	assert.Equal(t, []apigen.FsLinkedRoot{
+		{MountName: "core", Path: "/home/user/workspace/linked/core"},
+		{MountName: "zeta", Path: "/home/user/workspace/linked/zeta"},
+	}, r.Linked)
+	assert.Nil(t, testIndex(t).roots(nil).Linked)
+}
+
 func TestOfflineIndexTruncated(t *testing.T) {
 	old := offlineIndexMaxEntries
 	offlineIndexMaxEntries = 3

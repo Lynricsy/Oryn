@@ -221,57 +221,9 @@ func (r *Runtime) runSetupLocked(ctx context.Context, p apigen.LinkCtlSetupRunPa
 		lg.system(apigen.OmpHome, fmt.Sprintf("wrote %d project config file(s) to ~/.oryn/project-config/.omp", len(p.ProjectConfig.Files)))
 	}
 
-	// 2. git：经本机 egress 代理访问 git（控制面注入令牌）。条目为 `host`（整个主机，无项目的 orb 只读）
-	// 或 `host/owner/repo`（只覆盖项目仓库；同主机其它地址照常直连公网、不带令牌）。
-	// insteadOf 只把 https 换成 http（`https://github.com/acme/widgets` → `http://github.com/acme/widgets`），
-	// `http.http://<host>/.proxy` 再把这个主机的 http 请求以代理形式交给 egress：`git remote -v` 显示的仍是真实主机与
-	// owner/repo，gh 才能从 remote 推断仓库（R5）。先清掉以前写过的全部条目，策略收窄（如 orb 改属项目）后旧条目不会残留。
-	for _, h := range p.GitHosts {
-		if !validGitEntry(h) {
-			return fail(ctlErr(link.CodeInvalidParams, "invalid git host %q", h))
-		}
-	}
-	if err := r.clearGitEgress(ctx, env); err != nil {
-		return fail(ctlErr("failed", "git config cleanup: %v", err))
-	}
-	// NO_PROXY / no_proxy 覆盖的主机失败关闭：git 会绕过代理，把改写出来的 http 地址明文直连公网（中间人可替换 refs 与对象），
-	// 所以这些主机不写改写也不写代理，remote 保持 https 直连（TLS、不带令牌）：公开仓库照常可读，私有仓库与推送明确失败。
-	// 不改 NO_PROXY 本身，以免改变其它流量的代理语义。
-	var hosts []string
-	bypassed := map[string]bool{}
-	for _, h := range p.GitHosts {
-		host, _, _ := strings.Cut(h, "/")
-		if slices.Contains(hosts, host) || bypassed[host] {
-			continue
-		}
-		if noProxyCovers(host, env["NO_PROXY"], env["no_proxy"]) {
-			bypassed[host] = true
-			msg := fmt.Sprintf("warning: NO_PROXY/no_proxy covers %s, so git would bypass the Oryn egress proxy; "+
-				"git for %s is not routed through egress (remotes stay https without credentials: public repos still fetch, "+
-				"private repos and pushes fail). Remove %s from NO_PROXY and no_proxy to enable it.", host, host, host)
-			lg.system(apigen.Git, msg)
-			r.log.Warn("git host covered by NO_PROXY; not routing it through egress", "host", host)
-			continue
-		}
-		hosts = append(hosts, host)
-	}
-	// 先写代理再写 insteadOf：任何时候改写出来的 http 地址都有代理接住。
-	for _, host := range hosts {
-		if err := lg.run(ctx, apigen.Git, r.home, envList(env), "git", "config", "--global", "http.http://"+host+"/.proxy", "http://"+r.EgressAddr()); err != nil {
-			return fail(ctlErr("failed", "git proxy config for %s: %v", host, err))
-		}
-	}
-	for _, h := range p.GitHosts {
-		if host, _, _ := strings.Cut(h, "/"); bypassed[host] {
-			continue
-		}
-		from, to := "https://"+h, "http://"+h
-		if !strings.Contains(h, "/") {
-			from, to = from+"/", to+"/"
-		}
-		if err := lg.run(ctx, apigen.Git, r.home, envList(env), "git", "config", "--global", "url."+to+".insteadOf", from); err != nil {
-			return fail(ctlErr("failed", "git config for %s: %v", h, err))
-		}
+	// 2. git：经本机 egress 代理访问 git（控制面注入令牌），见 writeGitEgress。
+	if cerr := r.writeGitEgress(ctx, lg, env, p.GitHosts, true); cerr != nil {
+		return fail(cerr)
 	}
 	// git 提交身份（setup 与 resume 都写，已有 orb 唤醒时也能拿到新设置）；缺省时不动现有配置。
 	if id := p.GitIdentity; id != nil {
@@ -375,6 +327,10 @@ func (r *Runtime) runSetupLocked(ctx context.Context, p apigen.LinkCtlSetupRunPa
 		}
 	}
 
+	// 4b. 关联仓库（M53）：在 resume 脚本之前克隆，ORYN_LINKED_* 随之进入本次 resume 的环境。
+	// deferResume 的 setup.run 在上面已返回，不执行这一步（关联仓库不进项目快照）。
+	res.LinkedRepos = r.applyLinkedRepos(ctx, lg, env, p.LinkedRepos)
+
 	// 5. resume 脚本：至多等 ResumeWait，其余放到后台继续；结果在脚本真正结束时上报。
 	handedOff = true
 	r.runResume(r.ctx, lg, workdir, env, p.Scripts.Resume, apigen.SetupTriggerAuto, nil, false)
@@ -384,6 +340,65 @@ func (r *Runtime) runSetupLocked(ctx context.Context, p apigen.LinkCtlSetupRunPa
 	// 受管服务：setup 与 resume 之后（脚本失败也一样）按 services.yaml 与 state.json 确保运行。
 	go r.svc.Ensure()
 	return res, nil
+}
+
+// writeGitEgress 写 git 经本机 egress 代理的配置（控制面注入令牌）。条目为 `host`（整个主机，无项目的 orb 只读）
+// 或 `host/owner/repo`（只覆盖列出的仓库；同主机其它地址照常直连公网、不带令牌）。
+// insteadOf 只把 https 换成 http（`https://github.com/acme/widgets` → `http://github.com/acme/widgets`），
+// `http.http://<host>/.proxy` 再把这个主机的 http 请求以代理形式交给 egress：`git remote -v` 显示的仍是真实主机与
+// owner/repo，gh 才能从 remote 推断仓库（R5）。clear 为真时先清掉以前写过的全部条目，策略收窄（如 orb 改属项目）后
+// 旧条目不会残留；linked.apply 只追加（clear 为假），不动正在用的条目。
+func (r *Runtime) writeGitEgress(ctx context.Context, lg *setupLogger, env map[string]string, gitHosts []string, clear bool) *link.CtlError {
+	for _, h := range gitHosts {
+		if !validGitEntry(h) {
+			return ctlErr(link.CodeInvalidParams, "invalid git host %q", h)
+		}
+	}
+	if clear {
+		if err := r.clearGitEgress(ctx, env); err != nil {
+			return ctlErr("failed", "git config cleanup: %v", err)
+		}
+	}
+	// NO_PROXY / no_proxy 覆盖的主机失败关闭：git 会绕过代理，把改写出来的 http 地址明文直连公网（中间人可替换 refs 与对象），
+	// 所以这些主机不写改写也不写代理，remote 保持 https 直连（TLS、不带令牌）：公开仓库照常可读，私有仓库与推送明确失败。
+	// 不改 NO_PROXY 本身，以免改变其它流量的代理语义。
+	var hosts []string
+	bypassed := map[string]bool{}
+	for _, h := range gitHosts {
+		host, _, _ := strings.Cut(h, "/")
+		if slices.Contains(hosts, host) || bypassed[host] {
+			continue
+		}
+		if noProxyCovers(host, env["NO_PROXY"], env["no_proxy"]) {
+			bypassed[host] = true
+			msg := fmt.Sprintf("warning: NO_PROXY/no_proxy covers %s, so git would bypass the Oryn egress proxy; "+
+				"git for %s is not routed through egress (remotes stay https without credentials: public repos still fetch, "+
+				"private repos and pushes fail). Remove %s from NO_PROXY and no_proxy to enable it.", host, host, host)
+			lg.system(apigen.Git, msg)
+			r.log.Warn("git host covered by NO_PROXY; not routing it through egress", "host", host)
+			continue
+		}
+		hosts = append(hosts, host)
+	}
+	// 先写代理再写 insteadOf：任何时候改写出来的 http 地址都有代理接住。
+	for _, host := range hosts {
+		if err := lg.run(ctx, apigen.Git, r.home, envList(env), "git", "config", "--global", "http.http://"+host+"/.proxy", "http://"+r.EgressAddr()); err != nil {
+			return ctlErr("failed", "git proxy config for %s: %v", host, err)
+		}
+	}
+	for _, h := range gitHosts {
+		if host, _, _ := strings.Cut(h, "/"); bypassed[host] {
+			continue
+		}
+		from, to := "https://"+h, "http://"+h
+		if !strings.Contains(h, "/") {
+			from, to = from+"/", to+"/"
+		}
+		if err := lg.run(ctx, apigen.Git, r.home, envList(env), "git", "config", "--global", "url."+to+".insteadOf", from); err != nil {
+			return ctlErr("failed", "git config for %s: %v", h, err)
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) setupMarker() string { return filepath.Join(r.home, ".oryn", "setup.done") }

@@ -5,7 +5,7 @@
  */
 import type { Entry } from "../api/client";
 import type { ResponseData } from "../omp/types";
-import { activeBranch } from "../state/transcript";
+import { activeBranch, type snapshotBranch } from "../state/transcript";
 import { isRecord } from "../tool-render/util";
 import { formatCount } from "./format";
 
@@ -53,8 +53,9 @@ function payloadOf(e: Entry): Record<string, unknown> {
 export function contextPath(
 	entries: readonly Entry[],
 	leafEntryId: string | undefined,
-): Entry[] | null {
-	const files = activeBranch(entries, leafEntryId);
+	branchOf: typeof snapshotBranch = activeBranch,
+): readonly Entry[] | null {
+	const files = branchOf(entries, leafEntryId);
 	const path = files[files.length - 1];
 	if (!path || path.length === 0) return null;
 	let reset = -1;
@@ -365,6 +366,7 @@ export function contextParts(
 	b: ContextBreakdown,
 	entries: readonly Entry[] | null,
 	leafEntryId?: string,
+	branchOf: typeof snapshotBranch = activeBranch,
 ): ContextPart[] {
 	const exact = (id: ContextPartId, tokens: number): ContextPart => ({
 		id,
@@ -378,7 +380,7 @@ export function contextParts(
 		exact("skills", b.skillsTokens),
 		exact("systemTools", b.systemToolsTokens),
 	];
-	const path = entries ? contextPath(entries, leafEntryId) : null;
+	const path = entries ? contextPath(entries, leafEntryId, branchOf) : null;
 	const weights = path ? messageWeights(path) : null;
 	const split = weights ? splitMessages(b.messagesTokens, weights) : null;
 	if (!split) return [...parts, exact("messages", b.messagesTokens)];

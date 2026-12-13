@@ -142,13 +142,13 @@ func ShortID(b db.Bot) string {
 
 // Profile 返回 Bot 的身份。
 func Profile(b db.Bot) identity.Profile {
-	return identity.Profile{Name: b.Name, Title: b.Title, Persona: b.Persona, AvatarIcon: b.AvatarIcon, AvatarImage: b.AvatarImage}
+	return identity.Profile{Name: b.Name, Title: b.Title, Duties: b.Duties, Persona: b.Persona, AvatarIcon: b.AvatarIcon, AvatarImage: b.AvatarImage}
 }
 
 // CreateParams 是新建专职 Bot 的参数。身份字段的校验同 identity.Profile.Normalize，另外名字必填。
 type CreateParams struct {
 	Name, Title             *string
-	Persona                 string
+	Duties, Persona         string
 	AvatarIcon, AvatarImage *string
 	// CreatedBy 是 CreatedByOwner 或 CreatedByBot(id)。
 	CreatedBy string
@@ -168,7 +168,7 @@ func (c Created) Crowded() bool { return c.Active > MaxSpecialBots }
 
 // Create 校验并新建一个专职 Bot（id 为 bot_<ULID>，短 id 撞车时重试），成功后通知 Changed。
 func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
-	prof, err := identity.Profile{Name: p.Name, Title: p.Title, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage}.Normalize()
+	prof, err := identity.Profile{Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage}.Normalize()
 	if err != nil {
 		return Created{}, err
 	}
@@ -186,7 +186,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
 	}
 	for attempt := 0; ; attempt++ {
 		err = s.st.Q.InsertBot(ctx, db.InsertBotParams{
-			ID: id, Name: prof.Name, Title: prof.Title, Persona: prof.Persona, AvatarIcon: prof.AvatarIcon,
+			ID: id, Name: prof.Name, Title: prof.Title, Duties: prof.Duties, Persona: prof.Persona, AvatarIcon: prof.AvatarIcon,
 			AvatarImage: prof.AvatarImage, SpeechSince: now, CreatedAt: now, UpdatedAt: now, CreatedBy: p.CreatedBy,
 			ComputerBinding: ComputerShared, ShortID: s.newShortID(), FirstRun: firstRun,
 		})
@@ -278,7 +278,7 @@ func (s *Service) SetIdentity(ctx context.Context, id string, p identity.Profile
 		return identity.Profile{}, invalid("name is required")
 	}
 	if err := s.st.Q.UpdateBotIdentity(ctx, db.UpdateBotIdentityParams{
-		ID: b.ID, Name: p.Name, Title: p.Title, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage,
+		ID: b.ID, Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage,
 		UpdatedAt: s.cfg.Now().UnixMilli(),
 	}); err != nil {
 		return identity.Profile{}, err

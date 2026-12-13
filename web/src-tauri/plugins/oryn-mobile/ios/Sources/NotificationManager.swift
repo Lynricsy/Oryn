@@ -85,6 +85,26 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
+  /// 清掉通知中心里已投递的通知：`path` 为线程路径时只清该线程（threadIdentifier 与 PushContent.tagFor 一致；
+  /// 远程推送与本地通知都按它归组），缺省清本应用全部。
+  func clearDelivered(path: String?, completion: @escaping () -> Void) {
+    let center = UNUserNotificationCenter.current()
+    guard let path else {
+      center.removeAllDeliveredNotifications()
+      completion()
+      return
+    }
+    let tag = PushContent.tagFor(path: path, id: "")
+    center.getDeliveredNotifications { delivered in
+      let ids = delivered.filter { $0.request.content.threadIdentifier == tag }.map { $0.request.identifier }
+      if !ids.isEmpty {
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+      }
+      PushLog.info("notify.cleared n=\(ids.count)")
+      completion()
+    }
+  }
+
   /// 打开系统设置中的本应用通知设置页。
   func openSettings() {
     DispatchQueue.main.async {
@@ -180,7 +200,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let tag = PushContent.tagFor(path: args.path, id: args.id)
     let content = PushContent.build(
       PushMessage(id: args.id, title: args.title, body: args.body, path: args.path, tag: tag, avatar: args.avatar))
-    let request = UNNotificationRequest(identifier: tag, content: content, trigger: nil)
+    // 每条通知各占一个标识（像聊天 App 一样同一线程叠成一组、逐条可见），同一 id 重投只替换自己
+    let request = UNNotificationRequest(identifier: args.id.isEmpty ? tag : args.id, content: content, trigger: nil)
     center.add(request) { error in
       if let error = error {
         completion(NotifyOut(posted: false, reason: error.localizedDescription))

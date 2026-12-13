@@ -177,3 +177,35 @@ func runBenchUsage(b *testing.B, sessions bool) {
 	run("all_model", UsageQuery{GroupBy: GroupModel, From: start, To: now})
 	run("all_thread_series_week", UsageQuery{GroupBy: GroupThread, Series: GrainWeek, From: start, To: now})
 }
+
+// 500 个线程分散在 300 个日桶中，另测同一时间跨度只查一个线程。
+func BenchmarkUsageSparse(b *testing.B) {
+	ctx := b.Context()
+	st, err := store.Open(ctx, b.TempDir())
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = st.Close() })
+	_, err = st.DB.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+		INSERT INTO threads(id,title,title_source,state,state_changed_at,session_dir,created_at,updated_at,kind)
+		SELECT 't'||i,'title','auto','idle',1,'d',i,i,'work' FROM n`)
+	require.NoError(b, err)
+	_, err = st.DB.Exec(`INSERT INTO usage_records(thread_id,entry_seq,ts,provider,model,purpose,stop_reason,ukey,
+		input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,duration_ms,ttft_ms,is_subagent)
+		SELECT id,n,(created_at+n)%300*86400000,'p','m','','stop',id||':'||n,100,20,0,0,0.01,100,10,0
+		FROM threads CROSS JOIN (SELECT 1 n UNION ALL SELECT 2)`)
+	require.NoError(b, err)
+	for _, tc := range []struct {
+		name   string
+		thread *string
+		want   int64
+	}{{"all", nil, 1000}, {"one", new("t12"), 2}} {
+		b.Run(tc.name, func(b *testing.B) {
+			q := UsageQuery{GroupBy: GroupThread, Series: GrainDay, To: 300 * dayMs, Filter: Filter{Thread: tc.thread}}
+			for b.Loop() {
+				out, err := Usage(ctx, st.Reader(), q)
+				if err != nil || out.Total.Requests != tc.want {
+					b.Fatalf("请求数 %d，预期 %d：%v", out.Total.Requests, tc.want, err)
+				}
+			}
+		})
+	}
+}

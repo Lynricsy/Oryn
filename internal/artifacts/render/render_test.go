@@ -3,8 +3,11 @@ package render
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"net"
 	"net/http"
@@ -234,6 +237,51 @@ func TestChromiumFetchDenied(t *testing.T) {
 		if !strings.HasPrefix(a, "GET http://"+Host+"/") {
 			t.Errorf("proxy allowed %q", a)
 		}
+	}
+}
+
+// TestChromiumHTMLJob：自带 HTML 的作业（M52 分享预览卡片）。data: 图片照常显示；外部图片被 CSP 拦下，
+// 代理只放行作业根这一个请求；带路径的作业被拒。
+func TestChromiumHTMLJob(t *testing.T) {
+	r, log := chromiumRenderer(t, &fakeSite{})
+	log.mu.Lock()
+	log.allowed, log.denied = nil, nil
+	log.mu.Unlock()
+	dot := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	dot.Set(0, 0, color.RGBA{R: 0xff, A: 0xff})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dot); err != nil {
+		t.Fatal(err)
+	}
+	page := `<!doctype html><html><body style="margin:0;background:#fff">` +
+		`<img style="display:block;width:200px;height:200px;image-rendering:pixelated" src="data:image/png;base64,` +
+		base64.StdEncoding.EncodeToString(buf.Bytes()) + `">` +
+		`<img src="http://127.0.0.1:1/x.png"></body></html>`
+	out, err := r.Run(context.Background(), Job{HTML: []byte(page), Width: 400, Height: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cr, cg, cb, _ := img.At(100, 100).RGBA(); cr>>8 < 0xd0 || cg>>8 > 0x40 || cb>>8 > 0x40 {
+		t.Fatalf("data: 图片没有显示（#%02x%02x%02x）", cr>>8, cg>>8, cb>>8)
+	}
+	log.mu.Lock()
+	allowed, denied := slices.Clone(log.allowed), slices.Clone(log.denied)
+	log.mu.Unlock()
+	if len(allowed) != 1 {
+		t.Fatalf("代理放行了 %q，应只有作业根", allowed)
+	}
+	// Chromium 自己的后台请求（时间同步、账号）照常被代理拒绝；页面里的外部图片根本不该发出
+	for _, d := range denied {
+		if strings.Contains(d, "127.0.0.1:1/") {
+			t.Fatalf("外部图片的请求发到了代理：%q", d)
+		}
+	}
+	if _, err := r.Run(context.Background(), Job{HTML: []byte(page), Path: "x.html", Width: 64, Height: 64}); err == nil {
+		t.Fatal("带路径的自带 HTML 作业被接受")
 	}
 }
 

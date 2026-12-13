@@ -1,5 +1,6 @@
 /*
- * Oryn service worker（M5 计划 6.4）：只处理 Web Push 与通知点击，没有 fetch 处理器（不做离线缓存）。
+ * Oryn service worker（M5 计划 6.4）：处理 Web Push 与通知点击；fetch 处理器只接 PWA 分享目标的 `POST /intake`（M52 计划 4.3），
+ * 其余请求一律不 `respondWith`，照常走网络（不做离线缓存）。
  * 手写 JS，不经打包；由 `lib/push.ts` 的 registerServiceWorker() 注册为 `/sw.js`。
  *
  * 同源窗口不一定是 Oryn 应用：匿名分享页 `/s/<slug>`、登录 / 配对页都没有站内通知与跳转的接收器。
@@ -7,12 +8,15 @@
  * 装了接收器的页面（`lib/push.ts`）应答 `{app: true, toasts}`，`toasts` = 它此刻会自己弹站内提示。
  * - 推送：只有某个聚焦窗口确认 `toasts: true` 才不弹系统通知；没有确认一律弹（Safari 要求每次都弹）。
  * - 点击：只把 `oryn.navigate` 发给确认过的应用窗口（优先聚焦的），页面应答 `{ok: true}` 才算跳转成功；
- *   没有应用窗口或没有应答 → 新开窗口打开该地址（私有路由自己的鉴权守卫处理登录）。
+ *   没有应用窗口、没有应答或聚焦失败 → 新开窗口打开该地址。连续点击只交付最新一条。
  * - 操作按钮：可一触作答的 `input` 载荷带 `actions: [{i, label, role?}]`，按钮数超过浏览器上限
  *   （`Notification.maxActions`）时一个都不显示，免得漏掉「拒绝」。点按钮带 Cookie 调
  *   `POST /api/v1/notifications/{id}/answer`，结果以同 tag 的通知替换原通知（失败时保留原文与按钮）。
  * - 撤回：`{kind: "withdraw", id, tag}` 把仍显示着同一 id、未作答的通知换成「已在别处作答」。
  *   换而不关：推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」。
+ * - 分享目标：manifest 的 `share_target` 把分享 POST 到 `/intake`（`title`、`text`、`url`、`files`）。这里把表单存进
+ *   Cache Storage（存法见 `lib/pwa-intake.ts`），303 到 `/intake?pwa=<id>`，页面取回后删掉；存不下或读不出表单时 303 到
+ *   `/intake?lost=1`。没被这里接住（刚安装、worker 未接管）的同一请求由服务端回 303 到 `/intake?lost=1`。
  */
 
 const SAFARI = /^((?!chrome|android).)*safari/i;
@@ -24,6 +28,13 @@ const ICON = "/icon-192.png";
 /** 与服务端 `pushActions` 一致：2–3 个按钮。 */
 const MAX_ACTIONS = 3;
 const NOTIFICATION_ID = /^ntf_[0-9A-Za-z]{1,64}$/;
+const INTAKE_PATH = "/intake";
+const INTAKE_CACHE = "oryn-intake";
+const INTAKE_PREFIX = "/__oryn_intake/";
+/** 至多存 20 个文件（落点选择页与服务端的上限），其余丢弃。 */
+const INTAKE_MAX_FILES = 20;
+/** 没被页面取走的分享（例如登录没完成就关了）存满一天后在下一次分享时清掉。 */
+const INTAKE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** 固定文案按浏览器语言（service worker 拿不到界面语言设置）。 */
 const TEXT = /^zh\b/i.test(self.navigator.language ?? "")
@@ -193,7 +204,9 @@ function sameOriginPath(url) {
 	if (typeof url !== "string") return "/";
 	try {
 		const u = new URL(url, self.location.origin);
-		if (u.origin !== self.location.origin) return "/";
+		// 路径还会交给 openWindow 重新解析，不能变成 //host 或带协议的地址。
+		if (u.origin !== self.location.origin || !/^\/(?!\/)/.test(u.pathname))
+			return "/";
 		return u.pathname + u.search + u.hash;
 	} catch {
 		return "/";
@@ -220,15 +233,113 @@ function ask(win, message) {
 	});
 }
 
-/** 确认过装着 Oryn 应用接收器的窗口及其应答。 */
-async function appWindows(windows) {
-	const replies = await Promise.all(
-		windows.map((w) => ask(w, { type: PROBE })),
-	);
-	return windows
-		.map((win, i) => ({ win, reply: replies[i] }))
-		.filter((x) => x.reply?.app === true);
+/** 并发探询；按聚焦优先、同档按 matchAll 的最近聚焦顺序取第一个符合条件的应用，不等后面的窗口。 */
+async function firstApp(windows, requireToasts = false) {
+	const probes = windows.map((win) => ({
+		win,
+		reply: ask(win, { type: PROBE }),
+	}));
+	probes.sort((a, b) => Number(b.win.focused) - Number(a.win.focused));
+	for (const { win, reply } of probes) {
+		const answer = await reply;
+		if (answer?.app === true && (!requireToasts || answer.toasts === true))
+			return win;
+	}
 }
+
+/** 分享 id：`<创建时间的 36 进制>-<随机串>`，清理时按前缀判定过期，不用读 meta。 */
+function intakeId() {
+	const rand = Array.from(self.crypto.getRandomValues(new Uint8Array(9)))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+	return `${Date.now().toString(36)}-${rand}`;
+}
+
+/** 删掉同一份分享的全部条目（`id` 为 null 时删掉存满一天的全部分享）。 */
+async function dropIntakes(cache, id) {
+	const now = Date.now();
+	const keys = await cache.keys();
+	await Promise.all(
+		keys
+			.filter((k) => {
+				const path = new URL(k.url).pathname;
+				if (!path.startsWith(INTAKE_PREFIX)) return false;
+				const kid = path.slice(INTAKE_PREFIX.length).split("/")[0];
+				if (id !== null) return kid === id;
+				const born = Number.parseInt(kid.split("-")[0], 36);
+				return !(now - born < INTAKE_TTL_MS);
+			})
+			.map((k) => cache.delete(k)),
+	);
+}
+
+/** 把分享表单存进 Cache Storage，303 到取回页；任何一步失败都清掉半截并 303 到 `lost=1`。 */
+async function stashIntake(request) {
+	const to = (query) =>
+		Response.redirect(`${self.location.origin}${INTAKE_PATH}?${query}`, 303);
+	let cache = null;
+	let id = null;
+	try {
+		const form = await request.formData();
+		const field = (name) => {
+			const v = form.get(name);
+			return typeof v === "string" ? v : "";
+		};
+		// 没选文件的空文件域在表单里是一个无名、零字节的文件
+		const all = form
+			.getAll("files")
+			.filter((f) => typeof f !== "string" && (f.name || f.size > 0));
+		const files = all.slice(0, INTAKE_MAX_FILES);
+		cache = await self.caches.open(INTAKE_CACHE);
+		await dropIntakes(cache, null);
+		id = intakeId();
+		const base = `${self.location.origin}${INTAKE_PREFIX}${id}/`;
+		for (const [i, f] of files.entries())
+			await cache.put(
+				`${base}${i}`,
+				new Response(f, {
+					headers: {
+						"content-type": f.type || "application/octet-stream",
+						"x-oryn-name": encodeURIComponent(f.name),
+					},
+				}),
+			);
+		// meta 最后写：页面只认有 meta 的分享，半截的不会被取到
+		await cache.put(
+			`${base}meta`,
+			new Response(
+				JSON.stringify({
+					createdAt: Date.now(),
+					title: field("title"),
+					text: field("text"),
+					url: field("url"),
+					files: files.length,
+					// 超出个数上限没存的文件名，页面列为「超过文件个数上限」
+					dropped: all.slice(INTAKE_MAX_FILES).map((f) => f.name),
+				}),
+				{ headers: { "content-type": "application/json" } },
+			),
+		);
+		return to(`pwa=${id}`);
+	} catch {
+		if (cache && id) await dropIntakes(cache, id).catch(() => undefined);
+		return to("lost=1");
+	}
+}
+
+self.addEventListener("fetch", (event) => {
+	const req = event.request;
+	if (req.method !== "POST") return;
+	let url;
+	try {
+		url = new URL(req.url);
+	} catch {
+		return;
+	}
+	if (url.origin !== self.location.origin || url.pathname !== INTAKE_PATH)
+		return;
+	event.respondWith(stashIntake(req));
+});
 
 self.addEventListener("push", (event) => {
 	const d = payloadOf(event);
@@ -240,8 +351,13 @@ self.addEventListener("push", (event) => {
 					type: "window",
 					includeUncontrolled: true,
 				});
-				const apps = await appWindows(windows.filter((w) => w.focused));
-				if (apps.some((x) => x.reply.toasts === true)) return;
+				if (
+					await firstApp(
+						windows.filter((w) => w.focused),
+						true,
+					)
+				)
+					return;
 			}
 			const newer = await newerShown(d);
 			if (newer) {
@@ -278,6 +394,30 @@ self.addEventListener("push", (event) => {
 	);
 });
 
+let latestClick = 0;
+
+async function openNotification(url, click) {
+	const windows = await self.clients
+		.matchAll({ type: "window", includeUncontrolled: true })
+		.catch(() => []);
+	if (click !== latestClick) return;
+	const target = await firstApp(windows);
+	if (click !== latestClick) return;
+	if (target) {
+		const reply = await ask(target, { type: NAVIGATE, url });
+		if (click !== latestClick) return;
+		if (reply?.ok === true) {
+			try {
+				return await target.focus();
+			} catch {
+				// 确认跳转后窗口仍可能被关闭；只为最新点击兜底。
+				if (click !== latestClick) return;
+			}
+		}
+	}
+	return self.clients.openWindow(url);
+}
+
 self.addEventListener("notificationclick", (event) => {
 	if (event.action) {
 		event.waitUntil(answer(event.notification, event.action));
@@ -285,19 +425,5 @@ self.addEventListener("notificationclick", (event) => {
 	}
 	event.notification.close();
 	const url = sameOriginPath(event.notification.data?.url ?? "/");
-	event.waitUntil(
-		(async () => {
-			const windows = await self.clients.matchAll({
-				type: "window",
-				includeUncontrolled: true,
-			});
-			const apps = await appWindows(windows);
-			const target = apps.find((x) => x.win.focused) ?? apps[0];
-			if (target) {
-				const reply = await ask(target.win, { type: NAVIGATE, url });
-				if (reply?.ok === true) return target.win.focus();
-			}
-			return self.clients.openWindow(url);
-		})(),
-	);
+	event.waitUntil(openNotification(url, ++latestClick));
 });

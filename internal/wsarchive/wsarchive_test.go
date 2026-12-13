@@ -685,3 +685,32 @@ func TestExportImportRelease(t *testing.T) {
 	_, err = e.svc.Import(ctx, "wsa_missing", dstOrb)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+// 关联仓库（M53）：导入后两端一致；关联仓库里同长度改写未跟踪文件时报出 linked.<挂载名>.tree 与首个差异路径。
+func TestCheckLinkedTreePath(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	src := e.homes[srcOrb]
+	core := filepath.Join(src, "workspace", "linked", "core")
+	require.NoError(t, os.MkdirAll(core, 0o755))
+	gitRun(t, core, "init", "-q")
+	writeFile(t, filepath.Join(core, "c.txt"), "core\n", 0o644)
+	gitRun(t, core, "add", ".")
+	gitRun(t, core, "commit", "-q", "-m", "core")
+	writeFile(t, filepath.Join(core, "x.txt"), "LINKED\n", 0o644)
+	writeFile(t, filepath.Join(src, ".oryn", "linked-repos.json"),
+		`[{"mount":"core","path":"`+core+`","projectId":"prj_core","name":"core","ok":true}]`, 0o644)
+
+	a, err := e.svc.Export(ctx, srcOrb, testThreads, PurposeTransfer)
+	require.NoError(t, err)
+	_, err = e.svc.Import(ctx, a.ID, dstOrb)
+	require.NoError(t, err)
+	m, err := e.svc.Check(ctx, a.ID, dstOrb)
+	require.NoError(t, err)
+	require.True(t, m.OK(), "mismatch: %s", m)
+
+	writeFile(t, filepath.Join(e.homes[dstOrb], "workspace", "linked", "core", "x.txt"), "linked\n", 0o644)
+	m, err = e.svc.Check(ctx, a.ID, dstOrb)
+	require.NoError(t, err)
+	assert.Equal(t, "linked.core.tree:x.txt", m.String())
+}

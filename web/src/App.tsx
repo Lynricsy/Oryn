@@ -1,12 +1,13 @@
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { AppShell } from "./components/layout/AppShell";
+import { AppShell, HostIntents } from "./components/layout/AppShell";
+import { ShareSheetFallback } from "./components/share-sheet/ShareSheetFallback";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
-import { Spinner } from "./components/ui/primitives";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { HomePage } from "./pages/HomePage";
+import { IntakePage } from "./pages/IntakePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
 import {
 	loadArtifactOpenPage,
@@ -34,6 +35,7 @@ import {
 	loadStatsPage,
 	loadTagsPage,
 	loadThreadPage,
+	loadWorkItemPage,
 	preloadThreadPage,
 } from "./routes/preload";
 
@@ -62,7 +64,7 @@ const RoomPage = lazy(() =>
 );
 // 事项（M49）：`/items/:n` 解析所属 Bot，跳到它的主线打开事项对话框
 const WorkItemPage = lazy(() =>
-	import("./pages/WorkItemPage").then((m) => ({ default: m.WorkItemPage })),
+	loadWorkItemPage().then((m) => ({ default: m.WorkItemPage })),
 );
 
 // 项目分区（M9.6 / M24）：总览、新建、项目主页、线程子页与项目设置
@@ -158,13 +160,7 @@ function LegacySettings({ to }: { to: string }): ReactNode {
 export function App(): ReactNode {
 	return (
 		<ErrorBoundary>
-			<Suspense
-				fallback={
-					<div className="flex h-dvh items-center justify-center text-muted">
-						<Spinner size={20} />
-					</div>
-				}
-			>
+			<HostIntents>
 				<Routes>
 					<Route path="/setup" element={<SetupPage />} />
 					<Route path="/login" element={<LoginPage />} />
@@ -173,6 +169,8 @@ export function App(): ReactNode {
 					<Route path="/s/:slug" element={<SharePage />} />
 					<Route element={<AppShell />}>
 						<Route index element={<HomePage />} />
+						{/* PWA 分享目标的中转页（M52）：取回 Service Worker 存下的分享，交给落点选择页 */}
+						<Route path="intake" element={<IntakePage />} />
 						<Route path="t/:threadId" element={<ThreadPage />} />
 						<Route path="space/:spaceId" element={<SpacePage />} />
 						{/* 多 Bot（M44）：`/assistant` 落到主 Bot；`/assistant/b/<botId>` 是该 Bot 的主线 */}
@@ -273,9 +271,10 @@ export function App(): ReactNode {
 					</Route>
 					<Route path="*" element={<Navigate to="/" replace />} />
 				</Routes>
-			</Suspense>
+			</HostIntents>
 			<ContextMenuHost />
 			<ConfirmHost />
+			<ShareSheetFallback />
 		</ErrorBoundary>
 	);
 }

@@ -224,7 +224,7 @@ func deref[T any](p *T) T {
 
 // swapView 把 swap_ops 行转成对外视图。
 func (s *Service) swapView(ctx context.Context, op db.SwapOp) (OrbSwap, error) {
-	tids, err := s.st.Q.ListSwapOpThreads(ctx, op.ID)
+	tids, err := s.st.Reader().ListSwapOpThreads(ctx, op.ID)
 	if err != nil {
 		return OrbSwap{}, err
 	}
@@ -275,7 +275,7 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 		want[id] = true
 	}
 	since := s.now() - swapFailedVisible.Milliseconds()
-	recent, err := s.st.Q.ListRecentSwapOps(ctx, since)
+	recent, err := s.st.Reader().ListRecentSwapOps(ctx, since)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +313,7 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 		}
 		out[id] = OrbSwapState{Swap: v}
 	}
-	retained, err := s.st.Q.ListRetainedSwapOps(ctx)
+	retained, err := s.st.Reader().ListRetainedSwapOps(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func (s *Service) rollbackOK(ctx context.Context, op db.SwapOp) (bool, error) {
 	if (op.Kind != SwapKindSnapshot && op.Kind != SwapKindTransfer) || op.RetainUntil == nil || *op.RetainUntil <= s.now() {
 		return false, nil
 	}
-	old, err := s.st.Q.GetOrb(ctx, *op.FromOrbID)
+	old, err := s.st.Reader().GetOrb(ctx, *op.FromOrbID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (old.DeletedAt != nil || old.State == orbs.StateDeleting || old.State == orbStateDeleted)) {
 		return false, nil
 	}
@@ -953,6 +953,16 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 		op.ToOrbID = &to
 		s.publishOrbs(ctx, from, to)
 		s.swapNotice(ctx, op.ID, notices...)
+	}
+	// 新 orb 接替来源的关联仓库挂载（M53；恢复的来源是归档行的 orb，已软删但挂载行仍在）。幂等，重启续作时再复制一次无妨；
+	// 回滚时把新 orb 上中途挂载的仓库带回旧 orb。目标的 runPhase 按挂载清单克隆（快照热换已有检出则跳过）。
+	if from != "" && from != to {
+		if err := s.orbs.CopyLinked(ctx, from, to); err != nil {
+			if ctx.Err() != nil {
+				return errSwapStop
+			}
+			return err
+		}
 	}
 	if err := s.waitSwapTarget(ctx, op, to); err != nil {
 		return err

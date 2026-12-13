@@ -168,10 +168,11 @@ func (h *Home) KnownRoles() (roles []KnownRole, configErr error) {
 // fallbackThinkingLevel 是 omp `defaultThinkingLevel` 的缺省值。
 const fallbackThinkingLevel = "high"
 
-// thinkingLevels 是 `defaultThinkingLevel` 的合法取值（omp THINKING_EFFORTS、off 与 auto）。
-var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}
+// thinkingLevels 是 `defaultThinkingLevel` 的合法取值（omp THINKING_EFFORTS、off 与 auto）。persistent 是持久模式，
+// 不是推理深度：模型不支持时 omp 回退到模型声明的默认档，auto 也不会选它。
+var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"}
 
-// ValidThinkingLevel 报告 level 是否是 omp 合法的思考档位（off / minimal / low / medium / high / xhigh / max / auto）。
+// ValidThinkingLevel 报告 level 是否是 omp 合法的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）。
 func ValidThinkingLevel(level string) bool {
 	return slices.Contains(thinkingLevels, level)
 }

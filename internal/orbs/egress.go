@@ -188,9 +188,9 @@ func (s *Service) MCPRouteUsers(key string) map[string][]string {
 }
 
 // GitToken 返回 git 主机的令牌：github.com 且这台 orb 由 GitHub 集成下发凭据时用身份槽位的 OAuth 令牌（拿不到即失败，
-// 不回落到 PAT）；否则先用 orb 所属项目的 git/<host>/token，项目没有该条目才用全局的（M24 阶段 ④）。读 orb 行或项目
-// 令牌失败时拒绝，不回落到可能更宽的全局令牌。
-func (r egressResolver) GitToken(host string) (string, bool) {
+// 不回落到 PAT）；否则先用请求仓库所属项目（tokenProject）的 git/<host>/token，项目没有该条目才用全局的（M24 阶段 ④、
+// M53）。读 orb 行、挂载或项目令牌失败时拒绝，不回落到可能更宽的全局令牌。
+func (r egressResolver) GitToken(host, repo string) (string, bool) {
 	if strings.EqualFold(host, "github.com") && r.s.github != nil {
 		tok, st := r.githubToken()
 		switch st {
@@ -211,6 +211,10 @@ func (r egressResolver) GitToken(host string) (string, bool) {
 		return "", false
 	}
 	if pid != "" {
+		if pid, err = r.s.tokenProject(ctx, r.orbID, pid, host, repo); err != nil {
+			slog.Warn("读取 orb 挂载的关联仓库失败，拒绝 git 令牌", "orb", r.orbID, "host", host, "err", err)
+			return "", false
+		}
 		tok, found, err := r.s.secrets.ProjectGitToken(pid, host)
 		if err != nil {
 			slog.Warn("读取项目 git 令牌失败，拒绝", "orb", r.orbID, "project", pid, "host", host, "err", err)
@@ -236,6 +240,40 @@ func (s *Service) orbProjectID(ctx context.Context, orbID string) (string, error
 		return "", nil
 	}
 	return *orb.ProjectID, nil
+}
+
+// tokenProject 按请求的仓库选 git 令牌所属的项目（M53）：与主项目 pid 的仓库相同 → 主项目；与这台 orb 挂载的某个关联
+// 项目的仓库相同 → 该项目；否则（含 repo 为空）主项目。只有挂载的仓库命中时才读主项目行。
+func (s *Service) tokenProject(ctx context.Context, orbID, pid, host, repo string) (string, error) {
+	if repo == "" {
+		return pid, nil
+	}
+	rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+	if err != nil || len(rows) == 0 {
+		return pid, err
+	}
+	host, repo = strings.ToLower(host), egress.NormalizeRepo(repo)
+	same := func(u *string) bool {
+		if u == nil {
+			return false
+		}
+		h, p, ok := HTTPSRepo(*u)
+		return ok && h == host && egress.NormalizeRepo(p) == repo
+	}
+	for _, row := range rows {
+		if row.ProjectID == pid || !same(row.RepoUrl) {
+			continue
+		}
+		prj, err := s.st.Q.GetProject(ctx, pid)
+		if err != nil {
+			return "", err
+		}
+		if same(prj.RepoUrl) {
+			return pid, nil
+		}
+		return row.ProjectID, nil
+	}
+	return pid, nil
 }
 
 // GitHubToken 返回 GitHub API 令牌（M15：线程身份槽位的 OAuth 令牌）：只有这台 orb 由 GitHub 集成下发凭据且槽位可用时可用。
@@ -458,7 +496,8 @@ type PushSink interface {
 	GitPushed(ctx context.Context, p PushedRefs)
 }
 
-// PushedRefs 是一次上游以 200 应答的 git 推送，归属到 orb 的项目与唯一工作线程。Host 小写，Repo 是 egress.NormalizeRepo 形式。
+// PushedRefs 是一次上游以 200 应答的 git 推送，归属到被推仓库所属的项目（主项目或已挂载的关联项目，M53）与 orb 唯一的
+// 工作线程。Host 小写，Repo 是 egress.NormalizeRepo 形式。
 type PushedRefs struct {
 	OrbID, ProjectID, ThreadID, Host, Repo string
 	Refs                                   []egress.RefUpdate
@@ -467,7 +506,9 @@ type PushedRefs struct {
 // SetPushSink 设置推送记录的接收方；须在服务对外可用之前调用。nil = 不记录。
 func (s *Service) SetPushSink(p PushSink) { s.pushes = p }
 
-// GitPushed 实现 egress.PushRecorder：orb 属于项目且有唯一工作线程时把推送交给 PushSink；否则不记。失败只记日志。
+// GitPushed 实现 egress.PushRecorder：orb 属于项目且有唯一工作线程时把推送交给 PushSink；否则不记。项目按被推的仓库定
+// （同 git 令牌，见 tokenProject）：与主项目仓库相同 → 主项目；与某个已挂载项目的仓库相同 → 该项目；否则主项目（PushSink
+// 再丢弃与项目仓库不符的推送）。失败只记日志。
 func (r egressResolver) GitPushed(p egress.GitPush) {
 	if r.s.pushes == nil {
 		return
@@ -490,8 +531,13 @@ func (r egressResolver) GitPushed(p egress.GitPush) {
 	if tid == "" {
 		return
 	}
+	pid, err := r.s.tokenProject(ctx, r.orbID, *orb.ProjectID, p.Host, p.Repo)
+	if err != nil {
+		slog.Warn("记录推送：读取挂载的关联仓库", "orb", r.orbID, "err", err)
+		return
+	}
 	r.s.pushes.GitPushed(ctx, PushedRefs{
-		OrbID: r.orbID, ProjectID: *orb.ProjectID, ThreadID: tid, Host: p.Host, Repo: p.Repo, Refs: p.Refs,
+		OrbID: r.orbID, ProjectID: pid, ThreadID: tid, Host: p.Host, Repo: p.Repo, Refs: p.Refs,
 	})
 }
 
@@ -513,14 +559,24 @@ func (r egressResolver) HostedGit() (egress.HostedGitServer, egress.HostedPusher
 	return r.s.hostedGit, egress.HostedPusher{OrbID: r.orbID, ThreadID: tid}, nil
 }
 
-// Prepared 实现 egress.GateLookup：sha 在 level 上本 orb 的 github_prepare 通过记录（须与项目当前门禁配置相符）。
-func (r egressResolver) Prepared(sha, level string) egress.PrepareState {
+// Prepared 实现 egress.GateLookup：sha 在 level 上本 orb 的 github_prepare 通过记录（须与 repo 所属项目当前门禁配置相符）。
+func (r egressResolver) Prepared(repo, sha, level string) egress.PrepareState {
 	if r.s.github == nil {
 		return egress.PrepareNone
 	}
 	ctx, cancel := gateCtx()
 	defer cancel()
-	return r.s.github.Prepared(ctx, r.orbID, sha, level)
+	return r.s.github.Prepared(ctx, r.orbID, repo, sha, level)
+}
+
+// RepoName 实现 egress.GateLookup：以本 orb 的槽位把数值 id / node id 换成 owner/repo（出站代理缓存）。
+func (r egressResolver) RepoName(repo string) (string, error) {
+	if r.s.github == nil {
+		return "", errNoGitHub
+	}
+	ctx, cancel := gateCtx()
+	defer cancel()
+	return r.s.github.RepoName(ctx, r.orbID, repo)
 }
 
 // ImplAuthorized 实现 egress.GateLookup：本 orb 线程的任务是否已获实现授权（每次现查，分类会在线程期间变化）。

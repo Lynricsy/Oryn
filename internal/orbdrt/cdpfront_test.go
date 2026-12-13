@@ -56,7 +56,8 @@ func TestCDPFrontDoorForegroundNewTab(t *testing.T) {
 		in.Write(clientFrame(c))
 	}
 	var up bytes.Buffer
-	d := &desktop{}
+	// 已处于 agentUsing：前门转发命令后只刷新时间、不上报（这里不搭上报链路）
+	d := &desktop{ctl: deskControl{using: true}}
 	err := d.forwardCDPCommands(context.Background(), pipeRW{&in, io.Discard}, &pipeRW{nil, &up}, &sync.Mutex{})
 	require.ErrorIs(t, err, io.EOF)
 

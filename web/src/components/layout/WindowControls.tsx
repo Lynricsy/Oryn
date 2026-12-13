@@ -147,12 +147,15 @@ function useWindowPos(
 			const [x, y] = layoutPos(el);
 			setPos((p) => (p[0] === x && p[1] === y ? p : [x, y]));
 		};
+		const afterLayout = (e: TransitionEvent) => {
+			if (LAYOUT_TRANSITION.test(e.propertyName)) update();
+		};
 		update();
 		window.addEventListener("resize", update);
-		document.addEventListener("transitionend", update, true);
+		document.addEventListener("transitionend", afterLayout, true);
 		return () => {
 			window.removeEventListener("resize", update);
-			document.removeEventListener("transitionend", update, true);
+			document.removeEventListener("transitionend", afterLayout, true);
 		};
 	}, [ref, active]);
 	return pos;
@@ -174,8 +177,10 @@ function placeLead(el: HTMLElement, inset: { left: number; top: number }) {
 		y < inset.top
 			? Math.max(0, Math.round(inset.left - (x + host.clientLeft + pad)))
 			: 0;
-	el.style.width = `${width}px`;
-	el.style.display = width > 0 ? "" : "none";
+	const px = `${width}px`;
+	const display = width > 0 ? "" : "none";
+	if (el.style.width !== px) el.style.width = px;
+	if (el.style.display !== display) el.style.display = display;
 }
 
 /**
@@ -260,9 +265,10 @@ export function ChromeLead({ show }: { show: boolean }): ReactNode {
 		v.chrome.controls === "native-left" &&
 		(!v.flags.fullscreen || v.chrome.fullscreenLights);
 	// 会挪动页头横坐标的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度，以及页头自己是不是最左侧表面
-	const layout = useUi(
-		(s) =>
-			`${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${show}`,
+	const layout = useUi((s) =>
+		native
+			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${show}`
+			: "",
 	);
 	useLightsLead(ref, v?.chrome.inset ?? { left: 0, top: 0 }, native, layout);
 	if (!v) return null;

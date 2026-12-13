@@ -298,6 +298,9 @@ describe("设置 → Bots → 导入", () => {
 		expect(writer).toHaveTextContent("已移除 1 处疑似密钥或令牌");
 		expect(writer).toHaveTextContent("已改为「weekly-report」");
 		expect(writer).toHaveTextContent("Oryn 无法识别，已改为手动触发");
+		expect(within(writer).getByTestId("preview-duties")).toHaveTextContent(
+			"把一周的工程进展写成周报，把版本改动写成发布说明。",
+		);
 		expect(within(writer).getByTestId("preview-persona")).toHaveTextContent(
 			"[已移除疑似密钥]",
 		);
@@ -361,6 +364,7 @@ describe("设置 → Bots → 导入", () => {
 			'[data-report-bot="id:grok:researcher"]',
 		) as HTMLElement;
 		expect(r).toHaveTextContent("已合并");
+		expect(r).toHaveTextContent("不改现有的身份与备忘");
 		expect(r).toHaveTextContent("写入 1 个：paper-notes");
 		expect(r).toHaveTextContent("跳过 arxiv-digest：已导入过");
 		expect(r).toHaveTextContent("写入 1 条");
@@ -381,6 +385,9 @@ describe("设置 → Bots → 导入", () => {
 			'[data-report-bot="id:grok:writer"]',
 		) as HTMLElement;
 		expect(w).toHaveTextContent("写手 (2)");
+		expect(
+			server.bots.activeBots().find((b) => b.name === "写手 (2)")?.duties,
+		).toBe("把一周的工程进展写成周报，把版本改动写成发布说明。");
 		expect(w).toHaveTextContent("NOTION_TOKEN、GITHUB_TOKEN");
 		expect(
 			within(w).getByRole("link", { name: "去「密钥」填写" }),
@@ -475,6 +482,7 @@ describe("设置 → Bots → 导出", () => {
 			version: 1,
 			bots: [{ sourceId: M44_IDS.researcher, name: "研究员" }],
 		});
+		expect(pkg.bots[0].duties).toContain("追踪检索增强");
 		expect(pkg.bots[0].memory).toHaveLength(2);
 		click.mockRestore();
 	});

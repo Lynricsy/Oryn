@@ -2,7 +2,7 @@
  * 线程输入区：发送 / steer / 排队 / 中断按键（`lib/composer.ts`）、`/` 命令菜单、`!`/`!!` bash、文件附件。
  * 是输入坞玻璃托盘里的一节（透明、无边框）：输入框、工具行（附件、模式、模型、发送）、页脚行（模式状态；上下文、成本、速度读数）。
  * `coordinator`（协调对话，M9）：没有模式条；`!` 前缀按普通文本发送；命令菜单与斜杠命令按服务端白名单过滤。
- * 协调对话里只有全局助手对话（M13）有附件：文件传进助手文件库，以 `orynFiles` 携带；Space 聊天没有附件。
+ * 协调对话里全局助手对话（M13）与 Space 协调对话（M52）有附件：文件传进助手文件库，以 `orynFiles` 携带。
  * 线程的项目已绑定 GitHub 时（M14），键入 `#` 弹出该仓库的 issue / PR 候选（`RefMenu`），选中即换成 `issue://owner/repo/N` / `pr://owner/repo/N`
  * 留在输入框里（`RefHighlight` 画底色）；
  * `/` 命令菜单打开时（整段以 `/` 开头）与协调对话里不启用。
@@ -181,6 +181,10 @@ export const Composer = memo(function Composer({
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
 	const commands = useThread(threadId, (s) => s.commands);
+	const preciseSupported = useThread(
+		threadId,
+		(s) => typeof s.state?.preciseModeEnabled === "boolean",
+	);
 	const editorText = useThread(threadId, (s) => s.editorText);
 	const prediction = useThread(threadId, (s) => s.composerPrediction);
 	// 草稿与错误行存在组件外（按线程）：跨 compact 断点、切线程重新挂载时不丢
@@ -210,11 +214,14 @@ export const Composer = memo(function Composer({
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	useRoleShortcut(threadId);
-	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
-	const canAttach = !coordinator || assistant;
+	const kind = useIndex((s) => s.threads[threadId]?.kind);
+	const assistant = kind === "assistant";
+	// 全局助手、Bot 与 Space 的协调对话走助手文件库（`orynFiles`）；工作线程走附件（`orynAttachments`）
+	const library = assistant || kind === "space";
+	const canAttach = !coordinator || library;
 	const att = useAttachments({
 		threadId,
-		library: assistant,
+		library,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
 		onAdd: (added) => tok.insertAttachments(added),
 	});
@@ -240,10 +247,12 @@ export const Composer = memo(function Composer({
 		text,
 		commands,
 		coordinator ? "coordinator" : "thread",
+		preciseSupported,
 	);
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];
 	const threadProjectId = useIndex((s) => s.threads[threadId]?.projectId);
+	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
 	const project = useThreadProject(threadProjectId);
 	const [caret, setCaret] = useState(0);
 	const tok = useComposerTokens({
@@ -267,11 +276,13 @@ export const Composer = memo(function Composer({
 		() => cardTokens(tokensInText(text, tokens)),
 		[text, tokens],
 	);
+	const refsOn = !coordinator && !text.startsWith("/");
 	const refMenu = useRefMenu({
-		projectId:
-			!coordinator && project?.github?.bound && !text.startsWith("/")
-				? project.id
-				: undefined,
+		projectId: refsOn && project?.github?.bound ? project.id : undefined,
+		// 关联仓库（M53）：克隆就绪的那些也取候选
+		linkedProjectIds: refsOn
+			? linkedRepos?.filter((r) => r.state === "ready").map((r) => r.projectId)
+			: undefined,
 		text,
 		caret,
 		repo: project?.github?.fullName,
@@ -438,10 +449,13 @@ export const Composer = memo(function Composer({
 		el.setSelectionRange(el.value.length, el.value.length);
 	}, [quote]);
 
-	// 「引用到输入框」：接到正文末尾（与原文空一行），光标放到最后
+	// 「引用到输入框」：接到正文末尾（与原文空一行），光标放到最后。挂载时就带着 insert（分享进来先选落点再跳到线程页）
+	// 会被 StrictMode 或同一线程的另一个输入区重复执行：只认 store 里还没被取走的那一份
 	useEffect(() => {
 		if (!insert) return;
-		const prev = getComposerDraft(threadId).text;
+		const draft = getComposerDraft(threadId);
+		if (draft.insert !== insert) return;
+		const prev = draft.text;
 		const next = prev.trim()
 			? `${prev.replace(/\s+$/, "")}\n\n${insert.text}`
 			: insert.text;
@@ -743,12 +757,10 @@ export const Composer = memo(function Composer({
 				if (composerMounted(threadId)) ui.open({ kind: "btw" });
 				return;
 			case "open_changes":
-				ui.setPanelTab("changes");
-				ui.setPanel(true);
+				ui.openPanel("changes");
 				return;
 			case "open_subagents": {
-				ui.setPanelTab("info");
-				ui.setPanel(true);
+				ui.openPanel("info");
 				if (ui.collapsedCards.subagents) ui.toggleCard("subagents");
 				// 子 agent 卡没有内容时不显示：说明一下，免得看起来没反应
 				const s = getThreadStore(threadId).getState();
@@ -1260,6 +1272,7 @@ export const Composer = memo(function Composer({
 					entries={refMenu.entries}
 					active={refMenu.active}
 					pending={refMenu.pending}
+					repo={refMenu.repo}
 					onPick={refMenu.pick}
 				/>
 			)}

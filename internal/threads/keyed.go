@@ -17,9 +17,11 @@ const (
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
 type keyedCmd struct {
-	reply func(json.RawMessage) // 在途：当前等应答的连接
-	resp  json.RawMessage       // 已结束：应答
-	done  bool
+	reply    func(json.RawMessage) // 在途：当前等应答的连接
+	resp     json.RawMessage       // 已结束：应答
+	done     bool
+	accepted bool          // 首次下发已被受理（同步没有报错）
+	settled  chan struct{} // 首次下发的同步结果出来时关闭：受理（accept / finish）或拒绝（drop）
 }
 
 // keyedCmds 是线程上带幂等键的命令：在途的记下当前等应答的回调，已结束的保留应答供重发时重放。
@@ -30,9 +32,10 @@ type keyedCmds struct {
 	order   []string // 已结束的键，按结束先后
 }
 
-// attach 登记 key：未知时记下 reply 并返回 known=false（调用方随即下发）；在途时把应答改投 reply；
-// 已结束时返回原应答供重放。
-func (k *keyedCmds) attach(key string, reply func(json.RawMessage)) (replay json.RawMessage, known bool) {
+// attach 登记 key：未知时记下 reply 并返回 known=false（调用方随即下发）；已受理在途时把应答改投 reply；
+// 已结束时返回原应答供重放；首次下发还在受理中时返回 wait，调用方等它关闭后重新 attach
+// （首个请求被同步拒绝时 key 已撤销，重新 attach 即按新命令下发，不会把没受理的命令当成已受理）。
+func (k *keyedCmds) attach(key string, reply func(json.RawMessage)) (replay json.RawMessage, known bool, wait <-chan struct{}) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	e := k.entries[key]
@@ -40,14 +43,34 @@ func (k *keyedCmds) attach(key string, reply func(json.RawMessage)) (replay json
 		if k.entries == nil {
 			k.entries = map[string]*keyedCmd{}
 		}
-		k.entries[key] = &keyedCmd{reply: reply}
-		return nil, false
+		k.entries[key] = &keyedCmd{reply: reply, settled: make(chan struct{})}
+		return nil, false, nil
 	}
 	if e.done {
-		return e.resp, true
+		return e.resp, true, nil
+	}
+	if !e.accepted {
+		return nil, true, e.settled
 	}
 	e.reply = reply
-	return nil, true
+	return nil, true, nil
+}
+
+// accept 记下首次下发已被受理，放行等着它的同 key 请求。
+func (k *keyedCmds) accept(key string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e := k.entries[key]; e != nil {
+		e.settle()
+	}
+}
+
+// settle 标记已受理并关闭 settled（只关一次）。调用方持有 k.mu。
+func (e *keyedCmd) settle() {
+	if !e.accepted {
+		e.accepted = true
+		close(e.settled)
+	}
 }
 
 // finish 记下应答，按 keyedCap 淘汰最早结束的键，再调当前 reply。
@@ -59,6 +82,8 @@ func (k *keyedCmds) finish(key string, resp json.RawMessage) {
 		return
 	}
 	reply := e.reply
+	// 有应答必定已受理（应答可能早于 CommandKeyed 调 accept 到达）
+	e.settle()
 	if len(resp) > keyedRespLimit {
 		delete(k.entries, key)
 	} else {
@@ -76,23 +101,34 @@ func (k *keyedCmds) finish(key string, resp json.RawMessage) {
 	}
 }
 
-// drop 撤销仍在途的 key（命令被同步拒绝，没有受理）。
+// drop 撤销仍在途的 key（命令被同步拒绝，没有受理），放行等着它的同 key 请求按新命令重试。
 func (k *keyedCmds) drop(key string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if e := k.entries[key]; e != nil && !e.done {
 		delete(k.entries, key)
+		if !e.accepted {
+			close(e.settled)
+		}
 	}
 }
 
 // CommandKeyed 是 WS cmd 的入口。key 为空、帧无效或只读命令时等同 Command。
-// 同一线程上重发同一个 key：命令仍在途时把应答改投 reply，已结束时重放原应答，都不再下发；
-// 下发的帧带 orynKey，Core 据此去重（控制面重启后重发也不会执行两次）。
+// 同一线程上重发同一个 key：首次下发还在受理中时等它的结果；已受理在途时把应答改投 reply，已结束时重放原应答，都不再下发；
+// 首次下发被同步拒绝时重发按新命令处理。下发的帧带 orynKey，Core 据此去重（控制面重启后重发也不会执行两次）。
+// 返回 nil 即表示这个 key 的命令已被受理（postThreadMessage 据此回 202）。
 func (s *Service) CommandKeyed(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error {
+	return s.commandKeyed(ctx, threadID, key, frame, reply, s.Command)
+}
+
+// dispatchFunc 是 Command 的签名；单测替换它来控制受理的时机与结果。
+type dispatchFunc func(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) error
+
+func (s *Service) commandKeyed(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage), dispatch dispatchFunc) error {
 	fields, frame := stripKey(frame)
 	route, cmdType := RouteCommand(frame)
 	if key == "" || route == RouteInvalidFrame || passiveCommand(cmdType) {
-		return s.Command(ctx, threadID, frame, reply)
+		return dispatch(ctx, threadID, frame, reply)
 	}
 	if !keyPattern.MatchString(key) {
 		return errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
@@ -101,11 +137,23 @@ func (s *Service) CommandKeyed(ctx context.Context, threadID, key string, frame 
 	if err != nil {
 		return err
 	}
-	if replay, known := t.keys.attach(key, reply); known {
-		if replay != nil {
-			reply(replay)
+	for {
+		replay, known, wait := t.keys.attach(key, reply)
+		if wait != nil {
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		return nil
+		if known {
+			if replay != nil {
+				reply(replay)
+			}
+			return nil
+		}
+		break
 	}
 	fields[orynKeyField], _ = json.Marshal(key)
 	keyed, err := json.Marshal(fields)
@@ -113,11 +161,12 @@ func (s *Service) CommandKeyed(ctx context.Context, threadID, key string, frame 
 		t.keys.drop(key)
 		return err
 	}
-	if err := s.Command(ctx, threadID, keyed, func(resp json.RawMessage) { t.keys.finish(key, resp) }); err != nil {
+	if err := dispatch(ctx, threadID, keyed, func(resp json.RawMessage) { t.keys.finish(key, resp) }); err != nil {
 		// 同步拒绝说明没有受理，重发按新命令处理
 		t.keys.drop(key)
 		return err
 	}
+	t.keys.accept(key)
 	return nil
 }
 

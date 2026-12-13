@@ -201,7 +201,7 @@ func (s *Service) ReclaimAt(ctx context.Context, orbID string) (int64, bool) {
 	if after <= 0 {
 		return 0, false
 	}
-	last, err := s.st.Q.OrbReclaimAt(ctx, orbID)
+	last, err := s.st.Reader().OrbReclaimAt(ctx, orbID)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.Warn("读取 orb 的回收时刻失败", "orb", orbID, "err", err)

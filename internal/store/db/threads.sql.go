@@ -75,26 +75,6 @@ func (q *Queries) CountAgentThreadsSince(ctx context.Context, since int64) (int6
 	return count, err
 }
 
-const countDirectChildrenSummary = `-- name: CountDirectChildrenSummary :one
-SELECT CAST(COUNT(*) AS INTEGER) AS total,
-       CAST(COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS INTEGER) AS done
-FROM threads
-WHERE parent_thread_id = CAST(?1 AS TEXT)
-`
-
-type CountDirectChildrenSummaryRow struct {
-	Total int64 `json:"total"`
-	Done  int64 `json:"done"`
-}
-
-// Direct children count (total and idle/done) for a single parent thread (TH2-11: avoids scanning all threads).
-func (q *Queries) CountDirectChildrenSummary(ctx context.Context, parentThreadID string) (CountDirectChildrenSummaryRow, error) {
-	row := q.db.QueryRowContext(ctx, countDirectChildrenSummary, parentThreadID)
-	var i CountDirectChildrenSummaryRow
-	err := row.Scan(&i.Total, &i.Done)
-	return i, err
-}
-
 const countOpenChildren = `-- name: CountOpenChildren :one
 SELECT COUNT(*) FROM threads
 WHERE parent_thread_id = CAST(?1 AS TEXT) AND archived_at IS NULL AND forked_from_entry_id IS NULL
@@ -503,31 +483,100 @@ func (q *Queries) GetThreadByShortCode(ctx context.Context, shortCode string) (T
 	return i, err
 }
 
-const listAllThreadLabels = `-- name: ListAllThreadLabels :many
-SELECT thread_id, label FROM thread_labels ORDER BY thread_id, label
+const getThreadIndex = `-- name: GetThreadIndex :one
+SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_changed_at,
+       t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
+       t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
+       t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
+       CAST(c.total AS INTEGER) AS child_count,
+       CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
+FROM threads t CROSS JOIN (
+    SELECT COUNT(*) AS total, SUM(state = 'idle') AS done
+    FROM threads WHERE parent_thread_id = CAST(?1 AS TEXT)
+) c
+WHERE t.id = ?1
 `
 
-func (q *Queries) ListAllThreadLabels(ctx context.Context) ([]ThreadLabel, error) {
-	rows, err := q.db.QueryContext(ctx, listAllThreadLabels)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ThreadLabel{}
-	for rows.Next() {
-		var i ThreadLabel
-		if err := rows.Scan(&i.ThreadID, &i.Label); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+type GetThreadIndexRow struct {
+	ID                 string  `json:"id"`
+	ProjectID          *string `json:"projectId"`
+	OrbID              *string `json:"orbId"`
+	Title              string  `json:"title"`
+	TitleSource        string  `json:"titleSource"`
+	State              string  `json:"state"`
+	StateChangedAt     int64   `json:"stateChangedAt"`
+	ParentThreadID     *string `json:"parentThreadId"`
+	ForkedFromEntryID  *string `json:"forkedFromEntryId"`
+	LeafEntryID        *string `json:"leafEntryId"`
+	Model              *string `json:"model"`
+	ThinkingLevel      *string `json:"thinkingLevel"`
+	Color              *string `json:"color"`
+	Pinned             bool    `json:"pinned"`
+	SnoozedUntil       *int64  `json:"snoozedUntil"`
+	ArchivedAt         *int64  `json:"archivedAt"`
+	Unread             bool    `json:"unread"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	LastMessageAt      *int64  `json:"lastMessageAt"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
+	Kind               string  `json:"kind"`
+	SpaceID            *string `json:"spaceId"`
+	ShippedAt          *int64  `json:"shippedAt"`
+	ScheduleID         *string `json:"scheduleId"`
+	ScheduleRun        *int64  `json:"scheduleRun"`
+	Cwd                *string `json:"cwd"`
+	Worktree           *string `json:"worktree"`
+	Main               int64   `json:"main"`
+	BotID              *string `json:"botId"`
+	OriginBotID        *string `json:"originBotId"`
+	Hidden             int64   `json:"hidden"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
+	ChildCount         int64   `json:"childCount"`
+	ChildDone          int64   `json:"childDone"`
+}
+
+func (q *Queries) GetThreadIndex(ctx context.Context, id string) (GetThreadIndexRow, error) {
+	row := q.db.QueryRowContext(ctx, getThreadIndex, id)
+	var i GetThreadIndexRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.OrbID,
+		&i.Title,
+		&i.TitleSource,
+		&i.State,
+		&i.StateChangedAt,
+		&i.ParentThreadID,
+		&i.ForkedFromEntryID,
+		&i.LeafEntryID,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.Color,
+		&i.Pinned,
+		&i.SnoozedUntil,
+		&i.ArchivedAt,
+		&i.Unread,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LastMessageAt,
+		&i.LastPromptAt,
+		&i.Kind,
+		&i.SpaceID,
+		&i.ShippedAt,
+		&i.ScheduleID,
+		&i.ScheduleRun,
+		&i.Cwd,
+		&i.Worktree,
+		&i.Main,
+		&i.BotID,
+		&i.OriginBotID,
+		&i.Hidden,
+		&i.WorkspaceArchiveID,
+		&i.ChildCount,
+		&i.ChildDone,
+	)
+	return i, err
 }
 
 const listChildThreadsSince = `-- name: ListChildThreadsSince :many
@@ -591,6 +640,112 @@ func (q *Queries) ListDeletedOrbsWithThreads(ctx context.Context) ([]string, err
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIntakeThreads = `-- name: ListIntakeThreads :many
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads
+WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0
+ORDER BY COALESCE(last_prompt_at, updated_at) DESC, id
+LIMIT 8
+`
+
+// M52 GET intake/targets: the 8 most recent unarchived, visible work threads, by the owner's last prompt (threads the
+// owner never prompted fall back to updated_at).
+func (q *Queries) ListIntakeThreads(ctx context.Context) ([]Thread, error) {
+	rows, err := q.db.QueryContext(ctx, listIntakeThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Thread{}
+	for rows.Next() {
+		var i Thread
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.OrbID,
+			&i.Title,
+			&i.TitleSource,
+			&i.State,
+			&i.StateChangedAt,
+			&i.ParentThreadID,
+			&i.ForkedFromEntryID,
+			&i.SessionDir,
+			&i.LeafEntryID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Color,
+			&i.Pinned,
+			&i.SnoozedUntil,
+			&i.ArchivedAt,
+			&i.Unread,
+			&i.LastSeq,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastMessageAt,
+			&i.StartupFrames,
+			&i.ForkOp,
+			&i.TranscriptRev,
+			&i.ShortCode,
+			&i.Kind,
+			&i.SpaceID,
+			&i.ShippedAt,
+			&i.ScheduleID,
+			&i.ScheduleRun,
+			&i.Cwd,
+			&i.Worktree,
+			&i.Main,
+			&i.Hidden,
+			&i.Research,
+			&i.AgentRole,
+			&i.AppendSystemPrompt,
+			&i.AllowedTools,
+			&i.ToolGroups,
+			&i.LastPromptAt,
+			&i.StartupAfter,
+			&i.Untrusted,
+			&i.WorkspaceArchiveID,
+			&i.BotID,
+			&i.OriginBotID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLabelsForThreads = `-- name: ListLabelsForThreads :many
+SELECT thread_id, label FROM thread_labels WHERE thread_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY thread_id, label
+`
+
+func (q *Queries) ListLabelsForThreads(ctx context.Context, ids string) ([]ThreadLabel, error) {
+	rows, err := q.db.QueryContext(ctx, listLabelsForThreads, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadLabel{}
+	for rows.Next() {
+		var i ThreadLabel
+		if err := rows.Scan(&i.ThreadID, &i.Label); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -758,9 +913,10 @@ WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0 AND orb_id IS NOT NUL
   AND (parent_thread_id = CAST(?1 AS TEXT) OR id = CAST(?2 AS TEXT)
        OR (CAST(?3 AS BOOLEAN)
            AND orb_id NOT IN (SELECT o.id FROM orbs o WHERE o.automation)
-           AND (project_id = CAST(?4 AS TEXT) OR space_id = CAST(?5 AS TEXT))))
+           AND (project_id = CAST(?4 AS TEXT) OR space_id = CAST(?5 AS TEXT)
+                OR project_id IN (SELECT r.project_id FROM orb_repos r WHERE r.orb_id = CAST(?6 AS TEXT)))))
 ORDER BY COALESCE(last_message_at, updated_at) DESC, id
-LIMIT CAST(?6 AS INTEGER)
+LIMIT CAST(?7 AS INTEGER)
 `
 
 type ListThreadPullCandidatesParams struct {
@@ -769,6 +925,7 @@ type ListThreadPullCandidatesParams struct {
 	Siblings  bool   `json:"siblings"`
 	ProjectID string `json:"projectId"`
 	SpaceID   string `json:"spaceId"`
+	OrbID     string `json:"orbId"`
 	Lim       int64  `json:"lim"`
 }
 
@@ -776,7 +933,8 @@ type ListThreadPullCandidatesParams struct {
 // threads cannot push allowed ones out: unarchived, visible, with an orb, other than @id, not on a runner (no cwd, orb
 // kind not 'runner' = orbs.KindRunner); @id's children or its parent (” = none), or, when @siblings (the caller is not
 // on an automation orb), threads in @project_id / @space_id (” = none) whose orb is not an automation orb. Most recent
-// activity first. The service re-checks each row with the same rule.
+// activity first. Threads of a project linked-mounted on the caller's orb @orb_id (” = none) count as siblings too
+// (one-way: mounting B lets A's thread see B's threads, not the reverse). The service re-checks each row with the same rule.
 func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPullCandidatesParams) ([]Thread, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadPullCandidates,
 		arg.ID,
@@ -784,6 +942,7 @@ func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPu
 		arg.Siblings,
 		arg.ProjectID,
 		arg.SpaceID,
+		arg.OrbID,
 		arg.Lim,
 	)
 	if err != nil {
@@ -840,6 +999,143 @@ func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPu
 			&i.WorkspaceArchiveID,
 			&i.BotID,
 			&i.OriginBotID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadSummaries = `-- name: ListThreadSummaries :many
+SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_changed_at,
+       t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
+       t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
+       t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
+       CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
+       CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
+FROM threads t LEFT JOIN (
+    SELECT parent_thread_id, COUNT(*) AS total, SUM(state = 'idle') AS done
+    FROM threads WHERE parent_thread_id IS NOT NULL GROUP BY parent_thread_id
+) c ON c.parent_thread_id = t.id
+WHERE t.hidden = 0
+  AND (CAST(?1 AS TEXT) = '' OR t.state = ?1)
+  AND (CAST(?2 AS TEXT) = 'all' OR t.kind = ?2)
+  AND (CAST(?3 AS TEXT) = '' OR t.space_id = ?3)
+  AND (CAST(?4 AS TEXT) = '' OR t.origin_bot_id = ?4)
+  AND (CAST(?5 AS TEXT) = '' OR CASE WHEN ?5 = 'none' THEN t.project_id IS NULL ELSE t.project_id = ?5 END)
+  AND (CAST(?6 AS BOOLEAN) IS NULL OR (t.archived_at IS NOT NULL) = CAST(?6 AS BOOLEAN))
+ORDER BY t.archived_at IS NOT NULL, t.pinned DESC, COALESCE(t.last_message_at, t.updated_at) DESC, t.id
+`
+
+type ListThreadSummariesParams struct {
+	State    string `json:"state"`
+	Kind     string `json:"kind"`
+	Space    string `json:"space"`
+	Origin   string `json:"origin"`
+	Project  string `json:"project"`
+	Archived *bool  `json:"archived"`
+}
+
+type ListThreadSummariesRow struct {
+	ID                 string  `json:"id"`
+	ProjectID          *string `json:"projectId"`
+	OrbID              *string `json:"orbId"`
+	Title              string  `json:"title"`
+	TitleSource        string  `json:"titleSource"`
+	State              string  `json:"state"`
+	StateChangedAt     int64   `json:"stateChangedAt"`
+	ParentThreadID     *string `json:"parentThreadId"`
+	ForkedFromEntryID  *string `json:"forkedFromEntryId"`
+	LeafEntryID        *string `json:"leafEntryId"`
+	Model              *string `json:"model"`
+	ThinkingLevel      *string `json:"thinkingLevel"`
+	Color              *string `json:"color"`
+	Pinned             bool    `json:"pinned"`
+	SnoozedUntil       *int64  `json:"snoozedUntil"`
+	ArchivedAt         *int64  `json:"archivedAt"`
+	Unread             bool    `json:"unread"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	LastMessageAt      *int64  `json:"lastMessageAt"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
+	Kind               string  `json:"kind"`
+	SpaceID            *string `json:"spaceId"`
+	ShippedAt          *int64  `json:"shippedAt"`
+	ScheduleID         *string `json:"scheduleId"`
+	ScheduleRun        *int64  `json:"scheduleRun"`
+	Cwd                *string `json:"cwd"`
+	Worktree           *string `json:"worktree"`
+	Main               int64   `json:"main"`
+	BotID              *string `json:"botId"`
+	OriginBotID        *string `json:"originBotId"`
+	Hidden             int64   `json:"hidden"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
+	ChildCount         int64   `json:"childCount"`
+	ChildDone          int64   `json:"childDone"`
+}
+
+// List payloads never include startup frames, fork operations, prompts or tool policies.
+// Counts must include children excluded by the outer filters (including hidden and archived children).
+func (q *Queries) ListThreadSummaries(ctx context.Context, arg ListThreadSummariesParams) ([]ListThreadSummariesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadSummaries,
+		arg.State,
+		arg.Kind,
+		arg.Space,
+		arg.Origin,
+		arg.Project,
+		arg.Archived,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadSummariesRow{}
+	for rows.Next() {
+		var i ListThreadSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.OrbID,
+			&i.Title,
+			&i.TitleSource,
+			&i.State,
+			&i.StateChangedAt,
+			&i.ParentThreadID,
+			&i.ForkedFromEntryID,
+			&i.LeafEntryID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Color,
+			&i.Pinned,
+			&i.SnoozedUntil,
+			&i.ArchivedAt,
+			&i.Unread,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastMessageAt,
+			&i.LastPromptAt,
+			&i.Kind,
+			&i.SpaceID,
+			&i.ShippedAt,
+			&i.ScheduleID,
+			&i.ScheduleRun,
+			&i.Cwd,
+			&i.Worktree,
+			&i.Main,
+			&i.BotID,
+			&i.OriginBotID,
+			&i.Hidden,
+			&i.WorkspaceArchiveID,
+			&i.ChildCount,
+			&i.ChildDone,
 		); err != nil {
 			return nil, err
 		}

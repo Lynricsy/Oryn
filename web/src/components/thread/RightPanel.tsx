@@ -30,6 +30,7 @@ import { type Artifact, useThreadArtifacts } from "../../api/artifact-queries";
 import {
 	nativeItems,
 	useNativeHeaderActive,
+	useNativeHeaderAvailable,
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../../lib/native-header";
@@ -152,8 +153,7 @@ function useUnseenChanges(
 	orbId: string | undefined,
 	viewing: boolean,
 ): boolean {
-	const ready = useOrbOf(threadId)?.state === "ready";
-	const sig = useUi((s) => s.changesSig[threadId]);
+	const unseen = useUi((s) => hasUnseenChanges(s.changesSig[threadId]));
 	const check = useRef<(() => void) | null>(null);
 
 	useEffect(() => {
@@ -163,7 +163,7 @@ function useUnseenChanges(
 	}, [viewing, threadId]);
 
 	useEffect(() => {
-		if (!orbId || !ready || viewing) return;
+		if (!orbId || viewing) return;
 		const ctl = new AbortController();
 		let seen = viewedChanges === threadId;
 		viewedChanges = null;
@@ -200,13 +200,13 @@ function useUnseenChanges(
 			clearInterval(timer);
 			check.current = null;
 		};
-	}, [threadId, orbId, ready, viewing]);
+	}, [threadId, orbId, viewing]);
 
-	useWorkspaceActivity(orbId && ready && !viewing ? threadId : undefined, () =>
+	useWorkspaceActivity(orbId && !viewing ? threadId : undefined, () =>
 		check.current?.(),
 	);
 
-	return !viewing && hasUnseenChanges(sig);
+	return !viewing && unseen;
 }
 
 /**
@@ -320,7 +320,7 @@ function useUnseenArtifacts(
 	viewing: boolean,
 ): boolean {
 	const list = useThreadArtifacts(threadId).data;
-	const sig = list ? artifactsSignature(list) : null;
+	const sig = useMemo(() => (list ? artifactsSignature(list) : null), [list]);
 	useEffect(() => {
 		if (sig !== null) uiStore.getState().noteArtifacts(threadId, sig, viewing);
 	}, [threadId, sig, viewing]);
@@ -349,12 +349,13 @@ function useTabDots(
 	const { t } = useTranslation();
 	const orbId = useThread(threadId, (s) => s.thread?.orbId);
 	const attention = useTerminals(threadId, (s) => s.attention);
-	const profileStatus = useOrbOf(threadId)?.desktop?.profile?.status;
+	const orb = useOrbOf(threadId);
+	const profileStatus = orb?.desktop?.profile?.status;
 	const deskAttention = profileStatus === "in_use" || profileStatus === "error";
-	// 没有「改动」标签（runner 没有 git）时不做后台检查
+	// orb 未就绪或没有「改动」标签（runner 没有 git）时不做后台检查。
 	const unseen = useUnseenChanges(
 		threadId,
-		tabs.includes("changes") ? orbId : undefined,
+		orb?.state === "ready" && tabs.includes("changes") ? orbId : undefined,
 		shown === "changes",
 	);
 	const awaiting = useThread(
@@ -452,11 +453,13 @@ export function ThreadTabStrip({
 				'[role="tab"][aria-selected="true"]',
 			);
 			if (!el) return;
-			plate.style.transitionDuration = animate ? "" : "0ms";
-			plate.style.left = `${el.offsetLeft}px`;
-			plate.style.width = `${el.offsetWidth}px`;
-			plate.style.opacity = "1";
+			const left = el.offsetLeft;
+			const width = el.offsetWidth;
 			if (animate) el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+			plate.style.transitionDuration = animate ? "" : "0ms";
+			plate.style.translate = `${left}px`;
+			plate.style.width = `${width}px`;
+			plate.style.opacity = "1";
 		};
 		place(placed.current);
 		placed.current = true;
@@ -487,7 +490,7 @@ export function ThreadTabStrip({
 			<span
 				ref={plateRef}
 				aria-hidden
-				className="absolute top-1 left-0 h-7 rounded-full bg-hover opacity-0 shadow-xs ring-1 ring-border transition-[left,width] duration-200 ease-out"
+				className="absolute top-1 left-0 h-7 rounded-full bg-hover opacity-0 shadow-xs ring-1 ring-border transition-[translate,width] duration-200 ease-out"
 			/>
 			{tabs.map((id) => (
 				<button
@@ -535,7 +538,8 @@ export function ThreadViewMenu({
 	const { t } = useTranslation();
 	const dots = useTabDots(threadId, tabs, shown);
 	const slotRef = useRef<HTMLButtonElement>(null);
-	const frame = useSlotFrame(slotRef, round);
+	const nativeOn = useNativeHeaderAvailable();
+	const frame = useSlotFrame(slotRef, round && nativeOn);
 	const rail = useRail() !== null && round;
 	const native = useNativeHeaderActive() && round && !rail;
 	const pending = tabs.find((id) => id !== shown && dots[id]);
@@ -749,7 +753,7 @@ export const RightPanel = memo(function RightPanel({
 			</div>
 			<div className="min-h-0 flex-1">
 				{shown === "info" ? (
-					<InfoPanel threadId={threadId} />
+					<InfoPanel threadId={threadId} compact={viewMenu} />
 				) : (
 					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
 					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位

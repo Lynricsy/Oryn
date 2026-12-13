@@ -120,6 +120,7 @@ export function slashContextOf(threadId: string): SlashContext {
 	const orb = (thread?.orbId && index.orbs[thread.orbId]) || s.orb;
 	return {
 		planModeEnabled: s.state?.planModeEnabled ?? false,
+		preciseModeEnabled: s.state?.preciseModeEnabled,
 		vibeEnabled: s.vibeEnabled ?? false,
 		loopEnabled: s.loopMode?.enabled ?? false,
 		agentsPaused: s.state?.agentsPaused ?? false,
@@ -463,6 +464,7 @@ export async function patchThread(
 const MODE_COMMANDS: Record<string, true> = {
 	set_plan_mode: true,
 	set_vibe_mode: true,
+	set_precise_mode: true,
 	set_loop_mode: true,
 	set_goal: true,
 	guided_goal: true,
@@ -478,15 +480,24 @@ export function isModeCommand(frame: OmpCommand): boolean {
 }
 
 /**
- * 发送一条模式类命令（计划 / vibe / loop / goal / 暂停等），并把结果并入线程状态：
+ * 发送一条模式类命令（计划 / 精确 / vibe / loop / goal / 暂停等），并把结果并入线程状态：
  * `set_vibe_mode` / `set_loop_mode` 的应答直接写回，随后刷新 `get_state`。模式条与斜杠命令共用。
  */
 export async function runModeCommand(threadId: string, frame: OmpCommand) {
-	const data: unknown = await realtime.cmd(
-		threadId,
-		frame,
-		commandTimeout(frame),
-	);
+	const data: unknown = await realtime
+		.cmd(threadId, frame, commandTimeout(frame))
+		.catch((error: unknown) => {
+			if (error instanceof Error) {
+				if (error.message === "Exit precise mode first.")
+					throw new Error(i18n.t("mode.exitPrecise"), { cause: error });
+				if (
+					frame.type === "set_precise_mode" &&
+					/^Exit (plan|vibe|goal) mode first\.$/.test(error.message)
+				)
+					throw new Error(i18n.t("mode.preciseConflict"), { cause: error });
+			}
+			throw error;
+		});
 	const store = getThreadStore(threadId);
 	if (frame.type === "set_vibe_mode" && isObject(data) && "enabled" in data)
 		store.getState().patchLocal({ vibeEnabled: data.enabled === true });
@@ -498,6 +509,14 @@ export async function runModeCommand(threadId: string, frame: OmpCommand) {
 		type: "get_state",
 	})) as SessionState;
 	store.getState().apply([{ type: "state", state }]);
+	// 既要确认命令生效，也要防止另一端已切回普通模式时继续发送 /precise 的正文。
+	if (
+		frame.type === "set_precise_mode" &&
+		(!isObject(data) ||
+			data.enabled !== frame.enabled ||
+			state.preciseModeEnabled !== frame.enabled)
+	)
+		throw new Error(i18n.t("mode.preciseFailed"));
 	return data;
 }
 

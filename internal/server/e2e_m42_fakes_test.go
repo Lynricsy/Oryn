@@ -222,14 +222,12 @@ func newM42Stack(t *testing.T) *stack {
 		"[ $probe = 1 ] && [ $netns = 1 ] && { echo 'm42: network namespace disabled for this test' >&2; exit 1; }\n" +
 		"exec " + filepath.Join(binDir, "orynd") + " coordinator-host \"$@\"\n"
 	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o755))
-	coordhostCommand = []string{wrapper}
-	t.Cleanup(func() { coordhostCommand = nil })
 	no := false
 	s := newStack(t, m9Idle, func(c *config.Orynd) {
 		c.Coordinator.OmpPath = filepath.Join(binDir, "fakeomp")
 		c.Coordinator.Dir = dir
 		c.Coordinator.VerifyOmp = &no
-		c.Coordinator.EgressPort = freeTCPPort(t)
+		c.Coordinator.EgressPort = useCoordhost(t, []string{wrapper})
 	})
 	if err := s.srv.Host.Check(context.Background()); err != nil {
 		if os.Getenv("ORYN_REQUIRE_SANDBOX") == "1" {

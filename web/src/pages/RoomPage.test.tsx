@@ -12,7 +12,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantPane } from "../components/layout/AssistantPane";
 import { M44_IDS, M46_IDS } from "../mock/fixtures";
@@ -77,6 +77,9 @@ function mount(path: string) {
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[path]}>
+				<Link to={path} replace state={{ orynIntent: true }}>
+					打开通知
+				</Link>
 				<Routes>
 					<Route
 						path="/assistant/rooms/:roomId"
@@ -101,6 +104,42 @@ const posts = () =>
 	requests.filter((r) => r.method === "POST" && r.path.endsWith("/messages"));
 
 describe("RoomPage", () => {
+	it("同房间通知关闭成员抽屉；在途旧页完成不再恢复旧位置，也不丢草稿", async () => {
+		// 让第二页在点通知以后才到（tsconfig 的 lib 是 ES2023）。
+		let resume!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			resume = resolve;
+		});
+		const fetchPage = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			const url = new URL(req.url);
+			if (!url.pathname.endsWith("/messages")) return fetchPage(req);
+			if (url.searchParams.has("cursor")) await gate;
+			url.searchParams.set("limit", "4");
+			return fetchPage(new Request(url, req));
+		});
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		const el = await screen.findByTestId("room-timeline");
+		Object.defineProperties(el, {
+			clientHeight: { value: 400 },
+			scrollHeight: { value: 1600 },
+		});
+		fireEvent.change(composer(), { target: { value: "还没发" } });
+		fireEvent.wheel(el, { deltaY: -100 });
+		el.scrollTop = 70;
+		fireEvent.scroll(el);
+		fireEvent.click(screen.getByTestId("room-member-strip"));
+		expect(screen.getByTestId("room-sheet")).toBeVisible();
+		fireEvent.click(screen.getByText("打开通知"));
+		resume();
+		await waitFor(() =>
+			expect(el.querySelectorAll("[data-seq]")).toHaveLength(8),
+		);
+		expect(el.scrollTop).toBeGreaterThanOrEqual(1200);
+		expect(screen.queryByTestId("room-sheet")).toBeNull();
+		expect(composer()).toHaveValue("还没发");
+	});
+
 	it("时间线：作者切换才出头行、主人气泡、系统行、只读卡、在想的成员；打开即观看并推进已读", async () => {
 		mount(`/assistant/rooms/${M46_IDS.launch}`);
 		expect(await screen.findByTestId("room-title")).toHaveTextContent(

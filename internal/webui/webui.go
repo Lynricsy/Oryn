@@ -56,6 +56,19 @@ func Handler(frameSrc, officeSrc string) http.Handler {
 	return handler(sub, frameSrc, officeSrc)
 }
 
+// IntakeRoute 是 PWA 分享目标（manifest 的 `share_target`：`POST /intake`，M52）的服务端兜底路由，带方法的 chi 模式：
+// 只接 POST，`GET /intake` 照常回落到 SPA 的 `/intake` 页。
+const IntakeRoute = "POST /intake"
+
+// IntakeLost 处理没被 Service Worker 接住的分享表单（刚安装、SW 被回收）：不读表单，303 到 `/intake?lost=1`，
+// 页面提示主人重新分享一次。
+func IntakeLost() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, "/intake?lost=1", http.StatusSeeOther)
+	})
+}
+
 // Asset 返回内嵌构建产物里的一个文件（如 `sandbox/runtime.js`）；不存在（没跑过 make web）时 ok 为假。
 func Asset(name string) ([]byte, bool) {
 	if !fs.ValidPath(name) {

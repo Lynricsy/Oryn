@@ -32,6 +32,12 @@ type gateFake struct {
 	thread     ThreadGates // 线程任务的限制（每次写请求现查）
 	threadErr  error
 	threadN    int
+	// byRepo 非 nil 时 Prepared 按 repo 取通过记录（模拟按仓库所属项目的门禁哈希核对，M53）：键为 repo，再按 sha。
+	byRepo    map[string]map[string]prepRec
+	prepRepos []string          // Prepared 的 repo 参数
+	names     map[string]string // RepoName：id → owner/repo
+	nameErr   error
+	nameCalls int
 }
 
 type prepRec struct {
@@ -66,13 +72,18 @@ func newThreadEnv(t *testing.T, tg ThreadGates) *gateEnv {
 	return e
 }
 
-func (f fakeR) Prepared(sha, level string) PrepareState {
+func (f fakeR) Prepared(repo, sha, level string) PrepareState {
 	if f.gl == nil {
 		return PrepareNone
 	}
 	f.gl.mu.Lock()
 	defer f.gl.mu.Unlock()
-	r, ok := f.gl.prepared[sha]
+	f.gl.prepRepos = append(f.gl.prepRepos, repo)
+	recs := f.gl.prepared
+	if f.gl.byRepo != nil {
+		recs = f.gl.byRepo[repo]
+	}
+	r, ok := recs[sha]
 	switch {
 	case !ok || (level == levelPR && r.level != levelPR):
 		return PrepareNone
@@ -82,6 +93,19 @@ func (f fakeR) Prepared(sha, level string) PrepareState {
 		return PrepareSkipped
 	}
 	return PreparePassed
+}
+
+func (f fakeR) RepoName(repo string) (string, error) {
+	if f.gl == nil {
+		return "", errors.New("no lookup")
+	}
+	f.gl.mu.Lock()
+	defer f.gl.mu.Unlock()
+	f.gl.nameCalls++
+	if f.gl.nameErr != nil {
+		return "", f.gl.nameErr
+	}
+	return f.gl.names[repo], nil
 }
 
 func (f fakeR) ImplAuthorized() bool {
@@ -684,4 +708,81 @@ func TestGateThreadGatesLive(t *testing.T) {
 	// 限制解除后恢复
 	e.setThread(ThreadGates{}, nil)
 	e.allowed("限制解除", "POST", gqlURL, create, "")
+}
+
+// M53：门禁按目标仓库所属项目选。RepoGates 里的已挂载关联仓库用关联项目的门禁，其余仓库用主项目的；数值 id / node id
+// 经 RepoName 换成 owner/repo 后再选，查询失败回落主项目门禁；RepoGates 为空时不查 RepoName。
+func TestGateRepoGates(t *testing.T) {
+	push := func(e *gateEnv, repo, sha string) string {
+		t.Helper()
+		body := append(pkt(oidA+" "+sha+" refs/heads/feat\x00report-status", "0000"), "PACK"...)
+		code, out := e.send("POST", "/git/github.com/"+repo+".git/git-receive-pack", body, nil)
+		require.Equal(t, http.StatusOK, code)
+		e.upstreamCalls()
+		e.rec.take()
+		return out
+	}
+	gqlURL := "/gh/api.github.com/graphql"
+	create := func(repoID, body string) []byte {
+		return gql(t, `mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { id } } }`,
+			map[string]any{"input": map[string]any{"repositoryId": repoID, "baseRefName": "main", "headRefName": "feat", "title": "t", "body": body}},
+			"PullRequestCreate")
+	}
+	withDefaults := func(e *gateEnv) {
+		e.gl.mu.Lock()
+		defer e.gl.mu.Unlock()
+		e.gl.defaults["acme/core"], e.gl.defaults["acme/other"] = "main", "main"
+	}
+
+	t.Run("主项目开推送门禁、关联项目不开", func(t *testing.T) {
+		e := newGateEnv(t, GitHubAccess{Gates: &GateConfig{Push: true}, RepoGates: map[string]*GateConfig{"acme/core": nil}})
+		withDefaults(e)
+		assert.NotContains(t, push(e, "acme/core", shaRaw), "ng ", "推关联仓库不需要通过记录")
+		assert.Empty(t, e.gl.prepRepos)
+		assert.Contains(t, push(e, "acme/widgets", shaRaw), "ng refs/heads/feat oryn: 推送门禁", "主仓库照旧")
+		assert.Contains(t, push(e, "acme/other", shaRaw), "ng refs/heads/feat oryn: 推送门禁", "没挂载的仓库用主项目门禁")
+	})
+
+	t.Run("关联项目开推送门禁、主项目不开", func(t *testing.T) {
+		e := newGateEnv(t, GitHubAccess{RepoGates: map[string]*GateConfig{"acme/core": {Push: true}}})
+		withDefaults(e)
+		e.gl.byRepo = map[string]map[string]prepRec{
+			"acme/core":    {shaPrepared: {level: levelPush}},
+			"acme/widgets": {shaPR: {level: levelPR}},
+		}
+		assert.NotContains(t, push(e, "acme/core", shaPrepared), "ng ", "按关联项目门禁哈希登记的记录放行")
+		assert.Equal(t, []string{"acme/core"}, e.gl.prepRepos, "按关联仓库核对记录")
+		assert.Contains(t, push(e, "acme/core", shaPR), "ng refs/heads/feat oryn: 推送门禁", "只按主项目登记的记录不放行")
+		assert.NotContains(t, push(e, "acme/widgets", shaRaw), "ng ", "推主仓库不需要记录")
+		assert.NotContains(t, push(e, "acme/other", shaRaw), "ng ", "没挂载的仓库用主项目门禁")
+		// 关联项目开了门禁：无法解析的推送同样拒绝
+		code, out := e.send("POST", "/git/github.com/acme/widgets.git/git-receive-pack", pkt("push-cert\x00report-status", "0000"), nil)
+		assert.Equal(t, http.StatusForbidden, code)
+		assert.Contains(t, out, denyUnparsed)
+		e.rec.take()
+	})
+
+	t.Run("GraphQL repositoryId 经 RepoName 选门禁", func(t *testing.T) {
+		e := newGateEnv(t, GitHubAccess{RepoGates: map[string]*GateConfig{"acme/core": {PR: true, PRHeadings: []string{"Summary"}}}})
+		e.gl.names = map[string]string{"R_C": "Acme/Core", "R_1": "acme/widgets"}
+		e.gl.byRepo = map[string]map[string]prepRec{"Acme/Core": {shaPR: {level: levelPR}}}
+		e.gl.heads["R_C|feat"], e.gl.heads["R_1|feat"], e.gl.heads["R_D|feat"] = shaPR, shaRaw, shaRaw
+		e.allowed("关联仓库有 pr 级记录", "POST", gqlURL, create("R_C", "## Summary\nx"), GatePass)
+		assert.Equal(t, []string{"Acme/Core"}, e.gl.prepRepos)
+		e.denied("关联项目的正文规则", "POST", gqlURL, create("R_C", "x"), "缺少二级标题「## Summary」")
+		e.allowed("主仓库用主项目门禁（未开）", "POST", gqlURL, create("R_1", "x"), "")
+		e.gl.mu.Lock()
+		assert.Equal(t, 2, e.gl.nameCalls, "仓库名按 id 缓存")
+		e.gl.nameErr = errors.New("boom")
+		e.gl.mu.Unlock()
+		e.allowed("RepoName 出错回落主项目门禁", "POST", gqlURL, create("R_D", "x"), "")
+	})
+
+	t.Run("RepoGates 为空时不查 RepoName", func(t *testing.T) {
+		e := newGateEnv(t, GitHubAccess{Gates: &GateConfig{PR: true}})
+		e.gl.heads["R_1|feat"] = shaPR
+		e.allowed("主项目 PR 门禁", "POST", gqlURL, create("R_1", "x"), GatePass)
+		assert.Zero(t, e.gl.nameCalls)
+		assert.Equal(t, []string{"R_1"}, e.gl.prepRepos)
+	})
 }

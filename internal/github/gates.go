@@ -114,6 +114,20 @@ func (s *Service) DefaultBranch(ctx context.Context, orbID, repo string) (string
 	return rp.DefaultBranch, nil
 }
 
+// RepoName 以 orb 自己的槽位把数值仓库 id 或仓库 node id 换成规范的 owner/repo（出站门禁按仓库所属项目选门禁，M53；
+// 缓存在出站代理里）。
+func (s *Service) RepoName(ctx context.Context, orbID, repo string) (string, error) {
+	slot, err := s.gateSlot(ctx, orbID)
+	if err != nil {
+		return "", err
+	}
+	rp, err := s.gateRepo(ctx, slot, repo)
+	if err != nil {
+		return "", err
+	}
+	return rp.FullName, nil
+}
+
 // gateSlot 是门禁查询用的槽位：orb 必须归 GitHub 集成管且槽位可用（不回落到别的身份）。
 func (s *Service) gateSlot(ctx context.Context, orbID string) (string, error) {
 	orb, err := s.st.Q.GetOrb(ctx, orbID)

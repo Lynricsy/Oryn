@@ -264,7 +264,7 @@ func (p policy) Policy() egress.Policy { return egress.Policy{Routes: p.routes, 
 
 func (p policy) SecretByID(id string) (string, []string, bool) { return p.vault.SecretByID(id) }
 
-func (policy) GitToken(string) (string, bool) { return "", false }
+func (policy) GitToken(string, string) (string, bool) { return "", false }
 
 func (policy) GitHubToken() (string, bool) { return "", false }
 

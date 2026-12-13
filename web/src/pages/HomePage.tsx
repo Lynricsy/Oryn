@@ -36,6 +36,7 @@ import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import { useComposerSuggestions } from "../api/composer-queries";
 import { useComposerPrefs } from "../api/identity-queries";
+import { useProjectLinks } from "../api/project-links-queries";
 import {
 	useBrowserProfiles,
 	useProjects,
@@ -125,6 +126,7 @@ import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
 import { Option, Popover, PopoverLabel } from "../components/ui/PickerPopover";
 import {
+	Checkbox,
 	describeError,
 	IconButton,
 	Spinner,
@@ -139,6 +141,11 @@ import {
 } from "../lib/composer-tokens";
 import { formatOrbCpus, formatOrbMemory } from "../lib/format";
 import { useImeComposition } from "../lib/ime";
+import {
+	effectiveLinkedSel,
+	linkedProjectsField,
+	toggleLinkedSel,
+} from "../lib/linked-selection";
 import { modelSelector } from "../lib/model-picker";
 import {
 	useHeaderCover,
@@ -162,7 +169,6 @@ import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import type { RpcAvailableSlashCommand } from "../omp/types";
 import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
-import { shareIntakeStore, useShareIntake } from "../state/share-intake";
 import {
 	uiStore,
 	useSidebarShown,
@@ -217,6 +223,7 @@ function inEditable(target: EventTarget | null): boolean {
 /** 首页解析斜杠命令的上下文：还没有会话，开关类状态一律为关；orb 线程的 SSH 主机由 Oryn 管理。 */
 const NEW_THREAD_SLASH_CONTEXT: SlashContext = {
 	planModeEnabled: false,
+	preciseModeEnabled: false,
 	vibeEnabled: false,
 	loopEnabled: false,
 	agentsPaused: false,
@@ -251,7 +258,8 @@ export function HomePage(): ReactNode {
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
 	const chrome = useChromeSides();
-	const chromeLeft = !useSidebarShown() && chrome.left !== null;
+	const chromeLeft =
+		!useSidebarShown(chrome.left !== null) && chrome.left !== null;
 	const header = sidebarToggle || chromeLeft || chrome.right !== null;
 	// iOS 原生页头（只在下沉侧栏布局里接管）：侧栏钮排成线程页那枚圆钮，交给原生画
 	const segments = useViewportSegments();
@@ -267,7 +275,7 @@ export function HomePage(): ReactNode {
 	useHeaderCover(
 		headRef,
 		true,
-		useUi((s) => s.sidebarOpen),
+		useUi((s) => nativeLead && s.sidebarOpen),
 	);
 	useNativeHeaderPart(
 		"theme",
@@ -323,8 +331,28 @@ export function HomePage(): ReactNode {
 		seedTodo && projectId === seedTodo.projectId && !assistantTarget
 			? seedTodo
 			: null;
-	// `/plan|/vibe|/goal <任务>`：新线程以该模式开场，命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）
+	// 关联仓库（M53）：只有新 orb 的工作线程能选。勾选记在所选项目名下，换项目即回到「没动过」（按缺省挂载）
+	const [linkedPick, setLinkedPick] = useState<{
+		projectId: string;
+		ids: string[];
+	} | null>(null);
+	const newOrb = !boxPick && !runnerPick && !assistantTarget;
+	const linkedSel =
+		linkedPick && linkedPick.projectId === projectId ? linkedPick.ids : null;
+	const projectLinks = useProjectLinks(projectId ?? "", newOrb).data?.links;
+	const linkable =
+		newOrb && projectId ? (projectLinks ?? []).filter((l) => l.available) : [];
+	const linkedChecked = effectiveLinkedSel(linkedSel, linkable);
+	const toggleLinked = (linkedProjectId: string) => {
+		if (projectId)
+			setLinkedPick({
+				projectId,
+				ids: toggleLinkedSel(linkedSel, linkable, linkedProjectId),
+			});
+	};
+	// 开场模式的命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）。
 	const started = assistantTarget ? null : startModePrompt(prompt);
+	const guided = started?.mode === "guided-goal";
 	const assistantRef = useRef(assistantTarget);
 	assistantRef.current = assistantTarget;
 	// 用户切换过全局助手与普通对象之后，三个胶囊的收起 / 展开才播动画（偏好读到后的初始对象直接到位）
@@ -401,6 +429,8 @@ export function HomePage(): ReactNode {
 			projects.data?.projects.find((p) => p.id === projectId)?.github?.bound
 				? projectId
 				: undefined,
+		// 关联仓库（M53）：首屏当前会挂载的那些也取候选
+		linkedProjectIds: linkedChecked,
 		text: prompt,
 		caret,
 		repo: projects.data?.projects.find((p) => p.id === projectId)?.github
@@ -466,23 +496,9 @@ export function HomePage(): ReactNode {
 		ref.current?.focus();
 	}, []);
 
-	// 系统分享进来的内容（M7 计划 4.6）：先取走（StrictMode 重跑 effect 时不会重复预填），
-	// 文字追加进提示词、已上传的附件加入条目，导入失败的文件给出提示
-	const pendingShare = useShareIntake((s) => s.pending);
-	const addUploaded = att.addUploaded;
-	useEffect(() => {
-		if (!pendingShare) return;
-		const share = shareIntakeStore.getState().take();
-		if (!share) return;
-		const text = share.text;
-		if (text) setPrompt((p) => (p ? `${p}\n${text}` : text));
-		addUploaded(share.attachments);
-		if (share.failed.length > 0)
-			setError(t("mobile.shareFailed", { count: share.failed.length }));
-	}, [pendingShare, addUploaded, t]);
-
-	// 别处交给首屏的提示（Artifacts 空态磁贴、把评论发给新线程）：取走后写进输入框（与项目）并聚焦
+	// 别处交给首屏的提示（Artifacts 空态磁贴、把评论发给新线程、系统分享选了「新线程」）：取走后写进输入框（与项目）并聚焦
 	const homeSeed = useUi((s) => s.homeSeed);
+	const addUploaded = att.addUploaded;
 	useEffect(() => {
 		if (!homeSeed) return;
 		const seed = uiStore.getState().takeHomeSeed();
@@ -505,15 +521,18 @@ export function HomePage(): ReactNode {
 				...(seed.executor.app ? { app: seed.executor.app } : {}),
 			});
 			setRunnerPick(null);
-			setPicked({ kind: "role", role: "default" });
 		}
+		// 系统分享进来的附件是线程附件：对象同样切回工作线程
+		if (seed.executor || seed.attachments)
+			setPicked({ kind: "role", role: "default" });
+		if (seed.attachments) addUploaded({ attachments: seed.attachments });
 		requestAnimationFrame(() => {
 			const el = ref.current;
 			if (!el) return;
 			el.focus();
 			el.setSelectionRange(seed.text.length, seed.text.length);
 		});
-	}, [homeSeed]);
+	}, [homeSeed, addUploaded]);
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
@@ -721,15 +740,11 @@ export function HomePage(): ReactNode {
 				tokens,
 				attachmentRefs(att.items),
 			);
-			if (!text && !att.hasFiles) return false;
+			if (!guided && !text && !att.hasFiles) return false;
 			// 转录里认回占位时用输入框里的标签与编号（Core 的 richText 没带时）
 			rememberSentTokens(tokens);
-			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
-			if (
-				started &&
-				TEXT_ONLY_START_MODES[started.mode] &&
-				(att.hasFiles || !text)
-			) {
+			// 目标、引导访谈和循环由 Core 自行提交首轮，不接收附件；访谈可以从空白开始。
+			if (started && TEXT_ONLY_START_MODES[started.mode] && att.hasFiles) {
 				setError(t("newThread.textOnlyStart", { name: started.mode }));
 				return false;
 			}
@@ -796,6 +811,9 @@ export function HomePage(): ReactNode {
 							: executor,
 					...(projectId ? { projectId } : {}),
 					...(linkedTodo ? { todoId: linkedTodo.id } : {}),
+					...(projectId
+						? linkedProjectsField(linkedSel, projectLinks, newOrb)
+						: {}),
 					...(att.contents.length > 0 ? { images: att.contents } : {}),
 					...(att.attachmentIds.length > 0
 						? { attachments: att.attachmentIds }
@@ -918,7 +936,12 @@ export function HomePage(): ReactNode {
 			setConflict(null);
 			setDirConflict(null);
 			conflictReq.current = null;
-			addPendingPrompt(thread.id, text);
+			addPendingPrompt(
+				thread.id,
+				text,
+				0,
+				body.startMode === "guided-goal" ? "guided-goal" : undefined,
+			);
 			// 触屏：发送即收起软键盘，线程页也不再抢焦点（否则键盘会先收后弹闪一下）
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
 			// 托盘连续变形到线程页输入坞；旧快照里仍是刚发出的文字，清空放到导航那一刻
@@ -1076,6 +1099,7 @@ export function HomePage(): ReactNode {
 									entries={refMenu.entries}
 									active={refMenu.active}
 									pending={refMenu.pending}
+									repo={refMenu.repo}
 									onPick={refMenu.pick}
 								/>
 							)}
@@ -1162,6 +1186,37 @@ export function HomePage(): ReactNode {
 											label={t("projectTodos.detach")}
 											onClick={() => setSeedTodo(null)}
 										/>
+									</div>
+								)}
+								{linkedChecked.length > 0 && (
+									<div
+										data-testid="home-linked-chip"
+										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
+									>
+										<Icon
+											name="link"
+											size={14}
+											aria-hidden
+											className="shrink-0 text-faint"
+										/>
+										<button
+											type="button"
+											className="shrink-0 text-faint hover:text-muted"
+											onClick={() => setPill("project")}
+										>
+											{t("linkedRepos.pick")}
+										</button>
+										<span className="flex min-w-0 flex-wrap gap-1">
+											{linkable
+												.filter((l) =>
+													linkedChecked.includes(l.linkedProjectId),
+												)
+												.map((l) => (
+													<Badge key={l.linkedProjectId}>
+														<span className="font-mono">{l.mountName}</span>
+													</Badge>
+												))}
+										</span>
 									</div>
 								)}
 								<SuggestionStrip
@@ -1343,7 +1398,8 @@ export function HomePage(): ReactNode {
 											busy ||
 											att.uploading ||
 											tok.pending ||
-											(!(started ? started.prompt : prompt.trim()) &&
+											(!guided &&
+												!(started ? started.prompt : prompt.trim()) &&
 												!att.hasFiles)
 										}
 										onClick={() => void submit()}
@@ -1491,6 +1547,32 @@ export function HomePage(): ReactNode {
 														{p.name}
 													</Option>
 												))}
+											{linkable.length > 0 && (
+												<div data-testid="home-linked-pick">
+													<PopoverLabel>{t("linkedRepos.pick")}</PopoverLabel>
+													{linkable.map((l) => (
+														// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
+														<label
+															key={l.linkedProjectId}
+															title={t("linkedRepos.pickHint")}
+															className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 hover:bg-hover"
+														>
+															<Checkbox
+																checked={linkedChecked.includes(
+																	l.linkedProjectId,
+																)}
+																onChange={() => toggleLinked(l.linkedProjectId)}
+															/>
+															<span className="min-w-0 shrink truncate">
+																{l.linkedProjectName}
+															</span>
+															<span className="ml-auto min-w-0 shrink-[2] truncate font-mono text-faint text-xs">
+																{l.mountName}
+															</span>
+														</label>
+													))}
+												</div>
+											)}
 										</Popover>
 									)}
 								</div>

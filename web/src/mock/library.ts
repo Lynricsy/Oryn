@@ -200,8 +200,12 @@ export class MockLibrary {
 				if (threadId) {
 					const th = this.threads.get(threadId);
 					if (!th) return error(404, "not_found", "thread not found");
-					if (th.kind !== "assistant")
-						return error(400, "invalid_request", "threadId 必须是全局助手对话");
+					if (th.kind !== "assistant" && th.kind !== "space")
+						return error(
+							400,
+							"invalid_request",
+							"threadId 必须是全局助手对话或 Space 的协调对话",
+						);
 				}
 				const data = new Uint8Array(await req.arrayBuffer());
 				if (data.byteLength > MAX_BYTES)

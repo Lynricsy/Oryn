@@ -6,6 +6,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -81,14 +82,16 @@ describe("PlanProposalDialog", () => {
 			freshSessionStarted: true,
 		});
 		mount();
-		const save = screen.getByRole("button", {
-			name: i18n.t("plan.option.save"),
-		});
-		fireEvent.click(save);
+		// 「仅保存」切到填路径的步骤，确认钮同名
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("plan.option.save") }),
+		);
 		fireEvent.change(screen.getByDisplayValue("plan.md"), {
 			target: { value: "/repo/plans/login.md" },
 		});
-		fireEvent.click(save);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("plan.option.save") }),
+		);
 		await waitFor(() =>
 			expect(lastNotice()).toMatchObject({
 				level: "info",
@@ -110,6 +113,12 @@ describe("PlanProposalDialog", () => {
 			reason: "compaction failed: boom",
 		});
 		mount();
+		// 先选执行方式，主按钮随之变成「压缩后执行」
+		fireEvent.click(
+			screen.getByRole("radio", {
+				name: new RegExp(i18n.t("plan.mode.compact.title")),
+			}),
+		);
 		fireEvent.click(
 			screen.getByRole("button", { name: i18n.t("plan.option.compact") }),
 		);
@@ -164,14 +173,34 @@ describe("PlanProposalDialog", () => {
 				</MemoryRouter>
 			</QueryClientProvider>,
 		);
-		const picker = screen.getByRole("combobox", {
+		const trigger = screen.getByRole("button", {
+			name: new RegExp(i18n.t("plan.continueWith")),
+		});
+		expect(trigger).toHaveAccessibleName(
+			new RegExp(i18n.t("roles.names.default")),
+		);
+		fireEvent.click(trigger);
+		const list = screen.getByRole("listbox", {
 			name: i18n.t("plan.continueWith"),
 		});
-		expect(picker).toHaveTextContent(i18n.t("roles.names.default"));
-		fireEvent.click(picker);
+		expect(
+			within(list).getByRole("option", {
+				name: new RegExp(i18n.t("roles.names.default")),
+			}),
+		).toHaveAttribute("aria-selected", "true");
 		fireEvent.click(
-			screen.getByRole("option", {
+			within(list).getByRole("option", {
 				name: new RegExp(i18n.t("roles.names.slow")),
+			}),
+		);
+		// 选中即收起，胶囊换成所选 role
+		expect(screen.queryByRole("listbox")).toBeNull();
+		expect(trigger).toHaveAccessibleName(
+			new RegExp(i18n.t("roles.names.slow")),
+		);
+		fireEvent.click(
+			screen.getByRole("radio", {
+				name: new RegExp(i18n.t("plan.mode.keep_context.title")),
 			}),
 		);
 		fireEvent.click(

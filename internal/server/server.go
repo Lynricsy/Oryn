@@ -45,6 +45,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/links"
 	"github.com/Lynricsy/Oryn/internal/localgate"
 	"github.com/Lynricsy/Oryn/internal/mcpauth"
 	"github.com/Lynricsy/Oryn/internal/memory"
@@ -104,8 +105,8 @@ var (
 	scheduleAfterFunc func(d time.Duration, f func()) (stop func())
 )
 
-// coordhostCommand 是拉起协调宿主子进程的命令；零值 = coordhost 默认（{os.Executable(), "coordinator-host"}）。e2e 注入。
-var coordhostCommand []string
+// coordhostConfig 供 e2e 注入协调宿主子进程命令与预绑定的出站监听。
+var coordhostConfig func(*coordhost.Config)
 
 // deskParkConfig 只供测试：非 nil 时在 desktop.New 之前改写桌面服务的 Config（M45 e2e 用它缩短 park 循环的周期、
 // 换掉空闲判定用的时钟）；零值 = desktop 默认（ParkIdle 15 分钟、ParkInterval 1 分钟、真实时钟）。
@@ -189,6 +190,8 @@ type Server struct {
 	WorkspaceArchives *wsarchive.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
+	// Links 是 M53 的项目关联。
+	Links *links.Service
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
 	Bots *bots.Service
 	// Rooms 是 M46 的群聊房间（房间、成员与房间行；调度引擎在 Coord 里）。
@@ -355,6 +358,13 @@ func (s *Server) init(ctx context.Context) error {
 			s.Hub.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
+	// M53 项目关联：同样晚绑定 s.Hub；关联两端的项目各推一条
+	s.Links = links.New(links.Config{Changed: func(id string) {
+		if s.Hub != nil {
+			s.Hub.ProjectLinksChanged(id)
+		}
+	}}, s.Store)
+	s.Threads.SetLinks(s.Links)
 	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化与归档连带（主线、卡片、定时）。s.Hub、s.Coord 在后面才构造，回调晚绑定
 	s.Bots = bots.New(bots.Config{
 		IdentityChanged: func(botID string) {
@@ -547,8 +557,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M9：协调宿主（进程内认领 @host 的任务）→ 定时 → 协调层；观察者按 notify、定时、协调的顺序注册。
 	// 协调层在构造时向 orbs 注册 orb 内的 thread.* / schedule.* ctl 方法，须在接受 link 之前。
 	hostCfg := coordhost.ConfigFrom(cfg, "")
-	if coordhostCommand != nil {
-		hostCfg.Command = coordhostCommand
+	if coordhostConfig != nil {
+		coordhostConfig(&hostCfg)
 	}
 	s.Host = coordhost.New(hostCfg, s.Store, s.Jobs, s.Orbs)
 	// 运行前闸门：本机沙箱（orynd schedule-gate 子进程，工作目录是数据目录 gates/ 的副本）与 SSH 网关两种执行位置
@@ -628,9 +638,15 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	// M16：内置 Hindsight 记忆。Hindsight 的 key 用 Box 加密存库；没有总超时（网关转发的 reflect 可能很慢），
 	// 探测与转发各自用 context 限时
-	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）
+	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）；记忆的对话请求经钉住的
+	// Core 网关（`omp auth-gateway stdio`）转发，思考档位由 Core 按模型换成上游参数。没配 omp_path 时记忆 LLM 中转 503
 	memRoutes := relayroute.New(s.Home, s.Vault, consent)
 	memRoutes.SetAntigravity(s.agyBuiltins, s.Antigravity.Handler)
+	var memGateway func(context.Context, string, []byte) (memory.GatewayReply, error)
+	if gw := memRoutes.Gateway(cfg.Coordinator.OmpPath); gw != nil {
+		memGateway = gw.Do
+		s.closers = append(s.closers, gw.Close)
+	}
 	// M42：守门人审查模型由控制面直连（D3）：上游与凭据注入沿用这套模型路由（第三方模型的 AI 数据同意由路由的出站策略按
 	// aiconsent 现查，接收方带上游主机；没同意时审查按失败出卡）；模型按全局 config.yml 的 modelRoles 解析 guard → smol → default。
 	s.Coord.SetGate(gate.New(gate.Config{
@@ -655,7 +671,7 @@ func (s *Server) init(ctx context.Context) error {
 		OwnerPosted:    s.Coord.RoomOwnerPosted,
 		MembersChanged: s.Coord.RoomMembersChanged,
 	})
-	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(gate.NewCaller(gate.Config{
+	smolCaller := gate.NewCaller(gate.Config{
 		Upstream: memRoutes,
 		Models: func(context.Context) ([]gate.ModelRef, error) {
 			b, _, err := s.Home.Get(agentcfg.ConfigFile)
@@ -664,7 +680,19 @@ func (s *Server) init(ctx context.Context) error {
 			}
 			return gate.ResolveModels(b, gate.JudgeRole)
 		},
-	})))
+	})
+	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(smolCaller))
+	// 通知摘要（缺省关闭，开关、超时、模型与思考档位在设置页）：独立于 smol，设置里没选模型时只用 config.yml 的 default 角色
+	s.Notify.SetSummaryModel(gate.NewCaller(gate.Config{
+		Upstream: memRoutes,
+		Models: func(context.Context) ([]gate.ModelRef, error) {
+			b, _, err := s.Home.Get(agentcfg.ConfigFile)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", gate.ErrModelUnresolved, err)
+			}
+			return gate.ResolveModels(b, "default")
+		},
+	}))
 	// M42 S4：MCP 面的守门人：出站代理的 tools/call 经 coord 审查，tools/list 剔除工具级 deny 的工具；批准后由 orynd 重放；
 	// 设置页的工具列表与出站代理共用同一份注解缓存
 	s.Orbs.SetMCPGate(s.Coord)
@@ -678,7 +706,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnAttentionChanged(s.Hub.AttentionChanged)
 	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
-		Family: memRoutes.Family, Upstream: memRoutes.Upstream, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
+		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -715,7 +743,7 @@ func (s *Server) init(ctx context.Context) error {
 			s.Work.ProjectChanged(projectID)
 		},
 		PublicURL: cfg.PublicURL,
-		Ships:     s.Threads,
+		Ships:     s.GitHub,
 		Box:       box,
 	}, s.Store, s.Vault, s.GitHub); err != nil {
 		return err
@@ -835,6 +863,8 @@ func (s *Server) init(ctx context.Context) error {
 		shareFrameSrc = "'self'"
 	}
 	mounts["/s/*"] = s.Share.PageHandler(webui.Handler(shareFrameSrc, ""))
+	// M52 PWA 分享目标：没被 Service Worker 接住的表单 303 到 /intake?lost=1；GET /intake 仍是 SPA 页
+	mounts[webui.IntakeRoute] = webui.IntakeLost()
 	// WOPI 端点（M32）：引擎凭访问令牌回调，不经 /api/v1 的鉴权组
 	mounts[artifacts.WOPIPathPrefix+"*"] = s.Artifacts.WOPIHandler()
 	mounts["/f/*"] = s.Share.FileHandler()
@@ -870,6 +900,11 @@ func (s *Server) init(ctx context.Context) error {
 	go renderer.Preflight(runCtx)
 	// 缩略图（新版本后延迟入队）、render.png 与 screenshot_artifact 都经 Service 用这个渲染器
 	s.Artifacts.UseRenderer(runCtx, renderer)
+	// M52 公开分享页的预览卡片：同一个渲染器渲染内嵌模板，结果落盘在 <data_dir>/share-cards
+	if err := s.Share.UseCards(runCtx, renderer, filepath.Join(cfg.DataDir, "share-cards")); err != nil {
+		cancel()
+		return err
+	}
 	deps := api.Deps{
 		Config:         cfg,
 		Store:          s.Store,
@@ -906,6 +941,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
+	s.API.Links = &api.LinksDeps{Service: s.Links}
 	// M47：Bot 导入导出。例程建成归 Bot 的定时，记忆写专职 Bot 的私有记忆；导入后广播 bots.changed、刷新相关 Bot 的对话
 	s.API.Bots = &api.BotsDeps{Service: s.Bots, Import: importer.New(importer.Config{
 		Store: s.Store, Bots: s.Bots, Schedules: s.Schedules, Coord: s.Coord, Memory: s.OwnerMemory,

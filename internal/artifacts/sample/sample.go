@@ -235,7 +235,7 @@ func (p policyResolver) Antigravity() http.Handler {
 
 func (p policyResolver) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }
 
-func (policyResolver) GitToken(string) (string, bool) { return "", false }
+func (policyResolver) GitToken(string, string) (string, bool) { return "", false }
 
 func (policyResolver) GitHubToken() (string, bool) { return "", false }
 

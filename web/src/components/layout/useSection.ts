@@ -2,9 +2,18 @@
  * 分区（M9.6）的 React 接入：当前分区 = f(路由)（`sectionOf`），切分区 = 导航到该分区记住的路径（`sectionTarget`），
  * 路由变化后由 `useSectionTracker` 记下路径（存 sessionStorage，见 `uiStore.sectionPaths`）。规则全部在 `lib/sections.ts`。
  */
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+	createContext,
+	startTransition,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import { useLocation, useNavigate } from "react-router";
 import {
+	pathOnly,
 	type SectionId,
 	sectionOf,
 	sectionTarget,
@@ -12,6 +21,7 @@ import {
 	type ThreadKindOf,
 } from "../../lib/sections";
 import { breakpointFor, readSegments } from "../../lib/viewport";
+import { preloadRouteForPath } from "../../routes/preload";
 import { indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 
@@ -41,6 +51,24 @@ export function useSection(): SectionId {
 	return sectionOf(useLocation().pathname);
 }
 
+/** 只让底板和轨道订阅过渡中的目标；页面、列表数据与原生规格仍以已提交的路由为准。 */
+export const SectionPreview = createContext<SectionId | null>(null);
+export const SetSectionPreview = createContext<
+	((id: SectionId) => void) | null
+>(null);
+
+function target(section: SectionId): string {
+	return sectionTarget(
+		section,
+		uiStore.getState().sectionPaths[section],
+		kindOf,
+	);
+}
+
+export function preloadSection(section: SectionId): void {
+	preloadRouteForPath(pathOnly(target(section)));
+}
+
 /**
  * 「此刻在哪个分区」的依据（所有 useSwitchSection 共享）：`committed` = 最近一次提交的路由路径（布局副作用里更新）；
  * `pending` = 提交之后发出的最近一次分区导航的目标。路由更新走 transition：目标页渲染慢（懒加载、四个分区 pane
@@ -60,28 +88,31 @@ export function useSwitchSection(): (
 ) => void {
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
+	const preview = useContext(SetSectionPreview);
 	useLayoutEffect(() => {
 		committed = pathname;
 		pending = null;
 	}, [pathname]);
 	const nav = useRef(navigate);
 	nav.current = navigate;
-	return useCallback((section, opts) => {
-		const here = pending ?? committed ?? "/";
-		if (sectionOf(here) === section) {
-			const ui = uiStore.getState();
-			if (opts?.toggleSink && ui.sidebarOpen && isSinkLayout())
-				ui.setSidebar(false);
-			return;
-		}
-		const to = sectionTarget(
-			section,
-			uiStore.getState().sectionPaths[section],
-			kindOf,
-		);
-		pending = to;
-		nav.current(to);
-	}, []);
+	return useCallback(
+		(section, opts) => {
+			const here = pending ?? committed ?? "/";
+			if (sectionOf(here) === section) {
+				const ui = uiStore.getState();
+				if (opts?.toggleSink && ui.sidebarOpen && isSinkLayout())
+					ui.setSidebar(false);
+				return;
+			}
+			const to = target(section);
+			pending = to;
+			startTransition(() => {
+				preview?.(section);
+				nav.current(to);
+			});
+		},
+		[preview],
+	);
 }
 
 /**

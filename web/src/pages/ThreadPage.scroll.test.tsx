@@ -4,18 +4,19 @@
  *
  * jsdom 没有布局：这里给一个最小的布局模型，按 Chromium 的 display:none 语义——祖先带 `hidden`（Tailwind 的
  * display:none）时，元素尺寸为 0、ResizeObserver 报 0、scrollTop 读作 0 且写入无效，恢复显示时滚动偏移按新的
- * 最大值钳住；其余情况行高、视口高固定。真机上 display:none 让 react-virtual 把在屏行测成 0、总高缩水、
+ * 最大值钳住；外壳未铺到状态栏下时会扣掉顶部安全区。真机上 display:none 让 react-virtual 把在屏行测成 0、总高缩水、
  * 恢复时偏移被钳住再被测高补偿推走（A9：scrollTop 3616 → 隐藏中 0/0 → 恢复 2365（总高 3204）→ 3705）；
  * 修复是切走时转录不 display:none，这里断言切走期间仍参与布局，并验证切回后锚点不变、贴底仍跟随。转录用真的 `Transcript`（含 react-virtual），其余子件换成桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
 import { qk } from "../api/queries";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
+import { revealWhenReady } from "../components/transcript/reveal";
 import { getThreadStore, resetThreadStores } from "../state/stores";
 import type * as TranscriptModule from "../state/transcript";
 import type { TranscriptItem } from "../state/transcript";
@@ -74,6 +75,7 @@ vi.mock("../state/transcript", async (orig) => ({
 
 const ID = "T-scroll";
 const VIEW = 800;
+const SAFE_TOP = 47;
 const rowHeight = (i: number) => 100 + (i % 4) * 40;
 
 function message(i: number): TranscriptItem {
@@ -104,7 +106,8 @@ const isScroller = (el: Element) =>
 
 function heightOf(el: HTMLElement): number {
 	if (!displayed(el)) return 0;
-	if (isScroller(el)) return VIEW;
+	if (isScroller(el))
+		return el.closest("main[data-safe-bleed]") ? VIEW : VIEW - SAFE_TOP;
 	const index = el.getAttribute("data-index");
 	if (index !== null) return rowHeight(Number(index));
 	return 0;
@@ -241,6 +244,14 @@ const saved = {
 const initialWidth = window.innerWidth;
 
 beforeEach(() => {
+	// 模拟移动壳里的安全区探针，让真实虚拟列表按非零的顶部留白排版。
+	const real = window.getComputedStyle.bind(window);
+	vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+		const s = real(el, pseudo);
+		return (el as HTMLElement).style?.cssText.includes("safe-area-inset-top")
+			? ({ ...s, paddingTop: `${SAFE_TOP}px` } as CSSStyleDeclaration)
+			: s;
+	});
 	vi.stubGlobal("ResizeObserver", FakeResizeObserver);
 	Object.defineProperties(Element.prototype, {
 		clientHeight: {
@@ -304,8 +315,19 @@ beforeEach(() => {
 	render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[`/t/${ID}`]}>
+				<Link to={`/t/${ID}`} replace state={{ orynIntent: true }}>
+					打开通知
+				</Link>
+				<Link to={`/t/${ID}?item=3`}>普通跳转</Link>
 				<Routes>
-					<Route path="/t/:threadId" element={<ThreadPage />} />
+					<Route
+						path="/t/:threadId"
+						element={
+							<main className="pt-safe">
+								<ThreadPage />
+							</main>
+						}
+					/>
 				</Routes>
 			</MemoryRouter>
 		</QueryClientProvider>,
@@ -320,15 +342,68 @@ afterEach(() => {
 		else delete (target as unknown as Record<string, unknown>)[k];
 	}
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	observers.clear();
 	window.innerWidth = initialWidth;
 	resetThreadStores();
 });
 
 describe("窄屏切标签保留阅读位置", () => {
-	it("往上翻一点（离底部不到一屏），切到终端再切回：视口顶部还是同一条、偏移不变", () => {
+	it("同一线程连续两次点通知：回到聊天、继续跟随补发；普通跳转不重置阅读位置", () => {
+		const el = scroller();
+		for (let i = 0; i < 2; i++) {
+			fireEvent.wheel(el, { deltaY: -120 });
+			el.scrollTop = maxTop(el) - 500;
+			settle();
+			switchTab("terminal");
+			fireEvent.click(screen.getByText("打开通知"));
+			settle();
+			expect(screen.getByTestId("transcript-pane")).not.toHaveAttribute(
+				"inert",
+			);
+			expect(scroller()).toBe(el);
+			expect(el.scrollTop).toBe(maxTop(el));
+			grow(8);
+			expect(el.scrollTop).toBe(maxTop(el));
+		}
+		fireEvent.wheel(el, { deltaY: -120 });
+		el.scrollTop = maxTop(el) - 500;
+		settle();
+		const before = anchor();
+		switchTab("terminal");
+		fireEvent.click(screen.getByText("普通跳转"));
+		settle();
+		expect(screen.getByTestId("transcript-pane")).toHaveAttribute("inert");
+		expect(anchor()).toEqual(before);
+	});
+
+	it("点通知取代尚未完成的历史定位，迟到的旧条目不抢回阅读位置", async () => {
+		const pending = revealWhenReady(ID, { entryId: "E2", seq: 2 }, 500);
+		fireEvent.click(screen.getByText("打开通知"));
+		act(() => {
+			getThreadStore(ID)
+				.getState()
+				.patchLocal({
+					entries: [
+						{
+							entryId: "E2",
+							seq: 2,
+							file: "s.jsonl",
+							type: "message",
+							payload: {},
+						},
+					],
+				});
+		});
+		expect(await pending).toBe(false);
+		settle();
+		expect(scroller().scrollTop).toBe(maxTop(scroller()));
+	});
+
+	it("有顶部安全区时往上翻一点，切到终端期间和切回后视口顶部还是同一条、偏移不变", () => {
 		const el = scroller();
 		expect(el.scrollTop).toBe(maxTop(el));
+		const { scrollPaddingTop, scrollPaddingBottom } = el.style;
 		// 用户往上翻（滚轮意图 + 滚动）
 		fireEvent.wheel(el, { deltaY: -120 });
 		el.scrollTop = maxTop(el) - 500;
@@ -338,6 +413,9 @@ describe("窄屏切标签保留阅读位置", () => {
 		expect(maxTop(el) - el.scrollTop).toBeGreaterThan(100);
 
 		switchTab("terminal");
+		expect(el.style.scrollPaddingTop).toBe(scrollPaddingTop);
+		expect(el.style.scrollPaddingBottom).toBe(scrollPaddingBottom);
+		expect(anchor()).toEqual(before);
 		switchTab("agent");
 		expect(anchor()).toEqual(before);
 	});

@@ -210,8 +210,8 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		prof.Skills = []string{SkillName, DocsSkillName, DemoSkillName, bots.SkillPattern(bot)}
 		// M42：按对话签发，出站代理验签后取回对话 id（守门人据此找回合）
 		prof.MCPToken = egress.SignMCPToken(s.cfg.MCPToken, threadID)
-		// M41：Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
-		intro, persona := botIdentity(bot)
+		// M41：Bot 的名字与头衔放在最前；工作内容与 persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
+		intro, duties, persona := botIdentity(bot)
 		if intro != "" {
 			prof.SystemPrompt = intro + " " + prof.SystemPrompt
 		}
@@ -228,6 +228,9 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		// M46：房间小节（只在它至少在一个活跃房间里时），同事段之后、persona 之前
 		if roomsSec := s.roomsPrompt(ctx, bot); roomsSec != "" {
 			prof.SystemPrompt += "\n\n" + roomsSec
+		}
+		if duties != "" {
+			prof.SystemPrompt += "\n\n" + botDutiesHeader + duties
 		}
 		if persona != "" {
 			prof.SystemPrompt += "\n\n" + botPersonaHeader + persona
@@ -406,11 +409,17 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		"model":         str("Model as provider/id."),
 		"thinkingLevel": str("Thinking level."),
 		"orbType":       str("Orb type."),
+		// M52：Space 协调者也能把本对话收到的文件（附件块路径里的 afl_ 段就是 id）交给派出的线程
+		"files": obj{"type": "array", "items": obj{"type": "string"},
+			"description": "Library file ids (afl_…) to attach to the first message; the new thread can read them in its orb."},
+		// M53：新 orb 上挂载哪些关联仓库
+		"linked": obj{"type": "array", "items": obj{"type": "string"},
+			"description": "Mount names of the target project's linked repositories to clone into the new thread's orb (~/workspace/linked/<name>); omit for the project's defaults, [] for none."},
 	}
 	if inSpace {
 		createProps["role"] = str(`Optional agent role (subagent profile, excluding cycle roles) to configure the thread's prompt, tools, and default model. Omit or pass "default" for most tasks.`)
 		createProps["model"] = str("Optional model override as provider/id (use list_models to see available models). Overrides the role's default model; omit to use the role or default.")
-		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto")
+		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
 	}
 	sendDesc := "Send a message to a work thread. You get a report when it settles."
 	sendProps := obj{
@@ -421,8 +430,6 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	sendRequired := []string{"threadId", "message"}
 	listProjectsProps := obj{}
 	if !inSpace {
-		createProps["files"] = obj{"type": "array", "items": obj{"type": "string"},
-			"description": "Library file ids (afl_…) to attach to the first message; the new thread can read them in its orb."}
 		maps.Copy(createProps, assistantCreateProps())
 		// M19：助手可以向 Space 的协调对话发话（threadId 与 space 二选一）
 		sendDesc = "Send a message to a work thread, or to a Space's coordinator (pass space instead of threadId). You get a report when it settles."

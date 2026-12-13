@@ -102,7 +102,7 @@ func TestEgressResolverProjectGitToken(t *testing.T) {
 	}
 	get := func(r egressResolver, host string) string {
 		t.Helper()
-		tok, ok := r.GitToken(host)
+		tok, ok := r.GitToken(host, "")
 		if !ok {
 			return "<denied>"
 		}

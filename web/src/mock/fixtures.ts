@@ -52,6 +52,13 @@ export const projects: Project[] = [
 		name: "oryn-core",
 		description: "Oryn 的 agent 内核（omp 分支）",
 		repoUrl: "https://github.com/Lynricsy/oryn-core",
+		// M53：已绑定 GitHub，关联仓库的 `#` 候选与 PR 徽标用它
+		github: {
+			repoId: 1002,
+			fullName: "Lynricsy/oryn-core",
+			bound: true,
+			listen: { reviews: true, comments: true, ci: true },
+		},
 		baseBranch: "oryn",
 		shallowClone: false,
 		snapshots: true,
@@ -1146,6 +1153,25 @@ function m9Threads(): Thread[] {
 	];
 }
 
+/** M53：主 orb 挂载了 oryn-core（与 mock/project-links.ts 的预置关联一致）。 */
+const MAIN_ORB_LINKED: Schemas["LinkedRepo"][] = [
+	{
+		projectId: "prj_01JCZ00000000000000AGENT",
+		projectName: "oryn-core",
+		mountName: "oryn-core",
+		repo: "Lynricsy/oryn-core",
+		baseBranch: "oryn",
+		state: "ready",
+		// 关联仓库里还有没推送的提交与没提交的改动（「还没推送」按仓库合并）
+		workState: {
+			state: "unpushed",
+			unpushed: 1,
+			uncommitted: 2,
+			sampledAt: NOW - 5 * MIN,
+		},
+	},
+];
+
 export const threads: Thread[] = [
 	thread({
 		id: MAIN_THREAD,
@@ -1158,19 +1184,30 @@ export const threads: Thread[] = [
 		color: "blue",
 		childCount: 2,
 		childDoneCount: 1,
-		// M14：线程 orb 的提交成了 PR #128 的头提交
+		// M14：线程 orb 的提交成了 PR 的头提交；M53：主仓库与关联仓库 oryn-core 各有一个 #7
 		pulls: [
 			{
 				repo: "oryn-demo/webapp",
-				number: 128,
+				number: 7,
 				title: "修复登录重定向循环",
 				state: "open",
 				draft: false,
-				url: "https://github.com/oryn-demo/webapp/pull/128",
+				url: "https://github.com/oryn-demo/webapp/pull/7",
 				checks: "success",
 				listening: true,
 			},
+			{
+				repo: "Lynricsy/oryn-core",
+				number: 7,
+				title: "RPC 暴露重连所需的会话序号",
+				state: "open",
+				draft: false,
+				url: "https://github.com/Lynricsy/oryn-core/pull/7",
+				checks: "pending",
+				listening: true,
+			},
 		],
+		linkedRepos: MAIN_ORB_LINKED,
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a002",
@@ -1183,6 +1220,7 @@ export const threads: Thread[] = [
 		state: "working",
 		lastMessageAt: NOW - MIN,
 		activity: "读 socket.ts 定位重连逻辑",
+		linkedRepos: MAIN_ORB_LINKED,
 	}),
 	// M37：主 orb 上一个已归档的线程（更换 Orb 时一起搬，对话框里带「已归档」标记）
 	thread({
@@ -2203,6 +2241,7 @@ export function mainState(): SessionState {
 		steeringMode: "all",
 		followUpMode: "all",
 		interruptMode: "immediate",
+		continueShortcuts: [".", "c"],
 		cwd: "/home/user/workspace/repo",
 		sessionId: "s1",
 		autoCompactionEnabled: true,
@@ -2247,7 +2286,41 @@ interface ZooCall {
 	details?: unknown;
 	isError?: boolean;
 	image?: boolean;
+	/** 追加在文本之后的内容块（音频、视频引用）。 */
+	blocks?: unknown[];
+	providerMetadata?: unknown;
 }
+
+/** 演示用的短提示音（8 kHz、8 位单声道、0.6 秒 440 Hz，逐渐减弱）WAV 的 base64。 */
+function toneWavBase64(): string {
+	const rate = 8000;
+	const n = Math.round(rate * 0.6);
+	const buf = new Uint8Array(44 + n);
+	const v = new DataView(buf.buffer);
+	const ascii = (at: number, s: string) => {
+		for (let i = 0; i < s.length; i++) buf[at + i] = s.charCodeAt(i);
+	};
+	ascii(0, "RIFF");
+	v.setUint32(4, 36 + n, true);
+	ascii(8, "WAVEfmt ");
+	v.setUint32(16, 16, true);
+	v.setUint16(20, 1, true);
+	v.setUint16(22, 1, true);
+	v.setUint32(24, rate, true);
+	v.setUint32(28, rate, true);
+	v.setUint16(32, 1, true);
+	v.setUint16(34, 8, true);
+	ascii(36, "data");
+	v.setUint32(40, n, true);
+	for (let i = 0; i < n; i++)
+		buf[44 + i] =
+			128 +
+			Math.round(90 * (1 - i / n) * Math.sin((2 * Math.PI * 440 * i) / rate));
+	let bin = "";
+	for (const b of buf) bin += String.fromCharCode(b);
+	return btoa(bin);
+}
+const TONE_WAV = toneWavBase64();
 
 /** 工具样例线程名下的两台沙箱（M30，`mock/sandboxes.ts`）：一台联网运行中，一台断网、已因空闲回收。 */
 export const ZOO_SANDBOX_IDS = {
@@ -4568,6 +4641,112 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 			},
 			{
 				name: "read",
+				args: { path: "docs/standup.wav" },
+				text: "Audio: docs/standup.wav (audio/wav, 9.4 KB, 0:01)",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/standup.wav`,
+					contentType: "audio/wav",
+					fileSize: 9_644,
+				},
+				blocks: [
+					{
+						type: "audio",
+						data: TONE_WAV,
+						mimeType: "audio/wav",
+						durationSeconds: 0.6,
+					},
+				],
+			},
+			{
+				name: "read",
+				args: { path: "docs/demo-reconnect.mp4" },
+				text: "Video: docs/demo-reconnect.mp4 (video/mp4, 2.1 MB, 1:05, 1280×720, h264, 30 fps, aac)\nAttached for native video_read inspection (video_id: vid_r_3k9x2m).",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/demo-reconnect.mp4`,
+					contentType: "video/mp4",
+					fileSize: 2_202_009,
+				},
+				blocks: [
+					{
+						type: "video",
+						videoId: "vid_r_3k9x2m",
+						sourcePath: "local://attached-video-9f2c41aa0b7d3e51.mp4",
+						mimeType: "video/mp4",
+						preview: { type: "image", data: ZOO_PNG, mimeType: "image/png" },
+						metadata: {
+							durationSeconds: 65,
+							width: 1280,
+							height: 720,
+							sourceFps: 30,
+							hasAudio: true,
+						},
+					},
+				],
+			},
+			{
+				name: "video_read",
+				args: {
+					action: "read",
+					video_id: "vid_r_3k9x2m",
+					start_seconds: 12,
+					end_seconds: 14,
+					modalities: ["frames", "audio"],
+					frames: { fps: 1 },
+				},
+				text: "2 frames + audio slice",
+				details: {
+					action: "read",
+					videoId: "vid_r_3k9x2m",
+					startSeconds: 12,
+					endSeconds: 14,
+					frameCount: 2,
+					hasAudio: true,
+				},
+				providerMetadata: {
+					type: "video_read",
+					execution: "client",
+					output: {
+						frames: [
+							{
+								timestamp_seconds: 12,
+								image_url: `data:image/png;base64,${ZOO_PNG}`,
+							},
+							{
+								timestamp_seconds: 13,
+								image_url: `data:image/png;base64,${ZOO_PNG}`,
+							},
+						],
+						audio: {
+							start_seconds: 12,
+							end_seconds: 14,
+							audio_url: `data:audio/wav;base64,${TONE_WAV}`,
+						},
+					},
+				},
+			},
+			{
+				name: "video_read",
+				args: { action: "metadata", video_id: "vid_r_3k9x2m" },
+				text: "1m 5s · 1280×720 · 30 fps · audio",
+				details: {
+					action: "metadata",
+					videoId: "vid_r_3k9x2m",
+					hasAudio: true,
+				},
+				providerMetadata: {
+					type: "video_metadata",
+					execution: "client",
+					output: {
+						duration_seconds: 65,
+						width: 1280,
+						height: 720,
+						source_fps: 30,
+						has_audio: true,
+					},
+				},
+			},
+			{
+				name: "read",
 				args: { path: "xd://github" },
 				text: "# github\n\nGitHub 操作：仓库、PR、搜索与 Actions。\n\n## 操作\n\n| op | 用途 |\n| --- | --- |\n| `search_prs` | 搜索 PR |\n| `file_read` | 读仓库里的文件 |\n| `run_watch` | 盯 CI 直到结束 |\n\n写法：`write xd://github` 内容为 JSON 参数。",
 			},
@@ -5488,6 +5667,7 @@ export function buildToolZooTranscript(): Entry[] {
 			const content: unknown[] = c.text ? [{ type: "text", text: c.text }] : [];
 			if (c.image)
 				content.push({ type: "image", data: ZOO_PNG, mimeType: "image/png" });
+			if (c.blocks) content.push(...c.blocks);
 			push("message", {
 				message: {
 					role: "toolResult",
@@ -5496,6 +5676,9 @@ export function buildToolZooTranscript(): Entry[] {
 					content,
 					details: c.details ?? {},
 					isError: c.isError === true,
+					...(c.providerMetadata
+						? { providerMetadata: c.providerMetadata }
+						: {}),
 					timestamp: ts + 4000,
 				},
 			});
@@ -6837,12 +7020,14 @@ export function memoryFixtures(): {
 			modelId: "claude-haiku-4-5",
 			name: "Claude Haiku 4.5",
 			family: "anthropic",
+			thinking: ["minimal", "low", "medium", "high"],
 		},
 		{
 			providerKey: "anthropic",
 			modelId: "claude-sonnet-5",
 			name: "Claude Sonnet 5",
 			family: "anthropic",
+			thinking: ["minimal", "low", "medium", "high", "xhigh"],
 		},
 		{
 			providerKey: "openrouter",

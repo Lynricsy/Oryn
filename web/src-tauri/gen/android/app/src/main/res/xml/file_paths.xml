@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  FileProvider 只开放网页文件选择器「拍照」写入的那个目录（RustWebChromeClient.createImageFile：
-  getExternalFilesDir(DIRECTORY_PICTURES)）。不开放 cacheDir 与整个外部存储：分享接收拒收本应用 provider 的检查之外，
+  FileProvider 只开放两处：
+  - camera：网页文件选择器「拍照」写入的那个目录（RustWebChromeClient.createImageFile：getExternalFilesDir(DIRECTORY_PICTURES)）；
+  - share-out：分享出去（M52）时壳把页面给的文件暂存在 cacheDir/share-out/<壳生成的 token>/（Rust 的 share_sheet.rs），
+    只读授权给系统选择器选中的目标；插件 share 命令另按规范路径确认文件在此目录下，下一批分享开始与启动时整个清空。
+  不开放 cacheDir 的其它部分（分享进来的 share/、事件日志、头像缓存）与整个外部存储：分享接收拒收本应用 provider 的检查之外，
   这里是第二道防线（安全审查第 4 条）。
 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <external-files-path name="camera" path="Pictures/" />
+  <cache-path name="share-out" path="share-out/" />
 </paths>

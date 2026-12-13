@@ -373,7 +373,7 @@ func TestOrbThreadCommands(t *testing.T) {
 	})
 	require.True(t, inOrb())
 	ctx := context.Background()
-	info, err := orbThreadNew(ctx, "做一件事", "子任务", "small")
+	info, err := orbThreadNew(ctx, "做一件事", "子任务", "small", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "T-child", info.ID)
 	require.NoError(t, orbThreadSend(ctx, "T-child", "继续", true))
@@ -390,7 +390,7 @@ func TestOrbThreadCommands(t *testing.T) {
 	assert.JSONEq(t, `{"threadId":"T-caller","target":"T-child","message":"继续","steer":true}`, string(reqs[1].Params))
 
 	t.Setenv("ORYN_THREAD_ID", "")
-	_, err = orbThreadNew(ctx, "x", "", "")
+	_, err = orbThreadNew(ctx, "x", "", "", nil)
 	require.ErrorAs(t, err, &ec)
 	assert.Equal(t, 2, ec.code)
 

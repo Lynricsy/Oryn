@@ -1,6 +1,7 @@
 /** 转录渲染上下文：工具结果 / 运行中工具查找、子 agent 查看、消息操作回调；`readOnly` 用于匿名分享页。 */
 import { createContext, useContext } from "react";
 import type { Schemas } from "../../api/client";
+import type { SessionFiles } from "../../lib/local-url";
 import type { RoleFace } from "../../lib/turn-role";
 import type { ViewAnswer } from "../../lib/view/answer";
 import type { JsonRecord } from "../../state/message-builder";
@@ -22,6 +23,8 @@ export interface TranscriptContextValue {
 	liveTools?: Record<string, LiveTool>;
 	/** 被 agent 崩溃打断的工具调用（`TranscriptModel.interruptedTools`）：没有结果、也不在跑的卡片显示「已中断」。不给时不推断。 */
 	interruptedTools?: ReadonlySet<string>;
+	/** 工具结果所属的会话文件（`TranscriptModel.sessionFiles`）：卡片据此把 `local://` 解析成 orb 上的路径。不给时不解析。 */
+	sessionFiles?: SessionFiles;
 	subagents?: Record<string, SubagentLive>;
 	openSubagent(id: string): void;
 	forkFrom(entryId: string): void;

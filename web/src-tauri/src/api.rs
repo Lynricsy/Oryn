@@ -129,7 +129,7 @@ pub struct GatewayReply {
 }
 
 /// 会话状态机与移动端编排依赖的接口；生产实现为 [`HttpApi`]，测试用假实现。
-/// 推送与上传只在移动端调用（桌面在单测里覆盖）。
+/// 推送只在移动端调用（桌面在单测里覆盖）；分享进来的上传与附件上限两端都用。
 pub trait Api: Send + Sync + 'static {
     fn healthz(&self, base: &str) -> impl Future<Output = Result<Health, ApiError>> + Send;
     fn pair_start(
@@ -175,14 +175,21 @@ pub trait Api: Send + Sync + 'static {
         token: &str,
         id: &str,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
-    #[cfg_attr(not(mobile), allow(dead_code))]
-    fn upload_attachment(
+    /// 按池流式上传分享进来的一个文件（不带 `threadId`，随消息发出时才绑定）。
+    fn upload(
         &self,
         base: &str,
         token: &str,
+        pool: Pool,
         name: &str,
         path: &Path,
     ) -> impl Future<Output = Result<Value, ApiError>> + Send;
+    /// `GET /api/v1/attachments/limits` 的 `maxBytes`：附件池的单文件上限。
+    fn attachment_limit(
+        &self,
+        base: &str,
+        token: &str,
+    ) -> impl Future<Output = Result<u64, ApiError>> + Send;
     /// `GET /api/v1/push/gateway`。404 `gateway_disabled` 原样返回；其它 404（旧 orynd 没有这个接口）
     /// 映射成 `gateway_unsupported`。
     #[cfg_attr(not(mobile), allow(dead_code))]
@@ -243,14 +250,18 @@ impl Api for HttpApi {
     async fn push_unsubscribe(&self, base: &str, token: &str, id: &str) -> Result<(), ApiError> {
         push_unsubscribe(base, token, id).await
     }
-    async fn upload_attachment(
+    async fn upload(
         &self,
         base: &str,
         token: &str,
+        pool: Pool,
         name: &str,
         path: &Path,
     ) -> Result<Value, ApiError> {
-        upload_attachment(base, token, name, path).await
+        upload(base, token, pool, name, path).await
+    }
+    async fn attachment_limit(&self, base: &str, token: &str) -> Result<u64, ApiError> {
+        attachment_limit(base, token).await
     }
     async fn push_gateway(&self, base: &str, token: &str) -> Result<GatewayInfo, ApiError> {
         push_gateway(base, token).await
@@ -638,10 +649,36 @@ pub async fn gateway_call(call: GatewayCall) -> Result<GatewayReply, ApiError> {
     })
 }
 
-/// `POST /api/v1/attachments?name=<name>`：原始字节流式上传（带 `Content-Length`），返回服务端的 Attachment JSON 原样。
-pub async fn upload_attachment(
+/// 分享进来的文件上传到哪个池（M52）：工作线程用附件池（`orynAttachments`），全局助手、Bot、Space 用助手文件库（`orynFiles`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pool {
+    Attachments,
+    Library,
+}
+
+impl Pool {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Pool::Attachments => "attachments",
+            Pool::Library => "library",
+        }
+    }
+
+    /// 上传接口：附件池 `POST /api/v1/attachments`，文件库 `POST /api/v1/assistant/files`。
+    fn endpoint(self) -> &'static str {
+        match self {
+            Pool::Attachments => "/api/v1/attachments",
+            Pool::Library => "/api/v1/assistant/files",
+        }
+    }
+}
+
+/// `POST <池的接口>?name=<name>`：原始字节流式上传（带 `Content-Length`），返回服务端的 Attachment / AssistantFile JSON 原样。
+pub async fn upload(
     base: &str,
     token: &str,
+    pool: Pool,
     name: &str,
     path: &Path,
 ) -> Result<Value, ApiError> {
@@ -653,7 +690,7 @@ pub async fn upload_attachment(
         .append_pair("name", name)
         .finish();
     let resp = upload_client()
-        .post(endpoint(base, &format!("/api/v1/attachments?{query}")))
+        .post(endpoint(base, &format!("{}?{query}", pool.endpoint())))
         .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
         .header(reqwest::header::CONTENT_LENGTH, len)
@@ -665,6 +702,26 @@ pub async fn upload_attachment(
         return Err(status_error(resp).await);
     }
     resp.json::<Value>().await.map_err(network)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LimitsBody {
+    max_bytes: u64,
+}
+
+/// `GET /api/v1/attachments/limits`（Bearer 设备令牌）→ 附件的单文件字节上限。
+pub async fn attachment_limit(base: &str, token: &str) -> Result<u64, ApiError> {
+    let resp = client()
+        .get(endpoint(base, "/api/v1/attachments/limits"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(network)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    Ok(resp.json::<LimitsBody>().await.map_err(network)?.max_bytes)
 }
 
 #[cfg(test)]
@@ -1102,15 +1159,58 @@ mod tests {
             .expect(1)
             .mount(&s)
             .await;
-        let att = upload_attachment(&s.uri(), "odt_tok", "m7 图.txt", &file)
+        let att = upload(&s.uri(), "odt_tok", Pool::Attachments, "m7 图.txt", &file)
             .await
             .unwrap();
         assert_eq!(att["id"], "att_1");
         assert_eq!(att["size"], 200000);
         // 文件不存在：本地错误，不发请求
         assert!(matches!(
-            upload_attachment(&s.uri(), "odt_tok", "x", &dir.path().join("missing")).await,
+            upload(
+                &s.uri(),
+                "odt_tok",
+                Pool::Attachments,
+                "x",
+                &dir.path().join("missing")
+            )
+            .await,
             Err(ApiError::Network(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn upload_library_pool_hits_assistant_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("0-note.md");
+        std::fs::write(&file, b"# hi").unwrap();
+        let s = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/assistant/files"))
+            .and(wiremock::matchers::query_param("name", "note.md"))
+            .and(header("authorization", "Bearer odt_tok"))
+            .and(header("content-length", "4"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "id": "af_1", "name": "note.md", "size": 4, "scope": "thread"
+            })))
+            .expect(1)
+            .mount(&s)
+            .await;
+        let f = upload(&s.uri(), "odt_tok", Pool::Library, "note.md", &file)
+            .await
+            .unwrap();
+        assert_eq!(f["id"], "af_1");
+        // 被服务端拒绝：状态与错误码原样交回
+        let s = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/assistant/files"))
+            .respond_with(ResponseTemplate::new(413).set_body_json(json!({
+                "error": {"code": "too_large", "message": "too large"}
+            })))
+            .mount(&s)
+            .await;
+        assert!(matches!(
+            upload(&s.uri(), "odt_tok", Pool::Library, "note.md", &file).await,
+            Err(ApiError::Status { status: 413, .. })
         ));
     }
 

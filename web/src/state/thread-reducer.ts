@@ -15,6 +15,7 @@ import type {
 	WsEntries,
 	WsThreadSnapshot,
 } from "../api/client";
+import { asyncFrameOf } from "../lib/async-jobs";
 import type { ContextBreakdown } from "../lib/context-segments";
 import {
 	filterUnmatchedOptimistic,
@@ -37,6 +38,7 @@ import type {
 import { isRecord } from "../tool-render/util";
 import {
 	applyMessageUpdate,
+	applyMessageUpdateBatch,
 	endLiveMessage,
 	type JsonRecord,
 	type LiveMessage,
@@ -432,19 +434,24 @@ function btwOrderOf(btw: Record<string, RpcBtwHistoryRecord>): string[] {
 		.map((r) => r.id);
 }
 
+/**
+ * 叠加层的工具只由 `tool_execution_start`（带 `startedAt`）开。没见过 start 的帧里，只收后台任务在调用结束后按原 toolCallId
+ * 继续推的进度（`details.async`，Core `onDetachedToolUpdate`）：记进 `liveTools` 给任务视图（`mergeJobs`）取输出尾巴与终态，
+ * 但不进 `liveToolOrder`，调用不在已加载的条目里时也不会在转录末尾开一张运行中的卡。其余的（`live.reset` 丢掉 start 的调用
+ * 等）一律丢弃：开出来的卡等不到结果，会一直显示运行中（与服务端 `Live` 的槽位同一规则）。
+ */
 function setTool(
 	s: ThreadViewState,
 	id: string,
 	patch: Partial<LiveTool> & { toolName?: string },
 ): ThreadViewState {
-	if (
-		s.liveSuppressed &&
-		!s.liveTools[id] &&
-		patch.ended === undefined &&
-		patch.startedAt === undefined
-	)
-		return s;
 	const prev = s.liveTools[id];
+	const detached =
+		!prev &&
+		patch.startedAt === undefined &&
+		isRecord(patch.partialResult) &&
+		asyncFrameOf(patch.partialResult.details) !== null;
+	if (!prev && patch.startedAt === undefined && !detached) return s;
 	const tool: LiveTool = {
 		toolCallId: id,
 		toolName: patch.toolName ?? prev?.toolName ?? "tool",
@@ -453,7 +460,8 @@ function setTool(
 		...prev,
 		...patch,
 	};
-	const liveToolOrder = prev ? s.liveToolOrder : [...s.liveToolOrder, id];
+	const liveToolOrder =
+		prev || detached ? s.liveToolOrder : [...s.liveToolOrder, id];
 	return { ...s, liveTools: { ...s.liveTools, [id]: tool }, liveToolOrder };
 }
 
@@ -514,25 +522,68 @@ export function toolResultIdOf(entry: Entry): string | undefined {
 	return str(m.toolCallId);
 }
 
+export function strictlyOrdered(entries: Entry[], prev = -Infinity): boolean {
+	for (const e of entries) {
+		if (e.seq <= prev) return false;
+		prev = e.seq;
+	}
+	return true;
+}
+
+/** 持久段按 seq 排序；交接行键仍要按原到达顺序处理，不能原地排 incoming。 */
+function mergedEntries(entries: Entry[], incoming: Entry[]): Entry[] {
+	const ordered = strictlyOrdered(incoming);
+	const sorted = ordered
+		? incoming
+		: incoming.toSorted((a, b) => a.seq - b.seq);
+	// 纯追加与原来一样保留批内同 seq 的到达顺序。
+	if ((sorted[0]?.seq ?? 0) > (entries.at(-1)?.seq ?? 0))
+		return entries.concat(sorted);
+
+	// 前插和重叠页都要消解两侧的重复 seq，后到的覆盖先到的。
+	if (
+		ordered &&
+		(sorted.at(-1)?.seq ?? 0) < (entries[0]?.seq ?? 0) &&
+		strictlyOrdered(entries)
+	)
+		return sorted.concat(entries);
+
+	const out: Entry[] = [];
+	let i = 0;
+	let j = 0;
+	let old = entries[i];
+	let fresh = sorted[j];
+	for (;;) {
+		let next: Entry;
+		if (old && (!fresh || old.seq <= fresh.seq)) {
+			next = old;
+			old = entries[++i];
+		} else if (fresh) {
+			next = fresh;
+			fresh = sorted[++j];
+		} else break;
+		if (out.at(-1)?.seq === next.seq) out[out.length - 1] = next;
+		else out.push(next);
+	}
+	return out;
+}
+
 /** 合并一批条目（按 seq upsert，保持有序），并清除被覆盖的叠加层。 */
 export function mergeEntries(
 	s: ThreadViewState,
 	incoming: Entry[],
 ): ThreadViewState {
 	if (incoming.length === 0) return s;
-	let entries = s.entries;
-	const lastExisting =
-		entries.length > 0 ? (entries[entries.length - 1]?.seq ?? 0) : 0;
-	const sorted = [...incoming].sort((a, b) => a.seq - b.seq);
-	if ((sorted[0]?.seq ?? 0) > lastExisting) {
-		entries = [...entries, ...sorted];
-	} else {
-		const bySeq = new Map(entries.map((e) => [e.seq, e]));
-		for (const e of sorted) bySeq.set(e.seq, e);
-		entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-	}
-	let next: ThreadViewState = { ...s, entries };
-	const toolIds = new Set<string>();
+	const entries = mergedEntries(s.entries, incoming);
+	// 历史回放通常没有叠加层。后台工具可不在 liveToolOrder 中，子 agent 也可单独存在。
+	if (
+		!s.liveMessage &&
+		s.landing.length === 0 &&
+		Object.keys(s.liveTools).length === 0 &&
+		Object.keys(s.subagents).length === 0
+	)
+		return { ...s, entries };
+	let toolIds: Set<string> | undefined;
 	// 条目按落盘顺序到达：盖住第 i 条在途消息时，它之前的已结束消息要么已被盖住，要么不会再落盘，一并清掉
 	const inflight = s.liveMessage ? [...s.landing, s.liveMessage] : s.landing;
 	let covered = -1;
@@ -548,16 +599,19 @@ export function mergeEntries(
 			}
 		}
 		const tid = toolResultIdOf(e);
-		if (tid) toolIds.add(tid);
+		if (tid) {
+			toolIds ??= new Set();
+			toolIds.add(tid);
+		}
 	}
-	if (covered >= 0)
-		next = {
-			...next,
-			landing: s.landing.slice(covered + 1),
-			liveMessage: covered >= s.landing.length ? null : s.liveMessage,
-			rowKeys: rowKeys ?? s.rowKeys,
-		};
-	return removeTools(next, toolIds);
+	const next = {
+		...s,
+		entries,
+		landing: covered >= 0 ? s.landing.slice(covered + 1) : s.landing,
+		liveMessage: covered >= s.landing.length ? null : s.liveMessage,
+		rowKeys: rowKeys ?? s.rowKeys,
+	};
+	return toolIds ? removeTools(next, toolIds) : next;
 }
 
 /**
@@ -605,20 +659,12 @@ export function applyEntries(
 	msg: Pick<WsEntries, "entries" | "leafEntryId">,
 ): ThreadViewState {
 	const next = mergeEntries(dropStaleEntries(s), msg.entries);
+	// 更早页可能先于补发到达，不能用已合并数组的末条来推进续传游标。
 	let lastSeq = next.lastSeq;
-	let hasUserEntry = false;
-	for (const e of msg.entries) {
-		if (e.seq > lastSeq) lastSeq = e.seq;
-		if (
-			e.type === "message" &&
-			isRecord(e.payload) &&
-			isRecord(e.payload.message) &&
-			e.payload.message.role === "user"
-		)
-			hasUserEntry = true;
-	}
+	for (const e of msg.entries) if (e.seq > lastSeq) lastSeq = e.seq;
 	const optimisticQueue =
-		hasUserEntry && next.optimisticQueue.some((o) => o.settled)
+		next.optimisticQueue.some((o) => o.settled) &&
+		msg.entries.some((e) => messageOf(e)?.role === "user")
 			? next.optimisticQueue.filter((o) => !o.settled)
 			: next.optimisticQueue;
 	return {
@@ -645,8 +691,11 @@ export function prependEntries(
 ): ThreadViewState {
 	const next = mergeEntries(dropStaleEntries(s), page.entries);
 	let windowStart = 0;
-	if (page.hasMore && page.entries.length > 0)
-		windowStart = Math.min(...page.entries.map((e) => e.seq)) - 1;
+	if (page.hasMore && page.entries.length > 0) {
+		let min = Infinity;
+		for (const e of page.entries) min = Math.min(min, e.seq);
+		windowStart = min - 1;
+	}
 	return { ...next, ...windowFields(windowStart, s.windowTrail) };
 }
 
@@ -1415,6 +1464,45 @@ function replayedSubagents(
 	return out;
 }
 
+function isTextUpdate(frame: unknown, length: number): boolean {
+	if (!isRecord(frame) || frame.type !== "message_update") return false;
+	const ev = frame.assistantMessageEvent;
+	return (
+		isRecord(ev) &&
+		!("partial" in ev) &&
+		typeof ev.contentIndex === "number" &&
+		ev.contentIndex >= 0 &&
+		// 跳号写入会产生空槽，必须让下一帧像逐帧展开数组那样把它们补成 undefined。
+		ev.contentIndex <= length &&
+		Number.isInteger(ev.contentIndex) &&
+		(ev.type === "text_delta" || ev.type === "thinking_delta")
+	);
+}
+
+/** 快照只合批连续的文本与思考增量；工具参数仍逐帧解析，后一帧残缺时要保留上一帧的解析结果。 */
+function replayLive(s: ThreadViewState, frames: readonly JsonRecord[]) {
+	for (let i = 0; i < frames.length; i++) {
+		const frame = frames[i];
+		if (!isRecord(frame) || typeof frame.type !== "string") continue;
+		if (s.liveMessage && !s.liveSuppressed && frame.type === "message_update") {
+			const content = s.liveMessage.message.content;
+			const length = Array.isArray(content) ? content.length : 0;
+			let end = i;
+			while (isTextUpdate(frames[end], length)) end++;
+			if (end > i + 1) {
+				s = {
+					...s,
+					liveMessage: applyMessageUpdateBatch(s.liveMessage, frames, i, end),
+				};
+				i = end - 1;
+				continue;
+			}
+		}
+		s = applyFrame(s, frame as OmpFrame);
+	}
+	return s;
+}
+
 /**
  * `thread.snapshot`：以服务端缓冲为准重建叠加层与 agent 状态；已有条目保留（随后按 afterSeq 补发）。
  * 要整段换掉转录时，补发的条目到达前暂留旧条目显示（`awaitingReplay`）。
@@ -1511,20 +1599,22 @@ export function applySnapshot(
 		if (isRecord(sub) && typeof sub.type === "string")
 			next = applyFrame(next, sub as OmpFrame);
 	}
-	for (const fr of snap.agent.live) {
-		if (isRecord(fr) && typeof fr.type === "string")
-			next = applyFrame(next, fr as OmpFrame);
-	}
+	next = replayLive(next, snap.agent.live);
 	next = { ...next, subagents: replayedSubagents(s.subagents, next.subagents) };
-	// 叠加层里可能有已被已有条目覆盖的部分
-	const covered = new Set<string>();
-	for (const e of next.entries) {
-		const tid = toolResultIdOf(e);
-		if (tid && next.liveTools[tid]) covered.add(tid);
-		if (next.liveMessage && entryCoversMessage(e, next.liveMessage))
-			next = { ...next, liveMessage: null };
+	// 没有待交接的消息和工具时不必扫历史。后台工具不一定在 liveToolOrder 中。
+	if (
+		next.liveMessage?.entryId !== undefined ||
+		Object.keys(next.liveTools).length
+	) {
+		const covered = new Set<string>();
+		for (const e of next.entries) {
+			const tid = toolResultIdOf(e);
+			if (tid && next.liveTools[tid]) covered.add(tid);
+			if (next.liveMessage && entryCoversMessage(e, next.liveMessage))
+				next = { ...next, liveMessage: null };
+		}
+		next = removeTools(next, covered);
 	}
-	next = removeTools(next, covered);
 	// 转录被清空（或本就是空的）而服务端要补发 (max(lastSeq, windowStart), snap.lastSeq]：先留着旧条目（叠加层的覆盖判断
 	// 已按空转录做完）。区间非空时服务端总以一条 entries 收尾，区间里的条目都已删除时也发一条空的，等待必有终点
 	if (

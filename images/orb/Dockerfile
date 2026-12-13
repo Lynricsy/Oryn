@@ -119,6 +119,8 @@ RUN meta="$(curl -fsSL https://pypi.org/pypi/python-pptx/json)" \
 # Chromium 受管策略（root 所有、静态，不随 Profile 归档传播）：禁止安装任何扩展；代理固定为 orbd 的本机出口转发器
 # 127.0.0.1:7824（M36：直连或主人配置的上游代理由转发器决定，运行时不改写策略），并关掉会绕过代理的 QUIC 与非代理 UDP。
 # 防止被注入的 agent 往独占持有的 Profile 里放扩展或代理设置、经保存长期驻留（M8 安全审查 F2）。
+# 另关掉翻译、保存密码 / 地址 / 信用卡、通知与定位授权、下载另存为对话框等会弹气泡或信息栏、挡住页面的功能，
+# 免得打断 agent 操作；不动安全提示（--no-sandbox 警告条、密码泄露检测）。
 # 构建上下文是 scripts/build-orb-image.sh 组装的扁平目录，源文件是 images/orb/chromium-policy.json。
 COPY --chmod=0644 chromium-policy.json /etc/chromium/policies/managed/oryn.json
 RUN jq -e . /etc/chromium/policies/managed/oryn.json \

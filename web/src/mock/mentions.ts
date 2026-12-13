@@ -1,13 +1,13 @@
 /**
  * mock 后端的 `get_mention_candidates`：模仿 Core 统一提及引擎的输出（`{value, label, description?, group}`），
  * 让调色板与占位在 mock 里能完整走一遍。规则（简化版 Core）：
- * - token 是 `@` 到光标的原文；`@m:` / `@chat:` / `@git:` / `@mcp:` / `@ssh:` / `@s:` 指明类别，帧里的 `lock` 也行；
+ * - token 是 `@` 到光标的原文；`@m:` / `@chat:` / `@git:` / `@int:` / `@ssh:` / `@s:` 指明类别，帧里的 `lock` 也行；
  * - 裸 `@`（或 `lock: "files"`）只列文件；`@目录/` 列该目录的直接子项；
  * - 裸 `@查询` 不限类别：文件在前，其余类别各取前两条混排；
  * - 按查询子串过滤（label / value / description，不区分大小写）；
  * - 普通候选的 value 尾随一个空格，目录不带（同 Core）。
  *
- * 与真实 orb 对齐：chat 类为空（orb 上只有当前这一个 omp 会话，Web 的线程作用域改用线程索引）；mcp 类为空
+ * 与真实 orb 对齐：chat 类为空（orb 上只有当前这一个 omp 会话，Web 的线程作用域改用线程索引）；integrations 类为空
  * （常见的 MCP 服务器只提供工具，Core 只列资源）。
  */
 
@@ -104,7 +104,7 @@ const NAMESPACE: Record<string, string> = {
 	m: "models",
 	chat: "chat",
 	git: "vcs",
-	mcp: "mcp",
+	int: "integrations",
 	ssh: "ssh",
 	s: "secrets",
 };
