@@ -295,6 +295,7 @@ func TestCoordinatorCommandWhitelist(t *testing.T) {
 		`{"type":"bash","command":"id"}`, `{"type":"set_host_tools","tools":[]}`, `{"type":"terminal_open"}`,
 		`{"type":"get_git_diff"}`, `{"type":"get_git_changes"}`, `{"type":"get_git_status"}`, `{"type":"get_ssh_hosts"}`,
 		`{"type":"set_plan_mode","enabled":true}`, `{"type":"mcp_add"}`, `{"type":"terminal_list"}`,
+		`{"type":"set_precise_mode","enabled":true}`, `{"type":"guided_goal"}`,
 		`{"type":"prompt","message":"x","orynAttachments":["att_1"]}`,
 	} {
 		err := f.s.Command(f.ctx, th.id, json.RawMessage(frame), noReply)

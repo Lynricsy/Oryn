@@ -50,15 +50,16 @@ func assertNoPrompt(t *testing.T, frames []string) {
 	}
 }
 
-// plan / vibe：首条 prompt 等 Core 确认开启才下发；应答 enabled:true 之后才写出 prompt。
+// plan / vibe / precise：首条 prompt 等 Core 确认开启才下发；应答 enabled:true 之后才写出 prompt。
 func TestStartModeGatesPromptOnConfirmation(t *testing.T) {
-	for _, mode := range []string{StartModePlan, StartModeVibe} {
+	for _, mode := range []string{StartModePlan, StartModeVibe, StartModePrecise} {
 		t.Run(mode, func(t *testing.T) {
 			f, th, a, _, frames := modeStart(t, mode)
 			assert.Contains(t, frames[1], `"enabled":true`)
 			f.respond(th, frames[1], true, `{"enabled":true}`)
 			next := withoutGetState(sent(a))
-			require.NotEmpty(t, next)
+			require.Len(t, next, 2, next)
+			assert.Contains(t, next[1], `"set_session_name"`)
 			assert.Contains(t, next[0], `"type":"prompt"`)
 			assert.Contains(t, next[0], `mode hello`)
 		})
@@ -77,6 +78,28 @@ func TestGoalStartSetsObjectiveWithoutPrompt(t *testing.T) {
 	row, err := f.st.Q.GetThread(f.ctx, th.id)
 	require.NoError(t, err)
 	assert.Empty(t, row.StartupFrames, "set_goal 受理即清除，重启不再重设目标")
+}
+
+// guided_goal 的第一轮来自 Core，不再下发 prompt；应答用 started 而非 enabled。
+func TestGuidedGoalStart(t *testing.T) {
+	f, th, a, k, frames := modeStart(t, StartModeGuidedGoal)
+	assert.Contains(t, frames[1], `"type":"guided_goal"`)
+	assert.Contains(t, frames[1], `"initial":"mode hello"`)
+	f.respond(th, frames[1], true, `{"started":true}`)
+	next := withoutGetState(sent(a))
+	require.Len(t, next, 1, next)
+	assert.Contains(t, next[0], `"set_session_name"`)
+	_, out, _, _ := k.snapshot()
+	assert.NotContains(t, strings.Join(out, "\n"), `"start_mode_refused"`)
+	row, err := f.st.Q.GetThread(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupFrames)
+}
+
+func TestGuidedGoalStartRejectsTag(t *testing.T) {
+	f := newFixture(t, Config{})
+	_, err := f.s.Create(f.ctx, CreateParams{StartMode: StartModeGuidedGoal, Prompt: "task", Tag: "delivery"})
+	require.Error(t, err)
 }
 
 // loop：首批命令里没有 prompt，set_loop_mode 带 `/loop` 参数原文由 Core 解析；受理后清除记录，只再写出标题。
@@ -105,13 +128,19 @@ func TestLoopStartRejectsCondition(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// Core 拒绝开启（失败应答）或应答 enabled:false：一条 prompt 都不发，首批命令记录清除（重启不重发），
+// Core 拒绝开启（失败应答）或缺少本模式的成功标志：一条 prompt 都不发，首批命令记录清除（重启不重发），
 // 线程收到 code 为 start_mode_refused 的 error notice；标题照常设置。
 func TestStartModeRefusedSendsNoPrompt(t *testing.T) {
-	for _, mode := range []string{StartModePlan, StartModeVibe, StartModeGoal, StartModeLoop} {
+	for _, mode := range []string{StartModePlan, StartModeVibe, StartModeGoal, StartModeLoop, StartModePrecise, StartModeGuidedGoal} {
 		for name, refuse := range map[string]func(f *fixture, th *thread, frame string){
-			"失败应答":          func(f *fixture, th *thread, frame string) { f.respondErr(th, frame, "Exit goal mode first") },
-			"enabled false": func(f *fixture, th *thread, frame string) { f.respond(th, frame, true, `{"enabled":false}`) },
+			"失败应答": func(f *fixture, th *thread, frame string) { f.respondErr(th, frame, "Exit goal mode first") },
+			"未开启": func(f *fixture, th *thread, frame string) {
+				if mode == StartModeGuidedGoal {
+					f.respond(th, frame, true, `{"started":false,"enabled":true}`)
+				} else {
+					f.respond(th, frame, true, `{"enabled":false,"started":true}`)
+				}
+			},
 		} {
 			t.Run(mode+"/"+name, func(t *testing.T) {
 				f, th, a, k, frames := modeStart(t, mode)
@@ -205,6 +234,74 @@ func TestStartModeUndeliveredKeepsGate(t *testing.T) {
 	next := withoutGetState(sent(a))
 	require.NotEmpty(t, next)
 	assert.Contains(t, next[0], `mode hello`)
+}
+
+// 精确模式已开启、首条 prompt 的应答和会话条目还在路上：重启后仍先确认模式，重放的 prompt 应可由同一 Core 去重。
+func TestPreciseStartRecovery(t *testing.T) {
+	f, th, a, _, frames := modeStart(t, StartModePrecise)
+	f.respond(th, frames[1], true, `{"enabled":true}`)
+	first := withoutGetState(sent(a))
+	require.Len(t, first, 2)
+	var cmd struct {
+		Key string `json:"orynKey"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(first[0]), &cmd))
+	require.Regexp(t, keyPattern, cmd.Key)
+	f = f.restart()
+	th, err := f.s.get(f.ctx, th.id)
+	require.NoError(t, err)
+	a = fakeAgent(16)
+	attach(th, a, "ready")
+	th.mu.Lock()
+	f.s.onReadyLocked(f.ctx, th)
+	th.mu.Unlock()
+	frames = withoutGetState(afterMark(t, sent(a)))
+	require.Len(t, frames, 2)
+	assert.Contains(t, frames[1], `"type":"set_precise_mode"`)
+	f.respond(th, frames[1], true, `{"enabled":true}`)
+	replayed := withoutGetState(sent(a))
+	require.Len(t, replayed, 2)
+	assert.Contains(t, replayed[0], `"type":"prompt"`)
+	assert.Contains(t, replayed[0], `"orynKey":"`+cmd.Key+`"`)
+	// 重放也可能收到 prompt 的失败应答，不应让任务停在「发送中」。
+	k := &termSink{}
+	f.s.SetSink(k)
+	f.respondErr(th, replayed[0], "could not submit")
+	_, notices, _, _ := k.snapshot()
+	assert.Contains(t, strings.Join(notices, "\n"), `"start_mode_refused"`)
+	row, err := f.st.Q.GetThread(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupFrames)
+}
+
+// 控制面丢应答时，主会话条目可能还在路上。重启重放须沿用同一个 Core 幂等键；
+// 一旦收到合成的 developer 消息，哪怕还没有 user / assistant 消息也不再重发。
+func TestGuidedGoalStartRecovery(t *testing.T) {
+	f, th, _, _, frames := modeStart(t, StartModeGuidedGoal)
+	var first struct {
+		Key string `json:"orynKey"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(frames[1]), &first))
+	require.Regexp(t, keyPattern, first.Key)
+	f = f.restart()
+	th, err := f.s.get(f.ctx, th.id)
+	require.NoError(t, err)
+	a := fakeAgent(16)
+	attach(th, a, "ready")
+	th.mu.Lock()
+	f.s.onReadyLocked(f.ctx, th)
+	th.mu.Unlock()
+	replayed := withoutGetState(afterMark(t, sent(a)))
+	require.Len(t, replayed, 2, replayed)
+	assert.Contains(t, replayed[1], `"type":"guided_goal"`)
+	assert.Contains(t, replayed[1], `"orynKey":"`+first.Key+`"`)
+	f.appendLines(th, th.orbID, "main.jsonl", 0, `{"type":"message","id":"d1","parentId":null,"message":{"role":"developer","synthetic":true,"attribution":"agent","content":[{"type":"text","text":"\u0060/guided-goal\u0060: goal mode"}],"timestamp":1}}`)
+	f = f.restart()
+	_, err = f.s.get(f.ctx, th.id)
+	require.NoError(t, err)
+	row, err := f.st.Q.GetThread(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupFrames)
 }
 
 // goal / loop 开场：重启时若会话里已有消息（开启命令已被受理、应答丢在重启里），不再重发。
