@@ -125,12 +125,26 @@ case "$*" in
 *) exit 2;;
 esac`
 
-// TestPaymentsServeHelper 在独立的子进程里模拟 link-cli 的无状态 HTTP MCP。
+// TestPaymentsServeHelper 在独立的子进程里模拟 link-cli 的无状态 HTTP MCP：监听成功后才打印监听行。
 func TestPaymentsServeHelper(t *testing.T) {
 	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "--" {
 		return
 	}
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	port := os.Args[len(os.Args)-1]
+	ln, err := net.Listen("tcp4", "127.0.0.1:"+port)
+	if err != nil {
+		// 慢一点退出：这段时间里探测能连上占着端口的别的服务。
+		fmt.Fprintln(os.Stderr, "listen:", err)
+		time.Sleep(time.Second)
+		os.Exit(1)
+	}
+	fmt.Printf("link-cli MCP server listening on http://127.0.0.1:%s/mcp\n", port)
+	t.Fatal(http.Serve(ln, mcpHandler()))
+}
+
+// mcpHandler 回应 initialize 与 tools/list。
+func mcpHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any    `json:"id"`
 			Method string `json:"method"`
@@ -146,7 +160,6 @@ func TestPaymentsServeHelper(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%v,"result":{"protocolVersion":"2025-06-18","tools":[]}}`, req.ID)
 	})
-	t.Fatal(http.ListenAndServe("127.0.0.1:"+os.Args[len(os.Args)-1], h))
 }
 
 func fakeLink(t *testing.T, cfg *Config) {
@@ -187,7 +200,7 @@ func TestPaymentsLinkLogin(t *testing.T) {
 		return !link.Active && link.Server.State == "failed" && link.Server.Error != nil && strings.Contains(*link.Server.Error, "cannot bind")
 	}, 2*time.Second, 10*time.Millisecond)
 	_, _, err = h.Get(agentcfg.MCPFile)
-	require.NoError(t, err, "服务重启期间不撤下 MCP")
+	require.ErrorIs(t, err, os.ErrNotExist, "服务进程没就绪时不发布 MCP")
 	require.Eventually(t, func() bool { return s.Status(ctx).Link.Active }, 5*time.Second, 10*time.Millisecond)
 	link := s.Status(ctx).Link
 	assert.Nil(t, link.Login)
@@ -230,6 +243,36 @@ func TestPaymentsLinkLogin(t *testing.T) {
 	b, _, err = h.Get(agentcfg.MCPFile)
 	require.NoError(t, err)
 	assert.Equal(t, original, string(b))
+}
+
+// 端口被别的 MCP 服务占着时，自己的子进程监听失败：即使探测能连上那个服务，也不把端口交给 Bots。
+func TestPaymentsLinkPortTaken(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfig(t)
+	fakeLink(t, &cfg)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	cfg.LinkPort = ln.Addr().(*net.TCPAddr).Port
+	foreign := &http.Server{Handler: mcpHandler()}
+	go func() { _ = foreign.Serve(ln) }()
+	t.Cleanup(func() { _ = foreign.Close() })
+	home := filepath.Join(cfg.LinkDir, "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "approved"), nil, 0o600))
+	var changes atomic.Int32
+	cfg.OnChange = func() { changes.Add(1) }
+	s := start(t, cfg)
+	require.NoError(t, s.UpdateSettings(ctx, nil, new(true)))
+	require.Eventually(t, func() bool {
+		srv := s.Status(ctx).Link.Server
+		return srv.State == apigen.PaymentsLinkServerFailed && srv.Error != nil && strings.Contains(*srv.Error, "listen:")
+	}, 5*time.Second, 10*time.Millisecond)
+	link := s.Status(ctx).Link
+	assert.Equal(t, apigen.PaymentsLinkSignedIn, link.Account.State)
+	assert.False(t, link.Active)
+	_, _, err = s.BotsHome().Get(agentcfg.MCPFile)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Zero(t, changes.Load())
 }
 
 func TestPaymentsLinkExpiredFailedAndCancel(t *testing.T) {

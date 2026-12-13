@@ -34,7 +34,8 @@ func (s *Service) mcpConflict() (conflict, valid bool) {
 
 func (h *Home) inject(content []byte) ([]byte, bool) {
 	h.svc.mu.Lock()
-	want := h.svc.wantsLinkLocked() && h.svc.ctx.Err() == nil
+	// 只有自己的 serve 子进程报告监听成功并就绪后才发布这个端口：端口可能被别的进程占着。
+	want := h.svc.wantsLinkLocked() && h.svc.ctx.Err() == nil && h.svc.server.running()
 	h.svc.mu.Unlock()
 	if !want {
 		return content, false

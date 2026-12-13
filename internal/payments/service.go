@@ -110,6 +110,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.server.url = fmt.Sprintf("http://127.0.0.1:%d/mcp", cfg.LinkPort)
+	s.server.onChange = s.Refresh
 	s.alipay.probe(s.ctx)
 	s.link.probe(s.ctx)
 	s.account = s.readAccount(s.ctx, s.link.installed())
@@ -131,7 +132,7 @@ func (s *Service) wantsLinkLocked() bool {
 	return s.linkEnabled && s.link.installed() && s.account.State == apigen.PaymentsLinkSignedIn
 }
 
-// applyLocked 只因工具可用性变化而刷新助手，不因服务进程的临时故障刷新。
+// applyLocked 在工具可用性变化时报告 true：支付宝可用与否；Link 只在自己的 serve 子进程就绪时交给 Bots，进程退出即撤下。
 func (s *Service) applyLocked() bool {
 	if s.ctx.Err() != nil {
 		return false
@@ -143,7 +144,7 @@ func (s *Service) applyLocked() bool {
 		s.server.stop()
 	}
 	conflict, valid := s.mcpConflict()
-	active, exposed := s.alipayEnabled && s.alipay.installed(), want && !conflict && valid
+	active, exposed := s.alipayEnabled && s.alipay.installed(), want && !conflict && valid && s.server.running()
 	changed := active != s.active || exposed != s.exposed
 	s.active, s.exposed, s.conflict = active, exposed, conflict
 	return changed
@@ -169,7 +170,7 @@ func (s *Service) Status(ctx context.Context) apigen.PaymentsStatus {
 	st := apigen.PaymentsStatus{
 		Alipay: apigen.PaymentsAlipay{Enabled: s.alipayEnabled, Active: s.active, Binary: s.alipay.status},
 		Link: apigen.PaymentsLink{Enabled: s.linkEnabled, Binary: s.link.status, Account: s.account, Login: s.login,
-			Active: s.exposed && server.State == apigen.PaymentsLinkServerRunning, Conflict: s.conflict, Server: server, ServerName: serverName},
+			Active: s.exposed, Conflict: s.conflict, Server: server, ServerName: serverName},
 	}
 	s.mu.Unlock()
 	if changed && s.cfg.OnChange != nil {
