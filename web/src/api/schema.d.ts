@@ -15678,6 +15678,12 @@ export interface components {
         };
         OrbDesktopControl: {
             state: components["schemas"]["OrbDesktopControlState"];
+            /**
+             * @description agent 最近确实操作过这块屏（与 `state` 独立）：CDP 前门转发了客户端的命令，或线程 eval 的实时输出里出现了新的
+             *     `computer` 调用；最后一次操作满 60s 清除。`state=agent` 只表示有线程在回合中，「Agent 正在用电脑」以两者同时成立为准。
+             *     只在为真时出现；省略（含旧 orbd）即为假
+             */
+            agentUsing?: boolean;
             /** @description 用户持有控制（`state=ask` 时也可能为真：作答后回到 `user`）；为真时 CDP 前门挂起 agent 的浏览器命令 */
             userHeld: boolean;
             /** @description `userHeld` 时：接管的时间 */

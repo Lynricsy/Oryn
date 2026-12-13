@@ -361,6 +361,8 @@ export class MockDesktop {
 		return {
 			state,
 			userHeld: since !== undefined,
+			// mock 里回合进行中即模拟 agent 在操作桌面
+			...(this.working.has(key) ? { agentUsing: true } : {}),
 			...(since !== undefined ? { userSince: since } : {}),
 			...(ask ? { ask } : {}),
 			...(this.demos.has(key) ? { demo: this.demos.get(key) } : {}),

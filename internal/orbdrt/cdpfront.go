@@ -339,7 +339,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 		if err != nil {
 			return err
 		}
-		gated := (h.op == 1 || h.op == 2) && d.userHeld()
+		gated := (h.op == 1 || h.op == 2) && d.cdpCommand()
 		if !gated {
 			if h.op == 1 && h.fin && h.n <= cdpScanFrame {
 				scan = slices.Grow(scan[:0], int(h.n))[:h.n]

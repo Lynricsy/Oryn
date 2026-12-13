@@ -1,6 +1,7 @@
 package orbdrt
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,10 @@ import (
 //
 // 用户持有控制（userHeld）期间 CDP 前门挂起 agent 的浏览器命令（cdpfront.go）；接管与交还时若有线程在工作，
 // 经 steer 通知 agent。computer 工具直接作用于 X 显示、无法拦截，steer 是它唯一的约束手段。
+//
+// agentUsing 与 state 独立，表示 agent 最近确实操作过这块屏：CDP 前门转发了客户端的命令，或线程 eval 的实时输出里
+// 出现了新的 computer 调用（statusEvents 的 op=computer）。连续 AgentUse 没有新操作即清除。state=agent 只说明
+// 有线程在回合中，Web 的「Agent 正在用电脑」以两者同时成立为准。
 
 // DeskControlTimings 是桌面控制的时限。
 type DeskControlTimings struct {
@@ -36,9 +41,14 @@ type DeskControlTimings struct {
 	// CDPHold：用户持有控制时 CDP 前门挂起单条命令的上限。45s 低于常见 CDP 客户端的协议超时（Puppeteer 180s），
 	// agent 因此拿到的是一条说明原因的错误，而不是含糊的超时。
 	CDPHold time.Duration
+	// AgentUse：agent 最后一次操作桌面之后 agentUsing 保持这么久（0 取默认值）。agent 两步操作之间要等模型思考，
+	// 通常十几到几十秒；60s 让连续操作期间不闪断，停手之后一分钟内收起。
+	AgentUse time.Duration
 }
 
-var defaultDeskControlTimings = DeskControlTimings{UserIdle: 10 * time.Minute, ViewerGrace: 60 * time.Second, CDPHold: 45 * time.Second}
+var defaultDeskControlTimings = DeskControlTimings{
+	UserIdle: 10 * time.Minute, ViewerGrace: 60 * time.Second, CDPHold: 45 * time.Second, AgentUse: 60 * time.Second,
+}
 
 // desktop_ask_user 的请求格式（oryn-orb.ts、web/src/lib/desktop-ask.ts 与此处三处一致，见 docs/protocol.md）：
 // 标题「需要你操作桌面（<事项>）：<原因>」（other 不带括号），选项恰为「完成」「跳过」。
@@ -97,8 +107,13 @@ type deskControl struct {
 	working       map[string]bool
 	asks          map[string]deskAsk // requestId →
 	seq           int
-	timer         *time.Timer
-	gen           int // 自动交还计时器的代数：旧计时器触发时直接返回
+	// using：agent 最近操作过桌面（agentUsing），usedAt 是最后一次操作的时间，见 touchAgentUseLocked。
+	using  bool
+	usedAt time.Time
+	// computerSeen：线程 id → eval 调用 id → 已见到的 computer 调用数。回合结束或进程退出时清掉该线程的记录。
+	computerSeen map[string]map[string]int
+	timer        *time.Timer
+	gen          int // 自动交还计时器的代数：旧计时器触发时直接返回
 	// hold 是持有代际：每次接管、续期与交还加一。演示开录失败时据此判断本次代为接管的控制是否原样未动（deskdemo.go startDemo）。
 	hold int
 	// recording：录制器有录制在进行或正在开始（deskrecord.go 在 deskRecorder.mu 下维护）。为 true 时，会放开人工输入的
@@ -119,6 +134,9 @@ func (c *deskControl) view() apigen.OrbDesktopControl {
 	out := apigen.OrbDesktopControl{State: apigen.OrbDesktopControlStateIdle, UserHeld: c.userHeld}
 	if c.userHeld {
 		out.UserSince = new(c.since.UnixMilli())
+	}
+	if c.using {
+		out.AgentUsing = new(true)
 	}
 	switch {
 	case len(c.asks) > 0:
@@ -360,11 +378,33 @@ type agentFrameHead struct {
 	IsTerminal *bool    `json:"isTerminal"`
 }
 
+// evalComputerMarker 是 eval 实时输出里 computer 调用的状态事件（omp 以 JSON.stringify 输出，紧凑无空格）。
+// 输出文本与代码里的同样字样被转义成 \"op\":\"computer\"，不会命中。
+var evalComputerMarker = []byte(`"op":"computer"`)
+
+// evalUpdate 是 tool_execution_update 帧里 computer 调用计数关心的字段。
+type evalUpdate struct {
+	ToolCallID    string `json:"toolCallId"`
+	PartialResult struct {
+		Details struct {
+			Cells []struct {
+				StatusEvents []struct {
+					Op string `json:"op"`
+				} `json:"statusEvents"`
+			} `json:"cells"`
+		} `json:"details"`
+	} `json:"partialResult"`
+}
+
 // observeAgentFrame 处理 omp → 控制面的帧：agent_start / agent_end 维护「工作中」，
-// desktop_ask_user 的 select 请求登记为待答，cancel 撤销。其余类型不解析。
+// desktop_ask_user 的 select 请求登记为待答，cancel 撤销；tool_execution_update 里新出现的 computer 调用
+// 记一次 agent 使用桌面（observeEvalComputer）。其余类型不解析。
 func (d *desktop) observeAgentFrame(threadID, typ string, frame []byte) {
 	switch typ {
 	case "agent_start", "agent_end", "extension_ui_request":
+	case "tool_execution_update":
+		d.observeEvalComputer(threadID, frame)
+		return
 	default:
 		return
 	}
@@ -383,6 +423,7 @@ func (d *desktop) observeAgentFrame(threadID, typ string, frame []byte) {
 			// 与控制面 threads/live.go 一致：isTerminal=false 的 agent_end 不结束回合
 			if h.IsTerminal == nil || *h.IsTerminal {
 				delete(c.working, threadID)
+				delete(c.computerSeen, threadID)
 			}
 		case "extension_ui_request":
 			switch {
@@ -403,6 +444,80 @@ func (d *desktop) observeAgentFrame(threadID, typ string, frame []byte) {
 	})
 }
 
+// observeEvalComputer 处理 eval 的实时输出：每次 computer 调用在 cells[].statusEvents 里追加一条 op=computer，
+// 后续输出帧会重复带上已有的事件，因此按调用记已见到的条数，只有条数增加才算一次新操作。
+func (d *desktop) observeEvalComputer(threadID string, frame []byte) {
+	if !bytes.Contains(frame, evalComputerMarker) {
+		return
+	}
+	var u evalUpdate
+	if json.Unmarshal(frame, &u) != nil || u.ToolCallID == "" {
+		return
+	}
+	n := 0
+	for _, cell := range u.PartialResult.Details.Cells {
+		for _, ev := range cell.StatusEvents {
+			if ev.Op == "computer" {
+				n++
+			}
+		}
+	}
+	d.mu.Lock()
+	c := &d.ctl
+	seen := c.computerSeen[threadID]
+	if n <= seen[u.ToolCallID] {
+		d.mu.Unlock()
+		return
+	}
+	if seen == nil {
+		if c.computerSeen == nil {
+			c.computerSeen = map[string]map[string]int{}
+		}
+		seen = map[string]int{}
+		c.computerSeen[threadID] = seen
+	}
+	seen[u.ToolCallID] = n
+	d.touchAgentUseLocked(time.Now())
+}
+
+// cdpCommand 在 CDP 前门转发客户端的一条数据消息（CDP 命令）之前调用：记一次 agent 使用桌面，
+// 返回用户是否持有控制（持有时命令要挂起）。
+func (d *desktop) cdpCommand() bool {
+	d.mu.Lock()
+	held := d.ctl.userHeld
+	d.touchAgentUseLocked(time.Now())
+	return held
+}
+
+// touchAgentUseLocked 记一次 agent 操作桌面并释放 mu：已在用时只刷新时间；否则置 agentUsing、上报，
+// 并在 AgentUse 之后检查是否该清除（agentUseExpired）。调用方持有 mu。
+func (d *desktop) touchAgentUseLocked(now time.Time) {
+	c := &d.ctl
+	c.usedAt = now
+	if c.using {
+		d.mu.Unlock()
+		return
+	}
+	before := d.controlLocked()
+	c.using = true
+	time.AfterFunc(d.ctlT.AgentUse, d.agentUseExpired)
+	d.finishObserveLocked(before)
+}
+
+// agentUseExpired 在最后一次操作满 AgentUse 时清除 agentUsing 并上报；期间又有操作就按剩余时间再等。
+func (d *desktop) agentUseExpired() {
+	d.mu.Lock()
+	c := &d.ctl
+	if left := d.ctlT.AgentUse - time.Since(c.usedAt); left > 0 {
+		time.AfterFunc(left, d.agentUseExpired)
+		d.mu.Unlock()
+		return
+	}
+	before := d.controlLocked()
+	c.using = false
+	d.finishObserveLocked(before)
+}
+
 // observeAgentCommand 处理控制面 → omp 的 extension_ui_response：对应的待答请求已作答。
 func (d *desktop) observeAgentCommand(line []byte) {
 	var h struct {
@@ -418,6 +533,7 @@ func (d *desktop) observeAgentCommand(line []byte) {
 func (d *desktop) agentExited(threadID string) {
 	d.changeControl(func(c *deskControl) {
 		delete(c.working, threadID)
+		delete(c.computerSeen, threadID)
 		for id, a := range c.asks {
 			if a.v.ThreadID == threadID {
 				delete(c.asks, id)
@@ -426,7 +542,7 @@ func (d *desktop) agentExited(threadID string) {
 	})
 }
 
-// changeControl 在 mu 下用 apply 修改 working / asks / seq（apply 不碰其它字段），控制状态有变化时唤醒等待者并上报。
+// changeControl 在 mu 下用 apply 修改 working / asks / seq / computerSeen（apply 不碰其它字段），控制状态有变化时唤醒等待者并上报。
 // 有录制在进行时，先在副本上试算：这次变化会放开人工输入（needRecordStop）就解锁、结束录制并等 ffmpeg 退出，
 // 再加锁按当时的状态重来，直到不再有录制。因此新状态写进 d.ctl（被 onState、上报与 snapshot 看到）一定晚于
 // ffmpeg 退出；没有录制时与直接修改完全相同。

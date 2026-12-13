@@ -184,6 +184,77 @@ func TestDesktopControlTransitions(t *testing.T) {
 	e.wait("exited", controlIs(apigen.OrbDesktopControlStateIdle, false))
 }
 
+// evalFrame 是一条 eval 的 tool_execution_update：cell 的 statusEvents 里有 n 条 computer 调用，output 是输出文本。
+func evalFrame(callID string, n int, output string) []byte {
+	evs := make([]map[string]string, 0, n+1)
+	evs = append(evs, map[string]string{"op": "phase", "title": "x"})
+	for range n {
+		evs = append(evs, map[string]string{"op": "computer", "detail": "desktop.screenshot()"})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"type": "tool_execution_update", "toolCallId": callID, "toolName": "eval", "args": map[string]string{"code": `{"op":"computer"}`},
+		"partialResult": map[string]any{"details": map[string]any{"cells": []any{
+			map[string]any{"index": 0, "status": "running", "output": output, "statusEvents": evs},
+		}}},
+	})
+	return b
+}
+
+func agentUsingIs(v bool) func(apigen.LinkCtlDesktopStateParams) bool {
+	return func(s apigen.LinkCtlDesktopStateParams) bool { return (controlOf(s).AgentUsing != nil) == v }
+}
+
+func TestDesktopAgentUsing(t *testing.T) {
+	e := newDeskEnv(t, func(c *Config) {
+		c.DesktopControlTimings = &DeskControlTimings{UserIdle: time.Hour, ViewerGrace: time.Hour, CDPHold: time.Second, AgentUse: 300 * time.Millisecond}
+	})
+	d := e.rt.desk
+	const tid = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ad"
+	fakeAgent(t, e.rt, tid)
+	stillOff := func(msg string) {
+		t.Helper()
+		time.Sleep(100 * time.Millisecond)
+		assert.Nil(t, controlOf(d.snapshot()).AgentUsing, msg)
+	}
+
+	// 回合开始但没碰桌面：state=agent，agentUsing 为假
+	d.observeAgentFrame(tid, "agent_start", []byte(`{"type":"agent_start"}`))
+	e.wait("agent", controlIs(apigen.OrbDesktopControlStateAgent, false))
+	stillOff("回合中不等于在用桌面")
+
+	// 只有输出与代码里出现（被转义的）字样，不算
+	d.observeAgentFrame(tid, "tool_execution_update", evalFrame("e1", 0, `{"op":"computer"}`))
+	stillOff("转义的字样不算 computer 调用")
+
+	// 新的 computer 调用：置位，满 AgentUse 后清除
+	d.observeAgentFrame(tid, "tool_execution_update", evalFrame("e1", 1, ""))
+	e.wait("using", agentUsingIs(true))
+	e.wait("expired", agentUsingIs(false))
+	// 同一调用的后续输出帧重复带着旧事件：不算新操作
+	d.observeAgentFrame(tid, "tool_execution_update", evalFrame("e1", 1, "more output"))
+	stillOff("旧事件不重复计")
+	// 条数增加：又一次操作
+	d.observeAgentFrame(tid, "tool_execution_update", evalFrame("e1", 2, ""))
+	e.wait("using again", agentUsingIs(true))
+	e.wait("expired again", agentUsingIs(false))
+
+	// 回合结束清掉该线程的计数，记录不会随回合累积
+	d.observeAgentFrame(tid, "agent_end", []byte(`{"type":"agent_end"}`))
+	d.mu.Lock()
+	assert.Empty(t, d.ctl.computerSeen)
+	d.mu.Unlock()
+
+	// CDP 前门转发命令：置位
+	e.wait("display", displayIs(true))
+	resp, b := newOrbHTTP(t, e.cp, e.rt).do(http.MethodDelete, "/desktop/profile", nil, nil, nil)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
+	c := cdpConn(t, e)
+	r, _ := cdpRoundTrip(t, c, `{"id":1,"method":"Storage.getCookies"}`)
+	require.Nil(t, r.Error)
+	e.wait("cdp using", agentUsingIs(true))
+	e.wait("cdp expired", agentUsingIs(false))
+}
+
 func TestDesktopControlAutoRelease(t *testing.T) {
 	t.Run("idle", func(t *testing.T) {
 		e := newDeskEnv(t, func(c *Config) {

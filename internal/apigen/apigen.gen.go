@@ -15223,6 +15223,11 @@ type OrbDesktopAskKind string
 
 // OrbDesktopControl defines model for OrbDesktopControl.
 type OrbDesktopControl struct {
+	// AgentUsing agent 最近确实操作过这块屏（与 `state` 独立）：CDP 前门转发了客户端的命令，或线程 eval 的实时输出里出现了新的
+	// `computer` 调用；最后一次操作满 60s 清除。`state=agent` 只表示有线程在回合中，「Agent 正在用电脑」以两者同时成立为准。
+	// 只在为真时出现；省略（含旧 orbd）即为假
+	AgentUsing *bool `json:"agentUsing,omitempty"`
+
 	// Ask `state=ask` 时：最早的那条待答请求
 	Ask *OrbDesktopAsk `json:"ask,omitempty"`
 

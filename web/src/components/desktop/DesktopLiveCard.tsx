@@ -1,5 +1,6 @@
 /**
- * 对话里的桌面实时预览卡（触屏）：agent 正在操作线程 orb 的桌面时，输入坞里多一行：左侧小缩略图，
+ * 对话里的桌面实时预览卡（触屏）：agent 正在操作线程 orb 的桌面时（控制状态 agent，且 orbd 报 agentUsing：
+ * 最近一分钟内经 CDP 发过浏览器命令或调用过 computer），输入坞里多一行：左侧小缩略图，
  * 右侧「Agent 正在用电脑」与提示；点整行打开桌面（触屏上就是 Desktop 的全屏页，见 DesktopPanel）。
  *
  * 缩略图是一条只看的桌面连接（「适应」缩放、低画质，不发任何输入），占一个观看者名额（orbd 每屏 8 个）。
@@ -39,7 +40,8 @@ export function DesktopLiveCard({
 		!orb ||
 		orb.state !== "ready" ||
 		!desktop?.displayReady ||
-		deriveDesktopControl(desktop.control).state !== "agent"
+		deriveDesktopControl(desktop.control).state !== "agent" ||
+		!desktop.control?.agentUsing
 	)
 		return null;
 	return <LiveCard orbId={orb.id} live={!paused && !away} />;
