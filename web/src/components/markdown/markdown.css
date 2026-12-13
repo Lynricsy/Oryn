@@ -419,6 +419,10 @@
 	width: auto;
 	border: 1px solid var(--line);
 }
+/* 表格格子里的预览：压低高度，免得一张截图把整张表撑开 */
+:where(td, th) .md-embed-block > img {
+	max-height: 10rem;
+}
 /* 放映框：宽高比由行内 style 预留（元数据到之前按 16:9） */
 .md-embed-video {
 	display: block;
