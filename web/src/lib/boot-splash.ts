@@ -13,9 +13,9 @@
  */
 
 /** 品牌标飞向落点的时长。 */
-const FLY_MS = 800;
+const FLY_MS = 360;
 /** 淡出时长，与 CSS 里 `.boot-splash` 各层的 opacity 过渡一致。 */
-const FADE_MS = 280;
+const FADE_MS = 140;
 
 /** 阶段写在 `#boot-splash[data-phase]`：shown（静态标记的初值）→ flying / fading → gone。 */
 

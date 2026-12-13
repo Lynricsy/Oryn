@@ -1784,7 +1784,28 @@ mod tests {
     #[test]
     fn activity_event_parses() {
         let e: Event = serde_json::from_str(r#"{"type":"activity"}"#).unwrap();
-        assert_eq!(e, Event::Activity);
+        assert_eq!(e, Event::Activity { url: None });
+        for (encoded, expected) in [
+            ("%2Fassistant%2Fb%2Fbot_writer", "/assistant/b/bot_writer"),
+            (
+                "%2Fassistant%2FT-01932f6e-8d1a-7c3b-9f2e-0123456789ab",
+                "/assistant/T-01932f6e-8d1a-7c3b-9f2e-0123456789ab",
+            ),
+            (
+                "%2Fassistant%2Frooms%2Froom_01JHXD6210DF116EQG76310V0E",
+                "/assistant/rooms/room_01JHXD6210DF116EQG76310V0E",
+            ),
+            ("%2Fsettings%2Fassistant", "/settings/assistant"),
+        ] {
+            let e: Event = serde_json::from_value(json!({
+                "type": "activity", "url": format!("oryn://go?path={encoded}"),
+            }))
+            .unwrap();
+            let Event::Activity { url: Some(url) } = e else {
+                panic!("missing activity URL");
+            };
+            assert_eq!(crate::deeplink::parse(&url).as_deref(), Some(expected));
+        }
     }
 
     #[test]

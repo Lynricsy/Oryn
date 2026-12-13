@@ -604,7 +604,11 @@ pub enum Event {
         url: Option<String>,
     },
     /// 先前的 Activity 已被系统销毁（不是配置变更），同一进程里又新建了 Activity：Rust 要为它重建主窗口。
-    Activity,
+    /// `url` 仅为这次新收到的 VIEW 深链接，不是销毁前的页面，也不是从任务历史恢复的旧链接。
+    Activity {
+        #[serde(default)]
+        url: Option<String>,
+    },
     /// 原生底栏被点了一项（iOS；点已选中项同样上报）。
     TabBar {
         id: String,

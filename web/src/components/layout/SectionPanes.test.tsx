@@ -151,6 +151,15 @@ describe("SectionPanes", () => {
 		expect(index()).toBe("0");
 	});
 
+	it("直达线程时不挂载离屏列表，切换分区后保留已访问列表", () => {
+		mount("/t/T-1");
+		expect(screen.queryByTestId("sidebar-assistant")).toBeNull();
+		act(() => go("/assistant"));
+		const assistant = screen.getByTestId("sidebar-assistant");
+		act(() => go("/t/T-1"));
+		expect(screen.getByTestId("sidebar-assistant")).toBe(assistant);
+	});
+
 	it("切到「更多」再回来：同一个 DOM 节点，滚动位置与分组收起状态都在", async () => {
 		mount("/");
 		const scroller = screen.getByTestId("threads-scroll");

@@ -19,6 +19,7 @@ import {
 	roomKeys,
 	usePutRoomBoard,
 	useRealtimeRoomsSync,
+	warmRoom,
 } from "./room-queries";
 
 const ROOM = "room_01JDROOMLAUNCH000000000001";
@@ -50,12 +51,14 @@ const roomOf = (p: Partial<Room>): Room => ({
 
 /** 服务端的全部行（从旧到新）；`GET messages` 从新到旧按 limit / cursor 切。 */
 let rows: RoomMessage[] = [];
+let pageLimit = Infinity;
 let calls: URL[] = [];
 /** `rooms/{id}/board` 的回应 */
 let boardReply: () => Response;
 
 beforeEach(() => {
 	rows = [];
+	pageLimit = Infinity;
 	calls = [];
 	boardReply = () => Response.json({ version: 0, text: "" });
 	vi.stubGlobal(
@@ -65,9 +68,15 @@ beforeEach(() => {
 			const url = new URL(req.url, "http://x");
 			calls.push(url);
 			if (url.pathname.endsWith("/messages")) {
-				const limit = Number(url.searchParams.get("limit") ?? 100);
+				const limit = Math.min(
+					Number(url.searchParams.get("limit") ?? 100),
+					pageLimit,
+				);
 				const items = [...rows].reverse().slice(0, limit);
-				return Response.json({ items } satisfies Schemas["RoomMessagePage"]);
+				return Response.json({
+					items,
+					nextCursor: rows.length > limit ? items.at(-1)?.seq : undefined,
+				} satisfies Schemas["RoomMessagePage"]);
 			}
 			if (url.pathname.endsWith("/read"))
 				return new Response(null, { status: 204 });
@@ -96,6 +105,44 @@ const loaded = (qc: QueryClient) =>
 			roomKeys.messages(ROOM),
 		)
 		?.pages[0]?.items.map((m) => m.seq);
+
+it("房间意图跳过新鲜期，补齐首页并保留已读过的旧页，不刷新别的房间", async () => {
+	const qc = seeded([2]);
+	qc.setQueryData(roomKeys.messages(ROOM), {
+		pages: [{ items: [line(2)], nextCursor: 2 }, { items: [line(1)] }],
+		pageParams: [undefined, 2],
+	});
+	qc.setQueryData(roomKeys.room(ROOM), roomOf({ seq: 2 }));
+	pageLimit = 2;
+	rows = [1, 2, 3].map(line);
+	await warmRoom(qc, ROOM);
+	expect(loaded(qc)).toEqual([3, 2]);
+	expect(
+		qc.getQueryData<InfiniteData<Schemas["RoomMessagePage"]>>(
+			roomKeys.messages(ROOM),
+		)?.pages[1]?.items,
+	).toEqual([line(1)]);
+	expect(calls.map((u) => u.pathname).sort()).toEqual([
+		`/api/v1/rooms/${ROOM}`,
+		`/api/v1/rooms/${ROOM}/messages`,
+	]);
+});
+
+it("断层时先显示最新页，沿新游标仍可向前翻；晚到的旧响应不回滚", async () => {
+	const qc = seeded([1, 2]);
+	pageLimit = 2;
+	rows = [1, 2, 3, 4, 5].map(line);
+	await warmRoom(qc, ROOM);
+	expect(loaded(qc)).toEqual([5, 4]);
+	expect(
+		qc.getQueryData<InfiniteData<Schemas["RoomMessagePage"]>>(
+			roomKeys.messages(ROOM),
+		)?.pages[0]?.nextCursor,
+	).toBe(4);
+	rows = [1, 2, 3].map(line);
+	await warmRoom(qc, ROOM);
+	expect(loaded(qc)).toEqual([5, 4]);
+});
 
 describe("catchUpRoom", () => {
 	it("只取缺的几行并入首页（从新到旧），不让行查询失效", async () => {

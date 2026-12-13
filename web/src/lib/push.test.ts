@@ -275,4 +275,20 @@ describe("registerServiceWorker：应答 service worker 的握手", () => {
 		expect(navigate).toHaveBeenCalledWith("/t/x");
 		expect(port.postMessage).toHaveBeenCalledWith({ ok: true });
 	});
+
+	it("新接收器先就绪时，旧接收器的清理不能吞掉后续点击", () => {
+		const off = registerServiceWorker({
+			navigate: vi.fn(),
+			showsToasts: () => false,
+		});
+		const navigate = vi.fn();
+		const stop = registerServiceWorker({ navigate, showsToasts: () => true });
+		off();
+		const url = "/assistant/rooms/room_A?from=push#recent";
+		const port = send({ type: "oryn.navigate", url });
+		expect(navigate).toHaveBeenCalledWith(url);
+		expect(port.postMessage).toHaveBeenCalledWith({ ok: true });
+		stop();
+		expect(send({ type: "oryn.probe" }).postMessage).not.toHaveBeenCalled();
+	});
 });

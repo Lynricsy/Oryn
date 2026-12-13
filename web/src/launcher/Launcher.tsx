@@ -210,7 +210,8 @@ export function Launcher(): ReactNode {
 			(r) => {
 				if (!live) return;
 				setInfo(r);
-				setState(r.state);
+				// 握手期间可能已收到换码、重试或配对结果；旧快照只补元数据。
+				setState((current) => current ?? r.state);
 				if (r.lang && r.lang !== i18n.language)
 					void i18n.changeLanguage(r.lang);
 			},

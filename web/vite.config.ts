@@ -227,6 +227,56 @@ function stripUnusedPhosphorWeights(): Plugin {
 	};
 }
 
+// 生产 Web：把首屏提示附在已有的同步主题脚本上，不增加阻塞请求。内容散列使再次启动不必等 theme-init.js 的 304。
+function bootAssets(): Plugin {
+	return {
+		name: "oryn-boot-assets",
+		apply: "build",
+		enforce: "post",
+		generateBundle(_, bundle) {
+			const html = bundle["index.html"];
+			if (html?.type !== "asset") return;
+			const source = ["./public/theme-init.js", "./scripts/boot-start.js"]
+				.map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
+				.join("\n");
+			const ref = this.emitFile({ type: "asset", name: "startup.js", source });
+			const page = String(html.source);
+			const attributes = process.env.VITE_MOCK === "1" ? [] : ["data-auth"];
+			// 只取当前路由的静态闭包，不提前拉入编辑器、预览器等二次动态导入。
+			for (const chunk of Object.values(bundle)) {
+				if (chunk.type !== "chunk" || !chunk.isDynamicEntry) continue;
+				const route = /^(Thread|Space|Assistant|Room|Settings|Stats)Page$/.exec(
+					chunk.name,
+				)?.[1];
+				if (!route) continue;
+				const files = new Set<string>();
+				function collect(file: string) {
+					const entry = bundle[file];
+					if (
+						files.has(file) ||
+						page.includes(`"/${file}"`) ||
+						entry?.type !== "chunk"
+					)
+						return;
+					files.add(file);
+					for (const css of entry.viteMetadata?.importedCss ?? [])
+						files.add(css);
+					for (const dep of entry.imports) collect(dep);
+				}
+				collect(chunk.fileName);
+				if (files.size)
+					attributes.push(
+						`data-${route.toLowerCase()}="${[...files].join(" ")}"`,
+					);
+			}
+			html.source = page.replace(
+				'src="/theme-init.js"',
+				`src="/${this.getFileName(ref)}" ${attributes.join(" ")}`,
+			);
+		},
+	};
+}
+
 // `--mode launcher`（`bun run build:launcher`）只构建桌面壳内置的连接页（launcher.html → dist-launcher/），其余不变
 export default defineConfig(({ mode }) => ({
 	plugins: [
@@ -234,7 +284,9 @@ export default defineConfig(({ mode }) => ({
 		react(),
 		tailwindcss(),
 		// 桌面壳连接页不含文件预览，不带 pdf.js 与 Office 预览资源
-		...(mode === "launcher" ? [] : [pdfjsAssets(), officeAssets()]),
+		...(mode === "launcher"
+			? []
+			: [pdfjsAssets(), officeAssets(), bootAssets()]),
 	],
 	build:
 		mode === "launcher"

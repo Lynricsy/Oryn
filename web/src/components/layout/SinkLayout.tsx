@@ -35,6 +35,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { SIDEBAR_MARK } from "../../lib/intent";
 import {
 	createSinkScroll,
 	nativeSink,
@@ -87,8 +88,6 @@ export function blocksSwipe(target: Element | null, stop: Element): boolean {
 
 /** 速度阈值（px/ms）：快速一甩即按方向吸附。 */
 const FLING = 0.3;
-/** 历史记录里的标记字段。 */
-const MARK = "orynSidebar";
 
 /** 松手吸附：速度够快按方向，否则按过半与否。返回是否停在打开。 */
 export function settleSink(progress: number, velocity: number): boolean {
@@ -121,7 +120,7 @@ function useReducedMotion(): boolean {
 
 function marked(): boolean {
 	const st = window.history.state as Record<string, unknown> | null;
-	return !!st && st[MARK] === true;
+	return !!st && st[SIDEBAR_MARK] === true;
 }
 
 /** 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示圆角、投影（`.sink-edge`）。 */
@@ -188,7 +187,7 @@ export function SinkLayout({
 		if (open) {
 			if (!marked())
 				window.history.pushState(
-					{ ...(window.history.state ?? {}), [MARK]: true },
+					{ ...(window.history.state ?? {}), [SIDEBAR_MARK]: true },
 					"",
 				);
 			return;

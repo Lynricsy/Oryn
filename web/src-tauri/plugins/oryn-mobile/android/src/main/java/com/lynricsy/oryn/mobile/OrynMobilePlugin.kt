@@ -218,12 +218,21 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
      * 进程留着时，Rust 那边已经没有主窗口：报 `activity` 让它为这个 Activity 重建，WebView 建好后照常走 [webViewCreated]。
      * 冷启动时插件还没创建，配置变更重建时窗口还在，都不报。
      */
-    fun activityCreated(activity: AppCompatActivity) {
+    fun activityCreated(activity: AppCompatActivity, restored: Boolean) {
       val p = instance ?: return
-      if (!p.link.activityCreated()) return
+      val intent = activity.intent
+      val creation = p.link.activityCreated(
+        intent?.action,
+        intent?.dataString,
+        restored,
+        fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+      ) ?: return
       p.activity = activity
       EventLog.log(activity, "plugin.activity")
-      p.trigger("event", JSObject().apply { put("type", "activity") })
+      p.trigger("event", JSObject().apply {
+        put("type", "activity")
+        creation.url?.let { put("url", it) }
+      })
     }
   }
 

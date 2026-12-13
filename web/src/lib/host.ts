@@ -654,13 +654,16 @@ function listeners<A extends unknown[]>() {
 			return () => set.delete(cb);
 		},
 		emit(...args: A) {
+			let received = false;
 			for (const cb of [...set]) {
 				try {
 					cb(...args);
+					received = true;
 				} catch (e) {
 					console.warn("[host] listener failed", e);
 				}
 			}
+			return received;
 		},
 	};
 }
@@ -1037,6 +1040,8 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 	const platform = PLATFORMS.find((p) => p === meta?.platform) ?? null;
 	/** 壳报告的窗口可见性；`host_ready` 返回前按可见处理。 */
 	let visible = true;
+	let visibilityRevision = 0;
+	let lastIntent = -1;
 	let reauthRequested = false;
 	const foreground = listeners<[]>();
 	const wake = listeners<[]>();
@@ -1063,18 +1068,27 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 			type?: unknown;
 			visible?: unknown;
 			path?: unknown;
+			intentSeq?: unknown;
 			share?: unknown;
 			cornerRadii?: unknown;
 			insets?: unknown;
 			id?: unknown;
 		} | null;
 		if (!d || typeof d !== "object") return;
-		if (d.type === "visibility" && typeof d.visible === "boolean")
+		if (d.type === "visibility" && typeof d.visible === "boolean") {
+			visibilityRevision++;
 			setVisible(d.visible);
-		else if (d.type === "wake") wake.emit();
-		else if (d.type === "navigate" && typeof d.path === "string")
-			navigate.emit(d.path);
-		else if (d.type === "update") update.emit();
+		} else if (d.type === "wake") wake.emit();
+		else if (d.type === "navigate" && typeof d.path === "string") {
+			// 只有路由接收器确实接手才确认；卸载中的文档让壳保留目标给新页面。
+			const seq = d.intentSeq;
+			if (typeof seq === "number" && seq <= lastIntent) {
+				ev.preventDefault();
+			} else if (navigate.emit(d.path)) {
+				if (typeof seq === "number") lastIntent = seq;
+				ev.preventDefault();
+			}
+		} else if (d.type === "update") update.emit();
 		else if (d.type === "share") {
 			const s = parseShare(d.share);
 			if (s) share.emit(s);
@@ -1133,12 +1147,19 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 		onNavigate: (cb) => navigate.add(cb),
 		onUpdate: (cb) => update.add(cb),
 		ready: async (lang, path) => {
+			const revision = visibilityRevision;
 			const r = await call<{
 				bridge?: number;
 				visible?: boolean;
 				pendingPath?: string | null;
-			}>("host_ready", { bridge: BRIDGE, lang, path });
-			if (typeof r?.visible === "boolean") setVisible(r.visible);
+				intentSeq?: number;
+			}>("host_ready", { bridge: BRIDGE, lang, path, navigationAck: true });
+			if (revision === visibilityRevision && typeof r?.visible === "boolean")
+				setVisible(r.visible);
+			if (r?.pendingPath && typeof r.intentSeq === "number") {
+				if (r.intentSeq <= lastIntent) return null;
+				lastIntent = r.intentSeq;
+			}
 			return r?.pendingPath || null;
 		},
 		notify: (notification) => {

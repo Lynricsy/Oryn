@@ -21,7 +21,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import { Composer } from "../components/composer/Composer";
@@ -74,6 +74,7 @@ import {
 	type TranscriptViewHost,
 } from "../components/transcript/context";
 import { FleetContext } from "../components/transcript/fleet";
+import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
@@ -82,6 +83,7 @@ import { assistantThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { useIntentKey } from "../lib/intent";
 import { usePresence } from "../lib/presence";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
@@ -252,10 +254,23 @@ export function ThreadPage(): ReactNode {
 		const th = s.threads[threadId];
 		return th?.kind === "assistant" ? assistantThreadPath(th) : undefined;
 	});
-	if (assistantPath) return <Navigate to={assistantPath} replace />;
+	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	return (
 		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
+	);
+}
+
+/** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
+function ChatRedirect({ pathname }: { pathname: string }): ReactNode {
+	const { search, hash, state } = useLocation();
+	const intentKey = useIntentKey();
+	return (
+		<Navigate
+			to={{ pathname, search, hash }}
+			state={intentKey ? state : undefined}
+			replace
+		/>
 	);
 }
 
@@ -265,7 +280,7 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	const spaces = useSpaces();
 	const id =
 		spaceOf ?? spaces.data?.spaces?.find((s) => s.threadId === threadId)?.id;
-	if (id) return <Navigate to={`/space/${id}`} replace />;
+	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
 	return (
@@ -275,6 +290,7 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 
 /** 线程页最近一次「进入」的线程与当前挂着的线程页数：区分真正切换线程与布局跨断点引起的重新挂载。 */
 let shownThread: string | null = null;
+let shownIntent: string | undefined;
 let shownCount = 0;
 
 // 同级标签的订阅只在当前页头里挂一份；orb / artifact 更新时不牵动整张转录纸面。
@@ -333,6 +349,7 @@ export function ThreadScreen({
 	hidden?: boolean;
 }): ReactNode {
 	const coordinator = variant === "coordinator";
+	const intentKey = useIntentKey();
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
@@ -423,6 +440,7 @@ export function ThreadScreen({
 			queueMicrotask(() => {
 				if (shownCount === 0) {
 					shownThread = null;
+					shownIntent = undefined;
 					closeSideAsk();
 				}
 			});
@@ -439,6 +457,18 @@ export function ThreadScreen({
 		onLoadEarlier: tail !== undefined ? loadEarlier : undefined,
 		onClose: closeDialog,
 	});
+	// 通知可以指向已挂载的同一线程。只消费一次，不因用户后来重开面板或跨断点重挂而再切回。
+	useLayoutEffect(() => {
+		if (!intentKey || shownIntent === intentKey) return;
+		shownIntent = intentKey;
+		cancelPendingReveal();
+		const ui = uiStore.getState();
+		if (!coordinator) {
+			ui.setThreadTab("agent");
+			if (ui.panelOpen && ui.panelMax) ui.togglePanelMax();
+		}
+		if (ui.dialog?.kind === "rewind") rewind.cancel();
+	}, [intentKey, coordinator, rewind.cancel]);
 	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
 	// 历史段只随条目、叶子、行键、提示与轨迹初值变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
 	const history = useMemo(
@@ -807,6 +837,7 @@ export function ThreadScreen({
 											// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
 											// 不能沿用上一线程的测高缓存、入场记录与贴底状态
 											key={threadId}
+											intentKey={intentKey}
 											items={transcriptItems}
 											footer={rewind.active ? undefined : transcriptFooter}
 											insetTop={topInset + bleedTop + (rewind.active ? 32 : 0)}

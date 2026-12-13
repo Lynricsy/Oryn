@@ -946,6 +946,7 @@ function TurnHead({
  */
 export const Transcript = memo(function Transcript({
 	items,
+	intentKey,
 	footer,
 	insetTop = 0,
 	insetBottom = 0,
@@ -958,6 +959,8 @@ export const Transcript = memo(function Transcript({
 	rewind,
 }: {
 	items: TranscriptItem[];
+	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
+	intentKey?: string;
 	footer?: ReactNode;
 	/** 顶部被玻璃页头覆盖的高度（px）。 */
 	insetTop?: number;
@@ -1569,6 +1572,25 @@ export const Transcript = memo(function Transcript({
 		/** 命中收在折叠行里：被收起的那一行的 key */
 		inner?: string;
 	} | null>(null);
+	const jumpToEnd = useCallback(
+		(mode: "jump" | "snap") => {
+			stick.current = true;
+			intentUntil.current = 0;
+			setAtBottom(true);
+			scrollToEnd(mode);
+		},
+		[scrollToEnd],
+	);
+	// 首次挂载已贴底。同一线程再次打开时，取消旧选区的暂停及定位工具卡的逐帧滚动。
+	const lastIntent = useRef(intentKey);
+	const resetSelection = selection.reset;
+	useLayoutEffect(() => {
+		if (!intentKey || lastIntent.current === intentKey) return;
+		lastIntent.current = intentKey;
+		setRevealed(null);
+		resetSelection();
+		jumpToEnd("snap");
+	}, [intentKey, resetSelection, jumpToEnd]);
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
@@ -1642,7 +1664,9 @@ export const Transcript = memo(function Transcript({
 		scroll();
 		if (rewindScrollNonce === 0) return;
 		// 工具卡展开后虚拟列表需要下一帧完成 ResizeObserver 重测，再居中一次确保不偏出视口
-		const id = requestAnimationFrame(() => requestAnimationFrame(scroll));
+		let id = requestAnimationFrame(() => {
+			id = requestAnimationFrame(scroll);
+		});
 		return () => cancelAnimationFrame(id);
 	}, [rewindSelectedKey, rewindScrollNonce, virtualizer]);
 
@@ -1939,12 +1963,7 @@ export const Transcript = memo(function Transcript({
 						title={t("transcript.jumpToEnd")}
 						className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
 						style={{ bottom: trayTop + 8 }}
-						onClick={() => {
-							stick.current = true;
-							intentUntil.current = 0;
-							setAtBottom(true);
-							scrollToEnd("jump");
-						}}
+						onClick={() => jumpToEnd("jump")}
 					>
 						<Icon name="arrowDown" size={14} />
 					</button>

@@ -31,7 +31,7 @@ import ReactMarkdown, {
 	type UrlTransform,
 } from "react-markdown";
 import { Link } from "react-router";
-import rehypeRaw from "rehype-raw";
+import type rawHtml from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -160,6 +160,28 @@ function useMath(needed: boolean): MathPlugins | null {
 		};
 	}, [needed, plugins]);
 	return needed ? plugins : null;
+}
+
+// 只有文档会解析内嵌 HTML。聊天不下载 parse5；加载期间仍走清洗链，不直接插入 HTML。
+type RawPlugin = typeof rawHtml;
+let rawPlugin: RawPlugin | undefined;
+function useDocumentHtml(enabled: boolean): RawPlugin | undefined {
+	const [plugin, setPlugin] = useState(() => rawPlugin);
+	useEffect(() => {
+		if (!enabled || plugin) return;
+		let alive = true;
+		void import("rehype-raw").then(
+			({ default: raw }) => {
+				rawPlugin = raw;
+				if (alive) setPlugin(() => raw);
+			},
+			(error) => console.warn("文档 HTML 解析器加载失败", error),
+		);
+		return () => {
+			alive = false;
+		};
+	}, [enabled, plugin]);
+	return enabled ? plugin : undefined;
 }
 
 // 只复用已离屏的图，避免在虚拟列表滚回或切回线程时重新测量整张图。
@@ -981,13 +1003,14 @@ export const Markdown = memo(function Markdown({
 		return list;
 	}, [document, math, mentionNames, hasEmbeds]);
 	// 内嵌 HTML 先解析成元素再统一清洗；先清洗再交给 KaTeX，避免其输出被剥掉样式类
+	const rehypeRaw = useDocumentHtml(document && source.includes("<"));
 	const rehypePlugins = useMemo<PluggableList>(
 		() => [
-			...(document ? [rehypeRaw] : []),
+			...(rehypeRaw ? [rehypeRaw] : []),
 			[rehypeSanitize, hasEmbeds ? embedSchema : schema],
 			...(math?.rehype ?? []),
 		],
-		[document, math, hasEmbeds],
+		[rehypeRaw, math, hasEmbeds],
 	);
 	const renderCtx = useMemo(() => ({ streaming, images }), [streaming, images]);
 	const chunks = useMemo(

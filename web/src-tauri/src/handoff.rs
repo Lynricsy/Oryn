@@ -2,7 +2,7 @@
 //!
 //! 活动类型 [`ACTIVITY_TYPE`]，`webpageURL = <已配对服务器的 origin><站内路径>`，`title` 是页面标题，`userInfo` 为空。
 //! 发送：页面 `host_activity_set` → [`activity`] 校验拼好 → iOS 交给 Swift 插件、macOS 交给 `handoff_mac`，其它平台不做。
-//! 接收（两端相同）：`webpageURL` 的 origin 必须等于本机已配对的服务器、路径是合法的站内路径（[`accept`]），然后 `open_path`；
+//! 接收（两端相同）：`webpageURL` 的 origin 必须等于本机已配对的服务器、路径是合法的站内路径（[`accept`]），然后交给窗口；
 //! 否则忽略并记事件日志 `handoff.rejected`。iOS 上 tao 把接力的 `webpageURL` 转成 `RunEvent::Opened`，由深链接插件交给
 //! [`crate::deeplink::open_url`]；macOS 上 tao 的应用代理只认浏览器类型的活动，由 `handoff_mac` 接管。
 
@@ -71,20 +71,24 @@ pub fn accept(url: &str, server: Option<&str>) -> Result<String, &'static str> {
 /// 收到一次接力（iOS 经深链接插件，macOS 经 `handoff_mac`）：按已配对的服务器校验后打开。
 pub fn receive(app: &AppHandle, url: &str) {
     let Some(d) = host::desktop(app) else { return };
-    let (app, url) = (app.clone(), url.to_string());
-    tauri::async_runtime::spawn(async move {
-        let server = d.core.lock().await.config().server_url.clone();
-        match accept(&url, server.as_deref()) {
-            Ok(path) => {
-                eventlog::log("handoff.received", json!({"path": path}));
-                host::open_path(&app, &path);
-            }
-            Err(reason) => eventlog::log(
-                "handoff.rejected",
-                json!({"reason": reason, "url": eventlog::redact_url(&url)}),
-            ),
+    // 同步校验并入队：不排在网络请求的会话锁之后，旧接力不会晚于新通知才成为待开路径。
+    let accepted = {
+        let mut nav = d.nav();
+        accept(url, nav.server.as_deref()).map(|path| {
+            let delivery = nav.queue(&path);
+            (path, delivery)
+        })
+    };
+    match accepted {
+        Ok((path, delivery)) => {
+            eventlog::log("handoff.received", json!({"path": path}));
+            host::deliver_path(app, &d, &path, delivery);
         }
-    });
+        Err(reason) => eventlog::log(
+            "handoff.rejected",
+            json!({"reason": reason, "url": eventlog::redact_url(url)}),
+        ),
+    }
 }
 
 /// 这个平台能发 Handoff（其它平台 `host_activity_set` 什么也不做）。

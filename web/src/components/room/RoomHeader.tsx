@@ -6,7 +6,7 @@
  * - 手机（compact）：成员条与菜单收进一枚按钮，点开是「成员与设置」底部抽屉（`Dialog` 在窄屏即底部抽屉）。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type Room,
@@ -41,11 +41,13 @@ function memberStatus(m: RoomMember, t: TFunction): string | undefined {
 }
 
 export function RoomHeader({
+	intentKey,
 	room,
 	layout,
 	compact,
 	nameOf,
 }: {
+	intentKey?: string;
 	room: Room;
 	layout: ScreenHeaderLayout;
 	compact: boolean;
@@ -53,6 +55,10 @@ export function RoomHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState<Open>(null);
+	// 只收起浏览用的成员抽屉，不丢白板、名称或成员编辑中的改动。
+	useLayoutEffect(() => {
+		if (intentKey) setOpen((prev) => (prev === "sheet" ? null : prev));
+	}, [intentKey]);
 	const archive = useSetRoomArchived(room.id);
 	const archived = room.archivedAt !== undefined;
 	const toggleArchive = async () => {

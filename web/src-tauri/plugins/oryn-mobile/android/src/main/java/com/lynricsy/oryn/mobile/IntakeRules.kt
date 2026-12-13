@@ -21,7 +21,7 @@ object IntakeRules {
   const val CATEGORY = "com.lynricsy.oryn.category.INTAKE"
   /** 快捷方式 extras 里完整线程 id 的键（快捷方式 id 只有线程 id 末 12 位）。 */
   const val EXTRA_THREAD = "com.lynricsy.oryn.threadId"
-  /** 全局助手主线的快捷方式 id（与通知的发送者 key 相同）。 */
+  /** 全局助手主线的直达分享快捷方式 id，通知不能借用。 */
   const val ASSISTANT_SHORTCUT = "oryn-assistant"
   /** 发布为直达分享目标的落点数。 */
   const val MAX_TARGETS = 4
@@ -46,8 +46,7 @@ object IntakeRules {
   fun validThread(id: String?): Boolean = id != null && THREAD_ID.matches(id)
 
   /**
-   * 快捷方式 id，与通知的会话快捷方式同一规则（`Notifier.pushConversationShortcut`）：全局助手主线是
-   * [ASSISTANT_SHORTCUT]，其余是 `oryn-<线程 id 末 12 位>`。同一线程的通知与直达目标因此是同一个快捷方式。
+   * 全局助手主线保留 [ASSISTANT_SHORTCUT]；其它线程和按线程打开的通知都用 `oryn-<线程 id 末 12 位>`。
    */
   fun shortcutId(kind: String, threadId: String): String =
     if (kind == "assistant") ASSISTANT_SHORTCUT else "oryn-" + threadId.takeLast(12)

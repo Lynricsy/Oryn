@@ -169,10 +169,41 @@ describe("tauri", () => {
 		expect(await h.ready("en", "/settings/account")).toBe("/t/T-9");
 		expect(f.invoke).toHaveBeenCalledWith("host_ready", {
 			bridge: BRIDGE,
+			navigationAck: true,
 			lang: "en",
 			path: "/settings/account",
 		});
 		expect(h.isForeground()).toBe(false);
+	});
+
+	it("握手期间新点击和可见性优先；只确认已交付的导航，重复、逆序不再跳转", async () => {
+		const f = fakeWindow({
+			tauri: true,
+			invoke: () => ({ visible: false, pendingPath: "/t/A", intentSeq: 1 }),
+		});
+		const h = createHost(f.win);
+		const paths: string[] = [];
+		const send = (path: string, intentSeq: number) => {
+			const event = new CustomEvent(HOST_EVENT, {
+				cancelable: true,
+				detail: { type: "navigate", path, intentSeq },
+			});
+			f.win.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(send("/t/B", 2)).toBe(false);
+		const off = h.onNavigate((p) => paths.push(p));
+		const ready = h.ready("zh-CN", "/");
+		f.emit({ type: "visibility", visible: true });
+		expect(send("/t/B", 2)).toBe(true);
+		expect(await ready).toBeNull();
+		expect(h.isForeground()).toBe(true);
+		send("/t/B", 2);
+		send("/t/A", 1);
+		send("/t/B", 3);
+		off();
+		expect(send("/t/C", 4)).toBe(false);
+		expect(paths).toEqual(["/t/B", "/t/B"]);
 	});
 
 	it("命令参数：notify / setStatus / reauth / changeServer / setSettings", async () => {

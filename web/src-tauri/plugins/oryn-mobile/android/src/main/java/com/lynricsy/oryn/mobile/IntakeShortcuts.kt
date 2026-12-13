@@ -12,7 +12,7 @@ import androidx.core.graphics.drawable.IconCompat
 /**
  * 直达分享目标（Android Sharing Shortcuts，M52 S2）：把落点发布成带 [IntakeRules.CATEGORY] 的 long-lived 动态快捷方式，
  * 系统分享面板的直达行点中后，分享 intent 带 `Intent.EXTRA_SHORTCUT_ID`，[threadFor] 按它查回完整线程 id。
- * 通知的会话快捷方式（[Notifier]）与这里共用 [conversation]，同一线程是同一个快捷方式，彼此覆盖时类别与线程 id 不丢。
+ * 通知的会话快捷方式（[Notifier]）与这里共用 [conversation]，按线程打开的通知也能作为直达目标。
  */
 object IntakeShortcuts {
   /** 构造会话快捷方式；知道线程 id 时同时登记为直达分享目标。 */
@@ -92,9 +92,9 @@ object IntakeShortcuts {
     }
   }
 
-  /** 启动器长按菜单里点这个快捷方式（不经分享）时打开的页面：线程本身，全局助手回首页。 */
+  /** 启动器长按菜单也打开所选会话；助手与 Space 的线程由页面重定向到对应主线或聊天页。 */
   private fun intentFor(context: Context, t: IntakeRules.Target): Intent {
-    val link = if (t.kind == "assistant") "oryn://open" else PushPayload.deepLink("/t/${t.threadId}")
+    val link = PushPayload.deepLink("/t/${t.threadId}")
     return Intent(Intent.ACTION_VIEW, Uri.parse(link))
       .setPackage(context.packageName)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

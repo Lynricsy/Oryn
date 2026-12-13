@@ -173,6 +173,7 @@ export class RealtimeClient {
 	private _inReconcile = false;
 	/** `prefetchThread` 建立的临时预订阅及其自动释放计时器。 */
 	private readonly prefetches = new Map<string, Timer>();
+	private intentPrefetch: string | undefined;
 	private networkBound = false;
 	private readonly subs = new Map<string, number>();
 	/** 带 `tail` 订阅的线程 → 窗口条数（M19）。 */
@@ -1162,6 +1163,22 @@ export class RealtimeClient {
 		this.sendSub(threadId);
 	}
 
+	/** 显式导航：打断退避但不打断正常取票。仅预订阅，不冒充已在前台看到目标。 */
+	prepareIntent(threadId?: string, opts?: { tail?: number }) {
+		if (this.closedByUser) return;
+		if (this.suspended && host.isForeground()) this.onVisibility();
+		else this.onWake(false);
+		if (this.intentPrefetch && this.intentPrefetch !== threadId)
+			this.releasePrefetch(this.intentPrefetch);
+		if (!threadId) return;
+		if (this.subs.has(threadId)) {
+			if (!this.prefetches.has(threadId)) this.resync(threadId);
+			return;
+		}
+		this.intentPrefetch = threadId;
+		this.startPrefetch(threadId, opts);
+	}
+
 	/**
 	 * 侧栏点击前（pointerdown）预订阅线程，提前 60–150ms 发出 `sub` 并预热快照与补发；
 	 * 若用户在 `PREFETCH_TTL_MS` 内真正进入线程，`subscribe()` 直接接管该订阅而不重复发 `sub`；
@@ -1169,6 +1186,10 @@ export class RealtimeClient {
 	 */
 	prefetchThread(threadId: string, opts?: { tail?: number }) {
 		if (this.ws?.readyState !== WebSocket.OPEN) return;
+		this.startPrefetch(threadId, opts);
+	}
+
+	private startPrefetch(threadId: string, opts?: { tail?: number }) {
 		const existing = this.prefetches.get(threadId);
 		if (existing !== undefined) {
 			clearTimeout(existing);
@@ -1195,6 +1216,7 @@ export class RealtimeClient {
 		if (timer === undefined) return;
 		clearTimeout(timer);
 		this.prefetches.delete(threadId);
+		if (this.intentPrefetch === threadId) this.intentPrefetch = undefined;
 		this.decrementSub(threadId);
 	}
 
@@ -1225,6 +1247,7 @@ export class RealtimeClient {
 			// 接管预订阅：直接复用已发出的 `sub` 与钉住的 store，不重复发包；若快照在预取期已到达则补通知终端中心
 			clearTimeout(prefetchTimer);
 			this.prefetches.delete(threadId);
+			if (this.intentPrefetch === threadId) this.intentPrefetch = undefined;
 			if (opts?.tail != null && !this.tails.has(threadId))
 				this.tails.set(threadId, opts.tail);
 			if (peekThreadStore(threadId)?.getState().snapshotReceived)

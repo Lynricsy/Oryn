@@ -15,7 +15,7 @@ class MainActivity : TauriActivity() {
       navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
-    OrynMobilePlugin.activityCreated(this)
+    OrynMobilePlugin.activityCreated(this, restored = savedInstanceState != null)
   }
 
   /**

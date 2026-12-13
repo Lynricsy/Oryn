@@ -5,6 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -15,9 +16,11 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
+import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { indexStore } from "../state/stores";
+import { answerConfirm } from "../test/confirm";
 import { SpacePage } from "./SpacePage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -67,10 +70,25 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	cleanup();
 	vi.unstubAllGlobals();
 	window.innerWidth = initialWidth;
 	indexStore.getState().setAll([], 0);
 });
+
+function Notifications({ spaceId }: { spaceId: string }) {
+	const notify = useIntentNavigation();
+	return (
+		<>
+			<button type="button" onClick={() => notify(`/space/${spaceId}`)}>
+				打开通知
+			</button>
+			<button type="button" onClick={() => notify("/assistant")}>
+				助手通知
+			</button>
+		</>
+	);
+}
 
 function mount(width: number, id: string = M9_IDS.space) {
 	window.innerWidth = width;
@@ -80,8 +98,11 @@ function mount(width: number, id: string = M9_IDS.space) {
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[`/space/${id}`]}>
+				<Notifications spaceId={id} />
 				<Routes>
 					<Route path="/space/:spaceId" element={<SpacePage />} />
+					<Route path="/assistant" element={<div>助手页</div>} />
+					<Route path="/" element={<div>首页</div>} />
 				</Routes>
 			</MemoryRouter>
 		</QueryClientProvider>,
@@ -225,6 +246,40 @@ describe("SpacePage", () => {
 		fireEvent.click(within(visibleTabs).getByRole("tab", { name: "聊天" }));
 		expect(pane).not.toHaveAttribute("inert");
 		expect(pane).not.toHaveClass("opacity-0");
+	});
+
+	it("同一 Space 的通知从线程标签回到原聊天", async () => {
+		mount(390);
+		const chat = await screen.findByTestId("screen");
+		fireEvent.click(within(chat).getByRole("tab", { name: "线程" }));
+		await screen.findByTestId("space-progress");
+		expect(chat.parentElement).toHaveAttribute("inert");
+		fireEvent.click(screen.getByText("打开通知"));
+		expect(screen.getByTestId("screen")).toBe(chat);
+		expect(chat.parentElement).not.toHaveAttribute("inert");
+	});
+
+	it("删除空间的回包不覆盖在途期间打开的通知", async () => {
+		let resume!: () => void;
+		// tsconfig 的 lib 是 ES2023，手动延后删除响应。
+		const gate = new Promise<void>((resolve) => {
+			resume = resolve;
+		});
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			if (req.method === "DELETE") await gate;
+			return handle(req);
+		});
+		mount(390);
+		fireEvent.click(await screen.findByRole("button", { name: "空间操作" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "删除空间" }));
+		await answerConfirm(true);
+		fireEvent.click(screen.getByText("助手通知"));
+		await act(async () => resume());
+		await waitFor(() =>
+			expect(server.threads.has(M9_IDS.spaceChat)).toBe(false),
+		);
+		expect(screen.getByText("助手页")).toBeVisible();
 	});
 
 	it("找不到 Space：空状态", async () => {

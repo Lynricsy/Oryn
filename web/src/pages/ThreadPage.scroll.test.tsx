@@ -10,12 +10,13 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
 import { qk } from "../api/queries";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
+import { revealWhenReady } from "../components/transcript/reveal";
 import { getThreadStore, resetThreadStores } from "../state/stores";
 import type * as TranscriptModule from "../state/transcript";
 import type { TranscriptItem } from "../state/transcript";
@@ -314,6 +315,10 @@ beforeEach(() => {
 	render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[`/t/${ID}`]}>
+				<Link to={`/t/${ID}`} replace state={{ orynIntent: true }}>
+					打开通知
+				</Link>
+				<Link to={`/t/${ID}?item=3`}>普通跳转</Link>
 				<Routes>
 					<Route
 						path="/t/:threadId"
@@ -344,6 +349,57 @@ afterEach(() => {
 });
 
 describe("窄屏切标签保留阅读位置", () => {
+	it("同一线程连续两次点通知：回到聊天、继续跟随补发；普通跳转不重置阅读位置", () => {
+		const el = scroller();
+		for (let i = 0; i < 2; i++) {
+			fireEvent.wheel(el, { deltaY: -120 });
+			el.scrollTop = maxTop(el) - 500;
+			settle();
+			switchTab("terminal");
+			fireEvent.click(screen.getByText("打开通知"));
+			settle();
+			expect(screen.getByTestId("transcript-pane")).not.toHaveAttribute(
+				"inert",
+			);
+			expect(scroller()).toBe(el);
+			expect(el.scrollTop).toBe(maxTop(el));
+			grow(8);
+			expect(el.scrollTop).toBe(maxTop(el));
+		}
+		fireEvent.wheel(el, { deltaY: -120 });
+		el.scrollTop = maxTop(el) - 500;
+		settle();
+		const before = anchor();
+		switchTab("terminal");
+		fireEvent.click(screen.getByText("普通跳转"));
+		settle();
+		expect(screen.getByTestId("transcript-pane")).toHaveAttribute("inert");
+		expect(anchor()).toEqual(before);
+	});
+
+	it("点通知取代尚未完成的历史定位，迟到的旧条目不抢回阅读位置", async () => {
+		const pending = revealWhenReady(ID, { entryId: "E2", seq: 2 }, 500);
+		fireEvent.click(screen.getByText("打开通知"));
+		act(() => {
+			getThreadStore(ID)
+				.getState()
+				.patchLocal({
+					entries: [
+						{
+							entryId: "E2",
+							seq: 2,
+							file: "s.jsonl",
+							type: "message",
+							payload: {},
+						},
+					],
+				});
+		});
+		expect(await pending).toBe(false);
+		settle();
+		expect(scroller().scrollTop).toBe(maxTop(scroller()));
+	});
+
 	it("有顶部安全区时往上翻一点，切到终端期间和切回后视口顶部还是同一条、偏移不变", () => {
 		const el = scroller();
 		expect(el.scrollTop).toBe(maxTop(el));

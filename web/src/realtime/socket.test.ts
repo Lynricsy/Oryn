@@ -147,6 +147,48 @@ describe("RealtimeClient", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("冷启动取票中收到意图：首连即订阅，挂载接管不重发，同页再点从最新游标补拉", async () => {
+		client.connect();
+		client.prepareIntent(TID, { tail: 600 });
+		await vi.waitFor(() => expect(FakeWS.instances).toHaveLength(1));
+		const ws = FakeWS.instances[0] as FakeWS;
+		client.prepareIntent(TID, { tail: 600 });
+		ws.accept();
+		expect(ws.subs()).toEqual([
+			{ type: "sub", threadId: TID, afterSeq: 0, tail: 600 },
+		]);
+		const off = client.subscribe(TID, { tail: 600 });
+		ws.recv(snapshot({ lastSeq: 1 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(1)],
+			lastSeq: 1,
+		});
+		client.prepareIntent(TID);
+		expect(ws.subs()).toHaveLength(2);
+		expect(ws.subs()[1]).toMatchObject({
+			afterSeq: 1,
+			transcriptRev: 1,
+			tail: 600,
+		});
+		off();
+		expect(ws.sent.at(-1)).toMatchObject({ type: "unsub", threadId: TID });
+	});
+
+	it("意图跳过重连退避，连续点击只保留最新未挂载目标，不抢焦点", async () => {
+		const ws = await connected(client);
+		ws.drop();
+		client.prepareIntent("T-old");
+		client.prepareIntent(TID);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(FakeWS.instances).toHaveLength(2);
+		const next = FakeWS.instances[1] as FakeWS;
+		next.accept();
+		expect(next.subs()).toEqual([{ type: "sub", threadId: TID, afterSeq: 0 }]);
+		expect(next.sent.find((m) => m.type === "focus")?.threadId).toBeNull();
+	});
+
 	it("补发中途断线：重连游标只到已收到的最大 seq，不取服务端补发目标（W2）", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
@@ -1158,6 +1200,22 @@ describe("RealtimeClient", () => {
 				ws2.accept();
 				expect(connectionStore.getState().status).toBe("open");
 				expect(ws2.subs().map((m) => m.threadId)).toEqual([TID]);
+			});
+
+			it("挂起时通知先到：不在后台建连，回前台只订阅最后打开的目标", async () => {
+				await connected(client);
+				setVisibility("hidden");
+				await vi.advanceTimersByTimeAsync(MOBILE_SUSPEND_MS);
+				client.prepareIntent("T-older");
+				client.prepareIntent(TID, { tail: 600 });
+				expect(FakeWS.instances).toHaveLength(1);
+				setVisibility("visible");
+				await vi.advanceTimersByTimeAsync(0);
+				const next = FakeWS.instances[1] as FakeWS;
+				next.accept();
+				expect(next.subs()).toEqual([
+					{ type: "sub", threadId: TID, afterSeq: 0, tail: 600 },
+				]);
 			});
 
 			it("30 秒内回到前台：计时取消、连接不断", async () => {

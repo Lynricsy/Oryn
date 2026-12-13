@@ -16,7 +16,7 @@ import java.util.Locale
 
 /**
  * 系统通知。前台（壳的 `notify`）与后台推送（UnifiedPush / FCM，进程可能刚被拉起、插件未加载）
- * 共用这里；点击 → `oryn://…` 深链接 → deep-link 插件 → Rust `open_path`。
+ * 共用这里；点击 → `oryn://…` 深链接 → Rust（同进程新建 Activity 时由 [OrynMobilePlugin] 补送）。
  * 可一触作答的 input 另带作答按钮（[AnswerReceiver]），作答后按 [State] 重绘同一条通知；撤回见 [withdraw]。
  */
 object Notifier {
@@ -190,11 +190,7 @@ object Notifier {
       .setKey("oryn-self")
       .setName(if (isZh(lang)) "我" else "Me")
       .build()
-    val senderKey = if (avatar.kind == PushPayload.AVATAR_ASSISTANT && !model.path.startsWith("/t/")) {
-      "oryn-assistant"
-    } else {
-      model.tag
-    }
+    val senderKey = PushPayload.shortcutId(model.path)
     val senderIcon = IconCompat.createWithBitmap(avatarBitmap)
     val sender = Person.Builder()
       .setKey(senderKey)
@@ -208,8 +204,8 @@ object Notifier {
       .addMessage(body, ts, sender)
     // Android 11+ / HyperOS 会话通知要求绑定 long-lived Conversation Shortcut：
     // 缺少 shortcutId 时系统会退回普通 MessagingStyle 样式（左侧显示 App 图标，展开后像群聊）。
-    // 同一快捷方式也是直达分享目标（M52）：线程 id 取自路径，全局助手主线沿用已发布的直达目标里登记的
-    val threadId = PushPayload.threadOf(model.path) ?: IntakeShortcuts.threadFor(context, senderKey)
+    // 只给路径中有完整线程 id 的会话附上直达分享目标，不从别的快捷方式借用线程。
+    val threadId = PushPayload.threadOf(model.path)
     val shortcutId = pushConversationShortcut(context, senderKey, senderName, sender, senderIcon, intent, threadId)
     val builder = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_stat_oryn)
