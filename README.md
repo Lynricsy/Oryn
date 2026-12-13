@@ -7,127 +7,82 @@
 
 <br>
 
-**自托管的 Coding Agent 工作台：每个对话线程独占一台隔离环境，模型与 Git 凭据默认经控制面出站代理注入，<br>在浏览器、桌面、手机与终端里接续同一份工作。**
+**Oryn 是自托管的 Coding Agent 工作台。** 新工作线程默认有自己的隔离环境（orb）。<br>
+你可以让 Agent 同时修改几个仓库，在浏览器里检查差异，再从手机上回复问题、接手桌面。
 
-[快速开始](#快速开始) · [🤖 让 Agent 部署](#让-agent-替你部署) · [功能详解](docs/features.md) · [生产部署](docs/deploy.md) · [桌面端](docs/desktop.md) · [移动端](docs/mobile.md) · [iOS 测试版](https://testflight.apple.com/join/8QRYdUua) · [协议](docs/protocol.md)
+[快速开始](#快速开始) · [让 Agent 部署](#让-agent-替你部署) · [生产部署](docs/deploy.md) · [使用手册](https://docs.oryn.best) · [全平台客户端](#全平台客户端) · [CLI 速查](#cli-速查) · [iOS 测试版](https://testflight.apple.com/join/8QRYdUua)
 
 </div>
 
 ### 让 Agent 替你部署
 
-> [!TIP]
-> 有一台 Linux 服务器和一个域名就够了。把下面这段话发给你的 Coding Agent（Claude Code、Codex、omp 等能执行命令的都行），它会按 [代部署手册](docs/deploy-agent.md) 自行探测环境、一次问完必要信息、逐步验证，最后把能用的 Oryn 交给你；你只需在浏览器里注册管理员 Passkey（或设置密码 + 验证器）。
+准备一台 Linux 服务器和一个域名，把下面这句话交给能在服务器上执行命令的 Coding Agent。它会按[代部署手册](docs/deploy-agent.md)检查环境、安装单机 Docker 版并验证服务。管理员登录和模型密钥由你自己在浏览器里设置。
 
 ```text
-请阅读 https://raw.githubusercontent.com/Lynricsy/Oryn/main/docs/deploy-agent.md ，严格按照其中的步骤在这台服务器上部署 Oryn。
+请阅读下面的部署手册，按步骤在这台服务器上部署 Oryn，并验证服务：
+https://raw.githubusercontent.com/Lynricsy/Oryn/main/docs/deploy-agent.md
 ```
 
-<br>
-
-<table>
-<tr>
-<td width="33%" valign="top">
-
-**🖥️ 一个线程，一台机器**<br>
-Docker、Sysbox、Firecracker microVM 或你自己的电脑；空闲自动冻结，用时唤醒。
-
-</td>
-<td width="33%" valign="top">
-
-**🔐 凭据默认不进环境**<br>
-API Key 与 Git 令牌默认由控制面出站代理按主机注入，环境里只有占位符。
-
-</td>
-<td width="33%" valign="top">
-
-**🧪 Agent 沙箱**<br>
-线程里随手开一台零凭据、用完即焚的平级沙箱，断网跑不可信代码。
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**🧭 全局助手与 Space**<br>
-一个能联网、能派线程、有自己电脑的助手；Space 并行协调多条线程。
-
-</td>
-<td valign="top">
-
-**🎨 Artifacts 与设计画布**<br>
-页面、画布、文档、幻灯片与 Office 原生文件；TSX 设计画布、多版方案、原型与工程导出。
-
-</td>
-<td valign="top">
-
-**🪟 视图**<br>
-Agent 在对话里直接给出表单、KPI、图表与小工具，你的操作回到 Agent。
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**🧠 记忆、GitHub 与 SSH**<br>
-项目内共享、跨项目隔离的记忆；PR 与 CI 回流；SSH 私钥不进环境。
-
-</td>
-<td valign="top">
-
-**📦 [Boxes](docs/features.md#boxes)**<br>
-常驻机器托管多个应用，各有独立地址、密钥与数据目录；线程可直接开在线上目录。
-
-</td>
-<td valign="top">
-
-**📱 全端同源**<br>
-Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务端升级即全端同步。
-
-</td>
-</tr>
-</table>
+| 你想做什么 | 从哪里开始 |
+|---|---|
+| 改一个功能，先看计划再决定怎么做 | [工作台](#工作台) · [开场模式](#选择开场方式) · [多仓库联调](#在一个线程里改多个仓库) |
+| 分头推进任务，集中处理需要你决定的事 | [收件箱与项目](#收件箱与项目) · [全局助手与 Space](#全局助手与-space) · [群聊与白板](#群聊与白板) |
+| 看运行效果、改稿或交付成品 | [远程桌面](#接手远程桌面) · [写作块与分享](#改稿与分享) · [设计画布与 Office](#artifacts设计画布与视图) |
+| 跑一次隔离实验，或让应用长期在线 | [执行环境与沙箱](#执行环境) · [Boxes](#boxes) |
+| 接入模型、仓库和自己的机器 | [Agent 配置、记忆与集成](#agent-配置记忆与集成) · [架构与安全](#架构与安全) |
 
 ## 工作台
 
-<sub>本页截图均由 `bun run shots:readme` 在 mock 模式下用演示数据生成（手机三联与 iPhone Duo 双拼来自 iOS 模拟器里的真实 App，桌面任务栏图来自真实 orb），图中的线程、报告与数字（如基准耗时、成本）不是实测结果。</sub>
+左边按项目列出线程，中间是对话，右边是这条线程的环境。下图里，Agent 正把并发唤醒测试从 1 台虚拟机加到 8 台。你可以看右侧的资源曲线和待办，或在底部输入框补一句要求，直接引导正在进行的回合。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workbench-dark.png">
-  <img alt="Oryn macOS 客户端三栏工作台：左侧是项目线程树、收件箱与悬浮分区底栏；中间是 Firecracker 快照恢复线程，收起的 read / edit 工具卡写明意图，运行中的 bash 卡以 Pseudo 视图显示执行轨迹，输入坞页脚有提示缓存倒计时与命中率；右侧是 microVM 的资源曲线、上下文分解与待办。" src="docs/assets/workbench-light.png" width="100%">
+  <img alt="工作台：项目线程树、运行中的并发唤醒测试，以及 CPU、内存、上下文和待办。" src="docs/assets/workbench-light.png" width="100%">
 </picture>
 
-左边是按项目组织的线程树（线程与项目按最近一次提示排序，agent 干活时不换位），中间是对话，右边是这台环境的一切：资源曲线、上下文构成、待办、Git 改动、文件、终端、Portal、远程桌面与 Artifacts。「信息」页把 orb、服务、沙箱、浏览器 Profile 与 SSH 主机收成一层入口行，服务故障就地重启并显示进度，停机的环境在这里一键唤醒。
+<sub>截图使用演示数据，耗时、费用和测试结果不代表实测。桌面布局由[截图脚本](web/scripts/readme-shots.ts)在 Chromium 中渲染；iOS 配图来自模拟器里的 App，桌面任务栏实拍来自 orb。配有两套主题的图片会随明暗模式切换。</sub>
+
+### 选择开场方式
+
+新建工作线程时，在首页输入 `/` 选择模式。比如要调整长上下文计费，先让 Agent 列出分档规则、边界用例和验收标准，再决定是否执行。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/start-plan-dark.png">
+  <img alt="左侧是首页的斜杠命令菜单，右侧是长上下文分段计费计划，可选全新会话、压缩上下文或保留上下文。" src="docs/assets/start-plan-light.png" width="100%">
+</picture>
+
+| 任务状态 | 开场方式 |
+|---|---|
+| 只有初步想法 | `/guided-goal` 让 Agent 先问你问题，明确范围、成功标准和停止条件。可以不写初始想法。 |
+| 想先审方案 | `/plan <任务>` 提交计划后，你可以要求修改、仅保存，或选执行模型和上下文保留方式。收起后用 `/plan-review` 重新打开。 |
+| 已有明确目标 | `/goal <目标>` 直接设定目标；需要按次数或时长重复执行时用 `/loop [次数或时长] <任务>`。 |
+| 要逐项检查是否漏做 | `/precise <任务>` 在回合结束前检查遗漏，最多自动纠偏 3 次，可能额外计费。用 `/precise off` 关闭。 |
+
+首页也支持 `/vibe`、技能和自定义命令。`/goal`、`/guided-goal` 和 `/loop` 开场只收文字。已有线程里，空闲且输入框为空时连按两次 `Esc` 可以回到之前的消息或工具回合，原路径保留为分支；**运行中连按则是中断**。详见[输入框与命令](docs/features.md#输入框)。
+
+### 看懂 Agent 正在做什么
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tool-cards-dark.png">
-  <img alt="转录中的工具卡特写：收起的卡片只显示意图；展开的 edit 卡片带语法高亮的 diff；运行中的 bash 卡片以 Pseudo 视图逐行显示执行轨迹，正在执行的行标出、其余弱化。" src="docs/assets/tool-cards-light.png" width="100%">
+  <img alt="工具卡收起时显示意图和结果；展开后可看代码差异，运行中的 bash 会标出正在执行的行。" src="docs/assets/tool-cards-light.png" width="100%">
 </picture>
 
-- **工具卡**：收起、展开时头部都显示意图，右侧读数一眼说清结局（todo 的完成进度格、wait 等待中的任务与结局、搜索命中数、`+N −M`……）；运行中实时走表。展开后输入、输出按各工具的原生形态排版：搜索答案按 Markdown 渲染并附来源卡片，网页正文直接排版（外部内容不自动加载远程图片），子 agent 名册、问卷回执、调试器面板、终端窗口等；约 60 种语言的语法高亮；当前一批调用自动展开。
-- **bash 的 Pseudo 视图**：运行中逐行显示执行轨迹，正在执行的那行标出，失败与跳过一眼可见。
-- **脚本里的工具调用**：bash 脚本里调用的工具命令（含 MCP）各成一张可展开的嵌套卡，显示真实工具、参数与各自成败；脚本的合并输出仍在 bash 卡的输出段。
-- **后台任务**：转入后台的调用在卡片头部带一枚随任务走的标记；任务完成、失败、输出命中提醒都成为转录里的事件行；信息页像子 agent 一样列出后台任务，Core 给了任务看板（小组件）时行下面直接显示大号读数、涨跌与主图表，点开看完整看板（序列柱列带参考线与逐点提示、分项横条、进度、读数格）、输入、实时输出与事件时间线，运行中可以停止。信息页里已结束的子 agent 与后台任务静置一分钟后自动收进分组末尾的「已结束 N 个」，点开再看；复活或重新运行的随即重新列出。
-- **agent 间 IRC 消息**：子 agent 之间的协作消息解析成一张卡片：头部是「发送方 › 接收方」两枚名签，加上转发 / 来信、进度、广播、工作池徽标与回复引用，悬停可复制；正文按 Markdown 排版，开头重复的署名自动去掉。实时到达的消息与落盘后的同一条只显示一次。
-- **转录动效**：贴底时平滑跟随新内容，往上滚一下立即停下；新消息与新块从下方淡入，流式正文匀速显现，思考块随思考自动展开、结束后合上成一行预览。打开线程、翻看历史不播放动画，系统开启「减少动态效果」时一律直接到位。桌面端（触控板、鼠标）转录滚到两端不再回弹，跟随不会停进最新内容下方的空白；触屏保留原生回弹。
-- **思考档位**：模型胶囊右下角的图标就是这一回合实际生效的档位；回合头已经标出的模型与档位切换不再另起一行。
-- **问卷与附件**：`ask` 问卷按 omp 原始 HTML 还原，支持富文本、表格、图片与内联 SVG，选项是卡片，推荐项带徽标；提交的答案与 Core 的字段规则一致：单选与独立复选框提交单个值（独立复选框未勾选时省略该字段），两项及以上的复选框组与多选列表提交数组；附件图片显示缩略图，点开是全屏灯箱（缩放、旋转、多图画廊、复制与下载）；文件树、附件、diff 与工具卡用 Catppuccin 文件类型图标。
-- **右键菜单与「解释」**：转录消息、代码块、链接与图片、工具卡、侧栏线程行、收件箱、终端、编辑器与改动列表都有右键菜单，部分界面也支持菜单键或长按；选中一段文字可让模型解释、翻译、就此提问或跑自定义快捷动作，走旁路提问复用主会话的前缀缓存，结果显示在选区旁的解释卡里。快捷动作在「设置 → 输入与快捷键」里增删排序。
+- **看执行过程**：工具卡标题写明意图，旁边是命中数、增删行数或耗时。展开 `edit` 看 diff；展开 `bash` 看逐行执行轨迹，脚本调用的工具也有各自的卡片。
+- **看并行任务**：右侧「信息」列出子 Agent 和后台任务。点开看实时输出、事件时间线和任务提供的图表；结束的任务会自动收起。子 Agent 之间的消息标明了谁发给谁。
+- **补充上下文**：选中回复即可引用。在工作线程里用 `@` 提及文件、模型、线程、Git、集成、SSH 或密钥，用 `#` 引用 GitHub issue 和 PR。长文本可以折叠、转附件或展开编辑。粘贴疑似密钥时会询问是否保护，也可以用 `/secret` 主动插入。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/model-cache-dark.png">
-  <img alt="左图：输入坞模型按钮上弹出的模型选择台，左侧竖轨按角色、常用与厂商分组，中间是模型列表，右侧检视栏显示 Claude Opus 5.5 的选择器、思考 / 图像输入 / 1M 上下文标签与思考级别；右图：输入坞页脚的提示缓存详情卡，写明剩余 4:30、存活 5 分钟、下一条消息读缓存 86k 新发 2.2k、上下文命中率 76% 与自动续期时刻。" src="docs/assets/model-cache-light.png" width="100%">
+  <img alt="模型选择台按角色和厂商选模型与思考档位；缓存详情列出剩余时间、可复用的前缀和下次新增的输入。" src="docs/assets/model-cache-light.png" width="100%">
 </picture>
 
-- **模型选择台**：首页对象胶囊、输入坞、定时、助手、模型角色与子 agent 设置共用一个三栏选择台：左侧竖轨按角色、常用与厂商分组，中间可搜索的列表，右侧检视栏显示能力标签并就地切换思考级别；收藏与最近使用存在本机。
-- **提示缓存读数**：页脚左侧与上下文占用排在一起，右侧是会话成本与输出速度。小圆环随缓存存活期倒计时消退，后面是剩余时间与当前上下文的缓存命中率；缓存失效时换成「缓存已冷 · 重写 128k」。点开看下一条消息读缓存与新发多少、缓存前缀大小、自动续期时刻与失效原因。
-- **输入框**：选中回复一键引用、`@` 提及（文件、模型、线程、Git、集成（`@int:`，含 MCP、computer、browser）、SSH、密钥，与 omp TUI 同款调色板；提及的线程 agent 可以读取、也能给它发消息）与 `#` 引用 GitHub issue / PR，都插入「图标 + 编号 / 短标签」的精致占位（按类型整体染色，额外信息放在附件条卡片里），发出后转录里仍是同款；粘贴长文本直接折叠成占位、不弹窗（输入框上方的面板里可改为包成块、存为附件或展开），粘贴的密钥自动识别（在输入框上方询问，不弹窗）并加密托管，模型只看到占位、工具执行时才还原（也能用 `/secret` 主动插入）；可选的「下一条消息预测」按 Tab 插入；空输入框上方有常用语小条，打字后灰字也会按你常发的短句补全（同一句至少发过 3 次才算习惯；习惯只记你亲手发的话，不进模型，可关可清空）；`/` 命令菜单给每条命令配图标（与 omp TUI 一致），skill、MCP prompt 等按来源区分，输入参数时光标后有灰字提示（如 `/btw [question]`），子命令边输边补全。详见 [features.md](docs/features.md#输入框)。
-- **回退（Esc Esc）**：在转录里原位框选要回到的位置，用户消息、助手回复与工具回合都能选；`←` / `→` 预览同一分叉点的兄弟分支，`f` 过滤，`Ctrl+O` 展开工具与思考块。原路径保留为分支，提示条上可撤销。
-- **计划模式**：输入 `/plan <任务>` 进入计划模式，agent 提交计划后弹出审批对话框，可选执行、压缩后执行、保留上下文执行、仅保存或提修改意见；和 omp TUI 一样可在「继续使用」里挑执行用的模型档位（默认是 `default`）。关掉后收成输入坞里的胶囊，`/plan-review` 重新打开。
-- **新建线程的 `/` 命令**：首页输入框同样有命令菜单。`/plan`、`/vibe`、`/goal`、`/loop <任务>` 让新线程直接以该模式开场（Core 确认开启后才开始，被拒绝时任务放回输入框）；技能（`/skill:<name>`）、自定义命令、文件命令与 MCP prompt 原样作为首条消息交给 agent 展开。菜单列的是控制面 omp 配置里的技能与命令，加上同一项目最近一个线程的 agent 上报过的命令（含仓库里的）。`/compact`、`/model` 这类作用于已有会话的命令要在线程里用；`/move`、`/wt`、`/session delete` 等在建线程时同样被控制面拦下。
+点输入框下方的模型名换模型或思考档位。准备继续长对话时，点页脚的缓存倒计时，查看下一条消息有多少输入能复用、多少需要重发。旁边还能看到上下文占用、会话费用和输出速度。
+
+### 检查改动和文件
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/explain-changes-dark.png">
-  <img alt="左图：选中转录里一段关于 thaw-pending 的回答后点「解释」，贴着选区弹出解释卡，给出旁路回答、追问框与「在旁路提问里打开」；右图：改动面板列出相对 main 的四个改动文件与暂存状态，右侧是 firecracker.go 的语法高亮 diff。" src="docs/assets/explain-changes-light.png" width="100%">
+  <img alt="左侧选中 thaw-pending 的说明就地追问，右侧逐文件查看相对 main 的改动。" src="docs/assets/explain-changes-light.png" width="100%">
 </picture>
 
 解释卡走旁路提问，不打断正在运行的主回合，可以接着追问或转到「旁路提问」对话框。改动面板按文件列出相对基线分支的改动，可逐个暂存、推送或同步，范围也可以切到未提交的改动或单个提交。
@@ -139,18 +94,20 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 
 文件面板在浏览器里直接预览 PDF、Office、Notebook、音视频、HEIC / PSD 图片、压缩包与 3D 模型，不经第三方服务；Word、Excel、PowerPoint 与 PDF 可以一键「转为 artifact」。环境停机时也能只读浏览，不会唤醒它。
 
+### 接手远程桌面
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-control-dark.png">
   <img alt="远程桌面面板：顶部横幅提示「你在操作桌面」并提供「交还」按钮，下方是 orb 里浏览器打开的发布看板页面。" src="docs/assets/desktop-control-light.png" width="100%">
 </picture>
 
-远程桌面里 Agent 操作浏览器时你只读观看；遇到登录、验证码时它停下来等你接管，交还后接着干，手机通知上也能点「完成」。
+Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或验证码，接管桌面亲自完成，再点「交还」让 Agent 继续。手机上可以从对话里的实时预览进入全屏桌面。
 
 <picture>
   <img alt="线程右面板的桌面页签：左侧对话里有 desktop_record 开始与停止的工具卡，右侧远程桌面里终端窗口叠在代码编辑器之上，画面下方居中一条任务栏，依次为 Chromium、终端、代码编辑器、文件管理器、文本编辑器与 LibreOffice。" src="docs/assets/desktop-dock-light.png" width="100%">
 </picture>
 
-画面下方的任务栏内置 Chromium、终端、代码编辑器（公开镜像为 VSCodium，本机派生镜像可换成官方 VS Code）、文件管理器、文本编辑器与 LibreOffice，窗口用与面板同色的扁平主题。Agent 可直接读取窗口无障碍树、按 `.oryn/desktop/resume` 自启动桌面环境，并用 `desktop_record` 把操作录成视频放进对话：Agent 在桌面 Chromium 里新开的标签会自动切到前台，开录时还会提示它当前的前台窗口，免得录到一段空白页。桌面 Chromium 可以按 Profile 或按线程经你配置的[出口代理](docs/features.md#浏览器出口代理)上网，代理凭据只留在控制面，出错时失败关闭、不退回直连。
+任务栏内置 Chromium、终端、VSCodium、文件管理器、文本编辑器和 LibreOffice。Agent 可以操作桌面应用，用 `desktop_record` 把演示录成视频发回对话。需要保留登录态时，选用[浏览器 Profile](docs/features.md#浏览器-profile)；可按 Profile 或线程指定[出口代理](docs/features.md#浏览器出口代理)，代理失败不会退回直连。
 
 ## 执行环境
 
@@ -161,19 +118,22 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 | Firecracker | 独立内核的 microVM | 不可信代码、需要内核级隔离 |
 | 本机 Runner | 你自己机器上的普通用户进程，跑 Oryn Core，配置不含密钥 | 本地目录、本地硬件 |
 
-- **环境跟着线程走**：新线程总有一台新环境，删掉最后一个线程环境即回收，全部归档即冻结，不用手动管理。
-- **快照与预热池**：后台构建环境跟着基线跑 `.oryn/setup` 并发布项目快照（合并连续推送、限速），新线程从快照启动、跳过构建；高频项目可留常驻预热池，预热环境同样停在最新基线上。
-- **冻结与唤醒**：空闲自动冻结，打开线程或访问受管服务时自动唤醒。空闲回收、数据保留与磁盘上限可以在「设置 → 控制面」里覆盖配置文件。
-- **闲置回收与恢复**：一周（可配）没有活动且已停机的环境，把仓库的整个 `.git`、未提交的改动、会话与 `~/orb-backup/` 加密备份到控制面，在断网的沙箱里逐文件验收一致后才删盘；给线程发消息即在新环境上原样恢复，消息在恢复后送达。预计释放时刻显示在信息面板 orb 块规格行末尾（悬停看完整说明），临近到期时线程顶部另有提示条。
-- **更换规格**：通过线程菜单「更换 Orb…」或点信息面板 orb 块规格行里的 orb 类型（可热换时它显示为带上下箭头的按钮；runner、box 等不能热换的环境没有这个入口），整台环境连同其上全部线程换成同一 provider 的另一种 CPU / 内存规格（磁盘经快照原样带过去），或换到另一个 provider（导出、导入工作区）；等当前回合结束再搬，期间的消息暂存、搬完发送，失败留在原环境，换完后旧环境保留一段时间可回滚。
-- **开发镜像**：Arch Linux（x64 / ARM64），预装主流语言、语言服务器、文档与媒体工具链和图形桌面；已启用 BlackArch 源，安全工具按需用 pacman 安装。
+工作线程默认使用新 orb。项目可以在 `.oryn/setup` 里安装依赖，在 `.oryn/resume` 里做唤醒后的快速检查。开启[项目快照与预热池](docs/features.md#项目快照与预热池)后，后台会跟随基线分支预构建，新线程可以直接使用准备好的环境。分叉线程时可以共用原环境，也可以复制一份独立修改。
+
+| 你要做的事 | 环境里会发生什么 |
+|---|---|
+| 暂停几小时 | 空闲时自动冻结。重新打开线程或访问受管服务时可以唤醒。 |
+| 换 CPU、内存或 Provider | 从线程菜单选「更换 Orb…」。同一台 orb 上的线程一起搬迁；同一 Provider 用磁盘快照，跨 Provider 只迁移工作区。当前回合结束后才搬，期间发的消息先排队。 |
+| 继续久未使用的线程 | 默认无活动满 7 天且已停机的 orb 可回收。控制面先加密备份，在断网沙箱里校验通过才删盘。只要备份还在，发消息就会在新环境恢复。 |
+
+**跨 Provider 搬迁或回收时，哪些东西会留下？** 主仓库与已挂载的关联仓库保留整个 `.git` 和未被忽略的文件，另保留线程会话和 `~/orb-backup/`。依赖目录等被忽略的文件、系统安装的软件和运行中的进程不会跟过去。不能重建的产物请放进 `~/orb-backup/`。详见[工作区回收](docs/deploy.md#工作区回收m39)和[热换与回滚](docs/deploy.md#orb-热换m37)。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sandbox-providers-dark.png">
-  <img alt="左图：X28 隔离回归线程，转录里是 sandbox_exec 工具卡（确认断网、跑 vsock 越权 PoC、后台模糊测试），右侧信息页的「沙箱」区块列出一台运行中的 KVM 断网沙箱与空闲倒计时，以及一台已空闲回收的 Docker 沙箱；右图：Provider 总览页，顶部是节点、orb、内存、可写盘、CPU 与任务队列的读数，下方是 local 节点卡片的宿主机 CPU、内存、存储与 orb 状态分布。" src="docs/assets/sandbox-providers-light.png" width="100%">
+  <img alt="线程信息页列出沙箱的网络状态与回收倒计时，Provider 总览显示节点负载和磁盘用量。" src="docs/assets/sandbox-providers-light.png" width="100%">
 </picture>
 
-- **Agent 沙箱**：线程里的 agent 可以随手开一台零凭据、用完即焚的平级沙箱（Firecracker 或 Docker，断网或可出网，运行中可切断网络），传文件、跑命令、起后台作业；本 orb 没有 Docker、而当前可调度的 Provider 有带 Docker 的规格时，agent 会被引导到这种沙箱里构建和验证；空闲 30 分钟、到期或线程归档时自动销毁，主人在线程信息页查看与销毁。详见 [features.md「Agent 沙箱」](docs/features.md#agent-沙箱)。
+- **[Agent 沙箱](docs/features.md#agent-沙箱)**：要在干净环境里复现问题，或当前 orb 缺少 Docker 时，可以另开一台不带凭据的临时机器。可选断网或允许出网；启动时就断网的沙箱不能再开网。默认空闲 30 分钟、到期或线程归档后自动销毁。
 - **Provider 总览**：`/providers` 一页看每个 Provider 节点的在线状态、宿主机 CPU / 内存 / 磁盘、orb 状态分布、快照与任务队列，展开可看每台 orb 的可写盘与实占核数。
 
 ## Boxes
@@ -183,106 +143,155 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
   <img alt="左图：Boxes 总览，列出 workbench 与 lab 两台 box 的规格、应用数与最近部署，下方是部署、重启、失败与停机的活动流；右图：workbench 的 box 页，三个应用各有自己的地址与部署提交，右侧是近 21 天的用量柱状图、运行时段与规格。" src="docs/assets/boxes-light.png" width="100%">
 </picture>
 
-线程的环境负责构建，box 负责常驻运行：在线程里 `oryn boxes deploy`，把仓库 `HEAD` 构建成 release 送上 box。
+**临时看效果，用 [Portal](docs/deploy.md#portal受管服务的浏览器入口)；要在线程结束后继续提供服务，用 [Boxes](docs/features.md#boxes)。** 在仓库里用 `.oryn/box.yaml` 声明构建命令和服务，让应用监听 `$PORT`。在「更多 → Boxes」建好机器后，第一次在线程中运行 `oryn boxes deploy --on <box> --name <应用名>`，以后在同一目录运行 `oryn boxes deploy`。部署的是仓库的 `HEAD`，不包含未提交的改动。
 
-- **多应用**：一台 box 至多 16 个应用，各有 `https://<app>.<portal_domain>/` 地址、密钥与数据目录；默认公开，可设为仅主人可见。
-- **激活与回滚**：新 release 起不来就退回上一个；保留最近三个 release，可在 box 页或 `oryn boxes rollback` 回滚。
-- **运行时段**：按每日开机、关机时刻与时区启停；box 不空闲冻结，掉线后自动拉起。
-- **在线上目录开线程**：线程可以直接开在 box 或某个应用的线上目录，排查线上数据不用另配环境。
+- **地址与访问**：一台 box 可运行至多 16 个应用。配置 Portal 泛域名后，每个应用都有独立地址。应用默认公开，内部工具部署时加 `--private`。
+- **运行与回滚**：按时区设置每日启停时间。新版本启动失败自动退回，另可从最近三个版本中选择回滚。应用数据写入独立数据目录，重新部署不会覆盖。
+- **线上排查**：可以直接在应用的线上目录开线程。这里的修改会影响线上数据；同一台 box 上的应用和线程共用系统用户，互不信任的应用应放到不同的 box。删除 box 也会删除上面的数据。
 
 ## Artifacts、设计画布与视图
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/design-variants-dark.png">
-  <img alt="Artifact 查看器里的画布：虚线框起的「方案组 · 官网首屏」并排三版首屏——A 冷静克制（浅灰单列）、B 暖调杂志（衬线标题，另有一个部署页画框）、C 高对比（黑底荧光绿按钮），每版右上角有「选定此方案」，A 版画框上显示 agent 正在改的指针。" src="docs/assets/design-variants-light.png" width="100%">
+  <img alt="设计画布把同一官网首页的三版设计并排展示，每版都能单独选定。" src="docs/assets/design-variants-light.png" width="100%">
 </picture>
 
-- **Artifacts**：Agent 产出的页面、画布、文档与幻灯片在不透明源的沙箱帧里渲染；有版本历史（按 agent 回合折叠）、评论、画布编辑器、演示模式，可导出 Word / PowerPoint / PDF，也可发布成私有、访问码或公开链接。
-- **Office 原生文件**：Word / Excel / PowerPoint / PDF 文件本身也是带版本的 artifact，Agent 按内置 `oryn-office` 技能制作；浏览器内预览、按页内位置或单元格区域评论、上传新版本、下载原件。部署可选的 Collabora 引擎后还能在浏览器里直接编辑并高保真转换。
-- **设计画布**：orb 线程用 `design_open` 把画布升级成 TSX + Tailwind v4 多帧设计画布；有活跃 orb 且配置了 Portal 域名时直连 Vite 热更新，回合结束封存源码与静态产物。14 条无头浏览器探针规则检查截断、错位、对比度与审美问题，没过就自动再改一轮；`design_directions` 发牌选定视觉方向。
-- **多版方案**：同一屏的 2–4 版方案并排成「方案组」，每版一句话说明差别。选定后落选的画框收进「备选方案」页，不再参与检查与交付，Agent 下一回合把选中方案的主题统一到其余各帧。
-- **原型与交付**：画框可套手机、平板、浏览器外壳，原型模式按 `<Link>` 跳转；导出样机 PNG / PDF（含长图），或导出带锁文件的可运行前端工程，一键部署到 box。
+### 把方案变成可交付的文件
+
+- **选设计**：让 Agent 为同一屏做 2–4 版方案。点「选定此方案」，其余画框移到「备选方案」页，后续页面沿用选中的风格。可以套上手机或浏览器外壳，在原型模式里点通页面。
+- **交付前端**：设计画布使用 TSX 和 Tailwind CSS 4。活跃 orb 配好 Portal 域名后可以实时预览；回合结束保存源码和静态产物。可以导出样机 PNG、PDF、可运行的前端工程，或部署到 box。
+- **审阅文档**：[Artifacts](docs/features.md#artifacts) 保存页面、画布、文档、幻灯片与原生 Office 文件的版本。Word、Excel、PowerPoint 和 PDF 能在浏览器里预览，评论可以落到页面位置或单元格区域。要直接在线编辑 Office 文档，可部署 [Collabora](docs/deploy.md#office-引擎m32)。
+
+### 在对话里看结果、做决定
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/views-dark.png">
-  <img alt="左图：push 线程转录里的声明式视图「离线补拉回归：四端结果」，四个 KPI 读数、每日补拉耗时 p50 / p95 折线图、按端完整率表格与一条 iOS 合并推送的警告；右图：同一线程里待作答的「开 PR 之前」表单，含目标分支、重试次数、评审人、灰度比例滑块、压缩提交开关与说明输入框。" src="docs/assets/views-light.png" width="100%">
+  <img alt="左边是离线补拉回归的指标、耗时趋势和分端结果；右边用表单确认目标分支、评审人和灰度比例。" src="docs/assets/views-light.png" width="100%">
 </picture>
 
-- **[视图](docs/features.md#视图)**：`render_ui` 用 Oryn 的组件拼装（KPI、属性表、表格、列表、进度条、Chart.js 图表、SVG 示意图、表单、快捷回复按钮，以及卡片、分栏、标签页容器），跟随应用主题；`render_html` 是模型写的 HTML，在独立源的沙箱帧里运行。流式期间逐块出现，参数还没到时先显示扫光占位。
-- **回传**：表单提交、按钮点击回到 Agent，缺省作为你的下一条消息；模型也可以挂起等你作答，作答作为这次调用的结果让它当场继续。每个表单只能作答一次，之后锁定并显示已提交的内容。设置里一个开关即可关闭。
-- **[写作块](docs/features.md#写作块)**：Agent 起草的邮件、消息、文档出现在可直接编辑的卡片里（格式工具条、全屏、自动保存），改过的版本随你的下一条消息交回 Agent；可复制富文本、下载 .md / .docx、存为 artifact，邮件草稿一键在邮件应用中打开。
-- **[内嵌与引用](docs/features.md#转录与工具卡)**：Agent 在回复里写 `![说明](路径)`，图片、视频、音频就直接显示和播放，说完时快照进控制面，orb 释放后仍在。其它文件、线程、artifact、密钥（只有名字）、项目、box、事项、模型，以及 `@` 能提及的各类地址，在句中是药丸，独占一段是卡片。控制面对象按线程的可见性由控制面解析，agent 用 `list_refs` 查可引用的对象。
+[视图](docs/features.md#视图)适合当场做决定。比如先读各端的回归结果，再填右边的表单决定怎么开 PR。`render_ui` 使用跟随主题的表格、图表和表单，`render_html` 在隔离的沙箱帧中运行交互页面。表单提交一次后锁定，答案交回 Agent。
+
+回复里的图片、视频和音频可直接查看，回合结束时保存到控制面，orb 释放后仍能回看。文件、线程、项目、事项、box 和 artifact 也可以作为[引用](docs/features.md#转录与工具卡)出现在正文或独立卡片里。
+
+### 改稿与分享
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/writing-share-dark.png">
+  <img alt="左侧在写作块里编辑发布前联调邮件；右侧分享线程时，自己的设备和公开读者使用不同链接。" src="docs/assets/writing-share-light.png" width="100%">
+</picture>
+
+**写作块**适合还要亲自改一遍的邮件、消息和短文档。直接改正文，或选中一段点「要求修改」。改动自动保存，下一次发消息时 Agent 会收到你改过的版本。定稿后可复制富文本、下载 Markdown 或 Word，或存为文档 artifact。
+
+**换设备和公开分享是两件事。** 「给自己的设备」生成需要登录的私有链接，可以扫码接着看。「给别人看」可以发一份停在当前时刻的公开快照，或创建随线程更新的实时链接。公开页里的[写作块](docs/features.md#写作块)只展示 Agent 的原稿，不附上你的改稿全文。如果要交付改稿，请导出定稿再分享；已经发出的文件副本无法撤回。
 
 ## 收件箱与项目
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/artifacts-inbox-dark.png">
-  <img alt="左图：收件箱分诊台，顶部是待处理数与状态筛选，等你处理的线程在行内列出问题原文与一触作答选项；右图：Artifacts 总览页，以大卡片缩略图展示页面与画布。" src="docs/assets/artifacts-inbox-light.png" width="100%">
+  <img alt="收件箱集中列出线程和 Bot 正在等的答复，Artifacts 总览用缩略图展示已保存的成果。" src="docs/assets/artifacts-inbox-light.png" width="100%">
 </picture>
 
-- **收件箱分诊台**：按紧急程度列出等你处理、出错、已完成未读与运行中的线程，每行写明在等你什么，选项题在行内直接作答；各个 Bot 等你的卡片单列一节、能就地批准，页尾是接下来的定时、在等的 GitHub 事件和 Bot 巡视出的建议。
-- **Artifacts 总览**：大卡片预览、类型标签、搜索、筛选、导入与回收站；线程右面板与命令面板里也能找到。
+**要你做决定，去收件箱；要找做好的东西，去 Artifacts。** 收件箱按状态分组，选项题可以当场回答，Bot 的确认卡单独列出。Artifacts 可以按名称和类型找回页面、文档或画布，不用记得是哪条线程做的。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/project-palette-dark.png">
-  <img alt="左图：项目主页，顶部是描述、仓库与分支，下面是等你回复、工作中、打开的 PR 与近 7 天成本的胶囊，再往下是并排的最近线程与提交到 main、整行的项目待办，最后是仓库文件；右图：命令面板输入「快照」，结果分为线程与对话内容两组，关键词高亮。" src="docs/assets/project-palette-light.png" width="100%">
+  <img alt="项目主页列出最近线程、提交和待办；命令面板搜索「快照」，同时匹配线程和对话内容。" src="docs/assets/project-palette-light.png" width="100%">
 </picture>
 
-- **命令面板 `Ctrl/⌘ K`**：跳转任何线程、项目与设置，并对全部对话正文全文搜索。
-- **项目主页**：总览列出每个项目的线程数、近 14 天活动曲线与最后活跃时间，按最近一次提示排序（agent 干活时不换位）；项目主页一屏看到描述与仓库、等你回复和工作中的线程、打开的 PR 与失败的 CI、最近的 setup 失败与近 7 天成本，下面是并排等高的最近线程与最近提交、整行的项目待办，再往下是文件表与 README；线程子页可按标题、标签与状态筛选，设置按分组放在独立子页。
-- **项目待办**：每个项目一份不属于任何线程的待办清单，在项目主页与线程右栏「信息」里增删、勾选、拖动排序；一键「交给 Agent」（预填首屏或直接开线程），线程标记已交付时对应待办自动勾选。orb 里的 agent 可以 `oryn todo add` 把顺手发现的后续工作记进来，记错了能用 `oryn todo edit` / `oryn todo rm` 更正或撤回自己登记、还没开始做的那几条，做完的（包括早就修掉、没人勾的）用 `oryn todo done <id> --commit <提交>` 勾选并附上证据；删除别人的待办只有主人能做。
+- **找进度**：项目主页列出等你回复的线程、打开的 PR、失败的 CI、近 7 天成本和基线提交。只记得一句话时，按 `Ctrl/⌘ K` 搜索对话正文。
+- **归档前检查**：线程空闲后，侧栏的琥珀色上传图标提醒你还有提交没推送或文件没提交。悬停可看数量和上次检查时间。
+- **留待办**：在项目主页或线程的「信息」里写下后续工作，点「交给 Agent」开线程。线程标记为已交付后，对应[项目待办](docs/features.md#项目待办)自动勾选。Agent 可以更正或撤回自己登记且尚未派发的条目。已经做完但还没勾选的待办，无论谁登记的，Agent 都可以用 `oryn todo done <id> --commit <提交>` 标为完成并附上提交。只有你能删除别人登记的待办。
+- **管理代码**：可以连接现有 Git 仓库，也可以新建 [Oryn 托管仓库](docs/features.md#托管仓库)，用 `oryn clone` 克隆到本地。
+
+### 在一个线程里改多个仓库
+
+比如同时改 RPC 的两端：在 Oryn 项目里关联 `oryn-core`，让同一个 Agent 修改协议、联调客户端和内核，再分别提交、开 PR。两个仓库各自保留 Git 历史。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/linked-repos-dark.png">
+  <img alt="左边在项目设置里给 oryn-core 指定挂载名和说明；右边新建线程时勾选本次需要的关联仓库。" src="docs/assets/linked-repos-light.png" width="100%">
+</picture>
+
+1. 在「项目设置 → 关联项目」点「添加关联」，填挂载名和说明，选择是否默认挂载、是否同时在对方项目里建立反向关联。每个项目最多关联 8 个项目，关联不传递。
+2. 新建线程时在项目菜单里勾选仓库。已有的普通工作线程也可以在「信息 → 关联仓库」里点「挂载」，或在 orb 中用 `oryn repo ls`、`oryn repo add <挂载名>`。等克隆完成再操作。
+3. 主仓库在 `~/workspace/repo`，关联仓库在 `~/workspace/linked/<挂载名>`。挂载不会自动执行对方的 setup 或注入对方的项目环境变量。文件和改动面板可以切换仓库，推送门禁按目标仓库所属的项目判断。
+
+如果是**几个线程分别改同一个仓库**，可以在集成线程里用 `@` 提及其他线程，让 Agent 先读对话。在 orb 中用 `oryn thread list` 列出可以取回改动的父子线程、同项目或同 Space 线程，再用 `oryn thread pull <线程>` 取回提交与未提交的改动。两份结果分别写到 Git 引用，不直接改动当前工作区。
 
 ## 全局助手与 Space
 
+**工作线程做具体任务，Bot 负责持续跟进，Space 围绕一个目标协调多个线程。** 以发布为例：让工作线程修改版本号和迁移脚本，让 Bot 盯住 PR 和 CI；如果还要并行跑多端回归，可以把整次发布交给一个 Space。
+
+### 在主线看进度
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/assistant-dark.png">
-  <img alt="全局助手：左为置顶的主线对话，自动化结果折叠成一行「幕后」，助手只把要紧的说出口；右为首屏选中全局助手：输入框背后的点阵染上助手色，两侧渐变线止于输入框边缘。" src="docs/assets/assistant-light.png" width="100%">
+  <img alt="全局助手主线：左侧列出派出的线程，中间是上游同步结果和定时提醒，右侧现场列出等你操作的请求、电脑和事项。" src="docs/assets/assistant-light.png" width="100%">
 </picture>
 
-- **全局助手**：能自己搜索、读网页、生图、调 MCP；能遥控一台属于它的电脑；也能替你开线程、发话，并经内置的 `oryn` 技能操作 Oryn 里几乎所有功能（项目、Space、box、分享、多文件技能、各项设置…）。文档站的 142 页文档正文也内置给它（`oryn-docs` 技能），问它某个功能怎么用、设置在哪、命令怎么写，它照文档教你；动态生成的 API 端点参考没有打包，助手操作 Oryn 仍查 `oryn` 技能。删除、公开分享与密钥类设置要你点确认卡。对话标题与线程一样按 omp 标题卡（`<图标> <代码>: <标题>`，使用 Nerd 字形）展示。
-- **全局助手设置**：在「设置 → 全局助手」配置默认模型与思考档位（改动同步切换主线），以及附加的**自定义提示词**（最多 8000 字，追加到内置能力与安全规则之后，不覆盖内置规则、不影响 Space 协调者与后台研究员）。
-- **主线**：一条置顶的永久对话，定时与 GitHub 规则的结果汇到这里。助手只用 `tell_owner` 跟你说话：说出口的才是气泡、才置未读和推送，其余的查找与思考收在「幕后」，没什么可说就不打扰你。
-- **主 Bot**：助手有自己的名字、头衔和 persona，并能自我管理——改自己的身份、调思考档位、写自己的技能（按版本保存，可在设置里查看历史与删除）；自动化回合里改身份或技能要你点确认卡。
-- **专职 Bot**：主 Bot 之外可以再建几个专职 Bot，各有自己的主线、备忘、技能和私有工作日志，主人记忆共享。从底栏的「Bots」进入，侧栏顶部一行头像条切换当前 Bot，哪个 Bot 的主线有未读一眼可见。定时与 GitHub 触发规则可以交给指定的 Bot；电脑可以共用（共享电脑上每个 Bot 一块自己的屏，按需启动、空闲休眠，可以借浏览器 Profile；分屏不是隔离）、独占一台或不用。可以从 14 个内置模板建（按用途分组，写明什么时候汇报、建议接的触发）、从 Bot 包或别的助手导入（全文预览，例程暂停，密钥只留名字），也能导出备份；新建的 Bot 第一轮只问先做什么，做一小块给你看，触发和定时你同意了才建。上传录像或在它的电脑上录一段演示，它就能学成技能，技能全文要你确认才保存。备忘每次改写都留旧版，可以恢复；私有工作日志可以逐条查看、删除。Bot 的对话发到别的线程的消息，来源卡显示发送 Bot 的名字和头像（匿名分享页不读这些私有信息，仍显示通用的来源图标）。
-- **[现场](docs/features.md#现场)**：侧栏里 Bot 派出的线程以树状挂在它的主线下面，名字与普通线程一样由 omp 自动生成标题卡（Bot 给的标题只在命名前占位），助手分区顶部提示「N 件等你」；Bot 详情页说明它能碰到什么（电脑、工具、密钥名、守门人），哪些由代码强制、哪些只写在提示词里。
-- **[事项](docs/features.md#事项)**：Bot 答应你的事记成带编号的事项，挂上相关的线程、PR 和定时，状态实时读出；还有没做完的工作时关不掉。你在右栏改了或评论了，Bot 会收到。
-- **[巡视与建议](docs/features.md#巡视与建议)**：专职 Bot 每 30 分钟按规则看一眼自己那摊事（CI 没过、线程卡住、定时失败、事项没动静），不调模型；值得看的在「接下来」里出建议卡，你点「开始」它才动手。
-- **群聊房间**：把 2–6 个 Bot 拉进一个房间当面讨论和分工，`@` 点名或回复决定谁回应，没点名时由小模型判官挑人；每次发言最多 3 波、10 帖、36 个成员回合。房间里的话不算你的批准，确认卡只在你和那个 Bot 的私聊里批；Bot 提议建房间也要你批准。
-- **守门人**：助手对外部世界的动作（MCP 工具调用、发布与对外通知）要先过一道独立审查。读类和只起草的动作直接放行，日常动作几乎不会打扰你；被拦下的先回给助手换做法，它坚持要做才出卡问你。付款、改权限、无法挽回的删除每次都要你批准；对外消息另有每小时条数与每日新收件人数的限额。
-- **主人记忆**：助手记得关于你的长期偏好，可查看出处、让事实失效或按来源遗忘；每次整理都留记录、能撤销的可以撤，主题可以固定旧版，任何遗忘之后旧版正文一并清除。
-- **说到做到**：重启或卡住不丢事——派出线程的回报与到点的提醒会重投，被打断的写操作醒来时逐项告诉助手「可重做 / 先核实」，主线说了「稍后告诉你」却没人会叫醒它时会被追问，卡住 10 分钟的回合自动中止。
+从「Bots」进入，点头像切换主线。派出的工作线程挂在对应 Bot 下方，查找和工具调用收在「幕后」。有结果需要告诉你时，Bot 才在主线发消息、推送通知。
+
+右侧的[现场](docs/features.md#现场)回答三个问题：**什么在等我、它正在做什么、接下来还有什么**。可以当场答复确认卡、接手助手的电脑，或点开事项检查进度。窄窗口点页头的「现场面板」展开。
+
+### 给专职 Bot 分工
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bot-items-dark.png">
+  <img alt="左侧预览 PR 评审模板的职责、第一次对话和建议触发条件；右侧打开「#12 发布 v2.3」，查看完成标准、关联线程、失败的 CI 和评论。" src="docs/assets/bot-items-light.png" width="100%">
+</picture>
+
+- **先试一件事**：在「设置 → Bots」从[模板](docs/features.md#bot-模板导入与导出)创建，先看它做什么、何时汇报。用「工作内容」写职责，persona 写语气。第一次先试做一小件事，建议的定时和触发规则要你同意才建立。
+- **把承诺记成事项**：项目待办记的是以后要做的工作，[事项](docs/features.md#事项)记的是 Bot 已答应交付的结果。比如上图的 #12，把完成标准、相关线程、PR 和讨论串在一起。你改了标准或写了评论，Bot 会收到。仍有工作没收尾时，Bot 要先处理，或写明理由才能强制关闭。
+- **减少重复交代**：每个 Bot 有自己的备忘、技能和工作日志，共享你允许保留的长期偏好。可以录一段操作演示让它整理成技能，看过全文再保存。专职 Bot 还会[定期巡视](docs/features.md#巡视与建议)，发现卡住的线程或失败的 CI 时先给建议，点「开始」才行动。
+
+在 Bot 详情的「能碰到什么」里核对电脑、工具和凭据范围。可以不给电脑、单独分配一台，或共用电脑的不同屏幕。**分屏不等于隔离。** [只给 Bots 用的 MCP](docs/features.md#只给-bots-用的-mcp-服务器)控制工具发给谁；[守门人](docs/features.md#守门人)决定对外动作如何审查。默认自动判断，也能选「每次问我」。「全部放行」会跳过你亲自发起的回合里的审查，包括付款和改权限。支付渠道另见 [Link 钱包](docs/features.md#bots-的钱包link)和[支付宝](docs/features.md#bots-的支付宝)。
+
+### 群聊与白板
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/room-board-dark.png">
+  <img alt="v2.3 发布前对齐：左边是多个 Bot 在房间里讨论分工，右边是同一房间的共享白板和版本记录。" src="docs/assets/room-board-light.png" width="100%">
+</picture>
+
+把 2–6 个 Bot 拉进[群聊房间](docs/features.md#群聊房间)，用 `@` 点名或回复某条消息指定谁来答。把结论、分工和待办写到同一份 Markdown 白板，免得后来加入讨论的成员需要翻完整段对话。
+
+白板每次保存都生成新版本，可以从最近 20 个历史版本恢复成新的一版。**改白板不会唤醒成员，群聊发言也不算批准。** 要人接手就在群里点名；要批准操作则回对应 Bot 的私聊处理确认卡。
+
+### 跟进问题和控制成本
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/research-dark.png">
-  <img alt="左图：主线页头的「跟进」对话框，上方是新建表单，下方三条话题各带种类、来源、下次检查时间与上次发现，行内有暂停开关；右图：设置里的后台研究卡片，总开关、四条管线、研究员模型、每日花费上限与研究偏好。" src="docs/assets/research-light.png" width="100%">
+  <img alt="左侧管理 Firecracker 快照兼容性等跟进话题；右侧设置后台研究的数据来源、模型、每日花费上限和研究偏好。" src="docs/assets/research-light.png" width="100%">
 </picture>
 
-- **后台研究**：打开后，助手替你跟进问过的问题与关心的主题（话题从对话里自动挑出，你在「跟进」里改删）、翻看线程找出跨线程的矛盾与卡住、用你勾选的 MCP 只读工具查邮件与日历；有值得说的才在主线里说，每日花费有硬上限。
+比如在工作线程里说「帮我跟进上游什么时候修复这个问题」。在主 Bot 的「现场 → 接下来 → 跟进 → 管理」查看、暂停或立即检查话题。启用后台研究后，可在「设置 → 全局助手」选择研究模型、思考档位和每日花费上限。公开信息跟进与私有资料检查分开运行，有新发现再回主线汇报。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/coord-stats-dark.png">
-  <img alt="左图：Space 协调工作区并行调度多个子线程并配置工作日定时巡检；右图：统计分析页展示多模型成本堆叠柱状图、缓存命中率与日 / 月预算进度。" src="docs/assets/coord-stats-light.png" width="100%">
+  <img alt="左边是 Space 协调者和工作日巡检，右边按模型查看花费趋势、缓存命中率与预算。" src="docs/assets/coord-stats-light.png" width="100%">
 </picture>
 
-- **Space**：协调者在严格沙箱里拆解目标、并发派出工作线程（默认使用 `default`，可按需指定非 cycle 的 subagent 角色配置，以及覆盖模型与思考强度，并用 `list_models` 查询可用模型），需要你决策时汇总提醒。
-- **定时任务**：在已有线程里按 Cron 巡检，或每次拉起全新线程并自动归档旧运行；新线程可指定开场的 role 或模型。运行前闸门先跑一条检查命令（默认在控制面本机的沙箱里，也可放到 SSH 主机上），没事就跳过、不调模型；agent 回复 `[SILENT]` 即安静结束。项目级定时还可以开一个[入站 Webhook](docs/features.md#入站-webhook)，让 CI、监控告警等外部系统 POST 一次就跑一次；请求按不可信输入处理，线程只用 Agent 的 GitHub 账号，环境默认拿不到你的密钥。
-- **对外线程 API**：在「设置 → 访问令牌」给 CI、脚本或第三方服务发一个带作用域、可限定项目、会到期的令牌（`oat_…`），它只能经 `/api/v1/external/threads` 建线程、轮询状态、读消息、追加消息，其余接口一律拒绝；令牌建的线程是不可信线程，新开 orb、不带浏览器登录态与项目密钥，GitHub 只用 Agent 账号。见 [features.md](docs/features.md#访问令牌与对外线程-api)。
-- **成本统计**：按模型、项目、Space 穿透成本、缓存命中率与首字延迟，支持日 / 月预算告警。
+- **协调一次交付**：[Space 协调者](docs/features.md#space-协调者)拆解目标，给工作线程指定角色或模型，把你上传的文件交给执行者，需要决策时再汇总。协调者本身不能联网、调用 MCP 或操控 Runner。
+- **按时或按事件启动**：[定时任务](docs/features.md#定时任务)可以复用现有线程，也可以每次开新线程。先跑一条检查命令，条件不满足就跳过，不调用模型。项目级定时可接[入站 Webhook](docs/features.md#入站-webhook)；外部系统若还要读进度、追加消息，用[对外线程 API](docs/features.md#访问令牌与对外线程-api)。
+- **查看用量**：[统计](docs/features.md#成本与产出统计)按模型、项目和 Space 查看成本、缓存命中率与首字延迟，可以设置日、月预算告警。
 
 ## Agent 配置、记忆与集成
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-dark.png">
-  <img alt="设置页：左侧是按个人、助手与 Agent、工作区分组的设置导航与搜索框；左图为模型与角色分区，列出默认 Agent 身份、默认思考档位与轮换顺序里每个角色的模型；右图为 SSH 主机分区，列出全局主机、钥匙与网关审计。" src="docs/assets/settings-light.png" width="100%">
+  <img alt="左侧设置默认身份、思考档位和角色轮换顺序；右侧管理 SSH 主机、密钥和网关审计。" src="docs/assets/settings-light.png" width="100%">
 </picture>
 
-- **设置页**：约 20 个分区按「个人 / 助手与 Agent / 工作区」分组导航，可搜索；「账户」里管理 Passkey（新增、改名、删除）与密码 + 验证器登录（设置、重设、关闭）并重新生成恢复码，「外观」里切换界面语言（同时传给 agent），「控制面」里覆盖运维参数。
-- **图形化 Agent 配置**：技能、子 Agent、模型角色、规则、扩展与 MCP 做成表单，保存后数秒内下发到所有运行中的环境。模型角色可以单独设「失败时回退到」的备用模型链。技能目录、扩展与工具子目录可以管理附属文件，也能把文件夹或 zip 整个导入。
-- **项目级配置**：每个项目另有一层规则与技能，镜像进环境但不写进仓库，`git status` 保持干净；还可以有自己的环境变量与 Git 令牌，只注入本项目的环境，同名时覆盖全局密钥。
-- **Antigravity 订阅模型**：有 Antigravity 订阅时，在「设置 → Antigravity」确认条款风险（Google 的条款不允许这种用法，账号可能被停用）、安装并登录 `agy`，订阅里的模型就像普通 provider 一样出现在模型目录里：任意角色可选、可调思考档位、带工具跑、进统计与回退链；登录凭据只在控制面。账号被 Google 停用时立即熔断，重新登录前不再发任何请求。见 [features.md](docs/features.md#antigravity-订阅模型)。
-- **Hindsight 记忆**：同一项目的线程共享记忆，不同项目互不可见；跨项目的经验要你批准才生效。记忆用的模型按用途选，可调思考档位，换模型或档位立即生效，不用重启 Hindsight。
-- **GitHub**：环境里 `git` 与 `gh` 免登录；PR 状态与 CI 结果显示在线程页头，评审与 CI 失败回流进线程，在转录里显示为独立的系统卡片，需要留意的事件标色、长正文自动折叠、评论里的图片不自动加载；分诊、PR 评审、发布哨兵三个自动化预设。
-- **SSH 主机**：登记一次，Agent 就能用主机名读写远端文件、并发执行命令；私钥留在控制面，每条命令记审计。
+| 要调整什么 | 在哪里配置 |
+|---|---|
+| 默认模型和失败回退 | 「设置 → 模型与角色」里给各角色选模型、思考档位和备用模型链。技能、子 Agent、规则、扩展和 MCP 也可以在设置中管理。 |
+| 只对一个项目生效的约定 | 在项目设置里加规则、技能、环境变量和 Git 令牌。项目 Agent 配置会下发到环境，不写进仓库。 |
+| 让新线程接着上次的经验工作 | [Hindsight 记忆](docs/features.md#hindsight-记忆)按项目隔离，同一项目的线程共享；跨项目经验经你批准才生效。 |
+| 让 PR 的后续进展回到线程 | 连接 GitHub 账号后，页头显示 PR 和 CI 状态，评审、评论与 CI 失败会回到对话。自动化预设包括分诊、PR 评审和发布哨兵。 |
+| 让 Agent 操作远端机器 | 登记 [SSH 主机](docs/features.md#ssh-主机)后，Agent 可以按主机名读写文件、执行命令。私钥留在控制面，网关记录审计日志。 |
+
+> [!WARNING]
+> [Antigravity 订阅模型](docs/features.md#antigravity-订阅模型)是可选接入方式。Google 的条款不允许这种用法，账号可能被停用。启用前请先了解风险。
 
 ## 全平台客户端
 
@@ -305,13 +314,11 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 | 终端 | `oryn` CLI | `thread attach` 流式交互，`sync` 把远端改动实时镜像到本机 |
 | Chrome | 浏览器中继扩展 | 让 agent 复用本机 Chrome 的登录态与内网；按标签页授权，新标签与高危操作在扩展里非阻塞审批，见 [features.md](docs/features.md#本机浏览器中继chrome-扩展) |
 
-**从通知打开**：在浏览器、桌面端或移动端点通知，直接进入对应的工作线程、Bot 对话、群聊房间或设置页。连续点击时，以最后一次点击为准。对话已经打开时，点它的通知会回到聊天、补拉新消息并滚到最新一条，保留未发送的草稿。重复打开同一页不会增加返回次数。
+### 从另一台设备接着做
 
-**通知内容**：回复里的 Markdown 会先转成纯文本再推送。加粗、代码、链接等标记会去掉，列表和表格保留分行。开启了 advisor 的线程，要等 advisor 对这一轮全部表态后才发完成通知，最多等 90 秒，避免先收到一条马上被纠正的答复。在「设置 → 通知 → 通知摘要」里可以打开小模型总结：回复会先由 `smol` 模型（未配置时用 `default`）总结成一两句再推送。这个功能默认关闭，超时默认 8 秒，可设 1–60 秒；超时或失败时改发纯文本版本。在 iOS 上，同一线程的每条通知都会保留下来并叠成一组。在 App 里打开或读完这个线程后，通知中心里它的通知会被清掉。
-
-各端都能把线程链接、图片、表格、写作块、artifact 导出物与文件交给系统分享面板；没有系统分享面板的地方（Linux 壳、部分浏览器）给出复制、保存、邮件与二维码，见 [features.md](docs/features.md#系统分享)。
-
-各端滚动条统一为 Oryn 自绘的细胶囊样式（无箭头、透明轨道、随明暗主题变色），应用、文档与 Office 查看器、HTML 视图和终端外观一致，Windows 上不再出现系统滚动条；手机、平板等纯触屏设备保留系统的浮层滚动条，不占版面。
+- **把内容交给 Oryn**：从其他 App [分享](docs/features.md#系统分享)文字、网址、图片或文件，选择新线程、已有工作线程、Bot 或 Space。Android 还可以选中文字点「问 Oryn」。桌面、PWA 和 Android 会预填输入框，等你发送。**iOS 分享扩展里写了话会直接发送**；没写话时，下次回到 App 再补充。
+- **在手机和电脑间切换**：扫描私有链接的二维码，或在 iPhone、iPad 和 Mac 间用 Handoff 继续浏览。Handoff 只接收同一台已配对服务器上的页面。点通知会打开对应对话并补拉新消息，保留未发出的草稿。
+- **只读重点**：「设置 → 通知与预算 → 通知摘要」默认关闭。开启后可以单独选总结模型和思考档位，没选模型时用 `default`，超时或失败则发纯文本。启用 advisor 的线程会先等评议，最多等 90 秒。iOS 将同一线程的通知归成一组，读完后清除。
 
 ## 架构与安全
 
@@ -336,28 +343,30 @@ flowchart LR
 | `web/` | `web/src` · `web/src-tauri` | React 19 + Tailwind CSS 4 前端，以及桌面与移动端的 Tauri 2 壳 |
 | `images/` | `images/orb` · `images/fc` | Arch Linux 开发镜像与锁定摘要的 Firecracker 内核及根盘 |
 
-四条安全边界：
+### 数据会发给谁
+
+自托管的是工作台。使用第三方模型、记忆或联网服务时，相关数据仍会发给这些服务。首次使用和新增接收方时，Oryn 会列出接收方和数据用途，征得你的同意。服务端在发出请求前检查[同意记录](docs/features.md#ai-数据同意)；在「设置 → 隐私与数据」撤回后，从下一次请求起生效。
+
+### 哪些权限会进入执行环境
 
 1. **凭据隔离**：默认 `proxy` 模式下，环境里的配置只有 `oryn-ph-…` 占位符，真实值由控制面按上游主机注入，响应里的回显也会被脱敏回去；显式设为 `env` 模式的密钥和未绑定上游主机的模型 Key 会以环境变量下发。需要 OAuth 的 MCP 服务器在「设置 → MCP 授权」里授权一次，令牌同样只留在控制面，由出站代理注入（见[部署文档 · MCP OAuth](docs/deploy.md#mcp-oauthm43)）。
 2. **Git 访问范围**：github.com 用 OAuth 账号令牌，能读写哪些仓库取决于账号自身权限，项目可另开推送 / 开 PR 门禁；其它 Git 主机（PAT）上，绑定仓库的环境只能读写那一个仓库，未绑定的只能只读克隆。
 3. **单向信任**：环境令牌每次创建、唤醒、快照后轮换；个人机器 Runner 只接收不含密钥的配置并经控制面中转访问模型、记忆与 SSH 主机（密钥从不下发），普通环境里的 Agent 也无法操控 Runner。
-4. **后台研究不外泄**：上网的研究员只拿到话题的标题与问题，`read` 只能读公网网址，读不到本地文件与别的对话；读私有数据的研究员不能上网、没有内置工具，MCP 工具只能调你勾选的那几个（由出站代理逐个请求过滤）。网页、邮件、日历带来的发现只交给一轮只读的主线处理。
+4. **后台研究**：查公网的研究员只拿到话题标题和问题，不能读文件和其他对话。查私有资料的研究员不能浏览公网，只能用你选定的只读 MCP 工具。发现交给主线以只读方式处理。
+5. **[公开的自动化入口](docs/features.md#公开的自动化入口)**：开放给任何人的 GitHub 规则、入站 Webhook 和对外 API 启动的线程按不可信任务处理。它们只用 Agent 的 GitHub 账号，不借用浏览器 Profile。项目密钥和环境变量默认不下发，需要的凭据在项目设置里逐项允许。
 
 完整说明见[功能详解 · 安全边界](docs/features.md#安全边界)与[部署文档第 7 节](docs/deploy.md#7-安全)；后台研究的边界见[部署文档 · 后台研究](docs/deploy.md#后台研究m26)。
 
 ## 快速开始
 
-在本机拉起一套控制面与 Docker Provider，然后在浏览器里开第一个线程。
+以下步骤在一台 Linux 机器上运行控制面和 Docker Provider，目标是从浏览器开一个能回答问题的工作线程。全局助手和 Space 还需要[协调宿主](docs/deploy.md#8-协调宿主space-与全局助手)。
 
-**前置依赖**：Go `1.27+`、Bun `1.4+`、Docker；改 SQL 时还需要 `sqlc`（`go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`）。
-
-> [!TIP]
-> 在 Oryn orb 里开发本仓库时，[`.oryn/setup`](.oryn/setup) 会在新 orb 首次就绪时自动下载 Go 模块、安装 `sqlc v1.31.1`、在 `web/` 里执行 `bun install --frozen-lockfile`，并编译全部 Go 包与测试二进制以预热编译缓存（随项目快照分发，首次 `go test` 不再冷编译），之后可直接 `make web && make build`。手动重跑：`oryn orb setup run`。
+**准备**：在仓库根目录操作。需要 x86-64 或 ARM64 Linux、Git、Make、Go `1.27.1`、Bun `1.4.4`、Docker Engine（默认 `docker0` 网桥），以及 `ip`、`curl`、`jq`、`sha256sum` 和 `rsync`。确认当前用户能运行 `docker info`，Docker 数据盘至少留出 40 GB。
 
 **1. 构建**
 
 ```bash
-# 构建前端并编译四个静态链接二进制（bin/orynd、bin/orbd、bin/oryn、bin/fakeomp）
+# 先构建内嵌前端，再编译控制面 bin/orynd、客户端 bin/oryn 等程序
 make web
 make build
 
@@ -371,7 +380,7 @@ make image
 **2. 启动控制面**
 
 ```bash
-# 生成纯 Docker 本地配置（监听 docker0 网桥地址）并启动
+# 网页和 CLI 走本机回环地址，orb 通过 docker0 上的 TLS 端口连接控制面
 mkdir -p .dev
 DOCKER_IP=$(ip -4 -o addr show docker0 | awk '{print $4}' | cut -d/ -f1)
 cat > .dev/quickstart-orynd.yaml <<EOF
@@ -392,14 +401,11 @@ EOF
 **3. 登录 CLI 并启动 Provider**（第二个终端）
 
 ```bash
-# 登录并上传本机 omp 配置，明文 API Key 自动转入控制面加密密钥库
 ./bin/oryn login --url http://localhost:7600
-./bin/oryn config push ~/.omp/agent
 
 # 创建名为 local 的 Provider 并启动 Docker 执行器
 DOCKER_IP=$(ip -4 -o addr show docker0 | awk '{print $4}' | cut -d/ -f1)
-./bin/oryn provider create local > .dev/quickstart-provider.token
-chmod 0600 .dev/quickstart-provider.token
+(umask 077; ./bin/oryn provider create local > .dev/quickstart-provider.token)
 cat > .dev/quickstart-provider.yaml <<EOF
 url: "http://127.0.0.1:7600"
 token_file: ".dev/quickstart-provider.token"
@@ -411,13 +417,13 @@ EOF
 ./bin/oryn provider run --config .dev/quickstart-provider.yaml
 ```
 
-**4. 开始工作**：打开 `http://localhost:7600`，新建线程，它会在一台独立的 Docker 环境里启动。
+**4. 配好模型，验证第一条线程**
 
-生产部署（反代、通配符 Portal 证书、网络隔离、Sysbox 与 Firecracker）见 **[`docs/deploy.md`](docs/deploy.md)**。
+1. 保持两个进程运行。在第三个终端执行 `./bin/oryn provider ls`，确认 `local` 的状态为 `online`、驱动为 `docker`。
+2. 打开 `http://localhost:7600`，在「设置 → 配置文件」编辑 `models.yml`，在「密钥」里配置模型所需的凭据，再到「模型与角色」为 `default` 选择可用模型。已有本机 omp 配置也可以用 `./bin/oryn config push ~/.omp/agent` 导入，注意它会**整体替换**控制面的全局配置。
+3. 在「设置 → 隐私与数据」核对第三方 AI 接收方。确认同意后新建工作线程，发送「只读查看当前工作目录，告诉我路径和可用的 Git 版本」。收到路径和版本号，就跑通了从网页到模型、再到 orb 执行命令的流程。
 
-线程附件的单文件上限由 `orynd.yaml` 的 `attachments.max_mb` 配置（缺省 `1024`，即 1 GiB，最大 `10240`），改完要重启 orynd；超过 600 MiB 时，反代要给 `/api/v1/attachments` 放开请求体上限（示例配置已包含）。全局助手文件库仍是 100 MiB。
-
-**已有实例升级**：新版 `orynd` 首次打开旧库时自动应用 [迁移 0123](internal/store/migrations/0123_speech_search_range.sql)，无需手动重建全文索引。它只替换主线发言的索引更新触发器，不改写已有消息和索引。工具发言仍只检查 `seq > 当前线程现存最大 seq − 500` 的条目；兜底发言按锚点条目 ID 查找，不受这个窗口限制。
+准备对外提供服务时，按[生产部署手册](docs/deploy.md)配置反向代理、Portal 泛域名证书和网络隔离。要改源码、生成协议或重拍截图，见[开发指南](docs/development.md)。
 
 ## CLI 速查
 
@@ -427,11 +433,11 @@ EOF
 ```bash
 # ── 认证、配置与密钥 ──
 oryn login --url https://oryn.example.com                    # 设备配对登录（浏览器输入配对码批准）
-oryn config push ~/.omp/agent                                # 上传 omp 配置，明文 Key 自动抽入加密密钥库
+oryn config push ~/.omp/agent                                # 整体替换全局配置；models.yml 的字面 apiKey 转入密钥库
 oryn config pull                                             # 拉回文本配置（models.yml 默认存为 models.oryn.yml）
 oryn config push --project myproj                            # 在仓库根目录把 ./.omp 上传为该项目的 Agent 配置（整体替换）
 oryn config pull --project myproj                            # 把项目的 Agent 配置拉回 ./.omp
-oryn secrets set git/github.com/token                        # 写入 Git 令牌（只写不读，由出站代理按需注入）
+oryn secrets set git/gitlab.com/token                        # 写入 Git 令牌；github.com 使用 GitHub 集成的 OAuth 账号
 oryn secrets set FOO bar --project myproj --plain            # 项目级环境变量（只注入该项目的 orb，同名时覆盖全局；--plain = 不保密，可读回）
 oryn secrets set git/gitlab.com/token --project myproj       # 项目级 Git 令牌（只给该项目的 orb 与仓库镜像用）
 oryn git-identity set --name "Ada" --email ada@example.com   # 设置 orb 内 Git 提交身份的全局默认值
@@ -445,7 +451,7 @@ oryn clone notes                                             # 克隆托管仓�
 oryn project create myapp --push --remote oryn               # 在本机仓库里运行：建成托管项目，基线 = 当前分支，推上去（含 LFS 对象）
 
 # ── 执行后端（Provider 与个人机器 Runner）──
-oryn provider create prod-fc > provider.token                # 创建 Provider（令牌仅在标准输出显示一次）
+(umask 077; oryn provider create prod-fc > provider.token)    # 创建 Provider（令牌仅在标准输出显示一次）
 sudo oryn provider preflight --config /etc/oryn/fc.yaml      # 启动前逐项核查 KVM / nftables / UID 区间
 oryn provider run --config /etc/oryn/provider.yaml           # 运行宿主机 Provider 守护循环
 oryn runner create macbook                                   # 注册个人开发机 Runner，获取 ort_… 令牌
@@ -454,6 +460,7 @@ oryn runner create macbook                                   # 注册个人开�
 
 # ── 线程、流式挂接与本地镜像同步 ──
 oryn thread new --project myproj "排查登录重定向循环并补单测"  # 在指定项目的新 orb 中启动线程
+oryn thread new --project Oryn --link oryn-core "检查两端 RPC 是否一致"  # --link 可重复；--no-link 跳过默认挂载
 oryn thread new --runner macbook --dir /home/ada/code/app --worktree fix-auth "修复鉴权中间件"
 oryn thread attach <线程>                                     # 流式查看转录，支持实时输入引导（steer）、作答与计划审批
 oryn thread rpc <线程> '{"type":"get_state"}'                # 向 agent 下发任意 omp RPC 命令并打印应答
@@ -467,7 +474,7 @@ oryn schedule set <线程> --cron "0 9 * * 1-5" --tz Asia/Shanghai --prompt "汇
 oryn schedule add --project myproj --every 6h --prompt "检查依赖安全更新并提 PR"
 oryn schedule add --project ops --name watch --cron "0 * * * *" --prompt-file watch.md \
   --gate-command "./check.sh"                                # 闸门在本机沙箱里跑数据目录 gates/ 下的脚本，输出 {"wakeAgent": false} 时跳过
-oryn schedule update <定时> --gate-host UltraServerUS --gate-command "python3 s2a_health.py --gate"   # 改到 SSH 主机上执行
+oryn schedule update <定时> --gate-host web1 --gate-command "./check.sh"   # 改到 SSH 主机上执行
 oryn schedule add --project ops --name on-alert --manual --prompt-file triage.md   # 不按时间触发，只手动或经 Webhook 触发
 oryn schedule webhook <定时> [--rotate] [--secret-stdin | --clear-secret]   # 开启 / 换新地址（只显示一次）、设置签名密钥
 oryn schedule webhook rm <定时>                              # 关闭 Webhook，地址立即失效
@@ -498,6 +505,10 @@ oryn todo edit <id> "<更正后的描述>" | rm <id>         # 更正或撤回�
 oryn todo done <id> [--commit HEAD]                   # 勾选已经做完的待办（谁登记的都可以），可附上提交
 oryn orb desktop status | browser start               # 查看虚拟桌面状态或拉起受管 Chromium
 oryn thread new "跑一遍全量集成测试" && oryn thread wait <id>   # 派生子线程并等待其静止（退出码 0/3/4/124）
+oryn repo ls                                          # 查看关联仓库及挂载状态
+oryn repo add oryn-core                               # 按挂载名追加仓库
+oryn thread list                                      # 列出可取回改动的线程
+oryn thread pull <线程>                                # 写入 refs/oryn/threads/<线程>/{head,snapshot}，不改工作区
 oryn boxes deploy --on workbench --name wiki --create        # 将当前仓库 HEAD 构建打包并部署到 box（首次可顺手建 box）
 oryn artifact pull <artifact> --to report.docx               # 取回 artifact 的文件（Office 文件修改前先取回）
 oryn design eject <artifact> --to ./site                     # 把设计画布导出成可独立构建的前端工程
@@ -539,7 +550,7 @@ go test -p=1 ./internal/orbdrt ./internal/threads ./internal/realtime ./internal
 |---|---|
 | [`docs/features.md`](docs/features.md) | 每项能力的完整行为、边界与约束 |
 | [`docs/deploy-agent.md`](docs/deploy-agent.md) | 给 AI agent 的代部署手册：只问用户必要的信息，其余自行探测、逐步验证，最后交付给用户 |
-| [`docs/deploy.md`](docs/deploy.md) | 生产部署：反代、Portal 证书、网络隔离、协调沙箱、快照与预热池、Sysbox、Runner、Firecracker、Hindsight、SSH 网关、[Antigravity 网关](docs/deploy.md#16-antigravity-订阅模型供应商m50)；[第 17 节](docs/deploy.md#17-developserverus-本机生产实例)是本机生产实例的入口与维护方式 |
+| [`docs/deploy.md`](docs/deploy.md) | 生产部署：反代、Portal 证书、网络隔离、协调宿主、快照与预热池、Sysbox、Runner、Firecracker、Hindsight、SSH 网关、[Antigravity 网关](docs/deploy.md#16-antigravity-订阅模型供应商m50) |
 | [`docs/desktop.md`](docs/desktop.md) | 桌面客户端：安装、配对、窗口与标题栏、托盘、快捷键、自动更新、App 图标；服务端、桌面与移动 App 的统一发版（`v*`） |
 | [`docs/mobile.md`](docs/mobile.md) | 移动客户端：Android 双包、扫码配对、推送与省电、发版；[附录 A](docs/mobile.md#附录-aios) 是 iOS |
 | [`docs/app-store.md`](docs/app-store.md) | App Store 提交：审核备注模板与演示服务器、「App 隐私」问卷答案、出口合规、隐私政策与支持地址、提交前检查 |
