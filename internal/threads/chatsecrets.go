@@ -28,11 +28,10 @@ import (
 // chatSecretTimeout 是持锁解析对话密钥的读库时限：超时就不注册，依赖它的命令也不写出。
 const chatSecretTimeout = 2 * time.Second
 
-// chatSecretFields 是会把用户正文交给 Core 作为输入的命令及其正文字段：消息命令，以及 /goal、/loop 开场
-// （Core 把 objective / args 作为第一轮提交）。
+// chatSecretFields 是会把用户正文交给 Core 作为输入的命令及其正文字段：消息命令，以及目标、访谈和循环命令。
 var chatSecretFields = map[string]string{
 	"prompt": "message", "steer": "message", "follow_up": "message", "abort_and_prompt": "message",
-	"set_goal": "objective", "set_loop_mode": "args",
+	"set_goal": "objective", "guided_goal": "initial", "set_loop_mode": "args",
 }
 
 // ChatSecrets 给线程服务解析消息里的 @s:<id>（由 secrets.ChatSecrets 实现；测试可替换）。

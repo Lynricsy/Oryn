@@ -1688,6 +1688,13 @@ interface OpenAICompat {
 	 * next request boundary.
 	 */
 	supportsSteering?: boolean;
+	/**
+	 * Whether system prompts go out as leading `developer` input items instead of
+	 * the top-level `instructions` field, which GPT-6.2 and later never
+	 * prompt-cache. Default: rule-detected (`true` for GPT-6.2+ on any host).
+	 * Set `false` for proxies that reject `developer` items.
+	 */
+	uncachedInstructions?: boolean;
 	/** Whether streamed reasoning deltas for the same field may repeat the full cumulative text snapshot. Default: false. */
 	reasoningDeltasMayBeCumulative?: boolean;
 	/** Strip leaked DeepSeek chat-template special tokens from visible content deltas. Default: auto-detected. */
@@ -2167,7 +2174,7 @@ interface ResolvedOpenAISharedCompat {
 	/** Retry without strict tools when the host rejects a strict grammar as too large (OpenRouter-Anthropic compiled-grammar overflow). */
 	retryWithoutStrictOnGrammarError: boolean;
 }
-type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripDeepseekSpecialTokens" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "stripImageInput" | "whenThinking">> & {
+type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripDeepseekSpecialTokens" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "uncachedInstructions" | "stripImageInput" | "whenThinking">> & {
 	vercelGatewayRouting?: OpenAICompat["vercelGatewayRouting"];
 	extraBody?: OpenAICompat["extraBody"];
 	cacheControlFormat?: OpenAICompat["cacheControlFormat"];
@@ -2212,8 +2219,9 @@ interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompat {
 	supportsSteering: boolean;
 	/**
 	 * Whether the model never prompt-caches the top-level `instructions` field,
-	 * so system prompts must ride as leading `developer` input items on every
-	 * host. Rule-owned: GPT-6.2 (openai/codex#62312).
+	 * so system prompts ride as leading `developer` input items on every host.
+	 * Rule-owned: GPT-6.2 and later (openai/codex#62312); a host that rejects
+	 * `developer` items opts out in its provider rules or `models.yml` compat.
 	 */
 	uncachedInstructions: boolean;
 	/** Inject the `# Juice: 0 !important` developer item when reasoning is forced off (gpt-5.6+). */
@@ -4371,6 +4379,10 @@ interface BranchSummaryEntry<T = unknown> extends SessionEntryBase {
 	/** True if generated by an extension, false if pi-generated */
 	fromExtension?: boolean;
 }
+interface IdleCompactionInfo {
+	readonly trigger: "idle-timer" | "cold-resume" | "model-switch";
+	readonly fallbackFrom?: string;
+}
 interface CustomMessage<T = unknown> {
 	role: "custom";
 	customType: string;
@@ -4410,6 +4422,7 @@ interface CompactionSummaryMessage {
 	tokensAfter?: number;
 	/** Harness compaction method that produced this summary (display metadata). */
 	method?: string;
+	idle?: IdleCompactionInfo;
 	providerPayload?: ProviderPayload;
 	/** Runtime-only ordered archive blocks for snapcompact: old text region,
 	 *  imaged middle, then new text region. When present, `summary` is already
@@ -5359,6 +5372,14 @@ interface RpcMessagesPage {
 	messages: AgentMessage[];
 	nextCursor?: string;
 	totalMessages: number;
+	/** Authoritative session identity of this page snapshot. */
+	sessionId?: string;
+	/** Authoritative SessionManager.bodyRevision of this page snapshot. */
+	bodyRevision?: number;
+	/** True when this page begins strictly after a requested `afterEntryId` anchor. */
+	incremental?: boolean;
+	/** Present on the first page when `afterEntryId` was supplied: whether the anchor exists on the active branch. */
+	anchorFound?: boolean;
 }
 interface ExtensionAskDialogOption {
 	label: string;
@@ -5942,6 +5963,8 @@ interface CompactionEntry$1<T = unknown> extends CompactionEntry<T>, SessionEntr
 	tokensAfter?: number;
 	/** Method that produced this entry; absent on legacy sessions and extension-provided compactions. */
 	method?: CompactionMethod;
+	/** Idle cause belongs to the summary, not a second display message. */
+	idle?: IdleCompactionInfo;
 }
 interface BranchSummaryEntry$1<T = unknown> extends BranchSummaryEntry<T>, SessionEntryBase$1 {
 	type: "branch_summary";
@@ -6555,6 +6578,31 @@ interface RpcPlanExecutionTier {
 	/** role 显式配置的思考级别。 */
 	thinkingLevel?: ConfiguredThinkingLevel;
 }
+type OrynPreciseRpcCommand = {
+	id?: string;
+	type: "get_precise_mode";
+} | {
+	id?: string;
+	type: "set_precise_mode";
+	enabled: boolean;
+};
+type OrynPreciseRpcResponse = {
+	id?: string;
+	type: "response";
+	command: "get_precise_mode";
+	success: true;
+	data: {
+		enabled: boolean;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "set_precise_mode";
+	success: true;
+	data: {
+		enabled: boolean;
+	};
+};
 type OrynSecretsRpcCommand = {
 	id?: string;
 	type: "oryn_register_secret";
@@ -7179,6 +7227,9 @@ export type RpcCommand = {
 	type: "get_transcript_page";
 	cursor?: string;
 	limit?: number;
+	afterEntryId?: string;
+	expectedSessionId?: string;
+	expectedBodyRevision?: number;
 } | {
 	id?: string;
 	type: "get_login_providers";
@@ -7758,7 +7809,7 @@ export type RpcCommand = {
 	type: "cancel_scheduled_prompt";
 	promptId?: number;
 	all?: boolean;
-} | OrynRpcCommand | OrynUiParityRpcCommand | OrynToolExecRpcCommand | OrynSecretsRpcCommand;
+} | OrynRpcCommand | OrynPreciseRpcCommand | OrynUiParityRpcCommand | OrynToolExecRpcCommand | OrynSecretsRpcCommand;
 export interface RpcSessionState {
 	collab?: RpcCollabState;
 	model?: Model;
@@ -7847,6 +7898,8 @@ export interface RpcSessionState {
 	scheduledPrompts?: readonly ScheduledPrompt[];
 	/** Whether plan mode is currently enabled. */
 	planModeEnabled: boolean;
+	/** Oryn：支持精准模式的内核即使关闭也返回 false，旧版没有该字段。 */
+	preciseModeEnabled?: boolean;
 	/** Whether a prewalk model switch is armed and waiting for the first edit/write. */
 	prewalkArmed?: boolean;
 	/** Process-global agent pause state. */
@@ -11103,7 +11156,7 @@ export type RpcResponse = {
 	data: {
 		cancelled: number;
 	};
-} | OrynRpcResponse | OrynUiParityRpcResponse | OrynToolExecRpcResponse | OrynSecretsRpcResponse | {
+} | OrynRpcResponse | OrynPreciseRpcResponse | OrynUiParityRpcResponse | OrynToolExecRpcResponse | OrynSecretsRpcResponse | {
 	id?: string;
 	type: "response";
 	command: string;

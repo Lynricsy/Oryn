@@ -2013,6 +2013,15 @@ export function BranchSummaryCard({ entry }: { entry: JsonRecord }) {
 	);
 }
 
+/** Core 的 guided_goal 以合成指令开启访谈，首个文本块以命令名开头。 */
+export function isGuidedGoalKickoff(message: JsonRecord): boolean {
+	return (
+		message.role === "developer" &&
+		message.synthetic === true &&
+		textOfContent(message.content).startsWith("`/guided-goal`:")
+	);
+}
+
 export function MessageView({
 	message,
 	entryId,
@@ -2116,6 +2125,15 @@ export function MessageView({
 			);
 		}
 		case "developer":
+			if (isGuidedGoalKickoff(message)) {
+				return (
+					<SummaryCard
+						icon="compass"
+						label={t("goal.guided")}
+						summary={textOfContent(message.content)}
+					/>
+				);
+			}
 			return (
 				<SummaryCard
 					icon="info"

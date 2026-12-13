@@ -3330,7 +3330,8 @@ export interface paths {
          *        里的非内置命令（技能、扩展、自定义 / MCP prompt、文件命令），含项目仓库里的命令；该线程 id 见 `fromThreadId`。
          *     2. 控制面的 omp 配置：项目级配置（给了 `projectId` 时）在前、全局在后，`skills/*\/SKILL.md` → `/skill:<name>`、
          *        `commands/*.md` → `/<文件名>`。
-         *     内置命令不列：首页只认开场模式（`/plan`、`/vibe`、`/goal`，客户端自带），其余内置命令都要在已开始的线程里用。
+         *     内置命令不列：首页的开场命令（`/plan`、`/vibe`、`/precise`、`/goal`、`/guided-goal`、`/loop`）由客户端提供，
+         *     其余内置命令都要在已开始的线程里用。
          *     `projectId` 指向不存在的项目 → 404 `not_found`。
          */
         get: operations["listSlashCommands"];
@@ -14710,18 +14711,20 @@ export interface components {
             role?: string;
             /**
              * @description 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
-             *     `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
-             *     后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
-             *     prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
-             *     不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
-             *     `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
-             *     网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+             *     `plan` / `vibe` / `precise` 先发对应的 `set_plan_mode` / `set_vibe_mode` / `set_precise_mode`（`enabled: true`），
+             *     Core 确认开启（`enabled: true`）后才发首条提示词，可带图片和附件。
+             *     `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
+             *     以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
+             *     `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
+             *     Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+             *     `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
+             *     否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              * @enum {string}
              */
-            startMode?: "plan" | "vibe" | "goal" | "loop";
+            startMode?: "plan" | "vibe" | "precise" | "goal" | "guided-goal" | "loop";
             title?: string;
             labels?: string[];
-            /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空 */
+            /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。除 `guided-goal` 外，`prompt`、`images`、`attachments` 至少其一非空 */
             attachments?: components["schemas"]["AttachmentId"][];
             /**
              * @description 新 orb 选用的浏览器 Profile（M8；只对 `executor.kind = new_orb` 有效，挂到已有 orb 时给非空值 → 400 `invalid`）：

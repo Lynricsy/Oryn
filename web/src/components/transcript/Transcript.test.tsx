@@ -697,6 +697,35 @@ describe("首页建线程的「发送中」气泡", () => {
 		expect(pendingPromptStore.getState().prompts[T]).toHaveLength(1);
 	});
 
+	it("引导式目标的合成消息只确认开场内容，不吞掉随后排队的用户消息", () => {
+		const id = "T-interview";
+		addPendingPrompt(id, "改进加载", 0, "guided-goal");
+		addPendingPrompt(id, "保留缓存", 1);
+		renderEmpty(id, [
+			msg(2, {
+				role: "developer",
+				synthetic: true,
+				content: [
+					{
+						type: "text",
+						text: "`/guided-goal`: goal mode\n<rough-goal>\n改进加载\n</rough-goal>",
+					},
+				],
+			}),
+		]);
+		expect(screen.queryByText("改进加载")).toBeNull();
+		expect(screen.getByText("保留缓存")).toBeInTheDocument();
+	});
+
+	it("其它合成消息不能确认引导访谈已开始", () => {
+		const id = "T-interview-pending";
+		addPendingPrompt(id, "改进加载", 0, "guided-goal");
+		renderEmpty(id, [
+			msg(1, { role: "developer", synthetic: true, content: "提醒" }),
+		]);
+		expect(screen.getByText("改进加载")).toBeInTheDocument();
+	});
+
 	const skillRow = (attribution: string): TranscriptItem => ({
 		kind: "custom_message",
 		key: "e1",

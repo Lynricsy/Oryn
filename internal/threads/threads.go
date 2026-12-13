@@ -62,13 +62,10 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
-	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal / StartModeLoop），排在 Role 的
-	// oryn_select_model 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode /
-	// set_vibe_mode{enabled:true}，Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，
-	// 由 Core 把目标作为第一轮提交；loop：不发 prompt，发 set_loop_mode{enabled:true, args: Prompt}，Prompt 是 `/loop` 的
-	// 参数原文（次数 / 时长、任务），由 Core 解析并把任务作为第一轮提交（没写任务时循环开着、等下一条消息）；
-	// 带 --while / --until 条件的拒绝（见 loopHasCondition）。
-	// 被拒绝时首条任务不发（见 queueStartGateLocked）。只作用于首条提示词。
+	// StartMode 非空时在开场 role 之后设置模式。plan / vibe / precise 等 Core 确认开启后才下发首条 prompt；
+	// goal / guided-goal / loop 由 Core 直接提交首轮，不另发 prompt。guided-goal 允许不带初始目标；
+	// loop 的 Prompt 是 `/loop` 参数原文，带 --while / --until 条件的拒绝（见 loopHasCondition）。
+	// 被拒绝时首条任务不发（见 queueStartGateLocked）。
 	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
@@ -192,21 +189,21 @@ func loopHasCondition(args string) bool {
 
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
 func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, error) {
-	if strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
+	if p.StartMode != StartModeGuidedGoal && strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
 		return apigen.Thread{}, errf("invalid", "prompt, images or attachments required")
 	}
 	switch p.StartMode {
-	case "", StartModePlan, StartModeVibe:
-	case StartModeGoal, StartModeLoop:
-		// set_goal / set_loop_mode 只带文字：图片、附件无处可放；投递标签挂在 prompt 帧上，这两种开场没有 prompt
-		if strings.TrimSpace(p.Prompt) == "" || len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
-			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode needs text and takes no images or attachments")
+	case "", StartModePlan, StartModeVibe, StartModePrecise:
+	case StartModeGoal, StartModeGuidedGoal, StartModeLoop:
+		// 这些命令没有独立的 prompt 帧来携带图片、附件或自动化投递标签。
+		if len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
+			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode takes no images, attachments or delivery tag")
 		}
 		if p.StartMode == StartModeLoop && loopHasCondition(p.Prompt) {
 			return apigen.Thread{}, errf("invalid", "loop start mode does not support --while / --until: Core's RPC loop never runs the condition; bound it by count or duration")
 		}
 	default:
-		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, goal or loop")
+		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, precise, goal, guided-goal or loop")
 	}
 	// 首条提示词直接落库、不经 Command 的路由：同样拦下会换会话文件的内置斜杠命令；runner 线程的 SSH 判定要等解析出 orb
 	if err := checkStartupPrompt(p.Prompt, p.RunnerID == ""); err != nil {
@@ -415,19 +412,6 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if toolsJSON := encodeToolsJSON(p.AllowedTools); toolsJSON != nil {
 		row.AllowedTools = toolsJSON
 	}
-	prompt := map[string]any{"type": "prompt", "message": p.Prompt}
-	if len(p.Images) > 0 {
-		prompt["images"] = p.Images
-	}
-	if len(p.Attachments) > 0 {
-		// 随首批命令持久化：重启后仍按「投递后再下发」续作（见 queueStartupFrameLocked）
-		prompt[orynAttachmentsKey] = p.Attachments
-	}
-	if p.Tag != "" {
-		// 投递标签随首批命令持久化，下发前由 queueStartupFrameLocked 取出（契约 C1 规则 1）
-		prompt[orynTagKey] = p.Tag
-	}
-	frame, _ := json.Marshal(prompt)
 	var frames [][]byte
 	if role != "" {
 		// startup:true 表示这是新线程的开场 role：会话若已被 plan.defaultOnStartup 带进计划模式，Core 只把它记作进入前基线、
@@ -440,17 +424,26 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		frames = append(frames, f)
 	}
 	switch p.StartMode {
-	case StartModePlan, StartModeVibe:
-		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
-		frames = append(frames, f, frame)
 	case StartModeGoal:
 		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	case StartModeGuidedGoal:
+		// 主会话消息入库前控制面若重启，重放仍携带同一个幂等键，Core 不会重复开启访谈。
+		cmd := map[string]string{"type": startModeFrame[p.StartMode], orynKeyField: ids.New("start")}
+		if initial := strings.TrimSpace(p.Prompt); initial != "" {
+			cmd["initial"] = initial
+		}
+		f, _ := json.Marshal(cmd)
 		frames = append(frames, f)
 	case StartModeLoop:
 		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt)})
 		frames = append(frames, f)
 	default:
-		frames = append(frames, frame)
+		if p.StartMode != "" {
+			f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
+			frames = append(frames, f)
+		}
+		frames = append(frames, p.startupPrompt())
 	}
 	if title != "" && !p.TitleProvisional {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
@@ -519,6 +512,27 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		s.scheduleStart(id)
 	}
 	return out, nil
+}
+
+func (p *CreateParams) startupPrompt() []byte {
+	prompt := map[string]any{"type": "prompt", "message": p.Prompt}
+	if p.StartMode != "" {
+		// 模式开关可幂等重设，但开场 prompt 不能执行两次。
+		prompt[orynKeyField] = ids.New("start")
+	}
+	if len(p.Images) > 0 {
+		prompt["images"] = p.Images
+	}
+	if len(p.Attachments) > 0 {
+		// 随首批命令持久化：重启后仍按「投递后再下发」续作（见 queueStartupFrameLocked）
+		prompt[orynAttachmentsKey] = p.Attachments
+	}
+	if p.Tag != "" {
+		// 投递标签随首批命令持久化，下发前由 queueStartupFrameLocked 取出（契约 C1 规则 1）
+		prompt[orynTagKey] = p.Tag
+	}
+	frame, _ := json.Marshal(prompt)
+	return frame
 }
 
 // resolveLinked 解析新 orb 要挂载的关联仓库（M53）。不可信线程不挂，显式给了非空列表则拒绝；没有项目或未接入关联服务时

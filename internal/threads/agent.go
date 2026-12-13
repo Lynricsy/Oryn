@@ -284,6 +284,8 @@ type pendingCmd struct {
 	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
 	// 投递凭据（markSentLocked）。
 	beforeSend func(t *thread, line []byte)
+	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
+	onSendFailure func(t *thread, reason string)
 }
 
 // responseHead 是应答中本包关心的字段。
@@ -1422,6 +1424,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
 			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, fail)
+			}
 			s.deliver(p, resp)
 			s.failTagged(t.id, p, fail)
 		}
@@ -2141,6 +2146,9 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 			continue
 		}
 		if err := s.enqueueLocked(t, head.frame, head.p); err != nil {
+			if head.p.onSendFailure != nil {
+				head.p.onSendFailure(t, err.Error())
+			}
 			s.failCmd(t, head.p, err.Error())
 		}
 	}

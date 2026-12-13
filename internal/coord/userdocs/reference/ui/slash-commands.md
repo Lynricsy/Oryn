@@ -24,9 +24,10 @@
 | `/tan` | `<work>` | 派一个克隆会话在后台做旁支工作，进度见 /jobs |
 | `/omfg` | `<complaint>` | 吐槽 agent 的错误做法，生成一条防止再犯的规则 |
 | `/vibe` | `[prompt]` | vibe 模式：只读工具 + 直接驱动工作会话；带上文字则进入后发出 |
+| `/precise` | `[prompt]` | 精确模式：在每轮结束前检查是否漏做，必要时自动继续，最多纠偏 3 次。预测、判定和续跑可能额外计费。与计划、vibe 和运行中或暂停的目标互斥 |
 | `/loop` | `[count\|duration] [prompt]` | 循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长 |
 | `/goal` | `[objective \| subcommand]` | 目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop |
-| `/guided-goal` | `[rough objective]` | 让 agent 在对话里先问你几个问题，再据此设定目标 |
+| `/guided-goal` | `[rough objective]` | 让 agent 先提问，再据此设定目标。首页也可以直接输入 `/guided-goal` 新开线程，不必先写目标；可附文字想法，不带附件 |
 | `/pause` | `[on\|off]` | 暂停 / 恢复全部 agent |
 | `/handoff` | `[focus]` | 生成交接文档并就地压缩上下文；可写上交接侧重点 |
 | `/compact` | `[mode] [focus]` | 压缩上下文；可指定压缩模式和侧重点 |
@@ -48,7 +49,7 @@
 
 | 命令 | 规则 |
 |---|---|
-| `/plan`、`/vibe` | 不带参数或 `toggle` 时开关取反；`on`、`true`、`1` 打开；`off`、`false`、`0` 关闭；其它文字表示进入该模式（已在模式里则不变）并把文字作为一条消息发出 |
+| `/plan`、`/vibe`、`/precise` | 在线程内不带参数或 `toggle` 时开关取反；`on`、`true`、`1` 打开；`off`、`false`、`0` 关闭；其它文字表示进入该模式（已在模式里则不变）并把文字作为一条消息发出。首页用命令加任务新开线程 |
 | `/pause` | `on`、`true`、`1` 暂停；`off`、`false`、`0` 恢复；不带参数时取反 |
 | `/loop` | `off` 关闭；不带参数或 `on` 时开关取反；其它参数表示带这些参数打开 |
 | `/goal` | 不带参数或 `show` 打开目标对话框；`pause`、`resume`、`drop` 直接执行；`set <objective>` 设定目标；`budget` 不带值打开对话框，`budget off` 取消预算，`budget <N>` 设预算（正整数）；其它文字作为目标 |
@@ -73,7 +74,7 @@
 
 ## 附件
 
-下列命令执行时会把输入框里的附件一起发出：带文字的 `/plan` 与 `/vibe`、`/queue`，以及交给 omp 的技能命令、自定义命令与文件命令。其余命令执行后，附件留在输入框里。
+下列命令执行时会把输入框里的附件一起发出：带文字的 `/plan`、`/vibe`、`/precise`、`/queue`，以及交给 omp 的技能命令、自定义命令与文件命令。其余命令执行后，附件留在输入框里。
 
 ## 在 Oryn 里不可用的命令
 

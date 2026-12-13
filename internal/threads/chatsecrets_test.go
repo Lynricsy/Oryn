@@ -191,7 +191,7 @@ func TestChatSecretsDispatchWithStore(t *testing.T) {
 	assert.ElementsMatch(t, []string{unbound.ID, "k"}, regs)
 }
 
-// /goal、/loop 开场的正文（set_goal.objective、set_loop_mode.args）同样先注册其中的 @s:<id>。
+// /goal、/guided-goal 和 /loop 的正文同样先注册其中的 @s:<id>。
 func TestChatSecretsRegisteredBeforeGoalAndLoop(t *testing.T) {
 	f := newFixture(t, Config{})
 	fake := &fakeChatSecrets{vals: []secrets.ChatValue{{ID: "k", Value: "v"}}}
@@ -201,12 +201,11 @@ func TestChatSecretsRegisteredBeforeGoalAndLoop(t *testing.T) {
 	attach(th, a, apigen.AgentStatusReady)
 	for typ, frame := range map[string]string{
 		"set_goal":      `{"type":"set_goal","objective":"deploy with @s:k"}`,
+		"guided_goal":   `{"type":"guided_goal","initial":"deploy with @s:k"}`,
 		"set_loop_mode": `{"type":"set_loop_mode","enabled":true,"args":"5m use @s:k"}`,
 	} {
 		fake.calls = nil
-		th.mu.Lock()
-		f.s.dispatchLocked(th, []byte(frame))
-		th.mu.Unlock()
+		require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(frame), noReply))
 		frames := sent(a)
 		require.Len(t, frames, 2, typ)
 		assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: "k", Value: "v"}, decodeRegister(t, frames[0]), typ)
@@ -221,6 +220,42 @@ func TestChatSecretsRegisteredBeforeGoalAndLoop(t *testing.T) {
 	th.mu.Unlock()
 	assert.Len(t, sent(a), 1)
 	assert.Empty(t, fake.calls)
+}
+
+// 新线程的首轮输入也要先注册密钥。注册失败时不能静默挂起，必须通知客户端恢复草稿，且重启不再重试。
+func TestStartModeSecretFailure(t *testing.T) {
+	for _, mode := range []string{StartModePrecise, StartModeGuidedGoal} {
+		t.Run(mode, func(t *testing.T) { checkStartModeSecretFailure(t, mode) })
+	}
+}
+
+func checkStartModeSecretFailure(t *testing.T, mode string) {
+	t.Helper()
+	f := newFixture(t, Config{})
+	k := &termSink{}
+	f.s.SetSink(k)
+	f.s.SetChatSecrets(&fakeChatSecrets{err: errors.New("db down")})
+	out, err := f.s.Create(f.ctx, CreateParams{StartMode: mode, Prompt: "use @s:k"})
+	require.NoError(t, err)
+	th, err := f.s.get(f.ctx, out.ID)
+	require.NoError(t, err)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+	th.mu.Lock()
+	f.s.onReadyLocked(f.ctx, th)
+	th.mu.Unlock()
+	frames := withoutGetState(afterMark(t, sent(a)))
+	if mode == StartModePrecise {
+		require.Len(t, frames, 1)
+		f.respond(th, frames[0], true, `{"enabled":true}`)
+		frames = withoutGetState(sent(a))
+	}
+	assert.Empty(t, frames)
+	_, notices, _, _ := k.snapshot()
+	assert.Contains(t, strings.Join(notices, "\n"), `"start_mode_refused"`)
+	row, err := f.st.Q.GetThread(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupFrames)
 }
 
 // 注册帧没写全（流满）或解析失败时，依赖它的消息不写出，客户端收到失败应答（按 agent stream busy 路径，草稿放回）。

@@ -57,7 +57,7 @@ const ORYN_SOURCE = "Oryn";
 
 /**
  * 菜单用在哪里：`thread` 线程输入坞；`coordinator` 协调对话，只列它能执行的客户端命令；
- * `new_thread` 新建线程输入框，只列开场模式（`/plan`、`/vibe`、`/goal`），没有线程、不查动态参数候选。
+ * `new_thread` 新建线程输入框，只列开场模式和服务端提供的命令，没有线程、不查动态参数候选。
  */
 export type CommandMenuScope = "thread" | "coordinator" | "new_thread";
 
@@ -67,6 +67,7 @@ export function useCommandMenu(
 	text: string,
 	commands: readonly RpcAvailableSlashCommand[] | null,
 	scope: CommandMenuScope = "thread",
+	preciseSupported = false,
 ): CommandMenuModel | null {
 	const { t } = useTranslation();
 	const m = /^\/(\S*)(\s+([\s\S]*))?$/.exec(text);
@@ -74,7 +75,11 @@ export function useCommandMenu(
 	const inArgs = m?.[2] !== undefined;
 	const argPrefix = m?.[3] ?? "";
 	const server = commands ?? [];
-	const serverCmd = findCommand(server, name);
+	// 旧 Core 也可能公布同名的 TUI 命令，不用它推断 RPC 能力，也不能回退到它的参数补全。
+	const showPrecise =
+		scope === "new_thread" || (scope === "thread" && preciseSupported);
+	const serverCmd =
+		name === "precise" && !showPrecise ? undefined : findCommand(server, name);
 	const dynamic = Boolean(m && inArgs && serverCmd?.hasDynamicArgCompletion);
 	const debouncedPrefix = useDebounced(argPrefix, 150);
 	const completions = useQuery({
@@ -97,6 +102,7 @@ export function useCommandMenu(
 	});
 	if (!m) return null;
 	const clientShown = (c: string) =>
+		(c !== "precise" || showPrecise) &&
 		(CLIENT_COMMANDS as readonly string[]).includes(c) &&
 		(scope === "thread" ||
 			(scope === "coordinator" &&

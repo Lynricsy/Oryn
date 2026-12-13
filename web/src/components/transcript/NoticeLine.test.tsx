@@ -68,6 +68,19 @@ describe("NoticeLine", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("精确模式提示显示本轮纠偏进度，保留预测正文，普通通知不误识别", () => {
+		const n = notice({
+			kind: "notice",
+			text: "Precise mode (2/3): 登录还缺一个回归测试",
+			detail: { source: "precise" },
+		});
+		const { rerender } = render(<NoticeLine notice={n} />);
+		expect(screen.getByText("自动纠偏 2/3")).toBeInTheDocument();
+		expect(screen.getByText("登录还缺一个回归测试")).toBeInTheDocument();
+		rerender(<NoticeLine notice={{ ...n, detail: { source: "other" } }} />);
+		expect(screen.getByText(n.text)).toBeInTheDocument();
+	});
+
 	it("命令输出的 Markdown 渲染成标题与列表，不显示原文记号", () => {
 		const { container } = render(
 			<NoticeLine notice={notice({ text: CHANGELOG })} />,

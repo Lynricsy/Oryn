@@ -1798,10 +1798,12 @@ func (e CoordinatorSandboxNetwork) Valid() bool {
 
 // Defines values for CreateThreadRequestStartMode.
 const (
-	Goal CreateThreadRequestStartMode = "goal"
-	Loop CreateThreadRequestStartMode = "loop"
-	Plan CreateThreadRequestStartMode = "plan"
-	Vibe CreateThreadRequestStartMode = "vibe"
+	Goal       CreateThreadRequestStartMode = "goal"
+	GuidedGoal CreateThreadRequestStartMode = "guided-goal"
+	Loop       CreateThreadRequestStartMode = "loop"
+	Plan       CreateThreadRequestStartMode = "plan"
+	Precise    CreateThreadRequestStartMode = "precise"
+	Vibe       CreateThreadRequestStartMode = "vibe"
 )
 
 // Valid indicates whether the value is a known member of the CreateThreadRequestStartMode enum.
@@ -1809,9 +1811,13 @@ func (e CreateThreadRequestStartMode) Valid() bool {
 	switch e {
 	case Goal:
 		return true
+	case GuidedGoal:
+		return true
 	case Loop:
 		return true
 	case Plan:
+		return true
+	case Precise:
 		return true
 	case Vibe:
 		return true
@@ -10939,7 +10945,7 @@ type CreateBoxRequest struct {
 
 // CreateThreadRequest defines model for CreateThreadRequest.
 type CreateThreadRequest struct {
-	// Attachments 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空
+	// Attachments 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。除 `guided-goal` 外，`prompt`、`images`、`attachments` 至少其一非空
 	Attachments []AttachmentID `json:"attachments,omitempty"`
 
 	// BrowserProfileID 新 orb 选用的浏览器 Profile（M8；只对 `executor.kind = new_orb` 有效，挂到已有 orb 时给非空值 → 400 `invalid`）：
@@ -10972,12 +10978,14 @@ type CreateThreadRequest struct {
 	SpaceID *SpaceID `json:"spaceId,omitempty"`
 
 	// StartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
-	// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
-	// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
-	// prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
-	// 不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
-	// `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
-	// 网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+	// `plan` / `vibe` / `precise` 先发对应的 `set_plan_mode` / `set_vibe_mode` / `set_precise_mode`（`enabled: true`），
+	// Core 确认开启（`enabled: true`）后才发首条提示词，可带图片和附件。
+	// `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
+	// 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
+	// `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
+	// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+	// `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
+	// 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
 	ThinkingLevel *string                       `json:"thinkingLevel,omitempty"`
 	Title         *string                       `json:"title,omitempty"`
@@ -10988,12 +10996,14 @@ type CreateThreadRequest struct {
 }
 
 // CreateThreadRequestStartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
-// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
-// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
-// prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
-// 不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
-// `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
-// 网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+// `plan` / `vibe` / `precise` 先发对应的 `set_plan_mode` / `set_vibe_mode` / `set_precise_mode`（`enabled: true`），
+// Core 确认开启（`enabled: true`）后才发首条提示词，可带图片和附件。
+// `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
+// 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
+// `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
+// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+// `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
+// 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 type CreateThreadRequestStartMode string
 
 // CreateThreadShareRequest defines model for CreateThreadShareRequest.
