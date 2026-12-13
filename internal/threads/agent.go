@@ -1788,10 +1788,6 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	if origin == originUser {
-		// 主人亲发的消息里提到的线程：记下，agent 才能联系它（thread.send 等，见 threaduri.go）
-		s.recordThreadMentions(ctx, t.id, cmdType, frame)
-	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
 		// 改稿块必须早于附件块追加（附件块保持在消息最后）；读库失败不阻断用户消息

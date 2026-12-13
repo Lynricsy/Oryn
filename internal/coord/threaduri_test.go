@@ -84,18 +84,24 @@ func TestReadThreadURI(t *testing.T) {
 	assert.NotContains(t, r.Content, sibling.ID)
 }
 
-// orb 内 thread.send / thread.get：主人在调用方线程里提及过、且在读取范围内的线程也能联系；没提及、或提及了但不在
-// 范围内（别的项目、全自动 orb 上的平级）的仍然不行。
-func TestContactMentionedThread(t *testing.T) {
+// orb 内 thread.send / thread.get 的范围同 thread.pull：同项目、同 Space 的平级不用提及就能联系；别的项目、全自动 orb 上的
+// 平级、协调对话与自己不行；runner 线程只有亲属能联系。
+func TestContactPeers(t *testing.T) {
 	e := newEnv(t, true)
 	alpha, beta := e.project("alpha"), e.project("beta")
+	sp := e.space("S", "")
 	x := e.newOrb()
-	caller := e.threadOn(x, "", alpha, "")
+	caller := e.threadOn(x, "", alpha, sp.ID)
 	sibling := e.threadOn(e.newOrb(), "", alpha, "")
+	inSpace := e.threadOn(e.newOrb(), "", beta, sp.ID)
 	other := e.threadOn(e.newOrb(), "", beta, "")
 	auto := e.newOrb()
 	require.NoError(t, e.st.Q.SetOrbAutomation(e.ctx, db.SetOrbAutomationParams{Automation: true, ID: auto}))
 	autoSibling := e.threadOn(auto, "", alpha, "")
+	_, runnerOrb, err := e.orbs.AddRunner("laptop", []apigen.RunnerDir{{Path: "/w/app", Name: "app"}}, nil)
+	require.NoError(t, err)
+	runnerSibling := e.threadOn(runnerOrb, "", alpha, "")
+	runnerChild := e.threadOn(runnerOrb, caller.ID, alpha, "")
 
 	send := func(to string) error {
 		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: caller.ID, Target: to, Message: "hello"}))
@@ -105,19 +111,27 @@ func TestContactMentionedThread(t *testing.T) {
 		_, err := e.c.onThreadGet(e.ctx, x, raw(apigen.LinkCtlThreadGetParams{ThreadID: caller.ID, Target: to}))
 		return err
 	}
-	assert.Equal(t, CodeForbidden, ctlCode(t, send(sibling.ID)), "没提及")
-	assert.Equal(t, CodeForbidden, ctlCode(t, get(sibling.ID)), "没提及")
-
-	for _, id := range []string{sibling.ID, other.ID, autoSibling.ID} {
-		require.NoError(t, e.st.Q.AddThreadMention(e.ctx, db.AddThreadMentionParams{ThreadID: caller.ID, TargetID: id, CreatedAt: 1}))
+	for _, id := range []string{sibling.ID, inSpace.ID, runnerChild.ID} {
+		require.NoError(t, send(id), id)
+		require.NoError(t, get(id), id)
 	}
-	require.NoError(t, send(sibling.ID), "提及过的同项目线程")
-	require.NoError(t, get(sibling.ID))
-	assert.Equal(t, CodeForbidden, ctlCode(t, send(other.ID)), "提及了但在别的项目")
-	assert.Equal(t, CodeForbidden, ctlCode(t, send(autoSibling.ID)), "提及了但在全自动 orb 上")
+	for name, id := range map[string]string{"别的项目": other.ID, "全自动 orb 上的平级": autoSibling.ID, "协调对话": sp.ThreadID,
+		"自己": caller.ID, "不存在": "T-00000000-0000-7000-8000-000000000000"} {
+		assert.Equal(t, CodeForbidden, ctlCode(t, send(id)), name)
+		assert.Equal(t, CodeForbidden, ctlCode(t, get(id)), name)
+	}
+	assert.Equal(t, threads.CodeRunnerUnsupported, ctlCode(t, send(runnerSibling.ID)), "runner 上的平级")
+	assert.Equal(t, threads.CodeRunnerUnsupported, ctlCode(t, get(runnerSibling.ID)), "runner 上的平级")
+
+	// 全自动 orb 上的调用方只能联系亲属
+	autoCaller := e.threadOn(auto, caller.ID, alpha, "")
+	_, err = e.c.onThreadSend(e.ctx, auto, raw(apigen.LinkCtlThreadSendParams{ThreadID: autoCaller.ID, Target: sibling.ID, Message: "hi"}))
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	_, err = e.c.onThreadSend(e.ctx, auto, raw(apigen.LinkCtlThreadSendParams{ThreadID: autoCaller.ID, Target: caller.ID, Message: "hi"}))
+	require.NoError(t, err, "子 → 父")
 }
 
-// 端到端（真实 fakeomp）：agent 启动时登记 thread://，模型读 thread://<同项目线程> 时控制面应答；主人这条消息同时记下提及。
+// 端到端（真实 fakeomp）：agent 启动时登记 thread://，模型读 thread://<同项目线程> 时控制面应答。
 func TestThreadURIEndToEnd(t *testing.T) {
 	e := newEnv(t, false)
 	alpha := e.project("alpha")
@@ -134,12 +148,9 @@ func TestThreadURIEndToEnd(t *testing.T) {
 		return text != ""
 	}, 30*time.Second, 50*time.Millisecond)
 	assert.True(t, strings.HasPrefix(text, "uri:ok:Thread "+sibling.ID+"."), text)
-	ok, err := e.st.Q.HasThreadMention(e.ctx, db.HasThreadMentionParams{ThreadID: caller.ID, TargetID: sibling.ID})
-	require.NoError(t, err)
-	assert.True(t, ok, "主人亲发的消息记下提及")
 }
 
-// 输入框的线程候选与读取 / 联系范围一致：列出来的线程提及后一定读得到、发得出（回归：全自动 orb 上的平级线程曾被列出，
+// 输入框的线程候选与读取 / 联系范围一致：列出来的线程一定读得到、发得出（回归：全自动 orb 上的平级线程曾被列出，
 // 选中后却被 thread.send 拒绝）；别的项目、全自动 orb 上的平级、runner 与已归档的线程不列。
 func TestMentionableThreadsMatchContact(t *testing.T) {
 	e := newEnv(t, true)
@@ -166,7 +177,6 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 		assert.NotContains(t, ids, id)
 	}
 	for _, id := range ids {
-		require.NoError(t, e.st.Q.AddThreadMention(e.ctx, db.AddThreadMentionParams{ThreadID: caller.ID, TargetID: id, CreatedAt: 1}))
 		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: caller.ID, Target: id, Message: "hi"}))
 		require.NoError(t, err, id)
 		r := e.readURI(caller, "thread://"+id)
