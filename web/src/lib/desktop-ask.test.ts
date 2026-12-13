@@ -60,10 +60,17 @@ describe("deriveDesktopControl", () => {
 		});
 	});
 
-	it("agent：锁定为仅观看", () => {
+	it("agent：锁定为仅观看；agentUsing 区分正在操作桌面与只是在回合中", () => {
 		expect(
 			deriveDesktopControl({ state: "agent", userHeld: false }),
-		).toMatchObject({ state: "agent", locked: true });
+		).toMatchObject({ state: "agent", locked: true, agentUsing: false });
+		expect(
+			deriveDesktopControl({
+				state: "agent",
+				userHeld: false,
+				agentUsing: true,
+			}),
+		).toMatchObject({ state: "agent", locked: true, agentUsing: true });
 	});
 
 	it("user：放开输入、可交还", () => {

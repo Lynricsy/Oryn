@@ -9,7 +9,7 @@
  *
  * 点击：没在运行 → 启动；一个窗口 → 活动且没最小化就最小化，否则切到前台；多个窗口 → 弹出窗口菜单
  * （每行一个窗口：点击切到前台、行尾关闭；末行「新建窗口」）。右键、长按或 Shift+F10 在任意运行中的图标上打开同一个菜单；
- * 「其它窗口」点击一律弹菜单。agent 正在操作桌面（`controlLocked`）时，任何操作先确认接管、接管成功后再执行。
+ * 「其它窗口」点击一律弹菜单。有线程在回合中、输入锁定（`controlLocked`）时，任何操作先确认接管、接管成功后再执行。
  *
  * 键盘：任务栏是 toolbar，只有一个格子在 Tab 序列里，左右方向键（Home / End）在格子间移动焦点。
  *
@@ -235,7 +235,7 @@ export function DesktopDock({
 	screen: string;
 	/** 这块屏的桌面镜像（应用与窗口） */
 	desktop: Orb["desktop"];
-	/** agent 正在操作桌面（`control.state == agent`）：操作前先确认接管 */
+	/** 有线程在回合中（`control.state == agent`，输入锁定）：操作前先确认接管 */
 	controlLocked: boolean;
 	/** 接管桌面（面板横幅上的同一个动作）；失败时抛出，原操作不再执行 */
 	onTakeOver: () => Promise<void>;

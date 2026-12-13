@@ -1243,10 +1243,30 @@ describe("DesktopPanel 控制状态", () => {
 	const controlCalls = () =>
 		requests.filter((r) => r.path.endsWith("/desktop/control"));
 
+	it("agent 回合中但没碰桌面：同样锁定为仅观看，文案只说「工作中」", () => {
+		const { threadId } = setup({
+			...READY,
+			control: { state: "agent", userHeld: false },
+		});
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
+		expect(screen.getByTestId("desktop-watching")).toHaveTextContent(
+			i18n.t("deskPanel.control.workingPill"),
+		);
+		expect(
+			screen.getByText(i18n.t("deskPanel.control.workingHint")),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(i18n.t("deskPanel.control.agentTitle")),
+		).toBeNull();
+		expect(screen.getByTestId("desktop-take")).toBeInTheDocument();
+	});
+
 	it("agent：强制仅观看、本地开关不可用；接管后放开输入并出现「交还」", async () => {
 		const { threadId, orbId } = setup({
 			...READY,
-			control: { state: "agent", userHeld: false },
+			control: { state: "agent", userHeld: false, agentUsing: true },
 		});
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
@@ -1614,7 +1634,7 @@ describe("触屏全屏页", () => {
 	it("主按钮：agent 操作时「接管」；接管后变「交还」，操作期间临时跟随并记住远端分辨率，交还后回到适应并还原", async () => {
 		const { threadId } = setup({
 			...READY,
-			control: { state: "agent", userHeld: false },
+			control: { state: "agent", userHeld: false, agentUsing: true },
 		});
 		mount(threadId);
 		const s = last();

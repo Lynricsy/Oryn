@@ -61,8 +61,10 @@ export interface DesktopControlView {
 	state: Schemas["OrbDesktopControlState"];
 	/** 用户持有控制（可「交还」） */
 	userHeld: boolean;
-	/** agent 正在操作：面板强制只读观看，只能「接管」 */
+	/** 有线程在回合中（state=agent）：面板强制只读观看，只能「接管」 */
 	locked: boolean;
+	/** state=agent 时：agent 最近确实操作过桌面（orbd 的 agentUsing）；为假时只是在回合中 */
+	agentUsing?: boolean;
 	ask?: DesktopAsk;
 }
 
@@ -78,7 +80,12 @@ export function deriveDesktopControl(
 	if (control.state === "ask" && control.ask)
 		return { state: "ask", userHeld, locked: false, ask: control.ask };
 	if (control.state === "agent" && !userHeld)
-		return { state: "agent", userHeld, locked: true };
+		return {
+			state: "agent",
+			userHeld,
+			locked: true,
+			agentUsing: control.agentUsing === true,
+		};
 	if (userHeld || control.state === "user")
 		return { state: "user", userHeld: true, locked: false };
 	return { state: "idle", userHeld: false, locked: false };
