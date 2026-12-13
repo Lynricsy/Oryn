@@ -22,6 +22,8 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
+	type NotificationSummarySettings,
+	SUMMARY_THINKING_LEVELS,
 	SUMMARY_TIMEOUT_MAX,
 	SUMMARY_TIMEOUT_MIN,
 	useNotificationSummarySettings,
@@ -40,12 +42,21 @@ import {
 	useTestChannel,
 	useUpdateChannel,
 } from "../../api/notify-queries";
+import { pickedModel } from "../../components/model-picker/ModelField";
+import {
+	ModelPicker,
+	modelKey,
+	type PickerThinking,
+	targetKey,
+} from "../../components/model-picker/ModelPicker";
+import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
 import { kindIcon } from "../../components/notify/NotificationBell";
 import { ActionError, DeliveryFailure } from "../../components/ui/ActionError";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Callout, StatusDot } from "../../components/ui/data";
 import { Floating } from "../../components/ui/Floating";
 import { Icon, type IconName } from "../../components/ui/icons";
+import { ModelLogo } from "../../components/ui/ModelLogo";
 import {
 	Button,
 	Checkbox,
@@ -1194,7 +1205,11 @@ function RecentCard() {
 }
 
 /**
- * 通知摘要（缺省关闭）：完成通知先请小模型把最后一条回复总结成一两句；超时（1–60 秒，缺省 8）或失败时用直接转换的纯文本。
+ * 通知摘要（缺省关闭）：完成通知先请模型把最后一条回复总结成一两句；超时（1–60 秒，缺省 8）或失败时用直接转换的纯文本。
+ * 打开后可单独选模型（不选 = default 角色）与思考档位（不选 = 模型缺省）；都整体 PUT。
+ * 思考档位与研究员模型一样在选择器的检视栏里选：改已选中模型的档位 = 就地保存；点别的模型的档位 = 连同该档位换过去；
+ * 直接选模型行 = 换模型并去掉单独设的档位。检视栏只列直连调用支持的档位（去掉 persistent 等会话层模式，总带上 off），
+ * 「自动」按「模型缺省」存。
  * 超时在失焦或回车时提交，非法值不提交并提示范围。
  */
 function SummaryGroup(): ReactNode {
@@ -1203,6 +1218,39 @@ function SummaryGroup(): ReactNode {
 	const set = useSetNotificationSummary();
 	const saved = settings.data;
 	const [draft, setDraft] = useState<string | null>(null);
+	const [picking, setPicking] = useState(false);
+	const model = saved?.model;
+	const thinking = saved?.thinkingLevel;
+	const selected = model ? modelKey(model) : undefined;
+	// 整体 PUT：清掉空的可选项（省略 = 不设）
+	const save = (patch: Partial<NotificationSummarySettings>) => {
+		if (!saved) return;
+		const next: NotificationSummarySettings = { ...saved, ...patch };
+		if (!next.model) delete next.model;
+		if (!next.thinkingLevel) delete next.thinkingLevel;
+		set.mutate(next);
+	};
+	const pickerThinking: PickerThinking = {
+		value: (target) =>
+			targetKey(target) === selected ? (thinking ?? "auto") : undefined,
+		levels: (_target, levels) => [
+			"auto",
+			...SUMMARY_THINKING_LEVELS.filter(
+				(l) => l === "off" || levels.includes(l),
+			),
+		],
+		onChange: (target, level) => {
+			const thinkingLevel = level === "auto" ? undefined : level;
+			if (targetKey(target) === selected) {
+				save({ thinkingLevel });
+				return;
+			}
+			const picked = pickedModel(target);
+			if (!picked) return;
+			save({ model: picked, thinkingLevel });
+			setPicking(false);
+		},
+	};
 	const text = draft ?? (saved ? String(saved.timeoutSeconds) : "");
 	const seconds = Number(text);
 	const valid =
@@ -1212,14 +1260,13 @@ function SummaryGroup(): ReactNode {
 	const commitTimeout = () => {
 		if (!saved || draft === null || !valid) return;
 		setDraft(null);
-		if (seconds !== saved.timeoutSeconds)
-			set.mutate({ ...saved, timeoutSeconds: seconds });
+		if (seconds !== saved.timeoutSeconds) save({ timeoutSeconds: seconds });
 	};
 	return (
 		<Group title={t("notifySettings.summary.title")}>
 			<GroupList>
 				<GroupRow
-					icon="brain"
+					icon="sparkle"
 					title={t("notifySettings.summary.label")}
 					meta={t("notifySettings.summary.hint")}
 					trailing={
@@ -1229,7 +1276,7 @@ function SummaryGroup(): ReactNode {
 							<Toggle
 								hideLabel
 								checked={saved.enabled}
-								onChange={(enabled) => set.mutate({ ...saved, enabled })}
+								onChange={(enabled) => save({ enabled })}
 								label={t("notifySettings.summary.label")}
 							/>
 						) : undefined
@@ -1239,6 +1286,77 @@ function SummaryGroup(): ReactNode {
 						<ErrorText error={settings.error ?? set.error} />
 					) : undefined}
 				</GroupRow>
+				{saved?.enabled && (
+					<GroupRow
+						icon="cpu"
+						title={t("notifySettings.summary.model")}
+						meta={
+							model ? (
+								<span
+									data-testid="summary-model"
+									className="inline-flex min-w-0 items-center gap-1.5"
+								>
+									<ModelLogo
+										model={model.id}
+										provider={model.provider}
+										size={12}
+									/>
+									<span className="truncate font-mono">
+										{`${model.provider}/${model.id}${thinking ? `:${thinking}` : ""}`}
+									</span>
+								</span>
+							) : (
+								t("notifySettings.summary.modelDefault")
+							)
+						}
+						trailing={
+							<>
+								{model && (
+									<Button
+										size="sm"
+										variant="ghost"
+										disabled={set.isPending}
+										onClick={() =>
+											save({ model: undefined, thinkingLevel: undefined })
+										}
+									>
+										{t("notifySettings.summary.modelReset")}
+									</Button>
+								)}
+								<span className="relative inline-flex">
+									<Button
+										size="sm"
+										aria-expanded={picking}
+										disabled={set.isPending}
+										onClick={() => setPicking((v) => !v)}
+									>
+										{t("notifySettings.summary.modelChange")}
+									</Button>
+									{picking && (
+										<ModelPickerPopover
+											title={t("notifySettings.summary.model")}
+											align="end"
+											onClose={() => setPicking(false)}
+										>
+											<ModelPicker
+												free="model"
+												selected={selected}
+												thinking={pickerThinking}
+												onPick={(target) => {
+													const picked = pickedModel(target);
+													if (!picked) return;
+													// 直接选模型行：换模型，不再单独指定档位
+													save({ model: picked, thinkingLevel: undefined });
+													setPicking(false);
+												}}
+											/>
+										</ModelPickerPopover>
+									)}
+								</span>
+							</>
+						}
+					/>
+				)}
 				{saved?.enabled && (
 					<GroupRow
 						icon="hourglass"

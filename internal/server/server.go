@@ -663,8 +663,17 @@ func (s *Server) init(ctx context.Context) error {
 		},
 	})
 	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(smolCaller))
-	// 通知摘要（缺省关闭，开关与超时在设置页）：同一条 smol → default 模型链
-	s.Notify.SetSummaryModel(smolCaller)
+	// 通知摘要（缺省关闭，开关、超时、模型与思考档位在设置页）：独立于 smol，设置里没选模型时只用 config.yml 的 default 角色
+	s.Notify.SetSummaryModel(gate.NewCaller(gate.Config{
+		Upstream: memRoutes,
+		Models: func(context.Context) ([]gate.ModelRef, error) {
+			b, _, err := s.Home.Get(agentcfg.ConfigFile)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", gate.ErrModelUnresolved, err)
+			}
+			return gate.ResolveModels(b, "default")
+		},
+	}))
 	// M42 S4：MCP 面的守门人：出站代理的 tools/call 经 coord 审查，tools/list 剔除工具级 deny 的工具；批准后由 orynd 重放；
 	// 设置页的工具列表与出站代理共用同一份注解缓存
 	s.Orbs.SetMCPGate(s.Coord)

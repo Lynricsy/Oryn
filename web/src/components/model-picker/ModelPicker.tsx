@@ -93,6 +93,8 @@ export interface PickerThinking {
 	value(target: PickTarget): string | undefined;
 	/** 某项的预设级别（检视栏标「预设」） */
 	preset?(target: PickTarget): string | undefined;
+	/** 改写检视栏按模型能力列出的级别（如去掉调用方不支持的级别）；不给 = 原样列出 */
+	levels?(target: PickTarget, levels: string[]): string[];
 	onChange(target: PickTarget, level: string): void;
 }
 
@@ -417,7 +419,8 @@ export function ModelPicker({
 		const m = resolveModel(target);
 		if (!m) return value ? { levels: [value], known: false } : null;
 		if (!m.thinking || m.thinking.length === 0) return null;
-		const list = ["auto", ...m.thinking.filter((l) => l !== "auto")];
+		const base = ["auto", ...m.thinking.filter((l) => l !== "auto")];
+		const list = thinking?.levels ? thinking.levels(target, base) : base;
 		if (value && !list.includes(value)) list.unshift(value);
 		return { levels: list, known: true };
 	};

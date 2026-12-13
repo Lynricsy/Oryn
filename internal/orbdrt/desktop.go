@@ -218,6 +218,9 @@ func newDesktop(r *Runtime) *desktop {
 	d.ctlT = defaultDeskControlTimings
 	if t := r.cfg.DesktopControlTimings; t != nil {
 		d.ctlT = *t
+		if d.ctlT.AgentUse == 0 {
+			d.ctlT.AgentUse = defaultDeskControlTimings.AgentUse
+		}
 	}
 	d.lastActive = time.Now()
 	if !d.sandbox {

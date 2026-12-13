@@ -11666,10 +11666,18 @@ export interface components {
         };
         NotificationSummarySettings: {
             /**
-             * @description 线程完成通知是否先请小模型（config.yml 的 smol 角色，未配置时回落 default）把最后一条回复总结成一两句再推送（缺省关闭）。
+             * @description 线程完成通知是否先请模型（`model`，省略时用 config.yml 的 default 角色）把最后一条回复总结成一两句再推送（缺省关闭）。
              *     只用于完成通知；等待作答与出错的通知保持原文。
              */
             enabled: boolean;
+            /** @description 总结用的模型（不复用 smol 角色）；省略 = config.yml 的 default 角色 */
+            model?: components["schemas"]["ModelRef"];
+            /**
+             * @description 总结时的思考档位（off / minimal / low / medium / high / xhigh / max；省略、空串或 auto = 不指定，即模型缺省；persistent 等其它值 → 400）。
+             *     总结是控制面直连模型、不经 Core 会话，所以由控制面按模型的协议族写成 reasoning_effort（OpenAI）、
+             *     adaptive / budget_tokens（Anthropic）或 thinkingLevel / thinkingBudget（Gemini），上游不认一种写法时换下一种
+             */
+            thinkingLevel?: string;
             /** @description 单次总结的超时（秒，缺省 8）。超时或失败时用按 Markdown 直接转换的纯文本摘要，不会丢通知 */
             timeoutSeconds: number;
         };
@@ -15690,6 +15698,12 @@ export interface components {
         };
         OrbDesktopControl: {
             state: components["schemas"]["OrbDesktopControlState"];
+            /**
+             * @description agent 最近确实操作过这块屏（与 `state` 独立）：CDP 前门转发了客户端的命令，或线程 eval 的实时输出里出现了新的
+             *     `computer` 调用；最后一次操作满 60s 清除。`state=agent` 只表示有线程在回合中，「Agent 正在用电脑」以两者同时成立为准。
+             *     只在为真时出现；省略（含旧 orbd）即为假
+             */
+            agentUsing?: boolean;
             /** @description 用户持有控制（`state=ask` 时也可能为真：作答后回到 `user`）；为真时 CDP 前门挂起 agent 的浏览器命令 */
             userHeld: boolean;
             /** @description `userHeld` 时：接管的时间 */

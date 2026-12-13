@@ -6295,8 +6295,12 @@
 	"notifySettings": {
 		"summary": {
 			"title": "Notification summary",
-			"label": "Summarize finished-turn notifications with a small model",
-			"hint": "When a thread finishes, its last reply is condensed into a line or two before it is pushed (smol role model, or default if smol is not set). On timeout or failure the plain-text excerpt is sent instead. Questions and error notifications are unaffected.",
+			"label": "Summarize finished-turn notifications with a model",
+			"hint": "When a thread finishes, its last reply is condensed into a line or two before it is pushed. On timeout or failure the plain-text excerpt is sent instead. Questions and error notifications are unaffected.",
+			"model": "Summary model",
+			"modelDefault": "Not set: uses the default role's model",
+			"modelChange": "Change",
+			"modelReset": "Use default",
 			"timeout": "Timeout (seconds)",
 			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
 			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."

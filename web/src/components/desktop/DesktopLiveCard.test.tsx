@@ -51,7 +51,7 @@ vi.mock("./session", () => ({
 const AGENT: Schemas["OrbDesktop"] = {
 	displayReady: true,
 	browser: "running",
-	control: { state: "agent", userHeld: false },
+	control: { state: "agent", userHeld: false, agentUsing: true },
 };
 
 let seq = 0;
@@ -116,6 +116,8 @@ describe("DesktopLiveCard", () => {
 
 	it("不是 agent 在操作、orb 不在 ready、桌面没就绪、不是触屏：不出现也不连", () => {
 		const cases: [Schemas["OrbDesktop"], Orb["state"]][] = [
+			// 回合中但最近没碰桌面（只在读代码、跑命令）
+			[{ ...AGENT, control: { state: "agent", userHeld: false } }, "ready"],
 			[{ ...AGENT, control: { state: "idle", userHeld: false } }, "ready"],
 			[{ ...AGENT, control: { state: "user", userHeld: true } }, "ready"],
 			[AGENT, "frozen"],
@@ -136,7 +138,7 @@ describe("DesktopLiveCard", () => {
 		expect(dialed).toHaveLength(0);
 	});
 
-	it("收起时断开、展开再连；agent 交出桌面后卡片消失并断开", () => {
+	it("收起时断开、展开再连；agent 停手（回合仍在进行）后卡片消失并断开", () => {
 		const { threadId, orb } = setup(AGENT);
 		const { rerender } = render(
 			<DesktopLiveCard threadId={threadId} paused={false} />,
@@ -151,7 +153,7 @@ describe("DesktopLiveCard", () => {
 			indexStore.getState().upsertOrb({
 				...orb,
 				stateChangedAt: orb.stateChangedAt + 1,
-				desktop: { ...AGENT, control: { state: "idle", userHeld: false } },
+				desktop: { ...AGENT, control: { state: "agent", userHeld: false } },
 			}),
 		);
 		expect(screen.queryByTestId("desktop-live-card")).toBeNull();

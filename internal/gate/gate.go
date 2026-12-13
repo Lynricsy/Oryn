@@ -478,7 +478,7 @@ func (s *Service) reviewWith(ctx context.Context, m ModelRef, in *reviewInput, s
 	res.stage = 2
 	problem := ""
 	for range 2 {
-		raw, err := CallToolVia(ctx, fwd, proto, m.ID, in.system, in.user(stage2Tail, problem), assessAction, s.callTimeout)
+		raw, err := CallToolVia(ctx, fwd, proto, m.ID, "", in.system, in.user(stage2Tail, problem), assessAction, s.callTimeout)
 		if errors.Is(err, ErrNoToolCall) {
 			problem = "You did not call assess_action with a JSON object. Call it exactly once."
 			continue

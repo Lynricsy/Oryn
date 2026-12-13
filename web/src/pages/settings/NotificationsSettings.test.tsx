@@ -75,6 +75,28 @@ beforeEach(() => {
 				path: url.pathname,
 				body: text ? JSON.parse(text) : undefined,
 			});
+			if (url.pathname === "/api/v1/models/catalog")
+				return Response.json({
+					fetchedAt: 1,
+					stale: false,
+					models: [
+						{
+							provider: "anthropic",
+							id: "claude-opus-5-5",
+							selector: "anthropic/claude-opus-5-5",
+							name: "Claude Opus 5.5",
+							kind: "chat",
+							thinking: ["low", "high", "persistent"],
+						},
+						{
+							provider: "anthropic",
+							id: "claude-haiku-5",
+							selector: "anthropic/claude-haiku-5",
+							name: "Claude Haiku 5",
+							kind: "chat",
+						},
+					],
+				});
 			if (url.pathname === "/api/v1/stats/budget")
 				return Response.json({
 					budget: { warnPct: 80, timezone: "UTC", enabled: true },
@@ -641,7 +663,7 @@ describe("通知摘要", () => {
 	it("缺省关闭；打开后才显示超时，超时在失焦时提交", async () => {
 		mount();
 		const toggle = await screen.findByRole("switch", {
-			name: "用小模型总结完成通知",
+			name: "用模型总结完成通知",
 		});
 		expect(toggle).not.toBeChecked();
 		expect(screen.queryByLabelText("超时（秒）")).toBeNull();
@@ -665,10 +687,72 @@ describe("通知摘要", () => {
 		);
 	});
 
+	it("思考档位在选择器检视栏里选；直接选模型行去掉单独设的档位", async () => {
+		mount();
+		fireEvent.click(
+			await screen.findByRole("switch", { name: "用模型总结完成通知" }),
+		);
+		const open = async () => {
+			fireEvent.click(await screen.findByRole("button", { name: "更改" }));
+			return screen.findByRole("dialog", { name: "总结模型" });
+		};
+		fireEvent.click(
+			await within(await open()).findByRole("button", {
+				name: "Claude Opus 5.5",
+			}),
+		);
+		// 只列直连调用支持的档位：持久（会话层模式）不可选，关闭总可选
+		const levels = within(
+			await within(await open()).findByRole("radiogroup", {
+				name: "思考级别",
+			}),
+		);
+		expect(levels.getAllByRole("radio").map((r) => r.textContent)).toEqual([
+			"自动",
+			"关闭",
+			"低",
+			"高",
+		]);
+		// 已选中的模型：改档位就地保存，弹层不关
+		fireEvent.click(levels.getByRole("radio", { name: "高" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("summary-model")).toHaveTextContent(
+				"anthropic/claude-opus-5-5:high",
+			),
+		);
+		fireEvent.click(
+			within(screen.getByRole("dialog", { name: "总结模型" })).getByRole(
+				"button",
+				{ name: "Claude Haiku 5" },
+			),
+		);
+		await waitFor(() =>
+			expect(puts().map((c) => c.body)).toEqual([
+				{ enabled: true, timeoutSeconds: 8 },
+				{
+					enabled: true,
+					timeoutSeconds: 8,
+					model: { provider: "anthropic", id: "claude-opus-5-5" },
+				},
+				{
+					enabled: true,
+					timeoutSeconds: 8,
+					model: { provider: "anthropic", id: "claude-opus-5-5" },
+					thinkingLevel: "high",
+				},
+				{
+					enabled: true,
+					timeoutSeconds: 8,
+					model: { provider: "anthropic", id: "claude-haiku-5" },
+				},
+			]),
+		);
+	});
+
 	it("超时越界时提示范围且不提交", async () => {
 		mount();
 		fireEvent.click(
-			await screen.findByRole("switch", { name: "用小模型总结完成通知" }),
+			await screen.findByRole("switch", { name: "用模型总结完成通知" }),
 		);
 		const input = await screen.findByLabelText("超时（秒）");
 		await waitFor(() => expect(puts()).toHaveLength(1));
