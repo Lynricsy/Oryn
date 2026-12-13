@@ -86,7 +86,7 @@ beforeEach(() => {
 							selector: "anthropic/claude-opus-5-5",
 							name: "Claude Opus 5.5",
 							kind: "chat",
-							thinking: ["low", "high"],
+							thinking: ["low", "high", "persistent"],
 						},
 						{
 							provider: "anthropic",
@@ -701,10 +701,20 @@ describe("通知摘要", () => {
 				name: "Claude Opus 5.5",
 			}),
 		);
-		// 已选中的模型：改档位就地保存，弹层不关
-		fireEvent.click(
-			await within(await open()).findByRole("radio", { name: "高" }),
+		// 只列直连调用支持的档位：持久（会话层模式）不可选，关闭总可选
+		const levels = within(
+			await within(await open()).findByRole("radiogroup", {
+				name: "思考级别",
+			}),
 		);
+		expect(levels.getAllByRole("radio").map((r) => r.textContent)).toEqual([
+			"自动",
+			"关闭",
+			"低",
+			"高",
+		]);
+		// 已选中的模型：改档位就地保存，弹层不关
+		fireEvent.click(levels.getByRole("radio", { name: "高" }));
 		await waitFor(() =>
 			expect(screen.getByTestId("summary-model")).toHaveTextContent(
 				"anthropic/claude-opus-5-5:high",

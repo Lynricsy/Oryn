@@ -1208,7 +1208,8 @@ function RecentCard() {
  * 通知摘要（缺省关闭）：完成通知先请模型把最后一条回复总结成一两句；超时（1–60 秒，缺省 8）或失败时用直接转换的纯文本。
  * 打开后可单独选模型（不选 = default 角色）与思考档位（不选 = 模型缺省）；都整体 PUT。
  * 思考档位与研究员模型一样在选择器的检视栏里选：改已选中模型的档位 = 就地保存；点别的模型的档位 = 连同该档位换过去；
- * 直接选模型行 = 换模型并去掉单独设的档位。检视栏的「自动」与直连调用没有的档位（persistent）都按「模型缺省」存。
+ * 直接选模型行 = 换模型并去掉单独设的档位。检视栏只列直连调用支持的档位（去掉 persistent 等会话层模式，总带上 off），
+ * 「自动」按「模型缺省」存。
  * 超时在失焦或回车时提交，非法值不提交并提示范围。
  */
 function SummaryGroup(): ReactNode {
@@ -1232,12 +1233,14 @@ function SummaryGroup(): ReactNode {
 	const pickerThinking: PickerThinking = {
 		value: (target) =>
 			targetKey(target) === selected ? (thinking ?? "auto") : undefined,
+		levels: (_target, levels) => [
+			"auto",
+			...SUMMARY_THINKING_LEVELS.filter(
+				(l) => l === "off" || levels.includes(l),
+			),
+		],
 		onChange: (target, level) => {
-			const thinkingLevel = (
-				SUMMARY_THINKING_LEVELS as readonly string[]
-			).includes(level)
-				? level
-				: undefined;
+			const thinkingLevel = level === "auto" ? undefined : level;
 			if (targetKey(target) === selected) {
 				save({ thinkingLevel });
 				return;
