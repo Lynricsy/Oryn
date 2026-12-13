@@ -339,7 +339,8 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 		if err != nil {
 			return err
 		}
-		gated := (h.op == 1 || h.op == 2) && d.userHeld()
+		data := h.op == 1 || h.op == 2
+		gated := data && d.userHeld()
 		if !gated {
 			if h.op == 1 && h.fin && h.n <= cdpScanFrame {
 				scan = slices.Grow(scan[:0], int(h.n))[:h.n]
@@ -349,6 +350,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 				if err := writeCommand(up, h, scan); err != nil {
 					return err
 				}
+				d.touchAgentUse()
 				continue
 			}
 			if _, err := up.Write(h.raw); err != nil {
@@ -356,6 +358,9 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 			}
 			if _, err := io.CopyN(up, client, int64(h.n)); err != nil {
 				return err
+			}
+			if data {
+				d.touchAgentUse()
 			}
 			continue
 		}
@@ -370,6 +375,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 			if _, err := io.CopyN(up, client, int64(h.n)); err != nil {
 				return err
 			}
+			d.touchAgentUse()
 			continue
 		}
 		payload := make([]byte, h.n)
@@ -382,6 +388,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 				if err := writeCommand(up, h, payload); err != nil {
 					return err
 				}
+				d.touchAgentUse()
 				continue
 			}
 			if err := replyHeld(client, h, payload, wmu); err != nil {
@@ -393,6 +400,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 		if err := writeCommand(up, h, payload); err != nil {
 			return err
 		}
+		d.touchAgentUse()
 	}
 }
 
