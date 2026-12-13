@@ -23,6 +23,7 @@ type fakeSummary struct {
 	text     string
 	err      error
 	calls    int
+	refs     []gate.ModelRef
 	timeouts []time.Duration
 	called   chan struct{}
 	release  chan struct{}
@@ -32,9 +33,10 @@ func (m *fakeSummary) Models(context.Context) ([]gate.ModelRef, error) {
 	return []gate.ModelRef{{Provider: "p", ID: "small"}}, nil
 }
 
-func (m *fakeSummary) CallTool(ctx context.Context, _ gate.ModelRef, _, _ string, _ gate.ToolSpec, timeout time.Duration) (json.RawMessage, error) {
+func (m *fakeSummary) CallTool(ctx context.Context, ref gate.ModelRef, _, _ string, _ gate.ToolSpec, timeout time.Duration) (json.RawMessage, error) {
 	m.mu.Lock()
 	m.calls++
+	m.refs = append(m.refs, ref)
 	m.timeouts = append(m.timeouts, timeout)
 	text, err, called, release := m.text, m.err, m.called, m.release
 	m.mu.Unlock()
@@ -198,6 +200,32 @@ func TestSummaryFallbacks(t *testing.T) {
 		require.Len(t, f.notifications(), 1)
 		assert.Equal(t, "PR #57 已合并", f.notifications()[0].Body)
 	})
+}
+
+// 设置里的模型与思考档位：选了模型就只用它；没选时用 SummaryModel.Models（default 角色），同样带上档位。
+func TestSummaryModelSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		model, level *string
+		want         gate.ModelRef
+	}{
+		{"选了模型", new("acme/notify-mini"), new("low"), gate.ModelRef{Provider: "acme", ID: "notify-mini", Level: "low"}},
+		{"没选模型时用 default", nil, new("off"), gate.ModelRef{Provider: "p", ID: "small", Level: "off"}},
+		{"都没设", nil, nil, gate.ModelRef{Provider: "p", ID: "small"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &fakeSummary{text: "PR 已合并"}
+			f, id := summaryFixture(t, m, true, 8)
+			_, err := f.st.Q.SetOwnerNotificationSummary(f.ctx, db.SetOwnerNotificationSummaryParams{
+				NotifySummary: 1, NotifySummaryTimeoutMs: 8000, NotifySummaryModel: tc.model, NotifySummaryThinking: tc.level})
+			require.NoError(t, err)
+			f.settle(id)
+			<-f.summaryOf(id).done
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			assert.Equal(t, []gate.ModelRef{tc.want}, m.refs)
+		})
+	}
 }
 
 // 主人在总结期间看了线程：定时器连同总结一起取消，总结结束后也不复活通知。

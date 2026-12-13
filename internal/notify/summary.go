@@ -5,6 +5,7 @@ package notify
 // （AdvisorWait 的线程在 advisor 全部表态后）后台启动，结果挂在该次的去抖定时器上；定时器到点时总结还没好就先不入队，
 // 等总结结束（成功、失败或超时，至多单次超时）再入队。emit 只在总结成功且所依据的原文仍是最后一条回复时采用它，
 // 否则用 plainSummary 的确定性摘要。定时器被取消（主人看了、线程又开始工作）时一并取消总结。
+// 模型：设置里选了模型就只用它；没选时用 SummaryModel.Models（config.yml 的 default 角色，不复用 smol）。设置里的思考档位用于每个模型。
 
 import (
 	"context"
@@ -16,9 +17,11 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/gate"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// SummaryModel 是通知摘要用的模型调用入口（*gate.Caller 满足它；模型链按 smol → default 解析）。
+// SummaryModel 是通知摘要用的模型调用入口（*gate.Caller 满足它）。Models 是设置里没选模型时用的模型（default 角色）；
+// CallTool 按 ModelRef.Level 写思考参数。
 type SummaryModel interface {
 	Models(ctx context.Context) ([]gate.ModelRef, error)
 	CallTool(ctx context.Context, m gate.ModelRef, system, user string, tool gate.ToolSpec, timeout time.Duration) (json.RawMessage, error)
@@ -99,7 +102,7 @@ func (s *Service) runSummary(ctx context.Context, threadID string, pt *pendingTi
 	if th, err := s.th.Get(ctx, threadID); err == nil {
 		title = s.threadTitle(ctx, th)
 	}
-	text, err := summarize(ctx, s.cfg.Summary, title, source)
+	text, err := summarize(ctx, s.cfg.Summary, summaryModelRef(set), deref(set.NotifySummaryThinking), title, source)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Info("notify: 通知摘要失败，改用直接转换的摘要", "thread", threadID, "err", err)
@@ -131,15 +134,41 @@ func doneBody(raw string, job *summaryJob) string {
 	return plainSummary(raw, maxPushBody)
 }
 
-// summarize 按模型链依次尝试（共用 ctx 的截止时间），返回第一个非空摘要。
-func summarize(ctx context.Context, m SummaryModel, title, text string) (string, error) {
-	models, err := m.Models(ctx)
-	if err != nil {
-		return "", err
+// summaryModelRef 是设置里选的模型（`provider/id`）；没选或格式不对时为 nil。
+func summaryModelRef(set db.GetOwnerNotificationSummaryRow) *gate.ModelRef {
+	if set.NotifySummaryModel == nil {
+		return nil
+	}
+	p, id, ok := strings.Cut(*set.NotifySummaryModel, "/")
+	if !ok || p == "" || id == "" {
+		return nil
+	}
+	return &gate.ModelRef{Provider: p, ID: id}
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// summarize 用 chosen（设置里选的模型；nil 时用 m.Models）按思考档位 level 依次尝试（共用 ctx 的截止时间），
+// 返回第一个非空摘要。
+func summarize(ctx context.Context, m SummaryModel, chosen *gate.ModelRef, level, title, text string) (string, error) {
+	var models []gate.ModelRef
+	if chosen != nil {
+		models = []gate.ModelRef{*chosen}
+	} else {
+		var err error
+		if models, err = m.Models(ctx); err != nil {
+			return "", err
+		}
 	}
 	user := fmt.Sprintf("Task title: %s\n\nFinal reply:\n%s", title, cutRunes(text, summaryInputRunes))
 	errs := make([]error, 0, len(models))
 	for _, ref := range models {
+		ref.Level = level
 		deadline, ok := ctx.Deadline()
 		if !ok || ctx.Err() != nil {
 			break

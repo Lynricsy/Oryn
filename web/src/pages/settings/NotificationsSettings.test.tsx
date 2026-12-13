@@ -641,7 +641,7 @@ describe("通知摘要", () => {
 	it("缺省关闭；打开后才显示超时，超时在失焦时提交", async () => {
 		mount();
 		const toggle = await screen.findByRole("switch", {
-			name: "用小模型总结完成通知",
+			name: "用模型总结完成通知",
 		});
 		expect(toggle).not.toBeChecked();
 		expect(screen.queryByLabelText("超时（秒）")).toBeNull();
@@ -668,7 +668,7 @@ describe("通知摘要", () => {
 	it("超时越界时提示范围且不提交", async () => {
 		mount();
 		fireEvent.click(
-			await screen.findByRole("switch", { name: "用小模型总结完成通知" }),
+			await screen.findByRole("switch", { name: "用模型总结完成通知" }),
 		);
 		const input = await screen.findByLabelText("超时（秒）");
 		await waitFor(() => expect(puts()).toHaveLength(1));

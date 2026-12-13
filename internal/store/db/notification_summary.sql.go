@@ -11,33 +11,49 @@ import (
 
 const getOwnerNotificationSummary = `-- name: GetOwnerNotificationSummary :one
 
-SELECT notify_summary, notify_summary_timeout_ms FROM owner WHERE id = 1
+SELECT notify_summary, notify_summary_timeout_ms, notify_summary_model, notify_summary_thinking FROM owner WHERE id = 1
 `
 
 type GetOwnerNotificationSummaryRow struct {
-	NotifySummary          int64 `json:"notifySummary"`
-	NotifySummaryTimeoutMs int64 `json:"notifySummaryTimeoutMs"`
+	NotifySummary          int64   `json:"notifySummary"`
+	NotifySummaryTimeoutMs int64   `json:"notifySummaryTimeoutMs"`
+	NotifySummaryModel     *string `json:"notifySummaryModel"`
+	NotifySummaryThinking  *string `json:"notifySummaryThinking"`
 }
 
 // Notification summary: summarize a finished turn's last reply with a small model before pushing (off by default).
 func (q *Queries) GetOwnerNotificationSummary(ctx context.Context) (GetOwnerNotificationSummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, getOwnerNotificationSummary)
 	var i GetOwnerNotificationSummaryRow
-	err := row.Scan(&i.NotifySummary, &i.NotifySummaryTimeoutMs)
+	err := row.Scan(
+		&i.NotifySummary,
+		&i.NotifySummaryTimeoutMs,
+		&i.NotifySummaryModel,
+		&i.NotifySummaryThinking,
+	)
 	return i, err
 }
 
 const setOwnerNotificationSummary = `-- name: SetOwnerNotificationSummary :execrows
-UPDATE owner SET notify_summary = ?1, notify_summary_timeout_ms = ?2 WHERE id = 1
+UPDATE owner SET notify_summary = ?1, notify_summary_timeout_ms = ?2,
+    notify_summary_model = ?3, notify_summary_thinking = ?4
+WHERE id = 1
 `
 
 type SetOwnerNotificationSummaryParams struct {
-	NotifySummary          int64 `json:"notifySummary"`
-	NotifySummaryTimeoutMs int64 `json:"notifySummaryTimeoutMs"`
+	NotifySummary          int64   `json:"notifySummary"`
+	NotifySummaryTimeoutMs int64   `json:"notifySummaryTimeoutMs"`
+	NotifySummaryModel     *string `json:"notifySummaryModel"`
+	NotifySummaryThinking  *string `json:"notifySummaryThinking"`
 }
 
 func (q *Queries) SetOwnerNotificationSummary(ctx context.Context, arg SetOwnerNotificationSummaryParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setOwnerNotificationSummary, arg.NotifySummary, arg.NotifySummaryTimeoutMs)
+	result, err := q.db.ExecContext(ctx, setOwnerNotificationSummary,
+		arg.NotifySummary,
+		arg.NotifySummaryTimeoutMs,
+		arg.NotifySummaryModel,
+		arg.NotifySummaryThinking,
+	)
 	if err != nil {
 		return 0, err
 	}

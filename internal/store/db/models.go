@@ -1251,6 +1251,8 @@ type Owner struct {
 	ComposerPhrasesEnabled   int64   `json:"composerPhrasesEnabled"`
 	NotifySummary            int64   `json:"notifySummary"`
 	NotifySummaryTimeoutMs   int64   `json:"notifySummaryTimeoutMs"`
+	NotifySummaryModel       *string `json:"notifySummaryModel"`
+	NotifySummaryThinking    *string `json:"notifySummaryThinking"`
 }
 
 type OwnerMemoryChange struct {
