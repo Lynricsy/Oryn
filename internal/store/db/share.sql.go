@@ -769,6 +769,7 @@ type ListMainFileTailLeavesRow struct {
 // activeLeafId metadata of each main-session file's last non-synthetic entry (seq <= until_seq); payloads stay in SQLite.
 // leaf_kind: empty = no activeLeafId (entry is on the branch), "text" = points at leaf_id, anything else (null, non-string) = points nowhere.
 // Payloads without the key skip JSON parsing; invalid JSON counts as no key.
+// Keep the per-file aggregate outside the PK lookup. Reversing the loops can re-scan the entire thread for each entry.
 func (q *Queries) ListMainFileTailLeaves(ctx context.Context, arg ListMainFileTailLeavesParams) ([]ListMainFileTailLeavesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listMainFileTailLeaves, arg.ThreadID, arg.UntilSeq)
 	if err != nil {

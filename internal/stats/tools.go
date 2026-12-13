@@ -75,11 +75,7 @@ func Tools(ctx context.Context, q *db.Queries, tq ToolQuery) (apigen.ToolStats, 
 			}
 		}
 	} else {
-		whole, err := newTimePlan(loc, tq.From, tq.To, "")
-		if err != nil {
-			return apigen.ToolStats{}, err
-		}
-		for _, pt := range whole.parts(whole.segs[0]) {
+		for _, pt := range tp.parts(tp.segs[0]) {
 			part, err := toolAgg(ctx, q, db.StatsToolAggParams{
 				BucketMs: 1, Dim: dimTool, Thread: f.Thread, Project: f.Project, Space: f.Space,
 			}, pt)

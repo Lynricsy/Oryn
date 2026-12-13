@@ -245,6 +245,11 @@ func ServicesView(ctx context.Context, q *db.Queries, orbID string, now int64) (
 	if err != nil {
 		return nil, nil, err
 	}
+	services, portals := serviceViews(orbID, rows, shares, now)
+	return services, portals, nil
+}
+
+func serviceViews(orbID string, rows []db.OrbService, shares []db.PortalShare, now int64) ([]apigen.OrbService, []apigen.OrbPortal) {
 	public := make(map[int64]int64, len(shares))
 	for _, sh := range shares {
 		if sh.ExpiresAt > now {
@@ -272,7 +277,7 @@ func ServicesView(ctx context.Context, q *db.Queries, orbID string, now int64) (
 		}
 		portals = append(portals, p)
 	}
-	return services, portals, nil
+	return services, portals
 }
 
 // dropPortalState 在 orb 删除后清空其服务镜像与公开分享，并丢弃交互合并状态。

@@ -58,9 +58,10 @@ FROM orb_repos r JOIN projects p ON p.id = r.project_id
 WHERE r.orb_id = @orb_id
 ORDER BY r.mount_name;
 
--- name: ListAllOrbRepos :many
+-- name: ListReposForOrbs :many
 SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, p.name, p.repo_url, p.hosted, p.base_branch
 FROM orb_repos r JOIN projects p ON p.id = r.project_id
+WHERE r.orb_id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)))
 ORDER BY r.orb_id, r.mount_name;
 
 -- name: GetOrbRepoByMount :one

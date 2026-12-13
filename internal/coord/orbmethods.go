@@ -362,7 +362,7 @@ func (s *Service) onThreadCreate(ctx context.Context, orbID string, params json.
 
 // threadInfo 是 thread.create / thread.get 的结果。
 func (s *Service) threadInfo(ctx context.Context, id string) (apigen.LinkCtlThreadInfo, error) {
-	t, err := s.st.Q.GetThread(ctx, id)
+	t, err := s.st.Reader().GetThread(ctx, id)
 	if err != nil {
 		return apigen.LinkCtlThreadInfo{}, asCtlErr(err)
 	}
@@ -708,15 +708,15 @@ func (s *Service) ownerSaid(ctx context.Context, t db.Thread, quote string) (boo
 	if quote == "" {
 		return false, nil
 	}
-	branch, err := s.activeBranch(ctx, t)
+	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return false, err
 	}
-	for _, e := range branch {
+	found := false
+	err = branch.Backward(ctx, func(e transcript.Entry) bool {
 		m, ok := transcript.ParseMessage(e)
-		if ok && m.Role == "user" && !transcript.IsAutomatedUserText(m.Text) && strings.Contains(m.Text, quote) {
-			return true, nil
-		}
-	}
-	return false, nil
+		found = ok && m.Role == "user" && !transcript.IsAutomatedUserText(m.Text) && strings.Contains(m.Text, quote)
+		return !found
+	})
+	return found, err
 }

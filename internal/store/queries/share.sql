@@ -55,6 +55,7 @@ SELECT e.seq,
     WHEN json_type(CAST(e.payload AS TEXT), '$.activeLeafId') = 'text' THEN json_extract(CAST(e.payload AS TEXT), '$.activeLeafId')
     ELSE ''
   END AS TEXT) AS leaf_id
+-- Keep the per-file aggregate outside the PK lookup. Reversing the loops can re-scan the entire thread for each entry.
 FROM (
   SELECT MAX(i.seq) AS seq FROM entries AS i
   WHERE i.thread_id = @thread_id AND i.seq <= @until_seq AND instr(i.file, '/') = 0 AND substr(i.entry_id, 1, 2) <> '__'

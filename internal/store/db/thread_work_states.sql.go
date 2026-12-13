@@ -105,7 +105,7 @@ func (q *Queries) ListProjectThreadWorkStates(ctx context.Context, projectID str
 
 const listThreadWorkStates = `-- name: ListThreadWorkStates :many
 SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at
-FROM thread_work_states
+FROM thread_work_states WHERE thread_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
 `
 
 type ListThreadWorkStatesRow struct {
@@ -119,8 +119,9 @@ type ListThreadWorkStatesRow struct {
 	CheckedAt            *int64 `json:"checkedAt"`
 }
 
-func (q *Queries) ListThreadWorkStates(ctx context.Context) ([]ListThreadWorkStatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadWorkStates)
+// UI summaries do not need commit lists / boundaries.
+func (q *Queries) ListThreadWorkStates(ctx context.Context, ids string) ([]ListThreadWorkStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadWorkStates, ids)
 	if err != nil {
 		return nil, err
 	}

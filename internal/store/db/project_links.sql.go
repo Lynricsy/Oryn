@@ -179,57 +179,6 @@ func (q *Queries) InsertOrbRepo(ctx context.Context, arg InsertOrbRepoParams) (i
 	return result.RowsAffected()
 }
 
-const listAllOrbRepos = `-- name: ListAllOrbRepos :many
-SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, p.name, p.repo_url, p.hosted, p.base_branch
-FROM orb_repos r JOIN projects p ON p.id = r.project_id
-ORDER BY r.orb_id, r.mount_name
-`
-
-type ListAllOrbReposRow struct {
-	OrbID      string  `json:"orbId"`
-	ProjectID  string  `json:"projectId"`
-	MountName  string  `json:"mountName"`
-	State      string  `json:"state"`
-	Error      *string `json:"error"`
-	Name       string  `json:"name"`
-	RepoUrl    *string `json:"repoUrl"`
-	Hosted     bool    `json:"hosted"`
-	BaseBranch *string `json:"baseBranch"`
-}
-
-func (q *Queries) ListAllOrbRepos(ctx context.Context) ([]ListAllOrbReposRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAllOrbRepos)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListAllOrbReposRow{}
-	for rows.Next() {
-		var i ListAllOrbReposRow
-		if err := rows.Scan(
-			&i.OrbID,
-			&i.ProjectID,
-			&i.MountName,
-			&i.State,
-			&i.Error,
-			&i.Name,
-			&i.RepoUrl,
-			&i.Hosted,
-			&i.BaseBranch,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listOrbIDsByRepoProject = `-- name: ListOrbIDsByRepoProject :many
 SELECT orb_id FROM orb_repos WHERE project_id = ?1
 `
@@ -406,6 +355,58 @@ func (q *Queries) ListProjectLinks(ctx context.Context, projectID string) ([]Lis
 			&i.Hosted,
 			&i.BaseBranch,
 			&i.ArchivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReposForOrbs = `-- name: ListReposForOrbs :many
+SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, p.name, p.repo_url, p.hosted, p.base_branch
+FROM orb_repos r JOIN projects p ON p.id = r.project_id
+WHERE r.orb_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
+ORDER BY r.orb_id, r.mount_name
+`
+
+type ListReposForOrbsRow struct {
+	OrbID      string  `json:"orbId"`
+	ProjectID  string  `json:"projectId"`
+	MountName  string  `json:"mountName"`
+	State      string  `json:"state"`
+	Error      *string `json:"error"`
+	Name       string  `json:"name"`
+	RepoUrl    *string `json:"repoUrl"`
+	Hosted     bool    `json:"hosted"`
+	BaseBranch *string `json:"baseBranch"`
+}
+
+func (q *Queries) ListReposForOrbs(ctx context.Context, ids string) ([]ListReposForOrbsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReposForOrbs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReposForOrbsRow{}
+	for rows.Next() {
+		var i ListReposForOrbsRow
+		if err := rows.Scan(
+			&i.OrbID,
+			&i.ProjectID,
+			&i.MountName,
+			&i.State,
+			&i.Error,
+			&i.Name,
+			&i.RepoUrl,
+			&i.Hosted,
+			&i.BaseBranch,
 		); err != nil {
 			return nil, err
 		}

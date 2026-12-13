@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -18,9 +19,9 @@ type messageActivity struct {
 	Event struct {
 		Type     string `json:"type"`
 		ToolCall *struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-			Intent    string          `json:"intent"`
+			Name      string       `json:"name"`
+			Arguments activityArgs `json:"arguments"`
+			Intent    string       `json:"intent"`
 		} `json:"toolCall"`
 	} `json:"assistantMessageEvent"`
 }
@@ -34,8 +35,8 @@ func (a *messageActivity) text() string {
 }
 
 type startActivity struct {
-	Args   json.RawMessage `json:"args"`
-	Intent string          `json:"intent"`
+	Args   activityArgs `json:"args"`
+	Intent string       `json:"intent"`
 }
 
 // decodeAgentFrame 在锁外一次取出实时缓冲和活动字段。仅字段类型错误时分开解码：
@@ -44,6 +45,10 @@ func decodeAgentFrame(typ string, frame json.RawMessage) (*frameHead, string) {
 	var activity string
 	switch typ {
 	case "message_update":
+		// 普通文本、思考增量不含 toolcall_end。带转义时仍走完整解码，避免漏掉转义的事件名。
+		if !bytes.Contains(frame, []byte(`"toolcall_end"`)) && !bytes.Contains(frame, []byte(`\u`)) {
+			return decodeLiveFrame(frame), ""
+		}
 		var f struct {
 			frameHead
 			messageActivity
@@ -74,17 +79,36 @@ func decodeAgentFrame(typ string, frame json.RawMessage) (*frameHead, string) {
 	return decodeLiveFrame(frame), activity
 }
 
+// 只解码摘要候选字段，不复制整段 args（如 write 的文件正文）。与原 map 一样，键严格区分大小写。
+type activityArgs struct {
+	I       any `json:"i,case:strict"`
+	Intent  any `json:"intent,case:strict"`
+	Path    any `json:"path,case:strict"`
+	Pattern any `json:"pattern,case:strict"`
+	Command any `json:"command,case:strict"`
+	Query   any `json:"query,case:strict"`
+	Name    any `json:"name,case:strict"`
+	Task    any `json:"task,case:strict"`
+	Title   any `json:"title,case:strict"`
+}
+
+func (a *activityArgs) UnmarshalJSON(raw []byte) error {
+	// 非对象或参数类型不符不应使整帧解码失败，仍可回退到 intent 或工具名。
+	type fields activityArgs
+	*a = activityArgs{}
+	_ = json.Unmarshal(raw, (*fields)(a))
+	return nil
+}
+
 // toolActivity 按 omp activity/index.ts argumentsSummary 的规则取一次工具调用的摘要：
 // 意图（intent 字段或参数 i / intent）优先，否则按工具取 path / pattern / command 等，最后回退为工具名。
-func toolActivity(name string, rawArgs json.RawMessage, intent string) string {
+func toolActivity(name string, args activityArgs, intent string) string {
 	if v := oneLine(intent); v != "" {
 		return clipActivity(v)
 	}
-	var args map[string]any
-	_ = json.Unmarshal(rawArgs, &args)
-	first := func(keys ...string) string {
-		for _, k := range keys {
-			if s, ok := args[k].(string); ok {
+	first := func(values ...any) string {
+		for _, value := range values {
+			if s, ok := value.(string); ok {
 				if v := oneLine(s); v != "" {
 					return v
 				}
@@ -92,23 +116,23 @@ func toolActivity(name string, rawArgs json.RawMessage, intent string) string {
 		}
 		return ""
 	}
-	v := first("i", "intent")
+	v := first(args.I, args.Intent)
 	if v == "" {
 		switch name {
 		case "read", "glob", "write", "edit":
-			v = first("path")
+			v = first(args.Path)
 		case "grep":
 			parts := make([]string, 0, 2)
-			for _, k := range []string{"pattern", "path"} {
-				if s := first(k); s != "" {
+			for _, value := range []any{args.Pattern, args.Path} {
+				if s := first(value); s != "" {
 					parts = append(parts, s)
 				}
 			}
 			v = strings.Join(parts, " · ")
 		case "bash":
-			v = first("command")
+			v = first(args.Command)
 		default:
-			v = first("path", "pattern", "command", "query", "name", "task", "title")
+			v = first(args.Path, args.Pattern, args.Command, args.Query, args.Name, args.Task, args.Title)
 		}
 	}
 	if v == "" {
@@ -152,9 +176,9 @@ func (s *Service) clearActivity(id string) bool {
 }
 
 // setActivityLocked 在线程 working 时记录活动；与当前值相同则不推送（同一次工具调用的 toolcall_end 与
-// tool_execution_start 通常给出同一意图，只推一次）。调用方持有 t.mu。
+// tool_execution_start 通常给出同一意图，只推一次）。调用方持有 t.mu，并已确认线程 working。
 func (s *Service) setActivityLocked(ctx context.Context, t *thread, v string) {
-	if v == "" || t.state != StateWorking {
+	if v == "" {
 		return
 	}
 	s.mu.Lock()

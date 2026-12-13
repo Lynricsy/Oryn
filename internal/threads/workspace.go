@@ -689,22 +689,40 @@ type threadArchive struct {
 	workspace *apigen.ThreadWorkspace
 }
 
+type threadArchives map[string]threadArchive
+
+// 优先使用当前 orb，只有未绑定 orb 的线程才展示归档工作区。
+func (archives threadArchives) forThread(t *db.ListThreadSummariesRow) threadArchive {
+	if id := deref(t.OrbID); id != "" || t.WorkspaceArchiveID == nil {
+		return threadArchive{source: id}
+	}
+	a := archives[*t.WorkspaceArchiveID]
+	if t.OrbID != nil {
+		a.workspace = nil
+	}
+	return a
+}
+
 // 列表按归档批量读，多个线程共享一份归档。关联仓库看来源 orb（不限 ready），工作区只显示 ready。
-func listThreadArchives(ctx context.Context, q *db.Queries) (map[string]threadArchive, error) {
-	rows, err := q.ListThreadArchives(ctx)
+func listThreadArchives(ctx context.Context, q *db.Queries, ids []string) (threadArchives, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	archiveIDs := string(raw)
+	rows, err := q.ListThreadArchives(ctx, archiveIDs)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	archives := make(map[string]threadArchive, len(rows))
+	archives := make(threadArchives, len(rows))
 	for _, a := range rows {
-		v := threadArchive{workspace: savedWorkspace(db.GetThreadArchiveRow(a))}
-		if a.DeletedAt == nil {
-			v.source = a.OrbID
-		}
-		archives[a.ID] = v
+		archives[a.ID] = threadArchive{source: a.OrbID, workspace: savedWorkspace(db.GetThreadArchiveRow(a))}
 	}
 	// 同单条读取：恢复记录不可用时仍显示 saved，不影响列表和关联仓库。
-	if ops, err := q.ListThreadRestores(ctx); err == nil {
+	if ops, err := q.ListThreadRestores(ctx, archiveIDs); err == nil {
 		for _, op := range ops {
 			if w := archives[op.ArchiveID].workspace; w != nil {
 				applyRestore(w, op.FinishedAt, op.Stage, op.ErrorCode, op.Error)

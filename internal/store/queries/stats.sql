@@ -294,11 +294,15 @@ SELECT
     CAST(TOTAL(x.ttft_n) AS INTEGER) AS ttft_n,
     CAST(TOTAL(x.timed_output_tokens) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
-FROM usage_q x
-LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
-WHERE x.q >= @from_q AND x.q < @to_q
-  AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR (x.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND x.thread_id <> ''))
-  AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
+-- Mutually exclusive scans: a nullable OR cannot seek the (thread_id, q) index. Skip thread metadata when unused.
+FROM (
+    SELECT u.* FROM usage_q u WHERE CAST(sqlc.narg(thread) AS TEXT) IS NULL AND u.q >= @from_q AND u.q < @to_q
+    UNION ALL
+    SELECT v.* FROM usage_q v WHERE v.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND v.thread_id <> '' AND v.q >= @from_q AND v.q < @to_q
+) x
+LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
+    (CAST(sqlc.arg(dim) AS INTEGER) BETWEEN 2 AND 3 OR CAST(sqlc.narg(project) AS TEXT) IS NOT NULL OR CAST(sqlc.narg(space) AS TEXT) IS NOT NULL) THEN x.thread_id END
+WHERE (CAST(sqlc.narg(project) AS TEXT) IS NULL
        OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
@@ -341,11 +345,14 @@ SELECT
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.calls) AS INTEGER) AS calls,
     CAST(TOTAL(x.errors) AS INTEGER) AS errors
-FROM tool_q x
-LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
-WHERE x.q >= @from_q AND x.q < @to_q
-  AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR (x.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND x.thread_id <> ''))
-  AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
+FROM (
+    SELECT u.* FROM tool_q u WHERE CAST(sqlc.narg(thread) AS TEXT) IS NULL AND u.q >= @from_q AND u.q < @to_q
+    UNION ALL
+    SELECT v.* FROM tool_q v WHERE v.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND v.thread_id <> '' AND v.q >= @from_q AND v.q < @to_q
+) x
+LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
+    (CAST(sqlc.arg(dim) AS INTEGER) BETWEEN 2 AND 3 OR CAST(sqlc.narg(project) AS TEXT) IS NOT NULL OR CAST(sqlc.narg(space) AS TEXT) IS NOT NULL) THEN x.thread_id END
+WHERE (CAST(sqlc.narg(project) AS TEXT) IS NULL
        OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
@@ -383,11 +390,14 @@ SELECT
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.turns) AS INTEGER) AS turns
-FROM turn_q x
-LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
-WHERE x.q >= @from_q AND x.q < @to_q
-  AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR (x.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND x.thread_id <> ''))
-  AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
+FROM (
+    SELECT u.* FROM turn_q u WHERE CAST(sqlc.narg(thread) AS TEXT) IS NULL AND u.q >= @from_q AND u.q < @to_q
+    UNION ALL
+    SELECT v.* FROM turn_q v WHERE v.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND v.thread_id <> '' AND v.q >= @from_q AND v.q < @to_q
+) x
+LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
+    (CAST(sqlc.arg(dim) AS INTEGER) BETWEEN 2 AND 3 OR CAST(sqlc.narg(project) AS TEXT) IS NOT NULL OR CAST(sqlc.narg(space) AS TEXT) IS NOT NULL) THEN x.thread_id END
+WHERE (CAST(sqlc.narg(project) AS TEXT) IS NULL
        OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))

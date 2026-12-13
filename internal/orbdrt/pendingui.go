@@ -50,7 +50,14 @@ type uiHead struct {
 	WidgetLines []json.RawMessage `json:"widgetLines"`
 }
 
-// observeOut 处理 omp → 控制面的帧。
+// awaitingApproval 让普通应答（如带大量数据的快照）不必再解码一遍。
+func (p *pendingUI) awaitingApproval(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.approvals[id]
+}
+
+// observeOut 处理影响重放的 omp 帧。解码器交出帧的所有权后，重放槽与 outbox 共享只读帧体。
 func (p *pendingUI) observeOut(frame []byte) {
 	var h uiHead
 	if json.Unmarshal(frame, &h) != nil {
@@ -77,16 +84,16 @@ func (p *pendingUI) observeOut(frame []byte) {
 				p.displays = map[string]pendingFrame{}
 			}
 			p.seq++
-			p.displays[key] = pendingFrame{seq: p.seq, frame: append([]byte(nil), frame...)}
+			p.displays[key] = pendingFrame{seq: p.seq, frame: frame}
 		case !nonPendingMethods[h.Method] && h.ID != "":
 			if p.reqs == nil {
 				p.reqs = map[string]pendingFrame{}
 			}
 			p.seq++
-			p.reqs[h.ID] = pendingFrame{seq: p.seq, frame: append([]byte(nil), frame...)}
+			p.reqs[h.ID] = pendingFrame{seq: p.seq, frame: frame}
 		}
 	case "plan_proposal":
-		p.plan = append([]byte(nil), frame...)
+		p.plan = frame
 	case "response":
 		if h.ID == "" || !p.approvals[h.ID] {
 			return

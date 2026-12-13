@@ -20,7 +20,8 @@ func BenchmarkThreadFanout(b *testing.B) {
 		h := &Hub{MaxPending: MaxPendingBytes, TermLag: TermLagBytes}
 		owner, viewer := &conn{h: h}, &conn{h: h}
 		if mode == "private" || mode == "both" {
-			h.subs = map[string]map[*conn]*sub{id: {owner: {term: true}}}
+			h.subs = map[string]map[*conn]*sub{id: {owner: {}}}
+			h.setTermWatch(owner, id, true)
 		}
 		if mode == "public" || mode == "both" {
 			h.pubs = map[string]map[*conn]*pubSub{id: {viewer: {}}}

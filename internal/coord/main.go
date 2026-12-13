@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -136,11 +135,12 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 	if err != nil {
 		return "", err
 	}
-	th, err := s.st.Q.GetThread(ctx, threadID)
+	rq := s.st.Reader()
+	th, err := rq.GetThread(ctx, threadID)
 	if err != nil {
 		return "", err
 	}
-	sp, err := bots.Speech(ctx, s.st.Q, th)
+	sp, err := bots.Speech(ctx, rq, th)
 	if err != nil {
 		return "", err
 	}
@@ -243,33 +243,7 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 
 // mainBriefMessages 返回主线活动分支上最近 mainBriefScan 条 message 条目（按分支顺序）。链路（不带正文）读全，正文只读选中的。
 func (s *Service) mainBriefMessages(ctx context.Context, th db.Thread) ([]db.Entry, error) {
-	threadID := th.ID
-	heads, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
-	if err != nil {
-		return nil, err
-	}
-	seqs := transcript.BranchSeqs(heads, th.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" })
-	if len(seqs) > mainBriefScan {
-		seqs = seqs[len(seqs)-mainBriefScan:]
-	}
-	if len(seqs) == 0 {
-		return nil, nil
-	}
-	rows, err := s.st.Q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: seqs})
-	if err != nil {
-		return nil, err
-	}
-	bySeq := make(map[int64]db.Entry, len(rows))
-	for _, r := range rows {
-		bySeq[r.Seq] = r
-	}
-	out := make([]db.Entry, 0, len(seqs))
-	for _, seq := range seqs {
-		if r, ok := bySeq[seq]; ok {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return s.th.RecentBranchMessages(ctx, th, mainBriefScan)
 }
 
 // ---- 分段 ----

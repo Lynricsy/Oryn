@@ -413,6 +413,8 @@ EOF
 
 线程附件的单文件上限由 `orynd.yaml` 的 `attachments.max_mb` 配置（缺省 `1024`，即 1 GiB，最大 `10240`），改完要重启 orynd；超过 600 MiB 时，反代要给 `/api/v1/attachments` 放开请求体上限（示例配置已包含）。全局助手文件库仍是 100 MiB。
 
+**已有实例升级**：新版 `orynd` 首次打开旧库时自动应用 [迁移 0123](internal/store/migrations/0123_speech_search_range.sql)，无需手动重建全文索引。它只替换主线发言的索引更新触发器，不改写已有消息和索引。工具发言仍只检查 `seq > 当前线程现存最大 seq − 500` 的条目；兜底发言按锚点条目 ID 查找，不受这个窗口限制。
+
 ## CLI 速查
 
 <details>
@@ -505,6 +507,24 @@ oryn sandbox ls && oryn sandbox rm $id                       # 列出本机的�
 ```
 
 </details>
+
+## 后端性能基准
+
+在仓库根目录使用 [go.mod](go.mod) 指定的 Go 工具链运行。以下微基准自建测试数据，涉及 SQLite 的用例使用临时数据库，不需要启动 `orynd` 或连接生产实例。
+
+```bash
+# 消息入库与重算、线程和机器列表、长会话、空闲巡检、搜索索引与稀疏统计
+go test -p=1 ./internal/threads ./internal/coord ./internal/api ./internal/orbs ./internal/search ./internal/stats \
+  -run '^$' -bench '^Benchmark(IngestBatch|RebuildThreadFacts|ThreadList|BranchRead|OrbList|EvaluateIdle|SpeechIndex|UsageSparse)$' \
+  -benchmem -benchtime=60ms -count=1
+
+# Agent 帧、WebSocket 广播与出站流式替换
+go test -p=1 ./internal/orbdrt ./internal/threads ./internal/realtime ./internal/egress \
+  -run '^$' -bench '^Benchmark(AgentStdout|AgentWriteLine|AgentFrame|FrameFanout|RedactStream)$' \
+  -benchmem -benchtime=60ms -count=1 -cpu=1
+```
+
+每行的 `ns/op`、`B/op`、`allocs/op` 分别表示单次操作的耗时、累计分配字节数和分配次数。比较两个版本时，在同一台机器上用相同的 Go 版本和基准用例，把 `-count=1` 改成 `-count=6`，按同名场景比较中位数。微基准不代表线上请求延迟或进程常驻内存。
 
 ## 文档
 

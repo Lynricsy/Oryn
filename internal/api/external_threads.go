@@ -412,46 +412,30 @@ func (c *externalCall) view(ctx context.Context, t apigen.Thread) (apigen.Extern
 			}
 		}
 	}
-	var branch []transcript.Entry
-	if out.Settled && t.State != apigen.ThreadStateAwaitingInput || c.tok.Scopes.Has(auth.ScopeThreadsContentsRead) {
-		var err error
-		if branch, err = c.th.ActiveBranch(ctx, t.ID); err != nil {
+	checkLag := out.Settled && t.State != apigen.ThreadStateAwaitingInput
+	wantText := c.tok.Scopes.Has(auth.ScopeThreadsContentsRead)
+	var role, text string
+	if checkLag || wantText {
+		branch, err := c.th.MessageBranch(ctx, t.ID)
+		if err != nil {
+			return apigen.ExternalThread{}, err
+		}
+		role, text, err = branch.Latest(ctx, wantText)
+		if err != nil {
 			return apigen.ExternalThread{}, err
 		}
 	}
 	// 回合静止时，它的回复可能还没入库（条目经 orbd 异步同步）：活动分支上最后一条消息不是 assistant 时，在
 	// externalEntryLag 之内仍报 working，免得调用方在 completed 时读到上一回合的回复。超过之后（例如回复前就被中止）不再等。
-	if out.Settled && t.State != apigen.ThreadStateAwaitingInput && lastMessageRole(branch) != "assistant" &&
+	if checkLag && role != "assistant" &&
 		time.Since(time.UnixMilli(t.StateChangedAt)) < externalEntryLag {
 		out.Status, out.Settled = apigen.ExternalThreadWorking, false
 	}
-	if c.tok.Scopes.Has(auth.ScopeThreadsContentsRead) {
-		if text := lastAssistantText(branch); text != "" {
-			out.LastAssistantText = &text
-		}
+	if wantText && text != "" {
+		truncated, _ := truncateRunes(text, externalLastTextRunes)
+		out.LastAssistantText = &truncated
 	}
 	return out, nil
-}
-
-// lastMessageRole 是活动分支上最后一条 user / assistant / toolResult 消息的角色（没有时为空）。
-func lastMessageRole(branch []transcript.Entry) string {
-	for i := len(branch) - 1; i >= 0; i-- {
-		if m, ok := transcript.ParseMessage(branch[i]); ok && (m.Role == "user" || m.Role == "assistant" || m.Role == "toolResult") {
-			return m.Role
-		}
-	}
-	return ""
-}
-
-// lastAssistantText 是活动分支上最后一条有文本的 assistant 消息，截到 8000 字符。
-func lastAssistantText(branch []transcript.Entry) string {
-	for i := len(branch) - 1; i >= 0; i-- {
-		if m, ok := transcript.ParseMessage(branch[i]); ok && m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
-			text, _ := truncateRunes(m.Text, externalLastTextRunes)
-			return text
-		}
-	}
-	return ""
 }
 
 // truncateRunes 截到至多 n 个字符，返回是否截断。
@@ -517,7 +501,7 @@ func (s *Server) ListExternalThreadMessages(w http.ResponseWriter, r *http.Reque
 	if _, ok := c.ownThread(r.Context(), id); !ok {
 		return
 	}
-	branch, err := c.th.ActiveBranch(r.Context(), id)
+	branch, err := c.th.MessageBranch(r.Context(), id)
 	if errors.Is(err, threads.ErrNotFound) {
 		c.notFound(id)
 		return
@@ -526,41 +510,39 @@ func (s *Server) ListExternalThreadMessages(w http.ResponseWriter, r *http.Reque
 		c.internal(err)
 		return
 	}
-	start := 0
 	if params.Cursor != nil && *params.Cursor != "" {
 		file, entryID, ok := decodeExternalCursor(*params.Cursor)
 		if !ok {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "cursor 格式不对")
 			return
 		}
-		start = -1
-		for i, e := range branch {
-			if e.File == file && e.EntryID == entryID {
-				start = i + 1
-				break
-			}
-		}
-		if start < 0 {
+		branch, ok = branch.After(file, entryID)
+		if !ok {
 			WriteError(w, http.StatusConflict, "cursor_invalid", "游标指向的消息已不在活动分支上，请从头读")
 			return
 		}
 	}
 	out := apigen.ExternalMessagePage{Messages: []apigen.ExternalMessage{}}
-	var last *transcript.Entry
-	for i := start; i < len(branch); i++ {
-		m, ok := externalMessage(branch[i])
+	var last transcript.Entry
+	err = branch.Forward(r.Context(), func(e transcript.Entry) bool {
+		m, ok := externalMessage(e)
 		if !ok {
-			continue
+			return true
 		}
 		if len(out.Messages) == limit {
 			out.HasMore = true
-			break
+			return false
 		}
 		out.Messages = append(out.Messages, m)
-		last = &branch[i]
+		last = e
+		return true
+	})
+	if err != nil {
+		c.internal(err)
+		return
 	}
-	if last != nil {
-		cur := encodeExternalCursor(*last)
+	if len(out.Messages) > 0 {
+		cur := encodeExternalCursor(last)
 		out.NextCursor = &cur
 	}
 	WriteJSON(w, http.StatusOK, out)

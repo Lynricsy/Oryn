@@ -4,8 +4,8 @@ package search
 
 import (
 	"context"
-	"encoding/json"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"math"
@@ -29,11 +29,11 @@ const (
 	// trigramMin 是 trigram 分词器能查的最短词长；更短的词改为子串过滤。
 	trigramMin = 3
 	// shortScanBudget 是全短词查询一页最多检查的候选消息数。短词用不上 trigram 索引，只能逐条读正文做子串过滤；
-	// 命中稀少时 LIMIT 只限结果不限候选，会把全部索引正文读一遍，并占住控制面唯一的 SQLite 连接。
+	// 命中稀少时 LIMIT 只限结果不限候选，会把全部索引正文读一遍，占住读池连接。
 	// 到预算即停，带回续接游标（窗口下沿），由调用方决定是否继续翻。
 	shortScanBudget = 5000
 	// queryTimeout 是一次搜索在 SQLite 上的总期限：期满中断语句（modernc 驱动随 ctx 调 sqlite3_interrupt），
-	// 防止常见 trigram 等大结果集排序长时间独占连接、拖住所有写入。
+	// 防止常见 trigram 等大结果集长时间占用读池连接。
 	queryTimeout = 2 * time.Second
 )
 
@@ -182,21 +182,23 @@ func (s *Service) Search(ctx context.Context, p Params) (apigen.SearchResults, e
 		// edge 非 nil：短词候选窗口到预算截止，更早的消息还没检查，从 edge 续接
 		edge *cursor
 	)
+	rq := s.st.Reader()
 	if len(qq.long) > 0 {
-		rs, err := s.st.Q.SearchMessages(qctx, db.SearchMessagesParams{
+		rs, err := rq.SearchMessages(qctx, db.SearchMessagesParams{
 			Match: strings.Join(qq.long, " AND "), Short: string(shortJSON),
 			BeforeTs: cur.ts, BeforeID: cur.id, Kinds: string(kindsJSON), Project: p.ProjectID, Limit: int64(limit),
 		})
 		if err != nil {
 			return apigen.SearchResults{}, s.queryErr(ctx, qctx, err)
 		}
+		rows = make([]row, 0, len(rs))
 		for _, r := range rs {
 			rows = append(rows, row(r))
 		}
 	} else {
 		// 先定窗口下沿（只走 search_docs_ts 索引），再只在 [edge, cur) 里读正文过滤
 		lo := cursor{ts: math.MinInt64, id: math.MinInt64}
-		e, err := s.st.Q.SearchShortScanEdge(qctx, db.SearchShortScanEdgeParams{
+		e, err := rq.SearchShortScanEdge(qctx, db.SearchShortScanEdgeParams{
 			BeforeTs: cur.ts, BeforeID: cur.id, Skip: int64(s.shortScan - 1),
 		})
 		switch {
@@ -206,13 +208,14 @@ func (s *Service) Search(ctx context.Context, p Params) (apigen.SearchResults, e
 		case !errors.Is(err, sql.ErrNoRows):
 			return apigen.SearchResults{}, s.queryErr(ctx, qctx, err)
 		}
-		rs, err := s.st.Q.SearchMessagesShort(qctx, db.SearchMessagesShortParams{
+		rs, err := rq.SearchMessagesShort(qctx, db.SearchMessagesShortParams{
 			Short: string(shortJSON), BeforeTs: cur.ts, BeforeID: cur.id, AfterTs: lo.ts, AfterID: lo.id,
 			Kinds: string(kindsJSON), Project: p.ProjectID, Limit: int64(limit),
 		})
 		if err != nil {
 			return apigen.SearchResults{}, s.queryErr(ctx, qctx, err)
 		}
+		rows = make([]row, 0, len(rs))
 		for _, r := range rs {
 			rows = append(rows, row(r))
 		}

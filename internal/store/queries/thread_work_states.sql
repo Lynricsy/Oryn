@@ -31,9 +31,10 @@ SELECT * FROM thread_work_states WHERE thread_id = @thread_id AND project_id = @
 -- name: ListThreadWorkStatesByThread :many
 SELECT * FROM thread_work_states WHERE thread_id = @thread_id ORDER BY project_id;
 
+-- UI summaries do not need commit lists / boundaries.
 -- name: ListThreadWorkStates :many
 SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at
-FROM thread_work_states;
+FROM thread_work_states WHERE thread_id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)));
 
 -- name: ListThreadWorkSummariesByThread :many
 SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at

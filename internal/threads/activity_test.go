@@ -59,11 +59,15 @@ func TestToolActivity(t *testing.T) {
 		{"web_search", `{"query":"oklch"}`, "", "oklch"},
 		{"todo", `{}`, "", "todo"},
 		{"x", `not json`, "", "x"},
+		{"read", `{"I":"wrong case","path":"a.ts","intent":42}`, "", "a.ts"},
+		{"read", `{"i":"old","i":null,"path":"new.ts"}`, "", "new.ts"},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, toolActivity(c.name, json.RawMessage(c.args), c.intent), "%s %s", c.name, c.args)
+		var args activityArgs
+		_ = json.Unmarshal([]byte(c.args), &args)
+		assert.Equal(t, c.want, toolActivity(c.name, args, c.intent), "%s %s", c.name, c.args)
 	}
-	got := toolActivity("read", nil, long)
+	got := toolActivity("read", activityArgs{}, long)
 	assert.Equal(t, maxActivityRunes, len([]rune(got)))
 	assert.Equal(t, "…", string([]rune(got)[maxActivityRunes-1:]))
 
@@ -73,6 +77,10 @@ func TestToolActivity(t *testing.T) {
 	assert.Equal(t, "读 socket.ts", activity)
 	_, activity = decodeAgentFrame("tool_execution_start", raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"x"},"intent":"跑测试"}`))
 	assert.Equal(t, "跑测试", activity)
+	_, activity = decodeAgentFrame("message_update", raw(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_\u0065nd","toolCall":{"name":"read","arguments":{"path":"a.ts"}}}}`))
+	assert.Equal(t, "a.ts", activity)
+	_, activity = decodeAgentFrame("tool_execution_start", raw(`{"type":"tool_execution_start","toolName":"read","args":42}`))
+	assert.Equal(t, "read", activity)
 	_, activity = decodeAgentFrame("agent_start", raw(`{"type":"agent_start"}`))
 	assert.Empty(t, activity)
 }
@@ -137,6 +145,8 @@ func TestOnFrameIndependentDecodeErrors(t *testing.T) {
 	f.s.SetSink(sink)
 
 	f.frame(th, `{"type":"tool_execution_start","id":42,"toolCallId":"invalid","intent":"丢弃"}`)
+	delta := `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"x"}}`
+	f.frame(th, delta)
 	badEvent := `{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","toolCall":{"name":42,"intent":"无效"}}}`
 	badIntent := `{"type":"tool_execution_start","toolCallId":"c1","toolName":"read","intent":42}`
 	f.frame(th, badEvent)
@@ -150,10 +160,10 @@ func TestOnFrameIndependentDecodeErrors(t *testing.T) {
 	f.frame(th, badStart)
 	assert.Equal(t, "b.go", derefStr(listActivity(t, f, th.id)))
 	_, frames, _, _ := sink.snapshot()
-	assert.Equal(t, []string{badEvent, badIntent, badUpdate, badStart}, frames)
+	assert.Equal(t, []string{delta, badEvent, badIntent, badUpdate, badStart}, frames)
 	th.mu.Lock()
 	defer th.mu.Unlock()
-	assert.Equal(t, []json.RawMessage{raw(start), raw(badEvent), raw(badIntent)}, th.live.LiveFrames())
+	assert.Equal(t, []json.RawMessage{raw(start), raw(delta), raw(badEvent), raw(badIntent)}, th.live.LiveFrames())
 }
 
 // 自动标题带卡片图标：项目尚无图标时采用，已有图标（含先前采用的）不覆盖。

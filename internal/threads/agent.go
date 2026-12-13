@@ -1276,7 +1276,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.refreshStateLocked(t)
 	}
 	s.recompute(ctx, t)
-	s.setActivityLocked(ctx, t, activity)
+	if t.state == StateWorking {
+		s.setActivityLocked(ctx, t, activity)
+	}
 	t.mu.Unlock()
 	if eff.AgentActivity {
 		s.touchAgent(orbID)

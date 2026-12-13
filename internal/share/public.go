@@ -93,11 +93,12 @@ func (s *Service) publicAttachments(ctx context.Context, sc *scope) ([]db.Attach
 // publicAttachmentsURLs 同 publicAttachments，另返回其中已发布附件的公开 URL。
 func (s *Service) publicAttachmentsURLs(ctx context.Context, sc *scope) ([]db.Attachment, map[string]string, error) {
 	tid := sc.thread.ID
-	all, err := s.st.Q.ListAttachmentsByThread(ctx, &tid)
+	rq := s.st.Reader()
+	all, err := rq.ListAttachmentsByThread(ctx, &tid)
 	if err != nil {
 		return nil, nil, err
 	}
-	var cand []db.Attachment
+	cand := all[:0]
 	for _, a := range all {
 		if sc.share.Mode == string(apigen.ShareModeSnapshot) && a.CreatedAt > sc.share.CreatedAt {
 			continue
@@ -108,11 +109,11 @@ func (s *Service) publicAttachmentsURLs(ctx context.Context, sc *scope) ([]db.At
 	if err != nil {
 		return nil, nil, err
 	}
-	keep := make([]db.Attachment, 0, len(cand))
+	keep := cand[:0]
 	for _, a := range cand {
 		if _, published := urls[a.ID]; !published {
 			// 消息里引用附件的是 orb 内路径 `…/.oryn/attachments/<threadId>/<id>/<name>`：以附件 id 判定
-			ok, err := sc.references(ctx, s.st.Q, []byte(a.ID))
+			ok, err := sc.references(ctx, rq, []byte(a.ID))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -139,11 +140,12 @@ func (s *Service) PublicEntries(ctx context.Context, slug string, after int64, l
 		limit = defaultPublicLimit
 	}
 	limit = min(limit, maxPublicLimit)
-	es, more, release, err := sc.page(ctx, s.st.Q, max(after, 0), sc.until, limit, publicPageBytes)
+	rq := s.st.Reader()
+	es, more, release, err := sc.page(ctx, rq, max(after, 0), sc.until, limit, publicPageBytes)
 	if err != nil {
 		return EntryPage{}, err
 	}
-	out, err := withPublicEmbeds(ctx, s.st.Q, sc.thread.ID, es)
+	out, err := withPublicEmbeds(ctx, rq, sc.thread.ID, es)
 	if err != nil {
 		release()
 		return EntryPage{}, err
@@ -166,9 +168,10 @@ func (s *Service) PublicBlob(ctx context.Context, slug, sha string) (db.Blob, *o
 		return db.Blob{}, nil, err
 	}
 	// 授权以清洗后的公开内容为准：隐藏条目里的引用不算（B8）
-	ok, err := sc.references(ctx, s.st.Q, []byte("blob:sha256:"+sha))
+	rq := s.st.Reader()
+	ok, err := sc.references(ctx, rq, []byte("blob:sha256:"+sha))
 	if err == nil && !ok {
-		ok, err = sc.embedded(ctx, s.st.Q, sha)
+		ok, err = sc.embedded(ctx, rq, sha)
 	}
 	if err != nil {
 		return db.Blob{}, nil, err
@@ -234,7 +237,8 @@ func (s *Service) WSHandler() http.Handler {
 					return nil, err
 				}
 				return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
-					es, _, release, err := sc.page(ctx, s.st.Q, after, upTo, maxEntries, maxBytes)
+					rq := s.st.Reader()
+					es, _, release, err := sc.page(ctx, rq, after, upTo, maxEntries, maxBytes)
 					if err != nil {
 						return nil, nil, err
 					}
@@ -243,7 +247,7 @@ func (s *Service) WSHandler() http.Handler {
 						return nil, func() {}, nil
 					}
 					after = es[len(es)-1].Seq
-					out, err := withPublicEmbeds(ctx, s.st.Q, sc.thread.ID, es)
+					out, err := withPublicEmbeds(ctx, rq, sc.thread.ID, es)
 					if err != nil {
 						release()
 						return nil, nil, err

@@ -3,7 +3,9 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -29,7 +31,7 @@ type textMessage struct {
 	Text string `json:"text"`
 }
 
-// activeBranch 读出线程活动分支上的主会话条目（按 seq 升序），见 threads.Service.ActiveBranch。
+// activeBranch 读出活动分支上的全部主会话条目（文件拼接顺序），见 threads.Service.ActiveBranch。
 func (s *Service) activeBranch(ctx context.Context, t db.Thread) ([]transcript.Entry, error) {
 	return s.th.ActiveBranch(ctx, t.ID)
 }
@@ -44,7 +46,7 @@ func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) ([]tex
 // 40000 字符（超出时丢弃离锚点远的一端：默认与 before 丢更早的，around 丢更晚的）。主线的 assistant 消息只取
 // 发给主人的正文（M41，transcript.Speech），草稿不返回。
 func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64) ([]textMessage, error) {
-	branch, err := s.activeBranch(ctx, t)
+	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -52,97 +54,116 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 	if err != nil {
 		return nil, err
 	}
-	var all []textMessage
-	for _, e := range branch {
+	visible := func(e transcript.Entry) (textMessage, bool) {
 		m, ok := transcript.ParseMessage(e)
 		if !ok || (m.Role != "user" && m.Role != "assistant") {
-			continue
+			return textMessage{}, false
 		}
 		text := m.Text
 		if m.Role == "assistant" {
 			text = sp.Spoken(e, m)
 		}
 		if strings.TrimSpace(text) == "" {
-			continue
+			return textMessage{}, false
 		}
-		all = append(all, textMessage{Seq: e.Seq, Role: m.Role, Text: truncRunes(text, maxMessageRunes)})
+		return textMessage{Seq: e.Seq, Role: m.Role, Text: truncRunes(text, maxMessageRunes)}, true
 	}
-	size := func(m textMessage) int { return len([]rune(m.Text)) }
+	left, right := branch, branch
+	var pivot textMessage
+	if around != nil || before != nil {
+		anchor := around
+		if anchor == nil {
+			anchor = before
+		}
+		// 先找分支上第一条达到锚点的可见消息；不能按 seq 排序或直接过滤，跨文件时 seq 可能倒退。
+		left, right, err = branch.SplitAt(ctx, *anchor, func(e transcript.Entry) bool {
+			var ok bool
+			pivot, ok = visible(e)
+			return ok
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	msgs := make([]textMessage, 0, n)
+	limit := n
 	if around != nil {
-		lo := firstAtOrAfter(all, *around)
-		lo = max(0, lo-n/2)
-		hi := min(len(all), lo+n)
-		total := 0
-		for i := lo; i < hi; i++ {
-			if total += size(all[i]); total > maxReadRunes {
-				hi = i
-				break
+		limit = n / 2
+	}
+	collect := func(e transcript.Entry) bool {
+		if m, ok := visible(e); ok {
+			msgs = append(msgs, m)
+		}
+		return len(msgs) < limit
+	}
+	if limit > 0 {
+		if err := left.Backward(ctx, collect); err != nil {
+			return nil, err
+		}
+	}
+	if around != nil {
+		slices.Reverse(msgs)
+		if pivot.Role != "" {
+			msgs = append(msgs, pivot)
+		}
+		limit = n
+		if len(msgs) < limit {
+			if err := right.Forward(ctx, collect); err != nil {
+				return nil, err
 			}
 		}
-		return append([]textMessage{}, all[lo:hi]...), nil
 	}
-	hi := len(all)
-	if before != nil {
-		hi = firstAtOrAfter(all, *before)
-	}
-	lo := max(0, hi-n)
+	// around 从旧到新，其余从新到旧累计预算。
 	total := 0
-	for i := hi - 1; i >= lo; i-- {
-		if total += size(all[i]); total > maxReadRunes {
-			lo = i + 1
+	for i, m := range msgs {
+		if total += utf8.RuneCountInString(m.Text); total > maxReadRunes {
+			msgs = msgs[:i]
 			break
 		}
 	}
-	return append([]textMessage{}, all[lo:hi]...), nil
-}
-
-// firstAtOrAfter 是第一条 seq ≥ seq 的消息下标（没有时为 len）。活动分支按会话文件拼接，不假定 seq 全局有序。
-func firstAtOrAfter(msgs []textMessage, seq int64) int {
-	for i, m := range msgs {
-		if m.Seq >= seq {
-			return i
-		}
+	if around == nil {
+		slices.Reverse(msgs)
 	}
-	return len(msgs)
+	return msgs, nil
 }
 
 // lastAssistantText 返回活动分支上最后一条有文本的 assistant 消息，截到 maxRunes 个字符。
 func (s *Service) lastAssistantText(ctx context.Context, t db.Thread, maxRunes int) (string, error) {
-	branch, err := s.activeBranch(ctx, t)
+	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return "", err
 	}
-	for i := len(branch) - 1; i >= 0; i-- {
-		if m, ok := transcript.ParseMessage(branch[i]); ok && m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
-			return truncRunes(m.Text, maxRunes), nil
-		}
+	_, text, err := branch.Latest(ctx, true)
+	if err != nil {
+		return "", err
 	}
-	return "", nil
+	return truncRunes(text, maxRunes), nil
 }
 
 // turnReplyText 返回活动分支上截至 cutoff（毫秒）的最后一个回合的回复：最后一条 user 消息之后最后一条有文本的 assistant
 // 消息，截到 maxRunes 个字符。该回合没有文本时为空，不向更早的回合取；条目时间晚于 cutoff 的（之后的回合）跳过，没有
 // 时间的条目算在内。
 func (s *Service) turnReplyText(ctx context.Context, t db.Thread, cutoff int64, maxRunes int) (string, error) {
-	branch, err := s.activeBranch(ctx, t)
+	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return "", err
 	}
-	for i := len(branch) - 1; i >= 0; i-- {
-		e := branch[i]
+	var reply string
+	err = branch.Backward(ctx, func(e transcript.Entry) bool {
 		if e.TS != nil && *e.TS > cutoff {
-			continue
+			return true
 		}
 		m, ok := transcript.ParseMessage(e)
-		switch {
-		case !ok:
-		case m.Role == "user":
-			return "", nil
-		case m.Role == "assistant" && strings.TrimSpace(m.Text) != "":
-			return truncRunes(m.Text, maxRunes), nil
+		if !ok {
+			return true
 		}
-	}
-	return "", nil
+		if m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
+			reply = truncRunes(m.Text, maxRunes)
+			return false
+		}
+		return m.Role != "user"
+	})
+	return reply, err
 }
 
 // wrapUntrusted 用 <untrusted-thread-content> 包住来自其它线程的内容（C9.1）：v 一律经 json.Marshal 编成一行 JSON——

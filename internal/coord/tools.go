@@ -362,7 +362,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sums, err := s.st.Q.ListScheduleSummaries(ctx)
+	sums, err := s.st.Reader().ListScheduleSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1197,18 +1197,19 @@ func (s *Service) toolGetStats(ctx context.Context, c toolCtx) (any, error) {
 	}
 	f := stats.Filter{Project: project, Space: space, Thread: optStr(a.Thread), Model: optStr(a.Model)}
 	var v any
+	rq := s.st.Reader()
 	switch a.Kind {
 	case "usage":
 		if a.GroupBy == "" {
 			a.GroupBy = "model"
 		}
-		v, err = stats.Usage(ctx, s.st.Q, stats.UsageQuery{GroupBy: a.GroupBy, Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
+		v, err = stats.Usage(ctx, rq, stats.UsageQuery{GroupBy: a.GroupBy, Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
 	case "tools":
-		v, err = stats.Tools(ctx, s.st.Q, stats.ToolQuery{Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
+		v, err = stats.Tools(ctx, rq, stats.ToolQuery{Series: a.Series, From: from, To: to, Loc: loc, Filter: f, Limit: limit})
 	case "orbs":
-		v, err = stats.Orbs(ctx, s.st.Q, stats.OrbQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project}, s.cfg.Now().UnixMilli())
+		v, err = stats.Orbs(ctx, rq, stats.OrbQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project}, s.cfg.Now().UnixMilli())
 	case "output":
-		v, err = stats.Output(ctx, s.st.Q, stats.OutputQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project, Space: space})
+		v, err = stats.Output(ctx, rq, stats.OutputQuery{GroupBy: a.GroupBy, From: from, To: to, Loc: loc, Project: project, Space: space})
 	default:
 		return nil, errf(CodeInvalid, "kind must be usage, tools, orbs or output")
 	}
@@ -1239,7 +1240,7 @@ func (s *Service) statsProject(ctx context.Context, ref string) (*string, error)
 	if ref == "" || ref == "none" {
 		return optStr(ref), nil
 	}
-	if p, err := s.st.Q.GetProject(ctx, ref); err == nil {
+	if p, err := s.st.Reader().GetProject(ctx, ref); err == nil {
 		return &p.ID, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -1256,12 +1257,12 @@ func (s *Service) statsSpace(ctx context.Context, ref string) (*string, error) {
 	if ref == "" || ref == "none" {
 		return optStr(ref), nil
 	}
-	if sp, err := s.st.Q.GetSpace(ctx, ref); err == nil {
+	if sp, err := s.st.Reader().GetSpace(ctx, ref); err == nil {
 		return &sp.ID, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	sp, err := s.st.Q.GetSpaceByName(ctx, ref)
+	sp, err := s.st.Reader().GetSpaceByName(ctx, ref)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(CodeNotFound, "space %q not found", ref)
 	}

@@ -273,6 +273,25 @@ func mustDocID(t *testing.T, f *fixture, entryID string) int64 {
 	return id
 }
 
+// 写事务执行期间，长词和短词都应能读到上次提交的结果，而不是排在写连接之后。
+func TestSearchDuringWrite(t *testing.T) {
+	f := newFixture(t)
+	f.thread("a", 1)
+	f.msg("a", "s.jsonl", "m", "user", 100, "部署 oryn")
+	tx, err := f.st.DB.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec(`DELETE FROM entries WHERE thread_id='a'`)
+	require.NoError(t, err)
+	for _, term := range []string{"oryn", "部署"} {
+		ctx, cancel := context.WithTimeout(f.ctx, time.Second)
+		res, err := f.svc.Search(ctx, Params{Q: term})
+		cancel()
+		require.NoError(t, err)
+		require.Equal(t, []string{"m"}, entryIDs(res.Hits))
+	}
+}
+
 // 查询超过期限即中断并报 ErrTimeout；调用方自己取消时原样返回取消错误。
 func TestQueryTimeout(t *testing.T) {
 	f := newFixture(t)

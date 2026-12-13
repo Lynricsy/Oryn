@@ -55,7 +55,7 @@ func parseModel(s *string) *apigen.ModelRef {
 
 // ThreadToAPI 把线程行转换成 API 形态。
 func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
-	return threadSummary(&db.ListThreadIndexRow{
+	return threadSummary(&db.ListThreadSummariesRow{
 		ID: t.ID, ProjectID: t.ProjectID, OrbID: t.OrbID, Title: t.Title, TitleSource: t.TitleSource,
 		State: t.State, StateChangedAt: t.StateChangedAt, ParentThreadID: t.ParentThreadID, ForkedFromEntryID: t.ForkedFromEntryID,
 		LeafEntryID: t.LeafEntryID, Model: t.Model, ThinkingLevel: t.ThinkingLevel, Color: t.Color, Pinned: t.Pinned,
@@ -66,7 +66,7 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 	}, labels)
 }
 
-func threadSummary(t *db.ListThreadIndexRow, labels []string) apigen.Thread {
+func threadSummary(t *db.ListThreadSummariesRow, labels []string) apigen.Thread {
 	if labels == nil {
 		labels = []string{}
 	}
@@ -95,6 +95,9 @@ func threadSummary(t *db.ListThreadIndexRow, labels []string) apigen.Thread {
 		LastPromptAt:      t.LastPromptAt,
 		SpaceID:           t.SpaceID,
 		ShippedAt:         t.ShippedAt,
+	}
+	if t.ChildCount > 0 {
+		out.ChildCount, out.ChildDoneCount = new(int(t.ChildCount)), new(int(t.ChildDone))
 	}
 	if t.Kind != "" && t.Kind != KindWork {
 		k := apigen.ThreadKind(t.Kind)
@@ -197,7 +200,7 @@ func (s *Service) orbError(ctx context.Context, orbID *string, reasons map[strin
 	return out
 }
 
-// threadAPI 读取线程行、标签与子线程计数（TH2-11：单线程走索引计数，不再全表扫描 threads）。
+// threadAPI 为单条线程摘要补齐标签等关联数据，子线程计数由 GetThreadIndex 按父线程索引读取。
 func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apigen.Thread, error) {
 	q := s.st.Reader()
 	labels, err := q.ListThreadLabels(ctx, t.ID)
@@ -205,17 +208,9 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 		return apigen.Thread{}, err
 	}
 	// 与列表使用同一份摘要列；两条投影不一致时在编译期报错。
-	out := threadSummary((*db.ListThreadIndexRow)(t), labels)
+	out := threadSummary((*db.ListThreadSummariesRow)(t), labels)
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t.ID, t.State, t.OrbID, map[string]*apigen.ThreadError{})
-	cs, err := q.CountDirectChildrenSummary(ctx, t.ID)
-	if err != nil {
-		return apigen.Thread{}, err
-	}
-	if cs.Total > 0 {
-		total, done := int(cs.Total), int(cs.Done)
-		out.ChildCount, out.ChildDoneCount = &total, &done
-	}
 	out.Activity = s.activityPtr(t.ID)
 	out.PublicShares = s.publicShares(ctx, t.ID)
 	pulls, err := q.ListThreadPulls(ctx, t.ID)
@@ -264,6 +259,25 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 		out.Schedule = &apigen.ThreadScheduleSummary{Enabled: sum.Enabled, NextRunAt: sum.NextRunAt}
 	case !errors.Is(err, sql.ErrNoRows):
 		return apigen.Thread{}, err
+	}
+	return out, nil
+}
+
+func listThreadRepos(ctx context.Context, q *db.Queries, ids []string) (map[string][]db.ListThreadOrbReposRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListReposForOrbs(ctx, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]db.ListThreadOrbReposRow)
+	for _, r := range rows {
+		out[r.OrbID] = append(out[r.OrbID], db.ListThreadOrbReposRow(r))
 	}
 	return out, nil
 }
@@ -378,24 +392,6 @@ func threadPullAPI(r db.ListThreadPullsRow) apigen.ThreadPull {
 	if r.Checks != nil {
 		c := apigen.ThreadPullChecks(*r.Checks)
 		out.Checks = &c
-	}
-	return out
-}
-
-// 子线程计数包含被列表筛掉的线程。
-func childCountsOf(all []db.ListThreadIndexRow) map[string][2]int {
-	out := map[string][2]int{}
-	for i := range all {
-		t := &all[i]
-		if t.ParentThreadID == nil {
-			continue
-		}
-		c := out[*t.ParentThreadID]
-		c[0]++
-		if t.State == StateIdle {
-			c[1]++
-		}
-		out[*t.ParentThreadID] = c
 	}
 	return out
 }

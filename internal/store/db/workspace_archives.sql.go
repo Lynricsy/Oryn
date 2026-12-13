@@ -151,7 +151,8 @@ func (q *Queries) GetActiveArchiveByOrb(ctx context.Context, orbID string) (Work
 }
 
 const getThreadArchive = `-- name: GetThreadArchive :one
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at, deleted_at FROM workspace_archives WHERE id = ?1
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+WHERE id = ?1 AND deleted_at IS NULL
 `
 
 type GetThreadArchiveRow struct {
@@ -161,7 +162,6 @@ type GetThreadArchiveRow struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	ReadyAt   *int64 `json:"readyAt"`
 	ExpiresAt *int64 `json:"expiresAt"`
-	DeletedAt *int64 `json:"deletedAt"`
 }
 
 func (q *Queries) GetThreadArchive(ctx context.Context, id string) (GetThreadArchiveRow, error) {
@@ -174,7 +174,6 @@ func (q *Queries) GetThreadArchive(ctx context.Context, id string) (GetThreadArc
 		&i.SizeBytes,
 		&i.ReadyAt,
 		&i.ExpiresAt,
-		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -411,8 +410,8 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, before int64) ([]Li
 }
 
 const listThreadArchives = `-- name: ListThreadArchives :many
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at, deleted_at FROM workspace_archives
-WHERE id IN (SELECT workspace_archive_id FROM threads WHERE workspace_archive_id IS NOT NULL)
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+WHERE id IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) AND deleted_at IS NULL
 `
 
 type ListThreadArchivesRow struct {
@@ -422,11 +421,10 @@ type ListThreadArchivesRow struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	ReadyAt   *int64 `json:"readyAt"`
 	ExpiresAt *int64 `json:"expiresAt"`
-	DeletedAt *int64 `json:"deletedAt"`
 }
 
-func (q *Queries) ListThreadArchives(ctx context.Context) ([]ListThreadArchivesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadArchives)
+func (q *Queries) ListThreadArchives(ctx context.Context, ids string) ([]ListThreadArchivesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadArchives, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +439,6 @@ func (q *Queries) ListThreadArchives(ctx context.Context) ([]ListThreadArchivesR
 			&i.SizeBytes,
 			&i.ReadyAt,
 			&i.ExpiresAt,
-			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -462,7 +459,7 @@ FROM workspace_archives a JOIN swap_ops s ON s.id = (
     SELECT op.id FROM swap_ops op WHERE op.archive_id = a.id ORDER BY op.created_at DESC, op.id DESC LIMIT 1
 )
 WHERE a.state = 'ready' AND s.kind = 'restore'
-  AND a.id IN (SELECT workspace_archive_id FROM threads WHERE workspace_archive_id IS NOT NULL)
+  AND a.id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
 `
 
 type ListThreadRestoresRow struct {
@@ -473,8 +470,9 @@ type ListThreadRestoresRow struct {
 	Error      *string `json:"error"`
 }
 
-func (q *Queries) ListThreadRestores(ctx context.Context) ([]ListThreadRestoresRow, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadRestores)
+// Pick the latest move before checking its kind: a transfer supersedes an older restore.
+func (q *Queries) ListThreadRestores(ctx context.Context, ids string) ([]ListThreadRestoresRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadRestores, ids)
 	if err != nil {
 		return nil, err
 	}

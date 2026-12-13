@@ -12,19 +12,21 @@ VALUES (@id, @orb_id, sqlc.narg(project_id), @provider_id, @type, @github_identi
 SELECT * FROM workspace_archives WHERE id = @id;
 
 -- name: GetThreadArchive :one
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at, deleted_at FROM workspace_archives WHERE id = @id;
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+WHERE id = @id AND deleted_at IS NULL;
 
 -- name: ListThreadArchives :many
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at, deleted_at FROM workspace_archives
-WHERE id IN (SELECT workspace_archive_id FROM threads WHERE workspace_archive_id IS NOT NULL);
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+WHERE id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND deleted_at IS NULL;
 
+-- Pick the latest move before checking its kind: a transfer supersedes an older restore.
 -- name: ListThreadRestores :many
 SELECT a.id AS archive_id, s.stage, s.finished_at, s.error_code, s.error
 FROM workspace_archives a JOIN swap_ops s ON s.id = (
     SELECT op.id FROM swap_ops op WHERE op.archive_id = a.id ORDER BY op.created_at DESC, op.id DESC LIMIT 1
 )
 WHERE a.state = 'ready' AND s.kind = 'restore'
-  AND a.id IN (SELECT workspace_archive_id FROM threads WHERE workspace_archive_id IS NOT NULL);
+  AND a.id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)));
 
 -- name: ListArchivesByState :many
 SELECT * FROM workspace_archives WHERE state = @state ORDER BY started_at, id;

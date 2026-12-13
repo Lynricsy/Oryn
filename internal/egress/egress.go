@@ -1084,21 +1084,25 @@ func redact(s string, pairs [][2]string) string {
 // 因此普通流式文本（SSE 事件以 \n\n 结尾）不会被延迟。
 type redactReader struct {
 	src   io.ReadCloser
-	pairs [][2]string
-	buf   []byte // 已读未输出
-	out   []byte // 待交付
+	pairs []redactPair
+	buf   []byte // 扣留的后缀，或随读错一起收到、尚未处理的字节
+	out   []byte // 待交付；与 buf 都可能指向 chunk，交付完才能复用
 	chunk []byte
 	eof   bool
 }
 
+type redactPair struct {
+	value, placeholder []byte
+}
+
 func newRedactReader(src io.ReadCloser, pairs [][2]string) *redactReader {
-	ps := make([][2]string, 0, len(pairs))
+	ps := make([]redactPair, 0, len(pairs))
 	for _, p := range pairs {
 		if p[0] != "" {
-			ps = append(ps, p)
+			ps = append(ps, redactPair{[]byte(p[0]), []byte(p[1])})
 		}
 	}
-	return &redactReader{src: src, pairs: ps, chunk: make([]byte, 32<<10)}
+	return &redactReader{src: src, pairs: ps}
 }
 
 func (r *redactReader) Read(p []byte) (int, error) {
@@ -1107,38 +1111,75 @@ func (r *redactReader) Read(p []byte) (int, error) {
 			if len(r.buf) == 0 {
 				return 0, io.EOF
 			}
-			r.out, r.buf = []byte(redact(string(r.buf), r.pairs)), nil
+			r.out, r.buf = r.replace(r.buf), nil
 			break
 		}
-		n, err := r.src.Read(r.chunk)
-		r.buf = append(r.buf, r.chunk[:n]...)
+		// 只前移扣留的后缀，给上游的读取窗口仍为完整的 32 KiB。
+		const size = 32 << 10
+		held := len(r.buf)
+		r.chunk = slices.Grow(r.chunk[:0], held+size)
+		copy(r.chunk[:held], r.buf)
+		n, err := r.src.Read(r.chunk[held : held+size])
+		r.buf = r.chunk[:held+n]
 		if err == io.EOF {
 			r.eof = true
 		} else if err != nil {
 			return 0, err
 		}
-		for _, pr := range r.pairs {
-			r.buf = bytes.ReplaceAll(r.buf, []byte(pr[0]), []byte(pr[1]))
-		}
-		hold := r.holdback()
-		r.out = append(r.out, r.buf[:len(r.buf)-hold]...)
-		r.buf = append(r.buf[:0:0], r.buf[len(r.buf)-hold:]...)
+		r.buf = r.replace(r.buf)
+		cut := len(r.buf) - r.holdback()
+		r.out, r.buf = r.buf[:cut], r.buf[cut:]
 	}
 	n := copy(p, r.out)
 	r.out = r.out[n:]
 	return n, nil
 }
 
+func (r *redactReader) replace(buf []byte) []byte {
+	for _, pr := range r.pairs {
+		// ReplaceAll 未命中时也复制整块；普通 SSE 事件直接交付原缓冲区。
+		old, repl := pr.value, pr.placeholder
+		dst, rest, found := bytes.Cut(buf, old)
+		if !found {
+			continue
+		}
+		if len(repl) > len(old) {
+			buf = bytes.ReplaceAll(buf, old, repl)
+			continue
+		}
+		// 占位符不长于原值时，就地压紧，不会覆盖还没扫描的部分。
+		for {
+			dst = append(dst, repl...)
+			before, after, found := bytes.Cut(rest, old)
+			dst = append(dst, before...)
+			if !found {
+				break
+			}
+			rest = after
+		}
+		buf = dst
+	}
+	return buf
+}
+
 // holdback 返回 buf 末尾中是某个真实值真前缀的最长后缀长度。
 func (r *redactReader) holdback() int {
 	best := 0
 	for _, pr := range r.pairs {
-		s := pr[0]
-		for l := min(len(s)-1, len(r.buf)); l > best; l-- {
-			if bytes.HasSuffix(r.buf, []byte(s[:l])) {
-				best = l
+		s := pr.value
+		// 只检查可能的起点，按后缀从长到短匹配。
+		tail := r.buf[max(0, len(r.buf)-len(s)+1):]
+		for len(tail) > best {
+			i := bytes.IndexByte(tail[:len(tail)-best], s[0])
+			if i < 0 {
 				break
 			}
+			tail = tail[i:]
+			if bytes.HasPrefix(s, tail) {
+				best = len(tail)
+				break
+			}
+			tail = tail[1:]
 		}
 	}
 	return best
