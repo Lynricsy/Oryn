@@ -3993,7 +3993,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ## 项目待办
 
-每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0128_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`。服务 `internal/todos`。
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`。服务 `internal/todos`。
 
 ### 模型
 
