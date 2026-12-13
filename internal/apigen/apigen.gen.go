@@ -14333,7 +14333,7 @@ type MemoryExport struct {
 // MemoryExportState defines model for MemoryExport.State.
 type MemoryExportState string
 
-// MemoryFamily 写进 Hindsight .env 的协议类型（`openai` = OpenAI 兼容 chat completions）
+// MemoryFamily 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
 type MemoryFamily string
 
 // MemoryForgetResult defines model for MemoryForgetResult.
@@ -14364,15 +14364,16 @@ type MemoryMentalModelList struct {
 
 // MemoryModelChoice defines model for MemoryModelChoice.
 type MemoryModelChoice struct {
-	// DeployedFamily 写进 Hindsight .env 的协议类型（`openai` = OpenAI 兼容 chat completions）
+	// DeployedFamily 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
 	DeployedFamily *MemoryFamily `json:"deployedFamily,omitempty"`
 
-	// Family 写进 Hindsight .env 的协议类型（`openai` = OpenAI 兼容 chat completions）
+	// Family 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
 	Family         *MemoryFamily `json:"family,omitempty"`
 	FollowsDefault bool          `json:"followsDefault"`
 	ModelID        *string       `json:"modelId,omitempty"`
 
-	// NeedsRestart 生效协议与 .env 里已部署的不同；确认重启前该用途的中转返回 409 `family_mismatch`
+	// NeedsRestart `.env` 里已部署的协议不是 openai（旧版按模型协议写 `.env`）。中转经 Core 网关，Hindsight 统一用 OpenAI 兼容协议；
+	// 按 envSnippet 改好并重启前，openai / anthropic 协议的请求照常中转，gemini 协议的请求返回 409 `family_mismatch`
 	NeedsRestart bool `json:"needsRestart"`
 
 	// ProviderKey 生效的 provider（跟随 default 时是 default 的）
@@ -14380,11 +14381,14 @@ type MemoryModelChoice struct {
 
 	// Purpose Hindsight 调用模型的用途；未单独指定的用途跟随 `default`
 	Purpose MemoryPurpose `json:"purpose"`
+
+	// ThinkingLevel 生效的思考档位（跟随 default 时是 default 的）；省略 = 不单独指定，按 Core 对该模型的默认
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
 }
 
 // MemoryModelOption defines model for MemoryModelOption.
 type MemoryModelOption struct {
-	// Family 写进 Hindsight .env 的协议类型（`openai` = OpenAI 兼容 chat completions）
+	// Family 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
 	Family      *MemoryFamily `json:"family,omitempty"`
 	ModelID     string        `json:"modelId"`
 	Name        string        `json:"name"`
@@ -14392,6 +14396,9 @@ type MemoryModelOption struct {
 
 	// Reason 不可选时给人看的原因
 	Reason *string `json:"reason,omitempty"`
+
+	// Thinking Core 报告的该模型可选思考档位（不含 auto 与 off）；省略或为空 = 不能调节或未知
+	Thinking []string `json:"thinking,omitempty"`
 }
 
 // MemoryModels defines model for MemoryModels.
@@ -14401,7 +14408,7 @@ type MemoryModels struct {
 	Items      []MemoryModelChoice `json:"items"`
 
 	// Options 可选模型：中央模型目录里 kind 为 chat 的全部模型，由控制面按 omp-home `models.yml` 的 provider `api`（及内置 provider 表）
-	// 判定协议类型。`family` 缺省表示不能用于 Hindsight，`reason` 说明原因（如 ChatGPT 订阅接口、协议未知）。
+	// 判定上游协议。`family` 缺省表示不能用于 Hindsight，`reason` 说明原因（如 ChatGPT 订阅接口、协议未知）。
 	Options []MemoryModelOption `json:"options"`
 }
 
@@ -14415,6 +14422,9 @@ type MemoryModelsUpdate struct {
 
 		// Purpose Hindsight 调用模型的用途；未单独指定的用途跟随 `default`
 		Purpose MemoryPurpose `json:"purpose"`
+
+		// ThinkingLevel 省略 = 不单独指定；跟随 default 的用途忽略
+		ThinkingLevel *string `json:"thinkingLevel,omitempty"`
 	} `json:"items"`
 }
 
@@ -17930,6 +17940,9 @@ type ResearchSettings struct {
 
 	// Preferences 主人的研究偏好（自由文本，交给研究员）
 	Preferences string `json:"preferences"`
+
+	// ThinkingLevel 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
 
 	// Web 公网话题跟进
 	Web bool `json:"web"`
@@ -27162,13 +27175,13 @@ type ServerInterface interface {
 	// RefreshMemoryMentalModel 手动刷新一个 mental model（异步）
 	// (POST /api/v1/memory/mental-models/{modelId}/refresh)
 	RefreshMemoryMentalModel(w http.ResponseWriter, r *http.Request, modelID string)
-	// GetMemoryModels 每种用途选定的模型、协议类型与是否需要重启 Hindsight
+	// GetMemoryModels 每种用途选定的模型、思考档位、上游协议与是否需要重启 Hindsight
 	// (GET /api/v1/memory/models)
 	GetMemoryModels(w http.ResponseWriter, r *http.Request)
-	// PutMemoryModels 修改各用途的模型（未列出或不带 providerKey 的用途跟随 default；default 必须指定）
+	// PutMemoryModels 修改各用途的模型与思考档位（未列出或不带 providerKey 的用途跟随 default，连同档位；default 必须指定）
 	// (PUT /api/v1/memory/models)
 	PutMemoryModels(w http.ResponseWriter, r *http.Request)
-	// ConfirmMemoryModelsDeployed 主人已按新 .env 重启 Hindsight：把各用途已部署的协议类型更新为当前选择
+	// ConfirmMemoryModelsDeployed 主人已按新 .env 重启 Hindsight：把已部署的协议类型（openai）与重排模式记为当前配置
 	// (POST /api/v1/memory/models/deployed)
 	ConfirmMemoryModelsDeployed(w http.ResponseWriter, r *http.Request)
 	// ListMemoryPendingDeletes 删除失败、等待重试的 document
@@ -29598,19 +29611,19 @@ func (_ Unimplemented) RefreshMemoryMentalModel(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetMemoryModels 每种用途选定的模型、协议类型与是否需要重启 Hindsight
+// GetMemoryModels 每种用途选定的模型、思考档位、上游协议与是否需要重启 Hindsight
 // (GET /api/v1/memory/models)
 func (_ Unimplemented) GetMemoryModels(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutMemoryModels 修改各用途的模型（未列出或不带 providerKey 的用途跟随 default；default 必须指定）
+// PutMemoryModels 修改各用途的模型与思考档位（未列出或不带 providerKey 的用途跟随 default，连同档位；default 必须指定）
 // (PUT /api/v1/memory/models)
 func (_ Unimplemented) PutMemoryModels(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ConfirmMemoryModelsDeployed 主人已按新 .env 重启 Hindsight：把各用途已部署的协议类型更新为当前选择
+// ConfirmMemoryModelsDeployed 主人已按新 .env 重启 Hindsight：把已部署的协议类型（openai）与重排模式记为当前配置
 // (POST /api/v1/memory/models/deployed)
 func (_ Unimplemented) ConfirmMemoryModelsDeployed(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

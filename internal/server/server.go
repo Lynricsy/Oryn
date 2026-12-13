@@ -619,9 +619,15 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	// M16：内置 Hindsight 记忆。Hindsight 的 key 用 Box 加密存库；没有总超时（网关转发的 reflect 可能很慢），
 	// 探测与转发各自用 context 限时
-	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）
+	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）；记忆的对话请求经钉住的
+	// Core 网关（`omp auth-gateway stdio`）转发，思考档位由 Core 按模型换成上游参数。没配 omp_path 时记忆 LLM 中转 503
 	memRoutes := relayroute.New(s.Home, s.Vault, consent)
 	memRoutes.SetAntigravity(s.agyBuiltins, s.Antigravity.Handler)
+	var memGateway func(context.Context, string, []byte) (memory.GatewayReply, error)
+	if gw := memRoutes.Gateway(cfg.Coordinator.OmpPath); gw != nil {
+		memGateway = gw.Do
+		s.closers = append(s.closers, gw.Close)
+	}
 	// M42：守门人审查模型由控制面直连（D3）：上游与凭据注入沿用这套模型路由（第三方模型的 AI 数据同意由路由的出站策略按
 	// aiconsent 现查，接收方带上游主机；没同意时审查按失败出卡）；模型按全局 config.yml 的 modelRoles 解析 guard → smol → default。
 	s.Coord.SetGate(gate.New(gate.Config{
@@ -689,7 +695,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnAttentionChanged(s.Hub.AttentionChanged)
 	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
-		Family: memRoutes.Family, Upstream: memRoutes.Upstream, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
+		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,

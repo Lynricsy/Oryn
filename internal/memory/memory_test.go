@@ -336,7 +336,6 @@ func TestEnvFileRotatesKeys(t *testing.T) {
 	assert.Equal(t, testPublicURL+"/memory-relay/v1/embed", envValue(t, first, "HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL"))
 	assert.Equal(t, "rrf", envValue(t, first, "HINDSIGHT_API_RERANKER_PROVIDER"), "没配重排接口时用 Hindsight 自带的 rrf")
 	assert.Equal(t, testPublicURL+"/memory-relay/v1/rerank/v1/rerank", envValue(t, first, "HINDSIGHT_API_RERANKER_COHERE_BASE_URL"))
-	assert.Equal(t, testPublicURL+"/memory-relay/v1/gemini", envValue(t, first, "GOOGLE_GEMINI_BASE_URL"), "gemini 地址总是写出，键集稳定")
 	token1 := envValue(t, first, "HINDSIGHT_API_LLM_API_KEY")
 	key1 := envValue(t, first, "HINDSIGHT_API_TENANT_API_KEY")
 	assert.Equal(t, token1, envValue(t, first, "HINDSIGHT_API_RERANKER_COHERE_API_KEY"))
@@ -378,7 +377,9 @@ func TestEnvFileRotatesKeys(t *testing.T) {
 	assert.Equal(t, key2, h.Key())
 }
 
-func TestEnvFileFamiliesAndSnippet(t *testing.T) {
+// 生成的 `.env` 各用途都写 openai（经 Core 网关，与所选模型的上游协议无关），不再写 gemini 的进程级地址；
+// 片段只给要改的用途。
+func TestEnvFileOpenAIAndSnippet(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir())
 	require.NoError(t, err)
@@ -404,20 +405,19 @@ func TestEnvFileFamiliesAndSnippet(t *testing.T) {
 
 	out, err := svc.GenerateEnvFile(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, "anthropic", envValue(t, out.Content, "HINDSIGHT_API_REFLECT_LLM_PROVIDER"))
-	assert.Equal(t, "gemini", envValue(t, out.Content, "HINDSIGHT_API_CONSOLIDATION_LLM_PROVIDER"))
-	assert.Equal(t, testPublicURL+"/memory-relay/v1/gemini", envValue(t, out.Content, "GOOGLE_GEMINI_BASE_URL"))
-	assert.Equal(t, "openai", envValue(t, out.Content, "HINDSIGHT_API_RETAIN_LLM_PROVIDER"))
+	assert.Equal(t, "openai", envValue(t, out.Content, "HINDSIGHT_API_REFLECT_LLM_PROVIDER"))
+	assert.Equal(t, "openai", envValue(t, out.Content, "HINDSIGHT_API_CONSOLIDATION_LLM_PROVIDER"))
+	assert.NotContains(t, out.Content, "GOOGLE_GEMINI_BASE_URL")
 	assert.Equal(t, "1024", envValue(t, out.Content, "HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS"))
 	assert.Equal(t, "cohere", envValue(t, out.Content, "HINDSIGHT_API_RERANKER_PROVIDER"), "配了重排接口走 Cohere 中转")
 	assert.Equal(t, testPublicURL+"/memory-relay/v1/rerank/v1/rerank", envValue(t, out.Content, "HINDSIGHT_API_RERANKER_COHERE_BASE_URL"))
 	row, err := st.Q.GetMemorySettings(ctx)
 	require.NoError(t, err)
-	assert.Contains(t, row.DeployedFamilies, `"rerank":"cohere"`)
+	assert.JSONEq(t, `{"default":"openai","retain":"openai","reflect":"openai","consolidation":"openai","mental_model":"openai","rerank":"cohere"}`, row.DeployedFamilies)
 
 	snip, err := svc.EnvSnippet(ctx, []apigen.MemoryPurpose{apigen.MemoryPurposeReflect}, "")
 	require.NoError(t, err)
-	assert.Equal(t, "HINDSIGHT_API_REFLECT_LLM_PROVIDER=anthropic\n"+
+	assert.Equal(t, "HINDSIGHT_API_REFLECT_LLM_PROVIDER=openai\n"+
 		"HINDSIGHT_API_REFLECT_LLM_MODEL=oryn-reflect\n"+
 		"HINDSIGHT_API_REFLECT_LLM_BASE_URL="+testPublicURL+"/memory-relay/v1/reflect\n"+
 		"HINDSIGHT_API_REFLECT_LLM_API_KEY=<保持原值>\n", snip)

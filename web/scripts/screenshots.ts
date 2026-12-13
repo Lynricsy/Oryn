@@ -754,7 +754,7 @@ async function scrollToCard(page: Page, title: string) {
 }
 
 /**
- * M16 记忆管理页（设置 → Agent → 记忆）：页顶（状态、连接、项目开关）；换了协议待重启的模型卡与嵌入锁定的接口卡
+ * M16 记忆管理页（设置 → Agent → 记忆）：页顶（状态、连接、项目开关）；旧版 .env 待重启的模型卡与嵌入锁定的接口卡
  * （`oryn.mock.memory = "restart"`）；浏览、全局记忆与待批准三张列表卡。
  */
 function memoryScreens(): Screen[] {

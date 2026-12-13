@@ -18,14 +18,15 @@ import (
 
 // fakeHost 是测试用的 research.Host。
 type fakeHost struct {
-	mu         sync.Mutex
-	warm       map[string]bool // 角色 → agent 还在（ResearcherCold 为假）
-	delivered  []delivery
-	stops      []string
-	findings   []Finding
-	threads    []string
-	excerpts   map[string]Excerpt
-	refreshes  int
+	mu        sync.Mutex
+	warm      map[string]bool // 角色 → agent 还在（ResearcherCold 为假）
+	delivered []delivery
+	stops     []string
+	findings  []Finding
+	threads   []string
+	excerpts  map[string]Excerpt
+	refreshes int
+	// models 记下每次 SetResearcherModel 的 "模型|档位"
 	models     []string
 	deliverErr error
 	// prepared 记下每次 PrepareMCP 的服务器名单；prepareErr 非 nil 时 PrepareMCP 失败。
@@ -91,9 +92,9 @@ func (h *fakeHost) RefreshPolicy(context.Context) error {
 	return nil
 }
 
-func (h *fakeHost) SetResearcherModel(_ context.Context, model string) error {
+func (h *fakeHost) SetResearcherModel(_ context.Context, model, thinking string) error {
 	h.mu.Lock()
-	h.models = append(h.models, model)
+	h.models = append(h.models, model+"|"+thinking)
 	h.mu.Unlock()
 	return nil
 }
@@ -221,9 +222,12 @@ func TestSettingsDefaults(t *testing.T) {
 	assert.ErrorAs(t, err, new(*Error))
 	_, err = f.s.PutSettings(f.ctx, apigen.ResearchSettings{DailyUsd: 1, Preferences: strings.Repeat("字", prefsMax+1)})
 	assert.ErrorAs(t, err, new(*Error))
+	_, err = f.s.PutSettings(f.ctx, apigen.ResearchSettings{DailyUsd: 1, ThinkingLevel: new("huge"), McpTools: map[string][]string{}})
+	assert.ErrorAs(t, err, new(*Error), "非法思考档位")
 
 	f.enable(func(in *apigen.ResearchSettings) {
 		in.Model = &apigen.ModelRef{Provider: "p", ID: "m"}
+		in.ThinkingLevel = new("low")
 		in.McpTools = map[string][]string{"mail": {"list", "list", "read"}, "empty": {}}
 	})
 	env, err = f.s.Settings(f.ctx)
@@ -231,7 +235,9 @@ func TestSettingsDefaults(t *testing.T) {
 	assert.True(t, env.Settings.Enabled)
 	assert.Equal(t, map[string][]string{"mail": {"list", "read"}}, env.Settings.McpTools, "去重、去空")
 	require.NotNil(t, env.Settings.Model)
-	assert.Equal(t, []string{"p/m"}, f.host.models)
+	require.NotNil(t, env.Settings.ThinkingLevel)
+	assert.Equal(t, "low", *env.Settings.ThinkingLevel)
+	assert.Equal(t, []string{"p/m|low"}, f.host.models)
 	assert.Equal(t, 1, f.host.refreshes)
 	row, err := f.st.Q.GetResearchSettings(f.ctx)
 	require.NoError(t, err)

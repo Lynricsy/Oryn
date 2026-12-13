@@ -7020,12 +7020,14 @@ export function memoryFixtures(): {
 			modelId: "claude-haiku-4-5",
 			name: "Claude Haiku 4.5",
 			family: "anthropic",
+			thinking: ["minimal", "low", "medium", "high"],
 		},
 		{
 			providerKey: "anthropic",
 			modelId: "claude-sonnet-5",
 			name: "Claude Sonnet 5",
 			family: "anthropic",
+			thinking: ["minimal", "low", "medium", "high", "xhigh"],
 		},
 		{
 			providerKey: "openrouter",

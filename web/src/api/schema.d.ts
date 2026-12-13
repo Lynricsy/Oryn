@@ -6994,11 +6994,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 每种用途选定的模型、协议类型与是否需要重启 Hindsight */
+        /** 每种用途选定的模型、思考档位、上游协议与是否需要重启 Hindsight */
         get: operations["getMemoryModels"];
         /**
-         * 修改各用途的模型（未列出或不带 providerKey 的用途跟随 default；default 必须指定）
+         * 修改各用途的模型与思考档位（未列出或不带 providerKey 的用途跟随 default，连同档位；default 必须指定）
          * @description 模型必须在中央模型目录里，且 provider 的协议属于 openai 兼容、anthropic 或 gemini 之一，否则 400 `unsupported_model`。
+         *     `thinkingLevel` 必须是 `auto`、`off` 或该模型在目录里报告的档位之一，否则 400 `invalid_request`。
          */
         put: operations["putMemoryModels"];
         post?: never;
@@ -7017,7 +7018,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 主人已按新 .env 重启 Hindsight：把各用途已部署的协议类型更新为当前选择 */
+        /** 主人已按新 .env 重启 Hindsight：把已部署的协议类型（openai）与重排模式记为当前配置 */
         post: operations["confirmMemoryModelsDeployed"];
         delete?: never;
         options?: never;
@@ -12175,7 +12176,7 @@ export interface components {
          */
         MemoryPurpose: "default" | "retain" | "reflect" | "consolidation" | "mental_model";
         /**
-         * @description 写进 Hindsight .env 的协议类型（`openai` = OpenAI 兼容 chat completions）
+         * @description 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
          * @enum {string}
          */
         MemoryFamily: "openai" | "anthropic" | "gemini";
@@ -12259,9 +12260,14 @@ export interface components {
             /** @description 生效的 provider（跟随 default 时是 default 的） */
             providerKey?: string;
             modelId?: string;
+            /** @description 生效的思考档位（跟随 default 时是 default 的）；省略 = 不单独指定，按 Core 对该模型的默认 */
+            thinkingLevel?: string;
             family?: components["schemas"]["MemoryFamily"];
             deployedFamily?: components["schemas"]["MemoryFamily"];
-            /** @description 生效协议与 .env 里已部署的不同；确认重启前该用途的中转返回 409 `family_mismatch` */
+            /**
+             * @description `.env` 里已部署的协议不是 openai（旧版按模型协议写 `.env`）。中转经 Core 网关，Hindsight 统一用 OpenAI 兼容协议；
+             *     按 envSnippet 改好并重启前，openai / anthropic 协议的请求照常中转，gemini 协议的请求返回 409 `family_mismatch`
+             */
             needsRestart: boolean;
         };
         MemoryModels: {
@@ -12270,7 +12276,7 @@ export interface components {
             envSnippet?: string;
             /**
              * @description 可选模型：中央模型目录里 kind 为 chat 的全部模型，由控制面按 omp-home `models.yml` 的 provider `api`（及内置 provider 表）
-             *     判定协议类型。`family` 缺省表示不能用于 Hindsight，`reason` 说明原因（如 ChatGPT 订阅接口、协议未知）。
+             *     判定上游协议。`family` 缺省表示不能用于 Hindsight，`reason` 说明原因（如 ChatGPT 订阅接口、协议未知）。
              */
             options: components["schemas"]["MemoryModelOption"][];
         };
@@ -12279,6 +12285,8 @@ export interface components {
             modelId: string;
             name: string;
             family?: components["schemas"]["MemoryFamily"];
+            /** @description Core 报告的该模型可选思考档位（不含 auto 与 off）；省略或为空 = 不能调节或未知 */
+            thinking?: string[];
             /** @description 不可选时给人看的原因 */
             reason?: string;
         };
@@ -12288,6 +12296,8 @@ export interface components {
                 /** @description 省略 = 跟随 default（default 不可省略） */
                 providerKey?: string;
                 modelId?: string;
+                /** @description 省略 = 不单独指定；跟随 default 的用途忽略 */
+                thinkingLevel?: string;
             }[];
         };
         MemoryEndpoint: {
@@ -13215,6 +13225,8 @@ export interface components {
             mcp: boolean;
             /** @description 研究员用的模型；省略 = 与助手相同 */
             model?: components["schemas"]["ModelRef"];
+            /** @description 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同 */
+            thinkingLevel?: string;
             /** @description 研究员对话每日花费硬上限（美元，本地时区的自然日） */
             dailyUsd: number;
             /** @description 主人的研究偏好（自由文本，交给研究员） */

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,64 @@ const (
 	keyRerank    = "rr-REAL-key-43"
 )
 
+// gatewayCall 是假 Core 网关收到的一次请求。
+type gatewayCall struct {
+	Path string
+	Body map[string]any
+}
+
+// fakeGateway 扮演 Core 网关（memory.Config.Gateway）：记下请求，按路由回各协议的应答与用量；fail 非 nil 时报错。
+type fakeGateway struct {
+	mu    sync.Mutex
+	calls []gatewayCall
+	fail  error
+}
+
+func (g *fakeGateway) do(_ context.Context, path string, body []byte) (memory.GatewayReply, error) {
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return memory.GatewayReply{}, err
+	}
+	g.mu.Lock()
+	g.calls = append(g.calls, gatewayCall{Path: path, Body: m})
+	fail := g.fail
+	g.mu.Unlock()
+	if fail != nil {
+		return memory.GatewayReply{}, fail
+	}
+	if m["stream"] == true {
+		return memory.GatewayReply{Status: http.StatusOK, ContentType: "text/event-stream",
+			Body: []byte("data: {\"usage\":{\"prompt_tokens\":999}}\n\ndata: [DONE]\n\n")}, nil
+	}
+	var out map[string]any
+	switch path {
+	case "/v1/chat/completions":
+		out = map[string]any{"model": m["model"], "usage": map[string]any{"prompt_tokens": 11, "completion_tokens": 7}}
+	case "/v1/responses":
+		out = map[string]any{"model": m["model"], "usage": map[string]any{"input_tokens": 5, "output_tokens": 3}}
+	case "/v1/messages":
+		out = map[string]any{"model": m["model"], "usage": map[string]any{"input_tokens": 20, "cache_read_input_tokens": 2, "output_tokens": 9}}
+	default:
+		return memory.GatewayReply{Status: http.StatusNotFound, ContentType: "application/json", Body: []byte(`{}`)}, nil
+	}
+	b, err := json.Marshal(out)
+	return memory.GatewayReply{Status: http.StatusOK, ContentType: "application/json", Body: b}, err
+}
+
+func (g *fakeGateway) last(t *testing.T) gatewayCall {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	require.NotEmpty(t, g.calls)
+	return g.calls[len(g.calls)-1]
+}
+
+func (g *fakeGateway) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.calls)
+}
+
 // upstreamReq 是假上游收到的一次请求。
 type upstreamReq struct {
 	Path   string
@@ -42,7 +101,7 @@ type upstreamReq struct {
 	Body   map[string]any
 }
 
-// fakeUpstream 按路径扮演 openai / anthropic / gemini / 嵌入 / 重排上游，并在响应里回显收到的凭据（检验脱敏）。
+// fakeUpstream 扮演嵌入 / 重排上游，并在响应里回显收到的凭据（检验脱敏）。
 type fakeUpstream struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
@@ -82,21 +141,6 @@ func (f *fakeUpstream) serve(w http.ResponseWriter, r *http.Request) {
 	echo := r.Header.Get("Authorization") + "|" + r.Header.Get("X-Api-Key") + "|" + r.Header.Get("X-Goog-Api-Key")
 	var out map[string]any
 	switch r.URL.Path {
-	case "/v1/chat/completions":
-		if body["stream"] == true {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = w.Write([]byte("data: {\"usage\":{\"prompt_tokens\":999}}\n\ndata: [DONE]\n\n"))
-			return
-		}
-		out = map[string]any{"model": body["model"], "echo": echo, "usage": map[string]any{"prompt_tokens": 11, "completion_tokens": 7}}
-	case "/v1/responses":
-		out = map[string]any{"model": body["model"], "usage": map[string]any{"input_tokens": 5, "output_tokens": 3}}
-	case "/v1/messages":
-		out = map[string]any{"model": body["model"], "echo": echo,
-			"usage": map[string]any{"input_tokens": 20, "cache_read_input_tokens": 2, "output_tokens": 9}}
-	case "/v1beta/models/gemini-real:generateContent":
-		out = map[string]any{"modelVersion": "gemini-real", "echo": echo,
-			"usageMetadata": map[string]any{"promptTokenCount": 13, "candidatesTokenCount": 4}}
 	case "/emb/embeddings":
 		// 仿 Gemini 的 OpenAI 兼容接口：第 0 条省略 index（proto3 零值），其余带上
 		data := []any{}
@@ -124,11 +168,12 @@ type relayEnv struct {
 	svc   *memory.Service
 	h     http.Handler
 	up    *fakeUpstream
+	gw    *fakeGateway
 	token string
 }
 
-// newRelayEnv 建一个带真实路由解析（models.yml → egress）的记忆服务，并生成 `.env` 取得中转令牌。
-// 选定模型：default → oai/gpt-real-1（openai），reflect → claude/claude-real（anthropic），
+// newRelayEnv 建一个带真实路由解析（models.yml 判定上游协议）的记忆服务，对话请求交给假 Core 网关，并生成 `.env`
+// 取得中转令牌。选定模型：default → oai/gpt-real-1（openai），reflect → claude/claude-real（anthropic），
 // consolidation → gem/gemini-real（gemini）；嵌入与重排指向假上游的 /emb、/rr。
 // 上游都在本机，不经 AI 数据同意判定（判定见 TestRelayEndpointRequiresConsent）。
 func newRelayEnv(t *testing.T) *relayEnv {
@@ -156,12 +201,13 @@ func newRelayEnvWith(t *testing.T, consent aiconsent.Checker, client *http.Clien
 	require.NoError(t, err)
 
 	routes := relayroute.New(home, vault, consent)
+	gw := &fakeGateway{}
 	now := time.Unix(1_800_000_000, 0)
 	svc := memory.New(memory.Config{
 		Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return now },
-		Family: routes.Family, Upstream: routes.Upstream, AIConsent: consent, HTTP: client,
+		Family: routes.Family, Gateway: gw.do, AIConsent: consent, HTTP: client,
 	})
-	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up}
+	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw}
 	e.selectModel(t, "default", "oai", "gpt-real-1")
 	e.selectModel(t, "reflect", "claude", "claude-real")
 	e.selectModel(t, "consolidation", "gem", "gemini-real")
@@ -170,16 +216,27 @@ func newRelayEnvWith(t *testing.T, consent aiconsent.Checker, client *http.Clien
 
 	out, err := svc.GenerateEnvFile(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, "anthropic", envValue(t, out.Content, "HINDSIGHT_API_REFLECT_LLM_PROVIDER"))
-	assert.Equal(t, "gemini", envValue(t, out.Content, "HINDSIGHT_API_CONSOLIDATION_LLM_PROVIDER"))
+	for _, p := range []string{"LLM", "RETAIN_LLM", "REFLECT_LLM", "CONSOLIDATION_LLM", "MENTAL_MODEL_REFRESH_LLM"} {
+		assert.Equal(t, "openai", envValue(t, out.Content, "HINDSIGHT_API_"+p+"_PROVIDER"), "经 Core 网关，与上游协议无关")
+	}
 	e.token = envValue(t, out.Content, "HINDSIGHT_API_LLM_API_KEY")
 	return e
 }
 
 func (e *relayEnv) selectModel(t *testing.T, purpose, provider, model string) {
 	t.Helper()
+	e.selectModelThinking(t, purpose, provider, model, "")
+}
+
+// selectModelThinking 同 selectModel，thinking 非空时一并设思考档位。
+func (e *relayEnv) selectModelThinking(t *testing.T, purpose, provider, model, thinking string) {
+	t.Helper()
+	var level *string
+	if thinking != "" {
+		level = &thinking
+	}
 	require.NoError(t, e.st.Q.UpsertMemoryModel(context.Background(), db.UpsertMemoryModelParams{
-		Purpose: purpose, ProviderKey: provider, ModelID: model, UpdatedAt: 1,
+		Purpose: purpose, ProviderKey: provider, ModelID: model, ThinkingLevel: level, UpdatedAt: 1,
 	}))
 }
 
@@ -245,6 +302,7 @@ func TestRelayUnauthorized(t *testing.T) {
 		assert.Equal(t, "unauthorized", errCode(t, w), tc.name)
 	}
 	assert.Zero(t, e.up.count(), "未鉴权的请求不能到达上游")
+	assert.Zero(t, e.gw.count(), "未鉴权的请求不能到达 Core 网关")
 
 	// 不在放行范围的路径：鉴权通过后仍是 404，不转发
 	for _, p := range []string{"default/models", "nope/chat/completions", "embed/v1/embeddings", "gemini/v1beta/models/oryn-unknown:generateContent"} {
@@ -252,83 +310,128 @@ func TestRelayUnauthorized(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, w.Code, p)
 	}
 	assert.Zero(t, e.up.count())
+	assert.Zero(t, e.gw.count())
 }
 
-func TestRelayOpenAIAliasReplacedAndSecretRedacted(t *testing.T) {
+// 对话请求经 Core 网关：别名换成 `provider/id`，路由按 Hindsight 用的协议映射；上游是什么协议都放行（Core 负责换算）。
+func TestRelayLLMViaCoreGateway(t *testing.T) {
 	e := newRelayEnv(t)
 	w := e.post(t, "default/chat/completions", "", e.token, map[string]any{"model": "oryn-default", "messages": []any{}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-	got := e.up.last(t)
+	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	assert.Contains(t, w.Body.String(), `"oai/gpt-real-1"`, "应答原样回写")
+	got := e.gw.last(t)
 	assert.Equal(t, "/v1/chat/completions", got.Path)
-	assert.Equal(t, "gpt-real-1", got.Body["model"], "别名换成真实模型")
-	assert.Equal(t, "Bearer "+keyOpenAI, got.Header.Get("Authorization"), "注入 provider 的真实密钥")
-	for _, vs := range got.Header {
-		for _, v := range vs {
-			assert.NotContains(t, v, e.token, "中转令牌不能送到上游")
-		}
-	}
-	// R15：上游在响应头和响应体里回显的真实密钥被换掉
-	assertNoSecrets(t, w, e.token)
-	assert.Contains(t, w.Body.String(), "oryn-ph-")
-	assert.Contains(t, w.Header().Get("X-Echo-Auth"), "oryn-ph-")
-}
+	assert.Equal(t, "oai/gpt-real-1", got.Body["model"], "别名换成 omp 选择器")
+	assert.NotContains(t, got.Body, "reasoning_effort", "没设档位时交给 Core 按模型默认")
 
-func TestRelayModelSwitchAndFamilyMismatch(t *testing.T) {
-	e := newRelayEnv(t)
-	ctx := context.Background()
-	req := map[string]any{"model": "oryn-default", "messages": []any{}}
-
-	// R16：同协议换模型，下一条请求就用新模型
-	e.selectModel(t, "default", "oai", "gpt-real-2")
-	w := e.post(t, "default/chat/completions", "", e.token, req)
+	// gemini 上游的模型照样经 OpenAI 协议调用
+	w = e.post(t, "consolidation/chat/completions", "", e.token, map[string]any{"model": "oryn-consolidation"})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, "gpt-real-2", e.up.last(t).Body["model"])
+	assert.Equal(t, "gem/gemini-real", e.gw.last(t).Body["model"])
 
-	// 没单独选模型的用途跟随 default
-	w = e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "oryn-retain"})
+	// 旧版 .env 的 anthropic 协议请求照常中转
+	w = e.post(t, "reflect/v1/messages", "X-Api-Key", e.token, map[string]any{"model": "oryn-reflect"})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, "gpt-real-2", e.up.last(t).Body["model"])
-
-	// retain 改选 anthropic 模型，而 .env 里部署的仍是 openai：两种协议的请求都 409
-	e.selectModel(t, "retain", "claude", "claude-real")
-	n := e.up.count()
-	w = e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "oryn-retain"})
-	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Equal(t, "family_mismatch", errCode(t, w))
-	w = e.post(t, "retain/v1/messages", "X-Api-Key", e.token, map[string]any{"model": "oryn-retain"})
-	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Equal(t, "family_mismatch", errCode(t, w))
-	assert.Equal(t, n, e.up.count(), "协议不一致时不转发")
-
-	// 主人按新片段重启 Hindsight 并点「已重启」后（deployed_families 更新），anthropic 请求放行
-	fams, err := json.Marshal(map[string]string{"default": "openai", "retain": "anthropic", "reflect": "anthropic", "consolidation": "gemini", "mental_model": "openai"})
-	require.NoError(t, err)
-	_, err = e.st.Q.SetMemoryDeployedFamilies(ctx, db.SetMemoryDeployedFamiliesParams{DeployedFamilies: string(fams), UpdatedAt: 2})
-	require.NoError(t, err)
-	w = e.post(t, "retain/v1/messages", "X-Api-Key", e.token, map[string]any{"model": "oryn-retain"})
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	got := e.up.last(t)
+	got = e.gw.last(t)
 	assert.Equal(t, "/v1/messages", got.Path)
-	assert.Equal(t, "claude-real", got.Body["model"])
-	assert.Equal(t, keyAnthropic, got.Header.Get("X-Api-Key"))
+	assert.Equal(t, "claude/claude-real", got.Body["model"])
+
+	w = e.post(t, "default/responses", "", e.token, map[string]any{"model": "oryn-default"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "/v1/responses", e.gw.last(t).Path)
 	assertNoSecrets(t, w, e.token)
 }
 
-func TestRelayGeminiPurposeFromAlias(t *testing.T) {
+func TestRelayModelSwitchFollowsDefault(t *testing.T) {
 	e := newRelayEnv(t)
-	body := map[string]any{"contents": []any{}}
-	w := e.post(t, "gemini/v1beta/models/oryn-consolidation:generateContent", "X-Goog-Api-Key", e.token, body)
+	// R16：换模型（哪怕换了上游协议）下一条请求就生效，不用重启 Hindsight
+	e.selectModelThinking(t, "default", "claude", "claude-real", "low")
+	w := e.post(t, "default/chat/completions", "", e.token, map[string]any{"model": "oryn-default"})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	got := e.up.last(t)
-	assert.Equal(t, "/v1beta/models/gemini-real:generateContent", got.Path, "别名在 URL 路径里换成真实模型，baseUrl 的版本段不重复")
-	assert.Equal(t, keyGemini, got.Header.Get("X-Goog-Api-Key"))
-	assertNoSecrets(t, w, e.token)
+	assert.Equal(t, "claude/claude-real", e.gw.last(t).Body["model"])
 
-	// gemini 别名对应的用途部署的不是 gemini：409
-	w = e.post(t, "gemini/v1beta/models/oryn-reflect:generateContent", "X-Goog-Api-Key", e.token, body)
+	// 没单独选模型的用途跟随 default，连同思考档位
+	w = e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "oryn-retain"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	got := e.gw.last(t)
+	assert.Equal(t, "claude/claude-real", got.Body["model"])
+	assert.Equal(t, "low", got.Body["reasoning_effort"])
+}
+
+// 思考档位按 Hindsight 用的协议写进请求体，覆盖它自带的同类参数；Core 再换成上游自己的参数。
+func TestRelayThinkingPerProtocol(t *testing.T) {
+	cases := []struct {
+		name, path, header, level string
+		body                      map[string]any
+		want                      map[string]any
+		absent                    []string
+	}{
+		{name: "chat high", path: "default/chat/completions", level: "high",
+			body: map[string]any{"reasoning_effort": "low"}, want: map[string]any{"reasoning_effort": "high"}},
+		{name: "chat off", path: "default/chat/completions", level: "off",
+			want: map[string]any{"reasoning_effort": "none"}},
+		{name: "chat auto", path: "default/chat/completions", level: "auto",
+			absent: []string{"reasoning_effort", "reasoning"}},
+		{name: "responses low", path: "default/responses", level: "low",
+			body: map[string]any{"reasoning": map[string]any{"summary": "auto"}},
+			want: map[string]any{"reasoning": map[string]any{"summary": "auto", "effort": "low"}}},
+		{name: "messages high", path: "default/v1/messages", header: "X-Api-Key", level: "high",
+			body:   map[string]any{"thinking": map[string]any{"type": "disabled"}, "output_config": map[string]any{"format": "x"}},
+			want:   map[string]any{"output_config": map[string]any{"format": "x", "effort": "high"}},
+			absent: []string{"thinking"}},
+		{name: "messages off", path: "default/v1/messages", header: "X-Api-Key", level: "off",
+			body:   map[string]any{"output_config": map[string]any{"effort": "max"}},
+			want:   map[string]any{"thinking": map[string]any{"type": "disabled"}},
+			absent: []string{"output_config"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRelayEnv(t)
+			e.selectModelThinking(t, "default", "oai", "gpt-real-1", tc.level)
+			body := map[string]any{"model": "oryn-default"}
+			for k, v := range tc.body {
+				body[k] = v
+			}
+			w := e.post(t, tc.path, tc.header, e.token, body)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			got := e.gw.last(t).Body
+			for k, v := range tc.want {
+				assert.Equal(t, v, got[k], k)
+			}
+			for _, k := range tc.absent {
+				assert.NotContains(t, got, k)
+			}
+			assert.Equal(t, "oai/gpt-real-1", got["model"])
+		})
+	}
+}
+
+// 旧版 `.env` 的 gemini 协议：Core 网关不收，提示主人按新 `.env` 重启；不转发。
+func TestRelayGeminiLegacyConflict(t *testing.T) {
+	e := newRelayEnv(t)
+	w := e.post(t, "gemini/v1beta/models/oryn-consolidation:generateContent", "X-Goog-Api-Key", e.token, map[string]any{"contents": []any{}})
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Equal(t, "family_mismatch", errCode(t, w))
+	assert.Zero(t, e.gw.count())
+}
+
+// 选定的模型解析不出上游（provider 已从 models.yml 删掉）或 Core 网关失败：502，不计用量。
+func TestRelayLLMUpstreamFailures(t *testing.T) {
+	e := newRelayEnv(t)
+	e.selectModel(t, "retain", "gone", "x")
+	w := e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "oryn-retain"})
+	assert.Equal(t, http.StatusBadGateway, w.Code)
+	assert.Equal(t, "upstream_unavailable", errCode(t, w))
+	assert.Zero(t, e.gw.count())
+
+	e.gw.fail = errors.New("boom")
+	w = e.post(t, "default/chat/completions", "", e.token, map[string]any{"model": "oryn-default"})
+	assert.Equal(t, http.StatusBadGateway, w.Code)
+	assert.Equal(t, "upstream_unavailable", errCode(t, w))
+	rows, err := e.st.Q.SumMemoryUsageSince(context.Background(), 0)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
 }
 
 func TestRelayEndpointsForwardWithTheirKeys(t *testing.T) {
@@ -384,7 +487,6 @@ func TestRelayUsagePerProtocol(t *testing.T) {
 		{"default/chat/completions", ""},
 		{"default/responses", ""},
 		{"reflect/v1/messages", "X-Api-Key"},
-		{"gemini/v1beta/models/oryn-consolidation:generateContent", "X-Goog-Api-Key"},
 		{"embed/embeddings", ""},
 		{"rerank/v1/rerank", ""},
 	}
@@ -392,13 +494,13 @@ func TestRelayUsagePerProtocol(t *testing.T) {
 		w := e.post(t, s.path, s.header, e.token, map[string]any{"model": "x"})
 		require.Equal(t, http.StatusOK, w.Code, s.path+": "+w.Body.String())
 	}
-	// 流式请求原样透传：计调用次数，不解析用量
+	// 流式请求原样回写 SSE：计调用次数，不解析用量
 	w := e.post(t, "mental_model/chat/completions", "", e.token, map[string]any{"model": "oryn-mental-model", "stream": true})
 	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "text/event-stream", w.Header().Get("Content-Type"))
 	assert.Contains(t, w.Body.String(), "[DONE]")
 	// 失败的调用（409）不计
-	e.selectModel(t, "retain", "claude", "claude-real")
-	require.Equal(t, http.StatusConflict, e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x"}).Code)
+	require.Equal(t, http.StatusConflict, e.post(t, "gemini/v1beta/models/oryn-retain:generateContent", "X-Goog-Api-Key", e.token, map[string]any{}).Code)
 
 	rows, err := e.st.Q.SumMemoryUsageSince(ctx, 0)
 	require.NoError(t, err)
@@ -407,12 +509,11 @@ func TestRelayUsagePerProtocol(t *testing.T) {
 		got[r.Purpose] = [3]int64{r.Calls, r.InputTokens, r.OutputTokens}
 	}
 	assert.Equal(t, map[string][3]int64{
-		"default":       {2, 11 + 5, 7 + 3},
-		"reflect":       {1, 20 + 2, 9},
-		"consolidation": {1, 13, 4},
-		"embed":         {1, 6, 0},
-		"rerank":        {1, 0, 0},
-		"mental_model":  {1, 0, 0},
+		"default":      {2, 11 + 5, 7 + 3},
+		"reflect":      {1, 20 + 2, 9},
+		"embed":        {1, 6, 0},
+		"rerank":       {1, 0, 0},
+		"mental_model": {1, 0, 0},
 	}, got)
 }
 

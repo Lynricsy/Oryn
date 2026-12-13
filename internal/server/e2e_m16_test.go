@@ -138,7 +138,7 @@ func (f *fakeHindsight) find(pred func(hsCall) bool) []hsCall {
 
 // upCall 是假模型上游收到的一次请求。
 type upCall struct {
-	path, auth, apiKey, model string
+	path, auth, apiKey, model, effort string
 }
 
 // fakeUpstream 同时扮演 openai 兼容与 anthropic 上游，按请求的 model 回一个带 usage 的应答。
@@ -153,11 +153,12 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	u := &fakeUpstream{}
 	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Model string `json:"model"`
+			Model  string `json:"model"`
+			Effort string `json:"reasoning_effort"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		u.mu.Lock()
-		u.calls = append(u.calls, upCall{path: r.URL.Path, auth: r.Header.Get("Authorization"), apiKey: r.Header.Get("X-Api-Key"), model: body.Model})
+		u.calls = append(u.calls, upCall{path: r.URL.Path, auth: r.Header.Get("Authorization"), apiKey: r.Header.Get("X-Api-Key"), model: body.Model, effort: body.Effort})
 		u.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/messages") {
@@ -217,7 +218,7 @@ func TestE2EM16(t *testing.T) {
 	omp := filepath.Join(t.TempDir(), "omp")
 	catalog := `{"models":[` +
 		`{"provider":"` + m16OpenAI + `","id":"m1","selector":"` + m16OpenAI + `/m1","name":"M1","kind":"chat"},` +
-		`{"provider":"` + m16OpenAI + `","id":"m2","selector":"` + m16OpenAI + `/m2","name":"M2","kind":"chat"},` +
+		`{"provider":"` + m16OpenAI + `","id":"m2","selector":"` + m16OpenAI + `/m2","name":"M2","kind":"chat","thinking":["low","medium","high"]},` +
 		`{"provider":"` + m16Anthropc + `","id":"claude-x","selector":"` + m16Anthropc + `/claude-x","name":"Claude X","kind":"chat"}]}`
 	script := "#!/bin/sh\nif [ \"$1\" = models ]; then\n  printf '%s\\n' '" + catalog + "'\n  exit 0\nfi\nexec " + filepath.Join(binDir, "fakeomp") + " \"$@\"\n"
 	require.NoError(t, os.WriteFile(omp, []byte(script), 0o755))
@@ -456,24 +457,27 @@ func (e *m16Env) stepCandidates(t *testing.T) {
 	e.hs.take()
 }
 
-// R15–R18：Hindsight 经中转调用模型：别名换成选定的真实模型、注入真实 key；同协议换模型下一条生效；
-// 换协议在确认重启前 409 family_mismatch；用量计入。
+// R15–R18：Hindsight 经中转（Core 网关）调用模型：别名换成选定的真实模型、注入真实 key、带上选定的思考档位；
+// 换模型（含跨协议）下一条生效、不用重启；旧版 `.env` 的 gemini 路径 409 family_mismatch；用量计入。
 func (e *m16Env) stepRelay(t *testing.T) {
 	models := "providers:\n" +
 		"  " + m16OpenAI + ":\n    baseUrl: " + e.up.srv.URL + "/v1\n    apiKey: " + m16RealKey + "\n    models:\n      - id: m1\n      - id: m2\n" +
 		"  " + m16Anthropc + ":\n    baseUrl: " + e.up.srv.URL + "\n    api: anthropic-messages\n    apiKey: " + m16AntKey + "\n    models:\n      - id: claude-x\n"
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", models, 200)
-	selectModel := func(purpose, provider, model string) {
+	selectModel := func(purpose, provider, model, level string) {
+		item := map[string]any{"purpose": purpose, "providerKey": provider, "modelId": model}
+		if level != "" {
+			item["thinkingLevel"] = level
+		}
 		e.rest("PUT", "/api/v1/memory/models", map[string]any{"items": []any{
-			map[string]any{"purpose": "default", "providerKey": m16OpenAI, "modelId": "m1"},
-			map[string]any{"purpose": purpose, "providerKey": provider, "modelId": model},
+			map[string]any{"purpose": "default", "providerKey": m16OpenAI, "modelId": "m1"}, item,
 		}}, nil, 200)
 	}
 	chat := func(purpose string) (int, string) {
 		return e.relay(t, "/memory-relay/v1/"+purpose+"/chat/completions", map[string]any{"model": memory.PurposeAlias(apigen.MemoryPurpose(purpose)), "messages": []any{}})
 	}
 
-	selectModel("retain", m16OpenAI, "m1")
+	selectModel("retain", m16OpenAI, "m1", "")
 	code, body := chat("retain")
 	require.Equal(t, http.StatusOK, code, body)
 	assert.NotContains(t, body, m16RealKey)
@@ -481,17 +485,19 @@ func (e *m16Env) stepRelay(t *testing.T) {
 	require.Len(t, calls, 1)
 	assert.Equal(t, "m1", calls[0].model, "别名换成真实模型")
 	assert.Equal(t, "Bearer "+m16RealKey, calls[0].auth, "上游收到真实 key，不是中转令牌")
+	assert.Empty(t, calls[0].effort, "没选档位时不带思考参数")
 
-	// 同协议换模型：下一条请求生效，不需要重启
-	selectModel("retain", m16OpenAI, "m2")
+	// 换模型并指定思考档位：下一条请求生效，档位写进请求体
+	selectModel("retain", m16OpenAI, "m2", "high")
 	code, body = chat("retain")
 	require.Equal(t, http.StatusOK, code, body)
 	calls = e.up.take()
 	require.Len(t, calls, 1)
 	assert.Equal(t, "m2", calls[0].model)
+	assert.Equal(t, "high", calls[0].effort)
 
-	// 换协议：确认重启前 409，确认后按新协议转发
-	selectModel("retain", m16Anthropc, "claude-x")
+	// 跨协议换模型：Hindsight 仍走 openai 路径，Core 网关按 anthropic 发给上游，不用重启
+	selectModel("retain", m16Anthropc, "claude-x", "")
 	var ms struct {
 		Items []struct {
 			Purpose      string `json:"purpose"`
@@ -500,18 +506,23 @@ func (e *m16Env) stepRelay(t *testing.T) {
 		EnvSnippet string `json:"envSnippet"`
 	}
 	e.rest("GET", "/api/v1/memory/models", nil, &ms, 200)
-	assert.Contains(t, ms.EnvSnippet, "HINDSIGHT_API_RETAIN_LLM_PROVIDER=anthropic")
-	code, body = e.relay(t, "/memory-relay/v1/retain/v1/messages", map[string]any{"model": "oryn-retain", "messages": []any{}, "max_tokens": 16})
-	assert.Equal(t, http.StatusConflict, code)
-	assert.Contains(t, body, "family_mismatch")
-	assert.Empty(t, e.up.take(), "409 不转发")
-	e.rest("POST", "/api/v1/memory/models/deployed", nil, nil, 200)
-	code, body = e.relay(t, "/memory-relay/v1/retain/v1/messages", map[string]any{"model": "oryn-retain", "messages": []any{}, "max_tokens": 16})
+	assert.Empty(t, ms.EnvSnippet)
+	for _, it := range ms.Items {
+		assert.False(t, it.NeedsRestart, it.Purpose)
+	}
+	code, body = chat("retain")
 	require.Equal(t, http.StatusOK, code, body)
 	calls = e.up.take()
 	require.Len(t, calls, 1)
+	assert.Equal(t, "/v1/messages", calls[0].path)
 	assert.Equal(t, "claude-x", calls[0].model)
 	assert.Equal(t, m16AntKey, calls[0].apiKey)
+
+	// 旧版 `.env` 的 gemini 路径：Core 网关没有这个协议，409 不转发
+	code, body = e.relay(t, "/memory-relay/v1/gemini/v1beta/models/oryn-retain:generateContent", map[string]any{"contents": []any{}})
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Contains(t, body, "family_mismatch")
+	assert.Empty(t, e.up.take(), "409 不转发")
 
 	// 错误令牌 401
 	req, _ := http.NewRequest("POST", e.http.URL+"/memory-relay/v1/default/chat/completions", strings.NewReader(`{"model":"oryn-default"}`))

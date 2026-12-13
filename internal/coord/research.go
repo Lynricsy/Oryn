@@ -84,12 +84,17 @@ func (s *Service) EnsureResearcher(ctx context.Context, role string) (string, er
 	if err != nil {
 		return "", err
 	}
-	model, _ := s.assistantDefaults(ctx)
-	if row, err := s.st.Q.GetResearchSettings(ctx); err == nil && row.Model != nil && *row.Model != "" {
-		model = *row.Model
+	model, thinking := s.assistantDefaults(ctx)
+	if row, err := s.st.Q.GetResearchSettings(ctx); err == nil {
+		if row.Model != nil && *row.Model != "" {
+			model = *row.Model
+		}
+		if row.ThinkingLevel != nil && *row.ThinkingLevel != "" {
+			thinking = *row.ThinkingLevel
+		}
 	}
 	t, err := s.th.CreateCoordinator(ctx, threads.CoordinatorParams{
-		Kind: threads.KindAssistant, Hidden: true, Research: role, OrbID: orbID, Model: model, Title: title,
+		Kind: threads.KindAssistant, Hidden: true, Research: role, OrbID: orbID, Model: model, ThinkingLevel: thinking, Title: title,
 	})
 	if err != nil {
 		return "", err
@@ -339,12 +344,21 @@ func (s *Service) RefreshPolicy(ctx context.Context) error {
 	return s.refreshPolicy(ctx, o.ID)
 }
 
-// SetResearcherModel 实现 research.Host：已存在的研究员对话改模型，并在静止后以新模型重启。model 为空且助手也没有显式
-// 默认模型时切回 Core 的 default role：只清线程的 model 不够（open_session 会恢复有历史会话里的旧模型），与主线一样
-// 经 SyncCoordinatorModel 下发并持久化显式的切换帧。
-func (s *Service) SetResearcherModel(ctx context.Context, model string) error {
+// SetResearcherModel 实现 research.Host：已存在的研究员对话改模型与思考档位，并在静止后以新模型重启。model / thinking 为空
+// 时与全局助手相同。模型仍为空时切回 Core 的 default role：只清线程的 model 不够（open_session 会恢复有历史会话里的
+// 旧模型），与主线一样经 SyncCoordinatorModel 下发并持久化显式的切换帧。档位仍为空时显式下发 config.yml 的
+// defaultThinkingLevel，免得会话里的旧档位留着。
+func (s *Service) SetResearcherModel(ctx context.Context, model, thinking string) error {
+	defModel, defThinking := s.assistantDefaults(ctx)
 	if strings.TrimSpace(model) == "" {
-		model, _ = s.assistantDefaults(ctx)
+		model = defModel
+	}
+	reset := false
+	if thinking == "" {
+		thinking = defThinking
+	}
+	if thinking == "" {
+		thinking, reset = s.defaultThinkingLevel(), true
 	}
 	var ref *apigen.ModelRef
 	if model != "" {
@@ -359,9 +373,11 @@ func (s *Service) SetResearcherModel(ctx context.Context, model string) error {
 	}
 	for _, id := range ids {
 		if ref != nil {
-			err = s.th.SetModel(ctx, id, *ref, "")
+			err = s.th.SetModel(ctx, id, *ref, thinking)
 		} else {
-			err = s.th.SyncCoordinatorModel(ctx, id, threads.CoordinatorModelUpdate{SetModel: true})
+			err = s.th.SyncCoordinatorModel(ctx, id, threads.CoordinatorModelUpdate{
+				SetModel: true, SetThinking: true, Thinking: thinking, ResetToDefaultThinking: reset,
+			})
 		}
 		if err != nil {
 			return err

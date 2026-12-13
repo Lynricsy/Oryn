@@ -994,10 +994,11 @@ type MemoryEndpoint struct {
 }
 
 type MemoryModel struct {
-	Purpose     string `json:"purpose"`
-	ProviderKey string `json:"providerKey"`
-	ModelID     string `json:"modelId"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Purpose       string  `json:"purpose"`
+	ProviderKey   string  `json:"providerKey"`
+	ModelID       string  `json:"modelId"`
+	UpdatedAt     int64   `json:"updatedAt"`
+	ThinkingLevel *string `json:"thinkingLevel"`
 }
 
 type MemoryProject struct {
@@ -1605,6 +1606,7 @@ type ResearchSetting struct {
 	MineSince      *int64  `json:"mineSince"`
 	CappedDay      *string `json:"cappedDay"`
 	UpdatedAt      int64   `json:"updatedAt"`
+	ThinkingLevel  *string `json:"thinkingLevel"`
 }
 
 type ResearchTopic struct {

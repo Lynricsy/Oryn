@@ -2,11 +2,14 @@ package memory
 
 // models.go：管理页的模型选择、嵌入与重排接口、用量（步骤 2.5 的管理接口）。用途 → 生效模型的解析沿用 relay.go 的
 // selectedModel 与 deployedFamily，中转与管理页看到的是同一份结果。
+// 中转经 Core 网关，Hindsight 的 `.env` 统一写 openai 协议，与所选模型的上游协议无关；`family` 只说明上游协议，
+// `needsRestart` 表示已部署的 `.env` 还是旧版按模型协议写的。
 
 import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +24,8 @@ const reembedProbeTimeout = 5 * time.Second
 // CatalogModel 是中央模型目录里的一个 chat 模型（由 API 层从 modelcat 取出传入，memory 不导入 modelcat）。
 type CatalogModel struct {
 	ProviderKey, ModelID, Name string
+	// Thinking 是 Core 报告的可选思考档位（不含 auto 与 off）。
+	Thinking []string
 }
 
 // endpointAAD 是嵌入或重排 key 在 secrets.Box 里的 AAD 名称（与迁移 0036 的注释一致）。
@@ -63,7 +68,7 @@ func (s *Service) Models(ctx context.Context, catalog []CatalogModel) (apigen.Me
 		out.EnvSnippet = &snippet
 	}
 	for _, c := range catalog {
-		opt := apigen.MemoryModelOption{ProviderKey: c.ProviderKey, ModelID: c.ModelID, Name: c.Name}
+		opt := apigen.MemoryModelOption{ProviderKey: c.ProviderKey, ModelID: c.ModelID, Name: c.Name, Thinking: c.Thinking}
 		if fam, reason := s.familyOfModel(ctx, c.ProviderKey, c.ModelID); reason == "" {
 			opt.Family = &fam
 		} else {
@@ -74,7 +79,8 @@ func (s *Service) Models(ctx context.Context, catalog []CatalogModel) (apigen.Me
 	return out, nil
 }
 
-// modelChoices 返回五种用途的生效模型与协议类型，以及协议类型与已部署的不同、需要重启 Hindsight 的用途。
+// modelChoices 返回五种用途的生效模型、思考档位与上游协议，以及 `.env` 里已部署的协议不是 openai、需要按新片段
+// 重启 Hindsight 的用途。
 func (s *Service) modelChoices(ctx context.Context) ([]apigen.MemoryModelChoice, []apigen.MemoryPurpose, error) {
 	rows, err := s.cfg.Q.ListMemoryModels(ctx)
 	if err != nil {
@@ -92,15 +98,11 @@ func (s *Service) modelChoices(ctx context.Context) ([]apigen.MemoryModelChoice,
 		if err != nil {
 			return nil, nil, err
 		}
-		fam := apigen.MemoryFamilyOpenai
-		known := true
 		if ok {
 			pk, mid := m.ProviderKey, m.ModelID
-			item.ProviderKey, item.ModelID = &pk, &mid
+			item.ProviderKey, item.ModelID, item.ThinkingLevel = &pk, &mid, m.ThinkingLevel
 			if f, reason := s.familyOfModel(ctx, m.ProviderKey, m.ModelID); reason == "" {
-				fam = f
-			} else {
-				known = false
+				item.Family = &f
 			}
 		}
 		deployed, err := s.deployedFamily(ctx, p)
@@ -108,10 +110,7 @@ func (s *Service) modelChoices(ctx context.Context) ([]apigen.MemoryModelChoice,
 			return nil, nil, err
 		}
 		item.DeployedFamily = &deployed
-		if known {
-			item.Family = &fam
-			item.NeedsRestart = fam != deployed
-		}
+		item.NeedsRestart = deployed != apigen.MemoryFamilyOpenai
 		if item.NeedsRestart {
 			restart = append(restart, p)
 		}
@@ -133,18 +132,22 @@ func (s *Service) rerankPendingNow(ctx context.Context) (apigen.MemoryEndpointsR
 	return pendingRerank(st, eps)
 }
 
-// PutModels 修改各用途的模型：未列出或不带 providerKey 的用途跟随 default，default 必须指定。
-// 模型必须在中央模型目录里且协议受支持，否则 400 `unsupported_model`；目录不可用（catalog 为 nil）时 503。
-// 同协议内换模型下一条中转请求即生效；协议变化由 needsRestart 提示主人重启 Hindsight。
+// PutModels 修改各用途的模型与思考档位：未列出或不带 providerKey 的用途跟随 default（连同档位），default 必须指定。
+// 模型必须在中央模型目录里且协议受支持，否则 400 `unsupported_model`；档位必须是 auto、off 或目录报告的该模型档位，
+// 否则 400；目录不可用（catalog 为 nil）时 503。改动下一条中转请求即生效。
 func (s *Service) PutModels(ctx context.Context, in apigen.MemoryModelsUpdate, catalog []CatalogModel) (apigen.MemoryModels, error) {
 	if catalog == nil {
 		return apigen.MemoryModels{}, &Error{Status: http.StatusServiceUnavailable, Code: "catalog_unavailable", Message: "模型目录不可用，无法校验所选模型"}
 	}
-	inCatalog := make(map[[2]string]bool, len(catalog))
+	levels := make(map[[2]string][]string, len(catalog))
 	for _, c := range catalog {
-		inCatalog[[2]string{c.ProviderKey, c.ModelID}] = true
+		levels[[2]string{c.ProviderKey, c.ModelID}] = c.Thinking
 	}
-	chosen := map[apigen.MemoryPurpose][2]string{}
+	type choice struct {
+		key      [2]string
+		thinking *string
+	}
+	chosen := map[apigen.MemoryPurpose]choice{}
 	for _, it := range in.Items {
 		if !it.Purpose.Valid() {
 			return apigen.MemoryModels{}, errInvalid("未知的用途：" + string(it.Purpose))
@@ -153,35 +156,44 @@ func (s *Service) PutModels(ctx context.Context, in apigen.MemoryModelsUpdate, c
 			return apigen.MemoryModels{}, errInvalid("用途重复：" + string(it.Purpose))
 		}
 		if it.ProviderKey == nil || *it.ProviderKey == "" {
-			chosen[it.Purpose] = [2]string{}
+			chosen[it.Purpose] = choice{}
 			continue
 		}
 		if it.ModelID == nil || *it.ModelID == "" {
 			return apigen.MemoryModels{}, errInvalid("用途 " + string(it.Purpose) + " 缺少 modelId")
 		}
 		key := [2]string{*it.ProviderKey, *it.ModelID}
-		if !inCatalog[key] {
+		supported, ok := levels[key]
+		if !ok {
 			return apigen.MemoryModels{}, &Error{Status: http.StatusBadRequest, Code: "unsupported_model", Message: "模型不在中央模型目录里：" + key[0] + "/" + key[1]}
 		}
 		if _, reason := s.familyOfModel(ctx, key[0], key[1]); reason != "" {
 			return apigen.MemoryModels{}, &Error{Status: http.StatusBadRequest, Code: "unsupported_model", Message: "模型不能用于 Hindsight：" + reason}
 		}
-		chosen[it.Purpose] = key
+		c := choice{key: key}
+		if it.ThinkingLevel != nil && *it.ThinkingLevel != "" {
+			v := *it.ThinkingLevel
+			if v != "auto" && v != "off" && !slices.Contains(supported, v) {
+				return apigen.MemoryModels{}, errInvalid("模型 " + key[0] + "/" + key[1] + " 不支持思考档位 " + v)
+			}
+			c.thinking = &v
+		}
+		chosen[it.Purpose] = c
 	}
-	if chosen[apigen.MemoryPurposeDefault] == ([2]string{}) {
+	if chosen[apigen.MemoryPurposeDefault].key == ([2]string{}) {
 		return apigen.MemoryModels{}, errInvalid("default 用途必须指定模型")
 	}
 	now := s.cfg.Now().Unix()
 	for _, p := range Purposes {
-		key := chosen[p]
-		if key == ([2]string{}) {
+		c := chosen[p]
+		if c.key == ([2]string{}) {
 			if err := s.cfg.Q.DeleteMemoryModel(ctx, string(p)); err != nil {
 				return apigen.MemoryModels{}, err
 			}
 			continue
 		}
 		if err := s.cfg.Q.UpsertMemoryModel(ctx, db.UpsertMemoryModelParams{
-			Purpose: string(p), ProviderKey: key[0], ModelID: key[1], UpdatedAt: now,
+			Purpose: string(p), ProviderKey: c.key[0], ModelID: c.key[1], ThinkingLevel: c.thinking, UpdatedAt: now,
 		}); err != nil {
 			return apigen.MemoryModels{}, err
 		}
@@ -189,17 +201,13 @@ func (s *Service) PutModels(ctx context.Context, in apigen.MemoryModelsUpdate, c
 	return s.Models(ctx, catalog)
 }
 
-// ConfirmDeployed 在主人按新 `.env` 重启 Hindsight 后，把各用途已部署的协议类型与重排模式更新为当前配置（R16、v5）。
+// ConfirmDeployed 在主人按新 `.env` 重启 Hindsight 后，把已部署的协议类型（openai）与重排模式记为当前配置（R16、v5）。
 func (s *Service) ConfirmDeployed(ctx context.Context, catalog []CatalogModel) (apigen.MemoryModels, error) {
-	fams, err := s.families(ctx)
-	if err != nil {
-		return apigen.MemoryModels{}, err
-	}
 	_, rerank, err := s.endpointsEnv(ctx)
 	if err != nil {
 		return apigen.MemoryModels{}, err
 	}
-	deployed, err := deployedJSON(fams, rerank)
+	deployed, err := deployedJSON(rerank)
 	if err != nil {
 		return apigen.MemoryModels{}, err
 	}

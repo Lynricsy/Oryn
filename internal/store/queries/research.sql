@@ -7,12 +7,12 @@ SELECT * FROM research_settings WHERE id = 1;
 
 -- Writes the owner-editable fields; cursors and capped_day stay.
 -- name: UpsertResearchSettings :exec
-INSERT INTO research_settings (id, enabled, web, mine, internal, mcp, model, daily_usd, preferences, mcp_tools, updated_at)
-VALUES (1, @enabled, @web, @mine, @internal, @mcp, sqlc.narg(model), @daily_usd, @preferences, @mcp_tools, @updated_at)
+INSERT INTO research_settings (id, enabled, web, mine, internal, mcp, model, thinking_level, daily_usd, preferences, mcp_tools, updated_at)
+VALUES (1, @enabled, @web, @mine, @internal, @mcp, sqlc.narg(model), sqlc.narg(thinking_level), @daily_usd, @preferences, @mcp_tools, @updated_at)
 ON CONFLICT (id) DO UPDATE SET
     enabled = excluded.enabled, web = excluded.web, mine = excluded.mine, internal = excluded.internal,
-    mcp = excluded.mcp, model = excluded.model, daily_usd = excluded.daily_usd, preferences = excluded.preferences,
-    mcp_tools = excluded.mcp_tools, updated_at = excluded.updated_at;
+    mcp = excluded.mcp, model = excluded.model, thinking_level = excluded.thinking_level, daily_usd = excluded.daily_usd,
+    preferences = excluded.preferences, mcp_tools = excluded.mcp_tools, updated_at = excluded.updated_at;
 
 -- name: SetResearchInternalCursor :exec
 INSERT INTO research_settings (id, internal_cursor, updated_at) VALUES (1, @cursor, @updated_at)

@@ -1287,11 +1287,12 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 # 3. 管理页「连接」填 Hindsight 地址（同机为 http://127.0.0.1:8888），状态变为「正常」后打开开关
 ```
 
-- `.env` 每种用途（default / retain / reflect / consolidation / mental model）只写一个固定的别名模型和协议类型（openai / anthropic / gemini）。在同一协议内换模型立即生效。换了协议类型时，管理页会给出要替换的几行，并提示重启 Hindsight（`docker compose -f deploy/hindsight/compose.yaml up -d api`）；在点「我已重启」之前，该用途的中转一律返回 409。
+- `.env` 每种用途（default / retain / reflect / consolidation / mental model）只写一个固定的别名模型，协议统一为 `openai`。orynd 把请求交给控制面常驻的 Core 网关（钉住的 `omp auth-gateway stdio`），由 Core 换成所选模型的上游协议，并把管理页选的思考档位换成上游自己的思考参数。所以换模型（包括跨协议）、改思考档位都立即生效，不用重启 Hindsight。Core 网关需要协调宿主的 `omp_path`；没配时记忆的模型中转返回 503。
+- **从旧版 `.env` 迁移**：旧版按模型协议写各用途的 `*_LLM_PROVIDER`（anthropic / gemini），还可能有 `GOOGLE_GEMINI_BASE_URL`。升级后管理页会提示「需要重启 Hindsight」并给出要替换的几行（统一改成 openai），旧的 `GOOGLE_GEMINI_BASE_URL` 删掉。改完执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`，再点「我已重启」。在此之前，gemini 协议的用途请求会返回 409；anthropic 协议的用途照常可用。
 - 重排是可选的：管理页没配重排接口时 `.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`（Hindsight 自带，只按 RRF 分融合排序，不调用模型），配了才走 Cohere 兼容中转；cohere 的三行总是写出，rrf 下被忽略。之后添加或删除重排接口时，管理页同样给出要改的那一行（切到 cohere 时连同三行 cohere 配置），重启 Hindsight 后点「我已重启」。
-- 「我已重启」会把所有待部署的变化（各用途的协议类型和重排模式）一起确认。所以协议类型和重排模式同时变了时，模型卡和接口卡给出的是同一份完整片段，按其中任何一份改完 `.env` 再确认都可以。
+- 「我已重启」会把所有待部署的变化（旧版用途改成 openai、重排模式）一起确认。所以两者同时待部署时，模型卡和接口卡给出的是同一份完整片段，按其中任何一份改完 `.env` 再确认都可以。
 - 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言固定为简体中文。
-- `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转不放行 gemini 的 `cachedContents`，开着显式缓存只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
+- `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转按请求换真实模型，显式缓存对象无法跨请求复用，开着只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 
