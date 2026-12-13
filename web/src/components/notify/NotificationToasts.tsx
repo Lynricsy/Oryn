@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useIntentNavigation } from "../../lib/intent";
 import {
 	type AppNotification,
 	notificationsStore,
@@ -19,7 +19,7 @@ import { kindIcon } from "./NotificationBell";
 
 function Toast({ n }: { n: AppNotification }) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const navigate = useIntentNavigation();
 	const { title, body } = notificationText(n, t);
 	const kind = kindIcon(n.kind);
 	const store = notificationsStore.getState();

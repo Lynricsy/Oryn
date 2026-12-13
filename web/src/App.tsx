@@ -1,11 +1,10 @@
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { AppShell } from "./components/layout/AppShell";
+import { AppShell, HostIntents } from "./components/layout/AppShell";
 import { ShareSheetFallback } from "./components/share-sheet/ShareSheetFallback";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
-import { Spinner } from "./components/ui/primitives";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { HomePage } from "./pages/HomePage";
 import { IntakePage } from "./pages/IntakePage";
@@ -161,13 +160,7 @@ function LegacySettings({ to }: { to: string }): ReactNode {
 export function App(): ReactNode {
 	return (
 		<ErrorBoundary>
-			<Suspense
-				fallback={
-					<div className="flex h-dvh items-center justify-center text-muted">
-						<Spinner size={20} />
-					</div>
-				}
-			>
+			<HostIntents>
 				<Routes>
 					<Route path="/setup" element={<SetupPage />} />
 					<Route path="/login" element={<LoginPage />} />
@@ -278,7 +271,7 @@ export function App(): ReactNode {
 					</Route>
 					<Route path="*" element={<Navigate to="/" replace />} />
 				</Routes>
-			</Suspense>
+			</HostIntents>
 			<ContextMenuHost />
 			<ConfirmHost />
 			<ShareSheetFallback />

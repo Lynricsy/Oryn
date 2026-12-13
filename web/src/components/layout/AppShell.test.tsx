@@ -27,6 +27,7 @@ import {
 	type NativeRailTap,
 	type ShareIntake,
 } from "../../lib/host";
+import { useIntentKey, useIntentNavigation } from "../../lib/intent";
 import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
 import { shareIntakeStore } from "../../state/share-intake";
@@ -34,12 +35,14 @@ import { connectionStore, indexStore } from "../../state/stores";
 import { SIDEBAR_COLLAPSED_KEY, uiStore } from "../../state/ui";
 import { ModelPicker } from "../model-picker/ModelPicker";
 import { ThreadHeader } from "../thread/ThreadHeader";
-import { AppShell } from "./AppShell";
+import { AppShell, HostIntents } from "./AppShell";
 
 vi.mock("../../realtime/socket", () => ({
 	realtime: {
 		connect: vi.fn(),
 		close: vi.fn(),
+		prepareIntent: vi.fn(),
+		prefetchThread: vi.fn(),
 		send: vi.fn(),
 		onSchedulesChanged: vi.fn(() => () => undefined),
 		onGitHubChanged: vi.fn(() => () => undefined),
@@ -95,7 +98,11 @@ const headerToggle = () => screen.queryByRole("button", { name: "侧边栏" });
 beforeEach(() => {
 	window.innerWidth = 1280;
 	localStorage.clear();
-	uiStore.setState({ sidebarCollapsed: false, sidebarOpen: false });
+	uiStore.setState({
+		sidebarCollapsed: false,
+		sidebarOpen: false,
+		sectionPaths: {},
+	});
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL) => {
@@ -189,6 +196,16 @@ function Where() {
 	);
 }
 
+function Reopen() {
+	const open = useIntentNavigation();
+	const intent = useIntentKey();
+	return (
+		<button type="button" onClick={() => open("/t/T-1")}>
+			{intent ? "已定位" : "重开"}
+		</button>
+	);
+}
+
 /** 登录页的查询串（看 `next` 带了什么）。 */
 function LoginWhere() {
 	return <p data-testid="login">{useLocation().search}</p>;
@@ -242,6 +259,7 @@ describe("桌面壳里（M6）", () => {
 		const view = render(
 			<QueryClientProvider client={qc}>
 				<MemoryRouter initialEntries={["/t/T-1?tab=files"]}>
+					<HostIntents />
 					<Routes>
 						<Route path="/login" element={<p>LOGIN</p>} />
 						<Route element={<AppShell />}>
@@ -372,6 +390,42 @@ describe("桌面壳里（M6）", () => {
 		);
 		act(() => onNav?.("/settings/desktop"));
 		expect(screen.getByTestId("where")).toHaveTextContent("/settings/desktop");
+	});
+
+	it("旧壳握手返回前点了另一条通知，迟到的待开路径不能抢回页面", async () => {
+		let onNav: ((path: string) => void) | undefined;
+		vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+			onNav = cb;
+			return () => {};
+		});
+		let resolve!: (path: string) => void;
+		vi.spyOn(host, "ready").mockReturnValue(
+			new Promise((r) => {
+				resolve = r;
+			}),
+		);
+		mount(null);
+		act(() => onNav?.("/t/new"));
+		await act(async () => resolve("/t/old"));
+		expect(screen.getByTestId("where")).toHaveTextContent("/t/new");
+	});
+
+	it("新点击与 401 同拍：重新鉴权保留通知的目标、查询和片段", async () => {
+		let onNav: ((path: string) => void) | undefined;
+		vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+			onNav = cb;
+			return () => {};
+		});
+		vi.spyOn(host, "ready").mockResolvedValue(null);
+		const { sent } = shellReauth();
+		mount(null);
+		await act(async () => {
+			onNav?.("/assistant/b/bot_x?item=8#details");
+			window.dispatchEvent(new Event("oryn:unauthorized"));
+		});
+		expect(sent()).toEqual([
+			["host_reauth", { path: "/assistant/b/bot_x?item=8#details" }],
+		]);
 	});
 
 	it("线程索引变化后去抖 300ms 把托盘状态交给 host.setStatus（相同状态不重发）", async () => {
@@ -594,6 +648,7 @@ describe("移动壳里（M7）", () => {
 		return render(
 			<QueryClientProvider client={qc}>
 				<MemoryRouter initialEntries={["/t/T-1"]}>
+					<HostIntents />
 					<Routes>
 						<Route element={<AppShell />}>
 							<Route path="*" element={<Where />} />
@@ -848,6 +903,43 @@ describe("手机下沉式侧栏（compact）", () => {
 		).toHaveAttribute("aria-current", "true");
 		act(() => applyRail(document.documentElement, null));
 		spy.mockRestore();
+	});
+
+	it("侧栏里重开当前线程：最新消息定位后，返回一次就能离开线程", async () => {
+		window.innerWidth = 390;
+		window.history.replaceState({ idx: 0 }, "", "/inbox");
+		window.history.pushState({ idx: 1, key: "thread" }, "", "/t/T-1");
+		const qc = new QueryClient();
+		qc.setQueryData(qk.me, {
+			displayName: "Ada",
+			createdAt: 1,
+			auth: { kind: "web" },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<BrowserRouter>
+					<Reopen />
+					<Routes>
+						<Route element={<AppShell />}>
+							<Route path="*" element={<Where />} />
+						</Route>
+					</Routes>
+				</BrowserRouter>
+			</QueryClientProvider>,
+		);
+		act(() => uiStore.getState().setSidebar(true));
+		fireEvent.click(screen.getByRole("button", { name: "重开" }));
+		await screen.findByText("已定位");
+		await waitFor(() => expect(window.history.state.key).toBe("thread"));
+		await waitFor(() =>
+			expect(window.history.state.orynSidebar).toBeUndefined(),
+		);
+		expect(screen.getByTestId("sink-content")).not.toHaveAttribute("inert");
+		act(() => window.history.back());
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent("/inbox"),
+		);
+		window.history.replaceState(null, "", "/");
 	});
 
 	it("iPhone Duo 竖栏（真实历史）：首次点「助手」经 replace 重定向后，收起侧栏再按返回回到原线程，侧栏保持收起", async () => {

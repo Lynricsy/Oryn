@@ -14,6 +14,7 @@ import { type IntakeTarget, useIntakeTargets } from "../../api/intake-queries";
 import { botPath, PRIMARY_BOT_ID } from "../../lib/bots";
 import { formatBytes } from "../../lib/format";
 import type { IntakeImport, IntakeSource } from "../../lib/intake";
+import { intentGeneration, useIntentNavigation } from "../../lib/intent";
 import {
 	enqueueComposerRestore,
 	insertIntoComposer,
@@ -58,6 +59,8 @@ export function IntakePicker(): ReactNode {
 function Picker({ source }: { source: IntakeSource }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const open = useIntentNavigation();
+	const receivedAt = useRef(intentGeneration());
 	const targets = useIntakeTargets(true);
 	const [projectId, setProjectId] = useState("");
 	/** 导入中：null = 空闲；数字 = 进度（0–1，拿不到进度时为 -1） */
@@ -77,6 +80,8 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 
 	const deliver = async (choice: Choice) => {
 		if (progress !== null) return;
+		const generation =
+			choice === direct ? receivedAt.current : intentGeneration();
 		setError(null);
 		setProgress(-1);
 		try {
@@ -99,7 +104,7 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 					...(choice.projectId ? { projectId: choice.projectId } : {}),
 					attachments: got.attachments,
 				});
-				navigate("/");
+				if (generation === intentGeneration()) navigate("/");
 			} else if (threadId) {
 				if (text) insertIntoComposer(threadId, text);
 				const items = [
@@ -121,7 +126,8 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 						items,
 						shared: true,
 					});
-				navigate(targetPath(choice, threadId));
+				if (generation === intentGeneration())
+					open(targetPath(choice, threadId));
 			}
 			if (got.failed.length > 0)
 				showToast({

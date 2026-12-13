@@ -66,6 +66,7 @@ import {
 } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
+import { intentGeneration } from "../../lib/intent";
 import { motionAllowed } from "../../lib/motion";
 import { sectionOf } from "../../lib/sections";
 import { parseTitleCard } from "../../lib/title";
@@ -738,9 +739,11 @@ export const AssistantPane = memo(function AssistantPane({
 	const create = () => {
 		setCreating(true);
 		setError(null);
+		const generation = intentGeneration();
 		createAssistantConversation({ botId }).then(
 			(th) => {
 				setCreating(false);
+				if (generation !== intentGeneration()) return;
 				navigate(`/assistant/${th.id}`);
 				closeOnCompact();
 			},

@@ -15,6 +15,7 @@ import i18n from "../../i18n";
 import type { AssistantFile, Attachment } from "../../lib/attachments";
 import { formatBytes } from "../../lib/format";
 import type { IntakeImport, IntakeSource } from "../../lib/intake";
+import { useIntentNavigation } from "../../lib/intent";
 import {
 	getComposerDraft,
 	resetComposerDrafts,
@@ -144,7 +145,12 @@ function source(
 
 function Where() {
 	const loc = useLocation();
-	return <div data-testid="where">{loc.pathname}</div>;
+	const open = useIntentNavigation();
+	return (
+		<button type="button" data-testid="where" onClick={() => open("/t/B")}>
+			{loc.pathname}
+		</button>
+	);
 }
 
 function mount(s: IntakeSource) {
@@ -206,6 +212,25 @@ describe("IntakePicker", () => {
 		mount(s);
 		expect(await screen.findByTestId("intake-picker")).toBeInTheDocument();
 		expect(s.import).not.toHaveBeenCalled();
+	});
+
+	it("直达导入途中点通知：旧分享仍预填并确认，但不抢回页面", async () => {
+		const s = source({ target: { threadId: "T-1" } });
+		let finish!: (result: IntakeImport) => void;
+		s.import.mockReturnValue(
+			new Promise((resolve) => {
+				finish = resolve;
+			}),
+		);
+		mount(s);
+		await waitFor(() => expect(s.import).toHaveBeenCalledTimes(1));
+		fireEvent.click(screen.getByTestId("where"));
+		await act(async () =>
+			finish({ attachments: [att], files: [], failed: [] }),
+		);
+		expect(where()).toBe("/t/B");
+		expect(getComposerDraft("T-1").insert?.text).toBe("第一行\n第二行");
+		expect(s.discard).toHaveBeenCalledTimes(1);
 	});
 
 	it("取消：discard（壳删暂存）并清空，不导入", async () => {

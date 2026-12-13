@@ -21,7 +21,15 @@
  * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useOptimistic, useRef } from "react";
+import {
+	type ReactNode,
+	Suspense,
+	useEffect,
+	useLayoutEffect,
+	useOptimistic,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useRealtimeArtifactSync } from "../../api/artifact-queries";
@@ -49,6 +57,13 @@ import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
 import { computeHostStatus } from "../../lib/host-status";
 import { hostIntakeSource } from "../../lib/intake";
+import {
+	commitIntent,
+	intentDestination,
+	intentGeneration,
+	onIntentStart,
+	useIntentNavigation,
+} from "../../lib/intent";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
@@ -56,6 +71,7 @@ import { SECTION_ORDER } from "../../lib/sections";
 import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
+import { prepareDestination } from "../../routes/intent-data";
 import {
 	notificationsStore,
 	setNotificationNavigator,
@@ -98,32 +114,24 @@ const DRAWER_MS = 260;
 /** 托盘状态的去抖间隔：流式期间索引频繁变化（activity），不逐次打扰壳。 */
 const HOST_STATUS_DEBOUNCE_MS = 300;
 
-/** 壳：启动握手、壳发起的跳转、分享进来、托盘状态与界面语言（web 下全部无操作）。 */
-function useHostBridge() {
+/** 挂在懒加载边界之外，公开页也能接收后续导航，但不连接私有实时通道。 */
+export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	const { t, i18n } = useTranslation();
-	const navigate = useNavigate();
+	const navigate = useIntentNavigation();
 	const location = useLocation();
 	const navRef = useRef(navigate);
 	navRef.current = navigate;
 	const tRef = useRef(t);
 	tRef.current = t;
-	// 握手只在挂载时做一次，路径取挂载时的
-	const startPath = useRef(location.pathname + location.search);
-
-	useEffect(() => {
-		void host.ready(i18n.language, startPath.current).then((p) => {
-			if (p) navRef.current(p);
-		});
-	}, [i18n]);
-
-	useEffect(() => host.onNavigate((path) => navRef.current(path)), []);
-
-	// 移动壳：系统栏跟随页面底色
-	useEffect(() => {
-		const mobile = host.mobile;
-		if (!mobile) return;
-		return watchChrome(window, (c) => mobile.setChrome(c));
-	}, []);
+	const start = useRef(location);
+	const key = useRef(location.key);
+	useLayoutEffect(() => {
+		key.current = location.key;
+		commitIntent(location.key);
+	}, [location.key]);
+	const handshake = useRef<Promise<string | null> | null>(null);
+	const initialIntent = useRef(intentGeneration());
+	const [waiting, setWaiting] = useState(host.kind === "tauri");
 
 	// 分享进来（移动壳；桌面壳 bridge ≥ 16）：新形状交给落点选择页；旧移动壳（legacy）的分享交给首屏输入框并立即确认
 	useEffect(
@@ -146,11 +154,71 @@ function useHostBridge() {
 					return;
 				}
 				// 新形状只会来自有分享进来的壳（移动 bridge ≥ 15、桌面 bridge ≥ 16），此时 host.intake 一定在
-				if (host.intake)
+				if (host.intake) {
 					shareIntakeStore.getState().set(hostIntakeSource(s, host.intake));
+					if (
+						/^\/(?:login|pair|setup|s)(?:\/|$)/i.test(window.location.pathname)
+					)
+						navRef.current("/");
+				}
 			}),
 		[],
 	);
+	// 先接收导航和分享，再让宿主交出待开路径。StrictMode 重放只重新订阅，不重复取走路径。
+	useEffect(() => {
+		if (host.kind !== "tauri") return;
+		let live = true;
+		const off = host.onNavigate((path) => navRef.current(path));
+		const from = start.current;
+		const initialPath = from.pathname + from.search + from.hash;
+		// IPC 失联不能锁住首屏；热点击已提交时不等回包，旧 WebView 仍可用原路径启动。
+		const timer = window.setTimeout(() => setWaiting(false), 150);
+		handshake.current ??= host.ready(i18n.language, initialPath);
+		void handshake.current.then((path) => {
+			if (!live) return;
+			window.clearTimeout(timer);
+			if (
+				key.current !== from.key ||
+				intentGeneration() !== initialIntent.current
+			)
+				return;
+			if (path && path !== initialPath) navRef.current(path, true);
+			else setWaiting(false);
+		});
+		return () => {
+			live = false;
+			window.clearTimeout(timer);
+			off();
+		};
+	}, [i18n]);
+	// 在宿主交接完成前不挂载首页或旧对话，以免误标已读。换页后即便返回原记录也不再等待。
+	useEffect(() => {
+		if (location.key !== start.current.key) setWaiting(false);
+	}, [location.key]);
+	if (waiting && location.key === start.current.key) return null;
+	return (
+		<Suspense
+			fallback={
+				<div className="flex h-dvh items-center justify-center text-muted">
+					<Spinner size={20} />
+				</div>
+			}
+		>
+			{children}
+		</Suspense>
+	);
+}
+
+function useHostBridge() {
+	const { t, i18n } = useTranslation();
+	const tRef = useRef(t);
+	tRef.current = t;
+	// 移动壳：系统栏跟随页面底色
+	useEffect(() => {
+		const mobile = host.mobile;
+		if (!mobile) return;
+		return watchChrome(window, (c) => mobile.setChrome(c));
+	}, []);
 
 	useEffect(() => {
 		if (host.kind !== "tauri") return;
@@ -343,8 +411,10 @@ function Shell(): ReactNode {
 	useLanguageSync(me.isSuccess);
 	// 分享进来的落点（M52）：鉴权通过后与回到前台时同步给壳（Android 的直达分享目标）
 	useIntakeTargetsSync(me.isSuccess);
-	const here = useRef("");
-	here.current = location.pathname + location.search;
+	const here = location.pathname + location.search + location.hash;
+	const authenticated = Boolean(me.data);
+	const current = useRef(location);
+	current.current = location;
 	// 双段抽屉的进出场（挂载与过渡状态）；钩子必须在下面的提前返回之前
 	const drawer = usePresence(drawerMode && sidebarOpen, DRAWER_MS);
 
@@ -353,8 +423,16 @@ function Shell(): ReactNode {
 	}, [conn]);
 
 	useEffect(() => {
-		if (!me.data) return;
+		if (!authenticated) return;
 		realtime.connect();
+		const start = current.current;
+		const path =
+			intentDestination(start.key, start.pathname).split(/[?#]/, 1)[0] ?? "/";
+		let cancel = prepareDestination(qc, path, false);
+		const offIntent = onIntentStart((next) => {
+			cancel();
+			cancel = prepareDestination(qc, next, true);
+		});
 		// 断线重连恢复时自动重试休眠 / 断网期间报错的活跃查询（如设置页），健康查询不受影响
 		const offReconnected = realtime.onReconnected?.(() => {
 			void qc.refetchQueries({
@@ -363,16 +441,19 @@ function Shell(): ReactNode {
 			});
 		});
 		return () => {
+			cancel();
+			offIntent();
 			offReconnected?.();
 			realtime.close();
 		};
-	}, [me.data, qc]);
+	}, [authenticated, qc]);
 
 	// navigate 随路由变化换实例：经 ref 调用，service worker 只在鉴权通过时注册一次
-	const navRef = useRef(navigate);
-	navRef.current = navigate;
+	const open = useIntentNavigation();
+	const navRef = useRef(open);
+	navRef.current = open;
 	useEffect(() => {
-		setNotificationNavigator((url) => navRef.current(url));
+		return setNotificationNavigator((url) => navRef.current(url));
 	}, []);
 
 	useEffect(() => {
@@ -397,15 +478,13 @@ function Shell(): ReactNode {
 
 	useEffect(() => {
 		const onUnauthorized = () => {
-			if (host.kind === "tauri") host.reauth(here.current);
-			else
-				navigate(
-					`/login?next=${encodeURIComponent(location.pathname + location.search)}`,
-				);
+			const target = intentDestination(location.key, here);
+			if (host.kind === "tauri") host.reauth(target);
+			else navigate(`/login?next=${encodeURIComponent(target)}`);
 		};
 		window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
 		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-	}, [navigate, location.pathname, location.search]);
+	}, [navigate, location.key, here]);
 
 	// 浏览器：沿用旧判定，`me` 任何失败都回登录页
 	const unauthorized = me.isError || conn === "unauthorized";
@@ -417,8 +496,8 @@ function Shell(): ReactNode {
 	const tauri = host.kind === "tauri";
 	// 壳里：交给壳重新换取 App 会话（成功后整页重新加载，带着当前路径回来）
 	useEffect(() => {
-		if (authLost && tauri) host.reauth(here.current);
-	}, [authLost, tauri]);
+		if (authLost && tauri) host.reauth(intentDestination(location.key, here));
+	}, [authLost, tauri, location.key, here]);
 	// 启动画面（lib/boot-splash.ts）：身份就绪、或确定显示失败页时交接。首页 / 认证卡片在 layout effect 里先把大品牌标
 	// 接到自己的品牌标上（同一次提交里先于这里），其它页面在这里整体淡出；要跳登录页时留给登录卡片接
 	const booting = me.isPending || (authLost && tauri);
@@ -454,7 +533,7 @@ function Shell(): ReactNode {
 	if (redirecting) {
 		return (
 			<Navigate
-				to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
+				to={`/login?next=${encodeURIComponent(intentDestination(location.key, here))}`}
 				replace
 			/>
 		);
@@ -473,7 +552,15 @@ function Shell(): ReactNode {
 		<main
 			className={`flex h-full min-w-0 flex-1 flex-col ${mainSafe} ${expandedFrame ? "" : "bg-panel"}`}
 		>
-			<Outlet />
+			<Suspense
+				fallback={
+					<div className="grid flex-1 place-items-center text-muted">
+						<Spinner size={20} />
+					</div>
+				}
+			>
+				<Outlet />
+			</Suspense>
 		</main>
 	);
 	// 侧栏玻璃离屏幕左、上、下缘 8px：左两角取同心半径（--side-r 在 macOS 26 壳里按窗口外框同心）

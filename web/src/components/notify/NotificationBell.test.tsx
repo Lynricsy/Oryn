@@ -1,11 +1,18 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+	MemoryRouter,
+	Route,
+	Routes,
+	useLocation,
+	useNavigationType,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	type AppNotification,
 	notificationsStore,
 } from "../../state/notifications";
 import { KIND_ICON, kindIcon, NotificationBell } from "./NotificationBell";
+import { NotificationToasts } from "./NotificationToasts";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000b1";
 
@@ -24,7 +31,16 @@ function note(p: Partial<AppNotification>): AppNotification {
 }
 
 function Where() {
-	return <span data-testid="where">{useLocation().pathname}</span>;
+	const { pathname, state } = useLocation();
+	return (
+		<span
+			data-testid="where"
+			data-intent={state?.orynIntent}
+			data-action={useNavigationType()}
+		>
+			{pathname}
+		</span>
+	);
 }
 
 let posts: unknown[];
@@ -66,10 +82,11 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function mount() {
+function mount(path = "/") {
 	render(
-		<MemoryRouter initialEntries={["/"]}>
+		<MemoryRouter initialEntries={[path]}>
 			<NotificationBell />
+			<NotificationToasts />
 			<Routes>
 				<Route path="*" element={<Where />} />
 			</Routes>
@@ -101,8 +118,21 @@ describe("NotificationBell", () => {
 		expect(within(dialog).getAllByLabelText("未读")).toHaveLength(2);
 		fireEvent.click(within(dialog).getByText("重构重连"));
 		expect(screen.getByTestId("where")).toHaveTextContent(`/t/${TID}`);
+		expect(screen.getByTestId("where")).toHaveAttribute("data-intent", "true");
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(notificationsStore.getState().unread).toBe(1);
+		await vi.waitFor(() => expect(posts).toEqual([{ threadId: TID }]));
+	});
+
+	it("同页点击通知气泡：显示最新内容，不堆叠历史，关闭气泡并标线程已读", async () => {
+		notificationsStore.setState({ toasts: [note({ id: "a" })] });
+		mount(`/t/${TID}`);
+		fireEvent.click(screen.getByText("重构重连"));
+		const where = screen.getByTestId("where");
+		expect(where).toHaveTextContent(`/t/${TID}`);
+		expect(where).toHaveAttribute("data-intent", "true");
+		expect(where).toHaveAttribute("data-action", "REPLACE");
+		expect(screen.queryByRole("status")).toBeNull();
 		await vi.waitFor(() => expect(posts).toEqual([{ threadId: TID }]));
 	});
 

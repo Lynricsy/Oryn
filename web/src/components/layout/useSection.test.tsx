@@ -26,6 +26,8 @@ vi.mock("../../realtime/socket", () => ({
 	realtime: {
 		connect: vi.fn(),
 		close: vi.fn(),
+		prepareIntent: vi.fn(),
+		prefetchThread: vi.fn(),
 		send: vi.fn(),
 		onSchedulesChanged: vi.fn(() => () => undefined),
 		onGitHubChanged: vi.fn(() => () => undefined),
