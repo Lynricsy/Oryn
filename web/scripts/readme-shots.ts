@@ -30,10 +30,12 @@ import {
 	threads as fixtureThreads,
 	M9_IDS,
 	M11B_IDS,
+	M46_IDS,
 	MAIN_THREAD,
 	SESSION_FILE,
 } from "../src/mock/fixtures";
 import type { MockServer } from "../src/mock/server";
+import { M49_ITEM_IDS } from "../src/mock/workitems";
 import type { SessionState } from "../src/omp/types";
 
 // ---------------------------------------------------------------- 参数
@@ -46,6 +48,11 @@ function option(name: string): string | undefined {
 const GROUPS = [
 	"hero",
 	"workbench",
+	"start-plan",
+	"linked-repos",
+	"bot-items",
+	"room-board",
+	"writing-share",
 	"coord-stats",
 	"mobile-views",
 	"duo-views",
@@ -1237,7 +1244,7 @@ function demoThreads(now: number): Record<string, Partial<Thread>> {
 			lastMessageAt: now - 25 * MIN,
 		},
 		[T.helper]: {
-			title: "今天有哪些线程在等我",
+			title: "起草 v1.0 发布前的联调邮件",
 			lastMessageAt: now - 12 * MIN,
 		},
 		[T.main]: { lastMessageAt: now - 9 * MIN },
@@ -1419,6 +1426,7 @@ interface Demo {
 	live: Record<string, Json[]>;
 	orbs: Record<string, Partial<Orb>>;
 	pendingUi: Record<string, Json[]>;
+	plans: Record<string, Json>;
 	notifications: Schemas["Notification"][];
 	statsModels: [string, string][];
 	space: Json;
@@ -1501,6 +1509,27 @@ function buildDemo(now: number): Demo {
 			[T.fc]: fcTranscript(now),
 			[T.space]: spaceTranscript(now),
 			[T.main]: assistantMainTranscript(now),
+			[T.helper]: simpleTranscript(
+				"mail",
+				now - 12 * MIN,
+				FABLE,
+				"写封邮件约大家周五一起验收 v1.0。列清各自要带的材料，我看过再发。",
+				[
+					'```draft-email subject="周五联调｜v1.0 发布前验收" to="team@example.com"',
+					"大家好，",
+					"",
+					"**周五 15:00–15:30** 我们在线上一起过一遍发布清单。请大家提前把结果贴到对应的线程里：",
+					"",
+					"- **基础设施**：8 台虚拟机并发唤醒的耗时和失败记录。",
+					"- **移动端**：断网重连后，通知与对话逐条比对的结果。",
+					"- **发布负责人**：升级步骤、回滚命令和验证记录。",
+					"",
+					"会上只看还没通过的项目，最后留十分钟决定是否发布。",
+					"",
+					"周五见！",
+					"```",
+				].join("\n"),
+			),
 			[T.upstream]: upstreamTranscript(now),
 			[T.reflink]: simpleTranscript(
 				"rf",
@@ -1554,6 +1583,39 @@ function buildDemo(now: number): Demo {
 		},
 		live: { [T.fc]: bashLiveFrames() },
 		orbs: { [FC_ORB]: fcOrb },
+		plans: {
+			[T.opus]: {
+				type: "plan_proposal",
+				title: "长上下文分段计费",
+				planFilePath: `${REPO}/plans/pricing.md`,
+				suggestedFileName: "pricing.md",
+				planContent: [
+					"## 先对齐账单，再改统计页",
+					"",
+					"1. **明确分档规则**。从模型目录读取阈值，区分新输入、缓存读取与输出。",
+					"2. **补齐边界用例**。分别计算阈值前一个、恰好等于和多一个 token 的请求。",
+					"3. **核对汇总**。用同一组请求对比线程页脚与按模型分组的当日费用。",
+					"",
+					"> 验收：两处金额一致；未配置分档的模型仍按原价计算。",
+				].join("\n"),
+				options: ["execute", "compact", "keep_context", "save", "refine"],
+				tiers: [
+					{
+						role: "default",
+						provider: OPUS.provider,
+						model: OPUS.id,
+						name: OPUS.name,
+					},
+					{
+						role: "slow",
+						provider: ASTRA.provider,
+						model: ASTRA.id,
+						name: ASTRA.name,
+					},
+				],
+				defaultTier: "default",
+			},
+		},
 		pendingUi: {
 			[T.dind]: [
 				{
@@ -2098,6 +2160,7 @@ interface MockInternals {
 	states: Map<string, Json>;
 	orbs: Map<string, Orb>;
 	pendingUi: Map<string, Json[]>;
+	planProposals: Map<string, Json>;
 	liveFrames: Map<string, Json[]>;
 	replayFrames: Map<string, unknown[]>;
 	predictions: Map<string, string[]>;
@@ -2162,6 +2225,8 @@ function seedDemo(mock: MockServer, demo: Demo) {
 	m.pendingUi.clear();
 	for (const [id, list] of Object.entries(demo.pendingUi))
 		m.pendingUi.set(id, list);
+	for (const [id, plan] of Object.entries(demo.plans))
+		m.planProposals.set(id, plan);
 
 	// Space、定时与操作记录
 	const space = m.automation.spaces[0];
@@ -2593,12 +2658,16 @@ async function capture(
 	}
 }
 
-const panelTab = (page: Page, tab: string) =>
-	page
-		.locator(
-			`[data-testid="thread-tabs"] [role="tab"][data-panel-tab="${tab}"]`,
-		)
-		.first();
+/** 双拼用的窗口不足 1200px 宽，右栏默认收起。 */
+async function openPanel(page: Page, tab: string) {
+	const toggle = page.getByRole("button", { name: "信息面板", exact: true });
+	if ((await toggle.getAttribute("aria-pressed")) !== "true")
+		await toggle.click();
+	await page
+		.getByTestId("thread-tabs")
+		.locator(`[data-panel-tab="${tab}"]`)
+		.click();
+}
 
 // ---------------------------------------------------------------- 合成
 
@@ -2763,7 +2832,7 @@ const hero: Shooter = async (scheme) => {
 		{ width: 1280, height: 540 },
 		`<div class="brand">${BRAND_SVG}<span>Oryn</span></div>
 <h1>一个线程，<br>一台专属机器。</h1>
-<p class="lede">自托管的 Coding Agent 工作台。每个线程运行在独立的 Docker、Sysbox 或 Firecracker microVM 里，模型与 Git 凭据默认经出站代理注入、环境里只有占位符；浏览器、桌面、手机与终端随处接续。</p>
+<p class="lede">自托管的 Coding Agent 工作台。让 Agent 在独立环境里改代码、跑测试、开 PR。一个任务可以跨多个仓库，多个线程可以并行推进。随时从浏览器、桌面、手机或终端接手。</p>
 <div class="pills">${pills}</div>
 <div class="win hero-win"><img src="/__readme/app.png"></div>`,
 		{ app: shot },
@@ -3167,7 +3236,7 @@ async function filePreviewShot(
 			},
 			{ orb: FC_ORB, ...file },
 		);
-		await panelTab(page, "files").click();
+		await openPanel(page, "files");
 		await page.getByRole("button", { name: "面板最大化", exact: true }).click();
 		await page.locator(ready).first().waitFor({ timeout: 20_000 });
 		await settle(page, 2_000);
@@ -3205,28 +3274,155 @@ const filePreview: Shooter = async (scheme) => {
 	);
 };
 
-/** 全局助手：左 主线（自动化来料折叠成一行），右 首屏选中助手（点阵染色呼吸、两侧线上光流向输入框）。 */
-const assistant: Shooter = async (scheme) => {
-	const main = await capture(mac(scheme, DUO_W, DUO_H), async (page) => {
-		await go(page, `/assistant/${T.main}`, "[data-testid=transcript]", 1_400);
-		await settle(page, 600);
+/** 主线、它派出的线程和右侧「现场」同屏。 */
+const assistant: Shooter = (scheme) =>
+	capture(mac(scheme, 1360, 880), async (page) => {
+		await go(page, `/assistant/${T.main}`, "[data-testid=bot-side-items]");
+		await page.getByTestId("transcript").waitFor();
 	});
-	const ask = await capture(mac(scheme, DUO_W, DUO_H), async (page) => {
-		await go(page, "/", "textarea", 1_000);
-		await page.locator('button[aria-label^="对象："]').first().click();
-		const pop = page.locator("[data-testid=role-capsule-popover]");
-		await pop.waitFor();
-		await pop.locator('button[data-entry="assistant"]').click();
-		await page
-			.locator("textarea")
-			.first()
-			.fill("看看 v1.0 冲刺里哪些线程卡住了，挑要紧的先帮我推一把");
-		await settle(page, 800);
-	});
-	return duo(scheme, main, ask, [
-		["全局助手的主线", "自动化结果在幕后看过，只把要紧的说出口"],
-		["首屏直达全局助手", "点阵染上助手色，发送即新建助手对话"],
-	]);
+
+/** 首页命令与工作线程里待审的计划。 */
+const startPlan: Shooter = async (scheme) => {
+	const opts = mac(scheme, 960, 770, { collapsed: true });
+	return duo(
+		scheme,
+		await capture(opts, async (page) => {
+			await go(page, "/", "textarea");
+			await page.getByRole("textbox").fill("/");
+			await page.getByRole("listbox").waitFor();
+		}),
+		await capture(opts, async (page) => {
+			await openThread(page, T.opus);
+			await page.getByText("执行方式", { exact: true }).waitFor();
+		}),
+		[
+			["新建线程", "输入 / 选择开场模式、技能或自定义命令"],
+			["审阅计划", "提修改意见，或选择执行模型和保留的上下文"],
+		],
+	);
+};
+
+/** 同一个关联：在项目里设好默认值，开线程时按任务选择。 */
+const linkedRepos: Shooter = async (scheme) => {
+	const opts = mac(scheme, 960, 770, { collapsed: true });
+	return duo(
+		scheme,
+		await capture(opts, async (page) => {
+			await go(
+				page,
+				`/projects/${PROJECT_ORYN}/settings/linked`,
+				"[data-testid=project-link-row]",
+			);
+			// 左图在独立的 mock 上下文重走添加流程，让挂载路径和反向关联选项同时可见。
+			await page
+				.getByRole("button", { name: "删除与「oryn-core」的关联" })
+				.click();
+			await page.getByRole("button", { name: "删除", exact: true }).click();
+			await page.getByTestId("project-link-row").waitFor({ state: "detached" });
+			await page.getByRole("button", { name: "添加关联" }).click();
+			const dialog = page.getByTestId("project-link-add");
+			await dialog.getByRole("combobox").click();
+			await page.getByRole("option", { name: "oryn-core" }).click();
+			await dialog
+				.getByPlaceholder("给 agent 的一句话说明")
+				.fill("Agent 内核；改 RPC 协议时两边一起改");
+			await settle(page);
+		}),
+		await capture(opts, async (page) => {
+			await go(
+				page,
+				`/projects/${PROJECT_ORYN}`,
+				"[data-testid=project-thread-row]",
+			);
+			await page
+				.getByRole("main")
+				.getByRole("button", { name: "新建线程", exact: true })
+				.click();
+			const chip = page.getByTestId("home-linked-chip");
+			await chip.waitFor();
+			await chip.getByRole("button", { name: "关联仓库" }).click();
+			await page.getByTestId("home-linked-pick").waitFor();
+			await settle(page);
+		}),
+		[
+			["关联项目", "给仓库起挂载名，写明两个项目的关系"],
+			["按任务选仓库", "在同一台 orb 上联调，分别提交和开 PR"],
+		],
+	);
+};
+
+/** 专职 Bot：模板与发布事项。 */
+const botItems: Shooter = async (scheme) => {
+	const opts = mac(scheme, DUO_W, DUO_H, { collapsed: true });
+	return duo(
+		scheme,
+		await capture(opts, async (page) => {
+			await go(
+				page,
+				"/settings/bots/import?from=templates",
+				"[data-testid=bot-templates]",
+			);
+			await page.getByRole("button", { name: "预览模板「PR 评审」" }).click();
+			await page.getByTestId("preview-onboarding").scrollIntoViewIfNeeded();
+		}),
+		await capture(opts, async (page) => {
+			await go(
+				page,
+				`/items/${M49_ITEM_IDS.release}`,
+				"[data-testid=work-item-links]",
+			);
+		}),
+		[
+			["从模板创建", "先看它会做什么、何时汇报，再决定是否导入"],
+			["追踪事项", "对照完成标准，查看相关线程、PR 和评论"],
+		],
+	);
+};
+
+/** 同一个发布房间的对话与共享白板。 */
+const roomBoard: Shooter = async (scheme) => {
+	const opts = mac(scheme, 960, 770, { collapsed: true });
+	const openRoom = (page: Page) =>
+		go(
+			page,
+			`/assistant/rooms/${M46_IDS.launch}`,
+			"[data-testid=room-timeline] [data-seq]",
+		);
+	return duo(
+		scheme,
+		await capture(opts, openRoom),
+		await capture(opts, async (page) => {
+			await openRoom(page);
+			await page.getByTestId("room-board-button").click();
+			await page.getByTestId("room-board-view").waitFor();
+		}),
+		[
+			["群聊房间", "点名分工，需要批准的操作回到私聊确认"],
+			["共享白板", "把结论和待办留在讨论旁，按版本查看和恢复"],
+		],
+	);
+};
+
+/** 左侧编辑邮件，右侧只打开分享对话框，不创建公开链接。 */
+const writingShare: Shooter = async (scheme) => {
+	const opts = mac(scheme, 960, 770, { collapsed: true });
+	return duo(
+		scheme,
+		await capture(opts, async (page) => {
+			await go(page, `/assistant/${T.helper}`, "[data-testid=writing-block]");
+			await page.getByTestId("writing-block").getByRole("textbox").click();
+		}),
+		await capture(opts, async (page) => {
+			await openThread(page, T.fc);
+			await page.getByRole("button", { name: "更多操作", exact: true }).click();
+			await page.getByRole("menuitem", { name: "分享…", exact: true }).click();
+			await page.getByTestId("share-for-devices").waitFor();
+		}),
+		[
+			["写作块", "在对话里改稿，下一条消息带上你的修改"],
+			["分享线程", "给自己的设备发私有链接，给别人看需另建公开链接"],
+		],
+	);
 };
 
 /** 设置：模型角色与 SSH 主机。 */
@@ -3322,7 +3518,7 @@ const desktopControl: Shooter = async (scheme) => {
 				},
 				{ orb: FC_ORB, icons: orbDesktopIcons() },
 			);
-			await panelTab(page, "desktop").click();
+			await openPanel(page, "desktop");
 			await page
 				.locator("[data-testid=desktop-status][data-state=connected]")
 				.waitFor();
@@ -3387,7 +3583,7 @@ const explainShot = (scheme: Scheme) =>
 const changesShot = (scheme: Scheme) =>
 	capture(mac(scheme, DUO_W, DUO_H, { collapsed: true }), async (page) => {
 		await openThread(page, T.fc);
-		await panelTab(page, "changes").click();
+		await openPanel(page, "changes");
 		await page.getByRole("button", { name: "面板最大化", exact: true }).click();
 		await page
 			.getByRole("button", { name: /firecracker\.go/ })
@@ -3436,7 +3632,11 @@ const research: Shooter = async (scheme) =>
 		scheme,
 		await capture(mac(scheme, DUO_W, DUO_H), async (page) => {
 			await go(page, `/assistant/${T.main}`, "[data-testid=transcript]", 1_000);
-			await page.getByRole("button", { name: "跟进" }).click();
+			await page.getByRole("button", { name: "现场面板" }).click();
+			await page
+				.locator('[data-upcoming-group="topic"]')
+				.getByRole("button", { name: "管理" })
+				.click();
 			await page
 				.getByRole("dialog")
 				.getByRole("button", {
@@ -3663,7 +3863,7 @@ const sandboxProviders: Shooter = async (scheme) =>
 			mac(scheme, DUO_W, DUO_H, { collapsed: true }),
 			async (page) => {
 				await openThread(page, T.x28);
-				await panelTab(page, "info").click();
+				await openPanel(page, "info");
 				const row = page.locator(`li[data-sandbox="${X28_SANDBOX}"]`);
 				await row.waitFor();
 				await row.evaluate((e) => e.scrollIntoView({ block: "center" }));
@@ -3685,6 +3885,11 @@ const sandboxProviders: Shooter = async (scheme) =>
 const SHOOTERS: Record<Group, Shooter> = {
 	hero,
 	workbench,
+	"start-plan": startPlan,
+	"linked-repos": linkedRepos,
+	"bot-items": botItems,
+	"room-board": roomBoard,
+	"writing-share": writingShare,
 	"coord-stats": coordStats,
 	"mobile-views": mobileViews,
 	"duo-views": duoViews,
@@ -3772,7 +3977,6 @@ async function warmUp() {
 		"/",
 		`/t/${T.fc}`,
 		"/inbox",
-		"/artifacts",
 		"/stats",
 		"/boxes",
 		`/projects/${PROJECT_ORYN}`,
