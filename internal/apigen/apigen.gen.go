@@ -146,6 +146,48 @@ func (e AiDataPurpose) Valid() bool {
 	}
 }
 
+// Defines values for AlipayWalletImageMime.
+const (
+	AlipayWalletImageJpeg AlipayWalletImageMime = "image/jpeg"
+	AlipayWalletImagePng  AlipayWalletImageMime = "image/png"
+)
+
+// Valid indicates whether the value is a known member of the AlipayWalletImageMime enum.
+func (e AlipayWalletImageMime) Valid() bool {
+	switch e {
+	case AlipayWalletImageJpeg:
+		return true
+	case AlipayWalletImagePng:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlipayWalletRequestAction.
+const (
+	AlipayWalletBind   AlipayWalletRequestAction = "bind"
+	AlipayWalletManage AlipayWalletRequestAction = "manage"
+	AlipayWalletOpen   AlipayWalletRequestAction = "open"
+	AlipayWalletStatus AlipayWalletRequestAction = "status"
+)
+
+// Valid indicates whether the value is a known member of the AlipayWalletRequestAction enum.
+func (e AlipayWalletRequestAction) Valid() bool {
+	switch e {
+	case AlipayWalletBind:
+		return true
+	case AlipayWalletManage:
+		return true
+	case AlipayWalletOpen:
+		return true
+	case AlipayWalletStatus:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AntigravityAccountState.
 const (
 	AntigravityOk           AntigravityAccountState = "ok"
@@ -4325,6 +4367,93 @@ func (e PauseMode) Valid() bool {
 	}
 }
 
+// Defines values for PaymentsInstallJobState.
+const (
+	PaymentsInstallDone    PaymentsInstallJobState = "done"
+	PaymentsInstallFailed  PaymentsInstallJobState = "failed"
+	PaymentsInstallRunning PaymentsInstallJobState = "running"
+)
+
+// Valid indicates whether the value is a known member of the PaymentsInstallJobState enum.
+func (e PaymentsInstallJobState) Valid() bool {
+	switch e {
+	case PaymentsInstallDone:
+		return true
+	case PaymentsInstallFailed:
+		return true
+	case PaymentsInstallRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PaymentsLinkAccountState.
+const (
+	PaymentsLinkAccountUnknown PaymentsLinkAccountState = "unknown"
+	PaymentsLinkSignedIn       PaymentsLinkAccountState = "signed_in"
+	PaymentsLinkSignedOut      PaymentsLinkAccountState = "signed_out"
+)
+
+// Valid indicates whether the value is a known member of the PaymentsLinkAccountState enum.
+func (e PaymentsLinkAccountState) Valid() bool {
+	switch e {
+	case PaymentsLinkAccountUnknown:
+		return true
+	case PaymentsLinkSignedIn:
+		return true
+	case PaymentsLinkSignedOut:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PaymentsLinkLoginState.
+const (
+	PaymentsLinkLoginExpired PaymentsLinkLoginState = "expired"
+	PaymentsLinkLoginFailed  PaymentsLinkLoginState = "failed"
+	PaymentsLinkLoginPending PaymentsLinkLoginState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the PaymentsLinkLoginState enum.
+func (e PaymentsLinkLoginState) Valid() bool {
+	switch e {
+	case PaymentsLinkLoginExpired:
+		return true
+	case PaymentsLinkLoginFailed:
+		return true
+	case PaymentsLinkLoginPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PaymentsLinkServerState.
+const (
+	PaymentsLinkServerFailed   PaymentsLinkServerState = "failed"
+	PaymentsLinkServerRunning  PaymentsLinkServerState = "running"
+	PaymentsLinkServerStarting PaymentsLinkServerState = "starting"
+	PaymentsLinkServerStopped  PaymentsLinkServerState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the PaymentsLinkServerState enum.
+func (e PaymentsLinkServerState) Valid() bool {
+	switch e {
+	case PaymentsLinkServerFailed:
+		return true
+	case PaymentsLinkServerRunning:
+		return true
+	case PaymentsLinkServerStarting:
+		return true
+	case PaymentsLinkServerStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PortalShareDuration.
 const (
 	PortalShareDuration1D PortalShareDuration = "1d"
@@ -7632,6 +7761,37 @@ type AiDataRecipient struct {
 	// Name 显示名（已知 provider 用其品牌名，否则为 provider 键或主机名）
 	Name     string          `json:"name"`
 	Purposes []AiDataPurpose `json:"purposes"`
+}
+
+// AlipayWalletImage defines model for AlipayWalletImage.
+type AlipayWalletImage struct {
+	// Data base64
+	Data []byte                `json:"data"`
+	Mime AlipayWalletImageMime `json:"mime"`
+}
+
+// AlipayWalletImageMime defines model for AlipayWalletImage.Mime.
+type AlipayWalletImageMime string
+
+// AlipayWalletRequest defines model for AlipayWalletRequest.
+type AlipayWalletRequest struct {
+	Action AlipayWalletRequestAction `json:"action"`
+
+	// Code `bind` 时必填的授权码
+	Code *string `json:"code,omitempty"`
+}
+
+// AlipayWalletRequestAction defines model for AlipayWalletRequest.Action.
+type AlipayWalletRequestAction string
+
+// AlipayWalletResult defines model for AlipayWalletResult.
+type AlipayWalletResult struct {
+	// Failed 支付宝报告业务失败
+	Failed bool                `json:"failed"`
+	Images []AlipayWalletImage `json:"images"`
+
+	// Text 支付宝回复的 Markdown 原文（链接、单号原样）
+	Text string `json:"text"`
 }
 
 // AntigravityAccount defines model for AntigravityAccount.
@@ -16015,6 +16175,131 @@ type PasswordSetupBeginRequest struct {
 // PauseMode defines model for PauseMode.
 type PauseMode string
 
+// PaymentsAlipay defines model for PaymentsAlipay.
+type PaymentsAlipay struct {
+	// Active 已交给 Bots（启用且 CLI 可用）：Bots 有 `alipay` 工具组
+	Active bool `json:"active"`
+
+	// Binary 一个付款 CLI
+	Binary PaymentsBinary `json:"binary"`
+
+	// Enabled 主人打开了开关
+	Enabled bool `json:"enabled"`
+}
+
+// PaymentsBinary 一个付款 CLI
+type PaymentsBinary struct {
+	// Install 最近一次安装或更新
+	Install *PaymentsInstallJob `json:"install,omitempty"`
+
+	// Managed 由 Oryn 安装；为假且有 path 时来自 `orynd.yaml`（不能在这里安装）
+	Managed bool `json:"managed"`
+
+	// Path 空 = 没装
+	Path    *string `json:"path,omitempty"`
+	Version *string `json:"version,omitempty"`
+}
+
+// PaymentsInstallJob 最近一次安装或更新
+type PaymentsInstallJob struct {
+	// Error 失败原因（含安装输出的末尾几行）
+	Error *string `json:"error,omitempty"`
+
+	// FinishedAt UTC 毫秒时间戳
+	FinishedAt *TimestampMs `json:"finishedAt,omitempty"`
+
+	// StartedAt UTC 毫秒时间戳
+	StartedAt TimestampMs             `json:"startedAt"`
+	State     PaymentsInstallJobState `json:"state"`
+	Version   *string                 `json:"version,omitempty"`
+}
+
+// PaymentsInstallJobState defines model for PaymentsInstallJob.State.
+type PaymentsInstallJobState string
+
+// PaymentsLink defines model for PaymentsLink.
+type PaymentsLink struct {
+	Account PaymentsLinkAccount `json:"account"`
+
+	// Active 已交给 Bots：启用、已登录、服务进程在跑，且全局 `mcp.json` 里没有同名服务器
+	Active bool `json:"active"`
+
+	// Binary 一个付款 CLI
+	Binary PaymentsBinary `json:"binary"`
+
+	// Conflict 全局 `mcp.json` 里已有同名服务器：以它为准，托管的这个不交给 Bots
+	Conflict bool `json:"conflict"`
+
+	// Enabled 主人打开了开关
+	Enabled bool `json:"enabled"`
+
+	// Login 进行中（或刚失败）的设备码登录
+	Login *PaymentsLinkLogin `json:"login,omitempty"`
+
+	// Server 控制面本机的 `link-cli serve` 进程
+	Server PaymentsLinkServer `json:"server"`
+
+	// ServerName 交给 Bots 的 MCP 服务器名（`wallet_card` 用它）
+	ServerName string `json:"serverName"`
+}
+
+// PaymentsLinkAccount defines model for PaymentsLinkAccount.
+type PaymentsLinkAccount struct {
+	Error *string `json:"error,omitempty"`
+
+	// State `unknown` = CLI 没装或查询失败
+	State PaymentsLinkAccountState `json:"state"`
+}
+
+// PaymentsLinkAccountState `unknown` = CLI 没装或查询失败
+type PaymentsLinkAccountState string
+
+// PaymentsLinkLogin 进行中（或刚失败）的设备码登录
+type PaymentsLinkLogin struct {
+	Error *string `json:"error,omitempty"`
+
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt *TimestampMs `json:"expiresAt,omitempty"`
+
+	// Phrase 核对用的口令（与 Link App 里显示的一致）
+	Phrase string                 `json:"phrase"`
+	State  PaymentsLinkLoginState `json:"state"`
+
+	// VerificationURL 在 Link App 里批准的地址
+	VerificationURL string `json:"verificationUrl"`
+}
+
+// PaymentsLinkLoginState defines model for PaymentsLinkLogin.State.
+type PaymentsLinkLoginState string
+
+// PaymentsLinkServer 控制面本机的 `link-cli serve` 进程
+type PaymentsLinkServer struct {
+	// Error 失败原因（含进程输出的末尾几行）
+	Error *string                 `json:"error,omitempty"`
+	State PaymentsLinkServerState `json:"state"`
+
+	// URL 只监听本机回环
+	URL *string `json:"url,omitempty"`
+}
+
+// PaymentsLinkServerState defines model for PaymentsLinkServer.State.
+type PaymentsLinkServerState string
+
+// PaymentsSettingsPatch defines model for PaymentsSettingsPatch.
+type PaymentsSettingsPatch struct {
+	AlipayEnabled *bool `json:"alipayEnabled,omitempty"`
+	LinkEnabled   *bool `json:"linkEnabled,omitempty"`
+}
+
+// PaymentsStatus Bots 付款后端的状态
+type PaymentsStatus struct {
+	Alipay PaymentsAlipay `json:"alipay"`
+	Link   PaymentsLink   `json:"link"`
+
+	// NodeAvailable 控制面本机能找到 `npm` 与 `npx`（Oryn 安装 CLI 需要）
+	NodeAvailable bool `json:"nodeAvailable"`
+}
+
 // PortalShareDuration 公开时长（3600 / 10800 / 86400 / 604800 秒）
 type PortalShareDuration string
 
@@ -22593,6 +22878,12 @@ type PutOwnerMemorySettingsJSONRequestBody = OwnerMemorySettingsUpdate
 // PinOwnerMemoryTopicVersionJSONRequestBody defines body for PinOwnerMemoryTopicVersion for application/json ContentType.
 type PinOwnerMemoryTopicVersionJSONRequestBody = OwnerMemoryTopicPin
 
+// AlipayWalletJSONRequestBody defines body for AlipayWallet for application/json ContentType.
+type AlipayWalletJSONRequestBody = AlipayWalletRequest
+
+// PutPaymentsSettingsJSONRequestBody defines body for PutPaymentsSettings for application/json ContentType.
+type PutPaymentsSettingsJSONRequestBody = PaymentsSettingsPatch
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = ProjectCreate
 
@@ -26855,6 +27146,30 @@ type ServerInterface interface {
 	// ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 	// (GET /api/v1/owner-memory/topics/{topicId}/versions)
 	ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
+	// GetPayments Bots 付款后端（支付宝 AI 付、Link 钱包）的状态
+	// (GET /api/v1/payments)
+	GetPayments(w http.ResponseWriter, r *http.Request)
+	// InstallAlipayCli 安装或更新 `alipay-bot`（后台作业，进度见状态里的 `alipay.binary.install`）
+	// (POST /api/v1/payments/alipay/install)
+	InstallAlipayCli(w http.ResponseWriter, r *http.Request)
+	// AlipayWallet 支付宝 AI 钱包的开通、绑定、查询与管理入口（只接受主人的网页会话或设备）
+	// (POST /api/v1/payments/alipay/wallet)
+	AlipayWallet(w http.ResponseWriter, r *http.Request)
+	// SignOutLink 退出 Link 账号（删除控制面本机的 Link 凭据；只接受主人的网页会话或设备）
+	// (DELETE /api/v1/payments/link/account)
+	SignOutLink(w http.ResponseWriter, r *http.Request)
+	// InstallLinkCli 安装或更新 `link-cli`（后台作业，进度见状态里的 `link.binary.install`）
+	// (POST /api/v1/payments/link/install)
+	InstallLinkCli(w http.ResponseWriter, r *http.Request)
+	// CancelLinkLogin 放弃进行中的 Link 登录（只接受主人的网页会话或设备）
+	// (DELETE /api/v1/payments/link/login)
+	CancelLinkLogin(w http.ResponseWriter, r *http.Request)
+	// BeginLinkLogin 开始登录 Link（设备码；只接受主人的网页会话或设备）
+	// (POST /api/v1/payments/link/login)
+	BeginLinkLogin(w http.ResponseWriter, r *http.Request)
+	// PutPaymentsSettings 启用或停用付款后端（只接受主人的网页会话或设备）
+	// (PUT /api/v1/payments/settings)
+	PutPaymentsSettings(w http.ResponseWriter, r *http.Request)
 	// ListProjects 项目列表
 	// (GET /api/v1/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
@@ -29534,6 +29849,54 @@ func (_ Unimplemented) RefreshOwnerMemoryTopic(w http.ResponseWriter, r *http.Re
 // ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 // (GET /api/v1/owner-memory/topics/{topicId}/versions)
 func (_ Unimplemented) ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetPayments Bots 付款后端（支付宝 AI 付、Link 钱包）的状态
+// (GET /api/v1/payments)
+func (_ Unimplemented) GetPayments(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InstallAlipayCli 安装或更新 `alipay-bot`（后台作业，进度见状态里的 `alipay.binary.install`）
+// (POST /api/v1/payments/alipay/install)
+func (_ Unimplemented) InstallAlipayCli(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AlipayWallet 支付宝 AI 钱包的开通、绑定、查询与管理入口（只接受主人的网页会话或设备）
+// (POST /api/v1/payments/alipay/wallet)
+func (_ Unimplemented) AlipayWallet(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SignOutLink 退出 Link 账号（删除控制面本机的 Link 凭据；只接受主人的网页会话或设备）
+// (DELETE /api/v1/payments/link/account)
+func (_ Unimplemented) SignOutLink(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InstallLinkCli 安装或更新 `link-cli`（后台作业，进度见状态里的 `link.binary.install`）
+// (POST /api/v1/payments/link/install)
+func (_ Unimplemented) InstallLinkCli(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelLinkLogin 放弃进行中的 Link 登录（只接受主人的网页会话或设备）
+// (DELETE /api/v1/payments/link/login)
+func (_ Unimplemented) CancelLinkLogin(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BeginLinkLogin 开始登录 Link（设备码；只接受主人的网页会话或设备）
+// (POST /api/v1/payments/link/login)
+func (_ Unimplemented) BeginLinkLogin(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutPaymentsSettings 启用或停用付款后端（只接受主人的网页会话或设备）
+// (PUT /api/v1/payments/settings)
+func (_ Unimplemented) PutPaymentsSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -40564,6 +40927,118 @@ func (siw *ServerInterfaceWrapper) ListOwnerMemoryTopicVersions(w http.ResponseW
 	handler.ServeHTTP(w, r)
 }
 
+// GetPayments operation middleware
+func (siw *ServerInterfaceWrapper) GetPayments(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPayments(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InstallAlipayCli operation middleware
+func (siw *ServerInterfaceWrapper) InstallAlipayCli(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InstallAlipayCli(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AlipayWallet operation middleware
+func (siw *ServerInterfaceWrapper) AlipayWallet(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AlipayWallet(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignOutLink operation middleware
+func (siw *ServerInterfaceWrapper) SignOutLink(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignOutLink(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InstallLinkCli operation middleware
+func (siw *ServerInterfaceWrapper) InstallLinkCli(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InstallLinkCli(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelLinkLogin operation middleware
+func (siw *ServerInterfaceWrapper) CancelLinkLogin(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelLinkLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginLinkLogin operation middleware
+func (siw *ServerInterfaceWrapper) BeginLinkLogin(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginLinkLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutPaymentsSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutPaymentsSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutPaymentsSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
@@ -47730,6 +48205,30 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/antigravity/quota/refresh", wrapper.RefreshAntigravityQuota)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/payments", wrapper.GetPayments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/payments/settings", wrapper.PutPaymentsSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/payments/alipay/install", wrapper.InstallAlipayCli)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/payments/alipay/wallet", wrapper.AlipayWallet)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/payments/link/install", wrapper.InstallLinkCli)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/payments/link/login", wrapper.CancelLinkLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/payments/link/login", wrapper.BeginLinkLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/payments/link/account", wrapper.SignOutLink)
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/mcp/servers/{name}", wrapper.PutMcpServer)

@@ -264,7 +264,7 @@ func (s *Service) assistantToolSet(ctx context.Context, row db.Thread, restricte
 		Main:       row.Main == 1,
 		Views:      !restricted && s.generativeUI(ctx),
 		NoComputer: key == "",
-		Alipay:     s.alipay != nil,
+		Alipay:     s.currentAlipay() != nil,
 		Computer:   s.computerDefs(ctx, key),
 	}
 }

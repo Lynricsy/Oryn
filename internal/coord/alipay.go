@@ -37,8 +37,15 @@ type Alipay interface {
 	PaymentStatus(ctx context.Context, orderNo, link string) (alipay.Output, error)
 }
 
-// SetAlipay 设置支付宝；nil 时 alipay 组不出现。须在服务对外可用之前调用。
-func (s *Service) SetAlipay(a Alipay) { s.alipay = a }
+// SetAlipay 设置支付宝客户端的提供函数。须在服务对外可用之前调用。
+func (s *Service) SetAlipay(a func() Alipay) { s.alipay = a }
+
+func (s *Service) currentAlipay() Alipay {
+	if s.alipay == nil {
+		return nil
+	}
+	return s.alipay()
+}
 
 const (
 	// alipayLinkMax 是收银台链接或订单串的长度上限。
@@ -85,7 +92,8 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 	if c.Kind != threads.KindAssistant {
 		return failResult(errf("unknown_tool", "no tool named %q", c.Name))
 	}
-	if s.alipay == nil {
+	client := s.currentAlipay()
+	if client == nil {
 		return failResult(errf(CodeNotAvailable, "Alipay is not set up on this Oryn"))
 	}
 	var a struct {
@@ -111,16 +119,16 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 	case ToolAlipayWallet:
 		switch a.Action {
 		case "status":
-			out, err = s.alipay.WalletStatus(ctx)
+			out, err = client.WalletStatus(ctx)
 		case "open":
-			out, err = s.alipay.OpenWallet(ctx, code)
+			out, err = client.OpenWallet(ctx, code)
 		case "bind":
 			if code == "" {
 				return failResult(errf(CodeInvalid, "code is required for bind"))
 			}
-			out, err = s.alipay.BindWallet(ctx, code)
+			out, err = client.BindWallet(ctx, code)
 		case "manage":
-			out, err = s.alipay.ManageWallet(ctx)
+			out, err = client.ManageWallet(ctx)
 		default:
 			return failResult(errf(CodeInvalid, `action must be "status", "open", "bind" or "manage"`))
 		}
@@ -134,7 +142,7 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 		if (orderNo == "") == (link == "") {
 			return failResult(errf(CodeInvalid, "give exactly one of orderNo and paymentLink"))
 		}
-		out, err = s.alipay.PaymentStatus(ctx, orderNo, link)
+		out, err = client.PaymentStatus(ctx, orderNo, link)
 	}
 	if err != nil {
 		return failResult(errf(CodeUpstreamFailed, "%s", err.Error()))
@@ -170,14 +178,15 @@ func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summar
 // confirmAlipayPay 是 alipay_pay 的确认执行函数：主人批准后提交付款，会话标识用发起的对话。支付宝的业务失败以
 // upstream_failed 记，说明原样随结果消息回到对话。
 func (s *Service) confirmAlipayPay(ctx context.Context, row db.AssistantConfirmation, raw json.RawMessage) (string, error) {
-	if s.alipay == nil {
-		return "", errf(CodeNotAvailable, "Alipay is not set up on this Oryn")
+	client := s.currentAlipay()
+	if client == nil {
+		return "", errf(CodeNotAvailable, "支付宝已停用")
 	}
 	var a alipayPayArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", err
 	}
-	out, err := s.alipay.Pay(ctx, row.ThreadID, a.Link, a.Summary)
+	out, err := client.Pay(ctx, row.ThreadID, a.Link, a.Summary)
 	if err != nil {
 		return "", errf(CodeUpstreamFailed, "%s", err.Error())
 	}

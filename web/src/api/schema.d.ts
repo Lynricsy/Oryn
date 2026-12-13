@@ -4546,6 +4546,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bots 付款后端（支付宝 AI 付、Link 钱包）的状态
+         * @description 两个后端各自的启用开关、CLI 安装与版本、是否已交给 Bots；Link 另有账号、进行中的登录与本机 MCP 服务进程状态。
+         *     不含任何凭据。安装进行中时客户端轮询本接口看进度。
+         */
+        get: operations["getPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 启用或停用付款后端（只接受主人的网页会话或设备）
+         * @description 省略的字段不改。CLI 没装时启用 → 409 `not_installed`。启用、停用后全局助手与 Bots 的工具和 MCP 服务器随之更新，不必重启。
+         */
+        put: operations["putPaymentsSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/alipay/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 安装或更新 `alipay-bot`（后台作业，进度见状态里的 `alipay.binary.install`）
+         * @description 以支付宝的专用 HOME 运行 `npx @alipay/agent-payment install-cli`，需要控制面本机有 Node.js。
+         *     已有进行中的安装 → 409 `install_busy`；`orynd.yaml` 配了 `alipay.bot_path` → 409 `path_configured`。
+         */
+        post: operations["installAlipayCli"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/alipay/wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 支付宝 AI 钱包的开通、绑定、查询与管理入口（只接受主人的网页会话或设备）
+         * @description `status` 查是否已开通；`open` 取开通链接与二维码；`bind` 提交支付宝给的 6 位授权码（`code` 必填）；`manage` 取管理、关闭 AI 付的入口。
+         *     支付宝的业务失败以 `failed: true` 返回，说明在 `text` 里。CLI 没装 → 409 `not_installed`；CLI 运行失败 → 502 `upstream_failed`。
+         */
+        post: operations["alipayWallet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/link/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 安装或更新 `link-cli`（后台作业，进度见状态里的 `link.binary.install`）
+         * @description 用 npm 把固定版本的 `@stripe/link-cli` 装进 Link 的专用目录，需要控制面本机有 Node.js。
+         *     已有进行中的安装 → 409 `install_busy`；`orynd.yaml` 配了 `link.cli_path` → 409 `path_configured`。
+         */
+        post: operations["installLinkCli"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/link/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始登录 Link（设备码；只接受主人的网页会话或设备）
+         * @description 返回的状态里 `link.login` 带验证地址与口令，主人在 Link App 里批准；控制面在后台等待批准，成功后 `link.account.state` 变成 `signed_in`、
+         *     `link.login` 消失。CLI 没装 → 409 `not_installed`；已登录 → 409 `already_signed_in`。
+         */
+        post: operations["beginLinkLogin"];
+        /** 放弃进行中的 Link 登录（只接受主人的网页会话或设备） */
+        delete: operations["cancelLinkLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/link/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 退出 Link 账号（删除控制面本机的 Link 凭据；只接受主人的网页会话或设备） */
+        delete: operations["signOutLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp/servers/{name}": {
         parameters: {
             query?: never;
@@ -12795,6 +12938,107 @@ export interface components {
             systemPlacement?: components["schemas"]["AntigravityPlacement"];
             /** @description 整体替换主人追加的规则 */
             cloakRules?: components["schemas"]["AntigravityCloakRule"][];
+        };
+        /** @description Bots 付款后端的状态 */
+        PaymentsStatus: {
+            /** @description 控制面本机能找到 `npm` 与 `npx`（Oryn 安装 CLI 需要） */
+            nodeAvailable: boolean;
+            alipay: components["schemas"]["PaymentsAlipay"];
+            link: components["schemas"]["PaymentsLink"];
+        };
+        PaymentsAlipay: {
+            /** @description 主人打开了开关 */
+            enabled: boolean;
+            /** @description 已交给 Bots（启用且 CLI 可用）：Bots 有 `alipay` 工具组 */
+            active: boolean;
+            binary: components["schemas"]["PaymentsBinary"];
+        };
+        PaymentsLink: {
+            /** @description 主人打开了开关 */
+            enabled: boolean;
+            /** @description 已交给 Bots：启用、已登录、服务进程在跑，且全局 `mcp.json` 里没有同名服务器 */
+            active: boolean;
+            binary: components["schemas"]["PaymentsBinary"];
+            account: components["schemas"]["PaymentsLinkAccount"];
+            login?: components["schemas"]["PaymentsLinkLogin"];
+            server: components["schemas"]["PaymentsLinkServer"];
+            /** @description 交给 Bots 的 MCP 服务器名（`wallet_card` 用它） */
+            serverName: string;
+            /** @description 全局 `mcp.json` 里已有同名服务器：以它为准，托管的这个不交给 Bots */
+            conflict: boolean;
+        };
+        /** @description 一个付款 CLI */
+        PaymentsBinary: {
+            /** @description 空 = 没装 */
+            path?: string;
+            version?: string;
+            /** @description 由 Oryn 安装；为假且有 path 时来自 `orynd.yaml`（不能在这里安装） */
+            managed: boolean;
+            install?: components["schemas"]["PaymentsInstallJob"];
+        };
+        /** @description 最近一次安装或更新 */
+        PaymentsInstallJob: {
+            /** @enum {string} */
+            state: "running" | "done" | "failed";
+            version?: string;
+            /** @description 失败原因（含安装输出的末尾几行） */
+            error?: string;
+            startedAt: components["schemas"]["TimestampMs"];
+            finishedAt?: components["schemas"]["TimestampMs"];
+        };
+        PaymentsLinkAccount: {
+            /**
+             * @description `unknown` = CLI 没装或查询失败
+             * @enum {string}
+             */
+            state: "signed_out" | "signed_in" | "unknown";
+            error?: string;
+        };
+        /** @description 进行中（或刚失败）的设备码登录 */
+        PaymentsLinkLogin: {
+            /** @enum {string} */
+            state: "pending" | "expired" | "failed";
+            /** @description 在 Link App 里批准的地址 */
+            verificationUrl: string;
+            /** @description 核对用的口令（与 Link App 里显示的一致） */
+            phrase: string;
+            error?: string;
+            expiresAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 控制面本机的 `link-cli serve` 进程 */
+        PaymentsLinkServer: {
+            /** @enum {string} */
+            state: "stopped" | "starting" | "running" | "failed";
+            /** @description 只监听本机回环 */
+            url?: string;
+            /** @description 失败原因（含进程输出的末尾几行） */
+            error?: string;
+        };
+        PaymentsSettingsPatch: {
+            alipayEnabled?: boolean;
+            linkEnabled?: boolean;
+        };
+        AlipayWalletRequest: {
+            /** @enum {string} */
+            action: "status" | "open" | "bind" | "manage";
+            /** @description `bind` 时必填的授权码 */
+            code?: string;
+        };
+        AlipayWalletResult: {
+            /** @description 支付宝回复的 Markdown 原文（链接、单号原样） */
+            text: string;
+            /** @description 支付宝报告业务失败 */
+            failed: boolean;
+            images: components["schemas"]["AlipayWalletImage"][];
+        };
+        AlipayWalletImage: {
+            /** @enum {string} */
+            mime: "image/png" | "image/jpeg";
+            /**
+             * Format: byte
+             * @description base64
+             */
+            data: string;
         };
         /** @description 一次 `agy` 安装或更新 */
         AntigravityInstallJob: {
@@ -26344,6 +26588,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AntigravityStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPayments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putPaymentsSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentsSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 更新后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    installAlipayCli: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已开始；返回当前状态 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    alipayWallet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlipayWalletRequest"];
+            };
+        };
+        responses: {
+            /** @description 支付宝的回复 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlipayWalletResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    installLinkCli: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已开始；返回当前状态 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    beginLinkLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 带验证地址的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelLinkLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    signOutLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
                 };
             };
             default: components["responses"]["Error"];

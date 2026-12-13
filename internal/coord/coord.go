@@ -138,8 +138,8 @@ type Service struct {
 	// 卡号，用来拒绝把它带进别的工具（wallet.go）。
 	wallet      Wallet
 	walletCards walletGuard
-	// alipay 调用支付宝 alipay-bot（SetAlipay 设置）；nil 时 alipay 组不出现（alipay.go）。
-	alipay Alipay
+	// alipay 提供当前启用的支付宝客户端；停用时 alipay 组不出现（alipay.go）。
+	alipay func() Alipay
 	// models 是中央模型目录与内置子代理来源（SetModelCatalog 设置）；nil 时 list_models 返回 coordinator_unavailable。
 	models ModelCatalog
 	// refreshPolicy 以当前设置刷新协调宿主的出站策略（M19；orbs 为 nil 时为 nil，测试可替换）。

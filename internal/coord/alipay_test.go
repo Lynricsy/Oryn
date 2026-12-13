@@ -67,7 +67,7 @@ func TestAlipayWalletAndStatus(t *testing.T) {
 		"bind":   {Text: "授权码错误", Failed: true},
 		"query":  {Text: "支付成功"},
 	}}
-	e.c.SetAlipay(fa)
+	e.c.SetAlipay(func() Alipay { return fa })
 	assert.True(t, e.c.assistantToolSet(e.ctx, e.row(conv.ID), false).Alipay)
 
 	res = e.call(conv, ToolAlipayWallet, `{"action":"status"}`, true)
@@ -113,7 +113,8 @@ func TestAlipayPayConfirm(t *testing.T) {
 	fa := &fakeAlipay{out: map[string]alipay.Output{
 		"pay": {Text: "请使用支付宝扫码完成支付\n订单号：2026121122001", Images: []alipay.Image{{Name: "pay.png", Mime: "image/png", Data: []byte("\x89PNG")}}},
 	}}
-	e.c.SetAlipay(fa)
+	var current Alipay = fa
+	e.c.SetAlipay(func() Alipay { return current })
 
 	errText(t, e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x"}`, true), CodeInvalid)
 	errText(t, e.call(conv, ToolAlipayPay, `{"paymentLink":"https://a\nb","intentSummary":"x"}`, true), CodeInvalid)
@@ -145,4 +146,12 @@ func TestAlipayPayConfirm(t *testing.T) {
 	msg = <-results
 	assert.Contains(t, msg, "approved but failed: "+CodeUpstreamFailed)
 	assert.Contains(t, msg, "订单已关闭")
+	assert.Len(t, fa.taken(), 1)
+
+	id = pay()
+	current = nil
+	assert.False(t, e.c.assistantToolSet(e.ctx, e.row(conv.ID), false).Alipay)
+	e.c.UIAnswered(e.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
+	assert.Contains(t, <-results, "approved but failed: "+CodeNotAvailable)
+	assert.Empty(t, fa.taken(), "待确认期间停用后不再提交")
 }

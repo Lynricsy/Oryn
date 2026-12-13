@@ -488,6 +488,57 @@ func mcpServerSpans(content []byte) (map[string][][2]int, error) {
 // Bot（经出站代理 /mcp/，每次 tools/call 过守门人）；工作 orb、runner 与项目层一律不下发（StripBotsOnlyMCP）。
 const MCPBotsOnlyKey = "botsOnly"
 
+// AddBotsOnlyMCP 给下发副本加一台仅 Bots 可用的 HTTP 服务器，不重编码原文件（特别是同名重复的 botsOnly 标记）。
+// addr 为空时只检查冲突。已定义的条目即使停用也不覆盖，disabledServers 里的名字同样保留给主人。
+func AddBotsOnlyMCP(content []byte, name, addr string) (out []byte, conflict bool, err error) {
+	if len(bytes.TrimSpace(content)) == 0 {
+		content = []byte("{}")
+	}
+	if _, err := ParseMCP(content, nil); err != nil {
+		return content, false, err
+	}
+	top, ok, err := jsonMembers(content)
+	if err != nil || !ok {
+		return content, false, errors.New("mcp.json: expected an object")
+	}
+	pos := bytes.IndexByte(content, '{') + 1
+	nested, comma := false, len(top) != 0
+	for _, m := range top {
+		switch m.key {
+		case "disabledServers":
+			var disabled []string
+			if err := json.Unmarshal(content[m.start:m.end], &disabled); err != nil {
+				return content, false, err
+			}
+			if slices.Contains(disabled, name) {
+				return content, true, nil
+			}
+		case "mcpServers":
+			servers, ok, err := jsonMembers(content[m.start:m.end])
+			if err != nil || !ok {
+				return content, false, errors.New("mcp.json: expected an mcpServers object")
+			}
+			if hasMember(servers, name) {
+				return content, true, nil
+			}
+			pos, nested, comma = m.start+1, true, len(servers) != 0
+		}
+	}
+	if addr == "" {
+		return content, false, nil
+	}
+	key, _ := json.Marshal(name)
+	u, _ := json.Marshal(addr)
+	entry := fmt.Sprintf(`%s:{"type":"http","url":%s,"botsOnly":true}`, key, u)
+	if !nested {
+		entry = `"mcpServers":{` + entry + `}`
+	}
+	if comma {
+		entry += ","
+	}
+	return spliceBytes(content, []byteSplice{{pos, pos, []byte(entry)}}), false, nil
+}
+
 // StripBotsOnlyMCP 删掉 mcp.json 里标了 botsOnly 的服务器条目，返回新内容与删掉的名字（按名字排序）。同名条目只要有
 // 一份标了就全部删掉（失败关闭）。只改动 mcpServers 对象内部：其余成员的字节与留下的条目原样保留。内容为空或没有要删的
 // 条目时 out 就是 content；不是合法 JSON 返回错误。

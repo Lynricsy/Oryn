@@ -40,6 +40,7 @@ import GitSettings from "./settings/GitSettings";
 import InputSettings from "./settings/InputSettings";
 import McpOAuthSettings from "./settings/McpOAuthSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
+import PaymentsSettings from "./settings/PaymentsSettings";
 import PrivacySettings from "./settings/PrivacySettings";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/registry";
 import SecretsSettings from "./settings/SecretsSettings";
@@ -58,6 +59,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	assistant: () => <AssistantSettings />,
 	bots: () => <BotsSettings />,
 	"assistant-gate": () => <GateSettings />,
+	payments: () => <PaymentsSettings />,
 	"agent-models": () => <RolesPage />,
 	antigravity: () => <AntigravitySettings />,
 	"agent-subagents": () => <SubagentsPage />,

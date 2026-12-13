@@ -45,6 +45,10 @@ func writeMCPAuthErr(w http.ResponseWriter, r *http.Request, err error) {
 	writeErr(w, r, err)
 }
 
+func isOwnerClient(p auth.Principal) bool {
+	return (p.Kind == auth.KindWeb && !p.Recovery) || p.Kind == auth.KindDevice
+}
+
 // requireOwnerClient 要求主人的网页会话或设备（不含恢复会话与助手）：取授权地址、登记 client secret 只能由主人在自己的
 // 客户端上做。
 func requireOwnerClient(w http.ResponseWriter, r *http.Request) bool {
@@ -52,7 +56,7 @@ func requireOwnerClient(w http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	if (p.Kind == auth.KindWeb && !p.Recovery) || p.Kind == auth.KindDevice {
+	if isOwnerClient(p) {
 		return true
 	}
 	WriteError(w, http.StatusForbidden, "forbidden", "只能由主人在自己的客户端上操作")

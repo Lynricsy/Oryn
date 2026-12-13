@@ -1567,43 +1567,59 @@ Hindsight API 的健康检查直接访问容器内 `/health/ready`，`dc up --wa
 
 停止本实例只操作 `oryn-prod*` 单元和 `/root/Oryn/hindsight/dc`；不要停止 `oryn-dev-*`、Docker 或 OpenResty。DNS 回滚工具 `/root/Oryn/ops/dns-manage.py rollback` 仅处理本次新增记录，并会拒绝覆盖后续修改。撤销 DNS 或站点前应先确认已无客户端与 Portal 使用这些域名。
 
-## 18. 支付宝 AI 付（Bots）
+## 18. Bots 的付款后端（支付宝 AI 付、Link）
 
-Bots 可以用主人开通的支付宝 AI 钱包，在支付宝收银台付款（行为见 [features.md「Bots 的支付宝」](features.md#bots-的支付宝)）。控制面在本机运行支付宝官方的 `alipay-bot` CLI（`@alipay/agent-payment` 的「办公智能体支付」），用专用的 HOME。开通凭据只在这个 HOME 里，orb 和协调宿主沙箱里都没有。
+Bots 可以用两个后端替主人付款：支付宝 AI 钱包（在支付宝收银台付款）和 Stripe 的 Link 钱包（一次性虚拟卡）。行为见 [features.md「Bots 的支付宝」](features.md#bots-的支付宝)与[「Bots 的钱包（Link）」](features.md#bots-的钱包link)。两个都在「设置 → 支付」里安装、启用、开通或登录，改动不用重启 orynd。
 
-### 安装
+控制面在本机以专用的 HOME 运行两个官方 CLI：支付宝的 `alipay-bot`（`@alipay/agent-payment` 的「办公智能体支付」）和 Stripe 的 `link-cli`。钱包凭据只在这两个 HOME 里，orb 和协调宿主沙箱里都没有。
 
-以运行 orynd 的账号执行（HOME 用下面配置里的 `home`）：
+### 前提
 
-```bash
-sudo env HOME=/var/lib/oryn/alipay npx -y @alipay/agent-payment@1.0.34 install-cli
-```
-
-装好的 CLI 在 `<home>/.local/bin/alipay-bot`。安装器还会改 `<home>/.bashrc` 里的 PATH，这一步对 orynd 没有影响。
-
-支付宝的 CLI 首次运行时会在 `<home>/.payguard/` 装好并拉起常驻的 PayGuard 安全进程（含 KyaTool 与 crashpad），崩溃转储写到**运行账号真实家目录**的 `~/.data/PayGuard/`。它们不受 orynd 管理，停用本功能后需要手动结束并删除。CLI 还会把二维码写到 `/tmp/openclaw/alipay-bot-cli/`，这个路径是写死的。orynd 读出二维码后会删掉这些文件。
+在设置页安装要求控制面本机的 PATH 里有 Node.js（`node`、`npm`、`npx`）。`link-cli` 是 Node 脚本，运行时同样需要 `node`。没有 Node.js 时设置页会提示；也可以在别处装好 CLI，在 `orynd.yaml` 里写路径（见下面各节的「安装」）。
 
 ### 配置
 
-`orynd.yaml` 的 `alipay` 段（不进「设置 → 控制面」，改完重启 orynd）：
+`orynd.yaml` 的 `alipay` 与 `link` 段（都可以不写；不进「设置 → 控制面」，改完重启 orynd）：
 
 ```yaml
 alipay:
-  bot_path: /var/lib/oryn/alipay/.local/bin/alipay-bot   # 空 = 不启用
-  home: ""                                              # 缺省 <data_dir>/alipay
+  bot_path: ""     # 空 = 用设置页安装的 CLI
+  home: ""         # 缺省 <data_dir>/alipay
+link:
+  cli_path: ""     # 空 = 用设置页安装的 CLI
+  dir: ""          # 缺省 <data_dir>/link
+  port: 0          # 缺省 54321
 ```
 
 | 键 | 默认 | 校验 | 含义 |
 |---|---|---|---|
-| `bot_path` | 空 | 绝对路径 | `alipay-bot` 的位置；空时 Bots 没有 `alipay` 工具组 |
-| `home` | `<data_dir>/alipay` | 绝对路径 | 运行 CLI 的 HOME，钱包凭据在这里；不存在时 orynd 建成 0700 |
+| `alipay.bot_path` | 空 | 绝对路径 | 自己安装的 `alipay-bot`；配了以后设置页不能安装或更新它 |
+| `alipay.home` | `<data_dir>/alipay` | 绝对路径 | 运行 `alipay-bot` 的 HOME，钱包凭据在这里；设置页安装的 CLI 在 `<home>/.local/bin/alipay-bot` |
+| `link.cli_path` | 空 | 绝对路径 | 自己安装的 `link-cli`；配了以后设置页不能安装或更新它 |
+| `link.dir` | `<data_dir>/link` | 绝对路径 | 设置页安装的 CLI 在 `<dir>/npm/bin/link-cli`；运行时的 HOME 是 `<dir>/home`，Link 凭据在 `<dir>/home/.config/link-cli-nodejs/config.json` |
+| `link.port` | `54321` | 1–65535 | `link-cli serve` 监听的本机回环端口 |
 
-CLI 只拿到 `HOME`、`PATH`（`<home>/.local/bin` 加系统目录）与 `LANG`，不继承 orynd 的其它环境变量。调用按顺序一次一个，单次最多 2 分钟。
+目录不存在时 orynd 建成 0700。两个 CLI 只拿到 `HOME`、`PATH` 与 `LANG`，不继承 orynd 的其它环境变量。
 
-### 开通
+### 支付宝
 
-不用在控制面上操作。主人对 Bot 说「开启支付宝支付功能」，Bot 会给出支付宝的开通链接和二维码，主人用手机支付宝扫码完成开通，Bot 再查一次状态确认；支付宝给了 6 位授权码时，告诉 Bot 完成绑定。所有 Bot 共用这一个钱包，报给支付宝的智能体名是 `Oryn`。
+- **安装**：「设置 → 支付 → 支付宝」点「安装」，orynd 以上面的 HOME 运行 `npx -y @alipay/agent-payment@1.0.34 install-cli`。自己安装时以运行 orynd 的账号执行同一条命令（`sudo env HOME=<home> npx -y @alipay/agent-payment@1.0.34 install-cli`），再把 `alipay.bot_path` 指向 `<home>/.local/bin/alipay-bot`。安装器会改 `<home>/.bashrc` 里的 PATH，对 orynd 没有影响。
+- **开通**：在设置页点「开通」，用手机支付宝扫出现的二维码完成开通（实测不需要授权码；支付宝给了 6 位授权码时点「输入授权码」）。也可以对 Bot 说「开启支付宝支付功能」，在对话里扫码。所有 Bot 共用这一个钱包，报给支付宝的智能体名是 `Oryn`。
+- **启用**：打开「启用支付宝 AI 付」，Bots 才有 `alipay` 工具组。
+- **PayGuard**：CLI 首次运行时会在 `<home>/.payguard/` 装好并拉起常驻的 PayGuard 安全进程（含 KyaTool 与 crashpad），崩溃转储写到**运行账号真实家目录**的 `~/.data/PayGuard/`。它们不受 orynd 管理，停用本功能后需要手动结束并删除。CLI 还会把二维码写到写死的 `/tmp/openclaw/alipay-bot-cli/`，orynd 读出后会删掉这些文件。
+- 调用按顺序一次一个，单次最多 2 分钟。
+
+### Link
+
+- **安装**：「设置 → 支付 → Link」点「安装」，orynd 用 npm 把固定版本的 `@stripe/link-cli` 装进 `<dir>/npm`（不装 link-cli 附带的 agent 技能）。自己安装时把 `link.cli_path` 指向装好的 `link-cli`，凭据仍在 `<dir>/home` 下。
+- **登录**：点「登录」，设置页显示验证地址、二维码和口令；在 Link App 里批准、核对口令一致即可，orynd 在后台等待批准（最长 15 分钟）。Link 只支持美国、加拿大的账户。
+- **启用**：打开「启用 Link 钱包」。已启用并登录后，orynd 在本机运行 `link-cli serve --port <port>`（只监听 `127.0.0.1`，进程意外退出时按 1–60 秒退避重启），并把它作为名为 `link`、标了 `botsOnly` 的 MCP 服务器交给全局助手与 Bots：协调宿主拿到的全局 `mcp.json` 里多这一条，磁盘上的文件不变，工作 orb 与 runner 拿不到。
+- **同名冲突**：全局 `mcp.json` 里已经有名为 `link` 的服务器时，以它为准，托管的这个不交给 Bots，设置页会提示。之前按旧文档自己跑 `link-cli serve` 的，删掉自己的条目、停掉自己的进程即可改用托管的；也可以继续用自己的，不启用这里的 Link。
+- 同一端口被别的进程占用时，服务进程显示「失败」和输出末尾，改 `link.port` 后重启 orynd。
 
 ### 备份与撤销
 
-`<home>` 里有钱包凭据，备份时和数据目录一起处理。要撤销授权，可以让 Bot 调 `alipay_wallet` 的 `manage` 取得支付宝的管理入口，也可以直接在支付宝里关闭 AI 付；之后删除 `<home>`，结束 PayGuard 进程。
+`alipay.home` 与 `link.dir` 里有钱包凭据，备份时和数据目录一起处理。
+
+- 支付宝：在设置页点「管理」取得支付宝里管理、关闭 AI 付的入口，也可以直接在支付宝里关闭；之后删除 `alipay.home`，结束 PayGuard 进程。
+- Link：在设置页点「退出」删除本机凭据，再到 Link App 里撤销这台设备的连接。

@@ -106,6 +106,7 @@ import { handleOrbFetch } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
+import { MockPayments } from "./payments";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
@@ -768,6 +769,7 @@ export class MockServer {
 	});
 	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
 	readonly antigravity = new MockAntigravity();
+	readonly payments = new MockPayments();
 	/** MCP 授权（M43）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
 	readonly mcpOAuth = new MockMcpOAuth({
 		projectExists: (id) => this.projects.some((x) => x.id === id),
@@ -1971,6 +1973,8 @@ export class MockServer {
 		if (mcpRes) return mcpRes;
 		const agyRes = await this.antigravity.handle(req, p, m);
 		if (agyRes) return agyRes;
+		const paymentsRes = await this.payments.handle(req, p, m);
+		if (paymentsRes) return paymentsRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",

@@ -1354,6 +1354,13 @@ type Passkey struct {
 	LastUsedAt *int64 `json:"lastUsedAt"`
 }
 
+type PaymentSetting struct {
+	ID            int64 `json:"id"`
+	AlipayEnabled int64 `json:"alipayEnabled"`
+	LinkEnabled   int64 `json:"linkEnabled"`
+	UpdatedAt     int64 `json:"updatedAt"`
+}
+
 type PortalSession struct {
 	IDHash         string `json:"idHash"`
 	WebSessionHash string `json:"webSessionHash"`
