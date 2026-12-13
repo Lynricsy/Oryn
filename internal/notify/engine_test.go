@@ -88,7 +88,7 @@ func TestErrorBodyAndDoneBody(t *testing.T) {
 	assert.Equal(t, "orb 启动失败", ns[0].Body)
 	assert.Equal(t, "", ns[0].Title, "标题跟线程走；为空时由各渠道按语言补「未命名线程」")
 
-	// done 的正文 = 最近一条有文本的 assistant 消息的摘要
+	// done 的正文 = 最近一条有文本的 assistant 消息转成的纯文本摘要（保留行）
 	g := newFixture(t)
 	tid := g.thread("数数")
 	for i, line := range []string{
@@ -106,7 +106,7 @@ func TestErrorBodyAndDoneBody(t *testing.T) {
 	g.done(tid)
 	ns = g.notifications()
 	require.Len(t, ns, 1)
-	assert.Equal(t, "结果 1 2 3", ns[0].Body)
+	assert.Equal(t, "结果\n1\n2\n3", ns[0].Body)
 	assert.Equal(t, "数数", ns[0].Title)
 	n := g.out.Notes()[0]
 	assert.Equal(t, "/t/"+tid, n.URL)

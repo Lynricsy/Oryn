@@ -605,7 +605,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
 	case KindDone:
-		p.Body = s.lastAssistantText(ctx, threadID)
+		p.Body = plainSummary(s.lastAssistantText(ctx, threadID), maxPushBody)
 	case KindError:
 		p.Body = pt.reason
 	case KindInput:
@@ -801,10 +801,14 @@ func (s *Service) Post(ctx context.Context, threadID, title, body string) error 
 }
 
 // PostThread 立即为线程生成一条通知（不去抖）：标题取线程标题，正文为 body；kind 只能是 done / input / error。
+// done 的正文按 Markdown 转成纯文本摘要（主线消息原文经它推送）；input / error 原样保留。
 // 线程不存在或已归档则不发。M14 的 GitHub 事件（PR 合并、回流暂停、CI 仍失败）经它送达。
 func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
+	}
+	if kind == KindDone {
+		body = plainSummary(body, maxPushBody)
 	}
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), Kind: kind, Body: body}
 	th, err := s.th.Get(ctx, threadID)
@@ -859,7 +863,7 @@ func pendingRow(d db.InsertNotificationDeliveryParams) db.NotificationDelivery {
 		Target: d.Target, Status: statusPending, NextAttemptAt: &next, CreatedAt: d.CreatedAt}
 }
 
-// lastAssistantText 返回最近一条有文本的 assistant 消息的摘要（≤200 字符），没有则空。
+// lastAssistantText 返回最近一条有文本的 assistant 消息的 Markdown 原文，没有则空。
 func (s *Service) lastAssistantText(ctx context.Context, threadID string) string {
 	rows, err := s.st.Reader().ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: threadID, Limit: 20})
 	if err != nil {
@@ -868,7 +872,7 @@ func (s *Service) lastAssistantText(ctx context.Context, threadID string) string
 	for _, r := range rows {
 		m, ok := transcript.ParseMessage(transcript.Entry{Seq: r.Seq, Type: "message", Payload: r.Payload})
 		if ok && m.Role == "assistant" && m.Text != "" {
-			return transcript.Snippet(m.Text, 200)
+			return m.Text
 		}
 	}
 	return ""
