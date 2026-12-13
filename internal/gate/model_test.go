@@ -186,7 +186,7 @@ func TestReviewFamilies(t *testing.T) {
 				got, err = CallTool(ctx, memory.ModelUpstream{Family: tc.fam, Forward: fwd},
 					"gpt-guard", "SYS", "USER", classifyTool, time.Second)
 			} else {
-				got, err = CallToolVia(ctx, fwd, tc.proto, "gpt-guard", "SYS", "USER", classifyTool, time.Second)
+				got, err = CallToolVia(ctx, fwd, tc.proto, "gpt-guard", "", "SYS", "USER", classifyTool, time.Second)
 			}
 			if err != nil {
 				t.Fatalf("CallTool: %v", err)
@@ -375,11 +375,11 @@ func TestCallTextFamilies(t *testing.T) {
 // TestCallTextSharesPrefix 断言两阶段的请求在系统提示与消息部分逐字节一致（前缀可命中缓存）。
 func TestCallTextSharesPrefix(t *testing.T) {
 	for _, p := range []Protocol{ProtocolChat, ProtocolResponses, ProtocolAnthropic, ProtocolGemini} {
-		_, text, err := buildRequest(p, "m", "SYS", "USER", nil)
+		_, text, err := buildRequest(p, "m", "SYS", "USER", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, tool, err := buildRequest(p, "m", "SYS", "USER", &classifyTool)
+		_, tool, err := buildRequest(p, "m", "SYS", "USER", &classifyTool, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

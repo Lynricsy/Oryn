@@ -40,15 +40,15 @@ func (c *Caller) Models(ctx context.Context) ([]ModelRef, error) {
 	return models, nil
 }
 
-// CallTool 用模型 m 在一轮对话里强制调用 tool，返回工具参数（JSON 对象）：先查 AI 数据同意，再解析上游与协议，
-// 单次超时 timeout。错误同 CallToolVia（没有调用工具时包装 ErrNoToolCall）。
+// CallTool 用模型 m（按 m.Level 写思考参数）在一轮对话里调用 tool，返回工具参数（JSON 对象）：先查 AI 数据同意，
+// 再解析上游与协议，单次超时 timeout。错误同 CallToolVia（没有调用工具时包装 ErrNoToolCall）。
 func (c *Caller) CallTool(ctx context.Context, m ModelRef, system, user string, tool ToolSpec,
 	timeout time.Duration) (json.RawMessage, error) {
 	fwd, proto, err := c.cfg.route(ctx, m, "")
 	if err != nil {
 		return nil, err
 	}
-	return CallToolVia(ctx, fwd, proto, m.ID, system, user, tool, timeout)
+	return CallToolVia(ctx, fwd, proto, m.ID, m.Level, system, user, tool, timeout)
 }
 
 // route 为模型 m 查同意、解析上游，返回转发器与协议；override 非空时覆盖按协议族选出的协议（评测用）。
