@@ -3,10 +3,11 @@ package com.lynricsy.oryn.mobile
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.net.URLEncoder
 
 /**
- * M5 推送载荷：`{"v":1,"id","kind","title","body","url","tag","actions"?}`；`url` 为站内路径（线程 `/t/<threadId>`，
- * 无线程的系统通知如预算 `/stats/usage`、定时 `/settings/automations`）。可一触作答的 `input` 带
+ * M5 推送载荷：`{"v":1,"id","kind","title","body","url","tag","actions"?}`；`url` 为站内路径，
+ * 支持的通知落点见 [deepLink]。可一触作答的 `input` 带
  * `actions: [{i, label, role?}]`（2–3 个，`role` 只有 confirm 的 `yes` / `no`）；撤回消息为
  * `{"v":1,"kind":"withdraw","id","tag"}`（见 [withdrawal]）。
  * UnifiedPush 送来的是解密后的 JSON 字节；FCM 的 data 字段同名、值全为字符串，
@@ -47,8 +48,13 @@ object PushPayload {
   private const val MIN_ACTIONS = 2
   private const val MAX_ACTIONS = 3
 
-  private val THREAD_PATH = Regex("^/t/([^/?#]+)$")
-  private val THREAD_LINK = Regex("^/t/(T-[0-9a-fA-F-]{36})$")
+  private val THREAD_PATH = Regex("^/t/[^/?#]+$")
+  private val THREAD_LINK = Regex("^/t/T-[0-9a-fA-F-]{36}$")
+  private val ASSISTANT_THREAD_LINK = Regex("^/assistant/T-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$")
+  private val BOT_LINK = Regex("^/assistant/b/bot_[0-9A-Za-z]{1,40}$")
+  private val ROOM_LINK = Regex("^/assistant/rooms/room_[0-9A-Z]{26}$")
+  private const val RESEARCH = "/settings/assistant"
+  private const val GIT = "/settings/git"
   private val TITLE_CARD = Regex("^(\\S+) ([A-Z0-9]{1,6}): (\\S.*)$")
   private val VALID_COLORS = setOf("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink")
 
@@ -133,7 +139,7 @@ object PushPayload {
   fun effectiveAvatar(model: Model): Avatar {
     model.avatar?.let { return it }
     return when {
-      under(model.path, "/settings/assistant") || under(model.path, "/assistant") ->
+      under(model.path, RESEARCH) || under(model.path, "/assistant") ->
         Avatar(kind = AVATAR_ASSISTANT)
       model.path.startsWith("/t/") ->
         Avatar(kind = AVATAR_THREAD, icon = parseTitleCardIcon(model.title))
@@ -199,36 +205,47 @@ object PushPayload {
     null
   }
 
-  /**
-   * 与服务端同规则：线程路径取线程 id 末 12 位；`/stats…` → `oryn-budget`；`/settings/automations…` →
-   * `oryn-automations`；其余用通知 id。`host_notify` 与推送因此落在同一条通知上（载荷自带 `tag` 时以载荷为准）。
-   */
-  fun tagFor(path: String, id: String): String {
-    val thread = THREAD_PATH.find(path)?.groupValues?.get(1)
-    return when {
-      thread != null -> "oryn-" + thread.takeLast(12)
-      under(path, STATS) -> "oryn-budget"
-      under(path, AUTOMATIONS) -> "oryn-automations"
-      else -> "oryn-$id"
-    }
+  /** 通知合并按服务端规则。Bot 主线的本地通知只有 botId，推送自带的线程 tag 仍以载荷为准（撤回依赖它）。 */
+  fun tagFor(path: String, id: String): String = when {
+    under(path, STATS) || path == RESEARCH -> "oryn-budget"
+    under(path, AUTOMATIONS) || path == GIT -> "oryn-automations"
+    THREAD_PATH.matches(path) -> "oryn-" + path.substringAfterLast('/').takeLast(12)
+    else -> conversationId(path) ?: "oryn-$id"
+  }
+
+  /** 快捷方式只能按落点认会话，不能让推送的 tag 或头像覆盖其它会话（尤其是全局助手的直达分享目标）。 */
+  fun shortcutId(path: String): String = when {
+    path == RESEARCH -> "oryn-settings-assistant"
+    path == GIT -> "oryn-settings-git"
+    under(path, STATS) -> "oryn-budget"
+    under(path, AUTOMATIONS) -> "oryn-automations"
+    else -> conversationId(path) ?: "oryn-open"
+  }
+
+  private fun conversationId(path: String): String? = when {
+    THREAD_LINK.matches(path) || ASSISTANT_THREAD_LINK.matches(path) -> "oryn-" + path.takeLast(12)
+    ROOM_LINK.matches(path) -> "oryn-room-" + path.takeLast(12)
+    BOT_LINK.matches(path) -> "oryn-" + path.substringAfterLast('/')
+    else -> null
   }
 
   /**
-   * 通知点击的深链接：合法线程路径 → `oryn://thread/<id>`；`/stats…` → `oryn://stats`；
-   * `/settings/automations…` → `oryn://automations`；其余回首页。深链接来源不可信，落点是封闭集合，不透传任意路径。
+   * 旧线程、统计、自动化沿用原来的别名；助手对话、Bot 主线、房间与指定设置页走 `go`。
+   * 只编码白名单中的完整路径，不能把任意载荷透传给通用的 `go` 入口。
    */
-  fun deepLink(path: String): String {
-    val thread = THREAD_LINK.find(path)?.groupValues?.get(1)
-    return when {
-      thread != null -> "oryn://thread/$thread"
-      under(path, STATS) -> "oryn://stats"
-      under(path, AUTOMATIONS) -> "oryn://automations"
-      else -> "oryn://open"
-    }
+  fun deepLink(path: String): String = when {
+    THREAD_LINK.matches(path) -> "oryn://thread/" + path.substringAfterLast('/')
+    under(path, STATS) -> "oryn://stats"
+    under(path, AUTOMATIONS) -> "oryn://automations"
+    path == RESEARCH || path == GIT || ASSISTANT_THREAD_LINK.matches(path) ||
+      BOT_LINK.matches(path) || ROOM_LINK.matches(path) ->
+      "oryn://go?path=" + URLEncoder.encode(path, "UTF-8")
+    else -> "oryn://open"
   }
 
-  /** 合法线程路径 `/t/<T-…>` 的完整线程 id；其余 null（会话快捷方式据此登记为直达分享目标）。 */
-  fun threadOf(path: String): String? = THREAD_LINK.find(path)?.groupValues?.get(1)
+  /** 只有 `/t/<T-…>` 与 `/assistant/<T-…>` 带完整线程 id，才可同时登记为直达分享目标。 */
+  fun threadOf(path: String): String? =
+    if (THREAD_LINK.matches(path) || ASSISTANT_THREAD_LINK.matches(path)) path.substringAfterLast('/') else null
 
   private const val STATS = "/stats"
   private const val AUTOMATIONS = "/settings/automations"

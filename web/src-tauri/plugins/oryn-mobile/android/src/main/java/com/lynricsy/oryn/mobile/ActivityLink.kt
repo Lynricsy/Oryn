@@ -19,6 +19,9 @@ class ActivityLink {
   /** 新 WebView 绑定时的结果：`url` 为销毁前所在地址。 */
   data class Rebound(val url: String?)
 
+  /** 需要 Rust 重建主窗口；`url` 为这次启动的深链，与 [Rebound] 的恢复地址分开。 */
+  data class Creation(val url: String?)
+
   private var bound = false
   @Volatile private var detached = false
   private var urlBefore: String? = null
@@ -33,8 +36,13 @@ class ActivityLink {
     if (!changingConfigurations) detached = true
   }
 
-  /** 新 Activity 的 `onCreate`。返回 `true` = 先前的 Activity 已被销毁（不是配置变更）、主窗口没了，要让 Rust 重建。 */
-  fun activityCreated(): Boolean = detached
+  /** 冷启动与 onNewIntent 由 deep-link 插件处理。只在同进程新建窗口时补送新 VIEW，不重放恢复任务的旧 Intent。 */
+  fun activityCreated(action: String?, data: String?, restored: Boolean, fromHistory: Boolean): Creation? {
+    if (!detached) return null
+    val view = action == "android.intent.action.VIEW" || action == "org.chromium.arc.intent.action.VIEW"
+    val url = data?.takeIf { view && !restored && !fromHistory && it.startsWith("oryn://", ignoreCase = true) }
+    return Creation(url)
+  }
 
   /** 新 Activity 的主 WebView 已建好并绑定。第一次绑定返回 `null`，之后返回 [Rebound]。 */
   fun webViewBound(): Rebound? {

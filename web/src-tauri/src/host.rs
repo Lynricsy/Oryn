@@ -483,23 +483,48 @@ fn refresh_window_soon(app: &AppHandle) {
     });
 }
 
-/// 托盘 / 通知 / 深链接共用：显示主窗口；远程页面就绪 → 发 `navigate`，否则存为待开路径。
+/// 先在导航锁内记录到达顺序，再做可能阻塞的窗口操作；未就绪或未接收时留给下一次握手。
 pub fn open_path(app: &AppHandle, path: &str) {
-    let path = crate::session::valid_app_path(path);
-    show_main(app);
-    let Some(d) = desktop(app) else { return };
-    let delivered = {
-        let mut nav = d.nav();
-        if nav.web_ready {
-            true
-        } else {
-            nav.pending = Some(path.clone());
-            false
-        }
+    let path = if crate::session::is_app_path(path) {
+        path
+    } else {
+        "/"
     };
-    if delivered {
-        emit(app, json!({"type": "navigate", "path": path}));
-    }
+    let Some(d) = desktop(app) else { return };
+    let delivery = d.nav().queue(path);
+    deliver_path(app, &d, path, delivery);
+}
+
+pub fn deliver_path(app: &AppHandle, d: &Desktop, path: &str, delivery: crate::session::Delivery) {
+    // 移动端由系统唤起 Activity，插件回调可在 Java UI 线程上，不能同步再调窗口。
+    #[cfg(desktop)]
+    show_main(app);
+    let seq = delivery.seq;
+    let current = delivery.ready && d.nav().is_current(seq);
+    let delivered = current && main_window(app).is_some_and(|w| {
+        let detail = json!({"type": "navigate", "path": path, "intentSeq": seq});
+        if !delivery.ack {
+            // 旧页面没有确认能力，保持原来的一次投递语义。
+            if w.eval(webview::event_script(&detail)).is_ok() {
+                d.nav().delivered(seq);
+                return true;
+            }
+            return false;
+        }
+        // dispatchEvent 仅在页面监听器接收这次导航并 preventDefault 后返回 false。
+        let script = format!(
+            "!window.dispatchEvent(new CustomEvent('oryn:host',{{detail:{detail},cancelable:true}}))"
+        );
+        let nav = Arc::downgrade(&d.nav);
+        w.eval_with_callback(script, move |accepted| {
+            if accepted == "true" {
+                if let Some(nav) = nav.upgrade() {
+                    nav.lock().unwrap_or_else(|e| e.into_inner()).delivered(seq);
+                }
+            }
+        })
+        .is_ok()
+    });
     eventlog::log("open", json!({"path": path, "delivered": delivered}));
 }
 
@@ -558,6 +583,7 @@ fn deliver_share(app: &AppHandle, d: Arc<Desktop>) {
 /// 绝不直接发起连接（见 [`Core::propose`]）。
 pub fn propose_from_link(app: &AppHandle, server: String) {
     let Some(d) = desktop(app) else { return };
+    #[cfg(desktop)]
     show_main(app);
     tauri::async_runtime::spawn(async move {
         d.core.lock().await.propose(&server);
@@ -680,15 +706,45 @@ async fn finish_enter_unlocked(
 }
 
 /// 启动状态机：已配对时在锁外完成 `app_session` 请求。
-pub async fn run_start(d: Arc<Desktop>, cli_server: Option<String>) {
+pub async fn run_start(
+    d: Arc<Desktop>,
+    #[cfg(desktop)] cli_server: Option<String>,
+    #[cfg(mobile)] wired: tokio::sync::oneshot::Receiver<()>,
+) {
     let (prep, api) = {
         let mut core = d.core.lock().await;
         (core.begin_start(), core.api())
     };
     let next = match prep {
+        #[cfg(desktop)]
         Ok(Some(req)) => finish_enter_unlocked(&d, Ok(Some(req)), api).await,
+        #[cfg(mobile)]
+        Ok(req) => {
+            let prefetched = match req {
+                Some(req) => {
+                    let result = api.app_session(&req.server, &req.token).await;
+                    Some((req.gen, req.server, result))
+                }
+                None => None,
+            };
+            // 移动端 WebView 异步创建，wry 在建好前会直接丢掉 navigate。
+            if wired.await.is_err() {
+                return;
+            }
+            d.webview_up.wait().await;
+            match prefetched {
+                Some((gen, server, result)) => {
+                    d.core.lock().await.finish_enter_app(gen, server, result)
+                }
+                None => Next::Idle,
+            }
+        }
         Err(next) => next,
-        Ok(None) => d.core.lock().await.start(cli_server.as_deref()).await,
+        #[cfg(desktop)]
+        Ok(None) => match cli_server {
+            Some(server) => d.core.lock().await.connect(&server).await,
+            None => Next::Idle,
+        },
     };
     schedule(d, next);
 }
@@ -750,6 +806,8 @@ pub struct HostReady {
     pub visible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent_seq: Option<u64>,
 }
 
 #[cfg(desktop)]
@@ -870,10 +928,14 @@ pub async fn launcher_state(app: AppHandle, d: State<'_, Arc<Desktop>>) -> Res<L
     }
     // 已进入过应用却又回到连接页 = WebView 被重建（Activity 重建）：重新换取会话回到应用
     #[cfg(mobile)]
-    if matches!(info.state, LauncherState::Connected { .. }) {
+    if matches!(info.state, LauncherState::Connected { .. }) || d.nav().interrupted {
         let d = d.inner().clone();
         tauri::async_runtime::spawn(async move {
-            let next = d.core.lock().await.launcher_loaded().await;
+            let (prep, api) = {
+                let mut core = d.core.lock().await;
+                (core.begin_launcher_loaded(), core.api())
+            };
+            let next = finish_enter_unlocked(&d, prep, api).await;
             schedule(d, next);
         });
     }
@@ -940,6 +1002,7 @@ pub async fn host_ready(
     bridge: u32,
     lang: String,
     path: String,
+    navigation_ack: Option<bool>,
     d: State<'_, Arc<Desktop>>,
 ) -> Res<HostReady> {
     let origin = main_window(&app)
@@ -947,7 +1010,11 @@ pub async fn host_ready(
         .map(|u| u.origin().ascii_serialization())
         .unwrap_or_default();
     d.note_ready(&origin, &path);
-    let pending_path = d.core.lock().await.host_ready(&origin, bridge, &lang);
+    let (pending_path, intent_seq) =
+        d.core
+            .lock()
+            .await
+            .host_ready(&origin, bridge, &lang, navigation_ack.unwrap_or(false));
     d.set_prefs(|p| p.lang = Lang::from_tag(&lang));
     #[cfg(desktop)]
     let visible = {
@@ -970,6 +1037,7 @@ pub async fn host_ready(
         bridge: BRIDGE,
         visible,
         pending_path,
+        intent_seq,
     })
 }
 

@@ -1132,24 +1132,19 @@ mod android {
                     );
                 }
             }
-            // 插件已重新绑定新的 Activity / WebView；重建前所在的服务器页面作为待开路径，
-            // 新连接页的 `launcher_state` 恢复会话时（或之后新页面的 host_ready）带走
+            // wry 在 setWebView → onWebViewCreate 同步报改绑，然后才加载连接页。
+            // 直接在导航锁下记下这一轮恢复候选，不排队等会话锁而错过本轮换码。
             Event::Recreated { url } => {
-                tauri::async_runtime::spawn(async move {
-                    let server = d.core.lock().await.config().server_url.clone();
-                    let path = url
-                        .as_deref()
-                        .and_then(|u| mobile_logic::recreated_path(u, server.as_deref()));
-                    eventlog::log("webview.recreated", json!({"path": path}));
-                    if let Some(path) = path {
-                        let mut nav = d.nav();
-                        if nav.pending.is_none() {
-                            nav.pending = Some(path);
-                        }
-                    }
-                });
+                let mut nav = d.nav();
+                let path = nav.recreated(url.as_deref());
+                eventlog::log("webview.recreated", json!({"path": path}));
             }
-            Event::Activity => {
+            Event::Activity { url } => {
+                // Activity 可能先于旧窗口的 Destroyed 到达：不能把新 VIEW 发给即将消失的页面。
+                d.nav().web_ready = false;
+                if let Some(url) = url.as_deref().filter(|url| crate::is_deep_link(url)) {
+                    crate::deeplink::open_url(&app, url);
+                }
                 eventlog::log("lifecycle", json!({"state": "activity"}));
                 if step(&app, MainWindowLife::activity_created) {
                     recreate_main(&app);

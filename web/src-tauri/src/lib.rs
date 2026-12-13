@@ -313,11 +313,6 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     eventlog::log("app.start", json!({"version": version, "args": raw}));
 
     let config = Config::load(&dir);
-    let vault = if args.smoke {
-        Vault::file_only(&dir)
-    } else {
-        Vault::open(config.token_store, &dir)
-    };
 
     // 由开机自启拉起、开了启动时隐藏且已配对时先不显示主窗口（未配对时连接页必须可见）
     let visible = args.smoke
@@ -330,6 +325,11 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     let window = webview::create_main(&handle, &remote, visible)?;
     let launcher_url = window.url()?;
     host::wire_window(&handle, &window);
+    let vault = if args.smoke {
+        Vault::file_only(&dir)
+    } else {
+        Vault::open(config.token_store, &dir)
+    };
 
     let nav = SharedNav::default();
     let shell = TauriShell::new(handle.clone(), launcher_url, remote);
@@ -349,6 +349,21 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     let (shortcut_cfg, lang) = (core.config().shortcut.clone(), core.config().lang());
     let d = Arc::new(Desktop::new(core, nav, args.smoke, version));
     app.manage(d.clone());
+    for s in host::take_early_shares() {
+        d.intake.received(s);
+    }
+    deeplink::setup(&handle, !args.smoke);
+
+    let server = if args.smoke {
+        None
+    } else {
+        args.server.clone()
+    };
+    let start = d.clone();
+    tauri::async_runtime::spawn(async move {
+        host::run_start(start, server).await;
+    });
+
     // 分享出去的暂存区：冒烟模式放进临时目录，与正式运行互不干扰
     let cache = if args.smoke {
         Ok(smoke_dir())
@@ -393,31 +408,16 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     }
     let _ = d.shortcut.apply(&handle, &shortcut_cfg);
 
-    deeplink::setup(&handle, !args.smoke);
-
     // 分享进来：启动完成之前到的（macOS「打开方式」）与命令行里的文件；页面就绪时下发
     #[cfg(target_os = "macos")]
     {
         services_mac::install(&handle);
         handoff_mac::install(&handle);
     }
-    for s in host::take_early_shares() {
-        d.intake.received(s);
-    }
     if !args.smoke {
         let cwd = std::env::current_dir().unwrap_or_default();
         host::share_paths(&handle, &args.files_in(&cwd));
     }
-
-    let server = if args.smoke {
-        None
-    } else {
-        args.server.clone()
-    };
-    let start = d.clone();
-    tauri::async_runtime::spawn(async move {
-        host::run_start(start, server).await;
-    });
 
     if args.smoke {
         let watch = d.clone();
@@ -502,7 +502,7 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
 
     let nav = SharedNav::default();
     let shell = TauriShell::new(handle.clone(), launcher_url, remote);
-    let mut core = Core::new(
+    let core = Core::new(
         Arc::new(HttpApi),
         shell,
         eventlog::handle(),
@@ -514,22 +514,29 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
         api::platform(),
         false,
     );
-    // 已配对时把凭据读取与 app_session 网络往返和 WebView 初始化并行（T1/T2），WebView 就绪瞬间即可直接 navigate。
-    // 状态切到 Connecting 必须在 Desktop 交给 Tauri（manage）之前同步完成：连接页的 launcher_state 只能在那之后拿到锁，
-    // 首个快照必是启动画面，不会读到初始的 Connect 而闪出连接表单。网络请求留到下面的任务里发。
     // CI 的端到端检查（仅 debug 构建，见 mobile::e2e_url）：有地址时不预取，WebView 就绪后直接打开它
     #[cfg(debug_assertions)]
     let e2e = mobile::e2e_url(&handle);
-    #[cfg(debug_assertions)]
-    let begun = if e2e.is_some() {
-        None
-    } else {
-        core.begin_prefetch()
-    };
-    #[cfg(not(debug_assertions))]
-    let begun = core.begin_prefetch();
     let d = Arc::new(Desktop::new(core, nav, false, version));
     app.manage(d.clone());
+    // 已配对就立刻并行读凭据 / 换码。深链接、分享、推送接线与 WebView 就绪后才可提交导航。
+    let (wired, ready) = tokio::sync::oneshot::channel();
+    #[cfg(all(debug_assertions, target_os = "ios"))]
+    let demo = handle.clone();
+    let start = d.clone();
+    tauri::async_runtime::spawn(async move {
+        #[cfg(debug_assertions)]
+        if let Some(url) = e2e {
+            if ready.await.is_ok() {
+                start.webview_up.wait().await;
+                mobile::e2e_open(&start, &url).await;
+            }
+            return;
+        }
+        host::run_start(start, ready).await;
+        #[cfg(all(debug_assertions, target_os = "ios"))]
+        mobile::header_demo(&demo).await;
+    });
     // 分享出去的暂存区（Android 上 app_cache_dir 就是 `context.cacheDir`，与 FileProvider 的 cache-path 一致）
     if let Ok(cache) = handle.path().app_cache_dir() {
         d.share_out.init(&cache);
@@ -565,37 +572,7 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     }
 
     deeplink::setup(&handle, false);
-
-    let start = d.clone();
-    #[cfg(all(debug_assertions, target_os = "ios"))]
-    let demo = handle.clone();
-    tauri::async_runtime::spawn(async move {
-        let prefetch_fut = async move {
-            let (req, api) = begun?;
-            use crate::api::Api;
-            let res = api.app_session(&req.server, &req.token).await;
-            Some((req.gen, req.server, res))
-        };
-        let (_, prefetched) = tokio::join!(start.webview_up.wait(), prefetch_fut);
-        // CI 的端到端检查：mock Web UI 当作已配对的服务器直接打开
-        #[cfg(debug_assertions)]
-        if let Some(url) = e2e {
-            mobile::e2e_open(&start, &url).await;
-            return;
-        }
-        if let Some((gen, server, res)) = prefetched {
-            // 预取期间被别的操作换代时 finish_enter_app 作废结果，状态归那次操作
-            let next = start.core.lock().await.finish_enter_app(gen, server, res);
-            host::schedule(start, next);
-            #[cfg(all(debug_assertions, target_os = "ios"))]
-            mobile::header_demo(&demo).await;
-            return;
-        }
-        host::run_start(start, None).await;
-        // CI 的原生页头演示（仅 debug 构建；没设 ORYN_HEADER_DEMO 时立即返回）
-        #[cfg(all(debug_assertions, target_os = "ios"))]
-        mobile::header_demo(&demo).await;
-    });
+    let _ = wired.send(());
     Ok(())
 }
 

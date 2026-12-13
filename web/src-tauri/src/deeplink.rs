@@ -108,25 +108,53 @@ mod wiring {
         }
     }
 
-    /// 注册深链接回调；冷启动的链接作为待开路径；开发态与 AppImage 运行期注册协议（移动端协议是静态声明的）。
+    /// 先监听再读取冷启动快照；读快照期间有新事件则只处理事件，不再回放可能已过期的快照。
     pub fn setup(app: &AppHandle, register: bool) {
         let dl = app.deep_link();
-        if let Ok(Some(urls)) = dl.get_current() {
+        let handle_app = app.clone();
+        // on_open_url 可在持有插件 current 锁时回调；get_current 期间只缓存，不在锁内做窗口操作。
+        let startup = std::sync::Arc::new(std::sync::Mutex::new(Some(Vec::new())));
+        let live = startup.clone();
+        dl.on_open_url(move |event| {
+            let urls = event.urls();
+            if let Some(queue) = live.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                queue.extend(urls);
+                return;
+            }
+            for url in urls {
+                open_url(&handle_app, url.as_str());
+            }
+        });
+        let mut initial = dl.get_current().ok().flatten();
+        loop {
+            let urls = {
+                let mut startup = startup.lock().unwrap_or_else(|e| e.into_inner());
+                let queued = startup.take().unwrap_or_default();
+                let urls = if queued.is_empty() {
+                    initial.take().unwrap_or_default()
+                } else {
+                    initial = None;
+                    queued
+                };
+                if urls.is_empty() {
+                    break;
+                }
+                *startup = Some(Vec::new());
+                urls
+            };
             for url in urls {
                 open_url(app, url.as_str());
             }
         }
-        let handle_app = app.clone();
-        dl.on_open_url(move |event| {
-            for url in event.urls() {
-                open_url(&handle_app, url.as_str());
-            }
-        });
+        // Linux 的协议注册会启动 update-desktop-database / xdg-mime，不让它挡住主线程。
         #[cfg(any(windows, target_os = "linux"))]
         if register {
-            if let Err(e) = dl.register_all() {
-                eventlog::log("deeplink.register", json!({"error": e.to_string()}));
-            }
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = app.deep_link().register_all() {
+                    eventlog::log("deeplink.register", json!({"error": e.to_string()}));
+                }
+            });
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         let _ = register;
