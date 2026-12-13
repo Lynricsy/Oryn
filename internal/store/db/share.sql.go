@@ -794,7 +794,7 @@ func (q *Queries) ListMainFileTailLeaves(ctx context.Context, arg ListMainFileTa
 }
 
 const listModelSourceEntries = `-- name: ListModelSourceEntries :many
-SELECT seq, type, payload FROM entries
+SELECT seq, file, entry_id, parent_id, type, payload FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
   AND type IN ('model_change', 'custom')
   AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
@@ -807,9 +807,12 @@ type ListModelSourceEntriesParams struct {
 }
 
 type ListModelSourceEntriesRow struct {
-	Seq     int64  `json:"seq"`
-	Type    string `json:"type"`
-	Payload []byte `json:"payload"`
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Payload  []byte  `json:"payload"`
 }
 
 // Main-session model_change entries and Oryn model-source records up to until_seq (payload included).
@@ -823,7 +826,14 @@ func (q *Queries) ListModelSourceEntries(ctx context.Context, arg ListModelSourc
 	items := []ListModelSourceEntriesRow{}
 	for rows.Next() {
 		var i ListModelSourceEntriesRow
-		if err := rows.Scan(&i.Seq, &i.Type, &i.Payload); err != nil {
+		if err := rows.Scan(
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Payload,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

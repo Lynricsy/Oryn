@@ -94,7 +94,7 @@ ORDER BY seq;
 -- Main-session model_change entries and Oryn model-source records up to until_seq (payload included).
 -- Explicit type IN ('model_change', 'custom') matches partial index entries_main_model.
 -- name: ListModelSourceEntries :many
-SELECT seq, type, payload FROM entries
+SELECT seq, file, entry_id, parent_id, type, payload FROM entries
 WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
   AND type IN ('model_change', 'custom')
   AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)

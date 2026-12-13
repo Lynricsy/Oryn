@@ -79,7 +79,7 @@ import {
 } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
 import { showToast } from "../state/toasts";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 type Tab = "overview" | "desktop" | "files";
 const TABS: readonly Tab[] = ["overview", "desktop", "files"];
@@ -453,7 +453,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const name = useBotName(botId);
 	const status = useBotComputer(botId);
 	const action = useBotComputerAction(botId);

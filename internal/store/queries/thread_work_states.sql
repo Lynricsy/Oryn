@@ -36,6 +36,10 @@ SELECT * FROM thread_work_states WHERE thread_id = @thread_id ORDER BY project_i
 SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at
 FROM thread_work_states WHERE thread_id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)));
 
+-- name: ListThreadWorkSummariesByThread :many
+SELECT thread_id, project_id, state, uncommitted, uncommitted_truncated, unpushed, sampled_at, checked_at
+FROM thread_work_states WHERE thread_id = @thread_id ORDER BY project_id;
+
 -- Samples taken against a project's repo (re-checked after the project repo changes), whether the thread belongs to the
 -- project or mounts it as a linked repo.
 -- name: ListProjectThreadWorkStates :many

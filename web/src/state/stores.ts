@@ -37,6 +37,7 @@ import {
 	type OptimisticQueuedMessage,
 	prependEntries,
 	type QueueLane,
+	strictlyOrdered,
 	type ThreadViewState,
 } from "./thread-reducer";
 
@@ -71,6 +72,8 @@ export function useConnection<T>(selector: (s: ConnectionState) => T): T {
 
 export interface IndexState {
 	threads: Record<string, Thread>;
+	/** 本次补丁触及的线程；全量快照为 null。只供订阅者与紧邻的上一个状态比较。 */
+	threadPatch: readonly string[] | null;
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
@@ -83,32 +86,58 @@ export interface IndexState {
 
 export const indexStore = createStore<IndexState>((set) => ({
 	threads: {},
+	threadPatch: null,
 	orbs: {},
 	rev: 0,
 	loaded: false,
 	setAll: (threads, rev) =>
 		set({
 			threads: Object.fromEntries(threads.map((t) => [t.id, t])),
+			threadPatch: null,
 			rev,
 			loaded: true,
 		}),
 	patch: (upsert, remove, rev) =>
 		set((s) => {
+			if (!upsert.length && !remove.length) return { rev };
 			const threads = { ...s.threads };
-			for (const t of upsert) threads[t.id] = t;
-			for (const id of remove) delete threads[id];
-			return { threads, rev };
+			const threadPatch: string[] = [];
+			for (const t of upsert) {
+				threads[t.id] = t;
+				threadPatch.push(t.id);
+			}
+			for (const id of remove) {
+				delete threads[id];
+				threadPatch.push(id);
+			}
+			return { threads, threadPatch, rev };
 		}),
 	upsertThread: (thread) =>
-		set((s) => ({ threads: { ...s.threads, [thread.id]: thread } })),
+		set((s) =>
+			s.threads[thread.id] === thread
+				? s
+				: {
+						threads: { ...s.threads, [thread.id]: thread },
+						threadPatch: [thread.id],
+					},
+		),
 	upsertOrb: (orb) => set((s) => ({ orbs: { ...s.orbs, [orb.id]: orb } })),
 	removeThread: (id) =>
 		set((s) => {
+			if (!s.threads[id]) return s;
 			const threads = { ...s.threads };
 			delete threads[id];
-			return { threads };
+			return { threads, threadPatch: [id] };
 		}),
 }));
+
+/** 增量推送直接用补丁；重连全量替换时也要检查从快照消失的线程。 */
+export function changedThreadIds(s: IndexState, prev: IndexState) {
+	if (s.threadPatch && s.threadPatch !== prev.threadPatch) return s.threadPatch;
+	const ids = Object.keys(s.threads);
+	for (const id in prev.threads) if (!s.threads[id]) ids.push(id);
+	return ids;
+}
 
 export function useIndex<T>(selector: (s: IndexState) => T): T {
 	return useStore(indexStore, selector);
@@ -306,6 +335,31 @@ export function getThreadStore(threadId: string): StoreApi<ThreadStore> {
 				if (!m) {
 					i++;
 					continue;
+				}
+				// 连续补发只复制一次已加载的前缀。只合并严格递增的追加段；重叠或乱序
+				// 仍逐帧归约，保留同序号覆盖与行键交接的先后关系。
+				if (m.type === "entries" && messages[i + 1]?.type === "entries") {
+					let last = s.awaitingReplay ? 0 : (s.entries.at(-1)?.seq ?? 0);
+					let leafEntryId = m.msg.leafEntryId;
+					const pages: Entry[][] = [];
+					for (let j = i; j < messages.length; j++) {
+						const page = messages[j];
+						if (page?.type !== "entries") break;
+						const { entries } = page.msg;
+						if (!strictlyOrdered(entries, last)) break;
+						pages.push(entries);
+						last = entries.at(-1)?.seq ?? last;
+						leafEntryId = page.msg.leafEntryId ?? leafEntryId;
+					}
+					if (pages.length > 1) {
+						const entries: Entry[] = [];
+						for (const page of pages) {
+							for (const entry of page) entries.push(entry);
+						}
+						s = applyEntries(s, { entries, leafEntryId });
+						i += pages.length;
+						continue;
+					}
 				}
 				// 同批连续多条 message_update 合并为一次浅拷贝与批末 JSON 解析
 				if (

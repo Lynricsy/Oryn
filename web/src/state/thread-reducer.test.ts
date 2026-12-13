@@ -671,6 +671,83 @@ describe("帧覆盖面", () => {
 });
 
 describe("thread.snapshot", () => {
+	it("连续增量跨过整条替换与消息边界；工具参数保留上个可解析的残片", () => {
+		const s = applySnapshot(initialThreadState(TID), {
+			type: "thread.snapshot",
+			threadId: TID,
+			thread: { id: TID } as Thread,
+			agent: {
+				status: "ready",
+				pendingUi: [],
+				subagents: [],
+				live: [
+					upd({ type: "text_delta", contentIndex: 0, delta: "旧" }),
+					upd({ type: "text_delta", contentIndex: 0, delta: "文" }),
+					{
+						...upd({ type: "text_delta", contentIndex: 0, partial: {} }),
+						message: {
+							role: "assistant",
+							content: [{ type: "text", text: "新" }],
+						},
+					},
+					upd({ type: "text_delta", contentIndex: 0, delta: "内" }),
+					upd({ type: "text_delta", contentIndex: 0, delta: "容" }),
+					{ type: "message_end" },
+					{ type: "message_start", messageId: "m2" },
+					upd({ type: "thinking_delta", contentIndex: 0, delta: "思" }),
+					upd({ type: "thinking_delta", contentIndex: 0, delta: "考" }),
+					upd({ type: "thinking_end", contentIndex: 0 }),
+					upd({ type: "toolcall_start", contentIndex: 1 }),
+					upd({ type: "toolcall_delta", contentIndex: 1, delta: '{"x":1' }),
+					upd({ type: "toolcall_delta", contentIndex: 1, delta: "!" }),
+				],
+			},
+			lastSeq: 0,
+			transcriptRev: 0,
+			fullReplay: false,
+		});
+		expect(s.landing[0]?.message.content).toEqual([
+			{ type: "text", text: "新内容" },
+		]);
+		expect(s.liveMessage).toMatchObject({
+			rowKey: "live-1",
+			messageId: "m2",
+			endedBlocks: [0],
+			message: {
+				content: [
+					{ type: "thinking", thinking: "思考" },
+					{ type: "toolCall", arguments: { x: 1 } },
+				],
+			},
+			partialJson: { 1: '{"x":1!' },
+		});
+	});
+
+	it("从第二块恢复的连续增量沿用逐帧回放的空块与下标", () => {
+		const s = applySnapshot(initialThreadState(TID), {
+			type: "thread.snapshot",
+			threadId: TID,
+			thread: { id: TID } as Thread,
+			agent: {
+				status: "ready",
+				pendingUi: [],
+				subagents: [],
+				live: [
+					{ type: "message_start", messageId: "m1" },
+					upd({ type: "text_delta", contentIndex: 1, delta: "a" }),
+					upd({ type: "text_delta", contentIndex: 1, delta: "b" }),
+				],
+			},
+			lastSeq: 0,
+			transcriptRev: 0,
+			fullReplay: false,
+		});
+		expect(s.liveMessage?.message.content).toStrictEqual([
+			undefined,
+			{ type: "text", text: "ab" },
+		]);
+	});
+
 	it("迟到订阅者从 snapshot.live 拿到在途消息的已有帧", () => {
 		const s = applySnapshot(initialThreadState(TID), {
 			type: "thread.snapshot",
@@ -1305,6 +1382,24 @@ describe("oryn_entry_committed", () => {
 			timestamp,
 		}),
 		file,
+	});
+
+	it("乱序批次按 seq 展示，已结束消息仍按条目到达顺序交接行键", () => {
+		const s = frames(initialThreadState(TID), [
+			...say("A", 100),
+			commit("A", "a"),
+			...say("B", 200),
+			commit("B", "b"),
+		]);
+		const a = entryFor("a", 100);
+		const b = entryFor("b", 200);
+		const entries = [b, a];
+		const next = applyEntries(s, { entries });
+		expect(next.entries).toEqual([a, b]);
+		expect(entries).toEqual([b, a]);
+		expect(next.rowKeys).toEqual({ [b.seq]: s.liveMessage?.rowKey });
+		expect(next.landing).toEqual([]);
+		expect(next.liveMessage).toBeNull();
 	});
 
 	it("先提交帧后条目：时间戳不同也接替，行键沿用", () => {

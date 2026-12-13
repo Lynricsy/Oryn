@@ -451,6 +451,43 @@ func (q *Queries) InsertOrbSample(ctx context.Context, arg InsertOrbSampleParams
 	return err
 }
 
+const listFailedThreadOrbs = `-- name: ListFailedThreadOrbs :many
+SELECT o.id AS orb_id,
+    CAST(COALESCE((SELECT e.detail FROM orb_events e
+                   WHERE e.orb_id = o.id AND e.to_state = 'failed'
+                   ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
+FROM orbs o
+WHERE o.state = 'failed' AND o.id IN (SELECT orb_id FROM threads WHERE state = 'error' AND orb_id IS NOT NULL)
+`
+
+type ListFailedThreadOrbsRow struct {
+	OrbID  string `json:"orbId"`
+	Detail string `json:"detail"`
+}
+
+func (q *Queries) ListFailedThreadOrbs(ctx context.Context) ([]ListFailedThreadOrbsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedThreadOrbs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedThreadOrbsRow{}
+	for rows.Next() {
+		var i ListFailedThreadOrbsRow
+		if err := rows.Scan(&i.OrbID, &i.Detail); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIdleOrbCandidates = `-- name: ListIdleOrbCandidates :many
 SELECT o.id, o.state_changed_at, o.last_agent_activity_at, o.last_user_interaction_at,
        CAST(o.state = 'ready' AND o.computer = 0

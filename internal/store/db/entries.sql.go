@@ -85,8 +85,11 @@ func (q *Queries) GetEntryCursor(ctx context.Context, arg GetEntryCursorParams) 
 }
 
 const getTailStartSeq = `-- name: GetTailStartSeq :one
-SELECT CAST(CASE WHEN COUNT(*) < CAST(?1 AS INTEGER) THEN 0 ELSE MIN(seq) - 1 END AS INTEGER) AS start_seq
-FROM (SELECT seq FROM entries WHERE thread_id = ?2 ORDER BY seq DESC LIMIT CAST(?1 AS INTEGER))
+SELECT CAST(CASE WHEN CAST(?1 AS INTEGER) > 0 THEN
+    COALESCE((SELECT e.seq - 1 FROM entries e WHERE e.thread_id = ?2
+              ORDER BY e.seq DESC LIMIT 1 OFFSET (CAST(?1 AS INTEGER) - 1)), 0)
+    ELSE (SELECT MIN(t.seq) - 1 FROM entries t WHERE t.thread_id = ?2 AND CAST(?1 AS INTEGER) < 0)
+END AS INTEGER) AS start_seq
 `
 
 type GetTailStartSeqParams struct {
@@ -100,6 +103,22 @@ func (q *Queries) GetTailStartSeq(ctx context.Context, arg GetTailStartSeqParams
 	var start_seq int64
 	err := row.Scan(&start_seq)
 	return start_seq, err
+}
+
+const getThreadEntryCursor = `-- name: GetThreadEntryCursor :one
+SELECT last_seq, leaf_entry_id FROM threads WHERE id = ?1
+`
+
+type GetThreadEntryCursorRow struct {
+	LastSeq     int64   `json:"lastSeq"`
+	LeafEntryID *string `json:"leafEntryId"`
+}
+
+func (q *Queries) GetThreadEntryCursor(ctx context.Context, id string) (GetThreadEntryCursorRow, error) {
+	row := q.db.QueryRowContext(ctx, getThreadEntryCursor, id)
+	var i GetThreadEntryCursorRow
+	err := row.Scan(&i.LastSeq, &i.LeafEntryID)
+	return i, err
 }
 
 const listEntriesAfter = `-- name: ListEntriesAfter :many
@@ -146,7 +165,9 @@ func (q *Queries) ListEntriesAfter(ctx context.Context, arg ListEntriesAfterPara
 }
 
 const listEntriesBefore = `-- name: ListEntriesBefore :many
-SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3
+SELECT seq, file, entry_id, parent_id, type, ts, payload,
+       EXISTS(SELECT 1 FROM entries p WHERE p.thread_id = ?1 AND p.seq < ?2 LIMIT 1 OFFSET ?3) AS has_more
+FROM entries e WHERE e.thread_id = ?1 AND e.seq < ?2 ORDER BY e.seq DESC LIMIT ?3
 `
 
 type ListEntriesBeforeParams struct {
@@ -155,18 +176,28 @@ type ListEntriesBeforeParams struct {
 	Limit     int64  `json:"limit"`
 }
 
+type ListEntriesBeforeRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+	HasMore  bool    `json:"hasMore"`
+}
+
 // Earlier page (M19): rows before before_seq, newest first; the service reverses them.
-func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforeParams) ([]Entry, error) {
+func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforeParams) ([]ListEntriesBeforeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEntriesBefore, arg.ThreadID, arg.BeforeSeq, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Entry{}
+	items := []ListEntriesBeforeRow{}
 	for rows.Next() {
-		var i Entry
+		var i ListEntriesBeforeRow
 		if err := rows.Scan(
-			&i.ThreadID,
 			&i.Seq,
 			&i.File,
 			&i.EntryID,
@@ -174,7 +205,65 @@ func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforePa
 			&i.Type,
 			&i.Ts,
 			&i.Payload,
-			&i.Stale,
+			&i.HasMore,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEntriesRange = `-- name: ListEntriesRange :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload FROM entries
+WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4
+`
+
+type ListEntriesRangeParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	UpTo     int64  `json:"upTo"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListEntriesRangeRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+}
+
+func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangeParams) ([]ListEntriesRangeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEntriesRange,
+		arg.ThreadID,
+		arg.AfterSeq,
+		arg.UpTo,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntriesRangeRow{}
+	for rows.Next() {
+		var i ListEntriesRangeRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
 		); err != nil {
 			return nil, err
 		}
@@ -216,34 +305,41 @@ func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]Entr
 	return items, nil
 }
 
-const listReplayEntries = `-- name: ListReplayEntries :many
-SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4
+const listEntryPageAfter = `-- name: ListEntryPageAfter :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload,
+       EXISTS(SELECT 1 FROM entries p WHERE p.thread_id = ?1 AND p.seq > ?2 LIMIT 1 OFFSET ?3) AS has_more
+FROM entries e WHERE e.thread_id = ?1 AND e.seq > ?2 ORDER BY e.seq LIMIT ?3
 `
 
-type ListReplayEntriesParams struct {
+type ListEntryPageAfterParams struct {
 	ThreadID string `json:"threadId"`
 	AfterSeq int64  `json:"afterSeq"`
-	UntilSeq int64  `json:"untilSeq"`
 	Limit    int64  `json:"limit"`
 }
 
-// Snapshot replay includes subagents but must not load payloads appended after the snapshot.
-func (q *Queries) ListReplayEntries(ctx context.Context, arg ListReplayEntriesParams) ([]Entry, error) {
-	rows, err := q.db.QueryContext(ctx, listReplayEntries,
-		arg.ThreadID,
-		arg.AfterSeq,
-		arg.UntilSeq,
-		arg.Limit,
-	)
+type ListEntryPageAfterRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+	HasMore  bool    `json:"hasMore"`
+}
+
+// Probe the extra row on the covering (thread_id, seq) index in the same snapshot.
+// The uncorrelated EXISTS runs once; the next payload may be very large.
+func (q *Queries) ListEntryPageAfter(ctx context.Context, arg ListEntryPageAfterParams) ([]ListEntryPageAfterRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEntryPageAfter, arg.ThreadID, arg.AfterSeq, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Entry{}
+	items := []ListEntryPageAfterRow{}
 	for rows.Next() {
-		var i Entry
+		var i ListEntryPageAfterRow
 		if err := rows.Scan(
-			&i.ThreadID,
 			&i.Seq,
 			&i.File,
 			&i.EntryID,
@@ -251,7 +347,7 @@ func (q *Queries) ListReplayEntries(ctx context.Context, arg ListReplayEntriesPa
 			&i.Type,
 			&i.Ts,
 			&i.Payload,
-			&i.Stale,
+			&i.HasMore,
 		); err != nil {
 			return nil, err
 		}

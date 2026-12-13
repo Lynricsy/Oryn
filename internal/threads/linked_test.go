@@ -194,6 +194,7 @@ func TestLinkedReposFromArchiveAndFilter(t *testing.T) {
 	assert.Equal(t, "core", m[live.ID].LinkedRepos[0].MountName)
 	assert.Nil(t, m[plain.ID].LinkedRepos)
 	assert.Equal(t, "docs", m[saved.ID].LinkedRepos[0].MountName)
+	assert.Nil(t, m[saved.ID].Workspace, "导出中的归档只提供仓库来源，不显示已保存工作区")
 
 	onCore, err := lf.s.List(lf.ctx, ListFilter{LinkedProject: lf.core})
 	require.NoError(t, err)
@@ -214,6 +215,50 @@ func TestLinkedReposFromArchiveAndFilter(t *testing.T) {
 	require.Len(t, ups, 1)
 	assert.Equal(t, live.ID, ups[0].ID)
 	assert.Equal(t, apigen.LinkedRepoState("ready"), ups[0].LinkedRepos[0].State)
+}
+
+// 同一归档可挂在多条线程上。恢复状态只看最近的操作（时间相同按 id），不能先按 kind 过滤。
+func TestIndexSharedArchiveLatestMove(t *testing.T) {
+	f := newLinkedFixture(t)
+	src := f.orb("ready")
+	_, err := f.st.Q.InsertOrbRepo(f.ctx, db.InsertOrbRepoParams{OrbID: src, ProjectID: f.core, MountName: "core", CreatedAt: 1})
+	require.NoError(t, err)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := f.st.DB.ExecContext(f.ctx, query, args...)
+		require.NoError(t, err)
+	}
+	exec(`INSERT INTO workspace_archives (id, orb_id, provider_id, type, purpose, state, started_at, ready_at, expires_at, size_bytes)
+	      VALUES ('a', ?, 'p', 'medium', 'reclaim', 'ready', 1, 2, 99, 42)`, src)
+	exec(`INSERT INTO threads (id, state_changed_at, session_dir, created_at, updated_at, archived_at, workspace_archive_id, orb_id)
+	      VALUES ('old', 1, '/x', 1, 4, 5, 'a', NULL), ('live', 1, '/x', 1, 2, NULL, 'a', NULL), ('bound', 1, '/x', 1, 1, NULL, 'a', ?)`, f.orb("ready"))
+	exec(`INSERT INTO swap_ops (id, kind, stage, archive_id, target_provider, target_type, requested_by, created_at, updated_at, finished_at, error_code, error)
+	      VALUES ('z', 'transfer', 'done', 'a', 'p', 'medium', 'owner', 1, 7, 7, NULL, NULL),
+	             ('b', 'restore', 'done', 'a', 'p', 'medium', 'owner', 2, 3, 3, NULL, NULL),
+	             ('c', 'restore', 'failed', 'a', 'p', 'medium', 'owner', 2, 4, 4, 'import', 'broken')`)
+	want := &apigen.ThreadWorkspace{ArchiveID: "a", SavedAt: 2, ExpiresAt: new(int64(99)), SizeBytes: 42,
+		State: apigen.ThreadWorkspaceRestoreFailed, ErrorCode: new("import"), Error: new("broken")}
+	check := func() {
+		t.Helper()
+		rows, err := f.s.Index(f.ctx)
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		assert.Equal(t, []string{"live", "bound", "old"}, []string{rows[0].ID, rows[1].ID, rows[2].ID})
+		assert.Nil(t, rows[1].Workspace)
+		assert.Empty(t, rows[1].LinkedRepos)
+		for _, i := range []int{0, 2} {
+			assert.Equal(t, want, rows[i].Workspace)
+			require.Len(t, rows[i].LinkedRepos, 1)
+			assert.Equal(t, f.core, rows[i].LinkedRepos[0].ProjectID)
+		}
+	}
+	check()
+	exec(`UPDATE swap_ops SET finished_at = NULL WHERE id = 'c'`)
+	want.State, want.ErrorCode, want.Error = apigen.ThreadWorkspaceRestoring, nil, nil
+	check()
+	exec(`UPDATE swap_ops SET kind = 'transfer' WHERE id = 'c'`)
+	want.State = apigen.ThreadWorkspaceSaved
+	check()
 }
 
 func idsOf(m map[string]apigen.Thread) []string {

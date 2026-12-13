@@ -9,6 +9,7 @@ func BenchmarkAgentFrame(b *testing.B) {
 	for _, tc := range []struct{ name, frame string }{
 		{"Delta", `{"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","delta":"hello"}}`},
 		{"MessageEnd", `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"` + strings.Repeat("x", 8192) + `"}]}}`},
+		{"ToolCallEnd", `{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","toolCall":{"name":"write","arguments":{"path":"a.ts","content":"` + strings.Repeat("x", 8192) + `"}}}}`},
 		{"ToolStart", `{"type":"tool_execution_start","toolCallId":"c","toolName":"write","args":{"path":"a.ts","content":"` + strings.Repeat("x", 8192) + `"}}`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {

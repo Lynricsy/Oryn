@@ -77,12 +77,7 @@ func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 		if err != nil {
 			return nil, err
 		}
-		br := transcript.ActiveBranch(links, leaf)
-		seqs := make([]int64, len(br))
-		for i, e := range br {
-			seqs[i] = e.Seq
-		}
-		return newBranchIndex(seqs, nil), nil
+		return newBranchIndex(transcript.BranchSeqs(links, leaf, nil), nil), nil
 	})
 	if err != nil {
 		return nil, err

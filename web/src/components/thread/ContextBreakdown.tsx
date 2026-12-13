@@ -14,6 +14,7 @@ import {
 } from "../../lib/context-segments";
 import { formatCount, formatTokens } from "../../lib/format";
 import { useThread } from "../../state/stores";
+import { snapshotBranch } from "../../state/transcript";
 import { Badge, type Tone } from "../ui/data";
 
 const PART_COLOR: Record<ContextPartId, string> = {
@@ -50,7 +51,7 @@ export function useContextParts(
 	return useMemo(
 		() =>
 			breakdown && breakdown.usedTokens > 0
-				? contextParts(breakdown, entries.length > 0 ? entries : null, leaf)
+				? contextParts(breakdown, entries, leaf, snapshotBranch)
 				: null,
 		[breakdown, entries, leaf],
 	);
@@ -127,6 +128,13 @@ export function ContextBar({
 	);
 }
 
+// 单个约等号不必下载一整片 CJK 字体并触发全页换字重排。保留全角宽度与数字行高。
+const APPROX = (
+	<span className="inline-block w-[1em] text-center leading-none [font-family:system-ui]">
+		≈
+	</span>
+);
+
 /**
  * 图例（信息面板）：最大的 3 类（色点 + 名称 + 数值）加「其他」合计，排成两列网格（最多 2 行，列对齐，
  * 不会出现第二行只剩一项、右边空一截）；估算值带「≈」，「估算」写在各项 title 里。
@@ -173,7 +181,7 @@ export function ContextLegend({
 						<Swatch id={p.id} />
 						<span className="min-w-0 truncate">{name}</span>
 						<b className="shrink-0 font-medium text-muted tabular-nums">
-							{p.estimated && "≈"}
+							{p.estimated && APPROX}
 							{formatTokens(p.tokens)}
 						</b>
 					</li>
@@ -196,7 +204,7 @@ export function ContextLegend({
 					/>
 					<span className="min-w-0 truncate">{t("report.ctx.other")}</span>
 					<b className="shrink-0 font-medium text-muted tabular-nums">
-						{merged.some((p) => p.estimated) && "≈"}
+						{merged.some((p) => p.estimated) && APPROX}
 						{formatTokens(restTokens)}
 					</b>
 				</li>

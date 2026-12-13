@@ -21,12 +21,11 @@
  */
 import {
 	type ReactNode,
-	startTransition,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
-	useOptimistic,
 	useRef,
 	useState,
 } from "react";
@@ -36,6 +35,7 @@ import { host, type NativeTabBarSpec } from "../../lib/host";
 import { toHexColor } from "../../lib/host-chrome";
 import {
 	buildTabBarSpec,
+	hasNativeTabBar,
 	nativeTabBar,
 	useNativeTabBarShown,
 } from "../../lib/native-tab-bar";
@@ -44,12 +44,17 @@ import {
 	SECTION_ORDER,
 	type SectionId,
 } from "../../lib/sections";
-import { preloadRouteForPath } from "../../routes/preload";
 import { useConnection, useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-import { isSinkLayout, useSection, useSwitchSection } from "./useSection";
+import {
+	isSinkLayout,
+	preloadSection,
+	SectionPreview,
+	useSection,
+	useSwitchSection,
+} from "./useSection";
 
 const ICONS = {
 	threads: "chats",
@@ -88,11 +93,13 @@ export function useSectionTabs() {
 	const { t } = useTranslation();
 	const section = useSection();
 	const conn = useConnection((s) => s.status);
-	const assistantUnread = useIndex((s) =>
-		Object.values(s.threads).some(
-			(th) => th.kind === "assistant" && th.unread && !th.archivedAt,
-		),
-	);
+	const assistantUnread = useIndex((s) => {
+		for (const id in s.threads) {
+			const th = s.threads[id];
+			if (th?.kind === "assistant" && th.unread && !th.archivedAt) return true;
+		}
+		return false;
+	});
 	const labels = useMemo<Record<SectionId, string>>(
 		() => ({
 			threads: t(SECTION_LABEL_KEYS.threads),
@@ -141,14 +148,12 @@ export function SectionTabBar({
 }): ReactNode {
 	const { t } = useTranslation();
 	const { section, labels, conn, connTone, assistantUnread } = useSectionTabs();
-	const switchSection = useSwitchSection();
 	const rail = tone === "rail";
 	const tap = useSectionTap(rail);
-	// 按下即移动底板，不等目标页面加载；导航提交或被打断后以路由为准。
-	const [selected, select] = useOptimistic(section);
+	const selected = useContext(SectionPreview) ?? section;
 	const index = SECTION_ORDER.indexOf(selected);
-	// ── iOS 原生底栏（只在手机下沉侧栏层）：钩子无条件调用，副作用里判断 sink ──
-	const sink = tone === "glass";
+	// 浏览器与 Android 没有原生底栏，不读布局、取色或订阅尺寸变化。
+	const sink = tone === "glass" && hasNativeTabBar;
 	const shown = useNativeTabBarShown();
 	const hidden = sink && shown;
 	const slotRef = useRef<HTMLDivElement>(null);
@@ -249,15 +254,16 @@ export function SectionTabBar({
 			sink
 				? host.onTabBar((id) => {
 						const s = SECTION_ORDER.find((k) => k === id);
-						if (s) switchSection(s, { toggleSink: true });
+						if (s) tap(s);
 					})
 				: undefined,
-		[sink, switchSection],
+		[sink, tap],
 	);
 
-	const outer = sink
-		? "px-3 pt-1.5 pb-[max(var(--safe-bottom),0.5rem)]"
-		: `px-2 pt-1.5 ${safeBottom ? "pb-[calc(0.5rem+var(--safe-bottom))]" : "pb-2"}`;
+	const outer =
+		tone === "glass"
+			? "px-3 pt-1.5 pb-[max(var(--safe-bottom),0.5rem)]"
+			: `px-2 pt-1.5 ${safeBottom ? "pb-[calc(0.5rem+var(--safe-bottom))]" : "pb-2"}`;
 	return (
 		<nav
 			aria-label={t("tabBar.label")}
@@ -301,17 +307,9 @@ export function SectionTabBar({
 								tabIndex={hidden ? -1 : undefined}
 								aria-current={on ? "true" : undefined}
 								title={t("sections.tabTitle", { label, keys })}
-								onPointerEnter={() => {
-									if (key === "assistant") preloadRouteForPath("/assistant");
-									else if (key === "projects") preloadRouteForPath("/projects");
-									else if (key === "more") preloadRouteForPath("/settings");
-								}}
-								onClick={() => {
-									startTransition(() => {
-										select(key);
-										tap(key);
-									});
-								}}
+								onPointerEnter={() => preloadSection(key)}
+								onFocus={() => preloadSection(key)}
+								onClick={() => tap(key)}
 								className={`relative z-10 flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full text-2xs leading-none transition-colors duration-150 ${on ? "font-semibold text-accent-ink" : "font-medium text-muted hover:text-fg"}`}
 							>
 								<span className="relative inline-flex">

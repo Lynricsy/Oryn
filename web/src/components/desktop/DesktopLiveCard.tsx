@@ -80,12 +80,6 @@ function LiveCard({ orbId, live }: { orbId: string; live: boolean }) {
 		};
 	}, [orbId, live, nonce]);
 
-	const open = () => {
-		const ui = uiStore.getState();
-		ui.setPanelTab("desktop");
-		ui.setPanel(true);
-	};
-
 	return (
 		<div
 			data-testid="desktop-live-card"
@@ -118,7 +112,7 @@ function LiveCard({ orbId, live }: { orbId: string; live: boolean }) {
 				type="button"
 				aria-label={t("deskPanel.live.open")}
 				className="absolute inset-0 rounded-[inherit] hover:bg-hover/40"
-				onClick={open}
+				onClick={() => uiStore.getState().openPanel("desktop")}
 			/>
 		</div>
 	);

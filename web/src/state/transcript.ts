@@ -24,6 +24,7 @@ import {
 	EMPTY_TRAIL,
 	parseModelSource,
 	type SourceTrail,
+	trailOf,
 } from "../lib/turn-role";
 import {
 	parseViewReceipt,
@@ -154,30 +155,29 @@ export function branchPath(
 	leafId: string | undefined,
 ): Entry[] {
 	const byId = new Map<string, Entry>();
-	for (const e of list) if (!SYNTHETIC_IDS[e.entryId]) byId.set(e.entryId, e);
+	let last: Entry | undefined;
+	for (const e of list) {
+		if (e.entryId in SYNTHETIC_IDS) continue;
+		byId.set(e.entryId, e);
+		last = e;
+	}
 	let leaf = leafId ? byId.get(leafId) : undefined;
-	if (!leaf) {
+	if (!leaf && last) {
 		// 与 omp 加载器一致：叶子 = 最后一条；写在活动分支之外的条目（带 `activeLeafId`，如迟到的
 		// model_usage）不移动叶子，而是指回它写入时的活动叶子
-		for (let i = list.length - 1; i >= 0; i--) {
-			const e = list[i];
-			if (e && !SYNTHETIC_IDS[e.entryId]) {
-				const p = isRecord(e.payload) ? e.payload : undefined;
-				leaf =
-					p && "activeLeafId" in p
-						? typeof p.activeLeafId === "string"
-							? byId.get(p.activeLeafId)
-							: undefined
-						: e;
-				break;
-			}
-		}
+		const p = last.payload;
+		leaf =
+			isRecord(p) && "activeLeafId" in p
+				? typeof p.activeLeafId === "string"
+					? byId.get(p.activeLeafId)
+					: undefined
+				: last;
 	}
 	const path: Entry[] = [];
-	const seen = new Set<string>();
 	let cur = leaf;
-	while (cur && !seen.has(cur.entryId)) {
-		seen.add(cur.entryId);
+	// 索引只用这一次，走过就移除：遇到环时与断链一样停止，不另建 seen。
+	while (cur) {
+		byId.delete(cur.entryId);
 		path.push(cur);
 		cur = cur.parentId ? byId.get(cur.parentId) : undefined;
 	}
@@ -192,13 +192,58 @@ export function activeBranch(
 	entries: readonly Entry[],
 	leafEntryId: string | undefined,
 ): Entry[][] {
-	const files = [...groupMainFiles(entries).values()];
-	return files.map((list, i) => {
-		if (leafEntryId === "" && i === files.length - 1) return [];
-		const hasLeaf =
-			leafEntryId !== undefined && list.some((e) => e.entryId === leafEntryId);
-		return branchPath(list, hasLeaf ? leafEntryId : undefined);
-	});
+	const files = groupMainFiles(entries);
+	const branches: Entry[][] = [];
+	for (const list of files.values()) {
+		// 找不到指定叶子时 branchPath 自身就会回退到该文件的末条。
+		branches.push(
+			leafEntryId === "" && branches.length === files.size - 1
+				? []
+				: branchPath(list, leafEntryId),
+		);
+	}
+	return branches;
+}
+
+// 只有线程 store 的消费者可按不可变快照引用取缓存；普通 activeBranch 和历史构造
+// 始终读取当前内容（mock 服务端会原位改写数组）。每份快照最多保留一个叶子。
+interface BranchSnapshot {
+	leaf: string | undefined;
+	branches: readonly (readonly Entry[])[];
+	start?: SourceTrail;
+	trail?: SourceTrail;
+}
+
+const snapshots = new WeakMap<readonly Entry[], BranchSnapshot>();
+
+function branchSnapshot(entries: readonly Entry[], leaf: string | undefined) {
+	const cached = snapshots.get(entries);
+	if (cached && cached.leaf === leaf) return cached;
+	const next: BranchSnapshot = { leaf, branches: activeBranch(entries, leaf) };
+	snapshots.set(entries, next);
+	return next;
+}
+
+/** 只读线程快照的活动分支，与转录共用路径。 */
+export function snapshotBranch(
+	entries: readonly Entry[],
+	leaf: string | undefined,
+): readonly (readonly Entry[])[] {
+	return branchSnapshot(entries, leaf).branches;
+}
+
+/** 只读线程快照的末端轨迹。向前翻页后必须用新的窗口初值。 */
+export function snapshotTrail(
+	entries: readonly Entry[],
+	leaf: string | undefined,
+	start: SourceTrail,
+): SourceTrail {
+	const snapshot = branchSnapshot(entries, leaf);
+	if (snapshot.start !== start || !snapshot.trail) {
+		snapshot.start = start;
+		snapshot.trail = trailOf(snapshot.branches, start);
+	}
+	return snapshot.trail;
 }
 
 /** 启动文件里允许出现的条目类型（另加来源记录）：包含空启动时自动追加的 reset_boundary 与不渲染的隐藏元数据。 */
@@ -331,32 +376,19 @@ function userText(message: JsonRecord): string {
 	const c = message.content;
 	if (typeof c === "string") return c;
 	if (!Array.isArray(c)) return "";
-	return c
-		.map((b) => (isRecord(b) && b.type === "text" ? String(b.text ?? "") : ""))
-		.filter(Boolean)
-		.join("\n\n");
-}
-
-/** 能收到表情回应的消息：用户消息（IRC 转述除外，与 omp 一致），且有正文。 */
-function reactable(message: JsonRecord): boolean {
-	return (
-		message.role === "user" &&
-		!isRecord(message.parentIrc) &&
-		userText(message) !== ""
-	);
+	let text = "";
+	for (const b of c) {
+		if (!isRecord(b) || b.type !== "text") continue;
+		const part = String(b.text ?? "");
+		if (part) text = text ? `${text}\n\n${part}` : part;
+	}
+	return text;
 }
 
 /** 助手回复开头的回应 Emoji。 */
 function reactionOf(message: JsonRecord): string | undefined {
 	const text = openingText(message.content);
 	return text === undefined ? undefined : splitReaction(text).emoji;
-}
-
-/** 主人亲自发出的视图回执：IRC 转述、合成消息不算（自动消息以 `[Oryn ` 开头，回执的格式本身就排除了它）。 */
-function receiptOf(message: JsonRecord) {
-	if (message.role !== "user") return null;
-	if (message.synthetic === true || isRecord(message.parentIrc)) return null;
-	return parseViewReceipt(userText(message));
 }
 
 /** 工具结果里阻塞作答带回的 `details.view.answer`。 */
@@ -384,10 +416,17 @@ function addAnswer(
 	if (!prev || seq < prev.seq) blocks.set(answer.block, { seq, answer });
 }
 
-function addReceipt(seen: AnswerSeen, it: TranscriptItem) {
-	if (it.kind !== "message") return;
-	const receipt = receiptOf(it.message);
-	if (receipt) addAnswer(seen, receipt.toolCallId, receipt.answer, it.seq);
+/** 回应目标和视图回执共用正文；合成用户消息可回应，但不算主人作答。 */
+function collectUserMessage(seen: AnswerSeen, it: MessageItem): boolean {
+	const m = it.message;
+	if (m.role !== "user" || isRecord(m.parentIrc)) return false;
+	const text = userText(m);
+	if (!text) return false;
+	if (m.synthetic !== true) {
+		const receipt = parseViewReceipt(text);
+		if (receipt) addAnswer(seen, receipt.toolCallId, receipt.answer, it.seq);
+	}
+	return true;
 }
 
 /**
@@ -421,7 +460,7 @@ function withoutLandedIrc(
 
 /**
  * 转录的历史段：只由条目、叶子、行键与内联提示决定。流式批次只换叠加层（在途消息、运行中工具），
- * 调用方按这些输入单独缓存本段，`buildTranscript` 每批只做与历史长度无关的叠加，历史行、工具结果与作答的引用保持不变。
+ * 调用方按这些输入单独缓存本段，`buildTranscript` 每批只构建叠加行，历史行、工具结果与作答的引用保持不变。
  */
 export interface TranscriptHistory {
 	/** 活动分支的行与插在其间的内联提示；从 `overlayAt` 起是排在在途项之后的提示。 */
@@ -454,18 +493,22 @@ export function buildTranscriptHistory(
 		Partial<Pick<ThreadViewState, "rowKeys" | "startTrail">>,
 ): TranscriptHistory {
 	const items: TranscriptItem[] = [];
-	const branches = activeBranch(s.entries, s.leafEntryId).filter(
-		(b) => b.length > 0,
-	);
+	const branches = activeBranch(s.entries, s.leafEntryId);
+	const lastBranch = branches.findLastIndex((b) => b.length > 0);
 	// 只加载了尾部窗口时从窗口起点的轨迹起步：来源记录常在很早的位置（M19 尾部订阅）
 	let trail = s.startTrail ?? EMPTY_TRAIL;
 	let lastMode: JsonRecord | undefined;
 	let shown = 0;
 	let hasContent = false;
 	let lastWasReset = false;
+	const calledIds = new Set<string>();
+	let interruptedTools: Set<string> | undefined;
+	const seen: AnswerSeen = new Map();
+	let reactAt: number | undefined;
 	branches.forEach((branch, i) => {
+		if (!branch.length) return;
 		// 启动文件（不是最后一个、只有启动元数据）不渲染、不出分隔线，但照常参与轨迹
-		const render = i === branches.length - 1 || !startupOnly(branch);
+		const render = i === lastBranch || !startupOnly(branch);
 		const first = branch[0];
 		if (render && shown > 0 && first) {
 			items.push({
@@ -505,6 +548,25 @@ export function buildTranscriptHistory(
 						hasContent = true;
 						lastWasReset = false;
 					}
+					if (item.kind === "message") {
+						toolCallIdsOf(item.message, calledIds);
+						if (collectUserMessage(seen, item)) reactAt = items.length;
+						if (item.message.role === "assistant" && reactAt !== undefined) {
+							const target = items[reactAt];
+							item.reacts = true;
+							const emoji = reactionOf(item.message);
+							if (emoji && target?.kind === "message") target.reaction = emoji;
+							reactAt = undefined;
+						}
+					} else if (item.kind === "custom_message") {
+						const crash = parseAgentCrash(item.entry);
+						if (crash) {
+							interruptedTools ??= new Set();
+							for (const id of calledIds) interruptedTools.add(id);
+							for (const tool of crash.interruptedTools)
+								interruptedTools.add(tool.toolCallId);
+						}
+					}
 					items.push(item);
 				}
 			}
@@ -514,23 +576,12 @@ export function buildTranscriptHistory(
 		}
 	});
 
-	const calledIds = new Set<string>();
-	let interruptedTools: Set<string> | undefined;
-	const seen: AnswerSeen = new Map();
-	for (const it of items) {
-		if (it.kind === "custom_message") {
-			const crash = parseAgentCrash(it.entry);
-			if (!crash) continue;
-			interruptedTools ??= new Set();
-			for (const id of calledIds) interruptedTools.add(id);
-			for (const tool of crash.interruptedTools)
-				interruptedTools.add(tool.toolCallId);
-			continue;
-		}
-		if (it.kind !== "message") continue;
-		toolCallIdsOf(it.message, calledIds);
-		addReceipt(seen, it);
-	}
+	snapshots.set(s.entries, {
+		leaf: s.leafEntryId,
+		branches,
+		start: s.startTrail ?? EMPTY_TRAIL,
+		trail,
+	});
 	const toolResults = new Map<string, JsonRecord>();
 	const resultFiles = new Map<string, string>();
 	let mainFile: string | undefined;
@@ -549,48 +600,41 @@ export function buildTranscriptHistory(
 		}
 	}
 	const viewAnswers: ViewAnswers = new Map();
-	for (const [id, blocks] of seen)
-		viewAnswers.set(id, new Map([...blocks].map(([b, v]) => [b, v.answer])));
+	for (const [id, blocks] of seen) {
+		const answers = new Map<string, ViewAnswer>();
+		for (const [block, v] of blocks) answers.set(block, v.answer);
+		viewAnswers.set(id, answers);
+	}
 
 	const lastSeq =
 		s.entries.length > 0 ? (s.entries[s.entries.length - 1]?.seq ?? 0) : 0;
 	// 内联提示按到达时的 lastSeq 插在历史行之间；排不进去的（到达时已在分支末尾之后）排在在途项之后
-	const out: TranscriptItem[] = [];
-	let ni = 0;
 	const notices = withoutLandedIrc(s.notices, items);
+	const out: TranscriptItem[] = notices.length === 0 ? items : [];
+	let ni = 0;
 	const noticeItem = (n: Notice): TranscriptItem => ({
 		kind: "notice",
 		key: n.key,
 		seq: n.afterSeq + 0.1,
 		notice: n,
 	});
-	for (const it of items) {
-		while (
-			ni < notices.length &&
-			(notices[ni]?.afterSeq ?? 0) < it.seq &&
-			it.seq <= lastSeq
-		) {
-			out.push(noticeItem(notices[ni] as Notice));
-			ni++;
+	if (notices.length > 0) {
+		const pending = reactAt === undefined ? undefined : items[reactAt];
+		for (const it of items) {
+			while (
+				ni < notices.length &&
+				(notices[ni]?.afterSeq ?? 0) < it.seq &&
+				it.seq <= lastSeq
+			) {
+				out.push(noticeItem(notices[ni] as Notice));
+				ni++;
+			}
+			if (it === pending) reactAt = out.length;
+			out.push(it);
 		}
-		out.push(it);
 	}
 	const overlayAt = out.length;
 	for (; ni < notices.length; ni++) out.push(noticeItem(notices[ni] as Notice));
-	// 表情回应：本函数新建的行，直接记在行上
-	let reactAt: number | undefined;
-	for (let i = 0; i < overlayAt; i++) {
-		const it = out[i];
-		if (it?.kind !== "message") continue;
-		if (reactable(it.message)) reactAt = i;
-		else if (it.message.role === "assistant" && reactAt !== undefined) {
-			const target = out[reactAt];
-			it.reacts = true;
-			const emoji = reactionOf(it.message);
-			if (emoji && target?.kind === "message") target.reaction = emoji;
-			reactAt = undefined;
-		}
-	}
 	return {
 		items: out,
 		overlayAt,
@@ -608,7 +652,7 @@ export function buildTranscriptHistory(
 
 /**
  * 历史段 + 叠加层（在途消息、运行中工具）。`history` 须由同一份条目、叶子、行键与提示得到；
- * 流式时调用方缓存历史段并传入，每批的代价只与叠加层大小有关。
+ * 流式时调用方缓存历史段并传入；有叠加行时只复制一次历史行数组，不重算历史。
  */
 export function buildTranscript(
 	s: Pick<
@@ -625,17 +669,18 @@ export function buildTranscript(
 ): TranscriptModel {
 	const { lastSeq, toolResults } = history;
 	const overlay: TranscriptItem[] = [];
-	const calledIds = new Set<string>();
+	const calledIds = s.liveToolOrder.length > 0 ? new Set<string>() : null;
 	const extra: AnswerSeen = new Map();
 	// 在途消息：等条目接替的已结束消息（landing）在前，正在进行的一条在后；行键与在途时相同，交接不重挂载
-	const landing = s.landing ?? [];
-	const inflight = s.liveMessage ? [...landing, s.liveMessage] : landing;
+	const landingCount = s.landing?.length ?? 0;
 	// 表情回应接着历史段配对：在途的用户消息直接记；回应历史里的用户消息时换掉那一行的副本（历史行不改）
 	let reactAt = history.reactAt;
 	let reactLive: MessageItem | undefined;
 	let reacted: { at: number; emoji: string } | undefined;
-	for (const live of inflight) {
+	for (let i = 0; i <= landingCount; i++) {
+		const live = i < landingCount ? s.landing?.[i] : s.liveMessage;
 		if (
+			!live ||
 			hiddenMessage(live.message) ||
 			(live.entryId !== undefined && history.mainEntryIds.has(live.entryId))
 		)
@@ -650,7 +695,7 @@ export function buildTranscript(
 			...(live.message.role === "assistant" ? { trail: history.trail } : {}),
 		};
 		overlay.push(item);
-		if (reactable(item.message)) {
+		if (collectUserMessage(extra, item)) {
 			reactLive = item;
 			reactAt = undefined;
 		} else if (item.message.role === "assistant") {
@@ -666,8 +711,7 @@ export function buildTranscript(
 			reactLive = undefined;
 			reactAt = undefined;
 		}
-		toolCallIdsOf(live.message, calledIds);
-		addReceipt(extra, item);
+		if (calledIds) toolCallIdsOf(live.message, calledIds);
 	}
 	for (const id of s.liveToolOrder) {
 		const tool = s.liveTools[id];
@@ -675,7 +719,7 @@ export function buildTranscript(
 			!tool ||
 			toolResults.has(id) ||
 			history.calledIds.has(id) ||
-			calledIds.has(id)
+			calledIds?.has(id)
 		)
 			continue;
 		overlay.push({
@@ -691,22 +735,22 @@ export function buildTranscript(
 		if (answer) addAnswer(extra, id, answer, lastSeq + 0.7);
 	}
 
-	const at = history.overlayAt;
-	if (overlay.length === 0)
-		return {
-			items: history.items,
-			toolResults,
-			liveTools: s.liveTools,
-			viewAnswers: mergeAnswers(history.viewAnswers, extra),
-			interruptedTools: history.interruptedTools,
-			sessionFiles: history.sessionFiles,
-		};
-	const head = history.items.slice(0, at);
-	const target = reacted ? head[reacted.at] : undefined;
-	if (reacted && target?.kind === "message")
-		head[reacted.at] = { ...target, reaction: reacted.emoji };
+	let items = history.items;
+	if (overlay.length > 0) {
+		const at = history.overlayAt;
+		items = history.items.concat(overlay);
+		// 尾部提示必须排在在途项之后；只挪这一小段，不切出整个历史前缀。
+		if (at < history.items.length) {
+			items.copyWithin(at + overlay.length, at, history.items.length);
+			let i = at;
+			for (const item of overlay) items[i++] = item;
+		}
+		const target = reacted ? items[reacted.at] : undefined;
+		if (reacted && target?.kind === "message")
+			items[reacted.at] = { ...target, reaction: reacted.emoji };
+	}
 	return {
-		items: [...head, ...overlay, ...history.items.slice(at)],
+		items,
 		toolResults,
 		liveTools: s.liveTools,
 		viewAnswers: mergeAnswers(history.viewAnswers, extra),

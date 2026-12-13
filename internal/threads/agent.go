@@ -1205,9 +1205,18 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	// 音频块与 data URL 在实时帧里裁掉（见 elideLiveMedia）：其后的实时缓冲、广播、observer 与活动都只拿改写后的帧
 	line = elideLiveMedia(line)
 	frame = line
+	h, activity := decodeAgentFrame(env.Type, frame)
+	var title string
+	if env.Type == "session_info_update" {
+		var info struct {
+			Title *string `json:"title"`
+		}
+		_ = json.Unmarshal(line, &info)
+		title = cleanTitle(derefStr(info.Title))
+	}
 
 	t.mu.Lock()
-	eff := t.live.ApplyFrame(frame)
+	eff := t.live.applyFrame(frame, h)
 	switch env.Type {
 	case "agent_start":
 		t.settled = false
@@ -1237,11 +1246,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "host_uri_cancel":
 		cancelHostURILocked(t, line)
 	case "session_info_update":
-		var x struct {
-			Title *string `json:"title"`
-		}
-		_ = json.Unmarshal(line, &x)
-		if title := cleanTitle(derefStr(x.Title)); title != "" {
+		if title != "" {
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
@@ -1272,7 +1277,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	}
 	s.recompute(ctx, t)
 	if t.state == StateWorking {
-		s.setActivityLocked(ctx, t, frameActivity(env.Type, line))
+		s.setActivityLocked(ctx, t, activity)
 	}
 	t.mu.Unlock()
 	if eff.AgentActivity {

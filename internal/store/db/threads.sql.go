@@ -75,26 +75,6 @@ func (q *Queries) CountAgentThreadsSince(ctx context.Context, since int64) (int6
 	return count, err
 }
 
-const countDirectChildrenSummary = `-- name: CountDirectChildrenSummary :one
-SELECT CAST(COUNT(*) AS INTEGER) AS total,
-       CAST(COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS INTEGER) AS done
-FROM threads
-WHERE parent_thread_id = CAST(?1 AS TEXT)
-`
-
-type CountDirectChildrenSummaryRow struct {
-	Total int64 `json:"total"`
-	Done  int64 `json:"done"`
-}
-
-// Direct children count (total and idle/done) for a single parent thread (TH2-11: avoids scanning all threads).
-func (q *Queries) CountDirectChildrenSummary(ctx context.Context, parentThreadID string) (CountDirectChildrenSummaryRow, error) {
-	row := q.db.QueryRowContext(ctx, countDirectChildrenSummary, parentThreadID)
-	var i CountDirectChildrenSummaryRow
-	err := row.Scan(&i.Total, &i.Done)
-	return i, err
-}
-
 const countOpenChildren = `-- name: CountOpenChildren :one
 SELECT COUNT(*) FROM threads
 WHERE parent_thread_id = CAST(?1 AS TEXT) AND archived_at IS NULL AND forked_from_entry_id IS NULL
@@ -264,22 +244,6 @@ func (q *Queries) DeleteThreadEntriesBatch(ctx context.Context, arg DeleteThread
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const getEntryPageHead = `-- name: GetEntryPageHead :one
-SELECT last_seq, leaf_entry_id FROM threads WHERE id = ?1
-`
-
-type GetEntryPageHeadRow struct {
-	LastSeq     int64   `json:"lastSeq"`
-	LeafEntryID *string `json:"leafEntryId"`
-}
-
-func (q *Queries) GetEntryPageHead(ctx context.Context, id string) (GetEntryPageHeadRow, error) {
-	row := q.db.QueryRowContext(ctx, getEntryPageHead, id)
-	var i GetEntryPageHeadRow
-	err := row.Scan(&i.LastSeq, &i.LeafEntryID)
-	return i, err
 }
 
 const getResearchThread = `-- name: GetResearchThread :one
@@ -515,6 +479,102 @@ func (q *Queries) GetThreadByShortCode(ctx context.Context, shortCode string) (T
 		&i.WorkspaceArchiveID,
 		&i.BotID,
 		&i.OriginBotID,
+	)
+	return i, err
+}
+
+const getThreadIndex = `-- name: GetThreadIndex :one
+SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_changed_at,
+       t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
+       t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
+       t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
+       CAST(c.total AS INTEGER) AS child_count,
+       CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
+FROM threads t CROSS JOIN (
+    SELECT COUNT(*) AS total, SUM(state = 'idle') AS done
+    FROM threads WHERE parent_thread_id = CAST(?1 AS TEXT)
+) c
+WHERE t.id = ?1
+`
+
+type GetThreadIndexRow struct {
+	ID                 string  `json:"id"`
+	ProjectID          *string `json:"projectId"`
+	OrbID              *string `json:"orbId"`
+	Title              string  `json:"title"`
+	TitleSource        string  `json:"titleSource"`
+	State              string  `json:"state"`
+	StateChangedAt     int64   `json:"stateChangedAt"`
+	ParentThreadID     *string `json:"parentThreadId"`
+	ForkedFromEntryID  *string `json:"forkedFromEntryId"`
+	LeafEntryID        *string `json:"leafEntryId"`
+	Model              *string `json:"model"`
+	ThinkingLevel      *string `json:"thinkingLevel"`
+	Color              *string `json:"color"`
+	Pinned             bool    `json:"pinned"`
+	SnoozedUntil       *int64  `json:"snoozedUntil"`
+	ArchivedAt         *int64  `json:"archivedAt"`
+	Unread             bool    `json:"unread"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	LastMessageAt      *int64  `json:"lastMessageAt"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
+	Kind               string  `json:"kind"`
+	SpaceID            *string `json:"spaceId"`
+	ShippedAt          *int64  `json:"shippedAt"`
+	ScheduleID         *string `json:"scheduleId"`
+	ScheduleRun        *int64  `json:"scheduleRun"`
+	Cwd                *string `json:"cwd"`
+	Worktree           *string `json:"worktree"`
+	Main               int64   `json:"main"`
+	BotID              *string `json:"botId"`
+	OriginBotID        *string `json:"originBotId"`
+	Hidden             int64   `json:"hidden"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
+	ChildCount         int64   `json:"childCount"`
+	ChildDone          int64   `json:"childDone"`
+}
+
+func (q *Queries) GetThreadIndex(ctx context.Context, id string) (GetThreadIndexRow, error) {
+	row := q.db.QueryRowContext(ctx, getThreadIndex, id)
+	var i GetThreadIndexRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.OrbID,
+		&i.Title,
+		&i.TitleSource,
+		&i.State,
+		&i.StateChangedAt,
+		&i.ParentThreadID,
+		&i.ForkedFromEntryID,
+		&i.LeafEntryID,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.Color,
+		&i.Pinned,
+		&i.SnoozedUntil,
+		&i.ArchivedAt,
+		&i.Unread,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LastMessageAt,
+		&i.LastPromptAt,
+		&i.Kind,
+		&i.SpaceID,
+		&i.ShippedAt,
+		&i.ScheduleID,
+		&i.ScheduleRun,
+		&i.Cwd,
+		&i.Worktree,
+		&i.Main,
+		&i.BotID,
+		&i.OriginBotID,
+		&i.Hidden,
+		&i.WorkspaceArchiveID,
+		&i.ChildCount,
+		&i.ChildDone,
 	)
 	return i, err
 }
@@ -958,7 +1018,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
-       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.workspace_archive_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
        CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t LEFT JOIN (
@@ -1016,6 +1076,7 @@ type ListThreadSummariesRow struct {
 	Main               int64   `json:"main"`
 	BotID              *string `json:"botId"`
 	OriginBotID        *string `json:"originBotId"`
+	Hidden             int64   `json:"hidden"`
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 	ChildCount         int64   `json:"childCount"`
 	ChildDone          int64   `json:"childDone"`
@@ -1071,6 +1132,7 @@ func (q *Queries) ListThreadSummaries(ctx context.Context, arg ListThreadSummari
 			&i.Main,
 			&i.BotID,
 			&i.OriginBotID,
+			&i.Hidden,
 			&i.WorkspaceArchiveID,
 			&i.ChildCount,
 			&i.ChildDone,

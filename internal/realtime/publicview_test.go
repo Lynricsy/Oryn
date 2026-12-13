@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // share.snapshot 的在途帧与实时帧走同一过滤（F2）：流式中途加入的匿名连接也拿不到隐藏的注入消息。
@@ -18,6 +19,22 @@ func TestPublicLiveFiltersHiddenMessages(t *testing.T) {
 	}
 	out := publicLive(in)
 	assert.Equal(t, []json.RawMessage{in[1], in[2], in[3]}, out)
+}
+
+func TestFrameKeepsPrivateAndPublicBuffersSeparate(t *testing.T) {
+	const id = `T-"quoted"`
+	h := &Hub{MaxPending: 4096}
+	owner, viewer := &conn{h: h}, &conn{h: h}
+	s, ps := &sub{buffering: true}, &pubSub{buffering: true}
+	h.subs = map[string]map[*conn]*sub{id: {owner: s}}
+	h.pubs = map[string]map[*conn]*pubSub{id: {viewer: ps}}
+	frame := json.RawMessage(`{"type":"agent_end","messages":["<private>"]}`)
+	h.Frame(id, frame)
+	clear(frame)
+	require.Len(t, s.buf, 1)
+	require.Len(t, ps.buf, 1)
+	assert.JSONEq(t, `{"type":"frame","threadId":"T-\"quoted\"","frame":{"type":"agent_end","messages":["<private>"]}}`, string(s.buf[0]))
+	assert.JSONEq(t, `{"type":"frame","frame":{"type":"agent_end"}}`, string(ps.buf[0]))
 }
 
 // 匿名连接上的用户消息帧（message_start / message_end）不带写作块改稿全文：改稿块缩成只含 kind / title 的空壳，附件块保留。

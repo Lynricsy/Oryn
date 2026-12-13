@@ -115,6 +115,14 @@ SELECT o.id AS orb_id,
 FROM orbs o
 WHERE o.deleted_at IS NULL AND o.state = 'failed';
 
+-- name: ListFailedThreadOrbs :many
+SELECT o.id AS orb_id,
+    CAST(COALESCE((SELECT e.detail FROM orb_events e
+                   WHERE e.orb_id = o.id AND e.to_state = 'failed'
+                   ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
+FROM orbs o
+WHERE o.state = 'failed' AND o.id IN (SELECT orb_id FROM threads WHERE state = 'error' AND orb_id IS NOT NULL);
+
 -- name: ListOrbEventsSince :many
 SELECT * FROM orb_events WHERE orb_id = @orb_id AND ts >= @since ORDER BY id;
 

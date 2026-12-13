@@ -15,41 +15,68 @@ import (
 // maxActivityRunes 是活动文本的长度上限（字符数）。
 const maxActivityRunes = 120
 
-// frameActivity 从一条 omp 帧里取活动文本；帧与活动无关或取不到时返回空串。
-func frameActivity(typ string, line []byte) string {
+type messageActivity struct {
+	Event struct {
+		Type     string `json:"type"`
+		ToolCall *struct {
+			Name      string       `json:"name"`
+			Arguments activityArgs `json:"arguments"`
+			Intent    string       `json:"intent"`
+		} `json:"toolCall"`
+	} `json:"assistantMessageEvent"`
+}
+
+func (a *messageActivity) text() string {
+	tc := a.Event.ToolCall
+	if a.Event.Type != "toolcall_end" || tc == nil {
+		return ""
+	}
+	return toolActivity(tc.Name, tc.Arguments, tc.Intent)
+}
+
+type startActivity struct {
+	Args   activityArgs `json:"args"`
+	Intent string       `json:"intent"`
+}
+
+// decodeAgentFrame 在锁外一次取出实时缓冲和活动字段。仅字段类型错误时分开解码：
+// 坏的活动不影响实时缓冲，坏的实时字段也不应丢掉有效活动。
+func decodeAgentFrame(typ string, frame json.RawMessage) (*frameHead, string) {
+	var activity string
 	switch typ {
-	case "tool_execution_start":
-		var f struct {
-			ToolName string       `json:"toolName"`
-			Args     activityArgs `json:"args"`
-			Intent   string       `json:"intent"`
-		}
-		if json.Unmarshal(line, &f) != nil {
-			return ""
-		}
-		return toolActivity(f.ToolName, f.Args, f.Intent)
 	case "message_update":
 		// 普通文本、思考增量不含 toolcall_end。带转义时仍走完整解码，避免漏掉转义的事件名。
-		if !bytes.Contains(line, []byte(`"toolcall_end"`)) && !bytes.Contains(line, []byte(`\u`)) {
-			return ""
+		if !bytes.Contains(frame, []byte(`"toolcall_end"`)) && !bytes.Contains(frame, []byte(`\u`)) {
+			return decodeLiveFrame(frame), ""
 		}
 		var f struct {
-			Event struct {
-				Type     string `json:"type"`
-				ToolCall *struct {
-					Name      string       `json:"name"`
-					Arguments activityArgs `json:"arguments"`
-					Intent    string       `json:"intent"`
-				} `json:"toolCall"`
-			} `json:"assistantMessageEvent"`
+			frameHead
+			messageActivity
 		}
-		if json.Unmarshal(line, &f) != nil || f.Event.Type != "toolcall_end" || f.Event.ToolCall == nil {
-			return ""
+		if json.Unmarshal(frame, &f) == nil {
+			return &f.frameHead, f.text()
 		}
-		tc := f.Event.ToolCall
-		return toolActivity(tc.Name, tc.Arguments, tc.Intent)
+		var a messageActivity
+		if json.Unmarshal(frame, &a) == nil {
+			activity = a.text()
+		}
+	case "tool_execution_start":
+		var f struct {
+			frameHead
+			startActivity
+		}
+		if json.Unmarshal(frame, &f) == nil {
+			return &f.frameHead, toolActivity(f.ToolName, f.Args, f.Intent)
+		}
+		var a struct {
+			ToolName string `json:"toolName"`
+			startActivity
+		}
+		if json.Unmarshal(frame, &a) == nil {
+			activity = toolActivity(a.ToolName, a.Args, a.Intent)
+		}
 	}
-	return ""
+	return decodeLiveFrame(frame), activity
 }
 
 // 只解码摘要候选字段，不复制整段 args（如 write 的文件正文）。与原 map 一样，键严格区分大小写。

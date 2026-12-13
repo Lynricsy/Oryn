@@ -152,11 +152,11 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 1. 修改 `web/src-tauri/Cargo.toml` 的 `version`。这是全产品版本号的唯一来源，`tauri.conf.json` 不写版本，服务端的版本号由 tag 注入。
 2. 提交并推送到 `main`。
-3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。
+3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。反过来，紧急的服务端修复要跳过全部客户端时在说明里写 `[server-only]`（约 16 分钟发完，不必等客户端构建与模拟器检查）：客户端的基线不变，期间积累的客户端改动会在下一次正常发版时照常检测到并构建；但这次服务端若依赖新的壳或宿主桥接，就不能用它。两个标记不能同时出现。
 
 `.github/workflows/release.yml` 依次执行：
 
-- 校验 tag，并按平台判断客户端要不要重建：桌面端与移动端各自以**最近一个带该平台安装包的正式 Release**（不算预发布与只发了服务端的版本）为基线，比对基线到本次提交之间打进 App 的文件——`web/src-tauri/**`、连接页（`web/src/launcher/**`、`web/launcher.html` 与它引用的 `web/public/webview-check.js`）、连接页导入的宿主桥接（`web/src/lib/` 下的 `host.ts`、`host-chrome.ts`、`window-chrome.ts`、`device-corners.ts`、`pair-qr.ts`）、`web/vite.config.ts`、`web/package.json`、`web/bun.lock`，以及该平台的 `desktop.yml` / `mobile.yml`。`Cargo.toml` 与 `Cargo.lock` 按去掉应用自身版本号后的内容比较：第 1 步的改版本号不算改动。有改动、还没有这样的基线，或 tag 说明里带 `[clients]` 时构建，否则跳过；判断结果与改动的文件写在运行摘要里。连接页导入的文案、通用 UI 组件与样式只影响它的外观，不在清单里；只改它们时要客户端跟上就打 `[clients]`。连接页新增与壳交互的模块时，把它加进 `release.yml` 的清单。
+- 校验 tag，并按平台判断客户端要不要重建：桌面端与移动端各自以**最近一个带该平台安装包的正式 Release**（不算预发布与只发了服务端的版本）为基线，比对基线到本次提交之间打进 App 的文件——`web/src-tauri/**`、连接页（`web/src/launcher/**`、`web/launcher.html` 与它引用的 `web/public/webview-check.js`）、连接页导入的宿主桥接（`web/src/lib/` 下的 `host.ts`、`host-chrome.ts`、`window-chrome.ts`、`device-corners.ts`、`pair-qr.ts`）、`web/vite.config.ts`、`web/package.json`、`web/bun.lock`，以及该平台的 `desktop.yml` / `mobile.yml`。`Cargo.toml` 与 `Cargo.lock` 按去掉应用自身版本号后的内容比较：第 1 步的改版本号不算改动。有改动、还没有这样的基线，或 tag 说明里带 `[clients]` 时构建，否则跳过；tag 说明里带 `[server-only]` 时一律跳过。判断结果与改动的文件写在运行摘要里。连接页导入的文案、通用 UI 组件与样式只影响它的外观，不在清单里；只改它们时要客户端跟上就打 `[clients]`。连接页新增与壳交互的模块时，把它加进 `release.yml` 的清单。
 - 创建草稿 Release（标题 `Oryn <版本>`）。
 - 并行：
   - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`decision-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
@@ -171,7 +171,7 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 
-PR 只要改动 `web/src-tauri/**`、`web/src/launcher/**`、`web/launcher.html` 或 `desktop.yml` 本身，就会跑一遍三平台构建和冒烟。构建产物作为 workflow artifacts 上传，不发布。
+PR 改到桌面端会打进 App 的文件（Tauri 壳与连接页、它们的构建依赖与配置，以及 `desktop.yml` 本身；只属于 Android / iOS 的原生文件除外，判断见 `.github/scripts/ci-scope.sh`）时，会跑一遍三平台构建和冒烟。构建产物作为 workflow artifacts 上传，不发布。
 
 ### 工作流的安全约束
 

@@ -967,11 +967,7 @@ export const terminalHub = new TerminalHub({
 	readiness: defaultReadiness,
 	documentVisible: () =>
 		typeof document === "undefined" || document.visibilityState === "visible",
-	reveal: () => {
-		const ui = uiStore.getState();
-		ui.setPanel(true);
-		ui.setPanelTab("terminal");
-	},
+	reveal: () => uiStore.getState().openPanel("terminal"),
 	watchReadiness: defaultWatchReadiness,
 	now: () => Date.now(),
 });
@@ -986,9 +982,7 @@ export function useTerminals<T>(
 /** 工具卡片「在终端面板查看」：打开面板并切到终端（给了 id 且该终端存在时激活它）。 */
 export function revealTerminal(terminalId?: string) {
 	if (terminalId) terminalHub.activateAnywhere(terminalId);
-	const ui = uiStore.getState();
-	ui.setPanel(true);
-	ui.setPanelTab("terminal");
+	uiStore.getState().openPanel("terminal");
 }
 
 // 验收脚本读终端文本：localStorage["oryn.debug"]==="1" 时挂到 window

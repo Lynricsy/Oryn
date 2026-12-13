@@ -147,12 +147,15 @@ function useWindowPos(
 			const [x, y] = layoutPos(el);
 			setPos((p) => (p[0] === x && p[1] === y ? p : [x, y]));
 		};
+		const afterLayout = (e: TransitionEvent) => {
+			if (LAYOUT_TRANSITION.test(e.propertyName)) update();
+		};
 		update();
 		window.addEventListener("resize", update);
-		document.addEventListener("transitionend", update, true);
+		document.addEventListener("transitionend", afterLayout, true);
 		return () => {
 			window.removeEventListener("resize", update);
-			document.removeEventListener("transitionend", update, true);
+			document.removeEventListener("transitionend", afterLayout, true);
 		};
 	}, [ref, active]);
 	return pos;
@@ -174,8 +177,10 @@ function placeLead(el: HTMLElement, inset: { left: number; top: number }) {
 		y < inset.top
 			? Math.max(0, Math.round(inset.left - (x + host.clientLeft + pad)))
 			: 0;
-	el.style.width = `${width}px`;
-	el.style.display = width > 0 ? "" : "none";
+	const px = `${width}px`;
+	const display = width > 0 ? "" : "none";
+	if (el.style.width !== px) el.style.width = px;
+	if (el.style.display !== display) el.style.display = display;
 }
 
 /**

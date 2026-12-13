@@ -21,7 +21,7 @@ import { realtime } from "../realtime/socket";
 import { isRecord } from "../tool-render/util";
 import { getThreadStore, peekThreadStore } from "./stores";
 import { showToast } from "./toasts";
-import { activeBranch } from "./transcript";
+import { snapshotBranch } from "./transcript";
 
 export interface SideAskCard {
 	threadId: string;
@@ -62,11 +62,16 @@ export function locateEntry(
 	if (!s) return { turnsAgo: null, inContext: true };
 	// 在途消息还没有条目
 	if (entryId === undefined) return { turnsAgo: 0, inContext: true };
-	const path = activeBranch(s.entries, s.leafEntryId).flat();
-	const i = path.findIndex((e) => e.entryId === entryId);
-	if (i < 0) return { turnsAgo: null, inContext: true };
-	const turnsAgo = path.slice(i + 1).filter(isUserMessage).length;
-	const ctx = contextPath(s.entries, s.leafEntryId);
+	let turnsAgo: number | null = null;
+	for (const path of snapshotBranch(s.entries, s.leafEntryId)) {
+		for (const e of path) {
+			if (turnsAgo !== null) {
+				if (isUserMessage(e)) turnsAgo++;
+			} else if (e.entryId === entryId) turnsAgo = 0;
+		}
+	}
+	if (turnsAgo === null) return { turnsAgo, inContext: true };
+	const ctx = contextPath(s.entries, s.leafEntryId, snapshotBranch);
 	return {
 		turnsAgo,
 		inContext: ctx === null || ctx.some((e) => e.entryId === entryId),

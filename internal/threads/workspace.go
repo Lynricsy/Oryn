@@ -684,20 +684,90 @@ func (s *Service) swapNotice(ctx context.Context, opID string, msgs ...string) {
 
 // ---- 视图 ----
 
-// workspaceSummary 只用于没有 orb 的线程；仅 ready 的归档显示工作区，状态取最近一次搬迁。
-func workspaceSummary(a db.ListArchiveOrbsRow) *apigen.ThreadWorkspace {
+type threadArchive struct {
+	source    string
+	workspace *apigen.ThreadWorkspace
+}
+
+type threadArchives map[string]threadArchive
+
+// 优先使用当前 orb，只有未绑定 orb 的线程才展示归档工作区。
+func (archives threadArchives) forThread(t *db.ListThreadSummariesRow) threadArchive {
+	if id := deref(t.OrbID); id != "" || t.WorkspaceArchiveID == nil {
+		return threadArchive{source: id}
+	}
+	a := archives[*t.WorkspaceArchiveID]
+	if t.OrbID != nil {
+		a.workspace = nil
+	}
+	return a
+}
+
+// 列表按归档批量读，多个线程共享一份归档。关联仓库看来源 orb（不限 ready），工作区只显示 ready。
+func listThreadArchives(ctx context.Context, q *db.Queries, ids []string) (threadArchives, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	archiveIDs := string(raw)
+	rows, err := q.ListThreadArchives(ctx, archiveIDs)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	archives := make(threadArchives, len(rows))
+	for _, a := range rows {
+		archives[a.ID] = threadArchive{source: a.OrbID, workspace: savedWorkspace(db.GetThreadArchiveRow(a))}
+	}
+	// 同单条读取：恢复记录不可用时仍显示 saved，不影响列表和关联仓库。
+	if ops, err := q.ListThreadRestores(ctx, archiveIDs); err == nil {
+		for _, op := range ops {
+			if w := archives[op.ArchiveID].workspace; w != nil {
+				applyRestore(w, op.FinishedAt, op.Stage, op.ErrorCode, op.Error)
+			}
+		}
+	}
+	return archives, nil
+}
+
+// 单线程复用一次归档读取，返回关联仓库来源与工作区视图。
+func threadWorkspace(ctx context.Context, q *db.Queries, t *db.GetThreadIndexRow) (string, *apigen.ThreadWorkspace, error) {
+	if t.OrbID != nil && *t.OrbID != "" {
+		return *t.OrbID, nil, nil
+	}
+	if t.WorkspaceArchiveID == nil {
+		return "", nil, nil
+	}
+	a, err := q.GetThreadArchive(ctx, *t.WorkspaceArchiveID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil || t.OrbID != nil {
+		return a.OrbID, nil, err
+	}
+	w := savedWorkspace(a)
+	if w != nil {
+		if op, err := q.GetLatestSwapOpByArchive(ctx, a.ID); err == nil && op.Kind == SwapKindRestore {
+			applyRestore(w, op.FinishedAt, op.Stage, op.ErrorCode, op.Error)
+		}
+	}
+	return a.OrbID, w, nil
+}
+
+func savedWorkspace(a db.GetThreadArchiveRow) *apigen.ThreadWorkspace {
 	if a.State != archiveStateReady {
 		return nil
 	}
-	w := &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
-	if a.Kind != SwapKindRestore {
-		return w
-	}
+	return &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
+}
+
+func applyRestore(w *apigen.ThreadWorkspace, finishedAt *int64, stage string, code, detail *string) {
 	switch {
-	case a.FinishedAt == nil:
+	case finishedAt == nil:
 		w.State = apigen.ThreadWorkspaceRestoring
-	case a.Stage == SwapStageFailed:
-		w.State, w.ErrorCode, w.Error = apigen.ThreadWorkspaceRestoreFailed, a.ErrorCode, a.Error
+	case stage == SwapStageFailed:
+		w.State, w.ErrorCode, w.Error = apigen.ThreadWorkspaceRestoreFailed, code, detail
 	}
-	return w
 }

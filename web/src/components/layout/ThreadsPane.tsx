@@ -10,17 +10,19 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import {
 	lazy,
 	memo,
 	type ReactNode,
 	Suspense,
+	useContext,
 	useEffect,
 	useMemo,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, useNavigate } from "react-router";
+import { NavLink } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import type { Thread, ThreadState } from "../../api/client";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
@@ -56,9 +58,12 @@ import {
 	GroupIcon,
 	NAV_ROW,
 	PANE_SCROLL,
+	PaneLinks,
+	PaneLinksContext,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
+	usePaneLink,
 } from "./pane-parts";
 
 const INACTIVE_MS = 72 * 3600_000;
@@ -127,27 +132,55 @@ export function rollupState(
 	return best;
 }
 
+// 同一线程的流式回复只推进活动时刻；排序只依赖输入顺序及 promptedAt。
+// 复用上一轮排序下标（含并列项的稳定顺序），分组和行始终取新摘要。
+function createPromptOrder() {
+	let previous: readonly Thread[] = [];
+	let order: number[] = [];
+	return (threads: readonly Thread[]) => {
+		if (
+			threads !== previous &&
+			(threads.length !== previous.length ||
+				threads.some((th, i) => {
+					const before = previous[i];
+					return (
+						!before || (th !== before && promptedAt(th) !== promptedAt(before))
+					);
+				}))
+		) {
+			// 下标来自同一份输入，排序前只计算一次各行的键。
+			const keys = threads.map(promptedAt);
+			order = Array.from(keys.keys());
+			order.sort((a, b) => (keys[b] as number) - (keys[a] as number));
+		}
+		previous = threads;
+		return order;
+	};
+}
+
 /** 把线程索引分到侧边栏各分区（纯函数，便于测试）。 */
 export function groupThreads(
 	threads: readonly Thread[],
 	now: number,
+	promptOrder = createPromptOrder(),
 ): SidebarGroups {
-	const visible = threads.filter(
-		(t) => !t.archivedAt && !isCoordinatorThread(t),
-	);
-	const ids = new Set(visible.map((t) => t.id));
+	const visible: Thread[] = [];
+	const ids = new Set<string>();
+	for (const t of threads) {
+		if (t.archivedAt || isCoordinatorThread(t)) continue;
+		visible.push(t);
+		ids.add(t.id);
+	}
 	const children = new Map<string, Thread[]>();
 	const roots: Thread[] = [];
-	for (const t of visible) {
+	for (const index of promptOrder(visible)) {
+		const t = visible[index] as Thread;
 		if (t.parentThreadId && ids.has(t.parentThreadId)) {
 			const list = children.get(t.parentThreadId) ?? [];
 			list.push(t);
 			children.set(t.parentThreadId, list);
 		} else roots.push(t);
 	}
-	for (const list of children.values())
-		list.sort((a, b) => promptedAt(b) - promptedAt(a));
-	roots.sort((a, b) => promptedAt(b) - promptedAt(a));
 	const g: SidebarGroups = {
 		needsYou: visible
 			.filter(
@@ -209,27 +242,31 @@ export function groupThreads(
 	return g;
 }
 
-// 路由变化只更新链接及右键菜单的导航闭包，不穿透到行内容和子线程树。
+// 选中态只更新链接，不穿透到行内容和子线程树。
 function ThreadLink({
 	thread,
 	depth,
+	t,
 	children,
 }: {
 	thread: Thread;
 	depth: number;
+	t: TFunction;
 	children: ReactNode;
 }) {
-	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const to = `/t/${thread.id}`;
+	const { anchor, links, isActive } = usePaneLink(to);
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
-		items: () =>
-			threadRowGroups(thread, { to: `/t/${thread.id}`, navigate, t }),
+		items: () => threadRowGroups(thread, { to, navigate: links.navigate, t }),
 	});
 	return (
-		<NavLink
+		<a
+			href={anchor.href}
+			aria-current={anchor["aria-current"]}
+			onClick={anchor.onClick}
 			ref={ctxRef}
 			data-ctx-touch=""
-			to={`/t/${thread.id}`}
+			data-busy={thread.state === "working" && thread.activity ? "" : undefined}
 			onPointerEnter={preloadThreadPage}
 			onPointerDown={(e) => {
 				if (e.button !== 0) return;
@@ -237,14 +274,11 @@ function ThreadLink({
 				realtime.prefetchThread(thread.id, { tail: TAIL_ENTRIES });
 			}}
 			onFocus={preloadThreadPage}
-			onClick={closeOnCompact}
-			className={({ isActive }) =>
-				`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`
-			}
+			className={`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`}
 			style={{ paddingLeft: `${0.5 + depth}rem` }}
 		>
 			{children}
-		</NavLink>
+		</a>
 	);
 }
 
@@ -269,13 +303,14 @@ export const ThreadRow = memo(function ThreadRow({
 	time?: string;
 }) {
 	const { t } = useTranslation();
+	const links = useContext(PaneLinksContext);
 	const card = parseTitleCard(thread.title);
 	const title = card.text || t("thread.untitled");
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
 	const rawKids = childMap?.get(thread.id);
 	let seen: Set<string> | undefined;
-	let kids: Thread[] = [];
+	let kids: Thread[] | undefined;
 	if (rawKids && rawKids.length > 0) {
 		seen = new Set(ancestors);
 		seen.add(thread.id);
@@ -285,11 +320,9 @@ export const ThreadRow = memo(function ThreadRow({
 		rawKids && rawKids.length > 0
 			? rollupState(thread, childMap, new Set(ancestors))
 			: thread.state;
-	// 子线程引导线的竖线落在本行状态图标的中线上
-	const guideLeft = `calc(${0.5 + depth}rem + 6px)`;
-	return (
+	const branch = (
 		<>
-			<ThreadLink thread={thread} depth={depth}>
+			<ThreadLink thread={thread} depth={depth} t={t}>
 				{hue !== undefined && (
 					<span
 						aria-hidden
@@ -373,12 +406,13 @@ export const ThreadRow = memo(function ThreadRow({
 					/>
 				)}
 			</ThreadLink>
-			{kids.map((c, i) => (
+			{kids?.map((c, i, siblings) => (
 				<TreeBranch
 					key={c.id}
-					left={guideLeft}
+					// 竖线落在父行状态图标的中线上
+					left={`calc(${0.5 + depth}rem + 6px)`}
 					width="calc(1rem - 9px)"
-					last={i === kids.length - 1}
+					last={i === siblings.length - 1}
 				>
 					<ThreadRow
 						thread={c}
@@ -391,6 +425,8 @@ export const ThreadRow = memo(function ThreadRow({
 			))}
 		</>
 	);
+	// 独立使用 ThreadRow 时，一棵树共用一个导航宿主。
+	return links ? branch : <PaneLinks>{branch}</PaneLinks>;
 });
 
 /**
@@ -427,7 +463,7 @@ export function TreeBranch({
 	);
 }
 
-function ArchivedGroup({ now }: { now: number }) {
+const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const archived = useArchivedThreads(open);
@@ -439,15 +475,16 @@ function ArchivedGroup({ now }: { now: number }) {
 			open={open}
 			onOpenChange={setOpen}
 		>
-			{archived.data?.threads.map((th) => (
-				<ThreadRow key={th.id} thread={th} now={now} />
-			))}
+			{open &&
+				archived.data?.threads.map((th) => (
+					<ThreadRow key={th.id} thread={th} now={now} />
+				))}
 			{archived.data?.threads.length === 0 && (
 				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
 			)}
 		</Group>
 	);
-}
+});
 
 /**
  * 「每次新建线程」定时的折叠行：循环时钟 + 定时名 + 汇总状态 + 未读点 + 运行数；点开是缩进一级的运行线程，
@@ -523,18 +560,24 @@ function ScheduleStack({
 }
 
 /** 「空间」分组：每行 = 聊天的状态 + Space 名 + 聊天未读点 + 未归档线程数；标题行带「新建」。 */
-function SpacesGroup({ threads }: { threads: Record<string, Thread> }) {
+function SpacesGroup({
+	threads,
+	values,
+}: {
+	threads: Record<string, Thread>;
+	values: Thread[];
+}) {
 	const { t } = useTranslation();
 	const spaces = useSpaces();
 	const [creating, setCreating] = useState(false);
 	const list = spaces.data?.spaces ?? [];
 	const counts = useMemo(() => {
 		const m = new Map<string, number>();
-		for (const th of Object.values(threads))
+		for (const th of values)
 			if (th.spaceId && !th.archivedAt && !isCoordinatorThread(th))
 				m.set(th.spaceId, (m.get(th.spaceId) ?? 0) + 1);
 		return m;
-	}, [threads]);
+	}, [values]);
 	return (
 		<>
 			<Group
@@ -577,13 +620,15 @@ const SpaceRow = memo(function SpaceRow({
 	chat: Thread | undefined;
 	count: number;
 }) {
+	const { anchor, isActive } = usePaneLink(`/space/${space.id}`);
 	return (
-		<NavLink
-			to={`/space/${space.id}`}
+		<a
+			href={anchor.href}
+			aria-current={anchor["aria-current"]}
+			onClick={anchor.onClick}
 			onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
 			onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
-			onClick={closeOnCompact}
-			className={NAV_ROW}
+			className={NAV_ROW({ isActive })}
 		>
 			<ThreadStateIcon state={chat?.state ?? "idle"} size={14} />
 			<span
@@ -593,7 +638,7 @@ const SpaceRow = memo(function SpaceRow({
 			</span>
 			{chat?.unread && <UnreadDot />}
 			<CountPill n={count} />
-		</NavLink>
+		</a>
 	);
 });
 
@@ -605,14 +650,14 @@ function InboxEntry({
 	threads,
 	now,
 }: {
-	threads: Record<string, Thread>;
+	threads: Thread[];
 	now: number;
 }): ReactNode {
 	const { t } = useTranslation();
 	const attention = useAttention();
 	const cards = botCards(attention.data?.waiting ?? []).length;
 	const count = useMemo(
-		() => inboxBadgeCount(Object.values(threads), now, cards),
+		() => inboxBadgeCount(threads, now, cards),
 		[threads, now, cards],
 	);
 	return (
@@ -630,15 +675,34 @@ function InboxEntry({
 	);
 }
 
+function inThreadsPane(th: Thread) {
+	return th.kind !== "assistant" || Boolean(th.projectId);
+}
+
 export const ThreadsPane = memo(function ThreadsPane({
 	active = true,
 }: {
 	active?: boolean;
 }): ReactNode {
-	const { t } = useTranslation();
-	const threads = useActiveThreads(active);
-	const projects = useProjects();
+	const threads = useActiveThreads(active, inThreadsPane);
 	const now = useNow(active);
+	return (
+		<PaneLinks>
+			<ThreadList threads={threads} now={now} />
+		</PaneLinks>
+	);
+});
+
+const ThreadList = memo(function ThreadList({
+	threads,
+	now,
+}: {
+	threads: Record<string, Thread>;
+	now: number;
+}) {
+	const { t } = useTranslation();
+	const projects = useProjects();
+	const threadValues = useMemo(() => Object.values(threads), [threads]);
 	// 项目变更没有实时推送：服务端会把带卡片的自动标题图标写进尚无图标的项目，
 	// 侧栏发现这样的线程（签名变化）时让项目列表失效一次，拉回新图标
 	const qc = useQueryClient();
@@ -647,7 +711,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 			projects.data?.projects.filter((p) => !p.icon).map((p) => p.id),
 		);
 		if (iconless.size === 0) return "";
-		return Object.values(threads)
+		return threadValues
 			.filter(
 				(th) =>
 					th.projectId &&
@@ -657,14 +721,14 @@ export const ThreadsPane = memo(function ThreadsPane({
 			.map((th) => `${th.id}\u0000${th.title}`)
 			.sort()
 			.join("\u0001");
-	}, [threads, projects.data]);
+	}, [threadValues, projects.data]);
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
-	const threadValues = useMemo(() => Object.values(threads), [threads]);
+	const promptOrder = useMemo(createPromptOrder, []);
 	const groups = useMemo(
-		() => groupThreads(threadValues, now),
-		[threadValues, now],
+		() => groupThreads(threadValues, now, promptOrder),
+		[threadValues, now, promptOrder],
 	);
 	const hasStacks = groups.byProject.some((g) => g.stacks.length > 0);
 	const stackSchedules = useSchedules({ mode: "new_thread" }, hasStacks);
@@ -708,7 +772,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
-				<InboxEntry threads={threads} now={now} />
+				<InboxEntry threads={threadValues} now={now} />
 			</div>
 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
 				{groups.needsYou.length > 0 && (
@@ -717,12 +781,14 @@ export const ThreadsPane = memo(function ThreadsPane({
 						icon={<GroupIcon name="handPalm" />}
 						count={groups.needsYou.length}
 					>
-						{groups.needsYou.map((th) => (
-							<ThreadRow key={th.id} thread={th} now={now} />
-						))}
+						{() =>
+							groups.needsYou.map((th) => (
+								<ThreadRow key={th.id} thread={th} now={now} />
+							))
+						}
 					</Group>
 				)}
-				<SpacesGroup threads={threads} />
+				<SpacesGroup threads={threads} values={threadValues} />
 				{empty && (
 					<p className="px-3 py-4 text-faint text-sm">
 						{t("sidebar.noThreads")}
@@ -730,7 +796,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>
-						{rows(groups.pinned)}
+						{() => rows(groups.pinned)}
 					</Group>
 				)}
 				{groups.byProject.map((g) => {
@@ -742,16 +808,20 @@ export const ThreadsPane = memo(function ThreadsPane({
 							icon={head.icon}
 							count={g.threads.length + g.stacks.length}
 						>
-							{g.stacks.map((s) => (
-								<ScheduleStack
-									key={s.scheduleId}
-									stack={s}
-									name={stackNames.get(s.scheduleId)}
-									childMap={groups.children}
-									now={now}
-								/>
-							))}
-							{rows(g.threads)}
+							{() => (
+								<>
+									{g.stacks.map((s) => (
+										<ScheduleStack
+											key={s.scheduleId}
+											stack={s}
+											name={stackNames.get(s.scheduleId)}
+											childMap={groups.children}
+											now={now}
+										/>
+									))}
+									{rows(g.threads)}
+								</>
+							)}
 						</Group>
 					);
 				})}
@@ -785,7 +855,7 @@ export const ThreadsPane = memo(function ThreadsPane({
 								</button>
 							}
 						>
-							{rows(groups.inactive)}
+							{() => rows(groups.inactive)}
 						</Group>
 					)}
 					{groups.snoozed.length > 0 && (
@@ -796,14 +866,16 @@ export const ThreadsPane = memo(function ThreadsPane({
 							defaultOpen={false}
 							count={groups.snoozed.length}
 						>
-							{groups.snoozed.map((th) => (
-								<ThreadRow
-									key={th.id}
-									thread={th}
-									now={now}
-									time={formatRelative(th.snoozedUntil ?? now, now)}
-								/>
-							))}
+							{() =>
+								groups.snoozed.map((th) => (
+									<ThreadRow
+										key={th.id}
+										thread={th}
+										now={now}
+										time={formatRelative(th.snoozedUntil ?? now, now)}
+									/>
+								))
+							}
 						</Group>
 					)}
 					<ArchivedGroup now={now} />

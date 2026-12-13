@@ -45,12 +45,12 @@ import {
 } from "../../lib/model-roles";
 import { selectRole } from "../../lib/model-select";
 import { roleLabel } from "../../lib/role-label";
-import { type SourceTrail, siteRoleFaces, trailOf } from "../../lib/turn-role";
+import { type SourceTrail, siteRoleFaces } from "../../lib/turn-role";
 import type { OmpCommand, SessionState } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { agentQueryable, getThreadStore, useThread } from "../../state/stores";
 import { type AccentName, useTheme } from "../../state/theme";
-import { activeBranch } from "../../state/transcript";
+import { snapshotTrail } from "../../state/transcript";
 import { uiStore } from "../../state/ui";
 import type { PickerEntry } from "../model-picker/ModelPicker";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
@@ -327,8 +327,8 @@ function waitForRecord(threadId: string, role: string): Promise<void> {
 	const hit = () => {
 		const s = store.getState();
 		return (
-			trailOf(activeBranch(s.entries, s.leafEntryId), s.startTrail).record
-				?.role === role
+			snapshotTrail(s.entries, s.leafEntryId, s.startTrail).record?.role ===
+			role
 		);
 	};
 	if (hit()) return Promise.resolve();
@@ -494,7 +494,7 @@ export async function cycleRole(
 				cycle,
 				cur,
 				threadId,
-				trailOf(activeBranch(ts.entries, ts.leafEntryId), ts.startTrail),
+				snapshotTrail(ts.entries, ts.leafEntryId, ts.startTrail),
 				lastModelChangeRole(ts.entries),
 			);
 	const next = stepRole(cycle, from, dir);
@@ -578,7 +578,7 @@ export function useRoleView(
 		[threadEntries],
 	);
 	const trail = useMemo(
-		() => trailOf(activeBranch(threadEntries, leaf), startTrail),
+		() => snapshotTrail(threadEntries, leaf, startTrail),
 		[threadEntries, leaf, startTrail],
 	);
 	const settingsDone = !settings.isPending || settings.isError;

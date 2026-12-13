@@ -22,21 +22,36 @@ UPDATE entries SET stale = 1 WHERE thread_id = @thread_id AND file = @file;
 -- name: DeleteStaleEntries :execrows
 DELETE FROM entries WHERE thread_id = @thread_id AND file = @file AND stale = 1;
 
+-- name: GetThreadEntryCursor :one
+SELECT last_seq, leaf_entry_id FROM threads WHERE id = @id;
+
+-- name: ListEntriesRange :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload FROM entries
+WHERE thread_id = @thread_id AND seq > @after_seq AND seq <= @up_to ORDER BY seq LIMIT @limit;
+
 -- name: ListEntriesAfter :many
 SELECT * FROM entries WHERE thread_id = @thread_id AND seq > @after_seq ORDER BY seq LIMIT @limit;
 
--- Snapshot replay includes subagents but must not load payloads appended after the snapshot.
--- name: ListReplayEntries :many
-SELECT * FROM entries WHERE thread_id = @thread_id AND seq > @after_seq AND seq <= @until_seq ORDER BY seq LIMIT @limit;
+-- Probe the extra row on the covering (thread_id, seq) index in the same snapshot.
+-- The uncorrelated EXISTS runs once; the next payload may be very large.
+-- name: ListEntryPageAfter :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload,
+       EXISTS(SELECT 1 FROM entries p WHERE p.thread_id = @thread_id AND p.seq > @after_seq LIMIT 1 OFFSET @limit) AS has_more
+FROM entries e WHERE e.thread_id = @thread_id AND e.seq > @after_seq ORDER BY e.seq LIMIT @limit;
 
 -- Earlier page (M19): rows before before_seq, newest first; the service reverses them.
 -- name: ListEntriesBefore :many
-SELECT * FROM entries WHERE thread_id = @thread_id AND seq < @before_seq ORDER BY seq DESC LIMIT @limit;
+SELECT seq, file, entry_id, parent_id, type, ts, payload,
+       EXISTS(SELECT 1 FROM entries p WHERE p.thread_id = @thread_id AND p.seq < @before_seq LIMIT 1 OFFSET @limit) AS has_more
+FROM entries e WHERE e.thread_id = @thread_id AND e.seq < @before_seq ORDER BY e.seq DESC LIMIT @limit;
 
 -- Tail window start (M19): the smallest seq among the newest n rows minus one; 0 when the thread has fewer than n rows.
 -- name: GetTailStartSeq :one
-SELECT CAST(CASE WHEN COUNT(*) < CAST(@n AS INTEGER) THEN 0 ELSE MIN(seq) - 1 END AS INTEGER) AS start_seq
-FROM (SELECT seq FROM entries WHERE thread_id = @thread_id ORDER BY seq DESC LIMIT CAST(@n AS INTEGER));
+SELECT CAST(CASE WHEN CAST(@n AS INTEGER) > 0 THEN
+    COALESCE((SELECT e.seq - 1 FROM entries e WHERE e.thread_id = @thread_id
+              ORDER BY e.seq DESC LIMIT 1 OFFSET (CAST(@n AS INTEGER) - 1)), 0)
+    ELSE (SELECT MIN(t.seq) - 1 FROM entries t WHERE t.thread_id = @thread_id AND CAST(@n AS INTEGER) < 0)
+END AS INTEGER) AS start_seq;
 
 -- name: GetEntry :one
 SELECT * FROM entries WHERE thread_id = @thread_id AND file = @file AND entry_id = @entry_id;

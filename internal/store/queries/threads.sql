@@ -61,7 +61,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
-       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.workspace_archive_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
        CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t LEFT JOIN (
@@ -77,8 +77,19 @@ WHERE t.hidden = 0
   AND (CAST(sqlc.narg(archived) AS BOOLEAN) IS NULL OR (t.archived_at IS NOT NULL) = CAST(sqlc.narg(archived) AS BOOLEAN))
 ORDER BY t.archived_at IS NOT NULL, t.pinned DESC, COALESCE(t.last_message_at, t.updated_at) DESC, t.id;
 
--- name: GetEntryPageHead :one
-SELECT last_seq, leaf_entry_id FROM threads WHERE id = @id;
+-- name: GetThreadIndex :one
+SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_changed_at,
+       t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
+       t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
+       t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
+       CAST(c.total AS INTEGER) AS child_count,
+       CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
+FROM threads t CROSS JOIN (
+    SELECT COUNT(*) AS total, SUM(state = 'idle') AS done
+    FROM threads WHERE parent_thread_id = CAST(@id AS TEXT)
+) c
+WHERE t.id = @id;
 
 -- M52 GET intake/targets: the 8 most recent unarchived, visible work threads, by the owner's last prompt (threads the
 -- owner never prompted fall back to updated_at).
@@ -191,13 +202,6 @@ UPDATE threads SET space_id = NULL WHERE space_id = CAST(@space_id AS TEXT) AND 
 -- name: CountOpenChildren :one
 SELECT COUNT(*) FROM threads
 WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND archived_at IS NULL AND forked_from_entry_id IS NULL;
-
--- Direct children count (total and idle/done) for a single parent thread (TH2-11: avoids scanning all threads).
--- name: CountDirectChildrenSummary :one
-SELECT CAST(COUNT(*) AS INTEGER) AS total,
-       CAST(COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS INTEGER) AS done
-FROM threads
-WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT);
 
 -- Batch fetch thread titles by ID list (F13-07 / AP1-14: avoids full ListThreads scans).
 -- name: ListThreadTitlesByIDs :many

@@ -222,6 +222,7 @@ func TestDeskResumeLongScript(t *testing.T) {
 	// 显示栈仍在监督：再杀一次照常失效、恢复。
 	e.restartDisplay()
 	e.wait("display back again", displayIs(true))
+	e.runs(3) // 显示就绪先于脚本启动；等第三次写完标记，清理才能按已登记的 PID 杀掉整个进程组。
 	assert.True(t, e.rt.desk.isDisplayReady())
 }
 
