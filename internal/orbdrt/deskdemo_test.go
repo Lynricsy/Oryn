@@ -62,6 +62,21 @@ func TestDeskDemoTakesOver(t *testing.T) {
 	assert.True(t, e.rt.desk.recorder().active())
 }
 
+// 显示关闭时即使 ffmpeg 的收尾较慢，运行时也不能先返回，把日志写入留到 HOME 清理之后。
+func TestDeskDemoRuntimeExit(t *testing.T) {
+	t.Setenv("FAKEDESK_FFMPEG_QUIT_DELAY", ffmpegQuitDelay.String())
+	var rr *deskRecorder
+	if t.Run("recording", func(t *testing.T) {
+		e := newDeskEnv(t, func(c *Config) { c.DesktopControlTimings = longTimings() })
+		e.wait("display ready", displayIs(true))
+		rr = e.rt.desk.recorder()
+		_, err := rr.startDemo(t.Context())
+		require.NoError(t, err)
+	}) {
+		assert.False(t, rr.active(), "运行时退出时演示录制应已收尾")
+	}
+}
+
 // TestDeskDemoConcurrentStart：两次并发的 start 只有一次开录（代主人接管），另一次回 already_recording 且不碰控制；
 // 之后再 start 同样如此。先开始的演示照常在录、控制仍由主人持有，主人 stop 取到的是它。
 func TestDeskDemoConcurrentStart(t *testing.T) {

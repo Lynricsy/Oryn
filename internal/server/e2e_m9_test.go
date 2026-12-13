@@ -42,15 +42,12 @@ func newM9Stack(t *testing.T) (*stack, string) {
 		// （注册在栈的清理之前，因此在协调宿主停掉之后执行）
 		t.Cleanup(func() { _ = exec.Command("userdel", coordhost.AutoUserName(dir)).Run() })
 	}
-	coordhostCommand = []string{filepath.Join(binDir, "orynd"), "coordinator-host"}
-	t.Cleanup(func() { coordhostCommand = nil })
 	no := false
 	s := newStack(t, m9Idle, func(c *config.Orynd) {
 		c.Coordinator.OmpPath = filepath.Join(binDir, "fakeomp")
 		c.Coordinator.Dir = dir
 		c.Coordinator.VerifyOmp = &no
-		// 没有网络命名空间的环境（如 CI runner）里代理端口落在宿主回环上：用空闲端口，避免与并行测试或本机服务撞上 7811
-		c.Coordinator.EgressPort = freeTCPPort(t)
+		c.Coordinator.EgressPort = useCoordhost(t, []string{filepath.Join(binDir, "orynd"), "coordinator-host"})
 	})
 	if err := s.srv.Host.Check(context.Background()); err != nil {
 		if os.Getenv("ORYN_REQUIRE_SANDBOX") == "1" {
@@ -61,11 +58,19 @@ func newM9Stack(t *testing.T) (*stack, string) {
 	return s, dir
 }
 
-func freeTCPPort(t *testing.T) int {
+// useCoordhost 预留配置里写给 omp 的端口。无网络命名空间时子进程直接继承监听，不留给并行测试抢占的窗口。
+func useCoordhost(t *testing.T, command []string) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
-	defer ln.Close()
+	coordhostConfig = func(c *coordhost.Config) {
+		c.Command = command
+		c.EgressListener = ln
+	}
+	t.Cleanup(func() {
+		coordhostConfig = nil
+		_ = ln.Close()
+	})
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
