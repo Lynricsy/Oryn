@@ -201,7 +201,7 @@ type Res<T> = Result<T, String>;
 
 async fn info(d: &Desktop, m: &MobileRt) -> MobileInfo {
     let store = d.core.lock().await.token_store();
-    m.core.info(&d.version, store, &m.webview)
+    m.core.info(&d.version, store, &m.webview).await
 }
 
 #[tauri::command]
@@ -689,8 +689,8 @@ mod ios {
     }
 
     impl Native for IosNative {
-        fn push_state(&self) -> Result<PushState, String> {
-            self.0.push_state().map_err(err)
+        async fn push_state(&self) -> Result<PushState, String> {
+            self.0.push_state().await.map_err(err)
         }
         async fn push_enable(
             &self,
@@ -699,7 +699,7 @@ mod ios {
         ) -> Result<PushState, String> {
             self.0.push_enable(vapid, transport).await.map_err(err)
         }
-        fn push_disable(&self) -> Result<PushState, String> {
+        fn push_disable(&self) -> Result<(), String> {
             self.0.push_disable().map_err(err)
         }
         fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String> {
@@ -1098,8 +1098,8 @@ mod android {
     }
 
     impl Native for AndroidNative {
-        fn push_state(&self) -> Result<PushState, String> {
-            self.0.push_state().map_err(err)
+        async fn push_state(&self) -> Result<PushState, String> {
+            self.0.push_state().await.map_err(err)
         }
         async fn push_enable(
             &self,
@@ -1108,7 +1108,7 @@ mod android {
         ) -> Result<PushState, String> {
             self.0.push_enable(vapid, transport).await.map_err(err)
         }
-        fn push_disable(&self) -> Result<PushState, String> {
+        fn push_disable(&self) -> Result<(), String> {
             self.0.push_disable().map_err(err)
         }
         fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String> {

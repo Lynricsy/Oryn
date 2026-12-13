@@ -160,9 +160,10 @@ mod native {
             self.call("openNotificationSettings", ())
         }
 
-        /// 推送状态（K5 `PushState`）。
-        pub fn push_state(&self) -> Result<PushState> {
-            self.run("pushState", ())
+        /// 推送状态（K5 `PushState`）。iOS 要等通知权限查询（`getNotificationSettings`）回调才应答：异步等待，不占线程。
+        pub async fn push_state(&self) -> Result<PushState> {
+            ensure_activity()?;
+            Ok(self.0.run_mobile_plugin_async("pushState", ()).await?)
         }
 
         /// 可能先弹系统通知权限、再等分发器选择 / 取推送令牌：异步等待，不占线程。
@@ -182,8 +183,9 @@ mod native {
                 .await?)
         }
 
-        pub fn push_disable(&self) -> Result<PushState> {
-            self.run("pushDisable", ())
+        /// 停用本机推送并清掉原生侧状态；应答体（Android 带停用后的状态）一律忽略，iOS 清完即应答、不等权限查询。
+        pub fn push_disable(&self) -> Result<()> {
+            self.call("pushDisable", ())
         }
 
         /// 记下已登记的端点、订阅 id 与服务器（Android 的推送服务在只有它存活时据此重新登记 UnifiedPush）。

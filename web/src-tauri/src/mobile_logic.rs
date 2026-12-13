@@ -968,14 +968,15 @@ struct GwErrorBody {
 
 /// 原生侧能力（oryn-mobile 插件的 Kotlin / Swift 实现；单测有假实现）。分享的暂存也归它（[`Staging`]）。
 pub trait Native: Staging + Clone {
-    fn push_state(&self) -> Result<PushState, String>;
+    /// iOS 要等通知权限查询回调才有结果：异步，不占运行时线程。
+    fn push_state(&self) -> impl Future<Output = Result<PushState, String>> + Send;
     /// `vapid` 只有 UnifiedPush 用（gms 包缺省走 FCM、iOS 走 APNs 时为 `None`）。
     fn push_enable(
         &self,
         vapid: Option<&str>,
         transport: Transport,
     ) -> impl Future<Output = Result<PushState, String>> + Send;
-    fn push_disable(&self) -> Result<PushState, String>;
+    fn push_disable(&self) -> Result<(), String>;
     /// 记下已登记的端点、订阅 id 与服务器（Android 的后台任务在 App 不在前台时据此重新登记 UnifiedPush）。
     fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String>;
     /// 把落点发布给系统（Android 直达分享目标、iOS 建议行）；返回实际发布的个数。
@@ -1112,15 +1113,20 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         (g.corner_radii, g.insets, g.safe_area)
     }
 
-    pub fn push_view(&self) -> PushView {
-        let state = self.native.push_state().ok();
+    pub async fn push_view(&self) -> PushView {
+        let state = self.native.push_state().await.ok();
         let sync_error = self.inner().sync_error.clone();
         let grant = self.ledger().grant.clone();
         push_view(state.as_ref(), sync_error.as_deref(), grant.as_ref())
     }
 
-    pub fn info(&self, version: &str, token_store: TokenStoreKind, webview: &str) -> MobileInfo {
-        let push = self.push_view();
+    pub async fn info(
+        &self,
+        version: &str,
+        token_store: TokenStoreKind,
+        webview: &str,
+    ) -> MobileInfo {
+        let push = self.push_view().await;
         let g = self.inner();
         MobileInfo {
             version: version.to_string(),
@@ -1141,7 +1147,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         let Some(conn) = conn else { return false };
         let _serial = self.sync_lock.lock().await;
         self.flush_revokes().await;
-        let Ok(state) = self.native.push_state() else {
+        let Ok(state) = self.native.push_state().await else {
             return false;
         };
         if state.enabled && gateway_channel(state.channel) {
@@ -1594,7 +1600,11 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         let Some(conn) = conn else { return false };
         if self.take_auto_enable() {
             let eligible = self.platform == Platform::Ios
-                || self.native.push_state().is_ok_and(|s| s.fcm_available);
+                || self
+                    .native
+                    .push_state()
+                    .await
+                    .is_ok_and(|s| s.fcm_available);
             if eligible {
                 self.log.log("push.auto_enable", json!({}));
                 if let Err(e) = self.push_enable(Some(conn), Transport::Default).await {
@@ -1614,7 +1624,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         transport: Transport,
     ) -> Result<(), String> {
         let conn = conn.ok_or_else(|| "not_connected".to_string())?;
-        let prev = self.native.push_state().ok();
+        let prev = self.native.push_state().await.ok();
         let gateway_default =
             transport == Transport::Default && prev.as_ref().is_some_and(|s| s.fcm_available);
         let vapid = if self.platform == Platform::Android && !gateway_default {
@@ -1650,7 +1660,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
     /// `host_push_disable`：尽力吊销网关授权（失败进待吊销队列）→ 尽力删服务器上的订阅 → 无条件停用本机推送。
     pub async fn push_disable(&self, conn: Option<&Connection>) {
         self.retire_grant().await;
-        if let (Some(conn), Some(id)) = (conn, self.subscription_id()) {
+        if let (Some(conn), Some(id)) = (conn, self.subscription_id().await) {
             let _ = self
                 .api
                 .push_unsubscribe(&conn.base, &conn.token, &id)
@@ -1674,8 +1684,8 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         self.disable_local();
     }
 
-    pub fn subscription_id(&self) -> Option<String> {
-        self.native.push_state().ok()?.subscription_id
+    pub async fn subscription_id(&self) -> Option<String> {
+        self.native.push_state().await.ok()?.subscription_id
     }
 
     /// 只停用本机推送（令牌已失效或即将删除时）。
@@ -3000,7 +3010,7 @@ mod tests {
     }
 
     impl Native for Arc<FakeNative> {
-        fn push_state(&self) -> Result<PushState, String> {
+        async fn push_state(&self) -> Result<PushState, String> {
             Ok(self.state.lock().unwrap().clone())
         }
         async fn push_enable(
@@ -3027,10 +3037,9 @@ mod tests {
             };
             Ok(s.clone())
         }
-        fn push_disable(&self) -> Result<PushState, String> {
-            let mut s = self.state.lock().unwrap();
-            *s = PushState::default();
-            Ok(s.clone())
+        fn push_disable(&self) -> Result<(), String> {
+            *self.state.lock().unwrap() = PushState::default();
+            Ok(())
         }
         fn push_mark_synced(&self, endpoint: &str, id: &str, server: &str) -> Result<(), String> {
             assert_eq!(server, SERVER);
@@ -3370,8 +3379,8 @@ mod tests {
             r.native.enabled_with.lock().unwrap().as_slice(),
             [(Some("BVapid".to_string()), Transport::Default)]
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_1"));
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_1"));
         // 已同步：再触发不重复登记
         assert!(!r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(r.api.subscribed.lock().unwrap().len(), 1);
@@ -3382,16 +3391,16 @@ mod tests {
         // 服务器删掉过订阅、重建出新 id：页面要重取
         r.api.subscribe.lock().unwrap().push_back(Ok("ps_2".into()));
         assert!(r.core.sync_push(Some(&conn()), true).await);
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_2"));
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_2"));
         // 分发器换了端点：重新登记
         r.native.state.lock().unwrap().endpoint = Some("http://localhost:7680/upNew".into());
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(r.api.subscribed.lock().unwrap().len(), 4);
 
         r.core.push_disable(Some(&conn())).await;
         assert_eq!(r.api.unsubscribed.lock().unwrap().as_slice(), ["ps_1"]);
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
         // UnifiedPush 不碰网关
         assert!(r.gw().is_empty());
         let ev = r.log.events();
@@ -3409,21 +3418,21 @@ mod tests {
             .unwrap()
             .push_back(Err(ApiError::Network("offline".into())));
         assert!(!r.core.sync_push(Some(&conn()), false).await);
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         r.api
             .subscribe
             .lock()
             .unwrap()
             .push_back(Err(status(400, "push_invalid")));
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("push_invalid"))
         );
         // 下次成功即清掉错误
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         assert_eq!(r.state().synced_endpoint.as_deref(), Some(UP_ENDPOINT));
         assert_eq!(events(&r.log), ["push.sync_error", "push.synced"]);
     }
@@ -3439,7 +3448,7 @@ mod tests {
                 host_key: HOST_A.into(),
             }));
             assert!(r.core.sync_push(Some(&conn()), true).await);
-            let v = r.core.push_view();
+            let v = r.core.push_view().await;
             assert_eq!(
                 (v.state, v.error.as_deref()),
                 (PushViewState::Error, Some(GATEWAY_UNTRUSTED))
@@ -3456,7 +3465,7 @@ mod tests {
     async fn enroll_challenge_grant_subscribe() {
         let r = rig(FakeApi::default());
         r.set_state(fcm_state());
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(
             r.gw(),
@@ -3494,7 +3503,7 @@ mod tests {
             r.state().synced_endpoint.as_deref(),
             Some(endpoint.as_str())
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         let ledger = r.ledger();
         assert_eq!(
             ledger.grant,
@@ -3526,7 +3535,7 @@ mod tests {
             body(&r.call(1)),
             json!({"channel": "apns", "appId": APP_ID, "environment": apns_environment(), "token": APNS_TOKEN})
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 网关只配了另一个环境：不兼容
         let r = rig_with(FakeApi::default(), Platform::Ios, Duration::from_secs(5));
         r.set_state(apns_state());
@@ -3539,7 +3548,7 @@ mod tests {
             json!({"v": 1, "apns": {"topic": APP_ID, "environments": [other]}});
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(
-            r.core.push_view().error.as_deref(),
+            r.core.push_view().await.error.as_deref(),
             Some(GATEWAY_APP_MISMATCH)
         );
         assert_eq!(r.gw(), ["GET /v1/info"]);
@@ -3556,18 +3565,18 @@ mod tests {
             .push_enable(Some(&conn()), Transport::Default)
             .await
             .unwrap();
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!((v.state, v.error), (PushViewState::Registering, None));
         assert_eq!(r.core.retry_after(), Some(RETRY_BACKOFF[0]));
         // 连续暂时失败：未到上限仍是登记中并按退避重试，到上限变成可重试的错误、不再自动重试
         for backoff in &RETRY_BACKOFF[1..] {
             assert!(!r.core.sync_push(Some(&conn()), false).await);
-            assert_eq!(r.core.push_view().state, PushViewState::Registering);
+            assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
             assert_eq!(r.core.retry_after(), Some(*backoff));
         }
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(r.core.retry_after(), None);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("http_503"))
@@ -3575,7 +3584,7 @@ mod tests {
         // orynd 恢复，权限与令牌都没变：回到前台的同步照样登记成功并清掉错误
         *r.api.gateway.lock().unwrap() = None;
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!((v.state, v.error), (PushViewState::Active, None));
         assert_eq!(r.core.retry_after(), None);
         assert_eq!(r.api.subscribed.lock().unwrap().len(), 1);
@@ -3589,7 +3598,7 @@ mod tests {
         for _ in 0..TRANSIENT_LIMIT + 1 {
             assert!(!r.core.sync_push(Some(&conn()), true).await);
         }
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         assert_eq!(r.core.retry_after(), None);
         // 没连上服务器的同步不留待重试标记（退避重试必然收敛）
         *r.api.gateway.lock().unwrap() = Some(Err(status(503, "")));
@@ -3613,7 +3622,7 @@ mod tests {
             ));
             r.core.sync_push(Some(&conn()), false).await;
         }
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("unavailable"))
@@ -3626,7 +3635,7 @@ mod tests {
         *r.api.nonce.lock().unwrap() = NonceMode::Before;
         r.set_state(fcm_state());
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         assert_eq!(body(&r.call(2))["nonce"], NONCE);
         // 缓冲：形状不对的丢弃；至多 8 条，最旧的先出
         r.core.challenge_received("short", NONCE);
@@ -3652,7 +3661,7 @@ mod tests {
         *r.api.nonce.lock().unwrap() = NonceMode::Never;
         r.set_state(fcm_state());
         assert!(r.core.sync_push(Some(&conn()), false).await);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some(GATEWAY_CHALLENGE_TIMEOUT))
@@ -3669,7 +3678,7 @@ mod tests {
         assert!(r.core.sync_push(Some(&conn()), false).await);
         let first = r.ledger().grant.unwrap();
         r.native.state.lock().unwrap().fcm_token = Some("fcm-token-SECRET-2".into());
-        assert_eq!(r.core.push_view().state, PushViewState::Registering);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Registering);
         assert!(r.core.sync_push(Some(&conn()), false).await);
         assert_eq!(
             r.gw()[3..],
@@ -3685,7 +3694,7 @@ mod tests {
             r.state().synced_endpoint.as_deref(),
             Some(second.endpoint().as_str())
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
     }
 
     #[tokio::test]
@@ -3737,7 +3746,7 @@ mod tests {
             ]
         );
         assert_eq!(r.ledger().grant.unwrap().origin, GW2);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
     }
 
     #[tokio::test]
@@ -3754,8 +3763,8 @@ mod tests {
         r.api.subscribe.lock().unwrap().push_back(Ok("ps_2".into()));
         assert!(r.core.sync_push(Some(&conn()), true).await);
         assert_eq!(r.gw().len(), 6);
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_2"));
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_2"));
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 网关已判失效的授权不必再吊销
         assert!(!r.gw().iter().any(|c| c.starts_with("DELETE")));
         // 重登之后仍被拒：只重试一次，然后报错
@@ -3768,7 +3777,7 @@ mod tests {
         }
         assert!(r.core.sync_push(Some(&conn()), true).await);
         assert_eq!(r.gw().len(), 9);
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.error.as_deref()),
             (PushViewState::Error, Some("gateway_grant_invalid"))
@@ -3788,7 +3797,7 @@ mod tests {
         assert_eq!(r.api.unsubscribed.lock().unwrap().as_slice(), ["ps_1"]);
         let l = r.ledger();
         assert_eq!((l.grant, l.pending_revokes.len()), (None, 0));
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
 
         // 离线：吊销失败进队列，本机照样停用
         r.set_state(fcm_state());
@@ -3800,7 +3809,7 @@ mod tests {
             .unwrap()
             .push(("DELETE ", Err(ApiError::Network("offline".into()))));
         r.core.push_disable(None).await;
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
         assert_eq!(
             r.ledger().pending_revokes,
             [Revoke {
@@ -3829,7 +3838,7 @@ mod tests {
         let l = r.ledger();
         assert!(l.auto_pending && l.grant.is_none());
         assert_eq!(l.pending_revokes.len(), 1);
-        assert_eq!(r.core.push_view().state, PushViewState::Disabled);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Disabled);
         r.core.flush_revokes().await;
         assert!(r.ledger().pending_revokes.is_empty());
     }
@@ -3853,7 +3862,7 @@ mod tests {
             [(None, Transport::Default)]
         );
         assert!(!r.ledger().auto_pending);
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 之后的 host_ready 只强制登记，不再启用
         r.core.ready_push(Some(&conn())).await;
         assert_eq!(r.native.enabled_with.lock().unwrap().len(), 1);
@@ -3882,7 +3891,7 @@ mod tests {
             r.native.enabled_with.lock().unwrap().as_slice(),
             [(None, Transport::Default)]
         );
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
     }
 
     #[tokio::test]
@@ -3896,7 +3905,7 @@ mod tests {
             r.set_state(fcm_state());
             *r.api.info.lock().unwrap() = info;
             assert!(r.core.sync_push(Some(&conn()), false).await);
-            let v = r.core.push_view();
+            let v = r.core.push_view().await;
             assert_eq!(
                 (v.state, v.error.as_deref()),
                 (PushViewState::Error, Some(GATEWAY_APP_MISMATCH))
@@ -3924,7 +3933,7 @@ mod tests {
                 .unwrap()
                 .push(("POST /v1/challenges", resp));
             r.core.sync_push(Some(&conn()), false).await;
-            assert_eq!(r.core.push_view().error.as_deref(), want);
+            assert_eq!(r.core.push_view().await.error.as_deref(), want);
         }
         // orynd 关了网关 / 旧 orynd：原样显示
         for code in ["gateway_disabled", "gateway_unsupported"] {
@@ -3932,7 +3941,7 @@ mod tests {
             r.set_state(fcm_state());
             *r.api.gateway.lock().unwrap() = Some(Err(status(404, code)));
             assert!(r.core.sync_push(Some(&conn()), false).await);
-            assert_eq!(r.core.push_view().error.as_deref(), Some(code));
+            assert_eq!(r.core.push_view().await.error.as_deref(), Some(code));
             assert!(r.gw().is_empty());
         }
     }
@@ -3967,8 +3976,8 @@ mod tests {
             ["GET /v1/info", "POST /v1/challenges", "POST /v1/grants"]
         );
         assert!(matches!(r.last_sub(), PushSubscription::Gateway { .. }));
-        assert_eq!(r.core.subscription_id().as_deref(), Some("ps_1"));
-        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.subscription_id().await.as_deref(), Some("ps_1"));
+        assert_eq!(r.core.push_view().await.state, PushViewState::Active);
         // 之后不再删任何订阅
         assert!(!r.core.sync_push(Some(&conn()), true).await);
         assert_eq!(r.api.unsubscribed.lock().unwrap().len(), 2);
@@ -4003,7 +4012,7 @@ mod tests {
         assert_eq!(r.gw()[3], format!("DELETE /v1/grants/{}", g.grant));
         assert_eq!(r.ledger().grant, None);
         assert!(matches!(r.last_sub(), PushSubscription::WebPush { .. }));
-        let v = r.core.push_view();
+        let v = r.core.push_view().await;
         assert_eq!(
             (v.state, v.channel, v.alt),
             (
@@ -4052,8 +4061,8 @@ mod tests {
         assert_eq!(r.log.events()[0]["published"], 1);
     }
 
-    #[test]
-    fn info_shape() {
+    #[tokio::test]
+    async fn info_shape() {
         let r = rig(FakeApi::default());
         let radii = CornerRadii {
             tl: 32.0,
@@ -4077,7 +4086,8 @@ mod tests {
         assert!(!r.core.set_insets(radii, insets, safe_area));
         let info = r
             .core
-            .info("0.1.0", TokenStoreKind::Keystore, "144.0.7559.59");
+            .info("0.1.0", TokenStoreKind::Keystore, "144.0.7559.59")
+            .await;
         assert_eq!(
             serde_json::to_value(&info).unwrap(),
             json!({
@@ -4090,7 +4100,7 @@ mod tests {
         );
         // iOS 走同一个插件：推送状态来自原生（APNs），不再是 unsupported
         let ios = rig_with(FakeApi::default(), Platform::Ios, Duration::from_secs(5));
-        let info = ios.core.info("0.1.0", TokenStoreKind::Keychain, "");
+        let info = ios.core.info("0.1.0", TokenStoreKind::Keychain, "").await;
         assert_eq!(info.push.state, PushViewState::Disabled);
         assert_eq!(info.platform, "ios");
     }

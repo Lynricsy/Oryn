@@ -4,6 +4,7 @@
 //! [`Next`] 安排。这样配对、换取、重试、吊销、版本过旧的全部分支都能在单测里确定性地走到。
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -118,8 +119,8 @@ pub trait Shell: Send + Sync + 'static {
     fn clear_web_data(&self, origin: &str);
     /// 重启应用（丢掉旧 origin 的远程能力）。
     fn restart(&self);
-    /// 本机已登记到服务器的推送订阅 id（移动端；桌面恒为 `None`）。
-    fn push_subscription_id(&self) -> Option<String>;
+    /// 本机已登记到服务器的推送订阅 id（移动端；桌面恒为 `None`）。要问原生侧的推送状态，所以是异步的。
+    fn push_subscription_id(&self) -> impl Future<Output = Option<String>> + Send;
     /// 停用本机推送并清掉原生侧的推送状态（移动端；桌面空操作）。删令牌之前调用。
     fn push_disable(&self);
 }
@@ -982,7 +983,7 @@ impl<A: Api, S: Shell> Core<A, S> {
             return self.enter_app("/").await;
         }
         if let Ok(Some(token)) = self.vault.get(&server) {
-            if let Some(id) = self.shell.push_subscription_id() {
+            if let Some(id) = self.shell.push_subscription_id().await {
                 let _ = self.api.push_unsubscribe(&server, &token, &id).await;
             }
             if let Some(device_id) = self.config.device_id.clone() {
@@ -1243,7 +1244,7 @@ mod tests {
         fn restart(&self) {
             self.calls.lock().unwrap().push(Call::Restart);
         }
-        fn push_subscription_id(&self) -> Option<String> {
+        async fn push_subscription_id(&self) -> Option<String> {
             self.push_id.lock().unwrap().clone()
         }
         fn push_disable(&self) {
