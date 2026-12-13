@@ -16,7 +16,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { type IndexState, indexStore } from "../state/stores";
+import { changedThreadIds, type IndexState, indexStore } from "../state/stores";
 import { api, type Schemas, type Thread, unwrap } from "./client";
 
 export type WorkItem = Schemas["WorkItem"];
@@ -222,10 +222,7 @@ export function useRealtimeWorkItemsSync(
 			index.subscribe((s: IndexState, prev: IndexState) => {
 				if (s.threads === prev.threads) return;
 				const changed = new Set<string>();
-				for (const id of new Set([
-					...Object.keys(s.threads),
-					...Object.keys(prev.threads),
-				])) {
+				for (const id of changedThreadIds(s, prev)) {
 					const a = s.threads[id];
 					const b = prev.threads[id];
 					if (a !== b && linkSig(a) !== linkSig(b)) changed.add(id);

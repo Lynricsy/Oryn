@@ -29,14 +29,14 @@ import {
 } from "../components/ui/primitives";
 import { formatRelative } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 export function BoxesPage(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	const boxes = useBoxes();
 	const list = boxes.data?.boxes ?? [];
 	const activity = useBoxActivity("all");

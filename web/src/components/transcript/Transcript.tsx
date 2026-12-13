@@ -1087,16 +1087,17 @@ export const Transcript = memo(function Transcript({
 	// 切回有缓存的线程时，虚拟列表初始高度为零会把整屏 Markdown 留到布局阶段同步挂载。
 	// 用视口高度预排最后一屏，让 React 在导航期间可中断地渲染；提交时由实际容器尺寸校正。
 	// 已有翻页窗口时，挂载后可能马上恢复历史阅读位置，沿用实测范围和两侧预加载。
-	// 估算整列都在首屏和预加载区内时无需拆帧。保留实测路径，避免折叠行初测
-	// 高度为零时，起点二分查找落在同坐标的中间行，漏掉前面的消息。
+	// 短列表也预排，但保留全部预加载行，避免折叠行初测为零时漏掉同坐标的前几行。
 	const [initialRect] = useState(() => {
 		if (!rows.length || startAtTop || rewind || hasEarlier) return;
 		const height = window.innerHeight;
-		if (count <= Math.ceil(height / ESTIMATED_ROW_HEIGHT) + OVERSCAN) return;
 		return { width: 0, height };
 	});
 	const [overscanDone, setOverscanDone] = useState(
-		rows.length > 0 && !initialRect,
+		rows.length > 0 &&
+			(!initialRect ||
+				count <=
+					Math.ceil(initialRect.height / ESTIMATED_ROW_HEIGHT) + OVERSCAN),
 	);
 	const deferOverscan =
 		rows.length > 0 && !overscanDone && !startAtTop && !rewind;
@@ -1674,7 +1675,7 @@ export const Transcript = memo(function Transcript({
 					ref={measureRow}
 					// 行内菜单（消息操作）会溢出到相邻行：悬停 / 聚焦时把本行抬到兄弟行之上；
 					// 行是 inline-size 容器：助手正文的表格按行宽（100cqw）伸出正文列
-					className={`@container absolute left-0 w-full px-3 focus-within:z-10 hover:z-10 sm:px-5 ${rewindSelected ? "z-10" : ""}`}
+					className={`tx-row @container absolute left-0 w-full px-3 focus-within:z-10 hover:z-10 sm:px-5 ${rewindSelected ? "z-10" : ""}`}
 					style={{
 						// 纵向位置（top）由虚拟列表直接写，不经 React
 						// 行间距只来自本行上边距（见 rowGaps）；末尾的 footer 行再留一点底

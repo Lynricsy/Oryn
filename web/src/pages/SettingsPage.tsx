@@ -4,7 +4,7 @@
  * - 手机（compact）：`/settings` 是分组首页，点进分区后页头左侧是返回。
  * 「桌面应用」分区（M6）只在桌面壳内出现，浏览器与移动壳访问时回到设置首页。项目设置在项目分区（`/projects/<id>`）。
  */
-import type { ReactNode } from "react";
+import { type ComponentType, lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate } from "react-router";
 import {
@@ -13,69 +13,47 @@ import {
 } from "../components/layout/WindowControls";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
-import { IconButton } from "../components/ui/primitives";
+import { IconButton, Spinner } from "../components/ui/primitives";
 import { host } from "../lib/host";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 import AboutSettings from "./settings/AboutSettings";
-import AccessTokensSettings from "./settings/AccessTokensSettings";
 import AccountSettings from "./settings/AccountSettings";
-import AgentConfigSettings from "./settings/AgentConfigSettings";
-import AntigravitySettings from "./settings/AntigravitySettings";
 import AppearanceSettings from "./settings/AppearanceSettings";
-import AssistantSettings from "./settings/AssistantSettings";
-import AutomationsSettings from "./settings/AutomationsSettings";
-import ExtensionsPage from "./settings/agent/ExtensionsPage";
-import InstructionsPage from "./settings/agent/InstructionsPage";
-import MemoryPage from "./settings/agent/MemoryPage";
-import RolesPage from "./settings/agent/RolesPage";
-import SshPage from "./settings/agent/SshPage";
-import SubagentsPage from "./settings/agent/SubagentsPage";
-import BotsSettings from "./settings/BotsSettings";
-import BrowserProfilesSettings from "./settings/BrowserProfilesSettings";
-import ComputeSettings from "./settings/ComputeSettings";
 import DesktopSettings from "./settings/DesktopSettings";
-import GateSettings from "./settings/GateSettings";
-import GitSettings from "./settings/GitSettings";
-import InputSettings from "./settings/InputSettings";
-import McpOAuthSettings from "./settings/McpOAuthSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
-import PrivacySettings from "./settings/PrivacySettings";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/registry";
-import SecretsSettings from "./settings/SecretsSettings";
-import ServerSettings from "./settings/ServerSettings";
 import { SettingsNav } from "./settings/SettingsNav";
-import SharingSettings from "./settings/SharingSettings";
 
-/** 各分区的内容 */
-const VIEWS: Record<SettingsSection, () => ReactNode> = {
-	account: () => <AccountSettings />,
-	"access-tokens": () => <AccessTokensSettings />,
-	appearance: () => <AppearanceSettings />,
-	input: () => <InputSettings />,
-	notifications: () => <NotificationsSettings />,
-	desktop: () => <DesktopSettings />,
-	assistant: () => <AssistantSettings />,
-	bots: () => <BotsSettings />,
-	"assistant-gate": () => <GateSettings />,
-	"agent-models": () => <RolesPage />,
-	antigravity: () => <AntigravitySettings />,
-	"agent-subagents": () => <SubagentsPage />,
-	"agent-instructions": () => <InstructionsPage />,
-	"agent-extensions": () => <ExtensionsPage />,
-	mcp: () => <McpOAuthSettings />,
-	"agent-memory": () => <MemoryPage />,
-	"agent-config": () => <AgentConfigSettings />,
-	automations: () => <AutomationsSettings />,
-	compute: () => <ComputeSettings />,
-	server: () => <ServerSettings />,
-	secrets: () => <SecretsSettings />,
-	ssh: () => <SshPage />,
-	git: () => <GitSettings />,
-	"browser-profiles": () => <BrowserProfilesSettings />,
-	sharing: () => <SharingSettings />,
-	privacy: () => <PrivacySettings />,
-	about: () => <AboutSettings />,
+// 首页、账户和常用外观项直接可用，其余分区不让设置首页连带下载编辑器、文件树和转录。
+const VIEWS: Record<SettingsSection, ComponentType> = {
+	account: AccountSettings,
+	"access-tokens": lazy(() => import("./settings/AccessTokensSettings")),
+	appearance: AppearanceSettings,
+	input: lazy(() => import("./settings/InputSettings")),
+	notifications: NotificationsSettings,
+	desktop: DesktopSettings,
+	assistant: lazy(() => import("./settings/AssistantSettings")),
+	bots: lazy(() => import("./settings/BotsSettings")),
+	"assistant-gate": lazy(() => import("./settings/GateSettings")),
+	"agent-models": lazy(() => import("./settings/agent/RolesPage")),
+	antigravity: lazy(() => import("./settings/AntigravitySettings")),
+	"agent-subagents": lazy(() => import("./settings/agent/SubagentsPage")),
+	"agent-instructions": lazy(() => import("./settings/agent/InstructionsPage")),
+	"agent-extensions": lazy(() => import("./settings/agent/ExtensionsPage")),
+	mcp: lazy(() => import("./settings/McpOAuthSettings")),
+	"agent-memory": lazy(() => import("./settings/agent/MemoryPage")),
+	"agent-config": lazy(() => import("./settings/AgentConfigSettings")),
+	automations: lazy(() => import("./settings/AutomationsSettings")),
+	compute: lazy(() => import("./settings/ComputeSettings")),
+	server: lazy(() => import("./settings/ServerSettings")),
+	secrets: lazy(() => import("./settings/SecretsSettings")),
+	ssh: lazy(() => import("./settings/agent/SshPage")),
+	git: lazy(() => import("./settings/GitSettings")),
+	"browser-profiles": lazy(() => import("./settings/BrowserProfilesSettings")),
+	sharing: lazy(() => import("./settings/SharingSettings")),
+	privacy: lazy(() => import("./settings/PrivacySettings")),
+	about: AboutSettings,
 };
 
 /** `section` 缺省即设置首页（`/settings`）。 */
@@ -90,7 +68,7 @@ export function SettingsPage({
 	const compact = bp === "compact";
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
-	const chromeLeft = !useSidebarShown();
+	const chromeLeft = usePageChromeLeft();
 	// 「桌面应用」分区只在桌面壳里有：浏览器与移动壳都没有
 	if (section === "desktop" && host.desktop === null)
 		return <Navigate to="/settings" replace />;
@@ -153,7 +131,9 @@ export function SettingsPage({
 				)}
 				<div className="min-h-0 flex-1 overflow-y-auto p-3 pb-safe sm:p-5">
 					<div className="mx-auto flex max-w-3xl flex-col gap-[30px]">
-						{View ? <View /> : <SettingsNav variant="index" />}
+						<Suspense fallback={<Spinner size={18} />}>
+							{View ? <View /> : <SettingsNav variant="index" />}
+						</Suspense>
 					</div>
 				</div>
 			</div>

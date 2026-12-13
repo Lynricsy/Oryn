@@ -29,6 +29,7 @@ import {
 	type ReactNode,
 	type RefObject,
 	Suspense,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -37,7 +38,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
-import { useShallow } from "zustand/react/shallow";
 import { useAttention } from "../../api/attention-queries";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import { api, type Thread, unwrap } from "../../api/client";
@@ -47,9 +47,8 @@ import { type Room, useRooms } from "../../api/room-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
 	archivedAssistantKey,
+	selectAssistantConversations,
 	useArchiveAssistantConversation,
-	useAssistantConversations,
-	useAssistantMain,
 } from "../../lib/assistant-conversations";
 import {
 	selectBotWorkers,
@@ -95,28 +94,31 @@ import {
 	LIST_ROW,
 	NAV_ROW,
 	PANE_SCROLL,
+	PaneLinks,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
+	usePaneLink,
 } from "./pane-parts";
 import { ThreadRow, TreeBranch } from "./ThreadsPane";
 
 type Archive = (threadId: string) => Promise<void>;
 /** 对话行（含主线）的右键菜单登记，挂在行链接上。 */
-function useRowMenu(thread: Thread, archive: Archive) {
+function useRowMenu(thread: Thread, archive: Archive, to: string) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const link = usePaneLink(to);
 	const qc = useQueryClient();
-	return useContextTarget<HTMLAnchorElement>({
+	const ctxRef = useContextTarget<HTMLAnchorElement>({
 		items: () =>
 			assistantRowGroups(thread, {
-				navigate,
+				navigate: link.links.navigate,
 				t,
 				archive,
 				refreshArchived: () =>
 					void qc.invalidateQueries({ queryKey: archivedAssistantKey }),
 			}),
 	});
+	return { ctxRef, anchor: link.anchor, isActive: link.isActive, t };
 }
 
 /**
@@ -186,23 +188,15 @@ const BotStripItem = memo(function BotStripItem({
  */
 function BotStrip({
 	current,
-	active,
+	unread,
 	enabled,
 }: {
 	current: string;
-	active: boolean;
+	unread: ReadonlySet<string>;
 	enabled: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const bots = useBots(false, enabled).data?.bots;
-	const threads = useActiveThreads(active);
-	// 各 Bot 的主线是否有未读
-	const unread = useMemo(() => {
-		const out = new Set<string>();
-		for (const th of Object.values(threads))
-			if (th.main && th.unread) out.add(threadBotId(th));
-		return out;
-	}, [threads]);
 	if (!bots || bots.length <= 1) return null;
 	return (
 		<nav
@@ -243,24 +237,24 @@ const ConversationRow = memo(function ConversationRow({
 	now: number;
 	archive: Archive;
 }): ReactNode {
-	const { t } = useTranslation();
-	const ctxRef = useRowMenu(thread, archive);
+	const to = `/assistant/${thread.id}`;
+	const { ctxRef, anchor, isActive, t } = useRowMenu(thread, archive, to);
 	// 已归档的行不出归档按钮（取消归档在右键菜单里）
 	const archivable = !thread.archivedAt;
 	const card = parseTitleCard(thread.title);
 	const title = card.text || t("assistant.untitled");
-	const to = `/assistant/${thread.id}`;
 	const stamp = formatRelative(thread.lastMessageAt ?? thread.updatedAt, now);
 	return (
-		<div className="group/row relative">
-			<NavLink
+		<div className="sb-conversation group/row relative">
+			<a
+				href={anchor.href}
+				aria-current={anchor["aria-current"]}
+				onClick={anchor.onClick}
 				ref={ctxRef}
 				data-ctx-touch=""
-				to={to}
 				onPointerEnter={() => preloadRouteForPath(to)}
 				onFocus={() => preloadRouteForPath(to)}
-				onClick={closeOnCompact}
-				className={NAV_ROW}
+				className={NAV_ROW({ isActive })}
 			>
 				<ThreadStateIcon state={thread.state} size={14} error={thread.error} />
 				{card.icon && <CardGlyph icon={card.icon} />}
@@ -278,7 +272,7 @@ const ConversationRow = memo(function ConversationRow({
 						className={`shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)] ${archivable ? "group-focus-within/row:invisible group-hover/row:invisible" : ""}`}
 					/>
 				)}
-			</NavLink>
+			</a>
 			{archivable && (
 				<IconButton
 					icon="archive"
@@ -288,6 +282,30 @@ const ConversationRow = memo(function ConversationRow({
 					className="pointer-events-none absolute top-1 right-1 bg-[var(--sb-hover)] opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
 					onClick={() => void archive(thread.id).catch(() => undefined)}
 				/>
+			)}
+		</div>
+	);
+});
+
+const Conversations = memo(function Conversations({
+	list,
+	now,
+	archive,
+}: {
+	list: Thread[];
+	now: number;
+	archive: Archive;
+}) {
+	const { t } = useTranslation();
+	return (
+		<div className="mt-1 mb-2 flex flex-col">
+			{list.map((th) => (
+				<ConversationRow key={th.id} thread={th} now={now} archive={archive} />
+			))}
+			{list.length === 0 && (
+				<p className="px-3 py-2 text-faint text-sm">
+					{t("assistantPane.empty")}
+				</p>
 			)}
 		</div>
 	);
@@ -310,16 +328,16 @@ function MainRow({
 }): ReactNode {
 	const name = useBotName(botId);
 	const { pathname } = useLocation();
-	const ctxRef = useRowMenu(thread, archive);
-	const stamp = formatRelative(thread.lastMessageAt ?? thread.updatedAt, now);
 	const to = botPath(botId);
+	const { ctxRef, anchor } = useRowMenu(thread, archive, to);
+	const stamp = formatRelative(thread.lastMessageAt ?? thread.updatedAt, now);
 	const active = pathname === to || pathname === `/assistant/${thread.id}`;
 	return (
-		<Link
+		<a
+			href={anchor.href}
+			onClick={anchor.onClick}
 			ref={ctxRef}
 			data-ctx-touch=""
-			to={to}
-			onClick={closeOnCompact}
 			aria-current={active ? "page" : undefined}
 			data-testid="assistant-main-row"
 			className={NAV_ROW({ isActive: active })}
@@ -341,12 +359,12 @@ function MainRow({
 					className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
 				/>
 			)}
-		</Link>
+		</a>
 	);
 }
 
 /** 已归档的助手对话：`GET threads` 缺省只列工作线程，这里显式带 `kind=assistant`，再按当前 Bot 过滤。 */
-function ArchivedConversations({
+const ArchivedConversations = memo(function ArchivedConversations({
 	botId,
 	now,
 	archive,
@@ -367,9 +385,11 @@ function ArchivedConversations({
 				}),
 			),
 	});
-	const list = archived.data?.threads.filter(
-		(th) => th.kind === "assistant" && threadBotId(th) === botId,
-	);
+	const list = open
+		? archived.data?.threads.filter(
+				(th) => th.kind === "assistant" && threadBotId(th) === botId,
+			)
+		: undefined;
 	return (
 		<Group
 			fold
@@ -386,7 +406,7 @@ function ArchivedConversations({
 			)}
 		</Group>
 	);
-}
+});
 
 /** 房间行：成员头像叠 + 房间名 + 中性忙碌标记（有成员在想）+ 未读点或相对时间。 */
 const RoomRow = memo(function RoomRow({
@@ -400,14 +420,16 @@ const RoomRow = memo(function RoomRow({
 	const busy = room.members.some((m) => m.active && m.working);
 	const unread = room.unread > 0;
 	const stamp = formatRelative(room.updatedAt, now);
+	const { anchor, isActive } = usePaneLink(roomPath(room.id));
 	return (
-		<NavLink
-			to={roomPath(room.id)}
+		<a
+			href={anchor.href}
+			aria-current={anchor["aria-current"]}
+			onClick={anchor.onClick}
 			onPointerEnter={() => preloadRouteForPath(roomPath(room.id))}
 			onFocus={() => preloadRouteForPath(roomPath(room.id))}
-			onClick={closeOnCompact}
 			data-room={room.id}
-			className={NAV_ROW}
+			className={NAV_ROW({ isActive })}
 		>
 			<MemberStack members={room.members} size={16} />
 			<span
@@ -432,7 +454,7 @@ const RoomRow = memo(function RoomRow({
 					className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
 				/>
 			)}
-		</NavLink>
+		</a>
 	);
 });
 
@@ -440,7 +462,8 @@ const RoomRow = memo(function RoomRow({
 function ArchivedRooms({ now }: { now: number }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	const list = useRooms(true, open).data?.rooms;
+	const rooms = useRooms(true, open);
+	const list = open ? rooms.data?.rooms : undefined;
 	return (
 		<Group
 			fold
@@ -460,7 +483,7 @@ function ArchivedRooms({ now }: { now: number }): ReactNode {
 }
 
 /** 「房间」组（M46）：跨 Bot，不按当前 Bot 过滤。 */
-function RoomsGroup({
+const RoomsGroup = memo(function RoomsGroup({
 	now,
 	enabled,
 }: {
@@ -506,7 +529,7 @@ function RoomsGroup({
 			)}
 		</div>
 	);
-}
+});
 
 /** worker 行挂在主线行下面时的缩进（rem）：状态图标落在主线头像中线右侧，拐线与线程分区的子线程树同长。 */
 const WORKER_DEPTH = 1.25;
@@ -515,17 +538,19 @@ const MAIN_GUIDE_LEFT = "calc(0.5rem + 10px)";
 
 /**
  * 「它派出的」（M48）：当前 Bot 派出的未归档工作线程，像 Orca 的侧栏那样直接挂在主线行下面成一棵树
- * （同线程分区子线程树的引导线），不另设分组标题；没有主线行时平铺。精确选择（`useShallow`）：别的线程流式更新不重渲染这一组。
+ * （同线程分区子线程树的引导线，不另设分组标题；没有主线行时平铺）。只在本 Bot 的 worker 变更时更新列表。
  * 没有 worker 时不渲染。`revealBotWorkers` 的请求在这里落地（`revealable`：此刻在助手分区）：
  * 不在侧栏可视区时滚过去（只滚侧栏自己的滚动区，不用 scrollIntoView）。索引还没到时请求留着，到了再处理。
  */
-function BotWorkers({
+const BotWorkers = memo(function BotWorkers({
+	active,
 	botId,
 	now,
 	attached,
 	revealable,
 	scroller,
 }: {
+	active: boolean;
 	botId: string;
 	now: number;
 	/** 上面有主线行：画成它的子树 */
@@ -534,8 +559,14 @@ function BotWorkers({
 	scroller: RefObject<HTMLDivElement | null>;
 }): ReactNode {
 	const { t } = useTranslation();
-	const workers = useIndex(
-		useShallow((s) => selectBotWorkers(s.threads, botId)),
+	const belongs = useCallback(
+		(th: Thread) => th.originBotId === botId,
+		[botId],
+	);
+	const threads = useActiveThreads(active, belongs);
+	const workers = useMemo(
+		() => selectBotWorkers(threads, botId),
+		[threads, botId],
 	);
 	const loaded = useIndex((s) => s.loaded);
 	const [expanded, setExpanded] = useState(false);
@@ -612,7 +643,7 @@ function BotWorkers({
 			)}
 		</section>
 	);
-}
+});
 
 /** 「N 件等你」：所有 Bot 合计的等你项，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
 function AttentionEntry(): ReactNode {
@@ -650,18 +681,33 @@ export const AssistantPane = memo(function AssistantPane({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
-	const botId = useCurrentBotId();
+	const currentBot = useCurrentBotId();
+	// 离开专职 Bot 时，非助手路由会回落到主 Bot；不要在滑出时换掉整列。
+	const lastBot = useRef(currentBot);
+	useLayoutEffect(() => {
+		if (active) lastBot.current = currentBot;
+	}, [active, currentBot]);
+	const botId = active ? currentBot : lastBot.current;
 	const scroller = useRef<HTMLDivElement>(null);
 	const inAssistant = sectionOf(pathname) === "assistant";
 	// 「展开并滚入视野」请求的不是此刻在看的 Bot（或不在助手分区）：先到该 Bot 的主线页，分组再接手
 	const reveal = useBotWorkersReveal();
 	useEffect(() => {
-		if (!reveal || (inAssistant && reveal.botId === botId)) return;
+		if (!reveal || (inAssistant && reveal.botId === currentBot)) return;
 		const to = botPath(reveal.botId);
 		if (pathname !== to) navigate(to);
-	}, [reveal, inAssistant, botId, pathname, navigate]);
-	const conversations = useAssistantConversations(botId);
-	const main = useAssistantMain(botId);
+	}, [reveal, inAssistant, currentBot, pathname, navigate]);
+	const belongs = useCallback(
+		(th: Thread) =>
+			Boolean(th.main) ||
+			(th.kind === "assistant" && threadBotId(th) === botId),
+		[botId],
+	);
+	const threads = useActiveThreads(active, belongs);
+	const { main, conversations, unread } = useMemo(
+		() => selectAssistantConversations(threads, botId),
+		[threads, botId],
+	);
 	const loaded = useIndex((s) => s.loaded);
 	// 宿主是常驻的侧栏 pane（行归档后即卸载）：完成时按最新路由判断是否回 landing
 	const archive = useArchiveAssistantConversation();
@@ -684,10 +730,11 @@ export const AssistantPane = memo(function AssistantPane({
 	// 还没有该 Bot 的主线时让服务端建一条（每个 Bot 只试一次；失败时侧栏照常，只是没有主线行）
 	const ensured = useRef(new Set<string>());
 	useEffect(() => {
-		if (!loaded || main || !available || ensured.current.has(botId)) return;
+		if (!active || !loaded || main || !available || ensured.current.has(botId))
+			return;
 		ensured.current.add(botId);
 		ensureBotMain(botId).catch(() => undefined);
-	}, [loaded, main, available, botId]);
+	}, [active, loaded, main, available, botId]);
 	const create = () => {
 		setCreating(true);
 		setError(null);
@@ -704,9 +751,9 @@ export const AssistantPane = memo(function AssistantPane({
 		);
 	};
 	return (
-		<>
+		<PaneLinks>
 			<AttentionEntry />
-			<BotStrip current={botId} active={active} enabled={visited} />
+			<BotStrip current={botId} unread={unread} enabled={visited} />
 			<div
 				ref={scroller}
 				data-testid="sidebar-assistant"
@@ -717,10 +764,11 @@ export const AssistantPane = memo(function AssistantPane({
 				)}
 				<BotWorkers
 					key={botId}
+					active={active}
 					botId={botId}
 					now={now}
 					attached={Boolean(main)}
-					revealable={inAssistant}
+					revealable={active && inAssistant}
 					scroller={scroller}
 				/>
 				{hasComputer && (
@@ -768,24 +816,10 @@ export const AssistantPane = memo(function AssistantPane({
 						</Callout>
 					</div>
 				)}
-				<div className="mt-1 mb-2 flex flex-col">
-					{conversations.map((th) => (
-						<ConversationRow
-							key={th.id}
-							thread={th}
-							now={now}
-							archive={archive}
-						/>
-					))}
-					{conversations.length === 0 && (
-						<p className="px-3 py-2 text-faint text-sm">
-							{t("assistantPane.empty")}
-						</p>
-					)}
-				</div>
+				<Conversations list={conversations} now={now} archive={archive} />
 				<ArchivedConversations botId={botId} now={now} archive={archive} />
 				<RoomsGroup now={now} enabled={visited} />
 			</div>
-		</>
+		</PaneLinks>
 	);
 });

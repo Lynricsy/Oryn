@@ -12,7 +12,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import { botCards } from "../../lib/attention";
@@ -51,7 +51,49 @@ function th(id: string, p: Partial<Thread> = {}): Thread {
 	};
 }
 
+function Back() {
+	const navigate = useNavigate();
+	return (
+		<button type="button" onClick={() => navigate(-1)}>
+			返回
+		</button>
+	);
+}
 describe("侧边栏线程树", () => {
+	it("子行导航保留原生辅助操作；选中按路径段判定，重复点当前页不会多占一条历史", () => {
+		const child = th("ab", { parentThreadId: "a" });
+		render(
+			<MemoryRouter initialEntries={["/t/A/?view=1#top"]}>
+				<ThreadRow thread={th("a")} childMap={new Map([["a", [child]]])} />
+				<Back />
+			</MemoryRouter>,
+		);
+		const parent = screen.getByRole("link", { current: "page" });
+		const next = screen.getByText("ab").closest("a") as HTMLAnchorElement;
+		expect(parent).toHaveAttribute("href", "/t/a");
+		expect(next).toHaveAttribute("href", "/t/ab");
+		// 在原生默认动作前记录链接是否拦截了组合键；不要让 jsdom 真的加载文档。
+		let intercepted = false;
+		document.addEventListener(
+			"click",
+			(event) => {
+				intercepted = event.defaultPrevented;
+				event.preventDefault();
+			},
+			{ once: true },
+		);
+		fireEvent.click(next, { metaKey: true });
+		expect(intercepted).toBe(false);
+		expect(parent).toHaveAttribute("aria-current", "page");
+		next.focus();
+		fireEvent.click(next);
+		expect(next).toHaveFocus();
+		expect(screen.getByRole("link", { current: "page" })).toBe(next);
+		fireEvent.click(next);
+		fireEvent.click(screen.getByRole("button", { name: "返回" }));
+		expect(screen.getByRole("link", { current: "page" })).toBe(parent);
+	});
+
 	it("fork 再 fork：孙线程也渲染并逐级缩进（W10）", () => {
 		const g = groupThreads(
 			[
@@ -223,6 +265,41 @@ describe("线程分区（M9 / M9.6）", () => {
 			</QueryClientProvider>,
 		);
 	}
+
+	it("同一线程在「需要你」和项目里同步选中，折叠再展开仍选中", () => {
+		indexStore.getState().setAll([th("ask", { state: "awaiting_input" })], 1);
+		mount();
+		fireEvent.click(screen.getAllByText("ask")[0] as HTMLElement);
+		const selected = () => screen.getAllByRole("link", { current: "page" });
+		expect(selected()).toHaveLength(2);
+		const fold = screen.getByRole("button", { name: /需要你/ });
+		fireEvent.click(fold);
+		expect(selected()).toHaveLength(1);
+		fireEvent.click(fold);
+		expect(selected()).toHaveLength(2);
+	});
+
+	it("流式更新不改变提示顺序，收到新提示或提示时间重新并列时恢复正确顺序", () => {
+		const store = indexStore.getState();
+		const a = th("a", { lastPromptAt: NOW + 1, pinned: true });
+		const b = th("b", { lastPromptAt: NOW + 2, pinned: true });
+		store.setAll([a, b], 1);
+		mount();
+		const order = () =>
+			screen
+				.getAllByRole("link")
+				.filter((link) => link.getAttribute("href")?.startsWith("/t/"))
+				.map((link) => link.textContent);
+		expect(order()).toEqual(["b", "a"]);
+		act(() =>
+			store.upsertThread({ ...a, title: "changed", lastMessageAt: NOW + 4 }),
+		);
+		expect(order()).toEqual(["b", "changed"]);
+		act(() => store.upsertThread({ ...a, lastPromptAt: NOW + 3 }));
+		expect(order()).toEqual(["a", "b"]);
+		act(() => store.setAll([{ ...b, lastPromptAt: NOW + 1 }, a], 2));
+		expect(order()).toEqual(["b", "a"]);
+	});
 
 	const stack = () =>
 		document.querySelector<HTMLElement>(

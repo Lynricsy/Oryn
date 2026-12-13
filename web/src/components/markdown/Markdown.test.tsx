@@ -164,6 +164,34 @@ describe("Markdown", () => {
 		).toEqual(["/api/v1/blobs/abc", "https://e.com/b.png"]);
 	});
 
+	it("图表离屏再挂载不会闪回代码，同时可见的同图不共用 SVG 标识", async () => {
+		const text = "```mermaid\nflowchart LR\n  A --> B\n```";
+		vi.doMock("mermaid", () => ({
+			default: {
+				initialize: vi.fn(),
+				render: async (id: string) => ({ svg: `<svg id="${id}"></svg>` }),
+			},
+		}));
+		try {
+			const first = render(<Markdown text={text} />);
+			await waitFor(() =>
+				expect(first.container.querySelector(".md-mermaid svg")).not.toBeNull(),
+			);
+			first.unmount();
+			const next = render(<Markdown text={text} />);
+			const svg = next.container.querySelector(".md-mermaid svg");
+			expect(svg).not.toBeNull();
+			const other = render(<Markdown text={text} />);
+			await waitFor(() => {
+				const second = other.container.querySelector(".md-mermaid svg");
+				expect(second).not.toBeNull();
+				expect(second?.id).not.toBe(svg?.id);
+			});
+		} finally {
+			vi.doUnmock("mermaid");
+		}
+	});
+
 	it("images={false}：图片变成指向原图的链接；mermaid 围栏按普通代码块显示，不交给 mermaid（它会加载节点里的图片）", async () => {
 		const renderSvg = vi.fn(async () => ({ svg: "<svg></svg>" }));
 		vi.doMock("mermaid", () => ({

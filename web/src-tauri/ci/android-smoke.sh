@@ -50,7 +50,14 @@ trap cleanup EXIT
 
 # ---------------------------------------------------------------- 工具
 
-events() { adb shell run-as "$PKG" cat cache/events.jsonl 2>/dev/null | tr -d '\r' || true; }
+events() {
+  # 第一次冷启动轮询时日志可能尚未创建；建好后读不到日志必须报错。
+  if [[ ${1:-} == launcher.ready ]]; then
+    timeout 10 adb shell "run-as $PKG sh -c 'if [ -f cache/events.jsonl ]; then cat cache/events.jsonl; fi'"
+  else
+    timeout 10 adb shell run-as "$PKG" cat cache/events.jsonl
+  fi | tr -d '\r'
+}
 # 事件日志当前行数：之后的断言只看这一行之后的事件
 mark() { events | wc -l | tr -d ' '; }
 
@@ -73,8 +80,9 @@ fail() {
 wait_event() {
   local name=$1 cond=$2 secs=$3 after=${4:-0} hit i
   for ((i = 0; i < secs; i++)); do
-    hit=$(events | tail -n +"$((after + 1))" |
-      jq -cR --arg n "$name" "fromjson? | select(.event == \$n and ($cond))" | sed -n 1p)
+    hit=$(events "$name" | tail -n +"$((after + 1))" |
+      jq -cR --arg n "$name" "fromjson? | select(.event == \$n and ($cond))" | sed -n 1p) ||
+      fail "等待 $name 时无法读取事件日志"
     if [[ -n $hit ]]; then
       echo "  事件 $hit"
       EV=$hit
@@ -299,9 +307,11 @@ after=$(mark)
 adb shell "am start -a android.intent.action.VIEW -d 'oryn://go?path=%2F%2Fevil.example%2Fx' $PKG" >/dev/null
 wait_event deeplink '.path == null' 20 "$after"
 sleep 2
-bad=$(events | tail -n +"$((after + 1))" | jq -cR 'fromjson? | select(.event == "open")')
-[[ -z $bad ]] || fail "不合法的 oryn://go 路径也打开了页面：$bad"
+# 必须实际读到本次拒绝事件，不能把掉线或日志丢失当作没有 open。
+log=$(events) || fail "校验非法路径时无法读取事件日志"
+recent=$(tail -n +"$((after + 1))" <<<"$log")
+jq -eRs '[split("\n")[] | fromjson?] | any(.event == "deeplink" and .path == null) and all(.event != "open")' <<<"$recent" >/dev/null ||
+  fail "非法路径的拒绝事件丢失或仍然打开了页面：$recent"
 echo "  不合法的路径被拒绝"
-
+echo "$log"
 echo "android smoke ok"
-events

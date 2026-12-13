@@ -101,11 +101,7 @@ function OrbChip({ orb, working }: { orb: Orb; working: boolean }): ReactNode {
 			aria-label={t("thread.orbState", { state })}
 			title={t("thread.orbState", { state })}
 			className={`ml-1.5 inline-flex h-[26px] shrink-0 items-center gap-[7px] rounded-full border px-2 font-medium text-xs transition-colors duration-150 @lg/header:pr-2.5 @lg/header:pl-[9px] ${failedRun ? "border-err/30 bg-err/5 text-err hover:bg-err/10" : "border-border bg-panel/60 text-fg hover:bg-hover"}`}
-			onClick={() => {
-				const ui = uiStore.getState();
-				ui.setPanelTab("info");
-				ui.setPanel(true);
-			}}
+			onClick={() => uiStore.getState().openPanel("info")}
 		>
 			{failedRun ? (
 				<span aria-hidden className="inline-grid h-3 w-3 place-items-center">
@@ -280,11 +276,7 @@ function RunnerChip({
 			aria-label={t("runner.chip", { name, cwd: cwd ?? "", state })}
 			title={cwd ? `${name} · ${cwd}` : name}
 			className="ml-1.5 inline-flex h-[26px] min-w-0 shrink items-center gap-[7px] rounded-full border border-border bg-panel/60 px-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover @lg/header:pr-2.5 @lg/header:pl-[9px]"
-			onClick={() => {
-				const ui = uiStore.getState();
-				ui.setPanelTab("info");
-				ui.setPanel(true);
-			}}
+			onClick={() => uiStore.getState().openPanel("info")}
 		>
 			<OrbBead state={orb.state} active={working} size={12} label={state} />
 			<span aria-hidden className="max-w-28 shrink-0 truncate">
@@ -648,9 +640,6 @@ export const ThreadHeader = memo(function ThreadHeader({
 				data-band={safeTop > 0 ? "" : undefined}
 				style={{ height: veil + safeTop }}
 			>
-				<i />
-				<i />
-				<i />
 				<i />
 				<i />
 				<i />
