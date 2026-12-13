@@ -75,6 +75,8 @@ type Config struct {
 	Gateway GatewayConfig
 	// RoomWatched 报告主人是否正打开着房间（realtime Hub 的 room.watch，M46）；为真时不发该房间的通知。可为 nil。
 	RoomWatched func(roomID string) bool
+	// Summary 是通知摘要的模型入口（见 summary.go）；nil = 不提供该功能。开关与超时存在 owner 表里，每次现读。
+	Summary SummaryModel
 }
 
 const (
@@ -186,6 +188,17 @@ type pendingTimer struct {
 	titleGen     uint64
 	// waitingAdvisor（done）：本轮还有 advisor 没表态，定时器是等待上限；AdvisorsSettled 时改为普通去抖。
 	waitingAdvisor bool
+	// sum（done）：去抖期间的后台总结；awaitingSummary：定时器已到点、在等总结结束（见 summary.go）。
+	sum             *summaryJob
+	awaitingSummary bool
+}
+
+// release 停掉定时器并取消它的后台总结。
+func (pt *pendingTimer) release() {
+	pt.stop()
+	if pt.sum != nil {
+		pt.sum.cancel()
+	}
 }
 
 type eventKind int
@@ -406,6 +419,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 			return
 		}
 		s.armLocked(ev.ThreadID, done, s.cfg.DoneDelay, pt)
+		s.startSummaryLocked(ev.ThreadID, pt)
 	case ev.State == threads.StateError && ev.Prev != threads.StateError && !ev.Focused:
 		s.cancelLocked(ev.ThreadID, done)
 		s.armLocked(ev.ThreadID, errk, s.cfg.DoneDelay, &pendingTimer{reason: ev.Reason, gen: gen, titleGen: tgen})
@@ -446,7 +460,7 @@ func (s *Service) Seen(threadID string) {
 		return
 	}
 	for k, pt := range tm {
-		pt.stop()
+		pt.release()
 		delete(tm, k)
 	}
 	delete(s.timers, threadID)
@@ -490,6 +504,7 @@ func (s *Service) AdvisorsSettled(threadID string) {
 	next := *pt
 	next.waitingAdvisor = false
 	s.armLocked(threadID, done, s.cfg.DoneDelay, &next)
+	s.startSummaryLocked(threadID, &next)
 }
 
 // TurnEnded 实现 threads.Observer（不关心）。
@@ -517,7 +532,7 @@ func (s *Service) cancelLocked(threadID string, key timerKey) {
 	if pt == nil {
 		return
 	}
-	pt.stop()
+	pt.release()
 	delete(tm, key)
 	if len(tm) == 0 {
 		delete(s.timers, threadID)
@@ -527,6 +542,12 @@ func (s *Service) cancelLocked(threadID string, key timerKey) {
 func (s *Service) fire(threadID string, key timerKey, pt *pendingTimer) {
 	s.mu.Lock()
 	if s.timers[threadID][key] != pt {
+		s.mu.Unlock()
+		return
+	}
+	if pt.sum != nil && !pt.sum.finished() {
+		// 总结还没结束：等它（至多单次超时），由 summaryFinished 入队，不在 emit 里等模型
+		pt.awaitingSummary = true
 		s.mu.Unlock()
 		return
 	}
@@ -624,7 +645,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 			}
 		} else {
 			s.armLocked(threadID, key, s.cfg.TitleWait, &pendingTimer{
-				auto: pt.auto, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen,
+				auto: pt.auto, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen, sum: pt.sum,
 			})
 			s.mu.Unlock()
 			s.dropUnreadIfNone(ctx, threadID)
@@ -635,7 +656,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
 	case KindDone:
-		p.Body = plainSummary(s.lastAssistantText(ctx, threadID), maxPushBody)
+		p.Body = doneBody(s.lastAssistantText(ctx, threadID), pt.sum)
 	case KindError:
 		p.Body = pt.reason
 	case KindInput:

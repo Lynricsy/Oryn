@@ -382,11 +382,15 @@ function olderNotifications(): Notification[] {
 
 let state = seed();
 
+/** 通知摘要设置（`owner.notify_summary` / `notify_summary_timeout_ms`），缺省关闭、8 秒。 */
+let summary = { enabled: false, timeoutSeconds: 8 };
+
 /** 测试用：恢复初始数据；`empty` = 不带任何渠道、订阅与通知。 */
 export function resetNotifyMock({ empty = false } = {}) {
 	state = empty
 		? { channels: [], subs: [], notifications: [], linkPolls: new Map() }
 		: seed();
+	summary = { enabled: false, timeoutSeconds: 8 };
 }
 
 const CHANNEL_KINDS = ["telegram", "webhook", "ntfy", "bark"] as const;
@@ -545,6 +549,28 @@ export async function handleNotifyFetch(
 				expiresAt: Date.now() + 10 * MIN,
 			});
 		}
+	}
+	if (p === "/api/v1/settings/notification-summary") {
+		if (m === "PUT") {
+			const b = await bodyOf(req);
+			const secs = b.timeoutSeconds;
+			if (
+				typeof b.enabled !== "boolean" ||
+				typeof secs !== "number" ||
+				!Number.isInteger(secs) ||
+				secs < 1 ||
+				secs > 60
+			)
+				return json(
+					{
+						code: "invalid_request",
+						message: "enabled 须为布尔值，timeoutSeconds 须为 1–60 的整数",
+					},
+					400,
+				);
+			summary = { enabled: b.enabled, timeoutSeconds: secs };
+		}
+		return json(summary);
 	}
 	if (p === "/api/v1/push/vapid-key" && m === "GET")
 		return json({

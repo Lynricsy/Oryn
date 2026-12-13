@@ -410,10 +410,13 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("owner-memory", opDeny, deny(denyHuman), "updateOwnerMemoryExplicit", "approveOwnerMemoryExplicit")
 
 	// notifications
-	set("notifications", opRead, none, "listNotifications", "listNotificationChannels", "getVapidKey", "getPushGateway", "listPushSubscriptions")
+	set("notifications", opRead, none, "listNotifications", "listNotificationChannels", "getVapidKey", "getPushGateway", "listPushSubscriptions",
+		"getNotificationSummarySettings")
 	set("notifications", opWrite, none, "markNotificationsRead")
 	set("notifications", opWrite, review, "testNotificationChannel") // 向外部渠道发一条消息
-	set("notifications", opConfirm, none, "createNotificationChannel", "updateNotificationChannel", "deleteNotificationChannel", "deletePushSubscription")
+	// 通知摘要会把线程的回复交给模型并产生费用，同渠道配置一样要确认
+	set("notifications", opConfirm, none, "createNotificationChannel", "updateNotificationChannel", "deleteNotificationChannel", "deletePushSubscription",
+		"putNotificationSummarySettings")
 	set("notifications", opDeny, deny(denyHuman), "answerNotification")       // 它能作答助手自己的确认卡
 	set("notifications", opDeny, deny(denyCredential), "linkTelegramChannel") // 绑定码泄露等于把确认卡交给别人
 	set("notifications", opDeny, deny(denyClient), "createPushSubscription")

@@ -1249,6 +1249,8 @@ type Owner struct {
 	AgentAutoResume          int64   `json:"agentAutoResume"`
 	ComposerLearning         int64   `json:"composerLearning"`
 	ComposerPhrasesEnabled   int64   `json:"composerPhrasesEnabled"`
+	NotifySummary            int64   `json:"notifySummary"`
+	NotifySummaryTimeoutMs   int64   `json:"notifySummaryTimeoutMs"`
 }
 
 type OwnerMemoryChange struct {

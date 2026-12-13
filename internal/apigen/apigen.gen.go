@@ -14793,6 +14793,16 @@ type NotificationQuickOption struct {
 // NotificationQuickOptionRole 仅 confirm：客户端按界面语言显示「是 / 否」
 type NotificationQuickOptionRole string
 
+// NotificationSummarySettings defines model for NotificationSummarySettings.
+type NotificationSummarySettings struct {
+	// Enabled 线程完成通知是否先请小模型（config.yml 的 smol 角色，未配置时回落 default）把最后一条回复总结成一两句再推送（缺省关闭）。
+	// 只用于完成通知；等待作答与出错的通知保持原文。
+	Enabled bool `json:"enabled"`
+
+	// TimeoutSeconds 单次总结的超时（秒，缺省 8）。超时或失败时用按 Markdown 直接转换的纯文本摘要，不会丢通知
+	TimeoutSeconds int `json:"timeoutSeconds"`
+}
+
 // NotificationTestResult defines model for NotificationTestResult.
 type NotificationTestResult struct {
 	Error *string `json:"error,omitempty"`
@@ -23206,6 +23216,9 @@ type PutGitIdentityJSONRequestBody = GitIdentity
 // PutLanguageSettingsJSONRequestBody defines body for PutLanguageSettings for application/json ContentType.
 type PutLanguageSettingsJSONRequestBody = LanguageSettings
 
+// PutNotificationSummarySettingsJSONRequestBody defines body for PutNotificationSummarySettings for application/json ContentType.
+type PutNotificationSummarySettingsJSONRequestBody = NotificationSummarySettings
+
 // PutRoleIdentityJSONRequestBody defines body for PutRoleIdentity for application/json ContentType.
 type PutRoleIdentityJSONRequestBody = RoleIdentityInput
 
@@ -27759,6 +27772,12 @@ type ServerInterface interface {
 	// PutLanguageSettings 设置全局语言（整体替换）
 	// (PUT /api/v1/settings/language)
 	PutLanguageSettings(w http.ResponseWriter, r *http.Request)
+	// GetNotificationSummarySettings 通知摘要设置
+	// (GET /api/v1/settings/notification-summary)
+	GetNotificationSummarySettings(w http.ResponseWriter, r *http.Request)
+	// PutNotificationSummarySettings 设置通知摘要（整体替换）
+	// (PUT /api/v1/settings/notification-summary)
+	PutNotificationSummarySettings(w http.ResponseWriter, r *http.Request)
 	// ListRoleIdentities omp role 的身份与头像（已知 role + 只剩头像的遗留项）
 	// (GET /api/v1/settings/role-identities)
 	ListRoleIdentities(w http.ResponseWriter, r *http.Request)
@@ -30819,6 +30838,18 @@ func (_ Unimplemented) GetLanguageSettings(w http.ResponseWriter, r *http.Reques
 // PutLanguageSettings 设置全局语言（整体替换）
 // (PUT /api/v1/settings/language)
 func (_ Unimplemented) PutLanguageSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetNotificationSummarySettings 通知摘要设置
+// (GET /api/v1/settings/notification-summary)
+func (_ Unimplemented) GetNotificationSummarySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutNotificationSummarySettings 设置通知摘要（整体替换）
+// (PUT /api/v1/settings/notification-summary)
+func (_ Unimplemented) PutNotificationSummarySettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -44497,6 +44528,34 @@ func (siw *ServerInterfaceWrapper) PutLanguageSettings(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetNotificationSummarySettings operation middleware
+func (siw *ServerInterfaceWrapper) GetNotificationSummarySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNotificationSummarySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutNotificationSummarySettings operation middleware
+func (siw *ServerInterfaceWrapper) PutNotificationSummarySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutNotificationSummarySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRoleIdentities operation middleware
 func (siw *ServerInterfaceWrapper) ListRoleIdentities(w http.ResponseWriter, r *http.Request) {
 
@@ -48371,6 +48430,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/generative-ui", wrapper.PutGenerativeUISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/settings/notification-summary", wrapper.GetNotificationSummarySettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/settings/notification-summary", wrapper.PutNotificationSummarySettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/agent-auto-resume", wrapper.GetAgentAutoResumeSettings)

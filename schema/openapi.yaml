@@ -4290,6 +4290,40 @@ paths:
               schema: { $ref: '#/components/schemas/GenerativeUISettings' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/settings/notification-summary:
+    get:
+      tags: [settings]
+      operationId: getNotificationSummarySettings
+      summary: 通知摘要设置
+      responses:
+        '200':
+          description: 当前设置（尚未初始化所有者时为缺省值：关闭、8 秒）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationSummarySettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [settings]
+      operationId: putNotificationSummarySettings
+      summary: 设置通知摘要（整体替换）
+      description: 尚未初始化所有者 → 409。下一条完成通知起生效。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationSummarySettings' }
+      responses:
+        '200':
+          description: 写入后的设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationSummarySettings' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/settings/agent-auto-resume:
     get:
       tags: [settings]
@@ -14732,6 +14766,20 @@ components:
         enabled:
           type: boolean
           description: M33：agent 是否可以用 render_ui / render_html 在对话里给出视图（关闭后不注册工具、不注入指引）
+    NotificationSummarySettings:
+      type: object
+      required: [enabled, timeoutSeconds]
+      properties:
+        enabled:
+          type: boolean
+          description: |
+            线程完成通知是否先请小模型（config.yml 的 smol 角色，未配置时回落 default）把最后一条回复总结成一两句再推送（缺省关闭）。
+            只用于完成通知；等待作答与出错的通知保持原文。
+        timeoutSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: 单次总结的超时（秒，缺省 8）。超时或失败时用按 Markdown 直接转换的纯文本摘要，不会丢通知
     SelectionAction:
       type: object
       required: [id, name, prompt]

@@ -6281,6 +6281,14 @@
 		}
 	},
 	"notifySettings": {
+		"summary": {
+			"title": "Notification summary",
+			"label": "Summarize finished-turn notifications with a small model",
+			"hint": "When a thread finishes, its last reply is condensed into a line or two before it is pushed (smol role model, or default if smol is not set). On timeout or failure the plain-text excerpt is sent instead. Questions and error notifications are unaffected.",
+			"timeout": "Timeout (seconds)",
+			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
+			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."
+		},
 		"device": {
 			"title": "This device",
 			"permission": "System notifications",
