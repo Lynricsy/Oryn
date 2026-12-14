@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
@@ -56,6 +57,8 @@ type Service struct {
 	beforeSnapshot func()
 	// undoMu 串行化撤销，免得同一条改动被并发撤两次（见 history.go）
 	undoMu sync.Mutex
+	// curating 是正在运行一次主题整理（见 Curate）：同一时刻只跑一次，重复请求返回 errCurating
+	curating atomic.Bool
 }
 
 // New 构造服务。

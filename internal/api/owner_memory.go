@@ -157,7 +157,8 @@ func (s *Server) CurateOwnerMemoryTopics(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	// 一次整理要等 Hindsight reflect（可达数分钟）：客户端断开不中止，结果照样记进设置，管理页刷新后可见
+	// 一次整理要等 Hindsight reflect（可达数分钟）：客户端断开不中止，结果照样记进设置，管理页刷新后可见；
+	// 总时限与「同一时刻只跑一次」由 Curate 自己保证（断线重试拿到 409 curation_running）
 	out, err := svc.Curate(context.WithoutCancel(ownerMemCtx(r)))
 	if err != nil {
 		writeOwnerMemoryErr(w, r, err)

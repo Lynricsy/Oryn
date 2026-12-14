@@ -38,7 +38,9 @@ type fakeHS struct {
 	failRetainFrom int
 	// beforeRetain 非 nil 时在处理 retain 请求之前调用（不持有 mu），用来让请求停在半路
 	beforeRetain func()
-	failRetain   bool
+	// beforeReflect 非 nil 时在处理 reflect 请求之前调用（不持有 mu），用来让整理停在半路
+	beforeReflect func()
+	failRetain    bool
 	// 主题：reflect 返回的 topics、recall 结果的 mentioned_at（空串 = 无结果）、提交的刷新
 	curated   []map[string]any
 	reflects  int
@@ -81,6 +83,12 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if hook != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/memories") {
 		hook()
+	}
+	f.mu.Lock()
+	reflectHook := f.beforeReflect
+	f.mu.Unlock()
+	if reflectHook != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reflect") {
+		reflectHook()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
