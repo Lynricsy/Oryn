@@ -161,6 +161,70 @@ describe("InfoPanel 上下文分项", () => {
 		await act(() => vi.advanceTimersByTimeAsync(60_000));
 		expect(reports()).toBe(1);
 	});
+
+	it("state 里的读数已过时（回合中途重新订阅）：面板取到的报告写回 store，标题读数与分段一致", async () => {
+		const id = "T-ctx-stale";
+		const cmd = vi
+			.spyOn(realtime, "cmd")
+			.mockImplementation(
+				async (_id, frame) =>
+					(frame.type === "get_context_report"
+						? report(138_000)
+						: { subagents: [] }) as never,
+			);
+		const reports = () =>
+			cmd.mock.calls.filter(([, f]) => f.type === "get_context_report").length;
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		setContext(id, 33_000);
+		render(
+			<QueryClientProvider client={client}>
+				<InfoPanel threadId={id} />
+			</QueryClientProvider>,
+		);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(reports()).toBe(1);
+		expect(getThreadStore(id).getState().state?.contextUsage?.tokens).toBe(
+			138_000,
+		);
+		expect(meterValues().every((v) => v === "69")).toBe(true);
+
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(reports()).toBe(1);
+	});
+
+	it("报告在途期间 state 有了新读数：不拿旧报告覆盖它", async () => {
+		const id = "T-ctx-race";
+		// tsconfig 的 lib 早于 es2024，没有 Promise.withResolvers
+		let resolve: (v: never) => void = () => {};
+		const pending = new Promise<never>((r) => {
+			resolve = r;
+		});
+		vi.spyOn(realtime, "cmd").mockImplementation(async (_id, frame) =>
+			frame.type === "get_context_report"
+				? pending
+				: ({ subagents: [] } as never),
+		);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		setContext(id, 33_000);
+		render(
+			<QueryClientProvider client={client}>
+				<InfoPanel threadId={id} />
+			</QueryClientProvider>,
+		);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		setContext(id, 150_000);
+		await act(async () => {
+			resolve(report(138_000) as never);
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(getThreadStore(id).getState().state?.contextUsage?.tokens).toBe(
+			150_000,
+		);
+	});
 });
 
 describe("InfoPanel orb 规格（M14）", () => {

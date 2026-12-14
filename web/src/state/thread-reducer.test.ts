@@ -1165,6 +1165,18 @@ describe("btw 帧", () => {
 			);
 		});
 
+		it("回合进行中的快照带着控制面缓存的旧 state：排 refresh_context 补拉上下文用量", () => {
+			const done = frames(initialThreadState(TID), [
+				{ type: "btw_record", record: topic },
+			]);
+			const working = snap("ready");
+			working.agent.working = true;
+			expect(snapshotEffects(working, done)).toContain("refresh_context");
+			expect(snapshotEffects(snap("ready"), done)).not.toContain(
+				"refresh_context",
+			);
+		});
+
 		it("没有未终结的 btw 或 agent 未就绪：不多发查询", () => {
 			const done = frames(initialThreadState(TID), [
 				{ type: "btw_record", record: topic },
