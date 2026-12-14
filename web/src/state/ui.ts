@@ -481,11 +481,12 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	},
 }));
 
-/** 实际生效的缩放：有偏好用偏好，否则 compact 为 `fit`（触屏上看全貌），其余 `follow`。 */
+/**
+ * 实际生效的缩放：有偏好用偏好，否则一律 `fit`。
+ * 默认不跟随面板：远端分辨率随面板尺寸变化会让 agent 面对窄小、频繁变动的桌面，坐标与布局都不稳定。
+ */
 export function useDesktopScale(): DesktopScale {
-	const pref = useUi((s) => s.desktopScale);
-	const bp = useBreakpoint();
-	return pref ?? (bp === "compact" ? "fit" : "follow");
+	return useUi((s) => s.desktopScale) ?? "fit";
 }
 
 export function useUi<T>(selector: (s: UiState) => T): T {

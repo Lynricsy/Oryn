@@ -275,14 +275,14 @@ afterEach(() => {
 });
 
 describe("DesktopPanel 连接", () => {
-	it("ready + displayReady + 前台：连接到舞台里的容器，初始为可控制、按断点取缩放", () => {
+	it("ready + displayReady + 前台：连接到舞台里的容器，初始为可控制、默认适应", () => {
 		const { threadId, orbId } = setup(READY);
 		mount(threadId);
 		expect(sessions).toHaveLength(1);
 		expect(last().orbId).toBe(orbId);
 		expect(screen.getByTestId("desktop-stage")).toContainElement(last().target);
 		expect(last().setViewOnly).toHaveBeenCalledWith(false);
-		expect(last().setScale).toHaveBeenCalledWith("follow");
+		expect(last().setScale).toHaveBeenCalledWith("fit");
 		act(() => last().h.onStatus("connecting"));
 		expect(status()).toHaveAttribute("data-state", "connecting");
 		act(() => last().h.onStatus("connected"));
@@ -506,7 +506,7 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		}
 	});
 
-	it("「更多」里切缩放：适应 → setScale(fit) 并记住", () => {
+	it("「更多」里切缩放：跟随面板 → setScale(follow) 并记住", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);
 		fireEvent.click(
@@ -514,11 +514,11 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		);
 		fireEvent.click(
 			screen.getByRole("menuitemradio", {
-				name: i18n.t("deskPanel.scale.fit"),
+				name: i18n.t("deskPanel.scale.follow"),
 			}),
 		);
-		expect(last().setScale).toHaveBeenLastCalledWith("fit");
-		expect(localStorage.getItem("oryn.desktop.scale")).toBe("fit");
+		expect(last().setScale).toHaveBeenLastCalledWith("follow");
+		expect(localStorage.getItem("oryn.desktop.scale")).toBe("follow");
 	});
 });
 
