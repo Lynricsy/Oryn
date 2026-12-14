@@ -36,6 +36,7 @@ func TestRelayRouteFamily(t *testing.T) {
 	models := "providers:\n" +
 		"  anthropic:\n    apiKey: sk-ant-literal-1\n" +
 		"  google:\n    apiKey: AIza-literal-2\n" +
+		"  opencode-go:\n    apiKey: sk-opencode-5\n" +
 		"  custom:\n    baseUrl: https://llm.test/v1\n    apiKey: sk-custom-3\n    models:\n" +
 		"      - id: special\n        api: anthropic-messages\n" +
 		"  codex:\n    baseUrl: https://codex.test\n    api: openai-codex-responses\n    apiKey: sk-codex-4\n"
@@ -49,8 +50,9 @@ func TestRelayRouteFamily(t *testing.T) {
 	}{
 		{"anthropic", "claude", apigen.MemoryFamilyAnthropic}, // 内置 provider 没写 api
 		{"google", "gemini", apigen.MemoryFamilyGemini},
-		{"custom", "gpt", apigen.MemoryFamilyOpenai},        // 其它 provider 默认 OpenAI 兼容
-		{"custom", "special", apigen.MemoryFamilyAnthropic}, // 模型条目的 api 优先
+		{"opencode-go", "deepseek-v4-pro", apigen.MemoryFamilyOpenai}, // omp 内置、models.yml 只写了 apiKey
+		{"custom", "gpt", apigen.MemoryFamilyOpenai},                  // 其它 provider 默认 OpenAI 兼容
+		{"custom", "special", apigen.MemoryFamilyAnthropic},           // 模型条目的 api 优先
 	} {
 		got, err := r.Family(ctx, tc.provider, tc.model)
 		require.NoError(t, err, tc.provider+"/"+tc.model)

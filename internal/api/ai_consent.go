@@ -58,6 +58,8 @@ var providerLabels = map[string]string{
 	"zai":               "Z.ai",
 	"minimax":           "MiniMax",
 	"openrouter":        "OpenRouter",
+	"opencode-go":       "OpenCode Go",
+	"opencode-zen":      "OpenCode Zen",
 	"groq":              "Groq",
 	"cerebras":          "Cerebras",
 	"together":          "Together",
@@ -69,9 +71,10 @@ var providerLabels = map[string]string{
 
 // hostLabels 是已知上游主机的显示名（记忆接口等只有地址、没有 provider 键的接收方用）。
 var hostLabels = func() map[string]string {
-	m := map[string]string{"api.cohere.com": "Cohere", "api.cohere.ai": "Cohere", "api.voyageai.com": "Voyage AI", "api.jina.ai": "Jina AI"}
+	// opencode.ai 同时是 opencode-go 与 opencode-zen 的上游，预先给定显示名，免得按 map 遍历顺序随机取一个
+	m := map[string]string{"api.cohere.com": "Cohere", "api.cohere.ai": "Cohere", "api.voyageai.com": "Voyage AI", "api.jina.ai": "Jina AI", "opencode.ai": "OpenCode"}
 	for key, base := range agentcfg.BuiltinBaseURLs {
-		if h := aiconsent.URLHost(base); h != "" {
+		if h := aiconsent.URLHost(base); h != "" && m[h] == "" {
 			m[h] = providerLabels[key]
 		}
 	}

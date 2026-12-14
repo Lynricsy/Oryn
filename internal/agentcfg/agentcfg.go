@@ -32,6 +32,9 @@ var BuiltinBaseURLs = map[string]string{
 	"google":     "https://generativelanguage.googleapis.com",
 	"deepseek":   "https://api.deepseek.com",
 	"openrouter": "https://openrouter.ai/api/v1",
+	// opencode 两家按模型分协议：omp 去掉末尾 /v1 作根，openai 系模型再接 /v1，anthropic 系直接接 /v1/messages
+	"opencode-go":  "https://opencode.ai/inference/go/v1",
+	"opencode-zen": "https://opencode.ai/inference/v1",
 }
 
 var (
