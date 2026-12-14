@@ -38,6 +38,12 @@ SELECT * FROM workspace_archives
 WHERE orb_id = @orb_id AND state IN ('exporting', 'verifying')
 ORDER BY started_at DESC LIMIT 1;
 
+-- Whether the orb is inside a reclaim's maintenance window (a reclaim archive still exporting / verifying). Read by the
+-- orbs service when the orb fails, inside the same transaction, to mark the failure as a maintenance one.
+-- name: OrbUnderReclaim :one
+SELECT CAST(EXISTS (SELECT 1 FROM workspace_archives
+                    WHERE orb_id = @orb_id AND purpose = 'reclaim' AND state IN ('exporting', 'verifying')) AS INTEGER);
+
 -- Records the finished export (ciphertext size, plaintext sha256, orbd manifest) and moves on to @state
 -- (reclaim to verifying, transfer to ready). 0 rows = the export was aborted meanwhile.
 -- name: SetWorkspaceArchiveExported :execrows

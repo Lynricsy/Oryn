@@ -17,7 +17,7 @@ import (
 func (f *fixture) resumeOrb(th *thread, orbID string, seq int64) {
 	f.t.Helper()
 	f.setOrbState(orbID, "ready")
-	f.s.applyOrbState(orbID, "ready", seq)
+	f.s.applyOrbState(orbID, "ready", seq, false)
 	th.mu.Lock()
 	f.s.onReadyLocked(f.ctx, th)
 	th.mu.Unlock()

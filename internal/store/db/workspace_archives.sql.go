@@ -543,6 +543,20 @@ func (q *Queries) OrbReclaimAt(ctx context.Context, orbID string) (int64, error)
 	return last_activity, err
 }
 
+const orbUnderReclaim = `-- name: OrbUnderReclaim :one
+SELECT CAST(EXISTS (SELECT 1 FROM workspace_archives
+                    WHERE orb_id = ?1 AND purpose = 'reclaim' AND state IN ('exporting', 'verifying')) AS INTEGER)
+`
+
+// Whether the orb is inside a reclaim's maintenance window (a reclaim archive still exporting / verifying). Read by the
+// orbs service when the orb fails, inside the same transaction, to mark the failure as a maintenance one.
+func (q *Queries) OrbUnderReclaim(ctx context.Context, orbID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, orbUnderReclaim, orbID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const rebindArchivedThreadsCAS = `-- name: RebindArchivedThreadsCAS :execrows
 UPDATE threads SET orb_id = CAST(?1 AS TEXT), workspace_archive_id = NULL, updated_at = ?2
 WHERE orb_id IS NULL AND workspace_archive_id = CAST(?3 AS TEXT)

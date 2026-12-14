@@ -80,6 +80,9 @@ var (
 	ErrSwapping = errors.New("orbs: orb is being swapped")
 )
 
+// DetailMaintenance 是 → failed 事件 detail 里的布尔键：失败发生在回收（M39）的维护唤醒里，不是用户在用时的失败。
+const DetailMaintenance = "maintenance"
+
 // Event 是 orb 状态或 link 变化通知。
 //
 // Seq 是事件的提交序号：状态事件 = 该次状态变化写入的 orb_events.id（单调递增）；非状态事件（link_up / link_down /
@@ -492,6 +495,17 @@ func (s *Service) transitionTx(ctx context.Context, orbID, from, to string, deta
 		if to == StateDeleted {
 			if err := q.MarkOrbDeleted(ctx, db.MarkOrbDeletedParams{DeletedAt: now, ID: orbID}); err != nil {
 				return err
+			}
+		}
+		if to == StateFailed {
+			// 回收的维护唤醒期间失败（还有导出 / 验收中的 reclaim 归档）：记进失败事件，线程服务据此不把线程标成出错。
+			// 回收方自己记失败、让 orb 留在原处；之后用户唤醒再失败时归档已结束，照常报错。
+			under, err := q.OrbUnderReclaim(ctx, orbID)
+			if err != nil {
+				return err
+			}
+			if under != 0 {
+				detail[DetailMaintenance] = true
 			}
 		}
 		t := &txn{ctx: ctx, q: q, now: now}

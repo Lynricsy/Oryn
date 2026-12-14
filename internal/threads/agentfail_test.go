@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // errStartFailed 是测试里直接 markFailed 用的失败原因。
@@ -127,6 +129,41 @@ func TestAgentStartCancelledByOrbStop(t *testing.T) {
 	assert.True(t, failed, "orb 在运行时照常算启动失败")
 }
 
+// 回归：回收的维护唤醒里 orb 失败（连不上控制面，失败事件 detail.maintenance）不让线程报错，重启后从库里读同样如此；
+// 主人之后唤醒、那次再失败时照常报 orb_failed。
+func TestMaintenanceOrbFailureNotThreadError(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	fail := func(detail string) {
+		t.Helper()
+		f.setOrbState(orb, "failed")
+		seq, err := f.st.Q.InsertOrbEventSeq(f.ctx, db.InsertOrbEventSeqParams{OrbID: orb, Ts: time.Now().UnixMilli(), FromState: "connecting", ToState: "failed", Detail: detail})
+		require.NoError(t, err)
+		f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: orb, Kind: OrbEventState, From: "connecting", To: "failed", Seq: seq})
+	}
+
+	fail(`{"reason":"no hello within connect timeout","maintenance":true}`)
+	got, err := f.s.Get(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.NotEqual(t, apigen.ThreadState(StateError), got.State, "维护唤醒里的失败不报错")
+	assert.Nil(t, got.Error)
+
+	f.s.mu.Lock()
+	delete(f.s.orbStates, orb)
+	f.s.mu.Unlock()
+	th.mu.Lock()
+	assert.NotEqual(t, StateError, f.s.status(th), "缓存缺失时从库里读失败事件，同样不报错")
+	th.mu.Unlock()
+
+	fail(`{"reason":"no hello within connect timeout"}`)
+	got, err = f.s.Get(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ThreadState(StateError), got.State, "主人唤醒后的失败照常报错")
+	require.NotNil(t, got.Error)
+	assert.Equal(t, apigen.OrbFailed, got.Error.Kind)
+}
+
 // orb 本身 failed 时仍报 orb_failed（优先于 agent_failed）。
 func TestOrbFailureWinsOverAgentFailure(t *testing.T) {
 	f := newFixture(t, Config{})
@@ -134,7 +171,7 @@ func TestOrbFailureWinsOverAgentFailure(t *testing.T) {
 	th := f.thread(orb, StateProvisioning)
 	f.s.markFailed(f.ctx, th, errStartFailed)
 	f.setOrbState(orb, "failed")
-	f.s.applyOrbState(orb, "failed", 10)
+	f.s.applyOrbState(orb, "failed", 10, false)
 	got, err := f.s.Get(f.ctx, th.id)
 	require.NoError(t, err)
 	require.NotNil(t, got.Error)

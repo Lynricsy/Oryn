@@ -97,21 +97,37 @@ func (q *Queries) FindUnboundSnapshotOrb(ctx context.Context, snapshotID string)
 	return i, err
 }
 
+const getOrbEventMaintenance = `-- name: GetOrbEventMaintenance :one
+SELECT CAST(COALESCE((SELECT json_extract(detail, '$.maintenance') FROM orb_events WHERE id = ?1), 0) AS INTEGER)
+`
+
+// detail.maintenance of one orb_events row (a state event's Seq); no row reads as 0.
+func (q *Queries) GetOrbEventMaintenance(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getOrbEventMaintenance, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getOrbStateSeq = `-- name: GetOrbStateSeq :one
-SELECT o.state, CAST(COALESCE((SELECT MAX(e.id) FROM orb_events e WHERE e.orb_id = o.id), 0) AS INTEGER) AS seq
+SELECT o.state, CAST(COALESCE((SELECT MAX(e.id) FROM orb_events e WHERE e.orb_id = o.id), 0) AS INTEGER) AS seq,
+    CAST(COALESCE((SELECT json_extract(e.detail, '$.maintenance') FROM orb_events e WHERE e.orb_id = o.id
+                   ORDER BY e.id DESC LIMIT 1), 0) AS INTEGER) AS maintenance
 FROM orbs o WHERE o.id = ?1
 `
 
 type GetOrbStateSeqRow struct {
-	State string `json:"state"`
-	Seq   int64  `json:"seq"`
+	State       string `json:"state"`
+	Seq         int64  `json:"seq"`
+	Maintenance int64  `json:"maintenance"`
 }
 
-// Orb state together with the id of its latest orb_events row (orbs.Event.Seq), read atomically.
+// Orb state together with the id of its latest orb_events row (orbs.Event.Seq), read atomically. maintenance is the
+// latest event's detail.maintenance (a failure during a reclaim's maintenance wake); only meaningful when failed.
 func (q *Queries) GetOrbStateSeq(ctx context.Context, id string) (GetOrbStateSeqRow, error) {
 	row := q.db.QueryRowContext(ctx, getOrbStateSeq, id)
 	var i GetOrbStateSeqRow
-	err := row.Scan(&i.State, &i.Seq)
+	err := row.Scan(&i.State, &i.Seq, &i.Maintenance)
 	return i, err
 }
 
