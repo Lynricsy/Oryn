@@ -199,6 +199,8 @@ func (s *Service) wakeOnFocus() bool {
 type orbCache struct {
 	state string
 	seq   int64
+	// maintenance：state 为 failed 且失败发生在回收的维护唤醒里（失败事件的 detail.maintenance）
+	maintenance bool
 }
 
 // blobFetch 是一次在途的 blob.fetch：只接受该 orb 为它打开的 blob 流（M5）。
@@ -817,35 +819,45 @@ func (s *Service) forget(id string) {
 }
 
 // orbState 返回 orb 的当前状态（缓存于事件，缺失时读库）。
-func (s *Service) orbState(orbID string) string {
+func (s *Service) orbState(orbID string) string { return s.orbCached(orbID).state }
+
+// orbErrored 报告 orb 的状态是否让线程报错：failed，且不是回收的维护唤醒里的失败。维护唤醒失败由回收方记录并留下 orb，
+// 线程照旧（主人下次用它时唤醒；那次再失败就报错）。
+func (s *Service) orbErrored(orbID string) bool {
+	c := s.orbCached(orbID)
+	return c.state == orbStateFailed && !c.maintenance
+}
+
+// orbCached 返回 orb 的状态缓存，未缓存时从库里读当前行。
+func (s *Service) orbCached(orbID string) orbCache {
 	if orbID == "" {
-		return ""
+		return orbCache{}
 	}
 	s.mu.Lock()
 	c, ok := s.orbStates[orbID]
 	s.mu.Unlock()
 	if ok {
-		return c.state
+		return c
 	}
 	r, err := s.st.Q.GetOrbStateSeq(context.Background(), orbID)
 	if err != nil {
-		return ""
+		return orbCache{}
 	}
-	s.applyOrbState(orbID, r.State, r.Seq)
+	s.applyOrbState(orbID, r.State, r.Seq, r.Maintenance != 0)
 	s.mu.Lock()
 	c = s.orbStates[orbID]
 	s.mu.Unlock()
-	return c.state
+	return c
 }
 
-// applyOrbState 以 seq 为序更新 orb 状态缓存：seq 小于已应用值的（过时）不生效，返回是否生效。
-func (s *Service) applyOrbState(orbID, state string, seq int64) bool {
+// applyOrbState 以 seq 为序更新 orb 状态缓存：seq 小于已应用值的（过时）不生效，返回是否生效。maintenance 只对 failed 有意义。
+func (s *Service) applyOrbState(orbID, state string, seq int64, maintenance bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.orbStates[orbID]; ok && seq < c.seq {
 		return false
 	}
-	s.orbStates[orbID] = orbCache{state: state, seq: seq}
+	s.orbStates[orbID] = orbCache{state: state, seq: seq, maintenance: state == orbStateFailed && maintenance}
 	return true
 }
 
@@ -866,17 +878,16 @@ func (t *thread) agentReady() bool {
 	return t.agentStatus == apigen.AgentStatusReady && t.agent != nil
 }
 
-// status 推导线程状态：所在 orb 为 failed 时一律 error（Thread.error 带原因），其余按 C4 规则（在途投递算 working，
-// 控制面确认卡不挡 working，见 Live.Status）。调用方持有 t.mu。
+// status 推导线程状态：所在 orb 为 failed 时 error（Thread.error 带原因；回收维护唤醒里的失败除外，见 orbErrored），
+// 其余按 C4 规则（在途投递算 working，控制面确认卡不挡 working，见 Live.Status）。调用方持有 t.mu。
 func (s *Service) status(t *thread) string {
 	if t.restoring && t.orbID == "" {
 		return StateProvisioning
 	}
-	orbState := s.orbState(t.orbID)
-	if t.failed || orbState == orbStateFailed {
+	if t.failed || s.orbErrored(t.orbID) {
 		return StateError
 	}
-	orbReady := orbState == orbStateReady && t.agentReady()
+	orbReady := s.orbState(t.orbID) == orbStateReady && t.agentReady()
 	// 排定了崩溃续跑：重启的间隙里回合仍算在跑（不在中途闪成 idle、也不发完成通知）
 	return t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
 }
@@ -914,7 +925,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）
-		ev.PromptError = !t.failed && s.orbState(t.orbID) != orbStateFailed && !t.live.restartExhausted
+		ev.PromptError = !t.failed && !s.orbErrored(t.orbID) && !t.live.restartExhausted
 	}
 	s.observer().StateChanged(ev)
 	s.publish(ctx, t.id)
@@ -1045,7 +1056,7 @@ func (s *Service) tryQuiesce(orbID string, commit func() bool, idle bool) bool {
 		return false
 	}
 	if r, err := s.st.Q.GetOrbStateSeq(ctx, orbID); err == nil {
-		s.applyOrbState(orbID, r.State, r.Seq)
+		s.applyOrbState(orbID, r.State, r.Seq, r.Maintenance != 0)
 	} else {
 		slog.Warn("threads: 冻结后读取 orb 状态失败", "orb", orbID, "err", err)
 	}
@@ -1221,7 +1232,16 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	// 状态事件按 Seq 排序：比已应用的旧的事件来自更早提交的变化，丢弃（CP9）。
 	var state string
 	if ev.Kind == OrbEventState && ev.To != "" {
-		if !s.applyOrbState(ev.OrbID, ev.To, ev.Seq) {
+		maintenance := false
+		if ev.To == orbStateFailed {
+			// 失败事件的 detail 记着它是不是回收维护唤醒里的失败（orbs.DetailMaintenance）：按这次事件读，不读当前行
+			n, err := s.st.Q.GetOrbEventMaintenance(ctx, ev.Seq)
+			if err != nil {
+				slog.Warn("threads: 读取 orb 失败事件失败", "orb", ev.OrbID, "seq", ev.Seq, "err", err)
+			}
+			maintenance = n != 0
+		}
+		if !s.applyOrbState(ev.OrbID, ev.To, ev.Seq, maintenance) {
 			slog.Debug("threads: 丢弃过时的 orb 状态事件", "orb", ev.OrbID, "to", ev.To, "seq", ev.Seq)
 			return
 		}
@@ -1238,7 +1258,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			slog.Warn("threads: 读取 orb 失败", "orb", ev.OrbID, "err", err)
 			return
 		}
-		s.applyOrbState(ev.OrbID, r.State, r.Seq)
+		s.applyOrbState(ev.OrbID, r.State, r.Seq, r.Maintenance != 0)
 		state = s.orbState(ev.OrbID)
 	}
 

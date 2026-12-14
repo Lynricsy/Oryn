@@ -137,7 +137,7 @@ func TestQueuedPassiveDroppedWhenAgentNeverStarts(t *testing.T) {
 
 			// orb 就绪（不经 handleOrbEvent：它会异步 startAgent），agent 正在启动
 			f.setOrbState(orb, "ready")
-			f.s.applyOrbState(orb, "ready", 10)
+			f.s.applyOrbState(orb, "ready", 10, false)
 			th.mu.Lock()
 			th.agentStatus = apigen.AgentStatusStarting
 			th.mu.Unlock()
@@ -164,7 +164,7 @@ func TestAgentStartFailureKeepsUserCommands(t *testing.T) {
 	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"terminal_list"}`), noReply))
 	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"set_thinking_level","level":"low"}`), noReply))
 	f.setOrbState(orb, "ready")
-	f.s.applyOrbState(orb, "ready", 10)
+	f.s.applyOrbState(orb, "ready", 10, false)
 	f.s.markFailed(f.ctx, th, errStartFailed)
 	th.mu.Lock()
 	require.Len(t, th.queue, 1)

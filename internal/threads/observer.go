@@ -292,7 +292,7 @@ func (s *Service) reconcileGapUILocked(t *thread) {
 // 取 agent 失败原因（同 Thread.error 的 agent_failed）；回合被 agent 崩溃打断（agent_crashed）时为退出码说明；其余为空。
 // 调用方持有 t.mu。
 func (s *Service) errorReason(ctx context.Context, t *thread) string {
-	if t.orbID != "" && s.orbState(t.orbID) == orbStateFailed {
+	if s.orbErrored(t.orbID) {
 		reason, err := orbs.FailureReason(ctx, s.st.Q, t.orbID)
 		if err != nil {
 			slog.Warn("threads: 读取 orb 失败原因失败", "orb", t.orbID, "err", err)

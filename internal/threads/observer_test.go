@@ -337,7 +337,7 @@ func TestDeliberateAgentStopIsNotError(t *testing.T) {
 			f := newFixture(t, Config{})
 			th, _, o := readyThread(f)
 			f.setOrbState(th.orbID, orbState)
-			f.s.applyOrbState(th.orbID, orbState, 100)
+			f.s.applyOrbState(th.orbID, orbState, 100, false)
 			raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited", ExitCode: new(0)})
 			f.s.onAgentStatus(f.ctx, th.orbID, raw)
 			th.mu.Lock()

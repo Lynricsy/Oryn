@@ -1997,6 +1997,12 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
   5. **删盘提交**：`orbs.DeleteIf(orb, commitCheck)`，`commitCheck` 在 orb 进入 `deleting` 的同一事务里：归档仍 `verifying`；`ListThreadsByOrb(orb)` 与 manifest 的线程集合相同；每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`（`started_at` 是归档行的开始时刻，早于维护唤醒）。全部满足才 `MarkWorkspaceArchiveReady`（`ready_at = now`，保留期 > 0 时 `expires_at = now + 保留期`）+ `AttachArchiveToOrbThreads`；否则什么也不写、归档 `failed(user_activity)`、orb 照常。提交后由既有链路完成删除，`handleOrbEvent` 的 deleted 分支置空线程的 `orb_id`，`workspace_archive_id` 保留。
 
   唤醒、导出、超额、验收或提交出错：归档 `failed`（唤醒失败记 `export_failed`、旧 orbd 记 `orbd_outdated`，`error` 都以 `maintenance wake:` 开头）、`Pause(stop)`、这台 orb 24 小时内不再试（只在内存里；`orbd_outdated` 另由上面的持久标记排除，不受重启影响）。
+  维护期间的失败不让线程进 `error`，失败只记在归档上：
+  - orb 在维护期间进入 `failed`（例如连接超时）时，`orbs.transitionTx` 在同一事务里查 `OrbUnderReclaim`（有 `exporting / verifying` 的 `reclaim` 归档），失败事件的 `detail` 记 `maintenance: true`（`orbs.DetailMaintenance`）。这时 orb 留在 `failed`，`Pause(stop)` 不接受 `failed`。
+  - `threads` 的状态缓存随失败事件（按事件 `Seq` 读 `GetOrbEventMaintenance`）或 `GetOrbStateSeq.maintenance` 带上这个标记；带标记时 `orbErrored` 为假，线程不进 `error`、没有 `Thread.error`、不进「需要你」。
+  - 主人之后发消息或唤醒（`failed → waking`）时这次回收早已结束，再失败的事件不带标记，线程照常 `error(orb_failed)`。
+  - 热换导出（`transfer`）期间的失败不带标记，照常报错。
+  - agent.start 在 orb 已经停机 / 冻结 / 失败 / 删除时失败（例如维护唤醒以 `orbd_outdated` 失败、随即停机，作废了就绪事件发出的启动）：不记启动失败，下次唤醒照常启动。
 - **用户活动中止**（`AbortReclaim(orb)`）：`threads` 在 `command`（非只读查询）与 `commandWithAttachments` 入队之前、`Wake` 唤醒之前同步调用，`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、建线程挂已有 orb 等）；`Deliver` 经 `command`。只认本进程在跑的回收任务（内存查找）：置 `failed(user_activity)`、删文件、取消任务；之后回收方不让 orb 停机，取消成功且 orb 已就绪时补启动 agent。`transfer` 的导出不受影响。
 - **删盘窗口**：删盘事务提交到 orb 的 `deleted` 事件之间，线程已挂上 `ready` 归档、内存里仍指着旧 orb。`swapGateLocked` 对非只读命令读线程行，`workspace_archive_id` 非空且库里 `orb_id` 为空或就是内存 orb 时按「已保存」处理：消息类命令暂持进 `startup_frames`，其余回 `workspace_saved`，不下发、不唤醒旧 orb；`deleted` 事件解绑全部线程后对暂持了消息的线程启动恢复。控制面在窗口里重启：加载时带 `workspace_archive_id` 的线程的暂持帧继续暂持。`deleted` 已提交、事件还没处理就重启（`orbs` 启动只扫活着的 orb，不补发事件）：线程服务启动对账（`StartSwaps` 里、续作搬迁之前）对 `ListDeletedOrbsWithThreads` 列出的每台 orb 排入一个按库重读状态的事件，与 `deleted` 事件走同一条 `handleOrbEvent` 路径解绑、启动恢复；普通删除留下的线程同样解绑。
 - **到期与跟随线程**：`archive_retention` 变化（含首次）时 `SetReclaimArchiveExpiry` 按 `ready_at + 新保留期` 重算全部 `ready` 回收归档（0 = `NULL`）；`ListExpiredArchives(now)` → `Release`，之后线程只读、不能恢复。线程删除（`deleteThread` 在删行事务里取 `workspace_archive_id`，提交后）调 `ReleaseIfUnused`：`ready` 回收归档已没有线程引用就释放，不论保留期。

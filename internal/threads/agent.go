@@ -514,7 +514,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		// 等应答期间发过 agent.stop（删除、刷新停止）：orbd 作废了在途的启动，这不是启动失败
 		stopped := t.deleting || t.stopping || t.wakeAfterStart
 		t.mu.Unlock()
-		if !stopped && !errors.Is(err, link.ErrCtlClosed) && !errors.Is(err, context.Canceled) {
+		if !stopped && !errors.Is(err, link.ErrCtlClosed) && !errors.Is(err, context.Canceled) && !s.orbWentDown(ctx, orbID) {
 			s.markFailed(ctx, t, err)
 		}
 		return
@@ -556,6 +556,14 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		t.mu.Unlock()
 	}
 	slog.Debug("threads: agent 已启动", "thread", t.id, "pid", res.Pid)
+}
+
+// orbWentDown 报告 orb 此刻（库里的当前行）是否正在或已经停机 / 冻结 / 失败 / 删除。agent.start 失败时据此区分：orb 在
+// 启动途中被停下（回收的维护唤醒失败后停机、空闲冻结），orbd 作废了在途的启动，这不是 agent 启动失败——下次唤醒照常
+// 启动；orb 本身 failed 时线程已由 orb_failed 报错，不再叠一层 agent_failed。
+func (s *Service) orbWentDown(ctx context.Context, orbID string) bool {
+	r, err := s.st.Q.GetOrbStateSeq(ctx, orbID)
+	return err == nil && orbGoingDown(r.State)
 }
 
 // ownerLanguage 读取全局语言设置；尚未初始化所有者或读取异常时回退到 zh-CN。

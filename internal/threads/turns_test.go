@@ -336,7 +336,7 @@ func TestTagTransportAndCommandIDs(t *testing.T) {
 	require.NoError(t, err)
 	o := &recObserver{}
 	f.s.AddObserver(o)
-	f.s.applyOrbState(th.orbID, orbStateReady, 1<<40)
+	f.s.applyOrbState(th.orbID, orbStateReady, 1<<40, false)
 	a := fakeAgent(16)
 	th.mu.Lock()
 	th.agent, th.agentStatus = a, apigen.AgentStatusReady

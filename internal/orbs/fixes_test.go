@@ -124,6 +124,51 @@ func (b *bare) waitBG() {
 	}
 }
 
+// 回收的维护唤醒期间（有导出中的 reclaim 归档）失败：失败事件记 maintenance。回收方记下失败之后再失败（主人唤醒）、
+// 热换导出期间的失败都不记。
+func TestFailureDuringReclaimMarked(t *testing.T) {
+	b := newBare(t, nil)
+	ctx := context.Background()
+	marked := func(orbID string) bool {
+		t.Helper()
+		r, err := b.st.Q.GetOrbStateSeq(ctx, orbID)
+		require.NoError(t, err)
+		require.Equal(t, StateFailed, r.State)
+		return r.Maintenance != 0
+	}
+	archive := func(orbID, purpose string) string {
+		t.Helper()
+		id := ids.New("wsa")
+		require.NoError(t, b.st.Q.CreateWorkspaceArchive(ctx, db.CreateWorkspaceArchiveParams{ID: id, OrbID: orbID, ProviderID: b.provID,
+			Type: "small", DesktopState: []byte("{}"), Purpose: purpose, StartedAt: time.Now().UnixMilli()}))
+		return id
+	}
+	fail := func(orbID, from string) {
+		t.Helper()
+		_, moved, err := b.svc.transition(ctx, orbID, from, StateFailed, map[string]any{"reason": "no hello within connect timeout"})
+		require.NoError(t, err)
+		require.True(t, moved)
+	}
+
+	reclaimed := b.orb(StateWaking, 1)
+	a := archive(reclaimed.ID, "reclaim")
+	fail(reclaimed.ID, StateWaking)
+	assert.True(t, marked(reclaimed.ID), "维护唤醒里的失败")
+
+	_, err := b.st.Q.FailWorkspaceArchive(ctx, db.FailWorkspaceArchiveParams{ErrorCode: "export_failed", ID: a})
+	require.NoError(t, err)
+	_, moved, err := b.svc.transition(ctx, reclaimed.ID, StateFailed, StateWaking, nil)
+	require.NoError(t, err)
+	require.True(t, moved)
+	fail(reclaimed.ID, StateWaking)
+	assert.False(t, marked(reclaimed.ID), "回收已记失败，主人唤醒再失败")
+
+	moving := b.orb(StateWaking, 1)
+	archive(moving.ID, "transfer")
+	fail(moving.ID, StateWaking)
+	assert.False(t, marked(moving.ID), "热换导出期间的失败")
+}
+
 // CP4：重启时每个中间状态都与任务表对账，且对账幂等。
 func TestRecoverReconcilesIntermediateStates(t *testing.T) {
 	b := newBare(t, func(c *Config) { c.ConnectTimeout = 100 * time.Millisecond })

@@ -34,10 +34,17 @@ SELECT entry_id FROM entries
 WHERE thread_id = @thread_id AND instr(file, '/') = 0 AND substr(entry_id, 1, 2) <> '__'
 ORDER BY seq DESC LIMIT 1;
 
--- Orb state together with the id of its latest orb_events row (orbs.Event.Seq), read atomically.
+-- Orb state together with the id of its latest orb_events row (orbs.Event.Seq), read atomically. maintenance is the
+-- latest event's detail.maintenance (a failure during a reclaim's maintenance wake); only meaningful when failed.
 -- name: GetOrbStateSeq :one
-SELECT o.state, CAST(COALESCE((SELECT MAX(e.id) FROM orb_events e WHERE e.orb_id = o.id), 0) AS INTEGER) AS seq
+SELECT o.state, CAST(COALESCE((SELECT MAX(e.id) FROM orb_events e WHERE e.orb_id = o.id), 0) AS INTEGER) AS seq,
+    CAST(COALESCE((SELECT json_extract(e.detail, '$.maintenance') FROM orb_events e WHERE e.orb_id = o.id
+                   ORDER BY e.id DESC LIMIT 1), 0) AS INTEGER) AS maintenance
 FROM orbs o WHERE o.id = @id;
+
+-- detail.maintenance of one orb_events row (a state event's Seq); no row reads as 0.
+-- name: GetOrbEventMaintenance :one
+SELECT CAST(COALESCE((SELECT json_extract(detail, '$.maintenance') FROM orb_events WHERE id = @id), 0) AS INTEGER);
 
 -- A snapshot-spawned orb not yet bound to any thread (fork copy recovery: reuse instead of creating another).
 -- Created with snapshot_of = image = the snapshot id (orbs.insertOrb), so look it up by that id.
