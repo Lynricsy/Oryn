@@ -1649,6 +1649,9 @@ export function snapshotEffects(
 	const effects: FrameEffect[] = [];
 	if (s.commands === null) effects.push("refresh_commands");
 	if (!snap.agent.state) effects.push("refresh_state");
+	// 快照里的 state 是控制面在上次 `agent_end` 缓存的：回合进行中它的上下文用量已过时（会盖掉本地按帧拉到的读数），
+	// 下一条助手消息可能要等很久（长时间工具执行、等子 agent），这里立即补拉一次
+	else if (snap.agent.working === true) effects.push("refresh_context");
 	if (isRecord(snap.agent.queue)) {
 		const q = queueFrom(snap.agent.queue);
 		if (

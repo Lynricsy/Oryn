@@ -1307,6 +1307,10 @@ const reportTokens = new WeakMap<ContextReport, number | undefined>();
  * 否则（回合外、或其后 `get_state` 改了读数）用面板自己的查询：面板打开时请求一次；之后报告对应的 token 数
  * 与当前 `contextUsage.tokens` 不一致就节流重取（距上次取到 ≥15 秒，期间的变化合并成一次）——包括关面板期间
  * 上下文变了、重开时缓存报告仍在保鲜期内的情况。与报告对话框共用同一个查询 key（`Dialogs.tsx` 的 `useRpc`）。
+ *
+ * 报告落地时 `contextUsage` 若仍是请求发出时那份，报告就是更新的读数，整份写回 store（同回合内的按帧拉取）：
+ * `contextUsage` 可能早已过时——例如回合中途重新订阅，快照带回的是控制面在上次 `agent_end` 缓存的 `get_state`，
+ * 而长时间的工具执行期间不会再有助手消息触发刷新——不写回的话标题读数停在旧值，与分段对不上。
  */
 function useContextBreakdown(threadId: string) {
 	const ready = useThread(threadId, agentQueryable);
@@ -1329,6 +1333,13 @@ function useContextBreakdown(threadId: string) {
 				CONTEXT_FRAME,
 			)) as ContextReport;
 			reportTokens.set(data, sentAt);
+			const store = getThreadStore(threadId).getState();
+			if (
+				data.breakdown &&
+				data.breakdown.usedTokens !== sentAt &&
+				store.state?.contextUsage?.tokens === sentAt
+			)
+				store.apply([{ type: "context", breakdown: data.breakdown }]);
 			return data;
 		},
 	});
