@@ -50,6 +50,8 @@ const PROVIDER_LABELS: Record<string, string> = {
 	zai: "Z.ai",
 	minimax: "MiniMax",
 	openrouter: "OpenRouter",
+	"opencode-go": "OpenCode Go",
+	"opencode-zen": "OpenCode Zen",
 	ollama: "Ollama",
 	lmstudio: "LM Studio",
 	groq: "Groq",
