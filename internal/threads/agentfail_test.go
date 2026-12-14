@@ -100,6 +100,33 @@ func TestAgentStartFailureReason(t *testing.T) {
 	assert.False(t, failed, "成功启动后清掉失败原因")
 }
 
+// 回归：回收的维护唤醒在 orb 刚就绪时失败、随即让 orb 停机，线程服务处理就绪事件时维护标记已撤，照常发 agent.start，
+// orbd 停机时作废它（failed: stopped while starting）。这不是启动失败：线程不进 error，下次唤醒照常启动。
+// orb 仍在运行时同样的错误照常算启动失败。
+func TestAgentStartCancelledByOrbStop(t *testing.T) {
+	f := newFixture(t, Config{})
+	o := newCtlOrbs(t, f.orbs)
+	f.s.orbs = o
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	o.mu.Lock()
+	o.startErr = &link.CtlError{Code: "failed", Message: "start agent: stopped while starting"}
+	o.mu.Unlock()
+
+	f.setOrbState(orb, "stopping")
+	f.s.startAgent(f.ctx, th.id)
+	_, failed := f.s.agentFailReason(th.id)
+	assert.False(t, failed, "orb 停机作废的启动不记失败")
+	th.mu.Lock()
+	assert.False(t, th.failed)
+	th.mu.Unlock()
+
+	f.setOrbState(orb, "ready")
+	f.s.startAgent(f.ctx, th.id)
+	_, failed = f.s.agentFailReason(th.id)
+	assert.True(t, failed, "orb 在运行时照常算启动失败")
+}
+
 // orb 本身 failed 时仍报 orb_failed（优先于 agent_failed）。
 func TestOrbFailureWinsOverAgentFailure(t *testing.T) {
 	f := newFixture(t, Config{})
