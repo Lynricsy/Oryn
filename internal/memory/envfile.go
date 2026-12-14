@@ -49,6 +49,9 @@ const (
 	workerID        = "oryn-1"
 	llmConcurrency  = "4"
 	workerSlots     = "4"
+	// reflectLLMTimeout 是 reflect 单次 LLM 调用的时限（秒）。Hindsight 默认只给 30s；主人记忆的主题整理一次带
+	// 四五万 token 上下文、经中转与 Core 网关，收尾调用常超过 30s，四次重试耗尽后被 300s 的整体时限截断。
+	reflectLLMTimeout = "120"
 	// keepValue 是 `.env` 片段里代替密钥的占位文本（密钥只在生成的那一次显示）。
 	keepValue = "<保持原值>"
 )
@@ -164,6 +167,8 @@ func envLines(in envInput) []envLine {
 		{Value: "关闭显式上下文缓存：中转按请求换真实模型，缓存对象无法跨请求复用，开着只会每次建缓存失败再回退；" +
 			"隐式缓存由上游自动命中，不受影响"},
 		{Key: "HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED", Value: "false"},
+		{Value: "reflect 单次 LLM 调用时限（秒）：Hindsight 默认 30s，大 bank 的主题整理与反思会超时"},
+		{Key: "HINDSIGHT_API_REFLECT_LLM_TIMEOUT", Value: reflectLLMTimeout},
 		{Value: "模型：每种用途写固定别名，经 orynd 中转（Core 网关）替换成管理页选定的真实模型与思考档位"},
 	}
 	for _, p := range Purposes {

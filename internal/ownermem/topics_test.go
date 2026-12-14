@@ -79,6 +79,47 @@ func TestTopicCurate(t *testing.T) {
 	assert.Equal(t, map[string]string{"主人画像": ownermem.ProfileTopicID}, e.activeTopics(t))
 }
 
+// TestTopicCurateSingleFlight:一次整理还在等 reflect 时，再来的请求（断线重试、每日检查）拿到 409 curation_running，
+// 不再发 reflect；跑完后只建一套主题，之后可以再整理。
+func TestTopicCurateSingleFlight(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.setFake(func(f *fakeHS) {
+		f.curated = []map[string]any{topic("Oryn")}
+		f.beforeReflect = func() {
+			close(entered)
+			<-release
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.Curate(ctx)
+		done <- err
+	}()
+	<-entered
+
+	_, err := e.svc.Curate(ctx)
+	var me *ownermem.Error
+	require.ErrorAs(t, err, &me)
+	assert.Equal(t, 409, me.Status)
+	assert.Equal(t, "curation_running", me.Code)
+
+	close(release)
+	require.NoError(t, <-done)
+	e.setFake(func(f *fakeHS) {
+		assert.Equal(t, 1, f.reflects, "重复请求不发 reflect")
+		f.beforeReflect = nil
+	})
+	assert.Len(t, e.activeTopics(t), 2, "主人画像 + 一个「Oryn」，没有重复")
+
+	e.now = e.now.Add(time.Hour)
+	_, err = e.svc.Curate(ctx)
+	require.NoError(t, err, "跑完后释放")
+	assert.Len(t, e.activeTopics(t), 2)
+}
+
 // TestTopicCap:活跃主题（含 owner-profile）不超过 12 个。
 func TestTopicCap(t *testing.T) {
 	e := newEnv(t, true)

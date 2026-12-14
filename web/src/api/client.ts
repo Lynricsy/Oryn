@@ -79,6 +79,8 @@ export const DEFAULT_MUTATION_TIMEOUT_MS = 60_000;
 export const WS_TICKET_TIMEOUT_MS = 8_000;
 /** 与 `components/changes/git.ts` 的 `GIT_REQUEST_TIMEOUT_MS` 对齐，避免提前截断 git 请求自己的 30s 信号。 */
 const GIT_TIMEOUT_MS = 30_000;
+/** 要等服务端跑完一次模型推理的写请求（主人记忆主题整理：Hindsight reflect 整体上限 300s）。 */
+const SLOW_MUTATION_TIMEOUT_MS = 360_000;
 /** 导出（Chromium 样机 / PDF / Bot / 记忆导出）与大文件读取的宽松超时。 */
 const LONG_READ_TIMEOUT_MS = 120_000;
 /** bodyless `rawFetch`（如设置里的 agent-config 文本文件）的默认超时。 */
@@ -87,6 +89,7 @@ const RAW_GET_TIMEOUT_MS = 30_000;
 const WS_TICKET_RE = /\/api\/v1\/ws-ticket(?:$|\?)/;
 const ORB_GIT_RE = /\/api\/v1\/orbs\/[^/]+\/git\//;
 const LONG_READ_RE = /\/(?:export(?:$|\?)|exports\/|file(?:$|\?)|blobs\/)/;
+const SLOW_MUTATION_RE = /\/api\/v1\/owner-memory\/curate(?:$|\?)/;
 
 function defaultTimeoutMs(method: string, url: string): number {
 	if (WS_TICKET_RE.test(url)) return WS_TICKET_TIMEOUT_MS;
@@ -96,7 +99,9 @@ function defaultTimeoutMs(method: string, url: string): number {
 			? LONG_READ_TIMEOUT_MS
 			: DEFAULT_GET_TIMEOUT_MS;
 	}
-	return DEFAULT_MUTATION_TIMEOUT_MS;
+	return SLOW_MUTATION_RE.test(url)
+		? SLOW_MUTATION_TIMEOUT_MS
+		: DEFAULT_MUTATION_TIMEOUT_MS;
 }
 
 /**

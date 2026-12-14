@@ -23,8 +23,11 @@ import (
 )
 
 const (
-	maxTopics       = 12
-	curateInterval  = 24 * time.Hour
+	maxTopics      = 12
+	curateInterval = 24 * time.Hour
+	// curateTimeout 是一次整理的总时限：Hindsight reflect 自身上限 300s，再留出写库余量（手动整理与请求连接解绑，
+	// 靠它收尾）
+	curateTimeout   = 6 * time.Minute
 	refreshMinGap   = 20 * time.Hour
 	profileMaxAge   = 7 * 24 * time.Hour
 	curateMaxTokens = 2048
@@ -91,9 +94,19 @@ func newTopicID(name string, now time.Time) string {
 	return TopicPrefix + hex.EncodeToString(sum[:5])
 }
 
+// errCurating 是已有一次主题整理在运行。整理先读主题快照、再等几分钟的 reflect，并发的两次会各建一套同名主题，
+// 所以同一时刻只跑一次（手动请求断线重试、手动与每日整理撞车都落在这里）。
+var errCurating = &Error{Status: http.StatusConflict, Code: "curation_running", Message: "主题整理正在进行，稍后刷新查看结果"}
+
 // Curate 运行一次主题整理，结果写进设置（管理页可见），各条改动写进改动清单（共用一个 run id）。
-// 失败时也记录带错误的结果并返回错误。
+// 失败时也记录带错误的结果并返回错误；已有一次在运行时返回 errCurating，不记录。总时长不超过 curateTimeout。
 func (s *Service) Curate(ctx context.Context) (apigen.OwnerMemoryCuration, error) {
+	if !s.curating.CompareAndSwap(false, true) {
+		return apigen.OwnerMemoryCuration{}, errCurating
+	}
+	defer s.curating.Store(false)
+	ctx, cancel := context.WithTimeout(ctx, curateTimeout)
+	defer cancel()
 	now := s.cfg.Now()
 	if runOf(ctx) == "" {
 		ctx = withRun(ctx, ids.New("omr"))
@@ -425,6 +438,9 @@ func (s *Service) daily(ctx context.Context) error {
 	}
 	ctx = withRun(ctx, ids.New("omr"))
 	if _, err := s.Curate(ctx); err != nil {
+		if errors.Is(err, errCurating) {
+			return nil // 手动整理正在跑，下一轮检查再看
+		}
 		return err
 	}
 	_, err = s.RefreshDue(ctx)

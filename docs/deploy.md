@@ -1293,6 +1293,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - 「我已重启」会把所有待部署的变化（旧版用途改成 openai、重排模式）一起确认。所以两者同时待部署时，模型卡和接口卡给出的是同一份完整片段，按其中任何一份改完 `.env` 再确认都可以。
 - 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言固定为简体中文。
 - `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转按请求换真实模型，显式缓存对象无法跨请求复用，开着只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
+- `.env` 固定写 `HINDSIGHT_API_REFLECT_LLM_TIMEOUT=120`。Hindsight 默认给 reflect 的单次 LLM 调用只有 30s，主人记忆的主题整理带四五万 token 上下文，收尾调用常超过 30s，重试四次后被 300s 的整体时限截断，整理以 `Reflect operation timed out` 失败。旧 `.env` 没有这一行时同样手动补上并重启 `api`。
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 
