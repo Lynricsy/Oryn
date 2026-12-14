@@ -134,6 +134,13 @@ func handler(sub fs.FS, frameSrc, officeSrc string) http.Handler {
 			p = "index.html"
 		}
 		info, err := fs.Stat(sub, p)
+		if err != nil && strings.HasPrefix(p, "assets/") {
+			// 构建产物不回退到 index.html：升级后旧页面请求的旧哈希分块拿到 HTML 会被当成脚本解析，
+			// 浏览器只报难懂的模块错误；明确 404，且不缓存（同名文件不会再出现，但别让中间层记住这次失败）
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil {
 			// SPA 路由回退
 			r2 := r.Clone(r.Context())

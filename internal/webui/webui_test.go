@@ -49,6 +49,24 @@ func TestSPAHeaders(t *testing.T) {
 	}
 }
 
+// 不存在的构建产物（升级后旧页面请求的旧哈希分块）回 404，不回退成 index.html；其余未知路径仍是 SPA 回退。
+func TestMissingAssetNotFound(t *testing.T) {
+	h := handler(fstest.MapFS{
+		"index.html":    {Data: []byte(`<!doctype html>`)},
+		"assets/app.js": {Data: []byte(`console.log(1)`)},
+	}, "", "")
+	rec := get(t, h, "/assets/TerminalPanel-old.js")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("旧分块: status %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "<!doctype html>") || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("旧分块不应回退 index.html 或被缓存：%q %q", rec.Header().Get("Cache-Control"), rec.Body.String())
+	}
+	if rec := get(t, h, "/t/T-1"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<!doctype html>") {
+		t.Fatalf("SPA 路由回退被破坏：%d", rec.Code)
+	}
+}
+
 func TestPlaceholderScriptHashAllowed(t *testing.T) {
 	h := handler(fstest.MapFS{}, "", "")
 	rec := get(t, h, "/")
