@@ -588,8 +588,10 @@ function DesktopView({
 		if (!stage) return;
 		// 这一轮 Ctrl+Alt 期间是否按过别的键（按过就不算「单独按一下」）
 		let chord: "none" | "armed" | "spoiled" = "none";
-		// 这次粘贴由 ⌘+V（macOS）触发
-		let pasteMeta = false;
+		// 待完成的粘贴由哪个快捷键触发：Ctrl+V 的 Ctrl 已交给 noVNC、远端按着；⌘+V 的 ⌘ 在远端是按着的 Alt；
+		// none = 没有快捷键（「编辑 → 粘贴」菜单等），远端没有按着修饰键。paste 是 keydown 的默认动作、先于任何
+		// keyup，因此 paste 消费后与任何 keyup 时都清空，不会留给之后的菜单粘贴
+		let pasteKey: "none" | "ctrl" | "meta" = "none";
 		const isMod = (k: string) => k === "Control" || k === "Alt";
 		// beforepaste 与 paste 必须同一判定：焦点或事件目标在桌面画面上（舞台本身获得焦点时不算：那是交还焦点后的状态）
 		const forDesktop = (e: Event) =>
@@ -610,6 +612,7 @@ function DesktopView({
 				return;
 			}
 			if (chord !== "none") chord = "spoiled";
+			pasteKey = "none";
 			if (
 				prefs.current.control &&
 				(e.ctrlKey || e.metaKey) &&
@@ -618,10 +621,11 @@ function DesktopView({
 			) {
 				// 不让 noVNC 拦下（它会 preventDefault，浏览器就不派发 paste）；粘贴在 onPaste 里完成
 				e.stopPropagation();
-				pasteMeta = e.metaKey && !e.ctrlKey;
+				pasteKey = e.ctrlKey ? "ctrl" : "meta";
 			}
 		};
 		const onKeyUp = (e: KeyboardEvent) => {
+			pasteKey = "none";
 			if (!isMod(e.key)) return;
 			const fire = chord === "armed";
 			if (!e.ctrlKey && !e.altKey) chord = "none";
@@ -641,14 +645,18 @@ function DesktopView({
 			if (clip.hold) clip.hold = false;
 			else if (text && text !== clip.seen && !s.paste(text)) return;
 			clip.seen = text;
-			// 远端已按着 Ctrl（Ctrl+V 的 Ctrl 交给了 noVNC），补发 V 完成粘贴；
-			// macOS 的 ⌘ 在远端是 Alt：先松开它，再按 Ctrl+V
-			if (pasteMeta) {
-				s.sendKey(KEYSYM.Alt_L, false);
-				s.sendKey(KEYSYM.Control_L, true);
+			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
+			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
+			const key = pasteKey;
+			pasteKey = "none";
+			if (key === "ctrl") {
 				s.sendKey(keysymOf("v"));
-				s.sendKey(KEYSYM.Control_L, false);
-			} else s.sendKey(keysymOf("v"));
+				return;
+			}
+			if (key === "meta") s.sendKey(KEYSYM.Alt_L, false);
+			s.sendKey(KEYSYM.Control_L, true);
+			s.sendKey(keysymOf("v"));
+			s.sendKey(KEYSYM.Control_L, false);
 		};
 		stage.addEventListener("keydown", onKeyDown, true);
 		stage.addEventListener("keyup", onKeyUp, true);
