@@ -580,6 +580,9 @@ function DesktopView({
 
 	// 舞台的键盘：Ctrl/⌘+V 让浏览器照常粘贴（不交给 noVNC），单独按一下 Ctrl+Alt 交还焦点。
 	// 捕获阶段挂在舞台上，先于 noVNC 挂在画布上的按键处理。
+	// 粘贴事件挂在 document 上：WebKit（Safari、macOS 客户端的 WKWebView）把 beforepaste / paste 派发给
+	// 选区所在元素（之前在别处留下的选区或输入框光标），焦点在画布上也可能不经过舞台；且画布不可编辑时，
+	// 只有 beforepaste 被 preventDefault，「粘贴」命令才可用，否则 ⌘V 根本不触发 paste。
 	useEffect(() => {
 		const stage = stageRef.current;
 		if (!stage) return;
@@ -588,6 +591,12 @@ function DesktopView({
 		// 这次粘贴由 ⌘+V（macOS）触发
 		let pasteMeta = false;
 		const isMod = (k: string) => k === "Control" || k === "Alt";
+		// beforepaste 与 paste 必须同一判定：焦点或事件目标在桌面画面上（舞台本身获得焦点时不算：那是交还焦点后的状态）
+		const forDesktop = (e: Event) =>
+			prefs.current.control &&
+			[e.target, document.activeElement].some(
+				(n) => n instanceof Node && n !== stage && stage.contains(n),
+			);
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.target === stage) {
 				if (e.key === "Enter") {
@@ -619,8 +628,11 @@ function DesktopView({
 			else if (fire) chord = "spoiled";
 			if (fire && e.target !== stage) stage.focus({ preventScroll: true });
 		};
+		const onBeforePaste = (e: Event) => {
+			if (forDesktop(e)) e.preventDefault();
+		};
 		const onPaste = (e: ClipboardEvent) => {
-			if (e.target === stage || !prefs.current.control) return;
+			if (!forDesktop(e)) return;
 			const text = e.clipboardData?.getData("text/plain") ?? "";
 			e.preventDefault();
 			const s = sessionRef.current;
@@ -640,11 +652,13 @@ function DesktopView({
 		};
 		stage.addEventListener("keydown", onKeyDown, true);
 		stage.addEventListener("keyup", onKeyUp, true);
-		stage.addEventListener("paste", onPaste);
+		document.addEventListener("beforepaste", onBeforePaste);
+		document.addEventListener("paste", onPaste);
 		return () => {
 			stage.removeEventListener("keydown", onKeyDown, true);
 			stage.removeEventListener("keyup", onKeyUp, true);
-			stage.removeEventListener("paste", onPaste);
+			document.removeEventListener("beforepaste", onBeforePaste);
+			document.removeEventListener("paste", onPaste);
 		};
 	}, []);
 

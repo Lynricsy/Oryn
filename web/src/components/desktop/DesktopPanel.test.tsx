@@ -999,6 +999,39 @@ describe("DesktopPanel 剪贴板", () => {
 		]);
 	});
 
+	it("WebKit：焦点在画布上时 beforepaste 被接下（启用粘贴命令），派发到别处选区的 paste 也送进桌面", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		const outside = document.createElement("textarea");
+		document.body.append(outside);
+		const before = new Event("beforepaste", {
+			bubbles: true,
+			cancelable: true,
+		});
+		outside.dispatchEvent(before);
+		expect(before.defaultPrevented).toBe(false);
+		act(() => s.canvas.focus());
+		const enable = new Event("beforepaste", {
+			bubbles: true,
+			cancelable: true,
+		});
+		outside.dispatchEvent(enable);
+		expect(enable.defaultPrevented).toBe(true);
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", metaKey: true });
+		const ev = paste(outside, "选区外的文字");
+		expect(ev.defaultPrevented).toBe(true);
+		expect(s.paste).toHaveBeenCalledWith("选区外的文字");
+		expect(s.sendKey.mock.calls).toEqual([
+			[0xffe9, false],
+			[0xffe3, true],
+			[0x76],
+			[0xffe3, false],
+		]);
+		outside.remove();
+	});
+
 	it("本机剪贴板没变时 Ctrl+V 不再发送、只补发 V：桌面里复制的内容不被本机旧内容覆盖；本机复制了新文字才发送", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);
