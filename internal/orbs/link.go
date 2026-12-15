@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/runnerpath"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -847,7 +847,8 @@ const (
 )
 
 // sanitizeHello 返回收紧后的 hello：features 只留前 32 个合规项（非空、≤64 B、无控制字符）；runner.dirs 只留前
-// 64 个合规项（path 非空、≤4096 B、绝对路径、无控制字符；name 去控制字符并截到 255 B）；hostname / os / arch /
+// 64 个合规项（path 非空、≤4096 B、按 hello.os 是绝对路径、无控制字符，落库为 runnerpath.Clean 的线上形式；name 去控制字符
+// 并截到 255 B）；hostname / os / arch /
 // orbdVersion / agentVersion 去控制字符并截到 255 B。
 func sanitizeHello(h apigen.LinkCtlHelloParams) apigen.LinkCtlHelloParams {
 	h.OrbdVersion = clipText(h.OrbdVersion, maxHelloTextLen)
@@ -874,10 +875,14 @@ func sanitizeHello(h apigen.LinkCtlHelloParams) apigen.LinkCtlHelloParams {
 				if len(info.Dirs) == maxHelloDirs {
 					break
 				}
-				if d.Path == "" || len(d.Path) > maxHelloPathLen || !filepath.IsAbs(d.Path) || hasControl(d.Path) {
+				if d.Path == "" || len(d.Path) > maxHelloPathLen || hasControl(d.Path) {
 					continue
 				}
-				info.Dirs = append(info.Dirs, apigen.RunnerDir{Path: d.Path, Name: clipText(d.Name, maxHelloTextLen), Git: d.Git})
+				clean, ok := runnerpath.Clean(h.Os, d.Path)
+				if !ok {
+					continue
+				}
+				info.Dirs = append(info.Dirs, apigen.RunnerDir{Path: clean, Name: clipText(d.Name, maxHelloTextLen), Git: d.Git})
 			}
 		}
 		h.Runner = &info

@@ -7,14 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/runnerpath"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -44,19 +43,20 @@ type runnerTarget struct {
 	worktree *apigen.ThreadWorktree
 }
 
-// servedDir 返回 dir 规范化之后的形式，以及它是否等于或位于 runner 声明的某个目录之下。
-// runner 上报的都是 POSIX 绝对路径（解析符号链接之后），按 POSIX 语义比较。
-func servedDir(dirs []apigen.RunnerDir, dir string) (string, bool) {
-	if !path.IsAbs(dir) {
+// runnerDir 返回 dir 在 runner 上的线上形式（runnerpath.Clean，按 runner 上报的系统），以及该 runner 是否服务这个目录：
+// 上报 any-dir 的 runner 接受任意绝对路径，其余须等于或位于其声明的某个目录之下。
+func runnerDir(r orbs.Runner, dir string) (string, bool) {
+	goos := r.Row.Os
+	clean, ok := runnerpath.Clean(goos, dir)
+	if !ok {
 		return "", false
 	}
-	clean := path.Clean(dir)
-	for _, d := range dirs {
-		root := path.Clean(d.Path)
-		if !path.IsAbs(root) {
-			continue
-		}
-		if clean == root || strings.HasPrefix(clean, strings.TrimSuffix(root, "/")+"/") {
+	if slices.Contains(r.Features, orbs.FeatureAnyDir) {
+		return clean, true
+	}
+	for _, d := range r.Dirs {
+		root, ok := runnerpath.Clean(goos, d.Path)
+		if ok && runnerpath.Within(goos, root, clean) {
 			return clean, true
 		}
 	}
@@ -78,7 +78,7 @@ func (s *Service) prepareRunner(ctx context.Context, p CreateParams) (*runnerTar
 	if !r.Online() {
 		return nil, errf(CodeRunnerOffline, fmt.Sprintf("runner %s is offline", r.Name))
 	}
-	dir, ok := servedDir(r.Dirs, p.Dir)
+	dir, ok := runnerDir(r, p.Dir)
 	if !ok {
 		return nil, errf(CodeDirNotServed, fmt.Sprintf("%q is not inside a directory served by runner %s", p.Dir, r.Name))
 	}
@@ -100,7 +100,9 @@ func (s *Service) prepareRunner(ctx context.Context, p CreateParams) (*runnerTar
 	if res.Dir == "" {
 		return nil, errf(CodeWorktreeFailed, "worktree.add returned no directory")
 	}
-	t.cwd = path.Clean(res.Dir)
+	if t.cwd, ok = runnerpath.Clean(r.Row.Os, res.Dir); !ok {
+		return nil, errf(CodeWorktreeFailed, "worktree.add returned an invalid directory")
+	}
 	t.worktree = &apigen.ThreadWorktree{Repo: dir, Dir: t.cwd, Branch: res.Branch}
 	return t, nil
 }

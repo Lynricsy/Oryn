@@ -2,6 +2,7 @@ package orbs
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ const (
 	DriverRunner = "runner"
 	// FeatureTerminal 表示终端面板可用（runner 只在带 --terminal 时上报；未上报时不发 terminal_configure）。
 	FeatureTerminal = "terminal"
+	// FeatureAnyDir 表示 runner 服务任意绝对目录，而不只是 --dir 声明的（桌面 App 托管的本机 Agent 带 --any-dir）。
+	FeatureAnyDir = "any-dir"
 	// FeatureMetrics 表示 orbd 上报 metrics.sample。
 	FeatureMetrics = "metrics"
 	// HeaderWorkdir 是转给 orbd 本机 API 的线程工作目录请求头（runner 形态必填）。
@@ -131,7 +134,7 @@ func RunnerView(r db.ListRunnersRow) apigen.Runner {
 	out := apigen.Runner{
 		ID: r.ProviderID, Name: r.Name, Online: r.OrbState == StateReady, OrbID: r.OrbID, CreatedAt: r.CreatedAt,
 		Dirs: parseRunnerDirs(r.Dirs), Features: parseFeatures(r.Features), LastSeenAt: r.LastSeenAt,
-		OrbdVersion: r.OrbdVersion, AgentVersion: r.AgentVersion,
+		OrbdVersion: r.OrbdVersion, AgentVersion: r.AgentVersion, DeviceID: r.DeviceID,
 	}
 	if r.Hostname != "" {
 		out.Hostname = new(r.Hostname)
@@ -162,6 +165,11 @@ func (s *Service) ListRunners(ctx context.Context) ([]apigen.Runner, error) {
 // 与 runners 行，写 ” → stopped 事件。返回 runner 与只出现这一次的 ort_ 令牌。名字与 provider 共用唯一约束
 // （重名时返回的错误含 UNIQUE constraint failed）。
 func (s *Service) CreateRunner(ctx context.Context, name string) (apigen.Runner, string, error) {
+	return s.createRunner(ctx, name, nil)
+}
+
+// createRunner 同 CreateRunner；deviceID 非 nil 时 runner 绑定到该桌面设备（runners.device_id）。
+func (s *Service) createRunner(ctx context.Context, name string, deviceID *string) (apigen.Runner, string, error) {
 	token := ids.RunnerToken()
 	provID := ids.New("prov")
 	orbID := ids.Orb()
@@ -179,7 +187,7 @@ func (s *Service) CreateRunner(ctx context.Context, name string) (apigen.Runner,
 		}); err != nil {
 			return err
 		}
-		if err := q.CreateRunner(ctx, db.CreateRunnerParams{ProviderID: provID, OrbID: orbID}); err != nil {
+		if err := q.CreateRunner(ctx, db.CreateRunnerParams{ProviderID: provID, OrbID: orbID, DeviceID: deviceID}); err != nil {
 			return err
 		}
 		seq, err := q.InsertOrbEventSeq(ctx, db.InsertOrbEventSeqParams{OrbID: orbID, Ts: now, FromState: "", ToState: StateStopped, Detail: string(raw)})
@@ -196,8 +204,98 @@ func (s *Service) CreateRunner(ctx context.Context, name string) (apigen.Runner,
 	slog.Info("runner 已创建", "runner", name, "provider", provID, "orb", orbID)
 	s.publish(ch)
 	return RunnerView(db.ListRunnersRow{
-		ProviderID: provID, OrbID: orbID, Dirs: "[]", Features: "[]", Name: name, CreatedAt: now, OrbState: StateStopped,
+		ProviderID: provID, OrbID: orbID, Dirs: "[]", Features: "[]", Name: name, CreatedAt: now, OrbState: StateStopped, DeviceID: deviceID,
 	}), token, nil
+}
+
+// maxDeviceRunnerName 是由设备名派生的 runner 名的上限（再加 `-<后缀>` 仍在 provider 名的 64 字节之内）。
+const maxDeviceRunnerName = 48
+
+// deviceRunnerName 把设备名变成合规的 runner 名：转小写；[a-z0-9_-] 之外的字符换成 `-`；合并连续 `-`；
+// 去掉首尾的 `-` 与 `_`；截到 48 字节；为空用 desktop。
+func deviceRunnerName(deviceName string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(deviceName) {
+		if !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '_' || r == '-') {
+			r = '-'
+		}
+		if r == '-' && strings.HasSuffix(b.String(), "-") {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	name := strings.Trim(b.String(), "-_")
+	if len(name) > maxDeviceRunnerName {
+		name = name[:maxDeviceRunnerName]
+	}
+	if name == "" {
+		name = "desktop"
+	}
+	return name
+}
+
+// EnsureDeviceRunner 返回绑定到设备的 runner 并换发令牌：已有在用的 → 换掉 token_hash、踢掉旧 link；没有 → 新建
+// （名字取自设备名，重名时依次加 -2 … -9，再不行加 6 位随机后缀）。令牌只在返回值里出现。
+func (s *Service) EnsureDeviceRunner(ctx context.Context, deviceID, deviceName string) (apigen.Runner, string, error) {
+	s.deviceRunnerMu.Lock()
+	defer s.deviceRunnerMu.Unlock()
+	r, err := s.st.Q.GetLiveRunnerByDevice(ctx, deviceID)
+	switch {
+	case err == nil:
+		token := ids.RunnerToken()
+		n, err := s.st.Q.RotateRunnerToken(ctx, db.RotateRunnerTokenParams{TokenHash: ids.Hash(token), ID: r.ProviderID})
+		if err != nil {
+			return apigen.Runner{}, "", fmt.Errorf("换发 runner 令牌: %w", err)
+		}
+		if n > 0 {
+			// 旧令牌已失效：在线的旧 link 也不再可信，踢下线后由持新令牌的 orbd 重连
+			s.Kick(r.OrbID, "runner token rotated")
+			list, err := s.ListRunners(ctx)
+			if err != nil {
+				return apigen.Runner{}, "", err
+			}
+			for _, v := range list {
+				if v.ID == r.ProviderID {
+					slog.Info("设备 runner 已换发令牌", "device", deviceID, "provider", r.ProviderID)
+					return v, token, nil
+				}
+			}
+		}
+		// 查找与换发之间 runner 被删了（provider 已停用）：按未命中新建
+	case !errors.Is(err, sql.ErrNoRows):
+		return apigen.Runner{}, "", err
+	}
+	base := deviceRunnerName(deviceName)
+	names := []string{base}
+	for i := 2; i <= 9; i++ {
+		names = append(names, fmt.Sprintf("%s-%d", base, i))
+	}
+	names = append(names, base+"-"+strings.ToLower(rand.Text()[:6]))
+	for _, name := range names {
+		v, token, err := s.createRunner(ctx, name, &deviceID)
+		if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			continue
+		}
+		return v, token, err
+	}
+	return apigen.Runner{}, "", fmt.Errorf("创建设备 runner: %q 及其后缀均已被占用", base)
+}
+
+// DeleteDeviceRunner 删除绑定到设备的在用 runner（设备吊销时）；没有则返回 nil。
+func (s *Service) DeleteDeviceRunner(ctx context.Context, deviceID string) error {
+	s.deviceRunnerMu.Lock()
+	defer s.deviceRunnerMu.Unlock()
+	r, err := s.st.Q.GetLiveRunnerByDevice(ctx, deviceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.DeleteRunner(ctx, r.ProviderID); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // errRunnerGone 表示 runner 的 provider 行已停用（事务内复核）。

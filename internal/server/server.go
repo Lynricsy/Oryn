@@ -66,6 +66,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/runnerdist"
 	"github.com/Lynricsy/Oryn/internal/sandboxes"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/search"
@@ -529,6 +530,17 @@ func (s *Server) init(ctx context.Context) error {
 	s.Auth.Subscribe(s.SSH.Revoke)
 	// 吊销时同时作废该主体未兑换的 WS 票据，连接登记后再向库复核一次主体（H3）
 	s.Auth.Subscribe(s.Tickets.Revoke)
+	// 吊销桌面设备时删除它托管的 runner（本机 Agent）；订阅回调不得阻塞，放到后台
+	s.Auth.Subscribe(func(kind, id string) {
+		if kind != auth.KindDevice {
+			return
+		}
+		go func() {
+			if err := s.Orbs.DeleteDeviceRunner(context.Background(), id); err != nil {
+				slog.Warn("删除已吊销设备的 runner 失败", "device", id, "err", err)
+			}
+		}()
+	})
 	s.Hub = realtime.New(s.Threads, s.Tickets, revocations{s.Auth}, s.Auth)
 	// M27：客户端浏览器中继（须在 orb link / 鉴权订阅之前挂钩）
 	s.BrowserRelay = browserrelay.New(browserrelay.Config{Valid: s.Auth, Hub: s.Hub, Deliver: s.Threads}, s.Store, s.Orbs, s.Tickets)
@@ -920,6 +932,7 @@ func (s *Server) init(ctx context.Context) error {
 		AuthMiddleware: auth.Middleware(s.Store),
 		Mounts:         mounts,
 		FrameSrc:       frameSrc,
+		RunnerDist:     runnerdist.Embedded(),
 	}
 	if base.Enabled() {
 		s.Portal = portal.New(portal.Config{Base: base}, s.Store, s.Orbs)

@@ -654,6 +654,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DeviceList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/devices/self/runner:
+    post:
+      tags: [devices]
+      operationId: ensureDeviceRunner
+      summary: 桌面 App 取得绑定到本设备的 runner 并换发令牌（本机 Agent）
+      description: |
+        只接受 `kind = desktop` 的设备令牌（Bearer `odt_…`）；其它主体（含网页会话、cli / mobile 设备）返回 403 `forbidden`。
+        设备已有在用的 runner → 换发令牌（旧 `ort_` 立即失效、旧 link 被踢下线）；没有 → 以设备名新建一台（重名时加后缀）。
+        令牌只在本响应中出现；吊销设备时它的 runner 一并删除。
+      security:
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 绑定到本设备的 runner 与新令牌
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunnerCreated' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/devices/{id}:
     parameters:
       - { $ref: '#/components/parameters/DeviceIdPath' }
@@ -1697,6 +1715,37 @@ paths:
         - deviceBearer: []
       responses:
         '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/runner-dist:
+    get:
+      tags: [runners]
+      operationId: getRunnerDist
+      summary: 控制面内嵌的各平台 orbd（与控制面同版本，桌面 App 的本机 Agent 用）
+      responses:
+        '200':
+          description: 版本与可下载的平台（没有内嵌任何平台时为空数组）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunnerDist' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/runner-dist/{platform}:
+    parameters:
+      - name: platform
+        in: path
+        required: true
+        description: '`<os>-<arch>`，如 `linux-x64`、`darwin-arm64`、`windows-x64`'
+        schema: { type: string, pattern: '^[a-z0-9]+-[a-z0-9]+$' }
+    get:
+      tags: [runners]
+      operationId: downloadRunnerDist
+      summary: 下载某平台的 orbd 可执行文件（解压后的字节；没有该平台 → 404 `not_found`）
+      responses:
+        '200':
+          description: '可执行文件字节；响应头 `X-Oryn-Sha256` 为其 SHA-256（小写十六进制）'
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- threads
@@ -19095,6 +19144,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
           description: 最近一次 link 在线的时间
+        deviceId:
+          allOf:
+            - $ref: '#/components/schemas/DeviceId'
+          description: 由桌面 App 托管并绑定到该设备；手动建立的省略
     RunnerList:
       type: object
       required: [runners]
@@ -19120,6 +19173,32 @@ components:
         token:
           type: string
           description: '`ort_…`，只显示这一次'
+    RunnerDist:
+      type: object
+      description: 控制面内嵌的 orbd（桌面 App 的本机 Agent 从所连服务器取同版本 orbd）
+      required: [version, platforms]
+      properties:
+        version:
+          type: string
+          description: 控制面版本（内嵌的 orbd 与之相同）
+        platforms:
+          type: array
+          description: 按 `platform` 排序
+          items: { $ref: '#/components/schemas/RunnerDistPlatform' }
+    RunnerDistPlatform:
+      type: object
+      required: [platform, sha256, size]
+      properties:
+        platform:
+          type: string
+          description: '`<os>-<arch>`，如 `linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`'
+        sha256:
+          type: string
+          description: 解压后可执行文件的 SHA-256（小写十六进制）
+        size:
+          type: integer
+          format: int64
+          description: 解压后可执行文件的字节数
     DirInUseConflict:
       type: object
       description: |
@@ -19201,7 +19280,7 @@ components:
         runnerId: { $ref: '#/components/schemas/ProviderId' }
         dir:
           type: string
-          description: 绝对路径，须等于或位于 runner 声明的某个目录之下
+          description: 绝对路径；runner 上报 `any-dir` 时任意，否则须在其声明的目录之下。Windows 上用正斜杠形式（`C:/Users/a/proj`）
         worktree: { $ref: '#/components/schemas/ThreadExecutorRunnerWorktree' }
         shareDir:
           type: boolean
@@ -24671,6 +24750,7 @@ components:
             `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
             M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
             M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
+            桌面本机 Agent 起：`any-dir`（runner 服务任意绝对目录，而不只是 `--dir` 声明的；只由带 `--any-dir` 的 runner 上报）。
             缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
           items: { type: string }
     LinkRunnerInfo:
