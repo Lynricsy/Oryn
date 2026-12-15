@@ -218,7 +218,7 @@ func (r *Runtime) worktreeAdd(ctx, caller context.Context, p apigen.LinkCtlWorkt
 			return res, ctlErr("failed", "caller gave up: %v", context.Cause(caller))
 		}
 		r.log.Info("worktree added", "repo", repo, "dir", dir, "branch", branch)
-		return apigen.LinkCtlWorktreeAddResult{Dir: dir, Branch: branch}, nil
+		return apigen.LinkCtlWorktreeAddResult{Dir: wirePath(dir), Branch: branch}, nil
 	}
 	return res, ctlErr("failed", "no free directory / branch name for %q next to %s", p.Name, repo)
 }

@@ -1,3 +1,5 @@
+//go:build linux
+
 package orbdrt
 
 // M36 Chromium 在「固定代理 + 本地转发器」受管策略下的行为探针（plan-m36 S1，S3 起驱动真实的转发器 browserProxy）。

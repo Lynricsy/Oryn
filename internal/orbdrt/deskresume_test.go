@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // resumeEnv 是带假显示栈（fakedesk）的 orbd；测试直接调用 workspaceReady，不走 setup。
@@ -48,7 +48,7 @@ func newResumeEnv(t *testing.T, gated bool) *resumeEnv {
 		b, _ := os.ReadFile(e.pids)
 		for _, s := range strings.Fields(string(b)) {
 			if pid, err := strconv.Atoi(s); err == nil {
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				_ = procgroup.Kill(pid)
 			}
 		}
 	})
@@ -90,7 +90,7 @@ func (e *resumeEnv) started() int {
 
 func (e *resumeEnv) restartDisplay() {
 	e.t.Helper()
-	require.NoError(e.t, syscall.Kill(e.xvncPid(), syscall.SIGKILL))
+	require.NoError(e.t, killProcess(e.xvncPid()))
 	e.wait("display lost", displayIs(false))
 }
 

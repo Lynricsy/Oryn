@@ -17,11 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/childproc"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 桌面（M8 计划 2.1–2.3、2.8）：常驻的显示栈（Xvnc + openbox）、按需启动且只此一个的 Chromium，
@@ -285,8 +285,7 @@ func (d *desktop) ensureSockDir() error {
 		if err != nil {
 			return err
 		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+		if !fi.IsDir() || !ownedByMe(fi) {
 			return fmt.Errorf("screen socket dir %s is not a directory owned by this user", p)
 		}
 		if fi.Mode().Perm() != 0o700 {
@@ -555,7 +554,7 @@ func (d *desktop) spawnWith(dir, logName, bin string, args []string, env map[str
 	if stderr != nil {
 		cmd.Stderr = io.MultiWriter(stderr, lg)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	waited, err := childproc.Start(cmd)
 	if err != nil {
@@ -573,7 +572,7 @@ func (d *desktop) spawnWith(dir, logName, bin string, args []string, env map[str
 
 // killWait 对进程组 SIGKILL 并等它的组长被回收。
 func killWait(pid int, done <-chan struct{}) {
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = procgroup.Kill(pid)
 	<-done
 }
 
@@ -926,7 +925,7 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	ws, err := d.waitDevTools(rctx, p, watch, devPort)
 	if err != nil {
 		d.log.Warn("browser did not become ready; killing", "err", err)
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = procgroup.Kill(pid)
 		<-p.exited
 		return err
 	}
@@ -1042,7 +1041,7 @@ func devtoolsPortArg() (int, error) {
 
 // onBrowserExit 在主进程被回收后清理进程组残余并置 stopped（不自动重启）。
 func (d *desktop) onBrowserExit(p *browserProc) {
-	_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+	_ = procgroup.Kill(p.pid)
 	d.mu.Lock()
 	if d.proc == p {
 		d.proc = nil
@@ -1087,7 +1086,7 @@ func (d *desktop) stopBrowserLocked(grace time.Duration) {
 			d.log.Warn("browser did not exit in time; killing", "grace", grace)
 		}
 	}
-	_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+	_ = procgroup.Kill(p.pid)
 	<-p.exited
 }
 
@@ -1106,7 +1105,7 @@ func (d *desktop) requestClose(ctx context.Context, p *browserProc, ws string) {
 		}
 		d.log.Warn("Browser.close failed; sending SIGTERM", "err", err)
 	}
-	_ = syscall.Kill(p.pid, syscall.SIGTERM)
+	_ = procgroup.TerminateOne(p.pid)
 }
 
 // killBrowser 立即 SIGKILL 浏览器进程组并等它被回收（显示失效、运行时结束时用；不取 opMu）。
@@ -1115,7 +1114,7 @@ func (d *desktop) killBrowser() {
 	p := d.proc
 	d.mu.Unlock()
 	if p != nil {
-		_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+		_ = procgroup.Kill(p.pid)
 		<-p.exited
 	}
 }

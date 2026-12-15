@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 嵌套 Docker（M11a 4.3）：orb 由带 Docker 的类型（sysbox 运行时）创建时，provider 注入 ORYN_NESTED_DOCKER=1，
@@ -136,7 +136,7 @@ func (d *dockerd) runOnce(ctx context.Context) {
 
 	cmd := d.r.sudoCommand(context.Background(), "dockerd")
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, lg, lg
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	d.mu.Lock()
 	if d.stopRequested() {
 		d.mu.Unlock()

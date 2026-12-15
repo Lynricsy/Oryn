@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // M45 每 Bot 一块屏（deskscreens.go）：fakedesk 扮演每块屏的 Xvnc / dbus / openbox / chromium / ffmpeg。
@@ -61,7 +61,7 @@ func screenXvncPid(d *desktop) int {
 }
 
 func pidAlive(pid int) bool {
-	return pid > 0 && syscall.Kill(pid, 0) == nil
+	return pid > 0 && procgroup.Alive(pid)
 }
 
 // openDeskOn 开一条流头带 screen 的 desk 流。
@@ -468,7 +468,7 @@ func TestScreensEnsureSingleFlight(t *testing.T) {
 	// 一块屏崩溃不牵连别的屏：杀掉 s 的 Xvnc，s 退避后恢复，main 一直就绪。
 	other := e.ensureScreen("t")
 	tpid := screenXvncPid(other)
-	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(pid))
 	require.Eventually(t, func() bool {
 		np := screenXvncPid(s)
 		return np != pid && s.isDisplayReady()

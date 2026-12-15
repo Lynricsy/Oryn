@@ -12,11 +12,11 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 沙箱的后台作业（M30 步骤 2.4）：`sandbox_exec` 的 detach。记录只在内存里（orbd 重启即丢，沙箱本就是一次性的）；
@@ -178,8 +178,8 @@ func (j *sandboxJobs) spawn(seq int, command, dir string, env map[string]string,
 	cmd.Stdin = nil
 	lg := &capLog{f: f, limit: sandboxJobLogMax}
 	cmd.Stdout, cmd.Stderr = lg, lg
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -195,7 +195,7 @@ func (j *sandboxJobs) spawn(seq int, command, dir string, env map[string]string,
 		defer cancel()
 		werr := cmd.Wait()
 		// 组长退出后，组里残留的后代一并结束
-		_ = syscall.Kill(-jb.pid, syscall.SIGKILL)
+		_ = procgroup.Kill(jb.pid)
 		code := exitCode(cmd.ProcessState, werr)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			code = boxExecTimeoutExit
@@ -310,7 +310,7 @@ func (j *sandboxJobs) kill(id string) error {
 		return nil
 	default:
 	}
-	_ = syscall.Kill(-jb.pid, syscall.SIGKILL)
+	_ = procgroup.Kill(jb.pid)
 	select {
 	case <-jb.done:
 	case <-time.After(sandboxJobKillWait):
@@ -329,6 +329,6 @@ func (j *sandboxJobs) killAll() {
 	}
 	j.mu.Unlock()
 	for _, pid := range pids {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = procgroup.Kill(pid)
 	}
 }

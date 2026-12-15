@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // M8 真机验收 B9 / B13 / B18 / B21 的回归：Profile 保存要拿到浏览器里最新的 Cookie。
@@ -335,7 +335,7 @@ func TestDesktopDirtySurvivesOrbdRestart(t *testing.T) {
 		require.NoError(t, os.WriteFile(p, []byte("logged-in"), 0o600))
 		pid := e.rt.desk.browserPid()
 		require.Positive(t, pid)
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = procgroup.Kill(pid)
 		e.wait("browser stopped", browserIs(apigen.OrbBrowserStatusStopped))
 	})
 

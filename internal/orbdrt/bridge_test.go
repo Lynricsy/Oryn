@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // frameWith 读取帧直到 pred 成立（含），返回期间的全部帧。
@@ -569,7 +569,7 @@ func requireNoAgent(t *testing.T, rt *Runtime, thread string, res apigen.LinkCtl
 	require.NotNil(t, th)
 	assert.False(t, th.agentRunning(), "停止已确认成功，线程却仍有存活的 agent 进程")
 	if res.Pid > 0 {
-		assert.Error(t, syscall.Kill(res.Pid, 0), "停止已确认成功，agent.start 随后拉起的进程 pid=%d 仍在运行", res.Pid)
+		assert.False(t, procgroup.Alive(res.Pid), "停止已确认成功，agent.start 随后拉起的进程 pid=%d 仍在运行", res.Pid)
 	}
 }
 

@@ -6,8 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 桌面 resume 脚本（M25 步骤 1.6，参考 Amp 的 `.agents/desktop/resume`）：每一代显示栈（openbox 起来一次算一代）
@@ -88,7 +89,7 @@ func (d *desktop) startResume(gen uint64, workdir string) {
 	cmd.Dir = dir
 	cmd.Env = envList(d.r.baseEnv())
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	if err := cmd.Start(); err != nil {
 		_, _ = fmt.Fprintf(lg, "[orbd] start failed: %v\n", err)
 		d.log.Warn("start desktop resume script failed", "path", path, "err", err)

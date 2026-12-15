@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
@@ -298,7 +297,7 @@ func resolveRunnerDirs(in []string) ([]string, error) {
 	return out, nil
 }
 
-// lockRunner 以 flock(LOCK_EX|LOCK_NB) 锁住 path；已被另一个实例锁住时报错。
+// lockRunner 以不等待的排他锁（Unix flock、Windows LockFileEx）锁住 path；已被另一个实例锁住时报错。
 func lockRunner(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
@@ -307,9 +306,9 @@ func lockRunner(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if busy, err := lockFile(f); err != nil || busy {
 		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if busy {
 			return nil, fmt.Errorf("another orbd runner of this user is already running (%s is locked)", path)
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
@@ -446,7 +445,7 @@ func (r *Runtime) runnerInfo() *apigen.LinkRunnerInfo {
 	dirs := make([]apigen.RunnerDir, 0, len(r.runner.dirs))
 	for _, d := range r.runner.dirs {
 		_, err := os.Lstat(filepath.Join(d, ".git"))
-		dirs = append(dirs, apigen.RunnerDir{Path: d, Name: filepath.Base(d), Git: err == nil})
+		dirs = append(dirs, apigen.RunnerDir{Path: wirePath(d), Name: filepath.Base(d), Git: err == nil})
 	}
 	return &apigen.LinkRunnerInfo{Hostname: host, Dirs: dirs}
 }

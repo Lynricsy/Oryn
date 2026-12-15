@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -22,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // fakeWM 是测试用的 wmClient：Watch 记下回调并阻塞到 ctx 结束；push 模拟窗口管理器报告新列表。
@@ -152,7 +152,7 @@ func TestDeskWinFake(t *testing.T) {
 	})
 
 	// 显示失效：窗口清空；新的显示代重新 Watch。
-	require.NoError(t, syscall.Kill(e.xvncPid(), syscall.SIGKILL))
+	require.NoError(t, killProcess(e.xvncPid()))
 	s = e.wait("display lost", displayIs(false))
 	assert.Empty(t, s.Windows)
 	e.wait("display back", displayIs(true))
@@ -215,10 +215,10 @@ func startXvfb(t *testing.T) (string, int) {
 	start := func(bin string, args []string, env []string) int {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = env
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		procgroup.Set(cmd)
 		require.NoError(t, cmd.Start())
 		t.Cleanup(func() {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = procgroup.Kill(cmd.Process.Pid)
 			_ = cmd.Wait()
 		})
 		return cmd.Process.Pid
@@ -424,7 +424,7 @@ func TestDeskWinRealXDisconnect(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no initial window list")
 	}
-	require.NoError(t, syscall.Kill(xpid, syscall.SIGKILL))
+	require.NoError(t, killProcess(xpid))
 	select {
 	case err := <-watchErr:
 		require.Error(t, err)

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -315,7 +314,7 @@ func TestNestedDockerd(t *testing.T) {
 	assert.FileExists(t, filepath.Join(rt.home, ".cache", "oryn", "logs", "dockerd.log"))
 
 	// 崩溃后按退避重启。
-	require.NoError(t, syscall.Kill(fd.pid(t), syscall.SIGKILL))
+	require.NoError(t, killProcess(fd.pid(t)))
 	require.Eventually(t, func() bool { return fd.starts() == 2 }, 10*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return strings.Count(fd.read("calls.log"), "sudo rm -f") == 2 }, 10*time.Second, 10*time.Millisecond)
 

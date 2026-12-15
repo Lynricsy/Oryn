@@ -12,9 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // M9：协调档的转储、宿主工具（set_host_tools / get_active_tools / host_tool_call）与沙箱探测（probe）。
@@ -404,7 +405,9 @@ func (s *server) probe(ctx context.Context, op, arg string) string {
 	case "kill":
 		var pid int
 		if pid, err = strconv.Atoi(arg); err == nil {
-			err = syscall.Kill(pid, 0)
+			if !procgroup.Alive(pid) {
+				err = fmt.Errorf("process %d is not running", pid)
+			}
 		}
 	case "waitfile":
 		// M46：等文件 arg 出现（回合停在这里，测试建出文件放行）；回合被中断时返回中断原因

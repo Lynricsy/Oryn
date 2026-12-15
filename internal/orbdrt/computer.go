@@ -11,12 +11,12 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 助手的电脑里的工具执行器（M19 步骤 4.2）：控制面经 computer.* 遥控一个不调模型的 omp
@@ -284,8 +284,8 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 	cmd.Dir = r.home
 	cmd.Env = envList(env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	err = cmd.Start()
 	inR.Close()
 	outW.Close()
@@ -321,7 +321,7 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 		// 工具起的子进程可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
-		_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+		_ = procgroup.Kill(p.pid)
 		_ = inW.Close()
 		if c.r.ctx.Err() == nil {
 			c.r.log.Info("tool executor exited", "pid", p.pid, "code", exitCodeOf(cmd.ProcessState), "stderr", p.stderr.String())
@@ -451,7 +451,7 @@ func (p *computerProc) isExited() bool {
 	}
 }
 
-func (p *computerProc) kill() { _ = syscall.Kill(-p.pid, syscall.SIGKILL) }
+func (p *computerProc) kill() { _ = procgroup.Kill(p.pid) }
 
 // stop 关闭 stdin 让 omp 自行退出，grace 内没退出就杀进程组；返回时进程已退出。
 func (p *computerProc) stop(grace time.Duration) {

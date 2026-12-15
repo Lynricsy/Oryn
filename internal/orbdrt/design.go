@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -31,6 +30,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts/design"
 	"github.com/Lynricsy/Oryn/internal/designengine"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 设计画布的 orb 工作副本（M29，docs/plan-m29.md C3 / C4）：`~/designs/<artifactId>/` 是 artifact 库里设计稿的缓存，
@@ -1312,8 +1312,8 @@ func (r *Runtime) designRunChromium(ctx context.Context, bin, tmp string, w, h i
 	stdout := &designCappedBuffer{limit: designDOMLimit}
 	stderr := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -1436,8 +1436,8 @@ func (r *Runtime) designExec(ctx context.Context, dir string, extra map[string]s
 	tail := &tailBuffer{} // 只留 stderr 末尾 4 KiB
 	cmd.Stdout = sockLogWriter{out: out, stream: orbsock.StreamStdout}
 	cmd.Stderr = io.MultiWriter(tail, sockLogWriter{out: out, stream: orbsock.StreamStderr})
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
 	err := cmd.Run()
 	if err != nil && ctx.Err() != nil {

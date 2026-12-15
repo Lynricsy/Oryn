@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -515,13 +514,6 @@ func (tl *tailer) scan(ctx context.Context, c *conn) error {
 	return nil
 }
 
-func inodeOf(fi os.FileInfo) uint64 {
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		return st.Ino
-	}
-	return 0
-}
-
 func (tl *tailer) syncFile(ctx context.Context, c *conn, rel string) error {
 	abs := filepath.Join(tl.t.dir, filepath.FromSlash(rel))
 	fi, err := os.Stat(abs)
@@ -532,7 +524,7 @@ func (tl *tailer) syncFile(ctx context.Context, c *conn, rel string) error {
 		}
 		return err
 	}
-	ino := inodeOf(fi)
+	ino := fileID(abs, fi)
 	f := tl.files[rel]
 	if f == nil {
 		f = &tfile{offset: tl.cursors[rel], ino: ino}

@@ -137,7 +137,7 @@ func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (strin
 	if err := checkEmbedFile(fi, err); err != nil {
 		return "", 0, err
 	}
-	key := embedKey{path: real, size: fi.Size(), mtime: fi.ModTime().UnixNano(), ino: inodeOf(fi)}
+	key := embedKey{path: real, size: fi.Size(), mtime: fi.ModTime().UnixNano(), ino: fileID(real, fi)}
 	dir := filepath.Join(r.ompAgentDir(), "blobs")
 	if sha, ok := tl.embedSHA[key]; ok {
 		if _, err := os.Stat(filepath.Join(dir, sha)); err == nil {

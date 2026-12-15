@@ -36,6 +36,14 @@ func corePlatform() string {
 	return runtime.GOOS + "-" + arch
 }
 
+// exeSuffix 是可执行文件的扩展名：Windows 上 Release 资产是 `omp-windows-x64.exe`、缓存为 `omp.exe`，其余平台没有。
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
 // ensureCore 确保 ~/.oryn/core/<tag>/omp 是 rel 钉住的那个文件并返回其绝对路径：已缓存且 sha256 一致直接用，
 // 否则下载到同目录临时文件、校验、chmod 0755 后 rename；成功后删掉 ~/.oryn/core 下其它 tag 的目录。
 // client 为 nil 时用 http.DefaultClient。
@@ -50,7 +58,7 @@ func ensureCore(ctx context.Context, home string, rel core.Release, client *http
 	}
 	root := filepath.Join(home, ".oryn", "core")
 	dir := filepath.Join(root, rel.Tag)
-	bin := filepath.Join(dir, "omp")
+	bin := filepath.Join(dir, "omp"+exeSuffix())
 	if got, err := fileSHA256(bin); err == nil && got == want {
 		pruneCoreTags(root, rel.Tag)
 		slog.Info("orbd: 使用已缓存的 Oryn Core", "tag", rel.Tag, "platform", plat, "path", bin)
@@ -60,11 +68,11 @@ func ensureCore(ctx context.Context, home string, rel core.Release, client *http
 	if base == "" {
 		base = "https://github.com/" + rel.Repo + "/releases/download"
 	}
-	url := base + "/" + rel.Tag + "/omp-" + plat
+	url := base + "/" + rel.Tag + "/omp-" + plat + exeSuffix()
 	slog.Info("orbd: 下载 Oryn Core", "tag", rel.Tag, "platform", plat, "url", url)
 	if err := downloadCore(ctx, client, url, dir, bin, want); err != nil {
-		return "", fmt.Errorf("下载 Oryn Core 失败（%s）：%w；无法直连 GitHub 时设置 %s 指向镜像（<镜像>/%s/omp-%s）",
-			url, err, coreBaseURLEnv, rel.Tag, plat)
+		return "", fmt.Errorf("下载 Oryn Core 失败（%s）：%w；无法直连 GitHub 时设置 %s 指向镜像（<镜像>/%s/omp-%s%s）",
+			url, err, coreBaseURLEnv, rel.Tag, plat, exeSuffix())
 	}
 	pruneCoreTags(root, rel.Tag)
 	slog.Info("orbd: Oryn Core 已下载并校验", "tag", rel.Tag, "platform", plat, "path", bin)

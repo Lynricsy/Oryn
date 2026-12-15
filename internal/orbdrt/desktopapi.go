@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 桌面本机 API（M8 计划 2.7，docs/protocol.md「orbd 本机 API（desktop 特性）」）与 orbd.sock 方法（2.10）。
@@ -312,8 +313,8 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 				d.recordCookieSites(c)
 			}
 		}
-		_ = syscall.Kill(-pid, syscall.SIGSTOP)
-		defer func() { _ = syscall.Kill(-pid, syscall.SIGCONT) }()
+		_ = procgroup.Suspend(pid)
+		defer func() { _ = procgroup.Resume(pid) }()
 	}
 	if err := checkProfileLimits(d.profileDir(), cookies); err != nil {
 		writeErr(w, archiveErr(err))

@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // swap.probe（M37）：热换 / 回滚的目标 orb 在线程改绑之前验证每个线程的会话能在本机续上。真正的 agent.start 要等改绑之后
@@ -229,8 +229,8 @@ func (r *Runtime) probeOpen(ctx context.Context, threadID, cwd, dir string) (str
 	cmd.Dir = cwd
 	cmd.Env = envList(env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	err = cmd.Start()
 	inR.Close()
 	outW.Close()
@@ -279,7 +279,7 @@ func (r *Runtime) probeOpen(ctx context.Context, threadID, cwd, dir string) (str
 	defer func() {
 		close(stop)
 		_ = inW.Close()
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(cmd.Process.Pid)
 		_ = cmd.Wait()
 		// 组里的后代已一并被杀，管道写端随之关闭；读端在读完后关掉。
 		waitOrClose(stdoutDone, outR)

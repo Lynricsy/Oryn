@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 受管服务监督器（M4 计划 2.2–2.6）：合并文件服务与动态服务、分配端口、拉起并监督进程组、就绪探测、
@@ -1199,7 +1200,7 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 	cmd.Env = envList(env)
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = lg, lg
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
@@ -1238,7 +1239,7 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 	}
 	pcancel()
 	// 进程组即服务：组长退出后，组里残留的后代一并结束（否则会占着端口让下一次启动失败）。
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = procgroup.Kill(pid)
 	code, how := -1, ""
 	if ps := cmd.ProcessState; ps != nil {
 		code = ps.ExitCode()
@@ -1256,7 +1257,7 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 // killGroup 结束进程组：grace > 0 先 SIGTERM，超时再 SIGKILL；返回时组长已被回收。
 func killGroup(pid int, grace time.Duration, exited <-chan error) {
 	if grace > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		_ = procgroup.Terminate(pid)
 		t := time.NewTimer(grace)
 		defer t.Stop()
 		select {
@@ -1265,7 +1266,7 @@ func killGroup(pid int, grace time.Duration, exited <-chan error) {
 		case <-t.C:
 		}
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = procgroup.Kill(pid)
 	<-exited
 }
 

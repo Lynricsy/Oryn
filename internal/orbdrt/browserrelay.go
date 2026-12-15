@@ -17,12 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 const (
@@ -414,7 +414,7 @@ func (f *threadRelayFront) startOmpBrowserRelay(ctx context.Context, port int, t
 	cmd := exec.Command(bin, "browser-relay", "--port", strconv.Itoa(port), "--token", token)
 	cmd.Dir = f.mgr.r.home
 	cmd.Env = safeRelayEnv(f.mgr.r.home)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -429,7 +429,7 @@ func (f *threadRelayFront) startOmpBrowserRelay(ctx context.Context, port int, t
 		if cmd.Process == nil {
 			return
 		}
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		_ = procgroup.Terminate(cmd.Process.Pid)
 		done := make(chan struct{})
 		go func() {
 			_ = cmd.Wait()
@@ -438,7 +438,7 @@ func (f *threadRelayFront) startOmpBrowserRelay(ctx context.Context, port int, t
 		select {
 		case <-done:
 		case <-time.After(browserRelayStopGrace):
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = procgroup.Kill(cmd.Process.Pid)
 			<-done
 		}
 	}

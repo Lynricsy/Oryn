@@ -231,7 +231,7 @@ func (r *Runtime) userPath(root, p string, allowHome bool) (abs, real string, er
 // （scope 的结果）：这里不再重新解析，否则请求进行中把 root 换成链接就能把范围改到别处。
 func relTo(root, real string) (string, bool) {
 	rel, err := filepath.Rel(root, real)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+	if err != nil || escapes(rel) {
 		return "", false
 	}
 	return rel, true
@@ -255,7 +255,9 @@ func (r *Runtime) mutablePath(root, p string) (abs, real string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	inOryn := func(rel string) bool { return rel == ".oryn" || strings.HasPrefix(rel, ".oryn/") }
+	inOryn := func(rel string) bool {
+		return rel == ".oryn" || strings.HasPrefix(rel, ".oryn"+string(filepath.Separator))
+	}
 	rel, _ := r.relHome(real)
 	lex, lerr := filepath.Rel(r.home, abs)
 	protected := inOryn(rel) || (lerr == nil && inOryn(lex))
@@ -279,7 +281,7 @@ func (r *Runtime) removablePath(root, workdir, p string) (abs, real string, err 
 	}
 	wd, werr := filepath.EvalSymlinks(workdir)
 	if werr == nil {
-		if rel, rerr := filepath.Rel(real, wd); rerr == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, "../"))) {
+		if rel, rerr := filepath.Rel(real, wd); rerr == nil && !escapes(rel) {
 			return "", "", errf(http.StatusForbidden, "protected_path", "%q is (or contains) the working directory", p)
 		}
 	}

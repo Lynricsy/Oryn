@@ -28,9 +28,12 @@ import (
 
 var fakeompBin string
 
+// testBin 是测试二进制自身的路径；受管服务测试以 ORBD_TEST_HELPER=<mode> 把它当服务进程运行。
+var testBin string
+
 // fakedeskBin 是 cmd/fakedesk 的构建产物；fakedeskDir 里有它的符号链接（Xvnc / openbox / chromium / dbus-daemon / ffmpeg /
 // fakeapp-gui），已放在 PATH 最前面（桌面只在 Config.Desktop 为真时启用，其它测试不受影响；宿主机上的真 dbus-daemon、
-// ffmpeg 也不会被用到）。
+// ffmpeg 也不会被用到）。Windows 上不建（见 setupFakedesk），两者为空。
 var fakedeskBin, fakedeskDir string
 
 func TestMain(m *testing.M) {
@@ -47,27 +50,17 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fakeompBin = filepath.Join(dir, "fakeomp")
+	fakeompBin = filepath.Join(dir, "fakeomp"+exeSuffix())
 	cmd := exec.Command("go", "build", "-o", fakeompBin, "github.com/Lynricsy/Oryn/cmd/fakeomp")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "build fakeomp:", err)
 		os.Exit(1)
 	}
-	fakedeskBin = filepath.Join(dir, "fakedesk")
-	cmd = exec.Command("go", "build", "-o", fakedeskBin, "github.com/Lynricsy/Oryn/cmd/fakedesk")
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "build fakedesk:", err)
-		os.Exit(1)
-	}
-	fakedeskDir = filepath.Join(dir, "deskbin")
-	// dbus-daemon、ffmpeg、fakeapp-gui 不在 desktopBinaries 里（缺了桌面照常启用），单独链接。
-	if err := linkFakedesk(fakedeskDir, append([]string{"dbus-daemon", "ffmpeg", "fakeapp-gui"}, desktopBinaries...)...); err != nil {
+	if err := setupFakedesk(dir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	_ = os.Setenv("PATH", fakedeskDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
@@ -84,6 +77,15 @@ func linkFakedesk(dir string, names ...string) error {
 		}
 	}
 	return nil
+}
+
+// killProcess 立即结束 pid 这一个进程（Unix 上是 SIGKILL）。
+func killProcess(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Kill()
 }
 
 const testToken = "oot_test"
