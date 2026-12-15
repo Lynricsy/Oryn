@@ -40,6 +40,9 @@ const OBSERVED: Record<string, true> = {
 
 export const M48_ATTENTION_IDS = {
 	confirm: "cfm_01JDM48CONFIRM0000000001",
+	/** 带结构化卡面的确认卡：一次性定时（有批准截止）与改全局 mcp.json（带打码后的前后对比） */
+	scheduleCard: "cfm_01JDM48CONFIRM0000000002",
+	configCard: "cfm_01JDM48CONFIRM0000000003",
 	ask: "ui-m48-ask-1",
 	queuedReview: "grv_01JDM48QUEUED00000000001",
 	deskAsk: "ui-m48-desk-1",
@@ -151,6 +154,59 @@ export class MockAttention {
 				action: "delete_thread",
 				targetLabel: "旧的发布检查清单",
 				createdAt: now - 20 * 60_000,
+			},
+		});
+		// 结构化卡面（`oryn.card`，与 internal/coord/confirm_card.go 同形）
+		const at = now + 3 * 3600_000;
+		add(M9_IDS.assistant, {
+			type: "extension_ui_request",
+			id: M48_ATTENTION_IDS.scheduleCard,
+			method: "confirm",
+			title: 'Create schedule "检查12-07 sub2api备份"?',
+			message: `The assistant wants to create the schedule "检查12-07 sub2api备份" (once ${new Date(at).toISOString()}, mode thread) during a turn you did not start.\n\nPrompt:\n到点检查 sub2api 的备份是否完整，有缺失就告诉我。`,
+			oryn: {
+				action: "set_schedule",
+				targetLabel: "检查12-07 sub2api备份",
+				card: {
+					kind: "schedule_create",
+					object: "检查12-07 sub2api备份",
+					at,
+					deadline: at,
+					reason: "unattended",
+					facts: [{ key: "mode", value: "thread" }],
+					params: "到点检查 sub2api 的备份是否完整，有缺失就告诉我。",
+				},
+			},
+		});
+		add(M9_IDS.assistant, {
+			type: "extension_ui_request",
+			id: M48_ATTENTION_IDS.configCard,
+			method: "confirm",
+			title: "Allow the assistant to run putAgentConfigFile on mcp.json?",
+			message:
+				'putAgentConfigFile — PUT /api/v1/agent-config/files/mcp.json\n{"body":"<196 bytes>","path":"mcp.json"}',
+			oryn: {
+				action: "api_call",
+				targetLabel: "Put agent config file · mcp.json",
+				card: {
+					kind: "config_put",
+					object: "mcp.json",
+					reason: "agent_config",
+					facts: [
+						{
+							key: "request",
+							value: "PUT /api/v1/agent-config/files/mcp.json",
+						},
+					],
+					params: '{\n  "body": "<196 bytes>",\n  "path": "mcp.json"\n}',
+					diff: {
+						path: "mcp.json",
+						unified:
+							'@@ -1,10 +1,16 @@\n {\n   "mcpServers": {\n+    "github": {\n+      "env": {\n+        "GITHUB_TOKEN": "$GH_TOKEN"\n+      },\n+      "url": "https://api.githubcopilot.com/mcp"\n+    },\n     "linear": {\n       "headers": {\n-        "Authorization": "***"\n+        "Authorization": "*** (changed)"\n       },\n       "url": "https://mcp.linear.app/mcp"\n     }\n',
+						beforeBytes: 120,
+						afterBytes: 196,
+					},
+				},
 			},
 		});
 		add(M44_IDS.researcherChat, {

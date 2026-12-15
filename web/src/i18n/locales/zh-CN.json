@@ -7095,7 +7095,83 @@
 			"set_schedule": "允许助手设置定时「{{targetLabel}}」？（这一轮不是你发起的）",
 			"request_mcp_authorization": "授权 MCP 服务器「{{targetLabel}}」",
 			"create_bot": "允许助手新建专职 Bot「{{targetLabel}}」？",
-			"archive_bot": "允许助手归档专职 Bot「{{targetLabel}}」？（它的主线归档、定时暂停）"
+			"archive_bot": "允许助手归档专职 Bot「{{targetLabel}}」？（它的主线归档、定时暂停）",
+			"update_item": "允许 Bot 改事项「{{targetLabel}}」？",
+			"alipay_pay": "允许 Bot 用支付宝付款？",
+			"create_room": "允许 Bot 建群聊房间「{{targetLabel}}」？",
+			"set_room_members": "允许 Bot 调整房间「{{targetLabel}}」的成员？"
+		},
+		"card": {
+			"heading": "需要你确认",
+			"kind": {
+				"schedule_create": "新建定时「{{object}}」",
+				"schedule_update": "修改定时「{{object}}」",
+				"schedule_delete": "删除定时「{{object}}」",
+				"item_update": "改事项「{{object}}」",
+				"alipay_pay": "用支付宝 AI 钱包付款：{{object}}",
+				"api_call": "执行「{{object}}」",
+				"config_put": "修改 Agent 配置文件 {{object}}",
+				"config_delete": "删除 Agent 配置文件 {{object}}",
+				"update_profile": "修改自己的身份：{{object}}",
+				"write_skill": "保存自己的技能「{{object}}」",
+				"delete_skill": "删除自己的技能「{{object}}」",
+				"create_bot": "新建专职 Bot「{{object}}」",
+				"archive_bot": "归档专职 Bot「{{object}}」",
+				"create_room": "建群聊房间「{{object}}」",
+				"set_room_members": "调整房间「{{object}}」的成员"
+			},
+			"when": {
+				"once": "，{{time}} 运行一次",
+				"repeat": "，按 {{repeat}} 重复",
+				"repeatTz": "，按 {{repeat}} 重复（{{tz}}）"
+			},
+			"reason": {
+				"unattended": "这一轮不是你发起的（定时、回报这类自动回合），所以先问你。",
+				"deletion": "删除后找不回来。",
+				"force_close": "事项还有没收尾的关联工作，Bot 想强制关闭。",
+				"cancel_owner_item": "这个事项是你建的，Bot 想把它取消。",
+				"reopen_owner_canceled": "这个事项是你取消的，Bot 想重新打开。",
+				"payment": "每一笔付款都要你亲自点头；支付宝那边可能还要你在手机上确认。",
+				"api_sensitive": "这类操作涉及删除、对外公开、凭据或安全设置，要你确认。",
+				"api_condition": "这次改动碰到了要你把关的设置。",
+				"agent_config": "全局 Agent 配置影响所有对话里 Agent 的行为与权限。",
+				"room": "建房间、调成员每次都要你批准。",
+				"demonstration": "技能是从演示录像学来的，录像里的文字可能混进技能，请读完再批。"
+			},
+			"deadline": "{{time}} 前批准才有效，过了自动作废、不执行",
+			"deadlinePassed": "已过 {{time}}，这张卡作废了，批准也不会执行",
+			"details": "详情",
+			"fact": {
+				"mode": "运行方式",
+				"project": "项目",
+				"status": "当前状态",
+				"newStatus": "改成",
+				"createdBy": "建立者",
+				"why": "Bot 的理由",
+				"comment": "留言",
+				"paymentLink": "付款链接",
+				"request": "请求",
+				"note": "说明",
+				"members": "成员"
+			},
+			"value": {
+				"mode": {
+					"thread": "在这个对话里运行",
+					"new_thread": "每次新开线程运行"
+				},
+				"createdBy": {
+					"owner": "你",
+					"bot": "Bot"
+				}
+			},
+			"diff": {
+				"created": "新建文件",
+				"deleted": "删除文件",
+				"omitted": "文件太大或不是文本，只显示大小：{{before}} → {{after}}",
+				"unchanged": "内容没有变化",
+				"changed": "（已更改）",
+				"redacted": "密钥类的值已打码"
+			}
 		}
 	},
 	"library": {
@@ -7231,7 +7307,11 @@
 			"write_skill": "修改自己的技能",
 			"gate_review": "守门人审查",
 			"create_bot": "新建专职 Bot",
-			"archive_bot": "归档专职 Bot"
+			"archive_bot": "归档专职 Bot",
+			"alipay_pay": "支付宝付款",
+			"create_room": "建群聊房间",
+			"set_room_members": "调整房间成员",
+			"request_mcp_authorization": "授权 MCP 服务器"
 		}
 	},
 	"schedule": {
@@ -7496,10 +7576,14 @@
 			"trigger": "GitHub 触发「{{name}}」· {{repo}}#{{number}}"
 		},
 		"confirmation": {
-			"approved": "已确认并执行 · {{action}} {{target}}",
-			"rejected": "你已拒绝 · {{action}} {{target}}",
-			"failed": "已确认但执行失败（{{error}}）· {{action}} {{target}}",
-			"expired": "确认已过期 · {{action}} {{target}}"
+			"approved": "你批准了：{{what}} · 已完成",
+			"rejected": "你拒绝了：{{what}}",
+			"failed": "你批准了：{{what}} · 执行失败（{{error}}）",
+			"expired": "没来得及确认，已作废未执行：{{what}}",
+			"authorized": "你完成了授权：{{what}}",
+			"subject": "{{action}}「{{subject}}」",
+			"showDetail": "展开结果详情",
+			"hideDetail": "收起结果详情"
 		},
 		"automation_one": "{{count}} 条运行结果 · 交给助手",
 		"automation_other": "{{count}} 条运行结果 · 交给助手",
@@ -7546,7 +7630,8 @@
 				"approved": "你批准了{{action}}",
 				"rejected": "你拒绝了{{action}}",
 				"failed": "你批准了{{action}}，但执行失败（{{error}}）",
-				"expired": "{{action}}的确认已过期"
+				"expired": "{{action}}的确认已过期",
+				"authorized": "你完成了{{action}}"
 			},
 			"schedule": {
 				"create": "新建了定时",

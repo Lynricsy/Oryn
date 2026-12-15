@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { formatDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { answerUi } from "../../state/actions";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -227,6 +228,97 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		};
 		const { container } = card(req);
 		expect(container.querySelector("h3")?.textContent).toBe(base.title);
+	});
+
+	it("结构化卡面：一句中文说明（时刻按本地时区）、原因、截止、键值与可折叠的详情", () => {
+		const at = Date.now() + 3_600_000;
+		const req = {
+			...base,
+			id: "cfm_3",
+			title: 'Create schedule "检查备份"?',
+			message: "The assistant wants to create the schedule …",
+			oryn: {
+				action: "set_schedule",
+				targetLabel: "检查备份",
+				card: {
+					kind: "schedule_create",
+					object: "检查备份",
+					at,
+					deadline: at,
+					reason: "unattended",
+					facts: [{ key: "mode", value: "thread" }],
+					params: "look at the backup",
+				},
+			},
+		};
+		const { container } = card(req);
+		expect(screen.getByTestId("confirm-card-line")).toHaveTextContent(
+			`新建定时「检查备份」，${formatDateTime(at)} 运行一次`,
+		);
+		expect(screen.getByTestId("confirm-card-reason")).toHaveTextContent(
+			"这一轮不是你发起的",
+		);
+		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
+			`${formatDateTime(at)} 前批准才有效`,
+		);
+		expect(container.querySelector("dd")).toHaveTextContent("在这个对话里运行");
+		const details = screen.getByTestId("confirm-card-details");
+		expect(details.tagName).toBe("DETAILS");
+		expect(details).toHaveTextContent("look at the backup");
+		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+	});
+
+	it("过了批准截止：写明作废，「是」不可点", () => {
+		const past = Date.now() - 60_000;
+		const req = {
+			...base,
+			id: "cfm_4",
+			oryn: {
+				action: "set_schedule",
+				targetLabel: "x",
+				card: {
+					kind: "schedule_create",
+					object: "x",
+					at: past,
+					deadline: past,
+				},
+			},
+		};
+		card(req);
+		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
+			"这张卡作废了",
+		);
+		expect(screen.getByRole("button", { name: "是" })).toBeDisabled();
+	});
+
+	it("改配置文件：显示打码后的前后对比，改过的密钥标「已更改」", () => {
+		const req = {
+			...base,
+			id: "cfm_5",
+			oryn: {
+				action: "api_call",
+				targetLabel: "mcp.json",
+				card: {
+					kind: "config_put",
+					object: "mcp.json",
+					reason: "agent_config",
+					diff: {
+						path: "mcp.json",
+						unified:
+							'@@ -1,3 +1,3 @@\n {\n-  "token": "***"\n+  "token": "*** (changed)"\n }\n',
+						beforeBytes: 20,
+						afterBytes: 20,
+					},
+				},
+			},
+		};
+		card(req);
+		expect(screen.getByTestId("confirm-card-line")).toHaveTextContent(
+			"修改 Agent 配置文件 mcp.json",
+		);
+		const diff = screen.getByTestId("confirm-card-diff");
+		expect(diff).toHaveTextContent("密钥类的值已打码");
+		expect(diff).toHaveTextContent('"token": "*** （已更改）"');
 	});
 });
 

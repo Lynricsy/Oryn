@@ -16,6 +16,7 @@ import {
 	useAuthorizeMcpOAuthServer,
 } from "../../api/mcp-oauth-queries";
 import i18n from "../../i18n";
+import { parseConfirmCard } from "../../lib/confirm-card";
 import { coreLabelKey, OMFG_SAVE_TITLE } from "../../lib/core-labels";
 import {
 	DESKTOP_ASK_DONE,
@@ -39,6 +40,7 @@ import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Radio, TextArea, TextInput } from "../ui/primitives";
 import { AskFormBody } from "./AskFormView";
+import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
 import { RuleCard } from "./RuleCard";
 
@@ -161,13 +163,20 @@ export function ConfirmBody({
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
+	// 全局助手确认卡的结构化卡面；没有时按帧的 message 显示
+	const card = parseConfirmCard(req);
+	const expired = useCardExpired(card);
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
-	const ruled = splitConfirmRule(req.message);
+	const ruled = card ? null : splitConfirmRule(req.message);
 	return (
 		<div className="flex flex-col gap-3">
-			<p className="whitespace-pre-wrap text-sm">
-				{ruled ? ruled.message : req.message}
-			</p>
+			{card ? (
+				<ConfirmCardView card={card} message={req.message} expired={expired} />
+			) : (
+				<p className="whitespace-pre-wrap text-sm">
+					{ruled ? ruled.message : req.message}
+				</p>
+			)}
 			{ruled && (
 				<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
 					<RuleCard rule={ruled.rule} />
@@ -187,6 +196,7 @@ export function ConfirmBody({
 				</Button>
 				<Button
 					variant="accent"
+					disabled={expired}
 					onClick={() =>
 						answer({
 							type: "extension_ui_response",
@@ -509,9 +519,10 @@ function orynConfirmTitle(req: ExtensionUiRequest): string | null {
 	if (typeof action !== "string" || typeof targetLabel !== "string")
 		return null;
 	const key = `assistant.confirm.${action}`;
-	return i18n.exists(key)
-		? i18n.t(key as "assistant.confirm.delete_schedule", { targetLabel })
-		: null;
+	if (i18n.exists(key))
+		return i18n.t(key as "assistant.confirm.delete_schedule", { targetLabel });
+	// 带卡面的新动作还没有专门的标题：用通用的一句，不回落到英文
+	return "card" in oryn ? i18n.t("assistant.card.heading") : null;
 }
 
 /**
