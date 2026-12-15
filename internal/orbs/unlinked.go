@@ -6,13 +6,20 @@ import (
 	"time"
 )
 
+// unlinked 是一台 ready orb 被观察到没有 link 的起点。
+type unlinked struct {
+	since time.Time
+	// gen 是起算时该 orb 最近一条 link 的代（linkUps；0 = 本进程里还没连上过）。
+	gen uint64
+}
+
 // reviveUnlinked 把 ready 却持续没有 link 的 orb 重新拉起（Revive：ready → waking 并入队 spawn）。
 //
 // orbd 断线后会自己重连，控制面重启后也是由 orbd 来连，所以 link 断开时 orb 留在 ready。但容器或 VM 已经不在时
 // （宿主重启、容器退出、OOM）没有人来连：orb 停在 ready，回合中途的线程停在 working；空闲闸门因回合没结束不冻结它，
 // Wake 对 ready 无操作，于是永远卡住。这里从首次观察到没有 link 时起算（控制面重启后内存为空，从启动后的第一轮起算），
-// 超过 ConnectTimeout 仍没有 link 就拉起。之后走现成的 spawn → connecting → hello → resuming → ready；新 agent 进程
-// 起来时线程按「旧进程没报 exited 就换了进程」结算掉中断的回合。
+// 超过 ConnectTimeout 仍没有 link 就拉起；两轮之间连上又断开过（link 代变了）则重新起算。之后走现成的
+// spawn → connecting → hello → resuming → ready；新 agent 进程起来时线程按「旧进程没报 exited 就换了进程」结算掉中断的回合。
 //
 // 不在此列：runner（自己接入，另有离线计时器）、沙箱（生命周期归 sandboxes）、box（boxes 对账按闸门 Revive）、
 // 协调 orb（协调宿主管理）。在途搬迁 / 维护中、或有未完成任务的 orb 重新计时：这些操作（如快照停机）本身会让 link 暂时断开。
@@ -30,7 +37,7 @@ func (s *Service) reviveUnlinked(ctx context.Context) {
 		return
 	}
 	now := s.now()
-	since := make(map[string]time.Time, len(s.unlinkedSince))
+	next := make(map[string]unlinked, len(s.unlinkedSince))
 	for _, o := range ready {
 		if IsRunner(o) || IsSandbox(o) || o.Box != 0 || o.Coordinator || busy[o.ID] || s.Connected(o.ID) {
 			continue
@@ -43,18 +50,22 @@ func (s *Service) reviveUnlinked(ctx context.Context) {
 		if len(pending) > 0 {
 			continue
 		}
+		s.mu.Lock()
+		gen := s.linkUps[o.ID]
+		s.mu.Unlock()
 		first, seen := s.unlinkedSince[o.ID]
-		if !seen {
-			first = now
+		if !seen || first.gen != gen {
+			first = unlinked{since: now, gen: gen}
 		}
-		if now.Sub(first) < s.cfg.ConnectTimeout {
-			since[o.ID] = first
+		if now.Sub(first.since) < s.cfg.ConnectTimeout || s.Connected(o.ID) {
+			// 读任务期间可能刚连上：不拉起（下一轮按 link 代重新起算）
+			next[o.ID] = first
 			continue
 		}
-		slog.Warn("orb ready 却一直没有 link，重新拉起", "orb", o.ID, "since", first)
+		slog.Warn("orb ready 却一直没有 link，重新拉起", "orb", o.ID, "since", first.since)
 		if err := s.Revive(ctx, o.ID); err != nil {
 			slog.Warn("重新拉起无 link 的 orb 失败", "orb", o.ID, "err", err)
 		}
 	}
-	s.unlinkedSince = since
+	s.unlinkedSince = next
 }

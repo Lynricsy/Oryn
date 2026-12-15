@@ -243,6 +243,9 @@ type Service struct {
 	mu      sync.Mutex
 	links   map[string]*orbLink
 	linkGen uint64
+	// linkUps 是各 orb 最近一条发布的 link 的代（linkGen）；无 link 巡检据此发现两轮之间连上又断开过（见 unlinked.go）。
+	// orb 删除时清掉。
+	linkUps map[string]uint64
 	timers  map[string]*time.Timer
 	// timerSeq 是各 orb 已应用到 connect 计时器的最大事件 Seq（乱序到达的旧状态不再改动计时器）。
 	timerSeq  map[string]int64
@@ -316,8 +319,8 @@ type Service struct {
 	// 的时间（只在 Run 的循环里读写）。
 	prebuildKick   chan struct{}
 	prebuildSynced map[string]time.Time
-	// unlinkedSince 是各 ready orb 首次被观察到没有 link 的时刻（只在 Run 的循环里读写，见 unlinked.go）。
-	unlinkedSince map[string]time.Time
+	// unlinkedSince 是各 ready orb 首次被观察到没有 link 的时刻与当时的 link 代（只在 Run 的循环里读写，见 unlinked.go）。
+	unlinkedSince map[string]unlinked
 
 	// omp 是 omp 配置立即下发（M13，见 apply.go；受 mu 保护，nil = 未开启）。
 	omp *ompApplier
@@ -349,13 +352,13 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 	}
 	s := &Service{
 		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
-		links: map[string]*orbLink{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
+		links: map[string]*orbLink{}, linkUps: map[string]uint64{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
 		wakeAfter: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},
 		reqs:      map[string]RequestFunc{}, notifies: map[string]NotifyFunc{}, streams: map[string]StreamFunc{},
 		userTouched: map[string]*userTouch{},
 		poolKick:    make(chan struct{}, 1), poolBackoff: map[string]time.Time{},
-		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{}, unlinkedSince: map[string]time.Time{},
+		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{}, unlinkedSince: map[string]unlinked{},
 		runnerOffline: map[string]*runnerTimer{}, runnerWithheld: map[string]string{},
 	}
 	s.reqs[string(apigen.MethodProjectScriptsGet)] = s.onProjectScriptsGet
@@ -739,6 +742,7 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 	}
 	if state == StateDeleted {
 		delete(s.timerSeq, orbID)
+		delete(s.linkUps, orbID)
 	}
 	if state != StateConnecting {
 		return

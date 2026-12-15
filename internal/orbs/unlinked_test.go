@@ -46,3 +46,28 @@ func TestReviveUnlinkedReadyOrb(t *testing.T) {
 	assert.Empty(t, b.pending(box.ID))
 	assert.Empty(t, b.pending(coord.ID))
 }
+
+// 两轮巡检之间连上又断开过（link 代变了）：从断开后的那一轮重新起算，不沿用旧的起点立即拉起。
+func TestReviveUnlinkedRestartsAfterBriefLink(t *testing.T) {
+	ctx := context.Background()
+	b := newBare(t, nil)
+	clock := time.Now()
+	b.svc.now = func() time.Time { return clock }
+	orb := b.orb(StateReady, 1)
+
+	b.svc.reviveUnlinked(ctx)
+	// 下一轮之前短暂连上过：link 代前进（之后已断开，links 里没有它）
+	b.svc.mu.Lock()
+	b.svc.linkGen++
+	b.svc.linkUps[orb.ID] = b.svc.linkGen
+	b.svc.mu.Unlock()
+
+	clock = clock.Add(b.svc.cfg.ConnectTimeout)
+	b.svc.reviveUnlinked(ctx)
+	assert.Equal(t, StateReady, b.state(orb.ID), "重新起算，未满 ConnectTimeout")
+	assert.Empty(t, b.pending(orb.ID))
+
+	clock = clock.Add(b.svc.cfg.ConnectTimeout)
+	b.svc.reviveUnlinked(ctx)
+	assert.Equal(t, StateWaking, b.state(orb.ID))
+}
