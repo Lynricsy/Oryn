@@ -1,6 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Orb } from "../../api/client";
+import { getThreadStore } from "../../state/stores";
 import type { Notice } from "../../state/thread-reducer";
+import { uiStore } from "../../state/ui";
+import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { NoticeLine, noticeBodyFormat } from "./NoticeLine";
 
 function notice(over: Partial<Notice>): Notice {
@@ -265,5 +271,67 @@ describe("NoticeLine", () => {
 		expect(cells[0]).toBe("fs_tools");
 		expect(cells[1]).toBe("stdio");
 		expect(cells[3]).toBe("npx -y @a/b_c");
+	});
+
+	describe("/handoff --local 的交接稿", () => {
+		const T = "T-notice-handoff";
+		const FILE = "/home/user/.oryn/threads/T/2026-12-15_abc/1.log";
+		const LOCAL = `Local handoff: ${FILE}\nReview it, then use /new in the same workspace and attach that file. No model was called; the original session is unchanged.`;
+
+		function inThread(node: ReactNode, readOnly = false): ReactNode {
+			const ctx = { threadId: T, readOnly } as TranscriptContextValue;
+			return (
+				<QueryClientProvider
+					client={
+						new QueryClient({ defaultOptions: { queries: { retry: false } } })
+					}
+				>
+					<TranscriptContext.Provider value={ctx}>
+						{node}
+					</TranscriptContext.Provider>
+				</QueryClientProvider>
+			);
+		}
+
+		it("正文下方给交接稿的文件卡：打开在文件面板里看，下载走线程 orb", () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async () => Response.json({ code: "x" }, { status: 404 })),
+			);
+			act(() => {
+				getThreadStore(T)
+					.getState()
+					.patchLocal({
+						orb: { id: "orb-notice", state: "ready", stateChangedAt: 1 } as Orb,
+					});
+			});
+			const { container } = render(
+				inThread(<NoticeLine notice={notice({ text: LOCAL })} />),
+			);
+			const card = container.querySelector('[data-embed-ref="file"]');
+			expect(card?.textContent).toContain("1.log");
+			expect(card?.getAttribute("title")).toBe(FILE);
+			expect(
+				screen.getByRole("link", { name: /1\.log/ }).getAttribute("href"),
+			).toContain(encodeURIComponent(FILE));
+			fireEvent.click(screen.getByRole("button", { name: /打开|Open/ }));
+			expect(uiStore.getState().fileSel[T]?.path).toBe(FILE);
+			vi.unstubAllGlobals();
+		});
+
+		it("其它命令输出、没写成文件的交接（无可交接任务）不出文件卡", () => {
+			const { container } = render(
+				inThread(
+					<>
+						<NoticeLine
+							notice={notice({ text: "No recorded task to hand off." })}
+						/>
+						<NoticeLine notice={notice({ kind: "notice", text: LOCAL })} />
+						<NoticeLine notice={notice({ text: `Saved: ${FILE}` })} />
+					</>,
+				),
+			);
+			expect(container.querySelector('[data-embed-ref="file"]')).toBeNull();
+		});
 	});
 });

@@ -360,6 +360,27 @@ describe("斜杠命令拦截映射", () => {
 			kind: "rpc",
 			frame: { type: "handoff", customInstructions: "交给下一位" },
 		});
+		expect(resolve("/handoff")).toEqual({
+			kind: "rpc",
+			frame: { type: "handoff" },
+		});
+		// --local 只有 Core 的内置斜杠命令实现（不调模型、不压缩），不能当重点发 handoff RPC
+		expect(resolve("/handoff --local")).toEqual({
+			kind: "prompt",
+			text: "/handoff --local",
+			attach: false,
+		});
+		expect(resolve("/handoff  --LOCAL ")).toEqual({
+			kind: "prompt",
+			text: "/handoff --local",
+			attach: false,
+		});
+		expect(resolve("/handoff --local 交给下一位")).toEqual({
+			kind: "bad_args",
+			name: "handoff",
+			arg: "--local 交给下一位",
+			usage: "/handoff [--local | focus]",
+		});
 		expect(resolve("/compact snap 只保留结论")).toEqual({
 			kind: "prompt",
 			text: "/compact snap 只保留结论",
