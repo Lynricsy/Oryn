@@ -49,6 +49,12 @@ Linux 运行时依赖：WebKitGTK 4.1、GTK 3、librsvg，托盘需要 `libayata
   - App 已在运行时再次带文件启动，文件交给已运行的那个窗口；冷启动时先收下，页面就绪后再弹选择页。
   - App 只记路径、不拷贝：一次至多 20 个可读的普通文件（目录、读不到的与第 21 个起列为没收下），大小在选落点时按目标的池核对（附件池按服务器的 `attachments.max_mb`，文件库单文件 100 MiB），超限的不上传、在页面上列出。同一时刻只保留最近一次分享，新的取代旧的。`oryn://` 链接与文件同时出现在命令行时只处理链接。
   - 需要页面的宿主协议版本 16（服务器升级到 M52 S4 之后）；更旧的页面不显示选择页，分享留在内存里等新页面。macOS 与 Windows 的入口尚未真机验收。
+- **本机 Agent**：在这台电脑的任意目录里开线程，不需要服务器有 Docker 或 orb 镜像。默认关闭；在「设置 → 桌面应用 → 本机 Agent」打开，或在新建线程的执行位置里第一次点「这台电脑 → 选择文件夹…」时自动打开。
+  - 打开后 App 从所连服务器取同版本的 `orbd`（`GET /api/v1/runner-dist`，按 sha256 校验后缓存在应用数据目录的 `local-agent/` 下，服务器升级后在下一次页面加载时换新），再以设备令牌调用 `POST /api/v1/devices/self/runner` 取得绑定到本设备的 runner 与新令牌（每次启动都换发，令牌不落盘，只经环境变量交给子进程），然后托管 `orbd run --runner --managed --any-dir --terminal`。
+  - 子进程随 App：App 退出时关闭它的 stdin，orbd 随即停止；隐藏到托盘时仍在线。异常退出按 1、2、4 … 封顶 60 秒退避重启；服务器上删除了这台 runner（令牌被拒）时自动关掉开关。吊销设备或更换服务器同样删除 runner 并关掉开关。
+  - 平台：Linux x64 / arm64、macOS arm64、Windows x64。Intel Mac 与 Windows arm64 显示「暂不支持」；服务器没有内嵌 orbd（不是 `make build` 或 Release 构建的）时显示「请升级服务器」。
+  - 这台电脑上已有手动运行的 runner（占着 `~/.oryn/orbd/runner.lock`）时 orbd 起不来，设置页显示 orbd 的报错。
+  - 需要页面的宿主协议版本 18。
 - **Handoff**（M52，macOS）：线程等页面会发布接力活动（`com.lynricsy.oryn.view`，地址是已配对服务器上的同一页面），同一 Apple ID 下的 iPhone / iPad 可以接着打开；从 iPhone / iPad 接力过来时，只认已配对服务器上的站内路径，其它一律忽略（事件日志 `handoff.rejected`）。接收依赖替换 tao 应用代理的两个方法，类名或方法变了时只发不收（事件日志 `handoff.unavailable`）。尚未真机验收。
 
 ### 窗口与标题栏
@@ -159,7 +165,7 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 - 校验 tag，并按平台判断客户端要不要重建：桌面端与移动端各自以**最近一个带该平台安装包的正式 Release**（不算预发布与只发了服务端的版本）为基线，比对基线到本次提交之间打进 App 的文件——`web/src-tauri/**`、连接页（`web/src/launcher/**`、`web/launcher.html` 与它引用的 `web/public/webview-check.js`）、连接页导入的宿主桥接（`web/src/lib/` 下的 `host.ts`、`host-chrome.ts`、`window-chrome.ts`、`device-corners.ts`、`pair-qr.ts`）、`web/vite.config.ts`、`web/package.json`、`web/bun.lock`，以及该平台的 `desktop.yml` / `mobile.yml`。`Cargo.toml` 与 `Cargo.lock` 按去掉应用自身版本号后的内容比较：第 1 步的改版本号不算改动。有改动、还没有这样的基线，或 tag 说明里带 `[clients]` 时构建，否则跳过；tag 说明里带 `[server-only]` 时一律跳过。判断结果与改动的文件写在运行摘要里。连接页导入的文案、通用 UI 组件与样式只影响它的外观，不在清单里；只改它们时要客户端跟上就打 `[clients]`。连接页新增与壳交互的模块时，把它加进 `release.yml` 的清单。
 - 创建草稿 Release（标题 `Oryn <版本>`）。
 - 并行：
-  - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`decision-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
+  - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`decision-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）、`orbd_<版本>_windows-x64.tar.gz`（Windows Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
   - 调用 `orb-image.yml`：amd64 与 arm64 各在原生 runner 上构建 orb 镜像并跑离线冒烟（确认没有内置微软官方 VS Code），推送后合成多架构的 `ghcr.io/<owner>/oryn-orb:<版本>` 与 `:<版本>-<UTC 日期>`。这个工作流每天还会重建最近一个已发布 Release 的镜像（软件包升级到当天最新，Oryn 组件仍是该 Release 的版本），覆盖 `:<版本>`、另加新的日期标签；Docker Provider 按 `docker.pull_interval` 自动拉取。也可在 Actions 里手动指定 tag 重建。
   - 需要时调用 `desktop.yml`：分别构建 Linux x64（Ubuntu 22.04）、Windows x64、macOS arm64、macOS x64（独立架构，不打 universal），原生架构跑 `--smoke`，把安装包上传到 Release。
   - 需要时调用 `mobile.yml`：见 [mobile.md](mobile.md)「发版」。
