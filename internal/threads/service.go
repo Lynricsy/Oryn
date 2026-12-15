@@ -908,17 +908,27 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	if st != StateWorking {
 		s.clearActivity(t.id) // 下面的 publish 一并推送清空
 	}
-	now := s.now()
-	if err := s.st.Q.SetThreadState(ctx, db.SetThreadStateParams{State: st, StateChangedAt: now, ID: t.id}); err != nil {
-		slog.Warn("threads: 写入线程状态失败", "thread", t.id, "err", err)
-	}
 	focused := s.Focused(t.id)
 	// 不置未读的两种情况（出错仍照常）：工作线程的自动化回合以 [SILENT] 收尾；主线（M41）——它只经 tell_owner 说话，
 	// 未读由 MarkSpoke 置，离开 working 本身不算有话要说
 	silent := (t.quiet || t.main) && st != StateError
-	if prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent {
+	markUnread := prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent
+	now := s.now()
+	var err error
+	if markUnread {
 		t.unread = true
-		_ = s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
+		// 新状态与未读同一事务落库：分两次写时，读库的 GET / 列表可能读到「已 idle 却未记未读」的中间态
+		err = s.st.Tx(ctx, func(q *db.Queries) error {
+			if err := q.SetThreadState(ctx, db.SetThreadStateParams{State: st, StateChangedAt: now, ID: t.id}); err != nil {
+				return err
+			}
+			return q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
+		})
+	} else {
+		err = s.st.Q.SetThreadState(ctx, db.SetThreadStateParams{State: st, StateChangedAt: now, ID: t.id})
+	}
+	if err != nil {
+		slog.Warn("threads: 写入线程状态失败", "thread", t.id, "err", err)
 	}
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
 		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
