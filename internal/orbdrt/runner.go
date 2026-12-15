@@ -55,12 +55,19 @@ type RunnerConfig struct {
 	Dirs []string
 	// Terminal 为真时上报 terminal 特性（终端面板可用）。
 	Terminal bool
+	// AnyDir 为真时服务任意绝对目录（上报 any-dir 特性）；Dirs 为空时 hello 声明的目录取 $HOME。
+	AnyDir bool
+	// Managed 为真时 runner 由桌面 App 托管：令牌被拒（401）即停止全部 agent 并让 Run 返回 link.ErrUnauthorized，
+	// 不再无限重连。
+	Managed bool
 }
 
 // RunnerOptions 是 `orbd run --runner` 的命令行参数。
 type RunnerOptions struct {
 	Dirs     []string
 	Terminal bool
+	AnyDir   bool
+	Managed  bool
 	// TokenFile 是 ORYN_RUNNER_TOKEN 缺省时读取令牌的文件（空 = $HOME/.config/oryn/runner.token）。
 	TokenFile string
 }
@@ -91,13 +98,13 @@ func RunnerConfigFromEnv(version string, opts RunnerOptions) (Config, error) {
 		EgressAddr: os.Getenv("ORYN_EGRESS_ADDR"),
 		Version:    version,
 		OrbCAPEM:   os.Getenv("ORYN_ORB_CA_PEM"),
-		Runner:     &RunnerConfig{Dirs: opts.Dirs, Terminal: opts.Terminal},
+		Runner:     &RunnerConfig{Dirs: opts.Dirs, Terminal: opts.Terminal, AnyDir: opts.AnyDir, Managed: opts.Managed},
 	}
 	if cfg.URL == "" {
 		return cfg, errors.New("missing environment: ORYN_URL")
 	}
-	if len(opts.Dirs) == 0 {
-		return cfg, errors.New("at least one --dir is required")
+	if len(opts.Dirs) == 0 && !opts.AnyDir {
+		return cfg, errors.New("at least one --dir (or --any-dir) is required")
 	}
 	tok, err := runnerToken(opts.TokenFile)
 	if err != nil {
@@ -220,6 +227,9 @@ func whoami(ctx context.Context, hc *http.Client, base, token string) (apigen.Or
 type runnerState struct {
 	dirs     []string // 声明的目录（EvalSymlinks 后的绝对路径，去重，按声明顺序）
 	terminal bool
+	// anyDir：任意已存在部分可解析的绝对路径都可服务（--any-dir）；managed：由桌面 App 托管（--managed）。
+	anyDir   bool
+	managed  bool
 	lock     *os.File
 	unlockMu sync.Once
 
@@ -229,9 +239,13 @@ type runnerState struct {
 }
 
 // newRunnerState 校验并解析声明的目录、对 $HOME/.oryn/orbd/runner.lock 取 flock（同一用户第二个实例报错），
-// 读取 worktree 登记。
+// 读取 worktree 登记。--any-dir 且没有 --dir 时声明的目录取 $HOME（hello 里列出的起点）。
 func newRunnerState(home string, cfg *RunnerConfig) (*runnerState, error) {
-	dirs, err := resolveRunnerDirs(cfg.Dirs)
+	in := cfg.Dirs
+	if len(in) == 0 && cfg.AnyDir {
+		in = []string{home}
+	}
+	dirs, err := resolveRunnerDirs(in)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +256,8 @@ func newRunnerState(home string, cfg *RunnerConfig) (*runnerState, error) {
 	return &runnerState{
 		dirs:     dirs,
 		terminal: cfg.Terminal,
+		anyDir:   cfg.AnyDir,
+		managed:  cfg.Managed,
 		lock:     lock,
 		wt:       loadWorktrees(filepath.Join(home, ".oryn", "orbd", "worktrees.json")),
 	}, nil
@@ -306,8 +322,8 @@ func (r *Runtime) allowedRoots() []string {
 	return append(append([]string(nil), r.runner.dirs...), r.runner.wt.dirs()...)
 }
 
-// allowed 报告绝对路径 p（解析已存在部分的符号链接后）是否等于或位于某个声明的目录或已登记的 worktree 之下，
-// 并返回解析后的路径。orb 形态恒为 false。
+// allowed 报告绝对路径 p（解析已存在部分的符号链接后）是否等于或位于某个声明的目录或已登记的 worktree 之下
+// （--any-dir 时任意绝对路径都可以），并返回解析后的路径。orb 形态恒为 false。
 func (r *Runtime) allowed(p string) (string, bool) {
 	if r.runner == nil || !filepath.IsAbs(p) || strings.ContainsRune(p, 0) {
 		return "", false
@@ -315,6 +331,9 @@ func (r *Runtime) allowed(p string) (string, bool) {
 	real, err := evalExisting(filepath.Clean(p))
 	if err != nil {
 		return "", false
+	}
+	if r.runner.anyDir {
+		return real, true
 	}
 	for _, root := range r.allowedRoots() {
 		if within(real, root) {
@@ -403,7 +422,7 @@ func (r *Runtime) underThreads(p string) (string, error) {
 }
 
 // runnerFeatures 是 runner 的 hello 特性：fs、attachments、metrics、memory、omphome-apply；PATH 里有 git 时加 git，
-// --terminal 时加 terminal，SSH 网关端口监听成功时加 ssh。
+// --terminal 时加 terminal，SSH 网关端口监听成功时加 ssh，--any-dir 时加 any-dir。
 func (r *Runtime) runnerFeatures() []string {
 	features := []string{"fs", "attachments", "metrics", "memory", "omphome-apply", "browser-relay"}
 	if _, err := r.bins.look("git"); err == nil {
@@ -414,6 +433,9 @@ func (r *Runtime) runnerFeatures() []string {
 	}
 	if r.sshLn != nil {
 		features = append(features, "ssh")
+	}
+	if r.runner.anyDir {
+		features = append(features, "any-dir")
 	}
 	return features
 }
