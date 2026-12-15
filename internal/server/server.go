@@ -52,6 +52,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/memory/relayroute"
 	"github.com/Lynricsy/Oryn/internal/modelcat"
 	"github.com/Lynricsy/Oryn/internal/notify"
+	"github.com/Lynricsy/Oryn/internal/onepassword"
 	"github.com/Lynricsy/Oryn/internal/opsconf"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/orbtls"
@@ -176,6 +177,8 @@ type Server struct {
 	GitHub *github.Service
 	// MCPAuth 是 M43 控制面统一的 MCP OAuth（令牌只在控制面，经出站代理注入）。
 	MCPAuth *mcpauth.Service
+	// OnePassword 是 1Password 代填登录（op CLI 与主人的账号只在控制面）。
+	OnePassword *onepassword.Service
 	// Antigravity 是 M50 Antigravity 订阅模型网关（agy 进程与凭据只在控制面）。
 	Antigravity *agy.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
@@ -516,6 +519,12 @@ func (s *Server) init(ctx context.Context) error {
 	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileUse), s.Desktop.OnProfileUse)
+	// login.list / login.get：orb 内 browser_login 代填登录（凭据只在控制面；runner 的 link 不放行，见 orbs.runnerRequests）
+	if s.OnePassword, err = onepassword.New(onepassword.Config{Store: s.Store, Box: box, DataDir: cfg.DataDir}); err != nil {
+		return fmt.Errorf("1Password：%w", err)
+	}
+	s.Orbs.HandleRequest(string(apigen.MethodLoginList), s.OnePassword.OnLoginList)
+	s.Orbs.HandleRequest(string(apigen.MethodLoginGet), s.OnePassword.OnLoginGet)
 	s.Auth.Subscribe(s.Desktop.Revoke)
 	s.Auth.Subscribe(s.SSH.Revoke)
 	// 吊销时同时作废该主体未兑换的 WS 票据，连接登记后再向库复核一次主体（H3）
@@ -978,6 +987,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
 	s.API.Payments = &api.PaymentsDeps{Service: pay}
+	s.API.OnePassword = &api.OnePasswordDeps{Service: s.OnePassword}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
 	// M51：agent 回复里 `oryn://` 控制面引用的解析（REST）与发现（orb / Runner 的 refs.list，经 coord 校验调用方）。
 	// 没有中央模型目录时 Models 留 nil 接口（不是装着 nil 指针的接口），模型引用一律 unavailable

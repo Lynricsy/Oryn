@@ -1101,6 +1101,16 @@ type NotificationDelivery struct {
 	FinishedAt     *int64  `json:"finishedAt"`
 }
 
+type OnepasswordAccount struct {
+	ID           int64  `json:"id"`
+	Address      string `json:"address"`
+	Email        string `json:"email"`
+	SecretKeyEnc []byte `json:"secretKeyEnc"`
+	PasswordEnc  []byte `json:"passwordEnc"`
+	CreatedAt    int64  `json:"createdAt"`
+	UpdatedAt    int64  `json:"updatedAt"`
+}
+
 type Orb struct {
 	ID                          string  `json:"id"`
 	ProviderID                  string  `json:"providerId"`
