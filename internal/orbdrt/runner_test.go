@@ -227,7 +227,7 @@ func TestRunnerAnyDir(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 	var roots apigen.FsRoots
 	require.NoError(t, json.Unmarshal(b, &roots))
-	assert.Equal(t, apigen.FsRoots{Home: f.outside, Workdir: f.outside}, roots)
+	assert.Equal(t, apigen.FsRoots{Home: filepath.ToSlash(f.outside), Workdir: filepath.ToSlash(f.outside)}, roots)
 }
 
 // --managed：运行中令牌被拒（服务器上删除或换发了这台 runner）时不再重连，Run 返回 link.ErrUnauthorized。
@@ -551,7 +551,7 @@ func TestRunnerLocalAPIScope(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 	resp, b = o.put(filepath.Join(f.outside, "new.txt"), []byte("x"), nil, wd)
 	assert.Equal(t, "outside_home", o.errCode(resp, b, http.StatusForbidden))
-	resp, b = o.do(http.MethodPost, "/fs/delete", nil, strings.NewReader(`{"path":"`+f.work+`"}`), wd)
+	resp, b = o.do(http.MethodPost, "/fs/delete", nil, strings.NewReader(fmt.Sprintf(`{"path":%q}`, f.work)), wd)
 	assert.Equal(t, "protected_path", o.errCode(resp, b, http.StatusForbidden))
 
 	resp, b = o.do(http.MethodGet, "/git/status", nil, nil, wd)
@@ -597,22 +597,22 @@ func TestRunnerWorktrees(t *testing.T) {
 	assert.FileExists(t, filepath.Join(a.Dir, "README.md"))
 	b2, err := add(f.work, "feat")
 	require.NoError(t, err)
-	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.Join(f.base, "repo-feat-2"), Branch: "feat-2"}, b2)
+	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.ToSlash(filepath.Join(f.base, "repo-feat-2")), Branch: "feat-2"}, b2)
 	// 目录已存在（不是 worktree）→ 后缀；分支已存在 → 后缀。
 	require.NoError(t, os.MkdirAll(filepath.Join(f.base, "repo-taken"), 0o755))
 	c, err := add(f.work, "taken")
 	require.NoError(t, err)
-	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.Join(f.base, "repo-taken-2"), Branch: "taken-2"}, c)
+	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.ToSlash(filepath.Join(f.base, "repo-taken-2")), Branch: "taken-2"}, c)
 	rgit(t, f.work, "branch", "exists")
 	d, err := add(f.work, "exists")
 	require.NoError(t, err)
-	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.Join(f.base, "repo-exists-2"), Branch: "exists-2"}, d)
+	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.ToSlash(filepath.Join(f.base, "repo-exists-2")), Branch: "exists-2"}, d)
 
 	var reg []worktreeEntry
 	raw, err := os.ReadFile(filepath.Join(f.home, ".oryn", "orbd", "worktrees.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &reg))
-	assert.Contains(t, reg, worktreeEntry{Repo: f.work, Dir: a.Dir, Branch: "feat"})
+	assert.Contains(t, reg, worktreeEntry{Repo: f.work, Dir: filepath.FromSlash(a.Dir), Branch: "feat"})
 
 	// 登记的 worktree（在声明目录之外）可作工作目录。
 	_, ok := f.rt.allowed(a.Dir)
@@ -860,7 +860,7 @@ func TestRunnerSymlinkWorkdirInScope(t *testing.T) {
 	resp, b = o.do(http.MethodGet, "/fs/file", pathQ(filepath.Join(lnk, "new.txt")), nil, hdr)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 	assert.Equal(t, "hello", string(b))
-	resp, b = o.do(http.MethodPost, "/fs/delete", nil, strings.NewReader(`{"path":"`+lnk+`"}`), hdr)
+	resp, b = o.do(http.MethodPost, "/fs/delete", nil, strings.NewReader(fmt.Sprintf(`{"path":%q}`, lnk)), hdr)
 	assert.Equal(t, "protected_path", o.errCode(resp, b, http.StatusForbidden), "the workdir link itself is not deletable")
 }
 

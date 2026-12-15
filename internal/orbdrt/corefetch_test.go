@@ -121,11 +121,11 @@ func TestCoreFetchShaMismatch(t *testing.T) {
 	assert.Contains(t, err.Error(), "sha256")
 	assert.Contains(t, err.Error(), coreBaseURLEnv)
 	dir := filepath.Join(home, ".oryn", "core", "oryn-v2")
-	assert.NoFileExists(t, filepath.Join(dir, "omp"))
+	assert.NoFileExists(t, filepath.Join(dir, "omp"+exeSuffix()))
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "临时文件被删掉")
-	assert.FileExists(t, filepath.Join(home, ".oryn", "core", "oryn-v1", "omp"), "失败时不清理旧 tag")
+	assert.FileExists(t, filepath.Join(home, ".oryn", "core", "oryn-v1", "omp"+exeSuffix()), "失败时不清理旧 tag")
 }
 
 // 未知平台：不发请求，直接报「此平台没有 Oryn Core 构建」。
