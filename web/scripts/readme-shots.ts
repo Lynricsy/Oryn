@@ -4032,6 +4032,10 @@ try {
 			"--font-render-hinting=none",
 			"--use-angle=swiftshader",
 			"--enable-unsafe-swiftshader",
+			// 沙箱 iframe（artifact 画框）默认放进独立进程；仿真的 2x 设备像素比不按同样的倍数传给它们，
+			// 子帧视口只有元素的一半（960×600 的画框里是 480×300），截出来只有左上角有内容。留在页面进程里就与页面同一倍率。
+			// 真实的高分屏（不经仿真）没有这个问题。
+			"--disable-features=IsolateSandboxedIframes",
 		],
 	});
 	await mkdir(OUT, { recursive: true });
