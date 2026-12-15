@@ -316,6 +316,8 @@ type Service struct {
 	// 的时间（只在 Run 的循环里读写）。
 	prebuildKick   chan struct{}
 	prebuildSynced map[string]time.Time
+	// unlinkedSince 是各 ready orb 首次被观察到没有 link 的时刻（只在 Run 的循环里读写，见 unlinked.go）。
+	unlinkedSince map[string]time.Time
 
 	// omp 是 omp 配置立即下发（M13，见 apply.go；受 mu 保护，nil = 未开启）。
 	omp *ompApplier
@@ -353,7 +355,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		reqs:      map[string]RequestFunc{}, notifies: map[string]NotifyFunc{}, streams: map[string]StreamFunc{},
 		userTouched: map[string]*userTouch{},
 		poolKick:    make(chan struct{}, 1), poolBackoff: map[string]time.Time{},
-		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{},
+		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{}, unlinkedSince: map[string]time.Time{},
 		runnerOffline: map[string]*runnerTimer{}, runnerWithheld: map[string]string{},
 	}
 	s.reqs[string(apigen.MethodProjectScriptsGet)] = s.onProjectScriptsGet
@@ -1736,6 +1738,7 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			s.EvaluateIdle(ctx)
+			s.reviveUnlinked(ctx)
 			s.sweepSnapshots(ctx)
 			s.poolReconcile(ctx)
 			s.prebuildReconcile(ctx)
@@ -1862,27 +1865,12 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 // EvaluateIdle 执行一次空闲评估：ready 且空闲超时、或线程已全部归档 → 冻结；frozen 超过 stop_after_frozen → 停机。
 // 两者都经冻结闸门（tryQuiesce）提交，空闲条件在提交事务内对最新的行复核（归档触发的冻结只由闸门确认静止）。
 func (s *Service) EvaluateIdle(ctx context.Context) {
-	// M37：在途搬迁的来源与目标不参与空闲评估（来源在等静止 / 拍快照，目标还没有线程，冻结会让搬迁卡住）
+	swapping, err := s.busyOrbIDs(ctx)
+	if err != nil {
+		slog.Warn("空闲评估失败", "err", err)
+		return
+	}
 	rq := s.st.Reader()
-	active, err := rq.ListSwapOrbIDsActive(ctx)
-	if err != nil {
-		slog.Warn("空闲评估读取在途搬迁失败", "err", err)
-		return
-	}
-	swapping := make(map[string]bool, len(active))
-	for _, id := range active {
-		swapping[id] = true
-	}
-	// M39：有进行中（exporting / verifying）归档的 orb 在维护中（回收的维护唤醒、跨 provider 热换的导出）：不冻结、不停机，
-	// 由归档的编排方在结束时决定它的去留
-	maintained, err := rq.ListMaintainedOrbIDs(ctx)
-	if err != nil {
-		slog.Warn("空闲评估读取进行中的工作区归档失败", "err", err)
-		return
-	}
-	for _, id := range maintained {
-		swapping[id] = true
-	}
 	for _, state := range []string{StateReady, StateFrozen} {
 		candidates, err := rq.ListIdleOrbCandidates(ctx, state)
 		if err != nil {
@@ -1932,6 +1920,29 @@ func (s *Service) EvaluateIdle(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// busyOrbIDs 返回生命周期由别的编排方暂管的 orb，空闲评估与无 link 巡检都不碰它们：
+//   - M37 在途搬迁的来源与目标（来源在等静止 / 拍快照，目标还没有线程，冻结会让搬迁卡住）；
+//   - M39 有进行中（exporting / verifying）归档的 orb（回收的维护唤醒、跨 provider 热换的导出），由归档的编排方在结束时决定去留。
+func (s *Service) busyOrbIDs(ctx context.Context) (map[string]bool, error) {
+	rq := s.st.Reader()
+	active, err := rq.ListSwapOrbIDsActive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("读取在途搬迁: %w", err)
+	}
+	maintained, err := rq.ListMaintainedOrbIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("读取进行中的工作区归档: %w", err)
+	}
+	busy := make(map[string]bool, len(active)+len(maintained))
+	for _, id := range active {
+		busy[id] = true
+	}
+	for _, id := range maintained {
+		busy[id] = true
+	}
+	return busy, nil
 }
 
 // SetOps 在运行时换掉空闲策略与快照配置（控制面运维参数，见 internal/opsconf）。空闲三项在下一个评估周期生效；
