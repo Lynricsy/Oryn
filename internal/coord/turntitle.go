@@ -73,7 +73,8 @@ Call the turn_title tool once with:
 - summary: one sentence with the outcome, at most 40 Chinese characters or 100 English characters, e.g. "最低档已售罄，Pro 剩 3 台，已约明早复查". Prefer concrete facts: numbers, names, decisions, what happens next.
   If the assistant said nothing to the owner, state what it found or did and add that it did not disturb the owner, e.g. "库存仍为 0，没有打扰你" or "Still sold out; didn't notify you".
 Write both in the language the owner and the assistant use in this turn (for an automatic event, the language the assistant used).
-Use only facts that appear in the turn; never guess or add anything. Do not address the owner and do not mention "the owner" or "the assistant".`
+Use only facts that appear in the turn; never guess or add anything. Do not address the owner and do not mention "the owner" or "the assistant".
+Refer to things by their names, never by internal ids (such as T-…, sch_…, cfm_…, ptd_… or long hex strings); issue and PR numbers like #12 are fine.`
 
 var turnTitleTool = gate.ToolSpec{
 	Name:        "turn_title",
