@@ -28,7 +28,9 @@ func gitEnv(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	global := filepath.Join(home, ".gitconfig")
-	require.NoError(t, os.WriteFile(global, nil, 0o644))
+	// 关掉 git 的自动维护：fetch / commit 之后 git 会在后台分离出 maintenance / gc，测试返回后它还在写 .git，
+	// 与 t.TempDir 的清理竞态（RemoveAll 报 directory not empty）。
+	require.NoError(t, os.WriteFile(global, []byte("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"), 0o644))
 	for k, v := range map[string]string{
 		"HOME": home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": global,
 		"GIT_AUTHOR_NAME": "Tester", "GIT_AUTHOR_EMAIL": "tester@example.com",

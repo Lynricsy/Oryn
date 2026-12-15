@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 真跑 oryn-orb.ts 的 browser_login（testdata/browser_login.ts）：桌面启用时注册、sock 请求参数、结果文本、错误码说明与桌面指引。
@@ -95,15 +96,23 @@ func realChromium(t *testing.T) string {
 		}
 		t.Skip("chromium not installed")
 	}
+	profile := t.TempDir()
 	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-		"--user-data-dir="+t.TempDir(), "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox",
+		"--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox",
 		"--disable-extensions", "about:blank")
+	// Chromium 的渲染、工具等子进程也写配置目录：放进独立进程组，清理时整组杀掉，
+	// 并等目录真正删净再交给 t.TempDir 的清理（只杀主进程时子进程还在写，RemoveAll 报 directory not empty）。
+	procgroup.Set(cmd)
 	stderr, err := cmd.StderrPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		_ = procgroup.Kill(cmd.Process.Pid)
 		_ = cmd.Wait()
+		deadline := time.Now().Add(10 * time.Second)
+		for os.RemoveAll(profile) != nil && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
 	})
 	ws := make(chan string, 1)
 	go func() {
