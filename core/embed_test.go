@@ -25,8 +25,9 @@ func TestSource(t *testing.T) {
 	r := Source()
 	assert.Regexp(t, `^[^/\s]+/[^/\s]+$`, r.Repo)
 	assert.Regexp(t, `^oryn-v`, r.Tag)
-	// Runner（M21）按 corePlatform 取键：Apple 芯片 mac 上的 Runner 需要 darwin-arm64，缺了就启动失败（不出 Intel mac 构建）
-	for _, k := range []string{"linux-x64", "linux-arm64", "darwin-arm64"} {
+	// Runner（M21）按 corePlatform 取键：Apple 芯片 mac 与 Windows x64 上的 Runner（桌面 App 的本机 Agent）
+	// 分别需要 darwin-arm64、windows-x64，缺了就启动失败（不出 Intel mac 与 Windows arm64 构建）
+	for _, k := range []string{"linux-x64", "linux-arm64", "darwin-arm64", "windows-x64"} {
 		require.Contains(t, r.SHA256, k)
 		assert.Regexp(t, hex64, r.SHA256[k])
 	}
