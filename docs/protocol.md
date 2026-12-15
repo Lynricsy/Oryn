@@ -3011,12 +3011,28 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 
 删除与对外公开类的工具（`delete_thread / delete_project / delete_space / delete_trigger / delete_orb`、助手的 `set_schedule{action: delete}`、`share_thread`、`share_portal`、`publish_artifact` 的 `code` 与 `public`）不直接执行：
 
-1. 控制面写一行 `assistant_confirmations`（id `cfm_…`，`state = pending`），并以 `threads.RequestUI` 在该对话上挂一个控制面发起的 confirm 请求：`{"type": "extension_ui_request", "id": "cfm_…", "method": "confirm", "title": <英文一句>, "message": <摘要>, "oryn": {"action": <工具名>, "targetLabel": <目标显示名>}}`。卡不阻塞 agent：agent 在跑或有在途投递时线程仍是 `working`，否则为 `awaiting_input`；回合结束表现为 `working → awaiting_input`，`StateEvent.Settled()`（`CardsOnly`）把它与 `working → idle` 同样视为回合结束（看门狗、守门人熔断复位、主线分段与送达兜底、线程回报）。`notify` 照常按请求推送带「是 / 否」的一触作答通知，回合结束不再重复推送。工具结果为 `{status: "awaiting_owner", confirmationId, note}`，要求模型不要重试。该对话已有 5 张待答时 → `rate_limited`。
+1. 控制面写一行 `assistant_confirmations`（id `cfm_…`，`state = pending`），并以 `threads.RequestUI` 在该对话上挂一个控制面发起的 confirm 请求：`{"type": "extension_ui_request", "id": "cfm_…", "method": "confirm", "title": <英文一句>, "message": <摘要>, "oryn": {"action": <工具名>, "targetLabel": <目标显示名>, "card"?: <卡面>}}`。`title` / `message` 始终是可读的英文纯文本（旧客户端与通知只看它们）；有批准截止时 `message` 末尾另有一句 `Approve before <RFC3339 UTC>; …`。卡不阻塞 agent：agent 在跑或有在途投递时线程仍是 `working`，否则为 `awaiting_input`；回合结束表现为 `working → awaiting_input`，`StateEvent.Settled()`（`CardsOnly`）把它与 `working → idle` 同样视为回合结束（看门狗、守门人熔断复位、主线分段与送达兜底、线程回报）。`notify` 照常按请求推送带「是 / 否」的一触作答通知，回合结束不再重复推送。工具结果为 `{status: "awaiting_owner", confirmationId, note}`，要求模型不要重试。该对话已有 5 张待答时 → `rate_limited`。
 2. 应答只经客户端的 `ui.response` 或通知的一触作答到达，并且不写进 agent 流；模型没有替主人作答的途径。`UIResponse` 拦下 `cfm_` 请求的应答，交给 `Coordinator.UIAnswered`：`pending → approved / rejected` 是 CAS，同一张卡至多执行一次，重复应答回 `ui_resolved`。
 3. 批准后 orynd 执行登记的动作，失败改记 `failed` 与错误码；真正执行过的写审计（`origin = owner`，动作名同工具名，定时删除为 `delete_schedule`）。拒绝与过期不执行、不写审计。
 4. 结果以自动消息投回发起的对话，见下文「自动消息头行」。
 
-待答的卡片在实时缓冲重置、agent 重启与控制面重启后都会重新挂上；冻结闸门不把它们算作阻塞。每小时把超过 24 小时未答的置 `expired` 并撤回卡片（`WithdrawUI`）。Web 的 `UiRequestCard` 对带 `oryn.action` 的帧用语言包键 `assistant.confirm.<action>`（参数 `targetLabel`），没有对应键时显示帧的 `title`。
+待答的卡片在实时缓冲重置、agent 重启与控制面重启后都会重新挂上；冻结闸门不把它们算作阻塞。每小时把超过 24 小时未答的置 `expired` 并撤回卡片（`WithdrawUI`）。Web 的 `UiRequestCard` 对带 `oryn.action` 的帧用语言包键 `assistant.confirm.<action>`（参数 `targetLabel`），没有对应键时：带卡面显示 `assistant.card.heading`，否则显示帧的 `title`。
+
+**卡面**（`oryn.card`，`internal/coord/confirm_card.go` 的 `confirmCard`；字段缺省即省略）：
+
+|字段|含义|
+|---|---|
+|`kind`|动作种类，语言包 `assistant.card.kind.<kind>`：`schedule_create` / `schedule_update` / `schedule_delete` / `item_update` / `alipay_pay` / `api_call` / `config_put` / `config_delete` / `update_profile` / `write_skill` / `delete_skill` / `create_bot` / `archive_bot` / `create_room` / `set_room_members`|
+|`object`|对象的显示名（定时名、`#8 标题`、付款意图、接口操作、配置文件路径……）|
+|`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
+|`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
+|`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
+|`facts`|`[{key, value}]`，键名语言包 `assistant.card.fact.<key>`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`params`|参数或提示词全文（≤8000 字，打码后）；空时客户端用 `message` 作详情|
+|`deadline`|批准截止（UTC 毫秒），见下|
+|`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
+
+**批准截止**：`confirmParams.deadline`（UTC 毫秒）非零的卡（目前是一次性定时的新建与修改，截止 = 触发时刻）每分钟检查一次，到点仍未作答的按过期路径处理（CAS 置 `expired`、撤回卡片、结果消息 `expired without an answer.`）；截止之后才到达的批准同样按过期处理、不执行；控制面重启时已过截止的直接过期。拒绝不受截止影响。
 
 ### 主线
 
@@ -3038,7 +3054,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 [Oryn confirmation · automatic] <action> <target>: expired without an answer.
 ```
 
-确认结果有补充（分享链接、失败原因）时空一行接在后面（≤4000 字）。
+`<target>` 可含空格（`api_call` 是 `<op> <path>`）。对象名（卡面的 `object`，否则目标显示名）与 `<target>` 不同时，紧接第二行 `Subject: "<对象名>"`（Go 引号串，≤80 字）；MCP 授权卡在主人授权完成后另有结局 `authorized by the owner.`。确认结果有补充（分享链接、失败原因）时空一行接在后面（≤4000 字）。Web 把这类消息（不论是否以 steer 送达）渲染成一行系统行「你批准了：<动作>「<对象名>」 · 已完成」，补充可展开。
 
 ```
 [Oryn automation results · automatic] <N> result(s).
