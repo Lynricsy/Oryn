@@ -66,7 +66,8 @@ const DESKTOP_GUIDE = `桌面与浏览器：这台 orb 有一块 X11 桌面（DI
 - browser 工具默认附着到桌面上的那个 Chromium（用户看得见）；不要传 headed。它第一次使用时才启动，若报 CDP 端点超时，重试一次即可。需要一个与桌面无关的无头浏览器时传 app: "own"。
 - computer 工具与任何 GUI 程序都作用于同一块桌面。
 - 浏览器里可能带着用户的登录态（浏览器 Profile）：不要把 Cookie、令牌或 tab.cookies() / tab.saveState() 的结果写进文件、日志或回复；不要退出用户已登录的账号，除非用户要求。
-- 登录、验证码、二次验证、支付确认，以及其它只能由真人在桌面上完成的步骤，用 desktop_ask_user 工具请用户在 Desktop 面板里操作：先把页面停在需要用户操作的位置，工具会等到用户点「完成」或「跳过」才返回。绝不要在聊天里索要密码、验证码或其它凭据，也不要替用户输入它们。
+- 遇到登录页时先用 browser_login list 查主人 1Password 里有没有这个网站的登录项：有匹配就 browser_login fill（带 id）填入用户名与密码，再自己点登录按钮并确认结果；多步登录页先填用户名、提交后在密码页再 fill 一次；要两步验证码时用 browser_login otp。浏览器开着多个页面时传 url 指定登录页。没有匹配、主人没连 1Password 或填写失败时，才用 desktop_ask_user 请主人登录。不要读取、复制或截屏密码框里的值（不要读它的 value，填好密码后不要截图），填过的值也不要写进回复、文件或日志。
+- browser_login 帮不上的登录、验证码、二次验证、支付确认，以及其它只能由真人在桌面上完成的步骤，用 desktop_ask_user 工具请用户在 Desktop 面板里操作：先把页面停在需要用户操作的位置，工具会等到用户点「完成」或「跳过」才返回。绝不要在聊天里索要密码、验证码或其它凭据，也不要替用户输入它们。
 - 桌面有控制状态（idle / agent / user / ask）：你工作时用户只能观看，用户可以随时接管。用户接管期间 browser 命令会被挂起、最多 45 秒后报错，你会收到「[Oryn] 用户接管了桌面」的消息；此时不要操作桌面（computer 工具不会被拦截，同样不要用），等收到交还消息再继续，交还后先确认页面状态。
 - 改了界面、需要让用户看到实际效果时，先 desktop_record start，在桌面上演示一遍，再 desktop_record stop，视频会直接显示在对话里；录制最长 10 分钟，到时自动停止。录到的是桌面上实际显示的画面（前台窗口与前台标签），不是 browser 工具的截图：browser 工具新开的标签会自动到前台，但改用已有标签、或用户切过标签后，要演示的页面可能在后台，开录前先确认（start 的结果给出前台窗口标题），不对就用 tab.run(({ page }) => page.bringToFront()) 切到前台。用户接管桌面、你调用 desktop_ask_user 或本回合结束时，录制会先自动结束（避免把用户的输入录进去），用户接管或等待用户操作期间也不能开始录制。
 - 浏览器 Profile（主人保存的登录态）：oryn profile ls 列出你能选的，oryn profile use <名称> 换用，oryn profile none 不用 Profile。只能选主人允许 Agent 选用的 Profile；被别的 orb 占用时只能加 --readonly 以只读副本使用（改动不保存），不能接管，需要独占时请主人在 Oryn 里接管；全自动线程只能用 none；主人正在操作桌面时会被拒绝。命令会关掉浏览器、换好 Profile 再启动，等浏览器就绪才返回（可能要几分钟）。
@@ -247,6 +248,162 @@ function registerDesktopRecord(pi: ExtensionAPI) {
 		});
 	} catch (err) {
 		console.error("oryn-orb: register desktop_record failed:", err);
+	}
+}
+
+// ---- 1Password 代填登录：browser_login 经 ORYN_ARTIFACT_SOCK（orbd.sock）发 login.list / login.fill ----
+// orbd 选出登录页标签、经控制面取主人 1Password 里与页面站点匹配的登录项，用 CDP 填进页面（internal/orbdrt/loginfill.go）；
+// 明文不经过这里：list 只有 id、标题与用户名，fill / otp 只回填了哪些字段。
+
+interface LoginItem {
+	id: string;
+	title: string;
+	username?: string;
+}
+
+interface LoginListResult {
+	origin: string;
+	logins: LoginItem[];
+}
+
+interface LoginFillResult {
+	origin: string;
+	filled: string[];
+	note?: string;
+}
+
+// 错误码翻成给模型的可操作说明（后面附上 orbd / 控制面的原始说明，其中只有 origin，没有明文）。
+const LOGIN_ERRORS: Record<string, string> = {
+	not_configured:
+		"The owner has not connected 1Password to Oryn, so there are no saved logins to fill. Use desktop_ask_user (kind: sign_in) to ask the owner to sign in on the desktop instead. Never ask for the password in chat.",
+	forbidden:
+		"This thread may not use the owner's 1Password logins. Use desktop_ask_user (kind: sign_in) to ask the owner to sign in on the desktop instead. Never ask for the password in chat.",
+	origin_mismatch:
+		"Nothing was filled: the page is not on the site this login item is saved for, or it navigated away while filling. Check the tab is the real login page of the intended site (look at its URL). Do not try to fill this login item anywhere else; if the site is right but no login matches, use desktop_ask_user (kind: sign_in).",
+	control_user:
+		"Nothing was filled: the owner has taken over the desktop or is answering a desktop_ask_user request. Wait until control comes back to you (you will get a message), check the page again, then retry.",
+	not_found: "That login item no longer exists. Run browser_login with action list again and use one of the ids it returns.",
+	no_otp:
+		"This login item has no one-time password saved in 1Password. Use desktop_ask_user (kind: code) to ask the owner to enter the verification code on the desktop.",
+	no_browser: "The desktop browser is not running. Open the login page with the browser tool first, then call browser_login again.",
+	no_page:
+		"No suitable browser tab was found. Open the login page with the browser tool and bring it to the front (or pass url with the login page's address), then call browser_login again.",
+	ambiguous_page:
+		"More than one tab could be the login page. Call browser_login again with url set to the login page's address (the tab URL).",
+	no_field:
+		"Nothing was filled: no fillable field was found in the page's top-level frame (forms inside iframes are not supported). Make sure the login form is shown (you may need to click a 'Sign in' link first), then retry; if it still fails, use desktop_ask_user (kind: sign_in).",
+	fill_failed:
+		"Filling did not complete: the page changed focus, re-rendered or navigated while typing, or cleared the values. Nothing was submitted. Check the page state, then retry once; if it fails again, use desktop_ask_user (kind: sign_in).",
+	unavailable:
+		"1Password could not be reached just now. Retry once; if it still fails, use desktop_ask_user (kind: sign_in) to ask the owner to sign in.",
+	offline: "This orb is not connected to Oryn right now. Retry in a moment.",
+	not_supported: "The desktop is not enabled on this orb, so browser_login cannot be used.",
+};
+
+function loginError(name: string, code: string, message: string): AgentToolResult {
+	const hint = LOGIN_ERRORS[code];
+	if (!hint) {
+		return sockError(name, code, message);
+	}
+	const text = message ? `${hint}\nDetails: ${code}: ${message}` : hint;
+	return { content: [{ type: "text", text }], isError: true, details: { tool: name, error: { code, message } } };
+}
+
+const LOGIN_FIELD_NAMES: Record<string, string> = { username: "username", password: "password", otp: "one-time code" };
+
+function formatLoginList(r: LoginListResult): string {
+	if (r.logins.length === 0) {
+		return `No saved 1Password login matches ${r.origin}. Use desktop_ask_user (kind: sign_in) to ask the owner to sign in on the desktop; never ask for the password in chat.`;
+	}
+	const lines = [`1Password logins for ${r.origin}:`];
+	for (const l of r.logins) {
+		lines.push(`- id: ${l.id} | ${l.title}${l.username ? ` | user: ${l.username}` : ""}`);
+	}
+	lines.push(
+		"Pick the one that fits (ask the owner only if it is genuinely unclear which account to use) and call browser_login with action fill and its id; for a verification code step use action otp.",
+	);
+	return lines.join("\n");
+}
+
+function formatLoginFill(r: LoginFillResult): string {
+	const what = r.filled.map((f) => LOGIN_FIELD_NAMES[f] ?? f).join(" and ");
+	const lines = [
+		`Filled the ${what} on ${r.origin}. Nothing was submitted: click the sign-in / continue button yourself, then check the result (signed in, a next step, or an error message).`,
+		"Do not read, copy or screenshot the filled password or code, and do not repeat it anywhere.",
+	];
+	if (r.note) {
+		lines.push(`Note: ${r.note}.`);
+	}
+	return lines.join("\n");
+}
+
+// registerBrowserLogin 注册 browser_login；调用方已确认桌面启用，ORYN_ARTIFACT_SOCK 为空时不注册。注册失败只记一行。
+function registerBrowserLogin(pi: ExtensionAPI) {
+	const sock = process.env.ORYN_ARTIFACT_SOCK ?? "";
+	if (!sock) {
+		return;
+	}
+	try {
+		const z = pi.zod;
+		const threadId = process.env.ORYN_THREAD_ID ?? "";
+		const name = "browser_login";
+		pi.registerTool({
+			name: "browser_login",
+			label: "Fill login from 1Password",
+			description:
+				"Sign in to websites in the desktop browser with the owner's 1Password logins, without ever seeing the password. " +
+				"action list: show the saved logins (id, title, username) that match the login page's site. " +
+				"action fill (with id): type that login's username and password into the page; action otp (with id): type its current one-time code. " +
+				"Fill never submits the form: click the sign-in button yourself afterwards. Without url the login page must be the only visible tab; pass url when several tabs are open. " +
+				"If nothing matches or 1Password is not connected, fall back to desktop_ask_user.",
+			parameters: z.object({
+				action: z
+					.enum(["list", "fill", "otp"])
+					.describe("list: matching logins; fill: username + password; otp: one-time code"),
+				id: z.string().min(1).max(512).optional().describe("Login item id from list (required for fill and otp)"),
+				url: z
+					.string()
+					.min(1)
+					.max(4096)
+					.optional()
+					.describe("Address of the login page tab; only needed when several tabs are open"),
+			}),
+			loadMode: "essential",
+			approval: "read",
+			async execute(_toolCallId, params, signal) {
+				try {
+					if (params.action === "list") {
+						const reply = await artifactSockCall(sock, { method: "login.list", params: { threadId, url: params.url } }, signal);
+						if (!reply.ok) {
+							return loginError(name, reply.code, reply.message);
+						}
+						const res = reply.result as unknown as LoginListResult;
+						return { content: [{ type: "text", text: formatLoginList(res) }], details: res };
+					}
+					if (!params.id) {
+						return {
+							...textResult(`id is required for action ${params.action}: run browser_login with action list first and use one of its ids.`),
+							isError: true,
+						};
+					}
+					const field = params.action === "otp" ? "otp" : "login";
+					const reply = await artifactSockCall(
+						sock,
+						{ method: "login.fill", params: { threadId, id: params.id, field, url: params.url } },
+						signal,
+					);
+					if (!reply.ok) {
+						return loginError(name, reply.code, reply.message);
+					}
+					const res = reply.result as unknown as LoginFillResult;
+					return { content: [{ type: "text", text: formatLoginFill(res) }], details: res };
+				} catch (err) {
+					return sockError(name, "unavailable", err instanceof Error ? err.message : String(err));
+				}
+			},
+		});
+	} catch (err) {
+		console.error("oryn-orb: register browser_login failed:", err);
 	}
 }
 
@@ -3083,6 +3240,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 	if (desktopEnabled()) {
 		registerDesktopAsk(pi);
 		registerDesktopRecord(pi);
+		registerBrowserLogin(pi);
 	}
 	pi.on("before_agent_start", async (event: BeforeAgentStartEvent, ctx): Promise<BeforeAgentStartEventResult> => {
 		const sandbox = sandboxSock ? await sandboxStatus(sandboxSock) : undefined;

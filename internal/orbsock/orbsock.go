@@ -51,6 +51,17 @@ const (
 	MethodDesktopRecordStart = "desktop.record.start"
 	MethodDesktopRecordStop  = "desktop.record.stop"
 
+	// 1Password 代填登录：threadId 恒为调用方线程，只在 orbd.sock 上（runner.sock 不提供）。orbd 先经浏览器级 CDP
+	// 选出登录页所在的标签（LoginListParams / LoginFillParams 的 url 按 origin 匹配、优先完全相同的地址；不给时取唯一
+	// 可见的 http(s) 页面标签），再以该标签的地址转发 ctl。
+	// login.list（LoginListParams → apigen.LinkCtlLoginListResult）→ ctl login.list，只给登录项元数据；
+	// login.fill（LoginFillParams → LoginFillResult）→ ctl login.get 取明文，orbd 在页面的隔离世界里核对 origin、
+	// 用 Input.insertText 填入并回读确认，不提交表单；明文不进结果、日志与错误信息。只处理顶层 frame。
+	// 桌面未启用回 not_supported，用户接管或有待答的 desktop_ask_user 回 control_user；控制面的错误码
+	// （forbidden、not_configured、not_found、origin_mismatch、no_otp、unavailable…）原样透传。
+	MethodLoginList = "login.list"
+	MethodLoginFill = "login.fill"
+
 	// 线程与定时（M9）：参数与结果同名 ctl 方法的模型（apigen.LinkCtl*），threadId 恒为调用方线程（ORYN_THREAD_ID）。
 	// thread.new → ctl thread.create（LinkCtlThreadCreateParams → LinkCtlThreadInfo）；thread.send → thread.send
 	// （LinkCtlThreadSendParams → {}）；thread.get → thread.get（LinkCtlThreadGetParams → LinkCtlThreadInfo）；
@@ -197,6 +208,14 @@ const (
 	CodeAutomationOrb     = "automation_orb"      // 全自动入口建立的 orb 只能选「不用 Profile」
 	CodeBrowserFailed     = "browser_failed"      // 切换后浏览器没能启动
 	CodeForbidden         = "forbidden"           // 调用方线程不属于本 orb 或已归档
+
+	// login.list / login.fill 在 orbd 一侧的拒绝（控制面的错误码另见 MethodLoginList）。
+	CodeNoBrowser      = "no_browser"      // 桌面浏览器没在运行
+	CodeNoPage         = "no_page"         // 没有可见的 http(s) 页面标签，或没有与 url 匹配的标签
+	CodeAmbiguousPage  = "ambiguous_page"  // 有多个候选标签：用 url 指定
+	CodeNoField        = "no_field"        // 页面顶层 frame 里找不到可填的字段
+	CodeOriginMismatch = "origin_mismatch" // 页面 origin 与登录项不符（控制面在取值时也回这个码）
+	CodeFillFailed     = "fill_failed"     // 写入时焦点被移走、页面跳转，或写入后值没有保持住
 )
 
 // MaxRequestBytes 是请求行上限（项目脚本随 project.scripts.set 传入）。
@@ -360,6 +379,36 @@ type DesktopRecording struct {
 	Height     int    `json:"height"`
 	Truncated  bool   `json:"truncated"`
 	StoppedBy  string `json:"stoppedBy"`
+}
+
+// LoginListParams 是 login.list 的参数：URL 可选，用来在多个标签里指定登录页。
+type LoginListParams struct {
+	ThreadID string `json:"threadId"`
+	URL      string `json:"url,omitempty"`
+}
+
+// LoginFillParams 是 login.fill 的参数：ID 是 login.list 给出的登录项 id；Field 为 login（用户名与密码）或 otp
+// （一次性密码）；URL 同 LoginListParams。
+type LoginFillParams struct {
+	ThreadID string                            `json:"threadId"`
+	ID       string                            `json:"id"`
+	Field    apigen.LinkCtlLoginGetParamsField `json:"field"`
+	URL      string                            `json:"url,omitempty"`
+}
+
+// login.fill 填写过的字段名（LoginFillResult.Filled）。
+const (
+	LoginFilledUsername = "username"
+	LoginFilledPassword = "password"
+	LoginFilledOTP      = "otp"
+)
+
+// LoginFillResult 是 login.fill 的结果：Origin 是填写的页面 origin，Filled 是填了的字段（按填写顺序），
+// Note 是给 agent 的补充说明（例如多步登录页只填了用户名）。不含任何明文。
+type LoginFillResult struct {
+	Origin string   `json:"origin"`
+	Filled []string `json:"filled"`
+	Note   string   `json:"note,omitempty"`
 }
 
 // ThreadWaitParams 是 thread.wait 的参数：TimeoutSeconds 缺省 1800，上限 86400。
