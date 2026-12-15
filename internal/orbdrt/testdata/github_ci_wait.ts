@@ -223,6 +223,39 @@ script = (p, n) => {
 	if (settles !== 2) fail(`每次判结束前都应隔复查间隔：${settles}`);
 }
 
+// ---- 复查时现状变了（旧失败消失、只剩别的检查成功）：不判通过，再隔一段确认一致后才 done ----
+script = (p, n) => {
+	if (n === 1) return status({ version: "v1", failed: 1, total: 4 });
+	if (n === 2) return status({ version: "v2", total: 1, final: true });
+	return status({ version: "v2", total: 1, final: p.final === true });
+};
+{
+	const { res, updates } = await run({});
+	if (calls.length !== 4 || calls[1].params.final !== true || calls[2].params.final || calls[2].params.since !== "v2" || calls[3].params.final !== true) {
+		fail(`复查现状变了时应继续长轮询再复查：${JSON.stringify(calls)}`);
+	}
+	if (updates.length !== 1 || updates[0].details?.version !== "v2") fail(`复查现状变了时应推一条进度：${JSON.stringify(updates)}`);
+	if (settles !== 2) fail(`应隔两次复查间隔：${settles}`);
+	if (res.details?.phase !== "done" || res.details?.version !== "v2") fail(`两次一致后才 done：${JSON.stringify(res.details)}`);
+}
+
+// ---- 复查时检查全消失：不因 final 变成零项而绕过 3 分钟门槛直接结束 ----
+script = (p, n) => {
+	if (n === 1) return status({ version: "v1", failed: 1 });
+	if (n === 2) return status({ version: "v0", total: 0, final: true });
+	if (n === 3) {
+		setTimeout(() => acZero.abort(), 10);
+		return { hold: true };
+	}
+	return fail(`不应再调：${JSON.stringify(p)}`);
+};
+const acZero = new AbortController();
+{
+	const { res } = await run({}, acZero.signal);
+	if (res.details?.phase !== "aborted" || res.details?.version !== "v0") fail(`检查全消失时应继续等而不是 done：${JSON.stringify(res.details)}`);
+	if (calls[2].params.final || calls[2].params.since !== "v0") fail(`检查全消失后应继续长轮询：${JSON.stringify(calls[2].params)}`);
+}
+
 // ---- 中止：复查间隔中途取消，以 aborted 结束且不再 final ----
 {
 	const ac = new AbortController();
@@ -242,7 +275,7 @@ script = (p, n) => {
 
 // ---- 列表不完整（GitHub 报告的检查比列出的多）：不 final，继续等到列表完整 ----
 script = (p, n) => {
-	if (p.final) return status({ version: "v3", final: true });
+	if (p.final) return status({ version: "v2", final: true });
 	return n === 1 ? status({ version: "v1", incomplete: true }) : status({ version: "v2" });
 };
 {

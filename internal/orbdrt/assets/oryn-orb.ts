@@ -1697,9 +1697,11 @@ async function waitForCI(
 				if (stopped) {
 					return stopped;
 				}
-				if (!ciSettled(f.d)) {
+				// 复查的现状须与首查一致（同一 version）才判 done：期间有检查重跑、复查时运行才出现，或列表变了
+				//（如旧失败消失、只剩别的检查）都继续等，下一轮再隔一段确认
+				if (!ciSettled(f.d) || f.d.version !== r.d.version) {
 					onUpdate?.({ content: [{ type: "text", text: ciProgress(f.d, Date.now() - startedAt) }], details: details(f.d, "waiting") });
-					continue; // 期间有检查重跑，或复查时运行才出现
+					continue;
 				}
 				return finish(f.d, "done", ciDoneText(f.d, f.text));
 			}
