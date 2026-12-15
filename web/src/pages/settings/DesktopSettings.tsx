@@ -2,7 +2,8 @@
  * 设置 → 桌面应用（M6 计划 6.3，仅桌面壳内可见），一个设置一行：
  * 1. 更新：版本与更新（检查 / 下载进度 / 重启以更新）、下载后自动安装。
  * 2. 窗口：关闭到托盘、全局快捷键（对话框里修改）。
- * 3. 安全：令牌存储位置（存在文件里时给警告）。
+ * 3. 本机 Agent（壳 bridge ≥ 18）：在这台电脑上运行线程的开关与状态。
+ * 4. 安全：令牌存储位置（存在文件里时给警告）。
  * 更换服务器在「账户与设备」。数据全部来自壳（`host.desktop`）；壳推来 `update` 事件后重新取一次。
  */
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -29,6 +30,64 @@ import {
 	host,
 	type DesktopSettings as Settings,
 } from "../../lib/host";
+import { useLocalAgent } from "../../lib/local-agent";
+
+/** 「本机 Agent」一组：开关与状态；壳是旧版（没有本机 Agent）时不出现。 */
+function LocalAgentGroup() {
+	const { t } = useTranslation();
+	const agent = useLocalAgent();
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<unknown>(null);
+	if (!agent) return null;
+	const info = agent.info;
+	const toggle = async (on: boolean) => {
+		setBusy(true);
+		setError(null);
+		try {
+			await agent.setEnabled(on);
+		} catch (e) {
+			setError(e);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<Group title={t("desktop.groups.localAgent")}>
+			<GroupList>
+				<GroupRow
+					icon="laptop"
+					title={t("desktop.localAgent")}
+					meta={
+						!info ? undefined : info.state === "unsupported" ? (
+							t(`desktop.localAgentUnsupported.${info.reason ?? "platform"}`)
+						) : info.state === "starting" ? (
+							<span className="inline-flex items-center gap-1.5">
+								<Spinner size={12} />
+								{t("desktop.localAgentState.starting")}
+							</span>
+						) : (
+							t(`desktop.localAgentState.${info.state}`)
+						)
+					}
+					trailing={
+						<Toggle
+							hideLabel
+							checked={info?.enabled === true}
+							disabled={!info || busy || info.state === "unsupported"}
+							onChange={(v) => void toggle(v)}
+							label={t("desktop.localAgent")}
+						/>
+					}
+				>
+					{info?.state === "failed" && info.message && (
+						<Callout tone="warn">{info.message}</Callout>
+					)}
+				</GroupRow>
+			</GroupList>
+			<ErrorText error={error} />
+		</Group>
+	);
+}
 
 /** 「版本与更新」一行：行说明是更新状态，行尾是当下能做的事（检查 / 重启以更新）。 */
 function UpdateRow({
@@ -374,6 +433,7 @@ export default function DesktopSettings(): ReactNode {
 				</GroupList>
 				<ErrorText error={error} />
 			</Group>
+			<LocalAgentGroup />
 			<Group title={t("desktop.groups.security")}>
 				<GroupList>
 					<GroupRow

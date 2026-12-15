@@ -8,6 +8,7 @@
  *   `update`；`launcher` 只给连接页）；前台 = 标签页可见且壳报告窗口可见（未隐藏 / 最小化）。
  *   发出即忘的命令（`ready` / `notify` / `setStatus` / `setLanguage` / `reauth` / `changeServer`）吞掉 invoke 的拒绝并
  *   `console.warn`，宿主异常不能把页面弄崩；`desktop.*` 里有返回值的方法把拒绝交给调用方（设置页显示错误）。
+ * 桌面壳 bridge ≥ 18 另有 `localAgent` 事件（本机 Agent 状态变了），`desktop.localAgent` 非空。
  * `reauth` 每个页面只发一次：壳收到后总会把主窗口整页导航走（换取成功去 `/auth/app`，失败回连接页），
  * 同一次 401 经多个入口（请求钩子、`me` 查询、WS）报上来也只算一次，不会误触壳的「60 秒内 3 次」循环保护。
  * 兼容：以后新增宿主命令就把 `BRIDGE` 加一，调用新命令前比较 `__ORYN_HOST__.bridge`。
@@ -98,12 +99,39 @@ export interface DesktopInfo {
 	};
 }
 
+/**
+ * 桌面壳托管的本机 Agent（bridge ≥ 18）：壳从所连服务器取同版本 orbd，作为绑定到本设备的 runner 运行。
+ * `unsupported` 带 `reason`（`platform` = 这台电脑的系统或芯片没有构建；`server` = 服务器没有提供组件）；
+ * `failed` 带 `message`（orbd 最后一行报错或请求错误）。
+ */
+export interface LocalAgentInfo {
+	enabled: boolean;
+	state: "unsupported" | "off" | "starting" | "running" | "failed";
+	reason?: "platform" | "server";
+	message?: string;
+}
+
+/** 系统文件夹选择框选中的目录：`path` 已换成正斜杠，`git` = 目录下有 `.git`。 */
+export interface PickedFolder {
+	path: string;
+	git: boolean;
+}
+
+export interface LocalAgentHost {
+	info(): Promise<LocalAgentInfo>;
+	setEnabled(on: boolean): Promise<LocalAgentInfo>;
+	/** 打开系统文件夹选择框；取消为 null。 */
+	pickFolder(): Promise<PickedFolder | null>;
+}
+
 export interface DesktopHost {
 	info(): Promise<DesktopInfo>;
 	setSettings(patch: Partial<DesktopSettings>): Promise<DesktopInfo>;
 	checkUpdate(): Promise<{ version: string; notes?: string | null } | null>;
 	installUpdate(): Promise<void>;
 	changeServer(): void;
+	/** 本机 Agent（bridge ≥ 18）；旧壳为 null。 */
+	localAgent: LocalAgentHost | null;
 }
 
 /**
@@ -532,6 +560,8 @@ export interface Host {
 	onWake(cb: () => void): () => void;
 	onNavigate(cb: (path: string) => void): () => void;
 	onUpdate(cb: () => void): () => void;
+	/** 本机 Agent 的状态变了，调用方重取 `desktop.localAgent.info()`（仅桌面壳 bridge ≥ 18）。 */
+	onLocalAgent(cb: () => void): () => void;
 	/** 启动握手；返回壳里待开的路径（没有则 null）。web 下恒为 null。 */
 	ready(lang: string, path: string): Promise<string | null>;
 	notify(n: HostNotification): void;
@@ -565,8 +595,8 @@ export interface Host {
 	mobile: MobileHost | null;
 }
 
-/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令；17 = 移动端清除已投递通知 `host_clear_notifications`）。 */
-export const BRIDGE = 17;
+/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令；17 = 移动端清除已投递通知 `host_clear_notifications`；18 = 桌面端本机 Agent：`host_local_agent` / `host_local_agent_set` / `host_pick_folder` 与 `localAgent` 事件）。 */
+export const BRIDGE = 18;
 export const HOST_EVENT = "oryn:host";
 
 export type Invoke = <T>(
@@ -627,6 +657,7 @@ function webHost(win: Window): Host {
 		onWake: () => noop,
 		onNavigate: () => noop,
 		onUpdate: () => noop,
+		onLocalAgent: () => noop,
 		ready: async () => null,
 		notify: noop,
 		setStatus: noop,
@@ -1054,6 +1085,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 	const wake = listeners<[]>();
 	const navigate = listeners<[string]>();
 	const update = listeners<[]>();
+	const localAgent = listeners<[]>();
 	const share = listeners<[ShareIntake]>();
 	const mobileChanged = listeners<[]>();
 	const insets = listeners<[DeviceGeometry]>();
@@ -1096,6 +1128,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 				ev.preventDefault();
 			}
 		} else if (d.type === "update") update.emit();
+		else if (!isMobile && d.type === "localAgent") localAgent.emit();
 		else if (d.type === "share") {
 			const s = parseShare(d.share);
 			if (s) share.emit(s);
@@ -1153,6 +1186,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 		onWake: (cb) => wake.add(cb),
 		onNavigate: (cb) => navigate.add(cb),
 		onUpdate: (cb) => update.add(cb),
+		onLocalAgent: (cb) => localAgent.add(cb),
 		ready: async (lang, path) => {
 			const revision = visibilityRevision;
 			const r = await call<{
@@ -1281,6 +1315,17 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 					changeServer: () => {
 						void call("host_change_server");
 					},
+					localAgent:
+						bridge >= 18
+							? {
+									info: () => invoke<LocalAgentInfo>("host_local_agent"),
+									setEnabled: (enabled) =>
+										invoke<LocalAgentInfo>("host_local_agent_set", { enabled }),
+									pickFolder: async () =>
+										(await invoke<PickedFolder | null>("host_pick_folder")) ??
+										null,
+								}
+							: null,
 				},
 	};
 }

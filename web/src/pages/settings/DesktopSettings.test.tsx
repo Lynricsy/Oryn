@@ -1,11 +1,12 @@
-/** 设置 → 桌面应用：各更新状态的呈现、在对话框里改快捷键、开关、令牌存储提示、壳推来 update 后重取。 */
+/** 设置 → 桌面应用：各更新状态的呈现、在对话框里改快捷键、开关、令牌存储提示、壳推来 update 后重取、本机 Agent。 */
 import {
 	fireEvent,
-	render,
+	render as rtlRender,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import {
 	afterEach,
 	beforeEach,
@@ -15,8 +16,19 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
-import { type DesktopHost, type DesktopInfo, host } from "../../lib/host";
+import {
+	type DesktopHost,
+	type DesktopInfo,
+	host,
+	type LocalAgentHost,
+	type LocalAgentInfo,
+} from "../../lib/host";
+import { queryWrapper } from "../../test/query";
 import DesktopSettings from "./DesktopSettings";
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: queryWrapper() });
+
+type FakeLocalAgent = { [K in keyof LocalAgentHost]: Mock<LocalAgentHost[K]> };
 
 function makeInfo(p: Partial<DesktopInfo> = {}): DesktopInfo {
 	return {
@@ -33,7 +45,9 @@ function makeInfo(p: Partial<DesktopInfo> = {}): DesktopInfo {
 }
 
 let info: DesktopInfo;
-let fake: { [K in keyof DesktopHost]: Mock<DesktopHost[K]> };
+let fake: {
+	[K in Exclude<keyof DesktopHost, "localAgent">]: Mock<DesktopHost[K]>;
+} & { localAgent: FakeLocalAgent | null };
 let updateCb: (() => void) | undefined;
 const h = host as { desktop: DesktopHost | null };
 
@@ -48,6 +62,7 @@ beforeEach(() => {
 		checkUpdate: vi.fn(async () => null),
 		installUpdate: vi.fn(async () => {}),
 		changeServer: vi.fn(),
+		localAgent: null,
 	};
 	h.desktop = fake;
 	vi.spyOn(host, "onUpdate").mockImplementation((cb) => {
@@ -214,6 +229,65 @@ describe("设置 → 桌面应用", () => {
 		).toBeInTheDocument();
 		expect(screen.getByText("本地文件")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "更换服务器…" })).toBeNull();
+	});
+
+	describe("本机 Agent", () => {
+		function withLocalAgent(start: LocalAgentInfo): FakeLocalAgent {
+			let la = start;
+			const f: FakeLocalAgent = {
+				info: vi.fn(async () => la),
+				setEnabled: vi.fn(async (on: boolean) => {
+					la = { ...la, enabled: on, state: on ? "starting" : "off" };
+					return la;
+				}),
+				pickFolder: vi.fn(async () => null),
+			};
+			fake.localAgent = f;
+			return f;
+		}
+
+		it("旧壳（没有 localAgent）不显示这一组", async () => {
+			render(<DesktopSettings />);
+			await screen.findByLabelText("关闭窗口时隐藏到托盘");
+			expect(screen.queryByText("本机 Agent")).toBeNull();
+		});
+
+		it("开关调用 setEnabled(true)，随后显示正在准备", async () => {
+			const la = withLocalAgent({ enabled: false, state: "off" });
+			render(<DesktopSettings />);
+			const toggle = await screen.findByLabelText("在这台电脑上运行线程");
+			await waitFor(() => expect(toggle).toBeEnabled());
+			fireEvent.click(toggle);
+			await waitFor(() => expect(la.setEnabled).toHaveBeenCalledWith(true));
+			expect(
+				await screen.findByText("正在准备（首次需要下载组件，可能要几分钟）"),
+			).toBeInTheDocument();
+		});
+
+		it("服务器不提供组件：开关禁用并说明原因", async () => {
+			withLocalAgent({
+				enabled: false,
+				state: "unsupported",
+				reason: "server",
+			});
+			render(<DesktopSettings />);
+			expect(
+				await screen.findByText("服务器没有提供本机 Agent 组件，请升级服务器"),
+			).toBeInTheDocument();
+			expect(screen.getByLabelText("在这台电脑上运行线程")).toBeDisabled();
+		});
+
+		it("启动失败时显示 orbd 的报错", async () => {
+			withLocalAgent({
+				enabled: true,
+				state: "failed",
+				message: "runner.lock is held by another orbd",
+			});
+			render(<DesktopSettings />);
+			expect(
+				await screen.findByText("runner.lock is held by another orbd"),
+			).toBeInTheDocument();
+		});
 	});
 
 	it("壳推来 update 事件后重新取 info", async () => {

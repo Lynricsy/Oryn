@@ -598,7 +598,7 @@ export const runners: Schemas["Runner"][] = [
 			{ path: RUNNER_REPO, name: "repo", git: true },
 			{ path: "/home/user/notes", name: "notes", git: false },
 		],
-		features: ["fs", "git", "attachments", "metrics"],
+		features: ["fs", "git", "attachments", "metrics", "any-dir"],
 		orbdVersion: "0.11.0",
 		agentVersion: "omp/18.19.0",
 		createdAt: NOW - 6 * 24 * HOUR,

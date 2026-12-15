@@ -4258,7 +4258,8 @@ export class MockServer {
 	}
 
 	/**
-	 * 在 runner 上新建线程（同 internal/threads 的 runner 分支）：runner 须在线、`dir` 须在声明的目录之内；
+	 * 在 runner 上新建线程（同 internal/threads 的 runner 分支）：runner 须在线、`dir` 须在声明的目录之内
+	 * （runner 上报 `any-dir` 时任意绝对路径都行）；
 	 * 没要 worktree、没给 `shareDir` 而目录已被未归档线程占用 → 409 `dir_in_use`；要 worktree 时目录取 `<repo>-<name>`（重名加 `-2`…）。
 	 */
 	private createRunnerThread(b: Json, executor: Json): Response {
@@ -4271,7 +4272,12 @@ export class MockServer {
 		const served = runner.dirs.find(
 			(d) => dir === d.path || dir.startsWith(`${d.path}/`),
 		);
-		if (!dir.startsWith("/") || !served || dir.split("/").includes(".."))
+		const anyDir = runner.features.includes("any-dir");
+		if (
+			!dir.startsWith("/") ||
+			(!served && !anyDir) ||
+			dir.split("/").includes("..")
+		)
 			return json({ code: "dir_not_served", message: dir }, 400);
 		const open = [...this.threads.values()].filter(
 			(t) => !t.archivedAt && t.orbId === orb.id,
@@ -4289,7 +4295,7 @@ export class MockServer {
 					},
 					400,
 				);
-			if (!(served.git && served.path === dir))
+			if (!(served?.git && served.path === dir))
 				return json(
 					{
 						code: "worktree_failed",

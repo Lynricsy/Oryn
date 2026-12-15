@@ -131,6 +131,36 @@ describe("mock runner 接口", () => {
 			cwd: `${RUNNER_REPO}-fix-login-2`,
 			worktree: { repo: RUNNER_REPO, branch: "fix-login-2" },
 		});
+		const relative = await call(
+			s,
+			"POST",
+			"threads",
+			runnerExec({ dir: "etc" }),
+		);
+		expect(relative.json.code).toBe("dir_not_served");
+		const offline = await call(s, "POST", "threads", {
+			prompt: "",
+			executor: { kind: "runner", runnerId: M11B_IDS.nas, dir: "/srv" },
+		});
+		expect(offline.json.code).toBe("runner_offline");
+	});
+
+	it("any-dir：声明目录之外的任意绝对路径都能建线程；不带 any-dir 时 dir_not_served", async () => {
+		const s = new MockServer();
+		const anywhere = await call(
+			s,
+			"POST",
+			"threads",
+			runnerExec({ dir: "/opt/elsewhere/proj" }),
+		);
+		expect(anywhere.status).toBe(201);
+		expect(anywhere.json.thread).toMatchObject({
+			orbId: M11B_IDS.laptopOrb,
+			cwd: "/opt/elsewhere/proj",
+		});
+		const laptop = s.runners.find((r) => r.id === M11B_IDS.laptop);
+		if (!laptop) throw new Error("fixtures 缺 laptop");
+		laptop.features = laptop.features.filter((f) => f !== "any-dir");
 		const outside = await call(
 			s,
 			"POST",
@@ -138,11 +168,6 @@ describe("mock runner 接口", () => {
 			runnerExec({ dir: "/etc" }),
 		);
 		expect(outside.json.code).toBe("dir_not_served");
-		const offline = await call(s, "POST", "threads", {
-			prompt: "",
-			executor: { kind: "runner", runnerId: M11B_IDS.nas, dir: "/srv" },
-		});
-		expect(offline.json.code).toBe("runner_offline");
 	});
 
 	it("runner 的文件接口必须带 thread，范围是线程的工作目录", async () => {

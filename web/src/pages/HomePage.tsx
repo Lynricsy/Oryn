@@ -155,6 +155,7 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
+import { runnerBaseName } from "../lib/runner-path";
 import { rememberSentTokens } from "../lib/sent-token-labels";
 import {
 	loopHasCondition,
@@ -591,7 +592,7 @@ export function HomePage(): ReactNode {
 		: runnerPick
 			? {
 					label: `${runnerPick.runnerName} · ${runnerPickDir(runnerPick)}${runnerPick.mode === "worktree" ? ` · ${t("runner.modeWorktree")}` : ""}`,
-					main: `${runnerPick.runnerName} · ${runnerPickDir(runnerPick).split("/").pop()}`,
+					main: `${runnerPick.runnerName} · ${runnerBaseName(runnerPickDir(runnerPick))}`,
 					badge:
 						runnerPick.mode === "worktree"
 							? t("runner.worktreeBadge")

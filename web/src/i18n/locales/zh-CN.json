@@ -250,7 +250,7 @@
 			"provider_command": "容器运行时命令执行失败",
 			"orb_connect_timeout": "环境已启动，但一直没有连上控制面",
 			"fork_failed": "fork 时复制环境失败",
-			"dir_not_served": "工作目录不在这台 runner 允许的范围内",
+			"dir_not_served": "目录不可用：不是这台机器上的绝对路径，或不在 runner 允许的范围内",
 			"invalid_params": "agent 启动参数无效",
 			"agent_start_timeout": "agent 启动超时",
 			"agent_start_failed": "agent 没能启动"
@@ -2066,9 +2066,9 @@
 		"space_thread": "这是空间的聊天线程，删除空间才会删除它",
 		"coordinator_restricted": "协调对话里不能这样做",
 		"invalid_target": "目标不是工作线程",
-		"runner_offline": "runner 不在线：在那台机器上重新运行 orbd run --runner 后再试",
+		"runner_offline": "runner 不在线：打开那台电脑上的 Oryn，或重新运行 orbd run --runner 后再试",
 		"runner_unsupported": "runner 不支持这个操作（冻结、停机、删除、快照、连环境 fork）",
-		"dir_not_served": "这个目录不在 runner 声明的目录之内",
+		"dir_not_served": "目录不可用：不是这台机器上的绝对路径，或不在 runner 允许的范围内",
 		"thread_required": "runner 的文件与改动请求需要指明线程",
 		"omfg_in_progress": "这个线程里已有一个 /omfg 在进行，先完成或取消它再试",
 		"box_not_found": "这台 box 已经不存在",
@@ -6731,7 +6731,19 @@
 		"groups": {
 			"update": "更新",
 			"window": "窗口",
+			"localAgent": "本机 Agent",
 			"security": "安全"
+		},
+		"localAgent": "在这台电脑上运行线程",
+		"localAgentState": {
+			"off": "关闭：打开后可以在执行位置里选这台电脑上的文件夹",
+			"starting": "正在准备（首次需要下载组件，可能要几分钟）",
+			"running": "运行中：退出 App 后这台电脑上的线程离线，消息排队",
+			"failed": "没能启动，稍后自动重试"
+		},
+		"localAgentUnsupported": {
+			"platform": "这台电脑的系统或芯片暂不支持",
+			"server": "服务器没有提供本机 Agent 组件，请升级服务器"
 		},
 		"version": "版本",
 		"checkUpdate": "检查更新",
@@ -8854,6 +8866,15 @@
 		"worktreeName": "名字",
 		"worktreeNameInvalid": "worktree 名只能用字母、数字与 . _ -，以字母或数字开头，最长 63 个字符",
 		"worktreeHint": "在 {{dir}} 旁新建同名目录与分支",
+		"thisComputer": "这台电脑",
+		"chooseFolder": "选择文件夹…",
+		"recent": "最近",
+		"otherPath": "其他路径…",
+		"otherPathPlaceholder": "这台机器上的绝对路径",
+		"pathInvalid": "要填这台机器上的绝对路径",
+		"localStarting": "正在准备本机 Agent（首次需要下载组件，可能要几分钟）",
+		"localFailed": "本机 Agent 没能启动",
+		"managedByApp": "桌面 App 托管",
 		"chip": "runner {{name}}（{{state}}）{{cwd}}",
 		"offlineNotice": "runner {{name}} 离线，消息会在它重新连接后送达",
 		"dirInUse": {
