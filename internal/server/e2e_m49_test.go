@@ -277,7 +277,7 @@ func (e *m49Env) stepItems(t *testing.T) {
 		map[string]any{"expectedVersion": got.Version, "title": "改不动"}, 409))
 	assert.Equal(t, "m49 修好登录页", e.workItem(t, got.ID).Title)
 
-	// 自动回合里 force 关闭出确认卡（普通评论直接生效）；主人批准后才关
+	// 自动回合里普通评论与 force 关闭 Bot 自己建的事项都直接生效（主人建的事项 force 关闭出卡，见 coord 的 TestItemAutoTurnCards）
 	e.prompt(e.mainB, m47HostLine("item_add", map[string]any{
 		"title": "m49 发布 2.0", "doneMeans": "2.0 的 PR 合并并发布", "links": []map[string]any{{"kind": "pr", "ref": "m49/other#3"}},
 	}))
@@ -294,19 +294,6 @@ func (e *m49Env) stepItems(t *testing.T) {
 		m47HostLine("item_update", map[string]any{"number": rel.Number, "status": "done", "force": true, "reason": "PR 已在别处合并"})
 	_, err := e.srv.Threads.Deliver(ctx, e.mainB, threads.AutoMessage{Text: text}, nil)
 	require.NoError(t, err)
-	var card apigen.AttentionWaiting
-	require.Eventually(t, func() bool {
-		for _, w := range e.m48.waiting(t, e.botB, apigen.AttentionConfirm) {
-			if w.Request != nil {
-				if o, _ := (*w.Request)["oryn"].(map[string]any); o["action"] == "update_item" {
-					card = w
-					return true
-				}
-			}
-		}
-		return false
-	}, 60*time.Second, 50*time.Millisecond, "force 关闭的确认卡出现在 B 的等你的里")
-	require.NotNil(t, card.ConfirmationID)
 	e.waitThread(e.mainB, 60*time.Second, func(v threadView) bool {
 		text, final := lastAssistantMsg(t, e.stack, e.mainB)
 		return final && strings.HasPrefix(text, "host:item_update:")
@@ -314,14 +301,9 @@ func (e *m49Env) stepItems(t *testing.T) {
 	lines := strings.Split(e.m48.hostReply(t, e.mainB, "host:item_update:"), "\n")
 	require.Len(t, lines, 2, lines)
 	assert.True(t, strings.HasPrefix(lines[0], "host:item_update:ok:"), "自动回合里的普通写入直接生效：%s", lines[0])
-	assert.True(t, strings.HasPrefix(lines[1], "host:item_update:ok:"), "force 关闭只是等主人：%s", lines[1])
-	rel = e.workItem(t, rel.ID)
-	assert.Equal(t, apigen.WorkItemStatusWorking, rel.Status, "主人批准之前没有关闭")
-	frame, _ := json.Marshal(map[string]any{"type": "extension_ui_response", "id": *card.ConfirmationID, "confirmed": true})
-	require.NoError(t, e.srv.Threads.UIResponse(ctx, e.mainB, frame))
-	require.Eventually(t, func() bool { return e.workItem(t, rel.ID).Status == apigen.WorkItemStatusDone }, 30*time.Second, 50*time.Millisecond,
-		"批准后以 Bot 的名义关闭（force 不再过守卫）")
-	e.waitEntry(e.mainB, "[Oryn confirmation · automatic] update_item", 30*time.Second)
+	assert.True(t, strings.HasPrefix(lines[1], "host:item_update:ok:"), "force 关闭 Bot 自己建的事项直接生效：%s", lines[1])
+	assert.Equal(t, apigen.WorkItemStatusDone, e.workItem(t, rel.ID).Status)
+	assert.Empty(t, e.m48.waiting(t, e.botB, apigen.AttentionConfirm), "不出确认卡")
 	e.m48.calm(t, e.mainB)
 
 	// Bot 经 oryn 调 /work-items 被拒，主人照常
