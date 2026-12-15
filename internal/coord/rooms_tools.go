@@ -528,7 +528,8 @@ func (s *Service) toolCreateRoom(ctx context.Context, c toolCtx, b db.Bot) (any,
 		Title:   fmt.Sprintf("Let %s create the room %q?", rooms.BotName(b), name),
 		Summary: summary,
 		Args:    createRoomArgs{Name: name, Topic: topic, BotIDs: botIDs(members), By: b.ID},
-		Card:    &confirmCard{Kind: cardCreateRoom, Object: name, Reason: reasonRoom, Facts: fact("members", botNames(members))},
+		Card: &confirmCard{Kind: cardCreateRoom, Object: name, Reason: reasonRoom,
+			Facts: append(fact("members", botNames(members)), fact("topic", derefStr(topic))...)},
 	})
 }
 

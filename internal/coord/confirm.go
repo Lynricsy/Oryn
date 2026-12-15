@@ -283,13 +283,13 @@ func (s *Service) deliverConfirm(ctx context.Context, row db.AssistantConfirmati
 	}
 }
 
-// confirmSubject 是结果消息里的对象名：卡面的 object，否则目标显示名；与 target 相同时为空。换行压成空格，截到
-// confirmSubjectMax 字。
+// confirmSubject 是结果消息里的对象名：有卡面时是卡面的 object（可以为空），否则目标显示名；与 target 相同时为空。
+// 换行压成空格，截到 confirmSubjectMax 字。
 func confirmSubject(row db.AssistantConfirmation) string {
 	var p confirmParams
 	_ = json.Unmarshal([]byte(row.Params), &p)
 	subject := p.TargetLabel
-	if p.Card != nil && p.Card.Object != "" {
+	if p.Card != nil {
 		subject = p.Card.Object
 	}
 	subject = oneLineText(subject)

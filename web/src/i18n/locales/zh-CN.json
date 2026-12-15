@@ -7103,6 +7103,23 @@
 		},
 		"card": {
 			"heading": "需要你确认",
+			"title": {
+				"schedule_create": "允许 Bot 新建定时「{{object}}」？",
+				"schedule_update": "允许 Bot 修改定时「{{object}}」？",
+				"schedule_delete": "允许 Bot 删除定时「{{object}}」？",
+				"item_update": "允许 Bot 改事项「{{object}}」？",
+				"alipay_pay": "允许 Bot 用支付宝付款？",
+				"api_call": "允许 Bot 执行「{{object}}」？",
+				"config_put": "允许 Bot 修改 Agent 配置文件 {{object}}？",
+				"config_delete": "允许 Bot 删除 Agent 配置文件 {{object}}？",
+				"update_profile": "允许 Bot 修改自己的身份？",
+				"write_skill": "允许 Bot 保存自己的技能「{{object}}」？",
+				"delete_skill": "允许 Bot 删除自己的技能「{{object}}」？",
+				"create_bot": "允许 Bot 新建专职 Bot「{{object}}」？",
+				"archive_bot": "允许 Bot 归档专职 Bot「{{object}}」？",
+				"create_room": "允许 Bot 建群聊房间「{{object}}」？",
+				"set_room_members": "允许 Bot 调整房间「{{object}}」的成员？"
+			},
 			"kind": {
 				"schedule_create": "新建定时「{{object}}」",
 				"schedule_update": "修改定时「{{object}}」",
@@ -7112,7 +7129,7 @@
 				"api_call": "执行「{{object}}」",
 				"config_put": "修改 Agent 配置文件 {{object}}",
 				"config_delete": "删除 Agent 配置文件 {{object}}",
-				"update_profile": "修改自己的身份：{{object}}",
+				"update_profile": "修改自己的身份",
 				"write_skill": "保存自己的技能「{{object}}」",
 				"delete_skill": "删除自己的技能「{{object}}」",
 				"create_bot": "新建专职 Bot「{{object}}」",
@@ -7152,7 +7169,14 @@
 				"paymentLink": "付款链接",
 				"request": "请求",
 				"note": "说明",
-				"members": "成员"
+				"members": "成员",
+				"topic": "话题",
+				"name": "名字",
+				"title": "头衔",
+				"duties": "工作内容",
+				"persona": "persona",
+				"avatar": "头像",
+				"description": "什么时候用"
 			},
 			"value": {
 				"mode": {
@@ -7162,6 +7186,21 @@
 				"createdBy": {
 					"owner": "你",
 					"bot": "Bot"
+				},
+				"avatar": {
+					"image": "换成一张新图片",
+					"cleared": "清除头像"
+				},
+				"note": {
+					"updateProject": "改 GitHub 门禁、不可信线程的凭据边界或崩溃后自动续跑要你确认。",
+					"deleteProject": "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
+					"swapOrb": "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换 provider 时改为导出导入工作区：仓库与 ~/workspace/linked 下挂载的关联仓库会带过去，.gitignore 忽略的文件（依赖、构建产物）、~/workspace 与 ~/orb-backup 之外的文件和系统软件包不会。",
+					"rollbackOrbSwap": "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
+					"updateBrowserProfile": "改「允许 Agent 选用」或代理要你确认。",
+					"updateBoxApp": "把应用设为公开要你确认。",
+					"publishArtifact": "以访问码或公开方式发布要你确认。",
+					"deleteArtifact": "这是永久删除；移到「最近删除」用 delete_artifact。",
+					"archive_bot": "它的主线会归档、定时暂停；可以在设置里恢复。"
 				}
 			},
 			"diff": {

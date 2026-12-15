@@ -3016,7 +3016,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 3. 批准后 orynd 执行登记的动作，失败改记 `failed` 与错误码；真正执行过的写审计（`origin = owner`，动作名同工具名，定时删除为 `delete_schedule`）。拒绝与过期不执行、不写审计。
 4. 结果以自动消息投回发起的对话，见下文「自动消息头行」。
 
-待答的卡片在实时缓冲重置、agent 重启与控制面重启后都会重新挂上；冻结闸门不把它们算作阻塞。每小时把超过 24 小时未答的置 `expired` 并撤回卡片（`WithdrawUI`）。Web 的 `UiRequestCard` 对带 `oryn.action` 的帧用语言包键 `assistant.confirm.<action>`（参数 `targetLabel`），没有对应键时：带卡面显示 `assistant.card.heading`，否则显示帧的 `title`。
+待答的卡片在实时缓冲重置、agent 重启与控制面重启后都会重新挂上；冻结闸门不把它们算作阻塞。每小时把超过 24 小时未答的置 `expired` 并撤回卡片（`WithdrawUI`）。Web 的 `UiRequestCard` 对带 `oryn.action` 的帧用语言包键 `assistant.confirm.<action>`（参数 `targetLabel`），带卡面时标题优先取 `assistant.card.title.<kind>`（参数 `object`），再取 `assistant.confirm.<action>`，都没有时显示 `assistant.card.heading`；没有卡面时没有对应键就显示帧的 `title`。认得出的卡面不显示帧的英文 `message`，「详情」只放 `params`。`api_call` 的 `targetLabel` / `object` 是「<操作中文名> · <目标>」：操作中文名取 OpenAPI `summary` 在第一个「（」「(」「：」「；」「。」「，」之前的部分、去掉反引号（`apiOpLabel`），不露出 operationId。
 
 **卡面**（`oryn.card`，`internal/coord/confirm_card.go` 的 `confirmCard`；字段缺省即省略）：
 
@@ -3027,8 +3027,8 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value}]`，键名语言包 `assistant.card.fact.<key>`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
-|`params`|参数或提示词全文（≤8000 字，打码后）；空时客户端用 `message` 作详情|
+|`facts`|`[{key, value, code?}]`，键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
 

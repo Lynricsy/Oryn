@@ -147,13 +147,24 @@ export class MockAttention {
 			type: "extension_ui_request",
 			id: M48_ATTENTION_IDS.confirm,
 			method: "confirm",
-			title: 'Delete thread "旧的发布检查清单"?',
-			message:
-				"The thread and its orb will be deleted. Its transcript stays in the archive for 30 days.",
+			// 与控制面同形：删线程经 api_call deleteThread 出卡，操作名取 OpenAPI 的中文 summary
+			title: `Allow the assistant to run deleteThread on 旧的发布检查清单 (${M9_IDS.run3})?`,
+			message: `deleteThread — DELETE /api/v1/threads/${M9_IDS.run3}`,
 			oryn: {
-				action: "delete_thread",
-				targetLabel: "旧的发布检查清单",
+				action: "api_call",
+				targetLabel: `删除线程 · 旧的发布检查清单 (${M9_IDS.run3})`,
 				createdAt: now - 20 * 60_000,
+				card: {
+					kind: "api_call",
+					object: `删除线程 · 旧的发布检查清单 (${M9_IDS.run3})`,
+					reason: "api_sensitive",
+					facts: [
+						{
+							key: "request",
+							value: `DELETE /api/v1/threads/${M9_IDS.run3}`,
+						},
+					],
+				},
 			},
 		});
 		// 结构化卡面（`oryn.card`，与 internal/coord/confirm_card.go 同形）
@@ -187,7 +198,7 @@ export class MockAttention {
 				'putAgentConfigFile — PUT /api/v1/agent-config/files/mcp.json\n{"body":"<196 bytes>","path":"mcp.json"}',
 			oryn: {
 				action: "api_call",
-				targetLabel: "Put agent config file · mcp.json",
+				targetLabel: "写入文件 · mcp.json",
 				card: {
 					kind: "config_put",
 					object: "mcp.json",

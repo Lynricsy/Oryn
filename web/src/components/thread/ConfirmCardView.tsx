@@ -40,7 +40,8 @@ export function ConfirmCardView({
 }): ReactNode {
 	const { t } = useTranslation();
 	const line = describeCard(card, t, formatDateTime, (k) => i18n.exists(k));
-	const details = card.params ?? message;
+	// 认得出的卡面不再显示帧的英文正文：详情只放参数 / 提示词全文
+	const details = card.params;
 	const diff = card.diff;
 	return (
 		<div data-testid="confirm-card" className="flex flex-col gap-2.5">

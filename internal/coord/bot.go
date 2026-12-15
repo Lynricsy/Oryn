@@ -302,7 +302,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 			Action: ToolUpdateProfile, Target: b.ID, TargetLabel: strings.Join(changed, ", "),
 			Title:   "Let the assistant change its " + strings.Join(changed, ", ") + "?",
 			Summary: profileSummary(b, next, changed), Args: args,
-			Card: &confirmCard{Kind: cardUpdateProfile, Object: strings.Join(changed, ", "), Reason: reasonUnattended},
+			Card: profileCard(b, next, changed),
 		})
 	}
 	_, err = s.bots.SetIdentity(ctx, b.ID, next)
@@ -345,6 +345,43 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string) string 
 		}
 	}
 	return sb.String()
+}
+
+// profileCard 是 update_profile 确认卡的卡面：对象是 Bot 的名字，逐项列出改动（名字与头衔写「旧 → 新」，工作内容与
+// persona 给新全文，头像给图标名或代码 image / cleared）。
+func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCard {
+	val := func(p *string) string {
+		if p == nil || *p == "" {
+			return "—"
+		}
+		return *p
+	}
+	card := &confirmCard{Kind: cardUpdateProfile, Object: botName(cur), Reason: reasonUnattended}
+	if card.Object == "" && next.Name != nil {
+		card.Object = oneLineText(*next.Name)
+	}
+	for _, f := range changed {
+		switch f {
+		case "name":
+			card.Facts = append(card.Facts, confirmFact{Key: "name", Value: val(cur.Name) + " → " + val(next.Name)})
+		case "title":
+			card.Facts = append(card.Facts, confirmFact{Key: "title", Value: val(cur.Title) + " → " + val(next.Title)})
+		case "duties":
+			card.Facts = append(card.Facts, confirmFact{Key: "duties", Value: truncRunes(val(&next.Duties), 1500)})
+		case "persona":
+			card.Facts = append(card.Facts, confirmFact{Key: "persona", Value: truncRunes(val(&next.Persona), 1500)})
+		case "avatar":
+			switch {
+			case next.AvatarIcon != nil:
+				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarIcon})
+			case next.AvatarImage != nil:
+				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new image", Code: "image"})
+			default:
+				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "(cleared)", Code: "cleared"})
+			}
+		}
+	}
+	return card
 }
 
 // confirmUpdateProfile 是 update_profile 的确认执行函数：以卡片里的完整新身份整体替换卡片目标（发起对话所属的 Bot）。
@@ -462,17 +499,19 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a,
 			SummaryMax: demoSkillSummaryMax, Extra: map[string]string{"source": skillSourceDemonstration},
-			Card: &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonDemonstration},
+			// 全文上卡，不截断（同 SummaryMax 放宽的理由）
+			Card: &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonDemonstration, Facts: fact("description", a.Description), Params: a.Content},
 		})
 	}
 	if !c.OwnerTurn {
 		title := fmt.Sprintf("Let the assistant write its skill %q?", a.Name)
 		body := fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
-		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended}
+		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description),
+			Params: truncRunes(a.Content, confirmParamsMax)}
 		if a.Delete {
 			title = fmt.Sprintf("Let the assistant delete its skill %q?", a.Name)
 			body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
-			card.Kind = cardDeleteSkill
+			card.Kind, card.Facts, card.Params = cardDeleteSkill, nil, ""
 		}
 		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a, Card: card})
 	}
@@ -562,7 +601,8 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
 			Summary: createBotSummary(a, title),
 			Args:    a,
-			Card:    &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended},
+			Card: &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended,
+				Facts: append(append(fact("title", derefStr(a.Title)), fact("duties", truncRunes(a.Duties, 1500))...), fact("persona", truncRunes(a.Persona, 1500))...)},
 		})
 	}
 	out, err := s.execCreateBot(ctx, a)
@@ -649,7 +689,8 @@ func (s *Service) toolArchiveBot(ctx context.Context, c toolCtx, b db.Bot) (any,
 			Title:   fmt.Sprintf("Let the assistant archive the bot %q?", name),
 			Summary: fmt.Sprintf("The assistant wants to archive the specialist bot %s it created. Its main conversation is archived and its schedules pause; you can restore it in Settings.", name),
 			Args:    a,
-			Card:    &confirmCard{Kind: cardArchiveBot, Object: name, Reason: reasonUnattended},
+			Card: &confirmCard{Kind: cardArchiveBot, Object: name, Reason: reasonUnattended,
+				Facts: []confirmFact{{Key: "note", Value: "Its main conversation is archived and its schedules pause; you can restore it in Settings.", Code: ToolArchiveBot}}},
 		})
 	}
 	err = s.execArchiveBot(ctx, a)

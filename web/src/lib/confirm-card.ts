@@ -10,6 +10,8 @@ import type { ExtensionUiRequest } from "../omp/types";
 export interface ConfirmCardFact {
 	key: string;
 	value: string;
+	/** 值的代码：语言包 `assistant.card.value.<key>.<code>` 有译文时显示译文（`value` 是英文原文或占位） */
+	code?: string;
 }
 
 export interface ConfirmCardDiff {
@@ -77,7 +79,8 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 				if (!isObj(f)) return [];
 				const key = str(f.key);
 				const value = str(f.value);
-				return key && value ? [{ key, value }] : [];
+				const code = str(f.code);
+				return key && value ? [{ key, value, ...(code ? { code } : {}) }] : [];
 			})
 		: [];
 	return {
@@ -102,16 +105,33 @@ const VALUE_KEYS: Record<string, string> = {
 	createdBy: "assistant.card.value.createdBy",
 };
 
-/** 一项键值的显示：键名取 `assistant.card.fact.<key>`，枚举值取语言包，其余原样。 */
+/** 一项键值的显示：键名取 `assistant.card.fact.<key>`；带代码的值取 `assistant.card.value.<key>.<code>`，枚举值取语言包，其余原样。 */
 export function describeFact(
 	f: ConfirmCardFact,
 	t: TFunction,
 ): { label: string; value: string } {
 	const base = VALUE_KEYS[f.key];
+	const value = f.code
+		? t(`assistant.card.value.${f.key}.${f.code}`, { defaultValue: f.value })
+		: base
+			? t(`${base}.${f.value}`, { defaultValue: f.value })
+			: f.value;
 	return {
 		label: t(`assistant.card.fact.${f.key}`, { defaultValue: f.key }),
-		value: base ? t(`${base}.${f.value}`, { defaultValue: f.value }) : f.value,
+		value,
 	};
+}
+
+/** 卡面的标题：`assistant.card.title.<kind>`（参数 object）；没有对应文案时为 null。 */
+export function cardTitle(
+	card: ConfirmCard,
+	t: TFunction,
+	exists: (key: string) => boolean,
+): string | null {
+	const key = `assistant.card.title.${card.kind}`;
+	return exists(key)
+		? t(key as "assistant.card.title.api_call", { object: card.object ?? "" })
+		: null;
 }
 
 /**

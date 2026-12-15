@@ -698,10 +698,7 @@ type apiConfirmArgs struct {
 
 func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol opPolicy, req apiRequest, args json.RawMessage, auditThread string) confirmReq {
 	label := s.apiTargetLabel(ctx, rt, req)
-	targetLabel, title := rt.Summary, "Allow the assistant to run "+op+"?"
-	if targetLabel == "" {
-		targetLabel = op
-	}
+	targetLabel, title := apiOpLabel(rt), "Allow the assistant to run "+op+"?"
 	if label != "" {
 		targetLabel += " · " + label
 		title = "Allow the assistant to run " + op + " on " + label + "?"
@@ -720,6 +717,20 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 	}
 }
 
+// apiOpLabel 是确认卡上操作的中文名：OpenAPI 的 summary 去掉括注与补充说明（第一个「（」「(」「：」「；」「。」「，」之前）
+// 和反引号；剩不下时按方法给一个中文动词加路径。
+func apiOpLabel(rt apiRoute) string {
+	s := rt.Summary
+	if i := strings.IndexAny(s, "（(：；。，;"); i >= 0 {
+		s = s[:i]
+	}
+	if s = strings.TrimSpace(strings.ReplaceAll(s, "`", "")); s != "" {
+		return s
+	}
+	verb := map[string]string{http.MethodGet: "读取", http.MethodPost: "执行", http.MethodPut: "修改", http.MethodPatch: "修改", http.MethodDelete: "删除"}[rt.Method]
+	return cmp.Or(verb, "执行") + " " + rt.Path
+}
+
 // 改全局 Agent 配置单个文件的两个操作：卡面给出改动前后的对比。
 const (
 	opPutAgentConfigFile    = "putAgentConfigFile"
@@ -734,7 +745,11 @@ func (s *Service) apiCard(op string, rt apiRoute, pol opPolicy, req apiRequest, 
 	if pol.Class == opWrite { // ConfirmWhen 命中才走到确认卡
 		card.Reason, note = reasonAPICondition, cmp.Or(pol.ConfirmNote, note)
 	}
-	card.Facts = append(fact("request", rt.Method+" "+req.path), fact("note", note)...)
+	card.Facts = fact("request", rt.Method+" "+req.path)
+	if note != "" {
+		// 策略说明是英文：以操作名作代码，客户端有译文时显示译文
+		card.Facts = append(card.Facts, confirmFact{Key: "note", Value: note, Code: op})
+	}
 	if req.redacted != "" && req.redacted != "{}" {
 		var buf bytes.Buffer
 		if json.Indent(&buf, []byte(req.redacted), "", "  ") == nil {

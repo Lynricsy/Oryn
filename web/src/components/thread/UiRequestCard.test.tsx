@@ -268,6 +268,43 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
 	});
 
+	it("api_call 卡：标题与说明都是中文（操作名来自控制面的中文名），带代码的说明显示译文，没有英文正文", () => {
+		const req = {
+			...base,
+			id: "cfm_api",
+			title: "Allow the assistant to run deleteProject on 官网 (prj_1)?",
+			message:
+				"deleteProject — DELETE /api/v1/projects/prj_1\nIf the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
+			oryn: {
+				action: "api_call",
+				targetLabel: "删除项目 · 官网 (prj_1)",
+				card: {
+					kind: "api_call",
+					object: "删除项目 · 官网 (prj_1)",
+					reason: "api_sensitive",
+					facts: [
+						{ key: "request", value: "DELETE /api/v1/projects/prj_1" },
+						{
+							key: "note",
+							value:
+								"If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
+							code: "deleteProject",
+						},
+					],
+				},
+			},
+		};
+		const { container } = card(req);
+		expect(container.querySelector("h3")?.textContent).toBe(
+			"允许 Bot 执行「删除项目 · 官网 (prj_1)」？",
+		);
+		const dialog = screen.getByRole("dialog");
+		expect(dialog).toHaveTextContent("会被永久删除");
+		expect(dialog).not.toHaveTextContent("deleteProject —");
+		expect(dialog).not.toHaveTextContent("Oryn-hosted");
+		expect(screen.queryByTestId("confirm-card-details")).toBeNull();
+	});
+
 	it("过了批准截止：写明作废，「是」不可点", () => {
 		const past = Date.now() - 60_000;
 		const req = {

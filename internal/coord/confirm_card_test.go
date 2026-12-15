@@ -1,9 +1,13 @@
 package coord
 
 import (
+	"cmp"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,6 +46,70 @@ func TestOrynConfigPutCardDiff(t *testing.T) {
 	assert.Contains(t, d, "-        \"Authorization\": \"***\"\n+        \"Authorization\": \"*** (changed)\"\n")
 	assert.Contains(t, d, `+        "GITHUB_TOKEN": "${GH_TOKEN}"`)
 	assert.True(t, strings.HasPrefix(d, "@@ "), d)
+}
+
+// 确认卡上的操作名取 OpenAPI summary 的中文主干（去掉括注与反引号）；每个可能出卡的操作都有中文名，不露出英文 operationId。
+func TestAPIOpLabelChinese(t *testing.T) {
+	routes := apiRoutes()
+	assert.Equal(t, "删除线程", apiOpLabel(routes["deleteThread"]))
+	assert.Equal(t, "写入文件", apiOpLabel(routes["putAgentConfigFile"]))
+	for op, pol := range apiPolicy {
+		if pol.Class != opConfirm && pol.ConfirmWhen == nil {
+			continue
+		}
+		rt, ok := routes[op]
+		require.True(t, ok, op)
+		label := apiOpLabel(rt)
+		assert.True(t, strings.ContainsFunc(label, func(r rune) bool { return unicode.Is(unicode.Han, r) }), "%s: %q", op, label)
+		assert.NotContains(t, label, op)
+	}
+}
+
+// 中文界面里确认卡不露英文：每种卡面有标题与说明、每个原因码与策略说明有译文，每个登记了执行函数的动作有标题与动作名
+// （语言包是 Web 的 zh-CN.json）。
+func TestConfirmCardZhStrings(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "i18n", "locales", "zh-CN.json"))
+	require.NoError(t, err)
+	var zh map[string]any
+	require.NoError(t, json.Unmarshal(raw, &zh))
+	has := func(path string) bool {
+		var v any = zh
+		for _, k := range strings.Split(path, ".") {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return false
+			}
+			v = m[k]
+		}
+		s, ok := v.(string)
+		return ok && s != ""
+	}
+	for _, k := range []string{cardScheduleCreate, cardScheduleUpdate, cardScheduleDelete, cardItemUpdate, cardAlipayPay, cardAPICall,
+		cardConfigPut, cardConfigDelete, cardUpdateProfile, cardWriteSkill, cardDeleteSkill, cardCreateBot, cardArchiveBot, cardCreateRoom,
+		cardSetRoomMembers} {
+		assert.True(t, has("assistant.card.kind."+k), k)
+		assert.True(t, has("assistant.card.title."+k), k)
+	}
+	for _, r := range []string{reasonUnattended, reasonDeletion, reasonForceClose, reasonCancelOwner, reasonReopenOwner, reasonPayment,
+		reasonAPISensitive, reasonAPICondition, reasonAgentConfig, reasonRoom, reasonDemonstration} {
+		assert.True(t, has("assistant.card.reason."+r), r)
+	}
+	for op, pol := range apiPolicy {
+		note := pol.Note
+		if pol.ConfirmWhen != nil {
+			note = cmp.Or(pol.ConfirmNote, note)
+		} else if pol.Class != opConfirm {
+			continue
+		}
+		if note != "" {
+			assert.True(t, has("assistant.card.value.note."+op), op)
+		}
+	}
+	assert.True(t, has("assistant.card.value.note."+ToolArchiveBot))
+	for action := range newEnv(t, false).c.confirmers {
+		assert.True(t, has("assistant.confirm."+action), action)
+		assert.True(t, has("automation.action."+action), action)
+	}
 }
 
 // 统一 diff：只有改动附近的上下文进分段，相隔远的改动分成两段；行号按旧 / 新文件计。

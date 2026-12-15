@@ -72,10 +72,12 @@ type confirmCard struct {
 // confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限。
 const confirmParamsMax = 8000
 
-// confirmFact 是卡面上的一项键值。
+// confirmFact 是卡面上的一项键值。Code 非空时客户端优先显示语言包 assistant.card.value.<key>.<code>（Value 是英文原文
+// 或占位，没有译文时显示它）。
 type confirmFact struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
+	Code  string `json:"code,omitempty"`
 }
 
 // confirmDiff 是一个文本文件的改动：Unified 是统一 diff（带 `@@` 分段头，3 行上下文）。Created / Deleted 分别表示

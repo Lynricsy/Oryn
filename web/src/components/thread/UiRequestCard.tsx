@@ -16,7 +16,7 @@ import {
 	useAuthorizeMcpOAuthServer,
 } from "../../api/mcp-oauth-queries";
 import i18n from "../../i18n";
-import { parseConfirmCard } from "../../lib/confirm-card";
+import { cardTitle, parseConfirmCard } from "../../lib/confirm-card";
 import { coreLabelKey, OMFG_SAVE_TITLE } from "../../lib/core-labels";
 import {
 	DESKTOP_ASK_DONE,
@@ -512,6 +512,10 @@ function titleOf(req: ExtensionUiRequest, t: (k: ParseKeys) => string): string {
  */
 function orynConfirmTitle(req: ExtensionUiRequest): string | null {
 	if (req.method !== "confirm" || !("oryn" in req)) return null;
+	const card = parseConfirmCard(req);
+	const byCard =
+		card && cardTitle(card, i18n.t.bind(i18n), (k) => i18n.exists(k));
+	if (byCard) return byCard;
 	const oryn = req.oryn;
 	if (typeof oryn !== "object" || oryn === null) return null;
 	if (!("action" in oryn) || !("targetLabel" in oryn)) return null;
