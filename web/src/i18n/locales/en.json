@@ -250,7 +250,7 @@
 			"provider_command": "A container runtime command failed",
 			"orb_connect_timeout": "The environment started but never connected back",
 			"fork_failed": "Copying the environment for the fork failed",
-			"dir_not_served": "The working directory isn't served by this runner",
+			"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
 			"invalid_params": "The agent was started with invalid parameters",
 			"agent_start_timeout": "The agent timed out while starting",
 			"agent_start_failed": "The agent couldn't start"
@@ -2066,9 +2066,9 @@
 		"space_thread": "This is a Space's chat; it's removed when the Space is deleted",
 		"coordinator_restricted": "That isn't allowed in a coordinator chat",
 		"invalid_target": "The target isn't a work thread",
-		"runner_offline": "The runner is offline. Run orbd run --runner on that machine again, then retry.",
+		"runner_offline": "The runner is offline. Open Oryn on that computer, or run orbd run --runner there again, then retry.",
 		"runner_unsupported": "Runners don't support this (freeze, stop, delete, snapshot, fork with environment)",
-		"dir_not_served": "This directory isn't inside the directories the runner serves",
+		"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
 		"thread_required": "File and change requests on a runner need a thread",
 		"omfg_in_progress": "Another /omfg is still running in this thread. Finish or cancel it, then try again.",
 		"box_not_found": "This box no longer exists",
@@ -6731,7 +6731,19 @@
 		"groups": {
 			"update": "Updates",
 			"window": "Window",
+			"localAgent": "Local agent",
 			"security": "Security"
+		},
+		"localAgent": "Run threads on this computer",
+		"localAgentState": {
+			"off": "Off. Turn it on to pick folders on this computer as a thread's location",
+			"starting": "Getting ready (the first time downloads a component and may take a few minutes)",
+			"running": "Running. When you quit the app, threads on this computer go offline and messages queue",
+			"failed": "Couldn't start; retrying shortly"
+		},
+		"localAgentUnsupported": {
+			"platform": "This computer's system or chip isn't supported yet",
+			"server": "The server doesn't provide the local agent component. Upgrade the server"
 		},
 		"version": "Version",
 		"checkUpdate": "Check for updates",
@@ -8854,6 +8866,15 @@
 		"worktreeName": "Name",
 		"worktreeNameInvalid": "Worktree names use letters, digits and . _ -, start with a letter or digit, and are at most 63 characters",
 		"worktreeHint": "Creates a directory and branch of that name next to {{dir}}",
+		"thisComputer": "This computer",
+		"chooseFolder": "Choose a folder…",
+		"recent": "Recent",
+		"otherPath": "Other path…",
+		"otherPathPlaceholder": "Absolute path on that machine",
+		"pathInvalid": "Enter an absolute path on that machine",
+		"localStarting": "Getting the local agent ready (the first time downloads a component and may take a few minutes)",
+		"localFailed": "The local agent couldn't start",
+		"managedByApp": "Managed by desktop app",
 		"chip": "Runner {{name}} ({{state}}) {{cwd}}",
 		"offlineNotice": "Runner {{name}} is offline. Messages will be delivered when it reconnects.",
 		"dirInUse": {
