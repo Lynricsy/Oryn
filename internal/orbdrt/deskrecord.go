@@ -14,11 +14,11 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 录屏（M25 计划 3.1、3.5）：ffmpeg x11grab 录 :1，每台 orb 同时最多一个录制。文件放在
@@ -411,7 +411,7 @@ func (d *desktop) startFFmpeg(path string, w, h int) (*recording, error) {
 	cmd.Dir = d.r.home
 	cmd.Env = envList(d.env())
 	cmd.Stdout, cmd.Stderr = lg, lg
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

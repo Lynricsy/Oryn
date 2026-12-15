@@ -12,10 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/core"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 const (
@@ -196,8 +196,8 @@ func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, e
 	cmd := exec.CommandContext(ctx, c.cfg.OmpPath, "--mode", "rpc", "--no-session")
 	cmd.Dir = home
 	cmd.Env = ompEnv(home)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

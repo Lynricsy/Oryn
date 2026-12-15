@@ -29,6 +29,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 	"github.com/Lynricsy/Oryn/internal/version"
 )
 
@@ -122,6 +123,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if geteuid() == 0 && !ro.allowRoot {
 			fmt.Fprintln(stderr, "orbd: refusing to run a runner as root (the control plane could run anything as root); pass --allow-root to override")
 			return 2
+		}
+		// Windows：orbd 以任何方式退出（含被结束进程）时，系统连带结束它拉起的 omp 与工具进程；Unix 上是空操作。
+		if err := procgroup.KillChildrenOnExit(); err != nil {
+			slog.Warn("orbd: child processes will not be bound to orbd's lifetime", "err", err)
 		}
 		cfg, err = orbdrt.RunnerConfigFromEnv(version.Version, ro.opts)
 	} else {

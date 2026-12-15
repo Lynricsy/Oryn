@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // POST /box/exec（M23 步骤 2.3）：在 box 上以登录 shell 跑一条命令，输出以 NDJSON 流回（每行一个对象并立即
@@ -170,8 +171,8 @@ func (r *Runtime) runExecNDJSON(w http.ResponseWriter, req *http.Request, dir, c
 	cmd.Env = envList(env)
 	cmd.Stdin = nil
 	// 独立进程组：超时或对端断开时连同后代一起杀掉
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -192,7 +193,7 @@ func (r *Runtime) runExecNDJSON(w http.ResponseWriter, req *http.Request, dir, c
 	}
 	werr := cmd.Wait()
 	// 组长退出后，组里残留的后代一并结束
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = procgroup.Kill(cmd.Process.Pid)
 	stdout.flush()
 	stderr.flush()
 	code := exitCode(cmd.ProcessState, werr)

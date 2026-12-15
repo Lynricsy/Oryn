@@ -7,7 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 直接执行工具（M19，oryn-core src/modes/rpc/oryn-tool-exec.ts 同形）：
@@ -168,7 +169,7 @@ func (s *server) runTool(ctx context.Context, callID, name string, args map[stri
 // runBash 用 sh -c 执行命令（独立进程组，中止时杀整组），每读到一段输出发一帧累计的部分结果。
 func (s *server) runBash(ctx context.Context, callID, command string) map[string]any {
 	cmd := exec.Command("/bin/sh", "-c", command)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return textResult(err.Error(), true)
@@ -177,7 +178,7 @@ func (s *server) runBash(ctx context.Context, callID, command string) map[string
 	if err := cmd.Start(); err != nil {
 		return textResult(err.Error(), true)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	stop := context.AfterFunc(ctx, func() { _ = procgroup.Kill(cmd.Process.Pid) })
 	defer stop()
 	var acc bytes.Buffer
 	buf := make([]byte, 4096)

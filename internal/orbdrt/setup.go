@@ -19,12 +19,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitident"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 	"github.com/Lynricsy/Oryn/internal/setupinputs"
 )
 
@@ -1068,8 +1068,8 @@ func (l *setupLogger) run(ctx context.Context, phase apigen.LinkCtlSetupLogParam
 	cmd.Stdin = nil
 	cmd.Stdout = logWriter{l, phase, apigen.LinkCtlSetupLogParamsStreamStdout}
 	cmd.Stderr = logWriter{l, phase, apigen.LinkCtlSetupLogParamsStreamStderr}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	if err != nil && ctx.Err() != nil {

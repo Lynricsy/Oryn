@@ -26,6 +26,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 const (
@@ -1317,7 +1318,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Env = s.spec.env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Set(cmd)
 	waited, err := childproc.Start(cmd)
 	inR.Close()
 	outW.Close()
@@ -1361,7 +1362,7 @@ func (s *supervisor) spawn() (*proc, error) {
 		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(p.stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
-		_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+		_ = procgroup.Kill(p.pid)
 		p.exitCode = exitCodeOf(cmd.ProcessState)
 		_ = inW.Close()
 		t.mu.Lock()
@@ -1499,7 +1500,7 @@ func (p *proc) isReady() bool {
 	}
 }
 
-func (p *proc) kill() { _ = syscall.Kill(-p.pid, syscall.SIGKILL) }
+func (p *proc) kill() { _ = procgroup.Kill(p.pid) }
 
 // readStdout 解码 omp stdout（含 rpc_chunk 重组）：ready 帧与 orbd 初始化命令的应答由本地消费，
 // 其余帧进入线程帧缓冲。

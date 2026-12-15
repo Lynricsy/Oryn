@@ -92,7 +92,7 @@ type sysOps struct {
 	AfterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
-// orbdProc 是被监督的 `orbd run`（真实现见 supervisor.go）。
+// orbdProc 是被监督的 `orbd run`（真实现见 supervisor_linux.go）。
 type orbdProc interface {
 	// Start 启动 orbd 并保持运行：意外退出按 1s 起、上限 10s 的退避重启。
 	Start(env []string, dir string) error

@@ -9,10 +9,10 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 帧循环（omp `--mode rpc`，帧类型见 web/src/omp/rpc-types.d.ts）：
@@ -223,8 +223,8 @@ func (s *Sampler) runOmp(ctx context.Context, home string, stdin io.Reader, stdo
 	cmd := exec.CommandContext(ctx, s.cfg.OmpPath, ompArgs...)
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "PI_CODING_AGENT_DIR=" + AgentDir(home), "PATH=/usr/bin:/bin"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = waitDelay
 	stderr := &tailBuffer{max: maxErrDetail}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr

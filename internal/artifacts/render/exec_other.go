@@ -5,23 +5,25 @@ package render
 import (
 	"fmt"
 	"io"
-	"os"
+	"os/exec"
 	"syscall"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
-// ExecMain 在非 Linux 平台上不可用：渲染依赖 Linux 的降权、Landlock 与进程组管理。
+// ExecMain 在非 Linux 平台上不可用：渲染依赖 Linux 的降权与 Landlock。
 func ExecMain(_ []string, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "render-exec: 只支持 Linux")
 	return ExecExitCode
 }
 
-func procAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
+func procAttr() *syscall.SysProcAttr {
+	var c exec.Cmd
+	procgroup.Set(&c)
+	return c.SysProcAttr
+}
 
 func killGroup(pid int) error {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return nil
-	}
-	_ = p.Kill()
+	_ = procgroup.Kill(pid)
 	return nil
 }
