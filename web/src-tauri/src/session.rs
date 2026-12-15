@@ -704,6 +704,7 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.shell.clear_web_data(&server);
         self.reset_navigation();
         self.config.device_id = None;
+        self.config.local_agent = false;
         self.save_config();
         self.log.log("disconnect", json!({"reason": "revoked"}));
         self.shell.show_launcher();
@@ -997,6 +998,7 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.reset_navigation();
         self.config.server_url = None;
         self.config.device_id = None;
+        self.config.local_agent = false;
         self.save_config();
         self.log.log("disconnect", json!({"reason": "user"}));
         self.set_state(LauncherState::Connect {
@@ -1938,6 +1940,7 @@ mod tests {
     #[tokio::test]
     async fn change_server_confirm_and_cancel() {
         let mut r = paired();
+        r.core.update_config(|c| c.local_agent = true);
         r.core.request_change();
         assert_eq!(
             r.core.state(),
@@ -1968,6 +1971,7 @@ mod tests {
         let cfg = Config::load(r.dir.path());
         assert_eq!(cfg.server_url, None);
         assert_eq!(cfg.device_id, None);
+        assert!(!cfg.local_agent);
         assert_eq!(r.shell.calls.lock().unwrap().last(), Some(&Call::Restart));
         let ev = r.log.events();
         assert_eq!(ev.last().unwrap()["reason"], "user");
