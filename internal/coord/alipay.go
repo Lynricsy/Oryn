@@ -192,6 +192,7 @@ func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summar
 		Title:   "Pay with Alipay: " + truncRunes(summary, 120) + "?",
 		Summary: "Pay with your Alipay AI wallet.\n\n" + summary + "\n\nPayment link: " + link + "\n\nAlipay may still ask you to confirm in the Alipay app.",
 		Args:    alipayPayArgs{Link: link, Summary: summary},
+		Card:    &confirmCard{Kind: cardAlipayPay, Object: summary, Reason: reasonPayment, Facts: fact("paymentLink", link)},
 	})
 }
 

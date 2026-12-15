@@ -87,6 +87,9 @@ func (ce *confirmEnv) result() string {
 	}
 }
 
+// probeSubject 是 probe 卡结果消息的对象行（目标显示名 Target 与 target 不同）。
+const probeSubject = "\nSubject: \"Target\""
+
 func answer(id string, yes bool) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"type": "extension_ui_response", "id": id, "confirmed": yes})
 	return b
@@ -124,7 +127,7 @@ func TestConfirmApproveViaQuickAnswer(t *testing.T) {
 	resp, err := uiprompt.AnswerOption(frames[0], 0)
 	require.NoError(t, err)
 	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, resp))
-	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved and done.", ce.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved and done."+probeSubject, ce.result())
 	assert.EqualValues(t, 1, ce.execs.Load())
 	assert.Equal(t, confirmApproved, ce.state(id))
 	acts := ce.actions()
@@ -151,7 +154,7 @@ func TestConfirmRejectExpireAndFail(t *testing.T) {
 	rej, err := ce.request(ce.c, asst)
 	require.NoError(t, err)
 	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(rej, false)))
-	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: rejected by the owner.", ce.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: rejected by the owner."+probeSubject, ce.result())
 	assert.Equal(t, confirmRejected, ce.state(rej))
 
 	exp, err := ce.request(ce.c, asst)
@@ -160,7 +163,7 @@ func TestConfirmRejectExpireAndFail(t *testing.T) {
 	assert.Equal(t, confirmPending, ce.state(exp), "未满 24 小时不过期")
 	ce.clk.Add(confirmTTL + time.Minute)
 	ce.c.expireConfirmations(ce.ctx)
-	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: expired without an answer.", ce.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: expired without an answer."+probeSubject, ce.result())
 	assert.Equal(t, confirmExpired, ce.state(exp))
 	assert.Empty(t, pending(t, ce.th, asst.ID), "过期撤回卡片")
 	assert.ErrorIs(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(exp, true)), threads.ErrUIResolved)
@@ -171,7 +174,7 @@ func TestConfirmRejectExpireAndFail(t *testing.T) {
 	fail, err := ce.request(ce.c, asst)
 	require.NoError(t, err)
 	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(fail, true)))
-	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved but failed: not_found.\n\ngone", ce.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved but failed: not_found."+probeSubject+"\n\ngone", ce.result())
 	assert.Equal(t, confirmFailed, ce.state(fail))
 	acts := ce.actions()
 	require.Len(t, acts, 1)
@@ -217,7 +220,7 @@ func TestConfirmRestoredAfterRestart(t *testing.T) {
 	require.Eventually(t, func() bool { return len(pending(t, th2, asst.ID)) == 1 }, 5*time.Second, 10*time.Millisecond)
 
 	require.NoError(t, th2.UIResponse(ce.ctx, asst.ID, answer(id, true)))
-	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved and done.", ce.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved and done."+probeSubject, ce.result())
 	assert.EqualValues(t, 1, ce.execs.Load())
 }
 
@@ -238,7 +241,7 @@ func TestConfirmRestoreExpiresUnknownAction(t *testing.T) {
 	done := make(chan struct{})
 	go func() { c2.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: expired without an answer.", ce.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: expired without an answer."+probeSubject, ce.result())
 	assert.Equal(t, confirmExpired, ce.state(id))
 	assert.Empty(t, pending(t, th2, asst.ID))
 	assert.Zero(t, ce.execs.Load())

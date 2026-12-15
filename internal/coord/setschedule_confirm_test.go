@@ -1,6 +1,8 @@
 package coord
 
 import (
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,7 +39,7 @@ func TestSetScheduleAutoTurnConfirms(t *testing.T) {
 	assert.True(t, bad.IsError && strings.HasPrefix(bad.Text, CodeInvalidSchedule+":"), "参数有错当场回给 Bot：%s", bad.Text)
 
 	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(m["confirmationId"].(string), true)))
-	assert.True(t, strings.HasPrefix(ce.result(), "[Oryn confirmation · automatic] set_schedule "+asst.ID+": approved and done.\n\nSchedule sch_"))
+	assert.True(t, strings.HasPrefix(ce.result(), "[Oryn confirmation · automatic] set_schedule "+asst.ID+": approved and done.\nSubject: \"nightly\"\n\nSchedule sch_"))
 	assert.Equal(t, []string{"nightly"}, schedules())
 
 	details(t, ce.call(asst, ToolSetSchedule, `{"action":"pause"}`, false))
@@ -88,4 +90,47 @@ func TestSetScheduleSelfReminder(t *testing.T) {
 		require.Contains(t, set(`"name":"第`+strconv.Itoa(i+3)+`条","kind":"once","at":`+ms(time.Hour)+`,"prompt":"p"`), "schedule")
 	}
 	carded(`"name":"第6条","kind":"once","at":`+ms(time.Hour)+`,"prompt":"p"`, "自己的启用提醒已满 5 条")
+}
+
+// 一次性定时的确认卡：卡面带触发时刻、批准截止、原因码与提示词全文；截止前不过期。到点仍未作答的卡在每分钟的检查里
+// 提前过期、不执行；截止之后才批准（检查还没轮到）同样按过期处理，不会「批准了却失败」。
+func TestSetScheduleOnceCardExpiresAtDeadline(t *testing.T) {
+	ce := newConfirmEnv(t)
+	asst := ce.assistant()
+	at := ce.clk.Now().Add(30 * time.Minute).UnixMilli()
+	request := func() string {
+		t.Helper()
+		r := ce.call(asst, ToolSetSchedule, fmt.Sprintf(`{"action":"set","name":"检查备份","kind":"once","at":%d,"prompt":"look at the backup"}`, at), false)
+		return resultMap(t, r)["confirmationId"].(string)
+	}
+	first := request()
+	require.Eventually(t, func() bool { return len(pending(t, ce.th, asst.ID)) == 1 }, 10*time.Second, 20*time.Millisecond)
+	var f map[string]any
+	require.NoError(t, json.Unmarshal(pending(t, ce.th, asst.ID)[0], &f))
+	card := f["oryn"].(map[string]any)["card"].(map[string]any)
+	assert.Equal(t, cardScheduleCreate, card["kind"])
+	assert.Equal(t, "检查备份", card["object"])
+	assert.Equal(t, reasonUnattended, card["reason"])
+	assert.Equal(t, "look at the backup", card["params"])
+	assert.EqualValues(t, at, card["at"])
+	assert.EqualValues(t, at, card["deadline"])
+	assert.Contains(t, f["message"], "Approve before "+time.UnixMilli(at).UTC().Format(time.RFC3339))
+
+	ce.c.expireDueConfirmations(ce.ctx)
+	assert.Equal(t, confirmPending, ce.state(first), "截止前不过期")
+	second := request()
+
+	ce.clk.Add(31 * time.Minute)
+	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(second, true)))
+	assert.Equal(t, "[Oryn confirmation · automatic] set_schedule "+asst.ID+": expired without an answer.\nSubject: \"检查备份\"", ce.result())
+	assert.Equal(t, confirmExpired, ce.state(second))
+
+	ce.c.expireDueConfirmations(ce.ctx)
+	assert.Equal(t, "[Oryn confirmation · automatic] set_schedule "+asst.ID+": expired without an answer.\nSubject: \"检查备份\"", ce.result())
+	assert.Equal(t, confirmExpired, ce.state(first))
+	assert.Empty(t, pending(t, ce.th, asst.ID), "过期撤回卡片")
+	list, err := ce.c.sched.List(ce.ctx, schedule.Filter{ThreadID: asst.ID})
+	require.NoError(t, err)
+	assert.Empty(t, list, "过期的卡不执行")
+	assert.Empty(t, ce.actions(), "没有执行就不写审计")
 }

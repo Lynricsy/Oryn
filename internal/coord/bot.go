@@ -302,6 +302,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 			Action: ToolUpdateProfile, Target: b.ID, TargetLabel: strings.Join(changed, ", "),
 			Title:   "Let the assistant change its " + strings.Join(changed, ", ") + "?",
 			Summary: profileSummary(b, next, changed), Args: args,
+			Card: &confirmCard{Kind: cardUpdateProfile, Object: strings.Join(changed, ", "), Reason: reasonUnattended},
 		})
 	}
 	_, err = s.bots.SetIdentity(ctx, b.ID, next)
@@ -461,16 +462,19 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a,
 			SummaryMax: demoSkillSummaryMax, Extra: map[string]string{"source": skillSourceDemonstration},
+			Card: &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonDemonstration},
 		})
 	}
 	if !c.OwnerTurn {
 		title := fmt.Sprintf("Let the assistant write its skill %q?", a.Name)
 		body := fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
+		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended}
 		if a.Delete {
 			title = fmt.Sprintf("Let the assistant delete its skill %q?", a.Name)
 			body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
+			card.Kind = cardDeleteSkill
 		}
-		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a})
+		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a, Card: card})
 	}
 	v, err := s.applySkill(ctx, b.ID, a, bots.ByBot)
 	s.audit(ctx, threads.KindAssistant, c.ThreadID, true, ToolWriteSkill, "", "", summary, err)
@@ -558,6 +562,7 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
 			Summary: createBotSummary(a, title),
 			Args:    a,
+			Card:    &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended},
 		})
 	}
 	out, err := s.execCreateBot(ctx, a)
@@ -644,6 +649,7 @@ func (s *Service) toolArchiveBot(ctx context.Context, c toolCtx, b db.Bot) (any,
 			Title:   fmt.Sprintf("Let the assistant archive the bot %q?", name),
 			Summary: fmt.Sprintf("The assistant wants to archive the specialist bot %s it created. Its main conversation is archived and its schedules pause; you can restore it in Settings.", name),
 			Args:    a,
+			Card:    &confirmCard{Kind: cardArchiveBot, Object: name, Reason: reasonUnattended},
 		})
 	}
 	err = s.execArchiveBot(ctx, a)

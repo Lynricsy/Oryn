@@ -528,6 +528,7 @@ func (s *Service) toolCreateRoom(ctx context.Context, c toolCtx, b db.Bot) (any,
 		Title:   fmt.Sprintf("Let %s create the room %q?", rooms.BotName(b), name),
 		Summary: summary,
 		Args:    createRoomArgs{Name: name, Topic: topic, BotIDs: botIDs(members), By: b.ID},
+		Card:    &confirmCard{Kind: cardCreateRoom, Object: name, Reason: reasonRoom, Facts: fact("members", botNames(members))},
 	})
 }
 
@@ -575,6 +576,7 @@ func (s *Service) toolSetRoomMembers(ctx context.Context, c toolCtx, b db.Bot) (
 		Title:   fmt.Sprintf("Let %s change the members of the room %q?", rooms.BotName(b), room.Name),
 		Summary: fmt.Sprintf("%s wants the room %q to have these members: %s.", rooms.BotName(b), room.Name, botNames(members)),
 		Args:    setRoomMembersArgs{RoomID: room.ID, BotIDs: botIDs(members), By: b.ID},
+		Card:    &confirmCard{Kind: cardSetRoomMembers, Object: room.Name, Reason: reasonRoom, Facts: fact("members", botNames(members))},
 	})
 }
 

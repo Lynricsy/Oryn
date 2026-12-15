@@ -251,7 +251,7 @@ func TestMcpAuthorizationCardOutcomes(t *testing.T) {
 
 	me.fa.set(mcpauth.Credential{Key: me.linear, ServerURL: "https://mcp.linear.app/mcp", Status: "ok"})
 	me.c.MCPAuthorized(me.ctx, me.linear)
-	assert.Equal(t, "[Oryn confirmation · automatic] "+ToolRequestMCPAuthorization+" "+me.linear+": authorized by the owner.", me.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] "+ToolRequestMCPAuthorization+" "+me.linear+": authorized by the owner.\nSubject: \"linear\"", me.result())
 	assert.Equal(t, confirmApproved, me.state(linID))
 	assert.Equal(t, confirmPending, me.state(notID), "别的服务器的卡片不动")
 	left := me.cardFrames(asst.ID, 1)
@@ -275,7 +275,7 @@ func TestMcpAuthorizationCardOutcomes(t *testing.T) {
 	againID := again["confirmationId"].(string)
 	me.fa.set(mcpauth.Credential{Key: me.notion, ServerURL: "https://mcp.notion.example/mcp", Status: "ok"})
 	require.NoError(t, me.th.UIResponse(me.ctx, asst.ID, answer(againID, true)))
-	assert.Equal(t, "[Oryn confirmation · automatic] "+ToolRequestMCPAuthorization+" "+me.notion+": approved and done.", me.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] "+ToolRequestMCPAuthorization+" "+me.notion+": approved and done.\nSubject: \"notion\"", me.result())
 	assert.Equal(t, confirmApproved, me.state(againID))
 
 	// 「取消」
@@ -284,7 +284,7 @@ func TestMcpAuthorizationCardOutcomes(t *testing.T) {
 	require.Empty(t, errText)
 	cancelID := cancel["confirmationId"].(string)
 	require.NoError(t, me.th.UIResponse(me.ctx, asst.ID, answer(cancelID, false)))
-	assert.Equal(t, "[Oryn confirmation · automatic] "+ToolRequestMCPAuthorization+" "+me.notion+": rejected by the owner.", me.result())
+	assert.Equal(t, "[Oryn confirmation · automatic] "+ToolRequestMCPAuthorization+" "+me.notion+": rejected by the owner.\nSubject: \"notion\"", me.result())
 	assert.Equal(t, confirmRejected, me.state(cancelID))
 	assert.Empty(t, pending(t, me.th, asst.ID))
 }
