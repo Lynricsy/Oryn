@@ -10,6 +10,7 @@ import { App } from "./App";
 import { api, unwrap } from "./api/client";
 import { fetchMe, qk } from "./api/queries";
 import { ensureInitialLocale } from "./i18n";
+import { installChunkLoadTracking } from "./lib/chunk-load";
 import { installVisibilityTracking } from "./lib/clock";
 import { installContextMenu } from "./lib/context-menu/dispatch";
 import { installDeviceCorners } from "./lib/device-corners";
@@ -31,6 +32,8 @@ const PUBLIC_PATH = /^\/(?:login|setup|pair|s)(?:\/|$)/i;
 async function boot() {
 	const root = document.getElementById("root");
 	if (!root) throw new Error("缺少 #root 挂载点");
+	// 早于下面的分块预取：动态 import 失败（多半是页面版本落后于服务端）由错误边界说明原因
+	installChunkLoadTracking();
 	// CJK 字体表（101KB @font-face 规则）异步加载，不阻塞 #boot-splash 首绘
 	void import("@fontsource-variable/noto-sans-sc/index.css");
 	// 直达懒加载路由（如 /t/:id、/stats/*）时在 boot 顶部即并行预取目标分块，避免等鉴权后再发串行瀑布

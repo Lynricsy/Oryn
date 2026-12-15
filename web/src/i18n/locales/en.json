@@ -124,6 +124,8 @@
 	"crash": {
 		"title": "Something went wrong",
 		"body": "The interface hit an unexpected error and can't keep showing this page. Reload to recover; work in your threads isn't affected.",
+		"chunkTitle": "Couldn't load this part of the interface",
+		"chunkBody": "Its files failed to load. Most likely Oryn was updated and this page is still the previous version; a dropped connection can also cause this. Reload to recover; work in your threads isn't affected.",
 		"reload": "Reload"
 	},
 	"window": {

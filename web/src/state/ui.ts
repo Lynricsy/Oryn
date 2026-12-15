@@ -159,7 +159,7 @@ function writeKey(key: string, value: string | null) {
 	}
 }
 
-/** 同步读取 Desktop 偏好；非法值回落默认（可控制、按断点取缩放）。 */
+/** 同步读取 Desktop 偏好；非法值回落默认（可控制、缩放取默认 `fit`）。 */
 export function loadDesktopPrefs(): {
 	desktopControl: boolean;
 	desktopScale: DesktopScale | null;
@@ -257,12 +257,12 @@ export interface UiState {
 	/** Desktop 面板向桌面发送键鼠（默认 true；false = 仅观看）。 */
 	desktopControl: boolean;
 	setDesktopControl(on: boolean): void;
-	/** 缩放偏好；null = 按断点取默认（compact 为 `fit`，其余 `follow`）。 */
+	/** 缩放偏好；null = 取默认 `fit`。 */
 	desktopScale: DesktopScale | null;
 	setDesktopScale(scale: DesktopScale | null): void;
 	/**
 	 * 「重置界面布局」：本机布局偏好恢复默认并立刻生效——侧栏展开、面板宽度回默认、信息卡片全部展开、
-	 * Desktop 缩放回按断点取默认。删掉对应的 localStorage 键（与首次打开时一样按默认渲染）；不动主题、壁纸、语言。
+	 * Desktop 缩放回默认 `fit`。删掉对应的 localStorage 键（与首次打开时一样按默认渲染）；不动主题、壁纸、语言。
 	 */
 	resetLayout(): void;
 }
@@ -481,11 +481,12 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	},
 }));
 
-/** 实际生效的缩放：有偏好用偏好，否则 compact 为 `fit`（触屏上看全貌），其余 `follow`。 */
+/**
+ * 实际生效的缩放：有偏好用偏好，否则一律 `fit`。
+ * 默认不跟随面板：远端分辨率随面板尺寸变化会让 agent 面对窄小、频繁变动的桌面，坐标与布局都不稳定。
+ */
 export function useDesktopScale(): DesktopScale {
-	const pref = useUi((s) => s.desktopScale);
-	const bp = useBreakpoint();
-	return pref ?? (bp === "compact" ? "fit" : "follow");
+	return useUi((s) => s.desktopScale) ?? "fit";
 }
 
 export function useUi<T>(selector: (s: UiState) => T): T {

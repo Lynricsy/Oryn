@@ -275,14 +275,14 @@ afterEach(() => {
 });
 
 describe("DesktopPanel 连接", () => {
-	it("ready + displayReady + 前台：连接到舞台里的容器，初始为可控制、按断点取缩放", () => {
+	it("ready + displayReady + 前台：连接到舞台里的容器，初始为可控制、默认适应", () => {
 		const { threadId, orbId } = setup(READY);
 		mount(threadId);
 		expect(sessions).toHaveLength(1);
 		expect(last().orbId).toBe(orbId);
 		expect(screen.getByTestId("desktop-stage")).toContainElement(last().target);
 		expect(last().setViewOnly).toHaveBeenCalledWith(false);
-		expect(last().setScale).toHaveBeenCalledWith("follow");
+		expect(last().setScale).toHaveBeenCalledWith("fit");
 		act(() => last().h.onStatus("connecting"));
 		expect(status()).toHaveAttribute("data-state", "connecting");
 		act(() => last().h.onStatus("connected"));
@@ -506,7 +506,7 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		}
 	});
 
-	it("「更多」里切缩放：适应 → setScale(fit) 并记住", () => {
+	it("「更多」里切缩放：跟随面板 → setScale(follow) 并记住", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);
 		fireEvent.click(
@@ -514,11 +514,11 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		);
 		fireEvent.click(
 			screen.getByRole("menuitemradio", {
-				name: i18n.t("deskPanel.scale.fit"),
+				name: i18n.t("deskPanel.scale.follow"),
 			}),
 		);
-		expect(last().setScale).toHaveBeenLastCalledWith("fit");
-		expect(localStorage.getItem("oryn.desktop.scale")).toBe("fit");
+		expect(last().setScale).toHaveBeenLastCalledWith("follow");
+		expect(localStorage.getItem("oryn.desktop.scale")).toBe("follow");
 	});
 });
 
@@ -997,6 +997,62 @@ describe("DesktopPanel 剪贴板", () => {
 			[0x76],
 			[0xffe3, false],
 		]);
+	});
+
+	it("WebKit：焦点在画布上时 beforepaste 被接下（启用粘贴命令），派发到别处选区的 paste 也送进桌面", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		const outside = document.createElement("textarea");
+		document.body.append(outside);
+		const before = new Event("beforepaste", {
+			bubbles: true,
+			cancelable: true,
+		});
+		outside.dispatchEvent(before);
+		expect(before.defaultPrevented).toBe(false);
+		act(() => s.canvas.focus());
+		const enable = new Event("beforepaste", {
+			bubbles: true,
+			cancelable: true,
+		});
+		outside.dispatchEvent(enable);
+		expect(enable.defaultPrevented).toBe(true);
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", metaKey: true });
+		const ev = paste(outside, "选区外的文字");
+		expect(ev.defaultPrevented).toBe(true);
+		expect(s.paste).toHaveBeenCalledWith("选区外的文字");
+		expect(s.sendKey.mock.calls).toEqual([
+			[0xffe9, false],
+			[0xffe3, true],
+			[0x76],
+			[0xffe3, false],
+		]);
+		outside.remove();
+	});
+
+	it("没有快捷键的粘贴（编辑菜单）：完整按一次 Ctrl+V；快捷键状态用过即清，不留给之后的菜单粘贴", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		act(() => s.canvas.focus());
+		const ctrlV = [[0xffe3, true], [0x76], [0xffe3, false]];
+		paste(s.canvas, "菜单 A");
+		expect(s.paste).toHaveBeenLastCalledWith("菜单 A");
+		expect(s.sendKey.mock.calls).toEqual(ctrlV);
+		s.sendKey.mockClear();
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "菜单 A");
+		paste(s.canvas, "菜单 A");
+		expect(s.sendKey.mock.calls).toEqual([[0x76], ...ctrlV]);
+		s.sendKey.mockClear();
+		// 快捷键按下但浏览器没派发 paste：松开后不再算数
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", metaKey: true });
+		fireEvent.keyUp(s.canvas, { key: "Meta", code: "MetaLeft" });
+		paste(s.canvas, "菜单 A");
+		expect(s.sendKey.mock.calls).toEqual(ctrlV);
 	});
 
 	it("本机剪贴板没变时 Ctrl+V 不再发送、只补发 V：桌面里复制的内容不被本机旧内容覆盖；本机复制了新文字才发送", () => {

@@ -4,17 +4,25 @@
  */
 import { Component, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { isChunkLoadError } from "../lib/chunk-load";
 import { AuthCard } from "./AuthCard";
 import { Button } from "./ui/primitives";
 
 function CrashCard({ error }: { error: unknown }): ReactNode {
 	const { t } = useTranslation();
-	const detail =
-		error instanceof Error ? error.message || error.name : String(error);
+	// 分块加载失败：原因已说清，不再贴浏览器难懂的原文
+	const chunk = isChunkLoadError(error);
+	const detail = chunk
+		? ""
+		: error instanceof Error
+			? error.message || error.name
+			: String(error);
 	return (
-		<AuthCard title={t("crash.title")}>
+		<AuthCard title={t(chunk ? "crash.chunkTitle" : "crash.title")}>
 			<div role="alert" className="flex flex-col gap-3">
-				<p className="text-muted text-sm">{t("crash.body")}</p>
+				<p className="text-muted text-sm">
+					{t(chunk ? "crash.chunkBody" : "crash.body")}
+				</p>
 				{detail && (
 					<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-inset px-3 py-2 font-mono text-2xs text-faint">
 						{detail}

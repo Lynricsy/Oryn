@@ -27,6 +27,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { type Artifact, useThreadArtifacts } from "../../api/artifact-queries";
+import { isChunkLoadError } from "../../lib/chunk-load";
 import {
 	nativeItems,
 	useNativeHeaderActive,
@@ -75,16 +76,28 @@ const PortalPanel = lazy(() => import("../portal/PortalPanel"));
 const ArtifactPanel = lazy(() => import("../artifacts/ArtifactPanel"));
 const DesktopPanel = lazy(() => import("../desktop/DesktopPanel"));
 
-/** 面板内容区出错时的提示：分块加载失败后同一 lazy 组件会一直沿用失败结果，恢复要整页重新加载。 */
+/**
+ * 面板内容区出错时的提示：分块加载失败后同一 lazy 组件会一直沿用失败结果，恢复要整页重新加载。
+ * 分块加载失败（多半是升级删掉了旧分块）时说明原因，不贴浏览器难懂的原文。
+ */
 function PanelCrash({ error }: { error: unknown }): ReactNode {
 	const { t } = useTranslation();
+	const chunk = isChunkLoadError(error);
 	return (
 		<div
 			data-testid="panel-crash"
 			className="flex flex-col items-start gap-2 p-4"
 		>
-			<p className="font-medium text-fg text-sm">{t("crash.title")}</p>
-			<ErrorText error={error} />
+			<p className="font-medium text-fg text-sm">
+				{t(chunk ? "crash.chunkTitle" : "crash.title")}
+			</p>
+			{chunk ? (
+				<p role="alert" className="text-muted text-sm">
+					{t("crash.chunkBody")}
+				</p>
+			) : (
+				<ErrorText error={error} />
+			)}
 			<Button size="sm" icon="refresh" onClick={() => window.location.reload()}>
 				{t("crash.reload")}
 			</Button>

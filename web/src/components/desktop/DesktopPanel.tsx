@@ -27,7 +27,7 @@
  * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 触屏：手势由 noVNC 自带（单指点 = 左键、单指拖 = 左键拖、长按 = 右键、双指拖 = 滚动、捏合 = Ctrl+滚轮即页面缩放）；
- * compact 默认「适应」（远端 1280x800 不变、整块桌面等比缩进面板，不需要本地平移）；也可切「跟随面板」让远端分辨率等于面板，
+ * 默认「适应」（远端分辨率不变、整块桌面等比缩进面板，不需要本地平移，agent 看到的桌面尺寸稳定）；也可切「跟随面板」让远端分辨率等于面板，
  * 网页按手机宽度排版、1:1 清晰；全屏与横屏能拿到更大的画面。软键盘打开时临时按「适应」缩放，远端分辨率不随键盘高度抖动。
  *
  * 触屏全屏页（宿主给了 `onBack` 且主指针是触屏）：面板不嵌在页面里，而是铺满整个视口（挂到 body）。顶栏只有
@@ -580,14 +580,25 @@ function DesktopView({
 
 	// 舞台的键盘：Ctrl/⌘+V 让浏览器照常粘贴（不交给 noVNC），单独按一下 Ctrl+Alt 交还焦点。
 	// 捕获阶段挂在舞台上，先于 noVNC 挂在画布上的按键处理。
+	// 粘贴事件挂在 document 上：WebKit（Safari、macOS 客户端的 WKWebView）把 beforepaste / paste 派发给
+	// 选区所在元素（之前在别处留下的选区或输入框光标），焦点在画布上也可能不经过舞台；且画布不可编辑时，
+	// 只有 beforepaste 被 preventDefault，「粘贴」命令才可用，否则 ⌘V 根本不触发 paste。
 	useEffect(() => {
 		const stage = stageRef.current;
 		if (!stage) return;
 		// 这一轮 Ctrl+Alt 期间是否按过别的键（按过就不算「单独按一下」）
 		let chord: "none" | "armed" | "spoiled" = "none";
-		// 这次粘贴由 ⌘+V（macOS）触发
-		let pasteMeta = false;
+		// 待完成的粘贴由哪个快捷键触发：Ctrl+V 的 Ctrl 已交给 noVNC、远端按着；⌘+V 的 ⌘ 在远端是按着的 Alt；
+		// none = 没有快捷键（「编辑 → 粘贴」菜单等），远端没有按着修饰键。paste 是 keydown 的默认动作、先于任何
+		// keyup，因此 paste 消费后与任何 keyup 时都清空，不会留给之后的菜单粘贴
+		let pasteKey: "none" | "ctrl" | "meta" = "none";
 		const isMod = (k: string) => k === "Control" || k === "Alt";
+		// beforepaste 与 paste 必须同一判定：焦点或事件目标在桌面画面上（舞台本身获得焦点时不算：那是交还焦点后的状态）
+		const forDesktop = (e: Event) =>
+			prefs.current.control &&
+			[e.target, document.activeElement].some(
+				(n) => n instanceof Node && n !== stage && stage.contains(n),
+			);
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.target === stage) {
 				if (e.key === "Enter") {
@@ -601,6 +612,7 @@ function DesktopView({
 				return;
 			}
 			if (chord !== "none") chord = "spoiled";
+			pasteKey = "none";
 			if (
 				prefs.current.control &&
 				(e.ctrlKey || e.metaKey) &&
@@ -609,18 +621,22 @@ function DesktopView({
 			) {
 				// 不让 noVNC 拦下（它会 preventDefault，浏览器就不派发 paste）；粘贴在 onPaste 里完成
 				e.stopPropagation();
-				pasteMeta = e.metaKey && !e.ctrlKey;
+				pasteKey = e.ctrlKey ? "ctrl" : "meta";
 			}
 		};
 		const onKeyUp = (e: KeyboardEvent) => {
+			pasteKey = "none";
 			if (!isMod(e.key)) return;
 			const fire = chord === "armed";
 			if (!e.ctrlKey && !e.altKey) chord = "none";
 			else if (fire) chord = "spoiled";
 			if (fire && e.target !== stage) stage.focus({ preventScroll: true });
 		};
+		const onBeforePaste = (e: Event) => {
+			if (forDesktop(e)) e.preventDefault();
+		};
 		const onPaste = (e: ClipboardEvent) => {
-			if (e.target === stage || !prefs.current.control) return;
+			if (!forDesktop(e)) return;
 			const text = e.clipboardData?.getData("text/plain") ?? "";
 			e.preventDefault();
 			const s = sessionRef.current;
@@ -629,22 +645,28 @@ function DesktopView({
 			if (clip.hold) clip.hold = false;
 			else if (text && text !== clip.seen && !s.paste(text)) return;
 			clip.seen = text;
-			// 远端已按着 Ctrl（Ctrl+V 的 Ctrl 交给了 noVNC），补发 V 完成粘贴；
-			// macOS 的 ⌘ 在远端是 Alt：先松开它，再按 Ctrl+V
-			if (pasteMeta) {
-				s.sendKey(KEYSYM.Alt_L, false);
-				s.sendKey(KEYSYM.Control_L, true);
+			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
+			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
+			const key = pasteKey;
+			pasteKey = "none";
+			if (key === "ctrl") {
 				s.sendKey(keysymOf("v"));
-				s.sendKey(KEYSYM.Control_L, false);
-			} else s.sendKey(keysymOf("v"));
+				return;
+			}
+			if (key === "meta") s.sendKey(KEYSYM.Alt_L, false);
+			s.sendKey(KEYSYM.Control_L, true);
+			s.sendKey(keysymOf("v"));
+			s.sendKey(KEYSYM.Control_L, false);
 		};
 		stage.addEventListener("keydown", onKeyDown, true);
 		stage.addEventListener("keyup", onKeyUp, true);
-		stage.addEventListener("paste", onPaste);
+		document.addEventListener("beforepaste", onBeforePaste);
+		document.addEventListener("paste", onPaste);
 		return () => {
 			stage.removeEventListener("keydown", onKeyDown, true);
 			stage.removeEventListener("keyup", onKeyUp, true);
-			stage.removeEventListener("paste", onPaste);
+			document.removeEventListener("beforepaste", onBeforePaste);
+			document.removeEventListener("paste", onPaste);
 		};
 	}, []);
 
