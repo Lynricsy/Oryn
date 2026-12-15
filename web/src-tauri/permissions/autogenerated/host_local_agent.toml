@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-local-agent"
+description = "Enables the host_local_agent command without any pre-configured scope."
+commands.allow = ["host_local_agent"]
+
+[[permission]]
+identifier = "deny-host-local-agent"
+description = "Denies the host_local_agent command without any pre-configured scope."
+commands.deny = ["host_local_agent"]

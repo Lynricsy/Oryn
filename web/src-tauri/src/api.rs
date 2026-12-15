@@ -724,6 +724,139 @@ pub async fn attachment_limit(base: &str, token: &str) -> Result<u64, ApiError> 
     Ok(resp.json::<LimitsBody>().await.map_err(network)?.max_bytes)
 }
 
+/// 服务器分发的一个平台的 orbd（桌面端本机 Agent）。`sha256` 是解压后二进制的小写十六进制摘要。
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunnerDistPlatform {
+    pub platform: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// `GET /api/v1/runner-dist` 的清单：服务器版本与内嵌了 orbd 的平台。
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunnerDist {
+    pub version: String,
+    pub platforms: Vec<RunnerDistPlatform>,
+}
+
+/// 绑定到本设备的 runner 与刚换发的令牌（`ort_…`，只经环境变量交给子进程，不落盘）。
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRunner {
+    pub runner_id: String,
+    pub token: String,
+}
+
+/// `GET /api/v1/runner-dist`（Bearer 设备令牌）；404（旧服务器没有这个接口）→ `Ok(None)`。
+#[cfg(desktop)]
+pub async fn runner_dist(base: &str, token: &str) -> Result<Option<RunnerDist>, ApiError> {
+    let resp = client()
+        .get(endpoint(base, "/api/v1/runner-dist"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(network)?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    Ok(Some(resp.json::<RunnerDist>().await.map_err(network)?))
+}
+
+/// `GET /api/v1/runner-dist/{platform}`：流式写 `<dest>.part`，边写边算 sha256，与清单一致后（Unix 上先 chmod 0755）
+/// 改名为 `dest`；不一致删掉 `.part` 并返回 `Network("runner binary checksum mismatch")`。不限总时长（几十 MiB）。
+#[cfg(desktop)]
+pub async fn download_runner(
+    base: &str,
+    token: &str,
+    p: &RunnerDistPlatform,
+    dest: &Path,
+) -> Result<(), ApiError> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+
+    let io = |e: std::io::Error| ApiError::Network(e.to_string());
+    let platform: String = url::form_urlencoded::byte_serialize(p.platform.as_bytes()).collect();
+    let mut resp = upload_client()
+        .get(endpoint(base, &format!("/api/v1/runner-dist/{platform}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(network)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    if let Some(dir) = dest.parent() {
+        tokio::fs::create_dir_all(dir).await.map_err(io)?;
+    }
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".part");
+    let part = std::path::PathBuf::from(part);
+    let written = async {
+        let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
+        let mut hasher = Sha256::new();
+        while let Some(chunk) = resp.chunk().await.map_err(network)? {
+            hasher.update(&chunk);
+            file.write_all(&chunk).await.map_err(io)?;
+        }
+        file.sync_all().await.map_err(io)?;
+        Ok::<_, ApiError>(format!("{:x}", hasher.finalize()))
+    }
+    .await;
+    let digest = match written {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(e);
+        }
+    };
+    if !digest.eq_ignore_ascii_case(&p.sha256) {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(ApiError::Network("runner binary checksum mismatch".into()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))
+            .await
+            .map_err(io)?;
+    }
+    tokio::fs::rename(&part, dest).await.map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        io(e)
+    })
+}
+
+#[cfg(desktop)]
+#[derive(Deserialize)]
+struct RunnerCreatedBody {
+    runner: IdBody,
+    token: String,
+}
+
+/// `POST /api/v1/devices/self/runner`（Bearer 设备令牌）：取绑定到本设备的 runner 并换发令牌（没有则新建）。
+#[cfg(desktop)]
+pub async fn ensure_device_runner(base: &str, token: &str) -> Result<DeviceRunner, ApiError> {
+    let resp = client()
+        .post(endpoint(base, "/api/v1/devices/self/runner"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(network)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    let body = resp.json::<RunnerCreatedBody>().await.map_err(network)?;
+    Ok(DeviceRunner {
+        runner_id: body.runner.id,
+        token: body.token,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1212,6 +1345,129 @@ mod tests {
             upload(&s.uri(), "odt_tok", Pool::Library, "note.md", &file).await,
             Err(ApiError::Status { status: 413, .. })
         ));
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn runner_dist_ok_and_old_server() {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/runner-dist"))
+            .and(header("authorization", "Bearer odt_tok"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "version": "v0.3.0",
+                "platforms": [{"platform": "linux-x64", "sha256": "ab", "size": 12}]
+            })))
+            .mount(&s)
+            .await;
+        assert_eq!(
+            runner_dist(&s.uri(), "odt_tok").await.unwrap(),
+            Some(RunnerDist {
+                version: "v0.3.0".into(),
+                platforms: vec![RunnerDistPlatform {
+                    platform: "linux-x64".into(),
+                    sha256: "ab".into(),
+                    size: 12
+                }]
+            })
+        );
+        // 旧服务器没有这个接口
+        let old = MockServer::start().await;
+        Mock::given(path("/api/v1/runner-dist"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code": "not_found"})))
+            .mount(&old)
+            .await;
+        assert_eq!(runner_dist(&old.uri(), "odt_tok").await, Ok(None));
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn ensure_device_runner_variants() {
+        let s = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/devices/self/runner"))
+            .and(header("authorization", "Bearer odt_desk"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "runner": {"id": "prv_1", "name": "laptop", "online": false, "orbId": "orb_1",
+                           "dirs": [], "features": [], "createdAt": 1, "deviceId": "dev_1"},
+                "token": "ort_new"
+            })))
+            .expect(1)
+            .mount(&s)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/devices/self/runner"))
+            .and(header("authorization", "Bearer odt_cli"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"code": "forbidden", "message": "desktop only"})),
+            )
+            .mount(&s)
+            .await;
+        assert_eq!(
+            ensure_device_runner(&s.uri(), "odt_desk").await.unwrap(),
+            DeviceRunner {
+                runner_id: "prv_1".into(),
+                token: "ort_new".into()
+            }
+        );
+        assert_eq!(
+            ensure_device_runner(&s.uri(), "odt_cli").await,
+            Err(ApiError::Status {
+                status: 403,
+                code: "forbidden".into(),
+                message: "desktop only".into()
+            })
+        );
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn download_runner_verifies_checksum() {
+        use sha2::{Digest, Sha256};
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
+        let sha = format!("{:x}", Sha256::digest(&data));
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/runner-dist/linux-x64"))
+            .and(header("authorization", "Bearer odt_tok"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/octet-stream")
+                    .insert_header("x-oryn-sha256", sha.as_str())
+                    .set_body_bytes(data.clone()),
+            )
+            .mount(&s)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("local-agent").join("orbd-x");
+        let part = dir.path().join("local-agent").join("orbd-x.part");
+        let mut p = RunnerDistPlatform {
+            platform: "linux-x64".into(),
+            sha256: sha.clone(),
+            size: data.len() as u64,
+        };
+        download_runner(&s.uri(), "odt_tok", &p, &dest)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        assert!(!part.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+
+        // 摘要不符：目标与 .part 都不留下
+        std::fs::remove_file(&dest).unwrap();
+        p.sha256 = "0".repeat(64);
+        assert_eq!(
+            download_runner(&s.uri(), "odt_tok", &p, &dest).await,
+            Err(ApiError::Network("runner binary checksum mismatch".into()))
+        );
+        assert!(!dest.exists());
+        assert!(!part.exists());
     }
 
     #[test]

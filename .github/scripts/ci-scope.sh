@@ -88,6 +88,7 @@ desktop_only=(
 	web/src-tauri/tauri.macos.conf.json
 	web/src-tauri/tauri.windows.conf.json
 	web/src-tauri/Info.macos.plist
+	web/src-tauri/src/localagent.rs
 	'web/src-tauri/linux/*'
 	'web/src-tauri/windows/*'
 	web/src-tauri/capabilities/launcher-desktop.json

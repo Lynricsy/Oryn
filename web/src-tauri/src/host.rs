@@ -2,6 +2,8 @@
 //!
 //! 远程能力只含 `host_*`：它们可能被 portal iframe 里的任意页面调用（Linux / Android 上无法区分），
 //! 所以没有任何返回令牌、读写任意文件或执行命令的命令；更换服务器只把窗口带回连接页由用户确认。
+//! 唯一的例外是桌面端本机 Agent（`host_local_agent_set`）：它只把壳从已配对服务器取来、校验过摘要的 orbd
+//! 连回同一台服务器，命令不接收页面给的路径或程序（见 [`crate::localagent`]）。
 //! 唯一写盘的 `host_share_stage` 只写进私有缓存目录里壳自己生成的 token 目录（`share-out/<token>/`），
 //! `host_share_sheet` 只接受当前批的 token，交给系统分享面板的路径全由壳决定（见 [`crate::share_sheet`]）。
 
@@ -39,8 +41,9 @@ pub const MAIN: &str = "main";
 /// `host_share_ack` 改在预填或放弃之后（移动端；页面 bridge < 15 时壳仍先上传再发旧形状），
 /// 16 = Handoff `host_activity_set`（iOS、macOS；其它平台空操作），桌面也收分享进来（打开方式、拖到图标、
 /// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`，
-/// 17 = 移动端清除已投递通知 `host_clear_notifications`（页面在线程已读时调用））。
-pub const BRIDGE: u32 = 17;
+/// 17 = 移动端清除已投递通知 `host_clear_notifications`（页面在线程已读时调用），
+/// 18 = 桌面端本机 Agent：`host_local_agent` / `host_local_agent_set` / `host_pick_folder` 与 `localAgent` 事件）。
+pub const BRIDGE: u32 = 18;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;
@@ -107,6 +110,9 @@ pub struct Desktop {
     /// 分享进来（桌面只记路径、没有旧流程）。
     #[cfg(desktop)]
     pub intake: crate::intake::Intake<crate::intake::InPlace, HttpApi>,
+    /// 本机 Agent：托管的 orbd 子进程与状态。
+    #[cfg(desktop)]
+    pub local_agent: crate::localagent::Manager,
 }
 
 impl Desktop {
@@ -164,6 +170,8 @@ impl Desktop {
             autostart_error: Mutex::new(None),
             #[cfg(desktop)]
             intake,
+            #[cfg(desktop)]
+            local_agent: Default::default(),
         }
     }
 
@@ -595,6 +603,9 @@ pub fn propose_from_link(app: &AppHandle, server: String) {
 #[cfg(desktop)]
 pub fn quit(app: &AppHandle) {
     save_window_state(app);
+    if let Some(d) = desktop(app) {
+        crate::localagent::release(&d);
+    }
     app.exit(0);
 }
 
@@ -1021,6 +1032,7 @@ pub async fn host_ready(
     let visible = {
         refresh_tray(&app, &d);
         crate::updater::start_loop(&app, &d);
+        crate::localagent::reconcile(&app, d.inner().clone());
         // 尚未确认的分享重发给新页面，待下发的随后发
         if let Some(event) = d.intake.page_ready(bridge) {
             emit(&app, event);
@@ -1197,6 +1209,66 @@ pub async fn host_window(
         refresh_window_soon(&app);
     }
     Ok(flags)
+}
+
+// ---------------------------------------------------------------- 本机 Agent（桌面）
+
+/// 本机 Agent 的状态。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_local_agent(
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::localagent::LocalAgentInfo> {
+    Ok(crate::localagent::info(&d).await)
+}
+
+/// 打开 / 关闭本机 Agent；交回之后的状态（打开时多为 `starting`，就绪后另发 `localAgent` 事件）。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_local_agent_set(
+    app: AppHandle,
+    enabled: bool,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::localagent::LocalAgentInfo> {
+    Ok(crate::localagent::set_enabled(&app, d.inner(), enabled).await)
+}
+
+/// 「选择文件夹…」选中的目录：`path` 一律正斜杠（Windows 上为 `C:/Users/a/proj`），`git` = 目录下有 `.git`。
+#[cfg(desktop)]
+#[derive(Debug, Serialize)]
+pub struct PickedFolder {
+    pub path: String,
+    pub git: bool,
+}
+
+/// 弹系统的选择文件夹对话框（主窗口为父窗口）；取消交回 `null`。
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn host_pick_folder(
+    app: AppHandle,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<Option<PickedFolder>> {
+    use tauri_plugin_dialog::DialogExt;
+    let w = main_window(&app).ok_or("main window missing")?;
+    let title = crate::i18n::t(d.lang(), crate::i18n::Key::PickFolder);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_parent(&w)
+            .set_title(title)
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let git = path.join(".git").exists();
+    Ok(Some(PickedFolder {
+        path: path.to_string_lossy().replace('\\', "/"),
+        git,
+    }))
 }
 
 #[tauri::command]

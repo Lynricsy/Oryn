@@ -53,6 +53,8 @@ pub struct Config {
     pub auto_update: bool,
     /// `zh-CN` | `en`；首次取系统语言。
     pub lang: String,
+    /// 桌面端本机 Agent：在这台电脑上托管 `orbd run --runner`（默认关；吊销、更换服务器时复位）。
+    pub local_agent: bool,
 }
 
 impl Default for Config {
@@ -66,6 +68,7 @@ impl Default for Config {
             start_hidden: false,
             auto_update: false,
             lang: Lang::system().as_str().to_string(),
+            local_agent: false,
         }
     }
 }
@@ -234,6 +237,7 @@ mod tests {
             start_hidden: true,
             auto_update: true,
             lang: "en".into(),
+            local_agent: true,
         };
         cfg.save(dir.path()).unwrap();
         assert_eq!(Config::load(dir.path()), cfg);
@@ -243,6 +247,7 @@ mod tests {
         assert_eq!(raw["serverUrl"], "https://oryn.example.com");
         assert_eq!(raw["closeToTray"], false);
         assert_eq!(raw["startHidden"], true);
+        assert_eq!(raw["localAgent"], true);
     }
 
     #[test]

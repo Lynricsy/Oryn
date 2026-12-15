@@ -4,7 +4,14 @@
 <dict>
 	<!-- 只给 macOS（tauri.macos.conf.json 的 bundle.macOS.infoPlist 合并进来；两端通用的键在 Info.plist）。
 	     NSServices：「服务」菜单的「发送到 Oryn」，文字与文件各一项，由 services_mac.rs 的 OrynServiceProvider 接住（M52 S4）。
-	     NSUserActivityTypes：Handoff 的活动类型，与 iOS 的 Info.ios.plist 一致（M52 S5，handoff_mac.rs）。 -->
+	     NSUserActivityTypes：Handoff 的活动类型，与 iOS 的 Info.ios.plist 一致（M52 S5，handoff_mac.rs）。
+	     NS*FolderUsageDescription：本机 Agent（orbd 子进程）读写用户选的项目文件夹时，系统按这几项文案征求授权（localagent.rs）。 -->
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Oryn 的本机 Agent 需要访问你选择的项目文件夹。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Oryn 的本机 Agent 需要访问你选择的项目文件夹。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Oryn 的本机 Agent 需要访问你选择的项目文件夹。</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

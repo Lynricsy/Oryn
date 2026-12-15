@@ -46,6 +46,8 @@ pub enum Key {
     ChangeServer,
     Quit,
     UntitledThread,
+    /// 本机 Agent「选择文件夹…」的系统对话框标题。
+    PickFolder,
 }
 
 #[cfg(desktop)]
@@ -64,6 +66,8 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::Quit) => "Quit Oryn",
         (Lang::ZhCn, Key::UntitledThread) => "未命名线程",
         (Lang::En, Key::UntitledThread) => "Untitled thread",
+        (Lang::ZhCn, Key::PickFolder) => "选择文件夹",
+        (Lang::En, Key::PickFolder) => "Choose a folder",
     }
 }
 
