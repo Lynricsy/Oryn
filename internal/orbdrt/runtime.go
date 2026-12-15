@@ -255,6 +255,8 @@ type Runtime struct {
 	cur     *conn
 	changed chan struct{} // 连接变化时关闭并替换
 	redial  chan struct{}
+	// unauthorized 在托管 runner（--managed）的令牌被控制面拒绝后为真：linkLoop 停止重连，Run 返回 link.ErrUnauthorized。
+	unauthorized atomic.Bool
 
 	threadsMu sync.Mutex
 	threads   map[string]*thread
@@ -656,6 +658,7 @@ func detectAgentVersion(bins binResolver, bin string) string {
 // 优雅退出（停 agent、冲刷 tailer）由调用方在取消 ctx 之前调用 Shutdown 完成。
 // 协调宿主模式只起 egress 与 tailer；link 断开（Connect 返回 ErrNoRedial）后即返回。
 // runner 形态不起 orbd.sock 与受管服务的上报，另起只认 artifact.call 的 runner.sock；返回时释放实例锁。
+// 托管 runner（RunnerConfig.Managed）的令牌被拒时停掉全部 agent 并返回 link.ErrUnauthorized。
 func (r *Runtime) Run(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, r.cancel)
 	defer stop()
@@ -709,6 +712,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 		wg.Go(func() { dk.run(ctx) })
 	}
 	r.linkLoop(ctx)
+	if r.unauthorized.Load() {
+		// 托管 runner 的令牌被拒：没有调用方会取消 ctx，在这里结束后台 goroutine。
+		r.cancel()
+	}
 	// 仍存活的服务进程组直接 SIGKILL（优雅停止由 Shutdown 负责）。
 	r.svc.killAll()
 	if r.egressLn != nil {
@@ -720,6 +727,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 	_ = r.localSrv.Close()
 	_ = r.local.Close()
 	wg.Wait()
+	if r.unauthorized.Load() {
+		return link.ErrUnauthorized
+	}
 	return nil
 }
 
@@ -834,6 +844,14 @@ func (r *Runtime) linkLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		up, err := r.connectOnce(ctx)
 		if ctx.Err() != nil || errors.Is(err, ErrNoRedial) {
+			return
+		}
+		// 托管 runner（桌面 App）的令牌被拒：服务器上已删除或换发了这台 runner，重连没有意义；停掉 agent 后退出，
+		// 由托管方决定是否换发令牌重启。手动运行的 runner 仍无限重试。
+		if errors.Is(err, link.ErrUnauthorized) && r.runner != nil && r.runner.managed {
+			r.log.Error("runner token rejected; stopping", "err", err)
+			r.unauthorized.Store(true)
+			r.stopAllAgents(DefaultStopGrace)
 			return
 		}
 		if errors.Is(err, errRedial) {

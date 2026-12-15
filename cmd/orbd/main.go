@@ -1,11 +1,12 @@
 // orbd 是 orb 内的守护进程（计划 C2 / C4 / H3.3）：连接控制面、监督 omp、复制会话条目。
 //
 //	orbd run         启动守护进程（读取 ORYN_URL、ORYN_ORB_ID、ORYN_ORB_TOKEN；可选 ORYN_ORB_CA_PEM、ORYN_AGENT_BIN、ORYN_LOG_LEVEL）
-//	orbd run --runner --dir <目录> … [--terminal] [--token-file <文件>] [--allow-root]
+//	orbd run --runner (--dir <目录> … | --any-dir) [--terminal] [--managed] [--token-file <文件>] [--allow-root]
 //	                 runner 形态（M11b）：用户自己的机器主动接入。读取 ORYN_URL 与 ORYN_RUNNER_TOKEN（缺省读
 //	                 --token-file，再缺省 $HOME/.config/oryn/runner.token；必须以 ort_ 开头），经 whoami 得知 orb id。
 //	                 启动时下载并校验钉住的 Oryn Core 到 ~/.oryn/core/<tag>/omp（ORYN_CORE_BASE_URL 指向镜像），
-//	                 常驻监听出站通道 127.0.0.1:7811（ORYN_EGRESS_ADDR 可改）与 SSH 网关 127.0.0.1:7823（M21）
+//	                 常驻监听出站通道 127.0.0.1:7811（ORYN_EGRESS_ADDR 可改）与 SSH 网关 127.0.0.1:7823（M21）。
+//	                 --any-dir 服务任意绝对目录；--managed 供桌面 App 托管：stdin 关闭即优雅停止，令牌被拒时退出码 3
 //	orbd --version   打印版本
 //
 // Firecracker guest（M11b）：以 PID 1 且无参数运行时进入 guest-init（内核 init=/usr/local/bin/orbd），
@@ -26,13 +27,14 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
 	"github.com/Lynricsy/Oryn/internal/version"
 )
 
 func main() {
 	maybeGuestInit()
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // geteuid 可在测试中替换（runner 以 root 运行时拒绝）。
@@ -59,6 +61,8 @@ func parseRun(args []string, stderr io.Writer) (runOptions, error) {
 		return nil
 	})
 	fs.BoolVar(&o.opts.Terminal, "terminal", false, "enable the terminal panel (runner only)")
+	fs.BoolVar(&o.opts.AnyDir, "any-dir", false, "serve any absolute directory, not only --dir (runner only)")
+	fs.BoolVar(&o.opts.Managed, "managed", false, "exit when stdin closes; exit 3 when the runner token is rejected (runner only)")
 	fs.StringVar(&o.opts.TokenFile, "token-file", "", "runner token file when ORYN_RUNNER_TOKEN is unset (default $HOME/.config/oryn/runner.token)")
 	fs.BoolVar(&o.allowRoot, "allow-root", false, "allow a runner to run as root (runner only)")
 	if err := fs.Parse(args); err != nil {
@@ -75,15 +79,19 @@ func parseRun(args []string, stderr io.Writer) (runOptions, error) {
 		}
 		return o, nil
 	}
-	if len(o.opts.Dirs) == 0 {
-		return o, errors.New("--runner requires at least one --dir")
+	if len(o.opts.Dirs) == 0 && !o.opts.AnyDir {
+		return o, errors.New("--runner requires at least one --dir (or --any-dir)")
 	}
 	return o, nil
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+// exitUnauthorized 是托管 runner（--managed）的令牌被控制面拒绝时的退出码：托管方据此知道服务器上已删除这台 runner。
+const exitUnauthorized = 3
+
+// run 执行命令行；stdin 只在 --managed 时使用（关闭即优雅停止）。
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: orbd run [--runner --dir <path> … [--terminal] [--token-file <path>] [--allow-root]] | orbd --version")
+		fmt.Fprintln(stderr, "usage: orbd run [--runner (--dir <path> … | --any-dir) [--terminal] [--managed] [--token-file <path>] [--allow-root]] | orbd --version")
 		return 2
 	}
 	switch args[0] {
@@ -126,6 +134,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	rt, err := orbdrt.New(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "orbd:", err)
+		if ro.opts.Managed && errors.Is(err, link.ErrUnauthorized) {
+			return exitUnauthorized
+		}
 		return 1
 	}
 
@@ -151,8 +162,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}()
+	if ro.opts.Managed {
+		// 托管方（桌面 App）退出时 stdin 随之关闭：走与 SIGTERM 相同的优雅停止，三个平台同一机制。
+		go func() {
+			_, _ = io.Copy(io.Discard, stdin)
+			slog.Info("orbd: stdin closed; stopping")
+			sigs <- syscall.SIGTERM
+		}()
+	}
 	if err := rt.Run(ctx); err != nil {
 		fmt.Fprintln(stderr, "orbd:", err)
+		if ro.opts.Managed && errors.Is(err, link.ErrUnauthorized) {
+			return exitUnauthorized
+		}
 		return 1
 	}
 	return 0

@@ -202,6 +202,65 @@ func TestRunnerSecondInstanceRefused(t *testing.T) {
 	assert.FileExists(t, marker)
 }
 
+// --any-dir：hello 带 any-dir 特性、声明的目录是 $HOME；任意绝对目录都能开 agent、做本机 API 的工作目录。
+func TestRunnerAnyDir(t *testing.T) {
+	f := newRunnerHome(t)
+	startRunnerRT(t, f, func(c *Config) { c.Runner = &RunnerConfig{AnyDir: true} })
+	h := helloOf(t, f.cp)
+	assert.Contains(t, h.Features, "any-dir")
+	require.NotNil(t, h.Runner)
+	assert.Equal(t, []apigen.RunnerDir{{Path: f.home, Name: "home", Git: false}}, h.Runner.Dirs)
+
+	assert.Equal(t, CodeDirNotServed, ctlCode(f.cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
+		ThreadID: thread1, Cwd: "relative/dir", InitFrames: initFrames(thread1),
+	}, nil)), "still an absolute path")
+	require.NoError(t, f.cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
+		ThreadID: thread1, Cwd: f.outside, SessionDir: "~/.oryn/threads/" + thread1, InitFrames: initFrames(thread1),
+	}, nil))
+	f.cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
+
+	o := newOrbHTTP(t, f.cp, f.rt)
+	resp, b := o.do(http.MethodGet, "/fs/roots", nil, nil, map[string]string{WorkdirHeader: f.outside})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
+	var roots apigen.FsRoots
+	require.NoError(t, json.Unmarshal(b, &roots))
+	assert.Equal(t, apigen.FsRoots{Home: f.outside, Workdir: f.outside}, roots)
+}
+
+// --managed：运行中令牌被拒（服务器上删除或换发了这台 runner）时不再重连，Run 返回 link.ErrUnauthorized。
+func TestRunnerManagedUnauthorized(t *testing.T) {
+	f := newRunnerHome(t)
+	f.cp = newFakeCP(t)
+	f.cp.token.Store(testRunnerToken)
+	rt, err := New(Config{
+		URL:              f.cp.srv.URL,
+		Token:            testRunnerToken,
+		Home:             f.home,
+		AgentBin:         fakeompBin,
+		EgressAddr:       "127.0.0.1:0",
+		SSHAddr:          "127.0.0.1:0",
+		BrowserProxyAddr: "127.0.0.1:0",
+		Version:          "test-orbd",
+		MetricsInterval:  time.Hour,
+		Runner:           &RunnerConfig{AnyDir: true, Managed: true},
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- rt.Run(ctx) }()
+	helloOf(t, f.cp)
+
+	f.cp.token.Store("ort_other")
+	f.cp.killLink()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, link.ErrUnauthorized)
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not return after the runner token was rejected")
+	}
+}
+
 // 吊销（或未知）的令牌：whoami 401，启动失败；锁随之释放，换对令牌即可启动。
 func TestRunnerWhoamiRejected(t *testing.T) {
 	f := newRunnerHome(t)
