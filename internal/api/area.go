@@ -76,6 +76,8 @@ type area struct {
 	Antigravity *AntigravityDeps
 	// Payments 是 Bots 的付款后端（payments.go）；nil 时回 501。
 	Payments *PaymentsDeps
+	// OnePassword 是 1Password 代填登录的设置（onepassword.go）；nil 时回 501。
+	OnePassword *OnePasswordDeps
 	// Refs 是 M51 agent 回复里 `oryn://` 控制面引用的解析（refs.go）；nil 时回 501。
 	Refs *RefsDeps
 }

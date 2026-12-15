@@ -5650,6 +5650,66 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentsStatus' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/passwords/onepassword:
+    get:
+      tags: [settings]
+      operationId: getOnePassword
+      summary: 1Password 代填登录的状态
+      description: |
+        `op` CLI 是否可用、已连接的账号（登录地址与邮箱）与能否登录。不含 Secret Key、主密码等任何凭据。
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnePasswordStatus' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [settings]
+      operationId: putOnePasswordAccount
+      summary: 连接或更换 1Password 账号（只接受主人的网页会话或设备）
+      description: |
+        控制面用这些信息以 `op account add --signin` 登录一次，成功才加密保存（Secret Key 与主密码只写进专属密文列），
+        之后会话过期时自动重新登录。`op` 不可用 → 409 `op_not_installed`；登录失败 → 422 `signin_failed`（`message` 为 `op` 的报错，已去掉凭据）。
+        开启了两步验证的 1Password 账号无法在控制面无人值守登录，同样回 `signin_failed`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OnePasswordAccountInput' }
+      responses:
+        '200':
+          description: 连接后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnePasswordStatus' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [settings]
+      operationId: deleteOnePasswordAccount
+      summary: 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备）
+      responses:
+        '200':
+          description: 断开后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnePasswordStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/passwords/onepassword/install:
+    post:
+      tags: [settings]
+      operationId: installOnePasswordCli
+      summary: 安装或更新控制面使用的 `op` CLI（只接受主人的网页会话或设备）
+      description: |
+        从 1Password 官方下载 Oryn 固定版本的 `op`，核对 sha256 后放进控制面数据目录，安装完成才应答。
+        控制面平台没有对应的安装包 → 409 `unsupported_platform`；下载或校验失败 → 502 `install_failed`。
+      responses:
+        '200':
+          description: 安装后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnePasswordStatus' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/mcp/servers/{name}:
     parameters:
       - name: name
@@ -16774,6 +16834,46 @@ components:
           x-enum-varnames: [PaymentsLinkServerStopped, PaymentsLinkServerStarting, PaymentsLinkServerRunning, PaymentsLinkServerFailed]
         url: { type: string, description: 只监听本机回环 }
         error: { type: string, description: 失败原因（含进程输出的末尾几行） }
+    OnePasswordStatus:
+      type: object
+      description: 1Password 代填登录的状态（不含任何凭据）
+      required: [cli]
+      properties:
+        cli: { $ref: '#/components/schemas/OnePasswordCli' }
+        account: { $ref: '#/components/schemas/OnePasswordAccount' }
+    OnePasswordCli:
+      type: object
+      description: 控制面使用的 `op` CLI
+      required: [managed, installable]
+      properties:
+        path: { type: string, description: 空 = 找不到 `op` }
+        version: { type: string }
+        managed: { type: boolean, description: '由 Oryn 安装在数据目录里；为假且有 path 时来自 PATH' }
+        installable: { type: boolean, description: '控制面平台有 Oryn 固定版本的安装包，可以安装或更新' }
+        pinnedVersion: { type: string, description: 安装或更新会装的版本 }
+    OnePasswordAccount:
+      type: object
+      description: 已连接的账号；没连接时省略
+      required: [address, email, signedIn]
+      properties:
+        address: { type: string, description: 登录地址，如 `my.1password.com` }
+        email: { type: string }
+        signedIn: { type: boolean, description: 最近一次登录或调用 `op` 成功 }
+        error: { type: string, description: 最近一次失败的原因（已去掉凭据） }
+        loginCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 最近一次列出的登录项数；未知时省略
+        checkedAt: { $ref: '#/components/schemas/TimestampMs' }
+    OnePasswordAccountInput:
+      type: object
+      required: [address, email, secretKey, password]
+      properties:
+        address: { type: string, minLength: 1, maxLength: 255, description: 登录地址，如 `my.1password.com` }
+        email: { type: string, minLength: 1, maxLength: 255 }
+        secretKey: { type: string, minLength: 1, maxLength: 128, description: Secret Key（`A3-` 开头） }
+        password: { type: string, minLength: 1, maxLength: 1024, description: 主密码 }
     PaymentsSettingsPatch:
       type: object
       properties:
@@ -24342,6 +24442,9 @@ components:
         `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
         游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
         runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+        `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
+        `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
+        只在 orbd 内用于经 CDP 填表，不回给 agent。
       enum:
         - hello
         - entries.cursors
@@ -24407,6 +24510,8 @@ components:
         - desktop.profile.list
         - desktop.profile.use
         - swap.probe
+        - login.list
+        - login.get
       x-enum-varnames:
         - MethodHello
         - MethodEntriesCursors
@@ -24472,6 +24577,8 @@ components:
         - MethodDesktopProfileList
         - MethodDesktopProfileUse
         - MethodSwapProbe
+        - MethodLoginList
+        - MethodLoginGet
     LinkCtlRequest:
       type: object
       required: [id, method, params]
@@ -25116,6 +25223,57 @@ components:
         proxy:
           type: string
           description: 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给
+    LinkCtlLoginListParams:
+      type: object
+      description: |
+        orbd→orynd：列出主人 1Password 里与 `url` 的站点匹配的登录项（只给元数据）。调用方线程须属于本 orb、`kind = work`、未归档，
+        且线程与所在 orb 都不是不可信的，否则 `forbidden`；没连接 1Password → `not_configured`；`url` 不是 http(s) → `invalid_params`；
+        `op` 调用失败 → `unavailable`。
+        匹配规则：登录项保存的网址与 `url` 规整后的 origin 严格相等（协议相同，没写协议的按 https；主机名相同；端口相同，补默认端口）。
+        子域名不算匹配，登录页在别的子域上时要在登录项里显式保存那个网址。
+      required: [threadId, url]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        url: { type: string, description: 浏览器里登录页的地址 }
+    LinkCtlLoginItem:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string, description: '`<vaultId>:<itemId>`' }
+        title: { type: string }
+        username: { type: string, description: 登录项的用户名；没有时省略 }
+    LinkCtlLoginListResult:
+      type: object
+      required: [origin, logins]
+      properties:
+        origin: { type: string, description: '`url` 规整后的 origin' }
+        logins:
+          type: array
+          description: 按标题排序
+          items: { $ref: '#/components/schemas/LinkCtlLoginItem' }
+    LinkCtlLoginGetParams:
+      type: object
+      description: |
+        orbd→orynd：取一条登录项的明文，供 orbd 经 CDP 填进 `url` 所在的页面。调用方与连接检查同 `LinkCtlLoginListParams`；
+        登录项不存在 → `not_found`；`url` 不匹配该登录项保存的网址 → `origin_mismatch`；`field = otp` 而登录项没有一次性密码 → `no_otp`。
+      required: [threadId, id, url, field]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        id: { type: string, description: '`LinkCtlLoginItem.id`' }
+        url: { type: string, description: 要填写的页面地址 }
+        field:
+          type: string
+          enum: [login, otp]
+          x-enum-varnames: [LoginFieldLogin, LoginFieldOtp]
+          description: '`login` 取用户名与密码；`otp` 取当前的一次性密码'
+    LinkCtlLoginGetResult:
+      type: object
+      required: [origin]
+      properties:
+        origin: { type: string, description: '`url` 规整后的 origin（orbd 填写前核对页面仍在这个 origin）' }
+        username: { type: string }
+        password: { type: string }
+        otp: { type: string }
     LinkCtlBoxCallParams:
       type: object
       description: M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。

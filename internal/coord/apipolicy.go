@@ -474,6 +474,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opDeny, deny(denyHuman), "putPaymentsSettings", "cancelLinkLogin", "signOutLink")
 	set("settings", opDeny, deny(denyCredential), "beginLinkLogin")
 	set("settings", opDeny, deny("use the alipay_wallet tool (alipay group) instead"), "alipayWallet")
+	// 1Password 代填登录：状态不含凭据；账号本身是凭据；断开与安装 op 要主人本人
+	set("settings", opRead, none, "getOnePassword")
+	set("settings", opDeny, deny(denyCredential), "putOnePasswordAccount")
+	set("settings", opDeny, deny(denyHuman), "deleteOnePasswordAccount", "installOnePasswordCli")
 	// M47 输入框常用语与习惯：数据是主人亲手发的原话，只在控制面与 Web 之间流动、不进模型
 	set("settings", opDeny, deny("the owner's composer phrases and learned habits stay between Oryn and the owner's client; only the owner manages them in Settings"),
 		"getComposerSettings", "putComposerSettings", "listComposerPhrases", "createComposerPhrase", "updateComposerPhrase",

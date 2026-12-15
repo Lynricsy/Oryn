@@ -47,7 +47,7 @@ var m2Tables = []string{
 	"devices", "entries", "entry_cursors", "entry_embeds", "gate_recipients", "gate_reviews", "gate_settings", "github_audit", "github_autoclose", "github_deliveries", "github_hooks", "github_identities",
 	"github_oauth_app", "github_oauth_states", "github_outbox", "github_prepare", "github_pulls", "github_releases", "github_repo_watches", "github_seen", "github_self_keys",
 	"github_self_writes", "github_sender_runs", "github_triggers", "github_watches", "host_tool_intents", "jobs", "main_messages", "mcp_oauth_credentials", "mcp_oauth_states", "memory_candidates", "memory_documents", "memory_endpoints",
-	"memory_models", "memory_projects", "memory_settings", "memory_stale_holds", "memory_stale_models", "memory_tombstones", "memory_usage", "notification_channels", "notification_deliveries", "notifications", "orb_desktops",
+	"memory_models", "memory_projects", "memory_settings", "memory_stale_holds", "memory_stale_models", "memory_tombstones", "memory_usage", "notification_channels", "notification_deliveries", "notifications", "onepassword_account", "orb_desktops",
 	"orb_events", "orb_repos", "orb_samples", "orb_services", "orb_setup_runs", "orbs", "owner", "owner_memory_changes", "owner_memory_chunks", "owner_memory_exclusions", "owner_memory_explicit",
 	"owner_memory_settings", "owner_memory_snapshots", "owner_memory_sources", "owner_memory_topic_versions", "owner_memory_topics", "passkeys", "payment_settings", "portal_sessions", "portal_shares",
 	"project_links", "project_prebuilds", "project_repos", "project_snapshots", "project_todos", "project_webhooks", "projects", "providers", "published_files", "push_subscriptions", "recovery_codes", "repo_commit_threads", "repo_pushes",

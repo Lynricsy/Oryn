@@ -2669,6 +2669,24 @@ func (e LinkCtlGithubPrepareReportParamsLevel) Valid() bool {
 	}
 }
 
+// Defines values for LinkCtlLoginGetParamsField.
+const (
+	LoginFieldLogin LinkCtlLoginGetParamsField = "login"
+	LoginFieldOtp   LinkCtlLoginGetParamsField = "otp"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlLoginGetParamsField enum.
+func (e LinkCtlLoginGetParamsField) Valid() bool {
+	switch e {
+	case LoginFieldLogin:
+		return true
+	case LoginFieldOtp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LinkCtlMethod.
 const (
 	MethodAgentStart          LinkCtlMethod = "agent.start"
@@ -2700,6 +2718,8 @@ const (
 	MethodLibraryPut          LinkCtlMethod = "library.put"
 	MethodLibrarySync         LinkCtlMethod = "library.sync"
 	MethodLinkedApply         LinkCtlMethod = "linked.apply"
+	MethodLoginGet            LinkCtlMethod = "login.get"
+	MethodLoginList           LinkCtlMethod = "login.list"
 	MethodMetricsSample       LinkCtlMethod = "metrics.sample"
 	MethodOmpHomeApply        LinkCtlMethod = "omphome.apply"
 	MethodPortalConfigure     LinkCtlMethod = "portal.configure"
@@ -2797,6 +2817,10 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodLibrarySync:
 		return true
 	case MethodLinkedApply:
+		return true
+	case MethodLoginGet:
+		return true
+	case MethodLoginList:
 		return true
 	case MethodMetricsSample:
 		return true
@@ -12977,6 +13001,70 @@ type LinkCtlLinkedRepoResult struct {
 	Ok       bool    `json:"ok"`
 }
 
+// LinkCtlLoginGetParams orbd→orynd：取一条登录项的明文，供 orbd 经 CDP 填进 `url` 所在的页面。调用方与连接检查同 `LinkCtlLoginListParams`；
+// 登录项不存在 → `not_found`；`url` 不匹配该登录项保存的网址 → `origin_mismatch`；`field = otp` 而登录项没有一次性密码 → `no_otp`。
+type LinkCtlLoginGetParams struct {
+	// Field `login` 取用户名与密码；`otp` 取当前的一次性密码
+	Field LinkCtlLoginGetParamsField `json:"field"`
+
+	// ID `LinkCtlLoginItem.id`
+	ID string `json:"id"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// URL 要填写的页面地址
+	URL string `json:"url"`
+}
+
+// LinkCtlLoginGetParamsField `login` 取用户名与密码；`otp` 取当前的一次性密码
+type LinkCtlLoginGetParamsField string
+
+// LinkCtlLoginGetResult defines model for LinkCtlLoginGetResult.
+type LinkCtlLoginGetResult struct {
+	// Origin `url` 规整后的 origin（orbd 填写前核对页面仍在这个 origin）
+	Origin   string  `json:"origin"`
+	Otp      *string `json:"otp,omitempty"`
+	Password *string `json:"password,omitempty"`
+	Username *string `json:"username,omitempty"`
+}
+
+// LinkCtlLoginItem defines model for LinkCtlLoginItem.
+type LinkCtlLoginItem struct {
+	// ID `<vaultId>:<itemId>`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+
+	// Username 登录项的用户名；没有时省略
+	Username *string `json:"username,omitempty"`
+}
+
+// LinkCtlLoginListParams orbd→orynd：列出主人 1Password 里与 `url` 的站点匹配的登录项（只给元数据）。调用方线程须属于本 orb、`kind = work`、未归档，
+// 且线程与所在 orb 都不是不可信的，否则 `forbidden`；没连接 1Password → `not_configured`；`url` 不是 http(s) → `invalid_params`；
+// `op` 调用失败 → `unavailable`。
+// 匹配规则：登录项保存的网址与 `url` 规整后的 origin 严格相等（协议相同，没写协议的按 https；主机名相同；端口相同，补默认端口）。
+// 子域名不算匹配，登录页在别的子域上时要在登录项里显式保存那个网址。
+type LinkCtlLoginListParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// URL 浏览器里登录页的地址
+	URL string `json:"url"`
+}
+
+// LinkCtlLoginListResult defines model for LinkCtlLoginListResult.
+type LinkCtlLoginListResult struct {
+	// Logins 按标题排序
+	Logins []LinkCtlLoginItem `json:"logins"`
+
+	// Origin `url` 规整后的 origin
+	Origin string `json:"origin"`
+}
+
 // LinkCtlMethod `ctl` 方法（括号内为方向与形态）：
 // `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 // `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
@@ -13022,6 +13110,9 @@ type LinkCtlLinkedRepoResult struct {
 // `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
 // 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
 // runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+// `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
+// `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
+// 只在 orbd 内用于经 CDP 填表，不回给 agent。
 type LinkCtlMethod string
 
 // LinkCtlMetricsSampleParams defines model for LinkCtlMetricsSampleParams.
@@ -13074,6 +13165,9 @@ type LinkCtlNotification struct {
 	// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
 	// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
 	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+	// `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
+	// `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
+	// 只在 orbd 内用于经 CDP 填表，不回给 agent。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -13388,6 +13482,9 @@ type LinkCtlRequest struct {
 	// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
 	// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
 	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+	// `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
+	// `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
+	// 只在 orbd 内用于经 CDP 填表，不回给 agent。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -15063,6 +15160,63 @@ type NtfyChannelConfig struct {
 
 // OmpFrame omp RPC 的命令、应答或帧，控制面不解释其内容。权威类型见 agent 仓库 `rpc-types.ts`。
 type OmpFrame map[string]interface{}
+
+// OnePasswordAccount 已连接的账号；没连接时省略
+type OnePasswordAccount struct {
+	// Address 登录地址，如 `my.1password.com`
+	Address string `json:"address"`
+
+	// CheckedAt UTC 毫秒时间戳
+	CheckedAt *TimestampMs `json:"checkedAt,omitempty"`
+	Email     string       `json:"email"`
+
+	// Error 最近一次失败的原因（已去掉凭据）
+	Error *string `json:"error,omitempty"`
+
+	// LoginCount 最近一次列出的登录项数；未知时省略
+	LoginCount *int64 `json:"loginCount,omitempty"`
+
+	// SignedIn 最近一次登录或调用 `op` 成功
+	SignedIn bool `json:"signedIn"`
+}
+
+// OnePasswordAccountInput defines model for OnePasswordAccountInput.
+type OnePasswordAccountInput struct {
+	// Address 登录地址，如 `my.1password.com`
+	Address string `json:"address"`
+	Email   string `json:"email"`
+
+	// Password 主密码
+	Password string `json:"password"`
+
+	// SecretKey Secret Key（`A3-` 开头）
+	SecretKey string `json:"secretKey"`
+}
+
+// OnePasswordCli 控制面使用的 `op` CLI
+type OnePasswordCli struct {
+	// Installable 控制面平台有 Oryn 固定版本的安装包，可以安装或更新
+	Installable bool `json:"installable"`
+
+	// Managed 由 Oryn 安装在数据目录里；为假且有 path 时来自 PATH
+	Managed bool `json:"managed"`
+
+	// Path 空 = 找不到 `op`
+	Path *string `json:"path,omitempty"`
+
+	// PinnedVersion 安装或更新会装的版本
+	PinnedVersion *string `json:"pinnedVersion,omitempty"`
+	Version       *string `json:"version,omitempty"`
+}
+
+// OnePasswordStatus 1Password 代填登录的状态（不含任何凭据）
+type OnePasswordStatus struct {
+	// Account 已连接的账号；没连接时省略
+	Account *OnePasswordAccount `json:"account,omitempty"`
+
+	// Cli 控制面使用的 `op` CLI
+	Cli OnePasswordCli `json:"cli"`
+}
 
 // OpsSettings 控制面运维参数（原始配置值，不做缺省换算）
 type OpsSettings struct {
@@ -23471,6 +23625,9 @@ type PutOwnerMemorySettingsJSONRequestBody = OwnerMemorySettingsUpdate
 // PinOwnerMemoryTopicVersionJSONRequestBody defines body for PinOwnerMemoryTopicVersion for application/json ContentType.
 type PinOwnerMemoryTopicVersionJSONRequestBody = OwnerMemoryTopicPin
 
+// PutOnePasswordAccountJSONRequestBody defines body for PutOnePasswordAccount for application/json ContentType.
+type PutOnePasswordAccountJSONRequestBody = OnePasswordAccountInput
+
 // AlipayWalletJSONRequestBody defines body for AlipayWallet for application/json ContentType.
 type AlipayWalletJSONRequestBody = AlipayWalletRequest
 
@@ -27790,6 +27947,18 @@ type ServerInterface interface {
 	// ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 	// (GET /api/v1/owner-memory/topics/{topicId}/versions)
 	ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
+	// DeleteOnePasswordAccount 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备）
+	// (DELETE /api/v1/passwords/onepassword)
+	DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request)
+	// GetOnePassword 1Password 代填登录的状态
+	// (GET /api/v1/passwords/onepassword)
+	GetOnePassword(w http.ResponseWriter, r *http.Request)
+	// PutOnePasswordAccount 连接或更换 1Password 账号（只接受主人的网页会话或设备）
+	// (PUT /api/v1/passwords/onepassword)
+	PutOnePasswordAccount(w http.ResponseWriter, r *http.Request)
+	// InstallOnePasswordCli 安装或更新控制面使用的 `op` CLI（只接受主人的网页会话或设备）
+	// (POST /api/v1/passwords/onepassword/install)
+	InstallOnePasswordCli(w http.ResponseWriter, r *http.Request)
 	// GetPayments Bots 付款后端（支付宝 AI 付、Link 钱包）的状态
 	// (GET /api/v1/payments)
 	GetPayments(w http.ResponseWriter, r *http.Request)
@@ -30520,6 +30689,30 @@ func (_ Unimplemented) RefreshOwnerMemoryTopic(w http.ResponseWriter, r *http.Re
 // ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 // (GET /api/v1/owner-memory/topics/{topicId}/versions)
 func (_ Unimplemented) ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteOnePasswordAccount 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备）
+// (DELETE /api/v1/passwords/onepassword)
+func (_ Unimplemented) DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOnePassword 1Password 代填登录的状态
+// (GET /api/v1/passwords/onepassword)
+func (_ Unimplemented) GetOnePassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutOnePasswordAccount 连接或更换 1Password 账号（只接受主人的网页会话或设备）
+// (PUT /api/v1/passwords/onepassword)
+func (_ Unimplemented) PutOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InstallOnePasswordCli 安装或更新控制面使用的 `op` CLI（只接受主人的网页会话或设备）
+// (POST /api/v1/passwords/onepassword/install)
+func (_ Unimplemented) InstallOnePasswordCli(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -41693,6 +41886,62 @@ func (siw *ServerInterfaceWrapper) ListOwnerMemoryTopicVersions(w http.ResponseW
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteOnePasswordAccount operation middleware
+func (siw *ServerInterfaceWrapper) DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteOnePasswordAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOnePassword operation middleware
+func (siw *ServerInterfaceWrapper) GetOnePassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOnePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutOnePasswordAccount operation middleware
+func (siw *ServerInterfaceWrapper) PutOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutOnePasswordAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InstallOnePasswordCli operation middleware
+func (siw *ServerInterfaceWrapper) InstallOnePasswordCli(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InstallOnePasswordCli(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetPayments operation middleware
 func (siw *ServerInterfaceWrapper) GetPayments(w http.ResponseWriter, r *http.Request) {
 
@@ -49208,6 +49457,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/payments/link/account", wrapper.SignOutLink)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/passwords/onepassword", wrapper.DeleteOnePasswordAccount)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/passwords/onepassword", wrapper.GetOnePassword)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/passwords/onepassword", wrapper.PutOnePasswordAccount)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/passwords/onepassword/install", wrapper.InstallOnePasswordCli)
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/mcp/servers/{name}", wrapper.PutMcpServer)

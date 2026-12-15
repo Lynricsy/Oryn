@@ -107,7 +107,7 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
   <img alt="线程右面板的桌面页签：左侧对话里有 desktop_record 开始与停止的工具卡，右侧远程桌面里终端窗口叠在代码编辑器之上，画面下方居中一条任务栏，依次为 Chromium、终端、代码编辑器、文件管理器、文本编辑器与 LibreOffice。" src="docs/assets/desktop-dock-light.png" width="100%">
 </picture>
 
-任务栏内置 Chromium、终端、VSCodium、文件管理器、文本编辑器和 LibreOffice。Agent 可以操作桌面应用，用 `desktop_record` 把演示录成视频发回对话。需要保留登录态时，选用[浏览器 Profile](docs/features.md#浏览器-profile)；可按 Profile 或线程指定[出口代理](docs/features.md#浏览器出口代理)，代理失败不会退回直连。
+任务栏内置 Chromium、终端、VSCodium、文件管理器、文本编辑器和 LibreOffice。Agent 可以操作桌面应用，用 `desktop_record` 把演示录成视频发回对话。需要保留登录态时，选用[浏览器 Profile](docs/features.md#浏览器-profile)；可按 Profile 或线程指定[出口代理](docs/features.md#浏览器出口代理)，代理失败不会退回直连。连上 1Password 后，Agent 遇到登录页可以用 `browser_login` [代填用户名、密码与两步验证码](docs/features.md#1password-代填登录)，模型看不到密码。
 
 ## 执行环境
 

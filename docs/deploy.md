@@ -1634,3 +1634,12 @@ link:
 
 - 支付宝：在设置页点「管理」取得支付宝里管理、关闭 AI 付的入口，也可以直接在支付宝里关闭；之后删除 `alipay.home`，结束 PayGuard 进程。
 - Link：在设置页点「退出」删除本机凭据，再到 Link App 里撤销这台设备的连接。
+
+## 19. 1Password 代填登录
+
+线程里的 Agent 可以把主人 1Password 里的登录项代填进 orb 桌面浏览器，行为见 [features.md「1Password 代填登录」](features.md#1password-代填登录)。在「设置 → 密码」里安装 `op`、连接账号即可，不用重启 orynd。
+
+- **`op` CLI**：设置页的「安装」从 1Password 官方下载 Oryn 固定版本（当前 2.43.0，linux/amd64 与 linux/arm64），核对 sha256 后放进 `<data_dir>/onepassword/bin/op`。其它平台或不想由 Oryn 安装时，自己把 `op` 装进 orynd 的 PATH（systemd 单元的 `PATH` 里，例如 `/usr/local/bin/op`）。控制面要能访问 `cache.agilebits.com`（安装）与账号的登录地址（如 `my.1password.com`）。
+- **账号**：填登录地址、邮箱、Secret Key 与主密码，控制面登录一次成功才保存；Secret Key 与主密码用数据目录里的主密钥加密存在数据库里。开启了两步验证的 1Password 账号无法无人值守登录。
+- **本机文件**：`<data_dir>/onepassword/` 下有 `op` 的配置与 HOME（0700），`op` 在里面登记了这台控制面设备。systemd 单元的 `ProtectSystem=strict` 只要求它在 `ReadWritePaths`（数据目录）里，已满足。
+- **备份与撤销**：数据库里的密文离开主密钥无法解开，备份时与 `master.key` 一样处理。要撤销，在设置页点「断开」（删除保存的账号并让 `op` 忘掉账号），再到 1Password 网页的「已授权设备」里移除这台控制面。

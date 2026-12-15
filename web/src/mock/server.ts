@@ -104,6 +104,7 @@ import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
+import { MockOnePassword } from "./onepassword";
 import { handleOrbFetch, seedLinkedRepo } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
@@ -798,6 +799,8 @@ export class MockServer {
 	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
 	readonly antigravity = new MockAntigravity();
 	readonly payments = new MockPayments();
+	/** 1Password 代填登录：`op` CLI 状态、连接账号、断开与安装。 */
+	readonly onePassword = new MockOnePassword();
 	/** MCP 授权（M43）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
 	readonly mcpOAuth = new MockMcpOAuth({
 		projectExists: (id) => this.projects.some((x) => x.id === id),
@@ -2014,6 +2017,8 @@ export class MockServer {
 		if (agyRes) return agyRes;
 		const paymentsRes = await this.payments.handle(req, p, m);
 		if (paymentsRes) return paymentsRes;
+		const onePasswordRes = await this.onePassword.handle(req, p, m);
+		if (onePasswordRes) return onePasswordRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",

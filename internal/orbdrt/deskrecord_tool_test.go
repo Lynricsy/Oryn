@@ -20,6 +20,8 @@ func TestDesktopRecordTool(t *testing.T) {
 	}
 	require.Contains(t, names, "desktop_ask_user", "oryn-orb.ts 里应能解析出桌面工具")
 	assert.Contains(t, names, "desktop_record")
+	assert.Contains(t, names, "browser_login")
+	assert.Contains(t, string(src), "registerBrowserLogin(pi)")
 	for _, s := range []string{`"desktop.record.start"`, `"desktop.record.stop"`, "registerDesktopRecord(pi)", "desktop_record start"} {
 		assert.Contains(t, string(src), s)
 	}

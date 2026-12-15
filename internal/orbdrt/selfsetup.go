@@ -156,6 +156,8 @@ func (r *Runtime) handleSock(ctx context.Context, method string, params json.Raw
 	case orbsock.MethodDesktopStatus, orbsock.MethodDesktopBrowserStart, orbsock.MethodDesktopBrowserStop,
 		orbsock.MethodDesktopRecordStart, orbsock.MethodDesktopRecordStop:
 		return r.handleDesktopSock(ctx, method)
+	case orbsock.MethodLoginList, orbsock.MethodLoginFill:
+		return r.handleLoginSock(ctx, method, params)
 	case orbsock.MethodLibraryPut:
 		return r.libraryPut(ctx, params)
 	case orbsock.MethodArtifactCall:
