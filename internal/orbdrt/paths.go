@@ -8,6 +8,16 @@ import (
 	"strings"
 )
 
+// escapes 报告 filepath.Rel / filepath.Clean 得到的相对路径 rel 是否跳出了基准目录（`..` 或以 `../` 开头，
+// 分隔符按本机：Windows 上是 `..\`）。
+func escapes(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// wirePath 是发给控制面的路径形式：分隔符一律为 `/`（Windows 上 `C:\a\b` → `C:/a/b`，Unix 上原样）。
+// 入站路径不需要反向转换：Windows 上 filepath.IsAbs / filepath.Clean 都接受正斜杠。
+func wirePath(p string) string { return filepath.ToSlash(p) }
+
 // validThreadID 是 agent.start 与附件接口共用的线程 id 校验：非空、不含路径分隔符、不是 `.` / `..`
 // （线程 id 会成为 $HOME/.oryn 下的目录名）。
 func validThreadID(id string) bool {
@@ -44,7 +54,7 @@ func (r *Runtime) safePath(p string) (string, error) {
 		return "", err
 	}
 	rel, err := filepath.Rel(home, real)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+	if err != nil || rel == "." || escapes(rel) {
 		return "", fmt.Errorf("path %q is outside $HOME", p)
 	}
 	return abs, nil
@@ -78,7 +88,7 @@ func relUnder(base, rel string) (string, error) {
 		return "", fmt.Errorf("invalid relative path %q", rel)
 	}
 	clean := filepath.Clean(rel)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+	if clean == "." || escapes(clean) {
 		return "", fmt.Errorf("invalid relative path %q", rel)
 	}
 	return filepath.Join(base, clean), nil

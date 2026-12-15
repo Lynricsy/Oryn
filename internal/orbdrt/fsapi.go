@@ -37,7 +37,7 @@ func etagFor(fi fs.FileInfo) string {
 // entryFor 由 Lstat 结果构造 FsEntry；符号链接带 target 与（指向 root 之内时的）targetType。
 func (r *Runtime) entryFor(root, abs string, fi fs.FileInfo) apigen.FsEntry {
 	e := apigen.FsEntry{
-		Path:  abs,
+		Path:  wirePath(abs),
 		Name:  filepath.Base(abs),
 		Size:  fi.Size(),
 		Mtime: fi.ModTime().UnixMilli(),
@@ -112,7 +112,7 @@ func (r *Runtime) handleFsRoots(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out := apigen.FsRoots{Home: root, Workdir: wd}
+	out := apigen.FsRoots{Home: wirePath(root), Workdir: wirePath(wd)}
 	if r.runner == nil {
 		out.Linked = r.readyLinkedMounts() // M53：克隆成功的关联仓库
 	}
@@ -253,7 +253,7 @@ func (r *Runtime) handleFsList(w http.ResponseWriter, req *http.Request) {
 	for i, k := range kept {
 		entries[i] = k.entry
 	}
-	res := apigen.FsListing{Path: abs, Entries: entries, Truncated: truncated}
+	res := apigen.FsListing{Path: wirePath(abs), Entries: entries, Truncated: truncated}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -638,7 +638,7 @@ func entryPath(abs string) (string, error) {
 // within 报告 p 是否等于 dir 或位于其下。
 func within(p, dir string) bool {
 	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	return err == nil && !escapes(rel)
 }
 
 // confineDir 解析 fs/list 与 fs/file 可选的 confine 查询参数（artifact 的 files 能力用的只读视图）：必须是已存在

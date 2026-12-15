@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"maps"
 	"os/exec"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // loginEnvTimeout 是求登录 shell 环境的上限；超时或失败时沿用原环境（测试可调小）。
@@ -29,6 +31,10 @@ var loginShellSkip = map[string]bool{"_": true, "SHLVL": true, "PWD": true, "OLD
 // ~/.bashrc 的快照，不读 profile，agent 进程环境就是命令的基础环境。base 中的键在登录 shell 里
 // 被删掉的，结果中同样删除；失败时返回 base 的副本。
 func loginEnv(ctx context.Context, dir string, base map[string]string) map[string]string {
+	if runtime.GOOS == "windows" {
+		// Windows 没有登录 shell 与 profile：进程环境就是用户环境。
+		return maps.Clone(base)
+	}
 	ctx, cancel := context.WithTimeout(ctx, loginEnvTimeout)
 	defer cancel()
 	// bash 按 base 的 PATH 在可信目录里解析（不经 $HOME 下的 PATH 项，见 binpath.go）。
@@ -39,13 +45,13 @@ func loginEnv(ctx context.Context, dir string, base map[string]string) map[strin
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	// 独立进程组：超时时连同 profile 拉起的后代一起杀掉
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = loginEnvWaitDelay
 	err := cmd.Run()
 	if cmd.Process != nil {
 		// bash 已退出；组里剩下的只可能是 profile 留下的后台进程，它们不该随 agent / 脚本存活
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(cmd.Process.Pid)
 	}
 	// ErrWaitDelay：bash 正常退出（`env -0` 已写完），只是后代仍占着 stdout，输出可用
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {

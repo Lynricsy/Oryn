@@ -228,7 +228,7 @@ func (r *Runtime) rewriteRunnerSSHConfig() error {
 		}
 	}
 	slices.Sort(names)
-	auth := fmt.Sprintf("  IdentityFile ${%s}\n  IdentitiesOnly yes\n  UserKnownHostsFile \"%s\"\n", envSSHKey, r.runnerKnownHosts())
+	auth := fmt.Sprintf("  IdentityFile ${%s}\n  IdentitiesOnly yes\n  UserKnownHostsFile \"%s\"\n", envSSHKey, wirePath(r.runnerKnownHosts()))
 	var cf strings.Builder
 	cf.WriteString("# 由 Oryn 生成，每次下发都会重写\n")
 	for _, n := range names {

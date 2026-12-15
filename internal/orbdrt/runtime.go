@@ -1419,7 +1419,8 @@ func (r *Runtime) baseEnv() map[string]string {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "ORYN_ORB_TOKEN" || k == "ORYN_RUNNER_TOKEN" {
+		// 键为空的是 Windows 的各盘当前目录（`=C:=C:\…`），不是真正的变量，不往下传。
+		if !ok || k == "" || k == "ORYN_ORB_TOKEN" || k == "ORYN_RUNNER_TOKEN" {
 			continue
 		}
 		env[k] = v

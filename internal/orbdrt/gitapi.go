@@ -505,8 +505,9 @@ func (r *Runtime) gitStatusOf(ctx context.Context, scopeRoot, wd string, q gitQu
 	if err != nil {
 		return apigen.GitStatus{}, err
 	}
+	root := wirePath(loc.top)
 	res := apigen.GitStatus{
-		Repo: true, Root: &loc.top, Base: st.base, Scope: apigen.GitScope(q.scope), Files: files, Truncated: truncated,
+		Repo: true, Root: &root, Base: st.base, Scope: apigen.GitScope(q.scope), Files: files, Truncated: truncated,
 	}
 	if st.branch != "" {
 		res.Branch = &st.branch
