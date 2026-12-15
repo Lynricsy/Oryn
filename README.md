@@ -117,6 +117,9 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
 | Sysbox | 非特权 UID 映射，容器里可跑 `dockerd` | 需要 Docker-in-Docker 的项目 |
 | Firecracker | 独立内核的 microVM | 不可信代码、需要内核级隔离 |
 | 本机 Runner | 你自己机器上的普通用户进程，跑 Oryn Core，配置不含密钥 | 本地目录、本地硬件 |
+| 桌面 App 本机 Agent | 同本机 Runner，由桌面 App 托管，随 App 启停 | 不想配 provider / Docker：在这台电脑的任意目录里直接开线程 |
+
+**桌面 App 本机 Agent**：新建线程时在执行位置里选「这台电脑 → 选择文件夹…」，或在「设置 → 桌面应用」打开「在这台电脑上运行线程」。App 从所连服务器下载同版本的 `orbd`，以本设备身份登记一台 runner 并作为子进程托管；这台 runner 可以在这台电脑上的**任意绝对路径**开线程（不设目录清单，权限即你的系统用户权限，不另加审批），手机等其它客户端也能看到这些线程，并能用「其他路径…」继续开新线程。App 退出即离线，期间的消息排队；吊销设备或更换服务器时这台 runner 一并删除。支持 Linux x64 / arm64、Apple 芯片 macOS、Windows x64，详见 [docs/desktop.md](docs/desktop.md#日常使用)。
 
 工作线程默认使用新 orb。项目可以在 `.oryn/setup` 里安装依赖，在 `.oryn/resume` 里做唤醒后的快速检查。开启[项目快照与预热池](docs/features.md#项目快照与预热池)后，后台会跟随基线分支预构建，新线程可以直接使用准备好的环境。分叉线程时可以共用原环境，也可以复制一份独立修改。
 
@@ -308,7 +311,7 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
 | 平台 | 形态 | 亮点 |
 |---|---|---|
 | 浏览器 | Web / PWA | 无需安装 |
-| Windows / macOS / Linux | Tauri 2 桌面 App | 无系统标题栏，macOS 原生红绿灯；托盘、全局快捷键、`oryn://` 深链接、开机自启（可隐藏窗口） |
+| Windows / macOS / Linux | Tauri 2 桌面 App | 无系统标题栏，macOS 原生红绿灯；托盘、全局快捷键、`oryn://` 深链接、开机自启（可隐藏窗口）；[本机 Agent](docs/desktop.md#日常使用)：在这台电脑的任意目录里开线程，不需要服务器有 Docker 或 orb |
 | Android | Tauri 2 App（`foss` / `gms`） | 沉浸式全面屏；端到端加密推送：`foss` 走 UnifiedPush，`gms` 配对即经官方推送网关走 FCM；通知上直接作答 |
 | iOS | Tauri 2 App（[TestFlight](https://testflight.apple.com/join/8QRYdUua)） | iOS 26 原生 Liquid Glass：系统底栏悬浮在内容之上，页头视图菜单是系统液态玻璃菜单，标题菜单从胶囊里形变展开；iPhone Duo（iOS 27.1+）合上与展开横放时页头按钮和分区竖排进相机一侧的原生竖栏，折叠展开不重载页面；APNs 推送经官方网关，见 [附录 A](docs/mobile.md#附录-aios) |
 | 终端 | `oryn` CLI | `thread attach` 流式交互，`sync` 把远端改动实时镜像到本机 |
