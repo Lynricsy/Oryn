@@ -541,6 +541,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/self/runner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 桌面 App 取得绑定到本设备的 runner 并换发令牌（本机 Agent）
+         * @description 只接受 `kind = desktop` 的设备令牌（Bearer `odt_…`）；其它主体（含网页会话、cli / mobile 设备）返回 403 `forbidden`。
+         *     设备已有在用的 runner → 换发令牌（旧 `ort_` 立即失效、旧 link 被踢下线）；没有 → 以设备名新建一台（重名时加后缀）。
+         *     令牌只在本响应中出现；吊销设备时它的 runner 一并删除。
+         */
+        post: operations["ensureDeviceRunner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}": {
         parameters: {
             query?: never;
@@ -1374,6 +1396,43 @@ export interface paths {
         post?: never;
         /** 删除 runner：令牌立即失效、其 orb 进入 `deleted`；线程保留转录（`orbId` 置空，只读） */
         delete: operations["deleteRunner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runner-dist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 控制面内嵌的各平台 orbd（与控制面同版本，桌面 App 的本机 Agent 用） */
+        get: operations["getRunnerDist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runner-dist/{platform}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `<os>-<arch>`，如 `linux-x64`、`darwin-arm64`、`windows-x64` */
+                platform: string;
+            };
+            cookie?: never;
+        };
+        /** 下载某平台的 orbd 可执行文件（解压后的字节；没有该平台 → 404 `not_found`） */
+        get: operations["downloadRunnerDist"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14993,6 +15052,8 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             /** @description 最近一次 link 在线的时间 */
             lastSeenAt?: components["schemas"]["TimestampMs"];
+            /** @description 由桌面 App 托管并绑定到该设备；手动建立的省略 */
+            deviceId?: components["schemas"]["DeviceId"];
         };
         RunnerList: {
             runners: components["schemas"]["Runner"][];
@@ -15005,6 +15066,24 @@ export interface components {
             runner: components["schemas"]["Runner"];
             /** @description `ort_…`，只显示这一次 */
             token: string;
+        };
+        /** @description 控制面内嵌的 orbd（桌面 App 的本机 Agent 从所连服务器取同版本 orbd） */
+        RunnerDist: {
+            /** @description 控制面版本（内嵌的 orbd 与之相同） */
+            version: string;
+            /** @description 按 `platform` 排序 */
+            platforms: components["schemas"]["RunnerDistPlatform"][];
+        };
+        RunnerDistPlatform: {
+            /** @description `<os>-<arch>`，如 `linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64` */
+            platform: string;
+            /** @description 解压后可执行文件的 SHA-256（小写十六进制） */
+            sha256: string;
+            /**
+             * Format: int64
+             * @description 解压后可执行文件的字节数
+             */
+            size: number;
         };
         /**
          * @description `createThread` 的 `executor.kind = runner` 未要求 worktree、未给 `shareDir`，而该目录已是其它未归档线程的工作目录时的 409 体（M11b）。
@@ -15059,7 +15138,7 @@ export interface components {
              */
             kind: "runner";
             runnerId: components["schemas"]["ProviderId"];
-            /** @description 绝对路径，须等于或位于 runner 声明的某个目录之下 */
+            /** @description 绝对路径；runner 上报 `any-dir` 时任意，否则须在其声明的目录之下。Windows 上用正斜杠形式（`C:/Users/a/proj`） */
             dir: string;
             worktree?: components["schemas"]["ThreadExecutorRunnerWorktree"];
             /** @description 为真时允许与其它线程共用同一工作目录（不检查 `dir_in_use`） */
@@ -19081,6 +19160,7 @@ export interface components {
              *     `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
              *     M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
              *     M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
+             *     桌面本机 Agent 起：`any-dir`（runner 服务任意绝对目录，而不只是 `--dir` 声明的；只由带 `--any-dir` 的 runner 上报）。
              *     缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
              */
             features?: string[];
@@ -21208,6 +21288,27 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    ensureDeviceRunner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 绑定到本设备的 runner 与新令牌 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     revokeDevice: {
         parameters: {
             query?: never;
@@ -22540,6 +22641,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRunnerDist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本与可下载的平台（没有内嵌任何平台时为空数组） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerDist"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    downloadRunnerDist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `<os>-<arch>`，如 `linux-x64`、`darwin-arm64`、`windows-x64` */
+                platform: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 可执行文件字节；响应头 `X-Oryn-Sha256` 为其 SHA-256（小写十六进制） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
             };
             default: components["responses"]["Error"];
         };

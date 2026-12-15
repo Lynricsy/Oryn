@@ -11,8 +11,18 @@ INSERT INTO providers (id, name, token_hash, driver, created_at) VALUES (@id, @n
 UPDATE providers SET disabled_at = @disabled_at, token_hash = @token_hash
 WHERE id = @id AND driver = 'runner' AND disabled_at IS NULL;
 
+-- device_id: the desktop device that manages this runner (NULL for runners created by hand).
 -- name: CreateRunner :exec
-INSERT INTO runners (provider_id, orb_id) VALUES (@provider_id, @orb_id);
+INSERT INTO runners (provider_id, orb_id, device_id) VALUES (@provider_id, @orb_id, sqlc.narg(device_id));
+
+-- The live (provider not disabled) runner bound to a desktop device.
+-- name: GetLiveRunnerByDevice :one
+SELECT r.* FROM runners r JOIN providers p ON p.id = r.provider_id
+WHERE r.device_id = CAST(@device_id AS TEXT) AND p.disabled_at IS NULL;
+
+-- Re-issuing a device runner's token: swap token_hash (the old ort_ token stops working at once). 0 rows = not live.
+-- name: RotateRunnerToken :execrows
+UPDATE providers SET token_hash = @token_hash WHERE id = @id AND driver = 'runner' AND disabled_at IS NULL;
 
 -- name: GetRunnerByProvider :one
 SELECT * FROM runners WHERE provider_id = @provider_id;
@@ -22,7 +32,7 @@ SELECT * FROM runners WHERE orb_id = @orb_id;
 
 -- REST list: runners whose provider is not disabled (deleted), with the provider name and the orb's state / versions.
 -- name: ListRunners :many
-SELECT r.provider_id, r.orb_id, r.hostname, r.os, r.arch, r.dirs, r.features, r.last_seen_at,
+SELECT r.provider_id, r.orb_id, r.hostname, r.os, r.arch, r.dirs, r.features, r.last_seen_at, r.device_id,
        p.name, p.created_at, o.state AS orb_state, o.orbd_version, o.agent_version
 FROM runners r
 JOIN providers p ON p.id = r.provider_id

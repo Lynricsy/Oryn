@@ -280,7 +280,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
 		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")
-	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner")
+	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner", "ensureDeviceRunner")
+	set("orbs", opDeny, deny("only the desktop app fetches the runner binary"), "getRunnerDist", "downloadRunnerDist")
 
 	// desktop
 	set("desktop", opRead, none, "listBrowserProfiles")

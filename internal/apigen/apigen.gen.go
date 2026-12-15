@@ -12892,6 +12892,7 @@ type LinkCtlHelloParams struct {
 	// `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
 	// M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
 	// M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
+	// 桌面本机 Agent 起：`any-dir`（runner 服务任意绝对目录，而不只是 `--dir` 声明的；只由带 `--any-dir` 的 runner 上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
 	Features    []string `json:"features,omitempty"`
 	OrbdVersion string   `json:"orbdVersion"`
@@ -18836,6 +18837,9 @@ type Runner struct {
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
 
+	// DeviceID 由桌面 App 托管并绑定到该设备；手动建立的省略
+	DeviceID *DeviceID `json:"deviceId,omitempty"`
+
 	// Dirs 最近一次 hello 上报的目录；从未接入时为空
 	Dirs []RunnerDir `json:"dirs"`
 
@@ -18888,6 +18892,27 @@ type RunnerDir struct {
 
 	// Path 解析符号链接后的绝对路径
 	Path string `json:"path"`
+}
+
+// RunnerDist 控制面内嵌的 orbd（桌面 App 的本机 Agent 从所连服务器取同版本 orbd）
+type RunnerDist struct {
+	// Platforms 按 `platform` 排序
+	Platforms []RunnerDistPlatform `json:"platforms"`
+
+	// Version 控制面版本（内嵌的 orbd 与之相同）
+	Version string `json:"version"`
+}
+
+// RunnerDistPlatform defines model for RunnerDistPlatform.
+type RunnerDistPlatform struct {
+	// Platform `<os>-<arch>`，如 `linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`
+	Platform string `json:"platform"`
+
+	// Sha256 解压后可执行文件的 SHA-256（小写十六进制）
+	Sha256 string `json:"sha256"`
+
+	// Size 解压后可执行文件的字节数
+	Size int64 `json:"size"`
 }
 
 // RunnerList defines model for RunnerList.
@@ -20186,7 +20211,7 @@ type ThreadExecutorOrbKind string
 
 // ThreadExecutorRunner 在 runner 上执行（M11b）：工作目录为 `dir`，或在 `dir`（须是 git 仓库）旁新建的 worktree
 type ThreadExecutorRunner struct {
-	// Dir 绝对路径，须等于或位于 runner 声明的某个目录之下
+	// Dir 绝对路径；runner 上报 `any-dir` 时任意，否则须在其声明的目录之下。Windows 上用正斜杠形式（`C:/Users/a/proj`）
 	Dir  string                   `json:"dir"`
 	Kind ThreadExecutorRunnerKind `json:"kind"`
 
@@ -27542,6 +27567,9 @@ type ServerInterface interface {
 	// GetDevicePairing 查看待批准的配对请求（需网页会话）
 	// (GET /api/v1/devices/pair/{code})
 	GetDevicePairing(w http.ResponseWriter, r *http.Request, code string)
+	// EnsureDeviceRunner 桌面 App 取得绑定到本设备的 runner 并换发令牌（本机 Agent）
+	// (POST /api/v1/devices/self/runner)
+	EnsureDeviceRunner(w http.ResponseWriter, r *http.Request)
 	// RevokeDevice 吊销设备（之后该令牌请求返回 401）
 	// (DELETE /api/v1/devices/{id})
 	RevokeDevice(w http.ResponseWriter, r *http.Request, id DeviceIDPath)
@@ -28202,6 +28230,12 @@ type ServerInterface interface {
 	// UnarchiveRoom 取消归档房间（未归档时原样返回）
 	// (POST /api/v1/rooms/{id}/unarchive)
 	UnarchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// GetRunnerDist 控制面内嵌的各平台 orbd（与控制面同版本，桌面 App 的本机 Agent 用）
+	// (GET /api/v1/runner-dist)
+	GetRunnerDist(w http.ResponseWriter, r *http.Request)
+	// DownloadRunnerDist 下载某平台的 orbd 可执行文件（解压后的字节；没有该平台 → 404 `not_found`）
+	// (GET /api/v1/runner-dist/{platform})
+	DownloadRunnerDist(w http.ResponseWriter, r *http.Request, platform string)
 	// ListRunners runner 列表（不含已删除）
 	// (GET /api/v1/runners)
 	ListRunners(w http.ResponseWriter, r *http.Request)
@@ -29882,6 +29916,12 @@ func (_ Unimplemented) GetDevicePairing(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// EnsureDeviceRunner 桌面 App 取得绑定到本设备的 runner 并换发令牌（本机 Agent）
+// (POST /api/v1/devices/self/runner)
+func (_ Unimplemented) EnsureDeviceRunner(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // RevokeDevice 吊销设备（之后该令牌请求返回 401）
 // (DELETE /api/v1/devices/{id})
 func (_ Unimplemented) RevokeDevice(w http.ResponseWriter, r *http.Request, id DeviceIDPath) {
@@ -31199,6 +31239,18 @@ func (_ Unimplemented) MarkRoomRead(w http.ResponseWriter, r *http.Request, id R
 // UnarchiveRoom 取消归档房间（未归档时原样返回）
 // (POST /api/v1/rooms/{id}/unarchive)
 func (_ Unimplemented) UnarchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRunnerDist 控制面内嵌的各平台 orbd（与控制面同版本，桌面 App 的本机 Agent 用）
+// (GET /api/v1/runner-dist)
+func (_ Unimplemented) GetRunnerDist(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadRunnerDist 下载某平台的 orbd 可执行文件（解压后的字节；没有该平台 → 404 `not_found`）
+// (GET /api/v1/runner-dist/{platform})
+func (_ Unimplemented) DownloadRunnerDist(w http.ResponseWriter, r *http.Request, platform string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37496,6 +37548,20 @@ func (siw *ServerInterfaceWrapper) GetDevicePairing(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetDevicePairing(w, r, code)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EnsureDeviceRunner operation middleware
+func (siw *ServerInterfaceWrapper) EnsureDeviceRunner(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EnsureDeviceRunner(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -44387,6 +44453,46 @@ func (siw *ServerInterfaceWrapper) UnarchiveRoom(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetRunnerDist operation middleware
+func (siw *ServerInterfaceWrapper) GetRunnerDist(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunnerDist(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadRunnerDist operation middleware
+func (siw *ServerInterfaceWrapper) DownloadRunnerDist(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "platform" -------------
+	var platform string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "platform", chi.URLParam(r, "platform"), &platform, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "platform", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadRunnerDist(w, r, platform)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRunners operation middleware
 func (siw *ServerInterfaceWrapper) ListRunners(w http.ResponseWriter, r *http.Request) {
 
@@ -48721,6 +48827,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/devices", wrapper.ListDevices)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/devices/self/runner", wrapper.EnsureDeviceRunner)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/devices/{id}", wrapper.RevokeDevice)
 	})
 	r.Group(func(r chi.Router) {
@@ -48878,6 +48987,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/runners/{id}", wrapper.DeleteRunner)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/runner-dist", wrapper.GetRunnerDist)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/runner-dist/{platform}", wrapper.DownloadRunnerDist)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads", wrapper.ListThreads)

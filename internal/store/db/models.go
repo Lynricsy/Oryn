@@ -1721,14 +1721,15 @@ type RoomMessage struct {
 }
 
 type Runner struct {
-	ProviderID string `json:"providerId"`
-	OrbID      string `json:"orbId"`
-	Hostname   string `json:"hostname"`
-	Os         string `json:"os"`
-	Arch       string `json:"arch"`
-	Dirs       string `json:"dirs"`
-	Features   string `json:"features"`
-	LastSeenAt *int64 `json:"lastSeenAt"`
+	ProviderID string  `json:"providerId"`
+	OrbID      string  `json:"orbId"`
+	Hostname   string  `json:"hostname"`
+	Os         string  `json:"os"`
+	Arch       string  `json:"arch"`
+	Dirs       string  `json:"dirs"`
+	Features   string  `json:"features"`
+	LastSeenAt *int64  `json:"lastSeenAt"`
+	DeviceID   *string `json:"deviceId"`
 }
 
 type Sandbox struct {

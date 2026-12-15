@@ -10,16 +10,18 @@ import (
 )
 
 const createRunner = `-- name: CreateRunner :exec
-INSERT INTO runners (provider_id, orb_id) VALUES (?1, ?2)
+INSERT INTO runners (provider_id, orb_id, device_id) VALUES (?1, ?2, ?3)
 `
 
 type CreateRunnerParams struct {
-	ProviderID string `json:"providerId"`
-	OrbID      string `json:"orbId"`
+	ProviderID string  `json:"providerId"`
+	OrbID      string  `json:"orbId"`
+	DeviceID   *string `json:"deviceId"`
 }
 
+// device_id: the desktop device that manages this runner (NULL for runners created by hand).
 func (q *Queries) CreateRunner(ctx context.Context, arg CreateRunnerParams) error {
-	_, err := q.db.ExecContext(ctx, createRunner, arg.ProviderID, arg.OrbID)
+	_, err := q.db.ExecContext(ctx, createRunner, arg.ProviderID, arg.OrbID, arg.DeviceID)
 	return err
 }
 
@@ -48,8 +50,31 @@ func (q *Queries) CreateRunnerProvider(ctx context.Context, arg CreateRunnerProv
 	return err
 }
 
+const getLiveRunnerByDevice = `-- name: GetLiveRunnerByDevice :one
+SELECT r.provider_id, r.orb_id, r.hostname, r.os, r.arch, r.dirs, r.features, r.last_seen_at, r.device_id FROM runners r JOIN providers p ON p.id = r.provider_id
+WHERE r.device_id = CAST(?1 AS TEXT) AND p.disabled_at IS NULL
+`
+
+// The live (provider not disabled) runner bound to a desktop device.
+func (q *Queries) GetLiveRunnerByDevice(ctx context.Context, deviceID string) (Runner, error) {
+	row := q.db.QueryRowContext(ctx, getLiveRunnerByDevice, deviceID)
+	var i Runner
+	err := row.Scan(
+		&i.ProviderID,
+		&i.OrbID,
+		&i.Hostname,
+		&i.Os,
+		&i.Arch,
+		&i.Dirs,
+		&i.Features,
+		&i.LastSeenAt,
+		&i.DeviceID,
+	)
+	return i, err
+}
+
 const getRunnerByOrb = `-- name: GetRunnerByOrb :one
-SELECT provider_id, orb_id, hostname, os, arch, dirs, features, last_seen_at FROM runners WHERE orb_id = ?1
+SELECT provider_id, orb_id, hostname, os, arch, dirs, features, last_seen_at, device_id FROM runners WHERE orb_id = ?1
 `
 
 func (q *Queries) GetRunnerByOrb(ctx context.Context, orbID string) (Runner, error) {
@@ -64,12 +89,13 @@ func (q *Queries) GetRunnerByOrb(ctx context.Context, orbID string) (Runner, err
 		&i.Dirs,
 		&i.Features,
 		&i.LastSeenAt,
+		&i.DeviceID,
 	)
 	return i, err
 }
 
 const getRunnerByProvider = `-- name: GetRunnerByProvider :one
-SELECT provider_id, orb_id, hostname, os, arch, dirs, features, last_seen_at FROM runners WHERE provider_id = ?1
+SELECT provider_id, orb_id, hostname, os, arch, dirs, features, last_seen_at, device_id FROM runners WHERE provider_id = ?1
 `
 
 func (q *Queries) GetRunnerByProvider(ctx context.Context, providerID string) (Runner, error) {
@@ -84,12 +110,13 @@ func (q *Queries) GetRunnerByProvider(ctx context.Context, providerID string) (R
 		&i.Dirs,
 		&i.Features,
 		&i.LastSeenAt,
+		&i.DeviceID,
 	)
 	return i, err
 }
 
 const listRunners = `-- name: ListRunners :many
-SELECT r.provider_id, r.orb_id, r.hostname, r.os, r.arch, r.dirs, r.features, r.last_seen_at,
+SELECT r.provider_id, r.orb_id, r.hostname, r.os, r.arch, r.dirs, r.features, r.last_seen_at, r.device_id,
        p.name, p.created_at, o.state AS orb_state, o.orbd_version, o.agent_version
 FROM runners r
 JOIN providers p ON p.id = r.provider_id
@@ -107,6 +134,7 @@ type ListRunnersRow struct {
 	Dirs         string  `json:"dirs"`
 	Features     string  `json:"features"`
 	LastSeenAt   *int64  `json:"lastSeenAt"`
+	DeviceID     *string `json:"deviceId"`
 	Name         string  `json:"name"`
 	CreatedAt    int64   `json:"createdAt"`
 	OrbState     string  `json:"orbState"`
@@ -133,6 +161,7 @@ func (q *Queries) ListRunners(ctx context.Context) ([]ListRunnersRow, error) {
 			&i.Dirs,
 			&i.Features,
 			&i.LastSeenAt,
+			&i.DeviceID,
 			&i.Name,
 			&i.CreatedAt,
 			&i.OrbState,
@@ -202,6 +231,24 @@ type RevokeRunnerProviderParams struct {
 // stops working at once; the name stays taken, like a disabled provider). 0 rows = not a live runner.
 func (q *Queries) RevokeRunnerProvider(ctx context.Context, arg RevokeRunnerProviderParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, revokeRunnerProvider, arg.DisabledAt, arg.TokenHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const rotateRunnerToken = `-- name: RotateRunnerToken :execrows
+UPDATE providers SET token_hash = ?1 WHERE id = ?2 AND driver = 'runner' AND disabled_at IS NULL
+`
+
+type RotateRunnerTokenParams struct {
+	TokenHash string `json:"tokenHash"`
+	ID        string `json:"id"`
+}
+
+// Re-issuing a device runner's token: swap token_hash (the old ort_ token stops working at once). 0 rows = not live.
+func (q *Queries) RotateRunnerToken(ctx context.Context, arg RotateRunnerTokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rotateRunnerToken, arg.TokenHash, arg.ID)
 	if err != nil {
 		return 0, err
 	}

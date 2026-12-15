@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/clientip"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/runnerdist"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/version"
 	"github.com/Lynricsy/Oryn/internal/webui"
@@ -32,6 +33,8 @@ type Deps struct {
 	Portal func(http.Handler) http.Handler
 	// FrameSrc 是 SPA CSP 的 frame-src 源（portal 泛域名；未启用为空）。
 	FrameSrc string
+	// RunnerDist 是分发给桌面 App 本机 Agent 的 orbd（nil = 没有，列表为空、下载 404）。
+	RunnerDist runnerdist.Source
 }
 
 // Server 实现 apigen.ServerInterface。各领域在自己的文件里为 *Server 实现方法，

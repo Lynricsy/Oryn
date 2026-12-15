@@ -237,6 +237,9 @@ type Service struct {
 	idle  atomic.Pointer[config.Idle]
 	snaps atomic.Pointer[config.Snapshots]
 
+	// deviceRunnerMu 串行化 EnsureDeviceRunner / DeleteDeviceRunner（同一设备的「查找 → 新建 / 换令牌」不并发）。
+	deviceRunnerMu sync.Mutex
+
 	mu      sync.Mutex
 	links   map[string]*orbLink
 	linkGen uint64

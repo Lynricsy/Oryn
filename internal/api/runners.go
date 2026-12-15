@@ -1,10 +1,12 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
 
@@ -49,6 +51,39 @@ func (s *Server) CreateRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusCreated, apigen.RunnerCreated{Runner: runner, Token: token})
+}
+
+// EnsureDeviceRunner 实现 POST /api/v1/devices/self/runner：桌面 App 的本机 Agent 取得绑定到本设备的 runner 与新令牌
+// （每次调用都换发，旧令牌立即失效）。只接受桌面设备令牌；ort_ 令牌只在本响应中出现。
+func (s *Server) EnsureDeviceRunner(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	const denied = "只有桌面 App 的设备令牌可以托管本机 runner"
+	if p.Kind != auth.KindDevice {
+		WriteError(w, http.StatusForbidden, "forbidden", denied)
+		return
+	}
+	svc, ok := s.orbsSvc(w)
+	if !ok {
+		return
+	}
+	dev, err := s.Store.Q.GetDevice(r.Context(), p.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		writeOrbErr(w, err)
+		return
+	}
+	if err != nil || dev.Kind != "desktop" {
+		WriteError(w, http.StatusForbidden, "forbidden", denied)
+		return
+	}
+	runner, token, err := svc.EnsureDeviceRunner(r.Context(), dev.ID, dev.Name)
+	if err != nil {
+		writeOrbErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.RunnerCreated{Runner: runner, Token: token})
 }
 
 // DeleteRunner 实现 DELETE /api/v1/runners/{id}：令牌立即失效、orb 进入 deleted，线程保留转录。
