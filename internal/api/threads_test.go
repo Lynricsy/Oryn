@@ -82,6 +82,20 @@ func newThreadsEnv(t *testing.T) *threadsEnv {
 	return &threadsEnv{t: t, st: st, svc: svc, srv: srv, dir: dir}
 }
 
+// putBlob 登记一个 blob 并写入其文件，返回 sha256。线程服务启动后的首轮回收会扫一遍 blob 目录、删掉没有行的文件；
+// 产品代码在 blobMu 下发布文件与行，测试绕过了这把锁，所以必须先登记行再写文件，否则扫尾可能恰好落在
+// 「文件已写、行未插」之间，把文件当孤儿删掉，之后的 GET 只能 404（blob file missing）。
+func (e *threadsEnv) putBlob(t *testing.T, data []byte, mime string) string {
+	t.Helper()
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	require.NoError(t, e.st.Q.InsertBlob(context.Background(), db.InsertBlobParams{Sha256: sha, Size: int64(len(data)), Mime: mime, CreatedAt: 1}))
+	path := filepath.Join(e.dir, "data", "blobs", sha[:2], sha)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	return sha
+}
+
 func (e *threadsEnv) do(method, path string, body any) (int, []byte) {
 	e.t.Helper()
 	var rd io.Reader
@@ -186,14 +200,10 @@ func TestGetBlob(t *testing.T) {
 	e := newThreadsEnv(t)
 	data := []byte("\x89PNG\r\n\x1a\nfake image")
 	sum := sha256.Sum256(data)
-	sha := hex.EncodeToString(sum[:])
-	code, _ := e.do("GET", "/api/v1/blobs/"+sha, nil)
+	code, _ := e.do("GET", "/api/v1/blobs/"+hex.EncodeToString(sum[:]), nil)
 	assert.Equal(t, 404, code)
 
-	path := filepath.Join(e.dir, "data", "blobs", sha[:2], sha)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, data, 0o600))
-	require.NoError(t, e.st.Q.InsertBlob(context.Background(), db.InsertBlobParams{Sha256: sha, Size: int64(len(data)), Mime: "image/png", CreatedAt: 1}))
+	sha := e.putBlob(t, data, "image/png")
 	resp, err := http.Get(e.srv.URL + "/api/v1/blobs/" + sha)
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -218,12 +228,7 @@ func TestGetBlobContentTypeWhitelist(t *testing.T) {
 	}
 	for i, c := range cases {
 		data := []byte(fmt.Sprintf("blob %d", i))
-		sum := sha256.Sum256(data)
-		sha := hex.EncodeToString(sum[:])
-		path := filepath.Join(e.dir, "data", "blobs", sha[:2], sha)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		require.NoError(t, os.WriteFile(path, data, 0o600))
-		require.NoError(t, e.st.Q.InsertBlob(context.Background(), db.InsertBlobParams{Sha256: sha, Size: int64(len(data)), Mime: c.mime, CreatedAt: 1}))
+		sha := e.putBlob(t, data, c.mime)
 		resp, err := http.Get(e.srv.URL + "/api/v1/blobs/" + sha)
 		require.NoError(t, err)
 		b, _ := io.ReadAll(resp.Body)

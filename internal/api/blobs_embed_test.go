@@ -2,12 +2,8 @@ package api_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,12 +33,7 @@ func TestGetBlobInlinesRegisteredMedia(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			data := []byte("media bytes of " + c.name)
-			sum := sha256.Sum256(data)
-			sha := hex.EncodeToString(sum[:])
-			path := filepath.Join(e.dir, "data", "blobs", sha[:2], sha)
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			require.NoError(t, os.WriteFile(path, data, 0o600))
-			require.NoError(t, e.st.Q.InsertBlob(ctx, db.InsertBlobParams{Sha256: sha, Size: int64(len(data)), Mime: c.sniffed, CreatedAt: 1}))
+			sha := e.putBlob(t, data, c.sniffed)
 			if c.registered != "" {
 				_, err := e.st.Q.InsertEntryEmbed(ctx, db.InsertEntryEmbedParams{ThreadID: tid, EntryID: "a1", Target: c.name, Sha256: sha,
 					Size: int64(len(data)), Mime: c.registered, CreatedAt: 1})
