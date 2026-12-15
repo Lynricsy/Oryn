@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"syscall"
 	"testing"
 	"time"
 
@@ -154,7 +153,7 @@ func TestRewriteAskImagesFormatsAndLimit(t *testing.T) {
 func TestRewriteAskImagesSkipsFIFO(t *testing.T) {
 	r, session, outside := askImgEnv(t)
 	p := filepath.Join(outside, "pipe.png")
-	require.NoError(t, syscall.Mkfifo(p, 0o644))
+	require.NoError(t, mkfifo(t, p, 0o644))
 	doc := `<img src="` + p + `">`
 	done := make(chan bool, 1)
 	go func() {

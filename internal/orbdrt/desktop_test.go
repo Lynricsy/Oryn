@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -262,7 +261,7 @@ func TestDesktopDisplaySupervision(t *testing.T) {
 	assert.NotContains(t, procEnv(t, pid), "DISPLAY=:1", "Xvnc itself runs without DISPLAY")
 
 	// 杀掉 Xvnc：显示失效，退避后恢复。
-	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(pid))
 	e.wait("display lost", displayIs(false))
 	e.wait("display back", displayIs(true))
 	assert.NotEqual(t, pid, e.xvncPid())
@@ -381,7 +380,7 @@ func TestDesktopBrowserLifecycle(t *testing.T) {
 
 	// 浏览器自己退出：回到 stopped，不自动重启。
 	e.wait("browser running again", browserIs(apigen.OrbBrowserStatusRunning))
-	require.NoError(t, syscall.Kill(e.rt.desk.browserPid(), syscall.SIGKILL))
+	require.NoError(t, killProcess(e.rt.desk.browserPid()))
 	e.wait("browser stopped", browserIs(apigen.OrbBrowserStatusStopped))
 	assert.Zero(t, e.rt.desk.browserPid())
 }
@@ -440,7 +439,7 @@ func TestDeskStream(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, payload, got, "1MiB round trip through the RFB socket")
 
-	require.NoError(t, syscall.Kill(e.xvncPid(), syscall.SIGKILL))
+	require.NoError(t, killProcess(e.xvncPid()))
 	e.wait("display lost", displayIs(false))
 	_, rep = openDesk(t, e.cp)
 	assert.False(t, rep.Ok)

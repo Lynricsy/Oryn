@@ -318,7 +318,7 @@ func TestAgentCrashRestart(t *testing.T) {
 	waitAgentStream(t, cp)
 	i, _ := cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 
-	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(pid))
 	j, raw := cp.waitNotif(t, i, "agent.status", statusIs(thread1, "exited"))
 	var s apigen.LinkCtlAgentStatusParams
 	require.NoError(t, json.Unmarshal(raw, &s))
@@ -361,7 +361,7 @@ func TestAgentStopDuringRestartBackoff(t *testing.T) {
 	pid := startAgent(t, cp, thread1, nil)
 	waitAgentStream(t, cp)
 	i, _ := cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
-	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(pid))
 	j, raw := cp.waitNotif(t, i, "agent.status", statusIs(thread1, "exited"))
 	var s apigen.LinkCtlAgentStatusParams
 	require.NoError(t, json.Unmarshal(raw, &s))

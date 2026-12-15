@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 func TestLoginEnvAppliesProfile(t *testing.T) {
@@ -63,7 +63,7 @@ func TestLoginEnvBackgroundChildDoesNotHang(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil }, 2*time.Second, 20*time.Millisecond,
+	require.Eventually(t, func() bool { return !procgroup.Alive(pid) }, 2*time.Second, 20*time.Millisecond,
 		"profile 留下的后台进程应被杀掉")
 }
 

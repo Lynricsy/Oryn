@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -108,7 +107,7 @@ func TestSnapshotRejectsUnsuitableTargets(t *testing.T) {
 	require.NoError(t, os.Truncate(big, embedref.MaxBytes+1)) // 稀疏文件：超限在打开前就判出
 	edge := write("edge.webm", nil)
 	require.NoError(t, os.Truncate(edge, embedref.MaxBytes))
-	require.NoError(t, syscall.Mkfifo(filepath.Join(wd, "pipe.png"), 0o644))
+	require.NoError(t, mkfifo(t, filepath.Join(wd, "pipe.png"), 0o644))
 	require.NoError(t, os.Mkdir(filepath.Join(wd, "dir.png"), 0o755))
 	require.NoError(t, os.Symlink(ok, filepath.Join(wd, "link.gif")))
 

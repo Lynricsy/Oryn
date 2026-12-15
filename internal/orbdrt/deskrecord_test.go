@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -134,7 +133,7 @@ func TestDeskRecordDisplayLost(t *testing.T) {
 
 	started, err := rr.start(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, syscall.Kill(e.xvncPid(), syscall.SIGKILL))
+	require.NoError(t, killProcess(e.xvncPid()))
 	e.wait("display lost", displayIs(false))
 	require.Eventually(t, func() bool { return !rr.active() }, 10*time.Second, 10*time.Millisecond)
 

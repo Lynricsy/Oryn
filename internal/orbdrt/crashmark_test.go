@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -138,7 +137,7 @@ func TestAgentCrashMidTurnMarksSession(t *testing.T) {
 	sendCmd(t, st, `{"id":"c1","type":"prompt","message":"go"}`)
 	fr.until(t, "tool_execution_start")
 
-	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(pid))
 	_, raw := cp.waitNotif(t, i, "agent.status", statusIs(thread1, "exited"))
 	var s apigen.LinkCtlAgentStatusParams
 	require.NoError(t, json.Unmarshal(raw, &s))

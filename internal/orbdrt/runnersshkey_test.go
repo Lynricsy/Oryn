@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -84,7 +83,7 @@ func TestRunnerThreadSSHKey(t *testing.T) {
 
 	// 崩溃自重启沿用同一把、同一路径
 	require.NoError(t, os.Remove(filepath.Join(dump, thread1+".json")))
-	require.NoError(t, syscall.Kill(r1.Pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(r1.Pid))
 	j, _ := f.cp.waitNotif(t, i, "agent.status", statusIs(thread1, "exited"))
 	f.cp.waitNotif(t, j, "agent.status", statusIs(thread1, "ready"))
 	assert.Equal(t, priv, readFile(t, keyPath))

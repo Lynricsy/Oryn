@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 func appIDs(apps []deskApp) []string {
@@ -176,7 +176,7 @@ func TestDeskAppsLaunch(t *testing.T) {
 	t.Cleanup(func() {
 		for _, id := range []string{"terminal", "vscode"} {
 			for _, r := range e.fakeAppRuns(id) {
-				_ = syscall.Kill(-r.Pid, syscall.SIGKILL)
+				_ = procgroup.Kill(r.Pid)
 			}
 		}
 	})

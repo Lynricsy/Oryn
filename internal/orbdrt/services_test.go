@@ -27,9 +27,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// testBin 是测试二进制自身的路径；受管服务测试以 ORBD_TEST_HELPER=<mode> 把它当服务进程运行。
-var testBin string
-
 // runServiceHelper 是测试二进制的辅助模式（TestMain 见到 ORBD_TEST_HELPER 时调用，不返回）：
 // serve 在 127.0.0.1:$PORT 上起 HTTP 服务；crash 立即以 3 退出；env 把环境写到 $ORBD_TEST_ENV_OUT 后照常 serve；
 // gated 先以只读打开 FIFO $ORBD_TEST_GATE（测试以写打开它之前一直阻塞），之后照常 serve。
@@ -435,7 +432,7 @@ func TestServiceSupervision(t *testing.T) {
 	// TCP 探测：有 portal 的服务先 starting，端口连通后 running。helper 在测试打开门控 FIFO 之前不监听端口，
 	// 因此 Start 返回时一定仍是 starting；starting → running 的顺序由状态回调验证。
 	gate := filepath.Join(t.TempDir(), "gate")
-	require.NoError(t, syscall.Mkfifo(gate, 0o600))
+	require.NoError(t, mkfifo(t, gate, 0o600))
 	o := e.start(orbsock.ServiceStartParams{Name: "tcp", Command: new(helperCmd("gated", "ORBD_TEST_GATE="+shellQuote(gate))), Portal: true})
 	assert.Equal(t, apigen.OrbServiceStatusStarting, o.Status)
 	e.wait("tcp", statusIsSvc(apigen.OrbServiceStatusStarting))
@@ -456,7 +453,7 @@ func TestServiceSupervision(t *testing.T) {
 	// 无需探测的服务一拉起即 running；进程被杀 → backoff → running 且 restarts=1。
 	e.start(orbsock.ServiceStartParams{Name: "plain", Command: new(helperCmd("serve"))})
 	first := e.wait("plain", runningWithPid)
-	require.NoError(t, syscall.Kill(*first.Pid, syscall.SIGKILL))
+	require.NoError(t, killProcess(*first.Pid))
 	e.wait("plain", func(o apigen.OrbService) bool { return o.Status == apigen.OrbServiceStatusBackoff && o.Restarts == 1 })
 	second := e.wait("plain", func(o apigen.OrbService) bool { return runningWithPid(o) && *o.Pid != *first.Pid })
 	assert.Equal(t, 1, second.Restarts)
