@@ -92,7 +92,9 @@ describe("BotPatrolCard", () => {
 		expect(screen.getByRole("switch")).not.toBeChecked();
 		expect(screen.getByText("现在看一眼").closest("button")).toBeDisabled();
 		expect(
-			server.patrol.suggestions.filter((s) => s.status === "open"),
+			server.patrol.suggestions.filter(
+				(s) => s.botId === M44_IDS.researcher && s.status === "open",
+			),
 		).toHaveLength(0);
 		fireEvent.click(
 			within(screen.getByTestId("bot-patrol")).getByText("恢复默认"),

@@ -261,8 +261,6 @@
 		"upcoming": "Coming up",
 		"events": "Waiting for events",
 		"schedules": "Schedules",
-		"followUps": "Follow-ups",
-		"manageFollowUps": "Manage",
 		"action": {
 			"confirm": "wants you to confirm",
 			"gate": "wants your approval",
@@ -305,13 +303,29 @@
 		"running_one": "{{count}} running",
 		"running_other": "{{count}} running",
 		"revealWorkers": "Show the threads it dispatched in the sidebar",
-		"waiting": "Waiting on you",
-		"noWaiting": "Nothing is waiting on you",
+		"more": "Now panel actions",
+		"needsYou": "Needs you",
+		"inProgress": "In progress",
+		"scheduled_one": "{{count}} scheduled task",
+		"scheduled_other": "{{count}} scheduled tasks",
+		"manageFollowUps": "Manage follow-ups",
+		"empty": "Nothing yet. What it does will show up here.",
+		"timeline": {
+			"ownerUntitled": "You sent a message",
+			"from": "Message from {{name}}",
+			"report": "“{{name}}” {{words}}",
+			"quoted": " “{{name}}”",
+			"and": ", ",
+			"working": "Working on it…",
+			"quiet": "Looked, didn't disturb you",
+			"earlier": "Earlier activity is in the main conversation"
+		},
 		"workersWaiting_one": "Plus {{count}} dispatched thread waiting on you",
 		"workersWaiting_other": "Plus {{count}} dispatched threads waiting on you",
 		"inDock_one": "Plus {{count}} in the composer on the left",
 		"inDock_other": "Plus {{count}} in the composer on the left",
 		"computer": "Its computer",
+		"computerLabel": "Its computer: {{state}}",
 		"computerError": "Couldn't read the computer's status",
 		"computerState": {
 			"unused": "Doesn't use a computer",
@@ -327,20 +341,12 @@
 			"failed": "Failed to start"
 		},
 		"shared": "Shared",
-		"sharedHint": "Shared with the other Bots that use the shared computer",
-		"noUpcoming": "Nothing scheduled",
 		"pausedReminders_one": "{{count}} reminder paused",
-		"pausedReminders_other": "{{count}} reminders paused",
-		"notesEmpty": "No notes yet",
-		"notesUnsaved": "Unsaved"
+		"pausedReminders_other": "{{count}} reminders paused"
 	},
 	"workItems": {
-		"title": "Items",
-		"new": "New",
 		"newLong": "New item",
-		"empty": "No items yet. The bot records what it commits to deliver as items; you can add one too.",
 		"group": {
-			"active": "In progress",
 			"planned": "Planned",
 			"closed": "Closed"
 		},
@@ -354,7 +360,8 @@
 			"canceled": "Canceled"
 		},
 		"waitingFor": "Waiting for: {{note}}",
-		"doneMeansLine": "Done when: {{text}}",
+		"suggestion": "Suggestion",
+		"suggestionHint": "Patrol has a suggestion for this item",
 		"stale_one": "Quiet for {{count}} day",
 		"stale_other": "Quiet for {{count}} days",
 		"needsYou": "Needs you",
@@ -10152,7 +10159,6 @@
 			"startedUntitled": "You started from a suggestion"
 		},
 		"suggestion": {
-			"group": "Suggestions",
 			"start": "Start",
 			"dismiss": "Not now",
 			"showAsk": "See what it sends",

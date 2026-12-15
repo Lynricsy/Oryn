@@ -1,8 +1,9 @@
 /**
  * 右栏「事项」与事项对话框（M49）。数据走 mock 后端（`mock/workitems.ts` 的夹具）。
- * - 分组：只有「在做的」默认展开，每组先 5 行、「再显示 N 个」；行里有完成标准、链接摘要、没动静、「在等你」。
+ * - 右栏「进行中」：在做的先 5 件、「再显示 N 个」；计划中、已关闭各折成一行入口；每件两行以内，第二行是一句最新状态
+ *   （在等什么 / 没动静 / 链接摘要），完成标准只在对话框里；「在等你」。
  * - 「在等你」：对得上右栏里的等你卡就聚焦它，派出的线程退成线程页深链。
- * - 全空时一句空态 +「新建事项」，建好后打开它。
+ * - 一件都没有时整段不显示；「…」菜单里「新建事项」，建好后打开它。
  * - 对话框：链接视图（线程站内、PR 外链、未读取如实写）、时间线、评论；关闭被守卫拦下时列出未完成的工作并可「仍要关闭」；
  *   版本冲突提示刷新；等待必须写等什么。
  */
@@ -93,37 +94,43 @@ async function patch(n: number, body: Record<string, unknown>) {
 }
 
 describe("WorkItemsSection（右栏）", () => {
-	it("三组里只有「在做的」默认展开；先 5 行，「再显示 N 个」展开其余；行里写完成标准、链接摘要与没动静；站内打开的关闭即后退", async () => {
+	it("进行中：先 5 件、「再显示 N 个」；计划中 / 已关闭折成一行；每件一句最新状态、不写完成标准；站内打开的关闭即后退", async () => {
 		mount(
 			<div data-testid="bot-side">
 				<BotSide botId="bot_primary" threadId={M9_IDS.main} column />
 			</div>,
 		);
 		const section = await screen.findByTestId("bot-side-items");
-		const active = await within(section).findByText("在做的");
-		const group = active.closest("[data-work-item-group]") as HTMLElement;
-		await waitFor(() =>
-			expect(group.querySelectorAll("[data-work-item]")).toHaveLength(5),
-		);
+		expect(within(section).getByRole("heading")).toHaveTextContent("进行中");
+		const list = section.querySelector("ul") as HTMLElement;
+		const active = () => list.querySelectorAll(":scope > [data-work-item]");
+		await waitFor(() => expect(active()).toHaveLength(5));
 		// 在等你的在前
-		const first = group.querySelector("[data-work-item]") as HTMLElement;
-		expect(first.dataset.workItem).toBe(String(M49_ITEM_IDS.release));
-		const more = within(group).getByRole("button", { name: "再显示 3 个" });
-		fireEvent.click(more);
-		expect(group.querySelectorAll("[data-work-item]")).toHaveLength(8);
-		// 计划的、已关闭的默认收起
-		for (const name of ["计划的", "已关闭的"]) {
-			const head = within(section).getByText(name).closest("button");
+		expect((active()[0] as HTMLElement).dataset.workItem).toBe(
+			String(M49_ITEM_IDS.release),
+		);
+		fireEvent.click(
+			within(section).getByRole("button", { name: "再显示 3 个" }),
+		);
+		expect(active()).toHaveLength(8);
+		// 计划中、已关闭各一行入口，默认收起；点开就地列出
+		for (const g of ["planned", "closed"]) {
+			const head = section.querySelector(
+				`[data-work-item-group="${g}"] > button`,
+			);
 			expect(head).toHaveAttribute("aria-expanded", "false");
 		}
-		const release = rowOf(M49_ITEM_IDS.release);
-		expect(release).toHaveTextContent(
-			"完成标准：v2.3 打了 tag，发布说明发出去，staging 跑一晚没有新报错",
+		fireEvent.click(
+			section.querySelector(
+				'[data-work-item-group="planned"] > button',
+			) as HTMLElement,
 		);
+		expect(rowOf(19)).toBeTruthy();
+		const release = rowOf(M49_ITEM_IDS.release);
+		expect(release).not.toHaveTextContent("完成标准");
 		expect(release).toHaveTextContent("1 个线程在跑·PR #141 CI 失败");
 		expect(rowOf(M49_ITEM_IDS.nightly)).toHaveTextContent("4 天没动静");
 		expect(rowOf(17)).toHaveTextContent("在等：等上游合并");
-		expect(rowOf(17)).toHaveTextContent("PR #2211 未读取");
 		// 不列 worker：行里没有线程标题
 		expect(release).not.toHaveTextContent("定时对话框两种模式");
 		// 点行打开事项对话框（主线页里只改 ?item=）
@@ -171,10 +178,12 @@ describe("WorkItemsSection（右栏）", () => {
 		);
 	});
 
-	it("一件都没有：一句空态 +「新建事项」，建好后打开它", async () => {
-		mount(<BotSide botId={M46_IDS.writer} threadId={M9_IDS.main} column />);
-		const empty = await screen.findByTestId("bot-side-items-empty");
-		fireEvent.click(within(empty).getByRole("button", { name: "新建事项" }));
+	it("一件都没有：整段不显示；「…」菜单里新建事项，建好后打开它", async () => {
+		mount(<BotSide botId={M46_IDS.writer} threadId="T-writer-main" column />);
+		expect(await screen.findByTestId("bot-side-empty")).toBeVisible();
+		expect(screen.queryByTestId("bot-side-items")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "现场操作" }));
+		fireEvent.click(await screen.findByRole("menuitem", { name: "新建事项" }));
 		const title = await screen.findByPlaceholderText(/要交付的一件事/);
 		fireEvent.change(title, { target: { value: "写周报" } });
 		fireEvent.click(screen.getByTestId("work-item-create-submit"));

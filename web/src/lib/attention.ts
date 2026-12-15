@@ -87,7 +87,7 @@ export function waitingAnswerOf(w: AttentionWaiting): WaitingAnswer {
 }
 
 /** 本地日期的零点（毫秒）。 */
-function dayStart(ts: number): number {
+export function dayStart(ts: number): number {
 	const d = new Date(ts);
 	d.setHours(0, 0, 0, 0);
 	return d.getTime();

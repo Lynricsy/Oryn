@@ -1,6 +1,7 @@
 /**
- * 右栏的一行事项（M49）：状态点、编号、标题；等待中写在等什么；完成标准一行；链接摘要（「2 个线程在跑 · PR #41 CI 失败」）
- * 与「N 天没动静」。整行点开事项对话框（`useWorkItemLink`）。
+ * 右栏的一行事项（M49）：两行以内——状态点、编号、标题；第二行是一句最新状态：等待中写在等什么，否则「N 天没动静」，
+ * 否则链接摘要（「2 个线程在跑 · PR #41 CI 失败」）。完成标准等字段只在事项对话框里。整行点开事项对话框（`useWorkItemLink`）。
+ * 巡视对这件事项的建议（「事项 #N 超过 3 天没动静」）不单独成卡：第二行行尾一个「建议」小钮，点开建议详情（开始 / 不要了）。
  * 派生的「在等你」是行尾一个强调色 chip（叠在整行链接之上，不嵌套）：点了在右栏里找 id 对得上的等你卡（确认卡按
  * `confirmationId`），找到就只滚最近的滚动区把它露出来并聚焦；找不到（派出的线程不成卡、卡在左边输入坞里、卡已答完）就退成深链——
  * 卡片按「等你的」聚合里的同一张卡的「去处理」地址，线程到线程页，都对不上时打开事项。
@@ -13,6 +14,7 @@ import { type AttentionWaiting, waitingHref } from "../../lib/attention";
 import { motionAllowed } from "../../lib/motion";
 import { indexStore } from "../../state/stores";
 import { StatusDot } from "../ui/data";
+import { Icon } from "../ui/icons";
 import { useOpenWorkItem, useWorkItemLink } from "./item-link";
 import {
 	type LinkSummaryPart,
@@ -100,12 +102,15 @@ export function WorkItemRow({
 	item,
 	now,
 	waiting,
+	onSuggestion,
 }: {
 	item: WorkItem;
 	/** 「没动静」的基准（调用方的分钟钟） */
 	now: number;
 	/** 这个 Bot 的等你项（「在等你」退成深链时找卡用） */
 	waiting: readonly AttentionWaiting[];
+	/** 有对这件事项的建议时：点行内「建议」打开它 */
+	onSuggestion?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const link = useWorkItemLink(item.number);
@@ -114,6 +119,8 @@ export function WorkItemRow({
 	const rowRef = useRef<HTMLLIElement>(null);
 	const parts = linkSummary(item);
 	const stale = staleDays(item, now);
+	const closed = item.status === "done" || item.status === "canceled";
+	const note = item.status === "waiting" ? item.waitNote : "";
 	const jump = () => {
 		// 右栏范围内找卡：并排与窄屏标签都在 `[data-testid=bot-side]` 里
 		const root =
@@ -134,7 +141,7 @@ export function WorkItemRow({
 		>
 			<Link
 				{...link}
-				className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-3 py-2 text-left transition-colors duration-150 hover:bg-hover"
+				className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-3 py-1.5 text-left transition-colors duration-150 hover:bg-hover"
 			>
 				<span className="grid h-5 w-5 shrink-0 place-items-center">
 					<StatusDot
@@ -142,41 +149,39 @@ export function WorkItemRow({
 						label={t(`workItems.status.${item.status}`)}
 					/>
 				</span>
-				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<span className="flex min-w-0 flex-1 flex-col">
 					<span className="flex min-w-0 items-baseline gap-1.5">
-						<span className="shrink-0 text-faint text-xs tabular-nums">
+						<span className="shrink-0 text-2xs text-faint tabular-nums">
 							#{item.number}
 						</span>
 						<span
-							className={`min-w-0 flex-1 truncate text-sm ${item.status === "canceled" ? "text-muted line-through decoration-faint" : "text-fg"}`}
+							className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${closed ? "text-muted" : "text-fg"} ${item.status === "canceled" ? "line-through decoration-faint" : ""}`}
 						>
 							{item.title}
 						</span>
 						{item.needsYou && (
 							// 给行尾的「在等你」chip 让出位置
-							<span aria-hidden className="w-16 shrink-0" />
+							<span aria-hidden className="w-14 shrink-0" />
 						)}
 					</span>
-					{item.status === "waiting" && item.waitNote && (
-						<span className="line-clamp-2 break-words text-muted text-xs">
-							{t("workItems.waitingFor", { note: item.waitNote })}
-						</span>
-					)}
-					{item.doneMeans.trim() && (
-						<span
-							data-work-item-done=""
-							className="truncate text-faint text-xs"
-							title={item.doneMeans}
-						>
-							{t("workItems.doneMeansLine", {
-								text: item.doneMeans.split("\n")[0],
-							})}
-						</span>
-					)}
-					{(parts.length > 0 || stale > 0) && (
+					{note ? (
 						<span
 							data-work-item-summary=""
-							className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-faint text-xs"
+							className="truncate text-muted text-xs leading-4"
+						>
+							{t("workItems.waitingFor", { note })}
+						</span>
+					) : stale > 0 ? (
+						<span
+							data-work-item-summary=""
+							className={`truncate text-warn-ink text-xs leading-4 ${onSuggestion ? "pr-14" : ""}`}
+						>
+							{t("workItems.stale", { count: stale })}
+						</span>
+					) : parts.length > 0 && !closed ? (
+						<span
+							data-work-item-summary=""
+							className="flex min-w-0 items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-faint text-xs leading-4"
 						>
 							{parts.map((p, i) => (
 								<span
@@ -191,25 +196,27 @@ export function WorkItemRow({
 									<SummaryText part={p} />
 								</span>
 							))}
-							{stale > 0 && (
-								<span className="inline-flex items-center gap-1.5 text-warn-ink">
-									{parts.length > 0 && (
-										<span aria-hidden className="text-ghost">
-											·
-										</span>
-									)}
-									{t("workItems.stale", { count: stale })}
-								</span>
-							)}
 						</span>
-					)}
+					) : null}
 				</span>
 			</Link>
+			{onSuggestion && (
+				<button
+					type="button"
+					data-work-item-suggestion=""
+					title={t("workItems.suggestionHint")}
+					className="absolute right-2 bottom-1.5 inline-flex h-5 items-center gap-1 rounded-full bg-warn/15 px-2 font-medium text-2xs text-warn-ink transition-colors duration-150 hover:bg-warn/25"
+					onClick={onSuggestion}
+				>
+					<Icon name="lightbulb" size={11} aria-hidden />
+					{t("workItems.suggestion")}
+				</button>
+			)}
 			{item.needsYou && (
 				<button
 					type="button"
 					data-work-item-needs-you=""
-					className="absolute top-2 right-2 inline-flex h-5 items-center rounded-full bg-accent-soft px-2 font-medium text-2xs text-accent-ink transition-colors duration-150 hover:bg-accent/20"
+					className="absolute top-1.5 right-2 inline-flex h-5 items-center rounded-full bg-accent-soft px-2 font-medium text-2xs text-accent-ink transition-colors duration-150 hover:bg-accent/20"
 					onClick={jump}
 				>
 					{t("workItems.needsYou")}

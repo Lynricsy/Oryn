@@ -7,10 +7,12 @@
  * 切换对话与 Bot 在侧栏的助手分区里做（M9.6）。协调宿主不可用（`GET coordinator` 的 `available === false`）时不建主线：
  * 页面主体是「全局助手暂不可用」+ 原因 + 指向设置 → 关于；已有对话仍可只读浏览（输入区禁用，托盘里同样提示）。
  * 主线（M19）：页头标题是 Bot 的名字，菜单只有「新对话」；订阅只收最近 {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，
- * 转录用主线模式。M48 起主线旁是「现场」（`BotSide`：等你的、它的电脑、接下来、备忘），备忘 / 提醒 / 跟进都从那里进，
+ * 转录用主线模式。M48 起主线旁是「现场」（`BotSide`：需要你、预定任务、进行中的事项与它做过什么的时间线；页头有它的电脑与
+ * 「…」菜单），备忘 / 提醒 / 跟进都从那里进，
  * 页头不再有这三个按钮：expanded 是右侧 320px 纸面（聊天纸面 `edgeRight={false}`，右侧自绘窗口按钮归这一列），
  * 页头的「现场」开关收起 / 展开它（`uiStore.botSideOpen`，视口 ≥1200 才默认展开；收起时聊天是最右侧纸面），
- * medium / compact 是页头下一行「聊天 | 现场」标签（聊天切走时透明 + `inert` 保活，换 Bot 回到聊天，「现场」有等你的事时带点），
+ * medium / compact 是页头下一行「聊天 | 现场」标签（聊天切走时透明 + `inert` 保活，换 Bot 回到聊天，「现场」有等你的事时带点；
+ * 点时间线上的一条先切回「聊天」再定位），
  * 双段视口右段常驻现场。普通助手对话与落地页不挂。
  * M49：Bot 首轮未结束（`firstRun`）且主线对话为空时，聊天区中间叠一层第一次对话的空状态（`FirstRunEmpty`）。
  * M49 事项：主线页（含窄屏「现场」标签）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
@@ -502,7 +504,13 @@ function MainlineLayout({
 	const waiting = useAttention(botId).data?.waiting.length ?? 0;
 	// 换 Bot 时备忘草稿、对话框等局部状态随之丢掉
 	const side = (column: boolean) => (
-		<BotSide key={botId} botId={botId} threadId={threadId} column={column} />
+		<BotSide
+			key={botId}
+			botId={botId}
+			threadId={threadId}
+			column={column}
+			onShowChat={column ? undefined : () => setTab("chat")}
+		/>
 	);
 	// 第一次对话的空状态叠在聊天区上，让出页头（窄屏另有标签行）
 	const firstRun = (top: string) => (

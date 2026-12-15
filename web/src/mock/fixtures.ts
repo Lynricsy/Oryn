@@ -5983,7 +5983,11 @@ export function toolZooReplayFrames(
 
 // ---------------------------------------------------------------- M9 的转录（Space 聊天、助手对话、线程内定时）
 
-type ScriptStep = { user: string } | { assistant: string; calls?: ZooCall[] };
+/** `pause`：时间往后跳这么多毫秒（主线跨天的时间线夹具用），不产生条目。 */
+type ScriptStep =
+	| { user: string }
+	| { assistant: string; calls?: ZooCall[] }
+	| { pause: number };
 
 /** 按脚本生成转录：用户消息、assistant（文字 + 工具调用）随后逐个 toolResult。 */
 function scriptTranscript(
@@ -6002,6 +6006,10 @@ function scriptTranscript(
 		out.push(entry(type, body, ts, id()));
 	};
 	steps.forEach((step, si) => {
+		if ("pause" in step) {
+			ts += step.pause;
+			return;
+		}
 		if ("user" in step) {
 			push("message", {
 				message: { role: "user", content: step.user, timestamp: ts + 20_000 },
@@ -6339,7 +6347,8 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		state: "idle",
 		messages: [{ role: "assistant", text: nightly.reply }],
 	};
-	const main = scriptTranscript("m", NOW - 3 * HOUR, [
+	// 跨三天（M48 右栏时间线按天分组）：前天夜里的运行结果、昨天的提醒，其余在今天
+	const main = scriptTranscript("m", NOW - 50 * HOUR, [
 		{ user: automation([nightly, triage]) },
 		{
 			assistant: "",
@@ -6368,6 +6377,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				},
 			],
 		},
+		{ pause: 22 * HOUR },
 		{ user: "先不用重跑。明早提醒我看一下发布说明。" },
 		{
 			assistant: "好，明早 9 点半提醒你。",
@@ -6386,6 +6396,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			],
 		},
 		{ assistant: "已设好明早 9:30 的提醒「看发布说明」。" },
+		{ pause: 25 * HOUR },
 		// M41 之后（MAIN_SPEECH_FROM 起）：说话是工具调用
 		{ user: MAIN_SPEECH_FROM },
 		{
