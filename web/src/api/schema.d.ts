@@ -4838,6 +4838,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/passwords/onepassword": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 1Password 代填登录的状态
+         * @description `op` CLI 是否可用、已连接的账号（登录地址与邮箱）与能否登录。不含 Secret Key、主密码等任何凭据。
+         */
+        get: operations["getOnePassword"];
+        /**
+         * 连接或更换 1Password 账号（只接受主人的网页会话或设备）
+         * @description 控制面用这些信息以 `op account add --signin` 登录一次，成功才加密保存（Secret Key 与主密码只写进专属密文列），
+         *     之后会话过期时自动重新登录。`op` 不可用 → 409 `op_not_installed`；登录失败 → 422 `signin_failed`（`message` 为 `op` 的报错，已去掉凭据）。
+         *     开启了两步验证的 1Password 账号无法在控制面无人值守登录，同样回 `signin_failed`。
+         */
+        put: operations["putOnePasswordAccount"];
+        post?: never;
+        /** 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备） */
+        delete: operations["deleteOnePasswordAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/passwords/onepassword/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 安装或更新控制面使用的 `op` CLI（只接受主人的网页会话或设备）
+         * @description 从 1Password 官方下载 Oryn 固定版本的 `op`，核对 sha256 后放进控制面数据目录，安装完成才应答。
+         *     控制面平台没有对应的安装包 → 409 `unsupported_platform`；下载或校验失败 → 502 `install_failed`。
+         */
+        post: operations["installOnePasswordCli"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp/servers/{name}": {
         parameters: {
             query?: never;
@@ -13224,6 +13272,48 @@ export interface components {
             /** @description 失败原因（含进程输出的末尾几行） */
             error?: string;
         };
+        /** @description 1Password 代填登录的状态（不含任何凭据） */
+        OnePasswordStatus: {
+            cli: components["schemas"]["OnePasswordCli"];
+            account?: components["schemas"]["OnePasswordAccount"];
+        };
+        /** @description 控制面使用的 `op` CLI */
+        OnePasswordCli: {
+            /** @description 空 = 找不到 `op` */
+            path?: string;
+            version?: string;
+            /** @description 由 Oryn 安装在数据目录里；为假且有 path 时来自 PATH */
+            managed: boolean;
+            /** @description 控制面平台有 Oryn 固定版本的安装包，可以安装或更新 */
+            installable: boolean;
+            /** @description 安装或更新会装的版本 */
+            pinnedVersion?: string;
+        };
+        /** @description 已连接的账号；没连接时省略 */
+        OnePasswordAccount: {
+            /** @description 登录地址，如 `my.1password.com` */
+            address: string;
+            email: string;
+            /** @description 最近一次登录或调用 `op` 成功 */
+            signedIn: boolean;
+            /** @description 最近一次失败的原因（已去掉凭据） */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 最近一次列出的登录项数；未知时省略
+             */
+            loginCount?: number;
+            checkedAt?: components["schemas"]["TimestampMs"];
+        };
+        OnePasswordAccountInput: {
+            /** @description 登录地址，如 `my.1password.com` */
+            address: string;
+            email: string;
+            /** @description Secret Key（`A3-` 开头） */
+            secretKey: string;
+            /** @description 主密码 */
+            password: string;
+        };
         PaymentsSettingsPatch: {
             alipayEnabled?: boolean;
             linkEnabled?: boolean;
@@ -18911,9 +19001,12 @@ export interface components {
          *     `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
          *     游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
          *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+         *     `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
+         *     `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
+         *     只在 orbd 内用于经 CDP 填表，不回给 agent。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -19397,6 +19490,53 @@ export interface components {
             browser: components["schemas"]["OrbBrowserStatus"];
             /** @description 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给 */
             proxy?: string;
+        };
+        /**
+         * @description orbd→orynd：列出主人 1Password 里与 `url` 的站点匹配的登录项（只给元数据）。调用方线程须属于本 orb、`kind = work`、未归档，
+         *     且线程与所在 orb 都不是不可信的，否则 `forbidden`；没连接 1Password → `not_configured`；`url` 不是 http(s) → `invalid_params`；
+         *     `op` 调用失败 → `unavailable`。
+         *     匹配规则：登录项保存的网址与 `url` 协议相同（没写协议的按 https），端口相同，主机名相同或 `url` 的主机是它的子域名。
+         */
+        LinkCtlLoginListParams: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 浏览器里登录页的地址 */
+            url: string;
+        };
+        LinkCtlLoginItem: {
+            /** @description `<vaultId>:<itemId>` */
+            id: string;
+            title: string;
+            /** @description 登录项的用户名；没有时省略 */
+            username?: string;
+        };
+        LinkCtlLoginListResult: {
+            /** @description `url` 规整后的 origin */
+            origin: string;
+            /** @description 按标题排序 */
+            logins: components["schemas"]["LinkCtlLoginItem"][];
+        };
+        /**
+         * @description orbd→orynd：取一条登录项的明文，供 orbd 经 CDP 填进 `url` 所在的页面。调用方与连接检查同 `LinkCtlLoginListParams`；
+         *     登录项不存在 → `not_found`；`url` 不匹配该登录项保存的网址 → `origin_mismatch`；`field = otp` 而登录项没有一次性密码 → `no_otp`。
+         */
+        LinkCtlLoginGetParams: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description `LinkCtlLoginItem.id` */
+            id: string;
+            /** @description 要填写的页面地址 */
+            url: string;
+            /**
+             * @description `login` 取用户名与密码；`otp` 取当前的一次性密码
+             * @enum {string}
+             */
+            field: "login" | "otp";
+        };
+        LinkCtlLoginGetResult: {
+            /** @description `url` 规整后的 origin（orbd 填写前核对页面仍在这个 origin） */
+            origin: string;
+            username?: string;
+            password?: string;
+            otp?: string;
         };
         /** @description M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。 */
         LinkCtlBoxCallParams: {
@@ -27446,6 +27586,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOnePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnePasswordStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putOnePasswordAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnePasswordAccountInput"];
+            };
+        };
+        responses: {
+            /** @description 连接后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnePasswordStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteOnePasswordAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 断开后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnePasswordStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    installOnePasswordCli: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 安装后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnePasswordStatus"];
                 };
             };
             default: components["responses"]["Error"];
