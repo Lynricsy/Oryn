@@ -140,6 +140,7 @@ import { Package } from "@phosphor-icons/react/dist/csr/Package";
 import { Palette } from "@phosphor-icons/react/dist/csr/Palette";
 import { Paperclip } from "@phosphor-icons/react/dist/csr/Paperclip";
 import { PaperPlaneTilt } from "@phosphor-icons/react/dist/csr/PaperPlaneTilt";
+import { Password } from "@phosphor-icons/react/dist/csr/Password";
 import { Pause } from "@phosphor-icons/react/dist/csr/Pause";
 import { PencilSimple } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PenNib } from "@phosphor-icons/react/dist/csr/PenNib";
@@ -428,6 +429,8 @@ const ICONS = {
 	gavel: Gavel,
 	swap: ArrowsLeftRight,
 	shield: ShieldCheck,
+	/** 密码代填（设置 → 密码） */
+	password: Password,
 	gatekeeper: ShieldChevron,
 	cart: ShoppingCart,
 	package: Package,

@@ -2137,6 +2137,7 @@
 		"bots": "Bots",
 		"assistant-gate": "守门人",
 		"payments": "支付",
+		"passwords": "密码",
 		"agent-models": "模型与角色",
 		"antigravity": "Antigravity",
 		"agent-subagents": "子 agent",
@@ -2172,6 +2173,7 @@
 			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 头像 技能 备忘 主线 bots",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
 			"payments": "支付宝 Alipay AI 付 Link Stripe 钱包 wallet 付款 pay",
+			"passwords": "密码 1Password op 代填 自动填写 登录 账号 Secret Key 主密码 两步验证 TOTP password login autofill",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
 			"antigravity": "Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
@@ -9394,6 +9396,51 @@
 			},
 			"conflict": "全局 mcp.json 里已有名为「{{serverName}}」的服务器。Bots 会使用现有服务器，而非 Oryn 托管的 Link 服务。",
 			"note": "Bots 调用 wallet_card 时使用服务器名「{{serverName}}」。Link 只支持美国和加拿大的账号。"
+		}
+	},
+	"onePassword": {
+		"intro": "连接 1Password 后，agent 能在桌面浏览器的登录页用 browser_login 代填账号、密码和两步验证码。模型看不到密码；只在网址与登录项保存的网址匹配时填写，不需要你确认。",
+		"note": "登录地址、邮箱、Secret Key 与主密码加密保存在控制面，会话过期时自动重新登录。Oryn 能读这个账号里所有的登录项。开启了两步验证的 1Password 账号无法无人值守登录。",
+		"cli": {
+			"title": "1Password CLI",
+			"managed": "由 Oryn 安装",
+			"fromPath": "来自 PATH",
+			"missing": "控制面找不到 op",
+			"install": "安装 {{version}}",
+			"update": "更新到 {{version}}",
+			"installing": "正在下载并校验 op，可能需要几十秒。",
+			"manual": "Oryn 没有控制面所在平台的 op 安装包。请在控制面机器上自行安装 1Password CLI（op）并放进 PATH。"
+		},
+		"form": {
+			"address": "登录地址",
+			"email": "邮箱",
+			"secretKey": "Secret Key",
+			"password": "主密码",
+			"connect": "连接",
+			"needCli": "先安装 op 才能连接。",
+			"signinFailed": "登录 1Password 失败",
+			"opMissing": "控制面找不到 op，请先在上面安装。"
+		},
+		"account": {
+			"title": "1Password 账号",
+			"connected": "已连接",
+			"notConnected": "未连接",
+			"ok": "可用",
+			"failed": "不可用",
+			"unchecked": "未检查",
+			"logins": "登录项",
+			"count_one": "{{count}} 项",
+			"count_other": "{{count}} 项",
+			"unknown": "未知",
+			"checkedAt": "最近检查于 {{at}}",
+			"change": "更换账号",
+			"disconnect": "断开",
+			"disconnectConfirm": "断开 1Password？",
+			"disconnectBody": "Oryn 会删除控制面保存的登录信息，agent 之后不能再代填登录。"
+		},
+		"risk": {
+			"title": "风险提示",
+			"body": "orb 里的 agent 与桌面浏览器是同一个系统用户：被劫持的 agent 仍可能读到已填进页面的值。只连接你愿意交给 agent 使用的账号。"
 		}
 	},
 	"antigravity": {

@@ -2137,6 +2137,7 @@
 		"bots": "Bots",
 		"assistant-gate": "Gate",
 		"payments": "Payments",
+		"passwords": "Passwords",
 		"agent-models": "Models & roles",
 		"antigravity": "Antigravity",
 		"agent-subagents": "Subagents",
@@ -2172,6 +2173,7 @@
 			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
 			"payments": "Alipay AI Pay Link Stripe wallet payments pay 支付宝 钱包 付款",
+			"passwords": "password 1Password op autofill fill login sign in account Secret Key master password 2FA TOTP 密码 代填 登录",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
 			"antigravity": "antigravity agy gemini subscription model provider sign in quota rewrite risk google",
 			"agent-subagents": "subagents task model override 子 agent",
@@ -9394,6 +9396,51 @@
 			},
 			"conflict": "The global mcp.json already defines a server named “{{serverName}}”. Bots will use that server instead of the Link service managed by Oryn.",
 			"note": "Bots use the server name “{{serverName}}” for wallet_card. Link only supports accounts in the US and Canada."
+		}
+	},
+	"onePassword": {
+		"intro": "With 1Password connected, agents can use browser_login to fill usernames, passwords and two-factor codes on sign-in pages in the desktop browser. The model never sees the password. Oryn only fills when the page URL matches a URL saved in the login item, without asking you.",
+		"note": "The sign-in address, email, Secret Key and account password are stored encrypted on the control plane, and Oryn signs in again when the session expires. Oryn can read every login item in this account. 1Password accounts with two-factor authentication can't sign in unattended.",
+		"cli": {
+			"title": "1Password CLI",
+			"managed": "Installed by Oryn",
+			"fromPath": "From PATH",
+			"missing": "op not found on the control plane",
+			"install": "Install {{version}}",
+			"update": "Update to {{version}}",
+			"installing": "Downloading and verifying op. This can take a minute.",
+			"manual": "Oryn has no op package for the control plane's platform. Install the 1Password CLI (op) on the control plane host and put it on PATH."
+		},
+		"form": {
+			"address": "Sign-in address",
+			"email": "Email",
+			"secretKey": "Secret Key",
+			"password": "Account password",
+			"connect": "Connect",
+			"needCli": "Install op before connecting.",
+			"signinFailed": "Couldn't sign in to 1Password",
+			"opMissing": "op isn't installed on the control plane. Install it above first."
+		},
+		"account": {
+			"title": "1Password account",
+			"connected": "Connected",
+			"notConnected": "Not connected",
+			"ok": "Available",
+			"failed": "Unavailable",
+			"unchecked": "Not checked",
+			"logins": "Login items",
+			"count_one": "{{count}} item",
+			"count_other": "{{count}} items",
+			"unknown": "Unknown",
+			"checkedAt": "Last checked {{at}}",
+			"change": "Change account",
+			"disconnect": "Disconnect",
+			"disconnectConfirm": "Disconnect 1Password?",
+			"disconnectBody": "Oryn deletes the sign-in details stored on the control plane. Agents can no longer fill logins."
+		},
+		"risk": {
+			"title": "Risk",
+			"body": "Agents in an orb run as the same system user as the desktop browser, so a hijacked agent could still read values already filled into a page. Only connect an account you're willing to let agents use."
 		}
 	},
 	"antigravity": {
