@@ -1,6 +1,7 @@
 // github_ci_wait / github_ci_ack 的真跑检查：用 bun 直接加载 oryn-orb.ts，给它一个假的 pi 和一个说 orbd.sock 协议的假服务端
 //（github.call 按用例脚本回 github_ci_status 的结果）。断言：两个工具开局激活（不在按需加载的组里）；循环以上次的 version
-// 长轮询、钉住第一次解析出的 PR，每轮用 onUpdate 推进度；没有排队或运行中的检查时以 final 再查一次后结束（done）；
+// 长轮询、钉住第一次解析出的 PR，每轮用 onUpdate 推进度；没有排队或运行中的检查与 Actions 运行时隔 CI_SETTLE_MS 以
+// final 再查一次，仍结束才 done；
 // 头提交变化、PR 合并时以 closed 结束且不再 final；超时（timeout）、中止（aborted）与控制面错误（isError）各自结束。
 // 用法：bun testdata/github_ci_wait.ts <oryn-orb.ts 的路径>（由 githubciwait_test.go 调用）。成功打印 OK，失败非零退出。
 import { mkdtempSync, rmSync } from "node:fs";
@@ -82,14 +83,39 @@ for (const name of ["github_ci_wait", "github_ci_ack"]) {
 }
 const wait = tools.get("github_ci_wait")!;
 
+// 复查间隔 CI_SETTLE_MS（15 秒）缩成 0 并记次数；其余计时照常。
+const realSetTimeout = globalThis.setTimeout;
+let settles = 0;
+const fastSettle = ((fn: () => void, ms?: number) => {
+	if (ms === 15_000) {
+		settles++;
+		return realSetTimeout(fn, 0);
+	}
+	return realSetTimeout(fn, ms);
+}) as unknown as typeof setTimeout;
+globalThis.setTimeout = fastSettle;
+
 const SHA_A = "a1".repeat(20);
 const SHA_B = "b2".repeat(20);
 // status 拼一份 CIStatusDetails：running / queued 个运行中 / 排队，failed 个失败，其余成功，共 total 个。
-function status(o: { version: string; head?: string; prState?: string; running?: number; queued?: number; failed?: number; total?: number; final?: boolean; incomplete?: boolean }) {
+// runs 个未结束的 Actions 运行。
+function status(o: {
+	version: string;
+	head?: string;
+	prState?: string;
+	running?: number;
+	queued?: number;
+	failed?: number;
+	total?: number;
+	final?: boolean;
+	incomplete?: boolean;
+	runs?: number;
+}) {
 	const running = o.running ?? 0;
 	const queued = o.queued ?? 0;
 	const failed = o.failed ?? 0;
 	const total = o.total ?? 3;
+	const runs = o.runs ?? 0;
 	const details: Record<string, unknown> = {
 		repo: "Acme/Widgets",
 		number: 12,
@@ -97,13 +123,16 @@ function status(o: { version: string; head?: string; prState?: string; running?:
 		url: "https://github.com/Acme/Widgets/pull/12",
 		headSha: o.head ?? SHA_A,
 		prState: o.prState ?? "open",
-		state: failed > 0 ? "failure" : running + queued > 0 || o.incomplete ? "pending" : total === 0 ? "none" : "success",
+		state: failed > 0 ? "failure" : running + queued + runs > 0 || o.incomplete ? "pending" : total === 0 ? "none" : "success",
 		version: o.version,
 		checks: [],
 		counts: { total, queued, inProgress: running, success: total - running - queued - failed, failure: failed, skipped: 0, neutral: 0 },
 	};
 	if (o.incomplete) {
 		details.incomplete = true;
+	}
+	if (runs > 0) {
+		details.activeRuns = Array.from({ length: runs }, (_, i) => ({ id: 70 + i, name: "ci", status: "queued", attempt: 2, url: `https://ci.test/runs/${70 + i}` }));
 	}
 	if (o.final && failed > 0) {
 		details.failures = [{ id: "check_run:7", name: "build", conclusion: "failure", url: "https://ci.test/7", logTail: "boom" }];
@@ -113,6 +142,7 @@ function status(o: { version: string; head?: string; prState?: string; running?:
 
 async function run(params: Params, signal?: AbortSignal) {
 	calls = [];
+	settles = 0;
 	const updates: Result[] = [];
 	const res = await wait.execute("tc", params, signal, (u) => updates.push(u));
 	return { res, updates };
@@ -133,6 +163,7 @@ script = (p, n) => {
 		fail(`第二次应带上次的 version、长轮询并钉住 PR：${JSON.stringify(second)}`);
 	}
 	if (calls[3].params.final !== true || calls[3].params.head !== SHA_A) fail(`最后一次应为 final 并带钉住的头提交：${JSON.stringify(calls[3].params)}`);
+	if (settles !== 1) fail(`final 之前应隔一次复查间隔：${settles}`);
 	if (updates.length !== 2) fail(`应推 2 条进度：${updates.length}`);
 	if (updates[0].details?.phase !== "waiting" || updates[0].details?.version !== "v1") fail(`进度 details 不对：${JSON.stringify(updates[0].details)}`);
 	if (!updates[0].content[0].text.includes("0/3 checks done · 0 failed · 2 running · 1 queued")) fail(`进度行不对：${updates[0].content[0].text}`);
@@ -162,9 +193,89 @@ script = (p, n) => {
 	if (!res.content[0].text.startsWith("CI passed on a1a1a1a")) fail(`成功文本不对：${res.content[0].text}`);
 }
 
+// ---- 有未结束的 Actions 运行（重跑刚开始，检查列表里全是旧结果）：不 final，继续长轮询 ----
+script = (p, n) => {
+	if (p.final) return status({ version: "v2", final: true });
+	return n === 1 ? status({ version: "v1", runs: 1 }) : status({ version: "v2" });
+};
+{
+	const { res, updates } = await run({});
+	if (res.details?.phase !== "done") fail(`运行结束后应 done：${JSON.stringify(res.details)}`);
+	if (calls[1].params.final || calls[1].params.since !== "v1") fail(`有未结束的运行时应继续长轮询：${JSON.stringify(calls[1].params)}`);
+	if (updates.length !== 1 || !updates[0].content[0].text.includes("3/3 checks done · 0 failed · 0 running · 0 queued · 1 workflow run(s) not finished")) {
+		fail(`有未结束的运行时进度行不对：${JSON.stringify(updates)}`);
+	}
+}
+
+// ---- 复查时运行才出现：第一次看似全部结束，final 看到未结束的运行时继续等，不判通过 ----
+script = (p, n) => {
+	if (n === 1) return status({ version: "v1" });
+	if (n === 2) return status({ version: "v2", runs: 1, final: true });
+	if (p.final) return status({ version: "v3", final: true });
+	return status({ version: "v3" });
+};
+{
+	const { res, updates } = await run({});
+	if (calls[1].params.final !== true) fail(`看似结束后应以 final 复查：${JSON.stringify(calls[1].params)}`);
+	if (calls[2].params.final || calls[2].params.since !== "v2") fail(`复查发现运行后应以 final 的 version 继续长轮询：${JSON.stringify(calls[2].params)}`);
+	if (updates.length !== 1 || updates[0].details?.phase !== "waiting") fail(`复查发现运行时应推一条进度：${JSON.stringify(updates)}`);
+	if (res.details?.phase !== "done" || res.details?.version !== "v3") fail(`运行结束后应 done：${JSON.stringify(res.details)}`);
+	if (settles !== 2) fail(`每次判结束前都应隔复查间隔：${settles}`);
+}
+
+// ---- 复查时现状变了（旧失败消失、只剩别的检查成功）：不判通过，再隔一段确认一致后才 done ----
+script = (p, n) => {
+	if (n === 1) return status({ version: "v1", failed: 1, total: 4 });
+	if (n === 2) return status({ version: "v2", total: 1, final: true });
+	return status({ version: "v2", total: 1, final: p.final === true });
+};
+{
+	const { res, updates } = await run({});
+	if (calls.length !== 4 || calls[1].params.final !== true || calls[2].params.final || calls[2].params.since !== "v2" || calls[3].params.final !== true) {
+		fail(`复查现状变了时应继续长轮询再复查：${JSON.stringify(calls)}`);
+	}
+	if (updates.length !== 1 || updates[0].details?.version !== "v2") fail(`复查现状变了时应推一条进度：${JSON.stringify(updates)}`);
+	if (settles !== 2) fail(`应隔两次复查间隔：${settles}`);
+	if (res.details?.phase !== "done" || res.details?.version !== "v2") fail(`两次一致后才 done：${JSON.stringify(res.details)}`);
+}
+
+// ---- 复查时检查全消失：不因 final 变成零项而绕过 3 分钟门槛直接结束 ----
+script = (p, n) => {
+	if (n === 1) return status({ version: "v1", failed: 1 });
+	if (n === 2) return status({ version: "v0", total: 0, final: true });
+	if (n === 3) {
+		setTimeout(() => acZero.abort(), 10);
+		return { hold: true };
+	}
+	return fail(`不应再调：${JSON.stringify(p)}`);
+};
+const acZero = new AbortController();
+{
+	const { res } = await run({}, acZero.signal);
+	if (res.details?.phase !== "aborted" || res.details?.version !== "v0") fail(`检查全消失时应继续等而不是 done：${JSON.stringify(res.details)}`);
+	if (calls[2].params.final || calls[2].params.since !== "v0") fail(`检查全消失后应继续长轮询：${JSON.stringify(calls[2].params)}`);
+}
+
+// ---- 中止：复查间隔中途取消，以 aborted 结束且不再 final ----
+{
+	const ac = new AbortController();
+	globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+		if (ms === 15_000) {
+			realSetTimeout(() => ac.abort(), 10);
+			return realSetTimeout(fn, 60_000);
+		}
+		return realSetTimeout(fn, ms);
+	}) as unknown as typeof setTimeout;
+	script = () => status({ version: "v1" });
+	const { res } = await run({}, ac.signal);
+	globalThis.setTimeout = fastSettle;
+	if (res.details?.phase !== "aborted" || res.details?.version !== "v1") fail(`复查间隔中止应为 aborted：${JSON.stringify(res.details)}`);
+	if (calls.length !== 1) fail(`复查间隔中止后不应再调：${JSON.stringify(calls)}`);
+}
+
 // ---- 列表不完整（GitHub 报告的检查比列出的多）：不 final，继续等到列表完整 ----
 script = (p, n) => {
-	if (p.final) return status({ version: "v3", final: true });
+	if (p.final) return status({ version: "v2", final: true });
 	return n === 1 ? status({ version: "v1", incomplete: true }) : status({ version: "v2" });
 };
 {

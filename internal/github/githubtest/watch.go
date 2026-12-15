@@ -33,6 +33,7 @@ type WorkflowRun struct {
 	Event      string // 缺省 push
 	Status     string // 缺省 completed
 	Conclusion string
+	Attempt    int // run_attempt，缺省 1
 	HeadSHA    string
 	HeadBranch string
 	Message    string // head 提交信息
@@ -302,7 +303,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for _, run := range runs[lo:hi] {
 		items = append(items, map[string]any{
-			"id": run.ID, "name": run.Name, "event": run.Event, "status": run.Status, "conclusion": nullable(run.Conclusion),
+			"id": run.ID, "name": run.Name, "event": run.Event, "status": run.Status, "conclusion": nullable(run.Conclusion), "run_attempt": max(run.Attempt, 1),
 			"head_sha": run.HeadSHA, "head_branch": run.HeadBranch, "head_commit": map[string]any{"id": run.HeadSHA, "message": run.Message},
 			"actor": userJSON(run.Actor), "triggering_actor": userJSON(run.Actor), "updated_at": ts(run.UpdatedAt),
 			"html_url": s.baseURL(r) + "/" + rp.FullName + "/actions/runs/" + strconv.FormatInt(run.ID, 10),

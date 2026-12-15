@@ -1534,6 +1534,8 @@ type CIStatusDetails = {
 	failures?: CIFailure[];
 	// GitHub 报告的检查比列出的多：不能判定 CI 已结束，继续等
 	incomplete?: boolean;
+	// 头提交上还没结束的 Actions 运行（重跑刚开始时它的 job 可能还不在检查列表里）：有就继续等
+	activeRuns?: { id: number; name: string; status: string; attempt: number; url: string }[];
 };
 type CIWaitPhase = "waiting" | "done" | "timeout" | "aborted" | "closed";
 type CIWaitDetails = CIStatusDetails & { phase: CIWaitPhase; startedAt: number; elapsedMs: number; headChanged?: boolean };
@@ -1544,6 +1546,9 @@ type CIWaitParams = { number?: number; repo?: string; timeout_minutes?: number }
 const CI_POLL_SECONDS = 45;
 const CI_DEFAULT_MINUTES = 30;
 const CI_NO_CHECKS_MS = 3 * 60_000;
+// CI_SETTLE_MS 是看到「全部结束」后、以 final 复查前的间隔：重跑刚开始时 GitHub 的检查列表可能短暂显示旧结果或缺项，
+// 隔一段再查仍结束才判 done。
+const CI_SETTLE_MS = 15_000;
 
 class CIToolError extends Error {
 	constructor(
@@ -1563,15 +1568,40 @@ function ciElapsed(ms: number): string {
 	return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
-// ciProgress 是一行进度：已完成 / 总数、失败、运行中、排队与已等待的时长。
+// ciSettled 报告 CI 是否看起来已结束：没有排队或运行中的检查与 Actions 运行，且列表完整。
+function ciSettled(d: CIStatusDetails): boolean {
+	return d.counts.queued + d.counts.inProgress === 0 && !d.incomplete && !d.activeRuns?.length;
+}
+
+// ciSleep 等 ms 毫秒；signal 中止时以中止错误提前结束。
+function ciSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+	const { promise, resolve, reject } = Promise.withResolvers<void>();
+	if (signal?.aborted) {
+		reject(signal.reason);
+		return promise;
+	}
+	const onAbort = () => {
+		clearTimeout(timer);
+		reject(signal?.reason);
+	};
+	const timer = setTimeout(() => {
+		signal?.removeEventListener("abort", onAbort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", onAbort, { once: true });
+	return promise;
+}
+
+// ciProgress 是一行进度：已完成 / 总数、失败、运行中、排队、未结束的 Actions 运行与已等待的时长。
 function ciProgress(d: CIStatusDetails, elapsedMs: number): string {
 	const head = `${d.repo}#${d.number} @ ${shortSha(d.headSha)}`;
+	const runs = d.activeRuns?.length ? ` · ${d.activeRuns.length} workflow run(s) not finished` : "";
 	if (d.counts.total === 0) {
-		return `${head}: waiting for checks to start (${ciElapsed(elapsedMs)})`;
+		return `${head}: waiting for checks to start${runs} (${ciElapsed(elapsedMs)})`;
 	}
 	const c = d.counts;
 	const done = c.total - c.queued - c.inProgress;
-	return `${head}: ${done}/${c.total} checks done · ${c.failure} failed · ${c.inProgress} running · ${c.queued} queued (${ciElapsed(elapsedMs)})`;
+	return `${head}: ${done}/${c.total} checks done · ${c.failure} failed · ${c.inProgress} running · ${c.queued} queued${runs} (${ciElapsed(elapsedMs)})`;
 }
 
 // waitForCI 实现 github_ci_wait。结束条件：没有排队或运行中的检查（done）、超时（timeout）、signal 中止（aborted）、
@@ -1657,7 +1687,9 @@ async function waitForCI(
 				return stop;
 			}
 			const noChecks = r.d.counts.total === 0;
-			if (r.d.counts.queued + r.d.counts.inProgress === 0 && !r.d.incomplete && (!noChecks || Date.now() - startedAt >= CI_NO_CHECKS_MS)) {
+			if (ciSettled(r.d) && (!noChecks || Date.now() - startedAt >= CI_NO_CHECKS_MS)) {
+				// 隔一段再以 final 复查，仍结束才判 done（不超过剩余时间）
+				await ciSleep(Math.max(0, Math.min(CI_SETTLE_MS, deadline - Date.now())), signal);
 				// final 带上钉住的头提交：控制面只在头提交仍是它时把失败记为线程已看到
 				const f = await status({ final: true, head: firstHead });
 				last = f.d;
@@ -1665,9 +1697,11 @@ async function waitForCI(
 				if (stopped) {
 					return stopped;
 				}
-				if (f.d.counts.queued + f.d.counts.inProgress > 0 || f.d.incomplete) {
+				// 复查的现状须与首查一致（同一 version）才判 done：期间有检查重跑、复查时运行才出现，或列表变了
+				//（如旧失败消失、只剩别的检查）都继续等，下一轮再隔一段确认
+				if (!ciSettled(f.d) || f.d.version !== r.d.version) {
 					onUpdate?.({ content: [{ type: "text", text: ciProgress(f.d, Date.now() - startedAt) }], details: details(f.d, "waiting") });
-					continue; // 期间有检查重跑
+					continue;
 				}
 				return finish(f.d, "done", ciDoneText(f.d, f.text));
 			}

@@ -36,7 +36,7 @@ const (
 const (
 	// ciMaxWait 是 github_ci_status 一次长轮询的最长等待（秒）；ctl github.call 整体上限 2 分钟。
 	ciMaxWait = 50
-	// ciPollInterval 是长轮询期间没有 CI 事件时现查的间隔（每次 3 个请求：PR、检查运行、提交状态）。
+	// ciPollInterval 是长轮询期间没有 CI 事件时现查的间隔（每次 4 个请求：PR、检查运行、提交状态、Actions 运行）。
 	ciPollInterval = 20 * time.Second
 	// ciRunPages / ciStatusPages 是检查运行、提交状态至多翻页数（每页 100）。更多时列表不完整（Incomplete）：
 	// 不判「全部通过」、等待不结束、回流不据此判定失败已消失。
@@ -63,8 +63,20 @@ type ciStatusDetails struct {
 	Checks   []ciCheck   `json:"checks"`
 	Counts   ciCounts    `json:"counts"`
 	Failures []ciFailure `json:"failures,omitempty"`
-	// Incomplete 表示 GitHub 报告的检查比列出的多（超过翻页上限）：没有失败时 State 留在 pending，等待不结束。
+	// Incomplete 表示 GitHub 报告的检查（或头提交上的 Actions 运行）比列出的多：没有失败时 State 留在 pending，等待不结束。
 	Incomplete bool `json:"incomplete,omitempty"`
+	// ActiveRuns 是头提交上还没结束的 Actions 运行。重跑（gh run rerun）刚开始时运行已回到排队，检查运行列表
+	// （filter=latest）却可能还没有它的 job，只看检查运行会误判「全部通过」；有未结束的运行时没有失败则 State 为 pending。
+	ActiveRuns []ciRun `json:"activeRuns,omitempty"`
+}
+
+// ciRun 是头提交上一次还没结束的 Actions 运行；Status 取 GitHub 原值（queued / in_progress / waiting / requested / pending）。
+type ciRun struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Attempt int    `json:"attempt"`
+	URL     string `json:"url"`
 }
 
 // ciCheck 是一项检查运行（check run 或提交状态）。job 是 Actions job id（即检查运行 id；不是 Actions 时为 0）。
@@ -117,9 +129,9 @@ type ciSnapshot struct {
 	notes []string
 }
 
-// running 报告是否还有排队或运行中的检查、还没有任何检查（CI 可能尚未开始），或列表不完整（不能判定已结束）。
+// running 报告是否还有排队或运行中的检查或 Actions 运行、还没有任何检查（CI 可能尚未开始），或列表不完整（不能判定已结束）。
 func (s ciSnapshot) running() bool {
-	return s.d.Counts.Total == 0 || s.d.Counts.Queued+s.d.Counts.InProgress > 0 || s.d.Incomplete
+	return s.d.Counts.Total == 0 || s.d.Counts.Queued+s.d.Counts.InProgress > 0 || s.d.Incomplete || len(s.d.ActiveRuns) > 0
 }
 
 // ciWaiter 是一次长轮询的唤醒登记；sha 为空表示还不知道头提交，该仓库的任何 CI 事件都唤醒它。受 Service.mu 保护。
@@ -333,8 +345,45 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 		snap.d.Incomplete = true
 		snap.notes = append(snap.notes, fmt.Sprintf("GitHub reports more checks than the %d listed; the overall state stays pending until the list is complete (gh pr checks %d shows all).", len(checks), tgt.number))
 	}
+	runs, complete, err := s.activeRuns(ctx, tgt.slot, tgt.full, snap.d.HeadSHA)
+	if err != nil {
+		return snap, err
+	}
+	snap.d.ActiveRuns = runs
+	if !complete {
+		snap.d.Incomplete = true
+		snap.notes = append(snap.notes, fmt.Sprintf("GitHub reports more than %d workflow runs on this commit; the overall state stays pending (gh run list --commit %s shows all).", ciRunsPerPage, snap.d.HeadSHA))
+	}
 	summarizeChecks(&snap.d)
 	return snap, nil
+}
+
+// ciRunsPerPage 是 activeRuns 取的 Actions 运行数（一页）；一个提交上的运行超过它时列表不完整。
+const ciRunsPerPage = 100
+
+// activeRuns 以槽位 slot 的令牌列出提交 sha 上还没结束的 Actions 运行（按名称、id 排序）。complete 为假表示提交上的运行
+// 比取到的一页多，没取到的可能还在跑。
+func (s *Service) activeRuns(ctx context.Context, slot, repo, sha string) (runs []ciRun, complete bool, err error) {
+	var page struct {
+		TotalCount int `json:"total_count"`
+		Runs       []struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			RunAttempt int    `json:"run_attempt"`
+			HTMLURL    string `json:"html_url"`
+		} `json:"workflow_runs"`
+	}
+	if err := s.callAs(ctx, slot, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs?head_sha=%s&per_page=%d", repo, sha, ciRunsPerPage), nil, &page); err != nil {
+		return nil, false, err
+	}
+	for _, r := range page.Runs {
+		if r.Status != "completed" {
+			runs = append(runs, ciRun{ID: r.ID, Name: r.Name, Status: r.Status, Attempt: r.RunAttempt, URL: r.HTMLURL})
+		}
+	}
+	slices.SortFunc(runs, func(a, b ciRun) int { return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
+	return runs, len(page.Runs) >= page.TotalCount, nil
 }
 
 // commitChecks 以槽位 slot 的令牌列出提交 sha 上的检查运行（每项检查最近一次运行）与提交状态，按 API 顺序。
@@ -452,12 +501,15 @@ func summarizeChecks(d *ciStatusDetails) {
 			d.Counts.Neutral++
 		}
 	}
+	for _, r := range d.ActiveRuns {
+		fmt.Fprintf(h, "run\x00%d\x00%s\x00%d\x00", r.ID, r.Status, r.Attempt)
+	}
 	d.Version = hex.EncodeToString(h.Sum(nil))[:16]
 	switch {
 	case d.Counts.Failure > 0:
 		d.State = "failure"
-	case d.Counts.Queued+d.Counts.InProgress > 0 || d.Incomplete:
-		// 列表不完整时没列出的检查可能还在跑或失败，不判 none / success
+	case d.Counts.Queued+d.Counts.InProgress > 0 || d.Incomplete || len(d.ActiveRuns) > 0:
+		// 列表不完整时没列出的检查可能还在跑或失败；运行未结束时它的 job 可能还没出现在检查运行里。都不判 none / success
 		d.State = "pending"
 	case d.Counts.Total == 0:
 		d.State = "none"
@@ -573,6 +625,13 @@ func ciText(snap ciSnapshot) string {
 	}
 	if len(queued) > 0 {
 		b.WriteString("Queued: " + strings.Join(queued, ", ") + "\n")
+	}
+	if len(d.ActiveRuns) > 0 {
+		names := make([]string, len(d.ActiveRuns))
+		for i, r := range d.ActiveRuns {
+			names[i] = fmt.Sprintf("%s (attempt %d, %s)", r.Name, r.Attempt, r.Status)
+		}
+		b.WriteString("Workflow runs not finished: " + strings.Join(names, ", ") + "\n")
 	}
 	for _, n := range snap.notes {
 		b.WriteString(n + "\n")
