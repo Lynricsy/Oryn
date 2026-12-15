@@ -67,6 +67,7 @@ func newRunnerHome(t *testing.T) *runnerFixture {
 		require.NoError(t, os.MkdirAll(d, 0o755))
 	}
 	t.Setenv("HOME", f.home)
+	t.Setenv("USERPROFILE", f.home) // Windows 上 os.UserHomeDir 读它
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.home, ".config"))
 	require.NoError(t, os.WriteFile(filepath.Join(f.outside, "secret.txt"), []byte("secret"), 0o644))
 	return f
@@ -149,11 +150,13 @@ func TestRunnerStartupTouchesNothingOrbSpecific(t *testing.T) {
 	assert.Equal(t, string(schema.ViewTools), readFile(t, runnerViewToolsPath(f.home)))
 	fi, err := os.Lstat(orbsock.RunnerPath(f.home))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows 上是命名管道，访问控制靠 DACL 而不是权限位
+		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
 	require.NotNil(t, h.Runner)
 	host, _ := os.Hostname()
 	assert.Equal(t, host, h.Runner.Hostname)
-	assert.Equal(t, []apigen.RunnerDir{{Path: f.work, Name: "repo", Git: true}}, h.Runner.Dirs)
+	assert.Equal(t, []apigen.RunnerDir{{Path: filepath.ToSlash(f.work), Name: "repo", Git: true}}, h.Runner.Dirs)
 }
 
 // hello 的特性随 flag、PATH 与 SSH 端口变化：fs、attachments、metrics、memory、omphome-apply；git 在 PATH 里加 git；
@@ -209,7 +212,7 @@ func TestRunnerAnyDir(t *testing.T) {
 	h := helloOf(t, f.cp)
 	assert.Contains(t, h.Features, "any-dir")
 	require.NotNil(t, h.Runner)
-	assert.Equal(t, []apigen.RunnerDir{{Path: f.home, Name: "home", Git: false}}, h.Runner.Dirs)
+	assert.Equal(t, []apigen.RunnerDir{{Path: filepath.ToSlash(f.home), Name: "home", Git: false}}, h.Runner.Dirs)
 
 	assert.Equal(t, CodeDirNotServed, ctlCode(f.cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
 		ThreadID: thread1, Cwd: "relative/dir", InitFrames: initFrames(thread1),
@@ -520,7 +523,7 @@ func TestRunnerLocalAPIScope(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 	var roots apigen.FsRoots
 	require.NoError(t, json.Unmarshal(b, &roots))
-	assert.Equal(t, apigen.FsRoots{Home: f.work, Workdir: f.work}, roots)
+	assert.Equal(t, apigen.FsRoots{Home: filepath.ToSlash(f.work), Workdir: filepath.ToSlash(f.work)}, roots)
 
 	resp, b = o.do(http.MethodGet, "/fs/file", pathQ(filepath.Join(f.work, "README.md")), nil, wd)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
@@ -590,7 +593,7 @@ func TestRunnerWorktrees(t *testing.T) {
 
 	a, err := add(f.work, "feat")
 	require.NoError(t, err)
-	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.Join(f.base, "repo-feat"), Branch: "feat"}, a)
+	assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.ToSlash(filepath.Join(f.base, "repo-feat")), Branch: "feat"}, a)
 	assert.FileExists(t, filepath.Join(a.Dir, "README.md"))
 	b2, err := add(f.work, "feat")
 	require.NoError(t, err)
@@ -698,7 +701,7 @@ func TestRunnerWorktreeAddCallerGaveUp(t *testing.T) {
 			var res apigen.LinkCtlWorktreeAddResult
 			require.NoError(t, f.cp.call(t, "worktree.add", apigen.LinkCtlWorktreeAddParams{Repo: f.work, Name: "feat"}, &res))
 			first := filepath.Join(f.base, "repo-feat")
-			assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: first, Branch: "feat"}, res, "重试应找回原名，而不是避让无主遗留")
+			assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: filepath.ToSlash(first), Branch: "feat"}, res, "重试应找回原名，而不是避让无主遗留")
 			assert.NoDirExists(t, filepath.Join(f.base, "repo-feat-2"))
 			assert.Empty(t, rgit(t, f.work, "branch", "--list", "feat-2"))
 
@@ -847,7 +850,7 @@ func TestRunnerSymlinkWorkdirInScope(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 	var roots apigen.FsRoots
 	require.NoError(t, json.Unmarshal(b, &roots))
-	assert.Equal(t, apigen.FsRoots{Home: real, Workdir: real}, roots)
+	assert.Equal(t, apigen.FsRoots{Home: filepath.ToSlash(real), Workdir: filepath.ToSlash(real)}, roots)
 
 	resp, b = o.put(filepath.Join(lnk, "new.txt"), []byte("hello"), nil, hdr)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
@@ -922,8 +925,10 @@ func TestRunnerOmpHomeApply(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("[127.0.0.1]:%d %s oryn-ssh-gateway\n", port, testGatewayKey), readFile(t, kh))
 	fi, err := os.Stat(filepath.Dir(kh))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
-	auth := fmt.Sprintf("  IdentityFile ${ORYN_SSH_KEY}\n  IdentitiesOnly yes\n  UserKnownHostsFile \"%s\"\n", kh)
+	if runtime.GOOS != "windows" { // Windows 没有 POSIX 权限位
+		assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+	}
+	auth := fmt.Sprintf("  IdentityFile ${ORYN_SSH_KEY}\n  IdentitiesOnly yes\n  UserKnownHostsFile \"%s\"\n", filepath.ToSlash(kh))
 	wantCfg := fmt.Sprintf("# 由 Oryn 生成，每次下发都会重写\n\nHost web\n  HostName 127.0.0.1\n  Port %d\n  User web\n%s\nHost 127.0.0.1\n%s", port, auth, auth)
 	assert.Equal(t, wantCfg, readFile(t, filepath.Join(f.home, ".oryn", "ssh", "config")))
 	assert.Equal(t, wantCfg, readFile(t, filepath.Join(f.home, ".oryn", "omp", "ssh", "config")), "Core 隔离模式的 -F 与 bash 用同一份")
