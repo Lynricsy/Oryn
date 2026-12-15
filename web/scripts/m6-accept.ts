@@ -37,6 +37,9 @@
  * D16 先退出主 App，用一个未配对的 App（目录 chrome，停在连接页）测按钮 / 拖动 / 边缘拉伸 / 关闭，再回到主 App 测远程页面。
  * D17（M52）不等 orb 就绪，在 Oryn orb 里也能跑（嵌套的 orbd 出站端口与宿主冲突，依赖 orb 的场景跑不了）；跑之前 unset 宿主注入的 ORYN_*。
  * D18（M52 S4 桌面分享进来）同样不等 orb：先退出主 App，带文件路径冷启动，再在运行中带路径起第二个实例，最后在选择页用键盘选工作线程。
+ * D19（桌面端本机 Agent）不用 provider：主 App 打开 localAgent 后从 orynd 取内嵌的 orbd（需先 `make build`，它把本机平台的 orbd
+ *   嵌进 orynd），以设备令牌登记 runner 并托管 `orbd run --runner --managed --any-dir --terminal`；App 的 HOME 指向 $TMP/app/home，
+ *   orbd 的出站代理改到 127.0.0.1:17811（避开宿主 orbd 占着的 7811），agent 用 bin/fakeomp。
  */
 import {
 	appendFileSync,
@@ -1999,6 +2002,159 @@ async function D18() {
 	);
 }
 
+/** 本机 Agent 的 orbd 缓存目录（`<app_data_dir>/local-agent`）。 */
+const localAgentDir = (name: string) =>
+	`${TMP}/${name}/data/${IDENT}/local-agent`;
+
+/** D19 启动主 App 用的额外环境：独立 HOME、改过端口的出站代理、假 agent。 */
+const d19Env = (): Env => ({
+	HOME: `${TMP}/app/home`,
+	ORYN_AGENT_BIN: `${BIN}/fakeomp`,
+	ORYN_EGRESS_ADDR: "127.0.0.1:17811",
+});
+
+interface RunnerRow {
+	id: string;
+	orbId: string;
+	online: boolean;
+	features: string[];
+	deviceId?: string;
+}
+
+async function deviceRunners(): Promise<RunnerRow[]> {
+	const r = await api("GET", "/api/v1/runners");
+	if (r.status !== 200) throw new Error(`GET runners ${r.status} ${r.text}`);
+	const j = r.json as { runners?: RunnerRow[] } | RunnerRow[];
+	const all = Array.isArray(j) ? j : (j.runners ?? []);
+	return all.filter((x) => x.deviceId === DEVICE);
+}
+
+/** 可执行文件在 dir 之下、或工作目录在 cwd 之下的进程（本机 Agent 的 orbd 与它拉起的 agent）。 */
+function localAgentPids(dir: string, cwd: string): number[] {
+	const out: number[] = [];
+	for (const pid of readdirSync("/proc")) {
+		if (!/^\d+$/.test(pid)) continue;
+		try {
+			const exe = readlinkSync(`/proc/${pid}/exe`);
+			const wd = readlinkSync(`/proc/${pid}/cwd`);
+			if (exe.startsWith(dir) || wd.startsWith(cwd)) out.push(Number(pid));
+		} catch {
+			// 已退出或无权限
+		}
+	}
+	return out;
+}
+
+/**
+ * D19 桌面端本机 Agent：config.localAgent = true 启动主 App → 60 秒内 `localagent{state: running}`，缓存的 orbd 与
+ * `GET /api/v1/runner-dist` 里本平台的 sha256 一致 → 绑定本设备的 runner 在线、带 any-dir 与 terminal → 在声明目录之外的
+ * 任意绝对路径建 runner 线程，目录被建出、orbd 登记了该线程 → 退出 App 后 runner 离线、不留进程 → 再启动重新上线且仍是同一台 runner。
+ */
+async function D19() {
+	await ensureMain();
+	await quit(MAIN);
+	const home = `${TMP}/app/home`;
+	mkdirSync(home, { recursive: true });
+	writeConfig("app", { ...readConfig("app"), localAgent: true });
+	MAIN = launch("app", [], { extra: d19Env() });
+	const running = await ev("localagent", {
+		after: MAIN.start,
+		where: (e) => e.state === "running",
+		timeoutMs: 60_000,
+	});
+	const runnerId = String(running.runnerId);
+
+	// 缓存的 orbd 与服务器清单一致
+	const plat = `linux-${process.arch === "x64" ? "x64" : process.arch}`;
+	const dist = (await api("GET", "/api/v1/runner-dist")).json as {
+		version: string;
+		platforms: { platform: string; sha256: string }[];
+	};
+	const want = dist.platforms.find((p) => p.platform === plat)?.sha256;
+	check(Boolean(want), `runner-dist 有 ${plat}（${dist.version}）`);
+	const dir = localAgentDir("app");
+	const cached = readdirSync(dir).filter((f) => f.startsWith("orbd-"));
+	check(cached.length === 1, `缓存目录只有一个 orbd：${cached.join(",")}`);
+	const sha = new Bun.CryptoHasher("sha256")
+		.update(readFileSync(`${dir}/${cached[0]}`))
+		.digest("hex");
+	check(sha === want, `缓存的 orbd sha256 与清单一致 ${sha.slice(0, 16)}`);
+
+	// 绑定本设备的 runner 在线
+	const runner = await waitFor(
+		"本设备的 runner 上线",
+		async () => (await deviceRunners()).find((r) => r.online),
+		30_000,
+		500,
+	);
+	check(runner.id === runnerId, `runner ${runner.id} 与事件里的一致`);
+	check(
+		runner.features.includes("any-dir") && runner.features.includes("terminal"),
+		`features = ${runner.features.join(",")}`,
+	);
+
+	// 任意绝对路径建线程
+	const work = `${TMP}/work-any`;
+	const tid = await createThread({
+		prompt: "D19 本机 Agent",
+		executor: { kind: "runner", runnerId, dir: work },
+	});
+	note(`线程 ${tid}`);
+	await waitFor(
+		`${work} 被建出、orbd 登记了线程`,
+		() => {
+			const reg = `${home}/.oryn/orbd/threads.json`;
+			return existsSync(work) &&
+				existsSync(reg) &&
+				readFileSync(reg, "utf8").includes(tid)
+				? true
+				: undefined;
+		},
+		10_000,
+		200,
+	);
+	const t = (await api("GET", `/api/v1/threads/${tid}`)).json as Record<
+		string,
+		unknown
+	>;
+	check(t.error === undefined, `线程没有 error：${JSON.stringify(t.error)}`);
+
+	// 退出 App：runner 离线，不留进程
+	await quit(MAIN);
+	await waitFor(
+		"runner 离线",
+		async () =>
+			(await deviceRunners()).find((r) => r.id === runnerId && !r.online),
+		40_000,
+		500,
+	);
+	const left = await waitFor(
+		"orbd 与 agent 全部退出",
+		() => (localAgentPids(dir, work).length === 0 ? true : undefined),
+		10_000,
+		200,
+	).catch(() => localAgentPids(dir, work));
+	check(left === true, `没有残留进程 ${left === true ? "" : String(left)}`);
+
+	// 再启动：同一台 runner 重新上线，没有新建第二台
+	MAIN = launch("app", [], { extra: d19Env() });
+	const again = await ev("localagent", {
+		after: MAIN.start,
+		where: (e) => e.state === "running",
+		timeoutMs: 60_000,
+	});
+	check(String(again.runnerId) === runnerId, `再启动沿用 runner ${runnerId}`);
+	await waitFor(
+		"runner 重新上线",
+		async () =>
+			(await deviceRunners()).find((r) => r.id === runnerId && r.online),
+		30_000,
+		500,
+	);
+	const all = await deviceRunners();
+	check(all.length === 1, `本设备只有一台 runner（${all.length}）`);
+}
+
 const TESTS: [string, () => Promise<void>][] = [
 	["D1", D1],
 	["D2", D2],
@@ -2018,6 +2174,7 @@ const TESTS: [string, () => Promise<void>][] = [
 	["D16", D16],
 	["D17", D17],
 	["D18", D18],
+	["D19", D19],
 ];
 
 // ---------------------------------------------------------------- 主流程
@@ -2034,7 +2191,8 @@ try {
 			(Number(id.slice(1)) <= 12 ||
 				id === "D16" ||
 				id === "D17" ||
-				id === "D18") &&
+				id === "D18" ||
+				id === "D19") &&
 			!existsSync(APP) &&
 			id !== "D5"
 		) {
