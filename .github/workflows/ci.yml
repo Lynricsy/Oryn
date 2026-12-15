@@ -110,6 +110,48 @@ jobs:
           echo "本片 ${#pkgs[@]} 个包"
           go test "${pkgs[@]}"
 
+  # 桌面 App 在原生 Windows 上托管 orbd（本机 Agent）：先在 Linux 上交叉编译并 vet，挡住只在 Windows 才编不过的改动
+  go-windows-build:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      GOOS: windows
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go build ./cmd/orbd ./cmd/fakeomp
+      - run: go vet ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./internal/orbdrt ./cmd/orbd
+
+  # 在真 Windows 上跑 runner 路径相关的测试（进程组、路径语义、命名管道、orbd 参数、runner 与 Core 下载）
+  go-windows-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # 内嵌文件与测试夹具按字节比较：检出时不做换行转换
+      - run: git config --global core.autocrlf false && git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./cmd/orbd
+      - run: go test ./internal/orbdrt -run "TestRunner|TestCoreFetch"
+
   # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
   # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
   # 与 go job 并行：它只用到 internal/artifacts 的探针服务与 make web 的产物
