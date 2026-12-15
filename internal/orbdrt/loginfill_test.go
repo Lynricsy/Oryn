@@ -28,9 +28,16 @@ func TestBrowserLoginTool(t *testing.T) {
 	if err != nil {
 		t.Skip("没有 bun，跳过扩展实跑检查")
 	}
+	// Bun 的 os.homedir() 在启动时就取定 HOME，脚本里改 process.env.HOME 不影响扩展的 desktopEnabled()：
+	// 由这里给一个带 desktop.yml 的临时 HOME，不依赖本机家目录的桌面状态。
+	home := t.TempDir()
+	require.NoError(t, os.MkdirAll(home+"/.oryn/core", 0o755))
+	require.NoError(t, os.WriteFile(home+"/.oryn/core/desktop.yml", nil, 0o644))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bun, "testdata/browser_login.ts", "assets/oryn-orb.ts").CombinedOutput()
+	cmd := exec.CommandContext(ctx, bun, "testdata/browser_login.ts", "assets/oryn-orb.ts")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "browser_login.ts 失败：\n%s", string(out))
 	assert.Equal(t, "OK", strings.TrimSpace(string(out)))
 }
