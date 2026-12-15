@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 真跑 oryn-orb.ts 的 browser_login（testdata/browser_login.ts）：桌面启用时注册、sock 请求参数、结果文本、错误码说明与桌面指引。
@@ -80,6 +81,13 @@ func TestLoginSockRejects(t *testing.T) {
 
 // realChromium 起一个无头的真 Chromium（--remote-debugging-port=0），返回它的浏览器级 DevTools 端点。找不到 Chromium
 // 时跳过；ORYN_REQUIRE_CHROMIUM=1 时改为失败。
+//
+// Chromium 自成进程组。t 结束时 SIGKILL 整组，并等到 stderr 读到 EOF（组内各子进程与组外的 crashpad 都继承了它，
+// EOF 即它们全部退出）才轮到 t.TempDir 删 Profile：只杀主进程的话，网络服务等子进程在主进程被回收后才因 IPC 断开
+// 而正常退出，退出前还会写 Default/（Network Persistent State、Reporting and NEL-journal），与删除赛跑。
+//
+// 等端点的时限：本机冷启动约 0.1s，CI（ubuntu-24.04 的 rest 片，与其它包的编译、测试同时跑）上实测 7s、8s、17s，
+// 也出现过超过 30s 的；Chromium 先退出时立刻失败，失败信息带上 stderr 末尾。
 func realChromium(t *testing.T) string {
 	t.Helper()
 	var bin string
@@ -98,31 +106,59 @@ func realChromium(t *testing.T) string {
 	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
 		"--user-data-dir="+t.TempDir(), "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox",
 		"--disable-extensions", "about:blank")
+	procgroup.Set(cmd)
 	stderr, err := cmd.StderrPipe()
 	require.NoError(t, err)
+	start := time.Now()
 	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
+	var (
+		mu   sync.Mutex
+		tail []string // stderr 的最后几行，失败时附上
+	)
 	ws := make(chan string, 1)
+	done := make(chan struct{}) // stderr 已读到 EOF，主进程已回收
 	go func() {
+		defer close(done)
 		sc := bufio.NewScanner(stderr)
-		sent := false
 		for sc.Scan() { // 读到底：不读的话 Chromium 写 stderr 会阻塞
-			if ep, ok := strings.CutPrefix(sc.Text(), "DevTools listening on "); ok && !sent {
-				ws <- ep
-				sent = true
+			line := sc.Text()
+			if ep, ok := strings.CutPrefix(line, "DevTools listening on "); ok {
+				select {
+				case ws <- ep:
+				default:
+				}
 			}
+			mu.Lock()
+			if tail = append(tail, line); len(tail) > 20 {
+				tail = tail[1:]
+			}
+			mu.Unlock()
 		}
+		_ = cmd.Wait()
 	}()
+	t.Cleanup(func() {
+		_ = procgroup.Kill(cmd.Process.Pid)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("chromium processes still hold stderr 10s after SIGKILL")
+		}
+	})
+	stderrTail := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(tail, "\n")
+	}
 	select {
 	case ep := <-ws:
+		t.Logf("chromium reported its DevTools endpoint after %s", time.Since(start).Round(time.Millisecond))
 		return ep
-	case <-time.After(30 * time.Second):
-		t.Fatal("chromium did not report its DevTools endpoint")
-		return ""
+	case <-done:
+		t.Fatalf("chromium exited during startup: %v\nstderr:\n%s", cmd.ProcessState, stderrTail())
+	case <-time.After(60 * time.Second):
+		t.Fatalf("chromium did not report its DevTools endpoint within 60s\nstderr:\n%s", stderrTail())
 	}
+	return ""
 }
 
 // loginPages 是测试登录页。
