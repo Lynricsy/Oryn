@@ -222,7 +222,11 @@ pub fn install(app: &AppHandle, d: &Desktop) {
         .take();
     let Some((update, bytes)) = taken else { return };
     let version = update.version.clone();
-    match save_then_install(|| host::save_window_state(app), || update.install(&bytes)) {
+    let save = || {
+        host::save_window_state(app);
+        crate::localagent::release(d);
+    };
+    match save_then_install(save, || update.install(&bytes)) {
         Ok(()) => {
             eventlog::log("update", json!({"state": "installed", "version": version}));
             app.restart();

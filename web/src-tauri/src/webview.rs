@@ -41,6 +41,9 @@ const DESKTOP_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-share-ack",
     "allow-host-intake-targets-set",
     "allow-host-activity-set",
+    "allow-host-local-agent",
+    "allow-host-local-agent-set",
+    "allow-host-pick-folder",
 ];
 
 /// 移动端：没有托盘、快捷键与更新器的命令，另有推送、外链、分享确认与导入、落点同步、系统分享面板、Handoff、系统栏、下沉侧栏、原生底栏、原生页头、原生竖栏、可替换图标等。
@@ -373,6 +376,9 @@ impl TauriShell {
             #[cfg(desktop)]
             Some(_) => {
                 host::save_window_state(&self.app);
+                if let Some(d) = host::desktop(&self.app) {
+                    crate::localagent::release(&d);
+                }
                 self.app.restart();
             }
             _ => {
@@ -478,6 +484,9 @@ impl Shell for TauriShell {
         #[cfg(desktop)]
         {
             host::save_window_state(&self.app);
+            if let Some(d) = host::desktop(&self.app) {
+                crate::localagent::release(&d);
+            }
             self.app.restart();
         }
         #[cfg(mobile)]
@@ -516,7 +525,7 @@ mod tests {
         assert!(s.starts_with("window.__ORYN_HOST__ = Object.freeze({"));
         assert!(s.contains("\"version\":\"9.8.7-rc.1\""));
         assert!(s.contains("\"kind\":\"tauri\""));
-        assert!(s.contains("\"bridge\":17"));
+        assert!(s.contains("\"bridge\":18"));
         assert!(s.contains("host_open_external"));
         assert!(s.contains("window!==window.top"));
         assert!(!s.contains("chrome"));
@@ -546,7 +555,7 @@ mod tests {
             &Url::parse("http://tauri.localhost/").unwrap(),
             &Url::parse("https://tauri.localhost/").unwrap()
         ));
-        assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 18);
+        assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 21);
         assert!(DESKTOP_HOST_PERMISSIONS.contains(&"allow-host-open-external"));
         assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 30);
         // 分享出去、分享进来（桌面 S4 起）与 Handoff（其它平台空操作）：两端都有
@@ -580,6 +589,9 @@ mod tests {
             "allow-host-check-update",
             "allow-host-install-update",
             "allow-host-window",
+            "allow-host-local-agent",
+            "allow-host-local-agent-set",
+            "allow-host-pick-folder",
         ] {
             assert!(!MOBILE_HOST_PERMISSIONS.contains(&desktop_only));
         }

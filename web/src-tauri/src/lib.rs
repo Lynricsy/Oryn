@@ -15,6 +15,8 @@ mod handoff_mac;
 mod host;
 mod i18n;
 mod intake;
+#[cfg(desktop)]
+mod localagent;
 #[cfg(mobile)]
 mod mobile;
 mod mobile_logic;
@@ -188,7 +190,8 @@ pub fn run() {
         builder = builder
             .plugin(tauri_plugin_notification::init())
             .plugin(opener_plugin())
-            .plugin(tauri_plugin_updater::Builder::new().build());
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_dialog::init());
     }
     #[cfg(desktop)]
     if !args.smoke {
@@ -241,6 +244,12 @@ pub fn run() {
             host::host_install_update,
             #[cfg(desktop)]
             host::host_window,
+            #[cfg(desktop)]
+            host::host_local_agent,
+            #[cfg(desktop)]
+            host::host_local_agent_set,
+            #[cfg(desktop)]
+            host::host_pick_folder,
             #[cfg(mobile)]
             mobile::host_mobile_info,
             #[cfg(mobile)]

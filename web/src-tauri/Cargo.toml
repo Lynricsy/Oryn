@@ -24,7 +24,7 @@ serde_json = "1"
 url = "2"
 thiserror = "2"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["sync", "time", "fs", "macros"] } # 计时（配对轮询、看门狗、退避、更新周期）、会话锁、分享上传读文件；移动端冷启动 join! 并行
+tokio = { version = "1", features = ["sync", "time", "fs", "macros", "process", "io-util"] } # 计时（配对轮询、看门狗、退避、更新周期）、会话锁、分享上传读文件；移动端冷启动 join! 并行；桌面本机 Agent 托管 orbd 子进程与下载落盘
 tokio-util = { version = "0.7", features = ["io"] } # 分享上传：文件 → 流式请求体
 # 数据形状全平台共用（推送 / 分享编排、底栏校验在主机上单测）；插件句柄与原生实现只在 Android / iOS 上存在
 tauri-plugin-oryn-mobile = { path = "plugins/oryn-mobile" }
@@ -61,6 +61,9 @@ tauri-plugin-global-shortcut = "=2.4.1"
 tauri-plugin-window-state = "=2.5.0"
 tauri-plugin-updater = "=2.14.1"
 tauri-plugin-autostart = "=2.7.0"
+# 本机 Agent 的「选择文件夹」：只在 Rust 侧调用，远程能力不给任何 dialog:* 权限。
+# 2.9 起要求 tauri ^2.13，这里钉兼容 tauri 2.12 的最新版
+tauri-plugin-dialog = "=2.8.4"
 keyring = "=4.2.0"
 
 # Linux 通知直接用 notify-rust（与通知插件同一版本）：插件不提供 appname，
