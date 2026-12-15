@@ -548,11 +548,11 @@ func (e *m47Env) stepDemoSkill(t *testing.T) {
 	assert.NotContains(t, e.primarySkills(t), name, "批准前不落地")
 
 	type cardFrame struct {
-		ID      string            `json:"id"`
-		Method  string            `json:"method"`
-		Title   string            `json:"title"`
-		Message string            `json:"message"`
-		Oryn    map[string]string `json:"oryn"`
+		ID      string         `json:"id"`
+		Method  string         `json:"method"`
+		Title   string         `json:"title"`
+		Message string         `json:"message"`
+		Oryn    map[string]any `json:"oryn"`
 	}
 	var card cardFrame
 	require.Eventually(t, func() bool {
