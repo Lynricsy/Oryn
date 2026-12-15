@@ -56,6 +56,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Subprocess } from "bun";
+import { BRIDGE } from "../src/lib/host.ts";
 import { buildManifest } from "./updater-manifest.ts";
 
 const ROOT = `${import.meta.dir}/../..`;
@@ -910,7 +911,7 @@ async function D2() {
 		`token.stored.store = ${String(seq[1]?.store)}`,
 	);
 	check(
-		seq[3]?.origin === ORIGIN && seq[3]?.bridge === 1,
+		seq[3]?.origin === ORIGIN && seq[3]?.bridge === BRIDGE,
 		`web.ready origin = ${String(seq[3]?.origin)}、bridge = ${String(seq[3]?.bridge)}`,
 	);
 	const dev = await waitFor(
@@ -1917,7 +1918,7 @@ async function D18() {
 	});
 	check(got.files === 2, `冷启动收下 2 个文件（${String(got.files)}）`);
 	const ready = await ev("web.ready", { after: MAIN.start, timeoutMs: 30_000 });
-	check(ready.bridge === 16, `页面 bridge = ${String(ready.bridge)}`);
+	check(ready.bridge === BRIDGE, `页面 bridge = ${String(ready.bridge)}`);
 	const first = await ev("share.delivered", {
 		after: MAIN.start,
 		where: (e) => e.shape === "meta",

@@ -674,6 +674,7 @@ describe("设置 → 桌面壳（M6）/ 移动壳（M7）", () => {
 		checkUpdate: vi.fn(),
 		installUpdate: vi.fn(),
 		changeServer: vi.fn(),
+		localAgent: null,
 	};
 	const mobileInfo: MobileInfo = {
 		version: "0.2.0",

@@ -523,6 +523,7 @@ describe("NotificationsSettings 此设备（桌面壳，M6）", () => {
 			checkUpdate: vi.fn(),
 			installUpdate: vi.fn(),
 			changeServer: vi.fn(),
+			localAgent: null,
 		};
 	});
 	afterEach(() => {

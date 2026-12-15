@@ -603,6 +603,41 @@ describe("移动壳（M7）", () => {
 		).rejects.toThrow("unknown_share");
 	});
 
+	it("本机 Agent：桌面壳 bridge ≥ 18 才有；命令与参数；localAgent 事件只给桌面壳", async () => {
+		expect(
+			createHost(mobileWindow({ platform: "linux", bridge: 17 }).win).desktop
+				?.localAgent,
+		).toBeNull();
+		const f = mobileWindow({
+			platform: "windows",
+			bridge: 18,
+			invoke: () => ({ enabled: true, state: "running" }),
+		});
+		const h = createHost(f.win);
+		const la = h.desktop?.localAgent;
+		expect(la).not.toBeNull();
+		expect(await la?.info()).toEqual({ enabled: true, state: "running" });
+		await la?.setEnabled(false);
+		await la?.pickFolder();
+		expect(f.invoke.mock.calls).toEqual([
+			["host_local_agent"],
+			["host_local_agent_set", { enabled: false }],
+			["host_pick_folder"],
+		]);
+		const cb = vi.fn();
+		h.onLocalAgent(cb);
+		f.emit({ type: "localAgent" });
+		expect(cb).toHaveBeenCalledTimes(1);
+
+		const m = mobileWindow({ platform: "android", bridge: 18 });
+		const mh = createHost(m.win);
+		const mcb = vi.fn();
+		mh.onLocalAgent(mcb);
+		m.emit({ type: "localAgent" });
+		expect(mcb).not.toHaveBeenCalled();
+		expect(mh.desktop).toBeNull();
+	});
+
 	it("rail 事件：竖排时给出边、矩形与安全区；不竖排或矩形为空时回调 null，桌面壳忽略", () => {
 		const f = mobileWindow({ platform: "ios", bridge: 12 });
 		const rail = vi.fn();
@@ -834,8 +869,8 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 17（移动端清除已投递通知）", () => {
-			expect(BRIDGE).toBe(17);
+		it("本页宿主协议版本为 18（桌面端本机 Agent）", () => {
+			expect(BRIDGE).toBe(18);
 		});
 
 		it("setActivity：bridge ≥ 16 下发 host_activity_set（相同的不重发，null 照发）；旧壳与浏览器无操作", async () => {
