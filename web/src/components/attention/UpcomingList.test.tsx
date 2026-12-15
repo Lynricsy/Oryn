@@ -1,6 +1,6 @@
 /**
  * 「接下来」列表（M48）：组间顺序固定（定时 → 在等的事件 → 研究话题）、触发按事件生成文案并带上次运行与次数、
- * botId 过滤、Bot 名字开关、小标题与「管理」、`topics` 让「跟进」组总在；点定时打开定时对话框，点触发到项目设置的 GitHub 页。
+ * botId 过滤、Bot 名字开关；点定时打开定时对话框、点研究话题打开跟进列表，点触发到项目设置的 GitHub 页。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -108,35 +108,17 @@ describe("UpcomingList", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("showBot 在行里写 Bot 名字；subheads 每组加小标题，研究话题带「管理」", async () => {
-		mount(<UpcomingList items={ITEMS} now={NOW} showBot subheads />);
-		expect(
-			[...document.querySelectorAll<HTMLElement>("[data-upcoming-group]")].map(
-				(g) => g.dataset.upcomingGroup,
-			),
-		).toEqual(["schedule", "trigger", "topic"]);
+	it("showBot 在行里写 Bot 名字；点研究话题打开跟进列表", async () => {
+		mount(<UpcomingList items={ITEMS} now={NOW} showBot />);
 		await waitFor(() =>
 			expect(
 				document.querySelector('[data-upcoming="schedule"]'),
 			).toHaveTextContent("全局助手"),
 		);
-		fireEvent.click(screen.getByRole("button", { name: "管理" }));
+		fireEvent.click(
+			document.querySelector('[data-upcoming="topic"]') as HTMLElement,
+		);
 		expect(await screen.findByRole("dialog")).toHaveTextContent("跟进");
-	});
-
-	it("topics：没有话题时「跟进」组仍在，写「还没有跟进」并带「管理」（只在有小标题时）", () => {
-		const noTopics = ITEMS.filter((u) => u.kind !== "topic");
-		const { unmount } = mount(
-			<UpcomingList items={noTopics} now={NOW} botId="bot_x" subheads topics />,
-		);
-		const group = document.querySelector('[data-upcoming-group="topic"]');
-		expect(group).toHaveTextContent("还没有跟进");
-		expect(screen.getByRole("button", { name: "管理" })).toBeVisible();
-		unmount();
-		const { container } = mount(
-			<UpcomingList items={noTopics} now={NOW} botId="bot_x" topics />,
-		);
-		expect(container).toBeEmptyDOMElement();
 	});
 
 	it("点定时打开定时对话框", async () => {

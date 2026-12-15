@@ -580,6 +580,11 @@ func (h *Hub) WorkItemsChanged(botID string) {
 	h.toAll(apigen.WsServerWorkItemsChanged{Type: apigen.WsServerWorkItemsChangedTypeWorkItemsChanged, BotID: botID})
 }
 
+// MainTurnTitle 实现 coord.SetTurnTitles 的通知：主线一个回合的标题刚生成，广播给全部私有连接。
+func (h *Hub) MainTurnTitle(threadID string, t apigen.MainTurnTitle) {
+	h.toAll(apigen.WsServerMainTurnTitle{Type: apigen.WsServerMainTurnTitleTypeMainTurnTitle, ThreadID: threadID, Title: t})
+}
+
 // BoxesChanged 实现 boxes.Config.Changed：box、app、部署、活动或 box 上的线程变了，广播给全部私有连接（M23）。
 func (h *Hub) BoxesChanged() {
 	h.toAll(apigen.WsServerBoxesChanged{Type: apigen.WsServerBoxesChangedTypeBoxesChanged})

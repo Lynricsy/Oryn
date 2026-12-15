@@ -8,15 +8,19 @@
  * - 作答发出后卡先行离场（`WaitingList` 记在本地），不等 `attention.changed` 回来；服务端过一会儿仍列着（作答没生效）就重新显示。
  * - `WaitingList` 的进出沿用收件箱的写法（`useListPresence`：新到淡入、离开收起）。
  */
+import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import i18n from "../../i18n";
 import {
 	type AttentionWaiting,
+	type WaitingAnswer,
 	waitingAnswerOf,
 	waitingHref,
 	waitingKey,
 } from "../../lib/attention";
+import { parseConfirmCard } from "../../lib/confirm-card";
 import { formatRelative } from "../../lib/format";
 import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
@@ -48,13 +52,51 @@ export interface WaitingCardProps {
 	onAnswered?: () => void;
 }
 
-/** 卡头的动作文案键。 */
-function actionKey(w: AttentionWaiting) {
+/** 卡头的动作文案键（右栏的一行里同样用作说明行）。 */
+export function waitingActionKey(w: AttentionWaiting) {
 	if (w.kind === "worker")
 		return w.state === "error"
 			? ("attention.action.worker_error" as const)
 			: ("attention.action.worker" as const);
 	return `attention.action.${w.kind}` as const;
+}
+
+/** 卡的标题：帧原文按输入坞同一套取首行（其余作正文）；worker 取线程标题的文字部分。 */
+export function waitingHeading(
+	item: AttentionWaiting,
+	mode: WaitingAnswer,
+	t: TFunction,
+): { head: string; detail: string } {
+	if (mode.kind === "confirm" || mode.kind === "select")
+		return requestHeading(mode.req, t);
+	return {
+		head:
+			item.kind === "worker"
+				? parseTitleCard(item.title).text || t("thread.untitled")
+				: item.title,
+		detail: "",
+	};
+}
+
+/**
+ * 一行里的对象标题（右栏「需要你」）：确认卡写要动的对象，不写「允许 Bot……？」；带卡面的按种类写（「新建定时「检查12-07」」），
+ * 执行接口的直接写对象（「删除线程 · 旧的发布检查清单」）；其余同卡的标题。
+ */
+export function waitingObject(
+	item: AttentionWaiting,
+	mode: WaitingAnswer,
+	t: TFunction,
+): string {
+	const card = mode.kind === "confirm" ? parseConfirmCard(mode.req) : null;
+	// 执行接口的对象末尾常带目标 id（「…清单 (T-0193…)」）：一行里只留名字，id 在展开的卡里
+	if (card?.kind === "api_call" && card.object)
+		return card.object.replace(/\s*\([A-Za-z]{1,4}[-_][\w-]{6,}\)$/, "");
+	const key = card && `assistant.card.kind.${card.kind}`;
+	if (key && i18n.exists(key))
+		return t(key as "assistant.card.kind.api_call", {
+			object: card?.object ?? "",
+		});
+	return waitingHeading(item, mode, t).head;
 }
 
 export function WaitingCard({
@@ -71,17 +113,7 @@ export function WaitingCard({
 		if (answerUi(item.threadId, response)) onAnswered?.();
 		else showToast({ text: t("attention.notSent"), tone: "err" });
 	};
-	// 标题：帧原文按输入坞同一套取首行（其余作正文）；worker 取线程标题的文字部分
-	const heading =
-		mode.kind === "confirm" || mode.kind === "select"
-			? requestHeading(mode.req, t)
-			: {
-					head:
-						item.kind === "worker"
-							? parseTitleCard(item.title).text || t("thread.untitled")
-							: item.title,
-					detail: "",
-				};
+	const heading = waitingHeading(item, mode, t);
 	const mcp = mode.kind === "confirm" ? mcpAuthorizationOf(mode.req) : null;
 	// confirm 的说明由 ConfirmBody 显示、守门人卡的动作与理由由 GateReviewBody 显示、一触作答带完整问题：不再重复摘要
 	const summary =
@@ -90,7 +122,7 @@ export function WaitingCard({
 		<article
 			data-attention-card={waitingKey(item)}
 			data-attention-kind={item.kind}
-			aria-label={heading.head || t(actionKey(item))}
+			aria-label={heading.head || t(waitingActionKey(item))}
 			className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-accent/35 bg-accent-soft/55 shadow-xs"
 		>
 			<header className="flex min-w-0 items-center gap-1.5 px-3.5 pt-3 text-xs">
@@ -106,7 +138,7 @@ export function WaitingCard({
 					</>
 				)}
 				<span className="min-w-0 flex-1 truncate text-muted">
-					{t(actionKey(item))}
+					{t(waitingActionKey(item))}
 				</span>
 				<span className="shrink-0 text-2xs text-faint tabular-nums">
 					{formatRelative(item.createdAt, now)}

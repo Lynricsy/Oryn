@@ -366,6 +366,31 @@ export class RealtimeClient {
 		for (const cb of [...this.workItemsListeners]) cb(botId);
 	}
 
+	/** 主线回合标题的监听者：收到 `main.turn_title` 时带主线 id 与那一条，每次连接建立时带 null（全部失效）。 */
+	private readonly turnTitleListeners = new Set<
+		(threadId: string | null, title: Schemas["MainTurnTitle"] | null) => void
+	>();
+
+	/** 订阅「主线一个回合的标题刚生成」；连接（重新）建立时以 null 通知。返回取消订阅。 */
+	onMainTurnTitle(
+		cb: (
+			threadId: string | null,
+			title: Schemas["MainTurnTitle"] | null,
+		) => void,
+	): () => void {
+		this.turnTitleListeners.add(cb);
+		return () => {
+			this.turnTitleListeners.delete(cb);
+		};
+	}
+
+	private emitMainTurnTitle(
+		threadId: string | null,
+		title: Schemas["MainTurnTitle"] | null,
+	) {
+		for (const cb of [...this.turnTitleListeners]) cb(threadId, title);
+	}
+
 	/** 守门人设置变更的监听者（M42）：收到 `assistant.gate.changed` 与每次连接建立时调用。 */
 	private readonly assistantGateListeners = new Set<() => void>();
 
@@ -1011,6 +1036,7 @@ export class RealtimeClient {
 				this.emitComposerChanged();
 				this.emitAttentionChanged();
 				this.emitWorkItemsChanged(null);
+				this.emitMainTurnTitle(null, null);
 				this.emitSandboxesChanged(null);
 				this.emitBrowserRelayState(null);
 				this.emitBrowserRelayClients(null);
@@ -1497,6 +1523,9 @@ export class RealtimeClient {
 				return;
 			case "work_items.changed":
 				this.emitWorkItemsChanged(msg.botId);
+				return;
+			case "main.turn_title":
+				this.emitMainTurnTitle(msg.threadId, msg.title);
 				return;
 			case "sandboxes.changed":
 				this.emitSandboxesChanged(msg.threadId);

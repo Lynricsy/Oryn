@@ -59,7 +59,10 @@ function items(): AttentionUpcoming[] {
 		name: "早报",
 		nextRunAt: NOW + 3600_000 * 5,
 	};
-	return [schedule, ...server.patrol.upcoming()];
+	return [
+		schedule,
+		...server.patrol.upcoming().filter((s) => s.botId === M44_IDS.researcher),
+	];
 }
 
 const rows = () =>
@@ -69,11 +72,11 @@ const rows = () =>
 
 describe("建议组", () => {
 	it("排在最后、先显示 3 条，再显示其余；链接 chip 与 ask 全文", async () => {
-		mount(<UpcomingList items={items()} now={NOW} subheads />);
-		const groups = [
-			...document.querySelectorAll<HTMLElement>("[data-upcoming-group]"),
-		].map((g) => g.dataset.upcomingGroup);
-		expect(groups).toEqual(["schedule", "suggestion"]);
+		mount(<UpcomingList items={items()} now={NOW} />);
+		const list = document.querySelector("[data-upcoming-list]") as HTMLElement;
+		expect(
+			list.firstElementChild?.querySelector('[data-upcoming="schedule"]'),
+		).toBeTruthy();
 		expect(rows()).toHaveLength(3);
 		fireEvent.click(screen.getByText("再显示 1 条"));
 		await waitFor(() => expect(rows()).toHaveLength(4));
@@ -102,7 +105,7 @@ describe("建议组", () => {
 	});
 
 	it("开始：投进主线、离场并提示；不要了同样离场", async () => {
-		mount(<UpcomingList items={items()} now={NOW} subheads />);
+		mount(<UpcomingList items={items()} now={NOW} />);
 		const ci = document.querySelector(
 			`[data-suggestion="${M49_PATROL_IDS.threadStuck}"]`,
 		) as HTMLElement;
@@ -137,7 +140,7 @@ describe("建议组", () => {
 			(x) => x.id === M49_PATROL_IDS.scheduleFailed,
 		);
 		if (s) s.status = "dismissed";
-		mount(<UpcomingList items={list} now={NOW} subheads />);
+		mount(<UpcomingList items={list} now={NOW} />);
 		const row = document.querySelector(
 			`[data-suggestion="${M49_PATROL_IDS.scheduleFailed}"]`,
 		) as HTMLElement;
@@ -156,7 +159,7 @@ describe("建议组", () => {
 		);
 	});
 
-	it("跨 Bot（收件箱）写 Bot 名，没有小标题时接在同一个列表末尾", async () => {
+	it("跨 Bot（收件箱）写 Bot 名，接在同一个列表末尾", async () => {
 		mount(<UpcomingList items={items()} now={NOW} showBot />);
 		const list = document.querySelector("[data-upcoming-list]") as HTMLElement;
 		expect(list.tagName).toBe("UL");

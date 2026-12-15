@@ -188,6 +188,7 @@ export class MockAssistant {
 		webAccess: true,
 		disabledMcpServers: [],
 		computer: {},
+		turnTitles: true,
 	};
 	/** 共享电脑（M19 的「助手的电脑」）：orb id（没有时为空）；工具定义第一次唤醒后即视为已缓存，重置不清。 */
 	readonly sharedComputer: ComputerSlot = { toolsReady: false };
@@ -666,6 +667,7 @@ export class MockAssistant {
 			...(model ? { model } : {}),
 			...(thinkingLevel ? { thinkingLevel } : {}),
 			...(systemPrompt ? { systemPrompt } : {}),
+			turnTitles: b.turnTitles !== false,
 		};
 		return json(this.settings);
 	}

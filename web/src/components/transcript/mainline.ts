@@ -436,7 +436,10 @@ function silentReason(message: JsonRecord): string | undefined {
 	return undefined;
 }
 
-function segmentSilence(seg: readonly TranscriptItem[]): string | undefined {
+/** 旧回合（M41 之前）里 `stay_silent` 调用的理由：调用过时为字符串（可能为空），没有调用时为 undefined。 */
+export function segmentSilence(
+	seg: readonly TranscriptItem[],
+): string | undefined {
 	for (const it of seg) {
 		if (it.kind === "tool" && it.toolName === LEGACY_STAY_SILENT_TOOL)
 			return "";
@@ -457,7 +460,8 @@ export function hasAssistantText(it: MainlineRow): boolean {
 	);
 }
 
-function isBoundary(it: TranscriptItem): boolean {
+/** 回合边界：user 消息或会话分隔。 */
+export function isBoundary(it: TranscriptItem): boolean {
 	return (
 		(it.kind === "message" && it.message.role === "user") ||
 		it.kind === "session_divider"
@@ -465,7 +469,9 @@ function isBoundary(it: TranscriptItem): boolean {
 }
 
 /** 回合的时间：第一条带 `timestamp` 的消息的时间；都没有时为 undefined。 */
-function segmentTime(seg: readonly TranscriptItem[]): number | undefined {
+export function segmentTime(
+	seg: readonly TranscriptItem[],
+): number | undefined {
 	for (const it of seg)
 		if (it.kind === "message" && typeof it.message.timestamp === "number")
 			return it.message.timestamp;

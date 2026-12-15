@@ -1,97 +1,56 @@
 /**
- * Bot 主线右栏的「事项」（M49，在「它的电脑」与「接下来」之间）：三组——在做的（working + waiting）、计划的、已关闭的。
- * 只有「在做的」默认展开；每组先显示 5 行，其余点「再显示 N 个」就地展开。标题行右侧「新建」；一件都没有时只有一句空态
- * 和「新建事项」。不列 worker（派出的线程在侧栏「它派出的」里）。行的规则见 `WorkItemRow`、分组规则见 `work-item-view.ts`。
+ * Bot 主线右栏的「进行中」（M49 事项）：在做的（working + waiting）每件一行（两行以内，见 `WorkItemRow`），先显示 5 件，
+ * 其余点「再显示 N 个」就地展开；计划中、已关闭各是一个可折叠的小组标题，点开就地列出。一件都没有（或还在读）时整段不显示，
+ * 读失败时一句错误。新建事项在右栏页头的「…」菜单里。不列 worker（派出的线程在侧栏「它派出的」里）。
+ * 巡视对某件在做事项的建议（链接 `/items/N`）由调用方按编号传进来，挂在那一行上（`onSuggestion`）。分组规则见 `work-item-view.ts`。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkItems, type WorkItem } from "../../api/workitem-queries";
 import type { AttentionWaiting } from "../../lib/attention";
-import { Icon } from "../ui/icons";
-import { Button, ErrorText, Spinner } from "../ui/primitives";
-import { useOpenWorkItem } from "./item-link";
-import { WorkItemCreateDialog } from "./WorkItemCreateDialog";
+import { SideHeading, SideMore } from "../assistant/side-parts";
+import { ErrorText } from "../ui/primitives";
 import { WorkItemRow } from "./WorkItemRow";
-import { groupWorkItems, type WorkItemGroups } from "./work-item-view";
+import { groupWorkItems } from "./work-item-view";
 
-/** 每组先显示的行数。 */
+/** 在做的先显示的件数。 */
 export const GROUP_PREVIEW = 5;
 
-type GroupKey = keyof WorkItemGroups;
-
-const GROUP_ORDER: GroupKey[] = ["active", "planned", "closed"];
-
-function Group({
+/** 计划中 / 已关闭：一个可折叠的小组标题（同时间线的日期标题），点开就地列出。 */
+function Folded({
 	group,
 	items,
 	more,
 	now,
 	waiting,
-	defaultOpen,
 }: {
-	group: GroupKey;
+	group: "planned" | "closed";
 	items: readonly WorkItem[];
 	/** 服务端还有更多（只读了第一页） */
 	more: boolean;
 	now: number;
 	waiting: readonly AttentionWaiting[];
-	defaultOpen: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(defaultOpen);
-	const [all, setAll] = useState(false);
-	const shown = all ? items : items.slice(0, GROUP_PREVIEW);
-	const rest = items.length - shown.length;
+	const [open, setOpen] = useState(false);
 	return (
-		<section data-work-item-group={group} className="flex flex-col">
-			<h4 className="m-0 flex h-6 items-center px-3 font-medium text-2xs text-faint">
-				{/* 箭头在标题之后、计数之前（守则：行首那一列留给状态点） */}
-				<button
-					type="button"
-					aria-expanded={open}
-					className="-mx-1 flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 transition-colors duration-150 hover:bg-hover hover:text-fg"
-					onClick={() => setOpen(!open)}
-				>
-					<span className="truncate">{t(`workItems.group.${group}`)}</span>
-					<Icon
-						name={open ? "chevronDown" : "chevronRight"}
-						size={11}
-						aria-hidden
-						className="shrink-0"
-					/>
-					<span className="shrink-0 tabular-nums">
-						{more ? `${items.length}+` : items.length}
-					</span>
-				</button>
-			</h4>
+		<div data-work-item-group={group} className="flex flex-col">
+			<SideHeading
+				level={4}
+				count={more ? `${items.length}+` : items.length}
+				open={open}
+				onToggle={() => setOpen(!open)}
+			>
+				{t(`workItems.group.${group}`)}
+			</SideHeading>
 			{open && (
 				<ul className="m-0 flex list-none flex-col p-0">
-					{shown.map((it) => (
+					{items.map((it) => (
 						<WorkItemRow key={it.id} item={it} now={now} waiting={waiting} />
 					))}
-					{rest > 0 && (
-						<li>
-							<button
-								type="button"
-								data-work-item-more=""
-								className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
-								onClick={() => setAll(true)}
-							>
-								<span className="grid h-5 w-5 shrink-0 place-items-center">
-									<Icon
-										name="chevronDown"
-										size={12}
-										aria-hidden
-										className="text-faint"
-									/>
-								</span>
-								{t("workItems.showMore", { count: rest })}
-							</button>
-						</li>
-					)}
 				</ul>
 			)}
-		</section>
+		</div>
 	);
 }
 
@@ -99,85 +58,89 @@ export function WorkItemsSection({
 	botId,
 	now,
 	waiting,
+	suggestions,
 }: {
 	botId: string;
 	now: number;
 	/** 这个 Bot 的等你项（「在等你」退成深链时用） */
 	waiting: readonly AttentionWaiting[];
+	/** 事项编号 → 打开对它的建议 */
+	suggestions?: ReadonlyMap<number, () => void>;
 }): ReactNode {
 	const { t } = useTranslation();
 	const open = useWorkItems(botId, "open");
 	const closed = useWorkItems(botId, "closed");
-	const openItem = useOpenWorkItem();
-	const [creating, setCreating] = useState(false);
+	const [all, setAll] = useState(false);
 	const groups = useMemo(
 		() => groupWorkItems(open.data?.items ?? [], closed.data?.items ?? []),
 		[open.data, closed.data],
 	);
-	const more: Record<GroupKey, boolean> = {
-		// 只有读满一页时才可能还有；open 一页里两组混在一起，分不出是哪组的，两组都标
-		active: open.data?.nextCursor !== undefined,
-		planned: open.data?.nextCursor !== undefined,
-		closed: closed.data?.nextCursor !== undefined,
-	};
-	const pending = open.isPending || closed.isPending;
+	// 在等你的在前，其次是挂着建议的（巡视觉得该看一眼了），其余保持最近活动的顺序
+	const active = useMemo(
+		() =>
+			groups.active.toSorted(
+				(a, b) =>
+					Number(b.needsYou) - Number(a.needsYou) ||
+					Number(suggestions?.has(b.number) ?? false) -
+						Number(suggestions?.has(a.number) ?? false),
+			),
+		[groups.active, suggestions],
+	);
 	const error = open.error ?? closed.error;
-	const empty =
-		!pending && !error && GROUP_ORDER.every((g) => groups[g].length === 0);
-	return (
-		<section data-testid="bot-side-items" className="flex flex-col gap-1">
-			{/* 与 BotSide 的小节标题同款 */}
-			<h3 className="m-0 flex h-7 items-center gap-1.5 px-3 font-semibold text-muted text-xs">
-				<span className="min-w-0 flex-1 truncate">{t("workItems.title")}</span>
-				{!empty && !pending && (
-					<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
-						{t("workItems.new")}
-					</Button>
-				)}
-			</h3>
-			{pending ? (
-				<div className="px-3">
-					<Spinner size={12} />
-				</div>
-			) : error ? (
-				<div className="px-3">
+	if (error)
+		return (
+			<section data-testid="bot-side-items" className="flex flex-col gap-0.5">
+				<SideHeading>{t("botSide.inProgress")}</SideHeading>
+				<div className="px-2">
 					<ErrorText error={error} />
 				</div>
-			) : empty ? (
-				<div
-					data-testid="bot-side-items-empty"
-					className="flex flex-col items-start gap-2 px-3"
-				>
-					<p className="m-0 text-faint text-xs">{t("workItems.empty")}</p>
-					<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
-						{t("workItems.newLong")}
-					</Button>
-				</div>
-			) : (
-				<div className="flex flex-col gap-2">
-					{GROUP_ORDER.map((g) =>
-						groups[g].length > 0 ? (
-							<Group
-								key={g}
-								group={g}
-								items={groups[g]}
-								more={more[g]}
-								now={now}
-								waiting={waiting}
-								defaultOpen={g === "active"}
-							/>
-						) : null,
-					)}
-				</div>
+			</section>
+		);
+	if (
+		open.isPending ||
+		closed.isPending ||
+		groups.active.length + groups.planned.length + groups.closed.length === 0
+	)
+		return null;
+	// 只有读满一页时才可能还有；open 一页里两组混在一起，分不出是哪组的，两组都标
+	const openMore = open.data?.nextCursor !== undefined;
+	const shown = all ? active : active.slice(0, GROUP_PREVIEW);
+	const rest = active.length - shown.length;
+	return (
+		<section data-testid="bot-side-items" className="flex flex-col gap-0.5">
+			<SideHeading count={active.length}>{t("botSide.inProgress")}</SideHeading>
+			<ul className="m-0 flex list-none flex-col p-0">
+				{shown.map((it) => (
+					<WorkItemRow
+						key={it.id}
+						item={it}
+						now={now}
+						waiting={waiting}
+						onSuggestion={suggestions?.get(it.number)}
+					/>
+				))}
+			</ul>
+			{rest > 0 && (
+				<SideMore onClick={() => setAll(true)}>
+					{t("workItems.showMore", { count: rest })}
+				</SideMore>
 			)}
-			{creating && (
-				<WorkItemCreateDialog
-					botId={botId}
-					onClose={() => setCreating(false)}
-					onCreated={(it) => {
-						setCreating(false);
-						openItem(it.number);
-					}}
+			{groups.planned.length > 0 && (
+				<Folded
+					group="planned"
+					items={groups.planned}
+					more={openMore}
+					now={now}
+					waiting={waiting}
+				/>
+			)}
+			{groups.closed.length > 0 && (
+				<Folded
+					group="closed"
+					items={groups.closed}
+					more={closed.data?.nextCursor !== undefined}
+					now={now}
+					waiting={waiting}
 				/>
 			)}
 		</section>

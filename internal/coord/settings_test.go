@@ -49,7 +49,8 @@ func TestAssistantSettings(t *testing.T) {
 
 	got, err := e.c.Settings(e.ctx)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.AssistantSettings{WebAccess: true, DisabledMcpServers: []string{}}, got, "没有设置行时联网开、无禁用项")
+	on := true
+	assert.Equal(t, apigen.AssistantSettings{WebAccess: true, DisabledMcpServers: []string{}, TurnTitles: &on}, got, "没有设置行时联网开、无禁用项、回合标题开")
 
 	long := make([]rune, 201)
 	for i := range long {
@@ -88,7 +89,7 @@ func TestAssistantSettings(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, apigen.AssistantSettings{WebAccess: false, DisabledMcpServers: []string{"a", "b"},
-		Computer: apigen.AssistantComputerSettings{Provider: &prov}}, got, "去重")
+		Computer: apigen.AssistantComputerSettings{Provider: &prov}, TurnTitles: &on}, got, "去重")
 	again, err := e.c.Settings(e.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, got, again)

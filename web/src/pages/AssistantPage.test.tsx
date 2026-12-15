@@ -166,6 +166,20 @@ function mount(path: string) {
 	);
 }
 
+/** 现场的「…」菜单 →「备忘」，返回备忘对话框。 */
+async function openNotes(side: HTMLElement): Promise<HTMLElement> {
+	fireEvent.click(within(side).getByRole("button", { name: "现场操作" }));
+	fireEvent.click(await screen.findByRole("menuitem", { name: "备忘" }));
+	return screen.findByRole("dialog", { name: "备忘" });
+}
+
+/** 展开现场的「预定任务」卡并返回它。 */
+async function openSchedule(side: HTMLElement): Promise<HTMLElement> {
+	const card = await within(side).findByTestId("bot-side-schedule");
+	fireEvent.click(within(card).getByRole("button", { expanded: false }));
+	return card;
+}
+
 /** 只留工作线程（没有任何助手对话）。 */
 function withoutConversations() {
 	indexStore.getState().setAll(
@@ -199,13 +213,13 @@ describe("AssistantPage", () => {
 		expect(requests).toContain(`GET /api/v1/bots/${M44_IDS.researcher}/main`);
 		const created = indexStore.getState().threads[s.dataset.thread ?? ""];
 		expect(created?.botId).toBe(M44_IDS.researcher);
-		// 研究不按 Bot 分：专职 Bot 的现场没有「跟进」组
+		// 研究不按 Bot 分：专职 Bot 的现场菜单里有新建提醒，没有「管理跟进」
 		const side = await screen.findByTestId("bot-side");
+		fireEvent.click(within(side).getByRole("button", { name: "现场操作" }));
 		expect(
-			await within(side).findByRole("button", { name: "新建提醒" }),
+			await screen.findByRole("menuitem", { name: "新建提醒" }),
 		).toBeVisible();
-		expect(side.querySelector('[data-upcoming-group="topic"]')).toBeNull();
-		expect(screen.queryByRole("button", { name: "跟进" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "管理跟进" })).toBeNull();
 	});
 
 	it("页头没有「对话」列表；动作菜单是新对话、归档此对话与「不进助手记忆」切换", async () => {
@@ -468,12 +482,13 @@ describe("AssistantPage：主线（M19）", () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const s = await screen.findByTestId("screen");
 		const side = await screen.findByTestId("bot-side");
-		const notes = within(side).getByTestId("bot-side-notes");
-		await within(notes).findByTestId("bot-side-notes-preview");
-		fireEvent.click(within(notes).getByRole("button", { name: "备忘" }));
-		fireEvent.change(within(notes).getByRole("textbox", { name: "备忘" }), {
-			target: { value: "没保存的草稿" },
-		});
+		const notes = await openNotes(side);
+		fireEvent.change(
+			await within(notes).findByRole("textbox", { name: "备忘" }),
+			{ target: { value: "没保存的草稿" } },
+		);
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		const toggle = within(s).getByRole("button", { name: "现场面板" });
 		fireEvent.click(toggle);
 		expect(side).not.toBeVisible();
@@ -482,22 +497,17 @@ describe("AssistantPage：主线（M19）", () => {
 		fireEvent.click(toggle);
 		expect(side).toBeVisible();
 		expect(s).toHaveAttribute("data-edge-right", "false");
-		expect(within(notes).getByRole("textbox", { name: "备忘" })).toHaveValue(
+		const reopened = await openNotes(side);
+		expect(within(reopened).getByRole("textbox", { name: "备忘" })).toHaveValue(
 			"没保存的草稿",
 		);
-		localStorage.removeItem("oryn.botSide.notesOpen");
 	});
 
-	it("备忘：在现场就地编辑；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
+	it("备忘：从现场的「…」菜单打开；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
-		const notes = within(side).getByTestId("bot-side-notes");
-		// 收起时露出前几行
-		expect(
-			await within(notes).findByTestId("bot-side-notes-preview"),
-		).toHaveTextContent(server.assistant.notes.text.split("\n")[0] ?? "");
-		fireEvent.click(within(notes).getByRole("button", { name: "备忘" }));
-		const box = within(notes).getByRole("textbox", { name: "备忘" });
+		const notes = await openNotes(side);
+		const box = await within(notes).findByRole("textbox", { name: "备忘" });
 		expect((box as HTMLTextAreaElement).value).toBe(
 			server.assistant.notes.text,
 		);
@@ -519,16 +529,14 @@ describe("AssistantPage：主线（M19）", () => {
 			expect(server.assistant.notes.text).toBe("- 周五提醒写周报"),
 		);
 		await waitFor(() => expect(save).toBeDisabled());
-		// 开合记在本机：再进来仍是展开的
-		expect(localStorage.getItem("oryn.botSide.notesOpen")).toBe("1");
-		localStorage.removeItem("oryn.botSide.notesOpen");
 	});
 
-	it("提醒：主线提醒列在「接下来」；「新建提醒」打开主线的定时对话框（名称必填）", async () => {
+	it("提醒：主线提醒在「预定任务」卡里；卡底「新建提醒」打开主线的定时对话框（名称必填）", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
-		expect(await within(side).findByText("早间简报")).toBeVisible();
-		fireEvent.click(within(side).getByRole("button", { name: "新建提醒" }));
+		const card = await openSchedule(side);
+		expect(await within(card).findByText("早间简报")).toBeVisible();
+		fireEvent.click(within(card).getByRole("button", { name: "新建提醒" }));
 		const form = await screen.findByRole("dialog", { name: "定时" });
 		expect(within(form).getByText("名称")).toBeVisible();
 	});
@@ -541,8 +549,9 @@ describe("AssistantPage：主线（M19）", () => {
 		reminder.enabled = false;
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
+		const card = await openSchedule(side);
 		fireEvent.click(
-			await within(side).findByRole("button", { name: "1 个提醒已暂停" }),
+			await within(card).findByRole("button", { name: "1 个提醒已暂停" }),
 		);
 		const dialog = await screen.findByRole("dialog", { name: "提醒" });
 		expect(await within(dialog).findByText("早间简报")).toBeVisible();
@@ -555,15 +564,11 @@ describe("AssistantPage：主线（M19）", () => {
 		);
 	});
 
-	it("跟进（M26）：主 Bot 的「接下来」里「管理」打开话题列表；删除先确认，再 DELETE 该话题", async () => {
+	it("跟进（M26）：主 Bot 的「预定任务」卡底「管理跟进」打开话题列表；删除先确认，再 DELETE 该话题", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
-		const group = await waitFor(() => {
-			const g = side.querySelector('[data-upcoming-group="topic"]');
-			if (!g) throw new Error("还没有跟进组");
-			return g as HTMLElement;
-		});
-		fireEvent.click(within(group).getByRole("button", { name: "管理" }));
+		const card = await openSchedule(side);
+		fireEvent.click(within(card).getByRole("button", { name: "管理跟进" }));
 		const dialog = await screen.findByRole("dialog", { name: "跟进" });
 		const [first, second] = server.assistant.topics;
 		if (!first || !second) throw new Error("mock 应有两条跟进话题");
@@ -622,18 +627,17 @@ describe("AssistantPage：主线的窄屏标签（M48）", () => {
 		const chat = await screen.findByTestId("screen");
 		const sideTab = within(chat).getByRole("tab", { name: /现场/ });
 		fireEvent.click(sideTab);
-		const notes = await screen.findByTestId("bot-side-notes");
-		await within(notes).findByTestId("bot-side-notes-preview");
-		fireEvent.click(within(notes).getByRole("button", { name: "备忘" }));
-		localStorage.removeItem("oryn.botSide.notesOpen");
-		fireEvent.change(within(notes).getByRole("textbox"), {
+		const notes = await openNotes(await screen.findByTestId("bot-side"));
+		fireEvent.change(await within(notes).findByRole("textbox"), {
 			target: { value: "还未保存" },
 		});
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		act(() => notify(path));
 		expect(screen.getByTestId("assistant-chat")).not.toHaveAttribute("inert");
 		expect(screen.getByTestId("screen")).toBe(chat);
 		fireEvent.click(sideTab);
-		const reopened = screen.getByTestId("bot-side-notes");
+		const reopened = await openNotes(screen.getByTestId("bot-side"));
 		expect(within(reopened).getByRole("textbox")).toHaveValue("还未保存");
 	});
 

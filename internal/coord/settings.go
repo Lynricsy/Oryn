@@ -60,10 +60,12 @@ type assistantSettings struct {
 	model            *string
 	thinkingLevel    *string
 	systemPrompt     string
+	// turnTitles 是主线回合标题的开关（turntitle.go；缺省开）
+	turnTitles bool
 }
 
 func (s *Service) loadSettings(ctx context.Context) (assistantSettings, error) {
-	out := assistantSettings{webAccess: true, disabled: []string{}}
+	out := assistantSettings{webAccess: true, disabled: []string{}, turnTitles: true}
 	row, err := s.st.Q.GetAssistantSettings(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
@@ -78,6 +80,7 @@ func (s *Service) loadSettings(ctx context.Context) (assistantSettings, error) {
 	out.provider, out.orbTyp = row.ComputerProvider, row.ComputerOrbType
 	out.model, out.thinkingLevel = row.Model, row.ThinkingLevel
 	out.systemPrompt = row.SystemPrompt
+	out.turnTitles = row.TurnTitles == 1
 	return out, nil
 }
 
@@ -86,6 +89,7 @@ func (a assistantSettings) api() apigen.AssistantSettings {
 		WebAccess: a.webAccess, DisabledMcpServers: a.disabled,
 		Computer:      apigen.AssistantComputerSettings{Provider: a.provider, OrbType: a.orbTyp},
 		ThinkingLevel: a.thinkingLevel,
+		TurnTitles:    &a.turnTitles,
 	}
 	if a.model != nil {
 		if ref, ok := parseModelRef(*a.model); ok {
@@ -199,9 +203,15 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	if in.WebAccess {
 		web = 1
 	}
+	// 回合标题：省略 = 开
+	turnTitles := in.TurnTitles == nil || *in.TurnTitles
+	titles := int64(0)
+	if turnTitles {
+		titles = 1
+	}
 	if err := s.st.Q.UpsertAssistantSettings(ctx, db.UpsertAssistantSettingsParams{
 		WebAccess: web, DisabledMcp: string(b), ComputerProvider: provider, ComputerOrbType: orbType,
-		Model: model, ThinkingLevel: thinking, SystemPrompt: systemPrompt,
+		Model: model, ThinkingLevel: thinking, SystemPrompt: systemPrompt, TurnTitles: titles,
 		UpdatedAt: s.cfg.Now().UnixMilli(),
 	}); err != nil {
 		return apigen.AssistantSettings{}, err
@@ -228,7 +238,7 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	}
 	return assistantSettings{
 		webAccess: in.WebAccess, disabled: disabled, provider: provider, orbTyp: orbType,
-		model: model, thinkingLevel: thinking, systemPrompt: systemPrompt,
+		model: model, thinkingLevel: thinking, systemPrompt: systemPrompt, turnTitles: turnTitles,
 	}.api(), nil
 }
 

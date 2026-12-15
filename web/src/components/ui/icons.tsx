@@ -44,16 +44,19 @@ import { CaretUp } from "@phosphor-icons/react/dist/csr/CaretUp";
 import { CaretUpDown } from "@phosphor-icons/react/dist/csr/CaretUpDown";
 import { ChartBar } from "@phosphor-icons/react/dist/csr/ChartBar";
 import { ChatCircle } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { ChatCircleText } from "@phosphor-icons/react/dist/csr/ChatCircleText";
 import { Chats } from "@phosphor-icons/react/dist/csr/Chats";
 import { Check } from "@phosphor-icons/react/dist/csr/Check";
 import { CheckCircle } from "@phosphor-icons/react/dist/csr/CheckCircle";
 import { Checkerboard } from "@phosphor-icons/react/dist/csr/Checkerboard";
 import { CheckSquare } from "@phosphor-icons/react/dist/csr/CheckSquare";
 import { Circle } from "@phosphor-icons/react/dist/csr/Circle";
+import { CircleDashed } from "@phosphor-icons/react/dist/csr/CircleDashed";
 import { CircleHalf } from "@phosphor-icons/react/dist/csr/CircleHalf";
 import { ClipboardText } from "@phosphor-icons/react/dist/csr/ClipboardText";
 import { Clock } from "@phosphor-icons/react/dist/csr/Clock";
 import { ClockClockwise } from "@phosphor-icons/react/dist/csr/ClockClockwise";
+import { ClockCountdown } from "@phosphor-icons/react/dist/csr/ClockCountdown";
 import { ClockCounterClockwise } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { Code } from "@phosphor-icons/react/dist/csr/Code";
 import { Compass } from "@phosphor-icons/react/dist/csr/Compass";
@@ -145,6 +148,7 @@ import { Pause } from "@phosphor-icons/react/dist/csr/Pause";
 import { PencilSimple } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PenNib } from "@phosphor-icons/react/dist/csr/PenNib";
 import { Play } from "@phosphor-icons/react/dist/csr/Play";
+import { PlayCircle } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { Plugs } from "@phosphor-icons/react/dist/csr/Plugs";
 import { Plus } from "@phosphor-icons/react/dist/csr/Plus";
 import { Presentation } from "@phosphor-icons/react/dist/csr/Presentation";
@@ -461,6 +465,11 @@ const ICONS = {
 	listBullets: ListBullets,
 	listNumbers: ListNumbers,
 	checkSquare: CheckSquare,
+	/** Bot 主线右栏（M48 时间线）：主人交代的话、在做的事项、计划中的事项、没动静的事项 */
+	chatText: ChatCircleText,
+	playCircle: PlayCircle,
+	circleDashed: CircleDashed,
+	clockCountdown: ClockCountdown,
 	redo: ArrowArcRight,
 	/** 群聊房间（M46） */
 	room: UsersThree,

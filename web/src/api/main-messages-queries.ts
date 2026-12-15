@@ -21,11 +21,14 @@ export const mainMessagesKey = (threadId: string) =>
 /**
  * 主线的发言口径；`enabled` 为假（不是主线）或首页还没到时为 undefined（调用方按旧规则显示）。
  * `oldestTs` 是转录里已加载的最早一条消息的时间（毫秒），用于决定要不要取更早的一页。
+ * `follow`：随主线推送重新拉取、往前翻页（主线转录负责）；右栏的时间线与转录同页挂着，只读同一份缓存，传 false，
+ * 免得每次推送重复失效同一个查询。
  */
 export function useMainSpeech(
 	threadId: string,
 	enabled: boolean,
 	oldestTs: number | undefined,
+	follow = true,
 ): MainlineSpeech | undefined {
 	const qc = useQueryClient();
 	const q = useInfiniteQuery({
@@ -51,10 +54,10 @@ export function useMainSpeech(
 	const row = useIndex((s) => (enabled ? s.threads[threadId] : undefined));
 	const seen = useRef(row);
 	useEffect(() => {
-		if (!enabled || row === seen.current) return;
+		if (!follow || !enabled || row === seen.current) return;
 		seen.current = row;
 		void qc.invalidateQueries({ queryKey: mainMessagesKey(threadId) });
-	}, [enabled, row, qc, threadId]);
+	}, [follow, enabled, row, qc, threadId]);
 
 	const pages = q.data?.pages;
 	const last = pages?.[pages.length - 1];
@@ -62,6 +65,7 @@ export function useMainSpeech(
 	const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
 	useEffect(() => {
 		if (
+			follow &&
 			hasNextPage &&
 			!isFetchingNextPage &&
 			oldestTs !== undefined &&
@@ -69,7 +73,14 @@ export function useMainSpeech(
 			loadedOldest > oldestTs
 		)
 			void fetchNextPage();
-	}, [hasNextPage, isFetchingNextPage, oldestTs, loadedOldest, fetchNextPage]);
+	}, [
+		follow,
+		hasNextPage,
+		isFetchingNextPage,
+		oldestTs,
+		loadedOldest,
+		fetchNextPage,
+	]);
 
 	return useMemo(() => {
 		if (!enabled || !pages || pages.length === 0) return undefined;

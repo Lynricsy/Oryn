@@ -8,15 +8,18 @@
  *   不要了：open → dismissed。已处理 / 已过期 → 409 `suggestion_resolved`。处理后推 `attention.changed`。
  * - 夹具（只加不改）：研究员 4 条 open（PR 的 CI 没过（GitHub 链接 + 派出的线程）、事项停滞（站内 `/items/12`）、派出的线程
  *   超过 24 小时没动静、定时运行失败）与 3 条处理过的（已开始、不要了、已过期）；研究员上次巡视 12 分钟前。
+ *   主 Bot 2 条 open（右栏「需要你」与事项行上的建议）：事项 #9 停滞（站内 `/items/9`，挂到那件在做的事项上）、PR #141 的 CI 没过。
  */
 import type { Schemas, Thread } from "../api/client";
-import { M44_IDS, NOW } from "./fixtures";
+import { M9_IDS, M44_IDS, NOW } from "./fixtures";
 
 type Json = Record<string, unknown>;
 type Suggestion = Schemas["BotSuggestion"];
 type Upcoming = Schemas["AttentionUpcoming"];
 
 const PRIMARY_BOT = "bot_primary";
+/** 主 Bot 派出、在跑的线程（PR #141 来自它）。 */
+const PRIMARY_WORKER = M9_IDS.spaceWorking;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
@@ -32,6 +35,10 @@ export const M49_PATROL_IDS = {
 	itemStale: "bsg_01JDM49ITEMSTALE00000001",
 	threadStuck: "bsg_01JDM49THREADSTUCK00001",
 	scheduleFailed: "bsg_01JDM49SCHEDFAILED00001",
+	/** 主 Bot：事项 #9 停滞 */
+	primaryItemStale: "bsg_01JDM49PRIMARYSTALE0001",
+	/** 主 Bot：PR #141 的 CI 没过 */
+	primaryCiFailed: "bsg_01JDM49PRIMARYCI000001",
 } as const;
 
 export interface PatrolDeps {
@@ -57,7 +64,31 @@ const fail = (status: number, code: string, message: string) =>
 function fixtures(): Suggestion[] {
 	const bot = M44_IDS.researcher;
 	const base = { botId: bot } as const;
+	const primary = { botId: PRIMARY_BOT } as const;
 	return [
+		{
+			...primary,
+			id: M49_PATROL_IDS.primaryItemStale,
+			kind: "item_stale",
+			title: "事项 #9 超过 3 天没动静",
+			why: "事项「nightly 测试稳定性」在 working，已经 4 天没有动静，链接的运行线程也停了。",
+			ask: "巡视发现事项 #9 已经超过 3 天没有动静。请对照它的完成标准看看现在卡在哪，告诉我下一步打算；派新线程或关闭它之前先等我同意。",
+			link: "/items/9",
+			status: "open",
+			createdAt: NOW - 2 * HOUR,
+		},
+		{
+			...primary,
+			id: M49_PATROL_IDS.primaryCiFailed,
+			kind: "ci_failed",
+			title: "oryn-demo/webapp#141 的 CI 没过",
+			why: "PR「发布 v2.3：版本号与迁移脚本」在迁移脚本的测试上失败了；它来自这个 Bot 派出的线程。",
+			ask: `巡视发现 oryn-demo/webapp#141 的 CI 失败了，这个 PR 来自你派出的线程 ${PRIMARY_WORKER}。请查一下失败原因，告诉我打算怎么处理；改代码或重跑之前先等我同意。`,
+			link: "https://github.com/oryn-demo/webapp/pull/141",
+			threadId: PRIMARY_WORKER,
+			status: "open",
+			createdAt: NOW - 70 * MIN,
+		},
 		{
 			...base,
 			id: M49_PATROL_IDS.ciFailed,

@@ -5,6 +5,8 @@
  * - 先显示 {@link FIRST} 条，其余点「再显示 N 条」。处理成功后先行离场（`useListPresence` 收起），服务端推送再把它从列表里拿掉。
  * - 已被处理或已过期（409 `suggestion_resolved`）：提示一句、同样离场，列表随失效刷新。
  * - `showBot`（收件箱跨 Bot）：行里写 Bot 头像与名字；开始后的提示带「去看看」，打开该 Bot 的主线。
+ * - Bot 主线右栏不用这里的卡：建议在「需要你」里是一行、并进对应事项行（见 `BotSideNeeds`），点开是 {@link SuggestionDialog}；
+ *   开始 / 不要了的请求与提示同一份（{@link useSuggestionResolve}）。
  */
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,7 +22,7 @@ import { useBotName } from "../assistant/bot-name";
 import { ThreadChip } from "../transcript/ActivityLine";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
-import { Button, describeError, Spinner } from "../ui/primitives";
+import { Button, Dialog, describeError, Spinner } from "../ui/primitives";
 
 /** 先显示的条数。 */
 export const FIRST = 3;
@@ -154,24 +156,18 @@ export function SuggestionGroup({
 	);
 }
 
-function SuggestionRow({
-	item: s,
-	now,
-	showBot,
-	onHandled,
-}: {
-	item: AttentionUpcoming;
-	now: number;
-	showBot: boolean;
-	onHandled: () => void;
-}): ReactNode {
+/**
+ * 开始 / 不要了：成功后 `onHandled`（调用方先让它离场），开始时提示一句（跨 Bot 时带「去看看」）；已处理或已过期（409）
+ * 提示一句、同样算处理过；其余失败提示错误。
+ */
+export function useSuggestionResolve(
+	s: AttentionUpcoming,
+	showBot: boolean,
+	onHandled: () => void,
+): { act: (action: "start" | "dismiss") => void; busy: boolean } {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const botName = useBotName(s.botId, showBot);
 	const resolve = useResolveSuggestion();
-	const [askOpen, setAskOpen] = useState(false);
-	const link = suggestionLink(s.link);
-	const title = s.title || s.name;
 	const act = (action: "start" | "dismiss") =>
 		resolve.mutate(
 			{ botId: s.botId, id: s.id, action },
@@ -205,7 +201,145 @@ function SuggestionRow({
 				},
 			},
 		);
-	const busy = resolve.isPending;
+	return { act, busy: resolve.isPending };
+}
+
+/** 建议的链接 chip 与涉及的线程 chip；都没有时不渲染。 */
+export function SuggestionLinks({ item: s }: { item: AttentionUpcoming }) {
+	const link = suggestionLink(s.link);
+	if (!link && !s.threadId) return null;
+	return (
+		<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+			{link &&
+				(link.internal ? (
+					<Link to={link.href} data-suggestion-link="internal" className={CHIP}>
+						<Icon
+							name={link.icon}
+							size={12}
+							aria-hidden
+							className="shrink-0 text-faint"
+						/>
+						<span className="min-w-0 truncate">{link.label}</span>
+					</Link>
+				) : (
+					<a
+						href={link.href}
+						target="_blank"
+						rel="noreferrer noopener"
+						data-suggestion-link="external"
+						className={CHIP}
+					>
+						<Icon
+							name={link.icon}
+							size={12}
+							aria-hidden
+							className="shrink-0 text-faint"
+						/>
+						<span className="min-w-0 truncate">{link.label}</span>
+						<Icon
+							name="arrowUpRight"
+							size={11}
+							aria-hidden
+							className="shrink-0 text-faint"
+						/>
+					</a>
+				))}
+			{s.threadId && <ThreadChip threadId={s.threadId} />}
+		</div>
+	);
+}
+
+/** 「点开 Bot 发的话」：将发给 Bot 的全文。 */
+function SuggestionAsk({ ask }: { ask: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div
+			data-suggestion-ask=""
+			className="flex flex-col gap-1 rounded-md bg-inset px-2.5 py-2"
+		>
+			<span className="text-2xs text-faint">
+				{t("proactive.suggestion.askLabel")}
+			</span>
+			<p className="m-0 whitespace-pre-wrap break-words text-fg text-xs leading-normal">
+				{ask}
+			</p>
+		</div>
+	);
+}
+
+/**
+ * 一条建议的详情（右栏点开）：为什么、链接、将发给 Bot 的话，「开始」「不要了」。处理成功后关闭并 `onHandled`。
+ */
+export function SuggestionDialog({
+	item: s,
+	onClose,
+	onHandled,
+}: {
+	item: AttentionUpcoming;
+	onClose: () => void;
+	onHandled: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { act, busy } = useSuggestionResolve(s, false, () => {
+		onHandled();
+		onClose();
+	});
+	return (
+		<Dialog
+			open
+			onClose={onClose}
+			title={s.title || s.name}
+			wrapTitle
+			footer={
+				<>
+					{busy && <Spinner size={12} />}
+					<Button
+						variant="ghost"
+						disabled={busy}
+						onClick={() => act("dismiss")}
+					>
+						{t("proactive.suggestion.dismiss")}
+					</Button>
+					<Button
+						variant="primary"
+						icon="play"
+						disabled={busy}
+						onClick={() => act("start")}
+					>
+						{t("proactive.suggestion.start")}
+					</Button>
+				</>
+			}
+		>
+			<div data-suggestion={s.id} className="flex flex-col gap-3">
+				{s.why && (
+					<p className="m-0 break-words text-muted text-sm leading-normal">
+						{s.why}
+					</p>
+				)}
+				<SuggestionLinks item={s} />
+				{s.ask && <SuggestionAsk ask={s.ask} />}
+			</div>
+		</Dialog>
+	);
+}
+
+function SuggestionRow({
+	item: s,
+	now,
+	showBot,
+	onHandled,
+}: {
+	item: AttentionUpcoming;
+	now: number;
+	showBot: boolean;
+	onHandled: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const botName = useBotName(s.botId, showBot);
+	const [askOpen, setAskOpen] = useState(false);
+	const title = s.title || s.name;
+	const { act, busy } = useSuggestionResolve(s, showBot, onHandled);
 	return (
 		<div
 			data-suggestion={s.id}
@@ -246,62 +380,8 @@ function SuggestionRow({
 						{s.why}
 					</p>
 				)}
-				{(link || s.threadId) && (
-					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-						{link &&
-							(link.internal ? (
-								<Link
-									to={link.href}
-									data-suggestion-link="internal"
-									className={CHIP}
-								>
-									<Icon
-										name={link.icon}
-										size={12}
-										aria-hidden
-										className="shrink-0 text-faint"
-									/>
-									<span className="min-w-0 truncate">{link.label}</span>
-								</Link>
-							) : (
-								<a
-									href={link.href}
-									target="_blank"
-									rel="noreferrer noopener"
-									data-suggestion-link="external"
-									className={CHIP}
-								>
-									<Icon
-										name={link.icon}
-										size={12}
-										aria-hidden
-										className="shrink-0 text-faint"
-									/>
-									<span className="min-w-0 truncate">{link.label}</span>
-									<Icon
-										name="arrowUpRight"
-										size={11}
-										aria-hidden
-										className="shrink-0 text-faint"
-									/>
-								</a>
-							))}
-						{s.threadId && <ThreadChip threadId={s.threadId} />}
-					</div>
-				)}
-				{askOpen && s.ask && (
-					<div
-						data-suggestion-ask=""
-						className="flex flex-col gap-1 rounded-md bg-inset px-2.5 py-2"
-					>
-						<span className="text-2xs text-faint">
-							{t("proactive.suggestion.askLabel")}
-						</span>
-						<p className="m-0 whitespace-pre-wrap break-words text-fg text-xs leading-normal">
-							{s.ask}
-						</p>
-					</div>
-				)}
+				<SuggestionLinks item={s} />
+				{askOpen && s.ask && <SuggestionAsk ask={s.ask} />}
 				<div className="flex flex-wrap items-center gap-1.5 pt-0.5">
 					<Button
 						size="sm"

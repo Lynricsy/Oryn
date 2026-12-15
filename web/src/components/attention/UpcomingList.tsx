@@ -1,14 +1,13 @@
 /**
- * 「接下来」列表（M48）：收件箱末尾的「接下来」「在等的事件」两节与 Bot 主线右栏共用，只靠 props 工作。
+ * 「接下来」列表（M48）：收件箱末尾的「接下来」「在等的事件」两节与 Bot 主线右栏的「预定任务」卡共用，只靠 props 工作。
  * 按种类分组、组间顺序固定：定时（按 `nextRunAt`，「明天 9:00」）→ 在等的事件（GitHub 触发，「等 owner/repo 有新 PR」
  * + 上次运行与次数）→ 研究话题（只属于主 Bot）。两种时间语义（到点 / 等事件）不混排：组内保持服务端顺序。
  * - 点定时打开 `ScheduleDialog`（主线提醒与线程内定时按线程，其余按「每次新建线程」）；点触发到项目设置的 GitHub 页；
- *   点研究话题（或组标题的「管理」）打开 `FollowUpsDialog`。
- * - `botId` 只列这个 Bot 的；`showBot` 在行里写 Bot 头像与名字（收件箱跨 Bot 时开）；`subheads` 每组前加小标题（右栏用；
- *   收件箱用自己的分节标题，把定时与话题、触发分到两节，各传一份 `items`）；`topics` 让「跟进」组总在（主 Bot 的右栏：
- *   没有话题时组里一行「还没有跟进」，标题的「管理」照常，跟进只有这一个入口）。
- * - 列表本身不带外框：收件箱传面板样式（`className`），右栏直接铺在纸面上（行是纸面上的圆角行）。
- * - 末尾是「建议」组（M49 巡视，`kind: suggestion`，见 `SuggestionList.tsx`）：带小标题时自成一组，收件箱里接在同一个列表末尾。
+ *   点研究话题打开 `FollowUpsDialog`。
+ * - `botId` 只列这个 Bot 的；`showBot` 在行里写 Bot 头像与名字（收件箱跨 Bot 时开）。收件箱用自己的分节标题，把定时与话题、
+ *   触发分到两节，各传一份 `items`。
+ * - 列表本身不带外框：调用方传样式（`className`）。
+ * - 末尾是「建议」（M49 巡视，`kind: suggestion`，见 `SuggestionList.tsx`），接在同一个列表末尾；右栏不传建议（它们在「需要你」里）。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,6 +23,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { FollowUpsDialog } from "../assistant/FollowUpsDialog";
+import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
@@ -37,12 +37,10 @@ export interface UpcomingListProps {
 	botId?: string;
 	/** 行里写 Bot 头像与名字（跨 Bot 时） */
 	showBot?: boolean;
-	/** 每组前加小标题（定时 / 在等的事件 / 跟进） */
-	subheads?: boolean;
-	/** 有小标题时总显示「跟进」组（空时也给「管理」） */
-	topics?: boolean;
 	/** 列表（`ul`）的样式 */
 	className?: string;
+	/** `side`：Bot 主线右栏的行规格（图标块、同一行高，见 `side-parts`）；默认是收件箱的面板行 */
+	variant?: "panel" | "side";
 }
 
 const KIND_ICON: Record<AttentionUpcoming["kind"], IconName> = {
@@ -51,13 +49,6 @@ const KIND_ICON: Record<AttentionUpcoming["kind"], IconName> = {
 	topic: "search",
 	suggestion: "lightbulb",
 };
-
-const SUBHEAD = {
-	schedule: "attention.schedules",
-	trigger: "attention.events",
-	topic: "attention.followUps",
-	suggestion: "proactive.suggestion.group",
-} as const;
 
 /** 行的样式：图标列 + 两行文字 + 行尾时间；焦点环向内画。 */
 const ROW =
@@ -68,31 +59,23 @@ export function UpcomingList({
 	now,
 	botId,
 	showBot = false,
-	subheads = false,
-	topics = false,
 	className = "",
+	variant = "panel",
 }: UpcomingListProps): ReactNode {
-	const { t } = useTranslation();
+	const rowClass = variant === "side" ? SIDE_ROW : ROW;
 	const [dialog, setDialog] = useState<
 		{ kind: "schedule"; item: AttentionUpcoming } | { kind: "topics" } | null
 	>(null);
-	const { groups, suggestions } = useMemo(() => {
+	const { rows, suggestions } = useMemo(() => {
 		const mine = botId ? items.filter((u) => u.botId === botId) : items;
 		return {
-			groups: UPCOMING_ORDER.map((kind) => ({
-				kind,
-				items: mine.filter((u) => u.kind === kind),
-			})).filter(
-				(g) => g.items.length > 0 || (subheads && topics && g.kind === "topic"),
+			rows: UPCOMING_ORDER.flatMap((kind) =>
+				mine.filter((u) => u.kind === kind),
 			),
 			suggestions: mine.filter((u) => u.kind === "suggestion"),
 		};
-	}, [items, botId, subheads, topics]);
-	if (groups.length === 0 && suggestions.length === 0 && !dialog) return null;
-	const suggestionRows = suggestions.length > 0 && (
-		<SuggestionGroup items={suggestions} now={now} showBot={showBot} />
-	);
-	const rowClass = subheads ? `${ROW} rounded-md` : ROW;
+	}, [items, botId]);
+	if (rows.length === 0 && suggestions.length === 0 && !dialog) return null;
 	const row = (u: AttentionUpcoming) => (
 		<li key={`${u.kind}:${u.id}`}>
 			{u.kind === "trigger" ? (
@@ -101,7 +84,7 @@ export function UpcomingList({
 					data-upcoming={u.kind}
 					className={rowClass}
 				>
-					<UpcomingRow item={u} now={now} showBot={showBot} />
+					<UpcomingRow item={u} now={now} showBot={showBot} variant={variant} />
 				</Link>
 			) : (
 				<button
@@ -116,64 +99,19 @@ export function UpcomingList({
 						)
 					}
 				>
-					<UpcomingRow item={u} now={now} showBot={showBot} />
+					<UpcomingRow item={u} now={now} showBot={showBot} variant={variant} />
 				</button>
 			)}
 		</li>
 	);
 	return (
 		<>
-			{subheads ? (
-				<div
-					data-upcoming-list=""
-					className={`flex flex-col gap-3 ${className}`}
-				>
-					{groups.map((g) => (
-						<section key={g.kind} data-upcoming-group={g.kind}>
-							<h4 className="m-0 flex h-6 items-center gap-2 px-3 font-medium text-2xs text-faint">
-								<span className="min-w-0 flex-1 truncate">
-									{t(SUBHEAD[g.kind])}
-								</span>
-								{g.kind === "topic" && (
-									<button
-										type="button"
-										className="shrink-0 rounded-md px-1.5 py-0.5 text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-										onClick={() => setDialog({ kind: "topics" })}
-									>
-										{t("attention.manageFollowUps")}
-									</button>
-								)}
-							</h4>
-							{g.items.length > 0 ? (
-								<ul className="m-0 flex list-none flex-col p-0">
-									{g.items.map(row)}
-								</ul>
-							) : (
-								<p className="m-0 px-3 py-1 text-faint text-xs">
-									{t("mainline.followUps.empty")}
-								</p>
-							)}
-						</section>
-					))}
-					{suggestionRows && (
-						<section data-upcoming-group="suggestion">
-							<h4 className="m-0 flex h-6 items-center gap-2 px-3 font-medium text-2xs text-faint">
-								<span className="min-w-0 flex-1 truncate">
-									{t(SUBHEAD.suggestion)}
-								</span>
-							</h4>
-							<ul className="m-0 flex list-none flex-col p-0">
-								{suggestionRows}
-							</ul>
-						</section>
-					)}
-				</div>
-			) : (
-				<ul data-upcoming-list="" className={`m-0 list-none p-0 ${className}`}>
-					{groups.flatMap((g) => g.items.map(row))}
-					{suggestionRows}
-				</ul>
-			)}
+			<ul data-upcoming-list="" className={`m-0 list-none p-0 ${className}`}>
+				{rows.map(row)}
+				{suggestions.length > 0 && (
+					<SuggestionGroup items={suggestions} now={now} showBot={showBot} />
+				)}
+			</ul>
 			{dialog?.kind === "schedule" && (
 				<ScheduleDialog
 					scheduleId={dialog.item.id}
@@ -197,10 +135,12 @@ function UpcomingRow({
 	item: u,
 	now,
 	showBot,
+	variant,
 }: {
 	item: AttentionUpcoming;
 	now: number;
 	showBot: boolean;
+	variant: "panel" | "side";
 }): ReactNode {
 	const { t } = useTranslation();
 	const botName = useBotName(u.botId, showBot);
@@ -230,6 +170,21 @@ function UpcomingRow({
 		);
 		if (u.runCount) notes.push(t("attention.runs", { count: u.runCount }));
 	}
+	if (variant === "side")
+		return (
+			<>
+				<IconTile icon={KIND_ICON[u.kind]} />
+				<SideText
+					title={main}
+					sub={notes.join(" · ")}
+					when={
+						u.nextRunAt !== undefined
+							? formatUpcoming(u.nextRunAt, now)
+							: undefined
+					}
+				/>
+			</>
+		);
 	return (
 		<>
 			<span className="mt-px grid h-5 w-5 shrink-0 place-items-center">

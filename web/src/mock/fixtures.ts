@@ -5983,7 +5983,11 @@ export function toolZooReplayFrames(
 
 // ---------------------------------------------------------------- M9 的转录（Space 聊天、助手对话、线程内定时）
 
-type ScriptStep = { user: string } | { assistant: string; calls?: ZooCall[] };
+/** `pause`：时间往后跳这么多毫秒（主线跨天的时间线夹具用），不产生条目。 */
+type ScriptStep =
+	| { user: string }
+	| { assistant: string; calls?: ZooCall[] }
+	| { pause: number };
 
 /** 按脚本生成转录：用户消息、assistant（文字 + 工具调用）随后逐个 toolResult。 */
 function scriptTranscript(
@@ -6002,6 +6006,10 @@ function scriptTranscript(
 		out.push(entry(type, body, ts, id()));
 	};
 	steps.forEach((step, si) => {
+		if ("pause" in step) {
+			ts += step.pause;
+			return;
+		}
 		if ("user" in step) {
 			push("message", {
 				message: { role: "user", content: step.user, timestamp: ts + 20_000 },
@@ -6339,7 +6347,8 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		state: "idle",
 		messages: [{ role: "assistant", text: nightly.reply }],
 	};
-	const main = scriptTranscript("m", NOW - 3 * HOUR, [
+	// 跨三天（M48 右栏时间线按天分组）：前天夜里的运行结果、昨天的提醒，其余在今天
+	const main = scriptTranscript("m", NOW - 50 * HOUR, [
 		{ user: automation([nightly, triage]) },
 		{
 			assistant: "",
@@ -6368,6 +6377,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				},
 			],
 		},
+		{ pause: 22 * HOUR },
 		{ user: "先不用重跑。明早提醒我看一下发布说明。" },
 		{
 			assistant: "好，明早 9 点半提醒你。",
@@ -6386,6 +6396,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			],
 		},
 		{ assistant: "已设好明早 9:30 的提醒「看发布说明」。" },
+		{ pause: 25 * HOUR },
 		// M41 之后（MAIN_SPEECH_FROM 起）：说话是工具调用
 		{ user: MAIN_SPEECH_FROM },
 		{
@@ -6634,6 +6645,63 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		[M44_IDS.researcherMain]: researcherMain,
 		[M44_IDS.researcherChat]: researcherChat,
 	};
+}
+
+/**
+ * mock 主线的回合标题（`GET threads/{id}/turn-titles`）：按开启回合的 user 消息正文认出几条，写上「模型」生成的标题与一句结果；
+ * 其余回合（第一次运行结果、线程回报）故意留空，时间线回落到派生文字。
+ */
+const MOCK_TURN_TITLES: readonly [string, string, string][] = [
+	[
+		"先不用重跑",
+		"设明早看发布说明的提醒",
+		"已约好明早 9:30 提醒「看发布说明」",
+	],
+	[
+		"发布说明草稿写好了吗",
+		"查发布说明草稿进度",
+		"草稿基本齐了，只差 changelog",
+	],
+	[
+		"nightly · 11-15 09:00",
+		"复查夜间测试结果",
+		"全部通过，与上次一致，没有打扰你",
+	],
+	["好，补上吧", "让写作线程补 changelog", "已派写作线程补 changelog"],
+	[
+		"把发布前的检查拆给",
+		"拆分发布前检查并清理旧线程",
+		"派出 3 个检查线程，旧运行线程待你确认删除",
+	],
+	[
+		"[Oryn confirmation",
+		"删除旧的 nightly 运行线程",
+		"你批准后已删除，检查线程照常进行",
+	],
+];
+
+/** 由主线转录推出回合标题的一页（从新到旧，mock 不分页）。 */
+export function mockTurnTitles(entries: readonly Entry[]): {
+	items: Schemas["MainTurnTitle"][];
+} {
+	const items: Schemas["MainTurnTitle"][] = [];
+	for (const e of entries) {
+		const m = (e.payload as { message?: Record<string, unknown> } | null)
+			?.message;
+		if (e.type !== "message" || m?.role !== "user") continue;
+		const text = typeof m.content === "string" ? m.content : "";
+		const hit = MOCK_TURN_TITLES.find(([key]) => text.includes(key));
+		if (!hit) continue;
+		const at = e.ts ?? 0;
+		items.push({
+			turnEntryId: e.entryId,
+			turnAt: at,
+			title: hit[1],
+			summary: hit[2],
+			updatedAt: at + 30_000,
+		});
+	}
+	return { items: items.reverse() };
 }
 
 /** mock 主线改为「说话是工具调用」（M41）的那条主人消息：它的时间即 `speechSince`。 */

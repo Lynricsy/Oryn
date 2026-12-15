@@ -64,7 +64,7 @@ import { ResearchCard } from "./ResearchCard";
 const SYSTEM_PROMPT_LIMIT = 8000;
 
 /** 发起保存的分组：保存失败的错误显示在它下方。 */
-type Area = "model" | "prompt" | "web" | "computer";
+type Area = "model" | "prompt" | "titles" | "web" | "computer";
 
 /** 行说明里的分隔点 */
 const SEP = (
@@ -442,6 +442,25 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 				</GroupPanel>
 				<GroupNote>{t("assistantSettings.promptHint")}</GroupNote>
 				{putError("prompt")}
+			</Group>
+			<Group title={t("assistantSettings.turnTitlesTitle")}>
+				<GroupList>
+					<GroupRow
+						icon="sparkle"
+						title={t("assistantSettings.turnTitles")}
+						meta={t("assistantSettings.turnTitlesHint")}
+						trailing={
+							<Toggle
+								hideLabel
+								checked={current.turnTitles !== false}
+								disabled={busy}
+								label={t("assistantSettings.turnTitles")}
+								onChange={(turnTitles) => save("titles", { turnTitles })}
+							/>
+						}
+					/>
+				</GroupList>
+				{putError("titles")}
 			</Group>
 			<Group title={t("assistantSettings.webMcpTitle")}>
 				<GroupList>

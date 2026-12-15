@@ -4383,6 +4383,19 @@ access_tokens:
 
 `limit`（1–500，缺省 200）、`cursor`（不透明）。返回 `MainMessagePage {items: MainMessage[], nextCursor?, speechSince}`，按 `createdAt` 从新到旧；`MainMessage = {id, text, source: tool|fallback, toolCallId?, anchorEntryId?, createdAt}`。其它线程返回空列表；线程不存在 → 404 `not_found`；坏游标 → 400。Web 据 `speechSince` 与 fallback 的 `anchorEntryId` 折叠主线：`tell_owner` 调用显示为助手气泡，兜底锚点那条原样显示，其余收进「幕后」；收到主线的 `index.patch` 时重新拉取，转录翻到比已加载的消息更早时取下一页。
 
+### 主线回合标题
+
+Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分隔为界，同 `mainline.ts`）。回合结束后控制面在后台用 smol 角色（`gate.Caller`，回落链 smol → default，与房间判官同一个入口）给它写一个标题与一句结果，不改主 agent 的提示词与工具。实现在 `internal/coord/turntitle.go`。
+
+- **存储**（`0134_main_turn_titles.sql`）：`main_turn_titles(thread_id, turn_entry_id, bot_id, turn_at, status ∈ pending|ok|failed, title, summary, model, latency_ms, attempted_at, updated_at)`，PK `(thread_id, turn_entry_id)`（`turn_entry_id` = 开启回合的 user 条目 id），删线程级联删除。`assistant_settings.turn_titles`（缺省 1）是开关，`AssistantSettings.turnTitles`（省略 = 开，GET 总是给出）。
+- **触发**：主线回合核查（`scheduleTurnCheck` → `checkMainTurn`）之后，为最近 3 个已结束、还没有行的回合生成；主线不静止时最后一个回合不算结束。主人打开主线、时间线上有没标题的已结束回合时，客户端在本次会话里发一次 `POST /threads/{id}/turn-titles/backfill`（202；线程不存在 404，不是主线 400），后台为最近至多 20 个没有标题的回合补生成，相邻两次隔 2 秒。每条主线同时只有一个生成者，期间再来的请求合并成之后再跑一轮；回合按新到旧串行，先插入 `pending` 认领，认领不到就跳过。
+- **失败与成本**：单个回合 20 秒（含回落链），失败或超时记 `failed`、标题留空；回合结束的触发不再碰已有行，补生成只重新认领 24 小时前失败（或卡在 `pending`）的回合。每个 Bot 24 小时内的认领（成功、失败都算）至多 200 次；开关关掉后都不生成。每次的模型与耗时写在行里并记日志（同通知摘要，不进 `usage_records`）。
+- **模型输入**：user 消息里只有开头消息（主人亲发的在 `<owner-message>`，`[Oryn ` 开头的自动来料在 `<untrusted-event>`）、对主人说的话（`<said-to-owner>`，按 `transcript.Speech`）、幕后工具调用的一行摘要（`<behind-the-scenes>`，工具名 + 第一个认得出的参数，失败的标 `(failed)`）与最后一段没说出口的正文（`<assistant-note>`），各段内容都编成 JSON（内容里伪造不了结束标签），各段有上限。强制工具 `turn_title {title, summary}` 只交回文字；标题压成一行、去掉引号与句末标点，截到 40 字，结果截到 120 字。
+- **`GET /api/v1/threads/{id}/turn-titles`**：`limit`（1–500，缺省 200）、`cursor`（不透明）。返回 `MainTurnTitlePage {items: MainTurnTitle[], nextCursor?}`，只列 `ok` 的，按 `turnAt` 从新到旧；`MainTurnTitle = {turnEntryId, turnAt, title, summary, updatedAt}`（`summary` 可为空串）。其它线程返回空列表；线程不存在 → 404；坏游标 → 400。
+- **WS `main.turn_title{threadId, title}`**（`WsServerMainTurnTitle`），发给全部私有连接：一个回合的标题刚生成。
+- **全局助手的 `oryn` 工具**：`listMainTurnTitles` 是 read；`backfillMainTurnTitles` 是 deny（`denyClient`）；没有写标题的接口。
+- **Web**：`useMainTurnTitles`（键 `["threads", id, "turn-titles"]`，取首页 500 条）；`useRealtimeTurnTitlesSync` 在 `main.turn_title` 时把那一条就地并进该主线的缓存（没缓存时不建），WS（重新）连上时全部失效。`deriveTimeline` 用开启回合的条目 id 对上标题：标题换成模型写的，结果换成模型那句（还在跑的回合不换，空串回落），淡色与否仍按派生规则；没有标题的回合照旧派生。
+
 ## M42：守门人
 
 计划 `docs/plan-m42.md`（修订 3，决策 D1–D8）。全局助手对外部世界的动作在执行前先过守门人：助手全局 MCP 服务器上的 `tools/call`，以及标了 `opPolicy.Review` 的 `oryn` 操作。Space 协调者、后台研究员与工作线程不受影响；电脑里浏览器的提交类动作还没接（D2）。

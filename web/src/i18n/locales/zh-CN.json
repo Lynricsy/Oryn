@@ -261,8 +261,6 @@
 		"upcoming": "接下来",
 		"events": "在等的事件",
 		"schedules": "定时",
-		"followUps": "跟进",
-		"manageFollowUps": "管理",
 		"action": {
 			"confirm": "请你确认",
 			"gate": "请你批准",
@@ -305,13 +303,29 @@
 		"running_one": "{{count}} 个在跑",
 		"running_other": "{{count}} 个在跑",
 		"revealWorkers": "在侧栏展开它派出的线程",
-		"waiting": "等你的",
-		"noWaiting": "现在没有等你的事",
+		"more": "现场操作",
+		"needsYou": "需要你",
+		"inProgress": "进行中",
+		"scheduled_one": "{{count}} 项预定任务",
+		"scheduled_other": "{{count}} 项预定任务",
+		"manageFollowUps": "管理跟进",
+		"empty": "还没有动静，它做的事会记在这里",
+		"timeline": {
+			"ownerUntitled": "你发了一条消息",
+			"from": "{{name}} 发来消息",
+			"report": "「{{name}}」{{words}}",
+			"quoted": "「{{name}}」",
+			"and": "，",
+			"working": "正在处理…",
+			"quiet": "看过，没有打扰你",
+			"earlier": "更早的记录在主线对话里"
+		},
 		"workersWaiting_one": "另有 {{count}} 个派出的线程在等你",
 		"workersWaiting_other": "另有 {{count}} 个派出的线程在等你",
 		"inDock_one": "另有 {{count}} 件在左边主线的输入框里",
 		"inDock_other": "另有 {{count}} 件在左边主线的输入框里",
 		"computer": "它的电脑",
+		"computerLabel": "它的电脑：{{state}}",
 		"computerError": "读不到电脑状态",
 		"computerState": {
 			"unused": "不用电脑",
@@ -327,22 +341,14 @@
 			"failed": "启动失败"
 		},
 		"shared": "共享",
-		"sharedHint": "和其它选了共享电脑的 Bot 共用一台",
-		"noUpcoming": "接下来没有安排",
 		"pausedReminders_one": "{{count}} 个提醒已暂停",
-		"pausedReminders_other": "{{count}} 个提醒已暂停",
-		"notesEmpty": "还没有备忘",
-		"notesUnsaved": "未保存"
+		"pausedReminders_other": "{{count}} 个提醒已暂停"
 	},
 	"workItems": {
-		"title": "事项",
-		"new": "新建",
 		"newLong": "新建事项",
-		"empty": "还没有事项。Bot 接下要交付的事会记成事项，你也可以自己建。",
 		"group": {
-			"active": "在做的",
-			"planned": "计划的",
-			"closed": "已关闭的"
+			"planned": "计划中",
+			"closed": "已关闭"
 		},
 		"showMore_one": "再显示 {{count}} 个",
 		"showMore_other": "再显示 {{count}} 个",
@@ -354,10 +360,12 @@
 			"canceled": "已取消"
 		},
 		"waitingFor": "在等：{{note}}",
-		"doneMeansLine": "完成标准：{{text}}",
+		"suggestion": "建议",
+		"suggestionHint": "巡视对这件事项有一条建议",
 		"stale_one": "{{count}} 天没动静",
 		"stale_other": "{{count}} 天没动静",
 		"needsYou": "在等你",
+		"needsYouHint": "点一下找到在等你的那件事",
 		"summary": {
 			"running_one": "{{count}} 个线程在跑",
 			"running_other": "{{count}} 个线程在跑",
@@ -9402,6 +9410,9 @@
 		"promptTooLong": "已超过 {{limit}} 字上限，请精简后再保存。",
 		"webMcpTitle": "联网与 MCP",
 		"webAccess": "允许助手联网",
+		"turnTitlesTitle": "主线时间线",
+		"turnTitles": "回合标题",
+		"turnTitlesHint": "每个回合结束后用 smol 模型给右栏时间线写一个标题与一句结果（每个 Bot 每天至多 200 次）。关掉后不再生成，已有的标题保留，没有标题的回合显示从对话里摘出的文字。",
 		"webHint": "助手经 Oryn 的代理访问公网，用于 web_search 与读网页；内网地址默认拒绝。关闭后这两项会失败。改动在助手对话空闲后生效。",
 		"mcpTitle": "MCP 服务器",
 		"mcpHint": "来自全局 mcp.json（Agent › 扩展与工具）。鉴权头与 OAuth 令牌由 Oryn 注入，不进助手的沙箱；OAuth 服务器在「设置 › MCP 授权」里授权。只支持 HTTP 与 SSE 服务器。",
@@ -10152,7 +10163,6 @@
 			"startedUntitled": "你从一条建议开始了"
 		},
 		"suggestion": {
-			"group": "建议",
 			"start": "开始",
 			"dismiss": "不要了",
 			"showAsk": "看看会发出什么",
