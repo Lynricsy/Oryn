@@ -30,6 +30,8 @@ const (
 	DriverRunner = "runner"
 	// FeatureTerminal 表示终端面板可用（runner 只在带 --terminal 时上报；未上报时不发 terminal_configure）。
 	FeatureTerminal = "terminal"
+	// FeatureAnyDir 表示 runner 服务任意绝对目录，而不只是 --dir 声明的（桌面 App 托管的本机 Agent 带 --any-dir）。
+	FeatureAnyDir = "any-dir"
 	// FeatureMetrics 表示 orbd 上报 metrics.sample。
 	FeatureMetrics = "metrics"
 	// HeaderWorkdir 是转给 orbd 本机 API 的线程工作目录请求头（runner 形态必填）。

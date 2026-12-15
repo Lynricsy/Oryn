@@ -297,3 +297,28 @@ func TestRunnerHelloLimits(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, wantFeats, live)
 }
+
+// Windows runner 的 hello：目录按 Windows 语义规范化成线上形式，POSIX 路径不算绝对路径。
+func TestRunnerHelloWindowsDirs(t *testing.T) {
+	h := newHarnessRun(t, newFakeDriver(), fakeSetup{}, nil, false)
+	captureTimers(h.svc)
+	ctx := context.Background()
+	r, tok, err := h.svc.CreateRunner(ctx, "winbox")
+	require.NoError(t, err)
+	fr := &fakeRunner{url: h.srv.URL, token: tok, mod: func(p *apigen.LinkCtlHelloParams) {
+		p.Os = "windows"
+		p.Runner = &apigen.LinkRunnerInfo{Hostname: "win", Dirs: []apigen.RunnerDir{
+			{Path: `C:\Users\a\code`, Name: "code", Git: true},
+			{Path: "/home/a", Name: "posix"},
+			{Path: `d:\proj\..\work\`, Name: "work"},
+		}}
+	}}
+	fr.connect(t)
+	h.waitState(r.OrbID, StateReady, 5*time.Second)
+	row, err := h.st.Q.GetRunnerByOrb(ctx, r.OrbID)
+	require.NoError(t, err)
+	assert.Equal(t, []apigen.RunnerDir{
+		{Path: "C:/Users/a/code", Name: "code", Git: true},
+		{Path: "D:/work", Name: "work"},
+	}, parseRunnerDirs(row.Dirs))
+}
