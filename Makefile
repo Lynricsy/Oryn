@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev
 LDFLAGS := -s -w -X github.com/Lynricsy/Oryn/internal/version.Version=$(VERSION)
 BINS    := orynd orbd oryn fakeomp decision-rerank oryn-push-gateway
 
-.PHONY: all gen gen-go gen-sqlc gen-web check-gen lint-spec build test web desktop android image image-vscode fc-artifacts dev
+.PHONY: all gen gen-go gen-sqlc gen-web check-gen lint-spec build runner-dist test web desktop android image image-vscode fc-artifacts dev
 
 all: build
 
@@ -37,8 +37,17 @@ lint-spec:
 	$(BUN) x --bun @redocly/cli@latest lint schema/openapi.yaml \
 		--skip-rule operation-4xx-response --skip-rule no-unused-components
 
-## build：静态链接的二进制输出到 bin/
-build:
+## runner-dist：编本机平台的 orbd，gzip 后放进 internal/runnerdist/dist（orynd 内嵌，分发给桌面 App 的本机 Agent）
+runner-dist:
+	@plat="$$($(GO) env GOOS)-$$($(GO) env GOARCH | sed 's/^amd64$$/x64/')"; \
+	tmp="$$(mktemp)"; \
+	echo "go build orbd → internal/runnerdist/dist/orbd-$$plat.gz"; \
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$$tmp" ./cmd/orbd && \
+	gzip -9 -c "$$tmp" > "internal/runnerdist/dist/orbd-$$plat.gz"; \
+	st=$$?; rm -f "$$tmp"; exit $$st
+
+## build：静态链接的二进制输出到 bin/（orynd 内嵌 runner-dist 放进来的本机平台 orbd）
+build: runner-dist
 	@mkdir -p bin
 	@for b in $(BINS); do \
 		echo "go build bin/$$b"; \

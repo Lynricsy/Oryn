@@ -250,6 +250,15 @@ jobs:
           set -euo pipefail
           ldflags="-s -w -X github.com/Lynricsy/Oryn/internal/version.Version=${TAG}"
           mkdir -p dist
+          # rdist <GOOS> <GOARCH> <平台名>：把该平台的 orbd 以 gzip 放进 internal/runnerdist/dist，下面编出的 orynd 内嵌它们，
+          # 分发给桌面 App 的本机 Agent（GET /api/v1/runner-dist）；须先于任何 orynd 的构建
+          rdist() {
+            CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "$ldflags" -o "$RUNNER_TEMP/rdist-orbd" ./cmd/orbd
+            gzip -9 -c "$RUNNER_TEMP/rdist-orbd" > "internal/runnerdist/dist/orbd-$3.gz"
+          }
+          rdist linux amd64 linux-x64
+          rdist linux arm64 linux-arm64
+          rdist darwin arm64 darwin-arm64
           # pkg <GOOS> <GOARCH> <平台名> <包名> <二进制…>：产出 dist/<包名>_<标签>_<平台名>.tar.gz，内含同名目录
           pkg() {
             local goos=$1 goarch=$2 plat=$3 name=$4
