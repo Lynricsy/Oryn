@@ -782,7 +782,13 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 	threadTarget := s.scheduleThreadTarget(ctx, c, a.ThreadID)
 	switch a.Action {
 	case "set":
+		var self bool
 		if c.Kind == threads.KindAssistant && !c.OwnerTurn {
+			if self, err = s.selfReminder(ctx, c, a, threadTarget); err != nil {
+				return nil, err
+			}
+		}
+		if c.Kind == threads.KindAssistant && !c.OwnerTurn && !self {
 			// M42：全局助手在非主人回合（定时、回报、触发规则带起的回合）里新建或修改定时要主人确认，
 			// 免得自动消息里的内容借定时长期驻留、反复触发
 			var v any
@@ -868,6 +874,66 @@ func (s *Service) scheduleThreadTarget(ctx context.Context, c toolCtx, threadID 
 		}
 		return threadID, false, nil
 	}
+}
+
+// 主线给自己设的有期限提醒（自动回合免确认）的边界。
+const (
+	// selfReminderHorizon：一次性提醒的时刻、周期提醒的 endsAt 都不能晚于此刻之后这么久。
+	selfReminderHorizon = 7 * 24 * time.Hour
+	// selfReminderMaxRuns：周期提醒从现在到 endsAt 至多触发这么多次。
+	selfReminderMaxRuns = 24
+	// selfReminderMax：这条主线上 Bot 自己建、仍启用的提醒至多这么多条（含这一条）。
+	selfReminderMax = 5
+)
+
+// selfReminder 报告非主人回合里的 set_schedule{action: set} 是不是 Bot 给自己主线设的有期限提醒：目标是本对话且本对话
+// 是主线，kind 为 once（selfReminderHorizon 内）或带 endsAt 的 every（endsAt 在 selfReminderHorizon 内、至多
+// selfReminderMaxRuns 次）；改的是已有定时时，它须是 Bot 自己在这条主线上建的；Bot 自己建、仍启用的提醒连同这一条
+// 至多 selfReminderMax 条。是则免确认直接写入（M42 防的是自动来料借定时长期驻留、反复触发：这类提醒只回到同一条主线，
+// 到点的回合仍是非主人回合，次数与期限都有上限）。其余情况（派新线程、指向别的线程、cron、不限期）照旧走确认卡。
+// 参数本身的错误不在这里判，交给随后的校验。
+func (s *Service) selfReminder(ctx context.Context, c toolCtx, a setScheduleArgs, threadTarget func() (string, bool, error)) (bool, error) {
+	if a.Mode != "" && a.Mode != string(apigen.ScheduleModeThread) {
+		return false, nil
+	}
+	tid, main, err := threadTarget()
+	if err != nil || !main || tid != c.ThreadID {
+		return false, err
+	}
+	now := s.cfg.Now()
+	limit := now.Add(selfReminderHorizon).UnixMilli()
+	switch a.Kind {
+	case schedule.KindOnce:
+		if a.At == nil || *a.At > limit {
+			return false, nil
+		}
+	case schedule.KindEvery:
+		d, perr := time.ParseDuration(a.Every)
+		if perr != nil || d <= 0 || a.EndsAt == nil || *a.EndsAt > limit ||
+			time.Duration(*a.EndsAt-now.UnixMilli())*time.Millisecond/d > selfReminderMaxRuns {
+			return false, nil
+		}
+	default:
+		return false, nil
+	}
+	list, err := s.sched.List(ctx, schedule.Filter{ThreadID: tid})
+	if err != nil {
+		return false, err
+	}
+	own, found := 0, a.ScheduleID == ""
+	for _, sc := range list {
+		if sc.ID == a.ScheduleID {
+			if sc.CreatedBy != apigen.ScheduleCreatedByAgent {
+				return false, nil
+			}
+			found = true
+			continue
+		}
+		if sc.Enabled && sc.CreatedBy == apigen.ScheduleCreatedByAgent {
+			own++
+		}
+	}
+	return found && own < selfReminderMax, nil
 }
 
 // putSchedule 处理 set_schedule{action: set}。
