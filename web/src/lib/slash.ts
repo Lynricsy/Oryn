@@ -234,7 +234,7 @@ export const COMMAND_HINTS: Record<string, string> = {
 	goal: "[objective | subcommand]",
 	"guided-goal": "[rough objective]",
 	pause: "[on|off]",
-	handoff: "[focus]",
+	handoff: "[--local | focus]",
 	compact: "[mode] [focus]",
 	shake: "[elide|images|thinking]",
 	model: "[model]",
@@ -475,6 +475,11 @@ export function resolveSlash(
 			};
 		// ---- 命令菜单里的会话操作 ----
 		case "handoff":
+			// `--local`：只有 Core 的内置斜杠命令实现（不调模型、不改会话，交接稿存成会话产物，command_output 给出路径）；
+			// RPC 的 handoff 一律压缩，会把它当重点。Core 只认整段参数恰为 `--local`，带余参的报用法，不能落到压缩。
+			if (lower === "--local")
+				return { kind: "prompt", text: "/handoff --local", attach: false };
+			if (lower.split(/\s+/)[0] === "--local") return bad();
 			return {
 				kind: "rpc",
 				frame: args

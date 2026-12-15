@@ -7,16 +7,21 @@
  * 按等宽原样排（规则见 `noticeBodyFormat`）；`/mcp list`、`/ssh list` 的 ` | ` 分隔行渲染成表格（`lib/config-list.ts`）。
  * 超过 `max-h-80` 的正文折叠，底部「展开全部」；卡片右上角可复制全文。
  * 信息 / 警告 / 错误只给图标方块、标签和卡片描边上色，颜色来自令牌。
+ * `/handoff --local` 的输出（交接稿存成会话产物）在正文下方另给交接稿的文件卡（打开、下载）。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { type ConfigList, parseConfigList } from "../../lib/config-list";
 import type { Notice } from "../../state/thread-reducer";
 import { isRecord } from "../../tool-render/util";
+import { EMPTY_ATOMS } from "../embeds/atoms";
+import type { EmbedEnv } from "../embeds/env";
+import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon, type IconName } from "../ui/icons";
 import { ConfigListTable } from "./ConfigListTable";
+import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
 
 /** 正文的排法：`markdown` 交给 Markdown 组件；`plain` 是靠空格对齐的纯文本，等宽、不折行、横向滚动。 */
@@ -80,6 +85,16 @@ export function escapeAngles(text: string): string {
 				: line,
 		)
 		.join("\n");
+}
+
+/** Core `/handoff --local` 输出的首行（`saveLocalHandoff`）：`Local handoff: <交接稿在 orb 上的绝对路径>`。 */
+const LOCAL_HANDOFF_RE = /^Local handoff: (\/.*\S)\s*$/;
+
+/** `/handoff --local` 存下的交接稿路径；其它提示返回 null。 */
+export function localHandoffPath(notice: Notice): string | null {
+	if (notice.kind !== "command_output") return null;
+	const first = notice.text.trimStart().split("\n", 1)[0] ?? "";
+	return LOCAL_HANDOFF_RE.exec(first)?.[1] ?? null;
 }
 
 /** 单行、不长、不需要等宽的正文接在标签后面；其余放进卡片。 */
@@ -148,6 +163,7 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 	const format = noticeBodyFormat(text);
 	// `/mcp list`、`/ssh list` 的固定格式行：渲染成表格
 	const list = notice.kind === "command_output" ? parseConfigList(text) : null;
+	const handoffFile = localHandoffPath(notice);
 	const inline =
 		!text ||
 		(!list &&
@@ -204,6 +220,7 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 					lines={text.split("\n").length}
 				/>
 			)}
+			{handoffFile && <HandoffFile path={handoffFile} />}
 			{url && (
 				<a
 					className="ml-[26px] block break-all text-xs text-accent-ink underline underline-offset-2"
@@ -214,6 +231,26 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 					{url}
 				</a>
 			)}
+		</div>
+	);
+}
+
+/** 交接稿的文件卡：「打开」在文件面板里看，「下载」经线程 orb 的 `fs/file`。不在转录里（没有线程）时不画。 */
+function HandoffFile({ path }: { path: string }): ReactNode {
+	const transcript = useContext(TranscriptContext);
+	const threadId = transcript?.threadId;
+	const readOnly = transcript?.readOnly === true;
+	const env = useMemo<EmbedEnv | null>(
+		() =>
+			threadId
+				? { threadId, readOnly, snapshots: [], atoms: EMPTY_ATOMS }
+				: null,
+		[threadId, readOnly],
+	);
+	if (!env) return null;
+	return (
+		<div className="mt-1 ml-[26px]">
+			<FileRef env={env} path={path} text="" solo live={false} />
 		</div>
 	);
 }
