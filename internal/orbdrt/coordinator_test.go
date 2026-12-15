@@ -84,6 +84,7 @@ func TestCoordinatorHelloAndRejectedMethods(t *testing.T) {
 	var hello apigen.LinkCtlHelloParams
 	require.NoError(t, json.Unmarshal(raw, &hello))
 	assert.Equal(t, []string{"coordinator", "omphome-apply", "library"}, hello.Features)
+	assert.Nil(t, hello.Configured, "协调宿主不上报 configured")
 	assert.Equal(t, "test-coord", hello.OrbdVersion)
 
 	for _, m := range []string{"fs.copyTree", "fs.move", string(apigen.MethodPortalConfigure), string(apigen.MethodProfileMode)} {

@@ -176,6 +176,7 @@ func TestRunnerHelloFeatures(t *testing.T) {
 		h := helloOf(t, f.cp)
 		assert.Equal(t, []string{"fs", "attachments", "metrics", "memory", "omphome-apply", "browser-relay", "ssh"}, h.Features)
 		assert.False(t, h.Runner.Dirs[0].Git, "work is not a repository")
+		assert.Nil(t, h.Configured, "runner 不上报 configured")
 	})
 	t.Run("ssh port busy", func(t *testing.T) {
 		f := newRunnerHome(t)

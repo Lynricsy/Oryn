@@ -34,6 +34,7 @@ func TestSandboxModeSurface(t *testing.T) {
 	var h apigen.LinkCtlHelloParams
 	require.NoError(t, json.Unmarshal(raw, &h))
 	assert.Equal(t, []string{"fs", "fs-tar", "metrics", "sandbox", "workspace-archive"}, h.Features)
+	assert.Nil(t, h.Configured, "沙箱不上报 configured")
 	assert.Empty(t, rt.EgressAddr())
 	assert.Nil(t, rt.sshLn)
 	assert.Nil(t, rt.box)

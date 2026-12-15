@@ -19139,6 +19139,13 @@ export interface components {
             /** @description 只由 runner 形态的 orbd 上报（M11b） */
             runner?: components["schemas"]["LinkRunnerInfo"];
             /**
+             * @description 本 orbd 进程启动以来是否已收到过 `setup.run` / `resume.run`（工作目录、setup 环境、提交身份等只存在进程内的配置已下发）。
+             *     只由普通 orbd 上报；runner、协调宿主与沙箱省略。省略 = 旧版 orbd，控制面按已配置处理。
+             *     `ready` 的 orb 重连时 hello 带 `false`（orbd 进程重启过，例如宿主重启后容器在控制面不知情时被手动拉起）：
+             *     控制面把它退回 `connecting`，由这条 link 重跑 `resume.run` 再回 `ready`；`true`（只是断线重连）不重跑。
+             */
+            configured?: boolean;
+            /**
              * @description orbd 支持的可选能力（M3 起）：`fs`（`fs` 流上的文件接口）、`git`（`/git/*`）、`attachments`（`/attachments/*`）；
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。

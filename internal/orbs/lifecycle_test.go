@@ -52,6 +52,9 @@ type fakeOrbd struct {
 	onSetup func(orbID, method string, p apigen.LinkCtlSetupRunParams) apigen.LinkCtlSetupRunResult
 	// fail 非 nil 时在记下请求之后调用，返回非 nil 就以该错误应答（受 mu 保护）。
 	fail func(method string) error
+	// configured 进 hello 的 configured（受 mu 保护；nil = 旧版 orbd，不上报）。非 nil 时与真实 orbd 一样，
+	// 应答 setup.run / resume.run 之后变为 true。
+	configured *bool
 
 	mu    sync.Mutex
 	sess  *link.Session
@@ -63,7 +66,7 @@ func (o *fakeOrbd) connect() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	o.mu.Lock()
-	token := o.token
+	token, configured := o.token, o.configured
 	o.mu.Unlock()
 	sess, err := link.Dial(ctx, link.URL(o.url), token)
 	if err != nil {
@@ -89,6 +92,11 @@ func (o *fakeOrbd) connect() error {
 		}
 		switch method {
 		case "setup.run", "resume.run":
+			o.mu.Lock()
+			if o.configured != nil {
+				o.configured = new(true)
+			}
+			o.mu.Unlock()
 			if o.onSetup != nil {
 				var p apigen.LinkCtlSetupRunParams
 				_ = json.Unmarshal(params, &p)
@@ -138,7 +146,7 @@ func (o *fakeOrbd) connect() error {
 			}
 		}()
 	}
-	if err := ctl.Notify("hello", apigen.LinkCtlHelloParams{OrbdVersion: "fake-1", AgentVersion: "omp/test", Os: "linux", Arch: "amd64", Threads: []apigen.LinkCtlHelloThread{}, Features: o.features}); err != nil {
+	if err := ctl.Notify("hello", apigen.LinkCtlHelloParams{OrbdVersion: "fake-1", AgentVersion: "omp/test", Os: "linux", Arch: "amd64", Threads: []apigen.LinkCtlHelloThread{}, Features: o.features, Configured: configured}); err != nil {
 		return err
 	}
 	return ctl.Notify("metrics.sample", apigen.OrbMetricSample{TS: time.Now().UnixMilli(), CPUPct: 12.5, MemUsedMB: 100, MemLimitMB: 4096, DiskUsedMB: 10, NetRxBytes: 1, NetTxBytes: 2,
@@ -189,6 +197,8 @@ type fakeDriver struct {
 	portal   func(st *link.Stream)
 	desk     func(st *link.Stream)
 	onCall   func(method string)
+	// reportConfigured 让此后新建的假 orbd 像新版 orbd 一样在 hello 里上报 configured（起初为 false）。
+	reportConfigured bool
 	// afterSpawn 非 nil 时在 spawn 成功连上之后、任务返回之前调用（让测试控制「spawn 完成」相对 hello 的先后）。
 	afterSpawn func(orbID string)
 	// onSetup 非 nil 时替代假 orbd 对 setup.run / resume.run 的固定应答（M11a 快照与预热池测试）。
@@ -268,6 +278,7 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 	o := d.orbds[j.OrbID]
 	noConnect := d.noConnect
 	features, fs, portal, desk, onCall, afterSpawn := d.features, d.fs, d.portal, d.desk, d.onCall, d.afterSpawn
+	reportConfigured := d.reportConfigured
 	onSetup, snapBytes, snapFail, snapGate, delSnapGate := d.onSetup, d.snapBytes, d.snapFail, d.snapGate, d.delSnapGate
 	if j.Spawn != nil {
 		d.spawns = append(d.spawns, *j.Spawn)
@@ -298,6 +309,9 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 		}
 		if o == nil {
 			o = &fakeOrbd{url: j.Spawn.Env.OrynURL, orbID: j.OrbID, features: features, fs: fs, portal: portal, desk: desk, onCall: onCall, onSetup: onSetup}
+			if reportConfigured {
+				o.configured = new(false)
+			}
 			d.mu.Lock()
 			d.orbds[j.OrbID] = o
 			d.origins[j.OrbID] = origin
