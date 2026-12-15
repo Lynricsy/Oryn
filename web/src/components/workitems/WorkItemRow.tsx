@@ -1,11 +1,13 @@
 /**
- * 右栏的一行事项（M49）：两行以内——状态点、编号、标题；第二行是一句最新状态：等待中写在等什么，否则「N 天没动静」，
- * 否则链接摘要（「2 个线程在跑 · PR #41 CI 失败」）。完成标准等字段只在事项对话框里。整行点开事项对话框（`useWorkItemLink`）。
- * 巡视对这件事项的建议（「事项 #N 超过 3 天没动静」）不单独成卡：第二行行尾一个「建议」小钮，点开建议详情（开始 / 不要了）。
- * 派生的「在等你」是行尾一个强调色 chip（叠在整行链接之上，不嵌套）：点了在右栏里找 id 对得上的等你卡（确认卡按
+ * 右栏的一行事项（M49）：两行以内——状态图标块、编号、标题；第二行是一句最新状态（次要色）：等待中写在等什么，否则
+ * 「N 天没动静」，否则链接摘要（「2 个线程在跑 · PR #41 CI 失败」）。状态只靠图标块表达（见 `rowTile`），不用彩色文字。
+ * 完成标准等字段只在事项对话框里。整行点开事项对话框（`useWorkItemLink`）。
+ * 巡视对这件事项的建议（「事项 #N 超过 3 天没动静」）不单独成卡：行尾一个低调的灯泡图标按钮，点开建议详情（开始 / 不要了）。
+ * 派生的「在等你」是图标块上强调色的手，它本身是按钮（叠在整行链接之上，不嵌套）：点了在右栏里找 id 对得上的等你卡（确认卡按
  * `confirmationId`），找到就只滚最近的滚动区把它露出来并聚焦；找不到（派出的线程不成卡、卡在左边输入坞里、卡已答完）就退成深链——
  * 卡片按「等你的」聚合里的同一张卡的「去处理」地址，线程到线程页，都对不上时打开事项。
  */
+import type { TFunction } from "i18next";
 import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
@@ -13,15 +15,15 @@ import type { WorkItem } from "../../api/workitem-queries";
 import { type AttentionWaiting, waitingHref } from "../../lib/attention";
 import { motionAllowed } from "../../lib/motion";
 import { indexStore } from "../../state/stores";
-import { StatusDot } from "../ui/data";
-import { Icon } from "../ui/icons";
-import { useOpenWorkItem, useWorkItemLink } from "./item-link";
 import {
-	type LinkSummaryPart,
-	linkSummary,
-	STATUS_TONE,
-	staleDays,
-} from "./work-item-view";
+	IconTile,
+	SIDE_ROW,
+	SideText,
+	type TileTone,
+} from "../assistant/side-parts";
+import { Icon, type IconName } from "../ui/icons";
+import { useOpenWorkItem, useWorkItemLink } from "./item-link";
+import { type LinkSummaryPart, linkSummary, staleDays } from "./work-item-view";
 
 /** 最近的纵向滚动祖先；没有时为 null。 */
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -72,30 +74,49 @@ function waitingLink(
 	return null;
 }
 
-function SummaryText({ part }: { part: LinkSummaryPart }): ReactNode {
-	const { t } = useTranslation();
+/** 链接摘要的一段，写成一句话（颜色只在图标上）。 */
+function summaryPart(part: LinkSummaryPart, t: TFunction): string {
 	switch (part.kind) {
 		case "threadsRunning":
-			return <>{t("workItems.summary.running", { count: part.count })}</>;
+			return t("workItems.summary.running", { count: part.count });
 		case "threadsFailed":
-			return (
-				<span className="text-err">
-					{t("workItems.summary.failed", { count: part.count })}
-				</span>
-			);
-		case "pr": {
-			const name =
-				part.number !== null ? `PR #${part.number}` : `PR ${part.ref}`;
-			const text = t(`workItems.summary.pr.${part.state}`, { pr: name });
-			return part.state === "ciFailed" ? (
-				<span className="text-err">{text}</span>
-			) : (
-				<span title={part.ref}>{text}</span>
-			);
-		}
+			return t("workItems.summary.failed", { count: part.count });
+		case "pr":
+			return t(`workItems.summary.pr.${part.state}`, {
+				pr: part.number !== null ? `PR #${part.number}` : `PR ${part.ref}`,
+			});
 		case "morePrs":
-			return <>+{part.count}</>;
+			return `+${part.count}`;
 	}
+}
+
+/** 行首图标块：在等你 → 手（强调色）；出错 → 警示；没动静 → 倒计时钟；在等别的 → 沙漏；在做 → 播放；其余淡色。 */
+function rowTile(
+	item: WorkItem,
+	parts: readonly LinkSummaryPart[],
+	stale: number,
+): { icon: IconName; tone: TileTone } {
+	if (item.needsYou) return { icon: "hand", tone: "accent" };
+	switch (item.status) {
+		case "done":
+			return { icon: "checkCircle", tone: "faint" };
+		case "canceled":
+			return { icon: "minusCircle", tone: "faint" };
+		case "planned":
+			return { icon: "circleDashed", tone: "neutral" };
+	}
+	if (
+		parts.some(
+			(p) =>
+				p.kind === "threadsFailed" ||
+				(p.kind === "pr" && p.state === "ciFailed"),
+		)
+	)
+		return { icon: "alert", tone: "err" };
+	if (stale > 0) return { icon: "clockCountdown", tone: "warn" };
+	return item.status === "waiting"
+		? { icon: "hourglass", tone: "neutral" }
+		: { icon: "playCircle", tone: "neutral" };
 }
 
 export function WorkItemRow({
@@ -120,7 +141,15 @@ export function WorkItemRow({
 	const parts = linkSummary(item);
 	const stale = staleDays(item, now);
 	const closed = item.status === "done" || item.status === "canceled";
-	const note = item.status === "waiting" ? item.waitNote : "";
+	const tile = rowTile(item, parts, stale);
+	const sub =
+		item.status === "waiting" && item.waitNote
+			? t("workItems.waitingFor", { note: item.waitNote })
+			: stale > 0
+				? t("workItems.stale", { count: stale })
+				: !closed && parts.length > 0
+					? parts.map((p) => summaryPart(p, t)).join(" · ")
+					: "";
 	const jump = () => {
 		// 右栏范围内找卡：并排与窄屏标签都在 `[data-testid=bot-side]` 里
 		const root =
@@ -139,87 +168,52 @@ export function WorkItemRow({
 			data-work-item={item.number}
 			data-status={item.status}
 		>
-			<Link
-				{...link}
-				className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-3 py-1.5 text-left transition-colors duration-150 hover:bg-hover"
-			>
-				<span className="grid h-5 w-5 shrink-0 place-items-center">
-					<StatusDot
-						tone={STATUS_TONE[item.status]}
-						label={t(`workItems.status.${item.status}`)}
-					/>
-				</span>
-				<span className="flex min-w-0 flex-1 flex-col">
-					<span className="flex min-w-0 items-baseline gap-1.5">
-						<span className="shrink-0 text-2xs text-faint tabular-nums">
-							#{item.number}
-						</span>
-						<span
-							className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${closed ? "text-muted" : "text-fg"} ${item.status === "canceled" ? "line-through decoration-faint" : ""}`}
-						>
-							{item.title}
-						</span>
-						{item.needsYou && (
-							// 给行尾的「在等你」chip 让出位置
-							<span aria-hidden className="w-14 shrink-0" />
-						)}
-					</span>
-					{note ? (
-						<span
-							data-work-item-summary=""
-							className="truncate text-muted text-xs leading-4"
-						>
-							{t("workItems.waitingFor", { note })}
-						</span>
-					) : stale > 0 ? (
-						<span
-							data-work-item-summary=""
-							className={`truncate text-warn-ink text-xs leading-4 ${onSuggestion ? "pr-14" : ""}`}
-						>
-							{t("workItems.stale", { count: stale })}
-						</span>
-					) : parts.length > 0 && !closed ? (
-						<span
-							data-work-item-summary=""
-							className="flex min-w-0 items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-faint text-xs leading-4"
-						>
-							{parts.map((p, i) => (
-								<span
-									key={p.kind === "pr" ? p.ref : p.kind}
-									className="inline-flex items-center gap-1.5"
-								>
-									{i > 0 && (
-										<span aria-hidden className="text-ghost">
-											·
-										</span>
-									)}
-									<SummaryText part={p} />
-								</span>
-							))}
-						</span>
-					) : null}
-				</span>
+			<Link {...link} className={`${SIDE_ROW} ${onSuggestion ? "pr-10" : ""}`}>
+				<IconTile icon={tile.icon} tone={tile.tone} />
+				<span className="sr-only">{t(`workItems.status.${item.status}`)}</span>
+				<SideText
+					title={
+						<>
+							<span className="mr-1.5 font-normal text-faint tabular-nums">
+								#{item.number}
+							</span>
+							<span
+								className={
+									item.status === "canceled"
+										? "text-muted line-through decoration-faint"
+										: closed
+											? "text-muted"
+											: undefined
+								}
+							>
+								{item.title}
+							</span>
+						</>
+					}
+					sub={sub ? <span data-work-item-summary="">{sub}</span> : undefined}
+				/>
 			</Link>
+			{item.needsYou && (
+				// 叠在图标块上：强调色的手就是「在等你」，点它找到那张卡
+				<button
+					type="button"
+					data-work-item-needs-you=""
+					aria-label={t("workItems.needsYou")}
+					title={t("workItems.needsYouHint")}
+					className="absolute top-1/2 left-2 h-7 w-7 -translate-y-1/2 rounded-xs transition-shadow duration-150 hover:ring-2 hover:ring-accent/40"
+					onClick={jump}
+				/>
+			)}
 			{onSuggestion && (
 				<button
 					type="button"
 					data-work-item-suggestion=""
+					aria-label={t("workItems.suggestion")}
 					title={t("workItems.suggestionHint")}
-					className="absolute right-2 bottom-1.5 inline-flex h-5 items-center gap-1 rounded-full bg-warn/15 px-2 font-medium text-2xs text-warn-ink transition-colors duration-150 hover:bg-warn/25"
+					className="absolute top-1/2 right-1.5 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
 					onClick={onSuggestion}
 				>
-					<Icon name="lightbulb" size={11} aria-hidden />
-					{t("workItems.suggestion")}
-				</button>
-			)}
-			{item.needsYou && (
-				<button
-					type="button"
-					data-work-item-needs-you=""
-					className="absolute top-1.5 right-2 inline-flex h-5 items-center rounded-full bg-accent-soft px-2 font-medium text-2xs text-accent-ink transition-colors duration-150 hover:bg-accent/20"
-					onClick={jump}
-				>
-					{t("workItems.needsYou")}
+					<Icon name="lightbulb" size={16} aria-hidden />
 				</button>
 			)}
 		</li>

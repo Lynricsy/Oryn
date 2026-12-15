@@ -1,11 +1,11 @@
 /**
  * Bot 主线右栏的「需要你」：待答卡与巡视建议合在一起，每条一行、只给一个主要动作；一条都没有时整段不显示。
- * - 待答卡：图标 + 标题 + 卡的动作（「请你确认」）+ 时间。能就地作答的（确认 / 选择 / 守门人 / 一触作答）点行就地展开成
+ * - 待答卡：强调色图标块 + 要动的对象（「删除线程 · 旧的发布检查清单」）+ 次要行「请你确认 · 20 分钟前」。能就地作答的（确认 / 选择 / 守门人 / 一触作答）点行就地展开成
  *   收件箱同款的紧凑卡（`WaitingCard`）作答；只能去别处处理的整行是「去处理」深链。作答发出后先行离场，服务端过一会儿仍列着
  *   （作答没生效）就重新显示。行带 `data-attention-card`，事项行的「在等你」据此找到它。
- * - 并排时主线自己挂在输入坞里的卡（确认 / 守门人 / 提问）不重复成行，只给一行数量；派出的线程在等你只给一行数量，点了让侧栏
- *   展开「它派出的」。
- * - 建议：标题 + 为什么 + 行尾「开始」；点行打开建议详情（链接、将发给 Bot 的话、「不要了」）。对某件在做事项的建议不在这里，
+ * - 并排时主线自己挂在输入坞里的卡（确认 / 守门人 / 提问）不重复成行，只在末尾给一行脚注；派出的线程在等你同样是一行脚注，
+ *   点了让侧栏展开「它派出的」。
+ * - 建议：标题 + 为什么 + 行尾低调的「开始」；点行打开建议详情（链接、将发给 Bot 的话、「不要了」）。对某件在做事项的建议不在这里，
  *   挂在「进行中」那一行上（调用方分好）。
  */
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -25,11 +25,17 @@ import { useSuggestionResolve } from "../attention/SuggestionList";
 import {
 	WaitingCard,
 	waitingActionKey,
-	waitingHeading,
+	waitingObject,
 } from "../attention/WaitingCard";
 import { Icon, type IconName } from "../ui/icons";
-import { Button } from "../ui/primitives";
-import { SIDE_ROW, SideHeading, SideIcon, SideText } from "./side-parts";
+import {
+	Chevron,
+	IconTile,
+	SIDE_ROW,
+	SIDE_TEXT_INDENT,
+	SideHeading,
+	SideText,
+} from "./side-parts";
 
 /** 本地「已处理」的记录保留多久：服务端过了这么久还列着（推送丢了、作答没生效）就重新显示。 */
 const HANDLED_HIDE_MS = 15_000;
@@ -78,23 +84,15 @@ function WaitingRow({
 	const thread = useIndex((s) => s.threads[item.threadId]);
 	const mode = useMemo(() => waitingAnswerOf(item), [item]);
 	const [open, setOpen] = useState(false);
-	const heading = waitingHeading(item, mode, t);
+	const title = waitingObject(item, mode, t) || t(waitingActionKey(item));
 	const content = (
 		<>
-			<SideIcon>
-				<Icon name={KIND_ICON[item.kind] ?? "bell"} size={14} aria-hidden />
-			</SideIcon>
+			<IconTile icon={KIND_ICON[item.kind] ?? "bell"} tone="accent" />
 			<SideText
-				title={heading.head || t(waitingActionKey(item))}
-				sub={t(waitingActionKey(item))}
-				when={formatRelative(item.createdAt, now)}
+				title={title}
+				sub={`${t(waitingActionKey(item))} · ${formatRelative(item.createdAt, now)}`}
 			/>
-			<Icon
-				name={open ? "chevronDown" : "chevronRight"}
-				size={12}
-				aria-hidden
-				className="mt-1 shrink-0 text-faint"
-			/>
+			<Chevron open={open} />
 		</>
 	);
 	return (
@@ -122,7 +120,7 @@ function WaitingRow({
 				</button>
 			)}
 			{open && (
-				<div className="px-1 pt-0.5 pb-1.5">
+				<div className="pt-1 pb-2">
 					<WaitingCard
 						item={item}
 						now={now}
@@ -152,22 +150,52 @@ function SuggestionRow({
 			data-suggestion-kind={item.kindDetail}
 			className="relative"
 		>
-			<button type="button" className={`${SIDE_ROW} pr-20`} onClick={onOpen}>
-				<SideIcon>
-					<Icon name="lightbulb" size={14} aria-hidden />
-				</SideIcon>
+			<button type="button" className={`${SIDE_ROW} pr-16`} onClick={onOpen}>
+				<IconTile icon="lightbulb" />
 				<SideText title={item.title || item.name} sub={item.why} />
 			</button>
-			<span className="absolute top-1.5 right-2">
-				<Button
-					size="sm"
-					icon="play"
-					disabled={busy}
-					onClick={() => act("start")}
+			<button
+				type="button"
+				disabled={busy}
+				className="absolute top-1/2 right-1.5 inline-flex h-7 -translate-y-1/2 items-center gap-1 rounded-xs px-2 font-medium text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50"
+				onClick={() => act("start")}
+			>
+				<Icon name="play" size={12} aria-hidden />
+				{t("proactive.suggestion.start")}
+			</button>
+		</li>
+	);
+}
+
+/** 脚注行：与文字列对齐，最淡的小字；给 `onClick` 时是按钮。 */
+function Note({
+	testId,
+	children,
+	onClick,
+}: {
+	testId: string;
+	children: ReactNode;
+	onClick?: () => void;
+}): ReactNode {
+	const cls = `flex w-full min-w-0 items-center py-1 pr-2 ${SIDE_TEXT_INDENT} text-left text-2xs text-faint`;
+	return (
+		<li>
+			{onClick ? (
+				<button
+					type="button"
+					data-testid={testId}
+					className={`${cls} rounded-md transition-colors duration-150 hover:text-fg`}
+					onClick={onClick}
 				>
-					{t("proactive.suggestion.start")}
-				</Button>
-			</span>
+					<span className="truncate underline decoration-ghost underline-offset-2">
+						{children}
+					</span>
+				</button>
+			) : (
+				<p data-testid={testId} className={`m-0 ${cls}`}>
+					<span className="truncate">{children}</span>
+				</p>
+			)}
 		</li>
 	);
 }
@@ -213,36 +241,6 @@ export function BotSideNeeds({
 						onAnswered={() => markAnswered(waitingKey(w))}
 					/>
 				))}
-				{inDock > 0 && (
-					<li
-						data-testid="bot-side-in-dock"
-						className="flex items-start gap-2.5 px-3 py-1.5 text-muted text-xs"
-					>
-						<SideIcon>
-							<Icon name="back" size={13} aria-hidden />
-						</SideIcon>
-						<span className="min-w-0 truncate leading-5">
-							{t("botSide.inDock", { count: inDock })}
-						</span>
-					</li>
-				)}
-				{workersWaiting > 0 && (
-					<li>
-						<button
-							type="button"
-							data-testid="bot-side-workers-waiting"
-							className={`${SIDE_ROW} text-muted text-xs hover:text-fg`}
-							onClick={() => revealBotWorkers(botId)}
-						>
-							<SideIcon>
-								<Icon name="fork" size={13} aria-hidden />
-							</SideIcon>
-							<span className="min-w-0 truncate leading-5">
-								{t("botSide.workersWaiting", { count: workersWaiting })}
-							</span>
-						</button>
-					</li>
-				)}
 				{suggestions.map((s) => (
 					<SuggestionRow
 						key={s.id}
@@ -251,6 +249,19 @@ export function BotSideNeeds({
 						onHandled={() => onSuggestionHandled(s.id)}
 					/>
 				))}
+				{inDock > 0 && (
+					<Note testId="bot-side-in-dock">
+						{t("botSide.inDock", { count: inDock })}
+					</Note>
+				)}
+				{workersWaiting > 0 && (
+					<Note
+						testId="bot-side-workers-waiting"
+						onClick={() => revealBotWorkers(botId)}
+					>
+						{t("botSide.workersWaiting", { count: workersWaiting })}
+					</Note>
+				)}
 			</ul>
 		</section>
 	);

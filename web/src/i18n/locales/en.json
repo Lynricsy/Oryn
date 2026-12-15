@@ -365,6 +365,7 @@
 		"stale_one": "Quiet for {{count}} day",
 		"stale_other": "Quiet for {{count}} days",
 		"needsYou": "Needs you",
+		"needsYouHint": "Show what it needs from you",
 		"summary": {
 			"running_one": "{{count}} thread running",
 			"running_other": "{{count}} threads running",
@@ -2224,7 +2225,7 @@
 			"capped": "Cap reached today",
 			"preferences": "Research preferences",
 			"preferencesHint": "Instructions for the researchers, e.g. which sources you trust and what not to report.",
-			"tooLong": "Over {{limit}} characters — shorten it before saving",
+			"tooLong": "Over {{limit}} characters. Shorten it before saving.",
 			"savePreferences": "Save preferences",
 			"mcpTools": {
 				"button": "Research tools ({{n}})",
@@ -7705,7 +7706,7 @@
 		"notes": {
 			"title": "Notes",
 			"hint": "The assistant reads these notes at the start of every stretch and rewrites them itself.",
-			"tooLong": "Over {{limit}} characters — shorten it before saving"
+			"tooLong": "Over {{limit}} characters. Shorten it before saving."
 		},
 		"reminders": {
 			"title": "Reminders",

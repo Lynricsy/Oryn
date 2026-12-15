@@ -365,6 +365,7 @@
 		"stale_one": "{{count}} 天没动静",
 		"stale_other": "{{count}} 天没动静",
 		"needsYou": "在等你",
+		"needsYouHint": "点一下找到在等你的那件事",
 		"summary": {
 			"running_one": "{{count}} 个线程在跑",
 			"running_other": "{{count}} 个线程在跑",

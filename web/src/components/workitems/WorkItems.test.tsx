@@ -101,7 +101,9 @@ describe("WorkItemsSection（右栏）", () => {
 			</div>,
 		);
 		const section = await screen.findByTestId("bot-side-items");
-		expect(within(section).getByRole("heading")).toHaveTextContent("进行中");
+		expect(
+			within(section).getByRole("heading", { level: 3 }),
+		).toHaveTextContent("进行中");
 		const list = section.querySelector("ul") as HTMLElement;
 		const active = () => list.querySelectorAll(":scope > [data-work-item]");
 		await waitFor(() => expect(active()).toHaveLength(5));
@@ -113,22 +115,22 @@ describe("WorkItemsSection（右栏）", () => {
 			within(section).getByRole("button", { name: "再显示 3 个" }),
 		);
 		expect(active()).toHaveLength(8);
-		// 计划中、已关闭各一行入口，默认收起；点开就地列出
+		// 计划中、已关闭各一个小组标题，默认收起；点开就地列出
 		for (const g of ["planned", "closed"]) {
 			const head = section.querySelector(
-				`[data-work-item-group="${g}"] > button`,
+				`[data-work-item-group="${g}"] h4 > button`,
 			);
 			expect(head).toHaveAttribute("aria-expanded", "false");
 		}
 		fireEvent.click(
 			section.querySelector(
-				'[data-work-item-group="planned"] > button',
+				'[data-work-item-group="planned"] h4 > button',
 			) as HTMLElement,
 		);
 		expect(rowOf(19)).toBeTruthy();
 		const release = rowOf(M49_ITEM_IDS.release);
 		expect(release).not.toHaveTextContent("完成标准");
-		expect(release).toHaveTextContent("1 个线程在跑·PR #141 CI 失败");
+		expect(release).toHaveTextContent("1 个线程在跑 · PR #141 CI 失败");
 		expect(rowOf(M49_ITEM_IDS.nightly)).toHaveTextContent("4 天没动静");
 		expect(rowOf(17)).toHaveTextContent("在等：等上游合并");
 		// 不列 worker：行里没有线程标题

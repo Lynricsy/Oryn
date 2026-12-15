@@ -1,18 +1,19 @@
 /**
- * Bot 主线右栏的「预定任务」卡：收起时一行「N 项预定任务」+ 最近一次的名字与时间；展开列出定时、在等的事件、主线提醒、
- * 跟进话题（`UpcomingList`，点行打开各自的对话框）与「N 个提醒已暂停」，卡底是「新建提醒」「管理跟进」（只属于主 Bot）两个
- * 次要入口。什么都没有时整张卡不显示（新建提醒在右栏页头的「…」菜单里）。
+ * Bot 主线右栏的「预定任务」卡：卡头是「N 项预定任务」，次要行是最近一次的名字与时间（「Rust 2027 edition 的进展 · 今天 17:23」）；
+ * 展开列出定时、在等的事件、跟进话题（`UpcomingList` 的右栏行规格，点行打开各自的对话框）与「N 个提醒已暂停」，卡底是
+ * 「新建提醒」「管理跟进」（只属于主 Bot）两个次要入口。什么都没有时整张卡不显示（新建提醒在右栏页头的「…」菜单里）。
+ * 卡的圆角 18px、内边距 6px，与里面 12px 圆角的行同心。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type AttentionUpcoming, formatUpcoming } from "../../lib/attention";
 import { UpcomingList } from "../attention/UpcomingList";
 import { Icon } from "../ui/icons";
-import { SIDE_ROW, SideIcon, SideText } from "./side-parts";
+import { Chevron, IconTile, SIDE_ROW, SideText } from "./side-parts";
 
 /** 卡底的次要入口。 */
 const FOOT =
-	"inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg";
+	"inline-flex h-7 items-center gap-1.5 rounded-xs px-2 text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-fg";
 
 export function BotSideSchedule({
 	items,
@@ -50,61 +51,46 @@ export function BotSideSchedule({
 		items.length > 0
 			? t("botSide.scheduled", { count: items.length })
 			: t("botSide.pausedReminders", { count: paused });
+	const nextLine = next
+		? [
+				next.name.trim() || t("attention.schedules"),
+				next.nextRunAt !== undefined ? formatUpcoming(next.nextRunAt, now) : "",
+			]
+				.filter(Boolean)
+				.join(" · ")
+		: undefined;
 	return (
 		<section
 			data-testid="bot-side-schedule"
-			className="flex flex-col overflow-hidden rounded-lg border border-border/70 bg-inset/40"
+			className="flex flex-col rounded-lg bg-fg/[0.02] p-1.5 ring-1 ring-fg/[0.06] ring-inset"
 		>
 			<button
 				type="button"
 				aria-expanded={open}
-				className={`${SIDE_ROW} rounded-none py-2`}
+				className={SIDE_ROW}
 				onClick={() => setOpen(!open)}
 			>
-				<SideIcon>
-					<Icon name="clock" size={14} aria-hidden />
-				</SideIcon>
-				{open || !next ? (
-					<span className="min-w-0 flex-1 truncate font-medium text-[13px] text-fg leading-5">
-						{label}
-					</span>
-				) : (
-					<SideText
-						title={next.name.trim() || t("attention.schedules")}
-						sub={label}
-						when={
-							next.nextRunAt !== undefined
-								? formatUpcoming(next.nextRunAt, now)
-								: undefined
-						}
-					/>
-				)}
-				<Icon
-					name={open ? "chevronDown" : "chevronRight"}
-					size={12}
-					aria-hidden
-					className="mt-1 shrink-0 text-faint"
-				/>
+				<IconTile icon="clock" />
+				<SideText title={label} sub={open ? undefined : nextLine} />
+				<Chevron open={open} />
 			</button>
 			{open && (
-				<div className="flex flex-col border-border/60 border-t pb-1">
-					<UpcomingList items={items} now={now} />
+				<div className="flex flex-col">
+					<UpcomingList items={items} now={now} variant="side" />
 					{paused > 0 && (
 						<button
 							type="button"
 							data-testid="bot-side-paused-reminders"
-							className={`${SIDE_ROW} rounded-none text-muted text-xs hover:text-fg`}
+							className={SIDE_ROW}
 							onClick={onPaused}
 						>
-							<SideIcon>
-								<Icon name="pause" size={13} aria-hidden />
-							</SideIcon>
-							<span className="min-w-0 truncate leading-5">
-								{t("botSide.pausedReminders", { count: paused })}
-							</span>
+							<IconTile icon="pause" tone="faint" />
+							<SideText
+								title={t("botSide.pausedReminders", { count: paused })}
+							/>
 						</button>
 					)}
-					<div className="flex flex-wrap items-center gap-1 px-1.5 pt-1">
+					<div className="flex flex-wrap items-center gap-1 pt-1 pl-1">
 						<button type="button" className={FOOT} onClick={onNewReminder}>
 							<Icon name="plus" size={12} aria-hidden />
 							{t("mainline.reminders.new")}

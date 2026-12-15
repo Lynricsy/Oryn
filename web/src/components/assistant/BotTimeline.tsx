@@ -13,8 +13,13 @@ import type { Notice } from "../../state/thread-reducer";
 import { buildTranscriptHistory } from "../../state/transcript";
 import type { MainlineTools } from "../transcript/mainline";
 import type { RevealTarget } from "../transcript/reveal";
-import { Icon } from "../ui/icons";
-import { SIDE_ROW, SideHeading, SideIcon, SideText } from "./side-parts";
+import {
+	IconTile,
+	SIDE_ROW,
+	SIDE_TEXT_INDENT,
+	SideHeading,
+	SideText,
+} from "./side-parts";
 import {
 	deriveTimeline,
 	groupTimeline,
@@ -23,6 +28,7 @@ import {
 	timelineClock,
 	timelineResult,
 	timelineTitle,
+	timelineTone,
 } from "./timeline";
 
 const NO_NOTICES: Notice[] = [];
@@ -76,7 +82,7 @@ function Entry({
 	const result = timelineResult(entry, t, i18n.language, names);
 	const quiet = result.tone === "quiet";
 	return (
-		<li>
+		<li className={quiet ? "opacity-60" : undefined}>
 			<button
 				type="button"
 				data-timeline-entry={entry.key}
@@ -85,19 +91,15 @@ function Entry({
 				className={SIDE_ROW}
 				onClick={() => onJump(entry.target)}
 			>
-				<SideIcon>
-					<Icon
-						name={TIMELINE_ICON[entry.source]}
-						size={14}
-						aria-hidden
-						className={quiet ? "opacity-70" : undefined}
-					/>
-				</SideIcon>
+				<IconTile
+					icon={TIMELINE_ICON[entry.source]}
+					tone={quiet ? "faint" : timelineTone(entry)}
+				/>
 				<SideText
 					title={timelineTitle(entry, t, i18n.language, names)}
 					sub={result.text}
 					when={timelineClock(entry.at, i18n.language)}
-					quiet={quiet}
+					clamp
 				/>
 			</button>
 		</li>
@@ -126,12 +128,13 @@ export function BotTimeline({
 	);
 	if (days.length === 0) return null;
 	return (
-		<section data-testid="bot-side-timeline" className="flex flex-col gap-1">
+		<section data-testid="bot-side-timeline" className="flex flex-col gap-2">
 			{days.map((d, i) => {
 				const open = toggled.get(d.day) ?? i < OPEN_DAYS;
 				return (
 					<div key={d.day} data-timeline-day={d.day} className="flex flex-col">
 						<SideHeading
+							level={4}
 							count={d.entries.length}
 							open={open}
 							onToggle={() => setToggled((m) => new Map(m).set(d.day, !open))}
@@ -151,7 +154,7 @@ export function BotTimeline({
 			{earlier && (
 				<p
 					data-testid="bot-side-timeline-earlier"
-					className="m-0 px-3 py-1 text-2xs text-faint"
+					className={`m-0 py-1 pr-2 ${SIDE_TEXT_INDENT} text-2xs text-faint`}
 				>
 					{t("botSide.timeline.earlier")}
 				</p>

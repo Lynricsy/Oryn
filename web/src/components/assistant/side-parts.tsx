@@ -1,40 +1,81 @@
 /**
- * Bot 主线右栏的共用版式：所有行同一个节奏——左侧 20px 图标列、标题（13px，正文色）/ 次要行（12px，次要色）/
- * 行尾时间（11px，最淡、等宽数字）三层；小节标题同一个高度，可折叠的把箭头放在标题之后、计数之前（行首那一列留给图标）。
+ * Bot 主线右栏的共用版式（4 / 8 栅格）：
+ * - 行：圆角 12px、左右 8px 上下 6px 内边距，行与行之间不加分割线；悬停同一种浅底，键盘焦点用全局焦点环。
+ * - 图标块：28px 圆角方块（6px，与行的圆角同心），正文色的极淡半透明底 + 极淡描边（明暗主题都比纸面略跳出一点），图标 16px；状态只靠图标颜色（与「需要你」的
+ *   强调色底）区分，不用文字药丸。
+ * - 文字三层：标题 13px medium 正文色 / 次要行 12px 次要色（与标题隔 2px）/ 时间 11px 最淡、等宽数字。
+ * - 小节标题 12px semibold 次要色，计数紧跟其后（同一字重的最淡数字）；可折叠的标题、「再显示 N 个」都把箭头放在文字之后，
+ *   收起向右、展开向下（只转 transform，减少动态时不动画）。
+ * - 脚注行（「另有 N 件……」）与文字列对齐，11px 最淡。
  */
 import type { ReactNode } from "react";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 
-/** 一行（按钮或链接）：圆角、悬停底色；焦点环用全局样式。 */
+/** 一行（按钮或链接）。 */
 export const SIDE_ROW =
-	"flex w-full min-w-0 items-start gap-2.5 rounded-md px-3 py-1.5 text-left transition-colors duration-150 hover:bg-hover";
+	"flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-hover";
 
-/** 行首的图标列（与标题行同高）。 */
-export function SideIcon({ children }: { children: ReactNode }): ReactNode {
+/** 文字列的左缩进：行内边距 8px + 图标块 28px + 间距 10px。 */
+export const SIDE_TEXT_INDENT = "pl-[46px]";
+
+/** 图标块的着色：`accent` 只表示「需要你」；`warn` / `err` 只给图标上色。 */
+export type TileTone = "neutral" | "accent" | "warn" | "err" | "faint";
+
+const TILE: Record<TileTone, string> = {
+	neutral: "bg-fg/[0.045] text-muted ring-fg/[0.06]",
+	accent: "bg-accent-soft text-accent-ink ring-accent/20",
+	warn: "bg-fg/[0.045] text-warn-ink ring-fg/[0.06]",
+	err: "bg-fg/[0.045] text-err ring-fg/[0.06]",
+	faint: "bg-fg/[0.03] text-faint ring-fg/[0.04]",
+};
+
+export function IconTile({
+	icon,
+	tone = "neutral",
+}: {
+	icon: IconName;
+	tone?: TileTone;
+}): ReactNode {
 	return (
-		<span className="grid h-5 w-5 shrink-0 place-items-center text-faint">
-			{children}
+		<span
+			className={`grid h-7 w-7 shrink-0 place-items-center rounded-xs ring-1 ring-inset ${TILE[tone]}`}
+		>
+			<Icon name={icon} size={16} aria-hidden />
 		</span>
 	);
 }
 
-/** 标题 + 次要行 + 行尾时间。`quiet`：整行淡下去（没有打扰你的回合、已关闭的事项）。 */
+/** 开合箭头：收起向右、展开向下。 */
+export function Chevron({ open = false }: { open?: boolean }): ReactNode {
+	return (
+		<Icon
+			name="chevronRight"
+			size={12}
+			aria-hidden
+			className={`shrink-0 text-faint transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+		/>
+	);
+}
+
+/**
+ * 标题 + 次要行 +（标题行右侧的）时间。`clamp`：标题最多两行（时间线用），其余单行截断。
+ */
 export function SideText({
 	title,
 	sub,
 	when,
-	quiet = false,
+	clamp = false,
 }: {
 	title: ReactNode;
 	sub?: ReactNode;
 	when?: ReactNode;
-	quiet?: boolean;
+	clamp?: boolean;
 }): ReactNode {
 	return (
-		<span className="flex min-w-0 flex-1 flex-col">
+		<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 			<span className="flex min-w-0 items-baseline gap-2">
 				<span
-					className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${quiet ? "text-muted" : "text-fg"}`}
+					className={`min-w-0 flex-1 font-medium text-[13px] text-fg leading-5 ${clamp ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"}`}
 				>
 					{title}
 				</span>
@@ -45,9 +86,7 @@ export function SideText({
 				)}
 			</span>
 			{sub ? (
-				<span
-					className={`min-w-0 truncate text-xs leading-4 ${quiet ? "text-faint" : "text-muted"}`}
-				>
+				<span className="min-w-0 truncate text-muted text-xs leading-4">
 					{sub}
 				</span>
 			) : null}
@@ -56,54 +95,73 @@ export function SideText({
 }
 
 const HEAD =
-	"m-0 flex h-7 items-center gap-1.5 px-3 font-semibold text-muted text-xs";
+	"m-0 flex h-7 items-center gap-1.5 px-2 font-semibold text-muted text-xs";
 
-/** 小节标题；给 `onToggle` 时整段是开合按钮（箭头在标题之后、计数之前）。 */
+/** 计数：0 不显示；字符串用于「20+」。 */
+function Count({ count }: { count?: number | string }): ReactNode {
+	return count !== undefined && count !== 0 ? (
+		<span className="shrink-0 font-semibold text-faint tabular-nums">
+			{count}
+		</span>
+	) : null;
+}
+
+/** 小节标题；给 `onToggle` 时整段是开合按钮。 */
 export function SideHeading({
 	children,
 	count,
 	open,
 	onToggle,
-	action,
+	level = 3,
 }: {
 	children: ReactNode;
-	count?: number;
+	count?: number | string;
 	open?: boolean;
 	onToggle?: () => void;
-	action?: ReactNode;
+	/** 区块标题是 h3，区块里的小组（今天 / 计划中……）是 h4 */
+	level?: 3 | 4;
 }): ReactNode {
-	const num =
-		count !== undefined && count > 0 ? (
-			<span className="shrink-0 font-normal text-faint tabular-nums">
-				{count}
-			</span>
-		) : null;
+	const H = level === 3 ? "h3" : "h4";
 	return (
-		<h3 className={HEAD}>
+		<H className={HEAD}>
 			{onToggle ? (
 				<button
 					type="button"
 					aria-expanded={open}
-					className="-mx-1 flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 transition-colors duration-150 hover:bg-hover hover:text-fg"
+					className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-xs px-1 py-0.5 transition-colors duration-150 hover:bg-hover hover:text-fg"
 					onClick={onToggle}
 				>
 					<span className="truncate">{children}</span>
-					<Icon
-						name={open ? "chevronDown" : "chevronRight"}
-						size={12}
-						aria-hidden
-						className="shrink-0 text-faint"
-					/>
-					{num}
+					<Count count={count} />
+					<Chevron open={open} />
 				</button>
 			) : (
 				<>
 					<span className="min-w-0 truncate">{children}</span>
-					{num}
+					<Count count={count} />
 				</>
 			)}
-			<span className="min-w-0 flex-1" />
-			{action}
-		</h3>
+		</H>
+	);
+}
+
+/** 文字列对齐的小按钮（「再显示 N 个」）：箭头在文字之后，同开合标题。 */
+export function SideMore({
+	children,
+	onClick,
+}: {
+	children: ReactNode;
+	onClick: () => void;
+}): ReactNode {
+	return (
+		<button
+			type="button"
+			data-side-more=""
+			className={`flex h-7 w-full items-center gap-1.5 rounded-md pr-2 ${SIDE_TEXT_INDENT} text-left text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-fg`}
+			onClick={onClick}
+		>
+			<span className="truncate">{children}</span>
+			<Chevron />
+		</button>
 	);
 }

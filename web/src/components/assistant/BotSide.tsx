@@ -68,8 +68,9 @@ const LINE_TONE: Record<ComputerLine, { tone: Tone; pulse?: boolean }> = {
 
 const ITEM_LINK = /^\/items\/(\d+)$/;
 
+/** 页头的两枚胶囊：同一规格，等你用强调色、在跑用中性色加小绿点。 */
 const PILL =
-	"inline-flex h-6 shrink-0 items-center rounded-full px-2 font-medium text-xs tabular-nums";
+	"inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 font-medium text-xs tabular-nums";
 
 /** 它的电脑：图标 + 状态点，点开电脑页（只读、不唤醒）。 */
 function ComputerButton({ botId }: { botId: string }): ReactNode {
@@ -126,7 +127,7 @@ function SideHeader({
 	return (
 		<div
 			data-window-drag={column ? "" : undefined}
-			className={`flex shrink-0 items-center gap-1.5 ${column ? "h-12 pr-2 pl-5" : "h-10 px-2"}`}
+			className={`flex shrink-0 items-center gap-1.5 ${column ? "h-12 pr-2 pl-4" : "h-10 px-2"}`}
 		>
 			<div
 				data-testid="bot-side-summary"
@@ -150,7 +151,7 @@ function SideHeader({
 						type="button"
 						data-testid="bot-side-running"
 						title={t("botSide.revealWorkers")}
-						className={`${PILL} gap-1.5 bg-inset text-muted transition-colors duration-150 hover:bg-hover hover:text-fg`}
+						className={`${PILL} bg-inset text-muted transition-colors duration-150 hover:bg-hover hover:text-fg`}
 						onClick={() => revealBotWorkers(botId)}
 					>
 						<StatusDot tone="ok" pulse />
@@ -307,9 +308,9 @@ export function BotSide({
 		items === 0 &&
 		timeline.entries.length === 0;
 	const body = (
-		<div className="flex flex-col gap-4">
+		<div className="flex flex-col gap-6">
 			{attention.isError && (
-				<div className="px-3">
+				<div className="px-2">
 					<ErrorText error={attention.error} />
 				</div>
 			)}
@@ -347,7 +348,7 @@ export function BotSide({
 			{empty && (
 				<p
 					data-testid="bot-side-empty"
-					className="m-0 px-3 py-6 text-center text-faint text-xs"
+					className="m-0 px-2 py-6 text-center text-faint text-xs"
 				>
 					{t("botSide.empty")}
 				</p>

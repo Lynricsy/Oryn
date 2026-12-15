@@ -73,19 +73,32 @@ export interface TimelineEntry {
 
 /** 行首图标：按来源。 */
 export const TIMELINE_ICON: Record<TimelineSource, IconName> = {
-	owner: "user",
+	owner: "chatText",
 	schedule: "clock",
 	automation: "repeat",
-	report: "fork",
+	report: "branch",
 	research: "search",
 	github: "github",
 	suggestion: "lightbulb",
 	confirmation: "shield",
-	item: "target",
+	item: "checkSquare",
 	message: "chats",
 	resume: "refresh",
 	other: "bolt",
 };
+
+/** 图标的着色：线程回报出错、确认执行失败是 `err`，确认过期是 `warn`，其余中性。 */
+export function timelineTone(e: TimelineEntry): "neutral" | "warn" | "err" {
+	const h = e.auto?.header;
+	if (h?.kind === "report" && h.state === "error") return "err";
+	if (h?.kind === "confirmation")
+		return h.outcome === "failed"
+			? "err"
+			: h.outcome === "expired"
+				? "warn"
+				: "neutral";
+	return "neutral";
+}
 
 /** 自动来料的来源。 */
 function autoSource(msg: OrynMessage): TimelineSource {

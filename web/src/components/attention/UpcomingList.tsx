@@ -23,6 +23,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { FollowUpsDialog } from "../assistant/FollowUpsDialog";
+import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
@@ -38,6 +39,8 @@ export interface UpcomingListProps {
 	showBot?: boolean;
 	/** 列表（`ul`）的样式 */
 	className?: string;
+	/** `side`：Bot 主线右栏的行规格（图标块、同一行高，见 `side-parts`）；默认是收件箱的面板行 */
+	variant?: "panel" | "side";
 }
 
 const KIND_ICON: Record<AttentionUpcoming["kind"], IconName> = {
@@ -57,7 +60,9 @@ export function UpcomingList({
 	botId,
 	showBot = false,
 	className = "",
+	variant = "panel",
 }: UpcomingListProps): ReactNode {
+	const rowClass = variant === "side" ? SIDE_ROW : ROW;
 	const [dialog, setDialog] = useState<
 		{ kind: "schedule"; item: AttentionUpcoming } | { kind: "topics" } | null
 	>(null);
@@ -77,15 +82,15 @@ export function UpcomingList({
 				<Link
 					to={`/projects/${encodeURIComponent(u.projectId ?? "")}/settings/github`}
 					data-upcoming={u.kind}
-					className={ROW}
+					className={rowClass}
 				>
-					<UpcomingRow item={u} now={now} showBot={showBot} />
+					<UpcomingRow item={u} now={now} showBot={showBot} variant={variant} />
 				</Link>
 			) : (
 				<button
 					type="button"
 					data-upcoming={u.kind}
-					className={ROW}
+					className={rowClass}
 					onClick={() =>
 						setDialog(
 							u.kind === "schedule"
@@ -94,7 +99,7 @@ export function UpcomingList({
 						)
 					}
 				>
-					<UpcomingRow item={u} now={now} showBot={showBot} />
+					<UpcomingRow item={u} now={now} showBot={showBot} variant={variant} />
 				</button>
 			)}
 		</li>
@@ -130,10 +135,12 @@ function UpcomingRow({
 	item: u,
 	now,
 	showBot,
+	variant,
 }: {
 	item: AttentionUpcoming;
 	now: number;
 	showBot: boolean;
+	variant: "panel" | "side";
 }): ReactNode {
 	const { t } = useTranslation();
 	const botName = useBotName(u.botId, showBot);
@@ -163,6 +170,21 @@ function UpcomingRow({
 		);
 		if (u.runCount) notes.push(t("attention.runs", { count: u.runCount }));
 	}
+	if (variant === "side")
+		return (
+			<>
+				<IconTile icon={KIND_ICON[u.kind]} />
+				<SideText
+					title={main}
+					sub={notes.join(" · ")}
+					when={
+						u.nextRunAt !== undefined
+							? formatUpcoming(u.nextRunAt, now)
+							: undefined
+					}
+				/>
+			</>
+		);
 	return (
 		<>
 			<span className="mt-px grid h-5 w-5 shrink-0 place-items-center">

@@ -12,6 +12,7 @@ import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import i18n from "../../i18n";
 import {
 	type AttentionWaiting,
 	type WaitingAnswer,
@@ -19,6 +20,7 @@ import {
 	waitingHref,
 	waitingKey,
 } from "../../lib/attention";
+import { parseConfirmCard } from "../../lib/confirm-card";
 import { formatRelative } from "../../lib/format";
 import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
@@ -74,6 +76,27 @@ export function waitingHeading(
 				: item.title,
 		detail: "",
 	};
+}
+
+/**
+ * 一行里的对象标题（右栏「需要你」）：确认卡写要动的对象，不写「允许 Bot……？」；带卡面的按种类写（「新建定时「检查12-07」」），
+ * 执行接口的直接写对象（「删除线程 · 旧的发布检查清单」）；其余同卡的标题。
+ */
+export function waitingObject(
+	item: AttentionWaiting,
+	mode: WaitingAnswer,
+	t: TFunction,
+): string {
+	const card = mode.kind === "confirm" ? parseConfirmCard(mode.req) : null;
+	// 执行接口的对象末尾常带目标 id（「…清单 (T-0193…)」）：一行里只留名字，id 在展开的卡里
+	if (card?.kind === "api_call" && card.object)
+		return card.object.replace(/\s*\([A-Za-z]{1,4}[-_][\w-]{6,}\)$/, "");
+	const key = card && `assistant.card.kind.${card.kind}`;
+	if (key && i18n.exists(key))
+		return t(key as "assistant.card.kind.api_call", {
+			object: card?.object ?? "",
+		});
+	return waitingHeading(item, mode, t).head;
 }
 
 export function WaitingCard({
