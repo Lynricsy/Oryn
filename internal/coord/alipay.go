@@ -17,8 +17,8 @@ import (
 )
 
 // 支付宝（只给 Bots）：控制面本机以专用 HOME 运行支付宝官方的 alipay-bot CLI（internal/alipay），所有 Bot 共用主人开通的
-// 一个 AI 钱包。开通、绑定、查询直接执行；付款（alipay_pay）在主人亲发的回合里直接提交，由支付宝的扫码 / 确认（或主人
-// 在支付宝里设的免密额度）把关，结果作为工具结果返回；自动回合里先在对话里挂确认卡，主人批准后才提交，结果以自动消息回到
+// 一个 AI 钱包。开通、绑定、查询直接执行；付款（alipay_pay）在主人亲发的回合里直接提交，支付宝可能直接完成，也可能要
+// 主人扫码 / 确认（Oryn 不校验、不限制金额），结果作为工具结果返回；自动回合里先在对话里挂确认卡，主人批准后才提交，结果以自动消息回到
 // 对话。CLI 写出的二维码存进这个对话的文件库，结果里以协调宿主沙箱路径的 Markdown 图片给出。按支付宝的输出契约，非 JSON
 // 的对客文本由 Bot 逐字转给主人；JSON 结果只给 Bot 判断状态，不对主人展示。
 // 只做收银台付款；HTTP 402（付费 API）不在这里。
@@ -61,7 +61,7 @@ const (
 // alipayGuide 是 alipay 组的用法。
 const alipayGuide = `Alipay:
 - Payments go through the owner's Alipay AI wallet, shared by all of the owner's bots. alipay_wallet with action "status" tells whether it is open; "open" returns a link and QR code the owner scans or opens in Alipay to turn it on; once the owner says it is done, check "status" again. Only if Alipay gave the owner a 6-digit authorization code, pass it with action "bind". "manage" returns Alipay's entry for managing or closing it.
-- To pay, call alipay_pay with the merchant's Alipay cashier link (cashier*.alipay.com, excashier.alipay.com, qr.alipay.com and the like) or order string exactly as the merchant gave it, and a one-line summary: "服务内容：…，支付金额：¥…，支付对象：…" (write 未明确 for what you do not know; keep the currency as shown). Pay only when the owner asked for this purchase. In a turn the owner started, it goes to Alipay right away and Alipay asks the owner to scan or confirm unless the amount is within the owner's password-free limit; in other turns the owner confirms in Oryn first and the result arrives as an automatic message. Never pay again because a result is slow or unclear: query it with alipay_payment_status.
+- To pay, call alipay_pay with the merchant's Alipay cashier link (cashier*.alipay.com, excashier.alipay.com, qr.alipay.com and the like) or order string exactly as the merchant gave it, and a one-line summary: "服务内容：…，支付金额：¥…，支付对象：…" (write 未明确 for what you do not know; keep the currency as shown). Pay only when the owner asked for this purchase. In a turn the owner started, it is submitted to Alipay right away and the result comes back to you: Alipay may complete the payment at once or ask the owner to scan or confirm; Oryn does not check or limit the amount. In other turns the owner confirms in Oryn first and the result arrives as an automatic message. Never pay again because a result is slow or unclear: query it with alipay_payment_status.
 - Each result says whether it is text for the owner or a JSON status. Text for the owner: send it once, character for character, with every link and order number intact, and add the QR images it comes with (Markdown images with ~/library paths); your own words go outside it. JSON status: read code, message, status and reason, and tell the owner the state in a few words (on, waiting for Alipay authorization, not on, query failed); never show the JSON, codes or credential names.
 - Query a payment with the order number or query number from its result (orderNo), or with the link under 支付方式 when there is no number.`
 
@@ -71,7 +71,7 @@ func alipayToolDefs() []apigen.OmpFrame {
 			"action": enum(`"status", "open", "bind" or "manage".`, "status", "open", "bind", "manage"),
 			"code":   str("For bind: the 6-digit authorization code Alipay gave the owner. For open: an enrollment code (开通口令) the owner gave you, if any."),
 		}, "action"),
-		tool(ToolAlipayPay, "Pay at a merchant's Alipay cashier with the owner's Alipay AI wallet. The owner always confirms first; the result arrives as an automatic message.", obj{
+		tool(ToolAlipayPay, "Pay at a merchant's Alipay cashier with the owner's Alipay AI wallet. In a turn the owner started it is submitted to Alipay at once and the result comes back here; Alipay may complete it right away or ask the owner to scan or confirm. In other turns the owner confirms in Oryn first and the result arrives as an automatic message.", obj{
 			"paymentLink":   str("The merchant's Alipay cashier link or order string, exactly as given."),
 			"intentSummary": str("One line: 服务内容：…，支付金额：¥…，支付对象：…"),
 		}, "paymentLink", "intentSummary"),
@@ -146,7 +146,7 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 			}
 			return threads.HostToolResult{Text: jsonText(v), Details: v}
 		}
-		// 主人亲发的回合：不再在 Oryn 里另出确认卡，直接提交；支付宝要么让主人扫码 / 确认，要么在主人设的免密额度内扣款
+		// 主人亲发的回合：不再在 Oryn 里另出确认卡，直接提交；支付宝可能直接完成，也可能要主人扫码 / 确认
 		out, err = client.Pay(ctx, c.ThreadID, link, summary)
 		auditErr := err
 		if auditErr == nil && out.Failed {

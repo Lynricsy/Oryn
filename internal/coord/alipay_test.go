@@ -132,6 +132,17 @@ func TestAlipayPayConfirm(t *testing.T) {
 	assert.Contains(t, res.Text, "![Alipay QR code](~/library/threads/"+conv.ID+"/")
 	assert.Empty(t, pending(t, e.th, conv.ID), "主人回合不挂确认卡")
 
+	// 实际下发给 Bot 的 alipay_pay 定义不能再承诺「总是先确认」（主人回合已经直接提交）
+	var payDesc string
+	for _, d := range ToolDefs(e.c.assistantToolSet(e.ctx, e.row(conv.ID), false)) {
+		if d["name"] == ToolAlipayPay {
+			payDesc, _ = d["description"].(string)
+		}
+	}
+	require.NotEmpty(t, payDesc, "支付宝开着时工具表里有 alipay_pay")
+	assert.NotContains(t, payDesc, "always confirms")
+	assert.Contains(t, payDesc, "submitted to Alipay at once")
+
 	pay := func() string {
 		t.Helper()
 		res := e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x?a=1&b=2","intentSummary":"服务内容：咖啡，\n支付金额：¥18，支付对象：瑞幸"}`, false)
