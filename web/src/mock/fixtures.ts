@@ -6647,6 +6647,63 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 	};
 }
 
+/**
+ * mock 主线的回合标题（`GET threads/{id}/turn-titles`）：按开启回合的 user 消息正文认出几条，写上「模型」生成的标题与一句结果；
+ * 其余回合（第一次运行结果、线程回报）故意留空，时间线回落到派生文字。
+ */
+const MOCK_TURN_TITLES: readonly [string, string, string][] = [
+	[
+		"先不用重跑",
+		"设明早看发布说明的提醒",
+		"已约好明早 9:30 提醒「看发布说明」",
+	],
+	[
+		"发布说明草稿写好了吗",
+		"查发布说明草稿进度",
+		"草稿基本齐了，只差 changelog",
+	],
+	[
+		"nightly · 11-15 09:00",
+		"复查夜间测试结果",
+		"全部通过，与上次一致，没有打扰你",
+	],
+	["好，补上吧", "让写作线程补 changelog", "已派写作线程补 changelog"],
+	[
+		"把发布前的检查拆给",
+		"拆分发布前检查并清理旧线程",
+		"派出 3 个检查线程，旧运行线程待你确认删除",
+	],
+	[
+		"[Oryn confirmation",
+		"删除旧的 nightly 运行线程",
+		"你批准后已删除，检查线程照常进行",
+	],
+];
+
+/** 由主线转录推出回合标题的一页（从新到旧，mock 不分页）。 */
+export function mockTurnTitles(entries: readonly Entry[]): {
+	items: Schemas["MainTurnTitle"][];
+} {
+	const items: Schemas["MainTurnTitle"][] = [];
+	for (const e of entries) {
+		const m = (e.payload as { message?: Record<string, unknown> } | null)
+			?.message;
+		if (e.type !== "message" || m?.role !== "user") continue;
+		const text = typeof m.content === "string" ? m.content : "";
+		const hit = MOCK_TURN_TITLES.find(([key]) => text.includes(key));
+		if (!hit) continue;
+		const at = e.ts ?? 0;
+		items.push({
+			turnEntryId: e.entryId,
+			turnAt: at,
+			title: hit[1],
+			summary: hit[2],
+			updatedAt: at + 30_000,
+		});
+	}
+	return { items: items.reverse() };
+}
+
 /** mock 主线改为「说话是工具调用」（M41）的那条主人消息：它的时间即 `speechSince`。 */
 export const MAIN_SPEECH_FROM = "发布说明草稿写好了吗？";
 

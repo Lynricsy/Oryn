@@ -198,6 +198,84 @@ describe("deriveTimeline", () => {
 	});
 });
 
+describe("模型标题", () => {
+	const turnTitle = (entryId: string, title: string, summary: string) =>
+		[
+			entryId,
+			{ turnEntryId: entryId, turnAt: NOON, title, summary, updatedAt: NOON },
+		] as const;
+	const id = (it: TranscriptItem) =>
+		it.kind === "message" ? (it.entryId ?? "") : "";
+
+	it("有模型标题的回合用它的标题与结果，淡色仍按派生；没有的回落到派生文字", () => {
+		const owner = user("帮我看看出口那家店", NOON);
+		const sched = user(SCHEDULED("查询出口补货情况"), NOON + 60_000);
+		const other = user("顺便查下 VPS", NOON + 120_000);
+		const titles = new Map([
+			turnTitle(
+				id(owner),
+				"查询出口补货情况",
+				"最低档已售罄，Pro 剩 3 台，已约明早复查",
+			),
+			turnTitle(id(sched), "复查出口库存", "库存仍为 0，没有打扰你"),
+		]);
+		const [a, b, c] = deriveTimeline(
+			[
+				owner,
+				reply("", [tell("最低档卖完了。")]),
+				sched,
+				reply("还是 0"),
+				other,
+				reply("", [tell("搬瓦工最便宜的是 49 刀一年。")]),
+			],
+			SPEECH,
+			NO_TOOLS,
+			false,
+			titles,
+		);
+		if (!a || !b || !c) throw new Error("应有三条");
+		expect(timelineTitle(a, t, "zh-CN", names)).toBe("查询出口补货情况");
+		expect(timelineResult(a, t, "zh-CN", names)).toEqual({
+			text: "最低档已售罄，Pro 剩 3 台，已约明早复查",
+			tone: "said",
+		});
+		expect(timelineTitle(b, t, "zh-CN", names)).toBe("复查出口库存");
+		expect(timelineResult(b, t, "zh-CN", names)).toEqual({
+			text: "库存仍为 0，没有打扰你",
+			tone: "quiet",
+		});
+		// 没有标题：回落
+		expect(c.model).toBeUndefined();
+		expect(timelineTitle(c, t, "zh-CN", names)).toBe("顺便查下 VPS");
+		expect(timelineResult(c, t, "zh-CN", names).text).toBe(
+			"搬瓦工最便宜的是 49 刀一年。",
+		);
+	});
+
+	it("结果为空串时结果回落到派生；还在跑的回合不换结果", () => {
+		const head = user("查下 VPS 套餐", NOON);
+		const titles = new Map([turnTitle(id(head), "比较 VPS 套餐", "")]);
+		const [done] = deriveTimeline(
+			[head, reply("", [tell("49 刀一年那档最划算。")])],
+			SPEECH,
+			NO_TOOLS,
+			false,
+			titles,
+		);
+		expect(done && timelineResult(done, t, "zh-CN", names).text).toBe(
+			"49 刀一年那档最划算。",
+		);
+		const live = new Map([turnTitle(id(head), "比较 VPS 套餐", "旧的结果")]);
+		const [running] = deriveTimeline([head], SPEECH, NO_TOOLS, true, live);
+		expect(running && timelineTitle(running, t, "zh-CN", names)).toBe(
+			"比较 VPS 套餐",
+		);
+		expect(running && timelineResult(running, t, "zh-CN", names).tone).toBe(
+			"live",
+		);
+	});
+});
+
 describe("firstSentence", () => {
 	it("截到第一个句末标点；英文句点后要有空白；没有标点时是整行", () => {
 		expect(firstSentence("好的。我这就去")).toBe("好的。");

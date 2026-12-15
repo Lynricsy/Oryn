@@ -14,6 +14,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetTurnTitleBackfill } from "../../api/turn-titles-queries";
 import { botCards } from "../../lib/attention";
 import type * as botWorkers from "../../lib/bot-workers";
 import { revealBotWorkers } from "../../lib/bot-workers";
@@ -65,6 +66,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetTurnTitleBackfill();
 	vi.unstubAllGlobals();
 	vi.mocked(revealBotWorkers).mockClear();
 	vi.mocked(revealWhenReady).mockClear();
@@ -270,27 +272,29 @@ describe("BotSide", () => {
 			fireEvent.click(b);
 		const entry = (text: string) =>
 			within(timeline).getByText(text).closest("button") as HTMLElement;
-		// 旧回合：结果是助手最后一段正文
-		expect(entry("先不用重跑。明早提醒我看一下发布说明。")).toHaveTextContent(
-			"已设好明早 9:30 的提醒「看发布说明」。",
-		);
-		// 说话是工具调用之后：结果是第一次 tell_owner 的首句
+		// 控制面生成过标题的回合：标题与结果用模型写的
 		await waitFor(() =>
-			expect(entry("发布说明草稿写好了吗？")).toHaveTextContent(
-				"草稿写好了，只差 changelog 一节。",
+			expect(entry("设明早看发布说明的提醒")).toHaveTextContent(
+				"已约好明早 9:30 提醒「看发布说明」",
 			),
 		);
-		// 自动回合没说话：淡色「看过，没有打扰你」
-		expect(
-			timeline.querySelectorAll('[data-tone="quiet"]').length,
-		).toBeGreaterThan(0);
+		// 自动回合没说话：模型结果照样淡色
+		expect(entry("复查夜间测试结果")).toHaveAttribute("data-tone", "quiet");
+		// 没有标题的回合（线程回报）回落到派生文字
+		expect(within(timeline).getByText(/在等你/)).toBeVisible();
+		// 还有没标题的回合：请求一次补生成
+		await waitFor(() =>
+			expect(requests).toContain(
+				`POST /api/v1/threads/${M9_IDS.main}/turn-titles/backfill`,
+			),
+		);
 		const owner = entries.find(
 			(e) =>
 				isRecord(e.payload) &&
 				isRecord(e.payload.message) &&
 				e.payload.message.content === "发布说明草稿写好了吗？",
 		);
-		fireEvent.click(entry("发布说明草稿写好了吗？"));
+		fireEvent.click(entry("查发布说明草稿进度"));
 		expect(onShowChat).toHaveBeenCalledTimes(1);
 		expect(revealWhenReady).toHaveBeenCalledWith(M9_IDS.main, {
 			entryId: owner?.entryId,

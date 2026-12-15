@@ -1,12 +1,17 @@
 /**
  * Bot 主线右栏的时间线：它做过什么（主人交代的、到点醒来的、派出线程回报的……），从已经加载的主线转录派生（规则见
- * `timeline.ts`），不调模型、不读后端。按天分组（今天 / 昨天 / 日期），每组可折叠（默认只展开最近两天）；每条 = 来源图标 +
+ * `timeline.ts`）；控制面为回合生成过标题与一句结果时优先用它（`useMainTurnTitles`；还有没标题的回合时请求一次补生成，
+ * 新标题经 WS 就地并入）。按天分组（今天 / 昨天 / 日期），每组可折叠（默认只展开最近两天）；每条 = 来源图标 +
  * 标题 + 一行结果 + 时刻，自动回合没说话的整行淡色「看过，没有打扰你」。点一条跳到主线里那个回合的开头（`onJump`）。
  * 只覆盖已加载的部分：主线还有更早的条目没加载时，末尾一行说明更早的在对话里。没有任何回合时不渲染。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMainSpeech } from "../../api/main-messages-queries";
+import {
+	useMainTurnTitles,
+	useTurnTitleBackfill,
+} from "../../api/turn-titles-queries";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex, useThread } from "../../state/stores";
 import type { Notice } from "../../state/thread-reducer";
@@ -52,6 +57,7 @@ export function useBotTimeline(threadId: string): {
 	);
 	// 发言口径与主线转录同一份缓存，刷新由转录负责
 	const speech = useMainSpeech(threadId, true, undefined, false);
+	const titles = useMainTurnTitles(threadId, true);
 	const tools = useMemo<MainlineTools>(
 		() => ({
 			result: (id) => history.toolResults.get(id),
@@ -60,8 +66,13 @@ export function useBotTimeline(threadId: string): {
 		[history, running],
 	);
 	const timeline = useMemo(
-		() => deriveTimeline(history.items, speech, tools, running),
-		[history, speech, tools, running],
+		() => deriveTimeline(history.items, speech, tools, running, titles),
+		[history, speech, tools, running, titles],
+	);
+	// 标题取到之后还有没标题的已结束回合：请求一次补生成
+	useTurnTitleBackfill(
+		threadId,
+		titles !== undefined && timeline.some((e) => !e.model && !e.live),
 	);
 	return { entries: timeline, earlier };
 }

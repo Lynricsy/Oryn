@@ -1,5 +1,6 @@
 /**
- * Bot 主线右栏的时间线（纯函数）：从已经加载的主线转录派生「它做过什么」，不调模型、不读后端。
+ * Bot 主线右栏的时间线（纯函数）：从已经加载的主线转录派生「它做过什么」。控制面为回合生成过标题（`GET threads/{id}/turn-titles`，
+ * 回合结束后由 smol 角色写的动宾短语标题与一句结果）时优先用它，没有时用下面的派生规则。
  * 回合以 user 消息或会话分隔为界（同 `mainline.ts`）；只有以 user 消息开头的回合成一条（尾窗起点落在回合中间时那半截不算）。
  * - 来源：主人亲发的是 `owner`；自动消息按首行分（定时、运行结果、线程回报、后台研究、GitHub、从建议开始、确认结果、
  *   事项改动、agent 来信、自动续跑）；别的 agent 经 irc 转来的是 `message`；合成消息是 `other`。
@@ -7,9 +8,11 @@
  * - 结果：该回合说给主人的第一句（M41 之后是第一次 `tell_owner`，或兜底送达的那条；之前是回合里最后一段助手正文）的首句；
  *   没说话时是幕后结构化事件的描述（派出了 3 个线程 · 建了事项 #21）；自动回合一句话没说、也没有事件时是「看过，没有打扰你」；
  *   最后一个回合还在跑时是「正在处理」。
+ * - 模型标题：有标题的回合，标题换成模型写的；结果换成模型写的那句（还在跑的回合不换），淡色与否仍按上面的派生规则。
  * - 按天分组（今天 / 昨天 / 日期），组与组内都是新的在前。
  */
 import type { TFunction } from "i18next";
+import type { TurnTitles } from "../../api/turn-titles-queries";
 import { dayStart } from "../../lib/attention";
 import {
 	confirmationWhat,
@@ -67,6 +70,8 @@ export interface TimelineEntry {
 	events: MainlineEvent[];
 	/** 最后一个回合，agent 还在跑 */
 	live: boolean;
+	/** 控制面生成的标题与一句结果（没有时为 undefined） */
+	model?: { title: string; summary: string };
 	/** 点了在主线里定位到的条目（回合开头那条） */
 	target: RevealTarget;
 }
@@ -173,12 +178,14 @@ function spoken(
 
 /**
  * 已加载的主线转录 → 时间线（旧的在前，同转录顺序）。`running`：agent 还在跑（最后一个回合标 `live`）。
+ * `titles`：控制面生成的回合标题（按开启回合的条目 id）。
  */
 export function deriveTimeline(
 	items: readonly TranscriptItem[],
 	speech: MainlineSpeech | undefined,
 	tools: MainlineTools | undefined,
 	running = false,
+	titles?: TurnTitles,
 ): TimelineEntry[] {
 	const out: TimelineEntry[] = [];
 	let i = 0;
@@ -206,6 +213,8 @@ export function deriveTimeline(
 				: head.message.synthetic === true
 					? "other"
 					: "owner";
+		const model =
+			head.entryId !== undefined ? titles?.get(head.entryId) : undefined;
 		out.push({
 			key: head.key,
 			at,
@@ -216,6 +225,9 @@ export function deriveTimeline(
 			said: firstSentence(spoken(seg, speech, at)),
 			events: activityEvents(seg.slice(1), tools),
 			live: running && end >= items.length,
+			...(model?.title
+				? { model: { title: model.title, summary: model.summary } }
+				: {}),
 			target: { entryId: head.entryId ?? "", seq: head.seq },
 		});
 	}
@@ -283,13 +295,14 @@ export function timelineClock(at: number, lang: string): string {
 /** 线程的显示名（索引里的当前标题）；不在索引里时为 undefined。 */
 export type ThreadName = (threadId: string) => string | undefined;
 
-/** 来源的显示名：定时名、线程标题与状态、运行的定时名……认不出时是首行的本地化描述。 */
+/** 行的标题：模型标题；没有时是来源的显示名（主人那句话、定时名、线程标题与状态……认不出时是首行的本地化描述）。 */
 export function timelineTitle(
 	e: TimelineEntry,
 	t: TFunction,
 	lang: string,
 	names: ThreadName,
 ): string {
+	if (e.model) return e.model.title;
 	if (e.source === "owner" || e.source === "other")
 		return e.line || t("botSide.timeline.ownerUntitled");
 	if (e.source === "message" && !e.auto)
@@ -417,7 +430,10 @@ function eventText(
 	}
 }
 
-/** 行的第二行：说出口的首句 → 事件描述 → 正在处理 → 自动回合的「看过，没有打扰你」。 */
+/**
+ * 行的第二行：模型写的那句结果（还在跑时不用）→ 说出口的首句 → 事件描述 → 正在处理 → 自动回合的「看过，没有打扰你」。
+ * 用模型结果时语气仍按派生规则（自动回合没说话也没事件时淡色）。
+ */
 export interface TimelineResult {
 	text: string;
 	/** `quiet`：没有打扰你（整行淡色）；`live`：正在处理 */
@@ -425,6 +441,21 @@ export interface TimelineResult {
 }
 
 export function timelineResult(
+	e: TimelineEntry,
+	t: TFunction,
+	lang: string,
+	names: ThreadName,
+): TimelineResult {
+	const derived = derivedResult(e, t, lang, names);
+	const summary = e.model?.summary;
+	if (!summary || derived.tone === "live") return derived;
+	return {
+		text: summary,
+		tone: derived.tone === "none" ? "said" : derived.tone,
+	};
+}
+
+function derivedResult(
 	e: TimelineEntry,
 	t: TFunction,
 	lang: string,

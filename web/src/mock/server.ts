@@ -76,6 +76,7 @@ import {
 	makeOrb,
 	mockMainMessages,
 	mockSpeedCaps,
+	mockTurnTitles,
 	NOW,
 	orbEnv,
 	poolOrbs,
@@ -3033,6 +3034,23 @@ export class MockServer {
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			const page = mockMainMessages(this.entries.get(tid) ?? []);
 			return json(t.main ? page : { items: [], speechSince: page.speechSince });
+		}
+		const titlesMatch = /^threads\/([^/]+)\/turn-titles(\/backfill)?$/.exec(p);
+		if (titlesMatch) {
+			const tid = titlesMatch[1] ?? "";
+			const t = this.threads.get(tid);
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			if (titlesMatch[2] && m === "POST")
+				return t.main
+					? new Response(null, { status: 202 })
+					: json(
+							{ code: "invalid_request", message: "not a main conversation" },
+							400,
+						);
+			if (!titlesMatch[2] && m === "GET")
+				return json(
+					t.main ? mockTurnTitles(this.entries.get(tid) ?? []) : { items: [] },
+				);
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);
 		if (draftsMatch && m === "GET") {
