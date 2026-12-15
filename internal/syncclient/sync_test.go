@@ -23,12 +23,14 @@ import (
 const testThread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
 
 // gitEnv 让测试里的 git（含被测代码 os.Environ() 继承的部分）不读用户配置、身份固定。
-// 全局配置指向临时空文件而不是 /dev/null：以 root 运行的 git 写全局配置时会把目标文件整个替换掉。
+// 全局配置指向临时文件而不是 /dev/null：以 root 运行的 git 写全局配置时会把目标文件整个替换掉。
+// 全局配置关掉自动维护：fetch / commit / merge 之后 git 会以 --detach 在后台跑 maintenance（git 2.56 的
+// geometric-repack 往 .git/objects 写 pack、midx），测试返回时它可能还在写，t.TempDir 的清理就报 directory not empty。
 func gitEnv(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	global := filepath.Join(home, ".gitconfig")
-	require.NoError(t, os.WriteFile(global, nil, 0o644))
+	require.NoError(t, os.WriteFile(global, []byte("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"), 0o644))
 	for k, v := range map[string]string{
 		"HOME": home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": global,
 		"GIT_AUTHOR_NAME": "Tester", "GIT_AUTHOR_EMAIL": "tester@example.com",
