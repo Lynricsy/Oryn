@@ -8,9 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -67,6 +68,10 @@ type confirmReq struct {
 	Args any
 	// Extra 是并进卡片帧 `oryn` 对象的额外字段（专用卡片的客户端渲染用，如 MCP 授权卡的 mcpKey、serverUrl）。
 	Extra map[string]string
+	// Card 是结构化卡面（帧 `oryn.card`，见 confirm_card.go）；nil = 客户端只显示 title / message。
+	Card *confirmCard
+	// Deadline（UTC 毫秒）非零时是批准的截止时刻：到点仍未批准的卡提前过期、不执行（一次性定时的触发时间等）。
+	Deadline int64
 }
 
 // confirmParams 是 assistant_confirmations.params：卡片的显示字段（重启后重建请求帧用）、审计目标与执行参数。
@@ -77,7 +82,12 @@ type confirmParams struct {
 	AuditSchedule string            `json:"auditSchedule,omitempty"`
 	Args          json.RawMessage   `json:"args,omitempty"`
 	Extra         map[string]string `json:"extra,omitempty"`
+	Card          *confirmCard      `json:"card,omitempty"`
+	Deadline      int64             `json:"deadline,omitempty"`
 }
+
+// confirmSubjectMax 是结果消息里对象名的字数上限。
+const confirmSubjectMax = 80
 
 // requestConfirm 在对话 c 里挂一张确认卡并返回工具结果 {status: "awaiting_owner", confirmationId}。
 // 该对话待答的确认卡已有 maxPendingConfirms 张时回 rate_limited。审计在主人作答、动作真正执行后才写。
@@ -100,12 +110,21 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 	if r.TargetLabel == "" {
 		r.TargetLabel = r.Target
 	}
-	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule, Args: args, Extra: r.Extra})
+	summary := truncRunes(r.Summary, cmp.Or(r.SummaryMax, confirmSummaryMax))
+	if r.Deadline != 0 {
+		// 旧客户端与通知只看正文：截止写在末尾，不会被截掉
+		summary += "\n\nApprove before " + time.UnixMilli(r.Deadline).UTC().Format(time.RFC3339) + "; after that the card expires and nothing runs."
+		if r.Card != nil {
+			r.Card.Deadline = r.Deadline
+		}
+	}
+	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule,
+		Args: args, Extra: r.Extra, Card: r.Card, Deadline: r.Deadline})
 	if err != nil {
 		return nil, err
 	}
 	row := db.AssistantConfirmation{
-		ID: ids.New("cfm"), ThreadID: c.ThreadID, Action: r.Action, Target: r.Target, Summary: truncRunes(r.Summary, cmp.Or(r.SummaryMax, confirmSummaryMax)),
+		ID: ids.New("cfm"), ThreadID: c.ThreadID, Action: r.Action, Target: r.Target, Summary: summary,
 		Params: string(params), State: confirmPending, CreatedAt: s.nowMs(),
 	}
 	if err := s.st.Q.InsertAssistantConfirmation(ctx, db.InsertAssistantConfirmationParams{
@@ -123,6 +142,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 		}
 		return nil, err
 	}
+	s.noteConfirmDue(r.Deadline)
 	s.postRoomCard(ctx, s.roomTurnOf(ctx, c.ThreadID, c.OwnerTurn, c.TurnTag), s.threadBotID(ctx, c.ThreadID), row.ID, row.Action, r.Title, "")
 	return map[string]any{
 		"status": "awaiting_owner", "confirmationId": row.ID,
@@ -143,9 +163,14 @@ func (s *Service) showConfirm(ctx context.Context, row db.AssistantConfirmation)
 	if p.Title == "" {
 		p.Title = row.Action + " " + row.Target + "?"
 	}
-	oryn := map[string]string{}
-	maps.Copy(oryn, p.Extra)
+	oryn := map[string]any{}
+	for k, v := range p.Extra {
+		oryn[k] = v
+	}
 	oryn["action"], oryn["targetLabel"] = row.Action, p.TargetLabel
+	if p.Card != nil {
+		oryn["card"] = p.Card
+	}
 	frame, err := json.Marshal(map[string]any{
 		"type": "extension_ui_request", "id": row.ID, "method": "confirm", "title": p.Title, "message": row.Summary,
 		"oryn": oryn,
@@ -186,7 +211,14 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 	if resp.Confirmed != nil && *resp.Confirmed {
 		state = confirmApproved
 	}
+	var p confirmParams
+	_ = json.Unmarshal([]byte(row.Params), &p)
 	now := s.nowMs()
+	if state == confirmApproved && p.Deadline != 0 && now >= p.Deadline {
+		// 过了批准截止（每分钟的检查还没轮到它）：按过期处理，不执行
+		s.expireConfirmation(ctx, row)
+		return
+	}
 	n, err := s.st.Q.DecideAssistantConfirmation(ctx, db.DecideAssistantConfirmationParams{State: state, DecidedAt: &now, ID: row.ID})
 	if err != nil {
 		slog.Warn("coord: 记录确认卡应答失败", "confirmation", row.ID, "err", err)
@@ -199,8 +231,6 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 		s.deliverConfirm(ctx, row, "rejected by the owner.", "")
 		return
 	}
-	var p confirmParams
-	_ = json.Unmarshal([]byte(row.Params), &p)
 	detail, err := s.execConfirmed(ctx, row, p.Args)
 	if err != nil {
 		code := errCode(err)
@@ -230,10 +260,14 @@ func (s *Service) execConfirmed(ctx context.Context, row db.AssistantConfirmatio
 	return fn(ctx, row, args)
 }
 
-// deliverConfirm 把确认结果投递回发起的对话：首行 `[Oryn confirmation · automatic] <action> <target>: <outcome>`，
-// detail 非空时另起一段。房间回合里出的卡（M46）先同步房间卡片帖的状态，末尾再附一句房间上下文。
+// deliverConfirm 把确认结果投递回发起的对话：首行 `[Oryn confirmation · automatic] <action> <target>: <outcome>`；
+// 对象名（卡面的 object，否则目标显示名）与 target 不同时紧接一行 `Subject: "<对象名>"`（Go 引号串，客户端据此显示
+// 「你批准了：设置定时「x」」）；detail 非空时另起一段。房间回合里出的卡（M46）先同步房间卡片帖的状态，末尾再附一句房间上下文。
 func (s *Service) deliverConfirm(ctx context.Context, row db.AssistantConfirmation, outcome, detail string) {
 	text := "[Oryn confirmation · automatic] " + row.Action + " " + row.Target + ": " + outcome
+	if subject := confirmSubject(row); subject != "" {
+		text += "\nSubject: " + strconv.Quote(subject)
+	}
 	if detail != "" {
 		text += "\n\n" + truncRunes(detail, 4000)
 	}
@@ -249,8 +283,76 @@ func (s *Service) deliverConfirm(ctx context.Context, row db.AssistantConfirmati
 	}
 }
 
+// confirmSubject 是结果消息里的对象名：有卡面时是卡面的 object（可以为空），否则目标显示名；与 target 相同时为空。
+// 换行压成空格，截到 confirmSubjectMax 字。
+func confirmSubject(row db.AssistantConfirmation) string {
+	var p confirmParams
+	_ = json.Unmarshal([]byte(row.Params), &p)
+	subject := p.TargetLabel
+	if p.Card != nil {
+		subject = p.Card.Object
+	}
+	subject = oneLineText(subject)
+	if subject == row.Target {
+		return ""
+	}
+	if utf8.RuneCountInString(subject) > confirmSubjectMax {
+		subject = truncRunes(subject, confirmSubjectMax-1) + "…"
+	}
+	return subject
+}
+
+// noteConfirmDue 记下一张带批准截止的卡：比已知最早的截止更早时替换。
+func (s *Service) noteConfirmDue(deadline int64) {
+	if deadline == 0 {
+		return
+	}
+	for {
+		cur := s.confirmDue.Load()
+		if cur != 0 && cur <= deadline {
+			return
+		}
+		if s.confirmDue.CompareAndSwap(cur, deadline) {
+			return
+		}
+	}
+}
+
+// expireDueConfirmations 让过了批准截止仍待答的确认卡过期（撤回卡片、按过期告知对话），并重算剩下的最早截止。
+// 还没到已知最早的截止时不扫库。
+func (s *Service) expireDueConfirmations(ctx context.Context) {
+	due := s.confirmDue.Load()
+	now := s.nowMs()
+	if due == 0 || now < due {
+		return
+	}
+	// 先清零再扫库：之后新挂的卡经 noteConfirmDue 记下，不会被这里覆盖掉；之前挂的都在扫到的行里
+	if !s.confirmDue.CompareAndSwap(due, 0) {
+		return // 刚记下了更早的截止，下一分钟再看
+	}
+	rows, err := s.st.Q.ListPendingAssistantConfirmations(ctx)
+	if err != nil {
+		s.noteConfirmDue(due)
+		if ctx.Err() == nil {
+			slog.Warn("coord: 读取待答确认卡失败", "err", err)
+		}
+		return
+	}
+	for _, row := range rows {
+		var p confirmParams
+		_ = json.Unmarshal([]byte(row.Params), &p)
+		switch {
+		case p.Deadline == 0:
+		case now >= p.Deadline:
+			s.expireConfirmation(ctx, row)
+		default:
+			s.noteConfirmDue(p.Deadline)
+		}
+	}
+}
+
 // restoreConfirmations 把仍待答的确认卡重新挂到各自的对话上（控制面重启后）。动作已没有执行函数的卡（升级前留下的、
-// 已删除工具的确认）不再挂出，直接过期。
+// 已删除工具的确认）不再挂出，直接过期；过了批准截止的同样直接过期。
 func (s *Service) restoreConfirmations(ctx context.Context) {
 	rows, err := s.st.Q.ListPendingAssistantConfirmations(ctx)
 	if err != nil {
@@ -264,6 +366,13 @@ func (s *Service) restoreConfirmations(ctx context.Context) {
 			s.expireConfirmation(ctx, row)
 			continue
 		}
+		var p confirmParams
+		_ = json.Unmarshal([]byte(row.Params), &p)
+		if p.Deadline != 0 && s.nowMs() >= p.Deadline {
+			s.expireConfirmation(ctx, row)
+			continue
+		}
+		s.noteConfirmDue(p.Deadline)
 		if err := s.showConfirm(ctx, row); err != nil {
 			slog.Warn("coord: 恢复确认卡失败", "confirmation", row.ID, "thread", row.ThreadID, "err", err)
 		}

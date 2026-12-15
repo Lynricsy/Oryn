@@ -606,6 +606,34 @@ describe("MessageView 回合脚注与消息菜单", () => {
 		expect(card.textContent).toContain("GitHub 事件 · acme/widgets#12");
 		expect(screen.queryByText("你")).toBeNull();
 	});
+
+	it("确认结果（多行、以 steer 送达）渲染成紧凑的系统行，详情点开才显示", () => {
+		const m: JsonRecord = {
+			role: "user",
+			steering: true,
+			content: [
+				{
+					type: "text",
+					text: '[Oryn confirmation · automatic] set_schedule 检查 备份: approved and done.\nSubject: "检查备份"\n\nSchedule sch_1: 检查备份 · once 2026-12-06T21:00:00Z · thread',
+				},
+			],
+		};
+		render(
+			<TranscriptContext.Provider value={ctx}>
+				<MessageView message={m} live={false} entryId="U1" turnStart />
+			</TranscriptContext.Provider>,
+			{ wrapper: queryWrapper() },
+		);
+		const line = screen.getByTestId("confirmation-line");
+		expect(line).toHaveTextContent("你批准了：设置定时「检查备份」 · 已完成");
+		expect(screen.queryByTestId("oryn-message")).toBeNull();
+		expect(screen.queryByText("引导")).toBeNull();
+		expect(screen.queryByTestId("confirmation-detail")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "展开结果详情" }));
+		expect(screen.getByTestId("confirmation-detail")).toHaveTextContent(
+			"Schedule sch_1: 检查备份",
+		);
+	});
 });
 
 describe("pending prompt", () => {

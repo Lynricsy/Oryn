@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"mime"
 	"net/http"
@@ -697,10 +698,7 @@ type apiConfirmArgs struct {
 
 func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol opPolicy, req apiRequest, args json.RawMessage, auditThread string) confirmReq {
 	label := s.apiTargetLabel(ctx, rt, req)
-	targetLabel, title := rt.Summary, "Allow the assistant to run "+op+"?"
-	if targetLabel == "" {
-		targetLabel = op
-	}
+	targetLabel, title := apiOpLabel(rt), "Allow the assistant to run "+op+"?"
 	if label != "" {
 		targetLabel += " · " + label
 		title = "Allow the assistant to run " + op + " on " + label + "?"
@@ -715,7 +713,73 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 	return confirmReq{
 		Action: actionAPICall, Target: op + " " + req.path, TargetLabel: targetLabel, Title: title,
 		Summary: strings.Join(lines, "\n"), AuditThread: auditThread, Args: apiConfirmArgs{Op: op, Args: args},
+		Card: s.apiCard(op, rt, pol, req, targetLabel),
 	}
+}
+
+// apiOpLabel 是确认卡上操作的中文名：OpenAPI 的 summary 去掉括注与补充说明（第一个「（」「(」「：」「；」「。」「，」之前）
+// 和反引号；剩不下时按方法给一个中文动词加路径。
+func apiOpLabel(rt apiRoute) string {
+	s := rt.Summary
+	if i := strings.IndexAny(s, "（(：；。，;"); i >= 0 {
+		s = s[:i]
+	}
+	if s = strings.TrimSpace(strings.ReplaceAll(s, "`", "")); s != "" {
+		return s
+	}
+	verb := map[string]string{http.MethodGet: "读取", http.MethodPost: "执行", http.MethodPut: "修改", http.MethodPatch: "修改", http.MethodDelete: "删除"}[rt.Method]
+	return cmp.Or(verb, "执行") + " " + rt.Path
+}
+
+// 改全局 Agent 配置单个文件的两个操作：卡面给出改动前后的对比。
+const (
+	opPutAgentConfigFile    = "putAgentConfigFile"
+	opDeleteAgentConfigFile = "deleteAgentConfigFile"
+)
+
+// apiCard 是 api_call 确认卡的卡面：操作、请求行、策略说明与打码后的参数；改全局 Agent 配置文件时另附前后对比
+// （当前内容读自全局配置，密钥类值打码）。
+func (s *Service) apiCard(op string, rt apiRoute, pol opPolicy, req apiRequest, targetLabel string) *confirmCard {
+	card := &confirmCard{Kind: cardAPICall, Object: targetLabel, Reason: reasonAPISensitive}
+	note := pol.Note
+	if pol.Class == opWrite { // ConfirmWhen 命中才走到确认卡
+		card.Reason, note = reasonAPICondition, cmp.Or(pol.ConfirmNote, note)
+	}
+	card.Facts = fact("request", rt.Method+" "+req.path)
+	if note != "" {
+		// 策略说明是英文：以操作名作代码，客户端有译文时显示译文
+		card.Facts = append(card.Facts, confirmFact{Key: "note", Value: note, Code: op})
+	}
+	if req.redacted != "" && req.redacted != "{}" {
+		var buf bytes.Buffer
+		if json.Indent(&buf, []byte(req.redacted), "", "  ") == nil {
+			card.Params = truncRunes(buf.String(), confirmParamsMax)
+		}
+	}
+	if op != opPutAgentConfigFile && op != opDeleteAgentConfigFile {
+		return card
+	}
+	path := req.pathVals["path"]
+	card.Kind, card.Object, card.Reason = cardConfigPut, path, reasonAgentConfig
+	if op == opDeleteAgentConfigFile {
+		card.Kind = cardConfigDelete
+	}
+	if s.home == nil {
+		return card
+	}
+	before, _, err := s.home.Get(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return card
+	}
+	var after []byte
+	if op == opPutAgentConfigFile {
+		after = req.body
+		if after == nil {
+			after = []byte{}
+		}
+	}
+	card.Diff = configDiff(path, before, after)
+	return card
 }
 
 // apiTargetLabel 是确认卡上的目标标签：线程、项目、Space 的 id 换成「名字 (id)」（查不到就用 id），其余 path 参数用原值，

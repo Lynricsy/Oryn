@@ -13,7 +13,9 @@
  *   [Oryn GitHub event on <owner>/<repo>#<n> — delivered automatically, not typed by the owner]   PR / issue 事件回流（M14）
  *   [Oryn GitHub trigger "<name>" on <owner>/<repo>#<n> — started automatically, not typed by the owner]   触发规则建的线程
  *   [Oryn confirmation · automatic] <action> <target>: approved and done.   确认卡结果（M19，`internal/coord/confirm.go`）
- *   …结局段另有 `rejected by the owner.`、`approved but failed: <code>.`、`expired without an answer.`；正文是可选的详情
+ *   …结局段另有 `rejected by the owner.`、`approved but failed: <code>.`、`expired without an answer.`、`authorized by the owner.`
+ *   （MCP 授权卡）；target 可含空格（api_call 是 `<op> <path>`）。紧接的第二行可以是 `Subject: "<对象名>"`（Go 引号串，
+ *   定时名、事项、文件路径……），其后空一行是可选的详情与房间上下文
  *   [Oryn automation results · automatic] <n> result(s).   交给助手的运行结果（M19，`internal/coord/main.go`），正文是
  *   不带 thread 属性的包裹，里面是 `{"items":[{kind,name,threadId,title,outcome,reply,error}]}`
  *   [Oryn research findings · automatic] <n> finding(s).   后台研究的发现（M26，`internal/coord/main.go`），正文是
@@ -67,13 +69,17 @@ export type OrynHeader =
 			number: number;
 			name?: string;
 	  }
-	/** 确认卡的结果（M19）：`action` 是工具名，`target` 是目标 id，`error` 只在 `failed` 时有 */
+	/**
+	 * 确认卡的结果（M19）：`action` 是工具名，`target` 是目标 id，`error` 只在 `failed` 时有；`subject` 是第二行
+	 * `Subject:` 里的对象名（由 `parseOrynMessage` 填，旧消息没有）
+	 */
 	| {
 			kind: "confirmation";
 			action: string;
 			target: string;
 			outcome: ConfirmationOutcome;
 			error?: string;
+			subject?: string;
 	  }
 	/** 交给助手的定时 / 触发规则运行结果，合并进主线的一条消息（M19） */
 	| { kind: "automation"; count: number }
@@ -87,8 +93,13 @@ export type OrynHeader =
 	| { kind: "item"; number: number; created: boolean }
 	| { kind: "unknown" };
 
-/** 确认卡的结局。 */
-type ConfirmationOutcome = "approved" | "rejected" | "failed" | "expired";
+/** 确认卡的结局；`authorized` 是 MCP 授权卡在主人授权完成后自行收起。 */
+export type ConfirmationOutcome =
+	| "approved"
+	| "rejected"
+	| "failed"
+	| "expired"
+	| "authorized";
 
 /** 线程报告的包裹内容。 */
 export interface OrynReport {
@@ -164,7 +175,9 @@ const GITHUB_EVENT_RE =
 const GITHUB_TRIGGER_RE =
 	/^\[Oryn GitHub trigger "([^"]*)" on ([\w.-]+\/[\w.-]+)#(\d+) — started automatically, not typed by the owner\]$/;
 const CONFIRMATION_RE =
-	/^\[Oryn confirmation · automatic\] ([a-z_]+) (\S+): (approved and done|rejected by the owner|approved but failed: ([a-z_]+)|expired without an answer)\.$/;
+	/^\[Oryn confirmation · automatic\] ([a-z_]+) (.+?): (approved and done|rejected by the owner|approved but failed: ([a-z_]+)|expired without an answer|authorized by the owner)\.$/;
+/** 确认结果第二行的对象名（`internal/coord/confirm.go` 的 `confirmSubject`，Go 引号串） */
+const SUBJECT_RE = /^Subject: ("(?:[^"\\]|\\.)*")(?:\n|$)/;
 const AUTOMATION_RE =
 	/^\[Oryn automation results · automatic\] (\d+) results?(?:\(s\))?\.$/;
 const RESEARCH_RE =
@@ -180,6 +193,7 @@ function confirmationOutcome(text: string): ConfirmationOutcome {
 	if (text === "approved and done") return "approved";
 	if (text === "rejected by the owner") return "rejected";
 	if (text === "expired without an answer") return "expired";
+	if (text === "authorized by the owner") return "authorized";
 	return "failed";
 }
 
@@ -431,6 +445,17 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 		const research = unwrapResearch(rest);
 		if (research) return { line, header, body: "", research };
 	}
+	if (header.kind === "confirmation") {
+		const s = SUBJECT_RE.exec(rest);
+		if (s) {
+			const subject = unquoteGo(s[1] ?? '""');
+			return {
+				line,
+				header: subject ? { ...header, subject } : header,
+				body: rest.slice(s[0].length).replace(/^\n+/, ""),
+			};
+		}
+	}
 	return { line, header, body: rest.replace(/^\n+/, "") };
 }
 
@@ -459,7 +484,9 @@ export function orynTone(msg: OrynMessage): OrynTone {
 		case "confirmation":
 			if (h.outcome === "failed") return "err";
 			if (h.outcome === "expired") return "warn";
-			return h.outcome === "approved" ? "ok" : "neutral";
+			return h.outcome === "approved" || h.outcome === "authorized"
+				? "ok"
+				: "neutral";
 		case "automation":
 			return msg.automation?.some(
 				(it) => it.outcome === "failed" || it.outcome === "error",
@@ -471,6 +498,22 @@ export function orynTone(msg: OrynMessage): OrynTone {
 		default:
 			return "neutral";
 	}
+}
+
+/**
+ * 确认结果里「做了什么」：动作的本地化名（与自动化记录同一份），有对象名时接「「对象名」」。旧消息没有对象名时
+ * 只写动作，不显示目标 id。
+ */
+export function confirmationWhat(
+	h: { action: string; subject?: string },
+	t: TFunction,
+): string {
+	const action = t(`automation.action.${h.action}`, {
+		defaultValue: h.action,
+	});
+	return h.subject
+		? t("oryn.confirmation.subject", { action, subject: h.subject })
+		: action;
 }
 
 /** 计划时间按用户的时区与语言显示（月日 + 时分）。 */
@@ -539,8 +582,7 @@ export function describeOrynHeader(
 					});
 		case "confirmation":
 			return t(`oryn.confirmation.${h.outcome}`, {
-				action: h.action,
-				target: h.target,
+				what: confirmationWhat(h, t),
 				error: h.error ?? "",
 			});
 		case "automation":

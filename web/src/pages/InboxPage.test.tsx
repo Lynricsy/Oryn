@@ -404,6 +404,9 @@ describe("收件箱页", () => {
 		).toBe("/assistant/computer");
 		// 确认卡就地作答：经 ui.response 送出后先行离场
 		const send = vi.spyOn(realtime, "uiResponse").mockReturnValue(true);
+		const confirms = () =>
+			document.querySelectorAll('[data-attention-kind="confirm"]').length;
+		const before = confirms();
 		const confirm = cards.find(
 			(c) => c.dataset.attentionKind === "confirm",
 		) as HTMLElement;
@@ -412,11 +415,7 @@ describe("收件箱页", () => {
 			expect.any(String),
 			expect.objectContaining({ confirmed: true }),
 		);
-		await waitFor(() =>
-			expect(
-				document.querySelector('[data-attention-kind="confirm"]'),
-			).toBeNull(),
-		);
+		await waitFor(() => expect(confirms()).toBe(before - 1));
 		send.mockRestore();
 		// 「在等的事件」按事件生成文案
 		expect(

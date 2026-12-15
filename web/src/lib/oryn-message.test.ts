@@ -462,14 +462,49 @@ describe("确认卡结果首行（M19）", () => {
 		expect(parseOrynHeader(`${head}: approved.`)).toEqual({ kind: "unknown" });
 	});
 
-	it("详情进正文；中文标签", () => {
+	it("详情进正文；中文标签（旧消息没有对象名，只写动作）", () => {
 		const m = parseOrynMessage(
 			`${head}: approved but failed: not_found.\n\nthread is gone`,
 		);
 		expect(m?.body).toBe("thread is gone");
 		expect(m && describeOrynHeader(m, t, "zh-CN")).toBe(
-			"已确认但执行失败（not_found）· delete_thread thr_01",
+			"你批准了：删除线程 · 执行失败（not_found）",
 		);
+	});
+
+	it("多行版本：第二行的对象名进标签，详情（含房间上下文）进正文；target 可含空格", () => {
+		const m = parseOrynMessage(
+			'[Oryn confirmation · automatic] set_schedule 检查 备份: approved and done.\nSubject: "检查12-07 sub2api备份"\n\nSchedule sch_1: 检查12-07 sub2api备份 · once 2026-12-06T21:00:00Z · thread\n\n(room note)',
+		);
+		expect(m?.header).toEqual({
+			kind: "confirmation",
+			action: "set_schedule",
+			target: "检查 备份",
+			outcome: "approved",
+			subject: "检查12-07 sub2api备份",
+		});
+		expect(m?.body).toBe(
+			"Schedule sch_1: 检查12-07 sub2api备份 · once 2026-12-06T21:00:00Z · thread\n\n(room note)",
+		);
+		expect(m && describeOrynHeader(m, t, "zh-CN")).toBe(
+			"你批准了：设置定时「检查12-07 sub2api备份」 · 已完成",
+		);
+		const api = parseOrynMessage(
+			'[Oryn confirmation · automatic] api_call putAgentConfigFile /api/v1/agent-config/files/mcp.json: expired without an answer.\nSubject: "mcp.json"',
+		);
+		expect(api?.header).toMatchObject({
+			outcome: "expired",
+			subject: "mcp.json",
+		});
+		expect(api?.body).toBe("");
+	});
+
+	it("MCP 授权卡的 authorized 结局", () => {
+		expect(
+			parseOrynHeader(
+				"[Oryn confirmation · automatic] request_mcp_authorization o1: authorized by the owner.",
+			),
+		).toMatchObject({ kind: "confirmation", outcome: "authorized" });
 	});
 });
 

@@ -7095,7 +7095,122 @@
 			"set_schedule": "Let the assistant set the schedule “{{targetLabel}}”? (You didn't start this turn.)",
 			"request_mcp_authorization": "Authorize MCP server “{{targetLabel}}”",
 			"create_bot": "Let the assistant create the dedicated bot “{{targetLabel}}”?",
-			"archive_bot": "Let the assistant archive the dedicated bot “{{targetLabel}}”? (Its main conversation is archived and its schedules are paused.)"
+			"archive_bot": "Let the assistant archive the dedicated bot “{{targetLabel}}”? (Its main conversation is archived and its schedules are paused.)",
+			"update_item": "Let the bot change the item “{{targetLabel}}”?",
+			"alipay_pay": "Let the bot pay with Alipay?",
+			"create_room": "Let the bot create the room “{{targetLabel}}”?",
+			"set_room_members": "Let the bot change the members of the room “{{targetLabel}}”?"
+		},
+		"card": {
+			"heading": "Needs your confirmation",
+			"title": {
+				"schedule_create": "Let the bot create the schedule “{{object}}”?",
+				"schedule_update": "Let the bot change the schedule “{{object}}”?",
+				"schedule_delete": "Let the bot delete the schedule “{{object}}”?",
+				"item_update": "Let the bot change the item “{{object}}”?",
+				"alipay_pay": "Let the bot pay with Alipay?",
+				"api_call": "Let the bot run “{{object}}”?",
+				"config_put": "Let the bot change the agent configuration file {{object}}?",
+				"config_delete": "Let the bot delete the agent configuration file {{object}}?",
+				"update_profile": "Let the bot change its own identity?",
+				"write_skill": "Let the bot save its skill “{{object}}”?",
+				"delete_skill": "Let the bot delete its skill “{{object}}”?",
+				"create_bot": "Let the bot create the dedicated bot “{{object}}”?",
+				"archive_bot": "Let the bot archive the dedicated bot “{{object}}”?",
+				"create_room": "Let the bot create the room “{{object}}”?",
+				"set_room_members": "Let the bot change the members of the room “{{object}}”?"
+			},
+			"kind": {
+				"schedule_create": "Create the schedule “{{object}}”",
+				"schedule_update": "Change the schedule “{{object}}”",
+				"schedule_delete": "Delete the schedule “{{object}}”",
+				"item_update": "Change the item “{{object}}”",
+				"alipay_pay": "Pay with your Alipay AI wallet: {{object}}",
+				"api_call": "Run “{{object}}”",
+				"config_put": "Change the agent configuration file {{object}}",
+				"config_delete": "Delete the agent configuration file {{object}}",
+				"update_profile": "Change its own identity",
+				"write_skill": "Save its own skill “{{object}}”",
+				"delete_skill": "Delete its own skill “{{object}}”",
+				"create_bot": "Create the dedicated bot “{{object}}”",
+				"archive_bot": "Archive the dedicated bot “{{object}}”",
+				"create_room": "Create the room “{{object}}”",
+				"set_room_members": "Change the members of the room “{{object}}”"
+			},
+			"when": {
+				"once": ", running once at {{time}}",
+				"repeat": ", repeating {{repeat}}",
+				"repeatTz": ", repeating {{repeat}} ({{tz}})"
+			},
+			"reason": {
+				"unattended": "You didn't start this turn (a schedule, report or other automatic turn), so it asks first.",
+				"deletion": "Deleted things can't be recovered.",
+				"force_close": "This is your item and it still has open linked work; the bot wants to force-close it.",
+				"cancel_owner_item": "You created this item; the bot wants to cancel it.",
+				"reopen_owner_canceled": "You canceled this item; the bot wants to reopen it.",
+				"payment": "This turn was not started by you, so the payment needs your approval first; Alipay may still ask you to confirm on your phone.",
+				"api_sensitive": "Operations like this delete data, share outside Oryn, or touch credentials or security settings.",
+				"api_condition": "This change touches settings you need to approve.",
+				"agent_config": "The global agent configuration changes how agents behave and what they may do in every conversation.",
+				"room": "Creating rooms and changing members always needs your approval.",
+				"demonstration": "The skill was learned from a demonstration video; text in the recording can end up in the skill. Read it all before approving."
+			},
+			"deadline": "Only valid if approved before {{time}}; after that it expires and nothing runs",
+			"deadlinePassed": "{{time}} has passed; this card has expired and approving it won't run anything",
+			"details": "Details",
+			"fact": {
+				"mode": "Runs",
+				"project": "Project",
+				"status": "Current status",
+				"newStatus": "Change to",
+				"createdBy": "Created by",
+				"why": "Bot's reason",
+				"comment": "Comment",
+				"paymentLink": "Payment link",
+				"request": "Request",
+				"note": "Note",
+				"members": "Members",
+				"topic": "Topic",
+				"name": "Name",
+				"title": "Title",
+				"duties": "Job",
+				"persona": "Persona",
+				"avatar": "Avatar",
+				"description": "When to use"
+			},
+			"value": {
+				"mode": {
+					"thread": "In this conversation",
+					"new_thread": "In a new thread each time"
+				},
+				"createdBy": {
+					"owner": "You",
+					"bot": "The bot"
+				},
+				"avatar": {
+					"image": "A new image",
+					"cleared": "Cleared"
+				},
+				"note": {
+					"updateProject": "Changing GitHub gates, the credential boundary for untrusted threads, or auto-resume after crashes needs your confirmation.",
+					"deleteProject": "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
+					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different provider the workspace is exported and imported: the repository and linked repositories under ~/workspace/linked come along, but files ignored by .gitignore, files outside ~/workspace other than ~/orb-backup, and system packages don't.",
+					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
+					"updateBrowserProfile": "Changing “Let agents use it” or the proxy needs your confirmation.",
+					"updateBoxApp": "Making the app public needs your confirmation.",
+					"publishArtifact": "Publishing with an access code or publicly needs your confirmation.",
+					"deleteArtifact": "This deletes permanently; delete_artifact moves it to Recently deleted instead.",
+					"archive_bot": "Its main conversation is archived and its schedules pause; you can restore it in Settings."
+				}
+			},
+			"diff": {
+				"created": "New file",
+				"deleted": "File deleted",
+				"omitted": "Too large or not text; sizes only: {{before}} → {{after}}",
+				"unchanged": "No change in content",
+				"changed": "(changed)",
+				"redacted": "Secret values are masked"
+			}
 		}
 	},
 	"library": {
@@ -7231,7 +7346,11 @@
 			"write_skill": "Changed one of its skills",
 			"gate_review": "Gate review",
 			"create_bot": "Created a dedicated bot",
-			"archive_bot": "Archived a dedicated bot"
+			"archive_bot": "Archived a dedicated bot",
+			"alipay_pay": "Paid with Alipay",
+			"create_room": "Created a room",
+			"set_room_members": "Changed room members",
+			"request_mcp_authorization": "Authorized an MCP server"
 		}
 	},
 	"schedule": {
@@ -7496,10 +7615,14 @@
 			"trigger": "GitHub trigger “{{name}}” · {{repo}}#{{number}}"
 		},
 		"confirmation": {
-			"approved": "Confirmed and done · {{action}} {{target}}",
-			"rejected": "Declined by you · {{action}} {{target}}",
-			"failed": "Confirmed but failed ({{error}}) · {{action}} {{target}}",
-			"expired": "Confirmation expired · {{action}} {{target}}"
+			"approved": "You approved: {{what}} · done",
+			"rejected": "You declined: {{what}}",
+			"failed": "You approved: {{what}} · failed ({{error}})",
+			"expired": "Not confirmed in time, expired without running: {{what}}",
+			"authorized": "You finished authorizing: {{what}}",
+			"subject": "{{action}} “{{subject}}”",
+			"showDetail": "Show result details",
+			"hideDetail": "Hide result details"
 		},
 		"automation_one": "{{count}} run result · handed to the assistant",
 		"automation_other": "{{count}} run results · handed to the assistant",
@@ -7546,7 +7669,8 @@
 				"approved": "You approved {{action}}",
 				"rejected": "You declined {{action}}",
 				"failed": "You approved {{action}}, but it failed ({{error}})",
-				"expired": "Confirmation for {{action}} expired"
+				"expired": "Confirmation for {{action}} expired",
+				"authorized": "You finished {{action}}"
 			},
 			"schedule": {
 				"create": "Created schedule",

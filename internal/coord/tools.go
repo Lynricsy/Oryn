@@ -1057,11 +1057,21 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 	if sc.Name == "" {
 		what = "the schedule " + sc.ID
 	}
+	card := &confirmCard{Kind: cardScheduleDelete, Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
+	switch {
+	case sc.At != nil:
+		card.At = *sc.At
+	case sc.Cron != nil:
+		card.Repeat = *sc.Cron
+	case sc.Every != nil:
+		card.Repeat = *sc.Every
+	}
+	card.TZ = sc.Timezone
 	r := confirmReq{
 		Action: string(apigen.ActionDeleteSchedule), Target: sc.ID, TargetLabel: name,
 		Title:         fmt.Sprintf("Delete schedule %q (%s)?", name, sc.ID),
 		Summary:       "The assistant wants to delete " + what + ".",
-		AuditSchedule: sc.ID, Args: deleteScheduleArgs{ScheduleID: sc.ID},
+		AuditSchedule: sc.ID, Args: deleteScheduleArgs{ScheduleID: sc.ID}, Card: card,
 	}
 	if sc.ThreadID != nil {
 		r.AuditThread = *sc.ThreadID
@@ -1098,13 +1108,14 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := schedule.Validate(in, s.cfg.Now()); err != nil {
+	vin, _, err := schedule.Validate(in, s.cfg.Now())
+	if err != nil {
 		return nil, err
 	}
 	name := label(a.Name)
-	verb, title := "create", fmt.Sprintf("Create schedule %q?", name)
+	verb, title, kind := "create", fmt.Sprintf("Create schedule %q?", name), cardScheduleCreate
 	if a.ScheduleID != "" {
-		verb, title = "change", fmt.Sprintf("Change schedule %q (%s)?", name, a.ScheduleID)
+		verb, title, kind = "change", fmt.Sprintf("Change schedule %q (%s)?", name, a.ScheduleID), cardScheduleUpdate
 	}
 	spec := a.Cron + a.Every
 	if a.At != nil {
@@ -1112,10 +1123,20 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	}
 	summary := fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
 		verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	card := &confirmCard{
+		Kind: kind, Object: name, Repeat: vin.Cron + vin.Every, TZ: vin.Timezone, Reason: reasonUnattended,
+		Facts:  append(fact("mode", vin.Mode), fact("project", a.Project)...),
+		Params: truncRunes(a.Prompt, confirmParamsMax),
+	}
+	var deadline int64
+	if vin.At != nil {
+		// 一次性定时：触发时刻之后再批准只会建出一个已过时的定时，卡到点提前过期
+		card.At, deadline = *vin.At, *vin.At
+	}
 	return s.requestConfirm(ctx, c, confirmReq{
 		Action: string(apigen.ActionSetSchedule), Target: cmp.Or(a.ScheduleID, target, name), TargetLabel: name, Title: title, Summary: summary,
 		AuditThread: target, AuditSchedule: a.ScheduleID,
-		Args: setScheduleConfirmArgs{ThreadID: c.ThreadID, Kind: c.Kind, Args: a},
+		Args: setScheduleConfirmArgs{ThreadID: c.ThreadID, Kind: c.Kind, Args: a}, Card: card, Deadline: deadline,
 	})
 }
 

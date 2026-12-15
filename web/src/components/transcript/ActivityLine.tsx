@@ -7,7 +7,11 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
-import { describeOrynHeader, parseOrynMessage } from "../../lib/oryn-message";
+import {
+	confirmationWhat,
+	describeOrynHeader,
+	parseOrynMessage,
+} from "../../lib/oryn-message";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { Icon } from "../ui/icons";
@@ -209,14 +213,14 @@ function DecisionEvent({
 	action,
 	outcome,
 	error,
+	subject,
 }: Extract<MainlineEvent, { kind: "decision" }>): ReactNode {
 	const { t } = useTranslation();
-	const label = useActionLabel();
 	return (
 		<Words>
 			<span className={outcome === "failed" ? "text-err" : undefined}>
 				{t(`mainline.activity.decision.${outcome}`, {
-					action: label(action),
+					action: confirmationWhat({ action, subject }, t),
 					error: error ?? "",
 				})}
 			</span>

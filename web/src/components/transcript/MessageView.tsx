@@ -85,6 +85,7 @@ import { Menu, type MenuItem, ThreadStateIcon } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
+import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
 import { type TranscriptContextValue, useTranscriptContext } from "./context";
 import { EnterArmedContext } from "./entrance";
@@ -819,6 +820,13 @@ function UserMessage({
 			rewindable={rewindable}
 		/>
 	);
+	// 确认卡结果：紧凑的系统行（不论是否以 steer 送达），右键菜单照常可复制原文
+	if (oryn?.header.kind === "confirmation")
+		return (
+			<div ref={ctxRef} className="group/msg flex flex-col">
+				<ConfirmationLine msg={oryn} />
+			</div>
+		);
 	if (oryn)
 		return (
 			<div

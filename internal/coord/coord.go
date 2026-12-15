@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -212,6 +213,8 @@ type Service struct {
 	// confirmers 是确认卡动作 → 主人批准后的执行函数（onConfirm 在 New 里登记，之后只读）。守门人卡（gate_review）不在这里：
 	// 作答、挂出与过期由 gate.go 处理。
 	confirmers map[string]confirmExec
+	// confirmDue 是待答确认卡里最早的批准截止时刻（UTC 毫秒，0 = 没有带截止的卡）；每分钟的检查只在到点后才扫库。
+	confirmDue atomic.Int64
 	// keeper 是 M42 守门人的引擎、执行器、熔断计数与卡片队列锁（gate.go）。
 	keeper gateKeeper
 	// room 是 M46 群聊房间的调度引擎（SetRooms 设置；rooms.go）。
@@ -304,7 +307,8 @@ func (s *Service) nowMs() int64 { return s.cfg.Now().UnixMilli() }
 // Host 返回可用性检查（API 的 GET coordinator 用）。
 func (s *Service) Host() HostChecker { return s.host }
 
-// Run 处理线程回报，并每天裁剪一次 90 天前的审计记录、每小时让超过 24 小时未答的确认卡过期，直到 ctx 结束。
+// Run 处理线程回报，并每天裁剪一次 90 天前的审计记录、每小时让超过 24 小时未答的确认卡过期、每分钟让过了批准截止的
+// 确认卡过期，直到 ctx 结束。
 // 启动时先把仍待答的确认卡放回各自的对话（线程服务的待答请求只在内存里）；配置了 KeepWarm 时另起常驻检查。
 func (s *Service) Run(ctx context.Context) {
 	if s.cfg.KeepWarm > 0 {
@@ -341,6 +345,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
 		case <-inbox.C:
+			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
 			s.flushItemMail(ctx)

@@ -249,13 +249,12 @@ function seed(): State {
 			kind: "input",
 			threadId: M9_IDS.assistant,
 			title: "全局助手",
-			body: 'Delete thread "旧的发布检查清单"?',
+			body: `Allow the assistant to run deleteThread on 旧的发布检查清单 (${M9_IDS.run3})?`,
 			url: `/assistant/${M9_IDS.assistant}`,
 			createdAt: NOW - 20 * MIN,
 			readAt: NOW - 19 * MIN,
 			quickAnswer: {
-				question:
-					'Delete thread "旧的发布检查清单"?\nThe thread and its orb will be deleted. Its transcript stays in the archive for 30 days.',
+				question: `Allow the assistant to run deleteThread on 旧的发布检查清单 (${M9_IDS.run3})?\ndeleteThread — DELETE /api/v1/threads/${M9_IDS.run3}`,
 				options: [
 					{ i: 0, label: "Yes", role: "yes" },
 					{ i: 1, label: "No", role: "no" },

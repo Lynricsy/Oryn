@@ -288,7 +288,7 @@ func (s *Service) toolItemUpdate(ctx context.Context, c toolCtx, actor workitems
 			return s.requestConfirm(ctx, c, confirmReq{
 				Action: actionUpdateItem, Target: it.ID, TargetLabel: fmt.Sprintf("#%d %s", it.Number, it.Title),
 				Title:   fmt.Sprintf("Let the bot %s: #%d %q?", why, it.Number, truncRunes(it.Title, 80)),
-				Summary: itemConfirmSummary(it, a), Args: itemConfirmArgs{BotID: actor.BotID, Args: a},
+				Summary: itemConfirmSummary(it, a), Args: itemConfirmArgs{BotID: actor.BotID, Args: a}, Card: itemCard(it, a, why),
 			})
 		}
 	}
@@ -369,6 +369,28 @@ func itemConfirmSummary(it db.WorkItem, a itemArgs) string {
 		fmt.Fprintf(&b, "\nComment: %s", c)
 	}
 	return b.String()
+}
+
+// itemCard 是改事项确认卡的卡面：事项、状态从哪到哪、谁建的、Bot 写的理由与留言；why 是 itemNeedsOwner 的那句话，
+// 换成原因码（认不出时只算自动回合）。
+func itemCard(it db.WorkItem, a itemArgs, why string) *confirmCard {
+	reason := reasonUnattended
+	switch {
+	case a.Force:
+		reason = reasonForceClose
+	case strings.HasPrefix(why, "cancel"):
+		reason = reasonCancelOwner
+	case strings.HasPrefix(why, "reopen"):
+		reason = reasonReopenOwner
+	}
+	var facts []confirmFact
+	facts = append(facts, fact("status", it.Status)...)
+	facts = append(facts, fact("newStatus", a.Status)...)
+	facts = append(facts, fact("createdBy", it.CreatedBy)...)
+	facts = append(facts, fact("why", strings.TrimSpace(a.Reason))...)
+	facts = append(facts, fact("comment", strings.TrimSpace(a.Comment))...)
+	params, _ := json.MarshalIndent(a, "", "  ")
+	return &confirmCard{Kind: cardItemUpdate, Object: fmt.Sprintf("#%d %s", it.Number, it.Title), Reason: reason, Facts: facts, Params: string(params)}
 }
 
 // confirmUpdateItem 执行主人批准的事项写入（以 Bot 的名义；force 不再过守卫）。

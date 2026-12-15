@@ -18,7 +18,10 @@
  *
  * 回合以 user 消息或会话分隔为界（与 `layoutTurns` 相同）。纯函数，只改显示，不动条目，也不写回转录。
  */
-import { parseOrynMessage } from "../../lib/oryn-message";
+import {
+	type ConfirmationOutcome,
+	parseOrynMessage,
+} from "../../lib/oryn-message";
 import type { JsonRecord } from "../../state/message-builder";
 import type { TranscriptItem } from "../../state/transcript";
 import { detailThreadIds } from "../../tool-render/tools/oryn";
@@ -119,8 +122,10 @@ export type MainlineEvent =
 			kind: "decision";
 			action: string;
 			target: string;
-			outcome: "approved" | "rejected" | "failed" | "expired";
+			outcome: ConfirmationOutcome;
 			error?: string;
+			/** 结果消息第二行的对象名（定时名、事项……）；旧消息没有 */
+			subject?: string;
 	  }
 	| { kind: "schedule"; changes: ScheduleChange[] }
 	| { kind: "suggestion"; title: string }
@@ -309,6 +314,7 @@ function itemEvents(
 					target: h.target,
 					outcome: h.outcome,
 					...(h.error !== undefined ? { error: h.error } : {}),
+					...(h.subject !== undefined ? { subject: h.subject } : {}),
 				},
 			];
 		if (h?.kind === "suggestion")

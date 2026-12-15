@@ -6296,6 +6296,15 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			assistant:
 				"录好了，2 分 22 秒，已存进文件库。草稿第 3 节的版本号还是旧的，要我顺手改掉吗？",
 		},
+		// 确认卡结果（多行版本）：显示成紧凑的系统行，详情可展开
+		{
+			user: `[Oryn confirmation · automatic] set_schedule ${M9_IDS.assistant}: approved and done.\nSubject: "检查12-07 sub2api备份"\n\nSchedule sch_01JDMOCKCONFIRM0001: 检查12-07 sub2api备份 · once 2026-12-06T21:00:00Z · thread`,
+		},
+		{ assistant: "定时设好了，到点我去看备份。" },
+		{
+			user: '[Oryn confirmation · automatic] api_call putAgentConfigFile /api/v1/agent-config/files/mcp.json: expired without an answer.\nSubject: "mcp.json"',
+		},
+		{ assistant: "mcp.json 的改动没等到你确认，先不动了。" },
 	]);
 	const scheduled = scriptTranscript("d", NOW - 60 * MIN, [
 		{

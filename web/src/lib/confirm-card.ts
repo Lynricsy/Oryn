@@ -1,0 +1,158 @@
+/**
+ * 全局助手确认卡的结构化卡面（帧 `oryn.card`，`internal/coord/confirm_card.go` 的 `confirmCard`）：动作种类、对象名、
+ * 涉及的时刻（UTC 毫秒）、出卡原因码、键值、参数全文、批准截止与改文件的前后对比。客户端按语言包把它写成一句说明 +
+ * 一句原因 + 可折叠的详情，时间按本机（主人）的时区显示。只做防御式解析：字段缺失或类型不对时置空，没有卡面
+ * （旧控制面、MCP 授权卡）时返回 null，卡片退回帧的 title / message。
+ */
+import type { TFunction } from "i18next";
+import type { ExtensionUiRequest } from "../omp/types";
+
+export interface ConfirmCardFact {
+	key: string;
+	value: string;
+	/** 值的代码：语言包 `assistant.card.value.<key>.<code>` 有译文时显示译文（`value` 是英文原文或占位） */
+	code?: string;
+}
+
+export interface ConfirmCardDiff {
+	path: string;
+	/** 统一 diff（带 `@@` 分段头）；没有改动或省略时为空串 */
+	unified: string;
+	created: boolean;
+	deleted: boolean;
+	/** 文件太大或不是文本：只有字节数 */
+	omitted: boolean;
+	beforeBytes: number;
+	afterBytes: number;
+}
+
+export interface ConfirmCard {
+	kind: string;
+	object?: string;
+	/** 涉及的时刻（UTC 毫秒），如一次性定时的触发时间 */
+	at?: number;
+	/** 重复定时的规则（cron 或间隔） */
+	repeat?: string;
+	tz?: string;
+	reason?: string;
+	facts: ConfirmCardFact[];
+	params?: string;
+	/** 批准截止（UTC 毫秒）：到点仍未批准的卡过期、不执行 */
+	deadline?: number;
+	diff?: ConfirmCardDiff;
+}
+
+type Obj = Record<string, unknown>;
+
+const isObj = (v: unknown): v is Obj =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | undefined =>
+	typeof v === "string" && v !== "" ? v : undefined;
+const ms = (v: unknown): number | undefined =>
+	typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+
+function parseDiff(v: unknown): ConfirmCardDiff | undefined {
+	if (!isObj(v)) return undefined;
+	const path = str(v.path);
+	if (!path) return undefined;
+	return {
+		path,
+		unified: typeof v.unified === "string" ? v.unified : "",
+		created: v.created === true,
+		deleted: v.deleted === true,
+		omitted: v.omitted === true,
+		beforeBytes: typeof v.beforeBytes === "number" ? v.beforeBytes : 0,
+		afterBytes: typeof v.afterBytes === "number" ? v.afterBytes : 0,
+	};
+}
+
+/** 帧带结构化卡面时返回它，否则 null。 */
+export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
+	if (req.method !== "confirm" || !("oryn" in req)) return null;
+	const o: unknown = req.oryn;
+	if (!isObj(o) || !isObj(o.card)) return null;
+	const c = o.card;
+	const kind = str(c.kind);
+	if (!kind) return null;
+	const facts = Array.isArray(c.facts)
+		? c.facts.flatMap((f): ConfirmCardFact[] => {
+				if (!isObj(f)) return [];
+				const key = str(f.key);
+				const value = str(f.value);
+				const code = str(f.code);
+				return key && value ? [{ key, value, ...(code ? { code } : {}) }] : [];
+			})
+		: [];
+	return {
+		kind,
+		object: str(c.object),
+		at: ms(c.at),
+		repeat: str(c.repeat),
+		tz: str(c.tz),
+		reason: str(c.reason),
+		facts,
+		params: str(c.params),
+		deadline: ms(c.deadline),
+		diff: parseDiff(c.diff),
+	};
+}
+
+/** 键值的值要按语言包翻译的键：值是枚举（事项状态、定时模式、建立者）。 */
+const VALUE_KEYS: Record<string, string> = {
+	status: "workItems.status",
+	newStatus: "workItems.status",
+	mode: "assistant.card.value.mode",
+	createdBy: "assistant.card.value.createdBy",
+};
+
+/** 一项键值的显示：键名取 `assistant.card.fact.<key>`；带代码的值取 `assistant.card.value.<key>.<code>`，枚举值取语言包，其余原样。 */
+export function describeFact(
+	f: ConfirmCardFact,
+	t: TFunction,
+): { label: string; value: string } {
+	const base = VALUE_KEYS[f.key];
+	const value = f.code
+		? t(`assistant.card.value.${f.key}.${f.code}`, { defaultValue: f.value })
+		: base
+			? t(`${base}.${f.value}`, { defaultValue: f.value })
+			: f.value;
+	return {
+		label: t(`assistant.card.fact.${f.key}`, { defaultValue: f.key }),
+		value,
+	};
+}
+
+/** 卡面的标题：`assistant.card.title.<kind>`（参数 object）；没有对应文案时为 null。 */
+export function cardTitle(
+	card: ConfirmCard,
+	t: TFunction,
+	exists: (key: string) => boolean,
+): string | null {
+	const key = `assistant.card.title.${card.kind}`;
+	return exists(key)
+		? t(key as "assistant.card.title.api_call", { object: card.object ?? "" })
+		: null;
+}
+
+/**
+ * 卡面的一句中文说明：`assistant.card.kind.<kind>`（参数 object），带时刻时接「<时间> 运行一次」、带重复规则时接
+ * 「按 <规则> 重复」。认不出的种类返回 null（卡片用帧的 message）。`when` 把毫秒格式化成本地时间。
+ */
+export function describeCard(
+	card: ConfirmCard,
+	t: TFunction,
+	when: (ms: number) => string,
+	exists: (key: string) => boolean,
+): string | null {
+	const key = `assistant.card.kind.${card.kind}`;
+	if (!exists(key)) return null;
+	const object = card.object ?? "";
+	let line = t(key as "assistant.card.kind.api_call", { object });
+	if (card.at !== undefined)
+		line += t("assistant.card.when.once", { time: when(card.at) });
+	else if (card.repeat)
+		line += card.tz
+			? t("assistant.card.when.repeatTz", { repeat: card.repeat, tz: card.tz })
+			: t("assistant.card.when.repeat", { repeat: card.repeat });
+	return line;
+}
