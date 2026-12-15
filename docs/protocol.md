@@ -4387,7 +4387,7 @@ access_tokens:
 
 Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分隔为界，同 `mainline.ts`）。回合结束后控制面在后台用 smol 角色（`gate.Caller`，回落链 smol → default，与房间判官同一个入口）给它写一个标题与一句结果，不改主 agent 的提示词与工具。实现在 `internal/coord/turntitle.go`。
 
-- **存储**（`0132_main_turn_titles.sql`）：`main_turn_titles(thread_id, turn_entry_id, bot_id, turn_at, status ∈ pending|ok|failed, title, summary, model, latency_ms, attempted_at, updated_at)`，PK `(thread_id, turn_entry_id)`（`turn_entry_id` = 开启回合的 user 条目 id），删线程级联删除。`assistant_settings.turn_titles`（缺省 1）是开关，`AssistantSettings.turnTitles`（省略 = 开，GET 总是给出）。
+- **存储**（`0134_main_turn_titles.sql`）：`main_turn_titles(thread_id, turn_entry_id, bot_id, turn_at, status ∈ pending|ok|failed, title, summary, model, latency_ms, attempted_at, updated_at)`，PK `(thread_id, turn_entry_id)`（`turn_entry_id` = 开启回合的 user 条目 id），删线程级联删除。`assistant_settings.turn_titles`（缺省 1）是开关，`AssistantSettings.turnTitles`（省略 = 开，GET 总是给出）。
 - **触发**：主线回合核查（`scheduleTurnCheck` → `checkMainTurn`）之后，为最近 3 个已结束、还没有行的回合生成；主线不静止时最后一个回合不算结束。主人打开主线、时间线上有没标题的已结束回合时，客户端在本次会话里发一次 `POST /threads/{id}/turn-titles/backfill`（202；线程不存在 404，不是主线 400），后台为最近至多 20 个没有标题的回合补生成，相邻两次隔 2 秒。每条主线同时只有一个生成者，期间再来的请求合并成之后再跑一轮；回合按新到旧串行，先插入 `pending` 认领，认领不到就跳过。
 - **失败与成本**：单个回合 20 秒（含回落链），失败或超时记 `failed`、标题留空；回合结束的触发不再碰已有行，补生成只重新认领 24 小时前失败（或卡在 `pending`）的回合。每个 Bot 24 小时内的认领（成功、失败都算）至多 200 次；开关关掉后都不生成。每次的模型与耗时写在行里并记日志（同通知摘要，不进 `usage_records`）。
 - **模型输入**：user 消息里只有开头消息（主人亲发的在 `<owner-message>`，`[Oryn ` 开头的自动来料在 `<untrusted-event>`）、对主人说的话（`<said-to-owner>`，按 `transcript.Speech`）、幕后工具调用的一行摘要（`<behind-the-scenes>`，工具名 + 第一个认得出的参数，失败的标 `(failed)`）与最后一段没说出口的正文（`<assistant-note>`），各段内容都编成 JSON（内容里伪造不了结束标签），各段有上限。强制工具 `turn_title {title, summary}` 只交回文字；标题压成一行、去掉引号与句末标点，截到 40 字，结果截到 120 字。
