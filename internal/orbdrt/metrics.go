@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -84,9 +83,7 @@ func (m *metricsReader) sample(now time.Time) apigen.OrbMetricSample {
 	cacheMB := float32(float64(cache) / mib)
 	s.MemCacheMB = &cacheMB
 	s.MemLimitMB = float32(float64(limit) / mib)
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(m.diskPath, &st); err == nil {
-		used := (st.Blocks - st.Bfree) * uint64(st.Bsize)
+	if used, ok := diskUsedBytes(m.diskPath); ok {
 		s.DiskUsedMB = float32(float64(used) / mib)
 	}
 	if v, ok := readUint(filepath.Join(m.netDir, "statistics", "rx_bytes")); ok {

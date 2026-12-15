@@ -7,8 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 纵深防御（M11a 审查 S-P1-1）：orbd 自己起的子进程（omp、git、sudo、docker、dockerd、bash 等）
@@ -41,23 +42,27 @@ func newBinResolver(pathEnv, home string) binResolver {
 	return binResolver{dirs: dirs}
 }
 
-// underDir 报告 p 是否就是 dir 或位于其下（按路径分量比较）。
+// underDir 报告 p 是否就是 dir 或位于其下（按路径分量比较；Windows 不区分大小写）。
 func underDir(p, dir string) bool {
-	if dir == "/" {
-		return true
+	if filepath.Dir(dir) == dir { // 根：`/`、`C:\`
+		return samePathPrefix(p, dir)
 	}
-	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+	return (len(p) == len(dir) && samePathPrefix(p, dir)) || samePathPrefix(p, dir+string(filepath.Separator))
 }
 
 // look 返回 name 的绝对路径。name 含路径分隔符时原样返回（由配置显式给出，例如 ORYN_AGENT_BIN）。
+// Windows 上 name 没有扩展名时按 PATHEXT 依次尝试。
 func (b binResolver) look(name string) (string, error) {
-	if strings.ContainsRune(name, filepath.Separator) {
+	if strings.ContainsRune(name, '/') || strings.ContainsRune(name, filepath.Separator) {
 		return name, nil
 	}
+	names := lookNames(name)
 	for _, d := range b.dirs {
-		p := filepath.Join(d, name)
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
-			return p, nil
+		for _, n := range names {
+			p := filepath.Join(d, n)
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && isExecutable(st) {
+				return p, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("%s: executable not found in trusted PATH directories %v", name, b.dirs)
@@ -83,8 +88,8 @@ func (b binResolver) command(ctx context.Context, name string, args ...string) *
 // 输出超限等需要提前结束时，调用方用 killCmdGroup 杀整组（组长尚未被 Wait 回收，组号不会被复用）。
 func (b binResolver) groupCommand(ctx context.Context, waitDelay time.Duration, name string, args ...string) *exec.Cmd {
 	cmd := b.command(ctx, name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	procgroup.Set(cmd)
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = waitDelay
 	return cmd
 }
@@ -92,6 +97,6 @@ func (b binResolver) groupCommand(ctx context.Context, waitDelay time.Duration, 
 // killCmdGroup SIGKILL groupCommand 启动的整个进程组（未启动时什么也不做）。
 func killCmdGroup(cmd *exec.Cmd) {
 	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(cmd.Process.Pid)
 	}
 }

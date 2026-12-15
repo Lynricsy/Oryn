@@ -16,7 +16,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -227,10 +226,6 @@ const DesignFilesPageBytes = MaxRequestBytes / 2
 
 // Path 返回 $HOME 下的控制口路径。
 func Path(home string) string { return filepath.Join(home, ".oryn", "orbd.sock") }
-
-// RunnerPath 返回 runner 形态的 artifact 控制口路径（M14）：只服务 artifact.call，不与同一 HOME 下 orb 形态的
-// orbd.sock 相撞，也不把 thread.* / schedule.* / setup.* 暴露给 runner 上的 agent。
-func RunnerPath(home string) string { return filepath.Join(home, ".oryn", "orbd", "runner.sock") }
 
 // Request 是客户端发出的唯一一行。
 type Request struct {
@@ -635,31 +630,9 @@ func (r *Responder) write(m Message) {
 // 其它错误映射为 code=internal。ctx 在调用方断开连接时取消。
 type Handler func(ctx context.Context, method string, params json.RawMessage, out *Responder) (any, error)
 
-// Listen 在 path 上监听 unix socket（权限 0600）。残留的 socket 文件若无人监听则删除；
-// 已有活的监听者时报错。
-func Listen(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
-	}
-	if _, err := os.Lstat(path); err == nil {
-		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
-			_ = c.Close()
-			return nil, fmt.Errorf("orbsock: %s is already being served", path)
-		}
-		if err := os.Remove(path); err != nil {
-			return nil, err
-		}
-	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, err
-	}
-	return ln, nil
-}
+// Listen 在 path 上监听控制口：Unix 上是 unix socket（权限 0600，残留的 socket 文件若无人监听则删除），
+// Windows 上是只允许当前用户连接的命名管道。已有活的监听者时报错。
+func Listen(path string) (net.Listener, error) { return listen(path) }
 
 // Serve 接受连接直到 ln 关闭或 ctx 结束；每个连接一个 goroutine。
 func Serve(ctx context.Context, ln net.Listener, h Handler) {
@@ -748,8 +721,7 @@ func readLine(br *bufio.Reader, limit int) ([]byte, error) {
 // Call 发出一个请求，把日志消息交给 onLog（可为 nil），返回 result 的原始 JSON。
 // 服务端错误以 *Error 返回。
 func Call(ctx context.Context, path, method string, params any, onLog func(stream, data string)) (json.RawMessage, error) {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", path)
+	c, err := dial(ctx, path)
 	if err != nil {
 		return nil, err
 	}
