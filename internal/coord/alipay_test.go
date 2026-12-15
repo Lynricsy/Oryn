@@ -73,10 +73,12 @@ func TestAlipayWalletAndStatus(t *testing.T) {
 	res = e.call(conv, ToolAlipayWallet, `{"action":"status"}`, true)
 	assert.False(t, res.IsError, res.Text)
 	assert.Contains(t, res.Text, "未开通")
+	assert.True(t, strings.HasPrefix(res.Text, "Alipay's status (JSON, for you only"), "JSON 结果只给 Bot 判断，不要求原样转达：%s", res.Text)
 
 	res = e.call(conv, ToolAlipayWallet, `{"action":"open"}`, true)
 	require.False(t, res.IsError, res.Text)
 	assert.Contains(t, res.Text, "https://u.alipay.cn/x")
+	assert.True(t, strings.HasPrefix(res.Text, "Alipay's text for the owner"), "对客文本逐字转达：%s", res.Text)
 	files, err := lib.List(e.ctx, library.Filter{ThreadID: conv.ID})
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -102,8 +104,8 @@ func TestAlipayWalletAndStatus(t *testing.T) {
 	assert.Empty(t, fa.taken())
 }
 
-// alipay_pay 先挂确认卡，主人批准后才提交（会话标识是发起的对话），结果连同二维码图片作为自动消息回到对话；
-// 拒绝的不提交；支付宝的业务失败记 upstream_failed，原文仍随结果回来。
+// 自动回合里 alipay_pay 先挂确认卡，主人批准后才提交（会话标识是发起的对话），结果连同二维码图片作为自动消息回到对话；
+// 拒绝的不提交；支付宝的业务失败记 upstream_failed，原文仍随结果回来。主人亲发的回合不出卡，直接提交、结果当场返回。
 func TestAlipayPayConfirm(t *testing.T) {
 	e := newEnv(t, true)
 	conv := e.assistant()
@@ -118,10 +120,21 @@ func TestAlipayPayConfirm(t *testing.T) {
 
 	errText(t, e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x"}`, true), CodeInvalid)
 	errText(t, e.call(conv, ToolAlipayPay, `{"paymentLink":"https://a\nb","intentSummary":"x"}`, true), CodeInvalid)
+	errText(t, e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x"}`, false), CodeInvalid)
+	assert.Empty(t, fa.taken(), "参数不合规的不调 CLI")
+
+	// 主人亲发的回合：不出卡，直接提交，扫码二维码与订单号当场作为工具结果返回
+	res := e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x?a=1&b=2","intentSummary":"服务内容：咖啡，\n支付金额：¥18，支付对象：瑞幸"}`, true)
+	require.False(t, res.IsError, res.Text)
+	assert.Equal(t, []string{"pay|" + conv.ID + "|https://excashier.alipay.com/x?a=1&b=2|服务内容：咖啡， 支付金额：¥18，支付对象：瑞幸"}, fa.taken())
+	assert.True(t, strings.HasPrefix(res.Text, "Alipay's text for the owner"), res.Text)
+	assert.Contains(t, res.Text, "订单号：2026121122001")
+	assert.Contains(t, res.Text, "![Alipay QR code](~/library/threads/"+conv.ID+"/")
+	assert.Empty(t, pending(t, e.th, conv.ID), "主人回合不挂确认卡")
 
 	pay := func() string {
 		t.Helper()
-		res := e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x?a=1&b=2","intentSummary":"服务内容：咖啡，\n支付金额：¥18，支付对象：瑞幸"}`, true)
+		res := e.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x?a=1&b=2","intentSummary":"服务内容：咖啡，\n支付金额：¥18，支付对象：瑞幸"}`, false)
 		require.False(t, res.IsError, res.Text)
 		var v map[string]any
 		require.NoError(t, json.Unmarshal([]byte(res.Text), &v))

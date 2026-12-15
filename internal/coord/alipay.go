@@ -17,8 +17,10 @@ import (
 )
 
 // 支付宝（只给 Bots）：控制面本机以专用 HOME 运行支付宝官方的 alipay-bot CLI（internal/alipay），所有 Bot 共用主人开通的
-// 一个 AI 钱包。开通、绑定、查询直接执行；付款（alipay_pay）先在对话里挂确认卡，主人批准后才提交，结果以自动消息回到
-// 对话。CLI 写出的二维码存进这个对话的文件库，结果里以协调宿主沙箱路径的 Markdown 图片给出，Bot 原样转给主人。
+// 一个 AI 钱包。开通、绑定、查询直接执行；付款（alipay_pay）在主人亲发的回合里直接提交，由支付宝的扫码 / 确认（或主人
+// 在支付宝里设的免密额度）把关，结果作为工具结果返回；自动回合里先在对话里挂确认卡，主人批准后才提交，结果以自动消息回到
+// 对话。CLI 写出的二维码存进这个对话的文件库，结果里以协调宿主沙箱路径的 Markdown 图片给出。按支付宝的输出契约，非 JSON
+// 的对客文本由 Bot 逐字转给主人；JSON 结果只给 Bot 判断状态，不对主人展示。
 // 只做收银台付款；HTTP 402（付费 API）不在这里。
 
 const (
@@ -59,8 +61,8 @@ const (
 // alipayGuide 是 alipay 组的用法。
 const alipayGuide = `Alipay:
 - Payments go through the owner's Alipay AI wallet, shared by all of the owner's bots. alipay_wallet with action "status" tells whether it is open; "open" returns a link and QR code the owner scans or opens in Alipay to turn it on; once the owner says it is done, check "status" again. Only if Alipay gave the owner a 6-digit authorization code, pass it with action "bind". "manage" returns Alipay's entry for managing or closing it.
-- To pay, call alipay_pay with the merchant's Alipay cashier link (cashier*.alipay.com, excashier.alipay.com, qr.alipay.com and the like) or order string exactly as the merchant gave it, and a one-line summary: "服务内容：…，支付金额：¥…，支付对象：…" (write 未明确 for what you do not know; keep the currency as shown). The owner confirms first; the result arrives as an automatic message. Never pay again because a result is slow or unclear: query it with alipay_payment_status.
-- Alipay's text is for the owner: relay it as is, with every link and order number intact, and include the QR images it comes with (Markdown images with ~/library paths) in your reply. Do not summarize or rewrite it.
+- To pay, call alipay_pay with the merchant's Alipay cashier link (cashier*.alipay.com, excashier.alipay.com, qr.alipay.com and the like) or order string exactly as the merchant gave it, and a one-line summary: "服务内容：…，支付金额：¥…，支付对象：…" (write 未明确 for what you do not know; keep the currency as shown). Pay only when the owner asked for this purchase. In a turn the owner started, it goes to Alipay right away and Alipay asks the owner to scan or confirm unless the amount is within the owner's password-free limit; in other turns the owner confirms in Oryn first and the result arrives as an automatic message. Never pay again because a result is slow or unclear: query it with alipay_payment_status.
+- Each result says whether it is text for the owner or a JSON status. Text for the owner: send it once, character for character, with every link and order number intact, and add the QR images it comes with (Markdown images with ~/library paths); your own words go outside it. JSON status: read code, message, status and reason, and tell the owner the state in a few words (on, waiting for Alipay authorization, not on, query failed); never show the JSON, codes or credential names.
 - Query a payment with the order number or query number from its result (orderNo), or with the link under 支付方式 when there is no number.`
 
 func alipayToolDefs() []apigen.OmpFrame {
@@ -133,11 +135,24 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 			return failResult(errf(CodeInvalid, `action must be "status", "open", "bind" or "manage"`))
 		}
 	case ToolAlipayPay:
-		v, err := s.requestAlipayPay(ctx, tc, link, a.IntentSummary)
-		if err != nil {
-			return failResult(err)
+		summary, verr := alipayPayCheck(link, a.IntentSummary)
+		if verr != nil {
+			return failResult(verr)
 		}
-		return threads.HostToolResult{Text: jsonText(v), Details: v}
+		if !c.OwnerTurn {
+			v, err := s.requestAlipayPay(ctx, tc, link, summary)
+			if err != nil {
+				return failResult(err)
+			}
+			return threads.HostToolResult{Text: jsonText(v), Details: v}
+		}
+		// 主人亲发的回合：不再在 Oryn 里另出确认卡，直接提交；支付宝要么让主人扫码 / 确认，要么在主人设的免密额度内扣款
+		out, err = client.Pay(ctx, c.ThreadID, link, summary)
+		auditErr := err
+		if auditErr == nil && out.Failed {
+			auditErr = errf(CodeUpstreamFailed, "Alipay did not accept the payment")
+		}
+		s.audit(ctx, c.Kind, c.ThreadID, true, ToolAlipayPay, "alipay", "", summary, auditErr)
 	case ToolAlipayPaymentStatus:
 		if (orderNo == "") == (link == "") {
 			return failResult(errf(CodeInvalid, "give exactly one of orderNo and paymentLink"))
@@ -156,17 +171,22 @@ func alipayToken(v string) bool {
 	return len(v) <= alipayCodeMax && !strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' })
 }
 
-// requestAlipayPay 校验付款参数并挂确认卡。
-func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summary string) (any, error) {
+// alipayPayCheck 校验付款参数，返回压成一行的付款意图。
+func alipayPayCheck(link, summary string) (string, error) {
 	summary = oneLineText(summary)
 	switch {
 	case link == "":
-		return nil, errf(CodeInvalid, "paymentLink is required")
+		return "", errf(CodeInvalid, "paymentLink is required")
 	case summary == "":
-		return nil, errf(CodeInvalid, "intentSummary is required")
+		return "", errf(CodeInvalid, "intentSummary is required")
 	case utf8.RuneCountInString(summary) > alipaySummaryMax:
-		return nil, errf(CodeInvalid, "intentSummary is limited to %d characters", alipaySummaryMax)
+		return "", errf(CodeInvalid, "intentSummary is limited to %d characters", alipaySummaryMax)
 	}
+	return summary, nil
+}
+
+// requestAlipayPay 给自动回合里的付款挂确认卡（参数已经 alipayPayCheck 校验）。
+func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summary string) (any, error) {
 	return s.requestConfirm(ctx, tc, confirmReq{
 		Action: ToolAlipayPay, Target: "alipay", TargetLabel: "Alipay",
 		Title:   "Pay with Alipay: " + truncRunes(summary, 120) + "?",
@@ -198,10 +218,15 @@ func (s *Service) confirmAlipayPay(ctx context.Context, row db.AssistantConfirma
 }
 
 // alipayText 是交给 Bot 的支付宝结果：CLI 的原文，二维码存进对话 threadID 的文件库后以沙箱路径的 Markdown 图片接在末尾；
-// 存不了时说明一句（原文里的链接仍可用）。
+// 存不了时说明一句（原文里的链接仍可用）。按支付宝的输出契约区分两种：结果以 JSON 结尾时是给 Bot 判断的状态，不对主人
+// 展示；其余是对客文本，由 Bot 逐字转达。
 func (s *Service) alipayText(ctx context.Context, threadID string, out alipay.Output) string {
 	var b strings.Builder
-	b.WriteString("Alipay's reply (relay it to the owner as is):\n\n")
+	if alipayJSON(out.Text) {
+		b.WriteString("Alipay's status (JSON, for you only: tell the owner the state in a few words, do not show it):\n\n")
+	} else {
+		b.WriteString("Alipay's text for the owner (send it character for character):\n\n")
+	}
 	b.WriteString(cmp.Or(out.Text, "(no text)"))
 	if len(out.Images) == 0 {
 		return b.String()
@@ -215,6 +240,20 @@ func (s *Service) alipayText(ctx context.Context, threadID string, out alipay.Ou
 		fmt.Fprintf(&b, "\n\n![Alipay QR code](%s)", p)
 	}
 	return b.String()
+}
+
+// alipayJSON 报告 CLI 输出是不是以 JSON 结果结尾（钱包状态之类；前面可能有更新提示等诊断行）。契约只看最后一段 JSON。
+func alipayJSON(text string) bool {
+	text = strings.TrimSpace(text)
+	if !strings.HasSuffix(text, "}") {
+		return false
+	}
+	for i := len(text) - 1; i >= 0; i-- {
+		if text[i] == '{' && (i == 0 || text[i-1] == '\n') && json.Valid([]byte(text[i:])) {
+			return true
+		}
+	}
+	return false
 }
 
 // saveAlipayImages 把图片存进对话 threadID 的文件库、同步到它的协调宿主，返回沙箱路径。
