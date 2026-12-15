@@ -186,6 +186,8 @@ type Service struct {
 	redact func(ctx context.Context, text string) (string, int)
 	// attn 是 M48 现场聚合的变化通知（attention.go）。
 	attn attentionState
+	// titles 是主线回合标题的模型入口与在跑的生成者（turntitle.go）。
+	titles turnTitleState
 
 	ensureMu sync.Mutex
 	// spareMu 串行化备用助手对话的认领与补充（spare.go）；spareKick 让常驻检查在认领后立即补一个新的。

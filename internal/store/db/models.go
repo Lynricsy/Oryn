@@ -250,6 +250,7 @@ type AssistantSetting struct {
 	Model                *string `json:"model"`
 	ThinkingLevel        *string `json:"thinkingLevel"`
 	SystemPrompt         string  `json:"systemPrompt"`
+	TurnTitles           int64   `json:"turnTitles"`
 }
 
 type Attachment struct {
@@ -932,6 +933,20 @@ type MainMessage struct {
 	AnchorEntryID *string `json:"anchorEntryId"`
 	TurnKey       *string `json:"turnKey"`
 	CreatedAt     int64   `json:"createdAt"`
+}
+
+type MainTurnTitle struct {
+	ThreadID    string `json:"threadId"`
+	TurnEntryID string `json:"turnEntryId"`
+	BotID       string `json:"botId"`
+	TurnAt      int64  `json:"turnAt"`
+	Status      string `json:"status"`
+	Title       string `json:"title"`
+	Summary     string `json:"summary"`
+	Model       string `json:"model"`
+	LatencyMs   int64  `json:"latencyMs"`
+	AttemptedAt int64  `json:"attemptedAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
 }
 
 type McpOauthCredential struct {

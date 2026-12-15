@@ -53,10 +53,13 @@ func promisesLater(text string) bool {
 	return false
 }
 
-// scheduleTurnCheck 在主线回合结束（working→idle 或 working→只剩确认卡的 awaiting_input，持 s.mu）时排一次回合核查（tell.go checkMainTurn）。用自己的定时器，不经
-// cfg.AfterFunc：那是主线静止定时器的注入点，测试按它的顺序触发。
+// scheduleTurnCheck 在主线回合结束（working→idle 或 working→只剩确认卡的 awaiting_input，持 s.mu）时排一次回合核查（tell.go checkMainTurn），
+// 之后为刚结束的回合生成标题（turntitle.go，后台）。用自己的定时器，不经 cfg.AfterFunc：那是主线静止定时器的注入点，测试按它的顺序触发。
 func (s *Service) scheduleTurnCheck(mainID string) {
-	time.AfterFunc(promiseCheckDelay, func() { s.checkMainTurn(context.Background(), mainID) })
+	time.AfterFunc(promiseCheckDelay, func() {
+		s.checkMainTurn(context.Background(), mainID)
+		s.requestTurnTitles(mainID, false)
+	})
 }
 
 // willWake 报告是否有东西会把结果带回主线：有回报登记指向它、它上面有启用的线程内定时，或本回合链（since 之后）派过线程、

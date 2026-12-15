@@ -703,6 +703,8 @@ func (s *Server) init(ctx context.Context) error {
 		},
 	})
 	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(smolCaller))
+	// 主线回合标题（缺省开，开关在全局助手设置）：回合结束后用同一个 smol 入口在后台写标题与一句结果，生成后推 main.turn_title
+	s.Coord.SetTurnTitles(smolCaller, s.Hub.MainTurnTitle)
 	// 通知摘要（缺省关闭，开关、超时、模型与思考档位在设置页）：独立于 smol，设置里没选模型时只用 config.yml 的 default 角色
 	s.Notify.SetSummaryModel(gate.NewCaller(gate.Config{
 		Upstream: memRoutes,

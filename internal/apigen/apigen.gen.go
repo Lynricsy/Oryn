@@ -7130,6 +7130,21 @@ func (e WsServerLiveResetType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerMainTurnTitleType.
+const (
+	WsServerMainTurnTitleTypeMainTurnTitle WsServerMainTurnTitleType = "main.turn_title"
+)
+
+// Valid indicates whether the value is a known member of the WsServerMainTurnTitleType enum.
+func (e WsServerMainTurnTitleType) Valid() bool {
+	switch e {
+	case WsServerMainTurnTitleTypeMainTurnTitle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerNotificationType.
 const (
 	WsServerNotificationTypeNotification WsServerNotificationType = "notification"
@@ -9283,6 +9298,9 @@ type AssistantSettings struct {
 
 	// ThinkingLevel 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变
 	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+
+	// TurnTitles 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出
+	TurnTitles *bool `json:"turnTitles,omitempty"`
 
 	// WebAccess 联网总开关：关闭时协调宿主的正向代理拒绝一切 CONNECT 与转发（`web_search`、读网页随之失败）
 	WebAccess bool `json:"webAccess"`
@@ -14374,6 +14392,32 @@ type MainMessagePage struct {
 	// SpeechSince 主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
 	// 之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
 	SpeechSince TimestampMs `json:"speechSince"`
+}
+
+// MainTurnTitle 主线一个回合的标题与一句结果（由控制面用 smol 角色在回合结束后生成，Bot 主线右栏的时间线用）
+type MainTurnTitle struct {
+	// Summary 一句结果（约 40 字以内）；可为空串（客户端改用从转录派生的结果）
+	Summary string `json:"summary"`
+
+	// Title 动宾短语，说清这一回合做了什么（约 16 个汉字或 40 个英文字符以内）
+	Title string `json:"title"`
+
+	// TurnAt UTC 毫秒时间戳
+	TurnAt TimestampMs `json:"turnAt"`
+
+	// TurnEntryID 开启这个回合的 user 条目 id（回合以 user 消息或会话分隔为界）
+	TurnEntryID string `json:"turnEntryId"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+}
+
+// MainTurnTitlePage defines model for MainTurnTitlePage.
+type MainTurnTitlePage struct {
+	Items []MainTurnTitle `json:"items"`
+
+	// NextCursor 还有更早的回合时给出，原样传回 `cursor`
+	NextCursor *string `json:"nextCursor,omitempty"`
 }
 
 // McpOAuthAuthorizeResult defines model for McpOAuthAuthorizeResult.
@@ -21618,6 +21662,21 @@ type WsServerLiveReset struct {
 // WsServerLiveResetType defines model for WsServerLiveReset.Type.
 type WsServerLiveResetType string
 
+// WsServerMainTurnTitle 主线一个回合的标题刚生成（`GET threads/{id}/turn-titles` 的一项）；发给全部私有连接。客户端把它就地并进该主线的回合标题缓存，WS 每次重新 open 后让缓存失效一次
+type WsServerMainTurnTitle struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// Title 主线一个回合的标题与一句结果（由控制面用 smol 角色在回合结束后生成，Bot 主线右栏的时间线用）
+	Title MainTurnTitle             `json:"title"`
+	Type  WsServerMainTurnTitleType `json:"type"`
+}
+
+// WsServerMainTurnTitleType defines model for WsServerMainTurnTitle.Type.
+type WsServerMainTurnTitleType string
+
 // WsServerMessage 服务端 → 客户端 WS 消息
 type WsServerMessage struct {
 	union json.RawMessage
@@ -23289,6 +23348,14 @@ type ListMainMessagesParams struct {
 type ListMentionableThreadsParams struct {
 	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// ListMainTurnTitlesParams defines parameters for ListMainTurnTitles.
+type ListMainTurnTitlesParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`（不透明）
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // ListWorkItemsParams defines parameters for ListWorkItems.
@@ -26453,6 +26520,40 @@ func (t *WsServerMessage) MergeWsServerWorkItemsChanged(v WsServerWorkItemsChang
 	return err
 }
 
+// AsWsServerMainTurnTitle returns the union data inside the WsServerMessage as a WsServerMainTurnTitle
+func (t WsServerMessage) AsWsServerMainTurnTitle() (WsServerMainTurnTitle, error) {
+	var body WsServerMainTurnTitle
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerMainTurnTitle overwrites any union data inside the WsServerMessage as the provided WsServerMainTurnTitle
+func (t *WsServerMessage) FromWsServerMainTurnTitle(v WsServerMainTurnTitle) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"main.turn_title"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerMainTurnTitle performs a merge with any union data inside the WsServerMessage, using the provided WsServerMainTurnTitle
+func (t *WsServerMessage) MergeWsServerMainTurnTitle(v WsServerMainTurnTitle) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"main.turn_title"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerArtifactsChanged returns the union data inside the WsServerMessage as a WsServerArtifactsChanged
 func (t WsServerMessage) AsWsServerArtifactsChanged() (WsServerArtifactsChanged, error) {
 	var body WsServerArtifactsChanged
@@ -26783,6 +26884,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerIndexPatch()
 	case "live.reset":
 		return t.AsWsServerLiveReset()
+	case "main.turn_title":
+		return t.AsWsServerMainTurnTitle()
 	case "notification":
 		return t.AsWsServerNotification()
 	case "notifications.read":
@@ -28599,6 +28702,12 @@ type ServerInterface interface {
 	// ListThreadSSHHosts 线程所在 orb 可见的 SSH 主机
 	// (GET /api/v1/threads/{id}/ssh-hosts)
 	ListThreadSSHHosts(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListMainTurnTitles 主线各回合的标题与一句结果（从新到旧）
+	// (GET /api/v1/threads/{id}/turn-titles)
+	ListMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainTurnTitlesParams)
+	// BackfillMainTurnTitles 为主线最近没有标题的回合补生成标题（异步）
+	// (POST /api/v1/threads/{id}/turn-titles/backfill)
+	BackfillMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// OpenViewFrame 为转录里的一次 render_html 调用申请视图帧（M33）
 	// (POST /api/v1/threads/{id}/view-frames)
 	OpenViewFrame(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -31971,6 +32080,18 @@ func (_ Unimplemented) CreateThreadShare(w http.ResponseWriter, r *http.Request,
 // ListThreadSSHHosts 线程所在 orb 可见的 SSH 主机
 // (GET /api/v1/threads/{id}/ssh-hosts)
 func (_ Unimplemented) ListThreadSSHHosts(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMainTurnTitles 主线各回合的标题与一句结果（从新到旧）
+// (GET /api/v1/threads/{id}/turn-titles)
+func (_ Unimplemented) ListMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainTurnTitlesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BackfillMainTurnTitles 为主线最近没有标题的回合补生成标题（异步）
+// (POST /api/v1/threads/{id}/turn-titles/backfill)
+func (_ Unimplemented) BackfillMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -48128,6 +48249,87 @@ func (siw *ServerInterfaceWrapper) ListThreadSSHHosts(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListMainTurnTitles operation middleware
+func (siw *ServerInterfaceWrapper) ListMainTurnTitles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMainTurnTitlesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMainTurnTitles(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BackfillMainTurnTitles operation middleware
+func (siw *ServerInterfaceWrapper) BackfillMainTurnTitles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BackfillMainTurnTitles(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // OpenViewFrame operation middleware
 func (siw *ServerInterfaceWrapper) OpenViewFrame(w http.ResponseWriter, r *http.Request) {
 
@@ -49020,6 +49222,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/main-messages", wrapper.ListMainMessages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/turn-titles", wrapper.ListMainTurnTitles)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/turn-titles/backfill", wrapper.BackfillMainTurnTitles)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/fork", wrapper.ForkThread)

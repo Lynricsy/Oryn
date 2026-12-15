@@ -138,6 +138,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
 	// 视图帧（M33）：只有浏览器里的 HTML 视图用，令牌就是帧的访问凭证
 	set("threads", opDeny, deny(denyClient), "openViewFrame")
+	// 主线回合标题：Bot 可以读（同 listMainMessages）；补生成只在主人打开主线时由客户端触发（花的是模型额度），Bot 不能调
+	set("threads", opRead, none, "listMainTurnTitles")
+	set("threads", opDeny, deny(denyClient), "backfillMainTurnTitles")
 	// M52 分享进来的落点：只给 App 的选择页、Android 直达目标与 iOS 分享扩展用
 	set("threads", opDeny, deny(denyClient), "listIntakeTargets")
 	// M52 主人身份的投递：给 iOS 分享扩展这类不连 WS 的客户端；助手向线程发话用 send_message

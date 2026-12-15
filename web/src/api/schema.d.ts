@@ -1529,6 +1529,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/turn-titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 主线各回合的标题与一句结果（从新到旧）
+         * @description Bot 主线（`main: true`）每个回合结束后，控制面在后台用 smol 角色生成的标题与一句结果（全局助手设置 `turnTitles`
+         *     关掉时不再生成），按回合时间从新到旧分页；只列已生成的，失败或还没生成的回合不在其中（客户端改用从转录派生的文字）。
+         *     新生成的经 WS `main.turn_title` 推送。其它线程返回空列表。线程不存在 → 404 `not_found`。
+         */
+        get: operations["listMainTurnTitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/turn-titles/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 为主线最近没有标题的回合补生成标题（异步）
+         * @description 主人打开某个 Bot 的主线时由客户端调用：在后台为最近至多 20 个已结束、还没有标题的回合补生成（串行、限速，计入该 Bot
+         *     每天的生成上限；失败过的回合满一天才会再试）。设置关掉、已在补生成时同样回 202，什么也不做。
+         *     线程不存在 → 404 `not_found`；不是 Bot 主线 → 400 `invalid_request`。
+         */
+        post: operations["backfillMainTurnTitles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/fork": {
         parameters: {
             query?: never;
@@ -12964,6 +13012,8 @@ export interface components {
             thinkingLevel?: string;
             /** @description 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效 */
             systemPrompt?: string;
+            /** @description 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出 */
+            turnTitles?: boolean;
         };
         /** @description 助手的电脑下一次创建时用的 provider 与 orb 类型；省略 = 默认解析 */
         AssistantComputerSettings: {
@@ -15548,6 +15598,22 @@ export interface components {
             anchorEntryId?: string;
             createdAt: components["schemas"]["TimestampMs"];
         };
+        MainTurnTitlePage: {
+            items: components["schemas"]["MainTurnTitle"][];
+            /** @description 还有更早的回合时给出，原样传回 `cursor` */
+            nextCursor?: string;
+        };
+        /** @description 主线一个回合的标题与一句结果（由控制面用 smol 角色在回合结束后生成，Bot 主线右栏的时间线用） */
+        MainTurnTitle: {
+            /** @description 开启这个回合的 user 条目 id（回合以 user 消息或会话分隔为界） */
+            turnEntryId: string;
+            turnAt: components["schemas"]["TimestampMs"];
+            /** @description 动宾短语，说清这一回合做了什么（约 16 个汉字或 40 个英文字符以内） */
+            title: string;
+            /** @description 一句结果（约 40 字以内）；可为空串（客户端改用从转录派生的结果） */
+            summary: string;
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
         Orb: {
             id: components["schemas"]["OrbId"];
             providerId: components["schemas"]["ProviderId"];
@@ -18125,7 +18191,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -18542,6 +18608,16 @@ export interface components {
              */
             type: "work_items.changed";
             botId: components["schemas"]["BotId"];
+        };
+        /** @description 主线一个回合的标题刚生成（`GET threads/{id}/turn-titles` 的一项）；发给全部私有连接。客户端把它就地并进该主线的回合标题缓存，WS 每次重新 open 后让缓存失效一次 */
+        WsServerMainTurnTitle: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "main.turn_title";
+            threadId: components["schemas"]["ThreadId"];
+            title: components["schemas"]["MainTurnTitle"];
         };
         /** @description artifact 列表变了（新建、新版本、改名、删除、恢复、清理、缩略图就绪）；发给全部私有连接。客户端据此让 artifact 列表查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerArtifactsChanged: {
@@ -22894,6 +22970,54 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MainMessagePage"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMainTurnTitles: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description 上一页的 `nextCursor`（不透明） */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 回合标题页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MainTurnTitlePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    backfillMainTurnTitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
