@@ -7145,10 +7145,10 @@
 			"reason": {
 				"unattended": "这一轮不是你发起的（定时、回报这类自动回合），所以先问你。",
 				"deletion": "删除后找不回来。",
-				"force_close": "事项还有没收尾的关联工作，Bot 想强制关闭。",
+				"force_close": "这是你建的事项，还有没收尾的关联工作，Bot 想强制关闭。",
 				"cancel_owner_item": "这个事项是你建的，Bot 想把它取消。",
 				"reopen_owner_canceled": "这个事项是你取消的，Bot 想重新打开。",
-				"payment": "每一笔付款都要你亲自点头；支付宝那边可能还要你在手机上确认。",
+				"payment": "这一轮不是你发起的，付款要你先点头；支付宝那边可能还要你在手机上确认。",
 				"api_sensitive": "这类操作涉及删除、对外公开、凭据或安全设置，要你确认。",
 				"api_condition": "这次改动碰到了要你把关的设置。",
 				"agent_config": "全局 Agent 配置影响所有对话里 Agent 的行为与权限。",

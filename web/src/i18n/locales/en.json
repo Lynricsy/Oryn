@@ -7145,10 +7145,10 @@
 			"reason": {
 				"unattended": "You didn't start this turn (a schedule, report or other automatic turn), so it asks first.",
 				"deletion": "Deleted things can't be recovered.",
-				"force_close": "The item still has open linked work; the bot wants to force-close it.",
+				"force_close": "This is your item and it still has open linked work; the bot wants to force-close it.",
 				"cancel_owner_item": "You created this item; the bot wants to cancel it.",
 				"reopen_owner_canceled": "You canceled this item; the bot wants to reopen it.",
-				"payment": "Every payment needs your approval; Alipay may still ask you to confirm on your phone.",
+				"payment": "This turn was not started by you, so the payment needs your approval first; Alipay may still ask you to confirm on your phone.",
 				"api_sensitive": "Operations like this delete data, share outside Oryn, or touch credentials or security settings.",
 				"api_condition": "This change touches settings you need to approve.",
 				"agent_config": "The global agent configuration changes how agents behave and what they may do in every conversation.",
