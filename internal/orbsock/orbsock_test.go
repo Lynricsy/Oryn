@@ -4,15 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
-	"os"
-	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// sockPath 返回测试用的控制口：Unix 上是临时 HOME 下的 orbd.sock；Windows 上 orbd 只有 runner 形态，用按临时 HOME
+// 区分的命名管道。
+func sockPath(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return RunnerPath(t.TempDir())
+	}
+	return Path(t.TempDir())
+}
 
 func serve(t *testing.T, path string, h Handler) {
 	t.Helper()
@@ -24,30 +32,18 @@ func serve(t *testing.T, path string, h Handler) {
 	t.Cleanup(func() { cancel(); <-done })
 }
 
-// orbd 重启后残留的 socket 文件不能挡住新监听；活着的监听者则不能被抢占。权限 0600。
-func TestListenStaleAndLive(t *testing.T) {
-	path := Path(t.TempDir())
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	// 残留：一个已关闭监听者留下的 socket 文件。
-	ln, err := net.Listen("unix", path)
+// 活着的监听者不能被抢占（两种平台都适用；Unix 上残留 socket 文件的替换见 orbsock_unix_test.go）。
+func TestListenLiveNotReplaced(t *testing.T) {
+	path := sockPath(t)
+	ln, err := Listen(path)
 	require.NoError(t, err)
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	require.NoError(t, ln.Close())
-	require.FileExists(t, path)
-
-	ln2, err := Listen(path)
-	require.NoError(t, err, "stale socket must be replaced")
-	defer ln2.Close()
-	st, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
-
+	defer ln.Close()
 	_, err = Listen(path)
 	assert.Error(t, err, "live listener must not be replaced")
 }
 
 func TestCallStreamsLogsThenResultOrError(t *testing.T) {
-	path := Path(t.TempDir())
+	path := sockPath(t)
 	serve(t, path, func(_ context.Context, method string, params json.RawMessage, out *Responder) (any, error) {
 		switch method {
 		case "echo":
@@ -82,7 +78,7 @@ func TestCallStreamsLogsThenResultOrError(t *testing.T) {
 
 // 调用方断开连接时取消处理器的 ctx（手动重跑随 Ctrl-C 停止）。
 func TestDisconnectCancelsHandler(t *testing.T) {
-	path := Path(t.TempDir())
+	path := sockPath(t)
 	canceled := make(chan struct{})
 	serve(t, path, func(ctx context.Context, _ string, _ json.RawMessage, _ *Responder) (any, error) {
 		<-ctx.Done()
@@ -104,7 +100,7 @@ func TestDisconnectCancelsHandler(t *testing.T) {
 
 // OD3：客户端连上后只写半行就停住，服务端 ctx 结束时 Serve 仍须返回（关闭该连接）。
 func TestServeReturnsWithIdleClient(t *testing.T) {
-	path := Path(t.TempDir())
+	path := sockPath(t)
 	ln, err := Listen(path)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -113,7 +109,7 @@ func TestServeReturnsWithIdleClient(t *testing.T) {
 		defer close(done)
 		Serve(ctx, ln, func(context.Context, string, json.RawMessage, *Responder) (any, error) { return nil, nil })
 	}()
-	c, err := net.Dial("unix", path)
+	c, err := dial(context.Background(), path)
 	require.NoError(t, err)
 	defer c.Close()
 	_, err = c.Write([]byte(`{"method":"setup.st`))
