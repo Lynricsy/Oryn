@@ -267,6 +267,36 @@ func TestCIStatusTargetPR(t *testing.T) {
 	assert.EqualValues(t, 12, e.ciStatus(th, map[string]any{}).Details["number"])
 }
 
+// 重跑刚开始：检查运行列表里全是成功（新一轮的 job 还没出现），但头提交上有回到排队的 Actions 运行时总体状态为 pending，
+// 文本列出该运行；别的提交上的运行与已结束的运行不算。运行结束后判 success，version 随之改变。
+func TestCIStatusActiveRunStaysPending(t *testing.T) {
+	e, _, th := ciEnv(t)
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{ID: 1, Name: "build", Conclusion: "success"}}, nil)
+	e.fake.AddRun(githubtest.WorkflowRun{RepoID: 42, Name: "lint", Conclusion: "success", HeadSHA: shaA})
+	e.fake.AddRun(githubtest.WorkflowRun{RepoID: 42, Name: "other", Status: "in_progress", HeadSHA: shaB})
+	run := e.fake.AddRun(githubtest.WorkflowRun{RepoID: 42, Name: "ci", Status: "queued", Attempt: 2, HeadSHA: shaA})
+
+	res := e.ciStatus(th, map[string]any{})
+	assert.Equal(t, "pending", res.Details["state"])
+	runs := res.Details["activeRuns"].([]any)
+	require.Len(t, runs, 1)
+	r := runs[0].(map[string]any)
+	assert.True(t, strings.HasSuffix(r["url"].(string), fmt.Sprintf("/Acme/Widgets/actions/runs/%d", run.ID)), r["url"])
+	delete(r, "url")
+	assert.Equal(t, map[string]any{"id": float64(run.ID), "name": "ci", "status": "queued", "attempt": 2.0}, r)
+	assert.Contains(t, res.Text, "CI pending — 0 failed, 0 in progress, 0 queued, 1 passed")
+	assert.Contains(t, res.Text, "Workflow runs not finished: ci (attempt 2, queued)")
+	v := res.Details["version"].(string)
+
+	e.fake.Lock()
+	run.Status, run.Conclusion = "completed", "success"
+	e.fake.Unlock()
+	res = e.ciStatus(th, map[string]any{})
+	assert.Equal(t, "success", res.Details["state"])
+	assert.NotContains(t, res.Details, "activeRuns")
+	assert.NotEqual(t, v, res.Details["version"])
+}
+
 // 提交状态超过翻页上限：列表不完整，列出的都成功时总体状态仍为 pending（不判「全部通过」），文本说明原因。
 func TestCIStatusIncompleteStaysPending(t *testing.T) {
 	e, _, th := ciEnv(t)
