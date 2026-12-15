@@ -33,6 +33,8 @@ Oryn 以 [Oryn Core](https://github.com/Lynricsy/oryn-core)（fork 自 [`can1357
 
 本机 Runner 的目录已有活动线程时会报错，可在界面上选择新建 worktree，或用 `--worktree <名>` 在仓库旁新建独立的 `git worktree`。
 
+桌面 App 可以自己当本机 Runner（「本机 Agent」）：在新建线程的执行位置里选「这台电脑 → 选择文件夹…」，或在「设置 → 桌面应用」打开「在这台电脑上运行线程」。App 从所连服务器下载同版本的 `orbd`（服务器内嵌 Linux x64 / arm64、macOS arm64、Windows x64 四个平台），以设备身份登记一台绑定到本设备的 runner，并把 `orbd run --runner --managed --any-dir --terminal` 作为子进程托管。这台 runner 服务这台电脑上的任意绝对目录（其它客户端在执行位置里可用「其他路径…」填写，Windows 路径写作 `C:/Users/…`），线程照常显示在所有客户端。App 退出即离线，期间发的消息排队，重开 App 后送达；吊销设备或更换服务器时这台 runner 一并删除。Intel Mac 与 Windows arm64 暂不支持。
+
 ### 项目快照与预热池
 
 项目首次完成 `.oryn/setup` 后自动生成干净的磁盘快照（Docker 提交镜像，Firecracker 用 `reflink` 复制稀疏盘），之后的新线程跳过构建，直接运行 `.oryn/resume`。高频项目可配置 1–3 台常驻预热池，新建线程直接认领。

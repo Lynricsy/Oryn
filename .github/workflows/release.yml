@@ -259,6 +259,7 @@ jobs:
           rdist linux amd64 linux-x64
           rdist linux arm64 linux-arm64
           rdist darwin arm64 darwin-arm64
+          rdist windows amd64 windows-x64
           # pkg <GOOS> <GOARCH> <平台名> <包名> <二进制…>：产出 dist/<包名>_<标签>_<平台名>.tar.gz，内含同名目录
           pkg() {
             local goos=$1 goarch=$2 plat=$3 name=$4
@@ -266,8 +267,10 @@ jobs:
             local base="${name}_${LABEL}_${plat}"
             local dir="$RUNNER_TEMP/pkg/$base"
             mkdir -p "$dir"
+            local ext=""
+            if [[ $goos == windows ]]; then ext=".exe"; fi
             for b in "$@"; do
-              CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags "$ldflags" -o "$dir/$b" "./cmd/$b"
+              CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags "$ldflags" -o "$dir/$b$ext" "./cmd/$b"
               # 推送网关随包附 systemd unit（docs/push-gateway.md「安装与 systemd」）
               if [[ $b == oryn-push-gateway ]]; then cp deploy/systemd/oryn-push-gateway.service "$dir/"; fi
             done
@@ -279,6 +282,8 @@ jobs:
           pkg linux arm64 linux-arm64 oryn-server orynd orbd oryn decision-rerank oryn-push-gateway
           # Runner 还支持 Apple 芯片的 macOS（docs/deploy.md 第 11 节），那里只需要 orbd
           pkg darwin arm64 darwin-arm64 orbd orbd
+          # 原生 Windows x64 的手动 Runner 同样只需要 orbd（包内为 orbd.exe）
+          pkg windows amd64 windows-x64 orbd orbd
           (cd dist && sha256sum -- *.tar.gz > "oryn-server_${LABEL}_SHA256SUMS")
           {
             echo "### 服务端"

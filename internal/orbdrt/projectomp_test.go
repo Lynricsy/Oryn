@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -384,12 +385,14 @@ func TestRunnerProjectConfigPerThread(t *testing.T) {
 	b := runnerProjVersions(t, f, "prj_b")
 	require.Len(t, a, 1)
 	require.Len(t, b, 1)
-	assert.Regexp(t, `/prj_a-[0-9a-f]{12}$`, a[0])
+	assert.Regexp(t, `/prj_a-[0-9a-f]{12}$`, filepath.ToSlash(a[0]))
 	assert.Equal(t, "a: 1\n", readFile(t, filepath.Join(a[0], ".omp", "config.yml")))
 	assert.Equal(t, "r", readFile(t, filepath.Join(a[0], ".omp", "rules", "r.md")))
 	fi, err := os.Stat(filepath.Join(a[0], ".omp", "rules", "r.md"))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows 没有 POSIX 权限位
+		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
 	assert.Equal(t, "b", readFile(t, filepath.Join(b[0], ".omp", "AGENTS.md")))
 
 	recA := setupDump(t, dump, thread1)

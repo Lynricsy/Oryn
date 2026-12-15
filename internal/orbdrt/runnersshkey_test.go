@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,11 +63,13 @@ func TestRunnerThreadSSHKey(t *testing.T) {
 	i, _ := f.cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 	fi, err := os.Stat(keyPath)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
-	for _, d := range []string{filepath.Dir(keyPath), sshDir} {
-		di, err := os.Stat(d)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o700), di.Mode().Perm(), d)
+	if runtime.GOOS != "windows" { // Windows 没有 POSIX 权限位
+		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+		for _, d := range []string{filepath.Dir(keyPath), sshDir} {
+			di, err := os.Stat(d)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), di.Mode().Perm(), d)
+		}
 	}
 	priv := readFile(t, keyPath)
 	signer, err := ssh.ParsePrivateKey([]byte(priv))
@@ -148,6 +151,7 @@ func TestRunnerProjectSSHConfig(t *testing.T) {
 			"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", target, "true")
 		cmd.Env = append(os.Environ(), "ORYN_SSH_KEY="+key)
 		out, _ := cmd.CombinedOutput()
-		assert.Contains(t, string(out), "identity file "+key+" type ", "%v: %s", target, out)
+		// Windows 的 OpenSSH 在调试输出里把路径中的 `\` 转义成 `\\`
+		assert.Contains(t, strings.ReplaceAll(string(out), `\\`, `\`), "identity file "+key+" type ", "%v: %s", target, out)
 	}
 }

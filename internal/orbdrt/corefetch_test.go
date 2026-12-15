@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -49,7 +50,7 @@ func newCoreServer(t *testing.T) *coreServer {
 // put 发布 tag 的当前平台产物并返回对应的 Release。
 func (cs *coreServer) put(tag string, body []byte) core.Release {
 	cs.mu.Lock()
-	cs.assets["/"+tag+"/omp-"+corePlatform()] = body
+	cs.assets["/"+tag+"/omp-"+corePlatform()+exeSuffix()] = body
 	cs.mu.Unlock()
 	return coreRelease(tag, body)
 }
@@ -75,11 +76,13 @@ func TestCoreFetchDownloadCacheAndPrune(t *testing.T) {
 	relA := cs.put("oryn-v1", []byte("core-a"))
 	bin, err := ensureCore(ctx, home, relA, nil)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(home, ".oryn", "core", "oryn-v1", "omp"), bin)
+	assert.Equal(t, filepath.Join(home, ".oryn", "core", "oryn-v1", "omp"+exeSuffix()), bin)
 	assert.Equal(t, "core-a", readFile(t, bin))
 	fi, err := os.Stat(bin)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o755), fi.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows 没有 POSIX 权限位
+		assert.Equal(t, os.FileMode(0o755), fi.Mode().Perm())
+	}
 	assert.Equal(t, 1, cs.hitCount())
 
 	again, err := ensureCore(ctx, home, relA, nil)
@@ -118,11 +121,11 @@ func TestCoreFetchShaMismatch(t *testing.T) {
 	assert.Contains(t, err.Error(), "sha256")
 	assert.Contains(t, err.Error(), coreBaseURLEnv)
 	dir := filepath.Join(home, ".oryn", "core", "oryn-v2")
-	assert.NoFileExists(t, filepath.Join(dir, "omp"))
+	assert.NoFileExists(t, filepath.Join(dir, "omp"+exeSuffix()))
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "临时文件被删掉")
-	assert.FileExists(t, filepath.Join(home, ".oryn", "core", "oryn-v1", "omp"), "失败时不清理旧 tag")
+	assert.FileExists(t, filepath.Join(home, ".oryn", "core", "oryn-v1", "omp"+exeSuffix()), "失败时不清理旧 tag")
 }
 
 // 未知平台：不发请求，直接报「此平台没有 Oryn Core 构建」。
@@ -141,7 +144,7 @@ func TestCoreFetchHTTPError(t *testing.T) {
 	cs := newCoreServer(t)
 	_, err := ensureCore(context.Background(), t.TempDir(), coreRelease("oryn-v9", []byte("x")), nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), cs.srv.URL+"/oryn-v9/omp-"+corePlatform())
+	assert.Contains(t, err.Error(), cs.srv.URL+"/oryn-v9/omp-"+corePlatform()+exeSuffix())
 	assert.Contains(t, err.Error(), coreBaseURLEnv)
 	assert.Contains(t, err.Error(), "404")
 }
@@ -167,8 +170,8 @@ func TestCoreFetchBaseURL(t *testing.T) {
 	_, err = ensureCore(context.Background(), t.TempDir(), rel, client)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"https://github.com/Lynricsy/oryn-core/releases/download/oryn-v1/omp-" + corePlatform(),
-		"https://mirror.example.com/core/oryn-v1/omp-" + corePlatform(),
+		"https://github.com/Lynricsy/oryn-core/releases/download/oryn-v1/omp-" + corePlatform() + exeSuffix(),
+		"https://mirror.example.com/core/oryn-v1/omp-" + corePlatform() + exeSuffix(),
 	}, got)
 }
 
