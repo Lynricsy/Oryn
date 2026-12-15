@@ -4392,7 +4392,7 @@ access_tokens:
 - 拦下回给 Bot 的文案要求不绕路：有实质更安全的做法可以改做，否则用 `tell_owner` 问主人。熔断：每对话每回合连续 3 次或累计 10 次 `block` → 经看门狗中止路径结束本回合，投 `[Oryn gate stop · automatic] …` 并推送主人；底线、限额、审查失败、工具级 deny 不计。
 - 卡片：确认动作 `gate_review`，UI 请求 `method: "select"`，`options` 为 `Approve once`、（可选）判官起草的允许说明、`Deny`，作答值是选项原文；帧的 `oryn` 字段是卡面（`action, reviewId, createdAt, title, options, choices ∈ once_remember_deny|once_deny|deny_only, remember, rememberSchedule, surface, target, actionDescription, reason, path, floor, quota, effect, prominent, whoSeesIt, audience, targets, sources, args, argsTruncated, trigger, warnings, reviewError, recipients`）。每个 Bot 一张亮、其余 `queued`；与其它确认卡共用每对话 5 张上限；同一定时至多一张待批；重启补亮队头；24 小时过期（不执行，投自动消息）。批准走 `OnGateExec` 登记的执行器，作答两次 CAS，至多执行一次；「批准并记住」追加允许说明（定时回合绑到该定时，去重，满 50 条只批准这一次）；拒绝进入被拒冷却。出不了卡（受限主线、研究员对话、同一定时已有待批、达上限、`RequestUI` 失败）→ `refused`。
 - 只有拦下、出卡、作答、熔断写 `coord_actions`（动作 `gate_review`）。
-- 非主人回合里 `set_schedule{action: set}`（新建或修改）走确认卡 `set_schedule`，参数先按执行规则校验。
+- 非主人回合里 `set_schedule{action: set}`（新建或修改）走确认卡 `set_schedule`，参数先按执行规则校验。例外：目标是本对话且本对话是主线、`kind` 为 `once`（`at` 在 7 天内）或带 `endsAt` 的 `every`（`endsAt` 在 7 天内、至多 24 次）、改的是 Bot 自己建（`createdBy: agent`）的定时、Bot 自己建的启用定时连同这一条至多 5 条时，直接写入。
 
 ### MCP 面
 

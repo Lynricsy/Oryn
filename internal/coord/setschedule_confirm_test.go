@@ -1,8 +1,10 @@
 package coord
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,4 +43,49 @@ func TestSetScheduleAutoTurnConfirms(t *testing.T) {
 	details(t, ce.call(asst, ToolSetSchedule, `{"action":"pause"}`, false))
 	resultMap(t, ce.call(asst, ToolSetSchedule, `{"action":"set","name":"daily","kind":"every","every":"2h","prompt":"p"}`, true))
 	assert.ElementsMatch(t, []string{"daily"}, schedules(), "主人回合直接生效（线程内定时至多一条，替换）")
+}
+
+// 主线给自己设的有期限提醒在非主人回合里免确认：once（7 天内）、带 endsAt 的 every（7 天内、至多 24 次）；超出期限、
+// 次数，cron、不限期的 every、改主人建的提醒、Bot 自己的启用提醒已满 5 条时照旧出卡。
+func TestSetScheduleSelfReminder(t *testing.T) {
+	ce := newConfirmEnv(t)
+	main, err := ce.c.EnsureMain(ce.ctx, "")
+	require.NoError(t, err)
+	now := ce.c.cfg.Now()
+	ms := func(d time.Duration) string { return strconv.FormatInt(now.Add(d).UnixMilli(), 10) }
+	set := func(args string) map[string]any {
+		t.Helper()
+		return resultMap(t, ce.call(main, ToolSetSchedule, `{"action":"set",`+args+`}`, false))
+	}
+	carded := func(args, why string) string {
+		t.Helper()
+		m := set(args)
+		assert.Equal(t, "awaiting_owner", m["status"], why)
+		id, _ := m["confirmationId"].(string)
+		return id
+	}
+
+	once := set(`"name":"复查","kind":"once","at":` + ms(3*time.Hour) + `,"prompt":"再看一次"`)
+	require.Contains(t, once, "schedule", "7 天内的一次性提醒直接建")
+	require.Contains(t, set(`"name":"盯守","kind":"every","every":"3h","endsAt":`+ms(48*time.Hour)+`,"prompt":"看库存"`), "schedule",
+		"7 天内、至多 24 次的周期提醒直接建")
+
+	far := carded(`"name":"太远","kind":"once","at":`+ms(8*24*time.Hour)+`,"prompt":"p"`, "超过 7 天")
+	carded(`"name":"太密","kind":"every","every":"1h","endsAt":`+ms(48*time.Hour)+`,"prompt":"p"`, "48 次超过 24 次")
+	carded(`"name":"不限期","kind":"every","every":"3h","prompt":"p"`, "没有 endsAt")
+	carded(`"name":"cron","kind":"cron","cron":"0 9 * * *","prompt":"p"`, "cron")
+
+	owners, err := ce.c.sched.Put(ce.ctx, "", schedule.Input{Name: "主人的", Kind: schedule.KindOnce, At: new(now.Add(time.Hour).UnixMilli()),
+		Prompt: "p", Mode: schedule.ModeThread, ThreadID: main.ID}, "user")
+	require.NoError(t, err)
+	carded(`"scheduleId":"`+owners.ID+`","name":"主人的","kind":"once","at":`+ms(2*time.Hour)+`,"prompt":"q"`, "改主人建的提醒")
+	upd := set(`"scheduleId":"` + once["schedule"].(map[string]any)["id"].(string) + `","name":"复查","kind":"once","at":` + ms(5*time.Hour) + `,"prompt":"再看一次"`)
+	require.Contains(t, upd, "schedule", "改自己建的提醒直接生效")
+
+	ce.clk.Add(11 * time.Minute)                                              // 避开每对话 10 分钟 10 次的限速
+	require.NoError(t, ce.th.UIResponse(ce.ctx, main.ID, answer(far, false))) // 每对话至多 5 张待批卡
+	for i := range 3 {
+		require.Contains(t, set(`"name":"第`+strconv.Itoa(i+3)+`条","kind":"once","at":`+ms(time.Hour)+`,"prompt":"p"`), "schedule")
+	}
+	carded(`"name":"第6条","kind":"once","at":`+ms(time.Hour)+`,"prompt":"p"`, "自己的启用提醒已满 5 条")
 }
