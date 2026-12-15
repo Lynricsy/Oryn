@@ -111,19 +111,10 @@ func normHost(h string) (string, bool) {
 	return h, true
 }
 
-// matches 报告页面 t 是否属于保存的网址 saved：协议与端口相同，主机名相同或 t 的主机是它的子域名。
-// 子域名只对带点的域名生效（保存成 `com`、`localhost` 或 IP，或页面是 IP 时只认完全相同）。
+// matches 报告页面 t 是否属于保存的网址 saved：规整后的 origin（协议、主机名、端口）严格相等。
+// 子域名不算匹配：登录页在别的子域上时，要在 1Password 登录项里显式保存那个网址。
 func (saved site) matches(t site) bool {
-	if saved.scheme != t.scheme || saved.port != t.port {
-		return false
-	}
-	if saved.host == t.host {
-		return true
-	}
-	if !strings.Contains(saved.host, ".") || net.ParseIP(saved.host) != nil || net.ParseIP(t.host) != nil {
-		return false
-	}
-	return strings.HasSuffix(t.host, "."+saved.host)
+	return saved == t
 }
 
 // matchAny 报告保存的网址里是否有一个与页面 t 匹配。

@@ -19495,7 +19495,8 @@ export interface components {
          * @description orbd→orynd：列出主人 1Password 里与 `url` 的站点匹配的登录项（只给元数据）。调用方线程须属于本 orb、`kind = work`、未归档，
          *     且线程与所在 orb 都不是不可信的，否则 `forbidden`；没连接 1Password → `not_configured`；`url` 不是 http(s) → `invalid_params`；
          *     `op` 调用失败 → `unavailable`。
-         *     匹配规则：登录项保存的网址与 `url` 协议相同（没写协议的按 https），端口相同，主机名相同或 `url` 的主机是它的子域名。
+         *     匹配规则：登录项保存的网址与 `url` 规整后的 origin 严格相等（协议相同，没写协议的按 https；主机名相同；端口相同，补默认端口）。
+         *     子域名不算匹配，登录页在别的子域上时要在登录项里显式保存那个网址。
          */
         LinkCtlLoginListParams: {
             threadId: components["schemas"]["ThreadId"];

@@ -331,10 +331,11 @@ func TestOnePasswordListAndGet(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), testItemPass)
 
-	// 列表 60 秒内走缓存
+	// 列表 60 秒内走缓存；没有显式保存的子域名不匹配
 	n := len(e.argvLines())
-	_, err = e.svc.List(e.ctx, "https://gist.github.com/")
+	list, err = e.svc.List(e.ctx, "https://gist.github.com/")
 	require.NoError(t, err)
+	assert.Empty(t, list.Logins)
 	assert.Len(t, e.argvLines(), n)
 
 	list, err = e.svc.List(e.ctx, "https://evil.com")
@@ -345,9 +346,11 @@ func TestOnePasswordListAndGet(t *testing.T) {
 	_, err = e.svc.List(e.ctx, "github.com")
 	requireCode(t, err, CodeInvalidParams)
 
-	res, err := e.svc.Get(e.ctx, "v1:gh1", "https://www.github.com/session", apigen.LoginFieldLogin)
+	_, err = e.svc.Get(e.ctx, "v1:gh1", "https://www.github.com/session", apigen.LoginFieldLogin)
+	requireCode(t, err, CodeOriginMismatch)
+	res, err := e.svc.Get(e.ctx, "v1:gh1", "https://github.com/session", apigen.LoginFieldLogin)
 	require.NoError(t, err)
-	assert.Equal(t, "https://www.github.com", res.Origin)
+	assert.Equal(t, "https://github.com", res.Origin)
 	assert.Equal(t, testUsername, *res.Username)
 	assert.Equal(t, testItemPass, *res.Password)
 	assert.Nil(t, res.Otp)
@@ -384,8 +387,9 @@ func TestOnePasswordMatch(t *testing.T) {
 	}{
 		{"github.com", "https://github.com/login", true},
 		{"github.com", "http://github.com/login", false},
-		{"https://github.com", "https://gist.github.com/", true},
-		{"https://github.com", "https://a.b.github.com/", true},
+		{"https://github.com", "https://gist.github.com/", false},
+		{"https://github.com", "https://a.b.github.com/", false},
+		{"https://gist.github.com", "https://gist.github.com/x", true},
 		{"https://github.com", "https://evilgithub.com/", false},
 		{"https://github.com", "https://github.com.evil.com/", false},
 		{"https://www.github.com", "https://github.com/", false},
@@ -396,7 +400,8 @@ func TestOnePasswordMatch(t *testing.T) {
 		{"http://example.com", "https://example.com/", false},
 		{"HTTPS://GitHub.COM.", "https://github.com", true},
 		{"https://bücher.de", "https://xn--bcher-kva.de/", true},
-		{"https://xn--bcher-kva.de", "https://shop.BÜCHER.de/", true},
+		{"https://xn--bcher-kva.de", "https://BÜCHER.de/", true},
+		{"https://xn--bcher-kva.de", "https://shop.BÜCHER.de/", false},
 		{"https://com", "https://github.com/", false},
 		{"localhost:3000", "https://localhost:3000/", true},
 		{"http://localhost", "http://app.localhost/", false},
