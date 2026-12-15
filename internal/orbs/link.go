@@ -482,6 +482,15 @@ func (s *Service) onHello(l *orbLink) {
 	}
 	ctx := context.Background()
 	orb, err := s.Get(ctx, l.orbID)
+	if err == nil && orb.State == StateReady && !l.runner && !l.sandbox && !orb.Coordinator && helloUnconfigured(l.hello) {
+		// orbd 进程重启过（宿主重启后容器在控制面不知情时被拉起）：工作目录、setup 环境等进程内配置都没了，orb 却仍是
+		// ready。退回 connecting，由本 link 重走 resume（与 runner 重连同理）。放在 portal / 出口下发之前，尽量缩短线程把
+		// agent 启动到未配置的 orbd 上的窗口。
+		if _, _, err := s.transition(ctx, orb.ID, StateReady, StateConnecting, map[string]any{"reason": unconfiguredReason}); err != nil {
+			slog.Warn("未配置的 orbd 重连时状态更新失败", "orb", orb.ID, "err", err)
+		}
+		orb, err = s.Get(ctx, l.orbID)
+	}
 	if err == nil && orbLinkAcceptable(orb) && !l.sandbox && slices.Contains(l.hello.Features, FeaturePortal) {
 		s.portalConfigure(ctx, l)
 	}
@@ -539,6 +548,14 @@ func (s *Service) onHello(l *orbLink) {
 		s.runPhase(l)
 	}
 	s.emitInfo(ctx, EventLinkUp, orb)
+}
+
+// unconfiguredReason 是 ready 的 orb 因 orbd 重启过、尚未配置（hello 的 configured = false）而退回 connecting 的事件原因。
+const unconfiguredReason = "orbd unconfigured"
+
+// helloUnconfigured 报告 hello 是否声明 orbd 本进程还没收到过 setup.run / resume.run；旧 orbd 不带该字段，按已配置处理。
+func helloUnconfigured(h apigen.LinkCtlHelloParams) bool {
+	return h.Configured != nil && !*h.Configured
 }
 
 // advance 在 orb 进入 connecting 后检查是否已有完成 hello 的 link，有则开始 setup / resume。

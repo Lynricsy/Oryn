@@ -285,7 +285,7 @@ type Runtime struct {
 	// sshGlobal 是 runner 最近一次下发的全局 SSH 主机名（M21，ompMu 保护；nil = 尚未下发）：重写 SSH 配置时与各项目层
 	// ssh.json 里的主机名合并（rewriteRunnerSSHConfig）。
 	sshGlobal []string
-	// 以下为最近一次 setup.run / resume.run 的参数（手动重跑用）。
+	// 以下为最近一次 setup.run / resume.run 的参数（手动重跑用；haveParams 另进 hello 的 configured）。
 	envMu       sync.Mutex
 	setupEnv    map[string]string
 	workdir     string
@@ -1064,6 +1064,14 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 		features = r.runnerFeatures()
 		runnerInfo = r.runnerInfo()
 	}
+	// configured：只由普通 orbd 上报。工作目录、setup 环境等只存在进程内，orbd 进程重启（如宿主重启后容器被手动拉起）
+	// 就没了；控制面据此把仍是 ready 的 orb 退回 connecting 重跑 resume.run。runner、协调宿主与沙箱有各自的接入流程，省略。
+	var configured *bool
+	if !r.cfg.Coordinator && !r.cfg.Sandbox && r.runner == nil {
+		r.envMu.Lock()
+		configured = new(r.haveParams)
+		r.envMu.Unlock()
+	}
 	return apigen.LinkCtlHelloParams{
 		OrbdVersion:  r.cfg.Version,
 		AgentVersion: r.agentVersion,
@@ -1072,6 +1080,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 		Threads:      threads,
 		Features:     features,
 		Runner:       runnerInfo,
+		Configured:   configured,
 	}
 }
 

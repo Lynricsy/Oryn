@@ -6544,6 +6544,18 @@ host_activity_set({ path: string, title: string } | null)
 - 快捷方式 id 沿用通知会话的规则，完整线程 id 存在 `extras`；分享到达时按 `Intent.EXTRA_SHORTCUT_ID` 查回放进 `target`。
 - `ACTION_PROCESS_TEXT`（「问 Oryn」/「Ask Oryn」）→ `source = "text"`。
 
+## orbd 重启后重连（hello `configured`）
+
+工作目录、setup 环境、提交身份等由 `setup.run` / `resume.run` 下发、只存在 orbd 进程内的配置，orbd 进程一重启就没了。容器在控制面不知情时被重启（宿主重启后手动 `docker start` / `docker restart`）时，orb 在库里仍是 `ready`，控制面以前不会重跑 `resume.run`：新起的 orbd 以缺省的 `~/workspace` 启动 agent，Core 因 cwd 与旧会话不符取消续接、另开新会话。
+
+|项|规格位置|语义|
+|---|---|---|
+|hello `configured`|`LinkCtlHelloParams.configured?: boolean`|本 orbd 进程启动以来是否已收到过 `setup.run` / `resume.run`（`orbdrt.Runtime.haveParams`，参数校验通过、开始写配置时置位，脚本失败也算）。只由普通 orbd（含助手的电脑与 box）上报；runner、协调宿主与沙箱省略。省略 = 旧版 orbd，控制面按已配置处理，行为不变|
+|控制面处理|`orbs.onHello`|`ready` 的普通 orb（非 runner、非沙箱、非协调 orb）收到 `configured = false` 的 hello：先 `ready → connecting`（事件 `reason = "orbd unconfigured"`），之后照常 `portal.configure`、`desktop.proxy`，再由这条 link 走 `runPhase`（`everReady` 为真，即 `resume.run`），完成后回 `ready`。状态迁移放在 `portal.configure` 之前，缩短线程把 agent 启动到未配置 orbd 上的窗口|
+|不触发的情形|—|`configured = true`（orbd 只是断线重连，进程内配置还在）；hello 省略该字段（旧 orbd）；orb 不在 `ready`（`spawning / waking / connecting` 等本来就会跑 setup / resume，新 orbd 首次接入时报 `false` 属正常）；runner 仍按 M21 的离线宽限期重连处理（`ready → connecting` 后由 `runnerReady` 下发 `omphome.apply`），不看该字段|
+
+box 的对账在 `ready` 却无 link 持续 ≥ 90 秒时仍调 `Revive`（见 M23）；本节处理的是 orbd 自己连回来的情形，与之互不影响：`Revive` 之后 orb 已不在 `ready`。
+
 ## 可续传 agent 流
 
 orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号和确认，断线后从对端确认的位置续发（实现：`internal/agentlink`、`internal/orbdrt/agent.go`、`internal/threads/agent.go`）。
