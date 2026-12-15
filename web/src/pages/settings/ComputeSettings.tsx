@@ -447,7 +447,10 @@ function RunnerRow({ runner }: { runner: Runner }): ReactNode {
 				</>
 			}
 		>
-			{(runner.dirs.length > 0 || runner.features.length > 0 || del.error) && (
+			{(runner.dirs.length > 0 ||
+				runner.features.length > 0 ||
+				runner.deviceId ||
+				del.error) && (
 				<div className="flex flex-col gap-1.5" data-testid="runner-details">
 					{runner.dirs.length > 0 && (
 						<div className="flex flex-wrap gap-1.5 text-xs">
@@ -468,8 +471,9 @@ function RunnerRow({ runner }: { runner: Runner }): ReactNode {
 							))}
 						</div>
 					)}
-					{runner.features.length > 0 && (
+					{(runner.features.length > 0 || runner.deviceId) && (
 						<div className="flex flex-wrap gap-1">
+							{runner.deviceId && <Badge>{t("runner.managedByApp")}</Badge>}
 							{runner.features.map((f) => (
 								<Badge key={f}>{f}</Badge>
 							))}
