@@ -17,7 +17,7 @@ import (
 )
 
 // 事项（M49 C3）的宿主工具与主人的 REST。工具少而宽（宿主工具每次请求都带完整 schema）：item_list、item_add、
-// item_update，放在按需组 items。事项是 Bot 自己的账，自动回合里的普通写入直接生效；force 关闭、取消主人建的事项、
+// item_update，放在按需组 items。事项是 Bot 自己的账，自动回合里的普通写入与 force 关闭自己建的事项直接生效；force 关闭主人建的事项、取消主人建的事项、
 // 重开主人取消的事项在自动回合（!OwnerTurn）里出确认卡：自动回合可能由外部内容驱动，不能静默抹掉主人在意的承诺。
 
 // 事项工具名。
@@ -313,8 +313,8 @@ func (s *Service) toolItemUpdate(ctx context.Context, c toolCtx, actor workitems
 // itemNeedsOwner 报告自动回合里的这次写入是否要主人确认（返回给卡片标题用的一句话；空串 = 不用）。
 func (s *Service) itemNeedsOwner(ctx context.Context, it db.WorkItem, a itemArgs) (string, error) {
 	switch {
-	case a.Force:
-		return "close an item with open work (force)", nil
+	case a.Force && it.CreatedBy == workitems.ActorOwner:
+		return "close an item the owner created while its work is open (force)", nil
 	case a.Status == workitems.StatusCanceled && it.CreatedBy == workitems.ActorOwner && it.Status != workitems.StatusCanceled:
 		return "cancel an item the owner created", nil
 	case it.Status == workitems.StatusCanceled && a.Status != "" && !workitems.Closed(a.Status):

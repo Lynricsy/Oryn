@@ -193,8 +193,8 @@ func TestItemGuardLinkRace(t *testing.T) {
 	assert.Equal(t, "working", got.Status)
 }
 
-// 自动回合（!OwnerTurn）：force 关闭、取消主人建的事项、重开主人取消的事项出确认卡，批准前不改、批准后以 Bot 的名义执行；
-// 普通写入直接生效。
+// 自动回合（!OwnerTurn）：force 关闭主人建的事项、取消主人建的事项、重开主人取消的事项出确认卡，批准前不改、批准后以 Bot
+// 的名义执行；普通写入与 force 关闭 Bot 自己建的事项直接生效。
 func TestItemAutoTurnCards(t *testing.T) {
 	ce := newConfirmEnv(t)
 	asst := ce.assistant()
@@ -204,33 +204,43 @@ func TestItemAutoTurnCards(t *testing.T) {
 	assert.EqualValues(t, 2, m["version"], "普通写入在自动回合直接生效")
 
 	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":1,"status":"done","force":true,"reason":"abandoned upstream"}`, false))
-	assert.Equal(t, "awaiting_owner", m["status"])
-	card := m["confirmationId"].(string)
+	assert.Equal(t, "done", m["status"], "Bot 自己建的事项 force 关闭直接生效")
 	got, _ := ce.c.items.Get(ce.ctx, "1")
-	assert.Equal(t, "working", got.Status, "批准前不改")
-	require.Eventually(t, func() bool { return len(pending(t, ce.th, asst.ID)) == 1 }, 10*time.Second, 20*time.Millisecond)
-	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(card, true)))
-	assert.Contains(t, ce.result(), "update_item")
-	got, _ = ce.c.items.Get(ce.ctx, "1")
-	assert.Equal(t, "done", got.Status)
 	ev, _, _ := ce.c.items.LastStatus(ce.ctx, got.ID)
 	assert.Equal(t, workitems.ActorBot, ev.ActorKind)
 
-	// 主人建的事项：自动回合里取消要出卡
-	_, err := ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Title: "owner item"})
+	// 主人建的事项：自动回合里 force 关闭要出卡，批准前不改、批准后以 Bot 的名义执行
+	_, err := ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Title: "owner item",
+		Links: []apigen.WorkItemLinkRef{{Kind: "thread", Ref: "T-run"}}})
 	require.NoError(t, err)
-	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":2,"status":"canceled","reason":"not needed"}`, false))
+	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":2,"status":"done","force":true,"reason":"abandoned upstream"}`, false))
 	assert.Equal(t, "awaiting_owner", m["status"])
-	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":2,"status":"canceled","reason":"not needed"}`, true))
+	card := m["confirmationId"].(string)
+	got, _ = ce.c.items.Get(ce.ctx, "2")
+	assert.NotEqual(t, "done", got.Status, "批准前不改")
+	require.Eventually(t, func() bool { return len(pending(t, ce.th, asst.ID)) == 1 }, 10*time.Second, 20*time.Millisecond)
+	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(card, true)))
+	assert.Contains(t, ce.result(), "update_item")
+	got, _ = ce.c.items.Get(ce.ctx, "2")
+	assert.Equal(t, "done", got.Status)
+	ev, _, _ = ce.c.items.LastStatus(ce.ctx, got.ID)
+	assert.Equal(t, workitems.ActorBot, ev.ActorKind)
+
+	// 主人建的事项：自动回合里取消要出卡
+	_, err = ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Title: "owner item 2"})
+	require.NoError(t, err)
+	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":3,"status":"canceled","reason":"not needed"}`, false))
+	assert.Equal(t, "awaiting_owner", m["status"])
+	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":3,"status":"canceled","reason":"not needed"}`, true))
 	assert.Equal(t, "canceled", m["status"], "主人回合直接生效")
 
 	// 主人取消的事项：自动回合里重开要出卡
-	resultMap(t, ce.call(asst, ToolItemAdd, `{"title":"third"}`, true))
-	_, err = ce.c.UpdateWorkItem(ce.ctx, "3", apigen.WorkItemPatch{ExpectedVersion: 1, Status: new(apigen.WorkItemStatusCanceled), Reason: new("drop it")})
+	resultMap(t, ce.call(asst, ToolItemAdd, `{"title":"fourth"}`, true))
+	_, err = ce.c.UpdateWorkItem(ce.ctx, "4", apigen.WorkItemPatch{ExpectedVersion: 1, Status: new(apigen.WorkItemStatusCanceled), Reason: new("drop it")})
 	require.NoError(t, err)
-	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":3,"status":"working"}`, false))
+	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":4,"status":"working"}`, false))
 	assert.Equal(t, "awaiting_owner", m["status"])
-	got, _ = ce.c.items.Get(ce.ctx, "3")
+	got, _ = ce.c.items.Get(ce.ctx, "4")
 	assert.Equal(t, "canceled", got.Status)
 }
 
