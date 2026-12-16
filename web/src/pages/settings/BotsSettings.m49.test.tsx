@@ -104,6 +104,47 @@ describe("BotPatrolCard", () => {
 		await screen.findByText(/看过了/);
 	});
 
+	it("主动提建议：失焦提交 0–20 的整数，越界不发请求并还原；恢复默认发 null", async () => {
+		const bodies: unknown[] = [];
+		const inner = globalThis.fetch;
+		vi.stubGlobal(
+			"fetch",
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const req = input instanceof Request ? input : new Request(input, init);
+				if (req.method === "PUT" && req.url.endsWith("/patrol/suggest-limit"))
+					bodies.push(await req.clone().json());
+				return inner(req);
+			},
+		);
+		mount(M44_IDS.researcher);
+		const input = await screen.findByTestId("bot-suggest-daily");
+		const row = () =>
+			screen.getByTestId("bot-suggest-daily").closest("li") as HTMLElement;
+		expect(input).toHaveValue(3);
+		expect(within(row()).queryByText("恢复默认")).toBeNull();
+
+		fireEvent.change(input, { target: { value: "5" } });
+		fireEvent.blur(input);
+		await waitFor(() => expect(bodies).toEqual([{ daily: 5 }]));
+		await waitFor(() =>
+			expect(screen.getByTestId("bot-suggest-daily")).toHaveValue(5),
+		);
+
+		const now = screen.getByTestId("bot-suggest-daily");
+		fireEvent.change(now, { target: { value: "99" } });
+		fireEvent.blur(now);
+		expect(now).toHaveValue(5);
+		expect(bodies).toHaveLength(1);
+
+		fireEvent.click(within(row()).getByRole("button", { name: "恢复默认" }));
+		await waitFor(() =>
+			expect(bodies).toEqual([{ daily: 5 }, { daily: null }]),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("bot-suggest-daily")).toHaveValue(3),
+		);
+	});
+
 	it("主 Bot 默认关；写手没有范围时说明不会跑", async () => {
 		const { unmount } = mount(M44_IDS.primary);
 		await screen.findByTestId("bot-patrol");

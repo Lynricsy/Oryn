@@ -5,16 +5,20 @@
  * - 开关写明这个 Bot 的默认值（专职 Bot 开、主 Bot 关）；改过之后给「恢复默认」（`on: null`）。
  * - 上次 / 下次时间；范围（N 个派出的线程、N 个定时、N 个事项），全为 0 时写明不会跑；「现在看一眼」立即跑一轮
  *   （关着时不可点；仍撞上 409 `patrol_off` 时就地说明）。
- * - 近期建议（最近 20 条，任何状态）：标题、为什么、状态与时间。
+ * - 「主动提建议」（`PUT bots/{id}/patrol/suggest-limit`）：Bot 用 `suggest_action` 自己提建议卡每 24 小时的上限（0–20，
+ *   0 = 不许提），失焦或回车时提交；与巡视开关无关，巡视关着也能改。改过之后给「恢复默认」（`daily: null`）。
+ * - 近期建议（最近 20 条，任何状态）：标题、为什么、状态与时间；Bot 自己提的用星光图标并写明来源。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import {
+	type BotPatrol,
 	type BotSuggestion,
 	type BotSuggestionStatus,
 	useBotPatrol,
 	usePutBotPatrol,
+	usePutBotSuggestLimit,
 	useRunBotPatrol,
 } from "../../api/patrol-queries";
 import { GroupNote } from "../../components/settings/agent-config-ui";
@@ -23,6 +27,7 @@ import {
 	Button,
 	ErrorText,
 	Spinner,
+	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
@@ -41,6 +46,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 	const q = useBotPatrol(botId);
 	const put = usePutBotPatrol(botId);
 	const run = useRunBotPatrol(botId);
+	const limit = usePutBotSuggestLimit(botId);
 	const p = q.data;
 	// 保存中先显示所选的
 	const on = put.isPending && put.variables !== null ? put.variables : p?.on;
@@ -51,7 +57,11 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("proactive.patrol.title")}
-			action={(q.isFetching || put.isPending || run.isPending) && <Spinner />}
+			action={
+				(q.isFetching || put.isPending || run.isPending || limit.isPending) && (
+					<Spinner />
+				)
+			}
 		>
 			{q.isPending ? (
 				<Spinner />
@@ -95,6 +105,13 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 										/>
 									</>
 								}
+							/>
+							{/* 按生效值换 key：保存成功后输入框回到新值，不在 effect 里同步 */}
+							<SuggestLimitRow
+								key={p.suggestDaily}
+								patrol={p}
+								pending={limit.isPending}
+								onSubmit={(daily) => limit.mutate({ daily })}
 							/>
 							<GroupRow
 								icon="clock"
@@ -158,8 +175,70 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 				)
 			)}
 			<ErrorText error={put.error} />
+			<ErrorText error={limit.error} />
 			<GroupNote>{t("proactive.patrol.hint")}</GroupNote>
 		</Group>
+	);
+}
+
+/** Bot 自己提建议每 24 小时的上限：解析成 0–20 的整数且与当前不同才提交，否则还原成当前值。 */
+function SuggestLimitRow({
+	patrol: p,
+	pending,
+	onSubmit,
+}: {
+	patrol: BotPatrol;
+	pending: boolean;
+	onSubmit: (daily: number | null) => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [draft, setDraft] = useState(String(p.suggestDaily));
+	const commit = () => {
+		const text = draft.trim();
+		const n = Number(text);
+		if (text === "" || !Number.isInteger(n) || n < 0 || n > 20) {
+			setDraft(String(p.suggestDaily));
+			return;
+		}
+		if (n !== p.suggestDaily) onSubmit(n);
+	};
+	return (
+		<GroupRow
+			icon="sparkle"
+			title={t("proactive.patrol.suggestDaily")}
+			meta={t("proactive.patrol.suggestDailyHint")}
+			trailing={
+				<>
+					{p.suggestDaily !== p.suggestDailyDefault && (
+						<Button
+							size="sm"
+							variant="ghost"
+							disabled={pending}
+							onClick={() => onSubmit(null)}
+						>
+							{t("proactive.patrol.suggestDailyReset")}
+						</Button>
+					)}
+					<TextInput
+						type="number"
+						min={0}
+						max={20}
+						step={1}
+						inputMode="numeric"
+						aria-label={t("proactive.patrol.suggestDaily")}
+						data-testid="bot-suggest-daily"
+						className="w-16 tabular-nums"
+						value={draft}
+						disabled={pending}
+						onChange={(e) => setDraft(e.target.value)}
+						onBlur={commit}
+						onKeyDown={(e) => {
+							if (e.key === "Enter") e.currentTarget.blur();
+						}}
+					/>
+				</>
+			}
+		/>
 	);
 }
 
@@ -187,7 +266,7 @@ function RecentSuggestions({
 					{items.map((s) => (
 						<GroupRow
 							key={s.id}
-							icon="lightbulb"
+							icon={s.kind === "bot" ? "sparkle" : "lightbulb"}
 							title={
 								<>
 									<span data-suggestion-recent={s.id} className="truncate">
@@ -200,6 +279,11 @@ function RecentSuggestions({
 							}
 							meta={
 								<>
+									{s.kind === "bot" && (
+										<span className="text-faint">
+											{t("proactive.suggestion.fromBot")}
+										</span>
+									)}
 									<span className="line-clamp-2 break-words">{s.why}</span>
 									<span className="text-faint">
 										{formatRelative(s.resolvedAt ?? s.createdAt)}
