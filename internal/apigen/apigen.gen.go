@@ -1343,6 +1343,51 @@ func (e BotReachWarnKey) Valid() bool {
 	}
 }
 
+// Defines values for BotRecapRunTrigger.
+const (
+	RecapTriggerManual   BotRecapRunTrigger = "manual"
+	RecapTriggerSchedule BotRecapRunTrigger = "schedule"
+)
+
+// Valid indicates whether the value is a known member of the BotRecapRunTrigger enum.
+func (e BotRecapRunTrigger) Valid() bool {
+	switch e {
+	case RecapTriggerManual:
+		return true
+	case RecapTriggerSchedule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotRecapRunStatus.
+const (
+	RecapDelivered BotRecapRunStatus = "delivered"
+	RecapFailed    BotRecapRunStatus = "failed"
+	RecapQueued    BotRecapRunStatus = "queued"
+	RecapSilent    BotRecapRunStatus = "silent"
+	RecapSkipped   BotRecapRunStatus = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the BotRecapRunStatus enum.
+func (e BotRecapRunStatus) Valid() bool {
+	switch e {
+	case RecapDelivered:
+		return true
+	case RecapFailed:
+		return true
+	case RecapQueued:
+		return true
+	case RecapSilent:
+		return true
+	case RecapSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BotSkillSummaryCreatedBy.
 const (
 	BotSkillByBot   BotSkillSummaryCreatedBy = "bot"
@@ -1367,6 +1412,7 @@ const (
 	SuggestionCIFailed       BotSuggestionKind = "ci_failed"
 	SuggestionItemStale      BotSuggestionKind = "item_stale"
 	SuggestionPRReady        BotSuggestionKind = "pr_ready"
+	SuggestionRecap          BotSuggestionKind = "recap"
 	SuggestionScheduleFailed BotSuggestionKind = "schedule_failed"
 	SuggestionThreadError    BotSuggestionKind = "thread_error"
 	SuggestionThreadStuck    BotSuggestionKind = "thread_stuck"
@@ -1382,6 +1428,8 @@ func (e BotSuggestionKind) Valid() bool {
 	case SuggestionItemStale:
 		return true
 	case SuggestionPRReady:
+		return true
+	case SuggestionRecap:
 		return true
 	case SuggestionScheduleFailed:
 		return true
@@ -5030,6 +5078,30 @@ func (e PushSubscriptionKind) Valid() bool {
 	case PushSubscriptionKindGateway:
 		return true
 	case PushSubscriptionKindWebpush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RecapOpenLineState.
+const (
+	RecapOpenBlocked      RecapOpenLineState = "blocked"
+	RecapOpenError        RecapOpenLineState = "error"
+	RecapOpenRunning      RecapOpenLineState = "running"
+	RecapOpenWaitingOwner RecapOpenLineState = "waiting_owner"
+)
+
+// Valid indicates whether the value is a known member of the RecapOpenLineState enum.
+func (e RecapOpenLineState) Valid() bool {
+	switch e {
+	case RecapOpenBlocked:
+		return true
+	case RecapOpenError:
+		return true
+	case RecapOpenRunning:
+		return true
+	case RecapOpenWaitingOwner:
 		return true
 	default:
 		return false
@@ -9386,6 +9458,7 @@ type AttentionUpcoming struct {
 	// KindDetail 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
 	// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
 	// 在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
+	// `recap` 每日回顾里的下一步（M54：由回顾那一段的 `post_recap` 写出，每次回顾至多 3 张，新回顾取代旧的）
 	KindDetail *BotSuggestionKind `json:"kindDetail,omitempty"`
 
 	// Label `trigger`：`issue_labeled` 等待的标签
@@ -10328,6 +10401,84 @@ type BotReachWeb struct {
 	Access bool `json:"access"`
 }
 
+// BotRecap defines model for BotRecap.
+type BotRecap struct {
+	// Days 位图：周一 = 1 … 周日 = 64
+	Days    int  `json:"days"`
+	Enabled bool `json:"enabled"`
+
+	// Minute 本地时间的分钟数
+	Minute int `json:"minute"`
+
+	// NextAt 下次到点；关着或已归档时省略
+	NextAt *TimestampMs `json:"nextAt,omitempty"`
+
+	// Runs 最近 10 次运行，新的在前
+	Runs     []BotRecapRun `json:"runs"`
+	Timezone string        `json:"timezone"`
+}
+
+// BotRecapInput defines model for BotRecapInput.
+type BotRecapInput struct {
+	// Days 位图：周一 = 1 … 周日 = 64
+	Days    int  `json:"days"`
+	Enabled bool `json:"enabled"`
+
+	// Minute 本地时间的分钟数（540 = 09:00）
+	Minute int `json:"minute"`
+
+	// Timezone IANA 时区
+	Timezone string `json:"timezone"`
+}
+
+// BotRecapRun defines model for BotRecapRun.
+type BotRecapRun struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID `json:"botId"`
+
+	// Content 回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
+	// `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
+	Content *RecapContent `json:"content,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// DeliveredAt UTC 毫秒时间戳
+	DeliveredAt *TimestampMs `json:"deliveredAt,omitempty"`
+
+	// ID `brr_…`
+	ID string `json:"id"`
+
+	// MainMessageID delivered 时是写进主线的那条消息（`mmsg_…`）
+	MainMessageID *string `json:"mainMessageId,omitempty"`
+
+	// Reason skipped / failed 的原因；其余省略
+	Reason *string `json:"reason,omitempty"`
+
+	// SeenAt 送达后主人第一次打开这条主线的时刻
+	SeenAt *TimestampMs `json:"seenAt,omitempty"`
+
+	// Status `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
+	// 没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
+	// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+	Status  BotRecapRunStatus  `json:"status"`
+	Trigger BotRecapRunTrigger `json:"trigger"`
+
+	// WindowEnd UTC 毫秒时间戳
+	WindowEnd TimestampMs `json:"windowEnd"`
+
+	// WindowStart UTC 毫秒时间戳
+	WindowStart TimestampMs `json:"windowStart"`
+}
+
+// BotRecapRunTrigger defines model for BotRecapRun.Trigger.
+type BotRecapRunTrigger string
+
+// BotRecapRunStatus `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
+// 没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
+// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+type BotRecapRunStatus string
+
 // BotSkillDetail defines model for BotSkillDetail.
 type BotSkillDetail struct {
 	// Content Markdown 正文；墓碑版为空
@@ -10389,6 +10540,7 @@ type BotSuggestion struct {
 	// Kind 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
 	// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
 	// 在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
+	// `recap` 每日回顾里的下一步（M54：由回顾那一段的 `post_recap` 写出，每次回顾至多 3 张，新回顾取代旧的）
 	Kind BotSuggestionKind `json:"kind"`
 
 	// Link PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略
@@ -10416,6 +10568,7 @@ type BotSuggestion struct {
 // BotSuggestionKind 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
 // 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
 // 在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
+// `recap` 每日回顾里的下一步（M54：由回顾那一段的 `post_recap` 写出，每次回顾至多 3 张，新回顾取代旧的）
 type BotSuggestionKind string
 
 // BotSuggestionStatus defines model for BotSuggestionStatus.
@@ -18439,6 +18592,54 @@ type ReauthResult struct {
 	VerifiedAt TimestampMs `json:"verifiedAt"`
 }
 
+// RecapContent 回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
+// `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
+type RecapContent struct {
+	Done []RecapLine `json:"done,omitempty"`
+
+	// Headline 一句话总览（≤120 字）
+	Headline string          `json:"headline"`
+	Next     []RecapNext     `json:"next,omitempty"`
+	Open     []RecapOpenLine `json:"open,omitempty"`
+}
+
+// RecapLine defines model for RecapLine.
+type RecapLine struct {
+	Refs []string `json:"refs,omitempty"`
+
+	// Text ≤160 字
+	Text string `json:"text"`
+}
+
+// RecapNext defines model for RecapNext.
+type RecapNext struct {
+	// Ask 有它时写成一张建议卡（≤2000 字，点「开始」投回主线）
+	Ask  *string  `json:"ask,omitempty"`
+	Refs []string `json:"refs"`
+
+	// SuggestionID 控制面写出的建议卡（`bsg_…`）；只出现在 `BotRecapRun.content` 与 `post_recap` 结果的 `details.content` 里，
+	// 没有 `ask`、建议被挡（30 天内不要过的同一件事）或 Bot 已归档时省略
+	SuggestionID *string `json:"suggestionId,omitempty"`
+
+	// Title ≤80 字
+	Title string `json:"title"`
+
+	// Why ≤300 字
+	Why string `json:"why"`
+}
+
+// RecapOpenLine defines model for RecapOpenLine.
+type RecapOpenLine struct {
+	Refs  []string           `json:"refs,omitempty"`
+	State RecapOpenLineState `json:"state"`
+
+	// Text ≤160 字
+	Text string `json:"text"`
+}
+
+// RecapOpenLineState defines model for RecapOpenLine.State.
+type RecapOpenLineState string
+
 // RecoveryCodeStatus defines model for RecoveryCodeStatus.
 type RecoveryCodeStatus struct {
 	// GeneratedAt 本批恢复码的生成时间；缺省 = 未知（升级前生成）
@@ -23597,6 +23798,9 @@ type PutBotPatrolJSONRequestBody = BotPatrolInput
 // PutBotSuggestLimitJSONRequestBody defines body for PutBotSuggestLimit for application/json ContentType.
 type PutBotSuggestLimitJSONRequestBody = BotSuggestLimitInput
 
+// PutBotRecapJSONRequestBody defines body for PutBotRecap for application/json ContentType.
+type PutBotRecapJSONRequestBody = BotRecapInput
+
 // CreateBoxJSONRequestBody defines body for CreateBox for application/json ContentType.
 type CreateBoxJSONRequestBody = CreateBoxRequest
 
@@ -27565,6 +27769,15 @@ type ServerInterface interface {
 	// GetBotReach 这个 Bot 能碰到什么（M48，只读；主人专用）
 	// (GET /api/v1/bots/{id}/reach)
 	GetBotReach(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotRecap Bot 的每日回顾（M54：到点按时间窗汇总它的工作，有活动才投进主线写成回顾；主人专用）
+	// (GET /api/v1/bots/{id}/recap)
+	GetBotRecap(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotRecap 设置 Bot 的每日回顾（开关、时间、哪几天、时区）
+	// (PUT /api/v1/bots/{id}/recap)
+	PutBotRecap(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// RunBotRecap 现在回顾一次（不看开关，不改下次到点）
+	// (POST /api/v1/bots/{id}/recap/run)
+	RunBotRecap(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// ListSkillsOfBot Bot 自己写的现行技能（按名字；已删除的不列；形状同 `listBotSkills`）
 	// (GET /api/v1/bots/{id}/skills)
 	ListSkillsOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -29758,6 +29971,24 @@ func (_ Unimplemented) PutBotSuggestLimit(w http.ResponseWriter, r *http.Request
 // GetBotReach 这个 Bot 能碰到什么（M48，只读；主人专用）
 // (GET /api/v1/bots/{id}/reach)
 func (_ Unimplemented) GetBotReach(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotRecap Bot 的每日回顾（M54：到点按时间窗汇总它的工作，有活动才投进主线写成回顾；主人专用）
+// (GET /api/v1/bots/{id}/recap)
+func (_ Unimplemented) GetBotRecap(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotRecap 设置 Bot 的每日回顾（开关、时间、哪几天、时区）
+// (PUT /api/v1/bots/{id}/recap)
+func (_ Unimplemented) PutBotRecap(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RunBotRecap 现在回顾一次（不看开关，不改下次到点）
+// (POST /api/v1/bots/{id}/recap/run)
+func (_ Unimplemented) RunBotRecap(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -36336,6 +36567,84 @@ func (siw *ServerInterfaceWrapper) GetBotReach(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBotReach(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotRecap operation middleware
+func (siw *ServerInterfaceWrapper) GetBotRecap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotRecap(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotRecap operation middleware
+func (siw *ServerInterfaceWrapper) PutBotRecap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotRecap(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunBotRecap operation middleware
+func (siw *ServerInterfaceWrapper) RunBotRecap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunBotRecap(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -50136,6 +50445,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/patrol/run", wrapper.RunBotPatrol)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/recap", wrapper.GetBotRecap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/recap", wrapper.PutBotRecap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/recap/run", wrapper.RunBotRecap)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/suggestions/{sid}/start", wrapper.StartBotSuggestion)

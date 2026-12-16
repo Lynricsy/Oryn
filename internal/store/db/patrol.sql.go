@@ -108,7 +108,7 @@ func (q *Queries) ExpireOldBotSuggestions(ctx context.Context, arg ExpireOldBotS
 
 const expirePatrolSuggestions = `-- name: ExpirePatrolSuggestions :execrows
 UPDATE bot_suggestions SET status = 'expired', resolved_at = ?1
-WHERE bot_id = ?2 AND status = 'open' AND kind <> 'bot'
+WHERE bot_id = ?2 AND status = 'open' AND kind NOT IN ('bot', 'recap')
 `
 
 type ExpirePatrolSuggestionsParams struct {
@@ -116,7 +116,7 @@ type ExpirePatrolSuggestionsParams struct {
 	BotID      string `json:"botId"`
 }
 
-// Rule-made suggestions only: the bot's own proposals outlive a patrol switch-off.
+// Rule-made suggestions only: the bot's own proposals and its recap's suggestions outlive a patrol switch-off.
 func (q *Queries) ExpirePatrolSuggestions(ctx context.Context, arg ExpirePatrolSuggestionsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, expirePatrolSuggestions, arg.ResolvedAt, arg.BotID)
 	if err != nil {

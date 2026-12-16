@@ -134,10 +134,10 @@ UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at WHERE 
 -- name: ExpireBotSuggestions :execrows
 UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at WHERE bot_id = @bot_id AND status = 'open';
 
--- Rule-made suggestions only: the bot's own proposals outlive a patrol switch-off.
+-- Rule-made suggestions only: the bot's own proposals and its recap's suggestions outlive a patrol switch-off.
 -- name: ExpirePatrolSuggestions :execrows
 UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at
-WHERE bot_id = @bot_id AND status = 'open' AND kind <> 'bot';
+WHERE bot_id = @bot_id AND status = 'open' AND kind NOT IN ('bot', 'recap');
 
 -- name: ExpireOldBotSuggestions :execrows
 UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at WHERE status = 'open' AND created_at <= @before;
