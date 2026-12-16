@@ -162,6 +162,20 @@ export function formatInZone(
 	}
 }
 
+/** 刊头的日历块：日（数字）、月（短）、星期（短），按回顾设置的时区；时区认不出时退回本地时区。 */
+export function dateParts(
+	at: number,
+	lang: string,
+	tz: string,
+): { day: string; month: string; weekday: string } {
+	// 月份单独格式化：拆成 parts 时中文的「月」是字面量，单独取 month 只剩数字
+	return {
+		day: formatInZone(at, lang, tz, { day: "numeric" }).replace(/\D/g, ""),
+		month: formatInZone(at, lang, tz, { month: "short" }),
+		weekday: formatInZone(at, lang, tz, { weekday: "long" }),
+	};
+}
+
 /** 本地分钟数（540）→ `09:00`。 */
 export function minuteToClock(minute: number): string {
 	const m = Math.max(0, Math.min(1439, Math.round(minute)));

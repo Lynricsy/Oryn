@@ -1,9 +1,10 @@
 /**
- * 回顾卡（M54）：主线里 `post_recap` 调用的直出渲染，取代普通气泡。一份安静的「日刊」：
- * - 刊头：小号加宽字距的「每日回顾」+ 日期（时间窗终点，按设置的时区与界面语言），右侧淡色写覆盖起点；下面一粗一细两条发丝线。
- * - 导语（`headline`）比正文大一档、行高舒展；还没流到时是两条占位。
- * - 三段，空段不显示：「做成了」（完成色的勾，超过 {@link DONE_FIRST} 条折叠其余）、「还在路上」（行首状态点，在等你用强调色，
- *   卡住 / 出错另写一个小标签，颜色不是唯一的信号）、「今天建议」（序号、标题、淡色理由；带建议卡的给「开始」「不要了」，
+ * 回顾卡（M54）：主线里 `post_recap` 调用的直出渲染，取代普通气泡。一份「日刊」：
+ * - 刊头：强调色淡染的一条（`recap-card.css`），左边是日历块（月 + 大号日期，时间窗终点，按设置的时区与界面语言），中间是
+ *   「每日回顾」+ 星期与覆盖起点，宽卡右侧三格数字（做成 / 在路上 / 建议）。
+ * - 导语（`headline`）比正文大一档、左侧一道强调色竖线；还没流到时是两条占位。
+ * - 三段，空段不显示，段标题前是同色系的图标色块：「做成了」（完成色圆底的勾，超过 {@link DONE_FIRST} 条折叠其余）、
+ *   「还在路上」（行首是带图标的状态标签，颜色不是唯一的信号）、「今天建议」（每条一块浅底瓦片：实心序号、标题、淡色理由；带建议卡的给「开始」「不要了」，
  *   状态随建议卡实时变化：已开始 / 已不要 / 已过期；结果到之前按钮不可点；没有 `ask` 的只展示）。
  * - 引用是紧凑的胶囊：事项（状态点 + 编号 + 标题，取已缓存的事项列表）、线程（索引里的标题与状态，点进线程）、PR（`repo#34`，
  *   外链 GitHub）；认不出的原样小字显示。
@@ -38,6 +39,7 @@ import {
 } from "../../api/workitem-queries";
 import { threadBotId } from "../../lib/bots";
 import {
+	dateParts,
 	formatInZone,
 	normalizeRecap,
 	parseRecapRef,
@@ -50,7 +52,7 @@ import { useIndex } from "../../state/stores";
 import type { ToolInlineProps } from "../../tool-render/types";
 import { detailsRecord } from "../../tool-render/util";
 import { useSuggestionResolve } from "../attention/SuggestionList";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 import { useWorkItemLink } from "../workitems/item-link";
 import { STATUS_TONE } from "../workitems/work-item-view";
@@ -65,20 +67,35 @@ const DONE_FIRST = 3;
 const REF_CHIP =
 	"inline-flex h-6 max-w-[15rem] items-center gap-1.5 rounded-full bg-fg/[0.045] px-2 text-muted text-xs transition-colors duration-150 hover:bg-fg/[0.08] hover:text-fg";
 
-/** 「还在路上」的状态点。 */
-const OPEN_DOT: Record<RecapOpenState, string> = {
-	running: "bg-transparent ring-1 ring-muted ring-inset",
-	waiting_owner: "bg-accent",
-	blocked: "bg-warn",
-	error: "bg-err",
+/** 「还在路上」行首的状态标签：同色系的淡底加文字，颜色不是唯一的信号。 */
+const OPEN_TAG: Record<RecapOpenState, string> = {
+	running: "bg-fg/[0.06] text-muted",
+	waiting_owner: "bg-accent/12 text-accent-ink",
+	blocked: "bg-warn/15 text-warn-ink",
+	error: "bg-err/10 text-err",
 };
 
-/** 非 running 的状态另写一个小标签（与状态点同色系的文字色）。 */
-const OPEN_TAG: Record<RecapOpenState, string> = {
-	running: "text-muted",
-	waiting_owner: "text-accent-ink",
-	blocked: "text-warn-ink",
-	error: "text-err",
+/** 「还在路上」状态标签里的小图标。 */
+const OPEN_ICON: Record<RecapOpenState, IconName> = {
+	running: "circleHalf",
+	waiting_owner: "hand",
+	blocked: "hourglass",
+	error: "alert",
+};
+
+/** 段落标题前的色块：做成了用完成色，还在路上用强调色，今天建议用提示色。 */
+type SectionTone = "done" | "open" | "next";
+
+const SECTION_BADGE: Record<SectionTone, string> = {
+	done: "bg-ok/12 text-ok-ink",
+	open: "bg-accent/12 text-accent-ink",
+	next: "bg-warn/15 text-warn-ink",
+};
+
+const SECTION_ICON: Record<SectionTone, IconName> = {
+	done: "checkCircle",
+	open: "circleHalf",
+	next: "lightbulb",
 };
 
 const ITEM_DOT: Record<string, string> = {
@@ -141,11 +158,7 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 	// 挂载时还在流式：之后出现的段与条目淡入；历史里的卡不动
 	const enter = useRef(p.streaming === true || !ended).current;
 	const titleId = useId();
-	const day = formatInZone(win?.end ?? Date.now(), lang, win?.tz ?? "", {
-		month: "long",
-		day: "numeric",
-		weekday: "short",
-	});
+	const date = dateParts(win?.end ?? Date.now(), lang, win?.tz ?? "");
 	const live = !readOnly && botId !== undefined;
 	const ids = recap.next.flatMap((n) =>
 		n.suggestionId ? [n.suggestionId] : [],
@@ -173,186 +186,243 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 			data-view-call={p.toolCallId}
 			{...(runId ? { "data-recap-run": runId } : {})}
 			aria-labelledby={titleId}
-			className="@container w-full min-w-0 max-w-[42rem] rounded-lg border border-border bg-panel px-4 pt-3.5 pb-4 @md:px-5"
+			className="@container w-full min-w-0 max-w-[42rem] overflow-hidden rounded-[14px] border border-border bg-panel shadow-xs"
 		>
-			<header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-				<h3
-					id={titleId}
-					className="m-0 flex min-w-0 items-baseline gap-2 font-normal"
+			<header className="recap-masthead flex min-w-0 items-center gap-3.5 px-4 py-3.5 @md:px-5">
+				<div
+					aria-hidden
+					className="flex h-[52px] w-12 shrink-0 flex-col items-center justify-center rounded-[10px] bg-panel shadow-xs ring-1 ring-border"
 				>
-					<span className="shrink-0 font-semibold text-[11px] text-accent-ink uppercase tracking-[0.14em]">
-						{t("proactive.recap.eyebrow")}
+					<span className="font-semibold text-[10px] text-accent-ink leading-none">
+						{date.month}
 					</span>
-					<span className="min-w-0 truncate font-medium text-[13px] text-fg tabular-nums">
-						{day}
+					<span className="mt-1 font-semibold text-[22px] text-fg tabular-nums leading-none">
+						{date.day}
 					</span>
-				</h3>
-				{win && (
-					<span className="ml-auto shrink-0 text-2xs text-faint tabular-nums">
-						{t("proactive.recap.since", {
-							when: formatInZone(win.start, lang, win.tz, {
-								month: "short",
-								day: "numeric",
-								hour: "2-digit",
-								minute: "2-digit",
-							}),
-						})}
-					</span>
+				</div>
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<h3
+						id={titleId}
+						className="m-0 flex min-w-0 items-baseline gap-2 font-semibold text-[15px] text-fg"
+					>
+						<span className="shrink-0">{t("proactive.recap.eyebrow")}</span>
+						<span className="min-w-0 truncate font-normal text-[13px] text-muted">
+							{date.weekday}
+						</span>
+					</h3>
+					{win && (
+						<span className="truncate text-faint text-xs tabular-nums">
+							{t("proactive.recap.since", {
+								when: formatInZone(win.start, lang, win.tz, {
+									month: "short",
+									day: "numeric",
+									hour: "2-digit",
+									minute: "2-digit",
+								}),
+							})}
+						</span>
+					)}
+				</div>
+				{recap.headline && (
+					<dl className="m-0 hidden shrink-0 items-stretch @md:flex">
+						<Stat
+							value={recap.done.length}
+							label={t("proactive.recap.statDone")}
+							tone="text-ok-ink"
+						/>
+						<Stat
+							value={recap.open.length}
+							label={t("proactive.recap.statOpen")}
+							tone="text-accent-ink"
+						/>
+						<Stat
+							value={recap.next.length}
+							label={t("proactive.recap.statNext")}
+							tone="text-warn-ink"
+						/>
+					</dl>
 				)}
 			</header>
-			<div aria-hidden className="recap-rule" />
-			{recap.headline ? (
-				<p
-					className={`m-0 text-pretty break-words text-[15px] text-fg leading-7 ${fade}`}
-				>
-					{recap.headline}
-				</p>
-			) : (
-				<div className="flex flex-col gap-2 py-1.5">
-					<span className="sr-only" role="status">
-						{t("proactive.recap.writing")}
-					</span>
-					<span aria-hidden className="recap-skel h-3.5 w-4/5" />
-					<span aria-hidden className="recap-skel h-3.5 w-3/5" />
-				</div>
-			)}
-			{recap.done.length > 0 && (
-				<Section
-					label={t("proactive.recap.done")}
-					count={recap.done.length}
-					fade={fade}
-				>
-					<ul className="m-0 flex list-none flex-col gap-2 p-0">
-						{done.map((line, i) => (
-							<li
-								// biome-ignore lint/suspicious/noArrayIndexKey: 条目没有 id，流式中只在末尾追加
-								key={i}
-								className={`grid grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
+			<div className="px-4 pt-3.5 pb-4 @md:px-5">
+				{recap.headline ? (
+					<p
+						className={`recap-lede m-0 text-pretty break-words text-[15.5px] text-fg leading-7 ${fade}`}
+					>
+						{recap.headline}
+					</p>
+				) : (
+					<div className="flex flex-col gap-2 py-1.5">
+						<span className="sr-only" role="status">
+							{t("proactive.recap.writing")}
+						</span>
+						<span aria-hidden className="recap-skel h-3.5 w-4/5" />
+						<span aria-hidden className="recap-skel h-3.5 w-3/5" />
+					</div>
+				)}
+				{recap.done.length > 0 && (
+					<Section
+						label={t("proactive.recap.done")}
+						count={recap.done.length}
+						tone="done"
+						fade={fade}
+					>
+						<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+							{done.map((line, i) => (
+								<li
+									// biome-ignore lint/suspicious/noArrayIndexKey: 条目没有 id，流式中只在末尾追加
+									key={i}
+									className={`grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
+								>
+									<span
+										aria-hidden
+										className="mt-[5px] flex h-[18px] w-[18px] items-center justify-center rounded-full bg-ok/12 text-ok-ink"
+									>
+										<Icon name="check" size={11} />
+									</span>
+									<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
+										{line.text}
+										<InlineRefs refs={line.refs} items={items} />
+									</p>
+								</li>
+							))}
+						</ul>
+						{hiddenDone > 0 && (
+							<button
+								type="button"
+								aria-expanded={allDone}
+								data-testid="recap-done-more"
+								onClick={() => setAllDone(!allDone)}
+								className="mt-1.5 ml-[28px] inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
 							>
 								<Icon
-									name="check"
-									size={14}
+									name={allDone ? "chevronUp" : "chevronDown"}
+									size={12}
 									aria-hidden
-									className="mt-[7px] text-ok"
 								/>
-								<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
-									{line.text}
-									<InlineRefs refs={line.refs} items={items} />
-								</p>
-							</li>
-						))}
-					</ul>
-					{hiddenDone > 0 && (
-						<button
-							type="button"
-							aria-expanded={allDone}
-							data-testid="recap-done-more"
-							onClick={() => setAllDone(!allDone)}
-							className="mt-1.5 ml-[26px] inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
-						>
-							<Icon
-								name={allDone ? "chevronUp" : "chevronDown"}
-								size={12}
-								aria-hidden
-							/>
-							{allDone
-								? t("proactive.recap.showFewer")
-								: t("proactive.recap.showMore", { count: hiddenDone })}
-						</button>
-					)}
-				</Section>
-			)}
-			{recap.open.length > 0 && (
-				<Section
-					label={t("proactive.recap.open")}
-					count={recap.open.length}
-					fade={fade}
-				>
-					<ul className="m-0 flex list-none flex-col gap-2 p-0">
-						{recap.open.map((line, i) => (
-							<li
-								// biome-ignore lint/suspicious/noArrayIndexKey: 同上
-								key={i}
-								data-recap-state={line.state}
-								className={`grid grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
-							>
-								<span
-									aria-hidden
-									className={`mt-[11px] ml-[4px] h-[7px] w-[7px] rounded-full ${OPEN_DOT[line.state]}`}
-								/>
-								<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
-									{line.state === "running" ? (
-										<span className="sr-only">
-											{t("proactive.recap.state.running")}：
-										</span>
-									) : (
+								{allDone
+									? t("proactive.recap.showFewer")
+									: t("proactive.recap.showMore", { count: hiddenDone })}
+							</button>
+						)}
+					</Section>
+				)}
+				{recap.open.length > 0 && (
+					<Section
+						label={t("proactive.recap.open")}
+						count={recap.open.length}
+						tone="open"
+						fade={fade}
+					>
+						<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+							{recap.open.map((line, i) => (
+								<li
+									// biome-ignore lint/suspicious/noArrayIndexKey: 同上
+									key={i}
+									data-recap-state={line.state}
+									className={fade}
+								>
+									<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
 										<span
-											className={`mr-1.5 font-medium ${OPEN_TAG[line.state]}`}
+											className={`mr-2 inline-flex h-5 items-center gap-1 rounded-full px-1.5 align-[1px] font-medium text-[11px] ${OPEN_TAG[line.state]}`}
 										>
+											<Icon
+												name={OPEN_ICON[line.state]}
+												size={11}
+												aria-hidden
+											/>
 											{t(`proactive.recap.state.${line.state}`)}
 											<span className="sr-only">：</span>
 										</span>
-									)}
-									{line.text}
-									<InlineRefs refs={line.refs} items={items} />
-								</p>
-							</li>
-						))}
-					</ul>
-				</Section>
-			)}
-			{recap.next.length > 0 && (
-				<Section label={t("proactive.recap.next")} fade={fade}>
-					<ol className="m-0 flex list-none flex-col gap-3 p-0">
-						{recap.next.map((n, i) => (
-							<NextLine
-								// biome-ignore lint/suspicious/noArrayIndexKey: 同上
-								key={i}
-								index={i}
-								next={n}
-								botId={live ? botId : undefined}
-								state={
-									n.suggestionId
-										? (states.get(n.suggestionId) ?? null)
-										: n.asks && !ended && live
-											? "pending"
-											: null
-								}
-								items={items}
-								fade={fade}
-							/>
-						))}
-					</ol>
-				</Section>
-			)}
+										{line.text}
+										<InlineRefs refs={line.refs} items={items} />
+									</p>
+								</li>
+							))}
+						</ul>
+					</Section>
+				)}
+				{recap.next.length > 0 && (
+					<Section label={t("proactive.recap.next")} tone="next" fade={fade}>
+						<ol className="m-0 flex list-none flex-col gap-2 p-0">
+							{recap.next.map((n, i) => (
+								<NextLine
+									// biome-ignore lint/suspicious/noArrayIndexKey: 同上
+									key={i}
+									index={i}
+									next={n}
+									botId={live ? botId : undefined}
+									state={
+										n.suggestionId
+											? (states.get(n.suggestionId) ?? null)
+											: n.asks && !ended && live
+												? "pending"
+												: null
+									}
+									items={items}
+									fade={fade}
+								/>
+							))}
+						</ol>
+					</Section>
+				)}
+			</div>
 		</article>
+	);
+}
+
+/** 刊头右侧的一格数字。 */
+function Stat({
+	value,
+	label,
+	tone,
+}: {
+	value: number;
+	label: string;
+	tone: string;
+}): ReactNode {
+	return (
+		<div className="flex min-w-[52px] flex-col items-center border-border/70 border-l px-3 first:border-l-0">
+			<dd
+				className={`m-0 font-semibold text-[18px] tabular-nums leading-6 ${tone}`}
+			>
+				{value}
+			</dd>
+			<dt className="text-[11px] text-faint">{label}</dt>
+		</div>
 	);
 }
 
 function Section({
 	label,
 	count,
+	tone,
 	fade,
 	children,
 }: {
 	label: string;
 	count?: number;
+	tone: SectionTone;
 	fade: string;
 	children: ReactNode;
 }): ReactNode {
 	const id = useId();
 	return (
-		<section
-			aria-labelledby={id}
-			className={`mt-4 border-border border-t pt-3.5 ${fade}`}
-		>
+		<section aria-labelledby={id} className={`mt-5 ${fade}`}>
 			<h4
 				id={id}
-				className="m-0 mb-2.5 flex items-baseline gap-1.5 font-semibold text-muted text-xs"
+				className="m-0 mb-2 flex items-center gap-2 font-semibold text-[13px] text-fg"
 			>
+				<span
+					aria-hidden
+					className={`flex h-5 w-5 items-center justify-center rounded-md ${SECTION_BADGE[tone]}`}
+				>
+					<Icon name={SECTION_ICON[tone]} size={12} />
+				</span>
 				{label}
 				{count !== undefined && count > 1 && (
-					<span className="font-semibold text-faint tabular-nums">{count}</span>
+					<span className="font-medium text-faint text-xs tabular-nums">
+						{count}
+					</span>
 				)}
 			</h4>
 			{children}
@@ -378,11 +448,11 @@ function NextLine({
 	return (
 		<li
 			data-recap-next={n.suggestionId ?? ""}
-			className={`grid grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
+			className={`grid grid-cols-[22px_minmax(0,1fr)] gap-x-3 rounded-[10px] bg-inset/70 px-3 py-2.5 ring-1 ring-border/60 ring-inset ${fade}`}
 		>
 			<span
 				aria-hidden
-				className="text-right font-semibold text-[13px] text-accent-ink tabular-nums leading-6"
+				className="mt-px flex h-[22px] w-[22px] items-center justify-center rounded-full bg-accent font-semibold text-[12px] text-accent-fg tabular-nums"
 			>
 				{index + 1}
 			</span>
@@ -422,6 +492,7 @@ function PendingActions({ title }: { title: string }): ReactNode {
 		<div className={ACTIONS}>
 			<Button
 				size="sm"
+				variant="accent"
 				icon="play"
 				disabled
 				aria-label={t("proactive.recap.startLabel", { title })}
@@ -461,6 +532,7 @@ function NextActions({
 			<div className={ACTIONS}>
 				<Button
 					size="sm"
+					variant="accent"
 					icon="play"
 					disabled={busy || shown === "pending"}
 					aria-label={t("proactive.recap.startLabel", { title })}

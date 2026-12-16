@@ -1,11 +1,25 @@
 /* 回顾卡（RecapCard）样式，由 RecapCard.tsx 导入。
- * 非 Tailwind 文件：颜色只用原始变量。只有三件事：刊头下的双发丝线（一粗一细，日刊的版线）、流式中各段的淡入、
- * 导语没到时的占位。减少动态时都不动。 */
-.recap-rule {
-	height: 4px;
-	margin: 10px 0 14px;
-	border-top: 1px solid var(--line-strong);
-	border-bottom: 1px solid var(--line);
+ * 非 Tailwind 文件：颜色只用原始变量。刊头的强调色淡染与底边、导语左侧的强调竖线、流式中各段的淡入、导语没到时的占位。
+ * 减少动态时都不动。 */
+.recap-masthead {
+	background:
+		radial-gradient(
+			120% 140% at 0% 0%,
+			color-mix(in oklab, var(--brand) 14%, transparent),
+			transparent 62%
+		),
+		linear-gradient(
+			to bottom,
+			var(--accent-soft),
+			color-mix(in oklab, var(--accent-soft) 35%, var(--panel))
+		);
+	border-bottom: 1px solid color-mix(in oklab, var(--brand) 16%, var(--line));
+}
+
+.recap-lede {
+	padding-left: 12px;
+	border-left: 3px solid color-mix(in oklab, var(--brand) 55%, transparent);
+	border-radius: 1px;
 }
 
 /* 流式中新出现的段与条目：只动 opacity 与 transform */
