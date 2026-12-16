@@ -601,7 +601,7 @@
 		"noMcpResources": "Nothing to mention: no connected MCP server offers resources (@int references resources, not tools)",
 		"noSecrets": "No saved secrets yet",
 		"needsThread": "Available once you are in a thread",
-		"homeHint": "Files, models and more are available in a thread; press Tab for Secrets",
+		"homeHint": "Files, models and more are available in a thread; press Tab for Chat or Secrets",
 		"createSecret": "New secret…",
 		"createSecretNamed": "New secret named “{{name}}”…",
 		"secretScope": {

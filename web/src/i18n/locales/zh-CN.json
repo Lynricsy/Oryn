@@ -601,7 +601,7 @@
 		"noMcpResources": "没有可提及的集成：已连接的 MCP 服务器都没有提供资源（@int 只能引用资源，不含工具）",
 		"noSecrets": "还没有保存的密钥",
 		"needsThread": "进入线程后可用",
-		"homeHint": "文件、模型等类别进入线程后可用；按 Tab 切到密钥",
+		"homeHint": "文件、模型等类别进入线程后可用；按 Tab 切到线程或密钥",
 		"createSecret": "新建密钥…",
 		"createSecretNamed": "将“{{name}}”作为名字新建密钥…",
 		"secretScope": {

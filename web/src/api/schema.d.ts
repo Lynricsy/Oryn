@@ -1744,6 +1744,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mentionable-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 首页输入框（还没有线程）能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+         * @description 按将要新建的对话计算，与它建好后 `GET threads/{id}/mentionable-threads` 的范围一致或更窄，列出的线程建好后一定读得到。
+         *     `target=assistant`：全局助手（主 Bot）的对话，全部工作线程，`projectId` 与 `linkedProjectId` 不看。
+         *     `target=work`：主人在首页新建的工作线程（没有父线程、不在全自动 orb 上、不属于 Space），列同项目的工作线程，
+         *     以及 `linkedProjectId` 里属于该项目、未归档的关联项目的工作线程（新 orb 将要挂载的）；没有 `projectId` 时为空。
+         *     全自动 orb 上的线程与 runner 线程不列。排序、`q` 与条数上限同 `GET threads/{id}/mentionable-threads`。不唤醒任何 orb。
+         */
+        get: operations["listNewThreadMentionableThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/attachments": {
         parameters: {
             query?: never;
@@ -23187,6 +23211,36 @@ export interface operations {
             path: {
                 id: components["parameters"]["ThreadIdPath"];
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 线程 id */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionableThreadList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listNewThreadMentionableThreads: {
+        parameters: {
+            query?: {
+                /** @description 将要新建的对话；省略 = `work` */
+                target?: "work" | "assistant";
+                /** @description 工作线程所属项目 */
+                projectId?: components["schemas"]["ProjectId"];
+                /** @description 新 orb 将要挂载的关联项目（可重复）；复用已有 orb 的执行位置（box、runner）不传 */
+                linkedProjectId?: components["schemas"]["ProjectId"][];
+                /** @description 标题须包含的文字（不区分大小写）；省略或空 = 不过滤 */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

@@ -131,21 +131,12 @@ type uriThread struct {
 // 都不含已归档的线程与协调对话。先按 q 过滤标题（不区分大小写，空 = 不过滤）、按最近活动排序（不看置顶），再取前
 // maxThreadList 条，所以再旧的线程也能按标题搜到。
 func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q string) ([]uriThread, error) {
-	items := []uriThread{}
 	if caller.Kind == threads.KindWork {
-		list, err := s.pullableThreads(ctx, caller, q)
+		sc, err := s.scopeOf(ctx, caller)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range list {
-			t := r.Thread
-			at := t.UpdatedAt
-			if t.LastMessageAt != nil {
-				at = *t.LastMessageAt
-			}
-			items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: t.State, Relation: r.Relation, UpdatedAt: at})
-		}
-		return items, nil
+		return s.pullableItems(ctx, sc, q)
 	}
 	f := threads.ListFilter{}
 	space := caller.Kind == threads.KindSpace
@@ -158,6 +149,30 @@ func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q st
 	case s.threadBotID(ctx, caller.ID) != bots.PrimaryID:
 		f.OriginBot = s.threadBotID(ctx, caller.ID)
 	}
+	return s.coordMentionable(ctx, f, space, q)
+}
+
+// pullableItems 是 pullableIn 的结果写成 `thread://` 列表项。
+func (s *Service) pullableItems(ctx context.Context, sc pullScope, q string) ([]uriThread, error) {
+	list, err := s.pullableIn(ctx, sc, q)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]uriThread, 0, len(list))
+	for _, r := range list {
+		t := r.Thread
+		at := t.UpdatedAt
+		if t.LastMessageAt != nil {
+			at = *t.LastMessageAt
+		}
+		items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: t.State, Relation: r.Relation, UpdatedAt: at})
+	}
+	return items, nil
+}
+
+// coordMentionable 是协调对话（Space 协调者、全局助手、其它 Bot）的候选：f 筛出的工作线程，space 时去掉 runner 线程。
+func (s *Service) coordMentionable(ctx context.Context, f threads.ListFilter, space bool, q string) ([]uriThread, error) {
+	items := []uriThread{}
 	list, err := s.th.List(ctx, f)
 	if err != nil {
 		return nil, err
@@ -208,11 +223,60 @@ func (s *Service) MentionableThreads(ctx context.Context, threadID, q string) ([
 	if err != nil {
 		return nil, err
 	}
+	return uriIDs(items), nil
+}
+
+// NewThreadMention 是首页输入框将要新建的对话（`GET mentionable-threads`）。
+type NewThreadMention struct {
+	// Assistant：新建全局助手（主 Bot）的对话；其余字段不看
+	Assistant bool
+	// ProjectID：工作线程所属项目（空 = 不属于项目）
+	ProjectID string
+	// LinkedProjectIDs：新 orb 将要挂载的关联项目（M53）；只认 ProjectID 的未归档关联，其余忽略
+	LinkedProjectIDs []string
+}
+
+// NewThreadMentionable 是首页输入框 `@` 线程作用域的候选：按将要创建的对话算出的 mentionableThreads，所以选中的线程
+// 在对话建好后读得到。全局助手同其对话（全部工作线程）；工作线程由主人在首页新建，没有父线程、不在全自动 orb 上、不属于
+// Space，可提及同项目与所挂关联项目的线程。复用已有 orb 的执行位置（box、runner）不传挂载，只列同项目的线程（保守子集）。
+func (s *Service) NewThreadMentionable(ctx context.Context, p NewThreadMention, q string) ([]string, error) {
+	q = strings.TrimSpace(q)
+	if p.Assistant {
+		items, err := s.coordMentionable(ctx, threads.ListFilter{}, false, q)
+		if err != nil {
+			return nil, err
+		}
+		return uriIDs(items), nil
+	}
+	sc := pullScope{c: db.Thread{Kind: threads.KindWork}}
+	if p.ProjectID != "" {
+		sc.c.ProjectID = &p.ProjectID
+		if len(p.LinkedProjectIDs) > 0 {
+			links, err := s.st.Q.ListProjectLinks(ctx, p.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			for _, l := range links {
+				if l.ArchivedAt == nil && slices.Contains(p.LinkedProjectIDs, l.LinkedProjectID) {
+					sc.mounts = append(sc.mounts, l.LinkedProjectID)
+				}
+			}
+		}
+	}
+	items, err := s.pullableItems(ctx, sc, q)
+	if err != nil {
+		return nil, err
+	}
+	return uriIDs(items), nil
+}
+
+// uriIDs 取列表项的线程 id。
+func uriIDs(items []uriThread) []string {
 	ids := make([]string, len(items))
 	for i, it := range items {
 		ids[i] = strings.TrimPrefix(it.URL, "thread://")
 	}
-	return ids, nil
+	return ids
 }
 
 // listThreadURI 列出调用方可读的线程（mentionableThreads 的前 maxURIList 条）。

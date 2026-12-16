@@ -12,6 +12,7 @@ import {
 	type MentionCandidate,
 	mentionableThreads,
 	mentionScopeToken,
+	mentionSources,
 	mentionTokenSpec,
 	mentionTrigger,
 	nextMentionScope,
@@ -92,10 +93,16 @@ describe("作用域", () => {
 		expect(nextMentionScope("secrets", 1)).toBe("files");
 		expect(nextMentionScope(undefined, -1)).toBe("secrets");
 		expect(nextMentionScope("files", -1)).toBe("secrets");
-		// 首页只有 Secrets 可用：两个方向都直接到 Secrets
+		// 没有 Chat 候选的首页只有 Secrets 可用：两个方向都直接到 Secrets
 		const home = (s: string) => s === "secrets";
 		expect(nextMentionScope(undefined, 1, home)).toBe("secrets");
 		expect(nextMentionScope("models", -1, home)).toBe("secrets");
+		// 首页有 Chat 候选：只在 Chat 与 Secrets 之间轮换
+		const homeChat = (s: string) => s === "secrets" || s === "chat";
+		expect(nextMentionScope(undefined, 1, homeChat)).toBe("chat");
+		expect(nextMentionScope("chat", 1, homeChat)).toBe("secrets");
+		expect(nextMentionScope("secrets", 1, homeChat)).toBe("chat");
+		expect(nextMentionScope(undefined, -1, homeChat)).toBe("secrets");
 	});
 });
 
@@ -358,6 +365,68 @@ describe("列表组装", () => {
 		).toEqual(["secrets:@s:gh", "secrets:@s:npm"]);
 		expect(buildMentionEntries({ ...base, scope: "files" })).toEqual([]);
 		expect(buildMentionEntries({ ...base, scope: "models" })).toEqual([]);
+	});
+
+	it("首页的线程候选：Chat 作用域全列；不限作用域有输入时先附至多 3 条，再列密钥", () => {
+		const threads = ["a", "b", "c", "d"].map((x) =>
+			cand("chat", `thread://T-${x}`, x),
+		);
+		const base = { inThread: false, core, secrets, threads, canCreate: true };
+		expect(
+			buildMentionEntries({ ...base, scope: "chat", typed: "" }).map(
+				(e) => e.key,
+			),
+		).toEqual(threads.map((c) => `chat:${c.value}`));
+		expect(
+			buildMentionEntries({ ...base, scope: undefined, typed: "x" }).map(
+				(e) => e.key,
+			),
+		).toEqual([
+			"chat:thread://T-a",
+			"chat:thread://T-b",
+			"chat:thread://T-c",
+			"secrets:@s:gh",
+			"secrets:@s:npm",
+		]);
+		// 空查询的不限作用域只列密钥（线程要 Tab 进 Chat）
+		expect(
+			buildMentionEntries({ ...base, scope: undefined, typed: "" }).map(
+				(e) => e.key,
+			),
+		).toEqual(["secrets:@s:gh", "secrets:@s:npm"]);
+	});
+
+	it("数据源：首页 Chat 只在有候选来源时取；线程里不限作用域有输入才混排", () => {
+		const src = (o: Partial<Parameters<typeof mentionSources>[0]>) =>
+			mentionSources({
+				inThread: false,
+				chat: false,
+				scope: undefined,
+				typed: "",
+				...o,
+			});
+		expect(src({ scope: "chat" })).toEqual({
+			core: false,
+			secrets: false,
+			threads: false,
+		});
+		expect(src({ scope: "chat", chat: true }).threads).toBe(true);
+		expect(src({ chat: true, typed: "q" })).toEqual({
+			core: false,
+			secrets: true,
+			threads: true,
+		});
+		expect(src({ chat: true }).threads).toBe(false);
+		expect(src({ scope: "files", chat: true })).toEqual({
+			core: false,
+			secrets: false,
+			threads: false,
+		});
+		expect(src({ inThread: true, chat: true, typed: "q" })).toEqual({
+			core: true,
+			secrets: true,
+			threads: true,
+		});
 	});
 
 	it("线程：Files 作用域只留文件类；不限作用域有输入时附至多 3 条密钥", () => {

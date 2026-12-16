@@ -184,7 +184,7 @@ export function mentionScopeToken(
 
 /**
  * Tab（`step` 1）/ Shift+Tab（-1）的下一个作用域：不限时 Tab 进第一个、Shift+Tab 进最后一个，两端回绕。
- * `available` 给出时跳过不可用的作用域（首页只有 Secrets）；全不可用时原样按顺序走。
+ * `available` 给出时跳过不可用的作用域（首页只有 Chat 与 Secrets）；全不可用时原样按顺序走。
  */
 export function nextMentionScope(
 	scope: MentionScopeId | undefined,
@@ -474,8 +474,9 @@ export const MIXED_THREAD_CAP = 3;
 export const THREAD_LIST_CAP = 50;
 
 /**
- * 输入框所在线程能提及的线程（Chat 作用域）：`ids` 是控制面按读取 / 联系范围算好的候选
- * （`GET threads/{id}/mentionable-threads`，新的在前，见 docs/protocol.md「线程提及」），这里只按侧栏同一份线程索引
+ * 输入框所在线程能提及的线程（Chat 作用域）：`ids` 是控制面按读取 / 联系范围算好的候选（线程里
+ * `GET threads/{id}/mentionable-threads`，首页按将要新建的对话 `GET mentionable-threads`；新的在前，见 docs/protocol.md
+ * 「线程提及」），这里只按侧栏同一份线程索引
  * 补齐标题与状态（索引里没有的跳过），`typed` 按标题过滤（不区分大小写），最多 `limit` 条。
  */
 export function mentionableThreads(
@@ -509,18 +510,27 @@ export function threadCandidate(
 	};
 }
 
-/** 当前作用域需要哪些数据源（`threads`：输入框所在线程能提及的线程，见 {@link mentionableThreads}）。 */
+/**
+ * 当前作用域需要哪些数据源（`threads`：输入框能提及的线程，见 {@link mentionableThreads}）。`inThread`：有线程（Core 候选
+ * 可用）；`chat`：线程候选可用（线程里总是可用，首页按将要新建的对话由控制面算）。
+ */
 export function mentionSources(o: {
 	inThread: boolean;
+	chat: boolean;
 	scope: MentionScopeId | undefined;
 	typed: string;
 }): { core: boolean; secrets: boolean; threads: boolean } {
 	if (o.scope === "secrets")
 		return { core: false, secrets: true, threads: false };
-	if (!o.inThread)
-		return { core: false, secrets: o.scope === undefined, threads: false };
-	if (o.scope === "chat") return { core: false, secrets: false, threads: true };
+	if (o.scope === "chat")
+		return { core: false, secrets: false, threads: o.chat };
 	const mixed = o.scope === undefined && o.typed.trim() !== "";
+	if (!o.inThread)
+		return {
+			core: false,
+			secrets: o.scope === undefined,
+			threads: o.chat && mixed,
+		};
 	return { core: true, secrets: mixed, threads: mixed };
 }
 
@@ -531,7 +541,8 @@ export function mentionSources(o: {
  * - 线程里其它作用域：Core 候选（Files 作用域只留文件类，Core 对非空的裸 `@查询` 会混排）；Core 的 chat 类候选
  *   （orb 上的 omp 会话与本机 agent，在 Oryn 里没有意义）一律不列，`@chat:` 跳转行保留；
  *   不限作用域且有输入时再附最多 {@link MIXED_THREAD_CAP} 条线程与 {@link MIXED_SECRET_CAP} 条密钥；
- * - 首页（不在线程里）：不限作用域列匹配的密钥，其它作用域为空（界面提示「进入线程后可用」）。
+ * - 首页（不在线程里）：不限作用域时有输入先附最多 {@link MIXED_THREAD_CAP} 条线程，再列匹配的密钥；Files 等要 Core 的
+ *   作用域为空（界面提示「进入线程后可用」）。
  */
 export function buildMentionEntries(o: {
 	inThread: boolean;
@@ -560,13 +571,17 @@ export function buildMentionEntries(o: {
 		for (const s of o.secrets ?? []) out.push(cand(s));
 		return out;
 	}
-	if (!o.inThread) {
-		if (o.scope === undefined)
-			for (const s of o.secrets ?? []) out.push(cand(s));
-		return out;
-	}
 	if (o.scope === "chat") {
 		for (const c of o.threads ?? []) out.push(cand(c));
+		return out;
+	}
+	if (!o.inThread) {
+		if (o.scope === undefined) {
+			if (o.typed.trim() !== "")
+				for (const c of (o.threads ?? []).slice(0, MIXED_THREAD_CAP))
+					out.push(cand(c));
+			for (const s of o.secrets ?? []) out.push(cand(s));
+		}
 		return out;
 	}
 	const want = o.scope && mentionScope(o.scope).category;

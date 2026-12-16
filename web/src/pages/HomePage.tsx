@@ -438,8 +438,12 @@ export function HomePage(): ReactNode {
 			?.fullName,
 		insertToken: tok.insertToken,
 	});
-	// `@` 提及调色板：首页还没有线程，只有 Secrets 作用域（其它作用域提示进入线程后可用）
+	// `@` 提及调色板：首页还没有线程，只有 Chat 与 Secrets 作用域（其它作用域提示进入线程后可用）；Chat 按将要新建的
+	// 对话列候选：全局助手同其对话，工作线程同项目 + 新 orb 要挂的关联项目（box、runner 时 linkedChecked 为空）
 	const mention = useMentionMenu({
+		newThread: assistantTarget
+			? { target: "assistant" }
+			: { target: "work", projectId, linkedProjectIds: linkedChecked },
 		projectId: assistantTarget ? undefined : projectId,
 		text: prompt,
 		caret,

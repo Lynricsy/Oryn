@@ -2488,6 +2488,33 @@ export class MockServer {
 				.map((t) => t.id);
 			return json({ threadIds } satisfies Schemas["MentionableThreadList"]);
 		}
+		// 首页输入框的线程候选（同 orynd `listNewThreadMentionableThreads`）：全局助手列全部工作线程；工作线程列同项目与
+		// 所挂关联项目的（全自动 orb 上的、runner 线程不列；mock 不校验关联关系）
+		if (p === "mentionable-threads" && m === "GET") {
+			const assistant = url.searchParams.get("target") === "assistant";
+			const projectId = url.searchParams.get("projectId") ?? "";
+			const projects = projectId
+				? new Set([projectId, ...url.searchParams.getAll("linkedProjectId")])
+				: new Set<string>();
+			const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+			const at = (t: Thread) => t.lastMessageAt ?? t.updatedAt;
+			const threadIds = [...this.threads.values()]
+				.filter(
+					(t) =>
+						(t.kind ?? "work") === "work" &&
+						!t.archivedAt &&
+						(!q || t.title.toLowerCase().includes(q)) &&
+						(assistant ||
+							(!t.cwd &&
+								!!t.projectId &&
+								projects.has(t.projectId) &&
+								!(t.orbId && this.orbs.get(t.orbId)?.automation))),
+				)
+				.sort((a, b) => at(b) - at(a))
+				.slice(0, 100)
+				.map((t) => t.id);
+			return json({ threadIds } satisfies Schemas["MentionableThreadList"]);
+		}
 		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
 		if (p === "slash-commands" && m === "GET")
 			return json({

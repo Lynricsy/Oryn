@@ -169,3 +169,37 @@ func (s *Server) ListMentionableThreads(w http.ResponseWriter, r *http.Request, 
 	}
 	WriteJSON(w, http.StatusOK, apigen.MentionableThreadList{ThreadIds: ids})
 }
+
+// ListNewThreadMentionableThreads 对应 `GET mentionable-threads`：首页输入框（还没有线程）`@` 线程作用域的候选
+// （见 coord.NewThreadMentionable）。
+func (s *Server) ListNewThreadMentionableThreads(w http.ResponseWriter, r *http.Request, params apigen.ListNewThreadMentionableThreadsParams) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	if params.Target != nil && !params.Target.Valid() {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "target 须为 work / assistant")
+		return
+	}
+	if len(params.LinkedProjectID) > 8 {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "linkedProjectId 至多 8 个")
+		return
+	}
+	p := coord.NewThreadMention{
+		Assistant:        params.Target != nil && *params.Target == apigen.ListNewThreadMentionableThreadsParamsTargetAssistant,
+		LinkedProjectIDs: params.LinkedProjectID,
+	}
+	if params.ProjectID != nil {
+		p.ProjectID = *params.ProjectID
+	}
+	var q string
+	if params.Q != nil {
+		q = *params.Q
+	}
+	ids, err := svc.NewThreadMentionable(r.Context(), p, q)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.MentionableThreadList{ThreadIds: ids})
+}

@@ -7,7 +7,8 @@
  * `GET /api/v1/threads/{id}/mentionable-threads`（与读取 / 联系范围一致，标题取侧栏线程索引，见 `mentionableThreads`），
  * 选中插入 `thread://<id>`，agent 经控制面读取（见 docs/protocol.md「线程提及」）；Secrets 作用域来自 Oryn 的对话密钥接口
  * `GET /api/v1/chat-secrets?projectId=`（键 `["chat-secrets", projectId]`，与设置页、粘贴保存共享缓存）。
- * 首页（没有 threadId）只有 Secrets 可用，其它作用域显示「进入线程后可用」。MCP 作用域只有资源（Core 不列工具），
+ * 首页（没有 threadId）只有 Chat 与 Secrets 可用：Chat 按将要新建的对话（`newThread`）问控制面
+ * `GET /api/v1/mentionable-threads`，其它作用域显示「进入线程后可用」。MCP 作用域只有资源（Core 不列工具），
  * 没有服务器提供资源时空列表写明这一点。
  *
  * 作用域：语法指明的（`@m:` 等命名空间、`@./` 等路径、`@#`）就是当前作用域；裸 `@查询` 不限作用域（Core 混排，Files 在前），
@@ -15,8 +16,8 @@
  *
  * 键盘（菜单打开时，IME 组字中的按键一律不处理）：
  * - Tab / Shift+Tab：`@` 或作用域记号之后什么都没输入、且没用方向键挑过行时，切到下一个 / 上一个作用域
- *   （不限 → Files → Models → … → Secrets → Files，两端回绕；Shift+Tab 从不限进 Secrets；首页跳过要线程的作用域，
- *   Tab 直接进 Secrets）；否则 Tab 同 Enter。
+ *   （不限 → Files → Models → … → Secrets → Files，两端回绕；Shift+Tab 从不限进 Secrets；首页跳过要 Core 的作用域，
+ *   只在 Chat 与 Secrets 之间轮换）；否则 Tab 同 Enter。
  * - ↑ / ↓：循环移动高亮；Enter（无 Shift）或 Tab：选中高亮项。
  * - Backspace：处在某个作用域且什么都没输入时，退回不限作用域（`@m:` → `@`、取消 Files 钉住），不删字。
  * - Esc：只关菜单，文本再变化后重新允许打开。
@@ -37,7 +38,7 @@
  * ```
  * 面板与列表项的样式与 `/` 命令菜单、`#` 引用菜单一致。
  */
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -78,9 +79,21 @@ import { useIndex } from "../../state/stores";
 const DEBOUNCE_MS = 120;
 const NO_THREADS: Readonly<Record<string, Thread>> = {};
 
+/** 首页将要新建的对话：决定 Chat 作用域的候选（`GET /api/v1/mentionable-threads`）。 */
+export type NewThreadMention =
+	| { target: "assistant" }
+	| {
+			target: "work";
+			projectId?: string;
+			/** 新 orb 将要挂载的关联项目；复用已有 orb 的执行位置（box、runner）不传 */
+			linkedProjectIds?: readonly string[];
+	  };
+
 export interface MentionMenuOptions {
-	/** 线程输入框传线程 id；首页新建线程不传（只有 Secrets 作用域可用） */
+	/** 线程输入框传线程 id；首页新建线程不传（只有 Chat 与 Secrets 作用域可用） */
 	threadId?: string | null;
+	/** 首页（没有 threadId）将要新建的对话；不传时首页的 Chat 作用域也不可用 */
+	newThread?: NewThreadMention;
 	/** 当前项目：密钥列表带上该项目的项目级密钥 */
 	projectId?: string | null;
 	text: string;
@@ -121,8 +134,15 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 	const open = trig !== null && dismissedAt === null;
 
 	const threadId = o.threadId || null;
+	const newThread = threadId === null ? o.newThread : undefined;
+	const chat = threadId !== null || newThread !== undefined;
 	const typed = trig?.typed ?? "";
-	const sources = mentionSources({ inThread: threadId !== null, scope, typed });
+	const sources = mentionSources({
+		inThread: threadId !== null,
+		chat,
+		scope,
+		typed,
+	});
 
 	const token = trig?.raw ?? "";
 	const debounced = useDebounced(token, DEBOUNCE_MS);
@@ -171,19 +191,49 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 	const threadQ = typed.trim();
 	const debouncedThreadQ = useDebounced(threadQ, DEBOUNCE_MS);
 	const threadsQuery = useQuery({
-		queryKey: ["mentionable-threads", threadId, debouncedThreadQ],
-		enabled: open && sources.threads && threadId !== null,
+		queryKey: ["mentionable-threads", threadId, newThread, debouncedThreadQ],
+		enabled: open && sources.threads,
 		staleTime: 30_000,
 		placeholderData: keepPreviousData,
-		queryFn: () =>
-			unwrap(
-				api.GET("/api/v1/threads/{id}/mentionable-threads", {
-					params: {
-						path: { id: threadId ?? "" },
-						query: debouncedThreadQ ? { q: debouncedThreadQ } : {},
-					},
-				}),
-			),
+		queryFn:
+			threadId !== null
+				? () =>
+						unwrap(
+							api.GET("/api/v1/threads/{id}/mentionable-threads", {
+								params: {
+									path: { id: threadId },
+									query: debouncedThreadQ ? { q: debouncedThreadQ } : {},
+								},
+							}),
+						)
+				: newThread
+					? // 首页：按将要新建的对话算
+						() =>
+							unwrap(
+								api.GET("/api/v1/mentionable-threads", {
+									params: {
+										query: {
+											...(newThread.target === "work"
+												? {
+														target: "work",
+														...(newThread.projectId
+															? { projectId: newThread.projectId }
+															: {}),
+														...(newThread.linkedProjectIds?.length
+															? {
+																	linkedProjectId: [
+																		...newThread.linkedProjectIds,
+																	],
+																}
+															: {}),
+													}
+												: { target: "assistant" }),
+											...(debouncedThreadQ ? { q: debouncedThreadQ } : {}),
+										},
+									},
+								}),
+							)
+					: skipToken,
 	});
 	const threadsSettled =
 		debouncedThreadQ === threadQ &&
@@ -277,12 +327,14 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			return handled();
 		}
 		if (e.key === "Tab" && trig.typed === "" && (e.shiftKey || !chosen)) {
-			// 首页跳过要线程的作用域，Tab 直接到 Secrets
+			// 首页跳过要 Core 的作用域，只在 Chat（可用时）与 Secrets 之间轮换
 			setScope(
 				nextMentionScope(
 					scope,
 					e.shiftKey ? -1 : 1,
-					threadId === null ? (s) => s === "secrets" : undefined,
+					threadId === null
+						? (s) => s === "secrets" || (s === "chat" && chat)
+						: undefined,
 				),
 			);
 			return handled();
@@ -331,6 +383,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 				scope={scope}
 				typed={typed}
 				inThread={threadId !== null}
+				chat={chat}
 				secretsEmpty={
 					sources.secrets && secretsSettled && matchedSecrets.length === 0
 				}
@@ -350,6 +403,7 @@ function MentionMenu({
 	scope,
 	typed,
 	inThread,
+	chat,
 	secretsEmpty,
 	onPick,
 	onScope,
@@ -360,6 +414,7 @@ function MentionMenu({
 	scope: MentionScopeId | undefined;
 	typed: string;
 	inThread: boolean;
+	chat: boolean;
 	secretsEmpty: boolean;
 	onPick: (e: MentionEntry) => void;
 	onScope: (s: MentionScopeId) => void;
@@ -372,7 +427,8 @@ function MentionMenu({
 			?.querySelector<HTMLElement>("[aria-selected=true]")
 			?.scrollIntoView?.({ block: "nearest" });
 	}, [active]);
-	const unavailable = (s: MentionScopeId) => !inThread && s !== "secrets";
+	const unavailable = (s: MentionScopeId) =>
+		!inThread && s !== "secrets" && !(s === "chat" && chat);
 	// 不限作用域的混排：每个类别前加一行小标题
 	const mixed =
 		scope === undefined &&
