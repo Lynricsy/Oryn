@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,10 +105,47 @@ func (s *Service) pullSource(ctx context.Context, c db.Thread, targetID string) 
 
 var errPullDenied = ctlErr(CodeForbidden, "only threads of the same project or Space, of projects whose repositories this orb mounts, and this thread's parent and children, can be pulled from")
 
+// pullScope 是判定工作线程 c 与别的线程关系所需的调用方事实：c 本身、c 所在 orb 是否全自动、c 的 orb 挂载的关联项目（M53）。
+// 首页新建对话时线程还不存在，由 NewThreadMentionable 按将要创建的线程给出。
+type pullScope struct {
+	c      db.Thread
+	auto   bool
+	mounts []string
+}
+
+// scopeOf 读出已有工作线程 c 的 pullScope（没有 orb 时既不全自动也没有挂载）。
+func (s *Service) scopeOf(ctx context.Context, c db.Thread) (pullScope, error) {
+	auto, err := s.automationThread(ctx, c)
+	if err != nil {
+		return pullScope{}, err
+	}
+	sc := pullScope{c: c, auto: auto}
+	if c.OrbID == nil {
+		return sc, nil
+	}
+	rows, err := s.st.Q.ListOrbRepos(ctx, *c.OrbID)
+	if err != nil {
+		return pullScope{}, err
+	}
+	for _, r := range rows {
+		sc.mounts = append(sc.mounts, r.ProjectID)
+	}
+	return sc, nil
+}
+
 // pullRelation 判定 c 能否取 t 的改动，能取时返回关系：范围同 threadRelation，另外跑在 runner 上的线程一律不作目标（不把
 // 主人机器上的未提交内容搬进 orb）→ runner_unsupported。
 func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
-	rel, err := s.threadRelation(ctx, c, t)
+	sc, err := s.scopeOf(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	return s.pullRelationIn(ctx, sc, t)
+}
+
+// pullRelationIn 同 pullRelation，调用方事实已读出。
+func (s *Service) pullRelationIn(ctx context.Context, sc pullScope, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
+	rel, err := s.relationIn(ctx, sc, t)
 	if err != nil {
 		return "", err
 	}
@@ -128,6 +166,16 @@ func (s *Service) pullRelation(ctx context.Context, c, t db.Thread) (apigen.Link
 // 同一 Space、关联中第一个成立的；关联 = c 的 orb 挂载了 t 的项目，单向生效）；t 不是工作线程、是 c 自己或都不成立时为空。
 // 平级（同项目 / 同 Space / 关联）有一条例外：全自动 orb 上的线程（入口可能由不可信输入驱动）只与亲属互通 → forbidden。
 func (s *Service) threadRelation(ctx context.Context, c, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
+	sc, err := s.scopeOf(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	return s.relationIn(ctx, sc, t)
+}
+
+// relationIn 同 threadRelation，调用方事实已读出。
+func (s *Service) relationIn(ctx context.Context, sc pullScope, t db.Thread) (apigen.LinkCtlThreadListItemRelation, error) {
+	c := sc.c
 	if t.Kind != threads.KindWork || t.ID == c.ID {
 		return "", nil
 	}
@@ -141,45 +189,24 @@ func (s *Service) threadRelation(ctx context.Context, c, t db.Thread) (apigen.Li
 		rel = apigen.ThreadRelationProject
 	case c.SpaceID != nil && t.SpaceID != nil && *c.SpaceID == *t.SpaceID:
 		rel = apigen.ThreadRelationSpace
-	default:
-		linked, err := s.orbMounts(ctx, c, t.ProjectID)
-		if err != nil {
-			return "", err
-		}
-		if !linked {
-			return "", nil
-		}
+	case t.ProjectID != nil && slices.Contains(sc.mounts, *t.ProjectID):
 		rel = apigen.ThreadRelationLinked
+	default:
+		return "", nil
 	}
 	if rel == apigen.ThreadRelationProject || rel == apigen.ThreadRelationSpace || rel == apigen.ThreadRelationLinked {
-		for _, x := range []db.Thread{c, t} {
-			auto, err := s.automationThread(ctx, x)
-			if err != nil {
+		auto := sc.auto
+		if !auto {
+			var err error
+			if auto, err = s.automationThread(ctx, t); err != nil {
 				return "", err
 			}
-			if auto {
-				return "", ctlErr(CodeForbidden, "threads started by automation can only reach, and be reached by, their parent and children")
-			}
+		}
+		if auto {
+			return "", ctlErr(CodeForbidden, "threads started by automation can only reach, and be reached by, their parent and children")
 		}
 	}
 	return rel, nil
-}
-
-// orbMounts 报告 c 的 orb 是否挂载了 projectID 的仓库（M53；projectID 为 nil 或 c 没有 orb 时为假）。
-func (s *Service) orbMounts(ctx context.Context, c db.Thread, projectID *string) (bool, error) {
-	if projectID == nil || c.OrbID == nil {
-		return false, nil
-	}
-	rows, err := s.st.Q.ListOrbRepos(ctx, *c.OrbID)
-	if err != nil {
-		return false, err
-	}
-	for _, r := range rows {
-		if r.ProjectID == *projectID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // maxThreadList 是 thread.list 一次列出的线程上限。
@@ -217,16 +244,29 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 // refs.list 的 thread 类（RefThreads）与 `@` 线程候选（mentionableThreads）共用。q 非空时只留标题包含它的（不区分大小写）；
 // 为了在上限之前过滤，这时 SQL 不设上限，由这里数够为止。
 func (s *Service) pullableThreads(ctx context.Context, c db.Thread, q string) ([]refs.Related, error) {
-	auto, err := s.automationThread(ctx, c)
+	sc, err := s.scopeOf(ctx, c)
 	if err != nil {
 		return nil, err
 	}
+	return s.pullableIn(ctx, sc, q)
+}
+
+// pullableIn 同 pullableThreads，调用方事实已读出（首页新建对话用将要创建的线程的事实）。
+func (s *Service) pullableIn(ctx context.Context, sc pullScope, q string) ([]refs.Related, error) {
+	c := sc.c
 	lim := int64(maxThreadList)
 	if q != "" {
 		lim = -1 // SQLite：LIMIT -1 = 不设上限
 	}
+	mounts := []byte("[]")
+	if len(sc.mounts) > 0 {
+		var err error
+		if mounts, err = json.Marshal(sc.mounts); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := s.st.Q.ListThreadPullCandidates(ctx, db.ListThreadPullCandidatesParams{ID: c.ID, ParentID: derefStr(c.ParentThreadID),
-		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), OrbID: derefStr(c.OrbID), Lim: lim})
+		Siblings: !sc.auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), MountedProjectIds: string(mounts), Lim: lim})
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +278,7 @@ func (s *Service) pullableThreads(ctx context.Context, c db.Thread, q string) ([
 		if !titleMatches(t.Title, q) {
 			continue
 		}
-		rel, err := s.pullRelation(ctx, c, t)
+		rel, err := s.pullRelationIn(ctx, sc, t)
 		var ce *link.CtlError
 		if errors.As(err, &ce) {
 			continue

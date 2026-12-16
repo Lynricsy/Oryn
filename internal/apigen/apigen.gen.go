@@ -7523,6 +7523,24 @@ func (e ExportBotParamsMemory) Valid() bool {
 	}
 }
 
+// Defines values for ListNewThreadMentionableThreadsParamsTarget.
+const (
+	ListNewThreadMentionableThreadsParamsTargetAssistant ListNewThreadMentionableThreadsParamsTarget = "assistant"
+	ListNewThreadMentionableThreadsParamsTargetWork      ListNewThreadMentionableThreadsParamsTarget = "work"
+)
+
+// Valid indicates whether the value is a known member of the ListNewThreadMentionableThreadsParamsTarget enum.
+func (e ListNewThreadMentionableThreadsParamsTarget) Valid() bool {
+	switch e {
+	case ListNewThreadMentionableThreadsParamsTargetAssistant:
+		return true
+	case ListNewThreadMentionableThreadsParamsTargetWork:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListOwnerMemoryFactsParamsType.
 const (
 	Observation ListOwnerMemoryFactsParamsType = "observation"
@@ -22540,6 +22558,24 @@ type SearchMemoryParams struct {
 	ProjectID *ProjectID `form:"projectId,omitempty" json:"projectId,omitempty"`
 }
 
+// ListNewThreadMentionableThreadsParams defines parameters for ListNewThreadMentionableThreads.
+type ListNewThreadMentionableThreadsParams struct {
+	// Target 将要新建的对话；省略 = `work`
+	Target *ListNewThreadMentionableThreadsParamsTarget `form:"target,omitempty" json:"target,omitempty"`
+
+	// ProjectID 工作线程所属项目
+	ProjectID *ProjectID `form:"projectId,omitempty" json:"projectId,omitempty"`
+
+	// LinkedProjectID 新 orb 将要挂载的关联项目（可重复）；复用已有 orb 的执行位置（box、runner）不传
+	LinkedProjectID []ProjectID `form:"linkedProjectId,omitempty" json:"linkedProjectId,omitempty"`
+
+	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// ListNewThreadMentionableThreadsParamsTarget defines parameters for ListNewThreadMentionableThreads.
+type ListNewThreadMentionableThreadsParamsTarget string
+
 // GetModelCatalogParams defines parameters for GetModelCatalog.
 type GetModelCatalogParams struct {
 	// Refresh 为真时强制重新运行
@@ -27847,6 +27883,9 @@ type ServerInterface interface {
 	// GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
 	// (GET /api/v1/memory/usage)
 	GetMemoryUsage(w http.ResponseWriter, r *http.Request)
+	// ListNewThreadMentionableThreads 首页输入框（还没有线程）能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+	// (GET /api/v1/mentionable-threads)
+	ListNewThreadMentionableThreads(w http.ResponseWriter, r *http.Request, params ListNewThreadMentionableThreadsParams)
 	// GetModelCatalog 中央模型目录（控制面用钉住的 Oryn Core 运行 `omp models --json --kind all` 得到，不唤醒任何 orb）
 	// (GET /api/v1/models/catalog)
 	GetModelCatalog(w http.ResponseWriter, r *http.Request, params GetModelCatalogParams)
@@ -30370,6 +30409,12 @@ func (_ Unimplemented) ForgetMemoryThread(w http.ResponseWriter, r *http.Request
 // GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
 // (GET /api/v1/memory/usage)
 func (_ Unimplemented) GetMemoryUsage(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListNewThreadMentionableThreads 首页输入框（还没有线程）能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+// (GET /api/v1/mentionable-threads)
+func (_ Unimplemented) ListNewThreadMentionableThreads(w http.ResponseWriter, r *http.Request, params ListNewThreadMentionableThreadsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -38976,6 +39021,78 @@ func (siw *ServerInterfaceWrapper) GetMemoryUsage(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMemoryUsage(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNewThreadMentionableThreads operation middleware
+func (siw *ServerInterfaceWrapper) ListNewThreadMentionableThreads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNewThreadMentionableThreadsParams
+
+	// ------------- Optional query parameter "target" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "target", r.URL.Query(), &params.Target, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "target"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "target", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "projectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectId", r.URL.Query(), &params.ProjectID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "linkedProjectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "linkedProjectId", r.URL.Query(), &params.LinkedProjectID, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "linkedProjectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "linkedProjectId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNewThreadMentionableThreads(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -49249,6 +49366,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/mentionable-threads", wrapper.ListMentionableThreads)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/mentionable-threads", wrapper.ListNewThreadMentionableThreads)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/attachments", wrapper.ListThreadAttachments)

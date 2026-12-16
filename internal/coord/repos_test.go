@@ -296,3 +296,47 @@ func TestThreadListLinkedRelation(t *testing.T) {
 	_, err = le.c.pullSource(le.ctx, autoCaller, coreThread.ID)
 	assert.Equal(t, CodeForbidden, ctlCode(t, err))
 }
+
+// 首页新建对话的线程候选与对话建好后线程里的候选一致，列出的都读得到：工作线程列同项目与新 orb 将要挂载的关联项目的
+// （只认本项目未归档的关联，单向），全自动 orb 上的不列；没有项目时为空；发给全局助手时列全部工作线程。
+func TestNewThreadMentionable(t *testing.T) {
+	le := newLinkedEnv(t)
+	sibling := le.threadOn(le.newOrb(), "", le.main, "")
+	coreThread := le.threadOn(le.newOrb(), "", le.core, "")
+	docsThread := le.threadOn(le.newOrb(), "", le.docs, "")
+	oldThread := le.threadOn(le.newOrb(), "", le.archived, "")
+	auto := le.newOrb()
+	le.setAutomation(auto)
+	autoSibling := le.threadOn(auto, "", le.main, "")
+
+	home := func(p NewThreadMention) []string {
+		t.Helper()
+		ids, err := le.c.NewThreadMentionable(le.ctx, p, "")
+		require.NoError(t, err)
+		return ids
+	}
+	assert.ElementsMatch(t, []string{sibling.ID}, home(NewThreadMention{ProjectID: le.main}), "不挂关联：只有同项目")
+	assert.ElementsMatch(t, []string{sibling.ID, coreThread.ID},
+		home(NewThreadMention{ProjectID: le.main, LinkedProjectIDs: []string{le.core, le.archived}}), "已归档的关联不挂，不算")
+	assert.ElementsMatch(t, []string{coreThread.ID}, home(NewThreadMention{ProjectID: le.core, LinkedProjectIDs: []string{le.main}}),
+		"core 没有关联 main：单向，不认")
+	assert.Empty(t, home(NewThreadMention{LinkedProjectIDs: []string{le.core}}), "没有项目时既无平级也不挂关联")
+	assert.ElementsMatch(t, []string{sibling.ID, coreThread.ID, docsThread.ID, oldThread.ID, autoSibling.ID},
+		home(NewThreadMention{Assistant: true, ProjectID: le.main}), "全局助手：全部工作线程，项目不看")
+	ids, err := le.c.NewThreadMentionable(le.ctx, NewThreadMention{ProjectID: le.main, LinkedProjectIDs: []string{le.core}}, " CORE ")
+	require.NoError(t, err)
+	assert.Empty(t, ids, "按标题过滤（线程标题为空）")
+
+	// 首页挂上 core 新建 main 的线程：建好后线程里的候选与首页一致，且都读得到
+	want := home(NewThreadMention{ProjectID: le.main, LinkedProjectIDs: []string{le.core}})
+	x := le.newOrb()
+	le.mount(x, le.core, "core", "ready")
+	caller := le.threadOn(x, "", le.main, "")
+	got, err := le.c.MentionableThreads(le.ctx, caller.ID, "")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, got)
+	for _, id := range want {
+		r := le.readURI(caller, "thread://"+id)
+		require.False(t, r.IsError, r.Content)
+	}
+}

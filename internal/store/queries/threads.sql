@@ -118,8 +118,9 @@ SELECT COUNT(*) FROM threads WHERE orb_id = @orb_id AND state = 'working';
 -- threads cannot push allowed ones out: unarchived, visible, with an orb, other than @id, not on a runner (no cwd, orb
 -- kind not 'runner' = orbs.KindRunner); @id's children or its parent ('' = none), or, when @siblings (the caller is not
 -- on an automation orb), threads in @project_id / @space_id ('' = none) whose orb is not an automation orb. Most recent
--- activity first. Threads of a project linked-mounted on the caller's orb @orb_id ('' = none) count as siblings too
--- (one-way: mounting B lets A's thread see B's threads, not the reverse). The service re-checks each row with the same rule.
+-- activity first. Threads of the projects in @mounted_project_ids (a JSON array: the projects linked-mounted on the caller's
+-- orb, or those a new thread would mount) count as siblings too (one-way: mounting B lets A's thread see B's threads, not the
+-- reverse). The service re-checks each row with the same rule.
 -- name: ListThreadPullCandidates :many
 SELECT * FROM threads
 WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0 AND orb_id IS NOT NULL AND id <> CAST(@id AS TEXT)
@@ -128,7 +129,7 @@ WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0 AND orb_id IS NOT NUL
        OR (CAST(@siblings AS BOOLEAN)
            AND orb_id NOT IN (SELECT o.id FROM orbs o WHERE o.automation)
            AND (project_id = CAST(@project_id AS TEXT) OR space_id = CAST(@space_id AS TEXT)
-                OR project_id IN (SELECT r.project_id FROM orb_repos r WHERE r.orb_id = CAST(@orb_id AS TEXT)))))
+                OR project_id IN (SELECT value FROM json_each(CAST(@mounted_project_ids AS TEXT))))))
 ORDER BY COALESCE(last_message_at, updated_at) DESC, id
 LIMIT CAST(@lim AS INTEGER);
 

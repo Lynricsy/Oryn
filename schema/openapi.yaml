@@ -2148,6 +2148,47 @@ paths:
               schema: { $ref: '#/components/schemas/MentionableThreadList' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/mentionable-threads:
+    get:
+      tags: [threads]
+      operationId: listNewThreadMentionableThreads
+      summary: 首页输入框（还没有线程）能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
+      description: |
+        按将要新建的对话计算，与它建好后 `GET threads/{id}/mentionable-threads` 的范围一致或更窄，列出的线程建好后一定读得到。
+        `target=assistant`：全局助手（主 Bot）的对话，全部工作线程，`projectId` 与 `linkedProjectId` 不看。
+        `target=work`：主人在首页新建的工作线程（没有父线程、不在全自动 orb 上、不属于 Space），列同项目的工作线程，
+        以及 `linkedProjectId` 里属于该项目、未归档的关联项目的工作线程（新 orb 将要挂载的）；没有 `projectId` 时为空。
+        全自动 orb 上的线程与 runner 线程不列。排序、`q` 与条数上限同 `GET threads/{id}/mentionable-threads`。不唤醒任何 orb。
+      parameters:
+        - name: target
+          in: query
+          description: 将要新建的对话；省略 = `work`
+          schema: { type: string, enum: [work, assistant] }
+        - name: projectId
+          in: query
+          description: 工作线程所属项目
+          schema: { $ref: '#/components/schemas/ProjectId' }
+        - name: linkedProjectId
+          in: query
+          description: 新 orb 将要挂载的关联项目（可重复）；复用已有 orb 的执行位置（box、runner）不传
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 8
+            items: { $ref: '#/components/schemas/ProjectId' }
+        - name: q
+          in: query
+          description: 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: 线程 id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MentionableThreadList' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/threads/{id}/attachments:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
