@@ -326,9 +326,10 @@ type viewBlock struct {
 	Blocks  json.RawMessage `json:"blocks"`
 	Columns json.RawMessage `json:"columns"`
 	Tabs    json.RawMessage `json:"tabs"`
+	Buttons json.RawMessage `json:"buttons"`
 }
 
-// viewInteractive 报告块里（含容器内）是否有 form 或 actions。
+// viewInteractive 报告块里（含容器内）是否有 form 或会发回内容的 actions（只有链接的按钮组不算等主人输入）。
 func viewInteractive(blocks []json.RawMessage, depth int) bool {
 	if depth > viewMaxDepth {
 		return false
@@ -340,8 +341,20 @@ func viewInteractive(blocks []json.RawMessage, depth int) bool {
 		}
 		var groups json.RawMessage
 		switch b.Type {
-		case "form", "actions":
+		case "form":
 			return true
+		case "actions":
+			var buttons []struct {
+				Prompt string `json:"prompt"`
+			}
+			if json.Unmarshal(b.Buttons, &buttons) == nil {
+				for _, btn := range buttons {
+					if btn.Prompt != "" {
+						return true
+					}
+				}
+			}
+			continue
 		case "card":
 			var sub []json.RawMessage
 			if json.Unmarshal(b.Blocks, &sub) == nil && viewInteractive(sub, depth+1) {

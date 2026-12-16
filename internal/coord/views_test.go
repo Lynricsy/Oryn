@@ -128,6 +128,10 @@ func TestViewRenderedResults(t *testing.T) {
 	assert.JSONEq(t, nested, specJSON(t, viewOf(t, res)))
 	res = e.call(asst, ToolRenderUI, `{"blocks":[{"type":"tabs","tabs":[{"label":"a","blocks":[{"type":"divider"}]},{"label":"b","blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}]}]}],"await":false}`, true)
 	assert.Equal(t, viewTextRenderedInteractive, res.Text)
+	// 只有链接按钮的 actions 不会发回内容，不算交互块
+	res = e.call(asst, ToolRenderUI, `{"blocks":[{"type":"actions","buttons":[{"label":"Open","url":"https://example.com/r"}]}]}`, true)
+	require.False(t, res.IsError)
+	assert.Equal(t, viewTextRendered, res.Text)
 
 	res = e.call(asst, ToolRenderHTML, `{"title":"H","html":"<p>hi</p>","libs":["chartjs"],"height":300}`, true)
 	require.False(t, res.IsError)

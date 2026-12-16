@@ -2830,8 +2830,13 @@ function hasViewInput(blocks: unknown): boolean {
 		}
 		switch (b.type) {
 			case "form":
-			case "actions":
 				return true;
+			case "actions":
+				// 只有链接的按钮组不会发回内容，不算等主人输入
+				return (
+					Array.isArray(b.buttons) &&
+					b.buttons.some((x) => isObject(x) && typeof x.prompt === "string" && x.prompt !== "")
+				);
 			case "card":
 				return hasViewInput(b.blocks);
 			case "columns":

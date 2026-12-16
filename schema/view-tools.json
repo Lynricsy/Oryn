@@ -6,7 +6,7 @@
 		{
 			"name": "render_ui",
 			"label": "View",
-			"description": "Render an interactive view inline in the conversation, built from Oryn's components. It follows the app theme.\n\nCompose \"blocks\" top to bottom:\n- heading, text (Markdown), badges, alert, divider\n- stats (KPI tiles), keyValue, table, list, progress, image\n- chart (Chart.js bar/line/pie/doughnut/radar/polarArea/scatter/bubble; standard data and options, colours optional)\n- svg (inline diagram or illustration)\n- form (fields: text, textarea, number, email, url, date, time, select, multiselect, radio, checkbox, switch, slider)\n- actions (quick-reply buttons; each carries the prompt sent when clicked)\n- layout: card (titled group), columns (2-4 side by side, optional weights such as [2,1]), tabs (2-6). Containers nest up to 3 levels. Set width \"wide\" for dense layouts.\n- form layout: columns 2 or 3 puts short fields side by side; span \"full\" gives one field the whole row.\n\nInteraction: each form and button group can be answered once, then it locks. By default the answer arrives as the user's next message (forms include exact values as JSON): end your turn and wait (endTurn: true), never guess it. With await: true this call waits up to 10 minutes and returns the answer as its result.\n\nDo not use it for a short answer that reads fine as text or a single yes/no question.",
+			"description": "Render an interactive view inline in the conversation, built from Oryn's components. It follows the app theme.\n\nCompose \"blocks\" top to bottom:\n- heading, text (Markdown), badges, alert, divider\n- stats (KPI tiles), keyValue, table, list (rows; each may carry an icon, a trailing value and a link), progress, image\n- timeline (agenda, schedule, milestones), range (low-high spans on one shared scale), sources (where it came from; put it last)\n- chart (Chart.js bar/line/pie/doughnut/radar/polarArea/scatter/bubble; standard data and options, colours optional)\n- svg (inline diagram or illustration)\n- form (fields: text, textarea, number, email, url, date, time, select, multiselect, radio, checkbox, switch, slider)\n- actions (buttons: each sends its prompt when clicked, puts it in the input box with compose, or opens a url)\n- layout: card (titled group), columns (2-4 side by side, optional weights such as [2,1]), tabs (2-6). Containers nest up to 3 levels. Set width \"wide\" for dense layouts.\n- form layout: columns 2 or 3 puts short fields side by side; span \"full\" gives one field the whole row.\n\nInteraction: each form and button group can be answered once, then it locks. By default the answer arrives as the user's next message (forms include exact values as JSON): end your turn and wait (endTurn: true), never guess it. With await: true this call waits up to 10 minutes and returns the answer as its result.\n\nDo not use it for a short answer that reads fine as text or a single yes/no question.",
 			"parameters": {
 				"type": "object",
 				"properties": {
@@ -480,6 +480,51 @@
 											"type": "string",
 											"maxLength": 80,
 											"description": "Short trailing text, e.g. a date or amount."
+										},
+										"icon": {
+											"enum": [
+												"calendar",
+												"clock",
+												"bell",
+												"envelope",
+												"message",
+												"user",
+												"globe",
+												"link",
+												"file",
+												"folder",
+												"image",
+												"chart",
+												"coin",
+												"cart",
+												"package",
+												"newspaper",
+												"star",
+												"target",
+												"lightbulb",
+												"check",
+												"alert",
+												"info",
+												"github",
+												"pullRequest"
+											]
+										},
+										"value": {
+											"type": [
+												"string",
+												"number"
+											],
+											"maxLength": 40,
+											"description": "Trailing value, e.g. an amount or a status."
+										},
+										"url": {
+											"type": "string",
+											"maxLength": 2000,
+											"pattern": "^https://",
+											"description": "Makes the row a link."
+										},
+										"tone": {
+											"$ref": "#/$defs/tone"
 										}
 									},
 									"required": [
@@ -696,7 +741,7 @@
 							},
 							"buttons": {
 								"type": "array",
-								"description": "Quick replies. The first click is sent and the group locks.",
+								"description": "Quick replies and links. The first sent reply locks the group; links and compose buttons stay usable.",
 								"items": {
 									"type": "object",
 									"properties": {
@@ -709,6 +754,16 @@
 											"maxLength": 2000,
 											"description": "Sent back when clicked."
 										},
+										"url": {
+											"type": "string",
+											"maxLength": 2000,
+											"pattern": "^(?:https://|mailto:|tel:)",
+											"description": "Opens this link instead of sending anything. Give prompt or url, not both."
+										},
+										"compose": {
+											"type": "boolean",
+											"description": "With prompt: put it in the user's input box to edit instead of sending it."
+										},
 										"variant": {
 											"enum": [
 												"primary",
@@ -717,8 +772,7 @@
 										}
 									},
 									"required": [
-										"label",
-										"prompt"
+										"label"
 									],
 									"additionalProperties": false
 								},
@@ -729,6 +783,151 @@
 						"required": [
 							"type",
 							"buttons"
+						],
+						"additionalProperties": false
+					},
+					"timeline": {
+						"type": "object",
+						"description": "Agenda, schedule, itinerary or milestones in time order.",
+						"properties": {
+							"type": {
+								"const": "timeline"
+							},
+							"items": {
+								"type": "array",
+								"minItems": 1,
+								"maxItems": 30,
+								"items": {
+									"type": "object",
+									"properties": {
+										"title": {
+											"$ref": "#/$defs/label"
+										},
+										"time": {
+											"type": "string",
+											"maxLength": 40,
+											"description": "Short time label, e.g. 09:30 or Mon 12."
+										},
+										"description": {
+											"type": "string",
+											"maxLength": 400
+										},
+										"state": {
+											"enum": [
+												"done",
+												"current",
+												"upcoming"
+											]
+										}
+									},
+									"required": [
+										"title"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"type",
+							"items"
+						],
+						"additionalProperties": false
+					},
+					"range": {
+						"type": "object",
+						"description": "Rows of low-high spans on one shared scale: temperatures, prices, time windows, estimates.",
+						"properties": {
+							"type": {
+								"const": "range"
+							},
+							"min": {
+								"type": "number"
+							},
+							"max": {
+								"type": "number"
+							},
+							"unit": {
+								"type": "string",
+								"maxLength": 12,
+								"description": "Appended to numbers, e.g. ° or ms."
+							},
+							"items": {
+								"type": "array",
+								"minItems": 1,
+								"maxItems": 14,
+								"items": {
+									"type": "object",
+									"properties": {
+										"label": {
+											"$ref": "#/$defs/label"
+										},
+										"low": {
+											"type": "number"
+										},
+										"high": {
+											"type": "number"
+										},
+										"marker": {
+											"type": "number",
+											"description": "A point on the scale, e.g. the current value."
+										},
+										"tone": {
+											"$ref": "#/$defs/tone"
+										}
+									},
+									"required": [
+										"label",
+										"low",
+										"high"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"type",
+							"items"
+						],
+						"additionalProperties": false
+					},
+					"sources": {
+						"type": "object",
+						"description": "Where the content came from; put it last.",
+						"properties": {
+							"type": {
+								"const": "sources"
+							},
+							"items": {
+								"type": "array",
+								"minItems": 1,
+								"maxItems": 8,
+								"items": {
+									"type": "object",
+									"properties": {
+										"label": {
+											"$ref": "#/$defs/label"
+										},
+										"url": {
+											"type": "string",
+											"maxLength": 2000,
+											"pattern": "^https://"
+										}
+									},
+									"required": [
+										"label"
+									],
+									"additionalProperties": false
+								}
+							},
+							"asOf": {
+								"type": "string",
+								"maxLength": 40,
+								"description": "When the data was read, e.g. 10:32."
+							}
+						},
+						"required": [
+							"type",
+							"items"
 						],
 						"additionalProperties": false
 					},
@@ -778,6 +977,15 @@
 							},
 							{
 								"$ref": "#/$defs/actions"
+							},
+							{
+								"$ref": "#/$defs/timeline"
+							},
+							{
+								"$ref": "#/$defs/range"
+							},
+							{
+								"$ref": "#/$defs/sources"
 							}
 						]
 					},
