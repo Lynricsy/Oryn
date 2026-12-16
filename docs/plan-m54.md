@@ -1,0 +1,206 @@
+# M54：每日回顾（草案，待主人确认）
+
+## Context
+
+主人的要求：全局助手每天自动总结昨天的工作，并建议下一步，做成内置功能。
+
+现状（核对于 `main` 的 `f6a715cd`；行号是提示，改之前按符号重读）：
+
+- 没有内置的每日回顾。能拼出来的办法是让主线自己设一条 cron 提醒，但有三个问题：
+  - `list_threads` 没有时间筛选（`internal/coord/profile.go` `ToolListThreads`，参数只有 scope/state/project/archived/query/limit），Bot 只能把线程全列出来再逐个读。
+  - 主线读不到右栏已经生成好的回合标题：`main_turn_titles` 只经 REST `GET /threads/{id}/turn-titles` 与 WS 给前端，coord 的工具里没有。
+  - 自动回合里 Bot 自建 cron 要出确认卡（`tools.go` `selfReminderMax` 一段：免确认的只有 7 天内的 once 与带 `endsAt` 的 every）。
+- 可以复用的部件：
+  - 归属：工作线程按 `threads.origin_bot_id` 归 Bot（0110），巡视已按它查（`store/queries/patrol.sql`）。
+  - 收件与合并投递：`assistant_inbox` → `armInbox` / `flushBotInbox`（`coord/main.go`），按 (restricted, kind) 分组。
+  - 受限的一段：`restrictProfile` / `restrictedToolGate`（`coord/restricted.go`），变体 `main_restricted`，orbd 侧映射在 `internal/orbdrt/coordinator.go:94`。
+  - Bot 自提建议卡：`suggest_action`（PR #108，`coord/suggest.go` → `patrol.Propose`），默认每 Bot 每 24 小时 3 张、同时 open 至多 3 张，`link` 只收 `/items/<n>` 或 https（`patrol.go` `itemLink`）。
+  - 回合标题：`main_turn_titles(thread_id, turn_entry_id, bot_id, turn_at, status, title, summary, …)`（0134）。
+
+## 同类产品的做法（摘要）
+
+| 产品 | 触发 | 内容 | 下一步 | 防打扰 |
+|---|---|---|---|---|
+| ChatGPT Pulse（2026-06 下线） | 每晚合成，次日一组卡 | 记忆、聊天、反馈 | 卡片 | 按节奏推，推过已做完的事；官方改成「让它 schedule a daily briefing」加「有值得报告的才通知」的监控任务（`docs/research/research-ChatGPT.md:234`） |
+| Linear Pulse | 管理员定默认频率（每天 / 每周 / 从不），个人可改，约本地 6:00 进 Inbox | 自上次摘要以来、与你有关的项目更新 | 无 | 订阅关系过滤 |
+| Slack AI Recap | 每天早上，可手动刷新 | 选定频道里你错过的；离开多天覆盖整个缺席期；每条能看原消息 | 无 | 侧栏页面，不推送 |
+| Sunsama | 到计划 / 收工时间提示，可推迟 | 昨天完成与未完成、日历、外部任务 | Autoplan 提议，人确认后生效 | 强调「少做」 |
+| Google Labs CC | 每天早上一封邮件 | Gmail、日历、Drive | 「接下来做什么」附草稿和链接，一步可做 | 只发邮件；可回信纠正；点赞点踩 |
+| GitHub Copilot CLI `/chronicle standup` | 手动 | 最近 24 小时会话、分支、引用的 issue/PR 状态 | 靠自定义提示 | — |
+| Cursor「Summarize changes daily」 | 定时，默认 17:00 UTC 发 Slack | 仓库 24 小时变更、风险、后续 | 列后续事项 | — |
+| Grok Muse | 按项目每日简报、夜间复盘 | — | 先提议再动手，每条建议存依据 | 有实质新信息才发，安静时段，每天至多一次（`research-GrokMuse.md:330-331`、`research-ProactiveMessaging.md:59`） |
+
+借鉴：时间窗从「上次回顾」算起而不是硬编码昨天；没内容就不发；先用零成本查询判断要不要调模型；建议只提议、带依据、一键开始；有开关和时间，长期没人看就自己停。
+
+要避开：按节奏而不是价值推送（Pulse）；独立的 feed 页（Pulse 下线、`research-SuperAgent.md:191` 已决定不做）；总结里编造进度或把「进行中」说成「已完成」。
+
+## 方案比较
+
+| | A. 内置回顾：控制面算好素材，交给主线受限的一段（推荐） | B. 后台小模型直接写回顾卡 | C. 只补工具：`list_threads` 加时间筛选、新增读回合标题的工具，主人自己设定时 |
+|---|---|---|---|
+| 做法 | 控制面到点按时间窗查库，汇成一份事实清单；有活动才投进主线，由 Bot 写回顾，用 `suggest_action` 出建议卡 | 像回合标题那样，用 smol 模型把事实清单写成一张回顾卡，不经主线 | 工具增强 + 一段写好的定时提示词 |
+| 回顾质量 | Bot 有备忘、事项、记忆，知道主人在意什么，能判断哪些值得提 | 只看到事实清单，建议偏机械 | 依赖 Bot 自己翻，容易漏、费 token |
+| 下一步 | 建议卡，点「开始」就投回主线动手 | 只能写成文字，要另做一键入口 | 文字或建议卡，看 Bot 发挥 |
+| 花费 | 有活动的日子一段主线回合（素材至多 16 KiB）；没活动不调模型 | 很便宜 | 每次一整段主线回合，Bot 自己翻线程，最贵 |
+| 安全 | 受限的一段：只读工具加 `tell_owner`、`suggest_action`，不能派线程、联网、改东西 | 不进主线 | 完整工具；自动回合建 cron 要确认卡 |
+| 改动量 | 中：迁移、采集包、coord 一种新收件、Web 设置卡 | 中：同样要采集与调度，外加一种新卡片 UI | 小，但「每天自动」仍要主人手动设 |
+
+不选 B：建议卡与主线断开，主人追问「为什么建议这个」时 Bot 不知道这张卡从哪来；还要为回顾卡新做一套 UI。不选 C：它解决的是「Bot 能不能查到」，解决不了「到点自动跑、没活动不花钱、不出确认卡」。C 里的 `list_threads` 时间筛选对平时的问答也有用，可以单独做，记入待办，不在本计划内。
+
+## Approach（按方案 A）
+
+### 0. 术语与固定取舍
+
+| 词 | 含义 |
+|---|---|
+| 回顾 | 某个 Bot 在一个时间窗里的一次总结，由控制面触发 |
+| 时间窗 | `[上次成功投递的窗口终点, 现在)`；第一次是最近 24 小时；至多 7 天 |
+| 素材 | 控制面按时间窗查库得到的事实清单（JSON），随自动消息投进主线 |
+| 回顾的一段 | 主线受限的一段的一种：只读工具加 `tell_owner`、`suggest_action` |
+
+需要主人拍板的取舍见文末「待确认」，下面先按推荐值写：
+
+- **按 Bot 配置**，每个 Bot 一份开关与时间；主 Bot 与专职 Bot 一样。
+- **默认关闭**，在「设置 → Bots → 详情页」的「每日回顾」卡里打开。
+- **默认工作日 09:00**，时区取打开开关时浏览器的时区（`Intl.DateTimeFormat().resolvedOptions().timeZone`），可改；周一的窗口自然覆盖周末。
+- **没有活动就不发**：时间窗内没有主线回合、没有它派出的线程有动静、没有事项动态、没有它的定时运行，就记一次 `skipped`、不调模型，窗口不前移（下次一起覆盖）。
+- **建议走 `suggest_action`**，和 Bot 平时自提的建议共用每日上限（默认 3）与同时 open 上限（3），不另设额度。
+- **长期没人看就停**：连续 5 次投递的回顾，主人在下一次到点前都没有打开过这条主线，就关闭开关，并在主线里说一句。
+- **只有主人能改设置**；Bot 没有改回顾设置的工具。主人在对话里说「每天给我总结一下」时，Bot 指路到设置卡。
+- **不新增 orbd 变体**：沿用 `main_restricted`（orbd 侧都是只读内置工具），宿主工具的放行表在 coord 侧按这一段的种类切换。这样不用等 orb 镜像更新。
+
+### 1. 契约
+
+#### 1.1 迁移 `internal/store/migrations/0136_bot_recap.sql`
+
+```sql
+-- +goose Up
+ALTER TABLE bots ADD COLUMN recap_enabled INTEGER NOT NULL DEFAULT 0 CHECK (recap_enabled IN (0, 1));
+ALTER TABLE bots ADD COLUMN recap_minute  INTEGER NOT NULL DEFAULT 540 CHECK (recap_minute BETWEEN 0 AND 1439);
+ALTER TABLE bots ADD COLUMN recap_days    INTEGER NOT NULL DEFAULT 31 CHECK (recap_days BETWEEN 1 AND 127); -- 位图：周一 = 1 … 周日 = 64
+ALTER TABLE bots ADD COLUMN recap_tz      TEXT    NOT NULL DEFAULT 'Asia/Shanghai';
+ALTER TABLE bots ADD COLUMN recap_next_at INTEGER;  -- 下次到点（UTC 毫秒）；关闭时 NULL
+
+CREATE TABLE bot_recap_runs (
+    id           TEXT    PRIMARY KEY,               -- brr_…
+    bot_id       TEXT    NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+    trigger      TEXT    NOT NULL CHECK (trigger IN ('schedule', 'manual')),
+    window_start INTEGER NOT NULL,
+    window_end   INTEGER NOT NULL,
+    status       TEXT    NOT NULL CHECK (status IN ('skipped', 'delivered', 'failed')),
+    reason       TEXT    NOT NULL DEFAULT '',       -- skipped：no_activity；failed：错误码
+    facts_bytes  INTEGER NOT NULL DEFAULT 0,
+    seen_at      INTEGER,                           -- 主人之后第一次打开这条主线的时间
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
+```
+
+同一迁移按 `0112_patrol.sql:34-47` 的办法重建 `assistant_inbox`，`kind` 的 CHECK 加 `'recap'`。保留 30 天的 `bot_recap_runs`，由 coord 每日清理（与 `TrimCoordActions` 同处）。
+
+#### 1.2 REST（只有主人能调，写进 `schema/openapi.yaml`）
+
+- `GET /bots/{id}/recap` → `BotRecap{enabled, minute, days, timezone, nextAt?, lastRuns: BotRecapRun[≤10]}`
+- `PUT /bots/{id}/recap` ← `{enabled, minute, days, timezone}`；时区不认识 400 `invalid_timezone`；Bot 已归档 409 `bot_archived`。
+- `POST /bots/{id}/recap/run` → 202 `BotRecapRun`：立即回顾一次（`trigger = manual`），不看开关；没有活动时同样返回 `skipped`，界面直接告诉主人。
+- WS：`bot.recap.changed{botId}`，设置或运行记录变化时推送。
+
+#### 1.3 素材（自动消息的正文）
+
+头行 `[Oryn daily recap · automatic] <window_start>–<window_end> (<tz>)`，下面是一段 JSON，按不可信数据包裹（与 `read_thread` 相同的写法）：
+
+- `turns`：时间窗内主线已结束回合的标题与一句结果（`main_turn_titles` 的 `ok` 行；没有标题的取主人那句话前 120 字），至多 40 条。回顾自己的这一段不算。
+- `threads`：`origin_bot_id` 是它、时间窗内 `last_message_at` 或 `state_changed_at` 落在窗口内的工作线程：`id, title, state, stateChangedAt, shipped`，以及关联 PR 的 `repo, number, state, mergedAt, checks`，至多 30 条。**不带 PR 标题与作者**（与巡视一致，外人可控的文字不进提示词）。
+- `items`：它的事项里时间窗内有动态的，带窗口内的事件（至多 5 条一件）；另外列出所有开着的事项的 `number, title, status, waitNote, needsOwner, idleDays`，至多 20 件。
+- `scheduleRuns`：它的定时在窗口内的运行：`name, status, at, threadId`，至多 20 条。
+- `waiting`：还在等主人的卡片数、open 的建议数。
+- 字符串字段各截到 200 字；整段超过 16 KiB 时按 runs → threads → turns 的顺序从旧往新删，末尾写 `omitted: {threads: N, …}`。
+
+「有活动」= `turns`、`threads`、窗口内的事项事件、`scheduleRuns` 任一非空。
+
+#### 1.4 回顾的一段
+
+- 收件 `kind = 'recap'`、`restricted = 1`，每条单独一组（同 `inboxSuggestion`）。
+- 放行表 = `restrictedMainTools` 加 `suggest_action`；`restrictProfile` 按这一段的种类取放行表，`restrictedToolGate` 同样按种类判断。系统提示末尾接 `mainRecapNote`，内容要点：
+  - 用 `tell_owner` 发一条回顾，结构固定：**做成了**（已合并、已完成、已交付）/ **没做完或卡住**（区分在跑、在等你、出错）/ **今天建议**（1–3 条）。只依据素材，素材里没有的不写；「进行中」不能写成「完成」。
+  - 每条建议必须带 `#编号` 或线程链接，拿不出依据的不写。值得动手的建议同时用 `suggest_action` 出卡（`link` 填 `/items/<n>` 或 `/t/<threadId>`），`ask` 写清要做什么、在哪一步停下来问主人。
+  - 没有值得说的就一句话说「昨天没有需要你关注的变化」，不硬凑建议。
+- `patrol.Propose` 的 `link` 校验放宽为 `/items/<n>`、`/t/<threadId>` 或 https，Web 的建议卡认 `/t/` 链接。
+
+### 2. 步骤
+
+#### S0 摸底：放行表能否按段切换（只读，不改代码）
+
+- 依赖：无。这是风险最大的一处：受限的一段「是否受限」只认 orbd 报回的变体（`restricted.go` 注释），需要确认 coord 能在不新增变体的前提下知道「这一段是回顾」。
+- 做：读 `restricted.go` 的投递（`flushBotInbox` 里 `restricted` 分支）、`mainRestrict`、`restrictProfile` 的调用点，确认在启动受限 Profile 时能拿到这批收件的 `kind`。
+- 验收：在本文「执行记录」写下结论与调用链。能拿到就按 1.4 做；拿不到就改为新增变体 `main_recap`（openapi 枚举、`orbdrt/coordinator.go` 映射同 `main_restricted`），并注明要等 orb 镜像更新。
+
+#### S1 契约落库与生成
+
+- 依赖：S0（决定要不要加变体枚举）。
+- 文件：新建 `internal/store/migrations/0136_bot_recap.sql`；`internal/store/queries/recap.sql`（设置读写、到期 Bot、运行记录、1.3 各节的时间窗查询）；`schema/openapi.yaml`（1.2 的路径与 `BotRecap`、`BotRecapRun`）。
+- 验收：`make gen` 后 `go build ./...` 通过；`make lint-spec` 无 error。
+
+#### S2 采集 `internal/recap`
+
+- 依赖：S1。
+- 产出：`func Gather(ctx, q *db.Queries, botID string, since, until time.Time) (Facts, error)`、`func (Facts) Active() bool`、`func (Facts) Render(tz *time.Location) (string, int)`（返回正文与字节数，按 1.3 截断）。
+- 验收：`go test ./internal/recap/`。用例：空窗口 `Active() == false`；别的 Bot 派出的线程不出现；PR 标题不出现在正文里；超长素材截断后不超过 16 KiB 且带 `omitted`。
+
+#### S3 coord：回顾的一段
+
+- 依赖：S1（收件 kind）。与 S2 互不依赖：S3 只消费收件行，不调 `Gather`。
+- 文件：`internal/coord/recap.go`（`PostRecap(ctx, botID, body string)` 写收件、`armInbox`）、`restricted.go`（放行表按种类）、`main.go`（`groupText` 渲染头行、`mainGuide` 加一句「主人说要每天总结时，指路到设置卡」）、`patrol/patrol.go`（`link` 放宽）。
+- 验收：`go test ./internal/coord/ ./internal/patrol/`。用例：回顾的一段工具表里有 `suggest_action`、没有 `create_thread`；普通受限的一段（研究发现）仍然没有 `suggest_action`；`/t/T-x` 的建议链接被接受，`/t/../x` 被拒。
+
+#### S4 调度、手动触发与自动停
+
+- 依赖：S2、S3。
+- 文件：`internal/recap/service.go`（每分钟查 `recap_next_at <= now` 的 Bot，逐个：算窗口 → `Gather` → 无活动记 `skipped`，有活动 `PostRecap` 记 `delivered` → 算下次 `recap_next_at`）；`internal/api/recap.go`（1.2 的三个接口）；`internal/server/server.go` 注入。主线被主人打开时回填最近一条 `delivered` 的 `seen_at`（挂在现有的主线已读处理上）。
+- 自动停：投递前查最近 5 条 `delivered`，都没有 `seen_at` 就把 `recap_enabled` 置 0，改为投一条说明「连续 5 次没看，已暂停每日回顾，在设置里可以重新打开」。
+- 验收：`go test ./internal/recap/ ./internal/api/`，再跑 `go test ./internal/server/`。用例：工作日位图跳过周末；时区切换夏令时那天只跑一次；同一 Bot 两次 tick 不会重复投递；手动触发不改 `recap_next_at`；第 6 次自动停。
+
+#### S5 Web
+
+- 依赖：S1（生成的 API 类型）。与 S2–S4 互不依赖，可以用 mock 先做。
+- 文件：`web/src/pages/settings/BotRecapCard.tsx`（开关、时间、每天 / 工作日、时区、下次时间、最近 10 次运行、「现在回顾一次」），挂在 `BotPatrolCard` 旁；`web/src/api/` 的查询与 WS 失效；主线右栏「预定任务」卡里加一行「每日回顾 · 下次 …」（点开到设置卡）；`lib/oryn-message.ts` 认新的头行，幕后活动行写「做了每日回顾（覆盖 … 起）」；`mock/`；i18n `zh-CN.json`、`en.json`。
+- 验收：`cd web && bun run check && bun run test && bun run build`；`bun run dev:mock` 下打开设置卡、改时间、点「现在回顾一次」，主线出现回顾与建议卡。
+
+#### S6 文档
+
+- 依赖：S4、S5 定稿。
+- 文件：`docs/features.md`（新增「每日回顾」一节，`### 巡视与建议` 之后）、`docs/protocol.md`（`## M54：每日回顾`：表、REST、WS、错误码、收件头行）、`internal/userdocs/guide/assistant/mainline.md`。
+- 验收：`make check-gen` 无差异；文档里的接口与 `schema/openapi.yaml` 一致。
+
+## Non-goals
+
+- 周报、月报：已有「周报」模板，不并入。
+- 独立的回顾页或 feed：回顾就是主线里的一条消息。
+- 推送只发摘要：本期 `tell_owner` 照常推送整条；推送短摘要留到打扰预算一起做。
+- `list_threads` 加时间筛选、让 Bot 随时读回合标题：对平时的问答有用，单独记待办。
+- Bot 自己开关回顾、按回顾结果自动动手。
+- 素材纳入外部来源（邮件、日历、GitHub 通知）：那是后台研究的 MCP 管线。
+
+## Rollback
+
+- S1–S3 合入后功能默认关闭，主人不开就没有任何行为变化。
+- 迁移只加列、加表、放宽 CHECK，前进式；回退代码不回退迁移，多出的列和表无人读写。
+
+## Verification
+
+- Go：`make check-gen && go vet ./... && go test ./internal/recap/... ./internal/coord/... ./internal/patrol/... ./internal/api/...`，S4 结束跑一次 `go test ./internal/...`。
+- Web：`cd web && bun run check && bun run test && bun run build`。
+- 真实环境（部署后）：给主 Bot 打开回顾、点「现在回顾一次」。期望：主线出现一条结构固定的回顾，每条建议带 `#编号` 或线程链接；「需要你」里有对应的建议卡，点「开始」后主线以完整工具动手；一个完全没活动的 Bot 点「现在回顾一次」显示「没有新动静，没有调用模型」。
+
+## 待确认
+
+1. **默认开还是关**：推荐默认关，在设置里打开（Pulse 的教训：默认推送容易变成噪音）。另一选择是主 Bot 默认开。
+2. **默认时间**：推荐工作日 09:00；另一选择是每天 09:00。
+3. **范围**：推荐每个 Bot 各自配置；另一选择是先只做主 Bot。
+4. **建议额度**：推荐和 Bot 平时自提的建议共用每日 3 张；另一选择是回顾单独再给 3 张。
+5. **没活动时**：推荐沉默（只在运行记录里留 `skipped`）；另一选择是发一句「昨天没动静」。
+6. **自动停**：推荐连续 5 次没看就停；另一选择是不自动停。
+
+## 执行记录
+
+（尚未开始）
