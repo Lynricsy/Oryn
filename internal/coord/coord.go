@@ -140,6 +140,8 @@ type Service struct {
 	// 卡号，用来拒绝把它带进别的工具（wallet.go）。
 	wallet      Wallet
 	walletCards walletGuard
+	// patrol 收 Bot 自己提的建议（SetPatrol 设置，suggest.go）；nil 时 suggest_action 不可用。
+	patrol Suggester
 	// alipay 提供当前启用的支付宝客户端；停用时 alipay 组不出现（alipay.go）。
 	alipay func() Alipay
 	// models 是中央模型目录与内置子代理来源（SetModelCatalog 设置）；nil 时 list_models 返回 coordinator_unavailable。

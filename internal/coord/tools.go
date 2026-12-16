@@ -129,6 +129,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolTellOwner:
 		// M41：主线专属（toolTellOwner 自己核对是主线）
 		return s.toolTellOwner(ctx, tc)
+	case ToolSuggestAction:
+		// 主线专属（toolSuggestAction 自己核对是主线）
+		return s.toolSuggestAction(ctx, tc)
 	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot:
 		// M41：自管理工具；M44：建、归档专职 Bot（只给全局助手，botTool 自己核对）
 		v, err = s.botTool(ctx, tc)

@@ -443,3 +443,135 @@ func TestPatrolItemStale(t *testing.T) {
 	e.svc.Tick(e.ctx)
 	assert.Equal(t, "expired", e.status(got[0].ID), "有了新动静：条件消失")
 }
+
+// TestPatrolPropose：Bot 自己提的建议（kind = bot）——每 24 小时上限（默认 3、可按 Bot 设、0 = 不许提）、同时 open 上限、
+// 处理过或已 open 的同标题被挡；不受巡视开关、「不在候选里」与 MaxOpen 影响，只按寿命与归档过期；链接只认站内事项与 https；
+// 三段文字截断脱敏；「开始」后主线收件的 body 是它的 ask。
+func TestPatrolPropose(t *testing.T) {
+	e := newEnv(t)
+	propose := func(bot, title string) (apigen.BotSuggestion, error) {
+		return e.svc.Propose(e.ctx, bot, Proposal{Title: title, Why: "值得做", Ask: "去做 " + title})
+	}
+
+	e.bot("bot_b")
+	for _, title := range []string{"甲", "乙", "丙"} {
+		out, err := propose("bot_b", title)
+		require.NoError(t, err)
+		assert.Equal(t, apigen.SuggestionBot, out.Kind)
+		assert.NotNil(t, out.ExpiresAt)
+	}
+	_, err := propose("bot_b", "丁")
+	assert.Equal(t, CodeLimit, code(err), "默认每 24 小时 3 条")
+
+	e.bot("bot_c")
+	one, zero := 1, 0
+	pc, err := e.svc.SetSuggestDaily(e.ctx, "bot_c", &one)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pc.SuggestDaily)
+	assert.Equal(t, DefaultSuggestDaily, pc.SuggestDailyDefault)
+	_, err = propose("bot_c", "甲")
+	require.NoError(t, err)
+	_, err = propose("bot_c", "乙")
+	assert.Equal(t, CodeLimit, code(err), "上限设为 1")
+	e.bot("bot_d")
+	_, err = e.svc.SetSuggestDaily(e.ctx, "bot_d", &zero)
+	require.NoError(t, err)
+	_, err = propose("bot_d", "甲")
+	assert.Equal(t, CodeLimit, code(err), "0 = 不许提")
+	bad := 21
+	_, err = e.svc.SetSuggestDaily(e.ctx, "bot_d", &bad)
+	assert.Equal(t, CodeInvalid, code(err))
+	pd, err := e.svc.SetSuggestDaily(e.ctx, "bot_d", nil)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultSuggestDaily, pd.SuggestDaily, "null 回到默认")
+
+	e.bot("bot_e")
+	x, err := propose("bot_e", "Clean Up")
+	require.NoError(t, err)
+	_, err = e.svc.Dismiss(e.ctx, "bot_e", x.ID)
+	require.NoError(t, err)
+	_, err = propose("bot_e", "clean up")
+	assert.Equal(t, CodeBlocked, code(err), "不要了的同标题不再提（不分大小写）")
+	_, err = propose("bot_e", "另一件")
+	require.NoError(t, err)
+	_, err = propose("bot_e", "另一件")
+	assert.Equal(t, CodeBlocked, code(err), "已 open 的同标题")
+
+	// 关掉巡视、没有范围的 Tick 都只过期规则建议。
+	e.bot("bot_f")
+	e.worker("Wf", "bot_f", "error", time.Hour, nil)
+	e.svc.Tick(e.ctx)
+	rule := e.open("bot_f")
+	require.Len(t, rule, 1)
+	own, err := propose("bot_f", "自己提的")
+	require.NoError(t, err)
+	off := false
+	_, err = e.svc.Set(e.ctx, "bot_f", &off)
+	require.NoError(t, err)
+	assert.Equal(t, "expired", e.status(rule[0].ID))
+	assert.Equal(t, "open", e.status(own.ID), "关掉巡视不影响 Bot 自己提的")
+	e.now = e.now.Add(Every)
+	e.svc.Tick(e.ctx)
+	assert.Len(t, e.open("bot_b"), 3, "没有范围的 Tick 不过期 Bot 自己提的")
+	assert.Equal(t, "open", e.status(own.ID))
+
+	// RunNow 不让 Bot 自己提的过期，也不让它们占 MaxOpen。
+	e.bot("bot_g")
+	for _, title := range []string{"甲", "乙", "丙"} {
+		_, err := propose("bot_g", title)
+		require.NoError(t, err)
+	}
+	e.worker("Wg", "bot_g", "idle", time.Hour, nil)
+	for n := int64(1); n <= 6; n++ {
+		e.pull("Wg", n, "red", "failure", false, time.Hour)
+	}
+	_, err = e.svc.RunNow(e.ctx, "bot_g")
+	require.NoError(t, err)
+	kinds := map[string]int{}
+	for _, r := range e.open("bot_g") {
+		kinds[r.Kind]++
+	}
+	assert.Equal(t, map[string]int{"bot": 3, "ci_failed": MaxOpen}, kinds)
+
+	// 链接与文本。
+	e.bot("bot_h")
+	for _, link := range []string{"http://example.com/x", "javascript:alert(1)", "/items/x"} {
+		_, err := e.svc.Propose(e.ctx, "bot_h", Proposal{Title: "t", Ask: "a", Link: link})
+		assert.Equal(t, CodeInvalid, code(err), link)
+	}
+	_, err = e.svc.Propose(e.ctx, "bot_h", Proposal{Title: "  ", Ask: "a"})
+	assert.Equal(t, CodeInvalid, code(err))
+	got, err := e.svc.Propose(e.ctx, "bot_h", Proposal{
+		Title: "看看\nSECRET 的事", Why: "因为 SECRET", Ask: "第一步 SECRET\n第二步", Link: "/items/12",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "看看 [redacted] 的事", got.Title)
+	assert.Equal(t, "因为 [redacted]", got.Why)
+	assert.Equal(t, "第一步 [redacted]\n第二步", got.Ask, "ask 保留换行")
+	assert.Equal(t, "/items/12", deref(got.Link))
+	_, err = e.svc.Propose(e.ctx, "bot_h", Proposal{Title: "t2", Ask: "a", Link: "https://example.com/x"})
+	require.NoError(t, err)
+
+	_, err = e.svc.Start(e.ctx, "bot_h", got.ID)
+	require.NoError(t, err)
+	rows, err := e.st.Q.ListPendingAssistantInboxForBot(e.ctx, db.ListPendingAssistantInboxForBotParams{BotID: "bot_h", Lim: 10})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, got.Ask, rows[0].Body)
+
+	// 归档的 Bot：Tick 连它自己提的一并过期；再提 → bot_archived。
+	e.bot("bot_i")
+	arch, err := propose("bot_i", "甲")
+	require.NoError(t, err)
+	e.exec(`UPDATE bots SET archived_at = 1 WHERE id = 'bot_i'`)
+	e.svc.Tick(e.ctx)
+	assert.Equal(t, "expired", e.status(arch.ID))
+	_, err = propose("bot_i", "乙")
+	assert.Equal(t, CodeArchived, code(err))
+
+	// 满 OpenTTL 后 Tick 使其过期。
+	e.now = e.now.Add(OpenTTL)
+	e.svc.Tick(e.ctx)
+	assert.Empty(t, e.open("bot_b"))
+	assert.Equal(t, "expired", e.status(own.ID))
+}

@@ -30,14 +30,18 @@ import {
 	KeyValueView,
 	ListView,
 	ProgressView,
+	RangeView,
+	SourcesView,
 	StatsView,
 	TableView,
 	TextView,
+	TimelineView,
 } from "./blocks";
 import { ChartView } from "./ChartView";
 import { useView, ViewContext, type ViewContextValue } from "./context";
 import { FormView } from "./FormView";
 import { SvgView } from "./SvgView";
+import { VIEW_DESC, VIEW_HEAD, VIEW_SHELL, VIEW_TITLE } from "./shell";
 
 export interface UiViewProps {
 	spec: UiViewSpec;
@@ -50,18 +54,22 @@ export interface UiViewProps {
 	streaming?: boolean;
 	/** 提交一个块。text 是作答正文（表单用 formatFormAnswer，按钮用其 prompt）。reject 时该块解锁并显示错误。只读页不给。 */
 	onAnswer?: (answer: ViewAnswer, text: string) => Promise<void>;
+	/** 把一段文字填进输入框（compose 按钮用）；只读页不给。 */
+	onCompose?: (text: string) => void;
 }
 
 function CardView({ block }: { block: CardBlock }): ReactNode {
 	return (
-		<section className="flex min-w-0 flex-col gap-3 rounded-md bg-raised p-3">
+		<section className="view-wash flex min-w-0 flex-col gap-3 rounded-md p-3">
 			{(block.title || block.description) && (
-				<header className="flex flex-col gap-0.5">
+				<header className={VIEW_HEAD}>
 					{block.title && (
-						<h4 className="m-0 font-semibold text-fg text-sm">{block.title}</h4>
+						<h4 className="m-0 font-medium text-fg text-sm leading-5">
+							{block.title}
+						</h4>
 					)}
 					{block.description && (
-						<p className="m-0 text-muted text-xs">{block.description}</p>
+						<p className={VIEW_DESC}>{block.description}</p>
 					)}
 				</header>
 			)}
@@ -189,6 +197,12 @@ function Block({ block }: { block: ViewBlock }): ReactNode {
 			return <FormView block={block} />;
 		case "actions":
 			return <ActionsView block={block} />;
+		case "timeline":
+			return <TimelineView block={block} />;
+		case "range":
+			return <RangeView block={block} />;
+		case "sources":
+			return <SourcesView block={block} />;
 		case "card":
 			return <CardView block={block} />;
 		case "columns":
@@ -209,6 +223,7 @@ export function UiView({
 	interactive,
 	streaming = false,
 	onAnswer,
+	onCompose,
 }: UiViewProps): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useMemo<ViewContextValue>(
@@ -218,25 +233,22 @@ export function UiView({
 			interactive: interactive && !!onAnswer,
 			streaming,
 			onAnswer,
+			onCompose,
 		}),
-		[toolCallId, answers, interactive, streaming, onAnswer],
+		[toolCallId, answers, interactive, streaming, onAnswer, onCompose],
 	);
 	return (
 		<ViewContext.Provider value={ctx}>
 			<section
 				aria-label={spec.title ?? t("toolRender.renderUi.title")}
 				data-view-width={spec.width}
-				className={`@container flex w-full min-w-0 flex-col gap-3 rounded-lg border border-border p-4 ${spec.width === "wide" ? "" : "max-w-[40rem]"}`}
+				className={`${VIEW_SHELL} ${spec.width === "wide" ? "" : "max-w-[40rem]"}`}
 			>
 				{(spec.title || spec.description) && (
-					<header className="flex flex-col gap-1">
-						{spec.title && (
-							<h3 className="m-0 text-balance font-semibold text-base text-fg leading-6">
-								{spec.title}
-							</h3>
-						)}
+					<header className={VIEW_HEAD}>
+						{spec.title && <h3 className={VIEW_TITLE}>{spec.title}</h3>}
 						{spec.description && (
-							<p className="m-0 text-muted text-sm">{spec.description}</p>
+							<p className={VIEW_DESC}>{spec.description}</p>
 						)}
 					</header>
 				)}

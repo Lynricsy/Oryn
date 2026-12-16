@@ -1,6 +1,6 @@
 /**
- * Bot 的巡视与建议（M49）：`GET / PUT bots/{id}/patrol`、`POST bots/{id}/patrol/run`、
- * `POST bots/{id}/suggestions/{sid}/start | dismiss`。
+ * Bot 的巡视与建议（M49）：`GET / PUT bots/{id}/patrol`、`PUT bots/{id}/patrol/suggest-limit`、
+ * `POST bots/{id}/patrol/run`、`POST bots/{id}/suggestions/{sid}/start | dismiss`。
  * - 巡视按规则生成建议卡，不调模型；建议经 `GET assistant/attention` 的 `upcoming`（`kind: suggestion`）出现在
  *   右栏与收件箱的「接下来」里。建议变了服务端推 `attention.changed`（`useRealtimeAttentionSync` 已让 `["attention"]` 失效）。
  * - 巡视设置没有专门的推送：写入与处理建议后让该 Bot 的巡视查询失效，打开 Bot 详情时重新取。
@@ -48,6 +48,23 @@ export function usePutBotPatrol(botId: string) {
 		onSuccess: (saved) => {
 			qc.setQueryData(patrolKeys.of(botId), saved);
 			void qc.invalidateQueries({ queryKey: attentionKeys.all });
+		},
+	});
+}
+
+/** 设 Bot 自己提建议每 24 小时的上限（0–20，0 = 不许提）；`null` = 回到默认。不影响已有的建议。 */
+export function usePutBotSuggestLimit(botId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: ({ daily }: { daily: number | null }) =>
+			unwrap(
+				api.PUT("/api/v1/bots/{id}/patrol/suggest-limit", {
+					params: { path: { id: botId } },
+					body: { daily },
+				}),
+			),
+		onSuccess: (saved) => {
+			qc.setQueryData(patrolKeys.of(botId), saved);
 		},
 	});
 }

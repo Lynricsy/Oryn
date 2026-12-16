@@ -253,7 +253,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// M49 巡视：开关、现在看一眼、建议的开始与不要了都是主人的决定（开始会把建议投进 Bot 自己的主线）；Bot 自己的事看它的
 	// 工具与主线消息，理由同 putBotNotes
 	set("assistant", opDeny, deny("only the owner manages a bot's patrol and its suggestions, in the Inbox and Settings → Bots"),
-		"getBotPatrol", "putBotPatrol", "runBotPatrol", "startBotSuggestion", "dismissBotSuggestion")
+		"getBotPatrol", "putBotPatrol", "runBotPatrol", "startBotSuggestion", "dismissBotSuggestion", "putBotSuggestLimit")
 	set("assistant", opWrite, none, "pauseBotComputer")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")

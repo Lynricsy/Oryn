@@ -10,7 +10,8 @@ import { Icon, type IconName } from "./icons";
 
 export type Tone = "neutral" | "accent" | "ok" | "warn" | "err" | "frost";
 
-const BADGE_TONE: Record<Tone, string> = {
+/** 语气的淡底 + 语气色（徽标与视图条目的图标块共用）。 */
+export const BADGE_TONE: Record<Tone, string> = {
 	neutral: "bg-inset text-muted",
 	accent: "bg-accent-soft text-accent",
 	ok: "bg-ok/12 text-ok",

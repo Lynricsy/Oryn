@@ -5249,6 +5249,118 @@ function viewRendered(spec: Record<string, unknown>) {
 	return { view: { outcome: "rendered", spec } };
 }
 
+/** 主线气泡下的视图（Bot 在主线 render_ui 后接 tell_owner）。 */
+const VIEW_MAIN_DIGEST = {
+	title: "今天的安排",
+	blocks: [
+		{
+			type: "timeline",
+			items: [
+				{
+					time: "09:30",
+					title: "发布说明评审",
+					description: "和写作线程过一遍 changelog",
+					state: "done",
+				},
+				{
+					time: "14:00",
+					title: "v2.3 发布窗口",
+					description: "迁移脚本先跑，预计 20 分钟",
+					state: "current",
+				},
+				{ time: "17:30", title: "nightly 稳定性回看", state: "upcoming" },
+			],
+		},
+		{
+			type: "list",
+			items: [
+				{
+					icon: "pullRequest",
+					title: "oryn-demo/webapp#142",
+					description: "重连退避改成指数退避",
+					value: "CI 通过",
+					tone: "success",
+					url: "https://github.com/oryn-demo/webapp/pull/142",
+				},
+				{
+					icon: "alert",
+					title: "oryn-demo/webapp#141",
+					description: "迁移脚本的测试失败",
+					value: "1 项失败",
+					tone: "danger",
+					url: "https://github.com/oryn-demo/webapp/pull/141",
+				},
+			],
+		},
+		{
+			type: "sources",
+			items: [
+				{ label: "GitHub", url: "https://github.com/oryn-demo/webapp/pulls" },
+				{ label: "定时 nightly" },
+			],
+			asOf: "13:42",
+		},
+		{
+			type: "actions",
+			buttons: [
+				{
+					label: "先修 #141",
+					prompt: "先处理 #141 的迁移脚本测试，修好再发布。",
+					variant: "primary",
+				},
+				{ label: "改一下再发", prompt: "发布推迟到明天上午，", compose: true },
+				{
+					label: "看发布清单",
+					url: "https://github.com/oryn-demo/webapp/releases",
+				},
+			],
+		},
+	],
+};
+
+/** 场景块样例：区间条 + 读数 + 来源。 */
+const VIEW_SCENES = {
+	title: "接口延迟（近 7 天）",
+	blocks: [
+		{
+			type: "range",
+			unit: " ms",
+			items: [
+				{ label: "GET /threads", low: 42, high: 310, marker: 96 },
+				{ label: "GET /threads/:id", low: 58, high: 420, marker: 131 },
+				{
+					label: "POST /prompt",
+					low: 120,
+					high: 1840,
+					marker: 410,
+					tone: "warning",
+				},
+				{ label: "GET /items", low: 35, high: 260, marker: 74 },
+				{ label: "WS /realtime 握手", low: 18, high: 95, marker: 31 },
+			],
+		},
+		{
+			type: "stats",
+			items: [
+				{ label: "p50", value: "96 ms", trend: "flat" },
+				{ label: "p95", value: "612 ms", delta: "+8%", trend: "up" },
+				{ label: "错误率", value: "0.21%", delta: "-0.05pt", trend: "down" },
+			],
+		},
+		{
+			type: "sources",
+			items: [
+				{
+					label: "Grafana · API 延迟",
+					url: "https://grafana.example.com/d/api",
+				},
+				{ label: "访问日志抽样" },
+			],
+			asOf: "10:32",
+		},
+	],
+};
+
 const VIEW_DASHBOARD = {
 	title: "重连改造：本周指标",
 	description: "灰度 20% 客户端，统计 11 月 18 日至 24 日。",
@@ -5605,6 +5717,13 @@ const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
 		args: VIEW_FORM_OPEN,
 		text: VIEW_RENDERED_INPUT,
 		details: viewRendered(VIEW_FORM_OPEN),
+	},
+	{
+		id: "toolu_zoo_view_scenes",
+		name: "render_ui",
+		args: VIEW_SCENES,
+		text: VIEW_RENDERED,
+		details: viewRendered(VIEW_SCENES),
 	},
 	{
 		id: "toolu_zoo_view_html",
@@ -6420,6 +6539,27 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					},
 					text: toolJson({ ok: true, messageId: "mmsg_mock1" }),
 					details: { ok: true, messageId: "mmsg_mock1" },
+				},
+			],
+		},
+		// 主线里的视图：render_ui 之后 tell_owner，视图挂在这条发言气泡下
+		{ user: "今天有什么要我看的？" },
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "render_ui",
+					args: VIEW_MAIN_DIGEST,
+					text: "Rendered. The owner sees this view under your next tell_owner message: send it now, with text that reads complete without the view. A click or a submitted form arrives as the owner's next message.",
+					details: viewRendered(VIEW_MAIN_DIGEST),
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "今天要你看的是下午的发布：#142 已经可以合，#141 的迁移测试还红着。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock_view" }),
+					details: { ok: true, messageId: "mmsg_mock_view" },
 				},
 			],
 		},

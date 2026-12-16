@@ -365,7 +365,7 @@ function QuestionBlock({
 			{q.header && (
 				<div className="font-medium text-2xs text-faint">{q.header}</div>
 			)}
-			<legend className="mb-1.5 font-medium text-[13.5px] text-fg leading-snug">
+			<legend className="mb-1.5 font-medium text-fg text-sm leading-snug">
 				{q.question}
 			</legend>
 			{q.options.map((opt, i) => {
@@ -393,7 +393,7 @@ function QuestionBlock({
 							}
 						/>
 						<span className="min-w-0 flex-1">
-							<span className="text-[13.5px] text-fg">{opt.label}</span>
+							<span className="text-fg text-sm">{opt.label}</span>
 							{q.recommended === i && (
 								<span className="ml-2 inline-flex align-middle">
 									<Badge tone="accent">{t("ui.recommended")}</Badge>

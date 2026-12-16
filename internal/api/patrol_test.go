@@ -121,6 +121,22 @@ func TestPatrolREST(t *testing.T) {
 	assert.True(t, p.On)
 	assert.Nil(t, p.Custom)
 
+	code, body = e.do("PUT", "/api/v1/bots/bot_b/patrol/suggest-limit", map[string]any{"daily": 5})
+	require.Equal(t, 200, code, string(body))
+	code, body = e.do("GET", "/api/v1/bots/bot_b/patrol", nil)
+	require.Equal(t, 200, code, string(body))
+	p = apigen.BotPatrol{}
+	require.NoError(t, json.Unmarshal(body, &p))
+	assert.Equal(t, 5, p.SuggestDaily)
+	assert.Equal(t, patrol.DefaultSuggestDaily, p.SuggestDailyDefault)
+	code, body = e.do("PUT", "/api/v1/bots/bot_b/patrol/suggest-limit", map[string]any{"daily": nil})
+	require.Equal(t, 200, code, string(body))
+	p = apigen.BotPatrol{}
+	require.NoError(t, json.Unmarshal(body, &p))
+	assert.Equal(t, 3, p.SuggestDaily, "null 回到默认")
+	code, _ = e.do("PUT", "/api/v1/bots/bot_b/patrol/suggest-limit", map[string]any{"daily": 21})
+	assert.Equal(t, 400, code)
+
 	code, _ = e.do("GET", "/api/v1/bots/bot_nope/patrol", nil)
 	assert.Equal(t, 404, code)
 }

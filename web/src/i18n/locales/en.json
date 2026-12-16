@@ -9977,6 +9977,15 @@
 			"progress": "Progress",
 			"yes": "Yes",
 			"no": "No",
+			"opens": "Opens in a new window",
+			"timeline": {
+				"done": "Done",
+				"current": "Now",
+				"upcoming": "Upcoming"
+			},
+			"range": "{{label}}: {{low}} to {{high}}",
+			"sources": "Sources",
+			"asOf": "As of {{time}}",
 			"trend": {
 				"up": "Up",
 				"down": "Down",
@@ -10174,10 +10183,14 @@
 			"started": "Started: the bot picks it up in its main chat",
 			"openMain": "Open",
 			"resolved": "This suggestion was already handled or has expired; the list was refreshed",
-			"expires": "Expires {{when}}"
+			"expires": "Expires {{when}}",
+			"fromBot": "Proposed by the bot"
 		},
 		"patrol": {
 			"title": "Patrol",
+			"suggestDaily": "Own suggestions",
+			"suggestDailyHint": "How many suggestion cards this bot may create on its own per 24 hours; 0 turns it off. At most 3 wait for you at once.",
+			"suggestDailyReset": "Reset",
 			"switch": "Patrol what it looks after",
 			"defaultOn": "Default: on (dedicated bot)",
 			"defaultOff": "Default: off (main bot)",

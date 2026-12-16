@@ -5908,6 +5908,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/patrol/suggest-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设 Bot 自己提建议卡（`suggest_action`）每 24 小时的新建上限（`daily` 为 null 回到默认 3）
+         * @description 0 = 不许提；不在 0–20 → 400 `invalid`。不影响已有的建议，也与巡视开关无关。已归档的 Bot → 409 `bot_archived`。
+         *     对 Bot 的 `oryn` 工具 deny。
+         */
+        put: operations["putBotSuggestLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/patrol/run": {
         parameters: {
             query?: never;
@@ -14601,10 +14624,10 @@ export interface components {
         /**
          * @description 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
          *     线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
-         *     在做的事项超过 3 天没动静且没有活着的 worker
+         *     在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
          * @enum {string}
          */
-        BotSuggestionKind: "ci_failed" | "pr_ready" | "thread_error" | "thread_stuck" | "schedule_failed" | "item_stale";
+        BotSuggestionKind: "ci_failed" | "pr_ready" | "thread_error" | "thread_stuck" | "schedule_failed" | "item_stale" | "bot";
         /** @enum {string} */
         BotSuggestionStatus: "open" | "accepted" | "dismissed" | "expired";
         /** @description 巡视建议（M49）。open 3 天后或条件不再成立时过期；不要了的同一件事 30 天内不再提 */
@@ -14642,6 +14665,10 @@ export interface components {
         BotPatrol: {
             /** @description 生效的开关 */
             on: boolean;
+            /** @description Bot 自己提建议卡每 24 小时的新建上限（生效值，0–20；0 = 不许提） */
+            suggestDaily: number;
+            /** @description 默认上限（3） */
+            suggestDailyDefault: number;
             /** @description 这个 Bot 的默认值（专职 Bot 开、主 Bot 关） */
             default: boolean;
             /** @description 主人改过开关（不再跟随默认）；省略 = 跟随默认 */
@@ -14655,6 +14682,10 @@ export interface components {
         BotPatrolInput: {
             /** @description true / false = 打开 / 关闭；null = 回到默认 */
             on: boolean | null;
+        };
+        BotSuggestLimitInput: {
+            /** @description null = 回到默认 */
+            daily: number | null;
         };
         /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */
         AssistantComputer: {
@@ -29277,6 +29308,33 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BotPatrolInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的巡视状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotPatrol"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotSuggestLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotSuggestLimitInput"];
             };
         };
         responses: {

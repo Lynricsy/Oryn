@@ -60,7 +60,16 @@ const ALL_BLOCKS = {
 		{
 			type: "list",
 			ordered: true,
-			items: [{ title: "第一步", description: "说明", meta: "a1" }],
+			items: [
+				{ title: "第一步", description: "说明", meta: "a1" },
+				{
+					title: "合并请求",
+					icon: "pullRequest",
+					value: 1280,
+					tone: "success",
+					url: "https://example.com/pr/1",
+				},
+			],
 		},
 		{ type: "progress", label: "完成度", value: 40 },
 		{ type: "image", src: "https://example.com/p.png", alt: "截图" },
@@ -89,6 +98,23 @@ const ALL_BLOCKS = {
 				{ label: "甲", blocks: [{ type: "text", text: "甲页" }] },
 				{ label: "乙", blocks: [{ type: "text", text: "乙页" }] },
 			],
+		},
+		{
+			type: "timeline",
+			items: [
+				{ time: "09:30", title: "评审", state: "done" },
+				{ time: "14:00", title: "发布", state: "current" },
+			],
+		},
+		{
+			type: "range",
+			unit: "°",
+			items: [{ label: "周一", low: 3, high: 12, marker: 8 }],
+		},
+		{
+			type: "sources",
+			items: [{ label: "气象台", url: "https://example.com/w" }],
+			asOf: "10:32",
 		},
 	],
 };
@@ -149,7 +175,7 @@ function renderView(raw: unknown, props: Partial<UiViewProps> = {}) {
 }
 
 describe("UiView 块渲染", () => {
-	it("18 种块都能渲染出来", async () => {
+	it("21 种块都能渲染出来", async () => {
 		const { container } = renderView(ALL_BLOCKS);
 		expect(screen.getByRole("region", { name: "周报" })).toBeInTheDocument();
 		expect(screen.getByText("本周概况")).toBeInTheDocument();
@@ -169,6 +195,25 @@ describe("UiView 块渲染", () => {
 			"referrerpolicy",
 			"no-referrer",
 		);
+		// list：带 url 的行整行是新窗口链接，带 value 的行显示格式化后的尾值
+		const row = screen.getByRole("link", { name: /合并请求/ });
+		expect(row).toHaveAttribute("href", "https://example.com/pr/1");
+		expect(row).toHaveAttribute("target", "_blank");
+		expect(row).toHaveTextContent("1,280");
+		// timeline：状态有读屏文案
+		expect(screen.getByText("评审")).toHaveTextContent("已完成");
+		expect(screen.getByText("发布")).toHaveTextContent("进行中");
+		// range：整行读作「标签：低 到 高」
+		expect(
+			screen.getByRole("img", { name: "周一：3° 到 12°" }),
+		).toBeInTheDocument();
+		// sources：来源链接与读取时间
+		expect(screen.getByRole("list", { name: "来源" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "气象台" })).toHaveAttribute(
+			"href",
+			"https://example.com/w",
+		);
+		expect(screen.getByText("截至 10:32")).toBeInTheDocument();
 		expect(screen.getByText("卡片正文")).toBeInTheDocument();
 		expect(screen.getByText("左栏")).toBeInTheDocument();
 		expect(screen.getByText("右栏")).toBeInTheDocument();
@@ -338,6 +383,57 @@ describe("UiView 按钮组", () => {
 		fireEvent.click(screen.getByRole("button", { name: "不" }));
 		fireEvent.click(screen.getByRole("button", { name: "好" }));
 		expect(onAnswer).toHaveBeenCalledTimes(1);
+	});
+
+	it("链接按钮在新窗口打开，不作答也不锁定", () => {
+		const onAnswer = vi.fn(async () => {});
+		renderView(
+			{
+				blocks: [
+					{
+						type: "actions",
+						buttons: [
+							{ label: "清单", url: "https://example.com/r" },
+							{ label: "好", prompt: "就这么办" },
+						],
+					},
+				],
+			},
+			{ onAnswer },
+		);
+		const link = screen.getByRole("link", { name: /清单/ });
+		expect(link).toHaveAttribute("target", "_blank");
+		expect(link).toHaveAttribute("href", "https://example.com/r");
+		fireEvent.click(link);
+		expect(onAnswer).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "好" })).toBeEnabled();
+	});
+
+	it("compose 按钮把 prompt 填进输入框，不作答、不锁定；没有 onCompose 时禁用", () => {
+		const raw = {
+			blocks: [
+				{
+					type: "actions",
+					buttons: [
+						{ label: "改一下", prompt: "推迟到明天，", compose: true },
+						{ label: "好", prompt: "就这么办" },
+					],
+				},
+			],
+		};
+		const onAnswer = vi.fn(async () => {});
+		const onCompose = vi.fn();
+		const { unmount } = renderView(raw, { onAnswer, onCompose });
+		fireEvent.click(screen.getByRole("button", { name: "改一下" }));
+		expect(onCompose).toHaveBeenCalledWith("推迟到明天，");
+		expect(onAnswer).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "好" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "好" })).not.toHaveAttribute(
+			"aria-pressed",
+		);
+		unmount();
+		renderView(raw, { onAnswer });
+		expect(screen.getByRole("button", { name: "改一下" })).toBeDisabled();
 	});
 
 	it("answers 里已有作答时显示选中的按钮", () => {

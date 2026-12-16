@@ -362,10 +362,14 @@ export function FormView({ block }: { block: FormBlock }): ReactNode {
 			{(block.title || block.description) && (
 				<header className="flex flex-col gap-0.5">
 					{block.title && (
-						<h4 className="m-0 font-semibold text-fg text-sm">{block.title}</h4>
+						<h4 className="m-0 font-medium text-fg text-sm leading-5">
+							{block.title}
+						</h4>
 					)}
 					{block.description && (
-						<p className="m-0 text-muted text-sm">{block.description}</p>
+						<p className="m-0 text-muted text-xs leading-5">
+							{block.description}
+						</p>
 					)}
 				</header>
 			)}

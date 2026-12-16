@@ -240,6 +240,98 @@ describe("foldMainline：说话是工具调用（M41）", () => {
 		expect((rows[9] as MainlineRow).key).toBe("e9");
 	});
 
+	it("视图调用挂到本回合随后的发言气泡下；发言之后才渲染的挂到最后一条发言；没说话的回合视图留在幕后", () => {
+		const view = { name: "render_ui", arguments: { blocks: [] } };
+		const bubbles = (rows: MainlineRow[]) =>
+			rows.filter(
+				(r): r is Extract<MainlineRow, { kind: "message" }> =>
+					r.kind === "message" && r.message.role === "assistant",
+			);
+		const blockOf = (it: TranscriptItem, i: number) =>
+			(
+				(it as Extract<TranscriptItem, { kind: "message" }>).message
+					.content as JsonRecord[]
+			)[i];
+
+		// 同一条消息里视图在前、发言在后
+		const same = reply(2, "", [view, say("看下面")]);
+		let rows = foldMainline([at(1, userText(1, "今天？")), same], {
+			since: 0,
+			anchors: new Set(),
+		});
+		let [b] = bubbles(rows);
+		expect(b?.message.content).toEqual([
+			{ type: "text", text: "看下面" },
+			blockOf(same, 0),
+		]);
+		expect(blockOf(same, 0)).toMatchObject({ id: "call-2-0" });
+
+		// 前一条消息渲染视图、后一条消息发言
+		const first = reply(2, "", [view]);
+		rows = foldMainline(
+			[at(1, userText(1, "今天？")), first, reply(3, "", [say("好了")])],
+			{ since: 0, anchors: new Set() },
+		);
+		[b] = bubbles(rows);
+		expect(b?.message.content).toEqual([
+			{ type: "text", text: "好了" },
+			blockOf(first, 0),
+		]);
+
+		// 发言之后才渲染的视图挂到本回合最后一条发言
+		const late = reply(4, "", [view]);
+		rows = foldMainline(
+			[
+				at(1, userText(1, "今天？")),
+				reply(2, "", [say("一")]),
+				reply(3, "", [say("二")]),
+				late,
+			],
+			{ since: 0, anchors: new Set() },
+		);
+		const all = bubbles(rows);
+		expect(all.map((r) => r.message.content)).toEqual([
+			[{ type: "text", text: "一" }],
+			[{ type: "text", text: "二" }, blockOf(late, 0)],
+		]);
+
+		// 没有发言的自动回合：没有发言行，视图只在折叠行里
+		const silent = reply(2, "", [view]);
+		rows = foldMainline([at(1, userText(1, AUTOMATION)), silent], {
+			since: 0,
+			anchors: new Set(),
+		});
+		expect(bubbles(rows)).toHaveLength(0);
+		expect(rows).toHaveLength(1);
+		expect((rows[0] as MainlineFold).items).toContain(silent);
+	});
+
+	it("在途消息最后一块是未结束的视图：发言行的 streamAt 指向视图；没有视图时为 0", () => {
+		const live = (it: TranscriptItem): TranscriptItem => ({
+			...(it as Extract<TranscriptItem, { kind: "message" }>),
+			live: true,
+		});
+		const sp = { since: 0, anchors: new Set<string>() };
+		let [b] = foldMainline(
+			[
+				at(1, userText(1, "今天？")),
+				live(
+					reply(2, "", [
+						say("看下面"),
+						{ name: "render_ui", arguments: { blocks: [] } },
+					]),
+				),
+			],
+			sp,
+		).filter((r) => r.kind === "message" && r.message.role === "assistant");
+		expect(b).toMatchObject({ streamAt: 1 });
+		[b] = foldMainline(
+			[at(1, userText(1, "今天？")), live(reply(2, "", [say("在说")]))],
+			sp,
+		).filter((r) => r.kind === "message" && r.message.role === "assistant");
+		expect(b).toMatchObject({ streamAt: 0 });
+	});
+
 	it("没有发言口径（不是主线或还没取到）时全部按旧规则", () => {
 		expect(shape(foldMainline(SPEECH_ITEMS))).toEqual(
 			shape(foldMainline(SPEECH_ITEMS, { since: 10_000, anchors: new Set() })),
@@ -479,11 +571,12 @@ describe("Transcript：主线模式", () => {
 		indexStore.setState({ threads: {} });
 	});
 
-	/** `speech`：主线消息页（缺省：切换时刻在远未来，全部按旧规则）。 */
+	/** `speech`：主线消息页（缺省：切换时刻在远未来，全部按旧规则）；`value`：转录上下文。 */
 	function mount(
 		mainline = true,
 		items: TranscriptItem[] = ITEMS,
 		speech: JsonRecord = { items: [], speechSince: Number.MAX_SAFE_INTEGER },
+		value: TranscriptContextValue = ctx,
 	) {
 		// jsdom 没有布局：给虚拟列表一个足够高的视口，所有行都挂载
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
@@ -510,7 +603,7 @@ describe("Transcript：主线模式", () => {
 							path="*"
 							element={
 								<>
-									<TranscriptContext.Provider value={ctx}>
+									<TranscriptContext.Provider value={value}>
 										<Transcript items={items} mainline={mainline} />
 									</TranscriptContext.Provider>
 									<Where />
@@ -666,6 +759,59 @@ describe("Transcript：主线模式", () => {
 			expect(screen.getByTestId("where")).toHaveTextContent("/assistant/A-2"),
 		);
 		expect(getComposerDraft("A-2").quote).toEqual({ text: "部署好了。" });
+	});
+
+	it("主线里的视图挂在发言气泡下，可以作答", () => {
+		const args = {
+			blocks: [
+				{
+					type: "actions",
+					buttons: [
+						{ label: "先修", prompt: "先修 #141" },
+						{ label: "稍后", prompt: "稍后再说" },
+					],
+				},
+			],
+		};
+		const submit = vi.fn(async () => {});
+		mount(
+			true,
+			[
+				at(200, userText(1, "今天有什么？")),
+				at(
+					201,
+					reply(2, "", [
+						{ name: "render_ui", arguments: args },
+						say("下午要发布。"),
+					]),
+				),
+			],
+			{ items: [], speechSince: 200 },
+			{
+				...ctx,
+				toolResults: new Map([
+					[
+						"call-2-0",
+						result({ view: { outcome: "rendered", spec: args } }, false),
+					],
+				]),
+				view: { answers: new Map(), submit },
+			},
+		);
+		const row = screen
+			.getByText("下午要发布。")
+			.closest("[data-index]") as HTMLElement;
+		expect(row).toBeTruthy();
+		const view = row.querySelector(
+			'[data-testid="view-ui"][data-view-call="call-2-0"]',
+		) as HTMLElement;
+		expect(view).toBeTruthy();
+		fireEvent.click(within(view).getByRole("button", { name: "先修" }));
+		expect(submit).toHaveBeenCalledWith(
+			"call-2-0",
+			{ block: "0", kind: "action", choice: 0 },
+			"先修 #141",
+		);
 	});
 });
 

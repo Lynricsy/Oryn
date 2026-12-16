@@ -151,7 +151,16 @@ function SuggestionRow({
 			className="relative"
 		>
 			<button type="button" className={`${SIDE_ROW} pr-16`} onClick={onOpen}>
-				<IconTile icon="lightbulb" />
+				{item.kindDetail === "bot" ? (
+					<span
+						className="flex shrink-0"
+						title={t("proactive.suggestion.fromBot")}
+					>
+						<IconTile icon="sparkle" />
+					</span>
+				) : (
+					<IconTile icon="lightbulb" />
+				)}
 				<SideText title={item.title || item.name} sub={item.why} />
 			</button>
 			<button

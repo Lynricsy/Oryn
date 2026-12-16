@@ -9,7 +9,8 @@ import (
 
 // 视图工具契约：每个请求都带这两份 schema 与指引，压缩后的体积是 token 成本的上限。
 // 上限从 20 KiB 放宽到 22 KiB，多出来的是写作块指引（writingGuide）。
-const maxViewToolsCompact = 22 << 10
+// 再放宽到 25 KiB：场景块（timeline / range / sources）、list 的图标与尾值、按钮的 url / compose。
+const maxViewToolsCompact = 25 << 10
 
 type viewToolsDoc struct {
 	Guide        string `json:"guide"`

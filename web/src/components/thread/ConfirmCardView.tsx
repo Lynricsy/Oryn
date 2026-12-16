@@ -46,7 +46,10 @@ export function ConfirmCardView({
 	return (
 		<div data-testid="confirm-card" className="flex flex-col gap-2.5">
 			{line ? (
-				<p data-testid="confirm-card-line" className="m-0 text-fg text-sm">
+				<p
+					data-testid="confirm-card-line"
+					className="m-0 font-medium text-fg text-sm leading-5"
+				>
 					{line}
 				</p>
 			) : (

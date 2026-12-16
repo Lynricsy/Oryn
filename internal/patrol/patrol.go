@@ -3,16 +3,21 @@
 //
 // 文本的信任边界：title 与 ask 只由代码拼出（id、编号、`owner/repo#n`、短 sha），「开始」时 ask 投进 Bot 主线；PR 标题、
 // 作者、线程与事项标题、定时名与错误文本来自外部或模型，只进 why（截断、脱敏、只做展示），不进任何提示词。
+// kind = bot 的建议（Bot 用 suggest_action 自己提的）三段文字都由模型写，按外部文本处理（截断、脱敏），主人在卡片上看得到
+// 全文后才点「开始」。
 //
 // 包只依赖 store、apigen、ids，不引用 coord / threads，保持为叶子包；「开始」写主线收件后经 Config.Started 让 coord 排投递。
 package patrol
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -49,6 +54,11 @@ const (
 	titleMax = 80
 	whyMax   = 400
 	askMax   = 2000
+	// MaxBotOpen 是 Bot 自己提的建议同时 open 的上限（不占 MaxOpen）；DefaultSuggestDaily 是它每 24 小时新建的默认上限，
+	// MaxSuggestDaily 是主人能设的最大值。
+	MaxBotOpen          = 3
+	DefaultSuggestDaily = 3
+	MaxSuggestDaily     = 20
 )
 
 // InboxKind 是「开始」写进 assistant_inbox 的 kind（coord 的 flushBotInbox 按它渲染首行）。
@@ -63,6 +73,9 @@ const (
 	CodeResolved = "suggestion_resolved"
 	CodeOff      = "patrol_off"
 	CodeArchived = "bot_archived"
+	CodeLimit    = "suggestion_limit"
+	CodeBlocked  = "suggestion_blocked"
+	CodeInvalid  = "invalid"
 )
 
 // Error 是巡视的业务错误。
@@ -157,14 +170,17 @@ func (s *Service) Tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		st := botState{ID: b.ID, IsPrimary: b.IsPrimary, Patrol: b.Patrol, ArchivedAt: b.ArchivedAt, LastRunAt: b.LastRunAt}
+		st := botState{
+			ID: b.ID, IsPrimary: b.IsPrimary, Patrol: b.Patrol, ArchivedAt: b.ArchivedAt, LastRunAt: b.LastRunAt,
+			SuggestDaily: b.SuggestDaily,
+		}
 		scope, err := s.scopeOf(ctx, b.ID)
 		if err != nil {
 			slog.Warn("patrol: 读取巡视范围失败", "bot", b.ID, "err", err)
 			continue
 		}
 		if !st.on() || st.ArchivedAt != nil || scopeEmpty(scope) {
-			if s.expireBot(ctx, b.ID, now) {
+			if s.expireBot(ctx, b.ID, now, st.ArchivedAt != nil) {
 				changed = true
 			}
 			continue
@@ -190,6 +206,16 @@ type botState struct {
 	Patrol     *int64
 	ArchivedAt *int64
 	LastRunAt  *int64
+	// SuggestDaily 是 Bot 自己提建议每 24 小时的上限；nil = 默认。
+	SuggestDaily *int64
+}
+
+// daily 是生效的 Bot 自提建议每日上限。
+func (b botState) daily() int {
+	if b.SuggestDaily != nil {
+		return int(*b.SuggestDaily)
+	}
+	return DefaultSuggestDaily
 }
 
 // def 是这个 Bot 的默认开关：专职 Bot 开、主 Bot 关（主 Bot 已有后台研究的内部关联与 MCP 检查，视角重叠）。
@@ -236,10 +262,16 @@ func (s *Service) sweep(ctx context.Context, now time.Time) bool {
 	return n > 0
 }
 
-// expireBot 过期一个 Bot 全部 open 的建议；返回是否有。
-func (s *Service) expireBot(ctx context.Context, botID string, now time.Time) bool {
+// expireBot 过期一个 Bot open 的建议：all 为真（Bot 已归档）连它自己提的一并过期，否则只过期规则生成的；返回是否有。
+func (s *Service) expireBot(ctx context.Context, botID string, now time.Time, all bool) bool {
 	ms := now.UnixMilli()
-	n, err := s.st.Q.ExpireBotSuggestions(ctx, db.ExpireBotSuggestionsParams{ResolvedAt: &ms, BotID: botID})
+	var n int64
+	var err error
+	if all {
+		n, err = s.st.Q.ExpireBotSuggestions(ctx, db.ExpireBotSuggestionsParams{ResolvedAt: &ms, BotID: botID})
+	} else {
+		n, err = s.st.Q.ExpirePatrolSuggestions(ctx, db.ExpirePatrolSuggestionsParams{ResolvedAt: &ms, BotID: botID})
+	}
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("patrol: 过期建议失败", "bot", botID, "err", err)
 	}
@@ -266,6 +298,17 @@ func (s *Service) runBot(ctx context.Context, botID string, now time.Time) (bool
 	changed := false
 	have := map[string]bool{}
 	for _, o := range open {
+		// Bot 自己提的只按寿命过期，不因「不在候选里」过期，也不占 MaxOpen。
+		if o.Kind == string(apigen.SuggestionBot) {
+			if o.CreatedAt <= cut {
+				n, err := s.st.Q.ExpireBotSuggestion(ctx, db.ExpireBotSuggestionParams{ResolvedAt: &ms, ID: o.ID})
+				if err != nil {
+					return changed, err
+				}
+				changed = changed || n > 0
+			}
+			continue
+		}
 		if o.CreatedAt <= cut || !want[o.Key] {
 			n, err := s.st.Q.ExpireBotSuggestion(ctx, db.ExpireBotSuggestionParams{ResolvedAt: &ms, ID: o.ID})
 			if err != nil {
@@ -538,7 +581,10 @@ func (s *Service) bot(ctx context.Context, botID string) (botState, error) {
 	if err != nil {
 		return botState{}, err
 	}
-	return botState{ID: r.ID, IsPrimary: r.IsPrimary, Patrol: r.Patrol, ArchivedAt: r.ArchivedAt, LastRunAt: r.LastRunAt}, nil
+	return botState{
+		ID: r.ID, IsPrimary: r.IsPrimary, Patrol: r.Patrol, ArchivedAt: r.ArchivedAt, LastRunAt: r.LastRunAt,
+		SuggestDaily: r.SuggestDaily,
+	}, nil
 }
 
 // Get 返回 Bot 的巡视状态（`GET bots/{id}/patrol`）。
@@ -556,7 +602,10 @@ func (s *Service) view(ctx context.Context, b botState) (apigen.BotPatrol, error
 	if err != nil {
 		return apigen.BotPatrol{}, err
 	}
-	out := apigen.BotPatrol{On: b.on(), Default: b.def(), LastRunAt: b.LastRunAt, Scope: scope, Recent: []apigen.BotSuggestion{}}
+	out := apigen.BotPatrol{
+		On: b.on(), Default: b.def(), LastRunAt: b.LastRunAt, Scope: scope, Recent: []apigen.BotSuggestion{},
+		SuggestDaily: b.daily(), SuggestDailyDefault: DefaultSuggestDaily,
+	}
 	if b.Patrol != nil {
 		custom := true
 		out.Custom = &custom
@@ -617,13 +666,133 @@ func (s *Service) Set(ctx context.Context, botID string, on *bool) (apigen.BotPa
 	}
 	if !b.on() {
 		s.mu.Lock()
-		expired := s.expireBot(ctx, botID, s.cfg.Now())
+		expired := s.expireBot(ctx, botID, s.cfg.Now(), false)
 		s.mu.Unlock()
 		if expired {
 			s.changed()
 		}
 	}
 	return s.view(ctx, b)
+}
+
+// SetSuggestDaily 设 Bot 自己提建议每 24 小时的新建上限（`PUT bots/{id}/patrol/suggest-limit`）：daily 为 nil 回到默认，
+// 0 = 不许提。不改已有的建议。
+func (s *Service) SetSuggestDaily(ctx context.Context, botID string, daily *int) (apigen.BotPatrol, error) {
+	b, err := s.bot(ctx, botID)
+	if err != nil {
+		return apigen.BotPatrol{}, err
+	}
+	if b.ArchivedAt != nil {
+		return apigen.BotPatrol{}, errf(CodeArchived, "bot %q is archived", botID)
+	}
+	b.SuggestDaily = nil
+	if daily != nil {
+		if *daily < 0 || *daily > MaxSuggestDaily {
+			return apigen.BotPatrol{}, errf(CodeInvalid, "daily must be between 0 and %d", MaxSuggestDaily)
+		}
+		v := int64(*daily)
+		b.SuggestDaily = &v
+	}
+	if _, err := s.st.Q.SetBotSuggestDaily(ctx, db.SetBotSuggestDailyParams{SuggestDaily: b.SuggestDaily, ID: botID}); err != nil {
+		return apigen.BotPatrol{}, err
+	}
+	return s.view(ctx, b)
+}
+
+// Proposal 是 Bot 自己提的一条建议（kind = bot）。
+type Proposal struct{ Title, Why, Ask, Link string }
+
+// itemLink 是站内事项链接。
+var itemLink = regexp.MustCompile(`^/items/[0-9]+$`)
+
+// Propose 记下 Bot 自己提的一条建议（宿主工具 suggest_action）：三段文字截断并脱敏；去重键由标题（不分大小写）算出。
+// 每 24 小时最多 daily 条、同时最多 MaxBotOpen 条 open → suggestion_limit；保留期内处理过的同键或已 open 的同键 →
+// suggestion_blocked。与巡视开关无关；已归档 → bot_archived。
+func (s *Service) Propose(ctx context.Context, botID string, p Proposal) (apigen.BotSuggestion, error) {
+	s.mu.Lock()
+	id, err := s.propose(ctx, botID, p)
+	s.mu.Unlock()
+	if err != nil {
+		return apigen.BotSuggestion{}, err
+	}
+	s.changed()
+	row, err := s.st.Q.GetBotSuggestion(ctx, id)
+	if err != nil {
+		return apigen.BotSuggestion{}, err
+	}
+	return ToAPI(row), nil
+}
+
+// propose 是 Propose 持 s.mu 的部分，返回新建议的 id。
+func (s *Service) propose(ctx context.Context, botID string, p Proposal) (string, error) {
+	b, err := s.bot(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	if b.ArchivedAt != nil {
+		return "", errf(CodeArchived, "bot %q is archived", botID)
+	}
+	title, why := s.clean(ctx, p.Title, titleMax), s.clean(ctx, p.Why, whyMax)
+	ask := strings.TrimSpace(p.Ask)
+	if s.cfg.Redact != nil {
+		ask, _ = s.cfg.Redact(ctx, ask)
+	}
+	ask = clip(ask, askMax)
+	if title == "" || ask == "" {
+		return "", errf(CodeInvalid, "title and ask are required")
+	}
+	link := strings.TrimSpace(p.Link)
+	if link != "" && !itemLink.MatchString(link) {
+		u, err := url.Parse(link)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return "", errf(CodeInvalid, "link must be /items/<n> or an https URL")
+		}
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(title)))
+	key := "bot:" + hex.EncodeToString(sum[:8])
+	daily := b.daily()
+	if daily == 0 {
+		return "", errf(CodeLimit, "suggestions are turned off for this bot")
+	}
+	now := s.cfg.Now()
+	n, err := s.st.Q.CountBotAuthoredSuggestions(ctx, db.CountBotAuthoredSuggestionsParams{
+		BotID: botID, Since: now.Add(-24 * time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		return "", err
+	}
+	if n >= int64(daily) {
+		return "", errf(CodeLimit, "daily limit of %d suggestions reached; tell the owner directly if it cannot wait", daily)
+	}
+	n, err = s.st.Q.CountOpenBotAuthoredSuggestions(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	if n >= MaxBotOpen {
+		return "", errf(CodeLimit, "%d suggestions are already waiting for the owner; add no more until one is handled", MaxBotOpen)
+	}
+	dis, kept := now.Add(-DismissTTL).UnixMilli(), now.Add(-KeepTTL).UnixMilli()
+	keys, err := s.st.Q.ListBlockedSuggestionKeys(ctx, db.ListBlockedSuggestionKeysParams{
+		BotID: botID, DismissedSince: &dis, KeptSince: &kept, OpenTtl: OpenTTL.Milliseconds(),
+	})
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(keys, key) {
+		return "", errf(CodeBlocked, "the owner already handled this suggestion recently; do not raise it again")
+	}
+	id := ids.New("bsg")
+	n, err = s.st.Q.InsertBotSuggestion(ctx, db.InsertBotSuggestionParams{
+		ID: id, BotID: botID, Key: key, Kind: string(apigen.SuggestionBot), Title: title, Why: why, Ask: ask,
+		Link: optional(link), CreatedAt: now.UnixMilli(),
+	})
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", errf(CodeBlocked, "this suggestion is already open")
+	}
+	return id, nil
 }
 
 // RunNow 立即给 Bot 跑一轮（`POST bots/{id}/patrol/run`，「现在看一眼」）：巡视关着 → patrol_off；已归档 → bot_archived。

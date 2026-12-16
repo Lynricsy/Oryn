@@ -9977,6 +9977,15 @@
 			"progress": "进度",
 			"yes": "是",
 			"no": "否",
+			"opens": "在新窗口打开",
+			"timeline": {
+				"done": "已完成",
+				"current": "进行中",
+				"upcoming": "接下来"
+			},
+			"range": "{{label}}：{{low}} 到 {{high}}",
+			"sources": "来源",
+			"asOf": "截至 {{time}}",
 			"trend": {
 				"up": "上升",
 				"down": "下降",
@@ -10174,10 +10183,14 @@
 			"started": "已开始：Bot 会在它的主线里接着做",
 			"openMain": "去看看",
 			"resolved": "这条建议已经处理过或过期了，列表已刷新",
-			"expires": "{{when}}过期"
+			"expires": "{{when}}过期",
+			"fromBot": "它自己提的"
 		},
 		"patrol": {
 			"title": "巡视",
+			"suggestDaily": "主动提建议",
+			"suggestDailyHint": "Bot 自己提的建议卡每 24 小时最多新建几条；0 = 不许提。同时最多 3 条等你处理。",
+			"suggestDailyReset": "恢复默认",
 			"switch": "巡视它负责的事",
 			"defaultOn": "默认：开（专职 Bot）",
 			"defaultOff": "默认：关（主 Bot）",

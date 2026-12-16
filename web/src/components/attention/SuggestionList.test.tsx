@@ -167,6 +167,34 @@ describe("建议组", () => {
 		await waitFor(() => expect(first).toHaveTextContent("研究员"));
 	});
 
+	it("Bot 自己提的：星光图标写明来源；开始 / 不要了与规则建议相同", async () => {
+		const own = server.patrol
+			.upcoming()
+			.filter((s) => s.botId === "bot_primary" && s.kindDetail === "bot");
+		mount(<UpcomingList items={own} now={NOW} />);
+		const row = document.querySelector(
+			`[data-suggestion="${M49_PATROL_IDS.primaryOwn}"]`,
+		) as HTMLElement;
+		expect(row.dataset.suggestionKind).toBe("bot");
+		expect(row.querySelector('[title="它自己提的"]')).toBeTruthy();
+		fireEvent.click(within(row).getByText("开始"));
+		await waitFor(() =>
+			expect(
+				server.patrol.suggestions.find(
+					(s) => s.id === M49_PATROL_IDS.primaryOwn,
+				)?.status,
+			).toBe("accepted"),
+		);
+		expect(toastsStore.getState().toasts[0]?.text).toContain("已开始");
+	});
+
+	it("规则建议不带「它自己提的」", () => {
+		mount(<UpcomingList items={items()} now={NOW} />);
+		expect(rows()).not.toHaveLength(0);
+		for (const r of rows())
+			expect(r.querySelector('[title="它自己提的"]')).toBeNull();
+	});
+
 	it("链接：只认站内路径与 http(s)", () => {
 		expect(suggestionLink("javascript:alert(1)")).toBeNull();
 		expect(suggestionLink("//evil.example/x")).toBeNull();

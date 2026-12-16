@@ -188,6 +188,15 @@ const tabsActions = {
 		spec: nestedForm,
 	});
 }
+// 2b. 只有链接按钮的 actions 不算交互块：Rendered.
+{
+	const { ctx } = ctxWith("main", neverAsked);
+	const linkOnly = { blocks: [{ type: "actions", buttons: [{ label: "看清单", url: "https://example.com/r" }] }] };
+	expectResult("只有链接按钮", await ui.execute("tc-2b", { ...linkOnly, await: true }, undefined, undefined, ctx), RENDERED, {
+		outcome: "rendered",
+		spec: linkOnly,
+	});
+}
 // 3. HTML 非 await：Rendered.；spec 只有 { libs, height }，libs 兼容单个字符串
 {
 	const { ctx } = ctxWith("main", neverAsked);

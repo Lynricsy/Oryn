@@ -96,6 +96,7 @@ import { submitViewAnswer } from "../state/actions";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
+	insertIntoComposer,
 	useComposerDraft,
 } from "../state/composer-drafts";
 import { closeSideAsk } from "../state/side-ask";
@@ -534,6 +535,7 @@ export function ThreadScreen({
 			submit: (toolCallId, answer, text) =>
 				submitViewAnswer(threadId, toolCallId, answer, text),
 			openFrame: (toolCallId, fresh) => viewFrames.get(toolCallId, fresh),
+			compose: (text) => insertIntoComposer(threadId, text),
 		}),
 		[model.viewAnswers, threadId, viewFrames],
 	);

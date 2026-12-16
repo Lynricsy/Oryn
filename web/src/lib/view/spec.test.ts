@@ -102,6 +102,131 @@ describe("normalizeUiSpec", () => {
 		expect(paths(interactiveBlocks(spec?.blocks ?? []))).toEqual(["0", "1.0"]);
 	});
 
+	it("按钮：合法链接成为链接按钮，非法链接按没有处理，compose 进 prompt 按钮", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{
+					type: "actions",
+					buttons: [
+						{ label: "网", url: "https://example.com/a", prompt: "忽略" },
+						{ label: "信", url: "mailto:a@example.com" },
+						{ label: "电", url: "tel:+8610" },
+						{ label: "脚", url: "javascript:alert(1)", prompt: "退成发送" },
+						{ label: "明", url: "http://example.com" },
+						{ label: "改", url: 42, prompt: "草稿", compose: true },
+					],
+				},
+			],
+		});
+		const block = spec?.blocks[0];
+		expect(block?.type === "actions" ? block.buttons : []).toEqual([
+			{
+				kind: "link",
+				label: "网",
+				url: "https://example.com/a",
+				variant: "secondary",
+			},
+			{
+				kind: "link",
+				label: "信",
+				url: "mailto:a@example.com",
+				variant: "secondary",
+			},
+			{ kind: "link", label: "电", url: "tel:+8610", variant: "secondary" },
+			{
+				kind: "prompt",
+				label: "脚",
+				prompt: "退成发送",
+				compose: false,
+				variant: "secondary",
+			},
+			{
+				kind: "prompt",
+				label: "改",
+				prompt: "草稿",
+				compose: true,
+				variant: "secondary",
+			},
+		]);
+	});
+
+	it("range：刻度缺省取自数据（含标记点），low > high 交换，max <= min 时加 1，缺必填的项跳过", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{
+					type: "range",
+					items: [
+						{ label: "a", low: 10, high: 2 },
+						{ label: "b", low: 4, high: 6, marker: 15 },
+						{ label: "c", low: 1 },
+						{ low: 0, high: 1 },
+					],
+				},
+				{
+					type: "range",
+					min: 5,
+					max: 5,
+					items: [{ label: "d", low: 5, high: 5 }],
+				},
+				{ type: "range", items: [{ label: "e", low: "x", high: 1 }] },
+			],
+		});
+		const [a, b] = spec?.blocks ?? [];
+		expect(spec?.blocks).toHaveLength(2);
+		expect(a?.type === "range" ? [a.min, a.max, a.items] : []).toEqual([
+			2,
+			15,
+			[
+				{ label: "a", low: 2, high: 10, tone: "neutral" },
+				{ label: "b", low: 4, high: 6, marker: 15, tone: "neutral" },
+			],
+		]);
+		expect(b?.type === "range" ? [b.min, b.max] : []).toEqual([5, 6]);
+	});
+
+	it("list 的图标只认枚举、链接只认 https；sources 同理；timeline 缺标题的项跳过", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{
+					type: "list",
+					items: [
+						{
+							title: "a",
+							icon: "rocket",
+							url: "http://example.com",
+							value: 3,
+						},
+						{ title: "b", icon: "github", url: "https://example.com/b" },
+					],
+				},
+				{
+					type: "sources",
+					items: [
+						{ label: "s", url: "javascript:alert(1)" },
+						{ url: "https://example.com" },
+						{ label: "t", url: "https://example.com/t" },
+					],
+				},
+				{
+					type: "timeline",
+					items: [{ time: "9:00" }, { title: "x", state: "later" }],
+				},
+			],
+		});
+		const [list, sources, timeline] = spec?.blocks ?? [];
+		expect(list?.type === "list" ? list.items : []).toEqual([
+			{ title: "a", value: 3 },
+			{ title: "b", icon: "github", url: "https://example.com/b" },
+		]);
+		expect(sources?.type === "sources" ? sources.items : []).toEqual([
+			{ label: "s" },
+			{ label: "t", url: "https://example.com/t" },
+		]);
+		expect(timeline?.type === "timeline" ? timeline.items : []).toEqual([
+			{ title: "x" },
+		]);
+	});
+
 	it("选择题没给选项时退成文本框，表单仍可作答", () => {
 		const spec = normalizeUiSpec({
 			blocks: [

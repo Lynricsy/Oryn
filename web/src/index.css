@@ -2144,6 +2144,22 @@ main.pt-safe[data-safe-bleed] {
 	}
 }
 
+/* 视图的淡底面：一层底色分组，嵌套时在 raised / inset 之间交替，不叠描边 */
+.view-wash {
+	background: var(--raised);
+}
+.view-wash .view-wash {
+	background: var(--inset);
+}
+.view-wash .view-wash .view-wash {
+	background: var(--raised);
+}
+/* 视图里的 Markdown 正文按界面字号，不用转录散文的 14.5px */
+.view-md .md {
+	font-size: 13px;
+	line-height: 1.55;
+}
+
 /*
  * 视图生成中的占位（ViewComposing）：一道宽 45% 的主题色微光从容器左外侧扫到右外侧（translate 按自身宽度算，
  * 终点 = 100% / 0.45）。只动 translate；减少动效时不扫，骨架与文字静止。
