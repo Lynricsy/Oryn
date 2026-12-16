@@ -5,6 +5,7 @@ declare namespace Bun {
 	type FormDataEntryValue = File | string;
 }
 type Buffer = Uint8Array;
+type ReadOnlyDict<T> = { readonly [key: string]: T | undefined };
 interface ErrorContext {
 	readonly code: string;
 	readonly path: readonly PropertyKey[];
@@ -1095,6 +1096,7 @@ interface ModelIdentity {
 interface DatedCostCard extends Partial<TokenCost> {
 	effectiveFrom: number;
 }
+declare function isExecutable(filePath: string): boolean;
 declare class PipeStreams {
 	constructor();
 	/** The run's retained streams, oldest first. */
@@ -1199,6 +1201,25 @@ interface PipeStreamLines {
 	open: boolean;
 	binary: boolean;
 }
+interface ShellConfig {
+	shell: string;
+	args: string[];
+	env: Record<string, string>;
+	prefix: string | undefined;
+}
+interface ShellConfigOptions {
+	/** File path or runtime layer that supplied the active shell setting. */
+	configSource?: string;
+}
+declare function getShellArgs(shell: string, env?: Record<string, string | undefined>): string[];
+declare function isCmdShell(shell: string): boolean;
+declare function isPowerShell(shell: string): boolean;
+declare function isPosixShell(shell: string): boolean;
+declare function resolveBasicShell(): string | undefined;
+declare function resolveWindowsShell(env?: Record<string, string | undefined>): string;
+declare function getShellConfig(customShellPath?: string, options?: ShellConfigOptions): ShellConfig;
+declare function refreshShellConfigCache(): void;
+declare function __resetShellConfigCacheForTests(): void;
 type KnownApi = "openai-completions" | "openai-responses" | "openrouter" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-vertex" | "google-interactions" | "kiro-api" | "ollama-chat" | "cursor-agent" | "factory-droid-agent" | "gitlab-duo-agent" | "devin-agent" | "antigravity-acp" | "apple-foundation-models";
 type Api = KnownApi | (string & {});
 declare const MODEL_KINDS: readonly [
@@ -2224,6 +2245,13 @@ interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompat {
 	 * `developer` items opts out in its provider rules or `models.yml` compat.
 	 */
 	uncachedInstructions: boolean;
+	/**
+	 * Whether the model accepts developer-role `additional_tools` input items, which make tools
+	 * callable from their position in the conversation. Lets a request add tools mid-conversation
+	 * while top-level `tools` stays byte-stable. Rule-owned: GPT-5.4 and later; used on official
+	 * endpoints only.
+	 */
+	supportsAdditionalTools: boolean;
 	/** Inject the `# Juice: 0 !important` developer item when reasoning is forced off (gpt-5.6+). */
 	requiresReasoningOffJuiceInstruction: boolean;
 	/**
@@ -2379,6 +2407,13 @@ interface GoogleCompat {
 	base64SkipThoughtSignature?: boolean;
 	/** Whether multimodal (non-text) functionResponse parts are accepted (Gemini 3+). */
 	multimodalFunctionResponse?: boolean;
+	/**
+	 * Accepts `toolConfig.functionCallingConfig.streamFunctionCallArguments` (Vertex,
+	 * Gemini 3+), so a call's arguments can stream as `partialArgs` instead of the
+	 * stream going silent until the whole call is generated. Sent only when the
+	 * caller opts in (`StreamOptions.streamFunctionCallArguments`).
+	 */
+	streamFunctionCallArguments?: boolean;
 	/** Stream-watchdog first-event timeout in ms; 0 disables it. */
 	streamFirstEventTimeoutMs?: number;
 	/** Stream-watchdog idle-timeout floor in ms. */
@@ -2402,12 +2437,13 @@ interface GoogleCompat {
 	/** Sampling knobs reported by discovery, when known. */
 	samplingParameters?: readonly SamplingParameterName[];
 }
-type ResolvedGoogleCompat = Required<Omit<GoogleCompat, "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "supportsSamplingParams" | "samplingParameters" | "base64SkipThoughtSignature" | "maxImageDimension" | "maxImagePayloadBytes">> & {
+type ResolvedGoogleCompat = Required<Omit<GoogleCompat, "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "supportsSamplingParams" | "samplingParameters" | "base64SkipThoughtSignature" | "streamFunctionCallArguments" | "maxImageDimension" | "maxImagePayloadBytes">> & {
 	streamFirstEventTimeoutMs?: number;
 	streamIdleTimeoutMs?: number;
 	supportsSamplingParams?: boolean;
 	samplingParameters?: readonly SamplingParameterName[];
 	base64SkipThoughtSignature?: boolean;
+	streamFunctionCallArguments?: boolean;
 	maxImageDimension?: number;
 	maxImagePayloadBytes?: number;
 };
@@ -2418,8 +2454,18 @@ interface OllamaCompat {
 	supportsSamplingParams?: boolean;
 }
 type ResolvedOllamaCompat = Required<Pick<OllamaCompat, "stripThinkingHistory">> & Pick<OllamaCompat, "supportsSamplingParams">;
-type CompatConfigOf<TApi extends Api> = TApi extends "openai-completions" | "openrouter" | "openai-responses" | "azure-openai-responses" | "openai-codex-responses" | "openai-images" ? OpenAICompat : TApi extends "anthropic-messages" ? AnthropicCompat : TApi extends "bedrock-converse-stream" ? BedrockCompat : TApi extends "devin-agent" ? DevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? GoogleCompat : TApi extends "ollama-chat" ? OllamaCompat : undefined;
-type CompatOf<TApi extends Api> = TApi extends "openrouter" ? ResolvedOpenRouterCompat : TApi extends "openai-completions" ? ResolvedOpenAICompat : TApi extends "openai-images" ? ResolvedOpenAICompat | undefined : TApi extends "openai-responses" | "azure-openai-responses" | "openai-codex-responses" ? ResolvedOpenAIResponsesCompat : TApi extends "anthropic-messages" ? ResolvedAnthropicCompat : TApi extends "bedrock-converse-stream" ? ResolvedBedrockCompat : TApi extends "devin-agent" ? ResolvedDevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? ResolvedGoogleCompat : TApi extends "ollama-chat" ? ResolvedOllamaCompat : undefined;
+interface GoogleInteractionsCompat {
+	/**
+	 * Accepts `generation_config.stream_function_call_arguments` (v1beta, Gemini 3+),
+	 * so a call's arguments can stream as `arguments_delta` chunks instead of the
+	 * stream going silent until the whole call is generated. Sent only when the
+	 * caller opts in (`StreamOptions.streamFunctionCallArguments`).
+	 */
+	streamFunctionCallArguments?: boolean;
+}
+type ResolvedGoogleInteractionsCompat = Required<GoogleInteractionsCompat>;
+type CompatConfigOf<TApi extends Api> = TApi extends "openai-completions" | "openrouter" | "openai-responses" | "azure-openai-responses" | "openai-codex-responses" | "openai-images" ? OpenAICompat : TApi extends "anthropic-messages" ? AnthropicCompat : TApi extends "bedrock-converse-stream" ? BedrockCompat : TApi extends "devin-agent" ? DevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? GoogleCompat : TApi extends "google-interactions" ? GoogleInteractionsCompat : TApi extends "ollama-chat" ? OllamaCompat : undefined;
+type CompatOf<TApi extends Api> = TApi extends "openrouter" ? ResolvedOpenRouterCompat : TApi extends "openai-completions" ? ResolvedOpenAICompat : TApi extends "openai-images" ? ResolvedOpenAICompat | undefined : TApi extends "openai-responses" | "azure-openai-responses" | "openai-codex-responses" ? ResolvedOpenAIResponsesCompat : TApi extends "anthropic-messages" ? ResolvedAnthropicCompat : TApi extends "bedrock-converse-stream" ? ResolvedBedrockCompat : TApi extends "devin-agent" ? ResolvedDevinCompat : TApi extends "google-generative-ai" | "google-vertex" ? ResolvedGoogleCompat : TApi extends "google-interactions" ? ResolvedGoogleInteractionsCompat : TApi extends "ollama-chat" ? ResolvedOllamaCompat : undefined;
 interface SnapcompactShapeConfig {
 	variant: string;
 	frameSize?: number;
@@ -3160,6 +3206,108 @@ interface AgentProgress {
 	/** Resolved model display string in the form `<provider>/<id>`, optionally suffixed with `:<thinkingLevel>` when the level was set explicitly. Undefined when the model could not be resolved. */
 	resolvedModel?: string;
 }
+interface DpopPublicJwk {
+	kty: "EC";
+	crv: "P-256";
+	x: string;
+	y: string;
+}
+interface DpopPrivateJwk extends DpopPublicJwk {
+	d: string;
+}
+type OAuthCredentials = {
+	refresh: string;
+	access: string;
+	expires: number;
+	enterpriseUrl?: string;
+	projectId?: string;
+	email?: string;
+	accountId?: string;
+	apiEndpoint?: string;
+	/**
+	 * GitHub Copilot: the account meters usage in AI credits
+	 * (`token_based_billing`), so requests record no premium-request estimate.
+	 * Read at login and from each Copilot quota fetch; absent when unknown.
+	 */
+	tokenBasedBilling?: boolean;
+	/**
+	 * Organization/workspace the token is scoped to (e.g. an Anthropic org
+	 * UUID or canonical Factory org ID). Lets one account email hold
+	 * credentials for multiple subscriptions.
+	 */
+	orgId?: string;
+	/** Human-readable organization name for display (may embed the email). */
+	orgName?: string;
+	/**
+	 * Account residency region (e.g. `"eu"`), when the provider is
+	 * region-partitioned. Captured at login; refreshed identity may update it
+	 * when the account migrates, while failed lookups preserve the stored value.
+	 * Residency selects the API host, not inference eligibility. For Kiro, the
+	 * API region the login routes to.
+	 */
+	region?: string;
+	/** Factory organization inference scope, independent of account residency. */
+	inferenceRegion?: "global" | "eu" | "us";
+	/** WorkOS selected organization; never used as a Factory API organization header. */
+	activeOrganizationId?: string;
+	/**
+	 * Kiro AWS SSO-OIDC client binding (IAM Identity Center / Builder ID). Refresh
+	 * must reuse the registered client at `oidc.{kiroOidcRegion}`; a row without
+	 * `kiroClientId` is a Google/GitHub sign-in refreshed by the Kiro auth service.
+	 */
+	kiroClientId?: string;
+	kiroClientSecret?: string;
+	kiroOidcRegion?: string;
+	/** Kiro profile ARN the login routes by; absent for Builder ID. Embeds the AWS account id, so never displayed. */
+	kiroProfileArn?: string;
+	/**
+	 * DPoP (RFC 9449) private key the refresh token is bound to, generated at
+	 * sign-in. Every refresh signs a proof with it.
+	 */
+	dpopKey?: DpopPrivateJwk;
+	/** Latest `DPoP-Nonce` the token endpoint issued, so the next refresh skips its challenge. */
+	dpopNonce?: string;
+	/**
+	 * Epoch ms of the interactive login that minted this grant. Set by
+	 * `AuthStorage.oauth.login`; token refreshes preserve it. Providers with an
+	 * absolute grant lifetime (Anthropic expires the whole refresh-token
+	 * family ~30 days after authorization regardless of rotation) estimate
+	 * re-login deadlines from it when {@link refreshExpires} is unknown.
+	 */
+	authorizedAt?: number;
+	/**
+	 * Epoch ms the server says the refresh token, and with it the login, ends.
+	 * Set at login from the token response; a refresh can only bring it forward
+	 * (see `mergeRefreshedCredential`).
+	 */
+	refreshExpires?: number;
+	/**
+	 * Space-separated scopes the token endpoint granted at login (`scope` in
+	 * the token response), when the rule maps them. Lets callers skip features
+	 * a narrower grant cannot use, such as Anthropic's 1-year login without
+	 * `user:file_upload`. Absent on rows minted before scopes were recorded.
+	 */
+	scope?: string;
+};
+interface UsageModelShare {
+	modelId: string;
+	usedPercentage: number;
+}
+type ApiKeyCredential = {
+	type: "api_key";
+	key: string;
+	source?: "login";
+};
+type OAuthCredential = {
+	type: "oauth";
+} & OAuthCredentials;
+type AuthCredential = ApiKeyCredential | OAuthCredential;
+interface StoredAuthCredential {
+	id: number;
+	provider: string;
+	credential: AuthCredential;
+	disabledCause: string | null;
+}
 type CacheControlEphemeral = {
 	type: "ephemeral";
 	ttl?: "1h" | "5m";
@@ -3432,6 +3580,12 @@ interface TokenTaskBudget {
 	remaining?: number;
 }
 type MessageAttribution = "user" | "agent";
+type NativeToolMarker = {
+	type: "computer";
+} | {
+	type: "video_read";
+	execution: "client";
+};
 type ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | "ultrafast";
 declare const SERVICE_TIER_FAMILIES: readonly [
 	"openai",
@@ -3903,7 +4057,23 @@ interface DeveloperMessage {
 	userInitiated?: boolean;
 	/** Provider-specific opaque payload used to reconstruct transport-native history. */
 	providerPayload?: ProviderPayload;
+	/**
+	 * Set only on the message the OpenAI Responses provider inserts for a developer-role
+	 * `additional_tools` input item (see {@link ResponsesToolControls}); never stored.
+	 */
+	additionalTools?: Tool$1[];
 	timestamp: number;
+}
+interface ResponsesToolControls {
+	/**
+	 * `context.messages.length` of the request that produced this response, i.e. the response's
+	 * own index. A record found at another index belongs to a rewritten history and is not replayed.
+	 */
+	messageIndex: number;
+	/** Top-level `tools` in wire order. */
+	declared: string[];
+	/** Tools this request added in an `additional_tools` item placed right before its response. */
+	added: string[];
 }
 type AssistantRetryRecoveryKind = "credential" | "model" | "wait" | "plain";
 type AssistantRetryRecovery = {
@@ -4068,6 +4238,8 @@ interface AssistantMessage {
 	 * requests over the same transcript replay a byte-identical prefix.
 	 */
 	requestControls?: AnthropicRequestControls;
+	/** Tool declaration an OpenAI Responses request kept stable; see {@link ResponsesToolControls}. */
+	responsesToolControls?: ResponsesToolControls;
 	/** Provider-specific opaque payload used to reconstruct transport-native history. */
 	providerPayload?: ProviderPayload;
 	/** In-memory fallback credit handle attached when a refusal response carries a fallback credit token. */
@@ -4130,6 +4302,8 @@ interface ToolResultMessage<TDetails = unknown> {
 	timestamp: number;
 }
 type Message = UserMessage | DeveloperMessage | AssistantMessage | ToolResultMessage;
+type TJsonSchema = Record<string, unknown>;
+type TSchema = Type | TJsonSchema;
 interface ToolCallExample<TArgs = Record<string, unknown>> {
 	caption?: string;
 	call: TArgs;
@@ -4144,6 +4318,47 @@ interface ToolNoteExample {
 	note?: string;
 }
 type ToolExample<TArgs = Record<string, unknown>> = ToolCallExample<TArgs> | ToolCompareExample<TArgs> | ToolNoteExample;
+interface CustomToolFormat {
+	syntax: "lark" | "regex";
+	definition: string;
+}
+interface Tool$1<TParameters extends TSchema = TSchema> {
+	name: string;
+	description: string;
+	parameters: TParameters;
+	/** If true, tool is strictly typed and validated against the parameters schema before execution */
+	strict?: boolean;
+	/** Withhold this Anthropic tool until a `tool_addition` message references it. */
+	deferLoading?: boolean;
+	/**
+	 * Optional grammar constraint for OpenAI custom-tool emission.
+	 * When set, providers that support grammar-constrained tools (currently only
+	 * `openai-responses` against models with the right capability flag) may emit
+	 * this tool as `{type: "custom", format: {type: "grammar", …}}` instead of a
+	 * JSON function tool. Other providers ignore the field.
+	 */
+	customFormat?: CustomToolFormat;
+	/**
+	 * Optional wire-level name used when this tool is emitted as a custom tool
+	 * (e.g. OpenAI's `{type: "custom"}` shape). Models trained on specific tool
+	 * names — like GPT-5 on `apply_patch` — need to see that exact name on the
+	 * wire, but it may differ from the harness-internal `name`. The agent-loop
+	 * dispatcher matches both `name` and `customWireName` so returned tool
+	 * calls route correctly. Absent for regular JSON function tools.
+	 */
+	customWireName?: string;
+	/** Selects a provider-native hosted tool instead of a JSON-schema function tool. */
+	native?: NativeToolMarker;
+	/**
+	 * Illustrative calls/notes; the AI layer renders them into an `<examples>`
+	 * block in the model's native tool-call syntax and appends to the wire
+	 * description. Author `call`/`bad`/`good` as plain argument objects WITHOUT
+	 * `i` — when intent tracing injects `i` into the schema, the renderer adds
+	 * a placeholder `i` automatically. Type each tool's `examples` against its
+	 * own schema (e.g. `readonly ToolExample<typeof schema["type"]>[]`).
+	 */
+	examples?: readonly ToolExample[];
+}
 type AssistantMessageEvent = {
 	type: "start";
 	contentIndex?: undefined;
@@ -4624,6 +4839,934 @@ declare const CACHE_RETENTION_SETTING_VALUES: readonly [
 	"none"
 ];
 type CacheRetentionSettingValue = (typeof CACHE_RETENTION_SETTING_VALUES)[number];
+type SettingTab = "appearance" | "model" | "interaction" | "context" | "memory" | "files" | "shell" | "tools" | "tasks" | "providers";
+type SubmenuOption<V extends string = string> = {
+	value: V;
+	label: string;
+	description?: string;
+};
+interface UiBase {
+	tab: SettingTab;
+	/** Section within the tab; must be listed in TAB_GROUPS[tab]. Ungrouped settings render at the top. */
+	group?: string;
+	label: string;
+	description: string;
+	/**
+	 * Risk note. Marks the settings row with a warning glyph and renders above
+	 * the description in warning styling. For settings that can get the user
+	 * rate-limited, flagged, or banned — not for merely advanced options.
+	 */
+	warning?: string;
+	/** Condition function name - setting only shown when true */
+	condition?: string;
+}
+type AnyUiMetadata = UiBase & {
+	options?: ReadonlyArray<SubmenuOption> | "runtime";
+	secret?: boolean;
+	ordered?: boolean;
+	editor?: "json";
+};
+type ConfiguredThinkingLevel = ThinkingLevel | "auto";
+type ModelRole = "default" | "smol" | "slow" | "vision" | "plan" | "commit" | "tiny" | "memory" | "task" | "advisor" | "widget" | "image" | "web" | "speech" | "dictation" | "judge";
+interface ModelPerfSample {
+	/** Output tokens the provider reported for the turn. */
+	outputTokens: number;
+	/** Total request duration in milliseconds. */
+	durationMs: number;
+	/** Time to first token in milliseconds; omit when the provider did not report one. */
+	ttftMs?: number;
+}
+interface ModelPerfStats {
+	/** Decayed sample count backing the averages. */
+	samples: number;
+	/** Average output tokens/sec over the total request duration. */
+	tps: number;
+	/** Average time-to-first-token in milliseconds; null when no sample reported one. */
+	ttftMs: number | null;
+}
+interface AgentStorageApi {
+	/** Cached value by key; null when missing or expired. */
+	getCache(key: string): string | null;
+	/** Set a cached value with expiry time (unix seconds). */
+	setCache(key: string, value: string, expiresAtSec: number): void;
+	/** Stored auth credentials, optionally filtered by provider. */
+	listAuthCredentials(provider?: string, includeDisabled?: boolean): Promise<StoredAuthCredential[]>;
+	/** Record a model use ("provider/modelId"), bumping it in the MRU order. */
+	recordModelUsage(modelKey: string): void;
+	/** Model keys, most recently used first. */
+	getModelUsageOrder(): string[];
+	/** Fold one completed request's timing into the model's perf aggregates. */
+	recordModelPerf(modelKey: string, sample: ModelPerfSample, serviceTier?: ServiceTier | null): Promise<void>;
+	/** Recency-weighted perf averages keyed by "provider/modelId". */
+	getModelPerf(): Map<string, ModelPerfStats>;
+	/** Claim a one-time notice across every process sharing the database. */
+	claimNotice(key: string, expiresAtMs: number): boolean;
+}
+type SettingProvenance = "env" | "runtime" | "overlay" | "project" | "global" | "default";
+interface SettingProvenanceDetails {
+	layers: ("global" | "project" | "overlay" | "runtime")[];
+	globalValue?: unknown;
+	globalPath?: string;
+}
+interface RawSettings {
+	[key: string]: unknown;
+}
+interface SettingsOptions {
+	/** Current working directory for project settings discovery */
+	cwd?: string;
+	/** Agent directory for config.yml/config.yaml storage */
+	agentDir?: string;
+	/** Don't persist to disk (for tests) */
+	inMemory?: boolean;
+	/** Read config sources without opening storage or writing migrations */
+	readOnly?: boolean;
+	/** Initial runtime overrides, keyed by setting id (legacy ids migrate; values are checked like `override`). */
+	overrides?: Readonly<Record<string, unknown>>;
+	/** Extra config.yml-style overlays loaded after global/project settings */
+	configFiles?: string[];
+}
+interface OwnLayers {
+	global: RawSettings;
+	project: RawSettings;
+	configOverlay: RawSettings;
+	overrides: RawSettings;
+}
+type OverlayLayers = Readonly<Pick<OwnLayers, "global" | "overrides"> & {
+	derived: boolean;
+}>;
+interface SettingsMirrorState {
+	/** Bumped on every own-layer change of the source; a mirror ignores states not newer than its last. */
+	readonly generation: number;
+	readonly cwd: string;
+	readonly agentDir: string;
+	readonly configFiles: readonly string[];
+	readonly global: RawSettings;
+	readonly project: RawSettings;
+	readonly configOverlay: RawSettings;
+	readonly overrides: RawSettings;
+	readonly derived: boolean;
+	readonly projectShellPathSource: string | undefined;
+	readonly overlayShellPathSource: string | undefined;
+	readonly sessionModelPreset: SessionModelPreset | undefined;
+}
+type SettingsMirrorWrite = {
+	readonly op: "writeValue";
+	readonly id: string;
+	readonly value: unknown;
+	readonly layer: "global" | "override";
+} | {
+	readonly op: "unsetGlobalValue";
+	readonly id: string;
+} | {
+	readonly op: "writeEntry";
+	readonly id: string;
+	readonly key: string;
+	readonly value: unknown;
+} | {
+	readonly op: "writeMember";
+	readonly id: string;
+	readonly item: string;
+	readonly member: boolean;
+} | {
+	readonly op: "pinDefaultValue";
+	readonly id: string;
+} | {
+	readonly op: "clearOverrideValue";
+	readonly id: string;
+} | {
+	readonly op: "setModelRole";
+	readonly role: string;
+	readonly modelId: string | undefined;
+} | {
+	readonly op: "setProjectModelRole";
+	readonly role: string;
+	readonly modelId: string;
+} | {
+	readonly op: "clearProjectModelRole";
+	readonly role: string;
+} | {
+	readonly op: "overrideModelRoles";
+	readonly roles: ReadOnlyDict<string>;
+} | {
+	readonly op: "setSessionModelPreset";
+	readonly preset: SessionModelPreset | undefined;
+} | {
+	readonly op: "clearModelRoleOverride";
+	readonly role: string;
+};
+type SettingsMirrorRefresh = {
+	readonly op: "flush";
+} | {
+	readonly op: "reloadFromDisk";
+	readonly includeParents: boolean;
+} | {
+	readonly op: "reloadForCwd";
+	readonly cwd: string;
+};
+interface SettingsMirrorSource {
+	/** Applies `write` on the main instance (the worker blocks until it is done); returns its state afterwards. */
+	write(write: SettingsMirrorWrite): SettingsMirrorState;
+	/** Runs `refresh` on the main instance; resolves with its state afterwards. */
+	refresh(refresh: SettingsMirrorRefresh): Promise<SettingsMirrorState>;
+	/** The main instance's {@link Settings.cloneForCwd}, received as a mirror. */
+	cloneForCwd(cwd: string): Promise<Settings>;
+	/** The main instance's {@link Settings.getStorage}, as a remote handle; absent keeps the parent's (or none). */
+	readonly storage?: AgentStorageApi | null;
+}
+type SettingChangeListener = (setting: AnySetting) => void;
+declare class Settings {
+	#private;
+	/**
+	 * Registry-owned memo of handle and derivation values for this instance, indexed by
+	 * `Derived.slot` and validated against {@link revision}; see `config/registry.ts`.
+	 */
+	readonly valueCache: (ValueCacheEntry | undefined)[];
+	/** Registry-owned warn-once diagnostics of this instance; see `config/registry.ts`. */
+	readonly warnState: WarnState;
+	/**
+	 * `projection`: a derived read-only view of another instance ({@link grantAuthority}), not a
+	 * session's settings; it stays out of the registry so legacy {@link findScopedSettings}
+	 * lookups never resolve to it.
+	 */
+	private constructor();
+	/**
+	 * Initialize the global singleton.
+	 * Call once at startup before accessing `settings`. Rejects (never throws) on an invalid
+	 * override or configuration.
+	 */
+	static init(options?: SettingsOptions): Promise<Settings>;
+	/**
+	 * Load effective settings from config.yml and project providers without
+	 * opening agent.db, migrating legacy settings, or writing marker files.
+	 */
+	static loadReadOnly(options?: SettingsOptions): Promise<Settings>;
+	/**
+	 * Load a persisted settings instance without touching the global singleton.
+	 */
+	static loadIsolated(options?: SettingsOptions): Promise<Settings>;
+	/**
+	 * Create an in-memory settings instance without affecting the global singleton.
+	 * A supplied storage handle remains shared for runtime data while setting overrides stay non-persistent.
+	 */
+	static isolated(overrides?: Readonly<Record<string, unknown>>, options?: {
+		storage?: AgentStorageApi | null;
+	}): Settings;
+	/**
+	 * The operator or SDK host's authority for model grants: a read-only view of the global,
+	 * `--config` and runtime layers (an overlay's own over its parent's) without any project layer,
+	 * because repository settings files are writable by the agent. Only subagent-derived overlays
+	 * delegate to their parent's authority, so a host's own overlay remains authoritative.
+	 */
+	grantAuthority(): Settings;
+	/**
+	 * Child view: reads fall through to this instance live (a later edit here reaches the
+	 * child and its listeners), while overrides and later writes stay local and non-persistent.
+	 * Use `derived: true` for subagent-injected settings, which must not grant models.
+	 * Plain overlays are host-created authority boundaries.
+	 *
+	 * @throws Error when `overrides` names an unknown setting or a value its definition rejects.
+	 */
+	overlay(overrides?: Readonly<Record<string, unknown>>, options?: {
+		derived?: boolean;
+	}): Settings;
+	/**
+	 * Deep copy of this {@link overlay}'s own layers (its `set` and `override` writes). Passing it to
+	 * {@link restoreOverlay} on the same parent rebuilds an equivalent child, so a holder can keep
+	 * this plain data instead of the live child with its merged view, memoized values and listeners.
+	 */
+	overlayLayers(): OverlayLayers;
+	/** {@link overlay} of this instance whose own layers are `layers` (from {@link overlayLayers}). */
+	restoreOverlay(layers: OverlayLayers): Settings;
+	/**
+	 * Get the global singleton.
+	 * Throws if not initialized.
+	 */
+	static get instance(): Settings;
+	/** Return the initialized or in-flight global settings without starting a writable load. */
+	static get current(): Promise<Settings> | null;
+	/**
+	 * Worker thread: in-memory replica of a main-thread instance, seeded from its {@link mirrorState}
+	 * and kept current by {@link applyMirrorState}. It never opens agent.db, config files or locks.
+	 * Reads, `onEffectiveChange` listeners, {@link revision} and child {@link overlay}s behave as on
+	 * the source; every write and disk operation on the mirror itself goes to `source` (the main
+	 * instance stays the single writer), while overlays created from the mirror keep their writes
+	 * local like any overlay. A mirror of an overlay is an overlay of `parent`, its parent's mirror.
+	 */
+	static mirror(source: SettingsMirrorSource, state: SettingsMirrorState, parent?: Settings): Settings;
+	/**
+	 * Worker bootstrap only: makes `instance`, the {@link mirror} of the main thread's global
+	 * settings, this thread's global singleton (`settings`, {@link instance}, {@link current},
+	 * unscoped {@link findScopedSettings}) and the driver of process-wide effects, without
+	 * {@link init} loading anything.
+	 *
+	 * @throws Error when `instance` is not a mirror.
+	 */
+	static installGlobalMirror(instance: Settings): void;
+	/** Whether this instance is a worker {@link mirror} of a main-thread instance. */
+	get isMirror(): boolean;
+	/** Instance this {@link overlay} reads through to; `undefined` for a root instance. */
+	overlayParent(): Settings | undefined;
+	/** Main thread: copy of this instance's own layers and scope, for building or refreshing a worker {@link mirror}. */
+	mirrorState(): SettingsMirrorState;
+	/**
+	 * Worker mirror: adopts a newer {@link mirrorState} of the main instance, then notifies change
+	 * listeners (and overlay children) of every setting whose effective value changed, like a disk
+	 * reload. A state not newer than the last adopted one is ignored.
+	 *
+	 * @throws Error when this instance is not a {@link mirror}.
+	 */
+	applyMirrorState(state: SettingsMirrorState): void;
+	/**
+	 * Calls `listener` synchronously after every rebuild of this instance's own layers or scope
+	 * (writes, reloads, re-scopes; not a parent's changes). Returns the unsubscribe.
+	 */
+	onLayersChange(listener: () => void): () => void;
+	/**
+	 * Registry plumbing behind `Setting.get`: the configured value of `id` across all layers
+	 * (path-scoped entries resolved for this cwd), or `undefined` when unset — the handle
+	 * supplies the default. Read settings through their handles, not this.
+	 *
+	 * A configured `null` is treated as unset: YAML writes `null` for a key left
+	 * without a value (`fallbackChains:`), and no schema entry has a null
+	 * default, so returning it verbatim would hand callers a value the schema
+	 * says is impossible (#13183).
+	 */
+	rawValue(setting: AnySetting): unknown;
+	/**
+	 * Raw value of `setting` beneath this instance's own runtime overrides: the `--config` overlay,
+	 * project and global layers over an overlay parent's view. An override deep-merges over a record
+	 * here, so `cfg://` session writes check it before removing record entries. `null` counts as unset.
+	 */
+	underlyingValue(setting: AnySetting): unknown;
+	/**
+	 * Whether `setting` has an explicitly configured value (global config, project
+	 * config, or runtime override) rather than falling back to the schema default.
+	 * A configured `null` counts as unset, like in {@link rawValue}.
+	 */
+	isConfigured(setting: AnySetting): boolean;
+	/**
+	 * Layer supplying the effective value of `setting`, in merge precedence order:
+	 * runtime override → config overlay → project → global → (overlay parent) → schema default.
+	 * A value that merges to `null` is unset and reports `"default"`.
+	 */
+	getProvenance(setting: AnySetting): SettingProvenance;
+	/** Detailed configured layers for clients that need persistence/source information. */
+	getProvenanceDetails(setting: AnySetting): SettingProvenanceDetails;
+	/**
+	 * Highest layer that replaces the global value of list `setting` instead of merging with it: a
+	 * runtime override (not a soft-pinned default), or a `--config` overlay / project value that is
+	 * `null` or empty. `undefined` when the global list is in effect.
+	 */
+	listReplacedBy(setting: AnySetting): SettingProvenance | undefined;
+	/**
+	 * Whether a runtime override — a CLI flag, a session-only write, an SDK override — sets `setting`
+	 * here or on an overlay parent. Such an override outranks the setting's environment variable; a
+	 * soft-pinned protocol default does not.
+	 */
+	hasRuntimeOverride(setting: AnySetting): boolean;
+	/**
+	 * This instance's own runtime override of `setting`, not an overlay parent's; undefined when none.
+	 * A record patch applies over it, so the entries it leaves out keep the layer that supplies them.
+	 */
+	ownOverrideValue(setting: AnySetting): unknown;
+	/**
+	 * Whether the bound session preset decides `setting` (`key`: one `modelRoles` entry), so a global
+	 * write of it becomes this session's preset edit rather than config (see {@link writeValue}).
+	 */
+	sessionPresetDecides(setting: AnySetting, key?: string): boolean;
+	/**
+	 * Registry plumbing behind `Setting.set` / `Setting.override`: writes `value` for `setting` to the
+	 * global layer (persisted in the background; releases a soft pin, see {@link pinDefaultValue}) or
+	 * the runtime-override layer, then notifies change listeners (process-wide effects apply
+	 * synchronously). On an {@link overlay} both layers are local to the overlay.
+	 *
+	 * @throws Error when the value does not fit the definition's type or fails its `items`/`validate` check.
+	 */
+	writeValue(setting: AnySetting, value: unknown, layer: "global" | "override"): void;
+	/**
+	 * Registry plumbing behind `Setting.unset`: removes `setting` from the global layer (the removal
+	 * is persisted in the background) and releases its soft pin, so the remaining layers — or else
+	 * the default — supply the value.
+	 */
+	unsetGlobalValue(setting: AnySetting): void;
+	/**
+	 * Registry plumbing behind `Setting.setEntry`: writes `value` as the `key` entry of record `setting`
+	 * in the global layer (`undefined` removes the entry). The record's other entries, and every entry
+	 * another layer supplies, stay untouched, and only that entry is persisted; otherwise like a global
+	 * {@link writeValue}.
+	 *
+	 * @throws Error when `setting` is not a record or the entry fails the definition's `validate` check.
+	 */
+	writeEntry(setting: AnySetting, key: string, value: unknown): void;
+	/**
+	 * Registry plumbing behind `Setting.setMember`: adds (`member`) or removes `item` in list `setting`
+	 * of the global layer, seeded from the default when that layer has no list, so the persisted list
+	 * changes by that item only; otherwise like a global {@link writeValue}.
+	 *
+	 * @throws Error when `setting` is not a list or the resulting list fails its `items`/`validate` check.
+	 */
+	writeMember(setting: AnySetting, item: string, { member }: {
+		member: boolean;
+	}): void;
+	/**
+	 * Registry plumbing behind `Setting.pinDefault`: overrides `setting` with its default unless a
+	 * layer configures it, keeping the override soft — a global write or unset of the setting, or a
+	 * disk reload or re-scope that makes a persisted layer configure it, drops it, and an explicit
+	 * override/clear ends it.
+	 */
+	pinDefaultValue(setting: AnySetting): void;
+	/** Registry plumbing behind `Setting.clearOverride`: drops the runtime override of `setting`. */
+	clearOverrideValue(setting: AnySetting): void;
+	/**
+	 * Registry plumbing behind `Derived.listen` and `effect`: calls `listener` synchronously
+	 * whenever the effective value of one of `sources` changes in this instance. Returns the
+	 * unsubscribe. Consumers observe settings through handles instead.
+	 */
+	onEffectiveChange(sources: readonly AnySetting[], listener: SettingChangeListener): () => void;
+	/**
+	 * Calls `listener` synchronously whenever any setting's effective value changes in this
+	 * instance, including settings registered after the call. Returns the unsubscribe.
+	 */
+	onAnyEffectiveChange(listener: SettingChangeListener): () => void;
+	/**
+	 * Drop pending debounced saves and refuse any further background writes.
+	 * Used when an instance is being discarded (test teardown): an armed timer
+	 * or a chained in-flight save on a dropped instance would otherwise fire
+	 * later and race the successor's file locks. Also stops config-file watching.
+	 */
+	cancelPendingSaves(): void;
+	/**
+	 * Apply on-disk edits live: stat-poll config.yml, the project settings
+	 * files, and `--config` overlays, and run a debounced keep-last-good reload
+	 * (a file that fails to parse or validate keeps its layer's last good
+	 * values; a single value this build cannot read keeps its last good value).
+	 * Each poll stats its path through every symlink, so atomic saves and
+	 * retargeted links surface like edits. Arming a poll also schedules one
+	 * reload, so edits that landed before it went live are not lost. Only the
+	 * persisting process-global instance watches; other instances ignore the
+	 * call. Stopped by {@link stopWatching} / {@link cancelPendingSaves}.
+	 */
+	startWatching(): void;
+	/** Stop config-file watching started by {@link startWatching}; idempotent. */
+	stopWatching(): void;
+	/** Drain debounced writes before journals and their workspace are handed to `omp mv`. */
+	freezeProjectWrites(): Promise<void>;
+	thawProjectWrites(): void;
+	/** Flush pending writes before exit or a change of workspace. */
+	flush(): Promise<void>;
+	/**
+	 * Independent instance scoped to `cwd`: same global, `--config` overlay, and runtime layers, the
+	 * project layer re-read for `cwd` (persisted instances). An {@link overlay} clones its parent for
+	 * `cwd` and re-applies its own layers on top, so inherited values carry over.
+	 *
+	 * @throws Error when a configured value fails its definition's `validate` check.
+	 */
+	cloneForCwd(cwd: string): Promise<Settings>;
+	/**
+	 * Re-read the current global, project, and explicit overlay layers from disk
+	 * without replacing this instance or discarding runtime overrides. An in-memory
+	 * overlay has no layers of its own on disk; `includeParents` reloads the persisted
+	 * settings behind it, keeping the overlay's own overrides.
+	 *
+	 * All sources are loaded and validated before any live layer is replaced, so
+	 * readers never observe a partially refreshed or invalid configuration.
+	 * Concurrent callers share the same reload.
+	 *
+	 * @throws Error when a source fails to load or a value fails its definition's
+	 * `validate` check; the previous layers stay in effect.
+	 */
+	reloadFromDisk(options?: {
+		includeParents?: boolean;
+	}): Promise<void>;
+	/**
+	 * Re-scope this instance to a new working directory *in place*: reload the
+	 * project layer (`.omp/config.yml` etc.) from `cwd`, re-resolve
+	 * path-scoped settings against it, and notify listeners (and process-wide
+	 * effects: theme, symbols, …) of every value the new scope changes. Global
+	 * settings and runtime overrides are preserved.
+	 *
+	 * Unlike {@link cloneForCwd}, this mutates the live instance, so every holder
+	 * (the `settings` proxy, the active session, controllers) observes the new
+	 * project scope without swapping references — used when the process changes
+	 * directory mid-run (`/move`, cross-project resume). No-op when `cwd` is
+	 * already the current scope. Serialized with disk reloads.
+	 *
+	 * @throws Error when a value configured for the new scope fails its definition's
+	 * `validate` check; the instance then stays on its previous scope.
+	 */
+	reloadForCwd(cwd: string): Promise<void>;
+	getStorage(): AgentStorageApi | null;
+	getCwd(): string;
+	getAgentDir(): string;
+	/** Resolved absolute paths of the config overlays supplied to this instance. */
+	getConfigFiles(): readonly string[];
+	/**
+	 * Monotonic revision for consumers caching derived effective settings.
+	 * Changes after every merged-layer or cwd-scope rebuild, including overlays
+	 * and path-scoped array re-resolution.
+	 */
+	get revision(): number;
+	/**
+	 * Raw global settings layer (`config.yml`/`config.yaml`), deep-cloned.
+	 *
+	 * Exposes arbitrary namespaced keys (e.g. an extension's own `piVim` block)
+	 * that the typed, schema-bound {@link get} cannot reach. Used by the legacy
+	 * pi `SettingsManager` shim to match upstream Pi's `getGlobalSettings()`.
+	 * The clone means callers cannot mutate internal state. An {@link overlay}
+	 * reports its parent's layer with the overlay's own writes merged on top.
+	 */
+	getGlobalSettings(): RawSettings;
+	/**
+	 * This root's already-loaded main config, excluding project, overlay and runtime values.
+	 * `undefined` means it never loaded global settings; `{}` is a loaded but empty layer.
+	 * A read-only root can have local writes; those are not part of its disk snapshot.
+	 */
+	getPersistedGlobalSettings(): RawSettings | undefined;
+	/**
+	 * Raw project settings layer (`.omp/config.yml`, `.omp/settings.json`),
+	 * deep-cloned. Companion to {@link getGlobalSettings} for the legacy
+	 * pi `SettingsManager` shim's `getProjectSettings()`; an {@link overlay}
+	 * likewise reports its parent's layer under its own.
+	 */
+	getProjectSettings(): RawSettings;
+	getPlansDirectory(): string;
+	/**
+	 * Get shell configuration based on settings.
+	 */
+	getShellConfig(): procmgr.ShellConfig;
+	/**
+	 * Provenance of the effective `extensions` array for extension-root
+	 * sub-discovery. `"project"` only when a project settings provider owns it
+	 * (`.omp/config.yml` or `.omp/settings.json`, both merged into the project
+	 * layer) and no higher user-level layer (a `--config` overlay or a runtime
+	 * override) replaces it; otherwise `"user"`.
+	 * Callers pass this into {@link EffectiveExtensionRoots.configuredLevel} so
+	 * discovery labels roots by the authority that produced them rather than
+	 * re-deriving provenance from a partial disk scan. An {@link overlay} whose
+	 * own layers leave `extensions` alone reports its parent's level.
+	 */
+	extensionsSourceLevel(): "user" | "project";
+	/**
+	 * Set a model role (helper for modelRoles record). Passing `undefined`
+	 * clears the role from the persisted record and any runtime override.
+	 *
+	 * In project storage mode, when a project edit has temporarily replaced
+	 * the process-wide runtime override for `role` and that override is still
+	 * active (the runtime slot currently matches the project value), the
+	 * global-layer write must not rewrite that runtime slot — otherwise the
+	 * global fallback would immediately shadow the still-configured project
+	 * role. The global layer is still persisted; only the runtime override is
+	 * left untouched. The guard is precise so that a later clear, a late
+	 * `overrideModelRoles`, or a storage-mode transition does not leave a
+	 * stale skip in place.
+	 */
+	setModelRole(role: ModelRole | string, modelId: string | undefined): void;
+	/**
+	 * Whether `role`'s runtime override slot currently holds the temporary
+	 * project-scoped value installed by a prior `setProjectModelRole`. Returns
+	 * `false` when storage is not project-mode, no capture exists, or the
+	 * project role was cleared. With explicit provenance invalidation, a
+	 * surviving capture implies no external supersession occurred.
+	 */
+	isProjectModelRoleRuntimeOverrideActive(role: ModelRole | string): boolean;
+	/**
+	 * Set a model role in the current project's settings layer.
+	 */
+	setProjectModelRole(role: ModelRole | string, modelId: string): void;
+	/**
+	 * Clear a model role from the current project's settings layer.
+	 */
+	clearProjectModelRole(role: ModelRole | string): void;
+	/**
+	 * Get a model role (helper for modelRoles record).
+	 */
+	getModelRole(role: ModelRole | string): string | undefined;
+	/**
+	 * Get a model role from only the global settings layer (an {@link overlay}'s own, else its parent's).
+	 */
+	getGlobalModelRole(role: ModelRole | string): string | undefined;
+	/**
+	 * Get a model role from only the current project settings layer (an {@link overlay}'s own, else its parent's).
+	 */
+	getProjectModelRole(role: ModelRole | string): string | undefined;
+	/**
+	 * Report which layer actually supplies the effective model role across
+	 * full merge precedence (runtime override → config overlay → session
+	 * model preset → project → global → default). Unlike
+	 * {@link getModelRoleSource}, this accounts for runtime, config-overlay
+	 * and session-preset layers and detects ownership by key presence rather
+	 * than normalized value, so a `null` tombstone in the overlay, runtime
+	 * or preset layer correctly blocks lower layers. A role the session
+	 * preset sets reports as `runtime`: it lasts as long as the session.
+	 * The project layer is checked through {@link projectLayerForMerge}
+	 * because a project null is a cleared value (falls back to global), not
+	 * a tombstone.
+	 */
+	getModelRoleProvenance(role: ModelRole | string): SettingProvenance;
+	/**
+	 * Get the persisted layer supplying a model role (project/global/default only).
+	 */
+	getModelRoleSource(role: ModelRole | string): "project" | "global" | "default";
+	/**
+	 * Raw `modelPresets` entry for `name` from the highest-precedence layer that
+	 * defines it (runtime override → config overlay → project → global), whole —
+	 * same-name entries are NOT deep-merged across layers. A `null` entry on a
+	 * tombstoning layer (runtime, overlay) hides the preset; a `null` anywhere
+	 * else counts as unset. Falls back to the parent chain like the model-role
+	 * layer helpers.
+	 */
+	getOwnedModelPreset(name: string): {
+		entry: unknown;
+		source: "runtime" | "overlay" | "project" | "global";
+	} | undefined;
+	/**
+	 * Get all model roles (helper for modelRoles record).
+	 */
+	getModelRoles(): ReadOnlyDict<string>;
+	overrideModelRoles(roles: ReadOnlyDict<string>): void;
+	/** The model preset of the session these settings serve, if any. */
+	get sessionModelPreset(): SessionModelPreset | undefined;
+	/**
+	 * Bind these settings to the model preset of the session they serve. Over the project and
+	 * global config, below the `--config` overlay and runtime overrides (`--smol`): the preset's
+	 * roles, as `modelPresets.<name>` defines them now (a later edit reaches the session), then the
+	 * session's own role edits; a `null` role is unset. Roles neither sets come from `modelRoles`.
+	 * The preset's `defaultThinkingLevel`, when it has one, replaces the configured one. Bind the
+	 * root instance: on an overlay the preset sits over the parent's merged view, runtime overrides
+	 * included.
+	 */
+	setSessionModelPreset(preset: SessionModelPreset | undefined): void;
+	/**
+	 * Observe edits a config write made to the bound session preset instead of the config it masks
+	 * (see {@link #editSessionModelPreset}), so the session can record them. Returns the unsubscribe.
+	 */
+	onSessionModelPresetEdit(listener: () => void): () => void;
+	/**
+	 * Read-only view of these settings with the session put on `preset` (none when undefined) and its
+	 * runtime role overrides dropped, as `/modelpreset switch` and `clear` do; these settings stay as
+	 * they are.
+	 */
+	previewSessionModelPreset(preset: SessionModelPreset | undefined): Settings;
+	/** Drop the runtime override (a launch flag such as `--smol`) of `role`, so the layers below decide it. */
+	clearModelRoleOverride(role: string): void;
+}
+interface UiBoolean extends UiBase {
+}
+interface UiEnum<T extends readonly string[]> extends UiBase {
+	/** Submenu options. When omitted, the enum renders as an inline toggle derived from `values`. */
+	options?: ReadonlyArray<SubmenuOption<T[number]>>;
+}
+interface UiNumber extends UiBase {
+	/** Submenu options. Without options, a numeric setting has no UI representation (intentional hide). */
+	options?: ReadonlyArray<SubmenuOption>;
+}
+interface UiString extends UiBase {
+	/** Mask the value in both the settings row and text editor. */
+	secret?: boolean;
+	/**
+	 * Submenu options.
+	 *  - Array  → submenu with these choices.
+	 *  - "runtime" → submenu populated by the runtime layer (theme registry, etc.).
+	 *  - Omitted → renders as a free text input.
+	 */
+	options?: ReadonlyArray<SubmenuOption> | "runtime";
+}
+interface UiArray extends UiBase {
+	/** Membership choices. Without options or a JSON editor, the array stays config-file only. */
+	options?: ReadonlyArray<SubmenuOption>;
+	/** Opt in to free-form JSON editing instead of a membership picker. */
+	editor?: "json";
+	/** Selection order is meaningful; the editor renders positions and supports reordering. */
+	ordered?: boolean;
+}
+type SettingEnv<T> = string | {
+	name: string;
+	/** Maps the raw variable to a value; `undefined` means "not set". Defaults to the type parser. */
+	parse?: (raw: string) => T | undefined;
+	/**
+	 * The variable only replaces the default (env vars documented as fallbacks of a config key):
+	 *  - `true`: any settings layer configuring a non-null value wins over it.
+	 *  - `"blank"`: likewise, but a configured empty/whitespace string also yields to the variable.
+	 */
+	fallback?: true | "blank";
+};
+type ProtocolHost = "rpc" | "acp";
+interface DefinitionBase {
+	/** Dotted setting path as written in config files, e.g. `"lsp.diagnosticsOnWrite"`. */
+	id: string;
+	/**
+	 * Marks a credential: never printed or exported without an explicit request. Drives both CLI
+	 * redaction and settings-panel masking (together with `ui.secret`, see {@link Setting.isCredential}).
+	 */
+	credential?: true;
+	/**
+	 * Array entries may be objects scoping values to working-directory prefixes
+	 * (`{ path(s)/pathPrefix(es), values | items | <valuesKey> }`, see `config/settings.ts`);
+	 * `valuesKey` names the domain-specific alias for the values list (e.g. `models`, `patterns`),
+	 * and `itemType` selects whether unscoped/nested entries are strings (default) or rule objects.
+	 */
+	pathScoped?: {
+		valuesKey: string;
+		itemType?: "string" | "object";
+	};
+	/** Marks settings meaningful only in the terminal client (portable RPC/GUI metadata). */
+	tuiOnly?: true;
+	/** Marks settings cached at startup and requiring a restart to take effect. */
+	restartRequired?: true;
+	/**
+	 * Protocol hosts that start from this setting's default rather than the user's interactive
+	 * preference, unless the host configured a value itself.
+	 */
+	protocolDefault?: readonly ProtocolHost[];
+	/**
+	 * The prepaint frame (`modes/startup-composer.ts`) draws this setting from the last launch's
+	 * startup cache before settings load, so a `--config` / `PI_CONFIG_FILES` overlay configuring it
+	 * skips that frame (`overlaysKeepPrepaint`). Declare it only in `modes/settings.ts`: the CLI loads
+	 * that module alone to find these.
+	 */
+	prepaint?: true;
+	/**
+	 * Rejects a malformed configured value with a descriptive error. Runs on every load/reload and
+	 * before every write, so a typo fails loudly instead of silently reading as the default.
+	 */
+	validate?: (raw: unknown) => void;
+	/**
+	 * Rejects malformed raw layer structures (e.g. non-array scoped containers) before
+	 * {@link configuredValue} flattens path-scoped entries on file load/reload.
+	 */
+	validateRaw?: (raw: unknown) => void;
+	/**
+	 * Canonicalizes a value on its way in — text parsed by {@link Setting.parse} and every
+	 * `set`/`override` — e.g. flooring request limits. May throw like `validate`.
+	 */
+	normalize?: (value: unknown) => unknown;
+}
+interface BooleanDefinition extends DefinitionBase {
+	type: "boolean";
+	default: boolean | undefined;
+	env?: SettingEnv<boolean>;
+	ui?: UiBoolean;
+}
+interface StringDefinition extends DefinitionBase {
+	type: "string";
+	default: string | undefined;
+	env?: SettingEnv<string>;
+	ui?: UiString;
+}
+interface NumberDefinition extends DefinitionBase {
+	type: "number";
+	default: number | undefined;
+	env?: SettingEnv<number>;
+	ui?: UiNumber;
+}
+interface EnumDefinition<T extends readonly string[] = readonly string[]> extends DefinitionBase {
+	type: "enum";
+	values: T;
+	default: T[number];
+	env?: SettingEnv<T[number]>;
+	ui?: UiEnum<T>;
+}
+type ArrayMergeStrategy = "replace" | "prepend" | "append";
+interface ArrayDefinition<T = unknown> extends DefinitionBase {
+	type: "array";
+	default: readonly T[];
+	env?: SettingEnv<readonly T[]>;
+	/**
+	 * How higher-precedence config layers (`project`, `--config` overlay) combine with lower
+	 * layers (`global`):
+	 *  - `"replace"` (default): a configured array replaces lower layers wholesale.
+	 *  - `"prepend"`: higher-layer entries are placed before lower-layer entries.
+	 *  - `"append"`: higher-layer entries are placed after lower-layer entries.
+	 *
+	 * Runtime overrides (`Setting.override`) still replace the effective list wholesale.
+	 */
+	merge?: ArrayMergeStrategy;
+	/**
+	 * Closed vocabulary for the entries (`label` names one entry in messages, e.g. "status line
+	 * segment"). Writes naming an unknown entry are rejected; configured values that already contain
+	 * one load unchanged with a single warning per entry, so a retired id never breaks startup.
+	 */
+	items?: {
+		values: readonly string[];
+		label: string;
+	};
+	ui?: UiArray;
+}
+interface RecordDefinition<T = unknown> extends DefinitionBase {
+	type: "record";
+	default: Readonly<Record<string, T>>;
+	env?: SettingEnv<Readonly<Record<string, T>>>;
+	ui?: UiBase;
+}
+type SettingDefinition = BooleanDefinition | StringDefinition | NumberDefinition | EnumDefinition | ArrayDefinition | RecordDefinition;
+interface SettingsScope {
+	readonly settings: Settings;
+	/** Registers teardown to run when the scope ends (session dispose). */
+	addDisposer?(dispose: () => void): void;
+}
+type ScopeLike = Settings | SettingsScope;
+interface ValueCacheEntry {
+	revision: number;
+	inputs: readonly unknown[];
+	value: unknown;
+}
+declare abstract class Derived<T> {
+	/**
+	 * Process-unique index of this handle/derivation: its entry in every `Settings.valueCache`,
+	 * and for leaf settings its change-listener bucket.
+	 */
+	readonly slot: number;
+	/** Leaf settings this value depends on (change notifications subscribe to these). */
+	abstract get sources(): readonly AnySetting[];
+	/**
+	 * Registry plumbing: current input values for `settings`; the derivation recomputes only when
+	 * one changes identity. Read values through {@link get}.
+	 */
+	abstract inputs(settings: Settings): readonly unknown[];
+	/** Registry plumbing: computes the value from `inputs` (as returned by {@link inputs}). */
+	abstract compute(inputs: readonly unknown[], settings: Settings): T;
+	/** Latest value in `scope`. */
+	get(scope: ScopeLike): T;
+	/** Derives a memoized value from this one. */
+	map<U>(fn: (value: T) => U): Derived<U>;
+	/**
+	 * Calls `onChange(next, previous)` whenever this value changes in `scope`, coalesced per microtask
+	 * so a bulk reload touching several inputs fires once. When `scope` owns a lifetime
+	 * ({@link SettingsScope.addDisposer}, e.g. an `AgentSession`), the listener is removed with it.
+	 * Errors and rejections are logged, never thrown. Returns an unsubscribe function.
+	 */
+	listen(scope: ScopeLike, onChange: (value: T, previous: T) => void | Promise<void>): () => void;
+}
+declare class Setting<T, Id extends string = string> extends Derived<T> {
+	#private;
+	readonly id: Id;
+	/** {@link id} split into its dotted path, as addressed within a settings layer. */
+	readonly segments: readonly string[];
+	readonly definition: SettingDefinition;
+	/** Environment variable supplying this value, if declared (see {@link SettingEnv}). */
+	readonly envName: string | undefined;
+	/** How {@link envName} yields to configured layers: `false` = it overrides them (see {@link SettingEnv}). */
+	readonly envFallback: boolean | "blank";
+	constructor(definition: SettingDefinition & {
+		id: Id;
+	});
+	get sources(): readonly AnySetting[];
+	/** Fresh copy of the default value (arrays/records are cloned so callers may mutate). */
+	get default(): T;
+	/** Declared value kind. */
+	get type(): SettingDefinition["type"];
+	/** Allowed values for enum settings. */
+	get enumValues(): readonly string[] | undefined;
+	/** Settings-panel metadata; `undefined` for config-file-only settings. */
+	get ui(): AnyUiMetadata | undefined;
+	/** Whether this setting is meaningful only in the terminal client. */
+	get tuiOnly(): boolean;
+	/** Whether this setting is cached during startup and needs a restart to take effect. */
+	get restartRequired(): boolean;
+	/** Whether the value is a credential (explicit marker or legacy `ui.secret`). */
+	get isCredential(): boolean;
+	/** Value supplied by the environment variable, or `undefined` when unset or unparseable. */
+	envValue(): T | undefined;
+	get(scope: ScopeLike): T;
+	/**
+	 * Value from the settings layers alone (runtime, `--config` overlay, project, global, default),
+	 * ignoring the environment variable — what the settings panel shows and edits.
+	 */
+	layered(scope: ScopeLike): T;
+	/**
+	 * Parses user- or agent-supplied text (`omp config set`, `write cfg://…`) into a value of this
+	 * setting's type. Booleans accept true/false, yes/no, on/off, 1/0; arrays and records take JSON;
+	 * strings and enums accept bare text or a JSON-quoted string.
+	 *
+	 * @throws Error when the text does not fit the type or enum values.
+	 */
+	parse(text: string): T;
+	/** Whether `value` fits this setting's declared type (and enum values). */
+	accepts(value: unknown): boolean;
+	inputs(settings: Settings): readonly unknown[];
+	compute(inputs: readonly unknown[], settings: Settings): T;
+	/**
+	 * Registry plumbing run by `Settings` before every write (handle writes and constructor overrides).
+	 *
+	 * @throws Error when `value` names an entry outside {@link ArrayDefinition.items}, fails `validate`
+	 * (checked first for their specific messages), or does not fit the declared type ({@link accepts}).
+	 */
+	assertWritable(value: unknown): void;
+	/**
+	 * Registry plumbing run by `Settings` on every load/reload for the merged, not yet path-scope-resolved value.
+	 *
+	 * @throws Error when `raw` fails `validateRaw`.
+	 */
+	checkRaw(raw: unknown): void;
+	/**
+	 * Registry plumbing run by `Settings` on every load/reload for the value `settings` configures.
+	 *
+	 * @throws Error when `raw` fails `validate`. Unknown {@link ArrayDefinition.items} entries only warn,
+	 * once each per instance.
+	 */
+	checkConfigured(settings: Settings, raw: unknown): void;
+	/**
+	 * Persists `value` to the global config; `undefined` removes the key ({@link unset}).
+	 *
+	 * @throws Error when the value does not fit the definition (see {@link assertWritable}).
+	 */
+	set(scope: ScopeLike, value: T): void;
+	/**
+	 * Runtime-only override (not persisted); `undefined` removes it ({@link clearOverride}).
+	 *
+	 * @throws Error when the value does not fit the definition (see {@link assertWritable}).
+	 */
+	override(scope: ScopeLike, value: T): void;
+	/**
+	 * Removes the key from the persisted global config: any other layer or environment variable that
+	 * configures this setting still applies, otherwise the default.
+	 */
+	unset(scope: ScopeLike): void;
+	/**
+	 * Persists one entry of this record setting to the global config; `undefined` removes the entry.
+	 * The record's other entries, persisted or supplied by another layer, stay as they are.
+	 *
+	 * @throws Error when this is not a record setting or the entry does not fit the definition.
+	 */
+	setEntry(scope: ScopeLike, key: string, value: RecordEntryOf<T> | undefined): void;
+	/**
+	 * Adds (`member`) or removes `item` in this list setting's persisted global value, leaving every
+	 * other item as it is.
+	 *
+	 * @throws Error when this is not a list setting or the resulting list does not fit the definition.
+	 */
+	setMember(scope: ScopeLike, item: string, options: {
+		member: boolean;
+	}): void;
+	/**
+	 * Holds the default as a runtime override only while no persisted layer — global, project,
+	 * `--config` overlay — configures this setting; no-op when the environment or any layer already
+	 * configures it, and dropped by a global write ({@link set}, {@link setEntry}, {@link setMember}) or
+	 * {@link unset} of this setting or when a reload or re-scope configures it (protocol-host defaults).
+	 */
+	pinDefault(scope: ScopeLike): void;
+	/** Removes a runtime override, restoring the persisted/default value. */
+	clearOverride(scope: ScopeLike): void;
+	/** Whether the environment or any settings layer (runtime, overlay, project, global) sets this value. */
+	isConfigured(scope: ScopeLike): boolean;
+	/** Layer supplying the effective value. */
+	provenance(scope: ScopeLike): SettingProvenance;
+}
+type SettingValueOf<H> = H extends Derived<infer T> ? T : never;
+type RecordEntryOf<T> = T extends Readonly<Record<string, infer V>> ? V : never;
+type AnySetting = Setting<unknown>;
+interface WarnState {
+	/** Invalid configured value each setting (by id) last warned about; re-armed once the value is fixed. */
+	readonly invalid: Map<string, unknown>;
+	/** Unknown `items` entries each setting (by id) warned about that are still configured. */
+	readonly items: Map<string, Set<string>>;
+}
+declare const cfgDefaultThinkingLevel: Setting<Effort | "auto", "defaultThinkingLevel">;
+interface SessionModelPreset {
+	preset: string;
+	roles?: Record<string, string | null>;
+	defaultThinkingLevel?: SettingValueOf<typeof cfgDefaultThinkingLevel>;
+}
 interface AiuTotals {
 	reportedZero?: true;
 	/** Reported charge in nano-AIU (1e9 = 1 credit). */
@@ -4932,7 +6075,6 @@ interface AsyncJobProcess {
 	 */
 	trace?(): ShellTrace | undefined;
 }
-type ConfiguredThinkingLevel = ThinkingLevel | "auto";
 interface SourceMeta {
 	/** Provider ID that loaded this item */
 	provider: string;
@@ -5300,6 +6442,21 @@ interface QueueDisplaySnapshot {
 	};
 }
 type CompactionMethod = "remote" | "snapcompact" | "handoff" | "soft" | "spotlight" | "shake" | "smolscan";
+type PendingIdleCompactionReason = "expired" | "refresh-missed" | "idle-timeout" | "model-switch";
+interface PendingColdCompaction {
+	/** First eligible method that will run (e.g. `"spotlight"` or `"shake"`). */
+	readonly method: CompactionMethod;
+	/** Ordered fallback methods evaluated by the idle gate. */
+	readonly methods: readonly CompactionMethod[];
+	/** Why the gate will run on the next user turn. */
+	readonly reason: PendingIdleCompactionReason;
+	/** Target token budget when the method trims to a target (`spotlight`, `shake`, `smolscan`). */
+	readonly targetTokens?: number;
+	/** Current context tokens, at or over `thresholdTokens`. */
+	readonly contextTokens: number;
+	/** Token count this pass runs from: the idle threshold, or after a switch the model's lower compaction trigger. */
+	readonly thresholdTokens: number;
+}
 interface IdleMaintenancePlan {
 	/** Epoch ms the armed idle compaction fires; absent when none is armed. */
 	compactionAt?: number;
@@ -5957,6 +7114,10 @@ interface ServiceTierChangeEntry extends SessionEntryBase$1 {
 	type: "service_tier_change";
 	serviceTier: ServiceTierByFamily | null;
 }
+interface ModelPresetEntry extends SessionEntryBase$1, Partial<Omit<SessionModelPreset, "preset">> {
+	type: "model_preset";
+	preset: string | null;
+}
 interface CompactionEntry$1<T = unknown> extends CompactionEntry<T>, SessionEntryBase$1 {
 	type: "compaction";
 	/** Estimated context tokens after the rewrite (display metadata). */
@@ -6098,8 +7259,10 @@ interface CustomMessageEntry<T = unknown> extends SessionEntryBase$1 {
 	attribution?: MessageAttribution;
 	/** Rendered and saved, never sent to the model (like `!!` bash rows). */
 	excludeFromContext?: boolean;
+	/** True for prompt preludes; false for a companion type delivered AFTER its owner. */
+	promptPrelude?: boolean;
 }
-type SessionEntry = SessionMessageEntry | ModelUsageEntry | ThinkingLevelChangeEntry | ModelChangeEntry | ServiceTierChangeEntry | SamplingChangeEntry | CompactionEntry$1 | BranchSummaryEntry$1 | CustomEntry | CustomMessageEntry | LabelEntry | TitleChangeEntry | TtsrInjectionEntry | SessionInitEntry | ModeChangeEntry | CredentialPinEntry | ResetBoundaryEntry;
+type SessionEntry = SessionMessageEntry | ModelUsageEntry | ThinkingLevelChangeEntry | ModelChangeEntry | ServiceTierChangeEntry | ModelPresetEntry | SamplingChangeEntry | CompactionEntry$1 | BranchSummaryEntry$1 | CustomEntry | CustomMessageEntry | LabelEntry | TitleChangeEntry | TtsrInjectionEntry | SessionInitEntry | ModeChangeEntry | CredentialPinEntry | ResetBoundaryEntry;
 type FileEntry = SessionHeader | SessionEntry;
 interface SessionTreeNode {
 	entry: SessionEntry;
@@ -6142,9 +7305,9 @@ declare const debugSchema: FluentType<{
 	access_type?: "write" | "read" | "readWrite" | undefined;
 	levels?: number | undefined;
 	timeout?: number | undefined;
+	pid?: number | undefined;
 	args?: string[] | undefined;
 	condition?: string | undefined;
-	pid?: number | undefined;
 	line?: number | undefined;
 	port?: number | undefined;
 	host?: string | undefined;
@@ -6179,9 +7342,9 @@ declare const debugSchema: FluentType<{
 	access_type?: "write" | "read" | "readWrite" | undefined;
 	levels?: number | undefined;
 	timeout?: number | undefined;
+	pid?: number | undefined;
 	args?: string[] | undefined;
 	condition?: string | undefined;
-	pid?: number | undefined;
 	line?: number | undefined;
 	port?: number | undefined;
 	host?: string | undefined;
@@ -6854,6 +8017,13 @@ export type RpcCommand = {
 	type: "set_ask_dialog";
 	enabled: boolean;
 	form?: boolean;
+	searchSelect?: boolean;
+} | {
+	id?: string;
+	type: "search_select_query";
+	requestId: string;
+	query: string;
+	cursor?: string;
 } | {
 	id?: string;
 	type: "get_available_commands";
@@ -7316,6 +8486,16 @@ export type RpcCommand = {
 	type: "get_plan_mode";
 } | {
 	id?: string;
+	type: "set_precise_mode";
+	enabled: boolean;
+} | {
+	id?: string;
+	type: "get_precise_mode";
+} | {
+	id?: string;
+	type: "cancel_pending_cold_compaction";
+} | {
+	id?: string;
 	type: "plan_approval";
 	approved: boolean;
 	option?: RpcPlanApprovalOption;
@@ -7380,6 +8560,24 @@ export type RpcCommand = {
 	modelId: string | null;
 	/** Stored as `modelId`'s `:level` suffix; must be one of the candidate's `thinkingLevels`. */
 	thinkingLevel?: ConfiguredThinkingLevel;
+} | {
+	id?: string;
+	type: "get_model_presets";
+} | {
+	id?: string;
+	type: "apply_model_preset";
+	name: string;
+} | {
+	id?: string;
+	type: "save_model_preset";
+	name: string;
+} | {
+	id?: string;
+	type: "clear_model_preset";
+} | {
+	id?: string;
+	type: "delete_model_preset";
+	name: string;
 } | {
 	id?: string;
 	type: "get_model_role_metadata";
@@ -7773,6 +8971,7 @@ export type RpcCommand = {
 	question: string;
 	recordId?: string;
 	inject?: boolean;
+	images?: ImageContent[];
 } | {
 	id?: string;
 	type: "btw_cancel";
@@ -7900,6 +9099,12 @@ export interface RpcSessionState {
 	planModeEnabled: boolean;
 	/** Oryn：支持精准模式的内核即使关闭也返回 false，旧版没有该字段。 */
 	preciseModeEnabled?: boolean;
+	/** Deferred cold-resume or model-switch compaction queued for the next user turn, if any. */
+	pendingColdCompaction?: PendingColdCompaction | null;
+	/** Active session model preset status, if this session is bound to a preset. */
+	activeModelPreset?: RpcActiveModelPreset | null;
+	/** Configured default preset name for new sessions (`modelPreset`), if set. */
+	defaultModelPreset?: string | null;
 	/** Whether a prewalk model switch is armed and waiting for the first edit/write. */
 	prewalkArmed?: boolean;
 	/** Process-global agent pause state. */
@@ -8371,6 +9576,8 @@ export interface RpcUsageLimit {
 	windowLabel?: string;
 	resetsAt?: number;
 	status?: string;
+	/** Informational per-model share breakdown of a pooled quota (e.g. Google AI Ultra). */
+	modelUsages?: UsageModelShare[];
 	notes?: string[];
 }
 /** Aggregated usage report for one provider/account. */
@@ -8466,6 +9673,8 @@ export interface RpcProviderInfo {
 	disabled: boolean;
 	/** Base URL override, when configured. */
 	baseUrl?: string;
+	/** Provider-declared concurrent request ceiling (auth policy `max-in-flight`), if bounded. */
+	planMaxInFlight?: number;
 	/** Brand logo id from catalog auth policy, when distinct from or matching provider id. */
 	logo?: string;
 	/** Optional vendor login grouping metadata for login pickers. */
@@ -8608,8 +9817,39 @@ export interface RpcModelRoleEntry extends RpcModelRoleMetadata {
 	/** Available models accepted by this role, including keyless/local runners. */
 	candidates: RpcModelRoleCandidate[];
 }
+export interface RpcActiveModelPreset {
+	name: string;
+	hasUnsavedEdits: boolean;
+	exists: boolean;
+	warning?: string;
+}
+export interface RpcModelPresetEntry {
+	name: string;
+	modelRoles: Record<string, string | null>;
+	defaultThinkingLevel?: ConfiguredThinkingLevel;
+	source: "global" | "project" | "overlay" | "runtime";
+	invalid?: string;
+}
+export interface RpcModelPresetsResult {
+	presets: RpcModelPresetEntry[];
+	active: RpcActiveModelPreset | null;
+	defaultPreset: string | null;
+}
 export interface RpcModelRolesResult {
 	roles: RpcModelRoleEntry[];
+	activeModelPreset?: RpcActiveModelPreset | null;
+	defaultModelPreset?: string | null;
+}
+export interface RpcSearchSelectItem {
+	id: string;
+	label: string;
+	description?: string;
+	hint?: string;
+}
+export interface RpcSearchSelectQueryResult {
+	direct: RpcSearchSelectItem[];
+	items: RpcSearchSelectItem[];
+	next?: string;
 }
 export interface RpcModelRoleMetadata {
 	id: string;
@@ -9712,7 +10952,14 @@ export type RpcResponse = {
 	success: true;
 	data: {
 		enabled: boolean;
+		searchSelect?: boolean;
 	};
+} | {
+	id?: string;
+	type: "response";
+	command: "search_select_query";
+	success: true;
+	data: RpcSearchSelectQueryResult;
 } | {
 	id?: string;
 	type: "response";
@@ -10244,7 +11491,7 @@ export type RpcResponse = {
 	command: "live_start";
 	success: true;
 	data: {
-		voice: string;
+		voice?: string;
 	};
 } | {
 	id?: string;
@@ -10252,7 +11499,7 @@ export type RpcResponse = {
 	command: "live_connect";
 	success: true;
 	data: {
-		voice: string;
+		voice?: string;
 		sdpAnswer: string;
 	};
 } | {
@@ -10475,6 +11722,30 @@ export type RpcResponse = {
 } | {
 	id?: string;
 	type: "response";
+	command: "set_precise_mode";
+	success: true;
+	data: {
+		enabled: boolean;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "get_precise_mode";
+	success: true;
+	data: {
+		enabled: boolean;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "cancel_pending_cold_compaction";
+	success: true;
+	data: {
+		cancelled: boolean;
+	};
+} | {
+	id?: string;
+	type: "response";
 	command: "get_plan_mode";
 	success: true;
 	data: RpcPlanModeState;
@@ -10535,6 +11806,57 @@ export type RpcResponse = {
 	data: {
 		role: string;
 		modelId: string | null;
+		savedToPreset?: string;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "get_model_presets";
+	success: true;
+	data: RpcModelPresetsResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "apply_model_preset";
+	success: true;
+	data: {
+		kind: "switched" | "missing" | "invalid" | "unavailable" | "failed";
+		message: string;
+		activeModelPreset: RpcActiveModelPreset | null;
+		defaultModelPreset: string | null;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "save_model_preset";
+	success: true;
+	data: {
+		name: string;
+		message: string;
+		shadowed: boolean;
+		activeModelPreset: RpcActiveModelPreset | null;
+		defaultModelPreset: string | null;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "clear_model_preset";
+	success: true;
+	data: {
+		kind: "switched" | "missing" | "invalid" | "unavailable" | "failed";
+		message: string;
+		activeModelPreset: RpcActiveModelPreset | null;
+		defaultModelPreset: string | null;
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "delete_model_preset";
+	success: true;
+	data: {
+		result: "deleted" | "missing" | "project";
+		activeModelPreset: RpcActiveModelPreset | null;
+		defaultModelPreset: string | null;
 	};
 } | {
 	id?: string;
@@ -11337,6 +12659,16 @@ export type RpcExtensionUIRequest = {
 } | {
 	type: "extension_ui_request";
 	id: string;
+	method: "searchSelect";
+	title: string;
+	noun?: string;
+	placeholder?: string;
+	minQueryLength?: number;
+	debounceMs?: number;
+	timeout?: number;
+} | {
+	type: "extension_ui_request";
+	id: string;
 	method: "confirm";
 	title: string;
 	message: string;
@@ -11607,5 +12939,9 @@ export type RpcExtensionUIResponse = {
 	data: Record<string, unknown>;
 };
 export type RpcCommandType = RpcCommand["type"];
+
+declare namespace procmgr {
+	export { ShellConfig, ShellConfigOptions, __resetShellConfigCacheForTests, getShellArgs, getShellConfig, isCmdShell, isExecutable, isPosixShell, isPowerShell, refreshShellConfigCache, resolveBasicShell, resolveWindowsShell };
+}
 
 export {};

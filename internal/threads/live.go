@@ -16,7 +16,8 @@ const (
 )
 
 // pendingMethods 是需要用户作答、进入 pendingUi 槽的 extension_ui_request 方法
-// （`askDialog` / `form` 是 set_ask_dialog{enabled, form} 开启后 ask 工具与表单的请求形态）。
+// （`askDialog` / `form` 是 set_ask_dialog{enabled, form} 开启后 ask 工具与表单的请求形态；
+// `searchSelect` 要 set_ask_dialog{searchSelect} 才发出，Oryn 不开，不在这里）。
 var pendingMethods = map[string]bool{"select": true, "confirm": true, "input": true, "editor": true, "ask": true, "askDialog": true, "form": true}
 
 // displayMethods 是只做展示、按 key 覆盖的 extension_ui_request 方法（扩展的页脚状态行与编辑器上下方的小部件）。
