@@ -1,4 +1,4 @@
-# M54：每日回顾（草案，待主人确认）
+# M54：每日回顾实施计划
 
 ## Context
 
@@ -253,3 +253,11 @@ CREATE INDEX bot_recap_runs_queued ON bot_recap_runs (created_at) WHERE status =
 - **建议额度独立**：`next` 里带 `ask` 的条目由 `post_recap` 写成建议卡，`kind = 'recap'`（`BotSuggestionKind` 新增）。每次回顾至多 3 张；写入前把这个 Bot 之前回顾留下、仍 open 的 `recap` 建议过期（新回顾取代旧的），所以同时 open 至多 3 张。不占巡视的 `MaxOpen`，也不计入 `suggest_action` 的每日上限；巡视的「条件不在就过期」与关巡视时的过期都不碰它（与 `bot` 同样处理）；去重沿用 30 天 / 14 天的同键规则。`post_recap` 的结果 `details.suggestions` 按 `next` 下标给出建议 id，回顾卡上的「开始」直接调 `startBotSuggestion`。
 - **回顾卡样式**：一张专门的「日刊」式卡片，取代普通气泡。见 S5。
 - **seen_at**：挂在 coord 的 `Seen(threadID)` 观察者回调上（`threads` 在主人聚焦线程时调用），主线被看到就回填最近一条未看的 `delivered`。
+
+### S1–S6（2026-12-16）
+
+- S1：`0136_bot_recap.sql`、`queries/recap.sql`、openapi 三个接口与 `BotRecap` / `BotRecapRun` / `RecapContent`；`make gen` 后 `go build ./...` 通过，`make lint-spec` 0 error。
+- S2–S4：`internal/recap`（采集、调度、自动暂停、维护）、`internal/coord/recap.go`（收件、放行、`post_recap`、沉默 / 过期 / 已看）、`patrol.ProposeRecap`、`internal/api/recap.go`、server 装配。偏离：回顾头行时间用带偏移的 RFC 3339（Web 按回顾时区显示）；自动暂停的告知走一行不受限的 `recap` 收件（`outcome = paused`），运行记 `skipped/auto_paused`。
+- S5：回顾卡（`RecapCard.tsx`）、设置卡（`BotRecapCard.tsx`）、右栏预定任务行、头行解析、mock。
+- S6：`docs/features.md`「每日回顾」、`docs/protocol.md`「M54」。原计划里的 `internal/userdocs/guide/assistant/mainline.md` 在仓库里不存在，未写。
+- 验证：`go test ./internal/recap/ ./internal/coord/ ./internal/patrol/ ./internal/api/ ./internal/store/` 通过；`go test ./internal/server/` 只有 `TestE2EM30/S2零凭据` 失败（本机 orb 环境变量混入；以往记录在 main 上同样失败，本次没在 main 上复跑）；`make check-gen` 无差异；`cd web && bun run check`、相关目录 vitest 703 例、`bun run build` 通过；mock 下浏览器看过主线回顾卡与设置卡。
