@@ -54,7 +54,8 @@
 | 词 | 含义 |
 |---|---|
 | 回顾 | 某个 Bot 在一个时间窗里的一次总结，由控制面触发 |
-| 时间窗 | `[上次成功投递的窗口终点, 现在)`；第一次是最近 24 小时；至多 7 天 |
+| 时间窗 | `[上一次 delivered 的窗口终点, 现在)`；第一次是最近 24 小时；至多 7 天 |
+| 送达 | 回顾那一段里主线调用 `tell_owner`、消息写进 `main_messages`。入队、投进主线、回合结束都不算送达 |
 | 素材 | 控制面按时间窗查库得到的事实清单（JSON），随自动消息投进主线 |
 | 回顾的一段 | 主线受限的一段的一种：只读工具加 `tell_owner`、`suggest_action` |
 
@@ -65,7 +66,8 @@
 - **默认工作日 09:00**，时区取打开开关时浏览器的时区（`Intl.DateTimeFormat().resolvedOptions().timeZone`），可改；周一的窗口自然覆盖周末。
 - **没有活动就不发**：时间窗内没有主线回合、没有它派出的线程有动静、没有事项动态、没有它的定时运行，就记一次 `skipped`、不调模型，窗口不前移（下次一起覆盖）。
 - **建议走 `suggest_action`**，和 Bot 平时自提的建议共用每日上限（默认 3）与同时 open 上限（3），不另设额度。
-- **长期没人看就停**：连续 5 次投递的回顾，主人在下一次到点前都没有打开过这条主线，就关闭开关，并在主线里说一句。
+- **只按送达记账**：`PostRecap` 只是入队（收件 24 小时没投出去会被丢弃，`coord/main.go` `retryInbox`；自动回合以纯文本结束是沉默，`coord/tell.go` `checkMainTurn`）。运行先记 `queued`，只有按 run id 关联到实际写入的回顾消息后才记 `delivered`；窗口前移、「连续 5 次没看」都只数 `delivered`。
+- **长期没人看就停**：连续 5 次送达的回顾，主人在下一次到点前都没有打开过这条主线，就关闭开关，并在主线里说一句。
 - **只有主人能改设置**；Bot 没有改回顾设置的工具。主人在对话里说「每天给我总结一下」时，Bot 指路到设置卡。
 - **不新增 orbd 变体**：沿用 `main_restricted`（orbd 侧都是只读内置工具），宿主工具的放行表在 coord 侧按这一段的种类切换。这样不用等 orb 镜像更新。
 
@@ -87,13 +89,20 @@ CREATE TABLE bot_recap_runs (
     trigger      TEXT    NOT NULL CHECK (trigger IN ('schedule', 'manual')),
     window_start INTEGER NOT NULL,
     window_end   INTEGER NOT NULL,
-    status       TEXT    NOT NULL CHECK (status IN ('skipped', 'delivered', 'failed')),
-    reason       TEXT    NOT NULL DEFAULT '',       -- skipped：no_activity；failed：错误码
+    -- queued：已写收件，还没送达；delivered：回顾消息已写进 main_messages；skipped：没调模型；
+    -- silent：回顾那一段结束了但没有 tell_owner；failed：没能跑完
+    status       TEXT    NOT NULL CHECK (status IN ('queued', 'delivered', 'skipped', 'silent', 'failed')),
+    -- skipped：no_activity | previous_queued；failed：expired（收件超时被丢）| lost（25 小时仍是 queued）| 错误码
+    reason       TEXT    NOT NULL DEFAULT '',
     facts_bytes  INTEGER NOT NULL DEFAULT 0,
-    seen_at      INTEGER,                           -- 主人之后第一次打开这条主线的时间
-    created_at   INTEGER NOT NULL
+    main_message_id TEXT REFERENCES main_messages (id) ON DELETE SET NULL, -- delivered 时这一段的第一条 tell_owner
+    delivered_at INTEGER,
+    seen_at      INTEGER,                           -- 送达后主人第一次打开这条主线的时间
+    created_at   INTEGER NOT NULL,
+    finished_at  INTEGER                            -- 进入终态（非 queued）的时间
 );
 CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
+CREATE INDEX bot_recap_runs_queued ON bot_recap_runs (created_at) WHERE status = 'queued';
 ```
 
 同一迁移按 `0112_patrol.sql:34-47` 的办法重建 `assistant_inbox`，`kind` 的 CHECK 加 `'recap'`。保留 30 天的 `bot_recap_runs`，由 coord 每日清理（与 `TrimCoordActions` 同处）。
@@ -107,7 +116,7 @@ CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
 
 #### 1.3 素材（自动消息的正文）
 
-头行 `[Oryn daily recap · automatic] <window_start>–<window_end> (<tz>)`，下面是一段 JSON，按不可信数据包裹（与 `read_thread` 相同的写法）：
+收件行的 `source_id` 是 run id。头行 `[Oryn daily recap <runId> · automatic] <window_start>–<window_end> (<tz>)`，下面是一段 JSON，按不可信数据包裹（与 `read_thread` 相同的写法）：
 
 - `turns`：时间窗内主线已结束回合的标题与一句结果（`main_turn_titles` 的 `ok` 行；没有标题的取主人那句话前 120 字），至多 40 条。回顾自己的这一段不算。
 - `threads`：`origin_bot_id` 是它、时间窗内 `last_message_at` 或 `state_changed_at` 落在窗口内的工作线程：`id, title, state, stateChangedAt, shipped`，以及关联 PR 的 `repo, number, state, mergedAt, checks`，至多 30 条。**不带 PR 标题与作者**（与巡视一致，外人可控的文字不进提示词）。
@@ -120,7 +129,10 @@ CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
 
 #### 1.4 回顾的一段
 
-- 收件 `kind = 'recap'`、`restricted = 1`，每条单独一组（同 `inboxSuggestion`）。
+- 收件 `kind = 'recap'`、`restricted = 1`，每条单独一组（同 `inboxSuggestion`），所以一条回顾正好开启一个回合链。
+- 送达判定挂在 `checkMainTurn`：回合链的开启消息是回顾头行时，从头行取 run id，按这条链的 `turn_key` 查 `main_messages`（`source = 'tool'`）。有 → `delivered`，记第一条的 id 与时间；没有 → `silent`。只更新仍是 `queued` 的那一行，重复核查不改已定的状态。
+- 收件被丢弃：`retryInbox` 丢弃过期收件时，`kind = 'recap'` 的行把对应 run 记 `failed/expired`。
+- 兜底：Run 循环的每日维护把 `created_at` 超过 25 小时仍是 `queued` 的 run 记 `failed/lost`（控制面在回合中途重启、核查没跑到时）。
 - 放行表 = `restrictedMainTools` 加 `suggest_action`；`restrictProfile` 按这一段的种类取放行表，`restrictedToolGate` 同样按种类判断。系统提示末尾接 `mainRecapNote`，内容要点：
   - 用 `tell_owner` 发一条回顾，结构固定：**做成了**（已合并、已完成、已交付）/ **没做完或卡住**（区分在跑、在等你、出错）/ **今天建议**（1–3 条）。只依据素材，素材里没有的不写；「进行中」不能写成「完成」。
   - 每条建议必须带 `#编号` 或线程链接，拿不出依据的不写。值得动手的建议同时用 `suggest_action` 出卡（`link` 填 `/items/<n>` 或 `/t/<threadId>`），`ask` 写清要做什么、在哪一步停下来问主人。
@@ -133,7 +145,8 @@ CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
 
 - 依赖：无。这是风险最大的一处：受限的一段「是否受限」只认 orbd 报回的变体（`restricted.go` 注释），需要确认 coord 能在不新增变体的前提下知道「这一段是回顾」。
 - 做：读 `restricted.go` 的投递（`flushBotInbox` 里 `restricted` 分支）、`mainRestrict`、`restrictProfile` 的调用点，确认在启动受限 Profile 时能拿到这批收件的 `kind`。
-- 验收：在本文「执行记录」写下结论与调用链。能拿到就按 1.4 做；拿不到就改为新增变体 `main_recap`（openapi 枚举、`orbdrt/coordinator.go` 映射同 `main_restricted`），并注明要等 orb 镜像更新。
+- 同时确认送达判定的关联键：`main_messages.turn_key` 注释是「尽力而为」（`0094_bots.sql`），要查清 `toolTellOwner` 写入时什么情况下为空。会为空就改用「同一主线、`created_at` 落在回顾开启条目与回合结束之间、`source = 'tool'`」关联，并在 1.4 里改写。
+- 验收：在本文「执行记录」写下两处结论与调用链。能拿到收件 kind 就按 1.4 做；拿不到就改为新增变体 `main_recap`（openapi 枚举、`orbdrt/coordinator.go` 映射同 `main_restricted`），并注明要等 orb 镜像更新。
 
 #### S1 契约落库与生成
 
@@ -150,15 +163,27 @@ CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
 #### S3 coord：回顾的一段
 
 - 依赖：S1（收件 kind）。与 S2 互不依赖：S3 只消费收件行，不调 `Gather`。
-- 文件：`internal/coord/recap.go`（`PostRecap(ctx, botID, body string)` 写收件、`armInbox`）、`restricted.go`（放行表按种类）、`main.go`（`groupText` 渲染头行、`mainGuide` 加一句「主人说要每天总结时，指路到设置卡」）、`patrol/patrol.go`（`link` 放宽）。
-- 验收：`go test ./internal/coord/ ./internal/patrol/`。用例：回顾的一段工具表里有 `suggest_action`、没有 `create_thread`；普通受限的一段（研究发现）仍然没有 `suggest_action`；`/t/T-x` 的建议链接被接受，`/t/../x` 被拒。
+- 文件：`internal/coord/recap.go`（`PostRecap(ctx, botID, runID, body string) error` 只写收件并 `armInbox`，不改 run 状态；`recapTurnSettled` 按 1.4 判 `delivered` / `silent`）、`tell.go`（`checkMainTurn` 调 `recapTurnSettled`）、`main.go`（`groupText` 渲染头行；`retryInbox` 丢弃 `recap` 收件时记 `failed/expired`；`mainGuide` 加一句「主人说要每天总结时，指路到设置卡」）、`restricted.go`（放行表按种类）、`patrol/patrol.go`（`link` 放宽）。
+- 验收：`go test ./internal/coord/ ./internal/patrol/`。用例：
+  - 回顾的一段工具表里有 `suggest_action`、没有 `create_thread`；普通受限的一段（研究发现）仍然没有 `suggest_action`。
+  - `/t/T-x` 的建议链接被接受，`/t/../x` 被拒。
+  - 回顾那一段调了 `tell_owner` → run 变 `delivered`，`main_message_id` 指向那条消息。
+  - 回顾那一段以纯文本结束 → run 变 `silent`，`main_messages` 没有新行。
+  - 收件在投出之前超过 24 小时被丢弃 → run 变 `failed/expired`，不会停在 `queued`。
+  - 同一回合核查两次，状态只写一次。
 
 #### S4 调度、手动触发与自动停
 
 - 依赖：S2、S3。
-- 文件：`internal/recap/service.go`（每分钟查 `recap_next_at <= now` 的 Bot，逐个：算窗口 → `Gather` → 无活动记 `skipped`，有活动 `PostRecap` 记 `delivered` → 算下次 `recap_next_at`）；`internal/api/recap.go`（1.2 的三个接口）；`internal/server/server.go` 注入。主线被主人打开时回填最近一条 `delivered` 的 `seen_at`（挂在现有的主线已读处理上）。
-- 自动停：投递前查最近 5 条 `delivered`，都没有 `seen_at` 就把 `recap_enabled` 置 0，改为投一条说明「连续 5 次没看，已暂停每日回顾，在设置里可以重新打开」。
-- 验收：`go test ./internal/recap/ ./internal/api/`，再跑 `go test ./internal/server/`。用例：工作日位图跳过周末；时区切换夏令时那天只跑一次；同一 Bot 两次 tick 不会重复投递；手动触发不改 `recap_next_at`；第 6 次自动停。
+- 文件：`internal/recap/service.go`（每分钟查 `recap_next_at <= now` 的 Bot，逐个：这个 Bot 还有 `queued` 的 run → 记 `skipped/previous_queued`；否则窗口起点取上一次 `delivered` 的 `window_end` → `Gather` → 无活动记 `skipped/no_activity`；有活动先插 `queued` 行再 `PostRecap`，`PostRecap` 出错记 `failed/<错误码>` → 算下次 `recap_next_at`）；每日维护把超过 25 小时的 `queued` 记 `failed/lost`；`internal/api/recap.go`（1.2 的三个接口）；`internal/server/server.go` 注入。主线被主人打开时回填最近一条 `delivered`、`seen_at` 为空的 run（挂在现有的主线已读处理上）。
+- 自动停：入队前查最近 5 条 `delivered`，都没有 `seen_at` 就把 `recap_enabled` 置 0，改为投一条说明「连续 5 次没看，已暂停每日回顾，在设置里可以重新打开」。`silent`、`skipped`、`failed` 都不计入这 5 次。
+- 运行记录在设置卡里按状态显示：`failed` 带原因，`silent` 写「看过素材，没写回顾」，主人能看出哪天没送达、为什么。
+- 验收：`go test ./internal/recap/ ./internal/api/`，再跑 `go test ./internal/server/`。用例：
+  - 工作日位图跳过周末；时区切换夏令时那天只跑一次；手动触发不改 `recap_next_at`。
+  - 上一次还是 `queued` 时到点 → 记 `skipped/previous_queued`，不再入队。
+  - 上一次是 `silent` 或 `failed` → 这一次的窗口起点仍是更早那次 `delivered` 的终点，不漏掉中间的活动。
+  - `queued` 超过 25 小时 → 维护后变 `failed/lost`。
+  - 连续 5 次 `delivered` 且无 `seen_at` → 第 6 次自动停；其中夹着 `silent` / `failed` 时不提前停。
 
 #### S5 Web
 
@@ -190,7 +215,10 @@ CREATE INDEX bot_recap_runs_bot ON bot_recap_runs (bot_id, created_at DESC);
 
 - Go：`make check-gen && go vet ./... && go test ./internal/recap/... ./internal/coord/... ./internal/patrol/... ./internal/api/...`，S4 结束跑一次 `go test ./internal/...`。
 - Web：`cd web && bun run check && bun run test && bun run build`。
-- 真实环境（部署后）：给主 Bot 打开回顾、点「现在回顾一次」。期望：主线出现一条结构固定的回顾，每条建议带 `#编号` 或线程链接；「需要你」里有对应的建议卡，点「开始」后主线以完整工具动手；一个完全没活动的 Bot 点「现在回顾一次」显示「没有新动静，没有调用模型」。
+- 真实环境（部署后）：给主 Bot 打开回顾、点「现在回顾一次」。期望：
+  - 设置卡里这次运行先是 `queued`，主线出现回顾后变 `delivered`，点开能跳到那条消息；每条建议带 `#编号` 或线程链接；「需要你」里有对应的建议卡，点「开始」后主线以完整工具动手。
+  - 一个完全没活动的 Bot 点「现在回顾一次」显示 `skipped`「没有新动静，没有调用模型」。
+  - 不漏报：任何一次运行在 25 小时内都进入终态，设置卡里没有永远停在 `queued` 的行。
 
 ## 待确认
 
