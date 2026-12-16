@@ -43,6 +43,9 @@ var viewAwaitTimeout = 10 * time.Minute
 const (
 	viewTextRendered            = "Rendered."
 	viewTextRenderedInteractive = "Rendered. The user's input will arrive as their next message; end this turn now."
+	// 主线上的视图只挂在随后的 tell_owner 气泡下才可见：提示模型马上发言，且文字不依赖视图也完整
+	viewTextRenderedMain            = "Rendered. The owner sees this view under your next tell_owner message: send it now, with text that reads complete without the view."
+	viewTextRenderedMainInteractive = viewTextRenderedMain + " A click or a submitted form arrives as the owner's next message."
 	viewTextAnswered            = "The user answered in the view:\n"
 	viewTextTimeout             = "No response within 10 minutes. The view stays usable: a later answer arrives as a user message. Continue without it or end the turn."
 	viewTextDismissed           = "The user chose to reply in text instead; their message follows."
@@ -145,6 +148,11 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 	}
 	delete(args, "await")
 	delete(args, "endTurn")
+	// 主线上视图要等 tell_owner 才可见：挂起会白等，回合由 tell_owner 的 endTurn 结束
+	main := s.isMain(ctx, c.ThreadID)
+	if main {
+		await, endTurn = false, false
+	}
 	var (
 		spec        any
 		interactive bool
@@ -173,7 +181,12 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 	// 真正挂起等作答时忽略 endTurn：作答要回到这次调用、同一回合继续
 	if !await || !interactive || !viewCallAnswerable(c.ToolCallID) {
 		text := viewTextRendered
-		if interactive && c.Name == ToolRenderUI {
+		switch {
+		case main && interactive && c.Name == ToolRenderUI:
+			text = viewTextRenderedMainInteractive
+		case main:
+			text = viewTextRenderedMain
+		case interactive && c.Name == ToolRenderUI:
 			text = viewTextRenderedInteractive
 		}
 		r := viewResult(text, "rendered", spec, nil)

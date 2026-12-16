@@ -261,7 +261,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	// M19 3.2：主线在记忆段之后接固定说明与「主线近况」
 	if main {
-		prof.SystemPrompt = s.mainProfile(ctx, threadID, prof.SystemPrompt)
+		prof.SystemPrompt = s.mainProfile(ctx, threadID, prof.SystemPrompt, views)
 	}
 	if restricted {
 		prof = restrictProfile(prof)

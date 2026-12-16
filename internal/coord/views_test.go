@@ -168,6 +168,55 @@ func TestViewRenderedResults(t *testing.T) {
 	assert.Equal(t, viewToolTimeout, e.c.HostToolTimeout(ToolRenderHTML))
 }
 
+// 主线上的视图不挂起、不结束回合：结果文本让模型接着用 tell_owner 发言；助手对话不变；主线提示词随视图工具带上用法。
+func TestViewOnMain(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+
+	actions := `{"blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}],"await":true,"endTurn":true}`
+	done := make(chan threads.HostToolResult, 1)
+	go func() { done <- e.call(main, ToolRenderUI, actions, true) }()
+	var res threads.HostToolResult
+	select {
+	case res = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("主线上的视图不应挂起等作答")
+	}
+	require.False(t, res.IsError, res.Text)
+	assert.Equal(t, viewTextRenderedMainInteractive, res.Text)
+	assert.NotContains(t, res.Details, "orynEndTurn", "主线上 endTurn 被忽略")
+	v := viewOf(t, res)
+	assert.Equal(t, "rendered", v["outcome"])
+	assert.JSONEq(t, `{"blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}]}`, specJSON(t, v))
+	assert.Empty(t, pending(t, e.th, main.ID), "主线上不挂作答请求")
+
+	res = e.call(main, ToolRenderUI, `{"blocks":[{"type":"heading","text":"Hi"}]}`, true)
+	require.False(t, res.IsError, res.Text)
+	assert.Equal(t, viewTextRenderedMain, res.Text)
+	assert.Equal(t, viewTextRenderedMain, e.call(main, ToolRenderHTML, `{"html":"x"}`, true).Text)
+
+	// 助手对话照旧
+	asst := e.assistant()
+	res = e.call(asst, ToolRenderUI, `{"blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}],"endTurn":true}`, true)
+	assert.Equal(t, viewTextRenderedInteractive, res.Text)
+	assert.Equal(t, true, res.Details.(map[string]any)["orynEndTurn"])
+
+	const guide = "reaches the owner only attached to a tell_owner message"
+	p, err := e.c.AgentProfile(e.ctx, main.ID)
+	require.NoError(t, err)
+	assert.Contains(t, p.SystemPrompt, guide)
+	e.c.mu.Lock()
+	e.c.botMainLocked("").restrict.want = true
+	e.c.mu.Unlock()
+	p, err = e.c.AgentProfile(e.ctx, main.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, p.SystemPrompt, guide, "受限的一段没有视图用法")
+	e.c.mu.Lock()
+	e.c.botMainLocked("").restrict.want = false
+	e.c.mu.Unlock()
+}
+
 // viewAwaitCall 在后台以对话 conv 的身份调用视图工具（工具调用 id 为 toolCallID：同一 id 再来会被意图日志当成重复调用），
 // 返回结果通道。
 func viewAwaitCall(ctx context.Context, e *env, conv apigen.Thread, toolCallID, name, args string) <-chan threads.HostToolResult {

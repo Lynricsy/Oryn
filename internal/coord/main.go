@@ -78,6 +78,12 @@ const mainGuide = `## This is the main conversation
 - When the owner must choose, use the ask tool with options and mark the one you recommend: one question, one line under 140 characters, ending in a question mark, no hashes or ids.
 - "[Oryn recovery · automatic]" messages are system notices, not results: act on them as they say, and tell the owner only what affects them.`
 
+// mainViewsGuide 是主线上视图的用法（只在视图工具开放时接在 mainGuide 之后）：视图挂在随后的 tell_owner 气泡下才可见。
+const mainViewsGuide = `- A view (the views tool group: render_ui, render_html) reaches the owner only attached to a tell_owner message. Render the view, then call tell_owner in the same step: the view appears under that message. A view with no tell_owner after it stays behind the scenes.
+- Write the tell_owner text so it is complete without the view: notifications, search and your own recap of this conversation carry only the text. Say the conclusion; do not repeat the view's rows.
+- Use a view when what you report has structure: a schedule, a comparison, numbers, a checklist, sources. Offer optional next steps as actions buttons; a decision you cannot continue without still goes through ask. await and endTurn on a view are ignored here: end the turn with tell_owner's endTurn.
+- A click on an actions button or a submitted form arrives as the owner's next message wrapped in <oryn-view-answer …>: treat its body as what the owner said.`
+
 // isMain 报告 threadID 是否是主线（读库；工具与 REST 用）。
 func (s *Service) isMain(ctx context.Context, threadID string) bool {
 	row, err := s.st.Q.GetThread(ctx, threadID)
@@ -327,15 +333,20 @@ func (s *Service) endMainEpisode(threadID, reason string) {
 	s.th.RefreshAgent(context.Background(), threadID)
 }
 
-// mainProfile 给主线的系统提示词追加固定说明、首轮规则（M49，只在 Bot 首轮时有）与近况（失败只记日志：这次没有近况也能启动）。
+// mainProfile 给主线的系统提示词追加固定说明、首轮规则（M49，只在 Bot 首轮时有）与近况（失败只记日志：这次没有近况也能启动）；
 // 主线每次启动 agent 都从空上下文开始新的一段：它在各房间看过的白板版本随之作废，下一次房间投递重新带上白板全文。
-func (s *Service) mainProfile(ctx context.Context, threadID string, prompt string) string {
+// views 为真（视图工具已开放）时固定说明后接 mainViewsGuide。
+func (s *Service) mainProfile(ctx context.Context, threadID string, prompt string, views bool) string {
 	if s.room.svc != nil {
 		if err := s.st.Q.ResetBotRoomBoardShown(ctx, s.threadBotID(ctx, threadID)); err != nil {
 			slog.Warn("coord: 重置 Bot 看过的白板版本失败", "thread", threadID, "err", err)
 		}
 	}
-	prompt = s.withFirstRun(ctx, threadID, prompt+"\n\n"+mainGuide)
+	guide := mainGuide
+	if views {
+		guide += "\n" + mainViewsGuide
+	}
+	prompt = s.withFirstRun(ctx, threadID, prompt+"\n\n"+guide)
 	brief, err := s.mainBrief(ctx, threadID)
 	if err != nil {
 		slog.Warn("coord: 生成主线近况失败", "thread", threadID, "err", err)
