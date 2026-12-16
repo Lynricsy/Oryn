@@ -150,6 +150,83 @@ describe("normalizeUiSpec", () => {
 		]);
 	});
 
+	it("range：刻度缺省取自数据（含标记点），low > high 交换，max <= min 时加 1，缺必填的项跳过", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{
+					type: "range",
+					items: [
+						{ label: "a", low: 10, high: 2 },
+						{ label: "b", low: 4, high: 6, marker: 15 },
+						{ label: "c", low: 1 },
+						{ low: 0, high: 1 },
+					],
+				},
+				{
+					type: "range",
+					min: 5,
+					max: 5,
+					items: [{ label: "d", low: 5, high: 5 }],
+				},
+				{ type: "range", items: [{ label: "e", low: "x", high: 1 }] },
+			],
+		});
+		const [a, b] = spec?.blocks ?? [];
+		expect(spec?.blocks).toHaveLength(2);
+		expect(a?.type === "range" ? [a.min, a.max, a.items] : []).toEqual([
+			2,
+			15,
+			[
+				{ label: "a", low: 2, high: 10, tone: "neutral" },
+				{ label: "b", low: 4, high: 6, marker: 15, tone: "neutral" },
+			],
+		]);
+		expect(b?.type === "range" ? [b.min, b.max] : []).toEqual([5, 6]);
+	});
+
+	it("list 的图标只认枚举、链接只认 https；sources 同理；timeline 缺标题的项跳过", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{
+					type: "list",
+					items: [
+						{
+							title: "a",
+							icon: "rocket",
+							url: "http://example.com",
+							value: 3,
+						},
+						{ title: "b", icon: "github", url: "https://example.com/b" },
+					],
+				},
+				{
+					type: "sources",
+					items: [
+						{ label: "s", url: "javascript:alert(1)" },
+						{ url: "https://example.com" },
+						{ label: "t", url: "https://example.com/t" },
+					],
+				},
+				{
+					type: "timeline",
+					items: [{ time: "9:00" }, { title: "x", state: "later" }],
+				},
+			],
+		});
+		const [list, sources, timeline] = spec?.blocks ?? [];
+		expect(list?.type === "list" ? list.items : []).toEqual([
+			{ title: "a", value: 3 },
+			{ title: "b", icon: "github", url: "https://example.com/b" },
+		]);
+		expect(sources?.type === "sources" ? sources.items : []).toEqual([
+			{ label: "s" },
+			{ label: "t", url: "https://example.com/t" },
+		]);
+		expect(timeline?.type === "timeline" ? timeline.items : []).toEqual([
+			{ title: "x" },
+		]);
+	});
+
 	it("选择题没给选项时退成文本框，表单仍可作答", () => {
 		const spec = normalizeUiSpec({
 			blocks: [

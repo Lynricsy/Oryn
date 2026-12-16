@@ -35,6 +35,7 @@ import { Broadcast } from "@phosphor-icons/react/dist/csr/Broadcast";
 import { Browser } from "@phosphor-icons/react/dist/csr/Browser";
 import { Browsers } from "@phosphor-icons/react/dist/csr/Browsers";
 import { Bug } from "@phosphor-icons/react/dist/csr/Bug";
+import { CalendarBlank } from "@phosphor-icons/react/dist/csr/CalendarBlank";
 import { Camera } from "@phosphor-icons/react/dist/csr/Camera";
 import { Cards } from "@phosphor-icons/react/dist/csr/Cards";
 import { CaretDown } from "@phosphor-icons/react/dist/csr/CaretDown";
@@ -239,6 +240,7 @@ const ICONS = {
 	cpu: Cpu,
 	check: Check,
 	alert: WarningCircle,
+	calendar: CalendarBlank,
 	clock: Clock,
 	/** 循环时钟：重复执行的定时（定时折叠行、定时运行胶囊） */
 	repeat: ClockClockwise,

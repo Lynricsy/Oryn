@@ -1,4 +1,4 @@
-/** 声明式视图的静态块：标题、正文、徽标、提示、分隔线、读数、键值、表格、列表、进度、图片。 */
+/** 声明式视图的静态块：标题、正文、徽标、提示、分隔线、读数、键值、表格、列表、进度、图片、时间线、区间、来源。 */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -9,15 +9,19 @@ import type {
 	KeyValueBlock,
 	ListBlock,
 	ProgressBlock,
+	RangeBlock,
+	SourcesBlock,
 	StatsBlock,
 	TableBlock,
 	TableCell,
 	TextBlock,
+	TimelineBlock,
 	Tone,
 	Trend,
 } from "../../lib/view/spec";
 import { Markdown } from "../markdown/Markdown";
 import {
+	BADGE_TONE,
 	Badge,
 	Callout,
 	KeyValue,
@@ -248,42 +252,272 @@ export function TableView({ block }: { block: TableBlock }): ReactNode {
 	);
 }
 
+const ROW = "flex min-w-0 items-start gap-2.5 rounded-sm py-1.5";
+const LINK_ROW = `${ROW} -mx-2 px-2 text-inherit no-underline transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)]`;
+
+/** 列表：前置位依次是序号、图标块、圆点；尾部是尾值与 meta；带 url 的行整行是新窗口链接。 */
 export function ListView({ block }: { block: ListBlock }): ReactNode {
-	const items = block.items.map((it, i) => (
-		// biome-ignore lint/suspicious/noArrayIndexKey: 列表项可能重名，顺序即身份
-		<li key={i} className="flex gap-3 py-2 first:pt-0 last:pb-0">
-			{block.ordered ? (
-				<span className="w-5 shrink-0 pt-px text-right text-faint text-xs tabular-nums leading-5">
-					{i + 1}.
-				</span>
-			) : (
-				<span
-					aria-hidden
-					className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ghost"
-				/>
-			)}
-			<div className="min-w-0 flex-1">
-				<div className="break-words font-medium text-fg text-sm">
-					{it.title}
-				</div>
-				{it.description && (
-					<p className="m-0 mt-0.5 break-words text-muted text-sm">
-						{it.description}
-					</p>
+	const { t } = useTranslation();
+	const fmt = useFormatValue();
+	const items = block.items.map((it, i) => {
+		const content = (
+			<>
+				{block.ordered ? (
+					<span className="w-5 shrink-0 text-right text-faint text-xs tabular-nums leading-5">
+						{i + 1}.
+					</span>
+				) : it.icon ? (
+					<span
+						aria-hidden
+						className={`grid size-5 shrink-0 place-items-center rounded-xs ${BADGE_TONE[TONE[it.tone ?? "neutral"]]}`}
+					>
+						<Icon name={it.icon} size={13} />
+					</span>
+				) : (
+					<span
+						aria-hidden
+						className="grid h-5 w-5 shrink-0 place-items-center"
+					>
+						<span className="size-1 rounded-full bg-ghost" />
+					</span>
 				)}
-			</div>
-			{it.meta && (
-				<span className="max-w-[40%] shrink-0 truncate pt-px text-faint text-xs leading-5">
-					{it.meta}
-				</span>
-			)}
-		</li>
-	));
-	const cls = "m-0 flex list-none flex-col divide-y divide-border p-0";
+				<div className="min-w-0 flex-1">
+					<div
+						className={`break-words text-fg text-sm leading-5 ${it.description ? "font-medium" : ""}`}
+					>
+						{it.title}
+					</div>
+					{it.description && (
+						<p className="m-0 break-words text-muted text-xs leading-5">
+							{it.description}
+						</p>
+					)}
+				</div>
+				{(it.value !== undefined || it.meta) && (
+					<div className="flex max-w-[45%] shrink-0 flex-col items-end">
+						{it.value !== undefined && (
+							<span className="text-fg text-sm tabular-nums leading-5">
+								{fmt(it.value)}
+							</span>
+						)}
+						{it.meta && (
+							<span className="max-w-full truncate text-faint text-xs tabular-nums leading-5">
+								{it.meta}
+							</span>
+						)}
+					</div>
+				)}
+				{it.url && (
+					<Icon
+						name="arrowUpRight"
+						size={12}
+						className="mt-1 shrink-0 text-faint"
+					/>
+				)}
+			</>
+		);
+		return (
+			// biome-ignore lint/suspicious/noArrayIndexKey: 列表项可能重名，顺序即身份
+			<li key={i} className={it.url ? "min-w-0" : ROW}>
+				{it.url ? (
+					<a
+						href={it.url}
+						target="_blank"
+						rel="noreferrer noopener"
+						className={LINK_ROW}
+					>
+						{content}
+						<span className="sr-only">{t("view.block.opens")}</span>
+					</a>
+				) : (
+					content
+				)}
+			</li>
+		);
+	});
+	const cls = "m-0 flex list-none flex-col gap-0.5 p-0";
 	return block.ordered ? (
 		<ol className={cls}>{items}</ol>
 	) : (
 		<ul className={cls}>{items}</ul>
+	);
+}
+
+const TIMELINE_DOT = {
+	done: "bg-fg/45",
+	current: "bg-fg ring-[3px] ring-fg/12",
+	upcoming: "bg-panel inset-ring-1 inset-ring-border-strong",
+} as const;
+const TIMELINE_TITLE = {
+	done: "text-muted",
+	current: "font-medium text-fg",
+	upcoming: "text-fg",
+} as const;
+
+/** 时间线：左列时间（都没有时不留）、中列轨道与圆点、右列内容；状态用圆点 + 读屏文案表达。 */
+export function TimelineView({ block }: { block: TimelineBlock }): ReactNode {
+	const { t } = useTranslation();
+	const hasTime = block.items.some((it) => it.time);
+	const n = block.items.length;
+	return (
+		<ol className="m-0 flex list-none flex-col p-0">
+			{block.items.map((it, i) => {
+				const last = i === n - 1;
+				const state = it.state ?? "upcoming";
+				// 连线接在圆点中心（mt-1.5 + 半个 size-2 = 0.625rem）：首项从圆点往下，末项从上到圆点
+				const line =
+					i === 0 ? "top-2.5 bottom-0" : last ? "top-0 h-2.5" : "inset-y-0";
+				return (
+					<li
+						// biome-ignore lint/suspicious/noArrayIndexKey: 时间线项可能重名，顺序即身份
+						key={i}
+						className={
+							hasTime
+								? "grid grid-cols-[minmax(0,max-content)_0.75rem_minmax(0,1fr)] gap-x-2.5"
+								: "grid grid-cols-[0.75rem_minmax(0,1fr)] gap-x-2.5"
+						}
+					>
+						{hasTime && (
+							<span className="whitespace-nowrap text-right text-faint text-xs tabular-nums leading-5">
+								{it.time}
+							</span>
+						)}
+						<span aria-hidden className="relative flex justify-center">
+							{n > 1 && <span className={`absolute w-px bg-border ${line}`} />}
+							<span
+								className={`relative z-[1] mt-1.5 size-2 rounded-full ${TIMELINE_DOT[state]}`}
+							/>
+						</span>
+						<div className={`min-w-0 ${last ? "pb-0" : "pb-3"}`}>
+							<div
+								className={`break-words text-sm leading-5 ${TIMELINE_TITLE[state]}`}
+							>
+								{it.title}
+								{it.state && (
+									<span className="sr-only">
+										{` · ${t(`view.block.timeline.${it.state}`)}`}
+									</span>
+								)}
+							</div>
+							{it.description && (
+								<p className="m-0 break-words text-muted text-xs leading-5">
+									{it.description}
+								</p>
+							)}
+						</div>
+					</li>
+				);
+			})}
+		</ol>
+	);
+}
+
+const RANGE_FILL: Record<Tone, string> = {
+	neutral: "bg-fg/70",
+	info: "bg-frost",
+	success: "bg-ok",
+	warning: "bg-warn",
+	danger: "bg-err",
+};
+
+/** 区间：各行共用一条刻度，填充段是 low–high，可带一个标记点。 */
+export function RangeView({ block }: { block: RangeBlock }): ReactNode {
+	const { t } = useTranslation();
+	const fmt = useFormatValue();
+	const pct = (v: number) =>
+		((Math.min(block.max, Math.max(block.min, v)) - block.min) /
+			(block.max - block.min)) *
+		100;
+	const show = (v: number) => `${fmt(v)}${block.unit ?? ""}`;
+	return (
+		<div className="flex flex-col gap-2">
+			{block.items.map((it, i) => {
+				const width = Math.max(pct(it.high) - pct(it.low), 2);
+				const left = Math.min(pct(it.low), 100 - width);
+				return (
+					<div
+						// biome-ignore lint/suspicious/noArrayIndexKey: 区间行可能重名，顺序即身份
+						key={i}
+						role="img"
+						aria-label={t("view.block.range", {
+							label: it.label,
+							low: show(it.low),
+							high: show(it.high),
+						})}
+						className="flex items-center gap-2.5"
+					>
+						<span
+							title={it.label}
+							className="w-[30%] max-w-32 min-w-0 shrink-0 truncate text-fg text-sm"
+						>
+							{it.label}
+						</span>
+						<span className="min-w-10 shrink-0 whitespace-nowrap text-right text-muted text-xs tabular-nums">
+							{show(it.low)}
+						</span>
+						<span className="relative h-1.5 min-w-0 flex-1 rounded-full bg-fg/10">
+							<span
+								className={`absolute inset-y-0 rounded-full ${RANGE_FILL[it.tone]}`}
+								style={{ left: `${left}%`, width: `${width}%` }}
+							/>
+							{it.marker !== undefined && (
+								<span
+									className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg ring-2 ring-panel"
+									style={{ left: `${pct(it.marker)}%` }}
+								/>
+							)}
+						</span>
+						<span className="min-w-10 shrink-0 whitespace-nowrap text-fg text-xs tabular-nums">
+							{show(it.high)}
+						</span>
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
+/** 来源：一行小字，有地址的是新窗口链接，末尾是数据读取时间。 */
+export function SourcesView({ block }: { block: SourcesBlock }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-faint text-xs">
+			<ul
+				aria-label={t("view.block.sources")}
+				className="m-0 flex min-w-0 list-none flex-wrap items-center gap-x-3 gap-y-1 p-0"
+			>
+				{block.items.map((it, i) => (
+					<li
+						// biome-ignore lint/suspicious/noArrayIndexKey: 来源可能重名，顺序即身份
+						key={i}
+						className="inline-flex min-w-0 items-center gap-1.5"
+					>
+						<span
+							aria-hidden
+							className="size-1 shrink-0 rounded-full bg-ghost"
+						/>
+						{it.url ? (
+							<a
+								href={it.url}
+								target="_blank"
+								rel="noreferrer noopener"
+								title={it.label}
+								className="truncate text-muted underline-offset-2 transition-colors duration-150 hover:text-fg hover:underline"
+							>
+								{it.label}
+							</a>
+						) : (
+							<span className="truncate">{it.label}</span>
+						)}
+					</li>
+				))}
+			</ul>
+			{block.asOf && (
+				<span className="ml-auto shrink-0 tabular-nums">
+					{t("view.block.asOf", { time: block.asOf })}
+				</span>
+			)}
+		</div>
 	);
 }
 

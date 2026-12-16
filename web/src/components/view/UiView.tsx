@@ -30,9 +30,12 @@ import {
 	KeyValueView,
 	ListView,
 	ProgressView,
+	RangeView,
+	SourcesView,
 	StatsView,
 	TableView,
 	TextView,
+	TimelineView,
 } from "./blocks";
 import { ChartView } from "./ChartView";
 import { useView, ViewContext, type ViewContextValue } from "./context";
@@ -191,6 +194,12 @@ function Block({ block }: { block: ViewBlock }): ReactNode {
 			return <FormView block={block} />;
 		case "actions":
 			return <ActionsView block={block} />;
+		case "timeline":
+			return <TimelineView block={block} />;
+		case "range":
+			return <RangeView block={block} />;
+		case "sources":
+			return <SourcesView block={block} />;
 		case "card":
 			return <CardView block={block} />;
 		case "columns":

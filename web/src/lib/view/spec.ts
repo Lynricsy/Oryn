@@ -117,7 +117,45 @@ export interface TableBlock extends BlockBase {
 export interface ListBlock extends BlockBase {
 	type: "list";
 	ordered: boolean;
-	items: { title: string; description?: string; meta?: string }[];
+	items: {
+		title: string;
+		description?: string;
+		meta?: string;
+		icon?: ViewIcon;
+		/** 尾值，如金额或状态（字符串最多 40 字）。 */
+		value?: string | number;
+		/** 整行是链接（仅 https）。 */
+		url?: string;
+		tone?: Tone;
+	}[];
+}
+export interface TimelineBlock extends BlockBase {
+	type: "timeline";
+	items: {
+		title: string;
+		time?: string;
+		description?: string;
+		state?: "done" | "current" | "upcoming";
+	}[];
+}
+export interface RangeBlock extends BlockBase {
+	type: "range";
+	/** 共用刻度的两端（缺省取自数据，保证 max > min）。 */
+	min: number;
+	max: number;
+	unit?: string;
+	items: {
+		label: string;
+		low: number;
+		high: number;
+		marker?: number;
+		tone: Tone;
+	}[];
+}
+export interface SourcesBlock extends BlockBase {
+	type: "sources";
+	items: { label: string; url?: string }[];
+	asOf?: string;
 }
 export interface ProgressBlock extends BlockBase {
 	type: "progress";
@@ -207,7 +245,10 @@ export type LeafBlock =
 	| ChartBlock
 	| SvgBlock
 	| FormBlock
-	| ActionsBlock;
+	| ActionsBlock
+	| TimelineBlock
+	| RangeBlock
+	| SourcesBlock;
 export type ContainerBlock = CardBlock | ColumnsBlock | TabsBlock;
 export type ViewBlock = LeafBlock | ContainerBlock;
 export type InteractiveBlock = FormBlock | ActionsBlock;
@@ -271,6 +312,35 @@ export const CHOICE_KINDS: Partial<Record<FieldKind, true>> = {
 	multiselect: true,
 	radio: true,
 };
+/** 列表条目可用的图标（与 schema/view-tools.json 的 list.icon 枚举同序）。 */
+export const VIEW_ICONS = [
+	"calendar",
+	"clock",
+	"bell",
+	"envelope",
+	"message",
+	"user",
+	"globe",
+	"link",
+	"file",
+	"folder",
+	"image",
+	"chart",
+	"coin",
+	"cart",
+	"package",
+	"newspaper",
+	"star",
+	"target",
+	"lightbulb",
+	"check",
+	"alert",
+	"info",
+	"github",
+	"pullRequest",
+] as const;
+export type ViewIcon = (typeof VIEW_ICONS)[number];
+const HTTPS = ["https:"] as const;
 /** 按钮链接允许的协议。 */
 export const ACTION_PROTOCOLS = ["https:", "mailto:", "tel:"] as const;
 const FIELD_NAME = /^[A-Za-z][\w-]{0,63}$/;
@@ -519,11 +589,92 @@ function normalizeLeaf(raw: Json, path: string): LeafBlock | null {
 					if (description) item.description = description;
 					const meta = str(it.meta, 80);
 					if (meta) item.meta = meta;
+					const icon = oneOf(it.icon, VIEW_ICONS);
+					if (icon) item.icon = icon;
+					const value = strOrNum(it.value);
+					if (value !== undefined && value !== "")
+						item.value = typeof value === "string" ? value.slice(0, 40) : value;
+					const url = linkUrl(it.url, HTTPS);
+					if (url) item.url = url;
+					const tone = oneOf(it.tone, TONES);
+					if (tone) item.tone = tone;
 					return [item];
 				});
 			return items.length
 				? { type: "list", path, ordered: raw.ordered === true, items }
 				: null;
+		}
+		case "timeline": {
+			const items = arr(raw.items)
+				.slice(0, 30)
+				.flatMap((it) => {
+					if (!isObj(it)) return [];
+					const title = str(it.title, 200);
+					if (!title) return [];
+					const item: TimelineBlock["items"][number] = { title };
+					const time = str(it.time, 40);
+					if (time) item.time = time;
+					const description = str(it.description, 400);
+					if (description) item.description = description;
+					const state = oneOf(it.state, [
+						"done",
+						"current",
+						"upcoming",
+					] as const);
+					if (state) item.state = state;
+					return [item];
+				});
+			return items.length ? { type: "timeline", path, items } : null;
+		}
+		case "range": {
+			const items = arr(raw.items)
+				.slice(0, 14)
+				.flatMap((it): RangeBlock["items"] => {
+					if (!isObj(it)) return [];
+					const label = str(it.label, 200);
+					const a = num(it.low);
+					const b = num(it.high);
+					if (!label || a === undefined || b === undefined) return [];
+					const item: RangeBlock["items"][number] = {
+						label,
+						low: Math.min(a, b),
+						high: Math.max(a, b),
+						tone: oneOf(it.tone, TONES) ?? "neutral",
+					};
+					const marker = num(it.marker);
+					if (marker !== undefined) item.marker = marker;
+					return [item];
+				});
+			if (!items.length) return null;
+			// 刻度缺省取数据（含标记点）的两端
+			const points = items.flatMap((it) =>
+				it.marker === undefined
+					? [it.low, it.high]
+					: [it.low, it.high, it.marker],
+			);
+			const min = num(raw.min) ?? Math.min(...points);
+			let max = num(raw.max) ?? Math.max(...points);
+			if (max <= min) max = min + 1;
+			const block: RangeBlock = { type: "range", path, min, max, items };
+			const unit = str(raw.unit, 12);
+			if (unit) block.unit = unit;
+			return block;
+		}
+		case "sources": {
+			const items = arr(raw.items)
+				.slice(0, 8)
+				.flatMap((it) => {
+					if (!isObj(it)) return [];
+					const label = str(it.label, 200);
+					if (!label) return [];
+					const url = linkUrl(it.url, HTTPS);
+					return [url ? { label, url } : { label }];
+				});
+			if (!items.length) return null;
+			const block: SourcesBlock = { type: "sources", path, items };
+			const asOf = str(raw.asOf, 40);
+			if (asOf) block.asOf = asOf;
+			return block;
 		}
 		case "progress": {
 			const value = num(raw.value);
