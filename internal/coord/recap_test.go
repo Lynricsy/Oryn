@@ -109,6 +109,12 @@ func TestPostRecap(t *testing.T) {
 	assert.Equal(t, CodeNotAvailable, errCodeOf(t, call(ToolPostRecap, other, good)))
 
 	tag := e.inflightRecap("k1", run)
+	// 只认精确的标签：在途的回顾投递就算只有这一笔，TurnTag 为空（主人消息、steer 并入、认不出）也不算回顾回合
+	e.c.mu.Lock()
+	delete(e.c.botMainLocked("").restrict.inflight, "k0")
+	e.c.mu.Unlock()
+	assert.Equal(t, CodeNotAvailable, errCodeOf(t, call(ToolPostRecap, "", good)), "空标签不放行 post_recap")
+	assert.False(t, call(ToolTellOwner, "", `{"text":"主人回合里的话"}`).IsError, "空标签照常放行 tell_owner")
 	assert.Equal(t, CodeNotAvailable, errCodeOf(t, call(ToolTellOwner, tag, `{"text":"hi"}`)), "回顾那一回合不放行 tell_owner")
 	r := call(ToolPostRecap, tag, strings.Replace(good, `"#7"]}]}`, `"#99"]}]}`, 1))
 	require.Equal(t, CodeInvalid, errCodeOf(t, r))

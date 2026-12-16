@@ -6639,7 +6639,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 ### 回顾的一段（`internal/coord/recap.go`）
 
 - 回顾收件 `restricted = 1`，每条单独一组，经受限投递给主线（变体仍是 `main_restricted`，不新增 orbd 变体）；`restrictedSend.recapRun` 记下 run id。这个 Bot 有待投或在途的回顾时，受限的 Profile 另带 `post_recap` 的定义与「Daily recap」说明。
-- 放行按 `HostToolCall.TurnTag`（`inr_<key>`）找到在途的那笔投递；`TurnTag` 为空时只在在途的受限投递恰好一笔且是回顾时算。回顾那一回合放行 `post_recap`、拒绝 `tell_owner`（`not_available`）；其余受限回合拒绝 `post_recap`。
+- 放行只认 `HostToolCall.TurnTag`（`inr_<key>`）精确对上一笔在途的回顾投递；`TurnTag` 为空（主人消息、steer 并入、认不出）一律不算回顾回合，`post_recap` 被拒、`tell_owner` 照常。回顾那一回合放行 `post_recap`、拒绝 `tell_owner`（`not_available`）；其余受限回合拒绝 `post_recap`。
 - `post_recap{headline, done[], open[], next[]}`：`headline` ≤120 字；`done` / `open` 各 ≤6 条、每条 `text` ≤160 字；`open[].state ∈ {running, waiting_owner, blocked, error}`；`next` ≤3 条，`title` ≤80、`why` ≤300、可选 `ask` ≤2000、`refs` 至少一个。所有 `refs` 必须在这次运行的 `refs` 里，否则整次拒绝（`invalid`，列出不认识的引用）。运行已不是 `queued` → `recap_already_posted`。
 - 成功时依次：带 `ask` 的下一步经 `patrol.ProposeRecap` 写成建议卡（先让这个 Bot 往期回顾仍 open 的 `recap` 建议过期；至多 3 张；链接取第一个引用：`/items/<n>`、`/t/<threadId>`（同时记 `ref_thread_id`）或 GitHub PR 地址；30 天内不要过、14 天内开始过的同键跳过）；写 `main_messages`（正文由结构拼成的纯文本：总览、`✓` 完成行、`◦` 进行中行、编号的建议）；运行记为 `delivered`（`content`、`main_message_id`、`delivered_at`）。结果 `details = {ok, messageId, runId, window: {start, end, tz}, content}`。
 - `recap` 建议不占巡视的 `MaxOpen`、不计入 `suggest_action` 的每日上限，巡视关闭或条件不在时都不过期它，只按 3 天寿命或被新回顾取代过期。`suggest_action` 的 `link` 同样放宽为 `/items/<n>`、`/t/<threadId>` 或 https。

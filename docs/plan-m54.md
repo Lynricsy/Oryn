@@ -237,7 +237,7 @@ CREATE INDEX bot_recap_runs_queued ON bot_recap_runs (created_at) WHERE status =
 
 ### S0（2026-12-16）
 
-- 放行表按段切换可行，不新增 orbd 变体。受限投递经 `sendRestricted`（`restricted.go`）给每组收件一个标签 `inr_<key>` 并在 `bm.restrict.inflight[key]` 记一笔；宿主工具调用带 `HostToolCall.TurnTag`（`threads/coordinator.go`，由注入的 user 输入认出当前回合的投递标签）。所以 `restrictedSend` 记下这一组是哪次回顾（`recapRun`），放行时按 `TurnTag` 找到它即可；`TurnTag` 为空时，只有在途的受限投递恰好一笔且是回顾才算。回合终态 `restrictedTurnEnded` 也带同一个标签。
+- 放行表按段切换可行，不新增 orbd 变体。受限投递经 `sendRestricted`（`restricted.go`）给每组收件一个标签 `inr_<key>` 并在 `bm.restrict.inflight[key]` 记一笔；宿主工具调用带 `HostToolCall.TurnTag`（`threads/coordinator.go`，由注入的 user 输入认出当前回合的投递标签）。所以 `restrictedSend` 记下这一组是哪次回顾（`recapRun`），放行时按 `TurnTag` 精确找到它即可；`TurnTag` 为空一律不算回顾回合（`HostToolCall.TurnTag` 的约定：空标签不得据它猜成某个带标签的回合）。回合终态 `restrictedTurnEnded` 也带同一个标签。
 - `turn_key` 不可用：`toolTellOwner` 写 `main_messages` 时不填 `turn_key`（只有兜底消息填），`checkMainTurn` 按 `tool_call_id` 关联。见下面修订 1：送达改由专用工具当场记账，不再事后关联。
 
 ### 修订 1（2026-12-16，按主人的决定与 S0 结论）

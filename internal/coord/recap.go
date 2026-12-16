@@ -126,32 +126,24 @@ func (s *Service) recapPending(ctx context.Context, threadID string) bool {
 	return n > 0
 }
 
-// recapTurn 返回主线当前回合对应的回顾运行：TurnTag 对上一笔在途的回顾投递；TurnTag 为空时，只有在途的受限投递恰好一笔
-// 且是回顾才算。
+// recapTurn 返回主线当前回合对应的回顾运行：只认 TurnTag 精确对上一笔在途的回顾投递。TurnTag 为空（主人消息、steer
+// 并入、同一批注入多条或认不出）时不算，不据在途投递猜（threads.HostToolCall.TurnTag 的约定）。
 func (s *Service) recapTurn(threadID, turnTag string) (string, bool) {
+	key, ok := strings.CutPrefix(turnTag, inboxTagPrefix)
+	if !ok || key == "" {
+		return "", false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	bm := s.mainOfLocked(threadID)
 	if bm == nil {
 		return "", false
 	}
-	if turnTag != "" {
-		if !strings.HasPrefix(turnTag, inboxTagPrefix) {
-			return "", false
-		}
-		p := bm.restrict.inflight[strings.TrimPrefix(turnTag, inboxTagPrefix)]
-		if p == nil || p.recapRun == "" {
-			return "", false
-		}
-		return p.recapRun, true
-	}
-	if len(bm.restrict.inflight) != 1 {
+	p := bm.restrict.inflight[key]
+	if p == nil || p.recapRun == "" {
 		return "", false
 	}
-	for _, p := range bm.restrict.inflight {
-		return p.recapRun, p.recapRun != ""
-	}
-	return "", false
+	return p.recapRun, true
 }
 
 // finishRecapTurn 在回顾那一段的回合终态后收尾：运行还是 queued（没有 post_recap）→ completed 记 silent，其余记
