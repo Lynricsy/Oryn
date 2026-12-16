@@ -36,6 +36,8 @@ var (
 	repoAddRules = []rule{{6, time.Hour}}
 	// itemWriteRules 覆盖 Bot 的 item_add / item_update（键 `<对话>|item`，M49）。
 	itemWriteRules = []rule{{60, 10 * time.Minute}}
+	// suggestRules 覆盖 Bot 的 suggest_action（键 `<对话>|suggest`）：失控保护，业务上限在 patrol.Propose。
+	suggestRules = []rule{{6, 10 * time.Minute}}
 )
 
 // limiter 是内存中的滑动窗口计数（控制面重启后清零）。
