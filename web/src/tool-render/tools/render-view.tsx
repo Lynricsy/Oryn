@@ -11,6 +11,7 @@
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { HtmlView } from "../../components/view/HtmlView";
+import { VIEW_SHELL, VIEW_TITLE } from "../../components/view/shell";
 import { UiView } from "../../components/view/UiView";
 import { ViewComposing } from "../../components/view/ViewComposing";
 import {
@@ -94,13 +95,9 @@ function ViewPending({ p }: { p: ToolInlineProps }): ReactNode {
 			ref={p.rootRef}
 			data-testid="view-pending"
 			data-view-call={p.toolCallId}
-			className="flex w-full min-w-0 max-w-[40rem] flex-col gap-3 rounded-lg border border-border p-4"
+			className={`${VIEW_SHELL} max-w-[40rem]`}
 		>
-			{title && (
-				<h3 className="m-0 text-balance font-semibold text-base text-fg leading-6">
-					{title}
-				</h3>
-			)}
+			{title && <h3 className={VIEW_TITLE}>{title}</h3>}
 			<ViewComposing label={t("view.state.loading")} />
 		</div>
 	);

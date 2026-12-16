@@ -26,6 +26,7 @@ import { HTML_BLOCK, type ViewAnswer } from "../../lib/view/answer";
 import type { HtmlViewSpec } from "../../lib/view/spec";
 import { THEME_EVENT } from "../../state/theme";
 import { Button } from "../ui/primitives";
+import { VIEW_SHELL, VIEW_TITLE } from "./shell";
 import { ViewComposing } from "./ViewComposing";
 import { ViewLink } from "./view-link";
 
@@ -262,20 +263,16 @@ export function HtmlView({
 	}, [src, reloadNonce, toolCallId, onPrompt]);
 
 	const title = spec.title ? (
-		<h3 className="m-0 text-balance font-semibold text-base text-fg leading-6">
-			{spec.title}
-		</h3>
+		<h3 className={VIEW_TITLE}>{spec.title}</h3>
 	) : null;
 
 	// 外壳与声明式视图一致（带边框与内边距的一块）；帧本身无边框、背景透明，内容像直接写在外壳里。
 	// 高度直接给帧：外层再套边框会从帧里扣掉 2px，内容溢出出现内部滚动条。
-	const shell =
-		"flex w-full min-w-0 flex-col gap-3 rounded-lg border border-border p-4";
 	if (!mount)
 		return (
 			<section
 				aria-label={spec.title ?? t("view.html.label")}
-				className={shell}
+				className={VIEW_SHELL}
 			>
 				{title}
 				<div data-testid="html-view-skeleton">
@@ -285,7 +282,10 @@ export function HtmlView({
 		);
 
 	return (
-		<section aria-label={spec.title ?? t("view.html.label")} className={shell}>
+		<section
+			aria-label={spec.title ?? t("view.html.label")}
+			className={VIEW_SHELL}
+		>
 			{title}
 			{phase === "error" ? (
 				<div

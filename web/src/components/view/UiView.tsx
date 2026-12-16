@@ -41,6 +41,7 @@ import { ChartView } from "./ChartView";
 import { useView, ViewContext, type ViewContextValue } from "./context";
 import { FormView } from "./FormView";
 import { SvgView } from "./SvgView";
+import { VIEW_DESC, VIEW_HEAD, VIEW_SHELL, VIEW_TITLE } from "./shell";
 
 export interface UiViewProps {
 	spec: UiViewSpec;
@@ -59,14 +60,16 @@ export interface UiViewProps {
 
 function CardView({ block }: { block: CardBlock }): ReactNode {
 	return (
-		<section className="flex min-w-0 flex-col gap-3 rounded-md bg-raised p-3">
+		<section className="view-wash flex min-w-0 flex-col gap-3 rounded-md p-3">
 			{(block.title || block.description) && (
-				<header className="flex flex-col gap-0.5">
+				<header className={VIEW_HEAD}>
 					{block.title && (
-						<h4 className="m-0 font-semibold text-fg text-sm">{block.title}</h4>
+						<h4 className="m-0 font-medium text-fg text-sm leading-5">
+							{block.title}
+						</h4>
 					)}
 					{block.description && (
-						<p className="m-0 text-muted text-xs">{block.description}</p>
+						<p className={VIEW_DESC}>{block.description}</p>
 					)}
 				</header>
 			)}
@@ -239,17 +242,13 @@ export function UiView({
 			<section
 				aria-label={spec.title ?? t("toolRender.renderUi.title")}
 				data-view-width={spec.width}
-				className={`@container flex w-full min-w-0 flex-col gap-3 rounded-lg border border-border p-4 ${spec.width === "wide" ? "" : "max-w-[40rem]"}`}
+				className={`${VIEW_SHELL} ${spec.width === "wide" ? "" : "max-w-[40rem]"}`}
 			>
 				{(spec.title || spec.description) && (
-					<header className="flex flex-col gap-1">
-						{spec.title && (
-							<h3 className="m-0 text-balance font-semibold text-base text-fg leading-6">
-								{spec.title}
-							</h3>
-						)}
+					<header className={VIEW_HEAD}>
+						{spec.title && <h3 className={VIEW_TITLE}>{spec.title}</h3>}
 						{spec.description && (
-							<p className="m-0 text-muted text-sm">{spec.description}</p>
+							<p className={VIEW_DESC}>{spec.description}</p>
 						)}
 					</header>
 				)}

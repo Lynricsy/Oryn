@@ -23,7 +23,6 @@ import { Markdown } from "../markdown/Markdown";
 import {
 	BADGE_TONE,
 	Badge,
-	Callout,
 	KeyValue,
 	Meter,
 	type Tone as UiTone,
@@ -47,9 +46,9 @@ function useFormatValue(): (v: string | number) => string {
 }
 
 const HEADING_CLASS = {
-	1: "font-semibold text-fg text-lg leading-7",
-	2: "font-semibold text-base text-fg leading-6",
-	3: "font-semibold text-fg text-sm",
+	1: "font-semibold text-base text-fg leading-6",
+	2: "font-medium text-fg text-sm leading-5",
+	3: "font-medium text-muted text-xs leading-5",
 } as const;
 
 export function HeadingView({ block }: { block: HeadingBlock }): ReactNode {
@@ -68,7 +67,7 @@ export function TextView({
 	streaming: boolean;
 }): ReactNode {
 	return (
-		<div className={block.muted ? "text-muted" : "text-fg"}>
+		<div className={`view-md ${block.muted ? "text-muted" : "text-fg"}`}>
 			<Markdown text={block.text} streaming={streaming} images={false} />
 		</div>
 	);
@@ -87,16 +86,46 @@ export function BadgesView({ block }: { block: BadgesBlock }): ReactNode {
 	);
 }
 
+/** 提示的语气：淡底 + 图标色（中性用视图淡底），不加描边。 */
+const ALERT_TONE = {
+	neutral: { box: "view-wash", icon: "text-muted", name: "info" },
+	info: { box: "bg-frost/8", icon: "text-frost", name: "info" },
+	success: { box: "bg-ok/8", icon: "text-ok", name: "checkCircle" },
+	warning: { box: "bg-warn/10", icon: "text-warn", name: "alert" },
+	danger: { box: "bg-err/8", icon: "text-err", name: "alert" },
+} as const satisfies Record<
+	Tone,
+	{ box: string; icon: string; name: IconName }
+>;
+
 export function AlertView({ block }: { block: AlertBlock }): ReactNode {
+	const tone = ALERT_TONE[block.tone];
 	return (
-		<Callout tone={TONE[block.tone]} title={block.title}>
-			<span className="whitespace-pre-wrap">{block.text}</span>
-		</Callout>
+		<div
+			role="note"
+			className={`flex items-start gap-2 rounded-md px-3 py-2.5 ${tone.box}`}
+		>
+			<Icon
+				name={tone.name}
+				size={14}
+				className={`mt-0.5 shrink-0 ${tone.icon}`}
+			/>
+			<div className="min-w-0 flex-1">
+				{block.title && (
+					<div className="font-medium text-fg text-sm leading-5">
+						{block.title}
+					</div>
+				)}
+				<div className="whitespace-pre-wrap text-muted text-xs leading-5">
+					{block.text}
+				</div>
+			</div>
+		</div>
 	);
 }
 
 export function DividerView(): ReactNode {
-	return <hr className="m-0 border-0 border-border border-t" />;
+	return <hr className="m-0 border-0 border-border/70 border-t" />;
 }
 
 const TREND_ICON = {
@@ -126,12 +155,12 @@ export function StatsView({ block }: { block: StatsBlock }): ReactNode {
 				<div
 					// biome-ignore lint/suspicious/noArrayIndexKey: 读数可能重名，顺序即身份
 					key={i}
-					className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border px-3 py-2.5"
+					className="view-wash flex min-w-0 flex-col gap-1 rounded-md px-3 py-2.5"
 				>
 					<dt className="truncate text-muted text-xs" title={it.label}>
 						{it.label}
 					</dt>
-					<dd className="m-0 break-words font-semibold text-fg text-xl tabular-nums leading-7">
+					<dd className="m-0 break-words font-normal text-2xl text-fg tabular-nums leading-8 tracking-tight">
 						{fmt(it.value)}
 					</dd>
 					{(it.delta || it.trend) && (
@@ -206,9 +235,9 @@ export function TableView({ block }: { block: TableBlock }): ReactNode {
 					{block.caption}
 				</figcaption>
 			)}
-			<div className="max-h-[28rem] overflow-auto rounded-md border border-border">
+			<div className="view-wash max-h-[28rem] overflow-auto rounded-md">
 				<table className="w-full border-collapse text-sm">
-					<thead className="sticky top-0 z-10 bg-raised">
+					<thead className="view-wash sticky top-0 z-10">
 						<tr>
 							{block.columns.map((c) => (
 								<th
@@ -223,7 +252,7 @@ export function TableView({ block }: { block: TableBlock }): ReactNode {
 					</thead>
 					<tbody>
 						{block.rows.length === 0 && (
-							<tr className="border-border border-t">
+							<tr className="border-border/60 border-t">
 								<td
 									colSpan={block.columns.length}
 									className="px-3 py-3 text-center text-faint text-xs"
@@ -234,7 +263,7 @@ export function TableView({ block }: { block: TableBlock }): ReactNode {
 						)}
 						{block.rows.map((row, ri) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: 行没有键，顺序即身份
-							<tr key={ri} className="border-border border-t">
+							<tr key={ri} className="border-border/60 border-t">
 								{block.columns.map((c) => (
 									<td
 										key={c.key}
