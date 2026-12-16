@@ -1,6 +1,7 @@
 /**
  * `@` 提及调色板的交互：线程里向 Core 要候选并插入占位；过期（防抖 / 在途）查询的结果不可选；
- * 空查询时 Tab 轮换作用域、Backspace 退回不限；目录选中后继续浏览；首页只有 Secrets（含「新建密钥…」）；Esc 只关菜单。
+ * 空查询时 Tab 轮换作用域、Backspace 退回不限；目录选中后继续浏览；首页只有 Chat（按将要新建的对话问控制面）与
+ * Secrets（含「新建密钥…」）；Esc 只关菜单。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -17,7 +18,7 @@ import i18n from "../../i18n";
 import { GLYPH } from "../../lib/composer-glyphs";
 import type { MentionTokenSpec } from "../../lib/composer-tokens";
 import { indexStore } from "../../state/stores";
-import { useMentionMenu } from "./MentionMenu";
+import { type NewThreadMention, useMentionMenu } from "./MentionMenu";
 
 const { cmd, getSecrets, getMentionable } = vi.hoisted(() => ({
 	cmd: vi.fn(),
@@ -46,11 +47,13 @@ type Inserted = {
 
 function Harness({
 	threadId,
+	newThread,
 	initial,
 	onInsert,
 	onCreateSecret,
 }: {
 	threadId?: string;
+	newThread?: NewThreadMention;
 	initial: string;
 	onInsert: (i: Inserted) => void;
 	onCreateSecret?: (hint?: string) => void;
@@ -63,6 +66,7 @@ function Harness({
 		}));
 	const mention = useMentionMenu({
 		threadId,
+		newThread,
 		projectId: "prj_1",
 		text: state.text,
 		caret: state.caret,
@@ -432,7 +436,85 @@ describe("useMentionMenu（线程）", () => {
 });
 
 describe("useMentionMenu（首页）", () => {
-	it("只有 Secrets 可用：Tab 直接进 Secrets，点其它作用域提示进入线程后可用，不调 Core", async () => {
+	it("Chat 按将要新建的对话问控制面：Tab 先进 Chat，选中插入 thread://<id> 占位；Files 等仍要进入线程", async () => {
+		const sib = "T-0193a1b2-0000-7000-8000-000000000b01";
+		indexStore.setState({
+			threads: {
+				[sib]: {
+					id: sib,
+					title: "修复登录重定向",
+					titleSource: "user",
+					state: "idle",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 1,
+				},
+			},
+		});
+		getMentionable.mockResolvedValue({ data: { threadIds: [sib] } });
+		const { input, onInsert, type, key } = setup({
+			initial: "",
+			newThread: {
+				target: "work",
+				projectId: "prj_1",
+				linkedProjectIds: ["prj_core"],
+			},
+		});
+		type("@");
+		await screen.findByTestId("mention-menu");
+		key("Tab");
+		expect(input.value).toBe("@chat:");
+		key("Tab");
+		expect(input.value).toBe("@s:");
+		type("@chat:修复");
+		await waitFor(() =>
+			expect(
+				option(`chat:thread://${sib}`)?.getAttribute("aria-selected"),
+			).toBe("true"),
+		);
+		expect(getMentionable).toHaveBeenCalledWith("/api/v1/mentionable-threads", {
+			params: {
+				query: {
+					target: "work",
+					projectId: "prj_1",
+					linkedProjectId: ["prj_core"],
+					q: "修复",
+				},
+			},
+		});
+		key("Enter");
+		expect(onInsert).toHaveBeenCalledWith({
+			token: {
+				kind: "mention",
+				glyph: GLYPH.session,
+				label: "修复登录重定向",
+				value: `thread://${sib}`,
+				category: "chat",
+			},
+			range: { start: 0, end: 8 },
+		});
+		type("@");
+		await screen.findByTestId("mention-menu");
+		fireEvent.mouseDown(
+			document.querySelector('[role=tab][data-scope="files"]') as Element,
+		);
+		expect(screen.getByText("进入线程后可用")).toBeTruthy();
+		expect(cmd).not.toHaveBeenCalled();
+	});
+
+	it("发给全局助手时按助手的对话取候选", async () => {
+		const { type } = setup({ initial: "", newThread: { target: "assistant" } });
+		type("@chat:");
+		expect(await screen.findByText(i18n.t("mentions.noThreads"))).toBeTruthy();
+		expect(getMentionable).toHaveBeenCalledWith("/api/v1/mentionable-threads", {
+			params: { query: { target: "assistant" } },
+		});
+	});
+
+	it("没有将要新建的对话时只有 Secrets 可用：Tab 直接进 Secrets，点其它作用域提示进入线程后可用，不调 Core", async () => {
 		const { input, type, key } = setup({ initial: "" });
 		type("@");
 		await screen.findByTestId("mention-menu");
