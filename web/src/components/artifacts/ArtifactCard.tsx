@@ -175,7 +175,7 @@ export function ArtifactCard({
 	const shape =
 		form === "row"
 			? "flex items-center gap-2 rounded-md border border-border bg-panel px-2.5 py-1.5"
-			: "flex flex-col overflow-hidden rounded-xl border border-border bg-panel";
+			: "flex flex-col overflow-hidden rounded-lg border border-border bg-panel";
 	if (!interactive)
 		return (
 			<div

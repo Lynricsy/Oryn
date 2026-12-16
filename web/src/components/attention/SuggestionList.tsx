@@ -346,17 +346,28 @@ function SuggestionRow({
 			data-suggestion-kind={s.kindDetail}
 			className="flex min-w-0 items-start gap-2.5 rounded-md px-3 py-2"
 		>
-			<span className="mt-px grid h-5 w-5 shrink-0 place-items-center">
-				<Icon name="lightbulb" size={14} aria-hidden className="text-faint" />
+			{/* Bot 自己提的用星光，规则建议用灯泡 */}
+			<span
+				className="mt-px grid h-5 w-5 shrink-0 place-items-center"
+				title={
+					s.kindDetail === "bot" ? t("proactive.suggestion.fromBot") : undefined
+				}
+			>
+				<Icon
+					name={s.kindDetail === "bot" ? "sparkle" : "lightbulb"}
+					size={14}
+					aria-hidden
+					className="text-faint"
+				/>
 			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="min-w-0 flex-1 break-words text-fg text-sm">
+					<span className="min-w-0 flex-1 break-words font-medium text-fg text-sm">
 						{title}
 					</span>
 					{s.createdAt !== undefined && (
 						<span
-							className="shrink-0 text-2xs text-muted tabular-nums"
+							className="shrink-0 text-2xs text-faint tabular-nums"
 							title={
 								s.expiresAt !== undefined
 									? t("proactive.suggestion.expires", {

@@ -4,9 +4,8 @@
 .wb {
 	position: relative;
 	border: 1px solid var(--line);
-	border-radius: var(--r-md);
+	border-radius: var(--r-lg);
 	background: var(--panel);
-	box-shadow: var(--sh-xs);
 	transition: border-color 150ms var(--ease);
 }
 .wb:focus-within {
@@ -22,9 +21,9 @@
 }
 .wb-title {
 	overflow: hidden;
-	font-size: 13.5px;
-	font-weight: 600;
-	line-height: 1.35;
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 20px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
