@@ -228,17 +228,17 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 						<Stat
 							value={recap.done.length}
 							label={t("proactive.recap.statDone")}
-							tone="text-ok-ink"
+							tone="done"
 						/>
 						<Stat
 							value={recap.open.length}
 							label={t("proactive.recap.statOpen")}
-							tone="text-accent-ink"
+							tone="open"
 						/>
 						<Stat
 							value={recap.next.length}
 							label={t("proactive.recap.statNext")}
-							tone="text-warn-ink"
+							tone="next"
 						/>
 					</dl>
 				)}
@@ -378,19 +378,26 @@ function Stat({
 }: {
 	value: number;
 	label: string;
-	tone: string;
+	tone: SectionTone;
 }): ReactNode {
 	return (
-		<div className="flex min-w-[52px] flex-col items-center border-border/70 border-l px-3 first:border-l-0">
+		<div className="flex min-w-[56px] flex-col items-center border-border/70 border-l px-3 first:border-l-0">
 			<dd
-				className={`m-0 font-semibold text-[18px] tabular-nums leading-6 ${tone}`}
+				className={`m-0 flex items-center gap-1 font-semibold text-[18px] tabular-nums leading-6 ${STAT_TEXT[tone]}`}
 			>
+				<Icon name={SECTION_ICON[tone]} size={13} aria-hidden />
 				{value}
 			</dd>
 			<dt className="text-[11px] text-faint">{label}</dt>
 		</div>
 	);
 }
+
+const STAT_TEXT: Record<SectionTone, string> = {
+	done: "text-ok-ink",
+	open: "text-accent-ink",
+	next: "text-warn-ink",
+};
 
 function Section({
 	label,
@@ -430,6 +437,21 @@ function Section({
 	);
 }
 
+/** 下一步标题前的小图标：按第一个引用的种类（PR、线程、事项），其余是灯泡。 */
+function nextIcon(refs: readonly string[]): IconName {
+	const first = refs[0];
+	switch (first ? parseRecapRef(first).kind : "raw") {
+		case "pr":
+			return "pullRequest";
+		case "thread":
+			return "chats";
+		case "item":
+			return "target";
+		default:
+			return "lightbulb";
+	}
+}
+
 function NextLine({
 	index,
 	next: n,
@@ -458,8 +480,14 @@ function NextLine({
 			</span>
 			<div className="flex min-w-0 flex-col gap-1.5 @lg:flex-row @lg:items-start @lg:gap-4">
 				<div className="min-w-0 flex-1">
-					<p className="m-0 break-words font-medium text-fg text-sm leading-6">
-						{n.title}
+					<p className="m-0 flex min-w-0 items-start gap-2 break-words font-medium text-fg text-sm leading-6">
+						<span
+							aria-hidden
+							className="mt-[3px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-panel text-accent-ink ring-1 ring-border"
+						>
+							<Icon name={nextIcon(n.refs)} size={11} />
+						</span>
+						<span className="min-w-0">{n.title}</span>
 					</p>
 					{n.why && (
 						<p className="m-0 break-words text-[13px] text-muted leading-5">
