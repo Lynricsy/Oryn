@@ -531,7 +531,7 @@ export function SourcesView({ block }: { block: SourcesBlock }): ReactNode {
 								target="_blank"
 								rel="noreferrer noopener"
 								title={it.label}
-								className="truncate text-muted underline-offset-2 transition-colors duration-150 hover:text-fg hover:underline"
+								className="truncate py-1 text-muted underline-offset-2 transition-colors duration-150 hover:text-fg hover:underline"
 							>
 								{it.label}
 							</a>
