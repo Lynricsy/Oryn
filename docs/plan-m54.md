@@ -231,4 +231,25 @@ CREATE INDEX bot_recap_runs_queued ON bot_recap_runs (created_at) WHERE status =
 
 ## 执行记录
 
-（尚未开始）
+### 主人的决定（2026-12-16）
+
+建议额度**不共用**；其余 5 项按推荐：默认关、工作日 09:00、每个 Bot 各自配置、没活动不发、连续 5 次没看自动停。另要求回顾在主线里有一套专门的、精致的样式。
+
+### S0（2026-12-16）
+
+- 放行表按段切换可行，不新增 orbd 变体。受限投递经 `sendRestricted`（`restricted.go`）给每组收件一个标签 `inr_<key>` 并在 `bm.restrict.inflight[key]` 记一笔；宿主工具调用带 `HostToolCall.TurnTag`（`threads/coordinator.go`，由注入的 user 输入认出当前回合的投递标签）。所以 `restrictedSend` 记下这一组是哪次回顾（`recapRun`），放行时按 `TurnTag` 找到它即可；`TurnTag` 为空时，只有在途的受限投递恰好一笔且是回顾才算。回合终态 `restrictedTurnEnded` 也带同一个标签。
+- `turn_key` 不可用：`toolTellOwner` 写 `main_messages` 时不填 `turn_key`（只有兜底消息填），`checkMainTurn` 按 `tool_call_id` 关联。见下面修订 1：送达改由专用工具当场记账，不再事后关联。
+
+### 修订 1（2026-12-16，按主人的决定与 S0 结论）
+
+替换 1.1、1.4、S3、S4 中对应的写法，其余不变：
+
+- **回顾用专用工具 `post_recap` 发出**，不用 `tell_owner` + `suggest_action`。参数是结构化的：`headline`（一句话总览，≤120 字）、`done[]`（≤6）、`open[]`（≤6，每条带 `state`：running / waiting_owner / blocked / error）、`next[]`（1–3 条，`title` ≤80、`why` ≤300、可选 `ask` ≤2000）；每条带 `refs[]`，引用写法 `#12`（事项）、`T-…`（线程）、`owner/repo#34`（PR）。
+  - 引用必须出自这次素材：采集时把素材里出现的全部引用存进 `bot_recap_runs.refs`，`post_recap` 遇到素材外的引用整次拒绝并列出是哪些。`next` 每条至少一个引用。
+  - 当场记账：`post_recap` 写 `main_messages`（正文是由结构拼出的纯文本，供推送、近况与搜索用），同一事务里把 run 记为 `delivered`、`main_message_id`、`content`（结构化 JSON）。一次回顾只能成功调用一次，第二次 `recap_already_posted`。
+  - Web 从转录里的 `post_recap` 调用参数渲染回顾卡（与 `tell_owner` 气泡同一路径，流式中随参数增长），所以不需要新的读取接口。
+- **回顾那一段的放行表** = `restrictedMainTools` 去掉 `tell_owner`、加上 `post_recap`；只在 `TurnTag` 对上一笔回顾投递时生效。普通受限的一段不变（没有 `post_recap`）。受限的 Profile 只在这个 Bot 有待投或在途的回顾时才带 `post_recap` 的定义。
+- **沉默与失败**：`restrictedTurnEnded` 收到回顾那一笔的终态时，run 还是 `queued` → completed 记 `silent`，aborted / error 记 `failed/turn_error`。收件过期记 `failed/expired`，25 小时仍 `queued` 记 `failed/lost`（同原文）。
+- **建议额度独立**：`next` 里带 `ask` 的条目由 `post_recap` 写成建议卡，`kind = 'recap'`（`BotSuggestionKind` 新增）。每次回顾至多 3 张；写入前把这个 Bot 之前回顾留下、仍 open 的 `recap` 建议过期（新回顾取代旧的），所以同时 open 至多 3 张。不占巡视的 `MaxOpen`，也不计入 `suggest_action` 的每日上限；巡视的「条件不在就过期」与关巡视时的过期都不碰它（与 `bot` 同样处理）；去重沿用 30 天 / 14 天的同键规则。`post_recap` 的结果 `details.suggestions` 按 `next` 下标给出建议 id，回顾卡上的「开始」直接调 `startBotSuggestion`。
+- **回顾卡样式**：一张专门的「日刊」式卡片，取代普通气泡。见 S5。
+- **seen_at**：挂在 coord 的 `Seen(threadID)` 观察者回调上（`threads` 在主人聚焦线程时调用），主线被看到就回填最近一条未看的 `delivered`。
