@@ -20,6 +20,8 @@ const ToolSuggestAction = "suggest_action"
 // Suggester 是 Bot 自己提建议的入口（server 注入 *patrol.Service）。
 type Suggester interface {
 	Propose(ctx context.Context, botID string, p patrol.Proposal) (apigen.BotSuggestion, error)
+	// ProposeRecap 写出一次每日回顾的建议卡（M54，kind = recap），返回与 ps 同下标的建议 id（没写出的为空串）。
+	ProposeRecap(ctx context.Context, botID string, ps []patrol.RecapProposal) ([]string, error)
 }
 
 // SetPatrol 设置巡视服务；nil 时 suggest_action 不可用。

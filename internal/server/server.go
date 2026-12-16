@@ -62,6 +62,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/realtime"
+	"github.com/Lynricsy/Oryn/internal/recap"
 	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
@@ -208,6 +209,7 @@ type Server struct {
 	Composer *composer.Service
 	// Patrol 是 M49 的巡视与建议（按规则，不调模型）。
 	Patrol *patrol.Service
+	Recap  *recap.Service
 	Hub    *realtime.Hub
 	Notify *notify.Service
 	// Research 是 M26 全局助手的后台研究。
@@ -827,6 +829,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M49 巡视：建议增减 → attention.changed；「开始」写了主线收件 → coord 排投递；why 里的外部文本同分享前扫描脱敏
 	s.Patrol = patrol.New(patrol.Config{Now: scheduleNow, Redact: s.Share.RedactText, Changed: s.Hub.AttentionChanged, Started: s.Coord.WakeInbox}, s.Store)
 	s.Coord.SetPatrol(s.Patrol)
+	// M54 每日回顾：到点汇总、交给 coord 投进主线；设置与运行变化 → attention.changed
+	s.Recap = recap.New(recap.Config{Now: scheduleNow, Poster: s.Coord, Changed: s.Hub.AttentionChanged}, s.Store)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
@@ -865,6 +869,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Composer.Run(runCtx)
 	// M49：巡视每 30 分钟一轮（每分钟检查到期）
 	go s.Patrol.Run(runCtx)
+	go s.Recap.Run(runCtx)
 	// 事实行版本不符时在后台回填（可中断，下次启动从游标续作）
 	go func() {
 		if err := threads.BackfillFacts(runCtx, s.Store, nil, false); err != nil && runCtx.Err() == nil {
@@ -995,6 +1000,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.OwnerMemory = &api.OwnerMemoryDeps{Service: s.OwnerMemory}
 	s.API.Composer = &api.ComposerDeps{Service: s.Composer}
 	s.API.Patrol = &api.PatrolDeps{Service: s.Patrol}
+	s.API.Recap = &api.RecapDeps{Service: s.Recap}
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}

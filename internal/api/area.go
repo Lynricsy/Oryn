@@ -72,6 +72,8 @@ type area struct {
 	Composer *ComposerDeps
 	// Patrol 是 M49 的巡视与建议（patrol.go）；nil 时回 501。
 	Patrol *PatrolDeps
+	// Recap 是 M54 的每日回顾（recap.go）；nil 时回 501。
+	Recap *RecapDeps
 	// Antigravity 是 M50 的 Antigravity 订阅模型供应商（antigravity.go）；nil 时回 501。
 	Antigravity *AntigravityDeps
 	// Payments 是 Bots 的付款后端（payments.go）；nil 时回 501。

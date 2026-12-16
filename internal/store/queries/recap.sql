@@ -153,5 +153,10 @@ WHERE COALESCE(s.bot_id, 'bot_primary') = CAST(@bot_id AS TEXT)
 ORDER BY r.started_at, r.id
 LIMIT @lim;
 
+-- Recaps of a bot waiting in the inbox for a restricted turn (main bot rows have bot_id NULL).
+-- name: CountPendingRecapInbox :one
+SELECT COUNT(*) FROM assistant_inbox
+WHERE kind = 'recap' AND restricted = 1 AND delivered_at IS NULL AND COALESCE(bot_id, 'bot_primary') = CAST(@bot_id AS TEXT);
+
 -- name: CountOpenBotSuggestions :one
 SELECT COUNT(*) FROM bot_suggestions WHERE bot_id = @bot_id AND status = 'open';

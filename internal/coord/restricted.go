@@ -58,6 +58,8 @@ type restrictedSend struct {
 	cancel func() bool
 	rows   []string
 	since  time.Time
+	// recapRun 非空表示这笔投递是一次每日回顾（M54）：这一回合放行 post_recap、不放行 tell_owner。
+	recapRun string
 }
 
 // mainRestricted 报告主线 threadID 下一次启动是否取受限的 Profile。
@@ -68,24 +70,45 @@ func (s *Service) mainRestricted(threadID string) bool {
 	return bm != nil && (bm.restrict.want || len(bm.restrict.inflight) > 0)
 }
 
-// restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。
-func restrictProfile(prof threads.AgentProfile) threads.AgentProfile {
-	tools := make([]apigen.OmpFrame, 0, len(restrictedMainTools))
+// restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。withRecap 为真（有
+// 待投或在途的每日回顾）时另带 post_recap 与回顾说明（M54）。
+func restrictProfile(prof threads.AgentProfile, withRecap bool) threads.AgentProfile {
+	tools := make([]apigen.OmpFrame, 0, len(restrictedMainTools)+1)
 	for _, def := range prof.Tools {
 		if name, _ := def["name"].(string); restrictedMainTools[name] {
 			tools = append(tools, def)
 		}
 	}
+	if withRecap {
+		tools = append(tools, postRecapDef())
+	}
 	prof.Tools = tools
 	prof.Web, prof.MCPToken = false, ""
 	prof.Variant = research.VariantMainRestricted
 	prof.SystemPrompt += "\n\n" + mainRestrictedNote
+	if withRecap {
+		prof.SystemPrompt += "\n\n" + mainRecapNote
+	}
 	return prof
 }
 
-// restrictedToolGate 拒绝受限主线调用放行表之外的宿主工具（agent 的工具表本就没有它们；这里是第二道闸）。
+// restrictedToolGate 拒绝受限主线调用放行表之外的宿主工具（agent 的工具表本就没有它们；这里是第二道闸）。每日回顾的
+// 那一回合（M54）放行 post_recap、不放行 tell_owner；其余回合不放行 post_recap。
 func (s *Service) restrictedToolGate(c threads.HostToolCall) error {
-	if c.Variant == research.VariantMainRestricted && !restrictedMainTools[c.Name] {
+	if c.Variant != research.VariantMainRestricted {
+		return nil
+	}
+	if c.Name == ToolPostRecap || c.Name == ToolTellOwner {
+		_, recapTurn := s.recapTurn(c.ThreadID, c.TurnTag)
+		switch {
+		case c.Name == ToolPostRecap && !recapTurn:
+			return errf(CodeNotAvailable, "post_recap is only available in a daily recap turn")
+		case c.Name == ToolTellOwner && recapTurn:
+			return errf(CodeNotAvailable, "this is a daily recap turn: post the recap with post_recap instead")
+		}
+		return nil
+	}
+	if !restrictedMainTools[c.Name] {
 		return errf(CodeNotAvailable, "%s is not available in this turn; it returns with the owner's next message", c.Name)
 	}
 	return nil
@@ -125,7 +148,7 @@ type inboxGroup struct {
 // inboxFormat 返回一行收件的渲染格式（inboxGroup.kind）。
 func inboxFormat(r db.AssistantInbox) string {
 	switch r.Kind {
-	case "research", inboxSuggestion:
+	case "research", inboxSuggestion, inboxRecap:
 		return r.Kind
 	}
 	return ""
@@ -137,7 +160,7 @@ func groupInbox(rows []db.AssistantInbox) []inboxGroup {
 	var out []inboxGroup
 	for _, r := range rows {
 		restricted, kind := r.Restricted == 1, inboxFormat(r)
-		if n := len(out); n > 0 && kind != inboxSuggestion && out[n-1].restricted == restricted && out[n-1].kind == kind &&
+		if n := len(out); n > 0 && kind != inboxSuggestion && kind != inboxRecap && out[n-1].restricted == restricted && out[n-1].kind == kind &&
 			len(out[n-1].rows) < inboxBatch {
 			out[n-1].rows = append(out[n-1].rows, r)
 			continue
@@ -191,7 +214,11 @@ func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string
 	if bm.restrict.inflight == nil {
 		bm.restrict.inflight = map[string]*restrictedSend{}
 	}
-	bm.restrict.inflight[key] = &restrictedSend{rows: rowIDs, since: s.cfg.Now()}
+	send := &restrictedSend{rows: rowIDs, since: s.cfg.Now()}
+	if len(rows) == 1 && rows[0].Kind == inboxRecap && rows[0].Outcome == recapOutcome {
+		send.recapRun = rows[0].SourceID
+	}
+	bm.restrict.inflight[key] = send
 	s.mu.Unlock()
 
 	if v, known := s.th.AgentVariant(ctx, mainID); !known || v != research.VariantMainRestricted {
@@ -251,11 +278,15 @@ func (s *Service) restrictedTurnEnded(ev threads.TurnEvent) {
 		s.mu.Unlock()
 		return
 	}
-	if _, ok := bm.restrict.inflight[key]; !ok {
+	p, ok := bm.restrict.inflight[key]
+	if !ok {
 		s.mu.Unlock()
 		return
 	}
 	delete(bm.restrict.inflight, key)
+	if p.recapRun != "" {
+		go s.finishRecapTurn(context.Background(), p.recapRun, ev.Status)
+	}
 	ended := len(bm.restrict.inflight) == 0
 	if ended {
 		bm.restrict.want = false

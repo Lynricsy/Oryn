@@ -21,6 +21,19 @@ func (q *Queries) CountOpenBotSuggestions(ctx context.Context, botID string) (in
 	return count, err
 }
 
+const countPendingRecapInbox = `-- name: CountPendingRecapInbox :one
+SELECT COUNT(*) FROM assistant_inbox
+WHERE kind = 'recap' AND restricted = 1 AND delivered_at IS NULL AND COALESCE(bot_id, 'bot_primary') = CAST(?1 AS TEXT)
+`
+
+// Recaps of a bot waiting in the inbox for a restricted turn (main bot rows have bot_id NULL).
+func (q *Queries) CountPendingRecapInbox(ctx context.Context, botID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingRecapInbox, botID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countQueuedRecapRuns = `-- name: CountQueuedRecapRuns :one
 SELECT COUNT(*) FROM bot_recap_runs WHERE bot_id = ?1 AND status = 'queued'
 `

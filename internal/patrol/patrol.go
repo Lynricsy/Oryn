@@ -298,8 +298,8 @@ func (s *Service) runBot(ctx context.Context, botID string, now time.Time) (bool
 	changed := false
 	have := map[string]bool{}
 	for _, o := range open {
-		// Bot 自己提的只按寿命过期，不因「不在候选里」过期，也不占 MaxOpen。
-		if o.Kind == string(apigen.SuggestionBot) {
+		// Bot 自己提的与每日回顾的只按寿命过期，不因「不在候选里」过期，也不占 MaxOpen。
+		if o.Kind == string(apigen.SuggestionBot) || o.Kind == string(apigen.SuggestionRecap) {
 			if o.CreatedAt <= cut {
 				n, err := s.st.Q.ExpireBotSuggestion(ctx, db.ExpireBotSuggestionParams{ResolvedAt: &ms, ID: o.ID})
 				if err != nil {
@@ -702,8 +702,99 @@ func (s *Service) SetSuggestDaily(ctx context.Context, botID string, daily *int)
 // Proposal 是 Bot 自己提的一条建议（kind = bot）。
 type Proposal struct{ Title, Why, Ask, Link string }
 
-// itemLink 是站内事项链接。
-var itemLink = regexp.MustCompile(`^/items/[0-9]+$`)
+// itemLink 是站内事项或线程链接。
+var itemLink = regexp.MustCompile(`^/items/[0-9]+$|^/t/T-[0-9a-f-]{36}$`)
+
+// MaxRecapSuggestions 是一次每日回顾至多写出的建议卡数（M54：与 Bot 自提的额度分开）。
+const MaxRecapSuggestions = 3
+
+// RecapProposal 是每日回顾里的一条下一步（kind = recap）。ThreadID 非空时记为建议关联的线程。
+type RecapProposal struct{ Title, Why, Ask, Link, ThreadID string }
+
+// ProposeRecap 写出一次每日回顾的建议卡（M54）：先让这个 Bot 之前回顾留下、仍 open 的 recap 建议过期（新回顾取代旧的），
+// 再按顺序写入至多 MaxRecapSuggestions 条。返回与 ps 同下标的建议 id：没有 ask、保留期内处理过的同键（30 天内不要过、
+// 14 天内开始过）或超出条数的为空串。文字同 Propose 截断并脱敏；已归档 → bot_archived。不占 MaxOpen，也不计入
+// suggest_action 的每日上限。
+func (s *Service) ProposeRecap(ctx context.Context, botID string, ps []RecapProposal) ([]string, error) {
+	s.mu.Lock()
+	out, err := s.proposeRecap(ctx, botID, ps)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	s.changed()
+	return out, nil
+}
+
+func (s *Service) proposeRecap(ctx context.Context, botID string, ps []RecapProposal) ([]string, error) {
+	b, err := s.bot(ctx, botID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ArchivedAt != nil {
+		return nil, errf(CodeArchived, "bot %q is archived", botID)
+	}
+	now := s.cfg.Now()
+	ms := now.UnixMilli()
+	if _, err := s.st.Q.ExpireRecapSuggestions(ctx, db.ExpireRecapSuggestionsParams{ResolvedAt: &ms, BotID: botID}); err != nil {
+		return nil, err
+	}
+	dis, kept := now.Add(-DismissTTL).UnixMilli(), now.Add(-KeepTTL).UnixMilli()
+	keys, err := s.st.Q.ListBlockedSuggestionKeys(ctx, db.ListBlockedSuggestionKeysParams{
+		BotID: botID, DismissedSince: &dis, KeptSince: &kept, OpenTtl: OpenTTL.Milliseconds(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(ps))
+	made := 0
+	for i, p := range ps {
+		if made >= MaxRecapSuggestions {
+			break
+		}
+		title, why := s.clean(ctx, p.Title, titleMax), s.clean(ctx, p.Why, whyMax)
+		ask := strings.TrimSpace(p.Ask)
+		if s.cfg.Redact != nil {
+			ask, _ = s.cfg.Redact(ctx, ask)
+		}
+		ask = clip(ask, askMax)
+		if title == "" || ask == "" {
+			continue
+		}
+		link := strings.TrimSpace(p.Link)
+		if link != "" && !validLink(link) {
+			link = ""
+		}
+		sum := sha256.Sum256([]byte(strings.ToLower(title)))
+		key := "recap:" + hex.EncodeToString(sum[:8])
+		if slices.Contains(keys, key) {
+			continue
+		}
+		id := ids.New("bsg")
+		n, err := s.st.Q.InsertBotSuggestion(ctx, db.InsertBotSuggestionParams{
+			ID: id, BotID: botID, Key: key, Kind: string(apigen.SuggestionRecap), Title: title, Why: why, Ask: ask,
+			Link: optional(link), RefThreadID: optional(p.ThreadID), CreatedAt: ms,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			continue // 同一次回顾里重复的标题
+		}
+		out[i] = id
+		made++
+	}
+	return out, nil
+}
+
+// validLink 报告建议的链接是否可用：站内事项或线程，或 https 地址。
+func validLink(link string) bool {
+	if itemLink.MatchString(link) {
+		return true
+	}
+	u, err := url.Parse(link)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
 
 // Propose 记下 Bot 自己提的一条建议（宿主工具 suggest_action）：三段文字截断并脱敏；去重键由标题（不分大小写）算出。
 // 每 24 小时最多 daily 条、同时最多 MaxBotOpen 条 open → suggestion_limit；保留期内处理过的同键或已 open 的同键 →
@@ -742,11 +833,8 @@ func (s *Service) propose(ctx context.Context, botID string, p Proposal) (string
 		return "", errf(CodeInvalid, "title and ask are required")
 	}
 	link := strings.TrimSpace(p.Link)
-	if link != "" && !itemLink.MatchString(link) {
-		u, err := url.Parse(link)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return "", errf(CodeInvalid, "link must be /items/<n> or an https URL")
-		}
+	if link != "" && !validLink(link) {
+		return "", errf(CodeInvalid, "link must be /items/<n>, /t/<threadId> or an https URL")
 	}
 	sum := sha256.Sum256([]byte(strings.ToLower(title)))
 	key := "bot:" + hex.EncodeToString(sum[:8])
