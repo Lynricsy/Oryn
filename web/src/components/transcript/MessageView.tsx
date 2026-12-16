@@ -1683,6 +1683,7 @@ function AssistantMessage({
 	turn,
 	endedBlocks,
 	reacts,
+	streamAt,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -1691,6 +1692,8 @@ function AssistantMessage({
 	endedBlocks?: readonly number[];
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
+	/** 按流式显示的块下标（主线合成的发言行）；缺省为最后一块。 */
+	streamAt?: number;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -1735,7 +1738,8 @@ function AssistantMessage({
 		if (kind === null || !isRecord(b)) return;
 		const key = `${i}-${String(b.type)}`;
 		// 在途消息的最后一块，且还没收到它的 `*_end`：思考块据此展开 / 合上，正文据此显示光标
-		const streaming = live && i === lastIdx && !endedBlocks?.includes(i);
+		const streaming =
+			live && i === (streamAt ?? lastIdx) && !endedBlocks?.includes(i);
 		const marginTop = prev === null ? 0 : flowGap(prev, kind);
 		prev = kind;
 		let node: ReactNode;
@@ -2039,6 +2043,7 @@ export function MessageView({
 	endedBlocks,
 	reaction,
 	reacts,
+	streamAt,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2053,6 +2058,8 @@ export function MessageView({
 	reaction?: string;
 	/** 助手消息：开头的 Emoji 是回应，不进正文。 */
 	reacts?: boolean;
+	/** 助手消息：按流式显示的块下标（见 `TranscriptItem`）。 */
+	streamAt?: number;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -2075,6 +2082,7 @@ export function MessageView({
 					turn={turn}
 					endedBlocks={endedBlocks}
 					reacts={reacts}
+					streamAt={streamAt}
 				/>
 			);
 		case "bashExecution":

@@ -22,6 +22,7 @@ import {
 	type ConfirmationOutcome,
 	parseOrynMessage,
 } from "../../lib/oryn-message";
+import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import type { TranscriptItem } from "../../state/transcript";
 import { detailThreadIds } from "../../tool-render/tools/oryn";
@@ -496,19 +497,102 @@ export function spokenCalls(
 	return out;
 }
 
-/** 一次 `tell_owner` 显示成的助手气泡：沿用原消息的模型、时间与在途状态，正文是调用参数。 */
+/** 挂到发言气泡下的一次视图调用：原 `toolCall` 块（不克隆）与它是否还在流式生成参数。 */
+interface AttachedView {
+	block: JsonRecord;
+	streaming: boolean;
+}
+
+type SpeechPart =
+	| { kind: "say"; id: string; text: string }
+	| { kind: "view"; view: AttachedView };
+
+/** 助手消息里按块顺序排列的发言（`tell_owner`，正文为空的跳过）与视图调用（`render_ui` / `render_html`）。 */
+function speechParts(it: MessageItem): SpeechPart[] {
+	const content = it.message.content;
+	if (!Array.isArray(content)) return [];
+	const out: SpeechPart[] = [];
+	content.forEach((b, i) => {
+		if (!isRecord(b) || b.type !== "toolCall") return;
+		if (b.name === TELL_OWNER_TOOL) {
+			const args = isRecord(b.arguments) ? b.arguments : {};
+			const text = typeof args.text === "string" ? args.text : "";
+			if (text.trim() === "") return;
+			out.push({
+				kind: "say",
+				id: typeof b.id === "string" && b.id ? b.id : `${i}`,
+				text,
+			});
+			return;
+		}
+		if (
+			(b.name === VIEW_TOOL_UI || b.name === VIEW_TOOL_HTML) &&
+			typeof b.id === "string" &&
+			b.id
+		)
+			out.push({
+				kind: "view",
+				view: {
+					block: b,
+					streaming:
+						it.live && i === content.length - 1 && !it.endedBlocks?.includes(i),
+				},
+			});
+	});
+	return out;
+}
+
+/** 第一个仍在流式的视图在合成正文里的下标（视图从 `offset` 起排）；没有时为 undefined。 */
+function streamingAt(
+	views: readonly AttachedView[],
+	offset: number,
+): number | undefined {
+	const k = views.findIndex((v) => v.streaming);
+	return k < 0 ? undefined : offset + k;
+}
+
+/**
+ * 一次 `tell_owner` 显示成的助手气泡：沿用原消息的模型、时间与在途状态，正文是调用参数，其后接本回合挂给它的视图调用。
+ * `streamAt` 指向仍在流式的视图；没有时为正文（在途时正文显示光标）。
+ */
 function speechItem(
 	it: MessageItem,
 	call: { id: string; text: string },
+	views: readonly AttachedView[],
 ): MessageItem {
 	const key = `${it.rowKey ?? it.key}:say:${call.id}`;
 	return {
 		kind: "message",
 		key,
 		seq: it.seq,
-		message: { ...it.message, content: [{ type: "text", text: call.text }] },
+		message: {
+			...it.message,
+			content: [
+				{ type: "text", text: call.text },
+				...views.map((v) => v.block),
+			],
+		},
 		live: it.live,
+		streamAt: streamingAt(views, 1) ?? 0,
 		...(it.trail ? { trail: it.trail } : {}),
+	};
+}
+
+/** 给已有的发言行追加视图调用（发言之后才渲染的视图挂到本回合最后一条发言）。 */
+function withViews(
+	item: MessageItem,
+	views: readonly AttachedView[],
+): MessageItem {
+	const content = Array.isArray(item.message.content)
+		? item.message.content
+		: [];
+	return {
+		...item,
+		message: {
+			...item.message,
+			content: [...content, ...views.map((v) => v.block)],
+		},
+		streamAt: streamingAt(views, content.length) ?? item.streamAt,
 	};
 }
 
@@ -554,6 +638,9 @@ function foldSpeech(
 	const rows: MainlineRow[] = [];
 	let behind: TranscriptItem[] = [];
 	let spoke = false;
+	// 本回合里还没挂出去的视图调用，与 rows 里最近一条发言行的下标
+	let pending: AttachedView[] = [];
+	let lastSpeech = -1;
 	const flush = () => {
 		if (behind.length === 0) return;
 		const first = behind[0] as TranscriptItem;
@@ -588,15 +675,29 @@ function foldSpeech(
 			flush();
 			rows.push(it);
 			spoke = true;
+			// 兜底送达之前没挂出去的视图留在幕后
+			pending = [];
 			continue;
 		}
 		behind.push(it);
-		const calls = spokenCalls(it.message);
-		if (calls.length === 0) continue;
-		flush();
-		spoke = true;
-		for (const c of calls) rows.push(speechItem(it, c));
+		let flushed = false;
+		for (const part of speechParts(it)) {
+			if (part.kind === "view") {
+				pending.push(part.view);
+				continue;
+			}
+			if (!flushed) {
+				flush();
+				flushed = true;
+			}
+			rows.push(speechItem(it, part, pending));
+			lastSpeech = rows.length - 1;
+			pending = [];
+			spoke = true;
+		}
 	}
+	if (pending.length > 0 && lastSpeech >= 0)
+		rows[lastSpeech] = withViews(rows[lastSpeech] as MessageItem, pending);
 	if (!spoke && source !== null) {
 		out.push(
 			behindRow(

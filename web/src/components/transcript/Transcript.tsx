@@ -276,6 +276,7 @@ function ItemView({
 					turnStart={turnStart}
 					reaction={item.reaction}
 					reacts={item.reacts}
+					streamAt={item.streamAt}
 				/>
 			);
 		case "tool":

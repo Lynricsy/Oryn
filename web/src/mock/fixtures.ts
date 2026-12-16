@@ -5249,6 +5249,24 @@ function viewRendered(spec: Record<string, unknown>) {
 	return { view: { outcome: "rendered", spec } };
 }
 
+/** 主线气泡下的视图（Bot 在主线 render_ui 后接 tell_owner）。 */
+const VIEW_MAIN_DIGEST = {
+	title: "今天的安排",
+	blocks: [
+		{
+			type: "actions",
+			buttons: [
+				{
+					label: "先修 #141",
+					prompt: "先处理 #141 的迁移脚本测试，修好再发布。",
+					variant: "primary",
+				},
+				{ label: "照常发布", prompt: "按原计划下午发布。" },
+			],
+		},
+	],
+};
+
 const VIEW_DASHBOARD = {
 	title: "重连改造：本周指标",
 	description: "灰度 20% 客户端，统计 11 月 18 日至 24 日。",
@@ -6420,6 +6438,27 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					},
 					text: toolJson({ ok: true, messageId: "mmsg_mock1" }),
 					details: { ok: true, messageId: "mmsg_mock1" },
+				},
+			],
+		},
+		// 主线里的视图：render_ui 之后 tell_owner，视图挂在这条发言气泡下
+		{ user: "今天有什么要我看的？" },
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "render_ui",
+					args: VIEW_MAIN_DIGEST,
+					text: "Rendered. The owner sees this view under your next tell_owner message: send it now, with text that reads complete without the view. A click or a submitted form arrives as the owner's next message.",
+					details: viewRendered(VIEW_MAIN_DIGEST),
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "今天要你看的是下午的发布：#142 已经可以合，#141 的迁移测试还红着。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock_view" }),
+					details: { ok: true, messageId: "mmsg_mock_view" },
 				},
 			],
 		},
