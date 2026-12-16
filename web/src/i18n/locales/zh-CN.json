@@ -342,7 +342,8 @@
 		},
 		"shared": "共享",
 		"pausedReminders_one": "{{count}} 个提醒已暂停",
-		"pausedReminders_other": "{{count}} 个提醒已暂停"
+		"pausedReminders_other": "{{count}} 个提醒已暂停",
+		"recap": "每日回顾"
 	},
 	"workItems": {
 		"newLong": "新建事项",
@@ -7654,6 +7655,8 @@
 		"resumeUnknown": "系统自动续跑 · agent 崩溃后重启，继续被中断的一轮",
 		"suggestion": "从建议开始 · {{title}}",
 		"suggestionUntitled": "从建议开始",
+		"recap": "做了每日回顾（覆盖 {{since}} 起）",
+		"recapPaused": "每日回顾已自动暂停：连续 5 次没看",
 		"researchSources": "来源",
 		"researchThread": "打开相关对话",
 		"pipeline": {
@@ -10184,7 +10187,8 @@
 			"openMain": "去看看",
 			"resolved": "这条建议已经处理过或过期了，列表已刷新",
 			"expires": "{{when}}过期",
-			"fromBot": "它自己提的"
+			"fromBot": "它自己提的",
+			"fromRecap": "来自每日回顾"
 		},
 		"patrol": {
 			"title": "巡视",
@@ -10220,6 +10224,80 @@
 				"dismissed": "不要了",
 				"expired": "已过期"
 			}
+		},
+		"recap": {
+			"eyebrow": "每日回顾",
+			"since": "覆盖 {{when}} 起",
+			"writing": "正在写回顾…",
+			"done": "做成了",
+			"open": "还在路上",
+			"next": "今天建议",
+			"statDone": "做成",
+			"statOpen": "在路上",
+			"statNext": "建议",
+			"showMore_one": "再显示 {{count}} 条",
+			"showMore_other": "再显示 {{count}} 条",
+			"showFewer": "收起",
+			"state": {
+				"running": "在跑",
+				"waiting_owner": "在等你",
+				"blocked": "卡住了",
+				"error": "出错了"
+			},
+			"startLabel": "开始：{{title}}",
+			"dismissLabel": "不要了：{{title}}",
+			"status": {
+				"accepted": "已开始",
+				"dismissed": "已不要",
+				"expired": "已过期"
+			},
+			"title": "每日回顾",
+			"switch": "每天回顾它做过的事",
+			"off": "关着，不会回顾。",
+			"nextAt": "下次 {{when}}",
+			"time": "时间",
+			"timeHint": "按下面所选时区的当地时间到点。",
+			"days": "哪几天",
+			"weekdays": "工作日",
+			"everyDay": "每天",
+			"timezone": "时区",
+			"useDevice": "用这台设备的（{{tz}}）",
+			"invalidTimezone": "认不出这个时区，请写 IANA 名称，例如 Asia/Shanghai。",
+			"invalid": "时间或日期不对，已还原。",
+			"archived": "Bot 已归档，不能改回顾。",
+			"runNow": "现在回顾一次",
+			"runNowTitle": "手动回顾",
+			"runNowHint": "不看开关，也不改下次时间；没有新动静就不调用模型。",
+			"ran": {
+				"queued": "已投进主线，回顾写好后会出现在那里。",
+				"delivered": "回顾已写进主线。",
+				"silent": "看过素材，没写回顾。",
+				"failed": "这次没跑完。"
+			},
+			"runs": "最近的回顾",
+			"runsEmpty": "还没有回顾过。",
+			"runStatus": {
+				"queued": "在写",
+				"delivered": "已送达",
+				"skipped": "跳过",
+				"silent": "没写",
+				"failed": "没跑完"
+			},
+			"reason": {
+				"no_activity": "没有新动静，没有调用模型",
+				"previous_queued": "上一次回顾还没写完",
+				"auto_paused": "连续 5 次没看，已自动暂停",
+				"expired": "收件过期了",
+				"lost": "超过 25 小时没有结果",
+				"turn_error": "那一段出错了",
+				"other": "出错：{{code}}"
+			},
+			"silentNote": "看过素材，没写回顾",
+			"window": "{{start}} 至 {{end}}",
+			"manual": "手动",
+			"seen": "已看",
+			"openInMain": "在主线里看",
+			"hint": "到点把这个 Bot 在时间窗内的工作（主线回合、它派出的线程与 PR、事项、定时运行）汇总成一张回顾卡，投进它的主线；「今天建议」要你点「开始」它才动手。没有活动就不发，不调用模型，也不花钱；连续 5 次没看会自动暂停。"
 		},
 		"journal": {
 			"title": "工作日志",

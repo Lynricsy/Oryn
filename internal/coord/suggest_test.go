@@ -24,6 +24,10 @@ func (limitSuggester) Propose(context.Context, string, patrol.Proposal) (apigen.
 	return apigen.BotSuggestion{}, &patrol.Error{Code: patrol.CodeLimit, Message: "daily limit of 3 suggestions reached"}
 }
 
+func (limitSuggester) ProposeRecap(context.Context, string, []patrol.RecapProposal) ([]string, error) {
+	return nil, &patrol.Error{Code: patrol.CodeLimit, Message: "limit"}
+}
+
 // TestSuggestActionTool：主线上的 suggest_action 经巡视服务写一条 kind = bot 的建议；非主线的助手对话与 Space 没有它；
 // 受限主线不放行；巡视拒绝时原样带回错误码；「开始」后主线收到 `[Oryn suggestion · started by owner] <title>\n<ask>`。
 func TestSuggestActionTool(t *testing.T) {
@@ -59,7 +63,7 @@ func TestSuggestActionTool(t *testing.T) {
 	assert.Equal(t, 1, n, "被拒的调用不写建议")
 
 	assert.Contains(t, frameNames(mainToolDefs()), ToolSuggestAction)
-	assert.NotContains(t, frameNames(restrictProfile(threads.AgentProfile{Tools: mainToolDefs()}).Tools), ToolSuggestAction,
+	assert.NotContains(t, frameNames(restrictProfile(threads.AgentProfile{Tools: mainToolDefs()}, false).Tools), ToolSuggestAction,
 		"受限主线的工具表里没有它")
 	r = call(main.ID, threads.KindAssistant, research.VariantMainRestricted, args)
 	assert.Equal(t, CodeNotAvailable, errCodeOf(t, r), "受限主线拒绝")

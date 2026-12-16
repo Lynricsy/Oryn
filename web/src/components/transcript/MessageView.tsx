@@ -521,6 +521,8 @@ const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	resume: "restart",
 	suggestion: "lightbulb",
 	item: "target",
+	recap: "newspaper",
+	recapPaused: "pause",
 	unknown: "robot",
 };
 

@@ -342,7 +342,8 @@
 		},
 		"shared": "Shared",
 		"pausedReminders_one": "{{count}} reminder paused",
-		"pausedReminders_other": "{{count}} reminders paused"
+		"pausedReminders_other": "{{count}} reminders paused",
+		"recap": "Daily recap"
 	},
 	"workItems": {
 		"newLong": "New item",
@@ -7654,6 +7655,8 @@
 		"resumeUnknown": "Automatic resume · the agent crashed and restarted; continuing the interrupted turn",
 		"suggestion": "Started from a suggestion · {{title}}",
 		"suggestionUntitled": "Started from a suggestion",
+		"recap": "Wrote the daily recap (covering since {{since}})",
+		"recapPaused": "Daily recap paused automatically: the last 5 went unread",
 		"researchSources": "Sources",
 		"researchThread": "Open the related conversation",
 		"pipeline": {
@@ -10184,7 +10187,8 @@
 			"openMain": "Open",
 			"resolved": "This suggestion was already handled or has expired; the list was refreshed",
 			"expires": "Expires {{when}}",
-			"fromBot": "Proposed by the bot"
+			"fromBot": "Proposed by the bot",
+			"fromRecap": "From the daily recap"
 		},
 		"patrol": {
 			"title": "Patrol",
@@ -10220,6 +10224,80 @@
 				"dismissed": "Dismissed",
 				"expired": "Expired"
 			}
+		},
+		"recap": {
+			"eyebrow": "Daily recap",
+			"since": "Since {{when}}",
+			"writing": "Writing the recap…",
+			"done": "Done",
+			"open": "Still in progress",
+			"next": "Suggested for today",
+			"statDone": "done",
+			"statOpen": "open",
+			"statNext": "next",
+			"showMore_one": "Show {{count}} more",
+			"showMore_other": "Show {{count}} more",
+			"showFewer": "Show less",
+			"state": {
+				"running": "Running",
+				"waiting_owner": "Waiting on you",
+				"blocked": "Blocked",
+				"error": "Error"
+			},
+			"startLabel": "Start: {{title}}",
+			"dismissLabel": "Dismiss: {{title}}",
+			"status": {
+				"accepted": "Started",
+				"dismissed": "Dismissed",
+				"expired": "Expired"
+			},
+			"title": "Daily recap",
+			"switch": "Recap its work every day",
+			"off": "Off. No recaps will be written.",
+			"nextAt": "Next {{when}}",
+			"time": "Time",
+			"timeHint": "Local time in the time zone below.",
+			"days": "Days",
+			"weekdays": "Weekdays",
+			"everyDay": "Every day",
+			"timezone": "Time zone",
+			"useDevice": "Use this device's ({{tz}})",
+			"invalidTimezone": "Unknown time zone. Use an IANA name such as Asia/Shanghai.",
+			"invalid": "That time or day selection is invalid; it was reverted.",
+			"archived": "The bot is archived; its recap can't be changed.",
+			"runNow": "Recap now",
+			"runNowTitle": "Manual recap",
+			"runNowHint": "Ignores the switch and keeps the next scheduled time. Nothing new means no model call.",
+			"ran": {
+				"queued": "Sent to the main thread. The recap will show up there once it's written.",
+				"delivered": "The recap is in the main thread.",
+				"silent": "Read the material, didn't write a recap.",
+				"failed": "This run didn't finish."
+			},
+			"runs": "Recent recaps",
+			"runsEmpty": "No recaps yet.",
+			"runStatus": {
+				"queued": "Writing",
+				"delivered": "Delivered",
+				"skipped": "Skipped",
+				"silent": "Not written",
+				"failed": "Failed"
+			},
+			"reason": {
+				"no_activity": "Nothing new, no model call",
+				"previous_queued": "The previous recap hadn't finished",
+				"auto_paused": "Paused after 5 unread recaps",
+				"expired": "The delivery expired",
+				"lost": "No result after 25 hours",
+				"turn_error": "The recap turn failed",
+				"other": "Error: {{code}}"
+			},
+			"silentNote": "Read the material, didn't write a recap",
+			"window": "{{start}} to {{end}}",
+			"manual": "Manual",
+			"seen": "Read",
+			"openInMain": "View in main thread",
+			"hint": "On schedule, summarizes this bot's work in the window (main-thread turns, threads and PRs it started, items, scheduled runs) into a recap card in its main thread. Nothing under \"Suggested for today\" happens until you press Start. No activity means no recap, no model call and no cost; after 5 unread recaps it pauses itself."
 		},
 		"journal": {
 			"title": "Work journal",

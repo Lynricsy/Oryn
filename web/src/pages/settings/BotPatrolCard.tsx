@@ -21,6 +21,7 @@ import {
 	usePutBotSuggestLimit,
 	useRunBotPatrol,
 } from "../../api/patrol-queries";
+import { suggestionSource } from "../../components/attention/SuggestionList";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import {
@@ -263,35 +264,36 @@ function RecentSuggestions({
 				</p>
 			) : (
 				<GroupList>
-					{items.map((s) => (
-						<GroupRow
-							key={s.id}
-							icon={s.kind === "bot" ? "sparkle" : "lightbulb"}
-							title={
-								<>
-									<span data-suggestion-recent={s.id} className="truncate">
-										{s.title}
-									</span>
-									<Badge tone={STATUS_TONE[s.status]}>
-										{t(`proactive.patrol.status.${s.status}`)}
-									</Badge>
-								</>
-							}
-							meta={
-								<>
-									{s.kind === "bot" && (
-										<span className="text-faint">
-											{t("proactive.suggestion.fromBot")}
+					{items.map((s) => {
+						const source = suggestionSource(s.kind);
+						return (
+							<GroupRow
+								key={s.id}
+								icon={source.icon}
+								title={
+									<>
+										<span data-suggestion-recent={s.id} className="truncate">
+											{s.title}
 										</span>
-									)}
-									<span className="line-clamp-2 break-words">{s.why}</span>
-									<span className="text-faint">
-										{formatRelative(s.resolvedAt ?? s.createdAt)}
-									</span>
-								</>
-							}
-						/>
-					))}
+										<Badge tone={STATUS_TONE[s.status]}>
+											{t(`proactive.patrol.status.${s.status}`)}
+										</Badge>
+									</>
+								}
+								meta={
+									<>
+										{source.label && (
+											<span className="text-faint">{t(source.label)}</span>
+										)}
+										<span className="line-clamp-2 break-words">{s.why}</span>
+										<span className="text-faint">
+											{formatRelative(s.resolvedAt ?? s.createdAt)}
+										</span>
+									</>
+								}
+							/>
+						);
+					})}
 				</GroupList>
 			)}
 		</section>

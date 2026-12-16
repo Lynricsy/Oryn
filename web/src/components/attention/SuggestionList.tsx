@@ -12,7 +12,10 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { ApiError } from "../../api/client";
-import { useResolveSuggestion } from "../../api/patrol-queries";
+import {
+	type BotSuggestionKind,
+	useResolveSuggestion,
+} from "../../api/patrol-queries";
 import type { AttentionUpcoming } from "../../lib/attention";
 import { botPath } from "../../lib/bots";
 import { formatRelative } from "../../lib/format";
@@ -34,11 +37,35 @@ const keyOf = (s: AttentionUpcoming) => s.id;
 const byCreated = (a: AttentionUpcoming, b: AttentionUpcoming) =>
 	(a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id);
 
-/** 建议的链接 → chip：站内路径、GitHub PR / issue、其余 http(s) 地址；别的协议（`javascript:` 等）不渲染。 */
+/**
+ * 建议的来源标注：Bot 自己提的用星光、每日回顾的下一步（M54）用报纸，各带一句说明；规则建议用灯泡、不写说明。
+ */
+export function suggestionSource(kind: BotSuggestionKind | undefined): {
+	icon: IconName;
+	label?: "proactive.suggestion.fromBot" | "proactive.suggestion.fromRecap";
+} {
+	if (kind === "bot")
+		return { icon: "sparkle", label: "proactive.suggestion.fromBot" };
+	if (kind === "recap")
+		return { icon: "newspaper", label: "proactive.suggestion.fromRecap" };
+	return { icon: "lightbulb" };
+}
+
+const THREAD_LINK = /^\/t\/(T-[0-9A-Za-z-]+)\/?$/;
+
+/**
+ * 建议的链接 → chip：站内线程 `/t/<id>`（`thread`，渲染成线程 chip）、其余站内路径、GitHub PR / issue、其余 http(s) 地址；
+ * 别的协议（`javascript:` 等）不渲染。
+ */
 export function suggestionLink(
 	link: string | undefined,
-): { href: string; label: string; icon: IconName; internal: boolean } | null {
+):
+	| { href: string; label: string; icon: IconName; internal: boolean }
+	| { thread: string }
+	| null {
 	if (!link) return null;
+	const th = THREAD_LINK.exec(link);
+	if (th?.[1]) return { thread: th[1] };
 	if (link.startsWith("/") && !link.startsWith("//")) {
 		const item = /^\/items\/(\d+)$/.exec(link);
 		return {
@@ -161,7 +188,7 @@ export function SuggestionGroup({
  * 提示一句、同样算处理过；其余失败提示错误。
  */
 export function useSuggestionResolve(
-	s: AttentionUpcoming,
+	s: Pick<AttentionUpcoming, "botId" | "id">,
 	showBot: boolean,
 	onHandled: () => void,
 ): { act: (action: "start" | "dismiss") => void; busy: boolean } {
@@ -208,9 +235,18 @@ export function useSuggestionResolve(
 export function SuggestionLinks({ item: s }: { item: AttentionUpcoming }) {
 	const link = suggestionLink(s.link);
 	if (!link && !s.threadId) return null;
+	// 链接本身就是涉及的线程时只出一个 chip
+	const thread =
+		link && "thread" in link
+			? link.thread !== s.threadId
+				? link.thread
+				: null
+			: null;
 	return (
 		<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+			{thread && <ThreadChip threadId={thread} />}
 			{link &&
+				!("thread" in link) &&
 				(link.internal ? (
 					<Link to={link.href} data-suggestion-link="internal" className={CHIP}>
 						<Icon
@@ -340,25 +376,18 @@ function SuggestionRow({
 	const [askOpen, setAskOpen] = useState(false);
 	const title = s.title || s.name;
 	const { act, busy } = useSuggestionResolve(s, showBot, onHandled);
+	const source = suggestionSource(s.kindDetail);
 	return (
 		<div
 			data-suggestion={s.id}
 			data-suggestion-kind={s.kindDetail}
 			className="flex min-w-0 items-start gap-2.5 rounded-md px-3 py-2"
 		>
-			{/* Bot 自己提的用星光，规则建议用灯泡 */}
 			<span
 				className="mt-px grid h-5 w-5 shrink-0 place-items-center"
-				title={
-					s.kindDetail === "bot" ? t("proactive.suggestion.fromBot") : undefined
-				}
+				title={source.label ? t(source.label) : undefined}
 			>
-				<Icon
-					name={s.kindDetail === "bot" ? "sparkle" : "lightbulb"}
-					size={14}
-					aria-hidden
-					className="text-faint"
-				/>
+				<Icon name={source.icon} size={14} aria-hidden className="text-faint" />
 			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
 				<div className="flex min-w-0 items-baseline gap-2">

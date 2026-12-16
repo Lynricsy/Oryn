@@ -73,6 +73,7 @@ import {
 import { IrcMessageCard } from "./CustomMessages";
 import {
 	AwaitingReplyContext,
+	InFoldContext,
 	type TurnIdentities,
 	useTranscriptContext,
 } from "./context";
@@ -339,19 +340,21 @@ function FoldChevron({ open }: { open: boolean }): ReactNode {
 /** 展开后原样渲染被收起的各行（各带 `data-fold-item`，供定位描边）。 */
 function FoldBody({ items }: { items: readonly TranscriptItem[] }): ReactNode {
 	return (
-		<div className="mt-1.5 flex flex-col gap-3 border-border border-l-2 pl-3">
-			{items
-				.filter((it) => !isSwitchRow(it))
-				.map((it) => (
-					<div
-						key={it.key}
-						data-fold-item={it.key}
-						className={isOwnerRow(it) ? "pr-10" : undefined}
-					>
-						<ItemView item={it} turnStart={isOwnerRow(it)} />
-					</div>
-				))}
-		</div>
+		<InFoldContext.Provider value={true}>
+			<div className="mt-1.5 flex flex-col gap-3 border-border border-l-2 pl-3">
+				{items
+					.filter((it) => !isSwitchRow(it))
+					.map((it) => (
+						<div
+							key={it.key}
+							data-fold-item={it.key}
+							className={isOwnerRow(it) ? "pr-10" : undefined}
+						>
+							<ItemView item={it} turnStart={isOwnerRow(it)} />
+						</div>
+					))}
+			</div>
+		</InFoldContext.Provider>
 	);
 }
 

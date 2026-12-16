@@ -21,7 +21,10 @@ import {
 import { revealBotWorkers } from "../../lib/bot-workers";
 import { formatRelative } from "../../lib/format";
 import { useIndex } from "../../state/stores";
-import { useSuggestionResolve } from "../attention/SuggestionList";
+import {
+	suggestionSource,
+	useSuggestionResolve,
+} from "../attention/SuggestionList";
 import {
 	WaitingCard,
 	waitingActionKey,
@@ -144,6 +147,7 @@ function SuggestionRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const { act, busy } = useSuggestionResolve(item, false, onHandled);
+	const source = suggestionSource(item.kindDetail);
 	return (
 		<li
 			data-suggestion={item.id}
@@ -151,15 +155,12 @@ function SuggestionRow({
 			className="relative"
 		>
 			<button type="button" className={`${SIDE_ROW} pr-16`} onClick={onOpen}>
-				{item.kindDetail === "bot" ? (
-					<span
-						className="flex shrink-0"
-						title={t("proactive.suggestion.fromBot")}
-					>
-						<IconTile icon="sparkle" />
+				{source.label ? (
+					<span className="flex shrink-0" title={t(source.label)}>
+						<IconTile icon={source.icon} />
 					</span>
 				) : (
-					<IconTile icon="lightbulb" />
+					<IconTile icon={source.icon} />
 				)}
 				<SideText title={item.title || item.name} sub={item.why} />
 			</button>

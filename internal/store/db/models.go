@@ -305,6 +305,11 @@ type Bot struct {
 	FirstRun           int64   `json:"firstRun"`
 	Duties             string  `json:"duties"`
 	SuggestDaily       *int64  `json:"suggestDaily"`
+	RecapEnabled       int64   `json:"recapEnabled"`
+	RecapMinute        int64   `json:"recapMinute"`
+	RecapDays          int64   `json:"recapDays"`
+	RecapTz            string  `json:"recapTz"`
+	RecapNextAt        *int64  `json:"recapNextAt"`
 }
 
 type BotImport struct {
@@ -329,6 +334,24 @@ type BotNotesVersion struct {
 type BotPatrolState struct {
 	BotID     string `json:"botId"`
 	LastRunAt *int64 `json:"lastRunAt"`
+}
+
+type BotRecapRun struct {
+	ID            string  `json:"id"`
+	BotID         string  `json:"botId"`
+	Trigger       string  `json:"trigger"`
+	WindowStart   int64   `json:"windowStart"`
+	WindowEnd     int64   `json:"windowEnd"`
+	Status        string  `json:"status"`
+	Reason        string  `json:"reason"`
+	FactsBytes    int64   `json:"factsBytes"`
+	Refs          string  `json:"refs"`
+	Content       *string `json:"content"`
+	MainMessageID *string `json:"mainMessageId"`
+	DeliveredAt   *int64  `json:"deliveredAt"`
+	SeenAt        *int64  `json:"seenAt"`
+	CreatedAt     int64   `json:"createdAt"`
+	FinishedAt    *int64  `json:"finishedAt"`
 }
 
 type BotSkill struct {

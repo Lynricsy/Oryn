@@ -254,6 +254,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 工具与主线消息，理由同 putBotNotes
 	set("assistant", opDeny, deny("only the owner manages a bot's patrol and its suggestions, in the Inbox and Settings → Bots"),
 		"getBotPatrol", "putBotPatrol", "runBotPatrol", "startBotSuggestion", "dismissBotSuggestion", "putBotSuggestLimit")
+	// M54 每日回顾：开关、时间与现在回顾一次都是主人的决定；Bot 收到回顾时用 post_recap 写
+	set("assistant", opDeny, deny("only the owner manages a bot's daily recap, in Settings → Bots"),
+		"getBotRecap", "putBotRecap", "runBotRecap")
 	set("assistant", opWrite, none, "pauseBotComputer")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")

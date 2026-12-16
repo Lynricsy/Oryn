@@ -5953,6 +5953,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/recap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Bot 的每日回顾（M54：到点按时间窗汇总它的工作，有活动才投进主线写成回顾；主人专用）
+         * @description `runs` 是最近 10 次运行（新的在前）。对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+         */
+        get: operations["getBotRecap"];
+        /**
+         * 设置 Bot 的每日回顾（开关、时间、哪几天、时区）
+         * @description 打开或改时间后按新设置重算下次到点；关闭时清掉下次到点，在途的运行不受影响。`days` 是位图（周一 = 1 … 周日 = 64，
+         *     31 = 工作日，127 = 每天）。时区不认识 → 400 `invalid_timezone`；`minute` 或 `days` 越界 → 400 `invalid`；
+         *     已归档的 Bot → 409 `bot_archived`。对 Bot 的 `oryn` 工具 deny。
+         */
+        put: operations["putBotRecap"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/recap/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 现在回顾一次（不看开关，不改下次到点）
+         * @description 立即按时间窗采集：没有活动记 `skipped`（`no_activity`）、不调模型；上一次还在 `queued` 时记 `skipped`
+         *     （`previous_queued`）；否则记 `queued` 并投进主线，之后由 `post_recap` 记为 `delivered`。返回这次运行。
+         *     已归档的 Bot → 409 `bot_archived`。对 Bot 的 `oryn` 工具 deny。
+         */
+        post: operations["runBotRecap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/suggestions/{sid}/start": {
         parameters: {
             query?: never;
@@ -14625,9 +14677,10 @@ export interface components {
          * @description 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
          *     线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
          *     在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
+         *     `recap` 每日回顾里的下一步（M54：由回顾那一段的 `post_recap` 写出，每次回顾至多 3 张，新回顾取代旧的）
          * @enum {string}
          */
-        BotSuggestionKind: "ci_failed" | "pr_ready" | "thread_error" | "thread_stuck" | "schedule_failed" | "item_stale" | "bot";
+        BotSuggestionKind: "ci_failed" | "pr_ready" | "thread_error" | "thread_stuck" | "schedule_failed" | "item_stale" | "bot" | "recap";
         /** @enum {string} */
         BotSuggestionStatus: "open" | "accepted" | "dismissed" | "expired";
         /** @description 巡视建议（M49）。open 3 天后或条件不再成立时过期；不要了的同一件事 30 天内不再提 */
@@ -14686,6 +14739,90 @@ export interface components {
         BotSuggestLimitInput: {
             /** @description null = 回到默认 */
             daily: number | null;
+        };
+        BotRecapInput: {
+            enabled: boolean;
+            /** @description 本地时间的分钟数（540 = 09:00） */
+            minute: number;
+            /** @description 位图：周一 = 1 … 周日 = 64 */
+            days: number;
+            /** @description IANA 时区 */
+            timezone: string;
+        };
+        BotRecap: {
+            enabled: boolean;
+            /** @description 本地时间的分钟数 */
+            minute: number;
+            /** @description 位图：周一 = 1 … 周日 = 64 */
+            days: number;
+            timezone: string;
+            /** @description 下次到点；关着或已归档时省略 */
+            nextAt?: components["schemas"]["TimestampMs"];
+            /** @description 最近 10 次运行，新的在前 */
+            runs: components["schemas"]["BotRecapRun"][];
+        };
+        /**
+         * @description `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
+         *     没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
+         *     `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+         * @enum {string}
+         */
+        BotRecapRunStatus: "queued" | "delivered" | "skipped" | "silent" | "failed";
+        BotRecapRun: {
+            /** @description `brr_…` */
+            id: string;
+            botId: components["schemas"]["BotId"];
+            /** @enum {string} */
+            trigger: "schedule" | "manual";
+            windowStart: components["schemas"]["TimestampMs"];
+            windowEnd: components["schemas"]["TimestampMs"];
+            status: components["schemas"]["BotRecapRunStatus"];
+            /** @description skipped / failed 的原因；其余省略 */
+            reason?: string;
+            content?: components["schemas"]["RecapContent"];
+            /** @description delivered 时是写进主线的那条消息（`mmsg_…`） */
+            mainMessageId?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            deliveredAt?: components["schemas"]["TimestampMs"];
+            /** @description 送达后主人第一次打开这条主线的时刻 */
+            seenAt?: components["schemas"]["TimestampMs"];
+        };
+        /**
+         * @description 回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
+         *     `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
+         */
+        RecapContent: {
+            /** @description 一句话总览（≤120 字） */
+            headline: string;
+            done?: components["schemas"]["RecapLine"][];
+            open?: components["schemas"]["RecapOpenLine"][];
+            next?: components["schemas"]["RecapNext"][];
+        };
+        RecapLine: {
+            /** @description ≤160 字 */
+            text: string;
+            refs?: string[];
+        };
+        RecapOpenLine: {
+            /** @description ≤160 字 */
+            text: string;
+            /** @enum {string} */
+            state: "running" | "waiting_owner" | "blocked" | "error";
+            refs?: string[];
+        };
+        RecapNext: {
+            /** @description ≤80 字 */
+            title: string;
+            /** @description ≤300 字 */
+            why: string;
+            /** @description 有它时写成一张建议卡（≤2000 字，点「开始」投回主线） */
+            ask?: string;
+            /**
+             * @description 控制面写出的建议卡（`bsg_…`）；只出现在 `BotRecapRun.content` 与 `post_recap` 结果的 `details.content` 里，
+             *     没有 `ask`、建议被挡（30 天内不要过的同一件事）或 Bot 已归档时省略
+             */
+            suggestionId?: string;
+            refs: string[];
         };
         /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */
         AssistantComputer: {
@@ -29368,6 +29505,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotPatrol"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotRecap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 回顾的设置与最近的运行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotRecap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotRecap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotRecapInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的回顾 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotRecap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runBotRecap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 这次运行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotRecapRun"];
                 };
             };
             default: components["responses"]["Error"];

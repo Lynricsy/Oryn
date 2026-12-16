@@ -2,6 +2,7 @@
  * Tool renderer registry. Keys are current wire tool names.
  * `mcp__*` tools share the MCP renderer; unknown tools fall back to the generic JSON renderer.
  */
+import { POST_RECAP_TOOL } from "../lib/recap";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../lib/view/spec";
 import { genericRenderer } from "./generic";
 import { ARTIFACT_TOOLS, artifactRenderer } from "./tools/artifact";
@@ -37,6 +38,7 @@ import { reflectRenderer } from "./tools/memory-reflect";
 import { retainRenderer } from "./tools/memory-retain";
 import { ORYN_TOOLS, orynRenderer } from "./tools/oryn";
 import { readRenderer } from "./tools/read";
+import { recapRenderer } from "./tools/recap";
 import { renderHtmlRenderer, renderUiRenderer } from "./tools/render-view";
 import { reportToolIssueRenderer } from "./tools/report-tool-issue";
 import { resolveRenderer } from "./tools/resolve";
@@ -112,6 +114,8 @@ const RENDERERS: Record<string, ToolRenderer> = {
 	// 视图（M33）：orb / Runner 的扩展工具与全局助手的宿主工具同名，直出不套卡片
 	[VIEW_TOOL_UI]: renderUiRenderer,
 	[VIEW_TOOL_HTML]: renderHtmlRenderer,
+	// 每日回顾（M54）：主线的发言，直出成回顾卡
+	[POST_RECAP_TOOL]: recapRenderer,
 };
 
 // Oryn 宿主工具（M9）：只出现在协调对话里，与 omp 自带工具不重名

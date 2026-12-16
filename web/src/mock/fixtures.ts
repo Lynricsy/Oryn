@@ -6212,6 +6212,95 @@ const M49_ITEM_WAIT_RESULT = {
 	waitNote: "等你回答折叠计数要不要算已归档的运行",
 };
 
+/**
+ * M54 每日回顾：主 Bot 主线末尾的一次回顾（自动消息 + `post_recap`），运行记录与两张 `recap` 建议卡同出于此
+ * （`mock/recap.ts`、`mock/patrol.ts`）。时间窗终点是最近一次的上海 09:00（UTC 01:00），回合本身排在主线最后。
+ */
+const M54_RECAP_END = Math.floor((NOW - HOUR) / (24 * HOUR)) * 24 * HOUR + HOUR;
+export const M54_RECAP = {
+	runId: "brr_01JDM54RECAP0000000000001",
+	messageId: "mmsg_mock_m54_recap",
+	/** 带建议卡的两条下一步（按 `next` 下标） */
+	suggestionIds: [
+		"bsg_01JDM54RECAPMERGE000001",
+		"bsg_01JDM54RECAPTIMEOUT0001",
+	] as const,
+	windowEnd: M54_RECAP_END,
+	windowStart: M54_RECAP_END - 24 * HOUR,
+	tz: "Asia/Shanghai",
+	content: {
+		headline:
+			"昨天发布前检查推进到只差一个问题：#142 可以合了，#141 的迁移测试还红着。",
+		done: [
+			{
+				text: "v2.3 的 changelog 补完了，迁移指南单独成了一节",
+				refs: ["#12"],
+			},
+			{
+				text: "#142 的评审意见都处理完，检查全绿",
+				refs: ["oryn-demo/webapp#142"],
+			},
+			{
+				text: "截图矩阵那件已交付并关闭，3 张对比图在线程里",
+				refs: ["#5", M9_IDS.spaceIdle],
+			},
+			{
+				text: "删掉了旧的 nightly 运行线程，新的发布前巡检工作日早上 9 点跑",
+			},
+		],
+		open: [
+			{
+				text: "发布前检查在等你回答：折叠计数要不要算已归档的运行",
+				state: "waiting_owner",
+				refs: ["#21", M9_IDS.spaceNeedsYou],
+			},
+			{
+				text: "定时对话框的两种模式还在改，预计今天交付",
+				state: "running",
+				refs: [M9_IDS.spaceWorking],
+			},
+			{
+				text: "#141 的迁移脚本测试在 CI 上超时，最近 3 次都卡在同一步",
+				state: "error",
+				refs: ["oryn-demo/webapp#141"],
+			},
+		],
+		next: [
+			{
+				title: "合并 webapp#142",
+				why: "检查全绿已经超过 1 天，评审意见都处理了；合并后发布前检查只剩折叠计数一项。",
+				ask: "合并 oryn-demo/webapp#142（检查已全绿、评审意见已处理）。合并前再确认一次没有新的提交，合并后告诉我结果。",
+				refs: ["oryn-demo/webapp#142", "#21"],
+			},
+			{
+				title: "查清 #141 迁移测试超时的原因",
+				why: "超时阈值是 18 分钟，3 次都卡在同一个迁移步骤；先分清是数据量还是锁等待，再决定改测试还是改脚本。",
+				ask: "查一下 oryn-demo/webapp#141 的迁移脚本测试为什么超时：对比最近 3 次运行卡住的步骤，分清是数据量还是锁等待，给我结论和建议；改代码之前先等我同意。",
+				refs: ["oryn-demo/webapp#141", "#12"],
+			},
+			{
+				title: "回答折叠计数的问题",
+				why: "这是发布前检查唯一剩下的阻碍，只有你能定。",
+				refs: ["#21"],
+			},
+		],
+	},
+} as const;
+
+/** 回顾结果里的内容：带建议卡的下一步填上建议 id（同 `post_recap` 的结果）。 */
+export function m54RecapContent(): Schemas["RecapContent"] {
+	const c = M54_RECAP.content;
+	return {
+		headline: c.headline,
+		done: c.done.map((d) => ({ ...d, refs: [...("refs" in d ? d.refs : [])] })),
+		open: c.open.map((o) => ({ ...o, refs: [...o.refs] })),
+		next: c.next.map((n, i) => {
+			const sid = M54_RECAP.suggestionIds[i];
+			return { ...n, refs: [...n.refs], ...(sid ? { suggestionId: sid } : {}) };
+		}),
+	};
+}
+
 /** M9 线程的转录：Space 聊天、助手对话、带线程内定时的线程。 */
 export function buildM9Transcripts(): Record<string, Entry[]> {
 	const created = {
@@ -6740,6 +6829,57 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				},
 			],
 		},
+		// M54 每日回顾：素材（自动消息）→ 读一眼线程 → post_recap（回顾卡）；排到时间窗终点附近
+		{ pause: 46 * HOUR },
+		{
+			user: `[Oryn daily recap ${M54_RECAP.runId} · automatic] ${new Date(M54_RECAP.windowStart).toISOString()}–${new Date(M54_RECAP.windowEnd).toISOString()} (${M54_RECAP.tz})\n${wrapUntrusted(
+				"",
+				{
+					turns: [
+						{
+							title: "拆分发布前检查并清理旧线程",
+							result: "派出 3 个检查线程",
+						},
+					],
+					threads: [
+						{ id: M9_IDS.spaceNeedsYou, state: "awaiting_input" },
+						{ id: M9_IDS.spaceWorking, state: "working" },
+					],
+				},
+			)}`,
+		},
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "read_thread",
+					args: { threadId: M9_IDS.spaceWorking },
+					text: toolJson({ ok: true, state: "working" }),
+					details: { ok: true, state: "working" },
+				},
+			],
+		},
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "post_recap",
+					args: M54_RECAP.content,
+					text: toolJson({ ok: true, messageId: M54_RECAP.messageId }),
+					details: {
+						ok: true,
+						messageId: M54_RECAP.messageId,
+						runId: M54_RECAP.runId,
+						window: {
+							start: M54_RECAP.windowStart,
+							end: M54_RECAP.windowEnd,
+							tz: M54_RECAP.tz,
+						},
+						content: m54RecapContent(),
+					},
+				},
+			],
+		},
 	]);
 	// 专职 Bot「研究员」（M44）：主线上是它自己的工作汇报，另有一个主人开的对话
 	const researcherMain = scriptTranscript("rm", NOW - 5 * HOUR, [
@@ -6818,6 +6958,7 @@ const MOCK_TURN_TITLES: readonly [string, string, string][] = [
 		"删除旧的 nightly 运行线程",
 		"你批准后已删除，检查线程照常进行",
 	],
+	["[Oryn daily recap", "写每日回顾", "#142 可以合了，#141 的迁移测试还红着"],
 ];
 
 /** 由主线转录推出回合标题的一页（从新到旧，mock 不分页）。 */
@@ -6895,12 +7036,17 @@ export function mockMainMessages(entries: readonly Entry[]): {
 		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
 		const blocks = m.content as Record<string, unknown>[];
 		for (const b of blocks) {
-			if (b.type !== "toolCall" || b.name !== "tell_owner") continue;
-			const args = b.arguments as { text?: string };
+			if (
+				b.type !== "toolCall" ||
+				(b.name !== "tell_owner" && b.name !== "post_recap")
+			)
+				continue;
+			// 回顾（M54）写进 main_messages 的正文由结构拼出，mock 取导语
+			const args = b.arguments as { text?: string; headline?: string };
 			told = true;
 			items.push({
 				id: `mmsg_${String(b.id)}`,
-				text: args.text ?? "",
+				text: (b.name === "post_recap" ? args.headline : args.text) ?? "",
 				source: "tool",
 				toolCallId: String(b.id),
 				createdAt: e.ts ?? 0,

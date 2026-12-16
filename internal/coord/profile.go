@@ -264,7 +264,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		prof.SystemPrompt = s.mainProfile(ctx, threadID, prof.SystemPrompt, views)
 	}
 	if restricted {
-		prof = restrictProfile(prof)
+		prof = restrictProfile(prof, s.recapPending(ctx, threadID))
 	}
 	if s.orbs != nil && row.OrbID != nil {
 		setup, err := s.orbs.CoordinatorSetup(ctx, *row.OrbID)

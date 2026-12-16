@@ -4,6 +4,8 @@
  * M41 之后（回合时间 ≥ `MainlineSpeech.since`）说话是工具调用：
  * - 每次 `tell_owner` 调用显示为一条助手气泡（正文取调用参数，流式中随参数增长）；兜底送达的消息（条目 id 在
  *   `anchors` 里）那条助手消息原样显示为气泡。
+ * - 每日回顾（M54）的 `post_recap` 调用同样是发言，占一条气泡的位置，气泡里放原调用块，渲染成回顾卡
+ *   （`RecapCard`）；出错或被打断的调用没有送达，留在幕后。
  * - 其余一切（助手的草稿正文、思考、工具卡、自动来料）收进相邻气泡之间的「幕后」行；由自动消息开头的回合，
  *   第一段幕后带上来料的描述。
  * - 一句话都没说的回合：由自动消息开头的整个收成一行「没有打扰你」；主人亲发的回合主人消息照常显示，其余收进幕后。
@@ -22,6 +24,7 @@ import {
 	type ConfirmationOutcome,
 	parseOrynMessage,
 } from "../../lib/oryn-message";
+import { POST_RECAP_TOOL } from "../../lib/recap";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import type { TranscriptItem } from "../../state/transcript";
@@ -479,7 +482,17 @@ export function segmentTime(
 	return undefined;
 }
 
-/** 助手消息里各次 `tell_owner` 调用（id 与正文）；正文为空（流式中参数还没到）的跳过。 */
+/** 发言调用说出口的正文：`tell_owner` 的 `text`、`post_recap` 的 `headline`（M54）；不是发言调用时为 null。 */
+function spokenText(b: JsonRecord): string | null {
+	if (b.name !== TELL_OWNER_TOOL && b.name !== POST_RECAP_TOOL) return null;
+	const args = isRecord(b.arguments) ? b.arguments : {};
+	const text = b.name === TELL_OWNER_TOOL ? args.text : args.headline;
+	return typeof text === "string" ? text : "";
+}
+
+/**
+ * 助手消息里各次发言调用（id 与正文）：`tell_owner` 取正文，`post_recap` 取 `headline`；正文为空（流式中参数还没到）的跳过。
+ */
 export function spokenCalls(
 	message: JsonRecord,
 ): { id: string; text: string }[] {
@@ -487,11 +500,9 @@ export function spokenCalls(
 		return [];
 	const out: { id: string; text: string }[] = [];
 	message.content.forEach((b, i) => {
-		if (!isRecord(b) || b.type !== "toolCall" || b.name !== TELL_OWNER_TOOL)
-			return;
-		const args = isRecord(b.arguments) ? b.arguments : {};
-		const text = typeof args.text === "string" ? args.text : "";
-		if (text.trim() === "") return;
+		if (!isRecord(b) || b.type !== "toolCall") return;
+		const text = spokenText(b);
+		if (text === null || text.trim() === "") return;
 		out.push({ id: typeof b.id === "string" && b.id ? b.id : `${i}`, text });
 	});
 	return out;
@@ -503,17 +514,49 @@ interface AttachedView {
 	streaming: boolean;
 }
 
-type SpeechPart =
-	| { kind: "say"; id: string; text: string }
-	| { kind: "view"; view: AttachedView };
+/** 一次发言；`recap`：这是 `post_recap`（M54），气泡里放原调用块（不克隆，渲染成回顾卡），`ended` 是它的参数已流完。 */
+interface SayPart {
+	kind: "say";
+	id: string;
+	text: string;
+	recap?: { block: JsonRecord; ended: boolean };
+}
 
-/** 助手消息里按块顺序排列的发言（`tell_owner`，正文为空的跳过）与视图调用（`render_ui` / `render_html`）。 */
-function speechParts(it: MessageItem): SpeechPart[] {
+type SpeechPart = SayPart | { kind: "view"; view: AttachedView };
+
+/**
+ * 助手消息里按块顺序排列的发言（`tell_owner`，正文为空的跳过；`post_recap` 从参数开始流就占气泡的位置，出错或被打断的
+ * 不算——那次回顾没有送达，留在幕后）与视图调用（`render_ui` / `render_html`）。
+ */
+function speechParts(
+	it: MessageItem,
+	tools: MainlineTools | undefined,
+): SpeechPart[] {
 	const content = it.message.content;
 	if (!Array.isArray(content)) return [];
 	const out: SpeechPart[] = [];
 	content.forEach((b, i) => {
 		if (!isRecord(b) || b.type !== "toolCall") return;
+		if (b.name === POST_RECAP_TOOL) {
+			const id = typeof b.id === "string" && b.id ? b.id : `${i}`;
+			const result = tools?.result(id);
+			if (
+				(isRecord(result) && result.isError === true) ||
+				(result === undefined && tools?.interrupted(id))
+			)
+				return;
+			out.push({
+				kind: "say",
+				id,
+				text: spokenText(b) ?? "",
+				recap: {
+					block: b,
+					ended:
+						!it.live || i < content.length - 1 || !!it.endedBlocks?.includes(i),
+				},
+			});
+			return;
+		}
 		if (b.name === TELL_OWNER_TOOL) {
 			const args = isRecord(b.arguments) ? b.arguments : {};
 			const text = typeof args.text === "string" ? args.text : "";
@@ -557,7 +600,7 @@ function streamingAt(
  */
 function speechItem(
 	it: MessageItem,
-	call: { id: string; text: string },
+	call: SayPart,
 	views: readonly AttachedView[],
 ): MessageItem {
 	const key = `${it.rowKey ?? it.key}:say:${call.id}`;
@@ -568,12 +611,14 @@ function speechItem(
 		message: {
 			...it.message,
 			content: [
-				{ type: "text", text: call.text },
+				call.recap ? call.recap.block : { type: "text", text: call.text },
 				...views.map((v) => v.block),
 			],
 		},
 		live: it.live,
 		streamAt: streamingAt(views, 1) ?? 0,
+		// 回顾卡的参数流完后不再按流式渲染（工具卡据此放开按钮）
+		...(call.recap?.ended ? { endedBlocks: [0] } : {}),
 		...(it.trail ? { trail: it.trail } : {}),
 	};
 }
@@ -681,7 +726,7 @@ function foldSpeech(
 		}
 		behind.push(it);
 		let flushed = false;
-		for (const part of speechParts(it)) {
+		for (const part of speechParts(it, tools)) {
 			if (part.kind === "view") {
 				pending.push(part.view);
 				continue;

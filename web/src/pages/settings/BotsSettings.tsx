@@ -14,6 +14,7 @@
  * M48：电脑卡之后是「能碰到什么」（`BotReachCard`，只读）。
  * M49：备忘卡带「历史」（`NotesHistory`，被覆盖前的旧版可恢复），之后是工作日志（`BotJournalCard`，专职 Bot 的私有日志；
  *   主 Bot 一行说明）；电脑卡之后紧跟巡视（`BotPatrolCard`）。
+ * M54：巡视之后是每日回顾（`BotRecapCard`，开关、时间、哪几天、时区、现在回顾一次与最近的运行）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -83,6 +84,7 @@ import { BotImportPage } from "./BotImport";
 import { BotJournalCard } from "./BotJournalCard";
 import { BotPatrolCard } from "./BotPatrolCard";
 import { BotReachCard } from "./BotReachCard";
+import { BotRecapCard } from "./BotRecapCard";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
 
@@ -849,6 +851,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					)}
 					<BotComputerCard key={`computer-${botId}`} botId={botId} />
 					<BotPatrolCard key={`patrol-${botId}`} botId={botId} />
+					<BotRecapCard key={`recap-${botId}`} botId={botId} />
 					<BotReachCard key={`reach-${botId}`} botId={botId} />
 					{bot && (
 						<BotExportCard

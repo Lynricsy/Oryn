@@ -6611,3 +6611,52 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - Core（`oryn-v19.4.3-8` 起，`modes/rpc/oryn-entry-commit.ts`）在消息的条目写进主会话文件后发 `{"type":"oryn_entry_committed","messageId","entryId"}`：每条发过 `message_end` 的消息至多一次，先于该回合 `agent_end`；没写进文件的消息（被拒绝的回合、空的错误回合、一轮上下文注入、新会话没有持久输出、写盘失败未恢复）没有。新会话首条 user 的提交帧随首个持久输出一起补报。不受 `set_event_filter` 影响；匿名连接放行（只带两个 id）。
 - 接收方规则：在途消息 M 被接替 ⇔ 收到 `commit{M, E}` 且条目 E 已入库，两种到达顺序都要处理，只认主会话文件（`file` 不含 `/`）的条目；不再按 `(role, timestamp)` 匹配。三处实现：控制面 `internal/threads/live.go`（提交帧随在途消息进快照，带给迟到的订阅者）、Web `state/thread-reducer.ts`（`applyEntryCommitted`，行键沿用）、CLI `cmd/oryn/attach.go`（`--exit-on-idle` 只等已报提交、尚未入库的条目，至多 `attachCommitWait`）。
 - 旧 Core 没有提交帧：在途消息要到下一个 `message_start`、`live.reset` 或重新订阅才清掉，`attach --exit-on-idle` 不等最后一条入库。
+
+## M54：每日回顾
+
+计划 `docs/plan-m54.md`（以「执行记录 → 修订 1」为准）。每个 Bot 可以打开每日回顾：控制面到点按时间窗查库，把这个 Bot 的工作汇成一份素材；有活动才投进它的主线，由主线受限的一段用宿主工具 `post_recap` 写成结构化的回顾，带 `ask` 的下一步写成建议卡（`kind = recap`）。没有活动不调模型。
+
+### 存储（`0136_bot_recap.sql`）
+
+- `bots` 加 `recap_enabled`（0/1，默认 0）、`recap_minute`（本地分钟，0–1439，默认 540）、`recap_days`（位图，周一 = 1 … 周日 = 64，1–127，默认 31 = 工作日）、`recap_tz`（IANA，默认 `Asia/Shanghai`；Web 打开时写浏览器的时区）、`recap_next_at`（下次到点，UTC 毫秒；关闭时 NULL）。
+- `bot_recap_runs`：`id`（`brr_<ULID>`）、`bot_id`（`ON DELETE CASCADE`）、`trigger ∈ {schedule, manual}`、`window_start` / `window_end`、`status ∈ {queued, delivered, skipped, silent, failed}`、`reason`、`facts_bytes`、`refs`（素材里出现的全部引用，JSON 字符串数组）、`content`（`post_recap` 的结构化内容，即 `RecapContent`，`next[i].suggestionId` 已填）、`main_message_id`、`delivered_at`、`seen_at`、`created_at`、`finished_at`。保留 30 天。
+- 重建 `assistant_inbox`，`kind` 加 `recap`（`source_id` = run id）。Down 先删 `recap` 收件与 `recap` 建议，再撤表与列。
+
+### 运行（`internal/recap`）
+
+- 每分钟取 `recap_enabled = 1`、未归档、`recap_next_at <= now` 的 Bot，各跑一次（停机错过的只补一次），再按最新设置算下次（`NextAt`：落在位图里、本地时刻为 `minute` 的下一个时刻；夏令时跳过的时刻取 `time.Date` 规范化后的值，同一天只一次）。`POST bots/{id}/recap/run` 立即跑一次，不看开关、不改下次。
+- 时间窗 `[上一次 delivered 的 window_end, now)`；没有送达过取最近 24 小时；至多 7 天。`silent`、`failed`、`skipped` 不前移窗口。
+- 依次：这个 Bot 还有 `queued` 的运行 → `skipped/previous_queued`；采集素材，没有活动（主线回合或说过的话、派出的线程有动静、事项有事件、定时运行，任一即可；只有开着的事项不算）→ `skipped/no_activity`；到点触发且最近 5 次 `delivered` 都没有 `seen_at` → 关掉回顾、`skipped/auto_paused`，写一行不受限的回顾收件（首行 `[Oryn daily recap paused · automatic]`）请主线告诉主人；否则写 `queued` 行再调 `PostRecap` 入队，入队出错记 `failed/<错误码>`。
+- 每小时维护：`queued` 超过 25 小时 → `failed/lost`；删 30 天前的运行。
+- 设置或运行变化发无载荷的 `attention.changed`。
+
+### 素材
+
+- 自动消息首行 `[Oryn daily recap <runId> · automatic] <start>–<end> (<tz>)`（回顾时区下带偏移的 RFC 3339），其后是 `<untrusted-thread-content>` 包裹的 JSON：`window`、`turns[]`（`main_turn_titles` 的 `ok` 行，排除写往期回顾的回合，至多 40）或没有标题时的 `said[]`（发给主人的消息，排除往期回顾，至多 20）、`threads[]`（`origin_bot_id` 是它、窗口内创建 / 状态变化 / 有消息 / 交付 / 归档的工作线程，至多 30，各带关联 PR 的 `ref`、`state`、`draft`、`checks`、`merged`，**不带 PR 标题与作者**）、`items[]`（开着的与窗口内有动静的事项，至多 20，各带窗口内至多 5 条事件）、`scheduleRuns[]`（归它的定时窗口内的运行，至多 20）、`waiting.openSuggestions`。字符串字段各截到 200 字。
+- 整段超过 16 KiB 时按 定时运行 → 线程（最旧的）→ 回合 → 说过的话 → 事项事件 → 事项 的顺序删，`omitted` 记删了几条；`refs` 只取留下的内容。
+- 引用写法：事项 `#12`、线程 `T-…`、PR `owner/repo#34`。
+
+### 回顾的一段（`internal/coord/recap.go`）
+
+- 回顾收件 `restricted = 1`，每条单独一组，经受限投递给主线（变体仍是 `main_restricted`，不新增 orbd 变体）；`restrictedSend.recapRun` 记下 run id。这个 Bot 有待投或在途的回顾时，受限的 Profile 另带 `post_recap` 的定义与「Daily recap」说明。
+- 放行只认 `HostToolCall.TurnTag`（`inr_<key>`）精确对上一笔在途的回顾投递；`TurnTag` 为空（主人消息、steer 并入、认不出）一律不算回顾回合，`post_recap` 被拒、`tell_owner` 照常。回顾那一回合放行 `post_recap`、拒绝 `tell_owner`（`not_available`）；其余受限回合拒绝 `post_recap`。
+- `post_recap{headline, done[], open[], next[]}`：`headline` ≤120 字；`done` / `open` 各 ≤6 条、每条 `text` ≤160 字；`open[].state ∈ {running, waiting_owner, blocked, error}`；`next` ≤3 条，`title` ≤80、`why` ≤300、可选 `ask` ≤2000、`refs` 至少一个。所有 `refs` 必须在这次运行的 `refs` 里，否则整次拒绝（`invalid`，列出不认识的引用）。运行已不是 `queued` → `recap_already_posted`。
+- 成功时依次：带 `ask` 的下一步经 `patrol.ProposeRecap` 写成建议卡（先让这个 Bot 往期回顾仍 open 的 `recap` 建议过期；至多 3 张；链接取第一个引用：`/items/<n>`、`/t/<threadId>`（同时记 `ref_thread_id`）或 GitHub PR 地址；30 天内不要过、14 天内开始过的同键跳过）；写 `main_messages`（正文由结构拼成的纯文本：总览、`✓` 完成行、`◦` 进行中行、编号的建议）；运行记为 `delivered`（`content`、`main_message_id`、`delivered_at`）。结果 `details = {ok, messageId, runId, window: {start, end, tz}, content}`。
+- `recap` 建议不占巡视的 `MaxOpen`、不计入 `suggest_action` 的每日上限，巡视关闭或条件不在时都不过期它，只按 3 天寿命或被新回顾取代过期。`suggest_action` 的 `link` 同样放宽为 `/items/<n>`、`/t/<threadId>` 或 https。
+- 回合终态（`restrictedTurnEnded`）时运行仍是 `queued` → completed 记 `silent`，其余记 `failed/turn_error`。`retryInbox` 丢弃过期的回顾收件时记 `failed/expired`。
+- 主人聚焦 Bot 主线（`threads.Observer.Seen`）时，回填它已送达、还没有 `seen_at` 的运行。
+
+### REST
+
+|方法|路径|说明|
+|---|---|---|
+|GET|`/api/v1/bots/{id}/recap`|`BotRecap{enabled, minute, days, timezone, nextAt?, runs[≤10]}`；不存在 404 `not_found`|
+|PUT|`/api/v1/bots/{id}/recap`|`BotRecapInput{enabled, minute, days, timezone}`；时区不认识 400 `invalid_timezone`，越界 400 `invalid`，已归档 409 `bot_archived`|
+|POST|`/api/v1/bots/{id}/recap/run`|立即回顾一次，返回 `BotRecapRun`；已归档 409 `bot_archived`|
+
+三者对 Bot 的 `oryn` 工具 deny。`BotSuggestionKind` 加 `recap`。
+
+### Web
+
+- 主线转录里 `post_recap` 是发言，渲染成回顾卡（参数流式到达时逐步显示，结果到后用 `details.content` 里的建议 id 接上「开始」「不要了」）；两种回顾头行收进幕后，活动行各一句。右栏时间线取 `headline` 作这一回合的结果句。
+- 「设置 → Bots」详情页的每日回顾卡；右栏「预定任务」列出下次回顾；`recap` 建议标「来自每日回顾」。查询随 `attention.changed` 失效。

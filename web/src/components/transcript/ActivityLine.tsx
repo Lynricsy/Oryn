@@ -47,12 +47,15 @@ export function ThreadChip({
 	threadId,
 	title = "",
 	state,
+	className = LINK_CHIP,
 }: {
 	threadId: string;
 	/** 索引里没有该线程时的标题快照 */
 	title?: string;
 	/** 索引里没有该线程时的状态快照 */
 	state?: string;
+	/** chip 外形（回顾卡用更安静的一种） */
+	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
@@ -65,7 +68,7 @@ export function ThreadChip({
 		<Link
 			to={`/t/${threadId}`}
 			data-thread-chip={threadId}
-			className={LINK_CHIP}
+			className={className}
 		>
 			{now && (
 				<ThreadStateIcon

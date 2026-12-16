@@ -6939,6 +6939,68 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BotPatrol' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/recap:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: getBotRecap
+      summary: Bot 的每日回顾（M54：到点按时间窗汇总它的工作，有活动才投进主线写成回顾；主人专用）
+      description: |
+        `runs` 是最近 10 次运行（新的在前）。对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 回顾的设置与最近的运行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotRecap' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [spaces]
+      operationId: putBotRecap
+      summary: 设置 Bot 的每日回顾（开关、时间、哪几天、时区）
+      description: |
+        打开或改时间后按新设置重算下次到点；关闭时清掉下次到点，在途的运行不受影响。`days` 是位图（周一 = 1 … 周日 = 64，
+        31 = 工作日，127 = 每天）。时区不认识 → 400 `invalid_timezone`；`minute` 或 `days` 越界 → 400 `invalid`；
+        已归档的 Bot → 409 `bot_archived`。对 Bot 的 `oryn` 工具 deny。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotRecapInput' }
+      responses:
+        '200':
+          description: 写入后的回顾
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotRecap' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/recap/run:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: runBotRecap
+      summary: 现在回顾一次（不看开关，不改下次到点）
+      description: |
+        立即按时间窗采集：没有活动记 `skipped`（`no_activity`）、不调模型；上一次还在 `queued` 时记 `skipped`
+        （`previous_queued`）；否则记 `queued` 并投进主线，之后由 `post_recap` 记为 `delivered`。返回这次运行。
+        已归档的 Bot → 409 `bot_archived`。对 Bot 的 `oryn` 工具 deny。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 这次运行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotRecapRun' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/suggestions/{sid}/start:
     parameters:
       - $ref: '#/components/parameters/BotIdPath'
@@ -18579,8 +18641,9 @@ components:
         建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
         线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
         在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
-      enum: [ci_failed, pr_ready, thread_error, thread_stuck, schedule_failed, item_stale, bot]
-      x-enum-varnames: [SuggestionCIFailed, SuggestionPRReady, SuggestionThreadError, SuggestionThreadStuck, SuggestionScheduleFailed, SuggestionItemStale, SuggestionBot]
+        `recap` 每日回顾里的下一步（M54：由回顾那一段的 `post_recap` 写出，每次回顾至多 3 张，新回顾取代旧的）
+      enum: [ci_failed, pr_ready, thread_error, thread_stuck, schedule_failed, item_stale, bot, recap]
+      x-enum-varnames: [SuggestionCIFailed, SuggestionPRReady, SuggestionThreadError, SuggestionThreadStuck, SuggestionScheduleFailed, SuggestionItemStale, SuggestionBot, SuggestionRecap]
     BotSuggestionStatus:
       type: string
       enum: [open, accepted, dismissed, expired]
@@ -18648,6 +18711,116 @@ components:
       required: [daily]
       properties:
         daily: { type: integer, nullable: true, minimum: 0, maximum: 20, description: 'null = 回到默认' }
+    BotRecapInput:
+      type: object
+      required: [enabled, minute, days, timezone]
+      properties:
+        enabled: { type: boolean }
+        minute: { type: integer, minimum: 0, maximum: 1439, description: 本地时间的分钟数（540 = 09:00） }
+        days: { type: integer, minimum: 1, maximum: 127, description: 位图：周一 = 1 … 周日 = 64 }
+        timezone: { type: string, description: IANA 时区 }
+    BotRecap:
+      type: object
+      required: [enabled, minute, days, timezone, runs]
+      properties:
+        enabled: { type: boolean }
+        minute: { type: integer, description: 本地时间的分钟数 }
+        days: { type: integer, description: 位图：周一 = 1 … 周日 = 64 }
+        timezone: { type: string }
+        nextAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 下次到点；关着或已归档时省略
+        runs:
+          type: array
+          description: 最近 10 次运行，新的在前
+          items: { $ref: '#/components/schemas/BotRecapRun' }
+    BotRecapRunStatus:
+      type: string
+      description: |
+        `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
+        没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
+        `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+      enum: [queued, delivered, skipped, silent, failed]
+      x-enum-varnames: [RecapQueued, RecapDelivered, RecapSkipped, RecapSilent, RecapFailed]
+    BotRecapRun:
+      type: object
+      required: [id, botId, trigger, windowStart, windowEnd, status, createdAt]
+      properties:
+        id: { type: string, description: '`brr_…`' }
+        botId: { $ref: '#/components/schemas/BotId' }
+        trigger:
+          type: string
+          enum: [schedule, manual]
+          x-enum-varnames: [RecapTriggerSchedule, RecapTriggerManual]
+        windowStart: { $ref: '#/components/schemas/TimestampMs' }
+        windowEnd: { $ref: '#/components/schemas/TimestampMs' }
+        status: { $ref: '#/components/schemas/BotRecapRunStatus' }
+        reason: { type: string, description: 'skipped / failed 的原因；其余省略' }
+        content: { $ref: '#/components/schemas/RecapContent' }
+        mainMessageId: { type: string, description: 'delivered 时是写进主线的那条消息（`mmsg_…`）' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        deliveredAt: { $ref: '#/components/schemas/TimestampMs' }
+        seenAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 送达后主人第一次打开这条主线的时刻
+    RecapContent:
+      type: object
+      description: |
+        回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
+        `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
+      required: [headline]
+      properties:
+        headline: { type: string, description: 一句话总览（≤120 字） }
+        done:
+          type: array
+          maxItems: 6
+          items: { $ref: '#/components/schemas/RecapLine' }
+        open:
+          type: array
+          maxItems: 6
+          items: { $ref: '#/components/schemas/RecapOpenLine' }
+        next:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/RecapNext' }
+    RecapLine:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, description: ≤160 字 }
+        refs:
+          type: array
+          items: { type: string }
+    RecapOpenLine:
+      type: object
+      required: [text, state]
+      properties:
+        text: { type: string, description: ≤160 字 }
+        state:
+          type: string
+          enum: [running, waiting_owner, blocked, error]
+          x-enum-varnames: [RecapOpenRunning, RecapOpenWaitingOwner, RecapOpenBlocked, RecapOpenError]
+        refs:
+          type: array
+          items: { type: string }
+    RecapNext:
+      type: object
+      required: [title, why, refs]
+      properties:
+        title: { type: string, description: ≤80 字 }
+        why: { type: string, description: ≤300 字 }
+        ask: { type: string, description: '有它时写成一张建议卡（≤2000 字，点「开始」投回主线）' }
+        suggestionId:
+          type: string
+          description: |
+            控制面写出的建议卡（`bsg_…`）；只出现在 `BotRecapRun.content` 与 `post_recap` 结果的 `details.content` 里，
+            没有 `ask`、建议被挡（30 天内不要过的同一件事）或 Bot 已归档时省略
+        refs:
+          type: array
+          minItems: 1
+          items: { type: string }
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）

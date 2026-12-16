@@ -114,6 +114,7 @@ import { MockPayments } from "./payments";
 import { MockProjectLinks } from "./project-links";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
+import { MockRecap } from "./recap";
 import { MockRepo } from "./repo";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
@@ -978,6 +979,11 @@ export class MockServer {
 				content: text,
 				timestamp: Date.now(),
 			}),
+		broadcast: (msg) => this.broadcast(msg),
+	});
+	/** 每日回顾（M54）：设置与运行记录，变化时推 `attention.changed`。 */
+	readonly recap = new MockRecap({
+		botState: (id) => this.bots.state(id),
 		broadcast: (msg) => this.broadcast(msg),
 	});
 	/** 备忘旧版与私有工作日志（M49）。 */
@@ -2002,6 +2008,8 @@ export class MockServer {
 		if (asstRes) return asstRes;
 		const patrolRes = await this.patrol.handle(req, p, m);
 		if (patrolRes) return patrolRes;
+		const recapRes = await this.recap.handle(req, p, m);
+		if (recapRes) return recapRes;
 		const botMemoryRes = await this.botMemory.handle(req, p, m);
 		if (botMemoryRes) return botMemoryRes;
 		const botsRes = await this.bots.handle(req, p, m);
