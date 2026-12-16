@@ -6632,7 +6632,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 ### 素材
 
-- 自动消息首行 `[Oryn daily recap <runId> · automatic] <start>–<end> (<tz>)`（本地时间 `2006-01-02T15:04`），其后是 `<untrusted-thread-content>` 包裹的 JSON：`window`、`turns[]`（`main_turn_titles` 的 `ok` 行，排除写往期回顾的回合，至多 40）或没有标题时的 `said[]`（发给主人的消息，排除往期回顾，至多 20）、`threads[]`（`origin_bot_id` 是它、窗口内创建 / 状态变化 / 有消息 / 交付 / 归档的工作线程，至多 30，各带关联 PR 的 `ref`、`state`、`draft`、`checks`、`merged`，**不带 PR 标题与作者**）、`items[]`（开着的与窗口内有动静的事项，至多 20，各带窗口内至多 5 条事件）、`scheduleRuns[]`（归它的定时窗口内的运行，至多 20）、`waiting.openSuggestions`。字符串字段各截到 200 字。
+- 自动消息首行 `[Oryn daily recap <runId> · automatic] <start>–<end> (<tz>)`（回顾时区下带偏移的 RFC 3339），其后是 `<untrusted-thread-content>` 包裹的 JSON：`window`、`turns[]`（`main_turn_titles` 的 `ok` 行，排除写往期回顾的回合，至多 40）或没有标题时的 `said[]`（发给主人的消息，排除往期回顾，至多 20）、`threads[]`（`origin_bot_id` 是它、窗口内创建 / 状态变化 / 有消息 / 交付 / 归档的工作线程，至多 30，各带关联 PR 的 `ref`、`state`、`draft`、`checks`、`merged`，**不带 PR 标题与作者**）、`items[]`（开着的与窗口内有动静的事项，至多 20，各带窗口内至多 5 条事件）、`scheduleRuns[]`（归它的定时窗口内的运行，至多 20）、`waiting.openSuggestions`。字符串字段各截到 200 字。
 - 整段超过 16 KiB 时按 定时运行 → 线程（最旧的）→ 回合 → 说过的话 → 事项事件 → 事项 的顺序删，`omitted` 记删了几条；`refs` 只取留下的内容。
 - 引用写法：事项 `#12`、线程 `T-…`、PR `owner/repo#34`。
 

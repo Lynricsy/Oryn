@@ -70,7 +70,7 @@ func TestRecapDeliveredAsRestrictedTurn(t *testing.T) {
 	require.NoError(t, e.c.PostRecap(e.ctx, bots.PrimaryID, recap.Header{RunID: run, Start: start, End: e.clk.Now(), TZ: "Asia/Shanghai"},
 		json.RawMessage(`{"items":[{"ref":"#1","title":"x"}]}`)))
 	text := waitSent(t, e, fa, sent)
-	assert.True(t, strings.HasPrefix(text, recapHeaderPrefix+run+" · automatic] 2026-11-13T10:00–2026-11-14T10:00 (Asia/Shanghai)\n"), text)
+	assert.True(t, strings.HasPrefix(text, recapHeaderPrefix+run+" · automatic] 2026-11-13T10:00:00+08:00–2026-11-14T10:00:00+08:00 (Asia/Shanghai)\n"), text)
 	assert.Contains(t, text, "<untrusted-thread-content>")
 	starts := e.orbs.Starts(main.ID)
 	require.NotNil(t, starts[len(starts)-1].Variant)

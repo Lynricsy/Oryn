@@ -71,7 +71,8 @@ If nothing in the material deserves the owner's attention, still call post_recap
 
 // PostRecap 实现 recap.Poster：写一行受限的回顾收件并排投递（不改运行状态）。
 func (s *Service) PostRecap(ctx context.Context, botID string, h recap.Header, facts json.RawMessage) error {
-	const layout = "2006-01-02T15:04"
+	// 带偏移的 RFC 3339：Web 按回顾的时区显示，不依赖浏览器所在的时区
+	const layout = time.RFC3339
 	loc, err := time.LoadLocation(h.TZ)
 	if err != nil {
 		loc = time.UTC
