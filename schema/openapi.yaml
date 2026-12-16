@@ -6894,6 +6894,32 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BotPatrol' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/patrol/suggest-limit:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    put:
+      tags: [spaces]
+      operationId: putBotSuggestLimit
+      summary: 设 Bot 自己提建议卡（`suggest_action`）每 24 小时的新建上限（`daily` 为 null 回到默认 3）
+      description: |
+        0 = 不许提；不在 0–20 → 400 `invalid`。不影响已有的建议，也与巡视开关无关。已归档的 Bot → 409 `bot_archived`。
+        对 Bot 的 `oryn` 工具 deny。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotSuggestLimitInput' }
+      responses:
+        '200':
+          description: 写入后的巡视状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotPatrol' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/patrol/run:
     parameters:
       - $ref: '#/components/parameters/BotIdPath'
@@ -18552,9 +18578,9 @@ components:
       description: |
         建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
         线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
-        在做的事项超过 3 天没动静且没有活着的 worker
-      enum: [ci_failed, pr_ready, thread_error, thread_stuck, schedule_failed, item_stale]
-      x-enum-varnames: [SuggestionCIFailed, SuggestionPRReady, SuggestionThreadError, SuggestionThreadStuck, SuggestionScheduleFailed, SuggestionItemStale]
+        在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
+      enum: [ci_failed, pr_ready, thread_error, thread_stuck, schedule_failed, item_stale, bot]
+      x-enum-varnames: [SuggestionCIFailed, SuggestionPRReady, SuggestionThreadError, SuggestionThreadStuck, SuggestionScheduleFailed, SuggestionItemStale, SuggestionBot]
     BotSuggestionStatus:
       type: string
       enum: [open, accepted, dismissed, expired]
@@ -18593,9 +18619,11 @@ components:
         items: { type: integer, description: 没关的事项（planned / working / waiting） }
     BotPatrol:
       type: object
-      required: [on, default, scope, recent]
+      required: [on, default, scope, recent, suggestDaily, suggestDailyDefault]
       properties:
         on: { type: boolean, description: 生效的开关 }
+        suggestDaily: { type: integer, description: 'Bot 自己提建议卡每 24 小时的新建上限（生效值，0–20；0 = 不许提）' }
+        suggestDailyDefault: { type: integer, description: 默认上限（3） }
         default: { type: boolean, description: 这个 Bot 的默认值（专职 Bot 开、主 Bot 关） }
         custom: { type: boolean, description: 主人改过开关（不再跟随默认）；省略 = 跟随默认 }
         lastRunAt: { $ref: '#/components/schemas/TimestampMs' }
@@ -18615,6 +18643,11 @@ components:
           type: boolean
           nullable: true
           description: true / false = 打开 / 关闭；null = 回到默认
+    BotSuggestLimitInput:
+      type: object
+      required: [daily]
+      properties:
+        daily: { type: integer, nullable: true, minimum: 0, maximum: 20, description: 'null = 回到默认' }
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）

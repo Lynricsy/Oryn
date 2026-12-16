@@ -3,13 +3,13 @@
 -- COALESCE(bot_id, 'bot_primary') with the same predicate as ListAttentionSchedules.
 
 -- name: GetBotPatrol :one
-SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at
+SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at, b.suggest_daily
 FROM bots b
 LEFT JOIN bot_patrol_state s ON s.bot_id = b.id
 WHERE b.id = @id;
 
 -- name: ListPatrolBots :many
-SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at
+SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at, b.suggest_daily
 FROM bots b
 LEFT JOIN bot_patrol_state s ON s.bot_id = b.id
 ORDER BY b.id;
@@ -17,6 +17,16 @@ ORDER BY b.id;
 -- NULL = back to the default.
 -- name: SetBotPatrol :execrows
 UPDATE bots SET patrol = sqlc.narg(patrol) WHERE id = @id;
+
+-- NULL = back to the default.
+-- name: SetBotSuggestDaily :execrows
+UPDATE bots SET suggest_daily = sqlc.narg(suggest_daily) WHERE id = @id;
+
+-- name: CountBotAuthoredSuggestions :one
+SELECT COUNT(*) FROM bot_suggestions WHERE bot_id = @bot_id AND kind = 'bot' AND created_at > @since;
+
+-- name: CountOpenBotAuthoredSuggestions :one
+SELECT COUNT(*) FROM bot_suggestions WHERE bot_id = @bot_id AND kind = 'bot' AND status = 'open';
 
 -- name: SetBotPatrolRun :exec
 INSERT INTO bot_patrol_state (bot_id, last_run_at) VALUES (@bot_id, @last_run_at)
@@ -123,6 +133,11 @@ UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at WHERE 
 
 -- name: ExpireBotSuggestions :execrows
 UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at WHERE bot_id = @bot_id AND status = 'open';
+
+-- Rule-made suggestions only: the bot's own proposals outlive a patrol switch-off.
+-- name: ExpirePatrolSuggestions :execrows
+UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at
+WHERE bot_id = @bot_id AND status = 'open' AND kind <> 'bot';
 
 -- name: ExpireOldBotSuggestions :execrows
 UPDATE bot_suggestions SET status = 'expired', resolved_at = @resolved_at WHERE status = 'open' AND created_at <= @before;

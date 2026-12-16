@@ -75,6 +75,24 @@ func (s *Server) PutBotPatrol(w http.ResponseWriter, r *http.Request, id apigen.
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// PutBotSuggestLimit 对应 `PUT bots/{id}/patrol/suggest-limit`：daily 为 null 回到默认。
+func (s *Server) PutBotSuggestLimit(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	svc, ok := s.patrolSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.BotSuggestLimitInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	out, err := svc.SetSuggestDaily(r.Context(), id, in.Daily)
+	if err != nil {
+		writePatrolErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // RunBotPatrol 对应 `POST bots/{id}/patrol/run`（现在看一眼）。
 func (s *Server) RunBotPatrol(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
 	svc, ok := s.patrolSvc(w)

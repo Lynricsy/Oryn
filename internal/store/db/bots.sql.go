@@ -59,7 +59,7 @@ func (q *Queries) EndBotFirstRun(ctx context.Context, arg EndBotFirstRunParams) 
 
 const getBot = `-- name: GetBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots WHERE id = ?1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily FROM bots WHERE id = ?1
 `
 
 // ---------- bots (M44: the primary bot plus special bots) ----------
@@ -87,12 +87,13 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.Patrol,
 		&i.FirstRun,
 		&i.Duties,
+		&i.SuggestDaily,
 	)
 	return i, err
 }
 
 const getBotByShortID = `-- name: GetBotByShortID :one
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots WHERE short_id = CAST(?1 AS TEXT)
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily FROM bots WHERE short_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, error) {
@@ -119,6 +120,7 @@ func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, err
 		&i.Patrol,
 		&i.FirstRun,
 		&i.Duties,
+		&i.SuggestDaily,
 	)
 	return i, err
 }
@@ -193,7 +195,7 @@ func (q *Queries) GetMainMessageByToolCall(ctx context.Context, arg GetMainMessa
 
 const getPrimaryBot = `-- name: GetPrimaryBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots WHERE is_primary = 1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily FROM bots WHERE is_primary = 1
 `
 
 // Bots (M41): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
@@ -221,6 +223,7 @@ func (q *Queries) GetPrimaryBot(ctx context.Context) (Bot, error) {
 		&i.Patrol,
 		&i.FirstRun,
 		&i.Duties,
+		&i.SuggestDaily,
 	)
 	return i, err
 }
@@ -381,7 +384,7 @@ func (q *Queries) ListBotSkillVersions(ctx context.Context, arg ListBotSkillVers
 }
 
 const listBots = `-- name: ListBots :many
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties FROM bots
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily FROM bots
 WHERE CAST(?1 AS BOOLEAN) OR archived_at IS NULL
 ORDER BY is_primary DESC, created_at, id
 `
@@ -417,6 +420,7 @@ func (q *Queries) ListBots(ctx context.Context, includeArchived bool) ([]Bot, er
 			&i.Patrol,
 			&i.FirstRun,
 			&i.Duties,
+			&i.SuggestDaily,
 		); err != nil {
 			return nil, err
 		}

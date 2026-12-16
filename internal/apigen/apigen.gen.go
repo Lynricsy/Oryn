@@ -1363,6 +1363,7 @@ func (e BotSkillSummaryCreatedBy) Valid() bool {
 
 // Defines values for BotSuggestionKind.
 const (
+	SuggestionBot            BotSuggestionKind = "bot"
 	SuggestionCIFailed       BotSuggestionKind = "ci_failed"
 	SuggestionItemStale      BotSuggestionKind = "item_stale"
 	SuggestionPRReady        BotSuggestionKind = "pr_ready"
@@ -1374,6 +1375,8 @@ const (
 // Valid indicates whether the value is a known member of the BotSuggestionKind enum.
 func (e BotSuggestionKind) Valid() bool {
 	switch e {
+	case SuggestionBot:
+		return true
 	case SuggestionCIFailed:
 		return true
 	case SuggestionItemStale:
@@ -9382,7 +9385,7 @@ type AttentionUpcoming struct {
 
 	// KindDetail 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
 	// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
-	// 在做的事项超过 3 天没动静且没有活着的 worker
+	// 在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
 	KindDetail *BotSuggestionKind `json:"kindDetail,omitempty"`
 
 	// Label `trigger`：`issue_labeled` 等待的标签
@@ -10110,6 +10113,12 @@ type BotPatrol struct {
 
 	// Scope 巡视看得到的范围（任一大于 0 才跑）
 	Scope BotPatrolScope `json:"scope"`
+
+	// SuggestDaily Bot 自己提建议卡每 24 小时的新建上限（生效值，0–20；0 = 不许提）
+	SuggestDaily int `json:"suggestDaily"`
+
+	// SuggestDailyDefault 默认上限（3）
+	SuggestDailyDefault int `json:"suggestDailyDefault"`
 }
 
 // BotPatrolInput defines model for BotPatrolInput.
@@ -10354,6 +10363,12 @@ type BotSkillSummary struct {
 // BotSkillSummaryCreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
 type BotSkillSummaryCreatedBy string
 
+// BotSuggestLimitInput defines model for BotSuggestLimitInput.
+type BotSuggestLimitInput struct {
+	// Daily null = 回到默认
+	Daily *int `json:"daily"`
+}
+
 // BotSuggestion 巡视建议（M49）。open 3 天后或条件不再成立时过期；不要了的同一件事 30 天内不再提
 type BotSuggestion struct {
 	// Ask 点「开始」时投进 Bot 主线的请求全文（≤2000 字）
@@ -10373,7 +10388,7 @@ type BotSuggestion struct {
 
 	// Kind 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
 	// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
-	// 在做的事项超过 3 天没动静且没有活着的 worker
+	// 在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
 	Kind BotSuggestionKind `json:"kind"`
 
 	// Link PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略
@@ -10400,7 +10415,7 @@ type BotSuggestion struct {
 
 // BotSuggestionKind 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
 // 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
-// 在做的事项超过 3 天没动静且没有活着的 worker
+// 在做的事项超过 3 天没动静且没有活着的 worker；`bot` Bot 自己提的（标题、理由与请求全文都由模型写，已截断与脱敏）
 type BotSuggestionKind string
 
 // BotSuggestionStatus defines model for BotSuggestionStatus.
@@ -23579,6 +23594,9 @@ type RestoreBotNotesJSONRequestBody = BotNotesRestore
 // PutBotPatrolJSONRequestBody defines body for PutBotPatrol for application/json ContentType.
 type PutBotPatrolJSONRequestBody = BotPatrolInput
 
+// PutBotSuggestLimitJSONRequestBody defines body for PutBotSuggestLimit for application/json ContentType.
+type PutBotSuggestLimitJSONRequestBody = BotSuggestLimitInput
+
 // CreateBoxJSONRequestBody defines body for CreateBox for application/json ContentType.
 type CreateBoxJSONRequestBody = CreateBoxRequest
 
@@ -27541,6 +27559,9 @@ type ServerInterface interface {
 	// RunBotPatrol 现在看一眼：立即跑一轮巡视（不等 30 分钟）
 	// (POST /api/v1/bots/{id}/patrol/run)
 	RunBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotSuggestLimit 设 Bot 自己提建议卡（`suggest_action`）每 24 小时的新建上限（`daily` 为 null 回到默认 3）
+	// (PUT /api/v1/bots/{id}/patrol/suggest-limit)
+	PutBotSuggestLimit(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// GetBotReach 这个 Bot 能碰到什么（M48，只读；主人专用）
 	// (GET /api/v1/bots/{id}/reach)
 	GetBotReach(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -29725,6 +29746,12 @@ func (_ Unimplemented) PutBotPatrol(w http.ResponseWriter, r *http.Request, id B
 // RunBotPatrol 现在看一眼：立即跑一轮巡视（不等 30 分钟）
 // (POST /api/v1/bots/{id}/patrol/run)
 func (_ Unimplemented) RunBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotSuggestLimit 设 Bot 自己提建议卡（`suggest_action`）每 24 小时的新建上限（`daily` 为 null 回到默认 3）
+// (PUT /api/v1/bots/{id}/patrol/suggest-limit)
+func (_ Unimplemented) PutBotSuggestLimit(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -36257,6 +36284,32 @@ func (siw *ServerInterfaceWrapper) RunBotPatrol(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RunBotPatrol(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotSuggestLimit operation middleware
+func (siw *ServerInterfaceWrapper) PutBotSuggestLimit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotSuggestLimit(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -50077,6 +50130,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/patrol", wrapper.PutBotPatrol)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/patrol/suggest-limit", wrapper.PutBotSuggestLimit)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/patrol/run", wrapper.RunBotPatrol)

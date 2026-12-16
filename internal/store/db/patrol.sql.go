@@ -9,6 +9,33 @@ import (
 	"context"
 )
 
+const countBotAuthoredSuggestions = `-- name: CountBotAuthoredSuggestions :one
+SELECT COUNT(*) FROM bot_suggestions WHERE bot_id = ?1 AND kind = 'bot' AND created_at > ?2
+`
+
+type CountBotAuthoredSuggestionsParams struct {
+	BotID string `json:"botId"`
+	Since int64  `json:"since"`
+}
+
+func (q *Queries) CountBotAuthoredSuggestions(ctx context.Context, arg CountBotAuthoredSuggestionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countBotAuthoredSuggestions, arg.BotID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOpenBotAuthoredSuggestions = `-- name: CountOpenBotAuthoredSuggestions :one
+SELECT COUNT(*) FROM bot_suggestions WHERE bot_id = ?1 AND kind = 'bot' AND status = 'open'
+`
+
+func (q *Queries) CountOpenBotAuthoredSuggestions(ctx context.Context, botID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOpenBotAuthoredSuggestions, botID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteOldBotSuggestions = `-- name: DeleteOldBotSuggestions :execrows
 DELETE FROM bot_suggestions
 WHERE (status = 'dismissed' AND resolved_at < ?1)
@@ -79,20 +106,40 @@ func (q *Queries) ExpireOldBotSuggestions(ctx context.Context, arg ExpireOldBotS
 	return result.RowsAffected()
 }
 
+const expirePatrolSuggestions = `-- name: ExpirePatrolSuggestions :execrows
+UPDATE bot_suggestions SET status = 'expired', resolved_at = ?1
+WHERE bot_id = ?2 AND status = 'open' AND kind <> 'bot'
+`
+
+type ExpirePatrolSuggestionsParams struct {
+	ResolvedAt *int64 `json:"resolvedAt"`
+	BotID      string `json:"botId"`
+}
+
+// Rule-made suggestions only: the bot's own proposals outlive a patrol switch-off.
+func (q *Queries) ExpirePatrolSuggestions(ctx context.Context, arg ExpirePatrolSuggestionsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expirePatrolSuggestions, arg.ResolvedAt, arg.BotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getBotPatrol = `-- name: GetBotPatrol :one
 
-SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at
+SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at, b.suggest_daily
 FROM bots b
 LEFT JOIN bot_patrol_state s ON s.bot_id = b.id
 WHERE b.id = ?1
 `
 
 type GetBotPatrolRow struct {
-	ID         string `json:"id"`
-	IsPrimary  int64  `json:"isPrimary"`
-	Patrol     *int64 `json:"patrol"`
-	ArchivedAt *int64 `json:"archivedAt"`
-	LastRunAt  *int64 `json:"lastRunAt"`
+	ID           string `json:"id"`
+	IsPrimary    int64  `json:"isPrimary"`
+	Patrol       *int64 `json:"patrol"`
+	ArchivedAt   *int64 `json:"archivedAt"`
+	LastRunAt    *int64 `json:"lastRunAt"`
+	SuggestDaily *int64 `json:"suggestDaily"`
 }
 
 // M49: patrol (internal/patrol). Rule-based candidates from what a bot is responsible for, and the suggestion cards
@@ -107,6 +154,7 @@ func (q *Queries) GetBotPatrol(ctx context.Context, id string) (GetBotPatrolRow,
 		&i.Patrol,
 		&i.ArchivedAt,
 		&i.LastRunAt,
+		&i.SuggestDaily,
 	)
 	return i, err
 }
@@ -295,18 +343,19 @@ func (q *Queries) ListOpenBotSuggestions(ctx context.Context, botID string) ([]B
 }
 
 const listPatrolBots = `-- name: ListPatrolBots :many
-SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at
+SELECT b.id, b.is_primary, b.patrol, b.archived_at, s.last_run_at, b.suggest_daily
 FROM bots b
 LEFT JOIN bot_patrol_state s ON s.bot_id = b.id
 ORDER BY b.id
 `
 
 type ListPatrolBotsRow struct {
-	ID         string `json:"id"`
-	IsPrimary  int64  `json:"isPrimary"`
-	Patrol     *int64 `json:"patrol"`
-	ArchivedAt *int64 `json:"archivedAt"`
-	LastRunAt  *int64 `json:"lastRunAt"`
+	ID           string `json:"id"`
+	IsPrimary    int64  `json:"isPrimary"`
+	Patrol       *int64 `json:"patrol"`
+	ArchivedAt   *int64 `json:"archivedAt"`
+	LastRunAt    *int64 `json:"lastRunAt"`
+	SuggestDaily *int64 `json:"suggestDaily"`
 }
 
 func (q *Queries) ListPatrolBots(ctx context.Context) ([]ListPatrolBotsRow, error) {
@@ -324,6 +373,7 @@ func (q *Queries) ListPatrolBots(ctx context.Context) ([]ListPatrolBotsRow, erro
 			&i.Patrol,
 			&i.ArchivedAt,
 			&i.LastRunAt,
+			&i.SuggestDaily,
 		); err != nil {
 			return nil, err
 		}
@@ -677,4 +727,22 @@ type SetBotPatrolRunParams struct {
 func (q *Queries) SetBotPatrolRun(ctx context.Context, arg SetBotPatrolRunParams) error {
 	_, err := q.db.ExecContext(ctx, setBotPatrolRun, arg.BotID, arg.LastRunAt)
 	return err
+}
+
+const setBotSuggestDaily = `-- name: SetBotSuggestDaily :execrows
+UPDATE bots SET suggest_daily = ?1 WHERE id = ?2
+`
+
+type SetBotSuggestDailyParams struct {
+	SuggestDaily *int64 `json:"suggestDaily"`
+	ID           string `json:"id"`
+}
+
+// NULL = back to the default.
+func (q *Queries) SetBotSuggestDaily(ctx context.Context, arg SetBotSuggestDailyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBotSuggestDaily, arg.SuggestDaily, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
