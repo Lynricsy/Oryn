@@ -93,6 +93,7 @@ describe("omp 扩展 UI 请求方法都已归类", () => {
 				"setWorkingMessage",
 				"setPanel",
 				"customView",
+				"searchSelect",
 			].sort(),
 		);
 	});

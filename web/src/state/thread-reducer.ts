@@ -895,6 +895,9 @@ function handleUiRequest(
 		case "customView":
 			// 扩展自绘视图：只在 terminal_configure.nativeCustom 开启时发出，Oryn 不开启
 			return s;
+		case "searchSelect":
+			// 边输入边查询的选择框：只在 set_ask_dialog{searchSelect: true} 时发出，Oryn 不开启
+			return s;
 		case "set_editor_text":
 			return {
 				...s,

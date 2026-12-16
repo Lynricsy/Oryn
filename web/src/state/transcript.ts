@@ -101,6 +101,8 @@ const HIDDEN_ENTRY_TYPES: Record<string, true> = {
 	custom: true,
 	service_tier_change: true,
 	sampling_change: true,
+	// 会话所在模型预设的记账条目；预设切换带来的模型与思考级别变化另有 model_change / thinking_level_change
+	model_preset: true,
 };
 
 /** 以元信息行显示的条目类型。未归入任何一组的类型也以元信息行显示（标为未知条目）。 */
