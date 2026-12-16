@@ -1157,6 +1157,7 @@ function useViewHost(
 	const known = ctx.view?.answers.get(toolCallId);
 	const submit = ctx.view?.submit;
 	const openFrame = ctx.view?.openFrame;
+	const compose = ctx.view?.compose;
 	const { live, stale } = useMemo(
 		() => partitionViewInFlight(inFlight, known, ended),
 		[inFlight, known, ended],
@@ -1176,8 +1177,9 @@ function useViewHost(
 			awaiting: () => awaiting,
 			submit,
 			openFrame,
+			compose,
 		};
-	}, [isView, live, known, awaiting, submit, openFrame]);
+	}, [isView, live, known, awaiting, submit, openFrame, compose]);
 }
 
 /** 工具卡片：调用参数来自 toolCall 块（或实时帧），结果来自 toolResult 条目（或 tool_execution_end）。 */

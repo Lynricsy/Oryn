@@ -50,6 +50,8 @@ export interface UiViewProps {
 	streaming?: boolean;
 	/** 提交一个块。text 是作答正文（表单用 formatFormAnswer，按钮用其 prompt）。reject 时该块解锁并显示错误。只读页不给。 */
 	onAnswer?: (answer: ViewAnswer, text: string) => Promise<void>;
+	/** 把一段文字填进输入框（compose 按钮用）；只读页不给。 */
+	onCompose?: (text: string) => void;
 }
 
 function CardView({ block }: { block: CardBlock }): ReactNode {
@@ -209,6 +211,7 @@ export function UiView({
 	interactive,
 	streaming = false,
 	onAnswer,
+	onCompose,
 }: UiViewProps): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useMemo<ViewContextValue>(
@@ -218,8 +221,9 @@ export function UiView({
 			interactive: interactive && !!onAnswer,
 			streaming,
 			onAnswer,
+			onCompose,
 		}),
-		[toolCallId, answers, interactive, streaming, onAnswer],
+		[toolCallId, answers, interactive, streaming, onAnswer, onCompose],
 	);
 	return (
 		<ViewContext.Provider value={ctx}>

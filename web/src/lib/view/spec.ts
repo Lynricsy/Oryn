@@ -156,11 +156,21 @@ export interface FormBlock extends BlockBase {
 	fields: FormField[];
 	submitLabel?: string;
 }
-export interface ActionButton {
-	label: string;
-	prompt: string;
-	variant: "primary" | "secondary";
-}
+/** 按钮：`prompt` 点了即发送（`compose` 时改为填进输入框），`link` 在新窗口打开地址。 */
+export type ActionButton =
+	| {
+			kind: "prompt";
+			label: string;
+			prompt: string;
+			compose: boolean;
+			variant: "primary" | "secondary";
+	  }
+	| {
+			kind: "link";
+			label: string;
+			url: string;
+			variant: "primary" | "secondary";
+	  };
 export interface ActionsBlock extends BlockBase {
 	type: "actions";
 	buttons: ActionButton[];
@@ -261,6 +271,8 @@ export const CHOICE_KINDS: Partial<Record<FieldKind, true>> = {
 	multiselect: true,
 	radio: true,
 };
+/** 按钮链接允许的协议。 */
+export const ACTION_PROTOCOLS = ["https:", "mailto:", "tel:"] as const;
 const FIELD_NAME = /^[A-Za-z][\w-]{0,63}$/;
 const IMAGE_SRC = /^(?:https:\/\/|data:image\/)/i;
 
@@ -295,6 +307,20 @@ function arr(v: unknown): unknown[] {
 }
 function clamp(n: number, lo: number, hi: number): number {
 	return Math.min(hi, Math.max(lo, n));
+}
+
+/** 可点击的链接地址：能解析且协议在允许列表里才返回原串，否则视为没有。 */
+export function linkUrl(
+	raw: unknown,
+	protocols: readonly string[],
+): string | undefined {
+	if (typeof raw !== "string" || raw.length === 0 || raw.length > 2000)
+		return undefined;
+	try {
+		return protocols.includes(new URL(raw).protocol) ? raw : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 const POLLUTING_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -592,15 +618,21 @@ function normalizeLeaf(raw: Json, path: string): LeafBlock | null {
 				.flatMap((b): ActionButton[] => {
 					if (!isObj(b)) return [];
 					const label = str(b.label, 200);
+					if (!label) return [];
+					const variant =
+						oneOf(b.variant, ["primary", "secondary"] as const) ?? "secondary";
+					// 有合法链接就是链接按钮（忽略 prompt）；否则看 prompt
+					const url = linkUrl(b.url, ACTION_PROTOCOLS);
+					if (url) return [{ kind: "link", label, url, variant }];
 					const prompt = str(b.prompt, 2000);
-					return label && prompt
+					return prompt
 						? [
 								{
+									kind: "prompt",
 									label,
 									prompt,
-									variant:
-										oneOf(b.variant, ["primary", "secondary"] as const) ??
-										"secondary",
+									compose: b.compose === true,
+									variant,
 								},
 							]
 						: [];

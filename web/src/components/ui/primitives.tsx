@@ -38,12 +38,14 @@ import { Floating } from "./Floating";
 import { Icon, type IconName } from "./icons";
 import { OrbBead } from "./OrbBead";
 
-type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger";
+type Variant = "primary" | "accent" | "secondary" | "soft" | "ghost" | "danger";
 
 const VARIANT: Record<Variant, string> = {
 	primary: "bg-ink text-ink-fg shadow-xs hover:opacity-90",
 	accent: "bg-accent text-accent-fg shadow-xs hover:brightness-110",
 	secondary: "border border-border bg-panel text-fg shadow-xs hover:bg-hover",
+	// 淡底无描边：嵌在视图等已有外框的卡片里用
+	soft: "bg-fg/6 text-fg hover:bg-fg/10",
 	ghost: "text-muted hover:bg-hover hover:text-fg",
 	danger: "border border-err/30 bg-err/5 text-err hover:bg-err/10",
 };
@@ -57,6 +59,7 @@ const DISABLED: Record<Variant, string> = {
 		"disabled:bg-inset disabled:text-faint disabled:shadow-none disabled:inset-ring-1 disabled:inset-ring-border",
 	accent: "disabled:opacity-50",
 	secondary: "disabled:opacity-50",
+	soft: "disabled:opacity-50",
 	ghost: "disabled:opacity-50",
 	danger: "disabled:opacity-50",
 };
@@ -67,6 +70,17 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 	icon?: IconName;
 }
 
+/** 按钮的类名（不含调用方的 className）：给外观要与按钮一致的链接等元素复用。 */
+export function buttonClass(
+	variant: Variant = "secondary",
+	size: "sm" | "md" = "md",
+): string {
+	const sz =
+		size === "sm" ? "h-7 px-2.5 text-xs gap-1" : "h-8 px-3 text-sm gap-1.5";
+	// 按钮高度固定，文字换行只会溢出；中文在任意两字之间都可断行，不禁止换行时 flex 行里的按钮会被挤成一字一行
+	return `inline-flex select-none items-center justify-center whitespace-nowrap rounded-[10px] font-medium transition-[background-color,box-shadow,scale,color] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none ${sz} ${VARIANT[variant]} ${DISABLED[variant]}`;
+}
+
 export function Button({
 	variant = "secondary",
 	size = "md",
@@ -75,13 +89,10 @@ export function Button({
 	children,
 	...rest
 }: ButtonProps) {
-	const sz =
-		size === "sm" ? "h-7 px-2.5 text-xs gap-1" : "h-8 px-3 text-sm gap-1.5";
 	return (
 		<button
 			type="button"
-			// 按钮高度固定，文字换行只会溢出；中文在任意两字之间都可断行，不禁止换行时 flex 行里的按钮会被挤成一字一行
-			className={`inline-flex select-none items-center justify-center whitespace-nowrap rounded-[10px] font-medium transition-[background-color,box-shadow,scale,color] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none ${sz} ${VARIANT[variant]} ${DISABLED[variant]} ${className}`}
+			className={`${buttonClass(variant, size)} ${className}`}
 			{...rest}
 		>
 			{icon && <Icon name={icon} size={size === "sm" ? 13 : 15} />}

@@ -102,6 +102,54 @@ describe("normalizeUiSpec", () => {
 		expect(paths(interactiveBlocks(spec?.blocks ?? []))).toEqual(["0", "1.0"]);
 	});
 
+	it("按钮：合法链接成为链接按钮，非法链接按没有处理，compose 进 prompt 按钮", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{
+					type: "actions",
+					buttons: [
+						{ label: "网", url: "https://example.com/a", prompt: "忽略" },
+						{ label: "信", url: "mailto:a@example.com" },
+						{ label: "电", url: "tel:+8610" },
+						{ label: "脚", url: "javascript:alert(1)", prompt: "退成发送" },
+						{ label: "明", url: "http://example.com" },
+						{ label: "改", url: 42, prompt: "草稿", compose: true },
+					],
+				},
+			],
+		});
+		const block = spec?.blocks[0];
+		expect(block?.type === "actions" ? block.buttons : []).toEqual([
+			{
+				kind: "link",
+				label: "网",
+				url: "https://example.com/a",
+				variant: "secondary",
+			},
+			{
+				kind: "link",
+				label: "信",
+				url: "mailto:a@example.com",
+				variant: "secondary",
+			},
+			{ kind: "link", label: "电", url: "tel:+8610", variant: "secondary" },
+			{
+				kind: "prompt",
+				label: "脚",
+				prompt: "退成发送",
+				compose: false,
+				variant: "secondary",
+			},
+			{
+				kind: "prompt",
+				label: "改",
+				prompt: "草稿",
+				compose: true,
+				variant: "secondary",
+			},
+		]);
+	});
+
 	it("选择题没给选项时退成文本框，表单仍可作答", () => {
 		const spec = normalizeUiSpec({
 			blocks: [

@@ -143,6 +143,8 @@ export interface ViewHost {
 	submit?(toolCallId: string, answer: ViewAnswer, text: string): Promise<void>;
 	/** 申请 HTML 视图帧，返回帧根地址；`fresh` = 旧帧失效，重新申请。 */
 	openFrame?(toolCallId: string, fresh?: boolean): Promise<string>;
+	/** 把一段文字填进输入框（不发送）。只读页不提供。 */
+	compose?(text: string): void;
 }
 
 /** `ToolRenderHost.AgentAvatar` 的参数。 */

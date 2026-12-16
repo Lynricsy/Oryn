@@ -11,6 +11,8 @@ export interface ViewContextValue {
 	/** 参数仍在流式：chart 与 svg 只显示骨架。 */
 	streaming: boolean;
 	onAnswer?: (answer: ViewAnswer, text: string) => Promise<void>;
+	/** 把一段文字填进输入框（compose 按钮用）；只读页不给。 */
+	onCompose?: (text: string) => void;
 }
 
 export const ViewContext = createContext<ViewContextValue>({

@@ -59,6 +59,8 @@ export interface TranscriptViewHost {
 	submit?(toolCallId: string, answer: ViewAnswer, text: string): Promise<void>;
 	/** 申请 HTML 视图帧。 */
 	openFrame?(toolCallId: string, fresh?: boolean): Promise<string>;
+	/** 把一段文字填进输入框（不发送）；只读页不给。 */
+	compose?(text: string): void;
 }
 
 export const TranscriptContext = createContext<TranscriptContextValue | null>(

@@ -340,6 +340,57 @@ describe("UiView 按钮组", () => {
 		expect(onAnswer).toHaveBeenCalledTimes(1);
 	});
 
+	it("链接按钮在新窗口打开，不作答也不锁定", () => {
+		const onAnswer = vi.fn(async () => {});
+		renderView(
+			{
+				blocks: [
+					{
+						type: "actions",
+						buttons: [
+							{ label: "清单", url: "https://example.com/r" },
+							{ label: "好", prompt: "就这么办" },
+						],
+					},
+				],
+			},
+			{ onAnswer },
+		);
+		const link = screen.getByRole("link", { name: /清单/ });
+		expect(link).toHaveAttribute("target", "_blank");
+		expect(link).toHaveAttribute("href", "https://example.com/r");
+		fireEvent.click(link);
+		expect(onAnswer).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "好" })).toBeEnabled();
+	});
+
+	it("compose 按钮把 prompt 填进输入框，不作答、不锁定；没有 onCompose 时禁用", () => {
+		const raw = {
+			blocks: [
+				{
+					type: "actions",
+					buttons: [
+						{ label: "改一下", prompt: "推迟到明天，", compose: true },
+						{ label: "好", prompt: "就这么办" },
+					],
+				},
+			],
+		};
+		const onAnswer = vi.fn(async () => {});
+		const onCompose = vi.fn();
+		const { unmount } = renderView(raw, { onAnswer, onCompose });
+		fireEvent.click(screen.getByRole("button", { name: "改一下" }));
+		expect(onCompose).toHaveBeenCalledWith("推迟到明天，");
+		expect(onAnswer).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "好" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "好" })).not.toHaveAttribute(
+			"aria-pressed",
+		);
+		unmount();
+		renderView(raw, { onAnswer });
+		expect(screen.getByRole("button", { name: "改一下" })).toBeDisabled();
+	});
+
 	it("answers 里已有作答时显示选中的按钮", () => {
 		const answers = new Map<string, ViewAnswer>([
 			["0", { block: "0", kind: "action", choice: 0 }],

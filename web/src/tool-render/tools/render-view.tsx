@@ -36,6 +36,8 @@ interface ViewCall {
 	awaiting: boolean;
 	interactive: boolean;
 	onAnswer?: (answer: ViewAnswer, text: string) => Promise<void>;
+	/** 把一段文字填进输入框（compose 按钮）。 */
+	onCompose?: (text: string) => void;
 	/** 不是只读页（宿主能提交作答）。 */
 	owner: boolean;
 }
@@ -61,6 +63,7 @@ function viewCall(p: ToolInlineProps): ViewCall {
 			canAnswer && submit
 				? (answer, text) => submit(p.toolCallId, answer, text)
 				: undefined,
+		onCompose: host?.compose,
 		owner: submit !== undefined,
 	};
 }
@@ -133,6 +136,7 @@ function RenderUiInline(p: ToolInlineProps): ReactNode {
 				interactive={call.interactive}
 				streaming={p.streaming}
 				onAnswer={call.onAnswer}
+				onCompose={call.onCompose}
 			/>
 			{call.awaiting && call.interactive && <AwaitNote />}
 		</div>
