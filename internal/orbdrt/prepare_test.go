@@ -169,6 +169,33 @@ func TestPrepareIdentity(t *testing.T) {
 	require.True(t, res.OK, "%+v", res)
 }
 
+// 合并进来的他人历史（同步上游）既不查作者，也不改写信息；分支自己的提交与合并提交照常检查。
+func TestPrepareMergedHistory(t *testing.T) {
+	r := newPrepRepo(t)
+	other := []string{"GIT_AUTHOR_NAME=Upstream Dev", "GIT_AUTHOR_EMAIL=dev@upstream.example",
+		"GIT_COMMITTER_NAME=Upstream Dev", "GIT_COMMITTER_EMAIL=dev@upstream.example"}
+	r.git("checkout", "-q", "-b", "upstream", "origin/main")
+	foreign := r.commit("up.txt", `fix: upstream\n\nbody`, other...)
+	r.git("checkout", "-q", "feature")
+	r.commit("a.txt", "feat: a")
+	r.git("merge", "-q", "--no-ff", "-m", "merge: sync upstream", "upstream")
+
+	req := r.req(PrepareLevelPush)
+	req.Identity = &apigen.GitIdentity{Name: "Orb Bot", Email: "bot@example.com"}
+	res := r.run(req)
+	require.True(t, res.OK, "%+v", res)
+	assert.Equal(t, r.git("rev-parse", "HEAD"), res.SHA)
+	assert.Equal(t, foreign, r.git("rev-parse", "HEAD^2"), "merged history must keep its hashes")
+
+	// 分支自己的提交仍须是线程身份。
+	r.commit("b.txt", "feat: b", "GIT_AUTHOR_NAME=Someone Else", "GIT_AUTHOR_EMAIL=else@example.com")
+	res = r.run(req)
+	failedAt(t, res, "author")
+	out := res.Steps[len(res.Steps)-1].Output
+	assert.Contains(t, out, "else@example.com")
+	assert.NotContains(t, out, "dev@upstream.example")
+}
+
 func TestPrepareCheckFailure(t *testing.T) {
 	r := newPrepRepo(t)
 	r.commit("a.txt", "feat: a")
