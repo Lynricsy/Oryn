@@ -1170,7 +1170,7 @@ Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这�
 |`requireClosingRef`|PR 正文必须含 `Fixes\|Closes\|Resolves #N`|
 |`fixCmd` / `checkCmd` / `testCmd`|`github_prepare` 执行的修复、检查、测试命令（时限依次为 600、600、3600 秒）|
 
-`github_prepare` 在线程工作目录里按顺序检查：HEAD 不是 detached；当前分支不是默认分支（发布线程例外）；`origin/<默认分支>..HEAD` 非空；把提交信息里的字面量 `\n` 改写为真换行（只改信息，tree 不变）；运行修复命令，产生的改动并入 HEAD；工作树干净；区间内每个提交的作者等于线程身份的提交身份；运行检查命令；`level=pr` 时再运行测试命令。全部通过后，orbd 经 ctl `github.prepare.report` 登记这个 SHA。`pr` 级记录同时满足 `push` 级。`skip_checks=true` 只跳过三条命令，必须带 `reason`，产生的记录带 `skipped` 标记，同样放行，并计入审计。
+`github_prepare` 在线程工作目录里按顺序检查：HEAD 不是 detached；当前分支不是默认分支（发布线程例外）；`origin/<默认分支>..HEAD` 非空；把提交信息里的字面量 `\n` 改写为真换行（只改信息，tree 不变）；运行修复命令，产生的改动并入 HEAD；工作树干净；区间内每个提交的作者等于线程身份的提交身份；运行检查命令；`level=pr` 时再运行测试命令。改写信息与核对作者只看 HEAD 的第一父链（分支自己的提交与合并提交本身），合并带进来的他人历史（如同步上游）不查作者、也不改写。全部通过后，orbd 经 ctl `github.prepare.report` 登记这个 SHA。`pr` 级记录同时满足 `push` 级。`skip_checks=true` 只跳过三条命令，必须带 `reason`，产生的记录带 `skipped` 标记，同样放行，并计入审计。
 
 此外还有三项**线程限制**，由建立任务的触发规则决定。出站代理每处理一个写请求都向控制面现查一次（包括推送协商阶段 `info/refs?service=git-receive-pack`），不缓存在 setup 时生成的策略里。现查失败时三项都按开启处理：
 

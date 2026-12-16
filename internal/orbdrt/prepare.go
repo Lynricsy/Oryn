@@ -89,6 +89,10 @@ func (p *prepareRun) fail(name, output, format string, args ...any) error {
 //  4. 把区间内提交信息里的字面量 `\n` 改写为真换行（只改信息）；5. 运行修复命令并把产生的改动并入 HEAD；
 //  6. 工作树干净；7. 区间内每个提交的作者等于 Identity；8. 检查命令；9. level=pr 时测试命令。
 //
+// 第 4、7 步的「区间」只取 HEAD 的第一父链（`--first-parent`）：分支自己的提交与合并提交本身。合并带进来的
+// 其他历史（例如同步上游时的第二父及其祖先）早已存在于别处，作者不是线程身份，也不能改写——改写会让它们换成
+// 新哈希，与来源分叉。
+//
 // 第 5 步后固定 HEAD 作为受检提交；结束时分支、HEAD 或工作树与之不符（检查期间被其他写者改动）即失败，
 // 只登记受检提交。
 //
@@ -145,7 +149,7 @@ func (p *prepareRun) run() error {
 	}
 	p.pass("branch", fmt.Sprintf("branch %s, default %s", branch, def))
 
-	// 3. origin/<默认分支>..HEAD 非空。
+	// 3. origin/<默认分支>..HEAD 非空（第一父链为空当且仅当整个区间为空）。
 	rangeSpec := "refs/remotes/origin/" + def + "..HEAD"
 	commits, out, err := p.revList(rangeSpec)
 	if err != nil {
@@ -208,7 +212,7 @@ func (p *prepareRun) run() error {
 
 	// 7. 区间内每个提交的作者等于线程身份（第 4、5 步可能改写了提交，重新列）。
 	if id := p.req.Identity; id != nil {
-		out, err := p.git(nil, "log", "--format=%H%x00%an%x00%ae", "refs/remotes/origin/"+def+".."+head)
+		out, err := p.git(nil, "log", "--first-parent", "--format=%H%x00%an%x00%ae", "refs/remotes/origin/"+def+".."+head)
 		if err != nil {
 			return p.fail("author", out, "git log failed")
 		}
@@ -279,9 +283,9 @@ func (p *prepareRun) defaultBranch() (string, bool) {
 	return "", false
 }
 
-// revList 返回区间内的提交（旧 → 新）。
+// revList 返回区间内 HEAD 第一父链上的提交（旧 → 新）。
 func (p *prepareRun) revList(spec string) ([]string, string, error) {
-	out, err := p.git(nil, "rev-list", "--reverse", spec)
+	out, err := p.git(nil, "rev-list", "--reverse", "--first-parent", spec)
 	if err != nil {
 		return nil, out, err
 	}
