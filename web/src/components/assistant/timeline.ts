@@ -5,7 +5,8 @@
  * - 来源：主人亲发的是 `owner`；自动消息按首行分（定时、运行结果、线程回报、后台研究、GitHub、从建议开始、确认结果、
  *   事项改动、agent 来信、自动续跑）；别的 agent 经 irc 转来的是 `message`；合成消息是 `other`。
  * - 标题：主人那句话的首行；自动来料写来源（定时名、线程标题与状态、运行的定时名……）。
- * - 结果：该回合说给主人的第一句（M41 之后是第一次 `tell_owner`，或兜底送达的那条；之前是回合里最后一段助手正文）的首句；
+ * - 结果：该回合说给主人的第一句（M41 之后是第一次 `tell_owner`（每日回顾是 `post_recap` 的 `headline`），或兜底送达的那条；
+ *   之前是回合里最后一段助手正文）的首句；
  *   没说话时是幕后结构化事件的描述（派出了 3 个线程 · 建了事项 #21）；自动回合一句话没说、也没有事件时是「看过，没有打扰你」；
  *   最后一个回合还在跑时是「正在处理」。
  * - 模型标题：有标题的回合，标题换成模型写的；结果换成模型写的那句（还在跑的回合不换），淡色与否仍按上面的派生规则。
@@ -49,6 +50,7 @@ export type TimelineSource =
 	| "item"
 	| "message"
 	| "resume"
+	| "recap"
 	| "other";
 
 /** 时间线上的一条（一个回合）。 */
@@ -89,6 +91,7 @@ export const TIMELINE_ICON: Record<TimelineSource, IconName> = {
 	item: "checkSquare",
 	message: "chats",
 	resume: "refresh",
+	recap: "newspaper",
 	other: "bolt",
 };
 
@@ -119,6 +122,9 @@ function autoSource(msg: OrynMessage): TimelineSource {
 		case "message":
 		case "resume":
 			return msg.header.kind;
+		case "recap":
+		case "recapPaused":
+			return "recap";
 		default:
 			return "other";
 	}

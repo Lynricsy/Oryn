@@ -198,9 +198,15 @@ describe("建议组", () => {
 	it("链接：只认站内路径与 http(s)", () => {
 		expect(suggestionLink("javascript:alert(1)")).toBeNull();
 		expect(suggestionLink("//evil.example/x")).toBeNull();
-		expect(suggestionLink("https://example.com/a")?.label).toBe("example.com");
-		expect(suggestionLink("https://github.com/o/r/issues/3")?.label).toBe(
-			"o/r#3",
+		expect(suggestionLink("https://example.com/a")).toMatchObject({
+			label: "example.com",
+		});
+		expect(suggestionLink("https://github.com/o/r/issues/3")).toMatchObject({
+			label: "o/r#3",
+		});
+		// 回顾的下一步可以指向站内线程（M54）：渲染成线程 chip，不当成普通站内路径
+		expect(suggestionLink("/t/T-0193a1b2-0000-7000-8000-00000000b003")).toEqual(
+			{ thread: "T-0193a1b2-0000-7000-8000-00000000b003" },
 		);
 	});
 });

@@ -26,6 +26,9 @@
  *   标题只由代码模板拼出，正文是建议的 ask 全文（模板拼出，不算主人原话）
  *   [Oryn item · automatic] The owner changed item #<n> (itm_<action>).   主人改了事项（M49，`internal/coord/item_mail.go`；
  *   新建时为 `created`），正文是改动的 JSON 代码块
+ *   [Oryn daily recap <runId> · automatic] <windowStart>–<windowEnd> (<tz>)   每日回顾的素材（M54，`internal/recap`），
+ *   时间窗是 RFC3339，正文是不带 thread 属性的包裹（素材 JSON）
+ *   [Oryn daily recap paused · automatic] <一句英文说明>   连续 5 次送达都没被看，回顾自动暂停（M54）
  *   <untrusted-thread-content thread="<threadId>">
  *   {"title":"…","outcome":"completed|aborted|error|unknown|needs_input","reply":"…","error":"…","question":"…"}
  *   </untrusted-thread-content>
@@ -39,6 +42,7 @@
  */
 import type { TFunction } from "i18next";
 import type { Thread } from "../api/client";
+import { formatInZone } from "./recap";
 import { parseTitleCard } from "./title";
 
 export type OrynHeader =
@@ -91,6 +95,10 @@ export type OrynHeader =
 	| { kind: "suggestion"; title: string }
 	/** 主人改了（或新建了）事项（M49）：`number` 是事项编号 */
 	| { kind: "item"; number: number; created: boolean }
+	/** 每日回顾的素材（M54）：`start` / `end` 是时间窗（毫秒），`tz` 是设置里的时区 */
+	| { kind: "recap"; runId: string; start: number; end: number; tz: string }
+	/** 每日回顾连续没被看、已自动暂停（M54） */
+	| { kind: "recapPaused" }
 	| { kind: "unknown" };
 
 /** 确认卡的结局；`authorized` 是 MCP 授权卡在主人授权完成后自行收起。 */
@@ -187,6 +195,9 @@ const RESUME_RE =
 const SUGGESTION_RE = /^\[Oryn suggestion · started by owner\](?: (.*))?$/;
 const ITEM_RE =
 	/^\[Oryn item · automatic\] The owner (changed|created) item #(\d+)(?: \(itm_\d+\))?\.$/;
+const RECAP_PAUSED_RE = /^\[Oryn daily recap paused · automatic\]/;
+const RECAP_RE =
+	/^\[Oryn daily recap (\S+) · automatic\] (\S+?)\s*[–—]\s*(\S+) \(([^()]*)\)$/;
 
 /** 确认卡结果首行的结局段 → 结局。 */
 function confirmationOutcome(text: string): ConfirmationOutcome {
@@ -290,6 +301,20 @@ export function parseOrynHeader(line: string): OrynHeader {
 			number: Number(it[2]),
 			created: it[1] === "created",
 		};
+	if (RECAP_PAUSED_RE.test(line)) return { kind: "recapPaused" };
+	const rc = RECAP_RE.exec(line);
+	if (rc) {
+		const start = Date.parse(rc[2] ?? "");
+		const end = Date.parse(rc[3] ?? "");
+		if (Number.isFinite(start) && Number.isFinite(end))
+			return {
+				kind: "recap",
+				runId: rc[1] ?? "",
+				start,
+				end,
+				tz: rc[4] ?? "",
+			};
+	}
 	return { kind: "unknown" };
 }
 
@@ -494,6 +519,7 @@ export function orynTone(msg: OrynMessage): OrynTone {
 				? "err"
 				: "neutral";
 		case "resume":
+		case "recapPaused":
 			return "warn";
 		default:
 			return "neutral";
@@ -602,6 +628,18 @@ export function describeOrynHeader(
 				h.created ? "workItems.header.created" : "workItems.header.changed",
 				{ number: h.number },
 			);
+		case "recap":
+			// 与回顾卡一致：按回顾设置的时区（头行里的）显示
+			return t("oryn.recap", {
+				since: formatInZone(h.start, lang, h.tz, {
+					month: "short",
+					day: "numeric",
+					hour: "2-digit",
+					minute: "2-digit",
+				}),
+			});
+		case "recapPaused":
+			return t("oryn.recapPaused");
 		default:
 			return msg.line;
 	}

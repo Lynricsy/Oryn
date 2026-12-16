@@ -115,6 +115,30 @@ describe("deriveTimeline", () => {
 		});
 	});
 
+	it("每日回顾：来源是 recap，结果是 post_recap 的 headline（视同 tell_owner 的正文）", () => {
+		const e = only([
+			user(
+				"[Oryn daily recap brr_1 · automatic] 2026-12-15T09:00:00+08:00–2026-12-16T09:00:00+08:00 (Asia/Shanghai)\n<untrusted-thread-content>\n{}\n</untrusted-thread-content>",
+				NOON,
+			),
+			reply("", [{ name: "read_thread", arguments: {} }]),
+			reply("", [
+				{
+					name: "post_recap",
+					arguments: {
+						headline: "昨天合了 #141，发布前检查还差一个问题等你回答。",
+						done: [{ text: "合了 #141", refs: ["oryn-demo/webapp#141"] }],
+					},
+				},
+			]),
+		]);
+		expect(e.source).toBe("recap");
+		expect(timelineResult(e, t, "zh-CN", names)).toEqual({
+			text: "昨天合了 #141，发布前检查还差一个问题等你回答。",
+			tone: "said",
+		});
+	});
+
 	it("没说话但幕后有事件：写成活动行的那句描述", () => {
 		const tools: MainlineTools = {
 			result: (id) =>

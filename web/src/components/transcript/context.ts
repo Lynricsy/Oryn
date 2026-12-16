@@ -78,3 +78,9 @@ export function useTranscriptContext(): TranscriptContextValue {
  * 此时 footer 里的 WorkingFooter 不再画「工作中」行，免得两处同时表示同一件事。
  */
 export const AwaitingReplyContext = createContext(false);
+
+/**
+ * 主线折叠行 / 活动行展开后的原始行里（`FoldBody`）：同一次调用已经作为发言显示在外面（如回顾卡），里面只留一行提要，
+ * 不重复整张卡。
+ */
+export const InFoldContext = createContext(false);

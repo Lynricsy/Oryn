@@ -408,6 +408,69 @@ const ACT_TOOLS: MainlineTools = {
 	interrupted: () => false,
 };
 
+describe("foldMainline：每日回顾（M54）", () => {
+	const HEAD =
+		"[Oryn daily recap brr_1 · automatic] 2026-12-15T09:00:00+08:00–2026-12-16T09:00:00+08:00 (Asia/Shanghai)\n<untrusted-thread-content>\n{}\n</untrusted-thread-content>";
+	const recap = (args: JsonRecord) => ({ name: "post_recap", arguments: args });
+	const sp = { since: 0, anchors: new Set<string>() };
+	const noTools: MainlineTools = {
+		result: () => undefined,
+		interrupted: () => false,
+	};
+
+	it("post_recap 是发言：占一条气泡、放原调用块；同一回合其余工具仍收在幕后", () => {
+		const turn = reply(2, "我先看看素材", [
+			{ name: "read_thread", arguments: { threadId: "T-a" } },
+			recap({ headline: "昨天合了两个 PR", done: [] }),
+		]);
+		const rows = foldMainline([at(1, userText(1, HEAD)), turn], sp, noTools);
+		expect(rows.map((r) => r.kind)).toEqual(["fold", "message"]);
+		const fold = rows[0] as MainlineFold;
+		expect(fold.fold).toBe("auto");
+		expect(fold.items.map((it) => it.key)).toEqual(["e1", "e2"]);
+		const bubble = rows[1] as Extract<MainlineRow, { kind: "message" }>;
+		expect(bubble.key).toBe("e2:say:call-2-1");
+		const content = bubble.message.content as JsonRecord[];
+		expect(content).toHaveLength(1);
+		expect(content[0]).toBe(
+			(
+				(turn as Extract<TranscriptItem, { kind: "message" }>).message
+					.content as JsonRecord[]
+			)[2],
+		);
+	});
+
+	it("参数还没到（流式开头）也占气泡位置；出错或被打断的回顾没有送达，整段收成「没有打扰你」", () => {
+		const streaming = {
+			...(reply(2, "", [recap({})]) as Extract<
+				TranscriptItem,
+				{ kind: "message" }
+			>),
+			live: true,
+		};
+		const rows = foldMainline(
+			[at(1, userText(1, HEAD)), streaming],
+			sp,
+			noTools,
+		);
+		expect(rows.map((r) => r.kind)).toEqual(["fold", "message"]);
+		// 在途、调用块就是最后一块：还按流式渲染（不带 endedBlocks）
+		expect(rows[1]).not.toHaveProperty("endedBlocks");
+
+		const failed = reply(2, "", [recap({ headline: "x" })]);
+		for (const tools of [
+			{
+				result: () => ({ isError: true, content: [] }),
+				interrupted: () => false,
+			},
+			{ result: () => undefined, interrupted: () => true },
+		] satisfies MainlineTools[]) {
+			const out = foldMainline([at(1, userText(1, HEAD)), failed], sp, tools);
+			expect(shape(out)).toEqual(["fold:silent"]);
+		}
+	});
+});
+
 describe("foldMainline：活动行（M48）", () => {
 	const userShape = (text: string) =>
 		`user:${JSON.stringify([{ type: "text", text }])}`;

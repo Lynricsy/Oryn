@@ -65,7 +65,9 @@ describe("BotPatrolCard", () => {
 		expect(screen.getByTestId("bot-patrol-default")).toHaveTextContent(
 			"默认：开（专职 Bot）",
 		);
-		expect(screen.getByRole("switch")).toBeChecked();
+		expect(
+			within(screen.getByTestId("bot-patrol")).getByRole("switch"),
+		).toBeChecked();
 		expect(screen.getByTestId("bot-patrol-scope")).toHaveTextContent(
 			/能看到：\d+ 个派出的线程、\d+ 个定时、1 个事项/,
 		);
@@ -83,13 +85,17 @@ describe("BotPatrolCard", () => {
 	it("关掉：开着的建议一并过期、现在看一眼不可点；恢复默认回到开", async () => {
 		mount(M44_IDS.researcher);
 		await screen.findByTestId("bot-patrol");
-		fireEvent.click(screen.getByRole("switch"));
+		fireEvent.click(
+			within(screen.getByTestId("bot-patrol")).getByRole("switch"),
+		);
 		await waitFor(() =>
 			expect(screen.getByTestId("bot-patrol-default")).toHaveTextContent(
 				"你改过",
 			),
 		);
-		expect(screen.getByRole("switch")).not.toBeChecked();
+		expect(
+			within(screen.getByTestId("bot-patrol")).getByRole("switch"),
+		).not.toBeChecked();
 		expect(screen.getByText("现在看一眼").closest("button")).toBeDisabled();
 		expect(
 			server.patrol.suggestions.filter(
@@ -99,7 +105,11 @@ describe("BotPatrolCard", () => {
 		fireEvent.click(
 			within(screen.getByTestId("bot-patrol")).getByText("恢复默认"),
 		);
-		await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+		await waitFor(() =>
+			expect(
+				within(screen.getByTestId("bot-patrol")).getByRole("switch"),
+			).toBeChecked(),
+		);
 		fireEvent.click(screen.getByText("现在看一眼"));
 		await screen.findByText(/看过了/);
 	});

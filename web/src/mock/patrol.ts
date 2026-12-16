@@ -13,9 +13,10 @@
  *   超过 24 小时没动静、定时运行失败）与 3 条处理过的（已开始、不要了、已过期）；研究员上次巡视 12 分钟前。
  *   主 Bot 2 条 open（右栏「需要你」与事项行上的建议）：事项 #9 停滞（站内 `/items/9`，挂到那件在做的事项上）、PR #141 的 CI 没过；
  *   另有 1 条主 Bot 自己提的（`kind: bot`）：把 #141 的迁移测试拆成独立 job。
+ *   M54：主 Bot 今早的每日回顾写出的 2 条（`kind: recap`）：合并 #142、查 #141 的迁移测试超时。
  */
 import type { Schemas, Thread } from "../api/client";
-import { M9_IDS, M44_IDS, NOW } from "./fixtures";
+import { M9_IDS, M44_IDS, M54_RECAP, NOW } from "./fixtures";
 
 type Json = Record<string, unknown>;
 type Suggestion = Schemas["BotSuggestion"];
@@ -186,6 +187,29 @@ function fixtures(): Suggestion[] {
 			createdAt: NOW - 6 * DAY,
 			resolvedAt: NOW - 3 * DAY,
 		},
+		// M54：主 Bot 今早的每日回顾写出的两张建议卡（同主线里回顾卡的「今天建议」）
+		...M54_RECAP.content.next.flatMap((n, i): Suggestion[] => {
+			const id = M54_RECAP.suggestionIds[i];
+			const ref = n.refs[0] ?? "";
+			const pr = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(ref);
+			return id && "ask" in n
+				? [
+						{
+							...primary,
+							id,
+							kind: "recap",
+							title: n.title,
+							why: n.why,
+							ask: n.ask,
+							...(pr
+								? { link: `https://github.com/${pr[1]}/pull/${pr[2]}` }
+								: {}),
+							status: "open",
+							createdAt: M54_RECAP.windowEnd + 2 * MIN,
+						},
+					]
+				: [];
+		}),
 	];
 }
 
@@ -334,7 +358,12 @@ export class MockPatrol {
 			if (!this.on(botId)) {
 				const at = Date.now();
 				for (const s of this.suggestions)
-					if (s.botId === botId && s.status === "open" && s.kind !== "bot") {
+					if (
+						s.botId === botId &&
+						s.status === "open" &&
+						s.kind !== "bot" &&
+						s.kind !== "recap"
+					) {
 						s.status = "expired";
 						s.resolvedAt = at;
 					}

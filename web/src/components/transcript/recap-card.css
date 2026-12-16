@@ -1,0 +1,38 @@
+/* 回顾卡（RecapCard）样式，由 RecapCard.tsx 导入。
+ * 非 Tailwind 文件：颜色只用原始变量。只有三件事：刊头下的双发丝线（一粗一细，日刊的版线）、流式中各段的淡入、
+ * 导语没到时的占位。减少动态时都不动。 */
+.recap-rule {
+	height: 4px;
+	margin: 10px 0 14px;
+	border-top: 1px solid var(--line-strong);
+	border-bottom: 1px solid var(--line);
+}
+
+/* 流式中新出现的段与条目：只动 opacity 与 transform */
+.recap-enter {
+	animation: recap-in 240ms var(--ease) both;
+}
+@keyframes recap-in {
+	from {
+		opacity: 0;
+		transform: translateY(3px);
+	}
+}
+
+.recap-skel {
+	border-radius: 999px;
+	background: var(--inset);
+	animation: recap-pulse 1.6s ease-in-out infinite;
+}
+@keyframes recap-pulse {
+	50% {
+		opacity: 0.5;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.recap-enter,
+	.recap-skel {
+		animation: none;
+	}
+}

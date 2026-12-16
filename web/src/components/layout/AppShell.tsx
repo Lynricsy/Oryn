@@ -45,6 +45,7 @@ import { useLanguageSync } from "../../api/language-queries";
 import { useRealtimeProjectLinksSync } from "../../api/project-links-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
 import { useMe } from "../../api/queries";
+import { useRealtimeRecapSync } from "../../api/recap-queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
 import { useRealtimeRoomsSync } from "../../api/room-queries";
 import { useRealtimeSandboxSync } from "../../api/sandbox-queries";
@@ -402,6 +403,8 @@ function Shell(): ReactNode {
 	useRealtimeRoomsSync();
 	// 事项（M49）：`work_items.changed`、`attention.changed`、被链接线程的状态变化与重连时失效
 	useRealtimeWorkItemsSync();
+	// 每日回顾（M54）：设置或运行变化时服务端推 `attention.changed`，让回顾与巡视（回顾卡上建议的状态）失效
+	useRealtimeRecapSync();
 	// 主线回合标题：`main.turn_title` 就地并进该主线的缓存，重连时全部失效
 	useRealtimeTurnTitlesSync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效

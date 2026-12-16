@@ -17,6 +17,7 @@ import { Link } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import { useBotComputer } from "../../api/bot-queries";
 import { useLiveOrbs } from "../../api/queries";
+import { useBotRecap } from "../../api/recap-queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { useWorkItems } from "../../api/workitem-queries";
 import {
@@ -25,7 +26,12 @@ import {
 	botCards,
 } from "../../lib/attention";
 import { revealBotWorkers } from "../../lib/bot-workers";
-import { botComputerPath, PRIMARY_BOT_ID } from "../../lib/bots";
+import {
+	botComputerPath,
+	botSettingsPath,
+	PRIMARY_BOT_ID,
+} from "../../lib/bots";
+import { RECAP_ANCHOR } from "../../lib/recap";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
 import { WindowControls } from "../layout/WindowControls";
@@ -200,6 +206,7 @@ export function BotSide({
 	const closedItems = useWorkItems(botId, "closed");
 	const openItem = useOpenWorkItem();
 	const timeline = useBotTimeline(threadId);
+	const recap = useBotRecap(botId);
 	const [dialog, setDialog] = useState<SideDialog>(null);
 	const [suggestion, setSuggestion] = useState<AttentionUpcoming | null>(null);
 	// 备忘的草稿放在这里：关掉对话框、收起右栏都不丢
@@ -304,6 +311,7 @@ export function BotSide({
 		closedItems.data !== undefined &&
 		needs === 0 &&
 		scheduled.length === 0 &&
+		!recap.data?.enabled &&
 		paused === 0 &&
 		items === 0 &&
 		timeline.entries.length === 0;
@@ -326,6 +334,16 @@ export function BotSide({
 			/>
 			<BotSideSchedule
 				items={scheduled}
+				recap={
+					recap.data?.enabled
+						? {
+								...(recap.data.nextAt !== undefined
+									? { nextAt: recap.data.nextAt }
+									: {}),
+								href: `${botSettingsPath(botId)}#${RECAP_ANCHOR}`,
+							}
+						: undefined
+				}
 				paused={paused}
 				now={now}
 				primary={primary}

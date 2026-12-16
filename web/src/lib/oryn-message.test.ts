@@ -753,3 +753,66 @@ describe("agent 崩溃后的自动续跑（issue #9）", () => {
 		}
 	});
 });
+
+describe("每日回顾（M54）", () => {
+	const START = "2026-12-15T09:00:00+08:00";
+	const END = "2026-12-16T09:00:00+08:00";
+	const head = `[Oryn daily recap brr_01JDM54RUN0001 · automatic] ${START}–${END} (Asia/Shanghai)`;
+
+	it("首行带 run id、时间窗与时区；正文进 body", () => {
+		expect(parseOrynHeader(head)).toEqual({
+			kind: "recap",
+			runId: "brr_01JDM54RUN0001",
+			start: Date.parse(START),
+			end: Date.parse(END),
+			tz: "Asia/Shanghai",
+		});
+		const m = parseOrynMessage(`${head}\n<untrusted-thread-content>\n{}`);
+		expect(m?.header.kind).toBe("recap");
+	});
+
+	it("时间窗写不出日期 → unknown；暂停通知不论后面的说明都认得出", () => {
+		expect(
+			parseOrynHeader(
+				"[Oryn daily recap brr_1 · automatic] yesterday–today (Asia/Shanghai)",
+			),
+		).toEqual({ kind: "unknown" });
+		expect(
+			parseOrynHeader(
+				"[Oryn daily recap paused · automatic] The owner has not opened the last 5 recaps, so the daily recap is now off.",
+			),
+		).toEqual({ kind: "recapPaused" });
+	});
+
+	it("活动行写「做了每日回顾（覆盖 <起点> 起）」；暂停是 warn", async () => {
+		const m = parseOrynMessage(head);
+		if (!m) throw new Error("不是自动消息");
+		const since = (lang: string) =>
+			new Intl.DateTimeFormat(lang, {
+				month: "short",
+				day: "numeric",
+				hour: "2-digit",
+				minute: "2-digit",
+				timeZone: "Asia/Shanghai",
+			}).format(Date.parse(START));
+		expect(describeOrynHeader(m, t, "zh-CN")).toBe(
+			`做了每日回顾（覆盖 ${since("zh-CN")} 起）`,
+		);
+		const paused = parseOrynMessage(
+			"[Oryn daily recap paused · automatic] Paused after 5 unseen recaps.",
+		);
+		if (!paused) throw new Error("不是自动消息");
+		expect(orynTone(paused)).toBe("warn");
+		expect(describeOrynHeader(paused, t, "zh-CN")).toBe(
+			"每日回顾已自动暂停：连续 5 次没看",
+		);
+		await i18n.changeLanguage("en");
+		try {
+			expect(describeOrynHeader(m, t, "en")).toBe(
+				`Wrote the daily recap (covering since ${since("en")})`,
+			);
+		} finally {
+			await i18n.changeLanguage("zh-CN");
+		}
+	});
+});
