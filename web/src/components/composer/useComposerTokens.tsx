@@ -213,7 +213,9 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		if (!el) return;
 		const synced = () => el.value === hostRef.current.get().text;
 		const onBeforeInput = (e: InputEvent) => {
-			if (e.isComposing || !synced()) return;
+			// 不可取消的（部分安卓输入法）拦不住原生删除：这里改了草稿，原生删除还会再删一次相邻文字。
+			// 交给原生行为，切坏的占位由 onEdit 修补
+			if (e.isComposing || !e.cancelable || !synced()) return;
 			const back =
 				e.inputType.startsWith("delete") && e.inputType.endsWith("Backward");
 			const fwd =

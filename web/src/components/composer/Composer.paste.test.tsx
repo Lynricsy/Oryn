@@ -360,7 +360,7 @@ describe("占位是一个整体", () => {
 		expect([box().selectionStart, box().selectionEnd]).toEqual([0, end]);
 	});
 
-	it("按词删除与手机输入法的删除（只有 beforeinput）碰到占位时整块删", async () => {
+	it("可取消的 beforeinput 按词删除碰到占位时整块删（不发 Backspace keydown 的删除走这里）", async () => {
 		const { start, end } = await withToken();
 		box().setSelectionRange(end, end);
 		const ev = new InputEvent("beforeinput", {
@@ -374,6 +374,27 @@ describe("占位是一个整体", () => {
 		expect(ev.defaultPrevented).toBe(true);
 		expect(box().value).toBe("看  吧");
 		await waitFor(() => expect(box().selectionStart).toBe(start));
+	});
+
+	it("不可取消的 beforeinput 不动草稿，原生删除只删一格后由修补整块删，相邻文字不多删", async () => {
+		const { start, end } = await withToken();
+		box().setSelectionRange(end, end);
+		const ev = new InputEvent("beforeinput", {
+			inputType: "deleteContentBackward",
+			bubbles: true,
+			cancelable: false,
+		});
+		const before = box().value;
+		act(() => {
+			box().dispatchEvent(ev);
+		});
+		expect(box().value).toBe(before);
+		// 随后的原生删除：只删掉占位最后一格
+		fireEvent.change(box(), {
+			target: { value: before.slice(0, end - 1) + before.slice(end) },
+		});
+		expect(box().value).toBe(`${before.slice(0, start)}${before.slice(end)}`);
+		expect(box().value).toBe("看  吧");
 	});
 
 	it("原生编辑切坏占位时修补：删掉残片整块删，插进中间的字挪到占位后面；发送时不留私有区字形", async () => {
