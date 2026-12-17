@@ -6532,7 +6532,7 @@ host_activity_set({ path: string, title: string } | null)
 
 - 发布页（`p-<slug>.<portal_domain>` 或 `<public_url>/p/<slug>/`）的每个 HTML 页面（含查看器页与画布概览页）在 noindex meta 之后补上页面自己没声明的元素（只扫 `<body>` 之前）：没有 `<title>` 时补 `<title><artifact 标题></title>`；没有 rel 以 `icon` 结尾的 `<link>` 时补 `<link rel="icon" href="<发布根>_oryn/icon.svg">` 与 `<link rel="apple-touch-icon" href="<发布根>_oryn/icon.png">`；`og:type` / `og:site_name`（两者都没有时）、`og:title`（artifact 标题）、`og:description`（`<类型> published with Oryn.`，页面有 `description` 时不补）、`og:image`（`<发布根>_oryn/card.png?v=<摘要>`，带尺寸与 alt）、`twitter:card`（页面自己有时不补）。发布根不带授权段，空标题记作 `Untitled`。
 - `GET|HEAD <发布根>_oryn/icon.svg|icon.png`：Oryn 图标（Web 构建产物的 `favicon.svg` / `apple-touch-icon.png`），`Cache-Control: public, max-age=86400`。
-- `GET|HEAD <发布根>_oryn/card.png`：1200×630 PNG。公开发布画上标题、类型（Web page / Canvas / Document / Slides / Spreadsheet / PDF）与发布版本（没有时取更早版本）的缩略图，缓存规则同线程分享卡片，落盘 `<data_dir>/artifacts/cards/<slug>-<摘要>.png`；摘要含缩略图文件名，缩略图出来后换图。访问码与私有发布只回品牌图（`no-store`），不透露标题与内容。发布记录不存在 → 「已不在线上」页并删掉落盘的卡片。
+- `GET|HEAD <发布根>_oryn/card.png`：1200×630 PNG。公开发布画上标题、类型（Web page / Canvas / Document / Slides / Spreadsheet / PDF）与发布版本自己的缩略图（还没有时画类型图标、不用更早版本的图：那些版本从未发布；同时把发布版本补入缩略图队列），缓存规则同线程分享卡片，落盘 `<data_dir>/artifacts/cards/<slug>-<摘要>.png`；摘要含缩略图文件名，缩略图出来后换图。访问码与私有发布只回品牌图（`no-store`），不透露标题与内容。发布记录不存在 → 「已不在线上」页并删掉落盘的卡片。
 - 图标与卡片在访问门之前处理。访问码页带 Oryn 图标与固定的 `og:title = Protected page · Oryn`、品牌卡片，CSP 另放行 `img-src 'self'`。
 
 ### PWA

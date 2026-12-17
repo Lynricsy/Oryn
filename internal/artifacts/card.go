@@ -95,7 +95,9 @@ type cardInfo struct {
 // untitledPage 是空标题的替代文字（公开面固定英文）。
 const untitledPage = "Untitled"
 
-// publicCard 读发布页卡片的内容：标题与类型；公开发布另取发布版本（或更早版本）的缩略图。
+// publicCard 读发布页卡片的内容：标题与类型；公开发布另取发布版本自己的缩略图。Thumbnail 在该版本还没有图时
+// 回落到更早的版本，那些版本从未发布、可能含已删掉的内容，所以只认 served 等于发布版本的图（没有时 Thumbnail 已补入队，
+// 图出来后摘要变、卡片重渲染）。
 func (s *Service) publicCard(ctx context.Context, a Artifact, pub Publication) cardInfo {
 	title := strings.TrimSpace(a.Title)
 	if title == "" {
@@ -103,7 +105,7 @@ func (s *Service) publicCard(ctx context.Context, a Artifact, pub Publication) c
 	}
 	info := cardInfo{Title: title, Kind: kindKey(a)}
 	if pub.Access == AccessPublic {
-		if p, _, err := s.Thumbnail(ctx, a.ID, pub.Version); err == nil {
+		if p, served, err := s.Thumbnail(ctx, a.ID, pub.Version); err == nil && served == pub.Version {
 			info.Thumb, info.thumbPath = filepath.Base(p), p
 		}
 	}

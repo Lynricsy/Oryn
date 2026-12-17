@@ -78,6 +78,29 @@ func TestPublicPreviewGate(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, pubReq(pe, p.Slug, "POST", "/_oryn/card.png", nil).Code)
 }
 
+// 只发布 v2、只有 v1 有缩略图时，卡片不嵌入 v1 的图（v1 从未发布，可能含已删掉的内容）；v2 的图出来后才嵌入。
+func TestPublicPreviewCardNoOlderThumb(t *testing.T) {
+	pe := newPubEnv(t, "localhost")
+	ctx := context.Background()
+	r := &fakeRenderer{}
+	withRenderer(pe.env, r)
+	pe.s.useCards(ctx, r)
+	a := mkPage(t, pe.env, put("index.html", "<p>secret v1</p>"))
+	require.NoError(t, pe.s.ensureThumb(ctx, a.ID, 1))
+	_, err := pe.s.Write(ctx, WriteParams{ID: a.ID, BaseVersion: 1, Files: []FileChange{put("index.html", "<p>v2</p>")}})
+	require.NoError(t, err)
+	p, err := pe.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic})
+	require.NoError(t, err)
+	require.Equal(t, 2, p.Version)
+
+	require.Equal(t, http.StatusOK, pubReq(pe, p.Slug, "GET", "/_oryn/card.png", nil).Code)
+	assert.NotContains(t, string(r.lastJob().HTML), "data:image/jpeg", "不嵌入未发布版本的缩略图")
+
+	require.NoError(t, pe.s.ensureThumb(ctx, a.ID, 2))
+	require.Equal(t, http.StatusOK, pubReq(pe, p.Slug, "GET", "/_oryn/card.png", nil).Code)
+	assert.Contains(t, string(r.lastJob().HTML), "data:image/jpeg", "发布版本有图后嵌入")
+}
+
 // 公开发布的卡片：画上标题、类型与发布版本的缩略图，渲染一次并落盘、ETag 与 304；缩略图出来后摘要变、重渲染；
 // 取消发布后 404 并删掉落盘的卡片。
 func TestPublicPreviewCard(t *testing.T) {
