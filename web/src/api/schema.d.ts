@@ -8416,6 +8416,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/composer-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空） */
+        get: operations["getComposerDraft"];
+        /**
+         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+         * @description `baseRev` 等于当前 `rev` → 写入（`rev` + 1）；内容与当前相同 → 视同已保存；最近一次发送清空了草稿、之后没有别的改动时，
+         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成该设备的冲突副本（每设备最新一份，每线程至多 5 份），`saved` 为 false。
+         *     写入后与新内容相同的冲突副本随之删除。`device` 不合格式、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
+         *     成功后向该线程的订阅者推送 `composer.draft`。
+         */
+        put: operations["putComposerDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 冲突副本 id */
+                conflictId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`） */
+        delete: operations["deleteComposerConflict"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/github": {
         parameters: {
             query?: never;
@@ -15492,6 +15539,53 @@ export interface components {
              */
             deliveredAt?: number;
         };
+        ComposerDraftInput: {
+            /**
+             * Format: int64
+             * @description 这份内容基于的草稿版本
+             */
+            baseRev: number;
+            /** @description 输入框正文（≤ 256 KiB） */
+            text: string;
+            /** @description Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串），服务端不解析 */
+            state: string;
+            /** @description 浏览器本地生成的设备 id */
+            device: string;
+        };
+        ComposerConflict: {
+            id: string;
+            /** @description 被拒保存来自的设备 */
+            device: string;
+            text: string;
+            state: string;
+            /**
+             * Format: int64
+             * @description 被拒的那次保存基于的版本
+             */
+            baseRev: number;
+            /** Format: int64 */
+            createdAt: number;
+        };
+        ComposerDraft: {
+            /**
+             * Format: int64
+             * @description 草稿版本，只增不减（清空也 + 1）
+             */
+            rev: number;
+            text: string;
+            state: string;
+            /** @description 最后写入的设备；没有时省略 */
+            device?: string;
+            /** Format: int64 */
+            updatedAt: number;
+            /** @description 冲突副本，按时间升序 */
+            conflicts: components["schemas"]["ComposerConflict"][];
+        };
+        ComposerDraftSaveResult: {
+            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本 */
+            saved: boolean;
+            draft: components["schemas"]["ComposerDraft"];
+        };
         ThreadDraftList: {
             drafts: components["schemas"]["ThreadDraft"][];
         };
@@ -18383,7 +18477,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -18683,6 +18777,25 @@ export interface components {
              * @enum {string}
              */
             type: "composer.changed";
+        };
+        /**
+         * @description 线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
+         *     `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本。客户端据此重取
+         *     `GET threads/{id}/composer-draft`（自己保存写入的 `saved` 可以跳过）；WS 每次重新 open 后也要自行重取一次
+         */
+        WsServerComposerDraft: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "composer.draft";
+            threadId: components["schemas"]["ThreadId"];
+            /** Format: int64 */
+            rev: number;
+            /** @description 引起变化的设备；删除冲突副本时省略 */
+            device?: string;
+            /** @enum {string} */
+            cause: "saved" | "conflict" | "sent" | "restored" | "dismissed";
         };
         /** @description M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerAssistantIdentityChanged: {
@@ -33324,6 +33437,79 @@ export interface operations {
                 entryId: components["parameters"]["DraftEntryIdPath"];
                 /** @description 块键 `<contentIndex>.<ordinal>` */
                 block: components["parameters"]["DraftBlockPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComposerDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 草稿 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerDraft"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putComposerDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerDraftInput"];
+            };
+        };
+        responses: {
+            /** @description 保存结果与保存后的草稿 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerDraftSaveResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComposerConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 冲突副本 id */
+                conflictId: string;
             };
             cookie?: never;
         };

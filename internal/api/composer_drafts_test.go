@@ -1,0 +1,69 @@
+package api_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+func TestComposerDraftAPI(t *testing.T) {
+	e := newThreadsEnv(t)
+	ctx := t.Context()
+	th := ids.Thread()
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{
+		Kind: "work", ID: th, Title: "t", TitleSource: "user", State: "idle", SessionDir: "/s/" + th, CreatedAt: 1, UpdatedAt: 1,
+	}))
+	base := "/api/v1/threads/" + th + "/composer-draft"
+
+	code, body := e.do("GET", base, nil)
+	require.Equal(t, 200, code, string(body))
+	assert.JSONEq(t, `{"rev":0,"text":"","state":"","updatedAt":0,"conflicts":[]}`, string(body))
+
+	state := `{"tokens":[],"attachments":[{"key":"att-x-1","name":"a.pdf"}]}`
+	code, body = e.do("PUT", base, map[string]any{"baseRev": 0, "text": "明天", "state": state, "device": "devA"})
+	require.Equal(t, 200, code, string(body))
+	var res apigen.ComposerDraftSaveResult
+	require.NoError(t, json.Unmarshal(body, &res))
+	assert.True(t, res.Saved)
+	assert.Equal(t, int64(1), res.Draft.Rev)
+	assert.Equal(t, state, res.Draft.State, "state 原样存取，不重新编码")
+	require.NotNil(t, res.Draft.Device)
+	assert.Equal(t, "devA", *res.Draft.Device)
+
+	// 过期保存：200 + saved=false，带上冲突副本
+	code, body = e.do("PUT", base, map[string]any{"baseRev": 0, "text": "开会", "state": "", "device": "devB"})
+	require.Equal(t, 200, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &res))
+	assert.False(t, res.Saved)
+	assert.Equal(t, "明天", res.Draft.Text)
+	require.Len(t, res.Draft.Conflicts, 1)
+	conflict := res.Draft.Conflicts[0].ID
+
+	for _, c := range []struct {
+		method, path string
+		body         any
+		status       int
+		code         string
+	}{
+		{"PUT", base, map[string]any{"baseRev": 1, "text": "x", "state": "{", "device": "devA"}, 400, "invalid_composer_draft"},
+		{"PUT", base, map[string]any{"baseRev": 1, "text": "x", "state": "", "device": "a b"}, 400, "invalid_composer_draft"},
+		{"GET", "/api/v1/threads/thr_missing/composer-draft", nil, 404, "not_found"},
+		{"DELETE", base + "/conflicts/tcc_missing", nil, 404, "composer_conflict_not_found"},
+	} {
+		code, body := e.do(c.method, c.path, c.body)
+		assert.Equal(t, c.status, code, "%s %s: %s", c.method, c.path, body)
+		assert.Contains(t, string(body), `"code":"`+c.code+`"`)
+	}
+
+	code, body = e.do("DELETE", base+"/conflicts/"+conflict, nil)
+	require.Equal(t, 204, code, string(body))
+	code, body = e.do("GET", base, nil)
+	require.Equal(t, 200, code)
+	assert.Contains(t, string(body), `"conflicts":[]`)
+}

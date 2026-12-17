@@ -1,0 +1,234 @@
+package threads
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// composerSinkRec 记下输入框草稿的推送（cause@rev）。
+type composerSinkRec struct {
+	nopSink
+	mu     sync.Mutex
+	events []string
+}
+
+func (r *composerSinkRec) ComposerDraft(_ string, rev int64, _, cause string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, fmt.Sprintf("%s@%d", cause, rev))
+}
+
+func (r *composerSinkRec) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.events
+	r.events = nil
+	return out
+}
+
+func (f *fixture) putComposer(threadID string, base int64, text, device string) (bool, ComposerDraft) {
+	f.t.Helper()
+	saved, d, err := f.s.PutComposerDraft(f.ctx, threadID, ComposerDraftInput{BaseRev: base, Text: text, State: "", Device: device})
+	require.NoError(f.t, err)
+	return saved, d
+}
+
+func (f *fixture) composer(threadID string) ComposerDraft {
+	f.t.Helper()
+	d, err := f.s.GetComposerDraft(f.ctx, threadID)
+	require.NoError(f.t, err)
+	return d
+}
+
+func claimFrame(msg string, rev int64, device string, edited bool) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"type":"prompt","message":%q,"orynDraft":{"rev":%d,"device":%q,"edited":%t}}`, msg, rev, device, edited))
+}
+
+// 保存：基于当前版本才写入；过期且内容不同的不覆盖主草稿，存成该设备的冲突副本（每设备一份）；
+// 过期但内容相同视同已保存；新主草稿与某份副本相同时副本随之解决。
+func TestPutComposerDraftVersioning(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	rec := &composerSinkRec{}
+	f.s.SetSink(rec)
+
+	saved, d := f.putComposer(th.id, 0, "明天", "devA")
+	require.True(t, saved)
+	assert.Equal(t, int64(1), d.Rev)
+	saved, d = f.putComposer(th.id, 1, "明天开会", "devA")
+	require.True(t, saved)
+	assert.Equal(t, int64(2), d.Rev)
+
+	// B 基于旧版本 1 写了别的内容：不覆盖，存成 B 的副本
+	saved, d = f.putComposer(th.id, 1, "开会", "devB")
+	assert.False(t, saved)
+	assert.Equal(t, "明天开会", d.Text)
+	assert.Equal(t, int64(2), d.Rev)
+	require.Len(t, d.Conflicts, 1)
+	assert.Equal(t, "devB", d.Conflicts[0].Device)
+	assert.Equal(t, "开会", d.Conflicts[0].Text)
+	firstID := d.Conflicts[0].ID
+
+	// B 的下一次过期保存替换它自己的副本（新 id）
+	_, d = f.putComposer(th.id, 1, "开会吧", "devB")
+	require.Len(t, d.Conflicts, 1)
+	assert.Equal(t, "开会吧", d.Conflicts[0].Text)
+	assert.NotEqual(t, firstID, d.Conflicts[0].ID)
+
+	// 过期但内容与主草稿相同：视同已保存，不留副本、不推送
+	rec.take()
+	saved, d = f.putComposer(th.id, 0, "明天开会", "devC")
+	assert.True(t, saved)
+	assert.Equal(t, int64(2), d.Rev)
+	assert.Len(t, d.Conflicts, 1)
+	assert.Empty(t, rec.take())
+
+	// 主草稿改成与 B 的副本相同：副本随之解决
+	saved, d = f.putComposer(th.id, 2, "开会吧", "devA")
+	require.True(t, saved)
+	assert.Empty(t, d.Conflicts)
+	assert.Equal(t, []string{"saved@3"}, rec.take())
+
+	// 副本至多保留 5 份（最旧的先删）
+	for i := range 7 {
+		f.putComposer(th.id, 0, fmt.Sprintf("x%d", i), fmt.Sprintf("dev%d", i))
+	}
+	d = f.composer(th.id)
+	require.Len(t, d.Conflicts, maxComposerConflicts)
+	assert.Equal(t, "x2", d.Conflicts[0].Text)
+
+	require.NoError(t, f.s.DeleteComposerConflict(f.ctx, th.id, d.Conflicts[0].ID))
+	requireCode(t, f.s.DeleteComposerConflict(f.ctx, th.id, d.Conflicts[0].ID), CodeComposerConflictNotFound)
+	assert.Len(t, f.composer(th.id).Conflicts, maxComposerConflicts-1)
+}
+
+func TestPutComposerDraftValidation(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	for _, in := range []ComposerDraftInput{
+		{Device: ""},
+		{Device: "bad device"},
+		{Device: "d", BaseRev: -1},
+		{Device: "d", Text: strings.Repeat("x", maxComposerText+1)},
+		{Device: "d", State: "{not json"},
+		{Device: "d", State: `"` + strings.Repeat("x", maxComposerState) + `"`},
+	} {
+		_, _, err := f.s.PutComposerDraft(f.ctx, th.id, in)
+		requireCode(t, err, CodeInvalidComposerDraft)
+	}
+	_, _, err := f.s.PutComposerDraft(f.ctx, "T-missing", ComposerDraftInput{Device: "d"})
+	requireCode(t, err, "not_found")
+}
+
+// 发送认领：主草稿仍是发出的那一版 → 清空（rev + 1）；orynDraft 不交给 agent；同一版未改动的再发一次被拒。
+func TestComposerClaimClearsAndDedupes(t *testing.T) {
+	f, th, a := draftThread(t)
+	rec := &composerSinkRec{}
+	f.s.SetSink(rec)
+	f.putComposer(th.id, 0, "明天开会", "devA")
+	rec.take()
+
+	require.NoError(t, f.s.Command(f.ctx, th.id, claimFrame("明天开会", 1, "devA", false), noReply))
+	frame := recvFrame(t, a)
+	assert.NotContains(t, frame, "orynDraft")
+	assert.Contains(t, frame, `"message":"明天开会"`)
+	d := f.composer(th.id)
+	assert.Equal(t, int64(2), d.Rev)
+	assert.Empty(t, d.Text)
+	assert.Equal(t, []string{"sent@2"}, rec.take())
+
+	// 另一台设备也看着第 1 版、同时按了发送：拒绝，不再下发
+	requireCode(t, f.s.Command(f.ctx, th.id, claimFrame("明天开会", 1, "devB", false), noReply), CodeDraftAlreadySent)
+	select {
+	case got := <-a.out:
+		t.Fatalf("重复发送不该下发：%s", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// 在第 1 版上改过再发：是新内容，照常发出（草稿已被别人改过的不清空）
+	f.putComposer(th.id, 2, "B 的新输入", "devB")
+	require.NoError(t, f.s.Command(f.ctx, th.id, claimFrame("明天开会，改了", 1, "devC", true), noReply))
+	assert.Equal(t, "明天开会，改了", nextMessage(t, a))
+	assert.Equal(t, "B 的新输入", f.composer(th.id).Text, "别的设备的新输入留着")
+}
+
+// 发出设备的接续：清空之后没有别的改动时，同一设备基于发出的版本保存照常写入；别的设备基于该版本的保存是冲突。
+func TestComposerSaveContinuesAfterSend(t *testing.T) {
+	f, th, a := draftThread(t)
+	f.putComposer(th.id, 0, "第一条", "devA")
+	require.NoError(t, f.s.Command(f.ctx, th.id, claimFrame("第一条", 1, "devA", false), noReply))
+	recvFrame(t, a)
+
+	saved, _ := f.putComposer(th.id, 1, "别的设备的旧稿", "devB")
+	assert.False(t, saved, "别的设备基于已发出的版本：冲突")
+	saved, d := f.putComposer(th.id, 1, "第二条", "devA")
+	assert.True(t, saved)
+	assert.Equal(t, "第二条", d.Text)
+	assert.Equal(t, int64(3), d.Rev)
+	// 之后的过期保存不再走接续
+	saved, _ = f.putComposer(th.id, 1, "第三条", "devA")
+	assert.False(t, saved)
+}
+
+// 命令没能受理（停着的 box 同步拒绝）：清空的草稿还原，发送记录撤销（同一版可以再发）。
+func TestComposerClaimRestoredOnRejectedCommand(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.boxOrb("stopped", true), StateIdle)
+	rec := &composerSinkRec{}
+	f.s.SetSink(rec)
+	f.putComposer(th.id, 0, "明天开会", "devA")
+	rec.take()
+
+	requireCode(t, f.s.Command(f.ctx, th.id, claimFrame("明天开会", 1, "devA", false), noReply), CodeBoxStopped)
+	d := f.composer(th.id)
+	assert.Equal(t, "明天开会", d.Text)
+	assert.Equal(t, int64(3), d.Rev, "清空 + 还原各算一版")
+	assert.Equal(t, []string{"sent@2", "restored@3"}, rec.take())
+	// 发送记录已撤销：同一内容（第 3 版）可以再发；第 1 版也不再被当成已发出
+	requireCode(t, f.s.Command(f.ctx, th.id, claimFrame("明天开会", 1, "devB", false), noReply), CodeBoxStopped)
+}
+
+// 受理后才失败（附件投递失败经 failCmd）：期间已有新输入的不还原内容，只撤销发送记录。
+func TestComposerClaimRestoreKeepsNewerInput(t *testing.T) {
+	f, th, _ := draftThread(t)
+	gate := make(chan struct{})
+	f.s.SetAttachments(&stubAttachments{deliver: func(context.Context, []string) ([]DeliveredAttachment, error) {
+		<-gate
+		return nil, errors.New("attachment_not_found")
+	}})
+	f.putComposer(th.id, 0, "带附件", "devA")
+	reply := make(chan json.RawMessage, 1)
+	frame := json.RawMessage(`{"type":"prompt","message":"带附件","orynAttachments":["att_missing"],"orynDraft":{"rev":1,"device":"devA","edited":false}}`)
+	require.NoError(t, f.s.Command(f.ctx, th.id, frame, func(b json.RawMessage) { reply <- b }))
+	assert.Empty(t, f.composer(th.id).Text, "受理时已清空")
+	// 投递还没结束，别的设备打了新字
+	saved, _ := f.putComposer(th.id, 2, "新输入", "devB")
+	require.True(t, saved)
+	close(gate)
+	select {
+	case b := <-reply:
+		assert.Contains(t, string(b), `"success":false`)
+	case <-time.After(5 * time.Second):
+		t.Fatal("投递失败后没有合成失败应答")
+	}
+	d := f.composer(th.id)
+	assert.Equal(t, "新输入", d.Text, "新输入不被旧稿覆盖")
+	// 发送记录已撤销：第 1 版没有真正发出，不当作重复
+	_, err := f.s.claimComposerDraft(f.ctx, th.id, composerClaim{Rev: 1, Device: "devA"})
+	assert.NoError(t, err)
+}
+
+// 帧上的 orynDraft 不合格式：整条命令被拒（不会把它交给 agent）。
+func TestComposerClaimMalformed(t *testing.T) {
+	f, th, _ := draftThread(t)
+	err := f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"x","orynDraft":{"rev":-1,"device":"d"}}`), noReply)
+	requireCode(t, err, RouteInvalidFrame)
+}

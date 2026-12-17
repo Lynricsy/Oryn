@@ -281,6 +281,8 @@ type pendingCmd struct {
 	omfg *omfgChoice
 	// drafts 是这条消息附上的改稿送达标记；命令在入队前失败时据此回滚（见 failCmd）。
 	drafts []draftMark
+	// composer 是这条消息认领的输入框草稿（orynDraft）；命令在入队前失败时据此还原（见 failCmd）。
+	composer *composerMark
 	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
 	// 投递凭据（markSentLocked）。
 	beforeSend func(t *thread, line []byte)
@@ -1784,6 +1786,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 客户端不能伪造投递标签：帧上的 orynTag 删除并丢弃
 	_, frame = takeTag(frame)
+	// 输入框草稿认领（orynDraft）一律从帧上取下，只有用户发出的消息才认领
+	claim, frame, err := takeComposerClaim(frame)
+	if err != nil {
+		return nil, err
+	}
 	ids, frame, err := takeAttachments(cmdType, frame)
 	if err != nil {
 		return nil, err
@@ -1814,6 +1821,18 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			}
 		}
 	}
+	var composer *composerMark
+	if claim != nil && messageCommands[cmdType] && origin == originUser {
+		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。命令没能受理时还原（rev 期间没变才还原内容）
+		if composer, err = s.claimComposerDraft(ctx, threadID, *claim); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				s.restoreComposerDraft(context.WithoutCancel(ctx), threadID, composer)
+			}
+		}()
+	}
 	if t.kind != KindWork {
 		if !coordinatorAllowed(cmdType) {
 			return nil, errf(CodeCoordinatorRestricted, cmdType+" is not available in coordinator conversations")
@@ -1839,7 +1858,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		return nil, errf(RouteManaged, sshManagedMessage)
 	}
 	if len(ids) > 0 {
-		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts)
+		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts, composer)
 	}
 	id := s.newCmdID()
 	line, err := omprpc.SetID(frame, id)
@@ -1870,7 +1889,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	orbID := t.orbID
 	if hold {
 		// 搬迁 / 恢复期间暂持（见 swaphold.go）：不下发、不唤醒，搬迁结束时按受理顺序放出
-		p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts}
+		p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts, composer: composer}
 		if err := s.holdLocked(ctx, t, frame, nil, p); err != nil {
 			t.mu.Unlock()
 			return nil, err
@@ -1893,7 +1912,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		t.mu.Unlock()
 		return nil, err
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, id: id, origin: origin, tag: tag, drafts: drafts}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, id: id, origin: origin, tag: tag, drafts: drafts, composer: composer}
 	if cmdType == "switch_leaf" || cmdType == "navigate_tree" {
 		p.leafBefore, p.revBefore = copyStr(t.leaf), t.transcriptRev
 	}
@@ -2075,7 +2094,7 @@ func asThreadErr(err error) error {
 
 // commandWithAttachments 处理带附件的客户端命令：受理时即在消息顺序队列里占位，记用户交互、必要时唤醒，
 // 等 agent 就绪后投递附件、追加附件块，再按受理顺序入队；投递失败时以合成的失败应答结束该命令，并向线程广播一条 notice。
-func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType string, frame []byte, ids []string, reply func(json.RawMessage), drafts []draftMark) error {
+func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType string, frame []byte, ids []string, reply func(json.RawMessage), drafts []draftMark, composer *composerMark) error {
 	if s.attach == nil {
 		return errf("invalid", "attachments are not supported")
 	}
@@ -2085,7 +2104,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		// 没有 orb：同 command，挂在已保存的工作区上时暂持（附件随帧持久化，恢复后再投递）并启动恢复（M39）
 		a, err := s.restoreGateLocked(ctx, t, cmdType)
 		if err == nil {
-			err = s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts})
+			err = s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer})
 		}
 		if err == nil {
 			s.clearUnreadLocked(ctx, t)
@@ -2104,7 +2123,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		t.mu.Unlock()
 		return err
 	} else if hold {
-		err := s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts})
+		err := s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer})
 		if err == nil {
 			s.clearUnreadLocked(ctx, t)
 			s.observer().Seen(t.id)
@@ -2112,7 +2131,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		t.mu.Unlock()
 		return err
 	}
-	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts}, false, false, s.cfg.CallTimeout); err != nil {
+	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer}, false, false, s.cfg.CallTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
@@ -2232,11 +2251,13 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 	}
 }
 
-// failCmd 以合成的失败应答结束尚未入队的命令（带标签时按 error 结算）；随命令附上的改稿撤销送达标记。
+// failCmd 以合成的失败应答结束尚未入队的命令（带标签时按 error 结算）；随命令附上的改稿撤销送达标记，
+// 认领的输入框草稿还原。
 func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) {
 	if len(p.drafts) > 0 {
 		s.restoreDrafts(context.Background(), t.id, p.drafts)
 	}
+	s.restoreComposerDraft(context.Background(), t.id, p.composer)
 	resp, _ := json.Marshal(map[string]any{"type": "response", "id": s.newCmdID(), "command": p.cmdType, "success": false, "error": reason})
 	s.deliver(p, resp)
 	s.failTagged(t.id, p, reason)

@@ -64,6 +64,10 @@ var threadErrStatus = map[string]int{
 	// 写作块改稿
 	"draft_not_found": http.StatusNotFound,
 	"entry_not_found": http.StatusNotFound,
+	// 输入框草稿同步
+	threads.CodeDraftAlreadySent:         http.StatusConflict,
+	threads.CodeInvalidComposerDraft:     http.StatusBadRequest,
+	threads.CodeComposerConflictNotFound: http.StatusNotFound,
 	// M38：不可信线程要求 Agent GitHub 账号
 	threads.CodeGithubAgentRequired: http.StatusConflict,
 	// M39：工作区保存与恢复
