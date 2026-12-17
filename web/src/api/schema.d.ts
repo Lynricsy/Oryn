@@ -17900,10 +17900,13 @@ export interface components {
         PublicShareIdentity: {
             /** @description 默认 Agent 身份；名字与头像都未设置时省略（页面用默认品牌标） */
             agent?: components["schemas"]["AgentIdentity"];
+            /** @description 用户回合的头像（只有头像，不含名字）；未设置时省略（页面用默认字形）。升级前创建的快照按当前设置补上 */
+            user?: components["schemas"]["AvatarIdentity"];
             roles: components["schemas"]["PublicRoleIdentity"][];
             /**
-             * @description 这段对话里 `task` 工具调用用到、且设了自定义头像的子 agent（按名字明文对应：agent 名本就出现在公开的工具卡片里）。
-             *     没设头像的 agent 不出现，页面用各自的默认字形。快照分享同样在创建时固化；升级前创建的快照省略本字段。
+             * @description 这段对话里 `task` 工具调用用到、或出现了顾问（advisor）消息，且设了自定义头像的子 agent（按名字明文对应：agent 名本就
+             *     出现在公开的工具卡片里；顾问记作 `advisor`）。没设头像的 agent 不出现，页面用各自的默认字形。快照分享同样在创建时固化；
+             *     升级前创建的快照（没有顾问这一项）按当前设置补上顾问。
              */
             agents?: components["schemas"]["PublicAgentIdentity"][];
         };

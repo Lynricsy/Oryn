@@ -1359,7 +1359,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |`PUT /api/v1/settings/assistant-identity`|`putAssistantIdentity`|`AgentIdentity`|同 agent：整体替换|
 |`GET /api/v1/settings/role-identities`|`listRoleIdentities`|—|`RoleIdentityList`（不唤醒任何 orb）|
 |`PUT /api/v1/settings/role-identities`|`putRoleIdentity`|`RoleIdentityInput`|`RoleIdentity`；两个头像字段都省略 = 清除该 role 的头像|
-|`GET /api/v1/public/shares/{slug}/identity`|`getPublicShareIdentity`（`security: [{}]`）|—|`PublicShareIdentity`；头同 `getPublicShare`（`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`）|
+|`GET /api/v1/public/shares/{slug}/identity`|`getPublicShareIdentity`（`security: [{}]`）|—|`PublicShareIdentity`（默认 Agent、用户头像 `user`、用到的 role、用到的子 agent 与顾问 `advisor`）；头同 `getPublicShare`（`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`）。快照的身份行带 `rev`（当前 1），更早的行读出时按当前设置补上用户头像与顾问头像|
 
 客户端：助手的**生效身份**只取助手自己的名字与头像，不回落到 agent 身份（M13 R3）；名字留空显示「全局助手」，头像留空显示 sparkle 标记。
 
@@ -6522,8 +6522,8 @@ host_activity_set({ path: string, title: string } | null)
 
 ### 公开分享页的预览
 
-- `GET /s/<slug>` 的 HTML 在 `</head>` 前注入 `og:type = website`、`og:site_name = Oryn`、`og:title`、`og:description`、`og:url`（分享地址）、`og:image`（`<public_url>/s/<slug>/card.png?v=<摘要>`，查询串只为让抓取方在内容变化后换图）、`og:image:type = image/png`、`og:image:width = 1200`、`og:image:height = 630`、`og:image:alt`（同标题）、`twitter:card = summary_large_image`，属性值做 HTML 转义；`<title>` 换成 `<标题> · Oryn`。标题是 `publicTitle`（快照取创建时的标题，去掉 Nerd 字形图标），描述是固定文案加 agent 名（`A conversation with <名字>, shared from Oryn.`，没设名字时 `A conversation shared from Oryn.`），不含对话正文。转给 SPA 时去掉条件请求与 `Range` 头，响应去掉 SPA 的 `ETag`，仍是 `no-store`。
-- `GET|HEAD /s/<slug>/card.png`：1200×630 PNG。分享不存在或已撤销 → 404。`ETag` 是标题、标题卡图标与代码、线程色、agent 身份（快照取创建时固化的身份）与版式版本的摘要，`If-None-Match` 命中回 304；`Cache-Control: public, max-age=1800`。
+- `GET /s/<slug>` 的 HTML 在 `</head>` 前注入 `og:type = website`、`og:site_name = Oryn`、`og:title`、`og:description`、`og:url`（分享地址）、`og:image`（`<public_url>/s/<slug>/card.png?v=<摘要>`，查询串只为让抓取方在内容变化后换图）、`og:image:type = image/png`、`og:image:width = 1200`、`og:image:height = 630`、`og:image:alt`（同标题）、`twitter:card = summary_large_image`，属性值做 HTML 转义；`<title>` 换成 `<标题> · Oryn`。标题是 `publicTitle`（快照取创建时的标题，去掉 Nerd 字形图标），描述是固定文案加身份名（`A conversation with <名字>, shared from Oryn.`，没有名字时 `A conversation shared from Oryn.`），不含对话正文。身份与分享页回合头同一规则：取分享身份（`PublicShareIdentity`）里第一个用到且设了头像的 role（名字取显示名，没有时取 role id），没有时取默认 Agent 身份。转给 SPA 时去掉条件请求与 `Range` 头，响应去掉 SPA 的 `ETag`，仍是 `no-store`。
+- `GET|HEAD /s/<slug>/card.png`：1200×630 PNG。分享不存在或已撤销 → 404。`ETag` 是标题、标题卡图标与代码、线程色、身份（快照取创建时固化的身份）与版式版本的摘要，`If-None-Match` 命中回 304；`Cache-Control: public, max-age=1800`。
 - 卡片由 `internal/artifacts/render` 的自带 HTML 作业（`render.Job.HTML`）渲染内嵌模板：代理只在作业根回这段 HTML，CSP 只放行内联样式、`data:` 图片（agent 头像、发布页缩略图）与 `data:` 字体（字标的 Fraunces 子集与正文的 Mona Sans，随二进制内嵌），不加载任何外部资源。
 - 每个（slug，摘要）只渲染一次，结果落盘 `<data_dir>/share-cards/<slug>-<摘要>.png`（换摘要时删旧文件，撤销时删，启动时清掉不对应活跃分享的）；全进程同时只跑一个卡片渲染（线程分享与发布页共用名额），拿不到名额不排队；渲染器不可用、超时（15 秒）或正忙时回内嵌的固定品牌图并标 `Cache-Control: no-store`、不带 `ETag`。
 - `X-Robots-Tag: noindex, nofollow` 不变（页面与卡片都带）。

@@ -47,6 +47,8 @@ export interface TranscriptContextValue {
 	 * agent 显示默认字形；非只读时不看它，由头像自己读站内的 agent 头像设置。
 	 */
 	agentFaces?: readonly Schemas["PublicAgentIdentity"][];
+	/** 用户回合的头像（分享页取自匿名身份接口的 `user`）。只读时只用它，没有时显示默认字形；非只读时不看它。 */
+	userFace?: Schemas["AvatarIdentity"];
 	/** 视图（M33）的作答与帧；不给时视图只读显示、没有作答记录。 */
 	view?: TranscriptViewHost;
 }

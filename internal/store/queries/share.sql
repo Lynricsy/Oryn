@@ -107,6 +107,12 @@ WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
   AND type = 'message' AND instr(payload, CAST('"name":"task"' AS BLOB)) > 0
 ORDER BY seq;
 
+-- name: ListAdvisorEntries :many
+SELECT seq FROM entries
+WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
+  AND type = 'custom_message' AND instr(payload, CAST('"customType":"advisor"' AS BLOB)) > 0
+ORDER BY seq;
+
 -- Identity frozen when a snapshot share is created (PublicShareIdentity JSON); live shares have no row.
 -- name: InsertThreadShareIdentity :exec
 INSERT INTO thread_share_identities (share_id, payload) VALUES (@share_id, @payload);

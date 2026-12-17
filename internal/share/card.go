@@ -3,9 +3,7 @@ package share
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"html/template"
 	"log/slog"
@@ -58,7 +56,7 @@ type cardInfo struct {
 	Code        string `json:"code,omitempty"`
 	Full        string `json:"full"` // publicTitle（meta 用，去掉 Nerd 图标）
 	Color       string `json:"color,omitempty"`
-	Name        string `json:"name,omitempty"` // agent 名；空 = 没设
+	Name        string `json:"name,omitempty"` // 显示的身份名（role 或 agent）；空 = 没设
 	AvatarIcon  string `json:"avatarIcon,omitempty"`
 	AvatarImage string `json:"avatarImage,omitempty"`
 }
@@ -66,7 +64,7 @@ type cardInfo struct {
 // threadHue 是线程色的色相（同 web/src/lib/thread-color.ts 的 THREAD_HUE）。
 var threadHue = map[string]int{"red": 25, "orange": 55, "yellow": 90, "green": 150, "teal": 190, "blue": 255, "purple": 300, "pink": 350}
 
-// cardInfo 读卡片内容：标题（快照取创建时的标题）、标题卡图标与代码、线程色、agent 身份（快照取创建时固化的身份）。
+// cardInfo 读卡片内容：标题（快照取创建时的标题）、标题卡图标与代码、线程色、身份（同分享页，见 cardFace）。
 // 线程已删除 → ErrNotFound。
 func (s *Service) cardInfo(ctx context.Context, sh db.ThreadShare) (cardInfo, error) {
 	th, err := s.getThread(ctx, sh.ThreadID)
@@ -90,47 +88,37 @@ func (s *Service) cardInfo(ctx context.Context, sh db.ThreadShare) (cardInfo, er
 			info.Color = *th.Color
 		}
 	}
-	ag, err := s.shareAgent(ctx, sh)
+	id, err := s.identityOf(ctx, sh)
 	if err != nil {
 		return cardInfo{}, err
 	}
-	if ag != nil {
-		info.Name = deref(ag.Name)
-		info.AvatarIcon = deref(ag.AvatarIcon)
-		if img := deref(ag.AvatarImage); isAvatarDataURL(img) {
-			info.AvatarImage = img
-		}
-		if glyph.IsNerd(info.AvatarIcon) {
-			info.AvatarIcon = ""
-		}
+	var icon, image *string
+	info.Name, icon, image = cardFace(id)
+	info.AvatarIcon = deref(icon)
+	if img := deref(image); isAvatarDataURL(img) {
+		info.AvatarImage = img
+	}
+	if glyph.IsNerd(info.AvatarIcon) {
+		info.AvatarIcon = ""
 	}
 	return info, nil
 }
 
-// shareAgent 是分享的 agent 身份：快照取创建时固化的（升级前创建、没有身份行的为 nil），实时取当前设置。
-func (s *Service) shareAgent(ctx context.Context, sh db.ThreadShare) (*apigen.AgentIdentity, error) {
-	if sh.Mode == string(apigen.ShareModeSnapshot) {
-		payload, err := s.st.Q.GetThreadShareIdentity(ctx, sh.ID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+// cardFace 选卡片上的身份，与分享页回合头同一规则：对话里第一个用到且设了头像的 role（名字取显示名，没有时取 role id），
+// 没有时是默认 Agent 身份；都没有时名字为空（模板画 Oryn）。
+func cardFace(id apigen.PublicShareIdentity) (name string, icon, image *string) {
+	if len(id.Roles) > 0 {
+		r := id.Roles[0]
+		name = r.Role
+		if n := strings.TrimSpace(deref(r.Name)); n != "" {
+			name = n
 		}
-		if err != nil {
-			return nil, err
-		}
-		var id apigen.PublicShareIdentity
-		if err := json.Unmarshal([]byte(payload), &id); err != nil {
-			return nil, err
-		}
-		return id.Agent, nil
+		return name, r.AvatarIcon, r.AvatarImage
 	}
-	ag, err := s.st.Q.GetOwnerAgentIdentity(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+	if a := id.Agent; a != nil {
+		return strings.TrimSpace(deref(a.Name)), a.AvatarIcon, a.AvatarImage
 	}
-	if err != nil {
-		return nil, err
-	}
-	return &apigen.AgentIdentity{Name: nonEmpty(ag.AgentName), AvatarIcon: nonEmpty(ag.AgentAvatarIcon), AvatarImage: nonEmpty(ag.AgentAvatarImage)}, nil
+	return "", nil, nil
 }
 
 func deref(p *string) string {

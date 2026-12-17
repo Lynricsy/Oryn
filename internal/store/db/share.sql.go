@@ -486,6 +486,41 @@ func (q *Queries) ListActiveThreadSharesByThread(ctx context.Context, threadID s
 	return items, nil
 }
 
+const listAdvisorEntries = `-- name: ListAdvisorEntries :many
+SELECT seq FROM entries
+WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
+  AND type = 'custom_message' AND instr(payload, CAST('"customType":"advisor"' AS BLOB)) > 0
+ORDER BY seq
+`
+
+type ListAdvisorEntriesParams struct {
+	ThreadID string `json:"threadId"`
+	UntilSeq int64  `json:"untilSeq"`
+}
+
+func (q *Queries) ListAdvisorEntries(ctx context.Context, arg ListAdvisorEntriesParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listAdvisorEntries, arg.ThreadID, arg.UntilSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		items = append(items, seq)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntriesBySeqRange = `-- name: ListEntriesBySeqRange :many
 SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries
 WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 AND instr(file, '/') = 0

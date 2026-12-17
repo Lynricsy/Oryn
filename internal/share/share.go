@@ -12,7 +12,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -243,7 +242,7 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 		if err != nil {
 			return apigen.ThreadShare{}, err
 		}
-		if identity, err = json.Marshal(id); err != nil {
+		if identity, err = freezeIdentity(id); err != nil {
 			return apigen.ThreadShare{}, err
 		}
 	}
