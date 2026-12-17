@@ -270,6 +270,65 @@ func (q *Queries) ListOrbRepos(ctx context.Context, orbID string) ([]ListOrbRepo
 	return items, nil
 }
 
+const listProjectLinkSeeds = `-- name: ListProjectLinkSeeds :many
+SELECT l.linked_project_id AS project_id, l.mount_name, l.note,
+    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+FROM project_links l JOIN projects p ON p.id = l.linked_project_id
+WHERE l.project_id = ?1 AND l.auto_mount
+ORDER BY l.mount_name
+`
+
+type ListProjectLinkSeedsRow struct {
+	ProjectID      string  `json:"projectId"`
+	MountName      string  `json:"mountName"`
+	Note           string  `json:"note"`
+	Name           string  `json:"name"`
+	RepoUrl        *string `json:"repoUrl"`
+	Hosted         bool    `json:"hosted"`
+	BaseBranch     *string `json:"baseBranch"`
+	ShallowClone   bool    `json:"shallowClone"`
+	GithubPrevUrls string  `json:"githubPrevUrls"`
+	GithubGates    *string `json:"githubGates"`
+	ArchivedAt     *int64  `json:"archivedAt"`
+}
+
+// Auto-mount links of @project_id with the clone fields of the linked project: the linked repositories that project
+// snapshots and warm-pool orbs carry ahead of any thread (seeds).
+func (q *Queries) ListProjectLinkSeeds(ctx context.Context, projectID string) ([]ListProjectLinkSeedsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectLinkSeeds, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectLinkSeedsRow{}
+	for rows.Next() {
+		var i ListProjectLinkSeedsRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.MountName,
+			&i.Note,
+			&i.Name,
+			&i.RepoUrl,
+			&i.Hosted,
+			&i.BaseBranch,
+			&i.ShallowClone,
+			&i.GithubPrevUrls,
+			&i.GithubGates,
+			&i.ArchivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectLinkedBy = `-- name: ListProjectLinkedBy :many
 SELECT l.project_id, l.mount_name, p.name
 FROM project_links l JOIN projects p ON p.id = l.project_id

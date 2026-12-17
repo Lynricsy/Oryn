@@ -659,7 +659,7 @@ func (s *Service) runPhase(l *orbLink) {
 	// 关联仓库（M53）：orbd 不认识时不下发清单，等着克隆的挂载直接置为 failed
 	linkedOK := slices.Contains(l.hello.Features, FeatureLinkedRepos)
 	if !linkedOK {
-		plan.Params.LinkedRepos = nil
+		plan.Params.LinkedRepos, plan.Params.LinkedSeeds = nil, nil
 		s.failPendingLinked(ctx, l.orbID, linkedTooOld)
 	}
 	if plan.Params.Repo != nil && s.wantRepoUpdate(ctx, l, orb, everReady) {
@@ -777,36 +777,66 @@ func (s *Service) runPhase(l *orbLink) {
 			return
 		}
 	}
-	// 本阶段进行中才写入的挂载（例如线程认领了还在预热的池 orb）：进 ready 之前同步克隆一次，agent 启动时目录已在
-	if linkedOK && s.pendingLinked(ctx, l.orbID) {
-		unlock := s.lockLinked(l.orbID)
-		err := s.linkedApply(ctx, l, orb)
-		unlock()
-		if err != nil {
-			if l.ctl.Err() != nil {
-				linkLost("关联仓库同步")
-				return
-			}
-			slog.Warn("进 ready 前同步关联仓库失败（继续）", "orb", l.orbID, "err", err)
-		}
-	}
 	// M35：构建 orb 进 ready 即构建结束，按项目预热台数转为 idle 池 orb（D2），否则随后回收
 	prebuild := derefStr(orb.PoolState) == PoolPrebuild
 	keep := prebuild && s.prebuildKeep(ctx, orb)
-	_, ready, _ := s.transitionThen(ctx, l.orbID, phase, StateReady, detail, func(t *txn) error {
-		var err error
-		switch derefStr(t.orb.PoolState) {
-		case PoolWarming:
-			_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: new(PoolIdle), ID: t.orb.ID, Seen: PoolWarming})
-		case PoolClaimed:
-			_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: nil, ID: t.orb.ID, Seen: PoolClaimed})
-		case PoolPrebuild:
-			if keep {
-				_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: new(PoolIdle), ID: t.orb.ID, Seen: PoolPrebuild})
+	// 关联仓库在进 ready 之前按最新的 orb 定下来：本阶段进行中才写入的挂载（例如线程认领了还在预热的池 orb）同步克隆一次；
+	// 这次下发过种子、期间 orb 却被线程认领了（认领 warming 只清掉 pool_state，不重跑本阶段）时，即使线程一个都没挂
+	// 也按线程的清单重做一次，删掉没挂载的种子。进 ready 的事务里复核认领状态，复核时才被认领的退回这里再做一次。
+	seeded := linkedOK && len(plan.Params.LinkedSeeds) > 0
+	staleSeeds := func(o db.Orb) bool { return seeded && !seedsFor(o) }
+	ready := false
+	for {
+		cur, err := s.Get(ctx, l.orbID)
+		if err != nil {
+			slog.Warn("读取 orb 失败", "orb", l.orbID, "err", err)
+			return
+		}
+		if linkedOK && (staleSeeds(cur) || s.pendingLinked(ctx, l.orbID)) {
+			if staleSeeds(cur) {
+				// 按线程的清单（不带种子）重做之后，种子已经定下去留；失败也不再拦着进 ready
+				seeded = false
+			}
+			unlock := s.lockLinked(l.orbID)
+			err := s.linkedApply(ctx, l, cur)
+			unlock()
+			if err != nil {
+				if l.ctl.Err() != nil {
+					linkLost("关联仓库同步")
+					return
+				}
+				slog.Warn("进 ready 前同步关联仓库失败（继续）", "orb", l.orbID, "err", err)
 			}
 		}
-		return err
-	})
+		ch, err := s.transitionTx(ctx, l.orbID, phase, StateReady, detail, transitionOpts{
+			guard: func(o db.Orb) bool { return !staleSeeds(o) },
+			then: func(t *txn) error {
+				var err error
+				switch derefStr(t.orb.PoolState) {
+				case PoolWarming:
+					_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: new(PoolIdle), ID: t.orb.ID, Seen: PoolWarming})
+				case PoolClaimed:
+					_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: nil, ID: t.orb.ID, Seen: PoolClaimed})
+				case PoolPrebuild:
+					if keep {
+						_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: new(PoolIdle), ID: t.orb.ID, Seen: PoolPrebuild})
+					}
+				}
+				return err
+			},
+		})
+		if err != nil || ch != nil {
+			if ch != nil {
+				s.publish(ch)
+				ready = true
+			}
+			break
+		}
+		// 没有变化：要么状态已被别人移走，要么复核时发现刚被认领（种子待定）——后者回到循环开头重做
+		if cur, err := s.Get(ctx, l.orbID); err != nil || cur.State != phase || !staleSeeds(cur) {
+			break
+		}
+	}
 	if ready && prebuild {
 		s.endPrebuild(ctx, l.orbID, "构建结束但没有发布快照（原因见 orb 事件）")
 		if !keep {

@@ -2,6 +2,7 @@ package orbs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -150,6 +151,47 @@ func TestPlanLinkedRepos(t *testing.T) {
 	assert.Empty(t, p.Params.LinkedRepos)
 	assert.Empty(t, p.Egress.GitRepos)
 	assert.Len(t, p.Egress.HostedGit, 1, "只有主项目的托管路由")
+}
+
+// 种子：还没有线程的池 orb 带上项目缺省挂载的关联仓库（已挂载的不重复、不缺省挂载与已归档的不带），并随之放行；
+// 线程的 orb 不带种子；配置哈希两边一样（池 orb 与快照才能被线程的 orb 认领、选用）。
+func TestPlanLinkedSeeds(t *testing.T) {
+	ctx := context.Background()
+	l := newLinkedStore(t)
+	main := l.project("main", repoURL("https://github.com/acme/main"))
+	core := l.project("core", repoURL("https://github.com/acme/core"))
+	lib := l.project("lib", repoURL("https://github.com/acme/lib"))
+	tools := l.project("tools", repoURL("https://github.com/acme/tools"))
+	old := l.project("old", repoURL("https://github.com/acme/old"))
+	l.exec(`UPDATE projects SET archived_at = 5 WHERE id = ?`, old)
+	for _, lk := range []struct {
+		id, name string
+		auto     bool
+	}{{core, "core", true}, {lib, "lib", true}, {tools, "tools", false}, {old, "old", true}} {
+		require.NoError(t, l.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: main, LinkedProjectID: lk.id, MountName: lk.name, AutoMount: lk.auto, Now: 1}))
+	}
+	d := &DefaultSetup{Store: l.st, Vault: linkedVault{gitVault: gitVault{hosts: []string{"github.com"}}}}
+
+	pool := l.orb(main)
+	l.mount(pool, lib, "lib")
+	p, err := d.Plan(ctx, db.Orb{ID: pool, ProjectID: &main, PoolState: new(PoolWarming)})
+	require.NoError(t, err)
+	require.Len(t, p.Params.LinkedSeeds, 1)
+	assert.Equal(t, "core", p.Params.LinkedSeeds[0].Mount)
+	assert.Equal(t, "https://github.com/acme/core", p.Params.LinkedSeeds[0].URL)
+	assert.ElementsMatch(t, []string{"acme/core", "acme/lib", "acme/main"}, p.Egress.GitRepos["github.com"])
+
+	thread := l.orb(main)
+	tp, err := d.Plan(ctx, db.Orb{ID: thread, ProjectID: &main})
+	require.NoError(t, err)
+	assert.Empty(t, tp.Params.LinkedSeeds)
+	assert.Equal(t, p.ConfigHash, tp.ConfigHash)
+
+	// 缺省挂载变了：哈希跟着变
+	require.NoError(t, l.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: main, LinkedProjectID: tools, MountName: "tools", AutoMount: true, Now: 2}))
+	tp2, err := d.Plan(ctx, db.Orb{ID: thread, ProjectID: &main})
+	require.NoError(t, err)
+	assert.NotEqual(t, tp.ConfigHash, tp2.ConfigHash)
 }
 
 func TestGitInsteadOfRepos(t *testing.T) {
@@ -309,6 +351,60 @@ func TestRunPhaseLinkedPendingBeforeReady(t *testing.T) {
 	assert.Contains(t, string(raw), `"mount":"lib"`)
 	assert.Contains(t, string(raw), `"mount":"core"`, "linked.apply 带完整清单")
 	assert.GreaterOrEqual(t, le.count(o.ID), 3, "两次写入与回写各发布一次")
+}
+
+// 种子：预热池 orb 的 setup.run 带着种子发出之后才被线程认领（认领 warming 只清 pool_state，不重跑本阶段）。不论线程
+// 挂了几个，进 ready 之前都按最新的 orb 补一次不带种子的 linked.apply，让 orbd 删掉没挂载的种子。
+func TestRunPhaseSeedsClaimedDuringSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mount bool
+	}{{"一个都没挂", false}, {"只挂了别的", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newM11Env(t, []string{FeatureRepoUpdate, FeatureLinkedRepos}, true, noSnapshots)
+			ctx := context.Background()
+			prj, core, lib := e.project("app", nil), e.project("core", nil), e.project("lib", nil)
+			require.NoError(t, e.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: prj, LinkedProjectID: core, MountName: "core", AutoMount: true, Now: 1}))
+			e.drv.mu.Lock()
+			e.drv.noConnect = true
+			e.drv.mu.Unlock()
+			o, err := e.svc.Create(ctx, CreateParams{ProjectID: prj, Pool: true})
+			require.NoError(t, err)
+			e.waitState(o.ID, StateConnecting, 10*time.Second)
+			e.drv.mu.Lock()
+			e.drv.noConnect = false
+			e.drv.mu.Unlock()
+			var once sync.Once
+			e.beforeSetup.Store(func(orbID, method string) {
+				once.Do(func() {
+					require.True(t, e.svc.claimWarming(ctx, orbID, "user", false))
+					if tc.mount {
+						require.NoError(t, e.svc.MountLinked(ctx, orbID, []LinkedMount{{ProjectID: lib, MountName: "lib"}}))
+					}
+				})
+			})
+			require.NoError(t, e.drv.orbd(o.ID).connect())
+			e.waitState(o.ID, StateReady, 10*time.Second)
+
+			calls := e.setupCalls(o.ID)
+			require.Len(t, calls, 1)
+			require.Len(t, calls[0].LinkedSeeds, 1, "setup.run 是认领之前生成的，带着种子")
+			raw, ok := e.drv.orbd(o.ID).call("linked.apply")
+			require.True(t, ok, "进 ready 之前补一次 linked.apply")
+			var p apigen.LinkCtlSetupRunParams
+			require.NoError(t, json.Unmarshal(raw, &p))
+			assert.Empty(t, p.LinkedSeeds, "按认领后的 orb 生成：不再保留种子")
+			if tc.mount {
+				require.Len(t, p.LinkedRepos, 1)
+				assert.Equal(t, "lib", p.LinkedRepos[0].Mount)
+			} else {
+				assert.Empty(t, p.LinkedRepos)
+			}
+			got, err := e.svc.Get(ctx, o.ID)
+			require.NoError(t, err)
+			assert.Nil(t, got.PoolState, "认领之后不回到池")
+		})
+	}
 }
 
 // M53：orbd 没有 linked-repos 时不下发清单，pending 的挂载置为 failed（orb_too_old）。

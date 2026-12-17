@@ -151,7 +151,7 @@ func TestLinkedReposSetup(t *testing.T) {
 	assert.DirExists(t, extraDir)
 }
 
-// deferResume 的 setup.run 不执行关联仓库步骤（关联仓库不进项目快照）；随后的 resume.run 才克隆。
+// deferResume 的 setup.run 不执行关联仓库步骤（挂载不进项目快照）；随后的 resume.run 才克隆。
 func TestLinkedReposDeferResume(t *testing.T) {
 	cp := newFakeCP(t)
 	rt := startRuntime(t, cp, nil)
@@ -170,6 +170,56 @@ func TestLinkedReposDeferResume(t *testing.T) {
 	require.Len(t, res.LinkedRepos, 1)
 	assert.True(t, res.LinkedRepos[0].Ok)
 	assert.DirExists(t, filepath.Join(rt.home, "workspace", "linked", "core", ".git"))
+}
+
+// 种子：池 orb 的 setup.run 在 setup 脚本之前克隆（进快照），不进 linked-repos.json 与工作区根；带着同一份种子的
+// resume.run 保留它们。线程的清单到达时，挂载的种子 fetch 到基线最新提交（不重新克隆），没挂载的删除。
+func TestLinkedSeeds(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	bare, src, first := upstreamRepo(t)
+	coreDir := filepath.Join(rt.home, "workspace", "linked", "core")
+	docsDir := filepath.Join(rt.home, "workspace", "linked", "docs")
+	seeds := []apigen.LinkCtlLinkedRepo{
+		{Mount: "core", URL: bare, ProjectID: "prj_core", Name: "Core"},
+		{Mount: "docs", URL: bare, ProjectID: "prj_docs", Name: "Docs"},
+	}
+	scripts := apigen.LinkCtlSetupScripts{Setup: new("ls \"$HOME/workspace/linked\" > \"$HOME/seen\"\n")}
+	res, _ := setupCall(t, cp, apigen.LinkCtlSetupRunParams{DeferResume: new(true), Scripts: scripts, LinkedSeeds: seeds})
+	assert.True(t, res.Ok)
+	assert.Equal(t, "core\ndocs\n", readFile(t, filepath.Join(rt.home, "seen")))
+	assert.Equal(t, first, gitOut(t, coreDir, "rev-parse", "HEAD"))
+	assert.NoFileExists(t, rt.linkedReposPath())
+
+	// 预热池的 resume：清单为空、种子照旧，不删
+	from := cp.notifCount()
+	var rres apigen.LinkCtlSetupRunResult
+	require.NoError(t, cp.call(t, "resume.run", apigen.LinkCtlSetupRunParams{LinkedSeeds: seeds}, &rres))
+	waitResult(t, cp, from, apigen.SetupPhaseResume)
+	assert.DirExists(t, filepath.Join(coreDir, ".git"))
+	assert.DirExists(t, filepath.Join(docsDir, ".git"))
+	assert.Empty(t, readLinkedJSON(t, rt))
+
+	// 线程认领：只挂 core。上游已前进一个提交，core 移过去，原地的文件说明没有重新克隆；docs 删除，种子记录清空
+	next := pushCommit(t, bare, src, "2\n")
+	writeFile(t, filepath.Join(coreDir, "kept.txt"), "x\n")
+	from = cp.notifCount()
+	require.NoError(t, cp.call(t, "resume.run", apigen.LinkCtlSetupRunParams{LinkedRepos: seeds[:1]}, &rres))
+	waitResult(t, cp, from, apigen.SetupPhaseResume)
+	require.Len(t, rres.LinkedRepos, 1)
+	assert.True(t, rres.LinkedRepos[0].Ok)
+	assert.Equal(t, next, deref(rres.LinkedRepos[0].Head))
+	assert.FileExists(t, filepath.Join(coreDir, "kept.txt"))
+	assert.NoDirExists(t, docsDir)
+	assert.NoFileExists(t, rt.linkedSeedsPath())
+	assert.Equal(t, map[string]string{"ORYN_LINKED_CORE": coreDir}, linkedEnv(rt))
+
+	// 转为挂载之后就是 agent 的工作：再来的清单不再 fetch 它
+	pushCommit(t, bare, src, "3\n")
+	from = cp.notifCount()
+	require.NoError(t, cp.call(t, "resume.run", apigen.LinkCtlSetupRunParams{LinkedRepos: seeds[:1]}, &rres))
+	waitResult(t, cp, from, apigen.SetupPhaseResume)
+	assert.Equal(t, next, deref(rres.LinkedRepos[0].Head))
 }
 
 // linked.apply 只做关联仓库步骤：不跑 resume 脚本、不改记住的 setup 参数；空清单把 json 写成 []、覆盖层写成 {}。

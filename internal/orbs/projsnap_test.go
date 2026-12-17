@@ -38,15 +38,31 @@ func (ps *projSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) {
 		if err != nil {
 			return plan, err
 		}
-		plan.ConfigHash = projectConfigHash(prj, orb.BaseImageID, orb.Type, stamps)
+		seeds, err := ps.st.Q.ListProjectLinkSeeds(ctx, prj.ID)
+		if err != nil {
+			return plan, err
+		}
+		plan.ConfigHash = projectConfigHash(prj, orb.BaseImageID, orb.Type, stamps, availableSeeds(seeds))
 		rows, err := ps.st.Q.ListOrbRepos(ctx, orb.ID)
 		if err != nil {
 			return plan, err
 		}
+		mounted := map[string]bool{}
 		for _, r := range rows {
+			mounted[r.ProjectID] = true
 			plan.Params.LinkedRepos = append(plan.Params.LinkedRepos, apigen.LinkCtlLinkedRepo{
 				Mount: r.MountName, URL: "https://example.com/linked/" + r.MountName, ProjectID: r.ProjectID, Name: r.Name,
 			})
+		}
+		// 种子同 DefaultSetup：只给还没有线程的池 orb，已挂载的不重复
+		if seedsFor(orb) {
+			for _, r := range availableSeeds(seeds) {
+				if !mounted[r.ProjectID] {
+					plan.Params.LinkedSeeds = append(plan.Params.LinkedSeeds, apigen.LinkCtlLinkedRepo{
+						Mount: r.MountName, URL: "https://example.com/linked/" + r.MountName, ProjectID: r.ProjectID, Name: r.Name,
+					})
+				}
+			}
 		}
 	}
 	return plan, nil
@@ -735,7 +751,22 @@ func TestProjectConfigHashHosted(t *testing.T) {
 	stamps := []db.ListConfigSecretStampsRow{{Name: "FOO", UpdatedAt: 7}}
 	// 改前（M24 阶段 ③ 之前）的代码对同一输入算出的值
 	const before = "d41f424ce6d980ed1c88ce08be8808163e05a6a2ff14c49b1fa16d8ce7c87cb4"
-	assert.Equal(t, before, projectConfigHash(prj, "img-1", "small", stamps))
+	assert.Equal(t, before, projectConfigHash(prj, "img-1", "small", stamps, nil))
 	prj.Hosted = true
-	assert.NotEqual(t, before, projectConfigHash(prj, "img-1", "small", stamps))
+	assert.NotEqual(t, before, projectConfigHash(prj, "img-1", "small", stamps, nil))
+}
+
+// 种子（项目缺省挂载的关联仓库）进配置哈希：快照里克隆的仓库、分支变了，旧快照与池 orb 作废；没有种子时哈希不变。
+func TestProjectConfigHashSeeds(t *testing.T) {
+	repo, branch, setup := "https://github.com/acme/widgets", "main", "make setup"
+	prj := db.Project{RepoUrl: &repo, BaseBranch: &branch, SetupScript: &setup, ShallowClone: true}
+	stamps := []db.ListConfigSecretStampsRow{{Name: "FOO", UpdatedAt: 7}}
+	const before = "d41f424ce6d980ed1c88ce08be8808163e05a6a2ff14c49b1fa16d8ce7c87cb4"
+	core, dev := "https://github.com/acme/core", "dev"
+	seed := db.ListProjectLinkSeedsRow{ProjectID: "prj_core", MountName: "core", RepoUrl: &core}
+	withSeed := projectConfigHash(prj, "img-1", "small", stamps, []db.ListProjectLinkSeedsRow{seed})
+	assert.NotEqual(t, before, withSeed)
+	seed.BaseBranch = &dev
+	assert.NotEqual(t, withSeed, projectConfigHash(prj, "img-1", "small", stamps, []db.ListProjectLinkSeedsRow{seed}))
+	assert.Equal(t, before, projectConfigHash(prj, "img-1", "small", stamps, []db.ListProjectLinkSeedsRow{}))
 }

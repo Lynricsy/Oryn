@@ -22,7 +22,8 @@
 实施时不得偏离的取舍（都已由主人确定）：
 
 - 关联仓库**不自动跑 setup**，不注入关联项目的环境变量与密钥。取 git 令牌时用关联项目自己的 `git/<主机>/token`。
-- **快照与预热池不含关联仓库**，每条新线程启动时克隆。项目快照只在 `setup.run` 应答之后、resume 之前拍（`internal/orbs/link.go:691` `afterSetupSnapshot`），所以克隆放在 resume 脚本之前；`ORYN_LINKED_*` 环境变量只出现在 `.oryn/resume` 与 agent 的环境里，`.oryn/setup` 里没有。不要把关联信息加进 `projectConfigHash`。
+- **快照与预热池只带种子，不带挂载**。挂载仍在 resume 脚本之前处理（项目快照只在 `setup.run` 应答之后、resume 之前拍，`internal/orbs/link.go` `afterSetupSnapshot`）；`ORYN_LINKED_*` 环境变量只出现在 `.oryn/resume` 与 agent 的环境里，`.oryn/setup` 里没有。
+  - 后续修订（种子）：原先每条新线程都从远端完整克隆关联仓库，线上 oryn-core（约 856 MB、4.9 万个提交）让 orb 就绪多等约 15 秒。现在项目缺省挂载（`auto_mount`）的关联仓库是**种子**：控制面只给还没有线程的池 orb（warming / idle / prebuild）下发 `linkedSeeds`（`internal/orbs/linked.go` `seedsFor`），orbd 在 setup 脚本之前把它们克隆到 `~/workspace/linked/<挂载名>` 并记进 `~/.oryn/linked-seeds.json`（`internal/orbdrt/linkedseeds.go`），于是进入项目快照与预热池；种子不写进 `linked-repos.json`，不进 agent 的工作区根。线程的挂载清单到达时（`applyLinkedRepos`），挂载的种子 fetch 并移到基线最新提交后转为挂载，没挂载、也不在本次 `linkedSeeds` 里的删除；工作区归档导入的同名检出取代种子。种子（挂载名、项目、仓库、分支、浅克隆）进 `projectConfigHash`，缺省挂载一变，旧快照与池 orb 作废；没有种子的项目哈希不变。
 - **不做卸载**：没有删除 `orb_repos` 行的接口；在项目设置里删掉关联不影响已挂载的线程。
 - 只有「新开 orb 的工作线程」能在创建时选关联仓库。Runner、box、挂到已有 orb 的新线程不能选（后者直接看到那台 orb 已挂的）。
 - 不可信线程一律不挂，显式指定则拒绝。可信的自动线程（定时、Webhook、GitHub 触发）照常带上缺省挂载。
@@ -395,7 +396,7 @@ LinkCtlLinkedRepoResult:
 
 ## Critical files & anchors
 
-- `internal/orbs/link.go:565` `runPhase`：`setup.run` → 快照 → `resume.run` 的时序与 `deferResume`（`:645-713`）。关联仓库必须晚于快照，挂载状态的回写与 `ready` 之前的补同步都在这里。
+- `internal/orbs/link.go:565` `runPhase`：`setup.run` → 快照 → `resume.run` 的时序与 `deferResume`（`:645-713`）。挂载必须晚于快照（快照里只有种子），挂载状态的回写与 `ready` 之前的补同步都在这里。
 - `internal/orbdrt/setup.go:127` `runSetupLocked`：git 出站配置段（`:229-275`）要提取复用；关联仓库步骤插在 `:378` 之前；`deferResume` 的提前返回在 `:358-363`。
 - `internal/orbs/setup.go:394` `plan()`：下发参数与出站策略的唯一汇合点（`:431-457` 仓库、`:500-545` 令牌主机与 `GitRepos`、`:528` 门禁、`:862` `gitInsteadOf`）。
 - `internal/egress/gate.go`：`pushGate` / `prGate`（`:133-134`）、`prCreate`（`:224-258`）、`push`（`:263`）、`branchUpdate`（`:293`）、`opRepo`、`defaultBranch` 缓存（`:427-445`）。门禁按仓库选的全部改动点。
@@ -417,7 +418,7 @@ LinkCtlLinkedRepoResult:
 
 真实 orb（部署本分支的控制面与 orb 镜像；Oryn 项目关联 oryn-core 并缺省挂载）：
 
-1. 新建线程。期望：`~/workspace/linked/oryn-core` 是完整检出；`cat ~/.oryn/linked-repos.json` 有一项 `ok: true`；RPC `get_directories` 含该目录；首轮系统提示里有「# 关联仓库」一节与 oryn-core 的 `AGENTS.md`；`echo $ORYN_LINKED_ORYN_CORE` 输出该路径；该项目此后生成的快照里没有 `workspace/linked`（从快照起一台新 orb，不挂载，目录不存在）。
+1. 新建线程。期望：`~/workspace/linked/oryn-core` 是完整检出；`cat ~/.oryn/linked-repos.json` 有一项 `ok: true`；RPC `get_directories` 含该目录；首轮系统提示里有「# 关联仓库」一节与 oryn-core 的 `AGENTS.md`；`echo $ORYN_LINKED_ORYN_CORE` 输出该路径；该项目此后生成的快照里只有缺省挂载的种子（从快照起一台新 orb、不挂载时，种子目录在关联仓库步骤里删除）。
 2. 让 agent 在两边各改一处、各自提交、各自开 PR。期望：线程头部两个 PR 徽标；oryn-core 项目的提交页能链回本线程；oryn-core 的 PR 合并后线程未标已交付，Oryn 的 PR 合并后才标。
 3. Oryn 项目开推送门禁、oryn-core 不开：往 oryn-core 推不需要 `github_prepare`；反过来配置时，不带 `repo` 的 `github_prepare` 之后推 oryn-core 被拒，带 `repo: "oryn-core"` 之后放行。
 4. 在关联仓库里留一个未推送提交与一个未提交改动，手动触发闲置回收再恢复。期望：两者都在；删盘前验收通过。
@@ -429,7 +430,7 @@ LinkCtlLinkedRepoResult:
 
 - **计划文档的落点**：仓库惯例是每个里程碑一份 `docs/plan-mNN.md`（`plan-m52.md` 已被系统分享占用）。执行的第一步把本文件原样存为 `docs/plan-m53.md` 并提交，之后在文末追加「执行记录」。
 - **交付方式**：Oryn 侧在分支 `feat/linked-projects` 上逐步提交，不自行推送、不开 PR，等主人指示。Core 侧按 S1 第 6 条开 PR 但不合并。
-- **`.oryn/setup` 里没有 `ORYN_LINKED_*`**：这是「快照不含关联仓库」的直接后果。主人若要在 setup 阶段就能用关联仓库，需要改为把关联仓库放进快照（关联信息进 `projectConfigHash`、克隆移到 setup 脚本之前、建线程时取消勾选的目录在认领时删除），那是另一版计划，不在执行中临时改。
+- **`.oryn/setup` 里没有 `ORYN_LINKED_*`**：种子在 setup 脚本之前已在 `~/workspace/linked/` 下，但它们还不是挂载（线程可能不挂），环境变量仍只给挂载。
 - **覆盖层与主人自己的 `workspace.additionalDirectories`**：Core 对 `--config` 覆盖层的数组用 `arrays: "layer"` 合并（`config/settings.ts`），是否会顶掉主人在 omp 配置里自己写的条目没有实测（unverified — confirm first，S3 在真实 orb 上验证）。如果会顶掉：orbd 写覆盖层时读 `~/.omp/agent/config.yml` 里的同名条目并在前面。
 - **中途挂载靠 Core 轮询配置文件生效**：已读代码确认（钉住的 Core `main.ts` 在 RPC 模式调用 `settingsInstance.startWatching()`，`session/agent-session.ts` 监听 `workspace.additionalDirectories`），没有在 orb 里实测。如果真实 orb 验证第 5 项不成立：`SyncLinked` 成功后由控制面对该 orb 上每个已打开会话的线程发 RPC `add_directory {path}`（流式中返回 `busy` 时等这一轮结束重发一次）。
 - **Core 发版不在本计划内**：S1 的 PR 由主人合并并随 19.5.1 的 tag 发布，Oryn 升钉也由主人安排；S8 等它完成。S2 至 S7 与 S1、S8 无依赖，可以先全部落地。

@@ -15,6 +15,15 @@ FROM project_links l JOIN projects p ON p.id = l.project_id
 WHERE l.linked_project_id = @linked_project_id
 ORDER BY p.name, l.project_id;
 
+-- Auto-mount links of @project_id with the clone fields of the linked project: the linked repositories that project
+-- snapshots and warm-pool orbs carry ahead of any thread (seeds).
+-- name: ListProjectLinkSeeds :many
+SELECT l.linked_project_id AS project_id, l.mount_name, l.note,
+    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+FROM project_links l JOIN projects p ON p.id = l.linked_project_id
+WHERE l.project_id = @project_id AND l.auto_mount
+ORDER BY l.mount_name;
+
 -- name: GetProjectLink :one
 SELECT * FROM project_links WHERE project_id = @project_id AND linked_project_id = @linked_project_id;
 

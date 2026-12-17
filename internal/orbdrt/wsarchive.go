@@ -1168,6 +1168,10 @@ func (r *Runtime) wsApplyLinked(ctx context.Context, home, stage string, st *wsS
 			return "", fsError(err)
 		}
 	}
+	// 导入的检出取代了同名的种子：之后不能再按种子移动或删除
+	if err := r.forgetLinkedSeeds(mounts); err != nil {
+		return "", fsError(err)
+	}
 	recs := r.readLinkedRecords()
 	for _, m := range mounts {
 		i := slices.IndexFunc(recs, func(rec linkedRecord) bool { return rec.Mount == m })
