@@ -49,19 +49,20 @@ export function useSmoothText(
 	if (!smooth && shown !== text.length) setShown(text.length);
 	const behind = smooth && shown < text.length;
 
-	// 保持单条连续 rAF 循环，不随 text 每次增量到达反复 cancel/restart；追平即停、后台暂停
+	// 保持单条连续 rAF 循环，不随 text 每次增量到达反复 cancel/restart；追平即停。
+	// 后台没人看：直接显示全文并停下（WebView 未必感知窗口最小化，rAF 可能照常触发，不能空转等回前台）
 	useEffect(() => {
 		if (!behind) return;
 		let raf = 0;
 		let lastCommit = performance.now();
 		const tick = (now: number) => {
 			raf = 0;
+			const target = textRef.current;
 			if (isPageHidden()) {
-				lastCommit = now;
-				raf = requestAnimationFrame(tick);
+				shownRef.current = target.length;
+				setShown(target.length);
 				return;
 			}
-			const target = textRef.current;
 			if (shownRef.current >= target.length) return;
 			const minInterval =
 				target.length > LONG_TEXT_CHARS ? LONG_STEP_MS : MIN_STEP_MS;

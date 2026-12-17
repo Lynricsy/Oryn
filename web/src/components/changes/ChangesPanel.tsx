@@ -25,6 +25,7 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { joinPath } from "../../lib/file-source";
+import { host } from "../../lib/host";
 import { workAlertOf, workStateDetails } from "../../lib/work-state";
 import { useIndex, useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -419,7 +420,7 @@ export default function ChangesPanel({
 	useEffect(() => {
 		if (!pollable) return;
 		const timer = setInterval(() => {
-			if (document.visibilityState === "visible") void load(true);
+			if (host.isForeground()) void load(true);
 		}, POLL_MS);
 		return () => clearInterval(timer);
 	}, [pollable, load]);
