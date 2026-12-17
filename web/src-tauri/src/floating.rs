@@ -213,7 +213,7 @@ pub fn finish(
         WindowEvent::Resized(_) if clip => linux::clip(&shaped, surface.radius),
         #[cfg(target_os = "windows")]
         WindowEvent::ThemeChanged(theme) => {
-            if surface(0.0).material == Material::Acrylic {
+            if surface.material == Material::Acrylic {
                 let _ = themed.set_effects(acrylic(*theme));
             }
         }
