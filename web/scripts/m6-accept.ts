@@ -2234,6 +2234,7 @@ async function D20() {
 		throw e;
 	});
 	note(`输入条几何 ${JSON.stringify(g)}`);
+	await sleep(500); // 等改尺寸后的重绘，截图才是实际画面
 	screenshot("D20-bar");
 
 	// X11 上按键抓取会先让小窗失焦（reason 可能是 blur）；无论哪种，之后都不能又弹出来
