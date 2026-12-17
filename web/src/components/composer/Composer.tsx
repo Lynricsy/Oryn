@@ -15,6 +15,8 @@
  * 占位（折叠的长粘贴、密钥、附件、提及，`useComposerTokens`）：输入框里是字形 + 标签，`TokenHighlight` 画药丸底色，
  * 发送时展开（`lib/composer-tokens.ts`）；粘贴里的密钥先问怎么保护，回形针菜单 / `/secret` / 选中文字后 Ctrl/Cmd+Shift+K
  * 主动插入密钥。占位表随草稿保存，发送失败时一并放回。键入 `@` 弹出提及调色板（`useMentionMenu`），选中即插入提及占位。
+ * 跨设备同步（`state/composer-sync.ts`）：正文、占位表与已上传的附件随草稿同步；消息帧带上 `orynDraft` 认领发出的那一版，
+ * 同一版在另一台设备已发出时不再发送、草稿清空；别的设备的不同草稿显示在输入框上方（`ComposerConflicts`），由主人放置。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -50,6 +52,7 @@ import {
 	shownSignature,
 	stripItems,
 } from "../../lib/composer-suggestions";
+import { encodeSyncState } from "../../lib/composer-sync-state";
 import {
 	EMPTY_TOKENS,
 	expandTokens,
@@ -103,6 +106,12 @@ import {
 	useComposerPendingFiles,
 	useComposerPendingRestores,
 } from "../../state/composer-drafts";
+import {
+	claimComposerSend,
+	endComposerSend,
+	ensureComposerSync,
+	settleComposerSave,
+} from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
 import {
 	addOptimisticQueue,
@@ -128,8 +137,9 @@ import {
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
-import { attachmentRefs } from "./attachments-core";
+import { attachmentRefs, syncedAttachments } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
+import { ComposerConflicts } from "./ComposerConflicts";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { useMentionMenu } from "./MentionMenu";
@@ -154,6 +164,11 @@ function hasQueuedMessages(threadId: string): boolean {
 			ts.optimisticQueue.filter((o) => !o.held).length >
 		0
 	);
+}
+
+/** 这一版草稿已在另一台设备发出（控制面拒绝重复发送）：不放回草稿，清空输入区。 */
+function alreadySent(e: unknown): boolean {
+	return e instanceof OmpCommandError && e.code === "draft_already_sent";
 }
 
 /** 暂存消息的命令没等到应答（超时、写出后断线）：服务端已持久化暂存，搬完照样下发，不放回草稿。 */
@@ -224,6 +239,16 @@ export const Composer = memo(function Composer({
 		library,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
 		onAdd: (added) => tok.insertAttachments(added),
+		// 可同步的条目写进草稿（重新挂载时放回、跨设备同步）；内容与内存里的内联副本都没变时不写
+		onItemsChange: (items) => {
+			const next = syncedAttachments(items);
+			const cur = getComposerDraft(threadId).attachments;
+			const same =
+				next.length === cur.length &&
+				next.every((a, i) => a.image === cur[i]?.image) &&
+				encodeSyncState([], next) === encodeSyncState([], cur);
+			if (!same) patchComposerDraft(threadId, { attachments: next });
+		},
 	});
 	/** 发送命令的应答时限：带线程附件时覆盖服务端的就绪等待与投递上限（attachmentSendTimeoutMs），否则用 base。 */
 	const sendTimeout = (base?: number) =>
@@ -285,6 +310,7 @@ export const Composer = memo(function Composer({
 			: undefined,
 		text,
 		caret,
+		tokens,
 		repo: project?.github?.fullName,
 		insertToken: tok.insertToken,
 	});
@@ -429,6 +455,13 @@ export const Composer = memo(function Composer({
 		});
 		ref.current?.focus();
 	}, [editorText]);
+	// 挂上：开始跨设备同步；附件条放回草稿里的可同步条目（跨断点、切线程重新挂载，或远端草稿在卸载期间落地）
+	const syncAttachments = att.applyRestore;
+	useEffect(() => {
+		ensureComposerSync(threadId);
+		const items = getComposerDraft(threadId).attachments;
+		if (items.length > 0) syncAttachments({ kind: "sync", items });
+	}, [threadId, syncAttachments]);
 	// 回退（rewind）带回 / 撤销时去掉的附件。排在 editorText 之后：回退同时换正文与放回附件，
 	// 附件占位要插进换过的正文里
 	const pendingRestores = useComposerPendingRestores(threadId);
@@ -912,7 +945,7 @@ export const Composer = memo(function Composer({
 					return;
 				}
 				removeOptimisticQueue(threadId, optId);
-				restoreDraft(sent);
+				if (!alreadySent(e)) restoreDraft(sent);
 				throw e;
 			}
 		};
@@ -923,6 +956,17 @@ export const Composer = memo(function Composer({
 		}
 		const marker: InFlightDraft = { text: markerText, keys };
 		patchComposerDraft(threadId, { inFlight: marker });
+		/** 发出普通消息时认领这一版草稿（跨设备同步）：帧上带 `orynDraft`；结束后在 finally 里恢复同步。 */
+		let claimed = false;
+		const withClaim = <F extends OmpCommand>(frame: F): F => {
+			const claim = claimComposerSend(threadId, {
+				text: sent.text,
+				tokens: sent.tokens,
+				attachments: syncedAttachments(sent.items),
+			});
+			claimed = true;
+			return claim ? { ...frame, orynDraft: claim } : frame;
+		};
 		try {
 			if (parsed.kind === "empty") {
 				if (!att.hasFiles) {
@@ -939,13 +983,18 @@ export const Composer = memo(function Composer({
 				// 主人改为直接打字：挂起等待作答的视图调用先以「改用文字回复」结束，消息随后送达（C5）
 				dismissViewAwaits(threadId);
 				if (hasUnsavedDrafts(threadId)) await flushDraftSaves(threadId);
+				// 有在途的草稿保存才等它落地（认领基于它写入后的版本）；否则发送保持同步
+				const saving = settleComposerSave(threadId);
+				if (saving) await saving;
 				const outText = outgoing("", sent);
-				const frame = promptFrame(
-					sendMode,
-					outText,
-					att.contents,
-					att.attachmentIds,
-					att.fileIds,
+				const frame = withClaim(
+					promptFrame(
+						sendMode,
+						outText,
+						att.contents,
+						att.attachmentIds,
+						att.fileIds,
+					),
 				);
 				const held: HeldReason | undefined = restoring
 					? "restore"
@@ -1052,13 +1101,17 @@ export const Composer = memo(function Composer({
 					? asText.text
 					: sent.text.trim(),
 			);
+			const saving = settleComposerSave(threadId);
+			if (saving) await saving;
 			const outText = outgoing(body, sent);
-			const frame = promptFrame(
-				effectiveMode,
-				outText,
-				att.contents,
-				att.attachmentIds,
-				att.fileIds,
+			const frame = withClaim(
+				promptFrame(
+					effectiveMode,
+					outText,
+					att.contents,
+					att.attachmentIds,
+					att.fileIds,
+				),
 			);
 			const held: HeldReason | undefined = restoring
 				? "restore"
@@ -1097,14 +1150,17 @@ export const Composer = memo(function Composer({
 				await realtime.cmd(threadId, frame, timeout);
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
-				restoreDraft(sent);
+				if (!alreadySent(e)) restoreDraft(sent);
 				throw e;
 			}
 		} catch (e) {
+			// 另一台设备已发出这一版：输入区里还是它时清空（等待期间的新输入留着）
+			if (alreadySent(e)) resetIfUnchanged(sent, true);
 			setError(e);
 		} finally {
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
+			if (claimed) endComposerSend(threadId);
 		}
 	};
 
@@ -1279,6 +1335,7 @@ export const Composer = memo(function Composer({
 			{mention.element}
 			{/* 密钥询问停靠在输入框上方（不弹窗） */}
 			{tok.dialogs}
+			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip
 					text={quote.text}

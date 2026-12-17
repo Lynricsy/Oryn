@@ -74,6 +74,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
 import { prepareDestination } from "../../routes/intent-data";
+import { useRealtimeComposerDraftSync } from "../../state/composer-sync";
 import {
 	notificationsStore,
 	setNotificationNavigator,
@@ -427,6 +428,8 @@ function Shell(): ReactNode {
 	useRealtimeAttentionSync();
 	// 输入框常用语与习惯（M47）：常用语、输入设置变了或习惯被清空时推送 `composer.changed`，重连时也失效
 	useRealtimeComposerSync();
+	// 输入框草稿跨设备同步：`composer.draft` 与重连时重取在同步的线程
+	useRealtimeComposerDraftSync();
 	// 群聊房间（M46）：`rooms.changed` 失效、`room.message` 按 seq 补拉，重连时全部失效
 	useRealtimeRoomsSync();
 	// 事项（M49）：`work_items.changed`、`attention.changed`、被链接线程的状态变化与重连时失效

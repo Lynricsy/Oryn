@@ -7100,6 +7100,48 @@ func (e WsServerComposerChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerComposerDraftCause.
+const (
+	WsServerComposerDraftCauseConflict  WsServerComposerDraftCause = "conflict"
+	WsServerComposerDraftCauseDismissed WsServerComposerDraftCause = "dismissed"
+	WsServerComposerDraftCauseRestored  WsServerComposerDraftCause = "restored"
+	WsServerComposerDraftCauseSaved     WsServerComposerDraftCause = "saved"
+	WsServerComposerDraftCauseSent      WsServerComposerDraftCause = "sent"
+)
+
+// Valid indicates whether the value is a known member of the WsServerComposerDraftCause enum.
+func (e WsServerComposerDraftCause) Valid() bool {
+	switch e {
+	case WsServerComposerDraftCauseConflict:
+		return true
+	case WsServerComposerDraftCauseDismissed:
+		return true
+	case WsServerComposerDraftCauseRestored:
+		return true
+	case WsServerComposerDraftCauseSaved:
+		return true
+	case WsServerComposerDraftCauseSent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerComposerDraftType.
+const (
+	WsServerComposerDraftTypeComposerDraft WsServerComposerDraftType = "composer.draft"
+)
+
+// Valid indicates whether the value is a known member of the WsServerComposerDraftType enum.
+func (e WsServerComposerDraftType) Valid() bool {
+	switch e {
+	case WsServerComposerDraftTypeComposerDraft:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerEntriesType.
 const (
 	Entries WsServerEntriesType = "entries"
@@ -11209,6 +11251,57 @@ type ChatSecretList struct {
 
 // ChatSecretScope `thread` 只在一个线程里有效（Core 里按 ephemeral 注册）；`global` 全部线程；`project` 该项目的线程
 type ChatSecretScope string
+
+// ComposerConflict defines model for ComposerConflict.
+type ComposerConflict struct {
+	// BaseRev 被拒的那次保存基于的版本
+	BaseRev   int64 `json:"baseRev"`
+	CreatedAt int64 `json:"createdAt"`
+
+	// Device 被拒保存来自的设备
+	Device string `json:"device"`
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Text   string `json:"text"`
+}
+
+// ComposerDraft defines model for ComposerDraft.
+type ComposerDraft struct {
+	// Conflicts 冲突副本，按时间升序
+	Conflicts []ComposerConflict `json:"conflicts"`
+
+	// Device 最后写入的设备；没有时省略
+	Device *string `json:"device,omitempty"`
+
+	// Rev 草稿版本，只增不减（清空也 + 1）
+	Rev       int64  `json:"rev"`
+	State     string `json:"state"`
+	Text      string `json:"text"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// ComposerDraftInput defines model for ComposerDraftInput.
+type ComposerDraftInput struct {
+	// BaseRev 这份内容基于的草稿版本
+	BaseRev int64 `json:"baseRev"`
+
+	// Device 浏览器本地生成的设备 id
+	Device string `json:"device"`
+
+	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串），服务端不解析
+	State string `json:"state"`
+
+	// Text 输入框正文（≤ 256 KiB）
+	Text string `json:"text"`
+}
+
+// ComposerDraftSaveResult defines model for ComposerDraftSaveResult.
+type ComposerDraftSaveResult struct {
+	Draft ComposerDraft `json:"draft"`
+
+	// Saved 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本
+	Saved bool `json:"saved"`
+}
 
 // ComposerFeedbackInput defines model for ComposerFeedbackInput.
 type ComposerFeedbackInput struct {
@@ -21808,6 +21901,29 @@ type WsServerComposerChanged struct {
 // WsServerComposerChangedType defines model for WsServerComposerChanged.Type.
 type WsServerComposerChangedType string
 
+// WsServerComposerDraft 线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
+// `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本。客户端据此重取
+// `GET threads/{id}/composer-draft`（自己保存写入的 `saved` 可以跳过）；WS 每次重新 open 后也要自行重取一次
+type WsServerComposerDraft struct {
+	Cause WsServerComposerDraftCause `json:"cause"`
+
+	// Device 引起变化的设备；删除冲突副本时省略
+	Device *string `json:"device,omitempty"`
+	Rev    int64   `json:"rev"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                  `json:"threadId"`
+	Type     WsServerComposerDraftType `json:"type"`
+}
+
+// WsServerComposerDraftCause defines model for WsServerComposerDraft.Cause.
+type WsServerComposerDraftCause string
+
+// WsServerComposerDraftType defines model for WsServerComposerDraft.Type.
+type WsServerComposerDraftType string
+
 // WsServerEntries defines model for WsServerEntries.
 type WsServerEntries struct {
 	Entries []Entry `json:"entries"`
@@ -24170,6 +24286,9 @@ type UpdateThreadJSONRequestBody = ThreadPatch
 // BindThreadBrowserRelayJSONRequestBody defines body for BindThreadBrowserRelay for application/json ContentType.
 type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
 
+// PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
+type PutComposerDraftJSONRequestBody = ComposerDraftInput
+
 // PutThreadDraftJSONRequestBody defines body for PutThreadDraft for application/json ContentType.
 type PutThreadDraftJSONRequestBody = ThreadDraftInput
 
@@ -26382,6 +26501,40 @@ func (t *WsServerMessage) MergeWsServerComposerChanged(v WsServerComposerChanged
 	return err
 }
 
+// AsWsServerComposerDraft returns the union data inside the WsServerMessage as a WsServerComposerDraft
+func (t WsServerMessage) AsWsServerComposerDraft() (WsServerComposerDraft, error) {
+	var body WsServerComposerDraft
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerComposerDraft overwrites any union data inside the WsServerMessage as the provided WsServerComposerDraft
+func (t *WsServerMessage) FromWsServerComposerDraft(v WsServerComposerDraft) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"composer.draft"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerComposerDraft performs a merge with any union data inside the WsServerMessage, using the provided WsServerComposerDraft
+func (t *WsServerMessage) MergeWsServerComposerDraft(v WsServerComposerDraft) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"composer.draft"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerAssistantIdentityChanged returns the union data inside the WsServerMessage as a WsServerAssistantIdentityChanged
 func (t WsServerMessage) AsWsServerAssistantIdentityChanged() (WsServerAssistantIdentityChanged, error) {
 	var body WsServerAssistantIdentityChanged
@@ -27140,6 +27293,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerBrowserRelayState()
 	case "composer.changed":
 		return t.AsWsServerComposerChanged()
+	case "composer.draft":
+		return t.AsWsServerComposerDraft()
 	case "entries":
 		return t.AsWsServerEntries()
 	case "error":
@@ -28933,6 +29088,15 @@ type ServerInterface interface {
 	// BindThreadBrowserRelay 绑定线程到指定本机浏览器扩展设备（M27）
 	// (PUT /api/v1/threads/{id}/browser-relay)
 	BindThreadBrowserRelay(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
+	// (GET /api/v1/threads/{id}/composer-draft)
+	GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+	// (PUT /api/v1/threads/{id}/composer-draft)
+	PutComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
+	// (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
+	DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string)
 	// ListThreadDrafts 本线程写作块的用户改稿（按 `updatedAt` 升序）
 	// (GET /api/v1/threads/{id}/drafts)
 	ListThreadDrafts(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32287,6 +32451,24 @@ func (_ Unimplemented) GetThreadBrowserRelay(w http.ResponseWriter, r *http.Requ
 // BindThreadBrowserRelay 绑定线程到指定本机浏览器扩展设备（M27）
 // (PUT /api/v1/threads/{id}/browser-relay)
 func (_ Unimplemented) BindThreadBrowserRelay(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
+// (GET /api/v1/threads/{id}/composer-draft)
+func (_ Unimplemented) GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+// (PUT /api/v1/threads/{id}/composer-draft)
+func (_ Unimplemented) PutComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
+// (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
+func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -48099,6 +48281,93 @@ func (siw *ServerInterfaceWrapper) BindThreadBrowserRelay(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// GetComposerDraft operation middleware
+func (siw *ServerInterfaceWrapper) GetComposerDraft(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposerDraft(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutComposerDraft operation middleware
+func (siw *ServerInterfaceWrapper) PutComposerDraft(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutComposerDraft(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteComposerConflict operation middleware
+func (siw *ServerInterfaceWrapper) DeleteComposerConflict(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "conflictId" -------------
+	var conflictID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conflictId", chi.URLParam(r, "conflictId"), &conflictID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conflictId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteComposerConflict(w, r, id, conflictID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListThreadDrafts operation middleware
 func (siw *ServerInterfaceWrapper) ListThreadDrafts(w http.ResponseWriter, r *http.Request) {
 
@@ -50916,6 +51185,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/threads/{id}/drafts/{entryId}/{block}", wrapper.PutThreadDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/composer-draft", wrapper.GetComposerDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/threads/{id}/composer-draft", wrapper.PutComposerDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}", wrapper.DeleteComposerConflict)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/github", wrapper.GetGitHubStatus)

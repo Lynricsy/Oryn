@@ -6,7 +6,7 @@
  * 仓库取自候选自带的 URL：草稿换了项目、或 agent 的工作目录不是这个仓库时，引用仍指向原仓库。
  * 标签短而可辨：与项目绑定的仓库（`repo`）相同时 `#24`，不同（或主机不同）时 `仓库名#24`；标题只在菜单里显示。
  * `#` 须在行首、空白、开括号 / 引号 / `<` / `=` 之后，或紧跟非 ASCII 字符（中文里不用先敲空格）；
- * `foo#1`、`C#`、`owner/repo#1`、URL 片段不算。
+ * `foo#1`、`C#`、`owner/repo#1`、URL 片段不算；占位（折叠粘贴、附件、密钥、提及，显示文本是「字形 + 细空格 + `#n`」）里的 `#` 也不算。
  * 键盘：↑ / ↓ 循环移动，Enter（无 Shift）或 Tab 选中，Esc 只关菜单（文本再变化后重新允许打开）。
  * 候选只有属于当前查询时才可选：防抖或请求在途时按 Enter / Tab 不选也不发送，
  * 不会插入上一次查询的另一个编号，也不会把半截 `#查询` 当消息发出去。
@@ -31,7 +31,11 @@ import type { Schemas } from "../../api/client";
 import { githubRefsQuery } from "../../api/github-queries";
 import { useProjects } from "../../api/queries";
 import { GLYPH } from "../../lib/composer-glyphs";
-import type { MentionTokenSpec } from "../../lib/composer-tokens";
+import {
+	findTokens,
+	type MentionTokenSpec,
+	type TokenTable,
+} from "../../lib/composer-tokens";
 import { isImeKeyEvent } from "../../lib/ime";
 import { TOKEN_PILL_SHAPE, tokenTone } from "../../lib/token-style";
 
@@ -72,15 +76,22 @@ export function refTokenSpec(r: GitHubRef, repo?: string): MentionTokenSpec {
 	};
 }
 
-/** 光标前的 `#查询` 片段（边界规则见文件头）；没有则返回 null。 */
+/** 光标前的 `#查询` 片段（边界规则见文件头）；`#` 落在 `tokens` 的某个占位里时不算。没有则返回 null。 */
 export function refToken(
 	text: string,
 	caret: number,
+	tokens?: TokenTable,
 ): { start: number; query: string } | null {
 	const m = TOKEN_RE.exec(text.slice(0, caret));
 	if (!m) return null;
 	const query = m[1] ?? "";
-	return { start: caret - query.length - 1, query };
+	const start = caret - query.length - 1;
+	if (
+		tokens &&
+		findTokens(text, tokens).some((s) => s.start <= start && start < s.end)
+	)
+		return null;
+	return { start, query };
 }
 
 export interface RefMenuModel {
@@ -105,6 +116,8 @@ export function useRefMenu(o: {
 	repo?: string;
 	text: string;
 	caret: number;
+	/** 输入框的占位表：占位显示文本里的 `#n` 不弹候选 */
+	tokens?: TokenTable;
 	/** 把 `[range.start, range.end)`（即 `#查询`）换成引用占位；与 `@` 提及调色板用同一个回调 */
 	insertToken: (
 		token: MentionTokenSpec,
@@ -119,7 +132,7 @@ export function useRefMenu(o: {
 	);
 	// 主仓库在前
 	const ids = o.projectId ? [o.projectId, ...linkedIds] : linkedIds;
-	const token = ids.length > 0 ? refToken(o.text, o.caret) : null;
+	const token = ids.length > 0 ? refToken(o.text, o.caret, o.tokens) : null;
 	// Esc 关掉时记下当时的文本；文本一离开这个值就清掉记录（渲染期派生），
 	// 之后再改回同样的文本也会重新弹出，不会一直算「已收起」
 	const [dismissedAt, setDismissedAt] = useState<string | null>(null);

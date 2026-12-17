@@ -721,6 +721,16 @@
 		"coordinatorUnavailable": "“{{name}}” isn't available in coordinator chats",
 		"quoting": "Quoting: ",
 		"removeQuote": "Remove quote",
+		"sync": {
+			"tooLarge": "This draft is too large to sync across devices (it still works here)",
+			"conflictTitle": "Another device has a different draft",
+			"conflictTitleSelf": "This device has a draft that couldn't sync",
+			"conflictHint": "Both sides changed the draft. Choose where this one goes — nothing is merged automatically",
+			"empty": "(empty draft)",
+			"insert": "Insert at cursor",
+			"replace": "Replace current",
+			"dismiss": "Discard"
+		},
 		"prediction": "Suggested next message: {{text}}. Press Tab or → to insert it.",
 		"predictionCycle": "Press Tab for the next suggestion"
 	},
@@ -2051,6 +2061,7 @@
 		"managed_by_oryn_raw": "This action is managed by Oryn and can't be sent to the agent. Server said: {{raw}}",
 		"use_oryn_fork": "Use Oryn's fork instead",
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
+		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
 		"orb_unavailable": "The orb is unavailable",
 		"disconnected": "Not connected to the server",
 		"timeout": "Request timed out",
@@ -6205,6 +6216,7 @@
 		"waitUpload": "Attachments are still uploading — send once they finish",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
 		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
+		"onOtherDevice": "This image is only on another device (it wasn't uploaded), so it won't be sent from here",
 		"inMessage": "Message attachments",
 		"title": "Attachments",
 		"empty": "This thread has no attachments yet",

@@ -403,7 +403,7 @@ func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendin
 	p.beforeSend = func(t *thread, line []byte) { s.markSentLocked(t, holdID, line) }
 	p.after = func(t *thread, env omprpc.Envelope, _ json.RawMessage) {
 		if undelivered(env) {
-			next := &pendingCmd{reply: p.reply, internal: p.internal, origin: p.origin, drafts: p.drafts}
+			next := &pendingCmd{reply: p.reply, internal: p.internal, origin: p.origin, drafts: p.drafts, composer: p.composer}
 			p.reply, p.internal, p.tag = nil, nil, ""
 			s.queueReleasedLocked(t, f, next, true)
 			return

@@ -137,6 +137,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
 	set("threads", opDeny, deny(denyBinary("use read_thread_file on the copy in the thread's orb")), "getAttachmentContent")
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
+	// 输入框草稿：主人还没发出的输入，助手不读也不写
+	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict")
 	// 视图帧（M33）：只有浏览器里的 HTML 视图用，令牌就是帧的访问凭证
 	set("threads", opDeny, deny(denyClient), "openViewFrame")
 	// 主线回合标题：Bot 可以读（同 listMainMessages）；补生成只在主人打开主线时由客户端触发（花的是模型额度），Bot 不能调

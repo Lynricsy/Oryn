@@ -20,6 +20,7 @@ describe("composer-drafts", () => {
 		expect(getComposerDraft("C")).toEqual({
 			text: "",
 			tokens: [],
+			attachments: [],
 			error: null,
 			selection: null,
 			editorText: null,

@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import i18n from "../../i18n";
 import { GLYPH } from "../../lib/composer-glyphs";
-import type { MentionTokenSpec } from "../../lib/composer-tokens";
+import { type MentionTokenSpec, pasteDisplay } from "../../lib/composer-tokens";
 import {
 	RefHighlight,
 	RefMenu,
@@ -164,6 +164,28 @@ describe("refToken", () => {
 		expect(refToken("acme/widgets#1", 14)).toBeNull();
 		// 只看光标之前：光标后面还有别的词时，片段不在光标处结束就不算
 		expect(refToken("#log more", 9)).toBeNull();
+	});
+
+	it("占位显示文本里的 #n 不算引用；占位之后另起的 # 照常", () => {
+		const paste = pasteDisplay(1);
+		const tokens = [
+			{
+				kind: "paste" as const,
+				display: paste,
+				n: 1,
+				text: "x",
+				wrapped: true,
+			},
+		];
+		const text = `看 ${paste}`;
+		// 没有占位表时细空格后的 #1 会被当成引用（修复前的行为）
+		expect(refToken(text, text.length)).not.toBeNull();
+		expect(refToken(text, text.length, tokens)).toBeNull();
+		const more = `${text} #4`;
+		expect(refToken(more, more.length, tokens)).toEqual({
+			start: more.length - 2,
+			query: "4",
+		});
 	});
 });
 
