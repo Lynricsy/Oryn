@@ -27,14 +27,14 @@ use crate::{eventlog, webview};
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
 /// 输入条宽度与高度范围（逻辑像素）。
-pub const BAR_W: f64 = 720.0;
-pub const BAR_MIN_H: f64 = 56.0;
+pub const BAR_W: f64 = 400.0;
+pub const BAR_MIN_H: f64 = 44.0;
 pub const BAR_MAX_H: f64 = 560.0;
 /// 聊天小窗尺寸（逻辑像素，固定）。
 pub const CHAT_W: f64 = 440.0;
 pub const CHAT_H: f64 = 640.0;
-/// 页面外框的圆角。
-pub const RADIUS: f64 = 24.0;
+/// 页面外框的圆角：单行输入条（44 高）正好是胶囊。
+pub const RADIUS: f64 = 22.0;
 /// 页面至少要这个 bridge 才有 `/quick`。
 pub const PAGE_BRIDGE: u32 = 19;
 

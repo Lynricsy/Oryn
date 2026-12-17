@@ -33,7 +33,6 @@ import { ShareSheetFallback } from "../components/share-sheet/ShareSheetFallback
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { ContextMenuHost } from "../components/ui/ContextMenu";
-import { BrandMark } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button, Spinner } from "../components/ui/primitives";
 import { Toasts } from "../components/ui/Toasts";
@@ -57,10 +56,10 @@ export const QUICK_PATH = "/quick";
 /** 输入框最多长到这么多行，再多就在框内滚动。 */
 const MAX_LINES = 8;
 /** 输入框行高（textarea 的 style 用同一个值）。 */
-const LINE_PX = 22;
+const LINE_PX = 20;
 
-/** 输入框上下内边距之和（`py-[7px]`）。 */
-const INPUT_PAD = 14;
+/** 输入框上下内边距之和（`py-[6px]`）。 */
+const INPUT_PAD = 12;
 
 /** 按内容定输入框高度，最多 MAX_LINES 行。 */
 function fitInput(el: HTMLTextAreaElement): void {
@@ -344,11 +343,12 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					/>
 				</Suspense>
 			)}
-			<div className="flex items-start gap-3 py-3 pr-3 pl-[18px]">
+			<div className="flex items-end gap-0.5 p-1.5">
 				<span
-					className={`flex h-9 shrink-0 items-center transition-opacity duration-150 ${disabled ? "opacity-35" : ""}`}
+					className="flex h-8 w-8 shrink-0 items-center justify-center"
+					onClickCapture={() => quickHost?.hold(true)}
 				>
-					<BrandMark size={18} />
+					<AttachButton onFiles={(files) => void att.addFiles(files)} />
 				</span>
 				<textarea
 					ref={inputRef}
@@ -362,7 +362,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						disabled ? t("quick.unavailable") : t("quick.placeholder")
 					}
 					style={{ lineHeight: `${LINE_PX}px` }}
-					className="block min-h-9 min-w-0 flex-1 resize-none bg-transparent py-[7px] text-[16.5px] tracking-[-0.005em] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
+					className="block min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[6px] text-[14px] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
 					onChange={(e) => quickStore.getState().setDraft(e.target.value)}
 					onPaste={(e) => {
 						const files = [...e.clipboardData.files];
@@ -377,13 +377,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						void send();
 					}}
 				/>
-				<span
-					className="flex h-9 shrink-0 items-center"
-					onClickCapture={() => quickHost?.hold(true)}
-				>
-					<AttachButton onFiles={(files) => void att.addFiles(files)} />
-				</span>
-				<span className="flex h-9 shrink-0 items-center">
+				<span className="flex h-8 shrink-0 items-center">
 					<RoleCapsule
 						value={target}
 						onChange={(next) => {
@@ -391,6 +385,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						}}
 						allowAssistant
 						assistantOnly
+						compactPill
 						open={pickerOpen}
 						onOpenChange={setPickerOpen}
 						renderPicker={(picker) =>
@@ -404,16 +399,16 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					aria-label={t("quick.send")}
 					disabled={!ready}
 					onClick={() => void send()}
-					className={`inline-flex size-9 shrink-0 items-center justify-center rounded-[12px] transition-[background-color,color,scale] duration-150 ease-out active:scale-95 disabled:pointer-events-none ${
+					className={`ml-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,scale] duration-150 ease-out active:scale-95 disabled:pointer-events-none ${
 						ready || busy
 							? "bg-accent text-accent-fg hover:brightness-110"
 							: "bg-hover text-ghost"
 					}`}
 				>
 					{busy ? (
-						<Spinner size={14} />
+						<Spinner size={13} />
 					) : (
-						<Icon name="send" size={16} weight="bold" />
+						<Icon name="send" size={15} weight="bold" />
 					)}
 				</button>
 			</div>
@@ -421,11 +416,11 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 				<p
 					id="quick-status"
 					role={error ? "alert" : "status"}
-					className="flex items-center gap-2 border-border border-t py-2 pr-4 pl-[18px] text-[12.5px] text-muted"
+					className="flex items-center gap-1.5 border-border border-t px-4 py-1.5 text-[12px] text-muted"
 				>
 					<Icon
 						name="alert"
-						size={13}
+						size={12}
 						className={`shrink-0 ${error ? "text-err" : "text-warn"}`}
 					/>
 					<span className="min-w-0 flex-1 truncate">

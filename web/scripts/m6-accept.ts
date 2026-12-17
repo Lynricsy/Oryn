@@ -2244,8 +2244,8 @@ async function D20() {
 			const g = quickGeometry();
 			last = g;
 			return g &&
-				g.width === 720 &&
-				Math.abs(g.x + 360 - 720) <= 2 &&
+				g.width === 400 &&
+				Math.abs(g.x + 200 - 720) <= 2 &&
 				Math.abs(g.y + g.height - (900 - 96)) <= 2
 				? g
 				: null;
