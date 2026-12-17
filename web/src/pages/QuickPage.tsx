@@ -56,7 +56,8 @@ const LazyAttachmentStrip = lazy(() =>
 export const QUICK_PATH = "/quick";
 /** 输入框最多长到这么多行，再多就在框内滚动。 */
 const MAX_LINES = 8;
-const LINE_PX = 20;
+/** 输入框行高（textarea 的 style 用同一个值）。 */
+const LINE_PX = 22;
 
 /** 输入框上下内边距之和（`py-[7px]`）。 */
 const INPUT_PAD = 14;
@@ -360,7 +361,8 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					placeholder={
 						disabled ? t("quick.unavailable") : t("quick.placeholder")
 					}
-					className="block min-h-9 min-w-0 flex-1 resize-none bg-transparent py-[7px] text-[16.5px] leading-[22px] tracking-[-0.005em] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
+					style={{ lineHeight: `${LINE_PX}px` }}
+					className="block min-h-9 min-w-0 flex-1 resize-none bg-transparent py-[7px] text-[16.5px] tracking-[-0.005em] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
 					onChange={(e) => quickStore.getState().setDraft(e.target.value)}
 					onPaste={(e) => {
 						const files = [...e.clipboardData.files];
