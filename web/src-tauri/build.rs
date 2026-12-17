@@ -28,6 +28,11 @@ fn main() {
             "host_local_agent",
             "host_local_agent_set",
             "host_pick_folder",
+            // 快速提问小窗（bridge 19）：只给 quick 窗口（运行期能力 remote-quick）
+            "host_quick",
+            // 托盘面板（本地页 tray.html，capabilities/tray-panel.json）：只在 Windows / macOS 注册
+            "tray_state",
+            "tray_action",
             // 移动端（M7）：只在移动端注册，远程能力按平台给权限（webview::HOST_PERMISSIONS）
             "host_mobile_info",
             "host_push_enable",

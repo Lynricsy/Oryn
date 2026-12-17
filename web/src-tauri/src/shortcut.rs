@@ -1,4 +1,4 @@
-//! 全局快捷键：显示 / 隐藏主窗口。
+//! 全局快捷键：两个槽位，主窗口的显示 / 隐藏与快速提问小窗的唤起 / 收起。
 
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -15,6 +15,40 @@ use crate::{eventlog, host};
 pub const NEEDS_MODIFIER: &str = "shortcut must include Control, Alt or Super";
 /// 与系统 / 编辑常用组合冲突的错误。
 pub const RESERVED: &str = "shortcut is reserved by the system";
+/// 另一个槽位已经注册了同一组合。
+pub const CONFLICT: &str = "shortcut is already used by another Oryn action";
+
+/// 快捷键槽位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// 显示 / 隐藏主窗口。
+    Main,
+    /// 唤起 / 收起快速提问小窗。
+    Quick,
+}
+
+impl Slot {
+    fn index(self) -> usize {
+        match self {
+            Slot::Main => 0,
+            Slot::Quick => 1,
+        }
+    }
+
+    fn other(self) -> Slot {
+        match self {
+            Slot::Main => Slot::Quick,
+            Slot::Quick => Slot::Main,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Slot::Main => "main",
+            Slot::Quick => "quick",
+        }
+    }
+}
 
 /// 不允许注册的组合（修饰键须完全一致）：全局注册会让所有程序都收不到它们。
 const RESERVED_COMBOS: &[(Modifiers, Code)] = &[
@@ -84,36 +118,79 @@ pub fn action(visible: bool, focused: bool) -> Action {
     }
 }
 
-/// 当前注册状态。
+/// 当前注册状态（每个槽位一份）。
 #[derive(Default)]
 pub struct Registration {
-    inner: Mutex<Inner>,
+    inner: Mutex<[SlotState; 2]>,
+    /// 已注册组合的副本，给快捷键回调查槽位用。回调在主线程上，而注册要派到主线程并等它，
+    /// `apply` 在等待期间一直拿着 `inner`；回调只碰这把锁，`apply` 只在注册完之后短暂拿它，不会互等。
+    active: Mutex<[Option<(String, Shortcut)>; 2]>,
 }
 
 #[derive(Default)]
-struct Inner {
+struct SlotState {
     current: Option<(String, Shortcut)>,
     error: Option<String>,
 }
 
+/// 新组合是否与另一个槽位已注册的相同。
+fn conflicts(other: &SlotState, accelerator: &str) -> bool {
+    match (other.current.as_ref(), parse(accelerator)) {
+        (Some((_, cur)), Ok(new)) => *cur == new,
+        _ => false,
+    }
+}
+
 impl Registration {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, [SlotState; 2]> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn error(&self) -> Option<String> {
-        self.lock().error.clone()
+    pub fn error(&self, slot: Slot) -> Option<String> {
+        self.lock()[slot.index()].error.clone()
     }
 
-    /// 换成新的快捷键（空串 = 不注册）。解析失败或被占用 → 保留旧的注册，返回错误。
-    pub fn apply(&self, app: &AppHandle, accelerator: &str) -> Result<(), String> {
+    /// 已成功注册的原串（没有注册时 `None`）。读副本：托盘重画可能在主线程上。
+    pub fn accelerator(&self, slot: Slot) -> Option<String> {
+        self.active.lock().unwrap_or_else(|e| e.into_inner())[slot.index()]
+            .as_ref()
+            .map(|(s, _)| s.clone())
+    }
+
+    /// 触发的快捷键属于哪个槽位。
+    pub fn slot_of(&self, s: &Shortcut) -> Option<Slot> {
+        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        [Slot::Main, Slot::Quick]
+            .into_iter()
+            .find(|slot| active[slot.index()].as_ref().is_some_and(|(_, c)| c == s))
+    }
+
+    fn publish(&self, g: &[SlotState; 2]) {
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) =
+            [0, 1].map(|i| g[i].current.clone());
+    }
+
+    /// 换成新的快捷键（空串 = 不注册）。解析失败、与另一个槽位相同或被占用 → 保留旧的注册，返回错误。
+    pub fn apply(&self, app: &AppHandle, slot: Slot, accelerator: &str) -> Result<(), String> {
         let accelerator = accelerator.trim();
         let mut g = self.lock();
-        let result = swap(app, &mut g.current, accelerator);
-        g.error = result.as_ref().err().cloned();
+        let result = if !accelerator.is_empty() && conflicts(&g[slot.other().index()], accelerator)
+        {
+            Err(CONFLICT.to_string())
+        } else {
+            swap(app, &mut g[slot.index()].current, accelerator)
+        };
+        self.publish(&g);
+        let state = &mut g[slot.index()];
+        state.error = result.as_ref().err().cloned();
         eventlog::log(
             "shortcut",
-            json!({"accelerator": accelerator, "ok": result.is_ok(), "error": g.error}),
+            json!({
+                "slot": slot.as_str(),
+                "accelerator": accelerator,
+                "ok": result.is_ok(),
+                "error": state.error,
+            }),
         );
         result
     }
@@ -153,12 +230,20 @@ fn swap(
     }
 }
 
-/// 插件级回调：只在按下时切换窗口。
-pub fn on_event(app: &AppHandle, _shortcut: &Shortcut, event: ShortcutEvent) {
+/// 插件级回调：只在按下时切换窗口（快速提问槽位交给小窗）。
+pub fn on_event(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state() != ShortcutState::Pressed {
         return;
     }
-    eventlog::log("shortcut.fired", json!({}));
+    let slot = host::desktop(app).and_then(|d| d.shortcut.slot_of(shortcut));
+    eventlog::log(
+        "shortcut.fired",
+        json!({"slot": slot.unwrap_or(Slot::Main).as_str()}),
+    );
+    if slot == Some(Slot::Quick) {
+        crate::quick::toggle(app);
+        return;
+    }
     let (visible, focused) = host::main_window_flags(app);
     match action(visible, focused) {
         Action::Hide => host::hide_main(app),
@@ -218,6 +303,38 @@ mod tests {
             assert!(parse(ok).is_ok(), "{ok}");
         }
         assert!(parse(crate::config::DEFAULT_SHORTCUT).is_ok());
+        assert!(parse(crate::config::DEFAULT_QUICK_SHORTCUT).is_ok());
+    }
+
+    /// 与另一个槽位相同（大小写、别名不同也算）就是冲突；另一个槽位没注册或组合不同则不冲突。
+    #[test]
+    fn slots() {
+        let main = SlotState {
+            current: Some((
+                "Control+Alt+Space".into(),
+                parse("Control+Alt+Space").unwrap(),
+            )),
+            error: None,
+        };
+        assert!(conflicts(&main, "ctrl+alt+space"));
+        assert!(!conflicts(&main, "Alt+Space"));
+        assert!(!conflicts(&SlotState::default(), "Control+Alt+Space"));
+
+        let r = Registration::default();
+        {
+            let mut g = r.lock();
+            g[0] = main;
+            g[1].current = Some(("Alt+Space".into(), parse("Alt+Space").unwrap()));
+            r.publish(&g);
+        }
+        assert_eq!(
+            r.slot_of(&parse("Control+Alt+Space").unwrap()),
+            Some(Slot::Main)
+        );
+        assert_eq!(r.slot_of(&parse("Alt+Space").unwrap()), Some(Slot::Quick));
+        assert_eq!(r.slot_of(&parse("Control+Alt+K").unwrap()), None);
+        assert_eq!(r.accelerator(Slot::Quick).as_deref(), Some("Alt+Space"));
+        assert_eq!(r.error(Slot::Main), None);
     }
 
     #[test]

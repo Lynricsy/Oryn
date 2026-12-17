@@ -42,8 +42,10 @@ pub const MAIN: &str = "main";
 /// 16 = Handoff `host_activity_set`（iOS、macOS；其它平台空操作），桌面也收分享进来（打开方式、拖到图标、
 /// 「发送到」、macOS 服务菜单）并开放 `host_share_import` / `host_share_ack` / `host_intake_targets_set`，
 /// 17 = 移动端清除已投递通知 `host_clear_notifications`（页面在线程已读时调用），
-/// 18 = 桌面端本机 Agent：`host_local_agent` / `host_local_agent_set` / `host_pick_folder` 与 `localAgent` 事件）。
-pub const BRIDGE: u32 = 18;
+/// 18 = 桌面端本机 Agent：`host_local_agent` / `host_local_agent_set` / `host_pick_folder` 与 `localAgent` 事件，
+/// 19 = quick 窗口（`host_quick`，只给 quick 窗口的能力）、settings 带 quickShortcut / quickResetMinutes、
+/// `host_set_status` 带 panel、quick 与 tray 事件）。
+pub const BRIDGE: u32 = 19;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;
@@ -113,6 +115,12 @@ pub struct Desktop {
     /// 本机 Agent：托管的 orbd 子进程与状态。
     #[cfg(desktop)]
     pub local_agent: crate::localagent::Manager,
+    /// 快速提问小窗。
+    #[cfg(desktop)]
+    pub quick: crate::quick::Quick,
+    /// 托盘面板（Windows / macOS）。
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    pub tray_panel: crate::traypanel::TrayPanel,
 }
 
 impl Desktop {
@@ -172,6 +180,10 @@ impl Desktop {
             intake,
             #[cfg(desktop)]
             local_agent: Default::default(),
+            #[cfg(desktop)]
+            quick: Default::default(),
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            tray_panel: Default::default(),
         }
     }
 
@@ -274,6 +286,15 @@ impl Desktop {
         self.tray_available.store(ok, Ordering::SeqCst);
     }
 
+    /// 页面最近一次上报的托盘状态。
+    #[cfg(desktop)]
+    pub fn status(&self) -> HostStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// 关窗时是否藏到托盘（托盘不可用时为 false，避免「藏起来却没有入口」）。
     #[cfg(desktop)]
     pub fn close_to_tray(&self) -> bool {
@@ -289,7 +310,7 @@ pub fn desktop(app: &AppHandle) -> Option<Arc<Desktop>> {
 // ---------------------------------------------------------------- 托盘状态
 
 #[cfg(desktop)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusKind {
     Awaiting,
@@ -297,13 +318,43 @@ pub enum StatusKind {
 }
 
 #[cfg(desktop)]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusItem {
     pub thread_id: String,
     #[serde(default)]
     pub title: String,
     pub kind: StatusKind,
+}
+
+/// 托盘面板里的一条线程（bridge 19 起页面才给）。
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelThread {
+    pub thread_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// 托盘面板的分组数据（bridge 19 起）：各组已按更新时间排好并截断，`working_count` 是截断前的数量。
+#[cfg(desktop)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PanelStatus {
+    pub awaiting: Vec<PanelThread>,
+    pub unread: Vec<PanelThread>,
+    pub working: Vec<PanelThread>,
+    pub recent: Vec<PanelThread>,
+    pub working_count: u32,
+    pub theme: String,
+    pub accent: String,
 }
 
 /// `host_set_status` 的参数。
@@ -315,6 +366,9 @@ pub struct HostStatus {
     pub unread: u32,
     #[serde(default)]
     pub items: Vec<StatusItem>,
+    /// 旧页面不给：托盘面板退回用 `items`。
+    #[serde(default)]
+    pub panel: Option<PanelStatus>,
 }
 
 // ---------------------------------------------------------------- 窗口操作
@@ -640,10 +694,16 @@ pub fn tray_update(app: &AppHandle) {
 #[cfg(desktop)]
 pub fn refresh_tray(app: &AppHandle, d: &Desktop) {
     if let Some(tray) = d.tray.get() {
-        let status = d.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let status = d.status();
         let ready = d.updater.ready_version();
-        tray.apply(app, crate::tray::model(&status, d.lang(), ready.as_deref()));
+        let quick = d.shortcut.accelerator(crate::shortcut::Slot::Quick);
+        tray.apply(
+            app,
+            crate::tray::model(&status, d.lang(), ready.as_deref(), quick.as_deref()),
+        );
     }
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    crate::traypanel::push(app, d);
 }
 
 /// 主窗口事件：可见性、关窗藏托盘。
@@ -656,6 +716,9 @@ pub fn wire_window(app: &AppHandle, window: &WebviewWindow) {
                 api.prevent_close();
                 hide_main(&app);
             } else {
+                // 关窗即退出：隐藏的浮窗也是窗口，不销毁的话进程会留下来却没有任何可见窗口
+                crate::floating::destroy(&app, crate::floating::QUICK);
+                crate::floating::destroy(&app, crate::floating::TRAY);
                 save_window_state(&app);
             }
         }
@@ -827,6 +890,8 @@ pub struct HostReady {
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettings {
     pub shortcut: String,
+    pub quick_shortcut: String,
+    pub quick_reset_minutes: u32,
     pub close_to_tray: bool,
     pub auto_update: bool,
     /// 系统里是否登记了开机自启；读不到（含冒烟模式没注册插件）时为 `null`。
@@ -839,6 +904,8 @@ pub struct DesktopSettings {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
     pub shortcut: Option<String>,
+    pub quick_shortcut: Option<String>,
+    pub quick_reset_minutes: Option<u32>,
     pub close_to_tray: Option<bool>,
     pub auto_update: Option<bool>,
     pub autostart: Option<bool>,
@@ -853,6 +920,8 @@ pub struct DesktopInfo {
     pub settings: DesktopSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_shortcut_error: Option<String>,
     /// 读取或改动开机自启登记的失败。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autostart_error: Option<String>,
@@ -877,6 +946,8 @@ async fn desktop_info(app: &AppHandle, d: &Desktop) -> DesktopInfo {
         (
             DesktopSettings {
                 shortcut: cfg.shortcut.clone(),
+                quick_shortcut: cfg.quick_shortcut.clone(),
+                quick_reset_minutes: cfg.quick_reset_minutes,
                 close_to_tray: cfg.close_to_tray,
                 auto_update: cfg.auto_update,
                 autostart,
@@ -885,14 +956,17 @@ async fn desktop_info(app: &AppHandle, d: &Desktop) -> DesktopInfo {
             core.token_store(),
         )
     };
-    let (shortcut_error, update) = (
-        d.shortcut.error(),
+    use crate::shortcut::Slot;
+    let (shortcut_error, quick_shortcut_error, update) = (
+        d.shortcut.error(Slot::Main),
+        d.shortcut.error(Slot::Quick),
         serde_json::to_value(d.updater.status()).unwrap_or(Value::Null),
     );
     DesktopInfo {
         version: d.version.clone(),
         settings,
         shortcut_error,
+        quick_shortcut_error,
         autostart_error,
         token_store,
         update,
@@ -1011,12 +1085,16 @@ pub async fn launcher_change_server(
 #[tauri::command]
 pub async fn host_ready(
     app: AppHandle,
+    window: WebviewWindow,
     bridge: u32,
     lang: String,
     path: String,
     navigation_ack: Option<bool>,
     d: State<'_, Arc<Desktop>>,
 ) -> Res<HostReady> {
+    if window.label() != MAIN {
+        return Err("host_ready is only for the main window".into());
+    }
     let origin = main_window(&app)
         .and_then(|w| w.url().ok())
         .map(|u| u.origin().ascii_serialization())
@@ -1038,6 +1116,7 @@ pub async fn host_ready(
             emit(&app, event);
         }
         deliver_share(&app, d.inner().clone());
+        crate::quick::page_ready(&app, d.inner(), bridge);
         main_window_flags(&app).0
     };
     // 移动端：页面在前台才会调用；另清掉返回栈、同步推送订阅、下发分享
@@ -1141,11 +1220,33 @@ pub async fn host_set_settings(
     patch: SettingsPatch,
     d: State<'_, Arc<Desktop>>,
 ) -> Res<DesktopInfo> {
+    use crate::shortcut::Slot;
     if let Some(shortcut) = patch.shortcut.as_deref() {
-        if d.shortcut.apply(&app, shortcut).is_ok() {
+        if d.shortcut.apply(&app, Slot::Main, shortcut).is_ok() {
             let shortcut = shortcut.trim().to_string();
             d.core.lock().await.update_config(|c| c.shortcut = shortcut);
         }
+    }
+    if let Some(shortcut) = patch.quick_shortcut.as_deref() {
+        if d.shortcut.apply(&app, Slot::Quick, shortcut).is_ok() {
+            let shortcut = shortcut.trim().to_string();
+            d.core
+                .lock()
+                .await
+                .update_config(|c| c.quick_shortcut = shortcut);
+            // 托盘「快速提问」项带着快捷键提示
+            refresh_tray(&app, &d);
+        }
+    }
+    if let Some(v) = patch
+        .quick_reset_minutes
+        .and_then(crate::quick::reset_minutes)
+    {
+        d.quick.set_reset_minutes(v);
+        d.core
+            .lock()
+            .await
+            .update_config(|c| c.quick_reset_minutes = v);
     }
     // 开机自启以系统登记为准，不写 config.json
     if let Some(on) = patch.autostart {
@@ -1510,6 +1611,39 @@ mod tests {
         assert_eq!(p.autostart, Some(true));
         assert_eq!(p.start_hidden, Some(true));
         assert_eq!(p.close_to_tray, None);
+        let p: SettingsPatch = serde_json::from_value(
+            json!({"quickShortcut": "Control+Alt+J", "quickResetMinutes": 0}),
+        )
+        .unwrap();
+        assert_eq!(p.quick_shortcut.as_deref(), Some("Control+Alt+J"));
+        assert_eq!(p.quick_reset_minutes, Some(0));
+    }
+
+    /// 旧页面不带 `panel`、新页面带：两种都能读；`panel` 里缺的字段取默认。
+    #[test]
+    fn status_panel_optional() {
+        let old: HostStatus = serde_json::from_value(json!({
+            "awaiting": 0, "unread": 1,
+            "items": [{"threadId": "T-1", "kind": "unread"}]
+        }))
+        .unwrap();
+        assert_eq!(old.panel, None);
+        let new: HostStatus = serde_json::from_value(json!({
+            "awaiting": 1, "unread": 0, "items": [],
+            "panel": {
+                "awaiting": [{"threadId": "T-2", "title": "a", "project": "Oryn", "updatedAt": 5}],
+                "working": [{"threadId": "T-3", "activity": "跑测试", "updatedAt": 4}],
+                "workingCount": 9, "theme": "dark", "accent": "violet"
+            }
+        }))
+        .unwrap();
+        let panel = new.panel.unwrap();
+        assert_eq!(panel.awaiting[0].project.as_deref(), Some("Oryn"));
+        assert_eq!(panel.working[0].activity.as_deref(), Some("跑测试"));
+        assert_eq!(panel.working[0].title, "");
+        assert!(panel.unread.is_empty() && panel.recent.is_empty());
+        assert_eq!(panel.working_count, 9);
+        assert_eq!(panel.theme, "dark");
     }
 
     #[test]
@@ -1530,12 +1664,15 @@ mod tests {
             version: "0.1.0".into(),
             settings: DesktopSettings {
                 shortcut: "Control+Alt+Space".into(),
+                quick_shortcut: "Alt+Space".into(),
+                quick_reset_minutes: 10,
                 close_to_tray: true,
                 auto_update: false,
                 autostart: None,
                 start_hidden: false,
             },
             shortcut_error: None,
+            quick_shortcut_error: Some("taken".into()),
             autostart_error: Some("boom".into()),
             token_store: TokenStoreKind::File,
             update: json!({"state": "none"}),
@@ -1545,9 +1682,11 @@ mod tests {
             json!({
                 "version": "0.1.0",
                 "settings": {
-                    "shortcut": "Control+Alt+Space", "closeToTray": true, "autoUpdate": false,
+                    "shortcut": "Control+Alt+Space", "quickShortcut": "Alt+Space",
+                    "quickResetMinutes": 10, "closeToTray": true, "autoUpdate": false,
                     "autostart": null, "startHidden": false
                 },
+                "quickShortcutError": "taken",
                 "autostartError": "boom",
                 "tokenStore": "file",
                 "update": {"state": "none"}

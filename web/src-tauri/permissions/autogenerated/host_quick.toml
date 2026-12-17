@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-quick"
+description = "Enables the host_quick command without any pre-configured scope."
+commands.allow = ["host_quick"]
+
+[[permission]]
+identifier = "deny-host-quick"
+description = "Denies the host_quick command without any pre-configured scope."
+commands.deny = ["host_quick"]

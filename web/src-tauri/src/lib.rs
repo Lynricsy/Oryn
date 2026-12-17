@@ -9,6 +9,8 @@ mod chrome;
 mod config;
 mod deeplink;
 mod eventlog;
+#[cfg(desktop)]
+mod floating;
 mod handoff;
 #[cfg(target_os = "macos")]
 mod handoff_mac;
@@ -22,6 +24,8 @@ mod mobile;
 mod mobile_logic;
 mod notify;
 mod pushgw;
+#[cfg(desktop)]
+mod quick;
 mod secrets;
 #[cfg(target_os = "macos")]
 mod services_mac;
@@ -39,6 +43,8 @@ mod download;
 mod shortcut;
 #[cfg(desktop)]
 mod tray;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod traypanel;
 #[cfg(desktop)]
 mod updater;
 
@@ -77,6 +83,8 @@ pub struct Args {
     pub smoke: bool,
     /// `--autostart`：由开机自启拉起。
     pub autostart: bool,
+    /// `--quick`：唤起 / 收起已运行实例的快速提问小窗（Wayland 下绑到系统快捷键用）。冷启动时照常启动。
+    pub quick: bool,
     /// 要分享进来的文件（相对路径按启动目录解析，见 [`Args::files_in`]）。
     pub files: Vec<PathBuf>,
     /// 因 argv 里有深链接而被忽略的其它参数（记 `deeplink.args_ignored`）。
@@ -121,6 +129,7 @@ impl Args {
                 "--quit" => out.quit = true,
                 "--smoke" => out.smoke = true,
                 "--autostart" => out.autostart = true,
+                "--quick" => out.quick = true,
                 "--server" => out.server = it.next(),
                 other => {
                     if let Some(v) = other.strip_prefix("--server=") {
@@ -174,8 +183,10 @@ pub fn run() {
     builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(desktop)]
     {
+        // 浮窗的几何由壳自己摆（quick 记锚点到 config.json），不进 .window-state.json
         let mut ws = tauri_plugin_window_state::Builder::default()
-            .with_state_flags(host::window_state_flags());
+            .with_state_flags(host::window_state_flags())
+            .with_denylist(&[floating::QUICK, floating::TRAY]);
         if args.smoke {
             ws = ws.with_filename(smoke_dir().join(".window-state.json").to_string_lossy());
         }
@@ -192,6 +203,10 @@ pub fn run() {
             .plugin(opener_plugin())
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_dialog::init());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.plugin(tauri_nspanel::init());
     }
     #[cfg(desktop)]
     if !args.smoke {
@@ -250,6 +265,12 @@ pub fn run() {
             host::host_local_agent_set,
             #[cfg(desktop)]
             host::host_pick_folder,
+            #[cfg(desktop)]
+            quick::host_quick,
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            traypanel::tray_state,
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            traypanel::tray_action,
             #[cfg(mobile)]
             mobile::host_mobile_info,
             #[cfg(mobile)]
@@ -324,6 +345,8 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     eventlog::log("app.start", json!({"version": version, "args": raw}));
 
     let config = Config::load(&dir);
+    // 浮窗材质要在主线程上探测（Linux 问 GTK 有没有合成器）
+    floating::init();
 
     // 由开机自启拉起、开了启动时隐藏且已配对时先不显示主窗口（未配对时连接页必须可见）
     let visible = args.smoke
@@ -357,8 +380,17 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
         api::platform(),
         true,
     );
-    let (shortcut_cfg, lang) = (core.config().shortcut.clone(), core.config().lang());
+    let (shortcut_cfg, quick_cfg, lang) = (
+        core.config().shortcut.clone(),
+        core.config().quick_shortcut.clone(),
+        core.config().lang(),
+    );
+    let (quick_anchor, quick_reset) = (
+        core.config().quick_anchor,
+        core.config().quick_reset_minutes,
+    );
     let d = Arc::new(Desktop::new(core, nav, args.smoke, version));
+    d.quick.init(quick_anchor, quick_reset);
     app.manage(d.clone());
     for s in host::take_early_shares() {
         d.intake.received(s);
@@ -406,6 +438,12 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
 
     match tray::build(&handle, lang) {
         Some(t) => {
+            // Windows / macOS 右键弹托盘面板；建不出来就挂回原生菜单
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            if let Err(e) = traypanel::create(&handle) {
+                eventlog::log("tray.panel", json!({"error": e.to_string()}));
+                t.attach_native_menu();
+            }
             let _ = d.tray.set(t);
             d.set_tray_available(true);
         }
@@ -417,7 +455,10 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
             }
         }
     }
-    let _ = d.shortcut.apply(&handle, &shortcut_cfg);
+    let _ = d
+        .shortcut
+        .apply(&handle, shortcut::Slot::Main, &shortcut_cfg);
+    let _ = d.shortcut.apply(&handle, shortcut::Slot::Quick, &quick_cfg);
 
     // 分享进来：启动完成之前到的（macOS「打开方式」）与命令行里的文件；页面就绪时下发
     #[cfg(target_os = "macos")]
@@ -597,6 +638,10 @@ fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
         host::quit(app);
         return;
     }
+    if args.quick {
+        quick::toggle(app);
+        return;
+    }
     // 登录时自启撞上已在运行的实例：不弹窗口
     if args.autostart {
         return;
@@ -683,6 +728,7 @@ mod tests {
                 quit: false,
                 smoke: true,
                 autostart: false,
+                quick: false,
                 files: Vec::new(),
                 ignored: Vec::new(),
             }
@@ -695,6 +741,8 @@ mod tests {
         assert_eq!(parse(&["--server"]).server, None);
         assert!(parse(&["--autostart"]).autostart);
         assert!(!parse(&["oryn://x", "--autostart"]).autostart);
+        assert!(parse(&["--quick"]).quick);
+        assert!(!parse(&["--quick", "oryn://x"]).quick);
     }
 
     /// 不以 `-` 开头的参数是文件（`file:` URI 转成路径，其它 URL 不收）；`--server` 的值不算；认不出的 `-` 参数忽略；
