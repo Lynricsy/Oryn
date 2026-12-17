@@ -47,10 +47,22 @@ func (ps *projSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) {
 		if err != nil {
 			return plan, err
 		}
+		mounted := map[string]bool{}
 		for _, r := range rows {
+			mounted[r.ProjectID] = true
 			plan.Params.LinkedRepos = append(plan.Params.LinkedRepos, apigen.LinkCtlLinkedRepo{
 				Mount: r.MountName, URL: "https://example.com/linked/" + r.MountName, ProjectID: r.ProjectID, Name: r.Name,
 			})
+		}
+		// 种子同 DefaultSetup：只给还没有线程的池 orb，已挂载的不重复
+		if seedsFor(orb) {
+			for _, r := range availableSeeds(seeds) {
+				if !mounted[r.ProjectID] {
+					plan.Params.LinkedSeeds = append(plan.Params.LinkedSeeds, apigen.LinkCtlLinkedRepo{
+						Mount: r.MountName, URL: "https://example.com/linked/" + r.MountName, ProjectID: r.ProjectID, Name: r.Name,
+					})
+				}
+			}
 		}
 	}
 	return plan, nil
