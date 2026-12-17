@@ -394,7 +394,16 @@ func (d *DefaultSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) 
 		if err != nil {
 			return SetupPlan{}, fmt.Errorf("读取密钥修改时间: %w", err)
 		}
-		plan, err := d.plan(ctx, prj, orb)
+		// 种子（项目缺省挂载的关联仓库）：同一份结果既进配置哈希、又在池 orb 的参数里下发
+		var seeds []db.ListProjectLinkSeedsRow
+		if prj != nil {
+			rows, err := d.Store.Q.ListProjectLinkSeeds(ctx, prj.ID)
+			if err != nil {
+				return SetupPlan{}, fmt.Errorf("读取关联仓库种子: %w", err)
+			}
+			seeds = availableSeeds(rows)
+		}
+		plan, err := d.plan(ctx, prj, orb, seeds)
 		if err != nil {
 			return plan, err
 		}
@@ -406,15 +415,15 @@ func (d *DefaultSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) 
 			continue
 		}
 		if prj != nil {
-			plan.ConfigHash = projectConfigHash(*prj, orb.BaseImageID, orb.Type, before)
+			plan.ConfigHash = projectConfigHash(*prj, orb.BaseImageID, orb.Type, before, seeds)
 		}
 		return plan, nil
 	}
 	return SetupPlan{}, errors.New("生成 setup 参数期间密钥反复变化")
 }
 
-// plan 由给定的项目行（可为 nil）、orb 与当前密钥生成参数。
-func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (SetupPlan, error) {
+// plan 由给定的项目行（可为 nil）、orb、项目的种子与当前密钥生成参数。
+func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, seeds []db.ListProjectLinkSeedsRow) (SetupPlan, error) {
 	plan := SetupPlan{
 		Params: apigen.LinkCtlSetupRunParams{
 			GitHosts: []string{}, OmpHome: []apigen.LinkCtlOmpHomeFile{}, Env: map[string]string{},
@@ -469,7 +478,10 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 	var linkedProjects []string
 	var linkedGates map[string]*egress.GateConfig
 	if prj != nil && !orb.Untrusted {
-		lk, err := d.planLinked(ctx, prj.ID, orb.ID, &plan)
+		if !seedsFor(orb) {
+			seeds = nil
+		}
+		lk, err := d.planLinked(ctx, prj.ID, orb.ID, seeds, &plan)
 		if err != nil {
 			return plan, err
 		}

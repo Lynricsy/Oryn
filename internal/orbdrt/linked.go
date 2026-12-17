@@ -80,16 +80,29 @@ func (r *Runtime) readyLinkedMounts() []apigen.FsLinkedRoot {
 	return out
 }
 
-// applyLinkedRepos 按清单逐项准备关联仓库（已有检出只跟随 origin 改名，不 fetch、不改检出；否则克隆），
-// 然后写下三样产物。env 是本次脚本的环境：成功项的 ORYN_LINKED_* 写进它，供随后的 resume 脚本使用。
-// 单项失败只记在该项结果里，不让 setup 失败。调用方持有 setup 互斥。
-func (r *Runtime) applyLinkedRepos(ctx context.Context, lg *setupLogger, env map[string]string, list []apigen.LinkCtlLinkedRepo) []apigen.LinkCtlLinkedRepoResult {
+// applyLinkedRepos 按清单逐项准备关联仓库（种子移到基线最新提交后转为挂载；其它已有检出只跟随 origin 改名，不 fetch、
+// 不改检出；否则克隆），删掉清单没用到、也不在 keep（本次参数的 linkedSeeds）里的种子，然后写下三样产物。env 是本次
+// 脚本的环境：成功项的 ORYN_LINKED_* 写进它，供随后的 resume 脚本使用。单项失败只记在该项结果里，不让 setup 失败。
+// 调用方持有 setup 互斥。
+func (r *Runtime) applyLinkedRepos(ctx context.Context, lg *setupLogger, env map[string]string, list, keep []apigen.LinkCtlLinkedRepo) []apigen.LinkCtlLinkedRepoResult {
 	results := make([]apigen.LinkCtlLinkedRepoResult, 0, len(list))
 	recs := make([]linkedRecord, 0, len(list))
+	seeds := r.readLinkedSeeds()
+	hadSeeds := len(seeds) > 0
 	for _, it := range list {
-		res, rec := r.applyLinkedRepo(ctx, lg, env, it)
+		var seed *linkedSeed
+		if s, ok := seeds[it.Mount]; ok {
+			seed = &s
+			delete(seeds, it.Mount)
+		}
+		res, rec := r.applyLinkedRepo(ctx, lg, env, it, seed)
 		results = append(results, res)
 		recs = append(recs, rec)
+	}
+	if hadSeeds {
+		if err := r.writeLinkedSeeds(r.dropLinkedSeeds(lg, seeds, keep)); err != nil {
+			lg.system(apigen.Clone, "warning: write linked repository seeds: "+err.Error())
+		}
 	}
 	if err := r.writeLinkedArtifacts(recs); err != nil {
 		lg.system(apigen.Clone, "warning: write linked repository state: "+err.Error())
@@ -112,8 +125,8 @@ func (r *Runtime) applyLinkedRepos(ctx context.Context, lg *setupLogger, env map
 	return results
 }
 
-// applyLinkedRepo 准备清单里的一项（见 applyLinkedRepos）。
-func (r *Runtime) applyLinkedRepo(ctx context.Context, lg *setupLogger, env map[string]string, it apigen.LinkCtlLinkedRepo) (apigen.LinkCtlLinkedRepoResult, linkedRecord) {
+// applyLinkedRepo 准备清单里的一项（见 applyLinkedRepos）；seed 是同一挂载名上的种子（没有时为 nil）。
+func (r *Runtime) applyLinkedRepo(ctx context.Context, lg *setupLogger, env map[string]string, it apigen.LinkCtlLinkedRepo, seed *linkedSeed) (apigen.LinkCtlLinkedRepoResult, linkedRecord) {
 	res := apigen.LinkCtlLinkedRepoResult{Mount: it.Mount}
 	rec := linkedRecord{
 		Mount: it.Mount, ProjectID: it.ProjectID, Name: it.Name,
@@ -129,35 +142,21 @@ func (r *Runtime) applyLinkedRepo(ctx context.Context, lg *setupLogger, env map[
 		return failItem("invalid mount name")
 	}
 	rec.Path = dir
-	if hasCheckout(dir) {
+	switch {
+	case seed != nil && seed.ProjectID == it.ProjectID && hasCheckout(dir):
+		// 种子（项目快照或预热池带来的检出，agent 从未碰过）：移到基线最新提交，省掉整个克隆。
+		lg.system(apigen.Clone, fmt.Sprintf("linked repository %s: mounting the prepared checkout at %s", it.Mount, dir))
+		if err := r.updateLinked(ctx, lg, env, dir, it); err != nil {
+			res.LfsError = new(err.Error())
+		}
+	case seed == nil && hasCheckout(dir):
 		// 已有检出（此前的运行或导入的工作区归档）：只跟随仓库改名，不动 agent 的工作。
 		r.followOrigin(ctx, dir, &apigen.LinkCtlSetupRepo{URL: it.URL, PreviousUrls: it.PreviousUrls})
 		lg.system(apigen.Clone, fmt.Sprintf("linked repository %s: checkout present at %s; skipped clone", it.Mount, dir))
-	} else {
-		// 上次克隆中断留下的残留：git clone 不接受非空目标目录。
-		if _, err := os.Lstat(dir); err == nil {
-			if err := os.RemoveAll(dir); err != nil {
-				return failItem("remove leftover directory: " + err.Error())
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+	default:
+		// 没有检出、上次克隆中断的残留，或换了项目的旧种子：重新克隆。
+		if err := r.cloneLinked(ctx, lg, env, dir, it); err != nil {
 			return failItem(err.Error())
-		}
-		if err := os.MkdirAll(r.linkedRoot(), 0o755); err != nil {
-			return failItem(err.Error())
-		}
-		args := []string{"clone"}
-		if it.Shallow {
-			args = append(args, "--depth", "1")
-		}
-		if b := strOr(it.Branch); b != "" {
-			args = append(args, "--branch", b)
-		}
-		args = append(args, "--", it.URL, dir)
-		cctx, cancel := context.WithTimeout(ctx, setupTimeout)
-		err := lg.run(cctx, apigen.Clone, r.home, skipSmudge(env), "git", args...)
-		cancel()
-		if err != nil {
-			return failItem("git clone: " + err.Error())
 		}
 		if err := r.lfsPull(ctx, lg, dir, envList(env)); err != nil {
 			res.LfsError = new(err.Error())
@@ -232,5 +231,5 @@ func (r *Runtime) runLinkedApply(ctx context.Context, p apigen.LinkCtlSetupRunPa
 		lg.system(apigen.Git, "error: "+cerr.Message)
 		return apigen.LinkCtlLinkedApplyResult{}, cerr
 	}
-	return apigen.LinkCtlLinkedApplyResult{LinkedRepos: r.applyLinkedRepos(ctx, lg, env, p.LinkedRepos)}, nil
+	return apigen.LinkCtlLinkedApplyResult{LinkedRepos: r.applyLinkedRepos(ctx, lg, env, p.LinkedRepos, p.LinkedSeeds)}, nil
 }

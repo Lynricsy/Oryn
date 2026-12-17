@@ -87,19 +87,40 @@ func (s *Service) configHash(ctx context.Context, q *db.Queries, prj db.Project,
 	if err != nil {
 		return "", fmt.Errorf("读取密钥修改时间: %w", err)
 	}
-	return projectConfigHash(prj, prov.BaseImageID, typ, stamps), nil
+	seeds, err := q.ListProjectLinkSeeds(ctx, prj.ID)
+	if err != nil {
+		return "", fmt.Errorf("读取关联仓库种子: %w", err)
+	}
+	return projectConfigHash(prj, prov.BaseImageID, typ, stamps, availableSeeds(seeds)), nil
+}
+
+// linkedSeedKey 是一个种子在配置哈希里的输入：决定快照里克隆的是哪个仓库、放在哪、取哪个分支、要不要浅克隆。
+type linkedSeedKey struct {
+	Mount   string `json:"mount"`
+	Project string `json:"project"`
+	Repo    string `json:"repo"`
+	Hosted  bool   `json:"hosted,omitempty"`
+	Branch  string `json:"branch"`
+	Shallow bool   `json:"shallow"`
 }
 
 // projectConfigHash 只含会改变 setup 结果、又不由「HEAD 变了就重跑」覆盖的输入。
 // 不进哈希：resume 脚本（每次启动都跑）、仓库内 .oryn/setup（随基线提交变化）、omp-home（每次下发重写）、git 身份。
 // 可能进入 orb 环境的密钥（全局 env 模式密钥、可能被降级为环境变量的模型 key、本项目的 env 条目）只取名字与修改时间，
-// 不对值做任何摘要。
-func projectConfigHash(prj db.Project, baseImage, typ string, stamps []db.ListConfigSecretStampsRow) string {
+// 不对值做任何摘要。seeds（availableSeeds 的结果）是快照与池 orb 带着的关联仓库，没有时不改变哈希。
+func projectConfigHash(prj db.Project, baseImage, typ string, stamps []db.ListConfigSecretStampsRow, seeds []db.ListProjectLinkSeedsRow) string {
 	env := make([][2]string, 0, len(stamps))
 	for _, st := range stamps {
 		env = append(env, [2]string{st.Name, strconv.FormatInt(st.UpdatedAt, 10)})
 	}
 	sort.Slice(env, func(i, j int) bool { return env[i][0] < env[j][0] })
+	var linked []linkedSeedKey
+	for _, s := range seeds {
+		linked = append(linked, linkedSeedKey{
+			Mount: s.MountName, Project: s.ProjectID, Repo: derefStr(s.RepoUrl), Hosted: s.Hosted,
+			Branch: derefStr(s.BaseBranch), Shallow: s.ShallowClone,
+		})
+	}
 	v := struct {
 		V         int         `json:"v"`
 		Repo      string      `json:"repo"`
@@ -110,9 +131,11 @@ func projectConfigHash(prj db.Project, baseImage, typ string, stamps []db.ListCo
 		BaseImage string      `json:"baseImage"`
 		Env       [][2]string `json:"env"`
 		Hosted    bool        `json:"hosted,omitempty"` // M24：托管项目（omitempty：非托管项目的哈希不变）
+		// 种子（omitempty：没有缺省挂载关联仓库的项目哈希不变）
+		Linked []linkedSeedKey `json:"linked,omitempty"`
 	}{
 		V: 2, Repo: derefStr(prj.RepoUrl), Branch: derefStr(prj.BaseBranch), Shallow: prj.ShallowClone,
-		Setup: scriptSHA(nonEmpty(prj.SetupScript)), Type: typ, BaseImage: baseImage, Env: env, Hosted: prj.Hosted,
+		Setup: scriptSHA(nonEmpty(prj.SetupScript)), Type: typ, BaseImage: baseImage, Env: env, Hosted: prj.Hosted, Linked: linked,
 	}
 	b, _ := json.Marshal(v)
 	sum := sha256.Sum256(b)

@@ -13844,7 +13844,15 @@ type LinkCtlSetupRunParams struct {
 	// LinkedRepos M53：该 orb 的完整关联仓库挂载清单（不论状态）。orbd 在 resume 脚本之前（`deferResume` 的 `setup.run` 不执行）逐项克隆到
 	// `$HOME/workspace/linked/<mount>`（已有检出只修正 origin），写 `~/.oryn/linked-repos.json`、`~/.oryn/linked-overlay.yml`，
 	// 并把成功项的 `ORYN_LINKED_<KEY>` 并进 setup 环境。orb 的 hello 不含 `linked-repos` 时控制面清空本字段。
-	LinkedRepos []LinkCtlLinkedRepo  `json:"linkedRepos,omitempty"`
+	// orb 上的种子（见 `linkedSeeds`）在这一步定下来：清单里有的 fetch 并移到基线最新提交后转为挂载（不再克隆），
+	// 清单与本次 `linkedSeeds` 里都没有的删除目录。
+	LinkedRepos []LinkCtlLinkedRepo `json:"linkedRepos,omitempty"`
+
+	// LinkedSeeds 种子：项目缺省挂载的关联仓库，只下发给还没有线程的池 orb（warming / idle / prebuild），让它们随项目快照与预热池
+	// 提前就位。`setup.run` 在 setup 脚本之前把缺的种子克隆到 `$HOME/workspace/linked/<mount>`（已有的种子在
+	// `repo.update` 时移到基线最新提交），记进 `~/.oryn/linked-seeds.json`；种子不写进 `linked-repos.json`，
+	// 不进 agent 的工作区根，直到 `linkedRepos` 挂载它。克隆失败只记日志。`linked.apply` 与 `resume.run` 只用它决定保留哪些种子。
+	LinkedSeeds []LinkCtlLinkedRepo  `json:"linkedSeeds,omitempty"`
 	OmpHome     []LinkCtlOmpHomeFile `json:"ompHome"`
 
 	// ProjectConfig 项目级 omp 配置（M12.2）。出现即表示 orb 属于某个项目：orbd 把 `$HOME/.oryn/project-config/.omp/` 镜像成 `files`，目录里不在其中的文件一律删除

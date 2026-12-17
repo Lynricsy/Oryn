@@ -247,68 +247,127 @@ type linkedPlan struct {
 // planLinked 把 orb 挂载的关联仓库（M53）写进 plan：每个可用的挂载一条 LinkCtlLinkedRepo（不论挂载状态，orbd 已有
 // 检出时跳过克隆），托管项目追加托管路由。关联项目已归档、或既没有仓库地址又不是托管项目（或没有 public_url）时跳过：
 // 不下发、不放行。说明取主项目 projectID 里这条关联的 note（关联已删时为空）。
-func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, plan *SetupPlan) (linkedPlan, error) {
+// seeds 非 nil 时（还没有线程的池 orb，见 seedsFor）把其中没有挂载的逐条写进 LinkedSeeds，同样放行。
+func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, seeds []db.ListProjectLinkSeedsRow, plan *SetupPlan) (linkedPlan, error) {
 	var out linkedPlan
 	rows, err := d.Store.Q.ListOrbRepos(ctx, orbID)
 	if err != nil {
 		return out, fmt.Errorf("读取关联仓库: %w", err)
 	}
-	if len(rows) == 0 {
-		return out, nil
-	}
-	links, err := d.Store.Q.ListProjectLinks(ctx, projectID)
-	if err != nil {
-		return out, fmt.Errorf("读取项目关联: %w", err)
-	}
-	notes := make(map[string]string, len(links))
-	for _, l := range links {
-		notes[l.LinkedProjectID] = l.Note
-	}
-	for _, r := range rows {
-		if r.ArchivedAt != nil {
-			continue
+	mounted := make(map[string]bool, len(rows))
+	if len(rows) > 0 {
+		links, err := d.Store.Q.ListProjectLinks(ctx, projectID)
+		if err != nil {
+			return out, fmt.Errorf("读取项目关联: %w", err)
 		}
-		lr := apigen.LinkCtlLinkedRepo{
-			Mount: r.MountName, Shallow: r.ShallowClone, ProjectID: r.ProjectID, Name: r.Name,
-			BaseBranch: nonEmpty(r.BaseBranch), Note: nonEmpty(new(notes[r.ProjectID])),
+		notes := make(map[string]string, len(links))
+		for _, l := range links {
+			notes[l.LinkedProjectID] = l.Note
 		}
-		switch {
-		case r.Hosted:
-			if d.PublicURL == "" {
+		for _, r := range rows {
+			mounted[r.ProjectID] = true
+			if r.ArchivedAt != nil {
 				continue
 			}
-			// 同主仓库：不设 Branch（服务端 HEAD 指向基线），地址用与 GitHosts 条目相同的小写主机
-			clone := HostedCloneURL(d.PublicURL, r.ProjectID)
-			lr.URL = clone
-			if entry, route, ok := hostedGitEntry(clone, r.ProjectID); ok {
-				scheme, _, _ := strings.Cut(clone, "://")
-				lr.URL = strings.ToLower(scheme) + "://" + entry
-				out.hostedEntries = append(out.hostedEntries, entry)
-				plan.Egress.HostedGit = append(plan.Egress.HostedGit, route)
-			} else {
-				slog.Warn("托管关联仓库的克隆地址不能写进 orb 的 git 配置", "project", r.ProjectID, "url", clone)
+			src := linkedSource{
+				projectID: r.ProjectID, mount: r.MountName, note: notes[r.ProjectID], name: r.Name, repoURL: r.RepoUrl,
+				baseBranch: r.BaseBranch, gates: r.GithubGates, hosted: r.Hosted, shallow: r.ShallowClone, prevURLs: r.GithubPrevUrls,
 			}
-		case r.RepoUrl != nil && *r.RepoUrl != "":
-			lr.URL, lr.Branch, lr.Repo = *r.RepoUrl, nonEmpty(r.BaseBranch), new(RepoLabel(r.RepoUrl, false))
-			if prev := prevURLs(r.GithubPrevUrls); len(prev) > 0 {
-				lr.PreviousUrls = prev
+			if lr, ok := d.linkedItem(src, plan, &out); ok {
+				plan.Params.LinkedRepos = append(plan.Params.LinkedRepos, lr)
 			}
-			if host, path, ok := HTTPSRepo(*r.RepoUrl); ok {
-				out.repos = append(out.repos, gitRepo{host: host, path: path})
-			}
-			if name, ok := GitHubRepoName(r.RepoUrl); ok {
-				if out.gates == nil {
-					out.gates = map[string]*egress.GateConfig{}
-				}
-				out.gates[name] = gateConfig(ParseGitHubGates(r.GithubGates))
-			}
-			out.projects = append(out.projects, r.ProjectID)
-		default:
+		}
+	}
+	for _, r := range seeds {
+		if mounted[r.ProjectID] {
 			continue
 		}
-		plan.Params.LinkedRepos = append(plan.Params.LinkedRepos, lr)
+		src := linkedSource{
+			projectID: r.ProjectID, mount: r.MountName, note: r.Note, name: r.Name, repoURL: r.RepoUrl,
+			baseBranch: r.BaseBranch, gates: r.GithubGates, hosted: r.Hosted, shallow: r.ShallowClone, prevURLs: r.GithubPrevUrls,
+		}
+		if lr, ok := d.linkedItem(src, plan, &out); ok {
+			plan.Params.LinkedSeeds = append(plan.Params.LinkedSeeds, lr)
+		}
 	}
 	return out, nil
+}
+
+// linkedSource 是要下发的一个关联仓库（挂载行或种子）与关联项目的克隆字段。
+type linkedSource struct {
+	projectID, mount, note, name string
+	repoURL, baseBranch, gates   *string
+	hosted, shallow              bool
+	prevURLs                     string
+}
+
+// linkedItem 生成 src 的 LinkCtlLinkedRepo，并把它要放行的仓库、托管路由、门禁与令牌项目记进 out / plan；
+// 托管项目没有 public_url、或既不是托管项目又没有仓库地址时返回 false（不下发、不放行）。
+func (d *DefaultSetup) linkedItem(src linkedSource, plan *SetupPlan, out *linkedPlan) (apigen.LinkCtlLinkedRepo, bool) {
+	lr := apigen.LinkCtlLinkedRepo{
+		Mount: src.mount, Shallow: src.shallow, ProjectID: src.projectID, Name: src.name,
+		BaseBranch: nonEmpty(src.baseBranch), Note: nonEmpty(new(src.note)),
+	}
+	switch {
+	case src.hosted:
+		if d.PublicURL == "" {
+			return lr, false
+		}
+		// 同主仓库：不设 Branch（服务端 HEAD 指向基线），地址用与 GitHosts 条目相同的小写主机
+		clone := HostedCloneURL(d.PublicURL, src.projectID)
+		lr.URL = clone
+		if entry, route, ok := hostedGitEntry(clone, src.projectID); ok {
+			scheme, _, _ := strings.Cut(clone, "://")
+			lr.URL = strings.ToLower(scheme) + "://" + entry
+			out.hostedEntries = append(out.hostedEntries, entry)
+			plan.Egress.HostedGit = append(plan.Egress.HostedGit, route)
+		} else {
+			slog.Warn("托管关联仓库的克隆地址不能写进 orb 的 git 配置", "project", src.projectID, "url", clone)
+		}
+	case src.repoURL != nil && *src.repoURL != "":
+		lr.URL, lr.Branch, lr.Repo = *src.repoURL, nonEmpty(src.baseBranch), new(RepoLabel(src.repoURL, false))
+		if prev := prevURLs(src.prevURLs); len(prev) > 0 {
+			lr.PreviousUrls = prev
+		}
+		if host, path, ok := HTTPSRepo(*src.repoURL); ok {
+			out.repos = append(out.repos, gitRepo{host: host, path: path})
+		}
+		if name, ok := GitHubRepoName(src.repoURL); ok {
+			if out.gates == nil {
+				out.gates = map[string]*egress.GateConfig{}
+			}
+			out.gates[name] = gateConfig(ParseGitHubGates(src.gates))
+		}
+		out.projects = append(out.projects, src.projectID)
+	default:
+		return lr, false
+	}
+	return lr, true
+}
+
+// availableSeeds 留下种子里可用的关联（未归档，且是托管项目或有仓库地址），至多 MaxLinkedMounts 个。
+// 项目快照的配置哈希与 setup 计划共用这份结果。
+func availableSeeds(rows []db.ListProjectLinkSeedsRow) []db.ListProjectLinkSeedsRow {
+	out := rows[:0:0]
+	for _, r := range rows {
+		if r.ArchivedAt == nil && (r.Hosted || (r.RepoUrl != nil && *r.RepoUrl != "")) && len(out) < MaxLinkedMounts {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// seedsFor 报告 orb 这次的 setup 参数是否带种子：可信、还没有线程的池 orb（warming / idle / prebuild）。
+// 种子随它们进入项目快照与预热池；线程的 orb（含刚认领的 claimed）只按挂载清单处理，没挂载的种子由 orbd 删除。
+func seedsFor(orb db.Orb) bool {
+	if orb.Untrusted {
+		return false
+	}
+	switch derefStr(orb.PoolState) {
+	case PoolWarming, PoolIdle, PoolPrebuild:
+		return true
+	}
+	return false
 }
 
 // RepoLabel 是仓库给提示词与界面的展示值：GitHub 仓库写 owner/repo，其它写仓库地址；托管仓库或没有仓库时为空。

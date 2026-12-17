@@ -152,6 +152,47 @@ func TestPlanLinkedRepos(t *testing.T) {
 	assert.Len(t, p.Egress.HostedGit, 1, "只有主项目的托管路由")
 }
 
+// 种子：还没有线程的池 orb 带上项目缺省挂载的关联仓库（已挂载的不重复、不缺省挂载与已归档的不带），并随之放行；
+// 线程的 orb 不带种子；配置哈希两边一样（池 orb 与快照才能被线程的 orb 认领、选用）。
+func TestPlanLinkedSeeds(t *testing.T) {
+	ctx := context.Background()
+	l := newLinkedStore(t)
+	main := l.project("main", repoURL("https://github.com/acme/main"))
+	core := l.project("core", repoURL("https://github.com/acme/core"))
+	lib := l.project("lib", repoURL("https://github.com/acme/lib"))
+	tools := l.project("tools", repoURL("https://github.com/acme/tools"))
+	old := l.project("old", repoURL("https://github.com/acme/old"))
+	l.exec(`UPDATE projects SET archived_at = 5 WHERE id = ?`, old)
+	for _, lk := range []struct {
+		id, name string
+		auto     bool
+	}{{core, "core", true}, {lib, "lib", true}, {tools, "tools", false}, {old, "old", true}} {
+		require.NoError(t, l.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: main, LinkedProjectID: lk.id, MountName: lk.name, AutoMount: lk.auto, Now: 1}))
+	}
+	d := &DefaultSetup{Store: l.st, Vault: linkedVault{gitVault: gitVault{hosts: []string{"github.com"}}}}
+
+	pool := l.orb(main)
+	l.mount(pool, lib, "lib")
+	p, err := d.Plan(ctx, db.Orb{ID: pool, ProjectID: &main, PoolState: new(PoolWarming)})
+	require.NoError(t, err)
+	require.Len(t, p.Params.LinkedSeeds, 1)
+	assert.Equal(t, "core", p.Params.LinkedSeeds[0].Mount)
+	assert.Equal(t, "https://github.com/acme/core", p.Params.LinkedSeeds[0].URL)
+	assert.ElementsMatch(t, []string{"acme/core", "acme/lib", "acme/main"}, p.Egress.GitRepos["github.com"])
+
+	thread := l.orb(main)
+	tp, err := d.Plan(ctx, db.Orb{ID: thread, ProjectID: &main})
+	require.NoError(t, err)
+	assert.Empty(t, tp.Params.LinkedSeeds)
+	assert.Equal(t, p.ConfigHash, tp.ConfigHash)
+
+	// 缺省挂载变了：哈希跟着变
+	require.NoError(t, l.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: main, LinkedProjectID: tools, MountName: "tools", AutoMount: true, Now: 2}))
+	tp2, err := d.Plan(ctx, db.Orb{ID: thread, ProjectID: &main})
+	require.NoError(t, err)
+	assert.NotEqual(t, tp.ConfigHash, tp2.ConfigHash)
+}
+
 func TestGitInsteadOfRepos(t *testing.T) {
 	repos := []gitRepo{{"gitlab.com", "b/c"}, {"gitlab.com", "a/b"}, {"github.com", "x/y"}, {"gitlab.com", "a/b"}}
 	assert.Equal(t, []string{"gitlab.com/a/b", "gitlab.com/b/c"}, gitInsteadOf(repos, []string{"GitLab.com"}))

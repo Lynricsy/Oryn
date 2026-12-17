@@ -659,7 +659,7 @@ func (s *Service) runPhase(l *orbLink) {
 	// 关联仓库（M53）：orbd 不认识时不下发清单，等着克隆的挂载直接置为 failed
 	linkedOK := slices.Contains(l.hello.Features, FeatureLinkedRepos)
 	if !linkedOK {
-		plan.Params.LinkedRepos = nil
+		plan.Params.LinkedRepos, plan.Params.LinkedSeeds = nil, nil
 		s.failPendingLinked(ctx, l.orbID, linkedTooOld)
 	}
 	if plan.Params.Repo != nil && s.wantRepoUpdate(ctx, l, orb, everReady) {

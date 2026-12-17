@@ -275,6 +275,8 @@ func (r *Runtime) runSetupLocked(ctx context.Context, p apigen.LinkCtlSetupRunPa
 			lfsErr = r.lfsPull(ctx, lg, workdir, envList(env))
 		}
 		res.RepoUpdated, res.SetupChanged = new(repoUpdated), new(setupChanged)
+		// 3d. 关联仓库的种子（池 orb）：在 setup 脚本之前就位，随项目快照保存；失败只记日志。
+		r.seedLinkedRepos(ctx, lg, env, p.LinkedSeeds, p.Repo != nil && p.Repo.Update != nil && *p.Repo.Update)
 
 		// 4. setup 脚本（合计 20 分钟），成功后写标记。
 		sres := apigen.LinkCtlSetupResultParams{
@@ -328,8 +330,8 @@ func (r *Runtime) runSetupLocked(ctx context.Context, p apigen.LinkCtlSetupRunPa
 	}
 
 	// 4b. 关联仓库（M53）：在 resume 脚本之前克隆，ORYN_LINKED_* 随之进入本次 resume 的环境。
-	// deferResume 的 setup.run 在上面已返回，不执行这一步（关联仓库不进项目快照）。
-	res.LinkedRepos = r.applyLinkedRepos(ctx, lg, env, p.LinkedRepos)
+	// deferResume 的 setup.run 在上面已返回，不执行这一步（项目快照里只有种子，没有挂载）。种子在这里定下去留。
+	res.LinkedRepos = r.applyLinkedRepos(ctx, lg, env, p.LinkedRepos, p.LinkedSeeds)
 
 	// 5. resume 脚本：至多等 ResumeWait，其余放到后台继续；结果在脚本真正结束时上报。
 	handedOff = true
@@ -551,6 +553,24 @@ func (r *Runtime) lfsPull(ctx context.Context, lg *setupLogger, workdir string, 
 // origin/<该分支>，跟踪引用不会停在克隆时的提交（否则 git status 与界面把差距当成本地领先），远端改了默认分支
 // 也不会把新分支的提交记进旧分支的跟踪引用。远端不宣告 HEAD 指向时退回按名字 fetch HEAD，不动跟踪引用。
 func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir string, env []string, repo *apigen.LinkCtlSetupRepo) (updated, setupChanged bool) {
+	before := setupInputsDigest(workdir)
+	head, fetched, ff, moved := r.moveToBaseline(ctx, lg, "repo update", workdir, env, repo)
+	if !moved {
+		return false, false
+	}
+	if err := os.Remove(r.setupMarker()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		lg.system(apigen.Git, "repo update: remove setup marker: "+err.Error())
+	}
+	inputsChanged := setupInputsDigest(workdir) != before
+	setupChanged = !ff || inputsChanged
+	lg.system(apigen.Git, fmt.Sprintf("repo update: %s -> %s (fast-forward: %t, setup inputs changed: %t); setup scripts will rerun",
+		shortRev(head), shortRev(fetched), ff, inputsChanged))
+	return true, setupChanged
+}
+
+// moveToBaseline 是 updateRepo 的 git 部分（关联仓库的种子同样用它）：fetch 基线并把 dir 的 HEAD 移到 fetched。
+// moved 报告 HEAD 是否真的移动了（已在基线、fetch 或移动失败时为假，原因已按 label 记进日志）；ff 报告这次是否快进。
+func (r *Runtime) moveToBaseline(ctx context.Context, lg *setupLogger, label, workdir string, env []string, repo *apigen.LinkCtlSetupRepo) (head, fetched string, ff, moved bool) {
 	ref, refspec := "HEAD", "HEAD"
 	defaultBranch := ""
 	if repo.Branch != nil && *repo.Branch != "" {
@@ -568,49 +588,41 @@ func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir strin
 	err := lg.run(cctx, apigen.Git, workdir, env, "git", args...)
 	cancel()
 	if err != nil {
-		lg.system(apigen.Git, "repo update: fetch failed; keeping the current checkout: "+err.Error())
-		return false, false
+		lg.system(apigen.Git, label+": fetch failed; keeping the current checkout: "+err.Error())
+		return "", "", false, false
 	}
-	head, fetched := r.gitRev(ctx, workdir, env, "HEAD"), r.gitRev(ctx, workdir, env, "FETCH_HEAD")
+	head, fetched = r.gitRev(ctx, workdir, env, "HEAD"), r.gitRev(ctx, workdir, env, "FETCH_HEAD")
 	if fetched == "" {
-		lg.system(apigen.Git, "repo update: FETCH_HEAD unreadable; keeping the current checkout")
-		return false, false
+		lg.system(apigen.Git, label+": FETCH_HEAD unreadable; keeping the current checkout")
+		return head, "", false, false
 	}
 	if defaultBranch != "" {
 		// 本地 origin/HEAD 跟着远端的默认分支走（只改符号引用，不联网）。
 		if err := lg.run(ctx, apigen.Git, workdir, env, "git", "-C", workdir, "symbolic-ref",
 			"refs/remotes/origin/HEAD", "refs/remotes/origin/"+defaultBranch); err != nil {
-			lg.system(apigen.Git, "repo update: could not point origin/HEAD at "+defaultBranch+": "+err.Error())
+			lg.system(apigen.Git, label+": could not point origin/HEAD at "+defaultBranch+": "+err.Error())
 		}
 	}
 	if head == fetched {
-		lg.system(apigen.Git, "repo update: already at "+shortRev(head))
-		return false, false
+		lg.system(apigen.Git, label+": already at "+shortRev(head))
+		return head, fetched, false, false
 	}
-	before := setupInputsDigest(workdir)
-	ff := head != "" && r.fastForward(ctx, lg, workdir, env, repo, ref, head, fetched)
+	ff = head != "" && r.fastForward(ctx, lg, workdir, env, repo, ref, head, fetched)
 	// 移动一律指向已解析的提交（而不是 FETCH_HEAD：判定快进时可能又 fetch 过一次）。
 	if ff && !repo.Shallow {
 		_ = lg.run(ctx, apigen.Git, workdir, env, "git", "-C", workdir, "merge", "--ff-only", fetched)
 	}
 	if now := r.gitRev(ctx, workdir, env, "HEAD"); now != fetched {
 		if err := lg.run(ctx, apigen.Git, workdir, env, "git", "-C", workdir, "reset", "--hard", fetched); err != nil {
-			lg.system(apigen.Git, "repo update: reset failed; keeping the current checkout: "+err.Error())
-			return false, false
+			lg.system(apigen.Git, label+": reset failed; keeping the current checkout: "+err.Error())
+			return head, fetched, ff, false
 		}
 	}
 	if now := r.gitRev(ctx, workdir, env, "HEAD"); now != fetched {
-		lg.system(apigen.Git, fmt.Sprintf("repo update: HEAD is %s, not %s; keeping the current checkout", shortRev(now), shortRev(fetched)))
-		return false, false
+		lg.system(apigen.Git, fmt.Sprintf("%s: HEAD is %s, not %s; keeping the current checkout", label, shortRev(now), shortRev(fetched)))
+		return head, fetched, ff, false
 	}
-	if err := os.Remove(r.setupMarker()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		lg.system(apigen.Git, "repo update: remove setup marker: "+err.Error())
-	}
-	inputsChanged := setupInputsDigest(workdir) != before
-	setupChanged = !ff || inputsChanged
-	lg.system(apigen.Git, fmt.Sprintf("repo update: %s -> %s (fast-forward: %t, setup inputs changed: %t); setup scripts will rerun",
-		shortRev(head), shortRev(fetched), ff, inputsChanged))
-	return true, setupChanged
+	return head, fetched, ff, true
 }
 
 // remoteDefaultBranch 返回远端 HEAD 此刻指向的分支名（`git ls-remote --symref origin HEAD`）；查询失败、远端不宣告
