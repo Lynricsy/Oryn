@@ -318,6 +318,82 @@ describe("长文本粘贴", () => {
 	});
 });
 
+describe("占位是一个整体", () => {
+	/** 输入框里放好「看 <折叠粘贴> 吧」，返回占位的起止位置。 */
+	async function withToken(): Promise<{ start: number; end: number }> {
+		mount();
+		fireEvent.change(box(), { target: { value: "看 " } });
+		box().focus();
+		box().setSelectionRange(2, 2);
+		paste(lines(11));
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		const start = box().value.indexOf(GLYPH.paste);
+		const end = start + `${GLYPH.paste}\u2009#1`.length;
+		fireEvent.change(box(), { target: { value: `${box().value} 吧` } });
+		return { start, end };
+	}
+
+	it("← / → 一次跨过整个占位，Shift 时把整个占位并进选区", async () => {
+		const { start, end } = await withToken();
+		box().setSelectionRange(start, start);
+		fireEvent.keyDown(box(), { key: "ArrowRight" });
+		expect([box().selectionStart, box().selectionEnd]).toEqual([end, end]);
+		fireEvent.keyDown(box(), { key: "ArrowLeft" });
+		expect([box().selectionStart, box().selectionEnd]).toEqual([start, start]);
+		fireEvent.keyDown(box(), { key: "ArrowRight", shiftKey: true });
+		expect([box().selectionStart, box().selectionEnd]).toEqual([start, end]);
+		// 不挨着占位时交给浏览器
+		box().setSelectionRange(1, 1);
+		expect(fireEvent.keyDown(box(), { key: "ArrowRight" })).toBe(true);
+	});
+
+	it("点击或程序把光标放进占位中间时吸附到近的一边，选区扩到整个占位", async () => {
+		const { start, end } = await withToken();
+		box().setSelectionRange(start + 1, start + 1);
+		fireEvent(document, new Event("selectionchange"));
+		expect(box().selectionStart).toBe(start);
+		box().setSelectionRange(end - 1, end - 1);
+		fireEvent(document, new Event("selectionchange"));
+		expect(box().selectionStart).toBe(end);
+		box().setSelectionRange(0, start + 1);
+		fireEvent(document, new Event("selectionchange"));
+		expect([box().selectionStart, box().selectionEnd]).toEqual([0, end]);
+	});
+
+	it("按词删除与手机输入法的删除（只有 beforeinput）碰到占位时整块删", async () => {
+		const { start, end } = await withToken();
+		box().setSelectionRange(end, end);
+		const ev = new InputEvent("beforeinput", {
+			inputType: "deleteWordBackward",
+			bubbles: true,
+			cancelable: true,
+		});
+		act(() => {
+			box().dispatchEvent(ev);
+		});
+		expect(ev.defaultPrevented).toBe(true);
+		expect(box().value).toBe("看  吧");
+		await waitFor(() => expect(box().selectionStart).toBe(start));
+	});
+
+	it("原生编辑切坏占位时修补：删掉残片整块删，插进中间的字挪到占位后面；发送时不留私有区字形", async () => {
+		const { start, end } = await withToken();
+		const v = box().value;
+		fireEvent.change(box(), {
+			target: { value: `${v.slice(0, start + 2)}好${v.slice(start + 2)}` },
+		});
+		expect(box().value).toBe(`${v.slice(0, end)}好${v.slice(end)}`);
+		// 按词删除只删掉了 `#1`：字形与细空格一起删
+		const w = box().value;
+		fireEvent.change(box(), {
+			target: { value: w.slice(0, end - 2) + w.slice(end) },
+		});
+		expect(box().value).toBe("看 好 吧");
+		await send();
+		expect(framesOf("prompt").at(-1)?.message).toBe("看 好 吧");
+	});
+});
+
 describe("附件占位", () => {
 	const att: Attachment = {
 		id: "att_1",

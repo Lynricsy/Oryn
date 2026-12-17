@@ -11,10 +11,12 @@ import {
 	mergeTokenTables,
 	pasteDisplay,
 	pruneTokens,
+	repairTokenEdit,
 	replaceValues,
 	secretDisplay,
 	snapToTokenEdge,
 	spliceTokens,
+	stepOverToken,
 	stripTokens,
 	type TokenTable,
 } from "./composer-tokens";
@@ -99,6 +101,33 @@ describe("snapToTokenEdge", () => {
 		expect(snapToTokenEdge(text, tokens, 1)).toBe(1);
 		expect(snapToTokenEdge(text, tokens, end)).toBe(end);
 		expect(snapToTokenEdge(text, tokens, 0)).toBe(0);
+	});
+});
+
+describe("stepOverToken / repairTokenEdit", () => {
+	const d = pasteDisplay(1);
+	const tokens: TokenTable = [
+		{ kind: "paste", display: d, n: 1, text: "x", wrapped: false },
+	];
+	const text = `a${d}b`;
+	const end = 1 + d.length;
+
+	it("挨着占位时跨过，不挨着返回 null", () => {
+		expect(stepOverToken(text, tokens, 1, 1)).toBe(end);
+		expect(stepOverToken(text, tokens, end, -1)).toBe(1);
+		expect(stepOverToken(text, tokens, end, 1)).toBeNull();
+		expect(stepOverToken(text, tokens, 1, -1)).toBeNull();
+	});
+
+	it("切到占位的删除扩到整块，插在中间的字挪到后面，没碰到占位返回 null", () => {
+		expect(
+			repairTokenEdit(text, text.slice(0, end - 1) + text.slice(end), tokens),
+		).toEqual({ text: "ab", caret: 1 });
+		expect(
+			repairTokenEdit(text, `${text.slice(0, 2)}z${text.slice(2)}`, tokens),
+		).toEqual({ text: `a${d}zb`, caret: end + 1 });
+		expect(repairTokenEdit(text, `${text}c`, tokens)).toBeNull();
+		expect(repairTokenEdit(text, `a${d}`, tokens)).toBeNull();
 	});
 });
 

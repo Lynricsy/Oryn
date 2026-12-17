@@ -1253,7 +1253,10 @@ export function HomePage(): ReactNode {
 										onChange={(e) => {
 											const next = e.target.value;
 											// 编辑让某附件的最后一个占位消失时一并移除附件
-											tok.onEdit(next);
+											tok.onEdit(
+												next,
+												(e.nativeEvent as InputEvent).isComposing,
+											);
 											// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待
 											if (next.length > 0) {
 												if (assistantTarget) preloadRouteForPath("/assistant");

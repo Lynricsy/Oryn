@@ -157,6 +157,93 @@ export function snapToTokenEdge(
 	return pos - s.start < s.end - pos ? s.start : s.end;
 }
 
+/**
+ * 方向键跨过占位：向右（`dir` 1）时位置正好在某个占位开头，或向左（-1）时正好在末尾，返回跨过后的位置；
+ * 位置在占位内部时按方向退到边缘。不挨着占位返回 null（交给默认行为一格一格走）。
+ */
+export function stepOverToken(
+	text: string,
+	tokens: TokenTable,
+	pos: number,
+	dir: 1 | -1,
+): number | null {
+	for (const s of findTokens(text, tokens)) {
+		if (
+			dir === 1 ? s.start <= pos && pos < s.end : s.start < pos && pos <= s.end
+		)
+			return dir === 1 ? s.end : s.start;
+	}
+	return null;
+}
+
+/**
+ * 选区不切开占位：折叠的光标在占位内部时吸附到边缘（`bias` 同 `snapToTokenEdge`），选区的两端落在占位内部时
+ * 各自扩到占位的外沿。返回调整后的 `[start, end]`；不需要调整时原样返回。
+ */
+export function snapSelectionToTokens(
+	text: string,
+	tokens: TokenTable,
+	start: number,
+	end: number,
+	bias: "start" | "end" | "nearest" = "nearest",
+): [number, number] {
+	if (start === end) {
+		const p = snapToTokenEdge(text, tokens, start, bias);
+		return [p, p];
+	}
+	return [
+		snapToTokenEdge(text, tokens, start, "start"),
+		snapToTokenEdge(text, tokens, end, "end"),
+	];
+}
+
+/**
+ * 修补一次原生编辑切坏的占位（按词删除、整行删除、手机输入法的删除、在占位中间打的字）：比较编辑前后的正文，
+ * 被替换的区间切到了占位时把整个占位算进去；纯插入落在占位中间时把插入的文字挪到占位后面。
+ * 返回修补后的正文与光标；没有切坏占位时返回 null。
+ */
+export function repairTokenEdit(
+	prev: string,
+	next: string,
+	tokens: TokenTable,
+): { text: string; caret: number } | null {
+	if (prev === next) return null;
+	const spans = findTokens(prev, tokens);
+	if (spans.length === 0) return null;
+	let p = 0;
+	const max = Math.min(prev.length, next.length);
+	while (p < max && prev[p] === next[p]) p++;
+	let s = 0;
+	while (s < max - p && prev[prev.length - 1 - s] === next[next.length - 1 - s])
+		s++;
+	let a = p;
+	let b = prev.length - s;
+	const inserted = next.slice(p, next.length - s);
+	if (a === b) {
+		const hit = spans.find((x) => x.start < a && a < x.end);
+		if (!hit) return null;
+		return {
+			text: prev.slice(0, hit.end) + inserted + prev.slice(hit.end),
+			caret: hit.end + inserted.length,
+		};
+	}
+	let changed = false;
+	for (const x of spans) {
+		const overlaps = x.start < b && x.end > a;
+		const inside = x.start >= a && x.end <= b;
+		if (overlaps && !inside) {
+			a = Math.min(a, x.start);
+			b = Math.max(b, x.end);
+			changed = true;
+		}
+	}
+	if (!changed) return null;
+	return {
+		text: prev.slice(0, a) + inserted + prev.slice(b),
+		caret: a + inserted.length,
+	};
+}
+
 /** 文本里出现的占位（去重）。 */
 export function tokensInText(
 	text: string,
