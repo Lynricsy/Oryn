@@ -140,6 +140,23 @@ export function findTokens(text: string, tokens: TokenTable): TokenSpan[] {
 	return out;
 }
 
+/**
+ * 位置落在某个占位内部（不含两端）时吸附到它的边缘：`bias` 为 `start` / `end` 取对应一端，`nearest` 取近的一端
+ * （一样近取末端）。不在占位内部时原样返回。在占位中间插入或切开文本会让占位认不出来，原文随之丢失。
+ */
+export function snapToTokenEdge(
+	text: string,
+	tokens: TokenTable,
+	pos: number,
+	bias: "start" | "end" | "nearest" = "nearest",
+): number {
+	const s = findTokens(text, tokens).find((x) => pos > x.start && pos < x.end);
+	if (!s) return pos;
+	if (bias === "start") return s.start;
+	if (bias === "end") return s.end;
+	return pos - s.start < s.end - pos ? s.start : s.end;
+}
+
 /** 文本里出现的占位（去重）。 */
 export function tokensInText(
 	text: string,

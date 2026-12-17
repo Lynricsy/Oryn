@@ -13,6 +13,7 @@ import {
 	pruneTokens,
 	replaceValues,
 	secretDisplay,
+	snapToTokenEdge,
 	spliceTokens,
 	stripTokens,
 	type TokenTable,
@@ -80,6 +81,24 @@ describe("findTokens", () => {
 		expect(findTokens(text, [m])).toEqual([
 			{ start: 2, end: 2 + m.display.length, token: m },
 		]);
+	});
+});
+
+describe("snapToTokenEdge", () => {
+	it("占位内部的位置吸附到边缘（按方向或就近），边缘与占位外不动", () => {
+		const d = pasteDisplay(12);
+		const tokens: TokenTable = [
+			{ kind: "paste", display: d, n: 12, text: "x", wrapped: false },
+		];
+		const text = `a${d}b`;
+		const end = 1 + d.length;
+		expect(snapToTokenEdge(text, tokens, 2)).toBe(1);
+		expect(snapToTokenEdge(text, tokens, end - 1)).toBe(end);
+		expect(snapToTokenEdge(text, tokens, 2, "end")).toBe(end);
+		expect(snapToTokenEdge(text, tokens, end - 1, "start")).toBe(1);
+		expect(snapToTokenEdge(text, tokens, 1)).toBe(1);
+		expect(snapToTokenEdge(text, tokens, end)).toBe(end);
+		expect(snapToTokenEdge(text, tokens, 0)).toBe(0);
 	});
 });
 

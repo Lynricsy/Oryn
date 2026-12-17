@@ -8,6 +8,7 @@ import type { Attachment } from "../lib/attachments";
 import { encodeSyncState } from "../lib/composer-sync-state";
 import {
 	type ComposerToken,
+	expandTokens,
 	pasteDisplay,
 	tokensInText,
 } from "../lib/composer-tokens";
@@ -232,6 +233,32 @@ describe("composer-sync", () => {
 		expect(takeComposerRestores(T)).toEqual([
 			{ kind: "sync", items: d.attachments },
 		]);
+	});
+
+	it("光标停在折叠粘贴的占位中间时插入冲突副本：插到占位边上，粘贴原文不丢", () => {
+		const paste: ComposerToken = {
+			kind: "paste",
+			display: pasteDisplay(1),
+			n: 1,
+			text: "很长的日志原文",
+			wrapped: false,
+		};
+		const text = `看 ${pasteDisplay(1)}`;
+		patchComposerDraft(T, { text, tokens: [paste] });
+		const c: ComposerConflict = {
+			id: "tcc_1",
+			device: "devB",
+			text: "开会",
+			state: "",
+			baseRev: 0,
+			createdAt: 1,
+		};
+		const inside = text.indexOf("#");
+		const at = insertComposerConflict(T, c, inside);
+		const d = getComposerDraft(T);
+		expect(d.text).toBe(`${text}开会`);
+		expect(at).toBe(d.text.length);
+		expect(expandTokens(d.text, d.tokens)).toBe("看 很长的日志原文开会");
 	});
 
 	it("发送：认领发出的那一版，途中与清空后都不把它写回；失败放回的草稿基于发出的版本照常保存", async () => {

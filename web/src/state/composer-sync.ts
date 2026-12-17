@@ -25,6 +25,7 @@ import {
 import {
 	mergeTokenTables,
 	pruneTokens,
+	snapToTokenEdge,
 	type TokenTable,
 } from "../lib/composer-tokens";
 import { type RealtimeClient, realtime } from "../realtime/socket";
@@ -421,7 +422,12 @@ export function insertComposerConflict(
 	const cur = getComposerDraft(threadId);
 	const s = decodeSyncState(c.state);
 	const merged = mergeTokenTables(cur.tokens, s.tokens, c.text);
-	const at = Math.max(0, Math.min(caret, cur.text.length));
+	// 光标在占位中间时插到占位边上：切开占位会让它认不出来，折叠粘贴的原文随之丢失
+	const at = snapToTokenEdge(
+		cur.text,
+		cur.tokens,
+		Math.max(0, Math.min(caret, cur.text.length)),
+	);
 	const text = cur.text.slice(0, at) + merged.text + cur.text.slice(at);
 	const have = new Set(cur.attachments.map((a) => a.key));
 	const attachments = [
