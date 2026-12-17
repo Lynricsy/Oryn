@@ -4,8 +4,11 @@
  *   超过 10 行或 1000 字折叠成粘贴占位（不弹窗）：输入框上方停靠发送方式面板（`PastePrompt`，不挡输入与发送），
  *   可改为包成 `<ATT>` 块、存为文件、展开为文本；附件条上的粘贴卡片点一下（`openPaste`）随时再打开。Ctrl/Cmd+Shift+V 原样粘贴：
  *   keydown 记下标志，下一次 paste 不做任何处理。
- * - 占位：Backspace / Delete（含选区）碰到占位时整块删；附件占位被删时移除附件（`removeAttachments`），反之由调用方
- *   在移除附件时调 `dropAttachmentTokens`。
+ * - 占位是一个整体：Backspace / Delete（含选区）、按词删除与手机输入法的删除（`beforeinput`）碰到占位时整块删；
+ *   ← / → 一次跨过整个占位（Shift 时把整个占位并进选区）；点击、拖选、按词移动让光标或选区落进占位时吸附到边缘
+ *   （`selectionchange`，拖动途中不动，松手后再吸附）；仍被原生编辑切坏的占位（整行删除、组字以外的漏网之鱼）由
+ *   `onEdit` 修补：整块删掉，或把插进占位中间的字挪到它后面。附件占位被删时移除附件（`removeAttachments`），
+ *   反之由调用方在移除附件时调 `dropAttachmentTokens`。
  * - 主动插入密钥：`openSecretDialog({ value?, name?, range? })`；选中文字后 Ctrl/Cmd+Shift+K 把选区转成密钥。
  * - 密钥询问排队：面板不是模态的，询问期间还能再粘贴（排在后面依次问，不覆盖前一个）；有询问待决时（`pending`）
  *   调用方不发送，改为 `focusPrompt()` 把焦点交给面板；再次主动插入也只聚焦已有的面板。
@@ -20,6 +23,7 @@ import {
 	type KeyboardEvent,
 	type ReactNode,
 	type RefObject,
+	useEffect,
 	useRef,
 	useState,
 } from "react";
@@ -38,9 +42,12 @@ import {
 	nextTokenNumber,
 	normalizePaste,
 	pasteDisplay,
+	repairTokenEdit,
 	replaceValues,
 	secretDisplay,
+	snapSelectionToTokens,
 	spliceTokens,
+	stepOverToken,
 	stripTokens,
 	type TokenTable,
 	tokenLabel,
@@ -139,8 +146,11 @@ export interface ComposerTokens {
 	/** 打开某段折叠粘贴的发送方式面板（附件条上的粘贴卡片）。 */
 	openPaste(token: ComposerToken): void;
 	removeToken(token: ComposerToken): void;
-	/** 输入框的编辑：写入正文，某附件在草稿里的最后一个占位消失时移除附件。 */
-	onEdit(next: string): void;
+	/**
+	 * 输入框的编辑：写入正文（切坏的占位先修补，见文件头），某附件在草稿里的最后一个占位消失时移除附件。
+	 * `composing` 为真（输入法组字途中）时不修补，免得打断组字。
+	 */
+	onEdit(next: string, composing?: boolean): void;
 	/** 密钥询问面板（渲染在输入框上方）。 */
 	dialogs: ReactNode;
 	/** 有密钥询问待决：调用方不发送（发送前先 `focusPrompt()`）。 */
@@ -172,6 +182,96 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const promptRef = useRef<HTMLElement>(null);
 	/** 发送方式面板开着的那段粘贴（草稿里的编号）；占位不在输入框里了面板就不显示。 */
 	const [pasteOpen, setPasteOpen] = useState<number | null>(null);
+	/** 最近一次移动光标的方向键方向：随后的 `selectionchange` 按它吸附（按词移动落进占位时继续往同一方向走）。 */
+	const moveBias = useRef<"start" | "end" | null>(null);
+
+	/** 删掉 `[start, end)` 碰到的占位（整块）；没碰到返回 false。附件的最后一个占位被删时移除附件。 */
+	const deleteTokens = (
+		start: number,
+		end: number,
+		key: "Backspace" | "Delete",
+	): boolean => {
+		const { text, tokens } = hostRef.current.get();
+		const r = deleteTokenAt(text, tokens, start, end, key);
+		if (!r) return false;
+		// 同一个占位在文本里别处还有时不移除附件
+		const keys = r.removed.flatMap((x) =>
+			(x.kind === "image" || x.kind === "file") &&
+			!findTokens(r.text, tokens).some((s) => s.token === x)
+				? [x.key]
+				: [],
+		);
+		commit({ text: r.text, tokens }, r.caret);
+		if (keys.length > 0) hostRef.current.removeAttachments?.(keys);
+		return true;
+	};
+
+	// 原生事件：按词删除与手机输入法的删除只有 beforeinput（不发 Backspace 的 keydown），点击与拖选只有 selectionchange
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在挂上时接一次，处理函数经 hostRef 读最新草稿
+	useEffect(() => {
+		const el = hostRef.current.inputRef.current;
+		if (!el) return;
+		const synced = () => el.value === hostRef.current.get().text;
+		const onBeforeInput = (e: InputEvent) => {
+			// 不可取消的（部分安卓输入法）拦不住原生删除：这里改了草稿，原生删除还会再删一次相邻文字。
+			// 交给原生行为，切坏的占位由 onEdit 修补
+			if (e.isComposing || !e.cancelable || !synced()) return;
+			const back =
+				e.inputType.startsWith("delete") && e.inputType.endsWith("Backward");
+			const fwd =
+				e.inputType.startsWith("delete") && e.inputType.endsWith("Forward");
+			if (!back && !fwd) return;
+			// 整行删除交给原生行为（删掉的范围在这里算不出来），切坏的占位由 onEdit 修补
+			if (e.inputType.includes("Line") && el.selectionStart === el.selectionEnd)
+				return;
+			if (
+				deleteTokens(
+					el.selectionStart,
+					el.selectionEnd,
+					back ? "Backspace" : "Delete",
+				)
+			)
+				e.preventDefault();
+		};
+		let pointerDown = false;
+		const snap = () => {
+			if (pointerDown || document.activeElement !== el || !synced()) return;
+			const { text, tokens } = hostRef.current.get();
+			const { selectionStart: s, selectionEnd: end } = el;
+			const [ns, ne] = snapSelectionToTokens(
+				text,
+				tokens,
+				s,
+				end,
+				moveBias.current ?? "nearest",
+			);
+			moveBias.current = null;
+			if (ns === s && ne === end) return;
+			el.setSelectionRange(ns, ne, el.selectionDirection ?? "none");
+			hostRef.current.onCaret?.(el.selectionDirection === "backward" ? ns : ne);
+		};
+		const onPointerDown = () => {
+			pointerDown = true;
+			moveBias.current = null;
+		};
+		const onPointerUp = () => {
+			if (!pointerDown) return;
+			pointerDown = false;
+			snap();
+		};
+		el.addEventListener("beforeinput", onBeforeInput);
+		el.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("pointerup", onPointerUp);
+		window.addEventListener("pointercancel", onPointerUp);
+		document.addEventListener("selectionchange", snap);
+		return () => {
+			el.removeEventListener("beforeinput", onBeforeInput);
+			el.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("pointerup", onPointerUp);
+			window.removeEventListener("pointercancel", onPointerUp);
+			document.removeEventListener("selectionchange", snap);
+		};
+	}, []);
 
 	/** 焦点交给询问面板：手动插入时是值输入框，粘贴询问时是「保护」。 */
 	const focusPrompt = () =>
@@ -460,27 +560,50 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			!e.altKey &&
 			!e.nativeEvent.isComposing
 		) {
-			const { text, tokens } = hostRef.current.get();
-			const r = deleteTokenAt(
-				text,
-				tokens,
-				el.selectionStart,
-				el.selectionEnd,
-				e.key,
-			);
-			if (!r) return false;
+			if (!deleteTokens(el.selectionStart, el.selectionEnd, e.key))
+				return false;
 			e.preventDefault();
-			// 同一个占位在文本里别处还有时不移除附件
-			const keys = r.removed.flatMap((x) =>
-				(x.kind === "image" || x.kind === "file") &&
-				!findTokens(r.text, tokens).some((s) => s.token === x)
-					? [x.key]
-					: [],
-			);
-			commit({ text: r.text, tokens }, r.caret);
-			if (keys.length > 0) hostRef.current.removeAttachments?.(keys);
 			return true;
 		}
+		if (
+			(e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+			!e.nativeEvent.isComposing
+		) {
+			const dir = e.key === "ArrowRight" ? 1 : -1;
+			// 按词 / 按行移动交给原生行为，落进占位时 selectionchange 往同一方向吸附
+			moveBias.current = dir === 1 ? "end" : "start";
+			if (mod || e.altKey) return false;
+			const { text, tokens } = hostRef.current.get();
+			if (el.value !== text) return false;
+			const { selectionStart: s, selectionEnd: end } = el;
+			if (!e.shiftKey) {
+				// 有选区时原生行为把光标收到选区一端（两端不会在占位里）
+				if (s !== end) return false;
+				const to = stepOverToken(text, tokens, s, dir);
+				if (to === null) return false;
+				e.preventDefault();
+				el.setSelectionRange(to, to);
+				hostRef.current.onCaret?.(to);
+				return true;
+			}
+			const backward = s !== end && el.selectionDirection === "backward";
+			const anchor = backward ? end : s;
+			const focus = backward ? s : end;
+			const to = stepOverToken(text, tokens, focus, dir);
+			if (to === null) return false;
+			e.preventDefault();
+			if (to < anchor) el.setSelectionRange(to, anchor, "backward");
+			else el.setSelectionRange(anchor, to, "forward");
+			hostRef.current.onCaret?.(to);
+			return true;
+		}
+		if (
+			e.key === "ArrowUp" ||
+			e.key === "ArrowDown" ||
+			e.key === "Home" ||
+			e.key === "End"
+		)
+			moveBias.current = null;
 		return false;
 	};
 
@@ -600,8 +723,10 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	 * 输入框的编辑（打字、剪切、粘贴替换选区、整段替换、输入法）：写入正文；某附件在草稿里的最后一个占位
 	 * 因此消失时，从表里去掉它并移除附件。程序放回正文（回退、恢复）不走这里，不会误删附件。
 	 */
-	const onEdit = (next: string) => {
+	const onEdit = (input: string, composing = false) => {
 		const { text, tokens } = hostRef.current.get();
+		const repaired = composing ? null : repairTokenEdit(text, input, tokens);
+		const next = repaired ? repaired.text : input;
 		const isAtt = (x: ComposerToken) => x.kind === "image" || x.kind === "file";
 		const before = tokensInText(text, tokens).filter(isAtt);
 		const after =
@@ -614,6 +739,15 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		});
 		const keys = gone.flatMap((x) => (isAtt(x) && "key" in x ? [x.key] : []));
 		if (keys.length > 0) hostRef.current.removeAttachments?.(keys);
+		if (repaired) {
+			// 输入框的值与草稿不同了：等它跟上再放光标（同 commit）
+			hostRef.current.onCaret?.(repaired.caret);
+			requestAnimationFrame(() => {
+				const el = hostRef.current.inputRef.current;
+				if (el && el.value === next)
+					el.setSelectionRange(repaired.caret, repaired.caret);
+			});
+		}
 	};
 
 	const openPaste = (token: ComposerToken) => {

@@ -1400,7 +1400,10 @@ export const Composer = memo(function Composer({
 					className={`relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 					onChange={(e) => {
 						// 编辑让某附件的最后一个占位消失时一并移除附件
-						tok.onEdit(e.target.value);
+						tok.onEdit(
+							e.target.value,
+							(e.nativeEvent as InputEvent).isComposing,
+						);
 						setCaret(e.target.selectionStart);
 						setMenuDismissed(false);
 						setInserted(null);
