@@ -107,10 +107,24 @@ func TestShareIdentityUserAndAdvisor(t *testing.T) {
 	require.Len(t, old.Agents, 1, "出现了顾问消息，补上顾问头像")
 	assert.Equal(t, "advisor", old.Agents[0].Name)
 
-	// 没有顾问消息的对话不带顾问头像
+	// 快照创建后顾问条目被改写：不再是公开内容，旧快照补齐时不带顾问
+	_, err = e.st.DB.Exec(`UPDATE entries SET payload = CAST(? AS BLOB) WHERE thread_id = ? AND entry_id = 'c1'`,
+		`{"customType":"advisor","content":"<advisory>rewritten</advisory>","display":true}`, tid)
+	require.NoError(t, err)
+	rewritten, err := e.svc.PublicIdentity(e.ctx, snap.Slug)
+	require.NoError(t, err)
+	assert.Empty(t, rewritten.Agents, "改写过的条目不在快照的公开面上")
+
+	// 没有公开的顾问消息不带顾问头像：没有顾问消息、隐藏的顾问消息、只在嵌套字段里出现 customType
 	e.thread("T-plain", "Plain", nil)
 	e.add("T-plain", "s1.jsonl", "u1", "", "message", msg("user", "go"))
-	e.leaf("T-plain", "u1")
+	hidden := advisorMsg()
+	hidden["display"] = false
+	e.add("T-plain", "s1.jsonl", "c1", "u1", "custom_message", hidden)
+	e.add("T-plain", "s1.jsonl", "c2", "c1", "custom_message", map[string]any{
+		"customType": "other", "display": true, "content": "x", "details": map[string]any{"customType": "advisor"},
+	})
+	e.leaf("T-plain", "c2")
 	plain, err := e.svc.Create(e.ctx, "T-plain", apigen.ShareModeLive, false)
 	require.NoError(t, err)
 	pid, err := e.svc.PublicIdentity(e.ctx, plain.Slug)

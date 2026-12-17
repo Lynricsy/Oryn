@@ -107,8 +107,9 @@ WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
   AND type = 'message' AND instr(payload, CAST('"name":"task"' AS BLOB)) > 0
 ORDER BY seq;
 
+-- Candidate advisor messages (substring match on the raw payload); the caller decides on the public view.
 -- name: ListAdvisorEntries :many
-SELECT seq FROM entries
+SELECT * FROM entries
 WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
   AND type = 'custom_message' AND instr(payload, CAST('"customType":"advisor"' AS BLOB)) > 0
 ORDER BY seq;

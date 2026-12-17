@@ -487,7 +487,7 @@ func (q *Queries) ListActiveThreadSharesByThread(ctx context.Context, threadID s
 }
 
 const listAdvisorEntries = `-- name: ListAdvisorEntries :many
-SELECT seq FROM entries
+SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
   AND type = 'custom_message' AND instr(payload, CAST('"customType":"advisor"' AS BLOB)) > 0
 ORDER BY seq
@@ -498,19 +498,30 @@ type ListAdvisorEntriesParams struct {
 	UntilSeq int64  `json:"untilSeq"`
 }
 
-func (q *Queries) ListAdvisorEntries(ctx context.Context, arg ListAdvisorEntriesParams) ([]int64, error) {
+// Candidate advisor messages (substring match on the raw payload); the caller decides on the public view.
+func (q *Queries) ListAdvisorEntries(ctx context.Context, arg ListAdvisorEntriesParams) ([]Entry, error) {
 	rows, err := q.db.QueryContext(ctx, listAdvisorEntries, arg.ThreadID, arg.UntilSeq)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	items := []Entry{}
 	for rows.Next() {
-		var seq int64
-		if err := rows.Scan(&seq); err != nil {
+		var i Entry
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+			&i.Stale,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, seq)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -322,16 +322,27 @@ func (s *Service) addAgentIdentities(ctx context.Context, sc *scope, out *apigen
 	return s.addAdvisorIdentity(ctx, sc, out)
 }
 
-// addAdvisorIdentity 在范围内活动分支上有顾问消息时，把设了自定义头像的顾问加进 out.Agents。
+// addAdvisorIdentity 在范围内公开的条目里有顾问消息时，把设了自定义头像的顾问加进 out.Agents。原始 payload 上的子串
+// 只用来挑候选，以清洗后的公开视图为准：隐藏（display:false）的、（快照）创建后被改写的、只在嵌套字段里出现
+// `"customType":"advisor"` 的都不算。
 func (s *Service) addAdvisorIdentity(ctx context.Context, sc *scope, out *apigen.PublicShareIdentity) error {
-	seqs, err := s.st.Q.ListAdvisorEntries(ctx, db.ListAdvisorEntriesParams{ThreadID: sc.thread.ID, UntilSeq: sc.until})
+	rows, err := s.st.Q.ListAdvisorEntries(ctx, db.ListAdvisorEntriesParams{ThreadID: sc.thread.ID, UntilSeq: sc.until})
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(seqs, sc.on) {
-		return nil
+	for _, r := range rows {
+		pe, ok := sc.peek(r)
+		if !ok {
+			continue
+		}
+		var p struct {
+			CustomType string `json:"customType"`
+		}
+		if json.Unmarshal(pe.Payload, &p) == nil && p.CustomType == advisorAgent {
+			return s.addAgentFace(ctx, advisorAgent, out)
+		}
 	}
-	return s.addAgentFace(ctx, advisorAgent, out)
+	return nil
 }
 
 // addAgentFace 在 agent name 设了自定义头像时把它加进 out.Agents。

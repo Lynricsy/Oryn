@@ -137,16 +137,21 @@ func (sc *scope) on(seq int64) bool {
 
 // accept 返回一行在公开面上的视图：须在范围的分支上、（快照）内容未被改写，再经 publicEntry 清洗。
 // 条目分页、`.md`、扫描、图片与附件授权都只经由它判定，因此「公开的」与「扫过的」恒等。
-func (sc *scope) accept(r db.Entry) (transcript.Entry, bool) {
+func (sc *scope) accept(r db.Entry) (transcript.Entry, bool) { return sc.view(r, true) }
+
+// peek 同 accept，但不记入 record：身份这类只读判定不得改动创建快照时固化的扫描结果。
+func (sc *scope) peek(r db.Entry) (transcript.Entry, bool) { return sc.view(r, false) }
+
+func (sc *scope) view(r db.Entry, record bool) (transcript.Entry, bool) {
 	if !sc.on(r.Seq) || r.Seq > sc.until {
 		return transcript.Entry{}, false
 	}
-	if sc.digest != nil || sc.record != nil {
+	if sc.digest != nil || (record && sc.record != nil) {
 		sum := sha256.Sum256(r.Payload)
 		if sc.digest != nil && !bytes.Equal(sum[:], sc.digest[r.Seq]) {
 			return transcript.Entry{}, false
 		}
-		if sc.record != nil {
+		if record && sc.record != nil {
 			sc.record[r.Seq] = sum[:]
 		}
 	}
