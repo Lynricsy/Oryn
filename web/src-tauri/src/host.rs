@@ -341,14 +341,29 @@ pub fn main_window_flags(app: &AppHandle) -> (bool, bool) {
 }
 
 /// 重新计算可见性；变化时记录 `window{visible}` 并通知页面（移动端不发：页面用 `visibilitychange`）。
+/// Windows 上每次都把结果同步给 WebView2（见 [`sync_webview_visibility`]）。
 #[cfg(desktop)]
 pub fn refresh_visibility(app: &AppHandle) {
     let Some(d) = desktop(app) else { return };
     let (visible, _) = main_window_flags(app);
+    #[cfg(windows)]
+    sync_webview_visibility(app, visible);
     if d.visible.swap(visible, Ordering::SeqCst) != visible {
         eventlog::log("window", json!({"visible": visible}));
         emit(app, json!({"type": "visibility", "visible": visible}));
     }
+}
+
+/// Windows：WebView2 不随宿主窗口最小化 / 隐藏改变自身可见性（wry 在最小化时什么也不做），页面一直按「可见」
+/// 渲染、跑动画、不节流。这里把窗口可见性同步到控制器的 `IsVisible`：不可见时 WebView2 停止渲染、页面转为
+/// `hidden`（含 iframe），回到可见再恢复。每次都设而不比对上一次：控制器的初值由 wry 建窗时决定，这里不缓存它。
+#[cfg(windows)]
+fn sync_webview_visibility(app: &AppHandle, visible: bool) {
+    let Some(w) = main_window(app) else { return };
+    let _ = w.with_webview(move |wv| {
+        // SAFETY: with_webview 在主线程回调，给的是主窗口仍存活的 WebView2 控制器，只在回调内使用
+        let _ = unsafe { wv.controller().SetIsVisible(visible) };
+    });
 }
 
 /// 启动时主窗口是否显示。只有「由开机自启拉起 + 开了启动时隐藏 + 已配对」才先不显示；未配对时连接页必须可见。

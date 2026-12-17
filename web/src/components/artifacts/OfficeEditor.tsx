@@ -2,7 +2,8 @@
  * Office 编辑器（计划 M32 步骤 12）：在查看器里用 WOPI 引擎（Collabora）编辑 Word / Excel / PowerPoint artifact。
  *
  * 挂载时建编辑会话（`POST …/office-sessions`），用隐藏表单把 `access_token` 与 `access_token_ttl` POST 到引擎的
- * `actionUrl`，目标是同名 iframe；每 `OFFICE_BEAT_MS` 发一次心跳。引擎的 postMessage 是 JSON 字符串，
+ * `actionUrl`，目标是同名 iframe；前台每 `OFFICE_BEAT_MS`、后台每 `OFFICE_BEAT_AWAY_MS` 发一次心跳，
+ * 回到前台时距上次心跳已满 `OFFICE_BEAT_MS` 就立即补一次。引擎的 postMessage 是 JSON 字符串，
  * 只接受来源等于引擎源（`actionUrl` 的 origin）且发自这个 iframe 的消息：`App_LoadingStatus` 的 `Frame_Ready`
  * 回 `Host_PostmessageReady`，`Document_Loaded` 撤掉加载遮罩；`UI_Close` 等同「完成」。
  *
@@ -30,12 +31,15 @@ import {
 	closeArtifactOfficeSession,
 	openArtifactOfficeSession,
 } from "../../api/artifact-queries";
+import { host } from "../../lib/host";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, describeError, EmptyState, Spinner } from "../ui/primitives";
 
 /** 心跳间隔：服务端在最后一次活动 30 分钟后放开占用。 */
 export const OFFICE_BEAT_MS = 60_000;
+/** 页面在后台时的心跳间隔：远小于服务端的 30 分钟空闲回收，编辑器留在后台也不会丢占用。 */
+export const OFFICE_BEAT_AWAY_MS = 10 * 60_000;
 /** 「完成」时等 `Action_Save_Resp` 的上限；超时照常关闭会话。 */
 export const OFFICE_SAVE_WAIT_MS = 10_000;
 /** 保存失败提示里引擎原因的上限（码元）。 */
@@ -340,13 +344,28 @@ function LiveEditor({
 			}
 		};
 		window.addEventListener("message", onMessage);
-		const beat = setInterval(() => {
-			// 失败无需处理：会话失效时引擎的 WOPI 请求同样被拒，服务端清扫会话与占用
-			beatArtifactOfficeSession(sessionId).catch(() => undefined);
-		}, OFFICE_BEAT_MS);
+		let lastBeat = Date.now();
+		let beat: ReturnType<typeof setTimeout> | undefined;
+		// 按前后台选间隔，从上次心跳起算：切回前台时已到期就立即发
+		const scheduleBeat = () => {
+			clearTimeout(beat);
+			const every = host.isForeground() ? OFFICE_BEAT_MS : OFFICE_BEAT_AWAY_MS;
+			beat = setTimeout(
+				() => {
+					lastBeat = Date.now();
+					// 失败无需处理：会话失效时引擎的 WOPI 请求同样被拒，服务端清扫会话与占用
+					beatArtifactOfficeSession(sessionId).catch(() => undefined);
+					scheduleBeat();
+				},
+				Math.max(0, lastBeat + every - Date.now()),
+			);
+		};
+		scheduleBeat();
+		const offForeground = host.onForegroundChange(scheduleBeat);
 		return () => {
 			window.removeEventListener("message", onMessage);
-			clearInterval(beat);
+			offForeground();
+			clearTimeout(beat);
 			if (closedRef.current) return;
 			if (loadedRef.current)
 				postToEngine(frame, origin, "Action_Save", SAVE_VALUES);

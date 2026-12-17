@@ -1,17 +1,19 @@
 /**
  * 共享时钟与页面可见性暂停：
- * - 页面不可见（后台标签页、最小化桌面窗口）时在 <html> 上挂 `data-page-hidden`，全局暂停所有 CSS 动画；
- * - 同一周期（1s / 30s / 60s 等）的组件共享同一个定时器，切回可见时立即对齐一次，后台零空转。
+ * - 页面不在前台（后台标签页；桌面壳里窗口隐藏到托盘或最小化）时在 <html> 上挂 `data-page-hidden`，全局暂停所有 CSS 动画；
+ * - 同一周期（1s / 30s / 60s 等）的组件共享同一个定时器，切回前台时立即对齐一次，后台零空转。
+ *
+ * 「前台」取宿主的判断（`host.isForeground`）而不只看 `document.visibilityState`：WebView 不一定感知宿主窗口
+ * 最小化（例如旧版壳里的 WebView2 仍报告 visible），壳推送的窗口可见性能覆盖这种情况。
  */
 import { useCallback, useRef, useSyncExternalStore } from "react";
+import { host } from "./host";
 
 let visibilityInstalled = false;
 const visibilityListeners = new Set<() => void>();
 
 export function isPageHidden(): boolean {
-	return (
-		typeof document !== "undefined" && document.visibilityState === "hidden"
-	);
+	return typeof document !== "undefined" && !host.isForeground();
 }
 
 function syncHiddenAttr() {
@@ -25,7 +27,7 @@ export function installVisibilityTracking(): void {
 	if (visibilityInstalled || typeof document === "undefined") return;
 	visibilityInstalled = true;
 	syncHiddenAttr();
-	document.addEventListener("visibilitychange", () => {
+	host.onForegroundChange(() => {
 		syncHiddenAttr();
 		for (const fn of visibilityListeners) fn();
 	});

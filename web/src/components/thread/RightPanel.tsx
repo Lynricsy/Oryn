@@ -28,6 +28,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { type Artifact, useThreadArtifacts } from "../../api/artifact-queries";
 import { isChunkLoadError } from "../../lib/chunk-load";
+import { host } from "../../lib/host";
 import {
 	nativeItems,
 	useNativeHeaderActive,
@@ -182,7 +183,7 @@ function useUnseenChanges(
 		viewedChanges = null;
 		let busy = false;
 		const run = async (force: boolean) => {
-			if (busy || (!force && document.visibilityState !== "visible")) return;
+			if (busy || (!force && !host.isForeground())) return;
 			busy = true;
 			try {
 				const s = await getGitStatus(

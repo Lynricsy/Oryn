@@ -15,7 +15,9 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import { dismissToast, toastsStore } from "../../state/toasts";
+import { fakeForeground } from "../../test/foreground";
 import {
+	OFFICE_BEAT_AWAY_MS,
 	OFFICE_BEAT_MS,
 	OFFICE_SAVE_WAIT_MS,
 	OfficeEditor,
@@ -343,6 +345,26 @@ describe("OfficeEditor", () => {
 		expect(beats()).toBe(1);
 		await act(() => vi.advanceTimersByTimeAsync(OFFICE_BEAT_MS));
 		expect(beats()).toBe(2);
+	});
+
+	it("后台改为每 OFFICE_BEAT_AWAY_MS 一次；回到前台时已到期立即补发，之后恢复 60 秒", async () => {
+		const setForeground = fakeForeground();
+		await mount();
+		const beats = () =>
+			log.filter(
+				(l) => l === `POST /api/v1/artifact-office-sessions/${SID}/beat`,
+			).length;
+		setForeground(false);
+		await act(() => vi.advanceTimersByTimeAsync(OFFICE_BEAT_AWAY_MS - 1_000));
+		expect(beats()).toBe(0);
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		expect(beats()).toBe(1);
+		await act(() => vi.advanceTimersByTimeAsync(OFFICE_BEAT_MS * 2));
+		setForeground(true);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(beats()).toBe(2);
+		await act(() => vi.advanceTimersByTimeAsync(OFFICE_BEAT_MS));
+		expect(beats()).toBe(3);
 	});
 
 	it("卸载时先发 Action_Save 再关闭会话，心跳停止", async () => {
