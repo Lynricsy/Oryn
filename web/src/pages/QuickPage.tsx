@@ -33,6 +33,7 @@ import { ShareSheetFallback } from "../components/share-sheet/ShareSheetFallback
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { ContextMenuHost } from "../components/ui/ContextMenu";
+import { BrandMark } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button, Spinner } from "../components/ui/primitives";
 import { Toasts } from "../components/ui/Toasts";
@@ -42,7 +43,7 @@ import { quickHost } from "../lib/quick-host";
 import { installDrag } from "../lib/window-chrome";
 import { realtime } from "../realtime/socket";
 import { quickStore, useQuick } from "../state/quick";
-import { useConnection, useIndex } from "../state/stores";
+import { connectionStore, useConnection, useIndex } from "../state/stores";
 import { ThreadScreen } from "./ThreadPage";
 
 const LazyAttachmentStrip = lazy(() =>
@@ -153,7 +154,19 @@ function QuickPage(): ReactNode {
 				s.reset();
 			s.touch();
 			s.setShown(true);
-			if (meRef.current.isError) void meRef.current.refetch();
+			// 登录态失效后主窗口可能已经重新连接（同一份 Cookie）：唤起时重新确认身份，
+			// 实时连接因 401 停下了不会自己重连，身份确认后显式再连
+			if (
+				meRef.current.isError ||
+				connectionStore.getState().status === "unauthorized"
+			)
+				void meRef.current.refetch().then((r) => {
+					if (
+						r.isSuccess &&
+						connectionStore.getState().status === "unauthorized"
+					)
+						realtime.connect();
+				});
 			focusInput();
 		});
 		const offHide = quickHost.onHide(() => {
@@ -308,6 +321,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 	};
 
 	const empty = !draft.trim() && !att.hasFiles;
+	const ready = !(busy || disabled || att.uploading || empty);
 	return (
 		<div
 			ref={rootRef}
@@ -329,20 +343,11 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					/>
 				</Suspense>
 			)}
-			{(error || disabled) && (
-				<p
-					role={error ? "alert" : "status"}
-					className="px-4 pt-2.5 text-[12.5px] text-err"
-				>
-					{error ?? t("quick.unavailable")}
-				</p>
-			)}
-			<div className="flex items-end gap-1.5 px-2.5 py-2.5">
+			<div className="flex items-start gap-3 py-3 pr-3 pl-[18px]">
 				<span
-					className="flex h-[34px] shrink-0 items-center"
-					onClickCapture={() => quickHost?.hold(true)}
+					className={`flex h-9 shrink-0 items-center transition-opacity duration-150 ${disabled ? "opacity-35" : ""}`}
 				>
-					<AttachButton onFiles={(files) => void att.addFiles(files)} />
+					<BrandMark size={18} />
 				</span>
 				<textarea
 					ref={inputRef}
@@ -351,8 +356,11 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					value={draft}
 					disabled={disabled}
 					aria-label={t("quick.placeholder")}
-					placeholder={t("quick.placeholder")}
-					className="block min-h-[34px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-[15px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+					aria-describedby={error || disabled ? "quick-status" : undefined}
+					placeholder={
+						disabled ? t("quick.unavailable") : t("quick.placeholder")
+					}
+					className="block min-h-9 min-w-0 flex-1 resize-none bg-transparent py-[7px] text-[16.5px] leading-[22px] tracking-[-0.005em] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
 					onChange={(e) => quickStore.getState().setDraft(e.target.value)}
 					onPaste={(e) => {
 						const files = [...e.clipboardData.files];
@@ -367,7 +375,13 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						void send();
 					}}
 				/>
-				<span className="flex h-[34px] shrink-0 items-center">
+				<span
+					className="flex h-9 shrink-0 items-center"
+					onClickCapture={() => quickHost?.hold(true)}
+				>
+					<AttachButton onFiles={(files) => void att.addFiles(files)} />
+				</span>
+				<span className="flex h-9 shrink-0 items-center">
 					<RoleCapsule
 						value={target}
 						onChange={(next) => {
@@ -386,9 +400,13 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					type="button"
 					title={t("quick.send")}
 					aria-label={t("quick.send")}
-					disabled={busy || disabled || att.uploading || empty}
+					disabled={!ready}
 					onClick={() => void send()}
-					className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-45 disabled:shadow-none"
+					className={`inline-flex size-9 shrink-0 items-center justify-center rounded-[11px] transition-[background-color,color,scale] duration-150 ease-out active:scale-95 disabled:pointer-events-none ${
+						ready || busy
+							? "bg-accent text-accent-fg hover:brightness-110"
+							: "bg-hover text-ghost"
+					}`}
 				>
 					{busy ? (
 						<Spinner size={14} />
@@ -397,6 +415,22 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					)}
 				</button>
 			</div>
+			{(error || disabled) && (
+				<p
+					id="quick-status"
+					role={error ? "alert" : "status"}
+					className="flex items-center gap-2 border-border border-t py-2 pr-4 pl-[18px] text-[12.5px] text-muted"
+				>
+					<Icon
+						name="alert"
+						size={13}
+						className={`shrink-0 ${error ? "text-err" : "text-warn"}`}
+					/>
+					<span className="min-w-0 flex-1 truncate">
+						{error ?? t("quick.unavailableHint")}
+					</span>
+				</p>
+			)}
 		</div>
 	);
 }

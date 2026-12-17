@@ -16,6 +16,7 @@ import type * as Queries from "../api/queries";
 import type * as SpaceQueries from "../api/space-queries";
 import type { QuickShowEvent } from "../lib/quick-host";
 import { quickStore } from "../state/quick";
+import { connectionStore } from "../state/stores";
 import { queryWrapper } from "../test/query";
 import { QuickApp } from "./QuickPage";
 
@@ -38,13 +39,15 @@ const h = vi.hoisted(() => {
 			onHide: () => () => undefined,
 		},
 		create: vi.fn(),
+		connect: vi.fn(),
+		refetch: vi.fn(),
 	};
 });
 
 vi.mock("../lib/quick-host", () => ({ quickHost: h.quickHost }));
 vi.mock("../realtime/socket", () => ({
 	realtime: {
-		connect: () => undefined,
+		connect: h.connect,
 		close: () => undefined,
 		focus: () => undefined,
 		subscribe: () => () => undefined,
@@ -58,7 +61,7 @@ vi.mock("../api/queries", async (orig) => ({
 		isError: false,
 		data: { id: "u1" },
 		error: null,
-		refetch: vi.fn(),
+		refetch: h.refetch,
 	}),
 }));
 vi.mock("../api/language-queries", () => ({
@@ -114,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.clearAllMocks();
+	connectionStore.setState({ status: "idle" });
 });
 
 describe("快速提问小窗", () => {
@@ -159,6 +163,33 @@ describe("快速提问小窗", () => {
 		showWindow({ resetMinutes: 10 });
 		expect(screen.queryByTestId("thread-screen")).toBeNull();
 		expect(screen.getByPlaceholderText("问 Oryn 任何事…")).toBeInTheDocument();
+	});
+
+	it("实时连接因登录失效停下后，唤起时重新确认身份，成功就重连并回到输入条", async () => {
+		h.refetch.mockResolvedValue({ isSuccess: true });
+		mount();
+		act(() => connectionStore.setState({ status: "unauthorized" }));
+		expect(
+			screen.getByText("登录已失效，请在主窗口重新连接"),
+		).toBeInTheDocument();
+		expect(h.connect).toHaveBeenCalledTimes(1);
+
+		showWindow({ resetMinutes: 0 });
+		await waitFor(() => expect(h.connect).toHaveBeenCalledTimes(2));
+		expect(h.refetch).toHaveBeenCalledTimes(1);
+		// 重连成功后连接状态离开 unauthorized，输入条回来
+		act(() => connectionStore.setState({ status: "open" }));
+		expect(screen.getByPlaceholderText("问 Oryn 任何事…")).toBeInTheDocument();
+	});
+
+	it("身份仍未确认时唤起不重连", async () => {
+		h.refetch.mockResolvedValue({ isSuccess: false });
+		mount();
+		act(() => connectionStore.setState({ status: "unauthorized" }));
+		showWindow({ resetMinutes: 0 });
+		await waitFor(() => expect(h.refetch).toHaveBeenCalledTimes(1));
+		await Promise.resolve();
+		expect(h.connect).toHaveBeenCalledTimes(1);
 	});
 
 	it("输入条按 Esc 收起小窗，草稿保留", () => {

@@ -6743,6 +6743,7 @@
 		"openInMain": "Open in main window",
 		"close": "Hide",
 		"unavailable": "The assistant is unavailable right now",
+		"unavailableHint": "New chats are paused for now. Open the assistant in the main window to see why.",
 		"authLost": "Signed out. Reconnect in the main window.",
 		"openOryn": "Open Oryn"
 	},

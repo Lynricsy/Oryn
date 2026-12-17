@@ -6743,6 +6743,7 @@
 		"openInMain": "在主窗口打开",
 		"close": "收起",
 		"unavailable": "全局助手暂时不可用",
+		"unavailableHint": "暂时不能开新对话，原因可以在主窗口的助手页查看",
 		"authLost": "登录已失效，请在主窗口重新连接",
 		"openOryn": "打开 Oryn"
 	},
