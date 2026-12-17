@@ -5383,6 +5383,31 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 候选的生成不变：Core 用会话自己的模型生成预测，不知道习惯的存在。Core 的 `composer_prediction_feedback` 不用。
 - 助手经 `oryn` 调这 11 个操作一律被拒（见「apipolicy」）。
 
+### 输入框草稿跨设备同步
+
+线程输入框的正文、占位表与已上传的附件跨设备同步（`internal/threads/composer_drafts.go`、`web/src/state/composer-sync.ts`）。每个线程一份主草稿（`thread_composer_drafts`），`rev` 只增不减，清空也是正文置空、`rev` + 1。`state` 是 Web 以 JSON 编码的占位表与附件（键按字典序，同样的内容在任何设备上字节相同；没有占位与附件时为空串），控制面只校验大小与 JSON 格式，不解析。
+
+|接口|operationId|说明|
+|---|---|---|
+|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿与冲突副本；没有保存过时 `rev` 为 0、内容为空|
+|`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device}` → `{saved, draft}`|
+|`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
+
+- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，按设备存成冲突副本（`thread_composer_conflicts`，每设备最新一份、每线程至多 5 份），`saved` 为 false。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
+- **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
+- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`。格式不对 → `invalid_frame`。
+- **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
+- **WS**：`composer.draft {threadId, rev, device?, cause}`（`WsServerComposerDraft`）只发给该线程的私有订阅者（公开分享连接收不到）。`cause`：`saved`、`conflict`、`sent`、`restored`、`dismissed`。客户端据此重取 `GET composer-draft`（自己保存写入的 `saved` 跳过），WS 每次重新 open 后重取全部在同步的线程。
+
+**Web**：
+
+- **基准**：每个线程记下本机内容基于的版本与内容键。本机内容变了 → 500 ms 防抖后 `PUT`；`pagehide` 与页面隐藏时立刻发出，带 `keepalive`（请求体不超过 60 000 字节时）。
+- **远端更新**：本机没有未保存的改动才把远端内容放进输入框，内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，成为冲突副本。
+- **冲突**：保存被拒且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
+- **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。
+- **发送**：消息帧带上 `orynDraft`，有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
+- **不同步**：首页新建输入框（还没有线程）、错误行、光标、引用与选中的元素。
+
 ### 回退链
 
 **两种写法的语义**：
