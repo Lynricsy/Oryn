@@ -1,4 +1,4 @@
-import { lazy, type ReactNode } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppShell, HostIntents } from "./components/layout/AppShell";
@@ -6,6 +6,7 @@ import { ShareSheetFallback } from "./components/share-sheet/ShareSheetFallback"
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
+import { quickHost } from "./lib/quick-host";
 import { HomePage } from "./pages/HomePage";
 import { IntakePage } from "./pages/IntakePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
@@ -28,6 +29,7 @@ import {
 	loadProjectsOverviewPage,
 	loadProjectThreadsPage,
 	loadProvidersOverviewPage,
+	loadQuickPage,
 	loadRoomPage,
 	loadSettingsPage,
 	loadSharePage,
@@ -150,6 +152,11 @@ const SharePage = lazy(() =>
 	loadSharePage().then((m) => ({ default: m.SharePage })),
 );
 
+// 桌面快速提问小窗（bridge 19）：只在小窗里加载，主路由表里没有 /quick（浏览器里访问照旧落到首页）
+const QuickApp = lazy(() =>
+	loadQuickPage().then((m) => ({ default: m.QuickApp })),
+);
+
 /** 旧设置地址 → 新分区，保留查询串与锚点（GitHub OAuth 回调带 `?connected=` / `?error=`）。 */
 function LegacySettings({ to }: { to: string }): ReactNode {
 	const { search, hash } = useLocation();
@@ -158,6 +165,12 @@ function LegacySettings({ to }: { to: string }): ReactNode {
 
 /** 路由表（SPA）；外层由 main.tsx 提供 BrowserRouter 与 QueryClient。渲染异常由顶层错误边界接住，不整页白屏。 */
 export function App(): ReactNode {
+	if (quickHost)
+		return (
+			<Suspense fallback={null}>
+				<QuickApp />
+			</Suspense>
+		);
 	return (
 		<ErrorBoundary>
 			<HostIntents>

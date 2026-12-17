@@ -46,6 +46,11 @@ const DESKTOP_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-pick-folder",
 ];
 
+/// 快速提问小窗（远程页面 `/quick`）只拿这两项：小窗自己的操作与外链。主窗口的任何命令（`host_ready`、
+/// `host_set_status`、`host_window`…）都不给它。
+#[cfg(desktop)]
+pub const QUICK_PERMISSIONS: &[&str] = &["allow-host-quick", "allow-host-open-external"];
+
 /// 移动端：没有托盘、快捷键与更新器的命令，另有推送、外链、分享确认与导入、落点同步、系统分享面板、Handoff、系统栏、下沉侧栏、原生底栏、原生页头、原生竖栏、可替换图标等。
 #[cfg_attr(desktop, allow(dead_code))]
 const MOBILE_HOST_PERMISSIONS: &[&str] = &[
@@ -115,6 +120,19 @@ pub fn init_script(version: &str, chrome: Option<Value>) -> String {
     if let Some(c) = chrome {
         host["chrome"] = c;
     }
+    format!("window.__ORYN_HOST__ = Object.freeze({host});\n{EXTERNAL_LINK_GUARD_SCRIPT}")
+}
+
+/// 快速提问小窗的宿主标识：带 `quick`（材质与圆角），不带 `chrome`（页面就不会去调 `host_window`）。
+#[cfg(desktop)]
+pub fn quick_init_script(version: &str, surface: &crate::floating::Surface) -> String {
+    let host = json!({
+        "kind": "tauri",
+        "platform": host_platform(),
+        "version": version,
+        "bridge": host::BRIDGE,
+        "quick": surface,
+    });
     format!("window.__ORYN_HOST__ = Object.freeze({host});\n{EXTERNAL_LINK_GUARD_SCRIPT}")
 }
 
@@ -401,6 +419,20 @@ impl TauriShell {
                     .add_capability(builder)
                     .map_err(|e| e.to_string())?;
                 *cap = Some(origin.to_string());
+                // 快速提问小窗：同一 origin，只给它自己的两项；失败不影响主窗口（小窗建不出来时快捷键退回显示主窗口）
+                #[cfg(desktop)]
+                {
+                    let mut quick = CapabilityBuilder::new("remote-quick")
+                        .local(false)
+                        .remote(format!("{origin}/*"))
+                        .window(crate::floating::QUICK);
+                    for &p in QUICK_PERMISSIONS {
+                        quick = quick.permission(p);
+                    }
+                    if let Err(e) = self.app.add_capability(quick) {
+                        eventlog::log("quick.capability", json!({"error": e.to_string()}));
+                    }
+                }
                 Ok(())
             }
         }
@@ -525,7 +557,7 @@ mod tests {
         assert!(s.starts_with("window.__ORYN_HOST__ = Object.freeze({"));
         assert!(s.contains("\"version\":\"9.8.7-rc.1\""));
         assert!(s.contains("\"kind\":\"tauri\""));
-        assert!(s.contains("\"bridge\":18"));
+        assert!(s.contains("\"bridge\":19"));
         assert!(s.contains("host_open_external"));
         assert!(s.contains("window!==window.top"));
         assert!(!s.contains("chrome"));
@@ -535,6 +567,20 @@ mod tests {
         assert!(e.starts_with("window.dispatchEvent(new CustomEvent('oryn:host',{detail:{"));
         assert!(e.ends_with("}}));"));
         assert!(e.contains("\"path\":\"/t/x\""));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn quick_script() {
+        let surface = crate::floating::Surface {
+            material: crate::floating::Material::Vibrancy,
+            radius: 18.0,
+        };
+        let s = quick_init_script("1.0.0", &surface);
+        assert!(s.contains("\"bridge\":19"));
+        assert!(s.contains("\"quick\":{\"material\":\"vibrancy\",\"radius\":18.0}"));
+        assert!(!s.contains("\"chrome\""));
+        assert!(s.contains("host_open_external"));
     }
     #[test]
     fn origins() {
@@ -576,9 +622,14 @@ mod tests {
     #[test]
     fn permissions_match_commands() {
         let build = include_str!("../build.rs");
+        #[cfg(desktop)]
+        let quick = QUICK_PERMISSIONS;
+        #[cfg(mobile)]
+        let quick: &[&str] = &[];
         for p in DESKTOP_HOST_PERMISSIONS
             .iter()
             .chain(MOBILE_HOST_PERMISSIONS)
+            .chain(quick)
         {
             let cmd = p.strip_prefix("allow-").unwrap().replace('-', "_");
             assert!(build.contains(&format!("\"{cmd}\"")), "{p} not in build.rs");

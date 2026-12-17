@@ -168,7 +168,7 @@ const DRAG_SLOP = 3;
  * 不在按下的瞬间就拖：Linux 上按下即 `begin_move_drag` 会让窗口管理器抓走指针，WebView 收不到这次松开，
  * 第二次按下也就不算双击；macOS 的双击本来就要在松开且没动时才算（`dblclick` 正是如此）。
  */
-function installDrag(win: Window, act: (a: WindowAction) => void) {
+export function installDrag(win: Window, act: (a: WindowAction) => void) {
 	const doc = win.document as Document | undefined;
 	if (!doc) return;
 	let pressed: { x: number; y: number } | null = null;

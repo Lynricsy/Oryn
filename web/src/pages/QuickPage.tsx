@@ -1,0 +1,528 @@
+/**
+ * 快速提问小窗（桌面壳 bridge ≥ 19，`lib/quick-host.ts`）：全局快捷键唤起的置顶小窗，加载 `/quick`。
+ * 两段式：先是一条输入条（只开全局助手的新对话，选择器内联在输入条里），发送后原地展开成固定尺寸的聊天小窗
+ * （整块复用 `ThreadScreen`）。小窗里的任何站内跳转（开 artifact、点线程链接）都交给主窗口，小窗留在 `/quick`。
+ * 空闲超过设定的分钟数后再唤起回到输入条，旧对话仍在助手的历史里。
+ */
+import {
+	lazy,
+	type ReactNode,
+	type RefObject,
+	Suspense,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate } from "react-router";
+import { ApiError } from "../api/client";
+import { useCoordinatorStatus } from "../api/coordinator-queries";
+import { useLanguageSync } from "../api/language-queries";
+import { useMe } from "../api/queries";
+import { createAssistantConversation } from "../api/space-queries";
+import {
+	AttachButton,
+	useAttachments,
+} from "../components/composer/attachments-core";
+import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { RoleCapsule, type Target } from "../components/composer/RoleCapsule";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import { ShareSheetFallback } from "../components/share-sheet/ShareSheetFallback";
+import { addPendingPrompt } from "../components/transcript/pending-prompt";
+import { ConfirmHost } from "../components/ui/ConfirmHost";
+import { ContextMenuHost } from "../components/ui/ContextMenu";
+import { Icon } from "../components/ui/icons";
+import { Button, Spinner } from "../components/ui/primitives";
+import { Toasts } from "../components/ui/Toasts";
+import { releaseSplash } from "../lib/boot-splash";
+import { assistantThreadPath } from "../lib/bots";
+import { quickHost } from "../lib/quick-host";
+import { installDrag } from "../lib/window-chrome";
+import { realtime } from "../realtime/socket";
+import { quickStore, useQuick } from "../state/quick";
+import { connectionStore, useConnection, useIndex } from "../state/stores";
+import { ThreadScreen } from "./ThreadPage";
+
+const LazyAttachmentStrip = lazy(() =>
+	import("../components/composer/AttachmentStrip").then((m) => ({
+		default: m.AttachmentStrip,
+	})),
+);
+
+/** 小窗自己的路径。 */
+export const QUICK_PATH = "/quick";
+/** 输入框最多长到这么多行，再多就在框内滚动。 */
+const MAX_LINES = 8;
+/** 输入框行高（textarea 的 style 用同一个值）。 */
+const LINE_PX = 20;
+
+/** 输入框上下内边距之和（`py-[6px]`）。 */
+const INPUT_PAD = 12;
+
+/** 按内容定输入框高度，最多 MAX_LINES 行。 */
+function fitInput(el: HTMLTextAreaElement): void {
+	el.style.height = "auto";
+	el.style.height = `${Math.min(el.scrollHeight, MAX_LINES * LINE_PX + INPUT_PAD)}px`;
+}
+
+let dragInstalled = false;
+
+/** 聚焦小窗当前形态的输入框（输入条或聊天段的输入区）。 */
+function focusInput(): void {
+	requestAnimationFrame(() => {
+		document
+			.querySelector<HTMLTextAreaElement>(
+				"[data-quick-input], .float-surface textarea",
+			)
+			?.focus({ preventScroll: true });
+	});
+}
+
+/** 小窗页面的根：路由只有 `/quick`，其余路径交给主窗口打开后回到 `/quick`。 */
+export function QuickApp(): ReactNode {
+	useEffect(() => {
+		if (dragInstalled || !quickHost) return;
+		dragInstalled = true;
+		const host = quickHost;
+		// 与主窗口同一套拖动判定（`data-window-drag`、3px 起拖）；双击不最大化
+		installDrag(window, (a) => {
+			if (a === "startDrag") host.startDrag();
+		});
+	}, []);
+	return (
+		<ErrorBoundary>
+			<QuickEscape />
+			<QuickPage />
+			<ContextMenuHost />
+			<ConfirmHost />
+			<ShareSheetFallback />
+			<div className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3">
+				<Toasts />
+			</div>
+		</ErrorBoundary>
+	);
+}
+
+/** 离开 `/quick` 的站内跳转：交给主窗口打开，小窗回到 `/quick`（不卸载小窗页面，草稿与对话都在）。 */
+function QuickEscape(): ReactNode {
+	const { pathname, search, hash } = useLocation();
+	const navigate = useNavigate();
+	useEffect(() => {
+		if (pathname === QUICK_PATH) return;
+		quickHost?.openMain(pathname + search + hash, false);
+		navigate(QUICK_PATH, { replace: true });
+	}, [pathname, search, hash, navigate]);
+	return null;
+}
+
+function QuickPage(): ReactNode {
+	const me = useMe();
+	useLanguageSync(me.isSuccess);
+	const conn = useConnection((s) => s.status);
+	const threadId = useQuick((s) => s.threadId);
+	const coordinator = useCoordinatorStatus(me.isSuccess);
+	const unavailable = coordinator.data?.available === false;
+	const authenticated = Boolean(me.data);
+	const meRef = useRef(me);
+	meRef.current = me;
+
+	useEffect(() => {
+		if (!authenticated) return;
+		realtime.connect();
+		return () => realtime.close();
+	}, [authenticated]);
+
+	// 身份有了结论（成功或失败）就交接启动画面，并告诉壳可以唤起了（失败时唤起看到的是重新连接的提示）
+	const pending = me.isPending;
+	useEffect(() => {
+		if (pending) return;
+		releaseSplash();
+		quickHost?.ready();
+	}, [pending]);
+
+	useEffect(() => {
+		if (!quickHost) return;
+		const offShow = quickHost.onShow(({ resetMinutes }) => {
+			const s = quickStore.getState();
+			if (
+				s.threadId &&
+				resetMinutes > 0 &&
+				Date.now() - s.lastActiveAt > resetMinutes * 60_000
+			)
+				s.reset();
+			s.touch();
+			s.setShown(true);
+			// 登录态失效后主窗口可能已经重新连接（同一份 Cookie）：唤起时重新确认身份，
+			// 实时连接因 401 停下了不会自己重连，身份确认后显式再连
+			if (
+				meRef.current.isError ||
+				connectionStore.getState().status === "unauthorized"
+			)
+				void meRef.current.refetch().then((r) => {
+					if (
+						r.isSuccess &&
+						connectionStore.getState().status === "unauthorized"
+					)
+						realtime.connect();
+				});
+			focusInput();
+		});
+		const offHide = quickHost.onHide(() => {
+			const s = quickStore.getState();
+			s.touch();
+			s.setShown(false);
+		});
+		return () => {
+			offShow();
+			offHide();
+		};
+	}, []);
+
+	if (me.isPending) return null;
+	const authLost =
+		(me.isError && !me.data) ||
+		(me.error instanceof ApiError && me.error.status === 401) ||
+		conn === "unauthorized";
+	if (authLost) return <QuickAuthLost />;
+	return threadId ? (
+		<QuickChat threadId={threadId} disabled={unavailable} />
+	) : (
+		<QuickBar disabled={unavailable} />
+	);
+}
+
+/** 登录态失效：小窗自己不能重新换取会话，请主人到主窗口重新连接。 */
+function QuickAuthLost(): ReactNode {
+	const { t } = useTranslation();
+	const ref = useRef<HTMLDivElement>(null);
+	useReportHeight(ref);
+	return (
+		<div
+			ref={ref}
+			data-window-drag=""
+			className="float-surface flex items-center gap-3 px-4 py-3"
+		>
+			<Icon name="alert" size={16} className="shrink-0 text-warn" />
+			<span className="min-w-0 flex-1 truncate text-[13.5px] text-muted">
+				{t("quick.authLost")}
+			</span>
+			<Button size="sm" onClick={() => quickHost?.openMain("/", true)}>
+				{t("quick.openOryn")}
+			</Button>
+		</div>
+	);
+}
+
+/** 量输入条的实际高度报给壳（窗口跟着改高，底边不动）。 */
+function useReportHeight(ref: RefObject<HTMLElement | null>): void {
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || !quickHost) return;
+		const host = quickHost;
+		let last = 0;
+		const report = () => {
+			const h = Math.ceil(el.getBoundingClientRect().height);
+			if (h === last || h === 0) return;
+			last = h;
+			host.layout("bar", h);
+		};
+		report();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(report);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref]);
+}
+
+function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
+	const { t } = useTranslation();
+	const draft = useQuick((s) => s.draft);
+	const [target, setTarget] = useState<Target>({ kind: "assistant" });
+	const [pickerOpen, setPickerOpen] = useState(false);
+	const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const inputRef = useRef<HTMLTextAreaElement>(null);
+	const att = useAttachments({ library: true });
+	const drop = useFileDrop({
+		enabled: !disabled,
+		onFiles: (files) => void att.addFiles(files),
+	});
+	useReportHeight(rootRef);
+
+	// 输入框随内容长高，最多 MAX_LINES 行。宽度变了也要重量：小窗预热时是隐藏的，
+	// 那时量到的宽度不对（占位文字折成好几行），显示出来之后才是真实宽度
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 草稿变了才重量
+	useLayoutEffect(() => {
+		const el = inputRef.current;
+		if (!el) return;
+		fitInput(el);
+		if (typeof ResizeObserver === "undefined") return;
+		let width = el.clientWidth;
+		const ro = new ResizeObserver(() => {
+			if (el.clientWidth === width) return;
+			width = el.clientWidth;
+			fitInput(el);
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [draft]);
+
+	// 文件选择框会让小窗失焦：选完（窗口重新拿到焦点）之前失焦不收起
+	useEffect(() => {
+		const release = () => quickHost?.hold(false);
+		window.addEventListener("focus", release);
+		return () => window.removeEventListener("focus", release);
+	}, []);
+
+	// Esc：先关选择器，否则收起
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== "Escape" || e.isComposing) return;
+			e.preventDefault();
+			if (pickerOpen) setPickerOpen(false);
+			else quickHost?.hide();
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [pickerOpen]);
+
+	const send = async () => {
+		const prompt = draft.trim();
+		if (busy || disabled || (!prompt && !att.hasFiles)) return;
+		if (att.uploading) {
+			setError(t("attachments.waitUpload"));
+			return;
+		}
+		setBusy(true);
+		setError(null);
+		try {
+			const model = target.kind === "assistant" ? target.model : undefined;
+			const thread = await createAssistantConversation({
+				...(prompt ? { prompt } : {}),
+				...(att.fileIds.length > 0 ? { files: att.fileIds } : {}),
+				...(att.contents.length > 0 ? { images: att.contents } : {}),
+				...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+				...(target.thinking ? { thinkingLevel: target.thinking } : {}),
+			});
+			// 助手的 agent 可能还在启动：转录先以「发送中」气泡显示首条消息
+			addPendingPrompt(thread.id, prompt);
+			quickStore.getState().setDraft("");
+			att.clear();
+			quickStore.getState().start(thread.id);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const empty = !draft.trim() && !att.hasFiles;
+	const ready = !(busy || disabled || att.uploading || empty);
+	return (
+		<div
+			ref={rootRef}
+			data-window-drag=""
+			className="float-surface relative flex flex-col"
+			{...drop.bind}
+		>
+			<FileDropOverlay active={drop.dragging} compact />
+			<div
+				ref={setSlot}
+				data-window-drag="false"
+				className="max-h-[360px] overflow-auto empty:hidden"
+			/>
+			{att.items.length > 0 && (
+				<Suspense fallback={null}>
+					<LazyAttachmentStrip
+						items={att.items}
+						onRemove={(key) => att.remove(key)}
+					/>
+				</Suspense>
+			)}
+			<div className="flex items-end gap-0.5 p-1.5">
+				<span
+					className="flex h-8 w-8 shrink-0 items-center justify-center"
+					onClickCapture={() => quickHost?.hold(true)}
+				>
+					<AttachButton onFiles={(files) => void att.addFiles(files)} />
+				</span>
+				<textarea
+					ref={inputRef}
+					data-quick-input=""
+					rows={1}
+					value={draft}
+					disabled={disabled}
+					aria-label={t("quick.placeholder")}
+					aria-describedby={error || disabled ? "quick-status" : undefined}
+					placeholder={
+						disabled ? t("quick.unavailable") : t("quick.placeholder")
+					}
+					style={{ lineHeight: `${LINE_PX}px` }}
+					className="block min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[6px] text-[14px] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
+					onChange={(e) => quickStore.getState().setDraft(e.target.value)}
+					onPaste={(e) => {
+						const files = [...e.clipboardData.files];
+						if (files.length === 0) return;
+						e.preventDefault();
+						void att.addFiles(files);
+					}}
+					onKeyDown={(e) => {
+						if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
+							return;
+						e.preventDefault();
+						void send();
+					}}
+				/>
+				<span className="flex h-8 shrink-0 items-center">
+					<RoleCapsule
+						value={target}
+						onChange={(next) => {
+							if (next.kind === "assistant") setTarget(next);
+						}}
+						allowAssistant
+						assistantOnly
+						compactPill
+						open={pickerOpen}
+						onOpenChange={setPickerOpen}
+						renderPicker={(picker) =>
+							slot ? createPortal(picker, slot) : null
+						}
+					/>
+				</span>
+				<button
+					type="button"
+					title={t("quick.send")}
+					aria-label={t("quick.send")}
+					disabled={!ready}
+					onClick={() => void send()}
+					className={`ml-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,scale] duration-150 ease-out active:scale-95 disabled:pointer-events-none ${
+						ready || busy
+							? "bg-accent text-accent-fg hover:brightness-110"
+							: "bg-hover text-ghost"
+					}`}
+				>
+					{busy ? (
+						<Spinner size={13} />
+					) : (
+						<Icon name="send" size={15} weight="bold" />
+					)}
+				</button>
+			</div>
+			{(error || disabled) && (
+				<p
+					id="quick-status"
+					role={error ? "alert" : "status"}
+					className="flex items-center gap-1.5 border-border border-t px-4 py-1.5 text-[12px] text-muted"
+				>
+					<Icon
+						name="alert"
+						size={12}
+						className={`shrink-0 ${error ? "text-err" : "text-warn"}`}
+					/>
+					<span className="min-w-0 flex-1 truncate">
+						{error ?? t("quick.unavailableHint")}
+					</span>
+				</p>
+			)}
+		</div>
+	);
+}
+
+function QuickChat({
+	threadId,
+	disabled,
+}: {
+	threadId: string;
+	disabled: boolean;
+}): ReactNode {
+	const shown = useQuick((s) => s.shown);
+	useEffect(() => {
+		quickHost?.layout("chat", 0);
+		focusInput();
+	}, []);
+	// ThreadScreen 挂载时自己 focus 一次；小窗收起时取消，不然隐藏的小窗会让回复不计未读、不弹通知
+	useEffect(() => {
+		realtime.focus(shown ? threadId : null);
+	}, [shown, threadId]);
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
+				e.preventDefault();
+				quickHost?.hide();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, []);
+	return (
+		<div className="float-surface flex h-dvh min-w-0 flex-col">
+			<ThreadScreen
+				threadId={threadId}
+				variant="coordinator"
+				header={() => <QuickHeader threadId={threadId} />}
+				edgeRight={false}
+				disabled={disabled}
+			/>
+		</div>
+	);
+}
+
+function QuickHeader({ threadId }: { threadId: string }): ReactNode {
+	const { t } = useTranslation();
+	const thread = useIndex((s) => s.threads[threadId]);
+	const title = thread?.title.trim() || t("quick.newChat");
+	const button =
+		"inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-faint transition-colors duration-150 hover:bg-hover hover:text-fg";
+	return (
+		<div
+			data-window-drag=""
+			className="flex h-12 shrink-0 items-center gap-1 border-[var(--glass-line)] border-b pr-2 pl-4"
+		>
+			<span className="min-w-0 flex-1 truncate font-medium text-[13.5px] text-fg">
+				{title}
+			</span>
+			<button
+				type="button"
+				className={button}
+				title={t("quick.newChat")}
+				aria-label={t("quick.newChat")}
+				onClick={() => {
+					quickStore.getState().reset();
+					focusInput();
+				}}
+			>
+				<Icon name="plus" size={16} />
+			</button>
+			<button
+				type="button"
+				className={button}
+				title={t("quick.openInMain")}
+				aria-label={t("quick.openInMain")}
+				onClick={() => {
+					quickHost?.openMain(
+						thread
+							? assistantThreadPath(thread)
+							: `/assistant/${encodeURIComponent(threadId)}`,
+						true,
+					);
+					quickStore.getState().reset();
+				}}
+			>
+				<Icon name="external" size={15} />
+			</button>
+			<button
+				type="button"
+				className={button}
+				title={t("quick.close")}
+				aria-label={t("quick.close")}
+				onClick={() => quickHost?.hide()}
+			>
+				<Icon name="close" size={15} />
+			</button>
+		</div>
+	);
+}

@@ -48,6 +48,8 @@ pub enum Key {
     UntitledThread,
     /// 本机 Agent「选择文件夹…」的系统对话框标题。
     PickFolder,
+    QuickAsk,
+    Settings,
 }
 
 #[cfg(desktop)]
@@ -68,6 +70,34 @@ pub fn t(lang: Lang, key: Key) -> &'static str {
         (Lang::En, Key::UntitledThread) => "Untitled thread",
         (Lang::ZhCn, Key::PickFolder) => "选择文件夹",
         (Lang::En, Key::PickFolder) => "Choose a folder",
+        (Lang::ZhCn, Key::QuickAsk) => "快速提问",
+        (Lang::En, Key::QuickAsk) => "Quick ask",
+        (Lang::ZhCn, Key::Settings) => "设置…",
+        (Lang::En, Key::Settings) => "Settings…",
+    }
+}
+
+#[cfg(desktop)]
+/// 托盘菜单的分组标题（禁用项）：「待你处理 · 2」「未读 · 3」。
+pub fn section_header(lang: Lang, kind: crate::host::StatusKind, n: u32) -> String {
+    use crate::host::StatusKind;
+    let name = match (lang, kind) {
+        (Lang::ZhCn, StatusKind::Awaiting) => "待你处理",
+        (Lang::En, StatusKind::Awaiting) => "Awaiting you",
+        (Lang::ZhCn, StatusKind::Unread) => "未读",
+        (Lang::En, StatusKind::Unread) => "Unread",
+    };
+    format!("{name} · {n}")
+}
+
+#[cfg(desktop)]
+/// 托盘「快速提问」项：注册了快捷键时带上提示。
+pub fn quick_ask(lang: Lang, shortcut: Option<&str>) -> String {
+    let base = t(lang, Key::QuickAsk);
+    match (lang, shortcut.map(str::trim).filter(|s| !s.is_empty())) {
+        (Lang::ZhCn, Some(s)) => format!("{base}（{s}）"),
+        (Lang::En, Some(s)) => format!("{base} ({s})"),
+        (_, None) => base.to_string(),
     }
 }
 

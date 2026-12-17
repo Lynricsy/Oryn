@@ -40,6 +40,8 @@
  * D19（桌面端本机 Agent）不用 provider：主 App 打开 localAgent 后从 orynd 取内嵌的 orbd（需先 `make build`，它把本机平台的 orbd
  *   嵌进 orynd），以设备令牌登记 runner 并托管 `orbd run --runner --managed --any-dir --terminal`；App 的 HOME 指向 $TMP/app/home，
  *   orbd 的出站代理改到 127.0.0.1:17811（避开宿主 orbd 占着的 7811），agent 用 bin/fakeomp。
+ * D20（快速提问小窗）需 M6_WM=openbox：openbox 用去掉 Alt+Space 窗口菜单绑定的配置副本启动（见 wmCommand），
+ *   测预热、Alt+Space 唤起 / 收起、底部居中的位置、`--quick`、Esc 与改快捷键后重新注册。
  */
 import {
 	appendFileSync,
@@ -567,7 +569,8 @@ async function setup() {
 			throw new Error(`缺少 ${BIN}/${b}：先 make web && make build`);
 	writeFiles();
 
-	if (process.env.M6_WM) bg("wm", [process.env.M6_WM]);
+	if (process.env.M6_WM) bg("wm", wmCommand(process.env.M6_WM));
+	if (process.env.M6_COMPOSITOR === "picom") bg("compositor", picomCommand());
 
 	// 私有凭据库：HOME / XDG_* 都在 $TMP，只注册在本脚本的会话总线上；空口令解锁
 	const kr = `${TMP}/keyring`;
@@ -2155,6 +2158,141 @@ async function D19() {
 	check(all.length === 1, `本设备只有一台 runner（${all.length}）`);
 }
 
+/**
+ * 窗口管理器的启动命令。openbox 的默认配置把 Alt+Space 绑给窗口菜单（XGrabKey 抢先，App 的快速提问快捷键就注册不上）：
+ * 用去掉这一条的配置副本启动，其余绑定不变。
+ */
+function wmCommand(wm: string): string[] {
+	const rc = "/etc/xdg/openbox/rc.xml";
+	if (wm !== "openbox" || !existsSync(rc)) return [wm];
+	const path = `${TMP}/openbox-rc.xml`;
+	writeFileSync(
+		path,
+		readFileSync(rc, "utf8").replace(
+			/<keybind key="A-space">[\s\S]*?<\/keybind>/,
+			"",
+		),
+	);
+	return [wm, "--config-file", path];
+}
+
+/**
+ * 合成器（M6_COMPOSITOR=picom）：有它浮窗才是透明玻璃，没有时实色、圆角靠裁窗口形状。
+ * 开背景模糊，就像开了 blur 的桌面；xrender 后端，Xvfb 里没有可靠的 GL。
+ */
+function picomCommand(): string[] {
+	const path = `${TMP}/picom.conf`;
+	writeFileSync(
+		path,
+		[
+			'backend = "xrender";',
+			"vsync = false;",
+			"shadow = false;",
+			"fading = false;",
+			"blur-background = true;",
+			'blur: { method = "box"; size = 12; };',
+			"",
+		].join("\n"),
+	);
+	return ["picom", "--config", path];
+}
+
+/** 快速提问小窗的 X 窗口几何（`xdotool getwindowgeometry --shell`）；找不到时为 null。 */
+function quickGeometry(): {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+} | null {
+	const id = sh("xdotool search --onlyvisible --name '^Oryn Quick$'")
+		.stdout.split("\n")[0]
+		?.trim();
+	if (!id) return null;
+	const out = sh(`xdotool getwindowgeometry --shell ${id}`).stdout;
+	const v = (k: string) =>
+		Number(out.match(new RegExp(`^${k}=(-?\\d+)`, "m"))?.[1]);
+	return { x: v("X"), y: v("Y"), width: v("WIDTH"), height: v("HEIGHT") };
+}
+
+/**
+ * D20：快速提问小窗（bridge 19，需 M6_WM=openbox：没有窗口管理器时焦点语义不成立）。
+ * 主页面握手后预热建好小窗；Alt+Space 唤起输入条（鼠标所在屏底部居中、底边离工作区底 96px，屏幕 1440×900 无面板），
+ * 再按收起；`--quick` 交给已运行的实例唤起，Esc 收起；改配置里的 quickShortcut 后重启按新组合注册。
+ * 发消息不在这里测（验收环境的 agent 是 fakeomp，助手不一定可用），由 vitest 与真机清单覆盖。
+ */
+async function D20() {
+	check(
+		!!process.env.M6_WM,
+		`有窗口管理器（M6_WM=${process.env.M6_WM ?? ""}）`,
+	);
+	const main = await ensureMain();
+	await ensureVisible();
+	await ev("quick.ready", { after: main.start, timeoutMs: 30_000 });
+
+	const a = mark();
+	sh("xdotool key alt+space");
+	await ev("shortcut.fired", {
+		after: a,
+		where: (e) => e.slot === "quick",
+	});
+	await ev("quick.show", { after: a, where: (e) => e.mode === "bar" });
+	let last: { x: number; y: number; width: number; height: number } | null =
+		null;
+	const g = await waitFor(
+		"输入条摆到底部居中",
+		() => {
+			const g = quickGeometry();
+			last = g;
+			return g &&
+				g.width === 400 &&
+				Math.abs(g.x + 200 - 720) <= 2 &&
+				Math.abs(g.y + g.height - (900 - 96)) <= 2
+				? g
+				: null;
+		},
+		5_000,
+	).catch((e) => {
+		note(`最后量到的几何 ${JSON.stringify(last)}`);
+		throw e;
+	});
+	note(`输入条几何 ${JSON.stringify(g)}`);
+	await sleep(1500); // 等改尺寸后的重绘（有合成器时更慢），截图才是实际画面
+	screenshot("D20-bar");
+
+	// X11 上按键抓取会先让小窗失焦（reason 可能是 blur）；无论哪种，之后都不能又弹出来
+	const b = mark();
+	sh("xdotool key alt+space");
+	await ev("quick.hide", { after: b });
+	await sleep(600);
+	check(
+		since(b, "quick.show").length === 0 && !quickGeometry(),
+		"再按快捷键收起后没有重新弹出",
+	);
+
+	const c = mark();
+	const r = await once("app", ["--quick"]);
+	check(r.code === 0, `--quick 第二实例退出码 ${String(r.code)}`);
+	await ev("quick.show", { after: c });
+	await sleep(300);
+	const d = mark();
+	sh("xdotool key Escape");
+	await ev("quick.hide", { after: d });
+
+	const code = await quit(MAIN);
+	note(`--quit 后退出码 ${code}`);
+	writeConfig("app", { ...readConfig("app"), quickShortcut: "Control+Alt+J" });
+	MAIN = launch("app");
+	const s = await ev("shortcut", {
+		after: MAIN.start,
+		where: (e) => e.slot === "quick" && e.accelerator === "Control+Alt+J",
+	});
+	check(
+		s.ok === true,
+		`quick shortcut.ok = ${String(s.ok)}${s.error ? `（${String(s.error)}）` : ""}`,
+	);
+	await ev("web.ready", { after: MAIN.start, timeoutMs: 30_000 });
+}
+
 const TESTS: [string, () => Promise<void>][] = [
 	["D1", D1],
 	["D2", D2],
@@ -2175,6 +2313,7 @@ const TESTS: [string, () => Promise<void>][] = [
 	["D17", D17],
 	["D18", D18],
 	["D19", D19],
+	["D20", D20],
 ];
 
 // ---------------------------------------------------------------- 主流程
@@ -2192,7 +2331,8 @@ try {
 				id === "D16" ||
 				id === "D17" ||
 				id === "D18" ||
-				id === "D19") &&
+				id === "D19" ||
+				id === "D20") &&
 			!existsSync(APP) &&
 			id !== "D5"
 		) {

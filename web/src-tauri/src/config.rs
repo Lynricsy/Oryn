@@ -11,6 +11,23 @@ use crate::i18n::Lang;
 pub const FILE_NAME: &str = "config.json";
 /// 默认全局快捷键。
 pub const DEFAULT_SHORTCUT: &str = "Control+Alt+Space";
+/// 默认的快速提问快捷键（macOS 上即 ⌥Space）。
+pub const DEFAULT_QUICK_SHORTCUT: &str = "Alt+Space";
+/// 快速提问小窗空闲多少分钟后回到输入条（0 = 从不）。
+pub const DEFAULT_QUICK_RESET_MINUTES: u32 = 10;
+
+/// 快速提问小窗的位置：窗口水平中心在工作区宽度上的千分比，与窗口底边离工作区底边的逻辑像素。
+/// 存相对值而不是坐标，换显示器、改分辨率后仍落在工作区里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAnchor {
+    pub x: u16,
+    pub bottom: u32,
+}
+
+/// 默认：底部居中、离工作区底边 96 逻辑像素。
+#[cfg_attr(mobile, allow(dead_code))]
+pub const DEFAULT_QUICK_ANCHOR: QuickAnchor = QuickAnchor { x: 500, bottom: 96 };
 
 /// 设备令牌的存放位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -55,6 +72,12 @@ pub struct Config {
     pub lang: String,
     /// 桌面端本机 Agent：在这台电脑上托管 `orbd run --runner`（默认关；吊销、更换服务器时复位）。
     pub local_agent: bool,
+    /// 快速提问小窗的全局快捷键；空串 = 不注册。
+    pub quick_shortcut: String,
+    /// 小窗空闲多少分钟后再唤起回到输入条：0 / 5 / 10 / 30（0 = 从不）。
+    pub quick_reset_minutes: u32,
+    /// 用户拖过之后记住的小窗位置；`None` = 默认位置。
+    pub quick_anchor: Option<QuickAnchor>,
 }
 
 impl Default for Config {
@@ -69,6 +92,9 @@ impl Default for Config {
             auto_update: false,
             lang: Lang::system().as_str().to_string(),
             local_agent: false,
+            quick_shortcut: DEFAULT_QUICK_SHORTCUT.to_string(),
+            quick_reset_minutes: DEFAULT_QUICK_RESET_MINUTES,
+            quick_anchor: None,
         }
     }
 }
@@ -238,6 +264,9 @@ mod tests {
             auto_update: true,
             lang: "en".into(),
             local_agent: true,
+            quick_shortcut: "Control+Alt+J".into(),
+            quick_reset_minutes: 30,
+            quick_anchor: Some(QuickAnchor { x: 250, bottom: 40 }),
         };
         cfg.save(dir.path()).unwrap();
         assert_eq!(Config::load(dir.path()), cfg);
@@ -248,6 +277,12 @@ mod tests {
         assert_eq!(raw["closeToTray"], false);
         assert_eq!(raw["startHidden"], true);
         assert_eq!(raw["localAgent"], true);
+        assert_eq!(raw["quickShortcut"], "Control+Alt+J");
+        assert_eq!(raw["quickResetMinutes"], 30);
+        assert_eq!(
+            raw["quickAnchor"],
+            serde_json::json!({"x": 250, "bottom": 40})
+        );
     }
 
     #[test]
@@ -274,6 +309,10 @@ mod tests {
         assert_eq!(cfg.lang, "zh-CN");
         assert_eq!(cfg.shortcut, DEFAULT_SHORTCUT);
         assert_eq!(cfg.token_store, TokenStoreKind::Keyring);
+        // 旧配置没有 quick 的键：取默认
+        assert_eq!(cfg.quick_shortcut, "Alt+Space");
+        assert_eq!(cfg.quick_reset_minutes, 10);
+        assert_eq!(cfg.quick_anchor, None);
     }
 
     #[test]

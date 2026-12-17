@@ -6736,6 +6736,36 @@
 			}
 		}
 	},
+	"quick": {
+		"placeholder": "Ask Oryn anything…",
+		"send": "Send",
+		"newChat": "New chat",
+		"openInMain": "Open in main window",
+		"close": "Hide",
+		"unavailable": "The assistant is unavailable right now",
+		"unavailableHint": "New chats are paused for now. Open the assistant in the main window to see why.",
+		"authLost": "Signed out. Reconnect in the main window.",
+		"openOryn": "Open Oryn"
+	},
+	"tray": {
+		"connected": "Connected",
+		"disconnected": "Not connected",
+		"ask": "Ask anything…",
+		"awaiting": "Awaiting you",
+		"unread": "Unread",
+		"working": "In progress",
+		"recent": "Recent",
+		"empty": "No threads yet",
+		"newThread": "New thread",
+		"openMain": "Open main window",
+		"openOryn": "Open Oryn",
+		"settings": "Settings",
+		"more": "More",
+		"checkUpdate": "Check for updates…",
+		"changeServer": "Change server…",
+		"quit": "Quit Oryn",
+		"restartToUpdate": "Restart to update to v{{version}}"
+	},
 	"desktop": {
 		"groups": {
 			"update": "Updates",
@@ -6769,6 +6799,16 @@
 		"shortcutOff": "Not set",
 		"shortcutEdit": "Change",
 		"shortcutError": "The shortcut isn't active: {{error}}",
+		"quickShortcut": "Quick ask shortcut",
+		"quickShortcutHint": "Shows or hides the quick ask window. On Wayland, bind oryn-desktop --quick to a system shortcut instead.",
+		"quickReset": "Start a new chat after idle",
+		"quickResetHint": "After this much idle time the window returns to the input bar. Earlier chats stay in the assistant history.",
+		"quickResetOption": {
+			"5": "5 minutes",
+			"10": "10 minutes",
+			"30": "30 minutes",
+			"never": "Never"
+		},
 		"autostart": "Launch at login",
 		"autostartHint": "Open Oryn when you sign in to this computer",
 		"autostartUnavailable": "Can't read the system's login item setting",

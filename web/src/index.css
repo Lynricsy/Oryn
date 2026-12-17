@@ -424,6 +424,46 @@ body {
 }
 
 /*
+ * 浮窗（快速提问小窗、托盘面板，lib/float-surface.ts）：窗口本身透明，内容画在一块带边线与圆角的 .float-surface 上。
+ * 有材质（macOS 毛玻璃、Windows 11 Acrylic）时面板令牌换成半透明，让系统材质透出来；实色时与主界面同一套令牌。
+ * 无层：要压过 @layer 里的 body 底色与 Tailwind 工具类。
+ */
+:root[data-float] body {
+	background: transparent;
+}
+:root[data-float] .float-surface {
+	background: var(--panel);
+	border: 1px solid var(--glass-line);
+	border-radius: var(--float-r, 0px);
+	overflow: hidden;
+}
+:root[data-float]:is([data-material="vibrancy"], [data-material="acrylic"]) {
+	--bg: transparent;
+	--panel: oklch(0.992 0.003 var(--tint-h) / 0.55);
+	--raised: oklch(0.972 0.005 var(--tint-h) / 0.6);
+}
+:root[data-float][data-theme="dark"]:is(
+	[data-material="vibrancy"],
+	[data-material="acrylic"]
+) {
+	--panel: oklch(0.195 0.012 var(--tint-h) / 0.5);
+	--raised: oklch(0.225 0.013 var(--tint-h) / 0.6);
+}
+/*
+ * Linux 玻璃（有合成器时）：窗口透明，背后能不能模糊看合成器（KWin、开了 blur 的 picom 会模糊，GNOME 不会），
+ * 所以底色比系统材质更实，没有模糊时字也压得住。
+ */
+:root[data-float][data-material="glass"] {
+	--bg: transparent;
+	--panel: oklch(0.992 0.003 var(--tint-h) / 0.8);
+	--raised: oklch(0.972 0.005 var(--tint-h) / 0.82);
+}
+:root[data-float][data-theme="dark"][data-material="glass"] {
+	--panel: oklch(0.195 0.012 var(--tint-h) / 0.78);
+	--raised: oklch(0.225 0.013 var(--tint-h) / 0.82);
+}
+
+/*
  * 下沉侧栏的根滚动模式（iOS bridge 8，lib/native-sink.ts）：卡片开合 = 文档的横向滚动，松手落点由原生 SinkFollow 给出。
  * 侧栏 fixed 垫底，卡片在它右侧 in-flow；scrollX = 0 打开、最右关闭。必须无层：要压过 @layer 里的 .sink-* 与 Tailwind 工具类。
  * - 根容器用 overflow: clip 裁剪，不让它成为另一个滚动容器；

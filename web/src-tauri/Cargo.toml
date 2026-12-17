@@ -16,7 +16,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.5", features = ["tray-icon", "image-png"] }
+# macos-private-api：浮窗（quick、托盘面板）的透明背景与毛玻璃需要它；同时要 tauri.conf.json 的 app.macOSPrivateApi
+tauri = { version = "=2.12.5", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "=2.7.3"
 tauri-plugin-deep-link = "=2.6.3"
 serde = { version = "1", features = ["derive"] }
@@ -81,12 +82,16 @@ block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSGeometry", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "NSUserActivity"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSGraphics", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSSharingService", "NSToolbar", "NSUserActivity", "NSView", "NSWindow", "NSWorkspace"] }
+# 浮窗（quick、托盘面板）转成非激活 NSPanel：盖在全屏 App 上、唤起不激活应用、不切 Space
+tauri-nspanel = "=2.1.1"
 
 # 系统分享面板（share_win.rs）：IDataTransferManagerInterop + DataTransferManager，不需要 MSIX；
 # 两者已随 tao / wry 在依赖图里，版本与之一致（windows 0.62 不再导出 IIterable，直接依赖 windows-collections）
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Foundation", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
 windows-collections = "0.3"
+# 浮窗材质：Windows 11 22H2（build 22621）起才用 Acrylic，更早的退为实色（已随 tao 在依赖图里）
+windows-version = "0.1"
 
 [dev-dependencies]
 wiremock = "0.6"

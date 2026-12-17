@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray-panel",
+  "description": "托盘面板（本地页）：只读状态与一组固定操作",
+  "windows": ["tray"],
+  "local": true,
+  "platforms": ["macOS", "windows"],
+  "permissions": ["allow-tray-state", "allow-tray-action"]
+}

@@ -6736,6 +6736,36 @@
 			}
 		}
 	},
+	"quick": {
+		"placeholder": "问 Oryn 任何事…",
+		"send": "发送",
+		"newChat": "新对话",
+		"openInMain": "在主窗口打开",
+		"close": "收起",
+		"unavailable": "全局助手暂时不可用",
+		"unavailableHint": "暂时不能开新对话，原因可以在主窗口的助手页查看",
+		"authLost": "登录已失效，请在主窗口重新连接",
+		"openOryn": "打开 Oryn"
+	},
+	"tray": {
+		"connected": "已连接",
+		"disconnected": "未连接",
+		"ask": "问点什么…",
+		"awaiting": "待你处理",
+		"unread": "未读",
+		"working": "进行中",
+		"recent": "最近",
+		"empty": "还没有线程",
+		"newThread": "新建线程",
+		"openMain": "打开主窗口",
+		"openOryn": "打开 Oryn",
+		"settings": "设置",
+		"more": "更多",
+		"checkUpdate": "检查更新…",
+		"changeServer": "更换服务器…",
+		"quit": "退出 Oryn",
+		"restartToUpdate": "重启以更新到 v{{version}}"
+	},
 	"desktop": {
 		"groups": {
 			"update": "更新",
@@ -6769,6 +6799,16 @@
 		"shortcutOff": "未设置",
 		"shortcutEdit": "修改",
 		"shortcutError": "快捷键没有生效：{{error}}",
+		"quickShortcut": "快速提问快捷键",
+		"quickShortcutHint": "按下时唤起或收起快速提问小窗。Wayland 下可把 oryn-desktop --quick 绑到系统快捷键。",
+		"quickReset": "空闲后开始新对话",
+		"quickResetHint": "小窗闲置超过这段时间后再唤起会回到输入条，旧对话仍在助手的历史里。",
+		"quickResetOption": {
+			"5": "5 分钟",
+			"10": "10 分钟",
+			"30": "30 分钟",
+			"never": "从不"
+		},
 		"autostart": "开机自动启动",
 		"autostartHint": "登录系统后自动打开 Oryn",
 		"autostartUnavailable": "读取不到系统的自启设置",

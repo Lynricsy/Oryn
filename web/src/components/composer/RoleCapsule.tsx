@@ -277,6 +277,8 @@ export const RoleCapsule = memo(function RoleCapsule({
 	compactPill = false,
 	shortcut,
 	side,
+	assistantOnly = false,
+	renderPicker,
 }: {
 	value: Target;
 	onChange: (t: Target) => void;
@@ -291,6 +293,10 @@ export const RoleCapsule = memo(function RoleCapsule({
 	shortcut?: string;
 	/** 桌面弹层向上（首屏托盘下方没有空间，缺省）或向下（对话框里）展开 */
 	side?: "top" | "bottom";
+	/** 只列全局助手（与自由选模型）：快速提问小窗只开助手对话 */
+	assistantOnly?: boolean;
+	/** 给了就把选择器交给它放（不包弹层）：小窗只有输入条那么高，浮层会被窗口裁掉 */
+	renderPicker?: (picker: ReactElement) => ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const compact = useBreakpoint() === "compact";
@@ -450,7 +456,7 @@ export const RoleCapsule = memo(function RoleCapsule({
 						]
 					: []),
 				...roles
-					.filter((r) => !(defaultAs && r.role === "default"))
+					.filter((r) => !assistantOnly && !(defaultAs && r.role === "default"))
 					.map(
 						(r): PickerEntry => ({
 							key: r.role,
@@ -504,6 +510,49 @@ export const RoleCapsule = memo(function RoleCapsule({
 		close();
 	};
 
+	const picker = (
+		<ModelPicker
+			entries={entries}
+			selected={selected}
+			free="model"
+			onPick={onPick}
+			pickLabel={(p) =>
+				p.kind !== "entry" && value.kind === "assistant"
+					? t("roleCapsule.pickForAssistant")
+					: t("roleCapsule.pickForNew")
+			}
+			thinking={{
+				value: (p) => {
+					if (isSelected(p)) return shownLevel;
+					const next = toTarget(p);
+					return next ? defaultLevelOf(next) : undefined;
+				},
+				preset: (p) =>
+					p.kind === "entry"
+						? roles.find((r) => r.role === p.entry.data?.role)?.thinking
+						: undefined,
+				onChange: (p, level) => {
+					// 已选中项：就地改级别（选回实际生效的那一档即不再单独指定），选择器不关
+					if (isSelected(p)) {
+						onChange({
+							...value,
+							thinking: level === defaultLevel ? undefined : level,
+						});
+						return;
+					}
+					// 别的项：连同该级别选中它（等于它自己的级别时不单独指定）
+					const next = toTarget(p);
+					if (next)
+						onChange({
+							...next,
+							thinking: level === defaultLevelOf(next) ? undefined : level,
+						});
+					close();
+				},
+			}}
+		/>
+	);
+
 	return (
 		<span className="relative inline-flex min-w-0 shrink">
 			<PillButton
@@ -521,56 +570,19 @@ export const RoleCapsule = memo(function RoleCapsule({
 			{shownLevel && caps?.thinking.length !== 0 && (
 				<CornerLevel level={shownLevel} />
 			)}
-			{open && (
-				<ModelPickerPopover
-					title={t("roleCapsule.title")}
-					onClose={close}
-					side={side ?? "top"}
-					testId={compact ? "role-capsule-drawer" : "role-capsule-popover"}
-				>
-					<ModelPicker
-						entries={entries}
-						selected={selected}
-						free="model"
-						onPick={onPick}
-						pickLabel={(p) =>
-							p.kind !== "entry" && value.kind === "assistant"
-								? t("roleCapsule.pickForAssistant")
-								: t("roleCapsule.pickForNew")
-						}
-						thinking={{
-							value: (p) => {
-								if (isSelected(p)) return shownLevel;
-								const next = toTarget(p);
-								return next ? defaultLevelOf(next) : undefined;
-							},
-							preset: (p) =>
-								p.kind === "entry"
-									? roles.find((r) => r.role === p.entry.data?.role)?.thinking
-									: undefined,
-							onChange: (p, level) => {
-								// 已选中项：就地改级别（选回实际生效的那一档即不再单独指定），选择器不关
-								if (isSelected(p)) {
-									onChange({
-										...value,
-										thinking: level === defaultLevel ? undefined : level,
-									});
-									return;
-								}
-								// 别的项：连同该级别选中它（等于它自己的级别时不单独指定）
-								const next = toTarget(p);
-								if (next)
-									onChange({
-										...next,
-										thinking:
-											level === defaultLevelOf(next) ? undefined : level,
-									});
-								close();
-							},
-						}}
-					/>
-				</ModelPickerPopover>
-			)}
+			{open &&
+				(renderPicker ? (
+					renderPicker(picker)
+				) : (
+					<ModelPickerPopover
+						title={t("roleCapsule.title")}
+						onClose={close}
+						side={side ?? "top"}
+						testId={compact ? "role-capsule-drawer" : "role-capsule-popover"}
+					>
+						{picker}
+					</ModelPickerPopover>
+				))}
 		</span>
 	);
 });

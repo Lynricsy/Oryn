@@ -49,6 +49,7 @@ export const loadProvidersOverviewPage = () =>
 export const loadAuthPages = () => import("../pages/AuthPages");
 export const loadSettingsPage = () => import("../pages/SettingsPage");
 export const loadSharePage = () => import("../pages/SharePage");
+export const loadQuickPage = () => import("../pages/QuickPage");
 
 function fire(key: string, loader: () => Promise<unknown>): void {
 	if (loaded.has(key)) return;
@@ -64,7 +65,8 @@ export function preloadThreadPage(): void {
 /** 按路径前缀预取对应的懒加载页面分块（幂等，已加载则无操作）。 */
 export function preloadRouteForPath(pathname: string): void {
 	if (pathname === "/" || pathname === "") return;
-	if (pathname.startsWith("/t/")) fire("thread", loadThreadPage);
+	if (pathname === "/quick") fire("quick", loadQuickPage);
+	else if (pathname.startsWith("/t/")) fire("thread", loadThreadPage);
 	else if (pathname.startsWith("/space/")) fire("space", loadSpacePage);
 	else if (pathname.startsWith("/assistant/rooms/")) fire("room", loadRoomPage);
 	else if (
