@@ -274,6 +274,14 @@ func (s *Service) identityOf(ctx context.Context, sh db.ThreadShare) (apigen.Pub
 	return out, nil
 }
 
+// snapshotIdentity 是创建快照时固化的身份：sc 是刚扫描过的范围（record 记着放行的每行摘要），按只读副本计算，
+// 把 record 当作快照摘要——扫描之后、身份计算之前被改写的行不算，与快照只固化扫过的内容一致；副本不写 record。
+func (s *Service) snapshotIdentity(ctx context.Context, sc *scope) (apigen.PublicShareIdentity, error) {
+	frozen := *sc
+	frozen.digest, frozen.record = sc.record, nil
+	return s.buildIdentity(ctx, &frozen)
+}
+
 // freezeIdentity 是快照创建时写进身份行的载荷。
 func freezeIdentity(id apigen.PublicShareIdentity) ([]byte, error) {
 	return json.Marshal(frozenIdentity{PublicShareIdentity: id, Rev: frozenIdentityRev})

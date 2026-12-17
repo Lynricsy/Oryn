@@ -238,7 +238,7 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 		title := th.Title
 		row.UntilSeq, row.LeafEntryID, row.Title = &until, th.LeafEntryID, &title
 		// 身份在创建时固化：之后改名字、换头像、删 role 都不影响这个快照
-		id, err := s.buildIdentity(ctx, sc)
+		id, err := s.snapshotIdentity(ctx, sc)
 		if err != nil {
 			return apigen.ThreadShare{}, err
 		}
