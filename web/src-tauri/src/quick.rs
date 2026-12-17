@@ -5,6 +5,7 @@
 //! 或建窗失败时，快捷键退回「显示主窗口」。
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::json;
@@ -21,6 +22,10 @@ use crate::floating::{self, Dismiss, Level, QUICK};
 use crate::host::{self, Desktop};
 use crate::{eventlog, webview};
 
+/// 失焦收起后这么久内的快捷键视为「收起」：X11 上快捷键的按键抓取先让小窗失焦收起，紧接着才派发快捷键，
+/// 不挡住就会立刻又弹出来（托盘面板同理，见 `traypanel::REOPEN_GUARD`）。
+const REOPEN_GUARD: Duration = Duration::from_millis(250);
+
 /// 输入条宽度与高度范围（逻辑像素）。
 pub const BAR_W: f64 = 720.0;
 pub const BAR_MIN_H: f64 = 56.0;
@@ -32,8 +37,6 @@ pub const CHAT_H: f64 = 640.0;
 pub const RADIUS: f64 = 18.0;
 /// 页面至少要这个 bridge 才有 `/quick`。
 pub const PAGE_BRIDGE: u32 = 19;
-/// 拖动判定：收起时位置与摆放时相差超过这么多物理像素，视为用户拖过。
-const DRAG_SLOP: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -90,8 +93,14 @@ struct QuickState {
     bar_h: f64,
     hold: bool,
     anchor: Option<QuickAnchor>,
-    /// 最近一次由壳摆放的位置（物理像素），用来判断用户是否拖过。
-    placed: Option<(i32, i32)>,
+    /// 最近一次由壳摆放（或拖动后量到）的窗口矩形 `(x, y, w, h)`，物理像素。改形态时以它的底边中点为锚：
+    /// 刚摆放后窗口管理器可能还没挪好窗口，这时读到的 `outer_position` 是旧值，不能拿来当锚。
+    placed: Option<(i32, i32, u32, u32)>,
+    /// 页面发起过拖动（`StartDrag`）：下一次改形态或收起时量实际位置，记成新锚点。
+    /// 无边框窗口只能经页面拖动，所以不靠比较坐标猜（那会把窗口管理器还没处理完的挪动当成拖动）。
+    dragged: bool,
+    /// 最近一次因失焦收起的时刻。
+    blurred_at: Option<Instant>,
     reset_minutes: u32,
 }
 
@@ -107,6 +116,8 @@ impl Default for QuickState {
             hold: false,
             anchor: None,
             placed: None,
+            dragged: false,
+            blurred_at: None,
             reset_minutes: crate::config::DEFAULT_QUICK_RESET_MINUTES,
         }
     }
@@ -245,15 +256,22 @@ pub fn toggle(app: &AppHandle) {
     let Some(w) = window(app) else {
         return fallback(app, "missing");
     };
-    let (bridge, ready) = {
-        let s = d.quick.lock();
-        (s.page_bridge, s.ready)
+    let (bridge, ready, just_blurred) = {
+        let mut s = d.quick.lock();
+        let just_blurred = s
+            .blurred_at
+            .take()
+            .is_some_and(|t| t.elapsed() < REOPEN_GUARD);
+        (s.page_bridge, s.ready, just_blurred)
     };
     if bridge < PAGE_BRIDGE {
         return fallback(app, "bridge");
     }
     if !ready {
         return fallback(app, "loading");
+    }
+    if just_blurred {
+        return;
     }
     if floating::is_shown(app, QUICK) && floating::is_focused(app, QUICK) {
         hide(app, &d, "toggle");
@@ -272,8 +290,9 @@ fn show(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
             let (pw, ph) = physical(size, area.scale);
             let _ = w.set_size(PhysicalSize::new(pw, ph));
             let _ = w.set_position(PhysicalPosition::new(x, y));
-            s.placed = Some((x, y));
+            s.placed = Some((x, y, pw, ph));
         }
+        s.dragged = false;
         s.shown = true;
         s.hold = false;
         (s.mode, s.reset_minutes)
@@ -285,16 +304,15 @@ fn show(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
     eventlog::log("quick.show", json!({"mode": mode.as_str()}));
 }
 
-/// 用户拖过就把新位置记成锚点（内存与配置）；之后的摆放以它为准。
+/// 用户拖过就把实际位置记成锚点（内存与配置）；之后的摆放以它为准。
 fn note_drag(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
+    if !std::mem::take(&mut d.quick.lock().dragged) {
+        return;
+    }
     let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
         return;
     };
     let mut s = d.quick.lock();
-    let Some(placed) = s.placed else { return };
-    if (pos.x - placed.0).abs() <= DRAG_SLOP && (pos.y - placed.1).abs() <= DRAG_SLOP {
-        return;
-    }
     let cx = f64::from(pos.x) + f64::from(size.width) / 2.0;
     let cy = f64::from(pos.y) + f64::from(size.height) / 2.0;
     let Some(area) = floating::area_at(app, cx, cy) else {
@@ -302,7 +320,7 @@ fn note_drag(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
     };
     let anchor = floating::anchor_of((pos.x, pos.y), (size.width, size.height), area);
     s.anchor = Some(anchor);
-    s.placed = Some((pos.x, pos.y));
+    s.placed = Some((pos.x, pos.y, size.width, size.height));
     drop(s);
     eventlog::log(
         "quick.moved",
@@ -329,6 +347,7 @@ fn hide(app: &AppHandle, d: &Desktop, reason: &str) {
         let mut s = d.quick.lock();
         s.shown = false;
         s.hold = false;
+        s.blurred_at = (reason == "blur").then(Instant::now);
     }
     eventlog::log("quick.hide", json!({"reason": reason}));
 }
@@ -355,14 +374,21 @@ fn on_dismiss(app: &AppHandle, why: Dismiss) {
     }
 }
 
-/// 形态变了：以当前窗口的底边中点为锚（用户拖过就跟着走）重新定尺寸与位置。
+/// 形态变了：以窗口现在的底边中点为锚（用户拖过就跟着走）重新定尺寸与位置。
 fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
     note_drag(app, d, w);
-    let (Ok(pos), Ok(cur)) = (w.outer_position(), w.outer_size()) else {
-        return;
+    let placed = d.quick.lock().placed;
+    let (x, y, width, height) = match placed {
+        Some(p) => p,
+        None => {
+            let (Ok(pos), Ok(cur)) = (w.outer_position(), w.outer_size()) else {
+                return;
+            };
+            (pos.x, pos.y, cur.width, cur.height)
+        }
     };
-    let cx = f64::from(pos.x) + f64::from(cur.width) / 2.0;
-    let bottom = f64::from(pos.y) + f64::from(cur.height);
+    let cx = f64::from(x) + f64::from(width) / 2.0;
+    let bottom = f64::from(y) + f64::from(height);
     let Some(area) = floating::area_at(app, cx, bottom - 1.0) else {
         return;
     };
@@ -380,7 +406,7 @@ fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
     let (x, y) = (x.round() as i32, y.round() as i32);
     let _ = w.set_size(PhysicalSize::new(pw, ph));
     let _ = w.set_position(PhysicalPosition::new(x, y));
-    s.placed = Some((x, y));
+    s.placed = Some((x, y, pw, ph));
 }
 
 /// 小窗页面的操作；只认 quick 窗口自己调用。
@@ -424,7 +450,10 @@ pub async fn host_quick(
         }
         QuickAction::Hide => hide(&app, &d, "page"),
         QuickAction::Hold { on } => d.quick.lock().hold = on,
-        QuickAction::StartDrag => window.start_dragging().map_err(|e| e.to_string())?,
+        QuickAction::StartDrag => {
+            d.quick.lock().dragged = true;
+            window.start_dragging().map_err(|e| e.to_string())?
+        }
         QuickAction::OpenMain {
             path,
             hide: then_hide,

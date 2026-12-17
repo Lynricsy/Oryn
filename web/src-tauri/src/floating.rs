@@ -122,6 +122,8 @@ fn acrylic(theme: tauri::Theme) -> tauri::utils::config::WindowEffectsConfig {
 }
 
 /// 浮窗共用的建窗选项：无边框、不进任务栏、置顶、建好先不显示；有材质或圆角时窗口透明。
+/// Linux 上不设「不可调尺寸」：GTK 让不可调尺寸的窗口至少有子控件的自然尺寸，WebKitWebView 的自然尺寸是
+/// 200×200，输入条就缩不到 200 以下；无边框窗口本来也没有可拖的边。
 pub fn decorate<'a>(
     b: WebviewWindowBuilder<'a, Wry, AppHandle>,
     s: Surface,
@@ -129,7 +131,7 @@ pub fn decorate<'a>(
 ) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
     let b = b
         .decorations(false)
-        .resizable(false)
+        .resizable(cfg!(target_os = "linux"))
         .skip_taskbar(true)
         .always_on_top(true)
         .shadow(true)

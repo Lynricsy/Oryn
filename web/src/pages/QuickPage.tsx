@@ -57,6 +57,15 @@ export const QUICK_PATH = "/quick";
 const MAX_LINES = 8;
 const LINE_PX = 20;
 
+/** 输入框上下内边距之和（`py-[7px]`）。 */
+const INPUT_PAD = 14;
+
+/** 按内容定输入框高度，最多 MAX_LINES 行。 */
+function fitInput(el: HTMLTextAreaElement): void {
+	el.style.height = "auto";
+	el.style.height = `${Math.min(el.scrollHeight, MAX_LINES * LINE_PX + INPUT_PAD)}px`;
+}
+
 let dragInstalled = false;
 
 /** 聚焦小窗当前形态的输入框（输入条或聊天段的输入区）。 */
@@ -231,13 +240,22 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 	});
 	useReportHeight(rootRef);
 
-	// 输入框随内容长高，最多 MAX_LINES 行
+	// 输入框随内容长高，最多 MAX_LINES 行。宽度变了也要重量：小窗预热时是隐藏的，
+	// 那时量到的宽度不对（占位文字折成好几行），显示出来之后才是真实宽度
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 草稿变了才重量
 	useLayoutEffect(() => {
 		const el = inputRef.current;
 		if (!el) return;
-		el.style.height = "auto";
-		el.style.height = `${Math.min(el.scrollHeight, MAX_LINES * LINE_PX)}px`;
+		fitInput(el);
+		if (typeof ResizeObserver === "undefined") return;
+		let width = el.clientWidth;
+		const ro = new ResizeObserver(() => {
+			if (el.clientWidth === width) return;
+			width = el.clientWidth;
+			fitInput(el);
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
 	}, [draft]);
 
 	// 文件选择框会让小窗失焦：选完（窗口重新拿到焦点）之前失焦不收起
@@ -334,7 +352,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					disabled={disabled}
 					aria-label={t("quick.placeholder")}
 					placeholder={t("quick.placeholder")}
-					className="block max-h-[160px] min-h-[34px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-[15px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+					className="block min-h-[34px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-[15px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
 					onChange={(e) => quickStore.getState().setDraft(e.target.value)}
 					onPaste={(e) => {
 						const files = [...e.clipboardData.files];
