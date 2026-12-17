@@ -434,6 +434,7 @@ export function HomePage(): ReactNode {
 		linkedProjectIds: linkedChecked,
 		text: prompt,
 		caret,
+		tokens,
 		repo: projects.data?.projects.find((p) => p.id === projectId)?.github
 			?.fullName,
 		insertToken: tok.insertToken,
