@@ -6,7 +6,13 @@
  * 4. 安全：令牌存储位置（存在文件里时给警告）。
  * 更换服务器在「账户与设备」。数据全部来自壳（`host.desktop`）；壳推来 `update` 事件后重新取一次。
  */
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	useEffect,
+	useId,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Callout } from "../../components/ui/data";
 import {
@@ -14,6 +20,7 @@ import {
 	Dialog,
 	ErrorText,
 	Kbd,
+	Select,
 	Spinner,
 	TextInput,
 	Toggle,
@@ -181,30 +188,40 @@ function UpdateRow({
 	);
 }
 
-/** 修改全局快捷键的对话框：去掉首尾空白后提交，留空 = 关闭。 */
+/** 一个快捷键设置：行上的文案、占位与壳报告的注册失败原因（主窗口与快速提问两行共用）。 */
+interface ShortcutSpec {
+	title: string;
+	hint: string;
+	placeholder: string;
+	value: string;
+	error?: string | null;
+	busy: boolean;
+	/** 提交；返回是否成功（对话框据此关闭）。 */
+	onSave: (shortcut: string) => Promise<boolean>;
+}
+
+/** 修改快捷键的对话框：去掉首尾空白后提交，留空 = 关闭。 */
 function ShortcutDialog({
-	saved,
-	busy,
-	onSave,
+	spec,
 	onClose,
 }: {
-	saved: string;
-	busy: boolean;
-	onSave: (shortcut: string) => void;
+	spec: ShortcutSpec;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
-	const [draft, setDraft] = useState(saved);
+	const [draft, setDraft] = useState(spec.value);
 	const submit = (e: FormEvent) => {
 		e.preventDefault();
-		onSave(draft.trim());
+		void spec.onSave(draft.trim()).then((ok) => {
+			if (ok) onClose();
+		});
 	};
-	const formId = "desktop-shortcut-form";
+	const formId = useId();
 	return (
 		<Dialog
 			open
 			onClose={onClose}
-			title={t("desktop.shortcut")}
+			title={spec.title}
 			footer={
 				<>
 					<Button variant="ghost" onClick={onClose}>
@@ -214,7 +231,7 @@ function ShortcutDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={busy || draft.trim() === saved}
+						disabled={spec.busy || draft.trim() === spec.value}
 					>
 						{t("common.save")}
 					</Button>
@@ -222,10 +239,7 @@ function ShortcutDialog({
 			}
 		>
 			<form id={formId} onSubmit={submit}>
-				<FormField
-					label={t("desktop.shortcut")}
-					aside={t("desktop.shortcutAside")}
-				>
+				<FormField label={spec.title} aside={t("desktop.shortcutAside")}>
 					{(p) => (
 						<TextInput
 							{...p}
@@ -233,7 +247,7 @@ function ShortcutDialog({
 							className="font-mono"
 							spellCheck={false}
 							autoCapitalize="off"
-							placeholder="Control+Alt+Space"
+							placeholder={spec.placeholder}
 							value={draft}
 							onChange={(e) => setDraft(e.target.value)}
 						/>
@@ -244,58 +258,47 @@ function ShortcutDialog({
 	);
 }
 
-function ShortcutRow({
-	info,
-	save,
-	busy,
-}: {
-	info: DesktopInfo;
-	save: (patch: Partial<Settings>) => Promise<boolean>;
-	busy: boolean;
-}) {
+function ShortcutRow({ spec }: { spec: ShortcutSpec }) {
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
-	const saved = info.settings.shortcut;
 	return (
 		<GroupRow
 			icon="keyboard"
-			title={t("desktop.shortcut")}
-			meta={t("desktop.shortcutHint")}
+			title={spec.title}
+			meta={spec.hint}
 			trailing={
 				<>
-					{saved ? (
-						<Kbd>{saved}</Kbd>
+					{spec.value ? (
+						<Kbd>{spec.value}</Kbd>
 					) : (
 						<span className="text-[12.5px] text-muted">
 							{t("desktop.shortcutOff")}
 						</span>
 					)}
-					<Button size="sm" onClick={() => setEditing(true)}>
+					<Button
+						size="sm"
+						aria-label={`${t("desktop.shortcutEdit")} ${spec.title}`}
+						onClick={() => setEditing(true)}
+					>
 						{t("desktop.shortcutEdit")}
 					</Button>
 					{editing && (
-						<ShortcutDialog
-							saved={saved}
-							busy={busy}
-							onClose={() => setEditing(false)}
-							onSave={(shortcut) =>
-								void save({ shortcut }).then((ok) => {
-									if (ok) setEditing(false);
-								})
-							}
-						/>
+						<ShortcutDialog spec={spec} onClose={() => setEditing(false)} />
 					)}
 				</>
 			}
 		>
-			{info.shortcutError && (
+			{spec.error && (
 				<p role="alert" className="text-[12.5px] text-err">
-					{t("desktop.shortcutError", { error: info.shortcutError })}
+					{t("desktop.shortcutError", { error: spec.error })}
 				</p>
 			)}
 		</GroupRow>
 	);
 }
+
+/** 快速提问小窗空闲多久后回到输入条（0 = 从不）。 */
+const QUICK_RESET_OPTIONS = ["5", "10", "30", "0"] as const;
 
 export default function DesktopSettings(): ReactNode {
 	const { t } = useTranslation();
@@ -429,7 +432,55 @@ export default function DesktopSettings(): ReactNode {
 							/>
 						}
 					/>
-					<ShortcutRow info={info} save={save} busy={saving} />
+					<ShortcutRow
+						spec={{
+							title: t("desktop.shortcut"),
+							hint: t("desktop.shortcutHint"),
+							placeholder: "Control+Alt+Space",
+							value: info.settings.shortcut,
+							error: info.shortcutError,
+							busy: saving,
+							onSave: (shortcut) => save({ shortcut }),
+						}}
+					/>
+					{info.settings.quickShortcut !== undefined && (
+						<>
+							<ShortcutRow
+								spec={{
+									title: t("desktop.quickShortcut"),
+									hint: t("desktop.quickShortcutHint"),
+									placeholder: "Alt+Space",
+									value: info.settings.quickShortcut,
+									error: info.quickShortcutError,
+									busy: saving,
+									onSave: (quickShortcut) => save({ quickShortcut }),
+								}}
+							/>
+							<GroupRow
+								icon="clock"
+								title={t("desktop.quickReset")}
+								meta={t("desktop.quickResetHint")}
+								trailing={
+									<Select
+										size="sm"
+										className="w-32"
+										aria-label={t("desktop.quickReset")}
+										value={String(info.settings.quickResetMinutes ?? 10)}
+										disabled={saving}
+										options={QUICK_RESET_OPTIONS.map((v) => ({
+											value: v,
+											label: t(
+												`desktop.quickResetOption.${v === "0" ? "never" : v}`,
+											),
+										}))}
+										onChange={(v) =>
+											void save({ quickResetMinutes: Number(v) })
+										}
+									/>
+								}
+							/>
+						</>
+					)}
 				</GroupList>
 				<ErrorText error={error} />
 			</Group>

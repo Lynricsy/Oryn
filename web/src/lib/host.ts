@@ -60,15 +60,44 @@ export interface HostStatusItem {
 	kind: "awaiting" | "unread";
 }
 
+/** 托盘面板里的一条线程（bridge ≥ 19）。 */
+export interface HostPanelThread {
+	threadId: string;
+	title: string;
+	/** 所属项目的名字。 */
+	project?: string;
+	/** 进行中的线程正在做什么（索引里的 `activity`）。 */
+	activity?: string;
+	updatedAt: number;
+}
+
+/** 托盘面板的分组（bridge ≥ 19）：各组已排好并截断，`workingCount` 是截断前的数量。 */
+export interface HostPanelStatus {
+	awaiting: HostPanelThread[];
+	unread: HostPanelThread[];
+	working: HostPanelThread[];
+	/** 只在前三组都为空时有。 */
+	recent: HostPanelThread[];
+	workingCount: number;
+	theme: "light" | "dark";
+	accent: string;
+}
+
 export interface HostStatus {
 	awaiting: number;
 	unread: number;
 	/** ≤5 条，先待处理后未读。 */
 	items: HostStatusItem[];
+	/** 托盘面板的分组（只交给 bridge ≥ 19 的桌面壳；旧壳忽略未知字段）。 */
+	panel?: HostPanelStatus;
 }
 
 export interface DesktopSettings {
 	shortcut: string;
+	/** 快速提问小窗的快捷键：键不存在 = 旧壳（没有小窗）。 */
+	quickShortcut?: string;
+	/** 小窗空闲多少分钟后回到输入条（0 = 从不）：键不存在 = 旧壳。 */
+	quickResetMinutes?: number;
 	closeToTray: boolean;
 	autoUpdate: boolean;
 	/** 系统里是否登记了开机自启：键不存在 = 旧壳（不支持）；`null` = 读不到。 */
@@ -89,6 +118,8 @@ export interface DesktopInfo {
 	settings: DesktopSettings;
 	/** 快捷键注册失败的原因（解析失败、被占用、Wayland 下不可用）；成功时缺省或 null。 */
 	shortcutError?: string | null;
+	/** 快速提问快捷键注册失败的原因；成功时缺省或 null。 */
+	quickShortcutError?: string | null;
 	/** 读取或改动开机自启登记失败的原因；成功时缺省或 null。 */
 	autostartError?: string | null;
 	tokenStore: "keyring" | "file";
@@ -595,8 +626,8 @@ export interface Host {
 	mobile: MobileHost | null;
 }
 
-/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令；17 = 移动端清除已投递通知 `host_clear_notifications`；18 = 桌面端本机 Agent：`host_local_agent` / `host_local_agent_set` / `host_pick_folder` 与 `localAgent` 事件）。 */
-export const BRIDGE = 18;
+/** 本页面实现的宿主协议版本（与壳 `host_ready` 返回的 `bridge` 对应；3 = 桌面自绘标题栏；4 = iOS 原生底栏；5 = iOS 原生页头；6 = iOS 可替换图标；7 = 原生底栏改系统 UITabBar；8 = 下沉侧栏改由根滚动驱动、原生按 contentOffset 跟随，原生底栏浮在 WebView 之上、右缘裁到卡片左缘，页头可只有侧栏钮；9 = 官方推送网关：`host_push_enable` 可带 `transport`，推送状态带 `alt`、通道含 `apns`、不再报 `unsupported`；10 = 移动端全局助手头像原生共享缓存同步 `host_sync_assistant_avatar`；11 = 桌面端开放 `host_open_external`、`host_open_external` 支持 `mailto:`/`tel:`，全平台统一外链打开；12 = 桌面端开机自启与启动时隐藏：settings 带 `autostart` / `startHidden`，`host_info` 带 `autostartError`；13 = iPhone Duo 原生竖栏 `host_rail_set` 与 `railtap` 事件；14 = 系统分享面板 `host_share_stage` / `host_share_sheet`；15 = 分享进来先发元数据、按池导入 `host_share_import`、落点同步 `host_intake_targets_set`，`host_share_ack` 改在预填或放弃之后；16 = 接力页面 `host_activity_set`，桌面壳也发 `share` 事件并开放分享进来的三个命令；17 = 移动端清除已投递通知 `host_clear_notifications`；18 = 桌面端本机 Agent：`host_local_agent` / `host_local_agent_set` / `host_pick_folder` 与 `localAgent` 事件；19 = 桌面快速提问小窗（`/quick` 页、只给小窗的 `host_quick` 与 `quick` 事件）、settings 带 `quickShortcut` / `quickResetMinutes`、`host_set_status` 带 `panel`（托盘面板的分组）。 */
+export const BRIDGE = 19;
 export const HOST_EVENT = "oryn:host";
 
 export type Invoke = <T>(
@@ -615,6 +646,8 @@ declare global {
 			bridge?: number;
 			/** 桌面壳的标题栏布局（bridge ≥ 3，见 `window-chrome.ts`）。 */
 			chrome?: unknown;
+			/** 快速提问小窗的材质与圆角（只有小窗里有，bridge ≥ 19，见 `quick-host.ts`）。 */
+			quick?: unknown;
 		};
 		__TAURI__?: { core?: { invoke?: Invoke } };
 		__TAURI_INTERNALS__?: { invoke?: Invoke };

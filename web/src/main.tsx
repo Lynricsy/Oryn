@@ -14,7 +14,9 @@ import { installChunkLoadTracking } from "./lib/chunk-load";
 import { installVisibilityTracking } from "./lib/clock";
 import { installContextMenu } from "./lib/context-menu/dispatch";
 import { installDeviceCorners } from "./lib/device-corners";
+import { installFloatSurface } from "./lib/float-surface";
 import { host } from "./lib/host";
+import { quickHost } from "./lib/quick-host";
 import { installRail } from "./lib/rail";
 import { installSquircle } from "./lib/squircle";
 import { installNoFocusZoom, installViewportTracking } from "./lib/viewport";
@@ -72,6 +74,8 @@ async function boot() {
 	// iPhone Duo：系统竖栏的一侧与竖栏之外的安全区（其它宿主不发事件）
 	installRail(host, document.documentElement);
 	installTheme();
+	// 快速提问小窗：透明窗口、半透明令牌与圆角（覆盖主题写下的明暗，见 lib/float-surface.ts）
+	if (quickHost) installFloatSurface(quickHost.surface);
 	// 不支持 corner-shape 的引擎与英文词典并行等待，避免首屏闪烁
 	await Promise.all([installSquircle(), ensureInitialLocale()]);
 	createRoot(root).render(

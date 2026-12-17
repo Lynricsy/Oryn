@@ -869,8 +869,8 @@ describe("移动壳（M7）", () => {
 		const show: NativeHeaderShow = { alpha: 1, ms: 120 };
 		const menu: NativeHeaderMenu = { open: "title", page: "env" };
 
-		it("本页宿主协议版本为 18（桌面端本机 Agent）", () => {
-			expect(BRIDGE).toBe(18);
+		it("本页宿主协议版本为 19（快速提问小窗与托盘面板）", () => {
+			expect(BRIDGE).toBe(19);
 		});
 
 		it("setActivity：bridge ≥ 16 下发 host_activity_set（相同的不重发，null 照发）；旧壳与浏览器无操作", async () => {

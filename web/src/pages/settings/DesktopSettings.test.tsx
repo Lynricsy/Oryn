@@ -24,6 +24,7 @@ import {
 	type LocalAgentInfo,
 } from "../../lib/host";
 import { queryWrapper } from "../../test/query";
+import { pickOption } from "../../test/select";
 import DesktopSettings from "./DesktopSettings";
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: queryWrapper() });
@@ -132,7 +133,7 @@ describe("设置 → 桌面应用", () => {
 		});
 		render(<DesktopSettings />);
 		expect(await screen.findByText("Control+Alt+Space")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "修改" }));
+		fireEvent.click(screen.getByRole("button", { name: "修改 全局快捷键" }));
 		const dialog = screen.getByRole("dialog");
 		const input = within(dialog).getByDisplayValue("Control+Alt+Space");
 		const save = within(dialog).getByRole("button", { name: "保存" });
@@ -149,6 +150,53 @@ describe("设置 → 桌面应用", () => {
 		expect(
 			await screen.findByText("快捷键没有生效：already registered"),
 		).toBeInTheDocument();
+	});
+
+	it("旧壳（settings 里没有 quickShortcut）不显示快速提问两行", async () => {
+		render(<DesktopSettings />);
+		expect(await screen.findByText("Control+Alt+Space")).toBeInTheDocument();
+		expect(screen.queryByText("快速提问快捷键")).toBeNull();
+		expect(screen.queryByText("空闲后开始新对话")).toBeNull();
+	});
+
+	it("快速提问：改快捷键提交 quickShortcut，注册失败原因显示在该行；重置时间提交数字", async () => {
+		info = makeInfo({
+			settings: {
+				...makeInfo().settings,
+				quickShortcut: "Alt+Space",
+				quickResetMinutes: 10,
+			},
+			quickShortcutError: "already registered",
+		});
+		render(<DesktopSettings />);
+		expect(await screen.findByText("Alt+Space")).toBeInTheDocument();
+		expect(
+			screen.getByText("快捷键没有生效：already registered"),
+		).toBeInTheDocument();
+		fireEvent.click(
+			screen.getByRole("button", { name: "修改 快速提问快捷键" }),
+		);
+		const dialog = screen.getByRole("dialog");
+		fireEvent.change(within(dialog).getByDisplayValue("Alt+Space"), {
+			target: { value: "Control+Alt+J" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(fake.setSettings).toHaveBeenCalledWith({
+				quickShortcut: "Control+Alt+J",
+			}),
+		);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		pickOption(
+			screen.getByRole("combobox", { name: "空闲后开始新对话" }),
+			"从不",
+		);
+		await waitFor(() =>
+			expect(fake.setSettings).toHaveBeenLastCalledWith({
+				quickResetMinutes: 0,
+			}),
+		);
 	});
 
 	it("快捷键为空时显示「未设置」", async () => {
