@@ -163,7 +163,8 @@ export function TrayPanel(): ReactNode {
 		return off;
 	}, []);
 
-	useEffect(() => {
+	// 布局阶段就换外观：放在 useEffect 里，新状态会先按旧明暗画一帧
+	useLayoutEffect(() => {
 		if (!state) return;
 		if (i18n.language !== state.lang) void i18n.changeLanguage(state.lang);
 		installFloatSurface(state.surface);
