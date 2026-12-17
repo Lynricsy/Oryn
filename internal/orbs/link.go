@@ -317,6 +317,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	s.mu.Lock()
 	s.linkGen++
 	l.gen = s.linkGen
+	s.linkUps[orb.ID] = l.gen
 	old := s.links[orb.ID]
 	s.links[orb.ID] = l
 	var firing *runnerTimer
