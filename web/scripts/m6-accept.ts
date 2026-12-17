@@ -570,6 +570,7 @@ async function setup() {
 	writeFiles();
 
 	if (process.env.M6_WM) bg("wm", wmCommand(process.env.M6_WM));
+	if (process.env.M6_COMPOSITOR === "picom") bg("compositor", picomCommand());
 
 	// 私有凭据库：HOME / XDG_* 都在 $TMP，只注册在本脚本的会话总线上；空口令解锁
 	const kr = `${TMP}/keyring`;
@@ -2175,6 +2176,27 @@ function wmCommand(wm: string): string[] {
 	return [wm, "--config-file", path];
 }
 
+/**
+ * 合成器（M6_COMPOSITOR=picom）：有它浮窗才是透明玻璃，没有时实色、圆角靠裁窗口形状。
+ * 开背景模糊，就像开了 blur 的桌面；xrender 后端，Xvfb 里没有可靠的 GL。
+ */
+function picomCommand(): string[] {
+	const path = `${TMP}/picom.conf`;
+	writeFileSync(
+		path,
+		[
+			'backend = "xrender";',
+			"vsync = false;",
+			"shadow = false;",
+			"fading = false;",
+			"blur-background = true;",
+			'blur: { method = "box"; size = 12; };',
+			"",
+		].join("\n"),
+	);
+	return ["picom", "--config", path];
+}
+
 /** 快速提问小窗的 X 窗口几何（`xdotool getwindowgeometry --shell`）；找不到时为 null。 */
 function quickGeometry(): {
 	x: number;
@@ -2234,7 +2256,7 @@ async function D20() {
 		throw e;
 	});
 	note(`输入条几何 ${JSON.stringify(g)}`);
-	await sleep(500); // 等改尺寸后的重绘，截图才是实际画面
+	await sleep(1500); // 等改尺寸后的重绘（有合成器时更慢），截图才是实际画面
 	screenshot("D20-bar");
 
 	// X11 上按键抓取会先让小窗失焦（reason 可能是 blur）；无论哪种，之后都不能又弹出来

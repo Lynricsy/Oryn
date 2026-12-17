@@ -34,7 +34,7 @@ pub const BAR_MAX_H: f64 = 560.0;
 pub const CHAT_W: f64 = 440.0;
 pub const CHAT_H: f64 = 640.0;
 /// 页面外框的圆角。
-pub const RADIUS: f64 = 18.0;
+pub const RADIUS: f64 = 24.0;
 /// 页面至少要这个 bridge 才有 `/quick`。
 pub const PAGE_BRIDGE: u32 = 19;
 
@@ -241,7 +241,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
     let w = floating::decorate(builder, surface, app)
         .build()
         .map_err(|e| e.to_string())?;
-    floating::finish(&w, Level::Floating, on_dismiss);
+    floating::finish(&w, Level::Floating, surface, on_dismiss);
     Ok(w)
 }
 

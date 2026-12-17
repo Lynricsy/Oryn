@@ -15,17 +15,19 @@ pub const TRAY: &str = "tray";
 /// 浮窗离工作区边缘（与托盘图标）至少留的逻辑像素。
 const MARGIN: f64 = 8.0;
 
-/// 浮窗材质：macOS 毛玻璃、Windows 11 Acrylic，其余实色。
+/// 浮窗材质：macOS 毛玻璃、Windows 11 Acrylic、有合成器的 Linux 半透明玻璃（合成器支持时模糊背后），其余实色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[allow(dead_code)] // 各平台只用到其中几种
 pub enum Material {
     Vibrancy,
     Acrylic,
+    Glass,
     Solid,
 }
 
 /// 页面要按它画外框：`radius` 为 0 时由系统画圆角（Windows 11）或干脆直角。
+/// Linux 没有合成器时窗口不能透明，圆角由壳把窗口形状裁成圆角矩形（X11 Shape），页面照样按 `radius` 画。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Surface {
     pub material: Material,
@@ -87,11 +89,16 @@ fn detect() -> (Material, bool) {
     (material, false)
 }
 
-/// 没有合成器时透明区域会画成黑色：只在有合成器时要圆角。
+/// 有合成器才能透明（玻璃）；没有时实色，圆角靠裁窗口形状，所以两种都要圆角。
 #[cfg(target_os = "linux")]
 fn detect() -> (Material, bool) {
     let composited = gtk::gdk::Screen::default().is_some_and(|s| s.is_composited());
-    (Material::Solid, composited)
+    let material = if composited {
+        Material::Glass
+    } else {
+        Material::Solid
+    };
+    (material, true)
 }
 
 /// 本平台的浮窗外观；`radius` 是页面想要的圆角。
@@ -121,7 +128,8 @@ fn acrylic(theme: tauri::Theme) -> tauri::utils::config::WindowEffectsConfig {
         .build()
 }
 
-/// 浮窗共用的建窗选项：无边框、不进任务栏、置顶、建好先不显示；有材质或圆角时窗口透明。
+/// 浮窗共用的建窗选项：无边框、不进任务栏、置顶、建好先不显示；有材质时窗口透明（实色窗口不透明，
+/// 没有合成器时透明区域会画成黑色）。
 /// Linux 上不设「不可调尺寸」：GTK 让不可调尺寸的窗口至少有子控件的自然尺寸，WebKitWebView 的自然尺寸是
 /// 200×200，输入条就缩不到 200 以下；无边框窗口本来也没有可拖的边。
 pub fn decorate<'a>(
@@ -136,7 +144,7 @@ pub fn decorate<'a>(
         .always_on_top(true)
         .shadow(true)
         .visible(false)
-        .transparent(s.material != Material::Solid || s.radius > 0.0);
+        .transparent(s.material != Material::Solid);
     #[cfg(target_os = "macos")]
     let b = {
         use tauri::window::{Effect, EffectState, EffectsBuilder};
@@ -163,9 +171,11 @@ pub fn decorate<'a>(
 }
 
 /// 建好之后：macOS 转成非激活 NSPanel 并挂失焦回调；其它平台在窗口事件里处理失焦与关闭（关闭一律拦下）。
+/// Linux：玻璃窗口请合成器模糊背后，实色窗口按 `surface.radius` 把形状裁成圆角矩形（尺寸变了重裁）。
 pub fn finish(
     window: &WebviewWindow,
     level: Level,
+    surface: Surface,
     on_dismiss: impl Fn(&AppHandle, Dismiss) + Send + Sync + 'static,
 ) {
     let on_dismiss: OnDismiss = Arc::new(on_dismiss);
@@ -173,9 +183,24 @@ pub fn finish(
     mac::convert(window, level, on_dismiss.clone());
     #[cfg(not(target_os = "macos"))]
     let _ = level;
+    #[cfg(target_os = "linux")]
+    let clip = surface.material == Material::Solid && surface.radius > 0.0;
+    #[cfg(target_os = "linux")]
+    {
+        if surface.material == Material::Glass {
+            linux::blur_behind(window);
+        }
+        if clip {
+            linux::clip(window, surface.radius);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = surface;
     let app = window.app_handle().clone();
     #[cfg(target_os = "windows")]
     let themed = window.clone();
+    #[cfg(target_os = "linux")]
+    let shaped = window.clone();
     window.on_window_event(move |event| match event {
         // macOS 上不靠 Tauri 的焦点事件：面板的事件处理器可能顶掉 tao 的窗口代理，由 resign key 回调代替
         #[cfg(not(target_os = "macos"))]
@@ -184,6 +209,8 @@ pub fn finish(
             api.prevent_close();
             on_dismiss(&app, Dismiss::Close);
         }
+        #[cfg(target_os = "linux")]
+        WindowEvent::Resized(_) if clip => linux::clip(&shaped, surface.radius),
         #[cfg(target_os = "windows")]
         WindowEvent::ThemeChanged(theme) => {
             if surface(0.0).material == Material::Acrylic {
@@ -401,10 +428,94 @@ mod mac {
     }
 }
 
+/// Linux（GTK）：玻璃的模糊请求与无合成器时的圆角形状。GTK 只能在主线程上动。
+#[cfg(target_os = "linux")]
+mod linux {
+    use gtk::prelude::*;
+    use gtk::{cairo, gdk};
+    use tauri::WebviewWindow;
+
+    /// 请合成器模糊窗口背后（KWin 认 `_KDE_NET_WM_BLUR_BEHIND_REGION`，空区域 = 整个窗口）。只在 X11 上设；
+    /// 不支持的合成器（GNOME Mutter）忽略它，窗口仍是半透明玻璃。
+    pub fn blur_behind(window: &WebviewWindow) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(gw) = w.gtk_window() else { return };
+            gw.realize();
+            let Some(win) = gw.window() else { return };
+            if win.display().type_().name() != "GdkX11Display" {
+                return;
+            }
+            gdk::property_change(
+                &win,
+                &gdk::Atom::intern("_KDE_NET_WM_BLUR_BEHIND_REGION"),
+                &gdk::Atom::intern("CARDINAL"),
+                32,
+                gdk::PropMode::Replace,
+                gdk::ChangeData::ULongs(&[]),
+            );
+        });
+    }
+
+    /// 把窗口形状裁成圆角矩形（逻辑像素，GTK 按缩放换算）。
+    pub fn clip(window: &WebviewWindow, radius: f64) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(gw) = w.gtk_window() else { return };
+            let (width, height) = gw.size();
+            let rects = super::rounded_rows(width, height, radius.round() as i32)
+                .into_iter()
+                .map(|(x, y, w, h)| cairo::RectangleInt::new(x, y, w, h))
+                .collect::<Vec<_>>();
+            gw.shape_combine_region(Some(&cairo::Region::create_rectangles(&rects)));
+        });
+    }
+}
+
+/// 圆角矩形拆成的矩形 `(x, y, w, h)`：中段一整块，上下圆角各按行内缩。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn rounded_rows(width: i32, height: i32, radius: i32) -> Vec<(i32, i32, i32, i32)> {
+    if width <= 0 || height <= 0 {
+        return Vec::new();
+    }
+    let r = radius.clamp(0, width.min(height) / 2);
+    let mut rows = vec![(0, r, width, height - 2 * r)];
+    let rf = f64::from(r);
+    for y in 0..r {
+        let dy = rf - f64::from(y) - 0.5;
+        let inset = (rf - (rf * rf - dy * dy).max(0.0).sqrt()).round() as i32;
+        rows.push((inset, y, width - 2 * inset, 1));
+        rows.push((inset, height - 1 - y, width - 2 * inset, 1));
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::DEFAULT_QUICK_ANCHOR;
+
+    #[test]
+    fn rounded_rows_cover_each_line_once_and_cut_corners() {
+        // 半径超过短边一半时夹到一半（输入条 40 高、要 24 的圆角 -> 20）
+        let rows = rounded_rows(100, 40, 24);
+        let mut lines = vec![0; 40];
+        for &(x, y, w, h) in &rows {
+            assert!(x >= 0 && x + w <= 100, "{x} {w}");
+            for line in y..y + h {
+                lines[line as usize] += 1;
+            }
+        }
+        assert!(lines.iter().all(|&n| n == 1), "{lines:?}");
+        let inset = |y: i32| rows.iter().find(|r| r.1 == y && r.3 == 1).unwrap().0;
+        // 最上一行缩得最多，越往下越少；上下对称；中段整宽
+        assert!(inset(0) >= 12, "{}", inset(0));
+        assert!(inset(0) > inset(10) && inset(10) > inset(19));
+        assert_eq!(inset(0), inset(39));
+        assert_eq!(rows[0], (0, 20, 100, 0));
+        assert!(rounded_rows(0, 40, 8).is_empty());
+        assert_eq!(rounded_rows(50, 30, 0), vec![(0, 0, 50, 30)]);
+    }
 
     fn area(x: i32, y: i32, w: u32, h: u32, scale: f64) -> Area {
         Area { x, y, w, h, scale }

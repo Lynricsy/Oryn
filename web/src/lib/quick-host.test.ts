@@ -21,7 +21,7 @@ describe("createQuickHost", () => {
 		expect(createQuickHost(fakeWindow(undefined).win)).toBeNull();
 		expect(
 			createQuickHost(
-				fakeWindow({ kind: "tauri", quick: { material: "glass" } }).win,
+				fakeWindow({ kind: "tauri", quick: { material: "frosted" } }).win,
 			),
 		).toBeNull();
 	});

@@ -404,7 +404,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					aria-label={t("quick.send")}
 					disabled={!ready}
 					onClick={() => void send()}
-					className={`inline-flex size-9 shrink-0 items-center justify-center rounded-[11px] transition-[background-color,color,scale] duration-150 ease-out active:scale-95 disabled:pointer-events-none ${
+					className={`inline-flex size-9 shrink-0 items-center justify-center rounded-[12px] transition-[background-color,color,scale] duration-150 ease-out active:scale-95 disabled:pointer-events-none ${
 						ready || busy
 							? "bg-accent text-accent-fg hover:brightness-110"
 							: "bg-hover text-ghost"
