@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/ogcard"
 )
 
-// gatePolicy 是访问码页与「已不在线上」页的 CSP：我们自己的静态 HTML，没有脚本，表单只能提交回本源；
-// 另加 frame-ancestors 'none'，不让别的页面把访问码输入框套进自己的界面。
-const gatePolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+// gatePolicy 是访问码页与「已不在线上」页的 CSP：我们自己的静态 HTML，没有脚本，表单只能提交回本源，图片只有本源的
+// 图标；另加 frame-ancestors 'none'，不让别的页面把访问码输入框套进自己的界面。
+const gatePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // unlockMaxBytes 是 `POST _oryn/unlock` 表单的上限。
 const unlockMaxBytes = 4 << 10
@@ -76,11 +78,13 @@ const gateStyle = `:root{color-scheme:light dark;font-family:system-ui,-apple-sy
 	`button{margin-top:.75rem;width:100%;font:inherit;padding:.5rem;border:0;border-radius:.5rem;background:CanvasText;color:Canvas;cursor:pointer}` +
 	`button:disabled,input:disabled{opacity:.5;cursor:not-allowed}.err{color:#dc2626}`
 
-// writeGatePage 写出访问门的静态页面（不缓存、不被索引、不能被内嵌）。HEAD 只写头。
-func writeGatePage(w http.ResponseWriter, r *http.Request, status int, t gateText, body string) {
+// writeGatePage 写出访问门的静态页面（不缓存、不被索引、不能被内嵌）；head 插在 <title> 之前（访问码页的图标与预览）。
+// HEAD 只写头。
+func writeGatePage(w http.ResponseWriter, r *http.Request, status int, t gateText, head []byte, body string) {
 	var b bytes.Buffer
 	b.WriteString(`<!doctype html><html lang="` + t.lang + `"><head><meta charset="utf-8">`)
 	b.WriteString(`<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">`)
+	b.Write(head)
 	b.WriteString(`<title>` + html.EscapeString(t.title) + `</title><style>` + gateStyle + `</style></head><body><main>`)
 	b.WriteString(body)
 	b.WriteString("</main></body></html>\n")
@@ -98,8 +102,8 @@ func writeGatePage(w http.ResponseWriter, r *http.Request, status int, t gateTex
 	}
 }
 
-// writeCodePage 写出访问码页：表单 POST 到 action（发布根下的 `_oryn/unlock`）。锁定时禁用表单。
-func writeCodePage(w http.ResponseWriter, r *http.Request, action string, state gateState) {
+// writeCodePage 写出访问码页：表单 POST 到 action（发布根下的 `_oryn/unlock`），head 见 gateHead。锁定时禁用表单。
+func writeCodePage(w http.ResponseWriter, r *http.Request, action string, head []byte, state gateState) {
 	t := gateLang(r)
 	status := http.StatusOK
 	var b strings.Builder
@@ -120,13 +124,26 @@ func writeCodePage(w http.ResponseWriter, r *http.Request, action string, state 
 	b.WriteString(`<label for="code">` + html.EscapeString(t.label) + `</label>`)
 	b.WriteString(`<input id="code" name="code" required autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" autofocus>`)
 	b.WriteString(`<button type="submit">` + html.EscapeString(t.submit) + `</button></fieldset></form>`)
-	writeGatePage(w, r, status, t, b.String())
+	writeGatePage(w, r, status, t, head, b.String())
+}
+
+// gateHead 是访问码页的图标与预览 meta：只有 Oryn 图标、固定文案与品牌卡片，不含 artifact 的任何内容。
+func (h *Host) gateHead(slug string) []byte {
+	self := h.publicSelf(slug)
+	var b bytes.Buffer
+	b.WriteString(`<link rel="icon" type="image/svg+xml" href="` + html.EscapeString(self+iconPath) + `">`)
+	b.WriteString(`<link rel="apple-touch-icon" href="` + html.EscapeString(self+touchIconPath) + `">` + "\n")
+	b.Write(ogcard.Meta{
+		Base: true, Title: "Protected page · Oryn", Description: "Open this page with its access code.",
+		Image: self + cardPath, ImageAlt: "Oryn",
+	}.HTML())
+	return b.Bytes()
 }
 
 // writeGonePage 写出「这个页面已不在线上」（发布记录不存在：从未发布或已取消发布）。
 func writeGonePage(w http.ResponseWriter, r *http.Request) {
 	t := gateLang(r)
-	writeGatePage(w, r, http.StatusNotFound, t, `<p>`+html.EscapeString(t.gone)+`</p>`)
+	writeGatePage(w, r, http.StatusNotFound, t, nil, `<p>`+html.EscapeString(t.gone)+`</p>`)
 }
 
 // unlockResult 把 UnlockCode 的错误换成访问码页的状态；ok 为假表示不是访问码本身的问题（交给调用方）。

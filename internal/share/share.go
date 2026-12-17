@@ -12,7 +12,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/ogcard"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -93,7 +93,7 @@ type Service struct {
 	// reads 是全部分享读取共用的在途正文字节预算（readbudget.go）。
 	reads *readBudget
 	// cards 是预览卡片的渲染与落盘缓存（card.go，UseCards 装配；nil = 一律回品牌图）。
-	cards *cards
+	cards *ogcard.Cache
 }
 
 // New 创建分享服务。
@@ -238,11 +238,11 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 		title := th.Title
 		row.UntilSeq, row.LeafEntryID, row.Title = &until, th.LeafEntryID, &title
 		// 身份在创建时固化：之后改名字、换头像、删 role 都不影响这个快照
-		id, err := s.buildIdentity(ctx, sc)
+		id, err := s.snapshotIdentity(ctx, sc)
 		if err != nil {
 			return apigen.ThreadShare{}, err
 		}
-		if identity, err = json.Marshal(id); err != nil {
+		if identity, err = freezeIdentity(id); err != nil {
 			return apigen.ThreadShare{}, err
 		}
 	}
@@ -308,7 +308,7 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	s.hub.ClosePublic(id)
-	s.cards.drop(sh.Slug)
+	s.cards.Drop(sh.Slug)
 	s.th.Publish(ctx, sh.ThreadID)
 	return nil
 }

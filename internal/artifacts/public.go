@@ -77,6 +77,9 @@ func (h *Host) servePublic(w http.ResponseWriter, r *http.Request, slug, root, p
 	pub, err := h.s.PublicationBySlug(ctx, slug)
 	if err != nil {
 		if oe, ok := AsOpError(err); ok && oe.Code == CodeNotFound {
+			if strings.HasSuffix(p, "/"+cardPath) {
+				h.s.cards.Drop(slug) // 取消发布后留下的卡片
+			}
 			writeGonePage(w, r)
 			return
 		}
@@ -96,6 +99,9 @@ func (h *Host) servePublic(w http.ResponseWriter, r *http.Request, slug, root, p
 		p = "/" + rest
 	}
 	rel := strings.TrimPrefix(p, "/")
+	if h.servePreviewAsset(w, r, pub, rel) {
+		return
+	}
 	switch pub.Access {
 	case AccessCode:
 		if rel == unlockPath && !granted {
@@ -107,7 +113,7 @@ func (h *Host) servePublic(w http.ResponseWriter, r *http.Request, slug, root, p
 			if pub.CodeLocked {
 				state = gateLocked
 			}
-			writeCodePage(w, r, base+unlockPath, state)
+			writeCodePage(w, r, base+unlockPath, h.gateHead(slug), state)
 			return
 		}
 	case AccessPrivate:
@@ -161,7 +167,7 @@ func (h *Host) servePublic(w http.ResponseWriter, r *http.Request, slug, root, p
 			return
 		}
 		if ok {
-			writePage(w, r, h.publishedHTML(page, root))
+			writePage(w, r, h.publishedHTML(page, root, h.previewHead(ctx, a, pub, page)))
 			return
 		}
 	}
@@ -189,7 +195,12 @@ func (h *Host) servePublic(w http.ResponseWriter, r *http.Request, slug, root, p
 		h.fail(w, err)
 		return
 	}
-	src = h.publishedHTML(src, root)
+	a, err := h.s.Get(ctx, pub.ArtifactID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	src = h.publishedHTML(src, root, h.previewHead(ctx, a, pub, src))
 	w.Header().Set("Content-Length", strconv.Itoa(len(src)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
@@ -212,16 +223,17 @@ func (h *Host) publicRoot(r *http.Request, a Artifact, version int, root string)
 	return h.s.overviewFor(r.Context(), a, version, "")
 }
 
-// publishedHTML 在 InsertionPoint 处插入 `<meta name="robots" content="noindex">` 与内联的访客心跳脚本
-// （心跳发到 `<root>_oryn/beat`；没构建 Web 时只插 meta），之后是设调节参数的内联脚本（页面声明了参数时；
+// publishedHTML 在 InsertionPoint 处插入 `<meta name="robots" content="noindex">`、预览元素 head（previewHead）
+// 与内联的访客心跳脚本（心跳发到 `<root>_oryn/beat`；没构建 Web 时没有），之后是设调节参数的内联脚本（页面声明了参数时；
 // 发布页没有页面运行时，见 ParamsPrelude）。
-func (h *Host) publishedHTML(src []byte, root string) []byte {
+func (h *Host) publishedHTML(src []byte, root string, head []byte) []byte {
 	at := htmlsrc.InsertionPoint(src)
 	prelude := ParamsPrelude(src)
 	var b bytes.Buffer
-	b.Grow(len(src) + len(h.beaconJS) + len(root) + len(prelude) + 96)
+	b.Grow(len(src) + len(head) + len(h.beaconJS) + len(root) + len(prelude) + 96)
 	b.Write(src[:at])
 	b.WriteString(`<meta name="robots" content="noindex">`)
+	b.Write(head)
 	if len(h.beaconJS) > 0 {
 		b.WriteString(`<script data-oryn-beat="` + html.EscapeString(root) + `">`)
 		b.Write(h.beaconJS)
@@ -235,7 +247,7 @@ func (h *Host) publishedHTML(src []byte, root string) []byte {
 // unlock 处理访问码页的表单：码对 303 到带授权段的根；码错、已锁定重新显示访问码页并提示。
 func (h *Host) unlock(w http.ResponseWriter, r *http.Request, pub Publication, base string) {
 	if r.Method != http.MethodPost {
-		writeCodePage(w, r, base+unlockPath, gateAsk)
+		writeCodePage(w, r, base+unlockPath, h.gateHead(pub.Slug), gateAsk)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, unlockMaxBytes)
@@ -245,7 +257,7 @@ func (h *Host) unlock(w http.ResponseWriter, r *http.Request, pub Publication, b
 		return
 	}
 	if state, ok := unlockResult(err); ok {
-		writeCodePage(w, r, base+unlockPath, state)
+		writeCodePage(w, r, base+unlockPath, h.gateHead(pub.Slug), state)
 		return
 	}
 	if oe, ok := AsOpError(err); ok && oe.Code == CodeNotFound {

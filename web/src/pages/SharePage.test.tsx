@@ -869,6 +869,52 @@ describe("SharePage task 卡片的 agent 头像（M13 R9）", () => {
 		expect(urls.filter((u) => u.includes("/api/v1/settings/"))).toEqual([]);
 	});
 
+	it("公开身份里的用户头像与顾问头像显示在用户回合与顾问卡片上；不发任何设置请求", async () => {
+		const advisor: Entry = {
+			seq: 2,
+			file: "s.jsonl",
+			entryId: "e2",
+			parentId: "e1",
+			type: "custom_message",
+			payload: {
+				type: "custom_message",
+				id: "e2",
+				customType: "advisor",
+				display: true,
+				content: '<advisory severity="concern">留意边界</advisory>',
+			},
+		};
+		stubFetch((path) => {
+			if (path === `/api/v1/public/shares/${SLUG}`)
+				return Response.json({ ...SHARE, lastSeq: 2, leafEntryId: "e2" });
+			if (path === `/api/v1/public/shares/${SLUG}/entries`)
+				return Response.json({
+					entries: [entry(1, "user", "看看这个"), advisor],
+					hasMore: false,
+					lastSeq: 2,
+					leafEntryId: "e2",
+				});
+			if (path === `/api/v1/public/shares/${SLUG}/identity`)
+				return Response.json({
+					roles: [],
+					user: { avatarIcon: "🐱" },
+					agents: [{ name: "advisor", avatarImage: IMAGE }],
+				});
+			return Response.json({ code: "unauthorized" }, { status: 401 });
+		});
+		renderAt(SLUG);
+		await waitFor(() =>
+			expect(
+				document.querySelector('[data-avatar-of="user"]')?.textContent,
+			).toBe("🐱"),
+		);
+		const card = await screen.findByTestId("advisor-card");
+		await waitFor(() =>
+			expect(card.querySelector("img")).toHaveAttribute("src", IMAGE),
+		);
+		expect(urls.filter((u) => u.includes("/api/v1/settings/"))).toEqual([]);
+	});
+
 	it("usedAgentNames 与后端 UsedAgents 同一规则：两种参数形状、条目退回顶层 agent、都没写算 task", () => {
 		expect(
 			usedAgentNames([

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -128,6 +129,9 @@ func (s *Service) buildIdentity(ctx context.Context, sc *scope) (apigen.PublicSh
 	if a := (apigen.AgentIdentity{Name: nonEmpty(ag.AgentName), AvatarIcon: nonEmpty(ag.AgentAvatarIcon), AvatarImage: nonEmpty(ag.AgentAvatarImage)}); a.Name != nil || a.AvatarIcon != nil || a.AvatarImage != nil {
 		out.Agent = &a
 	}
+	if out.User, err = s.userFace(ctx); err != nil {
+		return out, err
+	}
 
 	links, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: sc.thread.ID, UntilSeq: sc.until})
 	if err != nil {
@@ -206,13 +210,27 @@ func (s *Service) buildIdentity(ctx context.Context, sc *scope) (apigen.PublicSh
 	return out, nil
 }
 
-// PublicIdentity 对应 `GET public/shares/{slug}/identity`：快照分享返回创建时固化的身份（升级前创建、没有身份行的
-// 返回 `{roles: []}`）；实时分享按当前设置与当前范围现算。不存在、已撤销或线程已删除 → ErrNotFound。
+// frozenIdentityRev 是快照身份行的格式版本：1 起含用户头像与顾问头像。更早的行（rev 缺省为 0）读出时按当前设置补上这两项。
+const frozenIdentityRev = 1
+
+// frozenIdentity 是快照身份行的载荷（PublicShareIdentity 加格式版本）。
+type frozenIdentity struct {
+	apigen.PublicShareIdentity
+	Rev int `json:"rev,omitempty"`
+}
+
+// PublicIdentity 对应 `GET public/shares/{slug}/identity`（见 identityOf）。不存在、已撤销或线程已删除 → ErrNotFound。
 func (s *Service) PublicIdentity(ctx context.Context, slug string) (apigen.PublicShareIdentity, error) {
 	sh, err := s.activeBySlug(ctx, slug)
 	if err != nil {
 		return apigen.PublicShareIdentity{}, err
 	}
+	return s.identityOf(ctx, sh)
+}
+
+// identityOf 返回分享的身份：快照分享返回创建时固化的（升级前创建、没有身份行的返回 `{roles: []}`；格式版本早于
+// frozenIdentityRev 的按当前设置补上用户头像与顾问头像）；实时分享按当前设置与当前范围现算。线程已删除 → ErrNotFound。
+func (s *Service) identityOf(ctx context.Context, sh db.ThreadShare) (apigen.PublicShareIdentity, error) {
 	if sh.Mode != string(apigen.ShareModeSnapshot) {
 		sc, err := s.scopeOf(ctx, sh)
 		if err != nil {
@@ -231,17 +249,65 @@ func (s *Service) PublicIdentity(ctx context.Context, slug string) (apigen.Publi
 	if err != nil {
 		return out, err
 	}
-	if err := json.Unmarshal([]byte(payload), &out); err != nil {
+	var fz frozenIdentity
+	if err := json.Unmarshal([]byte(payload), &fz); err != nil {
 		return apigen.PublicShareIdentity{}, err
 	}
+	out = fz.PublicShareIdentity
 	if out.Roles == nil {
 		out.Roles = []apigen.PublicRoleIdentity{}
+	}
+	if fz.Rev < frozenIdentityRev {
+		if out.User, err = s.userFace(ctx); err != nil {
+			return apigen.PublicShareIdentity{}, err
+		}
+		if !slices.ContainsFunc(out.Agents, func(a apigen.PublicAgentIdentity) bool { return a.Name == advisorAgent }) {
+			sc, err := s.scopeOf(ctx, sh)
+			if err != nil {
+				return apigen.PublicShareIdentity{}, err
+			}
+			if err := s.addAdvisorIdentity(ctx, sc, &out); err != nil {
+				return apigen.PublicShareIdentity{}, err
+			}
+		}
 	}
 	return out, nil
 }
 
-// addAgentIdentities 填 out.Agents：范围内活动分支上 task 工具调用用到、且设了自定义头像的子 agent（按首次用到排序）。
-// agent 名在公开的工具卡片里本就可见，所以按名字明文对应，不做 role 那种不透明键。
+// snapshotIdentity 是创建快照时固化的身份：sc 是刚扫描过的范围（record 记着放行的每行摘要），按只读副本计算，
+// 把 record 当作快照摘要——扫描之后、身份计算之前被改写的行不算，与快照只固化扫过的内容一致；副本不写 record。
+func (s *Service) snapshotIdentity(ctx context.Context, sc *scope) (apigen.PublicShareIdentity, error) {
+	frozen := *sc
+	frozen.digest, frozen.record = sc.record, nil
+	return s.buildIdentity(ctx, &frozen)
+}
+
+// freezeIdentity 是快照创建时写进身份行的载荷。
+func freezeIdentity(id apigen.PublicShareIdentity) ([]byte, error) {
+	return json.Marshal(frozenIdentity{PublicShareIdentity: id, Rev: frozenIdentityRev})
+}
+
+// userFace 返回用户头像；没设时为 nil。
+func (s *Service) userFace(ctx context.Context) (*apigen.AvatarIdentity, error) {
+	u, err := s.st.Q.GetOwnerUserIdentity(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a := apigen.AvatarIdentity{AvatarIcon: nonEmpty(u.UserAvatarIcon), AvatarImage: nonEmpty(u.UserAvatarImage)}
+	if a.AvatarIcon == nil && a.AvatarImage == nil {
+		return nil, nil
+	}
+	return &a, nil
+}
+
+// advisorAgent 是顾问消息在 agent 头像设置里的名字（站内「子 agent → advisor」）。
+const advisorAgent = "advisor"
+
+// addAgentIdentities 填 out.Agents：范围内活动分支上 task 工具调用用到、且设了自定义头像的子 agent（按首次用到排序），
+// 再加上出现了顾问消息时的顾问。agent 名在公开的工具卡片里本就可见，所以按名字明文对应，不做 role 那种不透明键。
 func (s *Service) addAgentIdentities(ctx context.Context, sc *scope, out *apigen.PublicShareIdentity) error {
 	rows, err := s.st.Q.ListTaskCallEntries(ctx, db.ListTaskCallEntriesParams{ThreadID: sc.thread.ID, UntilSeq: sc.until})
 	if err != nil {
@@ -254,18 +320,52 @@ func (s *Service) addAgentIdentities(ctx context.Context, sc *scope, out *apigen
 		}
 	}
 	for _, name := range transcript.UsedAgents(branch) {
-		row, err := s.st.Q.GetAgentAvatar(ctx, name)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
+		if err := s.addAgentFace(ctx, name, out); err != nil {
 			return err
 		}
-		icon, image := nonEmpty(row.AvatarIcon), nonEmpty(row.AvatarImage)
-		if icon == nil && image == nil {
+	}
+	if slices.ContainsFunc(out.Agents, func(a apigen.PublicAgentIdentity) bool { return a.Name == advisorAgent }) {
+		return nil
+	}
+	return s.addAdvisorIdentity(ctx, sc, out)
+}
+
+// addAdvisorIdentity 在范围内公开的条目里有顾问消息时，把设了自定义头像的顾问加进 out.Agents。原始 payload 上的子串
+// 只用来挑候选，以清洗后的公开视图为准：隐藏（display:false）的、（快照）创建后被改写的、只在嵌套字段里出现
+// `"customType":"advisor"` 的都不算。
+func (s *Service) addAdvisorIdentity(ctx context.Context, sc *scope, out *apigen.PublicShareIdentity) error {
+	rows, err := s.st.Q.ListAdvisorEntries(ctx, db.ListAdvisorEntriesParams{ThreadID: sc.thread.ID, UntilSeq: sc.until})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		pe, ok := sc.peek(r)
+		if !ok {
 			continue
 		}
-		out.Agents = append(out.Agents, apigen.PublicAgentIdentity{Name: name, AvatarIcon: icon, AvatarImage: image})
+		var p struct {
+			CustomType string `json:"customType"`
+		}
+		if json.Unmarshal(pe.Payload, &p) == nil && p.CustomType == advisorAgent {
+			return s.addAgentFace(ctx, advisorAgent, out)
+		}
 	}
+	return nil
+}
+
+// addAgentFace 在 agent name 设了自定义头像时把它加进 out.Agents。
+func (s *Service) addAgentFace(ctx context.Context, name string, out *apigen.PublicShareIdentity) error {
+	row, err := s.st.Q.GetAgentAvatar(ctx, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	icon, image := nonEmpty(row.AvatarIcon), nonEmpty(row.AvatarImage)
+	if icon == nil && image == nil {
+		return nil
+	}
+	out.Agents = append(out.Agents, apigen.PublicAgentIdentity{Name: name, AvatarIcon: icon, AvatarImage: image})
 	return nil
 }

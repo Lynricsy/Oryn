@@ -93,6 +93,8 @@ func TestPagePreviewMeta(t *testing.T) {
 	assert.Contains(t, body, `<meta property="og:description" content="A conversation with Fox &amp; &#34;Co&#34;, shared from Oryn.">`)
 	assert.Contains(t, body, `<meta property="og:url" content="https://oryn.example.com/s/`+sh.Slug+`">`)
 	assert.Contains(t, body, `<meta property="og:site_name" content="Oryn">`)
+	assert.Contains(t, body, `<title>🔧 LOGIN: Fix &lt;script&gt;&#34;&amp;&#39; · Oryn</title>`, "只读 <title> 的抓取方也看到分享标题")
+	assert.NotContains(t, body, "<title>Oryn</title>")
 	assert.Contains(t, body, `<meta name="twitter:card" content="summary_large_image">`)
 	assert.Regexp(t, `<meta property="og:image" content="https://oryn\.example\.com/s/`+sh.Slug+`/card\.png\?v=[0-9a-f]{32}">`, body)
 	assert.NotContains(t, body, "<script>")
@@ -247,4 +249,22 @@ func TestUseCardsPrunes(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assert.Equal(t, filepath.Base(keep), files[0].Name())
+}
+
+// 卡片的身份同分享页回合头：对话里用到且设了头像的 role 优先（名字取显示名），不再回落成 Oryn。
+func TestCardUsesRoleFace(t *testing.T) {
+	e := newEnv(t)
+	e.roleThread()
+	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	require.NoError(t, err)
+	r := &fakeCards{}
+	require.NoError(t, e.svc.UseCards(e.ctx, r, filepath.Join(e.dir, "share-cards")))
+	h := e.svc.PageHandler(spaHTML())
+
+	require.Equal(t, http.StatusOK, do(t, h, http.MethodGet, "/s/"+sh.Slug+"/card.png").Code)
+	require.Len(t, r.jobs, 1)
+	page := string(r.jobs[0].HTML)
+	assert.Contains(t, page, `<div class="name">Mare the Swift</div>`)
+	assert.Contains(t, page, `<img src="`+avatarOf("Mare")+`v1"`)
+	assert.Contains(t, do(t, h, http.MethodGet, "/s/"+sh.Slug).Body.String(), "A conversation with Mare the Swift, shared from Oryn.")
 }

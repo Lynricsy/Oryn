@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"html"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -87,19 +88,21 @@ func (s *Service) PageHandler(spa http.Handler) http.Handler {
 			return
 		}
 		var meta []byte
+		title := ""
 		if info, err := s.cardInfo(r.Context(), sh); err == nil {
-			meta = s.meta(sh.Slug, info)
+			meta, title = s.meta(sh.Slug, info), info.Full+" · Oryn"
 		} else if !errors.Is(err, ErrNotFound) {
 			slog.Warn("分享页：读预览内容失败，不带预览 meta", "share", sh.ID, "err", err)
 		}
-		serveSPA(w, r, spa, meta)
+		serveSPA(w, r, spa, meta, title)
 	})
 }
 
-// serveSPA 让 spa 回 index.html（路径改成 /），在 </head> 前插入 meta，再以 no-store 与 noindex 写出。
+// serveSPA 让 spa 回 index.html（路径改成 /），把 <title> 的内容换成 title（非空时；只读 <title> 的抓取方与
+// 首帧的标签页因此就是分享标题），在 </head> 前插入 meta，再以 no-store 与 noindex 写出。
 // 条件请求与 Range 头一律去掉：SPA 的 ETag 只对应 index.html，注入后的内容每个分享各不相同（Slack 一类抓取方用 Range
 // 只取开头，整页照样只有几 KiB）。
-func serveSPA(w http.ResponseWriter, r *http.Request, spa http.Handler, meta []byte) {
+func serveSPA(w http.ResponseWriter, r *http.Request, spa http.Handler, meta []byte, title string) {
 	r2 := r.Clone(r.Context())
 	r2.URL.Path, r2.URL.RawPath = "/", ""
 	for _, k := range []string{"If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "Range", "If-Range"} {
@@ -121,11 +124,28 @@ func serveSPA(w http.ResponseWriter, r *http.Request, spa http.Handler, meta []b
 		if i := bytes.Index(body, []byte("</head>")); i >= 0 {
 			body = slices.Concat(body[:i], meta, body[i:])
 		}
+		if title != "" {
+			body = replaceTitle(body, title)
+		}
 	}
 	w.WriteHeader(rec.code)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
 	}
+}
+
+// replaceTitle 把第一个 <title>…</title> 的内容换成转义后的 t；没有时原样返回。
+func replaceTitle(page []byte, t string) []byte {
+	open := bytes.Index(page, []byte("<title>"))
+	if open < 0 {
+		return page
+	}
+	from := open + len("<title>")
+	end := bytes.Index(page[from:], []byte("</title>"))
+	if end < 0 {
+		return page
+	}
+	return slices.Concat(page[:from], []byte(html.EscapeString(t)), page[from+end:])
 }
 
 // capture 收下 SPA 处理器的整个响应（index.html 只有几 KiB），供注入 meta 后再写出。

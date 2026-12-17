@@ -23,6 +23,10 @@ func publicAsset(name string) ([]byte, bool) {
 		return []byte(`window.__orynStart=function(c){};`), true
 	case beaconAsset:
 		return []byte(`/*beacon*/var s="</script>";`), true
+	case "favicon.svg":
+		return []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), true
+	case "apple-touch-icon.png":
+		return []byte("TOUCH"), true
 	}
 	return nil, false
 }
@@ -163,7 +167,7 @@ func TestPublicGateCode(t *testing.T) {
 				assert.NotContains(t, body, "color:red")
 				assert.NotContains(t, body, " disabled")
 				assert.Equal(t, gatePolicy, rec.Header().Get("Content-Security-Policy"))
-				assert.True(t, strings.HasPrefix(gatePolicy, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"))
+				assert.True(t, strings.HasPrefix(gatePolicy, "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'"))
 			}
 
 			// 码错：提示并计数
@@ -324,15 +328,18 @@ func TestPublicTypedAndCanvasRoot(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `data-oryn-beat="/"`)
 }
 
-// stripInjected 去掉发布页插入的 meta 与心跳脚本。
+// stripInjected 去掉发布页插入的 noindex、预览元素与心跳脚本（三者首尾相接）。
 func stripInjected(s string) string {
-	s = strings.Replace(s, `<meta name="robots" content="noindex">`, "", 1)
-	if i := strings.Index(s, "<script data-oryn-beat="); i >= 0 {
-		if j := strings.Index(s[i:], "</script>"); j >= 0 {
-			s = s[:i] + s[i+j+len("</script>"):]
-		}
+	i := strings.Index(s, `<meta name="robots" content="noindex">`)
+	j := strings.Index(s, "<script data-oryn-beat=")
+	if i < 0 || j < i {
+		return s
 	}
-	return s
+	k := strings.Index(s[j:], "</script>")
+	if k < 0 {
+		return s
+	}
+	return s[:i] + s[j+k+len("</script>"):]
 }
 
 func TestPublicVisitors(t *testing.T) {

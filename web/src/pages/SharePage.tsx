@@ -41,6 +41,7 @@ import { Button, EmptyState, Spinner } from "../components/ui/primitives";
 import { AssetUrlContext, type AssetUrls } from "../lib/asset-urls";
 import { parseAttachmentBlock } from "../lib/attachments";
 import { releaseSplash } from "../lib/boot-splash";
+import { ADVISOR_MESSAGE_TYPE } from "../lib/custom-messages";
 import { formatDateTime } from "../lib/format";
 import { parseTitleCard } from "../lib/title";
 import { advanceTrail, EMPTY_TRAIL } from "../lib/turn-role";
@@ -381,6 +382,13 @@ function ShareView({
 						if (r.alias) sourceKeys.add(r.alias);
 					}
 				}
+				// 顾问消息的头像按 agent 名 `advisor` 对应（同 task 卡片）：出现了就要身份表里有它
+				if (
+					e.type === "custom_message" &&
+					isRecord(e.payload) &&
+					e.payload.customType === ADVISOR_MESSAGE_TYPE
+				)
+					agents.add(ADVISOR_MESSAGE_TYPE);
 				if (e.type === "message") {
 					const content = isRecord(e.payload.message)
 						? e.payload.message.content
@@ -544,6 +552,7 @@ function ShareView({
 		],
 	);
 	const agentFaces = identity?.agents;
+	const userFace = identity?.user;
 	// 视图（M33）：只读——显示已有作答、控件禁用；HTML 视图的帧走公开端点，离开页面时统一关帧
 	const viewFrames = useMemo(
 		() =>
@@ -565,6 +574,7 @@ function ShareView({
 			readOnly: true,
 			identities,
 			agentFaces,
+			userFace,
 			view: {
 				answers: model.viewAnswers,
 				openFrame: (toolCallId, fresh) => viewFrames.get(toolCallId, fresh),
@@ -578,6 +588,7 @@ function ShareView({
 			model.viewAnswers,
 			identities,
 			agentFaces,
+			userFace,
 			viewFrames,
 		],
 	);
