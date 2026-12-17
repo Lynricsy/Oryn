@@ -1076,6 +1076,8 @@ const FRIENDLY_CODES = [
 	"managed_by_oryn",
 	"use_oryn_fork",
 	"queue_full",
+	// 输入框草稿同步：同一版草稿已在另一台设备发出
+	"draft_already_sent",
 	"orb_unavailable",
 	"disconnected",
 	"timeout",

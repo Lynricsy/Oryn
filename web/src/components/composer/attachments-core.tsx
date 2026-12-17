@@ -5,6 +5,8 @@
  * 图片另按整条消息内联预算压缩出一份内联副本（模型可直接看到）；预算用完的图片只作为文件附件（「仅文件」）。
  * `library`（全局助手对话，M13）：文件传进助手文件库，发送时以 `orynFiles` 携带库文件 id；有内联副本的图片
  * 只随 `images` 发送、不上传。首屏切换对象时去向随之改变，已加入的文件按新去向重传（旧上传尽力删除）。
+ * 跨设备同步（`lib/composer-sync-state.ts`）：`syncedAttachments` 取出可同步的条目，`applyRestore({kind:"sync"})`
+ * 按 key 对齐；条目 key 带本页随机前缀，跨设备不撞。别的设备上随消息内联的图片按已上传的内容重新压缩内联副本。
  */
 import {
 	type ChangeEvent,
@@ -28,6 +30,7 @@ import {
 	uploadAssistantFile,
 	uploadAttachment,
 } from "../../lib/attachments";
+import type { SyncedAttachment } from "../../lib/composer-sync-state";
 import { formatBytes } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import {
@@ -67,6 +70,41 @@ export interface AttachmentItem {
 	source?: File;
 	/** 回退带回的条目（`ComposerRestoreOp` 的批次标记）：附件属于旧消息，移除时不删除上传。 */
 	restoredTag?: string;
+	/** 同步来的条目在来源设备上是否随消息内联（与本机压缩成败无关，同步时原样传回，不来回翻转）。 */
+	syncInline?: boolean;
+	/** 只在另一台设备上的条目（那边只内联、没上传）：显示为错误条目，不随消息发送。 */
+	remoteOnly?: boolean;
+}
+
+/**
+ * 附件条里可跨设备同步的条目：已上传的（线程附件、助手文件库文件）与只在本机内联的图片（标 `local`）。
+ * 上传中、出错的本机条目不同步；`image` 只留在本机内存（`encodeSyncState` 不编码它）。
+ */
+export function syncedAttachments(
+	items: readonly AttachmentItem[],
+): SyncedAttachment[] {
+	const out: SyncedAttachment[] = [];
+	for (const it of items) {
+		const inline = it.syncInline ?? (it.image ? true : undefined);
+		const base = { key: it.key, name: it.name, size: it.size };
+		if (it.remoteOnly) {
+			out.push({ ...base, inline, local: true });
+			continue;
+		}
+		if (it.attachment || it.libraryFile) {
+			out.push({
+				...base,
+				...(it.attachment ? { attachment: it.attachment } : {}),
+				...(it.libraryFile ? { libraryFile: it.libraryFile } : {}),
+				inline,
+				image: it.image,
+			});
+			continue;
+		}
+		if (it.status === "done" && it.image)
+			out.push({ ...base, inline: true, local: true, image: it.image });
+	}
+	return out;
 }
 
 const RASTER_IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif)$/i;
@@ -91,6 +129,9 @@ export function attachmentThumbSrc(it: AttachmentItem): string | undefined {
 }
 
 let seq = 0;
+/** 本页的条目 key 前缀：附件 key 随草稿跨设备同步，占位按 key 指向附件，不同设备、不同页面不能撞号。 */
+const KEY_PREFIX = Math.random().toString(36).slice(2, 8);
+const nextKey = () => `att-${KEY_PREFIX}-${++seq}`;
 
 /** 创建本机临时缩略图地址（兼容不含 createObjectURL 的测试环境）。 */
 function makePreviewUrl(file: File): string | undefined {
@@ -145,6 +186,7 @@ export function useAttachments({
 	threadId,
 	library = false,
 	onAdd,
+	onItemsChange,
 }: {
 	threadId?: string;
 	/** 传进全局助手文件库（`orynFiles`）而不是线程附件（`orynAttachments`） */
@@ -154,6 +196,8 @@ export function useAttachments({
 	 * 输入区据此在光标处插入附件占位。
 	 */
 	onAdd?: (added: AddedAttachment[]) => void;
+	/** 附件列表变了（同步调用，跟每次修改同一拍）：输入区据此把可同步的条目写进草稿。 */
+	onItemsChange?: (items: readonly AttachmentItem[]) => void;
 } = {}) {
 	const { t } = useTranslation();
 	const [items, setItems] = useState<AttachmentItem[]>([]);
@@ -165,6 +209,8 @@ export function useAttachments({
 	// 最新的回调（不进各个 useCallback 的依赖）
 	const onAddRef = useRef(onAdd);
 	onAddRef.current = onAdd;
+	const onItemsChangeRef = useRef(onItemsChange);
+	onItemsChangeRef.current = onItemsChange;
 
 	useEffect(() => {
 		disposed.current = false;
@@ -182,6 +228,7 @@ export function useAttachments({
 			const next = fn(itemsRef.current);
 			itemsRef.current = next;
 			setItems(next);
+			onItemsChangeRef.current?.(next);
 		},
 		[],
 	);
@@ -306,7 +353,7 @@ export function useAttachments({
 			// 先同步把本批合规条目全部推入列表：拖入/选图后 0ms 立即显现卡片与处理/上传动画
 			for (const file of files) {
 				if (disposed.current) return;
-				const key = `att-${++seq}`;
+				const key = nextKey();
 				const live = itemsRef.current.filter((i) => i.status !== "error");
 				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
 					setError(
@@ -412,7 +459,7 @@ export function useAttachments({
 					: r.libraryFile !== undefined;
 				const fileImage =
 					(r.attachment ?? r.libraryFile)?.mime.startsWith("image/") === true;
-				const key = `att-${++seq}`;
+				const key = nextKey();
 				if (!blocked)
 					added.push({
 						key,
@@ -485,6 +532,105 @@ export function useAttachments({
 	);
 
 	/**
+	 * 同步来的条目在本机重新压缩内联副本：取已上传的内容（预算按当前条目算），失败或预算用完时只作为文件附件。
+	 * `syncInline` 不变（与来源设备一致），条目从 preparing 变为 done。
+	 */
+	const prepareSynced = useCallback(
+		(key: string, s: SyncedAttachment) => {
+			const ctl = new AbortController();
+			aborts.current.set(key, ctl);
+			const url = s.attachment
+				? attachmentContentUrl(s.attachment.id, true)
+				: s.libraryFile
+					? assistantFileContentUrl(s.libraryFile.id, true)
+					: undefined;
+			const done = (patch: Partial<AttachmentItem>) => {
+				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+				if (ctl.signal.aborted || disposed.current) return;
+				update(key, { status: "done", progress: 1, ...patch });
+			};
+			if (!url) {
+				done({ fileOnly: true });
+				return;
+			}
+			fetch(url, { signal: ctl.signal, credentials: "same-origin" })
+				.then((r) => {
+					if (!r.ok) throw new Error(`HTTP ${r.status}`);
+					return r.blob();
+				})
+				.then((blob) => {
+					const { remaining } = checkBudget(
+						itemsRef.current
+							.filter((i) => i.key !== key)
+							.map((i) => i.image?.inlineBytes ?? 0),
+						0,
+					);
+					return prepareImage(blob, s.name, remaining);
+				})
+				.then((image) => done({ image }))
+				.catch(() => done({ fileOnly: true }));
+		},
+		[update],
+	);
+
+	/** 一项同步来的附件 → 附件条目（同一设备重新挂载时直接带回内联副本）。返回条目与是否要在本机重做内联副本。 */
+	const fromSynced = useCallback(
+		(s: SyncedAttachment): { item: AttachmentItem; prepare: boolean } => {
+			const base = {
+				key: s.key,
+				name: s.name,
+				size: s.size,
+				progress: 1,
+				...(s.inline !== undefined ? { syncInline: s.inline } : {}),
+			};
+			if (s.local) {
+				return s.image
+					? {
+							item: { ...base, status: "done", image: s.image },
+							prepare: false,
+						}
+					: {
+							item: {
+								...base,
+								status: "error",
+								remoteOnly: true,
+								error: t("attachments.onOtherDevice"),
+							},
+							prepare: false,
+						};
+			}
+			const lib = libraryRef.current;
+			const blocked = lib ? !!s.attachment : !!s.libraryFile;
+			const file = s.attachment ?? s.libraryFile;
+			const raster = file ? rasterMime(file.mime) !== null : false;
+			const item: AttachmentItem = {
+				...base,
+				status: blocked ? "error" : "done",
+				...(s.attachment ? { attachment: s.attachment } : {}),
+				...(s.libraryFile ? { libraryFile: s.libraryFile } : {}),
+				...(s.image ? { image: s.image } : {}),
+				fileOnly: !s.inline && raster,
+				...(blocked
+					? {
+							error: t(
+								lib
+									? "attachments.notForAssistant"
+									: "attachments.notForThread",
+							),
+						}
+					: {}),
+			};
+			if (!blocked && s.inline && !s.image && raster) {
+				item.status = "preparing";
+				item.progress = 0;
+				return { item, prepare: true };
+			}
+			return { item, prepare: false };
+		},
+		[t],
+	);
+
+	/**
 	 * 回退带回的附件：`add` 以完成条目加入并插附件占位；去向不符的同 `addUploaded` 标为错误。
 	 * `add` 带 `shared`（系统分享进来的上传）时同 `addUploaded`：不插占位、不记批次。
 	 * `drop`（撤销那次回退）去掉这一批，不删除上传。
@@ -492,6 +638,38 @@ export function useAttachments({
 	 */
 	const applyRestore = useCallback(
 		(op: ComposerRestoreOp) => {
+			if (op.kind === "sync") {
+				// 目标顺序在前（发送时附件编号按条目顺序），本机上传中、出错的条目接在后面；已同步过但不在目标里的摘出
+				const prev = itemsRef.current;
+				const byKey = new Map(prev.map((i) => [i.key, i]));
+				const want = new Set(op.items.map((s) => s.key));
+				const synced = new Set(syncedAttachments(prev).map((s) => s.key));
+				const next: AttachmentItem[] = [];
+				const prepare: [string, SyncedAttachment][] = [];
+				for (const s of op.items) {
+					const cur = byKey.get(s.key);
+					if (cur) {
+						next.push(cur);
+						continue;
+					}
+					const r = fromSynced(s);
+					next.push(r.item);
+					if (r.prepare) prepare.push([s.key, s]);
+				}
+				for (const i of prev) {
+					if (want.has(i.key)) continue;
+					if (synced.has(i.key)) {
+						aborts.current.get(i.key)?.abort();
+						aborts.current.delete(i.key);
+						revokePreview(i);
+					} else next.push(i);
+				}
+				const same =
+					next.length === prev.length && next.every((i, n) => i === prev[n]);
+				if (!same) commit(() => next);
+				for (const [key, s] of prepare) prepareSynced(key, s);
+				return;
+			}
 			if (op.kind === "drop") {
 				commit((prev) => prev.filter((i) => i.restoredTag !== op.tag));
 				return;
@@ -509,7 +687,7 @@ export function useAttachments({
 			}
 			onAddRef.current?.(pushReady(op.items, op.tag));
 		},
-		[commit, pushReady],
+		[commit, pushReady, fromSynced, prepareSynced],
 	);
 
 	const remove = useCallback(

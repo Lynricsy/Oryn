@@ -44,6 +44,8 @@ export type CommandOf<T extends OmpCommandType> = Extract<OmpCommand, { type: T 
 export interface OrynPromptExtras {
 	orynAttachments?: string[];
 	orynFiles?: string[];
+	/** 随消息发出的输入框草稿版本（跨设备同步，见 `state/composer-sync.ts`）：控制面认领后清空草稿、拒绝重复发送。 */
+	orynDraft?: { rev: number; device: string; edited: boolean };
 }
 
 /** rpc-types 的 `RpcResponse` 联合里缺失的应答类型（以 `Rpc*Result` 为准补齐）。 */

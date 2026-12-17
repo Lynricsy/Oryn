@@ -1083,6 +1083,8 @@ export class MockServer {
 		string,
 		Map<string, Schemas["ThreadDraft"]>
 	>();
+	/** 输入框草稿（跨设备同步）：threadId → 主草稿与冲突副本。不模拟发送认领（单设备开发用）。 */
+	private readonly composerDrafts = new Map<string, Schemas["ComposerDraft"]>();
 	private readonly sockets = new Set<MockSocket>();
 	private readonly subs = new Map<MockSocket, Set<string>>();
 	private readonly waiters = new Map<string, (value: Json) => void>();
@@ -3086,6 +3088,71 @@ export class MockServer {
 				return json(
 					t.main ? mockTurnTitles(this.entries.get(tid) ?? []) : { items: [] },
 				);
+		}
+		const composerMatch =
+			/^threads\/([^/]+)\/composer-draft(?:\/conflicts\/([^/]+))?$/.exec(p);
+		if (composerMatch) {
+			const tid = composerMatch[1] ?? "";
+			if (!this.threads.has(tid))
+				return json({ code: "not_found", message: "thread" }, 404);
+			const cur = this.composerDrafts.get(tid) ?? {
+				rev: 0,
+				text: "",
+				state: "",
+				updatedAt: 0,
+				conflicts: [],
+			};
+			if (composerMatch[2] && m === "DELETE") {
+				const id = decodeURIComponent(composerMatch[2]);
+				if (!cur.conflicts.some((c) => c.id === id))
+					return json(
+						{ code: "composer_conflict_not_found", message: "conflict" },
+						404,
+					);
+				this.composerDrafts.set(tid, {
+					...cur,
+					conflicts: cur.conflicts.filter((c) => c.id !== id),
+				});
+				return new Response(null, { status: 204 });
+			}
+			if (m === "GET") return json(cur);
+			if (m === "PUT") {
+				// 同 orynd：基于当前版本才写入；内容相同视同已保存；其余存成该设备的冲突副本
+				const b = (await body()) as Schemas["ComposerDraftInput"];
+				if (b.text === cur.text && b.state === cur.state)
+					return json({ saved: true, draft: cur });
+				if (b.baseRev === cur.rev) {
+					const next = {
+						...cur,
+						rev: cur.rev + 1,
+						text: b.text,
+						state: b.state,
+						device: b.device,
+						updatedAt: Date.now(),
+						conflicts: cur.conflicts.filter(
+							(c) => c.text !== b.text || c.state !== b.state,
+						),
+					};
+					this.composerDrafts.set(tid, next);
+					return json({ saved: true, draft: next });
+				}
+				const next = {
+					...cur,
+					conflicts: [
+						...cur.conflicts.filter((c) => c.device !== b.device),
+						{
+							id: `tcc_${++this.idSeq}`,
+							device: b.device,
+							text: b.text,
+							state: b.state,
+							baseRev: b.baseRev,
+							createdAt: Date.now(),
+						},
+					],
+				};
+				this.composerDrafts.set(tid, next);
+				return json({ saved: false, draft: next });
+			}
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);
 		if (draftsMatch && m === "GET") {

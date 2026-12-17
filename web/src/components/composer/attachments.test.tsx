@@ -16,9 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { AssistantFile, Attachment } from "../../lib/attachments";
+import { encodeSyncState } from "../../lib/composer-sync-state";
 import type * as ImagesLib from "../../lib/images";
 import { ImageBudgetError, type PreparedImage } from "../../lib/images";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
+import { syncedAttachments } from "./attachments-core";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 
 const { upload, del, uploadLib, delLib, prepare, limit } = vi.hoisted(() => ({
@@ -325,6 +327,106 @@ describe("addUploaded（系统分享）", () => {
 		expect(result.current.items).toHaveLength(20);
 		expect(result.current.error).toBe(
 			i18n.t("attachments.tooMany", { max: 20 }),
+		);
+	});
+});
+
+describe("跨设备同步（sync 对齐）", () => {
+	beforeEach(() => {
+		upload.mockReset();
+		del.mockReset().mockResolvedValue(undefined);
+		prepare.mockReset();
+		limit.mockReset().mockReturnValue(GiB);
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	const photo = { ...meta("att_p", "p.png"), mime: "image/png" };
+
+	it("缺的按 key 加入、已同步但不在目标里的摘出（不删上传）、上传中的本机条目保留；只在别的设备上的标错误不发送", async () => {
+		const { result } = renderHook(() => useAttachments({ threadId: "T" }));
+		const pending = deferred<Attachment>();
+		upload.mockReturnValueOnce(pending.promise);
+		act(() =>
+			result.current.addUploaded({ attachments: [meta("att_old", "old.pdf")] }),
+		);
+		await act(() => result.current.addFiles([new File(["x"], "up.pdf")]));
+		const oldKey = result.current.items[0]?.key ?? "";
+		act(() =>
+			result.current.applyRestore({
+				kind: "sync",
+				items: [
+					{
+						key: "att-b-1",
+						name: "d.pdf",
+						size: 3,
+						attachment: meta("att_d", "d.pdf"),
+					},
+					{
+						key: "att-b-2",
+						name: "only-there.png",
+						size: 9,
+						inline: true,
+						local: true,
+					},
+				],
+			}),
+		);
+		expect(result.current.items.map((i) => [i.name, i.status])).toEqual([
+			["d.pdf", "done"],
+			["only-there.png", "error"],
+			["up.pdf", "uploading"],
+		]);
+		expect(result.current.items.some((i) => i.key === oldKey)).toBe(false);
+		expect(del).not.toHaveBeenCalled();
+		expect(result.current.attachmentIds).toEqual(["att_d"]);
+		// 同一份目标再对齐一次不改列表
+		const before = result.current.items;
+		act(() =>
+			result.current.applyRestore({
+				kind: "sync",
+				items: syncedAttachments(before),
+			}),
+		);
+		expect(result.current.items).toBe(before);
+	});
+
+	it("别的设备上内联的图片：按上传内容重做内联副本；做不成时只作文件，但同步出去的仍是「内联」（不来回翻转）", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(() =>
+				Promise.resolve(new Response(new Blob(["png"]), { status: 200 })),
+			),
+		);
+		prepare
+			.mockResolvedValueOnce(img)
+			.mockRejectedValueOnce(new Error("no decode"));
+		const { result } = renderHook(() => useAttachments({ threadId: "T" }));
+		const target = [
+			{
+				key: "att-b-1",
+				name: "p.png",
+				size: 3,
+				attachment: photo,
+				inline: true,
+			},
+			{
+				key: "att-b-2",
+				name: "q.png",
+				size: 3,
+				attachment: { ...photo, id: "att_q" },
+				inline: true,
+			},
+		];
+		act(() => result.current.applyRestore({ kind: "sync", items: target }));
+		expect(result.current.uploading).toBe(true);
+		await waitFor(() => expect(result.current.uploading).toBe(false));
+		expect(result.current.items).toMatchObject([
+			{ key: "att-b-1", status: "done", image: img },
+			{ key: "att-b-2", status: "done", fileOnly: true },
+		]);
+		expect(result.current.contents).toHaveLength(1);
+		expect(encodeSyncState([], syncedAttachments(result.current.items))).toBe(
+			encodeSyncState([], target),
 		);
 	});
 });

@@ -1,6 +1,7 @@
 /**
- * 输入区草稿：按线程存在组件外（只在内存，不落盘）。输入坞跨 compact 断点、切线程都会重新挂载 Composer，
- * 文字、错误行、光标位置不能跟着组件 state 一起丢；各线程各自保留，发送成功后由输入区清空。
+ * 输入区草稿：按线程存在组件外（本地只在内存）。输入坞跨 compact 断点、切线程都会重新挂载 Composer，
+ * 文字、错误行、光标位置、可同步的附件不能跟着组件 state 一起丢；各线程各自保留，发送成功后由输入区清空。
+ * 正文、占位表与附件另经 `state/composer-sync.ts` 跨设备同步（`subscribeComposerContent` 通知它内容变了）。
  * 另记哪些线程的输入区正挂着：异步命令应答落地时据此判断用户是否还在这个线程（重新挂载不算离开）。
  */
 
@@ -9,6 +10,7 @@ import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
 import type { ArtifactSelectionRef } from "../lib/artifacts/prompt";
 import type { AssistantFile, Attachment } from "../lib/attachments";
+import type { SyncedAttachment } from "../lib/composer-sync-state";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
 import { uiStore } from "./ui";
@@ -17,6 +19,11 @@ export interface ComposerDraft {
 	text: string;
 	/** 输入框里占位（折叠的粘贴、密钥、附件、提及）的表：显示文本 → 发送时展开成什么（`lib/composer-tokens.ts`） */
 	tokens: TokenTable;
+	/**
+	 * 附件条上可同步的条目（已上传的、助手对话里只内联的图片）：输入区挂着时随附件列表更新，重新挂载时据此放回附件条；
+	 * 远端草稿落地时由同步模块写入（经 `sync` 恢复操作交给附件列表）。上传中、出错的条目不在这里
+	 */
+	attachments: readonly SyncedAttachment[];
 	/** 上一次提交失败的错误（输入区的错误行）；下一次提交时清掉 */
 	error: unknown;
 	/** 输入区卸载时的选区与焦点，重新挂载后尽力恢复 */
@@ -72,9 +79,12 @@ export function isInFlightDraft(
 	);
 }
 
+const NO_ATTACHMENTS: readonly SyncedAttachment[] = [];
+
 const EMPTY: ComposerDraft = {
 	text: "",
 	tokens: EMPTY_TOKENS,
+	attachments: NO_ATTACHMENTS,
 	error: null,
 	selection: null,
 	editorText: null,
@@ -97,6 +107,7 @@ function isEmptyDraft(d: ComposerDraft): boolean {
 	return (
 		d.text === "" &&
 		d.tokens.length === 0 &&
+		d.attachments.length === 0 &&
 		d.error === null &&
 		d.selection === null &&
 		d.editorText === null &&
@@ -122,6 +133,27 @@ export function patchComposerDraft(
 		return;
 	}
 	drafts.setState({ [threadId]: next });
+}
+
+/**
+ * 订阅「某线程草稿的正文、占位表或附件变了」（跨设备同步据此安排保存）。返回取消订阅。
+ */
+export function subscribeComposerContent(
+	cb: (threadId: string) => void,
+): () => void {
+	return drafts.subscribe((next, prev) => {
+		const ids = new Set([...Object.keys(next), ...Object.keys(prev)]);
+		for (const id of ids) {
+			const a = next[id] ?? EMPTY;
+			const b = prev[id] ?? EMPTY;
+			if (
+				a.text !== b.text ||
+				a.tokens !== b.tokens ||
+				a.attachments !== b.attachments
+			)
+				cb(id);
+		}
+	});
 }
 
 export function useComposerDraft<T>(
@@ -197,11 +229,14 @@ export interface RestoredAttachment {
  * `unsent` 放回发送失败的那批条目（原样、按 key 去重，仍属本草稿）。失败回执可能在输入区卸载（切线程、跨断点）后才到，
  * 所以经这里交给当前或下一次挂上的输入区。附件列表在输入区组件里，挂上后按顺序取走。
  * `add` 带 `shared`：系统分享进来、尚未绑定的上传（M52）——不插附件占位，移除时同普通上传一样删掉。
+ * `sync`：附件条对齐到这份可同步列表（重新挂载放回、远端草稿落地、冲突副本插入 / 替换）：缺的按 key 加入，
+ * 已同步过但不在列表里的摘出（不删除上传），上传中与出错的本机条目不动。
  */
 export type ComposerRestoreOp =
 	| { kind: "add"; tag: string; items: RestoredAttachment[]; shared?: boolean }
 	| { kind: "drop"; tag: string }
-	| { kind: "unsent"; items: readonly AttachmentItem[] };
+	| { kind: "unsent"; items: readonly AttachmentItem[] }
+	| { kind: "sync"; items: readonly SyncedAttachment[] };
 
 const pendingRestores = createStore<Record<string, ComposerRestoreOp[]>>(
 	() => ({}),

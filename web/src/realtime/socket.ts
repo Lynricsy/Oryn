@@ -334,6 +334,29 @@ export class RealtimeClient {
 		for (const cb of [...this.composerListeners]) cb();
 	}
 
+	/** 输入框草稿同步的监听者：收到 `composer.draft` 时带上消息，每次连接建立时以 null 调用（重取全部在同步的线程）。 */
+	private readonly composerDraftListeners = new Set<
+		(msg: Extract<WsServerMessage, { type: "composer.draft" }> | null) => void
+	>();
+
+	/** 订阅「某线程的输入框草稿或冲突副本变了」；连接（重新）建立时以 null 通知。返回取消订阅。 */
+	onComposerDraft(
+		cb: (
+			msg: Extract<WsServerMessage, { type: "composer.draft" }> | null,
+		) => void,
+	): () => void {
+		this.composerDraftListeners.add(cb);
+		return () => {
+			this.composerDraftListeners.delete(cb);
+		};
+	}
+
+	private emitComposerDraft(
+		msg: Extract<WsServerMessage, { type: "composer.draft" }> | null,
+	) {
+		for (const cb of [...this.composerDraftListeners]) cb(msg);
+	}
+
 	/** 跨 Bot「等你的」的监听者（M48）：收到 `attention.changed`（服务端节流 1 秒）与每次连接建立时调用。 */
 	private readonly attentionListeners = new Set<() => void>();
 
@@ -1034,6 +1057,7 @@ export class RealtimeClient {
 				this.emitRoomsChanged(null);
 				this.emitAssistantGateChanged();
 				this.emitComposerChanged();
+				this.emitComposerDraft(null);
 				this.emitAttentionChanged();
 				this.emitWorkItemsChanged(null);
 				this.emitMainTurnTitle(null, null);
@@ -1517,6 +1541,9 @@ export class RealtimeClient {
 				return;
 			case "composer.changed":
 				this.emitComposerChanged();
+				return;
+			case "composer.draft":
+				this.emitComposerDraft(msg);
 				return;
 			case "attention.changed":
 				this.emitAttentionChanged();

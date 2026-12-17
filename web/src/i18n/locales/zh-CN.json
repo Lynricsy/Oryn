@@ -721,6 +721,16 @@
 		"coordinatorUnavailable": "协调对话里不能用「{{name}}」",
 		"quoting": "引用：",
 		"removeQuote": "移除引用",
+		"sync": {
+			"tooLarge": "这份草稿太大，不再跨设备同步（本机照常可用）",
+			"conflictTitle": "另一台设备有一份不同的草稿",
+			"conflictTitleSelf": "这台设备有一份没能同步的草稿",
+			"conflictHint": "两边都改了草稿。选择把它放在哪里，不会自动合并",
+			"empty": "（空草稿）",
+			"insert": "插到光标处",
+			"replace": "替换当前",
+			"dismiss": "丢弃"
+		},
 		"prediction": "预测的下一条消息：{{text}}。按 Tab 或 → 插入。",
 		"predictionCycle": "按 Tab 换下一条预测"
 	},
@@ -2051,6 +2061,7 @@
 		"managed_by_oryn_raw": "该操作由 Oryn 管理，不能直接发给 agent。服务端原文：{{raw}}",
 		"use_oryn_fork": "请使用 Oryn 的分叉功能",
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
+		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
 		"orb_unavailable": "orb 不可用",
 		"disconnected": "未连接到服务器",
 		"timeout": "请求超时",
@@ -6205,6 +6216,7 @@
 		"waitUpload": "附件仍在上传，请稍候再发送",
 		"notForAssistant": "系统分享的附件只能发给普通线程",
 		"notForThread": "助手文件库里的文件只能发给全局助手、Bot 与 Space 对话",
+		"onOtherDevice": "这张图片只在另一台设备上（没有上传），从这里发送时不会带上",
 		"inMessage": "消息附件",
 		"title": "附件",
 		"empty": "这个线程还没有附件",
