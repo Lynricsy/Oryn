@@ -16,7 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { AssistantFile, Attachment } from "../../lib/attachments";
-import { encodeSyncState } from "../../lib/composer-sync-state";
+import {
+	decodeSyncState,
+	encodeSyncState,
+} from "../../lib/composer-sync-state";
 import type * as ImagesLib from "../../lib/images";
 import { ImageBudgetError, type PreparedImage } from "../../lib/images";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
@@ -388,6 +391,49 @@ describe("跨设备同步（sync 对齐）", () => {
 			}),
 		);
 		expect(result.current.items).toBe(before);
+	});
+
+	it("回退带回的旧消息附件经草稿同步（重新挂载或另一台设备）后移除：只摘出，不删除上传；别处同步来的上传同样不删", () => {
+		const first = renderHook(() =>
+			useAttachments({ threadId: "T", onAdd: () => undefined }),
+		);
+		act(() =>
+			first.result.current.applyRestore({
+				kind: "add",
+				tag: "rw1",
+				items: [
+					{ name: "old.pdf", size: 3, attachment: meta("att_old", "old.pdf") },
+				],
+			}),
+		);
+		const state = encodeSyncState(
+			[],
+			syncedAttachments(first.result.current.items),
+		);
+		first.unmount();
+		expect(decodeSyncState(state).attachments[0]?.restoredTag).toBe("rw1");
+
+		// 经服务端的 state 到了另一台设备（或本机重新挂载），再加上一项别的设备刚上传、还没发出的附件
+		const items = [
+			...decodeSyncState(state).attachments,
+			{
+				key: "att-b-9",
+				name: "new.pdf",
+				size: 3,
+				attachment: meta("att_new", "new.pdf"),
+			},
+		];
+		const second = renderHook(() => useAttachments({ threadId: "T" }));
+		act(() => second.result.current.applyRestore({ kind: "sync", items }));
+		expect(second.result.current.attachmentIds).toEqual(["att_old", "att_new"]);
+		// 原样同步回去（回退标记不丢，也不来回改写）
+		expect(
+			encodeSyncState([], syncedAttachments(second.result.current.items)),
+		).toBe(encodeSyncState([], items));
+		for (const it of [...second.result.current.items])
+			act(() => second.result.current.remove(it.key));
+		expect(second.result.current.items).toEqual([]);
+		expect(del).not.toHaveBeenCalled();
 	});
 
 	it("别的设备上内联的图片：按上传内容重做内联副本；做不成时只作文件，但同步出去的仍是「内联」（不来回翻转）", async () => {

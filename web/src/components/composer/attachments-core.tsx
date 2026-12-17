@@ -74,6 +74,11 @@ export interface AttachmentItem {
 	syncInline?: boolean;
 	/** 只在另一台设备上的条目（那边只内联、没上传）：显示为错误条目，不随消息发送。 */
 	remoteOnly?: boolean;
+	/**
+	 * 从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）：上传不是本页做的，可能属于已发出的消息或另一份草稿，
+	 * 移除时只摘出、不删除（没发出去的上传服务端 24 小时后清理）。不同步出去。
+	 */
+	borrowed?: boolean;
 }
 
 /**
@@ -86,7 +91,12 @@ export function syncedAttachments(
 	const out: SyncedAttachment[] = [];
 	for (const it of items) {
 		const inline = it.syncInline ?? (it.image ? true : undefined);
-		const base = { key: it.key, name: it.name, size: it.size };
+		const base = {
+			key: it.key,
+			name: it.name,
+			size: it.size,
+			...(it.restoredTag !== undefined ? { restoredTag: it.restoredTag } : {}),
+		};
 		if (it.remoteOnly) {
 			out.push({ ...base, inline, local: true });
 			continue;
@@ -146,9 +156,12 @@ function revokePreview(item: Pick<AttachmentItem, "previewUrl"> | undefined) {
 		URL.revokeObjectURL(item.previewUrl);
 }
 
-/** 已上传但不再发送：尽力删除（未随消息发出的上传服务端 24h 后也会清理）。回退带回的旧消息附件不删。 */
+/**
+ * 已上传但不再发送：尽力删除（未随消息发出的上传服务端 24h 后也会清理）。回退带回的旧消息附件、从草稿同步来的
+ * 条目（上传不是本页做的）不删。
+ */
 function discard(item: AttachmentItem) {
-	if (item.restoredTag !== undefined) return;
+	if (item.restoredTag !== undefined || item.borrowed) return;
 	if (item.attachment)
 		void deleteAttachment(item.attachment.id).catch(() => undefined);
 	if (item.libraryFile)
@@ -581,7 +594,9 @@ export function useAttachments({
 				name: s.name,
 				size: s.size,
 				progress: 1,
+				borrowed: true,
 				...(s.inline !== undefined ? { syncInline: s.inline } : {}),
+				...(s.restoredTag !== undefined ? { restoredTag: s.restoredTag } : {}),
 			};
 			if (s.local) {
 				return s.image

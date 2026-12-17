@@ -20,6 +20,8 @@ export interface SyncedAttachment {
 	inline?: boolean;
 	/** 只在来源设备上（没有上传，别的设备发不出去）。 */
 	local?: boolean;
+	/** 回退带回的旧消息附件（附件条目的批次标记）：属于已发出的消息，任何设备移除时都不能删除上传。 */
+	restoredTag?: string;
 	/** 仅本机内存：同一设备重新挂载输入区时直接复用，不编码进 state。 */
 	image?: PreparedImage;
 }
