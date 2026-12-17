@@ -6522,11 +6522,18 @@ host_activity_set({ path: string, title: string } | null)
 
 ### 公开分享页的预览
 
-- `GET /s/<slug>` 的 HTML 在 `</head>` 前注入 `og:type = website`、`og:site_name = Oryn`、`og:title`、`og:description`、`og:url`（分享地址）、`og:image`（`<public_url>/s/<slug>/card.png?v=<摘要>`，查询串只为让抓取方在内容变化后换图）、`og:image:width = 1200`、`og:image:height = 630`、`twitter:card = summary_large_image`，属性值做 HTML 转义。标题是 `publicTitle`（快照取创建时的标题，去掉 Nerd 字形图标），描述是固定文案加 agent 名（`A conversation with <名字>, shared from Oryn.`，没设名字时 `A conversation shared from Oryn.`），不含对话正文。转给 SPA 时去掉条件请求与 `Range` 头，响应去掉 SPA 的 `ETag`，仍是 `no-store`。
+- `GET /s/<slug>` 的 HTML 在 `</head>` 前注入 `og:type = website`、`og:site_name = Oryn`、`og:title`、`og:description`、`og:url`（分享地址）、`og:image`（`<public_url>/s/<slug>/card.png?v=<摘要>`，查询串只为让抓取方在内容变化后换图）、`og:image:type = image/png`、`og:image:width = 1200`、`og:image:height = 630`、`og:image:alt`（同标题）、`twitter:card = summary_large_image`，属性值做 HTML 转义；`<title>` 换成 `<标题> · Oryn`。标题是 `publicTitle`（快照取创建时的标题，去掉 Nerd 字形图标），描述是固定文案加 agent 名（`A conversation with <名字>, shared from Oryn.`，没设名字时 `A conversation shared from Oryn.`），不含对话正文。转给 SPA 时去掉条件请求与 `Range` 头，响应去掉 SPA 的 `ETag`，仍是 `no-store`。
 - `GET|HEAD /s/<slug>/card.png`：1200×630 PNG。分享不存在或已撤销 → 404。`ETag` 是标题、标题卡图标与代码、线程色、agent 身份（快照取创建时固化的身份）与版式版本的摘要，`If-None-Match` 命中回 304；`Cache-Control: public, max-age=1800`。
-- 卡片由 `internal/artifacts/render` 的自带 HTML 作业（`render.Job.HTML`）渲染内嵌模板：代理只在作业根回这段 HTML，CSP 只放行内联样式与 `data:` 图片（agent 头像），不加载任何外部资源。
-- 每个（slug，摘要）只渲染一次，结果落盘 `<data_dir>/share-cards/<slug>-<摘要>.png`（换摘要时删旧文件，撤销时删，启动时清掉不对应活跃分享的）；全局同时只跑一个渲染，拿不到名额不排队；渲染器不可用、超时（15 秒）或正忙时回内嵌的固定品牌图并标 `Cache-Control: no-store`、不带 `ETag`。
+- 卡片由 `internal/artifacts/render` 的自带 HTML 作业（`render.Job.HTML`）渲染内嵌模板：代理只在作业根回这段 HTML，CSP 只放行内联样式、`data:` 图片（agent 头像、发布页缩略图）与 `data:` 字体（字标的 Fraunces 子集与正文的 Mona Sans，随二进制内嵌），不加载任何外部资源。
+- 每个（slug，摘要）只渲染一次，结果落盘 `<data_dir>/share-cards/<slug>-<摘要>.png`（换摘要时删旧文件，撤销时删，启动时清掉不对应活跃分享的）；全进程同时只跑一个卡片渲染（线程分享与发布页共用名额），拿不到名额不排队；渲染器不可用、超时（15 秒）或正忙时回内嵌的固定品牌图并标 `Cache-Control: no-store`、不带 `ETag`。
 - `X-Robots-Tag: noindex, nofollow` 不变（页面与卡片都带）。
+
+### 发布页的预览
+
+- 发布页（`p-<slug>.<portal_domain>` 或 `<public_url>/p/<slug>/`）的每个 HTML 页面（含查看器页与画布概览页）在 noindex meta 之后补上页面自己没声明的元素（只扫 `<body>` 之前）：没有 `<title>` 时补 `<title><artifact 标题></title>`；没有 rel 以 `icon` 结尾的 `<link>` 时补 `<link rel="icon" href="<发布根>_oryn/icon.svg">` 与 `<link rel="apple-touch-icon" href="<发布根>_oryn/icon.png">`；`og:type` / `og:site_name`（两者都没有时）、`og:title`（artifact 标题）、`og:description`（`<类型> published with Oryn.`，页面有 `description` 时不补）、`og:image`（`<发布根>_oryn/card.png?v=<摘要>`，带尺寸与 alt）、`twitter:card`（页面自己有时不补）。发布根不带授权段，空标题记作 `Untitled`。
+- `GET|HEAD <发布根>_oryn/icon.svg|icon.png`：Oryn 图标（Web 构建产物的 `favicon.svg` / `apple-touch-icon.png`），`Cache-Control: public, max-age=86400`。
+- `GET|HEAD <发布根>_oryn/card.png`：1200×630 PNG。公开发布画上标题、类型（Web page / Canvas / Document / Slides / Spreadsheet / PDF）与发布版本（没有时取更早版本）的缩略图，缓存规则同线程分享卡片，落盘 `<data_dir>/artifacts/cards/<slug>-<摘要>.png`；摘要含缩略图文件名，缩略图出来后换图。访问码与私有发布只回品牌图（`no-store`），不透露标题与内容。发布记录不存在 → 「已不在线上」页并删掉落盘的卡片。
+- 图标与卡片在访问门之前处理。访问码页带 Oryn 图标与固定的 `og:title = Protected page · Oryn`、品牌卡片，CSP 另放行 `img-src 'self'`。
 
 ### PWA
 

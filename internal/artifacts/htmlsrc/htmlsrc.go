@@ -121,6 +121,49 @@ func InsertionPoint(src []byte) int {
 	return pos
 }
 
+// HeadFacts 是页面自己声明的、与链接预览有关的元素（发布页据此只补缺的那些）。
+type HeadFacts struct {
+	// Title：有 <title>；Icon：有 rel 含 icon 的 <link>（icon、shortcut icon、apple-touch-icon…）。
+	Title, Icon bool
+	// Meta 是 <meta> 的 property 与 name（小写），如 og:title、twitter:card、description。
+	Meta map[string]bool
+}
+
+// Head 扫描 src 到 <body> 起始标签为止，返回其中的 HeadFacts。
+func Head(src []byte) HeadFacts {
+	f := HeadFacts{Meta: map[string]bool{}}
+	scan(src, func(t token, z *html.Tokenizer) bool {
+		if !isStart(t.typ) {
+			return true
+		}
+		switch t.name {
+		case "body":
+			return false
+		case "title":
+			f.Title = true
+		case "link", "meta":
+			for {
+				k, v, more := z.TagAttr()
+				switch key := string(k); {
+				case t.name == "link" && key == "rel":
+					for _, rel := range strings.Fields(strings.ToLower(string(v))) {
+						if strings.HasSuffix(rel, "icon") {
+							f.Icon = true
+						}
+					}
+				case t.name == "meta" && (key == "property" || key == "name"):
+					f.Meta[strings.ToLower(strings.TrimSpace(string(v)))] = true
+				}
+				if !more {
+					break
+				}
+			}
+		}
+		return true
+	})
+	return f
+}
+
 // StartTagAt 返回恰好从 offset 开始的起始标签。
 func StartTagAt(src []byte, offset int) (Tag, bool) {
 	var out Tag

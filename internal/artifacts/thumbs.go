@@ -71,12 +71,13 @@ type thumbCall struct {
 }
 
 // UseRenderer 接上控制面渲染器：开启缩略图（新版本后延迟入队，后台一个 worker 逐个渲染，直到 ctx 结束）、
-// render.png 与 screenshot_artifact。只调用一次，在开始服务请求之前。
+// render.png、screenshot_artifact 与发布页的预览卡片。只调用一次，在开始服务请求之前。
 func (s *Service) UseRenderer(ctx context.Context, r Renderer) {
 	th := &s.thumbs
 	th.mu.Lock()
 	th.r = r
 	th.mu.Unlock()
+	s.useCards(ctx, r)
 	s.OnVersion(s.scheduleThumb)
 	go s.thumbWorker(ctx)
 }

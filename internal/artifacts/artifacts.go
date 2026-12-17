@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ogcard"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -300,6 +301,8 @@ type Service struct {
 	live liveSet
 	// thumbs 是缩略图队列与渲染器（thumbs.go）。
 	thumbs thumbs
+	// cards 是发布页预览卡片的落盘缓存（card.go，UseRenderer 装配；nil = 一律回品牌图）。
+	cards *ogcard.Cache
 	// versionHooks 是新版本监听者（OnVersion）。
 	versionMu    sync.Mutex
 	versionHooks []func(id string, n int)

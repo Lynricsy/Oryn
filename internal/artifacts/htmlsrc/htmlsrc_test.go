@@ -150,3 +150,16 @@ func TestFindAnchor(t *testing.T) {
 	_, ok = FindAnchor(src, "p", "", second)
 	assert.False(t, ok)
 }
+
+// Head 只看 <body> 之前：rel 里任一以 icon 结尾的词算图标，meta 的 property / name 小写收录；body 里的同名元素不算。
+func TestHead(t *testing.T) {
+	f := Head([]byte(`<!doctype html><head><link rel="Apple-Touch-Icon" href="a.png"><meta property="OG:Image" content="x">` +
+		`<meta name="twitter:card" content="summary"></head><body><title>svg</title><meta property="og:title" content="y"></body>`))
+	assert.False(t, f.Title, "body 里的 <title> 不算")
+	assert.True(t, f.Icon)
+	assert.Equal(t, map[string]bool{"og:image": true, "twitter:card": true}, f.Meta)
+
+	f = Head([]byte(`<title>t</title><link rel="stylesheet" href="s.css"><p>x</p>`))
+	assert.True(t, f.Title)
+	assert.False(t, f.Icon, "stylesheet 不是图标")
+}
