@@ -160,11 +160,11 @@ func (p *proxy) content(w http.ResponseWriter, r *http.Request) {
 	p.site.ServeRender(w, r, j.target, "/"+rest)
 }
 
-// serveFixed 提供自带 HTML 作业的那一段 HTML（只有作业根）。CSP 不放行脚本与任何网络加载，只许内联样式与
-// data: 图片（卡片里的头像），所以页面渲染时不会再经代理发出请求。
+// serveFixed 提供自带 HTML 作业的那一段 HTML（只有作业根）。CSP 不放行脚本与任何网络加载，只许内联样式、
+// data: 图片（卡片里的头像与缩略图）与 data: 字体（卡片内嵌的字标与正文字体），所以页面渲染时不会再经代理发出请求。
 func serveFixed(w http.ResponseWriter, r *http.Request, rest string, body []byte) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	if rest != "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {

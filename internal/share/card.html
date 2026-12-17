@@ -2,40 +2,64 @@
 <html>
 <head>
 <meta charset="utf-8">
+<style>{{.Fonts}}</style>
 <style>
 *{box-sizing:border-box;margin:0}
 html,body{width:1200px;height:630px;overflow:hidden}
-body{font-family:system-ui,"Noto Sans","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;color:#18181b;
-  background:linear-gradient(135deg,oklch(0.985 0.012 var(--h)) 0%,oklch(0.93 var(--c) var(--h)) 100%);
-  display:flex;flex-direction:column;padding:64px 80px 60px 96px;position:relative}
-.bar{position:absolute;left:0;top:0;bottom:0;width:20px;background:oklch(0.62 calc(var(--c) * 3) var(--h))}
-.brand{display:flex;align-items:center;gap:16px;color:#18181b}
-.brand svg{width:48px;height:48px}
-.brand span{font-size:32px;font-weight:650;letter-spacing:-0.01em}
-.main{flex:1;display:flex;align-items:center;gap:44px;min-height:0}
-.icon{flex:none;width:148px;height:148px;border-radius:36px;display:flex;align-items:center;justify-content:center;
-  font-size:88px;line-height:1;background:oklch(1 0 0 / 0.7);box-shadow:0 2px 12px oklch(0.4 0.05 var(--h) / 0.12);
+body{--accent:oklch(0.6 calc(var(--c) * 3.2) var(--h));--ink:#121216;--muted:#5d5d68;
+  font-family:"Mona Sans",system-ui,"Noto Sans","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);
+  background:oklch(0.975 calc(var(--c) * 0.6) var(--h));position:relative;-webkit-font-smoothing:antialiased}
+/* 背景：两团柔光、一层淡点阵（向左下渐隐） */
+.glow{position:absolute;border-radius:50%;filter:blur(90px)}
+.g1{width:720px;height:620px;right:-200px;top:-260px;background:oklch(0.86 calc(var(--c) * 2.2) var(--h) / 0.7)}
+.g2{width:560px;height:460px;left:-180px;bottom:-280px;background:oklch(0.9 calc(var(--c) * 1.8) calc(var(--h) + 40) / 0.65)}
+.mark{position:absolute;right:-70px;bottom:-120px;width:470px;height:470px;color:oklch(0.4 calc(var(--c) * 2) var(--h) / 0.06)}
+.dots{position:absolute;inset:0;background-image:radial-gradient(oklch(0.45 0.02 var(--h) / 0.16) 1.4px,transparent 1.6px);
+  background-size:28px 28px;-webkit-mask-image:linear-gradient(200deg,#000 0%,transparent 55%)}
+.frame{position:absolute;inset:0;padding:64px 80px 60px;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:12px}
+.brand svg{width:38px;height:38px}
+/* 字标同 web 的 .wordmark：Fraunces opsz 72、字重 500 */
+.brand span{font-family:"Oryn Wordmark",Georgia,serif;font-size:38px;font-weight:500;letter-spacing:-0.01em;line-height:1}
+.pill{display:flex;align-items:center;gap:10px;padding:11px 20px 11px 16px;border-radius:999px;font-size:22px;font-weight:560;color:#34343c;
+  background:oklch(1 0 0 / 0.72);box-shadow:inset 0 0 0 1px oklch(0.3 0.02 var(--h) / 0.1),0 1px 2px oklch(0.3 0.02 var(--h) / 0.06)}
+.pill svg{width:24px;height:24px;color:var(--accent)}
+.main{flex:1;display:flex;align-items:center;gap:44px;min-height:0;padding-right:40px}
+.icon{flex:none;width:144px;height:144px;border-radius:38px;display:flex;align-items:center;justify-content:center;
+  font-size:84px;line-height:1;background:linear-gradient(160deg,oklch(1 0 0 / 0.95),oklch(1 0 0 / 0.7));
+  box-shadow:inset 0 0 0 1px oklch(0.3 0.02 var(--h) / 0.08),0 18px 40px -16px oklch(0.35 0.06 var(--h) / 0.35);
   font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",system-ui,sans-serif}
-.text{min-width:0;display:flex;flex-direction:column;gap:18px}
-.code{align-self:flex-start;font:600 24px/1 ui-monospace,"JetBrains Mono","DejaVu Sans Mono",monospace;letter-spacing:0.04em;
-  padding:10px 16px;border-radius:12px;color:oklch(0.38 calc(var(--c) * 2.5) var(--h));background:oklch(0.62 calc(var(--c) * 3) var(--h) / 0.14)}
-.title{font-size:64px;font-weight:720;line-height:1.15;letter-spacing:-0.02em;display:-webkit-box;-webkit-box-orient:vertical;
-  -webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
-.who{display:flex;align-items:center;gap:20px}
-.avatar{flex:none;width:64px;height:64px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;
-  font-size:34px;font-weight:650;color:#fff;background:oklch(0.55 calc(var(--c) * 3) var(--h))}
-.avatar.glyph{background:oklch(1 0 0 / 0.75);color:#18181b}
+.text{min-width:0;display:flex;flex-direction:column;gap:20px}
+.code{align-self:flex-start;font:650 22px/1 ui-monospace,"JetBrains Mono","DejaVu Sans Mono",monospace;letter-spacing:0.06em;
+  padding:9px 14px;border-radius:10px;color:oklch(0.36 calc(var(--c) * 2.6) var(--h));background:oklch(0.62 calc(var(--c) * 3) var(--h) / 0.13);
+  box-shadow:inset 0 0 0 1px oklch(0.5 calc(var(--c) * 3) var(--h) / 0.14)}
+.title{font-size:66px;font-weight:740;line-height:1.12;letter-spacing:-0.028em;display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;text-wrap:balance}
+footer{display:flex;align-items:center;justify-content:space-between}
+.who{display:flex;align-items:center;gap:18px}
+.avatar{flex:none;width:60px;height:60px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;
+  font-size:30px;font-weight:650;color:#fff;background:linear-gradient(150deg,oklch(0.66 calc(var(--c) * 3.2) var(--h)),oklch(0.5 calc(var(--c) * 3.2) var(--h)));
+  box-shadow:0 0 0 4px oklch(1 0 0 / 0.8),0 8px 20px -8px oklch(0.35 0.06 var(--h) / 0.4)}
+.avatar.glyph{background:#fff;color:var(--ink);font-family:"Noto Color Emoji","Apple Color Emoji",system-ui,sans-serif}
 .avatar img{width:100%;height:100%;object-fit:cover}
-.name{font-size:30px;font-weight:620}
-.note{font-size:24px;color:#52525b}
+.name{font-size:28px;font-weight:650;letter-spacing:-0.01em}
+.note{font-size:21px;color:var(--muted);margin-top:2px}
 </style>
 </head>
 <body style="--h:{{.Hue}};--c:{{.Chroma}}">
-<div class="bar"></div>
+<div class="glow g1"></div>
+<div class="glow g2"></div>
+<div class="dots"></div>
+<svg class="mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M20.1 4.52A12 12 0 1 0 20.1 27.48Z"/><path d="M24.5 4H25.9A1.1 1.1 0 0 1 27 5.1V26.9A1.1 1.1 0 0 1 25.9 28H24.5A1.1 1.1 0 0 1 23.4 26.9V5.1A1.1 1.1 0 0 1 24.5 4Z"/></svg>
+<div class="frame">
+<header>
 <div class="brand">
 <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M20.1 4.52A12 12 0 1 0 20.1 27.48Z"/><path d="M24.5 4H25.9A1.1 1.1 0 0 1 27 5.1V26.9A1.1 1.1 0 0 1 25.9 28H24.5A1.1 1.1 0 0 1 23.4 26.9V5.1A1.1 1.1 0 0 1 24.5 4Z"/></svg>
 <span>Oryn</span>
 </div>
+<div class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>Shared conversation</div>
+</header>
 <div class="main">
 {{- if .Icon}}
 <div class="icon">{{.Icon}}</div>
@@ -47,6 +71,7 @@ body{font-family:system-ui,"Noto Sans","Noto Sans CJK SC","PingFang SC","Microso
 <div class="title">{{.Title}}</div>
 </div>
 </div>
+<footer>
 <div class="who">
 {{- if .AvatarImage}}
 <div class="avatar"><img src="{{.AvatarImage}}" alt=""></div>
@@ -57,8 +82,10 @@ body{font-family:system-ui,"Noto Sans","Noto Sans CJK SC","PingFang SC","Microso
 {{- end}}
 <div>
 <div class="name">{{.Name}}</div>
-<div class="note">Shared conversation</div>
+<div class="note">Conversation on Oryn</div>
 </div>
+</div>
+</footer>
 </div>
 </body>
 </html>

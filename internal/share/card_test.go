@@ -93,6 +93,8 @@ func TestPagePreviewMeta(t *testing.T) {
 	assert.Contains(t, body, `<meta property="og:description" content="A conversation with Fox &amp; &#34;Co&#34;, shared from Oryn.">`)
 	assert.Contains(t, body, `<meta property="og:url" content="https://oryn.example.com/s/`+sh.Slug+`">`)
 	assert.Contains(t, body, `<meta property="og:site_name" content="Oryn">`)
+	assert.Contains(t, body, `<title>🔧 LOGIN: Fix &lt;script&gt;&#34;&amp;&#39; · Oryn</title>`, "只读 <title> 的抓取方也看到分享标题")
+	assert.NotContains(t, body, "<title>Oryn</title>")
 	assert.Contains(t, body, `<meta name="twitter:card" content="summary_large_image">`)
 	assert.Regexp(t, `<meta property="og:image" content="https://oryn\.example\.com/s/`+sh.Slug+`/card\.png\?v=[0-9a-f]{32}">`, body)
 	assert.NotContains(t, body, "<script>")
