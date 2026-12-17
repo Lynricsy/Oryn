@@ -5397,6 +5397,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
 - **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`。格式不对 → `invalid_frame`。
 - **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
+- **助手**：经 `oryn` 调这 3 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。
 - **WS**：`composer.draft {threadId, rev, device?, cause}`（`WsServerComposerDraft`）只发给该线程的私有订阅者（公开分享连接收不到）。`cause`：`saved`、`conflict`、`sent`、`restored`、`dismissed`。客户端据此重取 `GET composer-draft`（自己保存写入的 `saved` 跳过），WS 每次重新 open 后重取全部在同步的线程。
 
 **Web**：

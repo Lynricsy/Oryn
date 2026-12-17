@@ -393,9 +393,7 @@ describe("跨设备同步（sync 对齐）", () => {
 	it("别的设备上内联的图片：按上传内容重做内联副本；做不成时只作文件，但同步出去的仍是「内联」（不来回翻转）", async () => {
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(() =>
-				Promise.resolve(new Response(new Blob(["png"]), { status: 200 })),
-			),
+			vi.fn(() => Promise.resolve(new Response("png", { status: 200 }))),
 		);
 		prepare
 			.mockResolvedValueOnce(img)
