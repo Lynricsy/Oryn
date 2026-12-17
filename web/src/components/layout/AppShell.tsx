@@ -20,7 +20,7 @@
  * 连接状态写到 `<html data-conn>`（验收观察面）。左侧玻璃侧栏贴着屏幕左缘，左两角与屏幕圆角同心（`.dc-*`）。
  * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
  */
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
 	Suspense,
@@ -44,7 +44,7 @@ import { useIntakeTargetsSync } from "../../api/intake-queries";
 import { useLanguageSync } from "../../api/language-queries";
 import { useRealtimeProjectLinksSync } from "../../api/project-links-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
-import { useMe } from "../../api/queries";
+import { qk, useMe } from "../../api/queries";
 import { useRealtimeRecapSync } from "../../api/recap-queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
 import { useRealtimeRoomsSync } from "../../api/room-queries";
@@ -86,6 +86,7 @@ import {
 	useConnection,
 	useIndex,
 } from "../../state/stores";
+import { THEME_EVENT } from "../../state/theme";
 import { showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
@@ -213,6 +214,7 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 
 function useHostBridge() {
 	const { t, i18n } = useTranslation();
+	const qc = useQueryClient();
 	const tRef = useRef(t);
 	tRef.current = t;
 	// 移动壳：系统栏跟随页面底色
@@ -226,12 +228,29 @@ function useHostBridge() {
 		if (host.kind !== "tauri") return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let last = "";
+		// 托盘面板的分组只交给 bridge ≥ 19 的桌面壳（旧壳不认识 panel，照旧只读计数与 items）
+		const panel =
+			host.desktop !== null && (window.__ORYN_HOST__?.bridge ?? 0) >= 19;
+		const projectsHash = hashKey(qk.projects);
 		const push = () => {
 			clearTimeout(timer);
 			timer = setTimeout(() => {
+				const root = document.documentElement;
+				// 项目名取已在缓存里的列表（侧栏会加载它），这里不单独发请求
+				const projects =
+					qc.getQueryData<{ projects: { id: string; name: string }[] }>(
+						qk.projects,
+					)?.projects ?? [];
 				const status = computeHostStatus(
 					Object.values(indexStore.getState().threads),
 					tRef.current("thread.untitled"),
+					panel
+						? {
+								projects: new Map(projects.map((p) => [p.id, p.name])),
+								theme: root.dataset.theme === "dark" ? "dark" : "light",
+								accent: root.dataset.accent ?? "teal",
+							}
+						: undefined,
 				);
 				const key = JSON.stringify(status);
 				if (key === last) return;
@@ -244,14 +263,23 @@ function useHostBridge() {
 			push();
 		};
 		const offIndex = indexStore.subscribe(push);
+		const offProjects = panel
+			? qc.getQueryCache().subscribe((e) => {
+					if (e.type === "updated" && e.query.queryHash === projectsHash)
+						push();
+				})
+			: () => {};
+		if (panel) window.addEventListener(THEME_EVENT, push);
 		i18n.on("languageChanged", onLanguage);
 		push();
 		return () => {
 			clearTimeout(timer);
 			offIndex();
+			offProjects();
+			window.removeEventListener(THEME_EVENT, push);
 			i18n.off("languageChanged", onLanguage);
 		};
-	}, [i18n]);
+	}, [i18n, qc]);
 }
 
 /**

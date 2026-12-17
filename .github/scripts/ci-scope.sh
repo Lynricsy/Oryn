@@ -57,6 +57,9 @@ web_tauri=('web/src-tauri/plugins/oryn-mobile/fixtures/*')
 launcher=(
 	'web/src/launcher/*'
 	web/launcher.html
+	web/tray.html
+	'web/src/tray/*'
+	web/src/lib/float-surface.ts
 	web/public/webview-check.js
 	web/src/lib/host.ts
 	web/src/lib/host-chrome.ts
@@ -89,6 +92,10 @@ desktop_only=(
 	web/src-tauri/tauri.windows.conf.json
 	web/src-tauri/Info.macos.plist
 	web/src-tauri/src/localagent.rs
+	web/src-tauri/src/quick.rs
+	web/src-tauri/src/floating.rs
+	web/src-tauri/src/traypanel.rs
+	web/src-tauri/capabilities/tray-panel.json
 	'web/src-tauri/linux/*'
 	'web/src-tauri/windows/*'
 	web/src-tauri/capabilities/launcher-desktop.json

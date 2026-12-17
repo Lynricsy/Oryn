@@ -293,7 +293,10 @@ export default defineConfig(({ mode }) => ({
 			? {
 					outDir: "dist-launcher",
 					emptyOutDir: true,
-					rolldownOptions: { input: "launcher.html" },
+					// 托盘面板（Windows / macOS，src/tray）与连接页一起内置
+					rolldownOptions: {
+						input: { launcher: "launcher.html", tray: "tray.html" },
+					},
 				}
 			: {
 					// 超过 500KB 的只有按需加载的分块：mermaid 子图（elk、cytoscape 等）与文件预览的解码器，
