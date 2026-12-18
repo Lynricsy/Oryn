@@ -255,7 +255,10 @@ function Meta({ result, running }: ToolRenderProps): ReactNode {
 		return (
 			<span className="tv-meta-err">{t("toolRender.webSearch.noResults")}</span>
 		);
-	const hosts = [...new Set(view.sources.map((s) => s.host).filter(Boolean))];
+	// 每个站点取第一条来源的原始地址：标记按显示主机去重，图标按地址本身的主机名取
+	const sites = new Map<string, string>();
+	for (const s of view.sources)
+		if (s.host && !sites.has(s.host)) sites.set(s.host, s.url);
 	if (view.sources.length === 0)
 		return view.answer ? null : (
 			<span className="tv-meta-warn">
@@ -265,8 +268,8 @@ function Meta({ result, running }: ToolRenderProps): ReactNode {
 	return (
 		<>
 			<span className="tv-ws-stack" aria-hidden="true">
-				{hosts.slice(0, 3).map((host) => (
-					<SiteMark key={host} host={host} />
+				{[...sites].slice(0, 3).map(([host, url]) => (
+					<SiteMark key={host} url={url} label={host} />
 				))}
 			</span>
 			<span>
@@ -355,7 +358,7 @@ function SourceCard({
 		>
 			<span className="tv-ws-src-head">
 				<span className="tv-ws-src-num">{index + 1}</span>
-				<SiteMark host={source.host || title} />
+				<SiteMark url={source.url} label={source.host || title} />
 				<span className="tv-ws-src-meta">{meta}</span>
 			</span>
 			<span className="tv-ws-src-title">{title}</span>
@@ -381,7 +384,7 @@ function ResultRow({
 	const facts = [truncate(source.author, 32), source.age].filter(Boolean);
 	return (
 		<SourceLink source={source} className="tv-ws-row">
-			<SiteMark host={source.host || title} />
+			<SiteMark url={source.url} label={source.host || title} />
 			<span className="tv-ws-row-main">
 				<span className="tv-ws-row-where">
 					<span className="tv-ws-row-url">
@@ -589,7 +592,7 @@ function Settled({
 								rel="noopener noreferrer"
 							>
 								<span className="tv-ws-cite-title">
-									<SiteMark host={hostOf(c.url) || c.url} />
+									<SiteMark url={c.url} label={hostOf(c.url) || c.url} />
 									{c.title || hostOf(c.url) || c.url}
 								</span>
 								{c.text && <q className="tv-ws-cite-text">{c.text}</q>}

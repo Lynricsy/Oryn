@@ -118,6 +118,32 @@ describe("browser 卡片", () => {
 		expect(screen.getByText("docs")).toBeInTheDocument();
 	});
 
+	it("tabs：图标按页面地址取，无地址的页面即使标题像域名也不外连", () => {
+		const { container } = render(
+			<ToolView
+				name="browser"
+				args={{ action: "tabs" }}
+				result={{
+					content: [],
+					details: {
+						action: "tabs",
+						value: [
+							{ url: "https://www.example.org/a", title: "Home" },
+							{ url: "", title: "docs.example.com" },
+							{ url: "about:blank", title: "news.example.net" },
+						],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		const marks = [...container.querySelectorAll(".tv-br-page .tv-site")];
+		expect(
+			marks.map((m) => m.querySelector("img")?.getAttribute("src")),
+		).toEqual(["/api/v1/favicon?host=www.example.org", undefined, undefined]);
+		expect(marks.map((m) => m.textContent)).toEqual(["E", "D", "N"]);
+	});
+
 	it("出错：错误首行醒目", () => {
 		const { container } = render(
 			<ToolView

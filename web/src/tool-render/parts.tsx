@@ -652,18 +652,24 @@ export function ProgressCells({
 }
 
 /**
- * 站点标记：网站图标，取不到时是主机名首字母的小方块。图标经控制面代取（`AssetUrls.favicon`，浏览器只请求同源；
+ * 站点标记：网站图标，取不到时是首字母的小方块。图标经控制面代取（`AssetUrls.favicon`，浏览器只请求同源；
  * 分享页不取），加载完成前与失败后都显示首字母，方块尺寸固定、不跳动。
- * 首字母方块：同一主机总是同一个字母、同一种低彩度色调（色相取主机名的散列），列表里一眼能认出重复的来源，
+ * 取图主机与显示文本分开：图标只按 `url` 本身（http / https 地址）的主机名取，原样保留 `www.` 等子域；
+ * 首字母与色调取 `label`（通常是去掉 `www.` 的主机名），调用方没有地址时拿标题兜底也只影响显示，不会发出请求。
+ * 首字母方块：同一站点总是同一个字母、同一种低彩度色调（色相取 label 的散列），列表里一眼能认出重复的来源，
  * 首字母相同的不同站点也分得开。
  */
-export function SiteMark({ host }: { host: string }): ReactNode {
-	const letter = (/[\p{L}\p{N}]/u.exec(host)?.[0] ?? "?").toUpperCase();
+export function SiteMark({
+	url,
+	label,
+}: {
+	url: string;
+	label: string;
+}): ReactNode {
+	const letter = (/[\p{L}\p{N}]/u.exec(label)?.[0] ?? "?").toUpperCase();
 	const assets = useAssetUrls();
-	// 只有像域名的值才取图标（调用方在没有主机时会传标题或地址兜底）
-	const src = /^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u.test(host)
-		? assets.favicon(host)
-		: null;
+	const iconHost = webHostOf(url);
+	const src = iconHost ? assets.favicon(iconHost) : null;
 	const [state, setState] = useState<{
 		src: string | null;
 		phase: "loading" | "ok" | "err";
@@ -675,7 +681,7 @@ export function SiteMark({ host }: { host: string }): ReactNode {
 		<span
 			className="tv-site"
 			data-icon={shown && state.phase === "ok" ? "" : undefined}
-			style={{ "--tv-site-h": siteHue(host) } as CSSProperties}
+			style={{ "--tv-site-h": siteHue(label) } as CSSProperties}
 			aria-hidden="true"
 		>
 			{letter}
@@ -695,6 +701,21 @@ export function SiteMark({ host }: { host: string }): ReactNode {
 			)}
 		</span>
 	);
+}
+
+/** http / https 地址的原始主机名（保留 `www.`）；不是网址、IP 字面量时为 null（不取图标）。 */
+function webHostOf(url: string): string | null {
+	let u: URL;
+	try {
+		u = new URL(url);
+	} catch {
+		return null;
+	}
+	if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+	const host = u.hostname;
+	return host.includes(".") && !host.startsWith("[") && !/^[\d.]+$/.test(host)
+		? host
+		: null;
 }
 
 /** 主机名的 FNV-1a 散列映射到 0–359 的色相。 */

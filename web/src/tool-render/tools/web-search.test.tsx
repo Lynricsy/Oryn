@@ -84,6 +84,35 @@ describe("站点标记的网站图标", () => {
 		expect(other?.textContent).toBe("S");
 	});
 
+	it("取图主机是地址本身的主机名，保留 www.；显示仍去掉 www.", () => {
+		const c = open(
+			searchResult({
+				provider: "brave",
+				sources: [
+					{ url: "https://www.rfc-editor.org/rfc/rfc6455", title: "RFC 6455" },
+				],
+			}),
+		);
+		expect(
+			c.querySelector(".tv-ws-row .tv-site img")?.getAttribute("src"),
+		).toBe("/api/v1/favicon?host=www.rfc-editor.org");
+		expect(c.querySelector(".tv-ws-row-host")?.textContent).toBe(
+			"rfc-editor.org",
+		);
+	});
+
+	it("没有地址、标题像域名时只显示首字母，不请求图标", () => {
+		const c = open(
+			searchResult({
+				provider: "brave",
+				sources: [{ url: "", title: "docs.example.com" }],
+			}),
+		);
+		const mark = c.querySelector(".tv-ws-row .tv-site");
+		expect(mark?.textContent).toBe("D");
+		expect(mark?.querySelector("img")).toBeNull();
+	});
+
 	it("宿主不给图标地址（分享页）时不发请求，只有首字母", () => {
 		const { container } = render(
 			<AssetUrlContext.Provider
