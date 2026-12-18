@@ -38,6 +38,26 @@ describe("buildChartConfig", () => {
 		});
 	});
 
+	it("柱子圆角是 options 层的默认值，数据集显式给的 0 / false 不被覆盖", () => {
+		const c = buildChartConfig(
+			{
+				chartType: "bar",
+				data: {
+					datasets: [{ data: [1], borderRadius: 0, borderSkipped: false }],
+				},
+			},
+			THEME,
+			true,
+		);
+		expect(c.data.datasets[0]).toMatchObject({
+			borderRadius: 0,
+			borderSkipped: false,
+		});
+		expect(c.options).toMatchObject({
+			datasets: { bar: { borderRadius: 4, borderSkipped: "start" } },
+		});
+	});
+
 	it("饼图按数据点取色，扇区间用底色描边", () => {
 		const c = buildChartConfig(
 			{ chartType: "pie", data: { datasets: [{ data: [1, 2, 3, 4] }] } },

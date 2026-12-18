@@ -92,14 +92,7 @@ function colorDataset(
 			backgroundColor: `${color}33`,
 			pointBackgroundColor: color,
 		};
-	// 柱子顶端小圆角，底边贴着坐标轴不圆
-	return {
-		...ds,
-		backgroundColor: color,
-		borderColor: color,
-		borderRadius: 4,
-		borderSkipped: "start",
-	};
+	return { ...ds, backgroundColor: color, borderColor: color };
 }
 
 /** 直角坐标轴：横轴无网格，纵轴只留淡网格线、不画轴线与刻度短线，最多 5 个刻度。 */
@@ -163,6 +156,8 @@ export function buildChartConfig(
 			},
 		},
 	};
+	// 柱子顶端小圆角、底边贴着坐标轴不圆：放在 options.datasets.bar，数据集自己给的值（含 0 / false）优先
+	base.datasets = { bar: { borderRadius: 4, borderSkipped: "start" } };
 	if (block.chartType === "doughnut") base.cutout = "64%";
 	if (CARTESIAN[block.chartType]) base.scales = cartesianScales(theme);
 	if (!animate) base.animation = false;
