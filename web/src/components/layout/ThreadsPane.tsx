@@ -23,7 +23,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, useLocation } from "react-router";
+import { NavLink, useMatch } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import type { Thread, ThreadState } from "../../api/client";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
@@ -89,17 +89,15 @@ export function foldProjectRows<T extends { id: string }>(
 	return { shown, hidden: list.length - shown.length };
 }
 
-/** 当前路由 `/t/<id>` 的线程沿父链向上，落在 `roots` 里的那个根行 id。`seen` 防数据成环。 */
+/** 当前打开的线程 `openId` 沿父链向上，落在 `roots` 里的那个根行 id。`seen` 防数据成环。 */
 function activeRoot(
-	pathname: string,
+	openId: string,
 	byId: Readonly<Record<string, Thread>>,
 	roots: readonly Thread[],
 ): string | undefined {
-	const m = /^\/t\/([^/]+)/.exec(pathname);
-	if (!m) return undefined;
 	const rootIds = new Set(roots.map((th) => th.id));
 	const seen = new Set<string>();
-	let id: string | undefined = decodeURIComponent(m[1] as string);
+	let id: string | undefined = openId;
 	while (id && !seen.has(id)) {
 		if (rootIds.has(id)) return id;
 		seen.add(id);
@@ -615,11 +613,14 @@ function ProjectRows({
 	rows: (list: readonly Thread[]) => ReactNode;
 }) {
 	const { t } = useTranslation();
-	const { pathname } = useLocation();
+	// 路由参数由 React Router 解码（畸形转义不抛错），不自己解析 pathname
+	const openId = useMatch({ path: "/t/:id", end: false })?.params.id;
 	const expanded = useUi((s) => Boolean(s.expandedProjects[projectKey]));
 	const foldable = threads.length > PROJECT_VISIBLE_ROWS + 1;
 	const keep =
-		foldable && !expanded ? activeRoot(pathname, byId, threads) : undefined;
+		foldable && !expanded && openId
+			? activeRoot(openId, byId, threads)
+			: undefined;
 	const { shown, hidden } = foldProjectRows(threads, expanded, keep);
 	return (
 		<>

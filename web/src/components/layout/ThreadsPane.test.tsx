@@ -340,6 +340,15 @@ describe("线程分区（M9 / M9.6）", () => {
 				"/t/kid",
 			);
 		});
+
+		it("地址里的线程 id 是畸形转义时侧栏照常渲染折叠", () => {
+			indexStore.getState().setAll(many(12), 1);
+			mount("/t/%");
+			expect(titles()).toHaveLength(8);
+			expect(
+				screen.getByRole("button", { name: "还有 4 个线程" }),
+			).toBeVisible();
+		});
 	});
 
 	it("流式更新不改变提示顺序，收到新提示或提示时间重新并列时恢复正确顺序", () => {
