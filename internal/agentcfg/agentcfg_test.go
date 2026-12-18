@@ -30,8 +30,8 @@ providers:
     apiKey: MY_PROVIDER_KEY
   cmdform:
     apiKey: "!pass show key"
-  exa:
-    apiKey: exa-literal-xyz
+  tavily:
+    apiKey: tavily-literal-xyz
 `
 
 // fakeResolver：密钥名 → {id, 明文, 逗号分隔的 hosts}。
@@ -67,12 +67,12 @@ func TestImportAndRender(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"omp/models/custom/apiKey":    "sk-literal-custom-0123456789",
 		"omp/models/anthropic/apiKey": "sk-ant-literal-abcdef",
-		"omp/models/exa/apiKey":       "exa-literal-xyz",
+		"omp/models/tavily/apiKey":    "tavily-literal-xyz",
 	}, res.Secrets)
 	assert.Equal(t, map[string][]string{
 		"omp/models/custom/apiKey":    {"llm.example.com", "alt.example.com"},
 		"omp/models/anthropic/apiKey": {"api.anthropic.com"},
-	}, res.SecretHosts, "provider 与模型 baseUrl 的主机都绑定；exa 无上游主机（环境变量降级），不绑定主机")
+	}, res.SecretHosts, "provider 与模型 baseUrl 的主机都绑定；tavily 无上游主机（环境变量降级），不绑定主机")
 	assert.NotContains(t, res.Files, "sessions/x.jsonl")
 	assert.NotContains(t, res.Files, "history.db")
 	assert.Contains(t, res.Files, "skills/a/SKILL.md")
@@ -87,7 +87,7 @@ func TestImportAndRender(t *testing.T) {
 	r := fakeResolver{
 		"omp/models/custom/apiKey":    {"sec1", "sk-literal-custom-0123456789", "llm.example.com,alt.example.com"},
 		"omp/models/anthropic/apiKey": {"sec2", "sk-ant-literal-abcdef", "api.anthropic.com"},
-		"omp/models/exa/apiKey":       {"sec3", "exa-literal-xyz", ""},
+		"omp/models/tavily/apiKey":    {"sec3", "tavily-literal-xyz", ""},
 	}
 	out, err := Render(res.Files, r)
 	require.NoError(t, err)
@@ -109,13 +109,13 @@ func TestImportAndRender(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:7811/llm/anthropic", p["anthropic"].BaseURL)
 	assert.Equal(t, "MY_PROVIDER_KEY", p["envform"].APIKey)
 	assert.Equal(t, "!pass show key", p["cmdform"].APIKey)
-	assert.Equal(t, "ORYN_MODEL_KEY_EXA", p["exa"].APIKey)
+	assert.Equal(t, "ORYN_MODEL_KEY_TAVILY", p["tavily"].APIKey)
 	assert.Equal(t, map[string]egress.Route{
 		"custom":    {Origin: "https://llm.example.com", Provider: "custom", SecretIDs: []string{"sec1"}},
 		"custom.m0": {Origin: "https://alt.example.com", Provider: "custom", SecretIDs: []string{"sec1"}},
 		"anthropic": {Origin: "https://api.anthropic.com", Provider: "anthropic", SecretIDs: []string{"sec2"}},
 	}, out.Routes)
-	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_EXA": "exa-literal-xyz"}, out.Env)
+	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_TAVILY": "tavily-literal-xyz"}, out.Env)
 	assert.Len(t, out.Warnings, 1)
 	assert.NotContains(t, string(out.Files["models.yml"]), "sk-literal")
 	assert.NotContains(t, string(out.Files["models.yml"]), "sk-ant-literal")
@@ -131,7 +131,7 @@ func TestRenderAtEgressAddr(t *testing.T) {
 	r := fakeResolver{
 		"omp/models/custom/apiKey":    {"sec1", "sk-literal-custom-0123456789", "llm.example.com,alt.example.com"},
 		"omp/models/anthropic/apiKey": {"sec2", "sk-ant-literal-abcdef", "api.anthropic.com"},
-		"omp/models/exa/apiKey":       {"sec3", "exa-literal-xyz", ""},
+		"omp/models/tavily/apiKey":    {"sec3", "tavily-literal-xyz", ""},
 	}
 	at, err := RenderAt(res.Files, r, "127.0.0.1:9911")
 	require.NoError(t, err)
@@ -157,31 +157,58 @@ func TestRenderNoEnvFallback(t *testing.T) {
 	r := fakeResolver{
 		"omp/models/custom/apiKey":    {"sec1", "sk-literal-custom-0123456789", "llm.example.com,alt.example.com"},
 		"omp/models/anthropic/apiKey": {"sec2", "sk-ant-literal-abcdef", "api.anthropic.com"},
-		"omp/models/exa/apiKey":       {"sec3", "exa-literal-xyz", ""},
+		"omp/models/tavily/apiKey":    {"sec3", "tavily-literal-xyz", ""},
 	}
 	out, err := RenderWith(res.Files, r, RenderOptions{NoEnvFallback: true})
 	require.NoError(t, err)
 	models := string(out.Files["models.yml"])
 	assert.Empty(t, out.Env)
 	assert.NotContains(t, models, "ORYN_MODEL_KEY_")
-	for _, v := range []string{"exa-literal-xyz", "sk-literal", "sk-ant-literal"} {
+	for _, v := range []string{"tavily-literal-xyz", "sk-literal", "sk-ant-literal"} {
 		assert.NotContains(t, models, v)
 	}
 	assert.Contains(t, models, `apiKey: "oryn-ph-sec3"`)
-	assert.NotContains(t, out.Routes, "exa", "降级 provider 不绑定路由")
+	assert.NotContains(t, out.Routes, "tavily", "降级 provider 不绑定路由")
 	def, err := Render(res.Files, r)
 	require.NoError(t, err)
 	assert.Equal(t, def.Routes, out.Routes)
 	require.Len(t, out.Warnings, 1)
-	assert.Contains(t, out.Warnings[0], "exa")
+	assert.Contains(t, out.Warnings[0], "tavily")
 
 	// 绑定了主机的密钥：Render 报错（不能以环境变量下发），NoEnvFallback 时只换成占位符
-	r["omp/models/exa/apiKey"] = [3]string{"sec3", "exa-literal-xyz", "api.exa.ai"}
+	r["omp/models/tavily/apiKey"] = [3]string{"sec3", "tavily-literal-xyz", "api.tavily.ai"}
 	_, err = Render(res.Files, r)
 	require.Error(t, err)
 	out, err = RenderWith(res.Files, r, RenderOptions{NoEnvFallback: true})
 	require.NoError(t, err)
 	assert.Contains(t, string(out.Files["models.yml"]), `apiKey: "oryn-ph-sec3"`)
+}
+
+// 搜索 provider 在内置表里：没写 baseUrl 也经出站代理，key 是占位符、不以环境变量下发（全局助手拿不到降级的密钥，
+// 只有这样才能用）。改表之前以环境变量降级导入的密钥没有绑定主机，作为本 provider 自己的 apiKey 照样可用。
+func TestRenderBuiltinSearchProviders(t *testing.T) {
+	res, err := Import(map[string][]byte{"models.yml": []byte("providers:\n  parallel:\n    apiKey: par-literal-0123\n  exa:\n    apiKey: exa-literal-0123\n")})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{
+		"omp/models/parallel/apiKey": {"api.parallel.ai"},
+		"omp/models/exa/apiKey":      {"api.exa.ai"},
+	}, res.SecretHosts)
+
+	r := fakeResolver{
+		"omp/models/parallel/apiKey": {"sp", "par-literal-0123", "api.parallel.ai"},
+		"omp/models/exa/apiKey":      {"se", "exa-literal-0123", ""},
+	}
+	out, err := Render(res.Files, r)
+	require.NoError(t, err)
+	models := string(out.Files["models.yml"])
+	assert.Empty(t, out.Env)
+	assert.NotContains(t, models, "literal")
+	assert.Contains(t, models, "http://127.0.0.1:7811/llm/parallel")
+	assert.Contains(t, models, "http://127.0.0.1:7811/llm/exa")
+	assert.Equal(t, map[string]egress.Route{
+		"parallel": {Origin: "https://api.parallel.ai", Provider: "parallel", SecretIDs: []string{"sp"}},
+		"exa":      {Origin: "https://api.exa.ai", Provider: "exa", SecretIDs: []string{"se"}},
+	}, out.Routes)
 }
 
 func TestExcluded(t *testing.T) {
