@@ -154,6 +154,27 @@ func TestConfigAppliedPlainKey(t *testing.T) {
 	assert.Equal(t, []string{"shellPath"}, restartReasons(f, th.id))
 }
 
+func TestConfigAppliedSpotlightRequiresRestart(t *testing.T) {
+	f, th, a := applyFixture(t)
+	const config = "spotlight: {experiment: {enabled: true}, model: ranker}\n"
+	f.s.ConfigApplied(f.ctx, report(th.orbID, []string{"config.yml"}, "", config))
+	assert.Equal(t, []string{"spotlight"}, restartReasons(f, th.id))
+	assert.Empty(t, sentTypes(a))
+
+	// Core 没把这些键标成 restartRequired。工作线程、协调宿主和 runner 项目层均需在新进程读取。
+	before := []byte(config)
+	after := []byte("spotlight: {experiment: {enabled: false}, model: other}\nspotlightExtra: true\n")
+	restart := f.s.restartKeyFunc(f.ctx)
+	for _, effect := range []configEffect{
+		configEffectOf([]string{"config.yml"}, before, after, false, restart),
+		configEffectOf([]string{"config.yml"}, before, after, true, restart),
+		runnerRestartEffect([]string{"config.yml"}, before, after, restart),
+	} {
+		assert.Equal(t, []string{"spotlight.experiment.enabled", "spotlight.model"}, effect.restart)
+		assert.False(t, effect.reload)
+	}
+}
+
 // 改 hooks/pre/x.ts：apply-status 列出该线程；下发失败的 orb 上的线程不处理。
 func TestConfigAppliedHookFile(t *testing.T) {
 	f, th, _ := applyFixture(t)

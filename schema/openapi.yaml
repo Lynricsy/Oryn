@@ -1913,6 +1913,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EntryPage' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/entries/{seq}/spotlight:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - name: seq
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      tags: [threads]
+      operationId: getThreadSpotlight
+      summary: 读取工具结果的 Spotlight 原文或对照组裁剪稿
+      description: 仅从该条目的记录解析会话文件，至多返回开头 4 MiB。文件不存在时返回 404，宿主未连接时返回 409。
+      parameters:
+        - name: variant
+          in: query
+          required: true
+          schema: { type: string, enum: [original, shaped] }
+      responses:
+        '200':
+          description: 仅供主人查看的会话文本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SpotlightText' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/main-messages:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -25261,7 +25285,7 @@ components:
         `ctl` 方法（括号内为方向与形态）：
         `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
         `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-        `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+        `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
         `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
         `terminal.gap`（orbd→orynd 通知，M3）；
         `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -25320,6 +25344,7 @@ components:
         - agent.start
         - agent.stop
         - blob.fetch
+        - spotlight.read
         - fs.copyTree
         - fs.move
         - shutdown
@@ -25387,6 +25412,7 @@ components:
         - MethodAgentStart
         - MethodAgentStop
         - MethodBlobFetch
+        - MethodSpotlightRead
         - MethodFsCopyTree
         - MethodFsMove
         - MethodShutdown
@@ -26492,6 +26518,20 @@ components:
       required: [exitCode]
       properties:
         exitCode: { type: integer }
+    LinkCtlSpotlightReadParams:
+      type: object
+      description: 读取指定线程的主会话产物目录下的 local/<编号>.log，子会话共享主会话目录
+      required: [threadId, session, log]
+      properties:
+        threadId: { type: string }
+        session: { type: string }
+        log: { type: string, pattern: '^[0-9]+\.log$' }
+    SpotlightText:
+      type: object
+      required: [text, truncated]
+      properties:
+        text: { type: string }
+        truncated: { type: boolean }
     LinkCtlBlobFetchParams:
       type: object
       required: [sha256]

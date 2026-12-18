@@ -1173,6 +1173,12 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 			return nil, err
 		}
 		return r.libraryFetch(ctx, c, p)
+	case string(apigen.MethodSpotlightRead):
+		p, err := decode[apigen.LinkCtlSpotlightReadParams](params)
+		if err != nil {
+			return nil, err
+		}
+		return r.spotlightRead(p)
 	case "blob.fetch":
 		p, err := decode[apigen.LinkCtlBlobFetchParams](params)
 		if err != nil {
