@@ -8,6 +8,7 @@
 
 import type { IParagraphOptions, Paragraph, ParagraphChild, Table } from "docx";
 import type {
+	ListItem,
 	TableRow as MdTableRow,
 	Nodes,
 	PhrasingContent,
@@ -19,6 +20,8 @@ import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethr
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { remarkOrynBlocks, splitTitle } from "../markdown/syntax";
+import { DIRECTIVE_KIND, type DirectiveName } from "../markdown/vocabulary";
 import {
 	assetPath,
 	type RasterImage,
@@ -81,7 +84,25 @@ const parser = unified()
 	.use(remarkParse)
 	.use(remarkGfm)
 	.use(remarkCjkFriendly)
-	.use(remarkCjkFriendlyGfmStrikethrough);
+	.use(remarkCjkFriendlyGfmStrikethrough)
+	.use(remarkOrynBlocks);
+
+/** 步骤（`:::steps` 体内的列表项，状态标记已在解析时去掉）在 Word 里的勾选框：完成打勾、其余空框；普通列表项 null。 */
+function stepChecked(item: ListItem): boolean | null {
+	const status = item.data?.hProperties?.dataStatus;
+	return typeof status === "string" ? status === "done" : null;
+}
+
+/** 没写标题的告示与折叠在 Word 里的标签（文档 artifact 的读者多是中文用户，与查看器一致）。 */
+const DOCX_LABEL: Partial<Record<DirectiveName, string>> = {
+	note: "注意",
+	tip: "提示",
+	important: "重要",
+	warning: "警告",
+	caution: "危险",
+	insight: "洞见",
+	details: "详情",
+};
 
 interface Definition {
 	url: string;
@@ -184,6 +205,11 @@ function inlines(
 			case "image":
 				out.push({ kind: "image", src: n.url, alt: n.alt ?? "" });
 				break;
+			// 富块的行内部分（数字卡片的数值与说明、[INFERENCE] 标签）照文字导出
+			case "orynStat":
+			case "orynTag":
+				out.push(...inlines(n.children, marks, w));
+				break;
 			case "imageReference": {
 				const def = w.defs.get(defKey(n.identifier));
 				if (def) out.push({ kind: "image", src: def.url, alt: n.alt ?? "" });
@@ -245,7 +271,7 @@ function blocks(nodes: RootContent[], at: Place, w: Walk): void {
 								start: n.ordered === true ? (n.start ?? 1) : 1,
 								level: at.level,
 								list,
-								checked: item.checked ?? null,
+								checked: item.checked ?? stepChecked(item),
 								inlines: lead ? inlines(lead.children, {}, w) : [],
 							},
 							{ ...at, indent: 0 },
@@ -279,6 +305,28 @@ function blocks(nodes: RootContent[], at: Place, w: Walk): void {
 			case "thematicBreak":
 				w.out.push(placed({ kind: "rule" }, at));
 				break;
+			case "orynDirective": {
+				// 告示与折叠按引用块导出，标题（没写时是种类名）加粗成第一段；组的成员、步骤、数字卡片与树依次平铺
+				const { title, body } = splitTitle(n);
+				const fallback = DOCX_LABEL[n.name];
+				const label =
+					title ??
+					(fallback ? [{ type: "text" as const, value: fallback }] : null);
+				const kind = DIRECTIVE_KIND[n.name];
+				const inner =
+					kind === "callout" || kind === "fold"
+						? { ...at, quote: at.quote + 1 }
+						: at;
+				if (label)
+					w.out.push(
+						placed(
+							{ kind: "paragraph", inlines: inlines(label, { bold: true }, w) },
+							inner,
+						),
+					);
+				blocks(body, inner, w);
+				break;
+			}
 			// html、definition、footnoteDefinition 不导出
 		}
 	}

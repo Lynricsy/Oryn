@@ -1,9 +1,11 @@
 // 文档按 Markdown 顶层块拆开，供按块编辑：每块是一段源码，拼回去与原文逐字节相同。
 // 链接引用定义并入前一块（它不单独显示，单独成块点不到）。偏移取自 mdast 的 position（JS 字符串下标）。
+// 与渲染用同一套语法扩展（`remarkOrynBlocks`）：一个 `:::` 富块（含体内空行）、相邻成员结成的组都是一整块。
 
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { remarkOrynBlocks } from "../../../src/lib/markdown/syntax";
 
 export interface Block {
 	/** 第一块之前的空白（只有第一块可能非空）。 */
@@ -14,7 +16,7 @@ export interface Block {
 	tail: string;
 }
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkOrynBlocks);
 
 /** 拆成顶层块；空文档是一个空块（仍能点开来写）。 */
 export function splitBlocks(markdown: string): Block[] {
