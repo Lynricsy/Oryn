@@ -16,13 +16,7 @@ final class TabBarE2ETests: E2ECase {
   // XCUITest 的 API 都在主 actor 上（同 Xcode 16+ 的 UI 测试模板）
   @MainActor
   func testNativeTabBarEndToEnd() throws {
-    let env = ProcessInfo.processInfo.environment
-    guard let url = env["E2E_URL"], let log = env["E2E_LOG"] else {
-      throw E2EFailure("缺少 TEST_RUNNER_E2E_URL / TEST_RUNNER_E2E_LOG")
-    }
-    let app = XCUIApplication(bundleIdentifier: "com.lynricsy.oryn")
-    app.launchEnvironment = ["ORYN_E2E_URL": url, "ORYN_DESKTOP_EVENT_LOG": log]
-    app.launch()
+    let app = try foregroundApp("e2e")
 
     // 0. 远程页面就绪：侧栏钮出现（网页钮，或原生页头接管后的原生钮；compact 下沉侧栏布局）
     let toggle = app.buttons

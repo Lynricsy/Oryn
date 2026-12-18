@@ -36,6 +36,16 @@ class E2ECase: XCTestCase {
 
 @MainActor
 extension E2ECase {
+  /// 等驱动脚本通过 simctl 启动指定页面，再通过无障碍服务连接正在前台运行的实例。
+  func foregroundApp(_ phase: String) throws -> XCUIApplication {
+    _ = try checkpoint("launch-\(phase)")
+    let app = XCUIApplication(bundleIdentifier: "com.lynricsy.oryn")
+    guard app.wait(for: .runningForeground, timeout: 60 * waitScale) else {
+      throw E2EFailure("\(phase) 启动后 Oryn 没有进入前台，状态 \(app.state.rawValue)")
+    }
+    return app
+  }
+
   // MARK: - 触摸
 
   /// 屏幕坐标（pt）处的触点。
