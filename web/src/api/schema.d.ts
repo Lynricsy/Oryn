@@ -5993,7 +5993,8 @@ export interface paths {
         /**
          * Bot 的顾问开关（omp advisor：第二个模型旁听每个回合并插入建议；主人专用）
          * @description `on` 是生效值：主人给这个 Bot 设过就按设的，否则跟随全局 `config.yml` 的 `advisor.enabled`。顾问用 `advisor` 角色的模型
-         *     （没配时退到 `slow` 角色）；两者都没配时 `model` 省略，打开也不会有顾问。对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+         *     （没配时退到 `slow` 角色）；两者都没配时 `model` 省略，Core 会从内置候选里自动选一个，同样产生额外费用。对 Bot 的
+         *     `oryn` 工具 deny。不存在 → 404 `not_found`。
          */
         get: operations["getBotAdvisor"];
         /**
@@ -14822,7 +14823,7 @@ export interface components {
             global: boolean;
             /** @description 主人给这个 Bot 设过（不再跟随全局）；省略 = 跟随全局 */
             custom?: boolean;
-            /** @description 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（打开也不会有顾问） */
+            /** @description 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（Core 从内置候选里自动选择） */
             model?: string;
         };
         BotAdvisorInput: {

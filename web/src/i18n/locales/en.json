@@ -8479,7 +8479,7 @@
 		"custom": "Changed by you",
 		"reset": "Follow global",
 		"model": "Model {{model}}",
-		"noModel": "No advisor model (advisor or slow role); turning it on adds no advisor",
+		"noModel": "No model specified; Core will try to pick one automatically, which may add cost",
 		"hint": "The advisor is a second model that listens to every turn of this bot and adds notes when it spots a problem; serious ones bring the bot back to fix it. It costs an extra model call. Unless you change it, it follows the global advisor.enabled. Changes apply when this bot's conversations restart after going idle."
 	},
 	"botComputer": {

@@ -9758,7 +9758,7 @@ type BotAdvisor struct {
 	// Global 全局 `config.yml` 的 `advisor.enabled`（没写为 false）
 	Global bool `json:"global"`
 
-	// Model 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（打开也不会有顾问）
+	// Model 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（Core 从内置候选里自动选择）
 	Model *string `json:"model,omitempty"`
 
 	// On 生效的开关

@@ -2,7 +2,7 @@
  * 设置 → Bots → 某个 Bot：「顾问」（`GET / PUT bots/{id}/advisor`），紧跟每日回顾卡。
  * - 顾问是第二个模型，旁听这个 Bot 的每个回合，发现问题时插入建议（严重时会把它叫回来再改一次），多花一份模型调用。
  * - 开关写明全局默认（`config.yml` 的 `advisor.enabled`）；改过之后给「跟随全局」（`on: null`）。
- * - 顾问用的模型（`advisor` 角色，没配时 `slow` 角色）；都没配时提示打开也不会有顾问。
+ * - 顾问用的模型（`advisor` 角色，没配时 `slow` 角色）；都没配时提示 Core 会自动选择、可能产生额外费用。
  * - 改动在这个 Bot 的对话静止后重启时生效。
  */
 import type { ReactNode } from "react";

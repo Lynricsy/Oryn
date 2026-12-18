@@ -5,7 +5,7 @@ type AdvisorSettings struct {
 	// Enabled 是 `advisor.enabled`；没写或不是布尔值为 false（omp 缺省）。
 	Enabled bool
 	// Model 是顾问用的模型选择器：`modelRoles.advisor`，没配时 `modelRoles.slow`（omp 只在 slow 显式配置时退到它）；
-	// 两者都没配为空，此时打开也不会有顾问。仅供展示。
+	// 两者都没配为空，此时 Core 从内置候选里自动选择（打开仍会调用模型）。仅供展示。
 	Model string
 }
 

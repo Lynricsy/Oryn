@@ -6701,7 +6701,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 |方法|路径|说明|
 |---|---|---|
-|GET|`/api/v1/bots/{id}/advisor`|`BotAdvisor{on, global, custom?, model?}`；`model` 是 `modelRoles.advisor`，没配时 `modelRoles.slow`；不存在 404 `not_found`|
+|GET|`/api/v1/bots/{id}/advisor`|`BotAdvisor{on, global, custom?, model?}`；`model` 是 `modelRoles.advisor`，没配时 `modelRoles.slow`，都没配时省略（Core 从内置候选里自动选择）；不存在 404 `not_found`|
 |PUT|`/api/v1/bots/{id}/advisor`|`BotAdvisorInput{on}`（`null` = 跟随全局）；已归档 409 `bot_archived`|
 
 两者对 Bot 的 `oryn` 工具 deny。Web：「设置 → Bots」详情页在每日回顾卡之后有顾问卡（开关、全局值、顾问模型、「跟随全局」）。

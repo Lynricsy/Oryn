@@ -8479,7 +8479,7 @@
 		"custom": "你改过",
 		"reset": "跟随全局",
 		"model": "模型 {{model}}",
-		"noModel": "没配顾问模型（advisor 或 slow 角色），打开也不会有顾问",
+		"noModel": "未指定模型，Core 会尝试自动选择，可能产生额外费用",
 		"hint": "顾问是第二个模型，旁听这个 Bot 的每个回合，发现问题时插入建议，严重时把它叫回来再改一次；会多花一份模型调用。没改过时跟随全局的 advisor.enabled。改动在这个 Bot 的对话静止后重启时生效。"
 	},
 	"botComputer": {

@@ -1,5 +1,5 @@
 /**
- * 设置 → Bots → 某个 Bot：「顾问」。数据走 mock 后端（全局 config.yml 没开顾问、没配顾问模型）。
+ * 设置 → Bots → 某个 Bot：「顾问」。数据走 mock 后端（全局 config.yml 没开顾问、没指定顾问模型）。
  * 没设过时跟随全局并写明；打开后写「你改过」并给「跟随全局」，点了回到全局的关。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -58,7 +58,7 @@ describe("BotAdvisorCard", () => {
 		const meta = await screen.findByTestId("bot-advisor-meta");
 		expect(meta.textContent).toContain("全局：关");
 		expect(meta.textContent).not.toContain("你改过");
-		expect(meta.textContent).toContain("没配顾问模型");
+		expect(meta.textContent).toContain("未指定模型，Core 会尝试自动选择");
 
 		const toggle = screen.getByRole("switch", { name: "让顾问旁听" });
 		expect(toggle.getAttribute("aria-checked")).toBe("false");
