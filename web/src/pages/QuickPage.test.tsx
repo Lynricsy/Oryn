@@ -1,6 +1,6 @@
 /**
  * 快速提问小窗：输入条发送后进入聊天段并通知壳换形态；空闲超过设定时间再唤起回到输入条（0 = 从不）；
- * 输入条 Esc 收起；小窗里的站内跳转交给主窗口、小窗回到 /quick。
+ * 输入条与聊天段 Esc 收起、聊天段 Ctrl/⌘+N 开新对话；小窗里的站内跳转交给主窗口、小窗回到 /quick。
  */
 import {
 	act,
@@ -14,6 +14,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Queries from "../api/queries";
 import type * as SpaceQueries from "../api/space-queries";
+import { pushModal } from "../lib/modal";
 import type { QuickShowEvent } from "../lib/quick-host";
 import { quickStore } from "../state/quick";
 import { connectionStore } from "../state/stores";
@@ -220,6 +221,42 @@ describe("快速提问小窗", () => {
 		fireEvent.keyDown(input, { key: "Escape" });
 		expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
 		expect(quickStore.getState().draft).toBe("还没写完");
+	});
+
+	it("聊天段按 Esc 收起；对话框开着或 Esc 已被别处处理时不收起", () => {
+		quickStore.setState({ threadId: "T-1" });
+		mount();
+		const blocked = new KeyboardEvent("keydown", {
+			key: "Escape",
+			cancelable: true,
+		});
+		blocked.preventDefault();
+		act(() => {
+			window.dispatchEvent(blocked);
+		});
+		const dialog = document.createElement("div");
+		document.body.append(dialog);
+		const release = pushModal(dialog);
+		fireEvent.keyDown(window, { key: "Escape" });
+		release();
+		dialog.remove();
+		expect(h.quickHost.hide).not.toHaveBeenCalled();
+
+		fireEvent.keyDown(screen.getByTestId("thread-screen"), { key: "Escape" });
+		expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
+	});
+
+	it("聊天段按 Ctrl/⌘+N 回到输入条开新对话；带 Shift 不触发", () => {
+		quickStore.setState({ threadId: "T-1" });
+		mount();
+		fireEvent.keyDown(window, { key: "N", metaKey: true, shiftKey: true });
+		expect(screen.getByTestId("thread-screen")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "n", metaKey: true });
+		expect(screen.queryByTestId("thread-screen")).toBeNull();
+		expect(quickStore.getState().threadId).toBeNull();
+		quickStore.setState({ threadId: "T-2" });
+		fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+		expect(screen.getByPlaceholderText("问 Oryn 任何事…")).toBeInTheDocument();
 	});
 
 	it("站内跳转交给主窗口打开，小窗回到 /quick", async () => {

@@ -38,7 +38,10 @@ import { Button, Spinner } from "../components/ui/primitives";
 import { Toasts } from "../components/ui/Toasts";
 import { releaseSplash } from "../lib/boot-splash";
 import { assistantThreadPath } from "../lib/bots";
+import { isImeKeyEvent } from "../lib/ime";
+import { modalHosts } from "../lib/modal";
 import { quickHost } from "../lib/quick-host";
+import { formatCombo, isApplePlatform, type KeyCombo } from "../lib/shortcuts";
 import { installDrag } from "../lib/window-chrome";
 import { realtime } from "../realtime/socket";
 import { quickStore, useQuick } from "../state/quick";
@@ -60,6 +63,24 @@ const LINE_PX = 20;
 
 /** 输入框上下内边距之和（`py-[6px]`）。 */
 const INPUT_PAD = 12;
+/** 聊天段开新对话（同顶栏的「+」）。 */
+const NEW_CHAT_COMBO: KeyCombo = { key: "n", code: "KeyN", mod: true };
+
+/** 开新对话：回到输入条，焦点放进输入框。 */
+function newChat(): void {
+	quickStore.getState().reset();
+	focusInput();
+}
+
+/** 这次 Esc 归别人：已被弹层、菜单、回退模式处理，或有对话框 / 菜单 / popover 开着。 */
+function escOwnedElsewhere(e: KeyboardEvent): boolean {
+	return (
+		e.defaultPrevented ||
+		modalHosts().length > 0 ||
+		document.querySelector("[role=menu], [role=listbox], :popover-open") !==
+			null
+	);
+}
 
 /** 按内容定输入框高度，最多 MAX_LINES 行。 */
 function fitInput(el: HTMLTextAreaElement): void {
@@ -473,9 +494,25 @@ function QuickChat({
 	useEffect(() => {
 		realtime.focus(shown ? threadId : null);
 	}, [shown, threadId]);
+	// 冒泡阶段在 window 上处理：对话框、菜单、回退模式等先拿到 Esc，它们没处理才收起
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
+			if (isImeKeyEvent(e)) return;
+			const mod = e.ctrlKey || e.metaKey;
+			const key = e.key.toLowerCase();
+			if (mod && !e.shiftKey && !e.altKey && key === "n") {
+				e.preventDefault();
+				newChat();
+			} else if (mod && key === "w") {
+				e.preventDefault();
+				quickHost?.hide();
+			} else if (
+				e.key === "Escape" &&
+				!mod &&
+				!e.shiftKey &&
+				!e.altKey &&
+				!escOwnedElsewhere(e)
+			) {
 				e.preventDefault();
 				quickHost?.hide();
 			}
@@ -522,12 +559,10 @@ function QuickHeader({
 				<button
 					type="button"
 					className={button}
-					title={t("quick.newChat")}
+					title={`${t("quick.newChat")} (${formatCombo(NEW_CHAT_COMBO)})`}
 					aria-label={t("quick.newChat")}
-					onClick={() => {
-						quickStore.getState().reset();
-						focusInput();
-					}}
+					aria-keyshortcuts={isApplePlatform() ? "Meta+N" : "Control+N"}
+					onClick={newChat}
 				>
 					<Icon name="plus" size={16} />
 				</button>
@@ -551,7 +586,7 @@ function QuickHeader({
 				<button
 					type="button"
 					className={button}
-					title={t("quick.close")}
+					title={`${t("quick.close")} (Esc)`}
 					aria-label={t("quick.close")}
 					onClick={() => quickHost?.hide()}
 				>
