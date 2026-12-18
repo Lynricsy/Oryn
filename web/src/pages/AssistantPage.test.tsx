@@ -659,7 +659,8 @@ describe("AssistantPage：主线的窄屏标签（M48）", () => {
 		expect(screen.queryByTestId("bot-side")).toBeNull();
 		// 主 Bot 在 mock 里有等你的卡：钮带点，读屏文字里写数量
 		expect(await within(toggle).findByTestId("bot-side-dot")).toBeTruthy();
-		expect(toggle.textContent).toMatch(/\d+ 件等你/);
+		expect(toggle).toHaveAccessibleName("现场面板");
+		expect(toggle).toHaveAccessibleDescription(/\d+ 件等你/);
 		fireEvent.click(toggle);
 		expect(await screen.findByTestId("bot-side")).toBeVisible();
 		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");

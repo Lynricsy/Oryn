@@ -1,12 +1,13 @@
 /**
  * Bot 主线的页头（手机、平板、桌面同一套）：左边圆形玻璃钮开侧栏；正中是 Bot 的头像，名字胶囊压住头像下沿，
  * 工作中胶囊里跟一段状态文字、头像外圈转一道光弧；点头像或名字打开 Bot 菜单（模型、思考档位、查看过程、新对话、
- * Bot 设置）；右边玻璃胶囊里是「现场」与「文件库」。模型选择器（含 `/model`）在名字胶囊下方展开。
+ * Bot 设置）；右边玻璃胶囊里是「现场」与「文件库」。模型选择器（含 `/model`）在页头下方、右缘对齐聊天纸面展开。
  */
 import {
 	createContext,
 	type ReactNode,
 	useContext,
+	useId,
 	useLayoutEffect,
 	useState,
 } from "react";
@@ -90,6 +91,9 @@ export function BotHeroHeader({
 		s.dialog?.kind === "model" ? s.dialog.query : undefined,
 	);
 	const [error, setError] = useState<unknown>(null);
+	// aria-label 会盖掉子节点文字：等你的事数经 aria-describedby 作为描述读出
+	const waitingId = useId();
+	const showWaiting = side !== null && side.waiting > 0 && !side.open;
 	// 记下是在哪个对话里打开的文件库：从面板里跳到别的对话后自动收起
 	const [libraryFor, setLibraryFor] = useState<string | null>(null);
 	const intentKey = useIntentKey();
@@ -302,14 +306,15 @@ export function BotHeroHeader({
 							type="button"
 							data-testid="bot-side-toggle"
 							aria-label={t("botSide.toggle")}
+							aria-describedby={showWaiting ? waitingId : undefined}
 							aria-pressed={side.open}
 							className={`${PILL_BTN} ${side.open ? "bg-hover" : ""}`}
 							onClick={() => side.toggle()}
 						>
 							<Icon name="compass" size={17} />
-							{side.waiting > 0 && !side.open && (
+							{showWaiting && (
 								<>
-									<span className="sr-only">
+									<span id={waitingId} className="sr-only">
 										{t("attention.entry", { count: side.waiting })}
 									</span>
 									<span
