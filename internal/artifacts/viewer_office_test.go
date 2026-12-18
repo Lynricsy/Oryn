@@ -25,7 +25,9 @@ func officeAssets(name string) ([]byte, bool) {
 	case "sandbox/viewers/docx.js", "sandbox/viewers/pdf.js":
 		return []byte(`console.log("office")`), true
 	case "office/ooxml/docx.mjs", "office/ooxml/assets/render-worker-a.js", "office/ooxml/docx_parser_bg.wasm",
-		"pdfjs/pdf.worker.min.mjs", "pdfjs/cmaps/UniGB-UCS2-H.bcmap":
+		"pdfjs/pdf.worker.min.mjs", "pdfjs/cmaps/UniGB-UCS2-H.bcmap",
+		"katex/katex.min.css", "katex/fonts/KaTeX_Main-Regular.woff2",
+		"sandbox/viewers/document-math.js", "sandbox/viewers/document-mermaid.js":
 		return []byte(name), true
 	}
 	return nil, false
@@ -113,24 +115,31 @@ func TestHostViewerVendorAssets(t *testing.T) {
 	host := "a-" + token + ".localhost:7600"
 	null := map[string]string{"Origin": "null"}
 	for p, ct := range map[string]string{
-		"/_oryn/viewer/ooxml/docx.mjs":                  "text/javascript; charset=utf-8",
-		"/_oryn/viewer/ooxml/assets/render-worker-a.js": "text/javascript; charset=utf-8",
-		"/_oryn/viewer/ooxml/docx_parser_bg.wasm":       "application/wasm",
-		"/_oryn/viewer/pdfjs/pdf.worker.min.mjs":        "text/javascript; charset=utf-8",
-		"/_oryn/viewer/pdfjs/cmaps/UniGB-UCS2-H.bcmap":  "application/octet-stream",
+		"/_oryn/viewer/ooxml/docx.mjs":                       "text/javascript; charset=utf-8",
+		"/_oryn/viewer/ooxml/assets/render-worker-a.js":      "text/javascript; charset=utf-8",
+		"/_oryn/viewer/ooxml/docx_parser_bg.wasm":            "application/wasm",
+		"/_oryn/viewer/pdfjs/pdf.worker.min.mjs":             "text/javascript; charset=utf-8",
+		"/_oryn/viewer/pdfjs/cmaps/UniGB-UCS2-H.bcmap":       "application/octet-stream",
+		"/_oryn/viewer/katex/katex.min.css":                  "text/css; charset=utf-8",
+		"/_oryn/viewer/katex/fonts/KaTeX_Main-Regular.woff2": "font/woff2",
+		"/_oryn/viewer/document-math.js":                     "text/javascript; charset=utf-8",
+		"/_oryn/viewer/document-mermaid.js":                  "text/javascript; charset=utf-8",
 	} {
 		rec := do(mw, hostReq{host: host, path: p, header: null})
 		require.Equal(t, http.StatusOK, rec.Code, p)
 		assert.Equal(t, ct, rec.Header().Get("Content-Type"), p)
 		assert.Equal(t, "null", rec.Header().Get("Access-Control-Allow-Origin"), p)
 		assert.NotEmpty(t, rec.Header().Get("Content-Security-Policy"), p)
-		assert.True(t, strings.HasSuffix(p, strings.TrimPrefix(rec.Body.String(), "office/")), p)
+		body := strings.TrimPrefix(strings.TrimPrefix(rec.Body.String(), "office/"), "sandbox/viewers/")
+		assert.True(t, strings.HasSuffix(p, body), p)
 	}
 	for _, p := range []string{
 		"/_oryn/viewer/ooxml/missing.mjs",
 		"/_oryn/viewer/ooxml/_oryn/x.js",
 		"/_oryn/viewer/ooxml/a//b.js",
 		"/_oryn/viewer/pdfjs/",
+		"/_oryn/viewer/katex/../katex.min.css",
+		"/_oryn/viewer/katex/fonts/missing.woff2",
 		"/_oryn/viewer/xlsx.js",
 	} {
 		assert.Equal(t, http.StatusNotFound, do(mw, hostReq{host: host, path: p}).Code, p)

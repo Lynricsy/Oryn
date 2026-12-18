@@ -60,7 +60,7 @@ import {
 	GroupRow,
 	Reveal,
 } from "../../../components/ui/workbench";
-import { parseFrontmatter } from "../../../lib/frontmatter";
+import { parseFrontmatter } from "../../../lib/frontmatter-yaml";
 import {
 	extensionModuleKey,
 	hookKeyFromPath,

@@ -1,10 +1,18 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ViewerContent } from "../shared/content";
 import { viewerStrings } from "../shared/strings";
 import { DocumentViewer } from "./DocumentViewer";
+import { documentAssets } from "./ViewerMarkdown";
 
 const strings = viewerStrings("zh-CN");
+const assets = documentAssets("/", "https://a-token.example/");
 
 const MD = `# 设计说明
 
@@ -35,9 +43,14 @@ function content(over: Partial<ViewerContent> = {}): ViewerContent {
 }
 
 describe("DocumentViewer", () => {
-	it("渲染 Markdown：跳过原生 HTML、链接留在本页、图片按版本根解析、代码高亮", () => {
+	it("渲染 Markdown：跳过原生 HTML、链接留在本页、图片按版本根解析、代码高亮", async () => {
 		const { container } = render(
-			<DocumentViewer content={content()} view={null} strings={strings} />,
+			<DocumentViewer
+				content={content()}
+				view={null}
+				strings={strings}
+				assets={assets}
+			/>,
 		);
 		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 			"设计说明",
@@ -51,15 +64,112 @@ describe("DocumentViewer", () => {
 			"src",
 			"https://a-token.example/_oryn/v/2/images/a.png",
 		);
-		expect(
-			container.querySelector("pre code.hljs .hljs-keyword"),
-		).not.toBeNull();
+		await waitFor(() =>
+			expect(
+				container.querySelector("pre code.hljs .hljs-keyword"),
+			).not.toBeNull(),
+		);
 		expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+	});
+
+	it("与对话同一套渲染：富块、脚注、行内 kbd、frontmatter 字段表，数学与 mermaid 未用到时不加载", () => {
+		const md = [
+			"---",
+			"title: 季度回顾",
+			"---",
+			"",
+			":::warning 别直接推 main",
+			"先开 PR[^1]，按 <kbd>Ctrl</kbd>+<kbd>K</kbd>。",
+			":::",
+			"",
+			"::::tabs",
+			":::tab macOS",
+			"brew",
+			":::",
+			":::tab Linux",
+			"apt",
+			":::",
+			"::::",
+			"",
+			"[^1]: 走评审流程。",
+			"",
+		].join("\n");
+		const { container } = render(
+			<DocumentViewer
+				content={content({
+					doc: { text: md, version: 2, head: 2, base: "https://a/" },
+				})}
+				view={null}
+				strings={strings}
+				assets={assets}
+			/>,
+		);
+		expect(container.querySelector(".md-frontmatter")).toHaveTextContent(
+			"季度回顾",
+		);
+		expect(container.querySelector(".md-callout-head")).toHaveTextContent(
+			"别直接推 main",
+		);
+		expect(
+			[...container.querySelectorAll("kbd")].map((k) => k.textContent),
+		).toEqual(["Ctrl", "K"]);
+		expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+			"macOS",
+			"Linux",
+		]);
+		expect(container.querySelector("section.footnotes")).toHaveTextContent(
+			"走评审流程",
+		);
+		expect(document.head.querySelector('link[href*="katex"]')).toBeNull();
+	});
+
+	it("编辑态：一个 ::: 富块是一整块；块里的标签页可直接切换，不打开编辑框；脚注按全篇编号，脚注区只在文末一次", () => {
+		const md =
+			"# 标题[^m]\n\n::::tabs\n:::tab A\n见注[^n]\n:::\n:::tab B\nbbb\n:::\n::::\n\n## 附注\n\n[^n]: 注文\n\n[^m]: 标题注\n";
+		const { container } = render(
+			<DocumentViewer
+				content={content({
+					editable: true,
+					doc: { text: md, version: 2, head: 2, base: "https://a/" },
+				})}
+				view={null}
+				strings={strings}
+				assets={assets}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+		// 标题、整个标签页组、附注标题（脚注定义并入它）三块
+		expect(screen.getAllByRole("button", { name: "修改这一块" })).toHaveLength(
+			3,
+		);
+		fireEvent.click(screen.getByRole("tab", { name: "B" }));
+		expect(screen.getByRole("tab", { name: "B" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		expect(screen.queryByRole("textbox")).toBeNull();
+		expect(
+			[...container.querySelectorAll("sup")].map((s) => s.textContent),
+		).toEqual(["[1]", "[2]"]);
+		const sections = container.querySelectorAll("section.footnotes");
+		expect(sections).toHaveLength(1);
+		expect(
+			[...(sections[0]?.querySelectorAll("li") ?? [])].map((li) =>
+				li.textContent?.trim(),
+			),
+		).toEqual(["标题注", "注文"]);
 	});
 
 	it("按块编辑后保存全文", async () => {
 		const c = content({ editable: true });
-		render(<DocumentViewer content={c} view={null} strings={strings} />);
+		render(
+			<DocumentViewer
+				content={c}
+				view={null}
+				strings={strings}
+				assets={assets}
+			/>,
+		);
 		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
 		const blocks = screen.getAllByRole("button", { name: "修改这一块" });
 		expect(blocks).toHaveLength(4);
@@ -83,7 +193,14 @@ describe("DocumentViewer", () => {
 			save: vi.fn().mockResolvedValue("error"),
 			status: { kind: "invalid", message: "document.md:3: 图片不在这个版本里" },
 		});
-		render(<DocumentViewer content={c} view={null} strings={strings} />);
+		render(
+			<DocumentViewer
+				content={c}
+				view={null}
+				strings={strings}
+				assets={assets}
+			/>,
+		);
 		expect(screen.getByRole("alert")).toHaveTextContent("图片不在这个版本里");
 		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
 		fireEvent.click(
@@ -106,6 +223,7 @@ describe("DocumentViewer", () => {
 				content={content({ editable: true })}
 				view="thumbnail"
 				strings={strings}
+				assets={assets}
 			/>,
 		);
 		expect(screen.queryByRole("button")).toBeNull();
@@ -118,6 +236,7 @@ describe("DocumentViewer", () => {
 				content={content({ editable: true })}
 				view={null}
 				strings={strings}
+				assets={assets}
 				comments={{ mode: "comment", pins: [], locate: null, pick }}
 			/>,
 		);
@@ -158,6 +277,7 @@ describe("DocumentViewer", () => {
 				content={content()}
 				view={null}
 				strings={strings}
+				assets={assets}
 				comments={{
 					mode: null,
 					pins: [

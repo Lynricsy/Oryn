@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { stripUnusedPhosphorWeights } from "./vite.phosphor.ts";
 
 // 沙箱资源：运行在 artifact 页面（不可信、不透明源）里的脚本，由 orynd 内联或按固定名字提供，所以文件名不带哈希。
 // 在主构建之后执行，只往 dist/sandbox/ 里加文件，不清空 dist。库模式一次只能输出一个 IIFE，所以每个 IIFE
@@ -58,13 +59,20 @@ function viewLibAssets(): Plugin {
 // 类型化 artifact 的查看器：ES module，自带 React，输出 `sandbox/viewers/<名字>.{js,css}`（orynd 只认 viewerAssets
 // 里的名字）。每个查看器单独构建一次（`--mode viewer-<名字>`）：多入口同构建会把 React 拆进带哈希的公共分块，
 // 服务端不提供它。Office 查看器不打包 `@silurus/ooxml`：运行时从 `_oryn/viewer/ooxml/` 动态 import。
-const viewers: Record<string, string> = {
-	"viewer-document": "document",
-	"viewer-slides": "slides",
-	"viewer-docx": "docx",
-	"viewer-xlsx": "xlsx",
-	"viewer-pptx": "pptx",
-	"viewer-pdf": "pdf",
+// 文档查看器另有两个按需加载的附属包（`document-math`、`document-mermaid`）：正文用到数学公式或 mermaid 时才下载。
+// KaTeX 的样式与字体原样发布在 `katex/` 下（web/vite.config.ts 的 katexAssets）。
+const viewers: Record<string, { entry: string; name: string }> = {
+	"viewer-document": { entry: "document/main.tsx", name: "document" },
+	"viewer-document-math": { entry: "document/math.ts", name: "document-math" },
+	"viewer-document-mermaid": {
+		entry: "document/mermaid.ts",
+		name: "document-mermaid",
+	},
+	"viewer-slides": { entry: "slides/main.tsx", name: "slides" },
+	"viewer-docx": { entry: "docx/main.tsx", name: "docx" },
+	"viewer-xlsx": { entry: "xlsx/main.tsx", name: "xlsx" },
+	"viewer-pptx": { entry: "pptx/main.tsx", name: "pptx" },
+	"viewer-pdf": { entry: "pdf/main.tsx", name: "pdf" },
 };
 
 export default defineConfig(({ mode }) => {
@@ -72,6 +80,7 @@ export default defineConfig(({ mode }) => {
 	if (viewer)
 		return {
 			publicDir: false,
+			plugins: [stripUnusedPhosphorWeights()],
 			// 库模式不替换 process.env；React 要按生产版本打包
 			define: { "process.env.NODE_ENV": JSON.stringify("production") },
 			build: {
@@ -81,10 +90,10 @@ export default defineConfig(({ mode }) => {
 				// ES 库模式缺省不压缩空白；查看器是直接给页面加载的成品，且必须是单个文件
 				rolldownOptions: { output: { minify: true, codeSplitting: false } },
 				lib: {
-					entry: `sandbox/viewers/${viewer}/main.tsx`,
+					entry: `sandbox/viewers/${viewer.entry}`,
 					formats: ["es"],
-					fileName: () => `sandbox/viewers/${viewer}.js`,
-					cssFileName: `sandbox/viewers/${viewer}`,
+					fileName: () => `sandbox/viewers/${viewer.name}.js`,
+					cssFileName: `sandbox/viewers/${viewer.name}`,
 				},
 			},
 		};

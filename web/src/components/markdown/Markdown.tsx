@@ -1,8 +1,8 @@
 /**
  * Markdown 渲染：react-markdown + remark-gfm + remark-breaks（单个换行即换行，与 omp 自带 Web 端的 `breaks: true` 一致）+ rehype-sanitize；代码块按需高亮（highlight.js 懒加载），
- * ```mermaid 图与 $…$ 数学公式在首次出现时才加载 mermaid / KaTeX。
+ * ```mermaid 图（`Mermaid.tsx`）与 $…$ 数学公式在首次出现时才加载 mermaid / KaTeX。
  * `blob:sha256:<hex>` 图片引用改写为 `AssetUrlContext` 给出的地址（站内 `GET /api/v1/blobs/<hex>`，分享页为公开接口）。
- * mermaid 用 `base` 主题，配色取自当前令牌，明暗 / 主题色切换（THEME_EVENT）后重渲染。
+ * 语法、清洗白名单、富块与代码块画面与文档 artifact 查看器共用（`lib/markdown/`、`schema.ts`、`Blocks.tsx`、`CodeFrame.tsx`）。
  * 文档首行起的 YAML frontmatter（SKILL.md、rules/*.md 等）渲染成字段网格，不再被当成 setext 标题；解析不了时原样交给 Markdown。
  * `relativeTo`（M24，仓库 README 等）：相对地址的链接改成站内路由（react-router Link，不新开窗口），相对图片改成可加载的地址。
  * `document`（仓库文件、README 等文档）：按 GitHub 渲染文件的方式——单个换行不断行（不用 remark-breaks）、内嵌 HTML
@@ -10,7 +10,6 @@
  * 外链图片不带 Referer。
  */
 
-import type { MermaidConfig } from "mermaid";
 import {
 	type ComponentProps,
 	createContext,
@@ -19,7 +18,6 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -47,14 +45,12 @@ import type {
 	MenuGroup,
 	SelectionSource,
 } from "../../lib/context-menu/types";
-import { cssColor } from "../../lib/css-color";
 import {
 	ATOM_TOKEN_RE,
 	EMBED_HREF_SCHEMES,
 	stripPendingTokenSuffix,
 } from "../../lib/embed-target";
 import { splitFrontmatter } from "../../lib/frontmatter";
-import { useHighlighted } from "../../lib/highlight";
 import { remarkOrynBlocks } from "../../lib/markdown/syntax";
 import { remarkHeadingIds } from "../../lib/markdown/tidy";
 import {
@@ -63,79 +59,33 @@ import {
 	OPENER_RE,
 } from "../../lib/markdown/vocabulary";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
-import { THEME_EVENT } from "../../state/theme";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
-import { Icon } from "../ui/icons";
 import { parseItemHref, WorkItemLink } from "../workitems/item-link";
+import { useAppMarkdownText } from "./app-text";
 import { attr, HEADINGS, InlineTag, MdDiv } from "./Blocks";
+import { CodeFrame, codeTitle } from "./CodeFrame";
 import { remarkEmbeds } from "./embeds";
 import { FrontmatterFields } from "./Frontmatter";
+import {
+	MermaidBlock,
+	type MermaidLoader,
+	MermaidLoaderContext,
+} from "./Mermaid";
 import { remarkMentions } from "./mentions";
+import { AnchorLink, MdOl } from "./parts";
 import { remarkRefs } from "./refs";
+import { DIRECTIVE_DIV, MATH_RE, markdownSchema } from "./schema";
 import { MarkdownSourceContext, MdTable } from "./Table";
+import { MarkdownTextProvider, useMarkdownText } from "./text";
 import "./markdown.css";
 
 type PluggableList = NonNullable<Options["remarkPlugins"]>;
 
-const MATH_RE =
-	/\$\$[\s\S]+?\$\$|\\\(|\\\[|(?:^|[^\\$\w])\$[^\s$][^$\n]*?[^\s\\$]\$(?!\w)/;
 const BLOB_RE = /blob:sha256:([0-9a-f]{64})/g;
 
-/** 富块（`lib/markdown/syntax.ts`）写的标记属性：只放行固定的名字，值由组件按词汇解读。 */
-const DIRECTIVE_DIV = [
-	"dataDirective",
-	"dataKind",
-	"dataLabel",
-	"dataUnclosed",
-	"dataDirTitle",
-];
-
-const schema = {
-	...defaultSchema,
-	// `<mark>`（行内 `<mark>…</mark>`，见 `lib/markdown/tidy.ts`）；`<kbd>` 默认已放行
-	tagNames: [...(defaultSchema.tagNames ?? []), "mark"],
-	attributes: {
-		...defaultSchema.attributes,
-		code: [
-			["className", /^language-./, "math-inline", "math-display"],
-			// info string 语言之后的部分（`lib/markdown/tidy.ts`），代码块标题用
-			"dataMeta",
-		],
-		span: [
-			...(defaultSchema.attributes?.span ?? []),
-			["className", "math-inline", "math-display"],
-			// 名字提及（`mentions.ts`）；只在调用方给的名字表里命中才换成芯片
-			"dataMention",
-			"dataTag",
-			"dataStat",
-			"dataNode",
-		],
-		div: [
-			...(defaultSchema.attributes?.div ?? []),
-			["className", "math-display"],
-			...DIRECTIVE_DIV,
-		],
-		ul: [
-			...(defaultSchema.attributes?.ul ?? []),
-			"dataSteps",
-			"dataStats",
-			"dataTree",
-		],
-		ol: [
-			...(defaultSchema.attributes?.ol ?? []),
-			"dataSteps",
-			"dataStats",
-			"dataTree",
-		],
-		li: [
-			...(defaultSchema.attributes?.li ?? []),
-			"dataStatus",
-			"dataN",
-			"dataDir",
-		],
-	},
-};
+const loadMermaid: MermaidLoader = () =>
+	import("mermaid").then((m) => m.default);
 
 /**
  * 有内嵌与引用能力（`MarkdownProps.embeds`，M51）时的清洗白名单：href 只额外放行固定的 scheme 集合
@@ -143,14 +93,14 @@ const schema = {
  * `javascript:` 等照旧剥掉。另放行 remark 插件（`embeds.ts`）写的标记属性。
  */
 const embedSchema = {
-	...schema,
+	...markdownSchema,
 	protocols: {
 		...defaultSchema.protocols,
 		href: [...(defaultSchema.protocols?.href ?? []), ...EMBED_HREF_SCHEMES],
 		src: [...(defaultSchema.protocols?.src ?? []), "file"],
 	},
 	attributes: {
-		...schema.attributes,
+		...markdownSchema.attributes,
 		a: [
 			...(defaultSchema.attributes?.a ?? []),
 			"dataTarget",
@@ -159,7 +109,7 @@ const embedSchema = {
 		],
 		img: [...(defaultSchema.attributes?.img ?? []), "dataTarget", "dataSolo"],
 		span: [
-			...schema.attributes.span,
+			...markdownSchema.attributes.span,
 			"dataAtom",
 			"dataSolo",
 			// 位置与进程引用（`refs.ts`）
@@ -246,193 +196,6 @@ function useDocumentHtml(enabled: boolean): RawPlugin | undefined {
 	return enabled ? plugin : undefined;
 }
 
-// 只复用已离屏的图，避免在虚拟列表滚回或切回线程时重新测量整张图。
-// 同一份 SVG 只能被一个实例取走，否则渐变、箭头等内部 id 会互相引用。
-const retiredDiagrams = new Map<string, string>();
-const MAX_DIAGRAMS = 8;
-const MAX_DIAGRAM_CHARS = 256_000;
-let diagramId = 0;
-
-function diagramTheme() {
-	const { theme, accent } = document.documentElement.dataset;
-	return `${theme}:${accent}`;
-}
-
-/** 图内字号：不超过界面正文 13px，免得图比散文（14.5px）还抢眼。 */
-const MERMAID_FONT_PX = 13;
-const MERMAID_SMALL_FONT_PX = 12;
-
-/** 从当前令牌读出 mermaid `base` 主题变量（mermaid 只认 hex）。节点白底细描边，不用灰块。 */
-function mermaidThemeVariables(sans: string): Record<string, string | boolean> {
-	const panel = cssColor("--panel", "#fcfcfd");
-	const inset = cssColor("--inset", "#f1f2f5");
-	const raised = cssColor("--raised", "#f5f6f8");
-	const line = cssColor("--line", "#e2e4e8");
-	const lineStrong = cssColor("--line-strong", "#cfd2d8");
-	const text = cssColor("--text", "#202329");
-	const muted = cssColor("--text-muted", "#5a5f6b");
-	return {
-		darkMode: document.documentElement.dataset.theme === "dark",
-		fontFamily: sans,
-		fontSize: `${MERMAID_FONT_PX}px`,
-		background: panel,
-		primaryColor: panel,
-		primaryBorderColor: lineStrong,
-		primaryTextColor: text,
-		secondaryColor: inset,
-		secondaryBorderColor: line,
-		secondaryTextColor: text,
-		tertiaryColor: raised,
-		tertiaryBorderColor: line,
-		tertiaryTextColor: text,
-		mainBkg: panel,
-		nodeBorder: lineStrong,
-		clusterBkg: inset,
-		clusterBorder: line,
-		edgeLabelBackground: panel,
-		lineColor: muted,
-		textColor: text,
-		actorBkg: panel,
-		actorBorder: lineStrong,
-		actorTextColor: text,
-		actorLineColor: lineStrong,
-		signalColor: muted,
-		signalTextColor: text,
-		labelBoxBkgColor: inset,
-		labelBoxBorderColor: line,
-		labelTextColor: text,
-		loopTextColor: muted,
-		noteBkgColor: inset,
-		noteBorderColor: line,
-		noteTextColor: muted,
-		activationBkgColor: inset,
-		activationBorderColor: lineStrong,
-		sequenceNumberColor: panel,
-	};
-}
-
-/**
- * 完整 mermaid 配置。`useMaxWidth: false` 让 SVG 保持自身尺寸（只随容器缩小，不放大），图内字号才是真实的 13px；
- * `look: "classic"`：mermaid 12 默认的 neo 外观给时序图参与者预留 44px 图形带，盒子会高出一倍。
- */
-function mermaidConfig(): MermaidConfig {
-	const sans =
-		getComputedStyle(document.documentElement)
-			.getPropertyValue("--sans")
-			.trim() || "sans-serif";
-	const fit = { useMaxWidth: false };
-	return {
-		startOnLoad: false,
-		securityLevel: "strict",
-		theme: "base",
-		look: "classic",
-		fontFamily: sans,
-		fontSize: MERMAID_FONT_PX,
-		themeVariables: mermaidThemeVariables(sans),
-		flowchart: {
-			...fit,
-			padding: 8,
-			nodeSpacing: 32,
-			rankSpacing: 36,
-			diagramPadding: 8,
-		},
-		sequence: {
-			...fit,
-			diagramMarginX: 8,
-			diagramMarginY: 8,
-			width: 96,
-			height: 34,
-			actorMargin: 48,
-			boxMargin: 8,
-			boxTextMargin: 4,
-			noteMargin: 8,
-			messageMargin: 28,
-			actorFontSize: MERMAID_FONT_PX,
-			actorFontFamily: sans,
-			messageFontSize: MERMAID_SMALL_FONT_PX,
-			messageFontFamily: sans,
-			noteFontSize: MERMAID_SMALL_FONT_PX,
-			noteFontFamily: sans,
-		},
-		class: fit,
-		state: fit,
-		er: fit,
-		gantt: { ...fit, fontSize: MERMAID_SMALL_FONT_PX },
-		journey: fit,
-		timeline: fit,
-		pie: fit,
-		mindmap: fit,
-		gitGraph: fit,
-		requirement: fit,
-		quadrantChart: fit,
-		xyChart: fit,
-		sankey: fit,
-		block: fit,
-		architecture: fit,
-	};
-}
-
-const MermaidBlock = memo(function MermaidBlock({
-	code,
-}: {
-	code: string;
-}): ReactNode {
-	const [theme, setTheme] = useState(diagramTheme);
-	const [svg, setSvg] = useState<string | null>(null);
-	const previousCode = useRef(code);
-	useEffect(() => {
-		const change = () => setTheme(diagramTheme());
-		window.addEventListener(THEME_EVENT, change);
-		return () => window.removeEventListener(THEME_EVENT, change);
-	}, []);
-	useLayoutEffect(() => {
-		const key = `${theme}\0${code}`;
-		let output = retiredDiagrams.get(key);
-		if (output) retiredDiagrams.delete(key);
-		let alive = true;
-		if (output) setSvg(output);
-		else {
-			// 仅换主题时保留旧图直到新图就绪，不在中间闪回源码。
-			if (code !== previousCode.current) setSvg(null);
-			void import("mermaid")
-				.then(async ({ default: mermaid }) => {
-					if (!alive) return;
-					mermaid.initialize(mermaidConfig());
-					const out = await mermaid.render(`orynDiagram${++diagramId}`, code);
-					if (!alive) return;
-					output = out.svg;
-					setSvg(output);
-				})
-				.catch(() => {
-					if (alive) setSvg(null);
-				});
-		}
-		previousCode.current = code;
-		return () => {
-			alive = false;
-			if (
-				!output ||
-				theme !== diagramTheme() ||
-				key.length + output.length > MAX_DIAGRAM_CHARS
-			)
-				return;
-			retiredDiagrams.set(key, output);
-			if (retiredDiagrams.size > MAX_DIAGRAMS) {
-				const oldest = retiredDiagrams.keys().next();
-				if (!oldest.done) retiredDiagrams.delete(oldest.value);
-			}
-		};
-	}, [code, theme]);
-	if (svg === null) return <CodeBlock code={code} lang="mermaid" />;
-	return (
-		<div
-			className="md-mermaid"
-			// biome-ignore lint/security/noDangerouslySetInnerHtml: 只挂载 Mermaid strict 模式清洗过的 SVG
-			dangerouslySetInnerHTML={{ __html: svg }}
-		/>
-	);
-});
-
 /** 代码块的来源：在转录行里时带上消息与回合信息。 */
 function codeSource(el: Element, threadId: string): SelectionSource {
 	const row = el.closest("[data-index]");
@@ -449,51 +212,6 @@ function codeSource(el: Element, threadId: string): SelectionSource {
 	};
 }
 
-/** 流式长代码块高亮节流：超过 1KB 的流式代码块按 ~110ms 节流语法高亮，流式结束后立刻高亮全文。 */
-const STREAM_HL_THRESHOLD = 1024;
-const STREAM_HL_MS = 110;
-
-function useStreamingHighlightCode(code: string, streaming: boolean): string {
-	const [settled, setSettled] = useState(code);
-	const lastAt = useRef(0);
-	const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
-	useEffect(() => {
-		if (!streaming || code.length <= STREAM_HL_THRESHOLD) {
-			if (pending.current !== null) {
-				clearTimeout(pending.current);
-				pending.current = null;
-			}
-			setSettled(code);
-			lastAt.current = performance.now();
-			return;
-		}
-		const now = performance.now();
-		const wait = STREAM_HL_MS - (now - lastAt.current);
-		if (wait <= 0) {
-			if (pending.current !== null) {
-				clearTimeout(pending.current);
-				pending.current = null;
-			}
-			lastAt.current = now;
-			setSettled(code);
-			return;
-		}
-		if (pending.current !== null) clearTimeout(pending.current);
-		pending.current = setTimeout(() => {
-			pending.current = null;
-			lastAt.current = performance.now();
-			setSettled(code);
-		}, wait);
-		return () => {
-			if (pending.current !== null) {
-				clearTimeout(pending.current);
-				pending.current = null;
-			}
-		};
-	}, [code, streaming]);
-	return !streaming || code.length <= STREAM_HL_THRESHOLD ? code : settled;
-}
-
 export const CodeBlock = memo(function CodeBlock({
 	code,
 	lang,
@@ -506,11 +224,6 @@ export const CodeBlock = memo(function CodeBlock({
 	/** 标题栏显示的文件路径（` ```diff src/foo.ts ` 的 info string 第二个词） */
 	title?: string;
 }): ReactNode {
-	const diff = lang === "diff" || lang === "patch";
-	const hlCode = useStreamingHighlightCode(code, streaming);
-	// diff 逐行自己上色，不再整段高亮一遍
-	const html = useHighlighted(diff ? "" : hlCode, diff ? null : lang);
-	const showHtml = html !== null && hlCode === code;
 	const self = useRef<HTMLDivElement | null>(null);
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: (req) => {
@@ -562,97 +275,22 @@ export const CodeBlock = memo(function CodeBlock({
 		},
 		[ctxRef],
 	);
-	const lineCount = useMemo(() => countLines(code), [code]);
-	// 长代码默认收起到 FOLD_LINES 行（流式中不收，免得正在写的内容被折走）
-	const foldable = !streaming && lineCount > FOLD_LINES;
-	const [open, setOpen] = useState(false);
-	const folded = foldable && !open;
+	// 也在 Markdown 之外单独使用（评审卡片、确认卡片等），文案自己给
+	const text = useAppMarkdownText();
 	return (
-		<div
-			ref={setRef}
-			className="md-code focus-inset group"
-			data-folded={folded ? "" : undefined}
-		>
-			<div className="md-code-bar" data-ctx-touch="">
-				{title ? (
-					<span className="md-code-title" title={title}>
-						<span className="md-code-path">{title}</span>
-						<span className="md-code-lang">{lang}</span>
-					</span>
-				) : (
-					<span>{lang ?? ""}</span>
-				)}
-				<CopyButton text={code} />
-			</div>
-			<pre>
-				{diff ? (
-					<DiffLines code={code} />
-				) : showHtml ? (
-					// biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js 输出已转义
-					<code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
-				) : (
-					<code>{code}</code>
-				)}
-			</pre>
-			{foldable && (
-				<button
-					type="button"
-					className="md-code-fold"
-					aria-expanded={open}
-					onClick={() => setOpen((v) => !v)}
-				>
-					<Icon
-						name={open ? "chevronUp" : "chevronDown"}
-						size={13}
-						aria-hidden
-					/>
-					{open
-						? i18n.t("markdown.collapseCode")
-						: i18n.t("markdown.expandCode", { count: lineCount })}
-				</button>
-			)}
-		</div>
+		<MarkdownTextProvider value={text}>
+			<CodeFrame
+				code={code}
+				lang={lang}
+				streaming={streaming}
+				title={title}
+				frameRef={setRef}
+				className="md-code focus-inset group"
+				tools={<CopyButton text={code} />}
+			/>
+		</MarkdownTextProvider>
 	);
 });
-
-/** 超过这么多行的代码块默认收起。 */
-const FOLD_LINES = 24;
-
-function countLines(code: string): number {
-	let n = 1;
-	for (let i = code.indexOf("\n"); i !== -1; i = code.indexOf("\n", i + 1)) n++;
-	return n;
-}
-
-/** diff 行的种类（同 Core diff 围栏）：文件头、hunk 头、增、删、其余为上下文。 */
-function diffKind(line: string): string | undefined {
-	if (
-		/^(?:diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename)/.test(
-			line,
-		)
-	)
-		return "header";
-	if (line.startsWith("@@")) return "hunk";
-	if (line.startsWith("+")) return "add";
-	if (line.startsWith("-")) return "del";
-	return undefined;
-}
-
-/** diff 围栏逐行渲染：增删行整行底色，hunk 头与文件头淡色。不走 highlight.js（它只给文字上色）。 */
-function DiffLines({ code }: { code: string }): ReactNode {
-	const lines = useMemo(() => code.split("\n"), [code]);
-	return (
-		<code className="md-diff">
-			{lines.map((line, i) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: 行按源码顺序，流式中只在末尾追加
-				<span key={i} className="md-diff-line" data-diff={diffKind(line)}>
-					{line}
-					{"\n"}
-				</span>
-			))}
-		</code>
-	);
-}
 
 const MarkdownRenderContext = createContext({
 	streaming: false,
@@ -661,24 +299,6 @@ const MarkdownRenderContext = createContext({
 
 function MdPre({ children }: ComponentProps<"pre">): ReactNode {
 	return <>{children}</>;
-}
-
-const DIFF_PLUS_RE = /^\+\+\+ (?:b\/)?([^\t\n]+)/m;
-
-/**
- * 代码块标题栏的文件路径：info string 里语言之后的第一个词（` ```diff src/foo.ts `）；diff 没写时取第一个 `+++ ` 头
- *（同 Core 的 diff 围栏，`/dev/null` 不算）。
- */
-function codeTitle(
-	meta: string | undefined,
-	lang: string | undefined,
-	text: string,
-): string | undefined {
-	const word = meta?.trim().split(/\s+/)[0];
-	if (word) return word;
-	if (lang !== "diff" && lang !== "patch") return undefined;
-	const path = DIFF_PLUS_RE.exec(text)?.[1]?.trim();
-	return path && path !== "/dev/null" ? path : undefined;
 }
 
 function MdCode({
@@ -740,21 +360,6 @@ function MdTableWrap({
 	node?: { position?: ComponentProps<typeof MdTable>["position"] };
 }): ReactNode {
 	return <MdTable position={node?.position}>{children}</MdTable>;
-}
-
-function MdOl({ start, children }: ComponentProps<"ol">): ReactNode {
-	return (
-		<ol
-			start={start}
-			style={
-				typeof start === "number" && start !== 1
-					? { counterReset: `md-ol ${start - 1}` }
-					: undefined
-			}
-		>
-			{children}
-		</ol>
-	);
 }
 
 /** 单一稳定组件映射：流式结束时 streaming 从 true 切到 false 不再卸载重建所有代码块、表格与有序列表。 */
@@ -884,14 +489,6 @@ export function splitMarkdownBlocks(source: string): string[] {
 	return blocks;
 }
 
-/** 脚注区的标题（读屏）与返回链接的说明：随界面语言，缺省是英文。 */
-function footnoteOptions() {
-	return {
-		footnoteLabel: i18n.t("markdown.footnotes"),
-		footnoteBackLabel: i18n.t("markdown.footnoteBack"),
-	};
-}
-
 const MemoMarkdownChunk = memo(function MemoMarkdownChunk({
 	source,
 	remarkPlugins,
@@ -906,13 +503,22 @@ const MemoMarkdownChunk = memo(function MemoMarkdownChunk({
 	/** 流式中还在长的末块：内嵌与卡片先不挂载 */
 	live: boolean;
 }): ReactNode {
+	// 脚注区的标题（读屏）与返回链接的说明随界面语言，缺省是英文
+	const text = useMarkdownText();
+	const footnotes = useMemo(
+		() => ({
+			footnoteLabel: text.footnotes,
+			footnoteBackLabel: text.footnoteBack,
+		}),
+		[text],
+	);
 	return (
 		<MarkdownSourceContext.Provider value={source}>
 			<ChunkLiveContext.Provider value={live}>
 				<ReactMarkdown
 					remarkPlugins={remarkPlugins}
 					rehypePlugins={rehypePlugins}
-					remarkRehypeOptions={footnoteOptions()}
+					remarkRehypeOptions={footnotes}
 					components={MARKDOWN_COMPONENTS}
 					urlTransform={urlTransform}
 				>
@@ -1071,26 +677,12 @@ function MdLink({
 	const rel = useContext(RelativeUrlContext);
 	const embeds = useContext(EmbedContext);
 	const live = useContext(ChunkLiveContext);
-	// 页内锚点（脚注、标题锚点）：在这一篇正文里找目标滚过去，不开新窗口。同一页有多篇正文（转录）时 id 可能重复，按正文找
+	// 页内锚点（脚注、标题锚点）：在本篇正文内滚动，不开新窗口
 	if (href?.startsWith("#"))
 		return (
-			<a
-				{...rest}
-				href={href}
-				onClick={(e) => {
-					const root = e.currentTarget.closest(".md");
-					// 清洗给 id 加了 `user-content-` 前缀（防 DOM clobbering），作者写的 `#标题` 两种都认
-					const id = decodeURIComponent(href.slice(1));
-					const target =
-						root?.querySelector(`[id="${CSS.escape(id)}"]`) ??
-						root?.querySelector(`[id="user-content-${CSS.escape(id)}"]`);
-					if (!target) return;
-					e.preventDefault();
-					target.scrollIntoView({ block: "start", behavior: "smooth" });
-				}}
-			>
+			<AnchorLink {...rest} href={href}>
 				{children}
-			</a>
+			</AnchorLink>
 		);
 	const to = rel && href && isRelativeUrl(href) ? rel.link(href) : null;
 	if (to !== null) return <Link to={to}>{children}</Link>;
@@ -1281,7 +873,7 @@ export const Markdown = memo(function Markdown({
 	const rehypePlugins = useMemo<PluggableList>(
 		() => [
 			...(rehypeRaw ? [rehypeRaw] : []),
-			[rehypeSanitize, hasEmbeds ? embedSchema : schema],
+			[rehypeSanitize, hasEmbeds ? embedSchema : markdownSchema],
 			...(math?.rehype ?? []),
 		],
 		[rehypeRaw, math, hasEmbeds],
@@ -1298,35 +890,40 @@ export const Markdown = memo(function Markdown({
 		},
 		[ctxRef],
 	);
+	const mdText = useAppMarkdownText();
 	return (
 		<div ref={setRootRef} className={document ? "md md-doc" : "md"}>
-			{doc && <FrontmatterFields fields={doc.fields} />}
-			<RelativeUrlContext.Provider value={relativeTo ?? null}>
-				<MentionContext.Provider value={mentions ?? null}>
-					<MarkdownRenderContext.Provider value={renderCtx}>
-						<EmbedContext.Provider value={embeds}>
-							{chunks.map((chunk, idx) => (
-								<MemoMarkdownChunk
-									// biome-ignore lint/suspicious/noArrayIndexKey: 顶层块按文档顺序稳定追加，完成块不变
-									key={idx}
-									source={chunk}
-									remarkPlugins={remarkPlugins}
-									rehypePlugins={rehypePlugins}
-									urlTransform={hasEmbeds ? embedUrlTransform : undefined}
-									live={streaming && idx === chunks.length - 1}
-								/>
-							))}
-						</EmbedContext.Provider>
-					</MarkdownRenderContext.Provider>
-				</MentionContext.Provider>
-			</RelativeUrlContext.Provider>
-			{lightbox && (
-				<ImageViewer
-					images={lightbox.images}
-					initialIndex={lightbox.index}
-					onClose={() => setLightbox(null)}
-				/>
-			)}
+			<MarkdownTextProvider value={mdText}>
+				<MermaidLoaderContext.Provider value={loadMermaid}>
+					{doc && <FrontmatterFields fields={doc.fields} />}
+					<RelativeUrlContext.Provider value={relativeTo ?? null}>
+						<MentionContext.Provider value={mentions ?? null}>
+							<MarkdownRenderContext.Provider value={renderCtx}>
+								<EmbedContext.Provider value={embeds}>
+									{chunks.map((chunk, idx) => (
+										<MemoMarkdownChunk
+											// biome-ignore lint/suspicious/noArrayIndexKey: 顶层块按文档顺序稳定追加，完成块不变
+											key={idx}
+											source={chunk}
+											remarkPlugins={remarkPlugins}
+											rehypePlugins={rehypePlugins}
+											urlTransform={hasEmbeds ? embedUrlTransform : undefined}
+											live={streaming && idx === chunks.length - 1}
+										/>
+									))}
+								</EmbedContext.Provider>
+							</MarkdownRenderContext.Provider>
+						</MentionContext.Provider>
+					</RelativeUrlContext.Provider>
+					{lightbox && (
+						<ImageViewer
+							images={lightbox.images}
+							initialIndex={lightbox.index}
+							onClose={() => setLightbox(null)}
+						/>
+					)}
+				</MermaidLoaderContext.Provider>
+			</MarkdownTextProvider>
 		</div>
 	);
 });

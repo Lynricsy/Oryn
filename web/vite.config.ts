@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defaultAllowedOrigins, defineConfig, type Plugin } from "vite";
+import { stripUnusedPhosphorWeights } from "./vite.phosphor.ts";
 
 // 配置文件在 Node 里运行；项目不装 Node 类型，只声明这里用到的环境变量
 declare const process: { env: Record<string, string | undefined> };
@@ -147,82 +148,30 @@ function officeAssets(): Plugin {
 // 转发到本机 orynd（dev/orynd.yaml 监听 127.0.0.1:7600）；分享页 `/s/<slug>` 本身由 vite 提供
 const orynd = "http://127.0.0.1:7600";
 
-// `@phosphor-icons/react` 每个图标定义都打包了 6 套字重（bold/duotone/fill/light/regular/thin），
-// 本项目 IconProps 仅允许 regular / bold / fill 三种，构建时剥离未用到的 duotone / light / thin（约省 55% 图标体积）。
-const PHOSPHOR_KEEP = new Set(["regular", "bold", "fill"]);
-const PHOSPHOR_DEF_RE = /@phosphor-icons\/react\/dist\/defs\/[^/]+\.es\.js$/;
+// 文档 artifact 查看器的数学公式（sandbox/viewers/document/math.ts）用的 KaTeX 样式与字体：原样发布在 `katex/` 下，
+// orynd 嵌入后经帧内 `_oryn/viewer/katex/` 提供（internal/artifacts/host.go）。只发 woff2：查看器只跑在现代浏览器里，
+// 样式表里 woff / ttf 的回退地址不会被请求。
+const KATEX_DIST = fileURLToPath(
+	new URL("./node_modules/katex/dist/", import.meta.url),
+);
 
-function stripPhosphorDefs(code: string): string | null {
-	const marker = "new Map([";
-	const start = code.indexOf(marker);
-	if (start === -1) return null;
-	const listStart = start + marker.length;
-	let i = listStart;
-	const len = code.length;
-	let depth = 1; // inside outer `[`
-	let entryStart = -1;
-	const kept: string[] = [];
-	let removed = 0;
-
-	while (i < len && depth > 0) {
-		const ch = code[i];
-		// Skip string literals
-		if (ch === '"' || ch === "'" || ch === "`") {
-			const q = ch;
-			i++;
-			while (i < len) {
-				if (code[i] === "\\") {
-					i += 2;
-					continue;
-				}
-				if (code[i] === q) {
-					i++;
-					break;
-				}
-				i++;
-			}
-			continue;
-		}
-		// Skip line / block comments
-		if (ch === "/" && code[i + 1] === "/") {
-			i += 2;
-			while (i < len && code[i] !== "\n") i++;
-			continue;
-		}
-		if (ch === "/" && code[i + 1] === "*") {
-			i += 2;
-			while (i < len && !(code[i] === "*" && code[i + 1] === "/")) i++;
-			i += 2;
-			continue;
-		}
-		if (ch === "[" || ch === "(" || ch === "{") {
-			if (depth === 1 && ch === "[") entryStart = i;
-			depth++;
-		} else if (ch === "]" || ch === ")" || ch === "}") {
-			depth--;
-			if (depth === 1 && ch === "]" && entryStart !== -1) {
-				const entry = code.slice(entryStart, i + 1);
-				const key = /^\[\s*["']([a-z]+)["']\s*,/.exec(entry)?.[1];
-				if (key && !PHOSPHOR_KEEP.has(key)) removed++;
-				else kept.push(entry);
-				entryStart = -1;
-			} else if (depth === 0) {
-				break;
-			}
-		}
-		i++;
-	}
-	if (depth !== 0 || removed === 0) return null;
-	return `${code.slice(0, listStart)}\n${kept.join(",\n")}\n${code.slice(i)}`;
-}
-
-function stripUnusedPhosphorWeights(): Plugin {
+function katexAssets(): Plugin {
 	return {
-		name: "oryn-strip-phosphor-weights",
-		transform(code, id) {
-			if (!PHOSPHOR_DEF_RE.test(id)) return null;
-			const out = stripPhosphorDefs(code);
-			return out ? { code: out, map: null } : null;
+		name: "oryn-katex-assets",
+		apply: "build",
+		generateBundle() {
+			this.emitFile({
+				type: "asset",
+				fileName: "katex/katex.min.css",
+				source: readFileSync(`${KATEX_DIST}katex.min.css`),
+			});
+			for (const name of readdirSync(`${KATEX_DIST}fonts`))
+				if (name.endsWith(".woff2"))
+					this.emitFile({
+						type: "asset",
+						fileName: `katex/fonts/${name}`,
+						source: readFileSync(`${KATEX_DIST}fonts/${name}`),
+					});
 		},
 	};
 }
@@ -286,7 +235,7 @@ export default defineConfig(({ mode }) => ({
 		// 桌面壳连接页不含文件预览，不带 pdf.js 与 Office 预览资源
 		...(mode === "launcher"
 			? []
-			: [pdfjsAssets(), officeAssets(), bootAssets()]),
+			: [pdfjsAssets(), officeAssets(), katexAssets(), bootAssets()]),
 	],
 	build:
 		mode === "launcher"

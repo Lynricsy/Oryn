@@ -329,7 +329,7 @@ describe("buildHeaderSpec 与 nativeItems", () => {
 	});
 });
 
-describe("oklch 换算与 index.css 不漂移", () => {
+describe("oklch 换算与 index.css / tokens.css 不漂移", () => {
 	it("白、黑与纯红", () => {
 		expect(oklchHex(1, 0, 0)).toBe("#ffffff");
 		expect(oklchHex(0, 0, 0)).toBe("#000000");
@@ -342,7 +342,8 @@ describe("oklch 换算与 index.css 不漂移", () => {
 	});
 
 	it("头像、线程色与标题图标平涂色的 oklch 常量与 CSS 一致", () => {
-		const css = readFile("src/index.css");
+		// 令牌在 styles/tokens.css，头像等平涂色在 index.css
+		const css = readFile("src/index.css") + readFile("src/styles/tokens.css");
 		for (const s of [
 			"background: oklch(0.89 0.075 var(--h))",
 			"color: oklch(0.4 0.13 var(--h))",

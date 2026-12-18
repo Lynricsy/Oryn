@@ -11,8 +11,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { cssColor } from "../../lib/css-color";
 import { motionAllowed } from "../../lib/motion";
+import { THEME_EVENT } from "../../lib/theme-event";
 import type { ChartBlock } from "../../lib/view/spec";
-import { THEME_EVENT } from "../../state/theme";
 import { buildChartConfig, type ChartTheme } from "./chart-config";
 
 let chartModule: Promise<typeof Chart> | null = null;

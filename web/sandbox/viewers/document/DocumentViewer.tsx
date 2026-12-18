@@ -1,8 +1,8 @@
 // 文档 artifact 的查看器（计划 M14 5.2）：渲染 document.md；`content` 能力可用且看的是最新版本时可以按块编辑，
-// 保存成新版本。`?view=thumbnail` 只有画面。
+// 保存成新版本。`?view=thumbnail` 只有画面。渲染与对话同一套（`ViewerMarkdown.tsx`）：富块、脚注、数学、mermaid 等。
 // 评论（M31 7.4）：评论模式下点块不进入编辑，而是报出块序号与块文字；图钉按块文字重新定位后画在块左侧。
+// 编辑与评论的点选层盖在整块上；块里的标签、折叠标题、代码收起按钮浮在点选层之上，仍能直接操作（document.css）。
 
-import hljs from "highlight.js/lib/common";
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -12,8 +12,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
 	clipText,
 	NO_PINS,
@@ -22,68 +20,17 @@ import {
 import { PinDot } from "../../../src/lib/artifacts/office/pins";
 import type { AnchorPin } from "../../runtime/messages";
 import type { ViewerComments } from "../shared/bridge";
-import { resolveAsset, type ViewMode } from "../shared/config";
+import type { ViewMode } from "../shared/config";
 import type { ViewerContent } from "../shared/content";
 import { EditBar, SaveStatusBar } from "../shared/EditBar";
 import type { ViewerStrings } from "../shared/strings";
-import { relocateBlock, replaceBlock, splitBlocks } from "./blocks";
-
-const REMARK_PLUGINS = [remarkGfm];
-
-function markdownComponents(base: string): Components {
-	return {
-		// 外链会被运行时拦下并交给外壳提示；不开新窗口
-		a: ({ node: _, href, children, ...rest }) => (
-			<a {...rest} href={href} target="_self">
-				{children}
-			</a>
-		),
-		img: ({ node: _, src, alt, ...rest }) => (
-			<img
-				{...rest}
-				src={typeof src === "string" ? resolveAsset(src, base) : undefined}
-				alt={alt ?? ""}
-				loading="lazy"
-			/>
-		),
-		code: ({ node: _, className, children, ...rest }) => {
-			const lang = /language-([\w+#-]+)/.exec(className ?? "")?.[1];
-			if (lang && hljs.getLanguage(lang)) {
-				const html = hljs.highlight(String(children).replace(/\n$/, ""), {
-					language: lang,
-					ignoreIllegals: true,
-				}).value;
-				const cls = `hljs ${className}`;
-				const inner = { __html: html };
-				// biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js 输出已转义
-				return <code className={cls} dangerouslySetInnerHTML={inner} />;
-			}
-			return (
-				<code {...rest} className={className}>
-					{children}
-				</code>
-			);
-		},
-	};
-}
-
-function Markdown({
-	text,
-	components,
-}: {
-	text: string;
-	components: Components;
-}): ReactNode {
-	return (
-		<ReactMarkdown
-			remarkPlugins={REMARK_PLUGINS}
-			skipHtml
-			components={components}
-		>
-			{text}
-		</ReactMarkdown>
-	);
-}
+import {
+	blockContext,
+	relocateBlock,
+	replaceBlock,
+	splitBlocks,
+} from "./blocks";
+import { type DocumentAssets, ViewerMarkdown } from "./ViewerMarkdown";
 
 /** 图钉落到哪一块：块序号为空的是整篇的；块文字对不上任何一块的不画。 */
 function placePins(
@@ -111,11 +58,14 @@ export function DocumentViewer({
 	content,
 	view,
 	strings,
+	assets,
 	comments,
 }: {
 	content: ViewerContent;
 	view: ViewMode;
 	strings: ViewerStrings;
+	/** 帧根下按需加载的数学、mermaid 资源。 */
+	assets: DocumentAssets;
 	/** 帧运行时的评论桥；没有时不画图钉、不响应点选。 */
 	comments?: ViewerComments;
 }): ReactNode {
@@ -124,7 +74,6 @@ export function DocumentViewer({
 	const [draft, setDraft] = useState<string | null>(null);
 	const [active, setActive] = useState<number | null>(null);
 	const base = doc?.base ?? "";
-	const components = useMemo(() => markdownComponents(base), [base]);
 	const blocks = useMemo(
 		() => (draft === null ? [] : splitBlocks(draft)),
 		[draft],
@@ -148,6 +97,33 @@ export function DocumentViewer({
 		() => (saved ? placePins(saved.texts, pins) : null),
 		[saved, pins],
 	);
+	// 按块渲染时每块单独解析：全篇的链接与脚注定义接在块后面，块里的引用才认得；脚注按全篇编号显示 `[n]`，
+	// 脚注区只在文末渲染一次（同整篇渲染）
+	const blockText = draft ?? (saved ? text : null);
+	const ctx = useMemo(
+		() => (blockText === null ? null : blockContext(blockText)),
+		[blockText],
+	);
+	const md = (body: string, first: boolean) => (
+		<ViewerMarkdown
+			text={ctx?.defs ? `${body}\n\n${ctx.defs}` : body}
+			base={base}
+			assets={assets}
+			strings={strings.markdown}
+			frontmatter={first}
+			notes={ctx?.notes}
+		/>
+	);
+	const blockNotes =
+		ctx && ctx.notes.size > 0 && blockText !== null ? (
+			<ViewerMarkdown
+				text={blockText}
+				base={base}
+				assets={assets}
+				strings={strings.markdown}
+				footnotesOnly
+			/>
+		) : null;
 
 	const articleRef = useRef<HTMLElement>(null);
 	useEffect(() => {
@@ -204,7 +180,7 @@ export function DocumentViewer({
 					key={i}
 					className="oryn-block"
 				>
-					<Markdown text={b.body} components={components} />
+					{md(b.body, i === 0)}
 					<button
 						type="button"
 						className="oryn-block-hit"
@@ -226,7 +202,7 @@ export function DocumentViewer({
 						pick ? "oryn-block oryn-block-comment" : "oryn-block-static"
 					}
 				>
-					<Markdown text={b.body} components={components} />
+					{md(b.body, i === 0)}
 					{pick ? (
 						<button
 							type="button"
@@ -257,7 +233,16 @@ export function DocumentViewer({
 				</div>
 			);
 		});
-	else body = <Markdown text={doc.text} components={components} />;
+	else
+		body = (
+			<ViewerMarkdown
+				text={doc.text}
+				base={base}
+				assets={assets}
+				strings={strings.markdown}
+				frontmatter
+			/>
+		);
 
 	return (
 		<div
@@ -298,8 +283,9 @@ export function DocumentViewer({
 					))}
 				</div>
 			) : null}
-			<article ref={articleRef} className="oryn-doc">
+			<article ref={articleRef} className="oryn-doc md md-doc">
 				{body}
+				{blockNotes}
 			</article>
 			{draft !== null && (
 				<EditBar

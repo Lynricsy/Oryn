@@ -179,6 +179,67 @@ describe("docxPlan", () => {
 		});
 		expect(JSON.stringify(plan)).not.toContain("原生 HTML");
 	});
+
+	it("数学以源码导出、mermaid 是代码块；脚注引用按首次出现编号，内容按编号列在文末", () => {
+		const p = docxPlan(
+			[
+				"能量 $E=mc^2$，见[^b]与[^a]，再见[^b]。",
+				"",
+				"$$",
+				"\\int_0^1 x\\,dx",
+				"$$",
+				"",
+				"```mermaid",
+				"graph TD; A-->B",
+				"```",
+				"",
+				"[^a]: 甲注",
+				"[^b]: 乙注",
+				"",
+			].join("\n"),
+		);
+		expect(p[0]).toEqual({
+			kind: "paragraph",
+			inlines: [
+				{ kind: "text", text: "能量 " },
+				{ kind: "text", text: "E=mc^2", code: true },
+				{ kind: "text", text: "，见" },
+				{ kind: "text", text: "[1]" },
+				{ kind: "text", text: "与" },
+				{ kind: "text", text: "[2]" },
+				{ kind: "text", text: "，再见" },
+				{ kind: "text", text: "[1]" },
+				{ kind: "text", text: "。" },
+			],
+		});
+		expect(p).toContainEqual({
+			kind: "code",
+			lang: "latex",
+			text: "\\int_0^1 x\\,dx",
+		});
+		expect(p).toContainEqual({
+			kind: "code",
+			lang: "mermaid",
+			text: "graph TD; A-->B",
+		});
+		expect(p.slice(-3)).toEqual([
+			{ kind: "rule" },
+			{
+				kind: "paragraph",
+				inlines: [
+					{ kind: "text", text: "[1] " },
+					{ kind: "text", text: "乙注" },
+				],
+			},
+			{
+				kind: "paragraph",
+				inlines: [
+					{ kind: "text", text: "[2] " },
+					{ kind: "text", text: "甲注" },
+				],
+			},
+		]);
+	});
 });
 
 describe("rasterInfo", () => {

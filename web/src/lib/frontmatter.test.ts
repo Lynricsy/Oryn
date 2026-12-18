@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	parseFrontmatter,
-	parseFrontmatterBlock,
-	splitFrontmatter,
-	stringifyFrontmatter,
-} from "./frontmatter";
+import { parseFrontmatterBlock, splitFrontmatter } from "./frontmatter";
+import { parseFrontmatter, stringifyFrontmatter } from "./frontmatter-yaml";
 
 /** Core `assembleRuleMarkdown` 的真实形状：字符串都经 JSON.stringify。 */
 const RULE = [

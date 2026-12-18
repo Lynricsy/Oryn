@@ -8,7 +8,7 @@
  */
 import { unzipSync } from "fflate";
 import type { Schemas } from "../api/client";
-import { parseFrontmatter } from "./frontmatter";
+import { parseFrontmatter } from "./frontmatter-yaml";
 
 /** 条目内的一个文件：相对条目根的路径与内容。 */
 export interface BundleFile {

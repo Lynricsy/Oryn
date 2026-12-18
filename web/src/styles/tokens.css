@@ -1,0 +1,283 @@
+/* 设计令牌（自 index.css 迁出）：应用与沙箱里的 artifact 查看器共用。非 Tailwind 文件，只定义原始变量。
+ * 明暗与主题色由 <html data-theme data-accent> 决定（应用见 state/theme.ts；查看器按系统明暗写 data-theme）。 */
+
+:root {
+	/* 主题色预设只改这五个 */
+	--tint-h: 235;
+	--accent-h: 205;
+	--accent-c: 0.105;
+	--accent-l: 0.53;
+	--accent-fg-l: 0.99;
+	--bg: oklch(0.955 0.008 var(--tint-h));
+	--panel: oklch(0.992 0.003 var(--tint-h));
+	--raised: oklch(0.972 0.005 var(--tint-h));
+	--inset: oklch(0.962 0.006 var(--tint-h));
+	--hover: oklch(0.935 0.008 var(--tint-h));
+	--active: oklch(0.91 0.01 var(--tint-h));
+	--line: oklch(0.905 0.008 var(--tint-h));
+	--line-strong: oklch(0.84 0.01 var(--tint-h));
+	--text: oklch(0.21 0.015 var(--tint-h));
+	--text-muted: oklch(0.42 0.015 var(--tint-h));
+	--text-faint: oklch(0.49 0.012 var(--tint-h));
+	--text-ghost: oklch(0.66 0.01 var(--tint-h));
+	--ink: oklch(0.24 0.015 var(--tint-h));
+	--ink-fg: oklch(0.985 0.003 var(--tint-h));
+	--brand: oklch(var(--accent-l) var(--accent-c) var(--accent-h));
+	--brand-fg: oklch(var(--accent-fg-l) 0.01 var(--accent-h));
+	--accent-soft: color-mix(in oklab, var(--brand) 12%, var(--panel));
+	--good: oklch(0.56 0.14 152);
+	--caution: oklch(0.66 0.15 78);
+	--bad: oklch(0.56 0.2 25);
+	/*
+	 * Markdown 告示的另外三种色调（Core RichTone）：「注意」用固定的信息蓝（不随主题色，免得缺省青色主题下与「洞见」撞色）、
+	 * 「重要」紫、「洞见」青。只给告示用
+	 */
+	--info: oklch(0.54 0.15 255);
+	--violet: oklch(0.53 0.17 295);
+	--teal: oklch(0.54 0.1 185);
+	--frost: oklch(0.62 0.09 235);
+	/* persistent（长时自主）思考档位的专属色：主色紫、副色青，只给档位图形与选中特效 */
+	--persist: oklch(0.55 0.2 295);
+	--persist-2: oklch(0.66 0.13 215);
+	--ring: color-mix(in oklab, var(--brand) 60%, transparent);
+	--glass: color-mix(in oklab, var(--panel) 58%, transparent);
+	--glass-line: color-mix(in oklab, var(--text) 10%, transparent);
+	--glass-hi: oklch(1 0 0 / 0.5);
+	--scrim: oklch(0.2 0.02 var(--tint-h) / 0.35);
+	--shadow-color: 0.25 0.03 var(--tint-h);
+	--shadow-k: 1;
+	--syn-keyword: oklch(0.5 0.17 300);
+	--syn-string: oklch(0.48 0.12 150);
+	--syn-number: oklch(0.5 0.15 55);
+	--syn-title: oklch(0.47 0.14 250);
+	--syn-type: oklch(0.52 0.1 200);
+	/* accent / 成功 / 警告色作为文字落在浅底上时混入正文色，保证 4.5:1 */
+	--accent-ink: color-mix(in oklab, var(--brand) 80%, var(--text));
+	--good-ink: color-mix(in oklab, var(--good) 82%, var(--text));
+	--caution-ink: color-mix(in oklab, var(--caution) 70%, var(--text));
+	/* 工具类别色：只给工具图标方块，低彩度，不表达「需要你」 */
+	--cat-read: oklch(0.53 0.13 255);
+	--cat-edit: oklch(0.56 0.12 72);
+	--cat-exec: oklch(0.56 0.14 152);
+	--cat-web: oklch(0.53 0.14 295);
+	--cat-agent: oklch(0.53 0.105 205);
+	--cat-other: var(--text-muted);
+	/*
+	 * 上下文分段色（lib/context-segments.ts 的分段，色相语义照 omp CONTEXT_PRESENTATION）：系统类蓝紫、技能绿、
+	 * 工具定义琥珀、消息类青蓝、思考品红、工具调用橙、工具输出低彩度灰蓝。按量表顺序相邻两段色相或明度都拉开，
+	 * 避开错误红（h≈25）；剩余空间不着色（轨道底色）。
+	 */
+	--ctx-system-prompt: oklch(0.5 0.16 285);
+	--ctx-system-context: oklch(0.64 0.12 258);
+	--ctx-instructions: oklch(0.75 0.09 305);
+	--ctx-skills: oklch(0.6 0.14 152);
+	--ctx-system-tools: oklch(0.75 0.15 80);
+	--ctx-user-messages: oklch(0.54 0.13 232);
+	--ctx-assistant-messages: oklch(0.72 0.11 198);
+	--ctx-thinking: oklch(0.58 0.19 340);
+	--ctx-tool-calls: oklch(0.68 0.16 52);
+	--ctx-tool-output: oklch(0.64 0.045 245);
+	--ctx-messages: oklch(0.6 0.12 215);
+	/*
+	 * 图表系列色（M10 统计页）：给上下文分段色起别名，明暗两套自动跟随（暗色主题只改 --ctx-*）。
+	 * 系列按成本排名依次取 1…8，第 9 项起并入 other。主人看过截图后只需改这九行映射。
+	 */
+	--viz-1: var(--ctx-user-messages);
+	--viz-2: var(--ctx-thinking);
+	--viz-3: var(--ctx-assistant-messages);
+	--viz-4: var(--ctx-system-prompt);
+	--viz-5: var(--ctx-tool-calls);
+	--viz-6: var(--ctx-system-context);
+	--viz-7: var(--ctx-instructions);
+	--viz-8: var(--ctx-skills);
+	--viz-other: var(--ctx-tool-output);
+	/* 文件类型图标调色板（Catppuccin Latte 浅色；深色在下方切 Mocha） */
+	--ctp-rosewater: #dc8a78;
+	--ctp-flamingo: #dd7878;
+	--ctp-pink: #ea76cb;
+	--ctp-mauve: #8839ef;
+	--ctp-red: #d20f39;
+	--ctp-maroon: #e64553;
+	--ctp-peach: #fe640b;
+	--ctp-yellow: #df8e1d;
+	--ctp-green: #40a02b;
+	--ctp-teal: #179299;
+	--ctp-sky: #04a5e5;
+	--ctp-sapphire: #209fb5;
+	--ctp-blue: #1e66f5;
+	--ctp-lavender: #7287fd;
+	--ctp-text: #4c4f69;
+	--ctp-overlay1: #8c8fa1;
+	/* 工作台原生（D）输入框（components/ui/workbench.tsx）：静止半透明白 + 细外缘，聚焦变实、外缘加深 */
+	--field: oklch(1 0 0 / 0.72);
+	--field-focus: var(--panel);
+	--field-edge: color-mix(in oklab, var(--text) 12%, transparent);
+	--field-edge-focus: color-mix(in oklab, var(--text) 22%, transparent);
+	color-scheme: light;
+}
+
+/* `.theme-dark`：不随主题切换、固定深色的局部界面（artifact 的演示模式）用同一套深色令牌 */
+:root[data-theme="dark"],
+.theme-dark {
+	/* 工具卡站点标记里的网站图标底块：压暗一些的近白（远亮于卡片，透明底的黑色图标可辨），图标几乎铺满，不像一枚白章 */
+	--tv-site-icon-bg: color-mix(in oklab, var(--fg) 80%, transparent);
+	--tv-site-icon-ring: none;
+	--tv-site-icon-size: 82%;
+	--accent-l: 0.78;
+	--accent-fg-l: 0.2;
+	--bg: oklch(0.155 0.01 var(--tint-h));
+	--panel: oklch(0.195 0.012 var(--tint-h));
+	--raised: oklch(0.225 0.013 var(--tint-h));
+	--inset: oklch(0.165 0.01 var(--tint-h));
+	--hover: oklch(0.255 0.014 var(--tint-h));
+	--active: oklch(0.29 0.015 var(--tint-h));
+	--line: oklch(0.28 0.012 var(--tint-h));
+	--line-strong: oklch(0.36 0.014 var(--tint-h));
+	--text: oklch(0.94 0.006 var(--tint-h));
+	--text-muted: oklch(0.74 0.012 var(--tint-h));
+	--text-faint: oklch(0.63 0.012 var(--tint-h));
+	--text-ghost: oklch(0.46 0.012 var(--tint-h));
+	--ink: oklch(0.93 0.006 var(--tint-h));
+	--ink-fg: oklch(0.18 0.012 var(--tint-h));
+	--accent-soft: color-mix(in oklab, var(--brand) 18%, var(--panel));
+	--good: oklch(0.76 0.15 152);
+	--caution: oklch(0.82 0.14 82);
+	--bad: oklch(0.7 0.18 25);
+	--info: oklch(0.76 0.12 255);
+	--violet: oklch(0.76 0.14 295);
+	--teal: oklch(0.78 0.1 185);
+	--frost: oklch(0.78 0.08 235);
+	--persist: oklch(0.76 0.15 295);
+	--persist-2: oklch(0.82 0.11 210);
+	--glass: color-mix(in oklab, var(--raised) 58%, transparent);
+	--glass-line: oklch(1 0 0 / 0.09);
+	--glass-hi: oklch(1 0 0 / 0.06);
+	--scrim: oklch(0.05 0.01 var(--tint-h) / 0.6);
+	--shadow-color: 0 0 0;
+	--shadow-k: 2.6;
+	--syn-keyword: oklch(0.78 0.12 300);
+	--syn-string: oklch(0.78 0.12 150);
+	--syn-number: oklch(0.8 0.12 65);
+	--syn-title: oklch(0.78 0.11 250);
+	--syn-type: oklch(0.8 0.09 200);
+	--accent-ink: var(--brand);
+	--good-ink: var(--good);
+	--caution-ink: var(--caution);
+	--cat-read: oklch(0.78 0.1 255);
+	--cat-edit: oklch(0.82 0.12 80);
+	--cat-exec: oklch(0.76 0.15 152);
+	--cat-web: oklch(0.78 0.11 295);
+	--cat-agent: oklch(0.78 0.09 205);
+	--ctx-system-prompt: oklch(0.66 0.15 285);
+	--ctx-system-context: oklch(0.77 0.1 258);
+	--ctx-instructions: oklch(0.86 0.07 305);
+	--ctx-skills: oklch(0.74 0.14 152);
+	--ctx-system-tools: oklch(0.84 0.13 82);
+	--ctx-user-messages: oklch(0.67 0.12 232);
+	--ctx-assistant-messages: oklch(0.83 0.1 198);
+	--ctx-thinking: oklch(0.71 0.17 340);
+	--ctx-tool-calls: oklch(0.76 0.14 52);
+	--ctx-tool-output: oklch(0.58 0.04 245);
+	--ctx-messages: oklch(0.74 0.1 215);
+	--ctp-rosewater: #f5e0dc;
+	--ctp-flamingo: #f2cdcd;
+	--ctp-pink: #f5c2e7;
+	--ctp-mauve: #cba6f7;
+	--ctp-red: #f38ba8;
+	--ctp-maroon: #eba0ac;
+	--ctp-peach: #fab387;
+	--ctp-yellow: #f9e2af;
+	--ctp-green: #a6e3a1;
+	--ctp-teal: #94e2d5;
+	--ctp-sky: #89dceb;
+	--ctp-sapphire: #74c7ec;
+	--ctp-blue: #89b4fa;
+	--ctp-lavender: #b4befe;
+	--ctp-text: #cdd6f4;
+	--ctp-overlay1: #7f849c;
+	--field: oklch(1 0 0 / 0.045);
+	--field-focus: oklch(0.275 0.013 var(--tint-h));
+	--field-edge: oklch(1 0 0 / 0.1);
+	--field-edge-focus: oklch(1 0 0 / 0.2);
+	color-scheme: dark;
+}
+
+:root[data-accent="cobalt"] {
+	--tint-h: 258;
+	--accent-h: 258;
+	--accent-c: 0.17;
+}
+:root[data-accent="violet"] {
+	--tint-h: 285;
+	--accent-h: 295;
+	--accent-c: 0.17;
+}
+:root[data-accent="berry"] {
+	--tint-h: 350;
+	--accent-h: 358;
+	--accent-c: 0.17;
+}
+:root[data-accent="fox"] {
+	--tint-h: 55;
+	--accent-h: 48;
+	--accent-c: 0.16;
+}
+:root[data-accent="graphite"] {
+	--tint-h: 260;
+	--accent-h: 260;
+	--accent-c: 0.015;
+}
+:root[data-accent="fox"]:not([data-theme="dark"]) {
+	--accent-l: 0.55;
+}
+:root[data-accent="graphite"]:not([data-theme="dark"]) {
+	--accent-l: 0.3;
+}
+:root[data-accent="graphite"][data-theme="dark"] {
+	--accent-l: 0.9;
+}
+
+/* 明暗共用的原始变量：非 Tailwind 的 CSS/JS 只引用这些 */
+:root {
+	--sans:
+		"Mona Sans Variable", "Lobe Icons", "Symbols Nerd Font Mono",
+		"Noto Sans SC Variable", ui-sans-serif, system-ui, "PingFang SC",
+		"Microsoft YaHei", sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+		"Noto Color Emoji";
+	--mono:
+		"JetBrains Mono Variable", "Lobe Icons", "Symbols Nerd Font Mono",
+		"Noto Sans SC Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	/* 字标专用：Fraunces 的 opsz 文件只有 opsz、wght 两轴（SOFT 固定 0；WONK 歪斜字形只在小光学尺寸触发，opsz 72 下不出现），见 .wordmark */
+	--display: "Fraunces Variable", ui-serif, Georgia, serif;
+	/* 圆角整体加大一档，配合下面的超椭圆角形（同半径下超椭圆更「收」，放大后体量与原圆角相当） */
+	--r-xs: 6px;
+	--r-sm: 9px;
+	--r-md: 12px;
+	--r-lg: 18px;
+	--r-xl: 32px;
+	--r-2xl: 36px;
+	/* 三栏卡片（纸面 .sheet、左栏玻璃 .glass-sidebar）的圆角；macOS 26 桌面壳按窗口外框同心改写（见下方「窗口圆角同心」） */
+	--sheet-r: var(--r-xl);
+	--side-r: var(--r-2xl);
+	--ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--sh-xs: 0 1px 1px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k)));
+	--sh-sm:
+		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k))),
+		0 8px 24px -12px oklch(var(--shadow-color) / calc(0.1 * var(--shadow-k)));
+	--sh-md:
+		0 2px 6px oklch(var(--shadow-color) / calc(0.06 * var(--shadow-k))),
+		0 12px 32px -8px oklch(var(--shadow-color) / calc(0.16 * var(--shadow-k)));
+	--sh-lg:
+		0 4px 10px oklch(var(--shadow-color) / calc(0.08 * var(--shadow-k))),
+		0 20px 48px -12px oklch(var(--shadow-color) / calc(0.22 * var(--shadow-k)));
+	--sh-xl:
+		0 8px 20px oklch(var(--shadow-color) / calc(0.1 * var(--shadow-k))),
+		0 32px 80px -16px oklch(var(--shadow-color) / calc(0.3 * var(--shadow-k)));
+	--sh-field:
+		inset 0 0 0 1px var(--field-edge),
+		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k)));
+	--sh-field-focus:
+		inset 0 0 0 1px var(--field-edge-focus),
+		0 2px 4px oklch(var(--shadow-color) / calc(0.06 * var(--shadow-k))),
+		0 10px 22px -10px oklch(var(--shadow-color) / calc(0.32 * var(--shadow-k)));
+}

@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
+import { THEME_EVENT } from "../../lib/theme-event";
 import { type TerminalSession, terminalHub } from "../../state/terminals";
-import { THEME_EVENT } from "../../state/theme";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { TerminalView } from "./TerminalView";
 
