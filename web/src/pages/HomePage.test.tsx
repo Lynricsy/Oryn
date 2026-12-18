@@ -22,7 +22,7 @@ import {
 	resetComposerSync,
 	type ServerComposerDraft,
 } from "../state/composer-sync";
-import { resetThreadStores } from "../state/stores";
+import { indexStore, resetThreadStores } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
 
@@ -119,6 +119,13 @@ const fetchMock = vi.fn(
 					{ thread: { ...THREAD, kind: "work" } },
 					{ status: 201 },
 				);
+			// 新建项目：落进项目列表（创建后刷新列表能读到）
+			if (url.pathname === "/api/v1/projects") {
+				const body = posts.at(-1)?.body as Record<string, unknown>;
+				const created = { ...body, id: "prj_new", createdAt: 9, updatedAt: 9 };
+				projectList = [...projectList, created];
+				return Response.json(created, { status: 201 });
+			}
 			if (url.pathname === "/api/v1/chat-secrets")
 				return Response.json(
 					{
@@ -697,20 +704,20 @@ describe("首页输入框中文输入法回车确认不误发送", () => {
 	});
 });
 
-describe("首页创建请求在途时不重复发起（WP1-01）", () => {
-	/** 让之后的写请求挂起，返回放行函数（tsconfig 的 lib 不含 Promise.withResolvers）。 */
-	function holdPosts(): () => void {
-		let release: () => void = () => undefined;
-		postGate = new Promise<void>((r) => {
-			release = r;
-		});
-		return release;
-	}
-	const settle = () =>
-		act(async () => {
-			await new Promise((r) => setTimeout(r, 20));
-		});
+/** 让之后的写请求挂起，返回放行函数（tsconfig 的 lib 不含 Promise.withResolvers）。 */
+function holdPosts(): () => void {
+	let release: () => void = () => undefined;
+	postGate = new Promise<void>((r) => {
+		release = r;
+	});
+	return release;
+}
+const settle = () =>
+	act(async () => {
+		await new Promise((r) => setTimeout(r, 20));
+	});
 
+describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 	it("提交后继续写的新内容不随上一条清空", async () => {
 		const release = holdPosts();
 		remoteDraft = {
@@ -814,6 +821,164 @@ describe("首页 # 引用", () => {
 			projectId: "prj_b",
 			prompt: expect.stringContaining("issue://acme/widgets/7"),
 		});
+	});
+});
+
+describe("项目弹层的排序", () => {
+	const prj = (id: string, name: string, createdAt: number) => ({
+		id,
+		name,
+		shallowClone: false,
+		createdAt,
+		updatedAt: createdAt,
+	});
+
+	it("按最近一次提示排序（没有线程按创建时间），已归档不列；「无项目」在头、「新建项目」在尾", async () => {
+		projectList = [
+			prj("prj_a", "alpha", 1),
+			prj("prj_b", "beta", 50),
+			prj("prj_c", "gamma", 2),
+			{ ...prj("prj_x", "old", 99), archivedAt: 100 },
+		];
+		const th = (id: string, projectId: string) => ({
+			id,
+			projectId,
+			title: id,
+			titleSource: "auto" as const,
+			state: "idle" as const,
+			stateChangedAt: 1,
+			pinned: false,
+			labels: [],
+			unread: false,
+			createdAt: 1,
+			updatedAt: 1,
+		});
+		indexStore.getState().setAll(
+			[
+				// gamma 最近收到提示；alpha 的线程只是 agent 刚回复过（lastMessageAt 新、提示旧）
+				{ ...th("T1", "prj_c"), lastPromptAt: 80 },
+				{ ...th("T2", "prj_a"), lastPromptAt: 10, lastMessageAt: 999 },
+			],
+			1,
+		);
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		const list = await screen.findByTestId("home-project-list");
+		await waitFor(() =>
+			expect(within(list).getAllByRole("button")).toHaveLength(3),
+		);
+		const rows = within(list).getAllByRole("button");
+		["gamma", "beta", "alpha"].forEach((name, i) => {
+			expect(rows[i]).toHaveAccessibleName(name);
+		});
+		const all = screen
+			.getAllByRole("button")
+			.filter((b) => b.closest("[data-floating]"));
+		expect(all.at(0)).toHaveAccessibleName("无项目");
+		expect(all.at(-1)).toHaveAccessibleName(i18n.t("projects.new"));
+	});
+});
+
+describe("项目弹层里新建项目", () => {
+	it("在对话框里创建后选中新项目，新线程带上它；不离开首页", async () => {
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: i18n.t("projects.new"),
+		});
+		fireEvent.change(within(dialog).getByLabelText("名称"), {
+			target: { value: "fresh" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(posts[0]).toEqual({
+			path: "/api/v1/projects",
+			body: { name: "fresh", shallowClone: false },
+		});
+		expect(
+			await screen.findByRole("button", { name: /^fresh/ }),
+		).toBeInTheDocument();
+		expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+		fireEvent.change(prompt(), { target: { value: "开工" } });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1),
+		);
+		expect(posts.find((p) => p.path === "/api/v1/threads")?.body).toMatchObject(
+			{ projectId: "prj_new" },
+		);
+	});
+
+	it("保存途中取消、改选别的项目并重开表单：迟到的成功不改选择、不关新表单", async () => {
+		projectList = [
+			{
+				id: "prj_1",
+				name: "oryn",
+				shallowClone: false,
+				createdAt: 1,
+				updatedAt: 1,
+			},
+		];
+		const release = holdPosts();
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: i18n.t("projects.new"),
+		});
+		fireEvent.change(within(dialog).getByLabelText("名称"), {
+			target: { value: "late" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
+		await waitFor(() => expect(posts).toHaveLength(1));
+		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		fireEvent.click(screen.getByRole("button", { name: "无项目" }));
+		fireEvent.click(await screen.findByRole("button", { name: /^oryn/ }));
+		fireEvent.click(screen.getByRole("button", { name: "oryn" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		await screen.findByRole("dialog", { name: i18n.t("projects.new") });
+		const before = fetchMock.mock.calls.length;
+		release();
+		// 旧表单在创建成功后先刷新项目列表、再回调：等到刷新请求发出，再给回调留一轮宏任务
+		await waitFor(() =>
+			expect(
+				fetchMock.mock.calls
+					.slice(before)
+					.some(([input]) =>
+						String(input instanceof Request ? input.url : input).endsWith(
+							"/api/v1/projects",
+						),
+					),
+			).toBe(true),
+		);
+		await settle();
+		expect(
+			screen.getByRole("dialog", { name: i18n.t("projects.new") }),
+		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "oryn" })).toBeInTheDocument();
+	});
+
+	it("取消：不发请求，仍是无项目", async () => {
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: i18n.t("projects.new"),
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(posts).toHaveLength(0);
+		expect(screen.getByRole("button", { name: "无项目" })).toBeInTheDocument();
 	});
 });
 

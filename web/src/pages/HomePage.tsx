@@ -8,6 +8,8 @@
  * 普通对象：新线程以所选 role 开场（`role`），或用指定的模型（`model`）；省略 provider / 类型时由控制面依次取项目默认、
  * orb_defaults、provider 默认。胶囊不写「默认」：执行位置与 Profile 直接显示、选中按同样规则解析出的实际值
  * （没改过时请求仍不带这些字段，换项目后跟着新项目的默认走）。
+ * 项目弹层（`ProjectPickerPopover`）按最近一次提示排序，头尾固定只滚项目列表；底部「新建项目」弹出与 `/projects/new`
+ * 同一份表单的对话框，创建成功即选中新项目，不离开首页。
  * 选的 Profile 被另一台运行中的 orb 占用（409 `profile_in_use`）时弹选择对话框，选「只读使用」或「接管」后带 `profileMode` 重发。
  * 执行位置的「Runners」分组（M11b）：选 runner 的目录（可带子路径、可新建 worktree）；目录已被别的线程占用
  * （409 `dir_in_use`）时弹对话框，选「新建 worktree」或「仍然共用」后重发。
@@ -62,6 +64,12 @@ const LazyAttachmentStrip = lazy(() =>
 		default: m.AttachmentStrip,
 	})),
 );
+// 只在项目弹层里点「新建项目」时按需加载（表单带字形目录与 GitHub 仓库选择器）
+const LazyProjectCreateDialog = lazy(() =>
+	import("./projects/ProjectCreateDialog").then((m) => ({
+		default: m.ProjectCreateDialog,
+	})),
+);
 
 import {
 	CommandMenu,
@@ -73,6 +81,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { HomeHeading } from "../components/composer/HomeHeading";
 import { useMentionMenu } from "../components/composer/MentionMenu";
 import { PillButton, type PillText } from "../components/composer/PillButton";
+import { ProjectPickerPopover } from "../components/composer/ProjectPickerPopover";
 import {
 	RefHighlight,
 	RefMenu,
@@ -123,13 +132,12 @@ import {
 	worktreeSlug,
 } from "../components/runner/RunnerPicker";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
-import { Badge, BrandMark, ProjectBadge, Sheet } from "../components/ui/data";
+import { Badge, BrandMark, Sheet } from "../components/ui/data";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
 import { Option, Popover, PopoverLabel } from "../components/ui/PickerPopover";
 import {
-	Checkbox,
 	describeError,
 	IconButton,
 	Spinner,
@@ -148,6 +156,7 @@ import {
 	linkedProjectsField,
 	toggleLinkedSel,
 } from "../lib/linked-selection";
+import { modalHosts } from "../lib/modal";
 import { modelSelector } from "../lib/model-picker";
 import {
 	useHeaderCover,
@@ -327,6 +336,8 @@ export function HomePage(): ReactNode {
 	const [boxPick, setBoxPick] = useState<BoxPick | null>(null);
 	const boxes = useBoxes(pill === "executor" || boxPick !== null);
 	const [projectId, setProjectId] = useState<string | undefined>(undefined);
+	// 项目弹层里的「新建项目」对话框；创建成功即选中新项目
+	const [creatingProject, setCreatingProject] = useState(false);
 	// 从项目待办派发（种子带 todoId）：建线程时带上，服务端把待办挂到新线程。换了项目或改发给全局助手就不关联
 	const [seedTodo, setSeedTodo] = useState<{
 		id: string;
@@ -570,6 +581,8 @@ export function HomePage(): ReactNode {
 			};
 			const p = map[k];
 			if (!p) return;
+			// 模态对话框（如新建项目）打开时胶囊快捷键不响应，免得在遮罩后面开弹层
+			if (modalHosts().length > 0) return;
 			// 全局助手：执行位置、项目、Profile 胶囊不在，它们的快捷键也不响应（Ctrl+B 照旧留给侧栏开关）
 			if (p !== "role" && assistantRef.current) return;
 			// Ctrl+B 只在输入框里切 Profile 弹层（且胶囊在时）；其余时候留给全局的侧栏开关
@@ -1540,66 +1553,22 @@ export function HomePage(): ReactNode {
 										</Popover>
 									)}
 									{pill === "project" && !assistantTarget && (
-										<Popover onClose={() => setPill(null)}>
-											<Option
-												selected={!projectId}
-												leading={<Icon name="folder" size={14} />}
-												onClick={() => {
-													setProjectId(undefined);
-													setPill(null);
-												}}
-											>
-												{t("newThread.noProject")}
-											</Option>
-											{(projects.data?.projects ?? [])
-												.filter((p) => !p.archivedAt)
-												.map((p) => (
-													<Option
-														key={p.id}
-														selected={projectId === p.id}
-														leading={
-															<ProjectBadge name={p.name} icon={p.icon} />
-														}
-														hint={
-															p.hosted
-																? t("hostedRepo.label")
-																: p.repoUrl?.replace(/^https?:\/\//, "")
-														}
-														onClick={() => {
-															setProjectId(p.id);
-															setPill(null);
-														}}
-													>
-														{p.name}
-													</Option>
-												))}
-											{linkable.length > 0 && (
-												<div data-testid="home-linked-pick">
-													<PopoverLabel>{t("linkedRepos.pick")}</PopoverLabel>
-													{linkable.map((l) => (
-														// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
-														<label
-															key={l.linkedProjectId}
-															title={t("linkedRepos.pickHint")}
-															className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 hover:bg-hover"
-														>
-															<Checkbox
-																checked={linkedChecked.includes(
-																	l.linkedProjectId,
-																)}
-																onChange={() => toggleLinked(l.linkedProjectId)}
-															/>
-															<span className="min-w-0 shrink truncate">
-																{l.linkedProjectName}
-															</span>
-															<span className="ml-auto min-w-0 shrink-[2] truncate font-mono text-faint text-xs">
-																{l.mountName}
-															</span>
-														</label>
-													))}
-												</div>
-											)}
-										</Popover>
+										<ProjectPickerPopover
+											projects={projects.data?.projects ?? []}
+											projectId={projectId}
+											linkable={linkable}
+											linkedChecked={linkedChecked}
+											onPick={(id) => {
+												setProjectId(id);
+												setPill(null);
+											}}
+											onToggleLinked={toggleLinked}
+											onCreate={() => {
+												setPill(null);
+												setCreatingProject(true);
+											}}
+											onClose={() => setPill(null)}
+										/>
 									)}
 								</div>
 							</div>
@@ -1634,6 +1603,17 @@ export function HomePage(): ReactNode {
 					if (!dirBusy) setDirConflict(null);
 				}}
 			/>
+			{creatingProject && (
+				<Suspense fallback={null}>
+					<LazyProjectCreateDialog
+						onClose={() => setCreatingProject(false)}
+						onCreated={(p) => {
+							setProjectId(p.id);
+							setCreatingProject(false);
+						}}
+					/>
+				</Suspense>
+			)}
 		</Sheet>
 	);
 }
