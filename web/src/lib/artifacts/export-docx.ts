@@ -14,6 +14,8 @@ import type {
 	Root,
 	RootContent,
 } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -75,7 +77,11 @@ export type DocxBlock = BlockBase &
 		| { kind: "rule" }
 	);
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified()
+	.use(remarkParse)
+	.use(remarkGfm)
+	.use(remarkCjkFriendly)
+	.use(remarkCjkFriendlyGfmStrikethrough);
 
 interface Definition {
 	url: string;

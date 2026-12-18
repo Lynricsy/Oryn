@@ -34,6 +34,21 @@ describe("Markdown", () => {
 		expect(container.querySelector("script")).toBeNull();
 	});
 
+	it("强调定界符紧挨中文与全角标点时仍成对（CJK 友好），英文规则不变", () => {
+		const { container } = render(
+			<Markdown
+				text={
+					'她叫她**「瓦沙嘉」（Vassaga）**，也就是~~「冰之女皇」~~。\n\na**"b"**c'
+				}
+			/>,
+		);
+		expect(
+			[...container.querySelectorAll("strong")].map((s) => s.textContent),
+		).toEqual(["「瓦沙嘉」（Vassaga）"]);
+		expect(container.querySelector("del")?.textContent).toBe("「冰之女皇」");
+		expect(container.textContent).toContain('a**"b"**c');
+	});
+
 	it("表格外包圆角容器，有序列表的 start 落到编号计数器上", () => {
 		const { container } = render(
 			<Markdown text={"| a | b |\n| - | - |\n| 1 | 2 |\n\n3. x\n4. y"} />,
