@@ -3,12 +3,16 @@
  * `details.response` 带综合答案 `answer`、来源 `sources`（标题、地址、摘要、时效、作者）、引用 `citations`、
  * 相关问题、模型实际搜过的查询、用量与提供方；回退时 `details.failures` 列出失败的提供方。
  *
- * 卡片：头部读数是来源的站点标记 + 来源数；展开体先是 Markdown 渲染的答案（原样，不按位置给 `[n]` 补链接：
- * Core 会按查询约束单独过滤 `sources`，答案里的编号未必还对得上），
- * 再是来源卡片网格，之后引用、相关问题与查询，最末一行灰字给出提供方与用量。
+ * 提供方分两类，版式随之不同：
+ * - 给综合答案的（exa、perplexity、带搜索的模型等）：先是 Markdown 渲染的答案（原样，不按位置给 `[n]` 补链接：
+ *   Core 会按查询约束单独过滤 `sources`，答案里的编号未必还对得上），再是带序号的紧凑来源卡片网格；
+ * - 只给结果列表的（brave、duckduckgo、google、searxng 等）：来源就是正文，排成搜索结果页式的列表：
+ *   站点标记 + 主机 › 路径 + 时效，标题，摘要（查询词加粗）。
+ * 两种都只先显示前几条，其余点开再看；之后是引用、相关问题与实际搜过的查询，最末一行灰字给出提供方与用量。
+ * 头部读数是来源的站点标记 + 来源数；搜索中头部写「搜索中」，展开体是骨架行。
  * 结果文本（给模型看的、末尾附来源清单的纯文本）只在没有结构化 details 时才渲染。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
 import { formatRelative, formatTokens } from "../../lib/format";
@@ -61,10 +65,86 @@ interface SearchView {
 
 const RECENCY = ["day", "week", "month", "year"] as const;
 
+/** 先显示的条数：结果列表 / 答案下的来源卡片。 */
+const LIST_LIMIT = 5;
+const GRID_LIMIT = 6;
+
 function strings(value: unknown): string[] {
 	return Array.isArray(value)
 		? value.filter((v): v is string => typeof v === "string" && v.trim() !== "")
 		: [];
+}
+
+/** 地址的路径段，按搜索结果页的习惯写成 `a › b › c`（最多三段，再多以 `…` 收尾）。 */
+function crumbsOf(url: string): string {
+	let path: string;
+	try {
+		path = new URL(url).pathname;
+	} catch {
+		return "";
+	}
+	const segs = path
+		.split("/")
+		.filter(Boolean)
+		.map((s) => {
+			try {
+				return decodeURIComponent(s);
+			} catch {
+				return s;
+			}
+		});
+	if (segs.length > 3) return `${segs.slice(0, 3).join(" › ")} › …`;
+	return segs.join(" › ");
+}
+
+/**
+ * 摘要里要加粗的查询词：输入查询与实际搜过的查询按空白拆开，去掉引号、`site:` 一类指令、
+ * `-排除词` 与 OR/AND，至少两个字符；按长度从长到短，长词先匹配。没有可用的词时返回 null。
+ * 拉丁字母的词只从词首匹配、并加粗到词尾（`resume` 命中整个 `resumed`，不命中 `presume`）；
+ * 中日韩等不以空格分词的文字按子串匹配。
+ */
+function termsPattern(queries: readonly string[]): RegExp | null {
+	const seen = new Set<string>();
+	for (const q of queries) {
+		for (const raw of q.split(/\s+/)) {
+			const word = raw.replace(/^["'“”(]+|["'“”),.;!?]+$/gu, "");
+			if (
+				[...word].length < 2 ||
+				word.includes(":") ||
+				word.startsWith("-") ||
+				word === "OR" ||
+				word === "AND"
+			)
+				continue;
+			seen.add(word.toLowerCase());
+		}
+	}
+	if (seen.size === 0) return null;
+	const words = [...seen]
+		.sort((a, b) => b.length - a.length)
+		.slice(0, 12)
+		.map((w) => {
+			const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			return /^[\p{Script=Latin}\p{N}_-]+$/u.test(w)
+				? `(?<![\\p{Script=Latin}\\p{N}])${escaped}[\\p{Script=Latin}\\p{N}]*`
+				: escaped;
+		});
+	return new RegExp(`(${words.join("|")})`, "giu");
+}
+
+/** 摘要按查询词切段，命中的段加粗。 */
+function highlighted(text: string, pattern: RegExp | null): ReactNode {
+	if (!pattern) return text;
+	// split 带捕获组：奇数位是命中的词
+	return text.split(pattern).map((part, i) =>
+		i % 2 === 1 ? (
+			<b key={i} className="tv-ws-hit">
+				{part}
+			</b>
+		) : (
+			part
+		),
+	);
 }
 
 /** 来源的时效：`ageSeconds` 按界面语言写成相对时间，否则原样用 `publishedDate`。 */
@@ -162,9 +242,13 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 	);
 }
 
-/** 头部读数：前三个不同站点的标记叠放 + 来源数；失败时红字。 */
-function Meta({ result }: ToolRenderProps): ReactNode {
+/** 头部读数：前三个不同站点的标记 + 来源数；搜索中写「搜索中」；失败时红字。 */
+function Meta({ result, running }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
+	if (running && !result)
+		return (
+			<span className="tv-ws-live">{t("toolRender.webSearch.searching")}</span>
+		);
 	const view = viewOf(detailsRecord(result));
 	if (!view) return null;
 	if (result?.isError || (view.error && view.sources.length === 0))
@@ -219,6 +303,36 @@ function Input({ args }: ToolRenderProps): ReactNode {
 	);
 }
 
+/** 有地址的来源是外链，没有的只是一块。 */
+function SourceLink({
+	source,
+	className,
+	title,
+	children,
+}: {
+	source: Source;
+	className: string;
+	title?: string;
+	children: ReactNode;
+}): ReactNode {
+	return source.url ? (
+		<a
+			className={className}
+			href={source.url}
+			target="_blank"
+			rel="noopener noreferrer"
+			title={title ?? source.url}
+		>
+			{children}
+		</a>
+	) : (
+		<div className={className} title={title}>
+			{children}
+		</div>
+	);
+}
+
+/** 答案下的来源：带序号的紧凑卡片（站点、时效、两行标题），摘要放进悬停提示。 */
 function SourceCard({
 	source,
 	index,
@@ -232,40 +346,159 @@ function SourceCard({
 		source.host ||
 		source.url ||
 		t("toolRender.webSearch.untitled");
-	const meta = [source.host, source.author, source.age].filter(Boolean);
-	const body = (
-		<>
+	const meta = [source.host, source.age].filter(Boolean).join(" · ");
+	return (
+		<SourceLink
+			source={source}
+			className="tv-ws-src"
+			title={[title, source.snippet, source.url].filter(Boolean).join("\n\n")}
+		>
 			<span className="tv-ws-src-head">
 				<span className="tv-ws-src-num">{index + 1}</span>
 				<SiteMark host={source.host || title} />
-				<span className="tv-ws-src-meta">{meta.join(" · ")}</span>
+				<span className="tv-ws-src-meta">{meta}</span>
 			</span>
 			<span className="tv-ws-src-title">{title}</span>
-			{source.snippet && (
-				<span className="tv-ws-src-snippet">{source.snippet}</span>
+		</SourceLink>
+	);
+}
+
+/** 结果列表的一行：站点标记，主机 › 路径 + 作者与时效，标题，摘要（查询词加粗）。 */
+function ResultRow({
+	source,
+	pattern,
+}: {
+	source: Source;
+	pattern: RegExp | null;
+}): ReactNode {
+	const { t } = useTranslation();
+	const title =
+		source.title ||
+		source.host ||
+		source.url ||
+		t("toolRender.webSearch.untitled");
+	const crumbs = crumbsOf(source.url);
+	const facts = [truncate(source.author, 32), source.age].filter(Boolean);
+	return (
+		<SourceLink source={source} className="tv-ws-row">
+			<SiteMark host={source.host || title} />
+			<span className="tv-ws-row-main">
+				<span className="tv-ws-row-where">
+					<span className="tv-ws-row-url">
+						<span className="tv-ws-row-host">{source.host || source.url}</span>
+						{crumbs && <span className="tv-ws-row-path"> › {crumbs}</span>}
+					</span>
+					{facts.length > 0 && (
+						<span className="tv-ws-row-facts">{facts.join(" · ")}</span>
+					)}
+				</span>
+				<span className="tv-ws-row-title">{title}</span>
+				{source.snippet && (
+					<span className="tv-ws-row-snippet">
+						{highlighted(source.snippet, pattern)}
+					</span>
+				)}
+			</span>
+		</SourceLink>
+	);
+}
+
+/** 来源区：有答案时是紧凑卡片网格，否则是结果列表；都只先显示前几条。 */
+function Sources({
+	view,
+	pattern,
+}: {
+	view: SearchView;
+	pattern: RegExp | null;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [all, setAll] = useState(false);
+	const grid = view.answer !== "";
+	const limit = grid ? GRID_LIMIT : LIST_LIMIT;
+	// 只多出一两条时直接全显示，不值得多一次点击
+	const capped = view.sources.length > limit + 1 && !all;
+	const shown = capped ? view.sources.slice(0, limit) : view.sources;
+	const items = shown.map((source, i) =>
+		grid ? (
+			<SourceCard key={`${i}:${source.url}`} source={source} index={i} />
+		) : (
+			<ResultRow key={`${i}:${source.url}`} source={source} pattern={pattern} />
+		),
+	);
+	return (
+		<div className="tv-ws-block">
+			{grid && (
+				<SectionLabel count={view.sources.length}>
+					{t("toolRender.webSearch.sourcesTitle")}
+				</SectionLabel>
 			)}
-		</>
+			<div className={grid ? "tv-ws-sources" : "tv-ws-rows"}>{items}</div>
+			{view.sources.length > limit + 1 && (
+				<button
+					type="button"
+					className="tv-ws-more"
+					aria-expanded={!capped}
+					onClick={() => setAll(capped)}
+				>
+					{capped
+						? t("toolRender.webSearch.more", {
+								count: view.sources.length - limit,
+							})
+						: t("toolRender.collapse")}
+					<Icon name="chevronDown" size={11} className="tv-ws-more-chev" />
+				</button>
+			)}
+		</div>
 	);
-	return source.url ? (
-		<a
-			className="tv-ws-src"
-			href={source.url}
-			target="_blank"
-			rel="noopener noreferrer"
-			title={source.url}
+}
+
+function SectionLabel({
+	children,
+	count,
+}: {
+	children: ReactNode;
+	count?: number;
+}): ReactNode {
+	return (
+		<div className="tv-ws-label">
+			{children}
+			{count !== undefined && <span className="tv-ws-label-n">{count}</span>}
+		</div>
+	);
+}
+
+/** 搜索中的展开体：几行骨架，形状同结果列表。 */
+function Pending(): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div
+			className="tv-ws-pending"
+			role="status"
+			aria-label={t("toolRender.webSearch.searching")}
 		>
-			{body}
-		</a>
-	) : (
-		<div className="tv-ws-src">{body}</div>
+			{[0, 1, 2].map((i) => (
+				<div key={i} className="tv-ws-skel" aria-hidden="true">
+					<i className="tv-ws-skel-mark" />
+					<span className="tv-ws-skel-lines">
+						<i />
+						<i />
+						<i />
+					</span>
+				</div>
+			))}
+		</div>
 	);
 }
 
-function SectionLabel({ children }: { children: ReactNode }): ReactNode {
-	return <div className="tv-ws-label">{children}</div>;
+function Result({ args, result, running }: ToolRenderProps): ReactNode {
+	if (running && !result) return <Pending />;
+	return <Settled args={args} result={result} />;
 }
 
-function Result({ result }: ToolRenderProps): ReactNode {
+function Settled({
+	args,
+	result,
+}: Pick<ToolRenderProps, "args" | "result">): ReactNode {
 	const { t } = useTranslation();
 	const view = viewOf(detailsRecord(result));
 	const text = resultTextOf(result).trim();
@@ -303,6 +536,12 @@ function Result({ result }: ToolRenderProps): ReactNode {
 		.join(" · ");
 	const empty =
 		!view.answer && view.sources.length === 0 && view.citations.length === 0;
+	const query = normalizeWs(str(args.query) ?? "");
+	// 「搜索过」只列与输入不同的查询：模型改写、拆分出的那些
+	const rewritten = view.queries.filter(
+		(q) => normalizeWs(q).toLowerCase() !== query.toLowerCase(),
+	);
+	const pattern = view.answer ? null : termsPattern([query, ...view.queries]);
 	return (
 		<>
 			{view.failures.length > 0 && (
@@ -334,27 +573,12 @@ function Result({ result }: ToolRenderProps): ReactNode {
 					{t("toolRender.webSearch.noResults")}
 				</div>
 			)}
-			{view.sources.length > 0 && (
-				<div className="tv-ws-block">
-					{view.answer && (
-						<SectionLabel>
-							{t("toolRender.webSearch.sourcesTitle")}
-						</SectionLabel>
-					)}
-					<div className="tv-ws-sources">
-						{view.sources.map((source, i) => (
-							<SourceCard
-								key={`${i}:${source.url}`}
-								source={source}
-								index={i}
-							/>
-						))}
-					</div>
-				</div>
-			)}
+			{view.sources.length > 0 && <Sources view={view} pattern={pattern} />}
 			{view.citations.length > 0 && (
 				<div className="tv-ws-block">
-					<SectionLabel>{t("toolRender.webSearch.citations")}</SectionLabel>
+					<SectionLabel count={view.citations.length}>
+						{t("toolRender.webSearch.citations")}
+					</SectionLabel>
 					<div className="tv-ws-cites">
 						{view.citations.map((c, i) => (
 							<a
@@ -387,10 +611,10 @@ function Result({ result }: ToolRenderProps): ReactNode {
 					</div>
 				</div>
 			)}
-			{view.queries.length > 0 && (
+			{rewritten.length > 0 && (
 				<div className="tv-ws-foot-queries">
 					{t("toolRender.webSearch.queries")}
-					{view.queries.map((q, i) => (
+					{rewritten.map((q, i) => (
 						<span key={i} className="tv-ws-foot-query">
 							{q}
 						</span>

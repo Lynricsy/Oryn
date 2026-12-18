@@ -653,15 +653,30 @@ export function ProgressCells({
 
 /**
  * 站点标记：主机名首字母的小方块（不向第三方请求 favicon：分享页与离线导出也一样显示）。
- * 同一主机总是同一个字母，列表里一眼能认出重复的来源。
+ * 同一主机总是同一个字母、同一种低彩度色调（色相取主机名的散列），列表里一眼能认出重复的来源，
+ * 首字母相同的不同站点也分得开。
  */
 export function SiteMark({ host }: { host: string }): ReactNode {
 	const letter = (/[\p{L}\p{N}]/u.exec(host)?.[0] ?? "?").toUpperCase();
 	return (
-		<span className="tv-site" aria-hidden="true">
+		<span
+			className="tv-site"
+			style={{ "--tv-site-h": siteHue(host) } as CSSProperties}
+			aria-hidden="true"
+		>
 			{letter}
 		</span>
 	);
+}
+
+/** 主机名的 FNV-1a 散列映射到 0–359 的色相。 */
+function siteHue(host: string): number {
+	let h = 0x811c9dc5;
+	for (const ch of host.toLowerCase()) {
+		h ^= ch.codePointAt(0) ?? 0;
+		h = Math.imul(h, 0x01000193);
+	}
+	return (h >>> 0) % 360;
 }
 
 /**
