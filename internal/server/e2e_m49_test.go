@@ -914,7 +914,7 @@ func (f *m49Hindsight) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/version":
-		_, _ = io.WriteString(w, `{"api_version":"1.2.1"}`)
+		_, _ = io.WriteString(w, `{"api_version":"1.3.2"}`)
 		return
 	case "/health/ready":
 		_, _ = io.WriteString(w, `{"status":"ready"}`)
