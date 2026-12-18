@@ -45,6 +45,8 @@ export interface CodeEditorProps {
 	readOnly?: boolean;
 	onChange?(value: string): void;
 	onSave?(): void;
+	/** 选中第 `line` 行（从 1 起，超出时取末行）并滚到视野中间；`n` 变化即再跳一次 */
+	jumpTo?: { line: number; n: number };
 }
 
 /** CodeMirror 内置文案（英文原文）→ `editor.phrases.*` 键。`$` 是 CodeMirror 的参数占位符。 */
@@ -235,6 +237,7 @@ export default function CodeEditor({
 	readOnly = false,
 	onChange,
 	onSave,
+	jumpTo,
 }: CodeEditorProps): ReactNode {
 	const host = useRef<HTMLDivElement>(null);
 	const view = useRef<EditorView | null>(null);
@@ -314,6 +317,19 @@ export default function CodeEditor({
 				annotations: external.of(true),
 			});
 	}, [value]);
+
+	// 跳行放在 value 同步之后：先有内容再定位
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在新的跳转请求时定位
+	useEffect(() => {
+		const v = view.current;
+		if (!v || !jumpTo) return;
+		const doc = v.state.doc;
+		const line = doc.line(Math.min(Math.max(1, jumpTo.line), doc.lines));
+		v.dispatch({
+			selection: { anchor: line.from, head: line.to },
+			effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+		});
+	}, [jumpTo?.n]);
 
 	// 界面语言切换：重新配置内置文案（已打开的搜索面板随之更新）
 	// biome-ignore lint/correctness/useExhaustiveDependencies: t 随 language 变化

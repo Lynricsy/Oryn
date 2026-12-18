@@ -141,8 +141,8 @@ export function FileBrowser({
 	artifactImporter?: FileArtifactImporter;
 	/** 来源取根失败时的自定义提示（如停机预览不可用时附带唤醒按钮）；返回 null 则用缺省的错误文案 */
 	renderError?(error: unknown, retry: () => void): ReactNode;
-	/** 外部请求打开的文件（绝对路径）；`n` 变化即重新处理一次 */
-	openPath?: { path: string; n: number };
+	/** 外部请求打开的文件（绝对路径）；`n` 变化即重新处理一次；`line` 给出时以源码打开并跳到该行 */
+	openPath?: { path: string; n: number; line?: number };
 	/** 第 `n` 个 `openPath` 处理完毕（已打开，或不在任何根下而放弃）；被更新的请求取代时不回调 */
 	onOpened?(n: number): void;
 }): ReactNode {
@@ -169,6 +169,12 @@ export function FileBrowser({
 	} | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [rootsKey, setRootsKey] = useState(0);
+	/** 外部请求要跳到的行：只对请求打开的那个文件生效，换了文件即作废 */
+	const [jump, setJump] = useState<{
+		path: string;
+		line: number;
+		n: number;
+	} | null>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const nameId = useId();
 	const uploadDir = useRef<string>("");
@@ -300,6 +306,9 @@ export function FileBrowser({
 			onOpened?.(n);
 			return;
 		}
+		setJump(
+			openPath.line === undefined ? null : { path, line: openPath.line, n },
+		);
 		if (owner.key !== root?.key) {
 			// 换根后 rootPath 变化，本 effect 重跑时走下面的分支
 			persist({ root: owner.key, selected: path });
@@ -371,6 +380,8 @@ export function FileBrowser({
 
 	const select = (path: string | null) => {
 		if (!root) return;
+		// 函数式更新：外部打开请求的异步链里拿到的是旧闭包
+		setJump((j) => (j && j.path !== path ? null : j));
 		persist({ root: root.key, selected: path });
 	};
 
@@ -665,6 +676,7 @@ export function FileBrowser({
 				key={`${source.id}|${selected}`}
 				source={source}
 				path={selected}
+				jumpTo={jump?.path === selected ? jump : undefined}
 				onBack={split ? undefined : () => select(null)}
 				onDownload={download}
 				onToArtifact={

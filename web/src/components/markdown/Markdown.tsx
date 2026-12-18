@@ -55,14 +55,22 @@ import {
 } from "../../lib/embed-target";
 import { splitFrontmatter } from "../../lib/frontmatter";
 import { useHighlighted } from "../../lib/highlight";
+import { remarkOrynBlocks } from "../../lib/markdown/syntax";
+import {
+	BlockNesting,
+	directiveName,
+	OPENER_RE,
+} from "../../lib/markdown/vocabulary";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
 import { THEME_EVENT } from "../../state/theme";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { parseItemHref, WorkItemLink } from "../workitems/item-link";
+import { attr, InlineTag, MdDiv } from "./Blocks";
 import { remarkEmbeds } from "./embeds";
 import { FrontmatterFields } from "./Frontmatter";
 import { remarkMentions } from "./mentions";
+import { remarkRefs } from "./refs";
 import { MarkdownSourceContext, MdTable } from "./Table";
 import "./markdown.css";
 
@@ -71,6 +79,15 @@ type PluggableList = NonNullable<Options["remarkPlugins"]>;
 const MATH_RE =
 	/\$\$[\s\S]+?\$\$|\\\(|\\\[|(?:^|[^\\$\w])\$[^\s$][^$\n]*?[^\s\\$]\$(?!\w)/;
 const BLOB_RE = /blob:sha256:([0-9a-f]{64})/g;
+
+/** 富块（`lib/markdown/syntax.ts`）写的标记属性：只放行固定的名字，值由组件按词汇解读。 */
+const DIRECTIVE_DIV = [
+	"dataDirective",
+	"dataKind",
+	"dataLabel",
+	"dataUnclosed",
+	"dataDirTitle",
+];
 
 const schema = {
 	...defaultSchema,
@@ -82,10 +99,32 @@ const schema = {
 			["className", "math-inline", "math-display"],
 			// 名字提及（`mentions.ts`）；只在调用方给的名字表里命中才换成芯片
 			"dataMention",
+			"dataTag",
+			"dataStat",
+			"dataNode",
 		],
 		div: [
 			...(defaultSchema.attributes?.div ?? []),
 			["className", "math-display"],
+			...DIRECTIVE_DIV,
+		],
+		ul: [
+			...(defaultSchema.attributes?.ul ?? []),
+			"dataSteps",
+			"dataStats",
+			"dataTree",
+		],
+		ol: [
+			...(defaultSchema.attributes?.ol ?? []),
+			"dataSteps",
+			"dataStats",
+			"dataTree",
+		],
+		li: [
+			...(defaultSchema.attributes?.li ?? []),
+			"dataStatus",
+			"dataN",
+			"dataDir",
 		],
 	},
 };
@@ -111,10 +150,23 @@ const embedSchema = {
 			"dataAuto",
 		],
 		img: [...(defaultSchema.attributes?.img ?? []), "dataTarget", "dataSolo"],
-		span: [...schema.attributes.span, "dataAtom", "dataSolo"],
+		span: [
+			...schema.attributes.span,
+			"dataAtom",
+			"dataSolo",
+			// 位置与进程引用（`refs.ts`）
+			"dataLoc",
+			"dataLine",
+			"dataCol",
+			"dataEnd",
+			"dataCode",
+			"dataProc",
+			"dataUrl",
+		],
 		div: [
 			...(defaultSchema.attributes?.div ?? []),
 			["className", "math-display", "md-solo"],
+			...DIRECTIVE_DIV,
 		],
 	},
 };
@@ -438,10 +490,13 @@ export const CodeBlock = memo(function CodeBlock({
 	code,
 	lang,
 	streaming = false,
+	title,
 }: {
 	code: string;
 	lang?: string | null;
 	streaming?: boolean;
+	/** 标题栏显示的文件路径（` ```diff src/foo.ts ` 的 info string 第二个词） */
+	title?: string;
 }): ReactNode {
 	const hlCode = useStreamingHighlightCode(code, streaming);
 	const html = useHighlighted(hlCode, lang);
@@ -500,7 +555,14 @@ export const CodeBlock = memo(function CodeBlock({
 	return (
 		<div ref={setRef} className="md-code focus-inset group">
 			<div className="md-code-bar" data-ctx-touch="">
-				<span>{lang ?? ""}</span>
+				{title ? (
+					<span className="md-code-title" title={title}>
+						<span className="md-code-path">{title}</span>
+						<span className="md-code-lang">{lang}</span>
+					</span>
+				) : (
+					<span>{lang ?? ""}</span>
+				)}
 				<CopyButton text={code} />
 			</div>
 			<pre>
@@ -524,6 +586,32 @@ function MdPre({ children }: ComponentProps<"pre">): ReactNode {
 	return <>{children}</>;
 }
 
+const DIFF_PLUS_RE = /^\+\+\+ (?:b\/)?([^\t\n]+)/m;
+
+/**
+ * 代码块标题栏的文件路径：info string 里语言之后的第一个词（` ```diff src/foo.ts `）；diff 没写时取第一个 `+++ ` 头
+ *（同 Core 的 diff 围栏，`/dev/null` 不算）。
+ */
+function codeTitle(
+	node: unknown,
+	lang: string | undefined,
+	text: string,
+): string | undefined {
+	if (node && typeof node === "object" && "data" in node) {
+		const data = node.data;
+		const meta =
+			data && typeof data === "object" && "meta" in data
+				? data.meta
+				: undefined;
+		const word =
+			typeof meta === "string" ? meta.trim().split(/\s+/)[0] : undefined;
+		if (word) return word;
+	}
+	if (lang !== "diff" && lang !== "patch") return undefined;
+	const path = DIFF_PLUS_RE.exec(text)?.[1]?.trim();
+	return path && path !== "/dev/null" ? path : undefined;
+}
+
 function MdCode({
 	className,
 	children,
@@ -545,7 +633,14 @@ function MdCode({
 	// 禁图模式不交给 mermaid：它渲染时会加载节点里写的图片地址（`img:`），等于自动向外站发请求
 	if (lang === "mermaid" && !streaming && images)
 		return <MermaidBlock code={text} />;
-	return <CodeBlock code={text} lang={lang} streaming={streaming} />;
+	return (
+		<CodeBlock
+			code={text}
+			lang={lang}
+			streaming={streaming}
+			title={codeTitle(rest.node, lang, text)}
+		/>
+	);
 }
 
 function MdImageSwitch(
@@ -599,6 +694,7 @@ const MARKDOWN_COMPONENTS: Components = {
 	code: MdCode,
 	a: MdLink,
 	span: MdSpan,
+	div: MdDiv,
 	img: MdImageSwitch,
 	table: MdTableWrap,
 	ol: MdOl,
@@ -610,12 +706,19 @@ const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const LIST_OR_QUOTE_OR_INDENT_RE =
 	/^(?: {4}|\t| {0,3}(?:[-*+]|\d+[.)])\s| {0,3}>)/;
 
+const DETAILS_OPEN_LINE_RE = /^ {0,3}<details(?:\s[^>]*)?>/i;
+const DETAILS_TAG_RE = /<(\/?)details(?:\s[^>]*)?>/gi;
+/** 组成员（`tab` / `column` / `card`）的开块行：闭合后只隔空行的同名成员结成隐式组，组内不切。 */
+const MEMBER_OPENER_RE =
+	/^ {0,3}:{3,}[ \t]*(tab|column|card)(?![A-Za-z0-9-])(?=[ \t[]|$)/i;
+
 /**
  * 将长 Markdown 在安全的顶层空行边界切分为独立块：
- * 围栏代码块、数学公式块（$$）、松散列表、引用块、缩进代码块与含引用定义的文档均不被错误拆开。
+ * 围栏代码块、数学公式块（$$）、松散列表、引用块、缩进代码块、富块（`:::name` … `:::`，闭合规则同 `syntax.ts`）、
+ * 跨行 `<details>`、相邻的组成员与含引用定义的文档均不被错误拆开。
  * 流式输出时已完成的前序块字符串不变，经 `MemoMarkdownChunk` 零重解析、零重高亮，只增量重解析末尾活动块。
  */
-function splitMarkdownBlocks(source: string): string[] {
+export function splitMarkdownBlocks(source: string): string[] {
 	if (source.length < 256 || !source.includes("\n\n")) return [source];
 	if (LINK_REF_DEF_RE.test(source)) return [source];
 	const lines = source.split("\n");
@@ -624,9 +727,23 @@ function splitMarkdownBlocks(source: string): string[] {
 	let fenceChar = "";
 	let fenceLen = 0;
 	let inMath = false;
+	/** 正在读的顶层富块（体内嵌套状态）；读完关块行后清空 */
+	let directive: BlockNesting | null = null;
+	/** 顶层富块刚关上的成员名：下一个非空行若是同名成员开块行，并入同一块 */
+	let member = "";
+	let details = 0;
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i] ?? "";
+		if (directive) {
+			if (directive.closes(line)) directive = null;
+			else directive.advance(line);
+			continue;
+		}
+		if (details > 0) {
+			for (const m of line.matchAll(DETAILS_TAG_RE)) details += m[1] ? -1 : 1;
+			continue;
+		}
 		if (fenceChar) {
 			const m = FENCE_RE.exec(line);
 			if (
@@ -648,6 +765,17 @@ function splitMarkdownBlocks(source: string): string[] {
 			continue;
 		}
 		if (inMath) continue;
+		const opener = OPENER_RE.exec(line);
+		if (opener?.[1] && opener[2] && directiveName(opener[2])) {
+			directive = new BlockNesting(opener[1].length);
+			member = MEMBER_OPENER_RE.exec(line)?.[1]?.toLowerCase() ?? "";
+			continue;
+		}
+		if (DETAILS_OPEN_LINE_RE.test(line)) {
+			details = 0;
+			for (const m of line.matchAll(DETAILS_TAG_RE)) details += m[1] ? -1 : 1;
+			continue;
+		}
 		const fm = FENCE_RE.exec(line);
 		const fmFence = fm?.[1];
 		if (fm && fmFence) {
@@ -664,8 +792,13 @@ function splitMarkdownBlocks(source: string): string[] {
 			let next = i + 1;
 			while (next < lines.length && (lines[next] ?? "").trim() === "") next++;
 			const nextLine = lines[next];
+			const sameMember =
+				member !== "" &&
+				nextLine !== undefined &&
+				MEMBER_OPENER_RE.exec(nextLine)?.[1]?.toLowerCase() === member;
 			if (
 				nextLine !== undefined &&
+				!sameMember &&
 				!LIST_OR_QUOTE_OR_INDENT_RE.test(nextLine)
 			) {
 				const chunk = lines.slice(start, i).join("\n");
@@ -674,6 +807,7 @@ function splitMarkdownBlocks(source: string): string[] {
 				i = next - 1;
 			}
 		}
+		if (trimmed !== "") member = "";
 	}
 	const tail = lines.slice(start).join("\n");
 	if (tail.trim() !== "" || blocks.length === 0) blocks.push(tail);
@@ -767,6 +901,25 @@ export interface MarkdownEmbedAtom {
 	live: boolean;
 }
 
+/** 文件位置（`src/foo.ts:42`，见 `refs.ts`）。 */
+export interface MarkdownEmbedLocation {
+	/** 写下的路径（未解析） */
+	path: string;
+	line: number;
+	/** 正文里写的样子 */
+	text: string;
+	/** 写在反引号里 */
+	code: boolean;
+	live: boolean;
+}
+
+/** 裸写的 `agent://<id>` / `proc://<id>`。 */
+export interface MarkdownEmbedProc {
+	id: string;
+	url: string;
+	live: boolean;
+}
+
 /**
  * 助手正文的内嵌与引用能力（M51，`docs/plan-m51.md` 契约 1）：由调用方注入渲染（`components/embeds`），
  * Markdown 只负责认出引用、判定「独占一段」与放行 scheme。不给时（非助手正文的二十多处复用）行为与原先完全相同。
@@ -776,16 +929,12 @@ export interface MarkdownEmbeds {
 	link(p: MarkdownEmbedLink): ReactNode | undefined;
 	image(p: MarkdownEmbedImage): ReactNode | undefined;
 	atom(p: MarkdownEmbedAtom): ReactNode;
+	location(p: MarkdownEmbedLocation): ReactNode;
+	proc(p: MarkdownEmbedProc): ReactNode;
 }
 
 const EmbedContext = createContext<MarkdownEmbeds | null>(null);
 const ChunkLiveContext = createContext(false);
-
-/** react-markdown 交给组件的标记属性（`data-*`，见 `embeds.ts`）；没有时 undefined。 */
-function attr(props: object, name: string): string | undefined {
-	const v = (props as Record<string, unknown>)[name];
-	return typeof v === "string" ? v : undefined;
-}
 
 /** hast 节点的纯文本（链接文字）。 */
 function hastText(node: unknown): string {
@@ -796,7 +945,7 @@ function hastText(node: unknown): string {
 }
 
 function MdSpan({
-	node: _node,
+	node,
 	children,
 	...rest
 }: ComponentProps<"span"> & { node?: unknown }): ReactNode {
@@ -808,6 +957,24 @@ function MdSpan({
 		return embeds.atom({
 			name: atom,
 			solo: attr(rest, "data-solo") !== undefined,
+			live,
+		});
+	const tag = attr(rest, "data-tag");
+	if (tag !== undefined) return <InlineTag name={tag} />;
+	const loc = attr(rest, "data-loc");
+	if (loc !== undefined && embeds)
+		return embeds.location({
+			path: loc,
+			line: Number(attr(rest, "data-line")),
+			text: hastText(node),
+			code: attr(rest, "data-code") !== undefined,
+			live,
+		});
+	const proc = attr(rest, "data-proc");
+	if (proc !== undefined && embeds)
+		return embeds.proc({
+			id: proc,
+			url: attr(rest, "data-url") ?? "",
 			live,
 		});
 	const name = attr(rest, "data-mention");
@@ -999,10 +1166,11 @@ export const Markdown = memo(function Markdown({
 			remarkGfm,
 			remarkCjkFriendly,
 			remarkCjkFriendlyGfmStrikethrough,
+			remarkOrynBlocks,
 			...(document ? [] : [remarkBreaks]),
 			...(math?.remark ?? []),
 		];
-		if (hasEmbeds) list.push(remarkEmbeds);
+		if (hasEmbeds) list.push(remarkRefs, remarkEmbeds);
 		if (mentionNames && mentionNames.length > 0)
 			list.push([remarkMentions, { names: mentionNames }]);
 		return list;

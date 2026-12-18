@@ -28,6 +28,13 @@
 	--good: oklch(0.56 0.14 152);
 	--caution: oklch(0.66 0.15 78);
 	--bad: oklch(0.56 0.2 25);
+	/*
+	 * Markdown 告示的另外三种色调（Core RichTone）：「注意」用固定的信息蓝（不随主题色，免得缺省青色主题下与「洞见」撞色）、
+	 * 「重要」紫、「洞见」青。只给告示用
+	 */
+	--info: oklch(0.54 0.15 255);
+	--violet: oklch(0.53 0.17 295);
+	--teal: oklch(0.54 0.1 185);
 	--frost: oklch(0.62 0.09 235);
 	/* persistent（长时自主）思考档位的专属色：主色紫、副色青，只给档位图形与选中特效 */
 	--persist: oklch(0.55 0.2 295);
@@ -132,6 +139,9 @@
 	--good: oklch(0.76 0.15 152);
 	--caution: oklch(0.82 0.14 82);
 	--bad: oklch(0.7 0.18 25);
+	--info: oklch(0.76 0.12 255);
+	--violet: oklch(0.76 0.14 295);
+	--teal: oklch(0.78 0.1 185);
 	--frost: oklch(0.78 0.08 235);
 	--persist: oklch(0.76 0.15 295);
 	--persist-2: oklch(0.82 0.11 210);

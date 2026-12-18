@@ -10460,5 +10460,18 @@
 	},
 	"openInApp": {
 		"action": "在 App 中打开"
+	},
+	"markdown": {
+		"note": "注意",
+		"tip": "提示",
+		"important": "重要",
+		"warning": "警告",
+		"caution": "危险",
+		"insight": "洞见",
+		"details": "详情",
+		"tab": "标签 {{n}}",
+		"inference": "推断",
+		"inferenceHint": "推断：未经实际验证",
+		"openAtLine": "在文件中打开第 {{line}} 行"
 	}
 }

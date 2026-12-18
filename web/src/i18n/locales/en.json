@@ -10460,5 +10460,18 @@
 	},
 	"openInApp": {
 		"action": "Open in app"
+	},
+	"markdown": {
+		"note": "Note",
+		"tip": "Tip",
+		"important": "Important",
+		"warning": "Warning",
+		"caution": "Caution",
+		"insight": "Insight",
+		"details": "Details",
+		"tab": "Tab {{n}}",
+		"inference": "inference",
+		"inferenceHint": "Inference: not verified",
+		"openAtLine": "Open line {{line}} in Files"
 	}
 }

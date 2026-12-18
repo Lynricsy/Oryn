@@ -7,7 +7,9 @@ import type { Entry, Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { AssetUrlContext } from "../../lib/asset-urls";
 import { getThreadStore } from "../../state/stores";
+import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
+import { type Fleet, FleetContext } from "../transcript/fleet";
 import { atomsBefore, EMPTY_ATOMS } from "./atoms";
 import { type EmbedEnv, markdownEmbeds } from "./index";
 
@@ -254,6 +256,73 @@ describe("CoreRef", () => {
 		expect(card?.classList.contains("md-ref-card")).toBe(true);
 		expect(card?.textContent).toContain("Explorer");
 		expect(session?.textContent).toContain("上次");
+	});
+});
+
+describe("LocationRef / ProcRef", () => {
+	it("文件位置（反引号里的与正文里成词的）点开在文件面板跳到该行；链接、代码块、版本号与网址里的不算", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={
+						"改在 `src/a.ts:42` 与 web/b.tsx:7-9，见 [x](src/c.ts:1)\n\n版本 v1.2:3、https://h.io:8080/x、foo:12\n\n```\nsrc/d.ts:5\n```"
+					}
+				/>,
+			),
+		);
+		const chips = [
+			...container.querySelectorAll('[data-embed-ref="location"]'),
+		];
+		expect(chips.map((c) => c.lastElementChild?.textContent)).toEqual([
+			"src/a.ts:42",
+			"web/b.tsx:7-9",
+		]);
+		act(() => (chips[1] as HTMLButtonElement).click());
+		expect(uiStore.getState().fileSel[T]).toMatchObject({
+			path: "/home/user/repo/web/b.tsx",
+			line: 7,
+		});
+	});
+
+	it("分享页与流式中的段：位置同样式、不可点", () => {
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env({ readOnly: true }))}
+					text="见 src/a.ts:3"
+				/>,
+			),
+		);
+		const chip = container.querySelector('[data-embed-ref="location"]');
+		expect(chip?.tagName).toBe("SPAN");
+		expect(chip?.classList.contains("md-loc")).toBe(true);
+	});
+
+	it("裸写的 agent:// / proc://：线程认得的名字是带状态的芯片，认不出时同提及药丸", () => {
+		const fleet: Fleet = {
+			items: new Map([
+				["Explorer", { kind: "agent", runs: [{ status: "running" }] }],
+			]),
+			open: vi.fn(),
+		};
+		render(
+			wrap(
+				<FleetContext.Provider value={fleet}>
+					<Markdown
+						embeds={markdownEmbeds(env())}
+						text="交给 agent://Explorer，另一个 proc://Ghost 已停"
+					/>
+				</FleetContext.Provider>,
+			),
+		);
+		const chip = screen.getByTestId("fleet-chip");
+		expect(chip.dataset.status).toBe("running");
+		act(() => chip.click());
+		expect(fleet.open).toHaveBeenCalledWith("Explorer", "agent", {
+			status: "running",
+		});
+		expect(screen.getByTitle("agent://Ghost").textContent).toContain("Ghost");
 	});
 });
 

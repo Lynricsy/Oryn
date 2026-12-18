@@ -26,6 +26,9 @@ const SKIP: Record<string, true> = {
 	imageReference: true,
 	// `$$IMG1$$` 等回指令牌（`embeds.ts`）
 	orynAtom: true,
+	// 位置、进程引用与行内标签（`refs.ts`、`lib/markdown/syntax.ts`）
+	orynRef: true,
+	orynTag: true,
 };
 
 /** 名字的整词匹配（长名优先）；没有名字时为 null。 */

@@ -185,9 +185,12 @@ export function FileViewer({
 	readOnly = false,
 	relativeTo,
 	fitContent = false,
+	jumpTo,
 }: {
 	source: FileSource;
 	path: string;
+	/** 跳到某行（`n` 变化即再跳一次）：以源码显示，编辑器选中该行并滚到视野中间 */
+	jumpTo?: { line: number; n: number };
 	onSaved?(entry: FileEntry): void;
 	/** 窄布局下返回列表 */
 	onBack?(): void;
@@ -305,11 +308,12 @@ export function FileViewer({
 	// 草稿开始之后磁盘上的文件又变了：保存会触发 412 再让用户选择
 	const draftStale =
 		dirty && text.etag !== undefined && draft.etag !== text.etag;
+	// 用户在跳转之后自己切过视图时以用户的为准
 	const showSource =
 		!text?.render ||
 		(viewChoice?.key === key
 			? viewChoice.source
-			: draft !== undefined || text.entry.size === 0);
+			: jumpTo !== undefined || draft !== undefined || text.entry.size === 0);
 	const needFull =
 		text !== null &&
 		!showSource &&
@@ -588,6 +592,7 @@ export function FileViewer({
 									<CodeEditor
 										value={dirty ? draft.text : loaded.text}
 										path={path}
+										jumpTo={jumpTo}
 										readOnly={loaded.readOnly}
 										onChange={onChange}
 										onSave={() => void save(false)}

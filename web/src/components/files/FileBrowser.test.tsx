@@ -40,15 +40,18 @@ vi.mock("../editor/CodeEditor", () => ({
 		readOnly,
 		onChange,
 		onSave,
+		jumpTo,
 	}: {
 		value: string;
 		path: string;
 		readOnly?: boolean;
 		onChange?(v: string): void;
 		onSave?(): void;
+		jumpTo?: { line: number };
 	}) => (
 		<textarea
 			aria-label={`editor:${path}`}
+			data-jump={jumpTo?.line}
 			value={value}
 			readOnly={readOnly}
 			onChange={(e) => onChange?.(e.target.value)}
@@ -422,6 +425,24 @@ describe("FileBrowser", () => {
 		expect(
 			await screen.findByLabelText("editor:/r/sub/inner/deep.txt"),
 		).toBeInTheDocument();
+	});
+
+	it("外部请求带行号：有预览的文件也以源码打开并把行号交给编辑器；手动换文件后不再跳", async () => {
+		mem.files.set("/r/doc.md", { text: "# 标题\n\n正文", v: 1 });
+		mem.files.set("/r/other.md", { text: "# 另一篇", v: 1 });
+		render(
+			<FileBrowser
+				sources={[mem.src]}
+				storageKey="test"
+				openPath={{ path: "/r/doc.md", n: 1, line: 3 }}
+			/>,
+		);
+		const editor = await screen.findByLabelText("editor:/r/doc.md");
+		expect(editor).toHaveAttribute("data-jump", "3");
+		fireEvent.click(screen.getByRole("treeitem", { name: "other.md" }));
+		await waitFor(() =>
+			expect(screen.queryByLabelText("editor:/r/other.md")).toBeNull(),
+		);
 	});
 
 	it("外部请求打开文件：慢请求 A 加载目录期间来了请求 B，A 不再覆盖 B 的选择也不回调", async () => {

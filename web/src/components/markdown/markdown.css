@@ -315,6 +315,26 @@
 	color: var(--text-faint);
 	border-bottom: 1px solid var(--line);
 }
+/* 带文件路径的代码块（` ```diff src/foo.ts `）：路径在前、语言淡色在后，长路径从左截断 */
+.md-code-title {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: 8px;
+}
+.md-code-path {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-muted);
+	direction: rtl;
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	unicode-bidi: plaintext;
+}
+.md-code-lang {
+	flex: none;
+}
 .md-code pre {
 	margin: 0;
 	padding: 10px 12px;
@@ -394,6 +414,433 @@
 	margin-left: 1px;
 	animation: oryn-caret 1s steps(1) infinite;
 	color: var(--brand);
+}
+
+/* ---- 富块（`:::name 标题` … `:::`，components/markdown/Blocks.tsx） ---- */
+.md .md-dir {
+	margin: 0.7em 0;
+}
+.md-dir-body > :first-child {
+	margin-top: 0;
+}
+.md-dir-body > :last-child {
+	margin-bottom: 0;
+}
+/* 告示：同色浅底的圆角块，标题行是图标与标签；色调随种类（Core RichTone） */
+.md-callout {
+	--tone: var(--info);
+	border: 1px solid color-mix(in oklab, var(--tone) 18%, transparent);
+	border-radius: var(--r-lg);
+	background: color-mix(in oklab, var(--tone) 9%, var(--panel));
+	padding: 0.7em 1em 0.75em;
+}
+.md-callout[data-directive="tip"] {
+	--tone: var(--good);
+}
+.md-callout[data-directive="important"] {
+	--tone: var(--violet);
+}
+.md-callout[data-directive="warning"] {
+	--tone: var(--caution);
+}
+.md-callout[data-directive="caution"] {
+	--tone: var(--bad);
+}
+.md-callout[data-directive="insight"] {
+	--tone: var(--teal);
+}
+:root[data-theme="dark"] .md-callout {
+	border-color: color-mix(in oklab, var(--tone) 22%, transparent);
+	background: color-mix(in oklab, var(--tone) 12%, var(--panel));
+}
+.md-callout-head {
+	display: flex;
+	align-items: center;
+	gap: 0.4em;
+	/* 标签文字混入正文色，浅底上保证对比度 */
+	color: color-mix(in oklab, var(--tone) 72%, var(--text));
+	font-weight: 620;
+	line-height: 1.5;
+}
+.md-callout-head > svg {
+	flex: none;
+	color: var(--tone);
+}
+.md-callout .md-dir-body {
+	margin-top: 0.3em;
+}
+/* 折叠：标题行可点，展开后正文缩进在一道细线右侧 */
+.md-fold {
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--panel);
+}
+.md-fold > summary {
+	display: flex;
+	align-items: center;
+	gap: 0.45em;
+	padding: 0.45em 0.8em;
+	border-radius: inherit;
+	color: var(--text-muted);
+	font-weight: 580;
+	cursor: pointer;
+	list-style: none;
+	user-select: none;
+}
+.md-fold > summary::-webkit-details-marker {
+	display: none;
+}
+.md-fold > summary:hover {
+	color: var(--text);
+	background: var(--hover);
+}
+.md-fold > summary:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+.md-fold-chevron {
+	flex: none;
+	transition: transform 150ms var(--ease);
+}
+.md-fold[open] > summary .md-fold-chevron {
+	transform: rotate(90deg);
+}
+.md-fold > .md-dir-body {
+	padding: 0.1em 0.9em 0.7em 1.9em;
+}
+/* 标签页：一行标签（下划线表示当前），面板在下；窄屏横向滚动 */
+.md-tablist {
+	display: flex;
+	gap: 2px;
+	overflow-x: auto;
+	border-bottom: 1px solid var(--line);
+	scrollbar-width: none;
+}
+.md-tab {
+	position: relative;
+	flex: none;
+	padding: 0.35em 0.75em;
+	border: 0;
+	background: none;
+	color: var(--text-muted);
+	font: 560 13px / 1.5 var(--sans);
+	cursor: pointer;
+}
+.md-tab:hover {
+	color: var(--text);
+}
+.md-tab[aria-selected="true"] {
+	color: var(--text);
+}
+.md-tab[aria-selected="true"]::after {
+	content: "";
+	position: absolute;
+	right: 0.5em;
+	bottom: -1px;
+	left: 0.5em;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--brand);
+}
+.md-tab:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+	border-radius: var(--r-xs);
+}
+.md-tabpanel {
+	padding-top: 0.6em;
+}
+.md-tabpanel-print-label {
+	display: none;
+}
+/* 分栏：每栏至少 14rem，放不下时自动叠成一栏（同 Core：每栏够 30 格才并排） */
+.md-columns {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+	gap: 0.6em 1.4em;
+}
+.md-column-title,
+.md-card-title,
+.md-dir-title {
+	margin-bottom: 0.25em;
+	font-weight: 620;
+}
+/* 卡片：自动换行的网格，每张最窄 15rem */
+.md-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+	gap: 0.6em;
+}
+.md-card {
+	min-width: 0;
+	padding: 0.65em 0.85em;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--panel);
+}
+.md-card-title {
+	color: var(--accent-ink);
+}
+.md-card .md-dir-body {
+	font-size: 0.95em;
+}
+/* 数字卡片：自动换行的小格子，数值大号等宽数字，说明在下。紧凑列表没有 <p>，所以格子本身是 flex，<p> 只做透明包装 */
+.md :where(ul, ol)[data-stats] {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+	gap: 0.5em;
+	list-style: none;
+	padding-left: 0;
+}
+.md :where(ul, ol)[data-stats] > li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 0.35em;
+	margin: 0;
+	padding: 0.55em 0.8em 0.6em;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--panel);
+	line-height: 1.35;
+}
+.md :where(ul, ol)[data-stats] > li::before {
+	content: none;
+}
+.md :where(ul, ol)[data-stats] > li > p {
+	display: contents;
+}
+.md [data-stat="value"],
+.md [data-stat="after"] {
+	font-size: 1.35em;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.01em;
+}
+.md [data-stat="before"] {
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+.md [data-stat="arrow"] {
+	color: var(--text-ghost);
+}
+.md [data-stat="delta"] {
+	color: var(--text-muted);
+	font-size: 0.85em;
+	font-variant-numeric: tabular-nums;
+}
+.md [data-stat="label"] {
+	flex-basis: 100%;
+	margin-top: 0.15em;
+	color: var(--text-muted);
+	font-size: 0.88em;
+}
+/* 步骤：竖线串起的状态点，编号在点里；✓ 绿、✗ 红、○ 灰（有序列表同样，覆盖它的编号方块） */
+.md :where(ul, ol)[data-steps] {
+	list-style: none;
+	padding-left: 0;
+}
+/*
+ * 位置用 li 上算好的长度（`--step-row` 首行行高、`--step-gap` 项间距）：伪元素自己的字号不同，em 若留到伪元素上才算会按它的
+ * 字号算，圆点在不同状态间错位。注册成 <length> 后在 li 上就算成 px 再继承
+ */
+@property --step-row {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 0px;
+}
+@property --step-gap {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 0px;
+}
+.md :where(ul, ol)[data-steps] > li {
+	--step: var(--text-ghost);
+	--step-row: 1.7em;
+	--step-gap: 0.35em;
+	--step-dot: 20px;
+	position: relative;
+	padding-left: 30px;
+}
+.md :where(ul, ol)[data-steps] > li > p:first-child {
+	margin-top: 0;
+}
+.md :where(ul, ol)[data-steps] > li + li {
+	margin-top: 0;
+	padding-top: var(--step-gap);
+}
+.md :where(ul, ol)[data-steps] > li::before {
+	content: attr(data-n);
+	position: absolute;
+	left: 0;
+	top: calc((var(--step-row) - var(--step-dot)) / 2);
+	display: grid;
+	place-items: center;
+	width: var(--step-dot);
+	height: var(--step-dot);
+	box-sizing: border-box;
+	border: 1.5px solid var(--step);
+	border-radius: 50%;
+	background: var(--panel);
+	color: var(--step);
+	font: 650 10.5px / 1 var(--sans);
+	font-variant-numeric: tabular-nums;
+	z-index: 1;
+}
+.md :where(ul, ol)[data-steps] > li + li::before {
+	top: calc(var(--step-gap) + (var(--step-row) - var(--step-dot)) / 2);
+}
+/* 连线：从这一步的点下沿接到下一步的点（下一项的上内边距 + 半个行高差） */
+.md :where(ul, ol)[data-steps] > li:not(:last-child)::after {
+	content: "";
+	position: absolute;
+	left: calc(var(--step-dot) / 2 - 0.75px);
+	top: calc((var(--step-row) + var(--step-dot)) / 2);
+	bottom: calc(
+		-1 *
+		(var(--step-gap) + (var(--step-row) - var(--step-dot)) / 2)
+	);
+	width: 1.5px;
+	background: var(--line-strong);
+}
+.md :where(ul, ol)[data-steps] > li + li:not(:last-child)::after {
+	top: calc(var(--step-gap) + (var(--step-row) + var(--step-dot)) / 2);
+}
+.md :where(ul, ol)[data-steps] > li[data-status="done"]::before {
+	content: "✓";
+	border-color: var(--good);
+	background: var(--good);
+	color: var(--panel);
+	font-size: 11px;
+}
+.md :where(ul, ol)[data-steps] > li[data-status="failed"]::before {
+	content: "✕";
+	border-color: var(--bad);
+	background: var(--bad);
+	color: var(--panel);
+	font-size: 10px;
+}
+/* 树：等宽、连接线由边框画出；目录加粗为主题色。顶层节点不画线 */
+.md :is(ul, ol)[data-tree] {
+	list-style: none;
+	margin: 0;
+	padding-left: 0;
+}
+/* 字号只设在顶层：嵌套列表继承，不逐层缩小 */
+.md .md-tree > :is(ul, ol)[data-tree] {
+	font-family: var(--mono);
+	font-size: 0.9em;
+	line-height: 1.75;
+	margin: 0.2em 0;
+	padding: 0.4em 0.8em;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--inset);
+}
+.md :is(ul, ol)[data-tree] :is(ul, ol)[data-tree] {
+	margin-left: 0.45em;
+}
+.md :is(ul, ol)[data-tree] li {
+	position: relative;
+	margin: 0;
+	padding-left: 1.3em;
+}
+.md :is(ul, ol)[data-tree] li::before {
+	content: none;
+}
+.md .md-tree > :is(ul, ol)[data-tree] > li {
+	padding-left: 0;
+}
+/* 竖线：到最后一个兄弟为止；横线：接到节点 */
+.md :is(ul, ol)[data-tree] :is(ul, ol)[data-tree] > li::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	border-left: 1px solid var(--line-strong);
+}
+.md :is(ul, ol)[data-tree] :is(ul, ol)[data-tree] > li:last-child::before {
+	bottom: auto;
+	height: 0.875em;
+}
+.md :is(ul, ol)[data-tree] :is(ul, ol)[data-tree] > li::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 0.875em;
+	width: 0.9em;
+	border-top: 1px solid var(--line-strong);
+}
+.md :is(ul, ol)[data-tree] li[data-dir] > [data-node] {
+	color: var(--accent-ink);
+	font-weight: 640;
+}
+
+/* 行内标签 [INFERENCE]：警告色小徽章 */
+.md-tag {
+	display: inline-block;
+	margin: 0 0.15em;
+	padding: 0 0.45em;
+	border: 1px solid color-mix(in oklab, var(--caution) 45%, transparent);
+	border-radius: var(--r-xs);
+	background: color-mix(in oklab, var(--caution) 14%, var(--panel));
+	color: var(--caution-ink);
+	font: 600 0.78em / 1.55 var(--sans);
+	letter-spacing: 0.02em;
+	vertical-align: 0.08em;
+	cursor: help;
+}
+/* 文件位置 `src/foo.ts:42`：等宽药丸；可点时是按钮（打开到该行），只读页同样式、不可点 */
+.md-loc {
+	display: inline-flex;
+	max-width: 100%;
+	align-items: baseline;
+	gap: 0.3em;
+	padding: 0.05em 0.4em;
+	border: 1px solid var(--line);
+	border-radius: var(--r-xs);
+	background: var(--inset);
+	color: var(--accent-ink);
+	font: 0.84em / 1.5 var(--mono);
+	vertical-align: baseline;
+	overflow-wrap: anywhere;
+}
+button.md-loc {
+	cursor: pointer;
+	text-align: left;
+	transition:
+		background-color 150ms var(--ease),
+		border-color 150ms var(--ease);
+}
+button.md-loc:hover {
+	border-color: color-mix(in oklab, var(--brand) 40%, var(--line));
+	background: var(--accent-soft);
+}
+button.md-loc:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.md-fold-chevron {
+		transition: none;
+	}
+}
+
+/* 打印与导出：标签页全部平铺，每页前写上标签；折叠全部展开由浏览器决定（打印时 details 按当前状态） */
+@media print {
+	.md-tablist {
+		display: none;
+	}
+	.md-tabpanel[hidden] {
+		display: block;
+	}
+	.md-tabpanel-print-label {
+		display: block;
+		margin: 0.6em 0 0.2em;
+		font-weight: 620;
+	}
 }
 
 /* ---- 内嵌与引用（M51，components/embeds） ---- */
