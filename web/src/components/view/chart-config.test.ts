@@ -5,8 +5,11 @@ import { buildChartConfig, type ChartTheme } from "./chart-config";
 const THEME: ChartTheme = {
 	palette: ["#111111", "#222222", "#333333"],
 	text: "#555555",
+	tick: "#666666",
 	grid: "#dddddd",
 	surface: "#ffffff",
+	ink: "#000000",
+	inkFg: "#fefefe",
 	font: "sans-serif",
 };
 

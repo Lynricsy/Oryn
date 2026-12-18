@@ -3,6 +3,7 @@
  * - 发送型：点一个即作答（正文是该按钮的 prompt），之后整组发送型按钮锁定并标出选中的那个；
  * - 填入型（compose）：把 prompt 填进输入框，由主人改完再发，不作答、不锁定；
  * - 链接：在新窗口打开地址，不受锁定影响。
+ * 外观：主操作是墨色，其余是瓷白底 + 细边（`secondary`）；在卡底里整组靠右。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -50,10 +51,10 @@ export function ActionsView({ block }: { block: ActionsBlock }): ReactNode {
 	};
 
 	return (
-		<div className="flex min-w-0 flex-col gap-1.5">
-			<div className="flex flex-wrap gap-1.5">
+		<div className="flex min-w-0 flex-col gap-1.5 [.view-foot_&]:items-end">
+			<div className="flex flex-wrap gap-1.5 [.view-foot_&]:justify-end">
 				{block.buttons.map((b, i) => {
-					const tone = b.variant === "primary" ? "primary" : "soft";
+					const tone = b.variant === "primary" ? "primary" : "secondary";
 					if (b.kind === "link") {
 						// 参数还在流式时地址可能残缺：先显示同样外观的禁用按钮
 						if (view.streaming)
@@ -119,7 +120,7 @@ export function ActionsView({ block }: { block: ActionsBlock }): ReactNode {
 							// biome-ignore lint/suspicious/noArrayIndexKey: 按钮的下标就是作答里的 choice
 							key={i}
 							size="sm"
-							variant={isChosen ? "primary" : locked ? "soft" : tone}
+							variant={isChosen ? "primary" : locked ? "secondary" : tone}
 							icon={isChosen && !pending ? "check" : undefined}
 							title={b.label}
 							// 选中的那个保持墨色（不走禁用态的灰底），只是不再响应

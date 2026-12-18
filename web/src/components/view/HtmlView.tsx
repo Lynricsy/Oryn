@@ -290,7 +290,7 @@ export function HtmlView({
 			{phase === "error" ? (
 				<div
 					data-testid="html-view-error"
-					className="flex flex-col items-center justify-center gap-2 rounded-md bg-inset p-4 text-center text-muted text-xs"
+					className="view-tray flex flex-col items-center justify-center gap-2 p-4 text-center text-muted text-xs"
 					style={{ minHeight: Math.min(height, 200) }}
 				>
 					<span>
@@ -302,7 +302,7 @@ export function HtmlView({
 				</div>
 			) : (
 				<div
-					className={`overflow-hidden ${phase === "ready" ? "" : "animate-pulse rounded-md bg-inset"}`}
+					className={`overflow-hidden ${phase === "ready" ? "" : "view-tray animate-pulse"}`}
 					style={{ height }}
 				>
 					{src && (

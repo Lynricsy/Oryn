@@ -113,7 +113,7 @@ function describedBy(field: FormField, id: string, error?: string) {
 	return ids.length ? ids.join(" ") : undefined;
 }
 
-/** 选项组（单选 / 多选）：fieldset + legend，选项横排，放不下换行。 */
+/** 选项组（单选 / 多选）：fieldset + legend，选项是托盘里的小块，选中的一块浮起成瓷面并描墨色边；放不下换行。 */
 function ChoiceGroup({
 	field,
 	value,
@@ -137,7 +137,7 @@ function ChoiceGroup({
 			<legend className="mb-[7px] p-0 font-medium text-fg text-sm">
 				<LabelText field={field} />
 			</legend>
-			<div className="flex flex-wrap gap-x-4 gap-y-2">
+			<div className="flex flex-wrap gap-1.5">
 				{options.map((o, i) => {
 					const on = selected.has(o.value);
 					// 多选按选项顺序保存，不按点击顺序
@@ -156,7 +156,7 @@ function ChoiceGroup({
 						<label
 							key={o.value}
 							htmlFor={optionId}
-							className="inline-flex min-w-0 cursor-pointer items-center gap-2 text-fg text-sm has-disabled:cursor-default"
+							className="view-tray inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-[9px] py-[7px] pr-3 pl-2.5 text-fg text-sm transition-[background-color,box-shadow] duration-150 has-checked:bg-panel has-checked:shadow-[inset_0_0_0_1.5px_var(--ink),0_2px_8px_-4px_oklch(var(--shadow-color)/calc(0.2*var(--shadow-k)))] has-disabled:cursor-default"
 						>
 							{multi ? (
 								<Checkbox id={optionId} checked={on} onChange={toggle} />
@@ -421,7 +421,7 @@ export function FormView({ block }: { block: FormBlock }): ReactNode {
 						)}
 					</span>
 				) : (
-					<Button type="submit" variant="accent" disabled={!canSubmit}>
+					<Button type="submit" variant="primary" disabled={!canSubmit}>
 						{block.submitLabel ?? t("view.form.submit")}
 					</Button>
 				)}

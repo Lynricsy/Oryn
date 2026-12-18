@@ -29,7 +29,7 @@ function loadChartJs(): Promise<typeof Chart> {
 	return chartModule;
 }
 
-/** 当前主题的图表配色；读不到画布（jsdom）时取浅色主题的近似值。 */
+/** 当前主题的图表配色；读不到画布（jsdom）时取浅色主题的近似值。图表在托盘里，扇区缝隙取托盘底色。 */
 function readTheme(): ChartTheme {
 	const fallback = ["#3f7fbf", "#c2417f", "#3fb3c2", "#5b3fbf", "#d9822b"];
 	return {
@@ -37,8 +37,11 @@ function readTheme(): ChartTheme {
 			cssColor(`--viz-${i + 1}`, fallback[i % fallback.length] ?? "#888888"),
 		),
 		text: cssColor("--text-muted", "#5f6368"),
+		tick: cssColor("--text-faint", "#6f7378"),
 		grid: cssColor("--line", "#e3e5e8"),
-		surface: cssColor("--panel", "#fcfcfd"),
+		surface: cssColor("--raised", "#f5f6f8"),
+		ink: cssColor("--ink", "#24272b"),
+		inkFg: cssColor("--ink-fg", "#fafafa"),
 		font:
 			getComputedStyle(document.documentElement)
 				.getPropertyValue("--sans")
@@ -59,11 +62,7 @@ function useThemeVersion(): number {
 
 function Skeleton({ height }: { height: number }): ReactNode {
 	return (
-		<div
-			aria-hidden
-			className="w-full rounded-md bg-inset"
-			style={{ height }}
-		/>
+		<div aria-hidden className="w-full rounded-sm bg-fg/5" style={{ height }} />
 	);
 }
 
@@ -100,7 +99,7 @@ export const ChartView = memo(function ChartView({
 				ChartJs.defaults.color = theme.text;
 				ChartJs.defaults.borderColor = theme.grid;
 				ChartJs.defaults.font.family = theme.font;
-				ChartJs.defaults.font.size = 12;
+				ChartJs.defaults.font.size = 11;
 				const config = buildChartConfig(
 					blockRef.current,
 					theme,
@@ -120,30 +119,36 @@ export const ChartView = memo(function ChartView({
 	}, [configKey, themeVersion, streaming]);
 
 	const label = block.title ?? t("view.block.chart");
+	// 图表收进托盘：托盘留内边距，画布高度仍是 block.height
 	return (
-		<figure className="m-0 flex min-w-0 flex-col gap-2">
+		<figure className="m-0 flex min-w-0 flex-col gap-1.5">
 			{block.title && (
-				<figcaption className="font-medium text-fg text-sm">
+				<figcaption className="font-medium text-muted text-xs">
 					{block.title}
 				</figcaption>
 			)}
-			{streaming ? (
-				<Skeleton height={block.height} />
-			) : state === "error" ? (
-				<p
-					className="m-0 flex items-center justify-center rounded-md bg-inset text-faint text-xs"
-					style={{ height: block.height }}
-				>
-					{t("view.block.chartFailed")}
-				</p>
-			) : (
-				<div className="relative w-full" style={{ height: block.height }}>
-					{state === "loading" && (
-						<div aria-hidden className="absolute inset-0 rounded-md bg-inset" />
-					)}
-					<canvas ref={canvasRef} role="img" aria-label={label} />
-				</div>
-			)}
+			<div className="view-tray px-3.5 py-3">
+				{streaming ? (
+					<Skeleton height={block.height} />
+				) : state === "error" ? (
+					<p
+						className="m-0 flex items-center justify-center text-faint text-xs"
+						style={{ height: block.height }}
+					>
+						{t("view.block.chartFailed")}
+					</p>
+				) : (
+					<div className="relative w-full" style={{ height: block.height }}>
+						{state === "loading" && (
+							<div
+								aria-hidden
+								className="absolute inset-0 rounded-sm bg-fg/5"
+							/>
+						)}
+						<canvas ref={canvasRef} role="img" aria-label={label} />
+					</div>
+				)}
+			</div>
 		</figure>
 	);
 });

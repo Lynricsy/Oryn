@@ -174,6 +174,33 @@ function renderView(raw: unknown, props: Partial<UiViewProps> = {}) {
 	);
 }
 
+describe("UiView 外壳", () => {
+	it("顶层末尾连续的来源与按钮收进卡底，中间夹着的留在正文", () => {
+		renderView({
+			title: "摘要",
+			blocks: [
+				{ type: "text", text: "正文" },
+				{ type: "actions", buttons: [{ label: "中间", prompt: "m" }] },
+				{ type: "text", text: "再一段" },
+				{ type: "actions", buttons: [{ label: "末尾", prompt: "e" }] },
+				{ type: "sources", items: [{ label: "来源甲" }] },
+			],
+		});
+		const foot = screen.getByTestId("view-foot");
+		expect(foot).toContainElement(screen.getByRole("button", { name: "末尾" }));
+		expect(foot).toContainElement(screen.getByText("来源甲"));
+		expect(foot).not.toContainElement(
+			screen.getByRole("button", { name: "中间" }),
+		);
+	});
+
+	it("只有按钮时不拆卡底：没有正文可分", () => {
+		renderView(ACTIONS);
+		expect(screen.queryByTestId("view-foot")).toBeNull();
+		expect(screen.getByRole("button", { name: "好" })).toBeInTheDocument();
+	});
+});
+
 describe("UiView 块渲染", () => {
 	it("21 种块都能渲染出来", async () => {
 		const { container } = renderView(ALL_BLOCKS);
