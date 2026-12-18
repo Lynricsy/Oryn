@@ -17,7 +17,7 @@ import {
 	ircNoticeMessage,
 	isHiddenMessage,
 	parseAgentCrash,
-	ruleInjectionText,
+	ruleInjectionBlocks,
 } from "../lib/custom-messages";
 import type { SessionFiles } from "../lib/local-url";
 import { openingText, splitReaction } from "../lib/reaction";
@@ -344,6 +344,75 @@ function entryItem(
 	return { kind: "meta", key: `e${e.seq}`, seq: e.seq, entry: p };
 }
 
+type MetaItem = Extract<TranscriptItem, { kind: "meta" }>;
+
+/**
+ * 规则注入的配对：注入正文（不进转录的 developer / `ttsr-injection` 消息）与 `ttsr_injection` 记账条目相邻但先后不定
+ * （打断时正文在前，工具后提醒时记账在前），同一批并行工具的多条记账还会共用一条拼起来的正文。
+ * 按规则名配对，正文挂到记有该规则的「注入规则」行上（一行多条规则时按记账顺序拼接），不单独成行。
+ */
+class RulePairing {
+	/** 先到的正文：规则名 → 正文 */
+	#bodies = new Map<string, string>();
+	/** 先到的记账行：规则名 → 等它正文的行 */
+	#metas = new Map<string, MetaItem>();
+	/** 记账行已配到的正文（按规则名） */
+	#found = new Map<MetaItem, Map<string, string>>();
+
+	clear() {
+		this.#bodies.clear();
+		this.#metas.clear();
+	}
+
+	addBodies(blocks: ReadonlyMap<string, string>) {
+		for (const [name, body] of blocks) {
+			const meta = this.#metas.get(name);
+			if (!meta) {
+				this.#bodies.set(name, body);
+				continue;
+			}
+			this.#metas.delete(name);
+			this.#attach(meta, name, body);
+		}
+	}
+
+	addMeta(meta: MetaItem) {
+		const names = meta.entry.injectedRules;
+		if (!Array.isArray(names)) return;
+		for (const n of names) {
+			if (typeof n !== "string" || !n) continue;
+			const body = this.#bodies.get(n);
+			if (body === undefined) {
+				this.#metas.set(n, meta);
+				continue;
+			}
+			this.#bodies.delete(n);
+			this.#attach(meta, n, body);
+		}
+	}
+
+	#attach(meta: MetaItem, name: string, body: string) {
+		let found = this.#found.get(meta);
+		if (!found) {
+			found = new Map();
+			this.#found.set(meta, found);
+		}
+		found.set(name, body);
+		// 按记账顺序（插入顺序可能是正文先到的顺序）
+		const order = meta.entry.injectedRules;
+		const parts: [string, string][] = [];
+		if (Array.isArray(order))
+			for (const n of order) {
+				const b = typeof n === "string" ? found.get(n) : undefined;
+				if (b !== undefined) parts.push([n, b]);
+			}
+		meta.detail =
+			parts.length === 1
+				? body
+				: parts.map(([n, b]) => `**${n}**\n\n${b}`).join("\n\n");
+	}
+}
+
 function toolCallIdsOf(message: JsonRecord, into: Set<string>) {
 	if (!Array.isArray(message.content)) return;
 	for (const b of message.content) {
@@ -503,12 +572,10 @@ export function buildTranscriptHistory(
 	let interruptedTools: Set<string> | undefined;
 	const seen: AnswerSeen = new Map();
 	let reactAt: number | undefined;
-	// 规则注入：注入消息（不进转录）与 ttsr_injection 记账条目相邻但先后不定（打断时消息在前，工具后提醒时记账在前）。
-	// 正文挂到最近的那条「注入规则」行上，不单独成行
-	let ruleText: string | undefined;
-	let ruleMeta: Extract<TranscriptItem, { kind: "meta" }> | undefined;
+	const rules = new RulePairing();
 	branches.forEach((branch, i) => {
 		if (!branch.length) return;
+		rules.clear();
 		// 启动文件（不是最后一个、只有启动元数据）不渲染、不出分隔线，但照常参与轨迹
 		const render = i === lastBranch || !startupOnly(branch);
 		const first = branch[0];
@@ -526,25 +593,16 @@ export function buildTranscriptHistory(
 				const p = isRecord(e.payload) ? e.payload : undefined;
 				const injected =
 					e.type === "message" && p && isRecord(p.message)
-						? ruleInjectionText(p.message)
-						: e.type === "custom_message" && p
-							? ruleInjectionText(p)
-							: null;
-				if (injected) {
-					if (ruleMeta) {
-						ruleMeta.detail = injected;
-						ruleMeta = undefined;
-					} else ruleText = injected;
-				}
+						? p.message
+						: e.type === "custom_message"
+							? p
+							: undefined;
+				if (injected) rules.addBodies(ruleInjectionBlocks(injected));
 				const item = entryItem(e, lastMode);
 				// 两者之间只隔着工具结果；出现可见消息说明已不是同一次注入
-				if (item?.kind === "message") ruleText = ruleMeta = undefined;
-				if (item?.kind === "meta" && e.type === "ttsr_injection") {
-					if (ruleText) {
-						item.detail = ruleText;
-						ruleText = undefined;
-					} else ruleMeta = item;
-				}
+				if (item?.kind === "message") rules.clear();
+				if (item?.kind === "meta" && e.type === "ttsr_injection")
+					rules.addMeta(item);
 				const rowKey = s.rowKeys?.[e.seq];
 				if (
 					rowKey &&

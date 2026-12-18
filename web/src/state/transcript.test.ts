@@ -405,6 +405,42 @@ describe("buildTranscript 的条目可见性", () => {
 		).toEqual(["user", "assistant", "meta:别用 a", "meta:别用 b", "developer"]);
 	});
 
+	it("同批并行工具的规则提醒拼成一条：按规则名分给各自的记账行，不混入其它工具上下文；不跨会话文件配对", () => {
+		const reminder = (rule: string) =>
+			`<system-reminder reason="rule_violation" rule="${rule}" path="x.md">\n别用 ${rule}\n</system-reminder>`;
+		const dev = (text: string) => ({
+			message: { role: "developer", content: [{ type: "text", text }] },
+		});
+		const metaDetails = (items: TranscriptItem[]) =>
+			items.flatMap((it) => (it.kind === "meta" ? [it.detail] : []));
+		const items = build(
+			chain("a.jsonl", [
+				["message", user("go")],
+				["ttsr_injection", { injectedRules: ["a"] }],
+				["ttsr_injection", { injectedRules: ["b", "c"] }],
+				[
+					"message",
+					dev(
+						`${reminder("a")}\n\n<system-notice>其它工具的上下文</system-notice>\n\n${reminder("b")}\n\n${reminder("c")}`,
+					),
+				],
+			]),
+		);
+		expect(metaDetails(items)).toEqual([
+			"别用 a",
+			"**b**\n\n别用 b\n\n**c**\n\n别用 c",
+		]);
+		// 上一个会话文件末尾的记账行不认下一个文件开头的正文
+		const split = build([
+			...chain("a.jsonl", [
+				["message", user("go")],
+				["ttsr_injection", { injectedRules: ["a"] }],
+			]),
+			...chain("b.jsonl", [["message", dev(reminder("a"))]]),
+		]);
+		expect(metaDetails(split)).toEqual([undefined]);
+	});
+
 	it("在途的 display: false 注入消息（xd:// 设备挂载提示）不进转录，可显示的照常", () => {
 		const entries = chain("a.jsonl", [["message", user("go")]]);
 		const live = (display: boolean): LiveMessage => ({

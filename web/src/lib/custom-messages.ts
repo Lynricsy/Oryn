@@ -49,26 +49,30 @@ export function isHiddenMessage(message: JsonRecord): boolean {
 	);
 }
 
-const RULE_VIOLATION_RE =
-	/<system-(?:reminder|interrupt) reason="rule_violation"/;
-const RULE_WRAPPER_LINE_RE =
-	/^\s*<\/?system-(?:reminder|interrupt)\b[^>]*>\s*$/;
+/** Core 规则模板（`ttsr-*.md`）的一块：`<system-reminder|interrupt reason="rule_violation" rule="名字" …>正文</…>`。 */
+const RULE_BLOCK_RE =
+	/<system-(reminder|interrupt) reason="rule_violation" rule="([^"]*)"[^>]*>([\s\S]*?)<\/system-\1>/g;
 
 /**
- * 规则注入给模型的正文（去掉外层 `<system-reminder>` / `<system-interrupt>` 标签行），挂到同处的「注入规则」行上展开看。
- * 来源：`ttsr-injection` 自定义消息（打断 / 文字命中），或工具调用后附带规则提醒的 developer 消息。其它消息为 null。
+ * 规则注入给模型的正文，按规则名分块（去掉外层标签），挂到同名的「注入规则」行上展开看。
+ * 来源：`ttsr-injection` 自定义消息（打断 / 文字命中），或工具调用后附带规则提醒的 developer 消息——
+ * 后者可能是同批多个工具的上下文拼成的一条，规则块之外的内容不取。没有规则块时为空表。
  */
-export function ruleInjectionText(message: JsonRecord): string | null {
-	const custom = message.customType === TTSR_INJECTION_MESSAGE_TYPE;
-	if (!custom && message.role !== "developer") return null;
-	const text = customMessageText(message.content);
-	if (!custom && !RULE_VIOLATION_RE.test(text)) return null;
-	const body = text
-		.split("\n")
-		.filter((line) => !RULE_WRAPPER_LINE_RE.test(line))
-		.join("\n")
-		.trim();
-	return body || null;
+export function ruleInjectionBlocks(message: JsonRecord): Map<string, string> {
+	const out = new Map<string, string>();
+	if (
+		message.customType !== TTSR_INJECTION_MESSAGE_TYPE &&
+		message.role !== "developer"
+	)
+		return out;
+	for (const m of customMessageText(message.content).matchAll(RULE_BLOCK_RE)) {
+		const name = unescapeXml(m[2] ?? "");
+		const body = (m[3] ?? "").trim();
+		if (!name || !body) continue;
+		const prev = out.get(name);
+		out.set(name, prev ? `${prev}\n\n${body}` : body);
+	}
+	return out;
 }
 
 /** 从字符串或 `[{ type: "text", text }]` 内容块提取纯文本。 */
