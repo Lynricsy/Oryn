@@ -61,6 +61,9 @@ func TestToolActivity(t *testing.T) {
 		{"x", `not json`, "", "x"},
 		{"read", `{"I":"wrong case","path":"a.ts","intent":42}`, "", "a.ts"},
 		{"read", `{"i":"old","i":null,"path":"new.ts"}`, "", "new.ts"},
+		// 对主人的投递不是在干活
+		{"tell_owner", `{"text":"好了"}`, "告诉主人", ""},
+		{"render_ui", `{"title":"今天的安排"}`, "", ""},
 	}
 	for _, c := range cases {
 		var args activityArgs

@@ -44,9 +44,10 @@ func tellOwnerDef() apigen.OmpFrame {
 }
 
 // SerialHostTool 实现 threads.Coordinator：tell_owner 与 say_in_room 在本对话内按模型写的顺序一条一条落库（M46：每回合
-// 帖数上限的计数与写入也因此不会并发穿过）；update_room_board 同理（每回合改写次数的计数与写入）。
-func (s *Service) SerialHostTool(name string) bool {
-	return name == ToolTellOwner || name == ToolSayInRoom || name == ToolUpdateRoomBoard
+// 帖数上限的计数与写入也因此不会并发穿过）；update_room_board 同理（每回合改写次数的计数与写入）。主线上的视图也是一次
+// 投递，与 tell_owner 同序；别的助手对话里视图不排队（await 的视图要能同时挂起）。
+func (s *Service) SerialHostTool(name string, main bool) bool {
+	return name == ToolTellOwner || name == ToolSayInRoom || name == ToolUpdateRoomBoard || (main && transcript.IsViewTool(name))
 }
 
 // SetMainPush 设置主线消息的推送（server 接到 notify）：tell_owner 与送达兜底写入后，没有客户端在看主线时调用（D3）。
@@ -123,7 +124,7 @@ type mainChain struct {
 	owner bool
 	// reply / replyEntry 是链里最后一条有文本的 assistant 消息与其条目 id。
 	reply, replyEntry string
-	// tells 是链里 tell_owner 调用的工具调用 id（按出现顺序）；workAfterTell 为真表示最后一次 tell_owner 之后还调用过
+	// tells 是链里投递（tell_owner 与视图）调用的工具调用 id（按出现顺序）；workAfterTell 为真表示最后一次投递之后还调用过
 	// 别的工具。
 	tells         []string
 	workAfterTell bool
@@ -162,7 +163,7 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 			c.reply, c.replyEntry = m.Text, e.EntryID
 		}
 		for _, tc := range m.ToolCalls {
-			if tc.Name == ToolTellOwner {
+			if transcript.IsSpeechTool(tc.Name) {
 				c.tells, c.workAfterTell = append(c.tells, tc.ID), false
 			} else if len(c.tells) > 0 {
 				c.workAfterTell = true

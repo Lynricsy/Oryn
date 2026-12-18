@@ -3,6 +3,18 @@ package transcript
 // ToolTellOwner 是主线（M41）对主人说话的宿主工具名（coord 注册它；各读取方据此识别已发送的消息）。
 const ToolTellOwner = "tell_owner"
 
+// 视图工具名（M33）：主线上的视图自己就是一次投递（落 main_messages，正文为视图标题）。
+const (
+	ToolRenderUI   = "render_ui"
+	ToolRenderHTML = "render_html"
+)
+
+// IsViewTool 报告 name 是否为视图工具。
+func IsViewTool(name string) bool { return name == ToolRenderUI || name == ToolRenderHTML }
+
+// IsSpeechTool 报告 name 的调用在主线上是否是一次对主人的投递（tell_owner 或视图）。
+func IsSpeechTool(name string) bool { return name == ToolTellOwner || IsViewTool(name) }
+
 // Speech 是主线（M41）「主人看得到什么」的口径：Since（主 Bot 的 speech_since）及之后的 assistant 消息里，只有已落库的
 // 消息（main_messages）发给了主人——tell_owner 调用按调用 id 对上 Said，兜底消息按锚定的条目 id 对上 Anchors，正文
 // 取落库的那份；被拒绝的 tell_owner（空、超长）与其余 assistant 正文是幕后草稿。更早的条目与没有时间的条目按旧规则
@@ -21,7 +33,7 @@ func (sp *Speech) After(e Entry) bool {
 }
 
 // Spoken 返回 assistant 消息 m（条目 e）里主人看得到的正文：按旧规则时即 m.Text；按新规则时是兜底消息的正文，
-// 或各次已落库的 tell_owner 正文以空行连接（草稿为空串）。
+// 或各次已落库的投递正文以空行连接（视图写成 "[view] <标题>"；草稿为空串）。
 func (sp *Speech) Spoken(e Entry, m Message) string {
 	if !sp.After(e) {
 		return m.Text
@@ -32,8 +44,11 @@ func (sp *Speech) Spoken(e Entry, m Message) string {
 	var out string
 	for _, tc := range m.ToolCalls {
 		text, ok := sp.Said[tc.ID]
-		if tc.Name != ToolTellOwner || !ok {
+		if !IsSpeechTool(tc.Name) || !ok {
 			continue
+		}
+		if IsViewTool(tc.Name) {
+			text = "[view] " + text
 		}
 		if out != "" {
 			out += "\n\n"
