@@ -4,6 +4,7 @@
  */
 import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { AssetUrlContext, PRIVATE_ASSET_URLS } from "../../lib/asset-urls";
 import { ToolView } from "../ToolView";
 import type { ToolResultLike } from "../types";
 
@@ -60,6 +61,43 @@ describe("web_search 结果列表（无综合答案）", () => {
 		);
 		expect(c.querySelectorAll(".tv-ws-row")).toHaveLength(6);
 		expect(c.querySelector(".tv-ws-more")).toBeNull();
+	});
+});
+
+describe("站点标记的网站图标", () => {
+	it("经同源接口代取；载入前与失败后都显示首字母，载入后换成图标", () => {
+		const c = open(searchResult({ provider: "brave", sources: SOURCES }));
+		const mark = c.querySelector(".tv-ws-row .tv-site");
+		const img = mark?.querySelector("img");
+		expect(img?.getAttribute("src")).toBe(
+			"/api/v1/favicon?host=site0.example.com",
+		);
+		expect(mark?.hasAttribute("data-icon")).toBe(false);
+		expect(mark?.textContent).toBe("S");
+		fireEvent.load(img as HTMLImageElement);
+		expect(mark?.hasAttribute("data-icon")).toBe(true);
+
+		const other = c.querySelectorAll(".tv-ws-row .tv-site")[1];
+		fireEvent.error(other?.querySelector("img") as HTMLImageElement);
+		expect(other?.querySelector("img")).toBeNull();
+		expect(other?.hasAttribute("data-icon")).toBe(false);
+		expect(other?.textContent).toBe("S");
+	});
+
+	it("宿主不给图标地址（分享页）时不发请求，只有首字母", () => {
+		const { container } = render(
+			<AssetUrlContext.Provider
+				value={{ ...PRIVATE_ASSET_URLS, favicon: () => null }}
+			>
+				<ToolView
+					name="web_search"
+					args={{ query: "resume stream" }}
+					result={searchResult({ provider: "brave", sources: SOURCES })}
+					defaultOpen
+				/>
+			</AssetUrlContext.Provider>,
+		);
+		expect(container.querySelector(".tv-site img")).toBeNull();
 	});
 });
 

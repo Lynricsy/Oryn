@@ -2250,9 +2250,11 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 /* 站点标记：主机名首字母方块。色相取主机名散列（`--tv-site-h`），底色与字色同一色相、低彩度，
    与卡片底色、正文色混合，深浅主题都不抢正文 */
 .tv-site {
+	position: relative;
 	display: inline-grid;
 	place-items: center;
 	flex: none;
+	overflow: hidden;
 	width: 18px;
 	height: 18px;
 	border-radius: var(--r-xs, 4px);
@@ -2276,6 +2278,29 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 		oklch(0.6 0.11 var(--tv-site-h, 0)) 55%,
 		var(--tv-fg)
 	);
+}
+
+/* 网站图标叠在首字母上：加载完成才淡入（之前、失败时都是首字母）。载入后底色换成浅色小圆角块
+   （浅色主题取面板色，深色主题见 index.css 深色块里的 --tv-site-icon-*），透明背景的深色图标在两种主题里都看得清 */
+.tv-site-icon {
+	position: absolute;
+	inset: 0;
+	margin: auto;
+	width: var(--tv-site-icon-size, 75%);
+	height: var(--tv-site-icon-size, 75%);
+	object-fit: contain;
+	opacity: 0;
+	transition: opacity 160ms var(--ease, ease);
+}
+
+.tv-site[data-icon] {
+	background: var(--tv-site-icon-bg, var(--tv-panel));
+	box-shadow: var(--tv-site-icon-ring, inset 0 0 0 1px var(--tv-border));
+	color: transparent;
+}
+
+.tv-site[data-icon] > .tv-site-icon {
+	opacity: 1;
 }
 
 /* web_search 头部读数里的小号站点标记（须排在基础规则之后） */

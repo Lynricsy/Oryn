@@ -112,6 +112,10 @@
 /* `.theme-dark`：不随主题切换、固定深色的局部界面（artifact 的演示模式）用同一套深色令牌 */
 :root[data-theme="dark"],
 .theme-dark {
+	/* 工具卡站点标记里的网站图标底块：压暗一些的近白（远亮于卡片，透明底的黑色图标可辨），图标几乎铺满，不像一枚白章 */
+	--tv-site-icon-bg: color-mix(in oklab, var(--fg) 80%, transparent);
+	--tv-site-icon-ring: none;
+	--tv-site-icon-size: 82%;
 	--accent-l: 0.78;
 	--accent-fg-l: 0.2;
 	--bg: oklch(0.155 0.01 var(--tint-h));

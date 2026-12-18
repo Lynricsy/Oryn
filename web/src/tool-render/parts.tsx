@@ -652,19 +652,47 @@ export function ProgressCells({
 }
 
 /**
- * 站点标记：主机名首字母的小方块（不向第三方请求 favicon：分享页与离线导出也一样显示）。
- * 同一主机总是同一个字母、同一种低彩度色调（色相取主机名的散列），列表里一眼能认出重复的来源，
+ * 站点标记：网站图标，取不到时是主机名首字母的小方块。图标经控制面代取（`AssetUrls.favicon`，浏览器只请求同源；
+ * 分享页不取），加载完成前与失败后都显示首字母，方块尺寸固定、不跳动。
+ * 首字母方块：同一主机总是同一个字母、同一种低彩度色调（色相取主机名的散列），列表里一眼能认出重复的来源，
  * 首字母相同的不同站点也分得开。
  */
 export function SiteMark({ host }: { host: string }): ReactNode {
 	const letter = (/[\p{L}\p{N}]/u.exec(host)?.[0] ?? "?").toUpperCase();
+	const assets = useAssetUrls();
+	// 只有像域名的值才取图标（调用方在没有主机时会传标题或地址兜底）
+	const src = /^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u.test(host)
+		? assets.favicon(host)
+		: null;
+	const [state, setState] = useState<{
+		src: string | null;
+		phase: "loading" | "ok" | "err";
+	}>({ src, phase: "loading" });
+	// 主机变了：按新地址从头加载
+	if (state.src !== src) setState({ src, phase: "loading" });
+	const shown = src !== null && state.src === src && state.phase !== "err";
 	return (
 		<span
 			className="tv-site"
+			data-icon={shown && state.phase === "ok" ? "" : undefined}
 			style={{ "--tv-site-h": siteHue(host) } as CSSProperties}
 			aria-hidden="true"
 		>
 			{letter}
+			{shown && (
+				<img
+					className="tv-site-icon"
+					src={src}
+					alt=""
+					width={16}
+					height={16}
+					loading="lazy"
+					decoding="async"
+					draggable={false}
+					onLoad={() => setState({ src, phase: "ok" })}
+					onError={() => setState({ src, phase: "err" })}
+				/>
+			)}
 		</span>
 	);
 }
