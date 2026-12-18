@@ -87,6 +87,8 @@ export interface BotsDeps {
 	): Response;
 	/** Bot 归档 / 取消归档之后（房间成员联动，M46） */
 	botArchived(botId: string, archived: boolean): void;
+	/** 全局 config.yml 的顾问设置（`advisor.enabled`、`modelRoles.advisor`，没配时 `modelRoles.slow`） */
+	globalAdvisor(): { enabled: boolean; model?: string };
 	/** 「能碰到什么」（M48）的全局项（来自各自的 mock）与屏借用的 Profile */
 	reach: {
 		globals(): ReachGlobals;
@@ -212,6 +214,8 @@ export class MockBots {
 	private primaryBinding = "shared";
 	/** 各 Bot 的独立电脑（改回共享或不用时保留，再选「自己的电脑」时沿用） */
 	private readonly ownSlots = new Map<string, ComputerSlot>();
+	/** 各 Bot 的顾问开关（没有 = 跟随全局） */
+	private readonly advisors = new Map<string, boolean>();
 
 	constructor(deps: BotsDeps, now = Date.now()) {
 		this.deps = deps;
@@ -299,6 +303,30 @@ export class MockBots {
 		this.deps.broadcast({ type: "bots.changed" });
 		this.deps.botArchived(r.bot.id, archived);
 		return r.bot;
+	}
+
+	/** `GET / PUT bots/{id}/advisor`：没设过跟随全局；`on: null` 回到跟随全局；已归档 → 409 `bot_archived`。 */
+	private async handleAdvisor(
+		req: Request,
+		id: string,
+		bot: Bot,
+		m: string,
+	): Promise<Response | null> {
+		if (m === "PUT") {
+			if (bot.archivedAt)
+				return fail(409, "bot_archived", `bot ${id} is archived`);
+			const b = (await req.json()) as Schemas["BotAdvisorInput"];
+			if (b.on === null) this.advisors.delete(id);
+			else this.advisors.set(id, b.on);
+		} else if (m !== "GET") return null;
+		const g = this.deps.globalAdvisor();
+		const own = this.advisors.get(id);
+		return json({
+			on: own ?? g.enabled,
+			global: g.enabled,
+			...(own !== undefined ? { custom: true } : {}),
+			...(g.model ? { model: g.model } : {}),
+		} satisfies Schemas["BotAdvisor"]);
 	}
 
 	/** 某个 Bot 的电脑绑定：`shared`、`none` 或独立电脑的 orb id。 */
@@ -876,6 +904,7 @@ export class MockBots {
 		if (!bot) return fail(404, "not_found", `no bot ${id}`);
 		const r = this.record(id);
 		if (rest === "reach" && m === "GET") return json(this.reach(id, bot));
+		if (rest === "advisor") return this.handleAdvisor(req, id, bot, m);
 		if (rest === "computer" || rest.startsWith("computer/"))
 			return this.handleComputer(req, id, rest, m);
 		if (rest === "" && m === "GET") return json(bot);

@@ -6699,3 +6699,15 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 - 主线转录里 `post_recap` 是发言，渲染成回顾卡（参数流式到达时逐步显示，结果到后用 `details.content` 里的建议 id 接上「开始」「不要了」）；两种回顾头行收进幕后，活动行各一句。右栏时间线取 `headline` 作这一回合的结果句。
 - 「设置 → Bots」详情页的每日回顾卡；右栏「预定任务」列出下次回顾；`recap` 建议标「来自每日回顾」。查询随 `attention.changed` 失效。
+
+## 按 Bot 开关顾问
+
+- `bots.advisor`（`0138_bot_advisor.sql`）：`NULL` 跟随全局 `config.yml` 的 `advisor.enabled`，0 / 1 为关 / 开。协调宿主拿到的就是全局 `config.yml`，所以跟随时不发任何帧。
+- 设过时 `AgentProfile.Advisor` 非 nil，协调档初始化帧在 `set_host_tools` 之后追加 `set_setting{path: "advisor.enabled", value, scope: "runtime"}`：只覆盖这个 agent 进程，不写回 `config.yml`；`open_session` 与 `clear_context` 不清 runtime 覆盖。写入后经 `OnBotChanged` 让这个 Bot 的对话在静止后重启。
+
+|方法|路径|说明|
+|---|---|---|
+|GET|`/api/v1/bots/{id}/advisor`|`BotAdvisor{on, global, custom?, model?}`；`model` 是 `modelRoles.advisor`，没配时 `modelRoles.slow`，都没配时省略（Core 从内置候选里自动选择）；不存在 404 `not_found`|
+|PUT|`/api/v1/bots/{id}/advisor`|`BotAdvisorInput{on}`（`null` = 跟随全局）；已归档 409 `bot_archived`|
+
+两者对 Bot 的 `oryn` 工具 deny。Web：「设置 → Bots」详情页在每日回顾卡之后有顾问卡（开关、全局值、顾问模型、「跟随全局」）。

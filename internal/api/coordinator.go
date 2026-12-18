@@ -62,6 +62,8 @@ var coordErrStatus = map[string]int{
 	// M49 事项：版本不符或检查后又有新链接；关闭时还有未完成的工作
 	workitems.CodeChanged:  http.StatusConflict,
 	workitems.CodeOpenWork: http.StatusConflict,
+	// 改已归档 Bot 的顾问开关
+	coord.CodeBotArchived: http.StatusConflict,
 }
 
 // writeCoordErr 写出协调层的错误：*coord.Error 按码映射，线程服务的错误按线程映射，其余按通用映射。

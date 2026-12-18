@@ -15,7 +15,7 @@ func TestHomeComposerDraftsMigration(t *testing.T) {
 	ctx := t.Context()
 	s := openTemp(t, t.TempDir())
 	p := githubProvider(t, s)
-	downTo(ctx, t, p, 137)
+	downTo(ctx, t, p, 138)
 	assert.Zero(t, queryInt(ctx, t, s, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
 		AND name IN ('home_composer_drafts', 'home_composer_conflicts')`))
 

@@ -115,3 +115,7 @@ SELECT * FROM bot_skills WHERE bot_id = @bot_id AND name = @name AND version = @
 -- Versions of one skill, newest first.
 -- name: ListBotSkillVersions :many
 SELECT * FROM bot_skills WHERE bot_id = @bot_id AND name = @name ORDER BY version DESC;
+
+-- NULL = follow the global advisor.enabled in config.yml.
+-- name: SetBotAdvisor :execrows
+UPDATE bots SET advisor = sqlc.narg(advisor), updated_at = @updated_at WHERE id = @id;

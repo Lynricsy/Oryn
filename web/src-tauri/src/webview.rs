@@ -397,7 +397,7 @@ impl TauriShell {
                 if let Some(d) = host::desktop(&self.app) {
                     crate::localagent::release(&d);
                 }
-                self.app.restart();
+                crate::relaunch::restart(&self.app);
             }
             _ => {
                 // 移动端不能重启进程：给新 origin 另加一个能力；旧 origin 不再能被主框架导航到（见 mobile_logic::nav_decision）
@@ -519,7 +519,7 @@ impl Shell for TauriShell {
             if let Some(d) = host::desktop(&self.app) {
                 crate::localagent::release(&d);
             }
-            self.app.restart();
+            crate::relaunch::restart(&self.app);
         }
         #[cfg(mobile)]
         self.show_launcher();

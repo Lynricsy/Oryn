@@ -72,7 +72,7 @@ describe("StatusCard", () => {
 		expect(
 			await screen.findByText(T("memoryPage.state.ok.label")),
 		).toBeInTheDocument();
-		expect(screen.getByText("1.2.1")).toBeInTheDocument();
+		expect(screen.getByText("1.3.2")).toBeInTheDocument();
 		expect(screen.getByText("49")).toBeInTheDocument();
 		expect(screen.queryByText(T("memoryPage.state.ok.action"))).toBeNull();
 		expect(
@@ -116,8 +116,8 @@ describe("StatusCard", () => {
 		expect(
 			screen.getByText(
 				T("memoryPage.status.versionMismatchHint", {
-					version: "1.3.0",
-					tested: "1.2",
+					version: "1.4.0",
+					tested: "1.3",
 				}),
 			),
 		).toBeInTheDocument();

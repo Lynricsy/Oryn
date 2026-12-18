@@ -57,7 +57,7 @@ func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if r.URL.Path == "/version" {
-		_, _ = io.WriteString(w, `{"api_version":"1.2.1"}`)
+		_, _ = io.WriteString(w, `{"api_version":"1.3.2"}`)
 		return
 	}
 	if r.URL.Path == "/health/ready" {

@@ -1,9 +1,9 @@
 /**
  * mock 后端的 M16（内置 Hindsight 记忆）部分：`/api/v1/memory/*` 全部操作，格式与 orynd 一致，时间戳是 Unix 秒。
  * `MockServer.handleFetch` 在 runner 路由之前调 `handle`，不归这里的请求返回 null。
- * 初始：已连接本机 Hindsight 1.2.1、已生成 .env、总开关开、bank 里有记忆（嵌入已锁定）、两条待批准候选、一条删除待重试。
+ * 初始：已连接本机 Hindsight 1.3.2、已生成 .env、总开关开、bank 里有记忆（嵌入已锁定）、两条待批准候选、一条删除待重试。
  * `localStorage["oryn.mock.memory"]` 设为 MemoryStatus 的某个 state（如 `unreachable`、`suspect_empty`）时状态固定为它，
- * 设为 `version` 时报告未验证的 1.3.0、设为 `restart` 时已部署的 `.env` 还是旧版（retain 按 anthropic 协议写）待重启（截图与验收用）。
+ * 设为 `version` 时报告未验证的 1.4.0、设为 `restart` 时已部署的 `.env` 还是旧版（retain 按 anthropic 协议写）待重启（截图与验收用）。
  * 改总开关或项目开关时经 `restart("memory")` 把运行中的线程记进 apply-status 的待重启列表。
  * 嵌入锁定时改模型或维度：不带 `reembed` 回 409 `embed_locked`；带 `reembed` 时只在状态为 `unreachable`（API 已停止）时接受，
  * 否则 409 `hindsight_running`。
@@ -201,7 +201,7 @@ export class MockMemory {
 	private status(): Schemas["MemoryStatus"] {
 		const count = this.memoryCount();
 		const base = {
-			testedMinor: "1.2",
+			testedMinor: "1.3",
 			versionMismatch: false,
 			pendingDeletes: this.data.pendingDeletes.length,
 			candidates: this.data.candidates.length,
@@ -225,7 +225,7 @@ export class MockMemory {
 			return {
 				...base,
 				state: "unauthorized",
-				version: "1.2.1",
+				version: "1.3.2",
 				error:
 					"读取 bank 统计：API key 不被接受（401），请重新生成 .env 并重启 Hindsight",
 			};
@@ -233,14 +233,14 @@ export class MockMemory {
 			return {
 				...base,
 				state: "not_ready",
-				version: "1.2.1",
+				version: "1.3.2",
 				error: "检查就绪：/health/ready 返回 503",
 			};
-		const version = flag === "version" ? "1.3.0" : "1.2.1";
+		const version = flag === "version" ? "1.4.0" : "1.3.2";
 		const probed = {
 			...base,
 			version,
-			versionMismatch: version !== "1.2.1",
+			versionMismatch: version !== "1.3.2",
 			memoryCount: count,
 		};
 		if (forced === "suspect_empty")
