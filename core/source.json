@@ -1,14 +1,14 @@
 {
   "repo": "Lynricsy/oryn-core",
-  "tag": "oryn-v19.7.0-1",
-  "commit": "8a3eece3680b4f527163bf8a3f5b8b4acd830b72",
-  "ompVersion": "19.7.0",
+  "tag": "oryn-v19.8.2-1",
+  "commit": "6aec08ad3935c3fe8945fdc44791ffbb6fac671e",
+  "ompVersion": "19.8.2",
   "build": "ci",
   "sha256": {
-    "linux-x64": "23e0d8983ffe4d79ccdddc88f228386a7cb9c1c21a3240241b12d8b034d1f6cd",
-    "linux-arm64": "4ee87a785fc8909b176ec43a9707ba3d86397ff198fdef3c83bd2580dd29ce4b",
-    "darwin-arm64": "bef8d0cae173367c6369adaf34a721460600fea8b3bcbdd45457c688962e3787",
-    "windows-x64": "b87e68d9f6122e05f4a83b874f3008f6fbd956aca66fd7c7f83d779ad4364872",
-    "omp-rpc-types.d.ts": "2e2c73bf17035fe7c92558f4f8f1d98b289955d122c70f78cad8d03b956b7dc4"
+    "linux-x64": "9487679c8d03acb85a83a0d0c7378720d66418eab305db15360fb2b6b44418e7",
+    "linux-arm64": "66f215527e6ec39c84232d212b76ec08775b9c01641bda3ecd9acefa986df2c6",
+    "darwin-arm64": "15440e8a36ced243fc0d661b9593dc14a225405c7520ba732bd7d4de278ce308",
+    "windows-x64": "437b456b40b3e874d0466d53127f3d2dbfc48caeea9577ac84d018093838c86a",
+    "omp-rpc-types.d.ts": "46da6a4c7af03d2369f172fe274fa2d63e02a25872fa596e88e1827653575a81"
   }
 }

@@ -1844,6 +1844,14 @@
 			"notSent": "Not sent; you can retry.",
 			"refused": "Not sent: {{reason}}"
 		},
+		"steer": {
+			"send": "Steer main",
+			"hint": "Send this side conversation to the main session: steers a running turn, or starts a new one when idle",
+			"sending": "Sending…",
+			"sent": "Steered main",
+			"notSent": "Not sent; you can retry.",
+			"refused": "Not sent: {{reason}}"
+		},
 		"note": {
 			"interrupted": "The answer was interrupted (omp restarted or exited). Follow up to continue.",
 			"error": "The answer failed"
