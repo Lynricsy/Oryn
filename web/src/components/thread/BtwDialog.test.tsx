@@ -316,6 +316,46 @@ describe("BtwDialog", () => {
 		).toBeNull();
 	});
 
+	it("引导主线：完成的话题发 btw_steer，发出后换成已引导；被拒时显示原因且可重试；没有完成回答的话题不给按钮", async () => {
+		let reply: { sent: boolean; reason?: string } = {
+			sent: false,
+			reason: "主会话已结束",
+		};
+		cmd.mockImplementation((_id: string, frame: { type: string }) =>
+			Promise.resolve(frame.type === "btw_steer" ? reply : coreReply(frame)),
+		);
+		seed(BASE, {
+			...BASE,
+			id: "c1",
+			question: "已取消",
+			answer: "",
+			status: "cancelled",
+			createdAt: 2000,
+		});
+		openDialog();
+		expect(
+			screen.queryByRole("button", { name: i18n.t("btw.steer.send") }),
+		).toBeNull();
+		fireEvent.click(option("首轮问题"));
+		await act(async () => {
+			fireEvent.click(button(i18n.t("btw.steer.send")));
+		});
+		expect(framesOf("btw_steer")).toEqual([
+			{ type: "btw_steer", recordId: "b1" },
+		]);
+		expect(
+			screen.getByText(i18n.t("btw.steer.refused", { reason: "主会话已结束" })),
+		).toBeInTheDocument();
+		reply = { sent: true };
+		await act(async () => {
+			fireEvent.click(button(i18n.t("btw.steer.send")));
+		});
+		expect(screen.getByText(i18n.t("btw.steer.sent"))).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: i18n.t("btw.steer.send") }),
+		).toBeNull();
+	});
+
 	it("列表按创建时间新的在前，默认选中最新；点击与上下键切换话题，旧话题标出非完成状态", () => {
 		seed(
 			{
