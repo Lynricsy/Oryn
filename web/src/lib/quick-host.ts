@@ -57,7 +57,16 @@ export function createQuickHost(win: Window): QuickHost | null {
 	return {
 		surface,
 		ready: () => act({ kind: "ready" }),
-		layout: (mode, height) => act({ kind: "layout", mode, height }),
+		layout: (mode, height) =>
+			act({
+				kind: "layout",
+				mode,
+				height,
+				...(mode === "chat" &&
+					!win.matchMedia?.("(prefers-reduced-motion: reduce)").matches && {
+						animate: true,
+					}),
+			}),
 		hide: () => act({ kind: "hide" }),
 		hold: (on) => act({ kind: "hold", on }),
 		startDrag: () => act({ kind: "startDrag" }),

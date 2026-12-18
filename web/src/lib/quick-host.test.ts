@@ -44,6 +44,30 @@ describe("createQuickHost", () => {
 		});
 	});
 
+	it("按当前减少动效偏好决定聊天窗是否渐进展开", () => {
+		const { win, invoke } = fakeWindow({
+			kind: "tauri",
+			quick: { material: "vibrancy", radius: 35 },
+		});
+		let reduce = false;
+		Object.assign(win, {
+			matchMedia: (query: string) => ({
+				matches: reduce && query === "(prefers-reduced-motion: reduce)",
+			}),
+		});
+		const q = createQuickHost(win);
+		q?.layout("chat", 0);
+		reduce = true;
+		q?.layout("chat", 0);
+		expect(invoke.mock.calls).toEqual([
+			[
+				"host_quick",
+				{ action: { kind: "layout", mode: "chat", height: 0, animate: true } },
+			],
+			["host_quick", { action: { kind: "layout", mode: "chat", height: 0 } }],
+		]);
+	});
+
 	it("show / hide 事件分别触发回调，带出空闲重置分钟数；别的事件不触发", () => {
 		const { win, target } = fakeWindow({
 			kind: "tauri",
