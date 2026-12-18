@@ -207,6 +207,9 @@ export interface UiState {
 	/** 侧栏里展开的定时折叠（按定时 id，不持久化）。 */
 	expandedStacks: Record<string, boolean>;
 	toggleStack(scheduleId: string): void;
+	/** 侧栏里线程过多、被手动展开全部的项目分组（键 = 项目 id，无项目为 `""`；不持久化）。 */
+	expandedProjects: Record<string, boolean>;
+	toggleProjectRows(projectKey: string): void;
 	open(d: DialogState): void;
 	close(): void;
 	setSidebar(open: boolean): void;
@@ -321,6 +324,14 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	toggleStack: (id) =>
 		set((s) => ({
 			expandedStacks: { ...s.expandedStacks, [id]: !s.expandedStacks[id] },
+		})),
+	expandedProjects: {},
+	toggleProjectRows: (key) =>
+		set((s) => ({
+			expandedProjects: {
+				...s.expandedProjects,
+				[key]: !s.expandedProjects[key],
+			},
 		})),
 	setSidebarCollapsed: (sidebarCollapsed) => {
 		try {

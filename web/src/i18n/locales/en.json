@@ -215,7 +215,10 @@
 		"projectThreads_one": "{{count}} thread",
 		"projectThreads_other": "{{count}} threads",
 		"profileAppearance": "Profile and appearance",
-		"needsYou": "Needs you"
+		"needsYou": "Needs you",
+		"moreThreads_one": "{{count}} more thread",
+		"moreThreads_other": "{{count}} more threads",
+		"showFewer": "Show fewer"
 	},
 	"inbox": {
 		"title": "Inbox",

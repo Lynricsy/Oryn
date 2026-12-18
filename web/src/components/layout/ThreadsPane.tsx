@@ -5,6 +5,7 @@
  * 线程行 = 状态图标 + 标题卡图标 + 标题 + 相对时间 / 子线程计数 / 未读点（标题前最多两个标记）；线程色是行左缘的一根细竖条，
  * 有标题卡图标时图标底色也取线程色。fork 出的子线程挂在父线程下，带 L 形引导线；子孙在等待输入或出错时，父线程的状态图标随之上卷。
  * 带线程内定时的行标一个时钟。「每次新建线程」定时建出的线程在项目分组里按定时折叠成一行（防刷屏），点开才是各次运行。
+ * 项目分组（含无项目）的线程超过 `PROJECT_VISIBLE_ROWS` 行时自动折叠，只留最近的几行，末尾一行展开其余。
  * 线程与项目分组按最后一次收到提示的先后排（`promptedAt`），不按最后活动：agent 每次工具调用都会推进最后活动，按它排会让行不停换位、点不中。
  * 链接的 textContent 必须只等于标题文字：图标字形、时间、计数、活动行一律走 data 属性 + 伪元素（或无文字的图标）。
  */
@@ -22,7 +23,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink } from "react-router";
+import { NavLink, useMatch } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import type { Thread, ThreadState } from "../../api/client";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
@@ -67,6 +68,43 @@ import {
 } from "./pane-parts";
 
 const INACTIVE_MS = 72 * 3600_000;
+
+/** 项目分组（含无项目）里线程行超过这个数就自动折叠，只留最近的几行；只多出 1 行时直接全部显示。 */
+export const PROJECT_VISIBLE_ROWS = 8;
+
+/**
+ * 项目分组里默认显示的行：超出 `PROJECT_VISIBLE_ROWS` + 1 才截断，保留最前（最近收到提示）的几行；
+ * `keep` 是当前打开的线程所在的根行，被截掉时仍按原位置留在列表里，选中行不会藏进折叠（纯函数，便于测试）。
+ */
+export function foldProjectRows<T extends { id: string }>(
+	list: readonly T[],
+	expanded: boolean,
+	keep?: string,
+): { shown: readonly T[]; hidden: number } {
+	if (expanded || list.length <= PROJECT_VISIBLE_ROWS + 1)
+		return { shown: list, hidden: 0 };
+	const shown = list.filter(
+		(th, i) => i < PROJECT_VISIBLE_ROWS || th.id === keep,
+	);
+	return { shown, hidden: list.length - shown.length };
+}
+
+/** 当前打开的线程 `openId` 沿父链向上，落在 `roots` 里的那个根行 id。`seen` 防数据成环。 */
+function activeRoot(
+	openId: string,
+	byId: Readonly<Record<string, Thread>>,
+	roots: readonly Thread[],
+): string | undefined {
+	const rootIds = new Set(roots.map((th) => th.id));
+	const seen = new Set<string>();
+	let id: string | undefined = openId;
+	while (id && !seen.has(id)) {
+		if (rootIds.has(id)) return id;
+		seen.add(id);
+		id = byId[id]?.parentThreadId;
+	}
+	return undefined;
+}
 
 /** 一个「每次新建线程」定时在某项目下的折叠：运行线程新的在前。 */
 export interface ScheduleStackGroup {
@@ -559,6 +597,56 @@ function ScheduleStack({
 	);
 }
 
+/**
+ * 项目分组的线程行：过多时只显示最近的 `PROJECT_VISIBLE_ROWS` 行，末尾「还有 N 个线程」展开全部、展开后「收起」。
+ * 展开与否按项目记在 ui store（切换分区、重新挂载保留，刷新后回到折叠）。
+ */
+function ProjectRows({
+	projectKey,
+	threads,
+	byId,
+	rows,
+}: {
+	projectKey: string;
+	threads: Thread[];
+	byId: Readonly<Record<string, Thread>>;
+	rows: (list: readonly Thread[]) => ReactNode;
+}) {
+	const { t } = useTranslation();
+	// 路由参数由 React Router 解码（畸形转义不抛错），不自己解析 pathname
+	const openId = useMatch({ path: "/t/:id", end: false })?.params.id;
+	const expanded = useUi((s) => Boolean(s.expandedProjects[projectKey]));
+	const foldable = threads.length > PROJECT_VISIBLE_ROWS + 1;
+	const keep =
+		foldable && !expanded && openId
+			? activeRoot(openId, byId, threads)
+			: undefined;
+	const { shown, hidden } = foldProjectRows(threads, expanded, keep);
+	return (
+		<>
+			{rows(shown)}
+			{foldable && (
+				<button
+					type="button"
+					data-project-more=""
+					aria-expanded={expanded}
+					onClick={() => uiStore.getState().toggleProjectRows(projectKey)}
+					className="flex h-7 w-full items-center gap-1.5 rounded-lg pr-2 pl-[calc(0.5rem+22px)] text-left text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+				>
+					{expanded
+						? t("sidebar.showFewer")
+						: t("sidebar.moreThreads", { count: hidden })}
+					<Icon
+						name={expanded ? "chevronUp" : "chevronDown"}
+						size={11}
+						aria-hidden
+					/>
+				</button>
+			)}
+		</>
+	);
+}
+
 /** 「空间」分组：每行 = 聊天的状态 + Space 名 + 聊天未读点 + 未归档线程数；标题行带「新建」。 */
 function SpacesGroup({
 	threads,
@@ -754,7 +842,7 @@ const ThreadList = memo(function ThreadList({
 		return { name, icon: <ProjectBadge name={name} icon={p?.icon} /> };
 	};
 	// 索引任一行变化都会重建 children；叶节点不依赖整张映射，保留 memo 命中。
-	const rows = (list: Thread[]) =>
+	const rows = (list: readonly Thread[]) =>
 		list.map((th) => (
 			<ThreadRow
 				key={th.id}
@@ -819,7 +907,12 @@ const ThreadList = memo(function ThreadList({
 											now={now}
 										/>
 									))}
-									{rows(g.threads)}
+									<ProjectRows
+										projectKey={g.projectId ?? ""}
+										threads={g.threads}
+										byId={threads}
+										rows={rows}
+									/>
 								</>
 							)}
 						</Group>

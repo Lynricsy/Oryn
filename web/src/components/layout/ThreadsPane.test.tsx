@@ -245,6 +245,7 @@ describe("线程分区（M9 / M9.6）", () => {
 		uiStore.setState({
 			sidebarOpen: true,
 			expandedStacks: {},
+			expandedProjects: {},
 		});
 	});
 
@@ -253,13 +254,13 @@ describe("线程分区（M9 / M9.6）", () => {
 		indexStore.getState().setAll([], 0);
 	});
 
-	function mount() {
+	function mount(path = "/") {
 		const qc = new QueryClient({
 			defaultOptions: { queries: { retry: false } },
 		});
 		return render(
 			<QueryClientProvider client={qc}>
-				<MemoryRouter>
+				<MemoryRouter initialEntries={[path]}>
 					<ThreadsPane />
 				</MemoryRouter>
 			</QueryClientProvider>,
@@ -277,6 +278,77 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(selected()).toHaveLength(1);
 		fireEvent.click(fold);
 		expect(selected()).toHaveLength(2);
+	});
+
+	describe("项目分组线程过多时自动折叠", () => {
+		const many = (n: number, projectId?: string) =>
+			Array.from({ length: n }, (_, i) =>
+				th(`${projectId ?? "np"}-${i}`, {
+					projectId,
+					lastPromptAt: NOW - i,
+				}),
+			);
+		const titles = () =>
+			screen
+				.getAllByRole("link")
+				.filter((link) => link.getAttribute("href")?.startsWith("/t/"))
+				.map((link) => link.textContent);
+
+		it("超出上限只显示最近的 8 个，点「还有 N 个线程」展开全部、「收起」恢复；各项目互不影响", () => {
+			indexStore.getState().setAll([...many(12), ...many(3, "p1")], 1);
+			mount();
+			expect(titles()).toEqual([
+				...Array.from({ length: 8 }, (_, i) => `np-${i}`),
+				"p1-0",
+				"p1-1",
+				"p1-2",
+			]);
+			const more = screen.getByRole("button", { name: "还有 4 个线程" });
+			expect(more).toHaveAttribute("aria-expanded", "false");
+			fireEvent.click(more);
+			expect(titles()).toHaveLength(15);
+			fireEvent.click(screen.getByRole("button", { name: "收起" }));
+			expect(titles()).toHaveLength(11);
+			// 分组标题的计数仍是全部线程数
+			expect(screen.getByRole("button", { name: /无项目/ })).toHaveTextContent(
+				"12",
+			);
+		});
+
+		it("只多出 1 个时直接全部显示，不出折叠行", () => {
+			indexStore.getState().setAll(many(9), 1);
+			mount();
+			expect(titles()).toHaveLength(9);
+			expect(screen.queryByRole("button", { name: /还有/ })).toBeNull();
+		});
+
+		it("当前打开的线程（含其子线程）落在折叠区时仍显示其根行", () => {
+			const list = many(12);
+			const child = th("kid", { parentThreadId: "np-10", lastPromptAt: NOW });
+			indexStore.getState().setAll([...list, child], 1);
+			mount("/t/kid");
+			expect(titles()).toEqual([
+				...Array.from({ length: 8 }, (_, i) => `np-${i}`),
+				"np-10",
+				"kid",
+			]);
+			expect(
+				screen.getByRole("button", { name: "还有 3 个线程" }),
+			).toBeVisible();
+			expect(screen.getByRole("link", { current: "page" })).toHaveAttribute(
+				"href",
+				"/t/kid",
+			);
+		});
+
+		it("地址里的线程 id 是畸形转义时侧栏照常渲染折叠", () => {
+			indexStore.getState().setAll(many(12), 1);
+			mount("/t/%");
+			expect(titles()).toHaveLength(8);
+			expect(
+				screen.getByRole("button", { name: "还有 4 个线程" }),
+			).toBeVisible();
+		});
 	});
 
 	it("流式更新不改变提示顺序，收到新提示或提示时间重新并列时恢复正确顺序", () => {
