@@ -19,6 +19,8 @@ import type { Orb, Provider } from "../api/client";
 import type { Runner } from "../api/queries";
 import i18n from "../i18n";
 import { type DesktopHost, host, type LocalAgentInfo } from "../lib/host";
+import { resetComposerDrafts } from "../state/composer-drafts";
+import { resetComposerSync } from "../state/composer-sync";
 import { resetThreadStores } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
@@ -188,6 +190,8 @@ afterEach(() => {
 	desktopHost.desktop = null;
 	vi.unstubAllGlobals();
 	resetThreadStores();
+	resetComposerSync();
+	resetComposerDrafts();
 	uiStore.getState().takeHomeSeed();
 });
 

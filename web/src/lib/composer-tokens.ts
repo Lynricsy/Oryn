@@ -45,7 +45,7 @@ export type ComposerToken =
 			category: TokenCategory;
 	  };
 
-/** 占位表：随草稿保存（线程草稿在 `state/composer-drafts.ts`，首页草稿在首页组件里）。 */
+/** 占位表随首页或线程的草稿保存在 `state/composer-drafts.ts`。 */
 export type TokenTable = readonly ComposerToken[];
 
 export const EMPTY_TOKENS: TokenTable = [];

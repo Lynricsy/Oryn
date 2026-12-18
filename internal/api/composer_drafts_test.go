@@ -12,6 +12,45 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
+func TestHomeComposerDraftAPI(t *testing.T) {
+	e := newThreadsEnv(t)
+	const base = "/api/v1/composer/home-draft"
+	code, body := e.do("PUT", base, map[string]any{"baseRev": 0, "text": "草稿", "device": "a", "state": ""})
+	require.Equal(t, 200, code, string(body))
+	code, body = e.do("PUT", base, map[string]any{"baseRev": 0, "text": "另一份", "device": "b", "state": ""})
+	require.Equal(t, 200, code, string(body))
+	var res apigen.ComposerDraftSaveResult
+	require.NoError(t, json.Unmarshal(body, &res))
+	require.False(t, res.Saved)
+	require.Len(t, res.Draft.Conflicts, 1)
+	assert.Equal(t, "另一份", res.Draft.Conflicts[0].Text)
+	code, _ = e.do("DELETE", base+"/conflicts/"+res.Draft.Conflicts[0].ID, nil)
+	require.Equal(t, 204, code)
+	code, body = e.do("GET", base, nil)
+	require.Equal(t, 200, code)
+	var draft apigen.ComposerDraft
+	require.NoError(t, json.Unmarshal(body, &draft))
+	assert.Empty(t, draft.Conflicts)
+	assert.Equal(t, "草稿", draft.Text)
+	code, _ = e.do("GET", "/api/v1/threads/home/composer-draft", nil)
+	assert.Equal(t, 404, code)
+
+	create := map[string]any{
+		"prompt": "草稿", "executor": map[string]any{"kind": "new_orb"},
+		"homeDraft": map[string]any{"rev": draft.Rev, "device": "b", "edited": false},
+	}
+	code, body = e.do("POST", "/api/v1/threads", create)
+	require.Equal(t, 201, code, string(body))
+	code, body = e.do("POST", "/api/v1/threads", create)
+	require.Equal(t, 409, code, string(body))
+	assert.Contains(t, string(body), "draft_already_sent")
+	code, body = e.do("GET", base, nil)
+	require.Equal(t, 200, code)
+	require.NoError(t, json.Unmarshal(body, &draft))
+	assert.Empty(t, draft.Text)
+	assert.Equal(t, int64(2), draft.Rev)
+}
+
 func TestComposerDraftAPI(t *testing.T) {
 	e := newThreadsEnv(t)
 	ctx := t.Context()

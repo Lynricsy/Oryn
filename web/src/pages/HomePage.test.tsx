@@ -16,6 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import type { Attachment } from "../lib/attachments";
 import { GLYPH } from "../lib/composer-glyphs";
+import { resetComposerDrafts } from "../state/composer-drafts";
+import {
+	onComposerDraftEvent,
+	resetComposerSync,
+	type ServerComposerDraft,
+} from "../state/composer-sync";
 import { resetThreadStores } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
@@ -47,6 +53,7 @@ let posts: { path: string; body: unknown }[] = [];
 let postGate: Promise<void> = Promise.resolve();
 /** 为 true 时下一个写请求以 500 失败（之后复位）。 */
 let failNextPost = false;
+let remoteDraft: ServerComposerDraft | undefined;
 /** `GET providers` / `GET projects` 的响应。 */
 let providerList: Record<string, unknown> = { providers: [] };
 let projectList: unknown[] = [];
@@ -76,6 +83,16 @@ const fetchMock = vi.fn(
 		const req =
 			input instanceof Request ? input : new Request(String(input), init);
 		const url = new URL(req.url, "http://x");
+		if (url.pathname === "/api/v1/composer/home-draft" && remoteDraft) {
+			if (req.method === "GET") return Response.json(remoteDraft);
+			if (req.method === "PUT") {
+				const { text, state, baseRev } = await req.json();
+				if (baseRev !== remoteDraft.rev)
+					return Response.json({ saved: false, draft: remoteDraft });
+				remoteDraft = { ...remoteDraft, text, state, rev: baseRev + 1 };
+				return Response.json({ saved: true, draft: remoteDraft });
+			}
+		}
 		if (req.method === "POST") {
 			const text = await req.text();
 			posts.push({
@@ -183,6 +200,9 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	remoteDraft = undefined;
+	resetComposerSync();
+	resetComposerDrafts();
 	resetThreadStores();
 	uiStore.getState().takeHomeSeed();
 });
@@ -195,7 +215,7 @@ function renderHome() {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
-	render(
+	return render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
 				<HomePage />
@@ -252,6 +272,53 @@ function prompt(): HTMLTextAreaElement {
 		name: i18n.t("newThread.prompt"),
 	}) as HTMLTextAreaElement;
 }
+
+describe("首页草稿", () => {
+	it("未等保存就切走，从项目页回来仍能接着写", () => {
+		const view = renderHome();
+		fireEvent.change(prompt(), { target: { value: "还没写完" } });
+		view.unmount();
+		uiStore.getState().seedHome({ text: "", projectId: "prj_a" });
+		renderHome();
+		expect(prompt()).toHaveValue("还没写完");
+		act(() => uiStore.getState().seedHome({ text: "补充" }));
+		expect(prompt()).toHaveValue("还没写完\n\n补充");
+	});
+
+	it("读取远端、保存本机修改，另一设备更新后用最新版本创建", async () => {
+		remoteDraft = {
+			rev: 3,
+			text: "手机起草",
+			state: "",
+			updatedAt: 1,
+			conflicts: [],
+		};
+		renderHome();
+		await waitFor(() => expect(prompt()).toHaveValue("手机起草"));
+		fireEvent.change(prompt(), { target: { value: "电脑接着写" } });
+		await waitFor(() => expect(remoteDraft?.text).toBe("电脑接着写"));
+		remoteDraft = { ...remoteDraft, rev: 5, text: "手机定稿" };
+		act(() =>
+			onComposerDraftEvent({
+				type: "composer.draft",
+				threadId: "home",
+				cause: "saved",
+				rev: 5,
+				device: "b",
+			}),
+		);
+		await waitFor(() => expect(prompt()).toHaveValue("手机定稿"));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent("/t/T-new"),
+		);
+		expect(posts[0]?.body).toMatchObject({
+			prompt: "手机定稿",
+			homeDraft: { rev: 5, edited: false },
+		});
+		expect(prompt()).toHaveValue("");
+	});
+});
 
 describe("首页思考强度按对象的模型能力列出", () => {
 	it("default role：选中实际生效的那一档（gpt-x 没有自带默认，起始为配置的 high），不写「默认」", async () => {
@@ -643,6 +710,27 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 		act(async () => {
 			await new Promise((r) => setTimeout(r, 20));
 		});
+
+	it("提交后继续写的新内容不随上一条清空", async () => {
+		const release = holdPosts();
+		remoteDraft = {
+			rev: 1,
+			text: "旧稿",
+			state: "",
+			updatedAt: 1,
+			conflicts: [],
+		};
+		renderHome();
+		await waitFor(() => expect(prompt()).toHaveValue("旧稿"));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		fireEvent.change(prompt(), { target: { value: "新稿" } });
+		release();
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent("/t/T-new"),
+		);
+		expect(prompt()).toHaveValue("新稿");
+	});
 
 	it("工作线程：首个 POST /threads 在途时再按 Enter，只发一个请求", async () => {
 		const release = holdPosts();

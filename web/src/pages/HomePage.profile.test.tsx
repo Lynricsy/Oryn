@@ -15,6 +15,8 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../api/client";
 import i18n from "../i18n";
+import { resetComposerDrafts } from "../state/composer-drafts";
+import { resetComposerSync } from "../state/composer-sync";
 import { resetThreadStores } from "../state/stores";
 import { HomePage } from "./HomePage";
 
@@ -117,6 +119,8 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	resetThreadStores();
+	resetComposerSync();
+	resetComposerDrafts();
 });
 
 function renderHome() {
