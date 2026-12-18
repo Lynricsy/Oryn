@@ -1,4 +1,14 @@
-/* 文档查看器：正文 42rem 居中，排版与代码高亮自带，明暗跟随系统。 */
+/*
+ * 文档查看器：正文 46rem 居中。排版、富块、代码与表格样式与对话共用（src/components/markdown/markdown.css，
+ * 令牌来自 src/styles/tokens.css，明暗跟随系统、由入口写 data-theme），这里只有页面骨架与编辑 / 评论层。
+ */
+
+html,
+body {
+	background: var(--panel);
+	color: var(--text);
+	font-family: var(--sans);
+}
 
 .oryn-doc-page {
 	min-height: 100vh;
@@ -23,161 +33,23 @@
 	box-shadow: var(--oryn-shadow);
 }
 
+/* 文档正文比对话宽、字号大一档（.md-doc 已是 GitHub 文件的标题尺寸） */
 .oryn-doc {
-	max-width: 42rem;
+	max-width: 46rem;
 	margin: 0 auto;
 	font-size: 16px;
 	line-height: 1.7;
-	overflow-wrap: break-word;
 }
 
-.oryn-doc > :first-child,
-.oryn-block > :first-child {
+/* 按块渲染时每块是正文的一个子元素：块内第一个元素的上边距照整篇开头的规则收掉 */
+.oryn-block > :first-child,
+.oryn-block-static > :first-child {
 	margin-top: 0;
 }
 
-.oryn-doc h1,
-.oryn-doc h2,
-.oryn-doc h3,
-.oryn-doc h4,
-.oryn-doc h5,
-.oryn-doc h6 {
-	margin: 1.6em 0 0.6em;
-	font-weight: 650;
-	line-height: 1.3;
-}
-
-.oryn-doc h1 {
-	font-size: 2em;
-	letter-spacing: -0.01em;
-}
-
-.oryn-doc h2 {
-	font-size: 1.5em;
-}
-
-.oryn-doc h3 {
-	font-size: 1.25em;
-}
-
-.oryn-doc h4 {
-	font-size: 1.05em;
-}
-
-.oryn-doc h5,
-.oryn-doc h6 {
-	font-size: 1em;
-	color: var(--oryn-muted);
-}
-
-.oryn-doc p,
-.oryn-doc ul,
-.oryn-doc ol,
-.oryn-doc blockquote,
-.oryn-doc pre,
-.oryn-doc table {
-	margin: 0 0 1em;
-}
-
-.oryn-doc ul,
-.oryn-doc ol {
-	padding-left: 1.6em;
-}
-
-.oryn-doc li + li {
-	margin-top: 0.25em;
-}
-
-.oryn-doc li > ul,
-.oryn-doc li > ol {
-	margin: 0.25em 0 0;
-}
-
-.oryn-doc li.task-list-item {
-	list-style: none;
-}
-
-.oryn-doc li.task-list-item input {
-	margin: 0 0.5em 0 -1.4em;
-	vertical-align: -0.1em;
-}
-
-.oryn-doc a {
-	color: var(--oryn-accent);
-	text-decoration: underline;
-	text-underline-offset: 2px;
-}
-
-.oryn-doc strong {
-	font-weight: 650;
-}
-
-.oryn-doc del {
-	color: var(--oryn-muted);
-}
-
-.oryn-doc blockquote {
-	padding: 0 0 0 1em;
-	border-left: 3px solid var(--oryn-line);
-	color: var(--oryn-muted);
-}
-
-.oryn-doc hr {
-	height: 1px;
-	margin: 2em 0;
-	border: 0;
-	background: var(--oryn-line);
-}
-
+/* 查看器没有灯箱，图片不显示放大光标 */
 .oryn-doc img {
-	display: block;
-	max-width: 100%;
-	height: auto;
-	margin: 0 auto;
-	border-radius: 6px;
-}
-
-.oryn-doc code {
-	padding: 0.15em 0.35em;
-	border-radius: 4px;
-	background: var(--oryn-surface);
-	font-family: var(--oryn-mono);
-	font-size: 0.875em;
-}
-
-.oryn-doc pre {
-	overflow-x: auto;
-	padding: 14px 16px;
-	border: 1px solid var(--oryn-line);
-	border-radius: 8px;
-	background: var(--oryn-surface);
-	line-height: 1.55;
-}
-
-.oryn-doc pre code {
-	padding: 0;
-	background: none;
-	font-size: 13px;
-}
-
-.oryn-doc table {
-	display: block;
-	max-width: 100%;
-	overflow-x: auto;
-	border-collapse: collapse;
-	font-size: 0.9375em;
-}
-
-.oryn-doc th,
-.oryn-doc td {
-	padding: 6px 12px;
-	border: 1px solid var(--oryn-line);
-	text-align: left;
-}
-
-.oryn-doc th {
-	background: var(--oryn-surface);
-	font-weight: 600;
+	cursor: auto;
 }
 
 /* 编辑态 */
@@ -187,13 +59,13 @@
 	margin: 0 -10px 4px;
 	padding: 6px 10px;
 	border: 1px dashed transparent;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 }
 
 .oryn-block:hover,
 .oryn-block:focus-within {
-	border-color: var(--oryn-line);
-	background: var(--oryn-surface);
+	border-color: var(--line);
+	background: var(--inset);
 }
 
 /* 块里最后一段内容（后面是盖在上面的按钮，评论模式下按钮后还可能有图钉） */
@@ -204,6 +76,7 @@
 .oryn-block-hit {
 	position: absolute;
 	inset: 0;
+	z-index: 1;
 	width: 100%;
 	padding: 0;
 	border: 0;
@@ -213,7 +86,7 @@
 }
 
 .oryn-block-hit:focus-visible {
-	outline: 2px solid var(--oryn-accent);
+	outline: 2px solid var(--brand);
 	outline-offset: 0;
 }
 
@@ -221,13 +94,28 @@
 	cursor: crosshair;
 }
 
+/*
+ * 块里的交互（标签、折叠标题、代码收起、页内锚点）浮在点选层之上，仍能直接操作：它们只改显示，不改源码。
+ * 点块里其余地方进入编辑或评论。
+ */
+.oryn-block
+	:is(
+		.md-tab,
+		.md-fold > summary,
+		.md-code-fold,
+		a[href^="#"]:not(.md-anchor)
+	) {
+	position: relative;
+	z-index: 2;
+}
+/* 标题的 `#` 本身是绝对定位，只抬层级 */
+.oryn-block .md-anchor {
+	z-index: 2;
+}
+
 /* 只为挂图钉的块：不加边距，排版与整篇渲染一致 */
 .oryn-block-static {
 	position: relative;
-}
-
-.oryn-doc > .oryn-block-static:first-child > :first-child {
-	margin-top: 0;
 }
 
 /* 块的评论图钉：在块左侧的页边上依次排开 */
@@ -264,92 +152,11 @@
 	margin: 0 -10px 4px;
 	padding: 6px 10px;
 	overflow: hidden;
-	border: 1px solid var(--oryn-accent);
-	border-radius: 8px;
-	background: var(--oryn-bg);
-	color: var(--oryn-fg);
-	font: 14px / 1.6 var(--oryn-mono);
+	border: 1px solid var(--brand);
+	border-radius: var(--r-md);
+	background: var(--panel);
+	color: var(--text);
+	font: 14px / 1.6 var(--mono);
 	resize: none;
 	outline: none;
-}
-
-/* highlight.js：与正文同一套明暗 */
-
-.oryn-doc .hljs-comment,
-.oryn-doc .hljs-quote {
-	color: #6b7280;
-	font-style: italic;
-}
-
-.oryn-doc .hljs-keyword,
-.oryn-doc .hljs-selector-tag,
-.oryn-doc .hljs-built_in,
-.oryn-doc .hljs-name {
-	color: #7c3aed;
-}
-
-.oryn-doc .hljs-string,
-.oryn-doc .hljs-attr,
-.oryn-doc .hljs-regexp,
-.oryn-doc .hljs-addition {
-	color: #047857;
-}
-
-.oryn-doc .hljs-number,
-.oryn-doc .hljs-literal,
-.oryn-doc .hljs-symbol,
-.oryn-doc .hljs-variable,
-.oryn-doc .hljs-template-variable {
-	color: #b45309;
-}
-
-.oryn-doc .hljs-title,
-.oryn-doc .hljs-section,
-.oryn-doc .hljs-type {
-	color: #1d4ed8;
-}
-
-.oryn-doc .hljs-meta,
-.oryn-doc .hljs-deletion {
-	color: #be123c;
-}
-
-@media (prefers-color-scheme: dark) {
-	.oryn-doc .hljs-comment,
-	.oryn-doc .hljs-quote {
-		color: #8b8b94;
-	}
-
-	.oryn-doc .hljs-keyword,
-	.oryn-doc .hljs-selector-tag,
-	.oryn-doc .hljs-built_in,
-	.oryn-doc .hljs-name {
-		color: #c4b5fd;
-	}
-
-	.oryn-doc .hljs-string,
-	.oryn-doc .hljs-attr,
-	.oryn-doc .hljs-regexp,
-	.oryn-doc .hljs-addition {
-		color: #6ee7b7;
-	}
-
-	.oryn-doc .hljs-number,
-	.oryn-doc .hljs-literal,
-	.oryn-doc .hljs-symbol,
-	.oryn-doc .hljs-variable,
-	.oryn-doc .hljs-template-variable {
-		color: #fcd34d;
-	}
-
-	.oryn-doc .hljs-title,
-	.oryn-doc .hljs-section,
-	.oryn-doc .hljs-type {
-		color: #93c5fd;
-	}
-
-	.oryn-doc .hljs-meta,
-	.oryn-doc .hljs-deletion {
-		color: #fda4af;
-	}
 }

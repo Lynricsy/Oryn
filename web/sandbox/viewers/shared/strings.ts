@@ -1,5 +1,8 @@
 // 查看器界面的两套文案（zh-CN / en）。查看器在沙箱里运行，不走应用的 i18n。
 
+import type { MarkdownText } from "../../../src/components/markdown/text";
+import { markdown as enMarkdown } from "../../../src/i18n/locales/en.json";
+import { markdown as zhMarkdown } from "../../../src/i18n/locales/zh-CN.json";
 import type { OfficeStrings } from "../../../src/lib/artifacts/office/types";
 import type { DeckIssue, DeckProblem } from "../../../src/lib/artifacts/slides";
 import type { ViewerLocale } from "./config";
@@ -34,6 +37,27 @@ export interface ViewerStrings {
 	/** 下载原件（发布页与顶层帧右上角）。 */
 	download: string;
 	office: OfficeStrings;
+	/** 文档里富块、代码块、脚注等部件的文案（与应用的 `markdown.*` 同一份）。 */
+	markdown: MarkdownText;
+}
+
+type MarkdownDict = typeof enMarkdown;
+
+/** 应用 `markdown.*` 文案表 → 部件文案（`{{n}}`、`{{count}}` 占位同 i18next）。 */
+function markdownText(d: MarkdownDict): MarkdownText {
+	const pick = (key: string): string | undefined =>
+		(d as Record<string, string>)[key];
+	return {
+		directive: (name) => pick(name) ?? name,
+		tab: (n) => d.tab.replace("{{n}}", String(n)),
+		tag: (name) => pick(name) ?? name,
+		tagHint: d.inferenceHint,
+		expandCode: (count) => d.expandCode.replace("{{count}}", String(count)),
+		collapseCode: d.collapseCode,
+		anchor: d.anchor,
+		footnotes: d.footnotes,
+		footnoteBack: d.footnoteBack,
+	};
 }
 
 const ZH_ISSUES: Record<DeckIssue, (limit?: number) => string> = {
@@ -97,6 +121,7 @@ const ZH: ViewerStrings = {
 	badDeck: "这份幻灯片的格式有问题，无法显示：",
 	problem: (p) => `${p.where || "slides.json"}：${ZH_ISSUES[p.issue](p.limit)}`,
 	download: "下载原件",
+	markdown: markdownText(zhMarkdown),
 	office: {
 		loading: "正在加载…",
 		tooLarge: "文件过大，无法预览",
@@ -148,6 +173,7 @@ const EN: ViewerStrings = {
 	badDeck: "This deck has format problems and can't be shown:",
 	problem: (p) => `${p.where || "slides.json"}: ${EN_ISSUES[p.issue](p.limit)}`,
 	download: "Download original",
+	markdown: markdownText(enMarkdown),
 	office: {
 		loading: "Loading…",
 		tooLarge: "This file is too large to preview",
