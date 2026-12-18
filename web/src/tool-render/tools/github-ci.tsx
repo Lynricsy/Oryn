@@ -3,11 +3,14 @@
  * 等待：运行中每次 onUpdate 的部分结果带 `CIWaitDetails`（phase=waiting），结束后结果带最终的同一形状。
  * 卡片据此给出 `repo#number` 与 PR 标题链接、头提交短 sha、总体状态与已等待时长、分项计数与进度格、
  * 逐项检查（失败置顶高亮；检查多时折叠通过的），结束且失败时附 failures 的日志尾。
- * 头部读数是进度格与结局。确认：列出记下的与被忽略的检查 id。details 残缺时退回文本。
+ * 头部读数是进度格与结局。等待中来了新消息时等待转入后台任务（结果带 `details.async`），结果是转入那一刻的快照：
+ * 结局写「已转入后台」，最终结论看任务（卡片头部的任务标记与展开体的任务输出）。
+ * 确认：列出记下的与被忽略的检查 id。details 残缺时退回文本。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../components/ui/icons";
+import { asyncFrameOf } from "../../lib/async-jobs";
 import { formatDuration } from "../../lib/format";
 import { SmartText } from "../generic";
 import {
@@ -89,6 +92,8 @@ interface WaitView {
 	state: string | null;
 	phase: Phase;
 	headChanged: boolean;
+	/** 等待转入了后台任务：这是转入时的快照。 */
+	background: boolean;
 	startedAt: number | null;
 	elapsedMs: number | null;
 	checks: CheckRow[];
@@ -257,6 +262,7 @@ function waitViewOf(result: ToolResultLike | undefined): WaitView | null {
 		state: str(d.state),
 		phase: phase as Phase,
 		headChanged: d.headChanged === true,
+		background: asyncFrameOf(d) !== null,
 		startedAt: num(d.startedAt),
 		elapsedMs: num(d.elapsedMs),
 		checks,
@@ -269,6 +275,7 @@ function waitViewOf(result: ToolResultLike | undefined): WaitView | null {
 
 type Outcome =
 	| "waiting"
+	| "background"
 	| "success"
 	| "failure"
 	| "none"
@@ -284,6 +291,7 @@ function outcomeOf(view: WaitView): Outcome {
 		if (view.headChanged) return "headChanged";
 		return view.prState === "merged" ? "merged" : "closed";
 	}
+	if (phase === "waiting" && view.background) return "background";
 	if (phase === "done") {
 		if (view.state === "failure" || view.counts.failure > 0) return "failure";
 		if (view.state === "none" || view.counts.total === 0) return "none";
@@ -294,6 +302,7 @@ function outcomeOf(view: WaitView): Outcome {
 
 const OUTCOME_TONE: Record<Outcome, Tone | undefined> = {
 	waiting: "accent",
+	background: "accent",
 	success: "ok",
 	failure: "err",
 	none: undefined,
@@ -306,6 +315,7 @@ const OUTCOME_TONE: Record<Outcome, Tone | undefined> = {
 
 const OUTCOME_ICON: Record<Outcome, IconName> = {
 	waiting: "hourglass",
+	background: "stack",
 	success: "checkCircle",
 	failure: "xCircle",
 	none: "minusCircle",
@@ -407,7 +417,8 @@ function WaitMeta({ result, partial }: ToolRenderProps): ReactNode {
 					{t("toolRender.github.jobsFailed", { count: counts.failure })}
 				</span>
 			)}
-			{outcome !== "waiting" && (
+			{/* 转入后台时头部已有任务标记，不再重复写结局 */}
+			{outcome !== "waiting" && outcome !== "background" && (
 				<span className={outcomeClass}>
 					{outcome === "failure"
 						? t("toolRender.github.jobsFailed", { count: counts.failure })
@@ -722,8 +733,15 @@ function FailureLogs({
 }
 
 /** 结束得不寻常的几种结局：在标题行下写一句说明。 */
-type NoteOutcome = "timeout" | "aborted" | "merged" | "closed" | "headChanged";
+type NoteOutcome =
+	| "background"
+	| "timeout"
+	| "aborted"
+	| "merged"
+	| "closed"
+	| "headChanged";
 const OUTCOME_NOTE: Record<NoteOutcome, "warn" | undefined> = {
+	background: undefined,
 	timeout: "warn",
 	aborted: "warn",
 	merged: undefined,
@@ -772,7 +790,7 @@ function WaitResult({ result, partial }: ToolRenderProps): ReactNode {
 				<CheckList checks={view.checks} snapshotAt={snapshotAt} />
 			) : (
 				<div className="tv-gh-wait">
-					{outcome === "waiting"
+					{outcome === "waiting" || outcome === "background"
 						? t("toolRender.github.ci.noChecksYet")
 						: t("toolRender.github.ci.noChecks")}
 				</div>

@@ -3,6 +3,8 @@
 // 长轮询、钉住第一次解析出的 PR，每轮用 onUpdate 推进度；没有排队或运行中的检查与 Actions 运行时隔 CI_SETTLE_MS 以
 // final 再查一次，仍结束才 done；
 // 头提交变化、PR 合并时以 closed 结束且不再 final；超时（timeout）、中止（aborted）与控制面错误（isError）各自结束。
+// 等待中来了新消息（steeringSignal，或带 detachSignal 的中断）时转入后台任务：工具立即返回带 details.async 的快照，
+// 等待在任务里继续，结果作为任务结果交付；取消任务停下等待；不带 detach 的中断照旧 aborted；任务数已满时留在前台。
 // 用法：bun testdata/github_ci_wait.ts <oryn-orb.ts 的路径>（由 githubciwait_test.go 调用）。成功打印 OK，失败非零退出。
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -59,7 +61,7 @@ type Tool = {
 	loadMode?: string;
 	approval?: string;
 	defaultInactive?: boolean;
-	execute: (id: string, params: unknown, signal: AbortSignal | undefined, onUpdate?: (u: Result) => void) => Promise<Result>;
+	execute: (id: string, params: unknown, signal: AbortSignal | undefined, onUpdate?: (u: Result) => void, ctx?: unknown) => Promise<Result>;
 };
 const tools = new Map<string, Tool>();
 const pi = {
@@ -348,6 +350,151 @@ script = () => ({ error: { code: "no_pr", message: "no open pull request is link
 {
 	const { res } = await run({});
 	if (res.isError !== true || res.content[0].text !== "no_pr: no open pull request is linked to this thread") fail(`错误结果不对：${JSON.stringify(res)}`);
+}
+
+// ---- 新消息：转入后台任务，等待在任务里继续，结果交付给任务 ----
+type JobRun = { jobId: string; signal: AbortSignal; isShutdown(): boolean; reportProgress(text: string): Promise<void> };
+type FakeJob = { label: string; progress: string[]; cancel: AbortController; outcome: Promise<{ ok: boolean; text: string }> };
+// fakeCtx 是带 steeringSignal / detachSignal 与 startAsyncJob 的扩展上下文；full 为真时 startAsyncJob 像 Core 一样在任务数已满时抛错。
+function fakeCtx(steer: AbortSignal, detach?: AbortSignal, full = false) {
+	const jobs: FakeJob[] = [];
+	const ctx = {
+		toolContext: { toolCall: { steeringSignal: steer, detachSignal: detach } },
+		startAsyncJob(label: string, body: (job: JobRun) => Promise<string>) {
+			if (full) throw new Error("Background job limit reached (1).");
+			const cancel = new AbortController();
+			const job: FakeJob = { label, progress: [], cancel, outcome: Promise.resolve({ ok: true, text: "" }) };
+			const jobId = `bg_${jobs.length + 1}`;
+			job.outcome = body({
+				jobId,
+				signal: cancel.signal,
+				isShutdown: () => false,
+				reportProgress: async (text) => {
+					job.progress.push(text);
+				},
+			}).then(
+				(text) => ({ ok: true, text }),
+				(err: Error) => ({ ok: false, text: err.message }),
+			);
+			jobs.push(job);
+			return jobId;
+		},
+	};
+	return { ctx, jobs };
+}
+async function runCtx(params: Params, ctx: unknown, signal?: AbortSignal) {
+	calls = [];
+	settles = 0;
+	const updates: Result[] = [];
+	const res = await wait.execute("tc", params, signal, (u) => updates.push(u), ctx);
+	return { res, updates };
+}
+const asyncOf = (r: Result | undefined) => r?.details?.async as { state: string; jobId: string; type: string } | undefined;
+
+{
+	// 第二次长轮询期间来了新消息（请求一直不回）：立即返回转入时的快照；之后取消任务停下等待
+	const steer = new AbortController();
+	let held = false;
+	script = (_p, n) => {
+		if (n === 1) return status({ version: "v1", running: 1 });
+		setTimeout(() => steer.abort("user"), 5);
+		held = true;
+		return { hold: true };
+	};
+	const { ctx, jobs } = fakeCtx(steer.signal);
+	const { res, updates } = await runCtx({}, ctx);
+	if (!held) fail("应在第二次长轮询时引导");
+	const frame = asyncOf(res);
+	if (frame?.state !== "running" || frame.jobId !== "bg_1" || frame.type !== "extension") fail(`返回应带运行中的任务帧：${JSON.stringify(res.details)}`);
+	if (res.details?.phase !== "waiting" || res.details?.version !== "v1") fail(`返回应是转入时的快照：${JSON.stringify(res.details)}`);
+	if (!res.content[0].text.includes("[backgrounded as bg_1 (incoming message)")) fail(`返回文本不对：${res.content[0].text}`);
+	if (jobs.length !== 1 || jobs[0].label !== "Wait for the CI of Acme/Widgets#12") fail(`任务标签不对：${JSON.stringify(jobs.map((j) => j.label))}`);
+	if (!jobs[0].progress[0]?.includes("Acme/Widgets#12")) fail(`任务应先报转入时的进度：${JSON.stringify(jobs[0].progress)}`);
+	jobs[0].cancel.abort();
+	const out = await jobs[0].outcome;
+	if (!out.ok || !out.text.includes("Stopped waiting for the CI of Acme/Widgets#12 (cancelled)")) fail(`取消任务应停下等待：${JSON.stringify(out)}`);
+	const last = updates.at(-1);
+	if (asyncOf(last)?.state !== "cancelled" || last?.details?.phase !== "aborted") fail(`取消后应推终态帧：${JSON.stringify(last?.details)}`);
+}
+
+{
+	// 引导后等待在任务里跑完：进度带任务帧，结果文本交付给任务，失败结论不是任务失败
+	const steer = new AbortController();
+	script = (p, n) => {
+		if (n === 1) {
+			steer.abort("user");
+			return status({ version: "v1", running: 1 });
+		}
+		if (n === 2) return status({ version: "v2", running: 1 });
+		if (p.final) return status({ version: "v3", failed: 1, final: true });
+		return status({ version: "v3", failed: 1 });
+	};
+	const turn = new AbortController();
+	const { ctx, jobs } = fakeCtx(steer.signal);
+	const { res, updates } = await runCtx({}, ctx, turn.signal);
+	if (asyncOf(res)?.state !== "running") fail(`应转入后台：${JSON.stringify(res.details)}`);
+	// 回合中止不再停下后台的等待
+	turn.abort();
+	const out = await jobs[0].outcome;
+	if (!out.ok || !out.text.includes("CI finished on a1a1a1a with 1 failed check(s)")) fail(`任务结果应是 CI 结论：${JSON.stringify(out)}`);
+	if (calls.at(-1)?.params.final !== true) fail("后台里应照常以 final 复查");
+	const running = updates.filter((u) => asyncOf(u)?.state === "running");
+	if (running.length === 0 || running[0].details?.phase !== "waiting") fail(`转入后的进度应带任务帧：${JSON.stringify(updates.map((u) => u.details))}`);
+	const last = updates.at(-1);
+	if (asyncOf(last)?.state !== "completed" || last?.details?.phase !== "done") fail(`结束应推 completed 终态帧：${JSON.stringify(last?.details)}`);
+	if (!jobs[0].progress.some((p) => p.includes("Acme/Widgets#12"))) fail("任务进度应随长轮询更新");
+}
+
+{
+	// 带 detachSignal 的中断（同一拍先引导后中止）：转入后台而不是 aborted
+	const steer = new AbortController();
+	const detach = new AbortController();
+	const turn = new AbortController();
+	script = (p, n) => {
+		if (n === 1) {
+			detach.abort();
+			steer.abort("user");
+			turn.abort();
+			return status({ version: "v1", running: 1 });
+		}
+		if (p.final) return status({ version: "v2", final: true });
+		return status({ version: "v2" });
+	};
+	const { ctx, jobs } = fakeCtx(steer.signal, detach.signal);
+	const { res } = await runCtx({}, ctx, turn.signal);
+	if (asyncOf(res)?.state !== "running") fail(`detach 应转入后台：${JSON.stringify(res)}`);
+	const out = await jobs[0].outcome;
+	if (!out.ok || !out.text.startsWith("CI passed on a1a1a1a")) fail(`detach 后应在后台等完：${JSON.stringify(out)}`);
+}
+
+{
+	// 不带 detach 的中断：照旧 aborted，不开任务
+	const steer = new AbortController();
+	const turn = new AbortController();
+	script = (_p, n) => {
+		if (n === 1) return status({ version: "v1", running: 1 });
+		setTimeout(() => turn.abort(), 5);
+		return { hold: true };
+	};
+	const { ctx, jobs } = fakeCtx(steer.signal);
+	const { res } = await runCtx({}, ctx, turn.signal);
+	if (res.details?.phase !== "aborted" || asyncOf(res) || jobs.length !== 0) fail(`普通中止应 aborted 且不开任务：${JSON.stringify(res.details)}`);
+}
+
+{
+	// 任务数已满：留在前台等完，结果里没有任务帧
+	const steer = new AbortController();
+	script = (p, n) => {
+		if (n === 1) {
+			steer.abort("user");
+			return status({ version: "v1", running: 1 });
+		}
+		if (p.final) return status({ version: "v2", final: true });
+		return status({ version: "v2" });
+	};
+	const { ctx } = fakeCtx(steer.signal, undefined, true);
+	const { res } = await runCtx({}, ctx);
+	if (asyncOf(res) || res.details?.phase !== "done") fail(`任务数已满应在前台等完：${JSON.stringify(res.details)}`);
 }
 
 // ---- github_ci_ack 原样转发 ----

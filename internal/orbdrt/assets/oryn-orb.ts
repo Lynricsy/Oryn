@@ -1722,6 +1722,132 @@ async function waitForCI(
 	}
 }
 
+// CI_JOB_TYPE 是转入后台的 CI 等待在 details.async 里的任务类型（Core 扩展任务的类型）。
+const CI_JOB_TYPE = "extension";
+
+// withJobFrame 给一帧结果附上 details.async（Core 后台调用的约定：网页据此把卡片挂到任务上，调用返回后的帧也照收）。
+function withJobFrame(r: AgentToolResult, jobId: string, state: "running" | "completed" | "failed" | "cancelled"): AgentToolResult {
+	const details = r.details && typeof r.details === "object" ? (r.details as Record<string, unknown>) : {};
+	return { ...r, details: { ...details, async: { state, jobId, type: CI_JOB_TYPE } } };
+}
+
+function resultText(r: AgentToolResult): string {
+	const first = r.content[0];
+	return first?.type === "text" ? first.text : "";
+}
+
+// waitForCIInteractive 像长时间的 bash 一样等 CI：前台等待中来了新消息（steeringSignal，或带 detachTools 的中断），
+// 等待不停，转成本会话的后台任务继续跑，工具立即返回让消息进来；结果作为任务交付消息送达。
+// 宿主没有任务管理器、没有 steeringSignal，或任务数已满时照旧在前台等完。转入后台后只有取消任务（或会话结束）能停下等待，
+// 回合的中止不再影响它。
+async function waitForCIInteractive(
+	sock: string,
+	threadId: string,
+	p: CIWaitParams,
+	signal: AbortSignal | undefined,
+	onUpdate: ((partial: AgentToolResult) => void) | undefined,
+	ctx: ExtensionContext | undefined,
+): Promise<AgentToolResult> {
+	const toolCall = ctx?.toolContext?.toolCall;
+	const steer = toolCall?.steeringSignal;
+	const startJob = ctx?.startAsyncJob;
+	if (!steer || !startJob) {
+		return waitForCI(sock, threadId, p, signal, onUpdate);
+	}
+	// 等待循环只认这个控制器：前台时转发回合的中止，转入后台后转发任务的取消
+	const ac = new AbortController();
+	let latest: AgentToolResult | undefined;
+	let emit = (u: AgentToolResult) => {
+		latest = u;
+		onUpdate?.(u);
+	};
+	const running = waitForCI(sock, threadId, p, ac.signal, (u) => emit(u));
+	const settled = running.then((r) => ({ kind: "done" as const, r }));
+	const steered = Promise.withResolvers<{ kind: "steer" }>();
+	const aborted = Promise.withResolvers<{ kind: "abort" }>();
+	const onSteer = () => steered.resolve({ kind: "steer" });
+	// 带 detachTools 的中断在同一拍先后举起 steeringSignal 与中止：以 detachSignal 判定是要转后台还是停下
+	const onAbort = () => (toolCall?.detachSignal?.aborted ? onSteer() : aborted.resolve({ kind: "abort" }));
+	if (steer.aborted) {
+		onSteer();
+	} else {
+		steer.addEventListener("abort", onSteer, { once: true });
+	}
+	if (signal?.aborted) {
+		onAbort();
+	} else {
+		signal?.addEventListener("abort", onAbort, { once: true });
+	}
+	try {
+		// 中止排在引导前：两者都已举起时按中止处理
+		let first = await Promise.race([settled, aborted.promise, steered.promise]);
+		if (first.kind === "steer") {
+			let jobId: string | undefined;
+			let report: ((text: string) => Promise<void>) | undefined;
+			const d = latest?.details as Partial<CIStatusDetails> | undefined;
+			const label = d?.repo && d.number ? `Wait for the CI of ${d.repo}#${d.number}` : "Wait for pull request CI";
+			try {
+				jobId = startJob(label, async (job) => {
+					report = job.reportProgress;
+					const onCancel = () => ac.abort(job.signal.reason);
+					if (job.signal.aborted) {
+						onCancel();
+					} else {
+						job.signal.addEventListener("abort", onCancel, { once: true });
+					}
+					if (latest) {
+						void report(resultText(latest));
+					}
+					const r = await running;
+					job.signal.removeEventListener("abort", onCancel);
+					const state = job.signal.aborted ? "cancelled" : r.isError ? "failed" : "completed";
+					onUpdate?.(withJobFrame(r, job.jobId, state));
+					if (r.isError) {
+						throw new Error(resultText(r));
+					}
+					return resultText(r);
+				});
+			} catch {
+				// 任务数已满：留在前台等完，之后的新消息不再处理
+			}
+			if (jobId !== undefined) {
+				const id = jobId;
+				// 回合的中止不再停下等待
+				signal?.removeEventListener("abort", onAbort);
+				emit = (u) => {
+					latest = u;
+					onUpdate?.(withJobFrame(u, id, "running"));
+					void report?.(resultText(u));
+				};
+				const minutes = p.timeout_minutes ?? CI_DEFAULT_MINUTES;
+				const snapshot = latest ? `${resultText(latest)}\n\n` : "";
+				return withJobFrame(
+					{
+						content: [
+							{
+								type: "text",
+								text: `${snapshot}[backgrounded as ${id} (incoming message), deadline ${minutes}m total; the CI result arrives as a follow-up; never poll]`,
+							},
+						],
+						details: latest?.details,
+					},
+					id,
+					"running",
+				);
+			}
+			first = await Promise.race([settled, aborted.promise]);
+		}
+		if (first.kind === "abort") {
+			ac.abort(signal?.reason);
+			return await running;
+		}
+		return first.r;
+	} finally {
+		steer.removeEventListener("abort", onSteer);
+		signal?.removeEventListener("abort", onAbort);
+	}
+}
+
 // ciDoneText 是 CI 结束时给 agent 的结果：结论、控制面的逐项摘要（失败附日志尾）与下一步。
 function ciDoneText(d: CIStatusDetails, text: string): string {
 	const sha = shortSha(d.headSha);
@@ -1857,7 +1983,7 @@ function registerGitHub(pi: ExtensionAPI) {
 			name: "github_ci_wait",
 			label: "Wait for pull request CI",
 			description:
-				"Wait for the CI of a pull request linked to this thread to finish, with live progress, then get every failed check with the tail of its log. Use it instead of `gh pr checks --watch`, `gh run watch` or polling in a loop. Failures it returns are recorded as seen: Oryn will not deliver them to this thread again as GitHub event messages after your turn. Stops early when the pull request is closed or merged, or its head commit changes (call it again for the new commit).",
+				"Wait for the CI of a pull request linked to this thread to finish, with live progress, then get every failed check with the tail of its log. Use it instead of `gh pr checks --watch`, `gh run watch` or polling in a loop. Failures it returns are recorded as seen: Oryn will not deliver them to this thread again as GitHub event messages after your turn. Stops early when the pull request is closed or merged, or its head commit changes (call it again for the new commit). When a new message arrives while it waits, the wait keeps running as a background job and its result arrives as a follow-up; do not poll it or call it again meanwhile.",
 			parameters: z.object({
 				number: z.number().int().min(1).optional().describe("pull request number; defaults to the only open pull request linked to this thread"),
 				repo: z.string().optional().describe("owner/name, for a pull request outside the project repository"),
@@ -1865,8 +1991,8 @@ function registerGitHub(pi: ExtensionAPI) {
 			}),
 			loadMode: "essential",
 			approval: "read",
-			execute(_toolCallId, params, signal, onUpdate) {
-				return waitForCI(sock, threadId, params as CIWaitParams, signal, onUpdate);
+			execute(_toolCallId, params, signal, onUpdate, ctx) {
+				return waitForCIInteractive(sock, threadId, params as CIWaitParams, signal, onUpdate, ctx);
 			},
 		});
 		pi.registerTool({
