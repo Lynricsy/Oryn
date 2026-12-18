@@ -138,6 +138,8 @@ type CoordinatorParams struct {
 	Prompt string
 	Images []apigen.ImageContent
 	Files  []string
+	// HomeDraft 非空时，随新建或认领助手对话一起认领首页草稿。
+	HomeDraft *apigen.ComposerDraftClaim
 	// Main 为真时新建的是全局助手的主线对话（只允许 kind = assistant；每个 Bot 至多一条，由 coord.EnsureMain 创建）。
 	Main bool
 	// BotID 是助手对话所属的 Bot（M44，threads.bot_id；只允许 kind = assistant）；空 = 主 Bot。
@@ -213,7 +215,13 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	if p.BotID != "" {
 		row.BotID = &p.BotID
 	}
+	var mark *composerMark
 	extra := func(q *db.Queries) error {
+		var err error
+		mark, err = s.claimHomeDraftTx(ctx, q, p.HomeDraft)
+		if err != nil {
+			return err
+		}
 		if p.Extra != nil {
 			if err := p.Extra(q, id); err != nil {
 				return err
@@ -228,7 +236,6 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 		}
 		frame, _ := json.Marshal(prompt)
 		if len(p.Files) > 0 {
-			var err error
 			if frame, err = s.libraryBlockTx(ctx, q, id, frame, p.Files); err != nil {
 				return err
 			}
@@ -239,6 +246,7 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	if err := s.insertThread(ctx, row, nil, nil, extra); err != nil {
 		return apigen.Thread{}, asThreadErr(err)
 	}
+	s.notifyHomeDraft(mark)
 	t, err := s.get(ctx, id)
 	if err != nil {
 		return apigen.Thread{}, err
@@ -330,6 +338,7 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	}
 	first := strings.TrimSpace(p.Prompt) != "" || len(p.Images) > 0 || len(p.Files) > 0
 	var frames [][]byte
+	var mark *composerMark
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		n, err := q.ClaimSpareThread(ctx, db.ClaimSpareThreadParams{Now: s.now(), ID: id})
 		if err != nil {
@@ -337,6 +346,10 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 		}
 		if n == 0 {
 			return ErrSpareUnavailable
+		}
+		mark, err = s.claimHomeDraftTx(ctx, q, p.HomeDraft)
+		if err != nil {
+			return err
 		}
 		frames = append([][]byte(nil), setup...)
 		if first {
@@ -363,6 +376,7 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	if err != nil {
 		return apigen.Thread{}, asThreadErr(err)
 	}
+	s.notifyHomeDraft(mark)
 	if len(p.Files) > 0 {
 		// agent 已在跑：消息送达前把刚绑定的文件同步进协调宿主（失败不阻止消息：agent 下次启动前还会同步）
 		if err := s.lib.SyncHost(ctx, orbID); err != nil {

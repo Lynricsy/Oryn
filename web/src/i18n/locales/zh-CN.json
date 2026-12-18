@@ -723,6 +723,7 @@
 		"removeQuote": "移除引用",
 		"sync": {
 			"tooLarge": "这份草稿太大，不再跨设备同步（本机照常可用）",
+			"changed": "草稿已变更或正在发送，请确认内容后再发送",
 			"conflictTitle": "另一台设备有一份不同的草稿",
 			"conflictTitleSelf": "这台设备有一份没能同步的草稿",
 			"conflictHint": "两边都改了草稿。选择把它放在哪里，不会自动合并",

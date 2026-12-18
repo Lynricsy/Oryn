@@ -913,6 +913,28 @@ type GithubWatch struct {
 	DoneAt             *int64  `json:"doneAt"`
 }
 
+type HomeComposerConflict struct {
+	ThreadID  string `json:"threadId"`
+	ID        string `json:"id"`
+	Device    string `json:"device"`
+	Text      string `json:"text"`
+	State     string `json:"state"`
+	BaseRev   int64  `json:"baseRev"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type HomeComposerDraft struct {
+	ThreadID   string `json:"threadId"`
+	Rev        int64  `json:"rev"`
+	Text       string `json:"text"`
+	State      string `json:"state"`
+	Device     string `json:"device"`
+	UpdatedAt  int64  `json:"updatedAt"`
+	SentRev    int64  `json:"sentRev"`
+	SentDevice string `json:"sentDevice"`
+	ClearedRev int64  `json:"clearedRev"`
+}
+
 type HostToolIntent struct {
 	ID         string  `json:"id"`
 	ThreadID   string  `json:"threadId"`

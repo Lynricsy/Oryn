@@ -131,7 +131,7 @@ func (s *Server) CreateAssistantConversation(w http.ResponseWriter, r *http.Requ
 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是有效 JSON: "+err.Error())
 		return
 	}
-	p := threads.CoordinatorParams{Images: req.Images, Files: req.Files}
+	p := threads.CoordinatorParams{Images: req.Images, Files: req.Files, HomeDraft: req.HomeDraft}
 	if req.Prompt != nil {
 		p.Prompt = *req.Prompt
 	}

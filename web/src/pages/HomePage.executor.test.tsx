@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box } from "../api/box-queries";
 import type { Orb, Provider } from "../api/client";
 import i18n from "../i18n";
+import { resetComposerDrafts } from "../state/composer-drafts";
+import { resetComposerSync } from "../state/composer-sync";
 import { resetThreadStores } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
@@ -174,6 +176,8 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	resetThreadStores();
+	resetComposerSync();
+	resetComposerDrafts();
 	uiStore.getState().takeHomeSeed();
 });
 

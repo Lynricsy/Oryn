@@ -30,6 +30,7 @@ import {
 } from "../lib/composer-tokens";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import {
+	composerMounted,
 	enqueueComposerRestore,
 	getComposerDraft,
 	patchComposerDraft,
@@ -42,11 +43,10 @@ export type ComposerConflict = Schemas["ComposerConflict"];
 type DraftEvent = Schemas["WsServerComposerDraft"];
 
 /** 随消息帧发出的认领（`orynDraft`）。 */
-export interface ComposerDraftClaim {
-	rev: number;
-	device: string;
-	edited: boolean;
-}
+export type ComposerDraftClaim = Schemas["ComposerDraftClaim"];
+
+/** 与线程 ID（T-…）分开的首页槽位，也是 composer.draft 消息中首页的标识。 */
+export const HOME_COMPOSER = "home";
 
 const SAVE_DEBOUNCE_MS = 500;
 /** keepalive 请求体的上限（浏览器对 keepalive 请求的合计上限是 64 KiB）。 */
@@ -131,7 +131,9 @@ function applyContent(
 	attachments: readonly SyncedAttachment[],
 ) {
 	patchComposerDraft(threadId, { text, tokens, attachments });
-	enqueueComposerRestore(threadId, { kind: "sync", items: attachments });
+	// 首页在其它界面也能收到推送，未挂载时只留最新快照，避免下次逐份回放旧附件。
+	if (threadId !== HOME_COMPOSER || composerMounted(threadId))
+		enqueueComposerRestore(threadId, { kind: "sync", items: attachments });
 }
 
 function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
@@ -153,7 +155,8 @@ function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
 /** 按服务端最近一份草稿对齐本机（见文件头）；本机有未保存的改动时安排保存。 */
 function reconcile(threadId: string) {
 	const r = recs.get(threadId);
-	if (!r || r.disabled) return;
+	if (!r || r.disabled || (threadId === HOME_COMPOSER && r.sending !== null))
+		return;
 	const d = r.remote;
 	const local = localKey(threadId);
 	if (d) {
@@ -205,13 +208,18 @@ function save(threadId: string, keepalive = false): Promise<void> {
 		if (key === r.baseKey || (r.sending !== null && key === r.sending)) return;
 		const body = { baseRev: r.rev, text, state, device: composerDeviceId() };
 		try {
+			const options = {
+				body,
+				keepalive:
+					keepalive && text.length + state.length < KEEPALIVE_MAX_BYTES,
+			};
 			const res = await unwrap(
-				api.PUT("/api/v1/threads/{id}/composer-draft", {
-					params: { path: { id: threadId } },
-					body,
-					keepalive:
-						keepalive && text.length + state.length < KEEPALIVE_MAX_BYTES,
-				}),
+				threadId === HOME_COMPOSER
+					? api.PUT("/api/v1/composer/home-draft", options)
+					: api.PUT("/api/v1/threads/{id}/composer-draft", {
+							...options,
+							params: { path: { id: threadId } },
+						}),
 			);
 			setRemote(threadId, r, res.draft);
 			if (res.saved) {
@@ -256,9 +264,11 @@ async function load(threadId: string): Promise<void> {
 			r.reload = false;
 			try {
 				const d = await unwrap(
-					api.GET("/api/v1/threads/{id}/composer-draft", {
-						params: { path: { id: threadId } },
-					}),
+					threadId === HOME_COMPOSER
+						? api.GET("/api/v1/composer/home-draft")
+						: api.GET("/api/v1/threads/{id}/composer-draft", {
+								params: { path: { id: threadId } },
+							}),
 				);
 				setRemote(threadId, r, d);
 				reconcile(threadId);
@@ -392,6 +402,51 @@ export function endComposerSend(threadId: string): void {
 	reconcile(threadId);
 }
 
+/** 创建和重试都绑定点击时的内容，避免把随后收到的另一版当成已发送。 */
+export function homeDraftKey(): string {
+	return localKey(HOME_COMPOSER);
+}
+
+/**
+ * 首页创建由 HTTP 应答确认。创建期间只记录推送，提交成功才清空发出的那份；
+ * 失败时沿用原基准，等待期间有新输入则保留并继续同步。
+ */
+export async function createFromHomeDraft<T>(
+	key: string,
+	create: (claim?: ComposerDraftClaim) => Promise<T>,
+): Promise<T> {
+	const r = recs.get(HOME_COMPOSER);
+	if (!r) throw new Error(i18n.t("composer.sync.changed"));
+	if (r.rev === null && r.loading) await r.loading;
+	const saving = settleComposerSave(HOME_COMPOSER);
+	if (saving) await saving;
+	if (r.sending !== null || homeDraftKey() !== key) {
+		reconcile(HOME_COMPOSER);
+		throw new Error(i18n.t("composer.sync.changed"));
+	}
+	const claim =
+		r.rev !== null && !r.disabled
+			? { rev: r.rev, device: composerDeviceId(), edited: key !== r.baseKey }
+			: undefined;
+	r.sending = key;
+	let sent = false;
+	try {
+		const result = await create(claim);
+		sent = true;
+		return result;
+	} catch (error) {
+		sent = error instanceof ApiError && error.code === "draft_already_sent";
+		throw error;
+	} finally {
+		if (sent) {
+			r.baseKey = EMPTY_CONTENT_KEY;
+			if (homeDraftKey() === key) applyContent(HOME_COMPOSER, "", [], []);
+		}
+		r.sending = null;
+		reconcile(HOME_COMPOSER);
+	}
+}
+
 export function useComposerConflicts(threadId: string): ComposerConflict[] {
 	return useStore(conflictsStore, (s) => s[threadId] ?? NO_CONFLICTS);
 }
@@ -401,10 +456,16 @@ async function dropConflict(threadId: string, id: string) {
 		[threadId]: (s[threadId] ?? NO_CONFLICTS).filter((c) => c.id !== id),
 	}));
 	try {
-		await api.DELETE(
-			"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}",
-			{ params: { path: { id: threadId, conflictId: id } } },
-		);
+		if (threadId === HOME_COMPOSER) {
+			await api.DELETE("/api/v1/composer/home-draft/conflicts/{conflictId}", {
+				params: { path: { conflictId: id } },
+			});
+		} else {
+			await api.DELETE(
+				"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}",
+				{ params: { path: { id: threadId, conflictId: id } } },
+			);
+		}
 	} catch {
 		// 删不掉：下次重取时还会出现，主人可以再处理一次
 	}

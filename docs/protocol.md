@@ -5389,6 +5389,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 |接口|operationId|说明|
 |---|---|---|
+|`GET /api/v1/composer/home-draft`|`getHomeComposerDraft`|所有者在首页创建线程时共用一份草稿，独立于各线程|
+|`PUT /api/v1/composer/home-draft`|`putHomeComposerDraft`|保存正文、占位表和已上传附件，版本与冲突规则同线程|
+|`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
 |`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿与冲突副本；没有保存过时 `rev` 为 0、内容为空|
 |`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device}` → `{saved, draft}`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
@@ -5397,7 +5400,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
 - **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`。格式不对 → `invalid_frame`。
 - **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
-- **助手**：经 `oryn` 调这 3 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。
+- **首页发送**：`POST threads` 和 `POST assistant/conversations` 可带 `homeDraft {rev, device, edited}`。创建事务内认领，成功才清空对应版本，未改动的同一版重复提交返回 409 `draft_already_sent`。创建失败、发送期间有新输入时保留草稿。不带此字段的入口不影响首页。
+- **助手**：经 `oryn` 调这 6 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。
+- **首页推送**：`composer.draft` 的 `threadId` 为 `home` 时通知所有私有连接，客户端重取首页草稿。公开分享连接收不到。
 - **WS**：`composer.draft {threadId, rev, device?, cause}`（`WsServerComposerDraft`）只发给该线程的私有订阅者（公开分享连接收不到）。`cause`：`saved`、`conflict`、`sent`、`restored`、`dismissed`。客户端据此重取 `GET composer-draft`（自己保存写入的 `saved` 跳过），WS 每次重新 open 后重取全部在同步的线程。
 
 **Web**：
@@ -5407,7 +5412,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **冲突**：保存被拒且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
 - **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。
 - **发送**：消息帧带上 `orynDraft`，有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
-- **不同步**：首页新建输入框（还没有线程）、错误行、光标、引用与选中的元素。
+- **首页**：切走再回来保留输入。项目、Box 等入口传来的空文本不清稿，带文字的预填接到已有正文后面。项目、模型、执行位置、Profile 等选择不随草稿同步。
+- **不同步**：错误行、光标、引用与选中的元素。
 
 ### 回退链
 

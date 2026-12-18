@@ -722,6 +722,7 @@
 		"quoting": "Quoting: ",
 		"removeQuote": "Remove quote",
 		"sync": {
+			"changed": "The draft changed or is being sent. Check the text before sending again.",
 			"tooLarge": "This draft is too large to sync across devices (it still works here)",
 			"conflictTitle": "Another device has a different draft",
 			"conflictTitleSelf": "This device has a draft that couldn't sync",
