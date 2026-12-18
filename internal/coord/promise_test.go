@@ -189,4 +189,15 @@ func TestMainTurnCheck(t *testing.T) {
 		assert.NotEqual(t, "（幕后：卡片已经发了）", m.Text)
 	}
 	assert.Len(t, sink.to(main.ID), 3, "只发了视图的回合不追问")
+
+	// 先应答再派线程：说过话之后只派了线程，不算干了活没汇报（线程会叫醒主线）
+	const ack = "已经派线程去查了。"
+	require.False(t, promisesLater(ack))
+	say("user", "帮我查下 X")
+	say("assistant", tellCall("t4", ack))
+	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: ack, Source: mainMsgTool, ToolCallID: new("t4")})
+	require.NoError(t, err)
+	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c10", "name": ToolCreateThread, "arguments": map[string]any{"prompt": "查 X"}}})
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, sink.to(main.ID), 3, "说过话之后只派了线程不追问")
 }

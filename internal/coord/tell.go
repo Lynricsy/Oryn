@@ -32,12 +32,18 @@ const (
 	mainMsgFallback = "fallback"
 )
 
+// quietAfterTell 是说过话之后调用也不算「干了活没汇报」的工具：派出的线程与定时到时会叫醒主线，事项、备忘与建议是记账。
+var quietAfterTell = map[string]bool{
+	ToolCreateThread: true, ToolSendMessage: true, ToolSetSchedule: true, ToolItemAdd: true, ToolItemUpdate: true,
+	ToolUpdateNotes: true, ToolSuggestAction: true, ToolLoadTools: true,
+}
+
 // closeOutText 是收尾提醒（D2）：主人回合里说过话，之后又干了活却没再汇报。
 const closeOutText = "[Oryn self-check · automatic] You did more work after your last message but did not tell the owner the result. " +
 	"If the owner should know how it went, tell them now with tell_owner. If there is nothing worth adding, do nothing."
 
 func tellOwnerDef() apigen.OmpFrame {
-	return essentialTool(ToolTellOwner, "Send a message to the owner. This is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. Call it once per thing worth saying; several calls arrive in order. If nothing is worth the owner's attention, do not call it.", obj{
+	return essentialTool(ToolTellOwner, "Send one message to the owner: each call is one message bubble, and several calls arrive in the order you make them. Apart from views, this is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),
 	}, "text")
@@ -165,7 +171,7 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 		for _, tc := range m.ToolCalls {
 			if transcript.IsSpeechTool(tc.Name) {
 				c.tells, c.workAfterTell = append(c.tells, tc.ID), false
-			} else if len(c.tells) > 0 {
+			} else if len(c.tells) > 0 && !quietAfterTell[tc.Name] {
 				c.workAfterTell = true
 			}
 		}
