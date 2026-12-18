@@ -2216,6 +2216,27 @@ main.pt-safe[data-safe-bleed] {
 	font-size: 13px;
 	color: var(--text-muted);
 }
+/* 主线实况卡（components/transcript/LiveCard.tsx）全部收尾后就地收起：高度与透明度一起收（同 .inbox-leave） */
+.live-leave {
+	display: grid;
+	pointer-events: none;
+	animation: live-leave 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes live-leave {
+	from {
+		grid-template-rows: 1fr;
+		opacity: 1;
+	}
+	to {
+		grid-template-rows: 0fr;
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.live-leave {
+		display: none;
+	}
+}
 
 /*
  * 启动画面（index.html / launcher.html 的静态 #boot-splash，交接逻辑见 lib/boot-splash.ts）：纸面底色上居中一枚大品牌标，

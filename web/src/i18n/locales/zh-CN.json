@@ -7815,6 +7815,13 @@
 	"mainline": {
 		"sourceResearch": "后台研究",
 		"failed": "这一轮出错了，没能回复",
+		"live": {
+			"label": "正在进行",
+			"threads_one": "{{count}} 个线程在跑",
+			"threads_other": "{{count}} 个线程在跑",
+			"schedules": "定时",
+			"unnamed": "未命名定时"
+		},
 		"continue": "在新对话中继续",
 		"activity": {
 			"spawnMany": "派出了 {{count}} 个线程",

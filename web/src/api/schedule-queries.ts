@@ -57,18 +57,22 @@ export function useSchedules(filter: ScheduleFilter = {}, enabled = true) {
 	});
 }
 
-export function useSchedule(id: string | undefined) {
-	return useQuery({
-		queryKey: scheduleKeys.one(id ?? ""),
-		enabled: Boolean(id),
+/** 单个定时的查询配置（`useSchedule` 与主线实况卡的 `useQueries` 共用）。 */
+export function scheduleQuery(id: string) {
+	return {
+		queryKey: scheduleKeys.one(id),
 		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/schedules/{id}", {
-					params: { path: { id: id ?? "" } },
+					params: { path: { id } },
 				}),
 			),
-	});
+	};
+}
+
+export function useSchedule(id: string | undefined) {
+	return useQuery({ ...scheduleQuery(id ?? ""), enabled: Boolean(id) });
 }
 
 /** 线程内定时；没有时为 `null`（服务端 404 `schedule_not_found`）。 */

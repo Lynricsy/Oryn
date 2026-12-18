@@ -7815,6 +7815,13 @@
 	"mainline": {
 		"sourceResearch": "Background research",
 		"failed": "This turn failed before a reply",
+		"live": {
+			"label": "In progress",
+			"threads_one": "{{count}} thread running",
+			"threads_other": "{{count}} threads running",
+			"schedules": "Scheduled",
+			"unnamed": "Untitled schedule"
+		},
 		"continue": "Continue in a new conversation",
 		"activity": {
 			"spawnMany": "Started {{count}} threads",

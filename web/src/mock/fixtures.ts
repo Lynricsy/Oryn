@@ -6445,6 +6445,9 @@ function scriptTranscript(
 	return out;
 }
 
+/** 主线上的提醒定时夹具（`set_schedule` 结果里的定时对象）。 */
+const MAIN_REMINDER = schedules.find((s) => s.id === M9_IDS.mainReminder);
+
 /** 宿主工具结果的文本：与 internal/coord 一致，是 `Details` 的紧凑 JSON。 */
 const toolJson = (v: unknown) => JSON.stringify(v);
 
@@ -7052,8 +7055,9 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 						cron: "0 9 * * 1-5",
 						prompt: "检查发布前各线程的进展，列出卡住的线程与原因。",
 					},
-					text: toolJson({ ok: true }),
-					details: { ok: true },
+					// 结果带建成的定时（主线实况卡据此显示名字与下次运行）
+					text: toolJson({ ok: true, schedule: MAIN_REMINDER }),
+					details: { ok: true, schedule: MAIN_REMINDER },
 				},
 				{
 					name: "tell_owner",

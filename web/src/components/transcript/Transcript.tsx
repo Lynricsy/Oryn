@@ -90,6 +90,7 @@ import {
 	useTranscriptContext,
 } from "./context";
 import { ArrivalLog, EnterArmedContext, INTRO_MS } from "./entrance";
+import { LiveCard, LiveLatestContext } from "./LiveCard";
 import {
 	assistantEdges,
 	BranchSummaryCard,
@@ -294,7 +295,7 @@ function ItemView({
 		case "failed":
 			return <FailedRow row={item} />;
 		case "live":
-			return null;
+			return <LiveCard row={item} />;
 		case "session_divider":
 			return (
 				<div className="flex items-center gap-3 py-2">
@@ -967,6 +968,15 @@ export const Transcript = memo(function Transcript({
 	);
 	const [layout] = useState(createRowLayout);
 	const { turns, gaps, getItemKey } = layout(rows, mainline);
+	// 同一个定时只在最新提到它的实况卡里出现
+	const liveLatest = useMemo(() => {
+		const out = new Map<string, string>();
+		if (mainline)
+			for (const row of rows)
+				if (row.kind === "live")
+					for (const s of row.schedules) out.set(s.id, row.key);
+		return out;
+	}, [mainline, rows]);
 	const identities = useTurnIdentities();
 	// 线程工作中时，只有正在进行的那个助手回合的头像闪（历史回合一律静止）。
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
@@ -1869,7 +1879,9 @@ export const Transcript = memo(function Transcript({
 						<ActiveToolCallsContext.Provider value={activeTools}>
 							<EnterArmedContext.Provider value={armed}>
 								<BubbleModeContext.Provider value={mainline}>
-									{rendered}
+									<LiveLatestContext.Provider value={liveLatest}>
+										{rendered}
+									</LiveLatestContext.Provider>
 								</BubbleModeContext.Provider>
 							</EnterArmedContext.Provider>
 						</ActiveToolCallsContext.Provider>
