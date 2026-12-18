@@ -327,6 +327,7 @@ export function ThreadScreen({
 	tail,
 	deferSubscribe = false,
 	hidden = false,
+	headerVeil: headerVeilOverride,
 }: {
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
@@ -348,6 +349,8 @@ export function ThreadScreen({
 	deferSubscribe?: boolean;
 	/** 外层（Space / 助手窄屏切到相邻标签）把当前线程页切到了 inert 隐藏面 */
 	hidden?: boolean;
+	/** 页头纱的高度（px），给了就取代缺省值（主线的头像页头更高） */
+	headerVeil?: number;
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const intentKey = useIntentKey();
@@ -1034,6 +1037,7 @@ export function ThreadScreen({
 										disabled={composerDisabled}
 										coordinator={coordinator}
 										dropHandledByParent
+										mainline={mainline}
 									/>
 									<BelowEditorWidgets threadId={threadId} />
 								</div>

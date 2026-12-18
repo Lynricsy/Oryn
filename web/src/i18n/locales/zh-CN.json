@@ -295,14 +295,18 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次"
 	},
+	"botHero": {
+		"menu": "{{name}} 的菜单",
+		"working": "正在工作",
+		"waiting": "等你回复",
+		"starting": "正在启动",
+		"error": "出错了",
+		"thinking": "思考档位",
+		"settings": "Bot 设置"
+	},
 	"botSide": {
 		"label": "现场",
 		"toggle": "现场面板",
-		"tabs": "主线视图",
-		"tab": {
-			"chat": "聊天",
-			"side": "现场"
-		},
 		"running_one": "{{count}} 个在跑",
 		"running_other": "{{count}} 个在跑",
 		"revealWorkers": "在侧栏展开它派出的线程",

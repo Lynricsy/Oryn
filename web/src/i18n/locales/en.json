@@ -295,14 +295,18 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs"
 	},
+	"botHero": {
+		"menu": "{{name}} menu",
+		"working": "Working",
+		"waiting": "Waiting for you",
+		"starting": "Starting",
+		"error": "Something went wrong",
+		"thinking": "Thinking level",
+		"settings": "Bot settings"
+	},
 	"botSide": {
 		"label": "Now",
 		"toggle": "Now panel",
-		"tabs": "Main thread views",
-		"tab": {
-			"chat": "Chat",
-			"side": "Now"
-		},
 		"running_one": "{{count}} running",
 		"running_other": "{{count}} running",
 		"revealWorkers": "Show the threads it dispatched in the sidebar",
