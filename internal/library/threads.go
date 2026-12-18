@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"errors"
+	"path"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -16,6 +17,22 @@ type ThreadFiles struct {
 }
 
 var _ threads.LibraryFiles = ThreadFiles{}
+
+// SnapshotSource 只认本对话可见且已绑定的文件。目标仅用于查库和精确比对，绝不作为宿主机路径打开。
+func (a ThreadFiles) SnapshotSource(ctx context.Context, threadID, target string) (threads.LibrarySource, error) {
+	id := path.Base(path.Dir(target))
+	if !ValidID(id) {
+		return threads.LibrarySource{}, ErrInvalid
+	}
+	f, err := a.S.Get(ctx, id)
+	if err != nil {
+		return threads.LibrarySource{}, err
+	}
+	if !f.Bound || (f.Scope != ScopeShared && f.ThreadID != threadID) || SandboxPath(f) != target {
+		return threads.LibrarySource{}, ErrForbidden
+	}
+	return threads.LibrarySource{Path: a.S.path(id), SHA256: f.Sha256, Size: f.Size}, nil
+}
 
 // BindTx 在 q 的事务里把文件绑定到对话，按 ids 顺序返回附件块要列出的文件（Path 为沙箱内路径）。
 // 业务错误转成 *threads.Error（not_found / invalid）。

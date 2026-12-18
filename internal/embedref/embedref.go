@@ -75,7 +75,12 @@ func MediaOf(target string) (mime string, kind Kind, ok bool) {
 	if !ok {
 		return "", "", false
 	}
-	m, ok := extMedia[strings.ToLower(path.Ext(p))]
+	return MediaOfName(p)
+}
+
+// MediaOfName 按原始文件名判定媒体类型，保留文件名里的 # 和 ?。
+func MediaOfName(name string) (mime string, kind Kind, ok bool) {
+	m, ok := extMedia[strings.ToLower(path.Ext(name))]
 	return m.mime, m.kind, ok
 }
 
@@ -172,13 +177,22 @@ func MessageTargets(line []byte) []string {
 // 围栏代码块（``` 与 ~~~，闭合围栏不短于开启围栏；未闭合的延续到文末）与行内代码 span 里的内容不处理。
 // 只认内联形式，不认引用式图片（`![alt][ref]`）；缩进代码块不识别（与列表续行难以区分，误认的后果只是多做一个快照）。
 func Targets(text string) []string {
+	return targets(text, false)
+}
+
+// LinkTargets 同时收集图片和普通链接，用于主线发言里的文件库引用。普通工作线程仍只快照图片语法。
+func LinkTargets(text string) []string {
+	return targets(text, true)
+}
+
+func targets(text string, links bool) []string {
 	var out []string
 	var fenceCh byte
 	fenceN := 0
 	paraStart := -1 // 当前段落（非代码、非空行的连续行）起点；-1 = 不在段落里
 	flush := func(end int) {
 		if paraStart >= 0 {
-			out = scanInline(text[paraStart:end], out)
+			out = scanInline(text[paraStart:end], out, links)
 			paraStart = -1
 		}
 	}
@@ -281,8 +295,8 @@ func codeSpanEnd(s string, i int) (int, bool) {
 	return i + n, false
 }
 
-// scanInline 在一个段落里找图片语法，把目标追加到 out。
-func scanInline(s string, out []string) []string {
+// scanInline 在一个段落里找图片和可选的普通链接，把目标追加到 out。
+func scanInline(s string, out []string, links bool) []string {
 	for i := 0; i < len(s); {
 		switch s[i] {
 		case '\\':
@@ -293,9 +307,13 @@ func scanInline(s string, out []string) []string {
 			}
 		case '`':
 			i, _ = codeSpanEnd(s, i)
-		case '!':
-			if i+1 < len(s) && s[i+1] == '[' {
-				if t, end, ok := parseImage(s, i+2); ok {
+		case '!', '[':
+			start := i
+			if s[i] == '!' {
+				start++
+			}
+			if (links || start != i) && start < len(s) && s[start] == '[' {
+				if t, end, ok := parseImage(s, start+1); ok {
 					if t != "" {
 						out = append(out, t)
 					}

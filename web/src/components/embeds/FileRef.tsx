@@ -7,6 +7,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useAssetUrls } from "../../lib/asset-urls";
 import { fileGlyph } from "../../lib/composer-glyphs";
 import { fileNameOf } from "../../lib/embed-target";
 import { orbFileSource, parentPath } from "../../lib/file-source";
@@ -14,7 +15,7 @@ import { formatBytes } from "../../lib/format";
 import { threadOrb } from "../../lib/thread-orb";
 import { uiStore } from "../../state/ui";
 import { Icon } from "../ui/icons";
-import { type EmbedEnv, useLocalFile } from "./env";
+import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
 import { CARD_ACTION, RefCard, RefPill } from "./RefParts";
 
 export function FileRef({
@@ -34,20 +35,29 @@ export function FileRef({
 }): ReactNode {
 	const { t } = useTranslation();
 	const active = !env.readOnly && !live;
-	const file = useLocalFile(env, path, active);
+	const assets = useAssetUrls();
+	const snap = path.startsWith("~/library/")
+		? snapshotOf(env, path)
+		: undefined;
+	const local = !env.snapshotOnly && !snap;
+	const file = useLocalFile(env, path, active && local);
 	const name = fileNameOf(path);
+	const download = active && snap ? assets.blob(snap.sha256) : undefined;
 	const open =
-		active && file.path
+		active && local && file.path
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
-	if (!solo || live)
+	if (!solo || live || (env.snapshotOnly && !snap))
 		return (
 			<RefPill
 				marker="file"
 				g={{ glyph: fileGlyph(name) }}
 				label={text || name}
-				title={file.path ?? path}
+				title={snap ? name : (file.path ?? path)}
 				tone="file"
+				href={download}
+				download={download ? name : undefined}
+				unavailable={env.snapshotOnly && !snap && !live}
 				onOpen={open}
 			/>
 		);
@@ -56,8 +66,9 @@ export function FileRef({
 			env={env}
 			name={name}
 			path={file.path ?? path}
-			resolved={file.path !== null}
-			url={file.url}
+			resolved={local && file.path !== null}
+			url={download ?? file.url}
+			snapshotSize={snap?.size}
 			onOpen={open}
 			openLabel={t("embed.open")}
 			downloadLabel={t("embed.download")}
@@ -71,6 +82,7 @@ function FileCard({
 	path,
 	resolved,
 	url,
+	snapshotSize,
 	onOpen,
 	openLabel,
 	downloadLabel,
@@ -80,6 +92,7 @@ function FileCard({
 	path: string;
 	resolved: boolean;
 	url: string | null;
+	snapshotSize?: number;
 	onOpen?(): void;
 	openLabel: string;
 	downloadLabel: string;
@@ -97,8 +110,8 @@ function FileCard({
 		staleTime: 30_000,
 		retry: false,
 	});
-	const size = stat.data?.size;
-	const dir = parentPath(path);
+	const size = snapshotSize ?? stat.data?.size;
+	const dir = snapshotSize === undefined ? parentPath(path) : null;
 	return (
 		<RefCard
 			marker="file"

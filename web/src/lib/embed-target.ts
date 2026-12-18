@@ -43,7 +43,7 @@ const MEDIA: Readonly<Record<string, MediaType>> = {
 	aac: { kind: "audio", mime: "audio/aac" },
 };
 
-/** 白名单 MIME（`Entry.embeds[].mime` 只会是这些）→ 大类；不在白名单里时 null。 */
+/** 白名单媒体 MIME → 大类；普通文件等不在白名单里的类型返回 null。 */
 export function mediaKindOfMime(mime: string): MediaKind | null {
 	for (const m of Object.values(MEDIA)) if (m.mime === mime) return m.kind;
 	return null;
@@ -183,7 +183,8 @@ export function classifyTarget(target: string): EmbedTarget {
 	}
 	if (t.startsWith("#") || t.startsWith("?") || t.startsWith("//"))
 		return { kind: "other" };
-	const path = t.replace(/[?#].*$/, "");
+	// 主线文件库引用按完整文件名匹配，文件名可以带 # 或 ?。
+	const path = t.startsWith("~/library/") ? t : t.replace(/[?#].*$/, "");
 	if (!path) return { kind: "other" };
 	return { kind: "local", path, name: fileNameOf(path), media: mediaOf(path) };
 }

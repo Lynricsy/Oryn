@@ -153,7 +153,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			continue
 		}
 		parsed = append(parsed, pe)
-		if es := byLine[i]; len(es) > 0 && pe.Assistant {
+		es := byLine[i]
+		if main && t.main && pe.Assistant && s.lib != nil && strings.Contains(line, "~/library/") {
+			es = s.speechEmbeds(ctx, t.id, pe.Payload, es)
+		}
+		if len(es) > 0 && pe.Assistant {
 			if lineEmbeds == nil {
 				lineEmbeds = make([][]apigen.EntryEmbed, len(p.Lines))
 			}

@@ -148,6 +148,7 @@ const MAYBE_ATOM = /\$\$(?:IMG|VID|ATT|MDL|SEC)[1-9]/;
 export function useMarkdownEmbeds({
 	entries,
 	entryId,
+	snapshotOnly,
 	text,
 	threadId,
 	threadCwd,
@@ -156,6 +157,7 @@ export function useMarkdownEmbeds({
 }: {
 	entries: readonly Entry[];
 	entryId?: string;
+	snapshotOnly: boolean;
 	text: string;
 	threadId: string;
 	threadCwd?: string;
@@ -183,9 +185,10 @@ export function useMarkdownEmbeds({
 				cwd,
 				readOnly,
 				snapshots,
+				snapshotOnly,
 				atoms,
 				openArtifact,
 			}),
-		[threadId, cwd, readOnly, snapshots, atoms, openArtifact],
+		[threadId, cwd, readOnly, snapshots, snapshotOnly, atoms, openArtifact],
 	);
 }

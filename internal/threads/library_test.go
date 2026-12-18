@@ -17,6 +17,14 @@ type fakeLibrary struct {
 	binds   []fakeBind
 	missing map[string]bool
 	syncs   []string
+	sources map[string]LibrarySource
+}
+
+func (l *fakeLibrary) SnapshotSource(_ context.Context, _, target string) (LibrarySource, error) {
+	if src, ok := l.sources[target]; ok {
+		return src, nil
+	}
+	return LibrarySource{}, errf("not_found", "unknown file")
 }
 
 type fakeBind struct {

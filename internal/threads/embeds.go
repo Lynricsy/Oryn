@@ -7,12 +7,93 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
+
+// speechEmbeds 从主线发言中提取库文件。协调宿主不开放文件浏览，直接在控制面存快照，
+// 不依赖库文件是否已经同步到沙箱。单个文件不可用时仍交付其余内容。
+func (s *Service) speechEmbeds(ctx context.Context, threadID string, payload []byte, es []apigen.EntryEmbed) []apigen.EntryEmbed {
+	m, ok := transcript.ParseMessage(transcript.Entry{Type: "message", Payload: payload})
+	if !ok {
+		return es
+	}
+	seen := make(map[string]bool)
+	for _, tc := range m.ToolCalls {
+		if tc.Name != transcript.ToolTellOwner {
+			continue
+		}
+		var args struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(tc.Args, &args) != nil {
+			continue
+		}
+		for _, target := range embedref.LinkTargets(args.Text) {
+			if len(seen) >= embedref.MaxPerLine || len(es) >= embedref.MaxPerLine {
+				return es
+			}
+			if !strings.HasPrefix(target, "~/library/") || len(target) > embedref.MaxTargetBytes || seen[target] || hasTarget(es, target) {
+				continue
+			}
+			seen[target] = true
+			src, err := s.lib.SnapshotSource(ctx, threadID, target)
+			if err != nil || src.Size < 0 || src.Size > embedref.MaxBytes || !validSha256(src.SHA256) {
+				continue
+			}
+			if err := s.storeLibraryBlob(ctx, src); err != nil {
+				slog.Warn("threads: 保存主线文件快照失败", "thread", threadID, "err", err)
+				continue
+			}
+			mime, _, media := embedref.MediaOfName(target)
+			if !media {
+				mime = "application/octet-stream"
+			}
+			es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
+		}
+	}
+	return es
+}
+
+// storeLibraryBlob 文件库与转录都按不可变文件管理。优先硬链接，跨文件系统时走常规的流式校验和存储。
+// 与 storeBlob 一样只按文件头嗅探内联类型，不能信任扩展名。
+func (s *Service) storeLibraryBlob(ctx context.Context, src LibrarySource) error {
+	if _, err := s.st.Q.GetBlob(ctx, src.SHA256); err == nil {
+		return nil
+	}
+	f, err := os.Open(src.Path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var head [512]byte
+	n, err := f.ReadAt(head[:min(int64(len(head)), src.Size)], 0)
+	if err != nil {
+		return err
+	}
+	dst := s.BlobPath(src.SHA256)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	s.blobMu.Lock()
+	if err := os.Link(src.Path, dst); err != nil {
+		s.blobMu.Unlock()
+		return s.storeBlob(ctx, src.SHA256, src.Size, f)
+	}
+	defer s.blobMu.Unlock()
+	return s.st.Q.InsertBlob(ctx, db.InsertBlobParams{
+		Sha256: src.SHA256, Size: src.Size, Mime: http.DetectContentType(head[:n]), CreatedAt: s.now(),
+	})
+}
 
 // embedsByLine 校验 orbd 上报的 embeds 并按行下标分组；不合格的条目丢弃（不信任 orbd）：
 // 下标须落在本批 lines 内，sha256 为 64 位小写 hex，size 在 [0, 100 MiB]，target 非空、合法 UTF-8、≤ 1024 字节，

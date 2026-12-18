@@ -13,8 +13,16 @@ import (
 // 沙箱路径的附件块（格式同 orynAttachments 的附件块，前端据此渲染附件芯片）。
 const orynFilesKey = "orynFiles"
 
+// LibrarySource 是控制面上已校验可见范围的只读库文件，内容和摘要自入库起不变。
+type LibrarySource struct {
+	Path, SHA256 string
+	Size         int64
+}
+
 // LibraryFiles 是全局助手文件库（internal/library 的 ThreadFiles 实现）。
 type LibraryFiles interface {
+	// SnapshotSource 解析发言里的文件库路径，只允许本对话的文件和共享文件。
+	SnapshotSource(ctx context.Context, threadID, target string) (LibrarySource, error)
 	// BindTx 在 q 的事务里把文件绑定到助手对话，按 ids 顺序返回附件块要列出的文件（Path 为协调宿主沙箱内的路径）。
 	// 业务错误为 *Error。
 	BindTx(ctx context.Context, q *db.Queries, threadID string, ids []string) ([]DeliveredAttachment, error)

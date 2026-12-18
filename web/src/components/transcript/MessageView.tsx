@@ -1573,12 +1573,14 @@ const AssistantText = memo(function AssistantText({
 	text,
 	streaming,
 	entryId,
+	embedEntryId,
 	contentIndex,
 	at,
 }: {
 	text: string;
 	streaming: boolean;
 	entryId?: string;
+	embedEntryId?: string;
 	/** 正文块在助手消息 `content[]` 里的下标（写作块键的前半段） */
 	contentIndex: number;
 	/** 所在回复的时间（毫秒）：正文里的任务提及按它定到那时已启动的那次运行 */
@@ -1591,7 +1593,8 @@ const AssistantText = memo(function AssistantText({
 	const mentions = useFleetMentions(shown, streaming, at);
 	const embeds = useMarkdownEmbeds({
 		entries,
-		entryId,
+		entryId: embedEntryId ?? entryId,
+		snapshotOnly: embedEntryId !== undefined,
 		text,
 		threadId: ctx.threadId,
 		threadCwd,
@@ -1684,6 +1687,7 @@ const FLOAT_CHROME = "border border-border bg-panel shadow-xs";
 function AssistantMessage({
 	message,
 	entryId,
+	embedEntryId,
 	live,
 	turn,
 	endedBlocks,
@@ -1692,6 +1696,7 @@ function AssistantMessage({
 }: {
 	message: JsonRecord;
 	entryId?: string;
+	embedEntryId?: string;
 	live: boolean;
 	turn?: TurnUsage;
 	endedBlocks?: readonly number[];
@@ -1755,6 +1760,7 @@ function AssistantMessage({
 						text={String(b.text)}
 						streaming={streaming}
 						entryId={entryId}
+						embedEntryId={embedEntryId}
 						contentIndex={i}
 						at={at}
 					/>
@@ -2033,6 +2039,7 @@ export function BranchSummaryCard({ entry }: { entry: JsonRecord }) {
 export function MessageView({
 	message,
 	entryId,
+	embedEntryId,
 	live,
 	turn,
 	turnStart,
@@ -2043,6 +2050,7 @@ export function MessageView({
 }: {
 	message: JsonRecord;
 	entryId?: string;
+	embedEntryId?: string;
 	live: boolean;
 	/** 只在回合最后一条助手消息上传入：整回合的累计用量脚注。 */
 	turn?: TurnUsage;
@@ -2074,6 +2082,7 @@ export function MessageView({
 				<AssistantMessage
 					message={message}
 					entryId={entryId}
+					embedEntryId={embedEntryId}
 					live={live}
 					turn={turn}
 					endedBlocks={endedBlocks}

@@ -608,6 +608,7 @@ function speechItem(
 		kind: "message",
 		key,
 		seq: it.seq,
+		embedEntryId: it.entryId,
 		message: {
 			...it.message,
 			content: [

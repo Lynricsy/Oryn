@@ -90,10 +90,11 @@ export function EmbedMedia({
 	const file = useLocalFile(
 		env,
 		source.kind === "local" ? source.path : "",
-		source.kind === "local" && !snap && !live,
+		source.kind === "local" && !env.snapshotOnly && !snap && !live,
 	);
 	const raw = source.kind === "local" ? source.path : source.url;
-	const name = fileNameOf(raw.replace(/[?#].*$/, ""));
+	const library = snap && raw.startsWith("~/library/");
+	const name = fileNameOf(library ? raw : raw.replace(/[?#].*$/, ""));
 	const kind = (snap && mediaKindOfMime(snap.mime)) || media.kind;
 	const src = snap
 		? assets.blob(snap.sha256)
@@ -117,7 +118,7 @@ export function EmbedMedia({
 	const onError = () => setFailed(src);
 	// 本地文件放不了时的出路：在文件面板打开（只读页与没有路径时不给）
 	const openFile =
-		source.kind === "local" && !env.readOnly && file.path
+		source.kind === "local" && !env.readOnly && !library && file.path
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
 	return (
@@ -136,7 +137,13 @@ export function EmbedMedia({
 					/>
 				)
 			) : failed === src ? (
-				<MediaFailed kind={kind} name={name} hint={raw} onOpen={openFile} />
+				<MediaFailed
+					kind={kind}
+					name={name}
+					hint={raw}
+					onOpen={openFile}
+					download={library && !env.readOnly ? src : undefined}
+				/>
 			) : kind === "video" ? (
 				<EmbedVideo src={src} label={alt || name} onError={onError} />
 			) : (
@@ -216,11 +223,13 @@ function MediaFailed({
 	name,
 	hint,
 	onOpen,
+	download,
 }: {
 	kind: MediaKind;
 	name: string;
 	hint: string;
 	onOpen?(): void;
+	download?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
@@ -231,6 +240,11 @@ function MediaFailed({
 					? t("embed.videoFailed", { name })
 					: t("embed.audioFailed", { name })}
 			</span>
+			{download && (
+				<a className="md-embed-action" href={download} download={name}>
+					{t("embed.download")}
+				</a>
+			)}
 			{onOpen && (
 				<button type="button" className="md-embed-action" onClick={onOpen}>
 					{t("embed.openInFiles")}
