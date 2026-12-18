@@ -1999,20 +1999,100 @@ main.pt-safe[data-safe-bleed] {
 	}
 }
 
-/* 视图的淡底面：一层底色分组，嵌套时在 raised / inset 之间交替，不叠描边 */
-.view-wash {
-	background: var(--raised);
+/*
+ * 视图（render_ui / render_html）的「瓷」：外壳是一块微微浮起的面板——极淡的描边 + 两层分层投影 + 顶边一道高光；
+ * 里面的分组是内凹的托盘（`.view-tray`）。托盘嵌套时在托盘底与瓷面之间交替，第二层回到瓷面并带细边与浅投影，
+ * 任意层都分得清。`--view-under` 是当前所在面的底色：时间线圆点的外圈、环形图扇区的缝都用它。
+ * 放在 components 层：组件上的 Tailwind 工具类（圆角、内边距）能覆盖这里的默认值。
+ */
+@layer components {
+	.view-shell {
+		--view-under: var(--panel);
+		--view-edge: color-mix(in oklab, var(--text) 8%, transparent);
+		--view-tray-edge: color-mix(in oklab, var(--text) 5%, transparent);
+		background: var(--panel);
+		border-radius: var(--r-lg);
+		box-shadow:
+			0 0 0 1px var(--view-edge),
+			0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k))),
+			0 6px 20px -10px oklch(var(--shadow-color) / calc(0.14 * var(--shadow-k))),
+			inset 0 1px 0 var(--glass-hi);
+	}
+	.view-tray {
+		--view-under: var(--raised);
+		background: var(--raised);
+		border-radius: var(--r-md);
+		box-shadow: inset 0 0 0 1px var(--view-tray-edge);
+	}
+	.view-tray .view-tray {
+		--view-under: var(--panel);
+		background: var(--panel);
+		border-radius: var(--r-sm);
+		box-shadow:
+			0 0 0 1px var(--view-edge),
+			0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k)));
+	}
+	.view-tray .view-tray .view-tray {
+		--view-under: var(--raised);
+		background: var(--raised);
+		box-shadow: inset 0 0 0 1px var(--view-tray-edge);
+	}
+	/* 托盘里的行间发丝线 */
+	.view-rows > * + * {
+		border-top: 1px solid var(--line);
+	}
+	.view-tray .view-tray .view-rows > * + * {
+		border-top-color: var(--view-edge);
+	}
+	/* 标题前的图标章：一枚自带浅渐变与细边的小方块 */
+	.view-seal {
+		background: linear-gradient(180deg, var(--panel), var(--raised));
+		box-shadow:
+			0 0 0 1px color-mix(in oklab, var(--text) 9%, transparent),
+			0 1px 2px oklch(var(--shadow-color) / calc(0.08 * var(--shadow-k)));
+	}
+	/* 卡底操作栏：来源与按钮收在这里，和正文分开 */
+	.view-foot {
+		background: var(--raised);
+		border-top: 1px solid var(--line);
+		border-radius: 0 0 var(--r-lg) var(--r-lg);
+	}
+	/* 视图里的次要按钮：瓷白底 + 细边 + 浅投影（主按钮仍是墨色） */
+	.view-btn {
+		background: var(--panel);
+		box-shadow:
+			0 0 0 1px color-mix(in oklab, var(--text) 11%, transparent),
+			0 1px 2px oklch(var(--shadow-color) / calc(0.06 * var(--shadow-k)));
+	}
+	.view-btn:hover {
+		background: var(--hover);
+	}
+	/* 时间线：整张表一张网格，行用 subgrid，时间列共用最宽的那格，轨道是一根直线 */
+	.view-tl-rail::before {
+		content: "";
+		position: absolute;
+		left: 50%;
+		top: 0;
+		bottom: 0;
+		width: 1px;
+		translate: -0.5px 0;
+		background: var(--line-strong);
+	}
+	.view-tl > :first-child .view-tl-rail::before {
+		top: 10px;
+	}
+	.view-tl > :last-child .view-tl-rail::before {
+		bottom: auto;
+		height: 10px;
+	}
+	.view-tl > :only-child .view-tl-rail::before {
+		display: none;
+	}
 }
-.view-wash .view-wash {
-	background: var(--inset);
-}
-.view-wash .view-wash .view-wash {
-	background: var(--raised);
-}
-/* 视图里的 Markdown 正文按界面字号，不用转录散文的 14.5px */
+/* 视图里的 Markdown 正文按界面字号，不用转录散文的 14.5px（无层：要压过 markdown.css 的无层 `.md`） */
 .view-md .md {
 	font-size: 13px;
-	line-height: 1.55;
+	line-height: 1.65;
 }
 
 /*

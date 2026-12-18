@@ -8,12 +8,17 @@ import type { ChartBlock, ChartType } from "../../lib/view/spec";
 export interface ChartTheme {
 	/** `--viz-1…8`。 */
 	palette: string[];
-	/** 刻度与图例文字。 */
+	/** 图例文字。 */
 	text: string;
+	/** 刻度文字（比图例再淡一档）。 */
+	tick: string;
 	/** 网格线。 */
 	grid: string;
-	/** 扇区之间的描边（与底色相同，读作缝隙）。 */
+	/** 扇区之间的描边（与图表所在托盘的底色相同，读作缝隙）。 */
 	surface: string;
+	/** 悬浮提示的墨色底与字色。 */
+	ink: string;
+	inkFg: string;
 	font: string;
 }
 
@@ -90,6 +95,27 @@ function colorDataset(
 	return { ...ds, backgroundColor: color, borderColor: color };
 }
 
+/** 直角坐标轴：横轴无网格，纵轴只留淡网格线、不画轴线与刻度短线，最多 5 个刻度。 */
+function cartesianScales(theme: ChartTheme): Record<string, unknown> {
+	const ticks = { color: theme.tick, font: { size: 11 } };
+	return {
+		x: { grid: { display: false }, border: { color: theme.grid }, ticks },
+		y: {
+			grid: { color: theme.grid, drawTicks: false },
+			border: { display: false },
+			ticks: { ...ticks, padding: 8, maxTicksLimit: 5 },
+		},
+	};
+}
+
+/** 有坐标轴的图型（饼、环、极区与雷达用自己的径向刻度）。 */
+const CARTESIAN: Partial<Record<string, true>> = {
+	bar: true,
+	line: true,
+	scatter: true,
+	bubble: true,
+};
+
 export function buildChartConfig(
 	block: Pick<ChartBlock, "chartType" | "data" | "options">,
 	theme: ChartTheme,
@@ -98,17 +124,42 @@ export function buildChartConfig(
 	const datasets = block.data.datasets.map((ds, i) =>
 		colorDataset(ds, i, block.chartType, theme),
 	);
+	const perPoint = PER_POINT[block.chartType] === true;
 	const base: Record<string, unknown> = {
 		responsive: true,
 		maintainAspectRatio: false,
 		plugins: {
 			legend: {
 				// 只有一组数据的直角坐标图不需要图例
-				display: datasets.length > 1 || PER_POINT[block.chartType] === true,
-				labels: { boxWidth: 10, boxHeight: 10, color: theme.text },
+				display: datasets.length > 1 || perPoint,
+				// 饼 / 环的图例放右侧竖排，直角坐标图的放右上
+				position: perPoint ? "right" : "top",
+				align: perPoint ? "center" : "end",
+				labels: {
+					boxWidth: 8,
+					boxHeight: 8,
+					usePointStyle: true,
+					pointStyle: "circle",
+					padding: 12,
+					color: theme.text,
+					font: { size: 11 },
+				},
+			},
+			tooltip: {
+				backgroundColor: theme.ink,
+				titleColor: theme.inkFg,
+				bodyColor: theme.inkFg,
+				cornerRadius: 8,
+				padding: 8,
+				boxPadding: 4,
+				usePointStyle: true,
 			},
 		},
 	};
+	// 柱子顶端小圆角、底边贴着坐标轴不圆：放在 options.datasets.bar，数据集自己给的值（含 0 / false）优先
+	base.datasets = { bar: { borderRadius: 4, borderSkipped: "start" } };
+	if (block.chartType === "doughnut") base.cutout = "64%";
+	if (CARTESIAN[block.chartType]) base.scales = cartesianScales(theme);
 	if (!animate) base.animation = false;
 	return {
 		type: block.chartType,

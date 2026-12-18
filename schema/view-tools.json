@@ -15,6 +15,10 @@
 						"maxLength": 200,
 						"description": "Title of the whole view."
 					},
+					"icon": {
+						"$ref": "#/$defs/icon",
+						"description": "Small icon shown before the title."
+					},
 					"description": {
 						"type": "string",
 						"maxLength": 600
@@ -482,32 +486,7 @@
 											"description": "Short trailing text, e.g. a date or amount."
 										},
 										"icon": {
-											"enum": [
-												"calendar",
-												"clock",
-												"bell",
-												"envelope",
-												"message",
-												"user",
-												"globe",
-												"link",
-												"file",
-												"folder",
-												"image",
-												"chart",
-												"coin",
-												"cart",
-												"package",
-												"newspaper",
-												"star",
-												"target",
-												"lightbulb",
-												"check",
-												"alert",
-												"info",
-												"github",
-												"pullRequest"
-											]
+											"$ref": "#/$defs/icon"
 										},
 										"value": {
 											"type": [
@@ -1374,6 +1353,34 @@
 							{
 								"$ref": "#/$defs/tabs3"
 							}
+						]
+					},
+					"icon": {
+						"enum": [
+							"calendar",
+							"clock",
+							"bell",
+							"envelope",
+							"message",
+							"user",
+							"globe",
+							"link",
+							"file",
+							"folder",
+							"image",
+							"chart",
+							"coin",
+							"cart",
+							"package",
+							"newspaper",
+							"star",
+							"target",
+							"lightbulb",
+							"check",
+							"alert",
+							"info",
+							"github",
+							"pullRequest"
 						]
 					}
 				}

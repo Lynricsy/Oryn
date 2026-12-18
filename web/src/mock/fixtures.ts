@@ -5320,6 +5320,7 @@ function viewRendered(spec: Record<string, unknown>) {
 /** 主线气泡下的视图（Bot 在主线 render_ui 后接 tell_owner）。 */
 const VIEW_MAIN_DIGEST = {
 	title: "今天的安排",
+	icon: "calendar",
 	blocks: [
 		{
 			type: "timeline",
@@ -5389,6 +5390,7 @@ const VIEW_MAIN_DIGEST = {
 /** 场景块样例：区间条 + 读数 + 来源。 */
 const VIEW_SCENES = {
 	title: "接口延迟（近 7 天）",
+	icon: "chart",
 	blocks: [
 		{
 			type: "range",
@@ -5431,6 +5433,7 @@ const VIEW_SCENES = {
 
 const VIEW_DASHBOARD = {
 	title: "重连改造：本周指标",
+	icon: "target",
 	description: "灰度 20% 客户端，统计 11 月 18 日至 24 日。",
 	width: "wide",
 	blocks: [
@@ -5633,6 +5636,74 @@ const VIEW_SVG_ACTIONS = {
 	],
 };
 
+/** 无标题的事件记录：时间线不给状态，时间列宽度不一（轨道仍须是一根直线），末尾的按钮收进卡底。 */
+const VIEW_EVENT_LOG = {
+	blocks: [
+		{
+			type: "timeline",
+			items: [
+				{ time: "0.8-2.4 秒", title: "网关返回 HTTP 200 和首个分块" },
+				{ time: "约 6 秒", title: "流式代理已缓冲 12 个事件，仍没有正文" },
+				{ time: "60 秒", title: "流式代理首字节超时，主动断开请求" },
+				{ time: "同一秒", title: "反向代理记录断开，上游服务记录 499" },
+			],
+		},
+		{
+			type: "actions",
+			buttons: [
+				{
+					label: "只读追查 60 秒的来源",
+					prompt: "只读追查 60 秒超时是哪一层设的。",
+				},
+			],
+		},
+	],
+};
+
+/** 状态摘要：列表条目只给语气不给图标，尾值显示成状态标签。 */
+const VIEW_STATUS = {
+	title: "staging 集群巡检",
+	icon: "bell",
+	description: "今天 08:00 的定时巡检，三项需要留意的变化",
+	blocks: [
+		{
+			type: "list",
+			items: [
+				{
+					title: "billing-worker 升级仍受阻",
+					description:
+						"数据库迁移锁等待超时 4 次，均在写入前回滚。其余服务运行正常。",
+					value: "受阻",
+					tone: "warning",
+				},
+				{
+					title: "两个区域的镜像同步已恢复",
+					description:
+						"东区和西区的镜像版本一致。调度器最近三轮检查均正常退出。",
+					value: "已恢复",
+					tone: "success",
+				},
+				{
+					title: "西区容器没有异常重启或健康检查失败",
+					description: "没有发布回滚、熔断或限流告警记录。",
+					value: "正常",
+					tone: "success",
+				},
+			],
+		},
+		{
+			type: "actions",
+			buttons: [
+				{
+					label: "核对快照完整性",
+					prompt: "核对一下两个区域的快照完整性。",
+					variant: "primary",
+				},
+			],
+		},
+	],
+};
+
 const VIEW_FORM_OPEN = {
 	title: "开 PR 之前",
 	blocks: [
@@ -5792,6 +5863,20 @@ const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
 		args: VIEW_SCENES,
 		text: VIEW_RENDERED,
 		details: viewRendered(VIEW_SCENES),
+	},
+	{
+		id: "toolu_zoo_view_status",
+		name: "render_ui",
+		args: VIEW_STATUS,
+		text: VIEW_RENDERED_INPUT,
+		details: viewRendered(VIEW_STATUS),
+	},
+	{
+		id: "toolu_zoo_view_events",
+		name: "render_ui",
+		args: VIEW_EVENT_LOG,
+		text: VIEW_RENDERED_INPUT,
+		details: viewRendered(VIEW_EVENT_LOG),
 	},
 	{
 		id: "toolu_zoo_view_html",

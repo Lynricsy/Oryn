@@ -1,6 +1,7 @@
 /**
  * 声明式视图（`render_ui`，docs/plan-m33.md 的 C2 / C10）：直出在转录里，不套工具卡外壳。
  * 容器（card / columns / tabs）与块分发在这里，叶子块各自一个组件；块之间共享的作答状态走 `ViewContext`。
+ * 外壳分三段：页头（图标章 + 标题 + 说明）、正文、卡底（顶层末尾连续的 sources / actions 收进去，主操作位置固定）。
  */
 import {
 	type CSSProperties,
@@ -19,7 +20,7 @@ import type {
 	UiViewSpec,
 	ViewBlock,
 } from "../../lib/view/spec";
-import { tabClass } from "../ui/primitives";
+import { Icon } from "../ui/icons";
 import { ActionsView } from "./ActionsView";
 import {
 	AlertView,
@@ -41,7 +42,7 @@ import { ChartView } from "./ChartView";
 import { useView, ViewContext, type ViewContextValue } from "./context";
 import { FormView } from "./FormView";
 import { SvgView } from "./SvgView";
-import { VIEW_DESC, VIEW_HEAD, VIEW_SHELL, VIEW_TITLE } from "./shell";
+import { VIEW_DESC, VIEW_HEAD, VIEW_SURFACE, VIEW_TITLE } from "./shell";
 
 export interface UiViewProps {
 	spec: UiViewSpec;
@@ -58,13 +59,14 @@ export interface UiViewProps {
 	onCompose?: (text: string) => void;
 }
 
+/** 嵌套的 card 是托盘：第一层内凹，第二层回到瓷面（交替见 index.css 的 `.view-tray`）。 */
 function CardView({ block }: { block: CardBlock }): ReactNode {
 	return (
-		<section className="view-wash flex min-w-0 flex-col gap-3 rounded-md p-3">
+		<section className="view-tray flex min-w-0 flex-col gap-2.5 px-3.5 py-3">
 			{(block.title || block.description) && (
 				<header className={VIEW_HEAD}>
 					{block.title && (
-						<h4 className="m-0 font-medium text-fg text-sm leading-5">
+						<h4 className="m-0 font-semibold text-[0.78125rem] text-fg leading-[1.125rem]">
 							{block.title}
 						</h4>
 					)}
@@ -88,7 +90,7 @@ function ColumnsView({ block }: { block: ColumnsBlock }): ReactNode {
 		<div className="@container min-w-0">
 			<div
 				style={style}
-				className={`grid grid-cols-1 gap-3 ${block.columns.length > 2 ? "@xl:grid-cols-[var(--view-cols)]" : "@lg:grid-cols-[var(--view-cols)]"}`}
+				className={`grid grid-cols-1 gap-3.5 ${block.columns.length > 2 ? "@xl:grid-cols-[var(--view-cols)]" : "@lg:grid-cols-[var(--view-cols)]"}`}
 			>
 				{block.columns.map((c, i) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: 栏的下标即块路径的一段
@@ -101,7 +103,10 @@ function ColumnsView({ block }: { block: ColumnsBlock }): ReactNode {
 	);
 }
 
-/** 标签页：各页都保持挂载（表单草稿、图表不因切换丢失），只显示当前页。←/→、Home/End 切换。 */
+/**
+ * 标签页：各页都保持挂载（表单草稿、图表不因切换丢失），只显示当前页。←/→、Home/End 切换。
+ * 外观是托盘里的分段选择器：选中的一格浮起成瓷面。
+ */
 function TabsView({ block }: { block: TabsBlock }): ReactNode {
 	const base = useId();
 	const [active, setActive] = useState(0);
@@ -127,7 +132,7 @@ function TabsView({ block }: { block: TabsBlock }): ReactNode {
 		<div className="flex min-w-0 flex-col gap-3">
 			<div
 				role="tablist"
-				className="flex flex-wrap gap-1"
+				className="view-tray flex max-w-full flex-wrap gap-0.5 self-start rounded-[10px] p-[3px]"
 				onKeyDown={onKeyDown}
 			>
 				{block.tabs.map((tab, i) => (
@@ -141,7 +146,7 @@ function TabsView({ block }: { block: TabsBlock }): ReactNode {
 						aria-controls={`${base}-panel${i}`}
 						tabIndex={i === current ? 0 : -1}
 						onClick={() => setActive(i)}
-						className={`${tabClass(i === current)} max-w-full ${i === current ? "bg-hover" : ""}`}
+						className={`inline-flex h-7 max-w-full shrink-0 items-center rounded-[7px] px-3 text-xs transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${i === current ? "view-btn font-medium text-fg" : "text-muted hover:text-fg"}`}
 					>
 						<span className="min-w-0 truncate">{tab.label}</span>
 					</button>
@@ -216,6 +221,29 @@ function BlockList({ blocks }: { blocks: readonly ViewBlock[] }): ReactNode {
 	return blocks.map((b) => <Block key={b.path} block={b} />);
 }
 
+/** 顶层末尾连续的 sources / actions：收进卡底。中间夹着的照常留在正文。 */
+function splitFoot(blocks: readonly ViewBlock[]): {
+	body: readonly ViewBlock[];
+	sources: readonly ViewBlock[];
+	actions: readonly ViewBlock[];
+} {
+	let start = blocks.length;
+	while (
+		start > 0 &&
+		(blocks[start - 1]?.type === "sources" ||
+			blocks[start - 1]?.type === "actions")
+	)
+		start--;
+	// 只剩卡底、没有正文时不拆：整张卡就是一组按钮，没有可分开的正文
+	if (start === 0) return { body: blocks, sources: [], actions: [] };
+	const tail = blocks.slice(start);
+	return {
+		body: blocks.slice(0, start),
+		sources: tail.filter((b) => b.type === "sources"),
+		actions: tail.filter((b) => b.type === "actions"),
+	};
+}
+
 export function UiView({
 	spec,
 	toolCallId,
@@ -226,6 +254,11 @@ export function UiView({
 	onCompose,
 }: UiViewProps): ReactNode {
 	const { t } = useTranslation();
+	const { body, sources, actions } = useMemo(
+		() => splitFoot(spec.blocks),
+		[spec.blocks],
+	);
+	const hasFoot = sources.length > 0 || actions.length > 0;
 	const ctx = useMemo<ViewContextValue>(
 		() => ({
 			toolCallId,
@@ -242,17 +275,50 @@ export function UiView({
 			<section
 				aria-label={spec.title ?? t("toolRender.renderUi.title")}
 				data-view-width={spec.width}
-				className={`${VIEW_SHELL} ${spec.width === "wide" ? "" : "max-w-[40rem]"}`}
+				className={`${VIEW_SURFACE} ${spec.width === "wide" ? "" : "max-w-[40rem]"}`}
 			>
 				{(spec.title || spec.description) && (
-					<header className={VIEW_HEAD}>
-						{spec.title && <h3 className={VIEW_TITLE}>{spec.title}</h3>}
-						{spec.description && (
-							<p className={VIEW_DESC}>{spec.description}</p>
+					<header className="flex items-start gap-2.5 px-4.5 pt-4">
+						{spec.icon && spec.title && (
+							<span
+								aria-hidden
+								className="view-seal grid size-[1.875rem] shrink-0 place-items-center rounded-[9px] text-muted"
+							>
+								<Icon name={spec.icon} size={16} />
+							</span>
 						)}
+						<div
+							className={`${VIEW_HEAD} ${spec.icon && spec.title ? "min-h-[1.875rem] justify-center" : ""}`}
+						>
+							{spec.title && <h3 className={VIEW_TITLE}>{spec.title}</h3>}
+							{spec.description && (
+								<p className={VIEW_DESC}>{spec.description}</p>
+							)}
+						</div>
 					</header>
 				)}
-				<BlockList blocks={spec.blocks} />
+				<div
+					className={`flex min-w-0 flex-col gap-3.5 px-4.5 ${spec.title || spec.description ? "pt-3.5" : "pt-4"} ${hasFoot ? "pb-4" : "pb-4.5"}`}
+				>
+					<BlockList blocks={body} />
+				</div>
+				{hasFoot && (
+					<footer
+						data-testid="view-foot"
+						className="view-foot flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2.5 py-2.5 pr-3.5 pl-4.5"
+					>
+						{sources.length > 0 && (
+							<div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
+								<BlockList blocks={sources} />
+							</div>
+						)}
+						{actions.length > 0 && (
+							<div className="ml-auto flex min-w-0 max-w-full flex-col items-end gap-1.5">
+								<BlockList blocks={actions} />
+							</div>
+						)}
+					</footer>
+				)}
 			</section>
 		</ViewContext.Provider>
 	);

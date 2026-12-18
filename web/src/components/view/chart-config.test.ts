@@ -5,8 +5,11 @@ import { buildChartConfig, type ChartTheme } from "./chart-config";
 const THEME: ChartTheme = {
 	palette: ["#111111", "#222222", "#333333"],
 	text: "#555555",
+	tick: "#666666",
 	grid: "#dddddd",
 	surface: "#ffffff",
+	ink: "#000000",
+	inkFg: "#fefefe",
 	font: "sans-serif",
 };
 
@@ -32,6 +35,26 @@ describe("buildChartConfig", () => {
 		expect(c.data.datasets[2]).toMatchObject({
 			borderColor: "#333333",
 			backgroundColor: "#33333333",
+		});
+	});
+
+	it("柱子圆角是 options 层的默认值，数据集显式给的 0 / false 不被覆盖", () => {
+		const c = buildChartConfig(
+			{
+				chartType: "bar",
+				data: {
+					datasets: [{ data: [1], borderRadius: 0, borderSkipped: false }],
+				},
+			},
+			THEME,
+			true,
+		);
+		expect(c.data.datasets[0]).toMatchObject({
+			borderRadius: 0,
+			borderSkipped: false,
+		});
+		expect(c.options).toMatchObject({
+			datasets: { bar: { borderRadius: 4, borderSkipped: "start" } },
 		});
 	});
 

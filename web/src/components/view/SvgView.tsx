@@ -23,14 +23,14 @@ export function SvgView({
 		if (hostRef.current) hostRef.current.innerHTML = clean ?? "";
 	}, [clean]);
 
-	if (streaming)
-		return <div aria-hidden className="h-40 w-full rounded-md bg-inset" />;
+	if (streaming) return <div aria-hidden className="view-tray h-40 w-full" />;
 	if (!clean)
 		return (
-			<p className="m-0 rounded-md bg-inset px-3 py-2 text-faint text-xs">
+			<p className="view-tray m-0 px-3.5 py-2.5 text-faint text-xs">
 				{t("view.block.svgInvalid")}
 			</p>
 		);
+	// 插图收进托盘；SVG 里的 --surface 仍是瓷面色，画出来的方块浮在托盘上
 	return (
 		<figure
 			className="m-0 flex min-w-0 flex-col gap-1.5"
@@ -40,10 +40,10 @@ export function SvgView({
 				ref={hostRef}
 				role="img"
 				aria-label={block.caption ?? t("view.block.svg")}
-				className="flex justify-center overflow-auto text-fg [&_svg]:block [&_svg]:h-auto [&_svg]:max-w-full"
+				className="view-tray flex justify-center overflow-auto px-3.5 py-3 text-fg [&_svg]:block [&_svg]:h-auto [&_svg]:max-w-full"
 			/>
 			{block.caption && (
-				<figcaption className="text-center text-faint text-xs">
+				<figcaption className="text-center text-[0.71875rem] text-faint">
 					{block.caption}
 				</figcaption>
 			)}
