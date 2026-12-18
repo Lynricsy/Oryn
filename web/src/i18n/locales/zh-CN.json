@@ -10483,6 +10483,11 @@
 		"tab": "标签 {{n}}",
 		"inference": "推断",
 		"inferenceHint": "推断：未经实际验证",
-		"openAtLine": "在文件中打开第 {{line}} 行"
+		"openAtLine": "在文件中打开第 {{line}} 行",
+		"expandCode": "展开全部 {{count}} 行",
+		"collapseCode": "收起",
+		"anchor": "链接到这一节",
+		"footnotes": "脚注",
+		"footnoteBack": "回到正文"
 	}
 }

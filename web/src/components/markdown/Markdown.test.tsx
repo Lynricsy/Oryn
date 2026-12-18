@@ -80,6 +80,90 @@ describe("Markdown 富块", () => {
 	});
 });
 
+describe("Markdown 既有元素", () => {
+	it("行内 <kbd>、<mark> 在聊天里也显示（其余 HTML 照旧不渲染）；数字列右对齐，作者写的对齐不动", () => {
+		const { container } = render(
+			<Markdown
+				text={
+					"按 <kbd>Ctrl</kbd>+<kbd>K</kbd>，<mark>重点</mark> <b>x</b>\n\n| 名字 | 耗时 | 备注 |\n| - | - | :-: |\n| a | 1,200ms | 12 |\n| b | — | 3 |"
+				}
+			/>,
+		);
+		expect(
+			[...container.querySelectorAll("kbd")].map((k) => k.textContent),
+		).toEqual(["Ctrl", "K"]);
+		expect(container.querySelector("mark")?.textContent).toBe("重点");
+		expect(container.querySelector("b")).toBeNull();
+		const align = [
+			...container.querySelectorAll("tbody tr:first-child td"),
+		].map((td) => (td as HTMLElement).style.textAlign);
+		expect(align).toEqual(["", "right", "center"]);
+	});
+
+	it("长代码默认收起、可展开；流式中不收；代码块路径标题；diff 逐行标出增删", async () => {
+		const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+		const { container, rerender } = render(
+			<Markdown text={`\`\`\`\n${long}\n\`\`\``} />,
+		);
+		expect(container.querySelector(".md-code")).toHaveAttribute("data-folded");
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("markdown.expandCode", { count: 30 }),
+			}),
+		);
+		expect(container.querySelector(".md-code")).not.toHaveAttribute(
+			"data-folded",
+		);
+		rerender(<Markdown streaming text={`\`\`\`ts\n${long}\n\`\`\``} />);
+		expect(container.querySelector(".md-code-fold")).toBeNull();
+		// 文档模式经 rehype-raw 重建树，路径标题照样在
+		rerender(<Markdown document text={"<b>x</b>\n\n```ts src/a.ts\nx\n```"} />);
+		await waitFor(() =>
+			expect(container.querySelector(".md-code-path")?.textContent).toBe(
+				"src/a.ts",
+			),
+		);
+		rerender(
+			<Markdown text={"```diff\n@@ -1 +1 @@\n-old\n+new\n same\n```"} />,
+		);
+		expect(
+			[...container.querySelectorAll(".md-diff-line")].map((l) =>
+				l.getAttribute("data-diff"),
+			),
+		).toEqual(["hunk", "del", "add", null]);
+	});
+
+	it("文档标题带锚点（重名加序号），页内链接在正文内滚动；脚注区用界面语言", async () => {
+		const scroll = vi.fn();
+		Element.prototype.scrollIntoView = scroll;
+		const { container } = render(
+			<Markdown
+				document
+				text={
+					"## 安装 Steps\n\n## 安装 Steps\n\n见 [上一节](#安装-steps)\n\n正文[^1]\n\n[^1]: 注"
+				}
+			/>,
+		);
+		expect(
+			[...container.querySelectorAll(".md > h2")].map((h) => h.id),
+		).toEqual(["user-content-安装-steps", "user-content-安装-steps-1"]);
+		// `#` 锚点不进标题的可访问名
+		expect(screen.getAllByRole("heading", { name: "安装 Steps" })).toHaveLength(
+			2,
+		);
+		const link = screen.getByRole("link", { name: "上一节" });
+		expect(link).not.toHaveAttribute("target");
+		fireEvent.click(link);
+		expect(scroll).toHaveBeenCalledTimes(1);
+		expect(container.querySelector("sup a")).toHaveAttribute(
+			"data-footnote-ref",
+		);
+		expect(container.querySelector("section.footnotes h2")?.textContent).toBe(
+			i18n.t("markdown.footnotes"),
+		);
+	});
+});
+
 describe("splitMarkdownBlocks", () => {
 	const filler = `${"正文。".repeat(90)}\n\n`;
 
@@ -228,7 +312,7 @@ describe("Markdown", () => {
 	const REL_TEXT =
 		"[a](docs/a.md) [e](https://e.com) [h](#top)\n\n![i](p.png) ![w](https://e.com/w.png)";
 
-	it("relativeTo：相对链接走站内 Link（不新开窗口），相对图片换地址，绝对地址与锚点不变", () => {
+	it("relativeTo：相对链接走站内 Link（不新开窗口），相对图片换地址，绝对地址不变，锚点留在页内", () => {
 		const { container } = render(
 			<MemoryRouter>
 				<Markdown text={REL_TEXT} relativeTo={REL} />
@@ -239,7 +323,8 @@ describe("Markdown", () => {
 		expect(rel?.hasAttribute("target")).toBe(false);
 		expect(abs?.getAttribute("href")).toBe("https://e.com");
 		expect(abs?.getAttribute("target")).toBe("_blank");
-		expect(hash?.getAttribute("target")).toBe("_blank");
+		expect(hash?.getAttribute("href")).toBe("#top");
+		expect(hash?.hasAttribute("target")).toBe(false);
 		const [img, ext] = container.querySelectorAll("img");
 		expect(img?.getAttribute("src")).toBe("/img/p.png");
 		expect(ext?.getAttribute("src")).toBe("https://e.com/w.png");

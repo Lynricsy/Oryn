@@ -10483,6 +10483,11 @@
 		"tab": "Tab {{n}}",
 		"inference": "inference",
 		"inferenceHint": "Inference: not verified",
-		"openAtLine": "Open line {{line}} in Files"
+		"openAtLine": "Open line {{line}} in Files",
+		"expandCode": "Show all {{count}} lines",
+		"collapseCode": "Collapse",
+		"anchor": "Link to this section",
+		"footnotes": "Footnotes",
+		"footnoteBack": "Back to content"
 	}
 }

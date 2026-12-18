@@ -8,12 +8,14 @@ import type { Processor } from "unified";
 import type { Node } from "unist";
 import { directiveFromMarkdown } from "./directive-mdast";
 import { directiveSyntax } from "./directive-syntax";
+import { tidyTree } from "./tidy";
 
 export type {
 	OrynDirective,
 	OrynStat,
 } from "./directive-mdast";
 export { isTitle, splitTitle, statDelta } from "./directive-mdast";
+export type { OrynInline } from "./tidy";
 
 /** 行内标签（Core `INLINE_TAGS`）：小写名。 */
 export const INLINE_TAGS = ["inference"] as const;
@@ -93,7 +95,13 @@ export function remarkOrynBlocks(this: Processor): undefined {
 		...(data.fromMarkdownExtensions ?? []),
 		{
 			...blocks,
-			transforms: [...(blocks.transforms ?? []), (tree) => void markTags(tree)],
+			transforms: [
+				...(blocks.transforms ?? []),
+				(tree) => {
+					markTags(tree);
+					tidyTree(tree);
+				},
+			],
 		},
 	];
 }
