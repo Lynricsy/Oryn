@@ -913,7 +913,7 @@ runner 是你自己的机器（笔记本、工作站、NAS，支持 Linux 与 ma
 
 ### 使用
 
-- **新建线程**：在执行位置里选 runner 和目录（可以再填子路径）。同一个目录已有未归档的线程在用时，会提示「新建 worktree（推荐）」或「仍然共用」。新 worktree 建在仓库旁边，目录是 `<仓库目录>-<名字>`（重名时加 `-2`、`-3`），分支同名。命令行：`oryn thread new --runner laptop --dir ~/code/app [--worktree fix-login | --share-dir] "…"`。
+- **新建线程**：在执行位置里选 runner 和目录。同一个目录已有未归档的线程在用时，会提示「新建 worktree（推荐）」或「仍然共用」。新 worktree 建在仓库旁边，目录是 `<仓库目录>-<名字>`（重名时加 `-2`、`-3`），分支同名。命令行：`oryn thread new --runner laptop --dir ~/code/app [--worktree fix-login | --share-dir] "…"`。
 - **归档**：线程有 Oryn 建的 worktree 时，归档对话框可以「同时移除 worktree」。它执行 `git worktree remove` 和 `git branch -d`，不带 `--force` / `-D`：有未提交的改动时 git 会拒绝，分支没合并时会保留，报错原样显示，线程照常归档。
 - **Changes 面板**只在线程目录就是仓库根目录时显示改动；线程目录是仓库的子目录时显示「不是 git 仓库」。
 - **离线**：link 断开超过 30 秒，runner 显示为离线。期间发给它的消息排队（每个线程最多 100 条），runner 重新连上后按顺序送达。
