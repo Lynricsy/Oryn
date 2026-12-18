@@ -9750,6 +9750,27 @@ type Bot struct {
 	Title *string `json:"title,omitempty"`
 }
 
+// BotAdvisor defines model for BotAdvisor.
+type BotAdvisor struct {
+	// Custom 主人给这个 Bot 设过（不再跟随全局）；省略 = 跟随全局
+	Custom *bool `json:"custom,omitempty"`
+
+	// Global 全局 `config.yml` 的 `advisor.enabled`（没写为 false）
+	Global bool `json:"global"`
+
+	// Model 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（打开也不会有顾问）
+	Model *string `json:"model,omitempty"`
+
+	// On 生效的开关
+	On bool `json:"on"`
+}
+
+// BotAdvisorInput defines model for BotAdvisorInput.
+type BotAdvisorInput struct {
+	// On true / false = 打开 / 关闭；null = 回到跟随全局
+	On *bool `json:"on"`
+}
+
 // BotComputerBindingInput 设置 Bot 的电脑绑定（M44）
 type BotComputerBindingInput struct {
 	// Binding `shared` 共享电脑；`none` 不用电脑；`own` 给它一台自己的电脑（没有就建）
@@ -23902,6 +23923,9 @@ type ImportBotsJSONRequestBody = BotImportRequest
 // PreviewBotImportJSONRequestBody defines body for PreviewBotImport for application/json ContentType.
 type PreviewBotImportJSONRequestBody = BotPackage
 
+// PutBotAdvisorJSONRequestBody defines body for PutBotAdvisor for application/json ContentType.
+type PutBotAdvisorJSONRequestBody = BotAdvisorInput
+
 // PutBotComputerBindingJSONRequestBody defines body for PutBotComputerBinding for application/json ContentType.
 type PutBotComputerBindingJSONRequestBody = BotComputerBindingInput
 
@@ -27864,6 +27888,12 @@ type ServerInterface interface {
 	// GetBot 一个 Bot（含已归档的；不存在 → 404 `not_found`）
 	// (GET /api/v1/bots/{id})
 	GetBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotAdvisor Bot 的顾问开关（omp advisor：第二个模型旁听每个回合并插入建议；主人专用）
+	// (GET /api/v1/bots/{id}/advisor)
+	GetBotAdvisor(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotAdvisor 开关 Bot 的顾问（`on` 为 null 回到跟随全局）
+	// (PUT /api/v1/bots/{id}/advisor)
+	PutBotAdvisor(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// ArchiveBot 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
 	// (POST /api/v1/bots/{id}/archive)
 	ArchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -30003,6 +30033,18 @@ func (_ Unimplemented) ListBotTemplates(w http.ResponseWriter, r *http.Request) 
 // GetBot 一个 Bot（含已归档的；不存在 → 404 `not_found`）
 // (GET /api/v1/bots/{id})
 func (_ Unimplemented) GetBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotAdvisor Bot 的顾问开关（omp advisor：第二个模型旁听每个回合并插入建议；主人专用）
+// (GET /api/v1/bots/{id}/advisor)
+func (_ Unimplemented) GetBotAdvisor(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotAdvisor 开关 Bot 的顾问（`on` 为 null 回到跟随全局）
+// (PUT /api/v1/bots/{id}/advisor)
+func (_ Unimplemented) PutBotAdvisor(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -36083,6 +36125,58 @@ func (siw *ServerInterfaceWrapper) GetBot(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBot(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotAdvisor operation middleware
+func (siw *ServerInterfaceWrapper) GetBotAdvisor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotAdvisor(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotAdvisor operation middleware
+func (siw *ServerInterfaceWrapper) PutBotAdvisor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotAdvisor(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -50732,6 +50826,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/recap", wrapper.PutBotRecap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/advisor", wrapper.GetBotAdvisor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/advisor", wrapper.PutBotAdvisor)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/recap/run", wrapper.RunBotRecap)

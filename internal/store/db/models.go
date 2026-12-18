@@ -310,6 +310,7 @@ type Bot struct {
 	RecapDays          int64   `json:"recapDays"`
 	RecapTz            string  `json:"recapTz"`
 	RecapNextAt        *int64  `json:"recapNextAt"`
+	Advisor            *int64  `json:"advisor"`
 }
 
 type BotImport struct {
