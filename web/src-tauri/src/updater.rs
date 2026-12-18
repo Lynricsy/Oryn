@@ -229,7 +229,7 @@ pub fn install(app: &AppHandle, d: &Desktop) {
     match save_then_install(save, || update.install(&bytes)) {
         Ok(()) => {
             eventlog::log("update", json!({"state": "installed", "version": version}));
-            app.restart();
+            crate::relaunch::restart(app);
         }
         Err(e) => error(app, d, Some(version), e),
     }
