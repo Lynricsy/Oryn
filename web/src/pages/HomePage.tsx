@@ -115,8 +115,7 @@ import {
 	RunnerOptions,
 	type RunnerPick,
 	runnerExecutor,
-	runnerPickDir,
-	runnerPickError,
+	runnerPickInvalid,
 	worktreeSlug,
 } from "../components/runner/RunnerPicker";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
@@ -596,8 +595,9 @@ export function HomePage(): ReactNode {
 		? boxText.text
 		: runnerPick
 			? {
-					label: `${runnerPick.runnerName} · ${runnerPickDir(runnerPick)}${runnerPick.mode === "worktree" ? ` · ${t("runner.modeWorktree")}` : ""}`,
-					main: `${runnerPick.runnerName} · ${runnerBaseName(runnerPickDir(runnerPick))}`,
+					// 「这台电脑」只显示目录；别的 runner 前面带上 runner 名
+					label: `${runnerPick.local ? "" : `${runnerPick.runnerName} · `}${runnerPick.dir.path}${runnerPick.mode === "worktree" ? ` · ${t("runner.modeWorktree")}` : ""}`,
+					main: `${runnerPick.local ? "" : `${runnerPick.runnerName} · `}${runnerBaseName(runnerPick.dir.path)}`,
 					badge:
 						runnerPick.mode === "worktree"
 							? t("runner.worktreeBadge")
@@ -791,16 +791,9 @@ export function HomePage(): ReactNode {
 					return false;
 				}
 			}
-			const pickError = runnerPick && runnerPickError(runnerPick);
-			if (pickError) {
+			if (runnerPick && runnerPickInvalid(runnerPick)) {
 				setPill("executor");
-				setError(
-					t(
-						pickError === "subpath"
-							? "runner.subpathInvalid"
-							: "runner.worktreeNameInvalid",
-					),
-				);
+				setError(t("runner.worktreeNameInvalid"));
 				return false;
 			}
 			return send(

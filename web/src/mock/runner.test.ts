@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	runnerExecutor,
-	runnerPickError,
+	runnerPickInvalid,
 	worktreeSlug,
 } from "../components/runner/RunnerPicker";
 import { contentTabs } from "../lib/orb-features";
@@ -63,8 +63,8 @@ describe("执行位置的 runner 选择", () => {
 	const pick = {
 		runnerId: "prov_R",
 		runnerName: "laptop",
+		local: false,
 		dir: { path: "/home/u/code/oryn", name: "oryn", git: true },
-		sub: "",
 		mode: "current" as const,
 		name: "",
 	};
@@ -74,28 +74,20 @@ describe("执行位置的 runner 选择", () => {
 		);
 		expect(worktreeSlug("修一下登录")).toBe("task");
 	});
-	it("子路径只在当前目录模式生效；worktree 模式用仓库根", () => {
-		expect(runnerExecutor({ ...pick, sub: "/web/src/" }, "x")).toEqual({
-			kind: "runner",
-			runnerId: "prov_R",
-			dir: "/home/u/code/oryn/web/src",
-		});
-		expect(
-			runnerExecutor({ ...pick, sub: "web", mode: "worktree" }, "Fix login"),
-		).toEqual({
+	it("worktree 模式带上名字，缺省取提示词 slug", () => {
+		expect(runnerExecutor({ ...pick, mode: "worktree" }, "Fix login")).toEqual({
 			kind: "runner",
 			runnerId: "prov_R",
 			dir: "/home/u/code/oryn",
 			worktree: { name: "fix-login" },
 		});
 	});
-	it("拦下 .. 子路径与非法 worktree 名", () => {
-		expect(runnerPickError({ ...pick, sub: "../etc" })).toBe("subpath");
-		expect(runnerPickError({ ...pick, mode: "worktree", name: "-x" })).toBe(
-			"worktreeName",
+	it("拦下非法 worktree 名", () => {
+		expect(runnerPickInvalid({ ...pick, mode: "worktree", name: "-x" })).toBe(
+			true,
 		);
-		expect(runnerPickError({ ...pick, mode: "worktree", name: "ok.1" })).toBe(
-			null,
+		expect(runnerPickInvalid({ ...pick, mode: "worktree", name: "ok.1" })).toBe(
+			false,
 		);
 	});
 });

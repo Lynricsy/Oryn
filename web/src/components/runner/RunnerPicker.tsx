@@ -1,9 +1,9 @@
 /**
  * 新建线程的执行位置：「Runners」分组（M11b）。每个 runner 一行（在线点、名字、主机名），在线的点开后列出它声明的目录；
- * 目录行右侧是「当前目录 / 新 worktree」切换（只有目录本身是 git 仓库时才有）。选中的目录下方可填子路径，
- * 新 worktree 时再给一个名字（缺省取提示词前几个词的 slug）。选择不关闭弹层：子路径与名字就地填写。
- * 上报 `any-dir` 的 runner 另列最近用过的目录与「其他路径…」（任意绝对路径）。桌面壳里（bridge ≥ 18）最前面是
- * 「这台电脑」：本机 Agent 托管的、绑定到本设备的 runner，用系统文件夹选择框选目录；其它客户端上它就是一条普通 runner。
+ * 目录行右侧是「当前目录 / 新 worktree」切换（只有目录本身是 git 仓库时才有）。选新 worktree 时目录下方就地填名字
+ * （缺省取提示词前几个词的 slug），选择不关闭弹层。
+ * 上报 `any-dir` 的 runner 另列最近用过的目录与「其他路径…」（任意绝对路径）。桌面壳里（bridge ≥ 18）「Runners」之前
+ * 单列一组「这台电脑」：本机 Agent 托管的、绑定到本设备的 runner，用系统文件夹选择框选目录；其它客户端上它就是一条普通 runner。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -34,12 +34,12 @@ import { ErrorText, Spinner } from "../ui/primitives";
 export type RunnerDir = Schemas["RunnerDir"];
 export type RunnerMode = "current" | "worktree";
 
-/** 首页选中的 runner 位置。`sub` 是相对 `dir.path` 的子路径；`name` 为空表示用提示词的 slug。 */
+/** 首页选中的 runner 位置。`local` = 「这台电脑」（胶囊只显示目录）；`name` 为空表示用提示词的 slug。 */
 export interface RunnerPick {
 	runnerId: string;
 	runnerName: string;
+	local: boolean;
 	dir: RunnerDir;
-	sub: string;
 	mode: RunnerMode;
 	name: string;
 }
@@ -60,43 +60,14 @@ export function worktreeSlug(prompt: string): string {
 	return words.join("-").slice(0, 40).replace(/-+$/, "") || "task";
 }
 
-/** 子路径规范化：去掉首尾斜杠；含 `.` / `..` 段或空段时不合法（返回 null）。 */
-export function normalizeSub(sub: string): string | null {
-	const s = sub
-		.trim()
-		.replace(/\\/g, "/")
-		.replace(/^\/+|\/+$/g, "");
-	if (!s) return "";
-	const parts = s.split("/");
-	return parts.some((p) => p === "" || p === "." || p === "..")
-		? null
-		: parts.join("/");
+/** 选中位置的 worktree 名不合法（新 worktree 模式且填了名字）。 */
+export function runnerPickInvalid(pick: RunnerPick): boolean {
+	return (
+		pick.mode === "worktree" && !!pick.name && !WORKTREE_NAME_RE.test(pick.name)
+	);
 }
 
-/** 选中位置的问题：子路径不合法、worktree 名不合法；没问题为 null。 */
-export function runnerPickError(
-	pick: RunnerPick,
-): "subpath" | "worktreeName" | null {
-	if (pick.mode === "current" && normalizeSub(pick.sub) === null)
-		return "subpath";
-	if (
-		pick.mode === "worktree" &&
-		pick.name &&
-		!WORKTREE_NAME_RE.test(pick.name)
-	)
-		return "worktreeName";
-	return null;
-}
-
-/**
- * 线程的工作目录：当前目录模式 = 声明的目录 + 子路径；新 worktree 模式 = 仓库目录本身（worktree 建在仓库根旁，
- * 子路径不适用）。子路径不合法时退回目录本身（发送前已由 `runnerPickError` 拦下）。
- */
-export function runnerPickDir(pick: RunnerPick): string {
-	const sub = pick.mode === "current" ? normalizeSub(pick.sub) : "";
-	return sub ? `${pick.dir.path.replace(/\/+$/, "")}/${sub}` : pick.dir.path;
-}
-
+/** 线程的工作目录就是所选目录；新 worktree 模式下 worktree 建在它旁边。 */
 export function runnerExecutor(
 	pick: RunnerPick,
 	prompt: string,
@@ -104,7 +75,7 @@ export function runnerExecutor(
 	return {
 		kind: "runner",
 		runnerId: pick.runnerId,
-		dir: runnerPickDir(pick),
+		dir: pick.dir.path,
 		...(pick.mode === "worktree"
 			? { worktree: { name: pick.name || worktreeSlug(prompt) } }
 			: {}),
@@ -145,8 +116,8 @@ function ModeToggle({
 const FIELD =
 	"h-7 min-w-0 flex-1 rounded-sm border border-border bg-panel px-2 font-mono text-fg text-xs placeholder:font-sans placeholder:text-faint focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20";
 
-/** 选中目录下方的就地设置：子路径、worktree 名。 */
-function DirConfig({
+/** 选中目录切到新 worktree 时下方的就地设置：worktree 名。 */
+function WorktreeConfig({
 	pick,
 	prompt,
 	onPick,
@@ -156,48 +127,29 @@ function DirConfig({
 	onPick: (pick: RunnerPick) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const error = runnerPickError(pick);
+	const invalid = runnerPickInvalid(pick);
 	return (
 		<div
 			data-testid="runner-dir-config"
 			className="mx-1 mb-1 flex flex-col gap-1.5 rounded-md bg-inset px-2.5 py-2"
 		>
-			{pick.mode === "current" ? (
-				<label className="flex items-center gap-2 text-muted text-xs">
-					<span className="w-16 shrink-0">{t("runner.subpath")}</span>
-					<input
-						className={FIELD}
-						value={pick.sub}
-						placeholder={t("runner.subpathPlaceholder")}
-						aria-invalid={error === "subpath"}
-						onChange={(e) => onPick({ ...pick, sub: e.target.value })}
-					/>
-				</label>
-			) : (
-				<label className="flex items-center gap-2 text-muted text-xs">
-					<span className="w-16 shrink-0">{t("runner.worktreeName")}</span>
-					<input
-						className={FIELD}
-						value={pick.name}
-						placeholder={worktreeSlug(prompt)}
-						maxLength={63}
-						aria-invalid={error === "worktreeName"}
-						onChange={(e) => onPick({ ...pick, name: e.target.value.trim() })}
-					/>
-				</label>
-			)}
+			<label className="flex items-center gap-2 text-muted text-xs">
+				<span className="w-16 shrink-0">{t("runner.worktreeName")}</span>
+				<input
+					className={FIELD}
+					value={pick.name}
+					placeholder={worktreeSlug(prompt)}
+					maxLength={63}
+					aria-invalid={invalid}
+					onChange={(e) => onPick({ ...pick, name: e.target.value.trim() })}
+				/>
+			</label>
 			<p className="break-all text-2xs text-faint">
-				{pick.mode === "worktree"
-					? t("runner.worktreeHint", { dir: runnerPickDir(pick) })
-					: runnerPickDir(pick)}
+				{t("runner.worktreeHint", { dir: pick.dir.path })}
 			</p>
-			{error && (
+			{invalid && (
 				<p role="alert" className="text-2xs text-err">
-					{t(
-						error === "subpath"
-							? "runner.subpathInvalid"
-							: "runner.worktreeNameInvalid",
-					)}
+					{t("runner.worktreeNameInvalid")}
 				</p>
 			)}
 		</div>
@@ -228,11 +180,12 @@ function adHocDir(path: string, git = false): RunnerDir {
 
 /**
  * 某台 runner 的目录列表：声明的目录在前，再是「最近」（不与声明目录重复）；当前选中的位置若两者都不是
- * （手填路径、选择的文件夹），排在「最近」最前，好让它的就地设置可见。
+ * （手填路径、选择的文件夹），排在「最近」最前，好让它可见。
  */
 function DirList({
 	runnerId,
 	runnerName,
+	local = false,
 	declared,
 	recent,
 	pick,
@@ -241,6 +194,7 @@ function DirList({
 }: {
 	runnerId: string;
 	runnerName: string;
+	local?: boolean;
 	declared: RunnerDir[];
 	recent: string[];
 	pick: RunnerPick | null;
@@ -263,8 +217,8 @@ function DirList({
 		onPick({
 			runnerId,
 			runnerName,
+			local,
 			dir,
-			sub: same ? mine.sub : "",
 			mode,
 			name: same ? mine.name : "",
 		});
@@ -303,8 +257,8 @@ function DirList({
 						/>
 					)}
 				</div>
-				{selected && mine && (
-					<DirConfig pick={mine} prompt={prompt} onPick={onPick} />
+				{selected && mine?.mode === "worktree" && (
+					<WorktreeConfig pick={mine} prompt={prompt} onPick={onPick} />
 				)}
 			</div>
 		);
@@ -464,8 +418,8 @@ function RunnerRow({
 								onPick({
 									runnerId: runner.id,
 									runnerName: runner.name,
+									local: false,
 									dir: adHocDir(path),
-									sub: "",
 									mode: "current",
 									name: "",
 								})
@@ -479,10 +433,11 @@ function RunnerRow({
 }
 
 /**
- * 「这台电脑」（桌面壳的本机 Agent）：状态行、本机 runner 的最近目录与「选择文件夹…」。选文件夹时本机 Agent 没开就先打开；
- * 本机 runner 还没出现在列表里（首次登记、刚启动）时记下所选目录，每 2 秒重取一次列表，出现后再选中。
+ * 「这台电脑」分组（桌面壳的本机 Agent）：组标题带状态，下面是本机 runner 的最近目录与「选择文件夹…」。
+ * 选文件夹时本机 Agent 没开就先打开；本机 runner 还没出现在列表里（首次登记、刚启动）时记下所选目录，
+ * 每 2 秒重取一次列表，出现后再选中。
  */
-function LocalAgentRow({
+function LocalAgentSection({
 	agent,
 	runner,
 	pick,
@@ -509,8 +464,8 @@ function LocalAgentRow({
 			onPick({
 				runnerId,
 				runnerName: name,
+				local: true,
 				dir: adHocDir(folder.path, folder.git),
-				sub: "",
 				mode: "current",
 				name: "",
 			}),
@@ -546,23 +501,21 @@ function LocalAgentRow({
 
 	return (
 		<div data-testid="runner-local">
-			<div className="flex items-center gap-2 px-2 py-1.5 text-fg text-sm">
-				<span
-					aria-hidden
-					className="inline-flex w-[18px] shrink-0 justify-center"
-				>
-					{state === "starting" || pending ? (
-						<Spinner size={12} />
-					) : (
-						<StatusDot
-							tone={state === "failed" ? "err" : online ? "ok" : "neutral"}
-						/>
-					)}
+			<PopoverLabel>
+				<span className="inline-flex items-center gap-1.5">
+					{name}
+					<span aria-hidden className="inline-flex">
+						{state === "starting" || pending ? (
+							<Spinner size={10} />
+						) : (
+							<StatusDot
+								tone={state === "failed" ? "err" : online ? "ok" : "neutral"}
+							/>
+						)}
+					</span>
 				</span>
-				<span className="min-w-0 flex-1 truncate">{name}</span>
-				<Icon name="laptop" size={13} className="shrink-0 text-faint" />
-			</div>
-			<div className="pl-[22px]">
+			</PopoverLabel>
+			<div>
 				{state === "starting" && (
 					<p className="px-2 pb-1 text-faint text-xs">
 						{t("runner.localStarting")}
@@ -582,6 +535,7 @@ function LocalAgentRow({
 					<DirList
 						runnerId={runner.id}
 						runnerName={name}
+						local
 						declared={[]}
 						recent={recent}
 						pick={pick}
@@ -604,7 +558,7 @@ function LocalAgentRow({
 	);
 }
 
-/** 执行位置弹层里的「Runners」分组；没有 runner、也没有「这台电脑」时不出现。 */
+/** 执行位置弹层里的「这台电脑」与「Runners」两组；各自没有内容时不出现。 */
 export function RunnerOptions({
 	pick,
 	prompt,
@@ -627,12 +581,10 @@ export function RunnerOptions({
 		? all.find((r) => r.deviceId === deviceId)
 		: undefined;
 	const runners = showLocal ? all.filter((r) => r !== localRunner) : all;
-	if (runners.length === 0 && !showLocal) return null;
 	return (
 		<>
-			<PopoverLabel>{t("runner.group")}</PopoverLabel>
 			{showLocal && agent && (
-				<LocalAgentRow
+				<LocalAgentSection
 					agent={agent}
 					runner={localRunner}
 					pick={pick}
@@ -640,6 +592,7 @@ export function RunnerOptions({
 					onPick={onPick}
 				/>
 			)}
+			{runners.length > 0 && <PopoverLabel>{t("runner.group")}</PopoverLabel>}
 			{runners.map((r) => (
 				<RunnerRow
 					key={r.id}
