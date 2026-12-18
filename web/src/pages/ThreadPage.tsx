@@ -78,6 +78,7 @@ import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
+import { Icon } from "../components/ui/icons";
 import { Spinner } from "../components/ui/primitives";
 import { assistantThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
@@ -593,7 +594,8 @@ export function ThreadScreen({
 	const tabRow = peer && bp !== "compact";
 	// 手机线程页头是悬浮的三件式（侧栏钮 / 标题胶囊 / 视图钮，比宽页头高）；协调对话的页头由调用方给，仍是 48px
 	const compactHeader = bp === "compact" && !dual && !header;
-	const headerVeil = compactHeader ? COMPACT_HEADER_VEIL : HEADER_VEIL;
+	const headerVeil =
+		headerVeilOverride ?? (compactHeader ? COMPACT_HEADER_VEIL : HEADER_VEIL);
 	const topInset = tabRow || subheader ? headerVeil + TAB_ROW : headerVeil;
 	const panelFull = showPanelColumn && panelMax && panelTab !== "info";
 	// 并排看桌面时不放预览卡；同级面板盖住输入坞时只暂停连接，卡片仍占位，转录底部留白不变。

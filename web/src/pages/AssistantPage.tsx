@@ -43,6 +43,7 @@ import {
 	BotHeroHeader,
 	HERO,
 	HeroPickerContext,
+	type HeroSide,
 	HeroSideContext,
 } from "../components/assistant/BotHeroHeader";
 import { BotSide } from "../components/assistant/BotSide";
@@ -523,21 +524,31 @@ function MainlineLayout({
 				data-testid="assistant-page"
 				className="relative flex h-full min-w-0 flex-1"
 			>
-				{screen({ subheader: tabs, hidden: away })}
-				{firstRun("top-24")}
-			</div>
-			{tab !== null && (
-				<Activity mode={away ? "visible" : "hidden"}>
-					<Sheet inset={false} className="flex h-full min-w-0 flex-1 flex-col">
-						<div className="relative z-10 shrink-0">
-							{header({
-								sidebarToggle: true,
-								veil: HEADER_VEIL + TAB_ROW,
-								chromeLeft,
-								chromeRight: true,
-							})}
-							<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
-								{tabs}
+				{/* 切到「现场」时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
+				<div
+					data-testid="assistant-chat"
+					inert={away}
+					className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+				>
+					{screen({ hidden: away })}
+					{firstRun}
+				</div>
+				{tab !== null && (
+					<Activity mode={away ? "visible" : "hidden"}>
+						<Sheet
+							inset={false}
+							className="flex h-full min-w-0 flex-1 flex-col"
+						>
+							<div className="relative z-10 shrink-0">
+								{/* 聊天那份页头仍挂着，模型选择器只由它弹出 */}
+								<HeroPickerContext.Provider value={false}>
+									{header({
+										sidebarToggle: true,
+										veil: HERO.compact.veil,
+										chromeLeft,
+										chromeRight: true,
+									})}
+								</HeroPickerContext.Provider>
 							</div>
 							<div
 								data-testid="bot-side"
