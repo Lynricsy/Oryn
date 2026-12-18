@@ -1086,7 +1086,8 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 	for _, f := range frames {
 		assert.NotEqual(t, "session-persistence", f["source"], "会话持久化失败：%v", f)
 	}
-	// 会话持久化：omp 的原生文件锁（home 里的旁路文件 + OFD 锁）在沙箱里可用，会话 .jsonl 写进 home 且有条目。
+	// 会话持久化：会话 .jsonl 写进 home 且有条目（Core 19.7 起会话所有权改由 daemon 租约管理，连不上 daemon 时
+	// 离线持有，不再在 ~/.omp/run/session-owners 留旁路文件；沙箱禁 AF_UNIX，这里走的正是离线路径）。
 	sessDir := filepath.Join(e.h.homeDir(e.orbID), ".oryn", "threads", coordThread)
 	var jsonl []string
 	require.Eventually(t, func() bool {
@@ -1104,10 +1105,6 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 		}
 		return false
 	}, 30*time.Second, 50*time.Millisecond, "会话文件里没有回合的条目（%v）", jsonl)
-	// 会话的所有权租约是 ~/.omp/run/session-owners 下的旁路文件（abstract socket 后端不会留下文件）。
-	owners, err := os.ReadDir(filepath.Join(e.h.homeDir(e.orbID), ".omp", "run", "session-owners"))
-	require.NoError(t, err, "旁路文件锁没有生效")
-	assert.NotEmpty(t, owners)
 	assert.NotEmpty(t, *paths)
 	model := 0
 	for _, p := range *paths {
@@ -1115,9 +1112,14 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 		if strings.HasPrefix(p, "CONNECT ") {
 			continue
 		}
-		model++
-		assert.Contains(t, p, "/llm/fake/v1/", p)
+		// 经出站代理的请求一律只带占位符；Core 19.8 起还会对自定义 provider 的根地址做几次端点类型探测（GET），
+		// 真正的模型调用是 POST，走 baseUrl 下的 /v1/
+		assert.Contains(t, p, "/llm/fake/", p)
 		assert.Contains(t, p, "auth=Bearer oryn-ph-test", "the agent only ever sees the placeholder key")
+		if strings.HasPrefix(p, "POST ") {
+			model++
+			assert.Contains(t, p, "/llm/fake/v1/", p)
+		}
 	}
 	assert.Positive(t, model)
 	t.Logf("egress requests: %v", *paths)
