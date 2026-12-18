@@ -56,6 +56,7 @@ import {
 import { splitFrontmatter } from "../../lib/frontmatter";
 import { useHighlighted } from "../../lib/highlight";
 import { remarkOrynBlocks } from "../../lib/markdown/syntax";
+import { remarkHeadingIds } from "../../lib/markdown/tidy";
 import {
 	BlockNesting,
 	directiveName,
@@ -65,8 +66,9 @@ import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
 import { THEME_EVENT } from "../../state/theme";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
+import { Icon } from "../ui/icons";
 import { parseItemHref, WorkItemLink } from "../workitems/item-link";
-import { attr, InlineTag, MdDiv } from "./Blocks";
+import { attr, HEADINGS, InlineTag, MdDiv } from "./Blocks";
 import { remarkEmbeds } from "./embeds";
 import { FrontmatterFields } from "./Frontmatter";
 import { remarkMentions } from "./mentions";
@@ -91,9 +93,15 @@ const DIRECTIVE_DIV = [
 
 const schema = {
 	...defaultSchema,
+	// `<mark>`（行内 `<mark>…</mark>`，见 `lib/markdown/tidy.ts`）；`<kbd>` 默认已放行
+	tagNames: [...(defaultSchema.tagNames ?? []), "mark"],
 	attributes: {
 		...defaultSchema.attributes,
-		code: [["className", /^language-./, "math-inline", "math-display"]],
+		code: [
+			["className", /^language-./, "math-inline", "math-display"],
+			// info string 语言之后的部分（`lib/markdown/tidy.ts`），代码块标题用
+			"dataMeta",
+		],
 		span: [
 			...(defaultSchema.attributes?.span ?? []),
 			["className", "math-inline", "math-display"],
@@ -498,8 +506,10 @@ export const CodeBlock = memo(function CodeBlock({
 	/** 标题栏显示的文件路径（` ```diff src/foo.ts ` 的 info string 第二个词） */
 	title?: string;
 }): ReactNode {
+	const diff = lang === "diff" || lang === "patch";
 	const hlCode = useStreamingHighlightCode(code, streaming);
-	const html = useHighlighted(hlCode, lang);
+	// diff 逐行自己上色，不再整段高亮一遍
+	const html = useHighlighted(diff ? "" : hlCode, diff ? null : lang);
 	const showHtml = html !== null && hlCode === code;
 	const self = useRef<HTMLDivElement | null>(null);
 	const ctxRef = useContextTarget<HTMLDivElement>({
@@ -552,8 +562,17 @@ export const CodeBlock = memo(function CodeBlock({
 		},
 		[ctxRef],
 	);
+	const lineCount = useMemo(() => countLines(code), [code]);
+	// 长代码默认收起到 FOLD_LINES 行（流式中不收，免得正在写的内容被折走）
+	const foldable = !streaming && lineCount > FOLD_LINES;
+	const [open, setOpen] = useState(false);
+	const folded = foldable && !open;
 	return (
-		<div ref={setRef} className="md-code focus-inset group">
+		<div
+			ref={setRef}
+			className="md-code focus-inset group"
+			data-folded={folded ? "" : undefined}
+		>
 			<div className="md-code-bar" data-ctx-touch="">
 				{title ? (
 					<span className="md-code-title" title={title}>
@@ -566,16 +585,74 @@ export const CodeBlock = memo(function CodeBlock({
 				<CopyButton text={code} />
 			</div>
 			<pre>
-				{showHtml ? (
+				{diff ? (
+					<DiffLines code={code} />
+				) : showHtml ? (
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js 输出已转义
 					<code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
 				) : (
 					<code>{code}</code>
 				)}
 			</pre>
+			{foldable && (
+				<button
+					type="button"
+					className="md-code-fold"
+					aria-expanded={open}
+					onClick={() => setOpen((v) => !v)}
+				>
+					<Icon
+						name={open ? "chevronUp" : "chevronDown"}
+						size={13}
+						aria-hidden
+					/>
+					{open
+						? i18n.t("markdown.collapseCode")
+						: i18n.t("markdown.expandCode", { count: lineCount })}
+				</button>
+			)}
 		</div>
 	);
 });
+
+/** 超过这么多行的代码块默认收起。 */
+const FOLD_LINES = 24;
+
+function countLines(code: string): number {
+	let n = 1;
+	for (let i = code.indexOf("\n"); i !== -1; i = code.indexOf("\n", i + 1)) n++;
+	return n;
+}
+
+/** diff 行的种类（同 Core diff 围栏）：文件头、hunk 头、增、删、其余为上下文。 */
+function diffKind(line: string): string | undefined {
+	if (
+		/^(?:diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename)/.test(
+			line,
+		)
+	)
+		return "header";
+	if (line.startsWith("@@")) return "hunk";
+	if (line.startsWith("+")) return "add";
+	if (line.startsWith("-")) return "del";
+	return undefined;
+}
+
+/** diff 围栏逐行渲染：增删行整行底色，hunk 头与文件头淡色。不走 highlight.js（它只给文字上色）。 */
+function DiffLines({ code }: { code: string }): ReactNode {
+	const lines = useMemo(() => code.split("\n"), [code]);
+	return (
+		<code className="md-diff">
+			{lines.map((line, i) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: 行按源码顺序，流式中只在末尾追加
+				<span key={i} className="md-diff-line" data-diff={diffKind(line)}>
+					{line}
+					{"\n"}
+				</span>
+			))}
+		</code>
+	);
+}
 
 const MarkdownRenderContext = createContext({
 	streaming: false,
@@ -593,20 +670,12 @@ const DIFF_PLUS_RE = /^\+\+\+ (?:b\/)?([^\t\n]+)/m;
  *（同 Core 的 diff 围栏，`/dev/null` 不算）。
  */
 function codeTitle(
-	node: unknown,
+	meta: string | undefined,
 	lang: string | undefined,
 	text: string,
 ): string | undefined {
-	if (node && typeof node === "object" && "data" in node) {
-		const data = node.data;
-		const meta =
-			data && typeof data === "object" && "meta" in data
-				? data.meta
-				: undefined;
-		const word =
-			typeof meta === "string" ? meta.trim().split(/\s+/)[0] : undefined;
-		if (word) return word;
-	}
+	const word = meta?.trim().split(/\s+/)[0];
+	if (word) return word;
 	if (lang !== "diff" && lang !== "patch") return undefined;
 	const path = DIFF_PLUS_RE.exec(text)?.[1]?.trim();
 	return path && path !== "/dev/null" ? path : undefined;
@@ -638,7 +707,7 @@ function MdCode({
 			code={text}
 			lang={lang}
 			streaming={streaming}
-			title={codeTitle(rest.node, lang, text)}
+			title={codeTitle(attr(rest, "data-meta"), lang, text)}
 		/>
 	);
 }
@@ -690,6 +759,7 @@ function MdOl({ start, children }: ComponentProps<"ol">): ReactNode {
 
 /** 单一稳定组件映射：流式结束时 streaming 从 true 切到 false 不再卸载重建所有代码块、表格与有序列表。 */
 const MARKDOWN_COMPONENTS: Components = {
+	...HEADINGS,
 	pre: MdPre,
 	code: MdCode,
 	a: MdLink,
@@ -814,6 +884,14 @@ export function splitMarkdownBlocks(source: string): string[] {
 	return blocks;
 }
 
+/** 脚注区的标题（读屏）与返回链接的说明：随界面语言，缺省是英文。 */
+function footnoteOptions() {
+	return {
+		footnoteLabel: i18n.t("markdown.footnotes"),
+		footnoteBackLabel: i18n.t("markdown.footnoteBack"),
+	};
+}
+
 const MemoMarkdownChunk = memo(function MemoMarkdownChunk({
 	source,
 	remarkPlugins,
@@ -834,6 +912,7 @@ const MemoMarkdownChunk = memo(function MemoMarkdownChunk({
 				<ReactMarkdown
 					remarkPlugins={remarkPlugins}
 					rehypePlugins={rehypePlugins}
+					remarkRehypeOptions={footnoteOptions()}
 					components={MARKDOWN_COMPONENTS}
 					urlTransform={urlTransform}
 				>
@@ -992,6 +1071,27 @@ function MdLink({
 	const rel = useContext(RelativeUrlContext);
 	const embeds = useContext(EmbedContext);
 	const live = useContext(ChunkLiveContext);
+	// 页内锚点（脚注、标题锚点）：在这一篇正文里找目标滚过去，不开新窗口。同一页有多篇正文（转录）时 id 可能重复，按正文找
+	if (href?.startsWith("#"))
+		return (
+			<a
+				{...rest}
+				href={href}
+				onClick={(e) => {
+					const root = e.currentTarget.closest(".md");
+					// 清洗给 id 加了 `user-content-` 前缀（防 DOM clobbering），作者写的 `#标题` 两种都认
+					const id = decodeURIComponent(href.slice(1));
+					const target =
+						root?.querySelector(`[id="${CSS.escape(id)}"]`) ??
+						root?.querySelector(`[id="user-content-${CSS.escape(id)}"]`);
+					if (!target) return;
+					e.preventDefault();
+					target.scrollIntoView({ block: "start", behavior: "smooth" });
+				}}
+			>
+				{children}
+			</a>
+		);
 	const to = rel && href && isRelativeUrl(href) ? rel.link(href) : null;
 	if (to !== null) return <Link to={to}>{children}</Link>;
 	// 事项链接（M49，Bot 写的 `[#12 标题](/items/12)`）站内打开；仓库文档（有 relativeTo）里 `/items/…` 是仓库路径，不算
@@ -1167,7 +1267,8 @@ export const Markdown = memo(function Markdown({
 			remarkCjkFriendly,
 			remarkCjkFriendlyGfmStrikethrough,
 			remarkOrynBlocks,
-			...(document ? [] : [remarkBreaks]),
+			// 文档（README、文件预览）标题带锚点，同 GitHub；聊天正文不需要
+			...(document ? [remarkHeadingIds] : [remarkBreaks]),
 			...(math?.remark ?? []),
 		];
 		if (hasEmbeds) list.push(remarkRefs, remarkEmbeds);

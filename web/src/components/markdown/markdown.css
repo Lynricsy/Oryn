@@ -66,7 +66,9 @@
 .md h1,
 .md h2,
 .md h3,
-.md h4 {
+.md h4,
+.md h5,
+.md h6 {
 	font-weight: 640;
 	line-height: 1.3;
 	letter-spacing: -0.01em;
@@ -81,6 +83,40 @@
 .md h3 {
 	font-size: 1.06em;
 }
+.md h4 {
+	font-size: 1em;
+}
+/* h5 / h6：小一号，淡色，h6 再降一档，层级仍分得开 */
+.md h5 {
+	font-size: 0.93em;
+	color: var(--text-muted);
+}
+.md h6 {
+	font-size: 0.88em;
+	font-weight: 600;
+	color: var(--text-faint);
+}
+/* 文档标题锚点：悬停标题时左侧露出 `#`，跳转后标题不贴顶 */
+.md-heading {
+	position: relative;
+	scroll-margin-top: 1.5em;
+}
+.md .md-anchor {
+	position: absolute;
+	right: 100%;
+	padding-right: 0.3em;
+	color: var(--text-ghost);
+	font-weight: 500;
+	text-decoration: none;
+	opacity: 0;
+	transition: opacity 150ms var(--ease);
+}
+.md-heading:hover > .md-anchor {
+	opacity: 1;
+}
+.md .md-anchor:hover {
+	color: var(--brand);
+}
 /* 内嵌引用（`[data-embed-ref]` 及其中的动作，M51）与线程 chip 有自己的配色；`:where` 保持特异度不变 */
 .md a:where(:not([data-embed-ref], [data-embed-ref] *, [data-thread-chip])) {
 	color: var(--brand);
@@ -94,10 +130,100 @@
 	):hover {
 	text-decoration-color: currentColor;
 }
+/* 引用：细竖线 + 淡色文字；嵌套的一层比一层淡 */
 .md blockquote {
-	border-left: 3px solid var(--line-strong);
-	padding-left: 0.85em;
+	border-left: 2px solid var(--line-strong);
+	padding: 0.1em 0 0.1em 0.9em;
 	color: var(--text-muted);
+}
+.md blockquote blockquote {
+	border-left-color: var(--line);
+}
+/* 任务列表：自绘方框，完成项划掉并变淡 */
+.md ul.contains-task-list {
+	list-style: none;
+	padding-left: 0.2em;
+}
+.md li.task-list-item {
+	position: relative;
+	padding-left: 1.6em;
+}
+.md li.task-list-item > input[type="checkbox"],
+.md li.task-list-item > p:first-child > input[type="checkbox"] {
+	position: absolute;
+	left: 0;
+	top: calc((1.7em - 15px) / 2);
+	width: 15px;
+	height: 15px;
+	margin: 0;
+	appearance: none;
+	border: 1.5px solid var(--line-strong);
+	border-radius: 4px;
+	background: var(--panel);
+}
+.md li.task-list-item > input[type="checkbox"]:checked,
+.md li.task-list-item > p:first-child > input[type="checkbox"]:checked {
+	border-color: var(--good);
+	background:
+		var(--good)
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+		center / 11px no-repeat;
+}
+.md li.task-list-item:has(> input:checked, > p:first-child > input:checked) {
+	color: var(--text-faint);
+	text-decoration: line-through;
+	text-decoration-color: var(--line-strong);
+}
+/* 键帽与荧光笔 */
+.md kbd {
+	display: inline-block;
+	min-width: 1.6em;
+	padding: 0.05em 0.4em;
+	border: 1px solid var(--line-strong);
+	border-bottom-width: 2px;
+	border-radius: var(--r-xs);
+	background: var(--panel);
+	color: var(--text);
+	font: 0.8em / 1.5 var(--mono);
+	text-align: center;
+	vertical-align: 0.08em;
+}
+.md mark {
+	padding: 0 0.15em;
+	border-radius: 3px;
+	background: color-mix(in oklab, var(--caution) 32%, transparent);
+	color: inherit;
+}
+/* 脚注：引用号上标为主题色小字，脚注区一道细线隔开、字号小一号 */
+.md sup > a[data-footnote-ref] {
+	padding: 0 0.15em;
+	font-size: 0.85em;
+	font-variant-numeric: tabular-nums;
+	text-decoration: none;
+}
+.md sup > a[data-footnote-ref]::before {
+	content: "[";
+}
+.md sup > a[data-footnote-ref]::after {
+	content: "]";
+}
+.md section.footnotes {
+	margin-top: 1.4em;
+	padding-top: 0.6em;
+	border-top: 1px solid var(--line);
+	color: var(--text-muted);
+	font-size: 0.88em;
+}
+.md section.footnotes .sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.md a[data-footnote-backref] {
+	text-decoration: none;
 }
 .md hr {
 	border: 0;
@@ -239,6 +365,8 @@
 .md td {
 	padding: 8px 14px;
 	vertical-align: top;
+	/* 数字列右对齐（`lib/markdown/tidy.ts`）后位数对齐 */
+	font-variant-numeric: tabular-nums;
 }
 /*
  * 窄屏上自动表格布局会把中文列挤到一字一行（「服/务/端/重/启」）：表格单元格的 min-width / max-width 浏览器不认，
@@ -342,6 +470,59 @@
 	font-family: var(--mono);
 	font-size: 12.5px;
 	line-height: 1.6;
+}
+/* 长代码收起：只露前 24 行（12.5px × 1.6），底部渐隐，展开按钮压在渐隐上 */
+.md-code[data-folded] pre {
+	max-height: calc(24 * 1.6 * 12.5px + 10px);
+	overflow-y: hidden;
+	mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+.md-code-fold {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35em;
+	height: 30px;
+	border: 0;
+	border-top: 1px solid var(--line);
+	background: none;
+	color: var(--text-muted);
+	font: 560 12px / 1 var(--sans);
+	cursor: pointer;
+}
+.md-code-fold:hover {
+	color: var(--text);
+	background: var(--hover);
+}
+.md-code-fold:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+/* diff：增删行整行底色（伸到左右内边距），hunk 头主题色、文件头淡色 */
+.md-diff {
+	display: block;
+	min-width: max-content;
+}
+.md-diff-line {
+	display: block;
+	margin: 0 -12px;
+	padding: 0 12px;
+}
+.md-diff-line[data-diff="add"] {
+	background: color-mix(in oklab, var(--good) 14%, transparent);
+	color: var(--good-ink);
+}
+.md-diff-line[data-diff="del"] {
+	background: color-mix(in oklab, var(--bad) 13%, transparent);
+	color: color-mix(in oklab, var(--bad) 80%, var(--text));
+}
+.md-diff-line[data-diff="hunk"] {
+	color: var(--accent-ink);
+}
+.md-diff-line[data-diff="header"] {
+	color: var(--text-faint);
+	font-weight: 600;
 }
 .md-mermaid {
 	margin: 0.6em 0;

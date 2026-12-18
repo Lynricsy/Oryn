@@ -208,6 +208,7 @@ function inlines(
 			// 富块的行内部分（数字卡片的数值与说明、[INFERENCE] 标签）照文字导出
 			case "orynStat":
 			case "orynTag":
+			case "orynInline":
 				out.push(...inlines(n.children, marks, w));
 				break;
 			case "imageReference": {

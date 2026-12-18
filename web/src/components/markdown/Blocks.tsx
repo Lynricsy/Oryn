@@ -251,6 +251,56 @@ function Panel({
 	);
 }
 
+type HeadingProps = ComponentProps<"h1"> & { node?: unknown };
+
+/**
+ * 文档里带锚点 id 的标题：悬停时左侧露出 `#`，指向本节（锚点由 Markdown 的链接组件在正文内滚动）。
+ * `#` 是给鼠标的捷径：不进可访问名、不进 Tab 顺序，读屏照旧按标题导航。脚注区的隐藏标题（`sr-only`）不加。
+ */
+function heading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+	return function MdHeading({
+		node: _node,
+		id,
+		className,
+		children,
+		...rest
+	}: HeadingProps): ReactNode {
+		const { t } = useTranslation();
+		if (!id || className?.includes("sr-only"))
+			return (
+				<Tag {...rest} id={id} className={className}>
+					{children}
+				</Tag>
+			);
+		// 清洗加的 `user-content-` 前缀不进地址（同 GitHub）
+		const slug = id.replace(/^user-content-/, "");
+		return (
+			<Tag {...rest} id={id} className="md-heading">
+				{/* biome-ignore lint/a11y/useAnchorContent: 鼠标捷径，有意不进标题的可访问名（读屏按标题导航） */}
+				<a
+					className="md-anchor"
+					href={`#${slug}`}
+					title={t("markdown.anchor")}
+					aria-hidden
+					tabIndex={-1}
+				>
+					#
+				</a>
+				{children}
+			</Tag>
+		);
+	};
+}
+
+export const HEADINGS = {
+	h1: heading("h1"),
+	h2: heading("h2"),
+	h3: heading("h3"),
+	h4: heading("h4"),
+	h5: heading("h5"),
+	h6: heading("h6"),
+};
+
 /** 行内标签 `[INFERENCE]`。 */
 export function InlineTag({ name }: { name: string }): ReactNode {
 	const { t } = useTranslation();
