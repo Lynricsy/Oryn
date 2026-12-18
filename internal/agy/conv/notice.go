@@ -57,14 +57,14 @@ var kindSpec = map[ErrorKind]struct {
 	account    agyapi.AccountState
 	message    string
 }{
-	KindLogin:          {http.StatusUnauthorized, "authentication_error", "antigravity_login_required", 0, agyapi.AccountReauth, "Antigravity 没有登录或登录已过期，请到「设置 → Antigravity」重新登录"},
-	KindVerification:   {http.StatusForbidden, "permission_error", "antigravity_verification_required", 0, agyapi.AccountVerification, "Google 要求先验证这个 Antigravity 账号，请到「设置 → Antigravity」按提示完成验证"},
-	KindSuspended:      {http.StatusForbidden, "permission_error", "antigravity_suspended", 0, agyapi.AccountSuspended, "这个账号的 Antigravity 访问已被 Google 停用（违反服务条款），重新登录前不再使用；详见「设置 → Antigravity」"},
-	KindQuota:          {http.StatusTooManyRequests, "insufficient_quota", "insufficient_quota", 0, "", "Antigravity 额度已用完（quota reached），可在「设置 → Antigravity」查看额度与重置时间"},
+	KindLogin:          {http.StatusUnauthorized, "authentication_error", "antigravity_login_required", 0, agyapi.AccountReauth, "Antigravity 没有登录或登录已过期，请到「设置 → 供应商登录 → Antigravity」重新登录"},
+	KindVerification:   {http.StatusForbidden, "permission_error", "antigravity_verification_required", 0, agyapi.AccountVerification, "Google 要求先验证这个 Antigravity 账号，请到「设置 → 供应商登录 → Antigravity」按提示完成验证"},
+	KindSuspended:      {http.StatusForbidden, "permission_error", "antigravity_suspended", 0, agyapi.AccountSuspended, "这个账号的 Antigravity 访问已被 Google 停用（违反服务条款），重新登录前不再使用；详见「设置 → 供应商登录 → Antigravity」"},
+	KindQuota:          {http.StatusTooManyRequests, "insufficient_quota", "insufficient_quota", 0, "", "Antigravity 额度已用完（quota reached），可在「设置 → 供应商登录 → Antigravity」查看额度与重置时间"},
 	KindRateLimit:      {http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", 0, "", "Antigravity 上游暂时无法处理这次请求（RESOURCE_EXHAUSTED），稍后重试"},
-	KindPromptRejected: {http.StatusBadRequest, "invalid_request_error", "antigravity_prompt_rejected", 0, "", "Antigravity 拒绝了这段提示词（额度仍有余量），可在「设置 → Antigravity」追加改写规则"},
+	KindPromptRejected: {http.StatusBadRequest, "invalid_request_error", "antigravity_prompt_rejected", 0, "", "Antigravity 拒绝了这段提示词（额度仍有余量），可在「设置 → 供应商登录 → Antigravity」追加改写规则"},
 	KindOverloaded:     {http.StatusServiceUnavailable, "server_error", "overloaded", 60, "", "Antigravity 上游繁忙（overloaded），稍后重试"},
-	KindUpstream:       {http.StatusBadGateway, "server_error", "upstream_unavailable", 0, "", "Antigravity 暂时不可用，诊断信息见「设置 → Antigravity」"},
+	KindUpstream:       {http.StatusBadGateway, "server_error", "upstream_unavailable", 0, "", "Antigravity 暂时不可用，诊断信息见「设置 → 供应商登录 → Antigravity」"},
 	KindConcurrency:    {http.StatusTooManyRequests, "rate_limit_error", "concurrent_limit", 5, "", "Antigravity 同时进行的会话已满（concurrent limit reached），稍后重试"},
 	KindContext:        {http.StatusBadRequest, "invalid_request_error", "context_length_exceeded", 0, "", "这次输入超出了 Antigravity 能接受的长度（context length exceeded）"},
 }

@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,8 @@ type Config struct {
 	AgentsRun func(ctx context.Context, dir string) error
 	// Builtins 返回控制面内置的模型 provider（M50），渲染 models.yml 时注入；nil = 没有。
 	Builtins func() []agentcfg.BuiltinProvider
+	// ProviderHandler 查询托管登录的网关，目录代理只放行模型发现。
+	ProviderHandler func(string) http.Handler
 }
 
 // builtins 返回当前的内置 provider。
@@ -374,7 +377,7 @@ func (c *Catalog) fetch(ctx context.Context, files map[string][]byte) (Result, e
 		_ = ln.Close()
 		return Result{}, err
 	}
-	srv := serveEgress(ln, c.res, rendered.Routes)
+	srv := serveEgress(ln, c.res, rendered.Routes, c.cfg.ProviderHandler)
 	defer func() { _ = srv.Close() }()
 	for p, b := range rendered.Files {
 		if err := os.WriteFile(filepath.Join(AgentDir(tmp), filepath.FromSlash(p)), b, 0o600); err != nil {

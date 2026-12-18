@@ -201,6 +201,60 @@ func TestEgressDuringRun(t *testing.T) {
 	assert.Error(t, err, "运行结束后代理已关闭")
 }
 
+// 模型目录不要求数据同意，只能查询目录，不能借它调用付费模型或 Stencil 辅助服务。
+func TestManagedProviderDiscoveryOnly(t *testing.T) {
+	var calls atomic.Int32
+	c := New(Config{
+		Builtins: func() []agentcfg.BuiltinProvider {
+			return []agentcfg.BuiltinProvider{{Key: "stencil", Node: map[string]any{"transport": "pi-native", "apiKey": "oryn-managed-stencil"}}}
+		},
+		ProviderHandler: func(key string) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				assert.Equal(t, "stencil", key)
+				assert.Equal(t, "/v1/pi/models", r.URL.Path)
+				w.WriteHeader(http.StatusOK)
+			})
+		},
+		Run: func(ctx context.Context, home string) ([]byte, []byte, error) {
+			b, err := os.ReadFile(filepath.Join(AgentDir(home), agentcfg.ModelsFile))
+			if err != nil {
+				return nil, nil, err
+			}
+			var doc struct {
+				Providers map[string]map[string]string `yaml:"providers"`
+			}
+			if err := yaml.Unmarshal(b, &doc); err != nil {
+				return nil, nil, err
+			}
+			for _, tc := range []struct {
+				method, path string
+				want         int
+			}{
+				{"GET", "/v1/pi/models", http.StatusOK},
+				{"POST", "/v1/pi/models", http.StatusForbidden},
+				{"POST", "/v1/search", http.StatusForbidden},
+				{"GET", "/v1/tunnel", http.StatusForbidden},
+			} {
+				req, err := http.NewRequestWithContext(ctx, tc.method, doc.Providers["stencil"]["baseUrl"]+tc.path, nil)
+				if err != nil {
+					return nil, nil, err
+				}
+				res, err := http.DefaultClient.Do(req)
+				if err != nil {
+					return nil, nil, err
+				}
+				_ = res.Body.Close()
+				assert.Equal(t, tc.want, res.StatusCode, "%s %s", tc.method, tc.path)
+			}
+			return []byte(fakeOutput), nil, nil
+		},
+	}, newHome(t), nil)
+	_, err := c.Get(t.Context(), false)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
 func TestCacheKeyFollowsConfig(t *testing.T) {
 	h := newHome(t)
 	writeFile(t, h, agentcfg.ModelsFile, "providers:\n  custom:\n    baseUrl: https://a.example.com/v1\n    apiKey: KEY_A\n")

@@ -351,6 +351,14 @@ type Antigravity interface {
 // SetAntigravity 设置内置模型网关（M50）；须在服务对外可用之前调用。
 func (s *Service) SetAntigravity(a Antigravity) { s.antigravity = a }
 
+// SetProviderHandler 设置托管登录的模型网关查询函数，须在服务对外可用之前调用。
+func (s *Service) SetProviderHandler(f func(string) http.Handler) { s.providerHandler = f }
+
+// ProviderHandler 实现 egress.ProviderLookup。
+func (r egressResolver) ProviderHandler(key string) http.Handler {
+	return r.s.providerHandler.ProviderHandler(key)
+}
+
 // forgetAntigravity 在 orb（含 Runner 的 orb）删除后通知网关清掉它名下的会话；没有网关时不做事。
 func (s *Service) forgetAntigravity(orbID string) {
 	if s.antigravity != nil {

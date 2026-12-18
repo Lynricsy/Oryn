@@ -216,6 +216,41 @@ func TestAgentStartLanguageEnv(t *testing.T) {
 	assert.Equal(t, "en", env["ORYN_LANGUAGE"])
 }
 
+func TestManagedStencilAgentEnv(t *testing.T) {
+	rt, cp, _, _ := startCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	base := "http://" + rt.EgressAddr() + "/llm/stencil"
+	coord := apigen.AgentProfileCoordinator
+	prompt := "First line\nSecond line"
+	p := apigen.LinkCtlAgentStartParams{ThreadID: thread1, Profile: &coord, SystemPrompt: &prompt}
+	for _, tc := range []struct {
+		name, key string
+		want      bool
+	}{
+		{"托管", "oryn-managed-stencil", true},
+		{"自定义同名路由", "CUSTOM_KEY", false},
+		{"重新登录", "oryn-managed-stencil", true},
+		{"退出", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var files []apigen.LinkCtlOmpHomeFile
+			if tc.key != "" {
+				files = append(files, ompFile("models.yml", "providers:\n  stencil:\n    baseUrl: "+base+"\n    apiKey: "+tc.key+"\n    transport: pi-native\n"))
+			}
+			require.NoError(t, cp.call(t, string(apigen.MethodOmpHomeApply), apigen.LinkCtlOmpHomeApplyParams{OmpHome: files}, nil))
+			_, _, env, _, err := rt.coordinatorAgentSpec(p, filepath.Join(rt.home, ".oryn", "threads", thread1))
+			require.NoError(t, err)
+			if tc.want {
+				assert.Equal(t, base, env["STENCIL_CLOUD_URL"])
+				assert.Equal(t, "oryn-managed-stencil", env["STENCIL_API_KEY"])
+			} else {
+				assert.NotContains(t, env, "STENCIL_CLOUD_URL")
+				assert.NotContains(t, env, "STENCIL_API_KEY")
+			}
+		})
+	}
+}
+
 // M33：viewTools 为真时 ORYN_VIEW_TOOLS 指向 orbd 写出的 view-tools.json（内容即 schema.ViewTools）；
 // 为假或省略时没有这个变量，p.Env 里伪造的一律清掉。
 func TestAgentStartViewToolsEnv(t *testing.T) {

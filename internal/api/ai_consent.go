@@ -69,6 +69,7 @@ var providerLabels = map[string]string{
 	"github-copilot":    "GitHub Copilot",
 	"vercel-ai-gateway": "Vercel AI Gateway",
 	"antigravity":       "Antigravity",
+	"stencil":           "Stencil (omp pass)",
 }
 
 // hostLabels 是已知上游主机的显示名（记忆接口等只有地址、没有 provider 键的接收方用）。
@@ -99,7 +100,8 @@ type aiRecipientSources struct {
 	// Web 为真表示全局助手存在且联网开着。
 	Web bool
 	// Antigravity 为真表示 M50 的 Antigravity 网关已启用且账号可用（内置 provider 正被注入 models.yml）。
-	Antigravity bool
+	Antigravity    bool
+	ProviderLogins []string
 }
 
 // deriveAIRecipients 推导会收到主人个人数据做 AI 处理的第三方，按实际出站上游（provider + 主机）逐条列出：
@@ -142,6 +144,12 @@ func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 		prov, inYML := yml[key]
 		if withBase {
 			host := aiconsent.URLHost(prov.BaseURL)
+			if managed := egress.ProviderHost(key); !inYML && managed != "" {
+				if !slices.Contains(src.ProviderLogins, key) {
+					return // 注销后目录缓存里可能还有旧的提供商。
+				}
+				host = managed
+			}
 			if host == "" {
 				host = aiconsent.URLHost(agentcfg.BuiltinBaseURLs[key])
 			}
@@ -162,6 +170,11 @@ func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 	}
 	for key, prov := range yml {
 		addProvider(key, apigen.AiDataPurposeChat, prov.APIKey != "" || prov.BaseURL != "")
+	}
+	for _, key := range src.ProviderLogins {
+		if _, overridden := yml[key]; !overridden {
+			addProvider(key, apigen.AiDataPurposeChat, true)
+		}
 	}
 	for _, key := range src.CatalogProviders {
 		addProvider(key, apigen.AiDataPurposeChat, true)
@@ -327,6 +340,9 @@ func (s *Server) aiRecipientSources(ctx context.Context) (aiRecipientSources, er
 		}
 	}
 	src.Antigravity = s.Antigravity != nil && s.Antigravity.Active != nil && s.Antigravity.Active()
+	if s.ProviderLogins != nil {
+		src.ProviderLogins = s.ProviderLogins.Active()
+	}
 	return src, nil
 }
 

@@ -256,6 +256,15 @@ export function App(): ReactNode {
 							element={<Navigate to="/projects" replace />}
 						/>
 						<Route path="settings" element={<SettingsPage />} />
+						<Route
+							path="settings/antigravity"
+							element={
+								<Navigate
+									to="/settings/provider-logins?provider=antigravity"
+									replace
+								/>
+							}
+						/>
 						{SETTINGS_SECTIONS.map((s) => (
 							<Route
 								key={s}

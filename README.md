@@ -292,6 +292,7 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
 | 让新线程接着上次的经验工作 | [Hindsight 记忆](docs/features.md#hindsight-记忆)按项目隔离，同一项目的线程共享；跨项目经验经你批准才生效。 |
 | 让 PR 的后续进展回到线程 | 连接 GitHub 账号后，页头显示 PR 和 CI 状态，评审、评论与 CI 失败会回到对话。自动化预设包括分诊、PR 评审和发布哨兵。 |
 | 让 Agent 操作远端机器 | 登记 [SSH 主机](docs/features.md#ssh-主机)后，Agent 可以按主机名读写文件、执行命令。私钥留在控制面，网关记录审计日志。 |
+| 使用订阅模型 | 在[供应商登录](docs/features.md#供应商登录)里连接 Stencil（omp pass）、Codex、Claude Code 或 Antigravity，按账号查看配额和重置时间。 |
 
 > [!WARNING]
 > [Antigravity 订阅模型](docs/features.md#antigravity-订阅模型)是可选接入方式。Google 的条款不允许这种用法，账号可能被停用。启用前请先了解风险。

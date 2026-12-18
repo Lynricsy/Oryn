@@ -64,3 +64,27 @@ func TestRenderBuiltins(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, out.Files, ModelsFile)
 }
+
+func TestRenderManagedProviders(t *testing.T) {
+	opts := RenderOptions{EgressAddr: "127.0.0.1:9", NoEnvFallback: true}
+	for _, key := range []string{"stencil", "openai-codex", "anthropic"} {
+		opts.Builtins = append(opts.Builtins, BuiltinProvider{Key: key, Node: map[string]any{
+			"transport": "pi-native", "apiKey": "oryn-managed-" + key,
+		}})
+	}
+	out, err := RenderWith(nil, fakeResolver{}, opts)
+	require.NoError(t, err)
+	p := renderedProviders(t, out.Files[ModelsFile])
+	for _, b := range opts.Builtins {
+		assert.Equal(t, "http://127.0.0.1:9/llm/"+b.Key, p[b.Key]["baseUrl"], "Core 自己拼 /v1/pi/models")
+		assert.Equal(t, egress.Route{Provider: b.Key, Builtin: b.Key}, out.Routes[b.Key])
+	}
+	assert.Empty(t, out.Env)
+	assert.Empty(t, ScreenSecrets(out.Files, nil), "runner 也能收到占位配置")
+
+	out, err = RenderWith(map[string][]byte{ModelsFile: []byte("providers:\n  stencil:\n    baseUrl: https://custom.example/v1\n    apiKey: CUSTOM_KEY\n")}, fakeResolver{}, opts)
+	require.NoError(t, err)
+	p = renderedProviders(t, out.Files[ModelsFile])
+	assert.Equal(t, "CUSTOM_KEY", p["stencil"]["apiKey"])
+	assert.Equal(t, egress.Route{Provider: "stencil", Origin: "https://custom.example"}, out.Routes["stencil"])
+}

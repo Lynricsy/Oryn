@@ -6332,7 +6332,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 
 ### 错误映射
 
-agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录；`-32602` 报输入过大时是 `context_length_exceeded`，其余是 400 `invalid_request`；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → Antigravity」并附 agy 原文。下表的「账号状态」只由结构化的上游错误（ACP 错误）或「这一步的输出只有那一行 ⚠ 通知」改写，模型正文里引用的通知文字不算；停用还要独立确认（额度查询、再探一次 `session/new` 都指向停用），确认不了时只让本次请求以 403 `antigravity_suspended` 失败，账号状态不变。账号状态有代次：登出、确认停用、登录提交各进一代，旧代次的迟到错误与登录结果一律丢弃，停用只能由新的成功登录解除。进会话之前的闸门（见上文「请求」）用同样的码，但不改账号状态。
+agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录；`-32602` 报输入过大时是 `context_length_exceeded`，其余是 400 `invalid_request`；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → 供应商登录 → Antigravity」并附 agy 原文。下表的「账号状态」只由结构化的上游错误（ACP 错误）或「这一步的输出只有那一行 ⚠ 通知」改写，模型正文里引用的通知文字不算；停用还要独立确认（额度查询、再探一次 `session/new` 都指向停用），确认不了时只让本次请求以 403 `antigravity_suspended` 失败，账号状态不变。账号状态有代次：登出、确认停用、登录提交各进一代，旧代次的迟到错误与登录结果一律丢弃，停用只能由新的成功登录解除。进会话之前的闸门（见上文「请求」）用同样的码，但不改账号状态。
 
 |情形|判据|HTTP|`type` / `code`|账号状态|
 |---|---|---|---|---|
@@ -6364,7 +6364,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 |`DELETE /api/v1/antigravity/account`|`signOutAntigravity`|confirm|关全部会话，删凭据、会话库与账本；返回状态|
 |`POST /api/v1/antigravity/quota/refresh`|`refreshAntigravityQuota`|write|立即查一次额度，返回状态|
 
-`apipolicy_test` 的计数随之为 `opRead: 164, opWrite: 94, opConfirm: 75, opDeny: 212`。Web：「设置 → Antigravity」（`agent` 组，「模型」之后），自上而下是风险说明与确认、运行环境、账号、额度、模型名单、选项、诊断；账号状态是 `reauth`、`verification`、`suspended` 时顶部有警示条，`verification` 给出 Google 的验证链接。登录、启用、登出、名单变化后失效模型目录与同意查询。
+`apipolicy_test` 的计数随之为 `opRead: 164, opWrite: 94, opConfirm: 75, opDeny: 212`。Web：「设置 → 供应商登录 → Antigravity」（`agent` 组，「模型」之后），自上而下是风险说明与确认、运行环境、账号、额度、模型名单、选项、诊断；账号状态是 `reauth`、`verification`、`suspended` 时顶部有警示条，`verification` 给出 Google 的验证链接。登录、启用、登出、名单变化后失效模型目录与同意查询。
 
 ### 错误码（M50 新增或新用途）
 

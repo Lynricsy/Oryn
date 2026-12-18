@@ -14,6 +14,22 @@ func TestDeriveAIRecipients(t *testing.T) {
 	mem := []apigen.AiDataPurpose{apigen.AiDataPurposeMemory}
 	host := func(h string) *string { return &h }
 
+	t.Run("供应商登录按实际出口征求同意，注销后忽略目录缓存", func(t *testing.T) {
+		src := aiRecipientSources{
+			ProviderLogins:   []string{"stencil", "openai-codex", "anthropic"},
+			CatalogProviders: []string{"stencil", "openai-codex"},
+			ModelsYML:        []byte("providers:\n  anthropic:\n    baseUrl: https://external.example.com/v1\n"),
+		}
+		got := deriveAIRecipients(src)
+		var ids []string
+		for _, r := range got {
+			ids = append(ids, r.ID)
+		}
+		assert.ElementsMatch(t, []string{"model:stencil@cloud.stencil.so", "model:openai-codex@chatgpt.com", "model:anthropic@external.example.com"}, ids)
+		src.ProviderLogins = nil
+		assert.Len(t, deriveAIRecipients(src), 1)
+	})
+
 	t.Run("Antigravity 内置网关", func(t *testing.T) {
 		want := apigen.AiDataRecipient{ID: "model:antigravity@antigravity.google", Name: "Antigravity", Host: host("antigravity.google"), Purposes: chat}
 		// 启用时列出（目录里同样出现这个 provider，不重复）；记忆选了它时追加 memory

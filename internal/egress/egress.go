@@ -63,8 +63,7 @@ type Route struct {
 	SecretIDs []string `json:"secretIds"`
 	// HostBoundIDs 是 provider 子树里引用的其它密钥：只有 hosts 非空且与上游主机匹配时才可注入。
 	HostBoundIDs []string `json:"hostBoundIds,omitempty"`
-	// Builtin 非空时是控制面进程内的模型网关（M50，如 BuiltinAntigravity）：没有 Origin，不转发、不注入密钥，
-	// 请求去掉 /llm/<键> 前缀后交给 Resolver 的 AntigravityLookup。
+	// Builtin 非空时交给控制面进程内的模型网关：没有 Origin，出站代理只校验同意并去掉 /llm/<键> 前缀。
 	Builtin string `json:"builtin,omitempty"`
 }
 
@@ -73,6 +72,35 @@ const BuiltinAntigravity = "antigravity"
 
 // AntigravityRecipientHost 是 Antigravity 网关在 AI 数据同意里的接收方主机（aiconsent.ModelRecipient）。
 const AntigravityRecipientHost = "antigravity.google"
+
+// ProviderHost 返回托管登录在 AI 数据同意里的接收方主机，未支持的 provider 返回空串。
+func ProviderHost(key string) string {
+	switch key {
+	case "stencil":
+		return "cloud.stencil.so"
+	case "openai-codex":
+		return "chatgpt.com"
+	case "anthropic":
+		return "api.anthropic.com"
+	}
+	return ""
+}
+
+// ProviderLookup 按托管登录的 provider 键选择网关，未登录时返回 nil。
+type ProviderLookup interface {
+	ProviderHandler(key string) http.Handler
+}
+
+// ProviderHandlerFunc 将控制面的网关查询函数适配为 ProviderLookup。
+type ProviderHandlerFunc func(string) http.Handler
+
+// ProviderHandler 在未设置网关时按未登录处理。
+func (f ProviderHandlerFunc) ProviderHandler(key string) http.Handler {
+	if f == nil {
+		return nil
+	}
+	return f(key)
+}
 
 // AntigravityLookup 是可选接口：Resolver 实现它时 Builtin 路由交给返回的网关；没实现或返回 nil 时回 404。
 type AntigravityLookup interface {
@@ -359,7 +387,7 @@ type target struct {
 	// hostedProject 非空时是托管仓库请求（M24 阶段 ③）：不转发，交给 Resolver.HostedGit 在本地服务；hostedEndpoint 是
 	// 相对 <repo>.git/ 的端点。
 	hostedProject, hostedEndpoint string
-	// builtin 非空时是内置模型网关（M50）：不转发，去掉前缀后交给 AntigravityLookup；builtinPath 是 /llm/<键> 之后的路径。
+	// builtin 非空时交给内置模型网关，builtinPath 是 /llm/<键> 之后的路径。
 	builtin, builtinPath string
 	// consent 非空时是被 AI 数据同意拒绝的接收方 id（resolve 回 403）。
 	consent string
@@ -642,12 +670,15 @@ func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request) {
 	gw.ServeHTTP(w, r2)
 }
 
-// serveBuiltin 把 /llm/<内置键>/… 交给控制面进程内的模型网关（M50）：同意已在 resolve 判定；去掉前缀，删掉客户端的
-// Authorization 与 Cookie，把这台 orb 的身份放进 ctx。没有密钥，所以不做占位符替换与响应脱敏。
+// serveBuiltin 在 resolve 判定同意后去掉前缀和客户端凭据，把调用方身份放进 ctx。网关负责自己的上游鉴权与脱敏。
 func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target) {
 	var gw http.Handler
-	if l, ok := h.R.(AntigravityLookup); ok && t.builtin == BuiltinAntigravity {
-		gw = l.Antigravity()
+	if t.builtin == BuiltinAntigravity {
+		if l, ok := h.R.(AntigravityLookup); ok {
+			gw = l.Antigravity()
+		}
+	} else if l, ok := h.R.(ProviderLookup); ok {
+		gw = l.ProviderHandler(t.builtin)
 	}
 	if gw == nil {
 		http.Error(w, "oryn egress: 未知或不允许的路由", http.StatusNotFound)
@@ -658,6 +689,7 @@ func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target)
 	r2.URL.Path, r2.URL.RawPath = t.builtinPath, ""
 	r2.Header.Del("Authorization")
 	r2.Header.Del("Cookie")
+	r2.Header.Del("X-Api-Key")
 	gw.ServeHTTP(w, r2)
 }
 
@@ -689,8 +721,15 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 			return target{}, http.StatusNotFound
 		}
 		if rt.Builtin != "" {
-			// 内置网关（M50）：接收方是网关背后的上游，同意同样在一个字节也没发出之前判定
-			if id, third := aiconsent.ModelRecipient(cmp.Or(rt.Provider, parts[1]), AntigravityRecipientHost); third {
+			// 同意跟实际网关的上游绑定，未知网关不能借别家的同意出站。
+			host := ProviderHost(rt.Builtin)
+			if rt.Builtin == BuiltinAntigravity {
+				host = AntigravityRecipientHost
+			}
+			if host == "" {
+				return target{}, http.StatusNotFound
+			}
+			if id, third := aiconsent.ModelRecipient(rt.Builtin, host); third {
 				if err := h.R.AIConsent(id); err != nil {
 					return target{consent: id}, http.StatusForbidden
 				}
@@ -1093,6 +1132,14 @@ type redactReader struct {
 
 type redactPair struct {
 	value, placeholder []byte
+}
+
+// RedactCredential 将响应流中回显的凭据替换为 [redacted]，包括跨两个读取块的匹配。
+func RedactCredential(body io.ReadCloser, token string) io.ReadCloser {
+	if token == "" {
+		return body
+	}
+	return newRedactReader(body, [][2]string{{token, "[redacted]"}})
 }
 
 func newRedactReader(src io.ReadCloser, pairs [][2]string) *redactReader {

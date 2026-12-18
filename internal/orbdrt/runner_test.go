@@ -1027,6 +1027,34 @@ func TestRunnerEgressAddrRewritesModels(t *testing.T) {
 	assert.Equal(t, "egress GET /llm/anth/v1/messages runner", string(body))
 }
 
+// runner 的监听端口在本机才确定。托管登录覆盖启动环境里散落的地址，自定义配置则保持原样。
+func TestRunnerManagedStencilEnv(t *testing.T) {
+	f := newRunnerHome(t)
+	startRunnerRTPending(t, f, nil)
+	helloOf(t, f.cp)
+	extra := map[string]string{
+		"STENCIL_CLOUD_URL": "https://custom.example", "STENCIL_API_KEY": "custom",
+		"STENCIL_SEARCH_URL": "https://custom.example/search", "STENCIL_SPOTLIGHT_URL": "https://custom.example/rank",
+	}
+	apply := func(key string) map[string]string {
+		t.Helper()
+		models := "providers:\n  stencil:\n    baseUrl: http://" + agentcfg.EgressAddr + "/llm/stencil\n    transport: pi-native\n    apiKey: " + key + "\n"
+		require.NoError(t, f.cp.call(t, string(apigen.MethodOmpHomeApply), apigen.LinkCtlOmpHomeApplyParams{
+			OmpHome: []apigen.LinkCtlOmpHomeFile{ompFile(agentcfg.ModelsFile, models)},
+		}, nil))
+		return f.rt.agentEnv(f.work, thread1, extra)
+	}
+	env := apply("oryn-managed-stencil")
+	assert.Equal(t, "http://"+f.rt.EgressAddr()+"/llm/stencil", env["STENCIL_CLOUD_URL"])
+	assert.Equal(t, "oryn-managed-stencil", env["STENCIL_API_KEY"])
+	assert.NotContains(t, env, "STENCIL_SEARCH_URL")
+	assert.NotContains(t, env, "STENCIL_SPOTLIGHT_URL")
+	env = apply("CUSTOM_KEY")
+	for k, want := range extra {
+		assert.Equal(t, want, env[k], k)
+	}
+}
+
 // runner 的出站地址只能是带端口的回环地址：其余地址启动失败并指明 ORYN_EGRESS_ADDR（在拿实例锁之前）。
 func TestRunnerEgressAddrLoopbackOnly(t *testing.T) {
 	for _, ok := range []string{"127.0.0.1:0", "127.1.2.3:7811", "[::1]:7811"} {

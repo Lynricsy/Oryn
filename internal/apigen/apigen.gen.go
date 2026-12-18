@@ -5033,6 +5033,27 @@ func (e ProviderFsRequestOp) Valid() bool {
 	}
 }
 
+// Defines values for ProviderLoginFlowState.
+const (
+	ProviderLoginComplete ProviderLoginFlowState = "complete"
+	ProviderLoginFailed   ProviderLoginFlowState = "failed"
+	ProviderLoginPending  ProviderLoginFlowState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the ProviderLoginFlowState enum.
+func (e ProviderLoginFlowState) Valid() bool {
+	switch e {
+	case ProviderLoginComplete:
+		return true
+	case ProviderLoginFailed:
+		return true
+	case ProviderLoginPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProxyInUseConflictCode.
 const (
 	ProxyInUseConflictCodeProxyInUse ProxyInUseConflictCode = "proxy_in_use"
@@ -18284,6 +18305,88 @@ type ProviderLiveMetrics struct {
 	SampledOrbs int     `json:"sampledOrbs"`
 }
 
+// ProviderLoginAccount defines model for ProviderLoginAccount.
+type ProviderLoginAccount struct {
+	AccountID *string `json:"accountId,omitempty"`
+
+	// BlockedUntil UTC 毫秒时间戳
+	BlockedUntil *TimestampMs `json:"blockedUntil,omitempty"`
+	Disabled     *bool        `json:"disabled,omitempty"`
+	Email        *string      `json:"email,omitempty"`
+
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt *TimestampMs        `json:"expiresAt,omitempty"`
+	ID        int                 `json:"id"`
+	OrgName   *string             `json:"orgName,omitempty"`
+	Quota     *ProviderLoginQuota `json:"quota,omitempty"`
+	Type      string              `json:"type"`
+}
+
+// ProviderLoginFlow defines model for ProviderLoginFlow.
+type ProviderLoginFlow struct {
+	DeviceCode *string `json:"deviceCode,omitempty"`
+
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt TimestampMs            `json:"expiresAt"`
+	ID        string                 `json:"id"`
+	Provider  string                 `json:"provider"`
+	State     ProviderLoginFlowState `json:"state"`
+	URL       *string                `json:"url,omitempty"`
+}
+
+// ProviderLoginFlowState defines model for ProviderLoginFlow.State.
+type ProviderLoginFlowState string
+
+// ProviderLoginLimit defines model for ProviderLoginLimit.
+type ProviderLoginLimit struct {
+	Label     string   `json:"label"`
+	Limit     *float64 `json:"limit,omitempty"`
+	Remaining *float64 `json:"remaining,omitempty"`
+
+	// ResetsAt UTC 毫秒时间戳
+	ResetsAt     *TimestampMs `json:"resetsAt,omitempty"`
+	Status       *string      `json:"status,omitempty"`
+	Unit         *string      `json:"unit,omitempty"`
+	Used         *float64     `json:"used,omitempty"`
+	UsedFraction *float64     `json:"usedFraction,omitempty"`
+	Window       *string      `json:"window,omitempty"`
+}
+
+// ProviderLoginList defines model for ProviderLoginList.
+type ProviderLoginList struct {
+	Providers []ProviderLoginStatus `json:"providers"`
+}
+
+// ProviderLoginModel defines model for ProviderLoginModel.
+type ProviderLoginModel struct {
+	ContextWindow *int     `json:"contextWindow,omitempty"`
+	ID            string   `json:"id"`
+	Input         []string `json:"input,omitempty"`
+	Kind          string   `json:"kind"`
+	Name          string   `json:"name"`
+}
+
+// ProviderLoginQuota defines model for ProviderLoginQuota.
+type ProviderLoginQuota struct {
+	AvailableResets *int `json:"availableResets,omitempty"`
+
+	// FetchedAt UTC 毫秒时间戳
+	FetchedAt        TimestampMs          `json:"fetchedAt"`
+	Limits           []ProviderLoginLimit `json:"limits"`
+	Plan             *string              `json:"plan,omitempty"`
+	RedeemableResets *int                 `json:"redeemableResets,omitempty"`
+}
+
+// ProviderLoginStatus defines model for ProviderLoginStatus.
+type ProviderLoginStatus struct {
+	Accounts []ProviderLoginAccount `json:"accounts"`
+	Models   []ProviderLoginModel   `json:"models"`
+	Provider string                 `json:"provider"`
+
+	// Shadowed models.yml 中同名配置优先
+	Shadowed bool `json:"shadowed"`
+}
+
 // ProviderOrbCounts 按状态与角色划分的 orb 计数
 type ProviderOrbCounts struct {
 	// Boxes 未删除的 Box 常驻 orb 数
@@ -23418,6 +23521,22 @@ type DeleteProjectSnapshotsParams struct {
 	Type *string `form:"type,omitempty" json:"type,omitempty"`
 }
 
+// BeginProviderLoginJSONBody defines parameters for BeginProviderLogin.
+type BeginProviderLoginJSONBody struct {
+	// Provider stencil、openai-codex、openai-codex-device、anthropic 或 anthropic-long-lived
+	Provider string `json:"provider"`
+}
+
+// SubmitProviderLoginJSONBody defines parameters for SubmitProviderLogin.
+type SubmitProviderLoginJSONBody struct {
+	Code *string `json:"code,omitempty"`
+}
+
+// SetStencilKeyJSONBody defines parameters for SetStencilKey.
+type SetStencilKeyJSONBody struct {
+	APIKey *string `json:"apiKey,omitempty"`
+}
+
 // FinishGitHubOAuthParams defines parameters for FinishGitHubOAuth.
 type FinishGitHubOAuthParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
@@ -24194,6 +24313,15 @@ type UpdateProjectTodoJSONRequestBody = ProjectTodoPatch
 
 // PutProjectWebhookJSONRequestBody defines body for PutProjectWebhook for application/json ContentType.
 type PutProjectWebhookJSONRequestBody = ProjectWebhookInput
+
+// BeginProviderLoginJSONRequestBody defines body for BeginProviderLogin for application/json ContentType.
+type BeginProviderLoginJSONRequestBody BeginProviderLoginJSONBody
+
+// SubmitProviderLoginJSONRequestBody defines body for SubmitProviderLogin for application/json ContentType.
+type SubmitProviderLoginJSONRequestBody SubmitProviderLoginJSONBody
+
+// SetStencilKeyJSONRequestBody defines body for SetStencilKey for application/json ContentType.
+type SetStencilKeyJSONRequestBody SetStencilKeyJSONBody
 
 // CreateProviderJSONRequestBody defines body for CreateProvider for application/json ContentType.
 type CreateProviderJSONRequestBody = ProviderCreateRequest
@@ -28745,6 +28873,30 @@ type ServerInterface interface {
 	// PutProjectWebhook 设置托管仓库的推送后 Webhook（M24 阶段 ③；只有主人能改）
 	// (PUT /api/v1/projects/{id}/webhook)
 	PutProjectWebhook(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProviderLogins 主人查看提供商账号、模型与缓存的配额（不含密钥）
+	// (GET /api/v1/provider-logins)
+	GetProviderLogins(w http.ResponseWriter, r *http.Request)
+	// BeginProviderLogin 主人开始一次限时授权
+	// (POST /api/v1/provider-logins/login)
+	BeginProviderLogin(w http.ResponseWriter, r *http.Request)
+	// CancelProviderLogin 主人取消授权
+	// (DELETE /api/v1/provider-logins/login/{id})
+	CancelProviderLogin(w http.ResponseWriter, r *http.Request, id string)
+	// GetProviderLogin 主人查询授权进度
+	// (GET /api/v1/provider-logins/login/{id})
+	GetProviderLogin(w http.ResponseWriter, r *http.Request, id string)
+	// SubmitProviderLogin 主人提交授权结果
+	// (POST /api/v1/provider-logins/login/{id}/code)
+	SubmitProviderLogin(w http.ResponseWriter, r *http.Request, id string)
+	// RefreshProviderLogins 主人请求更新提供商配额
+	// (POST /api/v1/provider-logins/refresh)
+	RefreshProviderLogins(w http.ResponseWriter, r *http.Request)
+	// SetStencilKey 主人保存 Stencil 密钥
+	// (POST /api/v1/provider-logins/stencil/key)
+	SetStencilKey(w http.ResponseWriter, r *http.Request)
+	// DeleteProviderAccount 主人移除控制面保存的一份凭据
+	// (DELETE /api/v1/provider-logins/{provider}/accounts/{id})
+	DeleteProviderAccount(w http.ResponseWriter, r *http.Request, provider string, id int)
 	// ListProviders provider 列表
 	// (GET /api/v1/providers)
 	ListProviders(w http.ResponseWriter, r *http.Request)
@@ -31736,6 +31888,54 @@ func (_ Unimplemented) DeleteProjectWebhook(w http.ResponseWriter, r *http.Reque
 // PutProjectWebhook 设置托管仓库的推送后 Webhook（M24 阶段 ③；只有主人能改）
 // (PUT /api/v1/projects/{id}/webhook)
 func (_ Unimplemented) PutProjectWebhook(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProviderLogins 主人查看提供商账号、模型与缓存的配额（不含密钥）
+// (GET /api/v1/provider-logins)
+func (_ Unimplemented) GetProviderLogins(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BeginProviderLogin 主人开始一次限时授权
+// (POST /api/v1/provider-logins/login)
+func (_ Unimplemented) BeginProviderLogin(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelProviderLogin 主人取消授权
+// (DELETE /api/v1/provider-logins/login/{id})
+func (_ Unimplemented) CancelProviderLogin(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProviderLogin 主人查询授权进度
+// (GET /api/v1/provider-logins/login/{id})
+func (_ Unimplemented) GetProviderLogin(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SubmitProviderLogin 主人提交授权结果
+// (POST /api/v1/provider-logins/login/{id}/code)
+func (_ Unimplemented) SubmitProviderLogin(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RefreshProviderLogins 主人请求更新提供商配额
+// (POST /api/v1/provider-logins/refresh)
+func (_ Unimplemented) RefreshProviderLogins(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetStencilKey 主人保存 Stencil 密钥
+// (POST /api/v1/provider-logins/stencil/key)
+func (_ Unimplemented) SetStencilKey(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteProviderAccount 主人移除控制面保存的一份凭据
+// (DELETE /api/v1/provider-logins/{provider}/accounts/{id})
+func (_ Unimplemented) DeleteProviderAccount(w http.ResponseWriter, r *http.Request, provider string, id int) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -44603,6 +44803,175 @@ func (siw *ServerInterfaceWrapper) PutProjectWebhook(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetProviderLogins operation middleware
+func (siw *ServerInterfaceWrapper) GetProviderLogins(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProviderLogins(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginProviderLogin operation middleware
+func (siw *ServerInterfaceWrapper) BeginProviderLogin(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginProviderLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelProviderLogin operation middleware
+func (siw *ServerInterfaceWrapper) CancelProviderLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelProviderLogin(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProviderLogin operation middleware
+func (siw *ServerInterfaceWrapper) GetProviderLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProviderLogin(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitProviderLogin operation middleware
+func (siw *ServerInterfaceWrapper) SubmitProviderLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitProviderLogin(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshProviderLogins operation middleware
+func (siw *ServerInterfaceWrapper) RefreshProviderLogins(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshProviderLogins(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetStencilKey operation middleware
+func (siw *ServerInterfaceWrapper) SetStencilKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetStencilKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteProviderAccount operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProviderAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProviderAccount(w, r, provider, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProviders operation middleware
 func (siw *ServerInterfaceWrapper) ListProviders(w http.ResponseWriter, r *http.Request) {
 
@@ -50753,6 +51122,30 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/mcp/oauth/{key}/client", wrapper.PutMcpOAuthClient)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/provider-logins", wrapper.GetProviderLogins)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/provider-logins/refresh", wrapper.RefreshProviderLogins)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/provider-logins/login", wrapper.BeginProviderLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/provider-logins/login/{id}", wrapper.CancelProviderLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/provider-logins/login/{id}", wrapper.GetProviderLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/provider-logins/login/{id}/code", wrapper.SubmitProviderLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/provider-logins/{provider}/accounts/{id}", wrapper.DeleteProviderAccount)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/provider-logins/stencil/key", wrapper.SetStencilKey)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/antigravity", wrapper.GetAntigravity)

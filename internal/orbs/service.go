@@ -225,6 +225,8 @@ type Service struct {
 	aiConsent aiconsent.Checker
 	// antigravity 是 M50 内置模型网关（SetAntigravity 在服务对外可用之前设置；nil = 内置路由一律 404）。
 	antigravity Antigravity
+	// providerHandler 按托管登录 provider 选择网关，启动时设置。
+	providerHandler egress.ProviderHandlerFunc
 	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
 	mcpTools *MCPToolCache
 	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。

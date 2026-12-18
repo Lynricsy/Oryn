@@ -71,8 +71,9 @@ type Config struct {
 	// 必须在 ctx 结束时尽快返回，返回前不再写 stdout。nil = 以从零构造的环境变量运行 OmpPath（测试可替换）。
 	Run func(ctx context.Context, home string, stdin io.Reader, stdout io.Writer) error
 	// Builtins 返回控制面内置的模型 provider（M50），渲染 models.yml 时注入；Antigravity 返回内置网关。nil = 没有。
-	Builtins    func() []agentcfg.BuiltinProvider
-	Antigravity func() http.Handler
+	Builtins        func() []agentcfg.BuiltinProvider
+	Antigravity     func() http.Handler
+	ProviderHandler func(string) http.Handler
 }
 
 // Sampler 执行页面的问题，并发安全。
@@ -179,7 +180,10 @@ func (s *Sampler) serveConfig(home string) (*http.Server, error) {
 		return nil, err
 	}
 	srv := &http.Server{
-		Handler:           egress.NewHandler(egressID, policyResolver{resolver: s.res, routes: rendered.Routes, consent: s.cfg.Consent, agy: s.cfg.Antigravity}),
+		Handler: egress.NewHandler(egressID, policyResolver{
+			resolver: s.res, routes: rendered.Routes, consent: s.cfg.Consent,
+			agy: s.cfg.Antigravity, ProviderHandlerFunc: s.cfg.ProviderHandler,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -220,9 +224,10 @@ type policyResolver struct {
 	egress.NoMemory     // 没有记忆通道
 	egress.NoMCPAuth    // 没有 MCP 路由
 	egress.NoHostedGit  // 没有托管仓库通道
-	routes              map[string]egress.Route
-	consent             aiconsent.Checker
-	agy                 func() http.Handler
+	egress.ProviderHandlerFunc
+	routes  map[string]egress.Route
+	consent aiconsent.Checker
+	agy     func() http.Handler
 }
 
 // Antigravity 实现 egress.AntigravityLookup（M50）。

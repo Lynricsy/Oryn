@@ -5615,6 +5615,123 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/McpOAuthServer' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins:
+    get:
+      tags: [settings]
+      operationId: getProviderLogins
+      summary: 主人查看提供商账号、模型与缓存的配额（不含密钥）
+      responses:
+        '200':
+          description: 登录状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderLoginList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins/refresh:
+    post:
+      tags: [settings]
+      operationId: refreshProviderLogins
+      summary: 主人请求更新提供商配额
+      responses:
+        '200':
+          description: 登录状态与最近取得的配额
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderLoginList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins/login:
+    post:
+      tags: [settings]
+      operationId: beginProviderLogin
+      summary: 主人开始一次限时授权
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider]
+              properties:
+                provider: { type: string, description: 'stencil、openai-codex、openai-codex-device、anthropic 或 anthropic-long-lived' }
+      responses:
+        '200':
+          description: 授权入口与截止时间
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderLoginFlow' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins/login/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [settings]
+      operationId: getProviderLogin
+      summary: 主人查询授权进度
+      responses:
+        '200':
+          description: 当前授权进度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderLoginFlow' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [settings]
+      operationId: cancelProviderLogin
+      summary: 主人取消授权
+      responses:
+        '204': { description: 已取消 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins/login/{id}/code:
+    post:
+      tags: [settings]
+      operationId: submitProviderLogin
+      summary: 主人提交授权结果
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, writeOnly: true, maxLength: 8192 }
+      responses:
+        '200':
+          description: 当前授权进度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderLoginFlow' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins/{provider}/accounts/{id}:
+    delete:
+      tags: [settings]
+      operationId: deleteProviderAccount
+      summary: 主人移除控制面保存的一份凭据
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '204': { description: 已移除 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/provider-logins/stencil/key:
+    post:
+      tags: [settings]
+      operationId: setStencilKey
+      summary: 主人保存 Stencil 密钥
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiKey]
+              properties:
+                apiKey: { type: string, writeOnly: true, maxLength: 4096 }
+      responses:
+        '204': { description: 已保存 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/antigravity:
     get:
       tags: [settings]
@@ -17102,6 +17219,76 @@ components:
         days:
           type: array
           items: { $ref: '#/components/schemas/AssistantGateStatDay' }
+    ProviderLoginList:
+      type: object
+      required: [providers]
+      properties:
+        providers: { type: array, items: { $ref: '#/components/schemas/ProviderLoginStatus' } }
+    ProviderLoginStatus:
+      type: object
+      required: [provider, accounts, models, shadowed]
+      properties:
+        provider: { type: string }
+        accounts: { type: array, items: { $ref: '#/components/schemas/ProviderLoginAccount' } }
+        models: { type: array, items: { $ref: '#/components/schemas/ProviderLoginModel' } }
+        shadowed: { type: boolean, description: models.yml 中同名配置优先 }
+    ProviderLoginModel:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string }
+        contextWindow: { type: integer }
+        input: { type: array, items: { type: string } }
+    ProviderLoginAccount:
+      type: object
+      required: [id, type]
+      properties:
+        id: { type: integer }
+        type: { type: string }
+        email: { type: string }
+        accountId: { type: string }
+        orgName: { type: string }
+        expiresAt: { $ref: '#/components/schemas/TimestampMs' }
+        blockedUntil: { $ref: '#/components/schemas/TimestampMs' }
+        disabled: { type: boolean }
+        quota: { $ref: '#/components/schemas/ProviderLoginQuota' }
+    ProviderLoginQuota:
+      type: object
+      required: [fetchedAt, limits]
+      properties:
+        fetchedAt: { $ref: '#/components/schemas/TimestampMs' }
+        plan: { type: string }
+        availableResets: { type: integer }
+        redeemableResets: { type: integer }
+        limits: { type: array, items: { $ref: '#/components/schemas/ProviderLoginLimit' } }
+    ProviderLoginLimit:
+      type: object
+      required: [label]
+      properties:
+        label: { type: string }
+        window: { type: string }
+        status: { type: string }
+        usedFraction: { type: number, format: double }
+        used: { type: number, format: double }
+        limit: { type: number, format: double }
+        remaining: { type: number, format: double }
+        unit: { type: string }
+        resetsAt: { $ref: '#/components/schemas/TimestampMs' }
+    ProviderLoginFlow:
+      type: object
+      required: [id, provider, expiresAt, state]
+      properties:
+        id: { type: string }
+        provider: { type: string }
+        url: { type: string }
+        deviceCode: { type: string }
+        expiresAt: { $ref: '#/components/schemas/TimestampMs' }
+        state:
+          type: string
+          enum: [pending, complete, failed]
+          x-enum-varnames: [ProviderLoginPending, ProviderLoginComplete, ProviderLoginFailed]
     AntigravityAccountState:
       type: string
       description: |

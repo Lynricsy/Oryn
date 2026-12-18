@@ -482,6 +482,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, none, "installAntigravityBinary", "signOutAntigravity")
 	set("settings", opDeny, deny(denyHuman), "putAntigravitySettings", "cancelAntigravityLogin")
 	set("settings", opDeny, deny(denyCredential), "beginAntigravityLogin", "finishAntigravityLogin")
+	// 提供商账号、授权进度与配额只对主人客户端开放。
+	set("settings", opDeny, deny(denyCredential), "getProviderLogins", "refreshProviderLogins", "beginProviderLogin",
+		"getProviderLogin", "cancelProviderLogin", "submitProviderLogin", "deleteProviderAccount", "setStencilKey")
 	// 付款后端：启用与退出要主人本人；Link 登录的验证地址是凭据；支付宝钱包经 alipay_wallet 工具；安装经确认卡
 	set("settings", opRead, none, "getPayments")
 	set("settings", opConfirm, none, "installAlipayCli", "installLinkCli")

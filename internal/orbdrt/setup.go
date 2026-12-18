@@ -21,6 +21,9 @@ import (
 	"sync"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitident"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -802,6 +805,7 @@ func (r *Runtime) writeOmpHome(files []apigen.LinkCtlOmpHomeFile) error {
 	if err != nil {
 		return err
 	}
+	managedStencil := false
 	for _, f := range files {
 		path, err := relUnder(base, f.Path)
 		if err != nil {
@@ -815,11 +819,56 @@ func (r *Runtime) writeOmpHome(files []apigen.LinkCtlOmpHomeFile) error {
 		if mode == 0 {
 			mode = 0o644
 		}
-		if err := writeFileAtomic(path, r.runnerModelsContent(f.Path, data), mode); err != nil {
+		data = r.runnerModelsContent(f.Path, data)
+		if err := writeFileAtomic(path, data, mode); err != nil {
 			return fmt.Errorf("%s: %w", f.Path, err)
 		}
+		if f.Path == agentcfg.ModelsFile {
+			managedStencil = r.hasManagedStencil(data)
+		}
 	}
-	return pruneOmpHome(base, manifest, prev, files)
+	if err := pruneOmpHome(base, manifest, prev, files); err != nil {
+		return err
+	}
+	r.managedStencil = managedStencil
+	return nil
+}
+
+const stencilPlaceholder = "oryn-managed-stencil"
+
+// hasManagedStencil 只认控制面注入的节点。自定义同名 provider 也可能走 /llm/stencil，不能只看路由。
+func (r *Runtime) hasManagedStencil(data []byte) bool {
+	if !bytes.Contains(data, []byte(stencilPlaceholder)) {
+		return false
+	}
+	var doc struct {
+		Providers struct {
+			Stencil struct {
+				BaseURL   string `yaml:"baseUrl"`
+				APIKey    string `yaml:"apiKey"`
+				Transport string `yaml:"transport"`
+			} `yaml:"stencil"`
+		} `yaml:"providers"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false
+	}
+	p := doc.Providers.Stencil
+	return p.APIKey == stencilPlaceholder && p.Transport == "pi-native" &&
+		(p.BaseURL == "http://"+r.EgressAddr()+"/llm/stencil" || p.BaseURL == "http://"+agentcfg.EgressAddr+"/llm/stencil")
+}
+
+// applyManagedStencil 让不读 models.yml 的搜索和 Spotlight 同样走本机代理。专用 URL 在 Core 里优先于云地址。
+func (r *Runtime) applyManagedStencil(env map[string]string) {
+	r.ompMu.Lock()
+	managed := r.managedStencil
+	r.ompMu.Unlock()
+	if managed {
+		env["STENCIL_CLOUD_URL"] = "http://" + r.EgressAddr() + "/llm/stencil"
+		env["STENCIL_API_KEY"] = stencilPlaceholder
+		delete(env, "STENCIL_SEARCH_URL")
+		delete(env, "STENCIL_SPOTLIGHT_URL")
+	}
 }
 
 // clearOmpConflicts 删除上次下发（prev）、这次已不在清单里、又挡住某个新路径的文件：它占着新文件的上级目录（文件换成
