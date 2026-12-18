@@ -1338,7 +1338,7 @@ export const ToolCard = memo(function ToolCard({
 		ctx.sessionFiles?.byTool.get(toolCallId) ?? ctx.sessionFiles?.main;
 	// 新条目持续到达时 sessionFiles 会变，但打开的详情不应反复下载原文。
 	const readSpotlight = useCallback(
-		(url: string, signal: AbortSignal) =>
+		(url: string, signal: AbortSignal, commandIndex?: number) =>
 			readSpotlightText(
 				ctx.threadId,
 				traceInfo?.seq,
@@ -1346,8 +1346,10 @@ export const ToolCard = memo(function ToolCard({
 				result?.details,
 				url,
 				signal,
+				toolName,
+				commandIndex,
 			),
-		[ctx.threadId, traceInfo?.seq, file, result?.details],
+		[ctx.threadId, traceInfo?.seq, file, result?.details, toolName],
 	);
 	const host = useMemo(
 		() =>

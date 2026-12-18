@@ -31,7 +31,11 @@ export function indexSpotlight(
 		resultId &&
 		isRecord(p.message) &&
 		isRecord(p.message.details) &&
-		isRecord(p.message.details.spotlight)
+		(isRecord(p.message.details.spotlight) ||
+			(p.message.toolName === "bash" &&
+				Array.isArray(p.message.details.toolCommands) &&
+				p.message.details.toolCommands.some(hasInnerTrace)) ||
+			(p.message.toolName === "write" && hasInnerTrace(p.message.details.xdev)))
 	) {
 		record(resultId).seq = e.seq;
 	} else if (e.type === "custom" && isRecord(p.data)) {
@@ -67,6 +71,32 @@ export function indexSpotlight(
 	return index;
 }
 
+function hasInnerTrace(
+	call: unknown,
+): call is { inner: { spotlight: Record<string, unknown> } } {
+	return (
+		isRecord(call) &&
+		call.mode === "execute" &&
+		typeof call.tool === "string" &&
+		!!call.tool &&
+		isRecord(call.inner) &&
+		isRecord(call.inner.spotlight)
+	);
+}
+
+function traceAt(details: unknown, tool: string, index?: number) {
+	if (!isRecord(details)) return;
+	if (index === undefined) return details.spotlight;
+	if (!Number.isSafeInteger(index) || index < 0) return;
+	const call =
+		tool === "bash" && Array.isArray(details.toolCommands)
+			? details.toolCommands[index]
+			: tool === "write" && index === 0
+				? details.xdev
+				: undefined;
+	return hasInnerTrace(call) ? call.inner.spotlight : undefined;
+}
+
 /** 已落库时按序号读取，停机时使用离线预览。在途结果尚无序号，普通 orb 可直接从对应会话读。 */
 export async function readSpotlightText(
 	threadId: string,
@@ -75,8 +105,10 @@ export async function readSpotlightText(
 	details: unknown,
 	url: string,
 	signal: AbortSignal,
+	tool: string,
+	commandIndex?: number,
 ): Promise<Schemas["SpotlightText"]> {
-	const trace = isRecord(details) ? details.spotlight : undefined;
+	const trace = traceAt(details, tool, commandIndex);
 	const original = isRecord(trace) ? trace.original : undefined;
 	if (
 		!isRecord(original) ||
@@ -90,7 +122,10 @@ export async function readSpotlightText(
 			api.GET("/api/v1/threads/{id}/entries/{seq}/spotlight", {
 				params: {
 					path: { id: threadId, seq },
-					query: { variant: url === original.url ? "original" : "shaped" },
+					query: {
+						variant: url === original.url ? "original" : "shaped",
+						commandIndex,
+					},
 				},
 				signal,
 			}),

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { indexSpotlight, readSpotlightText } from "../lib/spotlight";
 import { ToolView } from "./ToolView";
 
 const trace = {
@@ -34,6 +35,103 @@ const host = {
 const notice = () => screen.getByRole("button", { name: /Spotlight/ });
 
 describe("Spotlight 工具记录", () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it.each([
+		{ name: "单条解包，仅内层有原文", outer: false, mixed: false },
+		{ name: "单条解包，两层各有原文", outer: true, mixed: false },
+		{
+			name: "混合脚本，跳过损坏项和帮助项但保留原始下标",
+			outer: true,
+			mixed: true,
+		},
+	])("$name", async ({ outer, mixed }) => {
+		const details = {
+			spotlight: outer
+				? {
+						...trace,
+						tool: "bash",
+						original: { ...trace.original, url: "local://10000.log" },
+					}
+				: undefined,
+			toolCommands: [
+				...(mixed ? [null, { tool: "read", mode: "help", exitCode: 0 }] : []),
+				{
+					tool: "read",
+					mode: "execute",
+					exitCode: 0,
+					args: { path: "a" },
+					inner: { spotlight: trace },
+				},
+			],
+		};
+		const entry = {
+			entryId: "r",
+			seq: 42,
+			file: "main/child.jsonl",
+			type: "message",
+			payload: {
+				message: {
+					role: "toolResult",
+					toolName: "bash",
+					toolCallId: "c",
+					details,
+				},
+			},
+		};
+		const seq = indexSpotlight(undefined, entry, "c")?.get("c")?.seq;
+		vi.stubGlobal("fetch", async (req: Request) => {
+			const { pathname, searchParams } = new URL(req.url);
+			const index = searchParams.get("commandIndex");
+			if (
+				pathname !== "/api/v1/threads/t/entries/42/spotlight" ||
+				searchParams.get("variant") !== "original"
+			)
+				return new Response(null, { status: 404 });
+			const text =
+				index === (mixed ? "2" : "0")
+					? "内层原文"
+					: index === null && outer
+						? "外层原文"
+						: "错位";
+			return Response.json({ text: `${text}\n乙\n丙\n丁`, truncated: false });
+		});
+		render(
+			<ToolView
+				name="bash"
+				defaultOpen
+				args={{ command: mixed ? "read --help; read a" : "read a" }}
+				result={{ content: [{ type: "text", text: "脚本最终输出" }], details }}
+				host={{
+					readSpotlight: (url, signal, index) =>
+						readSpotlightText(
+							"t",
+							seq,
+							entry.file,
+							details,
+							url,
+							signal,
+							"bash",
+							index,
+						),
+				}}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Spotlight · read/ }));
+		const child = within(await screen.findByRole("dialog"));
+		expect(await child.findByText("内层原文")).toBeVisible();
+		if (!outer) return;
+		expect(child.queryByText("脚本最终输出")).toBeNull();
+		fireEvent.keyDown(window, { key: "Escape" });
+		fireEvent.click(screen.getByRole("button", { name: /Spotlight · 节省/ }));
+		const shell = within(await screen.findByRole("dialog"));
+		expect(await shell.findByText("外层原文")).toBeVisible();
+		fireEvent.click(
+			shell.getByText("模型实际收到的结果", { selector: "summary" }),
+		);
+		expect(shell.getByText("脚本最终输出")).toBeVisible();
+	});
+
 	it("单独派发保留外层记录，混合 plain-cap 仍显示本次节省，原文按路径高亮并转义", async () => {
 		const spotlight = {
 			...trace,

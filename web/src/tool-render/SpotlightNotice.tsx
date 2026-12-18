@@ -1,4 +1,11 @@
-import { lazy, type ReactNode, Suspense, useMemo, useState } from "react";
+import {
+	lazy,
+	type ReactNode,
+	Suspense,
+	useCallback,
+	useMemo,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../components/ui/icons";
 import { HeatChart, Legend, TraceButton } from "./SpotlightHeat";
@@ -11,26 +18,38 @@ export type ReadSpill = NonNullable<ToolRenderHost["readSpotlight"]>;
 
 export function SpotlightNotice({
 	result,
-	inner,
+	commandIndex,
 	read,
 }: {
 	result: ToolResultLike;
-	inner?: ToolResultLike;
+	commandIndex?: number;
 	read: ReadSpill;
 }): ReactNode {
-	const value =
-		detailsRecord(result)?.spotlight ?? detailsRecord(inner)?.spotlight;
+	const value = detailsRecord(result)?.spotlight;
 	const trace = useMemo(() => (isTrace(value) ? value : null), [value]);
+	const readChild = useCallback(
+		(url: string, signal: AbortSignal) => read(url, signal, commandIndex),
+		[read, commandIndex],
+	);
 	if (!trace) return null;
-	return <Notice trace={trace} result={result} read={read} />;
+	return (
+		<Notice
+			trace={trace}
+			result={result}
+			nested={commandIndex !== undefined}
+			read={commandIndex === undefined ? read : readChild}
+		/>
+	);
 }
 
 function Notice({
 	trace,
 	read,
 	result,
+	nested,
 }: {
 	trace: Trace;
+	nested: boolean;
 	read: ReadSpill;
 	result: ToolResultLike;
 }) {
@@ -56,6 +75,7 @@ function Notice({
 				: "same";
 	const label = [
 		"Spotlight",
+		nested ? trace.tool : null,
 		trace.gated
 			? t("spotlightTrace.gated")
 			: trace.holdout

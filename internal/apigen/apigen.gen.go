@@ -23901,6 +23901,9 @@ type ListThreadEntriesParams struct {
 // GetThreadSpotlightParams defines parameters for GetThreadSpotlight.
 type GetThreadSpotlightParams struct {
 	Variant GetThreadSpotlightParamsVariant `form:"variant" json:"variant"`
+
+	// CommandIndex 省略时读取外层结果。Bash 子调用按原始 toolCommands 数组从 0 计数（包括帮助项），write 设备派发只接受 0。仅允许执行项。
+	CommandIndex *int `form:"commandIndex,omitempty" json:"commandIndex,omitempty"`
 }
 
 // GetThreadSpotlightParamsVariant defines parameters for GetThreadSpotlight.
@@ -49246,6 +49249,19 @@ func (siw *ServerInterfaceWrapper) GetThreadSpotlight(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "variant"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "variant", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "commandIndex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "commandIndex", r.URL.Query(), &params.CommandIndex, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "commandIndex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "commandIndex", Err: err})
 		}
 		return
 	}

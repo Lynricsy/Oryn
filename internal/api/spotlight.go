@@ -18,24 +18,50 @@ import (
 
 var spotlightURL = regexp.MustCompile(`^local://[0-9]+\.log$`)
 
-// 只接受已入库工具结果里 Core 实际记录的溢出引用，忽略调用参数、普通消息和工具返回的自由文本。
-func spotlightLogRef(row db.ListEntriesRangeRow, variant apigen.GetThreadSpotlightParamsVariant) (session, log string) {
+type spotlightDetails struct {
+	Spotlight struct {
+		Original struct{ URL, ShapedURL string }
+	}
+}
+
+// 只读已入库的工具结果。子调用只能定位一级执行记录，不递归查找，也不从外层借用引用。
+func spotlightLogRef(row db.ListEntriesRangeRow, params apigen.GetThreadSpotlightParams) (session, log string) {
 	var body struct {
 		Message struct {
-			Role    string
-			Details struct {
-				Spotlight struct {
-					Original struct{ URL, ShapedURL string }
-				}
+			Role, ToolName string
+			Details        struct {
+				spotlightDetails
+				ToolCommands []json.RawMessage
+				Xdev         json.RawMessage
 			}
 		}
 	}
 	if row.Type != "message" || !strings.HasSuffix(row.File, ".jsonl") || json.Unmarshal(row.Payload, &body) != nil || body.Message.Role != "toolResult" {
 		return "", ""
 	}
-	o := body.Message.Details.Spotlight.Original
+	d := &body.Message.Details
+	o := d.Spotlight.Original
+	if index := params.CommandIndex; index != nil {
+		var raw json.RawMessage
+		switch {
+		case body.Message.ToolName == "bash" && *index >= 0 && *index < len(d.ToolCommands):
+			raw = d.ToolCommands[*index]
+		case body.Message.ToolName == "write" && *index == 0:
+			raw = d.Xdev
+		default:
+			return "", ""
+		}
+		var call struct {
+			Mode, Tool string
+			Inner      spotlightDetails
+		}
+		if json.Unmarshal(raw, &call) != nil || call.Mode != "execute" || call.Tool == "" {
+			return "", ""
+		}
+		o = call.Inner.Spotlight.Original
+	}
 	ref := o.URL
-	if variant == apigen.Shaped {
+	if params.Variant == apigen.Shaped {
 		ref = o.ShapedURL
 	}
 	if !spotlightURL.MatchString(ref) {
@@ -55,7 +81,7 @@ func (s *Server) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id a
 	if !requireOwnerClient(w, r) {
 		return
 	}
-	if seq <= 0 || !params.Variant.Valid() {
+	if seq <= 0 || !params.Variant.Valid() || (params.CommandIndex != nil && *params.CommandIndex < 0) {
 		WriteError(w, 400, "invalid_request", "invalid spotlight selection")
 		return
 	}
@@ -68,7 +94,7 @@ func (s *Server) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id a
 	}
 	var session, log string
 	if len(rows) == 1 {
-		session, log = spotlightLogRef(rows[0], params.Variant)
+		session, log = spotlightLogRef(rows[0], params)
 	}
 	if session == "" {
 		WriteError(w, 404, "not_found", "spotlight reference unavailable")

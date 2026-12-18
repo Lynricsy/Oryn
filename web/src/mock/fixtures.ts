@@ -2547,6 +2547,55 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 					},
 				},
 			},
+			{
+				name: "bash",
+				args: { command: "logs --recent", i: "追踪重连日志" },
+				text: "连接恢复\nlocal://5.log",
+				details: {
+					spotlight: {
+						tool: "bash",
+						steps: ["window"],
+						inChars: 18,
+						outChars: 4,
+						inTokens: 10,
+						outTokens: 2,
+						savedTokens: 8,
+						original: {
+							url: "local://5.log",
+							lines: 2,
+							start: 1,
+							heat: "29",
+							kept: [[2, 2]],
+						},
+					},
+					toolCommands: [
+						{
+							tool: "logs",
+							mode: "execute",
+							exitCode: 0,
+							args: { recent: true },
+							inner: {
+								spotlight: {
+									tool: "logs",
+									steps: ["window"],
+									inChars: 29,
+									outChars: 18,
+									inTokens: 15,
+									outTokens: 10,
+									savedTokens: 5,
+									original: {
+										url: "local://4.log",
+										lines: 3,
+										start: 1,
+										heat: "289",
+										kept: [[2, 3]],
+									},
+								},
+							},
+						},
+					],
+				},
+			},
 		],
 	},
 	{

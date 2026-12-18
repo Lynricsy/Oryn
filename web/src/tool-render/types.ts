@@ -124,6 +124,7 @@ export interface ToolRenderHost {
 	readSpotlight?(
 		url: string,
 		signal: AbortSignal,
+		commandIndex?: number,
 	): Promise<{ text: string; truncated: boolean }>;
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;

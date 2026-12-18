@@ -23595,6 +23595,8 @@ export interface operations {
         parameters: {
             query: {
                 variant: "original" | "shaped";
+                /** @description 省略时读取外层结果。Bash 子调用按原始 toolCommands 数组从 0 计数（包括帮助项），write 设备派发只接受 0。仅允许执行项。 */
+                commandIndex?: number;
             };
             header?: never;
             path: {

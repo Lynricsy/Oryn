@@ -171,6 +171,8 @@ const INTENT_FIELD = "i";
 
 export interface ToolViewProps {
 	name: string;
+	/** Bash 内嵌卡片在原始派发数组里的位置；顶层不传。 */
+	commandIndex?: number;
 	args?: unknown;
 	result?: ToolResultLike;
 	/** Tool is still executing (live collab view). */
@@ -264,7 +266,26 @@ export const ToolView = memo(function ToolView(
 	const read = props.host?.readSpotlight;
 	const notice =
 		typeof read === "function" && props.result && !props.running ? (
-			<SpotlightNotice read={read} result={props.result} inner={result} />
+			<>
+				<SpotlightNotice
+					read={read}
+					result={props.result}
+					commandIndex={props.commandIndex}
+				/>
+				{props.commandIndex === undefined &&
+					xdev?.commandIndex !== undefined &&
+					result && (
+						<SpotlightNotice
+							read={read}
+							result={
+								isRecord(props.result.details) && props.result.details.spotlight
+									? { ...result, content: [] }
+									: result
+							}
+							commandIndex={xdev.commandIndex}
+						/>
+					)}
+			</>
 		) : null;
 	if (renderer.Inline)
 		return (
@@ -614,8 +635,9 @@ function ToolCommandsSection({
 					};
 					return (
 						<ToolView
-							key={i}
+							key={c.index}
 							name={c.tool}
+							commandIndex={c.index}
 							args={c.args ?? {}}
 							result={live ? undefined : res}
 							running={live}
