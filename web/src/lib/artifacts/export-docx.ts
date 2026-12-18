@@ -1,9 +1,10 @@
 /**
  * 文档 artifact 导出成 Word（计划 M14 5.4）。
  *
- * 两步：`docxPlan(markdown)` 用与查看器相同的解析器（unified + remark-parse + remark-gfm）把 Markdown 转成一份可断言的
- * 块列表；`buildDocx` 再把块逐个映射成 `docx` 库的段落、表格与图片。这是结构到结构的映射，不经过 HTML。
- * 原生 HTML、脚注不导出（查看器也不显示）。`docx` 库很大，只在导出时动态加载。
+ * 两步：`docxPlan(markdown)` 用与查看器相同的解析器（unified + remark-parse + remark-gfm + 富块 + 数学）把 Markdown 转成
+ * 一份可断言的块列表；`buildDocx` 再把块逐个映射成 `docx` 库的段落、表格与图片。这是结构到结构的映射，不经过 HTML。
+ * 数学公式与 mermaid 图以源码导出（行内公式是等宽文字，独立公式与 mermaid 是代码块）；脚注引用写成 `[n]`，脚注内容
+ * 按编号列在文末。原生 HTML 不导出（查看器也不显示）。`docx` 库很大，只在导出时动态加载。
  */
 
 import type { IParagraphOptions, Paragraph, ParagraphChild, Table } from "docx";
@@ -18,6 +19,7 @@ import type {
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { remarkOrynBlocks, splitTitle } from "../markdown/syntax";
@@ -85,7 +87,8 @@ const parser = unified()
 	.use(remarkGfm)
 	.use(remarkCjkFriendly)
 	.use(remarkCjkFriendlyGfmStrikethrough)
-	.use(remarkOrynBlocks);
+	.use(remarkOrynBlocks)
+	.use(remarkMath);
 
 /** 步骤（`:::steps` 体内的列表项，状态标记已在解析时去掉）在 Word 里的勾选框：完成打勾、其余空框；普通列表项 null。 */
 function stepChecked(item: ListItem): boolean | null {
@@ -112,6 +115,9 @@ interface Walk {
 	out: DocxBlock[];
 	defs: Map<string, Definition>;
 	lists: number;
+	/** 脚注定义（标识符 → 内容）与按首次引用排的编号。 */
+	notes: Map<string, RootContent[]>;
+	noteOrder: string[];
 }
 
 interface Place {
@@ -131,14 +137,19 @@ function defKey(label: string): string {
 	return label.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function collectDefs(node: Nodes, defs: Map<string, Definition>): void {
+function collectDefs(node: Nodes, w: Walk): void {
 	if (node.type === "definition") {
 		const key = defKey(node.identifier);
-		if (!defs.has(key)) defs.set(key, { url: node.url });
+		if (!w.defs.has(key)) w.defs.set(key, { url: node.url });
+		return;
+	}
+	if (node.type === "footnoteDefinition") {
+		const key = defKey(node.identifier);
+		if (!w.notes.has(key)) w.notes.set(key, node.children);
 		return;
 	}
 	if ("children" in node)
-		for (const c of node.children as Nodes[]) collectDefs(c, defs);
+		for (const c of node.children as Nodes[]) collectDefs(c, w);
 }
 
 type Marks = Omit<DocxSpan, "text">;
@@ -216,7 +227,26 @@ function inlines(
 				if (def) out.push({ kind: "image", src: def.url, alt: n.alt ?? "" });
 				break;
 			}
-			// 原生 HTML 与脚注引用不导出
+			case "inlineMath":
+				out.push({ kind: "text", text: n.value, ...marks, code: true });
+				break;
+			// 脚注引用写成 `[n]`（按首次引用编号，内容列在文末）；没有定义的照原文
+			case "footnoteReference": {
+				const key = defKey(n.identifier);
+				if (!w.notes.has(key)) {
+					out.push({
+						kind: "text",
+						text: `[^${n.label ?? n.identifier}]`,
+						...marks,
+					});
+					break;
+				}
+				let i = w.noteOrder.indexOf(key);
+				if (i < 0) i = w.noteOrder.push(key) - 1;
+				out.push({ kind: "text", text: `[${i + 1}]`, ...marks });
+				break;
+			}
+			// 原生 HTML 不导出
 		}
 	}
 	return out;
@@ -286,6 +316,9 @@ function blocks(nodes: RootContent[], at: Place, w: Walk): void {
 				}
 				break;
 			}
+			case "math":
+				w.out.push(placed({ kind: "code", lang: "latex", text: n.value }, at));
+				break;
 			case "code":
 				w.out.push(
 					placed({ kind: "code", lang: n.lang ?? null, text: n.value }, at),
@@ -328,17 +361,39 @@ function blocks(nodes: RootContent[], at: Place, w: Walk): void {
 				blocks(body, inner, w);
 				break;
 			}
-			// html、definition、footnoteDefinition 不导出
+			// html、definition 不导出；footnoteDefinition 在文末按编号列出
 		}
+	}
+}
+
+/** 文末的脚注：分隔线后按编号逐条，`[n]` 在前；脚注内容里再引用的脚注顺延编号。 */
+function footnotes(w: Walk): void {
+	if (w.noteOrder.length === 0) return;
+	w.out.push({ kind: "rule" });
+	for (let i = 0; i < w.noteOrder.length; i++) {
+		const body = w.notes.get(w.noteOrder[i] ?? "") ?? [];
+		const start = w.out.length;
+		blocks(body, { quote: 0, indent: 0, level: 0 }, w);
+		const label: DocxInline = { kind: "text", text: `[${i + 1}] ` };
+		const first = w.out[start];
+		if (first?.kind === "paragraph") first.inlines.unshift(label);
+		else w.out.splice(start, 0, { kind: "paragraph", inlines: [label] });
 	}
 }
 
 /** 把 Markdown 转成 Word 的块列表（可断言的中间结构）。 */
 export function docxPlan(markdown: string): DocxBlock[] {
 	const root: Root = parser.parse(markdown);
-	const w: Walk = { out: [], defs: new Map(), lists: 0 };
-	collectDefs(root, w.defs);
+	const w: Walk = {
+		out: [],
+		defs: new Map(),
+		lists: 0,
+		notes: new Map(),
+		noteOrder: [],
+	};
+	collectDefs(root, w);
 	blocks(root.children, { quote: 0, indent: 0, level: 0 }, w);
+	footnotes(w);
 	return w.out;
 }
 
