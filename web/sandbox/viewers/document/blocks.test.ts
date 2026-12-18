@@ -33,6 +33,19 @@ describe("splitBlocks", () => {
 		expect(joinBlocks(blocks)).toBe(DOC);
 	});
 
+	it("富块（含体内空行、围栏代码里的冒号行）与相邻成员结成的组各是一整块，拼回与原文逐字节相同", () => {
+		const md =
+			"# 标题\n\n:::note 注意\n第一段\n\n```\n:::\n```\n\n第二段\n:::\n\n:::tab A\na\n:::\n\n:::tab B\nb\n:::\n\n尾段\n";
+		const blocks = splitBlocks(md);
+		expect(blocks.map((b) => b.body)).toEqual([
+			"# 标题",
+			":::note 注意\n第一段\n\n```\n:::\n```\n\n第二段\n:::",
+			":::tab A\na\n:::\n\n:::tab B\nb\n:::",
+			"尾段",
+		]);
+		expect(joinBlocks(blocks)).toBe(md);
+	});
+
 	it("链接引用定义并入前一块", () => {
 		const md = "见 [文档][d]。\n\n[d]: https://example.com\n\n## 下一节\n";
 		const blocks = splitBlocks(md);

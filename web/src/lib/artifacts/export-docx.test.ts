@@ -120,6 +120,36 @@ describe("docxPlan", () => {
 		]);
 	});
 
+	it("富块：告示与折叠按引用导出、标题加粗在前（没写标题用种类名）；步骤保留完成状态，数字卡片与标签照文字", () => {
+		const plan = docxPlan(
+			":::warning\n小心\n:::\n\n:::details 日志\n内容\n:::\n\n:::steps\n- ✓ 一\n- ✗ 二\n:::\n\n:::stats\n- 1 → 2 · 次数\n:::\n\n结论 [INFERENCE]",
+		);
+		const text = (b: (typeof plan)[number]) =>
+			"inlines" in b
+				? b.inlines.map((i) => ("text" in i ? i.text : "")).join("")
+				: "";
+		expect(
+			plan.map((b) => [
+				b.kind,
+				b.quote ?? 0,
+				text(b),
+				"checked" in b ? b.checked : null,
+			]),
+		).toEqual([
+			["paragraph", 1, "警告", null],
+			["paragraph", 1, "小心", null],
+			["paragraph", 1, "日志", null],
+			["paragraph", 1, "内容", null],
+			["list-item", 0, "一", true],
+			["list-item", 0, "二", false],
+			["list-item", 0, "1 → 2 +100% 次数", null],
+			["paragraph", 0, "结论 [INFERENCE]", null],
+		]);
+		expect(plan[0]?.kind === "paragraph" && plan[0].inlines[0]).toMatchObject({
+			bold: true,
+		});
+	});
+
 	it("表格的行列数与对齐，缺的单元格补齐", () => {
 		const t = plan.find((b) => b.kind === "table");
 		expect(t?.kind).toBe("table");

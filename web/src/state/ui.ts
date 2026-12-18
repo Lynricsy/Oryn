@@ -239,9 +239,11 @@ export interface UiState {
 	/** 在线程的右面板里打开一个 artifact：记下选择、切到 Artifacts 标签并打开面板。 */
 	openArtifact(threadId: string, artifactId: string): void;
 	/** Files 标签待打开的文件（按线程，不持久化）：`n` 每次请求自增，同一路径再请求也会重新打开。 */
-	fileSel: Record<string, { path: string; n: number }>;
-	/** 在线程的右面板里打开一个文件（绝对路径）：记下请求、切到 Files 标签并打开面板。 */
-	openFile(threadId: string, path: string): void;
+	fileSel: Record<string, { path: string; n: number; line?: number }>;
+	/**
+	 * 在线程的右面板里打开一个文件（绝对路径）：记下请求、切到 Files 标签并打开面板。给了 `line`（从 1 起）时以源码打开并跳到该行。
+	 */
+	openFile(threadId: string, path: string, line?: number): void;
 	/** Files 标签处理完第 `n` 个待打开请求后清掉它（面板重新挂载时不再重放）；已被更新的请求取代时不动。 */
 	clearFileSel(threadId: string, n: number): void;
 	/** Artifacts 标签的版本签名（按线程，同 `changesSig`）：有没看过的新版本时标签亮点。 */
@@ -425,12 +427,16 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			artifactSel: { ...s.artifactSel, [threadId]: artifactId },
 		})),
 	fileSel: {},
-	openFile: (threadId, path) => {
+	openFile: (threadId, path, line) => {
 		// 序号全局递增：清掉请求后再打开同一文件，n 也不会与 FileBrowser 已处理过的重复
 		fileSelSeq += 1;
+		const sel =
+			line === undefined
+				? { path, n: fileSelSeq }
+				: { path, n: fileSelSeq, line };
 		set((s) => ({
 			...panelTarget(s, "files"),
-			fileSel: { ...s.fileSel, [threadId]: { path, n: fileSelSeq } },
+			fileSel: { ...s.fileSel, [threadId]: sel },
 		}));
 	},
 	clearFileSel: (threadId, n) =>

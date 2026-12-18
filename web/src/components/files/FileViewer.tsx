@@ -185,9 +185,12 @@ export function FileViewer({
 	readOnly = false,
 	relativeTo,
 	fitContent = false,
+	jumpTo,
 }: {
 	source: FileSource;
 	path: string;
+	/** 跳到某行（`n` 变化即再跳一次）：以源码显示，编辑器选中该行并滚到视野中间 */
+	jumpTo?: { line: number; n: number };
 	onSaved?(entry: FileEntry): void;
 	/** 窄布局下返回列表 */
 	onBack?(): void;
@@ -216,10 +219,14 @@ export function FileViewer({
 	const savingRef = useRef(false);
 	const [saveError, setSaveError] = useState<unknown>(null);
 	const [conflict, setConflict] = useState(false);
-	/** 用户为某个文件选的视图；没选过时缺省显示预览，有草稿或文件为空（如刚新建）时显示源码 */
+	/**
+	 * 用户为某个文件选的视图；没选过时缺省显示预览，有草稿或文件为空（如刚新建）时显示源码。`jump` 记下选择时的跳转序号：
+	 * 之后来了新的跳行请求，以请求为准（切回源码），选择作废
+	 */
 	const [viewChoice, setViewChoice] = useState<{
 		key: string;
 		source: boolean;
+		jump: number | undefined;
 	} | null>(null);
 	/** 源码被截断时预览用的整份文本 */
 	const [fullText, setFullText] = useState<{
@@ -305,11 +312,12 @@ export function FileViewer({
 	// 草稿开始之后磁盘上的文件又变了：保存会触发 412 再让用户选择
 	const draftStale =
 		dirty && text.etag !== undefined && draft.etag !== text.etag;
+	// 用户在最近一次跳转之后自己切过视图时以用户的为准
 	const showSource =
 		!text?.render ||
-		(viewChoice?.key === key
+		(viewChoice?.key === key && viewChoice.jump === jumpTo?.n
 			? viewChoice.source
-			: draft !== undefined || text.entry.size === 0);
+			: jumpTo !== undefined || draft !== undefined || text.entry.size === 0);
 	const needFull =
 		text !== null &&
 		!showSource &&
@@ -468,7 +476,9 @@ export function FileViewer({
 							type="button"
 							aria-pressed={!showSource}
 							className={`${tabClass(!showSource)} ${!showSource ? "bg-hover" : ""}`}
-							onClick={() => setViewChoice({ key, source: false })}
+							onClick={() =>
+								setViewChoice({ key, source: false, jump: jumpTo?.n })
+							}
 						>
 							{t("files.viewer.preview")}
 						</button>
@@ -476,7 +486,9 @@ export function FileViewer({
 							type="button"
 							aria-pressed={showSource}
 							className={`${tabClass(showSource)} ${showSource ? "bg-hover" : ""}`}
-							onClick={() => setViewChoice({ key, source: true })}
+							onClick={() =>
+								setViewChoice({ key, source: true, jump: jumpTo?.n })
+							}
 						>
 							{t("files.viewer.source")}
 						</button>
@@ -588,6 +600,7 @@ export function FileViewer({
 									<CodeEditor
 										value={dirty ? draft.text : loaded.text}
 										path={path}
+										jumpTo={jumpTo}
 										readOnly={loaded.readOnly}
 										onChange={onChange}
 										onSave={() => void save(false)}

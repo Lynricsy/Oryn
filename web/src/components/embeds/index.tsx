@@ -23,6 +23,7 @@ import { CoreRef } from "./CoreRef";
 import { EmbedMedia } from "./EmbedMedia";
 import { type EmbedEnv, snapshotOf } from "./env";
 import { FileRef } from "./FileRef";
+import { LocationRef, ProcRef } from "./LocationRef";
 import { ObjectRef } from "./ObjectRef";
 
 export type { EmbedEnv } from "./env";
@@ -119,6 +120,20 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 		},
 		atom({ name, solo, live }) {
 			return <AtomRef env={env} name={name} solo={solo} live={live} />;
+		},
+		location({ path, line, text, live }) {
+			return (
+				<LocationRef
+					env={env}
+					path={path}
+					line={line}
+					text={text}
+					live={live}
+				/>
+			);
+		},
+		proc({ id, url, live }) {
+			return <ProcRef id={id} url={url} live={live} />;
 		},
 	};
 }

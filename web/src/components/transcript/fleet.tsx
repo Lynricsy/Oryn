@@ -110,7 +110,7 @@ const STATUS_TONE: Record<FleetStatus, string> = {
 	ended: "border-border bg-panel text-muted",
 };
 
-function FleetChip({
+export function FleetChip({
 	name,
 	kind,
 	run,

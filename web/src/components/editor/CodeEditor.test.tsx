@@ -55,6 +55,30 @@ describe("CodeEditor", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it("jumpTo：选中该行；n 变化再跳一次；超出末行取末行", () => {
+		const { container, rerender } = render(
+			<CodeEditor
+				value={"a\nbb\nccc"}
+				path="x.ts"
+				jumpTo={{ line: 2, n: 1 }}
+			/>,
+		);
+		const view = viewOf(container);
+		const sel = () => {
+			const r = view.state.selection.main;
+			return view.state.sliceDoc(r.from, r.to);
+		};
+		expect(sel()).toBe("bb");
+		rerender(
+			<CodeEditor
+				value={"a\nbb\nccc"}
+				path="x.ts"
+				jumpTo={{ line: 99, n: 2 }}
+			/>,
+		);
+		expect(sel()).toBe("ccc");
+	});
+
 	it("readOnly 时不可编辑", () => {
 		const { container, rerender } = render(
 			<CodeEditor value="x" path="a.txt" readOnly />,

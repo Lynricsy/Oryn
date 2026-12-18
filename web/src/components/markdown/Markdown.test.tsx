@@ -2,7 +2,102 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
-import { Markdown, type MarkdownEmbeds, type RelativeUrls } from "./Markdown";
+import {
+	Markdown,
+	type MarkdownEmbeds,
+	type RelativeUrls,
+	splitMarkdownBlocks,
+} from "./Markdown";
+
+describe("Markdown 富块", () => {
+	it("告示有图标与标签（没写标题时是种类名），GitHub 告示同样；标签页可切换、键盘左右键移动", () => {
+		const { container } = render(
+			<Markdown
+				text={
+					":::warning 别直接推 main\n先开 PR。\n:::\n\n> [!TIP]\n> 用 rebase\n\n:::tab macOS\nbrew\n:::\n:::tab Linux\napt\n:::"
+				}
+			/>,
+		);
+		const callouts = [...container.querySelectorAll(".md-callout")];
+		expect(
+			callouts.map((c) => [
+				c.getAttribute("data-directive"),
+				c.querySelector(".md-callout-head")?.textContent,
+				c.querySelector(".md-dir-body")?.textContent,
+			]),
+		).toEqual([
+			["warning", "别直接推 main", "先开 PR。"],
+			["tip", i18n.t("markdown.tip"), "用 rebase"],
+		]);
+		const tabs = screen.getAllByRole("tab");
+		expect(tabs.map((t) => t.textContent)).toEqual(["macOS", "Linux"]);
+		expect(screen.getByRole("tabpanel").textContent).toContain("brew");
+		fireEvent.keyDown(tabs[0] as HTMLElement, { key: "ArrowRight" });
+		expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tabpanel").textContent).toContain("apt");
+		expect(document.activeElement).toBe(tabs[1]);
+	});
+
+	it("流式中未闭合的标签组跟随最新一页；折叠是原生 details；步骤、数字卡片、树带上结构属性", () => {
+		const { container } = render(
+			<Markdown
+				streaming
+				text={
+					":::details 日志\n很长\n:::\n\n:::steps\n- ✓ 一\n- ○ 二\n:::\n\n:::stats\n- 3 → 6 · 次数\n:::\n\n:::tree\n- src/\n  - a.ts\n:::\n\n:::tabs\n:::tab A\na\n:::\n:::tab B\nb"
+				}
+			/>,
+		);
+		expect(
+			container.querySelector("details.md-fold > summary")?.textContent,
+		).toBe("日志");
+		const steps = [...container.querySelectorAll("[data-steps] > li")];
+		expect(
+			steps.map((li) => [li.getAttribute("data-status"), li.textContent]),
+		).toEqual([
+			["done", "一"],
+			["pending", "二"],
+		]);
+		expect(
+			[...container.querySelectorAll("[data-stat]")].map(
+				(s) => `${s.getAttribute("data-stat")}:${s.textContent}`,
+			),
+		).toEqual(["before:3", "arrow:→", "after:6", "delta:+100%", "label:次数"]);
+		expect(
+			container.querySelector("[data-tree] > li[data-dir] > [data-node]")
+				?.textContent,
+		).toBe("src/");
+		expect(screen.getByRole("tab", { selected: true }).textContent).toBe("B");
+	});
+
+	it("清洗照旧：富块之外的 data-* 与内嵌 HTML 的属性不放行", () => {
+		const { container } = render(
+			<Markdown
+				document
+				text={'<div data-directive="tabs" data-kind="tabs">x</div>'}
+			/>,
+		);
+		expect(container.querySelector("[role=tablist]")).toBeNull();
+	});
+});
+
+describe("splitMarkdownBlocks", () => {
+	const filler = `${"正文。".repeat(90)}\n\n`;
+
+	it("富块体内的空行与围栏里的冒号行不切开；相邻的组成员与跨行 <details> 是一块", () => {
+		const note = ":::note 标题\n第一段\n\n```\n:::\n```\n\n第二段\n:::";
+		const tabs = ":::tab A\na\n:::\n\n:::tab B\nb\n:::";
+		const fold = "<details><summary>x</summary>\n\n内容\n\n</details>";
+		expect(
+			splitMarkdownBlocks(`${filler}${note}\n\n${tabs}\n\n${fold}\n\n尾`),
+		).toEqual([filler.trimEnd(), note, tabs, fold, "尾"]);
+	});
+
+	it("流式中未闭合的块一直是最后一块", () => {
+		expect(splitMarkdownBlocks(`${filler}:::warning\n一\n\n二`).at(-1)).toBe(
+			":::warning\n一\n\n二",
+		);
+	});
+});
 
 describe("Markdown", () => {
 	it("单个换行渲染为换行（与 omp 自带 Web 端的 breaks: true 一致）", () => {
@@ -290,6 +385,24 @@ const FAKE: MarkdownEmbeds = {
 			data-kind="atom"
 			data-target={name}
 			data-solo={String(solo)}
+		/>
+	),
+	location: ({ path, line, text }) => (
+		<span
+			data-testid="ref"
+			data-kind="location"
+			data-target={`${path}#${line}`}
+			data-solo="false"
+		>
+			{text}
+		</span>
+	),
+	proc: ({ id }) => (
+		<span
+			data-testid="ref"
+			data-kind="proc"
+			data-target={id}
+			data-solo="false"
 		/>
 	),
 };
