@@ -276,18 +276,22 @@ export function BotHeroHeader({
 						</button>
 					)}
 				/>
-				{picking && (
-					<span className="relative mt-1 flex justify-center">
-						<ThreadModelPicker
-							threadId={threadId}
-							initialQuery={query}
-							onClose={() => uiStore.getState().close()}
-							side="bottom"
-							align="start"
-						/>
-					</span>
-				)}
 			</div>
+			{/* 选择器有 720px 宽：锚在页头整宽的一条上、右缘对齐聊天纸面，向左展开，不压到现场列 */}
+			{picking && (
+				<div
+					className="absolute inset-x-2 h-0 sm:inset-x-3"
+					style={{ top: safeTop + hero.veil - 16 }}
+				>
+					<ThreadModelPicker
+						threadId={threadId}
+						initialQuery={query}
+						onClose={() => uiStore.getState().close()}
+						side="bottom"
+						align="end"
+					/>
+				</div>
+			)}
 			<div
 				className="absolute right-2 flex items-center sm:right-3"
 				style={{ top: safeTop + 11 }}
