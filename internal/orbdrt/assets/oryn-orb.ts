@@ -1168,7 +1168,7 @@ function registerRunnerDesign(pi: ExtensionAPI) {
 			name: "check_artifact",
 			label: "检查 artifact",
 			description:
-				"在控制面渲染 artifact 最新版本的 HTML 页面或画布的画框并跑设计探针（文字被裁、意外折行、对比度、点击目标、未定义变量等），返回问题清单。缺省检查全部画框，path 只查一个。结果为 issues 时修好再查一次。",
+				"在控制面渲染 artifact 最新版本的 HTML 页面或画布的画框并跑设计探针（文字被裁、意外折行、对比度、点击目标、未定义变量等），返回问题清单。缺省检查全部画框，path 只查一个。文档 artifact 不渲染，只检查 ::: 富块是否闭合。结果为 issues 时修好再查一次。",
 			parameters: z.object({
 				id: z.string().min(1).describe("artifact id（art_…）"),
 				path: z.string().optional().describe("只检查这个文件（read_artifact 返回的 files 里的路径）"),

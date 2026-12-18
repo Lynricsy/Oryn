@@ -46,6 +46,7 @@ type frameCheck struct {
 // 版本里的一个 HTML 文件）。
 // 渲染不可用时 status 为 unverified，不报错。只有不带 path 的完整检查才写进最新版本的 check_json（见 storeCheck）：
 // 单个页面的结论代表不了整个版本，写进去会让一张干净的帧盖掉别的帧已知的问题。
+// 文档 artifact 不渲染：静态检查 document.md 的富块是否闭合（checkDocument）。其余类型化 artifact 不能检查。
 func (s *Service) agentCheckArtifact(ctx context.Context, c Caller, params json.RawMessage) (Result, error) {
 	var p checkArgs
 	if err := decodeParams(params, &p); err != nil {
@@ -55,12 +56,18 @@ func (s *Service) agentCheckArtifact(ctx context.Context, c Caller, params json.
 	if err != nil {
 		return Result{}, err
 	}
-	if a.Type != "" {
-		return Result{}, opErr(CodeInvalid, "%s 是 %s 类型的 artifact，check_artifact 只检查 HTML 页面与画布的画框。", a.ID, a.Type)
+	if a.Type != "" && a.Type != TypeDocument {
+		return Result{}, opErr(CodeInvalid, "%s 是 %s 类型的 artifact，check_artifact 只检查 HTML 页面、画布的画框与文档（document）。", a.ID, a.Type)
 	}
 	v, err := s.Version(ctx, a.ID, a.Version)
 	if err != nil {
 		return Result{}, err
+	}
+	if a.Type == TypeDocument {
+		if p.Path != "" && p.Path != EntryDocument {
+			return Result{}, opErr(CodeInvalid, "文档只检查 %s；去掉 path 或写 %s。", EntryDocument, EntryDocument)
+		}
+		return s.checkDocument(ctx, a, v.Version)
 	}
 	targets, doc, err := s.checkTargets(ctx, a, v.Version, p.Path)
 	if err != nil {
@@ -99,6 +106,30 @@ func (s *Service) agentCheckArtifact(ctx context.Context, c Caller, params json.
 		Text: checkText(a, v.Version, chk, targets, results, down),
 		Details: obj{"op": OpCheck, "id": a.ID, "title": a.Title, "kind": a.Kind, "version": v.Version,
 			"status": chk.Status, "issues": len(chk.Issues), "frames": len(targets)},
+	}, nil
+}
+
+// checkDocument 是文档 artifact 的 check_artifact：不跑渲染、不写 check_json，只报 document.md 里没闭合的富块。
+func (s *Service) checkDocument(ctx context.Context, a Artifact, version int) (Result, error) {
+	md, _, err := s.ReadFile(ctx, a.ID, version, EntryDocument)
+	if err != nil {
+		return Result{}, err
+	}
+	ws := documentWarnings(string(md))
+	status := design.CheckClean
+	if len(ws) > 0 {
+		status = design.CheckIssues
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s v%d 文档检查：%s，%d 处问题", a.ID, version, status, len(ws))
+	for _, w := range ws {
+		b.WriteString("\n")
+		b.WriteString(w)
+	}
+	return Result{
+		Text: b.String(),
+		Details: obj{"op": OpCheck, "id": a.ID, "title": a.Title, "kind": a.Kind, "version": version,
+			"status": status, "issues": len(ws)},
 	}, nil
 }
 

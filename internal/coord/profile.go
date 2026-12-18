@@ -667,7 +667,7 @@ func artifactToolDefs() []apigen.OmpFrame {
 			"width":  integer("窗口宽度（CSS 像素，64–1600），缺省 1280。"),
 			"height": integer("窗口高度（CSS 像素，64–4000），缺省 800。"),
 		}, "id"),
-		tool(ToolCheckArtifact, "在控制面渲染 artifact 最新版本的 HTML 页面或画布的画框并跑设计探针（文字被裁、意外折行、对比度、点击目标、未定义变量等），返回问题清单与状态（clean / issues / unverified）。缺省检查全部画框，path 只查一个。结果为 issues 时修好再查一次。", obj{
+		tool(ToolCheckArtifact, "在控制面渲染 artifact 最新版本的 HTML 页面或画布的画框并跑设计探针（文字被裁、意外折行、对比度、点击目标、未定义变量等），返回问题清单与状态（clean / issues / unverified）。缺省检查全部画框，path 只查一个。文档 artifact 不渲染，只检查 ::: 富块是否闭合。结果为 issues 时修好再查一次。", obj{
 			"id":   id,
 			"path": str("只检查这个文件（read_artifact 返回的 files 里的路径），缺省全部画框或入口。"),
 		}, "id"),

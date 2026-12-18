@@ -87,20 +87,23 @@ func injectRuntime(page []byte, cfg runtimeConfig, runtimeJS []byte) []byte {
 }
 
 // viewerAssets 是类型化 artifact 查看器的构建产物（在嵌入的 Web 构建产物的 sandbox/viewers/ 下），
-// 帧根下经 `_oryn/viewer/<名字>` 提供；值是 Content-Type。名字是 TypeSpec.Viewer 加扩展名。
+// 帧根下经 `_oryn/viewer/<名字>` 提供；值是 Content-Type。名字是 TypeSpec.Viewer 加扩展名；文档查看器另有按需加载的
+// 两块：document-math.js（KaTeX）与 document-mermaid.js（mermaid 图）。
 var viewerAssets = map[string]string{
-	"document.js":  "text/javascript; charset=utf-8",
-	"document.css": "text/css; charset=utf-8",
-	"slides.js":    "text/javascript; charset=utf-8",
-	"slides.css":   "text/css; charset=utf-8",
-	"docx.js":      "text/javascript; charset=utf-8",
-	"docx.css":     "text/css; charset=utf-8",
-	"xlsx.js":      "text/javascript; charset=utf-8",
-	"xlsx.css":     "text/css; charset=utf-8",
-	"pptx.js":      "text/javascript; charset=utf-8",
-	"pptx.css":     "text/css; charset=utf-8",
-	"pdf.js":       "text/javascript; charset=utf-8",
-	"pdf.css":      "text/css; charset=utf-8",
+	"document.js":         "text/javascript; charset=utf-8",
+	"document.css":        "text/css; charset=utf-8",
+	"document-math.js":    "text/javascript; charset=utf-8",
+	"document-mermaid.js": "text/javascript; charset=utf-8",
+	"slides.js":           "text/javascript; charset=utf-8",
+	"slides.css":          "text/css; charset=utf-8",
+	"docx.js":             "text/javascript; charset=utf-8",
+	"docx.css":            "text/css; charset=utf-8",
+	"xlsx.js":             "text/javascript; charset=utf-8",
+	"xlsx.css":            "text/css; charset=utf-8",
+	"pptx.js":             "text/javascript; charset=utf-8",
+	"pptx.css":            "text/css; charset=utf-8",
+	"pdf.js":              "text/javascript; charset=utf-8",
+	"pdf.css":             "text/css; charset=utf-8",
 }
 
 // viewerConfig 是查看器页里 `<script type="application/json" id="oryn-viewer">` 的内容。Entry 是相对路径：

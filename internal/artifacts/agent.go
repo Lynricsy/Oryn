@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -512,9 +513,9 @@ func (s *Service) agentCreate(ctx context.Context, c Caller, params json.RawMess
 	if err != nil {
 		return Result{}, err
 	}
-	return cardResult(OpCreate, obj{
+	return cardResult(OpCreate, s.withDocumentWarnings(ctx, a, obj{
 		"id": a.ID, "version": a.Version, "pages": a.Pages, "kind": a.Kind, "url": s.PublicURL() + "/artifacts/" + a.ID,
-	}, a, 0), nil
+	}), a, 0), nil
 }
 
 type readArgs struct {
@@ -817,7 +818,24 @@ func (s *Service) agentUpdate(ctx context.Context, c Caller, params json.RawMess
 	if err != nil {
 		return Result{}, err
 	}
-	return cardResult(OpUpdate, obj{"id": r.ID, "version": r.Version, "pages": r.Pages}, r, r.Version-1), nil
+	return cardResult(OpUpdate, s.withDocumentWarnings(ctx, r, obj{"id": r.ID, "version": r.Version, "pages": r.Pages}), r, r.Version-1), nil
+}
+
+// withDocumentWarnings 给文档 artifact 的写入结果加上 warnings（document.md 里没闭合的富块，见 unclosedDirectives）；
+// 不是文档或没有问题时原样返回。写入已经成功，读不回入口时只记日志，不让调用失败。
+func (s *Service) withDocumentWarnings(ctx context.Context, a Artifact, v obj) obj {
+	if a.Type != TypeDocument {
+		return v
+	}
+	md, _, err := s.ReadFile(ctx, a.ID, a.Version, EntryDocument)
+	if err != nil {
+		slog.Warn("artifacts: 读文档入口失败，写入结果不带 warnings", "artifact", a.ID, "version", a.Version, "err", err)
+		return v
+	}
+	if ws := documentWarnings(string(md)); len(ws) > 0 {
+		v["warnings"] = ws
+	}
+	return v
 }
 
 // applyEdits 依次应用 edits：每条的 oldText 必须在「前面的改动应用之后」的文本里恰好出现一次。被改的文件取本次

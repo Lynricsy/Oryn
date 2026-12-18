@@ -277,15 +277,17 @@ func (h *Host) serveViewer(w http.ResponseWriter, r *http.Request, f frame, a Ar
 	}
 }
 
-// 查看器在运行时按需加载的第三方资源（嵌入的 Web 构建产物里原样发布的文件，见 web/vite.config.ts 的 officeAssets
-// 与 pdfjsAssets）：`_oryn/viewer/ooxml/<路径>` 是 `@silurus/ooxml` 的 ESM 产物、解析器 wasm 与渲染 worker，
-// `_oryn/viewer/pdfjs/<路径>` 是 pdf.js 的 worker、CMap、标准字体等。
+// 查看器在运行时按需加载的第三方资源（嵌入的 Web 构建产物里原样发布的文件，见 web/vite.config.ts）：
+// `_oryn/viewer/ooxml/<路径>` 是 `@silurus/ooxml` 的 ESM 产物、解析器 wasm 与渲染 worker，
+// `_oryn/viewer/pdfjs/<路径>` 是 pdf.js 的 worker、CMap、标准字体等，`_oryn/viewer/katex/<路径>` 是文档查看器
+// 数学公式用的 KaTeX 样式与字体（katex.min.css、fonts/KaTeX_*.woff2）。
 const (
 	viewerOOXMLPrefix = "ooxml/"
 	viewerPDFJSPrefix = "pdfjs/"
+	viewerKaTeXPrefix = "katex/"
 )
 
-// serveViewerAsset 提供查看器的构建产物（viewerAssets 里的名字，以及 ooxml/ 与 pdfjs/ 下的第三方资源；
+// serveViewerAsset 提供查看器的构建产物（viewerAssets 里的名字，以及 ooxml/、pdfjs/ 与 katex/ 下的第三方资源；
 // 没构建 Web 时 404）。
 func (h *Host) serveViewerAsset(w http.ResponseWriter, r *http.Request, name string) {
 	if rel, ok := strings.CutPrefix(name, viewerOOXMLPrefix); ok {
@@ -294,6 +296,10 @@ func (h *Host) serveViewerAsset(w http.ResponseWriter, r *http.Request, name str
 	}
 	if rel, ok := strings.CutPrefix(name, viewerPDFJSPrefix); ok {
 		h.serveVendorAsset(w, r, "pdfjs/", rel)
+		return
+	}
+	if rel, ok := strings.CutPrefix(name, viewerKaTeXPrefix); ok {
+		h.serveVendorAsset(w, r, "katex/", rel)
 		return
 	}
 	ct, ok := viewerAssets[name]
