@@ -898,7 +898,6 @@
 		"branchSummary": "Branch summary",
 		"cancelled": "cancelled",
 		"compaction": "Context compacted",
-		"developer": "System message",
 		"error": "Error: {{message}}",
 		"excluded": "excluded from context",
 		"movedCwd": "cwd reset",

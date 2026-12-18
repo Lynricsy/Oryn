@@ -10,6 +10,8 @@ export const SKILL_PROMPT_MESSAGE_TYPE = "skill-prompt";
 export const LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE = "lsp-late-diagnostic";
 export const HANDOFF_MESSAGE_TYPE = "handoff";
 export const BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE = "background-tan-dispatch";
+/** Core 规则（TTSR）打断 / 提醒时写下的只给模型看的注入消息。 */
+export const TTSR_INJECTION_MESSAGE_TYPE = "ttsr-injection";
 /** orbd 在 agent 回合中途崩溃后追加的提示（issue #9，`internal/orbdrt/crashmark.go`）。 */
 export const AGENT_CRASH_MESSAGE_TYPE = "oryn-agent-crash";
 
@@ -22,6 +24,51 @@ export function isSilentAbortMessage(message: JsonRecord): boolean {
 
 export function isSkillPromptCustomMessage(message: JsonRecord): boolean {
 	return message.customType === SKILL_PROMPT_MESSAGE_TYPE;
+}
+
+/** Core 的 guided_goal 以合成指令开启访谈，首个文本块以命令名开头。 */
+export function isGuidedGoalKickoff(message: JsonRecord): boolean {
+	return (
+		message.role === "developer" &&
+		message.synthetic === true &&
+		customMessageText(message.content).startsWith("`/guided-goal`:")
+	);
+}
+
+/**
+ * 不进转录的消息：
+ * - `display: false` 的 custom / hook 消息（如 `xdev-mount-notice`）；
+ * - developer 消息：Core 发给模型的控制指令（续跑、`.` 继续、重试纠偏、待办 / 进程提醒、工具后附带的规则上下文……），
+ *   Core 自己的 TUI 也不显示。引导式目标的开场除外，它有专门的卡片。
+ */
+export function isHiddenMessage(message: JsonRecord): boolean {
+	if (message.role === "developer") return !isGuidedGoalKickoff(message);
+	return (
+		(message.role === "custom" || message.role === "hookMessage") &&
+		message.display === false
+	);
+}
+
+const RULE_VIOLATION_RE =
+	/<system-(?:reminder|interrupt) reason="rule_violation"/;
+const RULE_WRAPPER_LINE_RE =
+	/^\s*<\/?system-(?:reminder|interrupt)\b[^>]*>\s*$/;
+
+/**
+ * 规则注入给模型的正文（去掉外层 `<system-reminder>` / `<system-interrupt>` 标签行），挂到同处的「注入规则」行上展开看。
+ * 来源：`ttsr-injection` 自定义消息（打断 / 文字命中），或工具调用后附带规则提醒的 developer 消息。其它消息为 null。
+ */
+export function ruleInjectionText(message: JsonRecord): string | null {
+	const custom = message.customType === TTSR_INJECTION_MESSAGE_TYPE;
+	if (!custom && message.role !== "developer") return null;
+	const text = customMessageText(message.content);
+	if (!custom && !RULE_VIOLATION_RE.test(text)) return null;
+	const body = text
+		.split("\n")
+		.filter((line) => !RULE_WRAPPER_LINE_RE.test(line))
+		.join("\n")
+		.trim();
+	return body || null;
 }
 
 /** 从字符串或 `[{ type: "text", text }]` 内容块提取纯文本。 */

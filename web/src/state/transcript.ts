@@ -15,7 +15,9 @@ import type { Entry } from "../api/client";
 import {
 	ircMessageKey,
 	ircNoticeMessage,
+	isHiddenMessage,
 	parseAgentCrash,
+	ruleInjectionText,
 } from "../lib/custom-messages";
 import type { SessionFiles } from "../lib/local-url";
 import { openingText, splitReaction } from "../lib/reaction";
@@ -82,6 +84,8 @@ export type TranscriptItem =
 			entry: JsonRecord;
 			/** mode_change 专用：同一条会话轨迹上前一条 mode_change 的内容（没有则缺省），用来说清这次变了什么 */
 			prevMode?: JsonRecord;
+			/** ttsr_injection 专用：同处注入给模型的规则正文（来自不进转录的注入消息），行可展开看 */
+			detail?: string;
 	  }
 	| { kind: "notice"; key: string; seq: number; notice: Notice };
 
@@ -271,21 +275,11 @@ function startupOnly(branch: readonly Entry[]): boolean {
 	);
 }
 
-/**
- * 只给模型看的注入消息（`display: false` 的 custom / hook 消息，如 omp 的 `xdev-mount-notice`：
- * 把新挂载的全部 xd:// 设备与文档一次列给模型）：落盘后与在途时都不进转录。
- */
-function hiddenMessage(message: JsonRecord): boolean {
-	return (
-		(message.role === "custom" || message.role === "hookMessage") &&
-		message.display === false
-	);
-}
-
 function messageItem(e: Entry, message: JsonRecord): TranscriptItem | null {
 	const role = message.role;
 	if (role === "toolResult") return null; // 在对应 assistant 的工具卡片里渲染
-	if (hiddenMessage(message)) return null;
+	// 只给模型看的注入消息与 developer 控制指令：落盘后与在途时都不进转录
+	if (isHiddenMessage(message)) return null;
 	return {
 		kind: "message",
 		key: `e${e.seq}`,
@@ -509,6 +503,10 @@ export function buildTranscriptHistory(
 	let interruptedTools: Set<string> | undefined;
 	const seen: AnswerSeen = new Map();
 	let reactAt: number | undefined;
+	// 规则注入：注入消息（不进转录）与 ttsr_injection 记账条目相邻但先后不定（打断时消息在前，工具后提醒时记账在前）。
+	// 正文挂到最近的那条「注入规则」行上，不单独成行
+	let ruleText: string | undefined;
+	let ruleMeta: Extract<TranscriptItem, { kind: "meta" }> | undefined;
 	branches.forEach((branch, i) => {
 		if (!branch.length) return;
 		// 启动文件（不是最后一个、只有启动元数据）不渲染、不出分隔线，但照常参与轨迹
@@ -525,7 +523,28 @@ export function buildTranscriptHistory(
 		if (render) shown++;
 		for (const e of branch) {
 			if (render) {
+				const p = isRecord(e.payload) ? e.payload : undefined;
+				const injected =
+					e.type === "message" && p && isRecord(p.message)
+						? ruleInjectionText(p.message)
+						: e.type === "custom_message" && p
+							? ruleInjectionText(p)
+							: null;
+				if (injected) {
+					if (ruleMeta) {
+						ruleMeta.detail = injected;
+						ruleMeta = undefined;
+					} else ruleText = injected;
+				}
 				const item = entryItem(e, lastMode);
+				// 两者之间只隔着工具结果；出现可见消息说明已不是同一次注入
+				if (item?.kind === "message") ruleText = ruleMeta = undefined;
+				if (item?.kind === "meta" && e.type === "ttsr_injection") {
+					if (ruleText) {
+						item.detail = ruleText;
+						ruleText = undefined;
+					} else ruleMeta = item;
+				}
 				const rowKey = s.rowKeys?.[e.seq];
 				if (
 					rowKey &&
@@ -685,7 +704,7 @@ export function buildTranscript(
 		const live = i < landingCount ? s.landing?.[i] : s.liveMessage;
 		if (
 			!live ||
-			hiddenMessage(live.message) ||
+			isHiddenMessage(live.message) ||
 			(live.entryId !== undefined && history.mainEntryIds.has(live.entryId))
 		)
 			continue;

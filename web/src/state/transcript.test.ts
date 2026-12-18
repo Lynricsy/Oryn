@@ -356,6 +356,55 @@ describe("buildTranscript 的条目可见性", () => {
 			expect(kindsOf(type), type).toEqual([]);
 	});
 
+	it("developer 控制指令不单独成行；规则提醒的正文并入相邻的「注入规则」行（两种先后都认）", () => {
+		const dev = (text: string, extra: JsonRecord = {}) => ({
+			message: {
+				role: "developer",
+				content: [{ type: "text", text }],
+				...extra,
+			},
+		});
+		const reminder = (rule: string) =>
+			`<system-reminder reason="rule_violation" rule="${rule}" path="x.md">\n别用 ${rule}\n</system-reminder>`;
+		const items = build(
+			chain("a.jsonl", [
+				["message", user("go")],
+				// `.` 继续：合成的 developer 消息
+				[
+					"message",
+					dev("<system-notice>\nContinue.\n</system-notice>", {
+						synthetic: true,
+					}),
+				],
+				["message", reply("好")],
+				// 工具后的规则提醒：记账条目在前，developer 消息在后
+				["ttsr_injection", { injectedRules: ["a"] }],
+				["message", dev(reminder("a"))],
+				// 打断：ttsr-injection 自定义消息在前，记账条目在后
+				[
+					"custom_message",
+					{
+						customType: "ttsr-injection",
+						content: `<system-interrupt reason="rule_violation" rule="b">\n别用 b\n</system-interrupt>`,
+						display: false,
+					},
+				],
+				["ttsr_injection", { injectedRules: ["b"] }],
+				// 引导式目标开场仍显示
+				["message", dev("`/guided-goal`: goal mode", { synthetic: true })],
+			]),
+		);
+		expect(
+			items.map((it) =>
+				it.kind === "meta"
+					? `meta:${String(it.detail)}`
+					: it.kind === "message"
+						? String(it.message.role)
+						: it.kind,
+			),
+		).toEqual(["user", "assistant", "meta:别用 a", "meta:别用 b", "developer"]);
+	});
+
 	it("在途的 display: false 注入消息（xd:// 设备挂载提示）不进转录，可显示的照常", () => {
 		const entries = chain("a.jsonl", [["message", user("go")]]);
 		const live = (display: boolean): LiveMessage => ({

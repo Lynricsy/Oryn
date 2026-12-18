@@ -898,7 +898,6 @@
 		"branchSummary": "分支摘要",
 		"cancelled": "已取消",
 		"compaction": "上下文已压缩",
-		"developer": "系统消息",
 		"error": "出错：{{message}}",
 		"excluded": "不进上下文",
 		"movedCwd": "目录已重置",
