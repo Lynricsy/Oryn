@@ -333,7 +333,6 @@ function FirstRunEmpty({
 }): ReactNode {
 	const { t } = useTranslation();
 	const bot = useBots().data?.bots.find((b) => b.id === botId);
-	const name = useBotName(botId);
 	const empty = useThread(
 		threadId,
 		(s) =>
@@ -370,8 +369,7 @@ function FirstRunEmpty({
 				aria-label={t("botFirstRun.label")}
 				className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-3 text-center"
 			>
-				<AssistantMark size={40} botId={botId} />
-				<h2 className="font-semibold text-base text-fg">{name}</h2>
+				{/* 头像与名字在页头上，这里不再重复 */}
 				<p className="text-[14px] text-muted leading-relaxed">
 					{ob?.firstChat || t("botFirstRun.generic")}
 				</p>

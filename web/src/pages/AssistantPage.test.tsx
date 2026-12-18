@@ -750,7 +750,9 @@ describe("AssistantPage：第一次对话的空状态（M49）", () => {
 		const botId = await createBot("周报员");
 		const threadId = await openEmptyMain(botId);
 		const first = await screen.findByTestId("first-run");
-		expect(first).toHaveTextContent("周报员");
+		// 头像与名字只在页头，空状态不重复
+		expect(first).not.toHaveTextContent("周报员");
+		expect(first.querySelector("img, svg")).toBeNull();
 		expect(first).toHaveTextContent("告诉我先做什么");
 		const starters = within(first).getAllByRole("button");
 		expect(starters.map((b) => b.textContent)).toEqual([

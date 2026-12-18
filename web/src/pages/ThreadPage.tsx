@@ -1049,6 +1049,7 @@ export function ThreadScreen({
 										bodyRef={bodyRef}
 										measureRef={pillRowRef}
 										draft={draft}
+										plain={mainline}
 										shown={mini}
 										onExpand={(e) => {
 											setMini(false);
