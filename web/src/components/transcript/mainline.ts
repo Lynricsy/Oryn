@@ -165,7 +165,7 @@ export interface MainlineTools {
 type MessageItem = Extract<TranscriptItem, { kind: "message" }>;
 
 /** 结果里的结构化内容：`details`，没有时退回正文 JSON（形如 `{status: "awaiting_owner", …}`）。 */
-function resultRecord(result: JsonRecord): JsonRecord | null {
+export function resultRecord(result: JsonRecord): JsonRecord | null {
 	if (isRecord(result.details)) return result.details;
 	const text = textOfContent(result.content).trim();
 	if (!text.startsWith("{")) return null;
@@ -178,7 +178,7 @@ function resultRecord(result: JsonRecord): JsonRecord | null {
 }
 
 /** 一次工具调用产生的事件；不是结构化事件（含出错的结果）时为 null。 */
-function callEvent(
+export function callEvent(
 	id: string,
 	name: string,
 	args: unknown,
