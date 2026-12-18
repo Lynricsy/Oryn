@@ -62,6 +62,10 @@ func publicFrame(frame json.RawMessage) (json.RawMessage, bool) {
 		if f.ToolName == subagentTool {
 			return nil, false
 		}
+		fallthrough
+	case "tool_execution_end":
+		filtered := transcript.WithoutSpotlight(frame)
+		return filtered, filtered != nil
 	}
 	return frame, true
 }

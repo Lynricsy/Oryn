@@ -21,6 +21,7 @@ import {
 	ownLookup,
 	resolveToolRenderer,
 } from "./registry";
+import { SpotlightNotice } from "./SpotlightNotice";
 import { ARTIFACT_TOOLS, ARTIFACT_WRITE_TOOLS } from "./tools/artifact";
 import { GITHUB_CI_ACK_TOOL, GITHUB_CI_WAIT_TOOL } from "./tools/github-ci";
 import { SANDBOX_TOOLS } from "./tools/sandbox";
@@ -170,6 +171,8 @@ const INTENT_FIELD = "i";
 
 export interface ToolViewProps {
 	name: string;
+	/** Bash 内嵌卡片在原始派发数组里的位置；顶层不传。 */
+	commandIndex?: number;
 	args?: unknown;
 	result?: ToolResultLike;
 	/** Tool is still executing (live collab view). */
@@ -259,20 +262,48 @@ export const ToolView = memo(function ToolView(
 		startedAt: props.startedAt,
 		host: props.host,
 	};
+	// 派发工具可能在外层或解包后的结果里记账。只展示最终结果，不把流式帧误判为一次剪裁。
+	const read = props.host?.readSpotlight;
+	const notice =
+		typeof read === "function" && props.result && !props.running ? (
+			<>
+				<SpotlightNotice
+					read={read}
+					result={props.result}
+					commandIndex={props.commandIndex}
+				/>
+				{props.commandIndex === undefined &&
+					xdev?.commandIndex !== undefined &&
+					result && (
+						<SpotlightNotice
+							read={read}
+							result={
+								isRecord(props.result.details) && props.result.details.spotlight
+									? { ...result, content: [] }
+									: result
+							}
+							commandIndex={xdev.commandIndex}
+						/>
+					)}
+			</>
+		) : null;
 	if (renderer.Inline)
 		return (
-			<renderer.Inline
-				{...renderProps}
-				toolCallId={props.toolCallId ?? ""}
-				streaming={props.streaming}
-				started={props.started}
-				liveArgs={
-					props.liveArgs === undefined
-						? undefined
-						: normalizeArgs(props.liveArgs).args
-				}
-				rootRef={props.rootRef}
-			/>
+			<>
+				<renderer.Inline
+					{...renderProps}
+					toolCallId={props.toolCallId ?? ""}
+					streaming={props.streaming}
+					started={props.started}
+					liveArgs={
+						props.liveArgs === undefined
+							? undefined
+							: normalizeArgs(props.liveArgs).args
+					}
+					rootRef={props.rootRef}
+				/>
+				{notice}
+			</>
 		);
 	// bash 里调用了工具命令、又没有整张换成真实工具：每次调用作为嵌套卡片放在脚本与输出之间
 	const commands =
@@ -288,6 +319,7 @@ export const ToolView = memo(function ToolView(
 			wireName={wireName}
 			label={xdev?.label ?? name}
 			commands={commands}
+			notice={notice}
 		/>
 	);
 });
@@ -301,7 +333,9 @@ function ToolCardChrome({
 	wireName,
 	label,
 	commands,
+	notice,
 }: {
+	notice: ReactNode;
 	props: ToolViewProps;
 	renderer: ToolRenderer;
 	renderProps: ToolRenderProps;
@@ -545,6 +579,7 @@ function ToolCardChrome({
 				</div>
 			)}
 			{partial && <pre className="tv-partial">{partial}</pre>}
+			{notice}
 		</div>
 	);
 }
@@ -600,8 +635,9 @@ function ToolCommandsSection({
 					};
 					return (
 						<ToolView
-							key={i}
+							key={c.index}
 							name={c.tool}
+							commandIndex={c.index}
 							args={c.args ?? {}}
 							result={live ? undefined : res}
 							running={live}

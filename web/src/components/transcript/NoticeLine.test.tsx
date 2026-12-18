@@ -87,6 +87,28 @@ describe("NoticeLine", () => {
 		expect(screen.getByText(n.text)).toBeInTheDocument();
 	});
 
+	it("Spotlight 缺凭据仍按规则筛选，拒绝时保留上游原因", () => {
+		const n = notice({
+			kind: "notice",
+			level: "warning",
+			detail: { source: "spotlight" },
+			text: "No Stencil credential: Spotlight ranking is off",
+		});
+		const { rerender } = render(<NoticeLine notice={n} />);
+		expect(screen.getByText(/仍会按规则裁剪/)).toBeInTheDocument();
+		rerender(
+			<NoticeLine
+				notice={{
+					...n,
+					text: "Spotlight ranking is off: No usable plan. Tool output is cut by the unranked fallback rules.",
+				}}
+			/>,
+		);
+		expect(
+			screen.getByText(/Stencil 拒绝.*No usable plan/),
+		).toBeInTheDocument();
+	});
+
 	it("命令输出的 Markdown 渲染成标题与列表，不显示原文记号", () => {
 		const { container } = render(
 			<NoticeLine notice={notice({ text: CHANGELOG })} />,

@@ -55,6 +55,7 @@ import {
 } from "../../lib/oryn-message";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
+import { readSpotlightText } from "../../lib/spotlight";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
@@ -1332,6 +1333,24 @@ export const ToolCard = memo(function ToolCard({
 				: undefined,
 		[result, live?.isError],
 	);
+	const traceInfo = ctx.sessionFiles?.spotlight?.get(toolCallId);
+	const file =
+		ctx.sessionFiles?.byTool.get(toolCallId) ?? ctx.sessionFiles?.main;
+	// 新条目持续到达时 sessionFiles 会变，但打开的详情不应反复下载原文。
+	const readSpotlight = useCallback(
+		(url: string, signal: AbortSignal, commandIndex?: number) =>
+			readSpotlightText(
+				ctx.threadId,
+				traceInfo?.seq,
+				file,
+				result?.details,
+				url,
+				signal,
+				toolName,
+				commandIndex,
+			),
+		[ctx.threadId, traceInfo?.seq, file, result?.details, toolName],
+	);
 	const host = useMemo(
 		() =>
 			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
@@ -1344,14 +1363,9 @@ export const ToolCard = memo(function ToolCard({
 						openArtifact: ctx.openArtifact,
 						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
+						readSpotlight,
 						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
-						localPath: (url: string) =>
-							localUrlPath(
-								ctx.threadId,
-								ctx.sessionFiles?.byTool.get(toolCallId) ??
-									ctx.sessionFiles?.main,
-								url,
-							),
+						localPath: (url: string) => localUrlPath(ctx.threadId, file, url),
 						openOrbFile: (path: string) =>
 							uiStore.getState().openFile(ctx.threadId, path),
 						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
@@ -1364,8 +1378,8 @@ export const ToolCard = memo(function ToolCard({
 			ctx.openSubagent,
 			ctx.openArtifact,
 			ctx.threadId,
-			ctx.sessionFiles,
-			toolCallId,
+			file,
+			readSpotlight,
 			view,
 		],
 	);
@@ -1392,7 +1406,7 @@ export const ToolCard = memo(function ToolCard({
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	return asyncFrameOf(result?.details) ? (
+	const card = asyncFrameOf(result?.details) ? (
 		<BackgroundToolView
 			threadId={ctx.threadId}
 			toolCallId={toolCallId}
@@ -1401,6 +1415,39 @@ export const ToolCard = memo(function ToolCard({
 		/>
 	) : (
 		<ToolView {...cardView} />
+	);
+	const record = !ctx.readOnly && result ? traceInfo : undefined;
+	const usage = record?.shape;
+	const find = record?.find;
+	if (!usage?.failures && !find) return card;
+	return (
+		<>
+			{card}
+			<div className="ml-7 break-words text-muted text-xs">
+				{find && (
+					<span>
+						{t("notice.spotlightFind", {
+							method: find.ranked
+								? "Spotlight"
+								: find.failed
+									? t("notice.spotlightFallback")
+									: "Judge",
+							read: find.read,
+							candidates: find.candidates,
+						})}
+					</span>
+				)}
+				{usage && usage.failures > 0 && (
+					<div className="text-warn">
+						{t("notice.spotlightFailures", {
+							failed: usage.failures,
+							total: usage.calls,
+						})}
+						{usage.causes.length > 0 && ` (${usage.causes.join(", ")})`}
+					</div>
+				)}
+			</div>
+		</>
 	);
 });
 

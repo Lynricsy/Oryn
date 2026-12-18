@@ -35,6 +35,8 @@ export interface XdevCard {
 	intent?: string;
 	/** 为真时结果与部分结果的 details 换成派发的内层 details（{@link unwrapXdevResult}）。 */
 	unwrap: boolean;
+	/** 解包成工具卡后仍能定位原始派发记录。 */
+	commandIndex?: number;
 }
 
 interface Dispatch {
@@ -178,6 +180,8 @@ function deviceCard(device: string, payload: string | null): XdevCard {
 
 /** Core 19.1+ bash 结果 `details.toolCommands` 的一条：脚本里调用的一次工具命令（按调用顺序）。 */
 export interface ToolCommand {
+	/** 在原始 toolCommands 里的位置，不能用过滤后的卡片下标替代。 */
+	index: number;
 	tool: string;
 	mode: "help" | "execute";
 	/** 这次调用自己的退出码，与外层 shell 的退出码无关。 */
@@ -192,13 +196,14 @@ export interface ToolCommand {
 export function toolCommandsOf(details: unknown): ToolCommand[] {
 	if (!isRecord(details) || !Array.isArray(details.toolCommands)) return [];
 	const list: ToolCommand[] = [];
-	for (const item of details.toolCommands) {
+	for (const [index, item] of details.toolCommands.entries()) {
 		if (!isRecord(item)) continue;
 		const tool = str(item.tool);
 		const exitCode = num(item.exitCode);
 		if (!tool || exitCode === null) continue;
 		if (item.mode !== "help" && item.mode !== "execute") continue;
 		list.push({
+			index,
 			tool,
 			mode: item.mode,
 			exitCode,
@@ -283,7 +288,11 @@ export function xdevCardOf(input: {
 				unwrap: false,
 			};
 		}
-		if (tc.args) return executeCard(tc.tool, tc.args, true, tc.tool);
+		if (tc.args)
+			return {
+				...executeCard(tc.tool, tc.args, true, tc.tool),
+				commandIndex: tc.index,
+			};
 		return null;
 	}
 	const path = str(args.path);
@@ -304,7 +313,8 @@ export function xdevCardOf(input: {
 	const device = dispatch?.tool ?? target?.name ?? "";
 
 	if (dispatch?.mode === "help") return docsCard(device, null);
-	if (dispatch?.args) return executeCard(device, dispatch.args, true);
+	if (dispatch?.args)
+		return { ...executeCard(device, dispatch.args, true), commandIndex: 0 };
 
 	// 尚未派发（调用刚发出、设备不发进度）或派发前失败：从外层参数推断
 	const content = typeof args.content === "string" ? args.content : null;

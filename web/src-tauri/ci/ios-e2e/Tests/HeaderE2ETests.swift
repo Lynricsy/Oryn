@@ -39,13 +39,7 @@ final class HeaderE2ETests: E2ECase {
 
   @MainActor
   func testNativeHeaderEndToEnd() throws {
-    let env = ProcessInfo.processInfo.environment
-    guard let url = env["E2E_URL"], let log = env["E2E_LOG"] else {
-      throw E2EFailure("缺少 TEST_RUNNER_E2E_URL / TEST_RUNNER_E2E_LOG")
-    }
-    let app = XCUIApplication(bundleIdentifier: "com.lynricsy.oryn")
-    app.launchEnvironment = ["ORYN_E2E_URL": url, "ORYN_DESKTOP_EVENT_LOG": log]
-    app.launch()
+    let app = try foregroundApp("header")
 
     // 0. 线程页就绪且原生页头已显示：WebView 之外出现侧栏钮。
     //    冷启动等 300 秒：CI 的 macOS 机器整机卡顿时 WebView 首次加载曾超过 90 秒（脚本那头也等 420 秒）

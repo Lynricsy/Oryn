@@ -6,9 +6,12 @@
  * （主会话 `<名>.jsonl`，子 agent `<名>/…jsonl`）。
  */
 
+import type { SpotlightRecord } from "./spotlight";
+
 /** 某个条目或在途结果所属的会话文件：工具调用 id → 结果条目的 `file`，外加分支末端的主会话文件（在途结果用它）。 */
 export interface SessionFiles {
 	byTool: ReadonlyMap<string, string>;
+	spotlight?: ReadonlyMap<string, SpotlightRecord>;
 	main?: string;
 }
 

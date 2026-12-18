@@ -314,6 +314,7 @@ func Public(e Entry) (Entry, bool) {
 	switch e.Type {
 	case "message":
 		e.Payload, _ = redactDraftEdits(e.Payload)
+		e.Payload = WithoutSpotlight(e.Payload)
 	case "custom_message":
 		e.Payload = redactCrashNotice(e.Payload)
 	}
@@ -370,7 +371,7 @@ func PublicLiveMessage(msg json.RawMessage) (_ json.RawMessage, ok bool) {
 	}
 	red, changed := redactDraftEdits(payload)
 	if !changed {
-		return msg, true
+		return WithoutSpotlight(msg), true
 	}
 	var p struct {
 		Message json.RawMessage `json:"message"`
@@ -378,7 +379,7 @@ func PublicLiveMessage(msg json.RawMessage) (_ json.RawMessage, ok bool) {
 	if json.Unmarshal(red, &p) != nil || len(p.Message) == 0 {
 		return nil, false
 	}
-	return p.Message, true
+	return WithoutSpotlight(p.Message), true
 }
 
 // hiddenByDisplay 报告条目是否是 `display:false` 的注入消息。

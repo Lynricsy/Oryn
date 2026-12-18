@@ -93,6 +93,7 @@ import {
 	toolZooReplayFrames,
 	ZOO_JOB_OUTPUT,
 	ZOO_RUNNING_JOB,
+	ZOO_SPOTLIGHT_TEXT,
 	zooJobDelivery,
 	zooJobFrame,
 	zooJobsSnapshot,
@@ -3063,6 +3064,33 @@ export class MockServer {
 				embedBlobResponse(blobMatch[1] ?? "") ??
 				json({ code: "not_found", message: "blob" }, 404)
 			);
+		const spotlight = /^threads\/([^/]+)\/entries\/(\d+)\/spotlight$/.exec(p);
+		if (spotlight && m === "GET") {
+			const row = this.entries
+				.get(TOOL_ZOO_THREAD)
+				?.find((e) => e.seq === Number(spotlight[2]));
+			if (
+				spotlight[1] === TOOL_ZOO_THREAD &&
+				row &&
+				url.searchParams.get("variant") === "original"
+			) {
+				const index = url.searchParams.get("commandIndex");
+				const payload = JSON.stringify(row.payload);
+				if (index === null && payload.includes("local://3.log"))
+					return json({ text: ZOO_SPOTLIGHT_TEXT, truncated: false });
+				if (
+					payload.includes("local://5.log") &&
+					(index === null || index === "0")
+				) {
+					const text = "正在尝试第 2 次重连\n连接恢复";
+					return json({
+						text: index === null ? text : `连接超时，等待重试\n${text}`,
+						truncated: false,
+					});
+				}
+			}
+			return json({ code: "not_found", message: "spotlight" }, 404);
+		}
 		const entriesMatch = /^threads\/([^/]+)\/entries$/.exec(p);
 		if (entriesMatch && m === "GET") {
 			const list = this.entries.get(entriesMatch[1] ?? "");

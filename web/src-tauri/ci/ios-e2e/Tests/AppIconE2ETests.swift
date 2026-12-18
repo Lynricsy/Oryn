@@ -10,13 +10,10 @@ final class AppIconE2ETests: E2ECase {
 
   @MainActor
   func testAlternateIconEndToEnd() throws {
-    let env = ProcessInfo.processInfo.environment
-    guard let url = env["E2E_URL"], let log = env["E2E_LOG"] else {
-      throw E2EFailure("缺少 TEST_RUNNER_E2E_URL / TEST_RUNNER_E2E_LOG")
+    guard let log = ProcessInfo.processInfo.environment["E2E_LOG"] else {
+      throw E2EFailure("缺少 TEST_RUNNER_E2E_LOG")
     }
-    let app = XCUIApplication(bundleIdentifier: "com.lynricsy.oryn")
-    app.launchEnvironment = ["ORYN_E2E_URL": url, "ORYN_DESKTOP_EVENT_LOG": log]
-    app.launch()
+    let app = try foregroundApp("appicon")
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
     // 页面语言随模拟器区域，两种文案都认

@@ -2792,6 +2792,7 @@ const (
 	MethodSetupRun            LinkCtlMethod = "setup.run"
 	MethodShutdown            LinkCtlMethod = "shutdown"
 	MethodSnapshotPrepare     LinkCtlMethod = "snapshot.prepare"
+	MethodSpotlightRead       LinkCtlMethod = "spotlight.read"
 	MethodSwapProbe           LinkCtlMethod = "swap.probe"
 	MethodTerminalGap         LinkCtlMethod = "terminal.gap"
 	MethodThreadCreate        LinkCtlMethod = "thread.create"
@@ -2914,6 +2915,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodShutdown:
 		return true
 	case MethodSnapshotPrepare:
+		return true
+	case MethodSpotlightRead:
 		return true
 	case MethodSwapProbe:
 		return true
@@ -7715,6 +7718,24 @@ func (e ListThreadsParamsKind) Valid() bool {
 	case ListThreadsKindSpace:
 		return true
 	case ListThreadsKindWork:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetThreadSpotlightParamsVariant.
+const (
+	Original GetThreadSpotlightParamsVariant = "original"
+	Shaped   GetThreadSpotlightParamsVariant = "shaped"
+)
+
+// Valid indicates whether the value is a known member of the GetThreadSpotlightParamsVariant enum.
+func (e GetThreadSpotlightParamsVariant) Valid() bool {
+	switch e {
+	case Original:
+		return true
+	case Shaped:
 		return true
 	default:
 		return false
@@ -13429,7 +13450,7 @@ type LinkCtlLoginListResult struct {
 // LinkCtlMethod `ctl` 方法（括号内为方向与形态）：
 // `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 // `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 // `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 // `terminal.gap`（orbd→orynd 通知，M3）；
 // `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -13484,7 +13505,7 @@ type LinkCtlNotification struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
 	// `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -13801,7 +13822,7 @@ type LinkCtlRequest struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
 	// `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -14060,6 +14081,13 @@ type LinkCtlSnapshotPrepareParams = map[string]interface{}
 // LinkCtlSnapshotPrepareResult `snapshot.prepare` 的结果（M11a）：orbd 监督 dockerd 时已 `docker stop` 全部运行中的内层容器；未监督直接 `ok=true`
 type LinkCtlSnapshotPrepareResult struct {
 	Ok bool `json:"ok"`
+}
+
+// LinkCtlSpotlightReadParams 读取指定线程的主会话产物目录下的 local/<编号>.log，子会话共享主会话目录
+type LinkCtlSpotlightReadParams struct {
+	Log      string `json:"log"`
+	Session  string `json:"session"`
+	ThreadID string `json:"threadId"`
 }
 
 // LinkCtlSSHCallParams M18（orbd→orynd）：orb 内 agent 的 SSH 工具调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档。
@@ -20125,6 +20153,12 @@ type SpaceProgressDay struct {
 	Shipped int    `json:"shipped"`
 }
 
+// SpotlightText defines model for SpotlightText.
+type SpotlightText struct {
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated"`
+}
+
 // SSHAuditEntry defines model for SshAuditEntry.
 type SSHAuditEntry struct {
 	// At UTC 毫秒时间戳
@@ -23863,6 +23897,17 @@ type ListThreadEntriesParams struct {
 	Before *int64 `form:"before,omitempty" json:"before,omitempty"`
 	Limit  *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// GetThreadSpotlightParams defines parameters for GetThreadSpotlight.
+type GetThreadSpotlightParams struct {
+	Variant GetThreadSpotlightParamsVariant `form:"variant" json:"variant"`
+
+	// CommandIndex 省略时读取外层结果。Bash 子调用按原始 toolCommands 数组从 0 计数（包括帮助项），write 设备派发只接受 0。仅允许执行项。
+	CommandIndex *int `form:"commandIndex,omitempty" json:"commandIndex,omitempty"`
+}
+
+// GetThreadSpotlightParamsVariant defines parameters for GetThreadSpotlight.
+type GetThreadSpotlightParamsVariant string
 
 // DeleteThreadPullParams defines parameters for DeleteThreadPull.
 type DeleteThreadPullParams struct {
@@ -29326,6 +29371,9 @@ type ServerInterface interface {
 	// ListThreadEntries 分页读取已复制条目（按 `seq` 升序）
 	// (GET /api/v1/threads/{id}/entries)
 	ListThreadEntries(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListThreadEntriesParams)
+	// GetThreadSpotlight 读取工具结果的 Spotlight 原文或对照组裁剪稿
+	// (GET /api/v1/threads/{id}/entries/{seq}/spotlight)
+	GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id ThreadIDPath, seq int64, params GetThreadSpotlightParams)
 	// ForkThread fork 线程（共用 orb 或连环境分叉）
 	// (POST /api/v1/threads/{id}/fork)
 	ForkThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32794,6 +32842,12 @@ func (_ Unimplemented) PutThreadDraft(w http.ResponseWriter, r *http.Request, id
 // ListThreadEntries 分页读取已复制条目（按 `seq` 升序）
 // (GET /api/v1/threads/{id}/entries)
 func (_ Unimplemented) ListThreadEntries(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListThreadEntriesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadSpotlight 读取工具结果的 Spotlight 原文或对照组裁剪稿
+// (GET /api/v1/threads/{id}/entries/{seq}/spotlight)
+func (_ Unimplemented) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id ThreadIDPath, seq int64, params GetThreadSpotlightParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -49159,6 +49213,70 @@ func (siw *ServerInterfaceWrapper) ListThreadEntries(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadSpotlight operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadSpotlight(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetThreadSpotlightParams
+
+	// ------------- Required query parameter "variant" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "variant", r.URL.Query(), &params.Variant, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "variant"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "variant", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "commandIndex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "commandIndex", r.URL.Query(), &params.CommandIndex, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "commandIndex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "commandIndex", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadSpotlight(w, r, id, seq, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ForkThread operation middleware
 func (siw *ServerInterfaceWrapper) ForkThread(w http.ResponseWriter, r *http.Request) {
 
@@ -50588,6 +50706,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/entries", wrapper.ListThreadEntries)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/entries/{seq}/spotlight", wrapper.GetThreadSpotlight)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/main-messages", wrapper.ListMainMessages)

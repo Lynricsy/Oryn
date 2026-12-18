@@ -135,7 +135,8 @@ func configYmlEffect(e *configEffect, before, after []byte, coordinator bool, re
 		case "task":
 		default:
 			for _, path := range diffPaths(b[k], a[k], k) {
-				if restartKey == nil || restartKey(path) {
+				// Core 创建会话时读取 Spotlight 设置，schema 没标 restartRequired。整段增删时路径只有 spotlight。
+				if path == "spotlight" || strings.HasPrefix(path, "spotlight.") || restartKey == nil || restartKey(path) {
 					e.addRestart(path)
 				}
 			}

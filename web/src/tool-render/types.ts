@@ -120,6 +120,12 @@ export interface ToolRenderHost {
 	 * 不知道所属会话时 null。只读的分享页不提供。
 	 */
 	localPath?(url: string): string | null;
+	/** 仅站内工具结果可读。按需取回本次调用的原文或对照组裁剪稿。 */
+	readSpotlight?(
+		url: string,
+		signal: AbortSignal,
+		commandIndex?: number,
+	): Promise<{ text: string; truncated: boolean }>;
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;
 	/** 助手文件库里某个文件的内容地址（`computer_record` 卡片内嵌播放存进文件库的录像）；只读的分享页不提供。 */

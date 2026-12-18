@@ -80,6 +80,60 @@ function build(entries: Entry[], liveMessage: LiveMessage | null = null) {
 const messages = (items: TranscriptItem[]) =>
 	items.flatMap((it) => (it.kind === "message" ? [it] : []));
 
+it("Spotlight 统计按调用关联到结果条目，不产生额外消息，找回对照文本使用结果序号", () => {
+	const entries = chain("a.jsonl", [
+		[
+			"custom",
+			{
+				customType: "spotlight:shape",
+				data: {
+					toolCallId: "a",
+					spotlight: { calls: 3, failures: 1, failureCauses: { timeout: 1 } },
+				},
+			},
+		],
+		[
+			"custom",
+			{
+				customType: "spotlight:find",
+				data: {
+					toolCallId: "b",
+					ranker: "judge",
+					spotlightError: "unavailable",
+					candidates: 14,
+					read: 5,
+				},
+			},
+		],
+		[
+			"message",
+			{
+				message: {
+					role: "toolResult",
+					toolCallId: "a",
+					details: { spotlight: { holdout: true } },
+				},
+			},
+		],
+	]);
+	const history = buildTranscriptHistory({
+		entries,
+		leafEntryId: undefined,
+		notices: [],
+	});
+	expect(history.sessionFiles.spotlight?.get("a")).toMatchObject({
+		seq: entries[2]?.seq,
+		shape: { failures: 1, causes: ["timeout"] },
+	});
+	expect(history.sessionFiles.spotlight?.get("b")?.find).toEqual({
+		ranked: false,
+		failed: true,
+		candidates: 14,
+		read: 5,
+	});
+	expect(history.items.filter((item) => item.kind === "meta")).toEqual([]);
+});
+
 describe("buildTranscript 的来源轨迹", () => {
 	it("助手消息带走到它之前的轨迹；来源记录不产生转录项", () => {
 		const entries = chain("a.jsonl", [

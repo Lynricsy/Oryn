@@ -128,16 +128,7 @@ data=$(xcrun simctl get_app_container "$udid" "$bundle" data)
 log="$data/tmp/events.jsonl"
 mkdir -p "$data/tmp"
 rm -f "$log"
-rm -rf "$out/e2e.xcresult" "$out/header.xcresult"
-
-# UI 测试在后台跑；TEST_RUNNER_ 前缀的变量由 xcodebuild 去掉前缀后交给测试进程。关掉并行测试：并行会克隆模拟器，克隆上没装 App。
-# 先只跑底栏测试；页头测试在底栏全部断言之后单独跑（见下方「原生页头」）
-xlog="$out/xcodebuild.log"
-events=events.jsonl
-TEST_RUNNER_E2E_SYNC="$sync" TEST_RUNNER_E2E_URL="$origin/" TEST_RUNNER_E2E_LOG="$log" TEST_RUNNER_E2E_WAIT_SCALE="$wait_scale" \
-  xcodebuild test-without-building "${xcb[@]}" -only-testing:OrynE2E/TabBarE2ETests -parallel-testing-enabled NO \
-  -resultBundlePath "$out/e2e.xcresult" >"$xlog" 2>&1 &
-runner=$!
+rm -rf "$out/e2e.xcresult" "$out/header.xcresult" "$out/appicon.xcresult"
 
 # ---------------------------------------------------------------- 事件日志与交接
 
@@ -385,6 +376,21 @@ ok() {
   echo "- ✅ $1" >>"$summary"
 }
 
+# 测试进程就绪后由 simctl 冷启动，避免 XCUIApplication.launch 在 App 已运行时仍等不到 PID。
+# 三次握手各用自己的步骤名，不能让后一个用例读到前一次的应答。关掉并行测试，克隆的模拟器没装 App。
+start_runner() {
+  local phase=$1 suite=$2 url=$3 step="launch-$1"
+  TEST_RUNNER_E2E_SYNC="$sync" TEST_RUNNER_E2E_LOG="$log" TEST_RUNNER_E2E_WAIT_SCALE="$wait_scale" \
+    xcodebuild test-without-building "${xcb[@]}" -only-testing:"OrynE2E/$suite" -parallel-testing-enabled NO \
+    -resultBundlePath "$out/$phase.xcresult" >"$xlog" 2>&1 &
+  runner=$!
+  wait_req "$step" 420
+  SIMCTL_CHILD_ORYN_E2E_URL="$url" SIMCTL_CHILD_ORYN_DESKTOP_EVENT_LOG="$log" \
+    sim_run 300 xcrun simctl launch "$udid" "$bundle" || fail "$step" "simctl launch 没有完成"
+  until_ok "$step" 60 "app.start" last_is app.start '.'
+  ok "$step"
+}
+
 # finish_runner：等当前这次 xcodebuild 跑完，事件日志存进产物；UI 测试失败则退出
 finish_runner() {
   local rc
@@ -407,6 +413,9 @@ finish_runner() {
 req=""
 mark=0
 lines=0
+xlog="$out/xcodebuild.log"
+events=events.jsonl
+start_runner e2e TabBarE2ETests "$origin/"
 wait_req loaded 420
 until_ok loaded 30 "e2e.open" last_is e2e.open '.'
 last_is e2e.open '.ok' >/dev/null || fail loaded "ORYN_E2E_URL 没有打开：$(last e2e.open)"
@@ -557,10 +566,7 @@ xlog="$out/xcodebuild-header.log"
 app_stop || exit 1
 rm -f "$log"
 hweb=$(wlines)
-TEST_RUNNER_E2E_SYNC="$sync" TEST_RUNNER_E2E_URL="$origin/t/$thread" TEST_RUNNER_E2E_LOG="$log" TEST_RUNNER_E2E_WAIT_SCALE="$wait_scale" \
-  xcodebuild test-without-building "${xcb[@]}" -only-testing:OrynE2E/HeaderE2ETests -parallel-testing-enabled NO \
-  -resultBundlePath "$out/header.xcresult" >"$xlog" 2>&1 &
-runner=$!
+start_runner header HeaderE2ETests "$origin/t/$thread"
 
 # sink.set 先于原生部件接管；header.set 在 Swift 挂好之后才记，key 是线程 id
 wait_req h-loaded 420
@@ -774,10 +780,7 @@ events=appicon-events.jsonl
 xlog="$out/xcodebuild-appicon.log"
 app_stop || exit 1
 rm -f "$log"
-TEST_RUNNER_E2E_SYNC="$sync" TEST_RUNNER_E2E_URL="$origin/settings/appearance" TEST_RUNNER_E2E_LOG="$log" TEST_RUNNER_E2E_WAIT_SCALE="$wait_scale" \
-  xcodebuild test-without-building "${xcb[@]}" -only-testing:OrynE2E/AppIconE2ETests -parallel-testing-enabled NO \
-  -resultBundlePath "$out/appicon.xcresult" >"$xlog" 2>&1 &
-runner=$!
+start_runner appicon AppIconE2ETests "$origin/settings/appearance"
 finish_runner
 ids=$(jq -r 'select(.event == "appicon.set") | .id' "$out/$events" | paste -sd, -)
 echo "- appicon.set 顺序：${ids:-（无）}（期望 accent,default）" | tee -a "$summary"
