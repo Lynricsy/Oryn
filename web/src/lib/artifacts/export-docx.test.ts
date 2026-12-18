@@ -97,6 +97,15 @@ describe("docxPlan", () => {
 		expect(texts(p)).toContain("。 第二行。");
 	});
 
+	it("强调定界符紧挨中文与全角标点时仍导出为加粗（与查看器同一套 CJK 友好规则）", () => {
+		const [p] = docxPlan("她叫她**「瓦沙嘉」**，冰之女皇。");
+		expect(p?.kind === "paragraph" && p.inlines).toContainEqual({
+			kind: "text",
+			text: "「瓦沙嘉」",
+			bold: true,
+		});
+	});
+
 	it("列表：层级、有序与任务项", () => {
 		const items = plan.filter((b) => b.kind === "list-item");
 		expect(

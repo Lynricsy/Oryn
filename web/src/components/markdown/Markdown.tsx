@@ -34,6 +34,8 @@ import { Link } from "react-router";
 import type rawHtml from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
 import i18n from "../../i18n";
 import { useAssetUrls } from "../../lib/asset-urls";
@@ -992,8 +994,11 @@ export const Markdown = memo(function Markdown({
 	const mentionNames = mentions?.names;
 	const hasEmbeds = embeds !== null;
 	const remarkPlugins = useMemo<PluggableList>(() => {
+		// CJK 友好：`她**「瓦沙嘉」**，` 这类定界符紧挨中文与全角标点时，CommonMark 原规则不认作强调
 		const list: PluggableList = [
 			remarkGfm,
+			remarkCjkFriendly,
+			remarkCjkFriendlyGfmStrikethrough,
 			...(document ? [] : [remarkBreaks]),
 			...(math?.remark ?? []),
 		];
