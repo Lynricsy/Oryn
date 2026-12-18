@@ -38,6 +38,7 @@ import { Button, Spinner } from "../components/ui/primitives";
 import { Toasts } from "../components/ui/Toasts";
 import { releaseSplash } from "../lib/boot-splash";
 import { assistantThreadPath } from "../lib/bots";
+import { DOUBLE_ESC_MS } from "../lib/composer";
 import { isImeKeyEvent } from "../lib/ime";
 import { modalHosts } from "../lib/modal";
 import { quickHost } from "../lib/quick-host";
@@ -72,14 +73,70 @@ function newChat(): void {
 	focusInput();
 }
 
-/** 这次 Esc 归别人：已被弹层、菜单、回退模式处理，或有对话框 / 菜单 / popover 开着。 */
-function escOwnedElsewhere(e: KeyboardEvent): boolean {
-	return (
-		e.defaultPrevented ||
-		modalHosts().length > 0 ||
-		document.querySelector("[role=menu], [role=listbox], :popover-open") !==
-			null
-	);
+/**
+ * 聊天段的 Esc：单击收起，但不能吃掉线程页的双击 Esc（忙碌时中断、空闲时回退）。
+ * 第一下只记下，过了双击间隔还没有第二下才收起；第二下被中断 / 回退认领就不收起，没人认领就当场收起。
+ * 「被认领」= `preventDefault` 了，或没能冒泡到 window（输入框、回退模式、弹层会 `stopPropagation`）：
+ * 捕获阶段记下每一下，冒泡阶段记下哪一下到了 window，本轮事件派发完再判定，不依赖监听器的注册顺序。
+ * 中间按了别的键（继续打字）就取消收起。
+ */
+function useChatEscape(): void {
+	useEffect(() => {
+		let pending: number | undefined;
+		let reached: Event | null = null;
+		const cancel = () => {
+			clearTimeout(pending);
+			pending = undefined;
+		};
+		const hide = () => {
+			cancel();
+			quickHost?.hide();
+		};
+		const onCapture = (e: KeyboardEvent) => {
+			if (isImeKeyEvent(e)) return;
+			if (e.key !== "Escape") {
+				if (!["Control", "Meta", "Shift", "Alt"].includes(e.key)) cancel();
+				return;
+			}
+			// 有对话框 / 菜单 / popover 开着：这次 Esc 归它们
+			if (
+				e.ctrlKey ||
+				e.metaKey ||
+				e.shiftKey ||
+				e.altKey ||
+				modalHosts().length > 0 ||
+				document.querySelector("[role=menu], [role=listbox], :popover-open")
+			) {
+				cancel();
+				return;
+			}
+			if (pending === undefined) {
+				const timer = window.setTimeout(hide, DOUBLE_ESC_MS);
+				pending = timer;
+				setTimeout(() => {
+					if (pending === timer && (e.defaultPrevented || reached !== e))
+						cancel();
+				});
+				return;
+			}
+			cancel();
+			setTimeout(() => {
+				if (!e.defaultPrevented && reached === e) hide();
+			});
+		};
+		const onBubble = (e: KeyboardEvent) => {
+			if (e.key === "Escape") reached = e;
+		};
+		const offHide = quickHost?.onHide(cancel);
+		window.addEventListener("keydown", onCapture, true);
+		window.addEventListener("keydown", onBubble);
+		return () => {
+			window.removeEventListener("keydown", onCapture, true);
+			window.removeEventListener("keydown", onBubble);
+			offHide?.();
+			cancel();
+		};
+	}, []);
 }
 
 /** 按内容定输入框高度，最多 MAX_LINES 行。 */
@@ -494,25 +551,15 @@ function QuickChat({
 	useEffect(() => {
 		realtime.focus(shown ? threadId : null);
 	}, [shown, threadId]);
-	// 冒泡阶段在 window 上处理：对话框、菜单、回退模式等先拿到 Esc，它们没处理才收起
+	useChatEscape();
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if (isImeKeyEvent(e)) return;
-			const mod = e.ctrlKey || e.metaKey;
+			if (isImeKeyEvent(e) || !(e.ctrlKey || e.metaKey)) return;
 			const key = e.key.toLowerCase();
-			if (mod && !e.shiftKey && !e.altKey && key === "n") {
+			if (!e.shiftKey && !e.altKey && key === "n") {
 				e.preventDefault();
 				newChat();
-			} else if (mod && key === "w") {
-				e.preventDefault();
-				quickHost?.hide();
-			} else if (
-				e.key === "Escape" &&
-				!mod &&
-				!e.shiftKey &&
-				!e.altKey &&
-				!escOwnedElsewhere(e)
-			) {
+			} else if (key === "w") {
 				e.preventDefault();
 				quickHost?.hide();
 			}

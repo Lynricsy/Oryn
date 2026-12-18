@@ -1,6 +1,7 @@
 /**
  * 快速提问小窗：输入条发送后进入聊天段并通知壳换形态；空闲超过设定时间再唤起回到输入条（0 = 从不）；
- * 输入条与聊天段 Esc 收起、聊天段 Ctrl/⌘+N 开新对话；小窗里的站内跳转交给主窗口、小窗回到 /quick。
+ * 输入条 Esc 收起；聊天段单击 Esc 收起但让出双击 Esc（中断 / 回退）、Ctrl/⌘+N 开新对话；
+ * 小窗里的站内跳转交给主窗口、小窗回到 /quick。
  */
 import {
 	act,
@@ -14,6 +15,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Queries from "../api/queries";
 import type * as SpaceQueries from "../api/space-queries";
+import { DOUBLE_ESC_MS } from "../lib/composer";
 import { pushModal } from "../lib/modal";
 import type { QuickShowEvent } from "../lib/quick-host";
 import { quickStore } from "../state/quick";
@@ -223,27 +225,78 @@ describe("快速提问小窗", () => {
 		expect(quickStore.getState().draft).toBe("还没写完");
 	});
 
-	it("聊天段按 Esc 收起；对话框开着或 Esc 已被别处处理时不收起", () => {
-		quickStore.setState({ threadId: "T-1" });
-		mount();
-		const blocked = new KeyboardEvent("keydown", {
-			key: "Escape",
-			cancelable: true,
+	describe("聊天段 Esc", () => {
+		const esc = () => fireEvent.keyDown(window, { key: "Escape" });
+		beforeEach(() => {
+			quickStore.setState({ threadId: "T-1" });
+			mount();
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		});
-		blocked.preventDefault();
-		act(() => {
-			window.dispatchEvent(blocked);
+		afterEach(() => {
+			vi.useRealTimers();
 		});
-		const dialog = document.createElement("div");
-		document.body.append(dialog);
-		const release = pushModal(dialog);
-		fireEvent.keyDown(window, { key: "Escape" });
-		release();
-		dialog.remove();
-		expect(h.quickHost.hide).not.toHaveBeenCalled();
 
-		fireEvent.keyDown(screen.getByTestId("thread-screen"), { key: "Escape" });
-		expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
+		it("单击等过双击间隔才收起；中间继续打字就不收起", () => {
+			esc();
+			vi.advanceTimersByTime(DOUBLE_ESC_MS - 1);
+			expect(h.quickHost.hide).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(1);
+			expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
+
+			esc();
+			fireEvent.keyDown(window, { key: "a" });
+			vi.advanceTimersByTime(DOUBLE_ESC_MS * 2);
+			expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
+		});
+
+		it("第二下被中断 / 回退认领时不收起；没人认领就当场收起", () => {
+			// 模拟输入框的双击 Esc：第二下 preventDefault（注册在小窗之后，验证不依赖监听器顺序）
+			let presses = 0;
+			const claim = (e: KeyboardEvent) => {
+				if (e.key === "Escape" && ++presses === 2) e.preventDefault();
+			};
+			window.addEventListener("keydown", claim);
+			esc();
+			esc();
+			vi.advanceTimersByTime(DOUBLE_ESC_MS * 2);
+			window.removeEventListener("keydown", claim);
+			expect(h.quickHost.hide).not.toHaveBeenCalled();
+
+			// 回退模式那样在元素上 stopPropagation 认领第二下：同样不收起
+			const box = screen.getByTestId("thread-screen");
+			presses = 0;
+			const stop = (e: KeyboardEvent) => {
+				if (++presses === 2) e.stopPropagation();
+			};
+			box.addEventListener("keydown", stop);
+			fireEvent.keyDown(box, { key: "Escape" });
+			fireEvent.keyDown(box, { key: "Escape" });
+			vi.advanceTimersByTime(DOUBLE_ESC_MS * 2);
+			box.removeEventListener("keydown", stop);
+			expect(h.quickHost.hide).not.toHaveBeenCalled();
+
+			esc();
+			esc();
+			vi.advanceTimersByTime(0);
+			expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
+		});
+
+		it("对话框开着或 Esc 已被别处处理时不收起", () => {
+			const blocked = new KeyboardEvent("keydown", {
+				key: "Escape",
+				cancelable: true,
+			});
+			blocked.preventDefault();
+			window.dispatchEvent(blocked);
+			const dialog = document.createElement("div");
+			document.body.append(dialog);
+			const release = pushModal(dialog);
+			esc();
+			release();
+			dialog.remove();
+			vi.advanceTimersByTime(DOUBLE_ESC_MS * 2);
+			expect(h.quickHost.hide).not.toHaveBeenCalled();
+		});
 	});
 
 	it("聊天段按 Ctrl/⌘+N 回到输入条开新对话；带 Shift 不触发", () => {
