@@ -2153,6 +2153,69 @@ main.pt-safe[data-safe-bleed] {
 	transform-origin: 100% 100%;
 	animation: tx-enter-user 300ms var(--ease);
 }
+/* Bot 的消息从左下角轻轻放大（与主人气泡对称） */
+@keyframes tx-enter-bot {
+	from {
+		opacity: 0;
+		translate: 0 8px;
+		scale: 0.97;
+	}
+}
+.tx-enter-bot {
+	transform-origin: 0 100%;
+	animation: tx-enter-bot 300ms var(--ease);
+}
+
+/*
+ * 主线的 Bot 气泡（components/transcript/BubbleMessage.tsx）：中性浅底 + 发丝边，左下角是小圆角。
+ * 含表格、代码块、图表等宽内容时放宽到整列；表格不伸出气泡（不加 md-wide），在气泡内横向滚动。
+ * 单媒体消息不套气泡，图片放大显示（点开灯箱），说明是一行淡色小字。
+ */
+.bubble-bot {
+	width: fit-content;
+	min-width: 0;
+	max-width: min(85%, 40rem);
+	padding: 8px 14px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-xs);
+	background: var(--raised);
+}
+.bubble-bot:has(
+	.md-table-wrap,
+	.md-code,
+	.md-mermaid,
+	.katex-display,
+	.md-columns,
+	.md-cards,
+	.md-tablist,
+	.md-diff,
+	.md-tree,
+	.md-embed-block
+) {
+	width: 100%;
+	max-width: 100%;
+}
+.bubble-media {
+	width: fit-content;
+	min-width: 0;
+	max-width: min(85%, 28rem);
+}
+.bubble-media .md-solo {
+	margin: 0;
+}
+.bubble-media .md-embed-block > img {
+	max-height: 24rem;
+	border-radius: var(--r-lg);
+	cursor: zoom-in;
+}
+.bubble-media .md-embed-video {
+	border-radius: var(--r-lg);
+}
+.bubble-media p {
+	margin: 6px 2px 0;
+	font-size: 13px;
+	color: var(--text-muted);
+}
 
 /*
  * 启动画面（index.html / launcher.html 的静态 #boot-splash，交接逻辑见 lib/boot-splash.ts）：纸面底色上居中一枚大品牌标，

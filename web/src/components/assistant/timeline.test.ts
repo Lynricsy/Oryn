@@ -168,6 +168,102 @@ describe("deriveTimeline", () => {
 		});
 	});
 
+	it("事项（M49）：改状态按目标状态写，等待说明取结果里的，出错的调用不算；主人改了事项写「你改了 #N」", () => {
+		const done = (details: JsonRecord) => ({ details });
+		const results: Record<string, unknown> = {};
+		const tools: MainlineTools = {
+			result: (id) => results[id],
+			interrupted: () => false,
+		};
+		const items = [
+			user("把发布前检查记成事项", NOON),
+			reply("", [
+				{ name: "item_add", arguments: { title: "发布前检查" } },
+				{
+					name: "item_update",
+					arguments: { number: 21, status: "waiting", note: "等你回答" },
+				},
+				{ name: "item_update", arguments: { number: 5, status: "done" } },
+				{
+					name: "item_update",
+					arguments: { number: 9, status: "canceled", reason: "不做了" },
+				},
+				{ name: "item_update", arguments: { number: 7, comment: "看过了" } },
+				{ name: "item_update", arguments: { status: "done" } },
+			]),
+			user(
+				'[Oryn item · automatic] The owner changed item #12 (itm_7).\n```json\n{"item":{"number":12}}\n```',
+				NOON + 60_000,
+			),
+			reply("", [
+				{ name: "item_update", arguments: { number: 12, comment: "好" } },
+			]),
+		];
+		// 调用 id 取自消息本身
+		const callIds = (it: TranscriptItem | undefined) =>
+			it?.kind === "message" && Array.isArray(it.message.content)
+				? it.message.content.map((b) => String((b as JsonRecord).id))
+				: [];
+		const ids = callIds(items[1]);
+		const id = (i: number) => ids[i] ?? "";
+		results[id(0)] = done({ number: 21, status: "working" });
+		results[id(1)] = done({
+			number: 21,
+			status: "waiting",
+			waitNote: "等你回答折叠计数",
+		});
+		results[id(2)] = done({ number: 5, status: "done" });
+		results[id(3)] = done({ number: 9, status: "canceled" });
+		results[id(4)] = done({ number: 7, status: "working" });
+		results[id(5)] = {
+			details: { error: "number is required" },
+			isError: true,
+		};
+		results[callIds(items[3])[0] ?? ""] = done({
+			number: 12,
+			status: "working",
+		});
+		const [owner, changed] = deriveTimeline(items, SPEECH, tools);
+		if (!owner || !changed) throw new Error("应有两条");
+		expect(timelineResult(owner, t, "zh-CN", names)).toEqual({
+			text: "建了事项 #21，#21 进入等待：等你回答折叠计数，关闭了 #5，取消了 #9，评论了 #7",
+			tone: "events",
+		});
+		// 主人改了事项的回合：标题写来料（你改了 #12），结果是 Bot 的事项变更
+		expect(timelineTitle(changed, t, "zh-CN", names)).toContain("#12");
+		expect(timelineResult(changed, t, "zh-CN", names).text).toBe("评论了 #12");
+	});
+
+	it("事项结果未到时写「正在…」；从建议开始的回合标题是建议的标题", () => {
+		const pending: MainlineTools = {
+			result: () => undefined,
+			interrupted: () => false,
+		};
+		const [adding, suggested] = deriveTimeline(
+			[
+				user("建一个", NOON),
+				reply("", [
+					{ name: "item_add", arguments: { title: "x" } },
+					{ name: "item_update", arguments: { number: 3, status: "done" } },
+				]),
+				user(
+					"[Oryn suggestion · started by owner] oryn-demo/webapp#142 的 CI 没过\n巡视发现 CI 失败了。",
+					NOON + 60_000,
+				),
+				reply("我先看看 CI 日志。"),
+			],
+			SPEECH,
+			pending,
+		);
+		if (!adding || !suggested) throw new Error("应有两条");
+		expect(timelineResult(adding, t, "zh-CN", names).text).toBe(
+			"正在建事项…，正在更新 #3…",
+		);
+		expect(timelineTitle(suggested, t, "zh-CN", names)).toBe(
+			"oryn-demo/webapp#142 的 CI 没过",
+		);
+	});
+
 	it("旧回合（M41 之前）：结果是最后一段助手正文；调用过 stay_silent 的自动回合是没有打扰你", () => {
 		const speech: MainlineSpeech = { since: NOON + DAY, anchors: new Set() };
 		const [spoke, silent] = deriveTimeline(

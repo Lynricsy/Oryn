@@ -88,6 +88,31 @@ describe("parseOrynHeader：服务端的每种首行", () => {
 		});
 	});
 
+	it("主人改了 / 建了事项（M49）：changed / created 与编号", () => {
+		expect(
+			parseOrynHeader(
+				"[Oryn item · automatic] The owner changed item #12 (itm_7).",
+			),
+		).toEqual({ kind: "item", number: 12, created: false });
+		expect(
+			parseOrynHeader(
+				"[Oryn item · automatic] The owner created item #3 (itm_1).",
+			),
+		).toEqual({ kind: "item", number: 3, created: true });
+	});
+
+	it("从建议开始（M49）：首行解析出标题；没有标题也认", () => {
+		expect(
+			parseOrynHeader(
+				"[Oryn suggestion · started by owner] oryn-demo/webapp#142 的 CI 没过",
+			),
+		).toEqual({ kind: "suggestion", title: "oryn-demo/webapp#142 的 CI 没过" });
+		expect(parseOrynHeader("[Oryn suggestion · started by owner]")).toEqual({
+			kind: "suggestion",
+			title: "",
+		});
+	});
+
 	it.each([
 		"[Oryn scheduled run untitled #3 · scheduled for x (UTC)]",
 		`[Oryn scheduled run "a" #3 · scheduled for not-a-date (UTC)]`,

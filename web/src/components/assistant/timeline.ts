@@ -271,7 +271,8 @@ export function groupTimeline(
 	return days;
 }
 
-function dayLabel(day: number, today: number, lang: string): string {
+/** 某天的标签：今天 / 昨天写相对说法，其余写月日与星期（跨年带年份）。 */
+export function dayLabel(day: number, today: number, lang: string): string {
 	const diff = Math.round((day - today) / 86_400_000);
 	const s =
 		diff === 0 || diff === -1

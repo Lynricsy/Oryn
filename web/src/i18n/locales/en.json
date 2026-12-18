@@ -7813,14 +7813,10 @@
 		}
 	},
 	"mainline": {
-		"behind": "Behind the scenes · {{source}}",
-		"work": "Behind the scenes",
 		"sourceResearch": "Background research",
-		"silent": "The assistant looked and didn't disturb you",
-		"silentReason": "The assistant looked and didn't disturb you: {{reason}}",
+		"failed": "This turn failed before a reply",
 		"continue": "Continue in a new conversation",
 		"activity": {
-			"spawnOne": "Started",
 			"spawnMany": "Started {{count}} threads",
 			"spawning": "Starting a thread…",
 			"reportDone": "finished",

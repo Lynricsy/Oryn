@@ -5,7 +5,7 @@
  */
 import { createContext, useContext } from "react";
 import { isRecord } from "../../tool-render/util";
-import type { MainlineRow } from "./mainline";
+import type { BubbleRow } from "./bubble-rows";
 
 export const NO_ACTIVE_TOOL_CALLS: ReadonlySet<string> = new Set();
 
@@ -15,7 +15,7 @@ export const NO_ACTIVE_TOOL_CALLS: ReadonlySet<string> = new Set();
  * （`steering` / `liveSteered`）属于同一回合，不算边界。没有时为空集。
  */
 export function activeToolCallIds(
-	rows: readonly MainlineRow[],
+	rows: readonly BubbleRow[],
 ): ReadonlySet<string> {
 	for (let i = rows.length - 1; i >= 0; i--) {
 		const row = rows[i];
