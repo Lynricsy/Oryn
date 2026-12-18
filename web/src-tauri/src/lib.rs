@@ -26,6 +26,8 @@ mod notify;
 mod pushgw;
 #[cfg(desktop)]
 mod quick;
+#[cfg(desktop)]
+mod relaunch;
 mod secrets;
 #[cfg(target_os = "macos")]
 mod services_mac;
