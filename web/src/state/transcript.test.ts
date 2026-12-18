@@ -356,6 +356,91 @@ describe("buildTranscript 的条目可见性", () => {
 			expect(kindsOf(type), type).toEqual([]);
 	});
 
+	it("developer 控制指令不单独成行；规则提醒的正文并入相邻的「注入规则」行（两种先后都认）", () => {
+		const dev = (text: string, extra: JsonRecord = {}) => ({
+			message: {
+				role: "developer",
+				content: [{ type: "text", text }],
+				...extra,
+			},
+		});
+		const reminder = (rule: string) =>
+			`<system-reminder reason="rule_violation" rule="${rule}" path="x.md">\n别用 ${rule}\n</system-reminder>`;
+		const items = build(
+			chain("a.jsonl", [
+				["message", user("go")],
+				// `.` 继续：合成的 developer 消息
+				[
+					"message",
+					dev("<system-notice>\nContinue.\n</system-notice>", {
+						synthetic: true,
+					}),
+				],
+				["message", reply("好")],
+				// 工具后的规则提醒：记账条目在前，developer 消息在后
+				["ttsr_injection", { injectedRules: ["a"] }],
+				["message", dev(reminder("a"))],
+				// 打断：ttsr-injection 自定义消息在前，记账条目在后
+				[
+					"custom_message",
+					{
+						customType: "ttsr-injection",
+						content: `<system-interrupt reason="rule_violation" rule="b">\n别用 b\n</system-interrupt>`,
+						display: false,
+					},
+				],
+				["ttsr_injection", { injectedRules: ["b"] }],
+				// 引导式目标开场仍显示
+				["message", dev("`/guided-goal`: goal mode", { synthetic: true })],
+			]),
+		);
+		expect(
+			items.map((it) =>
+				it.kind === "meta"
+					? `meta:${String(it.detail)}`
+					: it.kind === "message"
+						? String(it.message.role)
+						: it.kind,
+			),
+		).toEqual(["user", "assistant", "meta:别用 a", "meta:别用 b", "developer"]);
+	});
+
+	it("同批并行工具的规则提醒拼成一条：按规则名分给各自的记账行，不混入其它工具上下文；不跨会话文件配对", () => {
+		const reminder = (rule: string) =>
+			`<system-reminder reason="rule_violation" rule="${rule}" path="x.md">\n别用 ${rule}\n</system-reminder>`;
+		const dev = (text: string) => ({
+			message: { role: "developer", content: [{ type: "text", text }] },
+		});
+		const metaDetails = (items: TranscriptItem[]) =>
+			items.flatMap((it) => (it.kind === "meta" ? [it.detail] : []));
+		const items = build(
+			chain("a.jsonl", [
+				["message", user("go")],
+				["ttsr_injection", { injectedRules: ["a"] }],
+				["ttsr_injection", { injectedRules: ["b", "c"] }],
+				[
+					"message",
+					dev(
+						`${reminder("a")}\n\n<system-notice>其它工具的上下文</system-notice>\n\n${reminder("b")}\n\n${reminder("c")}`,
+					),
+				],
+			]),
+		);
+		expect(metaDetails(items)).toEqual([
+			"别用 a",
+			"**b**\n\n别用 b\n\n**c**\n\n别用 c",
+		]);
+		// 上一个会话文件末尾的记账行不认下一个文件开头的正文
+		const split = build([
+			...chain("a.jsonl", [
+				["message", user("go")],
+				["ttsr_injection", { injectedRules: ["a"] }],
+			]),
+			...chain("b.jsonl", [["message", dev(reminder("a"))]]),
+		]);
+		expect(metaDetails(split)).toEqual([undefined]);
+	});
+
 	it("在途的 display: false 注入消息（xd:// 设备挂载提示）不进转录，可显示的照常", () => {
 		const entries = chain("a.jsonl", [["message", user("go")]]);
 		const live = (display: boolean): LiveMessage => ({

@@ -745,6 +745,22 @@ describe("首页建线程的「发送中」气泡", () => {
 		expect(screen.getByText("保留缓存")).toBeInTheDocument();
 	});
 
+	it("注入规则行带规则正文时可展开查看", () => {
+		renderEmpty("T-rule", [
+			{
+				kind: "meta",
+				key: "e1",
+				seq: 1,
+				entry: { type: "ttsr_injection", injectedRules: ["no-cast"] },
+				detail: "禁止内联类型断言",
+			},
+		]);
+		const row = screen.getByRole("button", { name: /注入规则：no-cast/ });
+		expect(screen.queryByText("禁止内联类型断言")).toBeNull();
+		fireEvent.click(row);
+		expect(screen.getByText("禁止内联类型断言")).toBeInTheDocument();
+	});
+
 	it("其它合成消息不能确认引导访谈已开始", () => {
 		const id = "T-interview-pending";
 		addPendingPrompt(id, "改进加载", 0, "guided-goal");
