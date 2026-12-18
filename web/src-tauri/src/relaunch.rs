@@ -82,19 +82,21 @@ mod mac {
     use std::time::Duration;
 
     use serde_json::json;
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager};
 
     use crate::eventlog;
 
     /// 安排好重新打开后退出；安排失败时返回，由调用方退回 Tauri 的重启。
+    /// 路径与参数取自 Tauri 的重启所用的同一来源：启动时缓存、拒绝含符号链接的路径（更新已替换了 bundle）。
     pub fn restart(app: &AppHandle) {
-        let Ok(exe) = std::env::current_exe() else {
+        let env = app.env();
+        let Ok(exe) = tauri::process::current_binary(&env) else {
             return;
         };
         let Some(bundle) = super::bundle_of(&exe) else {
             return;
         };
-        let args = std::env::args_os().skip(1);
+        let args = env.args_os.into_iter().skip(1);
         if let Err(e) = super::spawn_waiter("/usr/bin/open", std::process::id(), bundle, &exe, args)
         {
             eventlog::log("relaunch.error", json!({"error": e.to_string()}));
