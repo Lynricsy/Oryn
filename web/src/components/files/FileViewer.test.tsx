@@ -179,6 +179,26 @@ describe("FileViewer 渲染视图", () => {
 	});
 });
 
+describe("FileViewer 跳行", () => {
+	it("切到预览后同一文件来了新的跳行请求：以源码显示；同一请求下用户的选择照旧生效", async () => {
+		const user = userEvent.setup();
+		const { src } = memSource({ name: "a.md", text: true }, "# 标题\n\n正文");
+		const preview = () =>
+			screen.getByRole("button", { name: i18n.t("files.viewer.preview") });
+		const { rerender } = render(
+			<FileViewer source={src} path="/r/a.md" jumpTo={{ line: 3, n: 1 }} />,
+		);
+		await screen.findByTestId("code-editor");
+		await user.click(preview());
+		expect(await screen.findByRole("heading", { name: "标题" })).toBeTruthy();
+		rerender(
+			<FileViewer source={src} path="/r/a.md" jumpTo={{ line: 1, n: 2 }} />,
+		);
+		expect(await screen.findByTestId("code-editor")).toBeTruthy();
+		expect(preview()).toHaveAttribute("aria-pressed", "false");
+	});
+});
+
 describe("lockdownHtml", () => {
 	it("CSP meta 放在 doctype 之后、任何内容之前", () => {
 		const out = lockdownHtml("<!DOCTYPE html><html><img src=/x>");
