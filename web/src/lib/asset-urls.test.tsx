@@ -83,6 +83,7 @@ describe("AssetUrlContext", () => {
 		const root = renderAll({
 			blob: (sha) => `/api/v1/public/shares/s1/blobs/${sha}`,
 			attachment: () => null,
+			favicon: () => null,
 		});
 		const imgs = [...root.querySelectorAll("img")].map((i) =>
 			i.getAttribute("src"),
@@ -102,6 +103,7 @@ describe("AssetUrlContext", () => {
 			blob: (sha) => `/api/v1/public/shares/s1/blobs/${sha}`,
 			attachment: (id) =>
 				id === ATT ? "https://oryn.example/f/abc/trace.log" : null,
+			favicon: () => null,
 		});
 		expect(
 			screen.getByText("trace.log").closest("a")?.getAttribute("href"),

@@ -3052,6 +3052,74 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 				},
 			},
 			{
+				// 只给结果列表、没有综合答案的提供方
+				name: "web_search",
+				args: { query: "afterSeq replay websocket resume subscription" },
+				text: "## Sources\n8 sources\n[1] Resumable streams with sequence numbers\n    https://blog.example.dev/posts/resumable-streams",
+				details: {
+					response: {
+						provider: "brave",
+						sources: [
+							{
+								url: "https://ably.com/docs/connect/states#connection-state-recovery",
+								title: "Connection state and recovery | Ably Realtime docs",
+								snippet:
+									"When a connection drops, the client library attempts to resume it. If the connection is resumed within two minutes, any messages published in the meantime are replayed in order, using the last received serial.",
+								ageSeconds: 86_400 * 41,
+							},
+							{
+								url: "https://socket.io/docs/v4/connection-state-recovery",
+								title: "Connection state recovery | Socket.IO",
+								snippet:
+									"Connection state recovery restores a client's state after a temporary disconnection, including any missed packets. The server stores the offset of each packet and replays them on reconnect.",
+								ageSeconds: 86_400 * 160,
+							},
+							{
+								url: "https://github.com/centrifugal/centrifugo/blob/master/docs/history_and_recovery.md",
+								title: "centrifugo/docs/history_and_recovery.md at master",
+								snippet:
+									"Centrifugo can automatically recover missed publications after reconnect using stream position: offset and epoch. The client sends the last seen offset in the subscribe request.",
+								author: "centrifugal",
+							},
+							{
+								url: "https://news.ycombinator.com/item?id=41022817",
+								title:
+									"Ask HN: How do you resume a WebSocket subscription without gaps?",
+								snippet:
+									"We keep a monotonically increasing seq per channel and the client reconnects with afterSeq=N; anything older than the retention window forces a full resync.",
+								publishedDate: "2024-07-21",
+							},
+							{
+								url: "https://developer.mozilla.org/en-US/docs/Web/API/EventSource",
+								title: "EventSource - Web APIs | MDN",
+								snippet:
+									"The browser sends the Last-Event-ID header when reconnecting, so the server can resume the stream from where it left off.",
+								ageSeconds: 86_400 * 5,
+							},
+							{
+								url: "https://blog.example.dev/posts/resumable-streams",
+								title: "Resumable streams with sequence numbers",
+							},
+							{
+								url: "https://stackoverflow.com/questions/10585355/sending-websocket-ping-pong-frame-from-browser",
+								title:
+									"Sending websocket ping/pong frame from browser - Stack Overflow",
+								snippet:
+									"There is no JavaScript API to send ping frames or receive pong frames; use an application-level heartbeat with a sequence number instead.",
+								ageSeconds: 86_400 * 900,
+							},
+							{
+								url: "https://www.rfc-editor.org/rfc/rfc6455",
+								title: "RFC 6455: The WebSocket Protocol",
+								snippet:
+									"The WebSocket Protocol enables two-way communication between a client running untrusted code in a controlled environment to a remote host.",
+								publishedDate: "2011-12",
+							},
+						],
+					},
+				},
+			},
+			{
 				name: "github",
 				args: {
 					op: "search_issues",

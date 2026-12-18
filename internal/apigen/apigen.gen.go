@@ -22880,6 +22880,12 @@ type ListExternalThreadMessagesParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetFaviconParams defines parameters for GetFavicon.
+type GetFaviconParams struct {
+	// Host 主机名（不含协议、端口与路径），如 `developer.mozilla.org`
+	Host string `form:"host" json:"host"`
+}
+
 // ListGitHubAuditParams defines parameters for ListGitHubAudit.
 type ListGitHubAuditParams struct {
 	Thread *ThreadID `form:"thread,omitempty" json:"thread,omitempty"`
@@ -28161,6 +28167,9 @@ type ServerInterface interface {
 	// PostExternalThreadMessage 向本令牌所建线程追加消息（作用域 `threads:write`）
 	// (POST /api/v1/external/threads/{id}/messages)
 	PostExternalThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetFavicon 代取网站图标
+	// (GET /api/v1/favicon)
+	GetFavicon(w http.ResponseWriter, r *http.Request, params GetFaviconParams)
 	// GetGitHubStatus GitHub 集成状态（OAuth App、两个身份槽位、自动化身份、webhook 基址、最近投递）
 	// (GET /api/v1/github)
 	GetGitHubStatus(w http.ResponseWriter, r *http.Request)
@@ -30579,6 +30588,12 @@ func (_ Unimplemented) ListExternalThreadMessages(w http.ResponseWriter, r *http
 // PostExternalThreadMessage 向本令牌所建线程追加消息（作用域 `threads:write`）
 // (POST /api/v1/external/threads/{id}/messages)
 func (_ Unimplemented) PostExternalThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetFavicon 代取网站图标
+// (GET /api/v1/favicon)
+func (_ Unimplemented) GetFavicon(w http.ResponseWriter, r *http.Request, params GetFaviconParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -38531,6 +38546,39 @@ func (siw *ServerInterfaceWrapper) PostExternalThreadMessage(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostExternalThreadMessage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetFavicon operation middleware
+func (siw *ServerInterfaceWrapper) GetFavicon(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetFaviconParams
+
+	// ------------- Required query parameter "host" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "host", r.URL.Query(), &params.Host, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "host"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetFavicon(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -50280,6 +50328,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/favicon", wrapper.GetFavicon)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/attachments", wrapper.UploadAttachment)
