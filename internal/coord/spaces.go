@@ -243,7 +243,8 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 }
 
 // CreateConversation 新建一个全局助手对话（无标题，由 omp 自动起标题）。p 只取第一条用户消息与模型、思考档位
-// （Prompt、Images、Files、Model、ThinkingLevel；全空 = 空对话）与所属 Bot（BotID，空 = 主 Bot），Kind 与 OrbID 由这里填；
+// （Prompt、Images、Files、Model、ThinkingLevel；全空 = 空对话）、首页草稿认领（HomeDraft）与所属 Bot（BotID，空 = 主 Bot），
+// Kind 与 OrbID 由这里填；
 // Model 为空用默认模型。主 Bot 的对话在有就绪的备用对话时直接认领它（agent 已在跑，免冷启动），否则新建并起 agent；
 // 备用对话只给主 Bot 预热，专职 Bot 的对话按需新建（M44）。
 func (s *Service) CreateConversation(ctx context.Context, p threads.CoordinatorParams) (apigen.Thread, error) {
@@ -270,7 +271,7 @@ func (s *Service) CreateConversation(ctx context.Context, p threads.CoordinatorP
 	}
 	params := threads.CoordinatorParams{
 		Kind: threads.KindAssistant, OrbID: orbID, Model: p.Model, ThinkingLevel: p.ThinkingLevel,
-		Prompt: p.Prompt, Images: p.Images, Files: p.Files, BotID: botID,
+		Prompt: p.Prompt, Images: p.Images, Files: p.Files, HomeDraft: p.HomeDraft, BotID: botID,
 	}
 	if botID == bots.PrimaryID {
 		if t, ok, err := s.claimSpare(ctx, orbID, params); ok || err != nil {

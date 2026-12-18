@@ -26,6 +26,8 @@ type CreateParams struct {
 	ProjectID string
 	Prompt    string
 	Images    []apigen.ImageContent
+	// HomeDraft 非空时，在写入首批命令的同一事务里认领首页草稿。
+	HomeDraft *apigen.ComposerDraftClaim
 	// OrbID 非空时挂到已有 orb；否则新建 orb（Provider / Type 为空时由 orbs 取默认）。
 	OrbID          string
 	Provider, Type string
@@ -460,7 +462,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	// 首批命令与线程行同一事务落库，应答 201 之前即已持久：重启不会丢掉已受理的提示词（CP5）
 	startup := startupFrames(frames...)
+	var mark *composerMark
 	if err := s.insertThread(ctx, row, p.Labels, check, func(q *db.Queries) error {
+		var err error
+		mark, err = s.claimHomeDraftTx(ctx, q, p.HomeDraft)
+		if err != nil {
+			return err
+		}
 		if err := q.SetThreadStartupFrames(ctx, db.SetThreadStartupFramesParams{StartupFrames: startup, ID: id}); err != nil {
 			return err
 		}
@@ -485,6 +493,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		}
 		return apigen.Thread{}, asThreadErr(err)
 	}
+	s.notifyHomeDraft(mark)
 	// 加载线程时按 startup_frames 排队（见 get / queueStartupLocked）
 	t, err := s.get(ctx, id)
 	if err != nil {

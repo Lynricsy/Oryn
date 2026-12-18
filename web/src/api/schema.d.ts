@@ -3546,6 +3546,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/composer/home-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 首页创建线程输入框的草稿与冲突副本（所有者各设备共用） */
+        get: operations["getHomeComposerDraft"];
+        /** 保存首页草稿（版本冲突与线程输入框相同，变动向所有私有连接推送 composer.draft） */
+        put: operations["putHomeComposerDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/home-draft/conflicts/{conflictId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除一份首页草稿冲突副本 */
+        delete: operations["deleteHomeComposerConflict"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/composer/settings": {
         parameters: {
             query?: never;
@@ -13188,6 +13223,7 @@ export interface components {
         };
         /** @description 新助手对话的第一条用户消息；全部省略 = 空对话 */
         CreateAssistantConversationRequest: {
+            homeDraft?: components["schemas"]["ComposerDraftClaim"];
             prompt?: string;
             /** @description 文件库里的文件 id（`uploadAssistantFile`）；绑定到新对话 */
             files?: components["schemas"]["AssistantFileId"][];
@@ -15524,6 +15560,7 @@ export interface components {
             branch: string;
         };
         CreateThreadRequest: {
+            homeDraft?: components["schemas"]["ComposerDraftClaim"];
             projectId?: components["schemas"]["ProjectId"];
             prompt: string;
             images?: components["schemas"]["ImageContent"][];
@@ -15604,6 +15641,14 @@ export interface components {
              * @description 已随用户消息交给 agent 的那一版的 `updatedAt`；未送达过则省略
              */
             deliveredAt?: number;
+        };
+        /** @description 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
+        ComposerDraftClaim: {
+            /** Format: int64 */
+            rev: number;
+            device: string;
+            /** @description 发出前是否有尚未保存的修改 */
+            edited: boolean;
         };
         ComposerDraftInput: {
             /**
@@ -18848,7 +18893,8 @@ export interface components {
             type: "composer.changed";
         };
         /**
-         * @description 线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
+         * @description `threadId` 为 `home` 时表示首页，发给所有私有连接，客户端重取 `GET composer/home-draft`。其余表示
+         *     线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
          *     `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本。客户端据此重取
          *     `GET threads/{id}/composer-draft`（自己保存写入的 `saved` 可以跳过）；WS 每次重新 open 后也要自行重取一次
          */
@@ -18858,7 +18904,8 @@ export interface components {
              * @enum {string}
              */
             type: "composer.draft";
-            threadId: components["schemas"]["ThreadId"];
+            /** @description 线程 ID 或首页专用的 home */
+            threadId: string;
             /** Format: int64 */
             rev: number;
             /** @description 引起变化的设备；删除冲突副本时省略 */
@@ -26115,6 +26162,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ComposerPrefs"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHomeComposerDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 未保存时返回版本为 0 的空稿 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerDraft"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putHomeComposerDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerDraftInput"];
+            };
+        };
+        responses: {
+            /** @description 主草稿与冲突副本。过期的不同内容保留为副本，saved 为 false */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerDraftSaveResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteHomeComposerConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conflictId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

@@ -101,6 +101,20 @@ func TestTerminalWatchDuringReplay(t *testing.T) {
 	assert.Zero(t, c.pending)
 }
 
+func TestHomeComposerDraftPrivateBroadcast(t *testing.T) {
+	h := &Hub{MaxPending: MaxPendingBytes}
+	a, b, guest := &conn{h: h}, &conn{h: h}, &conn{h: h, public: true}
+	h.conns = map[*conn]struct{}{a: {}, b: {}}
+	h.pubs = map[string]map[*conn]*pubSub{"home": {guest: {}}}
+	h.ComposerDraft("T-other", 1, "a", "saved")
+	h.ComposerDraft("home", 2, "b", "saved")
+	for _, c := range []*conn{a, b} {
+		require.Len(t, c.indexBuf, 1)
+		assert.JSONEq(t, `{"type":"composer.draft","threadId":"home","rev":2,"device":"b","cause":"saved"}`, string(c.indexBuf[0]))
+	}
+	assert.Zero(t, guest.pending)
+}
+
 func TestIndexPatchAfterEmptyBroadcast(t *testing.T) {
 	h := &Hub{MaxPending: MaxPendingBytes}
 	h.IndexRemove("first")

@@ -1993,8 +1993,16 @@ export class MockServer {
 		};
 		const importRes = await this.botImport.handle(req, p, m, url);
 		if (importRes) return importRes;
+		const assistantCreate =
+			p === "assistant/conversations" && m === "POST" ? req.clone() : null;
 		const autoRes = await this.automation.handle(req, p, m, url);
-		if (autoRes) return autoRes;
+		if (autoRes) {
+			if (assistantCreate && autoRes.status === 201)
+				this.clearHomeDraft(
+					(await assistantCreate.json().catch(() => null))?.homeDraft,
+				);
+			return autoRes;
+		}
 		const libRes = await this.library.handle(req, p, m, url);
 		if (libRes) return libRes;
 		const artRes = await this.artifacts.handle(req, p, m, url);
@@ -3018,6 +3026,7 @@ export class MockServer {
 				if (bad) return bad;
 			}
 			const res = this.postThread(b);
+			if (res.status === 201) this.clearHomeDraft(b.homeDraft);
 			if (todoId && res.status === 201) {
 				const { thread } = (await res.clone().json()) as { thread: Thread };
 				this.projectTodos.link(String(b.projectId), todoId, thread.id);
@@ -3107,10 +3116,12 @@ export class MockServer {
 				);
 		}
 		const composerMatch =
-			/^threads\/([^/]+)\/composer-draft(?:\/conflicts\/([^/]+))?$/.exec(p);
+			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)(?:\/conflicts\/([^/]+))?$/.exec(
+				p,
+			);
 		if (composerMatch) {
-			const tid = composerMatch[1] ?? "";
-			if (!this.threads.has(tid))
+			const tid = composerMatch[1] ?? "home";
+			if (composerMatch[1] && !this.threads.has(tid))
 				return json({ code: "not_found", message: "thread" }, 404);
 			const cur = this.composerDrafts.get(tid) ?? {
 				rev: 0,
@@ -4088,6 +4099,21 @@ export class MockServer {
 		this.bots.endFirstRun(t.id);
 		void this.runPrompt(t.id, text);
 		return json(accepted, 202);
+	}
+
+	private clearHomeDraft(claim: unknown) {
+		const draft = this.composerDrafts.get("home");
+		if (
+			draft &&
+			draft.rev === (claim as Schemas["ComposerDraftClaim"] | undefined)?.rev
+		)
+			this.composerDrafts.set("home", {
+				...draft,
+				rev: draft.rev + 1,
+				text: "",
+				state: "",
+				updatedAt: Date.now(),
+			});
 	}
 
 	/** `POST threads` 按执行位置建线程（runner、box、已有 orb 或新 orb）。 */

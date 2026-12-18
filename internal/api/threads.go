@@ -161,6 +161,7 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	p := threads.CreateParams{
 		Images: req.Images, Model: req.Model, Labels: req.Labels, Attachments: req.Attachments,
 		BrowserProfileID: req.BrowserProfileID,
+		HomeDraft:        req.HomeDraft,
 	}
 	if req.ProfileMode != nil {
 		if !req.ProfileMode.Valid() {
