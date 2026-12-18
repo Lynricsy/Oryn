@@ -287,6 +287,38 @@ describe("github_ci_wait 卡片", () => {
 		);
 	});
 
+	it("转入后台：快照不写「等待中」，说明最终结论看后台任务，头部带任务标记", () => {
+		const checks = [
+			check(1, "lint", "completed", "success"),
+			check(2, "e2e", "in_progress", undefined, { startedAt: T0 }),
+		];
+		const { container } = render(
+			<ToolView
+				name="github_ci_wait"
+				args={{}}
+				result={res(
+					"[backgrounded as bg_1 (incoming message)]",
+					details("waiting", "pending", checks, {
+						async: { state: "running", jobId: "bg_1", type: "extension" },
+					}),
+				)}
+				job={{
+					id: "bg_1",
+					status: "completed",
+					output: "CI passed on 8b0d4e7",
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(q(container, ".tv-ci-head")).toHaveTextContent("已转入后台");
+		expect(q(container, ".tv-ci-head")).not.toHaveTextContent("等待中");
+		expect(q(container, ".tv-note")).toHaveTextContent("最终结论看后台任务");
+		expect(q(container, ".tv-job")).toHaveTextContent("后台已完成");
+		expect(q(container, ".tv-jobout")).toHaveTextContent(
+			"CI passed on 8b0d4e7",
+		);
+	});
+
 	it("头提交变了 / PR 已合并：按 closed 的原因说明", () => {
 		const checks = [check(1, "lint", "completed", "success")];
 		const { container, rerender } = render(

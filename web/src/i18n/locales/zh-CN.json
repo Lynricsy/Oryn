@@ -4617,6 +4617,7 @@
 				"currentPr": "当前 PR",
 				"outcome": {
 					"waiting": "等待中",
+					"background": "已转入后台",
 					"success": "全部通过",
 					"failure": "失败",
 					"none": "没有检查",
@@ -4627,6 +4628,7 @@
 					"headChanged": "头提交已变"
 				},
 				"note": {
+					"background": "等待中来了新消息，等待转入后台任务继续；下面是转入时的进度，最终结论看后台任务。",
 					"timeout": "等到超时，仍有检查没跑完。",
 					"aborted": "等待被中止，检查可能还在运行。",
 					"merged": "PR 已合并，不再等待。",
