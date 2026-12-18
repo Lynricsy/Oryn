@@ -8471,6 +8471,17 @@
 		"starterTrigger": "Set up the suggested trigger “{{name}}” for me",
 		"starterReports": "First, let's agree on when and how you report to me."
 	},
+	"botAdvisor": {
+		"title": "Advisor",
+		"switch": "Let an advisor listen in",
+		"globalOn": "Global: on",
+		"globalOff": "Global: off",
+		"custom": "Changed by you",
+		"reset": "Follow global",
+		"model": "Model {{model}}",
+		"noModel": "No advisor model (advisor or slow role); turning it on adds no advisor",
+		"hint": "The advisor is a second model that listens to every turn of this bot and adds notes when it spots a problem; serious ones bring the bot back to fix it. It costs an extra model call. Unless you change it, it follows the global advisor.enabled. Changes apply when this bot's conversations restart after going idle."
+	},
 	"botComputer": {
 		"title": "Computer",
 		"hint": "The shared computer is one orb used by every bot set to Shared. Each bot gets its own screen, so they don't wait for each other (on an older computer there is only one screen and bots still take turns). After a binding change, this bot's conversations restart once they're idle.",

@@ -8471,6 +8471,17 @@
 		"starterTrigger": "帮我接上建议的触发「{{name}}」",
 		"starterReports": "先说好：你什么时候、怎么给我汇报？"
 	},
+	"botAdvisor": {
+		"title": "顾问",
+		"switch": "让顾问旁听",
+		"globalOn": "全局：开",
+		"globalOff": "全局：关",
+		"custom": "你改过",
+		"reset": "跟随全局",
+		"model": "模型 {{model}}",
+		"noModel": "没配顾问模型（advisor 或 slow 角色），打开也不会有顾问",
+		"hint": "顾问是第二个模型，旁听这个 Bot 的每个回合，发现问题时插入建议，严重时把它叫回来再改一次；会多花一份模型调用。没改过时跟随全局的 advisor.enabled。改动在这个 Bot 的对话静止后重启时生效。"
+	},
 	"botComputer": {
 		"title": "电脑",
 		"hint": "共享电脑是所有选了「共享」的 Bot 共用的一台，每个 Bot 有自己的一块屏，互不排队（电脑版本较旧时只有一块屏，Bot 之间仍要排队）。改了绑定，这个 Bot 的对话会在静止后重启。",
