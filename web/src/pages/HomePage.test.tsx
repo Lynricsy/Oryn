@@ -22,7 +22,7 @@ import {
 	resetComposerSync,
 	type ServerComposerDraft,
 } from "../state/composer-sync";
-import { resetThreadStores } from "../state/stores";
+import { indexStore, resetThreadStores } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
 
@@ -821,6 +821,61 @@ describe("首页 # 引用", () => {
 			projectId: "prj_b",
 			prompt: expect.stringContaining("issue://acme/widgets/7"),
 		});
+	});
+});
+
+describe("项目弹层的排序", () => {
+	const prj = (id: string, name: string, createdAt: number) => ({
+		id,
+		name,
+		shallowClone: false,
+		createdAt,
+		updatedAt: createdAt,
+	});
+
+	it("按最近一次提示排序（没有线程按创建时间），已归档不列；「无项目」在头、「新建项目」在尾", async () => {
+		projectList = [
+			prj("prj_a", "alpha", 1),
+			prj("prj_b", "beta", 50),
+			prj("prj_c", "gamma", 2),
+			{ ...prj("prj_x", "old", 99), archivedAt: 100 },
+		];
+		const th = (id: string, projectId: string) => ({
+			id,
+			projectId,
+			title: id,
+			titleSource: "auto" as const,
+			state: "idle" as const,
+			stateChangedAt: 1,
+			pinned: false,
+			labels: [],
+			unread: false,
+			createdAt: 1,
+			updatedAt: 1,
+		});
+		indexStore.getState().setAll(
+			[
+				// gamma 最近收到提示；alpha 的线程只是 agent 刚回复过（lastMessageAt 新、提示旧）
+				{ ...th("T1", "prj_c"), lastPromptAt: 80 },
+				{ ...th("T2", "prj_a"), lastPromptAt: 10, lastMessageAt: 999 },
+			],
+			1,
+		);
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		const list = await screen.findByTestId("home-project-list");
+		await waitFor(() =>
+			expect(within(list).getAllByRole("button")).toHaveLength(3),
+		);
+		const rows = within(list).getAllByRole("button");
+		["gamma", "beta", "alpha"].forEach((name, i) => {
+			expect(rows[i]).toHaveAccessibleName(name);
+		});
+		const all = screen
+			.getAllByRole("button")
+			.filter((b) => b.closest("[data-floating]"));
+		expect(all.at(0)).toHaveAccessibleName("无项目");
+		expect(all.at(-1)).toHaveAccessibleName(i18n.t("projects.new"));
 	});
 });
 
