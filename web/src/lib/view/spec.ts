@@ -256,6 +256,8 @@ export type InteractiveBlock = FormBlock | ActionsBlock;
 /** 归一化后的 `render_ui` 文档。 */
 export interface UiViewSpec {
 	title?: string;
+	/** 标题前的图标章（与列表条目共用一份图标表）；没有标题时不显示。 */
+	icon?: ViewIcon;
 	description?: string;
 	width: ViewWidth;
 	blocks: ViewBlock[];
@@ -312,7 +314,7 @@ export const CHOICE_KINDS: Partial<Record<FieldKind, true>> = {
 	multiselect: true,
 	radio: true,
 };
-/** 列表条目可用的图标（与 schema/view-tools.json 的 list.icon 枚举同序）。 */
+/** 列表条目与视图标题可用的图标（与 schema/view-tools.json 的 `$defs/icon` 枚举同序）。 */
 export const VIEW_ICONS = [
 	"calendar",
 	"clock",
@@ -896,6 +898,8 @@ export function normalizeUiSpec(raw: unknown): UiViewSpec | null {
 	};
 	const title = str(raw.title, 200);
 	if (title) spec.title = title;
+	const icon = oneOf(raw.icon, VIEW_ICONS);
+	if (icon) spec.icon = icon;
 	const description = str(raw.description, 600);
 	if (description) spec.description = description;
 	return spec;

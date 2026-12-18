@@ -227,6 +227,23 @@ describe("normalizeUiSpec", () => {
 		]);
 	});
 
+	it("视图标题图标只认枚举", () => {
+		expect(
+			normalizeUiSpec({
+				title: "t",
+				icon: "calendar",
+				blocks: [{ type: "divider" }],
+			})?.icon,
+		).toBe("calendar");
+		expect(
+			normalizeUiSpec({
+				title: "t",
+				icon: "rocket",
+				blocks: [{ type: "divider" }],
+			}),
+		).not.toHaveProperty("icon");
+	});
+
 	it("选择题没给选项时退成文本框，表单仍可作答", () => {
 		const spec = normalizeUiSpec({
 			blocks: [
