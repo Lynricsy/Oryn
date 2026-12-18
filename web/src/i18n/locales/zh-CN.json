@@ -215,7 +215,10 @@
 		"projectThreads_one": "{{count}} 个线程",
 		"projectThreads_other": "{{count}} 个线程",
 		"profileAppearance": "个人资料与外观",
-		"needsYou": "需要你"
+		"needsYou": "需要你",
+		"moreThreads_one": "还有 {{count}} 个线程",
+		"moreThreads_other": "还有 {{count}} 个线程",
+		"showFewer": "收起"
 	},
 	"inbox": {
 		"title": "收件箱",
