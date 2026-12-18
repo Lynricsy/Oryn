@@ -119,6 +119,13 @@ const fetchMock = vi.fn(
 					{ thread: { ...THREAD, kind: "work" } },
 					{ status: 201 },
 				);
+			// 新建项目：落进项目列表（创建后刷新列表能读到）
+			if (url.pathname === "/api/v1/projects") {
+				const body = posts.at(-1)?.body as Record<string, unknown>;
+				const created = { ...body, id: "prj_new", createdAt: 9, updatedAt: 9 };
+				projectList = [...projectList, created];
+				return Response.json(created, { status: 201 });
+			}
 			if (url.pathname === "/api/v1/chat-secrets")
 				return Response.json(
 					{
@@ -814,6 +821,55 @@ describe("首页 # 引用", () => {
 			projectId: "prj_b",
 			prompt: expect.stringContaining("issue://acme/widgets/7"),
 		});
+	});
+});
+
+describe("项目弹层里新建项目", () => {
+	it("在对话框里创建后选中新项目，新线程带上它；不离开首页", async () => {
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: i18n.t("projects.new"),
+		});
+		fireEvent.change(within(dialog).getByLabelText("名称"), {
+			target: { value: "fresh" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(posts[0]).toEqual({
+			path: "/api/v1/projects",
+			body: { name: "fresh", shallowClone: false },
+		});
+		expect(
+			await screen.findByRole("button", { name: /^fresh/ }),
+		).toBeInTheDocument();
+		expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+		fireEvent.change(prompt(), { target: { value: "开工" } });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1),
+		);
+		expect(posts.find((p) => p.path === "/api/v1/threads")?.body).toMatchObject(
+			{ projectId: "prj_new" },
+		);
+	});
+
+	it("取消：不发请求，仍是无项目", async () => {
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: i18n.t("projects.new"),
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(posts).toHaveLength(0);
+		expect(screen.getByRole("button", { name: "无项目" })).toBeInTheDocument();
 	});
 });
 

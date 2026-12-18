@@ -8,6 +8,7 @@
  * 普通对象：新线程以所选 role 开场（`role`），或用指定的模型（`model`）；省略 provider / 类型时由控制面依次取项目默认、
  * orb_defaults、provider 默认。胶囊不写「默认」：执行位置与 Profile 直接显示、选中按同样规则解析出的实际值
  * （没改过时请求仍不带这些字段，换项目后跟着新项目的默认走）。
+ * 项目弹层末尾有「新建项目」：弹出与 `/projects/new` 同一份表单的对话框，创建成功即选中新项目，不离开首页。
  * 选的 Profile 被另一台运行中的 orb 占用（409 `profile_in_use`）时弹选择对话框，选「只读使用」或「接管」后带 `profileMode` 重发。
  * 执行位置的「Runners」分组（M11b）：选 runner 的目录（可带子路径、可新建 worktree）；目录已被别的线程占用
  * （409 `dir_in_use`）时弹对话框，选「新建 worktree」或「仍然共用」后重发。
@@ -60,6 +61,12 @@ import {
 const LazyAttachmentStrip = lazy(() =>
 	import("../components/composer/AttachmentStrip").then((m) => ({
 		default: m.AttachmentStrip,
+	})),
+);
+// 只在项目弹层里点「新建项目」时按需加载（表单带字形目录与 GitHub 仓库选择器）
+const LazyProjectCreateDialog = lazy(() =>
+	import("./projects/ProjectCreateDialog").then((m) => ({
+		default: m.ProjectCreateDialog,
 	})),
 );
 
@@ -148,6 +155,7 @@ import {
 	linkedProjectsField,
 	toggleLinkedSel,
 } from "../lib/linked-selection";
+import { modalHosts } from "../lib/modal";
 import { modelSelector } from "../lib/model-picker";
 import {
 	useHeaderCover,
@@ -327,6 +335,8 @@ export function HomePage(): ReactNode {
 	const [boxPick, setBoxPick] = useState<BoxPick | null>(null);
 	const boxes = useBoxes(pill === "executor" || boxPick !== null);
 	const [projectId, setProjectId] = useState<string | undefined>(undefined);
+	// 项目弹层里的「新建项目」对话框；创建成功即选中新项目
+	const [creatingProject, setCreatingProject] = useState(false);
 	// 从项目待办派发（种子带 todoId）：建线程时带上，服务端把待办挂到新线程。换了项目或改发给全局助手就不关联
 	const [seedTodo, setSeedTodo] = useState<{
 		id: string;
@@ -570,6 +580,8 @@ export function HomePage(): ReactNode {
 			};
 			const p = map[k];
 			if (!p) return;
+			// 模态对话框（如新建项目）打开时胶囊快捷键不响应，免得在遮罩后面开弹层
+			if (modalHosts().length > 0) return;
 			// 全局助手：执行位置、项目、Profile 胶囊不在，它们的快捷键也不响应（Ctrl+B 照旧留给侧栏开关）
 			if (p !== "role" && assistantRef.current) return;
 			// Ctrl+B 只在输入框里切 Profile 弹层（且胶囊在时）；其余时候留给全局的侧栏开关
@@ -1573,6 +1585,16 @@ export function HomePage(): ReactNode {
 														{p.name}
 													</Option>
 												))}
+											<Option
+												selected={false}
+												leading={<Icon name="plus" size={14} />}
+												onClick={() => {
+													setPill(null);
+													setCreatingProject(true);
+												}}
+											>
+												{t("projects.new")}
+											</Option>
 											{linkable.length > 0 && (
 												<div data-testid="home-linked-pick">
 													<PopoverLabel>{t("linkedRepos.pick")}</PopoverLabel>
@@ -1634,6 +1656,17 @@ export function HomePage(): ReactNode {
 					if (!dirBusy) setDirConflict(null);
 				}}
 			/>
+			{creatingProject && (
+				<Suspense fallback={null}>
+					<LazyProjectCreateDialog
+						onClose={() => setCreatingProject(false)}
+						onCreated={(p) => {
+							setProjectId(p.id);
+							setCreatingProject(false);
+						}}
+					/>
+				</Suspense>
+			)}
 		</Sheet>
 	);
 }
