@@ -186,7 +186,7 @@ export function TimeRow({ at }: { at: number }): ReactNode {
 		<div
 			role="separator"
 			data-testid="time-row"
-			className="flex justify-center text-2xs text-faint tabular-nums"
+			className="flex justify-center font-medium text-2xs text-faint tracking-wide tabular-nums"
 		>
 			{day === today
 				? timelineClock(at, lang)
@@ -230,7 +230,7 @@ export function FailedRow({ row }: { row: BubbleFailed }): ReactNode {
 /** 工作中、还没有正在长的消息：三点气泡。 */
 export function TypingBubble(): ReactNode {
 	return (
-		<div data-testid="typing-bubble" className="bubble-bot">
+		<div data-testid="typing-bubble" className="bubble-bot typing-bubble">
 			<TypingDots />
 		</div>
 	);

@@ -80,6 +80,7 @@ import {
 	bubbleGaps,
 	bubbleRowOf,
 	bubbleRows,
+	bubbleRuns,
 	tailStreaming,
 } from "./bubble-rows";
 import { IrcMessageCard } from "./CustomMessages";
@@ -137,6 +138,8 @@ const DOWN_KEYS: Record<string, true> = {
 };
 /** 用户朝同一方向连续翻过多少像素才报告阅读方向（`onReadDirection`），过滤手指的细小抖动。 */
 const READ_TRAVEL = 24;
+/** 同一批到达的几行逐行入场的间隔（ms）。 */
+const ENTER_STAGGER_MS = 90;
 /** 顶部「加载更早的消息」按钮占的高度（px）。 */
 const EARLIER_H = 44;
 /** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
@@ -971,6 +974,11 @@ export const Transcript = memo(function Transcript({
 	);
 	const [layout] = useState(createRowLayout);
 	const { turns, gaps, getItemKey } = layout(rows, mainline);
+	// 气泡在同一方连发里的位置（行容器的 data-run，样式据此收小组内的角）
+	const runs = useMemo(
+		() => (mainline ? bubbleRuns(rows) : undefined),
+		[mainline, rows],
+	);
 	// 同一个定时只在最新提到它的实况卡里出现
 	const liveLatest = useMemo(() => {
 		const out = new Map<string, string>();
@@ -1659,6 +1667,9 @@ export const Transcript = memo(function Transcript({
 	const virtualItems = virtualizer.getVirtualItems();
 	const rendered = useMemo(() => {
 		const now = performance.now();
+		// 同一批到达的几行（一次并入多条消息）依次错开入场，像一条条发来
+		let batchAt: number | undefined;
+		let batchIdx = 0;
 		return virtualItems.map((v) => {
 			const item = v.index < rows.length ? rows[v.index] : undefined;
 			const turn = turns.footers.get(v.index);
@@ -1675,6 +1686,13 @@ export const Transcript = memo(function Transcript({
 						: botRow
 							? "tx-enter-bot"
 							: "tx-enter";
+			let enterDelay: number | undefined;
+			if (entering && item) {
+				const at = log.arrivedAt(rowKeyOf(item));
+				batchIdx = at !== undefined && at === batchAt ? batchIdx + 1 : 0;
+				batchAt = at;
+				if (batchIdx > 0) enterDelay = batchIdx * ENTER_STAGGER_MS;
+			}
 			const rowEntryId =
 				item?.kind === "message" ||
 				item?.kind === "custom_message" ||
@@ -1707,6 +1725,7 @@ export const Transcript = memo(function Transcript({
 								: undefined
 					}
 					data-entry-id={rowEntryId}
+					data-run={runs?.[v.index]}
 					data-live={rowLive ? "1" : undefined}
 					data-rewind-selected={rewindSelected ? "1" : undefined}
 					data-rewind-dropped={rewindDropped ? "1" : undefined}
@@ -1730,6 +1749,11 @@ export const Transcript = memo(function Transcript({
 								: undefined
 						}
 						className={`group/row relative mx-auto max-w-3xl ${entering} ${userRow && !mainline ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
+						style={
+							enterDelay === undefined
+								? undefined
+								: { animationDelay: `${enterDelay}ms` }
+						}
 					>
 						{rewindSelected && (
 							<div
@@ -1787,11 +1811,7 @@ export const Transcript = memo(function Transcript({
 									<PendingPrompt key={p.id} text={p.text} />
 								))}
 								{awaiting && mainline && (
-									<div
-										data-testid="awaiting-turn"
-										className="tx-enter-bot"
-										style={{ paddingTop: 4 }}
-									>
+									<div data-testid="awaiting-turn" style={{ paddingTop: 4 }}>
 										<TypingBubble />
 									</div>
 								)}
@@ -1836,6 +1856,7 @@ export const Transcript = memo(function Transcript({
 		measureRow,
 		turns,
 		gaps,
+		runs,
 		pendingPrompts,
 		liveStart,
 		sessionModel,

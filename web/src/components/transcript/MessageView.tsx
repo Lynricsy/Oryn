@@ -111,9 +111,8 @@ const CHIP =
 const USER_BUBBLE =
 	"w-fit min-w-0 max-w-[85%] rounded-lg rounded-br-xs border border-border bg-raised px-3.5 py-2";
 
-/** 主线气泡模式下的主人气泡：强调色淡底（Bot 气泡是中性浅底，两方一眼分开）。 */
-const USER_BUBBLE_TINT =
-	"w-fit min-w-0 max-w-[85%] rounded-lg rounded-br-xs border border-accent/20 bg-accent-soft px-3.5 py-2";
+/** 主线气泡模式下的主人气泡：强调色淡底（样式见 index.css 的 `.bubble-owner`；Bot 气泡是中性浅底，两方一眼分开）。 */
+const USER_BUBBLE_TINT = "bubble-owner";
 
 /**
  * 用户气泡一行：气泡靠右；`avatar` 为真（用户回合起点）时在右侧头像列放用户头像，

@@ -115,6 +115,11 @@ export class ArrivalLog<R extends { key: string }> {
 				this.at.set(item.key, now);
 	}
 
+	/** 行到达（登记为新行）的时刻；同一时刻到达的几行是一批，入场时依次错开。 */
+	arrivedAt(key: string): number | undefined {
+		return this.at.get(key);
+	}
+
 	entering(key: string, now: number): boolean {
 		const t = this.at.get(key);
 		return t !== undefined && now - t < ENTER_WINDOW;

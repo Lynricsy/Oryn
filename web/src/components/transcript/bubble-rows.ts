@@ -592,6 +592,38 @@ export function bubbleGaps(rows: readonly BubbleRow[]): number[] {
 	return out;
 }
 
+/** 气泡在同一方连发里的位置：同一方相邻的消息（中间只隔实况卡）连成一组，组内靠发送方一侧的上角收小，读起来是一串。 */
+export type BubbleRun = "single" | "first" | "middle" | "last";
+
+/** 各行的连发位置（主人行与 Bot 行才有；时间分隔、出错行等打断连发，实况卡不打断）。 */
+export function bubbleRuns(
+	rows: readonly BubbleRow[],
+): (BubbleRun | undefined)[] {
+	const cls = rows.map((r) => (r.kind === "live" ? null : gapClass(r)));
+	const out: (BubbleRun | undefined)[] = new Array(rows.length);
+	const neighbor = (i: number, step: 1 | -1): GapClass | undefined => {
+		for (let j = i + step; j >= 0 && j < rows.length; j += step) {
+			const c = cls[j];
+			if (c !== null) return c;
+		}
+		return undefined;
+	};
+	for (let i = 0; i < rows.length; i++) {
+		const c = cls[i];
+		if (c !== "owner" && c !== "bot") continue;
+		const joinsPrev = neighbor(i, -1) === c;
+		const joinsNext = neighbor(i, 1) === c;
+		out[i] = joinsPrev
+			? joinsNext
+				? "middle"
+				: "last"
+			: joinsNext
+				? "first"
+				: "single";
+	}
+	return out;
+}
+
 /** 最后一条消息（不算实况卡）还在流式生成：这时不用再显示「正在输入」。 */
 export function tailStreaming(rows: readonly BubbleRow[]): boolean {
 	for (let i = rows.length - 1; i >= 0; i--) {

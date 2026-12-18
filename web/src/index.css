@@ -2165,20 +2165,95 @@ main.pt-safe[data-safe-bleed] {
 	transform-origin: 0 100%;
 	animation: tx-enter-bot 300ms var(--ease);
 }
+/*
+ * 主线气泡模式的入场（行容器 data-run 存在即气泡模式）：从发送方一角「冒出来」——先在角上收成 0.9、带一点模糊，
+ * 沿弹簧缓动（有初速度、无回弹）放大落位，模糊比位移先收完，字迹出现得干净。同一批到达的几条由行内 animation-delay
+ * 依次错开（Transcript.tsx 的 ENTER_STAGGER_MS），fill-mode both 让排在后面的先保持隐藏。
+ */
+@keyframes bubble-in {
+	0% {
+		opacity: 0;
+		translate: 0 10px;
+		scale: 0.9;
+		filter: blur(3px);
+	}
+	55% {
+		opacity: 1;
+		filter: blur(0);
+	}
+	100% {
+		opacity: 1;
+		translate: 0 0;
+		scale: 1;
+		filter: none;
+	}
+}
+.tx-row[data-run] > .tx-enter-bot,
+.tx-row[data-run] > .tx-enter-user {
+	animation: bubble-in 520ms var(--ease-spring, var(--ease)) both;
+}
 
 /*
- * 主线的 Bot 气泡（components/transcript/BubbleMessage.tsx）：中性浅底 + 发丝边，左下角是小圆角。
+ * 主线的气泡（Bot：components/transcript/BubbleMessage.tsx；主人：MessageView.tsx 的 UserBubble）。
  * 含表格、代码块、图表等宽内容时放宽到整列；表格不伸出气泡（不加 md-wide），在气泡内横向滚动。
  * 单媒体消息不套气泡，图片放大显示（点开灯箱），说明是一行淡色小字。
+ * 圆角：外侧 18px；连发（行容器 data-run）里发送方一侧相接的角收成 6px，最后一条的底角留作「尾巴」，
+ * 一串消息读起来连在一起。底色是带一点自上而下渐层的实色面，配发丝边、极浅的落影与顶边高光，比平面色块更有质感；
+ * 暗色下高光与落影随令牌减弱。
  */
-.bubble-bot {
+.bubble-bot,
+.bubble-owner {
+	--bubble-r: 18px;
+	--bubble-join: 6px;
+	--bubble-top: var(--bubble-r);
+	--bubble-bottom: var(--bubble-join);
 	width: fit-content;
 	min-width: 0;
 	max-width: min(85%, 40rem);
-	padding: 8px 14px;
-	border: 1px solid var(--line);
-	border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-xs);
-	background: var(--raised);
+	padding: 8px 14px 9px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+.tx-row:is([data-run="middle"], [data-run="last"])
+	:is(.bubble-bot, .bubble-owner) {
+	--bubble-top: var(--bubble-join);
+}
+.bubble-bot {
+	border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+	border-radius: var(--bubble-top) var(--bubble-r) var(--bubble-r)
+		var(--bubble-bottom);
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklab, var(--raised) 70%, var(--panel)),
+		var(--raised)
+	);
+	box-shadow:
+		inset 0 1px 0 var(--glass-hi),
+		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k))),
+		0 4px 14px -8px oklch(var(--shadow-color) / calc(0.12 * var(--shadow-k)));
+}
+.bubble-owner {
+	border: 1px solid color-mix(in oklab, var(--brand) 22%, transparent);
+	border-radius: var(--bubble-r) var(--bubble-top) var(--bubble-bottom)
+		var(--bubble-r);
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklab, var(--brand) 15%, var(--panel)),
+		color-mix(in oklab, var(--brand) 10%, var(--panel))
+	);
+	box-shadow:
+		inset 0 1px 0 var(--glass-hi),
+		0 1px 2px color-mix(in oklab, var(--brand) 10%, transparent),
+		0 4px 14px -8px color-mix(in oklab, var(--brand) 30%, transparent);
+}
+/* 正文首尾段落不再叠外边距，气泡上下留白只由 padding 决定 */
+:is(.bubble-bot, .bubble-owner) > :first-child,
+:is(.bubble-bot, .bubble-owner) .md > :first-child {
+	margin-top: 0;
+}
+:is(.bubble-bot, .bubble-owner) > :last-child,
+:is(.bubble-bot, .bubble-owner) .md > :last-child {
+	margin-bottom: 0;
 }
 .bubble-bot:has(
 	.md-table-wrap,
@@ -2203,18 +2278,36 @@ main.pt-safe[data-safe-bleed] {
 .bubble-media .md-solo {
 	margin: 0;
 }
+/* 单媒体：大图本身就是消息，圆角同气泡、发丝描边与柔和落影把它从纸面上托起来；悬停时轻轻提亮 */
+.bubble-media .md-embed-block > img,
+.bubble-media .md-embed-video {
+	border-radius: 18px 18px 18px 6px;
+	box-shadow:
+		0 0 0 1px color-mix(in oklab, var(--text) 8%, transparent),
+		0 6px 20px -10px oklch(var(--shadow-color) / calc(0.25 * var(--shadow-k)));
+}
 .bubble-media .md-embed-block > img {
 	max-height: 24rem;
-	border-radius: var(--r-lg);
 	cursor: zoom-in;
+	transition: filter 150ms var(--ease);
 }
-.bubble-media .md-embed-video {
-	border-radius: var(--r-lg);
+.bubble-media .md-embed-block > img:hover {
+	filter: brightness(1.03);
 }
 .bubble-media p {
-	margin: 6px 2px 0;
-	font-size: 13px;
+	margin: 6px 4px 0;
+	font-size: 12.5px;
 	color: var(--text-muted);
+}
+/* 「正在输入」：三点气泡从角上弹出，点比正文略小、颜色更浅 */
+.typing-bubble {
+	padding: 6px 14px;
+	animation: bubble-in 420ms var(--ease-spring, var(--ease)) both;
+}
+.typing-bubble .typing-dot {
+	width: 6px;
+	height: 6px;
+	color: var(--text-ghost);
 }
 /* 主线实况卡（components/transcript/LiveCard.tsx）全部收尾后就地收起：高度与透明度一起收（同 .inbox-leave） */
 .live-leave {

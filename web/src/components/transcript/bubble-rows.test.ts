@@ -10,6 +10,7 @@ import {
 	bubbleGaps,
 	bubbleRowOf,
 	bubbleRows,
+	bubbleRuns,
 	tailStreaming,
 } from "./bubble-rows";
 import type { MainlineTools } from "./mainline";
@@ -339,7 +340,7 @@ describe("bubbleRows", () => {
 		for (let i = 0; i < 3; i++) expect(second[i]).toBe(first[i]);
 	});
 
-	it("bubbleGaps：同一方连续的消息挨得近，换人更远，时间分隔前后另算，实况卡不占间距", () => {
+	it("bubbleGaps / bubbleRuns：同一方连续的消息挨得近、连成一串（实况卡不打断），换人更远，时间分隔前后另算", () => {
 		const rows: BubbleRow[] = [
 			{ kind: "time", key: "t", seq: 0, at: T0 },
 			user(1, T0, "a"),
@@ -392,5 +393,14 @@ describe("bubbleRows", () => {
 			user(4, T0, "e"),
 		];
 		expect(bubbleGaps(rows)).toEqual([0, 8, 14, 4, 0, 4, 14]);
+		expect(bubbleRuns(rows)).toEqual([
+			undefined,
+			"single",
+			"first",
+			"middle",
+			undefined,
+			"last",
+			"single",
+		]);
 	});
 });
