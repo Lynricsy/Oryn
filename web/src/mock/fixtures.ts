@@ -2427,6 +2427,23 @@ function zooCiWaitDetails(live = false): Record<string, unknown> {
 	};
 }
 
+export const ZOO_SPOTLIGHT_TEXT = [
+	"export function reconnect(attempt: number) {",
+	"  const base = 500;",
+	"  const cap = 15_000;",
+	"  const delay = Math.min(cap, base * 2 ** attempt);",
+	"  const jitter = Math.random() * 0.4;",
+	"  const wait = Math.round(delay * (0.8 + jitter));",
+	"  clearTimeout(timer);",
+	"  timer = setTimeout(() => openSocket(), wait);",
+	"}",
+	"function openSocket() {",
+	"  const socket = new WebSocket(endpoint);",
+	"  socket.addEventListener('open', subscribe);",
+	"  socket.addEventListener('close', scheduleReconnect);",
+	"}",
+].join("\n");
+
 /** 一组工具调用：一条 assistant 消息（文字 + 多个 toolCall），随后逐个 toolResult。 */
 const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 	{
@@ -2479,6 +2496,55 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 				details: {
 					serverName: "typescript-language-server",
 					action: "diagnostics",
+				},
+			},
+			{
+				name: "read",
+				args: { path: "web/src/realtime/backoff.ts", i: "核对退避和重连时机" },
+				text: "1|export function reconnect(attempt: number) {\n↺ :2-3\n4|  const delay = Math.min(cap, base * 2 ** attempt);\n↺ :5-6\n7|  clearTimeout(timer);\n8|  timer = setTimeout(() => openSocket(), wait);\n9|}\n↺ :10-14\nlocal://3.log",
+				details: {
+					spotlight: {
+						tool: "read",
+						steps: ["window"],
+						inChars: ZOO_SPOTLIGHT_TEXT.length,
+						plainChars: 556,
+						outChars: 212,
+						inTokens: 133,
+						plainTokens: 165,
+						outTokens: 74,
+						savedTokens: 91,
+						request: {
+							intent: "核对退避和重连时机",
+							model: "whiskers-latest",
+							thinking: "med",
+							source: "read web/src/realtime/backoff.ts",
+							task: "重连时使用指数退避",
+							commands: ["git status --short"],
+						},
+						original: {
+							url: "local://3.log",
+							lines: 14,
+							start: 1,
+							path: "web/src/realtime/backoff.ts",
+							heat: "41285969304271",
+							why: "sbbabrnacfffff",
+							kept: [
+								[1, 1],
+								[4, 4],
+								[7, 9],
+							],
+							map: [1, [2, 3], 4, [5, 6], 7, 8, 9, [10, 14], null],
+							rank: {
+								parts: ["Spotlight"],
+								values: ["h00a2bwy0azzq0zz45007z568a3z"],
+								max: 1,
+								cutoff: 0.91,
+								budget: 200,
+								used: 186,
+								last: { line: 4, chars: 52 },
+							},
+						},
+					},
 				},
 			},
 		],

@@ -93,6 +93,7 @@ import {
 	toolZooReplayFrames,
 	ZOO_JOB_OUTPUT,
 	ZOO_RUNNING_JOB,
+	ZOO_SPOTLIGHT_TEXT,
 	zooJobDelivery,
 	zooJobFrame,
 	zooJobsSnapshot,
@@ -3063,6 +3064,20 @@ export class MockServer {
 				embedBlobResponse(blobMatch[1] ?? "") ??
 				json({ code: "not_found", message: "blob" }, 404)
 			);
+		const spotlight = /^threads\/([^/]+)\/entries\/(\d+)\/spotlight$/.exec(p);
+		if (spotlight && m === "GET") {
+			const row = this.entries
+				.get(TOOL_ZOO_THREAD)
+				?.find((e) => e.seq === Number(spotlight[2]));
+			if (
+				spotlight[1] === TOOL_ZOO_THREAD &&
+				row &&
+				JSON.stringify(row.payload).includes("local://3.log") &&
+				url.searchParams.get("variant") === "original"
+			)
+				return json({ text: ZOO_SPOTLIGHT_TEXT, truncated: false });
+			return json({ code: "not_found", message: "spotlight" }, 404);
+		}
 		const entriesMatch = /^threads\/([^/]+)\/entries$/.exec(p);
 		if (entriesMatch && m === "GET") {
 			const list = this.entries.get(entriesMatch[1] ?? "");

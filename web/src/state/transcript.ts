@@ -21,6 +21,7 @@ import {
 } from "../lib/custom-messages";
 import type { SessionFiles } from "../lib/local-url";
 import { openingText, splitReaction } from "../lib/reaction";
+import { indexSpotlight, type SpotlightRecord } from "../lib/spotlight";
 import {
 	advanceTrail,
 	EMPTY_TRAIL,
@@ -665,10 +666,12 @@ export function buildTranscriptHistory(
 	});
 	const toolResults = new Map<string, JsonRecord>();
 	const resultFiles = new Map<string, string>();
+	let spotlight: Map<string, SpotlightRecord> | undefined;
 	let mainFile: string | undefined;
 	const mainEntryIds = new Set<string>();
 	for (const e of s.entries) {
 		const id = toolResultIdOf(e);
+		if (id || e.type === "custom") spotlight = indexSpotlight(spotlight, e, id);
 		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
 			toolResults.set(id, e.payload.message);
 			resultFiles.set(id, e.file);
@@ -726,7 +729,7 @@ export function buildTranscriptHistory(
 		lastSeq,
 		trail,
 		mainEntryIds,
-		sessionFiles: { byTool: resultFiles, main: mainFile },
+		sessionFiles: { byTool: resultFiles, main: mainFile, spotlight },
 		reactAt,
 	};
 }

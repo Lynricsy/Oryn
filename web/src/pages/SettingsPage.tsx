@@ -40,6 +40,7 @@ const VIEWS: Record<SettingsSection, ComponentType> = {
 	passwords: lazy(() => import("./settings/OnePasswordSettings")),
 	"agent-models": lazy(() => import("./settings/agent/RolesPage")),
 	"provider-logins": lazy(() => import("./settings/ProviderLoginsSettings")),
+	spotlight: lazy(() => import("./settings/SpotlightSettings")),
 	"agent-subagents": lazy(() => import("./settings/agent/SubagentsPage")),
 	"agent-instructions": lazy(() => import("./settings/agent/InstructionsPage")),
 	"agent-extensions": lazy(() => import("./settings/agent/ExtensionsPage")),

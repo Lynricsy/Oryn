@@ -139,15 +139,28 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 		notice.detail.source === "precise"
 			? /^Precise mode \((\d+\/\d+)\): /.exec(notice.text)
 			: null;
+	const spotlight =
+		notice.kind === "notice" &&
+		isRecord(notice.detail) &&
+		notice.detail.source === "spotlight";
+	const denied =
+		spotlight &&
+		/^Spotlight ranking is off: (.*?) Tool output is cut by the unranked fallback rules/s.exec(
+			notice.text,
+		);
 	const label = correction
 		? t("notice.precise", { progress: correction[1] })
-		: t(`notice.${notice.kind}`);
+		: spotlight
+			? "Spotlight"
+			: t(`notice.${notice.kind}`);
 	const style = LEVEL_STYLE[notice.level];
 	const icon: IconName = correction
 		? "locate"
-		: notice.kind === "command_output" && notice.level === "info"
-			? "terminal"
-			: style.icon;
+		: spotlight
+			? "star"
+			: notice.kind === "command_output" && notice.level === "info"
+				? "terminal"
+				: style.icon;
 	const url =
 		notice.kind === "open_url" &&
 		notice.detail &&
@@ -158,7 +171,11 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 	// 只去掉首尾空行：首行的缩进是对齐的一部分
 	const body = correction
 		? notice.text.slice(correction[0].length)
-		: notice.text;
+		: spotlight && notice.text.startsWith("No Stencil credential:")
+			? t("notice.spotlightMissing")
+			: denied
+				? t("notice.spotlightDenied", { reason: denied[1] })
+				: notice.text;
 	const text = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 	const format = noticeBodyFormat(text);
 	// `/mcp list`、`/ssh list` 的固定格式行：渲染成表格

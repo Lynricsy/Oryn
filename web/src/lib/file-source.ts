@@ -60,6 +60,7 @@ export interface FileSource {
 	readText(
 		path: string,
 		maxBytes?: number,
+		signal?: AbortSignal,
 	): Promise<{ text: string; etag?: string; truncated: boolean }>;
 	readBlob(path: string): Promise<Blob>;
 	write(
@@ -315,11 +316,13 @@ export function xhrUpload<T>({
 async function readTextRange(
 	url: string,
 	maxBytes: number,
+	signal?: AbortSignal,
 ): Promise<{ text: string; etag?: string; truncated: boolean }> {
 	let res: Response;
 	try {
 		res = await rawFetch(url, {
 			headers: { Range: `bytes=0-${maxBytes - 1}` },
+			signal,
 		});
 	} catch (e) {
 		// 空文件上的 Range 请求按 RFC 9110 回 416
@@ -412,8 +415,8 @@ export function orbFileSource(
 				}),
 			);
 		},
-		readText(path, maxBytes = MAX_EDIT_BYTES) {
-			return readTextRange(fileUrl(path), maxBytes);
+		readText(path, maxBytes = MAX_EDIT_BYTES, signal) {
+			return readTextRange(fileUrl(path), maxBytes, signal);
 		},
 		async readBlob(path) {
 			return cappedBlob(await rawFetch(fileUrl(path)));
@@ -513,8 +516,8 @@ export function sshHostFileSource(hostId: string): FileSource {
 				}),
 			);
 		},
-		readText(path, maxBytes = MAX_EDIT_BYTES) {
-			return readTextRange(fileUrl(path), maxBytes);
+		readText(path, maxBytes = MAX_EDIT_BYTES, signal) {
+			return readTextRange(fileUrl(path), maxBytes, signal);
 		},
 		async readBlob(path) {
 			return cappedBlob(await rawFetch(fileUrl(path)));

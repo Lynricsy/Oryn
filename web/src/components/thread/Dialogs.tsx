@@ -27,6 +27,7 @@ import {
 import { rasterMime } from "../../lib/image-src";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import type { ReportKind } from "../../lib/slash";
+import { indexSpotlight, type SpotlightRecord } from "../../lib/spotlight";
 import type {
 	OmpCommand,
 	ResponseData,
@@ -63,6 +64,7 @@ import {
 	subagentTree,
 	subagentVisualState,
 } from "../../state/subagent-tree";
+import { toolResultIdOf } from "../../state/thread-reducer";
 import { uiStore, useUi } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { AttachmentPublishButton } from "../share/AttachmentPublish";
@@ -745,12 +747,23 @@ export function SubagentDialog({
 	);
 	const ctx: TranscriptContextValue = useMemo(() => {
 		const results = new Map<string, JsonRecord>();
+		const byTool = new Map<string, string>();
+		let spotlight: Map<string, SpotlightRecord> | undefined;
+		if (savedFile) {
+			for (const e of entries) {
+				if (e.file !== savedFile) continue;
+				const callId = toolResultIdOf(e);
+				if (callId) byTool.set(callId, e.file);
+				spotlight = indexSpotlight(spotlight, e, callId);
+			}
+		}
 		for (const m of messages)
 			if (m.role === "toolResult" && typeof m.toolCallId === "string")
 				results.set(m.toolCallId, m);
 		return {
 			threadId,
 			toolResults: results,
+			sessionFiles: { byTool, spotlight, main: savedFile },
 			liveTools: {},
 			subagents: {},
 			openSubagent: (sid) =>
@@ -759,7 +772,7 @@ export function SubagentDialog({
 			rewindTo: () => undefined,
 			labelEntry: () => undefined,
 		};
-	}, [messages, threadId]);
+	}, [messages, threadId, entries, savedFile]);
 	/** 发一条控制命令；失败时错误显示在页脚，返回是否成功（引导成功才清空输入）。 */
 	const act = async (frame: OmpCommand): Promise<boolean> => {
 		setError(null);
