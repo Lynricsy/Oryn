@@ -54,8 +54,9 @@ const (
 	reflectLLMTimeout = "120"
 	// reflectMaxCompletionTokens 是 reflect 各次调用（循环每一轮、收尾与心智模型刷新）的输出上限。Hindsight 没配置时
 	// 给循环每一轮只留 1024，推理模型的思考也算在里面，常在写出工具调用前就被截断（OutputTooLongError），心智模型
-	// 因此暂停自动刷新（上游 #6560，1.2.2 起配置值才会传到每一轮）。取记忆所用 DeepSeek V4.1 Flash 的最大输出；
-	// 中转经 Core 网关时再按所选模型自己的输出上限截断，换成上限更小的模型也不会被上游拒绝。
+	// 因此暂停自动刷新（上游 #6560，1.2.2 起配置值才会传到每一轮）。取记忆所用 DeepSeek V4.1 Flash 的最大输出，
+	// 这只是 Hindsight 发出的请求上限：Core 网关转发时取它、模型 maxTokens 与协议上限三者的最小值（OpenAI 兼容路由
+	// 默认 64000，KDL 设了 clamp-output-to-model-max 的模型才放到模型上限），换成上限更小的模型也不会被上游拒绝。
 	reflectMaxCompletionTokens = "384000"
 	// keepValue 是 `.env` 片段里代替密钥的占位文本（密钥只在生成的那一次显示）。
 	keepValue = "<保持原值>"
@@ -174,7 +175,7 @@ func envLines(in envInput) []envLine {
 		{Key: "HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED", Value: "false"},
 		{Value: "reflect 单次 LLM 调用时限（秒）：Hindsight 默认 30s，大 bank 的主题整理与反思会超时"},
 		{Key: "HINDSIGHT_API_REFLECT_LLM_TIMEOUT", Value: reflectLLMTimeout},
-		{Value: "reflect 输出上限：Hindsight 默认给循环每一轮只留 1024，推理模型的思考会把它用光；Core 网关再按所选模型的上限截断"},
+		{Value: "reflect 输出上限：Hindsight 默认给循环每一轮只留 1024，推理模型的思考会把它用光；Core 网关转发时再按模型与协议的上限截断"},
 		{Key: "HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS", Value: reflectMaxCompletionTokens},
 		{Value: "模型：每种用途写固定别名，经 orynd 中转（Core 网关）替换成管理页选定的真实模型与思考档位"},
 	}
