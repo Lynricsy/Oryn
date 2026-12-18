@@ -33,8 +33,10 @@ pub const BAR_MAX_H: f64 = 560.0;
 /// 聊天小窗尺寸（逻辑像素，固定）。
 pub const CHAT_W: f64 = 440.0;
 pub const CHAT_H: f64 = 640.0;
-/// 页面外框的圆角：单行输入条（44 高）正好是胶囊。
-pub const RADIUS: f64 = 22.0;
+/// 输入坞的超椭圆折合约 22px 圆弧，加 12px 间距和 1px 描边。单行时按半高收角。
+pub const RADIUS: f64 = 35.0;
+const EXPAND_MS: f64 = 360.0;
+type Frame = (i32, i32, u32, u32);
 /// 页面至少要这个 bridge 才有 `/quick`。
 pub const PAGE_BRIDGE: u32 = 19;
 
@@ -69,6 +71,8 @@ pub enum QuickAction {
     Layout {
         mode: Mode,
         height: f64,
+        #[serde(default)]
+        animate: bool,
     },
     /// 页面要求收起（输入条 Esc、标题栏按钮、Ctrl/⌘+W）。
     Hide,
@@ -95,7 +99,9 @@ struct QuickState {
     anchor: Option<QuickAnchor>,
     /// 最近一次由壳摆放（或拖动后量到）的窗口矩形 `(x, y, w, h)`，物理像素。改形态时以它的底边中点为锚：
     /// 刚摆放后窗口管理器可能还没挪好窗口，这时读到的 `outer_position` 是旧值，不能拿来当锚。
-    placed: Option<(i32, i32, u32, u32)>,
+    placed: Option<Frame>,
+    /// 隐藏、重新唤起或改布局时作废上一段动画，防止迟到的帧挪动新窗口。
+    generation: u64,
     /// 页面发起过拖动（`StartDrag`）：下一次改形态或收起时量实际位置，记成新锚点。
     /// 无边框窗口只能经页面拖动，所以不靠比较坐标猜（那会把窗口管理器还没处理完的挪动当成拖动）。
     dragged: bool,
@@ -116,6 +122,7 @@ impl Default for QuickState {
             hold: false,
             anchor: None,
             placed: None,
+            generation: 0,
             dragged: false,
             blurred_at: None,
             reset_minutes: crate::config::DEFAULT_QUICK_RESET_MINUTES,
@@ -292,6 +299,7 @@ fn show(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
             let _ = w.set_position(PhysicalPosition::new(x, y));
             s.placed = Some((x, y, pw, ph));
         }
+        s.generation += 1;
         s.dragged = false;
         s.shown = true;
         s.hold = false;
@@ -345,6 +353,7 @@ fn hide(app: &AppHandle, d: &Desktop, reason: &str) {
     }
     {
         let mut s = d.quick.lock();
+        s.generation += 1;
         s.shown = false;
         s.hold = false;
         s.blurred_at = (reason == "blur").then(Instant::now);
@@ -374,8 +383,22 @@ fn on_dismiss(app: &AppHandle, why: Dismiss) {
     }
 }
 
+/// 按底边插值，避免高度取整让底边上下跳动。起步柔和、收尾减速，不越过工作区。
+fn expansion_frame(from: Frame, to: Frame, elapsed: Duration) -> Frame {
+    let t = (elapsed.as_secs_f64() * 1000.0 / EXPAND_MS).min(1.0);
+    let progress = 1.0 - (1.0 - t).powi(4) * (1.0 + 4.0 * t);
+    let mix = |a: i32, b: i32| (f64::from(a) + f64::from(b - a) * progress).round() as i32;
+    let h = mix(from.3 as i32, to.3 as i32);
+    (
+        mix(from.0, to.0),
+        mix(from.1 + from.3 as i32, to.1 + to.3 as i32) - h,
+        mix(from.2 as i32, to.2 as i32) as u32,
+        h as u32,
+    )
+}
+
 /// 形态变了：以窗口现在的底边中点为锚（用户拖过就跟着走）重新定尺寸与位置。
-fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
+async fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow, generation: u64, animate: bool) {
     note_drag(app, d, w);
     let placed = d.quick.lock().placed;
     let (x, y, width, height) = match placed {
@@ -392,8 +415,8 @@ fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
     let Some(area) = floating::area_at(app, cx, bottom - 1.0) else {
         return;
     };
-    let mut s = d.quick.lock();
-    let (pw, ph) = physical(logical_size(&s), area.scale);
+    let (pw, ph) = physical(logical_size(&d.quick.lock()), area.scale);
+    let from = (x, y, width, height);
     let m = 8.0 * area.scale;
     let (ax, ay) = (f64::from(area.x), f64::from(area.y));
     let (aw, ah) = (f64::from(area.w), f64::from(area.h));
@@ -403,10 +426,108 @@ fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
     let y = (bottom - f64::from(ph))
         .min(ay + ah - f64::from(ph) - m)
         .max(ay + m);
-    let (x, y) = (x.round() as i32, y.round() as i32);
-    let _ = w.set_size(PhysicalSize::new(pw, ph));
-    let _ = w.set_position(PhysicalPosition::new(x, y));
-    s.placed = Some((x, y, pw, ph));
+    let target = (x.round() as i32, y.round() as i32, pw, ph);
+    let start = Instant::now();
+    let mut previous = from;
+    loop {
+        let next = if animate {
+            expansion_frame(from, target, start.elapsed())
+        } else {
+            target
+        };
+        if next != previous || !animate {
+            let mut s = d.quick.lock();
+            if !s.shown || s.generation != generation {
+                return;
+            }
+            s.placed = Some(next);
+            drop(s);
+            apply_frame(w, previous, next);
+            previous = next;
+        }
+        if next == target {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+}
+
+fn apply_frame(w: &WebviewWindow, previous: Frame, next: Frame) {
+    let window = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        // AppKit 分开改尺寸和位置会先向下长一帧。以原生坐标的左下角为基准，一次提交整个矩形。
+        #[cfg(target_os = "macos")]
+        if let Ok(ptr) = window.ns_window() {
+            // SAFETY: Tauri 的 NSWindow 在主线程回调期间存活，借用不离开回调。
+            let panel = unsafe { &*ptr.cast::<objc2_app_kit::NSWindow>() };
+            let scale = panel.backingScaleFactor();
+            let mut frame = panel.frame();
+            frame.origin.x += f64::from(next.0 - previous.0) / scale;
+            frame.origin.y +=
+                f64::from(previous.1 + previous.3 as i32 - next.1 - next.3 as i32) / scale;
+            frame.size.width = f64::from(next.2) / scale;
+            frame.size.height = f64::from(next.3) / scale;
+            panel.setFrame_display(frame, true);
+            return;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = previous;
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            if let Some(native) = window.gtk_window().ok().and_then(|w| w.window()) {
+                // GTK 分两次提交时，窗口管理器会短暂显示新位置与旧高度的组合。
+                let scale = native.scale_factor();
+                native.move_resize(
+                    next.0 / scale,
+                    next.1 / scale,
+                    next.2 as i32 / scale,
+                    next.3 as i32 / scale,
+                );
+                return;
+            }
+        }
+        let _ = window.set_size(PhysicalSize::new(next.2, next.3));
+        let _ = window.set_position(PhysicalPosition::new(next.0, next.1));
+    });
+}
+
+/// 非激活面板不会让应用成为前台。wry 的文件选择器走独立的 runModal，需在选择期间激活应用。
+#[cfg(target_os = "macos")]
+fn prepare_file_dialog(w: &WebviewWindow) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSWindow, NSWindowCollectionBehavior as Behavior};
+
+    let window = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Ok(ptr) = window.ns_window() else { return };
+        // SAFETY: 主线程上只在持有对应 WebviewWindow 的回调里借用其 NSWindow。
+        let panel = unsafe { &*ptr.cast::<NSWindow>() };
+        if !panel.isVisible() {
+            return;
+        }
+        let app = NSApplication::sharedApplication(mtm);
+        // 兼容 macOS 12、13，activate 自 14 起可用。
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+        // IPC 可能在 runModal 的嵌套事件循环里才到。将已出现的选择器带到小窗所在的空间。
+        if let Some(dialog) = app.modalWindow() {
+            let mut behavior = dialog.collectionBehavior();
+            behavior.remove(
+                Behavior::CanJoinAllSpaces | Behavior::FullScreenPrimary | Behavior::FullScreenNone,
+            );
+            dialog.setCollectionBehavior(
+                behavior | Behavior::MoveToActiveSpace | Behavior::FullScreenAuxiliary,
+            );
+            dialog.setLevel(dialog.level().max(panel.level() + 1));
+            dialog.makeKeyAndOrderFront(None);
+        } else {
+            panel.makeKeyAndOrderFront(None);
+        }
+    });
 }
 
 /// 小窗页面的操作；只认 quick 窗口自己调用。
@@ -425,8 +546,12 @@ pub async fn host_quick(
             d.quick.lock().ready = true;
             eventlog::log("quick.ready", json!({}));
         }
-        QuickAction::Layout { mode, height } => {
-            let shown = {
+        QuickAction::Layout {
+            mode,
+            height,
+            animate,
+        } => {
+            let generation = {
                 let mut s = d.quick.lock();
                 let changed = s.mode != mode
                     || (mode == Mode::Bar
@@ -438,10 +563,11 @@ pub async fn host_quick(
                 if !changed {
                     return Ok(());
                 }
-                s.shown
+                s.generation += 1;
+                s.shown.then_some(s.generation)
             };
-            if shown {
-                relayout(&app, &d, &window);
+            if let Some(generation) = generation {
+                relayout(&app, &d, &window, generation, animate && mode == Mode::Chat).await;
             }
             eventlog::log(
                 "quick.layout",
@@ -449,9 +575,36 @@ pub async fn host_quick(
             );
         }
         QuickAction::Hide => hide(&app, &d, "page"),
-        QuickAction::Hold { on } => d.quick.lock().hold = on,
+        QuickAction::Hold { on } => {
+            let mut s = d.quick.lock();
+            if !s.shown || s.hold == on {
+                return Ok(());
+            }
+            s.hold = on;
+            drop(s);
+            if on {
+                #[cfg(target_os = "macos")]
+                prepare_file_dialog(&window);
+            } else if !floating::is_focused(&app, QUICK) {
+                // 窗口管理器不一定在选择器关闭后把焦点交还给小窗。
+                window.set_focus().map_err(|e| e.to_string())?;
+            }
+        }
         QuickAction::StartDrag => {
-            d.quick.lock().dragged = true;
+            let mut s = d.quick.lock();
+            s.generation += 1;
+            s.dragged = true;
+            let placed = s.placed;
+            let size = logical_size(&s);
+            drop(s);
+            if let Some((_, _, width, height)) = placed {
+                let scale = window.scale_factor().map_err(|e| e.to_string())?;
+                if physical(size, scale) != (width, height) {
+                    window
+                        .set_size(tauri::LogicalSize::new(size.0, size.1))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
             window.start_dragging().map_err(|e| e.to_string())?
         }
         QuickAction::OpenMain {
@@ -477,7 +630,7 @@ mod tests {
             serde_json::from_value(json!({"kind": "layout", "mode": "bar", "height": 64})).unwrap();
         assert!(matches!(
             a,
-            QuickAction::Layout { mode: Mode::Bar, height } if height == 64.0
+            QuickAction::Layout { mode: Mode::Bar, height, animate: false } if height == 64.0
         ));
         let a: QuickAction =
             serde_json::from_value(json!({"kind": "openMain", "path": "/t/x", "hide": true}))
@@ -486,6 +639,27 @@ mod tests {
         let a: QuickAction = serde_json::from_value(json!({"kind": "startDrag"})).unwrap();
         assert!(matches!(a, QuickAction::StartDrag));
         assert!(serde_json::from_value::<QuickAction>(json!({"kind": "quit"})).is_err());
+    }
+
+    #[test]
+    fn expansion_keeps_bottom_and_reaches_clamped_frame() {
+        let from = (120, 700, 400, 44);
+        let to = (100, 104, 440, 640);
+        assert_eq!(expansion_frame(from, to, Duration::ZERO), from);
+        let mut last = from;
+        for ms in (16..400).step_by(16) {
+            let frame = expansion_frame(from, to, Duration::from_millis(ms));
+            assert_eq!(frame.1 + frame.3 as i32, 744);
+            assert!(frame.3 >= last.3 && frame.3 <= 640);
+            assert!((frame.0 * 2 + frame.2 as i32 - 640).abs() <= 1);
+            last = frame;
+        }
+        assert_eq!(last, to);
+        let clamped = (8, 8, 440, 640);
+        assert_eq!(
+            expansion_frame((0, 40, 400, 128), clamped, Duration::from_secs(1)),
+            clamped
+        );
     }
 
     #[test]

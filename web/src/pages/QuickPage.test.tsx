@@ -136,6 +136,27 @@ describe("快速提问小窗", () => {
 		expect(quickStore.getState().draft).toBe("");
 	});
 
+	it("系统选文件时只锁定一次，取消后即使没有窗口焦点事件也恢复失焦收起", () => {
+		mount();
+		const input = screen.getByTestId("attach-file-input");
+		fireEvent.click(input.closest("label") as HTMLLabelElement);
+		expect(h.quickHost.hold.mock.calls).toEqual([[true]]);
+		fireEvent(input, new Event("cancel"));
+		fireEvent.focus(window);
+		expect(h.quickHost.hold.mock.calls).toEqual([[true], [false]]);
+	});
+
+	it("发送失败保留草稿，不提前展开聊天窗", async () => {
+		h.create.mockRejectedValueOnce(new Error("发送失败"));
+		mount();
+		const input = screen.getByPlaceholderText("问 Oryn 任何事…");
+		fireEvent.change(input, { target: { value: "保留的问题" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(await screen.findByRole("alert")).toHaveTextContent("发送失败");
+		expect(input).toHaveValue("保留的问题");
+		expect(screen.queryByTestId("thread-screen")).toBeNull();
+	});
+
 	it("Shift+Enter 换行不发送；空输入不发送", () => {
 		mount();
 		const input = screen.getByPlaceholderText("问 Oryn 任何事…");
