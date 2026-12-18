@@ -172,15 +172,27 @@ func TestViewRenderedResults(t *testing.T) {
 	assert.Equal(t, viewToolTimeout, e.c.HostToolTimeout(ToolRenderHTML))
 }
 
-// 主线上的视图不挂起、不结束回合：结果文本让模型接着用 tell_owner 发言；助手对话不变；主线提示词随视图工具带上用法。
+// 主线上的视图自己就是一次投递：不挂起、endTurn 照常；写一条 main_messages（正文为标题）、置未读、没人看时推送标题；
+// 同一工具调用重放只记一条；没有标题被拒。助手对话不变；主线提示词随视图工具带上用法。
 func TestViewOnMain(t *testing.T) {
 	e := newEnv(t, true)
 	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
+	var pushed []string
+	e.c.SetMainPush(func(_ context.Context, threadID, text string) { pushed = append(pushed, threadID+":"+text) })
+	call := func(toolCallID, name, args string) threads.HostToolResult {
+		return e.c.HostToolCall(e.ctx, threads.HostToolCall{ThreadID: main.ID, Kind: threads.KindAssistant, CallID: "h", ToolCallID: toolCallID,
+			Name: name, Args: json.RawMessage(args), OwnerTurn: true})
+	}
+	messages := func() []db.MainMessage {
+		msgs, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+		require.NoError(t, err)
+		return msgs
+	}
 
-	actions := `{"blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}],"await":true,"endTurn":true}`
+	actions := `{"title":"今天的安排","blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}],"await":true,"endTurn":true}`
 	done := make(chan threads.HostToolResult, 1)
-	go func() { done <- e.call(main, ToolRenderUI, actions, true) }()
+	go func() { done <- call("v-1", ToolRenderUI, actions) }()
 	var res threads.HostToolResult
 	select {
 	case res = <-done:
@@ -188,17 +200,40 @@ func TestViewOnMain(t *testing.T) {
 		t.Fatal("主线上的视图不应挂起等作答")
 	}
 	require.False(t, res.IsError, res.Text)
-	assert.Equal(t, viewTextRenderedMainInteractive, res.Text)
-	assert.NotContains(t, res.Details, "orynEndTurn", "主线上 endTurn 被忽略")
+	assert.Equal(t, viewTextDeliveredMainInteractive, res.Text)
+	d := res.Details.(map[string]any)
+	assert.Equal(t, true, d["orynEndTurn"], "主线上 endTurn 照常生效")
+	id, _ := d["messageId"].(string)
+	assert.True(t, strings.HasPrefix(id, "mmsg_"), id)
 	v := viewOf(t, res)
 	assert.Equal(t, "rendered", v["outcome"])
-	assert.JSONEq(t, `{"blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}]}`, specJSON(t, v))
+	assert.JSONEq(t, `{"title":"今天的安排","blocks":[{"type":"actions","buttons":[{"label":"Go","prompt":"go"}]}]}`, specJSON(t, v))
 	assert.Empty(t, pending(t, e.th, main.ID), "主线上不挂作答请求")
+	msgs := messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "今天的安排", msgs[0].Text)
+	assert.Equal(t, "tool", msgs[0].Source)
+	assert.Equal(t, []string{main.ID + ":今天的安排"}, pushed)
+	row, err := e.st.Q.GetThread(e.ctx, main.ID)
+	require.NoError(t, err)
+	assert.True(t, row.Unread)
 
-	res = e.call(main, ToolRenderUI, `{"blocks":[{"type":"heading","text":"Hi"}]}`, true)
+	again := call("v-1", ToolRenderUI, actions)
+	require.False(t, again.IsError, again.Text)
+	assert.Equal(t, id, again.Details.(map[string]any)["messageId"], "同一工具调用只记一条")
+	assert.Len(t, pushed, 1, "重放不再推送")
+	assert.Len(t, messages(), 1)
+
+	errText(t, call("v-2", ToolRenderUI, `{"blocks":[{"type":"heading","text":"Hi"}]}`), CodeInvalid)
+	errText(t, call("v-3", ToolRenderUI, `{"title":"  ","blocks":[{"type":"heading","text":"Hi"}]}`), CodeInvalid)
+	errText(t, call("v-4", ToolRenderUI, `{"title":"`+strings.Repeat("字", viewTitleMax+1)+`","blocks":[{"type":"divider"}]}`), CodeInvalid)
+	assert.Len(t, messages(), 1, "被拒的视图不落库")
+
+	res = call("v-5", ToolRenderHTML, `{"title":"图表","html":"x"}`)
 	require.False(t, res.IsError, res.Text)
-	assert.Equal(t, viewTextRenderedMain, res.Text)
-	assert.Equal(t, viewTextRenderedMain, e.call(main, ToolRenderHTML, `{"html":"x"}`, true).Text)
+	assert.Equal(t, viewTextDeliveredMain, res.Text)
+	assert.NotContains(t, res.Details, "orynEndTurn")
+	assert.Len(t, messages(), 2)
 
 	// 助手对话照旧
 	asst := e.assistant()
@@ -206,7 +241,7 @@ func TestViewOnMain(t *testing.T) {
 	assert.Equal(t, viewTextRenderedInteractive, res.Text)
 	assert.Equal(t, true, res.Details.(map[string]any)["orynEndTurn"])
 
-	const guide = "reaches the owner only attached to a tell_owner message"
+	const guide = "is its own message to the owner here"
 	p, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
 	assert.Contains(t, p.SystemPrompt, guide)

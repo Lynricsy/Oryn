@@ -1,6 +1,6 @@
 /**
  * 主线页的事项（M49）：`/items/:n` 解析出所属 Bot，原地换成它的主线 `?item=N` 并打开事项对话框；主线页里的 `?item=` 直接打开；
- * 窄屏「现场」标签里点事项同样打开对话框。`ThreadScreen` 换成桩，数据走 mock 后端。
+ * 窄屏「现场」里点事项同样打开对话框。`ThreadScreen` 换成桩，数据走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -24,13 +24,18 @@ vi.mock("./ThreadPage", async (orig) => ({
 	...(await orig<typeof ThreadPageModule>()),
 	ThreadScreen: ({
 		threadId,
-		subheader,
+		header,
 	}: {
 		threadId: string;
-		subheader?: React.ReactNode;
+		header?: (l: ThreadPageModule.ScreenHeaderLayout) => React.ReactNode;
 	}) => (
 		<div data-testid="screen" data-thread={threadId}>
-			{subheader}
+			{header?.({
+				sidebarToggle: false,
+				veil: 64,
+				chromeLeft: false,
+				chromeRight: false,
+			})}
 		</div>
 	),
 }));
@@ -101,10 +106,10 @@ describe("AssistantPage：事项（M49）", () => {
 		expect(screen.getByTestId("where")).toHaveTextContent("/items/999");
 	});
 
-	it("窄屏「现场」标签里点事项打开对话框", async () => {
+	it("窄屏「现场」里点事项打开对话框", async () => {
 		window.innerWidth = 390;
 		mount("/assistant/b/bot_primary");
-		fireEvent.click(await screen.findByRole("tab", { name: /现场/ }));
+		fireEvent.click(await screen.findByTestId("bot-side-toggle"));
 		const side = await screen.findByTestId("bot-side");
 		const row = await waitFor(() => {
 			const el = side.querySelector(

@@ -74,6 +74,7 @@ export function DockPill({
 	draft,
 	shown,
 	onExpand,
+	plain = false,
 }: {
 	threadId: string;
 	bodyRef: RefObject<HTMLElement | null>;
@@ -82,17 +83,15 @@ export function DockPill({
 	draft: boolean;
 	shown: boolean;
 	onExpand: (e: MouseEvent<HTMLButtonElement>) => void;
+	/** Bot 主线：不放模型、上下文、成本、速度这些读数（只留草稿标记） */
+	plain?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	// 视图的阻塞请求（M33）在转录里作答，不算输入坞里「待你处理」的事
 	const pending = useThread(threadId, (s) => dockPendingUi(s).length);
 	const plan = useThread(threadId, (s) => s.planProposal !== null);
 	const busy = useThread(threadId, isThreadBusy);
-	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
-	const { model, name, short } = useModelName(threadId);
-	const { cost, tps } = useSessionCost(threadId);
 	const notes = useDockNotes(bodyRef);
-	const pct = ctx ? Math.round(ctx.percent) : null;
 
 	// 「要你做的事」只放最要紧的一件：待你处理 > 计划待确认 > 其它提示；主题色只给前两种
 	let attention: ReactNode = null;
@@ -118,11 +117,6 @@ export function DockPill({
 		);
 	}
 	// agent 的运行状态与「要你做的事」分开表达：运行中是中性色转圈；同时有待处理时只留转圈，把宽度让给待处理。
-	// 速度是最低优先级的读数，放在读数区末尾（窄屏先被裁掉）
-	const rate =
-		typeof tps === "number" && tps > 0
-			? t("status.tps", { n: tps.toFixed(0) })
-			: null;
 	const running = busy && (
 		<span
 			data-testid="dock-pill-running"
@@ -174,34 +168,7 @@ export function DockPill({
 							{t("dockPill.draft")}
 						</span>
 					)}
-					<span className="inline-flex min-w-[13px] items-center gap-1.5 font-medium text-fg">
-						<ModelLogo
-							provider={model?.provider}
-							model={model?.id}
-							size={13}
-							className="shrink-0"
-						/>
-						<span className="min-w-0 max-w-28 truncate">{short}</span>
-						{short !== name && <span className="sr-only">{name}</span>}
-					</span>
-					{pct !== null && (
-						<span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-							<Ring
-								value={pct}
-								size={12}
-								tone={thresholdTone(pct)}
-								label={t("status.context", { pct })}
-							/>
-							{pct}%
-						</span>
-					)}
-					<span className="shrink-0 tabular-nums">
-						<span className="sr-only">{t("stat.cost")}</span>
-						{formatCost(cost)}
-					</span>
-					{busy && rate && (
-						<span className="shrink-0 text-muted tabular-nums">{rate}</span>
-					)}
+					{!plain && <PillReadouts threadId={threadId} busy={busy} />}
 				</span>
 				<span
 					aria-hidden
@@ -211,6 +178,57 @@ export function DockPill({
 				</span>
 			</span>
 		</button>
+	);
+}
+
+/** 胶囊里的会话读数：模型标 + 短名、上下文圆环 + 百分比、成本，工作中再加速度（最低优先级，窄屏先被裁掉）。 */
+function PillReadouts({
+	threadId,
+	busy,
+}: {
+	threadId: string;
+	busy: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const { model, name, short } = useModelName(threadId);
+	const { cost, tps } = useSessionCost(threadId);
+	const pct = ctx ? Math.round(ctx.percent) : null;
+	const rate =
+		typeof tps === "number" && tps > 0
+			? t("status.tps", { n: tps.toFixed(0) })
+			: null;
+	return (
+		<>
+			<span className="inline-flex min-w-[13px] items-center gap-1.5 font-medium text-fg">
+				<ModelLogo
+					provider={model?.provider}
+					model={model?.id}
+					size={13}
+					className="shrink-0"
+				/>
+				<span className="min-w-0 max-w-28 truncate">{short}</span>
+				{short !== name && <span className="sr-only">{name}</span>}
+			</span>
+			{pct !== null && (
+				<span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+					<Ring
+						value={pct}
+						size={12}
+						tone={thresholdTone(pct)}
+						label={t("status.context", { pct })}
+					/>
+					{pct}%
+				</span>
+			)}
+			<span className="shrink-0 tabular-nums">
+				<span className="sr-only">{t("stat.cost")}</span>
+				{formatCost(cost)}
+			</span>
+			{busy && rate && (
+				<span className="shrink-0 text-muted tabular-nums">{rate}</span>
+			)}
+		</>
 	);
 }
 

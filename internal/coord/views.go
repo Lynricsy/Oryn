@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/schema"
 )
@@ -34,6 +35,8 @@ const (
 	viewToolTimeout = 11 * time.Minute
 	// viewAnswerGrace 是等待到时、请求却已不在（主人恰好作答）时再等应答转来的时长。
 	viewAnswerGrace = 5 * time.Second
+	// viewTitleMax 是主线上视图标题（即这条消息的推送与搜索正文）的字符上限。
+	viewTitleMax = 200
 )
 
 // viewAwaitTimeout 是 await 的等待上限（D13；包内变量供测试缩短）。
@@ -43,13 +46,13 @@ var viewAwaitTimeout = 10 * time.Minute
 const (
 	viewTextRendered            = "Rendered."
 	viewTextRenderedInteractive = "Rendered. The user's input will arrive as their next message; end this turn now."
-	// 主线上的视图只挂在随后的 tell_owner 气泡下才可见：提示模型马上发言，且文字不依赖视图也完整
-	viewTextRenderedMain            = "Rendered. The owner sees this view under your next tell_owner message: send it now, with text that reads complete without the view."
-	viewTextRenderedMainInteractive = viewTextRenderedMain + " A click or a submitted form arrives as the owner's next message."
-	viewTextAnswered            = "The user answered in the view:\n"
-	viewTextTimeout             = "No response within 10 minutes. The view stays usable: a later answer arrives as a user message. Continue without it or end the turn."
-	viewTextDismissed           = "The user chose to reply in text instead; their message follows."
-	viewTextAborted             = "Aborted."
+	// 主线上的视图自己就是一条消息（落 main_messages、置未读、推送标题）：提示模型不要再用 tell_owner 复述
+	viewTextDeliveredMain            = "Delivered to the owner as its own message. Do not repeat it in tell_owner."
+	viewTextDeliveredMainInteractive = viewTextDeliveredMain + " A click or a submitted form arrives as the owner's next message."
+	viewTextAnswered                 = "The user answered in the view:\n"
+	viewTextTimeout                  = "No response within 10 minutes. The view stays usable: a later answer arrives as a user message. Continue without it or end the turn."
+	viewTextDismissed                = "The user chose to reply in text instead; their message follows."
+	viewTextAborted                  = "Aborted."
 )
 
 // 阻塞作答请求的缺省标题（视图没有 title 时；收件箱与推送正文取它）。
@@ -148,10 +151,10 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 	}
 	delete(args, "await")
 	delete(args, "endTurn")
-	// 主线上视图要等 tell_owner 才可见：挂起会白等，回合由 tell_owner 的 endTurn 结束
+	// 主线上视图自己送达、不挂起作答（作答经下一条主人消息回来）；endTurn 照常生效
 	main := s.isMain(ctx, c.ThreadID)
 	if main {
-		await, endTurn = false, false
+		await = false
 	}
 	var (
 		spec        any
@@ -178,21 +181,43 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 		}
 		spec, interactive = hs, true
 	}
+	// 主线上视图是一次投递：必须有标题（推送与搜索只取标题），幂等写 main_messages
+	var messageID string
+	if main {
+		var title string
+		_ = json.Unmarshal(args["title"], &title)
+		title = strings.TrimSpace(title)
+		switch {
+		case title == "":
+			return failResult(errf(CodeInvalid, "on the main conversation a view needs a title: the owner's notification shows only the title"))
+		case utf8.RuneCountInString(title) > viewTitleMax:
+			return failResult(errf(CodeInvalid, "title must be at most %d characters", viewTitleMax))
+		}
+		id, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: title, Source: mainMsgTool, ToolCallID: &c.ToolCallID})
+		if err != nil {
+			return failResult(err)
+		}
+		messageID = id
+	}
 	// 真正挂起等作答时忽略 endTurn：作答要回到这次调用、同一回合继续
 	if !await || !interactive || !viewCallAnswerable(c.ToolCallID) {
 		text := viewTextRendered
 		switch {
 		case main && interactive && c.Name == ToolRenderUI:
-			text = viewTextRenderedMainInteractive
+			text = viewTextDeliveredMainInteractive
 		case main:
-			text = viewTextRenderedMain
+			text = viewTextDeliveredMain
 		case interactive && c.Name == ToolRenderUI:
 			text = viewTextRenderedInteractive
 		}
 		r := viewResult(text, "rendered", spec, nil)
+		d := r.Details.(map[string]any)
+		if main {
+			d["messageId"] = messageID
+		}
 		if endTurn {
 			// Core 把带 orynEndTurn 的结果当终止型：这批工具跑完就结束回合，不再请求模型
-			r.Details = map[string]any{"view": viewDetails{Outcome: "rendered", Spec: spec}, "orynEndTurn": true}
+			d["orynEndTurn"] = true
 		}
 		return r
 	}

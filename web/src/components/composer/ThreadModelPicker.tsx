@@ -35,11 +35,16 @@ export function ThreadModelPicker({
 	threadId,
 	initialQuery,
 	onClose,
+	side = "top",
+	align = "end",
 }: {
 	threadId: string;
 	/** 打开时预填的筛选词（`/model <选择器>` 解析不出时带过来） */
 	initialQuery?: string;
 	onClose: () => void;
+	/** 弹层方向：缺省锚在输入坞模型按钮上方、右缘对齐；主线页头里向下展开 */
+	side?: "top" | "bottom";
+	align?: "start" | "end";
 }): ReactNode {
 	const { t } = useTranslation();
 	const state = useThread(threadId, (s) => s.state);
@@ -124,9 +129,8 @@ export function ThreadModelPicker({
 	return (
 		<ModelPickerPopover
 			title={t("model.title")}
-			side="top"
-			// 模型按钮在输入坞右侧：弹层右缘对齐按钮，向左展开，不压到右侧信息面板
-			align="end"
+			side={side}
+			align={align}
 			onClose={onClose}
 			testId="thread-model-picker"
 		>

@@ -29,8 +29,7 @@ import { MockServer } from "../../mock/server";
 import { M49_ITEM_IDS } from "../../mock/workitems";
 import { getThreadStore, indexStore } from "../../state/stores";
 import { isRecord } from "../../tool-render/util";
-import type * as reveal from "../transcript/reveal";
-import { revealWhenReady } from "../transcript/reveal";
+import { revealInProcess } from "../transcript/process-view";
 import { BotSide } from "./BotSide";
 
 vi.mock("../../lib/bot-workers", async (orig) => ({
@@ -38,9 +37,8 @@ vi.mock("../../lib/bot-workers", async (orig) => ({
 	revealBotWorkers: vi.fn(),
 }));
 
-vi.mock("../transcript/reveal", async (orig) => ({
-	...(await orig<typeof reveal>()),
-	revealWhenReady: vi.fn(() => Promise.resolve(true)),
+vi.mock("../transcript/process-view", () => ({
+	revealInProcess: vi.fn(() => Promise.resolve(true)),
 }));
 
 let server: MockServer;
@@ -69,7 +67,7 @@ afterEach(() => {
 	resetTurnTitleBackfill();
 	vi.unstubAllGlobals();
 	vi.mocked(revealBotWorkers).mockClear();
-	vi.mocked(revealWhenReady).mockClear();
+	vi.mocked(revealInProcess).mockClear();
 	indexStore.getState().setAll([], 0);
 	getThreadStore(M9_IDS.main).setState({ entries: [], windowStart: 0 });
 });
@@ -296,7 +294,7 @@ describe("BotSide", () => {
 		);
 		fireEvent.click(entry("查发布说明草稿进度"));
 		expect(onShowChat).toHaveBeenCalledTimes(1);
-		expect(revealWhenReady).toHaveBeenCalledWith(M9_IDS.main, {
+		expect(revealInProcess).toHaveBeenCalledWith(M9_IDS.main, {
 			entryId: owner?.entryId,
 			seq: owner?.seq,
 		});

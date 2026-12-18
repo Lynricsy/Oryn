@@ -11,6 +11,7 @@ import {
 	memo,
 	type ReactNode,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -18,14 +19,12 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 import {
 	useBotIdentity,
 	useIdentity,
 	useRoleIdentities,
 } from "../../api/identity-queries";
 import { useMainSpeech } from "../../api/main-messages-queries";
-import { createAssistantConversation } from "../../api/space-queries";
 import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import {
 	resolveAskThread,
@@ -40,7 +39,6 @@ import {
 } from "../../lib/custom-messages";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { motionAllowed } from "../../lib/motion";
-import { describeOrynHeader, parseOrynMessage } from "../../lib/oryn-message";
 import {
 	type ModelSourceRecord,
 	type RoleFace,
@@ -62,9 +60,7 @@ import { Badge } from "../ui/data";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
-import { describeError } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
-import { ActivitySummary } from "./ActivityLine";
 import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
@@ -72,14 +68,30 @@ import {
 	peekActiveToolCalls,
 	trackActiveToolCalls,
 } from "./active-tools";
+import {
+	BotBubble,
+	CardMessage,
+	FailedRow,
+	TimeRow,
+	TypingBubble,
+} from "./BubbleMessage";
+import {
+	type BubbleRow,
+	bubbleGaps,
+	bubbleRowOf,
+	bubbleRows,
+	bubbleRuns,
+	tailStreaming,
+} from "./bubble-rows";
 import { IrcMessageCard } from "./CustomMessages";
 import {
 	AwaitingReplyContext,
-	InFoldContext,
+	BubbleModeContext,
 	type TurnIdentities,
 	useTranscriptContext,
 } from "./context";
 import { ArrivalLog, EnterArmedContext, INTRO_MS } from "./entrance";
+import { LiveCard, LiveLatestContext } from "./LiveCard";
 import {
 	assistantEdges,
 	BranchSummaryCard,
@@ -93,22 +105,12 @@ import {
 	ToolCard,
 	type TurnUsage,
 	TypingDots,
-	textOfContent,
 	UserBubble,
 } from "./MessageView";
-import {
-	foldMainline,
-	isAutoMessage,
-	type MainlineActivity,
-	type MainlineFold,
-	type MainlineRow,
-	type MainlineTools,
-	rowOfItem,
-} from "./mainline";
+import { isAutoMessage, type MainlineTools } from "./mainline";
 import { describeModeChange } from "./mode-change";
 import { type KnownModel, modelLabel } from "./model-label";
 import { escapeAngles, MD_SIZE, NoticeLine } from "./NoticeLine";
-import { useOrynSender } from "./oryn-sender";
 import {
 	removePendingPrompts,
 	usePendingPrompts,
@@ -136,6 +138,8 @@ const DOWN_KEYS: Record<string, true> = {
 };
 /** 用户朝同一方向连续翻过多少像素才报告阅读方向（`onReadDirection`），过滤手指的细小抖动。 */
 const READ_TRAVEL = 24;
+/** 同一批到达的几行逐行入场的间隔（ms）。 */
+const ENTER_STAGGER_MS = 90;
 /** 顶部「加载更早的消息」按钮占的高度（px）。 */
 const EARLIER_H = 44;
 /** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
@@ -266,6 +270,9 @@ function hasStartRefused(notices: readonly { detail?: unknown }[]): boolean {
 	return res;
 }
 
+/** 主线发言口径还没到时的显示行。 */
+const NO_ROWS: readonly BubbleRow[] = [];
+
 const EMPTY_LIVE_TOOLS: Record<
 	string,
 	import("../../state/thread-reducer").LiveTool
@@ -275,20 +282,23 @@ function ItemView({
 	item,
 	turn,
 	turnStart,
-	reveal = false,
 }: {
-	item: MainlineRow;
+	item: BubbleRow;
 	turn?: TurnUsage;
 	turnStart: boolean;
-	/** 折叠行：定位命中收在这一行里，展开它 */
-	reveal?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (item.kind) {
-		case "fold":
-			return <FoldRow fold={item} reveal={reveal} />;
-		case "activity":
-			return <ActivityRow row={item} reveal={reveal} />;
+		case "say":
+			return <BotBubble row={item} />;
+		case "card":
+			return <CardMessage row={item} />;
+		case "time":
+			return <TimeRow at={item.at} />;
+		case "failed":
+			return <FailedRow row={item} />;
+		case "live":
+			return <LiveCard row={item} />;
 		case "session_divider":
 			return (
 				<div className="flex items-center gap-3 py-2">
@@ -302,14 +312,12 @@ function ItemView({
 				<MemoMessageView
 					message={item.message}
 					entryId={item.entryId}
-					embedEntryId={item.embedEntryId}
 					live={item.live}
 					endedBlocks={item.endedBlocks}
 					turn={turn}
 					turnStart={turnStart}
 					reaction={item.reaction}
 					reacts={item.reacts}
-					streamAt={item.streamAt}
 				/>
 			);
 		case "tool":
@@ -350,21 +358,6 @@ function ItemView({
 	}
 }
 
-/** 折叠行 / 活动行的开合：定位命中收在这一行里时展开。 */
-function useFoldOpen(reveal: boolean) {
-	const [open, setOpen] = useState(reveal);
-	useEffect(() => {
-		if (reveal) setOpen(true);
-	}, [reveal]);
-	return [open, setOpen] as const;
-}
-
-const FOLD_ICON: Record<MainlineFold["fold"], IconName> = {
-	silent: "minusCircle",
-	work: "sparkle",
-	auto: "bell",
-};
-
 function FoldChevron({ open }: { open: boolean }): ReactNode {
 	return (
 		<Icon
@@ -375,180 +368,14 @@ function FoldChevron({ open }: { open: boolean }): ReactNode {
 	);
 }
 
-/** 展开后原样渲染被收起的各行（各带 `data-fold-item`，供定位描边）。 */
-function FoldBody({ items }: { items: readonly TranscriptItem[] }): ReactNode {
-	return (
-		<InFoldContext.Provider value={true}>
-			<div className="mt-1.5 flex flex-col gap-3 border-border border-l-2 pl-3">
-				{items
-					.filter((it) => !isSwitchRow(it))
-					.map((it) => (
-						<div
-							key={it.key}
-							data-fold-item={it.key}
-							className={isOwnerRow(it) ? "pr-10" : undefined}
-						>
-							<ItemView item={it} turnStart={isOwnerRow(it)} />
-						</div>
-					))}
-			</div>
-		</InFoldContext.Provider>
-	);
-}
-
-/**
- * 主线折叠行（M19）：一行文案（幕后来料 / 沉默的理由）+ 展开箭头；展开后原样渲染被收起的各行。
- * `reveal`：定位命中收在这一行里，展开。
- */
-function FoldRow({
-	fold,
-	reveal,
-}: {
-	fold: MainlineFold;
-	reveal: boolean;
-}): ReactNode {
-	const { t, i18n } = useTranslation();
-	const [open, setOpen] = useFoldOpen(reveal);
-	const msg = parseOrynMessage(fold.source);
-	// 只有 auto 折叠行的文案用得到发起方；silent / work 不取，免得发多余的 Bot 查询
-	const sender = useOrynSender(fold.fold === "auto" ? msg?.header : undefined);
-	const label =
-		fold.fold === "silent"
-			? fold.reason
-				? t("mainline.silentReason", { reason: fold.reason })
-				: t("mainline.silent")
-			: fold.fold === "work"
-				? t("mainline.work")
-				: t("mainline.behind", {
-						source: !msg
-							? ""
-							: msg.header.kind === "research"
-								? t("mainline.sourceResearch")
-								: describeOrynHeader(msg, t, i18n.language, () => sender.name),
-					});
-	return (
-		<div data-testid="mainline-fold" data-fold={fold.fold}>
-			<button
-				type="button"
-				className="group/fold flex h-7 w-full min-w-0 items-center gap-2 rounded-md text-left text-[12.5px] text-muted hover:text-fg"
-				onClick={() => setOpen((v) => !v)}
-				aria-expanded={open}
-			>
-				<Icon
-					name={FOLD_ICON[fold.fold]}
-					size={14}
-					className="shrink-0 text-faint"
-				/>
-				<span className="min-w-0 flex-1 truncate">{label}</span>
-				<FoldChevron open={open} />
-			</button>
-			{open && <FoldBody items={fold.items} />}
-		</div>
-	);
-}
-
-/**
- * 主线活动行（M48）：幕后里有结构化事件时，一行摘要 + 线程 chip 取代折叠行的文案；整行仍是开合按钮
- * （按钮的 `::after` 铺满整行，chip 叠在其上可单独点），展开后与折叠行一样原样渲染被收起的各行。
- * 图标沿用它取代的折叠行（来料 / 幕后 / 没有打扰你）。
- */
-function ActivityRow({
-	row,
-	reveal,
-}: {
-	row: MainlineActivity;
-	reveal: boolean;
-}): ReactNode {
-	const { t } = useTranslation();
-	const [open, setOpen] = useFoldOpen(reveal);
-	return (
-		<div data-testid="mainline-activity" data-fold={row.fold}>
-			<div className="group/fold relative flex min-h-7 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 py-0.5 text-[12.5px] text-muted hover:text-fg">
-				<Icon
-					name={FOLD_ICON[row.fold]}
-					size={14}
-					aria-hidden
-					className="mr-0.5 shrink-0 text-faint"
-				/>
-				<ActivitySummary row={row} />
-				<button
-					type="button"
-					aria-label={
-						row.fold === "silent" ? t("mainline.silent") : t("mainline.work")
-					}
-					aria-expanded={open}
-					onClick={() => setOpen((v) => !v)}
-					className="ml-auto inline-flex h-6 items-center rounded-md pl-1 after:absolute after:inset-0 after:rounded-md after:content-['']"
-				>
-					<FoldChevron open={open} />
-				</button>
-			</div>
-			{open && <FoldBody items={row.items} />}
-		</div>
-	);
-}
-
-/** 回合里最后一段助手正文（主线「在新对话中继续」带出的引用）。 */
-function turnFinalText(turn: TurnUsage): string {
-	for (let i = turn.messages.length - 1; i >= 0; i--) {
-		const text = textOfContent(turn.messages[i]?.content).trim();
-		if (text) return text;
-	}
-	return "";
-}
-
-/** 主线助手回合下的「在新对话中继续」：在主线所属的 Bot 下新建助手对话，把这段话作为引用带进它的输入区，再跳过去。 */
-function ContinueInNew({ text }: { text: string }): ReactNode {
-	const { t } = useTranslation();
-	const navigate = useNavigate();
-	const { threadId } = useTranscriptContext();
-	const botId = useIndex((s) => {
-		const th = s.threads[threadId];
-		return th ? threadBotId(th) : PRIMARY_BOT_ID;
-	});
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<unknown>(null);
-	return (
-		<div className="mt-1 flex min-w-0 items-center gap-2">
-			<button
-				type="button"
-				disabled={busy}
-				className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-muted text-xs hover:bg-hover hover:text-fg disabled:opacity-60"
-				onClick={() => {
-					setBusy(true);
-					setError(null);
-					createAssistantConversation({ botId }).then(
-						(th) => {
-							patchComposerDraft(th.id, { quote: { text } });
-							navigate(`/assistant/${th.id}`);
-						},
-						(e: unknown) => {
-							setBusy(false);
-							setError(e);
-						},
-					);
-				}}
-			>
-				<Icon name="chats" size={13} aria-hidden className="text-faint" />
-				{t("mainline.continue")}
-			</button>
-			{error !== null && (
-				<span role="alert" className="min-w-0 truncate text-err text-xs">
-					{describeError(error, t)}
-				</span>
-			)}
-		</div>
-	);
-}
-
 /** 属于 agent 回合的行：助手消息与独立的运行中工具卡。 */
-function isAgentRow(item: MainlineRow | undefined): boolean {
+function isAgentRow(item: BubbleRow | undefined): boolean {
 	if (!item) return false;
 	if (item.kind === "tool") return true;
 	return item.kind === "message" && item.message.role === "assistant";
 }
 
-function isUserRow(item: MainlineRow): boolean {
+function isUserRow(item: BubbleRow): boolean {
 	return item.kind === "message" && item.message.role === "user";
 }
 
@@ -557,7 +384,7 @@ function isUserRow(item: MainlineRow): boolean {
  * `/skill:<name>` 在 Core 里写成 `custom_message{customType:"skill-prompt", attribution:"user"}`（在途时是 role=custom 的消息），
  * 不产生 user 行；不算它的话，从首页用技能开线程时气泡永远停在「发送中」。
  */
-function claimsPendingPrompt(item: MainlineRow): boolean {
+function claimsPendingPrompt(item: BubbleRow): boolean {
 	if (item.kind === "custom_message") return item.entry.attribution === "user";
 	if (item.kind !== "message") return false;
 	return (
@@ -567,12 +394,12 @@ function claimsPendingPrompt(item: MainlineRow): boolean {
 }
 
 /** 虚拟列表与入场记录的行键：接替在途消息的条目沿用在途时的行键，原地交接、不按估高重挂载。 */
-function rowKeyOf(row: MainlineRow): string {
+function rowKeyOf(row: BubbleRow): string {
 	return ("rowKey" in row && row.rowKey) || row.key;
 }
 
 /** 主人亲手发的 user 消息：右侧气泡、让出头像列；自动消息（`isAutoMessage`）铺满正文列，不放用户头像。 */
-function isOwnerRow(item: MainlineRow): boolean {
+function isOwnerRow(item: BubbleRow): boolean {
 	return (
 		item.kind === "message" &&
 		item.message.role === "user" &&
@@ -581,7 +408,7 @@ function isOwnerRow(item: MainlineRow): boolean {
 }
 
 /** 模型 / 思考级别切换行：回合头的模型胶囊与思考角标、输入坞已经显示了它们，不单独成行（主线折叠展开时同样）。 */
-function isSwitchRow(item: MainlineRow): boolean {
+function isSwitchRow(item: BubbleRow): boolean {
 	return (
 		item.kind === "meta" &&
 		(item.entry.type === "model_change" ||
@@ -641,7 +468,7 @@ export interface TurnLayout {
  * 行照常参与上面的推导（各回合的思考级别取自其中的 thinking_level_change），只是不渲染。
  * 已结束回合的汇总走 `cachedTurnUsage`，引用保持不变。
  */
-export function layoutTurns(items: readonly MainlineRow[]): TurnLayout {
+export function layoutTurns(items: readonly BubbleRow[]): TurnLayout {
 	const starts = new Set<number>();
 	const userStarts = new Set<number>();
 	const footers = new Map<number, TurnUsage>();
@@ -677,18 +504,13 @@ export function layoutTurns(items: readonly MainlineRow[]): TurnLayout {
 			openStart = undefined;
 			return;
 		}
-		// 主线的折叠行、会话分隔以及用户触发的 /skill: 都是回合边界：其后的助手正文另起一个回合（带头像）
+		// 会话分隔以及用户触发的 /skill: 都是回合边界：其后的助手正文另起一个回合（带头像）
 		const isSkillTurnStart =
 			(it.kind === "custom_message" && isSkillPromptCustomMessage(it.entry)) ||
 			(it.kind === "message" &&
 				it.message.role === "custom" &&
 				isSkillPromptCustomMessage(it.message));
-		if (
-			it.kind === "session_divider" ||
-			it.kind === "fold" ||
-			it.kind === "activity" ||
-			isSkillTurnStart
-		) {
+		if (it.kind === "session_divider" || isSkillTurnStart) {
 			close();
 			openStart = undefined;
 			return;
@@ -738,7 +560,7 @@ const DOCK_GAP = 16;
 /** 行首 / 行尾的节奏类别；`turn` 是不属于 agent 过程流的行。 */
 type Edge = FlowKind | "turn";
 
-function rowEdges(item: MainlineRow, hasFooter: boolean): [Edge, Edge] {
+function rowEdges(item: BubbleRow, hasFooter: boolean): [Edge, Edge] {
 	if (item.kind === "tool") return ["proc", "proc"];
 	if (item.kind === "message" && item.message.role === "assistant")
 		return assistantEdges(item.message, item.live, hasFooter);
@@ -753,7 +575,7 @@ function rowEdges(item: MainlineRow, hasFooter: boolean): [Edge, Edge] {
  * `hidden` 里的行不渲染：上边距为 0，也不改变下一行看到的「上一行」。
  */
 export function rowGaps(
-	items: readonly MainlineRow[],
+	items: readonly BubbleRow[],
 	footers: ReadonlyMap<number, TurnUsage>,
 	hidden: ReadonlySet<number>,
 ): number[] {
@@ -775,8 +597,8 @@ export function rowGaps(
 /** 末行仍是同一条流式助手消息时，正文变化只可能通过首块类别影响它的上边距。
  * 逐行核对历史引用，不用首尾抽样：中间可能有翻页、分支替换或折叠展开。 */
 function sameLiveLayout(
-	prev: readonly MainlineRow[],
-	rows: readonly MainlineRow[],
+	prev: readonly BubbleRow[],
+	rows: readonly BubbleRow[],
 ) {
 	if (prev.length !== rows.length) return false;
 	const last = rows.length - 1;
@@ -806,11 +628,25 @@ interface RowLayout {
 	getItemKey: (i: number) => string;
 }
 
-function rowLayout(rows: readonly MainlineRow[]): RowLayout {
-	const turns = layoutTurns(rows);
+/** 气泡模式没有回合头、用量脚注与隐藏行。 */
+const EMPTY_TURNS: TurnLayout = {
+	starts: new Set(),
+	userStarts: new Set(),
+	footers: new Map(),
+	models: new Map(),
+	trails: new Map(),
+	openStart: undefined,
+	thinkingSeen: false,
+	hidden: new Set(),
+};
+
+function rowLayout(rows: readonly BubbleRow[], bubbles: boolean): RowLayout {
+	const turns = bubbles ? EMPTY_TURNS : layoutTurns(rows);
 	return {
 		turns,
-		gaps: rowGaps(rows, turns.footers, turns.hidden),
+		gaps: bubbles
+			? bubbleGaps(rows)
+			: rowGaps(rows, turns.footers, turns.hidden),
 		// 键函数换引用会让虚拟列表重新估算整列。仅在所有行键不变时复用。
 		getItemKey: (i: number) => {
 			const row = rows[i];
@@ -819,14 +655,40 @@ function rowLayout(rows: readonly MainlineRow[]): RowLayout {
 	};
 }
 
-/** 每个虚拟列表只保留最近一次布局；渲染仍然读当前 rows。 */
-export function createRowLayout(): (rows: readonly MainlineRow[]) => RowLayout {
-	let prev: readonly MainlineRow[] | undefined;
+/** 气泡行的间距只看各行的种类：行键与种类逐行不变（流式中只是正文在长）时沿用上次布局。 */
+function sameBubbleLayout(
+	prev: readonly BubbleRow[],
+	rows: readonly BubbleRow[],
+): boolean {
+	if (prev.length !== rows.length) return false;
+	for (let i = 0; i < rows.length; i++) {
+		const a = prev[i] as BubbleRow;
+		const b = rows[i] as BubbleRow;
+		if (a !== b && (a.kind !== b.kind || rowKeyOf(a) !== rowKeyOf(b)))
+			return false;
+	}
+	return true;
+}
+
+/** 每个虚拟列表只保留最近一次布局；渲染仍然读当前 rows。`bubbles`：主线的消息气泡模式。 */
+export function createRowLayout(): (
+	rows: readonly BubbleRow[],
+	bubbles?: boolean,
+) => RowLayout {
+	let prev: readonly BubbleRow[] | undefined;
+	let prevBubbles = false;
 	let layout: RowLayout | undefined;
-	return (rows: readonly MainlineRow[]) => {
-		if (!prev || !layout || (prev !== rows && !sameLiveLayout(prev, rows))) {
-			layout = rowLayout(rows);
+	return (rows: readonly BubbleRow[], bubbles = false) => {
+		if (
+			!prev ||
+			!layout ||
+			bubbles !== prevBubbles ||
+			(prev !== rows &&
+				!(bubbles ? sameBubbleLayout(prev, rows) : sameLiveLayout(prev, rows)))
+		) {
+			layout = rowLayout(rows, bubbles);
 			prev = rows;
+			prevBubbles = bubbles;
 		}
 		return layout;
 	};
@@ -835,13 +697,17 @@ export function createRowLayout(): (rows: readonly MainlineRow[]) => RowLayout {
 /** 已发出、尚未作为 user 条目出现的消息（客户端暂存，对应的 user 行到达即清除）。 */
 function PendingPrompt({ text }: { text: string }) {
 	const { t } = useTranslation();
+	// 主线气泡模式不放头像，也不让出头像列
+	const bubbles = useContext(BubbleModeContext);
 	// 视图作答的回执（M33）：与转录里的回执一样显示（小标 + 去掉 JSON 围栏的正文）
 	const receipt = parseViewReceipt(text);
 	return (
-		<div className="tx-enter-user flex flex-col items-end gap-1 pr-10 pb-3">
+		<div
+			className={`tx-enter-user flex flex-col items-end gap-1 pb-3 ${bubbles ? "" : "pr-10"}`}
+		>
 			{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
 			<span className="sr-only">{t("transcript.you")}</span>
-			<UserBubble avatar dim>
+			<UserBubble avatar={!bubbles} dim>
 				<UserText text={receipt?.display ?? text} />
 			</UserBubble>
 			<span className="inline-flex items-center gap-1 text-2xs text-faint">
@@ -1000,6 +866,7 @@ export const Transcript = memo(function Transcript({
 	onLoadEarlier,
 	mainline = false,
 	rewind,
+	onHiddenReveal,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
@@ -1025,10 +892,12 @@ export const Transcript = memo(function Transcript({
 	windowStart?: number;
 	/** 加载更早的一页；条目并入后保持阅读位置不动。 */
 	onLoadEarlier?: () => Promise<void>;
-	/** 主线对话（M19）：自动来料与幕后过程、沉默的回合各折叠成一行，助手回合下有「在新对话中继续」。 */
+	/** 主线对话：按消息气泡显示（`bubble-rows.ts`），只有发给主人的消息出行。 */
 	mainline?: boolean;
 	/** 原位 Rewind 模式状态：框选当前目标、弱化后续条目、支持单击选中与自动滚动定位。 */
 	rewind?: RewindTranscriptState;
+	/** 主线：要定位的条目在聊天里没有对应的消息（草稿、工具、自动来料）；线程页据此切到「查看过程」。 */
+	onHiddenReveal?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const hasEarlier = windowStart > 0;
@@ -1073,7 +942,7 @@ export const Transcript = memo(function Transcript({
 		);
 		setComposerText(threadId, first.map((p) => p.text).join("\n\n"));
 	}, [startRefused, readOnly, pending, threadId]);
-	// 显示行：主线把幕后过程与沉默的回合折叠起来（M41 之后只有发给主人的话是气泡），其余转录原样
+	// 显示行：主线只显示消息（气泡行），其余转录原样
 	const oldestTs = useMemo(() => {
 		for (const it of items)
 			if (it.kind === "message" && typeof it.message.timestamp === "number")
@@ -1081,7 +950,7 @@ export const Transcript = memo(function Transcript({
 		return undefined;
 	}, [items]);
 	const speech = useMainSpeech(threadId, mainline, oldestTs);
-	// 活动行（M48）按工具结果认出派出线程、出卡与定时；仅在主线模式下订阅 liveTools
+	// 气泡行按工具结果认出发言是否送达、派出的线程与定时；仅在主线模式下订阅 liveTools
 	const agentRunning = useThread(threadId, (s) => s.running);
 	const mainlineLiveTools = useThread(threadId, (s) =>
 		mainline ? s.liveTools : EMPTY_LIVE_TOOLS,
@@ -1097,12 +966,28 @@ export const Transcript = memo(function Transcript({
 		}),
 		[toolResults, mainlineLiveTools, liveTools, interruptedTools, agentRunning],
 	);
-	const rows = useMemo<MainlineRow[]>(
-		() => (mainline ? foldMainline(items, speech, tools) : items),
+	// 发言口径还没到时主线不出行，免得闪出草稿
+	const rows = useMemo<readonly BubbleRow[]>(
+		() =>
+			mainline ? (speech ? bubbleRows(items, speech, tools) : NO_ROWS) : items,
 		[mainline, items, speech, tools],
 	);
 	const [layout] = useState(createRowLayout);
-	const { turns, gaps, getItemKey } = layout(rows);
+	const { turns, gaps, getItemKey } = layout(rows, mainline);
+	// 气泡在同一方连发里的位置（行容器的 data-run，样式据此收小组内的角）
+	const runs = useMemo(
+		() => (mainline ? bubbleRuns(rows) : undefined),
+		[mainline, rows],
+	);
+	// 同一个定时只在最新提到它的实况卡里出现
+	const liveLatest = useMemo(() => {
+		const out = new Map<string, string>();
+		if (mainline)
+			for (const row of rows)
+				if (row.kind === "live")
+					for (const s of row.schedules) out.set(s.id, row.key);
+		return out;
+	}, [mainline, rows]);
 	const identities = useTurnIdentities();
 	// 线程工作中时，只有正在进行的那个助手回合的头像闪（历史回合一律静止）。
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
@@ -1146,7 +1031,10 @@ export const Transcript = memo(function Transcript({
 	// 取代 WorkingFooter 的「工作中」行；第一条 agent 行到达后由那一行自己的回合头在同一位置接替
 	const running = useThread(threadId, (s) => s.running);
 	const agentExited = useThread(threadId, (s) => s.agentStatus === "exited");
-	const awaiting = running && !agentExited && turns.openStart === undefined;
+	// 主线：工作中、发言口径已到、最后一条消息不在流式时显示「正在输入」气泡
+	const awaiting = mainline
+		? running && !agentExited && speech !== undefined && !tailStreaming(rows)
+		: running && !agentExited && turns.openStart === undefined;
 	// 还没有助手消息可取模型：用会话当前模型（即将开始的回合就跑它）
 	const awaitingModel = useMemo<TurnModel | undefined>(
 		() =>
@@ -1611,15 +1499,13 @@ export const Transcript = memo(function Transcript({
 		scrollToEnd();
 	}, [scrollToEnd]);
 
-	// 定位某条条目（分享前的密钥扫描命中、命令面板的对话内容命中）：滚到所在显示行居中、退出跟随，并短暂描边该行、
-	// 对应工具卡，或收在主线折叠行里的那一条（展开该折叠行）。目标早于尾部窗口（M19）时向前翻一页，
+	// 定位某条条目（分享前的密钥扫描命中、命令面板的对话内容命中）：滚到所在显示行居中、退出跟随，并短暂描边该行
+	// 或对应工具卡；主线气泡模式下滚到由它出的第一条消息并整行描边。目标早于尾部窗口（M19）时向前翻一页，
 	// 本次返回 false，由 revealWhenReady 的下一次重试在条目并入后定位
 	const [revealed, setRevealed] = useState<{
 		/** 显示行的 key */
 		key: string;
 		toolCallId?: string;
-		/** 命中收在折叠行里：被收起的那一行的 key */
-		inner?: string;
 	} | null>(null);
 	const jumpToEnd = useCallback(
 		(mode: "jump" | "snap") => {
@@ -1644,6 +1530,10 @@ export const Transcript = memo(function Transcript({
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
 	rowsRef.current = rows;
+	const mainlineRef = useRef(mainline);
+	mainlineRef.current = mainline;
+	const hiddenRevealRef = useRef(onHiddenReveal);
+	hiddenRevealRef.current = onHiddenReveal;
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
@@ -1651,35 +1541,47 @@ export const Transcript = memo(function Transcript({
 				const list = itemsRef.current;
 				const hit = findRevealHit(list, state.entries, target);
 				const item = hit ? list[hit.index] : undefined;
-				const at = item ? rowOfItem(rowsRef.current, item.key) : null;
-				const row = at ? rowsRef.current[at.index] : undefined;
-				if (!hit || !item || !at || !row) {
+				const bubbles = mainlineRef.current;
+				const index = !item
+					? null
+					: bubbles
+						? bubbleRowOf(rowsRef.current, item.key)
+						: hit?.index;
+				const row =
+					index === null || index === undefined
+						? undefined
+						: rowsRef.current[index];
+				if (!hit || !item) {
 					if (target.seq <= state.windowStart) loadEarlierRef.current();
+					return false;
+				}
+				if (index === null || index === undefined || !row) {
+					// 聊天里没有这条：交给线程页切到「查看过程」，revealWhenReady 的重试在那边命中
+					if (bubbles) hiddenRevealRef.current?.();
 					return false;
 				}
 				stick.current = false;
 				setAtBottom(false);
-				virtualizer.scrollToIndex(at.index, { align: "center" });
-				setRevealed({
-					key: row.key,
-					toolCallId: hit.toolCallId,
-					inner: at.folded ? item.key : undefined,
-				});
+				virtualizer.scrollToIndex(index, { align: "center" });
+				setRevealed(
+					bubbles
+						? { key: row.key }
+						: { key: row.key, toolCallId: hit.toolCallId },
+				);
 				return true;
 			}),
 		[threadId, virtualizer],
 	);
 	useEffect(() => {
 		if (!revealed) return;
-		// 工具卡或折叠行里的那一条；只描边整行时为空
-		const id = revealed.toolCallId ?? revealed.inner;
+		// 工具卡；只描边整行时为空
+		const id = revealed.toolCallId;
 		const selector =
-			id &&
-			`[${revealed.toolCallId ? "data-tool-call-id" : "data-fold-item"}="${id.replace(/["\\]/g, "\\$&")}"]`;
+			id && `[data-tool-call-id="${id.replace(/["\\]/g, "\\$&")}"]`;
 		let card: HTMLElement | null = null;
 		let frame = 0;
 		let tries = 0;
-		// 工具卡、折叠行里的那一条在行挂载、展开、测高之后才在 DOM 里：逐帧找，最多 REVEAL_TRIES 帧
+		// 工具卡在行挂载、测高之后才在 DOM 里：逐帧找，最多 REVEAL_TRIES 帧
 		const findCard = () => {
 			if (!selector) return;
 			card = scrollRef.current?.querySelector<HTMLElement>(selector) ?? null;
@@ -1722,12 +1624,13 @@ export const Transcript = memo(function Transcript({
 	// 入场动画（entrance.ts）：挂载后 INTRO_MS 内不启用。助手消息由块级入场负责（MessageView 的 FlowBlock）；
 	// 待发气泡换成真实 user 行是交接，气泡早已在场，不再入场
 	const armed = performance.now() - mountedAt >= INTRO_MS;
-	const [log] = useState(() => new ArrivalLog<MainlineRow>(rowKeyOf));
+	const [log] = useState(() => new ArrivalLog<BubbleRow>(rowKeyOf));
 	const hadPending = useRef(false);
 	log.note(
 		rows,
 		armed,
 		(row) =>
+			row.kind !== "live" &&
 			!(row.kind === "message" && row.message.role === "assistant") &&
 			!(claimsPendingPrompt(row) && hadPending.current),
 		performance.now(),
@@ -1764,22 +1667,42 @@ export const Transcript = memo(function Transcript({
 	const virtualItems = virtualizer.getVirtualItems();
 	const rendered = useMemo(() => {
 		const now = performance.now();
+		// 同一批到达的几行（一次并入多条消息）依次错开入场，像一条条发来
+		let batchAt: number | undefined;
+		let batchIdx = 0;
 		return virtualItems.map((v) => {
 			const item = v.index < rows.length ? rows[v.index] : undefined;
 			const turn = turns.footers.get(v.index);
-			const quote = mainline && turn ? turnFinalText(turn) : "";
-			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10）
+			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10，气泡模式不放头像）
 			const userRow = item !== undefined && isOwnerRow(item);
+			const botRow = item?.kind === "say" || item?.kind === "card";
 			const entering =
-				item === undefined || !log.entering(rowKeyOf(item), now)
+				item === undefined ||
+				item.kind === "live" ||
+				!log.entering(rowKeyOf(item), now)
 					? ""
 					: userRow
 						? "tx-enter-user"
-						: "tx-enter";
+						: botRow
+							? "tx-enter-bot"
+							: "tx-enter";
+			let enterDelay: number | undefined;
+			if (entering && item) {
+				const at = log.arrivedAt(rowKeyOf(item));
+				batchIdx = at !== undefined && at === batchAt ? batchIdx + 1 : 0;
+				batchAt = at;
+				if (batchIdx > 0) enterDelay = batchIdx * ENTER_STAGGER_MS;
+			}
 			const rowEntryId =
-				item?.kind === "message" || item?.kind === "custom_message"
+				item?.kind === "message" ||
+				item?.kind === "custom_message" ||
+				item?.kind === "say" ||
+				item?.kind === "card"
 					? item.entryId
 					: undefined;
+			const rowLive =
+				(item?.kind === "message" && item.live) ||
+				((item?.kind === "say" || item?.kind === "card") && item.streaming);
 			const rewindSelected = Boolean(
 				rewind && item && rewind.selectedKey === item.key,
 			);
@@ -1795,10 +1718,15 @@ export const Transcript = memo(function Transcript({
 					data-index={v.index}
 					data-kind={item?.kind}
 					data-role={
-						item?.kind === "message" ? String(item.message.role) : undefined
+						item?.kind === "message"
+							? String(item.message.role)
+							: botRow
+								? "assistant"
+								: undefined
 					}
 					data-entry-id={rowEntryId}
-					data-live={item?.kind === "message" && item.live ? "1" : undefined}
+					data-run={runs?.[v.index]}
+					data-live={rowLive ? "1" : undefined}
 					data-rewind-selected={rewindSelected ? "1" : undefined}
 					data-rewind-dropped={rewindDropped ? "1" : undefined}
 					ref={measureRow}
@@ -1820,7 +1748,12 @@ export const Transcript = memo(function Transcript({
 								? () => rewind?.onPick(item.key)
 								: undefined
 						}
-						className={`group/row relative mx-auto max-w-3xl ${entering} ${userRow ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && !revealed.inner && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
+						className={`group/row relative mx-auto max-w-3xl ${entering} ${userRow && !mainline ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
+						style={
+							enterDelay === undefined
+								? undefined
+								: { animationDelay: `${enterDelay}ms` }
+						}
 					>
 						{rewindSelected && (
 							<div
@@ -1864,26 +1797,25 @@ export const Transcript = memo(function Transcript({
 						{item ? (
 							// 模型 / 思考级别切换行：保留虚拟行（行号不变），不画内容
 							turns.hidden.has(v.index) ? null : (
-								<>
-									<ItemView
-										item={item}
-										turn={turn}
-										turnStart={
-											turns.starts.has(v.index) || turns.userStarts.has(v.index)
-										}
-										reveal={
-											revealed?.inner !== undefined && revealed.key === item.key
-										}
-									/>
-									{quote && <ContinueInNew text={quote} />}
-								</>
+								<ItemView
+									item={item}
+									turn={turn}
+									turnStart={
+										turns.starts.has(v.index) || turns.userStarts.has(v.index)
+									}
+								/>
 							)
 						) : (
 							<>
 								{pendingPrompts.map((p) => (
 									<PendingPrompt key={p.id} text={p.text} />
 								))}
-								{awaiting && (
+								{awaiting && mainline && (
+									<div data-testid="awaiting-turn" style={{ paddingTop: 4 }}>
+										<TypingBubble />
+									</div>
+								)}
+								{awaiting && !mainline && (
 									// 补足到回合边界的间距（行自带 GAP_FLOW），头像行与接替它的回合首行落在同一高度
 									<div
 										data-testid="awaiting-turn"
@@ -1924,6 +1856,7 @@ export const Transcript = memo(function Transcript({
 		measureRow,
 		turns,
 		gaps,
+		runs,
 		pendingPrompts,
 		liveStart,
 		sessionModel,
@@ -1975,7 +1908,11 @@ export const Transcript = memo(function Transcript({
 						)}
 						<ActiveToolCallsContext.Provider value={activeTools}>
 							<EnterArmedContext.Provider value={armed}>
-								{rendered}
+								<BubbleModeContext.Provider value={mainline}>
+									<LiveLatestContext.Provider value={liveLatest}>
+										{rendered}
+									</LiveLatestContext.Provider>
+								</BubbleModeContext.Provider>
 							</EnterArmedContext.Provider>
 						</ActiveToolCallsContext.Provider>
 						{rewind?.emptyFilterText && rows.length === 0 && (

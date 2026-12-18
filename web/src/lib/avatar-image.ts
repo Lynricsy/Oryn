@@ -1,10 +1,11 @@
 /**
- * 头像图片：解码成可裁剪的源图（`loadAvatarSource`），按取景框画到 128×128 并编码成 data URL（`renderAvatar`）。
+ * 头像图片：解码成可裁剪的源图（`loadAvatarSource`），按取景框画到 256×256 并编码成 data URL（`renderAvatar`）。
  * 服务端只收 png/webp/jpeg 且整串 ≤ 128KiB：先用 webp 逐级降质量；浏览器不支持 webp 编码时（会退回 png）改用 jpeg。
  */
 import type { Crop } from "./avatar-crop";
 
-export const AVATAR_SIZE = 128;
+// 主线页头的头像最大 60px，3 倍屏要 180 物理像素；体积仍由质量阶梯压到 AVATAR_MAX_BYTES 以内
+export const AVATAR_SIZE = 256;
 export const AVATAR_MAX_BYTES = 128 << 10;
 const QUALITIES = [0.9, 0.8, 0.65, 0.5, 0.35];
 
@@ -65,7 +66,7 @@ export async function loadAvatarSource(file: Blob): Promise<AvatarSource> {
 	}
 }
 
-/** 把取景框（源图像素坐标）画到 128×128 画布并编码；质量阶梯都超限时抛 `AvatarTooLargeError`。 */
+/** 把取景框（源图像素坐标）画到 256×256 画布并编码；质量阶梯都超限时抛 `AvatarTooLargeError`。 */
 export function renderAvatar(src: AvatarSource, crop: Crop): string {
 	const canvas = document.createElement("canvas");
 	canvas.width = AVATAR_SIZE;

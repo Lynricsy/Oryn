@@ -295,14 +295,18 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs"
 	},
+	"botHero": {
+		"menu": "{{name}} menu",
+		"working": "Working",
+		"waiting": "Waiting for you",
+		"starting": "Starting",
+		"error": "Something went wrong",
+		"thinking": "Thinking level",
+		"settings": "Bot settings"
+	},
 	"botSide": {
 		"label": "Now",
 		"toggle": "Now panel",
-		"tabs": "Main thread views",
-		"tab": {
-			"chat": "Chat",
-			"side": "Now"
-		},
 		"running_one": "{{count}} running",
 		"running_other": "{{count}} running",
 		"revealWorkers": "Show the threads it dispatched in the sidebar",
@@ -7813,14 +7817,21 @@
 		}
 	},
 	"mainline": {
-		"behind": "Behind the scenes · {{source}}",
-		"work": "Behind the scenes",
 		"sourceResearch": "Background research",
-		"silent": "The assistant looked and didn't disturb you",
-		"silentReason": "The assistant looked and didn't disturb you: {{reason}}",
+		"failed": "This turn failed before a reply",
+		"live": {
+			"label": "In progress",
+			"threads_one": "{{count}} thread running",
+			"threads_other": "{{count}} threads running",
+			"schedules": "Scheduled",
+			"unnamed": "Untitled schedule"
+		},
+		"process": {
+			"open": "View process",
+			"back": "Back to chat"
+		},
 		"continue": "Continue in a new conversation",
 		"activity": {
-			"spawnOne": "Started",
 			"spawnMany": "Started {{count}} threads",
 			"spawning": "Starting a thread…",
 			"reportDone": "finished",

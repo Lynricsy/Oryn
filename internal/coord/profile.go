@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // systemPromptTemplate 是协调 agent 的系统提示词（<CAPS> 处替换为开头的身份与能力段，<SCOPE> 处替换为 Space / 助手的
@@ -322,8 +323,8 @@ const (
 	ToolExportArtifact = "export_artifact"
 	ToolImportArtifact = "import_artifact"
 	// 视图（M33，只给全局助手；与 orb 扩展的工具同名同参数，定义来自 schema/view-tools.json）。
-	ToolRenderUI   = "render_ui"
-	ToolRenderHTML = "render_html"
+	ToolRenderUI   = transcript.ToolRenderUI
+	ToolRenderHTML = transcript.ToolRenderHTML
 )
 
 type obj = map[string]any

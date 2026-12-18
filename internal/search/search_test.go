@@ -469,5 +469,13 @@ func TestMainSpeechIndex(t *testing.T) {
 	f.msg("main", "s.jsonl", "a1", "assistant", 6000, []map[string]any{tellOwner("c1", "told charlie"), tellOwner("c3", "rejected foxtrot")})
 	assert.Equal(t, []string{"a1"}, entryIDs(f.search("charlie")))
 	assert.Empty(t, f.search("foxtrot"))
+
+	// 主线上的视图是一次投递：落库（正文为标题）后按标题搜得到
+	f.msg("main", "s.jsonl", "a3", "assistant", 7500, []map[string]any{
+		{"type": "toolCall", "id": "v1", "name": "render_ui", "arguments": map[string]any{"title": "deltachart", "blocks": []any{}}},
+	})
+	assert.Empty(t, f.search("deltachart"), "视图还没落库")
+	record("mmsg_v1", "tool", "deltachart", new("v1"), nil)
+	assert.Equal(t, []string{"a3"}, entryIDs(f.search("deltachart")), "视图落库后按标题搜得到")
 	require.Equal(t, f.count("search_docs"), f.count("search_fts"))
 }

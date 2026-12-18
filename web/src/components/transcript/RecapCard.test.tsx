@@ -22,11 +22,7 @@ import {
 import { MockServer } from "../../mock/server";
 import { indexStore } from "../../state/stores";
 import type { ToolResultLike } from "../../tool-render/types";
-import {
-	InFoldContext,
-	TranscriptContext,
-	type TranscriptContextValue,
-} from "./context";
+import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { RecapCard } from "./RecapCard";
 
 let server: MockServer;
@@ -66,13 +62,13 @@ const ctx: TranscriptContextValue = {
 	labelEntry: () => {},
 };
 
-function wrap(node: ReactNode, inFold = false) {
+function wrap(node: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter>
 				<TranscriptContext.Provider value={ctx}>
-					<InFoldContext.Provider value={inFold}>{node}</InFoldContext.Provider>
+					{node}
 				</TranscriptContext.Provider>
 			</MemoryRouter>
 		</QueryClientProvider>,
@@ -149,21 +145,5 @@ describe("RecapCard", () => {
 				name: "开始：查清 #141 迁移测试超时的原因",
 			}),
 		).toBeEnabled();
-	});
-
-	it("折叠行里只留一行提要", () => {
-		wrap(
-			<RecapCard
-				name="post_recap"
-				args={{ headline: "昨天很安静" }}
-				result={RESULT}
-				toolCallId="c1"
-			/>,
-			true,
-		);
-		expect(screen.queryByTestId("recap-card")).toBeNull();
-		expect(screen.getByTestId("recap-line")).toHaveTextContent(
-			"每日回顾昨天很安静",
-		);
 	});
 });

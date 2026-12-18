@@ -173,4 +173,31 @@ func TestMainTurnCheck(t *testing.T) {
 	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 3)
 	assert.Len(t, messages(), 4, "working 时不兜底")
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
+	require.NoError(t, err)
+
+	// 主人回合里只发了一张视图（已落库）、最后以幕后正文结束：视图就是说过话，不兜底、不追问
+	say("user", "今天有什么安排")
+	say("assistant", []any{map[string]any{"type": "toolCall", "id": "v1", "name": ToolRenderUI, "arguments": map[string]any{"title": "今天的安排"}}})
+	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "今天的安排", Source: mainMsgTool, ToolCallID: new("v1")})
+	require.NoError(t, err)
+	say("assistant", "（幕后：卡片已经发了）")
+	before := len(messages())
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, messages(), before, "只发了视图的回合不兜底")
+	for _, m := range messages() {
+		assert.NotEqual(t, "（幕后：卡片已经发了）", m.Text)
+	}
+	assert.Len(t, sink.to(main.ID), 3, "只发了视图的回合不追问")
+
+	// 先应答再派线程：说过话之后只派了线程，不算干了活没汇报（线程会叫醒主线）
+	const ack = "已经派线程去查了。"
+	require.False(t, promisesLater(ack))
+	say("user", "帮我查下 X")
+	say("assistant", tellCall("t4", ack))
+	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: ack, Source: mainMsgTool, ToolCallID: new("t4")})
+	require.NoError(t, err)
+	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c10", "name": ToolCreateThread, "arguments": map[string]any{"prompt": "查 X"}}})
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, sink.to(main.ID), 3, "说过话之后只派了线程不追问")
 }

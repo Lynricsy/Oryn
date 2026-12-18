@@ -36,7 +36,8 @@ import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
 import { WindowControls } from "../layout/WindowControls";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
-import { type RevealTarget, revealWhenReady } from "../transcript/reveal";
+import { revealInProcess } from "../transcript/process-view";
+import type { RevealTarget } from "../transcript/reveal";
 import { StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { ErrorText, IconButton, Menu, type MenuItem } from "../ui/primitives";
@@ -297,9 +298,10 @@ export function BotSide({
 				]
 			: []),
 	];
+	// 时间线定位的是一个回合：一律落到「查看过程」里
 	const jump = (target: RevealTarget) => {
 		onShowChat?.();
-		void revealWhenReady(threadId, target);
+		void revealInProcess(threadId, target);
 	};
 	const needs = cards.length + inDock + workersWaiting + loose.length;
 	const items =

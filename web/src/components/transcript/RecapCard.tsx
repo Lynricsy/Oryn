@@ -9,7 +9,6 @@
  * - 引用是紧凑的胶囊：事项（状态点 + 编号 + 标题，取已缓存的事项列表）、线程（索引里的标题与状态，点进线程）、PR（`repo#34`，
  *   外链 GitHub）；认不出的原样小字显示。
  * - 流式：挂载时还在流式的卡，之后出现的段与条目轻微淡入（`recap-card.css`，减少动态时不动）；从历史里渲染的卡不动。
- * - 主线折叠行展开后的原始行里（`InFoldContext`）只留一行提要，整张卡已经作为发言显示在外面。
  * - 只读（分享页）不取建议与事项、不给按钮。
  * 建议的状态：「接下来」里还列着的是 open；否则取巡视的近期建议（任何状态）；本页刚处理过的先按本地记录显示。
  */
@@ -57,7 +56,7 @@ import { Button } from "../ui/primitives";
 import { useWorkItemLink } from "../workitems/item-link";
 import { STATUS_TONE } from "../workitems/work-item-view";
 import { ThreadChip } from "./ActivityLine";
-import { InFoldContext, TranscriptContext } from "./context";
+import { TranscriptContext } from "./context";
 import "./recap-card.css";
 
 /** 「做成了」先显示的条数。 */
@@ -108,27 +107,7 @@ const ITEM_DOT: Record<string, string> = {
 type NextState = BotSuggestionStatus | "pending" | null;
 
 export function RecapCard(p: ToolInlineProps): ReactNode {
-	const inFold = useContext(InFoldContext);
-	return inFold ? <RecapLine p={p} /> : <RecapFull p={p} />;
-}
-
-/** 折叠行里的一行提要。 */
-function RecapLine({ p }: { p: ToolInlineProps }): ReactNode {
-	const { t } = useTranslation();
-	const { headline } = normalizeRecap(p.liveArgs ?? p.args);
-	return (
-		<div
-			ref={p.rootRef}
-			data-testid="recap-line"
-			className="flex min-w-0 items-center gap-2 text-muted text-xs"
-		>
-			<Icon name="newspaper" size={13} aria-hidden className="text-faint" />
-			<span className="shrink-0 font-medium">
-				{t("proactive.recap.eyebrow")}
-			</span>
-			{headline && <span className="min-w-0 truncate">{headline}</span>}
-		</div>
-	);
+	return <RecapFull p={p} />;
 }
 
 function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {

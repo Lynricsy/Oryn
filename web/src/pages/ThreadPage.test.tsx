@@ -72,16 +72,19 @@ vi.mock("../components/transcript/Transcript", () => ({
 		onReadDirection,
 		windowStart,
 		onLoadEarlier,
+		mainline,
 	}: {
 		insetTop: number;
 		onReadDirection?: (dir: "back" | "forward") => void;
 		windowStart?: number;
 		onLoadEarlier?: () => Promise<void>;
+		mainline?: boolean;
 	}) => {
 		reportRead = onReadDirection;
 		return (
 			<div
 				data-testid="transcript"
+				data-mainline={String(Boolean(mainline))}
 				data-inset-top={insetTop}
 				data-window-start={windowStart}
 				data-load-earlier={String(Boolean(onLoadEarlier))}
@@ -536,6 +539,54 @@ describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () =
 		open({ kind: "work" });
 		expect(screen.queryByTestId("where")).toBeNull();
 		expect(screen.getByTestId("transcript-pane")).toBeInTheDocument();
+	});
+});
+
+describe("ThreadScreen 主线：查看过程", () => {
+	const TID = "T-mainline-process";
+	afterEach(() => uiStore.getState().setProcess(null));
+
+	it("切到过程视图时转录不按气泡显示、顶部有「返回聊天」；点它回到聊天；离开页面复位", () => {
+		// 有条目才挂转录（否则是加载中）
+		getThreadStore(TID).setState({
+			entries: [
+				{
+					seq: 1,
+					file: "s.jsonl",
+					entryId: "e1",
+					type: "message",
+					payload: {
+						type: "message",
+						message: { role: "user", content: "在吗" },
+					},
+				},
+			],
+		});
+		const view = render(
+			<MemoryRouter initialEntries={[`/assistant/${TID}`]}>
+				<ThreadScreen
+					threadId={TID}
+					variant="coordinator"
+					header={() => null}
+					mainline
+				/>
+			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
+		);
+		const transcript = () => screen.getByTestId("transcript");
+		expect(transcript()).toHaveAttribute("data-mainline", "true");
+		expect(screen.queryByTestId("process-pill")).toBeNull();
+
+		act(() => uiStore.getState().setProcess(TID));
+		expect(transcript()).toHaveAttribute("data-mainline", "false");
+		fireEvent.click(screen.getByTestId("process-pill"));
+		expect(uiStore.getState().processFor).toBeNull();
+		expect(screen.queryByTestId("process-pill")).toBeNull();
+		expect(transcript()).toHaveAttribute("data-mainline", "true");
+
+		act(() => uiStore.getState().setProcess(TID));
+		view.unmount();
+		expect(uiStore.getState().processFor).toBeNull();
 	});
 });
 

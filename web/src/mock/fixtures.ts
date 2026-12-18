@@ -10,6 +10,7 @@ import type {
 import { buildViewReceipt, formatFormAnswer } from "../lib/view/answer";
 import { normalizeUiSpec } from "../lib/view/spec";
 import type { SessionState } from "../omp/types";
+import { CHART_SHA } from "./embeds";
 
 export const NOW = Date.now();
 const MIN = 60_000;
@@ -6373,7 +6374,12 @@ export function toolZooReplayFrames(
 /** `pause`：时间往后跳这么多毫秒（主线跨天的时间线夹具用），不产生条目。 */
 type ScriptStep =
 	| { user: string }
-	| { assistant: string; calls?: ZooCall[] }
+	| {
+			assistant: string;
+			calls?: ZooCall[];
+			/** 这条助手消息引用的文件快照（`Entry.embeds`，主线发回的媒体与文件） */
+			embeds?: Schemas["EntryEmbed"][];
+	  }
 	| { pause: number };
 
 /** 按脚本生成转录：用户消息、assistant（文字 + 工具调用）随后逐个 toolResult。 */
@@ -6422,6 +6428,7 @@ function scriptTranscript(
 				calls.length === 0 ? { stopReason: "stop" } : {},
 			),
 		});
+		if (step.embeds) (out[out.length - 1] as Entry).embeds = step.embeds;
 		for (const c of calls)
 			push("message", {
 				message: {
@@ -6437,6 +6444,9 @@ function scriptTranscript(
 	});
 	return out;
 }
+
+/** 主线上的提醒定时夹具（`set_schedule` 结果里的定时对象）。 */
+const MAIN_REMINDER = schedules.find((s) => s.id === M9_IDS.mainReminder);
 
 /** 宿主工具结果的文本：与 internal/coord 一致，是 `Details` 的紧凑 JSON。 */
 const toolJson = (v: unknown) => JSON.stringify(v);
@@ -6899,7 +6909,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				},
 			],
 		},
-		// 主线里的视图：render_ui 之后 tell_owner，视图挂在这条发言气泡下
+		// 主线里的视图：自己就是一条卡片消息，之后 tell_owner 补一句结论
 		{ user: "今天有什么要我看的？" },
 		{
 			assistant: "",
@@ -6907,7 +6917,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				{
 					name: "render_ui",
 					args: VIEW_MAIN_DIGEST,
-					text: "Rendered. The owner sees this view under your next tell_owner message: send it now, with text that reads complete without the view. A click or a submitted form arrives as the owner's next message.",
+					text: "Delivered to the owner as its own message. Do not repeat it in tell_owner. A click or a submitted form arrives as the owner's next message.",
 					details: viewRendered(VIEW_MAIN_DIGEST),
 				},
 				{
@@ -6917,6 +6927,47 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					},
 					text: toolJson({ ok: true, messageId: "mmsg_mock_view" }),
 					details: { ok: true, messageId: "mmsg_mock_view" },
+				},
+			],
+		},
+		// 单媒体消息：一句应答、一张不套气泡的二维码（带一行说明）、一张文件卡
+		{ user: "把登录二维码发我" },
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "tell_owner",
+					args: { text: "好，我去电脑上取。" },
+					text: toolJson({ ok: true, messageId: "mmsg_mock_qr1" }),
+					details: { ok: true, messageId: "mmsg_mock_qr1" },
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "![登录二维码](<~/library/f_mock_qr/login-qr.png>)\n\n用手机扫这个码，2 分钟内有效。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock_qr2" }),
+					details: { ok: true, messageId: "mmsg_mock_qr2" },
+				},
+				{
+					name: "tell_owner",
+					args: { text: "[发布说明.pdf](<~/library/f_mock_pdf/发布说明.pdf>)" },
+					text: toolJson({ ok: true, messageId: "mmsg_mock_qr3" }),
+					details: { ok: true, messageId: "mmsg_mock_qr3" },
+				},
+			],
+			embeds: [
+				{
+					target: "~/library/f_mock_qr/login-qr.png",
+					sha256: CHART_SHA,
+					size: 1257,
+					mime: "image/png",
+				},
+				{
+					target: "~/library/f_mock_pdf/发布说明.pdf",
+					sha256: CHART_SHA,
+					size: 1257,
+					mime: "application/octet-stream",
 				},
 			],
 		},
@@ -7004,8 +7055,9 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 						cron: "0 9 * * 1-5",
 						prompt: "检查发布前各线程的进展，列出卡住的线程与原因。",
 					},
-					text: toolJson({ ok: true }),
-					details: { ok: true },
+					// 结果带建成的定时（主线实况卡据此显示名字与下次运行）
+					text: toolJson({ ok: true, schedule: MAIN_REMINDER }),
+					details: { ok: true, schedule: MAIN_REMINDER },
 				},
 				{
 					name: "tell_owner",
@@ -7304,17 +7356,27 @@ export function mockMainMessages(entries: readonly Entry[]): {
 		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
 		const blocks = m.content as Record<string, unknown>[];
 		for (const b of blocks) {
+			const view = b.name === "render_ui" || b.name === "render_html";
 			if (
 				b.type !== "toolCall" ||
-				(b.name !== "tell_owner" && b.name !== "post_recap")
+				(b.name !== "tell_owner" && b.name !== "post_recap" && !view)
 			)
 				continue;
-			// 回顾（M54）写进 main_messages 的正文由结构拼出，mock 取导语
-			const args = b.arguments as { text?: string; headline?: string };
+			// 回顾（M54）写进 main_messages 的正文由结构拼出，mock 取导语；视图取标题
+			const args = b.arguments as {
+				text?: string;
+				headline?: string;
+				title?: string;
+			};
 			told = true;
 			items.push({
 				id: `mmsg_${String(b.id)}`,
-				text: (b.name === "post_recap" ? args.headline : args.text) ?? "",
+				text:
+					(b.name === "post_recap"
+						? args.headline
+						: view
+							? args.title
+							: args.text) ?? "",
 				source: "tool",
 				toolCallId: String(b.id),
 				createdAt: e.ts ?? 0,

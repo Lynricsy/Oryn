@@ -89,7 +89,11 @@ import { AgentAvatar } from "./AgentAvatar";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
 import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
-import { type TranscriptContextValue, useTranscriptContext } from "./context";
+import {
+	BubbleModeContext,
+	type TranscriptContextValue,
+	useTranscriptContext,
+} from "./context";
 import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
@@ -107,6 +111,9 @@ const CHIP =
 const USER_BUBBLE =
 	"w-fit min-w-0 max-w-[85%] rounded-lg rounded-br-xs border border-border bg-raised px-3.5 py-2";
 
+/** 主线气泡模式下的主人气泡：强调色淡底（样式见 index.css 的 `.bubble-owner`；Bot 气泡是中性浅底，两方一眼分开）。 */
+const USER_BUBBLE_TINT = "bubble-owner";
+
 /**
  * 用户气泡一行：气泡靠右；`avatar` 为真（用户回合起点）时在右侧头像列放用户头像，
  * 与助手回合顶部的头像同尺寸（28px）——外层须用 `pr-10` 让出这一列（头像与气泡间 12px）。头像只作装饰（aria-hidden）。
@@ -121,14 +128,18 @@ export function UserBubble({
 	dim: boolean;
 	children: ReactNode;
 }): ReactNode {
+	// 主线气泡模式：消息流里不放头像，主人气泡用强调色淡底
+	const bubbles = useContext(BubbleModeContext);
 	return (
 		<div className="relative flex w-full justify-end">
-			{avatar && (
+			{avatar && !bubbles && (
 				<span aria-hidden className="absolute -right-10 bottom-0 flex">
 					<UserAvatar size={28} />
 				</span>
 			)}
-			<div className={`${USER_BUBBLE} ${dim ? "opacity-80" : ""}`}>
+			<div
+				className={`${bubbles ? USER_BUBBLE_TINT : USER_BUBBLE} ${dim ? "opacity-80" : ""}`}
+			>
 				{children}
 			</div>
 		</div>
@@ -1616,7 +1627,7 @@ export function assistantEdges(
  * 内嵌与引用（M51，`components/embeds`）：给 Markdown 注入本线程的能力——该条目的快照（`Entry.embeds`）、
  * 之前用户消息的原子、会话工作目录、只读标志（分享页不活读、不解析控制面对象）。流式中还在长的段不挂卡片与媒体。
  */
-const AssistantText = memo(function AssistantText({
+export const AssistantText = memo(function AssistantText({
 	text,
 	streaming,
 	entryId,
@@ -1734,23 +1745,18 @@ const FLOAT_CHROME = "border border-border bg-panel shadow-xs";
 function AssistantMessage({
 	message,
 	entryId,
-	embedEntryId,
 	live,
 	turn,
 	endedBlocks,
 	reacts,
-	streamAt,
 }: {
 	message: JsonRecord;
 	entryId?: string;
-	embedEntryId?: string;
 	live: boolean;
 	turn?: TurnUsage;
 	endedBlocks?: readonly number[];
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
-	/** 按流式显示的块下标（主线合成的发言行）；缺省为最后一块。 */
-	streamAt?: number;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -1795,8 +1801,7 @@ function AssistantMessage({
 		if (kind === null || !isRecord(b)) return;
 		const key = `${i}-${String(b.type)}`;
 		// 在途消息的最后一块，且还没收到它的 `*_end`：思考块据此展开 / 合上，正文据此显示光标
-		const streaming =
-			live && i === (streamAt ?? lastIdx) && !endedBlocks?.includes(i);
+		const streaming = live && i === lastIdx && !endedBlocks?.includes(i);
 		const marginTop = prev === null ? 0 : flowGap(prev, kind);
 		prev = kind;
 		let node: ReactNode;
@@ -1807,7 +1812,6 @@ function AssistantMessage({
 						text={String(b.text)}
 						streaming={streaming}
 						entryId={entryId}
-						embedEntryId={embedEntryId}
 						contentIndex={i}
 						at={at}
 					/>
@@ -2086,18 +2090,15 @@ export function BranchSummaryCard({ entry }: { entry: JsonRecord }) {
 export function MessageView({
 	message,
 	entryId,
-	embedEntryId,
 	live,
 	turn,
 	turnStart,
 	endedBlocks,
 	reaction,
 	reacts,
-	streamAt,
 }: {
 	message: JsonRecord;
 	entryId?: string;
-	embedEntryId?: string;
 	live: boolean;
 	/** 只在回合最后一条助手消息上传入：整回合的累计用量脚注。 */
 	turn?: TurnUsage;
@@ -2109,8 +2110,6 @@ export function MessageView({
 	reaction?: string;
 	/** 助手消息：开头的 Emoji 是回应，不进正文。 */
 	reacts?: boolean;
-	/** 助手消息：按流式显示的块下标（见 `TranscriptItem`）。 */
-	streamAt?: number;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -2129,12 +2128,10 @@ export function MessageView({
 				<AssistantMessage
 					message={message}
 					entryId={entryId}
-					embedEntryId={embedEntryId}
 					live={live}
 					turn={turn}
 					endedBlocks={endedBlocks}
 					reacts={reacts}
-					streamAt={streamAt}
 				/>
 			);
 		case "bashExecution":

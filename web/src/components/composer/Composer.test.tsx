@@ -144,6 +144,16 @@ describe("Composer", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("主线：输入坞不放模型胶囊与页脚读数；普通线程两者都在", () => {
+		const view = wrap(<Composer threadId={A} mainline />);
+		expect(screen.queryByTestId("model-chip")).toBeNull();
+		expect(screen.queryByTestId("composer-footer")).toBeNull();
+		view.unmount();
+		wrap(<Composer threadId={A} />);
+		expect(screen.getByTestId("model-chip")).toBeTruthy();
+		expect(screen.getByTestId("composer-footer")).toBeTruthy();
+	});
+
 	it("应答回来前编辑的新草稿保留（W4）", async () => {
 		const { promise, resolve } = deferred<unknown>();
 		cmd.mockImplementation(() => promise);

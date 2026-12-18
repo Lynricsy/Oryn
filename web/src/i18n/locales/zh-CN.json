@@ -295,14 +295,18 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次"
 	},
+	"botHero": {
+		"menu": "{{name}} 的菜单",
+		"working": "正在工作",
+		"waiting": "等你回复",
+		"starting": "正在启动",
+		"error": "出错了",
+		"thinking": "思考档位",
+		"settings": "Bot 设置"
+	},
 	"botSide": {
 		"label": "现场",
 		"toggle": "现场面板",
-		"tabs": "主线视图",
-		"tab": {
-			"chat": "聊天",
-			"side": "现场"
-		},
 		"running_one": "{{count}} 个在跑",
 		"running_other": "{{count}} 个在跑",
 		"revealWorkers": "在侧栏展开它派出的线程",
@@ -7813,14 +7817,21 @@
 		}
 	},
 	"mainline": {
-		"behind": "幕后 · {{source}}",
-		"work": "幕后过程",
 		"sourceResearch": "后台研究",
-		"silent": "助手看过，没有打扰你",
-		"silentReason": "助手看过，没有打扰你：{{reason}}",
+		"failed": "这一轮出错了，没能回复",
+		"live": {
+			"label": "正在进行",
+			"threads_one": "{{count}} 个线程在跑",
+			"threads_other": "{{count}} 个线程在跑",
+			"schedules": "定时",
+			"unnamed": "未命名定时"
+		},
+		"process": {
+			"open": "查看过程",
+			"back": "返回聊天"
+		},
 		"continue": "在新对话中继续",
 		"activity": {
-			"spawnOne": "派出了",
 			"spawnMany": "派出了 {{count}} 个线程",
 			"spawning": "正在派出线程…",
 			"reportDone": "完成了",

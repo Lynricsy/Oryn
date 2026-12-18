@@ -78,6 +78,7 @@ import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
+import { Icon } from "../components/ui/icons";
 import { Spinner } from "../components/ui/primitives";
 import { assistantThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
@@ -327,6 +328,7 @@ export function ThreadScreen({
 	tail,
 	deferSubscribe = false,
 	hidden = false,
+	headerVeil: headerVeilOverride,
 }: {
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
@@ -348,6 +350,8 @@ export function ThreadScreen({
 	deferSubscribe?: boolean;
 	/** 外层（Space / 助手窄屏切到相邻标签）把当前线程页切到了 inert 隐藏面 */
 	hidden?: boolean;
+	/** 页头纱的高度（px），给了就取代缺省值（主线的头像页头更高） */
+	headerVeil?: number;
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const intentKey = useIntentKey();
@@ -365,6 +369,20 @@ export function ThreadScreen({
 	const panelMax = useUi((s) => showPanelColumn && s.panelMax);
 	const dialog = useUi((s) => s.dialog);
 	const closeDialog = useUi((s) => s.close);
+	// 主线「查看过程」：原始转录代替消息气泡；离开或换线程时回到聊天
+	const process = useUi((s) => mainline && s.processFor === threadId);
+	useEffect(
+		() => () => {
+			if (uiStore.getState().processFor === threadId)
+				uiStore.getState().setProcess(null);
+		},
+		[threadId],
+	);
+	// 转录是 memo 的：回调保持稳定
+	const showProcess = useCallback(
+		() => uiStore.getState().setProcess(threadId),
+		[threadId],
+	);
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
@@ -576,7 +594,8 @@ export function ThreadScreen({
 	const tabRow = peer && bp !== "compact";
 	// 手机线程页头是悬浮的三件式（侧栏钮 / 标题胶囊 / 视图钮，比宽页头高）；协调对话的页头由调用方给，仍是 48px
 	const compactHeader = bp === "compact" && !dual && !header;
-	const headerVeil = compactHeader ? COMPACT_HEADER_VEIL : HEADER_VEIL;
+	const headerVeil =
+		headerVeilOverride ?? (compactHeader ? COMPACT_HEADER_VEIL : HEADER_VEIL);
 	const topInset = tabRow || subheader ? headerVeil + TAB_ROW : headerVeil;
 	const panelFull = showPanelColumn && panelMax && panelTab !== "info";
 	// 并排看桌面时不放预览卡；同级面板盖住输入坞时只暂停连接，卡片仍占位，转录底部留白不变。
@@ -837,8 +856,8 @@ export function ThreadScreen({
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
 										<Transcript
 											// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-											// 不能沿用上一线程的测高缓存、入场记录与贴底状态
-											key={threadId}
+											// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+											key={`${threadId}:${process ? "process" : "chat"}`}
 											intentKey={intentKey}
 											items={transcriptItems}
 											footer={rewind.active ? undefined : transcriptFooter}
@@ -848,7 +867,8 @@ export function ThreadScreen({
 												collapsible ? onReadDirection : undefined
 											}
 											trayTop={mini && miniH > 0 ? miniH : undefined}
-											mainline={mainline && !rewind.active}
+											mainline={mainline && !process && !rewind.active}
+											onHiddenReveal={mainline ? showProcess : undefined}
 											rewind={rewind.transcript}
 											{...(tail !== undefined
 												? { windowStart, onLoadEarlier: loadEarlier }
@@ -919,6 +939,22 @@ export function ThreadScreen({
 						</div>
 					)}
 					<RewindTopPill ctrl={rewind} top={topInset + bleedTop - 4} />
+					{process && !rewind.active && (
+						<div
+							className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
+							style={{ top: topInset + bleedTop - 4 }}
+						>
+							<button
+								type="button"
+								data-testid="process-pill"
+								className="glass pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-fg text-xs"
+								onClick={() => uiStore.getState().setProcess(null)}
+							>
+								<Icon name="chevronLeft" size={12} aria-hidden />
+								{t("mainline.process.back")}
+							</button>
+						</div>
+					)}
 					<div
 						ref={dockRef}
 						// 输入坞整体独立悬浮：外层透明、不遮罩、不晕染，只有托盘本身是玻璃；
@@ -1003,6 +1039,7 @@ export function ThreadScreen({
 										disabled={composerDisabled}
 										coordinator={coordinator}
 										dropHandledByParent
+										mainline={mainline}
 									/>
 									<BelowEditorWidgets threadId={threadId} />
 								</div>
@@ -1012,6 +1049,7 @@ export function ThreadScreen({
 										bodyRef={bodyRef}
 										measureRef={pillRowRef}
 										draft={draft}
+										plain={mainline}
 										shown={mini}
 										onExpand={(e) => {
 											setMini(false);

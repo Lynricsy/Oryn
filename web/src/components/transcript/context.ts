@@ -81,8 +81,5 @@ export function useTranscriptContext(): TranscriptContextValue {
  */
 export const AwaitingReplyContext = createContext(false);
 
-/**
- * 主线折叠行 / 活动行展开后的原始行里（`FoldBody`）：同一次调用已经作为发言显示在外面（如回顾卡），里面只留一行提要，
- * 不重复整张卡。
- */
-export const InFoldContext = createContext(false);
+/** 主线的消息气泡模式：主人气泡用强调色淡底、不放头像（Bot 气泡见 `BubbleMessage`）。 */
+export const BubbleModeContext = createContext(false);
