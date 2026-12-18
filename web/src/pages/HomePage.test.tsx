@@ -704,20 +704,20 @@ describe("首页输入框中文输入法回车确认不误发送", () => {
 	});
 });
 
-describe("首页创建请求在途时不重复发起（WP1-01）", () => {
-	/** 让之后的写请求挂起，返回放行函数（tsconfig 的 lib 不含 Promise.withResolvers）。 */
-	function holdPosts(): () => void {
-		let release: () => void = () => undefined;
-		postGate = new Promise<void>((r) => {
-			release = r;
-		});
-		return release;
-	}
-	const settle = () =>
-		act(async () => {
-			await new Promise((r) => setTimeout(r, 20));
-		});
+/** 让之后的写请求挂起，返回放行函数（tsconfig 的 lib 不含 Promise.withResolvers）。 */
+function holdPosts(): () => void {
+	let release: () => void = () => undefined;
+	postGate = new Promise<void>((r) => {
+		release = r;
+	});
+	return release;
+}
+const settle = () =>
+	act(async () => {
+		await new Promise((r) => setTimeout(r, 20));
+	});
 
+describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 	it("提交后继续写的新内容不随上一条清空", async () => {
 		const release = holdPosts();
 		remoteDraft = {
@@ -855,6 +855,60 @@ describe("项目弹层里新建项目", () => {
 		expect(posts.find((p) => p.path === "/api/v1/threads")?.body).toMatchObject(
 			{ projectId: "prj_new" },
 		);
+	});
+
+	it("保存途中取消、改选别的项目并重开表单：迟到的成功不改选择、不关新表单", async () => {
+		projectList = [
+			{
+				id: "prj_1",
+				name: "oryn",
+				shallowClone: false,
+				createdAt: 1,
+				updatedAt: 1,
+			},
+		];
+		const release = holdPosts();
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: i18n.t("projects.new"),
+		});
+		fireEvent.change(within(dialog).getByLabelText("名称"), {
+			target: { value: "late" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
+		await waitFor(() => expect(posts).toHaveLength(1));
+		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		fireEvent.click(screen.getByRole("button", { name: "无项目" }));
+		fireEvent.click(await screen.findByRole("button", { name: /^oryn/ }));
+		fireEvent.click(screen.getByRole("button", { name: "oryn" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projects.new") }),
+		);
+		await screen.findByRole("dialog", { name: i18n.t("projects.new") });
+		const before = fetchMock.mock.calls.length;
+		release();
+		// 旧表单在创建成功后先刷新项目列表、再回调：等到刷新请求发出，再给回调留一轮宏任务
+		await waitFor(() =>
+			expect(
+				fetchMock.mock.calls
+					.slice(before)
+					.some(([input]) =>
+						String(input instanceof Request ? input.url : input).endsWith(
+							"/api/v1/projects",
+						),
+					),
+			).toBe(true),
+		);
+		await settle();
+		expect(
+			screen.getByRole("dialog", { name: i18n.t("projects.new") }),
+		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "oryn" })).toBeInTheDocument();
 	});
 
 	it("取消：不发请求，仍是无项目", async () => {
