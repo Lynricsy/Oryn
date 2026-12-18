@@ -15,6 +15,7 @@
  * M49：备忘卡带「历史」（`NotesHistory`，被覆盖前的旧版可恢复），之后是工作日志（`BotJournalCard`，专职 Bot 的私有日志；
  *   主 Bot 一行说明）；电脑卡之后紧跟巡视（`BotPatrolCard`）。
  * M54：巡视之后是每日回顾（`BotRecapCard`，开关、时间、哪几天、时区、现在回顾一次与最近的运行）。
+ * 每日回顾之后是顾问（`BotAdvisorCard`：按 Bot 开关 omp advisor，默认跟随全局 config.yml）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -79,6 +80,7 @@ import {
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { showToast } from "../../state/toasts";
+import { BotAdvisorCard } from "./BotAdvisorCard";
 import { BotExportCard } from "./BotExportCard";
 import { BotImportPage } from "./BotImport";
 import { BotJournalCard } from "./BotJournalCard";
@@ -852,6 +854,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotComputerCard key={`computer-${botId}`} botId={botId} />
 					<BotPatrolCard key={`patrol-${botId}`} botId={botId} />
 					<BotRecapCard key={`recap-${botId}`} botId={botId} />
+					<BotAdvisorCard key={`advisor-${botId}`} botId={botId} />
 					<BotReachCard key={`reach-${botId}`} botId={botId} />
 					{bot && (
 						<BotExportCard
