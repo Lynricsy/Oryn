@@ -1,6 +1,6 @@
 /**
  * 外观主题：明暗模式（跟随系统 / 浅色 / 深色）、主题色预设与壁纸。
- * 只存本机浏览器（localStorage `oryn.theme`），写到 `<html data-theme data-accent data-wallpaper>`；令牌值在 index.css。
+ * 只存本机浏览器（localStorage `oryn.theme`），写到 `<html data-theme data-accent data-wallpaper>`；令牌值在 styles/tokens.css。
  * 自定义壁纸的图片另存 `oryn.wallpaper.image`（模糊后的 data URL，见 lib/wallpaper），经 `<html>` 的内联变量
  * `--wallpaper-image` 交给 `.shell-wash`；亮度分位 `tone` 写成 `--wp-lo / --wp-hi`，index.css 据此加厚壁纸上的纱。
  * `public/theme-init.js` 在首帧前按同样规则写一次，避免闪色。
@@ -8,6 +8,7 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { cssColor } from "../lib/css-color";
+import { THEME_EVENT } from "../lib/theme-event";
 import {
 	clearWallpaperImage,
 	readWallpaperImage,
@@ -33,8 +34,6 @@ export type AccentName = (typeof ACCENTS)[number];
 export const WALLPAPERS = ["aurora", "waves", "grain", "custom"] as const;
 export type WallpaperName = (typeof WALLPAPERS)[number];
 export const THEME_KEY = "oryn.theme";
-/** 主题实际应用后在 window 上派发；mermaid、xterm 据此重绘。 */
-export const THEME_EVENT = "oryn:themechange";
 
 export interface StoredTheme {
 	mode: ThemeMode;

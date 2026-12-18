@@ -67,7 +67,7 @@ import i18n from "../../../i18n";
 import {
 	parseFrontmatter,
 	stringifyFrontmatter,
-} from "../../../lib/frontmatter";
+} from "../../../lib/frontmatter-yaml";
 import {
 	setAgentModelOverride,
 	setDisabledAgent,

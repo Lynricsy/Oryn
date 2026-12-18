@@ -22,9 +22,9 @@ import {
 	type ViewTheme,
 	type ViewThemeVar,
 } from "../../../sandbox/view/messages";
+import { THEME_EVENT } from "../../lib/theme-event";
 import { HTML_BLOCK, type ViewAnswer } from "../../lib/view/answer";
 import type { HtmlViewSpec } from "../../lib/view/spec";
-import { THEME_EVENT } from "../../state/theme";
 import { Button } from "../ui/primitives";
 import { VIEW_SHELL, VIEW_TITLE } from "./shell";
 import { ViewComposing } from "./ViewComposing";

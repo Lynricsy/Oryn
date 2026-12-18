@@ -21,7 +21,10 @@ import {
 	useAgentTexts,
 	useOmpConfig,
 } from "../../api/agent-config-queries";
-import { parseFrontmatter, stringifyFrontmatter } from "../../lib/frontmatter";
+import {
+	parseFrontmatter,
+	stringifyFrontmatter,
+} from "../../lib/frontmatter-yaml";
 import { toggleDisabled } from "../../lib/omp-config";
 import { Badge, Callout } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";

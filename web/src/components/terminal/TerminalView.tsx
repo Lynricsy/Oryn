@@ -12,8 +12,8 @@ import { anchorOf } from "../../lib/context-menu/selection";
 import { selectionGroups } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
+import { THEME_EVENT } from "../../lib/theme-event";
 import { terminalHub } from "../../state/terminals";
-import { THEME_EVENT } from "../../state/theme";
 import type { MenuItem } from "../ui/primitives";
 import { pasteIntoTerminal } from "./paste";
 

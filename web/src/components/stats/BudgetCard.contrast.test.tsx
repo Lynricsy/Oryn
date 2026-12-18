@@ -1,6 +1,6 @@
 /**
  * 预算卡的级别文字对比度（M10 审查 W4）：「接近上限」用 `text-warn-ink`（`--caution-ink`），「已超出」用 `text-err`（`--bad`），
- * 两者在明暗两套主题、6 个主题色预设下落在卡片底色 `--panel` 上都要 ≥ 4.5:1。jsdom 不算样式，这里直接读 index.css 原文，
+ * 两者在明暗两套主题、6 个主题色预设下落在卡片底色 `--panel` 上都要 ≥ 4.5:1。jsdom 不算样式，这里直接读令牌（styles/tokens.css）与 index.css 原文，
  * 按层叠顺序解析令牌（`oklch()`、`color-mix(in oklab, …)`、`var()`），换算到 sRGB（超色域裁剪）后按 WCAG 相对亮度计算。
  */
 import { render, screen } from "@testing-library/react";
@@ -15,8 +15,10 @@ beforeAll(async () => {
 	const fs = (await import("node:fs" as string)) as {
 		readFileSync(path: string, encoding: "utf8"): string;
 	};
-	CSS = fs
-		.readFileSync("src/index.css", "utf8")
+	// 令牌在前、index.css（Tailwind 主题映射）在后，同实际的导入顺序
+	CSS = ["src/styles/tokens.css", "src/index.css"]
+		.map((p) => fs.readFileSync(p, "utf8"))
+		.join("\n")
 		.replace(/\/\*[\s\S]*?\*\//g, "");
 });
 const ACCENTS = ["default", "cobalt", "violet", "berry", "fox", "graphite"];

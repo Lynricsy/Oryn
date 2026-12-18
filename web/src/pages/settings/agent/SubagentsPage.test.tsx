@@ -5,7 +5,7 @@
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseFrontmatter } from "../../../lib/frontmatter";
+import { parseFrontmatter } from "../../../lib/frontmatter-yaml";
 import { readConfigDoc } from "../../../lib/omp-config";
 import { pickAvatarGlyph } from "../../../test/glyph-picker";
 import { agentFetch, home, renderPage, resetHome } from "./agent-config-mock";

@@ -4,7 +4,7 @@
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseFrontmatter } from "../../../lib/frontmatter";
+import { parseFrontmatter } from "../../../lib/frontmatter-yaml";
 import {
 	agentFetch,
 	home,

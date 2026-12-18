@@ -12,8 +12,8 @@ import {
 	useId,
 	useState,
 } from "react";
-import { useTranslation } from "react-i18next";
-import { Icon, type IconName } from "../ui/icons";
+import { Glyph, type GlyphName } from "./glyphs";
+import { useMarkdownText } from "./text";
 
 type DivProps = ComponentProps<"div"> & { node?: unknown };
 
@@ -23,7 +23,7 @@ export function attr(props: object, name: string): string | undefined {
 	return typeof v === "string" ? v : undefined;
 }
 
-const CALLOUT_ICON: Record<string, IconName> = {
+const CALLOUT_ICON: Record<string, GlyphName> = {
 	note: "info",
 	tip: "lightbulb",
 	important: "megaphone",
@@ -110,13 +110,13 @@ function Callout({
 	name: string;
 	children: ReactNode;
 }): ReactNode {
-	const { t } = useTranslation();
+	const text = useMarkdownText();
 	const { title, body } = splitChildren(children);
 	return (
 		<aside className="md-dir md-callout" data-directive={name}>
 			<div className="md-callout-head">
-				<Icon name={CALLOUT_ICON[name] ?? "info"} size={15} aria-hidden />
-				<span>{title ?? t(`markdown.${name}`, { defaultValue: name })}</span>
+				<Glyph name={CALLOUT_ICON[name] ?? "info"} size={15} />
+				<span>{title ?? text.directive(name)}</span>
 			</div>
 			{body.length > 0 && <div className="md-dir-body">{body}</div>}
 		</aside>
@@ -124,18 +124,13 @@ function Callout({
 }
 
 function Fold({ children }: { children: ReactNode }): ReactNode {
-	const { t } = useTranslation();
+	const text = useMarkdownText();
 	const { title, body } = splitChildren(children);
 	return (
 		<details className="md-dir md-fold">
 			<summary>
-				<Icon
-					name="chevronRight"
-					size={13}
-					aria-hidden
-					className="md-fold-chevron"
-				/>
-				<span>{title ?? t("markdown.details")}</span>
+				<Glyph name="chevronRight" size={13} className="md-fold-chevron" />
+				<span>{title ?? text.directive("details")}</span>
 			</summary>
 			<div className="md-dir-body">{body}</div>
 		</details>
@@ -150,7 +145,7 @@ function Tabs({
 	live: boolean;
 	children: ReactNode;
 }): ReactNode {
-	const { t } = useTranslation();
+	const text = useMarkdownText();
 	const id = useId();
 	const panels = members(children);
 	const [picked, setPicked] = useState<number | null>(null);
@@ -161,8 +156,7 @@ function Tabs({
 		panels.length - 1,
 	);
 	const labels = panels.map(
-		(p, i) =>
-			splitChildren(p.props.children).title ?? t("markdown.tab", { n: i + 1 }),
+		(p, i) => splitChildren(p.props.children).title ?? text.tab(i + 1),
 	);
 	const focusTab = (i: number) => {
 		setPicked(i);
@@ -265,7 +259,7 @@ function heading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
 		children,
 		...rest
 	}: HeadingProps): ReactNode {
-		const { t } = useTranslation();
+		const text = useMarkdownText();
 		if (!id || className?.includes("sr-only"))
 			return (
 				<Tag {...rest} id={id} className={className}>
@@ -280,7 +274,7 @@ function heading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
 				<a
 					className="md-anchor"
 					href={`#${slug}`}
-					title={t("markdown.anchor")}
+					title={text.anchor}
 					aria-hidden
 					tabIndex={-1}
 				>
@@ -303,14 +297,10 @@ export const HEADINGS = {
 
 /** 行内标签 `[INFERENCE]`。 */
 export function InlineTag({ name }: { name: string }): ReactNode {
-	const { t } = useTranslation();
+	const text = useMarkdownText();
 	return (
-		<span
-			className="md-tag"
-			data-tag={name}
-			title={t("markdown.inferenceHint")}
-		>
-			{t(`markdown.${name}`, { defaultValue: name })}
+		<span className="md-tag" data-tag={name} title={text.tagHint}>
+			{text.tag(name)}
 		</span>
 	);
 }

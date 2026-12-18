@@ -70,6 +70,7 @@ import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
 import { SECTION_ORDER } from "../../lib/sections";
+import { THEME_EVENT } from "../../lib/theme-event";
 import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
@@ -87,7 +88,6 @@ import {
 	useConnection,
 	useIndex,
 } from "../../state/stores";
-import { THEME_EVENT } from "../../state/theme";
 import { showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
