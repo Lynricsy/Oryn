@@ -117,7 +117,41 @@ function QuickEscape(): ReactNode {
 	return null;
 }
 
+/** 两种形态共用：只在真正的文件输入框被激活时锁定，避免 label 转发点击时重复触发。 */
+function useFileDialog(): void {
+	useEffect(() => {
+		if (!quickHost) return;
+		const host = quickHost;
+		let active: HTMLInputElement | null = null;
+		const release = () => {
+			if (!active) return;
+			active.removeEventListener("change", release);
+			active.removeEventListener("cancel", release);
+			window.removeEventListener("focus", release);
+			active = null;
+			host.hold(false);
+			focusInput();
+		};
+		const open = ({ target }: MouseEvent) => {
+			if (!(target instanceof HTMLInputElement) || target.type !== "file")
+				return;
+			if (active) return;
+			active = target;
+			host.hold(true);
+			target.addEventListener("change", release);
+			target.addEventListener("cancel", release);
+			window.addEventListener("focus", release);
+		};
+		document.addEventListener("click", open, true);
+		return () => {
+			document.removeEventListener("click", open, true);
+			release();
+		};
+	}, []);
+}
+
 function QuickPage(): ReactNode {
+	useFileDialog();
 	const me = useMe();
 	useLanguageSync(me.isSuccess);
 	const conn = useConnection((s) => s.status);
@@ -271,13 +305,6 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 		return () => ro.disconnect();
 	}, [draft]);
 
-	// 文件选择框会让小窗失焦：选完（窗口重新拿到焦点）之前失焦不收起
-	useEffect(() => {
-		const release = () => quickHost?.hold(false);
-		window.addEventListener("focus", release);
-		return () => window.removeEventListener("focus", release);
-	}, []);
-
 	// Esc：先关选择器，否则收起
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
@@ -326,6 +353,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 		<div
 			ref={rootRef}
 			data-window-drag=""
+			data-quick-bar={window.__ORYN_HOST__?.platform}
 			className="float-surface relative flex flex-col"
 			{...drop.bind}
 		>
@@ -343,11 +371,8 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					/>
 				</Suspense>
 			)}
-			<div className="flex items-end gap-0.5 p-1.5">
-				<span
-					className="flex h-8 w-8 shrink-0 items-center justify-center"
-					onClickCapture={() => quickHost?.hold(true)}
-				>
+			<div className="flex items-end gap-0.5 p-[5px]">
+				<span className="quick-attach flex h-8 shrink-0 items-center gap-0.5">
 					<AttachButton onFiles={(files) => void att.addFiles(files)} />
 				</span>
 				<textarea
@@ -440,7 +465,7 @@ function QuickChat({
 	disabled: boolean;
 }): ReactNode {
 	const shown = useQuick((s) => s.shown);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		quickHost?.layout("chat", 0);
 		focusInput();
 	}, []);
@@ -459,11 +484,11 @@ function QuickChat({
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
 	return (
-		<div className="float-surface flex h-dvh min-w-0 flex-col">
+		<div className="float-surface quick-chat flex h-dvh min-w-0 flex-col">
 			<ThreadScreen
 				threadId={threadId}
 				variant="coordinator"
-				header={() => <QuickHeader threadId={threadId} />}
+				header={({ veil }) => <QuickHeader threadId={threadId} veil={veil} />}
 				edgeRight={false}
 				disabled={disabled}
 			/>
@@ -471,58 +496,68 @@ function QuickChat({
 	);
 }
 
-function QuickHeader({ threadId }: { threadId: string }): ReactNode {
+function QuickHeader({
+	threadId,
+	veil,
+}: {
+	threadId: string;
+	veil: number;
+}): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
 	const title = thread?.title.trim() || t("quick.newChat");
 	const button =
 		"inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-faint transition-colors duration-150 hover:bg-hover hover:text-fg";
 	return (
-		<div
-			data-window-drag=""
-			className="flex h-12 shrink-0 items-center gap-1 border-[var(--glass-line)] border-b pr-2 pl-4"
-		>
-			<span className="min-w-0 flex-1 truncate font-medium text-[13.5px] text-fg">
-				{title}
-			</span>
-			<button
-				type="button"
-				className={button}
-				title={t("quick.newChat")}
-				aria-label={t("quick.newChat")}
-				onClick={() => {
-					quickStore.getState().reset();
-					focusInput();
-				}}
-			>
-				<Icon name="plus" size={16} />
-			</button>
-			<button
-				type="button"
-				className={button}
-				title={t("quick.openInMain")}
-				aria-label={t("quick.openInMain")}
-				onClick={() => {
-					quickHost?.openMain(
-						thread
-							? assistantThreadPath(thread)
-							: `/assistant/${encodeURIComponent(threadId)}`,
-						true,
-					);
-					quickStore.getState().reset();
-				}}
-			>
-				<Icon name="external" size={15} />
-			</button>
-			<button
-				type="button"
-				className={button}
-				title={t("quick.close")}
-				aria-label={t("quick.close")}
-				onClick={() => quickHost?.hide()}
-			>
-				<Icon name="close" size={15} />
-			</button>
-		</div>
+		<header data-window-drag="" className="quick-header relative isolate">
+			<div aria-hidden className="veil" style={{ height: veil }}>
+				<i />
+				<i />
+				<i />
+			</div>
+			<div className="veil-host flex h-12 items-center gap-1 pr-3 pl-5">
+				<span className="min-w-0 flex-1 truncate font-medium text-[13.5px] text-fg">
+					{title}
+				</span>
+				<button
+					type="button"
+					className={button}
+					title={t("quick.newChat")}
+					aria-label={t("quick.newChat")}
+					onClick={() => {
+						quickStore.getState().reset();
+						focusInput();
+					}}
+				>
+					<Icon name="plus" size={16} />
+				</button>
+				<button
+					type="button"
+					className={button}
+					title={t("quick.openInMain")}
+					aria-label={t("quick.openInMain")}
+					onClick={() => {
+						quickHost?.openMain(
+							thread
+								? assistantThreadPath(thread)
+								: `/assistant/${encodeURIComponent(threadId)}`,
+							true,
+						);
+						quickStore.getState().reset();
+					}}
+				>
+					<Icon name="external" size={15} />
+				</button>
+				<button
+					type="button"
+					className={button}
+					title={t("quick.close")}
+					aria-label={t("quick.close")}
+					onClick={() => quickHost?.hide()}
+				>
+					<Icon name="close" size={15} />
+				</button>
+			</div>
+		</header>
 	);
 }

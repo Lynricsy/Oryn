@@ -109,7 +109,11 @@ describe("EmbedMedia", () => {
 		});
 		const { container } = render(
 			<AssetUrlContext.Provider
-				value={{ blob: (sha) => `/pub/${sha}`, attachment: () => null }}
+				value={{
+					blob: (sha) => `/pub/${sha}`,
+					attachment: () => null,
+					favicon: () => null,
+				}}
 			>
 				{wrap(
 					<Markdown embeds={markdownEmbeds(e)} text={"![录屏](/tmp/a.webm)"} />,

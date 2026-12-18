@@ -355,6 +355,14 @@ export function BtwDialog({
 		footer = (
 			<>
 				<CopyAnswer key={topic.id} text={copyableAnswer(topic)} />
+				<SteerMain
+					// 每一轮最多引导一次；追问新增一轮后可再引导（Core 按最新一轮记已发送）
+					key={`${topic.id}:${topic.followUps?.length ?? 0}`}
+					threadId={threadId}
+					record={topic}
+					disabled={busy}
+					onError={setError}
+				/>
 				{close}
 				{topicRunning ? (
 					<Button variant="primary" onClick={cancel}>
@@ -558,6 +566,73 @@ function TopicList({
 				</div>
 			)}
 		</>
+	);
+}
+
+/** 话题能否引导主线：最新一轮已结束，且至少有一轮完成的回答（与 Core `btw_steer` 的前置条件一致）。 */
+function canSteerMain(record: RpcBtwHistoryRecord): boolean {
+	return (
+		latestTurn(record).status !== "running" &&
+		[record, ...(record.followUps ?? [])].some(
+			(turn) => turn.status === "complete" && turn.answer.trim() !== "",
+		)
+	);
+}
+
+/**
+ * 页脚的「引导主线」：把整段旁路对话作为引导发给主会话（Core `btw_steer`，同 TUI「Steer with this」）。
+ * 主线在跑时作为 steer 插入，空闲时开新一轮；发出后显示「已引导」，Core 拒绝时把原因交给对话框的错误行。
+ */
+function SteerMain({
+	threadId,
+	record,
+	disabled,
+	onError,
+}: {
+	threadId: string;
+	record: RpcBtwHistoryRecord;
+	disabled: boolean;
+	onError: (error: unknown) => void;
+}) {
+	const { t } = useTranslation();
+	const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+	if (!canSteerMain(record)) return null;
+	if (state === "sent")
+		return (
+			<span className="flex items-center gap-1 text-ok-ink text-xs">
+				<Icon name="check" size={12} aria-hidden />
+				{t("btw.steer.sent")}
+			</span>
+		);
+	return (
+		<Button
+			icon="send"
+			disabled={disabled || state === "sending"}
+			title={t("btw.steer.hint")}
+			onClick={() => {
+				onError(null);
+				setState("sending");
+				realtime.cmd(threadId, { type: "btw_steer", recordId: record.id }).then(
+					(r) => {
+						setState(r.sent ? "sent" : "idle");
+						if (!r.sent)
+							onError(
+								new Error(
+									r.reason
+										? t("btw.steer.refused", { reason: r.reason })
+										: t("btw.steer.notSent"),
+								),
+							);
+					},
+					(e: unknown) => {
+						setState("idle");
+						onError(e);
+					},
+				);
+			}}
+		>
+			{state === "sending" ? t("btw.steer.sending") : t("btw.steer.send")}
+		</Button>
 	);
 }
 

@@ -49,8 +49,12 @@ import { type BoxPick, boxLabel } from "../components/boxes/box-model";
 import {
 	AttachButton,
 	attachmentRefs,
-	useAttachments,
 } from "../components/composer/attachments-core";
+import { ComposerConflicts } from "../components/composer/ComposerConflicts";
+import {
+	useDraftAttachments,
+	useDraftSync,
+} from "../components/composer/useDraftAttachments";
 
 // 仅在首页实际添加附件时按需加载附件条（内含 ~396KB 文件图标表与灯箱）
 const LazyAttachmentStrip = lazy(() =>
@@ -133,9 +137,8 @@ import {
 import { releaseSplash } from "../lib/boot-splash";
 import { stripItems } from "../lib/composer-suggestions";
 import {
-	EMPTY_TOKENS,
 	expandTokens,
-	type TokenTable,
+	pruneTokens,
 	tokensInText,
 } from "../lib/composer-tokens";
 import { formatOrbCpus, formatOrbMemory } from "../lib/format";
@@ -169,6 +172,17 @@ import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import type { RpcAvailableSlashCommand } from "../omp/types";
 import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
+import {
+	claimComposer,
+	getComposerDraft,
+	patchComposerDraft,
+	useComposerDraft,
+} from "../state/composer-drafts";
+import {
+	createFromHomeDraft,
+	HOME_COMPOSER,
+	homeDraftKey,
+} from "../state/composer-sync";
 import {
 	uiStore,
 	useSidebarShown,
@@ -298,12 +312,13 @@ export function HomePage(): ReactNode {
 	const providers = useProviders();
 	const projects = useProjects();
 	const profiles = useBrowserProfiles();
-	const [prompt, setPrompt] = useState("");
-	// 输入框里占位（折叠的粘贴、密钥、附件）的表：首页草稿只在这个组件里（`lib/composer-tokens.ts`）
-	const [tokens, setTokens] = useState<TokenTable>(EMPTY_TOKENS);
-	// 同步可读的最新草稿（粘贴、密钥对话框等异步流程结束时据此插入）
-	const draft = useRef({ text: prompt, tokens });
-	draft.current = { text: prompt, tokens };
+	const prompt = useComposerDraft(HOME_COMPOSER, (d) => d.text);
+	const tokens = useComposerDraft(HOME_COMPOSER, (d) => d.tokens);
+	const setPrompt = (text: string) =>
+		patchComposerDraft(HOME_COMPOSER, {
+			text,
+			tokens: pruneTokens(text, tokens),
+		});
 	const [pill, setPill] = useState<Pill | null>(null);
 	const [executor, setExecutor] = useState<Executor>({ kind: "new_orb" });
 	// 选了 runner 的目录（M11b）时优先于 `executor`；选回新 orb / 已有 orb 时清空
@@ -361,11 +376,13 @@ export function HomePage(): ReactNode {
 		if ((next.kind === "assistant") !== assistantTarget) setPillsMotion(true);
 		setPicked(next);
 	};
-	const att = useAttachments({
+	const att = useDraftAttachments(HOME_COMPOSER, {
 		library: assistantTarget,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
 		onAdd: (added) => tok.insertAttachments(added),
 	});
+	useEffect(() => claimComposer(HOME_COMPOSER), []);
+	useDraftSync(HOME_COMPOSER, att.applyRestore);
 	const fileDrop = useFileDrop({
 		enabled: true,
 		onFiles: (files) => void att.addFiles(files),
@@ -383,17 +400,15 @@ export function HomePage(): ReactNode {
 	const conflictReq = useRef<{
 		body: Schemas["CreateThreadRequest"];
 		text: string;
+		draftKey: string;
 	} | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const trayRef = useRef<HTMLDivElement>(null);
 	const [caret, setCaret] = useState(0);
 	const tok = useComposerTokens({
-		get: () => draft.current,
-		set: (next) => {
-			draft.current = next;
-			setPrompt(next.text);
-			setTokens(next.tokens);
-		},
+		get: () => getComposerDraft(HOME_COMPOSER),
+		set: ({ text, tokens }) =>
+			patchComposerDraft(HOME_COMPOSER, { text, tokens }),
 		inputRef: ref,
 		onCaret: setCaret,
 		projectId: assistantTarget ? undefined : projectId,
@@ -508,7 +523,11 @@ export function HomePage(): ReactNode {
 		if (!homeSeed) return;
 		const seed = uiStore.getState().takeHomeSeed();
 		if (!seed) return;
-		setPrompt(seed.text);
+		// 项目、Box 入口可只带选择项；分享、待办等带来的文字接在现有草稿后面。
+		const prev = getComposerDraft(HOME_COMPOSER).text;
+		const text =
+			prev && seed.text ? `${prev}\n\n${seed.text}` : prev || seed.text;
+		if (text !== prev) patchComposerDraft(HOME_COMPOSER, { text });
 		if (seed.projectId) setProjectId(seed.projectId);
 		setSeedTodo(
 			seed.todoId && seed.projectId
@@ -535,7 +554,7 @@ export function HomePage(): ReactNode {
 			const el = ref.current;
 			if (!el) return;
 			el.focus();
-			el.setSelectionRange(seed.text.length, seed.text.length);
+			el.setSelectionRange(text.length, text.length);
 		});
 	}, [homeSeed, addUploaded]);
 
@@ -778,8 +797,9 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.threadOnlyCommand", { name: slash.name }));
 				return false;
 			}
+			const draftKey = homeDraftKey();
 			if (target.kind === "assistant") {
-				await sendAssistant(text, target);
+				await sendAssistant(text, target, draftKey);
 				return false;
 			}
 			if (boxPick) {
@@ -832,6 +852,7 @@ export function HomePage(): ReactNode {
 						: {}),
 				},
 				text,
+				draftKey,
 			);
 		});
 	};
@@ -840,28 +861,29 @@ export function HomePage(): ReactNode {
 	const sendAssistant = async (
 		text: string,
 		to: Extract<Target, { kind: "assistant" }>,
+		draftKey: string,
 	) => {
 		setBusy(true);
 		setError(null);
 		try {
-			const thread = await createAssistantConversation({
-				...(text ? { prompt: text } : {}),
-				...(att.fileIds.length > 0 ? { files: att.fileIds } : {}),
-				...(att.contents.length > 0 ? { images: att.contents } : {}),
-				...(to.model
-					? { model: { provider: to.model.provider, id: to.model.id } }
-					: {}),
-				...(to.thinking ? { thinkingLevel: to.thinking } : {}),
-			});
+			const thread = await createFromHomeDraft(draftKey, (homeDraft) =>
+				createAssistantConversation({
+					homeDraft,
+					...(text ? { prompt: text } : {}),
+					...(att.fileIds.length > 0 ? { files: att.fileIds } : {}),
+					...(att.contents.length > 0 ? { images: att.contents } : {}),
+					...(to.model
+						? { model: { provider: to.model.provider, id: to.model.id } }
+						: {}),
+					...(to.thinking ? { thinkingLevel: to.thinking } : {}),
+				}),
+			);
 			// 助手的 agent 可能还在启动：转录先以「发送中」气泡显示首条消息，第一条 user 条目入库即清除
 			addPendingPrompt(thread.id, text);
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
-			setPrompt("");
-			setTokens(EMPTY_TOKENS);
-			att.clear();
 			navigate(`/assistant/${thread.id}`);
 		} catch (e) {
-			setError(e instanceof Error ? e.message : String(e));
+			setError(describeError(e, t));
 		} finally {
 			setBusy(false);
 		}
@@ -883,6 +905,7 @@ export function HomePage(): ReactNode {
 					profileMode: mode,
 				},
 				req.text,
+				req.draftKey,
 				mode,
 			),
 		);
@@ -907,6 +930,7 @@ export function HomePage(): ReactNode {
 							: { ...base, shareDir: true },
 				},
 				req.text,
+				req.draftKey,
 				undefined,
 				choice,
 			),
@@ -917,6 +941,7 @@ export function HomePage(): ReactNode {
 	const send = async (
 		body: Schemas["CreateThreadRequest"],
 		text: string,
+		draftKey: string,
 		mode?: ConflictChoice,
 		dirChoice?: DirChoice,
 	): Promise<boolean> => {
@@ -931,7 +956,9 @@ export function HomePage(): ReactNode {
 			setDirError(null);
 		}
 		try {
-			const thread = await createThread(body);
+			const thread = await createFromHomeDraft(draftKey, (homeDraft) =>
+				createThread({ ...body, homeDraft }),
+			);
 			setConflict(null);
 			setDirConflict(null);
 			conflictReq.current = null;
@@ -943,12 +970,8 @@ export function HomePage(): ReactNode {
 			);
 			// 触屏：发送即收起软键盘，线程页也不再抢焦点（否则键盘会先收后弹闪一下）
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
-			// 托盘连续变形到线程页输入坞；旧快照里仍是刚发出的文字，清空放到导航那一刻
 			morphToThread(trayRef.current, () => {
 				setSeedTodo(null);
-				setPrompt("");
-				setTokens(EMPTY_TOKENS);
-				att.clear();
 				navigate(`/t/${thread.id}`);
 				sending.current = false;
 			});
@@ -970,10 +993,10 @@ export function HomePage(): ReactNode {
 			if (mode) setConflictError(e);
 			else if (dirChoice) setDirError(e);
 			else if (c) {
-				conflictReq.current = { body, text };
+				conflictReq.current = { body, text, draftKey };
 				setConflict(c);
 			} else if (d) {
-				conflictReq.current = { body, text };
+				conflictReq.current = { body, text, draftKey };
 				setDirConflict(d);
 			} else setError(describeError(e, t));
 			return false;
@@ -1114,6 +1137,7 @@ export function HomePage(): ReactNode {
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
 								{/* 密钥询问停靠在输入框上方（不弹窗） */}
 								{tok.dialogs}
+								<ComposerConflicts threadId={HOME_COMPOSER} inputRef={ref} />
 								{(att.items.length > 0 || cards.length > 0) && (
 									<Suspense
 										fallback={

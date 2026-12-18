@@ -597,6 +597,8 @@ function ShareView({
 			blob: (sha) =>
 				`/api/v1/public/shares/${slug}/blobs/${encodeURIComponent(sha)}`,
 			attachment: (id) => urls.get(id) ?? null,
+			// 匿名访客不让控制面替他访问第三方站点：站点标记只显示首字母
+			favicon: () => null,
 		}),
 		[slug, urls],
 	);

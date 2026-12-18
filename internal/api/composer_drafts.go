@@ -11,6 +11,26 @@ import (
 
 // GetComposerDraft 对应 `GET /api/v1/threads/{id}/composer-draft`。
 func (s *Server) GetComposerDraft(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if validDraftThread(w, id) {
+		s.getComposerDraft(w, r, id)
+	}
+}
+
+// GetHomeComposerDraft 读取首页草稿。
+func (s *Server) GetHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
+	s.getComposerDraft(w, r, threads.HomeComposerID)
+}
+
+// 首页只能通过独立入口访问，不能把保留键当成线程 ID。
+func validDraftThread(w http.ResponseWriter, id string) bool {
+	if id == threads.HomeComposerID {
+		WriteError(w, http.StatusNotFound, "not_found", "thread not found")
+		return false
+	}
+	return true
+}
+
+func (s *Server) getComposerDraft(w http.ResponseWriter, r *http.Request, id string) {
 	svc, ok := s.threadsSvc(w)
 	if !ok {
 		return
@@ -25,6 +45,17 @@ func (s *Server) GetComposerDraft(w http.ResponseWriter, r *http.Request, id api
 
 // PutComposerDraft 对应 `PUT /api/v1/threads/{id}/composer-draft`。
 func (s *Server) PutComposerDraft(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if validDraftThread(w, id) {
+		s.putComposerDraft(w, r, id)
+	}
+}
+
+// PutHomeComposerDraft 保存首页草稿。
+func (s *Server) PutHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
+	s.putComposerDraft(w, r, threads.HomeComposerID)
+}
+
+func (s *Server) putComposerDraft(w http.ResponseWriter, r *http.Request, id string) {
 	svc, ok := s.threadsSvc(w)
 	if !ok {
 		return
@@ -43,6 +74,17 @@ func (s *Server) PutComposerDraft(w http.ResponseWriter, r *http.Request, id api
 
 // DeleteComposerConflict 对应 `DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`。
 func (s *Server) DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, conflictID string) {
+	if validDraftThread(w, id) {
+		s.deleteComposerConflict(w, r, id, conflictID)
+	}
+}
+
+// DeleteHomeComposerConflict 删除一份首页草稿冲突副本。
+func (s *Server) DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string) {
+	s.deleteComposerConflict(w, r, threads.HomeComposerID, conflictID)
+}
+
+func (s *Server) deleteComposerConflict(w http.ResponseWriter, r *http.Request, id, conflictID string) {
 	svc, ok := s.threadsSvc(w)
 	if !ok {
 		return

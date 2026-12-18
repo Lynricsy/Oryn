@@ -171,6 +171,87 @@ body {
 	border-radius: var(--float-r, 0px);
 	overflow: hidden;
 }
+/* macOS 输入条沿用超椭圆，附件键与外框相差 6px（含描边）。Linux 两端是半圆。 */
+:root[data-float] .float-surface[data-quick-bar="macos"] {
+	border-radius: min(22px, var(--float-r));
+}
+.quick-attach > label {
+	width: 32px;
+	height: 32px;
+	border-radius: 16px;
+	color: var(--text-muted);
+	background: var(--hover);
+	box-shadow: inset 0 0 0 1px var(--glass-line);
+}
+[data-quick-bar="linux"],
+[data-quick-bar="linux"] .quick-attach > label {
+	--sq-s: 1;
+	corner-shape: round;
+}
+[data-quick-bar="linux"] .quick-attach > label {
+	border-radius: 50%;
+}
+.quick-attach > label:hover {
+	color: var(--text);
+	background: var(--active);
+}
+
+/* 外框跟原生窗口用同一个圆弧，不再被超椭圆降级缩小。只裁转录，保留纱的渐变遮罩。 */
+:root[data-float] .float-surface.quick-chat {
+	--quick-inner: max(0px, calc(var(--float-r) - 1px));
+	overflow: visible;
+}
+.quick-chat,
+.quick-chat :has(> .morph-late),
+.quick-chat .morph-late,
+.quick-header .veil > i:first-child,
+.quick-header .veil::after,
+.quick-header .veil-host {
+	--sq-s: 1;
+	corner-shape: round;
+}
+.quick-chat :has(> .morph-late),
+.quick-chat .morph-late {
+	border-radius: var(--quick-inner);
+}
+.quick-header .veil > i:first-child,
+.quick-header .veil::after,
+.quick-header .veil-host {
+	border-radius: var(--quick-inner) var(--quick-inner) 0 0;
+}
+.quick-header .veil {
+	max-height: 64px;
+	transition: max-height 180ms var(--ease);
+}
+.quick-header .veil-host {
+	transition:
+		translate 180ms var(--ease),
+		opacity 150ms ease-out;
+}
+@media not (pointer: coarse) {
+	.quick-header:not(:hover, :focus-within) .veil-host {
+		opacity: 0;
+		translate: 0 -6px;
+		pointer-events: none;
+	}
+	.quick-header:not(:hover, :focus-within) .veil {
+		max-height: 32px;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.quick-chat .morph-late {
+		animation: morph-late 420ms ease-out;
+	}
+	.quick-chat .glass-dock {
+		animation: quick-dock-in 260ms var(--ease) both;
+	}
+}
+@keyframes quick-dock-in {
+	from {
+		opacity: 0;
+		translate: 0 12px;
+	}
+}
 :root[data-float]:is([data-material="vibrancy"], [data-material="acrylic"]) {
 	--bg: transparent;
 	--panel: oklch(0.992 0.003 var(--tint-h) / 0.55);

@@ -1718,8 +1718,6 @@ interface OpenAICompat {
 	uncachedInstructions?: boolean;
 	/** Whether streamed reasoning deltas for the same field may repeat the full cumulative text snapshot. Default: false. */
 	reasoningDeltasMayBeCumulative?: boolean;
-	/** Strip leaked DeepSeek chat-template special tokens from visible content deltas. Default: auto-detected. */
-	stripDeepseekSpecialTokens?: boolean;
 	/**
 	 * Break DeepSeek chat-template special tokens (`<｜…｜>`, `｜DSML｜`) quoted in outgoing
 	 * message text, so the encoder neither rejects them (V4.1's image-placeholder
@@ -2158,7 +2156,6 @@ interface ResolvedOpenAISharedCompat {
 	 */
 	splitToolCalls: boolean;
 	requiresAssistantContentForToolCalls: boolean;
-	stripDeepseekSpecialTokens: boolean;
 	streamMarkupHealingPattern?: OpenAIStreamMarkupHealingPattern;
 	/** See {@link OpenAICompat.streamRevision}. */
 	streamRevision?: OpenAICompat["streamRevision"];
@@ -2195,7 +2192,7 @@ interface ResolvedOpenAISharedCompat {
 	/** Retry without strict tools when the host rejects a strict grammar as too large (OpenRouter-Anthropic compiled-grammar overflow). */
 	retryWithoutStrictOnGrammarError: boolean;
 }
-type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripDeepseekSpecialTokens" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "uncachedInstructions" | "stripImageInput" | "whenThinking">> & {
+type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "uncachedInstructions" | "stripImageInput" | "whenThinking">> & {
 	vercelGatewayRouting?: OpenAICompat["vercelGatewayRouting"];
 	extraBody?: OpenAICompat["extraBody"];
 	cacheControlFormat?: OpenAICompat["cacheControlFormat"];
@@ -2452,8 +2449,10 @@ interface OllamaCompat {
 	stripThinkingHistory?: boolean;
 	/** See {@link BedrockCompat.supportsSamplingParams}. */
 	supportsSamplingParams?: boolean;
+	/** See {@link OpenAICompat.streamMarkupHealingPattern}. Default: `thinking`. */
+	streamMarkupHealingPattern?: OpenAIStreamMarkupHealingPattern;
 }
-type ResolvedOllamaCompat = Required<Pick<OllamaCompat, "stripThinkingHistory">> & Pick<OllamaCompat, "supportsSamplingParams">;
+type ResolvedOllamaCompat = Required<Pick<OllamaCompat, "stripThinkingHistory">> & Pick<OllamaCompat, "supportsSamplingParams" | "streamMarkupHealingPattern">;
 interface GoogleInteractionsCompat {
 	/**
 	 * Accepts `generation_config.stream_function_call_arguments` (v1beta, Gemini 3+),
@@ -4901,6 +4900,8 @@ interface AgentStorageApi {
 	getModelPerf(): Map<string, ModelPerfStats>;
 	/** Claim a one-time notice across every process sharing the database. */
 	claimNotice(key: string, expiresAtMs: number): boolean;
+	/** Whether a live claim of `key` exists, without claiming it. */
+	noticeClaimed(key: string): boolean;
 }
 type SettingProvenance = "env" | "runtime" | "overlay" | "project" | "global" | "default";
 interface SettingProvenanceDetails {
@@ -6044,6 +6045,19 @@ interface AsyncJob {
 	 */
 	foreground?: boolean;
 	/**
+	 * Wave key shared by the jobs one `task` call started with `wake: "all"`.
+	 * A member that settles while another of the same owner and key still runs
+	 * holds its push for a window ({@link AsyncJobManagerOptions.waveHoldMs});
+	 * each later settle restarts the window for every member it holds. The
+	 * window's end, or the last member settling or being cancelled (a cancelled
+	 * job delivers nothing, so its run need not finish unwinding), releases the
+	 * held pushes back to back in registration order, so the owner wakes once
+	 * per batch, never blocked for long on one slow member.
+	 */
+	deliveryGroup?: string;
+	/** Epoch ms when this settled wave member's held push is released, while held (see {@link deliveryGroup}). */
+	waveHeldUntil?: number;
+	/**
 	 * Disposal closure for a detached spawn's temporary artifacts directory
 	 * that `runStructuredSubagent()` retained past completion (so a
 	 * delayed `agent://<id>` handle in an `async-result` delivery still
@@ -6472,6 +6486,23 @@ interface RetryFallbackRole {
 interface SessionLeaseReport {
 	held: string[];
 	unknown: string[];
+}
+interface BtwHistoryTurn {
+	question: string;
+	/** Images attached to the question, sent again with it on later follow-ups. */
+	images?: readonly ImageContent[];
+	answer: string;
+	status: "running" | "complete" | "cancelled" | "error" | "interrupted";
+	createdAt: number;
+	updatedAt: number;
+	error?: string;
+}
+interface BtwHistoryRecord extends BtwHistoryTurn {
+	id: string;
+	leafId: string | null;
+	/** Display heading for the topic, e.g. `/sitrep`; `question` keeps the full text sent to the model. */
+	title?: string;
+	followUps?: readonly BtwHistoryTurn[];
 }
 type MemoryBackendId = "off" | "local" | "hindsight" | "mnemopi" | "sharpshooter";
 interface LogoutAccount {
@@ -7650,23 +7681,6 @@ interface MemoryOverview {
 		consolidate?: string;
 	};
 }
-interface BtwHistoryTurn {
-	question: string;
-	/** Images attached to the question, sent again with it on later follow-ups. */
-	images?: readonly ImageContent[];
-	answer: string;
-	status: "running" | "complete" | "cancelled" | "error" | "interrupted";
-	createdAt: number;
-	updatedAt: number;
-	error?: string;
-}
-interface BtwHistoryRecord extends BtwHistoryTurn {
-	id: string;
-	leafId: string | null;
-	/** Display heading for the topic, e.g. `/sitrep`; `question` keeps the full text sent to the model. */
-	title?: string;
-	followUps?: readonly BtwHistoryTurn[];
-}
 type AgentEndEvent = Extract<AgentEvent, {
 	type: "agent_end";
 }>;
@@ -8677,6 +8691,11 @@ export type RpcCommand = {
 	type: "reload_plugins";
 } | {
 	id?: string;
+	type: "reload";
+	keep?: boolean;
+	tree?: boolean;
+} | {
+	id?: string;
 	type: "set_force_tool";
 	tool?: string;
 	clear?: boolean;
@@ -8979,6 +8998,10 @@ export type RpcCommand = {
 } | {
 	id?: string;
 	type: "btw_inject";
+	recordId: string;
+} | {
+	id?: string;
+	type: "btw_steer";
 	recordId: string;
 } | {
 	id?: string;
@@ -10632,6 +10655,16 @@ export interface RpcReloadPluginsResult {
 	skills: number;
 	commands: number;
 }
+/** Result of reload (/reload [tree] [keep]): post-reload counts and head-fold status. */
+export interface RpcReloadResult extends RpcReloadPluginsResult {
+	changed: boolean;
+	headChangeHeld: boolean;
+	subagents?: {
+		reloaded: number;
+		changed: number;
+		failed: string[];
+	};
+}
 /** Result of set_force_tool / get_force_tool: the pending forced tool, or null. */
 export interface RpcForceToolState {
 	tool: string | null;
@@ -12035,6 +12068,12 @@ export type RpcResponse = {
 } | {
 	id?: string;
 	type: "response";
+	command: "reload";
+	success: true;
+	data: RpcReloadResult;
+} | {
+	id?: string;
+	type: "response";
 	command: "set_force_tool";
 	success: true;
 	data: RpcForceToolState;
@@ -12431,6 +12470,15 @@ export type RpcResponse = {
 } | {
 	id?: string;
 	type: "response";
+	command: "btw_steer";
+	success: true;
+	data: {
+		sent: boolean;
+		reason?: string;
+	};
+} | {
+	id?: string;
+	type: "response";
 	command: "get_btw_history";
 	success: true;
 	data: {
@@ -12587,6 +12635,7 @@ export type RpcSessionEventFrame = RpcAgentSessionEventFrame | RpcSubagentFrame;
 /** Positional presentation metadata for an RPC select option. */
 export interface RpcExtensionUISelectOptionDetail {
 	description?: string;
+	icon?: string;
 }
 /** One question of an RPC `ask` dialog. Options never include "Other"; hosts always offer free text. */
 export interface RpcAskDialogQuestion {
@@ -12655,6 +12704,10 @@ export type RpcExtensionUIRequest = {
 	markableCount?: number;
 	/** The select asks for a permission (such as a tool approval), not an answer. Omitted otherwise. */
 	approval?: boolean;
+	/** On a tool approval: the id of the tool call it gates. */
+	toolCallId?: string;
+	/** On a tool approval of a call dispatched from an eval cell or `bash` tool command: the id of that enclosing call. */
+	parentToolCallId?: string;
 	timeout?: number;
 } | {
 	type: "extension_ui_request";

@@ -60,6 +60,8 @@ var providerLabels = map[string]string{
 	"openrouter":        "OpenRouter",
 	"opencode-go":       "OpenCode Go",
 	"opencode-zen":      "OpenCode Zen",
+	"parallel":          "Parallel",
+	"exa":               "Exa",
 	"groq":              "Groq",
 	"cerebras":          "Cerebras",
 	"together":          "Together",

@@ -52,7 +52,6 @@ import {
 	shownSignature,
 	stripItems,
 } from "../../lib/composer-suggestions";
-import { encodeSyncState } from "../../lib/composer-sync-state";
 import {
 	EMPTY_TOKENS,
 	expandTokens,
@@ -101,15 +100,12 @@ import {
 	isInFlightDraft,
 	patchComposerDraft,
 	takeComposerFiles,
-	takeComposerRestores,
 	useComposerDraft,
 	useComposerPendingFiles,
-	useComposerPendingRestores,
 } from "../../state/composer-drafts";
 import {
 	claimComposerSend,
 	endComposerSend,
-	ensureComposerSync,
 	settleComposerSave,
 } from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
@@ -136,7 +132,7 @@ import {
 } from "../transcript/pending-prompt";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, Spinner } from "../ui/primitives";
-import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
+import { AttachButton, AttachmentStrip } from "./attachments";
 import { attachmentRefs, syncedAttachments } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ComposerConflicts } from "./ComposerConflicts";
@@ -149,6 +145,7 @@ import { SuggestionStrip } from "./SuggestionStrip";
 import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
+import { useDraftAttachments, useDraftSync } from "./useDraftAttachments";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
 const SHOWN_DELAY_MS = 800;
@@ -234,21 +231,11 @@ export const Composer = memo(function Composer({
 	// 全局助手、Bot 与 Space 的协调对话走助手文件库（`orynFiles`）；工作线程走附件（`orynAttachments`）
 	const library = assistant || kind === "space";
 	const canAttach = !coordinator || library;
-	const att = useAttachments({
+	const att = useDraftAttachments(threadId, {
 		threadId,
 		library,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
 		onAdd: (added) => tok.insertAttachments(added),
-		// 可同步的条目写进草稿（重新挂载时放回、跨设备同步）；内容与内存里的内联副本都没变时不写
-		onItemsChange: (items) => {
-			const next = syncedAttachments(items);
-			const cur = getComposerDraft(threadId).attachments;
-			const same =
-				next.length === cur.length &&
-				next.every((a, i) => a.image === cur[i]?.image) &&
-				encodeSyncState([], next) === encodeSyncState([], cur);
-			if (!same) patchComposerDraft(threadId, { attachments: next });
-		},
 	});
 	/** 发送命令的应答时限：带线程附件时覆盖服务端的就绪等待与投递上限（attachmentSendTimeoutMs），否则用 base。 */
 	const sendTimeout = (base?: number) =>
@@ -455,21 +442,7 @@ export const Composer = memo(function Composer({
 		});
 		ref.current?.focus();
 	}, [editorText]);
-	// 挂上：开始跨设备同步；附件条放回草稿里的可同步条目（跨断点、切线程重新挂载，或远端草稿在卸载期间落地）
-	const syncAttachments = att.applyRestore;
-	useEffect(() => {
-		ensureComposerSync(threadId);
-		const items = getComposerDraft(threadId).attachments;
-		if (items.length > 0) syncAttachments({ kind: "sync", items });
-	}, [threadId, syncAttachments]);
-	// 回退（rewind）带回 / 撤销时去掉的附件。排在 editorText 之后：回退同时换正文与放回附件，
-	// 附件占位要插进换过的正文里
-	const pendingRestores = useComposerPendingRestores(threadId);
-	const applyRestore = att.applyRestore;
-	useEffect(() => {
-		if (pendingRestores.length === 0) return;
-		for (const op of takeComposerRestores(threadId)) applyRestore(op);
-	}, [pendingRestores, threadId, applyRestore]);
+	useDraftSync(threadId, att.applyRestore);
 
 	// 新的引用回复：光标放到回复处（正文末尾）。重新挂载时 store 里仍是同一份引用，不重复抢焦点
 	const quoteSeen = useRef(quote);

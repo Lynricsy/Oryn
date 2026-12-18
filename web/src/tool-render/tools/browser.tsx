@@ -130,7 +130,7 @@ function AddressBar({
 			<span className="tv-br-bar-icon" aria-hidden="true">
 				<Icon name={secure ? "lock" : "globe"} size={11} />
 			</span>
-			{host && <SiteMark host={host} />}
+			{host && <SiteMark url={url} label={host} />}
 			{web ? (
 				<a
 					className="tv-br-bar-link"
@@ -348,7 +348,7 @@ function PageList({ pages }: { pages: Record<string, unknown>[] }): ReactNode {
 				const kind = str(p.kind) ?? str(p.type);
 				return (
 					<li key={str(p.targetId) ?? name ?? i} className="tv-br-page">
-						<SiteMark host={hostOf(url) || title} />
+						<SiteMark url={url} label={hostOf(url) || title} />
 						<div className="tv-br-page-main">
 							<div className="tv-br-page-title">{title}</div>
 							{url && url !== title && (

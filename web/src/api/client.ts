@@ -232,3 +232,8 @@ export function encodePathParam(path: string): string {
 export function blobUrl(sha256: string): string {
 	return `/api/v1/blobs/${sha256}`;
 }
+
+/** 控制面代取的网站图标（`getFavicon`）。 */
+export function faviconUrl(host: string): string {
+	return `/api/v1/favicon?host=${encodeURIComponent(host)}`;
+}

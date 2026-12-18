@@ -9,11 +9,12 @@ import (
 	"log/slog"
 	"regexp"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 输入框草稿的跨设备同步：每线程一份主草稿（正文 + 前端 JSON 编码的占位表与附件 state），rev 只增不减。
+// 输入框草稿的跨设备同步：首页和每个线程各一份主草稿（正文 + 前端 JSON 编码的占位表与附件 state），rev 只增不减。
 // 保存须带上基于的 rev：一致才写入；不一致但内容与主草稿相同时视同已保存；其余（过期的、迟到的保存）不覆盖
 // 主草稿，按设备存成冲突副本，由主人在输入框上方决定放在哪里。服务端不解析 state，也从不自动合并两份内容。
 //
@@ -23,6 +24,9 @@ import (
 // 只有 rev 仍是本次清空后的值才还原，期间又有新输入的不动。
 
 const (
+	// HomeComposerID 是新建线程输入框的同步键，使用独立的首页草稿表，不对应真实线程。
+	HomeComposerID = "home"
+
 	// CodeDraftAlreadySent 表示这一版输入框草稿已随另一条消息发出（409）。
 	CodeDraftAlreadySent = "draft_already_sent"
 	// CodeInvalidComposerDraft 表示输入框草稿的保存请求不合格（400）。
@@ -34,7 +38,7 @@ const (
 	maxComposerText = 256 << 10
 	// maxComposerState 是 state（占位表与附件的 JSON）的字节数上限（1 MiB；折叠的长粘贴原文在占位表里）。
 	maxComposerState = 1 << 20
-	// maxComposerConflicts 是每个线程保留的冲突副本数（每设备一份，超出时删最旧的）。
+	// maxComposerConflicts 是每个输入框保留的冲突副本数（每设备一份，超出时删最旧的）。
 	maxComposerConflicts = 5
 
 	// orynDraftKey 是消息帧上的草稿认领字段（取出后删除，不交给 agent）。
@@ -53,12 +57,12 @@ const (
 	ComposerDraftDismissed = "dismissed"
 )
 
-// ComposerDraftSink 是 Sink 的可选扩展：输入框草稿或冲突副本变了，推给该线程的订阅者（客户端据此重取）。
+// ComposerDraftSink 是 Sink 的可选扩展：输入框草稿或冲突副本变了，通知对应线程或首页的订阅者重取。
 type ComposerDraftSink interface {
 	ComposerDraft(threadID string, rev int64, device, cause string)
 }
 
-// ComposerDraft 是线程的输入框草稿与冲突副本。没有保存过时 Rev 为 0、正文与 State 为空。
+// ComposerDraft 是输入框草稿与冲突副本。没有保存过时 Rev 为 0、正文与 State 为空。
 type ComposerDraft struct {
 	Rev       int64
 	Text      string
@@ -86,11 +90,11 @@ type ComposerDraftInput struct {
 	Device  string
 }
 
-// composerClaim 是消息帧上的 `orynDraft`：发出的是哪一版草稿、哪台设备、发出前有没有未保存的改动。
-type composerClaim struct {
-	Rev    int64  `json:"rev"`
-	Device string `json:"device"`
-	Edited bool   `json:"edited"`
+// composerClaim 是消息帧的 orynDraft 和创建请求的 homeDraft 共用的草稿版本、设备与未保存改动标记。
+type composerClaim apigen.ComposerDraftClaim
+
+func (c composerClaim) valid() bool {
+	return c.Rev >= 0 && composerDeviceRE.MatchString(c.Device)
 }
 
 // composerMark 记录一次认领，命令没能受理时据此还原。
@@ -108,26 +112,69 @@ func (s *Service) composerSink(threadID string, rev int64, device, cause string)
 	}
 }
 
-// getComposerRow 读主草稿；没有时返回 rev 0 的空行。
+func (s *Service) checkComposerTarget(ctx context.Context, threadID string) error {
+	if threadID == HomeComposerID {
+		return nil
+	}
+	_, err := s.get(ctx, threadID)
+	return err
+}
+
+// getComposerRow 读主草稿；没有时返回 rev 0 的空行。两套表的行同形，统一用线程草稿行处理版本。
 func getComposerRow(ctx context.Context, q *db.Queries, threadID string) (db.ThreadComposerDraft, error) {
-	r, err := q.GetThreadComposerDraft(ctx, threadID)
+	var r db.ThreadComposerDraft
+	var err error
+	if threadID == HomeComposerID {
+		var home db.HomeComposerDraft
+		home, err = q.GetHomeComposerDraft(ctx, threadID)
+		r = db.ThreadComposerDraft(home)
+	} else {
+		r, err = q.GetThreadComposerDraft(ctx, threadID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.ThreadComposerDraft{ThreadID: threadID}, nil
 	}
 	return r, err
 }
 
-func composerDraftFrom(r db.ThreadComposerDraft, cs []db.ThreadComposerConflict) ComposerDraft {
-	d := ComposerDraft{Rev: r.Rev, Text: r.Text, State: r.State, Device: r.Device, UpdatedAt: r.UpdatedAt, Conflicts: make([]ComposerConflict, len(cs))}
-	for i, c := range cs {
-		d.Conflicts[i] = ComposerConflict{ID: c.ID, Device: c.Device, Text: c.Text, State: c.State, BaseRev: c.BaseRev, CreatedAt: c.CreatedAt}
+func upsertComposerRow(ctx context.Context, q *db.Queries, r db.ThreadComposerDraft) error {
+	if r.ThreadID == HomeComposerID {
+		return q.UpsertHomeComposerDraft(ctx, db.UpsertHomeComposerDraftParams(r))
 	}
-	return d
+	return q.UpsertThreadComposerDraft(ctx, db.UpsertThreadComposerDraftParams(r))
 }
 
-// GetComposerDraft 返回线程的输入框草稿与冲突副本（冲突副本按时间升序）。
+func composerConflictFrom(c db.ThreadComposerConflict) ComposerConflict {
+	return ComposerConflict{ID: c.ID, Device: c.Device, Text: c.Text, State: c.State, BaseRev: c.BaseRev, CreatedAt: c.CreatedAt}
+}
+
+func composerDraftFrom(ctx context.Context, q *db.Queries, r db.ThreadComposerDraft) (ComposerDraft, error) {
+	d := ComposerDraft{Rev: r.Rev, Text: r.Text, State: r.State, Device: r.Device, UpdatedAt: r.UpdatedAt}
+	if r.ThreadID == HomeComposerID {
+		cs, err := q.ListHomeComposerConflicts(ctx, r.ThreadID)
+		if err != nil {
+			return ComposerDraft{}, err
+		}
+		d.Conflicts = make([]ComposerConflict, len(cs))
+		for i, c := range cs {
+			d.Conflicts[i] = composerConflictFrom(db.ThreadComposerConflict(c))
+		}
+	} else {
+		cs, err := q.ListThreadComposerConflicts(ctx, r.ThreadID)
+		if err != nil {
+			return ComposerDraft{}, err
+		}
+		d.Conflicts = make([]ComposerConflict, len(cs))
+		for i, c := range cs {
+			d.Conflicts[i] = composerConflictFrom(c)
+		}
+	}
+	return d, nil
+}
+
+// GetComposerDraft 返回首页或线程的输入框草稿与冲突副本（冲突副本按时间升序）。
 func (s *Service) GetComposerDraft(ctx context.Context, threadID string) (ComposerDraft, error) {
-	if _, err := s.get(ctx, threadID); err != nil {
+	if err := s.checkComposerTarget(ctx, threadID); err != nil {
 		return ComposerDraft{}, err
 	}
 	var out ComposerDraft
@@ -136,12 +183,8 @@ func (s *Service) GetComposerDraft(ctx context.Context, threadID string) (Compos
 		if err != nil {
 			return err
 		}
-		cs, err := q.ListThreadComposerConflicts(ctx, threadID)
-		if err != nil {
-			return err
-		}
-		out = composerDraftFrom(r, cs)
-		return nil
+		out, err = composerDraftFrom(ctx, q, r)
+		return err
 	})
 	return out, err
 }
@@ -158,13 +201,38 @@ func validComposerContent(text, state string) error {
 	return nil
 }
 
+// saveComposerRow 写入新主草稿，与它相同的冲突副本随之解决。
+func saveComposerRow(ctx context.Context, q *db.Queries, r db.ThreadComposerDraft) error {
+	if err := upsertComposerRow(ctx, q, r); err != nil {
+		return err
+	}
+	match := db.DeleteThreadComposerConflictsMatchingParams{ThreadID: r.ThreadID, Text: r.Text, State: r.State}
+	if r.ThreadID == HomeComposerID {
+		return q.DeleteHomeComposerConflictsMatching(ctx, db.DeleteHomeComposerConflictsMatchingParams(match))
+	}
+	return q.DeleteThreadComposerConflictsMatching(ctx, match)
+}
+
+func saveComposerConflict(ctx context.Context, q *db.Queries, c db.UpsertThreadComposerConflictParams) error {
+	if c.ThreadID == HomeComposerID {
+		if err := q.UpsertHomeComposerConflict(ctx, db.UpsertHomeComposerConflictParams(c)); err != nil {
+			return err
+		}
+		return q.TrimHomeComposerConflicts(ctx, maxComposerConflicts)
+	}
+	if err := q.UpsertThreadComposerConflict(ctx, c); err != nil {
+		return err
+	}
+	return q.TrimThreadComposerConflicts(ctx, db.TrimThreadComposerConflictsParams{ThreadID: c.ThreadID, Keep: maxComposerConflicts})
+}
+
 // PutComposerDraft 保存输入框草稿。saved 为真：主草稿已是这份内容（写入了，或本来就相同）；为假：基于的 rev 已过期且
 // 内容不同，这份内容存成了该设备的冲突副本，主草稿不变。两种情况都返回保存后的草稿与冲突副本。
 //
 // 发出设备的接续：最近一次发送清空了主草稿、之后没有别的改动（rev 仍是 cleared_rev）时，同一设备基于 sent_rev 的
 // 保存照常写入（发送失败放回的草稿、刚发完接着打的字，在它收到清空推送之前就能保存）。
 func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in ComposerDraftInput) (saved bool, out ComposerDraft, err error) {
-	if _, err := s.get(ctx, threadID); err != nil {
+	if err := s.checkComposerTarget(ctx, threadID); err != nil {
 		return false, ComposerDraft{}, err
 	}
 	if !composerDeviceRE.MatchString(in.Device) {
@@ -177,7 +245,6 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 		return false, ComposerDraft{}, err
 	}
 	cause := ""
-	var rev int64
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		cur, err := getComposerRow(ctx, q, threadID)
 		if err != nil {
@@ -193,47 +260,41 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 			cur.Rev++
 			cur.Text, cur.State, cur.Device = in.Text, in.State, in.Device
 			cur.UpdatedAt = s.now()
-			if err := q.UpsertThreadComposerDraft(ctx, db.UpsertThreadComposerDraftParams(cur)); err != nil {
-				return err
-			}
-			// 与新主草稿相同的冲突副本随之解决
-			if err := q.DeleteThreadComposerConflictsMatching(ctx, db.DeleteThreadComposerConflictsMatchingParams{ThreadID: threadID, Text: cur.Text, State: cur.State}); err != nil {
+			if err := saveComposerRow(ctx, q, cur); err != nil {
 				return err
 			}
 		default:
 			cause = ComposerDraftConflict
-			if err := q.UpsertThreadComposerConflict(ctx, db.UpsertThreadComposerConflictParams{
+			if err := saveComposerConflict(ctx, q, db.UpsertThreadComposerConflictParams{
 				ThreadID: threadID, ID: ids.New("tcc"), Device: in.Device, Text: in.Text, State: in.State, BaseRev: in.BaseRev, CreatedAt: s.now(),
 			}); err != nil {
 				return err
 			}
-			if err := q.TrimThreadComposerConflicts(ctx, db.TrimThreadComposerConflictsParams{ThreadID: threadID, Keep: maxComposerConflicts}); err != nil {
-				return err
-			}
 		}
-		rev = cur.Rev
-		cs, err := q.ListThreadComposerConflicts(ctx, threadID)
-		if err != nil {
-			return err
-		}
-		out = composerDraftFrom(cur, cs)
-		return nil
+		out, err = composerDraftFrom(ctx, q, cur)
+		return err
 	})
 	if err != nil {
 		return false, ComposerDraft{}, err
 	}
 	if cause != "" {
-		s.composerSink(threadID, rev, in.Device, cause)
+		s.composerSink(threadID, out.Rev, in.Device, cause)
 	}
 	return saved, out, nil
 }
 
 // DeleteComposerConflict 删除一份冲突副本（主人已处理：插入、替换或丢弃）。
 func (s *Service) DeleteComposerConflict(ctx context.Context, threadID, id string) error {
-	if _, err := s.get(ctx, threadID); err != nil {
+	if err := s.checkComposerTarget(ctx, threadID); err != nil {
 		return err
 	}
-	n, err := s.st.Q.DeleteThreadComposerConflict(ctx, db.DeleteThreadComposerConflictParams{ThreadID: threadID, ID: id})
+	var n int64
+	var err error
+	if threadID == HomeComposerID {
+		n, err = s.st.Q.DeleteHomeComposerConflict(ctx, id)
+	} else {
+		n, err = s.st.Q.DeleteThreadComposerConflict(ctx, db.DeleteThreadComposerConflictParams{ThreadID: threadID, ID: id})
+	}
 	if err != nil {
 		return err
 	}
@@ -264,7 +325,7 @@ func takeComposerClaim(frame json.RawMessage) (*composerClaim, json.RawMessage, 
 		return nil, frame, nil
 	}
 	var c composerClaim
-	if err := json.Unmarshal(raw, &c); err != nil || c.Rev < 0 || !composerDeviceRE.MatchString(c.Device) {
+	if err := json.Unmarshal(raw, &c); err != nil || !c.valid() {
 		return nil, frame, errf(RouteInvalidFrame, orynDraftKey+" must be {rev, device, edited}")
 	}
 	return &c, out, nil
@@ -274,33 +335,66 @@ func takeComposerClaim(frame json.RawMessage) (*composerClaim, json.RawMessage, 
 func (s *Service) claimComposerDraft(ctx context.Context, threadID string, c composerClaim) (*composerMark, error) {
 	var mark *composerMark
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		cur, err := getComposerRow(ctx, q, threadID)
-		if err != nil {
-			return err
-		}
-		if !c.Edited && c.Rev > 0 && c.Rev <= cur.SentRev {
-			return errf(CodeDraftAlreadySent, "this draft has already been sent from another device")
-		}
-		mark = &composerMark{claim: c, prev: cur}
-		next := cur
-		if cur.Rev == c.Rev {
-			next.Rev = cur.Rev + 1
-			next.Text, next.State, next.Device = "", "", c.Device
-			next.UpdatedAt = s.now()
-			next.SentRev, next.SentDevice, next.ClearedRev = c.Rev, c.Device, next.Rev
-			mark.cleared, mark.newRev = true, next.Rev
-		} else if c.Rev > cur.SentRev {
-			next.SentRev = c.Rev
-		} else {
-			return nil
-		}
-		return q.UpsertThreadComposerDraft(ctx, db.UpsertThreadComposerDraftParams(next))
+		var err error
+		mark, err = s.claimComposerDraftTx(ctx, q, threadID, c)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if mark.cleared {
-		s.composerSink(threadID, mark.newRev, c.Device, ComposerDraftSent)
+	s.notifyComposerClaim(threadID, mark)
+	return mark, nil
+}
+
+// claimHomeDraftTx 与新建线程共用事务，创建失败时由事务回滚，提交成功后再调用 notifyHomeDraft。
+func (s *Service) claimHomeDraftTx(ctx context.Context, q *db.Queries, c *apigen.ComposerDraftClaim) (*composerMark, error) {
+	if c == nil {
+		return nil, nil
+	}
+	claim := composerClaim(*c)
+	if !claim.valid() {
+		return nil, errf(CodeInvalidComposerDraft, "homeDraft must be {rev, device, edited}")
+	}
+	return s.claimComposerDraftTx(ctx, q, HomeComposerID, claim)
+}
+
+func (s *Service) notifyHomeDraft(m *composerMark) {
+	s.notifyComposerClaim(HomeComposerID, m)
+}
+
+func (s *Service) notifyComposerClaim(threadID string, m *composerMark) {
+	if m != nil && m.cleared {
+		s.composerSink(threadID, m.newRev, m.claim.Device, ComposerDraftSent)
+	}
+}
+
+func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threadID string, c composerClaim) (*composerMark, error) {
+	cur, err := getComposerRow(ctx, q, threadID)
+	if err != nil {
+		return nil, err
+	}
+	// 未来版本不能写入 sent_rev，否则之后的真实输入都会被误判为已发送。
+	if c.Rev > cur.Rev {
+		return nil, errf(CodeInvalidComposerDraft, "draft rev is newer than the current draft")
+	}
+	if !c.Edited && c.Rev > 0 && c.Rev <= cur.SentRev {
+		return nil, errf(CodeDraftAlreadySent, "this draft has already been sent from another device")
+	}
+	mark := &composerMark{claim: c, prev: cur}
+	next := cur
+	if cur.Rev == c.Rev {
+		next.Rev++
+		next.Text, next.State, next.Device = "", "", c.Device
+		next.UpdatedAt = s.now()
+		next.SentRev, next.SentDevice, next.ClearedRev = c.Rev, c.Device, next.Rev
+		mark.cleared, mark.newRev = true, next.Rev
+	} else if c.Rev > cur.SentRev {
+		next.SentRev = c.Rev
+	} else {
+		return mark, nil
+	}
+	if err := upsertComposerRow(ctx, q, next); err != nil {
+		return nil, err
 	}
 	return mark, nil
 }
@@ -332,7 +426,7 @@ func (s *Service) restoreComposerDraft(ctx context.Context, threadID string, m *
 		default:
 			return nil
 		}
-		return q.UpsertThreadComposerDraft(ctx, db.UpsertThreadComposerDraftParams(next))
+		return upsertComposerRow(ctx, q, next)
 	})
 	if err != nil {
 		slog.Warn("threads: 还原输入框草稿失败", "thread", threadID, "err", err)

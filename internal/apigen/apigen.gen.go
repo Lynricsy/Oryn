@@ -11301,6 +11301,15 @@ type ComposerDraft struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+type ComposerDraftClaim struct {
+	Device string `json:"device"`
+
+	// Edited 发出前是否有尚未保存的修改
+	Edited bool  `json:"edited"`
+	Rev    int64 `json:"rev"`
+}
+
 // ComposerDraftInput defines model for ComposerDraftInput.
 type ComposerDraftInput struct {
 	// BaseRev 这份内容基于的草稿版本
@@ -11450,11 +11459,14 @@ type CreateAssistantConversationRequest struct {
 	BotID *BotID `json:"botId,omitempty"`
 
 	// Files 文件库里的文件 id（`uploadAssistantFile`）；绑定到新对话
-	Files         []AssistantFileID `json:"files,omitempty"`
-	Images        []ImageContent    `json:"images,omitempty"`
-	Model         *ModelRef         `json:"model,omitempty"`
-	Prompt        *string           `json:"prompt,omitempty"`
-	ThinkingLevel *string           `json:"thinkingLevel,omitempty"`
+	Files []AssistantFileID `json:"files,omitempty"`
+
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	HomeDraft     *ComposerDraftClaim `json:"homeDraft,omitempty"`
+	Images        []ImageContent      `json:"images,omitempty"`
+	Model         *ModelRef           `json:"model,omitempty"`
+	Prompt        *string             `json:"prompt,omitempty"`
+	ThinkingLevel *string             `json:"thinkingLevel,omitempty"`
 }
 
 // CreateBoxRequest defines model for CreateBoxRequest.
@@ -11475,8 +11487,11 @@ type CreateThreadRequest struct {
 
 	// Executor 线程执行位置（`runner` 为 M11b，`box` 为 M23）
 	Executor ThreadExecutor `json:"executor"`
-	Images   []ImageContent `json:"images,omitempty"`
-	Labels   []string       `json:"labels,omitempty"`
+
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	HomeDraft *ComposerDraftClaim `json:"homeDraft,omitempty"`
+	Images    []ImageContent      `json:"images,omitempty"`
+	Labels    []string            `json:"labels,omitempty"`
 
 	// LinkedProjects M53：新 orb 上挂载的关联项目（项目 id，须是 `projectId` 的可用关联）。省略 = 取项目里 `autoMount` 的关联；`[]` = 不挂。
 	// 只对新开 orb 的工作线程有效：Runner、box、挂到已有 orb 时给非空列表 → 400 `invalid`；不可信线程给非空列表 → 400 `invalid`（省略时不挂）。
@@ -21922,7 +21937,8 @@ type WsServerComposerChanged struct {
 // WsServerComposerChangedType defines model for WsServerComposerChanged.Type.
 type WsServerComposerChangedType string
 
-// WsServerComposerDraft 线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
+// WsServerComposerDraft `threadId` 为 `home` 时表示首页，发给所有私有连接，客户端重取 `GET composer/home-draft`。其余表示
+// 线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
 // `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本。客户端据此重取
 // `GET threads/{id}/composer-draft`（自己保存写入的 `saved` 可以跳过）；WS 每次重新 open 后也要自行重取一次
 type WsServerComposerDraft struct {
@@ -21932,10 +21948,8 @@ type WsServerComposerDraft struct {
 	Device *string `json:"device,omitempty"`
 	Rev    int64   `json:"rev"`
 
-	// ThreadID `T-<uuidv7>`
-	//
-	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
-	ThreadID ThreadID                  `json:"threadId"`
+	// ThreadID 线程 ID 或首页专用的 home
+	ThreadID string                    `json:"threadId"`
 	Type     WsServerComposerDraftType `json:"type"`
 }
 
@@ -22878,6 +22892,12 @@ type ListExternalThreadMessagesParams struct {
 	// Cursor 上一页的 `nextCursor`；缺省从头读
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetFaviconParams defines parameters for GetFavicon.
+type GetFaviconParams struct {
+	// Host 主机名（不含协议、端口与路径），如 `developer.mozilla.org`
+	Host string `form:"host" json:"host"`
 }
 
 // ListGitHubAuditParams defines parameters for ListGitHubAudit.
@@ -23988,6 +24008,9 @@ type CreateChatSecretJSONRequestBody = ChatSecretCreate
 
 // PostComposerFeedbackJSONRequestBody defines body for PostComposerFeedback for application/json ContentType.
 type PostComposerFeedbackJSONRequestBody = ComposerFeedbackInput
+
+// PutHomeComposerDraftJSONRequestBody defines body for PutHomeComposerDraft for application/json ContentType.
+type PutHomeComposerDraftJSONRequestBody = ComposerDraftInput
 
 // CreateComposerPhraseJSONRequestBody defines body for CreateComposerPhrase for application/json ContentType.
 type CreateComposerPhraseJSONRequestBody = ComposerPhraseInput
@@ -28098,6 +28121,15 @@ type ServerInterface interface {
 	// ClearComposerHabits 清空全部学习记录（习惯与待结算的展示）
 	// (DELETE /api/v1/composer/habits)
 	ClearComposerHabits(w http.ResponseWriter, r *http.Request)
+	// GetHomeComposerDraft 首页创建线程输入框的草稿与冲突副本（所有者各设备共用）
+	// (GET /api/v1/composer/home-draft)
+	GetHomeComposerDraft(w http.ResponseWriter, r *http.Request)
+	// PutHomeComposerDraft 保存首页草稿（版本冲突与线程输入框相同，变动向所有私有连接推送 composer.draft）
+	// (PUT /api/v1/composer/home-draft)
+	PutHomeComposerDraft(w http.ResponseWriter, r *http.Request)
+	// DeleteHomeComposerConflict 删除一份首页草稿冲突副本
+	// (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
+	DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string)
 	// ListComposerPhrases 常用语（按排序）
 	// (GET /api/v1/composer/phrases)
 	ListComposerPhrases(w http.ResponseWriter, r *http.Request)
@@ -28161,6 +28193,9 @@ type ServerInterface interface {
 	// PostExternalThreadMessage 向本令牌所建线程追加消息（作用域 `threads:write`）
 	// (POST /api/v1/external/threads/{id}/messages)
 	PostExternalThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetFavicon 代取网站图标
+	// (GET /api/v1/favicon)
+	GetFavicon(w http.ResponseWriter, r *http.Request, params GetFaviconParams)
 	// GetGitHubStatus GitHub 集成状态（OAuth App、两个身份槽位、自动化身份、webhook 基址、最近投递）
 	// (GET /api/v1/github)
 	GetGitHubStatus(w http.ResponseWriter, r *http.Request)
@@ -30456,6 +30491,24 @@ func (_ Unimplemented) ClearComposerHabits(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetHomeComposerDraft 首页创建线程输入框的草稿与冲突副本（所有者各设备共用）
+// (GET /api/v1/composer/home-draft)
+func (_ Unimplemented) GetHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutHomeComposerDraft 保存首页草稿（版本冲突与线程输入框相同，变动向所有私有连接推送 composer.draft）
+// (PUT /api/v1/composer/home-draft)
+func (_ Unimplemented) PutHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteHomeComposerConflict 删除一份首页草稿冲突副本
+// (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
+func (_ Unimplemented) DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListComposerPhrases 常用语（按排序）
 // (GET /api/v1/composer/phrases)
 func (_ Unimplemented) ListComposerPhrases(w http.ResponseWriter, r *http.Request) {
@@ -30579,6 +30632,12 @@ func (_ Unimplemented) ListExternalThreadMessages(w http.ResponseWriter, r *http
 // PostExternalThreadMessage 向本令牌所建线程追加消息（作用域 `threads:write`）
 // (POST /api/v1/external/threads/{id}/messages)
 func (_ Unimplemented) PostExternalThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetFavicon 代取网站图标
+// (GET /api/v1/favicon)
+func (_ Unimplemented) GetFavicon(w http.ResponseWriter, r *http.Request, params GetFaviconParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -38114,6 +38173,60 @@ func (siw *ServerInterfaceWrapper) ClearComposerHabits(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetHomeComposerDraft operation middleware
+func (siw *ServerInterfaceWrapper) GetHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHomeComposerDraft(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutHomeComposerDraft operation middleware
+func (siw *ServerInterfaceWrapper) PutHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutHomeComposerDraft(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteHomeComposerConflict operation middleware
+func (siw *ServerInterfaceWrapper) DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "conflictId" -------------
+	var conflictID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conflictId", chi.URLParam(r, "conflictId"), &conflictID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conflictId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteHomeComposerConflict(w, r, conflictID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListComposerPhrases operation middleware
 func (siw *ServerInterfaceWrapper) ListComposerPhrases(w http.ResponseWriter, r *http.Request) {
 
@@ -38531,6 +38644,39 @@ func (siw *ServerInterfaceWrapper) PostExternalThreadMessage(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostExternalThreadMessage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetFavicon operation middleware
+func (siw *ServerInterfaceWrapper) GetFavicon(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetFaviconParams
+
+	// ------------- Required query parameter "host" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "host", r.URL.Query(), &params.Host, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "host"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetFavicon(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -50282,6 +50428,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/favicon", wrapper.GetFavicon)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/attachments", wrapper.UploadAttachment)
 	})
 	r.Group(func(r chi.Router) {
@@ -50373,6 +50522,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/composer", wrapper.PutComposerPrefs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/composer/home-draft", wrapper.GetHomeComposerDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/composer/home-draft", wrapper.PutHomeComposerDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/composer/home-draft/conflicts/{conflictId}", wrapper.DeleteHomeComposerConflict)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/composer/settings", wrapper.GetComposerSettings)

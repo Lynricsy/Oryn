@@ -781,13 +781,17 @@ func (h *Hub) hasSubscribers(threadID string) bool {
 	return len(h.subs[threadID]) != 0
 }
 
-// ComposerDraft 实现 threads.ComposerDraftSink：输入框草稿或冲突副本变了，只推给该线程的私有订阅者（公开分享连接不在 subs 里）。
+// ComposerDraft 实现 threads.ComposerDraftSink：首页通知全部私有连接，线程只通知私有订阅者。
 func (h *Hub) ComposerDraft(threadID string, rev int64, device, cause string) {
 	msg := apigen.WsServerComposerDraft{
 		Type: apigen.WsServerComposerDraftTypeComposerDraft, ThreadID: threadID, Rev: rev, Cause: apigen.WsServerComposerDraftCause(cause),
 	}
 	if device != "" {
 		msg.Device = &device
+	}
+	if threadID == threads.HomeComposerID {
+		h.toAll(msg)
+		return
 	}
 	h.toThread(threadID, msg)
 }
