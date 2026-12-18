@@ -5,6 +5,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -20,7 +21,9 @@ import { getComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, indexStore } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
+import { uiStore } from "../../state/ui";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
+import { revealEntry } from "./reveal";
 import { Transcript } from "./Transcript";
 
 const ctx: TranscriptContextValue = {
@@ -115,6 +118,7 @@ function Where() {
 }
 
 afterEach(() => {
+	uiStore.getState().setProcess(null);
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	indexStore.setState({ threads: {} });
@@ -132,10 +136,12 @@ function mount(
 		mainline = true,
 		speechSince = 0,
 		value = ctx,
+		onHiddenReveal,
 	}: {
 		mainline?: boolean;
 		speechSince?: number;
 		value?: TranscriptContextValue;
+		onHiddenReveal?: () => void;
 	} = {},
 ) {
 	// jsdom 没有布局：给虚拟列表一个足够高的视口，所有行都挂载
@@ -162,7 +168,11 @@ function mount(
 						element={
 							<>
 								<TranscriptContext.Provider value={value}>
-									<Transcript items={list} mainline={mainline} />
+									<Transcript
+										items={list}
+										mainline={mainline}
+										onHiddenReveal={onHiddenReveal}
+									/>
 								</TranscriptContext.Provider>
 								<Where />
 							</>
@@ -411,6 +421,39 @@ describe("Transcript：主线气泡", () => {
 		expect(items).toHaveLength(2);
 		expect(items[0]).toHaveTextContent("复制");
 		expect(items[1]).toBeDisabled();
+	});
+
+	it("定位到聊天里没有的条目（自动来料）：交给线程页切到「查看过程」，本次定位不成功", () => {
+		const items = [
+			userText(1, AUTOMATION),
+			reply(2, "", [say("夜间测试过了")]),
+		];
+		getThreadStore("T-main").setState({
+			entries: items.map((it) => ({
+				seq: it.seq,
+				file: "s.jsonl",
+				entryId: `E${it.seq}`,
+				type: "message",
+				payload: {},
+			})),
+		});
+		const onHiddenReveal = vi.fn();
+		mount(items, { value: delivered("call-2-0"), onHiddenReveal });
+		let ok = true;
+		act(() => {
+			ok = revealEntry("T-main", { entryId: "E1", seq: 1 });
+		});
+		expect(ok).toBe(false);
+		expect(onHiddenReveal).toHaveBeenCalledTimes(1);
+	});
+
+	it("消息菜单「查看过程」切到这条主线的过程视图", () => {
+		mount([userText(1, "在吗"), reply(2, "", [say("在的。")])], {
+			value: delivered("call-2-0"),
+		});
+		fireEvent.click(botMenu());
+		fireEvent.click(screen.getByRole("menuitem", { name: /查看过程/ }));
+		expect(uiStore.getState().processFor).toBe("T-main");
 	});
 
 	it("非主线：没有气泡，转录原样", () => {

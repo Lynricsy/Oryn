@@ -22,6 +22,7 @@ import type { BubbleCard, BubbleFailed, BubbleSay } from "./bubble-rows";
 import { useTranscriptContext } from "./context";
 import { AssistantText, ToolCard, TypingDots } from "./MessageView";
 import { MD_SIZE } from "./NoticeLine";
+import { revealInProcess } from "./process-view";
 
 /** 「⋯」按钮：悬停 / 聚焦时显现；触屏不画（长按出菜单）。 */
 const MENU_TRIGGER =
@@ -69,6 +70,16 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 						(e: unknown) =>
 							showToast({ text: describeError(e, t), tone: "err" }),
 					),
+			},
+			{
+				key: "process",
+				icon: "list",
+				label: t("mainline.process.open"),
+				onSelect: () =>
+					void revealInProcess(ctx.threadId, {
+						entryId: row.entryId ?? "",
+						seq: row.seq,
+					}),
 			},
 		);
 	if (row.at !== undefined)
@@ -187,6 +198,7 @@ export function TimeRow({ at }: { at: number }): ReactNode {
 /** 回合以出错结束、没能回复。 */
 export function FailedRow({ row }: { row: BubbleFailed }): ReactNode {
 	const { t } = useTranslation();
+	const ctx = useTranscriptContext();
 	return (
 		<div className="flex justify-center">
 			<span
@@ -196,6 +208,20 @@ export function FailedRow({ row }: { row: BubbleFailed }): ReactNode {
 			>
 				<Icon name="alert" size={12} aria-hidden />
 				{t("mainline.failed")}
+				{!ctx.readOnly && (
+					<button
+						type="button"
+						className="ml-1 text-muted underline-offset-2 hover:text-fg hover:underline"
+						onClick={() =>
+							void revealInProcess(ctx.threadId, {
+								entryId: row.entryId ?? "",
+								seq: row.seq,
+							})
+						}
+					>
+						{t("mainline.process.open")}
+					</button>
+				)}
 			</span>
 		</div>
 	);

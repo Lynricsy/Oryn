@@ -365,6 +365,20 @@ export function ThreadScreen({
 	const panelMax = useUi((s) => showPanelColumn && s.panelMax);
 	const dialog = useUi((s) => s.dialog);
 	const closeDialog = useUi((s) => s.close);
+	// 主线「查看过程」：原始转录代替消息气泡；离开或换线程时回到聊天
+	const process = useUi((s) => mainline && s.processFor === threadId);
+	useEffect(
+		() => () => {
+			if (uiStore.getState().processFor === threadId)
+				uiStore.getState().setProcess(null);
+		},
+		[threadId],
+	);
+	// 转录是 memo 的：回调保持稳定
+	const showProcess = useCallback(
+		() => uiStore.getState().setProcess(threadId),
+		[threadId],
+	);
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
@@ -837,8 +851,8 @@ export function ThreadScreen({
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
 										<Transcript
 											// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-											// 不能沿用上一线程的测高缓存、入场记录与贴底状态
-											key={threadId}
+											// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+											key={`${threadId}:${process ? "process" : "chat"}`}
 											intentKey={intentKey}
 											items={transcriptItems}
 											footer={rewind.active ? undefined : transcriptFooter}
@@ -848,7 +862,8 @@ export function ThreadScreen({
 												collapsible ? onReadDirection : undefined
 											}
 											trayTop={mini && miniH > 0 ? miniH : undefined}
-											mainline={mainline && !rewind.active}
+											mainline={mainline && !process && !rewind.active}
+											onHiddenReveal={mainline ? showProcess : undefined}
 											rewind={rewind.transcript}
 											{...(tail !== undefined
 												? { windowStart, onLoadEarlier: loadEarlier }
@@ -919,6 +934,22 @@ export function ThreadScreen({
 						</div>
 					)}
 					<RewindTopPill ctrl={rewind} top={topInset + bleedTop - 4} />
+					{process && !rewind.active && (
+						<div
+							className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
+							style={{ top: topInset + bleedTop - 4 }}
+						>
+							<button
+								type="button"
+								data-testid="process-pill"
+								className="glass pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-fg text-xs"
+								onClick={() => uiStore.getState().setProcess(null)}
+							>
+								<Icon name="chevronLeft" size={12} aria-hidden />
+								{t("mainline.process.back")}
+							</button>
+						</div>
+					)}
 					<div
 						ref={dockRef}
 						// 输入坞整体独立悬浮：外层透明、不遮罩、不晕染，只有托盘本身是玻璃；

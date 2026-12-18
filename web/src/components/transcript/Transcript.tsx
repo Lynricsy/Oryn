@@ -863,6 +863,7 @@ export const Transcript = memo(function Transcript({
 	onLoadEarlier,
 	mainline = false,
 	rewind,
+	onHiddenReveal,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
@@ -892,6 +893,8 @@ export const Transcript = memo(function Transcript({
 	mainline?: boolean;
 	/** 原位 Rewind 模式状态：框选当前目标、弱化后续条目、支持单击选中与自动滚动定位。 */
 	rewind?: RewindTranscriptState;
+	/** 主线：要定位的条目在聊天里没有对应的消息（草稿、工具、自动来料）；线程页据此切到「查看过程」。 */
+	onHiddenReveal?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const hasEarlier = windowStart > 0;
@@ -1521,6 +1524,8 @@ export const Transcript = memo(function Transcript({
 	rowsRef.current = rows;
 	const mainlineRef = useRef(mainline);
 	mainlineRef.current = mainline;
+	const hiddenRevealRef = useRef(onHiddenReveal);
+	hiddenRevealRef.current = onHiddenReveal;
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
@@ -1542,7 +1547,11 @@ export const Transcript = memo(function Transcript({
 					if (target.seq <= state.windowStart) loadEarlierRef.current();
 					return false;
 				}
-				if (index === null || index === undefined || !row) return false;
+				if (index === null || index === undefined || !row) {
+					// 聊天里没有这条：交给线程页切到「查看过程」，revealWhenReady 的重试在那边命中
+					if (bubbles) hiddenRevealRef.current?.();
+					return false;
+				}
 				stick.current = false;
 				setAtBottom(false);
 				virtualizer.scrollToIndex(index, { align: "center" });

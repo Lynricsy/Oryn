@@ -72,16 +72,19 @@ vi.mock("../components/transcript/Transcript", () => ({
 		onReadDirection,
 		windowStart,
 		onLoadEarlier,
+		mainline,
 	}: {
 		insetTop: number;
 		onReadDirection?: (dir: "back" | "forward") => void;
 		windowStart?: number;
 		onLoadEarlier?: () => Promise<void>;
+		mainline?: boolean;
 	}) => {
 		reportRead = onReadDirection;
 		return (
 			<div
 				data-testid="transcript"
+				data-mainline={String(Boolean(mainline))}
 				data-inset-top={insetTop}
 				data-window-start={windowStart}
 				data-load-earlier={String(Boolean(onLoadEarlier))}

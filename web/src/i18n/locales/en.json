@@ -7822,6 +7822,10 @@
 			"schedules": "Scheduled",
 			"unnamed": "Untitled schedule"
 		},
+		"process": {
+			"open": "View process",
+			"back": "Back to chat"
+		},
 		"continue": "Continue in a new conversation",
 		"activity": {
 			"spawnMany": "Started {{count}} threads",

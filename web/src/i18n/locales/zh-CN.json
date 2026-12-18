@@ -7822,6 +7822,10 @@
 			"schedules": "定时",
 			"unnamed": "未命名定时"
 		},
+		"process": {
+			"open": "查看过程",
+			"back": "返回聊天"
+		},
 		"continue": "在新对话中继续",
 		"activity": {
 			"spawnMany": "派出了 {{count}} 个线程",
