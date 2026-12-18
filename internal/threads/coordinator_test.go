@@ -252,6 +252,11 @@ func TestCoordinatorInitFrames(t *testing.T) {
 	th.main = true
 	th.mu.Unlock()
 	assert.Equal(t, []string{"open_session", "clear_context", "set_event_filter", "set_host_tools", "set_host_uri_schemes"}, frameTypes(initFrames(th, prof, false)))
+	// 按 Bot 开关顾问：设过时以 runtime 作用域覆盖 advisor.enabled（不写回 config.yml）
+	prof.Advisor = new(false)
+	frames = initFrames(th, prof, false)
+	assert.Equal(t, []string{"open_session", "clear_context", "set_event_filter", "set_host_tools", "set_setting", "set_host_uri_schemes"}, frameTypes(frames))
+	assert.Equal(t, apigen.OmpFrame{"type": "set_setting", "path": "advisor.enabled", "value": false, "scope": "runtime"}, frames[4])
 }
 
 // 协调线程的 agent.start 带协调档与系统提示词；所在 orb 没有 coordinator 特性时线程进入 error、不发 agent.start。

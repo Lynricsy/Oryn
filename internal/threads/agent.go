@@ -331,6 +331,10 @@ func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame 
 			apigen.OmpFrame{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
 			apigen.OmpFrame{"type": "set_host_tools", "tools": tools},
 		)
+		if prof.Advisor != nil {
+			// open_session 与 clear_context 不清 runtime 覆盖（只有 new_session / switch_session 会）
+			frames = append(frames, apigen.OmpFrame{"type": "set_setting", "path": "advisor.enabled", "value": *prof.Advisor, "scope": "runtime"})
+		}
 	} else {
 		frames = []apigen.OmpFrame{
 			open,

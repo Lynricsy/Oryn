@@ -861,6 +861,23 @@ export class MockServer {
 		setScreenProfile: (orbId, screen, profileId, mode) =>
 			this.desktop.setProfile(orbId, screen, profileId, mode),
 		botArchived: (botId, archived) => this.rooms.botArchived(botId, archived),
+		globalAdvisor: () => {
+			const cfg: unknown = readConfigDoc(this.files["config.yml"] ?? "").toJS();
+			const get = (o: unknown, k: string): unknown =>
+				o && typeof o === "object"
+					? (o as Record<string, unknown>)[k]
+					: undefined;
+			const roles = get(cfg, "modelRoles");
+			const role = (r: string) => {
+				const v = get(roles, r);
+				return Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
+			};
+			const model = role("advisor") || role("slow");
+			return {
+				enabled: get(get(cfg, "advisor"), "enabled") === true,
+				...(model ? { model } : {}),
+			};
+		},
 		reach: {
 			globals: (): ReachGlobals => ({
 				web: this.assistant.settings.webAccess,

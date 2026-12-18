@@ -39,7 +39,7 @@ type fakeHindsight struct {
 
 func newFakeHindsight(t *testing.T) *fakeHindsight {
 	t.Helper()
-	f := &fakeHindsight{version: "1.2.1", ready: http.StatusOK, bankExists: true}
+	f := &fakeHindsight{version: "1.3.2", ready: http.StatusOK, bankExists: true}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -145,8 +145,9 @@ func TestVersionMinor(t *testing.T) {
 	assert.Equal(t, "1.2", memory.MinorOf("1.2.1"))
 	assert.Equal(t, "1.3", memory.MinorOf("v1.3.0rc1"))
 	assert.Equal(t, "", memory.MinorOf("garbage"))
-	assert.False(t, memory.VersionMismatch("1.2.9"))
-	assert.True(t, memory.VersionMismatch("1.3.0"))
+	assert.False(t, memory.VersionMismatch("1.3.9"))
+	assert.True(t, memory.VersionMismatch("1.2.1"))
+	assert.True(t, memory.VersionMismatch("1.4.0"))
 	assert.True(t, memory.VersionMismatch(""))
 }
 
@@ -211,7 +212,7 @@ func TestStatusStates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.MemoryStateOk, st.State, st.Error)
 	require.NotNil(t, st.Version)
-	assert.Equal(t, "1.2.1", *st.Version)
+	assert.Equal(t, "1.3.2", *st.Version)
 	assert.False(t, st.VersionMismatch)
 	require.NotNil(t, st.MemoryCount)
 	assert.EqualValues(t, 3, *st.MemoryCount)
@@ -219,12 +220,12 @@ func TestStatusStates(t *testing.T) {
 	assert.Equal(t, e.now.Unix(), st.CheckedAt)
 
 	// R1：服务端小版本与已验证的不同 → 警告
-	f.set(func(f *fakeHindsight) { f.version = "1.3.0" })
+	f.set(func(f *fakeHindsight) { f.version = "1.4.0" })
 	st, err = e.svc.Status(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.MemoryStateOk, st.State)
 	assert.True(t, st.VersionMismatch)
-	f.set(func(f *fakeHindsight) { f.version = "1.2.4" })
+	f.set(func(f *fakeHindsight) { f.version = "1.3.4" })
 
 	// 总开关关闭：照常探测，状态为 disabled
 	u = f.srv.URL
