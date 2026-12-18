@@ -4,7 +4,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,4 +67,58 @@ func TestBuiltinAntigravityRoute(t *testing.T) {
 	defer srv2.Close()
 	resp = call(srv2.URL + "/llm/antigravity/v1/models")
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+type providerFakeR struct {
+	fakeR
+	lookup func(string) http.Handler
+}
+
+func (f providerFakeR) ProviderHandler(key string) http.Handler { return f.lookup(key) }
+
+func TestManagedProviderConsent(t *testing.T) {
+	for key, host := range map[string]string{"stencil": "cloud.stencil.so", "anthropic": "api.anthropic.com", "openai-codex": "chatgpt.com"} {
+		t.Run(key, func(t *testing.T) {
+			consent := newConsent()
+			pol := Policy{Untrusted: true, Routes: map[string]Route{key: {Provider: key, Builtin: key}}}
+			called := false
+			h := NewHandler("orb-a", providerFakeR{fakeR{pol: pol, consent: consent}, func(k string) http.Handler {
+				called = true
+				require.Equal(t, key, k)
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					c, ok := LLMCallerFrom(r.Context())
+					require.True(t, ok)
+					assert.Equal(t, LLMCaller{OrbID: "orb-a", Untrusted: true}, c)
+					assert.Equal(t, "/v1/pi/models", r.URL.Path)
+					assert.Empty(t, r.Header.Get("Authorization"))
+					assert.Empty(t, r.Header.Get("Cookie"))
+					assert.Empty(t, r.Header.Get("X-Api-Key"))
+					w.WriteHeader(http.StatusNoContent)
+				})
+			}})
+			req := httptest.NewRequest("GET", "/llm/"+key+"/v1/pi/models", nil)
+			req.Header.Set("Authorization", "Bearer x")
+			req.Header.Set("Cookie", "c=1")
+			req.Header.Set("X-Api-Key", "client")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusForbidden, rec.Code)
+			assert.Contains(t, rec.Body.String(), "model:"+key+"@"+host)
+			assert.False(t, called)
+
+			consent.set("model:" + key + "@" + host)
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusNoContent, rec.Code)
+		})
+	}
+}
+
+func TestRedactCredentialAcrossReads(t *testing.T) {
+	src := io.NopCloser(iotest.OneByteReader(strings.NewReader("data: before test-token after\n\n")))
+	body := RedactCredential(src, "test-token")
+	defer body.Close()
+	out, err := io.ReadAll(body)
+	require.NoError(t, err)
+	assert.Equal(t, "data: before [redacted] after\n\n", string(out))
 }

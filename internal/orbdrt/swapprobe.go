@@ -204,7 +204,7 @@ func (r *Runtime) probeOpen(ctx context.Context, threadID, cwd, dir string) (str
 	if err := os.MkdirAll(cwd, 0o755); err != nil {
 		return "", err
 	}
-	env := r.agentEnv(cwd, threadID)
+	env := r.agentEnv(cwd, threadID, nil)
 	args := r.orbAgentArgs(env, cwd, dir, "")
 
 	inR, inW, err := os.Pipe()

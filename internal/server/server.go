@@ -62,6 +62,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/payments"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
+	"github.com/Lynricsy/Oryn/internal/providerlogin"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/recap"
 	"github.com/Lynricsy/Oryn/internal/refs"
@@ -183,7 +184,8 @@ type Server struct {
 	// OnePassword 是 1Password 代填登录（op CLI 与主人的账号只在控制面）。
 	OnePassword *onepassword.Service
 	// Antigravity 是 M50 Antigravity 订阅模型网关（agy 进程与凭据只在控制面）。
-	Antigravity *agy.Service
+	Antigravity    *agy.Service
+	ProviderLogins *providerlogin.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
 	// Repos 是 M24 的项目仓库裸镜像（克隆、拉取与仓库浏览）。
@@ -314,8 +316,8 @@ func (s *Server) init(ctx context.Context) error {
 		// M41：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
 		BotSkills: func(ctx context.Context) (map[string][]byte, error) { return s.Bots.SkillFiles(ctx) },
 		AIConsent: consent,
-		// M50：Antigravity 内置 provider（s.Antigravity 在 orbs 之后构造，回调晚绑定）
-		Builtins: s.agyBuiltins,
+		// 控制面托管的模型提供商在 orbs 之后构造，回调晚绑定。
+		Builtins: s.modelBuiltins,
 	}
 	// 运维参数覆盖层须在第一个用到这些参数的服务（orbs）之前建立
 	if s.Ops, err = opsconf.New(ctx, s.Store, cfg); err != nil {
@@ -338,6 +340,13 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Antigravity.Close)
 	s.Orbs.SetAntigravity(s.Antigravity)
+	if cfg.Coordinator.OmpPath != "" {
+		s.ProviderLogins = providerlogin.New(filepath.Join(cfg.DataDir, "provider-logins"), cfg.Coordinator.OmpPath,
+			func() { s.Orbs.ScheduleOmpApply("") })
+		s.closers = append(s.closers, s.ProviderLogins.Close)
+		s.Orbs.SetProviderHandler(s.ProviderLogins.Handler)
+		s.ProviderLogins.Restore()
+	}
 	// 线程服务须在 orb 服务接受 link / 发出事件之前构造：它在构造时注册 entries.* / agent.* 处理器
 	s.Threads = threads.New(threads.Config{
 		DataDir: cfg.DataDir, WakeOnFocus: live.Idle.WakeOnFocus, PortalURLTemplate: threadPortalTemplate, Memory: lazyMemory{s},
@@ -565,7 +574,7 @@ func (s *Server) init(ctx context.Context) error {
 	// sample 能力（步骤 7.5）：控制面用钉住的 Core（coordinator.omp_path）一次性回答页面的问题，不经过 orb
 	s.Artifacts.AttachSampler(sample.New(sample.Config{
 		OmpPath: cfg.Coordinator.OmpPath, Home: s.Home, Vault: s.Vault, Consent: consent,
-		Builtins: s.agyBuiltins, Antigravity: s.Antigravity.Handler,
+		Builtins: s.modelBuiltins, Antigravity: s.Antigravity.Handler, ProviderHandler: s.providerHandler,
 	}))
 	// artifact.call（orb / Runner 内 agent 的 artifact 工具）：须在 orb 服务接受 link 之前注册
 	s.Artifacts.RegisterOrbMethod(s.Orbs, s.LibrarySync)
@@ -665,7 +674,8 @@ func (s *Server) init(ctx context.Context) error {
 	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）；记忆的对话请求经钉住的
 	// Core 网关（`omp auth-gateway stdio`）转发，思考档位由 Core 按模型换成上游参数。没配 omp_path 时记忆 LLM 中转 503
 	memRoutes := relayroute.New(s.Home, s.Vault, consent)
-	memRoutes.SetAntigravity(s.agyBuiltins, s.Antigravity.Handler)
+	memRoutes.SetAntigravity(s.modelBuiltins, s.Antigravity.Handler)
+	memRoutes.SetProviderHandler(s.providerHandler)
 	var memGateway func(context.Context, string, []byte) (memory.GatewayReply, error)
 	if gw := memRoutes.Gateway(cfg.Coordinator.OmpPath); gw != nil {
 		memGateway = gw.Do
@@ -961,7 +971,10 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Auth = &api.AuthDeps{Service: s.Auth, Tickets: s.Tickets, Vault: s.Vault, ChatSecrets: s.ChatSecrets, Home: s.Home, ProjectHomes: s.ProjectHomes}
 	// M13：中央模型目录（控制面用协调宿主的 omp 跑 `omp models`）；未配置 omp 时不建，接口回 503
 	if cfg.Coordinator.OmpPath != "" {
-		s.API.Auth.ModelCatalog = modelcat.New(modelcat.Config{OmpPath: cfg.Coordinator.OmpPath, CacheDir: cfg.ModelCatalogDir(), Builtins: s.agyBuiltins}, s.Home, s.Vault)
+		s.API.Auth.ModelCatalog = modelcat.New(modelcat.Config{
+			OmpPath: cfg.Coordinator.OmpPath, CacheDir: cfg.ModelCatalogDir(),
+			Builtins: s.modelBuiltins, ProviderHandler: s.providerHandler,
+		}, s.Home, s.Vault)
 		// 6.3：config.yml 的键是否要重启会话按钉住 Core 的设置 schema 判断
 		s.Threads.SetConfigSchema(s.API.Auth.ModelCatalog)
 		// M15 R14：GitHub 的 `/model <别名>` 指令在中央模型目录里查找
@@ -1010,6 +1023,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Repos = &api.ReposDeps{Service: s.Repos}
 	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
+	s.API.ProviderLogins = s.ProviderLogins
 	s.API.Payments = &api.PaymentsDeps{Service: pay}
 	s.API.OnePassword = &api.OnePasswordDeps{Service: s.OnePassword}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
@@ -1052,12 +1066,23 @@ func (s *Server) Close() {
 	s.closers = nil
 }
 
-// agyBuiltins 返回 M50 Antigravity 网关注入的内置 provider（网关还没构造时为空）。
-func (s *Server) agyBuiltins() []agentcfg.BuiltinProvider {
-	if s.Antigravity == nil {
+// modelBuiltins 汇总控制面已启用的网关，不含实际凭据。
+func (s *Server) modelBuiltins() []agentcfg.BuiltinProvider {
+	var out []agentcfg.BuiltinProvider
+	if s.Antigravity != nil {
+		out = s.Antigravity.Builtins()
+	}
+	if s.ProviderLogins != nil {
+		out = append(out, s.ProviderLogins.Builtins()...)
+	}
+	return out
+}
+
+func (s *Server) providerHandler(key string) http.Handler {
+	if s.ProviderLogins == nil {
 		return nil
 	}
-	return s.Antigravity.Builtins()
+	return s.ProviderLogins.Handler(key)
 }
 
 // githubModels 把中央模型目录适配为 github.ModelCatalog（github 不导入 modelcat）：取缓存中的目录（不强制刷新）。

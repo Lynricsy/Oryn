@@ -239,5 +239,6 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 			env[agentcfg.MCPTokenEnv] = token
 		}
 	}
+	r.applyManagedStencil(env)
 	return args, cwd, env, variant, nil
 }

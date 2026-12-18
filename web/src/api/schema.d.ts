@@ -4722,6 +4722,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/provider-logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 主人查看提供商账号、模型与缓存的配额（不含密钥） */
+        get: operations["getProviderLogins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider-logins/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主人请求更新提供商配额 */
+        post: operations["refreshProviderLogins"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider-logins/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主人开始一次限时授权 */
+        post: operations["beginProviderLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider-logins/login/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** 主人查询授权进度 */
+        get: operations["getProviderLogin"];
+        put?: never;
+        post?: never;
+        /** 主人取消授权 */
+        delete: operations["cancelProviderLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider-logins/login/{id}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主人提交授权结果 */
+        post: operations["submitProviderLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider-logins/{provider}/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 主人移除控制面保存的一份凭据 */
+        delete: operations["deleteProviderAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider-logins/stencil/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主人保存 Stencil 密钥 */
+        post: operations["setStencilKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/antigravity": {
         parameters: {
             query?: never;
@@ -13498,6 +13620,65 @@ export interface components {
             since: components["schemas"]["TimestampMs"];
             totals: components["schemas"]["AssistantGateStatCounts"];
             days: components["schemas"]["AssistantGateStatDay"][];
+        };
+        ProviderLoginList: {
+            providers: components["schemas"]["ProviderLoginStatus"][];
+        };
+        ProviderLoginStatus: {
+            provider: string;
+            accounts: components["schemas"]["ProviderLoginAccount"][];
+            models: components["schemas"]["ProviderLoginModel"][];
+            /** @description models.yml 中同名配置优先 */
+            shadowed: boolean;
+        };
+        ProviderLoginModel: {
+            id: string;
+            name: string;
+            kind: string;
+            contextWindow?: number;
+            input?: string[];
+        };
+        ProviderLoginAccount: {
+            id: number;
+            type: string;
+            email?: string;
+            accountId?: string;
+            orgName?: string;
+            expiresAt?: components["schemas"]["TimestampMs"];
+            blockedUntil?: components["schemas"]["TimestampMs"];
+            disabled?: boolean;
+            quota?: components["schemas"]["ProviderLoginQuota"];
+        };
+        ProviderLoginQuota: {
+            fetchedAt: components["schemas"]["TimestampMs"];
+            plan?: string;
+            availableResets?: number;
+            redeemableResets?: number;
+            limits: components["schemas"]["ProviderLoginLimit"][];
+        };
+        ProviderLoginLimit: {
+            label: string;
+            window?: string;
+            status?: string;
+            /** Format: double */
+            usedFraction?: number;
+            /** Format: double */
+            used?: number;
+            /** Format: double */
+            limit?: number;
+            /** Format: double */
+            remaining?: number;
+            unit?: string;
+            resetsAt?: components["schemas"]["TimestampMs"];
+        };
+        ProviderLoginFlow: {
+            id: string;
+            provider: string;
+            url?: string;
+            deviceCode?: string;
+            expiresAt: components["schemas"]["TimestampMs"];
+            /** @enum {string} */
+            state: "pending" | "complete" | "failed";
         };
         /**
          * @description Antigravity 账号状态（M50）：`signed_out` 没登录或已登出；`ok` 可用；`reauth` 登录过期；`verification` Google 要求验证
@@ -28063,6 +28244,196 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["McpOAuthServer"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProviderLogins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 登录状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshProviderLogins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 登录状态与最近取得的配额 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    beginProviderLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description stencil、openai-codex、openai-codex-device、anthropic 或 anthropic-long-lived */
+                    provider: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 授权入口与截止时间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginFlow"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProviderLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前授权进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginFlow"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelProviderLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    submitProviderLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 当前授权进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginFlow"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProviderAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已移除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setStencilKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    apiKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 已保存 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

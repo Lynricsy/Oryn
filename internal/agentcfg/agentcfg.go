@@ -324,8 +324,8 @@ type RenderOptions struct {
 	// 出站代理管不到，只能在下发时扣下）；返回假的 provider 按 NoEnvFallback 处理。nil = 不按同意过滤
 	// （渲染结果的 Env 不下发到任何地方的调用方）。
 	EnvConsent func(providerKey string) bool
-	// Builtins 是控制面注入的内置 provider（M50 Antigravity 网关）：追加到 models.yml 的 providers 下，baseUrl 指向
-	// `http://<EgressAddr>/llm/<Key>/v1`，路由是 egress.Route{Builtin: Key}。主人自己写了同名 provider 时以主人的为准，
+	// Builtins 追加到 models.yml 的 providers 下，baseUrl 指向 `http://<EgressAddr>/llm/<Key>`（Antigravity 另加 /v1），
+	// 路由是 egress.Route{Builtin: Key}。主人自己写了同名 provider 时以主人的为准，
 	// 内置的不注入并给一条 Warning。files 里没有 models.yml 时按空文档处理。
 	Builtins []BuiltinProvider
 }
@@ -550,7 +550,11 @@ func injectBuiltins(providers *yaml.Node, opts RenderOptions, out *Rendered) err
 		if n.Kind != yaml.MappingNode {
 			return fmt.Errorf("内置 provider %s 不是映射", b.Key)
 		}
-		appendPair(&n, "baseUrl", "http://"+opts.EgressAddr+"/llm/"+b.Key+"/v1")
+		base := "http://" + opts.EgressAddr + "/llm/" + b.Key
+		if b.Key == egress.BuiltinAntigravity {
+			base += "/v1"
+		}
+		appendPair(&n, "baseUrl", base)
 		providers.Content = append(providers.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: b.Key}, &n)
 		out.Routes[b.Key] = egress.Route{Provider: b.Key, Builtin: b.Key}
 	}

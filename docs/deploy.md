@@ -1394,6 +1394,12 @@ ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_DECIDE_MODEL
 - **审计**：网关上的每次连接与命令、设置页的测试 / 终端 / 文件操作、agent 的 `ssh_exec_many` 都记一行审计（命令原文最多 4096 字节，交互式会话不录内容），保留 30 天，在设置页与 `oryn ssh audit` 查看。
 - **反代**：网页终端走 `wss://<域名>/api/v1/ssh/hosts/<id>/terminal`，第 3 节反代示例里的 `Upgrade` / `Connection` 头已经覆盖，无需另加。
 
+## 供应商登录
+
+「设置 → 供应商登录」中的 Stencil、Codex 与 Claude Code 使用 `coordinator.omp_path` 指定的 Core。首次登录时，控制面会在本机回环地址启动凭据服务与模型网关，无需开放入站端口。控制面需要能连接各供应商的授权、模型与配额服务。模型请求首次发出前，请在「设置 → 隐私与数据」确认相应接收方。
+
+凭据保存在 `<data_dir>/provider-logins/.omp/agent/agent.db`。专用目录权限为 `0700`。没有系统密钥环时，Core 可能以明文保存凭据。请限制服务账号权限，使用加密磁盘并加密备份，勿将目录挂载给 orb。登出后 Core 停用本机凭据，数据库可能保留含有令牌的停用记录。如需撤销上游授权，请同时在供应商处操作。
+
 ## 16. Antigravity 订阅模型供应商（M50）
 
 有 Antigravity 订阅时，可以让控制面把订阅里的模型当成普通 provider `antigravity` 提供给所有线程与全局助手（行为见 [features.md「Antigravity 订阅模型」](features.md#antigravity-订阅模型)，协议见 [protocol.md「M50」](protocol.md#m50antigravity-订阅模型供应商)）。控制面在本机运行 Google 的 `agy` CLI（`agy acp`），登录凭据、会话与对话内容都在控制面这台机器上，orb 里什么都没有。
@@ -1431,7 +1437,7 @@ antigravity:
 
 ### 启用步骤
 
-1. 「设置 → Antigravity」勾选风险说明。
+1. 在「设置 → 供应商登录 → Antigravity」勾选风险说明。
 2. 「运行环境」里点「安装」：orynd 按 Google 的 manifest 下载 `agy` 到 `<dir>/bin/<版本>/agy` 并校验 SHA-512。orynd 要能访问 Google 的 manifest 与下载地址，下载走 orynd 进程环境里的代理变量。最低版本 1.5.22；不在验证过的版本区间里的版本照常可用，设置页标「未验证」。不自动更新，也不跑 agy 的安装脚本；要更新时再点一次。
 3. 「账号」里点「登录」：设置页给出 Google 授权地址，在自己的浏览器里授权后把授权码贴回（10 分钟内）。
 4. 打开「启用」。之后各 orb 收到带 `antigravity` provider 的 `models.yml`，按「需要重启 agent」提示；主人在「设置 → 隐私与数据」同意 `model:antigravity@antigravity.google` 之后请求才会发出。

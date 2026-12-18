@@ -829,10 +829,7 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		frames = append(frames, r.fixOpenSession(b, dir))
 	}
 	if !r.cfg.Coordinator {
-		env = r.agentEnv(cwd, p.ThreadID)
-		for k, v := range p.Env {
-			env[k] = v
-		}
+		env = r.agentEnv(cwd, p.ThreadID, p.Env)
 		// M16：记忆的环境变量在 p.Env 之后设置，env 模式的密钥覆盖不了；覆盖层排在项目层 --config 之后、桌面覆盖层之前。
 		memOverlay := r.applyMemory(env, p.ThreadID, p.Memory)
 		if r.runner == nil {
@@ -948,8 +945,8 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 }
 
 // agentEnv 是工作线程 omp 的基础环境（orb 与 runner 共用）：基础环境 + setup 环境 + 登录 shell，再加 Oryn 自己的变量。
-// 调用方随后合并 agent.start 下发的环境（env 模式密钥），再设置不可被覆盖的变量。swap.probe 用同一份环境在会话副本上拉起 omp。
-func (r *Runtime) agentEnv(cwd, threadID string) map[string]string {
+// extra 是 agent.start 下发的环境（env 模式密钥）。swap.probe 用同一份基础环境在会话副本上拉起 omp。
+func (r *Runtime) agentEnv(cwd, threadID string, extra map[string]string) map[string]string {
 	env := r.baseEnv()
 	for k, v := range r.setupEnvSnapshot() {
 		env[k] = v
@@ -973,6 +970,10 @@ func (r *Runtime) agentEnv(cwd, threadID string) map[string]string {
 		sock = orbsock.RunnerPath(r.home)
 	}
 	env["ORYN_ARTIFACT_SOCK"] = sock
+	for k, v := range extra {
+		env[k] = v
+	}
+	r.applyManagedStencil(env)
 	return env
 }
 

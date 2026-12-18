@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/egress"
@@ -38,7 +39,8 @@ type policyResolver struct {
 	egress.NoMemory     // 没有记忆通道
 	egress.NoMCPAuth    // 没有 MCP 路由
 	egress.NoHostedGit  // 没有托管仓库通道
-	routes              map[string]egress.Route
+	egress.ProviderHandlerFunc
+	routes map[string]egress.Route
 }
 
 func (p policyResolver) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }
@@ -59,9 +61,24 @@ func (policyResolver) GitHubWriteEnd(egress.GitHubWrite, int, []string) {}
 func (policyResolver) AIConsent(string) error { return nil }
 
 // serveEgress 在 ln 上提供 egress 代理；调用方负责 Close 返回的 server（同时关闭 ln）。
-func serveEgress(ln net.Listener, r vaultResolver, routes map[string]egress.Route) *http.Server {
+func serveEgress(ln net.Listener, r vaultResolver, routes map[string]egress.Route, lookup egress.ProviderHandlerFunc) *http.Server {
+	h := egress.NewHandler(egressID, policyResolver{vaultResolver: r, routes: routes, ProviderHandlerFunc: lookup})
 	srv := &http.Server{
-		Handler:           egress.NewHandler(egressID, policyResolver{vaultResolver: r, routes: routes}),
+		// 目录代理不检查同意，不能用它发送推理请求或升级到双向连接。pi-native 只有一个发现端点；
+		// 自定义上游的 /models 前缀由 baseUrl 决定，Ollama 另用 /api/tags。
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			path, llm := strings.CutPrefix(req.URL.Path, "/llm/")
+			key, endpoint, _ := strings.Cut(path, "/")
+			discovery := strings.HasSuffix(path, "/models") || strings.HasSuffix(path, "/api/tags")
+			if routes[key].Builtin != "" {
+				discovery = endpoint == "v1/pi/models"
+			}
+			if req.Method != http.MethodGet || req.URL.Host != "" || !llm || !discovery || req.ContentLength != 0 || req.Header.Get("Upgrade") != "" {
+				http.Error(w, "模型目录只允许查询模型列表", http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, req)
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

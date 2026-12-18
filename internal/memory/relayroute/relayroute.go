@@ -40,9 +40,10 @@ type Router struct {
 	home    *agentcfg.Home
 	vault   *secrets.Vault
 	consent aiconsent.Checker
-	// builtins / agy 是 M50 内置模型网关（SetAntigravity）；nil = 没有。
-	builtins func() []agentcfg.BuiltinProvider
-	agy      func() http.Handler
+	// builtins 注入所有内置 provider，agy 与 providerHandler 分别处理 Antigravity 和托管登录。
+	builtins        func() []agentcfg.BuiltinProvider
+	agy             func() http.Handler
+	providerHandler egress.ProviderHandlerFunc
 }
 
 // New 构造路由解析器。consent 是 AI 数据同意（nil = 一律拒绝发往第三方上游）。
@@ -54,6 +55,16 @@ func New(home *agentcfg.Home, vault *secrets.Vault, consent aiconsent.Checker) *
 // 须在对外可用之前调用。
 func (r *Router) SetAntigravity(builtins func() []agentcfg.BuiltinProvider, gw func() http.Handler) {
 	r.builtins, r.agy = builtins, gw
+}
+
+// SetProviderHandler 设置托管登录的模型网关查询函数，须在服务对外可用之前调用。
+func (r *Router) SetProviderHandler(f func(string) http.Handler) { r.providerHandler = f }
+
+func (r *Router) handler(routes map[string]egress.Route) *egress.Handler {
+	return egress.NewHandler(egressID, policy{
+		vault: r.vault, routes: routes, consent: r.consent,
+		agy: r.agy, ProviderHandlerFunc: r.providerHandler,
+	})
 }
 
 // route 是一个模型解析出的上游。
@@ -84,7 +95,7 @@ func (r *Router) Upstream(_ context.Context, providerKey, modelID string) (memor
 	if err != nil {
 		return memory.ModelUpstream{}, err
 	}
-	h := egress.NewHandler(egressID, policy{vault: r.vault, routes: rt.routes, consent: r.consent, agy: r.agy})
+	h := r.handler(rt.routes)
 	return memory.ModelUpstream{Family: rt.family, Forward: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		forward(h, rt, w, req)
 	})}, nil
@@ -246,10 +257,11 @@ type policy struct {
 	egress.NoMemory     // 中转不经 /memory/
 	egress.NoMCPAuth    // 没有 MCP 路由
 	egress.NoHostedGit  // 没有托管仓库通道
-	vault               *secrets.Vault
-	routes              map[string]egress.Route
-	consent             aiconsent.Checker
-	agy                 func() http.Handler
+	egress.ProviderHandlerFunc
+	vault   *secrets.Vault
+	routes  map[string]egress.Route
+	consent aiconsent.Checker
+	agy     func() http.Handler
 }
 
 // Antigravity 实现 egress.AntigravityLookup（M50）。

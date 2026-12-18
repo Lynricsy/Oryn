@@ -52,6 +52,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 	openrouter: "OpenRouter",
 	"opencode-go": "OpenCode Go",
 	"opencode-zen": "OpenCode Zen",
+	stencil: "Stencil (omp pass)",
 	parallel: "Parallel",
 	exa: "Exa",
 	ollama: "Ollama",

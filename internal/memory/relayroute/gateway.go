@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
-	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/memory"
 )
 
@@ -234,7 +233,7 @@ func (g *Gateway) start(key string, files map[string][]byte) (p *gwProc, err err
 		return p, err
 	}
 	p.srv = &http.Server{
-		Handler:           egress.NewHandler(egressID, policy{vault: g.r.vault, routes: rendered.Routes, consent: g.r.consent, agy: g.r.agy}),
+		Handler:           g.r.handler(rendered.Routes),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

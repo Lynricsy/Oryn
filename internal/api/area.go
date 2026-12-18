@@ -4,6 +4,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/portal"
+	"github.com/Lynricsy/Oryn/internal/providerlogin"
 	"github.com/Lynricsy/Oryn/internal/rooms"
 )
 
@@ -77,7 +78,8 @@ type area struct {
 	// Recap 是 M54 的每日回顾（recap.go）；nil 时回 501。
 	Recap *RecapDeps
 	// Antigravity 是 M50 的 Antigravity 订阅模型供应商（antigravity.go）；nil 时回 501。
-	Antigravity *AntigravityDeps
+	Antigravity    *AntigravityDeps
+	ProviderLogins *providerlogin.Service
 	// Payments 是 Bots 的付款后端（payments.go）；nil 时回 501。
 	Payments *PaymentsDeps
 	// OnePassword 是 1Password 代填登录的设置（onepassword.go）；nil 时回 501。
