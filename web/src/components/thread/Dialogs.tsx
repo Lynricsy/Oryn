@@ -17,6 +17,7 @@ import {
 	listThreadAttachments,
 } from "../../lib/attachments";
 import { confirmAction } from "../../lib/confirm";
+import { isHiddenMessage } from "../../lib/custom-messages";
 import {
 	formatBytes,
 	formatCount,
@@ -784,14 +785,7 @@ export function SubagentDialog({
 	const model = self?.row.progress?.resolvedModel;
 	const visible = useMemo(
 		() =>
-			messages.filter(
-				(m) =>
-					m.role !== "toolResult" &&
-					!(
-						(m.role === "custom" || m.role === "hookMessage") &&
-						m.display === false
-					),
-			),
+			messages.filter((m) => m.role !== "toolResult" && !isHiddenMessage(m)),
 		[messages],
 	);
 	const sendSteer = () => {

@@ -324,7 +324,7 @@ function UrlBody({ text, info }: { text: string; info: ReadInfo }): ReactNode {
 		<>
 			{url && (
 				<div className="tv-fh">
-					{host && <SiteMark host={host} />}
+					{host && <SiteMark url={url} label={host} />}
 					<span className="tv-fh-path">
 						<span className="tv-fh-dir">{url}</span>
 					</span>

@@ -3057,6 +3057,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/favicon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 代取网站图标
+         * @description 控制面直接向 `https://<host>/` 取图标：先读首页 `<head>` 声明的图标（取最接近 32px 的一个，不要 SVG），
+         *     再试 `/favicon.ico`。只连公网地址（解析之后检查实际 IP）、只走 https、至多 3 次重定向、单个图标 ≤256 KiB；
+         *     只返回按内容探测为 png / jpeg / gif / webp / ico 的字节。结果按主机缓存在控制面内存里（取到的一天、取不到的一小时）。
+         *     IP 字面量、带端口或路径的值、本机与内网主机名 → 400 `invalid_request`；没有可用图标 → 404 `not_found`。
+         */
+        get: operations["getFavicon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/attachments": {
         parameters: {
             query?: never;
@@ -25393,6 +25416,31 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getFavicon: {
+        parameters: {
+            query: {
+                /** @description 主机名（不含协议、端口与路径），如 `developer.mozilla.org` */
+                host: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图标字节（`Cache-Control: private, max-age=86400`，`nosniff`，`sandbox`） */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
                 };
             };
             default: components["responses"]["Error"];

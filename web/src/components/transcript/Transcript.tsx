@@ -34,6 +34,7 @@ import {
 import { anchorOf } from "../../lib/context-menu/selection";
 import {
 	ircNoticeMessage,
+	isGuidedGoalKickoff,
 	isSkillPromptCustomMessage,
 	parseIrcCustomMessage,
 } from "../../lib/custom-messages";
@@ -54,6 +55,7 @@ import { patchComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { activeBranch, type TranscriptItem } from "../../state/transcript";
+import { Markdown } from "../markdown/Markdown";
 import type { RewindTranscriptState } from "../thread/RewindMode";
 import { setComposerText } from "../thread/rewind";
 import { Badge } from "../ui/data";
@@ -86,7 +88,6 @@ import {
 	flowGap,
 	GAP_FLOW,
 	GAP_PROC,
-	isGuidedGoalKickoff,
 	MemoMessageView,
 	summarizeTurn,
 	ToolCard,
@@ -106,7 +107,7 @@ import {
 } from "./mainline";
 import { describeModeChange } from "./mode-change";
 import { type KnownModel, modelLabel } from "./model-label";
-import { NoticeLine } from "./NoticeLine";
+import { escapeAngles, MD_SIZE, NoticeLine } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import {
 	removePendingPrompts,
@@ -166,11 +167,15 @@ const META_ICON: Record<string, IconName> = {
 function MetaLine({
 	entry,
 	prevMode,
+	detail,
 }: {
 	entry: JsonRecord;
 	prevMode?: JsonRecord;
+	/** 可展开看的正文（注入规则行：注入给模型的规则原文） */
+	detail?: string;
 }) {
 	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
 	let text = "";
 	switch (entry.type) {
 		case "mode_change": {
@@ -195,8 +200,8 @@ function MetaLine({
 			text = t("transcript.unknownEntry", { type: String(entry.type ?? "") });
 	}
 	const icon = META_ICON[String(entry.type)] ?? "info";
-	return (
-		<div className="flex min-w-0 items-center gap-2 py-0.5 text-2xs text-faint">
+	const head = (
+		<>
 			<span
 				aria-hidden
 				className="inline-grid h-[18px] w-[18px] shrink-0 place-items-center rounded bg-inset text-muted"
@@ -204,6 +209,32 @@ function MetaLine({
 				<Icon name={icon} size={11} />
 			</span>
 			<span className="min-w-0 truncate">{text}</span>
+		</>
+	);
+	if (!detail)
+		return (
+			<div className="flex min-w-0 items-center gap-2 py-0.5 text-2xs text-faint">
+				{head}
+			</div>
+		);
+	return (
+		<div className="min-w-0 py-0.5">
+			<button
+				type="button"
+				className="group/fold flex w-full min-w-0 items-center gap-2 text-left text-2xs text-faint hover:text-muted"
+				onClick={() => setOpen((v) => !v)}
+				aria-expanded={open}
+			>
+				{head}
+				<FoldChevron open={open} />
+			</button>
+			{open && (
+				<div
+					className={`mt-1.5 border-border border-l-2 pl-3 text-muted ${MD_SIZE}`}
+				>
+					<Markdown text={escapeAngles(detail)} />
+				</div>
+			)}
 		</div>
 	);
 }
@@ -295,7 +326,13 @@ function ItemView({
 				/>
 			);
 		case "meta":
-			return <MetaLine entry={item.entry} prevMode={item.prevMode} />;
+			return (
+				<MetaLine
+					entry={item.entry}
+					prevMode={item.prevMode}
+					detail={item.detail}
+				/>
+			);
 		case "notice": {
 			// omp 的 IRC 实时提示带着整条记录：解析出收发双方与正文，与落盘的 IRC 消息同一张卡片
 			const irc =

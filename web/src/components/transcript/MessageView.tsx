@@ -29,6 +29,7 @@ import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import {
 	firstCustomMessagePreview,
+	isGuidedGoalKickoff,
 	isSilentAbortMessage,
 	parseHandoffMessage,
 } from "../../lib/custom-messages";
@@ -2029,15 +2030,6 @@ export function BranchSummaryCard({ entry }: { entry: JsonRecord }) {
 	);
 }
 
-/** Core 的 guided_goal 以合成指令开启访谈，首个文本块以命令名开头。 */
-export function isGuidedGoalKickoff(message: JsonRecord): boolean {
-	return (
-		message.role === "developer" &&
-		message.synthetic === true &&
-		textOfContent(message.content).startsWith("`/guided-goal`:")
-	);
-}
-
 export function MessageView({
 	message,
 	entryId,
@@ -2145,22 +2137,14 @@ export function MessageView({
 			);
 		}
 		case "developer":
-			if (isGuidedGoalKickoff(message)) {
-				return (
-					<SummaryCard
-						icon="compass"
-						label={t("goal.guided")}
-						summary={textOfContent(message.content)}
-					/>
-				);
-			}
-			return (
+			// 其它 developer 消息是发给模型的控制指令，不显示（见 `isHiddenMessage`）
+			return isGuidedGoalKickoff(message) ? (
 				<SummaryCard
-					icon="info"
-					label={t("transcript.developer")}
+					icon="compass"
+					label={t("goal.guided")}
 					summary={textOfContent(message.content)}
 				/>
-			);
+			) : null;
 		default:
 			return null;
 	}

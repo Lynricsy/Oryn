@@ -1441,6 +1441,130 @@
 	flex: none;
 }
 
+/* 搜索中：头部读数的文字上走一道微光 */
+.tv-ws-live {
+	background:
+		linear-gradient(
+			90deg,
+			var(--tv-faint) 0%,
+			var(--tv-faint) 40%,
+			var(--tv-fg) 50%,
+			var(--tv-faint) 60%,
+			var(--tv-faint) 100%
+		)
+		0 0 / 250% 100%;
+	background-clip: text;
+	color: transparent;
+	animation: tv-ws-glint 2.2s linear infinite;
+}
+
+@keyframes tv-ws-glint {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: 0% 0;
+	}
+}
+
+/* 搜索中的展开体：骨架行，形状同结果列表 */
+.tv-ws-pending {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.tv-ws-skel {
+	display: flex;
+	gap: 10px;
+}
+
+.tv-ws-skel-mark,
+.tv-ws-skel-lines > i {
+	position: relative;
+	overflow: hidden;
+	border-radius: var(--r-xs, 4px);
+	background: var(--tv-raised);
+}
+
+.tv-ws-skel-mark {
+	flex: none;
+	width: 18px;
+	height: 18px;
+}
+
+.tv-ws-skel-lines {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex: 1;
+	min-width: 0;
+	padding-top: 2px;
+}
+
+.tv-ws-skel-lines > i {
+	height: 8px;
+}
+
+.tv-ws-skel-lines > i:nth-child(1) {
+	width: 34%;
+}
+
+.tv-ws-skel-lines > i:nth-child(2) {
+	width: 72%;
+	height: 10px;
+}
+
+.tv-ws-skel-lines > i:nth-child(3) {
+	width: 88%;
+}
+
+.tv-ws-skel:nth-child(2) .tv-ws-skel-lines > i:nth-child(2) {
+	width: 58%;
+}
+
+.tv-ws-skel:nth-child(3) .tv-ws-skel-lines > i:nth-child(3) {
+	width: 64%;
+}
+
+/* 每行错开 120ms，微光自上而下扫过 */
+.tv-ws-skel-mark::after,
+.tv-ws-skel-lines > i::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(
+		100deg,
+		transparent 30%,
+		color-mix(in oklab, var(--tv-fg) 7%, transparent) 50%,
+		transparent 70%
+	);
+	transform: translateX(-100%);
+	animation: tv-gi-shimmer 1.6s ease-in-out infinite;
+}
+
+.tv-ws-skel:nth-child(2) :is(.tv-ws-skel-mark, .tv-ws-skel-lines > i)::after {
+	animation-delay: 120ms;
+}
+
+.tv-ws-skel:nth-child(3) :is(.tv-ws-skel-mark, .tv-ws-skel-lines > i)::after {
+	animation-delay: 240ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tv-ws-live {
+		animation: none;
+		background: none;
+		color: var(--tv-faint);
+	}
+
+	.tv-ws-skel-mark::after,
+	.tv-ws-skel-lines > i::after {
+		animation: none;
+		display: none;
+	}
+}
+
 /* 输入：一个搜索框 */
 .tv-ws-query {
 	display: flex;
@@ -1493,25 +1617,171 @@
 }
 
 .tv-ws-label {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
 	font-family: var(--tv-sans);
 	font-size: 11px;
 	font-weight: 600;
 	color: var(--tv-faint);
 }
 
-/* 来源卡片网格：窄时一列，宽时两三列 */
+.tv-ws-label-n {
+	font-weight: 500;
+	color: var(--tv-ghost);
+	font-variant-numeric: tabular-nums;
+}
+
+/* 结果列表（无答案的提供方）：搜索结果页式，一条一块，悬停整块浅底 */
+.tv-ws-rows {
+	display: flex;
+	flex-direction: column;
+	/* 悬停底色外扩到行距里，文字仍与上下段左缘对齐 */
+	margin: -6px -8px;
+}
+
+.tv-ws-row {
+	display: flex;
+	gap: 10px;
+	min-width: 0;
+	padding: 7px 8px;
+	border-radius: var(--r-sm, 6px);
+	font-family: var(--tv-sans);
+	color: var(--tv-fg);
+	text-decoration: none;
+	transition: background-color 120ms var(--ease, ease);
+}
+
+a.tv-ws-row:hover {
+	background: var(--tv-hover);
+}
+
+a.tv-ws-row:focus-visible,
+.tv-ws-more:focus-visible {
+	outline: 2px solid var(--tv-ring);
+	outline-offset: -2px;
+}
+
+.tv-ws-row-main {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1;
+	min-width: 0;
+	/* 首行 18px 行高与左侧 18px 站点标记对齐 */
+	margin-top: -1px;
+}
+
+/* 主机 › 路径（单行省略）+ 作者与时效（不省略，靠右） */
+.tv-ws-row-where {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+	font-size: 11.5px;
+	line-height: 18px;
+}
+
+.tv-ws-row-url {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--tv-faint);
+}
+
+.tv-ws-row-host {
+	color: var(--tv-muted);
+}
+
+.tv-ws-row-facts {
+	flex: none;
+	color: var(--tv-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.tv-ws-row-title,
+.tv-ws-row-snippet {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+
+.tv-ws-row-title {
+	-webkit-line-clamp: 1;
+	font-size: 13.5px;
+	font-weight: 560;
+	line-height: 1.45;
+	color: color-mix(in oklab, var(--tv-accent) 72%, var(--tv-fg));
+}
+
+a.tv-ws-row:hover .tv-ws-row-title {
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 2px;
+}
+
+.tv-ws-row-snippet {
+	-webkit-line-clamp: 2;
+	font-size: 12.5px;
+	line-height: 1.55;
+	color: var(--tv-muted);
+}
+
+/* 摘要里命中的查询词：正文色加粗，不另起底色 */
+.tv-ws-hit {
+	font-weight: 600;
+	color: var(--tv-fg);
+}
+
+/* 「还有 N 条」：列表下一行小字按钮，箭头展开后翻转 */
+.tv-ws-more {
+	display: inline-flex;
+	align-items: center;
+	align-self: flex-start;
+	gap: 4px;
+	min-height: 24px;
+	padding: 0 8px;
+	margin-left: -8px;
+	border-radius: var(--r-xs, 4px);
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	color: var(--tv-muted);
+	transition: background-color 120ms var(--ease, ease);
+}
+
+.tv-ws-more:hover {
+	background: var(--tv-hover);
+	color: var(--tv-fg);
+}
+
+.tv-ws-more-chev {
+	transition: transform 160ms var(--ease, ease);
+}
+
+[aria-expanded="true"] > .tv-ws-more-chev {
+	transform: rotate(180deg);
+}
+
+.tv-ws-rows + .tv-ws-more {
+	margin-top: 6px;
+}
+
+/* 答案下的来源卡片网格：窄时一列，宽时三四列，卡片紧凑（站点 + 两行标题） */
 .tv-ws-sources {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 	gap: 6px;
 }
 
 .tv-ws-src {
 	display: flex;
 	flex-direction: column;
-	gap: 3px;
+	gap: 4px;
 	min-width: 0;
-	padding: 8px 10px;
+	padding: 7px 9px 8px;
 	border-radius: var(--r-sm, 6px);
 	background: var(--tv-panel);
 	box-shadow: inset 0 0 0 1px var(--tv-border);
@@ -1570,21 +1840,14 @@ a.tv-ws-cite:focus-visible {
 
 .tv-ws-src-title {
 	-webkit-line-clamp: 2;
-	font-size: 12.5px;
-	font-weight: 560;
+	font-size: 12px;
+	font-weight: 520;
 	line-height: 1.4;
 }
 
 a.tv-ws-src:hover .tv-ws-src-title {
 	text-decoration: underline;
 	text-underline-offset: 2px;
-}
-
-.tv-ws-src-snippet {
-	-webkit-line-clamp: 2;
-	font-size: 11.5px;
-	line-height: 1.45;
-	color: var(--tv-muted);
 }
 
 /* 引用：标题 + 被引原文 */
@@ -1984,21 +2247,60 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	border-radius: 0;
 }
 
-/* 站点标记：主机名首字母方块 */
+/* 站点标记：主机名首字母方块。色相取主机名散列（`--tv-site-h`），底色与字色同一色相、低彩度，
+   与卡片底色、正文色混合，深浅主题都不抢正文 */
 .tv-site {
+	position: relative;
 	display: inline-grid;
 	place-items: center;
 	flex: none;
+	overflow: hidden;
 	width: 18px;
 	height: 18px;
 	border-radius: var(--r-xs, 4px);
-	background: var(--tv-raised);
-	box-shadow: inset 0 0 0 1px var(--tv-border);
+	background: color-mix(
+		in oklab,
+		oklch(0.65 0.09 var(--tv-site-h, 0)) 16%,
+		var(--tv-raised)
+	);
+	box-shadow: inset 0 0 0 1px
+		color-mix(
+			in oklab,
+			oklch(0.65 0.09 var(--tv-site-h, 0)) 22%,
+			var(--tv-border)
+		);
 	font-family: var(--tv-sans);
 	font-size: 10.5px;
 	font-weight: 650;
 	line-height: 1;
-	color: var(--tv-muted);
+	color: color-mix(
+		in oklab,
+		oklch(0.6 0.11 var(--tv-site-h, 0)) 55%,
+		var(--tv-fg)
+	);
+}
+
+/* 网站图标叠在首字母上：加载完成才淡入（之前、失败时都是首字母）。载入后底色换成浅色小圆角块
+   （浅色主题取面板色，深色主题见 index.css 深色块里的 --tv-site-icon-*），透明背景的深色图标在两种主题里都看得清 */
+.tv-site-icon {
+	position: absolute;
+	inset: 0;
+	margin: auto;
+	width: var(--tv-site-icon-size, 75%);
+	height: var(--tv-site-icon-size, 75%);
+	object-fit: contain;
+	opacity: 0;
+	transition: opacity 160ms var(--ease, ease);
+}
+
+.tv-site[data-icon] {
+	background: var(--tv-site-icon-bg, var(--tv-panel));
+	box-shadow: var(--tv-site-icon-ring, inset 0 0 0 1px var(--tv-border));
+	color: transparent;
+}
+
+.tv-site[data-icon] > .tv-site-icon {
+	opacity: 1;
 }
 
 /* web_search 头部读数里的小号站点标记（须排在基础规则之后） */

@@ -142,7 +142,7 @@ function Input({ args }: ToolRenderProps): ReactNode {
 	if (url === null) return <InvalidArg what="url" />;
 	return (
 		<div className="tv-addr">
-			<SiteMark host={hostOf(url) || url} />
+			<SiteMark url={url} label={hostOf(url) || url} />
 			<UrlText url={url} />
 			{method && method !== "GET" && (
 				<span className="tv-addr-opt">{method}</span>

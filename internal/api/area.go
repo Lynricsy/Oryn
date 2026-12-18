@@ -35,6 +35,8 @@ type area struct {
 	Library *LibraryDeps
 	// Search 是对话内容全文搜索（search.go）；nil 时回 501。
 	Search *SearchDeps
+	// Favicon 是转录站点标记的网站图标代取（favicon.go）；nil 时回 501。
+	Favicon *FaviconDeps
 	// GitHub 是 M14 的 GitHub 集成（github.go）；nil 时回 501。
 	GitHub *GitHubDeps
 	// Artifacts 是 M14 的 Artifacts（artifacts.go）；nil 时回 501。

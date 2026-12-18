@@ -38,6 +38,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/coordhost"
 	"github.com/Lynricsy/Oryn/internal/desktop"
+	"github.com/Lynricsy/Oryn/internal/favicon"
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/geoip"
 	"github.com/Lynricsy/Oryn/internal/github"
@@ -995,6 +996,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Stats = &api.StatsDeps{Service: s.Stats}
 	s.API.Ops = &api.OpsDeps{Conf: s.Ops}
 	s.API.Search = &api.SearchDeps{Service: search.New(s.Store)}
+	s.API.Favicon = &api.FaviconDeps{Service: favicon.New()}
 	s.API.GitHub = &api.GitHubDeps{Service: s.GitHub}
 	s.API.Memory = &api.MemoryDeps{Service: s.Memory}
 	s.API.OwnerMemory = &api.OwnerMemoryDeps{Service: s.OwnerMemory}
