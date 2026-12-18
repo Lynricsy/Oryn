@@ -21,6 +21,8 @@ export interface EmbedEnv {
 	cwd?: string;
 	/** 只读（匿名分享页）：快照媒体照常，活读与控制面对象只显示文字，不发请求 */
 	readOnly: boolean;
+	/** 主线发言没有可供活读的文件系统。 */
+	snapshotOnly?: boolean;
 	/** 该条目的快照（`Entry.embeds`） */
 	snapshots: readonly EntryEmbed[];
 	/** 该条目之前用户消息里的原子 */

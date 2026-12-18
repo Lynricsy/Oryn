@@ -1,8 +1,11 @@
 package threads
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -124,6 +127,54 @@ func TestIngestEntryEmbeds(t *testing.T) {
 	orbs, err := f.st.Q.ListBlobRefOrbs(f.ctx, shaOf('b'))
 	require.NoError(t, err)
 	assert.Empty(t, orbs, "丢弃的 embeds 不登记")
+}
+
+func TestMainSpeechLibrarySnapshots(t *testing.T) {
+	f := newFixture(t, Config{})
+	sink := &embedSink{}
+	f.s.SetSink(sink)
+	orb := f.orb("ready")
+	th := f.coordThread(orb, KindAssistant, StateIdle)
+	th.main = true
+	lib := &fakeLibrary{sources: map[string]LibrarySource{}}
+	f.s.SetLibrary(lib)
+	dir := t.TempDir()
+	var want []apigen.EntryEmbed
+	for _, test := range []struct{ name, mime string }{
+		{"图 #1.png", "image/png"}, {"clip.mp4", "video/mp4"}, {"song.mp3", "audio/mpeg"},
+		{"out.zip", "application/octet-stream"}, {"hidden.txt", ""},
+	} {
+		p := filepath.Join(dir, test.name)
+		require.NoError(t, os.WriteFile(p, []byte(test.name), 0o600))
+		target := "~/library/shared/afl_1/" + test.name
+		src := LibrarySource{Path: p, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(test.name))), Size: int64(len(test.name))}
+		lib.sources[target] = src
+		if test.mime != "" {
+			want = append(want, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: test.mime})
+		}
+	}
+	line := `{"type":"message","id":"a","message":{"role":"assistant","content":[
+		{"type":"toolCall","name":"other","arguments":{"text":"[隐藏](~/library/shared/afl_1/hidden.txt)"}},
+		{"type":"toolCall","name":"tell_owner","arguments":{"text":"![图](<~/library/shared/afl_1/图 #1.png>) ![视频](~/library/shared/afl_1/clip.mp4)"}},
+		{"type":"toolCall","name":"tell_owner","arguments":{"text":"![音频](~/library/shared/afl_1/song.mp3) [下载](~/library/shared/afl_1/out.zip) [重复](~/library/shared/afl_1/out.zip)\n\n~~~\n[示例](~/library/shared/afl_1/hidden.txt)\n~~~"}}
+	]}}`
+	f.appendEmbeds(th, orb, 0, nil, line)
+	assert.ElementsMatch(t, want, sink.take()["a"].Embeds)
+	require.NoError(t, os.RemoveAll(dir))
+	page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 1)
+	require.ElementsMatch(t, want, page.Entries[0].Embeds)
+	for _, e := range want {
+		_, p, err := f.s.Blob(f.ctx, e.Sha256)
+		require.NoError(t, err)
+		data, err := os.ReadFile(p)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Base(e.Target), string(data))
+	}
+	work := f.thread(orb, StateIdle)
+	f.appendEmbeds(work, orb, 0, nil, line)
+	assert.Empty(t, sink.take()["a"].Embeds)
 }
 
 // 第一次快照为准：reset 重发（内容相同或改写）与带新 embeds 的重发都不覆盖；旧 orbd 入库过、没有快照的条目在重发时补上。

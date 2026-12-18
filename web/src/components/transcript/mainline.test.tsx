@@ -681,6 +681,70 @@ describe("Transcript：主线模式", () => {
 
 	const folds = () => screen.getAllByTestId("mainline-fold");
 
+	it("主线多次发言按原条目取快照，媒体内嵌、文件卡与句中引用下载原文件", () => {
+		const targets = ["图 #1.png", "clip.mp4", "song.mp3", "资料.zip"].map(
+			(name) => `~/library/shared/afl_1/${name}`,
+		);
+		const embeds = targets.map((target, i) => ({
+			target,
+			sha256: String(i).repeat(64),
+			size: 1024,
+			mime:
+				["image/png", "video/mp4", "audio/mpeg"][i] ??
+				"application/octet-stream",
+		}));
+		const store = getThreadStore("T-main");
+		const prev = store.getState().entries;
+		store.setState({
+			entries: [
+				{
+					seq: 2,
+					file: "s.jsonl",
+					entryId: "E2",
+					type: "message",
+					payload: {},
+					embeds,
+				},
+			],
+		});
+		try {
+			const { container } = mount(
+				true,
+				[
+					at(200, userText(1, "发给我")),
+					at(
+						201,
+						reply(2, "", [
+							say(`![截图](<${targets[0]}>)\n\n![录像](${targets[1]})`),
+							say(
+								`![音频](${targets[2]})\n\n取回 [压缩包](${targets[3]})。\n\n[下载](${targets[3]})`,
+							),
+						]),
+					),
+				],
+				{ items: [], speechSince: 0 },
+			);
+			for (const [i, tag] of ["img[alt='截图']", "video", "audio"].entries()) {
+				expect(container.querySelector(tag)).toHaveAttribute(
+					"src",
+					`/api/v1/blobs/${String(i).repeat(64)}`,
+				);
+			}
+			fireEvent.error(screen.getByLabelText("录像"));
+			expect(screen.getByRole("link", { name: "下载" })).toHaveAttribute(
+				"download",
+				"clip.mp4",
+			);
+			for (const name of [/压缩包/, /资料\.zip/]) {
+				const link = screen.getByRole("link", { name });
+				expect(link).toHaveAttribute("href", `/api/v1/blobs/${"3".repeat(64)}`);
+				expect(link).toHaveAttribute("download", "资料.zip");
+			}
+		} finally {
+			act(() => store.setState({ entries: prev }));
+		}
+	});
+
 	it("两种折叠各一行：幕后（描述来料）与沉默（带理由）；展开后原样显示被收起的内容", () => {
 		mount();
 		expect(folds().map((f) => f.dataset.fold)).toEqual(["auto", "silent"]);

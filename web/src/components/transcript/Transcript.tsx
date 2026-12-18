@@ -302,6 +302,7 @@ function ItemView({
 				<MemoMessageView
 					message={item.message}
 					entryId={item.entryId}
+					embedEntryId={item.embedEntryId}
 					live={item.live}
 					endedBlocks={item.endedBlocks}
 					turn={turn}

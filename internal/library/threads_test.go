@@ -20,6 +20,36 @@ func TestSandboxPath(t *testing.T) {
 	assert.Equal(t, "~/library/shared/afl_1/a b.txt", SandboxPath(f))
 }
 
+func TestSnapshotSourceRequiresVisibleBoundLibraryPath(t *testing.T) {
+	s, st, _, _ := newSvc(t)
+	ctx := t.Context()
+	tid, other := ids.Thread(), ids.Thread()
+	mkThread(t, st, tid)
+	mkThread(t, st, other)
+	f, err := s.Put(ctx, PutParams{Name: "交付 1.zip", ThreadID: tid, Source: SourceAssistant, R: strings.NewReader("archive")})
+	require.NoError(t, err)
+	tf := ThreadFiles{S: s}
+	p := SandboxPath(f)
+	src, err := tf.SnapshotSource(ctx, tid, p)
+	require.NoError(t, err)
+	assert.Equal(t, s.path(f.ID), src.Path)
+	assert.Equal(t, f.Sha256, src.SHA256)
+	_, err = tf.SnapshotSource(ctx, other, p)
+	require.ErrorIs(t, err, ErrForbidden)
+	for _, invalid := range []string{p + ".png", strings.Replace(p, tid, other, 1), "~/library/shared/" + f.ID + "/" + f.Name} {
+		_, err = tf.SnapshotSource(ctx, tid, invalid)
+		require.Error(t, err, invalid)
+	}
+	require.NoError(t, s.SetScope(ctx, f.ID, ScopeShared))
+	f.Scope = ScopeShared
+	_, err = tf.SnapshotSource(ctx, other, SandboxPath(f))
+	require.NoError(t, err)
+	upload, err := s.Upload(ctx, "draft.txt", tid, strings.NewReader("draft"))
+	require.NoError(t, err)
+	_, err = tf.SnapshotSource(ctx, tid, SandboxPath(upload))
+	require.ErrorIs(t, err, ErrForbidden)
+}
+
 // ThreadFiles 在调用方的事务里绑定，按顺序返回沙箱路径；业务错误转成 *threads.Error，出错时全部不绑定。
 func TestThreadFilesBindTx(t *testing.T) {
 	s, st, _, _ := newSvc(t)
