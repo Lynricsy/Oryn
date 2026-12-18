@@ -1521,23 +1521,29 @@ export const Composer = memo(function Composer({
 					{t("slash.attachmentsKept", { name: keptFor })}
 				</p>
 			)}
-			<div className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4">
-				<ContextReadout threadId={threadId} />
-				{!coordinator && <ModeStatus threadId={threadId} />}
-				<span className="flex-1" />
-				{predicted.cycle && (
-					<span
-						role="status"
-						className="shrink-0 tabular-nums"
-						title={t("composer.predictionCycle")}
-					>
-						<span aria-hidden>⇥ </span>
-						{predicted.cycle.index + 1}/{predicted.cycle.total}
-						<span className="sr-only"> {t("composer.predictionCycle")}</span>
-					</span>
-				)}
-				<SessionReadout threadId={threadId} />
-			</div>
+			{/* 主线是聊天：不摆上下文、成本、速度这些技术读数，页脚只在轮换预测时出现 */}
+			{(!mainline || predicted.cycle) && (
+				<div
+					data-testid="composer-footer"
+					className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"
+				>
+					{!mainline && <ContextReadout threadId={threadId} />}
+					{!coordinator && <ModeStatus threadId={threadId} />}
+					<span className="flex-1" />
+					{predicted.cycle && (
+						<span
+							role="status"
+							className="shrink-0 tabular-nums"
+							title={t("composer.predictionCycle")}
+						>
+							<span aria-hidden>⇥ </span>
+							{predicted.cycle.index + 1}/{predicted.cycle.total}
+							<span className="sr-only"> {t("composer.predictionCycle")}</span>
+						</span>
+					)}
+					{!mainline && <SessionReadout threadId={threadId} />}
+				</div>
+			)}
 		</div>
 	);
 });
