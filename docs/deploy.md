@@ -1270,7 +1270,7 @@ M14 用的是 GitHub App：设置页按 manifest 创建 App，安装到账号或
 
 ## 14. Hindsight 记忆服务（M16）
 
-Oryn 的 agent 记忆存放在一个单独部署的 [Hindsight](https://github.com/vectorize-io/hindsight)（MIT）服务里，版本固定为 1.2.x，镜像是 slim 版，不带本地模型。所有项目共用一个 bank `oryn`，靠 `project:<项目 ID>` 标签相互隔离；全局记忆打 `oryn:global` 标签，只有主人在管理页批准的候选才能写入。orb 与 runner 里的 omp 经各自的本机常驻出站通道只连 orynd 的记忆网关 `/memory/`，网关替它们填写项目标签（runner 按线程所属项目区分），并注入 Hindsight 的 API key。Hindsight 调用模型、嵌入和重排时，也经 orynd 的中转 `<public_url>/memory-relay/v1/`，由 orynd 换上真实的模型与密钥。所以 Hindsight 的 `.env` 里没有任何 provider 密钥，orb 与 runner 里也看不到 Hindsight 的 key。
+Oryn 的 agent 记忆存放在一个单独部署的 [Hindsight](https://github.com/vectorize-io/hindsight)（MIT）服务里，版本固定为 1.3.x，镜像是 slim 版，不带本地模型。所有项目共用一个 bank `oryn`，靠 `project:<项目 ID>` 标签相互隔离；全局记忆打 `oryn:global` 标签，只有主人在管理页批准的候选才能写入。orb 与 runner 里的 omp 经各自的本机常驻出站通道只连 orynd 的记忆网关 `/memory/`，网关替它们填写项目标签（runner 按线程所属项目区分），并注入 Hindsight 的 API key。Hindsight 调用模型、嵌入和重排时，也经 orynd 的中转 `<public_url>/memory-relay/v1/`，由 orynd 换上真实的模型与密钥。所以 Hindsight 的 `.env` 里没有任何 provider 密钥，orb 与 runner 里也看不到 Hindsight 的 key。
 
 ### 部署
 
@@ -1294,6 +1294,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言固定为简体中文。
 - `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转按请求换真实模型，显式缓存对象无法跨请求复用，开着只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
 - `.env` 固定写 `HINDSIGHT_API_REFLECT_LLM_TIMEOUT=120`。Hindsight 默认给 reflect 的单次 LLM 调用只有 30s，主人记忆的主题整理带四五万 token 上下文，收尾调用常超过 30s，重试四次后被 300s 的整体时限截断，整理以 `Reflect operation timed out` 失败。旧 `.env` 没有这一行时同样手动补上并重启 `api`。
+- `.env` 固定写 `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS=384000`（记忆所用 DeepSeek V4.1 Flash 的最大输出）。不写时 Hindsight 给 reflect 循环每一轮的输出只留 1024 token，推理模型的思考也算在里面，约一成调用在写出工具调用之前就被截断（`OutputTooLongError`），心智模型随之暂停自动刷新。1.2.1 会把这个值再压回 1024，所以 Hindsight 至少要 1.2.2。中转经 Core 网关时再按所选模型自己的输出上限截断，换成上限更小的模型也不会被拒绝。旧 `.env` 没有这一行时手动补上并重启 `api`；因此暂停的心智模型要在重启后手动刷新一次（`POST /v1/default/banks/<bank>/mental-models/<id>/refresh`）才会恢复自动刷新。
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 
@@ -1311,10 +1312,11 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 
 ### 升级
 
-compose 里的镜像按 digest 固定。Oryn 只对一个小版本（当前是 1.2）做过测试：Hindsight 报告的版本不在这个小版本内时，管理页状态会显示「版本警告」。
+compose 里的镜像按 digest 固定。Oryn 只对一个小版本（当前是 1.3）做过测试：Hindsight 报告的版本不在这个小版本内时，管理页状态会显示「版本警告」。
 
-- **补丁升级**（1.2.x → 1.2.y）：先备份，把 `compose.yaml` 里 api 镜像的 digest 换成新补丁的 digest，然后 `docker compose -f deploy/hindsight/compose.yaml pull api && docker compose -f deploy/hindsight/compose.yaml up -d api`。数据库迁移在启动时自动执行；管理页状态回到「正常」即完成。
-- **小版本升级**（1.2 → 1.3），要等 Oryn 把测试过的小版本更新后再做，逐项检查：
+- **补丁升级**（1.3.x → 1.3.y）：先备份，把 `compose.yaml` 里 api 镜像的 digest 换成新补丁的 digest，然后 `docker compose -f deploy/hindsight/compose.yaml pull api && docker compose -f deploy/hindsight/compose.yaml up -d api`。数据库迁移在启动时自动执行；管理页状态回到「正常」即完成。
+- **从 1.2 升到 1.3**：`.env` 的键全部沿用，启动时自动执行 6 个迁移（新增知识库相关表、consolidation 失败计数，取消没有任务的待办 consolidation），Oryn 用到的 HTTP 接口不变。按下面的小版本升级步骤做，并在 `.env` 里补上 `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS=384000`（见上文）。
+- **小版本升级**（如 1.3 → 1.4），要等 Oryn 把测试过的小版本更新后再做，逐项检查：
   1. 读新版本的 release notes，重点看环境变量的改名或删除（与 `.env` 的键对照）、HTTP API（`/v1/default/banks/{bank}/memories`、`documents`、`mental-models`、`reflect`）的变化，以及标签过滤的语义；
   2. 先备份；
   3. 升级 Postgres 镜像之前，确认 pgroonga 与 pgvector 的版本仍然兼容；

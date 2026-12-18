@@ -4,7 +4,7 @@
 #   1. 在 Oryn 管理页「更多 -> Agent -> 记忆」生成 .env，保存为本目录下的 .env（两个密钥只显示这一次）；
 #   2. docker compose -f deploy/hindsight/compose.yaml up -d
 #
-# 基于官方配方 docker/docker-compose/pgroonga（v1.2.1），区别：
+# 基于官方配方 docker/docker-compose/pgroonga（v1.3.2），区别：
 #   - 只用 API 镜像（slim，不带本地模型；模型、嵌入、重排全部经 orynd 中转），不起 Control Plane UI；
 #   - API 默认只发布在 127.0.0.1，Postgres 不发布端口；
 #   - 镜像按 digest 固定，升级流程见 deploy.md。
@@ -46,7 +46,7 @@ services:
     networks: [hindsight]
 
   api:
-    image: ghcr.io/vectorize-io/hindsight-api:1.2-slim@sha256:084af5a6522d67f5905f7992cdb3d910d778496e5dd2566caec7cf82ed2e7d8c
+    image: ghcr.io/vectorize-io/hindsight-api:1.3-slim@sha256:751b0d2a75648dce4ea8911c4352c791fcf20728490bdee956c19149a1c2e862
     # 官方 start 脚本关停时最多等 60s 让 worker 收尾，这里多留余量。
     stop_grace_period: 75s
     restart: unless-stopped
