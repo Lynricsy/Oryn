@@ -16,7 +16,9 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box } from "../api/box-queries";
 import type { Orb, Provider } from "../api/client";
+import type { Runner } from "../api/queries";
 import i18n from "../i18n";
+import { type DesktopHost, host, type LocalAgentInfo } from "../lib/host";
 import { resetComposerDrafts } from "../state/composer-drafts";
 import { resetComposerSync } from "../state/composer-sync";
 import { resetThreadStores } from "../state/stores";
@@ -116,13 +118,17 @@ const BOXES: Box[] = [
 	box({ id: "box_2", name: "lab", desired: "stopped", state: "stopped" }),
 ];
 
+// 测试里替换桌面壳：host.desktop 在类型上只读
+const desktopHost = host as { desktop: DesktopHost | null };
 let posts: { path: string; body: unknown }[];
+let runners: Runner[];
 let boxesReply: () => Promise<Response>;
 let threadReply: () => Response;
 let defaultTarget: "assistant" | null;
 
 beforeEach(() => {
 	posts = [];
+	runners = [];
 	defaultTarget = null;
 	boxesReply = async () => Response.json({ boxes: [] });
 	threadReply = () =>
@@ -166,6 +172,13 @@ beforeEach(() => {
 				return Response.json({ projects: [] });
 			if (url.pathname === "/api/v1/orbs") return Response.json({ orbs: ORBS });
 			if (url.pathname === "/api/v1/boxes") return boxesReply();
+			if (url.pathname === "/api/v1/runners") return Response.json({ runners });
+			if (url.pathname === "/api/v1/me")
+				return Response.json({
+					displayName: "me",
+					createdAt: 1,
+					auth: { kind: "web", deviceId: "dev_local" },
+				});
 			if (url.pathname === "/api/v1/settings/composer" && defaultTarget)
 				return Response.json({ defaultTarget });
 			return Response.json({ code: "not_found", message: "" }, { status: 404 });
@@ -174,6 +187,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	desktopHost.desktop = null;
 	vi.unstubAllGlobals();
 	resetThreadStores();
 	resetComposerSync();
@@ -276,6 +290,59 @@ it("运行中的 orb 不可选、编号不出现；只有声明 docker 的类型
 		.map((b) => b.textContent ?? "");
 	expect(types.filter((s) => s.includes("Docker"))).toHaveLength(1);
 	expect(types.find((s) => s.includes("medium-docker"))).toContain("Docker");
+});
+
+describe("这台电脑", () => {
+	it("单列一组、没有 Runners 标题；选中目录后胶囊只显示目录，请求带本机 runner", async () => {
+		runners = [
+			{
+				id: "prov_me",
+				name: "my-desktop",
+				deviceId: "dev_local",
+				online: true,
+				orbId: "orb_prov_me",
+				os: "windows",
+				dirs: [],
+				features: ["fs", "any-dir"],
+				createdAt: 1,
+			},
+		];
+		const info: LocalAgentInfo = { enabled: true, state: "running" };
+		desktopHost.desktop = {
+			info: vi.fn(),
+			setSettings: vi.fn(),
+			checkUpdate: vi.fn(),
+			installUpdate: vi.fn(),
+			changeServer: vi.fn(),
+			localAgent: {
+				info: vi.fn(async () => info),
+				setEnabled: vi.fn(async () => info),
+				pickFolder: vi.fn(async () => ({ path: "D:/proj", git: false })),
+			},
+		};
+		renderHome();
+		fireEvent.click(
+			await screen.findByRole("button", { name: "local · medium" }),
+		);
+		fireEvent.click(await screen.findByText(i18n.t("runner.chooseFolder")));
+		const pill = await screen.findByRole("button", { name: "D:/proj" });
+		expect(pill).toHaveTextContent(/^proj$/);
+		expect(pill.getAttribute("aria-label")).not.toContain(
+			i18n.t("runner.thisComputer"),
+		);
+		// 只有本机 runner：它在「这台电脑」组里，不另列「Runners」标题，也不作为普通 runner 行出现
+		const body = screen.getByTestId("executor-options-body");
+		expect(
+			within(body).getByText(i18n.t("runner.thisComputer")),
+		).toBeInTheDocument();
+		expect(within(body).queryByText(i18n.t("runner.group"))).toBeNull();
+		expect(within(body).queryByText("my-desktop")).toBeNull();
+		await send("跑一下测试");
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).toMatchObject({
+			executor: { kind: "runner", runnerId: "prov_me", dir: "D:/proj" },
+		});
+	});
 });
 
 describe("Boxes 执行位置（M23）", () => {

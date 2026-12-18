@@ -123,6 +123,7 @@ describe("这台电脑", () => {
 		expect(onPick.mock.calls[0]?.[0]).toMatchObject({
 			runnerId: "prov_me",
 			runnerName: "这台电脑",
+			local: true,
 			dir: { path: "D:/proj", name: "proj", git: true },
 			mode: "current",
 		});
@@ -193,10 +194,9 @@ describe("any-dir runner", () => {
 				mode: "current",
 			}),
 		);
-		// 选中的位置出现在列表里，下面是就地设置
-		expect(screen.getByTestId("runner-dir-config")).toHaveTextContent(
-			"c:/Users/a/proj",
-		);
+		// 选中的位置出现在列表里；当前目录模式没有就地设置
+		expect(screen.getByText("proj")).toBeInTheDocument();
+		expect(screen.queryByTestId("runner-dir-config")).toBeNull();
 	});
 
 	it("最近目录：列出这台 runner 上线程用过的目录，点击选中", async () => {
