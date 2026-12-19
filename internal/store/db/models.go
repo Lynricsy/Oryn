@@ -2095,6 +2095,7 @@ type Thread struct {
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 	BotID              *string `json:"botId"`
 	OriginBotID        *string `json:"originBotId"`
+	BotOnly            int64   `json:"botOnly"`
 }
 
 type ThreadBrowserRelayBinding struct {

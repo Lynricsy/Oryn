@@ -20389,6 +20389,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/BotId'
           description: M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略
+        botOnly:
+          type: boolean
+          readOnly: true
+          description: Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略
         workState:
           allOf:
             - $ref: '#/components/schemas/ThreadWorkState'

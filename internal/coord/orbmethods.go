@@ -380,6 +380,8 @@ func (s *Service) onThreadCreate(ctx context.Context, orbID string, params json.
 	if c.SpaceID != nil {
 		cp.SpaceID = *c.SpaceID
 	}
+	// Bot 线程派出的子线程同样只在 Bot 界面（它与调用方同样无项目、无 Space）
+	cp.BotOnly = c.BotOnly == 1 && cp.OriginBotID != "" && cp.ProjectID == "" && cp.SpaceID == ""
 	if p.Title != nil {
 		cp.Title = *p.Title
 	}

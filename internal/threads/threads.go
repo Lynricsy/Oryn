@@ -91,6 +91,9 @@ type CreateParams struct {
 	// OriginBotID 是派出这条线程的 Bot（M48，写 threads.origin_bot_id；主 Bot 为 bots.PrimaryID）；空 = 没有 Bot 来源
 	// （主人手动建的、Space 协调者派出的、不交给助手的自动来料）。注意与 bot_id 的 NULL = 主 Bot 相反。
 	OriginBotID string
+	// BotOnly 为真时新线程是 Bot 线程（threads.bot_only）：只在 OriginBotID 那个 Bot 的界面出现、不进线程侧栏，其余与普通
+	// 工作线程相同。只能用于有 Bot 来源、无项目、无 Space 的线程（项目与 Space 里的线程一律显示）。
+	BotOnly bool
 	// LinkedProjects / LinkedNames 是新 orb 上要挂载的关联仓库（M53；至多一个非 nil）：前者按项目 id（REST），后者按
 	// 挂载名（orb 内派线程）。nil = 取项目里 autoMount 的关联；指向空切片 = 不挂。只对新开 orb 的工作线程有效：
 	// Runner、box、挂到已有 orb 时给非空列表 → invalid；不可信线程给非空列表 → invalid，省略时不挂。
@@ -226,6 +229,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		if err := s.attach.Check(ctx, p.Attachments); err != nil {
 			return apigen.Thread{}, asThreadErr(err)
 		}
+	}
+	if p.BotOnly && (p.OriginBotID == "" || p.ProjectID != "" || p.SpaceID != "") {
+		return apigen.Thread{}, errf("invalid", "a bot-only thread needs an origin bot and no project or space")
 	}
 	if p.ProjectID != "" {
 		if _, err := s.st.Q.GetProject(ctx, p.ProjectID); err != nil {
@@ -392,6 +398,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	if p.OriginBotID != "" {
 		row.OriginBotID = &p.OriginBotID
+	}
+	if p.BotOnly {
+		row.BotOnly = new(int64(1))
 	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
@@ -1654,8 +1663,11 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		Cwd: row.Cwd,
 		// 按 subagent 配置启动的线程：fork 后沿用角色配置
 		AgentRole: row.AgentRole, AppendSystemPrompt: row.AppendSystemPrompt, AllowedTools: row.AllowedTools,
-		// M48：fork 继承源线程的 Bot 来源
+		// M48：fork 继承源线程的 Bot 来源；Bot 线程的 fork 仍是 Bot 线程
 		OriginBotID: row.OriginBotID,
+	}
+	if row.BotOnly == 1 {
+		child.BotOnly = new(int64(1))
 	}
 	// 源 orb 读一次（读不到时按普通 orb 处理）：runner 与 box 的线程只能共用 fork
 	o, oerr := s.st.Q.GetOrb(ctx, orbID)

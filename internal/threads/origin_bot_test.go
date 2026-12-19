@@ -57,6 +57,26 @@ func TestCreateOriginBot(t *testing.T) {
 	assert.Error(t, err, "origin_bot_id 引用 bots")
 }
 
+// Bot 线程只能是有 Bot 来源、无项目、无 Space 的线程；满足时写 bot_only 并在 Thread.botOnly 返回。
+func TestCreateBotOnly(t *testing.T) {
+	f := newFixture(t, Config{})
+	prj := f.project("p")
+	for name, p := range map[string]CreateParams{
+		"没有 Bot 来源": {Prompt: "go", BotOnly: true},
+		"在项目里":      {Prompt: "go", BotOnly: true, OriginBotID: "bot_primary", ProjectID: prj},
+	} {
+		_, err := f.s.Create(f.ctx, p)
+		assert.Error(t, err, name)
+	}
+	th, err := f.s.Create(f.ctx, CreateParams{Prompt: "go", BotOnly: true, OriginBotID: "bot_primary"})
+	require.NoError(t, err)
+	require.NotNil(t, th.BotOnly)
+	assert.True(t, *th.BotOnly)
+	row, err := f.st.Q.GetThread(f.ctx, th.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, row.BotOnly)
+}
+
 // M48：fork 继承源线程的 Bot 来源；源线程没有时子线程也没有。
 func TestForkInheritsOriginBot(t *testing.T) {
 	f := newFixture(t, Config{})
@@ -70,13 +90,20 @@ func TestForkInheritsOriginBot(t *testing.T) {
 		src.leaf = &leaf
 		src.mu.Unlock()
 		attach(src, fakeAgent(8), apigen.AgentStatusReady)
+		if origin != "" {
+			_, err := f.st.DB.ExecContext(f.ctx, `UPDATE threads SET bot_only = 1 WHERE id = ?`, src.id)
+			require.NoError(t, err)
+		}
 		child, err := f.s.Fork(f.ctx, src.id, nil, "copy")
 		require.NoError(t, err)
 		if origin == "" {
 			assert.Nil(t, f.m48Origin(child.ID))
 			assert.Nil(t, child.OriginBotID)
+			assert.Nil(t, child.BotOnly)
 			continue
 		}
+		require.NotNil(t, child.BotOnly, "Bot 线程的 fork 仍是 Bot 线程")
+		assert.True(t, *child.BotOnly)
 		require.NotNil(t, f.m48Origin(child.ID))
 		assert.Equal(t, origin, *f.m48Origin(child.ID))
 		require.NotNil(t, child.OriginBotID)

@@ -125,7 +125,7 @@ const createThread = `-- name: CreateThread :exec
 INSERT INTO threads (id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
                      forked_from_entry_id, session_dir, model, thinking_level, color, created_at, updated_at, short_code,
                      kind, space_id, schedule_id, schedule_run, cwd, worktree, main, hidden, research,
-                     agent_role, append_system_prompt, allowed_tools, untrusted, bot_id, origin_bot_id)
+                     agent_role, append_system_prompt, allowed_tools, untrusted, bot_id, origin_bot_id, bot_only)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
         ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
         ?17, ?18, ?19, ?20, ?21, ?22,
@@ -133,7 +133,7 @@ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
         ?25, ?26, ?27, ?28, ?29,
         COALESCE(CAST(?30 AS TEXT),
                  CASE WHEN ?17 = 'assistant' THEN (SELECT b.id FROM bots b WHERE b.is_primary = 1) END),
-        ?31)
+        ?31, COALESCE(CAST(?32 AS INTEGER), 0))
 `
 
 type CreateThreadParams struct {
@@ -168,6 +168,7 @@ type CreateThreadParams struct {
 	Untrusted          bool    `json:"untrusted"`
 	BotID              *string `json:"botId"`
 	OriginBotID        *string `json:"originBotId"`
+	BotOnly            *int64  `json:"botOnly"`
 }
 
 // Threads and labels.
@@ -177,6 +178,7 @@ type CreateThreadParams struct {
 // untrusted (M38): created from outside the owner's hands (access token, webhook, or a child of either).
 // bot_id (M44): the bot an assistant conversation belongs to; NULL for other kinds. An assistant conversation created
 // without one belongs to the primary bot (so threads_main still allows one main conversation per bot).
+// bot_only (0142): a bot's thread kept off the owner's thread sidebar (shown on the bot's page only).
 func (q *Queries) CreateThread(ctx context.Context, arg CreateThreadParams) error {
 	_, err := q.db.ExecContext(ctx, createThread,
 		arg.ID,
@@ -210,6 +212,7 @@ func (q *Queries) CreateThread(ctx context.Context, arg CreateThreadParams) erro
 		arg.Untrusted,
 		arg.BotID,
 		arg.OriginBotID,
+		arg.BotOnly,
 	)
 	return err
 }
@@ -247,7 +250,7 @@ func (q *Queries) DeleteThreadEntriesBatch(ctx context.Context, arg DeleteThread
 }
 
 const getResearchThread = `-- name: GetResearchThread :one
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads WHERE research = ?1
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads WHERE research = ?1
 `
 
 // The researcher conversation of a role (M26); no archived filter: the unique index has none either.
@@ -301,12 +304,13 @@ func (q *Queries) GetResearchThread(ctx context.Context, role *string) (Thread, 
 		&i.WorkspaceArchiveID,
 		&i.BotID,
 		&i.OriginBotID,
+		&i.BotOnly,
 	)
 	return i, err
 }
 
 const getSpareThread = `-- name: GetSpareThread :one
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads WHERE orb_id = ?1 AND hidden = 1 AND kind = 'assistant' AND archived_at IS NULL
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads WHERE orb_id = ?1 AND hidden = 1 AND kind = 'assistant' AND archived_at IS NULL
   AND research IS NULL
 ORDER BY created_at LIMIT 1
 `
@@ -362,12 +366,13 @@ func (q *Queries) GetSpareThread(ctx context.Context, orbID *string) (Thread, er
 		&i.WorkspaceArchiveID,
 		&i.BotID,
 		&i.OriginBotID,
+		&i.BotOnly,
 	)
 	return i, err
 }
 
 const getThread = `-- name: GetThread :one
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads WHERE id = ?1
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads WHERE id = ?1
 `
 
 func (q *Queries) GetThread(ctx context.Context, id string) (Thread, error) {
@@ -420,12 +425,13 @@ func (q *Queries) GetThread(ctx context.Context, id string) (Thread, error) {
 		&i.WorkspaceArchiveID,
 		&i.BotID,
 		&i.OriginBotID,
+		&i.BotOnly,
 	)
 	return i, err
 }
 
 const getThreadByShortCode = `-- name: GetThreadByShortCode :one
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads WHERE short_code = CAST(?1 AS TEXT)
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads WHERE short_code = CAST(?1 AS TEXT)
 `
 
 // Thread short code (last 12 hex of the id) in portal host names -> thread (M4).
@@ -479,6 +485,7 @@ func (q *Queries) GetThreadByShortCode(ctx context.Context, shortCode string) (T
 		&i.WorkspaceArchiveID,
 		&i.BotID,
 		&i.OriginBotID,
+		&i.BotOnly,
 	)
 	return i, err
 }
@@ -488,7 +495,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
-       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.hidden, t.workspace_archive_id,
        CAST(c.total AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t CROSS JOIN (
@@ -530,6 +537,7 @@ type GetThreadIndexRow struct {
 	Main               int64   `json:"main"`
 	BotID              *string `json:"botId"`
 	OriginBotID        *string `json:"originBotId"`
+	BotOnly            int64   `json:"botOnly"`
 	Hidden             int64   `json:"hidden"`
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 	ChildCount         int64   `json:"childCount"`
@@ -571,6 +579,7 @@ func (q *Queries) GetThreadIndex(ctx context.Context, id string) (GetThreadIndex
 		&i.Main,
 		&i.BotID,
 		&i.OriginBotID,
+		&i.BotOnly,
 		&i.Hidden,
 		&i.WorkspaceArchiveID,
 		&i.ChildCount,
@@ -651,7 +660,7 @@ func (q *Queries) ListDeletedOrbsWithThreads(ctx context.Context) ([]string, err
 }
 
 const listIntakeThreads = `-- name: ListIntakeThreads :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads
 WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0
 ORDER BY COALESCE(last_prompt_at, updated_at) DESC, id
 LIMIT 8
@@ -715,6 +724,7 @@ func (q *Queries) ListIntakeThreads(ctx context.Context) ([]Thread, error) {
 			&i.WorkspaceArchiveID,
 			&i.BotID,
 			&i.OriginBotID,
+			&i.BotOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -907,7 +917,7 @@ func (q *Queries) ListThreadLabels(ctx context.Context, threadID string) ([]stri
 }
 
 const listThreadPullCandidates = `-- name: ListThreadPullCandidates :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads
 WHERE kind = 'work' AND archived_at IS NULL AND hidden = 0 AND orb_id IS NOT NULL AND id <> CAST(?1 AS TEXT)
   AND cwd IS NULL AND orb_id NOT IN (SELECT o.id FROM orbs o WHERE o.kind = 'runner')
   AND (parent_thread_id = CAST(?1 AS TEXT) OR id = CAST(?2 AS TEXT)
@@ -1000,6 +1010,7 @@ func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPu
 			&i.WorkspaceArchiveID,
 			&i.BotID,
 			&i.OriginBotID,
+			&i.BotOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -1019,7 +1030,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
-       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.hidden, t.workspace_archive_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.hidden, t.workspace_archive_id,
        CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t LEFT JOIN (
@@ -1077,6 +1088,7 @@ type ListThreadSummariesRow struct {
 	Main               int64   `json:"main"`
 	BotID              *string `json:"botId"`
 	OriginBotID        *string `json:"originBotId"`
+	BotOnly            int64   `json:"botOnly"`
 	Hidden             int64   `json:"hidden"`
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 	ChildCount         int64   `json:"childCount"`
@@ -1134,6 +1146,7 @@ func (q *Queries) ListThreadSummaries(ctx context.Context, arg ListThreadSummari
 			&i.Main,
 			&i.BotID,
 			&i.OriginBotID,
+			&i.BotOnly,
 			&i.Hidden,
 			&i.WorkspaceArchiveID,
 			&i.ChildCount,
@@ -1196,7 +1209,7 @@ func (q *Queries) ListThreadTitlesByIDs(ctx context.Context, ids []string) ([]Li
 }
 
 const listThreads = `-- name: ListThreads :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads
 WHERE (CAST(?1 AS TEXT) IS NULL OR state = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) IS NULL OR project_id = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) IS NULL OR kind = CAST(?3 AS TEXT))
@@ -1280,6 +1293,7 @@ func (q *Queries) ListThreads(ctx context.Context, arg ListThreadsParams) ([]Thr
 			&i.WorkspaceArchiveID,
 			&i.BotID,
 			&i.OriginBotID,
+			&i.BotOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -1295,7 +1309,7 @@ func (q *Queries) ListThreads(ctx context.Context, arg ListThreadsParams) ([]Thr
 }
 
 const listThreadsByOrb = `-- name: ListThreadsByOrb :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id FROM threads WHERE orb_id = ?1 ORDER BY created_at
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only FROM threads WHERE orb_id = ?1 ORDER BY created_at
 `
 
 func (q *Queries) ListThreadsByOrb(ctx context.Context, orbID *string) ([]Thread, error) {
@@ -1354,6 +1368,7 @@ func (q *Queries) ListThreadsByOrb(ctx context.Context, orbID *string) ([]Thread
 			&i.WorkspaceArchiveID,
 			&i.BotID,
 			&i.OriginBotID,
+			&i.BotOnly,
 		); err != nil {
 			return nil, err
 		}
