@@ -245,8 +245,25 @@ describe("设置 → 全局助手", () => {
 		fireEvent.change(urgent, { target: { value: "3" } });
 		fireEvent.blur(urgent);
 
+		// 还没有旧版：历史里只有说明，没有「恢复这一版」
+		fireEvent.click(screen.getByTestId("proactive-history"));
+		const empty = await screen.findByTestId("proactive-history-dialog");
+		await within(empty).findByText(/还没有旧版/);
+		expect(screen.queryByRole("button", { name: "恢复这一版" })).toBeNull();
+		fireEvent.click(
+			within(empty.closest('[role="dialog"]') as HTMLElement).getAllByRole(
+				"button",
+				{ name: "关闭" },
+			)[0] as HTMLElement,
+		);
+		await waitFor(() =>
+			expect(screen.queryByTestId("proactive-history-dialog")).toBeNull(),
+		);
+
 		const prefs = within(card).getByRole("textbox", { name: /^主动偏好/ });
 		const save = within(card).getByRole("button", { name: "保存主动偏好" });
+		// 偏好的说明整段显示，并作为输入框的描述读出
+		expect(prefs).toHaveAccessibleDescription(/想在没问的时候听到什么/);
 		fireEvent.change(prefs, { target: { value: "只提和发布有关的事" } });
 		expect(screen.getByTestId("proactive-preferences-count")).toHaveTextContent(
 			"9 / 1500",

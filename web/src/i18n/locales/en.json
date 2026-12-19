@@ -7558,7 +7558,6 @@
 			"off": "Off",
 			"never": "Never run",
 			"last": "last {{when}}",
-			"every": "every {{d}}",
 			"cadence": {
 				"research_web": "per topic check time",
 				"recap": "daily at a set time"
@@ -7761,6 +7760,7 @@
 			"everyHours": "Every {{n}} h",
 			"everyHm": "Every {{h}} h {{m}} min",
 			"everyDays": "Every {{n}} d",
+			"daily": "Every day",
 			"everySeconds": "Every {{n}} s",
 			"once": "Once at {{time}}",
 			"onceUnset": "Once (no time set)",
@@ -7884,7 +7884,8 @@
 			"proactive": "Proactive",
 			"urgent": "Urgent",
 			"pushed": "Pushed",
-			"quota": "Not pushed (daily proactive push limit reached)",
+			"quota": "Not pushed: proactive push limit for the past 24 hours reached",
+			"focused": "Not pushed: you were viewing this conversation",
 			"fromSchedule": "From reminder “{{name}}”",
 			"fromResearch": "From background research",
 			"watch": "Watching: {{name}}",

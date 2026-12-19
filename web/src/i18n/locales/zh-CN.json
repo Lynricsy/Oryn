@@ -7558,7 +7558,6 @@
 			"off": "未启用",
 			"never": "从未运行",
 			"last": "上次 {{when}}",
-			"every": "每 {{d}}",
 			"cadence": {
 				"research_web": "按各话题的检查时间",
 				"recap": "每天定时"
@@ -7761,6 +7760,7 @@
 			"everyHours": "每 {{n}} 小时",
 			"everyHm": "每 {{h}} 小时 {{m}} 分钟",
 			"everyDays": "每 {{n}} 天",
+			"daily": "每天",
 			"everySeconds": "每 {{n}} 秒",
 			"once": "{{time}} 运行一次",
 			"onceUnset": "一次（未设时间）",
@@ -7884,7 +7884,8 @@
 			"proactive": "主动消息",
 			"urgent": "紧急",
 			"pushed": "已推送",
-			"quota": "未推送（主动推送已达今日上限）",
+			"quota": "未推送：过去 24 小时的主动推送已达上限",
+			"focused": "未推送：当时你正在看这段对话",
 			"fromSchedule": "来自提醒「{{name}}」",
 			"fromResearch": "来自后台研究",
 			"watch": "盯守：{{name}}",

@@ -36,11 +36,8 @@ import {
 	GroupRow,
 	StatusText,
 } from "../../components/ui/workbench";
-import {
-	formatDateTime,
-	formatDuration,
-	formatRelative,
-} from "../../lib/format";
+import { formatDateTime, formatRelative } from "../../lib/format";
+import { describeEvery } from "../../lib/schedule";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
@@ -312,13 +309,13 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 
 const JOB_ICON: Record<SystemJob["kind"], IconName> = {
 	research_web: "globe",
-	research_mine: "search",
-	research_internal: "search",
-	research_mcp: "search",
-	patrol: "robot",
-	recap: "history",
-	memory_retain: "cpu",
-	memory_curate: "cpu",
+	research_mine: "chats",
+	research_internal: "link",
+	research_mcp: "envelope",
+	patrol: "eye",
+	recap: "newspaper",
+	memory_retain: "memory",
+	memory_curate: "stack",
 };
 
 const JOB_TONE: Record<NonNullable<SystemJob["lastStatus"]>, Tone> = {
@@ -331,9 +328,7 @@ function SystemJobRow({ j }: { j: SystemJob }): ReactNode {
 	const { t } = useTranslation();
 	const cadence =
 		j.everySeconds !== undefined
-			? t("automation.jobs.every", {
-					d: formatDuration(j.everySeconds * 1000),
-				})
+			? describeEvery(j.everySeconds, t)
 			: j.kind === "research_web" || j.kind === "recap"
 				? t(`automation.jobs.cadence.${j.kind}`)
 				: undefined;

@@ -460,12 +460,22 @@ describe("Transcript：主线气泡", () => {
 							reason: "quota",
 							trigger: { kind: "schedule", name: "补货" },
 						},
-						basis: [{ kind: "item", ref: "12" }],
+						basis: [
+							{ kind: "item", ref: "12" },
+							{ kind: "thread", ref: "T-dep" },
+							{ kind: "url", ref: "https://www.example.com/a/b?c=1" },
+						],
 					}),
 				],
 				["call-2-1", result({ delivery: { class: "agreed", pushed: true } })],
 			]),
 		};
+		// 依据的线程显示索引里的标题（去掉标题卡前缀），不显示 id
+		indexStore.setState({
+			threads: {
+				"T-dep": { id: "T-dep", title: "\uf0ad OPS: 盘点库存" } as Thread,
+			},
+		});
 		mount(
 			[
 				userText(1, "补货了告诉我"),
@@ -484,6 +494,14 @@ describe("Transcript：主线气泡", () => {
 		expect(
 			screen.getByRole("menuitem", { name: /来自提醒「补货」/ }),
 		).toBeInTheDocument();
+		expect(screen.queryByText("T-dep")).toBeNull();
+		expect(
+			screen.getByRole("menuitem", { name: "example.com" }),
+		).toHaveAttribute("title", "https://www.example.com/a/b?c=1");
+		fireEvent.click(screen.getByRole("menuitem", { name: "盘点库存" }));
+		expect(screen.getByTestId("where")).toHaveTextContent("/t/T-dep");
+		fireEvent.click(botMenu());
+		fireEvent.click(screen.getByRole("menuitem", { name: /消息来源/ }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "#12" }));
 		expect(screen.getByTestId("where")).toHaveTextContent("/items/12");
 

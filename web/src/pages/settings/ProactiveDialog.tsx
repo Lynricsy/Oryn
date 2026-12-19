@@ -4,7 +4,7 @@
  * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限是整数输入，在失焦或回车时保存；偏好点保存。
  * 对话框顶部「历史」打开偏好的版本列表，「恢复这一版」= 用该文字整体 PUT（恢复前的文字也会存成一版）。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
@@ -126,6 +126,7 @@ function ProactiveBody({
 	const prefsText = prefs ?? current.preferences;
 	const prefsCount = [...prefsText].length;
 	const prefsOver = prefsCount > PROACTIVE_PREFS_LIMIT;
+	const prefsHintId = useId();
 	return (
 		<div data-testid="proactive-card" className="flex flex-col gap-1.5">
 			<GroupList>
@@ -190,19 +191,23 @@ function ProactiveBody({
 				})}
 			</GroupList>
 			<GroupPanel>
-				<FormField
-					label={t("settings.proactive.preferences")}
-					aside={t("settings.proactive.preferencesHint")}
-				>
+				{/* 说明较长：不放标题行右侧（那里超长会被截断），整段放在输入框上方 */}
+				<FormField label={t("settings.proactive.preferences")}>
 					{(p) => (
-						<TextArea
-							{...p}
-							mono={false}
-							rows={4}
-							aria-invalid={prefsOver || undefined}
-							value={prefsText}
-							onChange={(e) => setPrefs(e.target.value)}
-						/>
+						<>
+							<p id={prefsHintId} className="m-0 text-faint text-xs leading-5">
+								{t("settings.proactive.preferencesHint")}
+							</p>
+							<TextArea
+								{...p}
+								aria-describedby={prefsHintId}
+								mono={false}
+								rows={4}
+								aria-invalid={prefsOver || undefined}
+								value={prefsText}
+								onChange={(e) => setPrefs(e.target.value)}
+							/>
+						</>
 					)}
 				</FormField>
 				<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -265,21 +270,23 @@ function HistoryDialog({
 					<Button variant="ghost" onClick={onClose}>
 						{t("common.close")}
 					</Button>
-					<Button
-						variant="primary"
-						icon="undo"
-						disabled={!chosen || put.isPending}
-						onClick={() =>
-							chosen &&
-							put.mutate(
-								{ ...current, preferences: chosen.text },
-								{ onSuccess: onClose },
-							)
-						}
-					>
-						{put.isPending && <Spinner size={12} />}
-						{t("settings.proactive.restore")}
-					</Button>
+					{/* 没有旧版时不给恢复钮（只剩关闭） */}
+					{chosen && (
+						<Button
+							variant="primary"
+							icon="undo"
+							disabled={put.isPending}
+							onClick={() =>
+								put.mutate(
+									{ ...current, preferences: chosen.text },
+									{ onSuccess: onClose },
+								)
+							}
+						>
+							{put.isPending && <Spinner size={12} />}
+							{t("settings.proactive.restore")}
+						</Button>
+					)}
 				</>
 			}
 		>
