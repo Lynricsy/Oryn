@@ -133,7 +133,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let builder = WebviewWindowBuilder::new(app, TRAY, WebviewUrl::App("tray.html".into()))
         .title("Oryn Tray")
         .inner_size(W, DEFAULT_H);
-    let w = floating::decorate(builder, surface, app).build()?;
+    let w = floating::decorate(builder, surface).build()?;
     floating::finish(&w, Level::Popup, surface, |app, _| dismiss(app));
     Ok(())
 }

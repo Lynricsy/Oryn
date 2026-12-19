@@ -245,7 +245,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
             }
         })
         .inner_size(BAR_W, BAR_MIN_H);
-    let w = floating::decorate(builder, surface, app)
+    let w = floating::decorate(builder, surface)
         .build()
         .map_err(|e| e.to_string())?;
     floating::finish(&w, Level::Floating, surface, on_dismiss);
