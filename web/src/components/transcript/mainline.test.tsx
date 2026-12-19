@@ -489,7 +489,10 @@ describe("Transcript：主线气泡", () => {
 		fireEvent.click(botMenu());
 		fireEvent.click(screen.getByRole("menuitem", { name: /消息来源/ }));
 		expect(
-			screen.getByRole("menuitem", { name: /主动消息 · 未推送/ }),
+			screen.getByRole("menuitem", { name: "主动消息 · 未推送" }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("menuitem", { name: "过去 24 小时已达推送上限" }),
 		).toBeDisabled();
 		expect(
 			screen.getByRole("menuitem", { name: /来自提醒「补货」/ }),

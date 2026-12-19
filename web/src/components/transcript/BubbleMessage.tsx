@@ -178,16 +178,23 @@ function sourceItems(
 		const cls = say.urgent
 			? `${t("mainline.say.urgent")} ${t("mainline.say.proactive")}`
 			: t("mainline.say.proactive");
+		// 菜单行限宽且单行截断：状态一行、没推送的原因另起一行，各自都短到放得下
 		const push = say.pushed
 			? t("mainline.say.pushed")
 			: say.reason
-				? t(`mainline.say.${say.reason}`)
+				? t("mainline.say.notPushed")
 				: "";
 		out.push({
 			key: "class",
 			label: push ? `${cls} · ${push}` : cls,
 			disabled: true,
 		});
+		if (!say.pushed && say.reason)
+			out.push({
+				key: "reason",
+				label: t(`mainline.say.${say.reason}`),
+				disabled: true,
+			});
 	}
 	if (say.trigger?.kind === "schedule")
 		out.push({
