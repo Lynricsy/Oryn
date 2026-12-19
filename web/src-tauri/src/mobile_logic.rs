@@ -682,6 +682,8 @@ fn valid_menu(m: &HeaderMenu) -> bool {
 /// 菜单：label 1..=400，quick ≤ 4、status ≤ 32、groups ≤ 8 组且每组 1..=24 项、子项 ≤ 24 且不再嵌套、
 /// 全菜单 ≤ 160 项且 id 互不相同；项：label 1..=200、hint 1..=32、说明行 1..=120 个字符、copy 1..=2048 字节；
 /// 图标五选一，`bg` / `fg` 只配 `glyph` 与 `mask`。
+/// 名字胶囊（`title.pill`）的 meta 至多 1 段；工具胶囊（有的话）：frame 同上，1..=4 枚钮，id `valid_item_id` 且互不相同、
+/// symbol `valid_symbol`、label 1..=64 个字符。
 pub fn valid_header(spec: &HeaderSpec) -> bool {
     valid_header_key(&spec.key)
         && valid_palette(&spec.palette)
@@ -704,12 +706,24 @@ pub fn valid_header(spec: &HeaderSpec) -> bool {
                 && t.marks.len() <= 6
                 && t.marks.iter().all(|m| valid_symbol(&m.symbol))
                 && valid_menu(&t.menu)
+                && (!t.pill || t.meta.len() <= 1)
         })
         && spec.trail.as_ref().is_none_or(|r| {
             valid_frame(&r.frame)
                 && valid_symbol(&r.symbol)
                 && chars_in(&r.label, 1, 64)
                 && valid_menu(&r.menu)
+        })
+        && spec.tools.as_ref().is_none_or(|tools| {
+            let mut ids: Vec<&str> = tools.items.iter().map(|i| i.id.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            valid_frame(&tools.frame)
+                && (1..=4).contains(&tools.items.len())
+                && ids.len() == tools.items.len()
+                && tools.items.iter().all(|i| {
+                    valid_item_id(&i.id) && valid_symbol(&i.symbol) && chars_in(&i.label, 1, 64)
+                })
         })
 }
 
@@ -748,6 +762,9 @@ pub fn header_event(
         }
         (HeaderOp::Select, Some(menu), Some(id)) if valid_item_id(id) => {
             Some(json!({"type": "header", "op": "select", "key": key, "menu": menu, "id": id}))
+        }
+        (HeaderOp::Tool, None, Some(id)) if valid_item_id(id) => {
+            Some(json!({"type": "header", "op": "tool", "key": key, "id": id}))
         }
         _ => None,
     }
@@ -2102,6 +2119,7 @@ mod tests {
     const HEADER_SHOW: &str = include_str!("../plugins/oryn-mobile/fixtures/header-show.json");
     const HEADER_MENU: &str = include_str!("../plugins/oryn-mobile/fixtures/header-menu.json");
     const HEADER_LEAD: &str = include_str!("../plugins/oryn-mobile/fixtures/header-lead.json");
+    const HEADER_HERO: &str = include_str!("../plugins/oryn-mobile/fixtures/header-hero.json");
 
     fn fixture_header() -> HeaderSpec {
         serde_json::from_str(HEADER_SET).unwrap()
@@ -2385,6 +2403,60 @@ mod tests {
         assert!(!valid_header(&s));
     }
 
+    /// Bot 主线页头：名字胶囊 + 工具胶囊（夹具 header-hero.json，与 TS 的 buildHeaderSpec 输出逐字相等）。
+    #[test]
+    fn header_hero() {
+        let raw: Value = serde_json::from_str(HEADER_HERO).unwrap();
+        let hero: HeaderSpec = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(norm(serde_json::to_value(&hero).unwrap()), norm(raw));
+        assert!(hero.title.as_ref().unwrap().pill);
+        assert!(valid_header(&hero));
+        let rejects = |name: &str, mutate: fn(&mut HeaderSpec)| {
+            let mut s = hero.clone();
+            mutate(&mut s);
+            assert!(!valid_header(&s), "{name}");
+        };
+        rejects("名字胶囊 meta 2 段", |s| {
+            let t = s.title.as_mut().unwrap();
+            let seg = t.meta[0].clone();
+            t.meta = vec![seg; 2];
+        });
+        rejects("工具胶囊没有钮", |s| {
+            s.tools.as_mut().unwrap().items.clear()
+        });
+        rejects("工具胶囊 5 枚钮", |s| {
+            let tools = s.tools.as_mut().unwrap();
+            let one = tools.items[0].clone();
+            tools.items = (0..5)
+                .map(|i| tauri_plugin_oryn_mobile::HeaderTool {
+                    id: format!("t{i}"),
+                    ..one.clone()
+                })
+                .collect();
+        });
+        rejects("工具钮 id 重复", |s| {
+            let tools = s.tools.as_mut().unwrap();
+            tools.items[1].id = tools.items[0].id.clone();
+        });
+        rejects("工具钮 id 含空格", |s| {
+            s.tools.as_mut().unwrap().items[0].id = "a b".into()
+        });
+        rejects("工具钮 symbol 为空", |s| {
+            s.tools.as_mut().unwrap().items[0].symbol.clear()
+        });
+        rejects("工具钮 label 65 字符", |s| {
+            s.tools.as_mut().unwrap().items[0].label = "字".repeat(65)
+        });
+        rejects("工具胶囊 frame 宽 0", |s| {
+            s.tools.as_mut().unwrap().frame.width = 0.0
+        });
+        // 线程页夹具没有工具胶囊：序列化时省略（旧壳收到的形状不变）
+        assert!(serde_json::to_value(fixture_header())
+            .unwrap()
+            .get("tools")
+            .is_none());
+    }
+
     /// iPhone Duo 竖栏在时侧栏钮挪进竖栏：lead 为 null 而有标题胶囊合法；lead 与 title 都没有不合法。
     #[test]
     fn header_without_lead() {
@@ -2472,6 +2544,10 @@ mod tests {
                 "type": "header", "op": "select", "key": "T-1", "menu": "title", "id": "env/freeze"
             }))
         );
+        assert_eq!(
+            header_event(HeaderOp::Tool, "T-1", None, Some("library")),
+            Some(json!({"type": "header", "op": "tool", "key": "T-1", "id": "library"}))
+        );
         for (name, e) in [
             (
                 "select 没有 menu",
@@ -2496,6 +2572,14 @@ mod tests {
             (
                 "menu 带 id",
                 header_event(HeaderOp::Menu, "T-1", Some(Title), Some("x")),
+            ),
+            (
+                "tool 没有 id",
+                header_event(HeaderOp::Tool, "T-1", None, None),
+            ),
+            (
+                "tool 带 menu",
+                header_event(HeaderOp::Tool, "T-1", Some(Title), Some("library")),
             ),
         ] {
             assert_eq!(e, None, "{name}");

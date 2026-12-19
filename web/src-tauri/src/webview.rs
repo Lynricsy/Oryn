@@ -557,7 +557,7 @@ mod tests {
         assert!(s.starts_with("window.__ORYN_HOST__ = Object.freeze({"));
         assert!(s.contains("\"version\":\"9.8.7-rc.1\""));
         assert!(s.contains("\"kind\":\"tauri\""));
-        assert!(s.contains("\"bridge\":19"));
+        assert!(s.contains("\"bridge\":20"));
         assert!(s.contains("host_open_external"));
         assert!(s.contains("window!==window.top"));
         assert!(!s.contains("chrome"));
@@ -577,7 +577,7 @@ mod tests {
             radius: 18.0,
         };
         let s = quick_init_script("1.0.0", &surface);
-        assert!(s.contains("\"bridge\":19"));
+        assert!(s.contains("\"bridge\":20"));
         assert!(s.contains("\"quick\":{\"material\":\"vibrancy\",\"radius\":18.0}"));
         assert!(!s.contains("\"chrome\""));
         assert!(s.contains("host_open_external"));

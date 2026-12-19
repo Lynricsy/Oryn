@@ -2,6 +2,8 @@
  * Bot 主线的页头（手机、平板、桌面同一套）：左边圆形玻璃钮开侧栏；正中是 Bot 的头像，名字胶囊压住头像下沿，
  * 工作中胶囊里跟一段状态文字、头像外圈转一道光弧；点头像或名字打开 Bot 菜单（模型、思考档位、查看过程、新对话、
  * Bot 设置）；右边玻璃胶囊里是「现场」与「文件库」。模型选择器（含 `/model`）在页头下方、右缘对齐聊天纸面展开。
+ * iOS 26+ 的 App（壳 bridge ≥ 20）里侧栏钮、名字胶囊、右胶囊与 Bot 菜单由原生 Liquid Glass 接管（lib/native-header.ts）：
+ * 头像仍是网页画的（原生名字胶囊压住它的下沿、折射它），点头像转成打开原生菜单；原生显示稳了网页三件换成透明（仍可命中）。
  */
 import {
 	createContext,
@@ -9,13 +11,26 @@ import {
 	useContext,
 	useId,
 	useLayoutEffect,
+	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { createAssistantConversation } from "../../api/space-queries";
 import { botSettingsPath } from "../../lib/bots";
+import type { NativeSeg, NativeTool } from "../../lib/host";
 import { intentGeneration, useIntentKey } from "../../lib/intent";
+import {
+	findMenuItem,
+	nativeHeader,
+	nativeItems,
+	useHeaderCover,
+	useHeaderTheme,
+	useNativeHeaderActive,
+	useNativeHeaderPart,
+	useNativeHeroAvailable,
+	useSlotFrame,
+} from "../../lib/native-header";
 import { useBreakpoint } from "../../lib/viewport";
 import type { ScreenHeaderLayout } from "../../pages/ThreadPage";
 import { useIndex } from "../../state/stores";
@@ -24,7 +39,7 @@ import { useModelName, useThinkingOptions } from "../composer/ComposerMeta";
 import { ThreadModelPicker } from "../composer/ThreadModelPicker";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { runTrayCommand } from "../thread/ModeBar";
-import { ROUND_GLASS } from "../ui/glass";
+import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -55,9 +70,15 @@ export const HeroSideContext = createContext<HeroSide | null>(null);
  */
 export const HeroPickerContext = createContext(true);
 
+/**
+ * 这一份页头是否交给原生页头（iOS）：窄屏聊天与「现场」各挂一份页头，只让当前看得见的那份登记，
+ * 切标签时原生页头原地不动（两份的位置与内容相同，只是「现场」钮的开合不同）。
+ */
+export const HeroNativeContext = createContext(true);
+
 /** 右胶囊里的圆形图标钮。 */
 const PILL_BTN =
-	"relative inline-grid h-9 w-9 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover";
+	"relative inline-grid h-10 w-10 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover";
 
 /** 头像框（头像 + 3px 内边距）外，光弧每边再多出的距离。 */
 const ARC_GAP = 5;
@@ -86,6 +107,26 @@ export function BotHeroHeader({
 	const thinking = useThinkingOptions(threadId);
 	const inProcess = useUi((s) => s.processFor === threadId);
 	const hostsPicker = useContext(HeroPickerContext);
+	// 原生页头：只有本份在显示、壳收名字胶囊与工具胶囊时才登记（lib/native-header.ts）
+	const heroAvailable = useNativeHeroAvailable();
+	const heroOn = useContext(HeroNativeContext) && heroAvailable;
+	const native = useNativeHeaderActive() && heroOn;
+	const headerRef = useRef<HTMLElement>(null);
+	const probeRef = useRef<HTMLSpanElement>(null);
+	const leadRef = useRef<HTMLButtonElement>(null);
+	const nameRef = useRef<HTMLSpanElement>(null);
+	const toolsRef = useRef<HTMLDivElement>(null);
+	const showLead = layout.sidebarToggle || sidebarCollapsed;
+	const theme = useHeaderTheme(probeRef, heroOn);
+	const leadFrame = useSlotFrame(leadRef, heroOn && showLead);
+	const nameFrame = useSlotFrame(nameRef, heroOn);
+	const toolsFrame = useSlotFrame(toolsRef, heroOn);
+	// 不登记的那份（另一个标签里的）不探测遮挡：它的部件不带 data-native-slot，探测会把原生页头误判成被盖住
+	useHeaderCover(
+		headerRef,
+		true,
+		useUi((s) => !heroOn || s.sidebarOpen),
+	);
 	const picking = useUi((s) => hostsPicker && s.dialog?.kind === "model");
 	const query = useUi((s) =>
 		s.dialog?.kind === "model" ? s.dialog.query : undefined,
@@ -180,6 +221,101 @@ export function BotHeroHeader({
 		},
 	];
 
+	// ---- 原生页头的三件：菜单是同一份 items（宫格放过程 / 新对话 / 设置，模型与思考档位成一组）
+	const byKey = new Map(items.map((i) => [i.key, i]));
+	const pick = (keys: string[]): MenuItem[] =>
+		keys.flatMap((k) => {
+			const item = byKey.get(k);
+			return item ? [item] : [];
+		});
+	const quick = pick(["process", "new", "settings"]);
+	const group = pick(["model", "thinking"]).map((i) =>
+		i.key === "model" ? { ...i, native: { icon: { symbol: "cpu" } } } : i,
+	);
+	const latestItems = useRef(items);
+	latestItems.current = items;
+	const failed = state === "error";
+	const nativeMeta: NativeSeg[] =
+		status && theme
+			? [
+					{
+						text: status,
+						icon: {
+							dot: failed ? theme.palette.err : theme.palette.brand,
+						},
+						...(failed && { tone: "err" as const }),
+					},
+				]
+			: [];
+	const tools: NativeTool[] = [
+		...(side
+			? [
+					{
+						id: "side",
+						symbol: "safari",
+						label: t("botSide.toggle"),
+						...(side.open && { on: true as const }),
+						...(showWaiting && { dot: "accent" as const }),
+					},
+				]
+			: []),
+		{ id: "library", symbol: "folder", label: t("library.title") },
+	];
+	useNativeHeaderPart(
+		"theme",
+		theme && {
+			...theme,
+			text: { back: t("common.back"), close: t("common.close") },
+		},
+		heroOn,
+	);
+	useNativeHeaderPart(
+		"lead",
+		leadFrame && {
+			frame: leadFrame,
+			label: t("nav.sidebar"),
+			onTap: () => uiStore.getState().toggleSidebar(),
+		},
+		heroOn,
+	);
+	useNativeHeaderPart(
+		"title",
+		nameFrame && {
+			frame: nameFrame,
+			key: threadId,
+			text: name,
+			meta: nativeMeta,
+			marks: [],
+			label: [name, ...nativeMeta.map((s) => s.text)].join(", "),
+			pill: true,
+			menu: {
+				label: t("botHero.menu", { name }),
+				// 不压暗：同线程页的标题菜单，压暗后玻璃只折射一片灰
+				dim: false,
+				quick: nativeItems(quick),
+				status: [],
+				groups: [nativeItems(group)],
+			},
+			onSelect: (id) => {
+				const item = findMenuItem(latestItems.current, id);
+				if (item && !item.disabled && !item.children) item.onSelect?.();
+			},
+		},
+		heroOn,
+	);
+	useNativeHeaderPart(
+		"tools",
+		toolsFrame && {
+			frame: toolsFrame,
+			items: tools,
+			onTap: (id) => {
+				if (id === "side") side?.toggle();
+				else if (id === "library") setLibraryFor(threadId);
+			},
+		},
+		heroOn,
+	);
+
 	const frame = hero.avatar + 6;
 	const arc = frame + ARC_GAP * 2;
 	const r = arc / 2 - 1.5;
@@ -187,6 +323,7 @@ export function BotHeroHeader({
 
 	return (
 		<header
+			ref={headerRef}
 			data-window-drag=""
 			className="veil-host relative isolate shrink-0"
 			style={{ height: hero.veil - 16 + safeTop, paddingTop: safeTop }}
@@ -201,17 +338,32 @@ export function BotHeroHeader({
 				<i />
 				<i />
 			</div>
+			{heroOn && (
+				// 原生页头的调色板：读这几个元素的计算颜色（useHeaderTheme）
+				<span ref={probeRef} hidden>
+					<i data-k="accent" className="text-accent-ink" />
+					<i data-k="brand" style={{ color: "var(--brand)" }} />
+					<i data-k="err" className="text-err" />
+					<i data-k="warn" className="text-warn" />
+					<i data-k="good" style={{ color: "var(--good)" }} />
+					<i data-k="frost" style={{ color: "var(--frost)" }} />
+				</span>
+			)}
 			<div
 				className="absolute left-2 flex items-center gap-1.5 sm:left-3"
 				style={{ top: safeTop + 8 }}
 			>
 				<ChromeLead show={layout.chromeLeft} />
-				{(layout.sidebarToggle || sidebarCollapsed) && (
+				{showLead && (
 					<button
+						ref={leadRef}
 						type="button"
-						className={ROUND_GLASS}
+						className={native ? ROUND_GLASS_HIDDEN : ROUND_GLASS}
 						data-sidebar-toggle=""
+						data-native-slot={heroOn ? "lead" : undefined}
 						aria-label={t("nav.sidebar")}
+						aria-hidden={native || undefined}
+						tabIndex={native ? -1 : undefined}
 						onClick={() => uiStore.getState().toggleSidebar()}
 					>
 						<Icon name={layout.sidebarToggle ? "menu" : "sidebar"} size={18} />
@@ -233,6 +385,14 @@ export function BotHeroHeader({
 							aria-label={t("botHero.menu", { name })}
 							className="flex flex-col items-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
 							{...p}
+							// 原生接管时点头像打开原生菜单（名字胶囊上的点按原生自己接住）
+							onClick={
+								native
+									? () => {
+											if (!nativeHeader.openTitleMenu()) p.onClick();
+										}
+									: p.onClick
+							}
 						>
 							<span className="hero-av relative inline-grid place-items-center rounded-full p-[3px]">
 								<AssistantAvatar
@@ -264,8 +424,11 @@ export function BotHeroHeader({
 								)}
 							</span>
 							<span
+								ref={nameRef}
 								data-testid="bot-hero-name"
-								className="glass -mt-3 inline-flex h-[26px] max-w-[min(70vw,22rem)] items-center gap-1 rounded-full px-3 text-[13px]"
+								data-native-slot={heroOn ? "title" : undefined}
+								aria-hidden={native || undefined}
+								className={`${native ? "opacity-0" : "glass"} -mt-3 inline-flex h-[26px] max-w-[min(70vw,22rem)] items-center gap-1 rounded-full px-3 text-[13px]`}
 							>
 								<span className="shrink-0 font-semibold text-fg">{name}</span>
 								{status && (
@@ -299,9 +462,14 @@ export function BotHeroHeader({
 			)}
 			<div
 				className="absolute right-2 flex items-center sm:right-3"
-				style={{ top: safeTop + 11 }}
+				style={{ top: safeTop + 8 }}
 			>
-				<div className="glass flex h-[38px] items-center rounded-full px-1">
+				<div
+					ref={toolsRef}
+					data-native-slot={heroOn ? "tools" : undefined}
+					aria-hidden={native || undefined}
+					className={`${native ? "opacity-0" : "glass"} flex h-11 items-center rounded-full px-0.5`}
+				>
 					{side && (
 						<button
 							type="button"
@@ -309,6 +477,7 @@ export function BotHeroHeader({
 							aria-label={t("botSide.toggle")}
 							aria-describedby={showWaiting ? waitingId : undefined}
 							aria-pressed={side.open}
+							tabIndex={native ? -1 : undefined}
 							className={`${PILL_BTN} ${side.open ? "bg-hover" : ""}`}
 							onClick={() => side.toggle()}
 						>
@@ -330,6 +499,7 @@ export function BotHeroHeader({
 					<button
 						type="button"
 						aria-label={t("library.title")}
+						tabIndex={native ? -1 : undefined}
 						className={PILL_BTN}
 						onClick={() => setLibraryFor(threadId)}
 					>

@@ -36,6 +36,7 @@ import {
 	type NativeMenuItem,
 	type NativeMenuKind,
 	type NativeSeg,
+	type NativeTool,
 } from "./host";
 import { toHexColor } from "./host-chrome";
 import { latest, nativeSink, type SinkGate, sinkRest } from "./native-sink";
@@ -78,6 +79,7 @@ export const HEADER_LIMIT = {
 	children: 24,
 	meta: 6,
 	marks: 6,
+	tools: 4,
 } as const;
 
 /** 网页图标 → SF Symbol；没列的用 circle。 */
@@ -119,6 +121,11 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	hardDrives: "externaldrive",
 	panel: "sidebar.right",
 	more: "ellipsis.circle",
+	brain: "brain",
+	plus: "plus",
+	settings: "gearshape",
+	compass: "safari",
+	cpu: "cpu",
 };
 
 /** 侧栏钮与视图钮的 SF Symbol。 */
@@ -329,6 +336,8 @@ export interface HeaderParts {
 		marks: NativeMark[];
 		label: string;
 		menu: NativeMenu;
+		/** 一行的名字胶囊（Bot 主线页头；只交给 `hero` 为真的壳）：meta 只留第一段。 */
+		pill?: boolean;
 		onSelect(id: string): void;
 	};
 	trail: {
@@ -337,6 +346,12 @@ export interface HeaderParts {
 		dot?: "accent" | "warn";
 		menu: NativeMenu;
 		onSelect(id: string): void;
+	};
+	/** 右上的工具胶囊（Bot 主线页头；只交给 `hero` 为真的壳）：点了按钮 id 回到 `onTap`。 */
+	tools: {
+		frame: NativeFrame;
+		items: NativeTool[];
+		onTap(id: string): void;
 	};
 }
 
@@ -359,15 +374,17 @@ function specMenu(m: NativeMenu): NativeMenu {
  * quick / status / groups / 每组 / meta / marks 按上限截掉多的（空组去掉）；没有 title / trail 时为 `null`。
  * key 取标题胶囊的线程 id，没有胶囊时取侧栏钮的页名；两者都没有（线程页的胶囊还没登记）时不成 spec，返回 null。
  * 侧栏钮可以没有（`lead: null`：iPhone Duo 竖栏在时它挪进竖栏），这时必须有标题胶囊。
+ * 名字胶囊（`title.pill`）带 `pill: true`、meta 只留第一段；工具胶囊有才输出（至多 4 枚，读屏名按 `button` 截断），没有时省略。
  */
 export function buildHeaderSpec(
 	p: Pick<HeaderParts, "theme"> & {
 		lead: HeaderParts["lead"] | null;
 		title: HeaderParts["title"] | null;
 		trail: HeaderParts["trail"] | null;
+		tools?: HeaderParts["tools"] | null;
 	},
 ): NativeHeaderSpec | null {
-	const { theme, lead, title, trail } = p;
+	const { theme, lead, title, trail, tools } = p;
 	const key = title ? title.key : lead?.key;
 	if (key === undefined) return null;
 	let t: NativeHeaderSpec["title"] = null;
@@ -377,7 +394,7 @@ export function buildHeaderSpec(
 			text: clip(title.text, HEADER_LIMIT.title),
 			meta: title.meta
 				.flatMap((s) => nativeSeg(s) ?? [])
-				.slice(0, HEADER_LIMIT.meta),
+				.slice(0, title.pill ? 1 : HEADER_LIMIT.meta),
 			marks: title.marks
 				.slice(0, HEADER_LIMIT.marks)
 				.map((m) =>
@@ -388,8 +405,9 @@ export function buildHeaderSpec(
 		};
 		if (title.icon) t.icon = title.icon;
 		if (title.error) t.error = clip(title.error, HEADER_LIMIT.error);
+		if (title.pill) t.pill = true;
 	}
-	return {
+	const spec: NativeHeaderSpec = {
 		key,
 		dark: theme.dark,
 		palette: { ...theme.palette },
@@ -419,6 +437,18 @@ export function buildHeaderSpec(
 				}
 			: null,
 	};
+	if (tools && tools.items.length > 0)
+		spec.tools = {
+			frame: { ...tools.frame },
+			items: tools.items.slice(0, HEADER_LIMIT.tools).map((i) => ({
+				id: i.id,
+				symbol: i.symbol,
+				label: clip(i.label, HEADER_LIMIT.button),
+				...(i.on && { on: true as const }),
+				...(i.dot && { dot: i.dot }),
+			})),
+		};
+	return spec;
 }
 
 /**
@@ -463,6 +493,8 @@ export interface NativeHeader {
 	engaged(): boolean;
 	/** 原生菜单开着哪一个。 */
 	menu(): NativeMenuKind | null;
+	/** `available()` 且壳收名字胶囊与工具胶囊（bridge ≥ 20）：Bot 主线页头据此改用原生。 */
+	hero(): boolean;
 	subscribe(cb: () => void): () => void;
 	/**
 	 * 各部件登记自己的那份（null = 撤掉）。theme、lead 到齐，且有标题胶囊或侧栏钮带页名 key 才发 spec，否则撤掉原生页头。
@@ -474,6 +506,11 @@ export interface NativeHeader {
 	setCovered(covered: boolean): void;
 	/** 网页强制收起原生菜单（Esc、软键盘弹出）。 */
 	closeMenu(): void;
+	/**
+	 * 网页要求打开原生标题菜单（点了网页里的头像）：原生显示稳了才开，否则返回 false，调用方用网页菜单。
+	 * 视图菜单是系统菜单，没有程序化打开，所以只有标题菜单。请求被拒时撤回记下的开合并补上遮挡判定。
+	 */
+	openTitleMenu(): boolean;
 }
 
 export interface HeaderEnv {
@@ -594,6 +631,7 @@ export function createNativeHeader(
 						lead: lead ?? null,
 						title: parts.title ?? null,
 						trail: parts.trail ?? null,
+						tools: parts.tools ?? null,
 					})
 				: null;
 		const next = spec ? JSON.stringify(spec) : "";
@@ -632,6 +670,7 @@ export function createNativeHeader(
 		// 上一个线程的菜单晚到的事件不执行
 		if (!engaged || e.key !== key) return;
 		if (e.op === "lead") parts.lead?.onTap();
+		else if (e.op === "tool") parts.tools?.onTap(e.id);
 		else if (e.op === "menu") {
 			if (e.menu === menu) return;
 			menu = e.menu;
@@ -653,6 +692,7 @@ export function createNativeHeader(
 		active: () => shown,
 		engaged: () => engaged,
 		menu: () => menu,
+		hero: () => !disabled && sink.engaged() && api?.hero === true,
 		subscribe(cb) {
 			subs.add(cb);
 			return () => {
@@ -681,6 +721,24 @@ export function createNativeHeader(
 				.menu({ open: null })
 				.catch((e) => console.warn("[host] native header", e));
 		},
+		openTitleMenu() {
+			if (!shown) return false;
+			if (menu !== "title") {
+				menu = "title";
+				notify();
+				env.blur();
+			}
+			// 原生这边打开不上报 menu 事件：开合状态由这里先记上，用户关掉时原生照常上报
+			(api as NativeHeaderHost).menu({ open: "title" }).catch((e) => {
+				console.warn("[host] native header", e);
+				// 没开成：菜单开着时被搁置的遮挡要补上，否则原生页头会一直压在网页对话框上
+				if (menu !== "title") return;
+				menu = null;
+				notify();
+				settleCover();
+			});
+			return true;
+		},
 	};
 }
 
@@ -705,6 +763,15 @@ export function useNativeHeaderActive(): boolean {
 	return useSyncExternalStore(
 		nativeHeader.subscribe,
 		nativeHeader.active,
+		() => false,
+	);
+}
+
+/** 原生页头可用且壳收名字胶囊与工具胶囊（Bot 主线页头改用原生）。 */
+export function useNativeHeroAvailable(): boolean {
+	return useSyncExternalStore(
+		nativeHeader.subscribe,
+		nativeHeader.hero,
 		() => false,
 	);
 }

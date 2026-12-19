@@ -185,6 +185,69 @@ function parts(
 	return { theme, lead, title, trail };
 }
 
+/** Bot 主线页头的输入：buildHeaderSpec 之后与 header-hero.json 逐字相等（meta 的第二段被截掉）。 */
+function heroParts(onTool: Mock = vi.fn()) {
+	const p = parts();
+	const title: HeaderParts["title"] = {
+		frame: { x: 158, y: 129, width: 77, height: 26 },
+		key: KEY,
+		text: "酒狐",
+		meta: [
+			{ text: "看 CI 日志", icon: { dot: "#3b82f6" } },
+			{ text: "多出的一段" },
+		],
+		marks: [],
+		label: "酒狐, 看 CI 日志",
+		pill: true,
+		menu: {
+			label: "酒狐的菜单",
+			dim: false,
+			quick: nativeItems([
+				{ key: "process", label: "查看过程", icon: "list" },
+				{ key: "new", label: "新对话", icon: "plus", disabled: true },
+				{ key: "settings", label: "Bot 设置", icon: "settings" },
+			]),
+			status: [],
+			groups: [
+				nativeItems([
+					{
+						key: "model",
+						label: "模型",
+						hint: "Opus 4.5",
+						native: { icon: { symbol: "cpu" } },
+					},
+					{
+						key: "thinking",
+						label: "思考档位",
+						icon: "brain",
+						hint: "高",
+						children: [
+							{ key: "auto", label: "自动", checked: false },
+							{ key: "high", label: "高", checked: true },
+						],
+					},
+				]),
+			],
+		},
+		onSelect: vi.fn(),
+	};
+	const tools: HeaderParts["tools"] = {
+		frame: { x: 301, y: 67, width: 84, height: 44 },
+		items: [
+			{ id: "side", symbol: "safari", label: "现场", on: true, dot: "accent" },
+			{ id: "library", symbol: "folder", label: "文件库" },
+		],
+		onTap: onTool,
+	};
+	return {
+		theme: p.theme,
+		lead: { ...p.lead, frame: { x: 8, y: 67, width: 44, height: 44 } },
+		title,
+		trail: null,
+		tools,
+	};
+}
+
 afterEach(() => {
 	vi.restoreAllMocks();
 });
@@ -228,6 +291,26 @@ describe("buildHeaderSpec 与 nativeItems", () => {
 		});
 		expect(spec).toEqual(fixture("header-lead.json"));
 		expect(JSON.parse(JSON.stringify(spec))).toEqual(spec);
+	});
+
+	it("Bot 主线页头：名字胶囊（meta 只留第一段）+ 工具胶囊（至多 4 枚）→ 与契约夹具 header-hero.json 逐字相等", () => {
+		const hero = heroParts();
+		const spec = buildHeaderSpec(hero);
+		expect(spec).toEqual(fixture("header-hero.json"));
+		const five = buildHeaderSpec({
+			...hero,
+			tools: {
+				...hero.tools,
+				items: ["a", "b", "c", "d", "e"].map((id) => ({
+					id,
+					symbol: "folder",
+					label: id,
+				})),
+			},
+		});
+		expect(five?.tools?.items.map((i) => i.id)).toEqual(["a", "b", "c", "d"]);
+		// 没有工具胶囊时省略整项（线程页的 spec 形状不变，旧壳照收）
+		expect(buildHeaderSpec(parts())).not.toHaveProperty("tools");
 	});
 
 	it("key：有标题胶囊取线程 id（侧栏钮的页名不算）；没有胶囊、侧栏钮也不带页名（线程页胶囊还没量到）→ 不成 spec", () => {
@@ -518,13 +601,15 @@ function fakeSink(on = true): FakeSink {
 }
 
 interface FakeApi {
+	hero: boolean;
 	set: Mock<(spec: NativeHeaderSpec | null) => Promise<void>>;
 	show: Mock<(s: NativeHeaderShow) => Promise<void>>;
 	menu: Mock<(m: NativeHeaderMenu) => Promise<void>>;
 }
 
-function fakeApi(opts: { rejectSet?: boolean } = {}): FakeApi {
+function fakeApi(opts: { rejectSet?: boolean; hero?: boolean } = {}): FakeApi {
 	return {
+		hero: opts.hero ?? false,
 		set: vi.fn(async (_spec: NativeHeaderSpec | null) => {
 			if (opts.rejectSet) throw "unsupported";
 		}),
@@ -545,6 +630,7 @@ function setup(
 		reduce?: boolean;
 		sink?: boolean;
 		railed?: () => boolean;
+		hero?: boolean;
 	} = {},
 ) {
 	const api = fakeApi(opts);
@@ -849,6 +935,53 @@ describe("控制器", () => {
 		expect(
 			createNativeHeader(null, () => () => {}, fakeSink(), env).available(),
 		).toBe(false);
+	});
+
+	it("Bot 主线页头：tool 事件回到工具胶囊的 onTap（旧 key 忽略）；hero() 跟随宿主能力", async () => {
+		const s = setup({ hero: true });
+		const onTool = vi.fn();
+		const hero = heroParts(onTool);
+		s.header.setPart("theme", hero.theme);
+		s.header.setPart("lead", hero.lead);
+		s.header.setPart("title", hero.title);
+		s.header.setPart("tools", hero.tools);
+		await flush();
+		expect(s.api.set.mock.calls.at(-1)?.[0]).toEqual(
+			fixture("header-hero.json"),
+		);
+		s.emit({ op: "tool", key: KEY, id: "library" });
+		s.emit({ op: "tool", key: "T-old", id: "side" });
+		expect(onTool.mock.calls).toEqual([["library"]]);
+		expect(s.header.hero()).toBe(true);
+		expect(setup().header.hero()).toBe(false);
+	});
+
+	it("openTitleMenu：显示稳了才打开（记下菜单并 blur、调 api.menu），没显示时返回 false 由网页菜单兜底", async () => {
+		const idle = setup();
+		expect(idle.header.openTitleMenu()).toBe(false);
+		expect(idle.api.menu).not.toHaveBeenCalled();
+		const s = await engaged();
+		expect(s.header.openTitleMenu()).toBe(true);
+		expect(s.header.menu()).toBe("title");
+		expect(s.env.blur).toHaveBeenCalledTimes(1);
+		expect(s.api.menu.mock.calls).toEqual([[{ open: "title" }]]);
+		// 用户在原生里关掉：照常经 menu 事件回来
+		s.emit({ op: "menu", key: KEY, menu: null });
+		expect(s.header.menu()).toBeNull();
+	});
+
+	it("openTitleMenu 被拒：撤回菜单，并补上菜单开着时被搁置的遮挡（原生让位，网页对话框不被压住）", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const s = await engaged();
+		s.api.menu.mockRejectedValueOnce("unsupported");
+		expect(s.header.openTitleMenu()).toBe(true);
+		// 对话框在请求途中冒出来：菜单还记着开，遮挡先被搁置
+		s.header.setCovered(true);
+		expect(s.shows()).toEqual([]);
+		await flush();
+		expect(s.header.menu()).toBeNull();
+		expect(s.shows()).toEqual([HIDE]);
+		expect(s.header.active()).toBe(false);
 	});
 
 	it("closeMenu：菜单开着时调 api.menu({open: null})，没开时不调", async () => {

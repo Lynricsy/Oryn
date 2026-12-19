@@ -98,6 +98,23 @@ struct HeaderTitleSpec: Decodable, Equatable {
   let marks: [HeaderMarkSpec]
   let label: String
   let menu: HeaderMenuSpec
+  /// 一行的名字胶囊（Bot 主线页头）：名字 + 细竖线 + 状态（meta 第一段）；面板居中挂在胶囊下方。缺省 = 两行胶囊。
+  let pill: Bool?
+}
+
+/// 工具胶囊里的一枚图标钮；`on` = 开着（垫浅底），`dot` 为 `accent` / `warn`。
+struct HeaderToolSpec: Decodable, Equatable, Identifiable {
+  let id: String
+  let symbol: String
+  let label: String
+  let on: Bool?
+  let dot: String?
+}
+
+/// 右上的工具胶囊：一块玻璃里并排几枚图标钮，点了发 `tool` 事件。
+struct HeaderToolsSpec: Decodable, Equatable {
+  let frame: HeaderFrameSpec
+  let items: [HeaderToolSpec]
 }
 
 struct HeaderTrailSpec: Decodable, Equatable {
@@ -121,6 +138,8 @@ struct HeaderSpec: Decodable, Equatable {
   /// 没有标题胶囊（首页：只有侧栏钮）时为 nil。
   let title: HeaderTitleSpec?
   let trail: HeaderTrailSpec?
+  /// 工具胶囊（Bot 主线页头）；没有时省略。
+  let tools: HeaderToolsSpec?
 }
 
 /// `headerSet` 的载荷：`{"spec": <spec|null>}`。

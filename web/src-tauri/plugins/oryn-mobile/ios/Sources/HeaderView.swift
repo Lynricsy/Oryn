@@ -176,6 +176,8 @@ struct HeaderRootView: View {
 
   /// 面板与胶囊的间距 = 玻璃容器的融合距离：出现 / 消失时从胶囊形变，静止时不粘连。
   private static let gap: CGFloat = 6
+  /// 名字胶囊下的菜单面板宽度（窄屏再减去两侧各 12）。
+  private static let pillPanel: CGFloat = 300
 
   var body: some View {
     GeometryReader { geo in
@@ -206,6 +208,10 @@ struct HeaderRootView: View {
           )
           .place(trail.frame)
         }
+        if let tools = spec.tools {
+          ToolsCapsule(tools: tools, palette: palette) { id in model.emit("tool", id: id) }
+            .place(tools.frame)
+        }
       }
       .accessibilityHidden(titleOpen)
       // 2. 标题菜单的关闭区：点一下收起并上报（系统视图菜单的点外收起由系统负责）
@@ -220,17 +226,31 @@ struct HeaderRootView: View {
       }
       // 3. 关闭区之上：标题胶囊与面板同在一个玻璃容器，面板挂在胶囊正下方、与它等宽
       if let title = spec.title {
+        let pill = title.pill == true
+        // 名字胶囊窄：面板不随它等宽，取一块合适的宽度居中挂在它下方（左右至少留 12）
+        let panelWidth = pill ? min(Self.pillPanel, size.width - 24) : CGFloat(title.frame.width)
+        let pillMid = CGFloat(title.frame.x + title.frame.width / 2)
+        let panelX =
+          pill
+          ? min(max(12, pillMid - panelWidth / 2), size.width - 12 - panelWidth)
+          : CGFloat(title.frame.x)
         GlassEffectContainer(spacing: Self.gap) {
           ZStack(alignment: .topLeading) {
-            TitleCapsule(title: title, palette: palette, glass: glass) { model.toggle("title") }
-              .place(title.frame)
+            Group {
+              if pill {
+                NamePill(title: title, palette: palette, glass: glass) { model.toggle("title") }
+              } else {
+                TitleCapsule(title: title, palette: palette, glass: glass) { model.toggle("title") }
+              }
+            }
+            .place(title.frame)
             if titleOpen {
               MenuPanel(
                 model: model, menu: title.menu, spec: spec, palette: palette, maxHeight: maxHeight,
                 glass: glass, reduce: reduce
               )
-              .frame(width: CGFloat(title.frame.width))
-              .padding(.leading, CGFloat(title.frame.x))
+              .frame(width: panelWidth)
+              .padding(.leading, panelX)
               .padding(.top, CGFloat(title.frame.y + title.frame.height) + Self.gap)
               .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -344,6 +364,104 @@ struct TitleCapsule: View {
     .font(.system(size: 11.5))
     .foregroundStyle(.secondary)
     .frame(height: 16)
+  }
+}
+
+/// 一行的名字胶囊（Bot 主线页头）：13pt 半粗的名字；有状态时隔一道细竖线跟 12pt 的状态文字，前面一枚呼吸的圆点。
+/// 头像在网页里（玻璃压住头像下沿、折射它），点头像由网页转成打开同一个菜单。
+@available(iOS 26.0, *)
+struct NamePill: View {
+  let title: HeaderTitleSpec
+  let palette: HeaderPalette
+  let glass: Namespace.ID
+  let action: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduce
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 0) {
+        Text(title.text)
+          .font(.system(size: 13, weight: .semibold))
+          .lineLimit(1)
+          .layoutPriority(1)
+        if let error = title.error {
+          rule
+          Text(error).font(.system(size: 12)).foregroundStyle(palette.err).lineLimit(1)
+        } else if let seg = title.meta.first {
+          rule
+          HStack(spacing: 6) {
+            Image(systemName: "circle.fill")
+              .font(.system(size: 6))
+              .foregroundStyle(hexColor(seg.icon?.dot) ?? palette.brand)
+              .symbolEffect(.pulse, options: .repeating, isActive: !reduce)
+            Text(seg.text)
+              .font(.system(size: 12))
+              .foregroundStyle(
+                seg.tone == "err"
+                  ? AnyShapeStyle(palette.err) : AnyShapeStyle(HierarchicalShapeStyle.secondary)
+              )
+              .lineLimit(1)
+              .truncationMode(.tail)
+          }
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .contentShape(Capsule())
+      .glassEffect(.regular.interactive(), in: Capsule())
+      .glassEffectID("title", in: glass)
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(title.error.map { "\(title.label), \($0)" } ?? title.label))
+    .accessibilityHint(Text(title.menu.label))
+    .accessibilityAddTraits(.isButton)
+  }
+
+  /// 名字与状态之间的细竖线（左右各 8）。
+  private var rule: some View {
+    Rectangle()
+      .fill(.separator)
+      .frame(width: 1, height: 12)
+      .padding(.horizontal, 8)
+  }
+}
+
+/// 工具胶囊：一块玻璃里并排几枚图标钮（18pt），开着的垫一层浅圆底，右上角可带 7pt 提醒点。
+@available(iOS 26.0, *)
+struct ToolsCapsule: View {
+  let tools: HeaderToolsSpec
+  let palette: HeaderPalette
+  let action: (String) -> Void
+
+  var body: some View {
+    HStack(spacing: 0) {
+      ForEach(tools.items) { item in
+        Button {
+          UISelectionFeedbackGenerator().selectionChanged()
+          action(item.id)
+        } label: {
+          Image(systemName: safeSymbol(item.symbol))
+            .font(.system(size: 18))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+              if item.on == true { Circle().fill(Color.primary.opacity(0.1)).padding(4) }
+            }
+            .overlay(alignment: .topTrailing) {
+              if let dot = palette.dot(item.dot) {
+                Circle().fill(dot).frame(width: 7, height: 7).padding(.top, 9).padding(.trailing, 8)
+              }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(item.label))
+        .accessibilityAddTraits(item.on == true ? .isSelected : [])
+      }
+    }
+    .padding(.horizontal, 4)
+    .glassEffect(.regular.interactive(), in: Capsule())
   }
 }
 
