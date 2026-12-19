@@ -867,7 +867,11 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	if t.forkEntry != "" {
 		entry := t.forkEntry
 		t.forkEntry = ""
-		frame, _ := json.Marshal(map[string]string{"type": "fork", "entryId": entry})
+		cmd := map[string]string{"type": "fork"}
+		if entry != forkAtWhole {
+			cmd["entryId"] = entry
+		}
+		frame, _ := json.Marshal(cmd)
 		// 持久化的 fork 阶段在 agent 应答后才清除（重启前未应答则重发）
 		_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "fork", after: func(t *thread, env omprpc.Envelope, _ json.RawMessage) {
 			if undelivered(env) {

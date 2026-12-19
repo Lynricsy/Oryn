@@ -693,6 +693,38 @@ func (s *server) handle(line []byte) {
 		}
 		s.ok(id, env.Type, map[string]any{"tree": tree, "leafId": leaf})
 
+	case "fork":
+		// 同 omp RPC fork：给了 entryId 时把到它为止的分支、否则把全部条目拷进同目录的新会话文件（新会话 id），
+		// 并切换到新会话；源会话文件不变。
+		var c struct {
+			EntryID string `json:"entryId"`
+		}
+		_ = json.Unmarshal(line, &c)
+		if err := s.ensureSession(); err != nil {
+			s.fail(id, env.Type, err.Error())
+			return
+		}
+		s.mu.Lock()
+		var path string
+		var err error
+		if c.EntryID != "" {
+			path, _, err = s.sess.copyBranch(s.opts.cwd, c.EntryID, time.Now())
+		} else {
+			path, err = s.sess.copyAll(s.opts.cwd, time.Now())
+		}
+		if err == nil {
+			var ns *sessionFile
+			if ns, err = loadSession(path); err == nil {
+				s.sess = ns
+			}
+		}
+		s.mu.Unlock()
+		if err != nil {
+			s.fail(id, env.Type, err.Error())
+			return
+		}
+		s.ok(id, env.Type, map[string]any{"cancelled": false})
+
 	case "fork_from":
 		// FAKEOMP_FORK=1 时把到 entryId 为止的分支逐字拷进同目录的新会话文件（omp copyBranchToNewSession）；当前会话不变。
 		// 默认关：与不支持 fork_from 的 agent 一样回 Unknown command。

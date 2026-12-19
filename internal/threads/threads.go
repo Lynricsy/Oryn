@@ -1668,9 +1668,9 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		if oerr == nil && o.Box == 1 {
 			return apigen.Thread{}, errf(CodeBoxUnsupported, "threads on a box cannot be forked with a copied environment; fork with env=share")
 		}
-		// 只有显式给了 entryId 才在副本上再 fork；否则副本即完整会话
-		forkAt := ""
-		if entryID != nil {
+		// 给了 entryId 时在副本上 fork 到该条目；否则整条会话 fork。两种都让副本换上新的 omp 会话 id（见 forkAtWhole）
+		forkAt := forkAtWhole
+		if entryID != nil && *entryID != "" {
 			forkAt = *entryID
 		}
 		return s.forkCopy(ctx, src, child, orbID, forkAt)
@@ -1794,7 +1794,8 @@ func (s *Service) forkShareFallback(ctx context.Context, t *thread, srcID, orbID
 }
 
 // forkCopy：源 orb 快照 → 以快照新建 orb → 新 orb 就绪后 fs.copyTree 源会话目录 → agent.start →
-// 给了 entryId 时向新 agent 发 fork{entryId}。快照与建 orb 在后台进行，接口立即返回新线程。
+// 向新 agent 发 fork（给了 entryId 时 fork{entryId}，否则整条会话 fork），副本换上新的会话 id。快照与建 orb 在后台进行，
+// 接口立即返回新线程。
 func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThreadParams, orbID, entry string) (apigen.Thread, error) {
 	srcOrb, err := s.st.Q.GetOrb(ctx, orbID)
 	if err != nil {
