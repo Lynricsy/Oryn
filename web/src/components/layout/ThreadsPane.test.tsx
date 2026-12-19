@@ -163,6 +163,11 @@ describe("侧边栏线程树", () => {
 				?.getAttribute("data-activity"),
 		).toBe("读 hub.go 的加锁顺序");
 
+		// 组合键（新标签）交给浏览器：不记待开详情，也不开对话框
+		fireEvent.click(screen.getByText("审计重连竞争"), { ctrlKey: true });
+		expect(uiStore.getState().enterDialog).toBeNull();
+		expect(uiStore.getState().dialog).toBeNull();
+
 		fireEvent.click(screen.getByText("审计重连竞争"));
 		expect(uiStore.getState().enterDialog).toEqual({
 			threadId: "a",
@@ -173,6 +178,9 @@ describe("侧边栏线程树", () => {
 			"aria-current",
 			"page",
 		);
+		// 已在该线程时组合键也不拦：原生新标签照常，不开对话框
+		fireEvent.click(screen.getByText("Queued"), { metaKey: true });
+		expect(uiStore.getState().dialog).toBeNull();
 		fireEvent.click(screen.getByText("Queued"));
 		expect(uiStore.getState().dialog).toEqual({
 			kind: "subagent",

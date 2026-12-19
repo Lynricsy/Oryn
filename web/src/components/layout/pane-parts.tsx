@@ -162,6 +162,21 @@ export function PaneLinks({ children }: { children: ReactNode }) {
 	);
 }
 
+/**
+ * 站内导航只接管普通的左键单击：已被处理、非左键、带组合键（新标签 / 新窗口 / 下载）或另有 target 的点击交给浏览器原生行为。
+ */
+export function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+	return !(
+		event.defaultPrevented ||
+		event.button !== 0 ||
+		event.metaKey ||
+		event.ctrlKey ||
+		event.shiftKey ||
+		event.altKey ||
+		(event.currentTarget.target && event.currentTarget.target !== "_self")
+	);
+}
+
 export function usePaneLink(to: string) {
 	const links = useContext(PaneLinksContext);
 	if (!links) throw new Error("usePaneLink requires PaneLinks");
@@ -178,16 +193,7 @@ export function usePaneLink(to: string) {
 			"aria-current": isActive ? ("page" as const) : undefined,
 			onClick(event: MouseEvent<HTMLAnchorElement>) {
 				closeOnCompact();
-				if (
-					event.defaultPrevented ||
-					event.button !== 0 ||
-					event.metaKey ||
-					event.ctrlKey ||
-					event.shiftKey ||
-					event.altKey ||
-					(event.currentTarget.target && event.currentTarget.target !== "_self")
-				)
-					return;
+				if (!isPlainClick(event)) return;
 				event.preventDefault();
 				links.navigate(to, { replace: links.path === to });
 			},

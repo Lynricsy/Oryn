@@ -61,6 +61,7 @@ import {
 	closeOnCompact,
 	Group,
 	GroupIcon,
+	isPlainClick,
 	NAV_ROW,
 	PANE_SCROLL,
 	PaneLinks,
@@ -462,6 +463,7 @@ export const ThreadRow = memo(function ThreadRow({
 					left={`calc(${0.5 + depth}rem + 6px)`}
 					width="calc(1rem - 9px)"
 					last={i === subs.length - 1 && !kids?.length}
+					center
 				>
 					<SubagentRow threadId={thread.id} sub={sub} depth={depth + 1} />
 				</TreeBranch>
@@ -489,10 +491,16 @@ export const ThreadRow = memo(function ThreadRow({
 	return links ? branch : <PaneLinks>{branch}</PaneLinks>;
 });
 
+/** 子代理头像的尺寸；外圈状态环另占左右各 3px（`AgentStatusAvatar` 的 RING_PAD）。 */
+const SUBAGENT_AVATAR = 16;
+/** 名称与意图离头像外框的间距。 */
+const SUBAGENT_GAP = 10;
+
 /**
- * 线程下的一个子代理：状态在头像上（同右栏），名称取派发时的描述（没有时取 id），下一行是最新一步的意图。
- * 点开跳到所属线程并打开该子代理的详情；已在该线程时直接打开。链接的 textContent 只有名称：头像（含默认字形）叠在链接
- * 左侧、不在链接里且不接指针（点它即点链接），意图走 data 属性 + 伪元素。
+ * 线程下的一个子代理：状态在头像上（同右栏），名称取派发时的描述（没有时取 id），下一行是最新一步的意图。名称与意图
+ * 作为一个整体和头像按同一条横向中轴对齐，引导线的拐角也落在这条中轴上（`TreeBranch` 的 `center`）。
+ * 点开跳到所属线程并打开该子代理的详情；已在该线程时直接打开；组合键与中键交给浏览器原生行为（新标签等），不改对话框。
+ * 链接的 textContent 只有名称：头像（含默认字形）叠在链接左侧、不在链接里且不接指针（点它即点链接），意图走 data 属性 + 伪元素。
  */
 function SubagentRow({
 	threadId,
@@ -513,6 +521,7 @@ function SubagentRow({
 			<a
 				href={anchor.href}
 				onClick={(e) => {
+					if (!isPlainClick(e)) return;
 					const dialog = { kind: "subagent", id: sub.id } as const;
 					if (isActive) {
 						e.preventDefault();
@@ -525,27 +534,29 @@ function SubagentRow({
 				}}
 				onPointerEnter={preloadThreadPage}
 				title={`${sub.agent} · ${sub.id} · ${stateLabel}`}
-				className="sb-row relative flex flex-col rounded-lg pr-2 text-muted text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
-				// 头像 16px + 间距 8px 留给叠在左侧的头像
-				style={{ paddingLeft: `calc(${0.5 + depth}rem + 24px)` }}
+				className="sb-row relative flex min-h-8 flex-col justify-center rounded-lg py-1 pr-2 text-muted text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+				// 左侧留给叠在上面的头像外框与间距
+				style={{
+					paddingLeft: `calc(${0.5 + depth}rem + ${SUBAGENT_AVATAR + 6 + SUBAGENT_GAP}px)`,
+				}}
 			>
-				<span className="block h-8 truncate leading-8">{label}</span>
+				<span className="block truncate leading-5">{label}</span>
 				{sub.intent && (
 					<span
 						aria-hidden
 						data-activity={sub.intent}
-						className="-mt-1.5 truncate pb-1.5 font-normal text-2xs text-faint after:content-[attr(data-activity)]"
+						className="block truncate font-normal text-2xs text-faint leading-4 after:content-[attr(data-activity)]"
 					/>
 				)}
 			</a>
 			<span
-				className="pointer-events-none absolute top-2 z-[1] flex"
+				className="-translate-y-1/2 pointer-events-none absolute top-1/2 z-[1] flex"
 				style={{ left: `${0.5 + depth}rem` }}
 			>
 				<AgentAvatar
 					agent={sub.agent}
 					state={state}
-					size={16}
+					size={SUBAGENT_AVATAR}
 					title={stateLabel}
 				/>
 			</span>
@@ -555,24 +566,27 @@ function SubagentRow({
 
 /**
  * 树的一个分支：子行前的圆角拐线（从上一行图标下沿接到本行中线），不是最后一个时竖线继续往下接下一个分支。
- * `left` 是竖线的位置（父行图标的中线），`width` 是拐线横向伸到子行图标前的长度。
+ * `left` 是竖线的位置（父行图标的中线），`width` 是拐线横向伸到子行图标前的长度。拐角缺省落在首行（32px）中线上；
+ * `center` 时落在整行的垂直中线上（子代理行带意图时更高，头像与文字块按整行居中）。
  */
 export function TreeBranch({
 	left,
 	width,
 	last,
+	center = false,
 	children,
 }: {
 	left: string;
 	width: string;
 	last: boolean;
+	center?: boolean;
 	children: ReactNode;
 }): ReactNode {
 	return (
 		<div className="relative">
 			<span
 				aria-hidden
-				className="pointer-events-none absolute -top-2 z-[1] h-6 rounded-bl-[6px] border-border-strong border-b-[1.5px] border-l-[1.5px]"
+				className={`pointer-events-none absolute -top-2 z-[1] rounded-bl-[6px] border-border-strong border-b-[1.5px] border-l-[1.5px] ${center ? "bottom-1/2" : "h-6"}`}
 				style={{ left, width }}
 			/>
 			{!last && (
