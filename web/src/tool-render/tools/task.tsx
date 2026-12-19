@@ -213,24 +213,60 @@ function Summary({ args, host }: ToolRenderProps): ReactNode {
 	);
 }
 
+/** 名册的一行：该子 agent 有最终结果时画结果，否则画它的最新进度。 */
+type RosterRow =
+	| { kind: "result"; res: Record<string, unknown> }
+	| { kind: "progress"; p: Record<string, unknown> };
+
 /**
- * 右侧读数：每个子 agent 一格（完成绿、运行中强调色、排队空格、失败红）+ 完成数 / 总数；结束后再给总用时。
+ * 名册按派工顺序（index）。混合批次（阻塞项与后台项同一次调用）里 `results` 只有阻塞项，`progress` 覆盖整批
+ * （后台项只在这里），所以以 `progress` 为主干、按 id 换上已有的结果；对不上进度行的结果也各占一行。
+ */
+function rosterOf(
+	results: Record<string, unknown>[],
+	progress: Record<string, unknown>[],
+): RosterRow[] {
+	const byId = new Map<string, Record<string, unknown>>();
+	for (const res of results) {
+		const id = str(res.id);
+		if (id) byId.set(id, res);
+	}
+	const placed = new Set<Record<string, unknown>>();
+	const rows: { row: RosterRow; index: number }[] = [];
+	for (const p of progress) {
+		const id = str(p.id);
+		const res = id ? byId.get(id) : undefined;
+		if (res) placed.add(res);
+		rows.push({
+			row: res ? { kind: "result", res } : { kind: "progress", p },
+			index: num((res ?? p).index) ?? 0,
+		});
+	}
+	for (const res of results)
+		if (!placed.has(res))
+			rows.push({ row: { kind: "result", res }, index: num(res.index) ?? 0 });
+	return rows.sort((a, b) => a.index - b.index).map(({ row }) => row);
+}
+
+function rowTone(row: RosterRow): CellTone {
+	if (row.kind === "result") return OUTCOME_CELL[outcomeOf(row.res)];
+	return (
+		VISUAL_CELL[PROGRESS_VISUAL[str(row.p.status) ?? ""] ?? "running"] ??
+		"accent"
+	);
+}
+
+/**
+ * 右侧读数：每个子 agent 一格（完成绿、运行中强调色、排队空格、失败红）+ 完成数 / 总数；全部结束后再给总用时。
  * 运行中还没有进度帧时按参数里的任务数全记排队。
  */
 function Meta(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { results, progress, totalMs } = taskDetails(props);
+	const rows = rosterOf(results, progress);
 	let tones: CellTone[];
-	if (results.length > 0) {
-		tones = [...results]
-			.sort(byIndex)
-			.map((res) => OUTCOME_CELL[outcomeOf(res)]);
-	} else if (progress.length > 0) {
-		tones = progress.map(
-			(p) =>
-				VISUAL_CELL[PROGRESS_VISUAL[str(p.status) ?? ""] ?? "running"] ??
-				"accent",
-		);
+	if (rows.length > 0) {
+		tones = rows.map(rowTone);
 	} else if (props.running) {
 		tones = taskItems(props.args).map(() => "idle");
 	} else {
@@ -240,7 +276,10 @@ function Meta(props: ToolRenderProps): ReactNode {
 	if (total === 0) return null;
 	const done = tones.filter((tone) => tone === "ok").length;
 	const bad = tones.some((tone) => tone === "err");
-	const finished = results.length > 0;
+	// 还有排队或运行中的子 agent（后台项）就不算结束
+	const finished =
+		rows.length > 0 &&
+		tones.every((tone) => tone !== "idle" && tone !== "accent");
 	return (
 		<>
 			<ProgressCells
@@ -265,13 +304,6 @@ function Meta(props: ToolRenderProps): ReactNode {
 			)}
 		</>
 	);
-}
-
-function byIndex(
-	a: Record<string, unknown>,
-	b: Record<string, unknown>,
-): number {
-	return (num(a.index) ?? 0) - (num(b.index) ?? 0);
 }
 
 /** 名册行的统计读数（用时 · token · 请求 · 工具数 · 模型），间隔点分隔。 */
@@ -698,28 +730,33 @@ function Result(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { result, partial, running, host } = props;
 	const { results, progress, totalMs } = taskDetails(props);
-	if (results.length > 0) {
-		// 按派工顺序（index）排：与运行中的进度行、输入段的派工单一一对应，结束时行不跳位
-		const ordered = [...results].sort(byIndex);
+	// 按派工顺序（index）排：与输入段的派工单一一对应，子 agent 结束时行不跳位
+	const rows = rosterOf(results, progress);
+	if (rows.length > 0) {
 		return (
 			<>
-				{result?.isError && <ResultText result={result} maxLines={4} />}
+				{results.length > 0 && result?.isError && (
+					<ResultText result={result} maxLines={4} />
+				)}
 				<div className="tv-subagents">
-					{ordered.map((res, i) => (
-						<AgentResult key={str(res.id) ?? i} res={res} host={host} />
-					))}
+					{rows.map((row, i) =>
+						row.kind === "result" ? (
+							<AgentResult
+								key={str(row.res.id) ?? i}
+								res={row.res}
+								host={host}
+							/>
+						) : (
+							<AgentProgressRow
+								key={str(row.p.id) ?? i}
+								p={row.p}
+								host={host}
+							/>
+						),
+					)}
 				</div>
 				<Footer results={results} totalMs={totalMs} />
 			</>
-		);
-	}
-	if (progress.length > 0) {
-		return (
-			<div className="tv-subagents">
-				{progress.map((p, i) => (
-					<AgentProgressRow key={str(p.id) ?? i} p={p} host={host} />
-				))}
-			</div>
 		);
 	}
 	if (running && !result) {

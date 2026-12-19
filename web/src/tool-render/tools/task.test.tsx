@@ -241,4 +241,120 @@ describe("task 卡片的进度", () => {
 			"boom",
 		);
 	});
+
+	it("混合批次：结果只有阻塞项时，后台项按进度行补上，总数是整批，后台项未结束不算完成", () => {
+		const { container } = render(
+			<ToolView
+				name="task"
+				args={{
+					tasks: [
+						{ name: "A", task: "a" },
+						{ name: "B", task: "b" },
+					],
+				}}
+				result={{
+					content: [{ type: "text", text: "done" }],
+					details: {
+						results: [{ index: 0, id: "A", exitCode: 0, output: "**ok**" }],
+						progress: [
+							{ index: 0, id: "A", status: "completed" },
+							{ index: 1, id: "B", status: "running", stage: "读取 hub.go" },
+						],
+						async: { state: "running", jobId: "B", type: "task" },
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		const meta = container.querySelector(".tv-meta");
+		expect(meta).toHaveTextContent("1/2");
+		expect(meta?.querySelector(".tv-meta-ok")).toBeNull();
+		const ids = [...container.querySelectorAll("[data-agent-id]")].map((el) =>
+			el.getAttribute("data-agent-id"),
+		);
+		expect(ids).toEqual(["A", "B"]);
+		expect(
+			container.querySelector('[data-agent-id="A"] strong'),
+		).toHaveTextContent("ok");
+		expect(container.querySelector('[data-agent-id="B"]')).toHaveTextContent(
+			"读取 hub.go",
+		);
+	});
+});
+
+describe("task 卡片跟着后台任务的帧走", () => {
+	// 派发那一刻的快照：子 agent 还在排队
+	const spawned = {
+		role: "toolResult",
+		toolCallId: "tc1",
+		toolName: "task",
+		content: [{ type: "text", text: "Spawned agent `A`" }],
+		details: {
+			results: [],
+			progress: [{ index: 0, id: "A", agent: "scout", status: "pending" }],
+			async: { state: "running", jobId: "A", type: "task" },
+		},
+		isError: false,
+	};
+	const settled = {
+		content: [{ type: "text", text: "Background task A complete." }],
+		details: {
+			results: [],
+			progress: [
+				{
+					index: 0,
+					id: "A",
+					agent: "scout",
+					status: "completed",
+					durationMs: 4000,
+				},
+			],
+			async: { state: "completed", jobId: "A", type: "task" },
+		},
+	};
+
+	it("调用返回后推来的帧替换派发快照：不再显示排队中，读数为已完成", () => {
+		const ctx: TranscriptContextValue = {
+			...shareCtx([], new Map([["tc1", spawned]])),
+			readOnly: false,
+			liveTools: {
+				tc1: {
+					toolCallId: "tc1",
+					toolName: "task",
+					startedAt: 1,
+					ended: false,
+					partialResult: settled,
+					jobFrame: settled,
+				},
+			},
+		};
+		const { container } = wrap(
+			ctx,
+			<ToolCard
+				toolCallId="tc1"
+				name="task"
+				args={{ name: "A", agent: "scout", task: "a" }}
+			/>,
+		);
+		fireEvent.click(container.querySelector(".tv-head") as Element);
+		const meta = container.querySelector(".tv-meta");
+		expect(meta).toHaveTextContent("1/1");
+		expect(meta?.querySelector(".tv-meta-ok")).not.toBeNull();
+		expect(container).not.toHaveTextContent("排队中");
+	});
+
+	it("只有派发快照（没有返回后的帧）时照实显示排队", () => {
+		const ctx = shareCtx([], new Map([["tc1", spawned]]));
+		const { container } = wrap(
+			ctx,
+			<ToolCard
+				toolCallId="tc1"
+				name="task"
+				args={{ name: "A", agent: "scout", task: "a" }}
+			/>,
+		);
+		fireEvent.click(container.querySelector(".tv-head") as Element);
+		expect(container.querySelector(".tv-meta")).toHaveTextContent("0/1");
+		expect(container).toHaveTextContent("排队中");
+	});
 });

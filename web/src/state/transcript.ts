@@ -12,6 +12,7 @@
  */
 
 import type { Entry } from "../api/client";
+import { jobResultOf, withJobFrame } from "../lib/async-jobs";
 import {
 	ircMessageKey,
 	ircNoticeMessage,
@@ -670,6 +671,14 @@ export function buildTranscriptHistory(
 	for (const e of s.entries) {
 		const id = toolResultIdOf(e);
 		if (id || e.type === "custom") spotlight = indexSpotlight(spotlight, e, id);
+		// 调用返回后才结束的后台任务：卡片用它的最后一帧收尾（条目在调用结果之后落盘）
+		const job = e.type === "custom" ? jobResultOf(e) : null;
+		const base = job && toolResults.get(job.toolCallId);
+		if (job && base)
+			toolResults.set(
+				job.toolCallId,
+				withJobFrame(job.toolName, base, job.result),
+			);
 		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
 			toolResults.set(id, e.payload.message);
 			resultFiles.set(id, e.file);

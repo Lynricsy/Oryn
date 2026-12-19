@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useShareOverview } from "../../api/share-queries";
+import { jobResultOf, withJobFrame } from "../../lib/async-jobs";
 import {
 	attachmentContentUrl,
 	deleteAttachment,
@@ -760,6 +761,18 @@ export function SubagentDialog({
 		for (const m of messages)
 			if (m.role === "toolResult" && typeof m.toolCallId === "string")
 				results.set(m.toolCallId, m);
+		// 子会话里调用返回后才结束的后台任务：卡片用存档里的最后一帧收尾
+		if (savedFile)
+			for (const e of entries) {
+				if (e.file !== savedFile) continue;
+				const job = jobResultOf(e);
+				const base = job && results.get(job.toolCallId);
+				if (job && base)
+					results.set(
+						job.toolCallId,
+						withJobFrame(job.toolName, base, job.result),
+					);
+			}
 		return {
 			threadId,
 			toolResults: results,
