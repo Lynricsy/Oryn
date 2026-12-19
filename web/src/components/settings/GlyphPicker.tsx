@@ -63,6 +63,7 @@ function rowsOf(sections: readonly Section[]): Row[] {
 export function GlyphPicker({
 	value,
 	featured,
+	tabs = TABS,
 	defaultTab = "icons",
 	label,
 	removeLabel,
@@ -75,6 +76,8 @@ export function GlyphPicker({
 }: {
 	value?: string;
 	featured: FeaturedGlyphs;
+	/** 可选的页（缺省两页都有；只给一页时不显示分页按钮） */
+	tabs?: readonly GlyphTab[];
 	/** 当前没有字形时先打开哪一页；有字形时打开它所在的页 */
 	defaultTab?: GlyphTab;
 	/** 触发按钮与弹层的无障碍名 */
@@ -120,6 +123,7 @@ export function GlyphPicker({
 				<GlyphPanel
 					value={value}
 					featured={featured}
+					tabs={tabs}
 					defaultTab={defaultTab}
 					label={label}
 					removeLabel={removeLabel}
@@ -145,6 +149,7 @@ export function GlyphPicker({
 function GlyphPanel({
 	value,
 	featured,
+	tabs,
 	defaultTab,
 	label,
 	removeLabel,
@@ -155,6 +160,7 @@ function GlyphPanel({
 }: {
 	value?: string;
 	featured: FeaturedGlyphs;
+	tabs: readonly GlyphTab[];
 	defaultTab: GlyphTab;
 	label: string;
 	removeLabel?: string;
@@ -165,9 +171,14 @@ function GlyphPanel({
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const compact = useBreakpoint() === "compact";
-	const [tab, setTab] = useState<GlyphTab>(() =>
-		value ? (isNerdGlyph(value) ? "icons" : "emoji") : defaultTab,
-	);
+	const [tab, setTab] = useState<GlyphTab>(() => {
+		const want: GlyphTab = value
+			? isNerdGlyph(value)
+				? "icons"
+				: "emoji"
+			: defaultTab;
+		return tabs.includes(want) ? want : (tabs[0] ?? "icons");
+	});
 	const [q, setQ] = useState("");
 	const query = useDeferredValue(q.trim());
 	const [catalog, setCatalog] = useState<GlyphCatalog>();
@@ -249,8 +260,11 @@ function GlyphPanel({
 			>
 				<div className="flex shrink-0 items-center gap-1 border-border border-b px-2 py-1.5">
 					{/* biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集 */}
-					<div role="group" className="flex items-center gap-0.5">
-						{TABS.map((k) => (
+					<div
+						role="group"
+						className={`flex items-center gap-0.5 ${tabs.length > 1 ? "" : "hidden"}`}
+					>
+						{tabs.map((k) => (
 							<button
 								key={k}
 								type="button"

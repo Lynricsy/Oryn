@@ -418,6 +418,7 @@
 			"doneMeansHint": "Bot 关闭前会对照它检查"
 		},
 		"field": {
+			"icon": "图标",
 			"title": "标题",
 			"doneMeans": "怎样算完成",
 			"description": "说明",

@@ -18900,13 +18900,14 @@ components:
         id: { type: string }
     WorkItem:
       type: object
-      required: [id, number, botId, title, description, doneMeans, status, version, lastEventId, othersLastEventId, createdBy,
+      required: [id, number, botId, title, icon, description, doneMeans, status, version, lastEventId, othersLastEventId, createdBy,
         createdAt, updatedAt, lastActivityAt, links, openWork, needsYou, waitingOn]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         number: { type: integer, format: int64 }
         botId: { $ref: '#/components/schemas/BotId' }
         title: { type: string }
+        icon: { type: string, description: 建事项时指定的单个 Nerd Font 字形；空串 = 没有（加图标之前建的事项） }
         description: { type: string }
         doneMeans: { type: string, description: 怎样算完成 }
         status: { $ref: '#/components/schemas/WorkItemStatus' }
@@ -18976,10 +18977,11 @@ components:
           items: { $ref: '#/components/schemas/WorkItemEvent' }
     WorkItemCreate:
       type: object
-      required: [botId, title]
+      required: [botId, title, icon]
       properties:
         botId: { $ref: '#/components/schemas/BotId' }
         title: { type: string, minLength: 1, maxLength: 200 }
+        icon: { type: string, minLength: 1, maxLength: 16, description: 单个 Nerd Font 字形（必填） }
         description: { type: string, maxLength: 20000 }
         doneMeans: { type: string, maxLength: 2000 }
         status:

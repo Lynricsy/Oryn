@@ -27,15 +27,22 @@ func TestWorkItemREST(t *testing.T) {
 		}
 	}
 	var it apigen.WorkItem
-	code, body := e.do("POST", "/api/v1/work-items", map[string]any{"botId": bots.PrimaryID, "title": "Ship the login fix", "doneMeans": "merged"})
+	// 图标必填且须是 Nerd Font 字形：缺失、emoji 都是 400，不占号
+	code, body := e.do("POST", "/api/v1/work-items", map[string]any{"botId": bots.PrimaryID, "title": "no icon"})
+	decode(code, body, 400, nil)
+	code, body = e.do("POST", "/api/v1/work-items", map[string]any{"botId": bots.PrimaryID, "title": "emoji", "icon": "🧪"})
+	decode(code, body, 400, nil)
+	code, body = e.do("POST", "/api/v1/work-items", map[string]any{"botId": bots.PrimaryID, "title": "Ship the login fix", "doneMeans": "merged",
+		"icon": "\U000F0093"})
 	decode(code, body, 201, &it)
 	assert.Equal(t, int64(1), it.Number)
+	assert.Equal(t, "\U000F0093", it.Icon)
 	assert.Equal(t, apigen.WorkItemCreatedByOwner, it.CreatedBy)
 	assert.Equal(t, apigen.WorkItemStatusWorking, it.Status)
 	assert.Empty(t, it.Links)
 	assert.False(t, it.NeedsYou)
 
-	code, body = e.do("POST", "/api/v1/work-items", map[string]any{"botId": bots.PrimaryID, "title": "Second"})
+	code, body = e.do("POST", "/api/v1/work-items", map[string]any{"botId": bots.PrimaryID, "title": "Second", "icon": "\U000F0093"})
 	decode(code, body, 201, nil)
 	var list apigen.WorkItemList
 	code, body = e.do("GET", "/api/v1/work-items?botId=bot_primary&limit=1", nil)
@@ -95,6 +102,6 @@ func TestWorkItemREST(t *testing.T) {
 
 	code, body = e.do("GET", "/api/v1/work-items/99", nil)
 	decode(code, body, 404, nil)
-	code, body = e.do("POST", "/api/v1/work-items", map[string]any{"botId": "bot_nope", "title": "x"})
+	code, body = e.do("POST", "/api/v1/work-items", map[string]any{"botId": "bot_nope", "title": "x", "icon": "\U000F0093"})
 	decode(code, body, 404, nil)
 }

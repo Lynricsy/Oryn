@@ -418,6 +418,7 @@
 			"doneMeansHint": "The bot checks against this before closing"
 		},
 		"field": {
+			"icon": "Icon",
 			"title": "Title",
 			"doneMeans": "Done when",
 			"description": "Description",

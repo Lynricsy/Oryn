@@ -14,6 +14,7 @@
  *   4 天没动静）、计划 2 条、已关闭 3 条；研究员在做 1 条（带外链与它派出的线程）、计划 1 条、完成 1 条。
  */
 import type { Schemas, Thread } from "../api/client";
+import { isNerdGlyph } from "../lib/title";
 import { ENV_THREADS, M9_IDS, M44_IDS, MAIN_THREAD } from "./fixtures";
 
 type Json = Record<string, unknown>;
@@ -281,6 +282,7 @@ export class MockWorkItems {
 	private add(input: {
 		botId: string;
 		title: string;
+		icon?: string;
 		description?: string;
 		doneMeans?: string;
 		status?: Status;
@@ -300,6 +302,7 @@ export class MockWorkItems {
 			number,
 			botId: input.botId,
 			title: input.title,
+			icon: input.icon ?? "",
 			description: input.description ?? "",
 			doneMeans: input.doneMeans ?? "",
 			status: input.status ?? "working",
@@ -392,6 +395,7 @@ export class MockWorkItems {
 			number: 12,
 			botId: PRIMARY,
 			title: "发布 v2.3",
+			icon: "\u{F0463}", // nf-md-rocket
 			description:
 				"把 v2.3 发出去：版本号、迁移脚本、发布说明。删旧 nightly 线程要你点确认。",
 			doneMeans: "v2.3 打了 tag，发布说明发出去，staging 跑一晚没有新报错",
@@ -432,6 +436,7 @@ export class MockWorkItems {
 			number: 14,
 			botId: PRIMARY,
 			title: "Docker provider 冻结后 orbd 重连",
+			icon: "\u{E7B0}", // nf-dev-docker
 			doneMeans: "冻结再解冻后 30 秒内重连，线程不丢输出",
 			links: [
 				{ kind: "thread", ref: "T-0193a1b2-0000-7000-8000-00000000a004" },
@@ -593,6 +598,13 @@ export class MockWorkItems {
 		const title = str(b.title).trim();
 		if (!title || [...title].length > MAX_TITLE)
 			return error(400, "invalid_request", "title is required (≤ 200)");
+		const icon = str(b.icon).trim();
+		if ([...icon].length !== 1 || !isNerdGlyph(icon))
+			return error(
+				400,
+				"invalid_request",
+				"icon must be a single Nerd Font glyph",
+			);
 		const status = str(b.status) || "working";
 		if (status !== "planned" && status !== "working")
 			return error(400, "invalid_request", "status must be planned or working");
@@ -606,6 +618,7 @@ export class MockWorkItems {
 		const s = this.add({
 			botId,
 			title,
+			icon,
 			description: str(b.description),
 			doneMeans: str(b.doneMeans),
 			status,
