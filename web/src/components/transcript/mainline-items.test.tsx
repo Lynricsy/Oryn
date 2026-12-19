@@ -1,6 +1,7 @@
 /**
  * 主线活动行里的事项（M49）：`item_add` / `item_update` 的调用合并成一组（建了事项、进入等待、关闭了、评论了…），结果未到时是
  * 占位；`[Oryn item · automatic]` 是「你改了 #N」且不再重复来料描述。事项 chip 在主线页里只改 `?item=N`，别处链到 `/items/N`。
+ * M55：`tell_owner` 合成的气泡带上结果里的投递信息（`say`）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -16,6 +17,7 @@ import {
 	foldMainline,
 	type MainlineActivity,
 	type MainlineTools,
+	type SayMeta,
 } from "./mainline";
 
 function msg(seq: number, ts: number, message: JsonRecord): TranscriptItem {
@@ -197,6 +199,65 @@ describe("foldMainline：事项（M49）", () => {
 				"[Oryn item · automatic] The owner created item #3 (itm_1).",
 			),
 		).toEqual({ kind: "item", number: 3, created: true });
+	});
+});
+
+describe("foldMainline：发言的投递信息（M55）", () => {
+	const SAYS: TranscriptItem[] = [
+		user(1, "补货了告诉我"),
+		calls(2, [
+			{ name: "tell_owner", arguments: { text: "还没补货。" } },
+			{ name: "tell_owner", arguments: { text: "好的。" } },
+			{ name: "tell_owner", arguments: { text: "在路上。" } },
+		]),
+	];
+	const SAY_RESULTS = new Map<string, JsonRecord>([
+		[
+			"call-2-0",
+			result({
+				delivery: {
+					class: "proactive",
+					pushed: false,
+					reason: "quota",
+					trigger: { kind: "schedule", name: "补货" },
+				},
+			}),
+		],
+		["call-2-1", result({ delivery: { class: "agreed", pushed: true } })],
+	]);
+	/** 合成的发言气泡：正文 → 它的 `say` */
+	function says(tools: MainlineTools): Map<string, SayMeta | undefined> {
+		const out = new Map<string, SayMeta | undefined>();
+		for (const r of foldMainline(SAYS, SPEECH, tools)) {
+			if (r.kind !== "message" || !Array.isArray(r.message.content)) continue;
+			const first = r.message.content[0] as JsonRecord | undefined;
+			if (r.message.role === "assistant" && typeof first?.text === "string")
+				out.set(first.text, r.say);
+		}
+		return out;
+	}
+
+	it("结果里的 delivery 组装成 SayMeta；约定且无盯守与依据时 proactive 为假；结果未到时没有 say", () => {
+		const got = says({
+			result: (id) => SAY_RESULTS.get(id),
+			interrupted: () => false,
+		});
+		expect(got.get("还没补货。")).toEqual({
+			proactive: true,
+			urgent: false,
+			pushed: false,
+			reason: "quota",
+			trigger: { kind: "schedule", name: "补货" },
+			basis: [],
+		} satisfies SayMeta);
+		expect(got.get("好的。")).toEqual({
+			proactive: false,
+			urgent: false,
+			pushed: true,
+			basis: [],
+		} satisfies SayMeta);
+		expect(got.has("在路上。")).toBe(true);
+		expect(got.get("在路上。")).toBeUndefined();
 	});
 });
 

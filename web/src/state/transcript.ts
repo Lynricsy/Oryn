@@ -12,6 +12,7 @@
  */
 
 import type { Entry } from "../api/client";
+import type { SayMeta } from "../components/transcript/mainline";
 import {
 	ircMessageKey,
 	ircNoticeMessage,
@@ -62,6 +63,8 @@ export type TranscriptItem =
 			embedEntryId?: string;
 			/** 主线合成的发言行里按流式显示的块下标；缺省为最后一块。 */
 			streamAt?: number;
+			/** 主线合成的 `tell_owner` 发言行：投递信息（M55），气泡下据此显示来源行。 */
+			say?: SayMeta;
 	  }
 	| {
 			kind: "tool";

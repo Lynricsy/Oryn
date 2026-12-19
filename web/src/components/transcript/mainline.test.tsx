@@ -2,6 +2,7 @@
  * 主线对话的转录（M19）：自动来料连同幕后过程收成一行、沉默的回合整段收成一行（带理由）、主人亲自发起的回合不折叠；
  * 助手回合下有「在新对话中继续」，新建对话后把这段话作为引用带进它的输入区并跳过去。
  * M48：幕后里的结构化事件（派出线程、线程回报、出卡与确认结果、定时）提成活动行，点开仍是原始行，定位不失灵。
+ * M55：`tell_owner` 发言气泡下的来源行（主动 / 推送 / 触发 / 盯守 / 依据）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -17,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../../api/client";
 import { mainMessagesKey } from "../../api/main-messages-queries";
 import { qk } from "../../api/queries";
+import { formatShortDateTime } from "../../lib/format";
 import { getComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, indexStore } from "../../state/stores";
@@ -939,6 +941,83 @@ describe("Transcript：主线模式", () => {
 			{ block: "0", kind: "action", choice: 0 },
 			"先修 #141",
 		);
+	});
+
+	it("主线发言的来源行（M55）：主动消息显示未推送与触发提醒，盯守带截止时间与依据链接，约定的普通发言没有来源行", () => {
+		const endsAt = Date.UTC(2026, 11, 21, 10, 0);
+		mount(
+			true,
+			[
+				at(200, userText(1, "补货了告诉我")),
+				at(
+					201,
+					reply(2, "", [
+						say("还没补货。"),
+						say("我帮你盯着，补货了告诉你。"),
+						say("好的。"),
+					]),
+				),
+			],
+			{ items: [], speechSince: 200 },
+			{
+				...ctx,
+				toolResults: new Map([
+					[
+						"call-2-0",
+						result({
+							delivery: {
+								class: "proactive",
+								pushed: false,
+								reason: "quota",
+								trigger: { kind: "schedule", name: "补货" },
+							},
+						}),
+					],
+					[
+						"call-2-1",
+						result({
+							delivery: { class: "agreed", pushed: true },
+							watch: { scheduleId: "sch_1", name: "盯补货", endsAt },
+							basis: [
+								{ kind: "item", ref: "12" },
+								{ kind: "url", ref: "https://shop.example/p/1" },
+							],
+						}),
+					],
+					[
+						"call-2-2",
+						result({
+							delivery: {
+								class: "agreed",
+								pushed: true,
+								trigger: { kind: "owner" },
+							},
+						}),
+					],
+				]),
+			},
+		);
+		const metaOf = (text: string) =>
+			(
+				screen.getByText(text).closest("[data-index]") as HTMLElement
+			).querySelector('[data-testid="say-meta"]');
+		const quota = metaOf("还没补货。");
+		expect(quota).toHaveTextContent("主动消息");
+		expect(quota).toHaveTextContent("未推送");
+		expect(quota).toHaveTextContent("来自提醒「补货」");
+		const watch = metaOf("我帮你盯着，补货了告诉你。") as HTMLElement;
+		expect(watch).toHaveTextContent(
+			`盯守：盯补货 至 ${formatShortDateTime(endsAt)}`,
+		);
+		expect(watch).not.toHaveTextContent("主动消息");
+		expect(within(watch).getByRole("link", { name: "#12" })).toHaveAttribute(
+			"href",
+			"/items/12",
+		);
+		expect(
+			within(watch).getByRole("link", { name: "https://shop.example/p/1" }),
+		).toHaveAttribute("target", "_blank");
+		expect(metaOf("好的。")).toBeNull();
 	});
 });
 

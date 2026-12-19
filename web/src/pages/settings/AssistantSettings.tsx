@@ -7,9 +7,10 @@
  *    名字、主机、传输方式、不可用的原因，可用的逐个开关；OAuth 服务器（M43）另有授权状态，链到「设置 → MCP 授权」；
  *    可用且开着的行尾有「研究可用工具（N）」，打开 `McpResearchToolsDialog` 勾选后台研究可调用的工具（M26）。
  * 5. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，整体 PUT 研究设置。
- * 6. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
- * 7. 助手记忆（M17，`OwnerMemorySection`）。
- * 2–4、6 共用一份助手设置：加载与加载失败在页内统一处理一次；都整体 PUT，请求进行中先显示要改成的值；
+ * 6. 主动消息（M55，`ProactiveCard`）：三个每日推送上限（普通、紧急、对话跟进）与过去 24 小时用量、主动偏好与其历史版本。
+ * 7. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
+ * 8. 助手记忆（M17，`OwnerMemorySection`）。
+ * 2–4、7 共用一份助手设置：加载与加载失败在页内统一处理一次；都整体 PUT，请求进行中先显示要改成的值；
  * 保存失败的错误显示在发起改动的那一组下方。
  */
 import { type ReactNode, useState } from "react";
@@ -58,6 +59,7 @@ import { useModelCaps } from "../../state/model-caps";
 import { OwnerMemorySection } from "./agent/memory/OwnerMemorySection";
 import { BotsEntryCard } from "./BotsSettings";
 import { STATUS_TONE } from "./McpOAuthSettings";
+import { ProactiveCard } from "./ProactiveCard";
 import { ResearchCard } from "./ResearchCard";
 
 /** 自定义附加系统提示词的字数上限（同服务端）。 */
@@ -173,6 +175,7 @@ export default function AssistantSettings(): ReactNode {
 						<Spinner />
 					)}
 					<ResearchCard />
+					<ProactiveCard />
 				</>
 			)}
 			<OwnerMemorySection />
@@ -520,6 +523,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 				)}
 			</Group>
 			<ResearchCard />
+			<ProactiveCard />
 			<Group title={t("assistantSettings.computerTitle")}>
 				<GroupList>
 					<GroupRow

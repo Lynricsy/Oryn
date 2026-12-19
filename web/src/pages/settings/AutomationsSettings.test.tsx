@@ -1,5 +1,6 @@
 /**
- * 设置 → 自动化（M9）的两张卡片与 `?schedule=` / `?project=` 直达，以及项目设置里展开的「定时任务」的增删与启停。
+ * 设置 → 自动化（M9）的两张卡片与 `?schedule=` / `?project=` 直达，系统后台作业组（M55），
+ * 以及项目设置里展开的「定时任务」的增删与启停。
  * 走 mock 后端（夹具同截图）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import {
 	threads as fixtureThreads,
 	M9_IDS,
 	projects,
+	systemJobs,
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { indexStore } from "../../state/stores";
@@ -103,6 +105,24 @@ describe("设置 → 自动化：定时任务", () => {
 		);
 		expect(failing).toHaveTextContent("失败");
 		expect(within(failing).getByRole("switch")).not.toBeChecked();
+	});
+
+	it("助手自行设定的提醒（M55）带「助手自行设定」徽标，其余没有", async () => {
+		const own = server.automation.schedules.find(
+			(s) => s.id === M9_IDS.mainReminder,
+		);
+		if (!own) throw new Error("夹具缺主线提醒");
+		own.selfInitiated = true;
+		mount(<AutomationsSettings />);
+		const threadSec = await screen.findByTestId("automation-thread-schedules");
+		await waitFor(() =>
+			expect(
+				rowOf(threadSec, `[data-schedule="${M9_IDS.mainReminder}"]`),
+			).toHaveTextContent("助手自行设定"),
+		);
+		expect(
+			rowOf(threadSec, `[data-schedule="${M9_IDS.threadSchedule}"]`),
+		).not.toHaveTextContent("助手自行设定");
 	});
 
 	it("?schedule=<id> 直接打开该定时的对话框", async () => {
@@ -228,6 +248,43 @@ describe("设置 → 自动化：操作记录", () => {
 				Number(new URL(r.slice(4), "http://x").searchParams.get("limit")),
 			);
 		expect(Math.max(...limits)).toBe(200);
+	});
+});
+
+describe("设置 → 自动化：系统后台作业（M55）", () => {
+	it("每种作业一行：未启用带徽标，失败显示状态与原因，巡视链到所属 Bot，研究链到全局助手", async () => {
+		mount(<AutomationsSettings />);
+		const sec = screen.getByTestId("automation-jobs");
+		await waitFor(() =>
+			expect(sec.querySelectorAll("[data-job]")).toHaveLength(
+				systemJobs.length,
+			),
+		);
+		expect(requests).toContain("GET /api/v1/automation/jobs");
+		const row = (id: string) => rowOf(sec, `[data-job="${id}"]`);
+
+		const failed = row("research.mcp");
+		expect(failed).toHaveTextContent("邮件日程检查与对话跟进");
+		expect(failed).toHaveTextContent("失败");
+		expect(failed.querySelector("[data-job-status]")).toHaveAttribute(
+			"title",
+			"gmail: 401 unauthorized",
+		);
+		expect(failed).not.toHaveTextContent("未启用");
+
+		const off = row("research.mine");
+		expect(off).toHaveTextContent("未启用");
+		expect(off).toHaveTextContent("从未运行");
+
+		const patrol = systemJobs.find((j) => j.kind === "patrol");
+		if (!patrol) throw new Error("夹具缺巡视");
+		const patrolLink = within(row(patrol.id)).getByRole("link", {
+			name: "巡视",
+		});
+		expect(patrolLink.getAttribute("href")).toMatch(/^\/settings\/bots\//);
+		expect(
+			within(row("research.web")).getByRole("link", { name: "公网话题跟进" }),
+		).toHaveAttribute("href", "/settings/assistant");
 	});
 });
 

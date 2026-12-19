@@ -3,6 +3,8 @@
  * - 「项目定时（每次新建线程）」「线程内定时」两组，每行是 `ScheduleRow`（名称 / 线程、目标、表达式、下次运行、
  *   最近一次状态、`由 agent 创建`、⋯ 菜单与启停）。项目定时组右上「新建」（项目可选）。`?schedule=<id>` 直接打开该定时的
  *   对话框（侧栏折叠行的「全部运行」、失败通知的链接），`?project=<id>` 只列该项目的项目定时（不显示线程内定时）。
+ * - 「系统后台作业」（M55，只读）：后台研究四条管线、巡视、每日回顾、主人记忆的写入与主题整理——名称（所属 Bot、未启用徽标）、
+ *   节拍 · 上次 · 下次、上次结果；名称链到开关所在的设置页（研究与记忆 → 全局助手，巡视与回顾 → 该 Bot 的详情）。
  * - 「操作记录」：协调者与 orb 内 agent 的操作（审计，新的在前）——动作、`自动` 徽标、失败的错误码 · 时间、发起方、目标线程，
  *   摘要在行下方；「加载更多」每次再取 50 条。
  */
@@ -11,7 +13,9 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import {
 	type AutomationAction,
+	type SystemJob,
 	useAutomationActions,
+	useSystemJobs,
 } from "../../api/automation-queries";
 import { useProjects } from "../../api/queries";
 import {
@@ -20,13 +24,23 @@ import {
 	useSchedules,
 } from "../../api/schedule-queries";
 import { useSpaces } from "../../api/space-queries";
+import { BotTag } from "../../components/assistant/bot-options";
 import { ScheduleDialog } from "../../components/schedule/ScheduleDialog";
 import { editTarget, ScheduleRow } from "../../components/schedule/ScheduleRow";
-import { Badge } from "../../components/ui/data";
+import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
-import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
-import { formatDateTime } from "../../lib/format";
+import {
+	Group,
+	GroupList,
+	GroupRow,
+	StatusText,
+} from "../../components/ui/workbench";
+import {
+	formatDateTime,
+	formatDuration,
+	formatRelative,
+} from "../../lib/format";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
@@ -296,6 +310,115 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 	);
 }
 
+const JOB_ICON: Record<SystemJob["kind"], IconName> = {
+	research_web: "globe",
+	research_mine: "search",
+	research_internal: "search",
+	research_mcp: "search",
+	patrol: "robot",
+	recap: "history",
+	memory_retain: "cpu",
+	memory_curate: "cpu",
+};
+
+const JOB_TONE: Record<NonNullable<SystemJob["lastStatus"]>, Tone> = {
+	ok: "ok",
+	failed: "err",
+	running: "accent",
+};
+
+function SystemJobRow({ j }: { j: SystemJob }): ReactNode {
+	const { t } = useTranslation();
+	const cadence =
+		j.everySeconds !== undefined
+			? t("automation.jobs.every", {
+					d: formatDuration(j.everySeconds * 1000),
+				})
+			: j.kind === "research_web" || j.kind === "recap"
+				? t(`automation.jobs.cadence.${j.kind}`)
+				: undefined;
+	return (
+		<GroupRow
+			icon={JOB_ICON[j.kind]}
+			title={
+				<span data-job={j.id} className="flex min-w-0 items-center gap-1.5">
+					{/* 链到开关所在的设置页：巡视与回顾在所属 Bot 的详情里，其余在全局助手页 */}
+					<Link
+						to={
+							(j.kind === "patrol" || j.kind === "recap") && j.botId
+								? `/settings/bots/${encodeURIComponent(j.botId)}`
+								: "/settings/assistant"
+						}
+						className="truncate text-fg hover:underline"
+					>
+						{t(`automation.jobs.kind.${j.kind}`)}
+					</Link>
+					{j.botId && <BotTag botId={j.botId} />}
+					{!j.enabled && <Badge>{t("automation.jobs.off")}</Badge>}
+				</span>
+			}
+			meta={
+				<>
+					{cadence && (
+						<>
+							<span>{cadence}</span>
+							<span aria-hidden>·</span>
+						</>
+					)}
+					<span className="tabular-nums">
+						{j.lastRunAt !== undefined
+							? t("automation.jobs.last", {
+									when: formatRelative(j.lastRunAt),
+								})
+							: t("automation.jobs.never")}
+					</span>
+					{j.nextRunAt !== undefined && (
+						<>
+							<span aria-hidden>·</span>
+							<span className="tabular-nums">
+								{t("automation.nextRun", {
+									when: formatRelative(j.nextRunAt),
+								})}
+							</span>
+						</>
+					)}
+				</>
+			}
+			trailing={
+				j.lastStatus && (
+					<span title={j.lastDetail} data-job-status={j.lastStatus}>
+						<StatusText tone={JOB_TONE[j.lastStatus]}>
+							{t(`automation.jobs.status.${j.lastStatus}`)}
+						</StatusText>
+					</span>
+				)
+			}
+		/>
+	);
+}
+
+function SystemJobs(): ReactNode {
+	const { t } = useTranslation();
+	const jobs = useSystemJobs();
+	const list = jobs.data?.jobs ?? [];
+	return (
+		<div data-testid="automation-jobs" className="contents">
+			<Group title={t("automation.jobs.title")}>
+				{jobs.isPending && <Spinner />}
+				<ErrorText error={jobs.error} />
+				{list.length > 0 && (
+					<GroupList>
+						{list.map((j) => (
+							<SystemJobRow key={j.id} j={j} />
+						))}
+					</GroupList>
+				)}
+				<p className="px-1.5 text-faint text-xs">{t("automation.jobs.hint")}</p>
+			</Group>
+		</div>
+	);
+}
+
 function ActionsLog(): ReactNode {
 	const { t } = useTranslation();
 	const [limit, setLimit] = useState(PAGE);
@@ -339,6 +462,7 @@ export default function AutomationsSettings(): ReactNode {
 	return (
 		<>
 			<Schedules />
+			<SystemJobs />
 			<ActionsLog />
 		</>
 	);

@@ -310,6 +310,7 @@ function ItemView({
 					reaction={item.reaction}
 					reacts={item.reacts}
 					streamAt={item.streamAt}
+					say={item.say}
 				/>
 			);
 		case "tool":

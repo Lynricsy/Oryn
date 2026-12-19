@@ -1853,6 +1853,79 @@ export const automationActions: Schemas["AutomationAction"][] = [
 	},
 ];
 
+/**
+ * 系统后台作业（M55），格式同 `GET automation/jobs`：八种各一条，按服务端顺序（研究 → 巡视 → 回顾 → 主人记忆）。
+ * MCP 检查上次失败；对话话题挖掘未启用。
+ */
+export const systemJobs: Schemas["SystemJob"][] = [
+	{
+		id: "research.web",
+		kind: "research_web",
+		enabled: true,
+		lastRunAt: NOW - 2 * HOUR,
+		lastStatus: "ok",
+		lastDetail: "检查了 3 个话题，1 条值得告诉主人",
+		nextRunAt: NOW + 4 * HOUR,
+	},
+	{ id: "research.mine", kind: "research_mine", enabled: false },
+	{
+		id: "research.internal",
+		kind: "research_internal",
+		enabled: true,
+		everySeconds: 7200,
+		lastRunAt: NOW - 30 * MIN,
+		lastStatus: "ok",
+		lastDetail: "没有新的矛盾或卡住",
+		nextRunAt: NOW + 90 * MIN,
+	},
+	{
+		id: "research.mcp",
+		kind: "research_mcp",
+		enabled: true,
+		everySeconds: 3600,
+		lastRunAt: NOW - 20 * MIN,
+		lastStatus: "failed",
+		lastDetail: "gmail: 401 unauthorized",
+		nextRunAt: NOW + 40 * MIN,
+	},
+	{
+		id: `patrol:${M44_IDS.researcher}`,
+		kind: "patrol",
+		botId: M44_IDS.researcher,
+		enabled: true,
+		everySeconds: 1800,
+		lastRunAt: NOW - 10 * MIN,
+		nextRunAt: NOW + 20 * MIN,
+	},
+	{
+		id: `recap:${M44_IDS.primary}`,
+		kind: "recap",
+		botId: M44_IDS.primary,
+		enabled: true,
+		lastRunAt: NOW - 15 * HOUR,
+		lastStatus: "ok",
+		lastDetail: "skipped: no_activity",
+		nextRunAt: NOW + 9 * HOUR,
+	},
+	{
+		id: "memory.retain",
+		kind: "memory_retain",
+		enabled: true,
+		everySeconds: 300,
+		lastRunAt: NOW - 3 * MIN,
+		lastStatus: "ok",
+	},
+	{
+		id: "memory.curate",
+		kind: "memory_curate",
+		enabled: true,
+		everySeconds: 86400,
+		lastRunAt: NOW - 5 * HOUR,
+		lastStatus: "running",
+		nextRunAt: NOW + 19 * HOUR,
+	},
+];
+
 export const coordinatorStatus: Schemas["CoordinatorStatus"] = {
 	available: true,
 	ompVersion: "18.19.0",

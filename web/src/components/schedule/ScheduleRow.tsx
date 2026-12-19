@@ -85,6 +85,11 @@ export function ScheduleRow({
 					{s.createdBy === "agent" && (
 						<Badge icon="robot">{t("automation.byAgent")}</Badge>
 					)}
+					{s.selfInitiated && (
+						<Badge title={t("automation.selfInitiatedHint")}>
+							{t("automation.selfInitiated")}
+						</Badge>
+					)}
 				</span>
 			}
 			meta={

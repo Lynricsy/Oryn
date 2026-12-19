@@ -1,6 +1,7 @@
 /**
  * 设置 → 全局助手（M19 步骤 1.6，M26 步骤 1.6 / 4.2）：联网开关保存、MCP 逐个关闭、不可用原因显示；
- * 后台研究卡片的总开关、今天已花、每日上限与研究偏好整体 PUT；MCP 服务器的研究可用工具（列出勾选、列不出时手动输入）。
+ * 后台研究卡片的总开关、今天已花、每日上限与研究偏好整体 PUT；MCP 服务器的研究可用工具（列出勾选、列不出时手动输入）；
+ * 主动消息卡片（M55）的三个每日上限、用量、主动偏好与历史版本恢复。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -19,11 +20,13 @@ import AssistantSettings from "./AssistantSettings";
 let server: MockServer;
 let puts: unknown[];
 let researchPuts: unknown[];
+let proactivePuts: unknown[];
 
 beforeEach(() => {
 	server = new MockServer();
 	puts = [];
 	researchPuts = [];
+	proactivePuts = [];
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -36,6 +39,8 @@ beforeEach(() => {
 				u.pathname === "/api/v1/assistant/research/settings"
 			)
 				researchPuts.push(await req.clone().json());
+			if (req.method === "PUT" && u.pathname === "/api/v1/assistant/proactive")
+				proactivePuts.push(await req.clone().json());
 			return (
 				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
 			);
@@ -177,24 +182,108 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() => expect(sw).not.toBeChecked());
 	});
 
-	it("页内按顺序是指向 Bots 的入口、模型、提示词、主线时间线、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
+	it("页内按顺序是指向 Bots 的入口、模型、提示词、主线时间线、联网与 MCP、后台研究、主动消息、助手的电脑、助手记忆", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
 		const titles = screen
 			.getAllByRole("heading", { level: 3 })
 			.map((h) => h.textContent);
-		expect(titles.slice(0, 7)).toEqual([
+		expect(titles.slice(0, 8)).toEqual([
 			"身份、技能与备忘",
 			"模型与思考档位",
 			"自定义提示词",
 			"主线时间线",
 			"联网与 MCP",
 			"后台研究",
+			"主动消息",
 			"助手的电脑",
 		]);
 		expect(
 			await screen.findByTestId("owner-memory-section"),
 		).toBeInTheDocument();
+	});
+
+	it("主动消息（M55）：默认上限与用量；改上限整体 PUT，越界不发；偏好保存后可从历史恢复上一版", async () => {
+		mount();
+		// 助手设置到达前卡片挂在加载分支里，之后会换到分组里重新挂载
+		await screen.findByRole("switch", { name: "允许助手联网" });
+		const card = await screen.findByTestId("proactive-card");
+		const normal = within(card).getByRole("spinbutton", {
+			name: /^普通主动消息每日推送上限/,
+		});
+		const urgent = within(card).getByRole("spinbutton", {
+			name: /^紧急主动消息每日推送上限/,
+		});
+		const followup = within(card).getByRole("spinbutton", {
+			name: /^对话跟进每日上限/,
+		});
+		expect(normal).toHaveValue(4);
+		expect(urgent).toHaveValue(3);
+		expect(followup).toHaveValue(1);
+		expect(screen.getByTestId("proactive-usage-normal")).toHaveTextContent(
+			"已用 1 / 4",
+		);
+		expect(card).toHaveTextContent("0 = 关闭；需要开启后台研究");
+
+		fireEvent.change(normal, { target: { value: "2" } });
+		fireEvent.blur(normal);
+		await waitFor(() => expect(server.assistant.proactive.normalDaily).toBe(2));
+		expect(proactivePuts).toEqual([
+			{ normalDaily: 2, urgentDaily: 3, followupDaily: 1, preferences: "" },
+		]);
+
+		await waitFor(() => expect(urgent).toBeEnabled());
+		fireEvent.change(urgent, { target: { value: "51" } });
+		expect(within(card).getByRole("alert")).toHaveTextContent(
+			"请输入 0 到 50 之间的整数",
+		);
+		fireEvent.blur(urgent);
+		expect(proactivePuts).toHaveLength(1);
+		fireEvent.change(urgent, { target: { value: "3" } });
+		fireEvent.blur(urgent);
+
+		const prefs = within(card).getByRole("textbox", { name: /^主动偏好/ });
+		const save = within(card).getByRole("button", { name: "保存主动偏好" });
+		fireEvent.change(prefs, { target: { value: "只提和发布有关的事" } });
+		expect(screen.getByTestId("proactive-preferences-count")).toHaveTextContent(
+			"9 / 1500",
+		);
+		await waitFor(() => expect(save).toBeEnabled());
+		fireEvent.click(save);
+		await waitFor(() =>
+			expect(server.assistant.proactive.preferences).toBe("只提和发布有关的事"),
+		);
+		expect(proactivePuts.at(-1)).toEqual({
+			normalDaily: 2,
+			urgentDaily: 3,
+			followupDaily: 1,
+			preferences: "只提和发布有关的事",
+		});
+
+		fireEvent.change(prefs, { target: { value: "什么都别提" } });
+		await waitFor(() => expect(save).toBeEnabled());
+		fireEvent.click(save);
+		await waitFor(() =>
+			expect(server.assistant.proactive.preferences).toBe("什么都别提"),
+		);
+
+		fireEvent.click(screen.getByTestId("proactive-history"));
+		const dialog = await screen.findByTestId("proactive-history-dialog");
+		expect(
+			await within(dialog).findByTestId("proactive-history-text"),
+		).toHaveTextContent("只提和发布有关的事");
+		expect(dialog).toHaveTextContent("被你改写");
+		fireEvent.click(screen.getByRole("button", { name: "恢复这一版" }));
+		await waitFor(() =>
+			expect(server.assistant.proactive.preferences).toBe("只提和发布有关的事"),
+		);
+		expect(proactivePuts.at(-1)).toMatchObject({
+			preferences: "只提和发布有关的事",
+		});
+		await waitFor(() =>
+			expect(screen.queryByTestId("proactive-history-dialog")).toBeNull(),
+		);
+		expect(prefs).toHaveValue("只提和发布有关的事");
 	});
 
 	it("后台研究（M26）：总开关整体 PUT，带今天已花；上限与偏好各自保存", async () => {
