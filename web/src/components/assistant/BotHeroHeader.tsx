@@ -76,9 +76,9 @@ export const HeroPickerContext = createContext(true);
  */
 export const HeroNativeContext = createContext(true);
 
-/** 右胶囊里的圆形图标钮。 */
+/** 右胶囊里的图标钮：52 宽、40 高，两枚之间留出呼吸感（同 iOS 系统工具栏的玻璃胶囊）。 */
 const PILL_BTN =
-	"relative inline-grid h-10 w-10 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover";
+	"relative inline-grid h-10 w-[52px] place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover";
 
 /** 头像框（头像 + 3px 内边距）外，光弧每边再多出的距离。 */
 const ARC_GAP = 5;
@@ -468,7 +468,7 @@ export function BotHeroHeader({
 					ref={toolsRef}
 					data-native-slot={heroOn ? "tools" : undefined}
 					aria-hidden={native || undefined}
-					className={`${native ? "opacity-0" : "glass"} flex h-11 items-center rounded-full px-0.5`}
+					className={`${native ? "opacity-0" : "glass"} flex h-11 items-center rounded-full px-1`}
 				>
 					{side && (
 						<button
@@ -481,7 +481,7 @@ export function BotHeroHeader({
 							className={`${PILL_BTN} ${side.open ? "bg-hover" : ""}`}
 							onClick={() => side.toggle()}
 						>
-							<Icon name="compass" size={17} />
+							<Icon name="compass" size={20} />
 							{showWaiting && (
 								<>
 									<span id={waitingId} className="sr-only">
@@ -490,7 +490,7 @@ export function BotHeroHeader({
 									<span
 										aria-hidden
 										data-testid="bot-side-dot"
-										className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-accent"
+										className="absolute top-2 right-3 h-1.5 w-1.5 rounded-full bg-accent"
 									/>
 								</>
 							)}
@@ -503,7 +503,7 @@ export function BotHeroHeader({
 						className={PILL_BTN}
 						onClick={() => setLibraryFor(threadId)}
 					>
-						<Icon name="folder" size={17} />
+						<Icon name="folder" size={20} />
 					</button>
 				</div>
 				{layout.chromeRight && <WindowControls side="right" className="ml-1" />}
