@@ -517,9 +517,11 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	} else if err = s.applyAssistantCreate(ctx, a.assistantCreateArgs, &p, &projectName); err != nil {
 		return nil, err
 	}
-	// M48：助手对话派出的线程记下所属 Bot；Space 协调者不是 Bot（threadBotID 会把它错算成主 Bot），不写
+	// M48：助手对话派出的线程记下所属 Bot；Space 协调者不是 Bot（threadBotID 会把它错算成主 Bot），不写。
+	// 无项目、无 Space 的缺省是 Bot 线程（只在 Bot 界面），showInThreadList 时是普通线程
 	if c.Kind == threads.KindAssistant {
 		p.OriginBotID = s.threadBotID(ctx, c.ThreadID)
+		p.BotOnly = !a.ShowInThreadList && p.ProjectID == "" && p.SpaceID == ""
 	}
 	// M49：派出的线程挂到事项上（与建线程同一事务；事项须是这个 Bot 的、没有关闭）
 	var linked db.WorkItem
@@ -568,6 +570,9 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	if linked.ID != "" {
 		s.items.Notify(linked.BotID)
 		res["item"] = linked.Number
+	}
+	if p.BotOnly {
+		res["botOnly"] = true
 	}
 	return res, nil
 }

@@ -6711,3 +6711,21 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 |PUT|`/api/v1/bots/{id}/advisor`|`BotAdvisorInput{on}`（`null` = 跟随全局）；已归档 409 `bot_archived`|
 
 两者对 Bot 的 `oryn` 工具 deny。Web：「设置 → Bots」详情页在每日回顾卡之后有顾问卡（开关、全局值、顾问模型、「跟随全局」）。
+
+## Bot 线程
+
+Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进线程侧栏，Bot 的杂活会挤占主人的线程列表。现在 Bot 派出的无项目线程缺省是 **Bot 线程**：只在派出它的 Bot 的界面（助手分区的「它派出的」，按 `originBotId`）出现，不进线程侧栏。除此之外它就是普通的无项目工作线程（`kind = work`），orb、回报、fork、归档、收件箱、`listThreads` 都照旧。
+
+- **存储**（`0142_thread_bot_only.sql`）：`threads.bot_only INTEGER NOT NULL DEFAULT 0`，1 = Bot 线程。创建后不变。
+- **`threads.CreateParams.BotOnly`**：只能与非空的 `OriginBotID` 同用，且没有 `ProjectID`、`SpaceID`，否则 `invalid`。项目与 Space 里的线程一律显示。
+- **写入点**
+
+|入口|规则|
+|---|---|
+|宿主工具 `create_thread`（助手对话）|没有项目、没有 Space（含 Space 带来的项目）时缺省是 Bot 线程；`showInThreadList: true` 建普通的无项目线程。结果在 Bot 线程时带 `botOnly: true`。Space 协调者不是 Bot，不建 Bot 线程|
+|orb 内 `thread.create`|调用方是 Bot 线程时，子线程（同样无项目、无 Space）也是|
+|`Fork`|继承源线程|
+|定时、GitHub 触发、发布哨兵|不建 Bot 线程|
+
+- **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送。
+- **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。

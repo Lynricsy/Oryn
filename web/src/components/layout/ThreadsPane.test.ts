@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../../api/client";
+import { selectBotWorkers } from "../../lib/bot-workers";
 import { groupThreads, rollupState, stackState } from "./ThreadsPane";
 
 const NOW = 1_800_000_000_000;
@@ -46,6 +47,36 @@ describe("侧边栏分区", () => {
 		expect(g.children.get("a")?.map((t) => t.id)).toEqual(["child"]);
 		expect(g.inactive.map((t) => t.id)).toEqual(["old"]);
 		expect(g.snoozed.map((t) => t.id)).toEqual(["snoozed"]);
+	});
+
+	it("Bot 线程不进侧栏任何分组（含「需要你」），仍在派出它的 Bot 的列表里", () => {
+		const threads = [
+			th("listed", { originBotId: "bot_a" }),
+			th("botOnly", {
+				originBotId: "bot_a",
+				botOnly: true,
+				state: "awaiting_input",
+			}),
+			th("botOnlyChild", {
+				originBotId: "bot_a",
+				botOnly: true,
+				parentThreadId: "botOnly",
+			}),
+		];
+		const g = groupThreads(threads, NOW);
+		expect(g.needsYou).toEqual([]);
+		expect(g.byProject.map((x) => x.threads.map((t) => t.id))).toEqual([
+			["listed"],
+		]);
+		expect(g.children.size).toBe(0);
+		expect(
+			selectBotWorkers(
+				Object.fromEntries(threads.map((t) => [t.id, t])),
+				"bot_a",
+			)
+				.map((t) => t.id)
+				.sort(),
+		).toEqual(["botOnly", "botOnlyChild", "listed"]);
 	});
 
 	it("fork 出的线程按独立线程分组，不挂在源线程下；派出的子线程照常挂着", () => {

@@ -68,6 +68,7 @@ const spaceHowTo = `
 // computer 组（toolgroups.go）。
 const assistantHowTo = `
 - Runner threads run on the owner's own machines: start one with create_thread's runner and dir (the oryn operation listRunners shows the runners and their directories); send_message, read_thread, archive_thread and schedules work on them like on any thread.
+- A thread you start with create_thread without a project or space is a Bot thread: it shows only on your Bot page, not in the owner's thread list. When the owner wants to see or keep working in it from the thread list, pass showInThreadList true, or start it in a project.
 - To talk to a Space's coordinator, call send_message with space (the Space's name); you get a report when its turn ends. read_thread reads Space conversations too.
 - A new_thread schedule or a GitHub trigger rule with handToAssistant set hands the result of every run to your main conversation, where you decide whether to tell the owner (its runs send no completion notification of their own).
 - Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.

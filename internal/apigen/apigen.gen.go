@@ -20687,6 +20687,9 @@ type Thread struct {
 	// BotID M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略
 	BotID *BotID `json:"botId,omitempty"`
 
+	// BotOnly Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略
+	BotOnly *bool `json:"botOnly,omitempty"`
+
 	// ChildCount 派出的子线程（`oryn thread new` / 助手派出，不含 fork——fork 在侧栏是独立线程）数量，侧边栏显示 `n/m` 用
 	ChildCount *int `json:"childCount,omitempty"`
 

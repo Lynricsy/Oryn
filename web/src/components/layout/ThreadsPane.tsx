@@ -217,7 +217,8 @@ export function groupThreads(
 	const visible: Thread[] = [];
 	const ids = new Set<string>();
 	for (const t of threads) {
-		if (t.archivedAt || isCoordinatorThread(t)) continue;
+		// Bot 线程只在派出它的 Bot 的界面（助手分区的「它派出的」）出现
+		if (t.archivedAt || isCoordinatorThread(t) || t.botOnly) continue;
 		visible.push(t);
 		ids.add(t.id);
 	}
@@ -953,7 +954,9 @@ const ThreadList = memo(function ThreadList({
 		));
 	const empty = useMemo(
 		() =>
-			!threadValues.some((th) => !isCoordinatorThread(th) && !th.archivedAt),
+			!threadValues.some(
+				(th) => !isCoordinatorThread(th) && !th.archivedAt && !th.botOnly,
+			),
 		[threadValues],
 	);
 

@@ -63,6 +63,8 @@ type assistantCreateArgs struct {
 	App string `json:"app"`
 	// Item（M49）是事项编号：派出的线程挂到这个事项上。
 	Item int64 `json:"item"`
+	// ShowInThreadList 为真时无项目、无 Space 的线程照普通线程进主人的线程侧栏；缺省它是 Bot 线程（只在 Bot 界面）。
+	ShowInThreadList bool `json:"showInThreadList"`
 }
 
 // assistantCreateProps 是 assistantCreateArgs 的参数定义（并入助手的 create_thread）。
@@ -80,6 +82,8 @@ func assistantCreateProps() obj {
 		"box":      str("Run on this box (name, see the oryn operation listBoxes) instead of an orb: the thread works directly on the live machine and its apps' data. To deploy, start a normal thread (no box) that runs `oryn boxes deploy` in its repository."),
 		"app":      str("box: work in this app's live directory instead of the machine's home."),
 		"item":     integer("Work item number (#12) this thread works on: the thread is linked to the item and its PRs show there."),
+		"showInThreadList": boolean("A thread with no project and no space is shown only on your Bot page by default, not in the owner's thread list. " +
+			"Pass true to start an ordinary thread the owner sees in the thread list. Threads in a project or space are always listed."),
 	}
 }
 
