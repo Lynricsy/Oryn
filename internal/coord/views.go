@@ -46,10 +46,10 @@ const (
 	// 主线上的视图只挂在随后的 tell_owner 气泡下才可见：提示模型马上发言，且文字不依赖视图也完整
 	viewTextRenderedMain            = "Rendered. The owner sees this view under your next tell_owner message: send it now, with text that reads complete without the view."
 	viewTextRenderedMainInteractive = viewTextRenderedMain + " A click or a submitted form arrives as the owner's next message."
-	viewTextAnswered            = "The user answered in the view:\n"
-	viewTextTimeout             = "No response within 10 minutes. The view stays usable: a later answer arrives as a user message. Continue without it or end the turn."
-	viewTextDismissed           = "The user chose to reply in text instead; their message follows."
-	viewTextAborted             = "Aborted."
+	viewTextAnswered                = "The user answered in the view:\n"
+	viewTextTimeout                 = "No response within 10 minutes. The view stays usable: a later answer arrives as a user message. Continue without it or end the turn."
+	viewTextDismissed               = "The user chose to reply in text instead; their message follows."
+	viewTextAborted                 = "Aborted."
 )
 
 // 阻塞作答请求的缺省标题（视图没有 title 时；收件箱与推送正文取它）。

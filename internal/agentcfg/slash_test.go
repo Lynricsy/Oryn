@@ -14,14 +14,14 @@ func TestSlashCommands(t *testing.T) {
 	h, err := NewHome(t.TempDir())
 	require.NoError(t, err)
 	files := map[string]string{
-		"skills/review/SKILL.md":   "---\nname: code-review\ndescription: Review a diff\n---\nbody",
-		"skills/plain/SKILL.md":    "no frontmatter",
-		"skills/broken/SKILL.md":   "---\nname: [unclosed\n",
-		"skills/a/b/SKILL.md":      "---\nname: nested\n---\n",
-		"commands/deploy.md":       "---\ndescription: Ship it\nargument-hint: <env>\n---\nDeploy $1",
-		"commands/notes.md":        "\n\n  Summarize the meeting notes into action items for the whole team today  \n",
-		"commands/sub/inner.md":    "nested commands are not listed",
-		"agents/x.md":              "---\nname: x\n---\n",
+		"skills/review/SKILL.md": "---\nname: code-review\ndescription: Review a diff\n---\nbody",
+		"skills/plain/SKILL.md":  "no frontmatter",
+		"skills/broken/SKILL.md": "---\nname: [unclosed\n",
+		"skills/a/b/SKILL.md":    "---\nname: nested\n---\n",
+		"commands/deploy.md":     "---\ndescription: Ship it\nargument-hint: <env>\n---\nDeploy $1",
+		"commands/notes.md":      "\n\n  Summarize the meeting notes into action items for the whole team today  \n",
+		"commands/sub/inner.md":  "nested commands are not listed",
+		"agents/x.md":            "---\nname: x\n---\n",
 	}
 	for p, c := range files {
 		_, err := h.Put(context.Background(), p, []byte(c), 0o644, nil)
