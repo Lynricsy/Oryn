@@ -172,11 +172,12 @@ fn physical(size: (f64, f64), scale: f64) -> (u32, u32) {
     )
 }
 
+/// 窗口的逻辑尺寸：当前形态的面板尺寸加四周阴影边（Windows 透明浮窗）。
 fn logical_size(s: &QuickState) -> (f64, f64) {
-    match s.mode {
+    floating::surface(RADIUS).outer(match s.mode {
         Mode::Bar => (BAR_W, s.bar_h),
         Mode::Chat => (CHAT_W, CHAT_H),
-    }
+    })
 }
 
 /// 主页面握手：记下页面 bridge；新页面且小窗还没建时预热建窗。
@@ -208,6 +209,7 @@ fn quick_url(server: &str) -> Result<Url, String> {
 fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
     let url = quick_url(server)?;
     let surface = floating::surface(RADIUS);
+    let (width, height) = surface.outer((BAR_W, BAR_MIN_H));
     let version = app.package_info().version.to_string();
     let loader = app.clone();
     let home = url.clone();
@@ -246,7 +248,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
                 });
             }
         })
-        .inner_size(BAR_W, BAR_MIN_H);
+        .inner_size(width, height);
     let w = floating::decorate(builder, surface)
         .build()
         .map_err(|e| e.to_string())?;

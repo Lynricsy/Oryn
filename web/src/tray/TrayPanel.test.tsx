@@ -23,7 +23,7 @@ function makeState(p: Partial<TrayState> = {}): TrayState {
 		panel: null,
 		update: null,
 		quickShortcut: "Alt+Space",
-		surface: { material: "solid", radius: 0 },
+		surface: { material: "solid", radius: 0, inset: 0 },
 		...p,
 	};
 }
@@ -135,5 +135,21 @@ describe("托盘面板", () => {
 		expect(invoke).toHaveBeenLastCalledWith("tray_action", {
 			action: { kind: "dismiss" },
 		});
+	});
+
+	it("Windows 阴影边：点在面板外的边上收起，点面板里不收起", async () => {
+		state = makeState({
+			surface: { material: "acrylic", radius: 14, inset: 24 },
+		});
+		render(<TrayPanel />);
+		expect(await screen.findByText("还没有线程")).toBeInTheDocument();
+		expect(
+			document.documentElement.style.getPropertyValue("--float-inset"),
+		).toBe("24px");
+		const dismiss = { action: { kind: "dismiss" } };
+		fireEvent.pointerDown(screen.getByText("还没有线程"));
+		expect(invoke).not.toHaveBeenCalledWith("tray_action", dismiss);
+		fireEvent.pointerDown(document.body);
+		expect(invoke).toHaveBeenLastCalledWith("tray_action", dismiss);
 	});
 });

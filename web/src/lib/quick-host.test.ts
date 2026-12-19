@@ -30,10 +30,10 @@ describe("createQuickHost", () => {
 		const { win, invoke } = fakeWindow({
 			kind: "tauri",
 			bridge: 19,
-			quick: { material: "acrylic", radius: 0 },
+			quick: { material: "acrylic", radius: 35, inset: 24 },
 		});
 		const q = createQuickHost(win);
-		expect(q?.surface).toEqual({ material: "acrylic", radius: 0 });
+		expect(q?.surface).toEqual({ material: "acrylic", radius: 35, inset: 24 });
 		q?.layout("bar", 64);
 		q?.openMain("/t/x", true);
 		expect(invoke).toHaveBeenNthCalledWith(1, "host_quick", {

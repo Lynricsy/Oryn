@@ -575,10 +575,11 @@ mod tests {
         let surface = crate::floating::Surface {
             material: crate::floating::Material::Vibrancy,
             radius: 18.0,
+            inset: 0.0,
         };
         let s = quick_init_script("1.0.0", &surface);
         assert!(s.contains(&format!("\"bridge\":{}", host::BRIDGE)));
-        assert!(s.contains("\"quick\":{\"material\":\"vibrancy\",\"radius\":18.0}"));
+        assert!(s.contains("\"quick\":{\"inset\":0.0,\"material\":\"vibrancy\",\"radius\":18.0}"));
         assert!(!s.contains("\"chrome\""));
         assert!(s.contains("host_open_external"));
     }

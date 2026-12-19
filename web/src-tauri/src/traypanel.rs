@@ -130,9 +130,10 @@ fn state(d: &Desktop) -> TrayPanelState {
 /// 建面板窗口（setup 时，托盘建好之后）；平时隐藏。
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let surface = floating::surface(RADIUS);
+    let (width, height) = surface.outer((W, DEFAULT_H));
     let builder = WebviewWindowBuilder::new(app, TRAY, WebviewUrl::App("tray.html".into()))
         .title("Oryn Tray")
-        .inner_size(W, DEFAULT_H);
+        .inner_size(width, height);
     let w = floating::decorate(builder, surface).build()?;
     floating::finish(&w, Level::Popup, surface, |app, _| dismiss(app));
     Ok(())
@@ -175,12 +176,16 @@ fn place(app: &AppHandle, d: &Desktop) {
     let Some(area) = floating::area_at(app, point.0, point.1) else {
         return;
     };
+    // 按面板本身贴图标摆，再向四周扩出阴影边（Windows 透明浮窗），面板的位置与没有阴影边时一样
+    let surface = floating::surface(RADIUS);
     let (x, y) = floating::place_by_icon(icon, (W, height), area);
+    let pad = (surface.inset * area.scale).round() as i32;
+    let (ow, oh) = surface.outer((W, height));
     let _ = w.set_size(PhysicalSize::new(
-        (W * area.scale).round() as u32,
-        (height * area.scale).round() as u32,
+        (ow * area.scale).round() as u32,
+        (oh * area.scale).round() as u32,
     ));
-    let _ = w.set_position(PhysicalPosition::new(x, y));
+    let _ = w.set_position(PhysicalPosition::new(x - pad, y - pad));
 }
 
 /// 右键托盘图标：显示中 → 收起；刚失焦收起 → 忽略；否则贴着图标弹出。
