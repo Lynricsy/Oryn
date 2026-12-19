@@ -12,7 +12,7 @@
 // Firecracker guest（M11b）：以 PID 1 且无参数运行时进入 guest-init（内核 init=/usr/local/bin/orbd），
 // 换根后以 `orbd guest-init-stage2` 继续。
 //
-// 信号：SIGTERM / SIGINT 优雅停止全部 agent 后退出 0；SIGHUP 立即丢弃并重建 link。
+// 信号：SIGTERM / SIGINT 优雅停止全部 agent 后退出 0；SIGHUP 立即重建 link（旧 link 上在途的出站转发跑完再关）。
 package main
 
 import (

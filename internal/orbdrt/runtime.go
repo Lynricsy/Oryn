@@ -362,7 +362,78 @@ type Runtime struct {
 type conn struct {
 	sess *link.Session
 	ctl  *link.Ctl
+	// done 在 conn 不再是当前 link 时关闭（各组件据此改用下一条 link）；会话本身可能还在为在途转发保留（见 retireConn）。
 	done chan struct{}
+
+	// pmu 保护 pipes / retired / drained：pipes 是会话上在途的转发（egress / ssh，见 pipeToLink）。
+	pmu     sync.Mutex
+	pipes   int
+	retired bool
+	drained chan struct{}
+}
+
+// beginPipe 在 conn 上登记一条转发；conn 已退役时返回 false（调用方改等下一条 link）。
+func (c *conn) beginPipe() bool {
+	c.pmu.Lock()
+	defer c.pmu.Unlock()
+	if c.retired {
+		return false
+	}
+	c.pipes++
+	return true
+}
+
+// endPipe 注销一条转发。
+func (c *conn) endPipe() {
+	c.pmu.Lock()
+	defer c.pmu.Unlock()
+	c.pipes--
+	if c.retired && c.pipes == 0 && c.drained != nil {
+		close(c.drained)
+		c.drained = nil
+	}
+}
+
+// retire 标记退役（不再接新转发），返回在途转发全部结束时关闭的通道。
+func (c *conn) retire() <-chan struct{} {
+	c.pmu.Lock()
+	defer c.pmu.Unlock()
+	c.retired = true
+	ch := make(chan struct{})
+	if c.pipes == 0 {
+		close(ch)
+	} else {
+		c.drained = ch
+	}
+	return ch
+}
+
+// linkDrainTimeout 是退役连接等在途转发结束的上限（与控制面一致）。
+const linkDrainTimeout = 10 * time.Minute
+
+// closeRetired 关闭已退役（c.retire）的连接的会话：没有在途转发时立即关闭；否则保留到转发全部结束、对端关闭会话、
+// ctx 结束或 linkDrainTimeout。重拨（SIGHUP 送达轮换后的令牌）由此不再打断正在进行的模型请求：新请求走新 link，
+// 旧请求在旧会话上跑完。
+func (r *Runtime) closeRetired(ctx context.Context, c *conn, drained <-chan struct{}) {
+	select {
+	case <-drained:
+		_ = c.sess.Close()
+		return
+	default:
+	}
+	r.log.Info("link retired; keeping session for in-flight proxied connections")
+	go func() {
+		t := time.NewTimer(linkDrainTimeout)
+		defer t.Stop()
+		select {
+		case <-drained:
+		case <-c.sess.CloseChan():
+		case <-ctx.Done():
+		case <-t.C:
+			r.log.Warn("in-flight proxied connections outlived the drain timeout; closing retired link")
+		}
+		_ = c.sess.Close()
+	}()
 }
 
 // New 校验配置、绑定 egress 监听并探测 agent 版本。runner 形态另取实例锁并经 whoami 取得 orb id。
@@ -915,9 +986,11 @@ func (r *Runtime) connectOnce(ctx context.Context) (up time.Duration, err error)
 			r.changed = make(chan struct{})
 		}
 		r.mu.Unlock()
+		// 先退役（不再接新转发）再通知各组件换 link、关 ctl
+		drained := c.retire()
 		close(c.done)
 		_ = c.ctl.Close()
-		_ = sess.Close()
+		r.closeRetired(ctx, c, drained)
 	}()
 	// hello 必须是 ctl 上的第一条消息；其后重发每个线程最近一次非 ready 的 agent.status
 	// （ready 由转发器在新 agent 流打开后重发，保证控制面收到 ready 时流已可用）。

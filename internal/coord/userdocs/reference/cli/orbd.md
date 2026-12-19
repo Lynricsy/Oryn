@@ -94,7 +94,7 @@ Runner 形态启动时把 Oryn Core 缓存在 `~/.oryn/core/<tag>/omp`：已缓�
 | 信号 | 行为 |
 |---|---|
 | SIGTERM、SIGINT | 优雅停止全部 Agent（宽限 20 秒）后退出，退出码 0。停止期间再收到一次 SIGTERM 或 SIGINT 时立即以 1 退出 |
-| SIGHUP | 立即丢弃并重建与控制面的连接。Provider 更换环境令牌后，先写入 `$HOME/.oryn/orb-token`，再向 `orbd` 发 SIGHUP |
+| SIGHUP | 立即重建与控制面的连接；旧连接上正在进行的出站请求（模型请求等）跑完后再关闭旧连接（至多 10 分钟）。Provider 更换环境令牌后，先写入 `$HOME/.oryn/orb-token`，再向 `orbd` 发 SIGHUP |
 
 ## 退出码
 
