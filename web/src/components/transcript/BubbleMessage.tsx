@@ -26,6 +26,7 @@ import { patchComposerDraft } from "../../state/composer-drafts";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { dayLabel } from "../assistant/timeline";
+import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { describeError, Menu, type MenuItem } from "../ui/primitives";
 import type { BubbleCard, BubbleFailed, BubbleSay } from "./bubble-rows";
@@ -122,12 +123,14 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 		if (b.kind === "url") return urlHost(b.ref);
 		return b.ref;
 	});
+	const note = sourceNote(row.say, t);
 	const source = sourceItems(row.say, labels, t, navigate);
-	if (source.length > 0)
+	if (note || source.length > 0)
 		items.push({
 			key: "source",
 			icon: "info",
 			label: t("mainline.say.menu"),
+			note: note ?? undefined,
 			children: source,
 		});
 	if (row.at !== undefined)
@@ -160,8 +163,66 @@ function urlHost(raw: string): string {
 }
 
 /**
- * 「消息来源」子菜单（M55）：主动消息与是否推送、触发来源、核验过的盯守与依据。不在气泡上直接显示，只在菜单里；
- * 能跳转的（定时、会话、事项、网址）点了就去，其余是置灰的说明。没有可说的（普通的约定消息）时为空。
+ * 「消息来源」子菜单顶部的抬头（M55）：主动 / 紧急主动与是否推送两枚小标签、没推送的原因、由什么触发。
+ * 都是说明、不可点，所以不做成置灰的菜单项。普通的约定消息（不是主动、也没有触发来源）没有抬头。
+ */
+function sourceNote(say: SayMeta | undefined, t: TFunction): ReactNode {
+	if (!say) return null;
+	const trigger =
+		say.trigger?.kind === "schedule"
+			? {
+					icon: "clock" as const,
+					text: t("mainline.say.fromSchedule", {
+						name: say.trigger.name ?? "",
+					}),
+				}
+			: say.trigger?.kind === "research"
+				? { icon: "sparkle" as const, text: t("mainline.say.fromResearch") }
+				: null;
+	if (!say.proactive && !trigger) return null;
+	// 推送状态只在服务端说清了（推了，或给出没推的原因）时才标
+	const pushKnown = say.pushed || say.reason !== undefined;
+	return (
+		<>
+			{say.proactive && (
+				<div className="flex flex-wrap gap-1.5">
+					<Badge tone={say.urgent ? "warn" : "accent"}>
+						{say.urgent
+							? t("mainline.say.urgentProactive")
+							: t("mainline.say.proactive")}
+					</Badge>
+					{pushKnown && (
+						<Badge tone={say.pushed ? "ok" : "warn"}>
+							{say.pushed
+								? t("mainline.say.pushed")
+								: t("mainline.say.notPushed")}
+						</Badge>
+					)}
+				</div>
+			)}
+			{say.proactive && !say.pushed && say.reason && (
+				<p className="m-0 text-muted leading-normal">
+					{t(`mainline.say.${say.reason}`)}
+				</p>
+			)}
+			{trigger && (
+				<p className="m-0 flex items-center gap-1.5 text-fg leading-normal">
+					<Icon
+						name={trigger.icon}
+						size={13}
+						aria-hidden
+						className="shrink-0 text-faint"
+					/>
+					<span className="min-w-0">{trigger.text}</span>
+				</p>
+			)}
+		</>
+	);
+}
+
+/**
+ * 「消息来源」子菜单里可点的行（M55）：「盯守」一组（核验过的盯守，点了去它的定时）与「依据」一组
+ * （线程、事项、定时、网址，点了就去；网址行尾带 ↗）。说明部分在抬头（`sourceNote`）里。
  * `labels` 与 `say.basis` 一一对应：线程是标题、定时是名字、网址是主机名。
  */
 function sourceItems(
@@ -174,57 +235,37 @@ function sourceItems(
 	const out: MenuItem[] = [];
 	const scheduleLink = (id: string) => () =>
 		navigate(`/settings/automations?schedule=${encodeURIComponent(id)}`);
-	if (say.proactive) {
-		const cls = say.urgent
-			? `${t("mainline.say.urgent")} ${t("mainline.say.proactive")}`
-			: t("mainline.say.proactive");
-		// 菜单行限宽且单行截断：状态一行、没推送的原因另起一行，各自都短到放得下
-		const push = say.pushed
-			? t("mainline.say.pushed")
-			: say.reason
-				? t("mainline.say.notPushed")
-				: "";
-		out.push({
-			key: "class",
-			label: push ? `${cls} · ${push}` : cls,
-			disabled: true,
-		});
-		if (!say.pushed && say.reason)
-			out.push({
-				key: "reason",
-				label: t(`mainline.say.${say.reason}`),
-				disabled: true,
-			});
-	}
-	if (say.trigger?.kind === "schedule")
-		out.push({
-			key: "trigger",
-			icon: "clock",
-			label: t("mainline.say.fromSchedule", { name: say.trigger.name ?? "" }),
-			disabled: true,
-		});
-	else if (say.trigger?.kind === "research")
-		out.push({
-			key: "trigger",
-			icon: "sparkle",
-			label: t("mainline.say.fromResearch"),
-			disabled: true,
-		});
 	if (say.watch) {
-		const watch = t("mainline.say.watch", { name: say.watch.name });
+		const until =
+			say.watch.endsAt !== undefined
+				? t("mainline.say.until", {
+						when: formatShortDateTime(say.watch.endsAt),
+					})
+				: null;
 		out.push({
 			key: "watch",
 			icon: "eye",
-			label:
-				say.watch.endsAt !== undefined
-					? `${watch} ${t("mainline.say.until", { when: formatShortDateTime(say.watch.endsAt) })}`
-					: watch,
+			section: t("mainline.say.watchGroup"),
+			label: (
+				<span className="flex min-w-0 flex-col leading-[1.35]">
+					<span className="truncate">{say.watch.name}</span>
+					{until && (
+						<span className="truncate text-faint text-xs">{until}</span>
+					)}
+				</span>
+			),
 			onSelect: scheduleLink(say.watch.scheduleId),
 		});
 	}
+	const basisGroup = t("mainline.say.basisGroup");
 	for (const [i, b] of say.basis.entries()) {
 		const key = `basis:${b.kind}:${b.ref}`;
-		const base = { key, icon: BASIS_ICON[b.kind], label: labels[i] ?? b.ref };
+		const base = {
+			key,
+			icon: BASIS_ICON[b.kind],
+			section: basisGroup,
+			label: labels[i] ?? b.ref,
+		};
 		switch (b.kind) {
 			case "thread":
 				out.push({
@@ -244,8 +285,16 @@ function sourceItems(
 			case "url":
 				out.push({
 					...base,
-					// 主机名之外的完整地址放进悬停提示
+					// 主机名之外的完整地址放进悬停提示；行尾 ↗ 表示在新窗口打开
 					title: b.ref,
+					hint: (
+						<Icon
+							name="arrowUpRight"
+							size={13}
+							aria-hidden
+							className="text-ghost"
+						/>
+					),
 					onSelect: () => void window.open(b.ref, "_blank", "noreferrer"),
 				});
 				break;

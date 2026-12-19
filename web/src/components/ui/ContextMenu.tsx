@@ -26,7 +26,12 @@ import {
 import { pushModal } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { Icon } from "./icons";
-import type { MenuItem } from "./primitives";
+import {
+	type MenuItem,
+	MenuNote,
+	MenuSection,
+	menuSections,
+} from "./primitives";
 
 const EDGE = 8;
 /** 子菜单已开着时指针移到别的项：等这么久再切换 / 收起，斜着移向子面板途经别的项不至于把它换掉 */
@@ -444,17 +449,27 @@ function MenuBody({
 			)}
 		</Fragment>
 	));
-	const subList = subRows.map(({ item, key }, j) => (
-		<Fragment key={key}>
-			{renderRow(
-				item,
-				`${id}-s${j}`,
-				j === subActive,
-				() => !item.disabled && setSubActive(j),
-				() => select(item),
-			)}
-		</Fragment>
-	));
+	// 子菜单：最上面是父项的说明块（若有），各项按 section 分组
+	const subList = (
+		<>
+			{parent?.note !== undefined && <MenuNote>{parent.note}</MenuNote>}
+			{menuSections(subRows, (r) => r.item.section).map((seg) => (
+				<MenuSection key={seg.rows[0]?.row.key} label={seg.section}>
+					{seg.rows.map(({ row: { item, key }, index: j }) => (
+						<Fragment key={key}>
+							{renderRow(
+								item,
+								`${id}-s${j}`,
+								j === subActive,
+								() => !item.disabled && setSubActive(j),
+								() => select(item),
+							)}
+						</Fragment>
+					))}
+				</MenuSection>
+			))}
+		</>
+	);
 	// 每个面板的 aria-activedescendant 只指向自己子树里的项（焦点随键盘在两个面板间移动）
 	const mainActiveId = active >= 0 ? `${id}-${active}` : undefined;
 	const subActiveId = subActive >= 0 ? `${id}-s${subActive}` : undefined;

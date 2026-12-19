@@ -99,12 +99,15 @@ export function Meter({
 	tone = "neutral",
 	label,
 	className = "",
+	track = "bg-inset",
 }: {
 	value: number;
 	max?: number;
 	tone?: Tone;
 	label: string;
 	className?: string;
+	/** 轨道底色；放在凹面（本身就是 inset 底）上时换成墨色淡层，否则看不见。 */
+	track?: string;
 }): ReactNode {
 	const ratio = clampRatio(value, max);
 	return (
@@ -115,7 +118,7 @@ export function Meter({
 			aria-valuenow={Math.round(Number.isFinite(value) ? value : 0)}
 			aria-valuemin={0}
 			aria-valuemax={max}
-			className={`block h-1.5 overflow-hidden rounded-full bg-inset ${className}`}
+			className={`block h-1.5 overflow-hidden rounded-full ${track} ${className}`}
 		>
 			<span
 				className={`block h-full rounded-full transition-[width] duration-300 ease-out ${FILL_TONE[tone]}`}

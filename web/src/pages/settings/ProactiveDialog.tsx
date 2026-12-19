@@ -1,8 +1,8 @@
 /**
- * 「主动消息」对话框（M55，从后台研究分组标题行的「⋯」菜单打开，平时不占页面）：助手没被要求时主动发来的消息，每 24 小时推送到设备的次数上限
- * （普通、紧急、对话跟进三行，各显示过去 24 小时已用），以及全局一份的主动偏好文字（主人与助手都能改，留最近 10 版）。
- * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限是整数输入，在失焦或回车时保存；偏好点保存。
- * 对话框顶部「历史」打开偏好的版本列表，「恢复这一版」= 用该文字整体 PUT（恢复前的文字也会存成一版）。
+ * 「主动消息」对话框（M55，从后台研究分组标题行的「⋯」菜单打开，平时不占页面）：
+ * - 「过去 24 小时用量」一块托盘：普通推送、紧急推送、对话跟进三行，左边名字与说明，右边是用量（数字 + 细进度条）和上限调节器（− / 数值 / +）；
+ * - 「主动偏好」：全局一份的文字（主人与助手都能改，留最近 10 版），标题行右侧「历史」打开版本列表，「恢复这一版」= 用该文字整体 PUT。
+ * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限点 − / + 立即保存，或直接输入、在失焦或回车时保存；偏好点保存。
  */
 import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ import {
 	useProactiveSettings,
 	usePutProactiveSettings,
 } from "../../api/proactive-queries";
+import { Meter } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
 	Button,
@@ -25,14 +26,7 @@ import {
 	ErrorText,
 	Spinner,
 	TextArea,
-	TextInput,
 } from "../../components/ui/primitives";
-import {
-	FormField,
-	GroupList,
-	GroupPanel,
-	GroupRow,
-} from "../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../lib/format";
 
 /** 三个每日上限，按显示顺序：设置字段、用量字段、上限的最大值。 */
@@ -59,6 +53,15 @@ const LIMITS = [
 
 type LimitKey = (typeof LIMITS)[number]["key"];
 
+/** 小节标题行：左边标题（可以是输入框的 label），右边一句说明或几个小按钮。 */
+const SECTION_HEAD =
+	"mx-0.5 mb-2 flex min-w-0 items-baseline justify-between gap-3";
+const SECTION_TITLE = "font-semibold text-muted text-xs tracking-[0.02em]";
+
+/** 上限调节器里的 − / +：忙时不 disabled（会把键盘焦点弹走），只是不响应。 */
+const STEP_BTN =
+	"grid h-[26px] w-[26px] place-items-center rounded-[8px] text-muted transition-[background-color,color,box-shadow] duration-150 hover:bg-panel hover:text-fg hover:shadow-[var(--porcelain-float)] focus-visible:outline-2 focus-visible:outline-accent aria-disabled:pointer-events-none aria-disabled:opacity-40";
+
 export function ProactiveDialog({
 	onClose,
 }: {
@@ -67,37 +70,18 @@ export function ProactiveDialog({
 	const { t } = useTranslation();
 	const envelope = useProactiveSettings();
 	const [history, setHistory] = useState(false);
+	// 只有右上角的关闭：底部不再放一个重复的「关闭」
 	return (
-		<Dialog
-			open
-			wide
-			onClose={onClose}
-			title={t("settings.proactive.title")}
-			footer={
-				<Button variant="ghost" onClick={onClose}>
-					{t("common.close")}
-				</Button>
-			}
-		>
-			{envelope.isSuccess && (
-				<div className="mb-2 flex justify-end">
-					<button
-						type="button"
-						data-testid="proactive-history"
-						className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-normal text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
-						onClick={() => setHistory(true)}
-					>
-						<Icon name="history" size={12} aria-hidden />
-						{t("settings.proactive.history")}
-					</button>
-				</div>
-			)}
+		<Dialog open wide onClose={onClose} title={t("settings.proactive.title")}>
 			{envelope.isPending ? (
 				<Spinner />
 			) : envelope.isError ? (
 				<ErrorText error={envelope.error} />
 			) : (
-				<ProactiveBody envelope={envelope.data} />
+				<ProactiveBody
+					envelope={envelope.data}
+					onHistory={() => setHistory(true)}
+				/>
 			)}
 			{history && envelope.data && (
 				<HistoryDialog
@@ -111,8 +95,10 @@ export function ProactiveDialog({
 
 function ProactiveBody({
 	envelope,
+	onHistory,
 }: {
 	envelope: ProactiveSettingsEnvelope;
+	onHistory: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const put = usePutProactiveSettings();
@@ -127,90 +113,173 @@ function ProactiveBody({
 	const prefsCount = [...prefsText].length;
 	const prefsOver = prefsCount > PROACTIVE_PREFS_LIMIT;
 	const prefsHintId = useId();
+	const prefsId = useId();
 	return (
-		<div data-testid="proactive-card" className="flex flex-col gap-1.5">
-			<GroupList>
-				{LIMITS.map(({ key, usage, max, icon }) => {
-					const text = drafts[key] ?? String(current[key]);
-					const value = Number(text);
-					const valid = /^\d+$/.test(text.trim()) && value <= max;
-					const commit = () => {
-						if (drafts[key] === undefined || !valid) return;
-						if (value !== current[key])
-							put.mutate({ ...current, [key]: value });
-						setDrafts(({ [key]: _, ...rest }) => rest);
-					};
-					return (
-						<GroupRow
-							key={key}
-							icon={icon}
-							title={t(`settings.proactive.limit.${key}`)}
-							meta={
-								<>
-									<span
-										data-testid={`proactive-usage-${usage}`}
-										className="tabular-nums"
+		<div data-testid="proactive-card" className="flex flex-col gap-5">
+			<section>
+				<div className={SECTION_HEAD}>
+					<h3 className={SECTION_TITLE}>
+						{t("settings.proactive.usageTitle")}
+					</h3>
+					<span className="truncate text-2xs text-faint">
+						{t("settings.proactive.usageNote")}
+					</span>
+				</div>
+				{/* 内凹托盘：三行之间一道发丝线 */}
+				<ul className="m-0 list-none divide-y divide-[color-mix(in_oklab,var(--text)_6%,transparent)] rounded-[16px] bg-[color-mix(in_oklab,var(--inset)_70%,var(--panel))] p-1 shadow-[var(--porcelain-tray)]">
+					{LIMITS.map(({ key, usage, max, icon }) => {
+						const name = t(`settings.proactive.limit.${key}`);
+						const text = drafts[key] ?? String(current[key]);
+						const value = Number(text);
+						const valid = /^\d+$/.test(text.trim()) && value <= max;
+						const commit = () => {
+							if (drafts[key] === undefined || !valid) return;
+							if (value !== current[key])
+								put.mutate({ ...current, [key]: value });
+							setDrafts(({ [key]: _, ...rest }) => rest);
+						};
+						const step = (delta: number) => {
+							if (busy) return;
+							const next = Math.min(max, Math.max(0, current[key] + delta));
+							setDrafts(({ [key]: _, ...rest }) => rest);
+							if (next !== current[key])
+								put.mutate({ ...current, [key]: next });
+						};
+						const used = envelope.usage[usage];
+						const cap = envelope.settings[key];
+						return (
+							<li key={key} className="px-3 py-3">
+								{/* 放不下时（手机竖屏）用量与调节器整体换到下一行靠右 */}
+								<div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5">
+									<div className="flex min-w-[12rem] flex-1 items-center gap-3">
+										{/* 托盘本身是凹面：图标用微浮的瓷片，不用同色的凹块 */}
+										<span
+											aria-hidden
+											className="grid h-7 w-7 shrink-0 place-items-center rounded-[9px] bg-[linear-gradient(180deg,var(--panel),color-mix(in_oklab,var(--inset)_60%,var(--panel)))] text-muted shadow-[var(--porcelain-float)]"
+										>
+											<Icon name={icon} size={15} />
+										</span>
+										<div className="flex min-w-0 flex-col gap-0.5">
+											<span className="font-semibold text-[13.5px] text-fg leading-5">
+												{name}
+											</span>
+											<span className="text-muted text-xs leading-normal">
+												{t(`settings.proactive.hint.${key}`)}
+											</span>
+										</div>
+									</div>
+									<div className="ml-auto flex shrink-0 items-center gap-3.5">
+										<div className="flex w-[62px] flex-col items-end gap-[5px]">
+											<span
+												data-testid={`proactive-usage-${usage}`}
+												className="font-mono text-faint text-xs tabular-nums"
+											>
+												<span className="sr-only">
+													{t("settings.proactive.used", { used, cap })}
+												</span>
+												<span aria-hidden>
+													<b className="font-semibold text-[13px] text-fg">
+														{used}
+													</b>{" "}
+													/ {cap}
+												</span>
+											</span>
+											{/* 细进度条：在凹面托盘上轨道用墨色淡层；用满时转为警示色 */}
+											<Meter
+												value={used}
+												max={Math.max(cap, 1)}
+												tone={cap > 0 && used >= cap ? "warn" : "accent"}
+												label={t("settings.proactive.used", { used, cap })}
+												track="bg-fg/8"
+												className="w-full"
+											/>
+										</div>
+										<div className="inline-flex h-[30px] items-center rounded-[10px] bg-inset p-0.5 shadow-[var(--porcelain-tray)]">
+											<button
+												type="button"
+												className={STEP_BTN}
+												aria-label={t("settings.proactive.decrease", { name })}
+												aria-disabled={busy || current[key] <= 0 || undefined}
+												onClick={() => step(-1)}
+											>
+												<Icon name="minus" size={13} aria-hidden />
+											</button>
+											<input
+												type="number"
+												inputMode="numeric"
+												min={0}
+												max={max}
+												step={1}
+												aria-label={t("settings.proactive.capLabel", { name })}
+												aria-invalid={!valid || undefined}
+												disabled={busy}
+												value={text}
+												onChange={(e) =>
+													setDrafts((d) => ({ ...d, [key]: e.target.value }))
+												}
+												onBlur={commit}
+												onKeyDown={(e) => {
+													if (e.key === "Enter") commit();
+												}}
+												className={`w-8 appearance-none bg-transparent text-center font-mono font-semibold text-[13px] tabular-nums outline-none [-moz-appearance:textfield] focus-visible:rounded-[6px] focus-visible:bg-panel [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${valid ? "text-fg" : "text-err"}`}
+											/>
+											<button
+												type="button"
+												className={STEP_BTN}
+												aria-label={t("settings.proactive.increase", { name })}
+												aria-disabled={busy || current[key] >= max || undefined}
+												onClick={() => step(1)}
+											>
+												<Icon name="plus" size={13} aria-hidden />
+											</button>
+										</div>
+									</div>
+								</div>
+								{!valid && (
+									<p
+										role="alert"
+										className="m-0 mt-2 text-right text-err text-xs"
 									>
-										{t("settings.proactive.used", {
-											used: envelope.usage[usage],
-											cap: envelope.settings[key],
-										})}
-									</span>
-									<span>{t(`settings.proactive.hint.${key}`)}</span>
-								</>
-							}
-							trailing={
-								<TextInput
-									type="number"
-									inputMode="numeric"
-									min={0}
-									max={max}
-									step={1}
-									className="w-20"
-									aria-label={t(`settings.proactive.limit.${key}`)}
-									aria-invalid={!valid || undefined}
-									disabled={busy}
-									value={text}
-									onChange={(e) =>
-										setDrafts((d) => ({ ...d, [key]: e.target.value }))
-									}
-									onBlur={commit}
-									onKeyDown={(e) => {
-										if (e.key === "Enter") commit();
-									}}
-								/>
-							}
-						>
-							{!valid && (
-								<p role="alert" className="text-err text-xs">
-									{t("settings.proactive.invalid", { max })}
-								</p>
-							)}
-						</GroupRow>
-					);
-				})}
-			</GroupList>
-			<GroupPanel>
-				{/* 说明较长：不放标题行右侧（那里超长会被截断），整段放在输入框上方 */}
-				<FormField label={t("settings.proactive.preferences")}>
-					{(p) => (
-						<>
-							<p id={prefsHintId} className="m-0 text-faint text-xs leading-5">
-								{t("settings.proactive.preferencesHint")}
-							</p>
-							<TextArea
-								{...p}
-								aria-describedby={prefsHintId}
-								mono={false}
-								rows={4}
-								aria-invalid={prefsOver || undefined}
-								value={prefsText}
-								onChange={(e) => setPrefs(e.target.value)}
-							/>
-						</>
-					)}
-				</FormField>
-				<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+										{t("settings.proactive.invalid", { max })}
+									</p>
+								)}
+							</li>
+						);
+					})}
+				</ul>
+			</section>
+			<section className="flex flex-col">
+				<div className={SECTION_HEAD}>
+					<label htmlFor={prefsId} className={SECTION_TITLE}>
+						{t("settings.proactive.preferences")}
+					</label>
+					<button
+						type="button"
+						data-testid="proactive-history"
+						className="-mr-1.5 inline-flex shrink-0 items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
+						onClick={onHistory}
+					>
+						<Icon name="history" size={13} aria-hidden />
+						{t("settings.proactive.history")}
+					</button>
+				</div>
+				{/* 说明较长：整段放在输入框上方，不截断 */}
+				<p
+					id={prefsHintId}
+					className="m-0 mx-0.5 mb-2 text-muted text-xs leading-normal"
+				>
+					{t("settings.proactive.preferencesHint")}
+				</p>
+				<TextArea
+					id={prefsId}
+					aria-describedby={prefsHintId}
+					mono={false}
+					rows={4}
+					aria-invalid={prefsOver || undefined}
+					value={prefsText}
+					onChange={(e) => setPrefs(e.target.value)}
+				/>
+				<div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
 					<span role={prefsOver ? "alert" : undefined} className="text-err">
 						{prefsOver
 							? t("settings.proactive.tooLong", {
@@ -221,7 +290,7 @@ function ProactiveBody({
 					<span className="ml-auto flex shrink-0 items-center gap-2">
 						<span
 							data-testid="proactive-preferences-count"
-							className={`tabular-nums ${prefsOver ? "text-err" : "text-faint"}`}
+							className={`font-mono tabular-nums ${prefsOver ? "text-err" : "text-faint"}`}
 						>
 							{prefsCount} / {PROACTIVE_PREFS_LIMIT}
 						</span>
@@ -239,7 +308,7 @@ function ProactiveBody({
 						</Button>
 					</span>
 				</div>
-			</GroupPanel>
+			</section>
 			<ErrorText error={put.error} />
 		</div>
 	);

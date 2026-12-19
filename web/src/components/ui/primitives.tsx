@@ -327,8 +327,67 @@ export interface MenuItem {
 	attrs?: Record<`data-${string}`, string>;
 	/** 悬停提示（如置灰的原因）。 */
 	title?: string;
+	/** 有 `children` 时：展开子菜单后排在最上面的一块说明（不可点，如消息来源的投递状态）。 */
+	note?: ReactNode;
+	/** 子菜单里的分组标题：连续同名的项归为一组，组前显示这行小标题（读屏读作组名）。 */
+	section?: string;
 	/** iOS 原生页头菜单用的补充（lib/native-header.ts）：label 不是字符串时必须给 native.label */
 	native?: NativeHint;
+}
+
+/** 按 `section` 把连续的行切成段；没有 section 的行自成无标题段。`index` 是行在原列表里的下标。 */
+export function menuSections<T>(
+	rows: readonly T[],
+	sectionOf: (row: T) => string | undefined,
+): { section: string | undefined; rows: { row: T; index: number }[] }[] {
+	const out: {
+		section: string | undefined;
+		rows: { row: T; index: number }[];
+	}[] = [];
+	for (const [index, row] of rows.entries()) {
+		const section = sectionOf(row);
+		const last = out.at(-1);
+		if (last && section !== undefined && last.section === section)
+			last.rows.push({ row, index });
+		else out.push({ section, rows: [{ row, index }] });
+	}
+	return out;
+}
+
+/** 子菜单的一段：有标题时包成带名字的 group，标题是一行小字。 */
+export function MenuSection({
+	label,
+	children,
+}: {
+	label: string | undefined;
+	children: ReactNode;
+}): ReactNode {
+	const id = useId();
+	if (label === undefined) return children;
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: 菜单里的分组是 ARIA 菜单组（group 内放 menuitem），不是表单的 fieldset
+		<div role="group" aria-labelledby={id}>
+			<div
+				id={id}
+				className="px-2 pt-2 pb-0.5 font-semibold text-2xs text-faint tracking-[0.04em]"
+			>
+				{label}
+			</div>
+			{children}
+		</div>
+	);
+}
+
+/** 子菜单顶部的说明块：内凹的浅托盘，不可点。 */
+export function MenuNote({ children }: { children: ReactNode }): ReactNode {
+	return (
+		<div
+			role="note"
+			className="m-0.5 mb-1 flex flex-col gap-1.5 rounded-[11px] bg-[color-mix(in_oklab,var(--inset)_75%,var(--panel))] px-3 py-2.5 text-xs shadow-[var(--porcelain-tray)]"
+		>
+			{children}
+		</div>
+	);
 }
 
 /**
@@ -406,6 +465,7 @@ export function Menu({
 		};
 	}, [open, setOpen]);
 	const list = sub ? (items.find((i) => i.key === sub)?.children ?? []) : items;
+	const subNote = sub ? items.find((i) => i.key === sub)?.note : undefined;
 	return (
 		<div ref={ref} className={`relative ${className}`}>
 			{trigger({
@@ -449,61 +509,70 @@ export function Menu({
 							{items.find((i) => i.key === sub)?.label}
 						</button>
 					)}
-					{list.map((item) => (
-						<button
-							key={item.key}
-							type="button"
-							{...item.attrs}
-							{...(item.checked === undefined
-								? { role: "menuitem" }
-								: { role: "menuitemradio", "aria-checked": item.checked })}
-							disabled={item.disabled}
-							title={item.title}
-							className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
-							onClick={() => {
-								if (item.children) {
-									setSub(item.key);
-									return;
-								}
-								setOpen(false);
-								focusMenuTrigger(ref.current);
-								item.onSelect?.();
-							}}
-						>
-							{item.leading ? (
-								// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
-								<span
-									aria-hidden
-									className="inline-flex w-[14px] shrink-0 justify-center text-muted"
+					{sub && subNote !== undefined && <MenuNote>{subNote}</MenuNote>}
+					{menuSections(list, (i) => i.section).map((seg) => (
+						<MenuSection key={seg.rows[0]?.row.key} label={seg.section}>
+							{seg.rows.map(({ row: item }) => (
+								<button
+									key={item.key}
+									type="button"
+									{...item.attrs}
+									{...(item.checked === undefined
+										? { role: "menuitem" }
+										: { role: "menuitemradio", "aria-checked": item.checked })}
+									disabled={item.disabled}
+									title={item.title}
+									className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
+									onClick={() => {
+										if (item.children) {
+											setSub(item.key);
+											return;
+										}
+										setOpen(false);
+										focusMenuTrigger(ref.current);
+										item.onSelect?.();
+									}}
 								>
-									{item.leading}
-								</span>
-							) : (
-								item.icon && (
-									<Icon
-										name={item.icon}
-										size={14}
-										className="shrink-0 text-muted"
-									/>
-								)
-							)}
-							<span className="min-w-0 flex-1 truncate">{item.label}</span>
-							{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
-							{item.checked && (
-								<Icon
-									name="check"
-									size={13}
-									weight="bold"
-									className="shrink-0 text-accent-ink"
-								/>
-							)}
-							{item.hint && (
-								<span className="text-faint text-xs">{item.hint}</span>
-							)}
-							{item.children && (
-								<Icon name="chevronRight" size={13} className="text-faint" />
-							)}
-						</button>
+									{item.leading ? (
+										// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
+										<span
+											aria-hidden
+											className="inline-flex w-[14px] shrink-0 justify-center text-muted"
+										>
+											{item.leading}
+										</span>
+									) : (
+										item.icon && (
+											<Icon
+												name={item.icon}
+												size={14}
+												className="shrink-0 text-muted"
+											/>
+										)
+									)}
+									<span className="min-w-0 flex-1 truncate">{item.label}</span>
+									{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
+									{item.checked && (
+										<Icon
+											name="check"
+											size={13}
+											weight="bold"
+											className="shrink-0 text-accent-ink"
+										/>
+									)}
+									{item.hint && (
+										<span className="text-faint text-xs">{item.hint}</span>
+									)}
+									{item.children && (
+										<Icon
+											name="chevronRight"
+											size={13}
+											className="text-faint"
+										/>
+									)}
+								</button>
+							))}
+						</MenuSection>
 					))}
 					{footer && !sub && (
 						<div className="mt-1 border-border border-t pt-1">{footer}</div>

@@ -485,18 +485,21 @@ describe("Transcript：主线气泡", () => {
 				value,
 			},
 		);
-		expect(bubbles()[0]).not.toHaveTextContent("主动消息");
+		expect(bubbles()[0]).not.toHaveTextContent("主动");
 		fireEvent.click(botMenu());
 		fireEvent.click(screen.getByRole("menuitem", { name: /消息来源/ }));
+		// 投递说明是子菜单顶部不可点的抬头，不是置灰的菜单项
+		const note = screen.getByRole("note");
+		expect(note).toHaveTextContent("主动未推送");
+		expect(note).toHaveTextContent("过去 24 小时的主动推送已达上限");
+		expect(note).toHaveTextContent("由提醒「补货」触发");
+		expect(within(note).queryByRole("menuitem")).toBeNull();
+		// 依据各行归在「依据」组里
 		expect(
-			screen.getByRole("menuitem", { name: "主动消息 · 未推送" }),
-		).toBeDisabled();
-		expect(
-			screen.getByRole("menuitem", { name: "过去 24 小时已达推送上限" }),
-		).toBeDisabled();
-		expect(
-			screen.getByRole("menuitem", { name: /来自提醒「补货」/ }),
-		).toBeInTheDocument();
+			within(screen.getByRole("group", { name: "依据" })).getAllByRole(
+				"menuitem",
+			),
+		).toHaveLength(3);
 		expect(screen.queryByText("T-dep")).toBeNull();
 		expect(
 			screen.getByRole("menuitem", { name: "example.com" }),
