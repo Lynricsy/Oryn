@@ -4688,6 +4688,24 @@ func (e PortalShareDuration) Valid() bool {
 	}
 }
 
+// Defines values for ProactivePrefsVersionBy.
+const (
+	ProactivePrefsByBot   ProactivePrefsVersionBy = "bot"
+	ProactivePrefsByOwner ProactivePrefsVersionBy = "owner"
+)
+
+// Valid indicates whether the value is a known member of the ProactivePrefsVersionBy enum.
+func (e ProactivePrefsVersionBy) Valid() bool {
+	switch e {
+	case ProactivePrefsByBot:
+		return true
+	case ProactivePrefsByOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProfileInUseConflictCode.
 const (
 	ProfileInUseConflictCodeProfileInUse ProfileInUseConflictCode = "profile_in_use"
@@ -5876,6 +5894,63 @@ func (e StatsGrain) Valid() bool {
 	case StatsGrainMonth:
 		return true
 	case StatsGrainWeek:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SystemJobKind.
+const (
+	SystemJobMemoryCurate     SystemJobKind = "memory_curate"
+	SystemJobMemoryRetain     SystemJobKind = "memory_retain"
+	SystemJobPatrol           SystemJobKind = "patrol"
+	SystemJobRecap            SystemJobKind = "recap"
+	SystemJobResearchInternal SystemJobKind = "research_internal"
+	SystemJobResearchMcp      SystemJobKind = "research_mcp"
+	SystemJobResearchMine     SystemJobKind = "research_mine"
+	SystemJobResearchWeb      SystemJobKind = "research_web"
+)
+
+// Valid indicates whether the value is a known member of the SystemJobKind enum.
+func (e SystemJobKind) Valid() bool {
+	switch e {
+	case SystemJobMemoryCurate:
+		return true
+	case SystemJobMemoryRetain:
+		return true
+	case SystemJobPatrol:
+		return true
+	case SystemJobRecap:
+		return true
+	case SystemJobResearchInternal:
+		return true
+	case SystemJobResearchMcp:
+		return true
+	case SystemJobResearchMine:
+		return true
+	case SystemJobResearchWeb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SystemJobLastStatus.
+const (
+	SystemJobLastFailed  SystemJobLastStatus = "failed"
+	SystemJobLastOk      SystemJobLastStatus = "ok"
+	SystemJobLastRunning SystemJobLastStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the SystemJobLastStatus enum.
+func (e SystemJobLastStatus) Valid() bool {
+	switch e {
+	case SystemJobLastFailed:
+		return true
+	case SystemJobLastOk:
+		return true
+	case SystemJobLastRunning:
 		return true
 	default:
 		return false
@@ -17361,6 +17436,60 @@ type PostThreadMessageRequest struct {
 	Message string `json:"message"`
 }
 
+// ProactivePrefsVersion 主动偏好被覆盖前的一版
+type ProactivePrefsVersion struct {
+	BotID *string                 `json:"botId,omitempty"`
+	By    ProactivePrefsVersionBy `json:"by"`
+	ID    int64                   `json:"id"`
+
+	// SavedAt UTC 毫秒时间戳
+	SavedAt  TimestampMs `json:"savedAt"`
+	Text     string      `json:"text"`
+	ThreadID *string     `json:"threadId,omitempty"`
+}
+
+// ProactivePrefsVersionBy defines model for ProactivePrefsVersion.By.
+type ProactivePrefsVersionBy string
+
+// ProactivePrefsVersionList defines model for ProactivePrefsVersionList.
+type ProactivePrefsVersionList struct {
+	Items []ProactivePrefsVersion `json:"items"`
+}
+
+// ProactiveSettings 主动消息设置（M55，全局一份）
+type ProactiveSettings struct {
+	// FollowupDaily 对话跟进每 24 小时最多几条；0 = 关闭
+	FollowupDaily int `json:"followupDaily"`
+
+	// NormalDaily 普通主动消息每 24 小时最多推送几次
+	NormalDaily int `json:"normalDaily"`
+
+	// Preferences 主动偏好文字
+	Preferences string `json:"preferences"`
+
+	// UrgentDaily 紧急主动消息每 24 小时最多推送几次
+	UrgentDaily int `json:"urgentDaily"`
+}
+
+// ProactiveSettingsEnvelope defines model for ProactiveSettingsEnvelope.
+type ProactiveSettingsEnvelope struct {
+	// PreferencesUpdatedAt UTC 毫秒时间戳
+	PreferencesUpdatedAt *TimestampMs `json:"preferencesUpdatedAt,omitempty"`
+
+	// Settings 主动消息设置（M55，全局一份）
+	Settings ProactiveSettings `json:"settings"`
+
+	// Usage 过去 24 小时的用量
+	Usage ProactiveUsage `json:"usage"`
+}
+
+// ProactiveUsage 过去 24 小时的用量
+type ProactiveUsage struct {
+	Followups int `json:"followups"`
+	Normal    int `json:"normal"`
+	Urgent    int `json:"urgent"`
+}
+
 // ProfileInUseConflict Profile 被另一台运行中的 orb 独占持有时的 409 体（`createThread` / `setOrbDesktopProfile` 以 `exclusive` 选用，
 // 或 `deleteBrowserProfile` 时仍被持有）。客户端据此让用户在「只读使用」与「接管」之间选择后重发。
 type ProfileInUseConflict struct {
@@ -19632,6 +19761,9 @@ type Schedule struct {
 	// RunCount 已触发次数（含跳过与手动触发）；也是下一次运行的序号减一
 	RunCount int64 `json:"runCount"`
 
+	// SelfInitiated 助手自己决定设的提醒（主人没有要求）；为假时省略
+	SelfInitiated *bool `json:"selfInitiated,omitempty"`
+
 	// SpaceID `spc_<ulid>`（M9）
 	SpaceID       *SpaceID `json:"spaceId,omitempty"`
 	ThinkingLevel *string  `json:"thinkingLevel,omitempty"`
@@ -20463,6 +20595,41 @@ type StatsRetention struct {
 
 // SwapOpID `swp_<ulid>`（M37 orb 搬迁）
 type SwapOpID = string
+
+// SystemJob 一项系统后台作业（M55）
+type SystemJob struct {
+	// BotID 巡视与每日回顾所属的 Bot
+	BotID   *string `json:"botId,omitempty"`
+	Enabled bool    `json:"enabled"`
+
+	// EverySeconds 固定节拍的秒数；没有固定节拍时省略
+	EverySeconds *int `json:"everySeconds,omitempty"`
+
+	// ID 稳定标识，如 research.web、patrol:<botId>
+	ID   string        `json:"id"`
+	Kind SystemJobKind `json:"kind"`
+
+	// LastDetail 上次运行的结果或错误（至多 200 字）
+	LastDetail *string `json:"lastDetail,omitempty"`
+
+	// LastRunAt UTC 毫秒时间戳
+	LastRunAt  *TimestampMs         `json:"lastRunAt,omitempty"`
+	LastStatus *SystemJobLastStatus `json:"lastStatus,omitempty"`
+
+	// NextRunAt UTC 毫秒时间戳
+	NextRunAt *TimestampMs `json:"nextRunAt,omitempty"`
+}
+
+// SystemJobKind defines model for SystemJob.Kind.
+type SystemJobKind string
+
+// SystemJobLastStatus defines model for SystemJob.LastStatus.
+type SystemJobLastStatus string
+
+// SystemJobList defines model for SystemJobList.
+type SystemJobList struct {
+	Jobs []SystemJob `json:"jobs"`
+}
 
 // TelegramChannelConfig defines model for TelegramChannelConfig.
 type TelegramChannelConfig struct {
@@ -24049,6 +24216,9 @@ type PutAssistantGateJSONRequestBody = AssistantGateSettings
 
 // PutAssistantNotesJSONRequestBody defines body for PutAssistantNotes for application/json ContentType.
 type PutAssistantNotesJSONRequestBody = AssistantNotes
+
+// PutProactiveSettingsJSONRequestBody defines body for PutProactiveSettings for application/json ContentType.
+type PutProactiveSettingsJSONRequestBody = ProactiveSettings
 
 // PutResearchSettingsJSONRequestBody defines body for PutResearchSettings for application/json ContentType.
 type PutResearchSettingsJSONRequestBody = ResearchSettings
@@ -27937,6 +28107,15 @@ type ServerInterface interface {
 	// ListAssistantMcpServerTools 列出一个 MCP 服务器的工具（M26，给「研究可用工具」白名单用）
 	// (GET /api/v1/assistant/mcp-servers/{name}/tools)
 	ListAssistantMcpServerTools(w http.ResponseWriter, r *http.Request, name string)
+	// GetProactiveSettings 主动消息设置（M55：每日推送上限、对话跟进上限与主动偏好）及过去 24 小时用量
+	// (GET /api/v1/assistant/proactive)
+	GetProactiveSettings(w http.ResponseWriter, r *http.Request)
+	// PutProactiveSettings 改写主动消息设置（整体替换；越界或偏好超过 1500 字 → 400 `invalid_request`）
+	// (PUT /api/v1/assistant/proactive)
+	PutProactiveSettings(w http.ResponseWriter, r *http.Request)
+	// ListProactivePrefsVersions 主动偏好被覆盖前的最近 10 版（新的在前）
+	// (GET /api/v1/assistant/proactive/versions)
+	ListProactivePrefsVersions(w http.ResponseWriter, r *http.Request)
 	// ListResearchRuns 最近的研究运行（M26，新的在前）
 	// (GET /api/v1/assistant/research/runs)
 	ListResearchRuns(w http.ResponseWriter, r *http.Request, params ListResearchRunsParams)
@@ -28060,6 +28239,9 @@ type ServerInterface interface {
 	// ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 	// (GET /api/v1/automation/actions)
 	ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams)
+	// ListSystemJobs 系统后台作业总览（M55：后台研究、巡视、每日回顾、主人记忆；只读）
+	// (GET /api/v1/automation/jobs)
+	ListSystemJobs(w http.ResponseWriter, r *http.Request)
 	// GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 	// (GET /api/v1/blobs/{sha256})
 	GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256)
@@ -29977,6 +30159,24 @@ func (_ Unimplemented) ListAssistantMcpServerTools(w http.ResponseWriter, r *htt
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetProactiveSettings 主动消息设置（M55：每日推送上限、对话跟进上限与主动偏好）及过去 24 小时用量
+// (GET /api/v1/assistant/proactive)
+func (_ Unimplemented) GetProactiveSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutProactiveSettings 改写主动消息设置（整体替换；越界或偏好超过 1500 字 → 400 `invalid_request`）
+// (PUT /api/v1/assistant/proactive)
+func (_ Unimplemented) PutProactiveSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProactivePrefsVersions 主动偏好被覆盖前的最近 10 版（新的在前）
+// (GET /api/v1/assistant/proactive/versions)
+func (_ Unimplemented) ListProactivePrefsVersions(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListResearchRuns 最近的研究运行（M26，新的在前）
 // (GET /api/v1/assistant/research/runs)
 func (_ Unimplemented) ListResearchRuns(w http.ResponseWriter, r *http.Request, params ListResearchRunsParams) {
@@ -30220,6 +30420,12 @@ func (_ Unimplemented) AuthSetupFinish(w http.ResponseWriter, r *http.Request) {
 // ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 // (GET /api/v1/automation/actions)
 func (_ Unimplemented) ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSystemJobs 系统后台作业总览（M55：后台研究、巡视、每日回顾、主人记忆；只读）
+// (GET /api/v1/automation/jobs)
+func (_ Unimplemented) ListSystemJobs(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -35433,6 +35639,48 @@ func (siw *ServerInterfaceWrapper) ListAssistantMcpServerTools(w http.ResponseWr
 	handler.ServeHTTP(w, r)
 }
 
+// GetProactiveSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetProactiveSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProactiveSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutProactiveSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutProactiveSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutProactiveSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProactivePrefsVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListProactivePrefsVersions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProactivePrefsVersions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListResearchRuns operation middleware
 func (siw *ServerInterfaceWrapper) ListResearchRuns(w http.ResponseWriter, r *http.Request) {
 
@@ -36264,6 +36512,20 @@ func (siw *ServerInterfaceWrapper) ListAutomationActions(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAutomationActions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSystemJobs operation middleware
+func (siw *ServerInterfaceWrapper) ListSystemJobs(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSystemJobs(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -51404,6 +51666,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/assistant/main/notes", wrapper.PutAssistantNotes)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/proactive", wrapper.GetProactiveSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/assistant/proactive", wrapper.PutProactiveSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/proactive/versions", wrapper.ListProactivePrefsVersions)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/skills", wrapper.ListBotSkills)
 	})
 	r.Group(func(r chi.Router) {
@@ -51903,6 +52174,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/automation/actions", wrapper.ListAutomationActions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/automation/jobs", wrapper.ListSystemJobs)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/schedules", wrapper.ListSchedules)

@@ -22,6 +22,10 @@ ON CONFLICT (id) DO UPDATE SET internal_cursor = excluded.internal_cursor;
 INSERT INTO research_settings (id, mcp_cursor, updated_at) VALUES (1, @cursor, @updated_at)
 ON CONFLICT (id) DO UPDATE SET mcp_cursor = excluded.mcp_cursor;
 
+-- name: SetResearchFollowupCursor :exec
+INSERT INTO research_settings (id, followup_cursor, updated_at) VALUES (1, @cursor, @updated_at)
+ON CONFLICT (id) DO UPDATE SET followup_cursor = excluded.followup_cursor;
+
 -- name: SetResearchMineSince :exec
 INSERT INTO research_settings (id, mine_since, updated_at) VALUES (1, @since, @updated_at)
 ON CONFLICT (id) DO UPDATE SET mine_since = excluded.mine_since;
@@ -126,3 +130,17 @@ ON CONFLICT (thread_id) DO UPDATE SET
 
 -- name: CountWorkThreadsActiveSince :one
 SELECT COUNT(*) FROM threads WHERE kind = 'work' AND hidden = 0 AND last_message_at > @since;
+
+-- name: SetResearchRunFollowups :exec
+UPDATE research_runs SET followups = @followups WHERE id = @id;
+
+-- name: SumResearchFollowupsSince :one
+SELECT CAST(COALESCE(SUM(followups), 0) AS INTEGER) FROM research_runs WHERE started_at >= @since;
+
+-- Latest run of one pipeline (no row = never ran).
+-- name: LatestResearchRunByPipeline :one
+SELECT * FROM research_runs WHERE pipeline = @pipeline ORDER BY started_at DESC, id DESC LIMIT 1;
+
+-- Earliest scheduled run among active topics (0 = none).
+-- name: EarliestResearchTopicRun :one
+SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM research_topics WHERE state = 'active' AND next_run_at IS NOT NULL;

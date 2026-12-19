@@ -499,7 +499,7 @@ func TestSpeechByThreadBot(t *testing.T) {
 	mp := f.thread("T-mp", "assistant", 1, new(PrimaryID))
 	other := f.thread("T-o", "assistant", 0, &a.ID)
 	_, err = f.st.Q.InsertMainMessage(f.ctx, db.InsertMainMessageParams{ID: "m1", ThreadID: ma.ID, BotID: a.ID, Text: "hi", Source: "tool",
-		ToolCallID: new("call1"), CreatedAt: 1})
+		ToolCallID: new("call1"), CreatedAt: 1, Class: "agreed"})
 	require.NoError(t, err)
 
 	sp, err := Speech(f.ctx, f.st.Q, ma)

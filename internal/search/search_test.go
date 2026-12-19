@@ -431,7 +431,7 @@ func TestMainSpeechIndex(t *testing.T) {
 		t.Helper()
 		_, err := f.st.Q.InsertMainMessage(f.ctx, db.InsertMainMessageParams{
 			ID: id, ThreadID: "main", BotID: "bot_primary", Text: text, Source: source,
-			ToolCallID: call, AnchorEntryID: anchor, TurnKey: new("u1"), CreatedAt: 7100,
+			ToolCallID: call, AnchorEntryID: anchor, TurnKey: new("u1"), CreatedAt: 7100, Class: "agreed",
 		})
 		require.NoError(t, err)
 	}

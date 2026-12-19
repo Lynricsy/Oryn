@@ -225,7 +225,7 @@ func TestMainBriefSpeech(t *testing.T) {
 	}
 	record := func(p db.InsertMainMessageParams) {
 		t.Helper()
-		p.ThreadID, p.BotID, p.CreatedAt = main.ID, "bot_primary", base+8*60_000
+		p.ThreadID, p.BotID, p.CreatedAt, p.Class = main.ID, "bot_primary", base+8*60_000, "agreed"
 		_, err := e.st.Q.InsertMainMessage(e.ctx, p)
 		require.NoError(t, err)
 	}

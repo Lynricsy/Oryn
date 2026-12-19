@@ -45,6 +45,18 @@ func (q *Queries) DeleteOldResearchRuns(ctx context.Context, before int64) (int6
 	return result.RowsAffected()
 }
 
+const earliestResearchTopicRun = `-- name: EarliestResearchTopicRun :one
+SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM research_topics WHERE state = 'active' AND next_run_at IS NOT NULL
+`
+
+// Earliest scheduled run among active topics (0 = none).
+func (q *Queries) EarliestResearchTopicRun(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, earliestResearchTopicRun)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const finishResearchRun = `-- name: FinishResearchRun :exec
 UPDATE research_runs SET status = ?1, outcome = ?2, report = ?3, error = ?4,
     finished_at = ?5
@@ -73,7 +85,7 @@ func (q *Queries) FinishResearchRun(ctx context.Context, arg FinishResearchRunPa
 }
 
 const getResearchRun = `-- name: GetResearchRun :one
-SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at FROM research_runs WHERE id = ?1
+SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at, followups FROM research_runs WHERE id = ?1
 `
 
 func (q *Queries) GetResearchRun(ctx context.Context, id string) (ResearchRun, error) {
@@ -90,6 +102,7 @@ func (q *Queries) GetResearchRun(ctx context.Context, id string) (ResearchRun, e
 		&i.Error,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Followups,
 	)
 	return i, err
 }
@@ -97,7 +110,7 @@ func (q *Queries) GetResearchRun(ctx context.Context, id string) (ResearchRun, e
 const getResearchSettings = `-- name: GetResearchSettings :one
 
 
-SELECT id, enabled, web, mine, internal, mcp, model, daily_usd, preferences, mcp_tools, internal_cursor, mcp_cursor, mine_since, capped_day, updated_at, thinking_level FROM research_settings WHERE id = 1
+SELECT id, enabled, web, mine, internal, mcp, model, daily_usd, preferences, mcp_tools, internal_cursor, mcp_cursor, mine_since, capped_day, updated_at, thinking_level, followup_cursor FROM research_settings WHERE id = 1
 `
 
 // M26: background research of the global assistant (settings, follow-up topics, runs, mining cursors).
@@ -122,6 +135,7 @@ func (q *Queries) GetResearchSettings(ctx context.Context) (ResearchSetting, err
 		&i.CappedDay,
 		&i.UpdatedAt,
 		&i.ThinkingLevel,
+		&i.FollowupCursor,
 	)
 	return i, err
 }
@@ -225,6 +239,30 @@ func (q *Queries) InsertResearchTopic(ctx context.Context, arg InsertResearchTop
 	return err
 }
 
+const latestResearchRunByPipeline = `-- name: LatestResearchRunByPipeline :one
+SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at, followups FROM research_runs WHERE pipeline = ?1 ORDER BY started_at DESC, id DESC LIMIT 1
+`
+
+// Latest run of one pipeline (no row = never ran).
+func (q *Queries) LatestResearchRunByPipeline(ctx context.Context, pipeline string) (ResearchRun, error) {
+	row := q.db.QueryRowContext(ctx, latestResearchRunByPipeline, pipeline)
+	var i ResearchRun
+	err := row.Scan(
+		&i.ID,
+		&i.Pipeline,
+		&i.TopicID,
+		&i.Subject,
+		&i.Status,
+		&i.Outcome,
+		&i.Report,
+		&i.Error,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Followups,
+	)
+	return i, err
+}
+
 const listDueResearchMineThreads = `-- name: ListDueResearchMineThreads :many
 
 SELECT t.id, t.last_message_at, CAST(COALESCE(m.last_seq, 0) AS INTEGER) AS last_seq
@@ -309,7 +347,7 @@ func (q *Queries) ListRecentResearchReports(ctx context.Context, arg ListRecentR
 }
 
 const listResearchRuns = `-- name: ListResearchRuns :many
-SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at FROM research_runs ORDER BY started_at DESC, id DESC LIMIT ?1
+SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at, followups FROM research_runs ORDER BY started_at DESC, id DESC LIMIT ?1
 `
 
 func (q *Queries) ListResearchRuns(ctx context.Context, lim int64) ([]ResearchRun, error) {
@@ -332,6 +370,7 @@ func (q *Queries) ListResearchRuns(ctx context.Context, lim int64) ([]ResearchRu
 			&i.Error,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Followups,
 		); err != nil {
 			return nil, err
 		}
@@ -425,7 +464,7 @@ func (q *Queries) ListResearchTopics(ctx context.Context, state *string) ([]Rese
 }
 
 const listRunningResearchRuns = `-- name: ListRunningResearchRuns :many
-SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at FROM research_runs WHERE status = 'running' ORDER BY started_at
+SELECT id, pipeline, topic_id, subject, status, outcome, report, error, started_at, finished_at, followups FROM research_runs WHERE status = 'running' ORDER BY started_at
 `
 
 func (q *Queries) ListRunningResearchRuns(ctx context.Context) ([]ResearchRun, error) {
@@ -448,6 +487,7 @@ func (q *Queries) ListRunningResearchRuns(ctx context.Context) ([]ResearchRun, e
 			&i.Error,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Followups,
 		); err != nil {
 			return nil, err
 		}
@@ -537,6 +577,21 @@ func (q *Queries) SetResearchCappedDay(ctx context.Context, arg SetResearchCappe
 	return err
 }
 
+const setResearchFollowupCursor = `-- name: SetResearchFollowupCursor :exec
+INSERT INTO research_settings (id, followup_cursor, updated_at) VALUES (1, ?1, ?2)
+ON CONFLICT (id) DO UPDATE SET followup_cursor = excluded.followup_cursor
+`
+
+type SetResearchFollowupCursorParams struct {
+	Cursor    *int64 `json:"cursor"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+func (q *Queries) SetResearchFollowupCursor(ctx context.Context, arg SetResearchFollowupCursorParams) error {
+	_, err := q.db.ExecContext(ctx, setResearchFollowupCursor, arg.Cursor, arg.UpdatedAt)
+	return err
+}
+
 const setResearchInternalCursor = `-- name: SetResearchInternalCursor :exec
 INSERT INTO research_settings (id, internal_cursor, updated_at) VALUES (1, ?1, ?2)
 ON CONFLICT (id) DO UPDATE SET internal_cursor = excluded.internal_cursor
@@ -582,6 +637,20 @@ func (q *Queries) SetResearchMineSince(ctx context.Context, arg SetResearchMineS
 	return err
 }
 
+const setResearchRunFollowups = `-- name: SetResearchRunFollowups :exec
+UPDATE research_runs SET followups = ?1 WHERE id = ?2
+`
+
+type SetResearchRunFollowupsParams struct {
+	Followups int64  `json:"followups"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) SetResearchRunFollowups(ctx context.Context, arg SetResearchRunFollowupsParams) error {
+	_, err := q.db.ExecContext(ctx, setResearchRunFollowups, arg.Followups, arg.ID)
+	return err
+}
+
 const setResearchTopicState = `-- name: SetResearchTopicState :execrows
 UPDATE research_topics SET state = ?1, next_run_at = ?2, updated_at = ?3
 WHERE id = ?4
@@ -605,6 +674,17 @@ func (q *Queries) SetResearchTopicState(ctx context.Context, arg SetResearchTopi
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const sumResearchFollowupsSince = `-- name: SumResearchFollowupsSince :one
+SELECT CAST(COALESCE(SUM(followups), 0) AS INTEGER) FROM research_runs WHERE started_at >= ?1
+`
+
+func (q *Queries) SumResearchFollowupsSince(ctx context.Context, since int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sumResearchFollowupsSince, since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const updateResearchTopicMeta = `-- name: UpdateResearchTopicMeta :execrows

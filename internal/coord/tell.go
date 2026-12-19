@@ -94,6 +94,7 @@ func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.I
 		return "", err
 	}
 	p.ID, p.ThreadID, p.BotID, p.CreatedAt = ids.New("mmsg"), threadID, b.ID, s.nowMs()
+	p.Class = "agreed"
 	n, err := s.st.Q.InsertMainMessage(ctx, p)
 	if err != nil {
 		return "", err

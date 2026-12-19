@@ -586,7 +586,7 @@ func (s *Service) updateLocked(ctx context.Context, id string, in Input, created
 	p := db.UpdateScheduleDefParams{
 		ID: id, Name: norm.Name, Kind: norm.Kind, Spec: norm.spec(), Timezone: norm.Timezone, EndsAt: norm.EndsAt,
 		Prompt: norm.Prompt, Enabled: enabled, PausedReason: paused, NextRunAt: next, UpdatedAt: now.UnixMilli(),
-		Overlap: OverlapSkip, KeepLast: defaultKeepLast, CreatedBy: createdBy,
+		Overlap: OverlapSkip, KeepLast: defaultKeepLast, CreatedBy: createdBy, SelfInitiated: cur.SelfInitiated,
 	}
 	if norm.Kind == KindOnce {
 		p.RunAt = norm.At

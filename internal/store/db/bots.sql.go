@@ -39,6 +39,42 @@ func (q *Queries) CountActiveSpecialBots(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countMainPushesSince = `-- name: CountMainPushesSince :one
+SELECT CAST(COALESCE(SUM(bucket = 'normal'), 0) AS INTEGER) AS normal,
+       CAST(COALESCE(SUM(bucket = 'urgent'), 0) AS INTEGER) AS urgent
+FROM main_messages WHERE bucket IS NOT NULL AND pushed_at >= ?1
+`
+
+type CountMainPushesSinceRow struct {
+	Normal int64 `json:"normal"`
+	Urgent int64 `json:"urgent"`
+}
+
+// Pushes that used a quota bucket since a point in time, across all bots.
+func (q *Queries) CountMainPushesSince(ctx context.Context, since *int64) (CountMainPushesSinceRow, error) {
+	row := q.db.QueryRowContext(ctx, countMainPushesSince, since)
+	var i CountMainPushesSinceRow
+	err := row.Scan(&i.Normal, &i.Urgent)
+	return i, err
+}
+
+const countUnseenMainMessages = `-- name: CountUnseenMainMessages :one
+SELECT COUNT(*) AS n, CAST(COALESCE(MIN(created_at), 0) AS INTEGER) AS oldest
+FROM main_messages WHERE thread_id = ?1 AND seen_at IS NULL
+`
+
+type CountUnseenMainMessagesRow struct {
+	N      int64 `json:"n"`
+	Oldest int64 `json:"oldest"`
+}
+
+func (q *Queries) CountUnseenMainMessages(ctx context.Context, threadID string) (CountUnseenMainMessagesRow, error) {
+	row := q.db.QueryRowContext(ctx, countUnseenMainMessages, threadID)
+	var i CountUnseenMainMessagesRow
+	err := row.Scan(&i.N, &i.Oldest)
+	return i, err
+}
+
 const endBotFirstRun = `-- name: EndBotFirstRun :execrows
 UPDATE bots SET first_run = 0, updated_at = ?1 WHERE id = ?2 AND first_run = 1
 `
@@ -180,7 +216,7 @@ func (q *Queries) GetBotSkillVersion(ctx context.Context, arg GetBotSkillVersion
 }
 
 const getMainMessageByToolCall = `-- name: GetMainMessageByToolCall :one
-SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at FROM main_messages WHERE thread_id = ?1 AND tool_call_id = ?2 AND source = 'tool'
+SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at, class, bucket, pushed_at, seen_at FROM main_messages WHERE thread_id = ?1 AND tool_call_id = ?2 AND source = 'tool'
 `
 
 type GetMainMessageByToolCallParams struct {
@@ -201,6 +237,10 @@ func (q *Queries) GetMainMessageByToolCall(ctx context.Context, arg GetMainMessa
 		&i.AnchorEntryID,
 		&i.TurnKey,
 		&i.CreatedAt,
+		&i.Class,
+		&i.Bucket,
+		&i.PushedAt,
+		&i.SeenAt,
 	)
 	return i, err
 }
@@ -323,8 +363,9 @@ func (q *Queries) InsertBotSkillVersion(ctx context.Context, arg InsertBotSkillV
 
 const insertMainMessage = `-- name: InsertMainMessage :execrows
 
-INSERT INTO main_messages (id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO main_messages (id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at, class)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+        ?10)
 ON CONFLICT DO NOTHING
 `
 
@@ -338,6 +379,7 @@ type InsertMainMessageParams struct {
 	AnchorEntryID *string `json:"anchorEntryId"`
 	TurnKey       *string `json:"turnKey"`
 	CreatedAt     int64   `json:"createdAt"`
+	Class         string  `json:"class"`
 }
 
 // ---------- main messages ----------
@@ -353,6 +395,7 @@ func (q *Queries) InsertMainMessage(ctx context.Context, arg InsertMainMessagePa
 		arg.AnchorEntryID,
 		arg.TurnKey,
 		arg.CreatedAt,
+		arg.Class,
 	)
 	if err != nil {
 		return 0, err
@@ -500,7 +543,7 @@ func (q *Queries) ListCurrentBotSkills(ctx context.Context, botID string) ([]Bot
 }
 
 const listMainMessages = `-- name: ListMainMessages :many
-SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at FROM main_messages
+SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at, class, bucket, pushed_at, seen_at FROM main_messages
 WHERE thread_id = ?1
   AND (CAST(?2 AS INTEGER) IS NULL OR created_at < CAST(?2 AS INTEGER)
        OR (created_at = CAST(?2 AS INTEGER) AND id < CAST(?3 AS TEXT)))
@@ -540,6 +583,10 @@ func (q *Queries) ListMainMessages(ctx context.Context, arg ListMainMessagesPara
 			&i.AnchorEntryID,
 			&i.TurnKey,
 			&i.CreatedAt,
+			&i.Class,
+			&i.Bucket,
+			&i.PushedAt,
+			&i.SeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -555,7 +602,7 @@ func (q *Queries) ListMainMessages(ctx context.Context, arg ListMainMessagesPara
 }
 
 const listMainMessagesSince = `-- name: ListMainMessagesSince :many
-SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at FROM main_messages WHERE thread_id = ?1 AND created_at >= ?2 ORDER BY created_at, id
+SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at, class, bucket, pushed_at, seen_at FROM main_messages WHERE thread_id = ?1 AND created_at >= ?2 ORDER BY created_at, id
 `
 
 type ListMainMessagesSinceParams struct {
@@ -583,6 +630,10 @@ func (q *Queries) ListMainMessagesSince(ctx context.Context, arg ListMainMessage
 			&i.AnchorEntryID,
 			&i.TurnKey,
 			&i.CreatedAt,
+			&i.Class,
+			&i.Bucket,
+			&i.PushedAt,
+			&i.SeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -636,6 +687,39 @@ func (q *Queries) ListMainSpeech(ctx context.Context, threadID string) ([]ListMa
 		return nil, err
 	}
 	return items, nil
+}
+
+const markMainMessagePushed = `-- name: MarkMainMessagePushed :exec
+UPDATE main_messages SET pushed_at = ?1, bucket = ?2 WHERE id = ?3
+`
+
+type MarkMainMessagePushedParams struct {
+	PushedAt *int64  `json:"pushedAt"`
+	Bucket   *string `json:"bucket"`
+	ID       string  `json:"id"`
+}
+
+// M55: handed to the notifier; bucket is the quota it used (NULL = agreed, not counted).
+func (q *Queries) MarkMainMessagePushed(ctx context.Context, arg MarkMainMessagePushedParams) error {
+	_, err := q.db.ExecContext(ctx, markMainMessagePushed, arg.PushedAt, arg.Bucket, arg.ID)
+	return err
+}
+
+const markMainMessagesSeen = `-- name: MarkMainMessagesSeen :execrows
+UPDATE main_messages SET seen_at = ?1 WHERE thread_id = ?2 AND seen_at IS NULL AND created_at <= ?1
+`
+
+type MarkMainMessagesSeenParams struct {
+	SeenAt   *int64 `json:"seenAt"`
+	ThreadID string `json:"threadId"`
+}
+
+func (q *Queries) MarkMainMessagesSeen(ctx context.Context, arg MarkMainMessagesSeenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markMainMessagesSeen, arg.SeenAt, arg.ThreadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const maxBotSkillVersion = `-- name: MaxBotSkillVersion :one
@@ -724,6 +808,20 @@ func (q *Queries) SetBotNotes(ctx context.Context, arg SetBotNotesParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setMainMessageSeen = `-- name: SetMainMessageSeen :exec
+UPDATE main_messages SET seen_at = ?1 WHERE id = ?2 AND seen_at IS NULL
+`
+
+type SetMainMessageSeenParams struct {
+	SeenAt *int64 `json:"seenAt"`
+	ID     string `json:"id"`
+}
+
+func (q *Queries) SetMainMessageSeen(ctx context.Context, arg SetMainMessageSeenParams) error {
+	_, err := q.db.ExecContext(ctx, setMainMessageSeen, arg.SeenAt, arg.ID)
+	return err
 }
 
 const trimBotSkillVersions = `-- name: TrimBotSkillVersions :exec
