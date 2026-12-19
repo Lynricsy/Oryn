@@ -116,7 +116,8 @@ export function ImageLightbox({
 	const [backdrop, setBackdrop] = useState<BackdropMode>("dark");
 	const [hudVisible, setHudVisible] = useState(true);
 	const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
-	const [fitted, setFitted] = useState<{ w: number; h: number } | null>(null);
+	// 适应窗口时图片可占的最大区域，由舞台里的隐形量尺测出
+	const [fitBox, setFitBox] = useState<{ w: number; h: number } | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [failed, setFailed] = useState(false);
 	const [retryKey, setRetryKey] = useState(0);
@@ -127,6 +128,7 @@ export function ImageLightbox({
 	const hostRef = useRef<HTMLDivElement>(null);
 	const dialogRef = useRef<HTMLDivElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
+	const fitBoxRef = useRef<HTMLDivElement>(null);
 	const imgRef = useRef<HTMLImageElement>(null);
 	const thumbRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 	const onCloseRef = useRef(onClose);
@@ -163,7 +165,6 @@ export function ImageLightbox({
 			onIndexChange?.(clamped);
 			resetTransform();
 			setNatural(null);
-			setFitted(null);
 			setLoading(true);
 			setFailed(false);
 			setCopied(false);
@@ -188,15 +189,37 @@ export function ImageLightbox({
 		setLoading(true);
 		setFailed(false);
 		setNatural(null);
-		setFitted(null);
 		// 如果浏览器已同步完成缓存解码，直接同步尺寸
 		const el = imgRef.current;
 		if (el?.complete && el.naturalWidth > 0) {
 			setNatural({ w: el.naturalWidth, h: el.naturalHeight });
-			setFitted({ w: el.clientWidth, h: el.clientHeight });
 			setLoading(false);
 		}
 	}, [currentSrc, retryKey]);
+
+	// 量尺随窗口尺寸变化；不支持 ResizeObserver 的环境（jsdom）退回 transform 缩放
+	useEffect(() => {
+		const box = fitBoxRef.current;
+		if (!box || typeof ResizeObserver === "undefined") return;
+		const measure = () => {
+			const w = box.clientWidth;
+			const h = box.clientHeight;
+			setFitBox((prev) =>
+				prev && prev.w === w && prev.h === h ? prev : { w, h },
+			);
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(box);
+		return () => observer.disconnect();
+	}, []);
+
+	// 适应窗口时的显示尺寸：等比缩进量尺区域，不放大超过原始像素
+	const fitted = useMemo(() => {
+		if (!natural || !fitBox || fitBox.w <= 0 || fitBox.h <= 0) return null;
+		const s = Math.min(1, fitBox.w / natural.w, fitBox.h / natural.h);
+		return { w: natural.w * s, h: natural.h * s };
+	}, [natural, fitBox]);
 
 	const zoomTo = useCallback(
 		(target: number, anchor?: { cx: number; cy: number }) => {
@@ -691,7 +714,6 @@ export function ImageLightbox({
 							onLoad={(e) => {
 								const el = e.currentTarget;
 								setNatural({ w: el.naturalWidth, h: el.naturalHeight });
-								setFitted({ w: el.clientWidth, h: el.clientHeight });
 								setLoading(false);
 								setFailed(false);
 							}}
@@ -699,20 +721,42 @@ export function ImageLightbox({
 								setLoading(false);
 								setFailed(true);
 							}}
-							className={`block max-w-[calc(100vw-2rem)] rounded-sm object-contain shadow-[0_20px_60px_rgba(0,0,0,0.55)] will-change-transform sm:max-w-[calc(100vw-6rem)] ${
-								count > 1
-									? "max-h-[calc(100dvh-13.5rem)]"
-									: "max-h-[calc(100dvh-9.5rem)]"
+							className={`block shrink-0 rounded-sm object-contain shadow-[0_20px_60px_rgba(0,0,0,0.55)] will-change-transform ${
+								fitted
+									? "max-h-none max-w-none"
+									: `max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-6rem)] ${
+											count > 1
+												? "max-h-[calc(100dvh-13.5rem)]"
+												: "max-h-[calc(100dvh-9.5rem)]"
+										}`
 							} ${
 								interacting
 									? "transition-none"
-									: "transition-transform duration-180 ease-out"
+									: "transition-[transform,width,height] duration-180 ease-out"
 							} ${loading ? "opacity-0" : "opacity-100"}`}
-							style={{
-								transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -zoom : zoom}, ${zoom})`,
-							}}
+							style={
+								fitted
+									? {
+											// 缩放落在布局尺寸上：浏览器按实际显示尺寸栅格化，放大后不会拉伸低分辨率位图
+											width: `${fitted.w * zoom}px`,
+											height: `${fitted.h * zoom}px`,
+											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -1 : 1}, 1)`,
+										}
+									: {
+											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -zoom : zoom}, ${zoom})`,
+										}
+							}
 						/>
 					)}
+
+					{/* 适应窗口区域的隐形量尺，与上面未测出尺寸时的 max-w / max-h 一致 */}
+					<div
+						ref={fitBoxRef}
+						aria-hidden
+						className={`pointer-events-none invisible absolute w-[calc(100vw-2rem)] sm:w-[calc(100vw-6rem)] ${
+							count > 1 ? "h-[calc(100dvh-13.5rem)]" : "h-[calc(100dvh-9.5rem)]"
+						}`}
+					/>
 
 					{/* 多图左右切换箭头 */}
 					{count > 1 && (
