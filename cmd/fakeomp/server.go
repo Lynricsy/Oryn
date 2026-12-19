@@ -618,7 +618,9 @@ func (s *server) handle(line []byte) {
 	case "get_state":
 		s.ok(id, env.Type, s.state())
 
-	case "prompt", "follow_up":
+	case "prompt", "follow_up", "steer":
+		// steer 没有回合中途的注入点：与 follow_up 一样排成下一回合（应答先于回合帧，结尾的 prompt_result 带 steer 的 id，
+		// 控制面按 id 找不到回合，忽略它）
 		var c struct {
 			Message           string            `json:"message"`
 			Images            []json.RawMessage `json:"images"`

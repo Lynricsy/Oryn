@@ -276,7 +276,7 @@ func TestAccessTokenThreadShowEntriesStuckCursor(t *testing.T) {
 	assert.Len(t, s.requests(), 1)
 }
 
-// 访问令牌下 `thread send` 打 `POST /external/threads/{id}/messages`，--steer 映射为 steer；不换 WS 票据。
+// 访问令牌下 `thread send` 打 `POST /external/threads/{id}/messages`，缺省 steer、--queue 映射为 steer: false；不换 WS 票据。
 func TestAccessTokenThreadSend(t *testing.T) {
 	s := newPATServer(t)
 	usePAT(t, s.srv.URL)
@@ -291,12 +291,12 @@ func TestAccessTokenThreadSend(t *testing.T) {
 	_, errOut, err := runOryn(t, "thread", "send", "T-1", "继续")
 	require.NoError(t, err)
 	assert.Equal(t, "已发送\n", errOut)
-	_, _, err = runOryn(t, "thread", "send", "--steer", "T-1", "先停一下")
+	_, _, err = runOryn(t, "thread", "send", "--queue", "T-1", "做完再看")
 	require.NoError(t, err)
 
 	require.Len(t, bodies, 2)
-	assert.Equal(t, map[string]any{"message": "继续"}, bodies[0])
-	assert.Equal(t, map[string]any{"message": "先停一下", "steer": true}, bodies[1])
+	assert.Equal(t, map[string]any{"message": "继续", "steer": true}, bodies[0])
+	assert.Equal(t, map[string]any{"message": "做完再看", "steer": false}, bodies[1])
 	assert.Equal(t, []string{"POST /api/v1/external/threads/T-1/messages", "POST /api/v1/external/threads/T-1/messages"}, s.paths())
 }
 

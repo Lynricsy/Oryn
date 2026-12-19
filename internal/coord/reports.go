@@ -357,7 +357,8 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		// ack 在线程锁下调用：库操作放到别的 goroutine
 		ack = func(err error) { go s.reportAcked(context.WithoutCancel(ctx), r, err) }
 	}
-	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text}, ack); err != nil {
+	// 回报以 steer 送达：回报对象正在工作时插进当前回合，不排到它整个回合之后
+	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text, Steer: true}, ack); err != nil {
 		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
 		if final {
 			s.deferReport(ctx, r, err)

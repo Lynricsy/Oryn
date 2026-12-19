@@ -99,10 +99,7 @@ func orbThreadSend(ctx context.Context, target, message string, steer bool) erro
 	if err != nil {
 		return err
 	}
-	p := apigen.LinkCtlThreadSendParams{ThreadID: caller, Target: target, Message: message}
-	if steer {
-		p.Steer = &steer
-	}
+	p := apigen.LinkCtlThreadSendParams{ThreadID: caller, Target: target, Message: message, Steer: &steer}
 	if err := sockCall(ctx, orbsock.MethodThreadSend, p, nil, nil); err != nil {
 		return sockErr(err)
 	}

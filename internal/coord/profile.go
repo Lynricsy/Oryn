@@ -430,7 +430,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	sendProps := obj{
 		"threadId": str("Thread id (T-…)."),
 		"message":  str("The message."),
-		"steer":    boolean("Deliver as a steer if the thread is working (otherwise it is queued after the current turn)."),
+		"steer":    boolean("Default true: if the thread is working, the message is steered into its current turn. Pass false only to queue it after the current turn."),
 	}
 	sendRequired := []string{"threadId", "message"}
 	listProjectsProps := obj{}

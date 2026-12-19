@@ -571,7 +571,8 @@ func (s *Server) PostExternalThreadMessage(w http.ResponseWriter, r *http.Reques
 		c.fail(action, http.StatusBadRequest, "invalid_request", msg, id, projectID, detail)
 		return
 	}
-	m := threads.AutoMessage{Text: externalBlock(c.tok.ID, req.Message), Steer: req.Steer != nil && *req.Steer}
+	// 缺省 steer（agent 正在工作时插进当前回合）；显式 false 才排在当前回合之后
+	m := threads.AutoMessage{Text: externalBlock(c.tok.ID, req.Message), Steer: req.Steer == nil || *req.Steer}
 	if _, err := c.th.Deliver(r.Context(), id, m, nil); err != nil {
 		status, code, msg := externalErr(err)
 		c.fail(action, status, code, msg, id, projectID, detail)

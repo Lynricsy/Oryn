@@ -551,17 +551,17 @@ func fetchEntries(ctx context.Context, c *apiClient, id string) ([]transcript.En
 }
 
 var threadSendOpts struct {
-	steer   bool
+	queue   bool
 	timeout time.Duration
 }
 
 var threadSendCmd = &cobra.Command{
 	Use:   "send <id> <message>",
-	Short: "向线程发送消息（agent 忙时排在当前回合之后；--steer 插入当前回合）",
+	Short: "向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if inOrb() {
-			if err := orbThreadSend(cmd.Context(), args[0], args[1], threadSendOpts.steer); err != nil {
+			if err := orbThreadSend(cmd.Context(), args[0], args[1], !threadSendOpts.queue); err != nil {
 				return err
 			}
 			fmt.Fprintln(os.Stderr, "已发送")
@@ -576,9 +576,9 @@ var threadSendCmd = &cobra.Command{
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), threadSendOpts.timeout)
 		defer cancel()
-		behavior := "followUp"
-		if threadSendOpts.steer {
-			behavior = "steer"
+		behavior := "steer"
+		if threadSendOpts.queue {
+			behavior = "followUp"
 		}
 		frame := map[string]any{"type": "prompt", "message": args[1], "streamingBehavior": behavior}
 		resp, err := wsCommand(ctx, c, args[0], frame)
@@ -859,7 +859,7 @@ func init() {
 	threadArchiveCmd.Flags().BoolVar(&threadArchiveOpts.json, "json", false, "以 JSON 输出线程")
 	threadShowCmd.Flags().BoolVar(&threadShowOpts.json, "json", false, "以 JSON 输出线程")
 	threadShowCmd.Flags().BoolVar(&threadShowOpts.entries, "entries", false, "按活动分支打印条目")
-	threadSendCmd.Flags().BoolVar(&threadSendOpts.steer, "steer", false, "插入当前回合（steer）")
+	threadSendCmd.Flags().BoolVar(&threadSendOpts.queue, "queue", false, "排在当前回合之后，不插入当前回合")
 	threadSendCmd.Flags().DurationVar(&threadSendOpts.timeout, "timeout", 5*time.Minute, "等待 agent 应答的时长（含唤醒 orb）")
 	threadRPCCmd.Flags().DurationVar(&threadRPCOpts.timeout, "timeout", 5*time.Minute, "等待 agent 应答的时长（含唤醒 orb）")
 	threadAbortCmd.Flags().DurationVar(&threadAbortOpts.timeout, "timeout", time.Minute, "等待 agent 应答的时长")

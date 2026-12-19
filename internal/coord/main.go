@@ -624,7 +624,8 @@ func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 		return
 	}
 	bm.markSending(g.rows, true)
-	msg, ack := threads.AutoMessage{Text: text}, s.inboxAck(bm, main.ID, g.rows, text)
+	// 主人要过的结果（线程、定时的回报）以 steer 插进主线正在跑的回合；主动投递要靠投递标签认出它开启的回合，仍排在回合之后
+	msg, ack := threads.AutoMessage{Text: text, Steer: !g.proactive}, s.inboxAck(bm, main.ID, g.rows, text)
 	var key string
 	if g.proactive {
 		// M55：主人没要求的一组带标签投递，投递关口据此把这一回合说的话算作主动；agent 拒收时撤掉登记
