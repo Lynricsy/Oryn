@@ -16019,7 +16019,7 @@ export interface components {
             lastMessageAt?: components["schemas"]["TimestampMs"];
             /** @description 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`） */
             lastPromptAt?: components["schemas"]["TimestampMs"];
-            /** @description 子线程（fork 产生）数量，侧边栏显示 `n/m` 用 */
+            /** @description 派出的子线程（`oryn thread new` / 助手派出，不含 fork——fork 在侧栏是独立线程）数量，侧边栏显示 `n/m` 用 */
             childCount?: number;
             /** @description 处于 `idle` 的子线程数量 */
             childDoneCount?: number;
@@ -16029,6 +16029,12 @@ export interface components {
              *     单行、至多 120 字符；只在内存中维护（不落库，控制面重启后为空），离开 `working` 即省略。变化时随 index.patch 推送
              */
             readonly activity?: string;
+            /**
+             * @description 线程里尚未结束的子 agent（含后台派发的），按首次出现的顺序，供侧栏挂在线程下显示。来自实时的
+             *     `subagent_lifecycle` / `subagent_progress` 帧：`started` 加入（复活再次 `started` 即重新出现），终态（completed /
+             *     failed / aborted）移出；agent 进程结束或丢帧时清空。只在内存中维护（不落库），没有时省略。变化时随 index.patch 推送
+             */
+            readonly subagents?: components["schemas"]["ThreadSubagent"][];
             /**
              * @description 该线程的 portal 地址模板：线程短码已代入、保留 `{port}`（如 `https://t-3f9a1c0b7e2d-p{port}.orb.example.com/`）。
              *     控制面未配置 `portal_domain` 时省略。
@@ -16092,6 +16098,23 @@ export interface components {
             sampledAt: components["schemas"]["TimestampMs"];
             /** @description 判断所依据的项目仓库读数时间（托管仓库为核对时刻，镜像为最近一次成功同步）；`unverified` 时省略 */
             checkedAt?: components["schemas"]["TimestampMs"];
+        };
+        ThreadSubagent: {
+            /** @description 子 agent 的 registry id（打开子会话转录用） */
+            id: string;
+            /** @description agent 类型（`task`、`scout` 等） */
+            agent: string;
+            /**
+             * @description `pending` 排队等待开跑；`running` 运行中
+             * @enum {string}
+             */
+            status: "pending" | "running";
+            /** @description 派发时的单行描述 */
+            description?: string;
+            /** @description 最新一步操作的意图（当前工具调用的意图，没有时取最近一次的），单行、至多 120 字符 */
+            intent?: string;
+            /** @description 嵌套派发时派出它的子 agent 的 id；根上省略 */
+            parentSubagentId?: string;
         };
         /**
          * @description `state=error` 的原因（均可 `POST threads/{id}/wake` 重试）：

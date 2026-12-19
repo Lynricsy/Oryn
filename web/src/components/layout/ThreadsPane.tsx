@@ -3,7 +3,9 @@
  * 72 小时未活动（一键归档）→ 稍后提醒 → 已归档。协调对话（Space 聊天、助手对话）不进任何线程分组（助手对话在「助手」分区）。
  * 「需要你」是置顶的跨项目分组：等待输入或出错的线程（含子线程，平铺）另在这里列一份，原分组里照常保留；空时不显示。
  * 线程行 = 状态图标 + 标题卡图标 + 标题 + 相对时间 / 子线程计数 / 未读点（标题前最多两个标记）；线程色是行左缘的一根细竖条，
- * 有标题卡图标时图标底色也取线程色。fork 出的子线程挂在父线程下，带 L 形引导线；子孙在等待输入或出错时，父线程的状态图标随之上卷。
+ * 有标题卡图标时图标底色也取线程色。线程下面先挂它尚未结束的子代理（头像带状态，下一行是最新一步的意图），再挂它派出的子线程
+ * （`oryn thread new` / 助手派出），都带 L 形引导线；子孙在等待输入或出错时，父线程的状态图标随之上卷。fork 出的线程与源线程
+ * 关联不强，按独立线程显示。
  * 带线程内定时的行标一个时钟。「每次新建线程」定时建出的线程在项目分组里按定时折叠成一行（防刷屏），点开才是各次运行。
  * 项目分组（含无项目）的线程超过 `PROJECT_VISIBLE_ROWS` 行时自动折叠，只留最近的几行，末尾一行展开其余。
  * 线程与项目分组按最后一次收到提示的先后排（`promptedAt`），不按最后活动：agent 每次工具调用都会推进最后活动，按它排会让行不停换位、点不中。
@@ -25,7 +27,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { NavLink, useMatch } from "react-router";
 import { useAttention } from "../../api/attention-queries";
-import type { Thread, ThreadState } from "../../api/client";
+import type { Schemas, Thread, ThreadState } from "../../api/client";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
@@ -48,6 +50,8 @@ const LazySpaceDialog = lazy(() =>
 	import("../space/SpaceDialog").then((m) => ({ default: m.SpaceDialog })),
 );
 
+import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
+import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
@@ -57,6 +61,7 @@ import {
 	closeOnCompact,
 	Group,
 	GroupIcon,
+	isPlainClick,
 	NAV_ROW,
 	PANE_SCROLL,
 	PaneLinks,
@@ -66,6 +71,8 @@ import {
 	useNow,
 	usePaneLink,
 } from "./pane-parts";
+
+type ThreadSubagent = Schemas["ThreadSubagent"];
 
 const INACTIVE_MS = 72 * 3600_000;
 
@@ -89,6 +96,11 @@ export function foldProjectRows<T extends { id: string }>(
 	return { shown, hidden: list.length - shown.length };
 }
 
+/** 挂在父线程下显示的上级：派出它的线程；fork 出的线程是独立的，没有。 */
+function treeParentOf(th: Thread | undefined): string | undefined {
+	return th?.forkedFromEntryId === undefined ? th?.parentThreadId : undefined;
+}
+
 /** 当前打开的线程 `openId` 沿父链向上，落在 `roots` 里的那个根行 id。`seen` 防数据成环。 */
 function activeRoot(
 	openId: string,
@@ -101,7 +113,7 @@ function activeRoot(
 	while (id && !seen.has(id)) {
 		if (rootIds.has(id)) return id;
 		seen.add(id);
-		id = byId[id]?.parentThreadId;
+		id = treeParentOf(byId[id]);
 	}
 	return undefined;
 }
@@ -213,10 +225,11 @@ export function groupThreads(
 	const roots: Thread[] = [];
 	for (const index of promptOrder(visible)) {
 		const t = visible[index] as Thread;
-		if (t.parentThreadId && ids.has(t.parentThreadId)) {
-			const list = children.get(t.parentThreadId) ?? [];
+		const parent = treeParentOf(t);
+		if (parent && ids.has(parent)) {
+			const list = children.get(parent) ?? [];
 			list.push(t);
-			children.set(t.parentThreadId, list);
+			children.set(parent, list);
 		} else roots.push(t);
 	}
 	const g: SidebarGroups = {
@@ -444,6 +457,17 @@ export const ThreadRow = memo(function ThreadRow({
 					/>
 				)}
 			</ThreadLink>
+			{thread.subagents?.map((sub, i, subs) => (
+				<TreeBranch
+					key={`sa:${sub.id}`}
+					left={`calc(${0.5 + depth}rem + 6px)`}
+					width="calc(1rem - 9px)"
+					last={i === subs.length - 1 && !kids?.length}
+					center
+				>
+					<SubagentRow threadId={thread.id} sub={sub} depth={depth + 1} />
+				</TreeBranch>
+			))}
 			{kids?.map((c, i, siblings) => (
 				<TreeBranch
 					key={c.id}
@@ -467,26 +491,102 @@ export const ThreadRow = memo(function ThreadRow({
 	return links ? branch : <PaneLinks>{branch}</PaneLinks>;
 });
 
+/** 子代理头像的尺寸；外圈状态环另占左右各 3px（`AgentStatusAvatar` 的 RING_PAD）。 */
+const SUBAGENT_AVATAR = 16;
+/** 名称与意图离头像外框的间距。 */
+const SUBAGENT_GAP = 10;
+
+/**
+ * 线程下的一个子代理：状态在头像上（同右栏），名称取派发时的描述（没有时取 id），下一行是最新一步的意图。名称与意图
+ * 作为一个整体和头像按同一条横向中轴对齐，引导线的拐角也落在这条中轴上（`TreeBranch` 的 `center`）。
+ * 点开跳到所属线程并打开该子代理的详情；已在该线程时直接打开；组合键与中键交给浏览器原生行为（新标签等），不改对话框。
+ * 链接的 textContent 只有名称：头像（含默认字形）叠在链接左侧、不在链接里且不接指针（点它即点链接），意图走 data 属性 + 伪元素。
+ */
+function SubagentRow({
+	threadId,
+	sub,
+	depth,
+}: {
+	threadId: string;
+	sub: ThreadSubagent;
+	depth: number;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { anchor, isActive } = usePaneLink(`/t/${threadId}`);
+	const state: AgentVisualState = sub.status;
+	const label = sub.description || sub.id;
+	const stateLabel = agentStateLabel(t, state) ?? sub.agent;
+	return (
+		<div className="relative" data-subagent={sub.id}>
+			<a
+				href={anchor.href}
+				onClick={(e) => {
+					if (!isPlainClick(e)) return;
+					const dialog = { kind: "subagent", id: sub.id } as const;
+					if (isActive) {
+						e.preventDefault();
+						closeOnCompact();
+						uiStore.getState().open(dialog);
+						return;
+					}
+					uiStore.getState().openOnEnter(threadId, dialog);
+					anchor.onClick(e);
+				}}
+				onPointerEnter={preloadThreadPage}
+				title={`${sub.agent} · ${sub.id} · ${stateLabel}`}
+				className="sb-row relative flex min-h-8 flex-col justify-center rounded-lg py-1 pr-2 text-muted text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+				// 左侧留给叠在上面的头像外框与间距
+				style={{
+					paddingLeft: `calc(${0.5 + depth}rem + ${SUBAGENT_AVATAR + 6 + SUBAGENT_GAP}px)`,
+				}}
+			>
+				<span className="block truncate leading-5">{label}</span>
+				{sub.intent && (
+					<span
+						aria-hidden
+						data-activity={sub.intent}
+						className="block truncate font-normal text-2xs text-faint leading-4 after:content-[attr(data-activity)]"
+					/>
+				)}
+			</a>
+			<span
+				className="-translate-y-1/2 pointer-events-none absolute top-1/2 z-[1] flex"
+				style={{ left: `${0.5 + depth}rem` }}
+			>
+				<AgentAvatar
+					agent={sub.agent}
+					state={state}
+					size={SUBAGENT_AVATAR}
+					title={stateLabel}
+				/>
+			</span>
+		</div>
+	);
+}
+
 /**
  * 树的一个分支：子行前的圆角拐线（从上一行图标下沿接到本行中线），不是最后一个时竖线继续往下接下一个分支。
- * `left` 是竖线的位置（父行图标的中线），`width` 是拐线横向伸到子行图标前的长度。
+ * `left` 是竖线的位置（父行图标的中线），`width` 是拐线横向伸到子行图标前的长度。拐角缺省落在首行（32px）中线上；
+ * `center` 时落在整行的垂直中线上（子代理行带意图时更高，头像与文字块按整行居中）。
  */
 export function TreeBranch({
 	left,
 	width,
 	last,
+	center = false,
 	children,
 }: {
 	left: string;
 	width: string;
 	last: boolean;
+	center?: boolean;
 	children: ReactNode;
 }): ReactNode {
 	return (
 		<div className="relative">
 			<span
 				aria-hidden
-				className="pointer-events-none absolute -top-2 z-[1] h-6 rounded-bl-[6px] border-border-strong border-b-[1.5px] border-l-[1.5px]"
+				className={`pointer-events-none absolute -top-2 z-[1] rounded-bl-[6px] border-border-strong border-b-[1.5px] border-l-[1.5px] ${center ? "bottom-1/2" : "h-6"}`}
 				style={{ left, width }}
 			/>
 			{!last && (

@@ -164,6 +164,8 @@ type Service struct {
 	blobBudget *byteBudget
 	// activity 是 working 线程的当前活动（最近一次工具调用的意图，见 activity.go）；只在内存中，不落库。
 	activity map[string]string
+	// subagents 是各线程尚未结束的子 agent（Thread.subagents，见 subagents.go）；只在内存中，不落库。
+	subagents map[string][]rosterEntry
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
 	agentFail map[string]string
 	// agentCrash 是回合被 agent 崩溃打断、没有自动续跑的线程的 Thread.error（agent_crashed）；只在内存中，与 Live.crashed 同生同灭。
@@ -253,6 +255,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		userTouch:   map[string]time.Time{},
 		blobs:       map[string]*blobFetch{},
 		activity:    map[string]string{},
+		subagents:   map[string][]rosterEntry{},
 		agentFail:   map[string]string{},
 		agentCrash:  map[string]*apigen.ThreadError{},
 		swapRunning: map[string]bool{},

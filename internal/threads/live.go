@@ -55,10 +55,18 @@ type subSlot struct {
 
 type subagentPayload struct {
 	ID               string `json:"id"`
+	Agent            string `json:"agent"`
+	Description      string `json:"description"`
+	Status           string `json:"status"` // lifecycle：started / completed / failed / aborted
 	ParentToolCallID string `json:"parentToolCallId"`
 	ParentSubagentID string `json:"parentSubagentId"`
 	Progress         struct {
-		ID string `json:"id"`
+		ID                string `json:"id"`
+		Agent             string `json:"agent"`
+		Description       string `json:"description"`
+		Status            string `json:"status"` // pending / running / completed / failed / aborted
+		LastIntent        string `json:"lastIntent"`
+		CurrentToolIntent string `json:"currentToolIntent"`
 	} `json:"progress"`
 }
 
@@ -84,6 +92,9 @@ type Live struct {
 	doneTools map[string]struct{}
 	doneOrder []string
 	subagents map[string]*subSlot // 子 agent id → 最新帧
+	// roster 是尚未结束的子 agent（侧栏的 Thread.subagents，见 subagents.go）。与 subagents 不同，父 task 调用的结果
+	// 入库时不清：后台派发的调用立即返回，子 agent 却还在跑；终态的 lifecycle 帧才移出。
+	roster    map[string]*rosterSlot
 	pendingUI map[string]uiSlot
 	displays  map[string]uiSlot // 方法 + key → 最新的 setStatus / setWidget 帧
 
@@ -149,6 +160,7 @@ func NewLive() *Live {
 		tools:     map[string]*toolSlot{},
 		doneTools: map[string]struct{}{},
 		subagents: map[string]*subSlot{},
+		roster:    map[string]*rosterSlot{},
 		pendingUI: map[string]uiSlot{},
 		displays:  map[string]uiSlot{},
 		ingested:  map[string]struct{}{},
@@ -302,6 +314,7 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 		if p.ParentSubagentID != "" {
 			s.parentID = p.ParentSubagentID
 		}
+		l.noteSubagent(id, h.Type == "subagent_lifecycle", p)
 	case "extension_ui_request":
 		switch {
 		case pendingMethods[h.Method] && h.ID != "":
@@ -540,6 +553,7 @@ func (l *Live) Reset() {
 	l.tools = map[string]*toolSlot{}
 	l.doneTools, l.doneOrder = map[string]struct{}{}, nil
 	l.subagents = map[string]*subSlot{}
+	l.roster = map[string]*rosterSlot{}
 	l.pendingUI = map[string]uiSlot{}
 	l.displays = map[string]uiSlot{}
 	l.PlanProposal = nil

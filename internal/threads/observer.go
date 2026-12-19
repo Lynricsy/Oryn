@@ -218,6 +218,9 @@ func (s *Service) resetLiveLocked(t *thread) {
 		ids = append(ids, PlanRequestID)
 	}
 	t.live.ProcessEnded()
+	if s.syncSubagentsLocked(t) {
+		s.publish(s.ctx, t.id)
+	}
 	for id := range t.gapUI {
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
@@ -241,6 +244,9 @@ func (s *Service) suspendLiveLocked(t *thread) {
 		ids = append(ids, PlanRequestID)
 	}
 	t.live.Reset()
+	if s.syncSubagentsLocked(t) {
+		s.publish(s.ctx, t.id)
+	}
 	s.reapplyHostUILocked(t)
 	for _, id := range ids {
 		if _, ok := t.hostUI[id]; ok {

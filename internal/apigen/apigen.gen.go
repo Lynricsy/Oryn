@@ -6221,6 +6221,24 @@ func (e ThreadState) Valid() bool {
 	}
 }
 
+// Defines values for ThreadSubagentStatus.
+const (
+	ThreadSubagentStatusPending ThreadSubagentStatus = "pending"
+	ThreadSubagentStatusRunning ThreadSubagentStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the ThreadSubagentStatus enum.
+func (e ThreadSubagentStatus) Valid() bool {
+	switch e {
+	case ThreadSubagentStatusPending:
+		return true
+	case ThreadSubagentStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadWorkStateState.
 const (
 	ThreadWorkStateStatePending    ThreadWorkStateState = "pending"
@@ -20669,7 +20687,7 @@ type Thread struct {
 	// BotID M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略
 	BotID *BotID `json:"botId,omitempty"`
 
-	// ChildCount 子线程（fork 产生）数量，侧边栏显示 `n/m` 用
+	// ChildCount 派出的子线程（`oryn thread new` / 助手派出，不含 fork——fork 在侧栏是独立线程）数量，侧边栏显示 `n/m` 用
 	ChildCount *int `json:"childCount,omitempty"`
 
 	// ChildDoneCount 处于 `idle` 的子线程数量
@@ -20774,11 +20792,16 @@ type Thread struct {
 	State ThreadState `json:"state"`
 
 	// StateChangedAt UTC 毫秒时间戳
-	StateChangedAt TimestampMs       `json:"stateChangedAt"`
-	ThinkingLevel  *string           `json:"thinkingLevel,omitempty"`
-	Title          string            `json:"title"`
-	TitleSource    ThreadTitleSource `json:"titleSource"`
-	Unread         bool              `json:"unread"`
+	StateChangedAt TimestampMs `json:"stateChangedAt"`
+
+	// Subagents 线程里尚未结束的子 agent（含后台派发的），按首次出现的顺序，供侧栏挂在线程下显示。来自实时的
+	// `subagent_lifecycle` / `subagent_progress` 帧：`started` 加入（复活再次 `started` 即重新出现），终态（completed /
+	// failed / aborted）移出；agent 进程结束或丢帧时清空。只在内存中维护（不落库），没有时省略。变化时随 index.patch 推送
+	Subagents     []ThreadSubagent  `json:"subagents,omitempty"`
+	ThinkingLevel *string           `json:"thinkingLevel,omitempty"`
+	Title         string            `json:"title"`
+	TitleSource   ThreadTitleSource `json:"titleSource"`
+	Unread        bool              `json:"unread"`
 
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
@@ -21157,6 +21180,30 @@ type ThreadSSHHosts struct {
 // `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 // `idle` 其它。
 type ThreadState string
+
+// ThreadSubagent defines model for ThreadSubagent.
+type ThreadSubagent struct {
+	// Agent agent 类型（`task`、`scout` 等）
+	Agent string `json:"agent"`
+
+	// Description 派发时的单行描述
+	Description *string `json:"description,omitempty"`
+
+	// ID 子 agent 的 registry id（打开子会话转录用）
+	ID string `json:"id"`
+
+	// Intent 最新一步操作的意图（当前工具调用的意图，没有时取最近一次的），单行、至多 120 字符
+	Intent *string `json:"intent,omitempty"`
+
+	// ParentSubagentID 嵌套派发时派出它的子 agent 的 id；根上省略
+	ParentSubagentID *string `json:"parentSubagentId,omitempty"`
+
+	// Status `pending` 排队等待开跑；`running` 运行中
+	Status ThreadSubagentStatus `json:"status"`
+}
+
+// ThreadSubagentStatus `pending` 排队等待开跑；`running` 运行中
+type ThreadSubagentStatus string
 
 // ThreadWorkState 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
 // 用项目的托管仓库或镜像（只看 refs/heads 与 refs/tags）判断，不依赖 orb 本地可能过期的 `origin/*`。
