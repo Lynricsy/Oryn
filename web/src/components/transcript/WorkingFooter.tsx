@@ -1,4 +1,4 @@
-/** 转录末尾的工作状态行：环境准备 / 启动 agent、agent 退出、工作中（含当前活动）。 */
+/** 转录末尾的工作状态行：环境准备 / 启动 agent、agent 退出、工作中（跃动的三点 + 当前活动）。 */
 import { type ReactNode, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { useThread } from "../../state/stores";
@@ -7,6 +7,7 @@ import { Callout } from "../ui/data";
 import { OrbBead } from "../ui/OrbBead";
 import { Spinner } from "../ui/primitives";
 import { AwaitingReplyContext } from "./context";
+import { TypingDots } from "./MessageView";
 
 export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
@@ -45,11 +46,11 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 			</div>
 		);
 	}
+	// 与回合开始时的占位同一种跃动三点（自带 role=status 与「工作中」的无障碍名）
 	if (running && !live && !awaiting) {
 		return (
-			<div className="flex min-w-0 items-center gap-2 py-3 text-muted text-sm">
-				<Spinner />
-				<span className="shrink-0">{t("thread.working")}</span>
+			<div className="flex min-w-0 items-center gap-2.5 py-3">
+				<TypingDots />
 				{state === "working" && activity && (
 					<span className="min-w-0 truncate text-faint text-xs">
 						{activity}
