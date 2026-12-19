@@ -118,8 +118,9 @@ func (f *fakeDockerEnv) write(t *testing.T, name, content string) {
 // runtimeInspect 是快照前读容器运行时与状态的命令。
 const runtimeInspect = "container inspect --format {{.HostConfig.Runtime}} {{.State.Status}} orb-x"
 
-// commitLine 是 orb-x → oryn-snap-1 的 commit：spawn 经 -e 下发的变量全部置空（S-P2-3）。
-const commitLine = "commit --change ENV ORYN_URL= --change ENV ORYN_ORB_ID= --change ENV ORYN_ORB_TOKEN= --change ENV ORYN_ORB_CA_PEM=" +
+// commitLine 是 orb-x → oryn-snap-1 的 commit：不冻结容器（--pause=false，运行中的 orb 拍快照不停顿），
+// spawn 经 -e 下发的变量全部置空（S-P2-3）。
+const commitLine = "commit --pause=false --change ENV ORYN_URL= --change ENV ORYN_ORB_ID= --change ENV ORYN_ORB_TOKEN= --change ENV ORYN_ORB_CA_PEM=" +
 	" --change ENV ORYN_NESTED_DOCKER= orb-x oryn-snap-1"
 
 // seccompArg 把日志里 seccomp 临时文件的路径换成固定占位符。

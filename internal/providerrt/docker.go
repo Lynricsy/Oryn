@@ -257,9 +257,15 @@ const SnapshotStopSeconds = "10"
 // SnapshotRestartTimeout 是 sysbox 容器快照后重新启动的时限；不受任务 ctx 取消影响（任务超时也要把容器拉起来）。
 const SnapshotRestartTimeout = 2 * time.Minute
 
-// commitArgs 是 `docker commit` 的 argv：逐个 --change 清空 snapshotClearEnv。
+// commitArgs 是 `docker commit` 的 argv：`--pause=false`，逐个 --change 清空 snapshotClearEnv。
+//
+// Docker 缺省在 commit 全程冻结容器（cgroup freezer）。计算 orb 可写层的差异要读遍整棵上层目录，大的 orb 实测要
+// 几十秒（生产 53 秒）：期间 orbd 回不了 yamux 心跳，link 超时断开，跑在 link 上的模型请求（egress 流）随之中断。
+// 所以不冻结：快照是运行中的 orb 的「活」副本，commit 期间正在写的文件在快照里可能是写到一半的（与复制一个正在使用的
+// 目录同理），换来源 orb 完全不停顿。只影响快照这一侧，源 orb 自身的数据不受影响。已暂停（冻结）或停机的容器本来就
+// 静止，与是否冻结无关；sysbox 容器停机后才 commit（见 commit），同样不受影响。
 func commitArgs(orbID, snapshotID string) []string {
-	args := []string{"commit"}
+	args := []string{"commit", "--pause=false"}
 	for _, k := range snapshotClearEnv {
 		args = append(args, "--change", "ENV "+k+"=")
 	}
