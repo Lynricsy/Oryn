@@ -2353,8 +2353,9 @@ main.pt-safe[data-safe-bleed] {
 	color: var(--text);
 }
 /*
- * 实况卡（components/transcript/LiveCard.tsx）：托盘里一行一个线程 / 定时，悬停的行浮起成瓷片；
- * 状态图标收进小圆章，状态文字是小胶囊（等你回答的用强调色）。
+ * 实况卡（components/transcript/LiveCard.tsx）：托盘里一行一个线程 / 定时。正在跑的线程浮起成瓷片，
+ * 其余的行平铺在托盘里、悬停时浮起；状态图标收进小圆章（结束的是实心淡墨章、出错的带红晕），
+ * 状态文字是小胶囊（等你回答的用强调色）。
  */
 .live-tray {
 	padding: 6px;
@@ -2362,11 +2363,16 @@ main.pt-safe[data-safe-bleed] {
 	background: var(--raised);
 	box-shadow: var(--porcelain-tray);
 }
+.live-tray > div {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
 .live-row {
 	display: flex;
 	width: 100%;
 	min-width: 0;
-	height: 36px;
+	height: 38px;
 	align-items: center;
 	gap: 9px;
 	padding: 0 8px;
@@ -2379,9 +2385,13 @@ main.pt-safe[data-safe-bleed] {
 		box-shadow 150ms var(--ease);
 }
 .live-row:hover,
-.live-row:focus-visible {
+.live-row:focus-visible,
+.live-row:is([data-state="working"], [data-state="provisioning"]) {
 	background: var(--panel);
 	box-shadow: var(--porcelain-float);
+}
+.live-row[data-state="idle"] {
+	color: var(--text-muted);
 }
 .live-st {
 	display: grid;
@@ -2394,6 +2404,18 @@ main.pt-safe[data-safe-bleed] {
 	background: var(--panel);
 	box-shadow: inset 0 0 0 1px var(--porcelain-edge);
 	color: var(--text-faint);
+}
+.live-row[data-state="working"] .live-st span {
+	color: var(--accent);
+}
+.live-row[data-state="idle"] .live-st {
+	background: var(--text-faint);
+	box-shadow: none;
+	color: var(--raised);
+}
+.live-row[data-state="error"] .live-st {
+	background: color-mix(in oklab, var(--bad) 12%, var(--panel));
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 25%, transparent);
 }
 .live-pill {
 	flex: none;

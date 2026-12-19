@@ -84,14 +84,25 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 											key={th.id}
 											to={`/t/${th.id}`}
 											data-live-thread={th.id}
+											data-state={th.state}
 											className={ROW}
 										>
 											<span className="live-st">
-												<ThreadStateIcon
-													state={th.state}
-													size={12}
-													error={th.error}
-												/>
+												{th.state === "idle" ? (
+													// 结束的线程：实心淡墨章上的反白粗对钩（状态文字在右侧胶囊里）
+													<Icon
+														name="check"
+														size={11}
+														weight="bold"
+														aria-hidden
+													/>
+												) : (
+													<ThreadStateIcon
+														state={th.state}
+														size={12}
+														error={th.error}
+													/>
+												)}
 											</span>
 											<span className="min-w-0 flex-1 truncate">
 												{parseTitleCard(th.title).text || t("thread.untitled")}
