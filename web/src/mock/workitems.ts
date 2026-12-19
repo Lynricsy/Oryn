@@ -14,6 +14,7 @@
  *   4 天没动静）、计划 2 条、已关闭 3 条；研究员在做 1 条（带外链与它派出的线程）、计划 1 条、完成 1 条。
  */
 import type { Schemas, Thread } from "../api/client";
+import { isNerdGlyph } from "../lib/title";
 import { ENV_THREADS, M9_IDS, M44_IDS, MAIN_THREAD } from "./fixtures";
 
 type Json = Record<string, unknown>;
@@ -597,6 +598,13 @@ export class MockWorkItems {
 		const title = str(b.title).trim();
 		if (!title || [...title].length > MAX_TITLE)
 			return error(400, "invalid_request", "title is required (≤ 200)");
+		const icon = str(b.icon).trim();
+		if ([...icon].length !== 1 || !isNerdGlyph(icon))
+			return error(
+				400,
+				"invalid_request",
+				"icon must be a single Nerd Font glyph",
+			);
 		const status = str(b.status) || "working";
 		if (status !== "planned" && status !== "working")
 			return error(400, "invalid_request", "status must be planned or working");
@@ -610,7 +618,7 @@ export class MockWorkItems {
 		const s = this.add({
 			botId,
 			title,
-			icon: str(b.icon).trim(),
+			icon,
 			description: str(b.description),
 			doneMeans: str(b.doneMeans),
 			status,

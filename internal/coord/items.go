@@ -517,7 +517,7 @@ func valueOf[T any](p *T) T {
 
 // CreateWorkItem 对应 `POST work-items`：主人新建事项（createdBy = owner），给所属 Bot 发通知。
 func (s *Service) CreateWorkItem(ctx context.Context, in apigen.WorkItemCreate) (apigen.WorkItem, error) {
-	it, err := s.items.Add(ctx, workitems.AddInput{BotID: in.BotID, Title: in.Title, Icon: valueOf(in.Icon), Description: valueOf(in.Description),
+	it, err := s.items.Add(ctx, workitems.AddInput{BotID: in.BotID, Title: in.Title, Icon: in.Icon, Description: valueOf(in.Description),
 		DoneMeans: valueOf(in.DoneMeans), Status: string(valueOf(in.Status)), Links: linkRefs(in.Links), Actor: ownerActor})
 	if err != nil {
 		return apigen.WorkItem{}, itemErr(err)

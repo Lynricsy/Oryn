@@ -221,7 +221,7 @@ func TestItemAutoTurnCards(t *testing.T) {
 	assert.Equal(t, workitems.ActorBot, ev.ActorKind)
 
 	// 主人建的事项：自动回合里 force 关闭要出卡，批准前不改、批准后以 Bot 的名义执行
-	_, err := ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Title: "owner item",
+	_, err := ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Icon: "\U000F0093", Title: "owner item",
 		Links: []apigen.WorkItemLinkRef{{Kind: "thread", Ref: "T-run"}}})
 	require.NoError(t, err)
 	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":2,"status":"done","force":true,"reason":"abandoned upstream"}`, false))
@@ -238,7 +238,7 @@ func TestItemAutoTurnCards(t *testing.T) {
 	assert.Equal(t, workitems.ActorBot, ev.ActorKind)
 
 	// 主人建的事项：自动回合里取消要出卡
-	_, err = ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Title: "owner item 2"})
+	_, err = ce.c.CreateWorkItem(ce.ctx, apigen.WorkItemCreate{BotID: "bot_primary", Icon: "\U000F0093", Title: "owner item 2"})
 	require.NoError(t, err)
 	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":3,"status":"canceled","reason":"not needed"}`, false))
 	assert.Equal(t, "awaiting_owner", m["status"])

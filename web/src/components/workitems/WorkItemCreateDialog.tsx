@@ -1,13 +1,17 @@
 /**
- * 主人新建事项（M49）：图标与标题（标题必填）、怎样算完成、说明、一开始的状态（计划中 / 在做）。建好后由调用方打开它的对话框；
- * Bot 会收到一条「你建了 #N」的自动消息（服务端发）。图标是引用 chip 与右栏行里事项的字形，Bot 建的事项由 Bot 指定。
+ * 主人新建事项（M49）：图标与标题（都必填）、怎样算完成、说明、一开始的状态（计划中 / 在做）。建好后由调用方打开它的对话框；
+ * Bot 会收到一条「你建了 #N」的自动消息（服务端发）。图标是引用 chip 与右栏行里事项的 Nerd Font 字形（服务端只收 Nerd 字形），
+ * 先预选一个通用的，可换不可清空；Bot 建的事项由 Bot 指定。
  */
 import { type FormEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCreateWorkItem, type WorkItem } from "../../api/workitem-queries";
 import { PROJECT_GLYPHS } from "../../lib/glyphs";
-import { type FeaturedGlyphs, GlyphPicker } from "../settings/GlyphPicker";
-import { Icon } from "../ui/icons";
+import {
+	type FeaturedGlyphs,
+	GlyphPicker,
+	type GlyphTab,
+} from "../settings/GlyphPicker";
 import {
 	Button,
 	Dialog,
@@ -21,8 +25,12 @@ import {
 /** 标题上限（同服务端）。 */
 export const TITLE_LIMIT = 200;
 
-/** 图标的「常用」精选：同项目图标（开发相关的 Nerd 字形）。 */
+/** 图标的「常用」精选：同项目图标（开发相关的 Nerd 字形）；只有 Nerd 一页。 */
 const ITEM_FEATURED: FeaturedGlyphs = { icons: PROJECT_GLYPHS, emoji: [] };
+const ITEM_TABS: readonly GlyphTab[] = ["icons"];
+
+/** 预选的图标：nf-md-target（与没有图标时的通用事项图标同形）。 */
+export const DEFAULT_ITEM_ICON = "\u{F04FE}";
 
 export function WorkItemCreateDialog({
 	botId,
@@ -36,7 +44,7 @@ export function WorkItemCreateDialog({
 	const { t } = useTranslation();
 	const create = useCreateWorkItem();
 	const [title, setTitle] = useState("");
-	const [icon, setIcon] = useState<string>();
+	const [icon, setIcon] = useState(DEFAULT_ITEM_ICON);
 	const [doneMeans, setDoneMeans] = useState("");
 	const [description, setDescription] = useState("");
 	const [status, setStatus] = useState<"planned" | "working">("working");
@@ -48,7 +56,7 @@ export function WorkItemCreateDialog({
 			{
 				botId,
 				title: title.trim(),
-				...(icon ? { icon } : {}),
+				icon,
 				...(doneMeans.trim() ? { doneMeans: doneMeans.trim() } : {}),
 				...(description.trim() ? { description: description.trim() } : {}),
 				status,
@@ -81,17 +89,12 @@ export function WorkItemCreateDialog({
 						<GlyphPicker
 							value={icon}
 							featured={ITEM_FEATURED}
+							tabs={ITEM_TABS}
 							label={t("workItems.field.icon")}
-							removeLabel={t("workItems.create.iconNone")}
-							onRemove={() => setIcon(undefined)}
 							onPick={setIcon}
 							triggerClassName="grid h-9 w-9 place-items-center rounded-md border border-border text-base transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover"
 						>
-							{icon ? (
-								<span data-work-item-icon={icon}>{icon}</span>
-							) : (
-								<Icon name="target" size={16} className="text-faint" />
-							)}
+							<span data-work-item-icon={icon}>{icon}</span>
 						</GlyphPicker>
 						<TextInput
 							autoFocus

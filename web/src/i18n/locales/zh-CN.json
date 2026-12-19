@@ -415,7 +415,6 @@
 			"title": "新建事项",
 			"submit": "新建",
 			"titlePlaceholder": "要交付的一件事，如「发布 v2.3」",
-			"iconNone": "不设图标",
 			"doneMeansHint": "Bot 关闭前会对照它检查"
 		},
 		"field": {

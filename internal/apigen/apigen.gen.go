@@ -21494,7 +21494,7 @@ type WorkItem struct {
 	// DoneMeans 怎样算完成
 	DoneMeans string `json:"doneMeans"`
 
-	// Icon 建事项时指定的单个字形（Nerd Font 或 emoji）；空串 = 没有（较早的事项）
+	// Icon 建事项时指定的单个 Nerd Font 字形；空串 = 没有（加图标之前建的事项）
 	Icon string `json:"icon"`
 
 	// ID `wit_<ULID>`
@@ -21542,8 +21542,8 @@ type WorkItemCreate struct {
 	Description *string `json:"description,omitempty"`
 	DoneMeans   *string `json:"doneMeans,omitempty"`
 
-	// Icon 单个字形（Nerd Font 或 emoji）；不给 = 不设
-	Icon   *string               `json:"icon,omitempty"`
+	// Icon 单个 Nerd Font 字形（必填）
+	Icon   string                `json:"icon"`
 	Links  []WorkItemLinkRef     `json:"links,omitempty"`
 	Status *WorkItemCreateStatus `json:"status,omitempty"`
 	Title  string                `json:"title"`

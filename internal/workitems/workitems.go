@@ -280,7 +280,7 @@ type AddInput struct {
 	DoneMeans   string
 	// Status 是 planned 或 working（缺省 working）。
 	Status string
-	// Icon 是单个字形（Nerd Font 或 emoji）；空串 = 不设。
+	// Icon 是单个 Nerd Font 字形（必填）。
 	Icon  string
 	Links []Link
 	Actor Actor
@@ -309,8 +309,8 @@ func (s *Service) Add(ctx context.Context, in AddInput) (db.WorkItem, error) {
 		return db.WorkItem{}, errf(CodeInvalid, "a new item starts as planned or working")
 	}
 	icon := strings.TrimSpace(in.Icon)
-	if icon != "" && !glyph.Single(icon, glyph.MaxIconBytes) {
-		return db.WorkItem{}, errf(CodeInvalid, "icon must be a single glyph")
+	if !glyph.Single(icon, glyph.MaxIconBytes) || !glyph.IsNerd(icon) {
+		return db.WorkItem{}, errf(CodeInvalid, "icon must be a single Nerd Font glyph")
 	}
 	links, err := cleanLinks(in.Links)
 	if err != nil {

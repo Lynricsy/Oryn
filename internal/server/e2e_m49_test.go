@@ -413,7 +413,7 @@ func (e *m49Env) stepPatrolPrimary(t *testing.T) {
 	assert.False(t, p.Default)
 
 	var it apigen.WorkItem
-	e.rest("POST", "/api/v1/work-items", map[string]any{"botId": m49Primary, "title": "m49 主 Bot 的老事项", "status": "working"}, &it, 201)
+	e.rest("POST", "/api/v1/work-items", map[string]any{"botId": m49Primary, "title": "m49 主 Bot 的老事项", "status": "working", "icon": "\U000F0093"}, &it, 201)
 	assert.Equal(t, apigen.WorkItemCreatedBy("owner"), it.CreatedBy)
 	_, err := e.srv.Store.DB.ExecContext(ctx, `UPDATE work_items SET last_activity_at = ? WHERE id = ?`,
 		time.Now().Add(-4*24*time.Hour).UnixMilli(), it.ID)
