@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -279,8 +280,10 @@ type AddInput struct {
 	DoneMeans   string
 	// Status 是 planned 或 working（缺省 working）。
 	Status string
-	Links  []Link
-	Actor  Actor
+	// Icon 是单个字形（Nerd Font 或 emoji）；空串 = 不设。
+	Icon  string
+	Links []Link
+	Actor Actor
 }
 
 // Add 新建一个事项：取号、写 made 事件与初始链接。
@@ -304,6 +307,10 @@ func (s *Service) Add(ctx context.Context, in AddInput) (db.WorkItem, error) {
 	case StatusPlanned, StatusWorking:
 	default:
 		return db.WorkItem{}, errf(CodeInvalid, "a new item starts as planned or working")
+	}
+	icon := strings.TrimSpace(in.Icon)
+	if icon != "" && !glyph.Single(icon, glyph.MaxIconBytes) {
+		return db.WorkItem{}, errf(CodeInvalid, "icon must be a single glyph")
 	}
 	links, err := cleanLinks(in.Links)
 	if err != nil {
@@ -345,6 +352,7 @@ func (s *Service) Add(ctx context.Context, in AddInput) (db.WorkItem, error) {
 		if err := q.InsertWorkItem(ctx, db.InsertWorkItemParams{
 			ID: id, Number: n, BotID: in.BotID, Title: title, Description: desc, DoneMeans: done, Status: status,
 			CreatedBy: createdBy, OriginThreadID: optString(in.Actor.ThreadID), CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+			Icon: icon,
 		}); err != nil {
 			return err
 		}

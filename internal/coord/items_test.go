@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
@@ -65,12 +66,22 @@ func (e *env) itemMail(action int64) string {
 func TestItemTools(t *testing.T) {
 	e := newEnv(t, true)
 	a := e.assistant()
-	m := resultMap(t, e.call(a, ToolItemAdd, `{"title":"Fix login","doneMeans":"PR merged and deployed"}`, true))
+	// 图标未知 → invalid，不取号
+	r := e.call(a, ToolItemAdd, `{"icon":"nf-md-zzqx","title":"Fix login"}`, true)
+	assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
+	// 图标写错类按最接近的解析，返回规范名；事项存的是字形
+	m := resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-spinner","title":"Fix login","doneMeans":"PR merged and deployed"}`, true))
 	assert.EqualValues(t, 1, m["number"])
+	assert.Equal(t, "nf-fa-spinner", m["icon"])
 	assert.Equal(t, "/items/1", m["url"])
-	assert.Equal(t, "[#1 Fix login](/items/1)", m["markdown"])
+	assert.Equal(t, "[#1 Fix login](oryn://item/1)", m["markdown"])
+	view, err := e.c.GetWorkItem(context.Background(), "1")
+	require.NoError(t, err)
+	wantIcon, _, _ := glyph.NerdByName("nf-fa-spinner")
+	assert.Equal(t, wantIcon, view.Icon)
 
-	r := e.call(a, ToolItemList, `{}`, true)
+	r = e.call(a, ToolItemList, `{}`, true)
+
 	require.False(t, r.IsError, r.Text)
 	assert.True(t, strings.HasPrefix(r.Text, "<untrusted-thread-content>"), "标题可能引用外部文字")
 	assert.Contains(t, r.Text, "Fix login")
@@ -131,7 +142,7 @@ func TestItemCloseGuard(t *testing.T) {
 	require.NoError(t, err)
 
 	add := func(links string) int64 {
-		m := resultMap(t, e.call(a, ToolItemAdd, `{"title":"x","links":`+links+`}`, true))
+		m := resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"x","links":`+links+`}`, true))
 		return int64(m["number"].(float64))
 	}
 	closeIt := func(n int64, extra string) threads.HostToolResult {
@@ -154,9 +165,9 @@ func TestItemCloseGuard(t *testing.T) {
 		m := resultMap(t, closeIt(n, `,"force":true,"reason":"done by hand"`))
 		assert.Equal(t, "done", m["status"])
 	}
-	r := e.call(a, ToolItemAdd, `{"title":"x","links":[{"kind":"thread","ref":"T-missing"}]}`, true)
+	r := e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"x","links":[{"kind":"thread","ref":"T-missing"}]}`, true)
 	assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), "不存在的线程不能链接："+r.Text)
-	m := resultMap(t, e.call(a, ToolItemAdd, `{"title":"merged","links":[{"kind":"pr","ref":"ACME/web#7"}]}`, true))
+	m := resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"merged","links":[{"kind":"pr","ref":"ACME/web#7"}]}`, true))
 	n := int64(m["number"].(float64))
 	assert.Equal(t, "done", resultMap(t, closeIt(n, ""))["status"], "已合并的 PR 不拦（仓库名不分大小写）")
 
@@ -179,7 +190,7 @@ func TestItemGuardLinkRace(t *testing.T) {
 	e := newEnv(t, true)
 	a := e.assistant()
 	e.workThread("T-late", threads.StateWorking)
-	resultMap(t, e.call(a, ToolItemAdd, `{"title":"x"}`, true))
+	resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"x"}`, true))
 	it, err := e.c.items.Get(e.ctx, "1")
 	require.NoError(t, err)
 	// 模拟「守卫看过空的链接集合之后、写入之前」另一个写入挂上了在跑的线程
@@ -199,7 +210,7 @@ func TestItemAutoTurnCards(t *testing.T) {
 	ce := newConfirmEnv(t)
 	asst := ce.assistant()
 	ce.workThread("T-run", threads.StateWorking)
-	resultMap(t, ce.call(asst, ToolItemAdd, `{"title":"bot item","links":[{"kind":"thread","ref":"T-run"}]}`, false))
+	resultMap(t, ce.call(asst, ToolItemAdd, `{"icon":"nf-md-bug","title":"bot item","links":[{"kind":"thread","ref":"T-run"}]}`, false))
 	m := resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":1,"comment":"progress"}`, false))
 	assert.EqualValues(t, 2, m["version"], "普通写入在自动回合直接生效")
 
@@ -235,7 +246,7 @@ func TestItemAutoTurnCards(t *testing.T) {
 	assert.Equal(t, "canceled", m["status"], "主人回合直接生效")
 
 	// 主人取消的事项：自动回合里重开要出卡
-	resultMap(t, ce.call(asst, ToolItemAdd, `{"title":"fourth"}`, true))
+	resultMap(t, ce.call(asst, ToolItemAdd, `{"icon":"nf-md-bug","title":"fourth"}`, true))
 	_, err = ce.c.UpdateWorkItem(ce.ctx, "4", apigen.WorkItemPatch{ExpectedVersion: 1, Status: new(apigen.WorkItemStatusCanceled), Reason: new("drop it")})
 	require.NoError(t, err)
 	m = resultMap(t, ce.call(asst, ToolItemUpdate, `{"number":4,"status":"working"}`, false))
@@ -249,7 +260,7 @@ func TestItemAutoTurnCards(t *testing.T) {
 func TestItemOwnerMailRedelivered(t *testing.T) {
 	e := newEnv(t, true)
 	a := e.assistant()
-	resultMap(t, e.call(a, ToolItemAdd, `{"title":"Ship it"}`, true))
+	resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"Ship it"}`, true))
 	sink := &itemMailSink{fail: 1}
 	e.c.autoDeliver = sink.deliver
 	it, err := e.c.items.Get(e.ctx, "1")
@@ -303,7 +314,7 @@ func TestItemOwnerMailRedelivered(t *testing.T) {
 func TestItemCreateThreadAndReport(t *testing.T) {
 	e := newEnv(t, true)
 	a := e.assistant()
-	resultMap(t, e.call(a, ToolItemAdd, `{"title":"Ship it"}`, true))
+	resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"Ship it"}`, true))
 	m := resultMap(t, e.call(a, ToolCreateThread, `{"prompt":"do the work","item":1}`, true))
 	assert.EqualValues(t, 1, m["item"])
 	tid := m["threadId"].(string)
@@ -338,12 +349,12 @@ func TestItemRestrictedTellAndBrief(t *testing.T) {
 		return e.c.HostToolCall(e.ctx, threads.HostToolCall{ThreadID: main.ID, Kind: threads.KindAssistant, ToolCallID: name + variant + args,
 			Name: name, Args: json.RawMessage(args), OwnerTurn: true, Variant: variant})
 	}
-	r := call(ToolItemAdd, `{"title":"x"}`, research.VariantMainRestricted)
+	r := call(ToolItemAdd, `{"icon":"nf-md-bug","title":"x"}`, research.VariantMainRestricted)
 	assert.True(t, strings.HasPrefix(r.Text, CodeNotAvailable+":"), r.Text)
 	assert.False(t, call(ToolItemList, `{}`, research.VariantMainRestricted).IsError)
 
-	resultMap(t, call(ToolItemAdd, `{"title":"Ship the release","doneMeans":"tag pushed"}`, ""))
-	resultMap(t, call(ToolItemAdd, `{"title":"Later","status":"planned"}`, ""))
+	resultMap(t, call(ToolItemAdd, `{"icon":"nf-md-bug","title":"Ship the release","doneMeans":"tag pushed"}`, ""))
+	resultMap(t, call(ToolItemAdd, `{"icon":"nf-md-bug","title":"Later","status":"planned"}`, ""))
 	resultMap(t, call(ToolItemUpdate, `{"number":1,"status":"waiting","note":"CI on the tag"}`, ""))
 	brief := e.c.itemsBrief(e.ctx, "bot_primary")
 	assert.Contains(t, brief, "### 在做的事项")

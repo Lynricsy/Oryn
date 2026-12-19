@@ -180,13 +180,13 @@ func TestSetScheduleLinksItem(t *testing.T) {
 	e := newEnv(t, true)
 	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
-	resultMap(t, e.call(main, ToolItemAdd, `{"title":"盯显卡补货"}`, true))
+	resultMap(t, e.call(main, ToolItemAdd, `{"icon":"nf-md-bug","title":"盯显卡补货"}`, true))
 	sc := resultMap(t, e.call(main, ToolSetSchedule, `{"action":"set","name":"盯守","kind":"every","every":"3h","prompt":"看库存","item":1}`, true))["schedule"].(map[string]any)
 	var n int
 	require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM work_item_links WHERE kind = 'schedule' AND ref = ?`, sc["id"]).Scan(&n))
 	assert.Equal(t, 1, n)
 
-	resultMap(t, e.call(main, ToolItemAdd, `{"title":"已办完"}`, true))
+	resultMap(t, e.call(main, ToolItemAdd, `{"icon":"nf-md-bug","title":"已办完"}`, true))
 	resultMap(t, e.call(main, ToolItemUpdate, `{"number":2,"status":"canceled","reason":"不需要了"}`, true))
 	r := e.call(main, ToolSetSchedule, `{"action":"set","name":"晚了","kind":"every","every":"3h","prompt":"p","item":2}`, true)
 	require.True(t, r.IsError, r.Text)

@@ -53,7 +53,7 @@ func (q *Queries) DeleteWorkItemLink(ctx context.Context, arg DeleteWorkItemLink
 }
 
 const getWorkItem = `-- name: GetWorkItem :one
-SELECT id, number, bot_id, title, description, done_means, status, wait_note, close_note, version, last_event_id, others_last_event_id, created_by, origin_thread_id, created_at, updated_at, last_activity_at, closed_at FROM work_items WHERE id = ?1
+SELECT id, number, bot_id, title, description, done_means, status, wait_note, close_note, version, last_event_id, others_last_event_id, created_by, origin_thread_id, created_at, updated_at, last_activity_at, closed_at, icon FROM work_items WHERE id = ?1
 `
 
 func (q *Queries) GetWorkItem(ctx context.Context, id string) (WorkItem, error) {
@@ -78,12 +78,13 @@ func (q *Queries) GetWorkItem(ctx context.Context, id string) (WorkItem, error) 
 		&i.UpdatedAt,
 		&i.LastActivityAt,
 		&i.ClosedAt,
+		&i.Icon,
 	)
 	return i, err
 }
 
 const getWorkItemByNumber = `-- name: GetWorkItemByNumber :one
-SELECT id, number, bot_id, title, description, done_means, status, wait_note, close_note, version, last_event_id, others_last_event_id, created_by, origin_thread_id, created_at, updated_at, last_activity_at, closed_at FROM work_items WHERE number = ?1
+SELECT id, number, bot_id, title, description, done_means, status, wait_note, close_note, version, last_event_id, others_last_event_id, created_by, origin_thread_id, created_at, updated_at, last_activity_at, closed_at, icon FROM work_items WHERE number = ?1
 `
 
 func (q *Queries) GetWorkItemByNumber(ctx context.Context, number int64) (WorkItem, error) {
@@ -108,15 +109,16 @@ func (q *Queries) GetWorkItemByNumber(ctx context.Context, number int64) (WorkIt
 		&i.UpdatedAt,
 		&i.LastActivityAt,
 		&i.ClosedAt,
+		&i.Icon,
 	)
 	return i, err
 }
 
 const insertWorkItem = `-- name: InsertWorkItem :exec
 INSERT INTO work_items (id, number, bot_id, title, description, done_means, status, wait_note, version, created_by,
-    origin_thread_id, created_at, updated_at, last_activity_at)
+    origin_thread_id, created_at, updated_at, last_activity_at, icon)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9,
-    ?10, ?11, ?12, ?13)
+    ?10, ?11, ?12, ?13, ?14)
 `
 
 type InsertWorkItemParams struct {
@@ -133,6 +135,7 @@ type InsertWorkItemParams struct {
 	CreatedAt      int64   `json:"createdAt"`
 	UpdatedAt      int64   `json:"updatedAt"`
 	LastActivityAt int64   `json:"lastActivityAt"`
+	Icon           string  `json:"icon"`
 }
 
 func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) error {
@@ -150,6 +153,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.LastActivityAt,
+		arg.Icon,
 	)
 	return err
 }
@@ -482,7 +486,7 @@ func (q *Queries) ListWorkItemThreadPulls(ctx context.Context, threadID string) 
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, number, bot_id, title, description, done_means, status, wait_note, close_note, version, last_event_id, others_last_event_id, created_by, origin_thread_id, created_at, updated_at, last_activity_at, closed_at FROM work_items
+SELECT id, number, bot_id, title, description, done_means, status, wait_note, close_note, version, last_event_id, others_last_event_id, created_by, origin_thread_id, created_at, updated_at, last_activity_at, closed_at, icon FROM work_items
 WHERE (CAST(?1 AS TEXT) = '' OR bot_id = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) = 'all'
     OR (CAST(?2 AS TEXT) = 'open' AND status IN ('planned', 'working', 'waiting'))
@@ -533,6 +537,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 			&i.UpdatedAt,
 			&i.LastActivityAt,
 			&i.ClosedAt,
+			&i.Icon,
 		); err != nil {
 			return nil, err
 		}
@@ -548,7 +553,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 }
 
 const listWorkItemsByLink = `-- name: ListWorkItemsByLink :many
-SELECT w.id, w.number, w.bot_id, w.title, w.description, w.done_means, w.status, w.wait_note, w.close_note, w.version, w.last_event_id, w.others_last_event_id, w.created_by, w.origin_thread_id, w.created_at, w.updated_at, w.last_activity_at, w.closed_at FROM work_items w JOIN work_item_links l ON l.item_id = w.id
+SELECT w.id, w.number, w.bot_id, w.title, w.description, w.done_means, w.status, w.wait_note, w.close_note, w.version, w.last_event_id, w.others_last_event_id, w.created_by, w.origin_thread_id, w.created_at, w.updated_at, w.last_activity_at, w.closed_at, w.icon FROM work_items w JOIN work_item_links l ON l.item_id = w.id
 WHERE l.kind = ?1 AND l.ref = ?2
 ORDER BY w.number
 `
@@ -587,6 +592,7 @@ func (q *Queries) ListWorkItemsByLink(ctx context.Context, arg ListWorkItemsByLi
 			&i.UpdatedAt,
 			&i.LastActivityAt,
 			&i.ClosedAt,
+			&i.Icon,
 		); err != nil {
 			return nil, err
 		}

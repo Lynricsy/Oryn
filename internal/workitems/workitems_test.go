@@ -84,6 +84,13 @@ func TestWorkItemNumbersNeverReused(t *testing.T) {
 	_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Links: []Link{{Kind: LinkThread, Ref: "T-missing"}}, Actor: primaryBot})
 	assert.Equal(t, CodeInvalid, code(err))
 	assert.Equal(t, int64(4), e.add(t, "d").Number)
+	// 图标：单个字形存下，两个字形拒绝
+	_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: "\U000F0093\U000F0093", Actor: primaryBot})
+	assert.Equal(t, CodeInvalid, code(err))
+	iconed, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: " \U000F0093 ", Actor: primaryBot})
+	require.NoError(t, err)
+	assert.Equal(t, "\U000F0093", iconed.Icon)
+	assert.Equal(t, "", c.Icon, "不给图标时为空串")
 
 	got, err := e.s.Get(e.ctx, "#3")
 	require.NoError(t, err)

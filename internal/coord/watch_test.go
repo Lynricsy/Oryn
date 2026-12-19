@@ -53,8 +53,8 @@ func TestTellOwnerWatch(t *testing.T) {
 		m := resultMap(t, d.call(d.main, ToolSetSchedule, `{"action":"set","kind":"every","every":"3h","prompt":"看库存",`+args+`}`, true))
 		return m["schedule"].(map[string]any)["id"].(string)
 	}
-	resultMap(t, d.call(d.main, ToolItemAdd, `{"title":"盯显卡"}`, true))
-	resultMap(t, d.call(d.main, ToolItemAdd, `{"title":"旧事"}`, true))
+	resultMap(t, d.call(d.main, ToolItemAdd, `{"icon":"nf-md-bug","title":"盯显卡"}`, true))
+	resultMap(t, d.call(d.main, ToolItemAdd, `{"icon":"nf-md-bug","title":"旧事"}`, true))
 	unlinked := sched(`"name":"没挂事项"`)
 	paused := sched(`"name":"暂停的","item":1`)
 	_, err := d.c.sched.SetEnabled(d.ctx, paused, false)

@@ -169,7 +169,7 @@ func (e *m49Env) stepItems(t *testing.T) {
 
 	// Bot 加载 items 组并加一个事项（主人回合）
 	e.prompt(e.mainB, m47HostLine("load_tools", map[string]any{"groups": []string{"items"}})+"\n"+
-		m47HostLine("item_add", map[string]any{"title": "m49 修好登录页", "doneMeans": "登录页的回归测试全部通过"}))
+		m47HostLine("item_add", map[string]any{"icon": "nf-md-bug", "title": "m49 修好登录页", "doneMeans": "登录页的回归测试全部通过"}))
 	reply := e.m48.hostReply(t, e.mainB, "host:load_tools:")
 	require.True(t, strings.HasPrefix(reply, "host:load_tools:ok:"), reply)
 	_, add, ok := strings.Cut(reply, "\nhost:item_add:")
@@ -279,7 +279,7 @@ func (e *m49Env) stepItems(t *testing.T) {
 
 	// 自动回合里普通评论与 force 关闭 Bot 自己建的事项都直接生效（主人建的事项 force 关闭出卡，见 coord 的 TestItemAutoTurnCards）
 	e.prompt(e.mainB, m47HostLine("item_add", map[string]any{
-		"title": "m49 发布 2.0", "doneMeans": "2.0 的 PR 合并并发布", "links": []map[string]any{{"kind": "pr", "ref": "m49/other#3"}},
+		"icon": "nf-md-rocket", "title": "m49 发布 2.0", "doneMeans": "2.0 的 PR 合并并发布", "links": []map[string]any{{"kind": "pr", "ref": "m49/other#3"}},
 	}))
 	reply = e.m48.hostReply(t, e.mainB, "host:item_add:")
 	require.True(t, strings.HasPrefix(reply, "host:item_add:ok:"), reply)
