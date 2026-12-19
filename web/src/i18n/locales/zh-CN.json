@@ -295,6 +295,9 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次"
 	},
+	"botBranch": {
+		"backToMain": "回到 {{name}} 的主线"
+	},
 	"botHero": {
 		"menu": "{{name}} 的菜单",
 		"working": "正在工作",
