@@ -10,12 +10,12 @@ import { dayStart } from "../../lib/attention";
 import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
-import { formatDateTime } from "../../lib/format";
+import { formatClock, formatDateTime } from "../../lib/format";
 import { normalizeQuote } from "../../lib/quote";
 import { patchComposerDraft } from "../../state/composer-drafts";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
-import { dayLabel, timelineClock } from "../assistant/timeline";
+import { dayLabel } from "../assistant/timeline";
 import { Icon } from "../ui/icons";
 import { describeError, Menu, type MenuItem } from "../ui/primitives";
 import type { BubbleCard, BubbleFailed, BubbleSay } from "./bubble-rows";
@@ -136,7 +136,7 @@ export function BotBubble({ row }: { row: BubbleSay }): ReactNode {
 					title={formatDateTime(row.at)}
 					className="shrink-0 text-2xs text-faint tabular-nums opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100"
 				>
-					{timelineClock(row.at, i18n.language)}
+					{formatClock(row.at, i18n.language)}
 				</span>
 			)}
 			{!row.live && (
@@ -186,11 +186,13 @@ export function TimeRow({ at }: { at: number }): ReactNode {
 		<div
 			role="separator"
 			data-testid="time-row"
-			className="flex justify-center font-medium text-2xs text-faint tracking-wide tabular-nums"
+			className="flex justify-center tabular-nums"
 		>
-			{day === today
-				? timelineClock(at, lang)
-				: `${dayLabel(day, today, lang)} ${timelineClock(at, lang)}`}
+			<span className="time-pill">
+				{day === today
+					? formatClock(at, lang)
+					: `${dayLabel(day, today, lang)} ${formatClock(at, lang)}`}
+			</span>
 		</div>
 	);
 }
@@ -204,14 +206,14 @@ export function FailedRow({ row }: { row: BubbleFailed }): ReactNode {
 			<span
 				data-testid="failed-row"
 				title={row.text || undefined}
-				className="inline-flex items-center gap-1.5 rounded-full bg-inset px-2.5 py-1 text-err text-xs"
+				className="failed-pill inline-flex items-center gap-1.5 rounded-full py-1 pr-1 pl-2.5 text-err text-xs"
 			>
 				<Icon name="alert" size={12} aria-hidden />
 				{t("mainline.failed")}
 				{!ctx.readOnly && (
 					<button
 						type="button"
-						className="ml-1 text-muted underline-offset-2 hover:text-fg hover:underline"
+						className="ml-1 transition-colors duration-150 hover:bg-hover"
 						onClick={() =>
 							void revealInProcess(ctx.threadId, {
 								entryId: row.entryId ?? "",

@@ -12,6 +12,7 @@ import {
 	useMainTurnTitles,
 	useTurnTitleBackfill,
 } from "../../api/turn-titles-queries";
+import { formatClock } from "../../lib/format";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex, useThread } from "../../state/stores";
 import type { Notice } from "../../state/thread-reducer";
@@ -30,7 +31,6 @@ import {
 	groupTimeline,
 	TIMELINE_ICON,
 	type TimelineEntry,
-	timelineClock,
 	timelineResult,
 	timelineTitle,
 	timelineTone,
@@ -109,7 +109,7 @@ function Entry({
 				<SideText
 					title={timelineTitle(entry, t, i18n.language, names)}
 					sub={result.text}
-					when={timelineClock(entry.at, i18n.language)}
+					when={formatClock(entry.at, i18n.language)}
 					clamp
 				/>
 			</button>

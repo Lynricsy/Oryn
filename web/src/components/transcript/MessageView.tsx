@@ -38,7 +38,9 @@ import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import { joinPath } from "../../lib/file-source";
 import {
 	formatBytes,
+	formatClock,
 	formatCost,
+	formatDateTime,
 	formatDuration,
 	formatTokens,
 } from "../../lib/format";
@@ -117,21 +119,25 @@ const USER_BUBBLE_TINT = "bubble-owner";
 /**
  * 用户气泡一行：气泡靠右；`avatar` 为真（用户回合起点）时在右侧头像列放用户头像，
  * 与助手回合顶部的头像同尺寸（28px）——外层须用 `pr-10` 让出这一列（头像与气泡间 12px）。头像只作装饰（aria-hidden）。
- * 这一行只含气泡本身（徽标、消息菜单都在行外），头像贴底即与气泡底边对齐，正对右下角的小圆角。
+ * 这一行只含气泡本身与 `aside`（徽标在行外），头像贴底即与气泡底边对齐，正对右下角的小圆角。
+ * `aside`：主线气泡模式下放在气泡左侧的悬停时刻与「⋯」，与 Bot 气泡右侧的对称，不另占一行。
  */
 export function UserBubble({
 	avatar,
 	dim,
+	aside,
 	children,
 }: {
 	avatar: boolean;
 	dim: boolean;
+	aside?: ReactNode;
 	children: ReactNode;
 }): ReactNode {
 	// 主线气泡模式：消息流里不放头像，主人气泡用强调色淡底
 	const bubbles = useContext(BubbleModeContext);
 	return (
-		<div className="relative flex w-full justify-end">
+		<div className="relative flex w-full items-center justify-end gap-1.5">
+			{aside}
 			{avatar && !bubbles && (
 				<span aria-hidden className="absolute -right-10 bottom-0 flex">
 					<UserAvatar size={28} />
@@ -835,6 +841,23 @@ function UserMessage({
 			rewindable={rewindable}
 		/>
 	);
+	// 主线气泡模式：时刻与「⋯」在气泡左侧、悬停时显现（同 Bot 气泡），不在气泡下方另占一行
+	const bubbles = useContext(BubbleModeContext);
+	const at =
+		typeof message.timestamp === "number" ? message.timestamp : undefined;
+	const aside = bubbles ? (
+		<>
+			{menu}
+			{at !== undefined && (
+				<span
+					title={formatDateTime(at)}
+					className="shrink-0 text-2xs text-faint tabular-nums opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100"
+				>
+					{formatClock(at, i18n.language)}
+				</span>
+			)}
+		</>
+	) : undefined;
 	// 确认卡结果：紧凑的系统行（不论是否以 steer 送达），右键菜单照常可复制原文
 	if (oryn?.header.kind === "confirmation")
 		return (
@@ -916,7 +939,7 @@ function UserMessage({
 			)}
 			{!irc && <span className="sr-only">{t("transcript.you")}</span>}
 			{/* 别的 agent 经 irc 发来的消息不是「你」说的，不放用户头像 */}
-			<UserBubble avatar={turnStart && !irc} dim={live}>
+			<UserBubble avatar={turnStart && !irc} dim={live} aside={aside}>
 				{quoted ? (
 					<>
 						<blockquote
@@ -941,7 +964,7 @@ function UserMessage({
 					</div>
 				)}
 			</UserBubble>
-			{menu}
+			{!bubbles && menu}
 		</div>
 	);
 }

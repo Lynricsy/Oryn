@@ -6896,16 +6896,29 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				},
 			],
 		},
+		// 连发的三条：一串气泡（首条上角、末条下角大圆角，串内相接的角收小）
 		{
 			assistant: "草稿基本齐了，只差 changelog。",
 			calls: [
 				{
 					name: "tell_owner",
-					args: {
-						text: "草稿写好了，只差 **changelog** 一节。要我让写作线程补上吗？",
-					},
+					args: { text: "草稿写好了，只差 **changelog** 一节。" },
 					text: toolJson({ ok: true, messageId: "mmsg_mock1" }),
 					details: { ok: true, messageId: "mmsg_mock1" },
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "其余几节都和写作线程对过了，迁移指南单独成了一节，放在最后。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock1b" }),
+					details: { ok: true, messageId: "mmsg_mock1b" },
+				},
+				{
+					name: "tell_owner",
+					args: { text: "要我让写作线程补上吗？" },
+					text: toolJson({ ok: true, messageId: "mmsg_mock1c" }),
+					details: { ok: true, messageId: "mmsg_mock1c" },
 				},
 			],
 		},

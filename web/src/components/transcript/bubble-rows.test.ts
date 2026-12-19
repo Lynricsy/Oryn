@@ -340,7 +340,7 @@ describe("bubbleRows", () => {
 		for (let i = 0; i < 3; i++) expect(second[i]).toBe(first[i]);
 	});
 
-	it("bubbleGaps / bubbleRuns：同一方连续的消息挨得近、连成一串（实况卡不打断），换人更远，时间分隔前后另算", () => {
+	it("bubbleGaps / bubbleRuns：同一方紧挨的气泡连成一串，实况卡与单媒体打断连发并在前后留出一段，换人更远，时间分隔前后另算", () => {
 		const rows: BubbleRow[] = [
 			{ kind: "time", key: "t", seq: 0, at: T0 },
 			user(1, T0, "a"),
@@ -392,15 +392,38 @@ describe("bubbleRows", () => {
 			},
 			user(4, T0, "e"),
 		];
-		expect(bubbleGaps(rows)).toEqual([0, 8, 14, 4, 0, 4, 14]);
+		expect(bubbleGaps(rows)).toEqual([0, 10, 18, 3, 0, 10, 18]);
 		expect(bubbleRuns(rows)).toEqual([
 			undefined,
 			"single",
 			"first",
-			"middle",
-			undefined,
 			"last",
+			undefined,
+			"single",
 			"single",
 		]);
+	});
+
+	it("bubbleRuns：单媒体消息自成一块，前后的文字气泡不隔着它连成一串", () => {
+		const say = (key: string, media: "image" | null): BubbleRow => ({
+			kind: "say",
+			key,
+			seq: 2,
+			src: "e2",
+			text: media ? "![x](a.png)" : key,
+			live: false,
+			streaming: false,
+			entryId: undefined,
+			snapshotOnly: true,
+			media,
+		});
+		const rows = [
+			say("a", null),
+			say("b", null),
+			say("img", "image"),
+			say("c", null),
+		];
+		expect(bubbleRuns(rows)).toEqual(["first", "last", "single", "single"]);
+		expect(bubbleGaps(rows)).toEqual([0, 3, 10, 10]);
 	});
 });

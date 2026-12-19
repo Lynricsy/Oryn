@@ -234,7 +234,7 @@ export function BotHeroHeader({
 							className="flex flex-col items-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
 							{...p}
 						>
-							<span className="relative inline-grid place-items-center rounded-full bg-panel p-[3px] shadow-xs ring-1 ring-border">
+							<span className="hero-av relative inline-grid place-items-center rounded-full p-[3px]">
 								<AssistantAvatar
 									size={hero.avatar}
 									shape="circle"
@@ -271,9 +271,10 @@ export function BotHeroHeader({
 								{status && (
 									<span
 										aria-live="polite"
-										className="min-w-0 truncate text-muted text-xs"
+										className="ml-1 inline-flex min-w-0 items-center gap-1.5 border-border border-l pl-2 text-muted text-xs"
 									>
-										· {status}
+										<span aria-hidden className="hero-status-dot" />
+										<span className="min-w-0 truncate">{status}</span>
 									</span>
 								)}
 							</span>
