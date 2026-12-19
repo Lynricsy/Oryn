@@ -174,3 +174,35 @@ func TestMainTurnCheck(t *testing.T) {
 	assert.Len(t, sink.to(main.ID), 3)
 	assert.Len(t, messages(), 4, "working 时不兜底")
 }
+
+// M55：主人回合以纯文本「我帮你盯着」结束 → 兜底照发，随后追问一次（没经过盯守核验）；同一开启消息只追问一次。
+func TestFallbackWatchCheck(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bots SET speech_since = 0`)
+	require.NoError(t, err)
+	sink := &captureDeliver{}
+	e.c.autoDeliver = sink.deliver
+	ts := e.c.nowMs()
+	n := 0
+	say := func(role string, content any) {
+		n++
+		ts++
+		addMainMsg(t, e, main.ID, n, ts, role, content)
+		require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: new(fmt.Sprintf("m%03d", n)), ID: main.ID}))
+	}
+	say("user", "这款显卡有货吗")
+	say("assistant", "暂时没货，我帮你盯着，补货了告诉你。")
+	e.c.checkMainTurn(e.ctx, main.ID)
+	msgs, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1, "兜底照发")
+	got := sink.to(main.ID)
+	require.Len(t, got, 1)
+	assert.True(t, strings.HasPrefix(got[0].Text, "[Oryn self-check · automatic] Your last reply told the owner you are watching"), got[0].Text)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, sink.to(main.ID), 1, "同一开启消息只追问一次")
+}

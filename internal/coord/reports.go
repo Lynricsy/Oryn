@@ -138,7 +138,10 @@ func (s *Service) InputResolved(_, requestID string) {
 }
 
 // Seen 实现 threads.Observer：主人看到 Bot 主线时，回填它送达后还没被看过的每日回顾（M54）。
-func (s *Service) Seen(threadID string) { s.markRecapSeen(threadID) }
+func (s *Service) Seen(threadID string) {
+	s.markRecapSeen(threadID)
+	s.markMainSeen(threadID)
+}
 
 // arm 在持 repMu 时写下一份新登记（替换旧的），返回代号。
 func (s *Service) arm(ctx context.Context, target, reportTo string, requestedAt int64) (string, error) {

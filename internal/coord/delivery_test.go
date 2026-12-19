@@ -163,3 +163,18 @@ func TestFocusedMarksSeen(t *testing.T) {
 	assert.Nil(t, m.Bucket)
 	assert.Empty(t, d.pushed)
 }
+
+// M55：主人打开主线（Seen）后，此前没看过的主线消息记为已看。
+func TestMainMessagesSeen(t *testing.T) {
+	d := newDeliveryEnv(t)
+	d.tell(`{"text":"一"}`, true, "")
+	d.tell(`{"text":"二"}`, true, "")
+	unseen := func() int64 {
+		c, err := d.st.Q.CountUnseenMainMessages(d.ctx, d.main.ID)
+		require.NoError(t, err)
+		return c.N
+	}
+	require.EqualValues(t, 2, unseen())
+	d.c.Seen(d.main.ID)
+	require.Eventually(t, func() bool { return unseen() == 0 }, 5*time.Second, 10*time.Millisecond)
+}

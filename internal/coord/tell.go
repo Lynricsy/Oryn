@@ -37,11 +37,24 @@ const (
 const closeOutText = "[Oryn self-check · automatic] You did more work after your last message but did not tell the owner the result. " +
 	"If the owner should know how it went, tell them now with tell_owner. If there is nothing worth adding, do nothing."
 
+// watchCheckText 是兜底代发的消息在说「我在盯」时的追问（M55）：那条消息没经过 tell_owner 的盯守核验。
+const watchCheckText = "[Oryn self-check · automatic] Your last reply told the owner you are watching something, but it was not sent with tell_owner and no watch was verified. " +
+	"If you are watching, make sure a schedule on this conversation does it and is linked to its item, then confirm to the owner with tell_owner and watch.scheduleId. If you are not, tell the owner plainly that you are not watching it."
+
 func tellOwnerDef() apigen.OmpFrame {
+	watch := obj{"type": "object", "additionalProperties": false, "required": []string{"scheduleId"}, "properties": obj{
+		"scheduleId": str("The enabled schedule (sch_…) on this conversation that does the watching."),
+	}, "description": "Required when the message says you are watching something or will tell the owner when it changes: the schedule that will wake you, linked to the item it belongs to."}
+	basis := obj{"type": "array", "maxItems": basisMax, "items": obj{"type": "object", "additionalProperties": false, "required": []string{"kind", "ref"}, "properties": obj{
+		"kind": enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
+		"ref":  str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
+	}}, "description": "What this message rests on, when the owner did not ask for it."}
 	return essentialTool(ToolTellOwner, "Send a message to the owner. This is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. Call it once per thing worth saying; several calls arrive in order. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),
 		"urgent":  boolean("Only for something the owner did not ask for: true when waiting would cost the owner or make the message useless (a deadline today, stock about to run out). Ignored for answers and for results the owner asked for."),
+		"watch":   watch,
+		"basis":   basis,
 	}, "text")
 }
 
@@ -63,6 +76,10 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 		Text    string `json:"text"`
 		EndTurn bool   `json:"endTurn"`
 		Urgent  bool   `json:"urgent"`
+		Watch   *struct {
+			ScheduleID string `json:"scheduleId"`
+		} `json:"watch"`
+		Basis []basisRef `json:"basis"`
 	}
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
@@ -73,6 +90,24 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 		return failResult(errf(CodeInvalid, "text is required"))
 	case utf8.RuneCountInString(text) > tellOwnerMax:
 		return failResult(errf(CodeInvalid, "the message has %d characters; the limit is %d — split it or shorten it", utf8.RuneCountInString(text), tellOwnerMax))
+	}
+	// M55：核验依据与盯守；任一不过都不落库
+	basis, err := cleanBasis(a.Basis)
+	if err != nil {
+		return failResult(err)
+	}
+	var watch *watchInfo
+	switch {
+	case a.Watch != nil:
+		w, err := s.checkWatch(ctx, c, strings.TrimSpace(a.Watch.ScheduleID))
+		if err != nil {
+			return failResult(err)
+		}
+		watch = &w
+	case claimsWatch(text):
+		return failResult(errf(CodeWatchRequired, "this message says you are watching something or will report a change, but no watch was given. "+
+			"Set a schedule on this conversation with set_schedule (pass item to link it), then send the message again with watch.scheduleId. "+
+			"If you are not promising to watch, rephrase."))
 	}
 	class, trig := s.classifySpeech(ctx, c)
 	sp := speech{class: class, urgent: a.Urgent && class == classProactive}
@@ -91,6 +126,12 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 		delivery["trigger"] = trig
 	}
 	details := map[string]any{"ok": true, "messageId": id, "delivery": delivery}
+	if watch != nil {
+		details["watch"] = watch
+	}
+	if len(basis) > 0 {
+		details["basis"] = basis
+	}
 	// M49：消息在向主人提问而读起来费劲（选项写在正文里、问题太长、带哈希）时附一条 Tip；消息已照原样发出
 	if adv := uiprompt.MessageAdvice(text); adv != nil {
 		details["tip"] = adv.Tip
@@ -276,17 +317,23 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 		}
 	}
 	told := len(msgs) > 0
+	// fallbackWatch：兜底代发的这条是新写入的，且在说「我在盯」（绕过了 tell_owner 的核验，M55）
+	fallbackWatch := false
 	if !told && c.owner && strings.TrimSpace(c.reply) != "" {
 		anchor := c.replyEntry
-		if _, _, err := s.recordMainMessage(ctx, mainID, db.InsertMainMessageParams{
+		id, _, err := s.recordMainMessage(ctx, mainID, db.InsertMainMessageParams{
 			Text: strings.TrimSpace(c.reply), Source: mainMsgFallback, AnchorEntryID: &anchor, TurnKey: &c.key,
-		}, speech{}); err != nil {
+		}, speech{})
+		if err != nil {
 			slog.Warn("coord: 主线送达兜底失败", "thread", mainID, "err", err)
 		}
+		fallbackWatch = id != "" && claimsWatch(c.reply)
 		msgs = append(msgs, db.MainMessage{Text: c.reply})
 	}
 	var check string
 	switch {
+	case fallbackWatch:
+		check = watchCheckText
 	case c.owner && told && c.workAfterTell:
 		check = closeOutText
 	case len(msgs) > 0 && promisesLater(msgs[len(msgs)-1].Text) && !s.willWake(ctx, mainID, c.since):
