@@ -579,7 +579,8 @@ type sendMessageArgs struct {
 	// Space 是 Space 名字（M19，只有全局助手可用；与 threadId 二选一）：消息发给该 Space 的协调对话。
 	Space   string `json:"space"`
 	Message string `json:"message"`
-	Steer   bool   `json:"steer"`
+	// Steer 缺省为真：目标正在工作时插进当前回合；显式 false 才排在当前回合之后。
+	Steer *bool `json:"steer"`
 }
 
 // sourceLine 是协调者发出的消息（send_message、create_thread 的首条提示词）的来源头行（C9.3）：Space 用其名称
@@ -656,7 +657,7 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	text := s.sourceLine(c) + "\n" + a.Message
-	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer, Tag: gen}, nil); err != nil {
+	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen}, nil); err != nil {
 		if hasPrev {
 			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{
 				ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen,

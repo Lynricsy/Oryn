@@ -26,7 +26,7 @@
 |---|---|
 | `new` | 只接受 `--project`（项目名或 id，原样交给服务端解析）、`--title`、`--label`、`--json`；标准输出打印线程 id，标准错误打印网页地址。线程一律新建环境、不可信，见[令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么) |
 | `show` | 只接受 `--json`、`--entries`；打印 ID、标题、state、status、settled、项目、标签、URL、更新时间与最后一条回复（令牌有读消息的作用域时）；`--entries` 读完全部消息，逐条打印 `[role] text` |
-| `send` | 只接受 `--steer`；服务端受理即返回，不等 Agent 应答 |
+| `send` | 只接受 `--queue`；服务端受理即返回，不等 Agent 应答 |
 
 不支持的参数（包括 `new --model`、`send --timeout`）是调用错误，退出码 2，不发请求。只能读写这个令牌自己建的线程。
 
@@ -68,7 +68,7 @@ Available Commands:
   new         新建线程（默认新建 orb；--orb 挂到已有 orb；--runner --dir 在 runner 的目录里）；orb 内在本项目开一个子线程
   restore     恢复线程已保存的工作区（orb 长期不用被释放后；也用于重试失败的恢复），打印这次恢复
   rpc         向线程的 agent 下发任意 omp RPC 命令并打印应答（如 get_state、set_thinking_level、compact）
-  send        向线程发送消息（agent 忙时排在当前回合之后；--steer 插入当前回合）
+  send        向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）
   show        显示线程（--entries 按活动分支逐条打印角色与文本）
   wait        orb 内：等线程静止并打印最后的回复（退出码 0 完成 / 3 等主人回答 / 4 出错 / 124 超时）
 
@@ -220,14 +220,14 @@ Flags:
 ## oryn thread send
 
 ```text
-向线程发送消息（agent 忙时排在当前回合之后；--steer 插入当前回合）
+向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）
 
 Usage:
   oryn thread send <id> <message> [flags]
 
 Flags:
   -h, --help               help for send
-      --steer              插入当前回合（steer）
+      --queue              排在当前回合之后，不插入当前回合
       --timeout duration   等待 agent 应答的时长（含唤醒 orb） (default 5m0s)
 ```
 

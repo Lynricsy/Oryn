@@ -433,7 +433,8 @@ func (s *Service) onThreadSend(ctx context.Context, orbID string, params json.Ra
 		return nil, err
 	}
 	text := threadSourceLine(c.ID) + "\n" + p.Message
-	steer := p.Steer != nil && *p.Steer
+	// 线程之间的消息缺省 steer（目标正在工作时插进当前回合）；显式 false 才排在当前回合之后
+	steer := p.Steer == nil || *p.Steer
 	if _, derr := s.th.Deliver(ctx, p.Target, threads.AutoMessage{Text: text, Steer: steer}, nil); derr != nil {
 		err = asCtlErr(derr)
 		return nil, err

@@ -2004,6 +2004,45 @@ describe("Oryn 自动化消息（M9）", () => {
 		const avatar = card.querySelector('header [data-avatar-of="assistant"]');
 		expect(avatar).toHaveTextContent("🛠");
 		expect(card.querySelector('[data-testid="oryn-source-icon"]')).toBeNull();
+		expect(screen.getByTestId("oryn-source-link")).toHaveAttribute(
+			"href",
+			"/assistant/b/bot_ops",
+		);
+	});
+
+	it("线程发来的消息：头像是发起线程的标题卡图标，来源标签链到发起线程；索引里没有时不可点", () => {
+		const id = "T-0193a1b2-0000-7000-8000-00000000b00b";
+		const line = `[Oryn message from thread "" (${id}) — sent by an agent, not typed by the owner]\n你改到侧栏了吗？`;
+		const unknown = renderUser(line);
+		expect(screen.queryByTestId("oryn-source-link")).toBeNull();
+		expect(screen.getByTestId("oryn-source-icon")).toBeTruthy();
+		unknown.unmount();
+
+		indexStore.getState().setAll(
+			[
+				{
+					id,
+					title: "🧵 QUEUE: 修复子代理状态一直显示排队中",
+					titleSource: "auto",
+					state: "working",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 1,
+				} as Thread,
+			],
+			1,
+		);
+		renderUser(line);
+		const link = screen.getByTestId("oryn-source-link");
+		expect(link).toHaveAttribute("href", `/t/${id}`);
+		expect(link).toHaveTextContent("来自线程「修复子代理状态一直显示排队中」");
+		expect(
+			link.querySelector('[data-testid="oryn-source-glyph"]'),
+		).toHaveTextContent("🧵");
+		expect(screen.queryByTestId("oryn-source-icon")).toBeNull();
 	});
 
 	it("线程报告：线程胶囊（索引里的标题 + 状态，链到线程）+ Markdown 引用块，不显示包裹标签与 id", () => {

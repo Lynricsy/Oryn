@@ -126,7 +126,7 @@ curl -H "Authorization: Bearer <设备令牌>" https://oryn.example.com/api/v1/t
 
 ### 追加消息
 
-与定时任务一样以自动化身份投递：Agent 空闲时开始新的一轮，忙时排在当前一轮之后，`steer: true` 时插入当前一轮。受理后 `status` 回到 `working`，照常轮询。线程已归档或没有环境回 409，消息队列已满回 429 `queue_full`。
+与定时任务一样以自动化身份投递：Agent 空闲时开始新的一轮，忙时插入当前一轮（steer）；`steer: false` 时改为排在当前一轮之后。受理后 `status` 回到 `working`，照常轮询。线程已归档或没有环境回 409，消息队列已满回 429 `queue_full`。
 
 ### 谁的线程、限流
 

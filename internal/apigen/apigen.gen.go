@@ -11936,7 +11936,7 @@ type ExternalPostMessageRequest struct {
 	// Message 1–65536 字节的合法 UTF-8；包进不可信数据块后投递
 	Message string `json:"message"`
 
-	// Steer 为真且 agent 正在工作时作为插话投递
+	// Steer 缺省为真：agent 正在工作时作为插话（steer）投递；显式 false 才排在当前回合之后
 	Steer *bool `json:"steer,omitempty"`
 }
 
@@ -14425,7 +14425,7 @@ type LinkCtlThreadPullResult struct {
 type LinkCtlThreadSendParams struct {
 	Message string `json:"message"`
 
-	// Steer 为真且目标正在工作时作为 steer 送达；否则排在当前回合之后
+	// Steer 缺省为真：目标正在工作时作为 steer 送达；显式 false 才排在当前回合之后
 	Steer *bool `json:"steer,omitempty"`
 
 	// Target `T-<uuidv7>`

@@ -165,15 +165,13 @@ func patPrintMessages(ctx context.Context, c *apiClient, id string, w io.Writer)
 	}
 }
 
-// patThreadSend 是访问令牌下的 `thread send`：`POST …/messages`，--steer 映射为 `steer`；服务端受理即返回（202），不等 agent 应答。
+// patThreadSend 是访问令牌下的 `thread send`：`POST …/messages`，`steer` 缺省为真，--queue 映射为 `steer: false`；
+// 服务端受理即返回（202），不等 agent 应答。
 func patThreadSend(cmd *cobra.Command, c *apiClient, id, message string) error {
-	if err := rejectAccessTokenFlags(cmd, "steer"); err != nil {
+	if err := rejectAccessTokenFlags(cmd, "queue"); err != nil {
 		return err
 	}
-	req := apigen.ExternalPostMessageRequest{Message: message}
-	if threadSendOpts.steer {
-		req.Steer = new(true)
-	}
+	req := apigen.ExternalPostMessageRequest{Message: message, Steer: new(!threadSendOpts.queue)}
 	var out apigen.ExternalMessageAccepted
 	if err := c.do(cmd.Context(), http.MethodPost, externalThreadPath(id)+"/messages", req, &out); err != nil {
 		return err

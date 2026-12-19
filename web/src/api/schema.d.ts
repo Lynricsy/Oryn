@@ -10720,7 +10720,7 @@ export interface components {
         ExternalPostMessageRequest: {
             /** @description 1–65536 字节的合法 UTF-8；包进不可信数据块后投递 */
             message: string;
-            /** @description 为真且 agent 正在工作时作为插话投递 */
+            /** @description 缺省为真：agent 正在工作时作为插话（steer）投递；显式 false 才排在当前回合之后 */
             steer?: boolean;
         };
         ExternalMessageAccepted: {
@@ -21044,7 +21044,7 @@ export interface components {
             threadId: components["schemas"]["ThreadId"];
             target: components["schemas"]["ThreadId"];
             message: string;
-            /** @description 为真且目标正在工作时作为 steer 送达；否则排在当前回合之后 */
+            /** @description 缺省为真：目标正在工作时作为 steer 送达；显式 false 才排在当前回合之后 */
             steer?: boolean;
         };
         /** @description orbd→orynd 请求（M9）：读取可联系线程的状态；结果 `LinkCtlThreadInfo`；范围同 `thread.send` */
