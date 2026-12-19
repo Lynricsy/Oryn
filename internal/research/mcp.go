@@ -78,7 +78,7 @@ func (s *Service) dueMCP(ctx context.Context, set settingsRow) (*job, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return &job{pipeline: PipelineMCP, prompt: mcpPrompt(since, servers, reported, set.Preferences), mcpServers: names}, nil
+	return &job{pipeline: PipelineMCP, prompt: mcpPrompt(since, servers, reported, s.ownerPrefs(ctx, set)), mcpServers: names}, nil
 }
 
 // applyMCP 逐条发出受限的发现（至多 mcpMaxFindings 条），成功后把游标推进到运行开始的时间。研究员报了用不了的服务器

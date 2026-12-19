@@ -99,3 +99,16 @@ func TestInternalFailureBacksOff(t *testing.T) {
 	f.s.step(f.ctx)
 	assert.Equal(t, 2, f.host.deliveries())
 }
+
+// M55：主人的主动偏好接在私有研究员提示词的研究偏好之后；内部关联的发现算主动。
+func TestOwnerPrefsInPrompts(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.st.DB.ExecContext(f.ctx, `INSERT INTO proactive_settings (id, preferences, updated_at) VALUES (1, '只提跟钱有关的事', 0)`)
+	require.NoError(t, err)
+	d := f.internalRun()
+	assert.Contains(t, d.prompt, "What the owner wants to hear about without asking")
+	assert.Contains(t, d.prompt, "只提跟钱有关的事")
+	f.reply(d.runID, `{"findings":[{"title":"Conflict","summary":"A vs B","threads":["T-a"]}]}`)
+	require.Len(t, f.host.findings, 1)
+	assert.True(t, f.host.findings[0].Proactive)
+}

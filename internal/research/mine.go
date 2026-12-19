@@ -101,7 +101,7 @@ func (s *Service) dueMine(ctx context.Context, set settingsRow) (*job, error) {
 			return nil, err
 		}
 		return &job{
-			pipeline: PipelineMine, subject: row.ID, prompt: minePrompt(ex.Text, titles, set.Preferences),
+			pipeline: PipelineMine, subject: row.ID, prompt: minePrompt(ex.Text, titles, s.ownerPrefs(ctx, set)),
 			mineLastMsgAt: row.LastMessageAt, mineLastSeq: ex.LastSeq,
 		}, nil
 	}

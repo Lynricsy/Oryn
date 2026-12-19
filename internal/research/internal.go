@@ -86,7 +86,7 @@ func (s *Service) dueInternal(ctx context.Context, set settingsRow) (*job, error
 		return nil, nil
 	}
 	reported := s.recentReported(ctx, PipelineInternal, 10, 30)
-	return &job{pipeline: PipelineInternal, prompt: internalPrompt(since, reported, set.Preferences)}, nil
+	return &job{pipeline: PipelineInternal, prompt: internalPrompt(since, reported, s.ownerPrefs(ctx, set))}, nil
 }
 
 func (s *Service) setInternalCursor(ctx context.Context, t time.Time) {

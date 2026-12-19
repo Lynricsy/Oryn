@@ -126,6 +126,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolUpdateNotes:
 		// M19 3.2：主线专属（toolUpdateNotes 自己核对是主线）
 		v, err = s.toolUpdateNotes(ctx, tc)
+	case ToolUpdateProactivePrefs:
+		// M55：主线专属，只在主人亲发的回合里（toolUpdateProactivePrefs 自己核对）
+		v, err = s.toolUpdateProactivePrefs(ctx, tc)
 	case ToolTellOwner:
 		// M41：主线专属（toolTellOwner 自己核对是主线）
 		return s.toolTellOwner(ctx, tc)

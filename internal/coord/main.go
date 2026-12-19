@@ -13,6 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/proactive"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -50,6 +51,7 @@ func mainToolDefs() []apigen.OmpFrame {
 		essentialTool(ToolUpdateNotes, "Rewrite the main conversation's notes as a whole (at most 1500 characters). The notes are shown at the start of every episode; keep there what you must remember across episodes. Compress when it gets long.", obj{
 			"text": str("The complete new notes."),
 		}, "text"),
+		updateProactivePrefsDef(),
 		tellOwnerDef(),
 		suggestActionDef(),
 	}
@@ -79,11 +81,14 @@ const mainGuide = `## This is the main conversation
 - Keep work state (PR numbers, thread ids, what comes next) in the item, not in the notes.
 - waiting means someone else is doing the work: write in the note what you wait for, and make sure something will wake you (a thread report or a reminder).
 - Before done, check doneMeans; closing is refused while linked PRs, threads or schedules are still open. Link an item for the owner as [#12 title](/items/12). Owner edits arrive as "[Oryn item · automatic]".
-- Follow up without being asked when the owner showed interest in public information that is still changing (stock, a price, a release, an announcement) and the honest answer for now is "not yet" or "wait". In that same turn, set a bounded watch on this conversation: set_schedule with a name, kind "every", every "3h", endsAt at most 48 hours from now, and a prompt saying what to check. Write what you saw as the baseline in its item. Only after set_schedule returned the schedule may you tell the owner you are keeping an eye on it and until when; if it failed, fix the arguments or do not promise. Never say you are watching without that schedule.
+- Follow up without being asked when the owner showed interest in public information that is still changing (stock, a price, a release, an announcement) and the honest answer for now is "not yet" or "wait". In that same turn, set a bounded watch on this conversation: set_schedule with a name, kind "every", every "3h", endsAt at most 48 hours from now, a prompt saying what to check, item set to the number of its work item (write what you saw there as the baseline), and selfInitiated true because the owner did not ask for it. When the owner did ask you to watch ("keep an eye on it", "tell me when…"), set the same schedule without selfInitiated.
+- To tell the owner you are watching, call tell_owner with watch.scheduleId set to that schedule. Oryn refuses a message that says you are watching, or that you will report a change, when it carries no watch, or when the schedule is not running or not linked to an open item: fix what the error names, or do not promise.
 - Each time the watch fires, check again and compare with the baseline and with what you last told the owner. Tell the owner only when it affects their decision: what they waited for happened, or advice you gave no longer holds (you said "buy now" and it sold out again). Otherwise say nothing. Update the baseline in the item after every check.
+- Messages you send in a turn the owner did not ask for (a watch you started yourself, a mined or internal research finding, a mail or calendar check, a check-in) are unrequested. They always appear here, but only a limited number per day are pushed to the owner's devices; the result of tell_owner says whether this one was pushed. So send few, merge related points into one message, set urgent true only when waiting would cost the owner or make the message useless, and pass basis (the thread, item, schedule, finding or URL it rests on) so the owner can see why you are telling them. Answers to the owner and results the owner asked for are never limited.
+- "主动偏好" in the context below is what the owner wants to hear about without asking, what never to raise, and in what form. Read it before any unrequested message. When the owner tells you how they want such messages (more, fewer, not about X, shorter), rewrite it with update_proactive_prefs in that same turn: keep what still holds, put the change in plain words, and do not turn one "not now" into a permanent rule. Saving a preference does not set a schedule or grant access. After changing it, check your own enabled reminders against it and tell the owner which ones you would pause or change before you do. The daily push limits are the owner's settings; you cannot change them.
 - Pause the watch (set_schedule action "pause" with its scheduleId) once it has done its job: the owner answered about it, decided, or no longer needs it. Then close the item.
 - In any turn, a reminder on this conversation takes effect without asking the owner when it ends within 7 days (kind "once", or kind "every" with endsAt and at most 24 runs) and you keep at most 5 of your own enabled. Any other schedule you create or change in a turn the owner did not start asks the owner to confirm.
-- Watching more often, longer than 48 hours or open-ended needs the owner's yes first: ask, saying how often and when it stops. Never follow up on your own on private data, and never buy, order, pay or contact anyone because of a follow-up.
+- Watching more often, longer than 48 hours or open-ended needs the owner's yes first: ask, saying how often and when it stops. Do not go looking through the owner's private data on your own for things to raise; the check-ins Oryn hands you are the only exception, and they allow a question, nothing more. Never buy, order, pay or contact anyone because of a follow-up.
 - When the owner must choose, use the ask tool with options and mark the one you recommend: one question, one line under 140 characters, ending in a question mark, no hashes or ids.
 - "[Oryn recovery · automatic]" messages are system notices, not results: act on them as they say, and tell the owner only what affects them.`
 
@@ -246,11 +251,19 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 	} else {
 		b.WriteString(notes.Text)
 	}
+	b.WriteString("\n\n")
+	b.WriteString(s.proactiveBrief(ctx))
 	b.WriteString("\n\n### 最近的对话\n\n")
 	if len(lines) == 0 {
 		b.WriteString("（还没有）")
 	} else {
 		b.WriteString(strings.Join(lines, "\n\n"))
+	}
+	if c, err := rq.CountUnseenMainMessages(ctx, threadID); err != nil {
+		slog.Warn("coord: 统计主线未看消息失败", "thread", threadID, "err", err)
+	} else if c.N > 0 {
+		fmt.Fprintf(&b, "\n\n（主人还没看过你最近的 %d 条消息，最早一条发于 %s；别假设主人已经知道其中的内容。）",
+			c.N, time.UnixMilli(c.Oldest).In(loc).Format("01-02 15:04"))
 	}
 	if rb := s.roomsBrief(ctx, botID); rb != "" {
 		b.WriteString("\n\n" + rb)
@@ -259,6 +272,30 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 		b.WriteString("\n\n" + ib)
 	}
 	return b.String(), nil
+}
+
+// proactiveBrief 是近况里的「主动偏好」节（M55）：偏好全文与过去 24 小时的推送配额用量。读失败只记日志。
+func (s *Service) proactiveBrief(ctx context.Context) string {
+	var b strings.Builder
+	b.WriteString("### 主动偏好\n\n")
+	set, err := proactive.Load(ctx, s.st.Q)
+	if err != nil {
+		slog.Warn("coord: 读取主动设置失败", "err", err)
+	}
+	if strings.TrimSpace(set.Preferences) == "" {
+		b.WriteString("（空）")
+	} else {
+		b.WriteString(set.Preferences)
+	}
+	if err == nil {
+		if u, uerr := s.proactiveUsage(ctx); uerr != nil {
+			slog.Warn("coord: 统计主动推送失败", "err", uerr)
+		} else {
+			fmt.Fprintf(&b, "\n\n主动推送配额（过去 24 小时）：普通 %d/%d，紧急 %d/%d。超出配额的主动消息仍会写进主线，只是不推送。",
+				u.Normal, set.NormalDaily, u.Urgent, set.UrgentDaily)
+		}
+	}
+	return b.String()
 }
 
 // mainBriefMessages 返回主线活动分支上最近 mainBriefScan 条 message 条目（按分支顺序）。链路（不带正文）读全，正文只读选中的。
