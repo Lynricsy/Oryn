@@ -1686,8 +1686,16 @@ export const Transcript = memo(function Transcript({
 						: botRow
 							? "tx-enter-bot"
 							: "tx-enter";
+			// 只给主线气泡错峰：别的行的入场没有 fill-mode both，延迟期间会先露出再跳回透明；
+			// 减少动效时动画压成 1ms 但延迟仍在，气泡会被藏一段，所以一并不错峰
 			let enterDelay: number | undefined;
-			if (entering && item) {
+			if (
+				mainline &&
+				(userRow || botRow) &&
+				entering &&
+				item &&
+				motionAllowed()
+			) {
 				const at = log.arrivedAt(rowKeyOf(item));
 				batchIdx = at !== undefined && at === batchAt ? batchIdx + 1 : 0;
 				batchAt = at;
