@@ -88,9 +88,11 @@ tauri-nspanel = "=2.1.1"
 # 系统分享面板（share_win.rs）：IDataTransferManagerInterop + DataTransferManager，不需要 MSIX；
 # 两者已随 tao / wry 在依赖图里，版本与之一致（windows 0.62 不再导出 IIterable，直接依赖 windows-collections）
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Foundation", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
+# UI_Composition* / Win32_Graphics_Dwm / Win32_UI_*：浮窗背后的模糊由合成层的 HostBackdrop 画并按圆角裁（floating.rs）
+windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Foundation", "Storage", "Storage_Streams", "System", "UI_Composition", "UI_Composition_Desktop", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Win32_System_WinRT_Composition", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-collections = "0.3"
-# 浮窗材质：Windows 11 22H2（build 22621）起才用 Acrylic，更早的退为实色（已随 tao 在依赖图里）
+windows-numerics = "0.3"
+# 浮窗材质：Windows 11 22H2（build 22621）起才用合成层模糊，更早的退为实色（已随 tao 在依赖图里）
 windows-version = "0.1"
 
 [dev-dependencies]

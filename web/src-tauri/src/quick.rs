@@ -35,6 +35,8 @@ pub const CHAT_W: f64 = 440.0;
 pub const CHAT_H: f64 = 640.0;
 /// 输入坞的超椭圆折合约 22px 圆弧，加 12px 间距和 1px 描边。单行时按半高收角。
 pub const RADIUS: f64 = 35.0;
+/// 输入条外框圆角（与页面 `[data-quick-bar]` 的 `min(22px, --float-r)` 一致，多行时也不再变大）。
+const BAR_RADIUS: f64 = 22.0;
 const EXPAND_MS: f64 = 360.0;
 type Frame = (i32, i32, u32, u32);
 /// 页面至少要这个 bridge 才有 `/quick`。
@@ -245,7 +247,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
             }
         })
         .inner_size(BAR_W, BAR_MIN_H);
-    let w = floating::decorate(builder, surface, app)
+    let w = floating::decorate(builder, surface)
         .build()
         .map_err(|e| e.to_string())?;
     floating::finish(&w, Level::Floating, surface, on_dismiss);
@@ -551,6 +553,13 @@ pub async fn host_quick(
             height,
             animate,
         } => {
+            floating::set_corner(
+                &window,
+                match mode {
+                    Mode::Bar => BAR_RADIUS,
+                    Mode::Chat => RADIUS,
+                },
+            );
             let generation = {
                 let mut s = d.quick.lock();
                 let changed = s.mode != mode
