@@ -2197,16 +2197,17 @@ main.pt-safe[data-safe-bleed] {
  * 主线的气泡（Bot：components/transcript/BubbleMessage.tsx；主人：MessageView.tsx 的 UserBubble）。
  * 含表格、代码块、图表等宽内容时放宽到整列；表格不伸出气泡（不加 md-wide），在气泡内横向滚动。
  * 单媒体消息不套气泡，图片放大显示（点开灯箱），说明是一行淡色小字。
- * 圆角：外侧 18px；连发（行容器 data-run）里发送方一侧相接的角收成 6px，最后一条的底角留作「尾巴」，
- * 一串消息读起来连在一起。底色是带一点自上而下渐层的实色面，配发丝边、极浅的落影与顶边高光，比平面色块更有质感；
- * 暗色下高光与落影随令牌减弱。
+ * 圆角：一律 18px；同一方连发（行容器 data-run，见 bubble-rows.ts 的 bubbleRuns）时串内相接的角收成 6px，
+ * 整串在发送方一侧只有首条的上角与末条的下角是大圆角。
+ * Bot 是「霁」的玻璃片：半透明纸面 + 玻璃发丝边 + 顶边高光 + 一抹柔和落影；
+ * 主人是「瓷」的品牌色淡釉：只有细边与高光、不投影，一浮一沉分出谁在说话。暗色下高光与落影随令牌减弱。
  */
 .bubble-bot,
 .bubble-owner {
 	--bubble-r: 18px;
 	--bubble-join: 6px;
 	--bubble-top: var(--bubble-r);
-	--bubble-bottom: var(--bubble-join);
+	--bubble-bottom: var(--bubble-r);
 	width: fit-content;
 	min-width: 0;
 	max-width: min(85%, 40rem);
@@ -2218,33 +2219,41 @@ main.pt-safe[data-safe-bleed] {
 	:is(.bubble-bot, .bubble-owner) {
 	--bubble-top: var(--bubble-join);
 }
+.tx-row:is([data-run="first"], [data-run="middle"])
+	:is(.bubble-bot, .bubble-owner) {
+	--bubble-bottom: var(--bubble-join);
+}
 .bubble-bot {
-	border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
 	border-radius: var(--bubble-top) var(--bubble-r) var(--bubble-r)
 		var(--bubble-bottom);
-	background: linear-gradient(
-		180deg,
-		color-mix(in oklab, var(--raised) 70%, var(--panel)),
-		var(--raised)
-	);
+	background: color-mix(in oklab, var(--panel) 70%, transparent);
 	box-shadow:
+		inset 0 0 0 1px var(--glass-line),
 		inset 0 1px 0 var(--glass-hi),
-		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k))),
-		0 4px 14px -8px oklch(var(--shadow-color) / calc(0.12 * var(--shadow-k)));
+		0 8px 24px -14px oklch(var(--shadow-color) / calc(0.22 * var(--shadow-k)));
 }
 .bubble-owner {
-	border: 1px solid color-mix(in oklab, var(--brand) 22%, transparent);
 	border-radius: var(--bubble-r) var(--bubble-top) var(--bubble-bottom)
 		var(--bubble-r);
-	background: linear-gradient(
-		180deg,
-		color-mix(in oklab, var(--brand) 15%, var(--panel)),
-		color-mix(in oklab, var(--brand) 10%, var(--panel))
-	);
+	background: color-mix(in oklab, var(--brand) 11%, var(--panel));
+	color: color-mix(in oklab, var(--accent-ink) 35%, var(--text));
 	box-shadow:
-		inset 0 1px 0 var(--glass-hi),
-		0 1px 2px color-mix(in oklab, var(--brand) 10%, transparent),
-		0 4px 14px -8px color-mix(in oklab, var(--brand) 30%, transparent);
+		inset 0 0 0 1px color-mix(in oklab, var(--brand) 20%, transparent),
+		inset 0 1px 0 var(--glass-hi);
+}
+/*
+ * 主线里「瓷」的两种面：微浮的瓷片（发丝边 + 两层柔影 + 顶边高光）与内凹托盘（只有一圈极淡的内描边）。
+ * 单媒体、文件、实况卡、出错行用它们，与视图卡片、Markdown 同一套语言。
+ */
+:root {
+	--porcelain-edge: color-mix(in oklab, var(--text) 8%, transparent);
+	--porcelain-float:
+		0 0 0 1px var(--porcelain-edge),
+		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k))),
+		0 6px 18px -10px oklch(var(--shadow-color) / calc(0.16 * var(--shadow-k))),
+		inset 0 1px 0 var(--glass-hi);
+	--porcelain-tray: inset 0 0 0 1px
+		color-mix(in oklab, var(--text) 5%, transparent);
 }
 /* 正文首尾段落不再叠外边距，气泡上下留白只由 padding 决定 */
 :is(.bubble-bot, .bubble-owner) > :first-child,
@@ -2278,13 +2287,24 @@ main.pt-safe[data-safe-bleed] {
 .bubble-media .md-solo {
 	margin: 0;
 }
-/* 单媒体：大图本身就是消息，圆角同气泡、发丝描边与柔和落影把它从纸面上托起来；悬停时轻轻提亮 */
+/* 单媒体：大图本身就是消息，圆角同气泡，是微浮的瓷片；悬停时轻轻提亮 */
 .bubble-media .md-embed-block > img,
 .bubble-media .md-embed-video {
-	border-radius: 18px 18px 18px 6px;
-	box-shadow:
-		0 0 0 1px color-mix(in oklab, var(--text) 8%, transparent),
-		0 6px 20px -10px oklch(var(--shadow-color) / calc(0.25 * var(--shadow-k)));
+	border: 0;
+	border-radius: 18px;
+	box-shadow: var(--porcelain-float);
+}
+/* 单个文件：瓷片卡，下载钮是托盘小钮 */
+.bubble-media .md-ref-card {
+	border: 0;
+	border-radius: 16px;
+	background: var(--panel);
+	box-shadow: var(--porcelain-float);
+}
+.bubble-media .md-ref-card a {
+	background: var(--raised);
+	box-shadow: var(--porcelain-tray);
+	color: var(--text);
 }
 .bubble-media .md-embed-block > img {
 	max-height: 24rem;
@@ -2299,7 +2319,7 @@ main.pt-safe[data-safe-bleed] {
 	font-size: 12.5px;
 	color: var(--text-muted);
 }
-/* 「正在输入」：三点气泡从角上弹出，点比正文略小、颜色更浅 */
+/* 「正在输入」：三点气泡从角上弹出，点比正文略小，用强调色 */
 .typing-bubble {
 	padding: 6px 14px;
 	animation: bubble-in 420ms var(--ease-spring, var(--ease)) both;
@@ -2307,7 +2327,138 @@ main.pt-safe[data-safe-bleed] {
 .typing-bubble .typing-dot {
 	width: 6px;
 	height: 6px;
-	color: var(--text-ghost);
+	color: var(--brand);
+}
+/* 时间分隔：居中的玻璃小胶囊 */
+.time-pill {
+	padding: 2px 10px;
+	border-radius: 999px;
+	background: var(--glass);
+	box-shadow: inset 0 0 0 1px var(--glass-line);
+	color: var(--text-muted);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 16px;
+}
+/* 出错行：托盘小胶囊，「查看过程」是里面浮起的瓷钮 */
+.failed-pill {
+	background: var(--raised);
+	box-shadow: var(--porcelain-tray);
+}
+.failed-pill > button {
+	padding: 1px 8px;
+	border-radius: 999px;
+	background: var(--panel);
+	box-shadow: 0 0 0 1px var(--porcelain-edge);
+	color: var(--text);
+}
+/*
+ * 实况卡（components/transcript/LiveCard.tsx）：托盘里一行一个线程 / 定时。正在跑的线程浮起成瓷片，
+ * 其余的行平铺在托盘里、悬停时浮起；状态图标收进小圆章（结束的是实心淡墨章、出错的带红晕），
+ * 状态文字是小胶囊（等你回答的用强调色）。
+ */
+.live-tray {
+	padding: 6px;
+	border-radius: 16px;
+	background: var(--raised);
+	box-shadow: var(--porcelain-tray);
+}
+.live-tray > div {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.live-head-ic {
+	display: grid;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	place-items: center;
+	border-radius: 7px;
+	background: var(--panel);
+	box-shadow: inset 0 0 0 1px var(--porcelain-edge);
+	color: var(--text-muted);
+}
+.live-row {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	height: 38px;
+	align-items: center;
+	gap: 9px;
+	padding: 0 8px;
+	border-radius: 11px;
+	color: var(--text);
+	font-size: 13px;
+	text-align: left;
+	transition:
+		background-color 150ms var(--ease),
+		box-shadow 150ms var(--ease);
+}
+.live-row:hover,
+.live-row:focus-visible,
+.live-row:is([data-state="working"], [data-state="provisioning"]) {
+	background: var(--panel);
+	box-shadow: var(--porcelain-float);
+}
+.live-row[data-state="idle"] {
+	color: var(--text-muted);
+}
+.live-st {
+	display: grid;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	place-items: center;
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--panel);
+	box-shadow: inset 0 0 0 1px var(--porcelain-edge);
+	color: var(--text-faint);
+}
+.live-row[data-state="working"] .live-st span {
+	color: var(--accent);
+}
+.live-row[data-state="idle"] .live-st {
+	background: var(--text-faint);
+	box-shadow: none;
+	color: var(--raised);
+}
+.live-row[data-state="error"] .live-st {
+	background: color-mix(in oklab, var(--bad) 12%, var(--panel));
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 25%, transparent);
+}
+.live-pill {
+	flex: none;
+	padding: 1px 8px;
+	border-radius: 999px;
+	background: var(--panel);
+	box-shadow: inset 0 0 0 1px var(--porcelain-edge);
+	color: var(--text-faint);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+}
+.live-pill[data-tone="accent"] {
+	background: var(--accent-soft);
+	box-shadow: none;
+	color: var(--accent-ink);
+	font-weight: 560;
+}
+/* Bot 页头（components/assistant/BotHeroHeader.tsx）：头像套一圈纸面色的环，浮在柔和的落影上（名字胶囊是 .glass）；工作中状态前一枚呼吸点 */
+.hero-av {
+	background: var(--panel);
+	box-shadow:
+		0 0 0 1px var(--glass-line),
+		0 10px 28px -10px oklch(var(--shadow-color) / calc(0.35 * var(--shadow-k)));
+}
+.hero-status-dot {
+	width: 6px;
+	height: 6px;
+	flex: none;
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--brand);
+	animation: agent-ring-breathe 2.4s var(--ease) infinite;
 }
 /* 主线实况卡（components/transcript/LiveCard.tsx）全部收尾后就地收起：高度与透明度一起收（同 .inbox-leave） */
 .live-leave {

@@ -65,9 +65,7 @@ afterEach(() => {
 describe("BotHeroHeader", () => {
 	it("工作中：胶囊写出当前活动，头像外圈有光弧", () => {
 		mount({ state: "working", activity: "看 CI 日志" });
-		expect(screen.getByTestId("bot-hero-name")).toHaveTextContent(
-			"· 看 CI 日志",
-		);
+		expect(screen.getByTestId("bot-hero-name")).toHaveTextContent("看 CI 日志");
 		expect(screen.getByTestId("bot-hero-arc")).toBeTruthy();
 	});
 
@@ -79,7 +77,10 @@ describe("BotHeroHeader", () => {
 
 	it("空闲：只有名字", () => {
 		mount({ state: "idle" });
-		expect(screen.getByTestId("bot-hero-name").textContent).not.toContain("·");
+		// 没有状态文字：名字胶囊里没有读屏播报的状态段
+		expect(
+			screen.getByTestId("bot-hero-name").querySelector("[aria-live]"),
+		).toBeNull();
 		expect(screen.queryByTestId("bot-hero-arc")).toBeNull();
 	});
 });

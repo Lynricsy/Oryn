@@ -974,7 +974,7 @@ export const Transcript = memo(function Transcript({
 	);
 	const [layout] = useState(createRowLayout);
 	const { turns, gaps, getItemKey } = layout(rows, mainline);
-	// 气泡在同一方连发里的位置（行容器的 data-run，样式据此收小组内的角）
+	// 气泡在同一方连发里的位置（行容器的 data-run，样式据此收小串内相接的角）
 	const runs = useMemo(
 		() => (mainline ? bubbleRuns(rows) : undefined),
 		[mainline, rows],

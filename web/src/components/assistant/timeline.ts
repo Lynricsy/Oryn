@@ -291,14 +291,6 @@ export function dayLabel(day: number, today: number, lang: string): string {
 	return s.charAt(0).toLocaleUpperCase(lang) + s.slice(1);
 }
 
-/** 行尾的时刻（时:分）。 */
-export function timelineClock(at: number, lang: string): string {
-	return new Intl.DateTimeFormat(lang, {
-		hour: "numeric",
-		minute: "2-digit",
-	}).format(at);
-}
-
 /** 线程的显示名（索引里的当前标题）；不在索引里时为 undefined。 */
 export type ThreadName = (threadId: string) => string | undefined;
 

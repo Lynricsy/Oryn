@@ -558,70 +558,80 @@ export function bubbleRowOf(
 	return from >= 0 ? from : null;
 }
 
-type GapClass = "owner" | "bot" | "time" | "other";
+/**
+ * 行在节奏里的类别：主人气泡、Bot 文字气泡、块（卡片消息、单媒体消息、实况卡：自带外框，不与气泡连成一串）、
+ * 时间分隔与其它（出错行等）。
+ */
+type GapClass = "owner" | "bot" | "block" | "time" | "other";
 
 function gapClass(row: BubbleRow): GapClass {
 	if (row.kind === "time") return "time";
-	if (row.kind === "say" || row.kind === "card") return "bot";
+	if (row.kind === "card" || row.kind === "live") return "block";
+	if (row.kind === "say") return row.media === null ? "bot" : "block";
 	return isOwnerRow(row) ? "owner" : "other";
 }
 
-/** 各行上方的间距（px）：同一方连续的消息挨得近，换人或隔开时更远；实况卡不占间距。 */
+/** 同一方连发的气泡之间（px）。 */
+const GAP_SAME = 3;
+/** 换人、出错行前后（px）。 */
+const GAP_SWITCH = 18;
+/** 块（卡片、媒体、实况卡）与相邻行之间（px）。实况卡自己在收起包装里留这段上边距，好随卡一起收起。 */
+const GAP_BLOCK = 10;
+/** 时间分隔上方 / 下方（px）。 */
+const GAP_TIME = 26;
+const GAP_AFTER_TIME = 10;
+
+/** 各行上方的间距（px）：同一方连发的气泡挨得很近，换人更远，块与气泡之间留出一段，时间分隔前后另算。 */
 export function bubbleGaps(rows: readonly BubbleRow[]): number[] {
 	const out: number[] = [];
 	let prev: GapClass | undefined;
 	for (const row of rows) {
-		if (row.kind === "live") {
-			out.push(0);
-			continue;
-		}
 		const cls = gapClass(row);
 		out.push(
-			prev === undefined
+			prev === undefined || row.kind === "live"
 				? 0
 				: cls === "time"
-					? 18
+					? GAP_TIME
 					: prev === "time"
-						? 8
-						: cls === prev && (cls === "owner" || cls === "bot")
-							? 4
-							: 14,
+						? GAP_AFTER_TIME
+						: cls === "block" || prev === "block"
+							? GAP_BLOCK
+							: cls === prev && cls !== "other"
+								? GAP_SAME
+								: GAP_SWITCH,
 		);
 		prev = cls;
 	}
 	return out;
 }
 
-/** 气泡在同一方连发里的位置：同一方相邻的消息（中间只隔实况卡）连成一组，组内靠发送方一侧的上角收小，读起来是一串。 */
+/**
+ * 气泡在同一方连发里的位置：同一方紧挨着的气泡连成一串，串内相接的角收小（样式见 index.css 的 `.bubble-bot`），
+ * 整串在发送方一侧只有首条的上角与末条的下角是大圆角。
+ */
 export type BubbleRun = "single" | "first" | "middle" | "last";
 
-/** 各行的连发位置（主人行与 Bot 行才有；时间分隔、出错行等打断连发，实况卡不打断）。 */
+/**
+ * 各行的连发位置：主人气泡与 Bot 文字气泡按前后紧邻的行定位；卡片与单媒体消息自成一块（`single`，不与气泡相接），
+ * 它们与时间分隔、实况卡、出错行都打断连发。行容器有 `data-run` 即气泡模式的消息行（入场动画据此）。
+ */
 export function bubbleRuns(
 	rows: readonly BubbleRow[],
 ): (BubbleRun | undefined)[] {
-	const cls = rows.map((r) => (r.kind === "live" ? null : gapClass(r)));
-	const out: (BubbleRun | undefined)[] = new Array(rows.length);
-	const neighbor = (i: number, step: 1 | -1): GapClass | undefined => {
-		for (let j = i + step; j >= 0 && j < rows.length; j += step) {
-			const c = cls[j];
-			if (c !== null) return c;
-		}
-		return undefined;
-	};
-	for (let i = 0; i < rows.length; i++) {
-		const c = cls[i];
-		if (c !== "owner" && c !== "bot") continue;
-		const joinsPrev = neighbor(i, -1) === c;
-		const joinsNext = neighbor(i, 1) === c;
-		out[i] = joinsPrev
+	const cls = rows.map(gapClass);
+	return cls.map((c, i) => {
+		if (c === "block") return rows[i]?.kind === "live" ? undefined : "single";
+		if (c !== "owner" && c !== "bot") return undefined;
+		const joinsPrev = cls[i - 1] === c;
+		const joinsNext = cls[i + 1] === c;
+		return joinsPrev
 			? joinsNext
 				? "middle"
 				: "last"
 			: joinsNext
 				? "first"
 				: "single";
-	}
-	return out;
+	});
 }
 
 /** 最后一条消息（不算实况卡）还在流式生成：这时不用再显示「正在输入」。 */

@@ -14,7 +14,6 @@ import { motionAllowed } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
-import { AgentStatusRing } from "../ui/AgentStatusAvatar";
 import { Icon } from "../ui/icons";
 import { ThreadStateIcon } from "../ui/primitives";
 import type { BubbleLive } from "./bubble-rows";
@@ -24,8 +23,11 @@ export const LiveLatestContext = createContext<ReadonlyMap<string, string>>(
 	new Map(),
 );
 
-const ROW =
-	"flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-[13px] text-fg transition-colors duration-150 hover:bg-hover";
+/** 行的外观见 index.css 的 `.live-row`（托盘里的行，悬停浮起成瓷片）。 */
+const ROW = "live-row";
+/** 分组标题：图标章（线程 / 定时）+ 一行小字，同视图卡片的页眉。 */
+const HEAD =
+	"flex items-center gap-2 px-1.5 pt-0.5 pb-1 font-medium text-muted text-xs";
 
 export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 	const { t, i18n } = useTranslation();
@@ -65,15 +67,18 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 				if (e.target === e.currentTarget && phase === "out") setPhase("gone");
 			}}
 		>
-			<div className="min-h-0 overflow-hidden pt-1.5">
+			{/* 上边距（同 bubble-rows.ts 的 GAP_BLOCK）留在收起包装里，随卡一起收起 */}
+			<div className="min-h-0 overflow-hidden pt-2.5">
 				<section
 					aria-label={t("mainline.live.label")}
-					className="w-full max-w-[26rem] rounded-[14px] border border-border bg-panel px-3 py-2.5 shadow-xs"
+					className="live-tray w-full max-w-[26rem]"
 				>
 					{(anyLive || row.spawning > 0) && (
 						<div>
-							<div className="flex items-center gap-2 px-1.5 pb-1 text-muted text-xs">
-								<AgentStatusRing state="running" size={12} />
+							<div className={HEAD}>
+								<span className="live-head-ic">
+									<Icon name="chats" size={13} aria-hidden />
+								</span>
 								{t("mainline.live.threads", { count: liveCount })}
 							</div>
 							{threads.map(
@@ -83,17 +88,35 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 											key={th.id}
 											to={`/t/${th.id}`}
 											data-live-thread={th.id}
+											data-state={th.state}
 											className={ROW}
 										>
-											<ThreadStateIcon
-												state={th.state}
-												size={12}
-												error={th.error}
-											/>
+											<span className="live-st">
+												{th.state === "idle" ? (
+													// 结束的线程：实心淡墨章上的反白粗对钩（状态文字在右侧胶囊里）
+													<Icon
+														name="check"
+														size={11}
+														weight="bold"
+														aria-hidden
+													/>
+												) : (
+													<ThreadStateIcon
+														state={th.state}
+														size={12}
+														error={th.error}
+													/>
+												)}
+											</span>
 											<span className="min-w-0 flex-1 truncate">
 												{parseTitleCard(th.title).text || t("thread.untitled")}
 											</span>
-											<span className="shrink-0 text-faint text-xs">
+											<span
+												className="live-pill"
+												data-tone={
+													th.state === "awaiting_input" ? "accent" : undefined
+												}
+											>
 												{t(`threadState.${th.state}`)}
 											</span>
 											<Icon
@@ -106,21 +129,18 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 									),
 							)}
 							{row.spawning > 0 && (
-								<div className="px-1.5 py-1 text-faint text-xs">
+								<div className="px-2 py-1 text-faint text-xs">
 									{t("mainline.activity.spawning")}
 								</div>
 							)}
 						</div>
 					)}
 					{(schedules.length > 0 || row.scheduling > 0) && (
-						<div
-							className={
-								anyLive || row.spawning > 0
-									? "mt-1.5 border-border border-t pt-1.5"
-									: undefined
-							}
-						>
-							<div className="px-1.5 pb-1 text-muted text-xs">
+						<div className={anyLive || row.spawning > 0 ? "mt-1.5" : undefined}>
+							<div className={HEAD}>
+								<span className="live-head-ic">
+									<Icon name="clock" size={13} aria-hidden />
+								</span>
 								{t("mainline.live.schedules")}
 							</div>
 							{schedules.map((s) => (
@@ -131,22 +151,19 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 									className={ROW}
 									onClick={() => setOpen(s.id)}
 								>
-									<Icon
-										name="clock"
-										size={12}
-										aria-hidden
-										className="shrink-0 text-faint"
-									/>
+									<span className="live-st">
+										<Icon name="clock" size={12} aria-hidden />
+									</span>
 									<span className="min-w-0 flex-1 truncate">
 										{s.data.name || s.name || t("mainline.live.unnamed")}
 									</span>
-									<span className="shrink-0 text-faint text-xs tabular-nums">
+									<span className="live-pill">
 										{formatUpcoming(s.nextRunAt, Date.now(), i18n.language)}
 									</span>
 								</button>
 							))}
 							{row.scheduling > 0 && (
-								<div className="px-1.5 py-1 text-faint text-xs">
+								<div className="px-2 py-1 text-faint text-xs">
 									{t("mainline.activity.scheduling")}
 								</div>
 							)}
