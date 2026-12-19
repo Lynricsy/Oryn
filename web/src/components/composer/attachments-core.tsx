@@ -785,7 +785,7 @@ export function useAttachments({
  * 快速小窗在 Linux / Windows 上把它改成正圆（index.css 的 `.quick-attach`）。
  */
 const ATTACH_BTN =
-	"inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[16px] bg-hover text-muted shadow-[inset_0_0_0_1px_var(--glass-line)] transition-colors duration-150 hover:bg-active hover:text-fg";
+	"inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[16px] bg-black text-white transition-[background-color,scale] duration-150 ease-out hover:bg-black/80 active:scale-95";
 
 /**
  * 输入坞的附件入口：加号键。只有「添加附件」一项时直接选文件；否则展开附件菜单：
