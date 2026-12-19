@@ -437,7 +437,10 @@ struct ToolsCapsule: View {
   let palette: HeaderPalette
   let action: (String) -> Void
 
-  /// 胶囊左右各留 4（与下面的 padding 一致）。
+  /// 只有一枚头像钮：整块胶囊就是一枚圆钮，不留左右内边距，44×44 全是热区（头像仍按减 8 算，四周留 4）。
+  private var soloAvatar: Bool { tools.items.count == 1 && tools.items[0].avatar != nil }
+
+  /// 头像边长：胶囊左右各让 4（多枚钮时与下面的 padding 一致），高度上下各让 4。
   private var avatarSide: CGFloat {
     let slot = (CGFloat(tools.frame.width) - 8) / CGFloat(max(1, tools.items.count))
     return max(16, min(CGFloat(tools.frame.height) - 8, slot))
@@ -462,7 +465,7 @@ struct ToolsCapsule: View {
         .accessibilityAddTraits(item.on == true ? .isSelected : [])
       }
     }
-    .padding(.horizontal, 4)
+    .padding(.horizontal, soloAvatar ? 0 : 4)
     .glassEffect(.regular.interactive(), in: Capsule())
   }
 
