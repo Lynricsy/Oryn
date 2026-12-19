@@ -261,6 +261,8 @@ type pendingCmd struct {
 	internal chan json.RawMessage
 	// after 在应答到达后、持有线程锁时执行（如 get_state 刷新缓冲）。
 	after func(t *thread, resp omprpc.Envelope, data json.RawMessage)
+	// onDrop 在命令没等到应答就被结算为失败（agent 流结束、线程删除，见 failPendingLocked）时、持有线程锁执行。
+	onDrop func(t *thread)
 	// refreshesState 标记控制面内部刷新缓存 state 的 get_state（refreshStateLocked）：它在途时缓存的 state 已知过时，
 	// 快照省略 state，让订阅方自己补拉（见 stateRefreshPendingLocked）。
 	refreshesState bool
@@ -632,8 +634,14 @@ func (s *Service) prepareCoordinator(ctx context.Context, ctl *link.Ctl, t *thre
 
 // markFailed 把线程标为 failed（agent 没能启动）并记下原因，供 Thread.error / 状态事件的 agent_failed 使用。
 func (s *Service) markFailed(ctx context.Context, t *thread, cause error) {
-	reason := failReason(cause)
 	t.mu.Lock()
+	s.markFailedLocked(ctx, t, cause)
+	t.mu.Unlock()
+}
+
+// markFailedLocked 同 markFailed，调用方持有 t.mu。
+func (s *Service) markFailedLocked(ctx context.Context, t *thread, cause error) {
+	reason := failReason(cause)
 	t.failed = true
 	s.mu.Lock()
 	prev, had := s.agentFail[t.id]
@@ -649,7 +657,6 @@ func (s *Service) markFailed(ctx context.Context, t *thread, cause error) {
 	if !s.recompute(ctx, t) && (!had || prev != reason) {
 		s.publish(ctx, t.id)
 	}
-	t.mu.Unlock()
 }
 
 // clearFailedLocked 清除线程的 failed 标记与 agent 失败原因。调用方持有 t.mu。
@@ -864,24 +871,73 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	s.notifyReadyWaiters(t, apigen.AgentStatusReady)
 	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
 	s.registerChatSecretsLocked(t, nil)
+	// fork copy：副本 agent 在 fork 成功之前还开着复制来的源会话（同一个会话 id），任何别的命令都不能先于它执行
+	if t.forkPending || (t.forkEntry != "" && t.failed) {
+		// fork 在途，或上次 fork 失败（线程处于 error，重启 agent 后重试）：其余命令继续排队
+		return
+	}
 	if t.forkEntry != "" {
-		entry := t.forkEntry
-		t.forkEntry = ""
-		cmd := map[string]string{"type": "fork"}
-		if entry != forkAtWhole {
-			cmd["entryId"] = entry
-		}
-		frame, _ := json.Marshal(cmd)
-		// 持久化的 fork 阶段在 agent 应答后才清除（重启前未应答则重发）
-		_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "fork", after: func(t *thread, env omprpc.Envelope, _ json.RawMessage) {
+		s.sendForkLocked(ctx, t)
+		return
+	}
+	s.dispatchReadyLocked(ctx, t)
+}
+
+// sendForkLocked 向就绪的副本 agent 下发 fork（fork copy / 回退路径，见 forkAtWhole）并挂起其余命令：只有成功且未取消的
+// 应答才清除持久化的 fork 阶段、放行排队的命令；失败或被取消时线程进入 error（fork_failed），阶段保留，重启 agent 后重试。
+// 调用方持有 t.mu 且 agent 就绪。
+func (s *Service) sendForkLocked(ctx context.Context, t *thread) {
+	entry := t.forkEntry
+	t.forkEntry = ""
+	cmd := map[string]string{"type": "fork"}
+	if entry != forkAtWhole {
+		cmd["entryId"] = entry
+	}
+	frame, _ := json.Marshal(cmd)
+	id := s.newCmdID()
+	frame, _ = omprpc.SetID(frame, id)
+	t.pending[id] = &pendingCmd{cmdType: "fork",
+		onSendFailure: func(t *thread, _ string) {
+			// 没写进 agent 流（流正在断开）：下次就绪时重发
+			t.forkPending, t.forkEntry = false, entry
+		},
+		onDrop: func(t *thread) {
+			// 没等到应答（流断开、进程退出）：不知道是否已生效，下次就绪时重发（再 fork 一次仍是新会话 id）
+			t.forkPending, t.forkEntry = false, entry
+		},
+		after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+			t.forkPending = false
 			if undelivered(env) {
 				// 进程在 fork 到达前退出：重启后的进程就绪时重发
 				t.forkEntry = entry
 				return
 			}
+			var r struct {
+				Cancelled bool `json:"cancelled"`
+			}
+			_ = json.Unmarshal(data, &r)
+			if !env.OK() || r.Cancelled {
+				why := "cancelled by the agent"
+				if !env.OK() {
+					why = env.ErrorText()
+				}
+				slog.Warn("threads: fork copy 的 fork 没有完成，排队命令暂缓", "thread", t.id, "entry", entry, "reason", why)
+				t.forkEntry = entry
+				s.markFailedLocked(context.Background(), t, fmt.Errorf("fork copy: agent fork failed: %s", why))
+				return
+			}
 			_ = s.setForkOpLocked(context.Background(), t, nil)
-		}})
-	}
+			if t.agentReady() && !t.stopping {
+				s.dispatchReadyLocked(context.Background(), t)
+			}
+		}}
+	t.forkPending = true
+	s.dispatchLocked(t, frame)
+}
+
+// dispatchReadyLocked 是 agent 就绪（且没有待完成的 fork）之后的下发：会话起点记录、挂起的配置帧与排队命令。
+// 调用方持有 t.mu 且 agent 就绪。
+func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	if st := s.orbState(t.orbID); st == "freezing" || st == "stopping" {
 		// 冻结闸门已提交、容器即将暂停：写进流的命令要等解冻才会被处理。排队；队列里有用户命令时请求唤醒
 		// （orbs 在暂停完成后执行）；orb 回到非暂停状态时 handleOrbEvent 下发队列。只有只读查询时不唤醒：
@@ -1000,6 +1056,9 @@ func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
 		s.deliver(p, resp)
 		s.failTagged(t.id, p, reason)
 		delete(t.pending, id)
+		if p.onDrop != nil {
+			p.onDrop(t)
+		}
 	}
 	if all {
 		for _, sl := range t.msgOrder {
@@ -1499,8 +1558,8 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 		h.ID = id
 	}
 	// 刷新停止期间旧 agent 不再接新命令；orb 冻结 / 停机 / 唤醒途中，旧流也可能失效。先排队，
-	// 等待可用的流，由 onReadyLocked 下发。
-	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) {
+	// 等待可用的流，由 onReadyLocked 下发。fork copy 的 fork 还没成功时同样排队（见 sendForkLocked）。
+	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" {
 		if p != nil {
 			t.pending[h.ID] = p
 		}

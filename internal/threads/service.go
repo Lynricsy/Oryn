@@ -440,6 +440,8 @@ type thread struct {
 	copyFrom string
 	// forkEntry 非空时，agent 就绪后向其发送 fork{entryId}（fork copy / 回退路径）。
 	forkEntry string
+	// forkPending 为真时 fork 已下发、应答未到：其余命令排队，等 fork 成功后再下发（见 sendForkLocked）。
+	forkPending bool
 	// readyWaiters 在 agent 就绪或退出时收到通知（fork share 回退检测用）。
 	readyWaiters []chan apigen.AgentStatus
 	// forkOp 是持久化的 fork 续作阶段（threads.fork_op），nil = 无。
