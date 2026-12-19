@@ -855,6 +855,7 @@ export function AttachButton({
 						key: "files",
 						label: t("attachments.attach"),
 						icon: "attach",
+						attrs: { "data-testid": "attach-files" } as const,
 						onSelect: () => fileInput.current?.click(),
 					},
 					...(coarse
