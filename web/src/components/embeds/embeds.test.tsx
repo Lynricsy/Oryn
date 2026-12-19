@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { AssetUrlContext } from "../../lib/asset-urls";
+import { tokenPillClass } from "../../lib/token-style";
 import { getThreadStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
@@ -278,10 +279,17 @@ describe("LocationRef / ProcRef", () => {
 		const chips = [
 			...container.querySelectorAll('[data-embed-ref="location"]'),
 		];
-		expect(chips.map((c) => c.lastElementChild?.textContent)).toEqual([
-			"src/a.ts:42",
-			"web/b.tsx:7-9",
+		// 与同一文件的文件引用同款药丸：标签是文件名 + 行号部分，悬停看完整路径与「打开到该行」
+		expect(
+			chips.map((c) => [c.tagName, c.lastElementChild?.textContent]),
+		).toEqual([
+			["BUTTON", "a.ts:42"],
+			["BUTTON", "b.tsx:7-9"],
 		]);
+		expect(chips[1]?.getAttribute("title")).toBe(
+			"/home/user/repo/web/b.tsx\n在文件中打开第 7 行",
+		);
+		expect(chips[1]?.className).toContain(tokenPillClass("file"));
 		act(() => (chips[1] as HTMLButtonElement).click());
 		expect(uiStore.getState().fileSel[T]).toMatchObject({
 			path: "/home/user/repo/web/b.tsx",
@@ -300,7 +308,8 @@ describe("LocationRef / ProcRef", () => {
 		);
 		const chip = container.querySelector('[data-embed-ref="location"]');
 		expect(chip?.tagName).toBe("SPAN");
-		expect(chip?.classList.contains("md-loc")).toBe(true);
+		expect(chip?.lastElementChild?.textContent).toBe("a.ts:3");
+		expect(chip?.getAttribute("title")).toBe("/home/user/repo/src/a.ts");
 	});
 
 	it("裸写的 agent:// / proc://：线程认得的名字是带状态的芯片，认不出时同提及药丸", () => {
