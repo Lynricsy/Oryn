@@ -159,7 +159,7 @@ body {
 
 /*
  * 浮窗（快速提问小窗、托盘面板，lib/float-surface.ts）：窗口本身透明，内容画在一块带边线与圆角的 .float-surface 上。
- * 有材质（macOS 毛玻璃、Windows 11 Acrylic）时面板令牌换成半透明，让系统材质透出来；实色时与主界面同一套令牌。
+ * 有材质（macOS 毛玻璃、Windows 11 合成层模糊）时面板令牌换成半透明，让背后的模糊透出来；实色时与主界面同一套令牌。
  * 无层：要压过 @layer 里的 body 底色与 Tailwind 工具类。
  */
 :root[data-float] body {
@@ -171,9 +171,14 @@ body {
 	border-radius: var(--float-r, 0px);
 	overflow: hidden;
 }
-/* macOS 输入条沿用超椭圆，附件键与外框相差 6px（含描边）。Linux 两端是半圆。 */
+/* macOS 输入条沿用超椭圆，附件键与外框相差 6px（含描边）。Linux、Windows 两端是半圆。 */
 :root[data-float] .float-surface[data-quick-bar="macos"] {
 	border-radius: min(22px, var(--float-r));
+}
+/* Windows 的模糊层由壳按圆弧裁（floating.rs 的 win 模块），外框也得是圆弧才对得齐 */
+:root[data-float][data-material="acrylic"] .float-surface {
+	--sq-s: 1;
+	corner-shape: round;
 }
 .quick-attach > label {
 	width: 32px;
@@ -183,12 +188,16 @@ body {
 	background: var(--hover);
 	box-shadow: inset 0 0 0 1px var(--glass-line);
 }
-[data-quick-bar="linux"],
-[data-quick-bar="linux"] .quick-attach > label {
+:is([data-quick-bar="linux"], [data-quick-bar="windows"]),
+:is([data-quick-bar="linux"], [data-quick-bar="windows"])
+	.quick-attach
+	> label {
 	--sq-s: 1;
 	corner-shape: round;
 }
-[data-quick-bar="linux"] .quick-attach > label {
+:is([data-quick-bar="linux"], [data-quick-bar="windows"])
+	.quick-attach
+	> label {
 	border-radius: 50%;
 }
 .quick-attach > label:hover {
@@ -251,6 +260,24 @@ body {
 		opacity: 0;
 		translate: 0 12px;
 	}
+}
+/*
+ * 输入坞（.glass-dock）：主界面里它压在不透明的转录上，薄底色加模糊就是一块实在的磨砂板；浮窗里底下是透明页面，
+ * backdrop-filter 取不到桌面，照搬薄底色会透成一层薄纱。这里给它近乎不透明的底，叠在面板上与主界面观感一致。
+ */
+:root[data-float]:is(
+	[data-material="vibrancy"],
+	[data-material="acrylic"],
+	[data-material="glass"]
+) {
+	--dock-bg: oklch(0.992 0.003 var(--tint-h) / 0.82);
+}
+:root[data-float][data-theme="dark"]:is(
+	[data-material="vibrancy"],
+	[data-material="acrylic"],
+	[data-material="glass"]
+) {
+	--dock-bg: oklch(0.18 0.011 var(--tint-h) / 0.82);
 }
 :root[data-float]:is([data-material="vibrancy"], [data-material="acrylic"]) {
 	--bg: transparent;
@@ -452,13 +479,14 @@ main.pt-safe[data-safe-bleed] {
 	 * 滤镜写在 :root，首条消息过渡（--morph-blur）同用一份。
 	 */
 	:root {
+		--dock-bg: color-mix(in oklab, var(--panel) 46%, transparent);
 		--dock-filter: blur(14px) saturate(1.5) brightness(1.04) contrast(0.86);
 	}
 	:root[data-theme="dark"] {
 		--dock-filter: blur(14px) saturate(1.4) brightness(0.76) contrast(0.95);
 	}
 	.glass-dock::before {
-		background: color-mix(in oklab, var(--panel) 46%, transparent);
+		background: var(--dock-bg);
 		-webkit-backdrop-filter: var(--dock-filter);
 		backdrop-filter: var(--dock-filter);
 	}
@@ -574,7 +602,7 @@ main.pt-safe[data-safe-bleed] {
 	::view-transition-image-pair(composer-dock) {
 		overflow: clip;
 		border-radius: var(--r-xl);
-		background: color-mix(in oklab, var(--panel) 46%, transparent);
+		background: var(--dock-bg);
 		box-shadow:
 			var(--sh-md),
 			inset 0 1px 0 var(--glass-hi),
