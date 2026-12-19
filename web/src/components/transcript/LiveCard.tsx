@@ -14,7 +14,6 @@ import { motionAllowed } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
-import { AgentStatusRing } from "../ui/AgentStatusAvatar";
 import { Icon } from "../ui/icons";
 import { ThreadStateIcon } from "../ui/primitives";
 import type { BubbleLive } from "./bubble-rows";
@@ -26,6 +25,9 @@ export const LiveLatestContext = createContext<ReadonlyMap<string, string>>(
 
 /** 行的外观见 index.css 的 `.live-row`（托盘里的行，悬停浮起成瓷片）。 */
 const ROW = "live-row";
+/** 分组标题：图标章（线程 / 定时）+ 一行小字，同视图卡片的页眉。 */
+const HEAD =
+	"flex items-center gap-2 px-1.5 pt-0.5 pb-1 font-medium text-muted text-xs";
 
 export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 	const { t, i18n } = useTranslation();
@@ -73,8 +75,10 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 				>
 					{(anyLive || row.spawning > 0) && (
 						<div>
-							<div className="flex items-center gap-2 px-2 pt-1 pb-1.5 text-faint text-xs">
-								<AgentStatusRing state="running" size={12} />
+							<div className={HEAD}>
+								<span className="live-head-ic">
+									<Icon name="chats" size={13} aria-hidden />
+								</span>
 								{t("mainline.live.threads", { count: liveCount })}
 							</div>
 							{threads.map(
@@ -133,7 +137,10 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 					)}
 					{(schedules.length > 0 || row.scheduling > 0) && (
 						<div className={anyLive || row.spawning > 0 ? "mt-1.5" : undefined}>
-							<div className="px-2 pt-1 pb-1.5 text-faint text-xs">
+							<div className={HEAD}>
+								<span className="live-head-ic">
+									<Icon name="clock" size={13} aria-hidden />
+								</span>
 								{t("mainline.live.schedules")}
 							</div>
 							{schedules.map((s) => (
