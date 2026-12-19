@@ -5489,6 +5489,7 @@
 		"menu": {
 			"more": "更多",
 			"open": "打开",
+			"openPage": "在整页打开",
 			"export": "导出…",
 			"png": "下载 PNG",
 			"pngUnavailable": "控制面的渲染器不可用",

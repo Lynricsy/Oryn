@@ -5489,6 +5489,7 @@
 		"menu": {
 			"more": "More",
 			"open": "Open",
+			"openPage": "Open full page",
 			"export": "Export…",
 			"png": "Download PNG",
 			"pngUnavailable": "The control plane renderer isn't available",

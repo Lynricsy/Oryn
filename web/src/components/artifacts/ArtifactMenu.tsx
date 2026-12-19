@@ -87,6 +87,8 @@ export interface ArtifactMenuProps {
 	onHistory?(): void;
 	/** 查看器的「在浏览器中打开」（带正在查看的版本）；缺省 = 打开跟随最新版本的地址。 */
 	onOpenInBrowser?(): void;
+	/** 查看器的「在整页打开」（右面板）；缺省没有这一项。 */
+	onOpenPage?(): void;
 	/** 卡片的统一上下文菜单（右键、`Shift+F10`、长按）读这份菜单项：每次渲染写入最新的取值函数。 */
 	itemsRef?: RefObject<(() => MenuItem[]) | null>;
 	/** 触发按钮的 tabIndex（卡片网格只有一个 Tab 停靠点，按钮为 -1）。 */
@@ -101,6 +103,7 @@ export function ArtifactMenu({
 	onReload,
 	onHistory,
 	onOpenInBrowser,
+	onOpenPage,
 	itemsRef,
 	tabIndex,
 	align = "right",
@@ -233,6 +236,16 @@ export function ArtifactMenu({
 									icon: "share" as const,
 									label: t("artifacts.share.menu"),
 									onSelect: () => setDialog("share"),
+								},
+							]
+						: []),
+					...(place === "viewer" && onOpenPage
+						? [
+								{
+									key: "page",
+									icon: "shapes" as const,
+									label: t("artifacts.menu.openPage"),
+									onSelect: onOpenPage,
 								},
 							]
 						: []),
