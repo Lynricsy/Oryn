@@ -14,6 +14,9 @@ pub const QUICK: &str = "quick";
 pub const TRAY: &str = "tray";
 /// 浮窗离工作区边缘（与托盘图标）至少留的逻辑像素。
 const MARGIN: f64 = 8.0;
+/// Windows 透明浮窗四周给阴影留的透明边（逻辑像素）：阴影由页面画在这圈边里（见 [`Surface::inset`]）。
+#[cfg(target_os = "windows")]
+const SHADOW_INSET: f64 = 24.0;
 
 /// 浮窗材质：macOS 毛玻璃、Windows 11 合成层模糊（`acrylic`）、有合成器的 Linux 半透明玻璃（合成器支持时模糊背后），其余实色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -33,6 +36,16 @@ pub enum Material {
 pub struct Surface {
     pub material: Material,
     pub radius: f64,
+    /// 窗口四周留给阴影的透明边（逻辑像素）：面板画在内缩这么多的位置，外面一圈由页面画阴影。
+    /// 只有 Windows 透明浮窗不为 0——DWM 阴影按矩形窗口画、圆角固定约 8px，配不上大圆角（见 [`decorate`]）。
+    pub inset: f64,
+}
+
+impl Surface {
+    /// 面板尺寸（逻辑像素）加上四周阴影边，即窗口尺寸。
+    pub fn outer(self, (w, h): (f64, f64)) -> (f64, f64) {
+        (w + 2.0 * self.inset, h + 2.0 * self.inset)
+    }
 }
 
 /// 工作区（物理像素）与缩放。
@@ -105,9 +118,18 @@ fn detect() -> (Material, bool) {
 /// 本平台的浮窗外观；`radius` 是页面想要的圆角。
 pub fn surface(radius: f64) -> Surface {
     let (material, rounded) = *PLATFORM;
+    #[cfg(target_os = "windows")]
+    let inset = if material == Material::Acrylic {
+        SHADOW_INSET
+    } else {
+        0.0
+    };
+    #[cfg(not(target_os = "windows"))]
+    let inset = 0.0;
     Surface {
         material,
         radius: if rounded { radius } else { 0.0 },
+        inset,
     }
 }
 
@@ -115,7 +137,8 @@ pub fn surface(radius: f64) -> Surface {
 /// 没有合成器时透明区域会画成黑色）。
 /// Linux 上不设「不可调尺寸」：GTK 让不可调尺寸的窗口至少有子控件的自然尺寸，WebKitWebView 的自然尺寸是
 /// 200×200，输入条就缩不到 200 以下；无边框窗口本来也没有可拖的边。
-/// Windows 透明浮窗不要 DWM 阴影：它按矩形窗口画（带约 8px 圆角与 1px 边线），会在大圆角外露出一圈方框。
+/// Windows 透明浮窗不要 DWM 阴影：它按矩形窗口画（带约 8px 圆角与 1px 边线），会在大圆角外露出一圈方框；
+/// 改由页面在窗口四周的透明边（`Surface::inset`）里按面板的圆角画阴影。
 pub fn decorate<'a>(
     b: WebviewWindowBuilder<'a, Wry, AppHandle>,
     s: Surface,
@@ -145,7 +168,7 @@ pub fn decorate<'a>(
 
 /// 建好之后：macOS 转成非激活 NSPanel 并挂失焦回调；其它平台在窗口事件里处理失焦与关闭（关闭一律拦下）。
 /// Linux：玻璃窗口请合成器模糊背后，实色窗口按 `surface.radius` 把形状裁成圆角矩形（尺寸变了重裁）。
-/// Windows：透明窗口挂上按 `surface.radius` 裁圆角的模糊层（尺寸变了重裁）。
+/// Windows：透明窗口挂上按 `surface.radius` 裁圆角、四周内缩 `surface.inset` 的模糊层（尺寸变了重裁）。
 pub fn finish(
     window: &WebviewWindow,
     level: Level,
@@ -172,7 +195,7 @@ pub fn finish(
     let backed = surface.material == Material::Acrylic;
     #[cfg(target_os = "windows")]
     if backed {
-        win::backdrop(window, surface.radius);
+        win::backdrop(window, surface.radius, surface.inset);
     }
     #[cfg(target_os = "macos")]
     let _ = surface;
@@ -483,11 +506,13 @@ mod win {
     use windows::UI::Composition::{CompositionRoundedRectangleGeometry, Compositor};
     use windows_numerics::Vector2;
 
-    /// 一个浮窗的模糊层：目标要留着（释放即从窗口上摘掉），裁剪形状随窗口尺寸与页面圆角（CSS px）改。
+    /// 一个浮窗的模糊层：目标要留着（释放即从窗口上摘掉），裁剪形状随窗口尺寸与页面圆角（CSS px）改，
+    /// 四周内缩阴影边（CSS px）。
     struct Backdrop {
         _target: DesktopWindowTarget,
         shape: CompositionRoundedRectangleGeometry,
         radius: Cell<f64>,
+        inset: f64,
     }
 
     thread_local! {
@@ -523,11 +548,11 @@ mod win {
         window.hwnd().ok().map(|h| h.0 as isize)
     }
 
-    /// 给窗口挂上按 `radius`（CSS px）裁圆角的模糊层；失败只记日志，窗口仍是透明的半透明底色。
-    pub fn backdrop(window: &WebviewWindow, radius: f64) {
+    /// 给窗口挂上按 `radius`（CSS px）裁圆角、四周内缩 `inset` 的模糊层；失败只记日志，窗口仍是透明的半透明底色。
+    pub fn backdrop(window: &WebviewWindow, radius: f64, inset: f64) {
         let Some(hwnd) = hwnd_of(window) else { return };
         let _ = window.run_on_main_thread(move || {
-            if let Err(e) = attach(HWND(hwnd as *mut c_void), radius) {
+            if let Err(e) = attach(HWND(hwnd as *mut c_void), radius, inset) {
                 crate::eventlog::log("float.backdrop", json!({"error": e.to_string()}));
             }
         });
@@ -548,7 +573,7 @@ mod win {
         });
     }
 
-    fn attach(hwnd: HWND, radius: f64) -> Result<()> {
+    fn attach(hwnd: HWND, radius: f64, inset: f64) -> Result<()> {
         let on = BOOL::from(true);
         // SAFETY: hwnd 是本进程刚建好的浮窗，属性值的指针与尺寸对应
         unsafe {
@@ -582,6 +607,7 @@ mod win {
             _target: target,
             shape,
             radius: Cell::new(radius),
+            inset,
         };
         b.fit(hwnd)?;
         BACKDROPS.with(|m| m.borrow_mut().insert(hwnd.0 as isize, b));
@@ -589,17 +615,22 @@ mod win {
     }
 
     impl Backdrop {
-        /// 合成层按物理像素：圆角按窗口 DPI 换算，并像 CSS 一样夹到短边一半（单行输入条两端是半圆）。
+        /// 合成层按物理像素：圆角与阴影边按窗口 DPI 换算，圆角像 CSS 一样夹到短边一半（单行输入条两端是半圆）。
         fn fit(&self, hwnd: HWND) -> Result<()> {
-            let radius = self.radius.get();
             let mut rc = RECT::default();
             // SAFETY: hwnd 有效，rc 是本地变量
             unsafe { GetClientRect(hwnd, &mut rc)? };
             // SAFETY: 同上
-            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-            let (w, h) = (f64::from(rc.right - rc.left), f64::from(rc.bottom - rc.top));
+            let scale = f64::from(unsafe { GetDpiForWindow(hwnd) }.max(96)) / 96.0;
+            let inset = self.inset * scale;
+            let w = (f64::from(rc.right - rc.left) - 2.0 * inset).max(0.0);
+            let h = (f64::from(rc.bottom - rc.top) - 2.0 * inset).max(0.0);
             // 与 CSS 对放不下的统一圆角等比缩小的结果一致
-            let r = (radius * f64::from(dpi) / 96.0).min(w / 2.0).min(h / 2.0) as f32;
+            let r = (self.radius.get() * scale).min(w / 2.0).min(h / 2.0) as f32;
+            self.shape.SetOffset(Vector2 {
+                X: inset as f32,
+                Y: inset as f32,
+            })?;
             self.shape.SetSize(Vector2 {
                 X: w as f32,
                 Y: h as f32,
