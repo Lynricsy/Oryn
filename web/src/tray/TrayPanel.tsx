@@ -15,7 +15,11 @@ import { useTranslation } from "react-i18next";
 import { BrandMark } from "../components/ui/data";
 import { Icon, type IconName } from "../components/ui/icons";
 import { Kbd, Spinner } from "../components/ui/primitives";
-import { applyFloatTheme, installFloatSurface } from "../lib/float-surface";
+import {
+	applyFloatTheme,
+	installFloatSurface,
+	onFloatMargin,
+} from "../lib/float-surface";
 import { formatRelative } from "../lib/format";
 import type { HostPanelThread } from "../lib/host";
 import { act, fetchState, onState, type TrayState } from "./bridge";
@@ -170,6 +174,9 @@ export function TrayPanel(): ReactNode {
 		installFloatSurface(state.surface);
 		applyFloatTheme(state.surface, state.panel?.theme, state.panel?.accent);
 	}, [state, i18n]);
+
+	// 点在面板四周的阴影边上（Windows）：当作点了面板外面
+	useEffect(() => onFloatMargin(() => act({ kind: "dismiss" })), []);
 
 	// 面板收起后「更多」也收起（下次弹出是干净的）
 	useEffect(() => {

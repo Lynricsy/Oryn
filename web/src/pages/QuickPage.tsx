@@ -39,6 +39,7 @@ import { Toasts } from "../components/ui/Toasts";
 import { releaseSplash } from "../lib/boot-splash";
 import { assistantThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
+import { onFloatMargin } from "../lib/float-surface";
 import { isImeKeyEvent } from "../lib/ime";
 import { modalHosts } from "../lib/modal";
 import { quickHost } from "../lib/quick-host";
@@ -394,6 +395,9 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, [pickerOpen]);
+
+	// 点在输入条四周的阴影边上（Windows）：当作点了窗口外面，跟失焦一样收起
+	useEffect(() => onFloatMargin(() => quickHost?.hide()), []);
 
 	const send = async () => {
 		const prompt = draft.trim();

@@ -164,6 +164,8 @@ body {
  */
 :root[data-float] body {
 	background: transparent;
+	/* Windows 透明浮窗四周的阴影边：面板内缩，阴影画在这圈里（其它平台为 0） */
+	padding: var(--float-inset, 0px);
 }
 :root[data-float] .float-surface {
 	background: var(--panel);
@@ -179,10 +181,21 @@ body {
 	.float-surface:is([data-quick-bar="macos"], [data-quick-bar="windows"]) {
 	border-radius: min(22px, var(--float-r));
 }
-/* Windows 的模糊层由壳按圆弧裁（floating.rs 的 win 模块），外框也得是圆弧才对得齐 */
+/*
+ * Windows 的模糊层由壳按圆弧裁（floating.rs 的 win 模块），外框也得是圆弧才对得齐。
+ * 系统阴影配不上大圆角，阴影由页面画：范围（下方 6+20-4=22px）不超出 24px 的阴影边（floating.rs 的 SHADOW_INSET）。
+ */
 :root[data-float][data-material="acrylic"] .float-surface {
 	--sq-s: 1;
 	corner-shape: round;
+	box-shadow:
+		0 6px 20px -4px rgb(0 0 0 / 0.28),
+		0 1px 3px rgb(0 0 0 / 0.12);
+}
+:root[data-float][data-material="acrylic"][data-theme="dark"] .float-surface {
+	box-shadow:
+		0 6px 20px -4px rgb(0 0 0 / 0.5),
+		0 1px 3px rgb(0 0 0 / 0.3);
 }
 .quick-attach > label {
 	width: 32px;
@@ -213,6 +226,7 @@ body {
 :root[data-float] .float-surface.quick-chat {
 	--quick-inner: max(0px, calc(var(--float-r) - 1px));
 	overflow: visible;
+	height: calc(100dvh - 2 * var(--float-inset, 0px));
 }
 .quick-chat,
 .quick-chat :has(> .morph-late),
