@@ -493,7 +493,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t CROSS JOIN (
     SELECT COUNT(*) AS total, SUM(state = 'idle') AS done
-    FROM threads WHERE parent_thread_id = CAST(?1 AS TEXT)
+    FROM threads WHERE parent_thread_id = CAST(?1 AS TEXT) AND forked_from_entry_id IS NULL
 ) c
 WHERE t.id = ?1
 `
@@ -1024,7 +1024,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t LEFT JOIN (
     SELECT parent_thread_id, COUNT(*) AS total, SUM(state = 'idle') AS done
-    FROM threads WHERE parent_thread_id IS NOT NULL GROUP BY parent_thread_id
+    FROM threads WHERE parent_thread_id IS NOT NULL AND forked_from_entry_id IS NULL GROUP BY parent_thread_id
 ) c ON c.parent_thread_id = t.id
 WHERE t.hidden = 0
   AND (CAST(?1 AS TEXT) = '' OR t.state = ?1)
@@ -1085,6 +1085,7 @@ type ListThreadSummariesRow struct {
 
 // List payloads never include startup frames, fork operations, prompts or tool policies.
 // Counts must include children excluded by the outer filters (including hidden and archived children).
+// Forks (forked_from_entry_id set) are standalone threads in the sidebar, so only dispatched children count.
 func (q *Queries) ListThreadSummaries(ctx context.Context, arg ListThreadSummariesParams) ([]ListThreadSummariesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadSummaries,
 		arg.State,

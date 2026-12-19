@@ -212,6 +212,7 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t.ID, t.State, t.OrbID, map[string]*apigen.ThreadError{})
 	out.Activity = s.activityPtr(t.ID)
+	out.Subagents = s.subagentsAPI(t.ID)
 	out.PublicShares = s.publicShares(ctx, t.ID)
 	pulls, err := q.ListThreadPulls(ctx, t.ID)
 	if err != nil {

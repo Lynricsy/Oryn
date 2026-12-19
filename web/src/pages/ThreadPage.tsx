@@ -446,13 +446,16 @@ export function ThreadScreen({
 	// 一套结构，线程页会在同一次提交里卸载再挂载：同一线程不算进入，打开的对话框与当前标签保持不变
 	useEffect(() => {
 		shownCount++;
+		const ui = uiStore.getState();
 		if (shownThread !== threadId) {
-			const ui = uiStore.getState();
 			ui.close();
 			closeSideAsk();
 			ui.setThreadTab("agent");
 			shownThread = threadId;
 		}
+		// 从侧栏的子代理行进来：关掉上一线程的对话框之后再打开它的详情
+		const enter = ui.takeEnterDialog(threadId);
+		if (enter) ui.open(enter);
 		return () => {
 			shownCount--;
 			// 卸载与重新挂载的 effect 在同一轮里先后执行；之后仍没有线程页挂着才算离开

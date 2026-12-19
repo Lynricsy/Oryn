@@ -862,6 +862,7 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		api.Error = s.threadError(ctx, t.ID, t.State, t.OrbID, reasons)
 		api.Workspace = archive.workspace
 		api.Activity = s.activityPtr(t.ID)
+		api.Subagents = s.subagentsAPI(t.ID)
 		if n := shares[t.ID]; n > 0 {
 			api.PublicShares = &n
 		}

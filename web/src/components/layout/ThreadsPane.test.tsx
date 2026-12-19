@@ -94,7 +94,7 @@ describe("侧边栏线程树", () => {
 		expect(screen.getByRole("link", { current: "page" })).toBe(parent);
 	});
 
-	it("fork 再 fork：孙线程也渲染并逐级缩进（W10）", () => {
+	it("子线程再派出子线程：孙线程也渲染并逐级缩进（W10）", () => {
 		const g = groupThreads(
 			[
 				th("parent"),
@@ -119,6 +119,66 @@ describe("侧边栏线程树", () => {
 			"1.5rem",
 			"2.5rem",
 		]);
+	});
+
+	it("尚未结束的子代理挂在线程下、排在子线程前：头像带状态，意图不进链接文字；点开跳到线程并打开详情", () => {
+		uiStore.setState({ dialog: null, enterDialog: null });
+		const client = new QueryClient({
+			defaultOptions: { queries: { enabled: false, retry: false } },
+		});
+		const parent = th("a", {
+			state: "working",
+			subagents: [
+				{
+					id: "RaceAudit",
+					agent: "scout",
+					status: "running",
+					description: "审计重连竞争",
+					intent: "读 hub.go 的加锁顺序",
+				},
+				{ id: "Queued", agent: "task", status: "pending" },
+			],
+		});
+		const { container } = render(
+			<QueryClientProvider client={client}>
+				<MemoryRouter initialEntries={["/t/other"]}>
+					<ThreadRow
+						thread={parent}
+						childMap={new Map([["a", [th("ab", { parentThreadId: "a" })]]])}
+					/>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
+			"a",
+			"审计重连竞争",
+			"Queued",
+			"ab",
+		]);
+		expect(screen.getByRole("img", { name: "运行中" })).toBeInTheDocument();
+		expect(screen.getByRole("img", { name: "排队中" })).toBeInTheDocument();
+		expect(
+			container
+				.querySelector('[data-subagent="RaceAudit"] [data-activity]')
+				?.getAttribute("data-activity"),
+		).toBe("读 hub.go 的加锁顺序");
+
+		fireEvent.click(screen.getByText("审计重连竞争"));
+		expect(uiStore.getState().enterDialog).toEqual({
+			threadId: "a",
+			dialog: { kind: "subagent", id: "RaceAudit" },
+		});
+		// 已在该线程：直接打开详情
+		expect(screen.getByText("a").closest("a")).toHaveAttribute(
+			"aria-current",
+			"page",
+		);
+		fireEvent.click(screen.getByText("Queued"));
+		expect(uiStore.getState().dialog).toEqual({
+			kind: "subagent",
+			id: "Queued",
+		});
+		uiStore.setState({ dialog: null, enterDialog: null });
 	});
 
 	it("标题卡图标、时间、子线程计数、活动行都不进链接文字", () => {

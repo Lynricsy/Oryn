@@ -48,6 +48,25 @@ describe("侧边栏分区", () => {
 		expect(g.snoozed.map((t) => t.id)).toEqual(["snoozed"]);
 	});
 
+	it("fork 出的线程按独立线程分组，不挂在源线程下；派出的子线程照常挂着", () => {
+		const g = groupThreads(
+			[
+				th("src", { projectId: "p1" }),
+				th("forked", {
+					projectId: "p1",
+					parentThreadId: "src",
+					forkedFromEntryId: "e42",
+				}),
+				th("dispatched", { projectId: "p1", parentThreadId: "src" }),
+			],
+			NOW,
+		);
+		expect(g.byProject.map((x) => x.threads.map((t) => t.id))).toEqual([
+			["src", "forked"],
+		]);
+		expect(g.children.get("src")?.map((t) => t.id)).toEqual(["dispatched"]);
+	});
+
 	it("按最后一次提示排序：agent 的消息（工具调用、回复）推进最后活动也不换位", () => {
 		const at = (id: string, p: Partial<Thread>) =>
 			th(id, { createdAt: NOW - 10_000, ...p });

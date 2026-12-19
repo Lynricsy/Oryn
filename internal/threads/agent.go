@@ -1300,6 +1300,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	if t.state == StateWorking {
 		s.setActivityLocked(ctx, t, activity)
 	}
+	if (env.Type == "subagent_lifecycle" || env.Type == "subagent_progress") && s.syncSubagentsLocked(t) {
+		s.publish(ctx, t.id)
+	}
 	t.mu.Unlock()
 	if eff.AgentActivity {
 		s.touchAgent(orbID)
