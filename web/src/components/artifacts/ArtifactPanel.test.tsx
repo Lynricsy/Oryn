@@ -1,5 +1,6 @@
 /**
- * ArtifactPanel：切换菜单列出线程的全部 artifact、选中项不在列表里时取最近更新的一个、「放大查看」跳整页；
+ * ArtifactPanel：切换菜单列出线程的全部 artifact、选中项不在列表里时取最近更新的一个；
+ * 三栏下放大按钮原位最大化 / 还原（`Esc` 也还原），整页走更多菜单；不能原位最大化时「放大查看」跳整页；
  * 选择模式下选中的元素写进本线程的输入区草稿，引用条被移除时清掉页面上的选中，切走 artifact 时置空（3.5）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -52,12 +53,12 @@ function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
-function mount() {
+function mount(canMax = false) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[`/t/${T}`]}>
-				<ArtifactPanel threadId={T} />
+				<ArtifactPanel threadId={T} canMax={canMax} />
 				<Routes>
 					<Route path="*" element={<Where />} />
 				</Routes>
@@ -69,7 +70,7 @@ function mount() {
 beforeEach(() => {
 	detailRequests = [];
 	resetComposerDrafts();
-	uiStore.setState({ artifactSel: {} });
+	uiStore.setState({ artifactSel: {}, panelMax: false });
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -151,7 +152,37 @@ describe("ArtifactPanel", () => {
 		);
 	});
 
-	it("放大查看跳到整页查看器", async () => {
+	it("能原位最大化时放大按钮切换最大化，Esc 还原，不离开线程；整页从更多菜单进入", async () => {
+		uiStore.setState({ artifactSel: { [T]: A } });
+		mount(true);
+		await screen.findByTestId("artifact-switch");
+		expect(
+			screen.queryByRole("button", { name: i18n.t("artifacts.panel.expand") }),
+		).toBeNull();
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("rightPanel.maximize") }),
+		);
+		expect(uiStore.getState().panelMax).toBe(true);
+		expect(screen.getByTestId("where")).toHaveTextContent(`/t/${T}`);
+		screen.getByRole("button", { name: i18n.t("rightPanel.restore") });
+		act(() => {
+			fireEvent.keyDown(window, { key: "Escape" });
+		});
+		expect(uiStore.getState().panelMax).toBe(false);
+		// 没最大化时 Esc 不动面板
+		act(() => {
+			fireEvent.keyDown(window, { key: "Escape" });
+		});
+		expect(uiStore.getState().panelMax).toBe(false);
+		screen.getByRole("button", { name: i18n.t("rightPanel.maximize") });
+		fireEvent.click(await screen.findByTestId("artifact-menu"));
+		fireEvent.click(
+			screen.getByRole("menuitem", { name: i18n.t("artifacts.menu.openPage") }),
+		);
+		expect(screen.getByTestId("where")).toHaveTextContent(`/artifacts/${A}`);
+	});
+
+	it("不能原位最大化时放大查看跳到整页查看器", async () => {
 		uiStore.setState({ artifactSel: { [T]: A } });
 		mount();
 		await screen.findByTestId("artifact-switch");

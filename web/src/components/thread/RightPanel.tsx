@@ -741,12 +741,15 @@ export const RightPanel = memo(function RightPanel({
 									? uiStore.getState().setThreadTab(id)
 									: id !== "agent" && uiStore.getState().setPanelTab(id)
 							}
-							// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断
-							reserve={canMax && shown === "info" ? 36 : 0}
+							// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
+							// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
+							reserve={
+								canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
+							}
 						/>
 					</>
 				)}
-				{canMax && shown !== "info" && (
+				{canMax && shown !== "info" && shown !== "artifacts" && (
 					<IconButton
 						icon={max ? "minimize" : "maximize"}
 						size={14}
@@ -795,7 +798,9 @@ export const RightPanel = memo(function RightPanel({
 								/>
 							)}
 							{shown === "terminal" && <TerminalPanel threadId={threadId} />}
-							{shown === "artifacts" && <ArtifactPanel threadId={threadId} />}
+							{shown === "artifacts" && (
+								<ArtifactPanel threadId={threadId} canMax={canMax} />
+							)}
 							{shown === "portal" && (
 								<PortalPanel threadId={threadId} orbId={orbId} />
 							)}

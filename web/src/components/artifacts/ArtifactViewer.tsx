@@ -131,8 +131,10 @@ export interface ArtifactViewerProps {
 	threadId?: string;
 	/** 进入时就打开版本历史（`/artifacts/<id>?history=1`）。 */
 	initialHistory?: boolean;
-	/** 整页的返回（按钮与 `Esc`）。 */
+	/** 整页的返回（按钮与 `Esc`）；右面板只接 `Esc`（最大化时还原面板）。 */
 	onBack?(): void;
+	/** 更多菜单的「在整页打开」（右面板放大按钮不跳整页时）。 */
+	onOpenPage?(): void;
 	/**
 	 * 右面板（3.5）：选择模式下选中的元素交出去（写进输入区草稿）；`null` = 没有选中了（清除选中、退出模式、
 	 * 帧重建、卸载）。只在交出过非空的选中之后才会报 `null`。
@@ -204,6 +206,7 @@ export function ArtifactViewer({
 	threadId,
 	initialHistory = false,
 	onBack,
+	onOpenPage,
 	onSelection,
 	selectionHeld = false,
 }: ArtifactViewerProps): ReactNode {
@@ -358,7 +361,7 @@ export function ArtifactViewer({
 		}
 	}
 
-	// Esc 依次：回到最新版本 → 退出选择 / 评论模式 → 关掉侧栏 → 返回（整页）
+	// Esc 依次：回到最新版本 → 退出选择 / 评论模式 → 关掉侧栏 → 返回（整页）/ 还原（最大化的右面板）
 	const escRef = useRef<() => boolean>(() => false);
 	escRef.current = () => {
 		if (pinned) {
@@ -376,7 +379,7 @@ export function ArtifactViewer({
 			setSide(null);
 			return true;
 		}
-		if (variant === "page" && onBack) {
+		if (onBack) {
 			onBack();
 			return true;
 		}
@@ -745,6 +748,7 @@ export function ArtifactViewer({
 							setSide("history");
 						}}
 						onOpenInBrowser={() => openInBrowser()}
+						onOpenPage={onOpenPage}
 					/>
 				)}
 				<span className="flex-1" />
