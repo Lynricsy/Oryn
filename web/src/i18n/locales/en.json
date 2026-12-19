@@ -6883,7 +6883,7 @@
 		}
 	},
 	"quick": {
-		"placeholder": "Ask Oryn anything…",
+		"placeholder": "Ask{{who}}anything…",
 		"send": "Send",
 		"newChat": "New chat",
 		"openInMain": "Open in main window",

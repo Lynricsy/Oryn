@@ -13,6 +13,7 @@ import {
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as IdentityQueries from "../api/identity-queries";
 import type * as Queries from "../api/queries";
 import type * as SpaceQueries from "../api/space-queries";
 import { DOUBLE_ESC_MS } from "../lib/composer";
@@ -67,6 +68,10 @@ vi.mock("../api/queries", async (orig) => ({
 		refetch: h.refetch,
 	}),
 }));
+vi.mock("../api/identity-queries", async (orig) => ({
+	...(await orig<typeof IdentityQueries>()),
+	useAssistantIdentity: () => ({ name: "Cyrene", avatar: {} }),
+}));
 vi.mock("../api/language-queries", () => ({
 	useLanguageSync: () => undefined,
 }));
@@ -103,6 +108,11 @@ function mount(path = "/quick") {
 	);
 }
 
+/** 输入条的输入框（可访问名即占位的文字版）。 */
+function quickInput(): HTMLElement {
+	return screen.getByRole("textbox", { name: "问 Cyrene 任何事…" });
+}
+
 function showWindow(e: QuickShowEvent) {
 	act(() => {
 		for (const cb of h.show) cb(e);
@@ -124,11 +134,19 @@ afterEach(() => {
 });
 
 describe("快速提问小窗", () => {
+	it("空输入框叠出「问 ◉ 助手名 任何事…」占位，有内容时收起", () => {
+		mount();
+		const hint = screen.getByTestId("quick-placeholder");
+		expect(hint).toHaveTextContent("问Cyrene任何事…");
+		fireEvent.change(quickInput(), { target: { value: " " } });
+		expect(screen.queryByTestId("quick-placeholder")).toBeNull();
+	});
+
 	it("就绪后告诉壳；输入后按 Enter 新建助手对话，进入聊天段并通知壳换成聊天尺寸", async () => {
 		h.create.mockResolvedValue({ id: "T-new", title: "" });
 		mount();
 		await waitFor(() => expect(h.quickHost.ready).toHaveBeenCalled());
-		const input = screen.getByPlaceholderText("问 Oryn 任何事…");
+		const input = quickInput();
 		fireEvent.change(input, { target: { value: "  明天的会几点？ " } });
 		fireEvent.keyDown(input, { key: "Enter" });
 		expect(await screen.findByTestId("thread-screen")).toHaveTextContent(
@@ -152,7 +170,7 @@ describe("快速提问小窗", () => {
 	it("发送失败保留草稿，不提前展开聊天窗", async () => {
 		h.create.mockRejectedValueOnce(new Error("发送失败"));
 		mount();
-		const input = screen.getByPlaceholderText("问 Oryn 任何事…");
+		const input = quickInput();
 		fireEvent.change(input, { target: { value: "保留的问题" } });
 		fireEvent.keyDown(input, { key: "Enter" });
 		expect(await screen.findByRole("alert")).toHaveTextContent("发送失败");
@@ -162,7 +180,7 @@ describe("快速提问小窗", () => {
 
 	it("Shift+Enter 换行不发送；空输入不发送", () => {
 		mount();
-		const input = screen.getByPlaceholderText("问 Oryn 任何事…");
+		const input = quickInput();
 		fireEvent.keyDown(input, { key: "Enter" });
 		fireEvent.change(input, { target: { value: "第一行" } });
 		fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
@@ -186,7 +204,7 @@ describe("快速提问小窗", () => {
 		quickStore.setState({ lastActiveAt: Date.now() - 11 * 60_000 });
 		showWindow({ resetMinutes: 10 });
 		expect(screen.queryByTestId("thread-screen")).toBeNull();
-		expect(screen.getByPlaceholderText("问 Oryn 任何事…")).toBeInTheDocument();
+		expect(quickInput()).toBeInTheDocument();
 	});
 
 	it("实时连接因登录失效停下后，唤起时重新确认身份，成功就重连并回到输入条", async () => {
@@ -203,7 +221,7 @@ describe("快速提问小窗", () => {
 		expect(h.refetch).toHaveBeenCalledTimes(1);
 		// 重连成功后连接状态离开 unauthorized，输入条回来
 		act(() => connectionStore.setState({ status: "open" }));
-		expect(screen.getByPlaceholderText("问 Oryn 任何事…")).toBeInTheDocument();
+		expect(quickInput()).toBeInTheDocument();
 	});
 
 	it("身份仍未确认时唤起不重连", async () => {
@@ -218,7 +236,7 @@ describe("快速提问小窗", () => {
 
 	it("输入条按 Esc 收起小窗，草稿保留", () => {
 		mount();
-		const input = screen.getByPlaceholderText("问 Oryn 任何事…");
+		const input = quickInput();
 		fireEvent.change(input, { target: { value: "还没写完" } });
 		fireEvent.keyDown(input, { key: "Escape" });
 		expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
@@ -309,7 +327,7 @@ describe("快速提问小窗", () => {
 		expect(quickStore.getState().threadId).toBeNull();
 		quickStore.setState({ threadId: "T-2" });
 		fireEvent.keyDown(window, { key: "n", ctrlKey: true });
-		expect(screen.getByPlaceholderText("问 Oryn 任何事…")).toBeInTheDocument();
+		expect(quickInput()).toBeInTheDocument();
 	});
 
 	it("站内跳转交给主窗口打开，小窗回到 /quick", async () => {

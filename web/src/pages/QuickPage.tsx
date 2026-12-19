@@ -19,6 +19,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "../api/client";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
+import { useAssistantIdentity } from "../api/identity-queries";
 import { useLanguageSync } from "../api/language-queries";
 import { useMe } from "../api/queries";
 import { createAssistantConversation } from "../api/space-queries";
@@ -27,12 +28,14 @@ import {
 	useAttachments,
 } from "../components/composer/attachments-core";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { WHO } from "../components/composer/HomeHeading";
 import { RoleCapsule, type Target } from "../components/composer/RoleCapsule";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { ShareSheetFallback } from "../components/share-sheet/ShareSheetFallback";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { ContextMenuHost } from "../components/ui/ContextMenu";
+import { AssistantAvatar } from "../components/ui/IdentityAvatar";
 import { Icon } from "../components/ui/icons";
 import { Button, Spinner } from "../components/ui/primitives";
 import { Toasts } from "../components/ui/Toasts";
@@ -365,6 +368,12 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 		onFiles: (files) => void att.addFiles(files),
 	});
 	useReportHeight(rootRef);
+	// 占位「问 ◉ 名字 任何事…」：原生 placeholder 放不下头像，空草稿时在输入框上叠一层（同首页标题的点名写法）
+	const assistantName = useAssistantIdentity().name || t("tabBar.assistant");
+	const askLabel = t("quick.placeholder", { who: ` ${assistantName} ` });
+	const [askBefore, askAfter = ""] = t("quick.placeholder", {
+		who: WHO,
+	}).split(WHO);
 
 	// 输入框随内容长高，最多 MAX_LINES 行。宽度变了也要重量：小窗预热时是隐藏的，
 	// 那时量到的宽度不对（占位文字折成好几行），显示出来之后才是真实宽度
@@ -457,33 +466,48 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 				<span className="quick-attach flex h-8 shrink-0 items-center gap-0.5">
 					<AttachButton onFiles={(files) => void att.addFiles(files)} />
 				</span>
-				<textarea
-					ref={inputRef}
-					data-quick-input=""
-					rows={1}
-					value={draft}
-					disabled={disabled}
-					aria-label={t("quick.placeholder")}
-					aria-describedby={error || disabled ? "quick-status" : undefined}
-					placeholder={
-						disabled ? t("quick.unavailable") : t("quick.placeholder")
-					}
-					style={{ lineHeight: `${LINE_PX}px` }}
-					className="block min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[6px] text-[14px] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
-					onChange={(e) => quickStore.getState().setDraft(e.target.value)}
-					onPaste={(e) => {
-						const files = [...e.clipboardData.files];
-						if (files.length === 0) return;
-						e.preventDefault();
-						void att.addFiles(files);
-					}}
-					onKeyDown={(e) => {
-						if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
-							return;
-						e.preventDefault();
-						void send();
-					}}
-				/>
+				<div className="relative min-w-0 flex-1">
+					<textarea
+						ref={inputRef}
+						data-quick-input=""
+						rows={1}
+						value={draft}
+						disabled={disabled}
+						aria-label={askLabel}
+						aria-describedby={error || disabled ? "quick-status" : undefined}
+						placeholder={disabled ? t("quick.unavailable") : undefined}
+						style={{ lineHeight: `${LINE_PX}px` }}
+						className="block min-h-8 w-full resize-none bg-transparent px-1.5 py-[6px] text-[14px] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
+						onChange={(e) => quickStore.getState().setDraft(e.target.value)}
+						onPaste={(e) => {
+							const files = [...e.clipboardData.files];
+							if (files.length === 0) return;
+							e.preventDefault();
+							void att.addFiles(files);
+						}}
+						onKeyDown={(e) => {
+							if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
+								return;
+							e.preventDefault();
+							void send();
+						}}
+					/>
+					{draft === "" && !disabled && (
+						// 不接收指针：点上去落在下面的输入框里；名字过长时截断名字，前后文字不缩
+						<span
+							aria-hidden="true"
+							data-testid="quick-placeholder"
+							className="pointer-events-none absolute inset-x-0 top-0 flex h-8 items-center overflow-hidden whitespace-nowrap px-1.5 text-[14px] text-faint"
+						>
+							<span className="shrink-0">{askBefore}</span>
+							<span className="mx-1 inline-flex min-w-0 items-center gap-1">
+								<AssistantAvatar size={16} shape="circle" />
+								<span className="min-w-0 truncate">{assistantName}</span>
+							</span>
+							<span className="shrink-0">{askAfter}</span>
+						</span>
+					)}
+				</div>
 				<span className="flex h-8 shrink-0 items-center">
 					<RoleCapsule
 						value={target}
