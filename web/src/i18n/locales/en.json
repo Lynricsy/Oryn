@@ -2280,21 +2280,26 @@
 			"open": "Proactive messages…",
 			"title": "Proactive messages",
 			"limit": {
-				"normalDaily": "Daily push limit for proactive messages",
-				"urgentDaily": "Daily push limit for urgent proactive messages",
-				"followupDaily": "Daily check-in limit"
+				"normalDaily": "Normal pushes",
+				"urgentDaily": "Urgent pushes",
+				"followupDaily": "Check-ins"
 			},
 			"hint": {
-				"normalDaily": "Messages the assistant sends without being asked are pushed at most this many times per 24 hours; the rest still appear in the main conversation, just without a push.",
-				"urgentDaily": "Proactive messages the assistant marks urgent (waiting would cost you) are counted separately.",
-				"followupDaily": "Things from your conversation worth a quick check-in; 0 = off; needs background research turned on."
+				"normalDaily": "Messages the assistant sends without being asked; past the limit they still appear in the main conversation, just without a push.",
+				"urgentDaily": "Proactive messages the assistant marks urgent (waiting would cost you), counted separately.",
+				"followupDaily": "Things from your conversation worth a quick check-in; not a push count. 0 = off; needs background research turned on."
 			},
+			"usageTitle": "Used in the last 24 hours",
+			"usageNote": "Limits on the right save as you change them",
+			"capLabel": "{{name}} limit",
+			"decrease": "{{name}}: lower the limit",
+			"increase": "{{name}}: raise the limit",
 			"used": "{{used}} / {{cap}} used in the last 24 hours",
 			"invalid": "Enter a whole number from 0 to {{max}}",
 			"preferences": "Proactive preferences",
 			"preferencesHint": "What you want to hear about without asking, what never to raise, and in what form. You and the assistant can both edit this; the assistant only in a conversation you started.",
 			"tooLong": "Over {{limit}} characters; shorten it before saving",
-			"savePreferences": "Save proactive preferences",
+			"savePreferences": "Save",
 			"history": "History",
 			"historyTitle": "Proactive preferences history",
 			"historyHint": "Each time the preferences are rewritten, the old text is kept (last 10 versions). Restoring also saves the current text first.",
@@ -7559,7 +7564,6 @@
 			"off": "Off",
 			"never": "Never run",
 			"last": "last {{when}}",
-			"every": "every {{d}}",
 			"cadence": {
 				"research_web": "per topic check time",
 				"recap": "daily at a set time"
@@ -7762,6 +7766,7 @@
 			"everyHours": "Every {{n}} h",
 			"everyHm": "Every {{h}} h {{m}} min",
 			"everyDays": "Every {{n}} d",
+			"daily": "Every day",
 			"everySeconds": "Every {{n}} s",
 			"once": "Once at {{time}}",
 			"onceUnset": "Once (no time set)",
@@ -7883,12 +7888,15 @@
 		"say": {
 			"menu": "Message source",
 			"proactive": "Proactive",
-			"urgent": "Urgent",
+			"urgentProactive": "Urgent proactive",
 			"pushed": "Pushed",
-			"quota": "Not pushed (daily proactive push limit reached)",
-			"fromSchedule": "From reminder “{{name}}”",
-			"fromResearch": "From background research",
-			"watch": "Watching: {{name}}",
+			"notPushed": "Not pushed",
+			"quota": "The 24-hour proactive push limit was reached, so it only went to the main conversation.",
+			"focused": "You were viewing this conversation, so it wasn't pushed.",
+			"fromSchedule": "Triggered by reminder “{{name}}”",
+			"fromResearch": "Triggered by background research",
+			"watchGroup": "Watching",
+			"basisGroup": "Based on",
 			"until": "until {{when}}"
 		},
 		"sourceResearch": "Background research",

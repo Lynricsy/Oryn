@@ -1854,6 +1854,22 @@ export const automationActions: Schemas["AutomationAction"][] = [
 	},
 ];
 
+/** 主线 mock 里一条 `tell_owner` 的结果：主动消息、过去 24 小时已达上限没推送、由提醒触发、带几条依据。 */
+const MOCK_SAY_RESULT = {
+	ok: true,
+	messageId: "mmsg_mock1",
+	delivery: {
+		class: "proactive",
+		pushed: false,
+		reason: "quota",
+		trigger: { kind: "schedule", name: "发布说明进度" },
+	},
+	basis: [
+		{ kind: "item", ref: "21" },
+		{ kind: "url", ref: "https://www.keepachangelog.com/zh-CN/1.1.0/" },
+	],
+};
+
 /**
  * 系统后台作业（M55），格式同 `GET automation/jobs`：八种各一条，按服务端顺序（研究 → 巡视 → 回顾 → 主人记忆）。
  * MCP 检查上次失败；对话话题挖掘未启用。
@@ -6976,8 +6992,9 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				{
 					name: "tell_owner",
 					args: { text: "草稿写好了，只差 **changelog** 一节。" },
-					text: toolJson({ ok: true, messageId: "mmsg_mock1" }),
-					details: { ok: true, messageId: "mmsg_mock1" },
+					// M55：这条带投递信息，气泡菜单的「消息来源」有内容可看（主动、超额未推送、提醒触发、依据）
+					text: toolJson(MOCK_SAY_RESULT),
+					details: MOCK_SAY_RESULT,
 				},
 				{
 					name: "tell_owner",

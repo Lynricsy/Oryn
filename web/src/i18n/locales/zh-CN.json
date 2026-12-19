@@ -2280,21 +2280,26 @@
 			"open": "主动消息…",
 			"title": "主动消息",
 			"limit": {
-				"normalDaily": "普通主动消息每日推送上限",
-				"urgentDaily": "紧急主动消息每日推送上限",
-				"followupDaily": "对话跟进每日上限"
+				"normalDaily": "普通推送",
+				"urgentDaily": "紧急推送",
+				"followupDaily": "对话跟进"
 			},
 			"hint": {
-				"normalDaily": "助手没被要求时主动发来的消息，每 24 小时至多推送这么多次；超出的仍写进主线，只是不推送。",
-				"urgentDaily": "助手标为紧急的主动消息（等下去会误事的）单独计数。",
-				"followupDaily": "从对话里挑出该问一句进展的事；0 = 关闭；需要开启后台研究。"
+				"normalDaily": "助手没被要求时主动发来的消息；超出的仍写进主线，只是不推送。",
+				"urgentDaily": "助手标为紧急的主动消息（等下去会误事的），单独计数。",
+				"followupDaily": "从对话里挑出该问一句进展的事；不是推送次数。0 = 关闭，需要开启后台研究。"
 			},
+			"usageTitle": "过去 24 小时用量",
+			"usageNote": "右边是上限，改完即存",
+			"capLabel": "{{name}}上限",
+			"decrease": "{{name}}上限减一",
+			"increase": "{{name}}上限加一",
 			"used": "过去 24 小时已用 {{used}} / {{cap}}",
 			"invalid": "请输入 0 到 {{max}} 之间的整数",
 			"preferences": "主动偏好",
 			"preferencesHint": "想在没问的时候听到什么、什么永远别提、用什么形式。你和助手都能改，助手只在你亲自发起的对话里改。",
 			"tooLong": "超过 {{limit}} 字，请压缩后再保存",
-			"savePreferences": "保存主动偏好",
+			"savePreferences": "保存",
 			"history": "历史",
 			"historyTitle": "主动偏好历史",
 			"historyHint": "主动偏好每次被整段改写前，旧文本都会留一版（最近 10 版）。恢复也会先把当前文本存成一版。",
@@ -7559,7 +7564,6 @@
 			"off": "未启用",
 			"never": "从未运行",
 			"last": "上次 {{when}}",
-			"every": "每 {{d}}",
 			"cadence": {
 				"research_web": "按各话题的检查时间",
 				"recap": "每天定时"
@@ -7762,6 +7766,7 @@
 			"everyHours": "每 {{n}} 小时",
 			"everyHm": "每 {{h}} 小时 {{m}} 分钟",
 			"everyDays": "每 {{n}} 天",
+			"daily": "每天",
 			"everySeconds": "每 {{n}} 秒",
 			"once": "{{time}} 运行一次",
 			"onceUnset": "一次（未设时间）",
@@ -7882,13 +7887,16 @@
 	"mainline": {
 		"say": {
 			"menu": "消息来源",
-			"proactive": "主动消息",
-			"urgent": "紧急",
+			"proactive": "主动",
+			"urgentProactive": "紧急主动",
 			"pushed": "已推送",
-			"quota": "未推送（主动推送已达今日上限）",
-			"fromSchedule": "来自提醒「{{name}}」",
-			"fromResearch": "来自后台研究",
-			"watch": "盯守：{{name}}",
+			"notPushed": "未推送",
+			"quota": "过去 24 小时的主动推送已达上限，消息只写进了主线。",
+			"focused": "当时你正在看这段对话，就没有推送。",
+			"fromSchedule": "由提醒「{{name}}」触发",
+			"fromResearch": "由后台研究触发",
+			"watchGroup": "盯守",
+			"basisGroup": "依据",
 			"until": "至 {{when}}"
 		},
 		"sourceResearch": "后台研究",

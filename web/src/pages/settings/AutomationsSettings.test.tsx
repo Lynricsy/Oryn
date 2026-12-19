@@ -278,6 +278,11 @@ describe("设置 → 自动化：系统后台作业（M55）", () => {
 		expect(off).toHaveTextContent("未启用");
 		expect(off).toHaveTextContent("从未运行");
 
+		// 间隔与定时行同一套短语（不是 2h 0m 这样的时长写法），整一天写「每天」
+		expect(row("research.internal")).toHaveTextContent("每 2 小时");
+		expect(row("memory.retain")).toHaveTextContent("每 5 分钟");
+		expect(row("memory.curate")).toHaveTextContent("每天");
+
 		const patrol = systemJobs.find((j) => j.kind === "patrol");
 		if (!patrol) throw new Error("夹具缺巡视");
 		const patrolLink = within(row(patrol.id)).getByRole("link", {

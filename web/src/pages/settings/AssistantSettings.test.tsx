@@ -212,26 +212,32 @@ describe("设置 → 全局助手", () => {
 		fireEvent.click(await screen.findByRole("menuitem", { name: "主动消息…" }));
 		const card = await screen.findByTestId("proactive-card");
 		const normal = within(card).getByRole("spinbutton", {
-			name: /^普通主动消息每日推送上限/,
+			name: "普通推送上限",
 		});
 		const urgent = within(card).getByRole("spinbutton", {
-			name: /^紧急主动消息每日推送上限/,
+			name: "紧急推送上限",
 		});
 		const followup = within(card).getByRole("spinbutton", {
-			name: /^对话跟进每日上限/,
+			name: "对话跟进上限",
 		});
 		expect(normal).toHaveValue(4);
 		expect(urgent).toHaveValue(3);
 		expect(followup).toHaveValue(1);
-		expect(screen.getByTestId("proactive-usage-normal")).toHaveTextContent(
-			"已用 1 / 4",
-		);
-		expect(card).toHaveTextContent("0 = 关闭；需要开启后台研究");
+		expect(
+			within(card).getByRole("meter", { name: "过去 24 小时已用 1 / 4" }),
+		).toHaveAttribute("aria-valuenow", "1");
+		expect(card).toHaveTextContent("0 = 关闭，需要开启后台研究");
 
+		// − 立即整体 PUT，直接输入则在失焦时保存
+		fireEvent.click(
+			within(card).getByRole("button", { name: "普通推送上限减一" }),
+		);
+		await waitFor(() => expect(server.assistant.proactive.normalDaily).toBe(3));
 		fireEvent.change(normal, { target: { value: "2" } });
 		fireEvent.blur(normal);
 		await waitFor(() => expect(server.assistant.proactive.normalDaily).toBe(2));
 		expect(proactivePuts).toEqual([
+			{ normalDaily: 3, urgentDaily: 3, followupDaily: 1, preferences: "" },
 			{ normalDaily: 2, urgentDaily: 3, followupDaily: 1, preferences: "" },
 		]);
 
@@ -241,12 +247,29 @@ describe("设置 → 全局助手", () => {
 			"请输入 0 到 50 之间的整数",
 		);
 		fireEvent.blur(urgent);
-		expect(proactivePuts).toHaveLength(1);
+		expect(proactivePuts).toHaveLength(2);
 		fireEvent.change(urgent, { target: { value: "3" } });
 		fireEvent.blur(urgent);
 
+		// 还没有旧版：历史里只有说明，没有「恢复这一版」
+		fireEvent.click(screen.getByTestId("proactive-history"));
+		const empty = await screen.findByTestId("proactive-history-dialog");
+		await within(empty).findByText(/还没有旧版/);
+		expect(screen.queryByRole("button", { name: "恢复这一版" })).toBeNull();
+		fireEvent.click(
+			within(empty.closest('[role="dialog"]') as HTMLElement).getAllByRole(
+				"button",
+				{ name: "关闭" },
+			)[0] as HTMLElement,
+		);
+		await waitFor(() =>
+			expect(screen.queryByTestId("proactive-history-dialog")).toBeNull(),
+		);
+
 		const prefs = within(card).getByRole("textbox", { name: /^主动偏好/ });
-		const save = within(card).getByRole("button", { name: "保存主动偏好" });
+		const save = within(card).getByRole("button", { name: "保存" });
+		// 偏好的说明整段显示，并作为输入框的描述读出
+		expect(prefs).toHaveAccessibleDescription(/想在没问的时候听到什么/);
 		fireEvent.change(prefs, { target: { value: "只提和发布有关的事" } });
 		expect(screen.getByTestId("proactive-preferences-count")).toHaveTextContent(
 			"9 / 1500",

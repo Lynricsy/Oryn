@@ -86,8 +86,9 @@ export function browserZone(): string {
 	}
 }
 
-/** 间隔短语：整天 / 整小时 / 小时加分钟 / 分钟 / 秒（不能整除分钟时按秒，不四舍五入）。 */
-function describeEvery(seconds: number, t: TFunction): string {
+/** 间隔短语：每天 / 整天 / 整小时 / 小时加分钟 / 分钟 / 秒（不能整除分钟时按秒，不四舍五入）。 */
+export function describeEvery(seconds: number, t: TFunction): string {
+	if (seconds === 86_400) return t("schedule.describe.daily");
 	if (seconds % 86_400 === 0)
 		return t("schedule.describe.everyDays", { n: seconds / 86_400 });
 	if (seconds % 3600 === 0)
