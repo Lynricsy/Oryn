@@ -51,8 +51,9 @@ func TestFollowupWithoutMCP(t *testing.T) {
 		assert.Contains(t, d.prompt, s)
 	}
 	assert.NotContains(t, d.prompt, "MCP servers and the tools you may use")
+	assert.NotContains(t, d.prompt, `"findings"`, "只看对话的运行不报普通发现")
 	f.clk.Add(time.Minute)
-	f.reply(d.runID, `{"findings":[],"followups":[{"title":"牙医预约","summary":"问问看牙医的结果"}],"unavailable":[]}`)
+	f.reply(d.runID, `{"findings":[{"title":"绕过额度","summary":"x"}],"followups":[{"title":"牙医预约","summary":"问问看牙医的结果"}],"unavailable":[]}`)
 	require.Len(t, f.host.findings, 1)
 	fd := f.host.findings[0]
 	assert.Equal(t, KindFollowup, fd.Kind)
@@ -142,4 +143,18 @@ func TestMCPWithoutTalkUnchanged(t *testing.T) {
 		"\n\nAlready reported:\n" + listBlock(nil) + "\n"
 	assert.Equal(t, want, d.prompt)
 	assert.False(t, strings.Contains(d.prompt, "Check-ins"))
+}
+
+// 运行期间主人关掉跟进：回来的跟进不再发出。
+func TestFollowupLimitedMidRun(t *testing.T) {
+	f := newFixture(t)
+	f.enable(followupOnly)
+	f.setTalk(1)
+	f.s.step(f.ctx)
+	d := f.host.lastDelivery(t)
+	_, err := f.st.DB.ExecContext(f.ctx, `INSERT INTO proactive_settings (id, followup_daily, updated_at) VALUES (1, 0, 0)`)
+	require.NoError(t, err)
+	f.reply(d.runID, `{"followups":[{"title":"牙医预约","summary":"问问结果"}]}`)
+	assert.Empty(t, f.host.findings)
+	assert.Zero(t, f.runFollowups(d.runID))
 }

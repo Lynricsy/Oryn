@@ -25,8 +25,16 @@ const mcpOutputFormat = "End your reply with exactly one ```json code block and 
 	`List in "unavailable" every server whose listed tools you could not call (missing, or every call failed); ` +
 	`never report "nothing new" for a server you could not check.`
 
-// mcpFollowupFormat 是带主线对话的 MCP 运行的输出格式说明（M55：多一个 followups 数组）。
-func mcpFollowupFormat(followups int) string {
+// mcpFollowupFormat 是带主线对话的 MCP 运行的输出格式说明（M55：多一个 followups 数组）。withMCP 为假（只看对话）时只有
+// followups：这类运行不报普通发现。
+func mcpFollowupFormat(followups int, withMCP bool) string {
+	if !withMCP {
+		return "End your reply with exactly one ```json code block and nothing after it:\n" +
+			"```json\n" +
+			`{"followups":[{"title":"…","summary":"…"}]}` + "\n" +
+			"```\n" +
+			fmt.Sprintf(`Give at most %d follow-ups; give an empty array when nothing qualifies (that is the usual answer).`, followups)
+	}
 	return "End your reply with exactly one ```json code block and nothing after it:\n" +
 		"```json\n" +
 		`{"findings":[{"title":"…","summary":"…","source":"<server name>"}],"followups":[{"title":"…","summary":"…"}],"unavailable":[]}` + "\n" +
@@ -56,7 +64,7 @@ func mcpPrompt(now, since time.Time, servers map[string][]string, reported []str
 		}
 		b.WriteString("Report a check-in only when asking the owner about it now would help them; skip what the assistant already asked about and what the conversation shows as settled. " +
 			"Its summary says what to ask and why now.\n\n")
-		b.WriteString(mcpFollowupFormat(followups))
+		b.WriteString(mcpFollowupFormat(followups, len(servers) > 0))
 	} else {
 		b.WriteString(mcpOutputFormat)
 	}
@@ -157,6 +165,20 @@ func (s *Service) followupPart(ctx context.Context, set settingsRow, now time.Ti
 	return ex.Text, quota
 }
 
+// followupLimit 是这次运行此刻还能发出的跟进条数：发起时的额度，与当前设置下 24 小时内的剩余额度取小（运行期间主人关掉或
+// 调低了跟进时按新的算）。读失败时按发起时的额度。
+func (s *Service) followupLimit(ctx context.Context, r *runState) int {
+	p, err := proactive.Load(ctx, s.st.Q)
+	if err != nil {
+		return r.followups
+	}
+	used, err := s.st.Q.SumResearchFollowupsSince(ctx, s.now().Add(-proactive.Window).UnixMilli())
+	if err != nil {
+		return r.followups
+	}
+	return min(r.followups, int(p.FollowupDaily-used))
+}
+
 func (s *Service) setFollowupCursor(ctx context.Context, at time.Time) {
 	if err := s.st.Q.SetResearchFollowupCursor(ctx, db.SetResearchFollowupCursorParams{Cursor: new(at.UnixMilli()), UpdatedAt: s.now().UnixMilli()}); err != nil {
 		slog.Warn("research: 记录对话跟进游标失败", "err", err)
@@ -179,7 +201,8 @@ func (s *Service) applyMCP(ctx context.Context, r *runState, raw json.RawMessage
 	}
 	var titles []string
 	for _, f := range rep.Findings {
-		if len(titles) == mcpMaxFindings {
+		// 只看对话的运行不报普通发现（不受跟进额度约束的出口不能开在这里）
+		if !r.mcp || len(titles) == mcpMaxFindings {
 			break
 		}
 		title, summary := cleanText(f.Title, titleMax), cleanText(f.Summary, summaryMax-200)
@@ -192,10 +215,10 @@ func (s *Service) applyMCP(ctx context.Context, r *runState, raw json.RawMessage
 		s.cfg.Host.PostFinding(ctx, Finding{RunID: r.id, Pipeline: PipelineMCP, Title: title, Summary: summary, Restricted: true, Proactive: true})
 		titles = append(titles, title)
 	}
-	sent := 0
+	sent, limit := 0, s.followupLimit(ctx, r)
 	if r.talk {
 		for _, f := range rep.Followups {
-			if sent == r.followups {
+			if sent >= limit {
 				break
 			}
 			title, summary := cleanText(f.Title, titleMax), cleanText(f.Summary, summaryMax)

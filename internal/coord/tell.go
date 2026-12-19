@@ -91,6 +91,16 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	case utf8.RuneCountInString(text) > tellOwnerMax:
 		return failResult(errf(CodeInvalid, "the message has %d characters; the limit is %d — split it or shorten it", utf8.RuneCountInString(text), tellOwnerMax))
 	}
+	// 同一工具调用重放：照首次落库的结果回答，不再按此刻（可能已变）的盯守与回合状态重新核验、判定
+	if c.ToolCallID != "" {
+		if m, err := s.st.Q.GetMainMessageByToolCall(ctx, db.GetMainMessageByToolCallParams{ThreadID: c.ThreadID, ToolCallID: &c.ToolCallID}); err == nil {
+			details := map[string]any{"ok": true, "messageId": m.ID, "delivery": storedDelivery(m)}
+			if a.EndTurn {
+				details["orynEndTurn"] = true
+			}
+			return threads.HostToolResult{Text: jsonText(details), Details: details}
+		}
+	}
 	// M55：核验依据与盯守；任一不过都不落库
 	basis, err := cleanBasis(a.Basis)
 	if err != nil {
@@ -142,6 +152,22 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	return threads.HostToolResult{Text: jsonText(details), Details: details}
 }
 
+// storedDelivery 由落库的一行还原 tell_owner 结果里的 delivery（重放用；触发来源不落库，不还原）。
+func storedDelivery(m db.MainMessage) map[string]any {
+	d := map[string]any{"class": m.Class, "pushed": m.PushedAt != nil}
+	if m.Bucket != nil && *m.Bucket == bucketUrgent {
+		d["urgent"] = true
+	}
+	switch {
+	case m.PushedAt != nil:
+	case m.SeenAt != nil && *m.SeenAt == m.CreatedAt:
+		d["reason"] = pushFocused
+	case m.Class == classProactive:
+		d["reason"] = pushQuota
+	}
+	return d
+}
+
 // speech 是一条主线消息的档位（M55）。
 type speech struct {
 	class  string // 空 = agreed
@@ -189,8 +215,8 @@ func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.I
 	if s.mainPush == nil {
 		return p.ID, pushResult{}, nil
 	}
-	if !s.claimPush(ctx, p.ID, sp, now) {
-		return p.ID, pushResult{Reason: pushQuota}, nil
+	if ok, reason := s.claimPush(ctx, p.ID, sp, now); !ok {
+		return p.ID, pushResult{Reason: reason}, nil
 	}
 	// 与完成通知的正文同一上限（notify.lastAssistantText）
 	s.mainPush(context.WithoutCancel(ctx), threadID, truncRunes(p.Text, mainPushMax))
@@ -198,34 +224,40 @@ func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.I
 }
 
 // claimPush 把一条新写入的主线消息记为已推送；主动消息先占一份配额（紧急的先用紧急份额，用完再用普通份额），都用完时
-// 返回 false、不推送。配额跨所有 Bot 合计，按过去 24 小时实际推送的次数算；计数与记账在 quotaMu 下串行。
-func (s *Service) claimPush(ctx context.Context, id string, sp speech, now int64) bool {
-	var bucket *string
-	if sp.class == classProactive {
-		s.quotaMu.Lock()
-		defer s.quotaMu.Unlock()
-		set, err := proactive.Load(ctx, s.st.Q)
-		if err != nil {
-			slog.Warn("coord: 读取主动设置失败，按缺省配额", "err", err)
+// 返回 (false, pushQuota)、不推送。配额跨所有 Bot 合计，按过去 24 小时实际推送的次数算；计数与记账在 quotaMu 下串行。
+// 主动消息记账失败时不推送（不能占不到配额就推）；约定的消息记账失败只记日志，照常推送。
+func (s *Service) claimPush(ctx context.Context, id string, sp speech, now int64) (bool, string) {
+	if sp.class != classProactive {
+		if err := s.st.Q.MarkMainMessagePushed(ctx, db.MarkMainMessagePushedParams{PushedAt: &now, ID: id}); err != nil {
+			slog.Warn("coord: 记录主线推送失败", "message", id, "err", err)
 		}
-		used, err := s.st.Q.CountMainPushesSince(ctx, new(now-proactive.Window.Milliseconds()))
-		if err != nil {
-			slog.Warn("coord: 统计主动推送失败，本条不推送", "err", err)
-			return false
-		}
-		switch {
-		case sp.urgent && used.Urgent < set.UrgentDaily:
-			bucket = new(bucketUrgent)
-		case used.Normal < set.NormalDaily:
-			bucket = new(bucketNormal)
-		default:
-			return false
-		}
+		return true, ""
 	}
-	if err := s.st.Q.MarkMainMessagePushed(ctx, db.MarkMainMessagePushedParams{PushedAt: &now, Bucket: bucket, ID: id}); err != nil {
-		slog.Warn("coord: 记录主线推送失败", "message", id, "err", err)
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	set, err := proactive.Load(ctx, s.st.Q)
+	if err != nil {
+		slog.Warn("coord: 读取主动设置失败，按缺省配额", "err", err)
 	}
-	return true
+	used, err := s.st.Q.CountMainPushesSince(ctx, new(now-proactive.Window.Milliseconds()))
+	if err != nil {
+		slog.Warn("coord: 统计主动推送失败，本条不推送", "err", err)
+		return false, ""
+	}
+	var bucket string
+	switch {
+	case sp.urgent && used.Urgent < set.UrgentDaily:
+		bucket = bucketUrgent
+	case used.Normal < set.NormalDaily:
+		bucket = bucketNormal
+	default:
+		return false, pushQuota
+	}
+	if err := s.st.Q.MarkMainMessagePushed(ctx, db.MarkMainMessagePushedParams{PushedAt: &now, Bucket: &bucket, ID: id}); err != nil {
+		slog.Warn("coord: 记录主动推送失败，本条不推送", "message", id, "err", err)
+		return false, ""
+	}
+	return true, ""
 }
 
 // mainChain 是主线最后一个回合链：由一条 user 消息开启，到分支末尾。

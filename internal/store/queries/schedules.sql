@@ -255,4 +255,4 @@ SELECT COUNT(*) FROM schedules WHERE thread_id = @thread_id AND mode = 'thread' 
 
 -- The schedule a run belongs to (tagged deliveries use the run id as the tag).
 -- name: GetScheduleOfRun :one
-SELECT s.id, s.name, s.self_initiated, s.ends_at FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = @id;
+SELECT s.id, s.name, s.self_initiated, s.ends_at, r.trigger FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = @id;

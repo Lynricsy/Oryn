@@ -330,7 +330,7 @@ func (q *Queries) GetScheduleByThread(ctx context.Context, threadID string) (Sch
 }
 
 const getScheduleOfRun = `-- name: GetScheduleOfRun :one
-SELECT s.id, s.name, s.self_initiated, s.ends_at FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = ?1
+SELECT s.id, s.name, s.self_initiated, s.ends_at, r.trigger FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = ?1
 `
 
 type GetScheduleOfRunRow struct {
@@ -338,6 +338,7 @@ type GetScheduleOfRunRow struct {
 	Name          string `json:"name"`
 	SelfInitiated int64  `json:"selfInitiated"`
 	EndsAt        *int64 `json:"endsAt"`
+	Trigger       string `json:"trigger"`
 }
 
 // The schedule a run belongs to (tagged deliveries use the run id as the tag).
@@ -349,6 +350,7 @@ func (q *Queries) GetScheduleOfRun(ctx context.Context, id string) (GetScheduleO
 		&i.Name,
 		&i.SelfInitiated,
 		&i.EndsAt,
+		&i.Trigger,
 	)
 	return i, err
 }

@@ -2,6 +2,7 @@ package coord
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // M55：认出「我在盯 / 有变化告诉你」，排除定语、否定与询问。
@@ -19,7 +21,7 @@ func TestClaimsWatch(t *testing.T) {
 		"暂时没货，我帮你盯着，补货了告诉你。", "我会盯着这个价格。", "我继续盯，有变化第一时间告诉你。", "一有消息就通知你。",
 		"有货了我马上提醒你。", "帮你留意一下这个版本的发布。", "我先盯一下，晚点再说。", "不过我会盯着，有货了告诉你。",
 		"没关系，我替你关注着。", "I'll keep an eye on it until Friday.", "I will let you know as soon as it ships.",
-		"I'm monitoring the release page.",
+		"I'm monitoring the release page.", "我在盯这个价格。", "我会盯这个商品。",
 	}
 	no := []string{
 		"你让我盯着的那个商品补货了，最低档只剩 1 台。", "我留意到价格降了 200 元。", "要我帮你盯着吗？", "我没法帮你盯这个页面，它需要登录。",
@@ -75,6 +77,15 @@ func TestTellOwnerWatch(t *testing.T) {
 	require.False(t, r.IsError, r.Text)
 	w := r.Details.(map[string]any)["watch"].(*watchInfo)
 	assert.Equal(t, watchInfo{ScheduleID: good, Name: "盯守", EndsAt: &ends}, *w)
+	assert.Equal(t, 1, count())
+
+	// 同一工具调用重放：盯守已暂停也照首次的结果回答，不重新核验、不再写入
+	_, err = d.c.sched.SetEnabled(d.ctx, good, false)
+	require.NoError(t, err)
+	again := d.c.HostToolCall(d.ctx, threads.HostToolCall{ThreadID: d.main.ID, Kind: threads.KindAssistant, CallID: "h",
+		ToolCallID: "tc-" + strconv.Itoa(d.seq), Name: ToolTellOwner, Args: json.RawMessage(`{` + claim + `,"watch":{"scheduleId":"` + good + `"}}`), OwnerTurn: true})
+	require.False(t, again.IsError, again.Text)
+	assert.Equal(t, r.Details.(map[string]any)["messageId"], again.Details.(map[string]any)["messageId"])
 	assert.Equal(t, 1, count())
 }
 

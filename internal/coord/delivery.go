@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 )
 
@@ -51,7 +52,8 @@ func (s *Service) classifySpeech(ctx context.Context, c toolCtx) (string, *speec
 			return classAgreed, nil
 		}
 		trig := &speechTrigger{Kind: "schedule", Name: row.Name, ScheduleID: row.ID}
-		if row.SelfInitiated == 1 {
+		// 主人手动「立即运行」的那一次是主人要的，按约定
+		if row.SelfInitiated == 1 && row.Trigger != string(apigen.ScheduleRunTriggerManual) {
 			return classProactive, trig
 		}
 		return classAgreed, trig

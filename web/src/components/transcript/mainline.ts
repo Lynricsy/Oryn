@@ -625,7 +625,10 @@ function speechParts(
 			const text = typeof args.text === "string" ? args.text : "";
 			if (text.trim() === "") return;
 			const id = typeof b.id === "string" && b.id ? b.id : `${i}`;
-			const meta = sayMeta(tools?.result(id));
+			const result = tools?.result(id);
+			// 被拒的调用（如「我在盯」没带核验过的盯守）没有发给主人，不成气泡
+			if (isRecord(result) && result.isError === true) return;
+			const meta = sayMeta(result);
 			out.push({ kind: "say", id, text, ...(meta ? { meta } : {}) });
 			return;
 		}

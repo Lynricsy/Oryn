@@ -27,6 +27,7 @@ var watchClaimRes = []*regexp.Regexp{
 	regexp.MustCompile(`(我|我会|我来|我先|帮你|替你|给你|为你)[^。！？\n]{0,12}(盯着|盯住|盯紧|盯一下|盯好|留意着|留意一下|关注着|看着点)`),
 	regexp.MustCompile(`(帮你|替你|给你|为你)(盯|留意|关注|跟进|看着)`),
 	regexp.MustCompile(`(继续|接着|一直|持续)(盯|留意|关注|跟进)`),
+	regexp.MustCompile(`我(会|在|正在|还在|来|先|去|就)盯`),
 	regexp.MustCompile(`(一有|只要有|有了?)(变化|消息|动静|进展|结果|货|库存)[^。！？\n]{0,12}(告诉|通知|提醒|叫)(你|您|主人)`),
 	regexp.MustCompile(`(?i)\b(i'?ll|i will|i'?m|i am)\b[^.!?\n]{0,30}\b(keep(ing)? an eye on|watch(ing)?|monitor(ing)?|keep(ing)? track of)\b`),
 	regexp.MustCompile(`(?i)\b(i'?ll|i will)\b[^.!?\n]{0,30}\b(let you know|tell you|notify you|ping you|alert you)\b[^.!?\n]{0,20}\b(if|when|once|as soon as)\b`),
@@ -135,8 +136,8 @@ func (s *Service) markMainSeen(threadID string) {
 	if bm == nil {
 		return
 	}
+	ms := s.nowMs() // 看到的时刻在回调里取：写库排到后面也不会把之后才到的消息算成已看
 	go func() {
-		ms := s.nowMs()
 		if _, err := s.st.Q.MarkMainMessagesSeen(context.Background(), db.MarkMainMessagesSeenParams{SeenAt: &ms, ThreadID: threadID}); err != nil {
 			slog.Warn("coord: 记录主线消息已看失败", "thread", threadID, "err", err)
 		}

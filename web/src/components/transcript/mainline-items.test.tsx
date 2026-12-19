@@ -209,6 +209,7 @@ describe("foldMainline：发言的投递信息（M55）", () => {
 			{ name: "tell_owner", arguments: { text: "还没补货。" } },
 			{ name: "tell_owner", arguments: { text: "好的。" } },
 			{ name: "tell_owner", arguments: { text: "在路上。" } },
+			{ name: "tell_owner", arguments: { text: "我帮你盯着。" } },
 		]),
 	];
 	const SAY_RESULTS = new Map<string, JsonRecord>([
@@ -224,6 +225,7 @@ describe("foldMainline：发言的投递信息（M55）", () => {
 			}),
 		],
 		["call-2-1", result({ delivery: { class: "agreed", pushed: true } })],
+		["call-2-3", result({ error: "watch_required" }, true)],
 	]);
 	/** 合成的发言气泡：正文 → 它的 `say` */
 	function says(tools: MainlineTools): Map<string, SayMeta | undefined> {
@@ -258,6 +260,17 @@ describe("foldMainline：发言的投递信息（M55）", () => {
 		} satisfies SayMeta);
 		expect(got.has("在路上。")).toBe(true);
 		expect(got.get("在路上。")).toBeUndefined();
+		expect(got.has("我帮你盯着。")).toBe(false);
+	});
+
+	it("被拒的 tell_owner 没有发给主人，不成气泡", () => {
+		const got = says({
+			result: (id) => SAY_RESULTS.get(id),
+			interrupted: () => true,
+		});
+		expect(got.has("我帮你盯着。")).toBe(false);
+		expect(got.has("在路上。")).toBe(true);
+		expect(got.has("好的。")).toBe(true);
 	});
 });
 

@@ -93,6 +93,7 @@ func TestProactiveQuota(t *testing.T) {
 
 	d.th.Focus(d.ctx, "conn-1", d.main.ID) // 主人看过一眼：清未读
 	d.th.Focus(d.ctx, "conn-1", "")
+	d.clk.Add(time.Minute) // 之后写入的消息晚于「看到」的时刻
 	r = d.tell(`{"text":"又降价了"}`, false, run)
 	dl = delivery(t, r)
 	assert.Equal(t, false, dl["pushed"])
@@ -105,6 +106,14 @@ func TestProactiveQuota(t *testing.T) {
 	th, err := d.st.Q.GetThread(d.ctx, d.main.ID)
 	require.NoError(t, err)
 	assert.True(t, th.Unread, "消息仍写进主线并标未读")
+
+	// 同一工具调用重放：照首次落库的结果（主动、因配额未推送），不重新判定
+	again := d.c.HostToolCall(d.ctx, threads.HostToolCall{ThreadID: d.main.ID, Kind: threads.KindAssistant, CallID: "h",
+		ToolCallID: "tc-" + strconv.Itoa(d.seq), Name: ToolTellOwner, Args: json.RawMessage(`{"text":"又降价了"}`), OwnerTurn: true})
+	dl = delivery(t, again)
+	assert.Equal(t, classProactive, dl["class"])
+	assert.Equal(t, pushQuota, dl["reason"])
+	assert.Len(t, d.pushed, 1)
 
 	r = d.tell(`{"text":"今天截止","urgent":true}`, false, run)
 	dl = delivery(t, r)
@@ -135,6 +144,10 @@ func TestAgreedNeverLimited(t *testing.T) {
 		rs = append(rs, d.tell(`{"text":"回答主人"}`, true, ""))
 	}
 	rs = append(rs, d.tell(`{"text":"不知从哪来的回合"}`, false, ""))
+	// 主人手动「立即运行」助手自行设定的提醒：这一次是主人要的
+	manual := d.scheduleRun("自己盯的", true)
+	d.exec(t, `UPDATE schedule_runs SET trigger = 'manual' WHERE id = ?`, manual)
+	rs = append(rs, d.tell(`{"text":"手动跑的结果"}`, false, manual))
 	for i, r := range rs {
 		dl := delivery(t, r)
 		assert.Equal(t, classAgreed, dl["class"], i)
@@ -145,7 +158,7 @@ func TestAgreedNeverLimited(t *testing.T) {
 	assert.Equal(t, "schedule", delivery(t, rs[0])["trigger"].(*speechTrigger).Kind)
 	assert.Equal(t, "owner", delivery(t, rs[3])["trigger"].(*speechTrigger).Kind)
 	assert.NotContains(t, delivery(t, rs[6]), "trigger")
-	assert.Len(t, d.pushed, 7)
+	assert.Len(t, d.pushed, 8)
 }
 
 // M55：主人正在看主线时不推送，消息记为已看，不占配额。
