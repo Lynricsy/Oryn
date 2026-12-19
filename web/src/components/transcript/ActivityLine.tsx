@@ -1,6 +1,6 @@
 /**
- * 线程 chip：状态图标（线程索引里的当前状态，实时）+ 标题，点进该线程；索引里没有时用调用方给的标题与状态快照。
- * 建议卡、对象引用与回顾卡里列线程时用它。
+ * 线程 chip：状态图标（线程索引里的当前状态，实时）+ 标题卡图标 + 标题，点进该线程；索引里没有时用调用方给的标题与状态快照。
+ * 建议卡、对象引用与回顾卡里列线程时用它；事项 chip（`WorkItemChip`）与它同一外形。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
+import { CardGlyph } from "../layout/pane-parts";
 import { ThreadStateIcon } from "../ui/primitives";
 
 const KNOWN_STATES: Record<ThreadState, true> = {
@@ -18,8 +19,8 @@ const KNOWN_STATES: Record<ThreadState, true> = {
 	idle: true,
 };
 
-/** 可点的 chip 外形。 */
-const LINK_CHIP =
+/** 可点的 chip 外形（线程与事项 chip 共用）。 */
+export const LINK_CHIP =
 	"relative z-[1] inline-flex h-6 max-w-[16rem] items-center gap-1.5 rounded-full border border-border bg-panel/70 px-2 pl-1.5 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover";
 
 /** 线程 chip：状态图标（实时）+ 标题，链到该线程。 */
@@ -39,10 +40,8 @@ export function ThreadChip({
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
-	const name =
-		(thread && parseTitleCard(thread.title).text) ||
-		title ||
-		t("thread.untitled");
+	const card = parseTitleCard(thread?.title || title);
+	const name = card.text || t("thread.untitled");
 	const now = thread?.state ?? (state && state in KNOWN_STATES ? state : "");
 	return (
 		<Link
@@ -57,6 +56,7 @@ export function ThreadChip({
 					error={thread?.error}
 				/>
 			)}
+			{card.icon && <CardGlyph icon={card.icon} />}
 			<span className="min-w-0 truncate">{name}</span>
 		</Link>
 	);

@@ -15,15 +15,16 @@ import type { WorkItem } from "../../api/workitem-queries";
 import { type AttentionWaiting, waitingHref } from "../../lib/attention";
 import { motionAllowed } from "../../lib/motion";
 import { indexStore } from "../../state/stores";
-import {
-	IconTile,
-	SIDE_ROW,
-	SideText,
-	type TileTone,
-} from "../assistant/side-parts";
-import { Icon, type IconName } from "../ui/icons";
+import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
+import { CardGlyph } from "../layout/pane-parts";
+import { Icon } from "../ui/icons";
 import { useOpenWorkItem, useWorkItemLink } from "./item-link";
-import { type LinkSummaryPart, linkSummary, staleDays } from "./work-item-view";
+import {
+	itemStatusTile,
+	type LinkSummaryPart,
+	linkSummary,
+	staleDays,
+} from "./work-item-view";
 
 /** 最近的纵向滚动祖先；没有时为 null。 */
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -90,35 +91,6 @@ function summaryPart(part: LinkSummaryPart, t: TFunction): string {
 	}
 }
 
-/** 行首图标块：在等你 → 手（强调色）；出错 → 警示；没动静 → 倒计时钟；在等别的 → 沙漏；在做 → 播放；其余淡色。 */
-function rowTile(
-	item: WorkItem,
-	parts: readonly LinkSummaryPart[],
-	stale: number,
-): { icon: IconName; tone: TileTone } {
-	if (item.needsYou) return { icon: "hand", tone: "accent" };
-	switch (item.status) {
-		case "done":
-			return { icon: "checkCircle", tone: "faint" };
-		case "canceled":
-			return { icon: "minusCircle", tone: "faint" };
-		case "planned":
-			return { icon: "circleDashed", tone: "neutral" };
-	}
-	if (
-		parts.some(
-			(p) =>
-				p.kind === "threadsFailed" ||
-				(p.kind === "pr" && p.state === "ciFailed"),
-		)
-	)
-		return { icon: "alert", tone: "err" };
-	if (stale > 0) return { icon: "clockCountdown", tone: "warn" };
-	return item.status === "waiting"
-		? { icon: "hourglass", tone: "neutral" }
-		: { icon: "playCircle", tone: "neutral" };
-}
-
 export function WorkItemRow({
 	item,
 	now,
@@ -141,7 +113,7 @@ export function WorkItemRow({
 	const parts = linkSummary(item);
 	const stale = staleDays(item, now);
 	const closed = item.status === "done" || item.status === "canceled";
-	const tile = rowTile(item, parts, stale);
+	const tile = itemStatusTile(item, parts, stale);
 	const sub =
 		item.status === "waiting" && item.waitNote
 			? t("workItems.waitingFor", { note: item.waitNote })
@@ -174,6 +146,11 @@ export function WorkItemRow({
 				<SideText
 					title={
 						<>
+							{item.icon && (
+								<span className="mr-1.5 inline-flex align-[-2px]">
+									<CardGlyph icon={item.icon} />
+								</span>
+							)}
 							<span className="mr-1.5 font-normal text-faint tabular-nums">
 								#{item.number}
 							</span>

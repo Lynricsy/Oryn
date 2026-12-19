@@ -29,6 +29,7 @@ import { ArtifactCard } from "../artifacts/ArtifactCard";
 import { ThreadChip } from "../transcript/ActivityLine";
 import type { IconName } from "../ui/icons";
 import { ThreadStateIcon } from "../ui/primitives";
+import { WorkItemChip } from "../workitems/WorkItemChip";
 import type { EmbedEnv } from "./env";
 import { RefCard, RefPill } from "./RefParts";
 
@@ -44,6 +45,12 @@ const LOOK: Record<
 	item: { icon: "target", tone: "mention", category: "mcp" },
 	model: { icon: "cpu", tone: "mention", category: "models" },
 };
+
+/** 链接文字里的事项标题：Bot 写的 `[#12 标题](oryn://item/12)` 去掉开头的 `#12`。 */
+function itemTitleOf(text: string, id: string): string {
+	const head = `#${id}`;
+	return (text.startsWith(head) ? text.slice(head.length) : text).trim();
+}
 
 /** artifact 的说明（「类型 · vN」）里开头的类型；认不出时 web。 */
 function artifactKindOf(detail: string | undefined): string {
@@ -95,6 +102,14 @@ function ResolvedRef({
 	const look = LOOK[oryn.kind];
 	const fallback = text || `${oryn.kind}/${oryn.id}`;
 	const r = q.data;
+	// 事项：不等解析，直接是 chip（chip 自己读事项、实时更新）；只有确认不存在 / 无权时退回不可用的药丸
+	if (oryn.kind === "item" && !live && r?.status !== "unavailable")
+		return (
+			<WorkItemChip
+				number={Number(oryn.id)}
+				title={itemTitleOf(text, oryn.id) || r?.title}
+			/>
+		);
 	if (!r || live || r.status !== "ok") {
 		const unavailable = r?.status === "unavailable";
 		const title = unavailable ? t("embed.refUnavailable") : oryn.ref;
@@ -197,10 +212,11 @@ function ThreadRefCard({
 		text ||
 		t("thread.untitled");
 	const state = (thread?.state ?? r.state) as ThreadState | undefined;
+	const glyph = parseTitleCard(thread?.title || r.title || "").icon;
 	return (
 		<RefCard
 			marker="oryn-thread"
-			g={{ icon: LOOK.thread.icon }}
+			g={glyph ? { glyph } : { icon: LOOK.thread.icon }}
 			title={title}
 			detail={r.detail}
 			hint={`oryn://thread/${id}`}

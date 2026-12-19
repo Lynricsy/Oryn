@@ -22,9 +22,12 @@ const t = i18n.t.bind(i18n);
 let posts: { path: string; body: unknown }[] = [];
 let resolveReply: (refs: string[]) => unknown = (refs) =>
 	refs.map((ref) => ({ ref, kind: "thread", status: "unavailable" }));
+/** `GET /api/v1/work-items/{n}` 的应答（没有的编号 404）。 */
+let workItems: Record<string, unknown> = {};
 
 beforeEach(() => {
 	posts = [];
+	workItems = {};
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -42,6 +45,9 @@ beforeEach(() => {
 				return Response.json({
 					refs: resolveReply((body as { refs: string[] }).refs),
 				});
+			const item = /^\/api\/v1\/work-items\/(\d+)$/.exec(url.pathname);
+			if (item?.[1] && workItems[item[1]])
+				return Response.json(workItems[item[1]]);
 			return Response.json(
 				{ code: "not_found", message: "x" },
 				{ status: 404 },
@@ -409,6 +415,96 @@ describe("ObjectRef", () => {
 		);
 		const link = await screen.findByRole("link", { name: "生产机" });
 		expect(link.getAttribute("href")).toBe("/boxes/web-1");
+	});
+
+	it("事项引用是 chip：标题与状态取读到的事项、带事项图标；旧的 /items/N 链接同样成 chip", async () => {
+		resolveReply = (refs) =>
+			refs.map((ref) => ({
+				ref,
+				kind: "item",
+				status: "ok",
+				title: "旧标题",
+				href: "/items/36",
+			}));
+		workItems["36"] = {
+			id: "wit_36",
+			number: 36,
+			botId: "bot_primary",
+			title: "修复 fork 快照",
+			icon: "\u{F0463}",
+			description: "",
+			doneMeans: "",
+			status: "waiting",
+			version: 3,
+			lastEventId: 1,
+			othersLastEventId: 1,
+			createdBy: "bot",
+			createdAt: Date.now(),
+			updatedAt: Date.now(),
+			lastActivityAt: Date.now(),
+			links: [],
+			openWork: [],
+			needsYou: false,
+			waitingOn: [],
+		};
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={
+						"进度在 [#36 旧标题](oryn://item/36)，另见 [#37 别的](/items/37)。"
+					}
+				/>,
+			),
+		);
+		const chip = await waitFor(() => {
+			const el = container.querySelector('[data-work-item-chip="36"]');
+			expect(el?.getAttribute("data-status")).toBe("waiting");
+			return el as HTMLElement;
+		});
+		expect(chip.getAttribute("href")).toBe("/items/36");
+		expect(chip.textContent).toContain("#36");
+		expect(chip.textContent).toContain("修复 fork 快照");
+		expect(chip.querySelector('[data-glyph="\u{F0463}"]')).not.toBeNull();
+		expect(
+			chip.querySelector(
+				`[role="img"][aria-label="${t("workItems.status.waiting")}"]`,
+			),
+		).not.toBeNull();
+		// 读不到的事项：链接文字作标题，没有状态图标，仍是站内 chip
+		const old = container.querySelector('[data-work-item-chip="37"]');
+		expect(old?.getAttribute("href")).toBe("/items/37");
+		expect(old?.textContent).toContain("别的");
+		expect(old?.querySelector('[role="img"]')).toBeNull();
+		expect(container.querySelector("a[target]")).toBeNull();
+	});
+
+	it("线程 chip 带标题卡图标，标题去掉卡片前缀", async () => {
+		resolveReply = (refs) =>
+			refs.map((ref) => ({
+				ref,
+				kind: "thread",
+				status: "ok",
+				id: "T-a",
+				title: "\u{F0463} FIX: 修复快照",
+				state: "idle",
+				href: "/t/T-a",
+			}));
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={"已开线程：<oryn://thread/T-a>"}
+				/>,
+			),
+		);
+		const chip = await waitFor(() => {
+			const el = container.querySelector('[data-thread-chip="T-a"]');
+			expect(el).not.toBeNull();
+			return el as HTMLElement;
+		});
+		expect(chip.querySelector('[data-glyph="\u{F0463}"]')).not.toBeNull();
+		expect(chip.textContent).toBe("修复快照");
 	});
 });
 

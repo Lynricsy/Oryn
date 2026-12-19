@@ -415,9 +415,11 @@
 			"title": "New item",
 			"submit": "Create",
 			"titlePlaceholder": "One thing to deliver, e.g. “Ship v2.3”",
+			"iconNone": "No icon",
 			"doneMeansHint": "The bot checks against this before closing"
 		},
 		"field": {
+			"icon": "Icon",
 			"title": "Title",
 			"doneMeans": "Done when",
 			"description": "Description",
