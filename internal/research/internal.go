@@ -128,7 +128,7 @@ func (s *Service) applyInternal(ctx context.Context, r *runState, raw json.RawMe
 				threadIDs = append(threadIDs, truncRunes(id, 64))
 			}
 		}
-		fd := Finding{RunID: r.id, Pipeline: PipelineInternal, Title: title, Summary: summary, Threads: threadIDs}
+		fd := Finding{RunID: r.id, Pipeline: PipelineInternal, Title: title, Summary: summary, Threads: threadIDs, Proactive: true}
 		if len(threadIDs) > 0 {
 			fd.ThreadID = threadIDs[0]
 		}

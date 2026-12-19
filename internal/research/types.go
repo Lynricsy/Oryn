@@ -146,6 +146,8 @@ type Finding struct {
 	Threads  []string `json:"threads,omitempty"`
 	// Restricted 为真表示发现来自外部内容（网页、邮件、日历）：只投给受限的主线 agent。
 	Restricted bool `json:"-"`
+	// Proactive 为真表示主人没要求的发现（自动挖掘的话题、内部关联、邮件日程检查、对话跟进）：进主线后算主动消息（M55）。
+	Proactive bool `json:"-"`
 }
 
 // TopicInput 是新建话题的参数。Kind 空 = question；Origin 空 = manual。

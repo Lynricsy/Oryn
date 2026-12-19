@@ -574,13 +574,66 @@ func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 		return
 	}
 	bm.markSending(g.rows, true)
-	if _, err := s.th.Deliver(ctx, main.ID, threads.AutoMessage{Text: text}, s.inboxAck(bm, main.ID, g.rows, text)); err != nil {
+	msg, ack := threads.AutoMessage{Text: text}, s.inboxAck(bm, main.ID, g.rows, text)
+	var key string
+	if g.proactive {
+		// M55：主人没要求的一组带标签投递，投递关口据此把这一回合说的话算作主动；agent 拒收时撤掉登记
+		key = ids.New("inp")
+		msg.Tag = proactiveTagPrefix + key
+		s.mu.Lock()
+		if bm.proactive == nil {
+			bm.proactive = map[string]*proactiveSend{}
+		}
+		bm.proactive[key] = &proactiveSend{since: s.cfg.Now(), kind: g.rows[0].Kind, sources: inboxSources(g.rows)}
+		s.mu.Unlock()
+		inner := ack
+		ack = func(err error) {
+			if err != nil {
+				s.dropProactive(bm, key)
+			}
+			inner(err)
+		}
+	}
+	if _, err := s.th.Deliver(ctx, main.ID, msg, ack); err != nil {
 		bm.markSending(g.rows, false)
+		if key != "" {
+			s.dropProactive(bm, key)
+		}
 		slog.Info("coord: 主线收件投递失败，稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)
 		return
 	}
 	if len(groups) > 1 || full {
 		s.armInbox(bm.botID)
+	}
+}
+
+// dropProactive 删掉一笔主动投递的登记。
+func (s *Service) dropProactive(bm *botMain, key string) {
+	s.mu.Lock()
+	delete(bm.proactive, key)
+	s.mu.Unlock()
+}
+
+// proactiveTurnEnded 处理主动投递的回合终态（Observer 回调，持线程锁：只改 s.mu 下的状态）。
+func (s *Service) proactiveTurnEnded(ev threads.TurnEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if bm := s.mainOfLocked(ev.ThreadID); bm != nil {
+		delete(bm.proactive, strings.TrimPrefix(ev.Tag, proactiveTagPrefix))
+	}
+}
+
+// expireProactive 删掉超过 inboxMaxAge 的主动投递登记（投递被撤回、回合终态没到时的保险）。
+func (s *Service) expireProactive() {
+	cutoff := s.cfg.Now().Add(-inboxMaxAge)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, bm := range s.mains {
+		for k, p := range bm.proactive {
+			if p.since.Before(cutoff) {
+				delete(bm.proactive, k)
+			}
+		}
 	}
 }
 
@@ -661,6 +714,7 @@ func (s *Service) inboxAck(bm *botMain, mainID string, rows []db.AssistantInbox,
 // 合并定时器时重试投递。
 func (s *Service) retryInbox(ctx context.Context) {
 	s.expireRestricted(ctx)
+	s.expireProactive()
 	before := s.cfg.Now().Add(-inboxMaxAge).UnixMilli()
 	stale, err := s.st.Q.DeleteStaleAssistantInbox(ctx, before)
 	if err != nil && ctx.Err() == nil {

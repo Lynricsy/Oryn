@@ -90,6 +90,8 @@ func (s *Service) TurnEnded(ev threads.TurnEvent) {
 		s.push(repEvent{turn: &ev})
 	case strings.HasPrefix(ev.Tag, inboxTagPrefix):
 		s.restrictedTurnEnded(ev)
+	case strings.HasPrefix(ev.Tag, proactiveTagPrefix):
+		s.proactiveTurnEnded(ev)
 	case strings.HasPrefix(ev.Tag, roomTagPrefix):
 		s.roomTurnEnded(ev)
 	}

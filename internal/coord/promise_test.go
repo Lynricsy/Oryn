@@ -124,7 +124,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 主人回合用 tell_owner 承诺，有回报登记指向主线 → 不追问；没有兜底（已经说过）
 	say("user", "顺便看看磁盘")
 	say("assistant", tellCall("t1", "好的，完成后通知你。"))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "好的，完成后通知你。", Source: mainMsgTool, ToolCallID: new("t1")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "好的，完成后通知你。", Source: mainMsgTool, ToolCallID: new("t1")}, speech{})
 	require.NoError(t, err)
 	say("assistant", "（幕后：派个线程）")
 	w := e.work("disk")
@@ -145,7 +145,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 主人回合：说过话之后又调用了别的工具、最后没再说 → 收尾提醒（D2）
 	say("user", "再看下内存")
 	say("assistant", tellCall("t2", "开始看内存"))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "开始看内存", Source: mainMsgTool, ToolCallID: new("t2")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "开始看内存", Source: mainMsgTool, ToolCallID: new("t2")}, speech{})
 	require.NoError(t, err)
 	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c9", "name": ToolReadThread, "arguments": map[string]any{}}})
 	say("assistant", "内存正常。")
@@ -158,7 +158,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 最后一条说出口的消息承诺稍后汇报、没有后台工作 → 追问
 	say("user", "还有 CPU")
 	say("assistant", tellCall("t3", "I'll get back to you shortly."))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "I'll get back to you shortly.", Source: mainMsgTool, ToolCallID: new("t3")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "I'll get back to you shortly.", Source: mainMsgTool, ToolCallID: new("t3")}, speech{})
 	require.NoError(t, err)
 	e.c.checkMainTurn(e.ctx, main.ID)
 	got = sink.to(main.ID)

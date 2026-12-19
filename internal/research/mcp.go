@@ -107,7 +107,7 @@ func (s *Service) applyMCP(ctx context.Context, r *runState, raw json.RawMessage
 		if src := cleanText(f.Source, 200); src != "" {
 			summary = "Source: " + strings.ReplaceAll(src, "\n", " ") + "\n" + summary
 		}
-		s.cfg.Host.PostFinding(ctx, Finding{RunID: r.id, Pipeline: PipelineMCP, Title: title, Summary: summary, Restricted: true})
+		s.cfg.Host.PostFinding(ctx, Finding{RunID: r.id, Pipeline: PipelineMCP, Title: title, Summary: summary, Restricted: true, Proactive: true})
 		titles = append(titles, title)
 	}
 	if err := s.st.Q.SetResearchMcpCursor(ctx, db.SetResearchMcpCursorParams{Cursor: new(r.started.UnixMilli()), UpdatedAt: s.now().UnixMilli()}); err != nil {

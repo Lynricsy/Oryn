@@ -89,7 +89,8 @@ func (s *Service) applyWeb(ctx context.Context, r *runState, raw json.RawMessage
 		lastReport, lastSources = summary, string(b)
 		interval = webBaseInterval
 		f := Finding{RunID: r.id, Pipeline: PipelineWeb, TopicID: t.ID, Kind: t.Kind, Title: t.Title, Question: t.Question,
-			Baseline: t.Baseline, Summary: summary, Sources: sources, ThreadID: deref(t.SourceThreadID), Restricted: true}
+			Baseline: t.Baseline, Summary: summary, Sources: sources, ThreadID: deref(t.SourceThreadID), Restricted: true,
+			Proactive: t.Origin == originMined}
 		s.cfg.Host.PostFinding(ctx, f)
 		outcome, report = "findings:1", summary
 	case "nothing":

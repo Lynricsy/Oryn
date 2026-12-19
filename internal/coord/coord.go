@@ -172,6 +172,8 @@ type Service struct {
 	itemMail   itemMailState
 	// mainPush 推送一条主线消息（M41 D3，SetMainPush 设置）；nil = 不推送。
 	mainPush func(ctx context.Context, threadID, text string)
+	// quotaMu 串行主动推送的配额计数与记账（M55）。
+	quotaMu sync.Mutex
 	// mains 是 Bot id → 主线状态（M44，mains.go；mu 保护）；mainBots 是主线 id → Bot id（Observer 回调据此识别主线，不读库）。
 	mains    map[string]*botMain
 	mainBots map[string]string

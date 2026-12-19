@@ -14,6 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -335,4 +336,52 @@ func TestSetScheduleHandToAssistant(t *testing.T) {
 	bad := e.call(asst, ToolSetSchedule, `{"action":"set","kind":"every","every":"1h","prompt":"go","handToAssistant":true}`, true)
 	assert.True(t, bad.IsError)
 	assert.Contains(t, bad.Text, "invalid_schedule")
+}
+
+// M55：主人没要求的发现与要求过的分成两组；主动那组带 inp_ 标签投递并登记，以该标签说的话算主动，回合结束后撤掉登记。
+func TestProactiveInboxTag(t *testing.T) {
+	e, fa, sent := inboxEnv(t)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	id := e.workRow()
+	e.c.PostFinding(e.ctx, research.Finding{RunID: "rsr_p", Pipeline: research.PipelineInternal, Title: "Conflict", Summary: "A vs B",
+		ThreadID: id, Proactive: true})
+	e.c.PostFinding(e.ctx, research.Finding{RunID: "rsr_q", Pipeline: research.PipelineWeb, Title: "Asked", Summary: "done", ThreadID: id})
+	rows, err := e.st.Q.ListPendingAssistantInbox(e.ctx, 10)
+	require.NoError(t, err)
+	groups := groupInbox(rows)
+	require.Len(t, groups, 2)
+	assert.True(t, groups[0].proactive)
+	assert.False(t, groups[1].proactive)
+
+	keys := func() []string {
+		e.c.mu.Lock()
+		defer e.c.mu.Unlock()
+		var out []string
+		for k, p := range e.c.botMainLocked("").proactive {
+			assert.Equal(t, []string{"rsr_p"}, p.sources)
+			out = append(out, k)
+		}
+		return out
+	}
+	require.True(t, fa.fireInbox())
+	<-sent
+	require.True(t, fa.fireInbox(), "还有剩余：再排一次")
+	<-sent
+	ks := keys()
+	require.Len(t, ks, 1, "只有主动那组登记")
+	tag := proactiveTagPrefix + ks[0]
+
+	tell := func(call string) map[string]any {
+		r := e.c.HostToolCall(e.ctx, threads.HostToolCall{ThreadID: main.ID, Kind: threads.KindAssistant, CallID: "h", ToolCallID: call,
+			Name: ToolTellOwner, Args: json.RawMessage(`{"text":"有冲突"}`), TurnTag: tag})
+		require.False(t, r.IsError, r.Text)
+		return r.Details.(map[string]any)["delivery"].(map[string]any)
+	}
+	dl := tell("c1")
+	assert.Equal(t, classProactive, dl["class"])
+	assert.Equal(t, []string{"rsr_p"}, dl["trigger"].(*speechTrigger).RunIDs)
+	e.c.TurnEnded(threads.TurnEvent{ThreadID: main.ID, Tag: tag, Status: "completed"})
+	assert.Empty(t, keys())
+	assert.Equal(t, classAgreed, tell("c2")["class"], "登记撤掉后认不出来源，按约定")
 }
