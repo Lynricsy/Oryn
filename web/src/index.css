@@ -2243,15 +2243,16 @@ main.pt-safe[data-safe-bleed] {
  * 主线的气泡（Bot：components/transcript/BubbleMessage.tsx；主人：MessageView.tsx 的 UserBubble）。
  * 含表格、代码块、图表等宽内容时放宽到整列；表格不伸出气泡（不加 md-wide），在气泡内横向滚动。
  * 单媒体消息不套气泡，图片放大显示（点开灯箱），说明是一行淡色小字。
- * 圆角：一律 18px；同一方连发（行容器 data-run，见 bubble-rows.ts 的 bubbleRuns）时串内相接的角收成 6px，
+ * 圆角：一律 26px（全局超椭圆角看上去比同值圆角小一圈，取值偏大）；同一方连发（行容器 data-run，见 bubble-rows.ts 的 bubbleRuns）
+ * 时串内相接的角收成 10px，
  * 整串在发送方一侧只有首条的上角与末条的下角是大圆角。
  * Bot 是「霁」的玻璃片：半透明纸面 + 玻璃发丝边 + 顶边高光 + 一抹柔和落影；
  * 主人是「瓷」的品牌色淡釉：只有细边与高光、不投影，一浮一沉分出谁在说话。暗色下高光与落影随令牌减弱。
  */
 .bubble-bot,
 .bubble-owner {
-	--bubble-r: 18px;
-	--bubble-join: 6px;
+	--bubble-r: 26px;
+	--bubble-join: 10px;
 	--bubble-top: var(--bubble-r);
 	--bubble-bottom: var(--bubble-r);
 	width: fit-content;
