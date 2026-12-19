@@ -19,6 +19,7 @@ type reportScript struct {
 	steps []string // "sync_fail" = Deliver 同步报错；"ack_fail" = 受理后应答报错；"ack" = 受理并接受；"hold" = 受理、不应答
 	calls int
 	texts []string
+	steer []bool
 }
 
 func (r *reportScript) deliver(_ context.Context, _ string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
@@ -26,6 +27,7 @@ func (r *reportScript) deliver(_ context.Context, _ string, m threads.AutoMessag
 	step := r.steps[min(r.calls, len(r.steps)-1)]
 	r.calls++
 	r.texts = append(r.texts, m.Text)
+	r.steer = append(r.steer, m.Steer)
 	r.mu.Unlock()
 	switch step {
 	case "sync_fail":
@@ -90,6 +92,9 @@ func TestReportRetriedUntilAcked(t *testing.T) {
 	assert.Contains(t, texts[0], `"reply":"all green"`)
 	assert.Equal(t, texts[0], texts[1])
 	assert.Equal(t, texts[0], texts[2], "重投正文与首次一致")
+	sc.mu.Lock()
+	assert.Equal(t, []bool{true, true, true}, sc.steer, "首次与重投的回报都以 steer 插进回报对象正在跑的回合")
+	sc.mu.Unlock()
 }
 
 // M40 S3 回归：同步失败 → 退避到期后重投被受理、应答还没回来 → 之后的扫描不再重投（投出时清掉退避）；应答接受后消费。
