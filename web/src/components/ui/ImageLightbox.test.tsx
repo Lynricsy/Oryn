@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "../markdown/Markdown";
 import { AttachmentChips } from "../transcript/MessageView";
 import { ImageLightbox } from "./ImageLightbox";
@@ -11,6 +11,40 @@ const IMG_C =
 	"data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
 
 describe("ImageLightbox / ImageViewer", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	it("测出适应区域后按布局尺寸缩放而非 transform 拉伸，放大时浏览器按实际像素栅格化", () => {
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				disconnect() {}
+			},
+		);
+		// 适应区域 800×600：2000×1000 的原图适应后为 800×400
+		vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+		render(<ImageViewer src={IMG_A} alt="大图" onClose={() => {}} />);
+		const img = screen
+			.getByRole("dialog")
+			.querySelector("img") as HTMLImageElement;
+		Object.defineProperty(img, "naturalWidth", { value: 2000 });
+		Object.defineProperty(img, "naturalHeight", { value: 1000 });
+		fireEvent.load(img);
+		expect(img.style.width).toBe("800px");
+		expect(img.style.height).toBe("400px");
+
+		fireEvent.click(screen.getByRole("button", { name: "放大（+）" }));
+		expect(img.style.width).toBe("1200px");
+		expect(img.style.height).toBe("600px");
+		expect(img.style.transform).not.toContain("1.5");
+		// 百分比按原图像素计：1200 / 2000
+		expect(screen.getByRole("button", { name: "60%" })).toBeTruthy();
+	});
+
 	it("单图模式下渲染图片、标题，支持键盘缩放、旋转、底纹切换与 Esc 关闭", () => {
 		let closed = false;
 		render(
