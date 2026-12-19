@@ -427,7 +427,8 @@ struct NamePill: View {
   }
 }
 
-/// 工具胶囊：一块玻璃里并排几枚图标钮（18pt），开着的垫一层浅圆底，右上角可带 7pt 提醒点。
+/// 工具胶囊：一块玻璃里并排几枚图标钮（21pt，每枚平分网页量好的宽度），开着的垫一层浅色药丸，
+/// 图标右上角可带 7pt 提醒点（贴着图标，不随钮宽漂到边上）。
 @available(iOS 26.0, *)
 struct ToolsCapsule: View {
   let tools: HeaderToolsSpec
@@ -442,16 +443,16 @@ struct ToolsCapsule: View {
           action(item.id)
         } label: {
           Image(systemName: safeSymbol(item.symbol))
-            .font(.system(size: 18))
+            .font(.system(size: 21))
             .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-              if item.on == true { Circle().fill(Color.primary.opacity(0.1)).padding(4) }
-            }
             .overlay(alignment: .topTrailing) {
               if let dot = palette.dot(item.dot) {
-                Circle().fill(dot).frame(width: 7, height: 7).padding(.top, 9).padding(.trailing, 8)
+                Circle().fill(dot).frame(width: 7, height: 7).offset(x: 3, y: -2)
               }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+              if item.on == true { Capsule().fill(Color.primary.opacity(0.1)).padding(4) }
             }
             .contentShape(Rectangle())
         }
