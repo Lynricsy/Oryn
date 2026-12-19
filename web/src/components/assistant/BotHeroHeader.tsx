@@ -389,7 +389,7 @@ export function BotHeroHeader({
 							onClick={
 								native
 									? () => {
-											if (!nativeHeader.openMenu("title")) p.onClick();
+											if (!nativeHeader.openTitleMenu()) p.onClick();
 										}
 									: p.onClick
 							}

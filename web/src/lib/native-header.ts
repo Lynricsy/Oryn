@@ -506,8 +506,11 @@ export interface NativeHeader {
 	setCovered(covered: boolean): void;
 	/** 网页强制收起原生菜单（Esc、软键盘弹出）。 */
 	closeMenu(): void;
-	/** 网页要求打开原生菜单（点了网页里的头像）：原生显示稳了才开，否则返回 false，调用方用网页菜单。 */
-	openMenu(kind: NativeMenuKind): boolean;
+	/**
+	 * 网页要求打开原生标题菜单（点了网页里的头像）：原生显示稳了才开，否则返回 false，调用方用网页菜单。
+	 * 视图菜单是系统菜单，没有程序化打开，所以只有标题菜单。请求被拒时撤回记下的开合并补上遮挡判定。
+	 */
+	openTitleMenu(): boolean;
 }
 
 export interface HeaderEnv {
@@ -718,17 +721,22 @@ export function createNativeHeader(
 				.menu({ open: null })
 				.catch((e) => console.warn("[host] native header", e));
 		},
-		openMenu(kind) {
+		openTitleMenu() {
 			if (!shown) return false;
-			if (menu !== kind) {
-				menu = kind;
+			if (menu !== "title") {
+				menu = "title";
 				notify();
 				env.blur();
 			}
 			// 原生这边打开不上报 menu 事件：开合状态由这里先记上，用户关掉时原生照常上报
-			void (api as NativeHeaderHost)
-				.menu({ open: kind })
-				.catch((e) => console.warn("[host] native header", e));
+			(api as NativeHeaderHost).menu({ open: "title" }).catch((e) => {
+				console.warn("[host] native header", e);
+				// 没开成：菜单开着时被搁置的遮挡要补上，否则原生页头会一直压在网页对话框上
+				if (menu !== "title") return;
+				menu = null;
+				notify();
+				settleCover();
+			});
 			return true;
 		},
 	};

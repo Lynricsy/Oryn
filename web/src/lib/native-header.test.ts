@@ -956,18 +956,32 @@ describe("控制器", () => {
 		expect(setup().header.hero()).toBe(false);
 	});
 
-	it("openMenu：显示稳了才打开（记下菜单并 blur、调 api.menu），没显示时返回 false 由网页菜单兜底", async () => {
+	it("openTitleMenu：显示稳了才打开（记下菜单并 blur、调 api.menu），没显示时返回 false 由网页菜单兜底", async () => {
 		const idle = setup();
-		expect(idle.header.openMenu("title")).toBe(false);
+		expect(idle.header.openTitleMenu()).toBe(false);
 		expect(idle.api.menu).not.toHaveBeenCalled();
 		const s = await engaged();
-		expect(s.header.openMenu("title")).toBe(true);
+		expect(s.header.openTitleMenu()).toBe(true);
 		expect(s.header.menu()).toBe("title");
 		expect(s.env.blur).toHaveBeenCalledTimes(1);
 		expect(s.api.menu.mock.calls).toEqual([[{ open: "title" }]]);
 		// 用户在原生里关掉：照常经 menu 事件回来
 		s.emit({ op: "menu", key: KEY, menu: null });
 		expect(s.header.menu()).toBeNull();
+	});
+
+	it("openTitleMenu 被拒：撤回菜单，并补上菜单开着时被搁置的遮挡（原生让位，网页对话框不被压住）", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const s = await engaged();
+		s.api.menu.mockRejectedValueOnce("unsupported");
+		expect(s.header.openTitleMenu()).toBe(true);
+		// 对话框在请求途中冒出来：菜单还记着开，遮挡先被搁置
+		s.header.setCovered(true);
+		expect(s.shows()).toEqual([]);
+		await flush();
+		expect(s.header.menu()).toBeNull();
+		expect(s.shows()).toEqual([HIDE]);
+		expect(s.header.active()).toBe(false);
 	});
 
 	it("closeMenu：菜单开着时调 api.menu({open: null})，没开时不调", async () => {
