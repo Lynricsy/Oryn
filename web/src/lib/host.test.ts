@@ -996,6 +996,17 @@ describe("移动壳（M7）", () => {
 			]);
 		});
 
+		it("hero（名字胶囊与工具胶囊）只给 ios + bridge 20 起：旧壳会默默丢掉这两项", () => {
+			for (const [bridge, hero] of [
+				[19, false],
+				[20, true],
+			] as const)
+				expect(
+					createHost(mobileWindow({ platform: "ios", bridge }).win).mobile
+						?.header?.hero,
+				).toBe(hero);
+		});
+
 		it("invoke 拒绝时 set / show / menu 的 Promise 拒绝（调用方据此退回网页页头）", async () => {
 			const f = mobileWindow({
 				platform: "ios",
@@ -1089,6 +1100,10 @@ describe("移动壳（M7）", () => {
 				key: "K",
 				menu: null,
 			});
+			expect(parseHeaderEvent({ op: "tool", key: "K", id: "library" })).toEqual(
+				{ op: "tool", key: "K", id: "library" },
+			);
+			expect(parseHeaderEvent({ op: "tool", key: "K" })).toBeNull();
 			expect(parseHeaderEvent({ op: "lead", key: 3 })).toBeNull();
 			expect(parseHeaderEvent(null)).toBeNull();
 			expect(parseHeaderEvent("lead")).toBeNull();

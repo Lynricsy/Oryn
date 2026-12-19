@@ -1,0 +1,60 @@
+{
+	"key": "T-0193a1b2-0000-7000-8000-0000000000a1",
+	"dark": false,
+	"palette": {
+		"accent": "#2f6fed",
+		"brand": "#3b82f6",
+		"err": "#c8372d",
+		"warn": "#b7791f",
+		"good": "#2f9e5b",
+		"frost": "#5b93c9"
+	},
+	"tune": { "scrim": 0.35, "tint": 0.1 },
+	"text": { "back": "返回", "close": "关闭" },
+	"lead": {
+		"frame": { "x": 8, "y": 67, "width": 44, "height": 44 },
+		"symbol": "sidebar.left",
+		"label": "侧边栏"
+	},
+	"title": {
+		"frame": { "x": 158, "y": 129, "width": 77, "height": 26 },
+		"text": "酒狐",
+		"meta": [{ "text": "看 CI 日志", "icon": { "dot": "#3b82f6" } }],
+		"marks": [],
+		"label": "酒狐, 看 CI 日志",
+		"menu": {
+			"label": "酒狐的菜单",
+			"dim": false,
+			"quick": [
+				{ "id": "process", "label": "查看过程", "icon": { "symbol": "checklist" } },
+				{ "id": "new", "label": "新对话", "icon": { "symbol": "plus" }, "disabled": true },
+				{ "id": "settings", "label": "Bot 设置", "icon": { "symbol": "gearshape" } }
+			],
+			"status": [],
+			"groups": [
+				[
+					{ "id": "model", "label": "模型", "icon": { "symbol": "cpu" }, "hint": "Opus 4.5" },
+					{
+						"id": "thinking",
+						"label": "思考档位",
+						"icon": { "symbol": "brain" },
+						"hint": "高",
+						"children": [
+							{ "id": "thinking/auto", "label": "自动", "checked": false },
+							{ "id": "thinking/high", "label": "高", "checked": true }
+						]
+					}
+				]
+			]
+		},
+		"pill": true
+	},
+	"trail": null,
+	"tools": {
+		"frame": { "x": 301, "y": 67, "width": 84, "height": 44 },
+		"items": [
+			{ "id": "side", "symbol": "safari", "label": "现场", "on": true, "dot": "accent" },
+			{ "id": "library", "symbol": "folder", "label": "文件库" }
+		]
+	}
+}

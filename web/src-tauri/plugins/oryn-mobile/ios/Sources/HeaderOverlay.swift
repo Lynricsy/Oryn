@@ -108,6 +108,7 @@ final class HeaderOverlay {
     var frames = spec.lead.map { [$0.frame.rect] } ?? []
     if let title = spec.title { frames.append(title.frame.rect) }
     if let trail = spec.trail { frames.append(trail.frame.rect) }
+    if let tools = spec.tools { frames.append(tools.frame.rect) }
     host.controlFrames = frames
     return host.window != nil
   }

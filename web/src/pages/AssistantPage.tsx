@@ -42,6 +42,7 @@ import { AssistantMark } from "../components/assistant/AssistantMark";
 import {
 	BotHeroHeader,
 	HERO,
+	HeroNativeContext,
 	HeroPickerContext,
 	type HeroSide,
 	HeroSideContext,
@@ -528,7 +529,9 @@ function MainlineLayout({
 					inert={away}
 					className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 				>
-					{screen({ hidden: away })}
+					<HeroNativeContext.Provider value={!away}>
+						{screen({ hidden: away })}
+					</HeroNativeContext.Provider>
 					{firstRun}
 				</div>
 				{tab !== null && (
@@ -538,14 +541,16 @@ function MainlineLayout({
 							className="flex h-full min-w-0 flex-1 flex-col"
 						>
 							<div className="relative z-10 shrink-0">
-								{/* 聊天那份页头仍挂着，模型选择器只由它弹出 */}
+								{/* 聊天那份页头仍挂着，模型选择器只由它弹出；原生页头改由这一份登记 */}
 								<HeroPickerContext.Provider value={false}>
-									{header({
-										sidebarToggle: true,
-										veil: HERO.compact.veil,
-										chromeLeft,
-										chromeRight: true,
-									})}
+									<HeroNativeContext.Provider value={away}>
+										{header({
+											sidebarToggle: true,
+											veil: HERO.compact.veil,
+											chromeLeft,
+											chromeRight: true,
+										})}
+									</HeroNativeContext.Provider>
 								</HeroPickerContext.Provider>
 							</div>
 							<div

@@ -422,6 +422,30 @@ pub struct HeaderTitle {
     /// 读屏读的整句。
     pub label: String,
     pub menu: HeaderMenu,
+    /// 一行的名字胶囊（Bot 主线页头，bridge ≥ 20）：名字 + 细竖线 + 状态（`meta` 第一段，圆点呼吸）；
+    /// 标题菜单面板居中挂在胶囊下方，宽度不随胶囊。缺省 = 两行标题胶囊。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pill: bool,
+}
+
+/// 工具胶囊里的一枚图标钮（Bot 主线页头的「现场」「文件库」）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeaderTool {
+    pub id: String,
+    pub symbol: String,
+    pub label: String,
+    /// 开着（如「现场」已打开）：钮下垫一层浅底。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dot: Option<HeaderDot>,
+}
+
+/// 右上的工具胶囊（bridge ≥ 20）：一块玻璃里并排几枚图标钮，点了发 `tool` 事件。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeaderTools {
+    pub frame: HeaderFrame,
+    pub items: Vec<HeaderTool>,
 }
 
 /// 视图圆钮与它的菜单。
@@ -450,6 +474,9 @@ pub struct HeaderSpec {
     pub title: Option<HeaderTitle>,
     /// 没有视图钮时为 `null`（不省略）。
     pub trail: Option<HeaderTrail>,
+    /// 工具胶囊（bridge ≥ 20）；没有时省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<HeaderTools>,
 }
 
 /// 控件层的呈现状态（`headerShow` 的载荷）：透明度；`ms` 为 0 立即生效，否则淡入淡出 `ms` 毫秒。
@@ -477,13 +504,15 @@ pub struct HeaderMenuCmd {
     pub page: Option<String>,
 }
 
-/// 原生页头事件的种类：`lead` 点了侧栏钮；`menu` 用户打开 / 关闭了菜单；`select` 选了一项。
+/// 原生页头事件的种类：`lead` 点了侧栏钮；`menu` 用户打开 / 关闭了菜单；`select` 选了一项；
+/// `tool` 点了工具胶囊里的一枚钮（`id` = 钮的 id，bridge ≥ 20）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HeaderOp {
     Lead,
     Menu,
     Select,
+    Tool,
 }
 
 /// `headerProbe` 的返回（调试）：屏幕中心与三件控件中心的触摸是否被原生层截住。

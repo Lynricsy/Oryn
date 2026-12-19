@@ -459,6 +459,11 @@ export interface NativeHeaderSpec {
 		/** 读屏读的整句。 */
 		label: string;
 		menu: NativeMenu;
+		/**
+		 * 一行的名字胶囊（Bot 主线页头，bridge ≥ 20）：名字 + 细竖线 + 状态（`meta` 至多 1 段，圆点呼吸）；
+		 * 菜单面板居中挂在胶囊下方、宽度不随胶囊。缺省 = 两行标题胶囊。
+		 */
+		pill?: true;
 	} | null;
 	trail: {
 		frame: NativeFrame;
@@ -467,6 +472,18 @@ export interface NativeHeaderSpec {
 		dot?: "accent" | "warn";
 		menu: NativeMenu;
 	} | null;
+	/** 右上的工具胶囊（bridge ≥ 20，`NativeHeaderHost.hero`）：1–4 枚图标钮，点了发 `tool` 事件；没有时省略。 */
+	tools?: { frame: NativeFrame; items: NativeTool[] };
+}
+
+/** 工具胶囊里的一枚图标钮：`on` = 开着（垫浅底）。 */
+export interface NativeTool {
+	id: string;
+	/** SF Symbol 名。 */
+	symbol: string;
+	label: string;
+	on?: true;
+	dot?: "accent" | "warn";
 }
 
 /** 页头控件层的透明度（水平位移与是否接触摸由原生按根滚动自己算）。 */
@@ -487,9 +504,12 @@ export interface NativeHeaderMenu {
 export type NativeHeaderEvent =
 	| { op: "lead"; key: string }
 	| { op: "menu"; key: string; menu: NativeMenuKind | null }
-	| { op: "select"; key: string; menu: NativeMenuKind; id: string };
+	| { op: "select"; key: string; menu: NativeMenuKind; id: string }
+	| { op: "tool"; key: string; id: string };
 
 export interface NativeHeaderHost {
+	/** 壳收名字胶囊（`title.pill`）与工具胶囊（`tools`）：bridge ≥ 20。旧壳会默默丢掉这两项，Bot 主线页头只能用网页页头。 */
+	hero: boolean;
 	/** 应答 = 原生页头已经挂到窗口上；拒绝 = 不可用，调用方继续用网页页头。 */
 	set(spec: NativeHeaderSpec | null): Promise<void>;
 	show(show: NativeHeaderShow): Promise<void>;
@@ -809,7 +829,7 @@ function menuKind(v: unknown): NativeMenuKind | null {
 	return v === "title" || v === "trail" ? v : null;
 }
 
-/** 解析 `header` 事件：`key` 必须是字符串；`select` 要有菜单种类与字符串 `id`，否则整条丢弃。 */
+/** 解析 `header` 事件：`key` 必须是字符串；`select` 要有菜单种类与字符串 `id`、`tool` 要有字符串 `id`，否则整条丢弃。 */
 export function parseHeaderEvent(v: unknown): NativeHeaderEvent | null {
 	if (!v || typeof v !== "object") return null;
 	const o = v as Record<string, unknown>;
@@ -823,6 +843,8 @@ export function parseHeaderEvent(v: unknown): NativeHeaderEvent | null {
 			? { op: "select", key, menu, id: o.id }
 			: null;
 	}
+	if (o.op === "tool")
+		return typeof o.id === "string" ? { op: "tool", key, id: o.id } : null;
 	return null;
 }
 
@@ -1040,6 +1062,7 @@ function mobileHost(
 	syncAvatar: boolean,
 	clearDelivered: boolean,
 	rail: boolean,
+	hero: boolean,
 ): MobileHost {
 	return {
 		info: () => invoke<MobileInfo>("host_mobile_info"),
@@ -1089,6 +1112,7 @@ function mobileHost(
 			: null,
 		header: native
 			? {
+					hero,
 					set: (spec) => invoke<void>("host_header_set", { spec }),
 					show: (show) => invoke<void>("host_header_show", { show }),
 					menu: (menu) => invoke<void>("host_header_menu", { menu }),
@@ -1330,6 +1354,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 					bridge >= 10,
 					bridge >= 17,
 					platform === "ios" && bridge >= 13,
+					platform === "ios" && bridge >= 20,
 				)
 			: null,
 		desktop: isMobile
