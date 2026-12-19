@@ -80,7 +80,7 @@ import type { ToolResultLike, ViewHost } from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
 import { Markdown } from "../markdown/Markdown";
-import { Badge, Callout, Stat } from "../ui/data";
+import { Badge, Callout, Stat, TitleGlyph } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
@@ -873,8 +873,14 @@ function UserMessage({
 				data-ask-scope="user"
 			>
 				<AutoMessageCard
-					icon={ORYN_ICON[oryn.header.kind]}
+					icon={
+						oryn.header.kind === "message" && oryn.header.from === "thread"
+							? "chats"
+							: ORYN_ICON[oryn.header.kind]
+					}
 					botId={sender.botId}
+					glyph={sender.glyph}
+					href={sender.href}
 					label={label}
 					tone={orynTone(oryn)}
 					dim={live}
@@ -1001,10 +1007,13 @@ const AUTO_TONE: Record<
  * 而是铺满正文列的事件卡。页眉是来源图标方块 + 来源标签，右侧是引导 / 系统注入徽标与「自动投递」；
  * 需要留意的结果（CI 失败、线程出错……，见 `orynTone`）给图标方块与描边上色。
  * 正文按 Markdown 排（GitHub 评审、定时任务的提示词本来就是 Markdown，链接可点），字号与内联提示同档，过长折叠。
+ * agent 发来的消息：头像是发起方（Bot 头像，或线程标题卡的图标），头像与来源标签合成一个链接，点开发起方的线程 / Bot 对话。
  */
 function AutoMessageCard({
 	icon,
 	botId,
+	glyph,
+	href,
 	label,
 	tone,
 	dim,
@@ -1014,6 +1023,10 @@ function AutoMessageCard({
 	icon: IconName;
 	/** 发起方是 Bot 时用它的头像代替来源图标 */
 	botId?: string;
+	/** 发起方线程标题卡的图标：没有 Bot 头像时用它代替来源图标 */
+	glyph?: string;
+	/** 发起方的站内地址：有时头像与来源标签可点 */
+	href?: string;
 	label: string;
 	tone: OrynTone;
 	dim: boolean;
@@ -1022,6 +1035,35 @@ function AutoMessageCard({
 }): ReactNode {
 	const { t } = useTranslation();
 	const style = AUTO_TONE[tone];
+	const avatar = botId ? (
+		<span aria-hidden className="inline-flex shrink-0">
+			<AssistantAvatar botId={botId} size={24} shape="circle" />
+		</span>
+	) : glyph ? (
+		<span
+			aria-hidden
+			data-testid="oryn-source-glyph"
+			className="inline-flex shrink-0"
+		>
+			<TitleGlyph icon={glyph} size={24} />
+		</span>
+	) : (
+		<span
+			aria-hidden
+			data-testid="oryn-source-icon"
+			className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
+		>
+			<Icon name={icon} size={13} />
+		</span>
+	);
+	const source = (
+		<span
+			title={label}
+			className="min-w-0 flex-1 truncate font-medium text-[13px] text-fg"
+		>
+			{label}
+		</span>
+	);
 	return (
 		<section
 			data-testid="oryn-message"
@@ -1032,25 +1074,21 @@ function AutoMessageCard({
 			<header
 				className={`flex h-10 min-w-0 items-center gap-2.5 border-b bg-inset/40 pr-3 pl-2.5 ${style.rule}`}
 			>
-				{botId ? (
-					<span aria-hidden className="inline-flex shrink-0">
-						<AssistantAvatar botId={botId} size={24} shape="circle" />
-					</span>
-				) : (
-					<span
-						aria-hidden
-						data-testid="oryn-source-icon"
-						className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
+				{href ? (
+					<Link
+						to={href}
+						data-testid="oryn-source-link"
+						className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 pl-1 transition-colors duration-150 hover:bg-fg/5 hover:[&>span:last-child]:underline focus-visible:outline-2 focus-visible:outline-accent"
 					>
-						<Icon name={icon} size={13} />
-					</span>
+						{avatar}
+						{source}
+					</Link>
+				) : (
+					<>
+						{avatar}
+						{source}
+					</>
 				)}
-				<span
-					title={label}
-					className="min-w-0 flex-1 truncate font-medium text-[13px] text-fg"
-				>
-					{label}
-				</span>
 				{flags}
 				{/* 窄卡片让位给来源标签：标签被截断比少一句「自动投递」更糟 */}
 				<span className="shrink-0 text-2xs text-faint @max-sm:hidden">
