@@ -718,9 +718,15 @@ func (s *Service) serveEgress(orbID string, st net.Conn, runner bool, drain *lin
 		}
 		es = &egressServer{l: link.NewStreamListener("oryn-egress"), h: eh}
 		es.srv = &http.Server{
-			Handler:           h,
+			Handler:           egressAdmission(h),
 			ReadHeaderTimeout: 30 * time.Second,
 			IdleTimeout:       5 * time.Minute,
+			ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+				if ac, ok := c.(*admittedConn); ok {
+					return context.WithValue(ctx, admittedConnKey{}, ac)
+				}
+				return ctx
+			},
 			// link 退役后，连接上在途的请求应答完、回到空闲即关闭（见 linkDrain.connState）
 			ConnState: func(c net.Conn, st http.ConnState) {
 				if ac, ok := c.(*admittedConn); ok && ac.drain != nil {
@@ -759,6 +765,26 @@ func (s *Service) serveEgress(orbID string, st net.Conn, runner bool, drain *lin
 		return
 	}
 	es.l.Push(ac)
+}
+
+// admittedConnKey 是请求 ctx 里所在 egress 连接（*admittedConn）的键（http.Server.ConnContext 写入）。
+type admittedConnKey struct{}
+
+// egressLinkRetiredReply 是请求到达时所在 link 已退役的应答正文（503 + Retry-After，见 egressAdmission）。
+const egressLinkRetiredReply = "oryn egress: this link is being replaced; retry the request"
+
+// egressAdmission 在请求进入实际 Handler 之前、与 link 退役同锁准入它（linkDrain.admit）：link 已退役时回 503 +
+// Connection: close + Retry-After，不转发上游；客户端重试时 orbd 已在新 link 上转发。
+func egressAdmission(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ac, _ := r.Context().Value(admittedConnKey{}).(*admittedConn); ac != nil && ac.drain != nil && !ac.drain.admit(ac) {
+			w.Header().Set("Connection", "close")
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, egressLinkRetiredReply, http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // runnerEgressHandler 只把 origin-form 的 `/llm/` 与 `/memory/` 路径交给 next，其余（`/git/`、`/gh/`、`/mcp/`、

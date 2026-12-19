@@ -14,23 +14,37 @@ import (
 // （长思考），上限只防止旧 link 无限期留着（CONNECT 隧道、不结束的 SSE）。
 var linkDrainTimeout = 10 * time.Minute
 
+// egressConnState 是 egress 连接在 link 退役判断里的状态。
+type egressConnState uint8
+
+const (
+	// egressPending：连接刚建立，或 keep-alive 连接上正在读下一个请求，请求尚未进入 Handler（未准入）。
+	egressPending egressConnState = iota
+	// egressAdmitted：请求已在 Handler 里准入（含接管为 CONNECT 隧道的），直到应答完回到空闲。
+	egressAdmitted
+	// egressIdle：keep-alive 两次请求之间。
+	egressIdle
+)
+
 // linkDrain 记录一条 link 上由 orbd 发起的流，让 link 退役时在途的出站请求能跑完而不是随会话一起断掉：
-//   - egress：已交给出站代理的连接，值为它当前是否空闲（keep-alive 两次请求之间）；
+//   - egress：已交给出站代理的连接及其状态（egressConnState）；
 //   - others：其余交给注册处理器的流（agent、blob 等）。
 //
-// 退役之后不再接受任何新流；空闲的 egress 连接与其余流立即结束（与会话关闭时一样）；在途的 egress 请求跑完、
-// 连接回到空闲时随即关闭。egress 全部结束后关闭 empty，由 retireLink 关会话。
+// 准入以 HTTP 请求为单位，与退役同锁判断（admit）：退役之前已进入 Handler 的请求跑完；退役之后才到的请求（包括退役时
+// 已建立、请求还没读完的连接上的，与 keep-alive 连接上的下一个）一律回 503 + Connection: close，不转发上游。
+// 退役之后不再接受任何新流；空闲的 egress 连接与其余流立即结束（与会话关闭时一样）；准入的请求应答完、连接回到空闲时
+// 随即关闭。egress 连接全部结束后关闭 empty，由 retireLink 关会话。
 type linkDrain struct {
 	mu          sync.Mutex
 	retired     bool
-	egress      map[*admittedConn]bool
+	egress      map[*admittedConn]egressConnState
 	others      map[*link.Stream]struct{}
 	empty       chan struct{}
 	emptyClosed bool
 }
 
 func newLinkDrain() *linkDrain {
-	return &linkDrain{egress: map[*admittedConn]bool{}, others: map[*link.Stream]struct{}{}, empty: make(chan struct{})}
+	return &linkDrain{egress: map[*admittedConn]egressConnState{}, others: map[*link.Stream]struct{}{}, empty: make(chan struct{})}
 }
 
 // addEgress 登记一条 egress 连接；link 已退役时返回 false（调用方关闭它）。
@@ -40,7 +54,18 @@ func (d *linkDrain) addEgress(c *admittedConn) bool {
 	if d.retired {
 		return false
 	}
-	d.egress[c] = false
+	d.egress[c] = egressPending
+	return true
+}
+
+// admit 在请求进入 Handler 时准入它：link 已退役（或连接已注销）时返回 false，请求不得转发。
+func (d *linkDrain) admit(c *admittedConn) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.egress[c]; !ok || d.retired {
+		return false
+	}
+	d.egress[c] = egressAdmitted
 	return true
 }
 
@@ -52,17 +77,22 @@ func (d *linkDrain) doneEgress(c *admittedConn) {
 	d.checkEmptyLocked()
 }
 
-// connState 跟踪 egress 连接的空闲状态（http.Server.ConnState）；退役之后连接一回到空闲就关闭它：在途的请求已经应答完，
-// 同一连接上的下一个请求应当走新 link。
+// connState 跟踪 egress 连接的状态（http.Server.ConnState）：开始读下一个请求时回到未准入，应答完回到空闲；退役之后
+// 连接一回到空闲就关闭它：准入的请求已经应答完，同一连接上的下一个请求应当走新 link。
 func (d *linkDrain) connState(c *admittedConn, st http.ConnState) {
 	d.mu.Lock()
 	if _, ok := d.egress[c]; !ok {
 		d.mu.Unlock()
 		return
 	}
-	idle := st == http.StateIdle
-	d.egress[c] = idle
-	closeNow := idle && d.retired
+	closeNow := false
+	switch st {
+	case http.StateActive:
+		d.egress[c] = egressPending
+	case http.StateIdle:
+		d.egress[c] = egressIdle
+		closeNow = d.retired
+	}
 	d.mu.Unlock()
 	if closeNow {
 		_ = c.Close()
@@ -96,8 +126,8 @@ func (d *linkDrain) retire() (idle []*admittedConn, others []*link.Stream, ok bo
 		return nil, nil, false
 	}
 	d.retired = true
-	for c, isIdle := range d.egress {
-		if isIdle {
+	for c, st := range d.egress {
+		if st == egressIdle {
 			idle = append(idle, c)
 		}
 	}
@@ -129,9 +159,9 @@ func discardAfterRetire(st *link.Stream) {
 	_, _ = io.Copy(io.Discard, st)
 }
 
-// retireLink 让 link 退役：ctl 立即关闭、不再接受新流、其余流与空闲的出站连接立即结束，控制面随即把它当作已断开
-// （onLinkDown）；会话本身保留到在途的出站请求（egress）全部结束或 linkDrainTimeout，再关闭。没有在途请求时立即关闭，
-// 与直接关会话相同。
+// retireLink 让 link 退役：ctl 立即关闭、不再接受新流、其余流与空闲的出站连接立即结束，此后才到的出站请求回 503
+// 不转发（linkDrain.admit），控制面随即把它当作已断开（onLinkDown）；会话本身保留到已准入的出站请求全部结束、连接
+// 全部关闭或 linkDrainTimeout，再关闭。没有出站连接时立即关闭，与直接关会话相同。
 //
 // 用于 link 被同一台 orb 的新连接替换、orbd 关闭 ctl（重拨）以及快照后轮换令牌：这些场合 link 的另一端仍是那台 orb，
 // 只是要换一条连接，不应打断它正在进行的模型请求。越权与删除走 Kick，立即关闭（含正在退役的 link）。
