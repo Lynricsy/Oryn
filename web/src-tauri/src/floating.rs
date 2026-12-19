@@ -190,9 +190,17 @@ pub fn finish(
         #[cfg(target_os = "linux")]
         WindowEvent::Resized(_) if clip => linux::clip(&shaped, surface.radius),
         #[cfg(target_os = "windows")]
-        WindowEvent::Resized(_) if backed => win::fit(&shaped, surface.radius),
+        WindowEvent::Resized(_) if backed => win::fit(&shaped, None),
         _ => {}
     });
+}
+
+/// 页面换了外框圆角（CSS px，如小窗输入条与聊天段）：Windows 的模糊层跟着重裁；其它平台的形状不随之变。
+pub fn set_corner(window: &WebviewWindow, radius: f64) {
+    #[cfg(target_os = "windows")]
+    win::fit(window, Some(radius));
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, radius);
 }
 
 /// 显示并聚焦（macOS 上成为 key window 但不激活应用）。
@@ -451,7 +459,7 @@ mod linux {
 /// 合成对象只在主线程上建与改（主线程需有 DispatcherQueue）。
 #[cfg(target_os = "windows")]
 mod win {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
     use std::collections::HashMap;
     use std::ffi::c_void;
 
@@ -475,10 +483,11 @@ mod win {
     use windows::UI::Composition::{CompositionRoundedRectangleGeometry, Compositor};
     use windows_numerics::Vector2;
 
-    /// 一个浮窗的模糊层：目标要留着（释放即从窗口上摘掉），裁剪形状随窗口尺寸改。
+    /// 一个浮窗的模糊层：目标要留着（释放即从窗口上摘掉），裁剪形状随窗口尺寸与页面圆角（CSS px）改。
     struct Backdrop {
         _target: DesktopWindowTarget,
         shape: CompositionRoundedRectangleGeometry,
+        radius: Cell<f64>,
     }
 
     thread_local! {
@@ -524,13 +533,16 @@ mod win {
         });
     }
 
-    /// 窗口尺寸变了：按新尺寸重裁。
-    pub fn fit(window: &WebviewWindow, radius: f64) {
+    /// 重裁：窗口尺寸变了（`radius` 为 None），或页面换了圆角。
+    pub fn fit(window: &WebviewWindow, radius: Option<f64>) {
         let Some(hwnd) = hwnd_of(window) else { return };
         let _ = window.run_on_main_thread(move || {
             BACKDROPS.with(|m| {
                 if let Some(b) = m.borrow().get(&hwnd) {
-                    let _ = b.fit(HWND(hwnd as *mut c_void), radius);
+                    if let Some(r) = radius {
+                        b.radius.set(r);
+                    }
+                    let _ = b.fit(HWND(hwnd as *mut c_void));
                 }
             });
         });
@@ -569,15 +581,17 @@ mod win {
         let b = Backdrop {
             _target: target,
             shape,
+            radius: Cell::new(radius),
         };
-        b.fit(hwnd, radius)?;
+        b.fit(hwnd)?;
         BACKDROPS.with(|m| m.borrow_mut().insert(hwnd.0 as isize, b));
         Ok(())
     }
 
     impl Backdrop {
         /// 合成层按物理像素：圆角按窗口 DPI 换算，并像 CSS 一样夹到短边一半（单行输入条两端是半圆）。
-        fn fit(&self, hwnd: HWND, radius: f64) -> Result<()> {
+        fn fit(&self, hwnd: HWND) -> Result<()> {
+            let radius = self.radius.get();
             let mut rc = RECT::default();
             // SAFETY: hwnd 有效，rc 是本地变量
             unsafe { GetClientRect(hwnd, &mut rc)? };

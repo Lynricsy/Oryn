@@ -171,8 +171,12 @@ body {
 	border-radius: var(--float-r, 0px);
 	overflow: hidden;
 }
-/* macOS 输入条沿用超椭圆，附件键与外框相差 6px（含描边）。Linux、Windows 两端是半圆。 */
-:root[data-float] .float-surface[data-quick-bar="macos"] {
+/*
+ * 输入条外框 22px、附件键与外框相差 6px（含描边），多行时也不变大：macOS 沿用超椭圆，Windows 是圆弧
+ * （壳按同一个 22px 裁模糊层，quick.rs 的 BAR_RADIUS）。Linux 两端是半圆，多行时随 --float-r 变大。
+ */
+:root[data-float]
+	.float-surface:is([data-quick-bar="macos"], [data-quick-bar="windows"]) {
 	border-radius: min(22px, var(--float-r));
 }
 /* Windows 的模糊层由壳按圆弧裁（floating.rs 的 win 模块），外框也得是圆弧才对得齐 */
