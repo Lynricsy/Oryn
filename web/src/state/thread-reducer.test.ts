@@ -343,12 +343,20 @@ describe("帧 reducer：工具生命周期", () => {
 				}),
 			],
 		});
-		s = applyFrame(s, {
-			type: "tool_execution_update",
-			toolCallId: "t1",
-			toolName: "task",
-			partialResult: frame("completed", "completed"),
-		});
+		s = frames(s, [
+			{
+				type: "tool_execution_update",
+				toolCallId: "t1",
+				toolName: "task",
+				partialResult: frame("running", "running"),
+			},
+			{
+				type: "tool_execution_update",
+				toolCallId: "t1",
+				toolName: "task",
+				partialResult: frame("completed", "completed"),
+			},
+		]);
 		expect(s.liveTools.t1?.jobFrame).toEqual(frame("completed", "completed"));
 		expect(s.liveToolOrder).toEqual([]);
 	});

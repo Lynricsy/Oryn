@@ -1005,10 +1005,11 @@ export function applyFrame(
 				partialResult: f.partialResult,
 			};
 			if (f.args !== undefined) patch.args = f.args;
-			// 调用已返回（或本页没见过它的 start，只能是返回后的后台帧）：记为任务的最新一帧
+			// 调用已返回（或本页没见过它的 start，只能是返回后的后台帧；结果入库清掉槽位后由这种帧新建的槽位
+			// 没有 ended，靠已有的 jobFrame 认出）：记为任务的最新一帧
 			const prev = s.liveTools[id];
 			if (
-				(!prev || prev.ended) &&
+				(!prev || prev.ended || prev.jobFrame !== undefined) &&
 				isRecord(f.partialResult) &&
 				asyncFrameOf(f.partialResult.details) !== null
 			)
