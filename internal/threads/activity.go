@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // 线程活动（Thread.activity）：working 线程最近一次工具调用的意图，供侧栏显示 agent 正在做什么。
@@ -103,6 +105,10 @@ func (a *activityArgs) UnmarshalJSON(raw []byte) error {
 // toolActivity 按 omp activity/index.ts argumentsSummary 的规则取一次工具调用的摘要：
 // 意图（intent 字段或参数 i / intent）优先，否则按工具取 path / pattern / command 等，最后回退为工具名。
 func toolActivity(name string, args activityArgs, intent string) string {
+	// 投递（tell_owner、视图）不是在干活：不盖掉上一条活动
+	if transcript.IsSpeechTool(name) {
+		return ""
+	}
 	if v := oneLine(intent); v != "" {
 		return clipActivity(v)
 	}

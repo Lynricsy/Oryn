@@ -76,15 +76,15 @@ export function useSessionCost(threadId: string): {
 }
 
 /**
- * 当前模型：厂商 logo + 名字（认得出品牌时去掉系列名，logo 已说明），点击在按钮上方弹出模型选择器（统一的 `ModelPicker`，
- * 顶部可切换角色；`/model` 也开这个）；右侧思考级别圆圈是单独的按钮，点开选级别（选项按模型能力，模型不推理时不显示圆圈）。
- * 悬停提示与读屏用全名。选中 max / persistent 时圆圈处放一次爆发（托盘另有 ThinkingAura 光效），之后火苗 / 彗星常驻微动。
+ * 会话的思考档位：可选的档位（auto 在前）、配置值（菜单里勾选的，auto 或具体档位）、实际生效的档位，以及模型会不会推理
+ * （不会时不显示档位）。输入坞的模型胶囊与主线页头的 Bot 菜单共用。
  */
-export const ModelChip = memo(function ModelChip({
-	threadId,
-}: {
-	threadId: string;
-}): ReactNode {
+export function useThinkingOptions(threadId: string): {
+	options: string[];
+	configured: string;
+	effective: string | undefined;
+	reasons: boolean;
+} {
 	const thinking = useThread(
 		threadId,
 		useShallow((s) => ({
@@ -94,7 +94,7 @@ export const ModelChip = memo(function ModelChip({
 			thinkingLevel: s.state?.thinkingLevel,
 		})),
 	);
-	const { model, name, short } = useModelName(threadId);
+	const { model } = useModelName(threadId);
 	// 兼容 omp 19.2.0 上游字段（thinkingLevels / configuredThinkingLevel）与旧 Core 字段（availableThinkingLevels / thinkingConfigured）
 	const rawLevels = thinking.rawLevels;
 	const options =
@@ -112,6 +112,22 @@ export const ModelChip = memo(function ModelChip({
 		"";
 	const effective =
 		configured && configured !== "auto" ? configured : thinking.thinkingLevel;
+	return { options, configured, effective, reasons };
+}
+
+/**
+ * 当前模型：厂商 logo + 名字（认得出品牌时去掉系列名，logo 已说明），点击在按钮上方弹出模型选择器（统一的 `ModelPicker`，
+ * 顶部可切换角色；`/model` 也开这个）；右侧思考级别圆圈是单独的按钮，点开选级别（选项按模型能力，模型不推理时不显示圆圈）。
+ * 悬停提示与读屏用全名。选中 max / persistent 时圆圈处放一次爆发（托盘另有 ThinkingAura 光效），之后火苗 / 彗星常驻微动。
+ */
+export const ModelChip = memo(function ModelChip({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
+	const { model, name, short } = useModelName(threadId);
+	const { options, configured, effective, reasons } =
+		useThinkingOptions(threadId);
 	const burst = useThinkingBurst(threadId);
 	const picking = useUi((s) => s.dialog?.kind === "model");
 	const query = useUi((s) =>
@@ -119,7 +135,10 @@ export const ModelChip = memo(function ModelChip({
 	);
 	const close = () => uiStore.getState().close();
 	return (
-		<span className="relative inline-flex min-w-0 shrink-0 items-center">
+		<span
+			data-testid="model-chip"
+			className="relative inline-flex min-w-0 shrink-0 items-center"
+		>
 			<button
 				type="button"
 				title={name}

@@ -47,4 +47,10 @@ func TestSpeechSpoken(t *testing.T) {
 	assert.Empty(t, sp.Spoken(e, m))
 	e, m = speechEntry("anchor", &after, "  兜底送达  ")
 	assert.Equal(t, "兜底送达", sp.Spoken(e, m))
+
+	// 主线上的视图是一次投递：正文写成 "[view] <标题>"，与同一消息里的 tell_owner 以空行连接
+	view := map[string]any{"type": "toolCall", "id": "v1", "name": ToolRenderUI, "arguments": map[string]any{"title": "今天的安排"}}
+	sp.Said["v1"] = "今天的安排"
+	e, m = speechEntry("x", &after, []any{view, say("c1", "一")})
+	assert.Equal(t, "[view] 今天的安排\n\n一", sp.Spoken(e, m))
 }

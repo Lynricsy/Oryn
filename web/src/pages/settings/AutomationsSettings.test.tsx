@@ -107,7 +107,7 @@ describe("设置 → 自动化：定时任务", () => {
 		expect(within(failing).getByRole("switch")).not.toBeChecked();
 	});
 
-	it("助手自行设定的提醒（M55）带「助手自行设定」徽标，其余没有", async () => {
+	it("助手自行设定的提醒（M55）只在操作菜单里说明，行上不加徽标", async () => {
 		const own = server.automation.schedules.find(
 			(s) => s.id === M9_IDS.mainReminder,
 		);
@@ -115,14 +115,16 @@ describe("设置 → 自动化：定时任务", () => {
 		own.selfInitiated = true;
 		mount(<AutomationsSettings />);
 		const threadSec = await screen.findByTestId("automation-thread-schedules");
-		await waitFor(() =>
-			expect(
-				rowOf(threadSec, `[data-schedule="${M9_IDS.mainReminder}"]`),
-			).toHaveTextContent("助手自行设定"),
+		const row = await waitFor(() =>
+			rowOf(threadSec, `[data-schedule="${M9_IDS.mainReminder}"]`),
+		);
+		expect(row).not.toHaveTextContent("助手自行设定");
+		fireEvent.click(
+			within(row).getAllByRole("button", { name: /的操作$/ })[0] as HTMLElement,
 		);
 		expect(
-			rowOf(threadSec, `[data-schedule="${M9_IDS.threadSchedule}"]`),
-		).not.toHaveTextContent("助手自行设定");
+			await screen.findByRole("menuitem", { name: "助手自行设定" }),
+		).toBeDisabled();
 	});
 
 	it("?schedule=<id> 直接打开该定时的对话框", async () => {

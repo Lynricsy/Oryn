@@ -271,7 +271,8 @@ export function groupTimeline(
 	return days;
 }
 
-function dayLabel(day: number, today: number, lang: string): string {
+/** 某天的标签：今天 / 昨天写相对说法，其余写月日与星期（跨年带年份）。 */
+export function dayLabel(day: number, today: number, lang: string): string {
 	const diff = Math.round((day - today) / 86_400_000);
 	const s =
 		diff === 0 || diff === -1
@@ -288,14 +289,6 @@ function dayLabel(day: number, today: number, lang: string): string {
 						: {}),
 				}).format(day);
 	return s.charAt(0).toLocaleUpperCase(lang) + s.slice(1);
-}
-
-/** 行尾的时刻（时:分）。 */
-export function timelineClock(at: number, lang: string): string {
-	return new Intl.DateTimeFormat(lang, {
-		hour: "numeric",
-		minute: "2-digit",
-	}).format(at);
 }
 
 /** 线程的显示名（索引里的当前标题）；不在索引里时为 undefined。 */

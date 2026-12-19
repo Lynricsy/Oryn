@@ -190,6 +190,9 @@ export interface UiState {
 	/** Bot 主线 expanded 布局右侧的「现场」列展开（不持久化，初值同 `panelOpen`）；窄屏标签与双段视口不看它。 */
 	botSideOpen: boolean;
 	setBotSide(open: boolean): void;
+	/** 正在「查看过程」的主线（原始转录代替消息气泡）；null 时看聊天（不持久化）。 */
+	processFor: string | null;
+	setProcess(threadId: string | null): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -295,6 +298,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	panelOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
 	botSideOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
 	setBotSide: (botSideOpen) => set({ botSideOpen }),
+	processFor: null,
+	setProcess: (processFor) => set({ processFor }),
 	panelTab: "info",
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),

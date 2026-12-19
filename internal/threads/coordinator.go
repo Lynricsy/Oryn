@@ -119,7 +119,7 @@ type Coordinator interface {
 	HostToolTimeout(name string) time.Duration
 	// SerialHostTool 报告工具 name 的调用是否须在本线程内按到达顺序串行执行（M41 tell_owner：消息按模型写的顺序落库）；
 	// 其余工具照旧并发。
-	SerialHostTool(name string) bool
+	SerialHostTool(name string, main bool) bool
 	// UIAnswered 收到主人对控制面发起的待答请求（RequestUI）的应答；response 是 extension_ui_response 帧。
 	// 在后台调用，每个请求至多一次。
 	UIAnswered(ctx context.Context, threadID, requestID string, response json.RawMessage)
@@ -850,7 +850,7 @@ func (s *Service) hostToolCallLocked(t *thread, line []byte) {
 	}
 	// 串行工具排在本线程上一个串行调用之后（帧按到达顺序在 t.mu 下处理，链即到达顺序）
 	var prev, done chan struct{}
-	if coord != nil && coord.SerialHostTool(f.ToolName) {
+	if coord != nil && coord.SerialHostTool(f.ToolName, t.main) {
 		prev, done = t.serialTail, make(chan struct{})
 		t.serialTail = done
 	}

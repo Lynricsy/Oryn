@@ -403,7 +403,7 @@ func splitMainTurns(branch []transcript.Entry, sp *transcript.Speech) []mainTurn
 				cur.note = text
 			}
 			for _, tc := range m.ToolCalls {
-				if tc.Name == transcript.ToolTellOwner {
+				if transcript.IsSpeechTool(tc.Name) {
 					continue
 				}
 				cur.actions = append(cur.actions, tc.ID+"\x00"+actionLine(tc))

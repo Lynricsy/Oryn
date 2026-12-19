@@ -313,8 +313,10 @@ func TestTellOwnerTool(t *testing.T) {
 	errText(t, call("tc-3", `{"text":"   "}`), CodeInvalid)
 	errText(t, call("tc-4", `{"text":"`+strings.Repeat("字", tellOwnerMax+1)+`"}`), CodeInvalid)
 	errText(t, e.call(e.assistant(), ToolTellOwner, `{"text":"x"}`, true), "unknown_tool")
-	assert.True(t, e.c.SerialHostTool(ToolTellOwner))
-	assert.False(t, e.c.SerialHostTool(ToolCreateThread))
+	assert.True(t, e.c.SerialHostTool(ToolTellOwner, false))
+	assert.False(t, e.c.SerialHostTool(ToolCreateThread, true))
+	assert.True(t, e.c.SerialHostTool(ToolRenderUI, true), "主线上的视图与 tell_owner 同序")
+	assert.False(t, e.c.SerialHostTool(ToolRenderUI, false), "别的对话里视图不排队")
 
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)

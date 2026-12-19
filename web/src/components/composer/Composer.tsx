@@ -182,10 +182,13 @@ export const Composer = memo(function Composer({
 	disabled,
 	coordinator = false,
 	dropHandledByParent = false,
+	mainline = false,
 }: {
 	threadId: string;
 	disabled?: boolean;
 	coordinator?: boolean;
+	/** Bot 主线：模型与思考档位在页头的 Bot 菜单里，输入坞不放模型胶囊与页脚读数 */
+	mainline?: boolean;
 	/** 外层容器（如线程页整张对话纸面）已接管文件拖拽投放与遮罩时为真，避免双层遮罩与重复加入。 */
 	dropHandledByParent?: boolean;
 }): ReactNode {
@@ -1474,10 +1477,13 @@ export const Composer = memo(function Composer({
 							{t("composer.abortBash")}
 						</button>
 					)}
-					{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低 */}
-					<span className="contents max-sm:[&>button]:max-w-32">
-						<ModelChip threadId={threadId} />
-					</span>
+					{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
+					    主线的模型选择器在页头（同一时间只能有一处承载它） */}
+					{!mainline && (
+						<span className="contents max-sm:[&>button]:max-w-32">
+							<ModelChip threadId={threadId} />
+						</span>
+					)}
 				</div>
 				{busy && (
 					<IconButton
@@ -1515,23 +1521,29 @@ export const Composer = memo(function Composer({
 					{t("slash.attachmentsKept", { name: keptFor })}
 				</p>
 			)}
-			<div className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4">
-				<ContextReadout threadId={threadId} />
-				{!coordinator && <ModeStatus threadId={threadId} />}
-				<span className="flex-1" />
-				{predicted.cycle && (
-					<span
-						role="status"
-						className="shrink-0 tabular-nums"
-						title={t("composer.predictionCycle")}
-					>
-						<span aria-hidden>⇥ </span>
-						{predicted.cycle.index + 1}/{predicted.cycle.total}
-						<span className="sr-only"> {t("composer.predictionCycle")}</span>
-					</span>
-				)}
-				<SessionReadout threadId={threadId} />
-			</div>
+			{/* 主线是聊天：不摆上下文、成本、速度这些技术读数，页脚只在轮换预测时出现 */}
+			{(!mainline || predicted.cycle) && (
+				<div
+					data-testid="composer-footer"
+					className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"
+				>
+					{!mainline && <ContextReadout threadId={threadId} />}
+					{!coordinator && <ModeStatus threadId={threadId} />}
+					<span className="flex-1" />
+					{predicted.cycle && (
+						<span
+							role="status"
+							className="shrink-0 tabular-nums"
+							title={t("composer.predictionCycle")}
+						>
+							<span aria-hidden>⇥ </span>
+							{predicted.cycle.index + 1}/{predicted.cycle.total}
+							<span className="sr-only"> {t("composer.predictionCycle")}</span>
+						</span>
+					)}
+					{!mainline && <SessionReadout threadId={threadId} />}
+				</div>
+			)}
 		</div>
 	);
 });

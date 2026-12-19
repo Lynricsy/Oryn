@@ -12,7 +12,6 @@
  */
 
 import type { Entry } from "../api/client";
-import type { SayMeta } from "../components/transcript/mainline";
 import {
 	ircMessageKey,
 	ircNoticeMessage,
@@ -59,12 +58,6 @@ export type TranscriptItem =
 			reaction?: string;
 			/** 助手消息：它是一条可回应的用户消息的回复，第一个正文块开头的 Emoji 是回应、不进正文。 */
 			reacts?: boolean;
-			/** 主线发言借原条目定位嵌入内容，合成行本身不能充当回退或分支锚点。 */
-			embedEntryId?: string;
-			/** 主线合成的发言行里按流式显示的块下标；缺省为最后一块。 */
-			streamAt?: number;
-			/** 主线合成的 `tell_owner` 发言行：投递信息（M55），气泡下据此显示来源行。 */
-			say?: SayMeta;
 	  }
 	| {
 			kind: "tool";

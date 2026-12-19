@@ -57,12 +57,12 @@ afterEach(() => {
 });
 
 describe("renderAvatar", () => {
-	it("128×128 画布、drawImage 的源矩形等于取景框", () => {
+	it("256×256 画布、drawImage 的源矩形等于取景框", () => {
 		fakeCanvas((type) => `data:${type};base64,AAAA`);
 		const src = source();
 		const url = renderAvatar(src, { x: 200, y: 0, size: 200 });
 		expect(url).toBe("data:image/webp;base64,AAAA");
-		expect([canvas.width, canvas.height]).toEqual([128, 128]);
+		expect([canvas.width, canvas.height]).toEqual([256, 256]);
 		expect(canvas.ctx.drawImage).toHaveBeenCalledWith(
 			src.image,
 			200,
@@ -71,8 +71,8 @@ describe("renderAvatar", () => {
 			200,
 			0,
 			0,
-			128,
-			128,
+			256,
+			256,
 		);
 	});
 

@@ -193,7 +193,7 @@ func (c *fakeCoord) HostToolCall(ctx context.Context, call HostToolCall) HostToo
 
 func (c *fakeCoord) HostToolTimeout(name string) time.Duration { return c.timeouts[name] }
 
-func (c *fakeCoord) SerialHostTool(name string) bool { return c.serial[name] }
+func (c *fakeCoord) SerialHostTool(name string, _ bool) bool { return c.serial[name] }
 
 func (c *fakeCoord) UIAnswered(_ context.Context, threadID, id string, frame json.RawMessage) {
 	if c.answers != nil {

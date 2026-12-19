@@ -5,13 +5,13 @@ import {
 	render,
 	screen,
 	waitFor,
-	within,
 } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../../api/client";
 import { botIdentityKey, identityKeys } from "../../api/identity-queries";
+import { mainMessagesKey } from "../../api/main-messages-queries";
 import { qk } from "../../api/queries";
 import { ROLE_DEFAULT_GLYPHS } from "../../lib/avatar-defaults";
 import {
@@ -1724,9 +1724,15 @@ describe("定位条目", () => {
 				},
 			}));
 
+		/** `speechSince`：发言口径的切换时刻（缺省远未来：全部按旧规则，最后一段助手正文是气泡）。 */
 		function mount(
 			list: TranscriptItem[],
-			opts: { windowStart?: number; onLoadEarlier?: () => Promise<void> } = {},
+			opts: {
+				windowStart?: number;
+				onLoadEarlier?: () => Promise<void>;
+				speechSince?: number;
+				value?: TranscriptContextValue;
+			} = {},
 		) {
 			vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
 				4000,
@@ -1746,13 +1752,22 @@ describe("定位条目", () => {
 			client.setQueryData(qk.agentIdentity, {});
 			client.setQueryData(qk.userIdentity, {});
 			client.setQueryData(qk.gitIdentity, {});
+			client.setQueryData(mainMessagesKey(ctx.threadId), {
+				pages: [
+					{
+						items: [],
+						speechSince: opts.speechSince ?? Number.MAX_SAFE_INTEGER,
+					},
+				],
+				pageParams: [undefined],
+			});
 			const tree = (
 				items: TranscriptItem[],
 				windowStart = opts.windowStart,
 			) => (
 				<QueryClientProvider client={client}>
 					<MemoryRouter>
-						<TranscriptContext.Provider value={ctx}>
+						<TranscriptContext.Provider value={opts.value ?? ctx}>
 							<Transcript
 								items={items}
 								mainline
@@ -1787,14 +1802,42 @@ describe("定位条目", () => {
 			);
 		});
 
-		it("命中收在折叠行里：展开该折叠行并描边被收起的那一条", async () => {
-			const { container } = mount([
-				say(1, "user", AUTO),
-				say(2, "assistant", "幕后先看一下 kiwibird"),
-				say(3, "assistant", "夜间测试通过了。"),
-			]);
-			const fold = screen.getByTestId("mainline-fold");
-			expect(fold.textContent).not.toContain("kiwibird");
+		it("命中 tell_owner 所在的助手条目：滚到它的第一条发言行并整行描边", async () => {
+			const tells = msg(2, {
+				role: "assistant",
+				timestamp: 10,
+				content: [
+					{ type: "text", text: "草稿 kiwibird" },
+					{
+						type: "toolCall",
+						id: "t1",
+						name: "tell_owner",
+						arguments: { text: "第一条" },
+					},
+					{
+						type: "toolCall",
+						id: "t2",
+						name: "tell_owner",
+						arguments: { text: "第二条" },
+					},
+				],
+			});
+			const ok = { role: "toolResult", content: [], details: { ok: true } };
+			const { container } = mount(
+				[say(1, "user", AUTO), tells, say(3, "assistant", "夜间测试通过了。")],
+				{
+					speechSince: 0,
+					value: {
+						...ctx,
+						toolResults: new Map([
+							["t1", ok],
+							["t2", ok],
+						]),
+					},
+				},
+			);
+			expect(container.textContent).not.toContain("kiwibird");
+			expect(screen.getAllByTestId("bot-bubble")).toHaveLength(2);
 			const found = await revealWhenReady(
 				ctx.threadId,
 				{ entryId: "E2", seq: 2 },
@@ -1803,15 +1846,13 @@ describe("定位条目", () => {
 			expect(found).toBe(true);
 			await waitFor(() =>
 				expect(
-					container.querySelector('[data-fold-item="e2"]')?.className,
+					screen.getByText("第一条").closest("[data-index]")?.firstElementChild
+						?.className,
 				).toContain("outline-warn"),
 			);
 			expect(
-				within(fold).getByRole("button", { expanded: true }),
-			).not.toBeNull();
-			// 折叠行整行不描边
-			expect(
-				container.querySelector('[data-index="0"] > div')?.className,
+				screen.getByText("第二条").closest("[data-index]")?.firstElementChild
+					?.className,
 			).not.toContain("outline-warn");
 		});
 

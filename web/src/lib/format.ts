@@ -78,6 +78,14 @@ export function formatDateTime(ts: number): string {
 	}).format(ts);
 }
 
+/** 时刻（时:分），按给定语言：时间线行尾、主线气泡悬停时显示。 */
+export function formatClock(at: number, lang: string): string {
+	return new Intl.DateTimeFormat(lang, {
+		hour: "numeric",
+		minute: "2-digit",
+	}).format(at);
+}
+
 /** 紧凑的月日 + 时分（如 `12/5 08:46`），窄行里的期限用；完整时间放悬停提示（`formatDateTime`）。 */
 export function formatShortDateTime(ts: number): string {
 	return new Intl.DateTimeFormat(i18n.language, {

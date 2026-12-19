@@ -33,6 +33,12 @@ const (
 	mainMsgFallback = "fallback"
 )
 
+// quietAfterTell 是说过话之后调用也不算「干了活没汇报」的工具：派出的线程与定时到时会叫醒主线，事项、备忘与建议是记账。
+var quietAfterTell = map[string]bool{
+	ToolCreateThread: true, ToolSendMessage: true, ToolSetSchedule: true, ToolItemAdd: true, ToolItemUpdate: true,
+	ToolUpdateNotes: true, ToolSuggestAction: true, ToolLoadTools: true,
+}
+
 // closeOutText 是收尾提醒（D2）：主人回合里说过话，之后又干了活却没再汇报。
 const closeOutText = "[Oryn self-check · automatic] You did more work after your last message but did not tell the owner the result. " +
 	"If the owner should know how it went, tell them now with tell_owner. If there is nothing worth adding, do nothing."
@@ -49,7 +55,7 @@ func tellOwnerDef() apigen.OmpFrame {
 		"kind": enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
 		"ref":  str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
 	}}, "description": "What this message rests on, when the owner did not ask for it."}
-	return essentialTool(ToolTellOwner, "Send a message to the owner. This is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. Call it once per thing worth saying; several calls arrive in order. If nothing is worth the owner's attention, do not call it.", obj{
+	return essentialTool(ToolTellOwner, "Send one message to the owner: each call is one message bubble, and several calls arrive in the order you make them. Apart from views, this is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),
 		"urgent":  boolean("Only for something the owner did not ask for: true when waiting would cost the owner or make the message useless (a deadline today, stock about to run out). Ignored for answers and for results the owner asked for."),
@@ -59,9 +65,10 @@ func tellOwnerDef() apigen.OmpFrame {
 }
 
 // SerialHostTool 实现 threads.Coordinator：tell_owner 与 say_in_room 在本对话内按模型写的顺序一条一条落库（M46：每回合
-// 帖数上限的计数与写入也因此不会并发穿过）；update_room_board 同理（每回合改写次数的计数与写入）。
-func (s *Service) SerialHostTool(name string) bool {
-	return name == ToolTellOwner || name == ToolSayInRoom || name == ToolUpdateRoomBoard
+// 帖数上限的计数与写入也因此不会并发穿过）；update_room_board 同理（每回合改写次数的计数与写入）。主线上的视图也是一次
+// 投递，与 tell_owner 同序；别的助手对话里视图不排队（await 的视图要能同时挂起）。
+func (s *Service) SerialHostTool(name string, main bool) bool {
+	return name == ToolTellOwner || name == ToolSayInRoom || name == ToolUpdateRoomBoard || (main && transcript.IsViewTool(name))
 }
 
 // SetMainPush 设置主线消息的推送（server 接到 notify）：tell_owner 与送达兜底写入后，没有客户端在看主线时调用（D3）。
@@ -125,17 +132,7 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	if err != nil {
 		return failResult(err)
 	}
-	delivery := map[string]any{"class": class, "pushed": pr.Pushed}
-	if sp.urgent {
-		delivery["urgent"] = true
-	}
-	if pr.Reason != "" {
-		delivery["reason"] = pr.Reason
-	}
-	if trig != nil {
-		delivery["trigger"] = trig
-	}
-	details := map[string]any{"ok": true, "messageId": id, "delivery": delivery}
+	details := map[string]any{"ok": true, "messageId": id, "delivery": deliveryDetails(sp, pr, trig)}
 	if watch != nil {
 		details["watch"] = watch
 	}
@@ -150,6 +147,21 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 		details["orynEndTurn"] = true
 	}
 	return threads.HostToolResult{Text: jsonText(details), Details: details}
+}
+
+// deliveryDetails 是工具结果里的 delivery：档位、是否推送、没推送的原因与触发来源（M55）。
+func deliveryDetails(sp speech, pr pushResult, trig *speechTrigger) map[string]any {
+	d := map[string]any{"class": sp.class, "pushed": pr.Pushed}
+	if sp.urgent {
+		d["urgent"] = true
+	}
+	if pr.Reason != "" {
+		d["reason"] = pr.Reason
+	}
+	if trig != nil {
+		d["trigger"] = trig
+	}
+	return d
 }
 
 // storedDelivery 由落库的一行还原 tell_owner 结果里的 delivery（重放用；触发来源不落库，不还原）。
@@ -269,7 +281,7 @@ type mainChain struct {
 	owner bool
 	// reply / replyEntry 是链里最后一条有文本的 assistant 消息与其条目 id。
 	reply, replyEntry string
-	// tells 是链里 tell_owner 调用的工具调用 id（按出现顺序）；workAfterTell 为真表示最后一次 tell_owner 之后还调用过
+	// tells 是链里投递（tell_owner 与视图）调用的工具调用 id（按出现顺序）；workAfterTell 为真表示最后一次投递之后还调用过
 	// 别的工具。
 	tells         []string
 	workAfterTell bool
@@ -308,9 +320,9 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 			c.reply, c.replyEntry = m.Text, e.EntryID
 		}
 		for _, tc := range m.ToolCalls {
-			if tc.Name == ToolTellOwner {
+			if transcript.IsSpeechTool(tc.Name) {
 				c.tells, c.workAfterTell = append(c.tells, tc.ID), false
-			} else if len(c.tells) > 0 {
+			} else if len(c.tells) > 0 && !quietAfterTell[tc.Name] {
 				c.workAfterTell = true
 			}
 		}

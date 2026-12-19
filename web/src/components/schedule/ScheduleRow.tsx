@@ -85,11 +85,6 @@ export function ScheduleRow({
 					{s.createdBy === "agent" && (
 						<Badge icon="robot">{t("automation.byAgent")}</Badge>
 					)}
-					{s.selfInitiated && (
-						<Badge title={t("automation.selfInitiatedHint")}>
-							{t("automation.selfInitiated")}
-						</Badge>
-					)}
 				</span>
 			}
 			meta={
@@ -189,6 +184,18 @@ export function ScheduleRow({
 								label: t("automation.runs"),
 								onSelect: onEdit,
 							},
+							// M55：助手自行设定的提醒只在菜单里说明，不在行上加徽标
+							...(s.selfInitiated
+								? [
+										{
+											key: "selfInitiated",
+											icon: "robot" as const,
+											label: t("automation.selfInitiated"),
+											title: t("automation.selfInitiatedHint"),
+											disabled: true,
+										},
+									]
+								: []),
 							{
 								key: "delete",
 								icon: "trash",

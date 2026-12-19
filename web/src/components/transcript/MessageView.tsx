@@ -38,9 +38,10 @@ import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import { joinPath } from "../../lib/file-source";
 import {
 	formatBytes,
+	formatClock,
 	formatCost,
+	formatDateTime,
 	formatDuration,
-	formatShortDateTime,
 	formatTokens,
 } from "../../lib/format";
 import { imageSrc, rasterMime } from "../../lib/image-src";
@@ -90,12 +91,15 @@ import { AgentAvatar } from "./AgentAvatar";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
 import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
-import { type TranscriptContextValue, useTranscriptContext } from "./context";
+import {
+	BubbleModeContext,
+	type TranscriptContextValue,
+	useTranscriptContext,
+} from "./context";
 import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
-import type { SayMeta } from "./mainline";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { useSmoothText } from "./smooth-text";
@@ -109,28 +113,39 @@ const CHIP =
 const USER_BUBBLE =
 	"w-fit min-w-0 max-w-[85%] rounded-lg rounded-br-xs border border-border bg-raised px-3.5 py-2";
 
+/** 主线气泡模式下的主人气泡：强调色淡底（样式见 index.css 的 `.bubble-owner`；Bot 气泡是中性浅底，两方一眼分开）。 */
+const USER_BUBBLE_TINT = "bubble-owner";
+
 /**
  * 用户气泡一行：气泡靠右；`avatar` 为真（用户回合起点）时在右侧头像列放用户头像，
  * 与助手回合顶部的头像同尺寸（28px）——外层须用 `pr-10` 让出这一列（头像与气泡间 12px）。头像只作装饰（aria-hidden）。
- * 这一行只含气泡本身（徽标、消息菜单都在行外），头像贴底即与气泡底边对齐，正对右下角的小圆角。
+ * 这一行只含气泡本身与 `aside`（徽标在行外），头像贴底即与气泡底边对齐，正对右下角的小圆角。
+ * `aside`：主线气泡模式下放在气泡左侧的悬停时刻与「⋯」，与 Bot 气泡右侧的对称，不另占一行。
  */
 export function UserBubble({
 	avatar,
 	dim,
+	aside,
 	children,
 }: {
 	avatar: boolean;
 	dim: boolean;
+	aside?: ReactNode;
 	children: ReactNode;
 }): ReactNode {
+	// 主线气泡模式：消息流里不放头像，主人气泡用强调色淡底
+	const bubbles = useContext(BubbleModeContext);
 	return (
-		<div className="relative flex w-full justify-end">
-			{avatar && (
+		<div className="relative flex w-full items-center justify-end gap-1.5">
+			{aside}
+			{avatar && !bubbles && (
 				<span aria-hidden className="absolute -right-10 bottom-0 flex">
 					<UserAvatar size={28} />
 				</span>
 			)}
-			<div className={`${USER_BUBBLE} ${dim ? "opacity-80" : ""}`}>
+			<div
+				className={`${bubbles ? USER_BUBBLE_TINT : USER_BUBBLE} ${dim ? "opacity-80" : ""}`}
+			>
 				{children}
 			</div>
 		</div>
@@ -826,6 +841,23 @@ function UserMessage({
 			rewindable={rewindable}
 		/>
 	);
+	// 主线气泡模式：时刻与「⋯」在气泡左侧、悬停时显现（同 Bot 气泡），不在气泡下方另占一行
+	const bubbles = useContext(BubbleModeContext);
+	const at =
+		typeof message.timestamp === "number" ? message.timestamp : undefined;
+	const aside = bubbles ? (
+		<>
+			{menu}
+			{at !== undefined && (
+				<span
+					title={formatDateTime(at)}
+					className="shrink-0 text-2xs text-faint tabular-nums opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100"
+				>
+					{formatClock(at, i18n.language)}
+				</span>
+			)}
+		</>
+	) : undefined;
 	// 确认卡结果：紧凑的系统行（不论是否以 steer 送达），右键菜单照常可复制原文
 	if (oryn?.header.kind === "confirmation")
 		return (
@@ -907,7 +939,7 @@ function UserMessage({
 			)}
 			{!irc && <span className="sr-only">{t("transcript.you")}</span>}
 			{/* 别的 agent 经 irc 发来的消息不是「你」说的，不放用户头像 */}
-			<UserBubble avatar={turnStart && !irc} dim={live}>
+			<UserBubble avatar={turnStart && !irc} dim={live} aside={aside}>
 				{quoted ? (
 					<>
 						<blockquote
@@ -932,7 +964,7 @@ function UserMessage({
 					</div>
 				)}
 			</UserBubble>
-			{menu}
+			{!bubbles && menu}
 		</div>
 	);
 }
@@ -1618,7 +1650,7 @@ export function assistantEdges(
  * 内嵌与引用（M51，`components/embeds`）：给 Markdown 注入本线程的能力——该条目的快照（`Entry.embeds`）、
  * 之前用户消息的原子、会话工作目录、只读标志（分享页不活读、不解析控制面对象）。流式中还在长的段不挂卡片与媒体。
  */
-const AssistantText = memo(function AssistantText({
+export const AssistantText = memo(function AssistantText({
 	text,
 	streaming,
 	entryId,
@@ -1726,101 +1758,6 @@ export function TypingDots(): ReactNode {
 	);
 }
 
-/** 一条依据：会话、事项、定时链到各自页面，URL 外链，研究发现只显示编号。 */
-function BasisLink({ kind, refId }: { kind: string; refId: string }) {
-	const cls = "text-accent-ink hover:underline";
-	switch (kind) {
-		case "thread":
-			return (
-				<Link to={`/t/${encodeURIComponent(refId)}`} className={cls}>
-					{refId}
-				</Link>
-			);
-		case "item":
-			return (
-				<Link to={`/items/${encodeURIComponent(refId)}`} className={cls}>
-					#{refId}
-				</Link>
-			);
-		case "schedule":
-			return (
-				<Link
-					to={`/settings/automations?schedule=${encodeURIComponent(refId)}`}
-					className={cls}
-				>
-					{refId}
-				</Link>
-			);
-		case "url":
-			return (
-				<a
-					href={refId}
-					target="_blank"
-					rel="noreferrer"
-					className={`${cls} break-all`}
-				>
-					{refId}
-				</a>
-			);
-		default:
-			return <span>{refId}</span>;
-	}
-}
-
-/**
- * 主线发言气泡下的来源行（M55）：主动消息（紧急、已推送 / 超出每日上限未推送）、触发来源（提醒、后台研究）、
- * 核验过的盯守（定时名与截止时间）与依据链接。用 ` · ` 连接。
- */
-function SayMetaLine({ say }: { say: SayMeta }) {
-	const { t } = useTranslation();
-	// 各段：[稳定键, 内容]
-	const parts: [string, ReactNode][] = [];
-	if (say.proactive) {
-		parts.push([
-			"class",
-			say.urgent
-				? `${t("mainline.say.urgent")} ${t("mainline.say.proactive")}`
-				: t("mainline.say.proactive"),
-		]);
-		if (say.pushed) parts.push(["push", t("mainline.say.pushed")]);
-		else if (say.reason === "quota")
-			parts.push(["push", t("mainline.say.quota")]);
-	}
-	if (say.trigger?.kind === "schedule")
-		parts.push([
-			"trigger",
-			t("mainline.say.fromSchedule", { name: say.trigger.name ?? "" }),
-		]);
-	else if (say.trigger?.kind === "research")
-		parts.push(["trigger", t("mainline.say.fromResearch")]);
-	if (say.watch) {
-		const watch = t("mainline.say.watch", { name: say.watch.name });
-		parts.push([
-			"watch",
-			say.watch.endsAt !== undefined
-				? `${watch} ${t("mainline.say.until", { when: formatShortDateTime(say.watch.endsAt) })}`
-				: watch,
-		]);
-	}
-	for (const b of say.basis) {
-		const key = `basis:${b.kind}:${b.ref}`;
-		parts.push([key, <BasisLink key={key} kind={b.kind} refId={b.ref} />]);
-	}
-	return (
-		<div
-			data-testid="say-meta"
-			className="mt-1 flex flex-wrap items-center gap-x-1.5 text-2xs text-faint"
-		>
-			{parts.map(([key, node], i) => (
-				<span key={key} className="inline-flex min-w-0 items-center gap-1.5">
-					{i > 0 && <span aria-hidden>·</span>}
-					{node}
-				</span>
-			))}
-		</div>
-	);
-}
-
 /**
  * 回合中间的助手消息自己的操作菜单：浮在消息右上角（压在上方间距与首块右上角），带底色描边，
  * 只在悬停 / 聚焦时显现——左侧不再留头像列，菜单不占正文宽度。槽位只管定位，底色描边画在按钮上随它显隐。
@@ -1831,26 +1768,18 @@ const FLOAT_CHROME = "border border-border bg-panel shadow-xs";
 function AssistantMessage({
 	message,
 	entryId,
-	embedEntryId,
 	live,
 	turn,
 	endedBlocks,
 	reacts,
-	streamAt,
-	say,
 }: {
 	message: JsonRecord;
 	entryId?: string;
-	embedEntryId?: string;
 	live: boolean;
 	turn?: TurnUsage;
 	endedBlocks?: readonly number[];
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
-	/** 按流式显示的块下标（主线合成的发言行）；缺省为最后一块。 */
-	streamAt?: number;
-	/** 主线 `tell_owner` 发言的投递信息（M55） */
-	say?: SayMeta;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -1895,8 +1824,7 @@ function AssistantMessage({
 		if (kind === null || !isRecord(b)) return;
 		const key = `${i}-${String(b.type)}`;
 		// 在途消息的最后一块，且还没收到它的 `*_end`：思考块据此展开 / 合上，正文据此显示光标
-		const streaming =
-			live && i === (streamAt ?? lastIdx) && !endedBlocks?.includes(i);
+		const streaming = live && i === lastIdx && !endedBlocks?.includes(i);
 		const marginTop = prev === null ? 0 : flowGap(prev, kind);
 		prev = kind;
 		let node: ReactNode;
@@ -1907,7 +1835,6 @@ function AssistantMessage({
 						text={String(b.text)}
 						streaming={streaming}
 						entryId={entryId}
-						embedEntryId={embedEntryId}
 						contentIndex={i}
 						at={at}
 					/>
@@ -1999,9 +1926,6 @@ function AssistantMessage({
 							: t("transcript.error", { message: error ?? "" })}
 					</Callout>
 				</div>
-			)}
-			{say && (say.proactive || say.watch || say.basis.length > 0) && (
-				<SayMetaLine say={say} />
 			)}
 			{!live && turn && <TurnMeta turn={turn} entryId={entryId} />}
 		</div>
@@ -2189,19 +2113,15 @@ export function BranchSummaryCard({ entry }: { entry: JsonRecord }) {
 export function MessageView({
 	message,
 	entryId,
-	embedEntryId,
 	live,
 	turn,
 	turnStart,
 	endedBlocks,
 	reaction,
 	reacts,
-	streamAt,
-	say,
 }: {
 	message: JsonRecord;
 	entryId?: string;
-	embedEntryId?: string;
 	live: boolean;
 	/** 只在回合最后一条助手消息上传入：整回合的累计用量脚注。 */
 	turn?: TurnUsage;
@@ -2213,10 +2133,6 @@ export function MessageView({
 	reaction?: string;
 	/** 助手消息：开头的 Emoji 是回应，不进正文。 */
 	reacts?: boolean;
-	/** 助手消息：按流式显示的块下标（见 `TranscriptItem`）。 */
-	streamAt?: number;
-	/** 助手消息：主线发言的投递信息（见 `TranscriptItem`）。 */
-	say?: SayMeta;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -2235,13 +2151,10 @@ export function MessageView({
 				<AssistantMessage
 					message={message}
 					entryId={entryId}
-					embedEntryId={embedEntryId}
 					live={live}
 					turn={turn}
 					endedBlocks={endedBlocks}
 					reacts={reacts}
-					streamAt={streamAt}
-					say={say}
 				/>
 			);
 		case "bashExecution":

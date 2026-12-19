@@ -28,7 +28,7 @@
 
 依赖：无。本步之后没有行为变化，只是后续步骤要用的列、查询、类型就位。
 
-**1.1 迁移** 新建 `internal/store/migrations/0140_proactive.sql`（goose 格式，照 `0138_bot_advisor.sql` 的头尾写法）：
+**1.1 迁移** 新建 `internal/store/migrations/0141_proactive.sql`（goose 格式，照 `0138_bot_advisor.sql` 的头尾写法）：
 
 ```sql
 -- +goose Up
