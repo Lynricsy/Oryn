@@ -71,6 +71,10 @@ type runState struct {
 	// mine：运行结束时写回的挖掘游标。
 	mineLastMsgAt *int64
 	mineLastSeq   int64
+	// mcp 为真表示这次 MCP 运行带 MCP 工具（研究员拿 MCP 凭据）；followups 是对话跟进的额度，talk 表示带了主线对话（M55）。
+	mcp       bool
+	followups int
+	talk      bool
 }
 
 // job 是一条到期待发起的研究工作。
@@ -80,6 +84,9 @@ type job struct {
 	mineLastSeq                        int64
 	// mcpServers 是 MCP 运行要用的服务器（投递前等它们在研究员里就绪）。
 	mcpServers []string
+	// followups 是这次可发出的对话跟进条数；talk 表示提示词里带了主线对话（M55）。
+	followups int
+	talk      bool
 }
 
 func (s *Service) now() time.Time { return s.cfg.Now() }
@@ -118,6 +125,13 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.wake:
 		}
 	}
+}
+
+// CurrentUsesMCP 报告角色 role 的研究员当前的运行是否带 MCP 工具（M55：只做对话跟进的 MCP 运行不给 MCP 凭据）。
+func (s *Service) CurrentUsesMCP(role string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current[role] != nil && s.current[role].mcp
 }
 
 // CurrentPipeline 返回角色 role 当前运行的管线；没有运行时为空（coord 据此给私有研究员工具表）。
@@ -247,6 +261,7 @@ func (s *Service) start(ctx context.Context, role string, j *job) {
 	r := &runState{
 		id: newRunID(), role: role, pipeline: j.pipeline, topicID: j.topicID, subject: j.subject, started: s.now(),
 		mineLastMsgAt: j.mineLastMsgAt, mineLastSeq: j.mineLastSeq,
+		mcp: len(j.mcpServers) > 0, followups: j.followups, talk: j.talk,
 	}
 	if err := s.insertRun(ctx, r); err != nil {
 		slog.Warn("research: 记录运行失败", "pipeline", j.pipeline, "err", err)

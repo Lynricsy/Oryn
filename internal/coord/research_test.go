@@ -31,6 +31,9 @@ func (f *fakeResearch) CurrentPipeline(role string) string {
 	return f.pipeline[role]
 }
 
+// CurrentUsesMCP 恒为真：保持原有 MCP 用例的行为。
+func (f *fakeResearch) CurrentUsesMCP(string) bool { return true }
+
 func (f *fakeResearch) set(role, pipeline string) {
 	f.mu.Lock()
 	f.pipeline[role] = pipeline
@@ -228,4 +231,27 @@ func TestMCPNotReady(t *testing.T) {
 	}
 	assert.Equal(t, []string{"cal", "empty", "gone"}, mcpNotReady(list, []string{"cal", "empty", "gone", "mail"}))
 	assert.Empty(t, mcpNotReady(list, []string{"mail"}))
+}
+
+// M55：RecentTalk 只取 since 之后的主线对话，带 [MM-DD HH:mm] 与说话人，按发言口径取助手说出口的话。
+func TestRecentTalk(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bots SET speech_since = 0`)
+	require.NoError(t, err)
+	now := e.clk.Now()
+	ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	addMainMsg(t, e, main.ID, 1, ms(49*time.Hour), "user", "上周的旧事")
+	addMainMsg(t, e, main.ID, 2, ms(time.Hour), "user", "明天下午去看牙医")
+	addMainMsg(t, e, main.ID, 3, ms(time.Hour-time.Minute), "assistant", tellCall("t1", "好的，记下了"))
+	require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: new("m003"), ID: main.ID}))
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "好的，记下了", Source: mainMsgTool, ToolCallID: new("t1")}, speech{})
+	require.NoError(t, err)
+
+	ex, err := e.c.RecentTalk(e.ctx, now.Add(-48*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 1, ex.OwnerMessages)
+	stamp := func(d time.Duration) string { return now.Add(-d).In(now.Location()).Format("01-02 15:04") }
+	assert.Equal(t, "["+stamp(time.Hour)+"] 主人：明天下午去看牙医\n\n["+stamp(time.Hour-time.Minute)+"] 助手：好的，记下了", ex.Text)
 }
