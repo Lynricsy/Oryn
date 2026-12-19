@@ -21,7 +21,7 @@ import {
 	ownLookup,
 	resolveToolRenderer,
 } from "./registry";
-import { SpotlightNotice } from "./SpotlightNotice";
+import { type SpotlightSource, useSpotlightMenu } from "./SpotlightMenu";
 import { ARTIFACT_TOOLS, ARTIFACT_WRITE_TOOLS } from "./tools/artifact";
 import { GITHUB_CI_ACK_TOOL, GITHUB_CI_WAIT_TOOL } from "./tools/github-ci";
 import { SANDBOX_TOOLS } from "./tools/sandbox";
@@ -262,31 +262,35 @@ export const ToolView = memo(function ToolView(
 		startedAt: props.startedAt,
 		host: props.host,
 	};
-	// 派发工具可能在外层或解包后的结果里记账。只展示最终结果，不把流式帧误判为一次剪裁。
+	// 派发工具可能在外层或解包后的结果里记账。只算最终结果，不把流式帧误判为一次剪裁。
+	// 记录不直接显示在卡片上，挂进卡片的右键菜单（见 SpotlightMenu）。
 	const read = props.host?.readSpotlight;
-	const notice =
-		typeof read === "function" && props.result && !props.running ? (
-			<>
-				<SpotlightNotice
-					read={read}
-					result={props.result}
-					commandIndex={props.commandIndex}
-				/>
-				{props.commandIndex === undefined &&
-					xdev?.commandIndex !== undefined &&
-					result && (
-						<SpotlightNotice
-							read={read}
-							result={
-								isRecord(props.result.details) && props.result.details.spotlight
-									? { ...result, content: [] }
-									: result
-							}
-							commandIndex={xdev.commandIndex}
-						/>
-					)}
-			</>
-		) : null;
+	const sources: SpotlightSource[] = [];
+	if (typeof read === "function" && props.result && !props.running) {
+		sources.push({ result: props.result, commandIndex: props.commandIndex });
+		if (
+			props.commandIndex === undefined &&
+			xdev?.commandIndex !== undefined &&
+			result
+		)
+			sources.push({
+				result:
+					isRecord(props.result.details) && props.result.details.spotlight
+						? { ...result, content: [] }
+						: result,
+				commandIndex: xdev.commandIndex,
+			});
+	}
+	const spotlight = useSpotlightMenu(read, sources);
+	const hostRootRef = props.rootRef;
+	const spotlightRef = spotlight.ref;
+	const rootRef = useCallback(
+		(el: HTMLDivElement | null) => {
+			hostRootRef?.(el);
+			spotlightRef(el);
+		},
+		[hostRootRef, spotlightRef],
+	);
 	if (renderer.Inline)
 		return (
 			<>
@@ -300,9 +304,9 @@ export const ToolView = memo(function ToolView(
 							? undefined
 							: normalizeArgs(props.liveArgs).args
 					}
-					rootRef={props.rootRef}
+					rootRef={rootRef}
 				/>
-				{notice}
+				{spotlight.sheet}
 			</>
 		);
 	// bash 里调用了工具命令、又没有整张换成真实工具：每次调用作为嵌套卡片放在脚本与输出之间
@@ -311,16 +315,19 @@ export const ToolView = memo(function ToolView(
 			? toolCommandsOf((props.result ?? props.partialResult)?.details)
 			: [];
 	return (
-		<ToolCardChrome
-			props={props}
-			renderer={renderer}
-			renderProps={renderProps}
-			intent={intent}
-			wireName={wireName}
-			label={xdev?.label ?? name}
-			commands={commands}
-			notice={notice}
-		/>
+		<>
+			<ToolCardChrome
+				props={props}
+				renderer={renderer}
+				renderProps={renderProps}
+				intent={intent}
+				wireName={wireName}
+				label={xdev?.label ?? name}
+				commands={commands}
+				rootRef={rootRef}
+			/>
+			{spotlight.sheet}
+		</>
 	);
 });
 
@@ -333,9 +340,10 @@ function ToolCardChrome({
 	wireName,
 	label,
 	commands,
-	notice,
+	rootRef,
 }: {
-	notice: ReactNode;
+	/** 卡片根元素的 ref：宿主的右键菜单与卡片自己的 Spotlight 菜单都登记在它上面 */
+	rootRef: (el: HTMLDivElement | null) => void;
 	props: ToolViewProps;
 	renderer: ToolRenderer;
 	renderProps: ToolRenderProps;
@@ -420,13 +428,12 @@ function ToolCardChrome({
 			? `…${cleaned.slice(-4096)}`
 			: cleaned;
 	}, [job?.output]);
-	const propRootRef = props.rootRef;
 	const setCardRef = useCallback(
 		(el: HTMLDivElement | null) => {
 			cardRef.current = el;
-			propRootRef?.(el);
+			rootRef(el);
 		},
-		[propRootRef],
+		[rootRef],
 	);
 
 	return (
@@ -579,7 +586,6 @@ function ToolCardChrome({
 				</div>
 			)}
 			{partial && <pre className="tv-partial">{partial}</pre>}
-			{notice}
 		</div>
 	);
 }

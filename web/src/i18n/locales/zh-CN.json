@@ -4183,6 +4183,8 @@
 		"same": "已剪裁，token 数不变",
 		"wouldSave": "预计节省 {{n}} token",
 		"wouldAdd": "预计增加 {{n}} token",
+		"open": "查看剪裁详情",
+		"flow": "{{from}} → {{to}} token",
 		"holdout": "对照组",
 		"gated": "为编辑保留原页",
 		"rules": "仅规则，未评分",

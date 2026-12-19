@@ -1,7 +1,12 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ContextMenuHost } from "../components/ui/ContextMenu";
+import { installContextMenu } from "../lib/context-menu/dispatch";
+import { useContextTarget } from "../lib/context-menu/registry";
+import { closeContextMenu } from "../lib/context-menu/store";
 import { indexSpotlight, readSpotlightText } from "../lib/spotlight";
-import { ToolView } from "./ToolView";
+import { ToolView, type ToolViewProps } from "./ToolView";
 
 const trace = {
 	tool: "read",
@@ -32,10 +37,68 @@ const host = {
 	readSpotlight: async () => ({ text: "甲\n乙\n丙\n丁", truncated: false }),
 };
 
-const notice = () => screen.getByRole("button", { name: /Spotlight/ });
+const wrapper = ({ children }: { children: ReactNode }) => (
+	<>
+		<ContextMenuHost />
+		{children}
+	</>
+);
+
+/** 右键卡片（默认最外层卡片），返回菜单里的 Spotlight 项。 */
+function menuItems(target?: Element | null): HTMLElement[] {
+	const el = target ?? document.querySelector(".tv-card");
+	if (!el) throw new Error("没有卡片");
+	act(() => closeContextMenu());
+	act(() => {
+		fireEvent.contextMenu(el, { clientX: 5, clientY: 5 });
+	});
+	const menu = screen.queryByTestId("context-menu");
+	return menu
+		? [...menu.querySelectorAll<HTMLElement>('[data-menu-key^="spotlight-"]')]
+		: [];
+}
+
+const notice = (target?: Element | null) => {
+	const [item] = menuItems(target);
+	if (!item) throw new Error("菜单里没有 Spotlight");
+	return item;
+};
+
+/** 展开子菜单，返回顶部的概览卡。 */
+function card(item: HTMLElement): HTMLElement {
+	fireEvent.click(item);
+	return within(screen.getByTestId("context-submenu")).getByRole("note");
+}
+
+function openSheet(item: HTMLElement) {
+	fireEvent.click(item);
+	fireEvent.click(
+		within(screen.getByTestId("context-submenu")).getByRole("menuitem", {
+			name: "查看剪裁详情",
+		}),
+	);
+}
+
+/** 像转录宿主那样在卡片根元素上登记自己的菜单。 */
+function HostCard(props: ToolViewProps) {
+	const ref = useContextTarget<HTMLDivElement>({
+		items: () => [
+			{ key: "tool", items: [{ key: "copyOutput", label: "复制输出" }] },
+		],
+	});
+	return <ToolView {...props} rootRef={ref} />;
+}
 
 describe("Spotlight 工具记录", () => {
-	afterEach(() => vi.unstubAllGlobals());
+	let off: () => void;
+	beforeEach(() => {
+		off = installContextMenu();
+	});
+	afterEach(() => {
+		off();
+		act(() => closeContextMenu());
+		vi.unstubAllGlobals();
+	});
 
 	it.each([
 		{ name: "单条解包，仅内层有原文", outer: false, mixed: false },
@@ -116,14 +179,20 @@ describe("Spotlight 工具记录", () => {
 						),
 				}}
 			/>,
+			{ wrapper },
 		);
-		fireEvent.click(screen.getByRole("button", { name: /Spotlight · read/ }));
+		// 单条解包时内外两条记录都在同一张卡的菜单里；混合脚本的内层在嵌套卡上
+		const inner = menuItems(document.querySelector(".tv-card .tv-card")).find(
+			(item) => item.textContent?.includes("Spotlight · read"),
+		);
+		if (!inner) throw new Error("菜单里没有内层记录");
+		openSheet(inner);
 		const child = within(await screen.findByRole("dialog"));
 		expect(await child.findByText("内层原文")).toBeVisible();
 		if (!outer) return;
 		expect(child.queryByText("脚本最终输出")).toBeNull();
 		fireEvent.keyDown(window, { key: "Escape" });
-		fireEvent.click(screen.getByRole("button", { name: /Spotlight · 节省/ }));
+		openSheet(notice());
 		const shell = within(await screen.findByRole("dialog"));
 		expect(await shell.findByText("外层原文")).toBeVisible();
 		fireEvent.click(
@@ -166,9 +235,10 @@ describe("Spotlight 工具记录", () => {
 					},
 				}}
 			/>,
+			{ wrapper },
 		);
 		expect(notice()).toHaveTextContent("节省 110");
-		fireEvent.click(notice());
+		openSheet(notice());
 		const dialog = within(await screen.findByRole("dialog"));
 		expect(await dialog.findByText("const")).toBeVisible();
 		expect(dialog.getByText('"<button>"')).toBeVisible();
@@ -203,12 +273,14 @@ describe("Spotlight 工具记录", () => {
 					result={result(s, "模型收到的普通结果")}
 					host={{ readSpotlight }}
 				/>,
+				{ wrapper },
 			);
-			expect(notice()).toHaveTextContent(
+			const overview = card(notice());
+			expect(overview).toHaveTextContent(
 				mode === "gated" ? "为编辑保留" : "对照组",
 			);
-			expect(notice()).toHaveTextContent("预计节省 110");
-			fireEvent.click(notice());
+			expect(overview).toHaveTextContent("预计节省 110");
+			openSheet(notice());
 			const dialog = await screen.findByRole("dialog");
 			expect(
 				await within(dialog).findByText("原文已失效或无法读取"),
@@ -248,8 +320,9 @@ describe("Spotlight 工具记录", () => {
 				result={result(s, "甲\n乙\n…\n实际备注")}
 				host={host}
 			/>,
+			{ wrapper },
 		);
-		fireEvent.click(notice());
+		openSheet(notice());
 		const dialog = within(await screen.findByRole("dialog"));
 		const fold = await dialog.findByRole("button", { name: /13-14/ });
 		expect(fold).toHaveTextContent("第 13 行");
@@ -282,8 +355,9 @@ describe("Spotlight 工具记录", () => {
 		});
 		render(
 			<ToolView name="read" result={result(s)} host={{ readSpotlight }} />,
+			{ wrapper },
 		);
-		fireEvent.click(notice());
+		openSheet(notice());
 		const dialog = within(await screen.findByRole("dialog"));
 		expect(await dialog.findByText("最后可见")).toBeVisible();
 		expect(dialog.queryByText("不应展示")).toBeNull();
@@ -293,34 +367,54 @@ describe("Spotlight 工具记录", () => {
 		);
 		expect(dialog.getByRole("img", { name: /热度/ })).toBeVisible();
 	});
-	it("收起、展开都有提示，悬停只看热度，打开后才读取文件，关闭时取消", async () => {
+	it("卡片上不直接显示，右键子菜单顶部是概览卡，打开详情后才读取文件，关闭时取消", async () => {
 		const readSpotlight = vi.fn(async (_url: string, _signal: AbortSignal) =>
 			host.readSpotlight(),
 		);
 		render(
 			<ToolView name="read" result={result(trace)} host={{ readSpotlight }} />,
+			{ wrapper },
 		);
+		// 卡片上不再直接显示记录
+		expect(screen.queryByText(/Spotlight/)).toBeNull();
 		expect(notice()).toHaveTextContent("节省 110");
 		fireEvent.click(screen.getByRole("button", { name: /read/ }));
-		fireEvent.mouseEnter(notice());
-		const card = screen.getByRole("tooltip");
-		expect(card).toHaveTextContent("保留 2 / 4 行");
-		expect(card).toHaveTextContent("高分被删 1");
+		const overview = card(notice());
+		expect(overview).toHaveTextContent("节省 110 token");
+		expect(overview).toHaveTextContent("180 → 20 token");
+		expect(overview).toHaveTextContent("保留 2 / 4 行");
+		expect(overview).toHaveTextContent("高分被删 1");
+		expect(within(overview).getByRole("img", { name: /热度/ })).toBeVisible();
 		expect(readSpotlight).not.toHaveBeenCalled();
-		fireEvent.click(notice());
+		openSheet(notice());
 		const dialog = await screen.findByRole("dialog");
 		expect(await within(dialog).findByText("甲")).toBeVisible();
-		expect(screen.queryByRole("tooltip")).toBeNull();
+		expect(screen.queryByTestId("context-menu")).toBeNull();
 		fireEvent.keyDown(window, { key: "Escape" });
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(readSpotlight.mock.calls[0]?.[1].aborted).toBe(true);
 	});
 
+	it("宿主登记在同一卡片上的菜单保留，Spotlight 排在其后", () => {
+		render(<HostCard name="read" result={result(trace)} host={host} />, {
+			wrapper,
+		});
+		menuItems();
+		expect(
+			[
+				...screen
+					.getByTestId("context-menu")
+					.querySelectorAll("[data-menu-key]"),
+			].map((b) => b.getAttribute("data-menu-key")),
+		).toEqual(["copyOutput", "spotlight-0"]);
+	});
+
 	it("不对分享、部分结果、透传、畸形记录或非本地地址给入口", () => {
 		const { rerender } = render(
 			<ToolView name="read" result={result(trace)} />,
+			{ wrapper },
 		);
-		expect(screen.queryByText(/Spotlight/)).toBeNull();
+		expect(menuItems()).toEqual([]);
 		rerender(
 			<ToolView
 				name="read"
@@ -329,7 +423,7 @@ describe("Spotlight 工具记录", () => {
 				host={host}
 			/>,
 		);
-		expect(screen.queryByText(/Spotlight/)).toBeNull();
+		expect(menuItems()).toEqual([]);
 		for (const s of [
 			{
 				...trace,
@@ -356,7 +450,7 @@ describe("Spotlight 工具记录", () => {
 			},
 		]) {
 			rerender(<ToolView name="read" result={result(s)} host={host} />);
-			expect(screen.queryByText(/Spotlight/)).toBeNull();
+			expect(menuItems()).toEqual([]);
 		}
 	});
 
@@ -366,12 +460,13 @@ describe("Spotlight 工具记录", () => {
 		);
 		const { rerender } = render(
 			show({ ...trace, plainTokens: undefined, savedTokens: 160 }),
+			{ wrapper },
 		);
 		expect(notice()).toHaveTextContent("节省 160");
 		rerender(
 			show({ ...trace, scoreFree: true, outTokens: 137, savedTokens: -7 }),
 		);
-		expect(notice()).toHaveTextContent(/仅规则.*增加 7/);
+		expect(card(notice())).toHaveTextContent(/仅规则.*增加 7/);
 		rerender(
 			show({
 				...trace,
@@ -386,17 +481,18 @@ describe("Spotlight 工具记录", () => {
 		);
 		expect(notice()).toHaveTextContent("未采用剪裁");
 		expect(notice()).not.toHaveTextContent("节省");
-		fireEvent.click(notice());
+		openSheet(notice());
 		const dialog = await screen.findByRole("dialog");
 		expect(dialog).toHaveTextContent("125 token");
 		expect(dialog).toHaveTextContent("实际文本");
 	});
 
 	it("直出和嵌套工具的记录也可打开，嵌套不冒用脚本的输出", async () => {
-		const { rerender } = render(
+		const { container, rerender } = render(
 			<ToolView name="render_ui" result={result(trace)} host={host} />,
+			{ wrapper },
 		);
-		expect(notice()).toHaveTextContent("节省 110");
+		expect(notice(container.firstElementChild)).toHaveTextContent("节省 110");
 		rerender(
 			<ToolView
 				name="bash"
@@ -418,7 +514,7 @@ describe("Spotlight 工具记录", () => {
 				}}
 			/>,
 		);
-		fireEvent.click(notice());
+		openSheet(notice(document.querySelector(".tv-card .tv-card")));
 		const dialog = await screen.findByRole("dialog");
 		expect(dialog).toHaveTextContent("没有记录结果文本");
 		expect(dialog).not.toHaveTextContent("外层输出");

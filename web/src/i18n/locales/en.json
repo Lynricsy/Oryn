@@ -4183,6 +4183,8 @@
 		"same": "Reshaped with no change in token count",
 		"wouldSave": "Would save {{n}} tokens",
 		"wouldAdd": "Would add {{n}} tokens",
+		"open": "View cut details",
+		"flow": "{{from}} → {{to}} tokens",
 		"holdout": "Held out",
 		"gated": "Kept whole for editing",
 		"rules": "Rules only, no scoring",

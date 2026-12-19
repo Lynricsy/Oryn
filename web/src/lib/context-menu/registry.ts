@@ -1,13 +1,15 @@
 /**
  * 上下文菜单的登记表：组件用 `useContextTarget` 把 spec 挂到自己的元素上，分发器从事件目标向上收集。
  * 用 WeakMap 存，元素卸载后自动释放；spec 存在 ref 里，回调读到的永远是最新 props。
+ * 同一元素可挂多份 spec（如宿主登记的工具卡菜单与卡片自己登记的 Spotlight 组），按挂上的先后收集。
  */
 import { useCallback, useRef } from "react";
 import { anchorOf } from "./selection";
 import { selectionGroups } from "./selection-groups";
 import type { ContextRequest, ContextTargetSpec, MenuGroup } from "./types";
 
-const targets = new WeakMap<Element, { current: ContextTargetSpec }>();
+type SpecRef = { current: ContextTargetSpec };
+const targets = new WeakMap<Element, SpecRef[]>();
 
 export function useContextTarget<T extends Element = HTMLElement>(
 	spec: ContextTargetSpec,
@@ -17,17 +19,22 @@ export function useContextTarget<T extends Element = HTMLElement>(
 	const elRef = useRef<T | null>(null);
 	return useCallback((el: T | null) => {
 		if (elRef.current === el) return;
-		if (elRef.current && targets.get(elRef.current) === specRef)
-			targets.delete(elRef.current);
+		const prev = elRef.current;
+		const list = prev && targets.get(prev);
+		if (list) {
+			const rest = list.filter((r) => r !== specRef);
+			if (rest.length) targets.set(prev, rest);
+			else targets.delete(prev);
+		}
 		elRef.current = el;
-		if (el) targets.set(el, specRef);
+		if (el) targets.set(el, [...(targets.get(el) ?? []), specRef]);
 	}, []);
 }
 
 function* specsFrom(from: Element | null): Generator<ContextTargetSpec> {
 	for (let el = from; el; el = el.parentElement) {
-		const spec = targets.get(el)?.current;
-		if (spec) yield spec;
+		const list = targets.get(el);
+		if (list) for (const ref of list) yield ref.current;
 	}
 }
 
