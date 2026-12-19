@@ -1007,6 +1007,17 @@ describe("移动壳（M7）", () => {
 				).toBe(hero);
 		});
 
+		it("avatar（工具钮画头像与角标）只给 ios + bridge 21 起：bridge 20 的壳会丢掉 avatar、只画 symbol", () => {
+			for (const [bridge, avatar] of [
+				[20, false],
+				[21, true],
+			] as const)
+				expect(
+					createHost(mobileWindow({ platform: "ios", bridge }).win).mobile
+						?.header?.avatar,
+				).toBe(avatar);
+		});
+
 		it("invoke 拒绝时 set / show / menu 的 Promise 拒绝（调用方据此退回网页页头）", async () => {
 			const f = mobileWindow({
 				platform: "ios",

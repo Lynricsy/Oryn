@@ -429,11 +429,19 @@ struct NamePill: View {
 
 /// 工具胶囊：一块玻璃里并排几枚图标钮（21pt，每枚平分网页量好的宽度），开着的垫一层浅色药丸，
 /// 图标右上角可带 7pt 提醒点（贴着图标，不随钮宽漂到边上）。
+/// 带头像的钮（Bot 旁支对话页头的「回主线」，只有一枚时整块胶囊就是一枚 44pt 圆钮）画圆形头像，
+/// 头像边长取钮的高减 8 与平分宽度中较小的；提醒点压在头像右上，角标贴在右下。
 @available(iOS 26.0, *)
 struct ToolsCapsule: View {
   let tools: HeaderToolsSpec
   let palette: HeaderPalette
   let action: (String) -> Void
+
+  /// 胶囊左右各留 4（与下面的 padding 一致）。
+  private var avatarSide: CGFloat {
+    let slot = (CGFloat(tools.frame.width) - 8) / CGFloat(max(1, tools.items.count))
+    return max(16, min(CGFloat(tools.frame.height) - 8, slot))
+  }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -442,14 +450,7 @@ struct ToolsCapsule: View {
           UISelectionFeedbackGenerator().selectionChanged()
           action(item.id)
         } label: {
-          Image(systemName: safeSymbol(item.symbol))
-            .font(.system(size: 21))
-            .foregroundStyle(.primary)
-            .overlay(alignment: .topTrailing) {
-              if let dot = palette.dot(item.dot) {
-                Circle().fill(dot).frame(width: 7, height: 7).offset(x: 3, y: -2)
-              }
-            }
+          glyph(item)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
               if item.on == true { Capsule().fill(Color.primary.opacity(0.1)).padding(4) }
@@ -463,6 +464,81 @@ struct ToolsCapsule: View {
     }
     .padding(.horizontal, 4)
     .glassEffect(.regular.interactive(), in: Capsule())
+  }
+
+  @ViewBuilder
+  private func glyph(_ item: HeaderToolSpec) -> some View {
+    if let avatar = item.avatar {
+      let side = avatarSide
+      ToolAvatarView(avatar: avatar, side: side, palette: palette)
+        .overlay(alignment: .topTrailing) {
+          if let dot = palette.dot(item.dot) {
+            Circle().fill(dot)
+              .frame(width: 9, height: 9)
+              .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+              .offset(x: 2, y: -2)
+          }
+        }
+        .overlay(alignment: .bottomTrailing) {
+          if let badge = item.badge {
+            Image(systemName: safeSymbol(badge))
+              .font(.system(size: side * 0.24, weight: .semibold))
+              .foregroundStyle(.primary)
+              .frame(width: side * 0.48, height: side * 0.48)
+              .background(Circle().fill(Color(uiColor: .systemBackground)))
+              .overlay(Circle().stroke(Color.primary.opacity(0.1), lineWidth: 0.5))
+              .offset(x: 3, y: 3)
+              .accessibilityHidden(true)
+          }
+        }
+    } else {
+      Image(systemName: safeSymbol(item.symbol))
+        .font(.system(size: 21))
+        .foregroundStyle(.primary)
+        .overlay(alignment: .topTrailing) {
+          if let dot = palette.dot(item.dot) {
+            Circle().fill(dot).frame(width: 7, height: 7).offset(x: 3, y: -2)
+          }
+        }
+    }
+  }
+}
+
+/// 工具钮里的圆形头像：图片铺满圆；字形 / 模板图 / SF Symbol 画在品牌色浅底上、用强调色。
+/// 图片解不出来时退到 sparkles（不留空白）。
+@available(iOS 26.0, *)
+struct ToolAvatarView: View {
+  let avatar: HeaderAvatarSpec
+  let side: CGFloat
+  let palette: HeaderPalette
+
+  var body: some View {
+    Group {
+      if let b64 = avatar.image, let image = HeaderMaskCache.image(b64, px: HeaderMaskCache.avatarPx) {
+        Image(uiImage: image).resizable().scaledToFill()
+      } else if let mask = avatar.mask, let image = HeaderMaskCache.image(mask) {
+        tinted {
+          Image(uiImage: image).renderingMode(.template).resizable()
+            .frame(width: side * 0.9, height: side * 0.9)
+        }
+      } else if let glyph = avatar.glyph {
+        tinted { Text(glyph).font(.system(size: side * 0.6)) }
+      } else {
+        tinted {
+          Image(systemName: safeSymbol(avatar.symbol ?? "sparkles")).font(.system(size: side * 0.5))
+        }
+      }
+    }
+    .frame(width: side, height: side)
+    .clipShape(Circle())
+    .accessibilityHidden(true)
+  }
+
+  private func tinted<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    content()
+      .foregroundStyle(palette.accent)
+      .frame(width: side, height: side)
+      .background(palette.brand.opacity(0.14))
   }
 }
 
@@ -574,15 +650,17 @@ struct HeaderIconView: View {
   }
 }
 
-/// mask 图标的解码缓存：同一字形每次渲染都是同一串 base64，只解一次。
-/// 壳已核对过 PNG 签名与 IHDR（`mobile_logic::valid_mask`）；这里解码前再用 ImageIO 确认类型是 PNG、
+/// mask 图标与工具钮头像的解码缓存：同一张图每次渲染都是同一串 base64，只解一次。
+/// 壳已核对过 PNG 签名与 IHDR（`mobile_logic::valid_png`）；这里解码前再用 ImageIO 确认类型是 PNG、
 /// 宽高恰为 `px`，不是的一律不解（不交给其它图像解码器，也不按声明的大尺寸分配内存）。
 enum HeaderMaskCache {
   /// 与网页 `NERD_MASK_PX`、壳的 `MASK_PX` 一致。
   static let px = 54
+  /// 工具钮头像的边长：与网页 `NATIVE_AVATAR_PX`、壳的 `AVATAR_PX` 一致。
+  static let avatarPx = 108
   private static let cache = NSCache<NSString, UIImage>()
 
-  static func image(_ b64: String) -> UIImage? {
+  static func image(_ b64: String, px: Int = HeaderMaskCache.px) -> UIImage? {
     let key = b64 as NSString
     if let hit = cache.object(forKey: key) { return hit }
     guard let data = Data(base64Encoded: b64),
