@@ -780,13 +780,17 @@ export function useAttachments({
 	};
 }
 
+/**
+ * 32px 底色键：半径取边长一半，按全局角形画成超椭圆，与托盘同心（托盘在单行时也收成超椭圆胶囊）。
+ * 快速小窗在 Linux / Windows 上把它改成正圆（index.css 的 `.quick-attach`）。
+ */
 const ATTACH_BTN =
-	"inline-flex h-[30px] w-[30px] shrink-0 cursor-pointer items-center justify-center rounded-md text-faint transition-colors duration-150 hover:bg-hover hover:text-fg";
+	"inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[16px] bg-hover text-muted shadow-[inset_0_0_0_1px_var(--glass-line)] transition-colors duration-150 hover:bg-active hover:text-fg";
 
 /**
- * 输入区工具行的附件入口：回形针选任意文件；触屏上再给一个相机键直接拍照（M7 计划 4.5）。
- * 给了 `onLearnDemo`（Bot 对话，M47）或 `onInsertSecret`（主动插入密钥）时回形针改成附件菜单：「添加附件」、
- * 「插入密钥…」与「当作演示学成技能」（只选一段 mp4 / webm / mov）。
+ * 输入坞的附件入口：加号键。只有「添加附件」一项时直接选文件；否则展开附件菜单：
+ * 「添加附件」、触屏上的「拍照」（直接调后置相机，M7 计划 4.5）、「插入密钥…」（`onInsertSecret`）
+ * 与「当作演示学成技能」（`onLearnDemo`，Bot 对话，M47，只选一段 mp4 / webm / mov）。
  */
 export function AttachButton({
 	onFiles,
@@ -801,6 +805,7 @@ export function AttachButton({
 	const coarse = useCoarsePointer();
 	const fileInput = useRef<HTMLInputElement>(null);
 	const demoInput = useRef<HTMLInputElement>(null);
+	const cameraInput = useRef<HTMLInputElement>(null);
 	const pick = (e: ChangeEvent<HTMLInputElement>) => {
 		// 先拷出文件再清空 value（清空后同一文件可再次选择）
 		const files = e.target.files ? [...e.target.files] : [];
@@ -820,89 +825,95 @@ export function AttachButton({
 		className: "hidden",
 		onChange: pick,
 	} as const;
+	if (!coarse && !onLearnDemo && !onInsertSecret)
+		return (
+			<label className={ATTACH_BTN}>
+				<Icon name="plus" size={16} weight="bold" />
+				<span className="sr-only">{t("attachments.attach")}</span>
+				<input {...filesInputProps} />
+			</label>
+		);
 	return (
 		<>
-			{onLearnDemo || onInsertSecret ? (
-				<>
-					<Menu
-						side="top"
-						align="left"
-						className="flex"
-						trigger={(p) => (
-							<button
-								type="button"
-								{...p}
-								data-testid="attach-menu"
-								className={ATTACH_BTN}
-							>
-								<Icon name="attach" size={15} />
-								<span className="sr-only">{t("attachments.menu")}</span>
-							</button>
-						)}
-						items={[
-							{
-								key: "files",
-								label: t("attachments.attach"),
-								icon: "attach",
-								onSelect: () => fileInput.current?.click(),
-							},
-							...(onInsertSecret
-								? [
-										{
-											key: "insertSecret",
-											label: t("composerPaste.insertSecret"),
-											icon: "key" as const,
-											attrs: { "data-testid": "attach-insert-secret" } as const,
-											onSelect: onInsertSecret,
-										},
-									]
-								: []),
-							...(onLearnDemo
-								? [
-										{
-											key: "learnDemo",
-											label: t("attachments.learnDemo.item"),
-											icon: "videoCamera" as const,
-											title: t("attachments.learnDemo.hint"),
-											attrs: { "data-testid": "attach-learn-demo" } as const,
-											onSelect: () => demoInput.current?.click(),
-										},
-									]
-								: []),
-						]}
-					/>
-					<input {...filesInputProps} />
-					{onLearnDemo && (
-						<input
-							ref={demoInput}
-							type="file"
-							accept={LEARN_DEMO_ACCEPT}
-							data-testid="learn-demo-input"
-							className="hidden"
-							onChange={pickDemo}
-						/>
-					)}
-				</>
-			) : (
-				<label className={ATTACH_BTN}>
-					<Icon name="attach" size={15} />
-					<span className="sr-only">{t("attachments.attach")}</span>
-					<input {...filesInputProps} />
-				</label>
-			)}
+			<Menu
+				side="top"
+				align="left"
+				className="flex"
+				trigger={(p) => (
+					<button
+						type="button"
+						{...p}
+						data-testid="attach-menu"
+						className={ATTACH_BTN}
+					>
+						<Icon name="plus" size={16} weight="bold" />
+						<span className="sr-only">{t("attachments.menu")}</span>
+					</button>
+				)}
+				items={[
+					{
+						key: "files",
+						label: t("attachments.attach"),
+						icon: "attach",
+						onSelect: () => fileInput.current?.click(),
+					},
+					...(coarse
+						? [
+								{
+									key: "camera",
+									label: t("attachments.camera"),
+									icon: "camera" as const,
+									attrs: { "data-testid": "attach-camera" } as const,
+									onSelect: () => cameraInput.current?.click(),
+								},
+							]
+						: []),
+					...(onInsertSecret
+						? [
+								{
+									key: "insertSecret",
+									label: t("composerPaste.insertSecret"),
+									icon: "key" as const,
+									attrs: { "data-testid": "attach-insert-secret" } as const,
+									onSelect: onInsertSecret,
+								},
+							]
+						: []),
+					...(onLearnDemo
+						? [
+								{
+									key: "learnDemo",
+									label: t("attachments.learnDemo.item"),
+									icon: "videoCamera" as const,
+									title: t("attachments.learnDemo.hint"),
+									attrs: { "data-testid": "attach-learn-demo" } as const,
+									onSelect: () => demoInput.current?.click(),
+								},
+							]
+						: []),
+				]}
+			/>
+			<input {...filesInputProps} />
 			{coarse && (
-				<label data-testid="attach-camera" className={ATTACH_BTN}>
-					<Icon name="camera" size={15} />
-					<span className="sr-only">{t("attachments.camera")}</span>
-					<input
-						type="file"
-						accept="image/*"
-						capture="environment"
-						data-testid="attach-camera-input"
-						className="hidden"
-						onChange={pick}
-					/>
-				</label>
+				<input
+					ref={cameraInput}
+					type="file"
+					accept="image/*"
+					capture="environment"
+					data-testid="attach-camera-input"
+					className="hidden"
+					onChange={pick}
+				/>
+			)}
+			{onLearnDemo && (
+				<input
+					ref={demoInput}
+					type="file"
+					accept={LEARN_DEMO_ACCEPT}
+					data-testid="learn-demo-input"
+					className="hidden"
+					onChange={pickDemo}
+				/>
 			)}
 		</>
 	);

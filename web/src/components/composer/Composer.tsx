@@ -13,7 +13,7 @@
  * 登记 `shown`（同一组不重复登记），Tab / → / 点击接受时回报 `feedback`；回合结束时本线程的候选失效（习惯随消息增量学习）。
  * 输入命令参数时（`/btw `），光标后同一层灰字给出参数提示（`inlineArgHint`，同 omp TUI），只是提示，不可插入。
  * 占位（折叠的长粘贴、密钥、附件、提及，`useComposerTokens`）：输入框里是字形 + 标签，`TokenHighlight` 画药丸底色，
- * 发送时展开（`lib/composer-tokens.ts`）；粘贴里的密钥先问怎么保护，回形针菜单 / `/secret` / 选中文字后 Ctrl/Cmd+Shift+K
+ * 发送时展开（`lib/composer-tokens.ts`）；粘贴里的密钥先问怎么保护，附件菜单 / `/secret` / 选中文字后 Ctrl/Cmd+Shift+K
  * 主动插入密钥。占位表随草稿保存，发送失败时一并放回。键入 `@` 弹出提及调色板（`useMentionMenu`），选中即插入提及占位。
  * 跨设备同步（`state/composer-sync.ts`）：正文、占位表与已上传的附件随草稿同步；消息帧带上 `orynDraft` 认领发出的那一版，
  * 同一版在另一台设备已发出时不再发送、草稿清空；别的设备的不同草稿显示在输入框上方（`ComposerConflicts`），由主人放置。
@@ -1281,6 +1281,57 @@ export const Composer = memo(function Composer({
 		!att.uploading &&
 		!tok.pending &&
 		(text.trim() !== "" || att.hasFiles);
+	// 普通线程：输入框在上、工具行在下，文字离边 20px（32px 大圆角下不贴弧线），与首页托盘同一套内边距。
+	// 主线只剩附件与发送：附件、输入框、发送排成一行，输入框随内容长高时两侧按键贴底
+	const inputPad = mainline ? "px-1.5 py-1.5" : "px-5 pt-4 pb-1.5";
+	const attach = canAttach && (
+		<AttachButton
+			onFiles={(files) => void att.addFiles(files)}
+			onInsertSecret={() => tok.openSecretDialog()}
+			onLearnDemo={
+				assistant ? (file) => queueLearnFromDemo(threadId, file) : undefined
+			}
+		/>
+	);
+	const bashStop = bashRunning && (
+		<button
+			type="button"
+			className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-md px-2 text-muted text-xs hover:bg-hover"
+			onClick={() =>
+				void realtime
+					.cmd(threadId, { type: "abort_bash" })
+					.catch(() => undefined)
+			}
+		>
+			<Spinner size={11} />
+			{t("composer.abortBash")}
+		</button>
+	);
+	const sendKeys = (
+		<>
+			{busy && (
+				<IconButton
+					icon="stop"
+					label={t("composer.abort")}
+					onClick={() =>
+						void realtime
+							.cmd(threadId, { type: "abort" })
+							.catch(() => undefined)
+					}
+				/>
+			)}
+			<button
+				type="button"
+				aria-label={busy ? t("composer.steer") : t("composer.send")}
+				disabled={!canSend}
+				onClick={() => void submit(busy ? "steer" : "prompt")}
+				// 空态只降不透明度，仍是强调色实心方块（D 稿）
+				className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
+			>
+				<Icon name="send" size={16} weight="bold" />
+			</button>
+		</>
+	);
 	return (
 		<div
 			ref={rootRef}
@@ -1344,169 +1395,141 @@ export const Composer = memo(function Composer({
 				}
 			/>
 			<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
-			{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
-			<div className="relative">
-				<RefHighlight
-					text={text}
-					inputRef={ref}
-					className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
-				/>
-				<TokenHighlight
-					text={text}
-					tokens={tokens}
-					inputRef={ref}
-					disabled={disabled}
-					className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
-				/>
-				<textarea
-					ref={ref}
-					rows={1}
-					value={text}
-					disabled={disabled}
-					aria-label={t("composer.label")}
-					aria-describedby={ghost ? ghostHintId : undefined}
-					placeholder={
-						ghost && text === ""
-							? ""
-							: busy
-								? t("composer.placeholderBusy")
-								: t("composer.placeholder")
-					}
-					// 与首页托盘同一套内边距：文字离边 20px（32px 大圆角下不贴弧线），工具行图标中心、页脚读数都对齐这条线
-					className={`relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
-					onChange={(e) => {
-						// 编辑让某附件的最后一个占位消失时一并移除附件
-						tok.onEdit(
-							e.target.value,
-							(e.nativeEvent as InputEvent).isComposing,
-						);
-						setCaret(e.target.selectionStart);
-						setMenuDismissed(false);
-						setInserted(null);
-					}}
-					onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-					onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
-					onKeyDown={onKeyDown}
-					onCompositionStart={ime.onCompositionStart}
-					onCompositionEnd={ime.onCompositionEnd}
-					onBlur={ime.onBlur}
-					onScroll={(e) => {
-						if (ghostRef.current)
-							ghostRef.current.scrollTop = e.currentTarget.scrollTop;
-					}}
-					onPaste={(e) => {
-						const files = canAttach ? [...e.clipboardData.files] : [];
-						if (files.length > 0) {
-							e.preventDefault();
-							void att.addFiles(files);
-							return;
-						}
-						tok.onPaste(e);
-					}}
-				/>
-				{(ghost || argHint) && (
-					<div
-						ref={ghostRef}
-						aria-hidden
-						data-testid={ghost ? "composer-ghost" : "composer-arg-hint"}
-						className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-5 pt-4 pb-1.5 text-[14px] leading-5"
-					>
-						<span className="invisible">{text}</span>
-						{ghost ? (
-							// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘用 Tab / → 接受，这里只给指针与触屏
-							// biome-ignore lint/a11y/noStaticElementInteractions: 同上，幽灵字本身对辅助技术隐藏，说明见 aria-describedby
-							<span
-								className="pointer-events-auto cursor-text text-faint"
-								// 不抢输入框焦点
-								onMouseDown={(e) => e.preventDefault()}
-								onClick={() => {
-									reportAccepted(ghost.choice);
-									acceptPrediction(ghost.choice);
-								}}
-							>
-								{ghost.suffix}
-							</span>
-						) : (
-							<span className="text-faint">{argHint}</span>
-						)}
-					</div>
+			<div
+				data-testid={mainline ? "composer-row" : undefined}
+				className={mainline ? "flex items-end gap-1 p-2.5" : "contents"}
+			>
+				{mainline && attach && (
+					<div className="flex h-8 shrink-0 items-center">{attach}</div>
 				)}
-				{ghost && (
-					<span id={ghostHintId} className="sr-only">
-						{t("composer.prediction", { text: ghost.choice })}
-					</span>
+				{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
+				<div className={mainline ? "relative min-w-0 flex-1" : "relative"}>
+					<RefHighlight
+						text={text}
+						inputRef={ref}
+						className={`${inputPad} text-[14px] leading-5`}
+					/>
+					<TokenHighlight
+						text={text}
+						tokens={tokens}
+						inputRef={ref}
+						disabled={disabled}
+						className={`${inputPad} text-[14px] leading-5`}
+					/>
+					<textarea
+						ref={ref}
+						rows={1}
+						value={text}
+						disabled={disabled}
+						aria-label={t("composer.label")}
+						aria-describedby={ghost ? ghostHintId : undefined}
+						placeholder={
+							ghost && text === ""
+								? ""
+								: busy
+									? t("composer.placeholderBusy")
+									: t("composer.placeholder")
+						}
+						className={`relative block max-h-[40vh] w-full resize-none bg-transparent ${mainline ? "min-h-8" : "min-h-[52px]"} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
+						onChange={(e) => {
+							// 编辑让某附件的最后一个占位消失时一并移除附件
+							tok.onEdit(
+								e.target.value,
+								(e.nativeEvent as InputEvent).isComposing,
+							);
+							setCaret(e.target.selectionStart);
+							setMenuDismissed(false);
+							setInserted(null);
+						}}
+						onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+						onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
+						onKeyDown={onKeyDown}
+						onCompositionStart={ime.onCompositionStart}
+						onCompositionEnd={ime.onCompositionEnd}
+						onBlur={ime.onBlur}
+						onScroll={(e) => {
+							if (ghostRef.current)
+								ghostRef.current.scrollTop = e.currentTarget.scrollTop;
+						}}
+						onPaste={(e) => {
+							const files = canAttach ? [...e.clipboardData.files] : [];
+							if (files.length > 0) {
+								e.preventDefault();
+								void att.addFiles(files);
+								return;
+							}
+							tok.onPaste(e);
+						}}
+					/>
+					{(ghost || argHint) && (
+						<div
+							ref={ghostRef}
+							aria-hidden
+							data-testid={ghost ? "composer-ghost" : "composer-arg-hint"}
+							className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${inputPad} text-[14px] leading-5`}
+						>
+							<span className="invisible">{text}</span>
+							{ghost ? (
+								// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘用 Tab / → 接受，这里只给指针与触屏
+								// biome-ignore lint/a11y/noStaticElementInteractions: 同上，幽灵字本身对辅助技术隐藏，说明见 aria-describedby
+								<span
+									className="pointer-events-auto cursor-text text-faint"
+									// 不抢输入框焦点
+									onMouseDown={(e) => e.preventDefault()}
+									onClick={() => {
+										reportAccepted(ghost.choice);
+										acceptPrediction(ghost.choice);
+									}}
+								>
+									{ghost.suffix}
+								</span>
+							) : (
+								<span className="text-faint">{argHint}</span>
+							)}
+						</div>
+					)}
+					{ghost && (
+						<span id={ghostHintId} className="sr-only">
+							{t("composer.prediction", { text: ghost.choice })}
+						</span>
+					)}
+				</div>
+				{mainline && (
+					<div className="flex h-8 shrink-0 items-center">
+						{bashStop}
+						{sendKeys}
+					</div>
 				)}
 			</div>
 			{/*
 			 * 工具行：附件 + 分隔、可换行的选项（模式、模型）、停止 + 发送。停止与发送始终在第一行最右；
 			 * ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才在容器里折到下一行。
 			 */}
-			<div className="flex items-start gap-0.5 px-3 pb-2">
-				{canAttach && (
-					<div className="flex h-8 shrink-0 items-center">
-						<AttachButton
-							onFiles={(files) => void att.addFiles(files)}
-							onInsertSecret={() => tok.openSecretDialog()}
-							onLearnDemo={
-								assistant
-									? (file) => queueLearnFromDemo(threadId, file)
-									: undefined
-							}
-						/>
-						<span
-							aria-hidden
-							className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
-						/>
-					</div>
-				)}
-				<div
-					className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${canAttach ? "" : "pl-2"}`}
-				>
-					{!coordinator && <ModeStrip threadId={threadId} />}
-					{bashRunning && (
-						<button
-							type="button"
-							className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-md px-2 text-muted text-xs hover:bg-hover"
-							onClick={() =>
-								void realtime
-									.cmd(threadId, { type: "abort_bash" })
-									.catch(() => undefined)
-							}
-						>
-							<Spinner size={11} />
-							{t("composer.abortBash")}
-						</button>
+			{!mainline && (
+				<div className="flex items-start gap-0.5 px-3 pb-2">
+					{attach && (
+						<div className="flex h-8 shrink-0 items-center">
+							{attach}
+							<span
+								aria-hidden
+								className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
+							/>
+						</div>
 					)}
-					{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
-					    主线的模型选择器在页头（同一时间只能有一处承载它） */}
-					{!mainline && (
+					<div
+						className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${attach ? "" : "pl-2"}`}
+					>
+						{!coordinator && <ModeStrip threadId={threadId} />}
+						{bashStop}
+						{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
+						    主线的模型选择器在页头（同一时间只能有一处承载它） */}
 						<span className="contents max-sm:[&>button]:max-w-32">
 							<ModelChip threadId={threadId} />
 						</span>
-					)}
+					</div>
+					{sendKeys}
 				</div>
-				{busy && (
-					<IconButton
-						icon="stop"
-						label={t("composer.abort")}
-						onClick={() =>
-							void realtime
-								.cmd(threadId, { type: "abort" })
-								.catch(() => undefined)
-						}
-					/>
-				)}
-				<button
-					type="button"
-					aria-label={busy ? t("composer.steer") : t("composer.send")}
-					disabled={!canSend}
-					onClick={() => void submit(busy ? "steer" : "prompt")}
-					// 空态只降不透明度，仍是强调色实心方块（D 稿）
-					className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
-				>
-					<Icon name="send" size={16} weight="bold" />
-				</button>
-			</div>
+			)}
 			{(error || att.error) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
 					{error ? describeError(error, t) : att.error}

@@ -197,14 +197,7 @@ body {
 		0 6px 20px -4px rgb(0 0 0 / 0.5),
 		0 1px 3px rgb(0 0 0 / 0.3);
 }
-.quick-attach > label {
-	width: 32px;
-	height: 32px;
-	border-radius: 16px;
-	color: var(--text-muted);
-	background: var(--hover);
-	box-shadow: inset 0 0 0 1px var(--glass-line);
-}
+/* 附件键本身是 32px 超椭圆底色键（attachments-core.tsx 的 ATTACH_BTN）；Linux / Windows 输入条两端是圆弧，键跟着改正圆 */
 :is([data-quick-bar="linux"], [data-quick-bar="windows"]),
 :is([data-quick-bar="linux"], [data-quick-bar="windows"])
 	.quick-attach
@@ -216,10 +209,6 @@ body {
 	.quick-attach
 	> label {
 	border-radius: 50%;
-}
-.quick-attach > label:hover {
-	color: var(--text);
-	background: var(--active);
 }
 
 /* 外框跟原生窗口用同一个圆弧，不再被超椭圆降级缩小。只裁转录，保留纱的渐变遮罩。 */
