@@ -2239,6 +2239,7 @@
 		"noMatch": "No matching settings",
 		"back": "Back to settings",
 		"research": {
+			"menu": "More research actions",
 			"title": "Background research",
 			"hint": "When on, the assistant looks for new information without being asked: public topics you care about, contradictions and stalls across your threads, and the read-only MCP tools you allow. It tells you in the main conversation only when something is worth saying. The web researcher can only search and read public web pages; it never sees your local data.",
 			"enabled": "Turn on background research",
@@ -2276,6 +2277,7 @@
 			}
 		},
 		"proactive": {
+			"open": "Proactive messages…",
 			"title": "Proactive messages",
 			"limit": {
 				"normalDaily": "Daily push limit for proactive messages",

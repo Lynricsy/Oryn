@@ -28,6 +28,8 @@ import { ModelLogo } from "../../components/ui/ModelLogo";
 import {
 	Button,
 	ErrorText,
+	IconButton,
+	Menu,
 	Spinner,
 	TextArea,
 	TextInput,
@@ -41,6 +43,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { formatCost } from "../../lib/format";
+import { ProactiveDialog } from "./ProactiveDialog";
 
 /** 四条管线的开关，按显示顺序。 */
 const PIPELINES = ["web", "mine", "internal", "mcp"] as const;
@@ -48,8 +51,33 @@ const PIPELINES = ["web", "mine", "internal", "mcp"] as const;
 export function ResearchCard(): ReactNode {
 	const { t } = useTranslation();
 	const envelope = useResearchSettings();
+	// M55：主动消息的上限与偏好不占页面，从标题行的「⋯」菜单打开对话框
+	const [proactive, setProactive] = useState(false);
 	return (
-		<Group title={t("settings.research.title")}>
+		<Group
+			title={t("settings.research.title")}
+			action={
+				<Menu
+					items={[
+						{
+							key: "proactive",
+							icon: "bell",
+							label: t("settings.proactive.open"),
+							onSelect: () => setProactive(true),
+						},
+					]}
+					trigger={(p) => (
+						<IconButton
+							icon="more"
+							box="sm"
+							label={t("settings.research.menu")}
+							{...p}
+						/>
+					)}
+				/>
+			}
+		>
+			{proactive && <ProactiveDialog onClose={() => setProactive(false)} />}
 			{envelope.isPending ? (
 				<Spinner />
 			) : envelope.isError ? (

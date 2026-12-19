@@ -182,20 +182,19 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() => expect(sw).not.toBeChecked());
 	});
 
-	it("页内按顺序是指向 Bots 的入口、模型、提示词、主线时间线、联网与 MCP、后台研究、主动消息、助手的电脑、助手记忆", async () => {
+	it("页内按顺序是指向 Bots 的入口、模型、提示词、主线时间线、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
 		const titles = screen
 			.getAllByRole("heading", { level: 3 })
 			.map((h) => h.textContent);
-		expect(titles.slice(0, 8)).toEqual([
+		expect(titles.slice(0, 7)).toEqual([
 			"身份、技能与备忘",
 			"模型与思考档位",
 			"自定义提示词",
 			"主线时间线",
 			"联网与 MCP",
 			"后台研究",
-			"主动消息",
 			"助手的电脑",
 		]);
 		expect(
@@ -203,10 +202,14 @@ describe("设置 → 全局助手", () => {
 		).toBeInTheDocument();
 	});
 
-	it("主动消息（M55）：默认上限与用量；改上限整体 PUT，越界不发；偏好保存后可从历史恢复上一版", async () => {
+	it("主动消息（M55）：页面上默认不显示，从后台研究的「⋯」菜单打开；默认上限与用量；改上限整体 PUT，越界不发；偏好保存后可从历史恢复上一版", async () => {
 		mount();
-		// 助手设置到达前卡片挂在加载分支里，之后会换到分组里重新挂载
 		await screen.findByRole("switch", { name: "允许助手联网" });
+		expect(screen.queryByTestId("proactive-card")).toBeNull();
+		fireEvent.click(
+			await screen.findByRole("button", { name: "后台研究的更多操作" }),
+		);
+		fireEvent.click(await screen.findByRole("menuitem", { name: "主动消息…" }));
 		const card = await screen.findByTestId("proactive-card");
 		const normal = within(card).getByRole("spinbutton", {
 			name: /^普通主动消息每日推送上限/,

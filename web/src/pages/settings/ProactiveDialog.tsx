@@ -1,8 +1,8 @@
 /**
- * 设置 → 全局助手的「主动消息」分组（M55）：助手没被要求时主动发来的消息，每 24 小时推送到设备的次数上限
+ * 「主动消息」对话框（M55，从后台研究分组标题行的「⋯」菜单打开，平时不占页面）：助手没被要求时主动发来的消息，每 24 小时推送到设备的次数上限
  * （普通、紧急、对话跟进三行，各显示过去 24 小时已用），以及全局一份的主动偏好文字（主人与助手都能改，留最近 10 版）。
  * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限是整数输入，在失焦或回车时保存；偏好点保存。
- * 标题行右侧「历史」打开偏好的版本列表，「恢复这一版」= 用该文字整体 PUT（恢复前的文字也会存成一版）。
+ * 对话框顶部「历史」打开偏好的版本列表，「恢复这一版」= 用该文字整体 PUT（恢复前的文字也会存成一版）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,7 +29,6 @@ import {
 } from "../../components/ui/primitives";
 import {
 	FormField,
-	Group,
 	GroupList,
 	GroupPanel,
 	GroupRow,
@@ -60,15 +59,28 @@ const LIMITS = [
 
 type LimitKey = (typeof LIMITS)[number]["key"];
 
-export function ProactiveCard(): ReactNode {
+export function ProactiveDialog({
+	onClose,
+}: {
+	onClose: () => void;
+}): ReactNode {
 	const { t } = useTranslation();
 	const envelope = useProactiveSettings();
 	const [history, setHistory] = useState(false);
 	return (
-		<Group
+		<Dialog
+			open
+			wide
+			onClose={onClose}
 			title={t("settings.proactive.title")}
-			action={
-				envelope.isSuccess && (
+			footer={
+				<Button variant="ghost" onClick={onClose}>
+					{t("common.close")}
+				</Button>
+			}
+		>
+			{envelope.isSuccess && (
+				<div className="mb-2 flex justify-end">
 					<button
 						type="button"
 						data-testid="proactive-history"
@@ -78,9 +90,8 @@ export function ProactiveCard(): ReactNode {
 						<Icon name="history" size={12} aria-hidden />
 						{t("settings.proactive.history")}
 					</button>
-				)
-			}
-		>
+				</div>
+			)}
 			{envelope.isPending ? (
 				<Spinner />
 			) : envelope.isError ? (
@@ -94,7 +105,7 @@ export function ProactiveCard(): ReactNode {
 					onClose={() => setHistory(false)}
 				/>
 			)}
-		</Group>
+		</Dialog>
 	);
 }
 
