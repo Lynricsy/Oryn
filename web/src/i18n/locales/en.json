@@ -295,6 +295,9 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs"
 	},
+	"botBranch": {
+		"backToMain": "Back to {{name}}'s main thread"
+	},
 	"botHero": {
 		"menu": "{{name}} menu",
 		"working": "Working",

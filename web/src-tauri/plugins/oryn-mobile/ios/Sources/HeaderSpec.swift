@@ -102,13 +102,25 @@ struct HeaderTitleSpec: Decodable, Equatable {
   let pill: Bool?
 }
 
+/// 工具钮里的圆形头像（bridge ≥ 21）四选一：image（`HeaderMaskCache.avatarPx` 见方的 PNG，base64）/
+/// glyph / mask（同 `HeaderIconSpec`）/ symbol。后三种画在品牌色浅底的圆里、用强调色。
+struct HeaderAvatarSpec: Decodable, Equatable {
+  let image: String?
+  let glyph: String?
+  let mask: String?
+  let symbol: String?
+}
+
 /// 工具胶囊里的一枚图标钮；`on` = 开着（垫浅底），`dot` 为 `accent` / `warn`。
+/// 有 `avatar` 时钮里画头像（`symbol` 是旧壳的退路），`badge` 是头像右下角的小角标（SF Symbol）。
 struct HeaderToolSpec: Decodable, Equatable, Identifiable {
   let id: String
   let symbol: String
   let label: String
   let on: Bool?
   let dot: String?
+  let avatar: HeaderAvatarSpec?
+  let badge: String?
 }
 
 /// 右上的工具胶囊：一块玻璃里并排几枚图标钮，点了发 `tool` 事件。

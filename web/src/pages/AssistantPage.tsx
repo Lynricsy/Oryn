@@ -14,6 +14,8 @@
  * medium / compact 由同一个钮在聊天与现场之间切换（聊天切走时透明 + `inert` 保活，换 Bot 回到聊天，有等你的事时钮上带点；
  * 点时间线上的一条先切回「聊天」再定位），
  * 双段视口右段常驻现场（不给钮）。普通助手对话与落地页不挂。
+ * 普通助手对话（Bot 的旁支）在手机（compact）上用 `BotBranchHeader`：侧栏钮、两行标题胶囊（标题 / Bot 名 + 状态）与
+ * 回主线的 Bot 头像钮，操作都在标题菜单里；更宽时仍是上面的平栏页头。
  * M49：Bot 首轮未结束（`firstRun`）且主线对话为空时，聊天区中间叠一层第一次对话的空状态（`FirstRunEmpty`）。
  * M49 事项：主线页（含窄屏现场）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
@@ -27,18 +29,12 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import { ensureBotMain, useBots } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
-import {
-	useDeleteOwnerMemoryExclusion,
-	useOwnerMemoryExclusions,
-	useOwnerMemorySettings,
-	usePutOwnerMemoryExclusion,
-} from "../api/owner-memory-queries";
-import { createAssistantConversation } from "../api/space-queries";
 import { AssistantMark } from "../components/assistant/AssistantMark";
+import { BotBranchHeader } from "../components/assistant/BotBranchHeader";
 import {
 	BotHeroHeader,
 	HERO,
@@ -49,12 +45,12 @@ import {
 } from "../components/assistant/BotHeroHeader";
 import { BotSide } from "../components/assistant/BotSide";
 import { useBotName } from "../components/assistant/bot-name";
-import { LibraryPanel } from "../components/assistant/LibraryPanel";
+import { useConversationActions } from "../components/assistant/conversation-actions";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
+import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { usePendingPrompts } from "../components/transcript/pending-prompt";
 import { Badge, Callout, Sheet, TitleGlyph } from "../components/ui/data";
 import {
-	Dialog,
 	describeError,
 	IconButton,
 	Menu,
@@ -63,12 +59,9 @@ import {
 } from "../components/ui/primitives";
 import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
-import {
-	useArchiveAssistantConversation,
-	useAssistantMain,
-} from "../lib/assistant-conversations";
+import { useAssistantMain } from "../lib/assistant-conversations";
 import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
-import { intentGeneration, useIntentKey } from "../lib/intent";
+import { useIntentKey } from "../lib/intent";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
@@ -192,76 +185,20 @@ function AssistantHeader({
 	available: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
 	const current = useIndex((s) => s.threads[threadId]);
 	const botId = current ? threadBotId(current) : PRIMARY_BOT_ID;
-	const archive = useArchiveAssistantConversation();
-	const [error, setError] = useState<unknown>(null);
-	// 记下是在哪个对话里打开的：从面板里跳到别的对话后自动收起
-	const [libraryFor, setLibraryFor] = useState<string | null>(null);
-	const intentKey = useIntentKey();
-	useLayoutEffect(() => {
-		if (intentKey) setLibraryFor(null);
-	}, [intentKey]);
+	const actions = useConversationActions({ threadId, botId, available });
+	const error = actions.error;
 	// omp 标题卡拆成 图标 + 标题 + 代码徽标（同线程页头）
 	const card = current ? parseTitleCard(current.title) : undefined;
 	const title = card
 		? card.text || t("assistant.untitled")
 		: t("assistant.title");
 	// 助手记忆（M17）：工程记忆可用时，菜单里可切换本对话「不进助手记忆」（已写入的随之遗忘）
-	const ownerMemory = useOwnerMemorySettings();
-	const ownerMemoryAvailable = ownerMemory.data?.available === true;
-	const exclusions = useOwnerMemoryExclusions(ownerMemoryAvailable);
-	const exclude = usePutOwnerMemoryExclusion();
-	const include = useDeleteOwnerMemoryExclusion();
-	const excluded = (exclusions.data?.items ?? []).some(
-		(e) => e.kind === "thread" && e.targetId === threadId,
-	);
 	const items: MenuItem[] = [
-		{
-			key: "new",
-			icon: "plus",
-			label: t("assistant.new"),
-			disabled: !available,
-			onSelect: () => {
-				setError(null);
-				const generation = intentGeneration();
-				createAssistantConversation({ botId }).then((th) => {
-					if (generation === intentGeneration())
-						navigate(`/assistant/${th.id}`);
-				}, setError);
-			},
-		},
-		{
-			key: "archive",
-			icon: "archive",
-			label: t("assistant.archive"),
-			onSelect: () => {
-				setError(null);
-				// 完成时按最新路由决定是否回 landing（等待期间用户可能已切到别的对话），并同步已归档列表
-				archive(threadId).catch(setError);
-			},
-		},
-		...(ownerMemoryAvailable && exclusions.data
-			? [
-					{
-						key: "owner-memory",
-						icon: "memory",
-						label: t("assistant.ownerMemoryExclude"),
-						checked: excluded,
-						disabled: exclude.isPending || include.isPending,
-						onSelect: () => {
-							setError(null);
-							const target = {
-								kind: "thread",
-								targetId: threadId,
-							} as const;
-							if (excluded) include.mutate(target, { onError: setError });
-							else exclude.mutate(target, { onError: setError });
-						},
-					} satisfies MenuItem,
-				]
-			: []),
+		actions.newItem,
+		actions.archiveItem,
+		...(actions.memoryItem ? [actions.memoryItem] : []),
 	];
 	return (
 		<CoordinatorHeader
@@ -293,7 +230,7 @@ function AssistantHeader({
 					<IconButton
 						icon="folder"
 						label={t("library.title")}
-						onClick={() => setLibraryFor(threadId)}
+						onClick={actions.openLibrary}
 					/>
 					<Menu
 						items={items}
@@ -302,14 +239,7 @@ function AssistantHeader({
 						)}
 					/>
 					{/* 对话框经 portal 渲染到 body，放在动作槽里只为就近持有状态 */}
-					<Dialog
-						open={libraryFor === threadId}
-						wide
-						onClose={() => setLibraryFor(null)}
-						title={t("library.title")}
-					>
-						<LibraryPanel threadId={threadId} />
-					</Dialog>
+					{actions.dialogs}
 				</>
 			}
 		/>
@@ -596,10 +526,19 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 	const unavailable = status.data?.available === false;
 	const reason = status.data?.reason;
 	const bp = useBreakpoint();
+	// 手机上的旁支对话：与线程页同一套三件玻璃（侧栏钮、两行标题胶囊、回主线的 Bot 头像钮）
+	const branch = !main && bp === "compact";
 	const header = useCallback(
 		(layout: ScreenHeaderLayout) =>
 			main ? (
 				<BotHeroHeader
+					layout={layout}
+					threadId={threadId}
+					botId={botId}
+					available={!unavailable}
+				/>
+			) : branch ? (
+				<BotBranchHeader
 					layout={layout}
 					threadId={threadId}
 					botId={botId}
@@ -612,7 +551,7 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 					available={!unavailable}
 				/>
 			),
-		[main, threadId, botId, unavailable],
+		[main, branch, threadId, botId, unavailable],
 	);
 	const screen = (opts: { edgeRight?: boolean; hidden?: boolean }) => (
 		<ThreadScreen
@@ -631,7 +570,11 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 			}
 			header={header}
 			headerVeil={
-				main ? HERO[bp === "expanded" ? "wide" : "compact"].veil : undefined
+				main
+					? HERO[bp === "expanded" ? "wide" : "compact"].veil
+					: branch
+						? COMPACT_HEADER_VEIL
+						: undefined
 			}
 			{...opts}
 		/>
