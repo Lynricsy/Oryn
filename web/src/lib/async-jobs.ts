@@ -232,6 +232,70 @@ export function asyncFrameOf(details: unknown): AsyncCallFrame | null {
 	return { jobId, state, type: str(details.async.type) };
 }
 
+/**
+ * Core 记下「调用返回之后才结束的后台任务」最后一帧的会话条目（`custom`，oryn-core
+ * `session/transcript/tool-execution.ts` 的 `JOB_RESULT_CUSTOM_TYPE`）：调用自己的结果是转入后台那一刻的快照，
+ * 重建转录时用这一帧收尾。
+ */
+export const JOB_RESULT_TYPE = "job_result";
+
+/** 一条 `job_result` 条目：哪次调用、调用的工具与任务的最后一帧（`{ content, details, isError }`）。 */
+export interface JobResultRecord {
+	toolCallId: string;
+	toolName: string;
+	result: Record<string, unknown>;
+}
+
+export function jobResultOf(entry: {
+	type: string;
+	payload?: unknown;
+}): JobResultRecord | null {
+	if (entry.type !== "custom" || !isRecord(entry.payload)) return null;
+	const { customType, data } = entry.payload;
+	if (customType !== JOB_RESULT_TYPE || !isRecord(data)) return null;
+	const toolCallId = str(data.toolCallId);
+	const toolName = str(data.toolName);
+	if (!toolCallId || !toolName || !isRecord(data.result)) return null;
+	return { toolCallId, toolName, result: data.result };
+}
+
+/**
+ * 卡片跟着后台任务帧走的工具（Core `JOB_CARD_TOOLS` 里的 `always`）。其余后台调用的卡片保留转入那一刻的结果，
+ * 任务的实时状态由宿主的任务标记（`ToolJobMark`）给出。
+ */
+const FOLLOWS_JOB_FRAMES: Readonly<Record<string, true>> = { task: true };
+
+/**
+ * 后台调用卡片要画的结果：调用结果仍是「运行中」的转入快照时，换成任务之后推来的帧（调用返回后的
+ * `tool_execution_update`，或 `job_result` 条目）的正文与 details；已到终态的结果不被别的帧盖回去。
+ * 终态帧的 `isError` 同 Core `jobFrameResult`：failed 为错、completed 不是、cancelled 沿用帧的。
+ */
+export function withJobFrame<T extends Record<string, unknown>>(
+	toolName: string,
+	result: T,
+	frame: unknown,
+): T {
+	if (!Object.hasOwn(FOLLOWS_JOB_FRAMES, toolName) || !isRecord(frame))
+		return result;
+	if (asyncFrameOf(result.details)?.state !== "running") return result;
+	const next = asyncFrameOf(frame.details);
+	if (!next) return result;
+	const isError =
+		next.state === "failed"
+			? true
+			: next.state === "completed"
+				? false
+				: next.state === "cancelled"
+					? frame.isError === true
+					: result.isError === true;
+	return {
+		...result,
+		content: Array.isArray(frame.content) ? frame.content : result.content,
+		details: frame.details,
+		isError,
+	};
+}
+
 /** `wait` / `job`（poll）工具结果里的一个任务快照。 */
 export interface PolledJob {
 	id: string;

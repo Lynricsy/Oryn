@@ -80,6 +80,63 @@ function build(entries: Entry[], liveMessage: LiveMessage | null = null) {
 const messages = (items: TranscriptItem[]) =>
 	items.flatMap((it) => (it.kind === "message" ? [it] : []));
 
+it("后台 task 调用：job_result 条目里的最后一帧替换派发快照，其它工具保留转入那一刻的结果", () => {
+	const details = (state: string, status: string) => ({
+		progress: [{ id: "A", status }],
+		async: { state, jobId: "A", type: "task" },
+	});
+	const result = (toolCallId: string, toolName: string) => ({
+		message: {
+			role: "toolResult",
+			toolCallId,
+			toolName,
+			content: [{ type: "text", text: "spawned" }],
+			details: details("running", "pending"),
+			isError: false,
+			timestamp: seq + 1,
+		},
+	});
+	const settled = (toolCallId: string, toolName: string, state: string) => ({
+		customType: "job_result",
+		data: {
+			toolCallId,
+			toolName,
+			result: {
+				content: [{ type: "text", text: "done" }],
+				details: details(state, state),
+				isError: false,
+			},
+		},
+	});
+	const entries = chain("s.jsonl", [
+		["message", result("t1", "task")],
+		["message", result("t2", "task")],
+		["message", result("b1", "bash")],
+		["custom", settled("t1", "task", "completed")],
+		["custom", settled("t2", "task", "failed")],
+		["custom", settled("b1", "bash", "completed")],
+	]);
+	const { toolResults } = buildTranscriptHistory({
+		entries,
+		leafEntryId: undefined,
+		notices: [],
+	});
+	expect(toolResults.get("t1")).toMatchObject({
+		role: "toolResult",
+		toolCallId: "t1",
+		content: [{ type: "text", text: "done" }],
+		details: details("completed", "completed"),
+		isError: false,
+	});
+	expect(toolResults.get("t2")).toMatchObject({
+		details: details("failed", "failed"),
+		isError: true,
+	});
+	expect(toolResults.get("b1")).toMatchObject({
+		details: details("running", "pending"),
+	});
+});
+
 it("Spotlight 统计按调用关联到结果条目，不产生额外消息，找回对照文本使用结果序号", () => {
 	const entries = chain("a.jsonl", [
 		[

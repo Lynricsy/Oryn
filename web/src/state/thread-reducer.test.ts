@@ -296,6 +296,63 @@ describe("帧 reducer：工具生命周期", () => {
 		expect(buildTranscript({ ...s, entries: [] }).items).toEqual([]);
 	});
 
+	it("后台任务的最新帧只收调用返回之后的：返回前的进度帧不替换调用结果，也不开孤儿卡", () => {
+		const frame = (state: string, status: string) => ({
+			content: [],
+			details: {
+				progress: [{ id: "A", status }],
+				async: { state, jobId: "A", type: "task" },
+			},
+		});
+		let s = frames(initialThreadState(TID), [
+			{ type: "tool_execution_start", toolCallId: "t1", toolName: "task" },
+			{
+				type: "tool_execution_update",
+				toolCallId: "t1",
+				toolName: "task",
+				partialResult: frame("running", "pending"),
+			},
+		]);
+		expect(s.liveTools.t1?.jobFrame).toBeUndefined();
+		s = frames(s, [
+			{
+				type: "tool_execution_end",
+				toolCallId: "t1",
+				toolName: "task",
+				result: frame("running", "pending"),
+			},
+			{
+				type: "tool_execution_update",
+				toolCallId: "t1",
+				toolName: "task",
+				partialResult: frame("completed", "completed"),
+			},
+		]);
+		expect(s.liveTools.t1?.jobFrame).toEqual(frame("completed", "completed"));
+		expect(s.liveToolOrder).toEqual(["t1"]);
+		// 结果入库后（叠加层的卡已清掉）再来的帧照样记下，但不进叠加层顺序
+		s = applyEntries(s, {
+			entries: [
+				msgEntry("r1", {
+					role: "toolResult",
+					toolCallId: "t1",
+					toolName: "task",
+					...frame("running", "pending"),
+					isError: false,
+					timestamp: 5,
+				}),
+			],
+		});
+		s = applyFrame(s, {
+			type: "tool_execution_update",
+			toolCallId: "t1",
+			toolName: "task",
+			partialResult: frame("completed", "completed"),
+		});
+		expect(s.liveTools.t1?.jobFrame).toEqual(frame("completed", "completed"));
+		expect(s.liveToolOrder).toEqual([]);
+	});
+
 	it("嵌套派发：按 id 区分同 index 的子 agent，lifecycle 与 progress 都合并 parentSubagentId", () => {
 		const s = frames(initialThreadState(TID), [
 			{

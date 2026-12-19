@@ -19,7 +19,7 @@ import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import { useAssetUrls } from "../../lib/asset-urls";
-import { asyncFrameOf } from "../../lib/async-jobs";
+import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
 	type MessageAttachment,
 	parseAttachmentBlock,
@@ -1245,15 +1245,14 @@ export const ToolCard = memo(function ToolCard({
 	const expand = useToolsExpand();
 	const live = liveFromStore ?? ctx.liveTools?.[toolCallId];
 	const entryResult = ctx.toolResults.get(toolCallId);
-	const result = useMemo(
-		() =>
-			entryResult
-				? toolResultLike(entryResult)
-				: live?.ended
-					? toolResultLike(live.result)
-					: undefined,
-		[entryResult, live?.ended, live?.result],
-	);
+	const toolName = live?.toolName ?? name;
+	// 转入后台的调用：结果是转入那一刻的快照，跟着任务返回后推来的帧走（只限卡片跟帧的工具，见 withJobFrame）
+	const result = useMemo(() => {
+		const base = entryResult ?? (live?.ended ? live.result : undefined);
+		return toolResultLike(
+			isRecord(base) ? withJobFrame(toolName, base, live?.jobFrame) : base,
+		);
+	}, [entryResult, live?.ended, live?.result, live?.jobFrame, toolName]);
 	const running =
 		!result && (Boolean(live && !live.ended) || streamingArgs === true);
 	const partialResult = useMemo(
@@ -1262,7 +1261,6 @@ export const ToolCard = memo(function ToolCard({
 		[live],
 	);
 	const partial = resultTextOf(partialResult);
-	const toolName = live?.toolName ?? name;
 	const toolArgs = args ?? live?.args;
 	const view = useViewHost(
 		ctx,

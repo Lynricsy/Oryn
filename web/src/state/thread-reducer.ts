@@ -116,6 +116,11 @@ export interface LiveTool {
 	args?: unknown;
 	intent?: string;
 	partialResult?: unknown;
+	/**
+	 * 调用返回之后后台任务按同一 toolCallId 推来的最新一帧（带 `details.async`）。只收返回之后的：返回前的
+	 * 进度帧比调用结果旧，不能拿来替换结果（卡片用法见 `withJobFrame`）。
+	 */
+	jobFrame?: unknown;
 	streamUpdate?: unknown;
 	result?: unknown;
 	isError?: boolean;
@@ -1000,6 +1005,14 @@ export function applyFrame(
 				partialResult: f.partialResult,
 			};
 			if (f.args !== undefined) patch.args = f.args;
+			// 调用已返回（或本页没见过它的 start，只能是返回后的后台帧）：记为任务的最新一帧
+			const prev = s.liveTools[id];
+			if (
+				(!prev || prev.ended) &&
+				isRecord(f.partialResult) &&
+				asyncFrameOf(f.partialResult.details) !== null
+			)
+				patch.jobFrame = f.partialResult;
 			return setTool(s, id, patch);
 		}
 		case "tool_stream_update": {
