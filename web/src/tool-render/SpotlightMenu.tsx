@@ -197,9 +197,11 @@ function SpotlightCard({
 	const fmt = (n: number) => n.toLocaleString(i18n.language);
 	const { original } = trace;
 	const { applied, held, saved, status, change } = summary;
-	// 条形：模型收到（或假设收到）的量占原始输入的比例
-	const ratio =
-		trace.inTokens > 0 ? Math.min(1, trace.outTokens / trace.inTokens) : null;
+	// 与 saving() 同一基准：有普通结果时节省量相对普通结果算，旧记录相对原始输入。
+	// 条形是模型收到（或假设收到）的量占该基准的比例，流向两端之差即节省量。
+	const plain = trace.plainTokens !== undefined;
+	const base = trace.plainTokens ?? trace.inTokens;
+	const ratio = base > 0 ? Math.min(1, trace.outTokens / base) : null;
 	return (
 		<div className="flex w-64 max-w-full flex-col gap-2 font-sans">
 			<div className="flex min-w-0 items-center gap-1.5">
@@ -239,8 +241,9 @@ function SpotlightCard({
 						/>
 					</div>
 					<span className="text-muted tabular-nums">
+						{t(plain ? "spotlightTrace.plain" : "spotlightTrace.input")}{" "}
 						{t("spotlightTrace.flow", {
-							from: fmt(trace.inTokens),
+							from: fmt(base),
 							to: fmt(trace.outTokens),
 						})}
 					</span>

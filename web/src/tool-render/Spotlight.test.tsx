@@ -381,7 +381,8 @@ describe("Spotlight 工具记录", () => {
 		fireEvent.click(screen.getByRole("button", { name: /read/ }));
 		const overview = card(notice());
 		expect(overview).toHaveTextContent("节省 110 token");
-		expect(overview).toHaveTextContent("180 → 20 token");
+		// 节省量 110 = 普通结果 130 − 实际 20，流向用同一基准
+		expect(overview).toHaveTextContent("普通结果 130 → 20 token");
 		expect(overview).toHaveTextContent("保留 2 / 4 行");
 		expect(overview).toHaveTextContent("高分被删 1");
 		expect(within(overview).getByRole("img", { name: /热度/ })).toBeVisible();
@@ -463,6 +464,8 @@ describe("Spotlight 工具记录", () => {
 			{ wrapper },
 		);
 		expect(notice()).toHaveTextContent("节省 160");
+		// 旧记录没有普通结果：节省量与流向都以原始输入为基准
+		expect(card(notice())).toHaveTextContent("原始输入 180 → 20 token");
 		rerender(
 			show({ ...trace, scoreFree: true, outTokens: 137, savedTokens: -7 }),
 		);
