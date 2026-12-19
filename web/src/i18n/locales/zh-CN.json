@@ -6883,7 +6883,7 @@
 		}
 	},
 	"quick": {
-		"placeholder": "问 Oryn 任何事…",
+		"placeholder": "问{{who}}任何事…",
 		"send": "发送",
 		"newChat": "新对话",
 		"openInMain": "在主窗口打开",

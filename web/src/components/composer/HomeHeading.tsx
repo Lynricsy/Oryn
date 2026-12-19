@@ -14,7 +14,7 @@ import { AssistantAvatar, IdentityAvatar } from "../ui/IdentityAvatar";
 import type { RoleOption, Target } from "./RoleCapsule";
 
 /** 插进译文里占住「谁」的位置，再按它切开放头像；不会出现在名字或项目名里。 */
-const WHO = "\u0001";
+export const WHO = "\u0001";
 
 export type Greeting = "morning" | "noon" | "afternoon" | "evening" | "night";
 
