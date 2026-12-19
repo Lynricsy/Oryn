@@ -500,8 +500,8 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 							className="pointer-events-none absolute inset-x-0 top-0 flex h-8 items-center overflow-hidden whitespace-nowrap px-1.5 text-[14px] text-faint"
 						>
 							<span className="shrink-0">{askBefore}</span>
-							<span className="mx-1 inline-flex min-w-0 items-center gap-1">
-								<AssistantAvatar size={16} shape="circle" />
+							<span className="mx-1 inline-flex min-w-0 items-center gap-1.5">
+								<AssistantAvatar size={20} shape="circle" />
 								<span className="min-w-0 truncate">{assistantName}</span>
 							</span>
 							<span className="shrink-0">{askAfter}</span>
