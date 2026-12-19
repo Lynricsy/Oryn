@@ -184,6 +184,37 @@ func (s *sessionFile) copyBranch(cwd, entryID string, now time.Time) (string, st
 	return dst, id, nil
 }
 
+// copyAll 实现整条会话 fork（oryn-core SessionManager.fork）：全部条目逐字拷进同目录的新会话文件（新会话 id、
+// 新时间戳），整文件原子写入；返回新文件路径。
+func (s *sessionFile) copyAll(cwd string, now time.Time) (string, error) {
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return "", err
+	}
+	dst, _, content, err := sessionPreamble(filepath.Dir(s.path), cwd, now)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		var e struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Type == "title" || e.Type == "session" {
+			continue
+		}
+		content = append(append(content, line...), '\n')
+	}
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, content, 0o644); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return dst, nil
+}
+
 func loadSession(path string) (*sessionFile, error) {
 	f, err := os.Open(path)
 	if err != nil {

@@ -74,10 +74,12 @@ func (b *egressBudget) take() bool {
 func (b *egressBudget) give() { b.n.Add(-1) }
 
 // admittedConn 是占着额度的 egress 流：第一次 Close 时归还额度（http.Server 结束连接、隧道关闭或监听已关都会走到这里）。
+// drain 是它所在 link 的流记录（link 退役时据此等它跑完；测试直接交流时为 nil）。
 type admittedConn struct {
 	net.Conn
 	once    sync.Once
 	release func()
+	drain   *linkDrain
 }
 
 func (c *admittedConn) Close() error {
@@ -703,8 +705,9 @@ func (s *Service) setPolicy(orbID string, pol egress.Policy, gen uint64) bool {
 
 // serveEgress 把一条 egress 流交给该 orb 的代理服务（按需创建）。runner 为真时只放行模型中转 `/llm/…` 与记忆网关
 // `/memory/…`（runnerEgressHandler），其余路径一律 403：git、GitHub 与 MCP 的凭据不对 runner 开放（M21 D3）。
-// 先占这台 orb 与全局的流额度，占不到回 503（见 egressStreamsPerOrb）。
-func (s *Service) serveEgress(orbID string, st net.Conn, runner bool) {
+// 先占这台 orb 与全局的流额度，占不到回 503（见 egressStreamsPerOrb）。drain 是流所在 link 的流记录（nil = 不登记）：
+// link 已退役时直接关闭这条流。
+func (s *Service) serveEgress(orbID string, st net.Conn, runner bool, drain *linkDrain) {
 	s.mu.Lock()
 	es := s.egress[orbID]
 	if es == nil {
@@ -715,9 +718,21 @@ func (s *Service) serveEgress(orbID string, st net.Conn, runner bool) {
 		}
 		es = &egressServer{l: link.NewStreamListener("oryn-egress"), h: eh}
 		es.srv = &http.Server{
-			Handler:           h,
+			Handler:           egressAdmission(h),
 			ReadHeaderTimeout: 30 * time.Second,
 			IdleTimeout:       5 * time.Minute,
+			ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+				if ac, ok := c.(*admittedConn); ok {
+					return context.WithValue(ctx, admittedConnKey{}, ac)
+				}
+				return ctx
+			},
+			// link 退役后，连接上在途的请求应答完、回到空闲即关闭（见 linkDrain.connState）
+			ConnState: func(c net.Conn, st http.ConnState) {
+				if ac, ok := c.(*admittedConn); ok && ac.drain != nil {
+					ac.drain.connState(ac, st)
+				}
+			},
 		}
 		s.egress[orbID] = es
 		go func() {
@@ -736,10 +751,40 @@ func (s *Service) serveEgress(orbID string, st net.Conn, runner bool) {
 		es.rejectEgress(orbID, st)
 		return
 	}
-	es.l.Push(&admittedConn{Conn: st, release: func() {
+	ac := &admittedConn{Conn: st, drain: drain}
+	ac.release = func() {
 		es.streams.give()
 		egressStreamsGlobal.give()
-	}})
+		if drain != nil {
+			drain.doneEgress(ac)
+		}
+	}
+	if drain != nil && !drain.addEgress(ac) {
+		// link 已退役：orbd 应在新 link 上发起这个连接
+		_ = ac.Close()
+		return
+	}
+	es.l.Push(ac)
+}
+
+// admittedConnKey 是请求 ctx 里所在 egress 连接（*admittedConn）的键（http.Server.ConnContext 写入）。
+type admittedConnKey struct{}
+
+// egressLinkRetiredReply 是请求到达时所在 link 已退役的应答正文（503 + Retry-After，见 egressAdmission）。
+const egressLinkRetiredReply = "oryn egress: this link is being replaced; retry the request"
+
+// egressAdmission 在请求进入实际 Handler 之前、与 link 退役同锁准入它（linkDrain.admit）：link 已退役时回 503 +
+// Connection: close + Retry-After，不转发上游；客户端重试时 orbd 已在新 link 上转发。
+func egressAdmission(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ac, _ := r.Context().Value(admittedConnKey{}).(*admittedConn); ac != nil && ac.drain != nil && !ac.drain.admit(ac) {
+			w.Header().Set("Connection", "close")
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, egressLinkRetiredReply, http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // runnerEgressHandler 只把 origin-form 的 `/llm/` 与 `/memory/` 路径交给 next，其余（`/git/`、`/gh/`、`/mcp/`、

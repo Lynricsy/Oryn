@@ -248,7 +248,9 @@ type Service struct {
 	// linkUps 是各 orb 最近一条发布的 link 的代（linkGen）；无 link 巡检据此发现两轮之间连上又断开过（见 unlinked.go）。
 	// orb 删除时清掉。
 	linkUps map[string]uint64
-	timers  map[string]*time.Timer
+	// draining 是已退役、还在等在途出站请求结束的 link（见 retireLink；按需创建）：Kick 一并关闭它们。
+	draining map[*orbLink]struct{}
+	timers   map[string]*time.Timer
 	// timerSeq 是各 orb 已应用到 connect 计时器的最大事件 Seq（乱序到达的旧状态不再改动计时器）。
 	timerSeq  map[string]int64
 	wakeAfter map[string]bool
@@ -649,9 +651,11 @@ func tokenDeliverable(state string) bool {
 // rotateToken 在 orb 被拍快照之后轮换它的令牌（S1 纵深防御）：快照（项目快照或 fork 快照）里残留的令牌随即作废，
 // 从快照派生的机器即使从磁盘里恢复出旧令牌，也连不上源 orb 的 link。
 //
-// 机器在跑时复用 spawnIn（与认领 ready 池 orb 同一条路径，状态不变）：同一事务入队携带新令牌的 spawn，提交后关闭
-// 令牌代数旧于新代数的当前 link（orbLink.tokenGen；包括轮换进行中用旧令牌刚建立、已通过复核的 link；不误关 orbd
-// 用新令牌重拨的 link。提交之后才发布的旧令牌 link 复核时令牌已失效，自行关闭），再唤醒 provider。冻结、停机等状态只轮换：
+// 机器在跑时复用 spawnIn（与认领 ready 池 orb 同一条路径，状态不变）：同一事务入队携带新令牌的 spawn，提交后让
+// 令牌代数旧于新代数的当前 link 退役（orbLink.tokenGen；包括轮换进行中用旧令牌刚建立、已通过复核的 link；不误关 orbd
+// 用新令牌重拨的 link。提交之后才发布的旧令牌 link 复核时令牌已失效，自行关闭），再唤醒 provider。退役（retireLink）
+// 立即关掉 ctl、不再接受新流，只让轮换前已在途的出站请求跑完再关会话：fork 一个正在跑的线程时，源 orb 的模型请求
+// 不因换令牌而中断，旧代 link 也不能再做任何新的事。冻结、停机等状态只轮换：
 // 下次唤醒的 spawn 会再轮换并送达。freezing 期间轮换、冻结又失败回到 ready 的 orb，现有 link 不受影响，但 link 断开后
 // 要等下一次 spawn（如手动停机再唤醒）才能重连。协调 orb（link 不经令牌鉴权）与 runner（令牌归用户保管）不轮换。
 //
@@ -699,7 +703,7 @@ func (s *Service) rotateToken(ctx context.Context, orbID string) error {
 		cur := s.links[orbID]
 		s.mu.Unlock()
 		if cur != nil && cur.tokenGen < orb.TokenGen {
-			_ = cur.sess.Close()
+			s.retireLink(cur, "orb token rotated")
 		}
 		s.jobs.Signal(orb.ProviderID)
 	}

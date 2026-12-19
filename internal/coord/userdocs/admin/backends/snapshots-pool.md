@@ -72,7 +72,7 @@ pool:      { max_total: 2, max_age: "12h", active_window: "72h" }
 
 - 时机：setup 脚本跑完之后，resume 与受管服务启动之前。
 - 内容：只有 setup 的产物，没有会话、附件、浏览器 Profile、Agent 的改动，也没有服务运行时写下的东西。
-- Docker 驱动用 `docker commit`，期间容器暂停几秒；sysbox 类型要先停机再拍，见[带 Docker 的环境（Sysbox）](skill://oryn-docs/admin/backends/sysbox.md)。
+- Docker 驱动用 `docker commit --pause=false`，拍快照时不冻结容器（环境里正在进行的模型请求不受影响；拍快照那一刻正在写的文件在快照里可能不完整）；sysbox 类型要先停机再拍，见[带 Docker 的环境（Sysbox）](skill://oryn-docs/admin/backends/sysbox.md)。
 - 认领来的预热环境已经跑过服务，不发布快照。
 
 之后同一项目、同一 Provider、同一类型的新环境从快照启动。`orbd` 会 `git fetch` 基线：HEAD 没变就跳过 setup、只跑 resume；HEAD 变了就在快照的环境上把 setup 增量重跑一遍，但不发布快照。所以项目的 setup 脚本要能重复执行。

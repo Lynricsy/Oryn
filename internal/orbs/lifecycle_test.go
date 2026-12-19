@@ -163,6 +163,17 @@ func (o *fakeOrbd) disconnect() {
 	}
 }
 
+// retireConn 像新版 orbd 的重拨那样放下当前 link：关掉 ctl，会话留给在途的转发（由控制面在它们结束后关闭）。
+func (o *fakeOrbd) retireConn() {
+	o.mu.Lock()
+	ctl := o.ctl
+	o.sess, o.ctl = nil, nil
+	o.mu.Unlock()
+	if ctl != nil {
+		_ = ctl.Close()
+	}
+}
+
 func (o *fakeOrbd) methods() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -190,7 +201,9 @@ type fakeDriver struct {
 	mu        sync.Mutex
 	orbds     map[string]*fakeOrbd
 	noConnect bool
-	ops       []string
+	// drainRedial 让 spawn 送达令牌后的重拨像新版 orbd 一样只关 ctl、保留旧会话（见 fakeOrbd.retireConn）。
+	drainRedial bool
+	ops         []string
 	// features / fs / portal / onCall 用于此后新建的假 orbd。
 	features []string
 	fs       http.Handler
@@ -276,7 +289,7 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 	}
 	d.ops = append(d.ops, j.Op+":"+j.PauseMode)
 	o := d.orbds[j.OrbID]
-	noConnect := d.noConnect
+	noConnect, drainRedial := d.noConnect, d.drainRedial
 	features, fs, portal, desk, onCall, afterSpawn := d.features, d.fs, d.portal, d.desk, d.onCall, d.afterSpawn
 	reportConfigured := d.reportConfigured
 	onSetup, snapBytes, snapFail, snapGate, delSnapGate := d.onSetup, d.snapBytes, d.snapFail, d.snapGate, d.delSnapGate
@@ -324,7 +337,11 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 		if noConnect {
 			return result, nil
 		}
-		o.disconnect()
+		if drainRedial {
+			o.retireConn()
+		} else {
+			o.disconnect()
+		}
 		if err := o.connect(); err != nil || afterSpawn == nil {
 			return result, err
 		}

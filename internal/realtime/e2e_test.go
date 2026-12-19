@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -399,29 +401,167 @@ func TestBadTicket(t *testing.T) {
 	assert.Equal(t, 401, resp.StatusCode)
 }
 
-func TestForkCopy(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	th, err := e.svc.Create(ctx, threads.CreateParams{Prompt: "hi"})
+// currentSessionID 返回会话目录里最新（文件名按时间戳排序最后）的 omp 会话文件的会话 id 与它的条目 id。
+func currentSessionID(t *testing.T, dir string) (string, []string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	require.NoError(t, err)
-	e.waitState(th.ID, threads.StateIdle)
-	require.Eventually(t, func() bool { g, _ := e.svc.Get(ctx, th.ID); return g.LeafEntryID != nil }, 5*time.Second, 10*time.Millisecond)
+	if len(files) == 0 {
+		return "", nil
+	}
+	sort.Strings(files)
+	data, err := os.ReadFile(files[len(files)-1])
+	require.NoError(t, err)
+	var sid string
+	var entries []string
+	for _, line := range strings.Split(string(data), "\n") {
+		var e struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal([]byte(line), &e) != nil {
+			continue
+		}
+		switch e.Type {
+		case "session":
+			sid = e.ID
+		case "title":
+		default:
+			entries = append(entries, e.ID)
+		}
+	}
+	return sid, entries
+}
 
-	child, err := e.svc.Fork(ctx, th.ID, nil, "copy")
-	require.NoError(t, err)
-	require.NotNil(t, child.ParentThreadID)
-	assert.Equal(t, th.ID, *child.ParentThreadID)
-	require.Eventually(t, func() bool {
-		g, _ := e.svc.Get(ctx, child.ID)
-		return g.OrbID != nil && *g.OrbID != *th.OrbID && g.State == threads.StateIdle
-	}, 20*time.Second, 20*time.Millisecond)
-	assert.Equal(t, []string{*th.OrbID}, e.orbs.Snapshots())
-	// 副本会话目录里的源条目被复制到新线程
-	require.Eventually(t, func() bool {
-		page, _ := e.svc.Entries(ctx, child.ID, 0, 500)
-		return len(entryRoles(t, page.Entries)) >= 4
-	}, 10*time.Second, 20*time.Millisecond)
-	assert.Contains(t, e.orbs.Calls(), "fs.copyTree")
+// fork copy（整条会话与给定 entryId 两种）：副本 orb 上的线程换上新的 omp 会话 id，历史条目照搬；源线程的会话不变。
+// 共用会话 id 时上游网关按会话粘性调度会把两条线程的请求排进同一个槽位串行执行。
+func TestForkCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry bool
+	}{{"whole", false}, {"entry", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			th, err := e.svc.Create(ctx, threads.CreateParams{Prompt: "hi"})
+			require.NoError(t, err)
+			e.waitState(th.ID, threads.StateIdle)
+			var leaf *string
+			require.Eventually(t, func() bool {
+				g, _ := e.svc.Get(ctx, th.ID)
+				leaf = g.LeafEntryID
+				return leaf != nil
+			}, 5*time.Second, 10*time.Millisecond)
+			srcDir := filepath.Join(e.orbs.Home(*th.OrbID), ".oryn", "threads", th.ID)
+			srcSID, srcEntries := currentSessionID(t, srcDir)
+			require.NotEmpty(t, srcSID)
+
+			var at *string
+			if tc.entry {
+				at = leaf
+			}
+			child, err := e.svc.Fork(ctx, th.ID, at, "copy")
+			require.NoError(t, err)
+			require.NotNil(t, child.ParentThreadID)
+			assert.Equal(t, th.ID, *child.ParentThreadID)
+			var childOrb string
+			require.Eventually(t, func() bool {
+				g, _ := e.svc.Get(ctx, child.ID)
+				if g.OrbID == nil || *g.OrbID == *th.OrbID || g.State != threads.StateIdle {
+					return false
+				}
+				childOrb = *g.OrbID
+				return true
+			}, 20*time.Second, 20*time.Millisecond)
+			assert.Equal(t, []string{*th.OrbID}, e.orbs.Snapshots())
+			assert.Contains(t, e.orbs.Calls(), "fs.copyTree")
+
+			childDir := filepath.Join(e.orbs.Home(childOrb), ".oryn", "threads", child.ID)
+			var childSID string
+			var childEntries []string
+			require.Eventually(t, func() bool {
+				childSID, childEntries = currentSessionID(t, childDir)
+				return childSID != "" && childSID != srcSID
+			}, 10*time.Second, 20*time.Millisecond, "副本换上新的会话 id")
+			if tc.entry {
+				// 到 entryId 为止的分支（分支外的条目不拷）
+				assert.Contains(t, childEntries, *leaf, "历史条目照搬到 fork 点")
+			} else {
+				// 新会话之后 agent 可能再追加自己的记录（模型来源等），所以只比前缀
+				require.GreaterOrEqual(t, len(childEntries), len(srcEntries))
+				assert.Equal(t, srcEntries, childEntries[:len(srcEntries)], "历史条目照搬")
+			}
+			sid, _ := currentSessionID(t, srcDir)
+			assert.Equal(t, srcSID, sid, "源线程的会话不变")
+			// 副本会话目录里的源条目被复制到新线程
+			require.Eventually(t, func() bool {
+				page, _ := e.svc.Entries(ctx, child.ID, 0, 500)
+				return len(entryRoles(t, page.Entries)) >= 4
+			}, 10*time.Second, 20*time.Millisecond)
+		})
+	}
+}
+
+// fork copy 期间排队的消息排在 fork 之后：fork 成功时下发到新会话；fork 失败（session_busy）或被取消（success +
+// cancelled:true）时副本还开着源会话（同一个会话 id），消息不下发，线程进入 error（fork_failed）。
+func TestForkCopyForkGatesQueuedMessages(t *testing.T) {
+	for _, mode := range []string{"ok", "busy", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, "FAKEOMP_FORK_RESULT="+mode)
+			ctx := context.Background()
+			th, err := e.svc.Create(ctx, threads.CreateParams{Prompt: "hi"})
+			require.NoError(t, err)
+			e.waitState(th.ID, threads.StateIdle)
+			require.Eventually(t, func() bool { g, _ := e.svc.Get(ctx, th.ID); return g.LeafEntryID != nil }, 5*time.Second, 10*time.Millisecond)
+			srcSID, _ := currentSessionID(t, filepath.Join(e.orbs.Home(*th.OrbID), ".oryn", "threads", th.ID))
+
+			// 副本 orb 先不就绪：消息在 agent 启动前排队，就绪后应排在 fork 之后
+			e.orbs.Hold(true)
+			child, err := e.svc.Fork(ctx, th.ID, nil, "copy")
+			require.NoError(t, err)
+			var childOrb string
+			require.Eventually(t, func() bool {
+				g, _ := e.svc.Get(ctx, child.ID)
+				if g.OrbID == nil {
+					return false
+				}
+				childOrb = *g.OrbID
+				return true
+			}, 10*time.Second, 10*time.Millisecond, "副本 orb 已绑定")
+			require.NoError(t, e.svc.Command(ctx, child.ID, json.RawMessage(`{"type":"prompt","message":"after fork"}`), func(json.RawMessage) {}))
+			e.orbs.Hold(false)
+			e.orbs.Release(childOrb)
+			childDir := filepath.Join(e.orbs.Home(childOrb), ".oryn", "threads", child.ID)
+			// sentIn 返回含排队消息的会话文件的会话 id（没有时为空）
+			sentIn := func() string {
+				files, _ := filepath.Glob(filepath.Join(childDir, "*.jsonl"))
+				for _, f := range files {
+					if b, _ := os.ReadFile(f); strings.Contains(string(b), "after fork") {
+						for _, line := range strings.Split(string(b), "\n") {
+							var h struct{ Type, ID string }
+							if json.Unmarshal([]byte(line), &h) == nil && h.Type == "session" {
+								return h.ID
+							}
+						}
+					}
+				}
+				return ""
+			}
+			if mode == "ok" {
+				var in string
+				require.Eventually(t, func() bool { in = sentIn(); return in != "" }, 20*time.Second, 20*time.Millisecond)
+				assert.NotEqual(t, srcSID, in, "排队的消息下发到 fork 出的新会话")
+				return
+			}
+			require.Eventually(t, func() bool {
+				g, _ := e.svc.Get(ctx, child.ID)
+				return g.State == threads.StateError && g.Error != nil && g.Error.Cause != nil && *g.Error.Cause == apigen.ForkFailed
+			}, 20*time.Second, 20*time.Millisecond, "fork 没完成：线程进入 error（fork_failed）")
+			assert.Never(t, func() bool { return sentIn() != "" }, 500*time.Millisecond, 20*time.Millisecond, "排队的消息没有下发到源会话上")
+			sid, _ := currentSessionID(t, childDir)
+			assert.Equal(t, srcSID, sid, "fork 没成功，副本仍是复制来的源会话")
+		})
+	}
 }
 
 func TestForkShareRequiresAgentSupport(t *testing.T) {

@@ -20,7 +20,7 @@ func openEgress(t *testing.T, s *Service, orbID string) net.Conn {
 	cli, srv := net.Pipe()
 	t.Cleanup(func() { _ = cli.Close() })
 	_ = cli.SetDeadline(time.Now().Add(10 * time.Second))
-	go s.serveEgress(orbID, srv, true)
+	go s.serveEgress(orbID, srv, true, nil)
 	return cli
 }
 

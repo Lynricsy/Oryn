@@ -27,9 +27,14 @@ const (
 	forkStageCreateOrb = "create_orb"
 	// forkStageCopy：orb 已绑定，agent 首次启动前须 fs.copyTree 源线程会话目录（之后若 ForkAt 非空进入 fork）。
 	forkStageCopy = "copy"
-	// forkStageFork：会话目录已就位，agent 就绪后须发 fork{entryId: ForkAt}。
+	// forkStageFork：会话目录已就位，agent 就绪后须发 fork{entryId: ForkAt}（ForkAt 为 forkAtWhole 时发不带 entryId 的 fork）。
 	forkStageFork = "fork"
 )
+
+// forkAtWhole 是 ForkAt / forkEntry 的特殊值：整条会话 fork（env=copy 且没给 entryId）。复制来的会话目录里是源线程
+// 原样的会话文件（同一个 omp 会话 id）；agent 就绪后发不带 entryId 的 fork，omp 把全部条目复制进一个新会话文件、换上
+// 新的会话 id，历史不变。不这样做两条线程共用同一个会话 id，上游网关按会话粘性调度会把两边的请求排进同一个槽位串行执行。
+const forkAtWhole = "*"
 
 // forkOp 是持久化的 fork 续作（threads.fork_op）。
 type forkOp struct {
@@ -37,7 +42,7 @@ type forkOp struct {
 	// Src 是源线程；SrcOrb 是源 orb（快照来源）。
 	Src    string `json:"src"`
 	SrcOrb string `json:"srcOrb,omitempty"`
-	// ForkAt 非空时 agent 就绪后发 fork{entryId}。
+	// ForkAt 非空时 agent 就绪后发 fork{entryId}；forkAtWhole 表示整条会话 fork（不带 entryId）。
 	ForkAt     string `json:"forkAt,omitempty"`
 	SnapshotID string `json:"snapshotId,omitempty"`
 	Type       string `json:"type,omitempty"`

@@ -48,6 +48,9 @@ type options struct {
 	modelUsage bool
 	// forkFrom（FAKEOMP_FORK=1）：实现 fork_from（copyBranchToNewSession 同形）；默认关，fork_from 走 Unknown command。
 	forkFrom bool
+	// forkResult（FAKEOMP_FORK_RESULT）：RPC fork 的结果。空 = 照常 fork；busy = 以 session_busy 失败；cancelled = 成功应答但
+	// cancelled:true。后两种都不切换会话（同 omp）。
+	forkResult string
 	// threadID 是本 agent 所在的线程（环境变量 ORYN_THREAD_ID）：提示词里 `as <线程 id> …` 的剧本行只在它相等时执行（M46）。
 	threadID string
 }
@@ -64,6 +67,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	o.legacyCore = getenv("FAKEOMP_LEGACY_CORE") == "1"
 	o.modelUsage = getenv("FAKEOMP_MODEL_USAGE") == "1"
 	o.forkFrom = getenv("FAKEOMP_FORK") == "1"
+	o.forkResult = getenv("FAKEOMP_FORK_RESULT")
 	o.threadID = getenv("ORYN_THREAD_ID")
 	delay := 20 * time.Millisecond
 	if v := getenv("FAKEOMP_DELAY_MS"); v != "" {
@@ -694,6 +698,46 @@ func (s *server) handle(line []byte) {
 			return
 		}
 		s.ok(id, env.Type, map[string]any{"tree": tree, "leafId": leaf})
+
+	case "fork":
+		// 同 omp RPC fork：给了 entryId 时把到它为止的分支、否则把全部条目拷进同目录的新会话文件（新会话 id），
+		// 并切换到新会话；源会话文件不变。
+		var c struct {
+			EntryID string `json:"entryId"`
+		}
+		_ = json.Unmarshal(line, &c)
+		switch s.opts.forkResult {
+		case "busy":
+			s.fail(id, env.Type, "Cannot fork the session while it is busy")
+			return
+		case "cancelled":
+			s.ok(id, env.Type, map[string]any{"cancelled": true})
+			return
+		}
+		if err := s.ensureSession(); err != nil {
+			s.fail(id, env.Type, err.Error())
+			return
+		}
+		s.mu.Lock()
+		var path string
+		var err error
+		if c.EntryID != "" {
+			path, _, err = s.sess.copyBranch(s.opts.cwd, c.EntryID, time.Now())
+		} else {
+			path, err = s.sess.copyAll(s.opts.cwd, time.Now())
+		}
+		if err == nil {
+			var ns *sessionFile
+			if ns, err = loadSession(path); err == nil {
+				s.sess = ns
+			}
+		}
+		s.mu.Unlock()
+		if err != nil {
+			s.fail(id, env.Type, err.Error())
+			return
+		}
+		s.ok(id, env.Type, map[string]any{"cancelled": false})
 
 	case "fork_from":
 		// FAKEOMP_FORK=1 时把到 entryId 为止的分支逐字拷进同目录的新会话文件（omp copyBranchToNewSession）；当前会话不变。

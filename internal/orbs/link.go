@@ -47,6 +47,11 @@ type orbLink struct {
 	tokenGen int64
 	// remoteIP 是 link 的来源 IP（经本机反代时是 clientip 采信的客户端地址）；协调 orb 的 socketpair 等不是 IP 的为零值。
 	remoteIP netip.Addr
+	// drain 记录 orbd 发起的流，退役（retireLink）时让在途的出站请求跑完。
+	drain *linkDrain
+	// streamCtx 是注册流处理器的 ctx，退役或会话结束时取消。
+	streamCtx     context.Context
+	cancelStreams context.CancelFunc
 }
 
 func (l *orbLink) helloSeen() bool {
@@ -119,12 +124,20 @@ func (s *Service) HelloFeatures(orbID string) (features []string, ok bool) {
 	return l.hello.Features, true
 }
 
-// Kick 关闭 orb 的活动 link（越权或 orb 删除时）。
+// Kick 立即关闭 orb 的活动 link 与正在退役、等在途请求结束的 link（越权、orb 删除或令牌轮换时）。
 func (s *Service) Kick(orbID, reason string) {
 	s.mu.Lock()
-	l := s.links[orbID]
+	ls := make([]*orbLink, 0, 1)
+	if l := s.links[orbID]; l != nil {
+		ls = append(ls, l)
+	}
+	for l := range s.draining {
+		if l.orbID == orbID {
+			ls = append(ls, l)
+		}
+	}
 	s.mu.Unlock()
-	if l != nil {
+	for _, l := range ls {
 		slog.Warn("关闭 orb link", "orb", orbID, "reason", reason)
 		_ = l.sess.Close()
 	}
@@ -271,7 +284,10 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	// ctl 端点先完整构造、link 先发布并通过复核，之后才处理其消息：任何人从 links 里拿到的都是 ctl 已就绪的 link，
 	// hello 等回调也不会在发布与复核之前运行。
 	published := make(chan struct{})
-	l := &orbLink{orbID: orb.ID, sess: sess, helloCh: make(chan struct{}), prepared: make(chan struct{}), runner: IsRunner(orb), sandbox: IsSandbox(orb), tokenGen: orb.TokenGen}
+	l := &orbLink{orbID: orb.ID, sess: sess, helloCh: make(chan struct{}), prepared: make(chan struct{}), runner: IsRunner(orb), sandbox: IsSandbox(orb), tokenGen: orb.TokenGen,
+		drain: newLinkDrain()}
+	l.streamCtx, l.cancelStreams = context.WithCancel(context.Background())
+	defer l.cancelStreams()
 	if ap, err := netip.ParseAddrPort(remote); err == nil {
 		l.remoteIP = ap.Addr().Unmap()
 	}
@@ -345,7 +361,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	close(published)
 	if old != nil {
 		slog.Info("orb link 被新连接替换", "orb", orb.ID)
-		_ = old.sess.Close()
+		s.retireLink(old, "replaced")
 	}
 	if l.rejected {
 		// 先从 links 撤下再关会话：对端一看到会话关闭，控制面就已不再把这条被拒的 link 当作在线（Ctl / Connected）。
@@ -355,14 +371,14 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	}
 	slog.Info("orb link 已连接", "orb", orb.ID, "remote", remote)
 
-	ctx, cancelStreams := context.WithCancel(context.Background())
-	defer cancelStreams()
+	// orbd 关闭 ctl（重拨）时只让 link 退役：它可能还留着这条会话等在途的出站请求跑完
 	go func() {
 		<-l.ctl.Done()
-		_ = sess.Close()
+		s.retireLink(l, "ctl closed")
 	}()
 	for {
-		st, err := sess.AcceptStream(ctx)
+		// 退役期间照常接收（新流随即被关闭）：不接收的流在 yamux 里超时会关掉整个会话
+		st, err := sess.AcceptStream(context.Background())
 		if err != nil {
 			var he *link.HeaderError
 			if errors.As(err, &he) && !sess.IsClosed() {
@@ -380,7 +396,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 		switch st.Header.T {
 		case link.StreamEgress:
 			// runner 只有记忆专用通道（M16）：控制面的模型与 git 密钥不去 runner，其余出站路径一律 403
-			s.serveEgress(orb.ID, st, l.runner)
+			s.serveEgress(orb.ID, st, l.runner, l.drain)
 		case link.StreamCtl:
 			slog.Warn("重复的 ctl 流，关闭 link", "orb", orb.ID)
 			_ = st.Close()
@@ -394,9 +410,16 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 				_ = st.Close()
 				continue
 			}
+			if !l.drain.addOther(st) {
+				_ = st.Close()
+				continue
+			}
 			go func() {
-				defer st.Close()
-				fn(ctx, orb.ID, st.Header, st)
+				fn(l.streamCtx, orb.ID, st.Header, st)
+				_ = st.Close()
+				if l.drain.doneOther(st) {
+					discardAfterRetire(st)
+				}
 			}()
 		}
 	}

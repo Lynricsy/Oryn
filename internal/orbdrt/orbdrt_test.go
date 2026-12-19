@@ -1,10 +1,12 @@
 package orbdrt
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -389,6 +391,56 @@ func TestEgress(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "egress POST /llm/anthropic/v1/messages oryn-ph-1", string(body))
+}
+
+// 重拨（SIGHUP 送达轮换后的令牌）不打断在途的出站请求：新 link 建起来之后，旧会话保留到这条转发结束，应答完整送达。
+func TestRedialKeepsInFlightEgress(t *testing.T) {
+	cp := newFakeCP(t)
+	got, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	cp.egressH.Store(http.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "first,")
+		w.(http.Flusher).Flush()
+		close(got)
+		<-release
+		_, _ = io.WriteString(w, "last")
+	})))
+	rt := startRuntime(t, cp, nil)
+	cp.ctlNow(t)
+	first, _ := cp.waitNotif(t, 0, "hello", nil)
+	cp.mu.Lock()
+	oldSess := cp.sess
+	cp.mu.Unlock()
+
+	nc, err := net.Dial("tcp", rt.EgressAddr())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = nc.Close() })
+	_, err = io.WriteString(nc, "POST /llm/anthropic/v1/messages HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(nc), nil)
+	require.NoError(t, err)
+	select {
+	case <-got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("控制面没有收到请求")
+	}
+
+	rt.Redial()
+	cp.waitNotif(t, first+1, "hello", nil)
+	assert.False(t, oldSess.IsClosed(), "在途转发没结束，旧会话保留")
+
+	close(release)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err, "在途的应答不被重拨打断")
+	assert.Equal(t, "first,last", string(body))
+	_ = nc.Close()
+	require.Eventually(t, oldSess.IsClosed, 10*time.Second, 20*time.Millisecond, "转发结束后关闭旧会话")
 }
 
 func TestTruncateResets(t *testing.T) {
