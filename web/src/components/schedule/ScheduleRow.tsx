@@ -184,6 +184,18 @@ export function ScheduleRow({
 								label: t("automation.runs"),
 								onSelect: onEdit,
 							},
+							// M55：助手自行设定的提醒只在菜单里说明，不在行上加徽标
+							...(s.selfInitiated
+								? [
+										{
+											key: "selfInitiated",
+											icon: "robot" as const,
+											label: t("automation.selfInitiated"),
+											title: t("automation.selfInitiatedHint"),
+											disabled: true,
+										},
+									]
+								: []),
 							{
 								key: "delete",
 								icon: "trash",

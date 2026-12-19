@@ -164,6 +164,45 @@ describe("bubbleRows", () => {
 		expect(kinds(rows)).toEqual(["time", "message"]);
 	});
 
+	it("tell_owner 气泡带结果里的投递信息（M55）：主动与原因、触发来源、盯守、依据；约定消息 proactive 为假；结果未到时没有", () => {
+		const items = [
+			user(1, T0, "补货了告诉我"),
+			reply(2, T0, "", [say("还没补货。"), say("好的。"), say("在路上。")]),
+		];
+		const rows = sayRows(
+			bubbleRows(
+				items,
+				SPEECH,
+				toolsOf({
+					"c2-0": result({
+						delivery: {
+							class: "proactive",
+							pushed: false,
+							reason: "quota",
+							trigger: { kind: "schedule", name: "补货" },
+						},
+						watch: { scheduleId: "sch_1", name: "盯库存", endsAt: T0 },
+						basis: [{ kind: "item", ref: "12" }],
+					}),
+					"c2-1": result({ delivery: { class: "agreed", pushed: true } }),
+				}),
+			),
+		);
+		expect(rows.map((r) => r.say)).toEqual([
+			{
+				proactive: true,
+				urgent: false,
+				pushed: false,
+				reason: "quota",
+				trigger: { kind: "schedule", name: "补货" },
+				watch: { scheduleId: "sch_1", name: "盯库存", endsAt: T0 },
+				basis: [{ kind: "item", ref: "12" }],
+			},
+			{ proactive: false, urgent: false, pushed: true, basis: [] },
+			undefined,
+		]);
+	});
+
 	it("视图在 tell_owner 之前就排在前面；在途消息最后一块是未结束的视图时它在流式", () => {
 		const items = [
 			user(1, T0, "今天有什么安排"),

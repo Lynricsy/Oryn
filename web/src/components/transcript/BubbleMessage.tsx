@@ -2,15 +2,21 @@
  * 主线的消息气泡（`bubble-rows.ts` 的行）：Bot 文字气泡与单媒体消息、卡片消息、时间分隔、出错行与「正在输入」。
  * 气泡流里不放头像；悬停一条 Bot 消息显出时刻与「⋯」菜单（触屏长按出同样的菜单）。
  */
+
+import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { type NavigateFunction, useNavigate } from "react-router";
 import { createAssistantConversation } from "../../api/space-queries";
 import { dayStart } from "../../lib/attention";
 import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
-import { formatClock, formatDateTime } from "../../lib/format";
+import {
+	formatClock,
+	formatDateTime,
+	formatShortDateTime,
+} from "../../lib/format";
 import { normalizeQuote } from "../../lib/quote";
 import { patchComposerDraft } from "../../state/composer-drafts";
 import { useIndex } from "../../state/stores";
@@ -21,6 +27,7 @@ import { describeError, Menu, type MenuItem } from "../ui/primitives";
 import type { BubbleCard, BubbleFailed, BubbleSay } from "./bubble-rows";
 import { useTranscriptContext } from "./context";
 import { AssistantText, ToolCard, TypingDots } from "./MessageView";
+import type { SayMeta } from "./mainline";
 import { MD_SIZE } from "./NoticeLine";
 import { revealInProcess } from "./process-view";
 
@@ -82,6 +89,14 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 					}),
 			},
 		);
+	const source = sourceItems(row.say, t, navigate);
+	if (source.length > 0)
+		items.push({
+			key: "source",
+			icon: "info",
+			label: t("mainline.say.menu"),
+			children: source,
+		});
 	if (row.at !== undefined)
 		items.push({
 			key: "time",
@@ -90,6 +105,102 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 			disabled: true,
 		});
 	return items;
+}
+
+/**
+ * 「消息来源」子菜单（M55）：主动消息与是否推送、触发来源、核验过的盯守与依据。不在气泡上直接显示，只在菜单里；
+ * 能跳转的（定时、会话、事项、网址）点了就去，其余是置灰的说明。没有可说的（普通的约定消息）时为空。
+ */
+function sourceItems(
+	say: SayMeta | undefined,
+	t: TFunction,
+	navigate: NavigateFunction,
+): MenuItem[] {
+	if (!say) return [];
+	const out: MenuItem[] = [];
+	const scheduleLink = (id: string) => () =>
+		navigate(`/settings/automations?schedule=${encodeURIComponent(id)}`);
+	if (say.proactive) {
+		const cls = say.urgent
+			? `${t("mainline.say.urgent")} ${t("mainline.say.proactive")}`
+			: t("mainline.say.proactive");
+		const push = say.pushed
+			? t("mainline.say.pushed")
+			: say.reason === "quota"
+				? t("mainline.say.quota")
+				: "";
+		out.push({
+			key: "class",
+			label: push ? `${cls} · ${push}` : cls,
+			disabled: true,
+		});
+	}
+	if (say.trigger?.kind === "schedule")
+		out.push({
+			key: "trigger",
+			icon: "clock",
+			label: t("mainline.say.fromSchedule", { name: say.trigger.name ?? "" }),
+			disabled: true,
+		});
+	else if (say.trigger?.kind === "research")
+		out.push({
+			key: "trigger",
+			icon: "sparkle",
+			label: t("mainline.say.fromResearch"),
+			disabled: true,
+		});
+	if (say.watch) {
+		const watch = t("mainline.say.watch", { name: say.watch.name });
+		out.push({
+			key: "watch",
+			icon: "eye",
+			label:
+				say.watch.endsAt !== undefined
+					? `${watch} ${t("mainline.say.until", { when: formatShortDateTime(say.watch.endsAt) })}`
+					: watch,
+			onSelect: scheduleLink(say.watch.scheduleId),
+		});
+	}
+	for (const b of say.basis) {
+		const key = `basis:${b.kind}:${b.ref}`;
+		switch (b.kind) {
+			case "thread":
+				out.push({
+					key,
+					icon: "link",
+					label: b.ref,
+					onSelect: () => navigate(`/t/${encodeURIComponent(b.ref)}`),
+				});
+				break;
+			case "item":
+				out.push({
+					key,
+					icon: "link",
+					label: `#${b.ref}`,
+					onSelect: () => navigate(`/items/${encodeURIComponent(b.ref)}`),
+				});
+				break;
+			case "schedule":
+				out.push({
+					key,
+					icon: "link",
+					label: b.ref,
+					onSelect: scheduleLink(b.ref),
+				});
+				break;
+			case "url":
+				out.push({
+					key,
+					icon: "link",
+					label: b.ref,
+					onSelect: () => void window.open(b.ref, "_blank", "noreferrer"),
+				});
+				break;
+			default:
+				out.push({ key, label: b.ref, disabled: true });
+		}
+	}
+	return out;
 }
 
 /** Bot 的一条消息：文字气泡，或只有一个媒体 / 文件引用时不套气泡、放大显示。 */

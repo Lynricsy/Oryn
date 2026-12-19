@@ -5611,6 +5611,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/proactive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 主动消息设置（M55：每日推送上限、对话跟进上限与主动偏好）及过去 24 小时用量 */
+        get: operations["getProactiveSettings"];
+        /** 改写主动消息设置（整体替换；越界或偏好超过 1500 字 → 400 `invalid_request`） */
+        put: operations["putProactiveSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/proactive/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 主动偏好被覆盖前的最近 10 版（新的在前） */
+        get: operations["listProactivePrefsVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/skills": {
         parameters: {
             query?: never;
@@ -8398,6 +8433,23 @@ export interface paths {
         };
         /** 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天） */
         get: operations["listAutomationActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 系统后台作业总览（M55：后台研究、巡视、每日回顾、主人记忆；只读） */
+        get: operations["listSystemJobs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14199,6 +14251,42 @@ export interface components {
         ResearchRunList: {
             runs: components["schemas"]["ResearchRun"][];
         };
+        /** @description 主动消息设置（M55，全局一份） */
+        ProactiveSettings: {
+            /** @description 普通主动消息每 24 小时最多推送几次 */
+            normalDaily: number;
+            /** @description 紧急主动消息每 24 小时最多推送几次 */
+            urgentDaily: number;
+            /** @description 对话跟进每 24 小时最多几条；0 = 关闭 */
+            followupDaily: number;
+            /** @description 主动偏好文字 */
+            preferences: string;
+        };
+        /** @description 过去 24 小时的用量 */
+        ProactiveUsage: {
+            normal: number;
+            urgent: number;
+            followups: number;
+        };
+        ProactiveSettingsEnvelope: {
+            settings: components["schemas"]["ProactiveSettings"];
+            usage: components["schemas"]["ProactiveUsage"];
+            preferencesUpdatedAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 主动偏好被覆盖前的一版 */
+        ProactivePrefsVersion: {
+            /** Format: int64 */
+            id: number;
+            text: string;
+            savedAt: components["schemas"]["TimestampMs"];
+            /** @enum {string} */
+            by: "owner" | "bot";
+            botId?: string;
+            threadId?: string;
+        };
+        ProactivePrefsVersionList: {
+            items: components["schemas"]["ProactivePrefsVersion"][];
+        };
         /** @description 主线备忘（M19，助手每段开头带上） */
         AssistantNotes: {
             /** @description 上限 1500 字（按 Unicode 字符计） */
@@ -17141,6 +17229,8 @@ export interface components {
             /** @description 连续失败次数 */
             failures: number;
             createdBy: components["schemas"]["ScheduleCreatedBy"];
+            /** @description 助手自己决定设的提醒（主人没有要求）；为假时省略 */
+            selfInitiated?: boolean;
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             lastRun?: components["schemas"]["ScheduleRun"];
@@ -17273,6 +17363,27 @@ export interface components {
             ok: boolean;
             /** @description 失败时的错误码 */
             error?: string;
+        };
+        /** @description 一项系统后台作业（M55） */
+        SystemJob: {
+            /** @description 稳定标识，如 research.web、patrol:<botId> */
+            id: string;
+            /** @enum {string} */
+            kind: "research_web" | "research_mine" | "research_internal" | "research_mcp" | "patrol" | "recap" | "memory_retain" | "memory_curate";
+            /** @description 巡视与每日回顾所属的 Bot */
+            botId?: string;
+            enabled: boolean;
+            /** @description 固定节拍的秒数；没有固定节拍时省略 */
+            everySeconds?: number;
+            lastRunAt?: components["schemas"]["TimestampMs"];
+            /** @enum {string} */
+            lastStatus?: "ok" | "failed" | "running";
+            /** @description 上次运行的结果或错误（至多 200 字） */
+            lastDetail?: string;
+            nextRunAt?: components["schemas"]["TimestampMs"];
+        };
+        SystemJobList: {
+            jobs: components["schemas"]["SystemJob"][];
         };
         AutomationActionList: {
             actions: components["schemas"]["AutomationAction"][];
@@ -29551,6 +29662,73 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getProactiveSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 设置与用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProactiveSettingsEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putProactiveSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProactiveSettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置与用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProactiveSettingsEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProactivePrefsVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProactivePrefsVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listBotSkills: {
         parameters: {
             query?: never;
@@ -33695,6 +33873,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutomationActionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSystemJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 后台作业 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemJobList"];
                 };
             };
             default: components["responses"]["Error"];

@@ -30,6 +30,8 @@ const (
 	inboxScan = 200
 	// inboxTagPrefix 是受限投递的标签前缀。
 	inboxTagPrefix = "inr_"
+	// proactiveTagPrefix 是不受限的主动收件投递的标签前缀（M55：投递关口据此认出主动回合）。
+	proactiveTagPrefix = "inp_"
 )
 
 // researchHeader 是研究发现的自动消息头行（Web 的 parseOrynHeader 认它）。
@@ -60,6 +62,11 @@ type restrictedSend struct {
 	since  time.Time
 	// recapRun 非空表示这笔投递是一次每日回顾（M54）：这一回合放行 post_recap、不放行 tell_owner。
 	recapRun string
+	// M55：proactive 为真表示这组收件是主人没要求的（这一回合说的话算主动）；kind 是收件种类（research 等）；sources 是
+	// 各行的来源 id（研究运行 id 等），写进 tell_owner 结果的触发来源。
+	proactive bool
+	kind      string
+	sources   []string
 }
 
 // mainRestricted 报告主线 threadID 下一次启动是否取受限的 Profile。
@@ -122,13 +129,16 @@ func (s *Service) PostFinding(ctx context.Context, f research.Finding) {
 		slog.Warn("coord: 编码研究发现失败", "run", f.RunID, "err", err)
 		return
 	}
-	var restricted int64
+	var restricted, proactive int64
 	if f.Restricted {
 		restricted = 1
 	}
+	if f.Proactive {
+		proactive = 1
+	}
 	p := db.InsertAssistantInboxParams{
 		ID: ids.New("inb"), Kind: "research", SourceID: f.RunID, SourceName: f.Title, ThreadID: f.ThreadID,
-		Outcome: "finding", Body: string(body), CreatedAt: s.nowMs(), Restricted: restricted,
+		Outcome: "finding", Body: string(body), CreatedAt: s.nowMs(), Restricted: restricted, Proactive: proactive,
 	}
 	if err := s.st.Q.InsertAssistantInbox(ctx, p); err != nil {
 		slog.Warn("coord: 写入研究发现失败", "run", f.RunID, "err", err)
@@ -137,9 +147,11 @@ func (s *Service) PostFinding(ctx context.Context, f research.Finding) {
 	s.armInbox(bots.PrimaryID)
 }
 
-// inboxGroup 是待投收件里一段连续的同类行（受限与否、渲染格式 kind 都相同）。
+// inboxGroup 是待投收件里一段连续的同类行（受限与否、主动与否、渲染格式 kind 都相同）。
 type inboxGroup struct {
 	restricted bool
+	// proactive 为真表示这组是主人没要求的（M55）。
+	proactive bool
 	// kind 是渲染格式：research（研究发现）、inboxSuggestion（主人开始的建议，每条单独一组）、空 = 运行结果。
 	kind string
 	rows []db.AssistantInbox
@@ -154,18 +166,18 @@ func inboxFormat(r db.AssistantInbox) string {
 	return ""
 }
 
-// groupInbox 把待投收件按 (restricted, 渲染格式) 切成连续的组，每组至多 inboxBatch 条；建议每条单独一组（各自一条自动消息，
+// groupInbox 把待投收件按 (restricted, proactive, 渲染格式) 切成连续的组，每组至多 inboxBatch 条；建议每条单独一组（各自一条自动消息，
 // 首行带它自己的标题）。
 func groupInbox(rows []db.AssistantInbox) []inboxGroup {
 	var out []inboxGroup
 	for _, r := range rows {
-		restricted, kind := r.Restricted == 1, inboxFormat(r)
-		if n := len(out); n > 0 && kind != inboxSuggestion && kind != inboxRecap && out[n-1].restricted == restricted && out[n-1].kind == kind &&
-			len(out[n-1].rows) < inboxBatch {
+		restricted, proactive, kind := r.Restricted == 1, r.Proactive == 1, inboxFormat(r)
+		if n := len(out); n > 0 && kind != inboxSuggestion && kind != inboxRecap && out[n-1].restricted == restricted &&
+			out[n-1].proactive == proactive && out[n-1].kind == kind && len(out[n-1].rows) < inboxBatch {
 			out[n-1].rows = append(out[n-1].rows, r)
 			continue
 		}
-		out = append(out, inboxGroup{restricted: restricted, kind: kind, rows: []db.AssistantInbox{r}})
+		out = append(out, inboxGroup{restricted: restricted, proactive: proactive, kind: kind, rows: []db.AssistantInbox{r}})
 	}
 	return out
 }
@@ -214,7 +226,7 @@ func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string
 	if bm.restrict.inflight == nil {
 		bm.restrict.inflight = map[string]*restrictedSend{}
 	}
-	send := &restrictedSend{rows: rowIDs, since: s.cfg.Now()}
+	send := &restrictedSend{rows: rowIDs, since: s.cfg.Now(), proactive: rows[0].Proactive == 1, kind: rows[0].Kind, sources: inboxSources(rows)}
 	if len(rows) == 1 && rows[0].Kind == inboxRecap && rows[0].Outcome == recapOutcome {
 		send.recapRun = rows[0].SourceID
 	}
@@ -245,6 +257,15 @@ func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string
 	}
 	s.mu.Unlock()
 	return true
+}
+
+// inboxSources 返回一组收件各行的来源 id。
+func inboxSources(rows []db.AssistantInbox) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.SourceID
+	}
+	return out
 }
 
 // dropRestricted 删掉一个占位（不改 want）。

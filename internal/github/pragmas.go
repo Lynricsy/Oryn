@@ -55,7 +55,7 @@ var thinkingAliases = map[string]string{
 	"hi": "high", "high": "high",
 	"xhi": "xhigh", "xhigh": "xhigh",
 	"max": "max",
-	"pe": "persistent", "pers": "persistent", "persistent": "persistent",
+	"pe":  "persistent", "pers": "persistent", "persistent": "persistent",
 }
 
 // resolveThinking 规范思考级别别名；不认识的返回 false。

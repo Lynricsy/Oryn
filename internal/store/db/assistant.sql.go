@@ -59,7 +59,7 @@ func (q *Queries) DeleteDeliveredAssistantInbox(ctx context.Context, before *int
 }
 
 const deleteStaleAssistantInbox = `-- name: DeleteStaleAssistantInbox :many
-DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < ?1 RETURNING id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id
+DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < ?1 RETURNING id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive
 `
 
 func (q *Queries) DeleteStaleAssistantInbox(ctx context.Context, before int64) ([]AssistantInbox, error) {
@@ -84,6 +84,7 @@ func (q *Queries) DeleteStaleAssistantInbox(ctx context.Context, before int64) (
 			&i.DeliveredAt,
 			&i.Restricted,
 			&i.BotID,
+			&i.Proactive,
 		); err != nil {
 			return nil, err
 		}
@@ -406,9 +407,10 @@ func (q *Queries) InsertAssistantConfirmation(ctx context.Context, arg InsertAss
 
 const insertAssistantInbox = `-- name: InsertAssistantInbox :exec
 
-INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted, bot_id)
+INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted, bot_id,
+                             proactive)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-        ?11)
+        ?11, ?12)
 `
 
 type InsertAssistantInboxParams struct {
@@ -423,6 +425,7 @@ type InsertAssistantInboxParams struct {
 	CreatedAt  int64   `json:"createdAt"`
 	Restricted int64   `json:"restricted"`
 	BotID      *string `json:"botId"`
+	Proactive  int64   `json:"proactive"`
 }
 
 // ---------- inbox ----------
@@ -441,6 +444,7 @@ func (q *Queries) InsertAssistantInbox(ctx context.Context, arg InsertAssistantI
 		arg.CreatedAt,
 		arg.Restricted,
 		arg.BotID,
+		arg.Proactive,
 	)
 	return err
 }
@@ -615,7 +619,7 @@ func (q *Queries) ListPendingAssistantConfirmations(ctx context.Context) ([]Assi
 }
 
 const listPendingAssistantInbox = `-- name: ListPendingAssistantInbox :many
-SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT ?1
+SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT ?1
 `
 
 func (q *Queries) ListPendingAssistantInbox(ctx context.Context, lim int64) ([]AssistantInbox, error) {
@@ -640,6 +644,7 @@ func (q *Queries) ListPendingAssistantInbox(ctx context.Context, lim int64) ([]A
 			&i.DeliveredAt,
 			&i.Restricted,
 			&i.BotID,
+			&i.Proactive,
 		); err != nil {
 			return nil, err
 		}
@@ -684,7 +689,7 @@ func (q *Queries) ListPendingAssistantInboxBots(ctx context.Context) ([]string, 
 }
 
 const listPendingAssistantInboxForBot = `-- name: ListPendingAssistantInboxForBot :many
-SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id FROM assistant_inbox
+SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive FROM assistant_inbox
 WHERE delivered_at IS NULL AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(?1 AS TEXT)
 ORDER BY created_at, id LIMIT ?2
 `
@@ -717,6 +722,7 @@ func (q *Queries) ListPendingAssistantInboxForBot(ctx context.Context, arg ListP
 			&i.DeliveredAt,
 			&i.Restricted,
 			&i.BotID,
+			&i.Proactive,
 		); err != nil {
 			return nil, err
 		}

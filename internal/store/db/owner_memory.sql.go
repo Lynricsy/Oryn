@@ -326,6 +326,17 @@ func (q *Queries) InsertOwnerMemoryExplicit(ctx context.Context, arg InsertOwner
 	return err
 }
 
+const latestOwnerMemoryRetain = `-- name: LatestOwnerMemoryRetain :one
+SELECT CAST(COALESCE(MAX(retained_at), 0) AS INTEGER) FROM owner_memory_sources
+`
+
+func (q *Queries) LatestOwnerMemoryRetain(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, latestOwnerMemoryRetain)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listDueOwnerMemoryThreads = `-- name: ListDueOwnerMemoryThreads :many
 
 SELECT t.id, t.kind, t.project_id, t.title, t.state, t.archived_at, t.shipped_at, t.last_message_at, t.transcript_rev,

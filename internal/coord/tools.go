@@ -126,6 +126,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolUpdateNotes:
 		// M19 3.2：主线专属（toolUpdateNotes 自己核对是主线）
 		v, err = s.toolUpdateNotes(ctx, tc)
+	case ToolUpdateProactivePrefs:
+		// M55：主线专属，只在主人亲发的回合里（toolUpdateProactivePrefs 自己核对）
+		v, err = s.toolUpdateProactivePrefs(ctx, tc)
 	case ToolTellOwner:
 		// M41：主线专属（toolTellOwner 自己核对是主线）
 		return s.toolTellOwner(ctx, tc)
@@ -739,6 +742,10 @@ type setScheduleArgs struct {
 	KeepLast      *int   `json:"keepLast"`
 	// HandToAssistant 仅全局助手（M19 步骤 3.3）：new_thread 的运行结果交给主线
 	HandToAssistant *bool `json:"handToAssistant"`
+	// SelfInitiated 仅全局助手（M55）：本对话上的提醒是助手自己决定盯的（主人没有要求）
+	SelfInitiated *bool `json:"selfInitiated"`
+	// Item 仅全局助手（M55）：定时所属事项的编号，写入后挂到该事项上
+	Item int64 `json:"item"`
 }
 
 func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
@@ -804,7 +811,17 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 			pending = true
 			return v, nil
 		}
-		sc, target, err = s.putSchedule(ctx, c, a, threadTarget)
+		// 来源声明（M55）：主人回合照模型声明；自动回合免确认的自建提醒新建时算助手自行设定、更新时沿用现值
+		// （不把主人要求的盯守降级）；Space 协调者不声明
+		var selfInit *bool
+		switch {
+		case c.Kind != threads.KindAssistant:
+		case c.OwnerTurn:
+			selfInit = a.SelfInitiated
+		case self && a.ScheduleID == "":
+			selfInit = new(true)
+		}
+		sc, target, err = s.putSchedule(ctx, c, a, threadTarget, selfInit)
 	case "pause", "resume", "delete":
 		id := a.ScheduleID
 		if id == "" {
@@ -942,14 +959,44 @@ func (s *Service) selfReminder(ctx context.Context, c toolCtx, a setScheduleArgs
 	return found && own < selfReminderMax, nil
 }
 
-// putSchedule 处理 set_schedule{action: set}。
-func (s *Service) putSchedule(ctx context.Context, c toolCtx, a setScheduleArgs, threadTarget func() (string, bool, error)) (apigen.Schedule, string, error) {
+// putSchedule 处理 set_schedule{action: set}。selfInitiated 是来源声明（nil = 新建为假、更新沿用现值）；只用于本对话且是
+// 主线的提醒。a.Item > 0 时（仅全局助手）写入后把定时挂到这个 Bot 的未关闭事项上。
+func (s *Service) putSchedule(ctx context.Context, c toolCtx, a setScheduleArgs, threadTarget func() (string, bool, error), selfInitiated *bool) (apigen.Schedule, string, error) {
+	if selfInitiated != nil && *selfInitiated {
+		tid, main, err := threadTarget()
+		if err != nil {
+			return apigen.Schedule{}, "", err
+		}
+		if a.Mode != "" && a.Mode != string(apigen.ScheduleModeThread) || !main || tid != c.ThreadID {
+			return apigen.Schedule{}, "", errf(CodeInvalid, "selfInitiated applies only to reminders on this conversation")
+		}
+	}
+	var (
+		item  db.WorkItem
+		actor workitems.Actor
+	)
+	linkItem := c.Kind == threads.KindAssistant && a.Item > 0
+	if linkItem {
+		var err error
+		if item, actor, err = s.itemForThread(ctx, c.ThreadID, a.Item); err != nil {
+			return apigen.Schedule{}, "", err
+		}
+	}
 	in, target, put, err := s.prepareSchedule(ctx, c, a, threadTarget)
 	if err != nil {
 		return apigen.Schedule{}, "", err
 	}
+	in.SelfInitiated = selfInitiated
 	sc, err := put(ctx, in)
-	return sc, target, err
+	if err != nil || !linkItem {
+		return sc, target, err
+	}
+	// 已链接过时是空操作
+	if _, _, lerr := s.items.Update(ctx, workitems.UpdateInput{ID: item.ID, AddLinks: []workitems.Link{{Kind: workitems.LinkSchedule, Ref: sc.ID}}, Actor: actor}); lerr != nil {
+		return sc, target, errf(errCode(itemErr(lerr)), "schedule %s was saved, but linking it to item #%d failed: %s — link it with item_update addLinks",
+			sc.ID, a.Item, errMessage(itemErr(lerr)))
+	}
+	return sc, target, nil
 }
 
 // prepareSchedule 把 set_schedule{action: set} 的参数解析成定时输入，并返回写入方式（新建、替换或线程内定时）与目标线程。
@@ -1156,7 +1203,8 @@ func (s *Service) confirmSetSchedule(ctx context.Context, _ db.AssistantConfirma
 		return "", errf(CodeCoordinatorUnavailable, "schedules are not available")
 	}
 	c := toolCtx{HostToolCall: threads.HostToolCall{ThreadID: p.ThreadID, Kind: p.Kind, OwnerTurn: true}}
-	sc, _, err := s.putSchedule(ctx, c, p.Args, s.scheduleThreadTarget(ctx, c, p.Args.ThreadID))
+	// 主人在卡上批准的算约定
+	sc, _, err := s.putSchedule(ctx, c, p.Args, s.scheduleThreadTarget(ctx, c, p.Args.ThreadID), new(false))
 	if err != nil {
 		return "", err
 	}

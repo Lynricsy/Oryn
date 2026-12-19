@@ -439,3 +439,62 @@ export function spokenCalls(
 	});
 	return out;
 }
+
+/**
+ * 一条 `tell_owner` 消息的投递信息（M55，取自工具结果的 `delivery`、`watch`、`basis`）：气泡菜单里的「消息来源」据此显示
+ * 是不是主动消息、是否推送了（没推送的原因）、由什么触发、在盯哪条定时、依据。
+ */
+export interface SayMeta {
+	proactive: boolean;
+	urgent: boolean;
+	pushed: boolean;
+	reason?: "focused" | "quota";
+	trigger?: { kind: string; name?: string };
+	watch?: { scheduleId: string; name: string; endsAt?: number };
+	basis: { kind: string; ref: string }[];
+}
+
+/** `tell_owner` 结果里的投递信息；结果还没到、出错或没有 `delivery`（旧版服务端）时为 undefined。 */
+export function sayMeta(result: unknown): SayMeta | undefined {
+	if (!isRecord(result) || result.isError === true) return undefined;
+	const d = resultRecord(result);
+	const delivery = d?.delivery;
+	if (!d || !isRecord(delivery)) return undefined;
+	const tr = delivery.trigger;
+	const w = d.watch;
+	const reason = delivery.reason;
+	return {
+		proactive: delivery.class === "proactive",
+		urgent: delivery.urgent === true,
+		pushed: delivery.pushed === true,
+		...(reason === "focused" || reason === "quota" ? { reason } : {}),
+		...(isRecord(tr) && typeof tr.kind === "string"
+			? {
+					trigger: {
+						kind: tr.kind,
+						...(typeof tr.name === "string" && tr.name
+							? { name: tr.name }
+							: {}),
+					},
+				}
+			: {}),
+		...(isRecord(w) &&
+		typeof w.scheduleId === "string" &&
+		typeof w.name === "string"
+			? {
+					watch: {
+						scheduleId: w.scheduleId,
+						name: w.name,
+						...(typeof w.endsAt === "number" ? { endsAt: w.endsAt } : {}),
+					},
+				}
+			: {}),
+		basis: Array.isArray(d.basis)
+			? d.basis.flatMap((b) =>
+					isRecord(b) && typeof b.kind === "string" && typeof b.ref === "string"
+						? [{ kind: b.kind, ref: b.ref }]
+						: [],
+				)
+			: [],
+	};
+}

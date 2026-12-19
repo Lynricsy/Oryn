@@ -444,6 +444,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		listProjectsProps["archived"] = boolean("Also list archived projects.")
 		// M19 3.3：交给助手（只给全局助手；Space 协调者的工具表不变）
 		scheduleProps["handToAssistant"] = boolean(`mode "new_thread": hand the result of every run to your main conversation instead of a completion notification.`)
+		// M55：来源声明与事项挂接
+		scheduleProps["selfInitiated"] = boolean("Reminders on this conversation only: true when the owner did not ask for this and you decided to watch on your own. What you report from it then counts as unrequested.")
+		scheduleProps["item"] = integer("Number of the work item this schedule belongs to; the schedule is linked to it.")
 	}
 	defs := []apigen.OmpFrame{
 		tool(ToolListThreads, "List work threads with their state.", obj{

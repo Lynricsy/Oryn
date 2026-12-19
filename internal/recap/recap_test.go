@@ -248,3 +248,34 @@ func TestEncodeShrinks(t *testing.T) {
 	assert.Len(t, f.Refs(), len(f.Threads))
 	assert.NotContains(t, f.Refs(), fmt.Sprintf("T-%036d", 199), "删掉的最旧线程不在引用表里")
 }
+
+// TestJobs：开启后下次 = recap_next_at；一次没有活动而跳过的运行算正常，说明是 "skipped: no_activity"。
+func TestJobs(t *testing.T) {
+	e := newEnv(t)
+	jobs, err := e.svc.Jobs(e.ctx)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	j := jobs[0]
+	assert.Equal(t, "recap:bot_primary", j.ID)
+	assert.Equal(t, apigen.SystemJobRecap, j.Kind)
+	assert.Equal(t, "bot_primary", *j.BotID)
+	assert.False(t, j.Enabled)
+	assert.Nil(t, j.NextRunAt)
+	assert.Nil(t, j.LastRunAt)
+
+	v, err := e.svc.Put(e.ctx, "bot_primary", apigen.BotRecapInput{Enabled: true, Minute: 540, Days: WorkdayMask, Timezone: "Asia/Shanghai"})
+	require.NoError(t, err)
+	_, err = e.svc.RunNow(e.ctx, "bot_primary")
+	require.NoError(t, err)
+
+	jobs, err = e.svc.Jobs(e.ctx)
+	require.NoError(t, err)
+	j = jobs[0]
+	assert.True(t, j.Enabled)
+	require.NotNil(t, j.NextRunAt)
+	assert.Equal(t, *v.NextAt, *j.NextRunAt)
+	require.NotNil(t, j.LastStatus)
+	assert.Equal(t, apigen.SystemJobLastOk, *j.LastStatus)
+	assert.Equal(t, "skipped: no_activity", *j.LastDetail)
+	assert.Equal(t, e.now.UnixMilli(), *j.LastRunAt)
+}

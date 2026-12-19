@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -23,8 +24,17 @@ type botMain struct {
 	restrict   mainRestrict
 	promiseKey string
 	inbox      inboxState
-	sendMu     sync.Mutex
-	ensureMu   sync.Mutex
+	// proactive 是已投出、回合还没结束的不受限主动收件投递（M55，键 = 标签去掉前缀；s.mu 保护）。
+	proactive map[string]*proactiveSend
+	sendMu    sync.Mutex
+	ensureMu  sync.Mutex
+}
+
+// proactiveSend 是一笔不受限的主动收件投递（M55）：投递关口据此把这一回合说的话算作主动。
+type proactiveSend struct {
+	since   time.Time
+	kind    string
+	sources []string
 }
 
 // botMain 返回 Bot 的主线状态（没有则建一份）。botID 为空 = 主 Bot。调用方不持 s.mu。

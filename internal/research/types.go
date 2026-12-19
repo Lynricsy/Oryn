@@ -82,6 +82,10 @@ const (
 	mcpEvery            = 60 * time.Minute
 	mcpSince            = 24 * time.Hour
 	mcpMaxFindings      = 5
+
+	// followupEvery / followupWindow：对话跟进（M55，并入 MCP 检查）每隔多久带一次主线对话、回看多久。
+	followupEvery  = 6 * time.Hour
+	followupWindow = 48 * time.Hour
 )
 
 // 设置。
@@ -112,6 +116,8 @@ type Host interface {
 	Excerpt(ctx context.Context, threadID string, afterSeq int64) (Excerpt, error)
 	// PostFinding 把一条发现写进主线收件。
 	PostFinding(ctx context.Context, f Finding)
+	// RecentTalk 返回主 Bot 主线 since 之后的对话（主人的消息与助手发给主人的消息，M55 对话跟进用）；主线还没建时为空。
+	RecentTalk(ctx context.Context, since time.Time) (Excerpt, error)
 	// RefreshPolicy 以当前设置刷新协调宿主的出站策略（研究可用的 MCP 工具变化时）。
 	RefreshPolicy(ctx context.Context) error
 	// SetResearcherModel 改研究员用的模型（"provider/id"）与思考档位；空 = 与全局助手相同。
@@ -130,6 +136,9 @@ type Excerpt struct {
 	OwnerMessages int
 }
 
+// KindFollowup 是对话跟进的发现种类（M55）：研究员从主线对话里挑出该问一句进展的事。
+const KindFollowup = "followup"
+
 // Finding 是一条研究发现（以 JSON 写进主线收件的 body）。
 type Finding struct {
 	RunID    string                  `json:"runId"`
@@ -146,6 +155,8 @@ type Finding struct {
 	Threads  []string `json:"threads,omitempty"`
 	// Restricted 为真表示发现来自外部内容（网页、邮件、日历）：只投给受限的主线 agent。
 	Restricted bool `json:"-"`
+	// Proactive 为真表示主人没要求的发现（自动挖掘的话题、内部关联、邮件日程检查、对话跟进）：进主线后算主动消息（M55）。
+	Proactive bool `json:"-"`
 }
 
 // TopicInput 是新建话题的参数。Kind 空 = question；Origin 空 = manual。

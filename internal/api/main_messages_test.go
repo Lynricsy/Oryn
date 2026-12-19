@@ -23,7 +23,7 @@ func TestMainMessagesAPI(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		p := db.InsertMainMessageParams{
 			ID: fmt.Sprintf("mmsg_%d", i), ThreadID: "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab", BotID: "bot_primary", Text: fmt.Sprintf("msg %d", i),
-			Source: "tool", ToolCallID: new(fmt.Sprintf("c%d", i)), CreatedAt: int64(i * 1000),
+			Source: "tool", ToolCallID: new(fmt.Sprintf("c%d", i)), CreatedAt: int64(i * 1000), Class: "agreed",
 		}
 		if i == 3 {
 			p.Source, p.ToolCallID, p.AnchorEntryID, p.TurnKey = "fallback", nil, new("e9"), new("u9")

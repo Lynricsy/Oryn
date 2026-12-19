@@ -29,7 +29,9 @@ import {
 	type MainlineSpeech,
 	type MainlineTools,
 	resultRecord,
+	type SayMeta,
 	SET_SCHEDULE_TOOL,
+	sayMeta,
 	segmentSilence,
 	segmentTime,
 	TELL_OWNER_TOOL,
@@ -50,6 +52,8 @@ export interface BubbleSay {
 	/** 正文来自 `tell_owner` 参数：嵌入内容按原条目的快照取，这一行不能充当回退或分支锚点 */
 	snapshotOnly: boolean;
 	media: SoloMedia | null;
+	/** `tell_owner` 的投递信息（M55）：气泡菜单里的「消息来源」据此显示；结果没到或旧版服务端时缺省 */
+	say?: SayMeta;
 }
 
 /** 一条卡片消息：视图或每日回顾；`block` 是原 `toolCall` 块（不克隆）。 */
@@ -353,6 +357,7 @@ function bubbleSpeech(
 						const text = typeof args.text === "string" ? args.text : "";
 						if (text.trim() === "" || undelivered(id, tools)) return;
 						flushLive();
+						const say = sayMeta(tools.result(id));
 						pushTimed(
 							e,
 							{
@@ -367,6 +372,7 @@ function bubbleSpeech(
 								entryId: it.entryId,
 								snapshotOnly: true,
 								media: soloMediaOf(text),
+								...(say ? { say } : {}),
 							},
 							at,
 						);

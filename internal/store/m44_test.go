@@ -451,7 +451,7 @@ func TestM44SearchUsesThreadBot(t *testing.T) {
 	assert.Empty(t, indexed("T-main-b", "b1"), "专职 Bot 的 speech_since 之后：草稿不进索引")
 
 	_, err = q.InsertMainMessage(ctx, db.InsertMainMessageParams{ID: "mmsg_1", ThreadID: "T-main-b", BotID: "bot_b", Text: "told owner",
-		Source: "tool", ToolCallID: new("c1"), CreatedAt: 6100})
+		Source: "tool", ToolCallID: new("c1"), CreatedAt: 6100, Class: "agreed"})
 	require.NoError(t, err)
 	assert.Equal(t, "told owner", indexed("T-main-b", "b1"), "落库后按专职 Bot 的口径补进索引")
 	require.Equal(t, queryInt(ctx, t, s, `SELECT COUNT(*) FROM search_docs`), queryInt(ctx, t, s, `SELECT COUNT(*) FROM search_fts`))

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/proactive"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -42,10 +43,24 @@ var quietAfterTell = map[string]bool{
 const closeOutText = "[Oryn self-check · automatic] You did more work after your last message but did not tell the owner the result. " +
 	"If the owner should know how it went, tell them now with tell_owner. If there is nothing worth adding, do nothing."
 
+// watchCheckText 是兜底代发的消息在说「我在盯」时的追问（M55）：那条消息没经过 tell_owner 的盯守核验。
+const watchCheckText = "[Oryn self-check · automatic] Your last reply told the owner you are watching something, but it was not sent with tell_owner and no watch was verified. " +
+	"If you are watching, make sure a schedule on this conversation does it and is linked to its item, then confirm to the owner with tell_owner and watch.scheduleId. If you are not, tell the owner plainly that you are not watching it."
+
 func tellOwnerDef() apigen.OmpFrame {
+	watch := obj{"type": "object", "additionalProperties": false, "required": []string{"scheduleId"}, "properties": obj{
+		"scheduleId": str("The enabled schedule (sch_…) on this conversation that does the watching."),
+	}, "description": "Required when the message says you are watching something or will tell the owner when it changes: the schedule that will wake you, linked to the item it belongs to."}
+	basis := obj{"type": "array", "maxItems": basisMax, "items": obj{"type": "object", "additionalProperties": false, "required": []string{"kind", "ref"}, "properties": obj{
+		"kind": enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
+		"ref":  str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
+	}}, "description": "What this message rests on, when the owner did not ask for it."}
 	return essentialTool(ToolTellOwner, "Send one message to the owner: each call is one message bubble, and several calls arrive in the order you make them. Apart from views, this is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),
+		"urgent":  boolean("Only for something the owner did not ask for: true when waiting would cost the owner or make the message useless (a deadline today, stock about to run out). Ignored for answers and for results the owner asked for."),
+		"watch":   watch,
+		"basis":   basis,
 	}, "text")
 }
 
@@ -67,6 +82,11 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	var a struct {
 		Text    string `json:"text"`
 		EndTurn bool   `json:"endTurn"`
+		Urgent  bool   `json:"urgent"`
+		Watch   *struct {
+			ScheduleID string `json:"scheduleId"`
+		} `json:"watch"`
+		Basis []basisRef `json:"basis"`
 	}
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
@@ -78,11 +98,47 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	case utf8.RuneCountInString(text) > tellOwnerMax:
 		return failResult(errf(CodeInvalid, "the message has %d characters; the limit is %d — split it or shorten it", utf8.RuneCountInString(text), tellOwnerMax))
 	}
-	id, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: text, Source: mainMsgTool, ToolCallID: &c.ToolCallID})
+	// 同一工具调用重放：照首次落库的结果回答，不再按此刻（可能已变）的盯守与回合状态重新核验、判定
+	if c.ToolCallID != "" {
+		if m, err := s.st.Q.GetMainMessageByToolCall(ctx, db.GetMainMessageByToolCallParams{ThreadID: c.ThreadID, ToolCallID: &c.ToolCallID}); err == nil {
+			details := map[string]any{"ok": true, "messageId": m.ID, "delivery": storedDelivery(m)}
+			if a.EndTurn {
+				details["orynEndTurn"] = true
+			}
+			return threads.HostToolResult{Text: jsonText(details), Details: details}
+		}
+	}
+	// M55：核验依据与盯守；任一不过都不落库
+	basis, err := cleanBasis(a.Basis)
 	if err != nil {
 		return failResult(err)
 	}
-	details := map[string]any{"ok": true, "messageId": id}
+	var watch *watchInfo
+	switch {
+	case a.Watch != nil:
+		w, err := s.checkWatch(ctx, c, strings.TrimSpace(a.Watch.ScheduleID))
+		if err != nil {
+			return failResult(err)
+		}
+		watch = &w
+	case claimsWatch(text):
+		return failResult(errf(CodeWatchRequired, "this message says you are watching something or will report a change, but no watch was given. "+
+			"Set a schedule on this conversation with set_schedule (pass item to link it), then send the message again with watch.scheduleId. "+
+			"If you are not promising to watch, rephrase."))
+	}
+	class, trig := s.classifySpeech(ctx, c)
+	sp := speech{class: class, urgent: a.Urgent && class == classProactive}
+	id, pr, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: text, Source: mainMsgTool, ToolCallID: &c.ToolCallID}, sp)
+	if err != nil {
+		return failResult(err)
+	}
+	details := map[string]any{"ok": true, "messageId": id, "delivery": deliveryDetails(sp, pr, trig)}
+	if watch != nil {
+		details["watch"] = watch
+	}
+	if len(basis) > 0 {
+		details["basis"] = basis
+	}
 	// M49：消息在向主人提问而读起来费劲（选项写在正文里、问题太长、带哈希）时附一条 Tip；消息已照原样发出
 	if adv := uiprompt.MessageAdvice(text); adv != nil {
 		details["tip"] = adv.Tip
@@ -93,32 +149,127 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	return threads.HostToolResult{Text: jsonText(details), Details: details}
 }
 
-// recordMainMessage 写一条主线消息（bot_id = 主线所属的 Bot）；新写入时置未读并按 D3 推送，重复（同一工具调用 / 同一
-// 回合的兜底）时返回已有的 id、不再通知。
-func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.InsertMainMessageParams) (string, error) {
+// deliveryDetails 是工具结果里的 delivery：档位、是否推送、没推送的原因与触发来源（M55）。
+func deliveryDetails(sp speech, pr pushResult, trig *speechTrigger) map[string]any {
+	d := map[string]any{"class": sp.class, "pushed": pr.Pushed}
+	if sp.urgent {
+		d["urgent"] = true
+	}
+	if pr.Reason != "" {
+		d["reason"] = pr.Reason
+	}
+	if trig != nil {
+		d["trigger"] = trig
+	}
+	return d
+}
+
+// storedDelivery 由落库的一行还原 tell_owner 结果里的 delivery（重放用；触发来源不落库，不还原）。
+func storedDelivery(m db.MainMessage) map[string]any {
+	d := map[string]any{"class": m.Class, "pushed": m.PushedAt != nil}
+	if m.Bucket != nil && *m.Bucket == bucketUrgent {
+		d["urgent"] = true
+	}
+	switch {
+	case m.PushedAt != nil:
+	case m.SeenAt != nil && *m.SeenAt == m.CreatedAt:
+		d["reason"] = pushFocused
+	case m.Class == classProactive:
+		d["reason"] = pushQuota
+	}
+	return d
+}
+
+// speech 是一条主线消息的档位（M55）。
+type speech struct {
+	class  string // 空 = agreed
+	urgent bool
+}
+
+// pushResult 是一条主线消息的推送结果（M55）。
+type pushResult struct {
+	Pushed bool
+	// Reason 是没推送的原因：pushFocused（主人正在看）/ pushQuota（主动配额用完）；推送了或没有推送通道时为空。
+	Reason string
+}
+
+// recordMainMessage 写一条主线消息（bot_id = 主线所属的 Bot）；新写入时置未读，主人正在看时记为已看，否则经投递关口
+// 按 D3 推送（主动消息受每 24 小时的配额约束，M55）。重复（同一工具调用 / 同一回合的兜底）时返回已有的 id、不再通知。
+func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.InsertMainMessageParams, sp speech) (string, pushResult, error) {
 	b, err := s.threadBot(ctx, threadID)
 	if err != nil {
-		return "", err
+		return "", pushResult{}, err
 	}
-	p.ID, p.ThreadID, p.BotID, p.CreatedAt = ids.New("mmsg"), threadID, b.ID, s.nowMs()
+	if sp.class == "" {
+		sp.class = classAgreed
+	}
+	now := s.nowMs()
+	p.ID, p.ThreadID, p.BotID, p.CreatedAt, p.Class = ids.New("mmsg"), threadID, b.ID, now, sp.class
 	n, err := s.st.Q.InsertMainMessage(ctx, p)
 	if err != nil {
-		return "", err
+		return "", pushResult{}, err
 	}
 	if n == 0 {
 		if p.Source == mainMsgTool {
 			if m, err := s.st.Q.GetMainMessageByToolCall(ctx, db.GetMainMessageByToolCallParams{ThreadID: threadID, ToolCallID: p.ToolCallID}); err == nil {
-				return m.ID, nil
+				return m.ID, pushResult{Pushed: m.PushedAt != nil}, nil
 			}
 		}
-		return "", nil
+		return "", pushResult{}, nil
 	}
 	s.th.MarkSpoke(ctx, threadID)
-	if s.mainPush != nil && !s.th.Focused(threadID) {
-		// 与完成通知的正文同一上限（notify.lastAssistantText）
-		s.mainPush(context.WithoutCancel(ctx), threadID, truncRunes(p.Text, mainPushMax))
+	if s.th.Focused(threadID) {
+		if err := s.st.Q.SetMainMessageSeen(ctx, db.SetMainMessageSeenParams{SeenAt: &now, ID: p.ID}); err != nil {
+			slog.Warn("coord: 标记主线消息已看失败", "message", p.ID, "err", err)
+		}
+		return p.ID, pushResult{Reason: pushFocused}, nil
 	}
-	return p.ID, nil
+	if s.mainPush == nil {
+		return p.ID, pushResult{}, nil
+	}
+	if ok, reason := s.claimPush(ctx, p.ID, sp, now); !ok {
+		return p.ID, pushResult{Reason: reason}, nil
+	}
+	// 与完成通知的正文同一上限（notify.lastAssistantText）
+	s.mainPush(context.WithoutCancel(ctx), threadID, truncRunes(p.Text, mainPushMax))
+	return p.ID, pushResult{Pushed: true}, nil
+}
+
+// claimPush 把一条新写入的主线消息记为已推送；主动消息先占一份配额（紧急的先用紧急份额，用完再用普通份额），都用完时
+// 返回 (false, pushQuota)、不推送。配额跨所有 Bot 合计，按过去 24 小时实际推送的次数算；计数与记账在 quotaMu 下串行。
+// 主动消息记账失败时不推送（不能占不到配额就推）；约定的消息记账失败只记日志，照常推送。
+func (s *Service) claimPush(ctx context.Context, id string, sp speech, now int64) (bool, string) {
+	if sp.class != classProactive {
+		if err := s.st.Q.MarkMainMessagePushed(ctx, db.MarkMainMessagePushedParams{PushedAt: &now, ID: id}); err != nil {
+			slog.Warn("coord: 记录主线推送失败", "message", id, "err", err)
+		}
+		return true, ""
+	}
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	set, err := proactive.Load(ctx, s.st.Q)
+	if err != nil {
+		slog.Warn("coord: 读取主动设置失败，按缺省配额", "err", err)
+	}
+	used, err := s.st.Q.CountMainPushesSince(ctx, new(now-proactive.Window.Milliseconds()))
+	if err != nil {
+		slog.Warn("coord: 统计主动推送失败，本条不推送", "err", err)
+		return false, ""
+	}
+	var bucket string
+	switch {
+	case sp.urgent && used.Urgent < set.UrgentDaily:
+		bucket = bucketUrgent
+	case used.Normal < set.NormalDaily:
+		bucket = bucketNormal
+	default:
+		return false, pushQuota
+	}
+	if err := s.st.Q.MarkMainMessagePushed(ctx, db.MarkMainMessagePushedParams{PushedAt: &now, Bucket: &bucket, ID: id}); err != nil {
+		slog.Warn("coord: 记录主动推送失败，本条不推送", "message", id, "err", err)
+		return false, ""
+	}
+	return true, ""
 }
 
 // mainChain 是主线最后一个回合链：由一条 user 消息开启，到分支末尾。
@@ -210,17 +361,23 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 		}
 	}
 	told := len(msgs) > 0
+	// fallbackWatch：兜底代发的这条是新写入的，且在说「我在盯」（绕过了 tell_owner 的核验，M55）
+	fallbackWatch := false
 	if !told && c.owner && strings.TrimSpace(c.reply) != "" {
 		anchor := c.replyEntry
-		if _, err := s.recordMainMessage(ctx, mainID, db.InsertMainMessageParams{
+		id, _, err := s.recordMainMessage(ctx, mainID, db.InsertMainMessageParams{
 			Text: strings.TrimSpace(c.reply), Source: mainMsgFallback, AnchorEntryID: &anchor, TurnKey: &c.key,
-		}); err != nil {
+		}, speech{})
+		if err != nil {
 			slog.Warn("coord: 主线送达兜底失败", "thread", mainID, "err", err)
 		}
+		fallbackWatch = id != "" && claimsWatch(c.reply)
 		msgs = append(msgs, db.MainMessage{Text: c.reply})
 	}
 	var check string
 	switch {
+	case fallbackWatch:
+		check = watchCheckText
 	case c.owner && told && c.workAfterTell:
 		check = closeOutText
 	case len(msgs) > 0 && promisesLater(msgs[len(msgs)-1].Text) && !s.willWake(ctx, mainID, c.since):

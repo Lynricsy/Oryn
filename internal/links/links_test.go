@@ -108,9 +108,9 @@ func TestPutConflictsAndValidation(t *testing.T) {
 	require.NoError(t, err)
 
 	for name, in := range map[string]apigen.PutProjectLinkRequest{
-		"大写":  {MountName: new("Repo")},
-		"开头点": {MountName: new(".repo")},
-		"超长":  {MountName: new(strings.Repeat("a", 41))},
+		"大写":   {MountName: new("Repo")},
+		"开头点":  {MountName: new(".repo")},
+		"超长":   {MountName: new(strings.Repeat("a", 41))},
 		"说明超长": {Note: new(strings.Repeat("字", 501))},
 	} {
 		_, err := e.s.Put(ctx, "prj_a", "prj_c", in)

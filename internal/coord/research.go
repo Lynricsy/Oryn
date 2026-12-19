@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -23,6 +25,8 @@ import (
 type Research interface {
 	// CurrentPipeline 返回角色 role 的研究员当前运行的管线（web / mine / internal / mcp）；没有运行时为空。
 	CurrentPipeline(role string) string
+	// CurrentUsesMCP 报告角色 role 的研究员当前的运行是否带 MCP 工具（M55：只做对话跟进的 MCP 运行不给 MCP 凭据）。
+	CurrentUsesMCP(role string) bool
 }
 
 // Topics 新建跟进话题（*research.Service 实现；orb 内 oryn follow add 用）。
@@ -127,7 +131,7 @@ func (s *Service) researcherProfile(ctx context.Context, row db.Thread) (threads
 				}
 			}
 		}
-		if pipeline == research.PipelineMCP {
+		if pipeline == research.PipelineMCP && s.research.CurrentUsesMCP(research.RolePrivate) {
 			prof.MCPToken = s.cfg.ResearchMCPToken
 		}
 	default:
@@ -326,6 +330,52 @@ func (s *Service) Excerpt(ctx context.Context, threadID string, afterSeq int64) 
 		lo--
 	}
 	out.Text = strings.Join(items[lo:], "\n\n")
+	return out, nil
+}
+
+// RecentTalk 实现 research.Host（M55 对话跟进）：主 Bot 主线 since 之后的对话，每条带时间与说话人，从新到旧累计不超过
+// research.ExcerptMax 字符后按时间正序拼接；主线还没建时为空。
+func (s *Service) RecentTalk(ctx context.Context, since time.Time) (research.Excerpt, error) {
+	s.mu.Lock()
+	mainID := s.botMainLocked(bots.PrimaryID).mainID
+	s.mu.Unlock()
+	if mainID == "" {
+		return research.Excerpt{}, nil
+	}
+	th, err := s.st.Q.GetThread(ctx, mainID)
+	if err != nil {
+		return research.Excerpt{}, err
+	}
+	items, err := s.mainTalk(ctx, th)
+	if err != nil {
+		return research.Excerpt{}, err
+	}
+	loc := s.cfg.Now().Location()
+	var out research.Excerpt
+	var lines []string
+	total := 0
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it.ts < since.UnixMilli() {
+			break
+		}
+		who := "主人"
+		if it.who == "你" {
+			who = "助手"
+		}
+		line := "[" + time.UnixMilli(it.ts).In(loc).Format("01-02 15:04") + "] " + who + "：" + truncRunes(it.text, research.ExcerptEach)
+		n := utf8.RuneCountInString(line)
+		if total+n > research.ExcerptMax {
+			break
+		}
+		total += n
+		lines = append(lines, line)
+		if who == "主人" {
+			out.OwnerMessages++
+		}
+	}
+	slices.Reverse(lines)
+	out.Text = strings.Join(lines, "\n\n")
 	return out, nil
 }
 

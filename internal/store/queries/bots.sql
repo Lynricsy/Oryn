@@ -63,8 +63,9 @@ UPDATE bots SET computer_binding = @computer_binding, updated_at = @updated_at W
 
 -- Idempotent: the partial unique indexes (tool call, fallback turn) turn a repeat into a no-op.
 -- name: InsertMainMessage :execrows
-INSERT INTO main_messages (id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at)
-VALUES (@id, @thread_id, @bot_id, @text, @source, sqlc.narg(tool_call_id), sqlc.narg(anchor_entry_id), sqlc.narg(turn_key), @created_at)
+INSERT INTO main_messages (id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at, class)
+VALUES (@id, @thread_id, @bot_id, @text, @source, sqlc.narg(tool_call_id), sqlc.narg(anchor_entry_id), sqlc.narg(turn_key), @created_at,
+        @class)
 ON CONFLICT DO NOTHING;
 
 -- name: GetMainMessageByToolCall :one
@@ -87,6 +88,26 @@ SELECT * FROM main_messages WHERE thread_id = @thread_id AND created_at >= @sinc
 -- messages by the assistant entry they anchor to. Everything else in the main conversation's assistant output is a draft.
 -- name: ListMainSpeech :many
 SELECT source, tool_call_id, anchor_entry_id, text FROM main_messages WHERE thread_id = @thread_id;
+
+-- M55: handed to the notifier; bucket is the quota it used (NULL = agreed, not counted).
+-- name: MarkMainMessagePushed :exec
+UPDATE main_messages SET pushed_at = @pushed_at, bucket = sqlc.narg(bucket) WHERE id = @id;
+
+-- name: SetMainMessageSeen :exec
+UPDATE main_messages SET seen_at = @seen_at WHERE id = @id AND seen_at IS NULL;
+
+-- name: MarkMainMessagesSeen :execrows
+UPDATE main_messages SET seen_at = @seen_at WHERE thread_id = @thread_id AND seen_at IS NULL AND created_at <= @seen_at;
+
+-- Pushes that used a quota bucket since a point in time, across all bots.
+-- name: CountMainPushesSince :one
+SELECT CAST(COALESCE(SUM(bucket = 'normal'), 0) AS INTEGER) AS normal,
+       CAST(COALESCE(SUM(bucket = 'urgent'), 0) AS INTEGER) AS urgent
+FROM main_messages WHERE bucket IS NOT NULL AND pushed_at >= @since;
+
+-- name: CountUnseenMainMessages :one
+SELECT COUNT(*) AS n, CAST(COALESCE(MIN(created_at), 0) AS INTEGER) AS oldest
+FROM main_messages WHERE thread_id = @thread_id AND seen_at IS NULL;
 
 -- ---------- bot skills ----------
 

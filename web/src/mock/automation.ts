@@ -1,6 +1,6 @@
 /**
  * mock 后端的 M9 部分：Space、全局助手对话（含 M19 的主线 `GET assistant/main`）、定时（线程内 / 每次新建线程）及其运行记录、
- * 定时的入站 Webhook（M31：开启 / 换新地址 / 签名密钥 / 关闭；不模拟公开的接收端）、操作记录、协调宿主状态，
+ * 定时的入站 Webhook（M31：开启 / 换新地址 / 签名密钥 / 关闭；不模拟公开的接收端）、操作记录、系统后台作业（M55）、协调宿主状态，
  * 格式与 orynd 一致。`MockServer.handleFetch` 开头先调 `handle`，不归这里的请求返回 null。
  * 协调宿主默认可用；`localStorage["oryn.mock.coordinator"] = "down"` 时模拟不可用（版本钉不符），新建 Space 与助手对话回 409。
  * 预览只认 cron 的数字 / `*` / 区间 / 列表 / 步长（够 mock 用），时区按浏览器本地时间算。
@@ -17,6 +17,7 @@ import {
 	schedules,
 	spaceProgress,
 	spaces,
+	systemJobs,
 } from "./fixtures";
 
 type Json = Record<string, unknown>;
@@ -208,6 +209,8 @@ export class MockAutomation {
 	readonly actions: Schemas["AutomationAction"][] = automationActions.map(
 		(a) => ({ ...a }),
 	);
+	/** 系统后台作业总览（M55，只读） */
+	readonly jobs: Schemas["SystemJob"][] = systemJobs.map((j) => ({ ...j }));
 
 	constructor(deps: AutomationDeps) {
 		this.deps = deps;
@@ -544,6 +547,8 @@ export class MockAutomation {
 			}
 		};
 		if (p === "coordinator" && m === "GET") return json(this.coordinator());
+		if (p === "automation/jobs" && m === "GET")
+			return json({ jobs: this.jobs });
 		if (p === "automation/actions" && m === "GET") {
 			const limit = Number(url.searchParams.get("limit") ?? 50);
 			const thread = url.searchParams.get("thread");

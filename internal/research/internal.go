@@ -86,7 +86,7 @@ func (s *Service) dueInternal(ctx context.Context, set settingsRow) (*job, error
 		return nil, nil
 	}
 	reported := s.recentReported(ctx, PipelineInternal, 10, 30)
-	return &job{pipeline: PipelineInternal, prompt: internalPrompt(since, reported, set.Preferences)}, nil
+	return &job{pipeline: PipelineInternal, prompt: internalPrompt(since, reported, s.ownerPrefs(ctx, set))}, nil
 }
 
 func (s *Service) setInternalCursor(ctx context.Context, t time.Time) {
@@ -105,6 +105,11 @@ type findingsReport struct {
 	} `json:"findings"`
 	// Unavailable 是 MCP 运行里用不了的服务器（工具不在或调用都失败）；非空时整次运行算失败、游标不动。
 	Unavailable []string `json:"unavailable"`
+	// Followups 是对话跟进（M55，MCP 运行带了主线对话时）。
+	Followups []struct {
+		Title   string `json:"title"`
+		Summary string `json:"summary"`
+	} `json:"followups"`
 }
 
 // applyInternal 逐条发出不受限的发现（至多 internalMaxFindings 条），成功后把游标推进到运行开始的时间。
@@ -128,7 +133,7 @@ func (s *Service) applyInternal(ctx context.Context, r *runState, raw json.RawMe
 				threadIDs = append(threadIDs, truncRunes(id, 64))
 			}
 		}
-		fd := Finding{RunID: r.id, Pipeline: PipelineInternal, Title: title, Summary: summary, Threads: threadIDs}
+		fd := Finding{RunID: r.id, Pipeline: PipelineInternal, Title: title, Summary: summary, Threads: threadIDs, Proactive: true}
 		if len(threadIDs) > 0 {
 			fd.ThreadID = threadIDs[0]
 		}

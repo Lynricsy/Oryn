@@ -144,7 +144,9 @@ func CallTextVia(ctx context.Context, fwd http.Handler, p Protocol, model, syste
 // statusError 是上游的非 2xx 响应；不带上游正文（可能回显请求内容）。
 type statusError struct{ status int }
 
-func (e *statusError) Error() string { return fmt.Sprintf("gate: 审查模型返回 HTTP %d", e.status) }
+func (e *statusError) Error() string {
+	return fmt.Sprintf("gate: 审查模型返回 HTTP %d", e.status)
+}
 
 // call 发一次审查请求，返回 2xx 的响应体。tool 为 nil 时是第一阶段的纯文本请求；think 非 nil 时把思考参数写进请求体。
 func call(ctx context.Context, fwd http.Handler, p Protocol, model, system, user string, tool *ToolSpec,

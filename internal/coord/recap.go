@@ -273,7 +273,7 @@ func (s *Service) toolPostRecap(ctx context.Context, c toolCtx) threads.HostTool
 			}
 		}
 	}
-	msgID, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: recapText(a), Source: mainMsgTool, ToolCallID: &c.ToolCallID})
+	msgID, _, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: recapText(a), Source: mainMsgTool, ToolCallID: &c.ToolCallID}, speech{})
 	if err != nil {
 		return failResult(err)
 	}

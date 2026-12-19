@@ -2239,6 +2239,7 @@
 		"noMatch": "No matching settings",
 		"back": "Back to settings",
 		"research": {
+			"menu": "More research actions",
 			"title": "Background research",
 			"hint": "When on, the assistant looks for new information without being asked: public topics you care about, contradictions and stalls across your threads, and the read-only MCP tools you allow. It tells you in the main conversation only when something is worth saying. The web researcher can only search and read public web pages; it never sees your local data.",
 			"enabled": "Turn on background research",
@@ -2273,6 +2274,38 @@
 				"manualLabel": "Tool names (one per line)",
 				"tooMany": "At most {{max}} tools per server",
 				"tooLong": "Tool names can be at most {{max}} characters"
+			}
+		},
+		"proactive": {
+			"open": "Proactive messages…",
+			"title": "Proactive messages",
+			"limit": {
+				"normalDaily": "Daily push limit for proactive messages",
+				"urgentDaily": "Daily push limit for urgent proactive messages",
+				"followupDaily": "Daily check-in limit"
+			},
+			"hint": {
+				"normalDaily": "Messages the assistant sends without being asked are pushed at most this many times per 24 hours; the rest still appear in the main conversation, just without a push.",
+				"urgentDaily": "Proactive messages the assistant marks urgent (waiting would cost you) are counted separately.",
+				"followupDaily": "Things from your conversation worth a quick check-in; 0 = off; needs background research turned on."
+			},
+			"used": "{{used}} / {{cap}} used in the last 24 hours",
+			"invalid": "Enter a whole number from 0 to {{max}}",
+			"preferences": "Proactive preferences",
+			"preferencesHint": "What you want to hear about without asking, what never to raise, and in what form. You and the assistant can both edit this; the assistant only in a conversation you started.",
+			"tooLong": "Over {{limit}} characters; shorten it before saving",
+			"savePreferences": "Save proactive preferences",
+			"history": "History",
+			"historyTitle": "Proactive preferences history",
+			"historyHint": "Each time the preferences are rewritten, the old text is kept (last 10 versions). Restoring also saves the current text first.",
+			"historyEmpty": "No earlier versions yet: when the preferences are rewritten, the previous text is kept here.",
+			"savedAt": "Saved {{when}}",
+			"blank": "(empty)",
+			"restore": "Restore this version",
+			"openThread": "Open chat",
+			"by": {
+				"owner": "Rewritten by you",
+				"bot": "Rewritten by the bot"
 			}
 		}
 	},
@@ -7516,6 +7549,35 @@
 			"create_room": "Created a room",
 			"set_room_members": "Changed room members",
 			"request_mcp_authorization": "Authorized an MCP server"
+		},
+		"selfInitiated": "Set by the assistant",
+		"selfInitiatedHint": "You did not ask for this; messages it brings count as proactive and are subject to the daily push limits",
+		"jobs": {
+			"title": "System background jobs",
+			"hint": "Jobs Oryn runs on its own in the background. Read-only; their switches are on their own settings pages — click a name to go there.",
+			"off": "Off",
+			"never": "Never run",
+			"last": "last {{when}}",
+			"every": "every {{d}}",
+			"cadence": {
+				"research_web": "per topic check time",
+				"recap": "daily at a set time"
+			},
+			"kind": {
+				"research_web": "Web topic follow-up",
+				"research_mine": "Topic mining from conversations",
+				"research_internal": "Internal connections",
+				"research_mcp": "Mail and calendar check and check-ins",
+				"patrol": "Patrol",
+				"recap": "Daily recap",
+				"memory_retain": "Memory writing",
+				"memory_curate": "Memory topic curation"
+			},
+			"status": {
+				"ok": "OK",
+				"failed": "Failed",
+				"running": "Running"
+			}
 		}
 	},
 	"schedule": {
@@ -7817,6 +7879,17 @@
 		}
 	},
 	"mainline": {
+		"say": {
+			"menu": "Message source",
+			"proactive": "Proactive",
+			"urgent": "Urgent",
+			"pushed": "Pushed",
+			"quota": "Not pushed (daily proactive push limit reached)",
+			"fromSchedule": "From reminder “{{name}}”",
+			"fromResearch": "From background research",
+			"watch": "Watching: {{name}}",
+			"until": "until {{when}}"
+		},
 		"sourceResearch": "Background research",
 		"failed": "This turn failed before a reply",
 		"live": {

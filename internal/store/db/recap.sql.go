@@ -321,6 +321,55 @@ func (q *Queries) ListDueRecapBots(ctx context.Context, now *int64) ([]ListDueRe
 	return items, nil
 }
 
+const listRecapBots = `-- name: ListRecapBots :many
+SELECT id, is_primary, archived_at, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at
+FROM bots WHERE archived_at IS NULL ORDER BY is_primary DESC, created_at, id
+`
+
+type ListRecapBotsRow struct {
+	ID           string `json:"id"`
+	IsPrimary    int64  `json:"isPrimary"`
+	ArchivedAt   *int64 `json:"archivedAt"`
+	RecapEnabled int64  `json:"recapEnabled"`
+	RecapMinute  int64  `json:"recapMinute"`
+	RecapDays    int64  `json:"recapDays"`
+	RecapTz      string `json:"recapTz"`
+	RecapNextAt  *int64 `json:"recapNextAt"`
+}
+
+// Every unarchived bot with its recap settings (system jobs overview).
+func (q *Queries) ListRecapBots(ctx context.Context) ([]ListRecapBotsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecapBots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecapBotsRow{}
+	for rows.Next() {
+		var i ListRecapBotsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsPrimary,
+			&i.ArchivedAt,
+			&i.RecapEnabled,
+			&i.RecapMinute,
+			&i.RecapDays,
+			&i.RecapTz,
+			&i.RecapNextAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecapItemEvents = `-- name: ListRecapItemEvents :many
 SELECT i.number, e.kind, e.actor_kind, e.data, e.created_at
 FROM work_item_events e

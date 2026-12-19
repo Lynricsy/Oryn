@@ -192,7 +192,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// assistant
 	set("assistant", opRead, none, "listAssistantMcpServers", "getAssistantMain", "getAssistantNotes", "getAssistantComputer",
 		"listAssistantFiles", "getAssistantSettings", "getAssistantIdentity", "getResearchSettings", "listResearchTopics",
-		"getResearchTopic", "listResearchRuns")
+		"getResearchTopic", "listResearchRuns", "getProactiveSettings", "listProactivePrefsVersions")
 	set("assistant", opWrite, none, "pauseAssistantComputer", "createResearchTopic",
 		"updateResearchTopic", "deleteResearchTopic", "runResearchTopic")
 	set("assistant", opConfirm, none, "resetAssistantComputer", "deleteAssistantFile", "putAssistantSettings", "putResearchSettings")
@@ -201,6 +201,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opRead, opPolicy{Guard: guardPrimaryBot}, "listBotSkills", "getBotSkill")
 	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteBotSkill")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putAssistantNotes")
+	set("assistant", opDeny, deny(denyNative("update_proactive_prefs")), "putProactiveSettings")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeAssistantComputer")
 	set("assistant", opDeny, deny(denyNative("save_file")), "uploadAssistantFile")
 	set("assistant", opDeny, deny(denyNative("share_file")), "patchAssistantFile")
@@ -503,7 +504,7 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// insights
 	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
-		"getOrbStats", "getOutputStats", "getBudget", "getCoordinator", "listAutomationActions")
+		"getOrbStats", "getOutputStats", "getBudget", "getCoordinator", "listAutomationActions", "listSystemJobs")
 	set("insights", opWrite, none, "putBudget")
 
 	// browser-relay（M27）：只读查询开放，解绑放行，绑定本机 Chrome 必须经主人确认；线程路径写操作均加 guardThread；WS 升级为内部通道

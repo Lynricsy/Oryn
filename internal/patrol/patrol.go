@@ -610,19 +610,53 @@ func (s *Service) view(ctx context.Context, b botState) (apigen.BotPatrol, error
 		custom := true
 		out.Custom = &custom
 	}
-	if out.On && b.ArchivedAt == nil && !scopeEmpty(scope) {
-		next := s.cfg.Now().UnixMilli()
-		if b.LastRunAt != nil {
-			next = max(next, time.UnixMilli(*b.LastRunAt).Add(Every).UnixMilli())
-		}
-		out.NextAt = &next
-	}
+	out.NextAt = s.nextAt(b, scope)
 	rows, err := s.st.Q.ListRecentBotSuggestions(ctx, db.ListRecentBotSuggestionsParams{BotID: b.ID, Lim: maxRecent})
 	if err != nil {
 		return apigen.BotPatrol{}, err
 	}
 	for _, r := range rows {
 		out.Recent = append(out.Recent, ToAPI(r))
+	}
+	return out, nil
+}
+
+// nextAt 是下一轮巡视的时刻：开着、未归档且范围非空时为 max(现在, 上轮 + Every)，否则 nil（不会再跑）。
+func (s *Service) nextAt(b botState, scope apigen.BotPatrolScope) *int64 {
+	if !b.on() || b.ArchivedAt != nil || scopeEmpty(scope) {
+		return nil
+	}
+	next := s.cfg.Now().UnixMilli()
+	if b.LastRunAt != nil {
+		next = max(next, time.UnixMilli(*b.LastRunAt).Add(Every).UnixMilli())
+	}
+	return &next
+}
+
+// Jobs 返回每个未归档 Bot 的巡视作业概况（M55 系统后台作业总览）。只读；巡视不落库每轮的结果，故没有 lastStatus。
+func (s *Service) Jobs(ctx context.Context) ([]apigen.SystemJob, error) {
+	rows, err := s.st.Q.ListPatrolBots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []apigen.SystemJob{}
+	for _, r := range rows {
+		if r.ArchivedAt != nil {
+			continue
+		}
+		b := botState{
+			ID: r.ID, IsPrimary: r.IsPrimary, Patrol: r.Patrol, ArchivedAt: r.ArchivedAt, LastRunAt: r.LastRunAt,
+			SuggestDaily: r.SuggestDaily,
+		}
+		scope, err := s.scopeOf(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		next := s.nextAt(b, scope)
+		out = append(out, apigen.SystemJob{
+			ID: "patrol:" + r.ID, Kind: apigen.SystemJobPatrol, BotID: new(r.ID), Enabled: next != nil,
+			EverySeconds: new(int(Every.Seconds())), LastRunAt: r.LastRunAt, NextRunAt: next,
+		})
 	}
 	return out, nil
 }

@@ -160,3 +160,8 @@ WHERE kind = 'recap' AND restricted = 1 AND delivered_at IS NULL AND COALESCE(bo
 
 -- name: CountOpenBotSuggestions :one
 SELECT COUNT(*) FROM bot_suggestions WHERE bot_id = @bot_id AND status = 'open';
+
+-- Every unarchived bot with its recap settings (system jobs overview).
+-- name: ListRecapBots :many
+SELECT id, is_primary, archived_at, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at
+FROM bots WHERE archived_at IS NULL ORDER BY is_primary DESC, created_at, id;

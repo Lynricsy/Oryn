@@ -2239,6 +2239,7 @@
 		"noMatch": "没有匹配的设置",
 		"back": "返回设置",
 		"research": {
+			"menu": "后台研究的更多操作",
 			"title": "后台研究",
 			"hint": "开着时，全局助手会在你没问的时候自己去看新信息：公网上你关心的话题、线程之间的矛盾与卡住、你允许的 MCP 只读工具。值得说才在主线里告诉你。公网研究员只能搜索和读公网网页，碰不到你的任何本地数据。",
 			"enabled": "开启后台研究",
@@ -2273,6 +2274,38 @@
 				"manualLabel": "工具名（每行一个）",
 				"tooMany": "每个服务器至多 {{max}} 个工具",
 				"tooLong": "工具名至多 {{max}} 个字符"
+			}
+		},
+		"proactive": {
+			"open": "主动消息…",
+			"title": "主动消息",
+			"limit": {
+				"normalDaily": "普通主动消息每日推送上限",
+				"urgentDaily": "紧急主动消息每日推送上限",
+				"followupDaily": "对话跟进每日上限"
+			},
+			"hint": {
+				"normalDaily": "助手没被要求时主动发来的消息，每 24 小时至多推送这么多次；超出的仍写进主线，只是不推送。",
+				"urgentDaily": "助手标为紧急的主动消息（等下去会误事的）单独计数。",
+				"followupDaily": "从对话里挑出该问一句进展的事；0 = 关闭；需要开启后台研究。"
+			},
+			"used": "过去 24 小时已用 {{used}} / {{cap}}",
+			"invalid": "请输入 0 到 {{max}} 之间的整数",
+			"preferences": "主动偏好",
+			"preferencesHint": "想在没问的时候听到什么、什么永远别提、用什么形式。你和助手都能改，助手只在你亲自发起的对话里改。",
+			"tooLong": "超过 {{limit}} 字，请压缩后再保存",
+			"savePreferences": "保存主动偏好",
+			"history": "历史",
+			"historyTitle": "主动偏好历史",
+			"historyHint": "主动偏好每次被整段改写前，旧文本都会留一版（最近 10 版）。恢复也会先把当前文本存成一版。",
+			"historyEmpty": "还没有旧版：主动偏好被改写时，这里会留下改写前的文本。",
+			"savedAt": "这一版存于 {{when}}",
+			"blank": "（空）",
+			"restore": "恢复这一版",
+			"openThread": "看对话",
+			"by": {
+				"owner": "被你改写",
+				"bot": "被 Bot 改写"
 			}
 		}
 	},
@@ -7516,6 +7549,35 @@
 			"create_room": "建群聊房间",
 			"set_room_members": "调整房间成员",
 			"request_mcp_authorization": "授权 MCP 服务器"
+		},
+		"selfInitiated": "助手自行设定",
+		"selfInitiatedHint": "主人没有要求；它带来的消息算主动消息，受每日推送上限约束",
+		"jobs": {
+			"title": "系统后台作业",
+			"hint": "Oryn 自己在后台定期运行的作业，只读；开关在各自的设置页里，点名称前往。",
+			"off": "未启用",
+			"never": "从未运行",
+			"last": "上次 {{when}}",
+			"every": "每 {{d}}",
+			"cadence": {
+				"research_web": "按各话题的检查时间",
+				"recap": "每天定时"
+			},
+			"kind": {
+				"research_web": "公网话题跟进",
+				"research_mine": "对话话题挖掘",
+				"research_internal": "内部关联",
+				"research_mcp": "邮件日程检查与对话跟进",
+				"patrol": "巡视",
+				"recap": "每日回顾",
+				"memory_retain": "记忆写入",
+				"memory_curate": "记忆主题整理"
+			},
+			"status": {
+				"ok": "正常",
+				"failed": "失败",
+				"running": "运行中"
+			}
 		}
 	},
 	"schedule": {
@@ -7817,6 +7879,17 @@
 		}
 	},
 	"mainline": {
+		"say": {
+			"menu": "消息来源",
+			"proactive": "主动消息",
+			"urgent": "紧急",
+			"pushed": "已推送",
+			"quota": "未推送（主动推送已达今日上限）",
+			"fromSchedule": "来自提醒「{{name}}」",
+			"fromResearch": "来自后台研究",
+			"watch": "盯守：{{name}}",
+			"until": "至 {{when}}"
+		},
 		"sourceResearch": "后台研究",
 		"failed": "这一轮出错了，没能回复",
 		"live": {

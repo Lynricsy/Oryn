@@ -447,6 +447,56 @@ describe("Transcript：主线气泡", () => {
 		expect(onHiddenReveal).toHaveBeenCalledTimes(1);
 	});
 
+	it("投递信息只在消息菜单的「消息来源」里（M55）：气泡上不显示；能跳转的依据点了就去；普通约定消息没有这一项", () => {
+		const value: TranscriptContextValue = {
+			...ctx,
+			toolResults: new Map([
+				[
+					"call-2-0",
+					result({
+						delivery: {
+							class: "proactive",
+							pushed: false,
+							reason: "quota",
+							trigger: { kind: "schedule", name: "补货" },
+						},
+						basis: [{ kind: "item", ref: "12" }],
+					}),
+				],
+				["call-2-1", result({ delivery: { class: "agreed", pushed: true } })],
+			]),
+		};
+		mount(
+			[
+				userText(1, "补货了告诉我"),
+				reply(2, "", [say("补货了。"), say("好的。")]),
+			],
+			{
+				value,
+			},
+		);
+		expect(bubbles()[0]).not.toHaveTextContent("主动消息");
+		fireEvent.click(botMenu());
+		fireEvent.click(screen.getByRole("menuitem", { name: /消息来源/ }));
+		expect(
+			screen.getByRole("menuitem", { name: /主动消息 · 未推送/ }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("menuitem", { name: /来自提醒「补货」/ }),
+		).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("menuitem", { name: "#12" }));
+		expect(screen.getByTestId("where")).toHaveTextContent("/items/12");
+
+		fireEvent.click(
+			within(bubbles()[1]?.parentElement as HTMLElement).getByRole("button", {
+				name: "消息操作",
+			}),
+		);
+		expect(
+			screen.queryByRole("menuitem", { name: /消息来源/ }),
+		).not.toBeInTheDocument();
+	});
+
 	it("消息菜单「查看过程」切到这条主线的过程视图", () => {
 		mount([userText(1, "在吗"), reply(2, "", [say("在的。")])], {
 			value: delivered("call-2-0"),

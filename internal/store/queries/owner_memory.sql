@@ -93,6 +93,9 @@ LIMIT @lim OFFSET @off;
 -- name: CountOwnerMemorySourcesFailing :one
 SELECT COUNT(*) FROM owner_memory_sources WHERE last_error IS NOT NULL;
 
+-- name: LatestOwnerMemoryRetain :one
+SELECT CAST(COALESCE(MAX(retained_at), 0) AS INTEGER) FROM owner_memory_sources;
+
 -- Sources whose thread no longer exists: their documents must be forgotten.
 -- name: ListOrphanOwnerMemorySources :many
 SELECT s.thread_id FROM owner_memory_sources s

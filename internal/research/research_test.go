@@ -25,6 +25,9 @@ type fakeHost struct {
 	findings  []Finding
 	threads   []string
 	excerpts  map[string]Excerpt
+	// talk 是 RecentTalk 的返回值；talkCalls 是被调用的次数（M55）。
+	talk      Excerpt
+	talkCalls int
 	refreshes int
 	// models 记下每次 SetResearcherModel 的 "模型|档位"
 	models     []string
@@ -77,6 +80,14 @@ func (h *fakeHost) Excerpt(_ context.Context, threadID string, _ int64) (Excerpt
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.excerpts[threadID], nil
+}
+
+// RecentTalk 返回 talk（M55 对话跟进）并计数。
+func (h *fakeHost) RecentTalk(context.Context, time.Time) (Excerpt, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.talkCalls++
+	return h.talk, nil
 }
 
 func (h *fakeHost) PostFinding(_ context.Context, f Finding) {

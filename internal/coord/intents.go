@@ -55,6 +55,7 @@ var toolIntentClass = map[string]string{
 	ToolSetThreadModel:         intentRedo,
 	ToolRemember:               intentRedo,
 	ToolUpdateNotes:            intentRedo,
+	ToolUpdateProactivePrefs:   intentRedo,
 	ToolUpdateProfile:          intentRedo,
 	ToolSetEffort:              intentRedo,
 	ToolWriteSkill:             intentRedo,

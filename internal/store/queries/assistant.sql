@@ -53,9 +53,10 @@ UPDATE assistant_confirmations SET state = @state, error = sqlc.narg(error) WHER
 -- restricted = 1: the finding came from outside content and only goes to the restricted main agent (M26).
 -- bot_id (M44): whose main conversation gets it; NULL = the primary bot.
 -- name: InsertAssistantInbox :exec
-INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted, bot_id)
+INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted, bot_id,
+                             proactive)
 VALUES (@id, @kind, @source_id, @source_name, @thread_id, @outcome, @body, sqlc.narg(error), @created_at, @restricted,
-        sqlc.narg(bot_id));
+        sqlc.narg(bot_id), @proactive);
 
 -- name: ListPendingAssistantInbox :many
 SELECT * FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT @lim;

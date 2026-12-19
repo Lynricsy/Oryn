@@ -112,6 +112,9 @@ type Input struct {
 	// BotID 是定时的归属 Bot（M44）：交给助手时投给它的主线，Bot 归档时随之暂停。nil = 未给出（新建取主 Bot，
 	// 更新沿用现值）；"" = 主 Bot。主线上的提醒固定归该主线的 Bot（给出时须一致，没给时自动取）。
 	BotID *string
+	// SelfInitiated 仅本对话（thread 模式）且由 agent 定义：助手自己决定盯的提醒（主人没有要求，M55）。
+	// nil = 新建时为假、更新时沿用现值；主人改写时恒清零。
+	SelfInitiated *bool
 }
 
 // Filter 是 List 的过滤条件；空串 = 不限。NoProject 只列没有项目的 new_thread 定时。
@@ -455,6 +458,9 @@ func (s *Service) createLocked(ctx context.Context, in Input, createdBy string) 
 	if norm.Kind == KindOnce {
 		p.RunAt = norm.At
 	}
+	if createdBy == createdByAgent && norm.Mode == ModeThread && norm.SelfInitiated != nil && *norm.SelfInitiated {
+		p.SelfInitiated = 1
+	}
 	setGate(&p.GateHost, &p.GateCommand, &p.GateTimeout, norm.Gate)
 	if norm.Mode == ModeThread {
 		p.ThreadID = new(norm.ThreadID)
@@ -587,6 +593,16 @@ func (s *Service) updateLocked(ctx context.Context, id string, in Input, created
 		ID: id, Name: norm.Name, Kind: norm.Kind, Spec: norm.spec(), Timezone: norm.Timezone, EndsAt: norm.EndsAt,
 		Prompt: norm.Prompt, Enabled: enabled, PausedReason: paused, NextRunAt: next, UpdatedAt: now.UnixMilli(),
 		Overlap: OverlapSkip, KeepLast: defaultKeepLast, CreatedBy: createdBy,
+	}
+	// 来源声明：主人在界面里改过就算主人的；agent 改写时沿用现值，显式给出时覆盖
+	if createdBy == createdByAgent {
+		p.SelfInitiated = cur.SelfInitiated
+		if norm.SelfInitiated != nil {
+			p.SelfInitiated = 0
+			if *norm.SelfInitiated {
+				p.SelfInitiated = 1
+			}
+		}
 	}
 	if norm.Kind == KindOnce {
 		p.RunAt = norm.At
@@ -1209,6 +1225,9 @@ func (s *Service) toAPI(ctx context.Context, r db.Schedule) (apigen.Schedule, er
 		OpenRuns: int(open), Rev: r.Rev, ThreadID: r.ThreadID, ProjectID: r.ProjectID, SpaceID: r.SpaceID,
 		Role: r.Role, ThinkingLevel: r.ThinkingLevel, Provider: r.Provider, OrbType: r.OrbType, Model: parseModel(r.Model),
 		HandToAssistant: r.HandToAssistant != 0, Gate: gateOf(r), BotID: botOrPrimary(r.BotID),
+	}
+	if r.SelfInitiated != 0 {
+		out.SelfInitiated = new(true)
 	}
 	switch hook, err := s.st.Q.GetScheduleWebhook(ctx, r.ID); {
 	case err == nil:

@@ -182,7 +182,10 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 		spec, interactive = hs, true
 	}
 	// 主线上视图是一次投递：必须有标题（推送与搜索只取标题），幂等写 main_messages
-	var messageID string
+	var (
+		messageID string
+		delivery  map[string]any
+	)
 	if main {
 		var title string
 		_ = json.Unmarshal(args["title"], &title)
@@ -193,11 +196,14 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 		case utf8.RuneCountInString(title) > viewTitleMax:
 			return failResult(errf(CodeInvalid, "title must be at most %d characters", viewTitleMax))
 		}
-		id, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: title, Source: mainMsgTool, ToolCallID: &c.ToolCallID})
+		// M55：主线上的视图也是一条消息，同样经投递关口（档位与配额同 tell_owner）
+		class, trig := s.classifySpeech(ctx, c)
+		sp := speech{class: class}
+		id, pr, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: title, Source: mainMsgTool, ToolCallID: &c.ToolCallID}, sp)
 		if err != nil {
 			return failResult(err)
 		}
-		messageID = id
+		messageID, delivery = id, deliveryDetails(sp, pr, trig)
 	}
 	// 真正挂起等作答时忽略 endTurn：作答要回到这次调用、同一回合继续
 	if !await || !interactive || !viewCallAnswerable(c.ToolCallID) {
@@ -213,7 +219,7 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 		r := viewResult(text, "rendered", spec, nil)
 		d := r.Details.(map[string]any)
 		if main {
-			d["messageId"] = messageID
+			d["messageId"], d["delivery"] = messageID, delivery
 		}
 		if endTurn {
 			// Core 把带 orynEndTurn 的结果当终止型：这批工具跑完就结束回合，不再请求模型

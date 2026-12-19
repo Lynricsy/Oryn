@@ -234,6 +234,7 @@ type AssistantInbox struct {
 	DeliveredAt *int64  `json:"deliveredAt"`
 	Restricted  int64   `json:"restricted"`
 	BotID       *string `json:"botId"`
+	Proactive   int64   `json:"proactive"`
 }
 
 type AssistantSetting struct {
@@ -980,6 +981,10 @@ type MainMessage struct {
 	AnchorEntryID *string `json:"anchorEntryId"`
 	TurnKey       *string `json:"turnKey"`
 	CreatedAt     int64   `json:"createdAt"`
+	Class         string  `json:"class"`
+	Bucket        *string `json:"bucket"`
+	PushedAt      *int64  `json:"pushedAt"`
+	SeenAt        *int64  `json:"seenAt"`
 }
 
 type MainTurnTitle struct {
@@ -1463,6 +1468,26 @@ type PortalShare struct {
 	ExpiresAt int64  `json:"expiresAt"`
 }
 
+type ProactivePrefsVersion struct {
+	ID             int64   `json:"id"`
+	Text           string  `json:"text"`
+	PrefsUpdatedAt *int64  `json:"prefsUpdatedAt"`
+	SavedAt        int64   `json:"savedAt"`
+	Actor          string  `json:"actor"`
+	BotID          *string `json:"botId"`
+	ThreadID       *string `json:"threadId"`
+}
+
+type ProactiveSetting struct {
+	ID                   int64  `json:"id"`
+	NormalDaily          int64  `json:"normalDaily"`
+	UrgentDaily          int64  `json:"urgentDaily"`
+	FollowupDaily        int64  `json:"followupDaily"`
+	Preferences          string `json:"preferences"`
+	PreferencesUpdatedAt *int64 `json:"preferencesUpdatedAt"`
+	UpdatedAt            int64  `json:"updatedAt"`
+}
+
 type Project struct {
 	ID                      string  `json:"id"`
 	Name                    string  `json:"name"`
@@ -1670,6 +1695,7 @@ type ResearchRun struct {
 	Error      *string `json:"error"`
 	StartedAt  int64   `json:"startedAt"`
 	FinishedAt *int64  `json:"finishedAt"`
+	Followups  int64   `json:"followups"`
 }
 
 type ResearchSetting struct {
@@ -1689,6 +1715,7 @@ type ResearchSetting struct {
 	CappedDay      *string `json:"cappedDay"`
 	UpdatedAt      int64   `json:"updatedAt"`
 	ThinkingLevel  *string `json:"thinkingLevel"`
+	FollowupCursor *int64  `json:"followupCursor"`
 }
 
 type ResearchTopic struct {
@@ -1854,6 +1881,7 @@ type Schedule struct {
 	GateCommand     *string `json:"gateCommand"`
 	GateTimeout     *int64  `json:"gateTimeout"`
 	BotID           *string `json:"botId"`
+	SelfInitiated   int64   `json:"selfInitiated"`
 }
 
 type ScheduleRun struct {

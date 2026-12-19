@@ -11,6 +11,8 @@
  * 跟进话题的列出 / 新建 / 读取 / 修改 / 删除（置 `dismissed`）/ 立即检查，以及空的运行记录。校验同服务端。
  * 列出 MCP 服务器的工具（M26）：可用的 HTTP 服务器回 `MOCK_MCP_TOOLS`；SSE → 400 `unsupported_transport`；
  * 不可用 → 400 `invalid_request`；找不到 → 404。
+ * 主动消息（M55）：`GET / PUT /assistant/proactive`（缺省值同服务端，过去 24 小时用量是演示值）与
+ * `GET /assistant/proactive/versions`（偏好文字变化时把旧文字压进版本表，最多 10 版，新的在前）。校验同服务端。
  * 主 Bot 技能（M41 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
  * （缺省现行版本，已删除 → 404）、`DELETE /assistant/skills/{name}`（追加主人写的墓碑版；没有或已删除 → 404）。
  */
@@ -212,6 +214,23 @@ export class MockAssistant {
 	};
 	/** 研究员对话今天的花费（演示值） */
 	researchSpentToday = 0.42;
+	/** 主动消息的设置（M55）：缺省值同服务端。 */
+	proactive: Schemas["ProactiveSettings"] = {
+		normalDaily: 4,
+		urgentDaily: 3,
+		followupDaily: 1,
+		preferences: "",
+	};
+	/** 过去 24 小时的主动推送用量（演示值） */
+	proactiveUsage: Schemas["ProactiveUsage"] = {
+		normal: 1,
+		urgent: 0,
+		followups: 0,
+	};
+	proactivePrefsUpdatedAt: number | undefined;
+	/** 偏好文字被覆盖前的版本（新的在前，最多 10 版） */
+	proactiveVersions: Schemas["ProactivePrefsVersion"][] = [];
+	private proactiveSeq = 0;
 	/** 跟进话题（含已删除的 `dismissed`，标题去重要看全部） */
 	topics: ResearchTopic[] = researchTopicFixtures();
 	private topicSeq = 0;
@@ -341,7 +360,68 @@ export class MockAssistant {
 			return this.handleSkills(req, decodeURIComponent(skill[1] ?? ""), m);
 		if (p.startsWith("assistant/research/"))
 			return this.handleResearch(req, p.slice("assistant/research/".length), m);
+		if (p === "assistant/proactive") {
+			if (m === "GET") return json(this.proactiveEnvelope());
+			if (m === "PUT")
+				return this.putProactive(
+					(await req.json()) as Schemas["ProactiveSettings"],
+				);
+			return null;
+		}
+		if (p === "assistant/proactive/versions" && m === "GET")
+			return json({
+				items: this.proactiveVersions,
+			} satisfies Schemas["ProactivePrefsVersionList"]);
 		return null;
+	}
+
+	private proactiveEnvelope(): Schemas["ProactiveSettingsEnvelope"] {
+		return {
+			settings: this.proactive,
+			usage: this.proactiveUsage,
+			...(this.proactivePrefsUpdatedAt !== undefined
+				? { preferencesUpdatedAt: this.proactivePrefsUpdatedAt }
+				: {}),
+		};
+	}
+
+	private putProactive(b: Schemas["ProactiveSettings"]): Response {
+		const inRange = (n: unknown, max: number) =>
+			Number.isInteger(n) && (n as number) >= 0 && (n as number) <= max;
+		if (!inRange(b.normalDaily, 50) || !inRange(b.urgentDaily, 50))
+			return invalid("normalDaily and urgentDaily must be between 0 and 50");
+		if (!inRange(b.followupDaily, 10))
+			return invalid("followupDaily must be between 0 and 10");
+		const text = typeof b.preferences === "string" ? b.preferences : "";
+		const n = [...text].length;
+		if (n > PREFERENCES_MAX)
+			return invalid(
+				`the preferences have ${n} characters; the limit is ${PREFERENCES_MAX}`,
+			);
+		const now = Date.now();
+		const old = this.proactive.preferences;
+		if (text !== old) {
+			if (old !== "") {
+				this.proactiveSeq += 1;
+				this.proactiveVersions = [
+					{
+						id: this.proactiveSeq,
+						text: old,
+						savedAt: now,
+						by: "owner" as const,
+					},
+					...this.proactiveVersions,
+				].slice(0, 10);
+			}
+			this.proactivePrefsUpdatedAt = now;
+		}
+		this.proactive = {
+			normalDaily: b.normalDaily,
+			urgentDaily: b.urgentDaily,
+			followupDaily: b.followupDaily,
+			preferences: text,
+		};
+		return json(this.proactiveEnvelope());
 	}
 
 	private researchEnvelope(): Schemas["ResearchSettingsEnvelope"] {

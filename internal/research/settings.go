@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/proactive"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -211,4 +212,19 @@ func deref(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// ownerPrefs 是私有研究员（挖掘、内部关联、邮件日程检查）提示词里的偏好：研究偏好，后接主人的主动偏好（M55，非空时）。
+// 读主动设置失败只记日志。
+func (s *Service) ownerPrefs(ctx context.Context, set settingsRow) string {
+	out := set.Preferences
+	p, err := proactive.Load(ctx, s.st.Q)
+	if err != nil {
+		slog.Warn("research: 读取主动偏好失败", "err", err)
+		return out
+	}
+	if strings.TrimSpace(p.Preferences) != "" {
+		out = preferencesText(out) + "\n\nWhat the owner wants to hear about without asking (applies to everything you report):\n" + p.Preferences
+	}
+	return out
 }

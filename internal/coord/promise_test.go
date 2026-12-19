@@ -124,7 +124,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 主人回合用 tell_owner 承诺，有回报登记指向主线 → 不追问；没有兜底（已经说过）
 	say("user", "顺便看看磁盘")
 	say("assistant", tellCall("t1", "好的，完成后通知你。"))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "好的，完成后通知你。", Source: mainMsgTool, ToolCallID: new("t1")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "好的，完成后通知你。", Source: mainMsgTool, ToolCallID: new("t1")}, speech{})
 	require.NoError(t, err)
 	say("assistant", "（幕后：派个线程）")
 	w := e.work("disk")
@@ -145,7 +145,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 主人回合：说过话之后又调用了别的工具、最后没再说 → 收尾提醒（D2）
 	say("user", "再看下内存")
 	say("assistant", tellCall("t2", "开始看内存"))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "开始看内存", Source: mainMsgTool, ToolCallID: new("t2")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "开始看内存", Source: mainMsgTool, ToolCallID: new("t2")}, speech{})
 	require.NoError(t, err)
 	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c9", "name": ToolReadThread, "arguments": map[string]any{}}})
 	say("assistant", "内存正常。")
@@ -158,7 +158,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 最后一条说出口的消息承诺稍后汇报、没有后台工作 → 追问
 	say("user", "还有 CPU")
 	say("assistant", tellCall("t3", "I'll get back to you shortly."))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "I'll get back to you shortly.", Source: mainMsgTool, ToolCallID: new("t3")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "I'll get back to you shortly.", Source: mainMsgTool, ToolCallID: new("t3")}, speech{})
 	require.NoError(t, err)
 	e.c.checkMainTurn(e.ctx, main.ID)
 	got = sink.to(main.ID)
@@ -179,7 +179,7 @@ func TestMainTurnCheck(t *testing.T) {
 	// 主人回合里只发了一张视图（已落库）、最后以幕后正文结束：视图就是说过话，不兜底、不追问
 	say("user", "今天有什么安排")
 	say("assistant", []any{map[string]any{"type": "toolCall", "id": "v1", "name": ToolRenderUI, "arguments": map[string]any{"title": "今天的安排"}}})
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "今天的安排", Source: mainMsgTool, ToolCallID: new("v1")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "今天的安排", Source: mainMsgTool, ToolCallID: new("v1")}, speech{})
 	require.NoError(t, err)
 	say("assistant", "（幕后：卡片已经发了）")
 	before := len(messages())
@@ -195,9 +195,41 @@ func TestMainTurnCheck(t *testing.T) {
 	require.False(t, promisesLater(ack))
 	say("user", "帮我查下 X")
 	say("assistant", tellCall("t4", ack))
-	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: ack, Source: mainMsgTool, ToolCallID: new("t4")})
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: ack, Source: mainMsgTool, ToolCallID: new("t4")}, speech{})
 	require.NoError(t, err)
 	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c10", "name": ToolCreateThread, "arguments": map[string]any{"prompt": "查 X"}}})
 	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 3, "说过话之后只派了线程不追问")
+}
+
+// M55：主人回合以纯文本「我帮你盯着」结束 → 兜底照发，随后追问一次（没经过盯守核验）；同一开启消息只追问一次。
+func TestFallbackWatchCheck(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bots SET speech_since = 0`)
+	require.NoError(t, err)
+	sink := &captureDeliver{}
+	e.c.autoDeliver = sink.deliver
+	ts := e.c.nowMs()
+	n := 0
+	say := func(role string, content any) {
+		n++
+		ts++
+		addMainMsg(t, e, main.ID, n, ts, role, content)
+		require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: new(fmt.Sprintf("m%03d", n)), ID: main.ID}))
+	}
+	say("user", "这款显卡有货吗")
+	say("assistant", "暂时没货，我帮你盯着，补货了告诉你。")
+	e.c.checkMainTurn(e.ctx, main.ID)
+	msgs, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1, "兜底照发")
+	got := sink.to(main.ID)
+	require.Len(t, got, 1)
+	assert.True(t, strings.HasPrefix(got[0].Text, "[Oryn self-check · automatic] Your last reply told the owner you are watching"), got[0].Text)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, sink.to(main.ID), 1, "同一开启消息只追问一次")
 }
