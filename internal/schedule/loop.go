@@ -18,8 +18,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// runTagPrefix 是定时运行 id 的前缀，也是带标签投递里定时的标签前缀（契约 C1）。
-const runTagPrefix = "srn_"
+// RunTagPrefix 是定时运行 id 的前缀，也是带标签投递里定时的标签前缀（契约 C1）。
+const RunTagPrefix = "srn_"
 
 // ---- 事件循环 ----
 
@@ -231,7 +231,7 @@ func (s *Service) Seen(string) {}
 
 // TurnEnded 实现 threads.Observer：只入队定时运行的标签（契约 C1.5）。
 func (s *Service) TurnEnded(ev threads.TurnEvent) {
-	if !strings.HasPrefix(ev.Tag, runTagPrefix) {
+	if !strings.HasPrefix(ev.Tag, RunTagPrefix) {
 		return
 	}
 	s.enqueue(event{kind: evTurn, runID: ev.Tag, threadID: ev.ThreadID, turn: ev})

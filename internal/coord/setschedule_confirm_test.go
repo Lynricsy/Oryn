@@ -134,3 +134,63 @@ func TestSetScheduleOnceCardExpiresAtDeadline(t *testing.T) {
 	assert.Empty(t, list, "过期的卡不执行")
 	assert.Empty(t, ce.actions(), "没有执行就不写审计")
 }
+
+// M55：来源声明。主人回合照声明；自动回合免确认的自建提醒新建时算助手自行设定，更新主人回合建的提醒不改来源；确认卡
+// 批准后建出的算约定；指向别的线程带 selfInitiated → invalid_request。
+func TestSetScheduleSelfInitiated(t *testing.T) {
+	ce := newConfirmEnv(t)
+	main, err := ce.c.EnsureMain(ce.ctx, "")
+	require.NoError(t, err)
+	now := ce.c.cfg.Now()
+	ms := func(d time.Duration) string { return strconv.FormatInt(now.Add(d).UnixMilli(), 10) }
+	sched := func(m map[string]any) map[string]any {
+		t.Helper()
+		require.Contains(t, m, "schedule")
+		return m["schedule"].(map[string]any)
+	}
+
+	declared := sched(resultMap(t, ce.call(main, ToolSetSchedule, `{"action":"set","name":"盯价","kind":"every","every":"3h","endsAt":`+ms(48*time.Hour)+`,"prompt":"看价格","selfInitiated":true}`, true)))
+	assert.Equal(t, true, declared["selfInitiated"], "主人回合照声明")
+	plain := sched(resultMap(t, ce.call(main, ToolSetSchedule, `{"action":"set","name":"主人要的","kind":"once","at":`+ms(time.Hour)+`,"prompt":"提醒我"}`, true)))
+	assert.NotContains(t, plain, "selfInitiated", "未声明时字段缺省")
+
+	auto := sched(resultMap(t, ce.call(main, ToolSetSchedule, `{"action":"set","name":"盯库存","kind":"every","every":"3h","endsAt":`+ms(48*time.Hour)+`,"prompt":"看库存"}`, false)))
+	assert.Equal(t, true, auto["selfInitiated"], "自动回合免确认的自建提醒新建时算助手自行设定")
+
+	upd := sched(resultMap(t, ce.call(main, ToolSetSchedule, `{"action":"set","scheduleId":"`+plain["id"].(string)+`","name":"主人要的","kind":"once","at":`+ms(2*time.Hour)+`,"prompt":"提醒我"}`, true)))
+	assert.NotContains(t, upd, "selfInitiated", "更新不改来源")
+
+	asst := ce.assistant()
+	m := resultMap(t, ce.call(asst, ToolSetSchedule, `{"action":"set","name":"卡上的","kind":"every","every":"1h","prompt":"p","selfInitiated":true}`, false))
+	require.Equal(t, "awaiting_owner", m["status"])
+	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(m["confirmationId"].(string), true)))
+	ce.result()
+	list, err := ce.c.sched.List(ce.ctx, schedule.Filter{ThreadID: asst.ID})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Nil(t, list[0].SelfInitiated, "确认卡批准后建出的算约定")
+
+	work := ce.work("do it")
+	r := ce.call(main, ToolSetSchedule, `{"action":"set","threadId":"`+work.ID+`","name":"别处","kind":"every","every":"1h","prompt":"p","selfInitiated":true}`, true)
+	assert.Equal(t, CodeInvalid, errCodeOf(t, r), r.Text)
+}
+
+// M55：set_schedule 带 item 把定时挂到事项上；事项已关闭时报错且不建定时。
+func TestSetScheduleLinksItem(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	resultMap(t, e.call(main, ToolItemAdd, `{"title":"盯显卡补货"}`, true))
+	sc := resultMap(t, e.call(main, ToolSetSchedule, `{"action":"set","name":"盯守","kind":"every","every":"3h","prompt":"看库存","item":1}`, true))["schedule"].(map[string]any)
+	var n int
+	require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM work_item_links WHERE kind = 'schedule' AND ref = ?`, sc["id"]).Scan(&n))
+	assert.Equal(t, 1, n)
+
+	resultMap(t, e.call(main, ToolItemAdd, `{"title":"已办完"}`, true))
+	resultMap(t, e.call(main, ToolItemUpdate, `{"number":2,"status":"canceled","reason":"不需要了"}`, true))
+	r := e.call(main, ToolSetSchedule, `{"action":"set","name":"晚了","kind":"every","every":"3h","prompt":"p","item":2}`, true)
+	require.True(t, r.IsError, r.Text)
+	list, err := e.c.sched.List(e.ctx, schedule.Filter{ThreadID: main.ID})
+	require.NoError(t, err)
+	assert.Len(t, list, 1, "没有建出定时")
+}

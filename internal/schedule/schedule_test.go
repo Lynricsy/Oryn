@@ -788,6 +788,24 @@ func TestReplaceUpdatesCreatedBy(t *testing.T) {
 	assert.Equal(t, apigen.ScheduleCreatedByUser, s3.CreatedBy)
 }
 
+// M55：agent 声明的「助手自行设定」在主人改过之后清零（主人在界面里改过就算主人的）；agent 不带声明的改写沿用现值。
+func TestSelfInitiatedClearedByOwnerEdit(t *testing.T) {
+	f := newFixture(t)
+	th := f.thread()
+	s, err := f.s.PutForThread(f.ctx, th, Input{Kind: KindEvery, Every: "1h", Prompt: "p", SelfInitiated: new(true)}, "agent")
+	require.NoError(t, err)
+	require.NotNil(t, s.SelfInitiated)
+	s, err = f.s.Put(f.ctx, s.ID, Input{Kind: KindEvery, Every: "2h", Prompt: "q"}, "agent")
+	require.NoError(t, err)
+	assert.NotNil(t, s.SelfInitiated, "agent 改写不带声明时沿用")
+	s, err = f.s.Put(f.ctx, s.ID, Input{Kind: KindEvery, Every: "3h", Prompt: "r"}, "user")
+	require.NoError(t, err)
+	assert.Nil(t, s.SelfInitiated)
+	var v int
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT self_initiated FROM schedules WHERE id = ?`, s.ID).Scan(&v))
+	assert.Equal(t, 0, v)
+}
+
 func TestRunNowAndSetEnabled(t *testing.T) {
 	f := newFixture(t)
 	th := f.thread()
