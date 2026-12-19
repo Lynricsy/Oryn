@@ -273,6 +273,42 @@ func (s *Service) view(ctx context.Context, st settings) (apigen.BotRecap, error
 	return out, nil
 }
 
+// Jobs 返回每个未归档 Bot 的每日回顾作业概况（M55 系统后台作业总览）。只读。
+func (s *Service) Jobs(ctx context.Context) ([]apigen.SystemJob, error) {
+	bots, err := s.st.Q.ListRecapBots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apigen.SystemJob, 0, len(bots))
+	for _, b := range bots {
+		j := apigen.SystemJob{ID: "recap:" + b.ID, Kind: apigen.SystemJobRecap, BotID: new(b.ID), Enabled: b.RecapEnabled != 0}
+		if j.Enabled {
+			j.NextRunAt = b.RecapNextAt
+		}
+		runs, err := s.st.Q.ListRecapRuns(ctx, db.ListRecapRunsParams{BotID: b.ID, Lim: 1})
+		if err != nil {
+			return nil, err
+		}
+		if len(runs) > 0 {
+			r := runs[0]
+			status := apigen.SystemJobLastOk
+			switch r.Status {
+			case StatusQueued:
+				status = apigen.SystemJobLastRunning
+			case StatusFailed:
+				status = apigen.SystemJobLastFailed
+			}
+			detail := r.Status
+			if r.Reason != "" {
+				detail += ": " + r.Reason
+			}
+			j.LastRunAt, j.LastStatus, j.LastDetail = new(r.CreatedAt), &status, &detail
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
 // Put 写 Bot 的回顾设置，按新设置重算下次到点。
 func (s *Service) Put(ctx context.Context, botID string, in apigen.BotRecapInput) (apigen.BotRecap, error) {
 	st, err := s.load(ctx, botID)

@@ -575,3 +575,42 @@ func TestPatrolPropose(t *testing.T) {
 	assert.Empty(t, e.open("bot_b"))
 	assert.Equal(t, "expired", e.status(own.ID))
 }
+
+// TestJobs：主 Bot 默认关、专职 Bot 默认开且有范围时有下次；没有范围或已归档的不算启用 / 不列出。
+func TestJobs(t *testing.T) {
+	e := newEnv(t)
+	e.bot("bot_b")
+	e.bot("bot_empty")
+	e.bot("bot_gone")
+	e.worker("Wb", "bot_b", "error", time.Hour, nil)
+	e.worker("Wp", "bot_primary", "error", time.Hour, nil)
+	e.exec(`UPDATE bots SET archived_at = 1 WHERE id = 'bot_gone'`)
+	e.svc.Tick(e.ctx)
+
+	jobs, err := e.svc.Jobs(e.ctx)
+	require.NoError(t, err)
+	byID := map[string]apigen.SystemJob{}
+	for _, j := range jobs {
+		assert.Equal(t, apigen.SystemJobPatrol, j.Kind)
+		assert.Equal(t, 1800, *j.EverySeconds)
+		assert.Nil(t, j.LastStatus, "巡视不落库每轮的结果")
+		byID[j.ID] = j
+	}
+	assert.Len(t, byID, 3)
+	assert.NotContains(t, byID, "patrol:bot_gone")
+
+	p := byID["patrol:bot_primary"]
+	assert.False(t, p.Enabled, "主 Bot 默认关")
+	assert.Nil(t, p.NextRunAt)
+	assert.Equal(t, "bot_primary", *p.BotID)
+
+	assert.False(t, byID["patrol:bot_empty"].Enabled, "没有范围不跑")
+	assert.Nil(t, byID["patrol:bot_empty"].NextRunAt)
+
+	b := byID["patrol:bot_b"]
+	assert.True(t, b.Enabled)
+	require.NotNil(t, b.LastRunAt)
+	assert.Equal(t, e.now.UnixMilli(), *b.LastRunAt)
+	require.NotNil(t, b.NextRunAt)
+	assert.Equal(t, e.now.Add(Every).UnixMilli(), *b.NextRunAt)
+}
