@@ -19702,6 +19702,9 @@ type Schedule struct {
 	// BotID 归属 Bot（M44）；主 Bot 为 `bot_primary`
 	BotID string `json:"botId"`
 
+	// BotOnly 运行开出的线程是 Bot 线程（`Thread.botOnly`，只在 Bot 界面）：Bot 用 `set_schedule` 建的无项目、无 Space 的 `new_thread` 定时，未带 `showInThreadList`。主人建的或改过的定时一律显示。不是时省略
+	BotOnly *bool `json:"botOnly,omitempty"`
+
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs       `json:"createdAt"`
 	CreatedBy ScheduleCreatedBy `json:"createdBy"`

@@ -750,6 +750,8 @@ type setScheduleArgs struct {
 	HandToAssistant *bool `json:"handToAssistant"`
 	// SelfInitiated 仅全局助手（M55）：本对话上的提醒是助手自己决定盯的（主人没有要求）
 	SelfInitiated *bool `json:"selfInitiated"`
+	// ShowInThreadList 仅全局助手：无项目、无 Space 的 new_thread 定时开出的线程进主人的线程侧栏（缺省是 Bot 线程）
+	ShowInThreadList *bool `json:"showInThreadList"`
 	// Item 仅全局助手（M55）：定时所属事项的编号，写入后挂到该事项上
 	Item int64 `json:"item"`
 }
@@ -1021,8 +1023,8 @@ func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleA
 	}
 	var owner *string
 	if c.Kind == threads.KindAssistant {
-		// 交给助手只给全局助手；thread 模式带 true 由 Validate 拒绝（invalid_schedule）
-		in.HandToAssistant = a.HandToAssistant
+		// 交给助手、进线程列表只给全局助手；thread 模式带 true 由 Validate 拒绝（invalid_schedule）
+		in.HandToAssistant, in.ShowInThreadList = a.HandToAssistant, a.ShowInThreadList
 		if a.ScheduleID == "" {
 			// M44：新建的定时归设定它的 Bot（对话所属，模型不能指定别的 Bot）；更新沿用现值
 			id := s.threadBotID(ctx, c.ThreadID)

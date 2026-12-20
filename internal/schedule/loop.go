@@ -577,6 +577,8 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 	if sc.HandToAssistant == 1 || (sc.CreatedBy == "agent" && sc.SpaceID == nil) {
 		p.OriginBotID = botOrPrimary(sc.BotID)
 	}
+	// Bot 建的无项目定时开出的是 Bot 线程（与 create_thread 同一规则）
+	p.BotOnly = botOnlyRuns(sc)
 	s.mu.Lock()
 	s.creating++
 	s.tagged[fp.runID] = sc.ID

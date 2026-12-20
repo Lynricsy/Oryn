@@ -47,3 +47,60 @@ func TestNewThreadOriginBot(t *testing.T) {
 		plain.ID:     "",         // 主人建的普通定时
 	}, got)
 }
+
+// Bot 线程：Bot 建的无项目、无 Space 的 new_thread 定时开出 Bot 线程；showInThreadList、项目、Space、主人建的都照常显示。
+// Schedule.botOnly 与运行时的判定一致；agent 改写不带 showInThreadList 时沿用现值。
+func TestNewThreadBotOnly(t *testing.T) {
+	f := newFixture(t)
+	b := f.bot("bot_a")
+	prj := f.project("p")
+	spc := ids.New("spc")
+	f.exec(`INSERT INTO spaces (id, name, thread_id, created_at, updated_at) VALUES (?, 'bo', ?, 1, 1)`, spc, f.thread())
+	agent := func(in Input) apigen.Schedule {
+		t.Helper()
+		in.Mode, in.Kind, in.Every, in.Prompt, in.BotID = ModeNewThread, KindEvery, "1h", "p", &b
+		s, err := f.s.Put(f.ctx, "", in, "agent")
+		require.NoError(t, err)
+		return s
+	}
+	hidden := agent(Input{Name: "hidden"})
+	listed := agent(Input{Name: "listed", ShowInThreadList: new(true)})
+	inProject := agent(Input{Name: "project", ProjectID: prj})
+	inSpace := agent(Input{Name: "space", SpaceID: spc})
+	handed := f.putNew(Input{Name: "handed", Kind: KindEvery, Every: "1h", Prompt: "p", HandToAssistant: new(true)})
+	want := map[string]bool{hidden.ID: true, listed.ID: false, inProject.ID: false, inSpace.ID: false, handed.ID: false}
+	for _, s := range []apigen.Schedule{hidden, listed, inProject, inSpace, handed} {
+		assert.Equal(t, want[s.ID], s.BotOnly != nil && *s.BotOnly, "Schedule.botOnly: %s", s.Name)
+	}
+	// agent 改写不带 showInThreadList：沿用
+	again, err := f.s.Put(f.ctx, listed.ID, Input{Name: "listed", Mode: ModeNewThread, Kind: KindEvery, Every: "2h", Prompt: "p"}, "agent")
+	require.NoError(t, err)
+	assert.Nil(t, again.BotOnly, "沿用 showInThreadList")
+
+	f.advanceTick(2 * time.Hour)
+	got := map[string]bool{}
+	for _, c := range f.th.Creates() {
+		got[c.ScheduleID] = c.BotOnly
+	}
+	assert.Equal(t, want, got)
+
+	_, err = f.s.Put(f.ctx, "", Input{Name: "r", Kind: KindEvery, Every: "1h", Prompt: "p", ThreadID: f.thread(), ShowInThreadList: new(true)}, "agent")
+	assert.Error(t, err, "thread 模式不接受 showInThreadList")
+}
+
+// 删除 Space 后，原协调者建的无项目定时（created_by = agent，space_id 被清空）开出的线程仍进线程侧栏，不变成 Bot 线程。
+func TestNewThreadBotOnlyAfterSpaceDeleted(t *testing.T) {
+	f := newFixture(t)
+	spc := ids.New("spc")
+	f.exec(`INSERT INTO spaces (id, name, thread_id, created_at, updated_at) VALUES (?, 'gone', ?, 1, 1)`, spc, f.thread())
+	sc, err := f.s.Put(f.ctx, "", Input{Name: "coord", Mode: ModeNewThread, Kind: KindEvery, Every: "1h", Prompt: "p", SpaceID: spc}, "agent")
+	require.NoError(t, err)
+	require.NoError(t, f.st.Q.ClearSpaceSchedules(f.ctx, &spc))
+	require.Nil(t, f.sched(sc.ID).SpaceID)
+	assert.False(t, botOnlyRuns(f.sched(sc.ID)), "Schedule.botOnly")
+
+	f.advanceTick(time.Hour)
+	creates := f.th.Creates()
+	require.Len(t, creates, 1)
+	assert.False(t, creates[0].BotOnly, "运行开出的线程照常显示")
+}

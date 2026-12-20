@@ -17260,6 +17260,8 @@ export interface components {
             createdBy: components["schemas"]["ScheduleCreatedBy"];
             /** @description 助手自己决定设的提醒（主人没有要求）；为假时省略 */
             selfInitiated?: boolean;
+            /** @description 运行开出的线程是 Bot 线程（`Thread.botOnly`，只在 Bot 界面）：Bot 用 `set_schedule` 建的无项目、无 Space 的 `new_thread` 定时，未带 `showInThreadList`。主人建的或改过的定时一律显示。不是时省略 */
+            readonly botOnly?: boolean;
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             lastRun?: components["schemas"]["ScheduleRun"];

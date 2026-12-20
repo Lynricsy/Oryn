@@ -22086,6 +22086,10 @@ components:
           description: 连续失败次数
         createdBy: { $ref: '#/components/schemas/ScheduleCreatedBy' }
         selfInitiated: { type: boolean, description: 助手自己决定设的提醒（主人没有要求）；为假时省略 }
+        botOnly:
+          type: boolean
+          readOnly: true
+          description: 运行开出的线程是 Bot 线程（`Thread.botOnly`，只在 Bot 界面）：Bot 用 `set_schedule` 建的无项目、无 Space 的 `new_thread` 定时，未带 `showInThreadList`。主人建的或改过的定时一律显示。不是时省略
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         lastRun: { $ref: '#/components/schemas/ScheduleRun' }

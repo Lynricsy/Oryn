@@ -8,11 +8,11 @@
 INSERT INTO schedules (id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt,
                        enabled, paused_reason, next_run_at, created_by, created_at, updated_at, model, thinking_level,
                        provider, orb_type, overlap, keep_last, hand_to_assistant, role, gate_host, gate_command, gate_timeout,
-                       bot_id, self_initiated)
+                       bot_id, self_initiated, show_in_thread_list)
 VALUES (@id, @mode, @thread_id, @project_id, @space_id, @name, @kind, @spec, @timezone, @run_at, @ends_at, @prompt,
         @enabled, @paused_reason, @next_run_at, @created_by, @created_at, @updated_at, @model, @thinking_level,
         @provider, @orb_type, @overlap, @keep_last, @hand_to_assistant, @role, @gate_host, @gate_command, @gate_timeout,
-        sqlc.narg(bot_id), @self_initiated);
+        sqlc.narg(bot_id), @self_initiated, @show_in_thread_list);
 
 -- Replaces the definition; the target (mode, thread_id, project_id), id, run_count and last_run_at stay.
 -- Clears failures; paused_reason is whatever the caller passes (NULL, or 'user' when saved disabled).
@@ -24,7 +24,7 @@ UPDATE schedules SET name = @name, kind = @kind, spec = @spec, timezone = @timez
     thinking_level = @thinking_level, provider = @provider, orb_type = @orb_type, overlap = @overlap,
     keep_last = @keep_last, hand_to_assistant = @hand_to_assistant, gate_host = @gate_host, gate_command = @gate_command,
     gate_timeout = @gate_timeout, created_by = @created_by, bot_id = sqlc.narg(bot_id), updated_at = @updated_at,
-    self_initiated = @self_initiated, rev = rev + 1
+    self_initiated = @self_initiated, show_in_thread_list = @show_in_thread_list, rev = rev + 1
 WHERE id = @id;
 
 -- M44: a bot was archived. Pauses its enabled schedules (bot_id) and the reminders on its main conversation
@@ -224,9 +224,11 @@ ORDER BY thread_id;
 -- name: ListThreadReportsTo :many
 SELECT * FROM thread_reports WHERE report_to = @report_to ORDER BY requested_at;
 
--- Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code).
+-- Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code). A coordinator's schedule
+-- (created_by = agent) without a project would otherwise look like a bot's and start bot-only threads (0144):
+-- show_in_thread_list = 1 keeps its runs in the thread list as before.
 -- name: ClearSpaceSchedules :exec
-UPDATE schedules SET space_id = NULL WHERE space_id = @space_id;
+UPDATE schedules SET space_id = NULL, show_in_thread_list = 1 WHERE space_id = @space_id;
 
 -- Inbound webhooks (M31): at most one per schedule. key_hash is the hex SHA-256 of the key in the URL.
 

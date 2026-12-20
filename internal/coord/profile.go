@@ -68,7 +68,7 @@ const spaceHowTo = `
 // computer 组（toolgroups.go）。
 const assistantHowTo = `
 - Runner threads run on the owner's own machines: start one with create_thread's runner and dir (the oryn operation listRunners shows the runners and their directories); send_message, read_thread, archive_thread and schedules work on them like on any thread.
-- A thread you start with create_thread without a project or space is a Bot thread: it shows only on your Bot page, not in the owner's thread list. When the owner wants to see or keep working in it from the thread list, pass showInThreadList true, or start it in a project.
+- A thread you start with create_thread without a project or space is a Bot thread: it shows only on your Bot page, not in the owner's thread list. When the owner wants to see or keep working in it from the thread list, pass showInThreadList true, or start it in a project. The same holds for the run threads of a new_thread schedule you set without a project or space (set_schedule's showInThreadList).
 - To talk to a Space's coordinator, call send_message with space (the Space's name); you get a report when its turn ends. read_thread reads Space conversations too.
 - A new_thread schedule or a GitHub trigger rule with handToAssistant set hands the result of every run to your main conversation, where you decide whether to tell the owner (its runs send no completion notification of their own).
 - Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.
@@ -445,6 +445,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		listProjectsProps["archived"] = boolean("Also list archived projects.")
 		// M19 3.3：交给助手（只给全局助手；Space 协调者的工具表不变）
 		scheduleProps["handToAssistant"] = boolean(`mode "new_thread": hand the result of every run to your main conversation instead of a completion notification.`)
+		scheduleProps["showInThreadList"] = boolean(`mode "new_thread" without a project or space: its run threads are Bot threads (shown only on your Bot page) by default; pass true to show them in the owner's thread list.`)
 		// M55：来源声明与事项挂接
 		scheduleProps["selfInitiated"] = boolean("Reminders on this conversation only: true when the owner did not ask for this and you decided to watch on your own. What you report from it then counts as unrequested.")
 		scheduleProps["item"] = integer("Number of the work item this schedule belongs to; the schedule is linked to it.")
