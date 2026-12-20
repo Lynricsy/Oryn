@@ -1,0 +1,65 @@
+{
+	"key": "T-0193a1b2-0000-7000-8000-0000000000a1",
+	"dark": false,
+	"palette": {
+		"accent": "#2f6fed",
+		"brand": "#3b82f6",
+		"err": "#c8372d",
+		"warn": "#b7791f",
+		"good": "#2f9e5b",
+		"frost": "#5b93c9"
+	},
+	"tune": { "scrim": 0.35, "tint": 0.1 },
+	"text": { "back": "返回", "close": "关闭" },
+	"lead": {
+		"frame": { "x": 12, "y": 62, "width": 44, "height": 44 },
+		"symbol": "sidebar.left",
+		"label": "侧边栏"
+	},
+	"title": {
+		"frame": { "x": 64, "y": 61, "width": 262, "height": 46 },
+		"text": "Hindsight 1.3.2 回滚预案",
+		"meta": [
+			{ "text": "酒狐", "icon": { "symbol": "arrow.triangle.branch" } },
+			{ "text": "正在整理回滚步骤", "icon": { "dot": "#3b82f6" } }
+		],
+		"marks": [],
+		"label": "Hindsight 1.3.2 回滚预案, 酒狐, 正在整理回滚步骤",
+		"menu": {
+			"label": "「Hindsight 1.3.2 回滚预案」的菜单",
+			"dim": false,
+			"quick": [
+				{ "id": "new", "label": "新对话", "icon": { "symbol": "plus" } },
+				{ "id": "library", "label": "文件库", "icon": { "symbol": "folder" } },
+				{ "id": "archive", "label": "归档此对话", "icon": { "symbol": "archivebox" } }
+			],
+			"status": [
+				{
+					"id": "main",
+					"label": "回到 酒狐 的主线",
+					"icon": { "symbol": "arrow.uturn.left" },
+					"sub": { "text": "2 件等你" },
+					"dot": "accent"
+				},
+				{ "id": "model", "label": "模型", "icon": { "symbol": "cpu" }, "sub": { "text": "Opus 5.5" } }
+			],
+			"groups": [[{ "id": "owner-memory", "label": "不进助手记忆", "icon": { "symbol": "memorychip" }, "checked": false }]]
+		}
+	},
+	"trail": null,
+	"tools": {
+		"frame": { "x": 334, "y": 62, "width": 44, "height": 44 },
+		"items": [
+			{
+				"id": "main",
+				"symbol": "bubble.left.and.bubble.right",
+				"label": "回到 酒狐 的主线",
+				"dot": "accent",
+				"avatar": {
+					"image": "iVBORw0KGgoAAAANSUhEUgAAAGwAAABsCAIAAAAABMCaAAAAoElEQVR42u3QMQ0AAAgDsPnCHaK5EcFHmlRBUz0cRYFEiRKRKFGiRCRKlCgRiRIlSkSiRIkSkShRokQkSpSIRIkSJSJRokSJSJQoUSISJUqUiESJEiUiUaJEiUiUKBGJEiVKRKJEiRKRKFGiRCRKlCgRiRIlSkSiRIkSLUiUKBGJEiVKRKJEiRKRKFGiRCRKlCgRiRIlSkSiRIlIlCjxjwXKCnA0LXn/CgAAAABJRU5ErkJggg=="
+				},
+				"badge": "arrow.uturn.left"
+			}
+		]
+	}
+}

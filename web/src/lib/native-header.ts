@@ -126,6 +126,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	settings: "gearshape",
 	compass: "safari",
 	cpu: "cpu",
+	memory: "memorychip",
 };
 
 /** 侧栏钮与视图钮的 SF Symbol。 */
@@ -446,6 +447,8 @@ export function buildHeaderSpec(
 				label: clip(i.label, HEADER_LIMIT.button),
 				...(i.on && { on: true as const }),
 				...(i.dot && { dot: i.dot }),
+				...(i.avatar && { avatar: i.avatar }),
+				...(i.avatar && i.badge && { badge: i.badge }),
 			})),
 		};
 	return spec;
@@ -495,6 +498,8 @@ export interface NativeHeader {
 	menu(): NativeMenuKind | null;
 	/** `available()` 且壳收名字胶囊与工具胶囊（bridge ≥ 20）：Bot 主线页头据此改用原生。 */
 	hero(): boolean;
+	/** `hero()` 且工具钮能画圆形头像（bridge ≥ 21）：Bot 旁支对话页头的头像钮据此改用原生。 */
+	avatar(): boolean;
 	subscribe(cb: () => void): () => void;
 	/**
 	 * 各部件登记自己的那份（null = 撤掉）。theme、lead 到齐，且有标题胶囊或侧栏钮带页名 key 才发 spec，否则撤掉原生页头。
@@ -693,6 +698,8 @@ export function createNativeHeader(
 		engaged: () => engaged,
 		menu: () => menu,
 		hero: () => !disabled && sink.engaged() && api?.hero === true,
+		avatar: () =>
+			!disabled && sink.engaged() && api?.hero === true && api.avatar,
 		subscribe(cb) {
 			subs.add(cb);
 			return () => {
@@ -772,6 +779,15 @@ export function useNativeHeroAvailable(): boolean {
 	return useSyncExternalStore(
 		nativeHeader.subscribe,
 		nativeHeader.hero,
+		() => false,
+	);
+}
+
+/** 原生页头可用且工具钮能画圆形头像（Bot 旁支对话页头的头像钮改用原生）。 */
+export function useNativeAvatarAvailable(): boolean {
+	return useSyncExternalStore(
+		nativeHeader.subscribe,
+		nativeHeader.avatar,
 		() => false,
 	);
 }

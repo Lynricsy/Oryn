@@ -686,9 +686,20 @@ function MdLink({
 		);
 	const to = rel && href && isRelativeUrl(href) ? rel.link(href) : null;
 	if (to !== null) return <Link to={to}>{children}</Link>;
-	// 事项链接（M49，Bot 写的 `[#12 标题](/items/12)`）站内打开；仓库文档（有 relativeTo）里 `/items/…` 是仓库路径，不算
+	// 事项链接（M49，早先 Bot 写的 `[#12 标题](/items/12)`）：有内嵌引用时与 `oryn://item/12` 同样渲染成事项 chip，
+	// 没有时（不渲染引用的正文）站内打开；仓库文档（有 relativeTo）里 `/items/…` 是仓库路径，不算
 	const item = rel ? null : parseItemHref(href);
-	if (item !== null) return <WorkItemLink n={item}>{children}</WorkItemLink>;
+	if (item !== null)
+		return (
+			embeds?.link({
+				target: `oryn://item/${item}`,
+				href,
+				text: hastText(node),
+				children,
+				solo: attr(rest, "data-solo") !== undefined,
+				live,
+			}) ?? <WorkItemLink n={item}>{children}</WorkItemLink>
+		);
 	const target = attr(rest, "data-target");
 	if (embeds && target !== undefined) {
 		const out = embeds.link({

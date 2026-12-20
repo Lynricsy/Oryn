@@ -574,6 +574,12 @@ async function touch(selector: string) {
 	note(`触摸 ${selector}`);
 }
 
+/** 触屏上附件入口是加号菜单：点开它，等菜单项 `item`（data-testid）出现。 */
+async function openAttachMenu(p: Page, item: string) {
+	await touch("[data-testid=attach-menu]");
+	await p.waitForSelector(`[data-testid=${item}]`, { timeout: 5_000 });
+}
+
 // ---- 事件日志
 
 interface Ev {
@@ -1662,7 +1668,8 @@ scenario("A14", async () => {
 	);
 	await goto("/");
 	const p = await page();
-	await touch("label:has([data-testid=attach-file-input])");
+	await openAttachMenu(p, "attach-files");
+	await touch("[data-testid=attach-files]");
 	await waitFor("系统文件选择器", () => !ours(), 10_000);
 	const picked = uiDump().find((n) => n.text === name);
 	if (!picked) {
@@ -1691,6 +1698,7 @@ scenario("A14", async () => {
 
 	await goto("/");
 	const pid = pidof();
+	await openAttachMenu(p, "attach-camera");
 	await touch("[data-testid=attach-camera]");
 	const fg = await waitFor(
 		"相机类应用到前台",

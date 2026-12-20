@@ -11,7 +11,9 @@ import type {
 	WorkItemLinkView,
 	WorkItemStatus,
 } from "../../api/workitem-queries";
+import type { TileTone } from "../assistant/side-parts";
 import type { Tone } from "../ui/data";
+import type { IconName } from "../ui/icons";
 
 /** 超过这么多天没有活动算「没动静」（同巡视的口径）。 */
 export const STALE_DAYS = 3;
@@ -26,6 +28,38 @@ export const STATUS_TONE: Record<WorkItemStatus, Tone> = {
 	done: "ok",
 	canceled: "neutral",
 };
+
+/**
+ * 事项的状态图标（右栏行首图标块、引用 chip 共用）：在等你 → 手（强调色）；完成 / 取消 / 计划各一种；
+ * 出错 → 警示；没动静 → 倒计时钟；在等别的 → 沙漏；在做 → 播放。
+ */
+export function itemStatusTile(
+	item: WorkItem,
+	parts: readonly LinkSummaryPart[],
+	stale: number,
+): { icon: IconName; tone: TileTone } {
+	if (item.needsYou) return { icon: "hand", tone: "accent" };
+	switch (item.status) {
+		case "done":
+			return { icon: "checkCircle", tone: "faint" };
+		case "canceled":
+			return { icon: "minusCircle", tone: "faint" };
+		case "planned":
+			return { icon: "circleDashed", tone: "neutral" };
+	}
+	if (
+		parts.some(
+			(p) =>
+				p.kind === "threadsFailed" ||
+				(p.kind === "pr" && p.state === "ciFailed"),
+		)
+	)
+		return { icon: "alert", tone: "err" };
+	if (stale > 0) return { icon: "clockCountdown", tone: "warn" };
+	return item.status === "waiting"
+		? { icon: "hourglass", tone: "neutral" }
+		: { icon: "playCircle", tone: "neutral" };
+}
 
 /** 右栏的三组。 */
 export interface WorkItemGroups {

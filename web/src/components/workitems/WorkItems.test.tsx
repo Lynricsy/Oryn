@@ -27,6 +27,7 @@ import { M49_ITEM_IDS } from "../../mock/workitems";
 import { indexStore } from "../../state/stores";
 import { BotSide } from "../assistant/BotSide";
 import { useItemParam, WorkItemHost } from "./item-link";
+import { DEFAULT_ITEM_ICON } from "./WorkItemCreateDialog";
 import { WorkItemDialog } from "./WorkItemDialog";
 
 let server: MockServer;
@@ -187,6 +188,10 @@ describe("WorkItemsSection（右栏）", () => {
 		fireEvent.click(screen.getByRole("button", { name: "现场操作" }));
 		fireEvent.click(await screen.findByRole("menuitem", { name: "新建事项" }));
 		const title = await screen.findByPlaceholderText(/要交付的一件事/);
+		// 图标必填：先预选一个 Nerd 字形（可换不可清空），不选也能直接建
+		expect(screen.getByRole("button", { name: "图标" })).toHaveTextContent(
+			DEFAULT_ITEM_ICON,
+		);
 		fireEvent.change(title, { target: { value: "写周报" } });
 		fireEvent.click(screen.getByTestId("work-item-create-submit"));
 		await waitFor(() =>

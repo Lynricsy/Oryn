@@ -14924,6 +14924,8 @@ export interface components {
             number: number;
             botId: components["schemas"]["BotId"];
             title: string;
+            /** @description 建事项时指定的单个 Nerd Font 字形；空串 = 没有（加图标之前建的事项） */
+            icon: string;
             description: string;
             /** @description 怎样算完成 */
             doneMeans: string;
@@ -14998,6 +15000,8 @@ export interface components {
         WorkItemCreate: {
             botId: components["schemas"]["BotId"];
             title: string;
+            /** @description 单个 Nerd Font 字形（必填） */
+            icon: string;
             description?: string;
             doneMeans?: string;
             /** @enum {string} */

@@ -37,6 +37,7 @@ func start(t *testing.T, cfg Config) *Service {
 	s, err := New(cfg)
 	require.NoError(t, err)
 	t.Cleanup(s.Close)
+	s.Start()
 	return s
 }
 
@@ -273,6 +274,36 @@ func TestPaymentsLinkPortTaken(t *testing.T) {
 	_, _, err = s.BotsHome().Get(agentcfg.MCPFile)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	assert.Zero(t, changes.Load())
+}
+
+// 控制面重启时 Link 已登录且启用：New 不拉起子进程（就绪回调会碰到调用方还没装配完的服务），Start 之后才拉起并通知。
+func TestPaymentsLinkWaitsForStart(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfig(t)
+	fakeLink(t, &cfg)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	cfg.LinkPort = ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+	home := filepath.Join(cfg.LinkDir, "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "approved"), nil, 0o600))
+	first := start(t, cfg)
+	require.NoError(t, first.UpdateSettings(ctx, nil, new(true)))
+	first.Close()
+
+	var changes atomic.Int32
+	cfg.OnChange = func() { changes.Add(1) }
+	s, err := New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	link := s.Status(ctx).Link
+	assert.Equal(t, apigen.PaymentsLinkSignedIn, link.Account.State)
+	assert.Equal(t, apigen.PaymentsLinkServerStopped, link.Server.State)
+	assert.Zero(t, changes.Load())
+	s.Start()
+	require.Eventually(t, func() bool { return s.Status(ctx).Link.Active }, 5*time.Second, 10*time.Millisecond)
+	assert.EqualValues(t, 1, changes.Load())
 }
 
 func TestPaymentsLinkExpiredFailedAndCancel(t *testing.T) {

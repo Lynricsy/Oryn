@@ -72,12 +72,14 @@ type Service struct {
 	pollCancel                 context.CancelFunc
 	server                     linkServer
 	active, exposed, conflict  bool
+	// started 之前不拉起 Link 子进程：它就绪时会异步回调 OnChange，回调依赖的服务要等调用方装配完。
+	started bool
 
 	authMu       sync.Mutex // 同一个 HOME 下的 auth 命令必须串行，等待 CLI 不占 mu
 	pollInterval time.Duration
 }
 
-// New 恢复开关、查询本机 CLI 与账号；登录且已启用的 Link 随控制面启动。
+// New 恢复开关、查询本机 CLI 与账号；登录且已启用的 Link 由 Start 拉起。
 func New(cfg Config) (*Service, error) {
 	if cfg.Store == nil {
 		return nil, errors.New("payments: 缺少 Store")
@@ -110,6 +112,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.server.url = fmt.Sprintf("http://127.0.0.1:%d/mcp", cfg.LinkPort)
+	s.server.state = apigen.PaymentsLinkServer{State: apigen.PaymentsLinkServerStopped, URL: &s.server.url}
 	s.server.onChange = s.Refresh
 	s.alipay.probe(s.ctx)
 	s.link.probe(s.ctx)
@@ -117,6 +120,18 @@ func New(cfg Config) (*Service, error) {
 	// 首次装配时还没有助手需要刷新。
 	s.applyLocked()
 	return s, nil
+}
+
+// Start 拉起登录且已启用的 Link serve 子进程。子进程就绪时会异步调用 OnChange，
+// 所以要等 OnChange 用到的服务全部装配完再调用。
+func (s *Service) Start() {
+	s.mu.Lock()
+	s.started = true
+	changed := s.applyLocked()
+	s.mu.Unlock()
+	if changed && s.cfg.OnChange != nil {
+		s.cfg.OnChange()
+	}
 }
 
 // Close 取消安装、轮询与服务进程，等它们全部退出。
@@ -138,10 +153,10 @@ func (s *Service) applyLocked() bool {
 		return false
 	}
 	want := s.wantsLinkLocked()
-	if want {
-		s.server.start(s.ctx, &s.link, s.cfg.LinkPort)
-	} else {
+	if !want {
 		s.server.stop()
+	} else if s.started {
+		s.server.start(s.ctx, &s.link, s.cfg.LinkPort)
 	}
 	conflict, valid := s.mcpConflict()
 	active, exposed := s.alipayEnabled && s.alipay.installed(), want && !conflict && valid && s.server.running()

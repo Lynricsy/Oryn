@@ -490,22 +490,28 @@ describe("AttachButton", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("细指针：只有回形针，没有拍照键", () => {
+	it("细指针：加号直接选文件，没有菜单与拍照", () => {
 		pointer(false);
 		render(<AttachButton onFiles={() => undefined} />);
 		expect(screen.getByTestId("attach-file-input")).toHaveAttribute("multiple");
-		expect(screen.queryByTestId("attach-camera")).toBeNull();
+		expect(screen.queryByTestId("attach-menu")).toBeNull();
 		expect(screen.queryByTestId("attach-camera-input")).toBeNull();
 	});
 
-	it("粗指针：多一个拍照键，直接调后置相机；选中后交出文件并清空 value", () => {
+	it("粗指针：加号展开菜单，「拍照」调后置相机；选中后交出文件并清空 value", () => {
 		pointer(true);
 		const onFiles = vi.fn();
 		render(<AttachButton onFiles={onFiles} />);
-		expect(screen.getByTestId("attach-camera")).toHaveTextContent(
-			i18n.t("attachments.camera"),
-		);
 		const cam = screen.getByTestId("attach-camera-input") as HTMLInputElement;
+		const shoot = vi.spyOn(cam, "click").mockImplementation(() => undefined);
+		fireEvent.click(screen.getByTestId("attach-menu"));
+		expect(
+			screen.getByRole("menuitem", { name: i18n.t("attachments.attach") }),
+		).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("menuitem", { name: i18n.t("attachments.camera") }),
+		);
+		expect(shoot).toHaveBeenCalledOnce();
 		expect(cam).toHaveAttribute("type", "file");
 		expect(cam).toHaveAttribute("accept", "image/*");
 		expect(cam).toHaveAttribute("capture", "environment");

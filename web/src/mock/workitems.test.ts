@@ -162,14 +162,27 @@ describe("mock work items", () => {
 	});
 
 	it("新建与评论：201 返回事项，评论记成事件", async () => {
+		// 图标必填且须是 Nerd 字形
+		for (const icon of [undefined, "🧪", "A"])
+			expect(
+				(
+					await call("POST", "work-items", {
+						botId: "bot_primary",
+						title: "x",
+						...(icon === undefined ? {} : { icon }),
+					})
+				).status,
+			).toBe(400);
 		const made = await call("POST", "work-items", {
 			botId: "bot_primary",
 			title: "  写周报 ",
+			icon: "\u{F0093}",
 			status: "planned",
 		});
 		expect(made.status).toBe(201);
 		expect(made.json).toMatchObject({
 			title: "写周报",
+			icon: "\u{F0093}",
 			status: "planned",
 			createdBy: "owner",
 		});
@@ -182,8 +195,13 @@ describe("mock work items", () => {
 			.events as Schemas["WorkItemEvent"][];
 		expect(events.map((e) => e.kind)).toEqual(["made", "commented"]);
 		expect(
-			(await call("POST", "work-items", { botId: "bot_nope", title: "x" }))
-				.status,
+			(
+				await call("POST", "work-items", {
+					botId: "bot_nope",
+					title: "x",
+					icon: "\u{F0093}",
+				})
+			).status,
 		).toBe(404);
 	});
 });

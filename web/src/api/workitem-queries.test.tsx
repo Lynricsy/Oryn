@@ -51,6 +51,7 @@ function item(n: number, botId: string, threadId?: string): WorkItem {
 		number: n,
 		botId,
 		title: "x",
+		icon: "",
 		description: "",
 		doneMeans: "",
 		status: "working",

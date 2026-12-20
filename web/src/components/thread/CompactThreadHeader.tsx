@@ -70,10 +70,11 @@ import {
 
 export { ROUND_GLASS, ROUND_GLASS_HIDDEN };
 
-const MENU_MS = 160;
+/** 标题菜单开合的过渡时长（ms）。 */
+export const MENU_MS = 160;
 
 /** 标题菜单里带说明的一行（状态行的第二行是当前状态）。 */
-type Row = MenuItem & { sub?: ReactNode };
+export type Row = MenuItem & { sub?: ReactNode };
 
 export function CompactThreadHeader({
 	threadId,
@@ -581,7 +582,8 @@ export function CompactThreadHeader({
 	);
 }
 
-function TitleMenu({
+/** 标题胶囊下的网页标题菜单（宫格、状态块、分组）；Bot 旁支对话页头（`BotBranchHeader`）也用它。 */
+export function TitleMenu({
 	shown,
 	label,
 	quick,

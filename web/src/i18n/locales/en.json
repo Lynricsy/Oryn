@@ -295,6 +295,9 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs"
 	},
+	"botBranch": {
+		"backToMain": "Back to {{name}}'s main thread"
+	},
 	"botHero": {
 		"menu": "{{name}} menu",
 		"working": "Working",
@@ -415,6 +418,7 @@
 			"doneMeansHint": "The bot checks against this before closing"
 		},
 		"field": {
+			"icon": "Icon",
 			"title": "Title",
 			"doneMeans": "Done when",
 			"description": "Description",
@@ -4183,6 +4187,8 @@
 		"same": "Reshaped with no change in token count",
 		"wouldSave": "Would save {{n}} tokens",
 		"wouldAdd": "Would add {{n}} tokens",
+		"open": "View cut details",
+		"flow": "{{from}} → {{to}} tokens",
 		"holdout": "Held out",
 		"gated": "Kept whole for editing",
 		"rules": "Rules only, no scoring",
@@ -6878,7 +6884,7 @@
 		}
 	},
 	"quick": {
-		"placeholder": "Ask Oryn anything…",
+		"placeholder": "Ask{{who}}anything…",
 		"send": "Send",
 		"newChat": "New chat",
 		"openInMain": "Open in main window",

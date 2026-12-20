@@ -148,6 +148,12 @@ describe("Composer", () => {
 		const view = wrap(<Composer threadId={A} mainline />);
 		expect(screen.queryByTestId("model-chip")).toBeNull();
 		expect(screen.queryByTestId("composer-footer")).toBeNull();
+		// 只剩输入框与发送：排成一行，没有单独的工具行
+		const row = screen.getByTestId("composer-row");
+		expect(row).toContainElement(screen.getByRole("textbox"));
+		expect(row).toContainElement(
+			screen.getByRole("button", { name: i18n.t("composer.send") }),
+		);
 		view.unmount();
 		wrap(<Composer threadId={A} />);
 		expect(screen.getByTestId("model-chip")).toBeTruthy();
@@ -453,7 +459,7 @@ describe("Composer 附件入口", () => {
 		upload.mockReset();
 	});
 
-	it("触屏：工具行有拍照键，拍到的照片上传到本线程", async () => {
+	it("触屏：附件菜单里有拍照，拍到的照片上传到本线程", async () => {
 		vi.stubGlobal("matchMedia", (q: string) => ({
 			matches: q === "(pointer: coarse)",
 			media: q,
@@ -463,6 +469,8 @@ describe("Composer 附件入口", () => {
 		upload.mockReturnValue(new Promise(() => undefined));
 		wrap(<Composer threadId={A} />);
 		expect(screen.getByTestId("attach-file-input")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("attach-menu"));
+		expect(screen.getByTestId("attach-camera")).toBeInTheDocument();
 		const cam = screen.getByTestId("attach-camera-input");
 		expect(cam).toHaveAttribute("capture", "environment");
 		const photo = new File(["x"], "photo.jpg", { type: "image/jpeg" });
@@ -476,10 +484,12 @@ describe("Composer 附件入口", () => {
 		expect(screen.getByText("photo.jpg")).toBeInTheDocument();
 	});
 
-	it("非触屏：没有拍照键", () => {
+	it("非触屏：附件菜单里没有拍照", () => {
 		wrap(<Composer threadId={A} />);
 		expect(screen.getByTestId("attach-file-input")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("attach-menu"));
 		expect(screen.queryByTestId("attach-camera")).toBeNull();
+		expect(screen.queryByTestId("attach-camera-input")).toBeNull();
 	});
 });
 

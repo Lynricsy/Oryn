@@ -428,10 +428,25 @@ pub struct HeaderTitle {
     pub pill: bool,
 }
 
-/// 工具胶囊里的一枚图标钮（Bot 主线页头的「现场」「文件库」）。
+/// 工具钮里的圆形头像（bridge ≥ 21）四选一：`image`（`AVATAR_PX` 见方的 PNG，base64，不带 data: 前缀）/
+/// `glyph` / `mask`（同 `HeaderIcon`）/ `symbol`；后三种原生画在品牌色浅底的圆里（校验在壳的 `mobile_logic::valid_header`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderAvatar {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glyph: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+}
+
+/// 工具胶囊里的一枚图标钮（Bot 主线页头的「现场」「文件库」；旁支对话页头的「回主线」头像钮）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeaderTool {
     pub id: String,
+    /// SF Symbol；带 `avatar` 时只是旧壳（bridge 20）的退路。
     pub symbol: String,
     pub label: String,
     /// 开着（如「现场」已打开）：钮下垫一层浅底。
@@ -439,6 +454,12 @@ pub struct HeaderTool {
     pub on: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dot: Option<HeaderDot>,
+    /// 圆形头像（bridge ≥ 21）：有它时钮里画头像、不画 `symbol`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<HeaderAvatar>,
+    /// 头像右下角的小角标（SF Symbol，bridge ≥ 21），只配 `avatar`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
 }
 
 /// 右上的工具胶囊（bridge ≥ 20）：一块玻璃里并排几枚图标钮，点了发 `tool` 事件。

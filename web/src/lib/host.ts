@@ -476,14 +476,28 @@ export interface NativeHeaderSpec {
 	tools?: { frame: NativeFrame; items: NativeTool[] };
 }
 
+/**
+ * 工具钮里的圆形头像（bridge ≥ 21，`NativeHeaderHost.avatar`）四选一：`image` 是 `NATIVE_AVATAR_PX` 见方的 PNG
+ * （base64，不带 data: 前缀）；`glyph` / `mask` 同 `NativeIcon`；`symbol` 是 SF Symbol。后三种原生画在品牌色浅底的圆里。
+ */
+export type NativeAvatar =
+	| { image: string }
+	| { glyph: string }
+	| { mask: string }
+	| { symbol: string };
+
 /** 工具胶囊里的一枚图标钮：`on` = 开着（垫浅底）。 */
 export interface NativeTool {
 	id: string;
-	/** SF Symbol 名。 */
+	/** SF Symbol 名；带 `avatar` 时是旧壳（bridge 20）的退路。 */
 	symbol: string;
 	label: string;
 	on?: true;
 	dot?: "accent" | "warn";
+	/** 圆形头像（bridge ≥ 21）：有它时钮里画头像。 */
+	avatar?: NativeAvatar;
+	/** 头像右下角的小角标（SF Symbol），只配 `avatar`。 */
+	badge?: string;
 }
 
 /** 页头控件层的透明度（水平位移与是否接触摸由原生按根滚动自己算）。 */
@@ -510,6 +524,8 @@ export type NativeHeaderEvent =
 export interface NativeHeaderHost {
 	/** 壳收名字胶囊（`title.pill`）与工具胶囊（`tools`）：bridge ≥ 20。旧壳会默默丢掉这两项，Bot 主线页头只能用网页页头。 */
 	hero: boolean;
+	/** 工具钮能画圆形头像与角标（`NativeTool.avatar` / `badge`）：bridge ≥ 21。旧壳丢掉这两项、只画 symbol。 */
+	avatar: boolean;
 	/** 应答 = 原生页头已经挂到窗口上；拒绝 = 不可用，调用方继续用网页页头。 */
 	set(spec: NativeHeaderSpec | null): Promise<void>;
 	show(show: NativeHeaderShow): Promise<void>;
@@ -1063,6 +1079,7 @@ function mobileHost(
 	clearDelivered: boolean,
 	rail: boolean,
 	hero: boolean,
+	avatar: boolean,
 ): MobileHost {
 	return {
 		info: () => invoke<MobileInfo>("host_mobile_info"),
@@ -1113,6 +1130,7 @@ function mobileHost(
 		header: native
 			? {
 					hero,
+					avatar,
 					set: (spec) => invoke<void>("host_header_set", { spec }),
 					show: (show) => invoke<void>("host_header_show", { show }),
 					menu: (menu) => invoke<void>("host_header_menu", { menu }),
@@ -1355,6 +1373,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 					bridge >= 17,
 					platform === "ios" && bridge >= 13,
 					platform === "ios" && bridge >= 20,
+					platform === "ios" && bridge >= 21,
 				)
 			: null,
 		desktop: isMobile

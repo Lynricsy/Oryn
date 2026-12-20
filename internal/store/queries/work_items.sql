@@ -6,9 +6,9 @@ UPDATE work_item_counter SET last = last + 1 WHERE id = 1 RETURNING last;
 
 -- name: InsertWorkItem :exec
 INSERT INTO work_items (id, number, bot_id, title, description, done_means, status, wait_note, version, created_by,
-    origin_thread_id, created_at, updated_at, last_activity_at)
+    origin_thread_id, created_at, updated_at, last_activity_at, icon)
 VALUES (@id, @number, @bot_id, @title, @description, @done_means, @status, sqlc.narg(wait_note), 1, @created_by,
-    sqlc.narg(origin_thread_id), @created_at, @updated_at, @last_activity_at);
+    sqlc.narg(origin_thread_id), @created_at, @updated_at, @last_activity_at, @icon);
 
 -- name: GetWorkItem :one
 SELECT * FROM work_items WHERE id = @id;

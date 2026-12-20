@@ -54,10 +54,13 @@ func code(err error) string {
 
 func (e *env) add(t *testing.T, title string) db.WorkItem {
 	t.Helper()
-	it, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: title, DoneMeans: "merged", Actor: primaryBot})
+	it, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: title, Icon: testIcon, DoneMeans: "merged", Actor: primaryBot})
 	require.NoError(t, err)
 	return it
 }
+
+// testIcon 是测试事项用的 Nerd 字形（nf-md-flask）。
+const testIcon = "\U000F0093"
 
 func (e *env) events(t *testing.T, id string) []db.WorkItemEvent {
 	t.Helper()
@@ -81,9 +84,18 @@ func TestWorkItemNumbersNeverReused(t *testing.T) {
 	c := e.add(t, "c")
 	assert.Equal(t, int64(3), c.Number, "不复用 #2")
 	// 失败的写入回滚了取号：下一个仍是 4
-	_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Links: []Link{{Kind: LinkThread, Ref: "T-missing"}}, Actor: primaryBot})
+	_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: testIcon, Links: []Link{{Kind: LinkThread, Ref: "T-missing"}}, Actor: primaryBot})
 	assert.Equal(t, CodeInvalid, code(err))
 	assert.Equal(t, int64(4), e.add(t, "d").Number)
+	// 图标必填且须是单个 Nerd Font 字形：缺失、emoji、ASCII、两个字形都拒绝，也不占号
+	for _, bad := range []string{"", " ", "🧪", "A", "\U000F0093\U000F0093"} {
+		_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: bad, Actor: primaryBot})
+		assert.Equal(t, CodeInvalid, code(err), "icon %q", bad)
+	}
+	iconed, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: " \U000F0093 ", Actor: primaryBot})
+	require.NoError(t, err)
+	assert.Equal(t, "\U000F0093", iconed.Icon)
+	assert.Equal(t, int64(5), iconed.Number, "拒绝的写入不占号")
 
 	got, err := e.s.Get(e.ctx, "#3")
 	require.NoError(t, err)
@@ -173,7 +185,7 @@ func TestWorkItemWritersAndMail(t *testing.T) {
 	it := e.add(t, "report")
 	_, _, err := e.s.Update(e.ctx, UpdateInput{ID: it.ID, Comment: "mine now", Actor: otherBot})
 	assert.Equal(t, CodeForbidden, code(err))
-	_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Actor: otherBot})
+	_, err = e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: testIcon, Actor: otherBot})
 	assert.Equal(t, CodeForbidden, code(err))
 
 	before, _ := e.s.Get(e.ctx, it.ID)
@@ -198,7 +210,7 @@ func TestWorkItemWritersAndMail(t *testing.T) {
 // 链接：重复加入不再记事件；移除记 unlinked；线程链接的目标必须存在；格式不对 → invalid。
 func TestWorkItemLinks(t *testing.T) {
 	e := newEnv(t)
-	it, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Links: []Link{{Kind: LinkThread, Ref: "T-1"}, {Kind: LinkPR, Ref: "a/b#3"}},
+	it, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: testIcon, Links: []Link{{Kind: LinkThread, Ref: "T-1"}, {Kind: LinkPR, Ref: "a/b#3"}},
 		Actor: primaryBot})
 	require.NoError(t, err)
 	links, err := e.s.Links(e.ctx, it.ID)
@@ -224,7 +236,7 @@ func TestWorkItemLinks(t *testing.T) {
 // 关闭守卫的竞态复核：守卫检查时看到的链接之外又多了一个（检查之后才加入）→ item_changed，状态不变。
 func TestWorkItemCheckedLinksRace(t *testing.T) {
 	e := newEnv(t)
-	it, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Links: []Link{{Kind: LinkURL, Ref: "https://a.test"}}, Actor: primaryBot})
+	it, err := e.s.Add(e.ctx, AddInput{BotID: "bot_primary", Title: "x", Icon: testIcon, Links: []Link{{Kind: LinkURL, Ref: "https://a.test"}}, Actor: primaryBot})
 	require.NoError(t, err)
 	checked := []Link{{Kind: LinkURL, Ref: "https://a.test"}}
 	// 守卫看过之后，另一次写入加进一条线程
@@ -246,7 +258,7 @@ func TestWorkItemList(t *testing.T) {
 	for _, n := range []string{"a", "b", "c"} {
 		e.add(t, n)
 	}
-	_, err := e.s.Add(e.ctx, AddInput{BotID: "bot_b", Title: "other", Actor: owner})
+	_, err := e.s.Add(e.ctx, AddInput{BotID: "bot_b", Title: "other", Icon: testIcon, Actor: owner})
 	require.NoError(t, err)
 	first, _ := e.s.Get(e.ctx, "1")
 	_, _, err = e.s.Update(e.ctx, UpdateInput{ID: first.ID, Status: StatusDone, Actor: primaryBot})

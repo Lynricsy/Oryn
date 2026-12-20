@@ -2348,6 +2348,7 @@ type WorkItem struct {
 	UpdatedAt         int64   `json:"updatedAt"`
 	LastActivityAt    int64   `json:"lastActivityAt"`
 	ClosedAt          *int64  `json:"closedAt"`
+	Icon              string  `json:"icon"`
 }
 
 type WorkItemCounter struct {

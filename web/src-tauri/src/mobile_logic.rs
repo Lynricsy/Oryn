@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri_plugin_oryn_mobile::{
-    CornerRadii, HeaderIcon, HeaderItem, HeaderMenu, HeaderMenuCmd, HeaderMenuKind, HeaderOp,
-    HeaderPalette, HeaderSeg, HeaderShow, HeaderSpec, Insets, IntakeShortcut, Permission,
-    PushChannel, PushState, RailPart, RailSpec, TabBarFrame, TabBarIcon, TabBarItem, TabBarSpec,
+    CornerRadii, HeaderAvatar, HeaderIcon, HeaderItem, HeaderMenu, HeaderMenuCmd, HeaderMenuKind,
+    HeaderOp, HeaderPalette, HeaderSeg, HeaderShow, HeaderSpec, HeaderTool, Insets, IntakeShortcut,
+    Permission, PushChannel, PushState, RailPart, RailSpec, TabBarFrame, TabBarIcon, TabBarItem,
+    TabBarSpec,
 };
 
 pub use tauri_plugin_oryn_mobile::PushTransport as Transport;
@@ -462,21 +463,25 @@ fn valid_base64(s: &str, max: usize) -> bool {
 
 /// mask 图标的边长（像素）：网页 `nerd-mask.ts` 的 `NERD_MASK_PX`，原生 `HeaderMaskCache` 同样只认这个尺寸。
 pub const MASK_PX: u32 = 54;
+/// 工具钮头像图片的边长（像素）：网页 `native-header.ts` 的 `NATIVE_AVATAR_PX`，原生 `HeaderMaskCache.avatarPx`。
+pub const AVATAR_PX: u32 = 108;
 
-/// mask：base64（≤ 16384 字节）的 PNG，签名与 IHDR 声明的宽高都是 `MASK_PX`。只解出头 24 字节核对，
-/// 声明超大像素或不是 PNG 的数据到不了原生的图像解码器（命令可能被 portal iframe 调到）。
+/// mask：base64（≤ 16384 字节）的 PNG，`MASK_PX` 见方（`valid_png`）。
 fn valid_mask(m: &str) -> bool {
-    if !valid_base64(m, 16_384) || m.len() < 32 {
+    valid_png(m, 16_384, MASK_PX)
+}
+
+/// base64（≤ `max` 字节）的 PNG，签名与 IHDR 声明的宽高都是 `px`。只解出头 24 字节核对，
+/// 声明超大像素或不是 PNG 的数据到不了原生的图像解码器（命令可能被 portal iframe 调到）。
+fn valid_png(m: &str, max: usize, px: u32) -> bool {
+    if !valid_base64(m, max) || m.len() < 32 {
         return false;
     }
     let Some(head) = decode_base64_head(&m.as_bytes()[..32]) else {
         return false;
     };
     let dim = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
-    head[..8] == *b"\x89PNG\r\n\x1a\n"
-        && head[12..16] == *b"IHDR"
-        && dim(16) == MASK_PX
-        && dim(20) == MASK_PX
+    head[..8] == *b"\x89PNG\r\n\x1a\n" && head[12..16] == *b"IHDR" && dim(16) == px && dim(20) == px
 }
 
 /// 32 个 base64 字符（不含 `=`）→ 24 字节。
@@ -630,6 +635,37 @@ fn valid_header_icon(i: &HeaderIcon) -> bool {
         && i.fg.as_deref().is_none_or(valid_color)
 }
 
+/// 工具钮头像四选一：image（≤ 98304 字节、`AVATAR_PX` 见方的 PNG）/ glyph（1..=32 字节）/ mask（`valid_mask`）/ symbol。
+fn valid_avatar(a: &HeaderAvatar) -> bool {
+    let kinds = [
+        a.image.is_some(),
+        a.glyph.is_some(),
+        a.mask.is_some(),
+        a.symbol.is_some(),
+    ];
+    kinds.iter().filter(|k| **k).count() == 1
+        && a.image
+            .as_deref()
+            .is_none_or(|i| valid_png(i, 98_304, AVATAR_PX))
+        && a.glyph
+            .as_deref()
+            .is_none_or(|g| (1..=32).contains(&g.len()))
+        && a.mask.as_deref().is_none_or(valid_mask)
+        && a.symbol.as_deref().is_none_or(valid_symbol)
+}
+
+/// 工具钮：id `valid_item_id`、symbol `valid_symbol`、label 1..=64 个字符；avatar 见 `valid_avatar`；
+/// badge 是 `valid_symbol` 且只配 avatar。
+fn valid_tool(t: &HeaderTool) -> bool {
+    valid_item_id(&t.id)
+        && valid_symbol(&t.symbol)
+        && chars_in(&t.label, 1, 64)
+        && t.avatar.as_ref().is_none_or(valid_avatar)
+        && t.badge
+            .as_deref()
+            .is_none_or(|b| t.avatar.is_some() && valid_symbol(b))
+}
+
 fn valid_seg(s: &HeaderSeg) -> bool {
     chars_in(&s.text, 1, 120) && s.icon.as_ref().is_none_or(valid_header_icon)
 }
@@ -682,8 +718,7 @@ fn valid_menu(m: &HeaderMenu) -> bool {
 /// 菜单：label 1..=400，quick ≤ 4、status ≤ 32、groups ≤ 8 组且每组 1..=24 项、子项 ≤ 24 且不再嵌套、
 /// 全菜单 ≤ 160 项且 id 互不相同；项：label 1..=200、hint 1..=32、说明行 1..=120 个字符、copy 1..=2048 字节；
 /// 图标五选一，`bg` / `fg` 只配 `glyph` 与 `mask`。
-/// 名字胶囊（`title.pill`）的 meta 至多 1 段；工具胶囊（有的话）：frame 同上，1..=4 枚钮，id `valid_item_id` 且互不相同、
-/// symbol `valid_symbol`、label 1..=64 个字符。
+/// 名字胶囊（`title.pill`）的 meta 至多 1 段；工具胶囊（有的话）：frame 同上，1..=4 枚钮、id 互不相同，每枚见 `valid_tool`。
 pub fn valid_header(spec: &HeaderSpec) -> bool {
     valid_header_key(&spec.key)
         && valid_palette(&spec.palette)
@@ -721,9 +756,7 @@ pub fn valid_header(spec: &HeaderSpec) -> bool {
             valid_frame(&tools.frame)
                 && (1..=4).contains(&tools.items.len())
                 && ids.len() == tools.items.len()
-                && tools.items.iter().all(|i| {
-                    valid_item_id(&i.id) && valid_symbol(&i.symbol) && chars_in(&i.label, 1, 64)
-                })
+                && tools.items.iter().all(valid_tool)
         })
 }
 
@@ -2120,6 +2153,7 @@ mod tests {
     const HEADER_MENU: &str = include_str!("../plugins/oryn-mobile/fixtures/header-menu.json");
     const HEADER_LEAD: &str = include_str!("../plugins/oryn-mobile/fixtures/header-lead.json");
     const HEADER_HERO: &str = include_str!("../plugins/oryn-mobile/fixtures/header-hero.json");
+    const HEADER_BRANCH: &str = include_str!("../plugins/oryn-mobile/fixtures/header-branch.json");
 
     fn fixture_header() -> HeaderSpec {
         serde_json::from_str(HEADER_SET).unwrap()
@@ -2455,6 +2489,70 @@ mod tests {
             .unwrap()
             .get("tools")
             .is_none());
+    }
+
+    /// Bot 旁支对话页头：两行标题胶囊 + 头像钮（夹具 header-branch.json，与 TS 的 buildHeaderSpec 输出逐字相等）。
+    /// 头像四选一、图片必须是 `AVATAR_PX` 见方的 PNG、角标只配头像。
+    #[test]
+    fn header_branch() {
+        let raw: Value = serde_json::from_str(HEADER_BRANCH).unwrap();
+        let branch: HeaderSpec = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(norm(serde_json::to_value(&branch).unwrap()), norm(raw));
+        assert!(valid_header(&branch));
+        fn tool(s: &mut HeaderSpec) -> &mut HeaderTool {
+            &mut s.tools.as_mut().unwrap().items[0]
+        }
+        let accepts = |name: &str, mutate: &dyn Fn(&mut HeaderSpec)| {
+            let mut s = branch.clone();
+            mutate(&mut s);
+            assert!(valid_header(&s), "{name}");
+        };
+        let rejects = |name: &str, mutate: &dyn Fn(&mut HeaderSpec)| {
+            let mut s = branch.clone();
+            mutate(&mut s);
+            assert!(!valid_header(&s), "{name}");
+        };
+        accepts("字形头像", &|s| {
+            tool(s).avatar = Some(HeaderAvatar {
+                glyph: Some("🦊".into()),
+                ..Default::default()
+            })
+        });
+        accepts("SF Symbol 头像", &|s| {
+            tool(s).avatar = Some(HeaderAvatar {
+                symbol: Some("sparkles".into()),
+                ..Default::default()
+            })
+        });
+        rejects("头像两种来源", &|s| {
+            tool(s).avatar.as_mut().unwrap().glyph = Some("🦊".into())
+        });
+        rejects("头像没有来源", &|s| {
+            tool(s).avatar = Some(HeaderAvatar::default())
+        });
+        rejects("头像图片是 mask 尺寸", &|s| {
+            let png = tool(s).avatar.as_ref().unwrap().image.clone().unwrap();
+            // IHDR 宽高（字节 16..24）改成 54：头 32 个 base64 字符重编码
+            let mut head = decode_base64_head(&png.as_bytes()[..32]).unwrap();
+            head[16..24].copy_from_slice(&[0, 0, 0, 54, 0, 0, 0, 54]);
+            tool(s).avatar.as_mut().unwrap().image = Some(b64(&head) + &png[32..]);
+        });
+        rejects("头像图片不是 PNG", &|s| {
+            tool(s).avatar.as_mut().unwrap().image = Some(b64(&[0u8; 30]))
+        });
+        rejects("头像图片超长", &|s| {
+            let png = tool(s).avatar.as_ref().unwrap().image.clone().unwrap();
+            tool(s).avatar.as_mut().unwrap().image = Some(png + &"A".repeat(98_304));
+        });
+        rejects("角标不是 SF Symbol", &|s| {
+            tool(s).badge = Some("Arrow Up".into())
+        });
+        rejects("角标没有头像", &|s| tool(s).avatar = None);
+        // bridge 20 的形状（没有 avatar / badge）照旧合法：旧网页发给新壳不受影响
+        accepts("没有头像也没有角标", &|s| {
+            tool(s).avatar = None;
+            tool(s).badge = None;
+        });
     }
 
     /// iPhone Duo 竖栏在时侧栏钮挪进竖栏：lead 为 null 而有标题胶囊合法；lead 与 title 都没有不合法。

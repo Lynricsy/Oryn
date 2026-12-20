@@ -295,6 +295,9 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次"
 	},
+	"botBranch": {
+		"backToMain": "回到 {{name}} 的主线"
+	},
 	"botHero": {
 		"menu": "{{name}} 的菜单",
 		"working": "正在工作",
@@ -415,6 +418,7 @@
 			"doneMeansHint": "Bot 关闭前会对照它检查"
 		},
 		"field": {
+			"icon": "图标",
 			"title": "标题",
 			"doneMeans": "怎样算完成",
 			"description": "说明",
@@ -4183,6 +4187,8 @@
 		"same": "已剪裁，token 数不变",
 		"wouldSave": "预计节省 {{n}} token",
 		"wouldAdd": "预计增加 {{n}} token",
+		"open": "查看剪裁详情",
+		"flow": "{{from}} → {{to}} token",
 		"holdout": "对照组",
 		"gated": "为编辑保留原页",
 		"rules": "仅规则，未评分",
@@ -6878,7 +6884,7 @@
 		}
 	},
 	"quick": {
-		"placeholder": "问 Oryn 任何事…",
+		"placeholder": "问{{who}}任何事…",
 		"send": "发送",
 		"newChat": "新对话",
 		"openInMain": "在主窗口打开",

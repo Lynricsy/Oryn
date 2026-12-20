@@ -21497,6 +21497,9 @@ type WorkItem struct {
 	// DoneMeans 怎样算完成
 	DoneMeans string `json:"doneMeans"`
 
+	// Icon 建事项时指定的单个 Nerd Font 字形；空串 = 没有（加图标之前建的事项）
+	Icon string `json:"icon"`
+
 	// ID `wit_<ULID>`
 	ID             WorkItemID         `json:"id"`
 	LastActivityAt int64              `json:"lastActivityAt"`
@@ -21538,12 +21541,15 @@ type WorkItemComment struct {
 // WorkItemCreate defines model for WorkItemCreate.
 type WorkItemCreate struct {
 	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
-	BotID       BotID                 `json:"botId"`
-	Description *string               `json:"description,omitempty"`
-	DoneMeans   *string               `json:"doneMeans,omitempty"`
-	Links       []WorkItemLinkRef     `json:"links,omitempty"`
-	Status      *WorkItemCreateStatus `json:"status,omitempty"`
-	Title       string                `json:"title"`
+	BotID       BotID   `json:"botId"`
+	Description *string `json:"description,omitempty"`
+	DoneMeans   *string `json:"doneMeans,omitempty"`
+
+	// Icon 单个 Nerd Font 字形（必填）
+	Icon   string                `json:"icon"`
+	Links  []WorkItemLinkRef     `json:"links,omitempty"`
+	Status *WorkItemCreateStatus `json:"status,omitempty"`
+	Title  string                `json:"title"`
 }
 
 // WorkItemCreateStatus defines model for WorkItemCreate.Status.

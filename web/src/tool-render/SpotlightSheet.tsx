@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Dialog } from "../components/ui/primitives";
 import { SpotlightCode } from "./SpotlightCode";
 import { Legend } from "./SpotlightHeat";
-import type { ReadSpill } from "./SpotlightNotice";
+import type { ReadSpill } from "./SpotlightMenu";
 import type { Trace } from "./spotlight";
 import type { ToolResultLike } from "./types";
 import { stripAnsi } from "./util";

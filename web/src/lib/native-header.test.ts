@@ -248,6 +248,82 @@ function heroParts(onTool: Mock = vi.fn()) {
 	};
 }
 
+/** 108px 纯色 PNG（`NATIVE_AVATAR_PX` 见方），与 header-branch.json 里的头像同一串。 */
+const AVATAR_PNG =
+	"iVBORw0KGgoAAAANSUhEUgAAAGwAAABsCAIAAAAABMCaAAAAoElEQVR42u3QMQ0AAAgDsPnCHaK5EcFHmlRBUz0cRYFEiRKRKFGiRCRKlCgRiRIlSkSiRIkSkShRokQkSpSIRIkSJSJRokSJSJQoUSISJUqUiESJEiUiUaJEiUiUKBGJEiVKRKJEiRKRKFGiRCRKlCgRiRIlSkSiRIkSLUiUKBGJEiVKRKJEiRKRKFGiRCRKlCgRiRIlSkSiRIlIlCjxjwXKCnA0LXn/CgAAAABJRU5ErkJggg==";
+
+/** Bot 旁支对话页头的输入：两行标题胶囊 + 只有一枚头像钮的工具胶囊；buildHeaderSpec 之后与 header-branch.json 逐字相等。 */
+function branchParts(): Parameters<typeof buildHeaderSpec>[0] {
+	const p = parts();
+	const back = "回到 酒狐 的主线";
+	return {
+		theme: p.theme,
+		lead: { ...p.lead, frame: { x: 12, y: 62, width: 44, height: 44 } },
+		title: {
+			frame: { x: 64, y: 61, width: 262, height: 46 },
+			key: KEY,
+			text: "Hindsight 1.3.2 回滚预案",
+			meta: [
+				{ text: "酒狐", icon: { symbol: "arrow.triangle.branch" } },
+				{ text: "正在整理回滚步骤", icon: { dot: "#3b82f6" } },
+			],
+			marks: [],
+			label: "Hindsight 1.3.2 回滚预案, 酒狐, 正在整理回滚步骤",
+			menu: {
+				label: "「Hindsight 1.3.2 回滚预案」的菜单",
+				dim: false,
+				quick: nativeItems([
+					{ key: "new", label: "新对话", icon: "plus" },
+					{ key: "library", label: "文件库", icon: "folder" },
+					{ key: "archive", label: "归档此对话", icon: "archive" },
+				]),
+				status: nativeItems([
+					{
+						key: "main",
+						label: back,
+						native: {
+							icon: { symbol: "arrow.uturn.left" },
+							sub: { text: "2 件等你" },
+							dot: "accent",
+						},
+					},
+					{
+						key: "model",
+						label: "模型",
+						native: { icon: { symbol: "cpu" }, sub: { text: "Opus 5.5" } },
+					},
+				]),
+				groups: [
+					nativeItems([
+						{
+							key: "owner-memory",
+							label: "不进助手记忆",
+							icon: "memory",
+							checked: false,
+						},
+					]),
+				],
+			},
+			onSelect: vi.fn(),
+		},
+		trail: null,
+		tools: {
+			frame: { x: 334, y: 62, width: 44, height: 44 },
+			items: [
+				{
+					id: "main",
+					symbol: "bubble.left.and.bubble.right",
+					label: back,
+					dot: "accent",
+					avatar: { image: AVATAR_PNG },
+					badge: "arrow.uturn.left",
+				},
+			],
+			onTap: vi.fn(),
+		},
+	};
+}
+
 afterEach(() => {
 	vi.restoreAllMocks();
 });
@@ -311,6 +387,23 @@ describe("buildHeaderSpec 与 nativeItems", () => {
 		expect(five?.tools?.items.map((i) => i.id)).toEqual(["a", "b", "c", "d"]);
 		// 没有工具胶囊时省略整项（线程页的 spec 形状不变，旧壳照收）
 		expect(buildHeaderSpec(parts())).not.toHaveProperty("tools");
+	});
+
+	it("Bot 旁支对话页头：两行标题胶囊 + 头像钮（avatar、badge、dot）→ 与契约夹具 header-branch.json 逐字相等；没有头像的钮不带角标", () => {
+		const branch = branchParts();
+		expect(buildHeaderSpec(branch)).toEqual(fixture("header-branch.json"));
+		const tools = branch.tools as HeaderParts["tools"];
+		const plain = buildHeaderSpec({
+			...branch,
+			tools: {
+				...tools,
+				items: [{ id: "main", symbol: "folder", label: "x", badge: "plus" }],
+			},
+		});
+		// 壳拒收没有 avatar 的 badge（整份 spec 会被拒）：这里先丢掉
+		expect(plain?.tools?.items).toEqual([
+			{ id: "main", symbol: "folder", label: "x" },
+		]);
 	});
 
 	it("key：有标题胶囊取线程 id（侧栏钮的页名不算）；没有胶囊、侧栏钮也不带页名（线程页胶囊还没量到）→ 不成 spec", () => {
@@ -602,14 +695,18 @@ function fakeSink(on = true): FakeSink {
 
 interface FakeApi {
 	hero: boolean;
+	avatar: boolean;
 	set: Mock<(spec: NativeHeaderSpec | null) => Promise<void>>;
 	show: Mock<(s: NativeHeaderShow) => Promise<void>>;
 	menu: Mock<(m: NativeHeaderMenu) => Promise<void>>;
 }
 
-function fakeApi(opts: { rejectSet?: boolean; hero?: boolean } = {}): FakeApi {
+function fakeApi(
+	opts: { rejectSet?: boolean; hero?: boolean; avatar?: boolean } = {},
+): FakeApi {
 	return {
 		hero: opts.hero ?? false,
+		avatar: opts.avatar ?? false,
 		set: vi.fn(async (_spec: NativeHeaderSpec | null) => {
 			if (opts.rejectSet) throw "unsupported";
 		}),
@@ -631,6 +728,7 @@ function setup(
 		sink?: boolean;
 		railed?: () => boolean;
 		hero?: boolean;
+		avatar?: boolean;
 	} = {},
 ) {
 	const api = fakeApi(opts);
@@ -954,6 +1052,12 @@ describe("控制器", () => {
 		expect(onTool.mock.calls).toEqual([["library"]]);
 		expect(s.header.hero()).toBe(true);
 		expect(setup().header.hero()).toBe(false);
+		// 头像钮要 bridge 21 的壳：只有 hero 没有 avatar 时不交给原生
+		expect(s.header.avatar()).toBe(false);
+		expect(setup({ hero: true, avatar: true }).header.avatar()).toBe(true);
+		expect(
+			setup({ hero: true, avatar: true, sink: false }).header.avatar(),
+		).toBe(false);
 	});
 
 	it("openTitleMenu：显示稳了才打开（记下菜单并 blur、调 api.menu），没显示时返回 false 由网页菜单兜底", async () => {

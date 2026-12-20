@@ -206,7 +206,7 @@ func (s *Service) itemView(ctx context.Context, it db.WorkItem) (apigen.WorkItem
 	}
 	waiting := itemWaitingOn(views)
 	return apigen.WorkItem{
-		ID: it.ID, Number: it.Number, BotID: it.BotID, Title: it.Title, Description: it.Description, DoneMeans: it.DoneMeans,
+		ID: it.ID, Number: it.Number, BotID: it.BotID, Title: it.Title, Icon: it.Icon, Description: it.Description, DoneMeans: it.DoneMeans,
 		Status: apigen.WorkItemStatus(it.Status), WaitNote: it.WaitNote, CloseNote: it.CloseNote, Version: it.Version,
 		LastEventID: it.LastEventID, OthersLastEventID: it.OthersLastEventID, CreatedBy: apigen.WorkItemCreatedBy(it.CreatedBy),
 		OriginThreadID: it.OriginThreadID, CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt, LastActivityAt: it.LastActivityAt,
