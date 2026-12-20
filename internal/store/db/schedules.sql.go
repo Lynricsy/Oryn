@@ -42,10 +42,12 @@ func (q *Queries) AdvanceSchedule(ctx context.Context, arg AdvanceScheduleParams
 }
 
 const clearSpaceSchedules = `-- name: ClearSpaceSchedules :exec
-UPDATE schedules SET space_id = NULL WHERE space_id = ?1
+UPDATE schedules SET space_id = NULL, show_in_thread_list = 1 WHERE space_id = ?1
 `
 
-// Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code).
+// Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code). A coordinator's schedule
+// (created_by = agent) without a project would otherwise look like a bot's and start bot-only threads (0143):
+// show_in_thread_list = 1 keeps its runs in the thread list as before.
 func (q *Queries) ClearSpaceSchedules(ctx context.Context, spaceID *string) error {
 	_, err := q.db.ExecContext(ctx, clearSpaceSchedules, spaceID)
 	return err

@@ -87,3 +87,20 @@ func TestNewThreadBotOnly(t *testing.T) {
 	_, err = f.s.Put(f.ctx, "", Input{Name: "r", Kind: KindEvery, Every: "1h", Prompt: "p", ThreadID: f.thread(), ShowInThreadList: new(true)}, "agent")
 	assert.Error(t, err, "thread 模式不接受 showInThreadList")
 }
+
+// 删除 Space 后，原协调者建的无项目定时（created_by = agent，space_id 被清空）开出的线程仍进线程侧栏，不变成 Bot 线程。
+func TestNewThreadBotOnlyAfterSpaceDeleted(t *testing.T) {
+	f := newFixture(t)
+	spc := ids.New("spc")
+	f.exec(`INSERT INTO spaces (id, name, thread_id, created_at, updated_at) VALUES (?, 'gone', ?, 1, 1)`, spc, f.thread())
+	sc, err := f.s.Put(f.ctx, "", Input{Name: "coord", Mode: ModeNewThread, Kind: KindEvery, Every: "1h", Prompt: "p", SpaceID: spc}, "agent")
+	require.NoError(t, err)
+	require.NoError(t, f.st.Q.ClearSpaceSchedules(f.ctx, &spc))
+	require.Nil(t, f.sched(sc.ID).SpaceID)
+	assert.False(t, botOnlyRuns(f.sched(sc.ID)), "Schedule.botOnly")
+
+	f.advanceTick(time.Hour)
+	creates := f.th.Creates()
+	require.Len(t, creates, 1)
+	assert.False(t, creates[0].BotOnly, "运行开出的线程照常显示")
+}

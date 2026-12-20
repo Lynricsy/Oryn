@@ -224,9 +224,11 @@ ORDER BY thread_id;
 -- name: ListThreadReportsTo :many
 SELECT * FROM thread_reports WHERE report_to = @report_to ORDER BY requested_at;
 
--- Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code).
+-- Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code). A coordinator's schedule
+-- (created_by = agent) without a project would otherwise look like a bot's and start bot-only threads (0143):
+-- show_in_thread_list = 1 keeps its runs in the thread list as before.
 -- name: ClearSpaceSchedules :exec
-UPDATE schedules SET space_id = NULL WHERE space_id = @space_id;
+UPDATE schedules SET space_id = NULL, show_in_thread_list = 1 WHERE space_id = @space_id;
 
 -- Inbound webhooks (M31): at most one per schedule. key_hash is the hex SHA-256 of the key in the URL.
 
