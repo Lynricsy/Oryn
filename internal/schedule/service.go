@@ -115,6 +115,17 @@ type Input struct {
 	// SelfInitiated 仅本对话（thread 模式）且由 agent 定义：助手自己决定盯的提醒（主人没有要求，M55）。
 	// nil = 新建时为假、更新时沿用现值；主人改写时恒清零。
 	SelfInitiated *bool
+	// ShowInThreadList 仅 new_thread：Bot 建的无项目、无 Space 定时开出的线程照普通线程进线程侧栏（缺省是 Bot 线程，
+	// 见 botOnlyRuns）。nil = 新建时为假、更新时沿用现值。
+	ShowInThreadList *bool
+}
+
+// botOnlyRuns 是定时开出的线程是否为 Bot 线程（threads.bot_only）：Bot 用 set_schedule 建的 new_thread 定时（created_by
+// = agent、没有 space_id，与 loop.go 记 Bot 来源的谓词同一支）没有项目、没有要求进线程列表时为真。主人建的或改过的
+// （created_by = user）一律显示，交给助手的主人定时也是。
+func botOnlyRuns(r db.Schedule) bool {
+	return r.Mode == ModeNewThread && r.CreatedBy == createdByAgent && r.SpaceID == nil && r.ProjectID == nil &&
+		r.ShowInThreadList == 0
 }
 
 // Filter 是 List 的过滤条件；空串 = 不限。NoProject 只列没有项目的 new_thread 定时。
@@ -472,6 +483,9 @@ func (s *Service) createLocked(ctx context.Context, in Input, createdBy string) 
 		if norm.HandToAssistant != nil && *norm.HandToAssistant {
 			p.HandToAssistant = 1
 		}
+		if norm.ShowInThreadList != nil && *norm.ShowInThreadList {
+			p.ShowInThreadList = 1
+		}
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		// Space 的存在性在写引用的事务里复核：与删除 Space 的事务串行，不留悬空引用（契约 C4）
@@ -619,6 +633,14 @@ func (s *Service) updateLocked(ctx context.Context, id string, in Input, created
 			p.HandToAssistant = 0
 			if *norm.HandToAssistant {
 				p.HandToAssistant = 1
+			}
+		}
+		// 进线程列表：nil = 沿用现值
+		p.ShowInThreadList = cur.ShowInThreadList
+		if norm.ShowInThreadList != nil {
+			p.ShowInThreadList = 0
+			if *norm.ShowInThreadList {
+				p.ShowInThreadList = 1
 			}
 		}
 	}
@@ -1228,6 +1250,9 @@ func (s *Service) toAPI(ctx context.Context, r db.Schedule) (apigen.Schedule, er
 	}
 	if r.SelfInitiated != 0 {
 		out.SelfInitiated = new(true)
+	}
+	if botOnlyRuns(r) {
+		out.BotOnly = new(true)
 	}
 	switch hook, err := s.st.Q.GetScheduleWebhook(ctx, r.ID); {
 	case err == nil:

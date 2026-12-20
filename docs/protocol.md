@@ -6725,7 +6725,8 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 |宿主工具 `create_thread`（助手对话）|没有项目、没有 Space（含 Space 带来的项目）时缺省是 Bot 线程；`showInThreadList: true` 建普通的无项目线程。结果在 Bot 线程时带 `botOnly: true`。Space 协调者不是 Bot，不建 Bot 线程|
 |orb 内 `thread.create`|调用方是 Bot 线程时，子线程（同样无项目、无 Space）也是|
 |`Fork`|继承源线程|
-|定时、GitHub 触发、发布哨兵|不建 Bot 线程|
+|定时 `new_thread`（`schedule/loop.go` `createThread`）|Bot 用 `set_schedule` 建的（`created_by = agent`、没有 `space_id`，与 M48 记 Bot 来源的谓词同一支）且没有项目时，运行开出的是 Bot 线程；`set_schedule` 带 `showInThreadList: true`（存 `schedules.show_in_thread_list`，`0143_schedule_show_in_thread_list.sql`；agent 改写不带时沿用）则是普通线程。主人建的或改过的（`created_by = user`）、交给助手的主人定时一律显示。只对 `new_thread` 有效，`thread` 模式带 true → `invalid_schedule`。迁移前 Bot 已建的无项目定时同样按此规则，之后的运行开 Bot 线程|
+|GitHub 触发、发布哨兵|不建 Bot 线程|
 
-- **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送。
+- **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。

@@ -178,7 +178,7 @@ func (q *Queries) DeleteThreadReportGen(ctx context.Context, arg DeleteThreadRep
 }
 
 const getSchedule = `-- name: GetSchedule :one
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated FROM schedules WHERE id = ?1
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list FROM schedules WHERE id = ?1
 `
 
 func (q *Queries) GetSchedule(ctx context.Context, id string) (Schedule, error) {
@@ -220,12 +220,13 @@ func (q *Queries) GetSchedule(ctx context.Context, id string) (Schedule, error) 
 		&i.GateTimeout,
 		&i.BotID,
 		&i.SelfInitiated,
+		&i.ShowInThreadList,
 	)
 	return i, err
 }
 
 const getScheduleByProjectName = `-- name: GetScheduleByProjectName :one
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list FROM schedules
 WHERE mode = 'new_thread' AND name = ?1
   AND ((project_id IS NULL AND CAST(?2 AS TEXT) IS NULL)
        OR project_id = CAST(?2 AS TEXT))
@@ -277,12 +278,13 @@ func (q *Queries) GetScheduleByProjectName(ctx context.Context, arg GetScheduleB
 		&i.GateTimeout,
 		&i.BotID,
 		&i.SelfInitiated,
+		&i.ShowInThreadList,
 	)
 	return i, err
 }
 
 const getScheduleByThread = `-- name: GetScheduleByThread :one
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated FROM schedules WHERE thread_id = CAST(?1 AS TEXT)
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list FROM schedules WHERE thread_id = CAST(?1 AS TEXT)
 `
 
 // The thread-mode schedule of a thread.
@@ -325,6 +327,7 @@ func (q *Queries) GetScheduleByThread(ctx context.Context, threadID string) (Sch
 		&i.GateTimeout,
 		&i.BotID,
 		&i.SelfInitiated,
+		&i.ShowInThreadList,
 	)
 	return i, err
 }
@@ -459,45 +462,46 @@ const insertSchedule = `-- name: InsertSchedule :exec
 INSERT INTO schedules (id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt,
                        enabled, paused_reason, next_run_at, created_by, created_at, updated_at, model, thinking_level,
                        provider, orb_type, overlap, keep_last, hand_to_assistant, role, gate_host, gate_command, gate_timeout,
-                       bot_id, self_initiated)
+                       bot_id, self_initiated, show_in_thread_list)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
         ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
-        ?30, ?31)
+        ?30, ?31, ?32)
 `
 
 type InsertScheduleParams struct {
-	ID              string  `json:"id"`
-	Mode            string  `json:"mode"`
-	ThreadID        *string `json:"threadId"`
-	ProjectID       *string `json:"projectId"`
-	SpaceID         *string `json:"spaceId"`
-	Name            string  `json:"name"`
-	Kind            string  `json:"kind"`
-	Spec            string  `json:"spec"`
-	Timezone        string  `json:"timezone"`
-	RunAt           *int64  `json:"runAt"`
-	EndsAt          *int64  `json:"endsAt"`
-	Prompt          string  `json:"prompt"`
-	Enabled         bool    `json:"enabled"`
-	PausedReason    *string `json:"pausedReason"`
-	NextRunAt       *int64  `json:"nextRunAt"`
-	CreatedBy       string  `json:"createdBy"`
-	CreatedAt       int64   `json:"createdAt"`
-	UpdatedAt       int64   `json:"updatedAt"`
-	Model           *string `json:"model"`
-	ThinkingLevel   *string `json:"thinkingLevel"`
-	Provider        *string `json:"provider"`
-	OrbType         *string `json:"orbType"`
-	Overlap         string  `json:"overlap"`
-	KeepLast        int64   `json:"keepLast"`
-	HandToAssistant int64   `json:"handToAssistant"`
-	Role            *string `json:"role"`
-	GateHost        *string `json:"gateHost"`
-	GateCommand     *string `json:"gateCommand"`
-	GateTimeout     *int64  `json:"gateTimeout"`
-	BotID           *string `json:"botId"`
-	SelfInitiated   int64   `json:"selfInitiated"`
+	ID               string  `json:"id"`
+	Mode             string  `json:"mode"`
+	ThreadID         *string `json:"threadId"`
+	ProjectID        *string `json:"projectId"`
+	SpaceID          *string `json:"spaceId"`
+	Name             string  `json:"name"`
+	Kind             string  `json:"kind"`
+	Spec             string  `json:"spec"`
+	Timezone         string  `json:"timezone"`
+	RunAt            *int64  `json:"runAt"`
+	EndsAt           *int64  `json:"endsAt"`
+	Prompt           string  `json:"prompt"`
+	Enabled          bool    `json:"enabled"`
+	PausedReason     *string `json:"pausedReason"`
+	NextRunAt        *int64  `json:"nextRunAt"`
+	CreatedBy        string  `json:"createdBy"`
+	CreatedAt        int64   `json:"createdAt"`
+	UpdatedAt        int64   `json:"updatedAt"`
+	Model            *string `json:"model"`
+	ThinkingLevel    *string `json:"thinkingLevel"`
+	Provider         *string `json:"provider"`
+	OrbType          *string `json:"orbType"`
+	Overlap          string  `json:"overlap"`
+	KeepLast         int64   `json:"keepLast"`
+	HandToAssistant  int64   `json:"handToAssistant"`
+	Role             *string `json:"role"`
+	GateHost         *string `json:"gateHost"`
+	GateCommand      *string `json:"gateCommand"`
+	GateTimeout      *int64  `json:"gateTimeout"`
+	BotID            *string `json:"botId"`
+	SelfInitiated    int64   `json:"selfInitiated"`
+	ShowInThreadList int64   `json:"showInThreadList"`
 }
 
 // Schedules (M9): one table, two delivery modes.
@@ -540,6 +544,7 @@ func (q *Queries) InsertSchedule(ctx context.Context, arg InsertScheduleParams) 
 		arg.GateTimeout,
 		arg.BotID,
 		arg.SelfInitiated,
+		arg.ShowInThreadList,
 	)
 	return err
 }
@@ -588,7 +593,7 @@ func (q *Queries) InsertScheduleRun(ctx context.Context, arg InsertScheduleRunPa
 }
 
 const listDueSchedules = `-- name: ListDueSchedules :many
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list FROM schedules
 WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= CAST(?1 AS INTEGER)
   AND (next_run_at > CAST(?2 AS INTEGER) OR (next_run_at = CAST(?2 AS INTEGER) AND id > CAST(?3 AS TEXT)))
 ORDER BY next_run_at, id
@@ -654,6 +659,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 			&i.GateTimeout,
 			&i.BotID,
 			&i.SelfInitiated,
+			&i.ShowInThreadList,
 		); err != nil {
 			return nil, err
 		}
@@ -883,7 +889,7 @@ func (q *Queries) ListScheduleSummaries(ctx context.Context) ([]ListScheduleSumm
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list FROM schedules
 WHERE (CAST(?1 AS TEXT) IS NULL OR mode = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) IS NULL OR project_id = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) IS NULL
@@ -957,6 +963,7 @@ func (q *Queries) ListSchedules(ctx context.Context, arg ListSchedulesParams) ([
 			&i.GateTimeout,
 			&i.BotID,
 			&i.SelfInitiated,
+			&i.ShowInThreadList,
 		); err != nil {
 			return nil, err
 		}
@@ -972,7 +979,7 @@ func (q *Queries) ListSchedules(ctx context.Context, arg ListSchedulesParams) ([
 }
 
 const listSchedulesPausedForBot = `-- name: ListSchedulesPausedForBot :many
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list FROM schedules
 WHERE enabled = 0 AND paused_reason = 'bot_archived'
   AND (bot_id = CAST(?1 AS TEXT) OR thread_id = CAST(?2 AS TEXT))
 ORDER BY created_at, id
@@ -1031,6 +1038,7 @@ func (q *Queries) ListSchedulesPausedForBot(ctx context.Context, arg ListSchedul
 			&i.GateTimeout,
 			&i.BotID,
 			&i.SelfInitiated,
+			&i.ShowInThreadList,
 		); err != nil {
 			return nil, err
 		}
@@ -1307,38 +1315,39 @@ UPDATE schedules SET name = ?1, kind = ?2, spec = ?3, timezone = ?4, run_at = ?5
     thinking_level = ?14, provider = ?15, orb_type = ?16, overlap = ?17,
     keep_last = ?18, hand_to_assistant = ?19, gate_host = ?20, gate_command = ?21,
     gate_timeout = ?22, created_by = ?23, bot_id = ?24, updated_at = ?25,
-    self_initiated = ?26, rev = rev + 1
-WHERE id = ?27
+    self_initiated = ?26, show_in_thread_list = ?27, rev = rev + 1
+WHERE id = ?28
 `
 
 type UpdateScheduleDefParams struct {
-	Name            string  `json:"name"`
-	Kind            string  `json:"kind"`
-	Spec            string  `json:"spec"`
-	Timezone        string  `json:"timezone"`
-	RunAt           *int64  `json:"runAt"`
-	EndsAt          *int64  `json:"endsAt"`
-	Prompt          string  `json:"prompt"`
-	Enabled         bool    `json:"enabled"`
-	PausedReason    *string `json:"pausedReason"`
-	NextRunAt       *int64  `json:"nextRunAt"`
-	SpaceID         *string `json:"spaceId"`
-	Role            *string `json:"role"`
-	Model           *string `json:"model"`
-	ThinkingLevel   *string `json:"thinkingLevel"`
-	Provider        *string `json:"provider"`
-	OrbType         *string `json:"orbType"`
-	Overlap         string  `json:"overlap"`
-	KeepLast        int64   `json:"keepLast"`
-	HandToAssistant int64   `json:"handToAssistant"`
-	GateHost        *string `json:"gateHost"`
-	GateCommand     *string `json:"gateCommand"`
-	GateTimeout     *int64  `json:"gateTimeout"`
-	CreatedBy       string  `json:"createdBy"`
-	BotID           *string `json:"botId"`
-	UpdatedAt       int64   `json:"updatedAt"`
-	SelfInitiated   int64   `json:"selfInitiated"`
-	ID              string  `json:"id"`
+	Name             string  `json:"name"`
+	Kind             string  `json:"kind"`
+	Spec             string  `json:"spec"`
+	Timezone         string  `json:"timezone"`
+	RunAt            *int64  `json:"runAt"`
+	EndsAt           *int64  `json:"endsAt"`
+	Prompt           string  `json:"prompt"`
+	Enabled          bool    `json:"enabled"`
+	PausedReason     *string `json:"pausedReason"`
+	NextRunAt        *int64  `json:"nextRunAt"`
+	SpaceID          *string `json:"spaceId"`
+	Role             *string `json:"role"`
+	Model            *string `json:"model"`
+	ThinkingLevel    *string `json:"thinkingLevel"`
+	Provider         *string `json:"provider"`
+	OrbType          *string `json:"orbType"`
+	Overlap          string  `json:"overlap"`
+	KeepLast         int64   `json:"keepLast"`
+	HandToAssistant  int64   `json:"handToAssistant"`
+	GateHost         *string `json:"gateHost"`
+	GateCommand      *string `json:"gateCommand"`
+	GateTimeout      *int64  `json:"gateTimeout"`
+	CreatedBy        string  `json:"createdBy"`
+	BotID            *string `json:"botId"`
+	UpdatedAt        int64   `json:"updatedAt"`
+	SelfInitiated    int64   `json:"selfInitiated"`
+	ShowInThreadList int64   `json:"showInThreadList"`
+	ID               string  `json:"id"`
 }
 
 // Replaces the definition; the target (mode, thread_id, project_id), id, run_count and last_run_at stay.
@@ -1372,6 +1381,7 @@ func (q *Queries) UpdateScheduleDef(ctx context.Context, arg UpdateScheduleDefPa
 		arg.BotID,
 		arg.UpdatedAt,
 		arg.SelfInitiated,
+		arg.ShowInThreadList,
 		arg.ID,
 	)
 	if err != nil {
