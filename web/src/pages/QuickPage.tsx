@@ -43,7 +43,7 @@ import { releaseSplash } from "../lib/boot-splash";
 import { assistantThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { onFloatMargin } from "../lib/float-surface";
-import { isImeKeyEvent } from "../lib/ime";
+import { isImeKeyEvent, useImeComposition } from "../lib/ime";
 import { modalHosts } from "../lib/modal";
 import { quickHost } from "../lib/quick-host";
 import { formatCombo, isApplePlatform, type KeyCombo } from "../lib/shortcuts";
@@ -362,6 +362,8 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 	const [error, setError] = useState<string | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
+	// 中文输入法按回车确认英文时不能当作发送（与主输入框同一套判断）
+	const ime = useImeComposition();
 	const att = useAttachments({ library: true });
 	const drop = useFileDrop({
 		enabled: !disabled,
@@ -485,9 +487,12 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 							e.preventDefault();
 							void att.addFiles(files);
 						}}
+						onCompositionStart={ime.onCompositionStart}
+						onCompositionEnd={ime.onCompositionEnd}
+						onBlur={ime.onBlur}
 						onKeyDown={(e) => {
-							if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
-								return;
+							if (ime.shouldIgnoreKeyDown(e)) return;
+							if (e.key !== "Enter" || e.shiftKey) return;
 							e.preventDefault();
 							void send();
 						}}
