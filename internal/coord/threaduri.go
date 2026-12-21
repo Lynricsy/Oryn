@@ -126,8 +126,9 @@ type uriThread struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// mentionableThreads 是调用方能提及、也就读得到的线程，与 uriTarget 的读取范围一致：工作线程同 thread.list
-// （pullCandidates）；Space 协调者列本 Space 的非 runner 工作线程；全局助手列全部工作线程，其它 Bot 列它派出的。
+// mentionableThreads 是调用方能提及、也就读得到的线程，在 uriTarget 的读取范围之内：工作线程同 thread.list
+// （pullCandidates）；Space 协调者列本 Space 与 Space 所属项目的非 runner 工作线程（它读得到任一非 runner 工作线程，
+// 候选只取与它相关的这两类）；全局助手列全部工作线程，其它 Bot 列它派出的。
 // 都不含已归档的线程与协调对话。先按 q 过滤标题（不区分大小写，空 = 不过滤）、按最近活动排序（不看置顶），再取前
 // maxThreadList 条，所以再旧的线程也能按标题搜到。
 func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q string) ([]uriThread, error) {
@@ -138,18 +139,33 @@ func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q st
 		}
 		return s.pullableItems(ctx, sc, q)
 	}
-	f := threads.ListFilter{}
-	space := caller.Kind == threads.KindSpace
-	switch {
-	case space:
-		f.Space = derefStr(caller.SpaceID)
-		if f.Space == "" {
-			return nil, errf(CodeForbidden, "space coordinator has no space")
-		}
-	case s.threadBotID(ctx, caller.ID) != bots.PrimaryID:
-		f.OriginBot = s.threadBotID(ctx, caller.ID)
+	if caller.Kind == threads.KindSpace {
+		return s.spaceMentionable(ctx, derefStr(caller.SpaceID), q)
 	}
-	return s.coordMentionable(ctx, f, space, q)
+	f := threads.ListFilter{}
+	if bot := s.threadBotID(ctx, caller.ID); bot != bots.PrimaryID {
+		f.OriginBot = bot
+	}
+	return s.coordMentionable(ctx, false, q, f)
+}
+
+// spaceMentionable 是 Space 协调者的候选：本 Space 的工作线程，加上 Space 所属项目的工作线程（Space 没有项目时只有前者）。
+func (s *Service) spaceMentionable(ctx context.Context, spaceID, q string) ([]uriThread, error) {
+	if spaceID == "" {
+		return nil, errf(CodeForbidden, "space coordinator has no space")
+	}
+	sp, err := s.st.Q.GetSpace(ctx, spaceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errf(CodeForbidden, "space %s no longer exists", spaceID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	filters := []threads.ListFilter{{Space: spaceID}}
+	if sp.ProjectID != nil && *sp.ProjectID != "" {
+		filters = append(filters, threads.ListFilter{Project: *sp.ProjectID})
+	}
+	return s.coordMentionable(ctx, true, q, filters...)
 }
 
 // pullableItems 是 pullableIn 的结果写成 `thread://` 列表项。
@@ -170,17 +186,24 @@ func (s *Service) pullableItems(ctx context.Context, sc pullScope, q string) ([]
 	return items, nil
 }
 
-// coordMentionable 是协调对话（Space 协调者、全局助手、其它 Bot）的候选：f 筛出的工作线程，space 时去掉 runner 线程。
-func (s *Service) coordMentionable(ctx context.Context, f threads.ListFilter, space bool, q string) ([]uriThread, error) {
+// coordMentionable 是协调对话（Space 协调者、全局助手、其它 Bot）的候选：filters 各自筛出的工作线程的并集（按 id 去重），
+// space 时去掉 runner 线程。
+func (s *Service) coordMentionable(ctx context.Context, space bool, q string, filters ...threads.ListFilter) ([]uriThread, error) {
 	items := []uriThread{}
-	list, err := s.th.List(ctx, f)
-	if err != nil {
-		return nil, err
+	seen := map[string]bool{}
+	var list []apigen.Thread
+	for _, f := range filters {
+		part, err := s.th.List(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, part...)
 	}
 	for _, t := range list {
-		if !titleMatches(t.Title, q) {
+		if seen[t.ID] || !titleMatches(t.Title, q) {
 			continue
 		}
+		seen[t.ID] = true
 		if space {
 			// Space 协调者读不了 runner 线程（resolveTarget）
 			runner, err := s.isRunnerThread(ctx, db.Thread{Cwd: t.Cwd, OrbID: t.OrbID})
@@ -242,7 +265,7 @@ type NewThreadMention struct {
 func (s *Service) NewThreadMentionable(ctx context.Context, p NewThreadMention, q string) ([]string, error) {
 	q = strings.TrimSpace(q)
 	if p.Assistant {
-		items, err := s.coordMentionable(ctx, threads.ListFilter{}, false, q)
+		items, err := s.coordMentionable(ctx, false, q, threads.ListFilter{})
 		if err != nil {
 			return nil, err
 		}
