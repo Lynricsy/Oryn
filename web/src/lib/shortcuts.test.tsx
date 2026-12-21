@@ -1,24 +1,28 @@
 /**
- * 快捷键清单与实际处理一致：应用级组合键渲染真实的 AppShell 派发键盘事件（被处理 = preventDefault），
- * 角色循环挂 RoleTrack 的 useRoleShortcut，输入框按键逐条交给 composerKeyAction（两种发送键各一遍）。
+ * 从动作表取默认键位，向真实外壳和角色切换钩子派发按键；输入框按键仍交给 composerKeyAction。
  * mac 用 ⌘（metaKey）、其它平台用 Ctrl（ctrlKey），两者都要认。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../api/queries";
-import { useRoleShortcut } from "../components/composer/RoleTrack";
+import { useRoleActions } from "../components/composer/RoleTrack";
 import { AppShell } from "../components/layout/AppShell";
 import { uiStore } from "../state/ui";
-import { composerKeyAction, type SendKey } from "./composer";
 import {
-	APP_SHORTCUTS,
-	composerShortcuts,
-	formatCombo,
-	type KeyCombo,
-} from "./shortcuts";
+	ACTIONS,
+	actionById,
+	effectiveCombos,
+	loadKeymap,
+	recordCombo,
+	resetKeymap,
+	setBinding,
+	useRegisterActions,
+} from "./actions";
+import { composerKeyAction, type SendKey } from "./composer";
+import { composerShortcuts, formatCombo, type KeyCombo } from "./shortcuts";
 
 vi.mock("../realtime/socket", () => ({
 	realtime: {
@@ -70,6 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	act(resetKeymap);
 	vi.unstubAllGlobals();
 	window.innerWidth = 1024;
 });
@@ -103,7 +108,7 @@ function press(c: KeyCombo, mod: { ctrlKey?: true; metaKey?: true }): boolean {
 }
 
 describe("应用级快捷键（AppShell）", () => {
-	const app = APP_SHORTCUTS.filter((s) => s.scope === "app");
+	const app = ACTIONS.filter((s) => s.scope === "app");
 
 	it.each(
 		app.flatMap((s) =>
@@ -145,8 +150,8 @@ describe("应用级快捷键（AppShell）", () => {
 	});
 });
 
-describe("线程页快捷键（RoleTrack.useRoleShortcut）", () => {
-	const thread = APP_SHORTCUTS.filter((s) => s.scope === "thread");
+describe("线程页快捷键（RoleTrack.useRoleActions）", () => {
+	const thread = ACTIONS.filter((s) => s.scope === "thread");
 
 	it.each(
 		thread.flatMap((s) =>
@@ -156,12 +161,123 @@ describe("线程页快捷键（RoleTrack.useRoleShortcut）", () => {
 		),
 	)("$id：$name 版被处理", ({ c, mod }) => {
 		const qc = client();
-		renderHook(() => useRoleShortcut("T-1"), {
+		renderHook(() => useRoleActions("T-1"), {
 			wrapper: ({ children }: { children: ReactNode }) => (
 				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
 			),
 		});
 		expect(press(c, mod)).toBe(true);
+	});
+});
+
+describe("动作注册和本机改键", () => {
+	const next = actionById("roleNext");
+	const palette = actionById("palette");
+	const defaultKey = { key: "p", code: "KeyP", mod: true };
+	const custom = { key: "j", code: "KeyJ", mod: true };
+	const ctrl = { ctrlKey: true } as const;
+
+	it("仅调用当前可用的处理函数，卸载后不再拦键", () => {
+		let selected = "";
+		const view = renderHook(
+			(name?: string) =>
+				useRegisterActions({
+					roleNext: name
+						? () => {
+								selected = name;
+							}
+						: undefined,
+				}),
+			{ initialProps: "旧线程" },
+		);
+		view.rerender("新线程");
+		expect(press(defaultKey, ctrl)).toBe(true);
+		expect(selected).toBe("新线程");
+		view.rerender("");
+		expect(press(defaultKey, ctrl)).toBe(false);
+		view.rerender("第三个线程");
+		view.unmount();
+		expect(press(defaultKey, ctrl)).toBe(false);
+	});
+
+	it("改键取代默认值，重读存储保留改键与禁用，恢复后默认值生效", () => {
+		let count = 0;
+		renderHook(() =>
+			useRegisterActions({
+				roleNext: () => {
+					count++;
+				},
+			}),
+		);
+		setBinding(next, [custom]);
+		expect(press(defaultKey, ctrl)).toBe(false);
+		expect(press(custom, { metaKey: true })).toBe(true);
+		expect(count).toBe(1);
+		expect(effectiveCombos(next, loadKeymap())).toEqual([custom]);
+		setBinding(next, null);
+		expect(press(custom, ctrl)).toBe(false);
+		expect(effectiveCombos(next, loadKeymap())).toEqual([]);
+		setBinding(next, undefined);
+		expect(press(defaultKey, ctrl)).toBe(true);
+		expect(count).toBe(2);
+		expect(loadKeymap()).toEqual({});
+	});
+
+	it("全局键在线程页也生效；冲突含恢复默认时被占用的键，拒绝后不改存储", () => {
+		expect(setBinding(next, palette.combos)?.id).toBe("palette");
+		setBinding(palette, [custom]);
+		setBinding(next, palette.combos);
+		expect(setBinding(palette, undefined)?.id).toBe("roleNext");
+		expect(effectiveCombos(palette, loadKeymap())).toEqual([custom]);
+		resetKeymap();
+		expect(effectiveCombos(palette, loadKeymap())).toEqual(palette.combos);
+	});
+
+	it("非法存储不吞普通输入；数字按物理键位录制和查重", () => {
+		localStorage.setItem(
+			"oryn.keymap",
+			'{"palette":[{"key":"a","code":"KeyA"}],"roleNext":null}',
+		);
+		expect(loadKeymap()).toEqual({ roleNext: null });
+		localStorage.setItem("oryn.keymap", "{");
+		expect(loadKeymap()).toEqual({});
+		const digit = recordCombo(
+			new KeyboardEvent("keydown", { key: "&", code: "Digit1", ...ctrl }),
+		);
+		if (!digit) throw new Error("未录制 Digit1");
+		expect(digit.key).toBe("1");
+		expect(setBinding(next, [digit])?.id).toBe("sections");
+	});
+
+	it("组字、已消费事件、终端和编辑器不触发动作，普通输入框保留原快捷键", () => {
+		let count = 0;
+		renderHook(() =>
+			useRegisterActions({
+				palette: () => {
+					count++;
+				},
+			}),
+		);
+		const field = document.body.appendChild(document.createElement("textarea"));
+		const key = { key: "k", ...ctrl };
+		try {
+			fireEvent.keyDown(field, { ...key, isComposing: true });
+			fireEvent.keyDown(field, { ...key, keyCode: 229 });
+			field.addEventListener("keydown", (e) => e.preventDefault(), {
+				once: true,
+			});
+			fireEvent.keyDown(field, key);
+			for (const name of ["xterm-helper-textarea", "cm-editor"]) {
+				field.className = name;
+				fireEvent.keyDown(field, key);
+			}
+			expect(count).toBe(0);
+			field.className = "";
+			fireEvent.keyDown(field, key);
+			expect(count).toBe(1);
+		} finally {
+			field.remove();
+		}
 	});
 });
 

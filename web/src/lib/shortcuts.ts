@@ -1,8 +1,4 @@
-/**
- * 快捷键清单：设置 → 输入与快捷键 的只读一览从这里取，不在页面里另写一份。
- * 各组合键的实际处理在别处：应用级的在 AppShell 的 `useGlobalShortcuts`，角色循环在 RoleTrack 的 `useRoleShortcut`，
- * 输入框按键在 `composerKeyAction`（随发送键设置变化）。shortcuts.test 用真实的按键事件核对三处与清单一致。
- */
+/** 动作与输入框共用的键位格式；应用动作目录在 lib/actions。 */
 import type { ComposerAction, SendKey } from "./composer";
 
 /** 一个组合键。`mod` = mac 上的 ⌘、其它平台的 Ctrl（处理方两者都认）。 */
@@ -15,48 +11,6 @@ export interface KeyCombo {
 	shift?: boolean;
 	alt?: boolean;
 }
-
-export type AppShortcutId =
-	| "palette"
-	| "newThread"
-	| "sidebar"
-	| "assistant"
-	| "sections"
-	| "roleNext"
-	| "rolePrev";
-
-export interface AppShortcut {
-	id: AppShortcutId;
-	/** `app` = 任何页面（AppShell）；`thread` = 线程页（RoleTrack） */
-	scope: "app" | "thread";
-	/** 多个组合键时：`range` 显示成「首 – 尾」，否则逐个列出 */
-	combos: readonly KeyCombo[];
-	range?: boolean;
-	/** 焦点在输入框里时不生效 */
-	notInInput?: boolean;
-}
-
-const key = (k: string, extra: Partial<KeyCombo> = {}): KeyCombo => ({
-	key: k,
-	code: /^[a-z]$/.test(k) ? `Key${k.toUpperCase()}` : k,
-	mod: true,
-	...extra,
-});
-
-export const APP_SHORTCUTS: readonly AppShortcut[] = [
-	{ id: "palette", scope: "app", combos: [key("k")] },
-	{ id: "newThread", scope: "app", combos: [key("o", { shift: true })] },
-	{ id: "sidebar", scope: "app", combos: [key("b")], notInInput: true },
-	{ id: "assistant", scope: "app", combos: [key("/", { code: "Slash" })] },
-	{
-		id: "sections",
-		scope: "app",
-		range: true,
-		combos: ["1", "2", "3", "4"].map((d) => key(d, { code: `Digit${d}` })),
-	},
-	{ id: "roleNext", scope: "thread", combos: [key("p")] },
-	{ id: "rolePrev", scope: "thread", combos: [key("p", { shift: true })] },
-];
 
 export type ComposerShortcutId =
 	| "send"
@@ -127,7 +81,11 @@ export function isApplePlatform(): boolean {
 	);
 }
 
-const KEY_LABEL: Record<string, string> = { Escape: "Esc", Enter: "Enter" };
+const KEY_LABEL: Record<string, string> = {
+	Escape: "Esc",
+	Enter: "Enter",
+	" ": "Space",
+};
 
 /** 组合键的显示文字：mac 按系统惯例 ⌥⇧⌘ 连写（`⇧⌘P`），其它平台 `Ctrl+Shift+P`。 */
 export function formatCombo(c: KeyCombo, mac = isApplePlatform()): string {
