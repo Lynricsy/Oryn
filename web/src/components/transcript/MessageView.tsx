@@ -103,6 +103,10 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { useSmoothText } from "./smooth-text";
+import {
+	isProgressUpdate,
+	presentNarrationAsAnswer,
+} from "./thinking-presentation";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
 
@@ -176,7 +180,8 @@ function ReactionBadge({ emoji }: { emoji: string }): ReactNode {
 export function textOfContent(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
-	return content
+	// narration 思考块是写给用户的正文，复制、引用与时间线摘要都算进去
+	return presentNarrationAsAnswer(content)
 		.map((b) =>
 			isRecord(b) && b.type === "text" && typeof b.text === "string"
 				? b.text
@@ -1200,6 +1205,38 @@ const ThinkingBlock = memo(function ThinkingBlock({
 	);
 });
 
+/**
+ * 进度更新（Anthropic `thinking.display: "updates"`）：模型在工具调用之间写给用户的进展，
+ * 不是推理，所以常显为一行进度、不折叠；与思考块同为过程行，字号与颜色同级。
+ */
+const ProgressUpdate = memo(function ProgressUpdate({
+	text,
+	streaming,
+}: {
+	text: string;
+	streaming: boolean;
+}) {
+	const { t } = useTranslation();
+	const shown = useSmoothText(text, streaming);
+	const escaped = useMemo(() => escapeAngles(shown), [shown]);
+	return (
+		<div
+			className="flex min-w-0 items-start gap-2 text-[12.5px] text-muted"
+			data-progress-update=""
+		>
+			<Icon
+				name="footprints"
+				size={14}
+				className="mt-[5px] shrink-0 text-faint"
+			/>
+			<span className="sr-only">{t("transcript.progressUpdate")}</span>
+			<div className="min-w-0 flex-1 break-words py-0.5 [&_.md]:text-[12.5px]! [&_.md]:leading-relaxed!">
+				<Markdown text={escaped} streaming={streaming} images={false} />
+			</div>
+		</div>
+	);
+});
+
 function toolResultLike(raw: unknown): ToolResultLike | undefined {
 	if (!isRecord(raw)) return undefined;
 	return {
@@ -1646,7 +1683,9 @@ function blockKind(b: unknown): FlowKind | null {
 		case "text":
 			return typeof b.text === "string" && b.text ? "prose" : null;
 		case "thinking":
-			return typeof b.thinking === "string" && b.thinking ? "proc" : null;
+			if (typeof b.thinking !== "string" || !b.thinking) return null;
+			// narration 按正文渲染（见 presentNarrationAsAnswer）
+			return b.narration === true ? "prose" : "proc";
 		case "redactedThinking":
 		case "toolCall":
 			return "proc";
@@ -1819,7 +1858,9 @@ function AssistantMessage({
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
-	const content = Array.isArray(message.content) ? message.content : [];
+	const content = presentNarrationAsAnswer(
+		Array.isArray(message.content) ? message.content : [],
+	);
 	const lastIdx = content.length - 1;
 	const stop =
 		typeof message.stopReason === "string" ? message.stopReason : undefined;
@@ -1877,7 +1918,9 @@ function AssistantMessage({
 				);
 				break;
 			case "thinking":
-				node = (
+				node = isProgressUpdate(b) ? (
+					<ProgressUpdate text={String(b.thinking)} streaming={streaming} />
+				) : (
 					<ThinkingBlock text={String(b.thinking)} streaming={streaming} />
 				);
 				break;

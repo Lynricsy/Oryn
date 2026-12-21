@@ -31,7 +31,7 @@ import { buildTranscript, type TranscriptItem } from "../../state/transcript";
 import { queryWrapper } from "../../test/query";
 import type { RewindTranscriptState } from "../thread/RewindMode";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
-import { MessageView, summarizeTurn } from "./MessageView";
+import { MessageView, summarizeTurn, textOfContent } from "./MessageView";
 import {
 	addPendingPrompt,
 	pendingPromptStore,
@@ -466,6 +466,96 @@ describe("思考块随思考开合", () => {
 			vi.unstubAllGlobals();
 			vi.restoreAllMocks();
 		}
+	});
+
+	it("带 progressUpdate 的块显示为常显进度行：流式中与结束后都不折叠成思考，空的推理块不显示", () => {
+		let live = startLiveMessage(
+			{
+				type: "message_start",
+				messageId: "m1",
+				message: { role: "assistant", content: [] },
+			},
+			"live-0",
+		);
+		// updates 模式下推理块为空，进度更新是另一个有文字的思考块
+		for (const [i, text] of [
+			[0, ""],
+			[1, "auth.py 里令牌一小时过期，接着看 session.py"],
+		] as const) {
+			live = upd(live, {
+				type: "thinking_start",
+				contentIndex: i,
+				block: { type: "thinking", thinking: "", progressUpdate: true },
+			});
+			if (text)
+				live = upd(live, {
+					type: "thinking_delta",
+					contentIndex: i,
+					delta: text,
+				});
+		}
+		const { container, rerender } = render(liveRow(live));
+		const line = () => container.querySelectorAll("[data-progress-update]");
+		expect(line()).toHaveLength(1);
+		expect(line()[0]?.textContent).toContain(
+			"auth.py 里令牌一小时过期，接着看 session.py",
+		);
+		expect(screen.queryByRole("button", { name: /思考/ })).toBeNull();
+
+		rerender(
+			liveRow(
+				upd(live, {
+					type: "thinking_end",
+					contentIndex: 1,
+					content: "auth.py 里令牌一小时过期，接着看 session.py",
+				}),
+			),
+		);
+		expect(line()).toHaveLength(1);
+		expect(screen.queryByRole("button", { name: /思考/ })).toBeNull();
+	});
+
+	it("没有 progressUpdate 标记的思考块（旧消息、回退为摘要的模型）照旧折叠为思考", () => {
+		const { container } = render(
+			<TranscriptContext.Provider value={ctx}>
+				<MessageView
+					message={{
+						role: "assistant",
+						content: [{ type: "thinking", thinking: "先看内核版本" }],
+					}}
+					live={false}
+				/>
+			</TranscriptContext.Provider>,
+		);
+		expect(screen.getByRole("button", { name: /思考/ })).toHaveAttribute(
+			"aria-expanded",
+			"false",
+		);
+		expect(container.querySelector("[data-progress-update]")).toBeNull();
+	});
+});
+
+describe("narration 思考块按正文呈现", () => {
+	const content = [
+		{ type: "thinking", thinking: "检查日志" },
+		{ type: "thinking", thinking: "构建还在跑，我等它结束。", narration: true },
+		{ type: "text", text: "构建通过。" },
+	];
+
+	it("渲染为正文而不是思考", () => {
+		render(
+			<TranscriptContext.Provider value={ctx}>
+				<MessageView message={{ role: "assistant", content }} live={false} />
+			</TranscriptContext.Provider>,
+		);
+		expect(screen.getAllByRole("button", { name: /思考/ })).toHaveLength(1);
+		expect(screen.getByText("构建还在跑，我等它结束。")).toBeTruthy();
+	});
+
+	it("复制与引用的消息文本包含 narration，不含推理", () => {
+		expect(textOfContent(content)).toBe(
+			"构建还在跑，我等它结束。\n\n构建通过。",
+		);
 	});
 });
 
