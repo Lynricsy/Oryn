@@ -90,7 +90,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - orbd 一律视为不可信：只接受 orbd 本机 API 会返回的状态码（200、204、206、304、400、403、404、409、412、413、416、422、500、507），其余（1xx / 101、3xx、401 等）回 502 `orbd_bad_response`；1xx 中间响应不转发；JSON 响应体上限 32MiB（声明长度超限回 502 `orbd_bad_response`，未声明长度的读到上限即中止响应）。
 - 截止时间：JSON 路由一次 orbd 调用（含响应体）45s，`fs/rename` / `fs/delete` 5min；`fs/file` 的 GET 等响应头 30s，之后下载不限时；`fs/file` 的 PUT（上传）不设截止时间，由客户端取消。超时回 504 `orbd_timeout`。
 - `git/*` 的 `base` 缺省时控制面以 orb 所属项目的 `baseBranch` 补上。
-- `CreateThreadRequest.attachments`（≤20 个 `att_…`）：建线程的事务中绑定并投递；`prompt`、`images`、`attachments` 至少其一非空。WS `cmd` 的 `prompt` / `steer` / `follow_up` / `abort_and_prompt` 帧可带 Oryn 扩展字段 `orynAttachments: string[]`，控制面投递后从帧里删除该字段，并在 `message` 末尾追加 `<oryn-attachments>` 块。这四类消息命令按受理顺序下发：带附件的消息受理时即占位，投递完成后才下发，其后受理的消息不越过它；其它命令（终端输入、`abort` 等）不等投递。客户端消息投递失败以失败应答结束该命令；控制面关闭打断的投递不算失败，新建线程的首条提示词留待重启后重新投递。
+- `CreateThreadRequest.attachments`（≤20 个 `att_…`）：建线程的事务中绑定并投递；`prompt`、`images`、`attachments` 至少其一非空。WS `cmd` 的 `prompt` / `steer` / `follow_up` / `abort_and_prompt` 帧与引导子 agent 的 `steer_subagent` 帧可带 Oryn 扩展字段 `orynAttachments: string[]`，控制面投递后从帧里删除该字段，并在 `message` 末尾追加 `<oryn-attachments>` 块。这四类消息命令（以及带附件的 `steer_subagent`）按受理顺序下发：带附件的消息受理时即占位，投递完成后才下发，其后受理的消息不越过它；其它命令（终端输入、`abort` 等）不等投递。客户端消息投递失败以失败应答结束该命令；控制面关闭打断的投递不算失败，新建线程的首条提示词留待重启后重新投递。
 - `FsEntry.etag` = `"<mtimeUnixNano>-<size>"`（含引号，直接用作 `If-Match`），仅文件；`mime` / `text` 仅 `stat` 返回。
 
 ### 限额

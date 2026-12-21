@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,6 +193,31 @@ func TestAttachmentMessageKeepsAcceptanceOrder(t *testing.T) {
 	close(release)
 	assert.Contains(t, recvFrame(t, a), `"message":"first`)
 	assert.Contains(t, recvFrame(t, a), `"message":"second"`)
+}
+
+// 引导子 agent（子 agent 页的输入坞）可以带附件：附件块追加在 message 末尾，omp 看不到 orynAttachments。
+func TestSteerSubagentCarriesAttachments(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	a := fakeAgent(8)
+	attach(th, a, apigen.AgentStatusReady)
+	f.s.SetAttachments(&stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
+		return []DeliveredAttachment{{ID: ids[0], Name: "log.txt", Mime: "text/plain", Size: 3, Path: "/att/log.txt"}}, nil
+	}})
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"steer_subagent","subagentId":"Scout","message":"看日志","orynAttachments":["att_A"]}`), nil))
+	var got struct {
+		Type       string          `json:"type"`
+		SubagentID string          `json:"subagentId"`
+		Message    string          `json:"message"`
+		Extra      json.RawMessage `json:"orynAttachments"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(recvFrame(t, a)), &got))
+	assert.Equal(t, "steer_subagent", got.Type)
+	assert.Equal(t, "Scout", got.SubagentID)
+	assert.True(t, strings.HasPrefix(got.Message, "看日志\n\n<oryn-attachments>\n"), got.Message)
+	assert.Contains(t, got.Message, "/att/log.txt (text/plain, 3 bytes)")
+	assert.Nil(t, got.Extra, "omp 看不到 orynAttachments")
 }
 
 // 多条带附件的消息按受理顺序下发，与投递完成的先后无关。

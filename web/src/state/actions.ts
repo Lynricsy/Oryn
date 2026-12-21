@@ -69,6 +69,21 @@ function promptExtras(
 	return extra;
 }
 
+/** 引导子 agent 的命令帧：附件同消息帧（内联图片 + `orynAttachments`；子 agent 不在助手对话里，没有 `orynFiles`）。 */
+export function steerSubagentFrame(
+	subagentId: string,
+	message: string,
+	images: ImageContent[],
+	attachmentIds: readonly string[],
+): OmpCommand & OrynPromptExtras {
+	return {
+		type: "steer_subagent",
+		subagentId,
+		message,
+		...promptExtras(images, attachmentIds, []),
+	};
+}
+
 /** 按发送方式构造命令帧（附件见 `promptExtras`）。 */
 export function promptFrame(
 	mode: SendMode,

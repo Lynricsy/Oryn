@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
+	useCallback,
 	useEffect,
 	useId,
 	useMemo,
@@ -76,6 +77,7 @@ import {
 	type TranscriptContextValue,
 } from "../transcript/context";
 import { MessageView } from "../transcript/MessageView";
+import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout, Meter, type Tone, thresholdTone } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
@@ -691,26 +693,19 @@ const GOAL_TONE: Record<string, Tone> = {
 };
 
 /**
- * 子 agent 对话框。控制面已入库的子 agent 会话（`<产物目录>/<id>.jsonl` 的条目）优先：有就直接展示、不再向 agent
- * 拉取，orb 挂起时也能看；没有才用 `get_subagent_messages`。agent 不可查询时控制按钮与引导输入禁用。
- * `file` 指定存档（列表里的离线行）；只给 id 时取该 id 当前主会话的存档。指定的是较早主会话的同名存档时，
- * 它与在线的同 id 子 agent 不是同一个：不取实时状态、不发控制命令。
+ * 一个子 agent 的会话，对话框与整页（`pages/SubagentPage.tsx`）共用。控制面已入库的子 agent 会话
+ * （`<产物目录>/<id>.jsonl` 的条目）优先：有就直接展示、不再向 agent 拉取，orb 挂起时也能看；没有才用
+ * `get_subagent_messages`（运行中每 2 秒重取）。`file` 指定存档（列表里的离线行）；只给 id 时取该 id 当前主会话的存档。
+ * 指定的是较早主会话的同名存档时，它与在线的同 id 子 agent 不是同一个：不取实时状态、不发控制命令（`controllable` 为假）。
  */
-export function SubagentDialog({
-	threadId,
-	id,
-	file,
-	onClose,
-}: {
-	threadId: string;
-	id: string;
-	file?: string;
-	onClose: () => void;
-}) {
-	const { t } = useTranslation();
+export function useSubagentSession(
+	threadId: string,
+	id: string,
+	file?: string,
+) {
 	const entries = useThread(threadId, (s) => s.entries);
 	const { nodes, files } = useSubagentTree(threadId);
-	// 派发层级：上级与直接下级，点开即换成它们的对话框
+	// 派发层级：上级与直接下级
 	const self = subagentNodeOf(nodes, files, id, file);
 	const parent = self?.parent
 		? nodes.find((n) => n.row.key === self.parent)
@@ -738,7 +733,6 @@ export function SubagentDialog({
 		queryFn: () =>
 			realtime.cmd(threadId, { type: "get_subagent_messages", subagentId: id }),
 	});
-	const [steer, setSteer] = useState("");
 	const [error, setError] = useState<unknown>(null);
 	const remote = msgs.data?.messages;
 	const messages = useMemo(
@@ -746,6 +740,88 @@ export function SubagentDialog({
 			local.length > 0 ? local : ((remote ?? []) as unknown as JsonRecord[]),
 		[local, remote],
 	);
+	/**
+	 * 发一条控制命令；失败时错误交给调用方显示，返回是否成功（引导成功才清空输入）。`timeoutMs` 给带附件的引导
+	 * 放宽应答时限（见 `attachmentSendTimeoutMs`）。
+	 */
+	const act = useCallback(
+		async (frame: OmpCommand, timeoutMs?: number): Promise<boolean> => {
+			setError(null);
+			try {
+				await realtime.cmd(threadId, frame, timeoutMs);
+				return true;
+			} catch (e) {
+				setError(e);
+				return false;
+			}
+		},
+		[threadId],
+	);
+	// 只剩保存的转录（agent 不可查询 / 较早会话的同名存档）由头像的存档态与 tooltip 说明，控制照旧禁用
+	const archiveReason =
+		self?.row.archiveReason ?? subagentArchiveReason(queryable, current);
+	const state: AgentVisualState = archiveReason
+		? "archived"
+		: self
+			? subagentVisualState(self.row)
+			: "unknown";
+	return {
+		entries,
+		self,
+		parent,
+		children,
+		savedFile,
+		sub,
+		controllable,
+		/** 已入库的消息（有就不向 agent 拉取）。 */
+		local,
+		msgs,
+		messages,
+		error,
+		act,
+		agent: sub?.agent ?? saved?.agent,
+		description: subagentLabel(sub?.description, saved),
+		archiveReason,
+		state,
+		modelRole: self?.row.progress?.modelRole,
+		model: self?.row.progress?.resolvedModel,
+	};
+}
+
+/**
+ * 子 agent 对话框（转录里的 task 卡片、信息面板的子 agent 分组打开；侧栏打开的是整页 `SubagentPage`）。
+ * agent 不可查询时控制按钮与引导输入禁用。
+ */
+export function SubagentDialog({
+	threadId,
+	id,
+	file,
+	onClose,
+}: {
+	threadId: string;
+	id: string;
+	file?: string;
+	onClose: () => void;
+}) {
+	const { t } = useTranslation();
+	const {
+		entries,
+		parent,
+		children,
+		savedFile,
+		controllable,
+		msgs,
+		messages,
+		error,
+		act,
+		agent,
+		description,
+		archiveReason,
+		state,
+		modelRole,
+		model,
+	} = useSubagentSession(threadId, id, file);
+	const [steer, setSteer] = useState("");
 	const ctx: TranscriptContextValue = useMemo(() => {
 		const results = new Map<string, JsonRecord>();
 		const byTool = new Map<string, string>();
@@ -786,29 +862,6 @@ export function SubagentDialog({
 			labelEntry: () => undefined,
 		};
 	}, [messages, threadId, entries, savedFile]);
-	/** 发一条控制命令；失败时错误显示在页脚，返回是否成功（引导成功才清空输入）。 */
-	const act = async (frame: OmpCommand): Promise<boolean> => {
-		setError(null);
-		try {
-			await realtime.cmd(threadId, frame);
-			return true;
-		} catch (e) {
-			setError(e);
-			return false;
-		}
-	};
-	const agent = sub?.agent ?? saved?.agent;
-	const description = subagentLabel(sub?.description, saved);
-	// 只剩保存的转录（agent 不可查询 / 较早会话的同名存档）由头像的存档态与 tooltip 说明，控制按钮照旧禁用
-	const archiveReason =
-		self?.row.archiveReason ?? subagentArchiveReason(queryable, current);
-	const state = archiveReason
-		? "archived"
-		: self
-			? subagentVisualState(self.row)
-			: "unknown";
-	const modelRole = self?.row.progress?.modelRole;
-	const model = self?.row.progress?.resolvedModel;
 	const visible = useMemo(
 		() =>
 			messages.filter((m) => m.role !== "toolResult" && !isHiddenMessage(m)),

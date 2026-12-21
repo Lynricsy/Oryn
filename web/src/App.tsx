@@ -35,6 +35,7 @@ import {
 	loadSharePage,
 	loadSpacePage,
 	loadStatsPage,
+	loadSubagentPage,
 	loadTagsPage,
 	loadThreadPage,
 	loadWorkItemPage,
@@ -45,6 +46,10 @@ export { preloadThreadPage };
 
 const ThreadPage = lazy(() =>
 	loadThreadPage().then((m) => ({ default: m.ThreadPage })),
+);
+// 子 agent 整页（侧栏的子 agent 行打开）
+const SubagentPage = lazy(() =>
+	loadSubagentPage().then((m) => ({ default: m.SubagentPage })),
 );
 
 // Space 页与助手页（M9）：协调对话不常开，按需加载
@@ -185,6 +190,10 @@ export function App(): ReactNode {
 						{/* PWA 分享目标的中转页（M52）：取回 Service Worker 存下的分享，交给落点选择页 */}
 						<Route path="intake" element={<IntakePage />} />
 						<Route path="t/:threadId" element={<ThreadPage />} />
+						<Route
+							path="t/:threadId/agent/:subagentId"
+							element={<SubagentPage />}
+						/>
 						<Route path="space/:spaceId" element={<SpacePage />} />
 						{/* 多 Bot（M44）：`/assistant` 落到主 Bot；`/assistant/b/<botId>` 是该 Bot 的主线 */}
 						<Route

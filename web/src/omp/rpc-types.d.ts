@@ -1093,9 +1093,6 @@ interface ModelIdentity {
 	/** Canonical logical id when it differs from the wire id. */
 	logicalId?: string;
 }
-interface DatedCostCard extends Partial<TokenCost> {
-	effectiveFrom: number;
-}
 declare function isExecutable(filePath: string): boolean;
 declare class PipeStreams {
 	constructor();
@@ -1220,7 +1217,7 @@ declare function resolveWindowsShell(env?: Record<string, string | undefined>): 
 declare function getShellConfig(customShellPath?: string, options?: ShellConfigOptions): ShellConfig;
 declare function refreshShellConfigCache(): void;
 declare function __resetShellConfigCacheForTests(): void;
-type KnownApi = "openai-completions" | "openai-responses" | "openrouter" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-vertex" | "google-interactions" | "kiro-api" | "ollama-chat" | "cursor-agent" | "factory-droid-agent" | "gitlab-duo-agent" | "devin-agent" | "antigravity-acp" | "apple-foundation-models";
+type KnownApi = "openai-completions" | "openai-responses" | "openrouter" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-vertex" | "google-interactions" | "kiro-api" | "ollama-chat" | "cursor-agent" | "gitlab-duo-agent" | "devin-agent" | "antigravity-acp" | "apple-foundation-models";
 type Api = KnownApi | (string & {});
 declare const MODEL_KINDS: readonly [
 	"chat",
@@ -1487,8 +1484,7 @@ interface OpenAICompat {
 	/**
 	 * Value emitted for the reasoning field on tool-call turns when the provider
 	 * requires it (`requiresReasoningContentForToolCalls`) but no reasoning was
-	 * captured. Default: "". Some upstreams validate the exact value — the droid
-	 * proxy's DeepSeek family requires a single space.
+	 * captured. Default: "". For upstreams that validate the exact value.
 	 */
 	syntheticReasoningContentFallback?: string;
 	/**
@@ -1646,7 +1642,8 @@ interface OpenAICompat {
 	/**
 	 * Stream-watchdog first-event timeout in ms.
 	 * Set to `0` to allow unbounded prompt processing. Default: auto-detected
-	 * (disabled for local OpenAI-compatible backends).
+	 * (disabled for local serving engines; a loopback base URL alone keeps
+	 * the transport default).
 	 */
 	streamFirstEventTimeoutMs?: number;
 	/**
@@ -1662,6 +1659,8 @@ interface OpenAICompat {
 	supportsReasoningParams?: boolean;
 	/** Capture and replay `reasoning_opaque` with its summary on chat completions. Default: false unless enabled by provider policy. */
 	reasoningOpaqueReplay?: boolean;
+	/** Treat `rt1.…` reasoning-field payloads as encrypted traces: hold them out of thinking text, store as redacted thinking, replay on the reasoning field. Default: false unless enabled by provider policy. */
+	encryptedReasoningTrace?: boolean;
 	/** Whether Responses requests may include `reasoning.summary`. Default: true except on known incompatible hosts. */
 	supportsReasoningSummary?: boolean;
 	/** Whether to chain OpenAI Responses turns using stored response ids. Unset uses the official-endpoint default; env and call options take precedence. */
@@ -1826,8 +1825,6 @@ interface AnthropicCompat {
 	supportsEagerToolInputStreaming?: boolean;
 	/** Whether long prompt-cache retention (`ttl: "1h"`) is supported. Default: true for canonical Anthropic API. */
 	supportsLongCacheRetention?: boolean;
-	/** Whether a `ttl: "1h"` breakpoint on API-key requests adds the `extended-cache-ttl-2025-04-11` beta. Unset: true (Vertex rawPredict URLs never send it). */
-	extendedCacheTtlBeta?: boolean;
 	/**
 	 * Whether mid-conversation `role: "system"` messages are accepted in the
 	 * `messages` array. When unset, auto-detected from model and deployment policy.
@@ -1975,21 +1972,11 @@ interface AnthropicCompat {
 	 */
 	stripThinkingHistory?: boolean;
 	/**
-	 * Send the `effort-2025-11-24` beta exactly when `output_config.effort`
-	 * rides the request. Unset keeps the transport's legacy heuristic.
-	 */
-	effortBeta?: boolean;
-	/**
 	 * Wire form of a disabled-thinking turn: omit the field, send
 	 * `{ type: "disabled" }`, keep adaptive thinking, or send
 	 * `{ type: "between_tools" }`. Unset keeps the direct-provider behavior.
 	 */
 	disabledThinking?: "omit" | "disabled" | "adaptive" | "between-tools";
-	/**
-	 * `output_config.effort` pinned on a `between_tools` turn. Unset leaves
-	 * the turn's effort untouched.
-	 */
-	betweenToolsEffort?: "low" | "medium" | "high";
 	/** The model is a fast-mode SKU: send `speed: "fast"` with the fast-mode beta. Default: false. */
 	fastMode?: boolean;
 	/**
@@ -2308,15 +2295,9 @@ interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompat {
 	cacheControlFormat?: OpenAICompat["cacheControlFormat"];
 }
 type ResolvedOpenRouterCompat = ResolvedOpenAICompat & ResolvedOpenAIResponsesCompat;
-type ResolvedAnthropicCompat = Required<Omit<AnthropicCompat, "streamIdleTimeoutMs" | "bedrockMessagesApi" | "effortBeta" | "extendedCacheTtlBeta" | "disabledThinking" | "betweenToolsEffort" | "stripThinkingHistory" | "fastMode" | "additiveSessionHeader" | "maxImageDimension" | "maxImagePayloadBytes" | "supportsNoneToolChoice">> & {
-	/** Effort-beta override; undefined keeps the transport's legacy heuristic. */
-	effortBeta?: AnthropicCompat["effortBeta"];
-	/** Extended-cache-ttl beta opt-out; undefined sends it where a 1h breakpoint needs it. */
-	extendedCacheTtlBeta?: AnthropicCompat["extendedCacheTtlBeta"];
+type ResolvedAnthropicCompat = Required<Omit<AnthropicCompat, "streamIdleTimeoutMs" | "bedrockMessagesApi" | "disabledThinking" | "stripThinkingHistory" | "fastMode" | "additiveSessionHeader" | "maxImageDimension" | "maxImagePayloadBytes" | "supportsNoneToolChoice">> & {
 	/** Disabled-thinking wire form; undefined keeps the direct-provider behavior. */
 	disabledThinking?: AnthropicCompat["disabledThinking"];
-	/** Effort pinned on `between_tools` turns; undefined leaves effort untouched. */
-	betweenToolsEffort?: AnthropicCompat["betweenToolsEffort"];
 	/** Strip thinking history on non-thinking-led and disabled-thinking turns; undefined behaves as false. */
 	stripThinkingHistory?: AnthropicCompat["stripThinkingHistory"];
 	/** Fast-mode SKU; undefined behaves as false. */
@@ -2720,18 +2701,6 @@ interface Model<TApi extends Api = Api> {
 	cursorSupportsAgent?: boolean;
 	/** Cursor explicitly reports support for sandboxed execution. */
 	cursorSupportsSandboxing?: boolean;
-	/** Factory Droid: account-resolved upstream rotation (first entry is the default `x-api-provider`). */
-	factoryDroidApiProviders?: string[];
-	/** Factory Droid: `configured_order` when live routing chose the rotation; absent means registry order. */
-	factoryDroidRoutingSource?: "configured_order";
-	/** Factory Droid: server-side refusal fallbacks the account can run; absent when none are named. */
-	factoryDroidRefusalFallbacks?: string[];
-	/** Factory Droid Standard Credits base rate (relative per-token weight, not dollars). */
-	factoryDroidCredits?: number;
-	/** Factory Droid dated `credit-rates` cards, ascending; `getFactoryDroidCreditRate` picks the one due now. */
-	factoryDroidCreditCards?: readonly DatedCostCard[];
-	/** Canonical organization resolved during Factory discovery. */
-	factoryDroidOrgId?: string;
 	cost: ModelCost;
 	/**
 	 * Prompt-cache entry lifetime per retention tier, in seconds. Populated only
@@ -3231,7 +3200,7 @@ type OAuthCredentials = {
 	tokenBasedBilling?: boolean;
 	/**
 	 * Organization/workspace the token is scoped to (e.g. an Anthropic org
-	 * UUID or canonical Factory org ID). Lets one account email hold
+	 * UUID). Lets one account email hold
 	 * credentials for multiple subscriptions.
 	 */
 	orgId?: string;
@@ -3245,10 +3214,6 @@ type OAuthCredentials = {
 	 * API region the login routes to.
 	 */
 	region?: string;
-	/** Factory organization inference scope, independent of account residency. */
-	inferenceRegion?: "global" | "eu" | "us";
-	/** WorkOS selected organization; never used as a Factory API organization header. */
-	activeOrganizationId?: string;
 	/**
 	 * Kiro AWS SSO-OIDC client binding (IAM Identity Center / Builder ID). Refresh
 	 * must reuse the registered client at `oidc.{kiroOidcRegion}`; a row without
@@ -3988,16 +3953,6 @@ interface CursorHistoryPayload {
 	/** Record bytes (UTF-8 JSON) in conversation order; each blob id is the SHA-256 of its bytes. */
 	records: string[];
 }
-interface GeminiNativeContentPayload {
-	type: "geminiNativeContent";
-	/** Digest of the turn's text, thinking and tool calls when recorded; a rewritten turn rebuilds instead. */
-	digest: string;
-	content: {
-		role?: string;
-		parts: Record<string, unknown>[];
-		[key: string]: unknown;
-	};
-}
 interface AntigravityCliCheckpoint {
 	steps: number;
 	generations: number;
@@ -4012,7 +3967,7 @@ interface AntigravityCliPayload {
 	/** Present on the step that ended agy's turn. */
 	checkpoint?: AntigravityCliCheckpoint;
 }
-type ProviderPayload = OpenAIResponsesHistoryPayload | AnthropicMessagePayload | AnthropicCompactionPayload | CursorHistoryPayload | GeminiNativeContentPayload | AntigravityCliPayload;
+type ProviderPayload = OpenAIResponsesHistoryPayload | AnthropicMessagePayload | AnthropicCompactionPayload | CursorHistoryPayload | AntigravityCliPayload;
 interface ProviderInputTransformation {
 	type: string;
 	path?: string;
@@ -4294,8 +4249,8 @@ interface ToolResultMessage<TDetails = unknown> {
 	useless?: boolean;
 	/**
 	 * Tool-declared: the call was a poll with nothing to wait for. The loop guard
-	 * counts it like any other call, even when its tool is exempt. Never set
-	 * together with isError.
+	 * counts repeated empty polls toward its threshold even when the poll tool
+	 * is exempt. Never set together with isError.
 	 */
 	noop?: boolean;
 	timestamp: number;
@@ -4348,6 +4303,16 @@ interface Tool$1<TParameters extends TSchema = TSchema> {
 	customWireName?: string;
 	/** Selects a provider-native hosted tool instead of a JSON-schema function tool. */
 	native?: NativeToolMarker;
+	/**
+	 * The tool's string arguments are an edit payload whose parser reads `@@:open`, `@@:find`,
+	 * `@@:rep` … rows as headers (omp's sloppy edit). A request offering such a tool shows every
+	 * model those headers defused, and what the model copies into this tool's arguments stays
+	 * defused: the payload's parser takes a copied header as text, never as another file or
+	 * operation. Other tools get the original bytes. The parser takes one zero-width space out of
+	 * every defused header it reads, so a payload that bypassed the request's defusing (written by
+	 * code, an eval cell's tool call) loses one from a header it holds literally.
+	 */
+	editPayload?: boolean;
 	/**
 	 * Illustrative calls/notes; the AI layer renders them into an `<examples>`
 	 * block in the model's native tool-call syntax and appends to the wire
@@ -4772,11 +4737,15 @@ type FormBlock = {
 	src: string;
 	alt: string;
 }
-/** An inline `<svg>`, serialized whole. */
+/**
+ * An inline `<svg>`, serialized whole; `last` when nothing follows it in the input, so a streamed prefix may
+ * still be writing it.
+ */
  | {
 	kind: "svg";
 	markup: string;
 	alt: string;
+	last: boolean;
 }
 /** A Mermaid diagram: `<pre class="mermaid">` or `<pre><code class="language-mermaid">`. */
  | {
@@ -4843,6 +4812,11 @@ type SubmenuOption<V extends string = string> = {
 	value: V;
 	label: string;
 	description?: string;
+	/**
+	 * Condition function name, as {@link UiBase.condition}: a multi-select offers and shows the option only while it
+	 * holds, and keeps a configured value it hides ({@link editedValues}).
+	 */
+	condition?: string;
 };
 interface UiBase {
 	tab: SettingTab;
@@ -4900,8 +4874,6 @@ interface AgentStorageApi {
 	getModelPerf(): Map<string, ModelPerfStats>;
 	/** Claim a one-time notice across every process sharing the database. */
 	claimNotice(key: string, expiresAtMs: number): boolean;
-	/** Whether a live claim of `key` exists, without claiming it. */
-	noticeClaimed(key: string): boolean;
 }
 type SettingProvenance = "env" | "runtime" | "overlay" | "project" | "global" | "default";
 interface SettingProvenanceDetails {
@@ -5764,7 +5736,7 @@ interface WarnState {
 }
 declare const cfgDefaultThinkingLevel: Setting<Effort | "auto", "defaultThinkingLevel">;
 interface SessionModelPreset {
-	preset: string;
+	preset?: string;
 	roles?: Record<string, string | null>;
 	defaultThinkingLevel?: SettingValueOf<typeof cfgDefaultThinkingLevel>;
 }
@@ -5982,6 +5954,12 @@ interface AsyncJob {
 	 * the `label`. Only tools whose call starts a single job set it.
 	 */
 	intent?: string;
+	/**
+	 * The tool call whose run this job is (an `eval` cell, a `bash` command). A session tool
+	 * called from inside that run (eval's tool bridge, a shell tool command) carries it as
+	 * `parentToolCallId`, so it can tell the job it runs in from the jobs it may wait on.
+	 */
+	toolCallId?: string;
 	/**
 	 * The user's request a `/tan` job carries out, verbatim. The owner never ran
 	 * that work, so its completion reaches the owner as a breadcrumb and a hidden
@@ -6483,9 +6461,18 @@ interface RetryFallbackRole {
 	/** Fallback selectors walked after the primary; empty explicitly disables fallbacks. */
 	chain: string[];
 }
+type AdvisorRuntimeStatus = "running" | "paused" | "quota_exhausted" | "error" | "no_model";
 interface SessionLeaseReport {
 	held: string[];
 	unknown: string[];
+}
+interface AdvisorStatusOverviewEntry {
+	name: string;
+	status: AdvisorRuntimeStatus;
+	model?: Pick<Model, "provider" | "id">;
+	yielded: boolean;
+	backlog: number;
+	isPaused: boolean;
 }
 interface BtwHistoryTurn {
 	question: string;
@@ -7224,6 +7211,11 @@ interface PersistedSessionInit {
 	 * the session to the live ceiling again. Absent on per-call workers (their revival applies it) and on older files.
 	 */
 	taskEffortCeiling?: boolean;
+	/**
+	 * The spawning session's effective effort, which capped this subagent's thinking; cold revival caps it there
+	 * again. Absent when the parent thought `off` or had no effort surface, and on older files.
+	 */
+	parentEffortCeiling?: Effort;
 	/** Subagent's `subagent:<id>` retry fallback role as installed at spawn; cold revival reinstalls it. Absent when none was installed or on older files. */
 	retryFallback?: RetryFallbackRole;
 	/** Whether the agent definition is read-only, allowing an exact zero-LoC attribution. */
@@ -7927,17 +7919,20 @@ export type RpcCommand = {
 	type: "prompt";
 	message: string;
 	images?: ImageContent[];
+	audios?: AudioContent[];
 	streamingBehavior?: "steer" | "followUp";
 } | {
 	id?: string;
 	type: "steer";
 	message: string;
 	images?: ImageContent[];
+	audios?: AudioContent[];
 } | {
 	id?: string;
 	type: "follow_up";
 	message: string;
 	images?: ImageContent[];
+	audios?: AudioContent[];
 } | {
 	id?: string;
 	type: "remove_queued_message";
@@ -7955,6 +7950,7 @@ export type RpcCommand = {
 	type: "abort_and_prompt";
 	message: string;
 	images?: ImageContent[];
+	audios?: AudioContent[];
 } | {
 	id?: string;
 	type: "abort_and_restore_queue";
@@ -8087,6 +8083,7 @@ export type RpcCommand = {
 	type: "steer_subagent";
 	subagentId: string;
 	message: string;
+	images?: ImageContent[];
 } | {
 	id?: string;
 	type: "set_subagent_selection";
@@ -8398,6 +8395,7 @@ export type RpcCommand = {
 	id?: string;
 	type: "handoff";
 	customInstructions?: string;
+	local?: boolean;
 } | {
 	id?: string;
 	type: "get_messages";
@@ -8452,6 +8450,10 @@ export type RpcCommand = {
 	type: "get_mention_candidates";
 	token: string;
 	lock?: OrynMentionLock;
+} | {
+	id?: string;
+	type: "get_internal_url_candidates";
+	token: string;
 } | {
 	id?: string;
 	type: "get_atom_refs";
@@ -8675,6 +8677,10 @@ export type RpcCommand = {
 	type: "inspect_job_output";
 	jobId: string;
 	streamId?: string;
+} | {
+	id?: string;
+	type: "cancel_job";
+	jobId: string;
 } | {
 	id?: string;
 	type: "set_prewalk";
@@ -8993,6 +8999,11 @@ export type RpcCommand = {
 	images?: ImageContent[];
 } | {
 	id?: string;
+	type: "btw_aside";
+	question: string;
+	images?: ImageContent[];
+} | {
+	id?: string;
 	type: "btw_cancel";
 	recordId?: string;
 } | {
@@ -9051,6 +9062,8 @@ export interface RpcSessionState {
 	steeringMode: "all" | "one-at-a-time";
 	followUpMode: "all" | "one-at-a-time";
 	interruptMode: "immediate" | "wait";
+	/** Where messages sent while the agent works go: `steer` interrupts main; `aside` answers in a run-scoped side conversation. */
+	steeringTarget?: "steer" | "aside";
 	/** Texts that, submitted alone, are the continue shortcut (`resume`) rather than a prompt. */
 	continueShortcuts: string[];
 	sessionFile?: string;
@@ -9061,14 +9074,22 @@ export interface RpcSessionState {
 	autoRetryEnabled: boolean;
 	fastModeEnabled: boolean;
 	fastModeActive: boolean;
-	/** 当前模型能开启 `/fast`（priority 档位）。 */
-	fastModeSupported: boolean;
 	/** 当前模型能开启 `/fast ultra`（OpenAI `ultrafast` 档位）。 */
 	ultrafastSupported: boolean;
 	/** `/fast ultra` 对当前模型已开启。 */
 	ultrafastEnabled: boolean;
 	/** Fast mode runs at the model's Ultrafast tier; absent from hosts that predate it. */
 	fastModeUltrafast?: boolean;
+	/** Plan mode is on; `/plan on` and `/plan off` switch it. */
+	planModeEnabled: boolean;
+	/** Turning Fast on for the active model changes its requests, otherwise `set_fast_mode` refuses to enable it. An Anthropic-compatible host supports it when its resolved compat marks it first-party (`firstPartyProvider`); a model whose compat forces Fast (`fastMode`) reports no support. Turning Fast off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
+	fastModeSupported?: boolean;
+	/** Larger context windows are on (`/extended-context`). */
+	extendedContextEnabled: boolean;
+	/** Computer use is loaded in this session (`/computer`). */
+	computerActive: boolean;
+	/** `dictation_start` can start: speech-to-text is on (`stt.enabled`) and, in offline mode, a `modelRoles.dictation` model matches the session provider. */
+	dictationAvailable: boolean;
 	/** `/slow` applies to the active model (flex tier on OpenAI/Google, low priority on Claude subscriptions). */
 	slowModeSupported: boolean;
 	/** `/slow` is on for the active model; always `false` when `slowModeSupported` is `false`. */
@@ -9082,6 +9103,10 @@ export interface RpcSessionState {
 	usageLimit?: UsageLimitState;
 	/** Effective sampling values and session-scoped overrides (`/sampling`). */
 	sampling?: RpcSamplingState;
+	/** The advisor setting is on for this session, even when no advisor model resolved. */
+	advisorEnabled: boolean;
+	/** Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false. An entry with `model` has a live runtime attached (it can still report `error` or `quota_exhausted`); without `model` it cannot review. */
+	advisors: Array<Pick<AdvisorStatusOverviewEntry, "name" | "status" | "model">>;
 	tokensPerSecond: number | null;
 	messageCount: number;
 	queuedMessageCount: number;
@@ -9118,8 +9143,6 @@ export interface RpcSessionState {
 	compactionCount?: number;
 	/** Pending session-scoped scheduled prompts (`/schedule`), soonest first. */
 	scheduledPrompts?: readonly ScheduledPrompt[];
-	/** Whether plan mode is currently enabled. */
-	planModeEnabled: boolean;
 	/** Oryn：支持精准模式的内核即使关闭也返回 false，旧版没有该字段。 */
 	preciseModeEnabled?: boolean;
 	/** Deferred cold-resume or model-switch compaction queued for the next user turn, if any. */
@@ -9479,8 +9502,12 @@ export interface RpcRemoveQueuedMessageResult {
 	removed: boolean;
 	/** The removed message's images, so the client can restore them with its text. */
 	images?: ImageContent[];
+	/** The removed message's audio attachments, so the client can restore them with its text. */
+	audios?: AudioContent[];
 	/** Set when the images exceeded the transport limit and were omitted; the removal still happened. */
 	imagesDropped?: true;
+	/** Set when the audio attachments exceeded the transport limit and were omitted; the removal still happened. */
+	audiosDropped?: true;
 }
 /** `abort_and_restore_queue` result: the user-authored queued input withdrawn before the abort, oldest first. */
 export interface RpcAbortAndRestoreQueueResult {
@@ -9488,6 +9515,8 @@ export interface RpcAbortAndRestoreQueueResult {
 	followUp: RestoredQueuedMessage[];
 	/** Set when the full result exceeded the transport limit and every entry's `images` was omitted. */
 	imagesDropped?: true;
+	/** Set when the full result exceeded the transport limit and every entry's `audios` was omitted. */
+	audiosDropped?: true;
 	/** Set when even the text-only result exceeded the limit: only an oldest-first prefix is listed. */
 	truncated?: true;
 }
@@ -9613,6 +9642,10 @@ export interface RpcUsageReport {
 	account?: string;
 	/** Saved rate-limit resets available to redeem, when reported. */
 	resetCreditsAvailable?: number;
+	/** Provider-reported plan metadata (e.g. Stencil `omp pass` / `Max` subscription tier). */
+	metadata?: {
+		subscriptionPlan?: string;
+	};
 }
 /** Local session token/cost tallies (fallback when no provider usage API). */
 export interface RpcUsageSessionStats {
@@ -10808,6 +10841,19 @@ export type RpcResponse = {
 			label: string;
 			description?: string;
 			group: string;
+		}[];
+	};
+} | {
+	id?: string;
+	type: "response";
+	command: "get_internal_url_candidates";
+	success: true;
+	data: {
+		prefix: string;
+		items: {
+			value: string;
+			label: string;
+			description?: string;
 		}[];
 	};
 } | {
@@ -12044,6 +12090,14 @@ export type RpcResponse = {
 } | {
 	id?: string;
 	type: "response";
+	command: "cancel_job";
+	success: true;
+	data: {
+		cancelled: boolean;
+	};
+} | {
+	id?: string;
+	type: "response";
 	command: "set_prewalk";
 	success: true;
 	data: RpcPrewalkState;
@@ -12453,6 +12507,15 @@ export type RpcResponse = {
 } | {
 	id?: string;
 	type: "response";
+	command: "btw_aside";
+	success: true;
+	data: {
+		accepted: boolean;
+		asideId?: string;
+	};
+} | {
+	id?: string;
+	type: "response";
 	command: "btw_cancel";
 	success: true;
 	data: {
@@ -12559,6 +12622,47 @@ export interface RpcBtwRecordFrame {
 	record: RpcBtwHistoryRecord;
 	/** Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`. */
 	inject?: string;
+	/** False when this record belongs to a non-branchable aside span turn. */
+	branchable?: boolean;
+}
+/** Lifecycle state of a mid-turn aside card (`steeringTarget: aside`). */
+export type RpcBtwAsideStatus = "running" | "complete" | "cancelled" | "error" | "interrupted";
+/** Where an aside turn's `<inject>` request to the main agent stands. */
+export type RpcBtwAsideDelivery = "sending" | "sent" | "failed";
+/** What became of an aside message the side answer did not settle. */
+export type RpcBtwAsideHandBack = "agent" | "editor";
+/** Snapshot of one mid-turn aside turn streamed into the transcript. */
+export interface RpcBtwAsideState {
+	id: string;
+	recordId?: string;
+	question: string;
+	images?: ImageContent[];
+	answer: string;
+	status: RpcBtwAsideStatus;
+	error?: string;
+	delivery?: RpcBtwAsideDelivery;
+	handBack?: RpcBtwAsideHandBack;
+	/** Steering text passed to main as `btw-inject`, so hosts can avoid duplicating the card. */
+	injectedText?: string;
+}
+/** Lifecycle snapshot for one mid-turn aside card (`steeringTarget: aside`). */
+export interface RpcBtwAsideFrame {
+	type: "btw_aside";
+	aside: RpcBtwAsideState;
+}
+/** Incremental answer text appended to a streaming aside card. */
+export interface RpcBtwAsideDeltaFrame {
+	type: "btw_aside_delta";
+	asideId: string;
+	delta: string;
+}
+/** Unjudged aside messages handed back to the host composer when the main run stopped or errored. */
+export interface RpcBtwAsideRestoreFrame {
+	type: "btw_aside_restore";
+	messages: readonly {
+		text: string;
+		images?: ImageContent[];
+	}[];
 }
 /** How the host used the composer prediction it was offered. */
 export type RpcComposerPredictionFeedback = "shown" | "accepted" | "dismissed";
@@ -12708,6 +12812,8 @@ export type RpcExtensionUIRequest = {
 	toolCallId?: string;
 	/** On a tool approval of a call dispatched from an eval cell or `bash` tool command: the id of that enclosing call. */
 	parentToolCallId?: string;
+	/** Absolute path of the plan a plan approval asks about; hosts can open it for review. Omitted otherwise. */
+	planFilePath?: string;
 	timeout?: number;
 } | {
 	type: "extension_ui_request";
@@ -12837,6 +12943,7 @@ export type RpcExtensionUIRequest = {
 	sessionId?: string;
 	text: string;
 	images?: ImageContent[];
+	audios?: AudioContent[];
 	prepend?: boolean;
 } | {
 	type: "extension_ui_request";
