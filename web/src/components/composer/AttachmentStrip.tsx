@@ -10,15 +10,22 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
 import { Spinner } from "../ui/primitives";
-import { type AttachmentItem, attachmentThumbSrc } from "./attachments-core";
+import {
+	type AttachmentItem,
+	annotateSource,
+	attachmentThumbSrc,
+} from "./attachments-core";
 
 export function AttachmentStrip({
 	items,
 	onRemove,
+	onAnnotate,
 	extra,
 }: {
 	items: AttachmentItem[];
 	onRemove: (key: string) => void;
+	/** 图片附件的「标注」（T28）：标注副本替换这个附件；不给则不显示入口 */
+	onAnnotate?: (key: string) => void;
 	/** 排在附件后面的卡片（`<li>`，如输入框里折叠的粘贴与密钥，见 `TokenCards`） */
 	extra?: ReactNode;
 }) {
@@ -27,10 +34,12 @@ export function AttachmentStrip({
 	if (items.length === 0 && !extra) return null;
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByKey = new Map<string, number>();
+	const galleryKeys: string[] = [];
 	for (const it of items) {
 		const thumb = attachmentThumbSrc(it);
 		if (thumb) {
 			galleryIndexByKey.set(it.key, gallery.length);
+			galleryKeys.push(it.key);
 			gallery.push({
 				src: thumb,
 				alt: it.name,
@@ -50,6 +59,7 @@ export function AttachmentStrip({
 					const busy = it.status === "preparing" || it.status === "uploading";
 					const thumb = attachmentThumbSrc(it);
 					const gIdx = galleryIndexByKey.get(it.key);
+					const annotatable = !!onAnnotate && !!annotateSource(it);
 					return (
 						<li
 							key={it.key}
@@ -178,6 +188,17 @@ export function AttachmentStrip({
 									</span>
 								</>
 							)}
+							{annotatable && (
+								<button
+									type="button"
+									aria-label={t("imageAnnotator.open", { name: it.name })}
+									title={t("imageAnnotator.open", { name: it.name })}
+									className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
+									onClick={() => onAnnotate?.(it.key)}
+								>
+									<Icon name="penNib" size={14} />
+								</button>
+							)}
 							<button
 								type="button"
 								aria-label={t("attachments.remove", { name: it.name })}
@@ -196,6 +217,18 @@ export function AttachmentStrip({
 					images={gallery}
 					initialIndex={previewIndex}
 					onClose={() => setPreviewIndex(null)}
+					// 预览里的「标注副本」与附件条上的「标注」相同：副本替换这个附件
+					onAnnotate={
+						onAnnotate
+							? (index) => {
+									const key = galleryKeys[index];
+									const it = items.find((i) => i.key === key);
+									if (!key || !it || !annotateSource(it)) return;
+									setPreviewIndex(null);
+									onAnnotate(key);
+								}
+							: null
+					}
 				/>
 			)}
 		</>

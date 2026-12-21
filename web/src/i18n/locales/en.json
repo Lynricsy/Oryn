@@ -11019,5 +11019,40 @@
 			"placeholder": "Filter files…",
 			"empty": "No matching files in loaded folders"
 		}
+	},
+	"imageAnnotator": {
+		"title": "Annotated copy",
+		"open": "Annotate {{name}}",
+		"copy": "Annotate a copy",
+		"done": "Done",
+		"tools": "Annotation tools",
+		"tool": {
+			"crop": "Crop",
+			"arrow": "Arrow",
+			"number": "Number",
+			"redact": "Redact"
+		},
+		"hint": {
+			"crop": "Drag out the area to keep",
+			"arrow": "Drag from the start to where the arrow points",
+			"number": "Tap to drop a numbered marker; numbers count up",
+			"redact": "Drag over the area to hide; it is covered with an opaque solid block"
+		},
+		"undo": "Undo",
+		"redo": "Redo",
+		"canvas": "Annotation canvas for {{name}}",
+		"loadFailed": "Couldn't load the image: {{error}}",
+		"added": "Annotated copy added to the draft",
+		"origin": {
+			"uploaded": "The original is already uploaded to Oryn, but it won't be sent with the message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
+			"local": "The original only lives in this draft on this device and was not uploaded: when you finish, it is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
+			"chat": "The annotated copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
+		}
+	},
+	"composerExpand": {
+		"title": "Expanded editor",
+		"open": "Expand editor",
+		"collapse": "Collapse",
+		"escHint": "Esc to collapse"
 	}
 }

@@ -48,6 +48,8 @@ export interface ImageLightboxProps {
 	initialIndex?: number;
 	onClose: () => void;
 	onIndexChange?: (index: number) => void;
+	/** 「标注副本」（T28）：给出时顶栏多一个入口，参数是当前图片的序号 */
+	onAnnotate?: (index: number) => void;
 }
 
 type BackdropMode = "dark" | "checker" | "light";
@@ -100,6 +102,7 @@ export function ImageLightbox({
 	initialIndex = 0,
 	onClose,
 	onIndexChange,
+	onAnnotate,
 }: ImageLightboxProps): ReactNode {
 	const { t } = useTranslation();
 	const count = images.length;
@@ -648,6 +651,13 @@ export function ImageLightbox({
 								}
 								active={copied}
 								onClick={() => void handleCopy()}
+							/>
+						)}
+						{onAnnotate && (
+							<DockBtn
+								icon="penNib"
+								label={t("imageAnnotator.copy")}
+								onClick={() => onAnnotate(safeIndex)}
 							/>
 						)}
 						<DockBtn
