@@ -1070,6 +1070,31 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoRefList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/search:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: searchProjectFiles
+      summary: 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
+      parameters:
+        - name: commit
+          in: query
+          required: true
+          description: 提交 SHA、分支名或标签名
+          schema: { type: string, minLength: 1 }
+        - { $ref: '#/components/parameters/ContentSearchQuery' }
+        - { $ref: '#/components/parameters/ContentSearchRegex' }
+        - { $ref: '#/components/parameters/ContentSearchCase' }
+        - { $ref: '#/components/parameters/ContentSearchPath' }
+        - { $ref: '#/components/parameters/ContentSearchLimit' }
+      responses:
+        '200':
+          description: 指定提交中的命中行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentSearchResult' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/commits:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -2621,6 +2646,33 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FsRoots' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/search:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: searchOrbFiles
+      summary: 搜索当前工作区（含未提交内容），不唤醒 orb
+      description: '遵守 `.gitignore`。未就绪 → 409 `orb_not_ready`，未安装 rg → 501 `rg_unavailable`。'
+      parameters:
+        - { $ref: '#/components/parameters/GitRootQuery' }
+        - name: mount
+          in: query
+          description: 关联仓库挂载名，与 root 互斥
+          schema: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
+        - { $ref: '#/components/parameters/ContentSearchQuery' }
+        - { $ref: '#/components/parameters/ContentSearchRegex' }
+        - { $ref: '#/components/parameters/ContentSearchCase' }
+        - { $ref: '#/components/parameters/ContentSearchPath' }
+        - { $ref: '#/components/parameters/ContentSearchLimit' }
+      responses:
+        '200':
+          description: 工作区中的命中行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentSearchResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/fs/list:
     parameters:
@@ -12394,6 +12446,32 @@ components:
         控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
         runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
       schema: { $ref: '#/components/schemas/ThreadId' }
+    ContentSearchQuery:
+      name: q
+      in: query
+      required: true
+      description: 非空单行查询词
+      schema: { type: string, minLength: 1, maxLength: 4096 }
+    ContentSearchRegex:
+      name: regex
+      in: query
+      description: 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则）
+      schema: { type: boolean, default: false }
+    ContentSearchCase:
+      name: case
+      in: query
+      description: 区分大小写
+      schema: { type: boolean, default: false }
+    ContentSearchPath:
+      name: path
+      in: query
+      description: 相对根目录的子目录，以 / 分隔，不含 .. 段
+      schema: { type: string, maxLength: 4096 }
+    ContentSearchLimit:
+      name: limit
+      in: query
+      description: 全部文件合计的命中行数上限，超过 1000 按 1000 处理
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
     GitRootQuery:
       name: root
       in: query
@@ -23487,6 +23565,31 @@ components:
       properties:
         mountName: { type: string }
         path: { type: string, description: 绝对路径 }
+    ContentSearchResult:
+      type: object
+      required: [files, truncated]
+      properties:
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/ContentSearchFile' }
+        truncated:
+          type: boolean
+          description: 还有命中行未返回
+    ContentSearchFile:
+      type: object
+      required: [path, matches]
+      properties:
+        path: { type: string, description: 相对搜索根目录的文件路径（含指定的子目录） }
+        matches:
+          type: array
+          items: { $ref: '#/components/schemas/ContentSearchMatch' }
+    ContentSearchMatch:
+      type: object
+      required: [line, col, text]
+      properties:
+        line: { type: integer, minimum: 1, description: 行号 }
+        col: { type: integer, minimum: 1, description: 首个匹配在原行的 UTF-8 字节列（从 1 开始） }
+        text: { type: string, maxLength: 400, description: 行首至多 400 个 Unicode 码点，不含换行符 }
     FsEntry:
       type: object
       required: [path, name, type, size, mtime, mode]

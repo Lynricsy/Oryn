@@ -10,6 +10,7 @@
  * 托管项目（阶段 ③，`hosted`）：`kind:"hosted"`、就绪，读接口复用 Oryn 的假仓库数据；`POST repo/sync` 回 409 `repo_hosted`。
  */
 import type { Project, Schemas, Thread } from "../api/client";
+import { searchContents } from "./content-search";
 import { projects as fixtureProjects, NOW } from "./fixtures";
 
 type Status = Schemas["ProjectRepoStatus"];
@@ -716,10 +717,11 @@ export class MockRepo {
 		m: string,
 		url: URL,
 	): Promise<Response | null> {
-		const match = /^projects\/([^/]+)\/repo(?:\/(.+))?$/.exec(p);
+		const match = /^projects\/([^/]+)\/(?:repo(?:\/(.+))?|(search))$/.exec(p);
 		if (!match) return null;
 		const id = decodeURIComponent(match[1] ?? "");
-		const rest = match[2] ?? "";
+		const search = match[3] !== undefined;
+		const rest = match[2] ?? match[3] ?? "";
 		const prj = this.deps.projects().find((x) => x.id === id);
 		if (!prj) return error(404, "not_found", "项目不存在");
 		if (rest === "" && m === "GET") return json(this.status(prj));
@@ -739,14 +741,14 @@ export class MockRepo {
 		const routes = /^(refs|commits|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
 			rest,
 		);
-		if (!routes) return null;
+		if (!routes && !search) return null;
 		const s = this.status(prj);
 		if (s.kind === "none") return error(409, "no_repo", "项目没有仓库地址");
 		if (s.state !== "ready")
 			return error(409, "repo_not_ready", "仓库镜像还没有就绪");
 		const q = url.searchParams;
 		if (rest === "refs") return this.refs(prj, q);
-		if (routes[2] !== undefined) {
+		if (routes?.[2] !== undefined) {
 			const sha = routes[2];
 			if (!SHA_RE.test(sha)) return error(400, "invalid_request", "sha 无效");
 			const c =
@@ -756,13 +758,20 @@ export class MockRepo {
 			if (!c) return error(404, "commit_not_found", "提交不存在");
 			return routes[3] ? this.diff(c, q) : this.commit(prj.id, c);
 		}
-		const ref = q.get("ref") ?? "";
+		const ref = q.get(search ? "commit" : "ref") ?? "";
 		const path = q.get("path") ?? "";
+		if (search && !ref) return error(400, "invalid_request", "缺少 commit");
 		if (ref && !validRef(ref) && !SHA_RE.test(ref))
 			return error(400, "invalid_request", "ref 无效");
 		if (!validPath(path)) return error(400, "invalid_request", "path 无效");
 		const tip = this.resolve(prj, s, ref);
 		if (!tip) return error(404, "ref_not_found", "ref 不存在");
+		if (search) {
+			const files = snapshot(tip);
+			if (files.has(path))
+				return error(400, "invalid_request", "path 必须是目录");
+			return searchContents(req, q, files, path);
+		}
 		const refName = ref || s.baseBranch || "";
 		if (rest === "commits") return this.commits(prj.id, refName, tip, path, q);
 		if (rest === "tree")
