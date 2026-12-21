@@ -4532,6 +4532,68 @@
 			"pseudo": "Pseudo",
 			"raw": "Raw"
 		},
+		"lens": {
+			"label": "Output view",
+			"mode": {
+				"lens": "Structured",
+				"raw": "Raw"
+			},
+			"format": {
+				"go": "Go test",
+				"vitest": "Vitest",
+				"bun": "bun test",
+				"pytest": "pytest",
+				"tsc": "TypeScript",
+				"rust": "Rust",
+				"eslint": "ESLint",
+				"git-status": "git status",
+				"git-log": "git log"
+			},
+			"truncatedRange": "Output truncated: only lines {{ranges}} of {{total}} were parsed",
+			"truncatedHead": "The command kept only the first {{count}} lines; only those were parsed",
+			"truncatedTail": "The command kept only the last {{count}} lines; only those were parsed",
+			"truncated": "Output truncated: only the visible part was parsed",
+			"allPassed": "All passed",
+			"hasFailures": "Failures",
+			"noSummary": "No summary line seen; results are incomplete",
+			"counted": "(counted from the visible per-test lines)",
+			"passed": "{{count}} passed",
+			"failed": "{{count}} failed",
+			"skipped": "{{count}} skipped",
+			"errors_one": "{{count}} error",
+			"errors_other": "{{count}} errors",
+			"warnings_one": "{{count}} warning",
+			"warnings_other": "{{count}} warnings",
+			"severity": {
+				"error": "error",
+				"warning": "warning"
+			},
+			"failures": "Failures",
+			"quote": "Quote in composer",
+			"quotePrefix": "Failure in command output: ",
+			"openAt": "Open {{path}} in Files",
+			"git": {
+				"ahead": "ahead {{count}}",
+				"behind": "behind {{count}}",
+				"clean": "Working tree clean",
+				"area": {
+					"staged": "Staged",
+					"unstaged": "Not staged",
+					"untracked": "Untracked",
+					"unmerged": "Conflicts"
+				},
+				"change": {
+					"modified": "modified",
+					"added": "added",
+					"deleted": "deleted",
+					"renamed": "renamed",
+					"copied": "copied",
+					"typechange": "typechange",
+					"unmerged": "conflict",
+					"untracked": "untracked"
+				}
+			}
+		},
 		"toolCommands": {
 			"label": "Tool calls",
 			"help": "Read usage",
