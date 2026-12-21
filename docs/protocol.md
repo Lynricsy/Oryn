@@ -2949,9 +2949,17 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - Space 协调对话：同其 `read_thread`（任一非 runner 的工作线程）；
 - 全局助手与各 Bot：同其 `read_thread`（任一线程）。
 
+**联系**。提及不授予额外权限：orb 内的 `thread.send`、`thread.get`（`oryn thread send / show / wait`）本来就能联系 `thread.pull` 范围内的线程（runner 线程只限亲属），工作线程读得到的线程都发得出消息；协调对话只能在它给本线程发过消息后回话（见下节）。协调对话本来就有 `send_message`。早先「提及过才能联系」的 `thread_mentions` 表（`0120`）已由 `0131_drop_thread_mentions.sql` 删除。
+
 `thread://<id>` 返回一行联系说明（工作线程：`oryn thread send <id> "…"`；协调对话：`send_message`）和 `read_thread` 同形的 JSON（`thread{id,title,state,kind}`、`messages[{seq,role,text}]`），包在 `<untrusted-thread-content thread="<id>">` 里；查询参数 `tail`（默认 6，最多 30）、`beforeSeq`、`aroundSeq`（后两者互斥）。主机部分被规范成小写（`thread://t-…`）也认。`thread://` 不带 id 时列出可读的线程（工作线程同 `thread.list`；Space 协调对话列本 Space 的；全局助手列全部工作线程，其它 Bot 列它派出的；至多 50 条）。协调对话的 `read_thread` 工具描述里也写明了 `thread://<id>` 的含义。
 
-**联系**。提及不授予额外权限：orb 内的 `thread.send`、`thread.get`（`oryn thread send / show / wait`）本来就能联系 `thread.pull` 范围内的线程（runner 线程只限亲属），工作线程读得到的线程都发得出消息。协调对话本来就有 `send_message`。早先「提及过才能联系」的 `thread_mentions` 表（`0120`）已由 `0131_drop_thread_mentions.sql` 删除。
+### 工作线程回话
+
+- 协调对话（全局助手、各 Bot、Space 协调者）经 `send_message` / `create_thread` 给工作线程发消息时写下回报登记，回合结束的最终回复照旧由线程回报自动送回（契约 C3）。
+- 回话窗口：线程的回报登记指向该对话时（不论回合多长）；或登记结束后 24 小时内。登记结束 = 被消费（回报送出被接受、或被丢弃）或被别的协调对话的 `send_message` 替换，结束时刻记在 `thread_reply_grants(thread_id, reply_to, released_at)`（迁移 `0146`，每对一行取较晚时刻，过期行每天裁剪）。
+- 窗口内该工作线程可以用 orb 内的 `thread.send`（`oryn thread reply <对话 id> "…"`，`oryn thread send` 同样可用）给这个协调对话补发消息：正文最多 4000 字；按 `<线程>|reply|<对话>` 限 10 条 / 10 分钟，并计入该对话的回报额度（`<对话>|report`，60 条 / 小时）；对话已归档或不在窗口内 → `forbidden`。
+- 投递形同回报、不带登记代号：首行 `[Oryn thread report · automatic] <线程 id> is now <线程当前状态>.`，包裹内 JSON 为 `{"title","outcome":"message","reply":<消息>,"linkedItems"?}`，协调对话按回报处理（数据，不是指示）；`--queue` 照旧决定 steer。不登记、不消费回报登记。
+- `thread.get`（`oryn thread show / wait`）仍不能读协调对话；`thread.send` / `thread.get` 指向协调对话而不在回话窗口内时，错误说明会提示在本回合回复里作答。
 
 ## M19：全局助手三层执行与主线对话
 

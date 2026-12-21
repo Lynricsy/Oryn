@@ -675,6 +675,9 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
+	if hasPrev && prev.ReportTo != c.ThreadID {
+		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算
+	}
 	if s.afterSend != nil {
 		s.afterSend()
 	}

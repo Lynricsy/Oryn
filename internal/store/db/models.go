@@ -2193,6 +2193,12 @@ type ThreadPull struct {
 	CreatedViaEgress bool   `json:"createdViaEgress"`
 }
 
+type ThreadReplyGrant struct {
+	ThreadID   string `json:"threadId"`
+	ReplyTo    string `json:"replyTo"`
+	ReleasedAt int64  `json:"releasedAt"`
+}
+
 type ThreadReport struct {
 	ThreadID    string `json:"threadId"`
 	ReportTo    string `json:"reportTo"`

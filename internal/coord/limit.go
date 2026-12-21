@@ -16,6 +16,8 @@ var (
 	createThreadRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	sendMessageRules  = []rule{{60, 10 * time.Minute}}
 	reportRules       = []rule{{60, time.Hour}}
+	// threadReplyRules 覆盖工作线程给协调对话回话（键 `<线程>|reply|<对话>`，见 replies.go）。
+	threadReplyRules = []rule{{10, 10 * time.Minute}}
 	// setScheduleRules 覆盖协调者的 set_schedule（四种 action）与 orb 内的 schedule.put / delete / enable（契约 C6.2）。
 	setScheduleRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	// mutateRules 覆盖全局助手 M19 新增的写类工具与确认卡请求（键 `<对话>|mutate`，合计计数）。

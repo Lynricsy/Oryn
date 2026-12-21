@@ -200,9 +200,26 @@ ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_
 -- name: GetThreadReport :one
 SELECT * FROM thread_reports WHERE thread_id = @thread_id;
 
+-- Reply grants: when a report registration to a coordinator conversation ends (consumed or replaced), the thread may
+-- still message that conversation back for a while after released_at.
+
+-- name: ReleaseThreadReplyGrant :exec
+INSERT INTO thread_reply_grants (thread_id, reply_to, released_at) VALUES (@thread_id, @reply_to, @released_at)
+ON CONFLICT (thread_id, reply_to) DO UPDATE SET released_at = MAX(released_at, excluded.released_at);
+
+-- name: GetThreadReplyGrant :one
+SELECT released_at FROM thread_reply_grants WHERE thread_id = @thread_id AND reply_to = @reply_to;
+
+-- name: TrimThreadReplyGrants :exec
+DELETE FROM thread_reply_grants WHERE released_at < @before;
+
 -- Consumes a registration only if it is still the given generation.
 -- name: DeleteThreadReportGen :execrows
 DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;
+
+-- Same as DeleteThreadReportGen, returning whom the consumed registration reported to.
+-- name: ConsumeThreadReport :one
+DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen RETURNING report_to;
 
 -- A final report was handed to Deliver and waits for omp's ack (M40). Clears any backoff: only the ack (or its failure)
 -- decides what happens next, so the periodic retry must not pick it up again.
