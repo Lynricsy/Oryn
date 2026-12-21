@@ -26,6 +26,12 @@ import { useArtifacts } from "../../api/artifact-queries";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
+import {
+	effectiveCombos,
+	runAction,
+	useAvailableActions,
+	useKeymap,
+} from "../../lib/actions";
 import { kindIcon, kindLabelKey } from "../../lib/artifacts/kinds";
 import { formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
@@ -38,13 +44,14 @@ import {
 	splitHighlights,
 	type TextRange,
 } from "../../lib/palette-match";
+import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
 import { useBreakpoint } from "../../lib/viewport";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
-import { type ThemeMode, themeStore, useTheme } from "../../state/theme";
+import { type ThemeMode, useTheme } from "../../state/theme";
 import { uiStore } from "../../state/ui";
 import { recentAt } from "../artifacts/artifacts-model";
 import { revealWhenReady } from "../transcript/reveal";
@@ -94,6 +101,7 @@ interface ItemRow {
 	tags?: string[];
 	/** 右侧淡色说明（相对时间、当前值） */
 	meta?: string;
+	shortcut?: string;
 	run: () => void;
 }
 
@@ -363,76 +371,40 @@ export function CommandPalette(): ReactNode {
 		[t, go],
 	);
 
-	const actionCands = useMemo<Candidate[]>(() => {
-		const action = (
-			key: string,
-			icon: IconName,
-			label: string,
-			keywords: string,
-			run: () => void,
-			meta?: string,
-		): Candidate => ({
-			fields: [fold(label), fold(keywords)],
-			recency: 0,
-			row: (ranges) => ({
-				kind: "item",
-				key: `action:${key}`,
-				leading: <Icon name={icon} size={15} className="text-muted" />,
-				label,
-				labelRanges: ranges[0],
-				meta,
-				run,
+	const actions = useAvailableActions();
+	const keymap = useKeymap();
+	const actionCands = useMemo<Candidate[]>(
+		() =>
+			actions.map((action) => {
+				const label = t(action.title);
+				const theme = action.id === "theme";
+				return {
+					fields: [fold(label), fold(action.keywords ?? "")],
+					recency: 0,
+					row: (ranges) => ({
+						kind: "item",
+						key: `action:${action.id}`,
+						leading: (
+							<Icon
+								name={theme ? MODE_ICON[mode] : action.icon}
+								size={15}
+								className="text-muted"
+							/>
+						),
+						label,
+						labelRanges: ranges[0],
+						meta: theme ? t(`appearance.modes.${mode}`) : undefined,
+						shortcut: effectiveCombos(action, keymap)
+							.map((c) => formatCombo(c))
+							.join(" / "),
+						run: () => {
+							runAction(action.id);
+						},
+					}),
+				};
 			}),
-		});
-		return [
-			action("new", "plus", t("palette.actions.newThread"), "new thread", () =>
-				go("/"),
-			),
-			action("inbox", "tray", t("palette.actions.inbox"), "inbox", () =>
-				go("/inbox"),
-			),
-			action("stats", "chart", t("palette.actions.stats"), "stats usage", () =>
-				go("/stats"),
-			),
-			action(
-				"artifacts",
-				"shapes",
-				t("palette.actions.artifacts"),
-				"artifacts",
-				() => go("/artifacts"),
-			),
-			action(
-				"boxes",
-				"hardDrives",
-				t("palette.actions.boxes"),
-				"boxes deploy apps machine 部署 机器",
-				() => go("/boxes"),
-			),
-			action(
-				"providers-overview",
-				"gauge",
-				t("palette.actions.providersOverview"),
-				"providers overview orbs memory storage cpu disk 节点 算力 内存 存储",
-				() => go("/providers"),
-			),
-			action(
-				"settings",
-				"settings",
-				t("palette.actions.settings"),
-				"settings preferences",
-				() => go("/settings"),
-			),
-			action(
-				"theme",
-				MODE_ICON[mode],
-				t("palette.actions.theme"),
-				"theme dark light mode",
-				// 切换明暗不离开面板：右侧的当前值随之更新
-				() => themeStore.getState().cycleMode(),
-				t(`appearance.modes.${mode}`),
-			),
-		];
-	}, [t, mode, go]);
+		[actions, keymap, t, mode],
+	);
 
 	// ---- 对话内容：服务端全文搜索。短词每页只检查一个候选窗口，命中可少于 limit 甚至为空仍给 nextCursor，
 	// 「显示更多」从游标续接更早的消息：首页取收起时的条数，续接页取展开上限
@@ -861,6 +833,7 @@ export function CommandPalette(): ReactNode {
 														</span>
 													)}
 												</span>
+												{row.shortcut && <Kbd>{row.shortcut}</Kbd>}
 												{row.meta && (
 													<span
 														className={`shrink-0 text-faint text-xs ${row.detail ? "self-start pt-0.5" : ""}`}

@@ -6845,6 +6845,42 @@ func (e WsClientPingType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientPresenceSurface.
+const (
+	PresenceDesktop WsClientPresenceSurface = "desktop"
+	PresenceMobile  WsClientPresenceSurface = "mobile"
+	PresenceWeb     WsClientPresenceSurface = "web"
+)
+
+// Valid indicates whether the value is a known member of the WsClientPresenceSurface enum.
+func (e WsClientPresenceSurface) Valid() bool {
+	switch e {
+	case PresenceDesktop:
+		return true
+	case PresenceMobile:
+		return true
+	case PresenceWeb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsClientPresenceType.
+const (
+	Presence WsClientPresenceType = "presence"
+)
+
+// Valid indicates whether the value is a known member of the WsClientPresenceType enum.
+func (e WsClientPresenceType) Valid() bool {
+	switch e {
+	case Presence:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsClientRoomUnwatchType.
 const (
 	WsClientRoomUnwatchTypeRoomUnwatch WsClientRoomUnwatchType = "room.unwatch"
@@ -22111,6 +22147,19 @@ type WsClientPing struct {
 // WsClientPingType defines model for WsClientPing.Type.
 type WsClientPingType string
 
+// WsClientPresence 本连接的短时在场信号，与 focus 合用；不携带输入内容，不改变未读或唤醒状态。
+type WsClientPresence struct {
+	Active  bool                    `json:"active"`
+	Surface WsClientPresenceSurface `json:"surface"`
+	Type    WsClientPresenceType    `json:"type"`
+}
+
+// WsClientPresenceSurface defines model for WsClientPresence.Surface.
+type WsClientPresenceSurface string
+
+// WsClientPresenceType defines model for WsClientPresence.Type.
+type WsClientPresenceType string
+
 // WsClientRoomUnwatch defines model for WsClientRoomUnwatch.
 type WsClientRoomUnwatch struct {
 	// RoomID `room_<ULID>`（M46 房间）
@@ -25657,6 +25706,40 @@ func (t *WsClientMessage) MergeWsClientFocus(v WsClientFocus) error {
 	return err
 }
 
+// AsWsClientPresence returns the union data inside the WsClientMessage as a WsClientPresence
+func (t WsClientMessage) AsWsClientPresence() (WsClientPresence, error) {
+	var body WsClientPresence
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientPresence overwrites any union data inside the WsClientMessage as the provided WsClientPresence
+func (t *WsClientMessage) FromWsClientPresence(v WsClientPresence) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"presence"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientPresence performs a merge with any union data inside the WsClientMessage, using the provided WsClientPresence
+func (t *WsClientMessage) MergeWsClientPresence(v WsClientPresence) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"presence"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsClientSub returns the union data inside the WsClientMessage as a WsClientSub
 func (t WsClientMessage) AsWsClientSub() (WsClientSub, error) {
 	var body WsClientSub
@@ -26021,6 +26104,8 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientFocus()
 	case "ping":
 		return t.AsWsClientPing()
+	case "presence":
+		return t.AsWsClientPresence()
 	case "room.unwatch":
 		return t.AsWsClientRoomUnwatch()
 	case "room.watch":

@@ -69,7 +69,6 @@ import {
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
-import { SECTION_ORDER } from "../../lib/sections";
 import { THEME_EVENT } from "../../lib/theme-event";
 import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
@@ -95,7 +94,6 @@ import { AiDataConsentGate } from "../consent/AiDataConsentGate";
 import { IntakePicker } from "../intake/IntakePicker";
 import { NotificationToasts } from "../notify/NotificationToasts";
 import { PaletteHost } from "../palette/PaletteHost";
-import { togglePalette } from "../palette/palette-state";
 import { ServerErrors } from "../ServerErrors";
 import { ThreadRowDialogs } from "../thread/thread-row-menu";
 import { ActionError } from "../ui/ActionError";
@@ -104,12 +102,12 @@ import { Toasts } from "../ui/Toasts";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { SinkLayout } from "./SinkLayout";
+import { useAppActions } from "./useAppActions";
 import {
 	SectionPreview,
 	SetSectionPreview,
 	useSection,
 	useSectionTracker,
-	useSwitchSection,
 } from "./useSection";
 import { ChromeBar, FullscreenLights } from "./WindowControls";
 
@@ -303,58 +301,6 @@ function useHandoff() {
 	useEffect(() => () => host.setActivity(null), []);
 }
 
-/** 焦点在可编辑区域（输入框、文本域、CodeMirror、contenteditable）时不抢快捷键：macOS 下 Ctrl+B 是光标左移。 */
-function inEditable(target: EventTarget | null): boolean {
-	return (
-		target instanceof Element &&
-		!!target.closest(
-			'input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor',
-		)
-	);
-}
-
-function useGlobalShortcuts() {
-	const navigate = useNavigate();
-	const switchSection = useSwitchSection();
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			const mod = e.ctrlKey || e.metaKey;
-			const key = e.key.toLowerCase();
-			// 分区序号按物理键位（Digit1…4）判：数字需要 Shift 的键盘布局（AZERTY）也能用；焦点在输入框里同样生效
-			const digit = /^Digit([1-4])$/.exec(e.code)?.[1];
-			if (mod && key === "k") {
-				e.preventDefault();
-				togglePalette();
-			} else if (mod && e.shiftKey && key === "o") {
-				e.preventDefault();
-				navigate("/");
-			} else if (
-				mod &&
-				!e.shiftKey &&
-				!e.altKey &&
-				key === "b" &&
-				!inEditable(e.target)
-			) {
-				e.preventDefault();
-				uiStore.getState().toggleSidebar();
-			} else if (mod && !e.altKey && (e.key === "/" || e.code === "Slash")) {
-				// 全局助手：回到上次的助手对话；焦点在输入框里同样生效（Ctrl/⌘+/ 在编辑区没有别的含义）
-				e.preventDefault();
-				switchSection("assistant");
-			} else if (mod && !e.shiftKey && !e.altKey && digit) {
-				// 页内已消费的 Ctrl/⌘+数字（如选择器里按序号选行）归页内，不再切分区
-				if (e.defaultPrevented) return;
-				const section = SECTION_ORDER[Number(digit) - 1];
-				if (!section) return;
-				e.preventDefault();
-				switchSection(section);
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [navigate, switchSection]);
-}
-
 /**
  * 底部提示栏：服务端错误（靠右）与操作提示（居中）共用一个 fixed 列、上下排列。
  * 两组以前各自 fixed 在同一条底边上，窄屏（手机、窄窗口）时宽度都接近整屏，互相压住。
@@ -403,7 +349,7 @@ function Shell(): ReactNode {
 	const shown = useSidebarShown(!sink);
 	// iPhone Duo 竖栏（合上的外屏、横放的内屏）：分区底栏竖排在系统给的一侧
 	const rail = useRail() !== null;
-	useGlobalShortcuts();
+	useAppActions();
 	useSectionTracker();
 	useHostBridge();
 	useHandoff();

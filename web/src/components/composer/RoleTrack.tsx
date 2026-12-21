@@ -28,6 +28,7 @@ import {
 	useModelCatalog,
 } from "../../api/model-catalog-queries";
 import i18n from "../../i18n";
+import { useRegisterActions } from "../../lib/actions";
 import {
 	buildRoleSlots,
 	type CurrentModel,
@@ -699,21 +700,15 @@ export function roleEntries(
 
 // ---------------------------------------------------------------- 快捷键与轨道
 
-/** Ctrl+P / Shift+Ctrl+P（mac ⌘P）：线程页循环切换角色模型，并屏蔽浏览器的打印。 */
-export function useRoleShortcut(threadId: string) {
+/** 线程页和新对话共用角色键位，对话框打开时仍屏蔽打印但不切换。 */
+export function useRoleActions(threadId: string, enabled = true) {
 	const qc = useQueryClient();
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-			if (e.key.toLowerCase() !== "p" && e.code !== "KeyP") return;
-			e.preventDefault();
-			// 对话框打开时只屏蔽打印，不切换
-			if (uiStore.getState().dialog) return;
-			void cycleRole(qc, threadId, e.shiftKey ? -1 : 1);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [qc, threadId]);
+	const cycle = (dir: 1 | -1) => {
+		if (!uiStore.getState().dialog) void cycleRole(qc, threadId, dir);
+	};
+	useRegisterActions(
+		enabled ? { roleNext: () => cycle(1), rolePrev: () => cycle(-1) } : {},
+	);
 }
 
 /**

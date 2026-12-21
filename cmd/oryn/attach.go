@@ -22,7 +22,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
 
-// `oryn thread attach`（M5 计划 4.2）：挂到线程上流式打印转录并可交互；挂着即算有设备 focus 于该线程。
+// `oryn thread attach`（M5 计划 4.2）：挂到线程上流式打印转录并可交互。
+// 终端可能长期无人值守，首连和重连都只订阅，不标记已读，也不抑制通知。
 
 const (
 	exitAttachAwaiting = 3
@@ -162,9 +163,6 @@ func (a *attacher) session(ctx context.Context, conn *wsConn, lines chan string)
 	sub := map[string]any{"type": "sub", "threadId": a.o.threadID, "afterSeq": a.lastSeq}
 	if a.rev != nil {
 		sub["transcriptRev"] = *a.rev
-	}
-	if err := conn.send(ctx, map[string]any{"type": "focus", "threadId": a.o.threadID}); err != nil {
-		return 0, false, err
 	}
 	if err := conn.send(ctx, sub); err != nil {
 		return 0, false, err

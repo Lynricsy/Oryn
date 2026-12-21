@@ -140,7 +140,7 @@ import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { useMentionMenu } from "./MentionMenu";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
-import { RoleTrack, useRoleShortcut } from "./RoleTrack";
+import { RoleTrack, useRoleActions } from "./RoleTrack";
 import { SuggestionStrip } from "./SuggestionStrip";
 import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
@@ -228,7 +228,7 @@ export const Composer = memo(function Composer({
 	const escAt = useRef<number | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
-	useRoleShortcut(threadId);
+	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
 	const assistant = kind === "assistant";
 	// 全局助手、Bot 与 Space 的协调对话走助手文件库（`orynFiles`）；工作线程走附件（`orynAttachments`）

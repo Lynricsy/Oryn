@@ -1962,6 +1962,27 @@
 		"warningCount_one": "{{count}} 条警告",
 		"warningCount_other": "{{count}} 条警告"
 	},
+	"actions": {
+		"threads": "切换到线程分区",
+		"bots": "切换到 Bots 分区",
+		"projects": "切换到项目分区",
+		"more": "切换到更多分区",
+		"switchModel": "切换模型",
+		"abortRun": "中止当前运行",
+		"fork": "从当前线程分叉（Fork）",
+		"share": "分享当前线程",
+		"archive": "归档当前线程",
+		"record": "录制快捷键：{{name}}",
+		"cancelRecord": "取消录制：{{name}}",
+		"recordHint": "按 Ctrl 或 ⌘ 加一个键，按 Esc 取消。",
+		"disable": "禁用快捷键：{{name}}",
+		"reset": "恢复默认快捷键：{{name}}",
+		"resetAll": "全部恢复默认",
+		"conflict": "「{{name}}」已使用此快捷键。",
+		"disabled": "已禁用",
+		"unbound": "未设置",
+		"composer": "输入框快捷键（只读）"
+	},
 	"palette": {
 		"title": "命令面板",
 		"open": "搜索与命令",
@@ -1992,14 +2013,13 @@
 			"close": "关闭"
 		},
 		"actions": {
-			"newThread": "新建线程",
 			"inbox": "打开收件箱",
 			"stats": "打开统计",
 			"artifacts": "打开 Artifacts",
 			"boxes": "打开 Boxes",
 			"providersOverview": "打开 Provider 总览",
 			"settings": "打开设置",
-			"theme": "切换明暗"
+			"theme": "切换外观"
 		}
 	},
 	"panel": {
@@ -10335,7 +10355,6 @@
 			"newThread": "新对话",
 			"sidebar": "收起 / 展开侧边栏",
 			"assistant": "全局助手",
-			"sections": "切换分区（线程 / 助手 / 项目 / 更多）",
 			"roleNext": "下一个角色模型",
 			"rolePrev": "上一个角色模型",
 			"send": "发送",

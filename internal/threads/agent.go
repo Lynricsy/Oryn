@@ -1351,10 +1351,10 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.observer().InputResolved(t.id, eff.UIResolved)
 	}
 	if eff.UIRequested != "" {
-		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame, Focused: s.Focused(t.id)})
+		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame})
 	}
 	if eff.PlanProposed {
-		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: PlanRequestID, Frame: frame, Plan: true, Focused: s.Focused(t.id)})
+		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: PlanRequestID, Frame: frame, Plan: true})
 	}
 	if eff.RefreshState {
 		s.refreshStateLocked(t)
@@ -2791,13 +2791,7 @@ func (s *Service) AgentCold(ctx context.Context, id string) bool {
 // 停机（stopping / stopped）的 orb 也不因 focus 唤醒：冷启动代价高，打开线程页只读浏览文件（offline fs）即可；
 // 发消息、作答、`POST threads/{id}/wake` 照常唤醒。
 func (s *Service) Focus(ctx context.Context, connID, threadID string) {
-	s.mu.Lock()
-	if threadID == "" {
-		delete(s.focus, connID)
-	} else {
-		s.focus[connID] = threadID
-	}
-	s.mu.Unlock()
+	s.Presence.Focus(connID, threadID)
 	if threadID == "" {
 		return
 	}
