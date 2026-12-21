@@ -121,8 +121,7 @@ describe("侧边栏线程树", () => {
 		]);
 	});
 
-	it("尚未结束的子代理挂在线程下、排在子线程前：头像带状态，意图不进链接文字；点开跳到线程并打开详情", () => {
-		uiStore.setState({ dialog: null, enterDialog: null });
+	it("尚未结束的子代理挂在线程下、排在子线程前：头像带状态，意图不进链接文字；点开是它的整页", () => {
 		const client = new QueryClient({
 			defaultOptions: { queries: { enabled: false, retry: false } },
 		});
@@ -163,30 +162,19 @@ describe("侧边栏线程树", () => {
 				?.getAttribute("data-activity"),
 		).toBe("读 hub.go 的加锁顺序");
 
-		// 组合键（新标签）交给浏览器：不记待开详情，也不开对话框
-		fireEvent.click(screen.getByText("审计重连竞争"), { ctrlKey: true });
-		expect(uiStore.getState().enterDialog).toBeNull();
-		expect(uiStore.getState().dialog).toBeNull();
+		const race = screen.getByText("审计重连竞争").closest("a");
+		expect(race).toHaveAttribute("href", "/t/a/agent/RaceAudit");
+		// 组合键（新标签）交给浏览器：不在本页跳转
+		fireEvent.click(race as HTMLAnchorElement, { ctrlKey: true });
+		expect(race).not.toHaveAttribute("aria-current");
 
-		fireEvent.click(screen.getByText("审计重连竞争"));
-		expect(uiStore.getState().enterDialog).toEqual({
-			threadId: "a",
-			dialog: { kind: "subagent", id: "RaceAudit" },
-		});
-		// 已在该线程：直接打开详情
-		expect(screen.getByText("a").closest("a")).toHaveAttribute(
+		fireEvent.click(race as HTMLAnchorElement);
+		expect(race).toHaveAttribute("aria-current", "page");
+		// 选中的是子代理那一行，所属线程行不跟着选中；也不开对话框
+		expect(screen.getByText("a").closest("a")).not.toHaveAttribute(
 			"aria-current",
-			"page",
 		);
-		// 已在该线程时组合键也不拦：原生新标签照常，不开对话框
-		fireEvent.click(screen.getByText("Queued"), { metaKey: true });
 		expect(uiStore.getState().dialog).toBeNull();
-		fireEvent.click(screen.getByText("Queued"));
-		expect(uiStore.getState().dialog).toEqual({
-			kind: "subagent",
-			id: "Queued",
-		});
-		uiStore.setState({ dialog: null, enterDialog: null });
 	});
 
 	it("标题卡图标、时间、子线程计数、活动行都不进链接文字", () => {

@@ -129,6 +129,37 @@ function isHiddenCustomMessage(m: JsonRecord): boolean {
 	);
 }
 
+/**
+ * 子 agent 整页的转录条目，交给主会话同一套构建（`buildTranscript`）渲染：只取存档 `file` 的条目，`file` 换成
+ * 文件名（不含 `/`，构建只认主会话文件）。条目在线程里已按 `seq` 升序。
+ */
+export function subagentSessionEntries(
+	entries: readonly Entry[],
+	file: string,
+): Entry[] {
+	const name = file.slice(file.lastIndexOf("/") + 1);
+	const out: Entry[] = [];
+	for (const e of entries) if (e.file === file) out.push({ ...e, file: name });
+	return out;
+}
+
+/** 远端转录（`get_subagent_messages`）合成条目所在的会话文件名：不含 `/`，按主会话构建。 */
+const REMOTE_FILE = "subagent.jsonl";
+
+/** 还没入库时向 agent 拉到的消息合成为一条线性链的 message 条目（`subagentSessionEntries` 的同一形状）。 */
+export function remoteSubagentEntries(
+	messages: readonly JsonRecord[],
+): Entry[] {
+	return messages.map((message, i) => ({
+		seq: i + 1,
+		file: REMOTE_FILE,
+		entryId: `m${i}`,
+		...(i > 0 ? { parentId: `m${i - 1}` } : {}),
+		type: "message",
+		payload: { message },
+	}));
+}
+
 /** 存档 `file`（完整路径，精确匹配）的已入库消息（含可见 `custom_message`），按 `seq` 升序。 */
 export function subagentMessages(
 	entries: readonly Entry[],

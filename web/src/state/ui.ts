@@ -215,14 +215,6 @@ export interface UiState {
 	toggleProjectRows(projectKey: string): void;
 	open(d: DialogState): void;
 	close(): void;
-	/**
-	 * 进入线程 `threadId` 时要打开的对话框（侧栏的子代理行：先跳到线程，再打开子代理详情）。线程页换线程时先关掉上一线程的
-	 * 对话框再取它，所以不能在跳转前直接 `open`。
-	 */
-	enterDialog: { threadId: string; dialog: DialogState } | null;
-	openOnEnter(threadId: string, dialog: DialogState): void;
-	/** 取走 `threadId` 的进入对话框（取一次即清）；不是这个线程的不取。 */
-	takeEnterDialog(threadId: string): DialogState | null;
 	setSidebar(open: boolean): void;
 	setSidebarCollapsed(collapsed: boolean): void;
 	/** 页头开关与 Ctrl/⌘+B：expanded 收起 / 展开，medium 推入 / 收回，compact 与双段视口开关抽屉。 */
@@ -316,14 +308,6 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	reviewPlan: () => set((s) => ({ planReviewNonce: s.planReviewNonce + 1 })),
 	open: (dialog) => set({ dialog }),
 	close: () => set((s) => (s.dialog ? { dialog: null } : s)),
-	enterDialog: null,
-	openOnEnter: (threadId, dialog) => set({ enterDialog: { threadId, dialog } }),
-	takeEnterDialog: (threadId) => {
-		const pending = get().enterDialog;
-		if (pending?.threadId !== threadId) return null;
-		set({ enterDialog: null });
-		return pending.dialog;
-	},
 	setSidebar: (sidebarOpen) =>
 		set((s) => (s.sidebarOpen === sidebarOpen ? s : { sidebarOpen })),
 	sectionPaths: loadSectionPaths(),

@@ -36,11 +36,16 @@ import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
 import { activityOf, inboxBadgeCount, promptedAt } from "../../lib/inbox";
+import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { realtime } from "../../realtime/socket";
-import { preloadRouteForPath, preloadThreadPage } from "../../routes/preload";
+import {
+	preloadRouteForPath,
+	preloadSubagentPage,
+	preloadThreadPage,
+} from "../../routes/preload";
 import { patchThread } from "../../state/actions";
 import { TAIL_ENTRIES } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
@@ -61,7 +66,6 @@ import {
 	closeOnCompact,
 	Group,
 	GroupIcon,
-	isPlainClick,
 	NAV_ROW,
 	PANE_SCROLL,
 	PaneLinks,
@@ -307,7 +311,8 @@ function ThreadLink({
 	children: ReactNode;
 }) {
 	const to = `/t/${thread.id}`;
-	const { anchor, links, isActive } = usePaneLink(to);
+	// 只认线程页本身：打开它的子 agent 整页（`/t/<id>/agent/…`）时选中的是那一行子 agent
+	const { anchor, links, isActive } = usePaneLink(to, true);
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
 		items: () => threadRowGroups(thread, { to, navigate: links.navigate, t }),
 	});
@@ -500,7 +505,7 @@ const SUBAGENT_GAP = 10;
 /**
  * 线程下的一个子代理：状态在头像上（同右栏），名称取派发时的描述（没有时取 id），下一行是最新一步的意图。名称与意图
  * 作为一个整体和头像按同一条横向中轴对齐，引导线的拐角也落在这条中轴上（`TreeBranch` 的 `center`）。
- * 点开跳到所属线程并打开该子代理的详情；已在该线程时直接打开；组合键与中键交给浏览器原生行为（新标签等），不改对话框。
+ * 点开是该子代理的整页（`/t/<线程>/agent/<id>`，与线程页同一种版式）；组合键与中键交给浏览器原生行为（新标签等）。
  * 链接的 textContent 只有名称：头像（含默认字形）叠在链接左侧、不在链接里且不接指针（点它即点链接），意图走 data 属性 + 伪元素。
  */
 function SubagentRow({
@@ -513,7 +518,7 @@ function SubagentRow({
 	depth: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { anchor, isActive } = usePaneLink(`/t/${threadId}`);
+	const { anchor, isActive } = usePaneLink(subagentPath(threadId, sub.id));
 	const state: AgentVisualState = sub.status;
 	const label = sub.description || sub.id;
 	const stateLabel = agentStateLabel(t, state) ?? sub.agent;
@@ -521,21 +526,12 @@ function SubagentRow({
 		<div className="relative" data-subagent={sub.id}>
 			<a
 				href={anchor.href}
-				onClick={(e) => {
-					if (!isPlainClick(e)) return;
-					const dialog = { kind: "subagent", id: sub.id } as const;
-					if (isActive) {
-						e.preventDefault();
-						closeOnCompact();
-						uiStore.getState().open(dialog);
-						return;
-					}
-					uiStore.getState().openOnEnter(threadId, dialog);
-					anchor.onClick(e);
-				}}
-				onPointerEnter={preloadThreadPage}
+				aria-current={anchor["aria-current"]}
+				onClick={anchor.onClick}
+				onPointerEnter={preloadSubagentPage}
+				onFocus={preloadSubagentPage}
 				title={`${sub.agent} · ${sub.id} · ${stateLabel}`}
-				className="sb-row relative flex min-h-8 flex-col justify-center rounded-lg py-1 pr-2 text-muted text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+				className={`sb-row relative flex min-h-8 flex-col justify-center rounded-lg py-1 pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : "text-muted hover:bg-[var(--sb-hover)] hover:text-fg"}`}
 				// 左侧留给叠在上面的头像外框与间距
 				style={{
 					paddingLeft: `calc(${0.5 + depth}rem + ${SUBAGENT_AVATAR + 6 + SUBAGENT_GAP}px)`,

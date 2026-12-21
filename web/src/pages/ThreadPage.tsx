@@ -130,7 +130,8 @@ export const TAB_ROW = 40;
 /** 贴屏幕边缘表面的同心圆角（`index.css` 的 `.dc-*`）：纸面是 --sheet-r（macOS 26 壳里与窗口外框同心），托盘是 xl 圆角。 */
 export const DC_SHEET_RIGHT =
 	"dc-tr dc-br [--dc-r:var(--sheet-r)] [--dc-gap:0.5rem]";
-const DC_DOCK_BOTTOM = "dc-bl dc-br [--dc-r:var(--r-xl)] [--dc-gap:0.75rem]";
+export const DC_DOCK_BOTTOM =
+	"dc-bl dc-br [--dc-r:var(--r-xl)] [--dc-gap:0.75rem]";
 
 /** 面板左缘拖拽条：拖动改宽度（面板贴右缘，宽度 = 视口右缘 − 指针），方向键微调。 */
 function PanelResizer() {
@@ -453,9 +454,6 @@ export function ThreadScreen({
 			ui.setThreadTab("agent");
 			shownThread = threadId;
 		}
-		// 从侧栏的子代理行进来：关掉上一线程的对话框之后再打开它的详情
-		const enter = ui.takeEnterDialog(threadId);
-		if (enter) ui.open(enter);
 		return () => {
 			shownCount--;
 			// 卸载与重新挂载的 effect 在同一轮里先后执行；之后仍没有线程页挂着才算离开

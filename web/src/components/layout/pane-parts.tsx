@@ -127,11 +127,12 @@ class RowLinks {
 		this.notify(this.current);
 	}
 
-	matches(key: string) {
-		return (
-			this.current === key ||
-			(this.current.startsWith(key) && this.current[key.length] === "/")
-		);
+	/** `end`：只认完整路径（同 NavLink 的 `end`，容许末尾的 `/`），子路径不算选中。 */
+	matches(key: string, end = false) {
+		if (this.current === key) return true;
+		if (!this.current.startsWith(key) || this.current[key.length] !== "/")
+			return false;
+		return !end || this.current.length === key.length + 1;
 	}
 
 	subscribe(key: string, fn: () => void) {
@@ -177,13 +178,13 @@ export function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 	);
 }
 
-export function usePaneLink(to: string) {
+export function usePaneLink(to: string, end = false) {
 	const links = useContext(PaneLinksContext);
 	if (!links) throw new Error("usePaneLink requires PaneLinks");
 	const key = to.toLowerCase();
 	const isActive = useSyncExternalStore(
 		useCallback((fn) => links.subscribe(key, fn), [links, key]),
-		() => links.matches(key),
+		() => links.matches(key, end),
 	);
 	return {
 		links,
