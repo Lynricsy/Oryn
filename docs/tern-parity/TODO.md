@@ -67,7 +67,7 @@
 | T53 | #53 | oryn thread events --json 与 thread wait --until | [功能与体验](features.md#t53) | 低 | C | S | 后做 | 未开始 |  |  |
 | T54 | #54 | 长提示的放大编辑器 | [功能与体验](features.md#t54) | 低 | A | S | 做 | 未开始 |  |  |
 | T55 | 新增 | 代码编辑器接 LSP：转到定义、查找引用 | [功能与体验](features.md#t55) | 低 | B | L | 不做 | 未开始 |  |  |
-| T56 | 新增 | Markdown `[[双链]]` 双向链接 | [功能与体验](features.md#t56) | 低 | B | — | 待定 | 未开始 |  |  |
+| T56 | 新增 | Markdown `[[名称]]` 笔记链接（wikilink） | [功能与体验](features.md#t56) | 低 | B | — | 待定 | 未开始 |  | 更正：Tern 的是单向 wikilink，没有反向链接；原标题「双向链接」有误 |
 | T57 | #55 | 反向接入：让 Oryn CLI 成为 Tern 里好用的程序 | [功能与体验](features.md#t57) | 低 | B | M | 后做 | 未开始 |  | 其中 attach 上报 focus 的问题随 T07 先修 |
 | T58 | #56 | 可重放的合成事件回归测试 | [功能与体验](features.md#t58) | 低 | B | M | 做 | 未开始 |  |  |
 | T59 | #57 | ACP 接入 Claude Code、Codex | [功能与体验](features.md#t59) | 低 | B C | L | 不做 | 未开始 |  |  |
