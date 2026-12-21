@@ -242,6 +242,12 @@ func labelsFor(locale string) uiprompt.Labels {
 	return uiprompt.Labels{Yes: text(locale, "yes"), No: text(locale, "no")}
 }
 
+// Telegram 还支持长选项、表单和自由文本，只复用桌面判定，不套用推送的 quickChoice 限制。
+func telegramDesktopAsk(frame json.RawMessage) bool {
+	c, _ := uiprompt.SingleChoice(frame, uiprompt.Labels{})
+	return isDesktopAsk(frame, c)
+}
+
 // telegramText 组装消息正文与（input 且可点选时的）按钮。
 func telegramText(m Message) (string, *tgMarkup) {
 	head := kindEmoji[m.Kind] + " " + displayTitle(m)
@@ -250,6 +256,10 @@ func telegramText(m Message) (string, *tgMarkup) {
 	var markup *tgMarkup
 	switch m.Kind {
 	case KindInput:
+		if telegramDesktopAsk(m.Request) {
+			tail = append(tail, text(m.Locale, "needDesktop"))
+			break
+		}
 		p := uiprompt.Describe(m.Request, labelsFor(m.Locale))
 		if p.Body != "" {
 			body = strings.TrimSpace(body + "\n" + p.Body)
@@ -470,6 +480,15 @@ func (s *Service) pollOnce(ctx context.Context, id string) error {
 
 // ---- 入站 ----
 
+// 回调提示不能点击链接，和文字回复一样另发一条可打开线程的消息。
+func (s *Service) tgDesktopHint(ctx context.Context, cfg tgConfig, chatID int64, locale string, n db.Notification) {
+	path := s.newAvatarResolver().path(ctx, n.ThreadID, n.Link)
+	txt := text(locale, "needDesktop") + "\n" + strings.TrimRight(s.cfg.PublicURL, "/") + path
+	if _, err := s.tgSend(ctx, cfg, chatID, txt, nil); err != nil {
+		slog.Debug("notify: 回复 Telegram 桌面请求失败", "err", err)
+	}
+}
+
 func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, locale string, u tgUpdate) {
 	ch, err := s.st.Q.GetNotificationChannel(ctx, id)
 	if err != nil {
@@ -533,7 +552,12 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 			reply(m.Chat.ID, "needWeb")
 			return
 		}
-		frame, err := uiprompt.AnswerText(json.RawMessage(*n.Request), txt)
+		req := json.RawMessage(*n.Request)
+		if telegramDesktopAsk(req) {
+			s.tgDesktopHint(ctx, cfg, m.Chat.ID, locale, n)
+			return
+		}
+		frame, err := uiprompt.AnswerText(req, txt)
 		switch {
 		case errors.Is(err, uiprompt.ErrNeedOption):
 			reply(m.Chat.ID, "answerHint")
@@ -651,7 +675,16 @@ func (s *Service) handleCallback(ctx context.Context, id string, cfg tgConfig, l
 		dropButtons()
 		return
 	}
-	frame, err := uiprompt.AnswerOption(json.RawMessage(*n.Request), idx)
+	req := json.RawMessage(*n.Request)
+	if telegramDesktopAsk(req) {
+		answer("needDesktop")
+		s.tgDesktopHint(ctx, cfg, cb.Message.Chat.ID, locale, n)
+		if d.ExternalRef != nil && *d.ExternalRef == fmt.Sprintf("%d:%d", cb.Message.Chat.ID, cb.Message.MessageID) {
+			dropButtons()
+		}
+		return
+	}
+	frame, err := uiprompt.AnswerOption(req, idx)
 	if err != nil {
 		answer("failed")
 		return
