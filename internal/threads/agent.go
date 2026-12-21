@@ -2523,14 +2523,14 @@ func (s *Service) ReconnectMCP(users map[string][]string) {
 	s.reconnectMCP(func(t *thread) []string { return users[t.orbID] })
 }
 
-// ReconnectAssistantMCP 让协调宿主 orbID 上 agent 正在运行的助手对话（kind = assistant，含各 Bot 的主线）重连服务器
-// names：按 Bot 的 MCP 访问规则变更后刷新它们的工具清单。Space 协调者没有 MCP，不发。同样不唤醒、失败只记日志。
-func (s *Service) ReconnectAssistantMCP(orbID string, names []string) {
-	if orbID == "" || len(names) == 0 {
+// ReconnectAssistantMCP 让协调宿主 orbID 上 agent 正在运行、且在 threadIDs 里的助手对话（kind = assistant）重连服务器
+// names：某些 Bot 的 MCP 访问规则变了，只刷新这些 Bot 的对话的工具清单。同样不唤醒、失败只记日志。
+func (s *Service) ReconnectAssistantMCP(orbID string, threadIDs map[string]bool, names []string) {
+	if orbID == "" || len(threadIDs) == 0 || len(names) == 0 {
 		return
 	}
 	s.reconnectMCP(func(t *thread) []string {
-		if t.orbID != orbID || t.kind != KindAssistant {
+		if t.orbID != orbID || t.kind != KindAssistant || !threadIDs[t.id] {
 			return nil
 		}
 		return names

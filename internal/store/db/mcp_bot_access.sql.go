@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
 const deleteMCPBotAccessByServer = `-- name: DeleteMCPBotAccessByServer :exec
@@ -37,6 +38,53 @@ func (q *Queries) InsertMCPBotAccess(ctx context.Context, arg InsertMCPBotAccess
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const listAssistantThreadIDsByBots = `-- name: ListAssistantThreadIDsByBots :many
+SELECT id FROM threads
+WHERE kind = 'assistant' AND archived_at IS NULL
+  AND (bot_id IN (/*SLICE:bots*/?) OR (bot_id IS NULL AND CAST(?2 AS BOOLEAN)))
+`
+
+type ListAssistantThreadIDsByBotsParams struct {
+	Bots           []*string `json:"bots"`
+	IncludePrimary bool      `json:"includePrimary"`
+}
+
+// Unarchived assistant conversations of the given bots (include_primary also takes rows without a bot_id, which belong to the primary bot): the ones to reconnect
+// after a bot's MCP access changed.
+func (q *Queries) ListAssistantThreadIDsByBots(ctx context.Context, arg ListAssistantThreadIDsByBotsParams) ([]string, error) {
+	query := listAssistantThreadIDsByBots
+	var queryParams []interface{}
+	if len(arg.Bots) > 0 {
+		for _, v := range arg.Bots {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:bots*/?", strings.Repeat(",?", len(arg.Bots))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:bots*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.IncludePrimary)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMCPBotAccess = `-- name: ListMCPBotAccess :many

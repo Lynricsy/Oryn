@@ -48,6 +48,21 @@ func (r mcpRules) toolOK(bot, tool string) bool {
 	return r.serverOK(bot)
 }
 
+// sameFor 报告 Bot bot 在规则 r 与 o 下能用到的完全一样：服务器级相同，两边出现过的每个工具也相同。
+func (r mcpRules) sameFor(o mcpRules, bot string) bool {
+	if r.serverOK(bot) != o.serverOK(bot) {
+		return false
+	}
+	for _, m := range []map[string]map[string]bool{r.tools, o.tools} {
+		for tool := range m {
+			if r.toolOK(bot, tool) != o.toolOK(bot, tool) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // open 报告 Bot bot 在这个服务器上不受任何限制。
 func (r mcpRules) open(bot string) bool {
 	if !r.serverOK(bot) {
@@ -326,12 +341,22 @@ func (s *Service) PutMCPServerAccess(ctx context.Context, name string, in apigen
 		bots []string
 	}
 	var rows []rule
+	// 新规则（同 addMCPRule 的结构），用来和旧规则比出范围变了的 Bot
+	next := mcpRules{}
+	toSet := func(ids []string) map[string]bool {
+		set := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			set[id] = true
+		}
+		return set
+	}
 	if in.Bots != nil {
 		ids, err := check(in.Bots)
 		if err != nil {
 			return err
 		}
 		rows = append(rows, rule{"", ids})
+		next.server = toSet(ids)
 	}
 	seen := map[string]bool{}
 	for _, t := range in.Tools {
@@ -347,9 +372,17 @@ func (s *Service) PutMCPServerAccess(ctx context.Context, name string, in apigen
 			return err
 		}
 		rows = append(rows, rule{t.Tool, ids})
+		if next.tools == nil {
+			next.tools = map[string]map[string]bool{}
+		}
+		next.tools[t.Tool] = toSet(ids)
+	}
+	prev, err := s.mcpServerRules(ctx, name)
+	if err != nil {
+		return err
 	}
 	now := s.nowMs()
-	err := s.st.Tx(ctx, func(q *db.Queries) error {
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.DeleteMCPBotAccessByServer(ctx, name); err != nil {
 			return err
 		}
@@ -367,12 +400,59 @@ func (s *Service) PutMCPServerAccess(ctx context.Context, name string, in apigen
 	if err != nil {
 		return err
 	}
-	if o, err := s.st.Q.GetCoordinatorOrb(ctx); err == nil {
-		s.th.ReconnectAssistantMCP(o.ID, []string{name})
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		slog.Warn("coord: 查询协调宿主失败，MCP 访问规则变更后不重连", "err", err)
-	}
+	s.reconnectMCPFor(ctx, name, prev, next)
 	return nil
+}
+
+// reconnectMCPFor 让范围在 prev → next 之间变了的未归档 Bot 正在运行的助手对话重连服务器 name（刷新工具清单）；
+// 范围没变的 Bot（以及只改了普通线程开关时）不打扰。失败只记日志：调用本身由出站代理按新规则现查。
+func (s *Service) reconnectMCPFor(ctx context.Context, name string, prev, next mcpRules) {
+	threads, err := s.mcpChangedThreads(ctx, prev, next)
+	if err != nil {
+		slog.Warn("coord: 列出要重连的助手对话失败", "err", err)
+		return
+	}
+	if len(threads) == 0 {
+		return
+	}
+	o, err := s.st.Q.GetCoordinatorOrb(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		slog.Warn("coord: 查询协调宿主失败，MCP 访问规则变更后不重连", "err", err)
+		return
+	}
+	s.th.ReconnectAssistantMCP(o.ID, threads, []string{name})
+}
+
+// mcpChangedThreads 返回范围在 prev → next 之间变了的未归档 Bot 的未归档助手对话（没有 bot_id 的算主 Bot）。
+func (s *Service) mcpChangedThreads(ctx context.Context, prev, next mcpRules) (map[string]bool, error) {
+	list, err := s.st.Q.ListBots(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	var changed []*string
+	primary := false
+	for _, b := range list {
+		if prev.sameFor(next, b.ID) {
+			continue
+		}
+		changed = append(changed, &b.ID)
+		primary = primary || b.IsPrimary == 1
+	}
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	ids, err := s.st.Q.ListAssistantThreadIDsByBots(ctx, db.ListAssistantThreadIDsByBotsParams{Bots: changed, IncludePrimary: primary})
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set, nil
 }
 
 // reachMCPAccess 是 Bot bot 在一个服务器上的可用范围（能碰到什么卡）：关掉或不可用的服务器为 none。

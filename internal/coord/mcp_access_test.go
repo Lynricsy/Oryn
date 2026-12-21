@@ -157,3 +157,39 @@ func TestMCPAccessReviewAndReplay(t *testing.T) {
 	assert.Contains(t, ge.result(), "no longer available to this Bot")
 	assert.Empty(t, ge.executed(), "收回权限后不重放")
 }
+
+// 规则变更后只重连范围真的变了的 Bot 的对话：两个专职 Bot 只改其中一个的名单时，另一个 Bot 与主 Bot 的对话不在重连
+// 名单里；范围没变（规则原样再存一次，或只改普通线程开关）时谁都不重连；主 Bot 受影响时没有 bot_id 的旧对话也算它的。
+func TestMCPChangedThreads(t *testing.T) {
+	ge := newGateEnv(t)
+	ge.c.SetAgentConfig(mcpAccessHome, nil)
+	a, mainA := ge.specialBot("Alpha", bots.CreatedByOwner)
+	b, mainB := ge.specialBot("Beta", bots.CreatedByOwner)
+	primary := ge.assistant()
+	only := func(ids ...string) mcpRules {
+		r := mcpRules{server: map[string]bool{}}
+		for _, id := range ids {
+			r.server[id] = true
+		}
+		return r
+	}
+	open := mcpRules{}
+
+	got, err := ge.c.mcpChangedThreads(ge.ctx, only(a.ID, b.ID), only(a.ID))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{mainB.ID: true}, got, "只收回了 Beta")
+
+	got, err = ge.c.mcpChangedThreads(ge.ctx, only(a.ID), only(a.ID))
+	require.NoError(t, err)
+	assert.Empty(t, got, "范围没变不重连")
+
+	got, err = ge.c.mcpChangedThreads(ge.ctx, open, only(a.ID))
+	require.NoError(t, err)
+	assert.True(t, got[mainB.ID] && got[primary.ID], "从所有 Bot 收窄到 Alpha：Beta 与主 Bot 的对话都重连")
+	assert.False(t, got[mainA.ID], "Alpha 的范围没变")
+
+	tool := mcpRules{tools: map[string]map[string]bool{"send": {b.ID: true}}}
+	got, err = ge.c.mcpChangedThreads(ge.ctx, open, tool)
+	require.NoError(t, err)
+	assert.True(t, got[mainA.ID] && got[primary.ID] && !got[mainB.ID], "工具单独只给 Beta：其余 Bot 丢了这个工具")
+}

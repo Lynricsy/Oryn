@@ -6726,7 +6726,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
   - `NoServer` 时 `resources/list`、`resources/templates/list`、`prompts/list` 由代理回空列表，其余非工具方法回 `-32601`，上游收不到；应答里的 `resources` / `resourceTemplates` / `prompts` 也换成空数组。
   - `tools/call`：`coord.MCPReview` 先按访问规则判，不给这个 Bot 的回 `Not run: the MCP tool <server>/<tool> is not available to this Bot…`，不进守门人（不出卡、不计限额）。
   - 主人批准的 MCP 卡重放前（`gateRun`）按 `gate_reviews.bot_id` 再核一次，收回了权限的回 `not_available`、不重放；`wallet_card` 按对话所属 Bot 核对钱包服务器的服务器级权限。
-- 写入后 `threads.ReconnectAssistantMCP` 让协调宿主上 agent 正在运行的助手对话（`kind = assistant`）对该服务器发 `mcp_action reconnect`，刷新工具清单；调用本身当场按新规则判。
+- 写入后比较新旧规则，只挑出可用范围真的变了的未归档 Bot（服务器级或任一出现过的工具不同；没有 bot_id 的对话算主 Bot），`threads.ReconnectAssistantMCP` 只让这些 Bot 在协调宿主上 agent 正在运行的助手对话对该服务器发 `mcp_action reconnect`，刷新工具清单；范围没变的 Bot、只改普通线程开关时都不重连。调用本身当场按新规则判。
 
 |方法|路径|说明|
 |---|---|---|
