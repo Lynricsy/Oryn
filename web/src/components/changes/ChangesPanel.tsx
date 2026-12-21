@@ -7,6 +7,10 @@
  * 已有请求在途时跳过后台刷新（慢 orb 上不堆积）；每个请求 30s 超时，面板卸载即取消，
  * 后台请求的取消 / 超时不报错。
  * 面板卸载即停止请求。不做 hunk 级暂存、提交与丢弃。
+ * 审阅（T14 / T04）：私有评审草稿只存本机（`state/review-drafts`），按「线程 + 仓库（挂载 / 目录）+ 范围 + 基线 / 提交」隔离。
+ * 文件行可标「已看」（记下当时 diff 的哈希，diff 变了才取消；后台刷新只对元数据变了的已看文件、agent 活动与前台刷新对全部
+ * 已看文件重拉 diff 校验），顶部「已审 3/12」与「下一个未审」；diff 行可写评论，「交给 agent」先按当前 diff 重新定位，
+ * 再把线程各视图里待交付的评论汇总进输入框（不发送）。不调用 GitHub，也没有服务端接口。
  * 关联仓库（M53）：线程有就绪的关联仓库时第一行多一个仓库选择（主仓库 + 各挂载名），选择按线程记住；
  * 选中关联仓库时请求带 `mount=`，推送状态、「推送」按钮都换成该仓库的。
  */
@@ -27,7 +31,19 @@ import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { joinPath } from "../../lib/file-source";
 import { host } from "../../lib/host";
 import { workAlertOf, workStateDetails } from "../../lib/work-state";
+import {
+	getReviewDraft,
+	handOffReview,
+	isPending,
+	parseReviewKey,
+	reviewKey,
+	reviewKeysOf,
+	setFileSeen,
+	usePendingReviewCount,
+	useReviewDraft,
+} from "../../state/review-drafts";
 import { useIndex, useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
 	isOrbdOutdated,
@@ -52,7 +68,7 @@ import {
 	TextInput,
 } from "../ui/primitives";
 import { CommitPicker } from "./CommitPicker";
-import { FileDiff } from "./FileDiff";
+import { FileDiff, syncReviewDiff } from "./FileDiff";
 import {
 	type ChangeScope,
 	changesMountKey,
@@ -61,12 +77,15 @@ import {
 	type GitFileChange,
 	type GitStatus,
 	type GitTarget,
+	getGitDiff,
 	getGitStatus,
 	isAbort,
 	isValidBranch,
 	listGitCommits,
 	readChangesMount,
 	readChangesRoot,
+	STATUS_LETTER,
+	STATUS_TONE,
 	setStaged,
 } from "./git";
 import { ShipButton } from "./ShipButton";
@@ -152,28 +171,71 @@ const SPLIT_MIN_WIDTH = 720;
 /** 仓库选择里主仓库的值（挂载名以字母数字开头，不会与它相同）。 */
 const MAIN_REPO = ":main";
 
-const STATUS_LETTER: Record<GitFileChange["status"], string> = {
-	added: "A",
-	modified: "M",
-	deleted: "D",
-	renamed: "R",
-	copied: "C",
-	typechange: "T",
-	untracked: "U",
-	conflicted: "!",
-};
+/** 判断「已看」是否过期用的文件元数据：变了说明 diff 一定变了。 */
+function changeSig(f: GitFileChange): string {
+	return `${f.status}|${f.oldPath ?? ""}|${f.additions ?? ""}|${f.deletions ?? ""}`;
+}
 
-/** 状态字母方块的底色与字色（语义色 12–15% 底）。 */
-const STATUS_TONE: Record<GitFileChange["status"], string> = {
-	added: "bg-ok/12 text-ok-ink",
-	modified: "bg-warn/15 text-warn",
-	deleted: "bg-err/10 text-err",
-	conflicted: "bg-err/10 text-err",
-	renamed: "bg-frost/12 text-frost",
-	copied: "bg-frost/12 text-frost",
-	typechange: "bg-inset text-muted",
-	untracked: "bg-inset text-muted",
-};
+/**
+ * 重拉已看文件的 diff 校验哈希（变了即取消已看，并顺带重新定位评论）。`all` 为假时只校验元数据变了的
+ * （后台轮询）；`sigs` 记着每个视图上次的元数据。逐个请求、以 bg 发出，失败即停（等下一次）。
+ */
+async function verifySeen(
+	target: GitTarget,
+	files: GitFileChange[],
+	all: boolean,
+	sigs: Map<string, Map<string, string>>,
+	signal?: AbortSignal,
+): Promise<void> {
+	const key = reviewKey(target);
+	const prev = sigs.get(key);
+	const next = new Map(files.map((f) => [f.path, changeSig(f)]));
+	sigs.set(key, next);
+	const seen = getReviewDraft(key).fileSeen;
+	const todo = files.filter(
+		(f) =>
+			seen[f.path] !== undefined &&
+			(all || prev?.get(f.path) !== next.get(f.path)),
+	);
+	for (const f of todo) {
+		try {
+			syncReviewDiff(key, f.path, await getGitDiff(target, f, true, signal));
+		} catch {
+			return;
+		}
+	}
+}
+
+/** 交给 agent 之前：按各视图当前的 diff 重新定位待交付的评论；拉不到 diff 的保持原位。 */
+async function relocatePending(
+	orbId: string,
+	threadId: string,
+	signal?: AbortSignal,
+): Promise<void> {
+	const jobs = reviewKeysOf(threadId).flatMap((key) => {
+		const view = parseReviewKey(key);
+		if (!view) return [];
+		const paths = new Set(
+			getReviewDraft(key)
+				.comments.filter(isPending)
+				.map((c) => c.path),
+		);
+		return [...paths].map((path) => ({ key, view, path }));
+	});
+	await Promise.all(
+		jobs.map(async ({ key, view, path }) => {
+			try {
+				syncReviewDiff(
+					key,
+					path,
+					await getGitDiff({ ...view, orbId }, { path }, true, signal),
+				);
+			} catch {
+				// 保留原位置
+			}
+		}),
+	);
+}
 
 function dirOf(path: string): string {
 	const i = path.lastIndexOf("/");
@@ -337,6 +399,16 @@ export default function ChangesPanel({
 		() => (orbId ? { orbId, threadId, root, mount, base, scope } : null),
 		[orbId, threadId, root, mount, base, scope],
 	);
+	// 私有评审草稿：按线程 + 仓库 + 范围 + 基线 / 提交隔离
+	const draftKey = reviewKey({ threadId, mount, root, scope, base });
+	const draft = useReviewDraft(draftKey);
+	const pending = usePendingReviewCount(threadId);
+	const [handing, setHanding] = useState(false);
+	// 各视图里已打开文件最近一次 diff 的哈希（标已看时直接用，不再请求）
+	const hashes = useRef(new Map<string, string>());
+	// 已看校验用：各视图上次的文件元数据；agent 活动后的那次刷新校验全部已看文件
+	const sigs = useRef(new Map<string, Map<string, string>>());
+	const activity = useRef(false);
 	const seq = useRef(0);
 	const commitSeq = useRef(0);
 	// 在途的状态请求数：大于 0 时后台刷新直接跳过
@@ -380,6 +452,18 @@ export default function ChangesPanel({
 				if (n !== seq.current) return;
 				setStatus(s);
 				setError(null);
+				// 单个 commit 的 diff 不会变，不用校验
+				if (s.repo && target.scope.scope !== "commit") {
+					const all = !bg || activity.current;
+					activity.current = false;
+					void verifySeen(
+						target,
+						s.files,
+						all,
+						sigs.current,
+						lifetime.current?.signal,
+					);
+				}
 				// HEAD 变化（agent 提交了新 commit）时刷新 commit 列表
 				if (s.repo && s.head !== headRef.current) {
 					const first = headRef.current === undefined;
@@ -425,9 +509,14 @@ export default function ChangesPanel({
 		return () => clearInterval(timer);
 	}, [pollable, load]);
 
-	useWorkspaceActivity(orbId ? threadId : undefined, () => void load(true), {
-		terminal: true,
-	});
+	useWorkspaceActivity(
+		orbId ? threadId : undefined,
+		() => {
+			activity.current = true;
+			void load(true);
+		},
+		{ terminal: true },
+	);
 
 	/** 换仓库目录或关联仓库后的共同复位：分支名、选中文件与状态都属于原来的仓库。 */
 	const resetRepo = () => {
@@ -533,6 +622,74 @@ export default function ChangesPanel({
 	const stageable = scope.scope !== "commit";
 	const selectedFile = files.find((f) => f.path === selected) ?? null;
 	const groups = groupByDir(files);
+	const isSeen = (f: GitFileChange) => draft.fileSeen[f.path] !== undefined;
+	const seenCount = files.filter(isSeen).length;
+	const openComments = (path: string) =>
+		draft.comments.filter((c) => c.path === path && c.status === "open").length;
+	/** 显示顺序里当前文件之后的第一个未审文件（回绕）；全部已审时为 null。 */
+	const nextUnseen = (): GitFileChange | null => {
+		const order = groups.flatMap(([, g]) => g);
+		const at = order.findIndex((f) => f.path === selected);
+		for (let k = 1; k <= order.length; k++) {
+			const f = order[(at + k) % order.length];
+			if (f && !isSeen(f)) return f;
+		}
+		return null;
+	};
+
+	const toggleSeen = async (f: GitFileChange) => {
+		if (!target) return;
+		const key = draftKey;
+		if (isSeen(f)) {
+			setFileSeen(key, f.path, null);
+			return;
+		}
+		let hash = hashes.current.get(`${key}\0${f.path}`);
+		if (hash === undefined)
+			try {
+				hash = syncReviewDiff(
+					key,
+					f.path,
+					await getGitDiff(
+						{ ...target, root: status?.root ?? root },
+						f,
+						false,
+						lifetime.current?.signal,
+					),
+				);
+			} catch (e) {
+				if (!isAbort(e)) setError(e);
+				return;
+			}
+		setFileSeen(key, f.path, hash);
+	};
+
+	const handOff = async () => {
+		setHanding(true);
+		try {
+			await relocatePending(orbId, threadId, lifetime.current?.signal);
+			const n = handOffReview(threadId);
+			showToast({
+				text:
+					n > 0 ? t("review.handoff.done", { n }) : t("review.handoff.none"),
+			});
+		} finally {
+			setHanding(false);
+		}
+	};
+
+	const seenButton = (f: GitFileChange) => (
+		<IconButton
+			box="xs"
+			size={13}
+			icon={isSeen(f) ? "check" : "eye"}
+			label={t("review.seenFile", { path: f.path })}
+			active={isSeen(f)}
+			data-seen={isSeen(f) ? "" : undefined}
+			className={isSeen(f) ? "text-ok" : "opacity-70"}
+			onClick={() => void toggleSeen(f)}
+		/>
+	);
 	const additions = files.reduce((n, f) => n + (f.additions ?? 0), 0);
 	const deletions = files.reduce((n, f) => n + (f.deletions ?? 0), 0);
 	const modified = files.filter((f) => f.status === "modified").length;
@@ -684,6 +841,46 @@ export default function ChangesPanel({
 					</div>
 				</div>
 			)}
+			{((status?.repo && files.length > 0) || pending > 0) && (
+				// 审阅进度：已审 n/m、下一个未审；右侧「交给 agent」汇总线程各视图里待交付的评论
+				<div className="-mx-1 flex flex-wrap items-center gap-1">
+					{status?.repo && files.length > 0 && (
+						<>
+							<span
+								data-testid="review-progress"
+								className="px-1 text-muted text-xs tabular-nums"
+							>
+								{t("review.progress", {
+									seen: seenCount,
+									total: files.length,
+								})}
+							</span>
+							<Button
+								size="sm"
+								variant="ghost"
+								icon="arrowDown"
+								disabled={seenCount === files.length}
+								onClick={() => setSelected(nextUnseen()?.path ?? null)}
+							>
+								{t("review.next")}
+							</Button>
+						</>
+					)}
+					{pending > 0 && (
+						<Button
+							size="sm"
+							variant="secondary"
+							icon="send"
+							className="ml-auto"
+							disabled={handing}
+							title={t("review.private")}
+							onClick={() => void handOff()}
+						>
+							{t("review.handoff.button", { n: pending })}
+						</Button>
+					)}
+				</div>
+			)}
 			{status?.repo && repoWork && workNote && (
 				// 推送状态的细节：工作中时采样已过时，不显示
 				<p
@@ -815,6 +1012,18 @@ export default function ChangesPanel({
 												</span>
 											)}
 										</button>
+										{openComments(f.path) > 0 && (
+											<span
+												className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-warn tabular-nums"
+												title={t("review.commentCount", {
+													n: openComments(f.path),
+												})}
+											>
+												<Icon name="message" size={11} aria-hidden />
+												{openComments(f.path)}
+											</span>
+										)}
+										{seenButton(f)}
 									</div>
 								</li>
 							))}
@@ -837,6 +1046,23 @@ export default function ChangesPanel({
 				file={selectedFile}
 				refresh={refresh}
 				onBack={split ? undefined : () => setSelected(null)}
+				review={{ key: draftKey, repo: mount ?? t("review.repoMain") }}
+				onDiff={(path, hash) =>
+					hashes.current.set(`${draftKey}\0${path}`, hash)
+				}
+				actions={
+					<>
+						{seenButton(selectedFile)}
+						<IconButton
+							box="xs"
+							size={13}
+							icon="arrowDown"
+							label={t("review.next")}
+							disabled={seenCount === files.length}
+							onClick={() => setSelected(nextUnseen()?.path ?? null)}
+						/>
+					</>
+				}
 			/>
 		) : (
 			<div className="flex h-full items-center justify-center p-6">
