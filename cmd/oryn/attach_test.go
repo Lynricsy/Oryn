@@ -373,6 +373,73 @@ func TestAttachInput(t *testing.T) {
 	assert.Contains(t, r.out.String(), "[ask] Pick one\n  1) A\n  2) B\n")
 }
 
+func TestAttachDesktopAsk(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, marker string
+	}{
+		{"桌面标题与选项", "需要你操作桌面（登录）：请登录", ""},
+		{"来源标记", "请验证", "source"},
+		{"种类标记", "请接管", "kind"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := newFakeWS(t)
+			r := startAttach(t, ws, attachOpts{}, true)
+			c := ws.accept()
+			c.expectSub()
+			ask := map[string]any{
+				"type": "extension_ui_request", "id": "desk", "method": "select",
+				"title": tc.title, "options": []string{"完成", "跳过"},
+			}
+			if tc.marker != "" {
+				ask[tc.marker] = "desktop_ask"
+				c.send(snapshot("working", 0, nil))
+				c.send(frame(ask))
+			} else {
+				c.send(snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{"pendingUi": []any{ask}}}))
+			}
+			r.out.waitFor(t, "[ask] "+tc.title)
+			r.line(t, "1")
+			r.line(t, "跳过")
+			// 同一输入流的下一条命令应是首个出站帧，前两行既不能作答也不能变成普通消息。
+			r.line(t, "/abort")
+			assert.Equal(t, map[string]any{"type": "abort"}, c.next()["frame"])
+			r.line(t, "/quit")
+			_, err := r.wait(t)
+			require.NoError(t, err)
+
+			out := r.out.String()
+			assert.NotContains(t, out, "1) 完成")
+			assert.NotContains(t, out, "2) 跳过")
+			assert.NotContains(t, out, "输入编号")
+			for _, hint := range []string{"需要在电脑上完成操作", "「桌面」面板"} {
+				assert.Contains(t, out, hint)
+				assert.Equal(t, 2, strings.Count(r.errb.String(), hint), "每次拒答都应提示处理入口")
+			}
+		})
+	}
+}
+
+func TestAttachOrdinarySelectWithDesktopOptions(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{}, true)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("working", 0, nil))
+	c.send(frame(map[string]any{
+		"type": "extension_ui_request", "id": "task", "method": "select",
+		"title": "如何标记任务？", "options": []string{"完成", "跳过"},
+	}))
+	r.out.waitFor(t, "（输入编号选择）")
+	assert.Contains(t, r.out.String(), "1) 完成\n  2) 跳过")
+	r.line(t, "1")
+	resp := c.next()
+	assert.Equal(t, "ui.response", resp["type"])
+	assert.Equal(t, map[string]any{"type": "extension_ui_response", "id": "task", "value": "完成"}, resp["frame"])
+	r.line(t, "/quit")
+	_, err := r.wait(t)
+	require.NoError(t, err)
+}
+
 func TestAttachInputRejectsUnknownOption(t *testing.T) {
 	ws := newFakeWS(t)
 	r := startAttach(t, ws, attachOpts{tail: 0}, true)
