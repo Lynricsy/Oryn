@@ -248,6 +248,42 @@ describe("等你作答的队列", () => {
 		expect(q[0]?.input).toBeUndefined();
 	});
 
+	it("同一线程两个待答请求并存，另一端答掉新的那个：线程仍在队列里，带旧的那个请求", () => {
+		const t = th("a", {
+			state: "awaiting_input",
+			stateChangedAt: NOW - 120_000,
+		});
+		// 第二个请求到来时线程状态不变，stateChangedAt 仍是第一个的
+		const items = [
+			input("n-a2", "a", { createdAt: NOW - 30_000, resolvedAt: NOW }),
+			input("n-a1", "a", { createdAt: NOW - 120_000 }),
+		];
+		const q = waitingQueue([t], [], items, NOW);
+		expect(q.map((e) => [e.key, e.input?.id])).toEqual([["thread:a", "n-a1"]]);
+		expect(waitingInputOf(items, t)?.id).toBe("n-a1");
+		// 两个都答掉才出列
+		const all = [items[0] as Note, { ...(items[1] as Note), resolvedAt: NOW }];
+		expect(waitingQueue([t], [], all, NOW)).toEqual([]);
+	});
+
+	it("上一问题刚解决、几秒内进入新一轮等待而新通知还没建出：不被上一条已解决的通知压掉；新通知到了就带上它", () => {
+		const t = th("a", {
+			state: "awaiting_input",
+			stateChangedAt: NOW - 2_000,
+		});
+		const old = input("n-old", "a", {
+			createdAt: NOW - 8_000,
+			resolvedAt: NOW - 5_000,
+		});
+		const q = waitingQueue([t], [], [old], NOW);
+		expect(q.map((e) => e.key)).toEqual(["thread:a"]);
+		expect(q[0]?.input).toBeUndefined();
+		const fresh = input("n-new", "a", { createdAt: NOW - 1_000 });
+		expect(waitingQueue([t], [], [fresh, old], NOW)[0]?.input?.id).toBe(
+			"n-new",
+		);
+	});
+
 	it("线程带这次等待的未解决 input 通知（最新一条）", () => {
 		const t = th("a", {
 			state: "awaiting_input",

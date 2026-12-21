@@ -143,53 +143,58 @@ export interface WaitingEntry {
 	thread?: Thread;
 	/** Bot 卡 */
 	card?: AttentionWaiting;
-	/** 工作线程这次等待的未解决 input 通知（一触作答与「在等什么」的来源）；通知 store 只有最近 50 条，取不到时省略 */
+	/**
+	 * 工作线程这次等待的未解决 input 通知中最新的一条（一触作答与「在等什么」的来源）。同一线程可有几个待答请求并存，
+	 * 答掉一个后这里换成下一个；通知 store 只有最近 50 条，取不到（或新一轮的通知还没建出）时省略。
+	 */
 	input?: Notification;
 }
 
 /**
  * 通知与线程状态之间允许的先后差：input 通知与线程进入 awaiting_input 由服务端在同一时刻前后产生，
- * 通知建得早于这个差的算上一轮等待的。
+ * 未解决的通知建得早于这个差的算上一轮遗留的。
  */
 const INPUT_SLACK_MS = 10_000;
 
-/** 每个线程最近的一条 input 通知（已解决的也算）。`items` 新的在前（通知 store 的顺序）。 */
-export function latestInputs(
-	items: readonly Notification[],
-): Map<string, Notification> {
-	const out = new Map<string, Notification>();
-	for (const n of items)
-		if (n.kind === "input" && n.threadId && !out.has(n.threadId))
-			out.set(n.threadId, n);
-	return out;
-}
-
-/** 最近一条 input 通知是否属于线程当前这次等待（早于等待起点超过 `INPUT_SLACK_MS` 的算上一轮的）。 */
-function inputOfWait(
-	n: Notification | undefined,
-	thread: Thread,
-): Notification | undefined {
-	return n && n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt
-		? n
-		: undefined;
-}
-
-/** 线程这次等待的未解决 input 通知（侧栏线程行「在等你回答什么」）；`items` 新的在前。 */
+/**
+ * 线程这次等待的未解决 input 通知（最新一条；侧栏线程行「在等你回答什么」与等待队列共用）。不看已解决的：同一线程的
+ * 几个待答请求并存时，答掉最新的一个不代表整个线程不等了。`items` 新的在前（通知 store 的顺序）。
+ */
 export function waitingInputOf(
 	items: readonly Notification[],
 	thread: Thread,
 ): Notification | undefined {
-	const n = inputOfWait(
-		items.find((x) => x.kind === "input" && x.threadId === thread.id),
-		thread,
+	return items.find(
+		(n) =>
+			n.kind === "input" &&
+			n.threadId === thread.id &&
+			!n.resolvedAt &&
+			n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt,
 	);
-	return n?.resolvedAt ? undefined : n;
 }
 
 /**
- * 等你作答的队列：等得最久的在前（`since` 升序，同时刻按键）。
- * 另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：
- * 工作线程这次等待的 input 通知已解决、Bot 卡的通知已解决，都不再列。
+ * 这次等待的请求是否已在别处作答完：线程没有未解决的 input 通知，且有一条在这次等待开始之后才解决的
+ * （`resolvedAt` 与 `stateChangedAt` 都是服务端时间）。上一轮刚解决、新一轮的通知还没建出时，那条通知解决得
+ * 早于这次等待的起点，不算。
+ */
+function answeredElsewhere(
+	items: readonly Notification[],
+	thread: Thread,
+): boolean {
+	return items.some(
+		(n) =>
+			n.kind === "input" &&
+			n.threadId === thread.id &&
+			n.resolvedAt !== undefined &&
+			n.resolvedAt >= thread.stateChangedAt,
+	);
+}
+
+/**
+ * 等你作答的队列：等得最久的在前（`since` 升序，同时刻按键）。每个工作线程一项（带这次等待最新的未解决请求），
+ * 计数口径同收件箱角标。另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：
+ * 工作线程这次等待的请求都已解决（见 `answeredElsewhere`）、Bot 卡的通知已解决，都不再列。
  */
 export function waitingQueue(
 	threads: readonly Thread[],
@@ -197,12 +202,19 @@ export function waitingQueue(
 	notifications: readonly Notification[],
 	now: number,
 ): WaitingEntry[] {
-	const inputs = latestInputs(notifications);
+	const inputs = new Map<string, Notification[]>();
+	for (const n of notifications) {
+		if (n.kind !== "input" || !n.threadId) continue;
+		const list = inputs.get(n.threadId);
+		if (list) list.push(n);
+		else inputs.set(n.threadId, [n]);
+	}
 	const out: WaitingEntry[] = [];
 	for (const thread of threads) {
 		if (inboxStateOf(thread, now) !== "you") continue;
-		const current = inputOfWait(inputs.get(thread.id), thread);
-		if (current?.resolvedAt) continue;
+		const mine = inputs.get(thread.id) ?? [];
+		const current = waitingInputOf(mine, thread);
+		if (!current && answeredElsewhere(mine, thread)) continue;
 		out.push({
 			key: `thread:${thread.id}`,
 			threadId: thread.id,
