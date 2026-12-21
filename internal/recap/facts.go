@@ -37,7 +37,7 @@ type Facts struct {
 	Said    []Said   `json:"said,omitempty"`
 	Threads []Thread `json:"threads,omitempty"`
 	// OtherBotThreads、OwnerThreads 与 OwnerProjects 只出现在主 Bot 的素材里：别的 Bot 派出的线程（带 bot），不归任何 Bot
-	// 的线程（带 project），以及后者按项目的计数（取自裁剪前的全部，回顾按项目写总体时用）。
+	// 的线程（带 project），以及后者按项目的计数（库里按窗口全量分组，不受明细条数上限与裁剪影响，回顾按项目写总体时用）。
 	OtherBotThreads []Thread       `json:"otherBotThreads,omitempty"`
 	OwnerThreads    []Thread       `json:"ownerThreads,omitempty"`
 	OwnerProjects   []Project      `json:"ownerProjects,omitempty"`
@@ -212,7 +212,11 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 				}
 			}
 		}
-		f.OwnerProjects = projectCounts(f.OwnerThreads)
+		counts, err := q.ListRecapOwnerProjects(ctx, db.ListRecapOwnerProjectsParams{Since: s, Until: u})
+		if err != nil {
+			return nil, fmt.Errorf("recap: 读取项目计数: %w", err)
+		}
+		f.OwnerProjects = projectCounts(counts)
 	}
 	if err := f.addPulls(ctx, q, atp); err != nil {
 		return nil, err
@@ -269,24 +273,21 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 	return f, nil
 }
 
-// projectCounts 按项目数主人的线程，项目按条数从多到少（同样多按名字）。
-func projectCounts(ths []Thread) []Project {
+// projectCounts 把按（项目, 状态）分组的计数并成每个项目一条，项目按条数从多到少（同样多按名字）。
+func projectCounts(rows []db.ListRecapOwnerProjectsRow) []Project {
 	var out []Project
-	for _, t := range ths {
-		i := slices.IndexFunc(out, func(p Project) bool { return p.Project == t.Project })
+	for _, r := range rows {
+		name := clip(r.ProjectName)
+		i := slices.IndexFunc(out, func(p Project) bool { return p.Project == name })
 		if i < 0 {
-			out = append(out, Project{Project: t.Project, States: map[string]int{}})
+			out = append(out, Project{Project: name, States: map[string]int{}})
 			i = len(out) - 1
 		}
 		p := &out[i]
-		p.Threads++
-		p.States[t.State]++
-		if t.Created != "" {
-			p.Created++
-		}
-		if t.Shipped != "" {
-			p.Shipped++
-		}
+		p.Threads += int(r.Threads)
+		p.States[r.State] += int(r.Threads)
+		p.Created += int(r.Created)
+		p.Shipped += int(r.Shipped)
 	}
 	slices.SortStableFunc(out, func(a, b Project) int {
 		if a.Threads != b.Threads {

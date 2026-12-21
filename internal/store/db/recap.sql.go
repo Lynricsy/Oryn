@@ -577,6 +577,67 @@ func (q *Queries) ListRecapOtherThreads(ctx context.Context, arg ListRecapOtherT
 	return items, nil
 }
 
+const listRecapOwnerProjects = `-- name: ListRecapOwnerProjects :many
+SELECT CAST(COALESCE(p.name, '') AS TEXT) AS project_name, w.state,
+       CAST(COUNT(*) AS INTEGER) AS threads,
+       CAST(COALESCE(SUM(CASE WHEN w.created_at >= ?1 AND w.created_at < ?2 THEN 1 ELSE 0 END), 0) AS INTEGER) AS created,
+       CAST(COALESCE(SUM(CASE WHEN w.shipped_at >= ?1 AND w.shipped_at < ?2 THEN 1 ELSE 0 END), 0) AS INTEGER) AS shipped
+FROM threads w
+LEFT JOIN projects p ON p.id = w.project_id
+WHERE w.kind = 'work' AND w.hidden = 0 AND w.origin_bot_id IS NULL
+  AND ((w.created_at >= ?1 AND w.created_at < ?2)
+       OR (w.state_changed_at >= ?1 AND w.state_changed_at < ?2)
+       OR (w.last_message_at >= ?1 AND w.last_message_at < ?2)
+       OR (w.shipped_at >= ?1 AND w.shipped_at < ?2)
+       OR (w.archived_at >= ?1 AND w.archived_at < ?2))
+GROUP BY project_name, w.state
+ORDER BY project_name, w.state
+`
+
+type ListRecapOwnerProjectsParams struct {
+	Since int64 `json:"since"`
+	Until int64 `json:"until"`
+}
+
+type ListRecapOwnerProjectsRow struct {
+	ProjectName string `json:"projectName"`
+	State       string `json:"state"`
+	Threads     int64  `json:"threads"`
+	Created     int64  `json:"created"`
+	Shipped     int64  `json:"shipped"`
+}
+
+// Per-project counts of every thread ListRecapOtherThreads(unassigned = 1) would match, without its limit: the recap
+// details stop at a limit, these totals do not.
+func (q *Queries) ListRecapOwnerProjects(ctx context.Context, arg ListRecapOwnerProjectsParams) ([]ListRecapOwnerProjectsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecapOwnerProjects, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecapOwnerProjectsRow{}
+	for rows.Next() {
+		var i ListRecapOwnerProjectsRow
+		if err := rows.Scan(
+			&i.ProjectName,
+			&i.State,
+			&i.Threads,
+			&i.Created,
+			&i.Shipped,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecapPulls = `-- name: ListRecapPulls :many
 SELECT tp.thread_id, p.repo_full_name, p.number, p.state, p.draft, p.checks, p.merged_at
 FROM thread_pulls tp

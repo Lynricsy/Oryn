@@ -287,8 +287,8 @@ func TestEncodeShrinksThreadGroupsInTurn(t *testing.T) {
 		}
 		return out
 	}
-	f := &Facts{Threads: group(1, maxThreads), OtherBotThreads: group(2, maxThreads), OwnerThreads: group(3, maxOwnerThreads)}
-	f.OwnerProjects = projectCounts(f.OwnerThreads)
+	f := &Facts{Threads: group(1, maxThreads), OtherBotThreads: group(2, maxThreads), OwnerThreads: group(3, maxOwnerThreads),
+		OwnerProjects: []Project{{Project: "Oryn", Threads: maxOwnerThreads, States: map[string]int{"idle": maxOwnerThreads}}}}
 	b, err := f.Encode()
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(b), MaxFactsBytes)
@@ -298,12 +298,38 @@ func TestEncodeShrinksThreadGroupsInTurn(t *testing.T) {
 	}
 	assert.InDelta(t, lens[0], lens[1], 1, "别的两组轮流删：%v", lens)
 	assert.InDelta(t, 2*lens[0], lens[2], 2, "主人的线程约是别组的两倍：%v", lens)
-	assert.Equal(t, maxOwnerThreads, f.OwnerProjects[0].Threads, "按项目的计数取自裁剪前")
+	assert.Equal(t, maxOwnerThreads, f.OwnerProjects[0].Threads, "按项目的计数不裁")
 	for _, name := range []string{"threads", "otherBotThreads", "ownerThreads"} {
 		assert.Positive(t, f.Omitted[name], name)
 	}
 	assert.Len(t, f.Refs(), lens[0]+lens[1]+lens[2])
 	assert.NotContains(t, f.Refs(), fmt.Sprintf("T-2-%034d", maxThreads-1), "删的是最旧的")
+}
+
+// 主人的线程超过明细上限：最新的 60 条都在 A 项目，第 61 条（最旧）在 B 项目。明细只到 60 条、没有 B，按项目的计数仍有
+// B，且 A 的计数是全部。
+func TestGatherOwnerProjectsBeyondLimit(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`INSERT INTO projects (id, name, shallow_clone, created_at, updated_at) VALUES ('prj_a', 'A', 0, 1, 1), ('prj_b', 'B', 0, 1, 1)`)
+	for i := range maxOwnerThreads + 1 {
+		id := fmt.Sprintf("T-%036d", i)
+		e.worker(id, "", time.Duration(i+1)*time.Minute)
+		prj := "prj_a"
+		if i == maxOwnerThreads {
+			prj = "prj_b"
+		}
+		e.exec(`UPDATE threads SET project_id = ? WHERE id = ?`, prj, id)
+	}
+	f, err := Gather(e.ctx, e.st.Q, "bot_primary", e.now.Add(-day), e.now, time.UTC)
+	require.NoError(t, err)
+	require.Len(t, f.OwnerThreads, maxOwnerThreads)
+	for _, th := range f.OwnerThreads {
+		assert.Equal(t, "A", th.Project, "明细是最新的 60 条")
+	}
+	assert.Equal(t, []Project{
+		{Project: "A", Threads: maxOwnerThreads, States: map[string]int{"idle": maxOwnerThreads}},
+		{Project: "B", Threads: 1, States: map[string]int{"idle": 1}},
+	}, f.OwnerProjects)
 }
 
 // 每组只剩一条时先删回合等其余内容，三组各自最后一条留到最后。
