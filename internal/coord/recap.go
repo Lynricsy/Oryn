@@ -53,7 +53,8 @@ const (
 	recapAskMax      = 2000
 	recapLinesMax    = 6
 	recapNextMax     = 3
-	recapProjectMax  = 40
+	// recapProjectMax 与项目 API 的项目名上限一致（api.validProjectName）：回顾卡按项目名精确匹配项目图标，不能缩写。
+	recapProjectMax  = 100
 	recapSummaryMax  = 300
 	recapProjectsMax = 8
 )
@@ -223,7 +224,7 @@ func postRecapDef() apigen.OmpFrame {
 		"refs":  refs,
 	}}
 	project := obj{"type": "object", "additionalProperties": false, "required": []string{"project", "text"}, "properties": obj{
-		"project": str("Project name from the material (at most 40 characters); name the group of threads without a project yourself, e.g. \"Other\"."),
+		"project": str("Project name exactly as in the material, not shortened (at most 100 characters); name the group of threads without a project yourself, e.g. \"Other\"."),
 		"text":    str("The project's overall progress in the window, across its threads (at most 300 characters)."),
 		"refs":    refs,
 	}}

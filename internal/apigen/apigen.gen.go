@@ -19096,7 +19096,7 @@ type RecapOpenLineState string
 
 // RecapProjectLine defines model for RecapProjectLine.
 type RecapProjectLine struct {
-	// Project 项目名（≤40 字；不属于项目的线程由 Bot 起一个名字，如「其他」）
+	// Project 项目名（≤100 字，与项目名上限一致，原样照抄以便匹配项目图标；不属于项目的线程由 Bot 起一个名字，如「其他」）
 	Project string   `json:"project"`
 	Refs    []string `json:"refs,omitempty"`
 

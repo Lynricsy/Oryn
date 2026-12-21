@@ -15261,7 +15261,7 @@ export interface components {
             refs?: string[];
         };
         RecapProjectLine: {
-            /** @description 项目名（≤40 字；不属于项目的线程由 Bot 起一个名字，如「其他」） */
+            /** @description 项目名（≤100 字，与项目名上限一致，原样照抄以便匹配项目图标；不属于项目的线程由 Bot 起一个名字，如「其他」） */
             project: string;
             /** @description 这个项目在时间窗里的总体进展（≤300 字） */
             text: string;

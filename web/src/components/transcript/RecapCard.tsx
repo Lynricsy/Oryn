@@ -274,7 +274,7 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 										/>
 									</span>
 									<div className="min-w-0">
-										<p className="m-0 font-semibold text-fg text-sm leading-7">
+										<p className="m-0 break-words font-semibold text-fg text-sm leading-7">
 											{p.project}
 										</p>
 										<p className="m-0 break-words text-fg text-sm leading-6">
