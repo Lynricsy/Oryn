@@ -1241,6 +1241,27 @@ func (e BotPackageSchema) Valid() bool {
 	}
 }
 
+// Defines values for BotReachMcpServerAccess.
+const (
+	BotReachMcpAccessAll  BotReachMcpServerAccess = "all"
+	BotReachMcpAccessNone BotReachMcpServerAccess = "none"
+	BotReachMcpAccessSome BotReachMcpServerAccess = "some"
+)
+
+// Valid indicates whether the value is a known member of the BotReachMcpServerAccess enum.
+func (e BotReachMcpServerAccess) Valid() bool {
+	switch e {
+	case BotReachMcpAccessAll:
+		return true
+	case BotReachMcpAccessNone:
+		return true
+	case BotReachMcpAccessSome:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BotReachRuleKey.
 const (
 	ReachComputerActions  BotReachRuleKey = "computer_actions"
@@ -9544,6 +9565,9 @@ type AssistantMcpServer struct {
 	// AuthStatus 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
 	AuthStatus *McpOAuthStatus `json:"authStatus,omitempty"`
 
+	// Bots 服务器级的 Bot 名单（已归档的不列，可为空 = 没有 Bot 能用）；null = 所有 Bot
+	Bots []BotID `json:"bots"`
+
 	// Enabled 不在助手设置的禁用表里
 	Enabled bool `json:"enabled"`
 
@@ -9555,11 +9579,20 @@ type AssistantMcpServer struct {
 	OauthKey *string `json:"oauthKey,omitempty"`
 
 	// Reason `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
-	Reason    *AssistantMcpServerReason   `json:"reason,omitempty"`
+	Reason *AssistantMcpServerReason `json:"reason,omitempty"`
+
+	// ToolRules 单独设了 Bot 名单的工具数
+	ToolRules *int                        `json:"toolRules,omitempty"`
 	Transport AssistantMcpServerTransport `json:"transport"`
 
 	// Usable 助手能否使用（传输与鉴权方式受支持）
 	Usable bool `json:"usable"`
+
+	// Workers 普通线程（工作 orb、不可信 orb、runner）拿到这个服务器：条目没标 `botsOnly`
+	Workers bool `json:"workers"`
+
+	// WorkersLocked 为真时 `workers` 不能改（Oryn 托管的服务器，如 Link 钱包，固定只给 Bots）
+	WorkersLocked *bool `json:"workersLocked,omitempty"`
 }
 
 // AssistantMcpServerAuth 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
@@ -10526,16 +10559,30 @@ type BotReachGitHub struct {
 
 // BotReachMcpServer defines model for BotReachMcpServer.
 type BotReachMcpServer struct {
+	// Access 这个 Bot 能用到的范围：`all` 全部工具；`some` 部分工具（服务器级给了但有工具不给，见 `withoutTools`；或服务器级没给
+	// 但单独给了工具，见 `onlyTools`）；`none` 一个都用不了
+	Access BotReachMcpServerAccess `json:"access"`
+
 	// Enabled 不在助手设置的禁用表里
 	Enabled bool   `json:"enabled"`
 	Name    string `json:"name"`
+
+	// OnlyTools 服务器级没给这个 Bot 时单独给它的工具
+	OnlyTools []string `json:"onlyTools,omitempty"`
 
 	// Untrusted 守门人不信任它的工具注解
 	Untrusted bool `json:"untrusted"`
 
 	// Usable 传输与鉴权方式受支持
 	Usable bool `json:"usable"`
+
+	// WithoutTools 服务器级给了这个 Bot、但单独不给它的工具
+	WithoutTools []string `json:"withoutTools,omitempty"`
 }
+
+// BotReachMcpServerAccess 这个 Bot 能用到的范围：`all` 全部工具；`some` 部分工具（服务器级给了但有工具不给，见 `withoutTools`；或服务器级没给
+// 但单独给了工具，见 `onlyTools`）；`none` 一个都用不了
+type BotReachMcpServerAccess string
 
 // BotReachMemory defines model for BotReachMemory.
 type BotReachMemory struct {
@@ -15027,6 +15074,32 @@ type McpOAuthServerList struct {
 // McpOAuthStatus 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
 type McpOAuthStatus string
 
+// McpServerAccess defines model for McpServerAccess.
+type McpServerAccess struct {
+	// Bots 服务器级的 Bot 名单（可为空 = 没有 Bot 能用）；null = 所有 Bot
+	Bots []BotID `json:"bots"`
+	Name string  `json:"name"`
+
+	// Tools 工具级规则（按工具名排序），优先于服务器级
+	Tools []McpToolAccess `json:"tools"`
+
+	// Workers 普通线程拿到这个服务器（条目没标 `botsOnly`）
+	Workers bool `json:"workers"`
+
+	// WorkersLocked 为真时 `workers` 不能改（Oryn 托管的服务器）
+	WorkersLocked *bool `json:"workersLocked,omitempty"`
+}
+
+// McpServerAccessInput defines model for McpServerAccessInput.
+type McpServerAccessInput struct {
+	// Bots 服务器级的 Bot 名单；null 或省略 = 所有 Bot
+	Bots  []BotID         `json:"bots,omitempty"`
+	Tools []McpToolAccess `json:"tools"`
+
+	// Workers 省略 = 不改
+	Workers *bool `json:"workers,omitempty"`
+}
+
 // McpServerInput defines model for McpServerInput.
 type McpServerInput struct {
 	// ClientID 写进 `oauth.clientId`（只在 `oauth: true` 时允许）
@@ -15074,6 +15147,13 @@ type McpServerWriteResult struct {
 
 // McpServerWriteResultLayer defines model for McpServerWriteResult.Layer.
 type McpServerWriteResultLayer string
+
+// McpToolAccess defines model for McpToolAccess.
+type McpToolAccess struct {
+	// Bots 能用这个工具的 Bot（可为空 = 没有 Bot 能用）
+	Bots []BotID `json:"bots"`
+	Tool string  `json:"tool"`
+}
 
 // Me defines model for Me.
 type Me struct {
@@ -24387,6 +24467,9 @@ type PutAssistantGateJSONRequestBody = AssistantGateSettings
 // PutAssistantNotesJSONRequestBody defines body for PutAssistantNotes for application/json ContentType.
 type PutAssistantNotesJSONRequestBody = AssistantNotes
 
+// PutMcpServerAccessJSONRequestBody defines body for PutMcpServerAccess for application/json ContentType.
+type PutMcpServerAccessJSONRequestBody = McpServerAccessInput
+
 // PutProactiveSettingsJSONRequestBody defines body for PutProactiveSettings for application/json ContentType.
 type PutProactiveSettingsJSONRequestBody = ProactiveSettings
 
@@ -28277,6 +28360,12 @@ type ServerInterface interface {
 	// ListAssistantMcpServers 全局 `mcp.json` 里的服务器及其对全局助手是否可用（M19）
 	// (GET /api/v1/assistant/mcp-servers)
 	ListAssistantMcpServers(w http.ResponseWriter, r *http.Request)
+	// GetMcpServerAccess MCP 服务器的使用范围：给不给普通线程、给哪些 Bot（主人专用）
+	// (GET /api/v1/assistant/mcp-servers/{name}/access)
+	GetMcpServerAccess(w http.ResponseWriter, r *http.Request, name string)
+	// PutMcpServerAccess 设置 MCP 服务器的使用范围（整体替换这个服务器的 Bot 规则）
+	// (PUT /api/v1/assistant/mcp-servers/{name}/access)
+	PutMcpServerAccess(w http.ResponseWriter, r *http.Request, name string)
 	// ListAssistantMcpServerTools 列出一个 MCP 服务器的工具（M26，给「研究可用工具」白名单用）
 	// (GET /api/v1/assistant/mcp-servers/{name}/tools)
 	ListAssistantMcpServerTools(w http.ResponseWriter, r *http.Request, name string)
@@ -30326,6 +30415,18 @@ func (_ Unimplemented) PutAssistantNotes(w http.ResponseWriter, r *http.Request)
 // ListAssistantMcpServers 全局 `mcp.json` 里的服务器及其对全局助手是否可用（M19）
 // (GET /api/v1/assistant/mcp-servers)
 func (_ Unimplemented) ListAssistantMcpServers(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetMcpServerAccess MCP 服务器的使用范围：给不给普通线程、给哪些 Bot（主人专用）
+// (GET /api/v1/assistant/mcp-servers/{name}/access)
+func (_ Unimplemented) GetMcpServerAccess(w http.ResponseWriter, r *http.Request, name string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutMcpServerAccess 设置 MCP 服务器的使用范围（整体替换这个服务器的 Bot 规则）
+// (PUT /api/v1/assistant/mcp-servers/{name}/access)
+func (_ Unimplemented) PutMcpServerAccess(w http.ResponseWriter, r *http.Request, name string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -35786,6 +35887,58 @@ func (siw *ServerInterfaceWrapper) ListAssistantMcpServers(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAssistantMcpServers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMcpServerAccess operation middleware
+func (siw *ServerInterfaceWrapper) GetMcpServerAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMcpServerAccess(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMcpServerAccess operation middleware
+func (siw *ServerInterfaceWrapper) PutMcpServerAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMcpServerAccess(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -51714,6 +51867,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/mcp-servers/{name}/tools", wrapper.ListAssistantMcpServerTools)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/mcp-servers/{name}/access", wrapper.GetMcpServerAccess)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/assistant/mcp-servers/{name}/access", wrapper.PutMcpServerAccess)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/mcp/oauth", wrapper.ListMcpOAuthServers)

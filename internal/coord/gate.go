@@ -1103,6 +1103,11 @@ func (s *Service) gateRun(ctx context.Context, rv db.GateReview) (string, error)
 	if fn == nil {
 		return "", errf(CodeNotAvailable, "approved actions on %s cannot be run yet", rv.Surface)
 	}
+	if gate.Surface(rv.Surface) == gate.SurfaceMCP {
+		if err := s.mcpReplayAllowed(ctx, rv); err != nil {
+			return "", err
+		}
+	}
 	return fn(ctx, rv)
 }
 

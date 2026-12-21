@@ -185,6 +185,9 @@ func (s *Service) toolWalletCard(ctx context.Context, tc toolCtx) threads.HostTo
 	if a.Server == "" || a.SpendRequestID == "" || len(a.SpendRequestID) > 128 || strings.ContainsAny(a.SpendRequestID, " \t\r\n/?#") {
 		return failResult(errf(CodeInvalid, "server and a valid spendRequestId are required"))
 	}
+	if err := s.mcpServerForThread(ctx, c.ThreadID, a.Server); err != nil {
+		return failResult(err)
+	}
 	sr, err := s.wallet.SpendRequestCard(ctx, a.Server, a.SpendRequestID)
 	switch {
 	case errors.Is(err, orbs.ErrMCPServerGone):

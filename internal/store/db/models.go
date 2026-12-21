@@ -1001,6 +1001,13 @@ type MainTurnTitle struct {
 	UpdatedAt   int64  `json:"updatedAt"`
 }
 
+type McpBotAccess struct {
+	Server    string `json:"server"`
+	Tool      string `json:"tool"`
+	Bots      string `json:"bots"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
 type McpOauthCredential struct {
 	ID                    string  `json:"id"`
 	ServerUrl             string  `json:"serverUrl"`

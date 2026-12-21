@@ -6,6 +6,8 @@
  * 4. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；全局 `mcp.json` 里的服务器——
  *    名字、主机、传输方式、不可用的原因，可用的逐个开关；OAuth 服务器（M43）另有授权状态，链到「设置 → MCP 授权」；
  *    可用且开着的行尾有「研究可用工具（N）」，打开 `McpResearchToolsDialog` 勾选后台研究可调用的工具（M26）。
+ *    每行都有「使用范围」（`McpAccessDialog`）：说明里摘要普通线程拿不拿得到、哪些 Bot 能用（Bots 用不了的服务器不写）、
+ *    几个工具单独设定。
  * 5. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，整体 PUT 研究设置；
  *    标题行的「⋯」菜单打开「主动消息」对话框（M55，`ProactiveDialog`：三个每日推送上限、主动偏好与其历史版本）。
  * 6. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
@@ -23,8 +25,12 @@ import {
 	useAssistantSettings,
 	usePutAssistantSettings,
 } from "../../api/assistant-queries";
+import { useBots } from "../../api/bot-queries";
+import type { Schemas } from "../../api/client";
 import { useProviders } from "../../api/queries";
 import { useResearchSettings } from "../../api/research-queries";
+import { botLabel } from "../../components/assistant/bot-name";
+import { McpAccessDialog } from "../../components/assistant/McpAccessDialog";
 import { McpResearchToolsDialog } from "../../components/assistant/McpResearchToolsDialog";
 import { pickedModel } from "../../components/model-picker/ModelField";
 import {
@@ -76,21 +82,44 @@ const SEP = (
 
 function ServerRow({
 	server,
+	bots,
 	enabled,
 	disabled,
 	researchTools,
 	onToggle,
 	onResearchTools,
+	onAccess,
 }: {
 	server: AssistantMcpServer;
+	/** Bot 列表（摘要里的名字从这里取） */
+	bots: readonly Schemas["Bot"][];
 	enabled: boolean;
 	disabled: boolean;
 	/** 已勾选的研究可用工具数 */
 	researchTools: number;
 	onToggle: (on: boolean) => void;
 	onResearchTools: () => void;
+	onAccess: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const access = (
+		<Button size="sm" variant="ghost" onClick={onAccess}>
+			{t("assistantSettings.mcpAccess.button")}
+		</Button>
+	);
+	const botsSummary =
+		server.bots === null
+			? t("assistantSettings.mcpAccess.botsAll")
+			: server.bots.length === 0
+				? t("assistantSettings.mcpAccess.botsNone")
+				: t("assistantSettings.mcpAccess.botsOnly", {
+						names: server.bots
+							.map((id) => {
+								const bot = bots.find((b) => b.id === id);
+								return bot ? botLabel(bot, t) : id;
+							})
+							.join(t("assistantSettings.mcpAccess.listSep")),
+					});
 	return (
 		<GroupRow
 			icon={server.usable ? "link" : "alert"}
@@ -131,11 +160,36 @@ function ServerRow({
 							</Link>
 						</>
 					)}
+					{SEP}
+					<span data-mcp-workers={server.workers}>
+						{server.workers
+							? t("assistantSettings.mcpAccess.workersOn")
+							: t("assistantSettings.mcpAccess.workersOff")}
+					</span>
+					{server.usable && (
+						<>
+							{SEP}
+							<span data-mcp-bots className="truncate">
+								{botsSummary}
+							</span>
+							{(server.toolRules ?? 0) > 0 && (
+								<>
+									{SEP}
+									<span>
+										{t("assistantSettings.mcpAccess.toolRules", {
+											n: server.toolRules,
+										})}
+									</span>
+								</>
+							)}
+						</>
+					)}
 				</>
 			}
 			trailing={
 				server.usable ? (
 					<>
+						{access}
 						{enabled && (
 							<Button size="sm" variant="ghost" onClick={onResearchTools}>
 								{t("settings.research.mcpTools.button", {
@@ -152,7 +206,12 @@ function ServerRow({
 						/>
 					</>
 				) : (
-					<StatusText tone="warn">{t("assistantSettings.unusable")}</StatusText>
+					<>
+						{access}
+						<StatusText tone="warn">
+							{t("assistantSettings.unusable")}
+						</StatusText>
+					</>
 				)
 			}
 		/>
@@ -190,6 +249,14 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 	const research = useResearchSettings();
 	// 正在编辑研究可用工具的服务器
 	const [toolsFor, setToolsFor] = useState<string | null>(null);
+	// 正在编辑使用范围的服务器
+	const [accessFor, setAccessFor] = useState<string | null>(null);
+	const accessServer = servers.data?.servers.find((s) => s.name === accessFor);
+	// 摘要里要写 Bot 名字时才拉 Bot 列表
+	const bots = useBots(
+		false,
+		servers.data?.servers.some((s) => s.usable && s.bots?.length) ?? false,
+	);
 	// 正在弹出全局助手模型选择器
 	const [pickingModel, setPickingModel] = useState(false);
 	// 自定义提示词草稿（null = 未编辑，显示服务端值）
@@ -505,8 +572,10 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 								researchTools={
 									research.data?.settings.mcpTools[s.name]?.length ?? 0
 								}
+								bots={bots.data?.bots ?? []}
 								onToggle={(on) => setServer(s.name, on)}
 								onResearchTools={() => setToolsFor(s.name)}
+								onAccess={() => setAccessFor(s.name)}
 							/>
 						))
 					)}
@@ -517,6 +586,12 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 					<McpResearchToolsDialog
 						server={toolsFor}
 						onClose={() => setToolsFor(null)}
+					/>
+				)}
+				{accessServer && (
+					<McpAccessDialog
+						server={accessServer}
+						onClose={() => setAccessFor(null)}
 					/>
 				)}
 			</Group>

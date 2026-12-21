@@ -585,6 +585,80 @@ func StripBotsOnlyMCP(content []byte) (out []byte, removed []string, err error) 
 	return spliceBytes(content, splices), slices.Sorted(maps.Keys(marked)), nil
 }
 
+// ErrMCPServerNotFound 表示 mcp.json 的 mcpServers 里没有这个名字的条目。
+var ErrMCPServerNotFound = errors.New("mcp.json: no such server")
+
+// MCPHasServer 报告 mcp.json 的 mcpServers 里有名为 name 的条目（停用的也算）。内容为空时为假；不是合法 JSON 时报错。
+func MCPHasServer(content []byte, name string) (bool, error) {
+	if len(bytes.TrimSpace(content)) == 0 {
+		return false, nil
+	}
+	spans, err := mcpServerSpans(content)
+	if err != nil {
+		return false, err
+	}
+	return len(spans[name]) > 0, nil
+}
+
+// SetMCPBotsOnly 给 mcp.json 里名为 name 的服务器条目打上或去掉 botsOnly 标记，返回整文件的新内容；只改这些条目内部，
+// 其余字节原样保留。同名条目全部处理（StripBotsOnlyMCP 只要有一份标了就整组剔除，去标记时漏一份就等于没去）。
+// on 为真：已按 mcpBotsOnly 算作标了的条目不动，其余条目里值为 false / null 的 botsOnly 改成 true，没有该字段的在条目
+// 开头插入 `"botsOnly": true`。on 为假：删掉条目里全部 botsOnly 字段。没有这个名字 → ErrMCPServerNotFound；条目不是
+// 对象或文件不是合法 JSON 时报错。
+func SetMCPBotsOnly(content []byte, name string, on bool) ([]byte, error) {
+	if len(bytes.TrimSpace(content)) == 0 {
+		return nil, ErrMCPServerNotFound
+	}
+	spans, err := mcpServerSpans(content)
+	if err != nil {
+		return nil, err
+	}
+	entries := spans[name]
+	if len(entries) == 0 {
+		return nil, ErrMCPServerNotFound
+	}
+	splices := make([]byteSplice, 0, len(entries))
+	for _, sp := range entries {
+		raw := content[sp[0]:sp[1]]
+		members, ok, err := jsonMembers(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("mcp.json: server %q is not an object", name)
+		}
+		var repl []byte
+		switch {
+		case !on:
+			if !hasMember(members, MCPBotsOnlyKey) {
+				continue
+			}
+			if repl, err = removeMembers(raw, map[string]bool{MCPBotsOnlyKey: true}); err != nil {
+				return nil, err
+			}
+		case mcpBotsOnly(raw):
+			continue
+		case hasMember(members, MCPBotsOnlyKey):
+			var inner []byteSplice
+			for _, m := range members {
+				if m.key == MCPBotsOnlyKey {
+					inner = append(inner, byteSplice{m.start, m.end, []byte("true")})
+				}
+			}
+			repl = spliceBytes(raw, inner)
+		default:
+			pos := bytes.IndexByte(raw, '{') + 1
+			field := `"` + MCPBotsOnlyKey + `": true`
+			if len(members) > 0 {
+				field += ", "
+			}
+			repl = spliceBytes(raw, []byteSplice{{pos, pos, []byte(field)}})
+		}
+		splices = append(splices, byteSplice{sp[0], sp[1], repl})
+	}
+	return spliceBytes(content, splices), nil
+}
+
 // mcpBotsOnly 报告服务器条目是否标了 botsOnly：任一同名字段的值不是 false 或 null 即算标了（写成 "yes"、1 也按标了
 // 处理，失败关闭）。条目不是对象时为假。
 func mcpBotsOnly(raw []byte) bool {

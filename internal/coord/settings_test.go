@@ -125,10 +125,10 @@ func TestAssistantMCPServers(t *testing.T) {
 	require.NoError(t, err)
 	key := agentcfg.MCPRouteKey(canon)
 	assert.Equal(t, []apigen.AssistantMcpServer{
-		{Name: "bad", Transport: "http", Host: host("b.example.com"), Usable: false, Reason: reason("unresolved_env"), Enabled: true, Auth: &none},
-		{Name: "lin", Transport: "http", Host: host("Linear.example.com"), Usable: true, Enabled: true, Auth: &oauth, AuthStatus: &unauthorized, OauthKey: &key},
-		{Name: "local", Transport: "stdio", Usable: false, Reason: reason("stdio"), Enabled: true, Auth: &none},
-		{Name: "web", Transport: "http", Host: host("mcp.example.com"), Usable: true, Enabled: false, Auth: &none},
+		{Name: "bad", Transport: "http", Host: host("b.example.com"), Usable: false, Reason: reason("unresolved_env"), Enabled: true, Auth: &none, Workers: true},
+		{Name: "lin", Transport: "http", Host: host("Linear.example.com"), Usable: true, Enabled: true, Auth: &oauth, AuthStatus: &unauthorized, OauthKey: &key, Workers: true},
+		{Name: "local", Transport: "stdio", Usable: false, Reason: reason("stdio"), Enabled: true, Auth: &none, Workers: true},
+		{Name: "web", Transport: "http", Host: host("mcp.example.com"), Usable: true, Enabled: false, Auth: &none, Workers: true},
 	}, got)
 
 	e.c.SetAgentConfig(fakeHome{"mcp.json": []byte(`{`)}, nil)

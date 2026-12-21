@@ -2,7 +2,8 @@
  * 设置 → Bots → 某个 Bot：「能碰到什么」（M48，`GET bots/{id}/reach`），插在电脑卡之后，只读。
  * 顺序：电脑与工具（绑定、屏借用的 Profile、技能白名单、私有记忆、主线一段开始时的工具组，可折叠）→ 凭据（密钥写「能调用、
  * 拿不到值」，env 模式的另列；GitHub、SSH、联网、MCP）→ 守门人（档位、限额、规则条数）→ 两栏说明（代码强制 / 只写在提示词里）。
- * 全局项标「所有 Bot 共用」并链到对应设置页；`warn[]` 里的放宽项用警示色就地显示在对应的行里。
+ * 全局项标「所有 Bot 共用」并链到对应设置页；MCP 标「按 Bot 设定」（服务器与工具可按 Bot 限定，链到全局助手设置），逐台
+ * 写这个 Bot 能用到的范围（部分工具、不给）；`warn[]` 里的放宽项用警示色就地显示在对应的行里。
  * 不含任何凭据值（服务端只给名字）。
  */
 import type { ReactNode } from "react";
@@ -30,7 +31,8 @@ const SETTINGS = {
 	github: "/settings/git",
 	ssh: "/settings/ssh",
 	web: "/settings/assistant",
-	mcp: "/settings/mcp",
+	// 使用范围在全局助手设置的 MCP 服务器行里
+	mcp: "/settings/assistant",
 	gate: "/settings/assistant-gate",
 } as const;
 
@@ -75,6 +77,31 @@ function GlobalTitle({ children }: { children: ReactNode }): ReactNode {
 			<span className="truncate">{children}</span>
 			<Badge>{t("botReach.shared")}</Badge>
 		</>
+	);
+}
+
+/** MCP 服务器对这个 Bot 的范围：全部工具不加字；部分工具列出只给 / 不给的工具；一个都不给（且开着、可用）时写明。 */
+function McpAccessNote({
+	server,
+}: {
+	server: Schemas["BotReachMcpServer"];
+}): ReactNode {
+	const { t } = useTranslation();
+	if (server.access === "none")
+		return server.enabled && server.usable ? (
+			<span data-mcp-access="none">{` · ${t("botReach.mcp.noneForBot")}`}</span>
+		) : null;
+	if (server.access !== "some") return null;
+	const tools = server.onlyTools?.length
+		? t("botReach.mcp.only", { names: server.onlyTools.join(", ") })
+		: server.withoutTools?.length
+			? t("botReach.mcp.without", { names: server.withoutTools.join(", ") })
+			: "";
+	return (
+		<span data-mcp-access="some" title={tools || undefined}>
+			{` · ${t("botReach.mcp.some")}`}
+			{tools && ` (${tools})`}
+		</span>
 	);
 }
 
@@ -420,7 +447,12 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 					</GroupRow>
 					<GroupRow
 						icon="plugs"
-						title={<GlobalTitle>{t("botReach.mcp.title")}</GlobalTitle>}
+						title={
+							<>
+								<span className="truncate">{t("botReach.mcp.title")}</span>
+								<Badge>{t("botReach.perBot")}</Badge>
+							</>
+						}
 						meta={
 							r.mcp.length === 0 ? (
 								<span>{t("botReach.mcp.none")}</span>
@@ -434,6 +466,7 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 												!m.usable &&
 												` · ${t("botReach.mcp.unusable")}`}
 											{m.untrusted && ` · ${t("botReach.mcp.untrusted")}`}
+											<McpAccessNote server={m} />
 										</span>
 									))}
 								</span>

@@ -1,7 +1,7 @@
 /**
  * 设置 → 全局助手（M19 步骤 1.6，M26 步骤 1.6 / 4.2）：联网开关保存、MCP 逐个关闭、不可用原因显示；
  * 后台研究卡片的总开关、今天已花、每日上限与研究偏好整体 PUT；MCP 服务器的研究可用工具（列出勾选、列不出时手动输入）；
- * 主动消息卡片（M55）的三个每日上限、用量、主动偏好与历史版本恢复。
+ * 主动消息卡片（M55）的三个每日上限、用量、主动偏好与历史版本恢复；MCP 服务器的使用范围（摘要、对话框的 PUT 体、托管锁定）。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,6 +14,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { M44_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import AssistantSettings from "./AssistantSettings";
 
@@ -21,12 +22,14 @@ let server: MockServer;
 let puts: unknown[];
 let researchPuts: unknown[];
 let proactivePuts: unknown[];
+let accessPuts: unknown[];
 
 beforeEach(() => {
 	server = new MockServer();
 	puts = [];
 	researchPuts = [];
 	proactivePuts = [];
+	accessPuts = [];
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -41,6 +44,11 @@ beforeEach(() => {
 				researchPuts.push(await req.clone().json());
 			if (req.method === "PUT" && u.pathname === "/api/v1/assistant/proactive")
 				proactivePuts.push(await req.clone().json());
+			if (
+				req.method === "PUT" &&
+				/^\/api\/v1\/assistant\/mcp-servers\/[^/]+\/access$/.test(u.pathname)
+			)
+				accessPuts.push(await req.clone().json());
 			return (
 				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
 			);
@@ -481,6 +489,156 @@ describe("设置 → 全局助手", () => {
 				linear: ["list_issues", "get_issue"],
 			}),
 		);
+	});
+
+	it("使用范围摘要：普通线程、Bot 名单（所有 / 没有 / 指定）、单独设定的工具数；Bots 用不了的服务器只写普通线程", async () => {
+		server.assistant.mcpAccess = {
+			filesystem: { workers: false, bots: null, tools: [] },
+			github: { workers: true, bots: null, tools: [] },
+			linear: { workers: false, bots: [], tools: [] },
+			notion: {
+				workers: true,
+				bots: [M44_IDS.primary, M44_IDS.researcher],
+				tools: [
+					{ tool: "list_issues", bots: [] },
+					{ tool: "create_issue", bots: [M44_IDS.researcher] },
+				],
+			},
+		};
+		mount();
+		await screen.findByRole("switch", { name: "助手使用 github" });
+		expect(row("github")).toHaveTextContent("普通线程 ✓");
+		expect(row("github")).toHaveTextContent("所有 Bot");
+		expect(row("github")).not.toHaveTextContent("单独设定");
+		expect(row("linear")).toHaveTextContent("普通线程 ✗");
+		expect(row("linear")).toHaveTextContent("没有 Bot");
+		expect(row("notion")).toHaveTextContent("普通线程 ✓");
+		await waitFor(() =>
+			expect(row("notion")).toHaveTextContent("仅 全局助手，研究员"),
+		);
+		expect(row("notion")).toHaveTextContent("2 个工具单独设定");
+		expect(row("filesystem")).toHaveTextContent("普通线程 ✗");
+		expect(row("filesystem")).not.toHaveTextContent("所有 Bot");
+		// Bots 用不了的服务器也能打开使用范围
+		expect(
+			within(row("filesystem")).getByRole("button", { name: "使用范围" }),
+		).toBeInTheDocument();
+	});
+
+	it("使用范围：指定一个 Bot、关掉普通线程，PUT 带 workers 与名单；摘要随之更新", async () => {
+		mount();
+		await screen.findByRole("switch", { name: "助手使用 github" });
+		fireEvent.click(
+			within(row("github")).getByRole("button", { name: "使用范围" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "github 的使用范围",
+		});
+		const workers = await within(dialog).findByRole("switch", {
+			name: "普通线程",
+		});
+		expect(workers).toBeChecked();
+		expect(workers).toBeEnabled();
+		fireEvent.click(within(dialog).getByRole("radio", { name: "指定 Bot" }));
+		fireEvent.click(
+			await within(dialog).findByRole("checkbox", { name: "研究员" }),
+		);
+		// 已归档的 Bot 不列
+		expect(within(dialog).queryByRole("checkbox", { name: "运维" })).toBeNull();
+		fireEvent.click(workers);
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(accessPuts).toEqual([
+			{ workers: false, bots: [M44_IDS.researcher], tools: [] },
+		]);
+		await waitFor(() => expect(row("github")).toHaveTextContent("仅 研究员"));
+		expect(row("github")).toHaveTextContent("普通线程 ✗");
+	});
+
+	it("使用范围：不动普通线程时 PUT 不带 workers；按工具细分指定 Bot；已保存但没列出的工具规则可删除", async () => {
+		server.assistant.mcpAccess.github = {
+			workers: true,
+			bots: [M44_IDS.researcher],
+			tools: [{ tool: "old_tool", bots: [] }],
+		};
+		mount();
+		await screen.findByRole("switch", { name: "助手使用 github" });
+		fireEvent.click(
+			within(row("github")).getByRole("button", { name: "使用范围" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "github 的使用范围",
+		});
+		fireEvent.click(
+			await within(dialog).findByRole("radio", { name: "所有 Bot" }),
+		);
+		fireEvent.click(within(dialog).getByRole("button", { name: /按工具细分/ }));
+		const tool = async (name: string) => {
+			await waitFor(() =>
+				expect(
+					dialog.querySelector(`[data-mcp-tool="${name}"]`),
+				).not.toBeNull(),
+			);
+			return dialog.querySelector(`[data-mcp-tool="${name}"]`) as HTMLElement;
+		};
+		const issues = await tool("list_issues");
+		fireEvent.click(within(issues).getByRole("radio", { name: "指定 Bot" }));
+		fireEvent.click(within(issues).getByRole("checkbox", { name: "研究员" }));
+		const old = await tool("old_tool");
+		expect(old).toHaveTextContent("服务器这次没列出这个工具");
+		fireEvent.click(
+			within(old).getByRole("button", { name: "删除 old_tool 的规则" }),
+		);
+		expect(dialog.querySelector('[data-mcp-tool="old_tool"]')).toBeNull();
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(accessPuts).toHaveLength(1));
+		expect(accessPuts[0]).toEqual({
+			bots: null,
+			tools: [{ tool: "list_issues", bots: [M44_IDS.researcher] }],
+		});
+		expect(accessPuts[0]).not.toHaveProperty("workers");
+	});
+
+	it("使用范围：托管的服务器普通线程开关禁用；Bots 用不了且普通线程关着时提示谁都用不到", async () => {
+		server.assistant.mcpAccess.github = {
+			workers: false,
+			workersLocked: true,
+			bots: null,
+			tools: [],
+		};
+		server.assistant.mcpAccess.filesystem = {
+			workers: false,
+			bots: null,
+			tools: [],
+		};
+		mount();
+		await screen.findByRole("switch", { name: "助手使用 github" });
+		fireEvent.click(
+			within(row("github")).getByRole("button", { name: "使用范围" }),
+		);
+		let dialog = await screen.findByRole("dialog", {
+			name: "github 的使用范围",
+		});
+		const workers = await within(dialog).findByRole("switch", {
+			name: "普通线程",
+		});
+		expect(workers).toBeDisabled();
+		expect(dialog).toHaveTextContent("由 Oryn 托管，固定只给 Bots。");
+		expect(dialog).not.toHaveTextContent("这个服务器现在谁都用不到");
+		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		fireEvent.click(
+			within(row("filesystem")).getByRole("button", { name: "使用范围" }),
+		);
+		dialog = await screen.findByRole("dialog", {
+			name: "filesystem 的使用范围",
+		});
+		await within(dialog).findByRole("switch", { name: "普通线程" });
+		expect(dialog).toHaveTextContent("这个服务器现在谁都用不到。");
+		expect(
+			within(dialog).queryByRole("radio", { name: "所有 Bot" }),
+		).toBeNull();
 	});
 
 	it("模型与思考档位：默认跟随系统默认，支持选择、修改并恢复默认", async () => {

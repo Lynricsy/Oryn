@@ -5803,7 +5803,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - `skills{pattern, count}`：技能白名单 glob（`bots.SkillPattern`）与现行技能数。`memory{enabled, private}`：助手记忆在运行；有私有记忆（专职 Bot，且助手记忆在运行）。
 - 所有 Bot 共用的全局项：
   - `web{access}`：联网总开关。
-  - `mcp[{name, enabled, usable, untrusted}]`：走 `MCPServers()`，不读 `mcp.json` 原文；`enabled` = 不在助手设置的禁用表里，`usable` = 传输与鉴权方式受支持，`untrusted` = 守门人不信任它的工具注解。
+  - `mcp[{name, enabled, usable, untrusted}]`：走 `MCPServers()`，不读 `mcp.json` 原文；`enabled` = 不在助手设置的禁用表里，`usable` = 传输与鉴权方式受支持，`untrusted` = 守门人不信任它的工具注解。另带按 Bot 的范围 `access{all | some | none}`、`onlyTools?`、`withoutTools?`（见「按 Bot 的 MCP 访问」）；Web 这一行标「按 Bot 设定」，链到全局助手设置。
   - `gate{mode, quotaHourly, totalQuotaHourly, ruleCounts{allow, ask, deny, floor, allowInstructions, blockInstructions}}`：档位、生效限额与规则条数，不给规则明细。
   - `github{user?, agent?, automationIdentity}`：两个身份槽的 login（没连接时省略）与自动化任务用的槽（缺省 `agent`）。
   - `ssh{hosts[], allowAutomation[]}`：启用的全局主机名与其中允许全自动使用的，各自排序。全局主机对每个 Bot 的电脑都可达（经 SSH 网关，私钥与密码不进电脑；协调宿主没有 SSH），不按 Bot 区分；项目主机只给该项目的 orb，不列。
@@ -6724,6 +6724,26 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 |PUT|`/api/v1/bots/{id}/advisor`|`BotAdvisorInput{on}`（`null` = 跟随全局）；已归档 409 `bot_archived`|
 
 两者对 Bot 的 `oryn` 工具 deny。Web：「设置 → Bots」详情页在每日回顾卡之后有顾问卡（开关、全局值、顾问模型、「跟随全局」）。
+
+## 按 Bot 的 MCP 访问
+
+- `mcp_bot_access`（`0147_mcp_bot_access.sql`）：`(server, tool)` 为主键，`tool = ''` 是服务器级；`bots` 是 Bot id 的 JSON 数组（可为空 = 没有 Bot 能用）。没有行 = 所有 Bot 可用；工具行优先于服务器行。规则按全局 `mcp.json` 的服务器名与工具名记，改名后失效。普通线程用不用这个服务器仍只看条目的 `botsOnly`（`agentcfg.SetMCPBotsOnly` 只改同名条目内部，同名条目一起改）。
+- 执行点都在协调宿主的出站代理（所有 Bot 共用一份 `mcp.json`，按对话签发的 MCP 凭据认出对话 → `threads.bot_id`，没有的按主 Bot；对话查不到时报错）：
+  - `egress.MCPGate.MCPAccess(caller, server)` → `MCPFilter{Keep, NoServer}`，合并守门人的工具级 deny 与访问规则；两者都不限制这个对话时为零值，请求与应答原样转交。只对 `tools/list`、GET 事件流与 `initialize` / `ping` / `server/discover` / `notifications/*` / `tools/call` 以外的方法现查；读不到时 JSON-RPC 请求回 `-32001`、GET 回 503，上游收不到。旧格式凭据（不归属对话）只能用没有规则的服务器与工具。
+  - 受限（`Keep` 非 nil）时应答严格过滤：非 2xx 原样；202 / 204 没有正文时原样（旧式 SSE 的 POST）；其余必须是未压缩的 `application/json`（整体 ≤4 MiB）或 `text/event-stream`，否则换成 502。JSON 消息（对象或批量数组）的 `result.tools` 只留 `Keep` 为真的工具，工具条目不是带字符串 `name` 的对象时算过滤失败。SSE 按事件：`endpoint` 须是单行、≤2 KiB 的 data，原样转交、不当 JSON 解析；`message`（含没写类型的）严格过滤；其它类型丢弃；超限（单个事件 4 MiB，超过读缓冲的长行拼完整再算）或过滤失败时丢掉该事件并断开流，之前已转交的事件不受影响。
+  - `NoServer` 时 `resources/list`、`resources/templates/list`、`prompts/list` 由代理回空列表，其余非工具方法回 `-32601`，上游收不到；应答里的 `resources` / `resourceTemplates` / `prompts` 也换成空数组。
+  - `tools/call`：`coord.MCPReview` 先按访问规则判，不给这个 Bot 的回 `Not run: the MCP tool <server>/<tool> is not available to this Bot…`，不进守门人（不出卡、不计限额）。
+  - 主人批准的 MCP 卡重放前（`gateRun`）按 `gate_reviews.bot_id` 再核一次，收回了权限的回 `not_available`、不重放；`wallet_card` 按对话所属 Bot 核对钱包服务器的服务器级权限。
+- 写入后比较新旧规则，只挑出可用范围真的变了的未归档 Bot（服务器级或任一出现过的工具不同；没有 bot_id 的对话算主 Bot），`threads.ReconnectAssistantMCP` 只让这些 Bot 在协调宿主上 agent 正在运行的助手对话对该服务器发 `mcp_action reconnect`，刷新工具清单；范围没变的 Bot、只改普通线程开关时都不重连。调用本身当场按新规则判。
+
+|方法|路径|说明|
+|---|---|---|
+|GET|`/api/v1/assistant/mcp-servers/{name}/access`|`McpServerAccess{name, workers, workersLocked?, bots: BotId[]\|null, tools: [{tool, bots}]}`；已归档的 Bot 不列；没有 → 404|
+|PUT|`/api/v1/assistant/mcp-servers/{name}/access`|`McpServerAccessInput{workers?, bots?: BotId[]\|null, tools}`：整体替换这个服务器的 Bot 规则（先校验，Bot 不存在或已归档、工具重复 → 400）；`workers` 变了才改写全局 `mcp.json` 原件并热下发，托管服务器（原件里没有）→ 409 `managed`|
+
+- `AssistantMcpServer` 新增 `workers`、`workersLocked?`、`bots`（null = 所有 Bot）、`toolRules?`；`BotReachMcpServer` 新增 `access: all | some | none`、`onlyTools?`、`withoutTools?`（关掉或不可用的服务器为 `none`）。两个接口对 Bot 的 `oryn` 工具 deny。
+- Web：「设置 → 全局助手 → 联网与 MCP」服务器行的「使用范围」对话框（普通线程开关、Bots、按工具细分）与行上的摘要；Bot 详情「能碰到什么」卡的 MCP 行写出这个 Bot 的范围。
+- 残余：协调宿主上各 agent 同一 uid、`/proc` 可读（见上文 M19 的「残余」），被控制的 Bot 能读到别的 Bot 进程的 `ORYN_MCP_TOKEN` 冒充它，这套规则挡不住这种情况。
 
 ## Bot 线程
 

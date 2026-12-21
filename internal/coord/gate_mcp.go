@@ -9,14 +9,19 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
 
-// MCP 面的守门人（M42 S4）：出站代理把助手的 tools/call 经 orbs.MCPGate 交到这里（server 注入），回合来源向线程服务现查，
-// 再走 GateReview；tools/list 剔除的工具取自工具级 deny。批准后的重放执行器由 server 登记（OnGateExec(gate.SurfaceMCP)）。
+// MCP 面的守门人（M42 S4）：出站代理把助手的 tools/call 经 orbs.MCPGate 交到这里（server 注入），先核对按 Bot 的访问规则
+// （mcp_access.go），回合来源向线程服务现查，再走 GateReview；tools/list 剔除的工具取自工具级 deny 与访问规则
+// （MCPAccess）。批准后的重放执行器由 server 登记（OnGateExec(gate.SurfaceMCP)）。
 
 var _ orbs.MCPGate = (*Service)(nil)
 
 // MCPReview 实现 orbs.MCPGate：OwnerTurn / TurnTag / Research / Variant 取对话当前的事实（threads.TurnOrigin，与
 // HostToolCall 同名字段同一口径）；对话不在内存里时按自动回合审查。
 func (s *Service) MCPReview(ctx context.Context, c orbs.MCPGateCall) egress.MCPVerdict {
+	if text, denied := s.mcpBotDenied(ctx, c.ThreadID, c.Server, c.Tool); denied {
+		// 不给这个 Bot 的工具不进守门人（不出卡、不计限额）
+		return egress.MCPVerdict{Text: text}
+	}
 	if s.walletLeak(c.ThreadID, "mcp/"+c.Tool, c.Args) {
 		// 卡号不进守门人（判官、gate_reviews）也不出代理
 		return egress.MCPVerdict{Text: "Not run: " + walletLeakText + "."}
@@ -30,8 +35,8 @@ func (s *Service) MCPReview(ctx context.Context, c orbs.MCPGateCall) egress.MCPV
 	return egress.MCPVerdict{Run: res.Verdict == GateRun, Text: res.Text, Done: res.Done}
 }
 
-// MCPDeniedTools 实现 orbs.MCPGate：守门人设置里服务器 server 上工具级 deny 的工具名（键 `<服务器名>/<工具名>`）。
-func (s *Service) MCPDeniedTools(ctx context.Context, server string) (map[string]bool, error) {
+// mcpGateDenied 是守门人设置里服务器 server 上工具级 deny 的工具名（键 `<服务器名>/<工具名>`）。
+func (s *Service) mcpGateDenied(ctx context.Context, server string) (map[string]bool, error) {
 	st, err := ReadGateSettings(ctx, s.st.Q)
 	if err != nil {
 		return nil, err

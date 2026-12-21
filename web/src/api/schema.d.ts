@@ -4658,6 +4658,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/mcp-servers/{name}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 全局 `mcp.json` 里的服务器名 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * MCP 服务器的使用范围：给不给普通线程、给哪些 Bot（主人专用）
+         * @description `workers` 来自全局 `mcp.json` 条目的 `botsOnly` 标记；`bots` / `tools` 是按 Bot 的访问规则（省略 `bots` = 所有 Bot，
+         *     工具规则优先于服务器规则）。已归档的 Bot 不列出。找不到 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
+         */
+        get: operations["getMcpServerAccess"];
+        /**
+         * 设置 MCP 服务器的使用范围（整体替换这个服务器的 Bot 规则）
+         * @description `workers` 给出且与现值不同时改写全局 `mcp.json` 里同名条目的 `botsOnly`（只改这些条目，其余字节原样）并与编辑配置文件
+         *     一样热下发；Oryn 托管的服务器（不在配置文件里）改 `workers` → 409 `managed`。`bots` 为 null 或省略 = 所有 Bot；`tools`
+         *     整体替换工具级规则。Bot 不存在或已归档 → 400 `invalid_request`。规则即时生效（出站代理逐个请求现查），受影响 Bot
+         *     正在运行的对话随即重连这个服务器以刷新工具清单。对 Bot 的 `oryn` 工具 deny。
+         */
+        put: operations["putMcpServerAccess"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp/oauth": {
         parameters: {
             query?: never;
@@ -13506,6 +13537,37 @@ export interface components {
             authStatus?: components["schemas"]["McpOAuthStatus"];
             /** @description `auth: oauth` 时的路由键（`listMcpOAuthServers` 的 `key`） */
             oauthKey?: string;
+            /** @description 普通线程（工作 orb、不可信 orb、runner）拿到这个服务器：条目没标 `botsOnly` */
+            workers: boolean;
+            /** @description 为真时 `workers` 不能改（Oryn 托管的服务器，如 Link 钱包，固定只给 Bots） */
+            workersLocked?: boolean;
+            /** @description 服务器级的 Bot 名单（已归档的不列，可为空 = 没有 Bot 能用）；null = 所有 Bot */
+            bots: components["schemas"]["BotId"][] | null;
+            /** @description 单独设了 Bot 名单的工具数 */
+            toolRules?: number;
+        };
+        McpServerAccess: {
+            name: string;
+            /** @description 普通线程拿到这个服务器（条目没标 `botsOnly`） */
+            workers: boolean;
+            /** @description 为真时 `workers` 不能改（Oryn 托管的服务器） */
+            workersLocked?: boolean;
+            /** @description 服务器级的 Bot 名单（可为空 = 没有 Bot 能用）；null = 所有 Bot */
+            bots: components["schemas"]["BotId"][] | null;
+            /** @description 工具级规则（按工具名排序），优先于服务器级 */
+            tools: components["schemas"]["McpToolAccess"][];
+        };
+        McpToolAccess: {
+            tool: string;
+            /** @description 能用这个工具的 Bot（可为空 = 没有 Bot 能用） */
+            bots: components["schemas"]["BotId"][];
+        };
+        McpServerAccessInput: {
+            /** @description 省略 = 不改 */
+            workers?: boolean;
+            /** @description 服务器级的 Bot 名单；null 或省略 = 所有 Bot */
+            bots?: components["schemas"]["BotId"][] | null;
+            tools: components["schemas"]["McpToolAccess"][];
         };
         AssistantMcpServerList: {
             servers: components["schemas"]["AssistantMcpServer"][];
@@ -15438,6 +15500,16 @@ export interface components {
             usable: boolean;
             /** @description 守门人不信任它的工具注解 */
             untrusted: boolean;
+            /**
+             * @description 这个 Bot 能用到的范围：`all` 全部工具；`some` 部分工具（服务器级给了但有工具不给，见 `withoutTools`；或服务器级没给
+             *     但单独给了工具，见 `onlyTools`）；`none` 一个都用不了
+             * @enum {string}
+             */
+            access: "all" | "some" | "none";
+            /** @description 服务器级没给这个 Bot 时单独给它的工具 */
+            onlyTools?: string[];
+            /** @description 服务器级给了这个 Bot、但单独不给它的工具 */
+            withoutTools?: string[];
         };
         BotReachGate: {
             mode: components["schemas"]["AssistantGateMode"];
@@ -28427,6 +28499,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantMcpToolList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMcpServerAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 全局 `mcp.json` 里的服务器名 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 使用范围 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerAccess"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMcpServerAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 全局 `mcp.json` 里的服务器名 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerAccessInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的使用范围 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerAccess"];
                 };
             };
             default: components["responses"]["Error"];

@@ -730,7 +730,7 @@ func (s *Server) init(ctx context.Context) error {
 			return gate.ResolveModels(b, "default")
 		},
 	}))
-	// M42 S4：MCP 面的守门人：出站代理的 tools/call 经 coord 审查，tools/list 剔除工具级 deny 的工具；批准后由 orynd 重放；
+	// M42 S4：MCP 面的守门人：出站代理的 tools/call 经 coord 审查，tools/list 按工具级 deny 与按 Bot 的访问规则剔除工具；批准后由 orynd 重放；
 	// 设置页的工具列表与出站代理共用同一份注解缓存
 	s.Orbs.SetMCPGate(s.Coord)
 	s.Coord.SetMCPTools(s.Orbs.MCPTools())

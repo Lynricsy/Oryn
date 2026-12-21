@@ -5569,6 +5569,52 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantMcpToolList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/mcp-servers/{name}/access:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: 全局 `mcp.json` 里的服务器名
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    get:
+      tags: [spaces]
+      operationId: getMcpServerAccess
+      summary: MCP 服务器的使用范围：给不给普通线程、给哪些 Bot（主人专用）
+      description: |
+        `workers` 来自全局 `mcp.json` 条目的 `botsOnly` 标记；`bots` / `tools` 是按 Bot 的访问规则（省略 `bots` = 所有 Bot，
+        工具规则优先于服务器规则）。已归档的 Bot 不列出。找不到 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
+      responses:
+        '200':
+          description: 使用范围
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServerAccess' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [spaces]
+      operationId: putMcpServerAccess
+      summary: 设置 MCP 服务器的使用范围（整体替换这个服务器的 Bot 规则）
+      description: |
+        `workers` 给出且与现值不同时改写全局 `mcp.json` 里同名条目的 `botsOnly`（只改这些条目，其余字节原样）并与编辑配置文件
+        一样热下发；Oryn 托管的服务器（不在配置文件里）改 `workers` → 409 `managed`。`bots` 为 null 或省略 = 所有 Bot；`tools`
+        整体替换工具级规则。Bot 不存在或已归档 → 400 `invalid_request`。规则即时生效（出站代理逐个请求现查），受影响 Bot
+        正在运行的对话随即重连这个服务器以刷新工具清单。对 Bot 的 `oryn` 工具 deny。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/McpServerAccessInput' }
+      responses:
+        '200':
+          description: 写入后的使用范围
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServerAccess' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/mcp/oauth:
     get:
       tags: [settings]
@@ -17030,7 +17076,7 @@ components:
       x-enum-varnames: [McpReasonStdio, McpReasonCommandHeader, McpReasonUnresolvedEnv, McpReasonInvalidUrl]
     AssistantMcpServer:
       type: object
-      required: [name, transport, usable, enabled]
+      required: [name, transport, usable, enabled, workers, bots]
       properties:
         name: { type: string }
         transport:
@@ -17057,6 +17103,61 @@ components:
         oauthKey:
           type: string
           description: '`auth: oauth` 时的路由键（`listMcpOAuthServers` 的 `key`）'
+        workers:
+          type: boolean
+          description: 普通线程（工作 orb、不可信 orb、runner）拿到这个服务器：条目没标 `botsOnly`
+        workersLocked:
+          type: boolean
+          description: 为真时 `workers` 不能改（Oryn 托管的服务器，如 Link 钱包，固定只给 Bots）
+        bots:
+          type: array
+          nullable: true
+          description: 服务器级的 Bot 名单（已归档的不列，可为空 = 没有 Bot 能用）；null = 所有 Bot
+          items: { $ref: '#/components/schemas/BotId' }
+        toolRules:
+          type: integer
+          description: 单独设了 Bot 名单的工具数
+    McpServerAccess:
+      type: object
+      required: [name, workers, bots, tools]
+      properties:
+        name: { type: string }
+        workers: { type: boolean, description: 普通线程拿到这个服务器（条目没标 `botsOnly`） }
+        workersLocked: { type: boolean, description: 为真时 `workers` 不能改（Oryn 托管的服务器） }
+        bots:
+          type: array
+          nullable: true
+          description: 服务器级的 Bot 名单（可为空 = 没有 Bot 能用）；null = 所有 Bot
+          items: { $ref: '#/components/schemas/BotId' }
+        tools:
+          type: array
+          description: 工具级规则（按工具名排序），优先于服务器级
+          items: { $ref: '#/components/schemas/McpToolAccess' }
+    McpToolAccess:
+      type: object
+      required: [tool, bots]
+      properties:
+        tool: { type: string, minLength: 1, maxLength: 128 }
+        bots:
+          type: array
+          description: 能用这个工具的 Bot（可为空 = 没有 Bot 能用）
+          maxItems: 100
+          items: { $ref: '#/components/schemas/BotId' }
+    McpServerAccessInput:
+      type: object
+      required: [tools]
+      properties:
+        workers: { type: boolean, description: 省略 = 不改 }
+        bots:
+          type: array
+          nullable: true
+          description: 服务器级的 Bot 名单；null 或省略 = 所有 Bot
+          maxItems: 100
+          items: { $ref: '#/components/schemas/BotId' }
+        tools:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/McpToolAccess' }
     AssistantMcpServerList:
       type: object
       required: [servers]
@@ -19564,12 +19665,27 @@ components:
         access: { type: boolean, description: 联网总开关（所有 Bot 共用） }
     BotReachMcpServer:
       type: object
-      required: [name, enabled, usable, untrusted]
+      required: [name, enabled, usable, untrusted, access]
       properties:
         name: { type: string }
         enabled: { type: boolean, description: 不在助手设置的禁用表里 }
         usable: { type: boolean, description: 传输与鉴权方式受支持 }
         untrusted: { type: boolean, description: 守门人不信任它的工具注解 }
+        access:
+          type: string
+          description: |
+            这个 Bot 能用到的范围：`all` 全部工具；`some` 部分工具（服务器级给了但有工具不给，见 `withoutTools`；或服务器级没给
+            但单独给了工具，见 `onlyTools`）；`none` 一个都用不了
+          enum: [all, some, none]
+          x-enum-varnames: [BotReachMcpAccessAll, BotReachMcpAccessSome, BotReachMcpAccessNone]
+        onlyTools:
+          type: array
+          description: 服务器级没给这个 Bot 时单独给它的工具
+          items: { type: string }
+        withoutTools:
+          type: array
+          description: 服务器级给了这个 Bot、但单独不给它的工具
+          items: { type: string }
     BotReachGate:
       type: object
       required: [mode, quotaHourly, totalQuotaHourly, ruleCounts]

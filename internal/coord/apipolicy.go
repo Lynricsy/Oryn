@@ -207,6 +207,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative("share_file")), "patchAssistantFile")
 	set("assistant", opDeny, deny(denyBinary("read the file at its ~/library path (list_files shows it)")), "getAssistantFileContent")
 	set("assistant", opDeny, deny("only the owner inspects MCP servers"), "listAssistantMcpServerTools")
+	// 按 Bot 的 MCP 访问：哪些 Bot 能用哪个服务器或工具由主人定，Bot 改了就能给自己放行
+	set("assistant", opDeny, deny("only the owner decides which Bots may use an MCP server, in Settings → Global assistant → MCP"),
+		"getMcpServerAccess", "putMcpServerAccess")
 	// M42：守门人的设置与审查记录只有主人能看、能改（Bot 改了就能给自己放行）
 	set("assistant", opDeny, deny("only the owner reads the action gate settings"), "getAssistantGate")
 	set("assistant", opDeny, deny("only the owner changes the action gate settings"), "putAssistantGate")

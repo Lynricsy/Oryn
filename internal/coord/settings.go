@@ -384,33 +384,52 @@ var errMCPUnparsable = errors.New("global mcp.json cannot be parsed")
 // globalMCP 读取并解析全局 mcp.json（头里的变量已用 env 密钥展开）。没有配置时返回空表；解析失败返回包了
 // errMCPUnparsable 的错误。
 func (s *Service) globalMCP() ([]agentcfg.MCPServer, error) {
+	servers, _, err := s.globalMCPFile()
+	return servers, err
+}
+
+// globalMCPFile 同 globalMCP，另返回 mcp.json 原文（协调服务读的是补进托管服务器的视图）。
+func (s *Service) globalMCPFile() ([]agentcfg.MCPServer, []byte, error) {
 	if s.home == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	content, _, err := s.home.Get(agentcfg.MCPFile)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var env map[string]string
 	if s.envSecrets != nil {
 		if env, err = s.envSecrets.EnvSecrets(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	servers, err := agentcfg.ParseMCP(content, env)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errMCPUnparsable, err)
+		return nil, nil, fmt.Errorf("%w: %w", errMCPUnparsable, err)
 	}
-	return servers, nil
+	return servers, content, nil
+}
+
+// mcpBotsOnlyNames 返回 mcp.json 原文里标了 botsOnly 的服务器名（与下发给普通线程时剔除的同一判定）。
+func mcpBotsOnlyNames(content []byte) (map[string]bool, error) {
+	_, removed, err := agentcfg.StripBotsOnlyMCP(content)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(removed))
+	for _, n := range removed {
+		out[n] = true
+	}
+	return out, nil
 }
 
 // MCPServers 列出全局 mcp.json 里的服务器及其对助手是否可用、是否开启。解析失败返回空表。
 func (s *Service) MCPServers(ctx context.Context) ([]apigen.AssistantMcpServer, error) {
 	out := []apigen.AssistantMcpServer{}
-	servers, err := s.globalMCP()
+	servers, content, err := s.globalMCPFile()
 	if errors.Is(err, errMCPUnparsable) {
 		slog.Warn("coord: 全局 mcp.json 无法解析", "err", err)
 		return out, nil
@@ -419,6 +438,14 @@ func (s *Service) MCPServers(ctx context.Context) ([]apigen.AssistantMcpServer, 
 		return nil, err
 	}
 	settings, err := s.loadSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	botsOnly, err := mcpBotsOnlyNames(content)
+	if err != nil {
+		return nil, err
+	}
+	rules, active, err := s.mcpAllRules(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -446,6 +473,12 @@ func (s *Service) MCPServers(ctx context.Context) ([]apigen.AssistantMcpServer, 
 			item.AuthStatus, item.OauthKey = &st, &key
 		}
 		item.Auth = &auth
+		item.Workers = !botsOnly[srv.Name]
+		r := rules[srv.Name]
+		item.Bots = r.serverList(active)
+		if n := len(r.tools); n > 0 {
+			item.ToolRules = &n
+		}
 		out = append(out, item)
 	}
 	return out, nil

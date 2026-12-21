@@ -16,13 +16,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeMCPGate 是测试用的守门人：记下收到的调用，按 verdict 回结论；Done 被调时计数。
+// fakeMCPGate 是测试用的守门人：记下收到的调用，按 verdict 回结论；Done 被调时计数。可见范围：hidden 里的工具不给，
+// noServer 里的服务器服务器级不给，accessErr 非 nil 时读不到。
 type fakeMCPGate struct {
-	mu      sync.Mutex
-	calls   []MCPToolCall
-	hidden  map[string]map[string]bool // 服务器名 → 要剔除的工具
-	verdict MCPVerdict
-	done    int
+	mu        sync.Mutex
+	calls     []MCPToolCall
+	hidden    map[string]map[string]bool // 服务器名 → 要剔除的工具
+	noServer  map[string]bool
+	accessErr error
+	verdict   MCPVerdict
+	done      int
 }
 
 func (g *fakeMCPGate) MCPToolCall(_ context.Context, c MCPToolCall) MCPVerdict {
@@ -40,8 +43,17 @@ func (g *fakeMCPGate) MCPToolCall(_ context.Context, c MCPToolCall) MCPVerdict {
 	return v
 }
 
-func (g *fakeMCPGate) MCPHiddenTools(_ context.Context, server string) map[string]bool {
-	return g.hidden[server]
+func (g *fakeMCPGate) MCPAccess(_ context.Context, _ MCPCaller, server string) (MCPFilter, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.accessErr != nil {
+		return MCPFilter{}, g.accessErr
+	}
+	hidden, noServer := g.hidden[server], g.noServer[server]
+	if len(hidden) == 0 && !noServer {
+		return MCPFilter{}, nil
+	}
+	return MCPFilter{Keep: func(tool string) bool { return !hidden[tool] }, NoServer: noServer}, nil
 }
 
 func (g *fakeMCPGate) state() (calls []MCPToolCall, done int) {
@@ -394,11 +406,11 @@ func TestMCPGateOAuthAliases(t *testing.T) {
 func TestSSEEventsPassThrough(t *testing.T) {
 	long := strings.Repeat("x", 100<<10)
 	in := "data: a\n\n: comment\ndata: " + long + "\n\ndata: b\r\n\r\n"
-	s := newSSEEvents(io.NopCloser(strings.NewReader(in)), func(d []byte) []byte {
+	s := newSSEEvents(io.NopCloser(strings.NewReader(in)), false, func(_ string, d []byte) ([]byte, error) {
 		if string(d) == "a" {
-			return []byte("A")
+			return []byte("A"), nil
 		}
-		return nil
+		return nil, nil
 	})
 	out, err := io.ReadAll(s)
 	require.NoError(t, err)

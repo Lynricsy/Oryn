@@ -22,7 +22,8 @@
 //     凭据类请求头的值从响应里抹掉；持后台研究凭据（M26）的请求只能到达开放给研究的路由，且 JSON-RPC 请求逐个
 //     经工具白名单过滤（web.go 的 mcpResearchFilter）；OAuth 路由（M43）的访问令牌每次现取后以 Bearer 注入并从响应里
 //     抹掉，上游回 401 时刷新重放一次，仍失败回不带 WWW-Authenticate 的 401（web.go 的 mcpOAuthRetry）；助手凭据的请求在
-//     Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：tools/call 先审后转发，tools/list 的应答剔除主人禁用的工具；
+//     Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：tools/call 先审后转发，tools/list 的应答按调用方的可见范围
+//     （工具级 deny 与按 Bot 的访问规则）剔除工具，受限时过滤不了的应答不转交；
 //   - AI 数据同意（App Store 5.1.2(i)，internal/aiconsent）：模型路由的上游与正向代理的公网目标是第三方 AI 接收方，
 //     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，一个字节也不发往上游；
 //     上游在本机或内网（aiconsent.IsLocalHost）的不需要同意。
