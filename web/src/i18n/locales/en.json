@@ -10997,6 +10997,7 @@
 	},
 	"review": {
 		"repoMain": "main repo",
+		"repoDir": "directory {{root}}",
 		"explainHere": "Explain this",
 		"changeHere": "Change this",
 		"addComment": "Comment on this line",
@@ -11016,6 +11017,8 @@
 		"progress": "Reviewed {{seen}}/{{total}}",
 		"next": "Next unreviewed",
 		"seenFile": "Viewed: {{path}}",
+		"seenTemp": "This file has no content version, so “Viewed” only lasts for this session and may be cleared on refresh",
+		"seenTempHint": "Viewed for this session only (no content version): {{path}}",
 		"comments": "Comments ({{n}})",
 		"commentCount": "{{n}} open comments",
 		"status": {

@@ -610,6 +610,29 @@ async function handleFs(
 	return fail(404, "not_found", `mock: ${m} fs/${op}`);
 }
 
+/**
+ * 与 orbd 一致：重命名的文件只给新路径（不带 `oldPath`）时做不了重命名检测，diff 是新路径的纯新增
+ * （原 patch 里的新增行与上下文行），旧侧没有任何行。
+ */
+function addedOnly(path: string, patch: string): string {
+	const lines = patch
+		.split("\n")
+		.filter(
+			(l) => (l.startsWith("+") && !l.startsWith("+++")) || l.startsWith(" "),
+		)
+		.map((l) => `+${l.slice(1)}`);
+	return [
+		`diff --git a/${path} b/${path}`,
+		"new file mode 100644",
+		"index 0000000..a1c2d3e",
+		"--- /dev/null",
+		`+++ b/${path}`,
+		`@@ -0,0 +1,${lines.length} @@`,
+		...lines,
+		"",
+	].join("\n");
+}
+
 /** 模拟内容版本：工作区随 fs/file 的写入变化，提交及仅存在于 Git 夹具的文件使用固定内容。 */
 function contentVersion(
 	fs: OrbFs,
@@ -736,12 +759,17 @@ async function handleGit(
 				patch: "",
 				truncated: false,
 			} satisfies S["GitFileDiff"]);
+		const renamed =
+			f.oldPath !== undefined && url.searchParams.get("oldPath") === f.oldPath;
 		return json({
 			path: f.path,
-			oldPath: f.oldPath,
+			oldPath: renamed ? f.oldPath : undefined,
 			contentVersion: contentVersion(fs, repoDir, f, scope === "commit"),
 			kind: f.binary ? "binary" : "text",
-			patch: f.patch,
+			patch:
+				f.oldPath !== undefined && !renamed
+					? addedOnly(f.path, f.patch)
+					: f.patch,
 			truncated: false,
 		} satisfies S["GitFileDiff"]);
 	}

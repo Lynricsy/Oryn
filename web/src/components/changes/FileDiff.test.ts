@@ -1,11 +1,20 @@
 /** 行下标 → 新旧行号的映射与精确引用的格式（T03；U4 / U14 复用这些导出）。 */
 import { describe, expect, it } from "vitest";
 import {
+	getReviewDraft,
+	resetReviewDrafts,
+	reviewKey,
+	seenMarkOf,
+	setFileSeen,
+} from "../../state/review-drafts";
+import {
+	fileFingerprint,
 	formatPatchQuote,
 	patchLines,
 	patchRawLines,
 	patchSelection,
 	patchSideLines,
+	syncReviewDiff,
 } from "./FileDiff";
 
 const PATCH = [
@@ -103,5 +112,39 @@ describe("patchSelection / formatPatchQuote", () => {
 
 	it("只选了文件头或 hunk 头：没有可引用的内容", () => {
 		expect(patchSelection(raw, lines, 0, 4)).toBeNull();
+	});
+});
+
+describe("已看的内容标识", () => {
+	it.each(["binary", "large"] as const)(
+		"%s：同路径同大小换了内容（diff 不变、版本变了）即取消已看；版本不变保留",
+		(kind) => {
+			localStorage.clear();
+			resetReviewDrafts();
+			const key = reviewKey({ threadId: "T-fp", scope: { scope: "all" } });
+			const diff = (v: string) => ({
+				path: "blob",
+				kind,
+				patch: "",
+				truncated: false,
+				contentVersion: v,
+			});
+			setFileSeen(key, "blob", seenMarkOf(fileFingerprint(diff("v1"))));
+			syncReviewDiff(key, "blob", diff("v1"));
+			expect(getReviewDraft(key).fileSeen.blob).toEqual({ v: "v1" });
+			syncReviewDiff(key, "blob", diff("v2"));
+			expect(getReviewDraft(key).fileSeen.blob).toBeUndefined();
+		},
+	);
+
+	it("截断的 patch 不算完整哈希：没有版本时无法确认未变", () => {
+		expect(
+			fileFingerprint({
+				path: "a",
+				kind: "text",
+				patch: "@@ -1 +1 @@\n-a\n+b\n",
+				truncated: true,
+			}),
+		).toEqual({ v: undefined, h: undefined });
 	});
 });

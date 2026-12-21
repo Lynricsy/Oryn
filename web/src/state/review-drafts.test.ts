@@ -4,6 +4,7 @@ import i18n from "../i18n";
 import { getComposerDraft, resetComposerDrafts } from "./composer-drafts";
 import {
 	addReviewComment,
+	diffHash,
 	formatHandoff,
 	getReviewDraft,
 	handOffReview,
@@ -15,8 +16,10 @@ import {
 	resetReviewDrafts,
 	reviewKey,
 	type SideLine,
+	seenMarkOf,
 	setFileSeen,
 	syncReviewFile,
+	syncSeenVersions,
 } from "./review-drafts";
 
 const T = "T-review";
@@ -188,15 +191,87 @@ describe("重新定位", () => {
 });
 
 describe("已看", () => {
-	it("diff 哈希不变时保留已看，变了才取消", () => {
-		const key = reviewKey({ threadId: T, scope: { scope: "all" } });
-		setFileSeen(key, "a.ts", "h1");
-		syncReviewFile(key, "a.ts", "h1", NO_SIDE);
-		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": "h1" });
-		syncReviewFile(key, "b.ts", "h9", NO_SIDE);
-		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": "h1" });
-		syncReviewFile(key, "a.ts", "h2", NO_SIDE);
+	const key = reviewKey({ threadId: T, scope: { scope: "all" } });
+	const stored = () =>
+		JSON.parse(localStorage.getItem(key) ?? "{}").fileSeen as
+			| Record<string, unknown>
+			| undefined;
+
+	it("有版本时只按版本判断：相同保留；不同或当前缺失版本即取消（patch 哈希相同也不算未变）", () => {
+		setFileSeen(key, "a.ts", seenMarkOf({ v: "v1", h: "h1" }));
+		syncReviewFile(key, "a.ts", { v: "v1", h: "other" }, NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": { v: "v1" } });
+		syncReviewFile(key, "b.ts", { v: "v9" }, NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": { v: "v1" } });
+		syncReviewFile(key, "a.ts", { h: "h1" }, NO_SIDE);
 		expect(getReviewDraft(key).fileSeen).toEqual({});
+		setFileSeen(key, "a.ts", seenMarkOf({ v: "v1" }));
+		syncReviewFile(key, "a.ts", { v: "v2", h: "h1" }, NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({});
+	});
+
+	it("按 status 的版本校验：版本变了或缺失即取消，不在列表里的不动；前台刷新作废没有任何标识的会话内记录", () => {
+		setFileSeen(key, "same.bin", { v: "a" });
+		setFileSeen(key, "swapped.bin", { v: "a" });
+		setFileSeen(key, "huge.bin", { v: "a" });
+		setFileSeen(key, "gone.ts", { v: "a" });
+		setFileSeen(key, "deleted.bin", seenMarkOf({}));
+		setFileSeen(key, "deleted.ts", seenMarkOf({ h: "h" }));
+		const files = [
+			{ path: "same.bin", contentVersion: "a" },
+			{ path: "swapped.bin", contentVersion: "b" },
+			{ path: "huge.bin" },
+			{ path: "deleted.bin" },
+			{ path: "deleted.ts" },
+		];
+		syncSeenVersions(key, files);
+		expect(Object.keys(getReviewDraft(key).fileSeen).sort()).toEqual([
+			"deleted.bin",
+			"deleted.ts",
+			"gone.ts",
+			"same.bin",
+		]);
+		syncSeenVersions(key, files, true);
+		expect(Object.keys(getReviewDraft(key).fileSeen).sort()).toEqual([
+			"deleted.ts",
+			"gone.ts",
+			"same.bin",
+		]);
+	});
+
+	it("拿不到版本的已看只在本次会话有效：不写 localStorage，重新读取后消失", () => {
+		setFileSeen(key, "v.ts", seenMarkOf({ v: "v1", h: "h1" }));
+		setFileSeen(key, "legacy.txt", seenMarkOf({ h: "h2" }));
+		expect(getReviewDraft(key).fileSeen["legacy.txt"]).toEqual({
+			h: "h2",
+			temp: true,
+		});
+		expect(stored()).toEqual({ "v.ts": { v: "v1" } });
+		resetReviewDrafts();
+		expect(getReviewDraft(key).fileSeen).toEqual({ "v.ts": { v: "v1" } });
+	});
+
+	it("旧数据：文本的 diff 哈希继续按哈希校验，确认未变且有了版本后升级；按种类记的二进制 / 过大作废", () => {
+		localStorage.setItem(
+			key,
+			JSON.stringify({
+				fileSeen: {
+					"a.ts": "h1",
+					"b.ts": "h2",
+					"data.bin": diffHash("\0binary"),
+					"huge.log": diffHash("\0large"),
+				},
+				comments: [],
+			}),
+		);
+		expect(getReviewDraft(key).fileSeen).toEqual({
+			"a.ts": { h: "h1" },
+			"b.ts": { h: "h2" },
+		});
+		syncReviewFile(key, "a.ts", { v: "v1", h: "h1" }, NO_SIDE);
+		syncReviewFile(key, "b.ts", { v: "v2", h: "changed" }, NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": { v: "v1" } });
+		expect(stored()).toEqual({ "a.ts": { v: "v1" } });
 	});
 });
 
@@ -251,6 +326,38 @@ describe("交给 agent", () => {
 		expect(text).not.toContain("无关");
 		expect(getReviewDraft(linked).comments[0]?.sentAt).toBe(1000);
 		expect(handOffReview(T, 2000)).toBe(0);
+	});
+
+	it("不同目录下的同名文件分在两组，标题写出目录", () => {
+		const comment = {
+			id: "c",
+			path: "src/index.ts",
+			side: "new" as const,
+			line: 1,
+			quote: "x",
+			status: "open" as const,
+			createdAt: 0,
+		};
+		const text =
+			formatHandoff([
+				{
+					view: { threadId: T, scope: { scope: "all" } },
+					comments: [{ ...comment, body: "默认目录" }],
+				},
+				{
+					view: { threadId: T, root: "/srv/b", scope: { scope: "all" } },
+					comments: [{ ...comment, body: "另一个目录" }],
+				},
+			]) ?? "";
+		const headers = text
+			.split("\n")
+			.filter((l) => l.startsWith(i18n.t("review.handoff.repo", { repo: "" })));
+		expect(headers).toEqual([
+			i18n.t("review.handoff.repo", { repo: i18n.t("review.repoMain") }),
+			i18n.t("review.handoff.repo", {
+				repo: i18n.t("review.repoDir", { root: "/srv/b" }),
+			}),
+		]);
 	});
 
 	it("没有评论时不生成消息", () => {

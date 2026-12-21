@@ -13,7 +13,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../../api/client";
+import type { Orb, Thread } from "../../api/client";
 import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
@@ -23,11 +23,12 @@ import {
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
-import { resetReviewDrafts } from "../../state/review-drafts";
-import { indexStore } from "../../state/stores";
+import { resetReviewDrafts, reviewKey } from "../../state/review-drafts";
+import { getThreadStore, indexStore } from "../../state/stores";
 import { pickOption } from "../../test/select";
 import { ContextMenuHost } from "../ui/ContextMenu";
-import ChangesPanel from "./ChangesPanel";
+import ChangesPanel, { POLL_MS } from "./ChangesPanel";
+import { changesRootKey } from "./git";
 
 vi.mock("../../state/terminals", () => ({
 	terminalHub: { onExit: vi.fn(() => () => {}) },
@@ -164,6 +165,24 @@ function selectAndOpenMenu(row: HTMLElement) {
 }
 
 const commentList = () => screen.queryByRole("list", { name: /^评论（\d+）$/ });
+const progress = () => screen.getByTestId("review-progress");
+const seenButton = (path: string) =>
+	screen.getByRole("button", { name: t("review.seenFile", { path }) });
+/** 线程主仓库「全部改动」视图落盘的已看记录。 */
+const storedSeen = (threadId: string): Record<string, unknown> =>
+	JSON.parse(
+		localStorage.getItem(reviewKey({ threadId, scope: { scope: "all" } })) ??
+			"{}",
+	).fileSeen ?? {};
+const repoFileUrl = (path: string) =>
+	`${location.origin}/api/v1/orbs/${ORB}/fs/file?path=~/workspace/repo/${path}`;
+/** 模拟 agent 改写仓库里的文件（mock 的 contentVersion 随之变化，夹具 patch 不变）。 */
+async function writeRepoFile(path: string, body: BodyInit) {
+	const res = await handleOrbFetch(
+		new Request(repoFileUrl(path), { method: "PUT", body }),
+	);
+	expect(res?.ok).toBe(true);
+}
 const progressText = (seen: number) =>
 	t("review.progress", {
 		seen,
@@ -281,48 +300,192 @@ describe("改动面板的审阅", () => {
 		await waitFor(() => expect(badge()).not.toBeNull());
 	});
 
-	it("已看：记下 diff 哈希；刷新后 diff 不变保留，变了取消；下一个未审跳到未看的文件", async () => {
-		render(<ChangesPanel threadId="T-rev-seen" orbId={ORB} />);
+	it("已看：记下内容版本；手动刷新时内容不变保留，同行数换内容即取消；下一个未审跳到未看的文件", async () => {
+		const T = "T-rev-seen";
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
 		await filesList();
-		const progress = () => screen.getByTestId("review-progress");
 		expect(progress()).toHaveTextContent(progressText(0));
-		fireEvent.click(
-			screen.getByRole("button", {
-				name: t("review.seenFile", { path: "src/util.ts" }),
-			}),
-		);
+		fireEvent.click(seenButton("src/util.ts"));
 		await waitFor(() => expect(progress()).toHaveTextContent(progressText(1)));
+		expect(seenButton("src/util.ts")).toHaveAttribute("data-seen", "");
+		expect(storedSeen(T)["src/util.ts"]).toEqual({
+			v: expect.any(String),
+		});
 
-		// 前台刷新：diff 没变，仍然已看
+		// 前台刷新：内容没变，仍然已看
 		const refresh = screen.getByRole("button", { name: t("changes.refresh") });
-		const diffs = () =>
-			urls.filter(
-				(u) =>
-					u.pathname.endsWith("/git/diff") &&
-					u.searchParams.get("path") === "src/util.ts",
-			).length;
-		const before = diffs();
+		const statuses = () =>
+			urls.filter((u) => u.pathname.endsWith("/git/status")).length;
+		let before = statuses();
 		fireEvent.click(refresh);
-		await waitFor(() => expect(diffs()).toBe(before + 1));
+		await waitFor(() => expect(statuses()).toBe(before + 1));
 		expect(progress()).toHaveTextContent(progressText(1));
 
-		// agent 又改了这个文件（增删行数不变）：校验时取消已看
-		override = (url) =>
-			url.pathname.endsWith("/git/diff") &&
-			url.searchParams.get("path") === "src/util.ts"
-				? Response.json({
-						path: "src/util.ts",
-						kind: "text",
-						patch: "@@ -0,0 +1,3 @@\n+a\n+b\n+c\n",
-						truncated: false,
-					})
-				: null;
+		// agent 又改了这个文件（行数不变，diff 的增删行数与夹具 patch 都没变）：版本变了即取消已看
+		await writeRepoFile(
+			"src/util.ts",
+			'export function greet(name: string): string {\n\treturn "hi, " + name;\n}\n',
+		);
+		before = statuses();
 		fireEvent.click(refresh);
+		await waitFor(() => expect(statuses()).toBe(before + 1));
 		await waitFor(() => expect(progress()).toHaveTextContent(progressText(0)));
 
 		// 下一个未审：从头选中第一个未看的文件
 		fireEvent.click(screen.getByRole("button", { name: t("review.next") }));
 		const first = document.querySelector("li[data-change-path]");
 		expect(first?.querySelector("button[aria-current='true']")).not.toBeNull();
+	});
+
+	it("二进制同路径同大小换内容：手动刷新即取消已看", async () => {
+		render(<ChangesPanel threadId="T-rev-bin" orbId={ORB} />);
+		await filesList();
+		fireEvent.click(seenButton("data.bin"));
+		await waitFor(() =>
+			expect(seenButton("data.bin")).toHaveAttribute("data-seen", ""),
+		);
+		const res = await handleOrbFetch(new Request(repoFileUrl("data.bin")));
+		const data = new Uint8Array(await (res as Response).arrayBuffer());
+		// 同大小：只翻转一个字节
+		data[1] = (data[1] ?? 0) ^ 1;
+		await writeRepoFile("data.bin", data);
+		fireEvent.click(screen.getByRole("button", { name: t("changes.refresh") }));
+		await waitFor(() =>
+			expect(seenButton("data.bin")).not.toHaveAttribute("data-seen"),
+		);
+	});
+
+	it("后台轮询：未打开的文本文件同行数换内容即取消已看（不用拉 diff），内容不变保留", async () => {
+		const T = "T-rev-poll";
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await filesList();
+		fireEvent.click(seenButton("src/util.ts"));
+		await waitFor(() => expect(progress()).toHaveTextContent(progressText(1)));
+		vi.useFakeTimers();
+		try {
+			act(() => {
+				getThreadStore(T)
+					.getState()
+					.patchLocal({ orb: { id: ORB, state: "ready" } as Orb });
+			});
+			const poll = async () => {
+				const n = urls.length;
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(POLL_MS);
+				});
+				const fresh = urls.slice(n);
+				expect(
+					fresh.some(
+						(u) =>
+							u.pathname.endsWith("/git/status") &&
+							u.searchParams.get("bg") === "true",
+					),
+				).toBe(true);
+				return fresh;
+			};
+			await poll();
+			expect(progress()).toHaveTextContent(progressText(1));
+
+			await writeRepoFile(
+				"src/util.ts",
+				'export function greet(name: string): string {\n\treturn "yo, " + name;\n}\n',
+			);
+			const fresh = await poll();
+			expect(progress()).toHaveTextContent(progressText(0));
+			expect(fresh.some((u) => u.pathname.endsWith("/git/diff"))).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("拿不到内容版本的文件：已看只在本次会话有效、按钮注明，不写 localStorage，重新加载后消失", async () => {
+		const T = "T-rev-temp";
+		const view = render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await filesList();
+		// 删除的文件没有 contentVersion
+		fireEvent.click(seenButton("legacy.txt"));
+		await waitFor(() =>
+			expect(seenButton("legacy.txt")).toHaveAttribute("data-seen", "temp"),
+		);
+		expect(seenButton("legacy.txt")).toHaveAttribute(
+			"title",
+			t("review.seenTempHint", { path: "legacy.txt" }),
+		);
+		expect(progress()).toHaveTextContent(progressText(1));
+		expect(storedSeen(T)).toEqual({});
+
+		view.unmount();
+		resetReviewDrafts();
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await filesList();
+		expect(seenButton("legacy.txt")).not.toHaveAttribute("data-seen");
+	});
+
+	it("重命名文件：在删除行写的评论交给 agent 时按重命名前路径重拉 diff，不会过期", async () => {
+		const T = "T-rev-rename";
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		commentOn(await openRow("docs/guide.md", 5), "标题别改");
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: t("review.handoff.button", { n: 1 }),
+			}),
+		);
+		await waitFor(() =>
+			expect(getComposerDraft(T).insert?.text).toContain(
+				t("review.handoff.title", { n: 1 }),
+			),
+		);
+		const handoff = getComposerDraft(T).insert?.text ?? "";
+		expect(handoff).toContain("### `docs/guide.md`");
+		expect(handoff).toContain(
+			`- @@ -1 @@ ${t("review.side.oldLine", { line: 1 })}`,
+		);
+		expect(handoff).toContain("标题别改");
+		const last = urls.findLast(
+			(u) =>
+				u.pathname.endsWith("/git/diff") &&
+				u.searchParams.get("path") === "docs/guide.md",
+		);
+		expect(last?.searchParams.get("oldPath")).toBe("docs/old-guide.md");
+	});
+
+	it("两个目录下的同名文件：精确引用与交给 agent 的分组都写出目录", async () => {
+		const T = "T-rev-roots";
+		const ROOT = "/home/user/workspace/repo";
+		const dirLabel = t("review.repoDir", { root: ROOT });
+		localStorage.setItem(changesRootKey(T), ROOT);
+		const first = render(<ChangesPanel threadId={T} orbId={ORB} />);
+		const row = await openRow("src/main.ts", 6);
+		commentOn(row, "选定目录里的评论");
+		selectAndOpenMenu(row);
+		fireEvent.click(menuItem(t("review.changeHere")));
+		expect(getComposerDraft(T).insert?.text.split("\n")[0]).toContain(
+			t("review.quote.repo", { repo: dirLabel }),
+		);
+		first.unmount();
+
+		localStorage.removeItem(changesRootKey(T));
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		commentOn(await openRow("src/main.ts", 6), "工作目录里的评论");
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: t("review.handoff.button", { n: 2 }),
+			}),
+		);
+		await waitFor(() =>
+			expect(getComposerDraft(T).insert?.text).toContain(
+				t("review.handoff.title", { n: 2 }),
+			),
+		);
+		const handoff = getComposerDraft(T).insert?.text ?? "";
+		const headers = handoff
+			.split("\n")
+			.filter((l) => l.startsWith(t("review.handoff.repo", { repo: "" })));
+		expect(headers.sort()).toEqual(
+			[
+				t("review.handoff.repo", { repo: t("review.repoMain") }),
+				t("review.handoff.repo", { repo: dirLabel }),
+			].sort(),
+		);
 	});
 });
