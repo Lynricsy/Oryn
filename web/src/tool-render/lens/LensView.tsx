@@ -187,15 +187,17 @@ function SnippetItem({
 function TestsView({
 	lens,
 	truncated,
+	succeeded,
 	actions,
 }: {
 	lens: TestsLens;
+	succeeded: boolean;
 	truncated: LensTruncation | null;
 	actions: LensActions | null;
 }): ReactNode {
 	const { t } = useTranslation();
 	const counts = testReadout(lens, truncated);
-	const verdict = testVerdict(lens, truncated);
+	const verdict = testVerdict(lens, truncated, succeeded);
 	return (
 		<>
 			<div className="tv-lens-head">
@@ -207,11 +209,11 @@ function TestsView({
 				)}
 				{counts ? (
 					<CountChips counts={counts} partial={lens.summary === null} />
-				) : (
+				) : verdict !== "passed" ? (
 					<span className="tv-lens-faint">
 						{t("toolRender.lens.noSummary")}
 					</span>
-				)}
+				) : null}
 			</div>
 			{lens.packages && lens.packages.length > 0 && (
 				<ul className="tv-lens-list tv-lens-list--dense">
@@ -302,11 +304,11 @@ const AREAS: readonly GitArea[] = [
 
 function GitStatusView({
 	lens,
-	truncated,
+	complete,
 	actions,
 }: {
 	lens: GitStatusLens;
-	truncated: LensTruncation | null;
+	complete: boolean;
 	actions: LensActions | null;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -325,7 +327,7 @@ function GitStatusView({
 						{t("toolRender.lens.git.behind", { count: lens.behind })}
 					</span>
 				)}
-				{lens.entries.length === 0 && !truncated && (
+				{lens.entries.length === 0 && complete && (
 					<Badge tone="ok">{t("toolRender.lens.git.clean")}</Badge>
 				)}
 			</div>
@@ -401,9 +403,11 @@ function truncationText(t: TFunction, tr: LensTruncation): string {
 export function LensOutput({
 	lensed,
 	result,
+	succeeded,
 	cwd,
 }: {
 	lensed: BashLens;
+	succeeded: boolean;
 	result: ToolResultLike | undefined;
 	cwd: string | null;
 }): ReactNode {
@@ -448,11 +452,20 @@ export function LensOutput({
 			{mode === "raw" ? (
 				<ResultText result={result} maxLines={12} />
 			) : lens.kind === "tests" ? (
-				<TestsView lens={lens} truncated={truncated} actions={actions} />
+				<TestsView
+					lens={lens}
+					truncated={truncated}
+					succeeded={succeeded}
+					actions={actions}
+				/>
 			) : lens.kind === "diagnostics" ? (
 				<DiagnosticsView lens={lens} truncated={truncated} actions={actions} />
 			) : lens.kind === "git-status" ? (
-				<GitStatusView lens={lens} truncated={truncated} actions={actions} />
+				<GitStatusView
+					lens={lens}
+					complete={succeeded && !truncated}
+					actions={actions}
+				/>
 			) : (
 				<GitLogView lens={lens} />
 			)}
