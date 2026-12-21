@@ -6767,3 +6767,13 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 - **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。
+
+## T22：对话导出
+
+`GET /api/v1/threads/{id}/export?format=md|json|html` 使用网页会话或设备令牌，下载 UTF-8 附件 `<线程 ID>.<格式>`（`Content-Disposition: attachment`，`Cache-Control: no-store`）。不创建分享链接。线程不存在或为不可导出的协调对话时返回 `404 not_found`。
+
+- **范围**：同创建分享时的主会话活动分支，不含子 agent 或已撤销的分支。`mode=snapshot`（默认）和 `mode=live` 都只读请求时的分支，不持续推送。先按当前叶子确定分支，再用 `after < seq <= untilSeq` 截取；`after` 默认为 0，`untilSeq` 默认为当前 `last_seq`。非法格式、模式、负序号或显式上界小于下界返回 400。
+- **内容**：`md` 是用户和助手正文，工具调用以一行摘要显示，参数和结果节选（每条最多 4000 字符，超出标记截断）折叠在 `<details>` 里。`html` 是同样内容的离线单文件，不加载外部资源。`json` 是按分支顺序排列的原始 `Entry[]`，保留 `payload` 内所有字段，包括思考和工具详情，**未按公开分享规则清洗**。
+- **扫描**：按分享规则检查选中范围内的原始消息（包括工具参数、嵌套结果和未展示的节选余文），JSON 还检查非消息条目。发送前再检查文件字节；仅渲染后命中的位置用文件名作 `entryId`、`seq=0`。未确认时返回 `409 ShareScanConflict`（`code=secrets_found`），不返回附件。检查后用相同范围和 `acknowledgeFindings=true` 重新请求。重试会重新取当前分支，如要排除新增回合，请显式指定 `untilSeq`。
+- **CLI**：`oryn thread export <id> --format md|json|html [-o 文件] [--yes]`，在 orb 外使用，默认写标准输出。`-o` 下载成功后才替换文件；`--yes` 确认即使有命中仍导出。
+- **Web**：从 `web/src/lib/thread-export.ts` 调用 `exportThread(threadId, { format, mode?, after?, untilSeq?, acknowledgeFindings? })`，成功得到 `{ blob, filename }`，包括 JSON 也按附件处理。捕获错误后用 `isThreadExportConflict(error)` 收窄，再读取 `error.body.scan` 展示命中；其余错误按通用 `ApiError` 处理。函数不会自动确认或触发保存。

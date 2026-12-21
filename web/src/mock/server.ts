@@ -39,6 +39,7 @@ import type {
 	SessionState,
 } from "../omp/types";
 import { activeBranch, isMainFile } from "../state/transcript";
+import { isRecord, normalizeWs, truncate } from "../tool-render/util";
 import { MockAccessTokens } from "./access-tokens";
 import { MockAntigravity } from "./antigravity";
 import { MockArtifacts } from "./artifacts";
@@ -121,7 +122,7 @@ import { MockRepo } from "./repo";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
-import { redact, SHARE_RULES } from "./share-scan";
+import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockWorkItems } from "./workitems";
@@ -675,6 +676,57 @@ function mockMessageText(m: Json): string {
 			b && typeof b === "object" && "text" in b ? [String(b.text)] : [],
 		)
 		.join("\n");
+}
+
+/** 模拟下载的正文；HTML 不解析消息里的标签或加载外部资源。 */
+function renderThreadExport(entries: Entry[], format: "md" | "json" | "html") {
+	if (format === "json") return JSON.stringify(entries);
+	const html = format === "html";
+	const escapeHtml = (s: string) =>
+		s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+	const parts: string[] = [];
+	// 只关联本次范围内的调用和结果。单独选中的结果也保留。
+	const calls = new Map<string, number>();
+	for (const e of entries) {
+		const m = e.payload.message;
+		if (e.type !== "message" || !isRecord(m)) continue;
+		const text = mockMessageText(m);
+		if (m.role === "toolResult") {
+			const excerpt = text || JSON.stringify(m.details ?? m.content ?? "");
+			const result = `<pre>结果：${escapeHtml(truncate(excerpt, 4000))}</pre>`;
+			const at = typeof m.toolCallId === "string" && calls.get(m.toolCallId);
+			if (typeof at === "number") parts[at] = result;
+			else
+				parts.push(
+					`<details><summary>${escapeHtml(String(m.toolName ?? "工具"))}</summary>${result}</details>`,
+				);
+			continue;
+		}
+		if (m.role !== "user" && m.role !== "assistant") continue;
+		if (text) {
+			const role = m.role === "user" ? "用户" : "助手";
+			parts.push(
+				html
+					? `<h2>${role}</h2><p>${escapeHtml(text)}</p>`
+					: `## ${role}\n\n${text}`,
+			);
+		}
+		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+		for (const block of m.content) {
+			if (!isRecord(block) || block.type !== "toolCall") continue;
+			const name = normalizeWs(String(block.name ?? "工具"));
+			const args = JSON.stringify(block.arguments ?? {}, null, 2);
+			parts.push(
+				`<details><summary>${escapeHtml(name)}</summary><pre>参数：${escapeHtml(args)}</pre>`,
+			);
+			if (typeof block.id === "string") calls.set(block.id, parts.length);
+			parts.push("", "</details>");
+		}
+	}
+	const body = parts.join("\n\n");
+	return html
+		? `<!doctype html><html><head><meta charset="utf-8"><style>body{font:16px/1.5 system-ui}p,pre{white-space:pre-wrap}</style></head><body>${body}</body></html>`
+		: body;
 }
 
 /** 同 orynd（internal/threads/activity.go）：工具调用的意图，缺省时取 path / pattern / command，再缺省取工具名。 */
@@ -1585,11 +1637,10 @@ export class MockServer {
 		return { until, leaf, entries };
 	}
 
-	private scanShare(share: MockShare): Schemas["ShareScan"] {
-		const { entries } = this.shareScope(share);
+	private scanShare(entries: Entry[], exported?: string): Schemas["ShareScan"] {
 		const findings: Schemas["ShareFinding"][] = [];
 		for (const e of entries) {
-			const text = JSON.stringify(e.payload);
+			const text = JSON.stringify(exported === undefined ? e.payload : e);
 			const p = (e.payload ?? {}) as Json;
 			const msg = (p.message ?? {}) as Json;
 			for (const { rule, re } of SHARE_RULES) {
@@ -1606,6 +1657,9 @@ export class MockServer {
 				});
 			}
 		}
+		// 原始条目没有命中时，再检查格式转换、文本拼接后才出现的命中。
+		if (exported !== undefined && !findings.length)
+			findings.push(...scanFiles([["__export__", exported]]).findings);
 		return {
 			findings: findings.slice(0, 200),
 			scanned: entries.length,
@@ -1837,6 +1891,63 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
+		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
+		if (threadExport && m === "GET") {
+			const tid = threadExport[1] ?? "";
+			const thread = this.threads.get(tid);
+			if (!thread || (thread.kind ?? "work") !== "work")
+				return json({ code: "not_found", message: "thread" }, 404);
+			const q = url.searchParams;
+			const format = q.get("format");
+			const mode = q.get("mode") ?? "snapshot";
+			const ack = q.get("acknowledgeFindings") ?? "false";
+			const after = Number(q.get("after") ?? 0);
+			const until = Number(q.get("untilSeq") ?? Number.MAX_SAFE_INTEGER);
+			if (
+				(format !== "md" && format !== "json" && format !== "html") ||
+				(mode !== "live" && mode !== "snapshot") ||
+				(ack !== "true" && ack !== "false") ||
+				!Number.isSafeInteger(after) ||
+				after < 0 ||
+				!Number.isSafeInteger(until) ||
+				until < after
+			)
+				return json({ code: "invalid_request", message: "export" }, 400);
+
+			// 先按当前叶子回溯，再裁范围；否则 untilSeq 可能把旧分支当作活动分支。
+			const entries = activeBranch(
+				this.entries.get(tid) ?? [],
+				thread.leafEntryId,
+			)
+				.flat()
+				.filter(
+					(e) =>
+						e.seq > after &&
+						e.seq <= until &&
+						(format === "json" || e.type === "message"),
+				);
+			const content = renderThreadExport(entries, format);
+			if (ack !== "true") {
+				const scan = this.scanShare(entries, content);
+				if (scan.findings.length)
+					return json(
+						{ code: "secrets_found", message: "发现疑似密钥", scan },
+						409,
+					);
+			}
+			const mime = {
+				md: "text/markdown",
+				json: "application/json",
+				html: "text/html",
+			};
+			return new Response(content, {
+				headers: {
+					"Content-Type": `${mime[format]}; charset=utf-8`,
+					"Content-Disposition": `attachment; filename*=UTF-8''${tid}.${format}`,
+					"Cache-Control": "no-store",
+				},
+			});
+		}
 		const threadShares = /^threads\/([^/]+)\/shares$/.exec(p);
 		if (threadShares) {
 			const tid = threadShares[1] ?? "";
@@ -1868,7 +1979,7 @@ export class MockServer {
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
 				};
-				const scan = this.scanShare(draft);
+				const scan = this.scanShare(this.shareScope(draft).entries);
 				const hits = scan.findings.reduce((n, f) => n + f.count, 0);
 				if (hits > 0 && b.acknowledgeFindings !== true)
 					return json(
