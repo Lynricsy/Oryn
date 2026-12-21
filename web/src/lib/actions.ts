@@ -327,15 +327,19 @@ export function resetKeymap(): void {
 	save({});
 }
 
-/** 数字按物理位置（含 AZERTY）；其余按字符，斜线与角色轮换保留物理键回退。 */
-function sameCombo(a: KeyCombo, b: KeyCombo): boolean {
-	if (!!a.shift !== !!b.shift || !!a.alt !== !!b.alt || !!a.mod !== !!b.mod)
+/** 由绑定决定按字符还是按物理键匹配，不能从事件的 DigitN 推断用户要触发数字动作。 */
+function matchesCombo(binding: KeyCombo, input: KeyCombo): boolean {
+	if (!!binding.alt !== !!input.alt || !!binding.mod !== !!input.mod)
 		return false;
-	if (/^Digit\d$/.test(a.code) || /^Digit\d$/.test(b.code))
-		return a.code === b.code;
+	// 有些布局必须按 Shift 才能输入 /；同时保留原助手快捷键的物理 Slash 回退。
+	if (binding.key === "/") return input.key === "/" || input.code === "Slash";
+	if (!!binding.shift !== !!input.shift) return false;
+	if (/^Digit\d$/.test(binding.code) && /^\d$/.test(binding.key))
+		return binding.code === input.code;
 	return (
-		a.key.toLowerCase() === b.key.toLowerCase() ||
-		(a.code === b.code && (a.code === "Slash" || a.code === "KeyP"))
+		binding.key.toLowerCase() === input.key.toLowerCase() ||
+		(binding.code === input.code &&
+			(binding.code === "Slash" || binding.code === "KeyP"))
 	);
 }
 
@@ -352,29 +356,39 @@ export function setBinding(
 		(other) =>
 			other.id !== action.id &&
 			effectiveCombos(other, map).some((b) =>
-				combos.some((a) => sameCombo(a, b)),
+				combos.some((a) => matchesCombo(a, b) || matchesCombo(b, a)),
 			),
 	);
 	if (!conflict) save(map);
 	return conflict;
 }
 
-export function recordCombo(e: KeyboardEvent): KeyCombo | undefined {
+function eventCombo(e: KeyboardEvent): KeyCombo | undefined {
 	if (
 		isImeKeyEvent(e) ||
 		!(e.ctrlKey || e.metaKey) ||
 		e.getModifierState("AltGraph")
 	)
 		return;
-	const digit = /^Digit(\d)$/.exec(e.code)?.[1];
 	const combo = {
-		key: digit ?? (e.key.length === 1 ? e.key.toLowerCase() : e.key),
+		key: e.key.length === 1 ? e.key.toLowerCase() : e.key,
 		code: e.code,
 		mod: true,
 		shift: e.shiftKey,
 		alt: e.altKey,
 	};
 	if (validCombo(combo)) return combo;
+}
+
+export function recordCombo(e: KeyboardEvent): KeyCombo | undefined {
+	const combo = eventCombo(e);
+	if (!combo) return;
+	// AZERTY 数字行不按 Shift 时产生符号，录制为物理数字；保留斜线和 Shift 输入的字符。
+	if (!combo.shift && combo.key !== "/") {
+		const digit = /^Digit(\d)$/.exec(combo.code)?.[1];
+		if (digit) combo.key = digit;
+	}
+	return combo;
 }
 
 type Handlers = Partial<Record<ActionId, (() => void) | undefined>>;
@@ -413,12 +427,12 @@ function dispatch(e: KeyboardEvent) {
 		)
 	)
 		return;
-	const combo = recordCombo(e);
+	const combo = eventCombo(e);
 	if (!combo) return;
 	for (const action of available.getState()) {
 		if (
 			!effectiveCombos(action, keymap.getState()).some((c) =>
-				sameCombo(c, combo),
+				matchesCombo(c, combo),
 			)
 		)
 			continue;
