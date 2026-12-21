@@ -66,7 +66,7 @@ function testsOf(raw: string, hint: string | null = null) {
 function verdictOf(lens: TestsLens, truncated: LensTruncation | null) {
 	return {
 		counts: testReadout(lens, truncated),
-		verdict: testVerdict(lens, truncated),
+		verdict: testVerdict(lens, truncated, true),
 	};
 }
 
@@ -206,10 +206,10 @@ describe("go test", () => {
 		const ok =
 			"ok  \texample.com/shop/str\t0.002s\nok  \texample.com/shop/calc\t0.001s\n";
 		const whole = testsOf(ok);
-		expect(testVerdict(whole.lens, whole.truncated)).toBe("passed");
+		expect(testVerdict(whole.lens, whole.truncated, true)).toBe("passed");
 		const cut = testsOf(cutTail(ok, 1));
 		expect(cut.truncated).not.toBeNull();
-		expect(testVerdict(cut.lens, cut.truncated)).toBe("unknown");
+		expect(testVerdict(cut.lens, cut.truncated, true)).toBe("unknown");
 	});
 
 	it("截断时逐条数出来的数不作读数", () => {
