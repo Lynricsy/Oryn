@@ -119,7 +119,15 @@ import {
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
+import { TurnFoldLine } from "./TurnFoldLine";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
+import {
+	foldTurns,
+	isAgentRow,
+	type LatestTurn,
+	latestTurnOf,
+	type TurnFold,
+} from "./turn-fold";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -273,6 +281,9 @@ function hasStartRefused(notices: readonly { detail?: unknown }[]): boolean {
 /** 主线发言口径还没到时的显示行。 */
 const NO_ROWS: readonly BubbleRow[] = [];
 
+/** 不折叠（主线气泡、Rewind 预览）。 */
+const NO_FOLDS: readonly TurnFold[] = [];
+
 const EMPTY_LIVE_TOOLS: Record<
 	string,
 	import("../../state/thread-reducer").LiveTool
@@ -282,10 +293,13 @@ function ItemView({
 	item,
 	turn,
 	turnStart,
+	latest,
 }: {
 	item: BubbleRow;
 	turn?: TurnUsage;
 	turnStart: boolean;
+	/** 线程里最新的已结束回合（只给它的脚注行）。 */
+	latest?: LatestTurn;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (item.kind) {
@@ -314,10 +328,12 @@ function ItemView({
 					entryId={item.entryId}
 					live={item.live}
 					endedBlocks={item.endedBlocks}
+					thinkingClock={item.thinkingClock}
 					turn={turn}
 					turnStart={turnStart}
 					reaction={item.reaction}
 					reacts={item.reacts}
+					latest={latest}
 				/>
 			);
 		case "tool":
@@ -366,13 +382,6 @@ function FoldChevron({ open }: { open: boolean }): ReactNode {
 			className={`shrink-0 text-ghost transition-transform duration-150 group-hover/fold:text-faint ${open ? "rotate-90" : ""}`}
 		/>
 	);
-}
-
-/** 属于 agent 回合的行：助手消息与独立的运行中工具卡。 */
-function isAgentRow(item: BubbleRow | undefined): boolean {
-	if (!item) return false;
-	if (item.kind === "tool") return true;
-	return item.kind === "message" && item.message.role === "assistant";
 }
 
 function isUserRow(item: BubbleRow): boolean {
@@ -1025,12 +1034,83 @@ export const Transcript = memo(function Transcript({
 		shownTools.current = next;
 		return next;
 	}, [working, rows, rewinding, retiredTools]);
+	// 整轮折叠（T01）：过程收成回合头下的一行，点开看全部；主线气泡与 Rewind 预览不折。
+	// 停下等主人确认（awaiting_input）的回合仍在进行：只收最近几步之前的，折叠行带「等你确认」
+	const turnOpen = working || (indexState ?? ownState) === "awaiting_input";
+	const openTurn = turnOpen ? turns.openStart : undefined;
+	const folds = useMemo(
+		() =>
+			mainline || rewinding
+				? NO_FOLDS
+				: foldTurns(rows, turns.starts, openTurn, rowKeyOf),
+		[mainline, rewinding, rows, turns.starts, openTurn],
+	);
+	const foldsRef = useRef(folds);
+	foldsRef.current = folds;
+	// 主人点开的回合（按回合首行的行键）；进行中的回合结束时自动收起
+	const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const toggleFold = useCallback((key: string) => {
+		setOpenFolds((prev) => {
+			const next = new Set(prev);
+			if (!next.delete(key)) next.add(key);
+			return next;
+		});
+	}, []);
+	const liveKey =
+		openTurn !== undefined && rows[openTurn]
+			? rowKeyOf(rows[openTurn] as BubbleRow)
+			: undefined;
+	const [seenLiveKey, setSeenLiveKey] = useState(liveKey);
+	if (seenLiveKey !== liveKey) {
+		setSeenLiveKey(liveKey);
+		if (seenLiveKey !== undefined && openFolds.has(seenLiveKey)) {
+			const next = new Set(openFolds);
+			next.delete(seenLiveKey);
+			setOpenFolds(next);
+		}
+	}
+	// 收起的回合：整行不画的并入隐藏行，只留保留块的行换成裁过的消息，间距按显示的内容重算
+	const foldView = useMemo(() => {
+		const at = new Map<number, TurnFold>();
+		const hidden = new Set(turns.hidden);
+		let shown: BubbleRow[] | null = null;
+		for (const fold of folds) {
+			at.set(fold.start, fold);
+			if (openFolds.has(fold.key)) continue;
+			for (const i of fold.hidden) hidden.add(i);
+			for (const [i, message] of fold.trimmed) {
+				const row = rows[i];
+				if (row?.kind !== "message") continue;
+				shown ??= [...rows];
+				shown[i] = { ...row, message };
+			}
+		}
+		if (!shown && hidden.size === turns.hidden.size)
+			return { at, rows, hidden: turns.hidden, gaps };
+		const view = shown ?? rows;
+		return {
+			at,
+			rows: view,
+			hidden,
+			gaps: rowGaps(view, turns.footers, hidden),
+		};
+	}, [folds, openFolds, rows, turns, gaps]);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
 	// 取代 WorkingFooter 的「工作中」行；第一条 agent 行到达后由那一行自己的回合头在同一位置接替
 	const running = useThread(threadId, (s) => s.running);
 	const agentExited = useThread(threadId, (s) => s.agentStatus === "exited");
+	// 最新的已结束回合（T16）：脚注常显「复制 / 重新生成」；工作中、只读页、主线、Rewind 预览不显示
+	const latest = useMemo(
+		() =>
+			readOnly || turnOpen || running || mainline || rewinding
+				? undefined
+				: latestTurnOf(rows, turns.footers),
+		[readOnly, turnOpen, running, mainline, rewinding, rows, turns.footers],
+	);
 	// 主线：工作中、发言口径已到、最后一条消息不在流式时显示「正在输入」气泡
 	const awaiting = mainline
 		? running && !agentExited && speech !== undefined && !tailStreaming(rows)
@@ -1560,6 +1640,14 @@ export const Transcript = memo(function Transcript({
 					if (bubbles) hiddenRevealRef.current?.();
 					return false;
 				}
+				// 目标在收起的回合里：先展开那一轮，工具卡才会挂上
+				const fold = bubbles
+					? undefined
+					: foldsRef.current.find((f) => index >= f.start && index <= f.end);
+				if (fold)
+					setOpenFolds((prev) =>
+						prev.has(fold.key) ? prev : new Set(prev).add(fold.key),
+					);
 				stick.current = false;
 				setAtBottom(false);
 				virtualizer.scrollToIndex(index, { align: "center" });
@@ -1673,6 +1761,8 @@ export const Transcript = memo(function Transcript({
 		return virtualItems.map((v) => {
 			const item = v.index < rows.length ? rows[v.index] : undefined;
 			const turn = turns.footers.get(v.index);
+			const fold = foldView.at.get(v.index);
+			const foldOpen = fold !== undefined && openFolds.has(fold.key);
 			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10，气泡模式不放头像）
 			const userRow = item !== undefined && isOwnerRow(item);
 			const botRow = item?.kind === "say" || item?.kind === "card";
@@ -1744,7 +1834,7 @@ export const Transcript = memo(function Transcript({
 					style={{
 						// 纵向位置（top）由虚拟列表直接写，不经 React
 						// 行间距只来自本行上边距（见 rowGaps）；末尾的 footer 行再留一点底
-						paddingTop: item ? gaps[v.index] : GAP_FLOW,
+						paddingTop: item ? foldView.gaps[v.index] : GAP_FLOW,
 						paddingBottom: item ? 0 : 6,
 					}}
 				>
@@ -1802,15 +1892,36 @@ export const Transcript = memo(function Transcript({
 								source={turns.trails.get(v.index)?.record?.source}
 							/>
 						)}
+						{fold && (
+							// 整轮折叠行：挂在回合头下面，收起时本行其余内容只剩保留块（没有时行里只剩它，不留下边距）
+							<div
+								style={{
+									marginBottom:
+										!foldOpen &&
+										!turn &&
+										(fold.trimmed.get(fold.start)?.content as unknown[])
+											?.length === 0
+											? 0
+											: GAP_PROC,
+								}}
+							>
+								<TurnFoldLine
+									fold={fold}
+									open={foldOpen}
+									onToggle={toggleFold}
+								/>
+							</div>
+						)}
 						{item ? (
-							// 模型 / 思考级别切换行：保留虚拟行（行号不变），不画内容
-							turns.hidden.has(v.index) ? null : (
+							// 模型 / 思考级别切换行、收起的过程行：保留虚拟行（行号不变），不画内容
+							foldView.hidden.has(v.index) ? null : (
 								<ItemView
-									item={item}
+									item={foldView.rows[v.index] ?? item}
 									turn={turn}
 									turnStart={
 										turns.starts.has(v.index) || turns.userStarts.has(v.index)
 									}
+									latest={latest?.index === v.index ? latest : undefined}
 								/>
 							)
 						) : (
@@ -1863,7 +1974,10 @@ export const Transcript = memo(function Transcript({
 		footer,
 		measureRow,
 		turns,
-		gaps,
+		foldView,
+		openFolds,
+		toggleFold,
+		latest,
 		runs,
 		pendingPrompts,
 		liveStart,

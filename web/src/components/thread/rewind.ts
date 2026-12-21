@@ -12,6 +12,7 @@ import {
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import type { ImageContent } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { promptFrame } from "../../state/actions";
 import {
 	enqueueComposerRestore,
 	getComposerDraft,
@@ -222,6 +223,51 @@ async function undoRewind(
 	if (tag) enqueueComposerRestore(threadId, { kind: "drop", tag });
 	showToast({ text: i18n.t("rewind.undone") });
 }
+/**
+ * 重新生成最新的回合（T16）：
+ * - 回合以出错结束：发 `retry`，由 Core 重试这一轮；
+ * - 否则回到该回合的用户消息之前（`switch_leaf`，原来的回复留在分支里，会话树里可切回），把带回的原文与附件
+ *   原样重发。重发失败时叶子回到原处，不丢原来的回复。
+ * 回合不是由主人消息开始的（没有 `userEntryId`）且没出错时无从重发，调用方不提供入口。
+ */
+export async function regenerateTurn(
+	threadId: string,
+	target: { userEntryId?: string; failed: boolean },
+): Promise<void> {
+	if (target.failed) {
+		const res = await realtime.cmd(threadId, { type: "retry" });
+		if (!res.retried)
+			showToast({ text: i18n.t("transcript.regenerateNothing") });
+		return;
+	}
+	if (!target.userEntryId) return;
+	const prevLeaf = getThreadStore(threadId).getState().leafEntryId;
+	const res = await realtime.cmd(
+		threadId,
+		{ type: "switch_leaf", entryId: target.userEntryId },
+		600_000,
+	);
+	if (res.cancelled || res.aborted) return;
+	try {
+		const { texts, items } = await splitRestoredDrafts(threadId, [res]);
+		const text = texts[0] ?? "";
+		const images = items.flatMap((it) => (it.image ? [it.image] : []));
+		const ids = items.flatMap((it) =>
+			it.attachment ? [it.attachment.id] : [],
+		);
+		if (!text.trim() && images.length === 0 && ids.length === 0)
+			throw new Error(i18n.t("transcript.regenerateEmpty"));
+		await realtime.cmd(threadId, promptFrame("prompt", text, images, ids));
+	} catch (e) {
+		if (prevLeaf)
+			await realtime
+				.cmd(threadId, { type: "switch_leaf", entryId: prevLeaf })
+				.catch(() => undefined);
+		throw e;
+	}
+	showToast({ text: i18n.t("transcript.regenerated") });
+}
+
 /** 消息菜单的「回到这里编辑」：失败时以提示条报错。 */
 export function rewindWithToast(threadId: string, entryId: string): void {
 	void rewindTo(threadId, entryId).catch((e: unknown) =>

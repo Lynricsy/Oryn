@@ -1,0 +1,20 @@
+bun test v1.4.5 (a7733435c)
+
+src/b.test.ts:
+1 | import { describe, expect, it } from "bun:test";
+2 | describe("cart", () => {
+3 | 	it("sums", () => { expect(1 + 1).toBe(3); });
+                                      ^
+error: expect(received).toBe(expected)
+
+Expected: 3
+Received: 2
+
+      at <anonymous> (/home/dev/shop/web/src/b.test.ts:3:35)
+(fail) cart > sums [0.10ms]
+
+ 1 pass
+ 1 skip
+ 1 fail
+ 2 expect() calls
+Ran 3 tests across 1 file. [3.00ms]

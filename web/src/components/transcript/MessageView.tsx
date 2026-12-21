@@ -65,10 +65,15 @@ import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import { patchComposerDraft } from "../../state/composer-drafts";
-import type { JsonRecord } from "../../state/message-builder";
+import type { JsonRecord, ThinkingSpan } from "../../state/message-builder";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
 import { useIndex, useThread } from "../../state/stores";
+import {
+	readThinkingDuration,
+	thinkingDurationKey,
+} from "../../state/thinking-duration";
 import { viewAwaitOf } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
 	clearViewInFlight,
@@ -80,12 +85,18 @@ import type { ToolResultLike, ViewHost } from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
 import { Markdown } from "../markdown/Markdown";
+import { regenerateTurn } from "../thread/rewind";
 import { Badge, Callout, Stat, TitleGlyph } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
-import { Menu, type MenuItem, ThreadStateIcon } from "../ui/primitives";
+import {
+	describeError,
+	Menu,
+	type MenuItem,
+	ThreadStateIcon,
+} from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
@@ -108,6 +119,7 @@ import {
 	isProgressUpdate,
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
+import type { LatestTurn } from "./turn-fold";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
 
@@ -1117,6 +1129,17 @@ function thinkingPreview(text: string, streaming: boolean): string {
 	return streaming ? `…${flat.slice(-240)}` : flat.slice(0, 240);
 }
 
+/** 「思考了 N 秒」：不足 1 秒记 1 秒，满一分钟起写分秒。 */
+function thoughtForLabel(t: TFunction, ms: number): string {
+	const total = Math.max(1, Math.round(ms / 1000));
+	return total < 60
+		? t("transcript.thoughtForSeconds", { count: total })
+		: t("transcript.thoughtForMinutes", {
+				minutes: Math.floor(total / 60),
+				seconds: total % 60,
+			});
+}
+
 /** 思考中自动展开的窗口最多露出的高度（px，约 8 行）：只看最近的思路，不把整段推进转录。 */
 const THINK_TAIL_H = 160;
 
@@ -1127,11 +1150,24 @@ const THINK_TAIL_H = 160;
 const ThinkingBlock = memo(function ThinkingBlock({
 	text,
 	streaming,
+	durationKey,
+	span,
 }: {
 	text: string;
 	streaming: boolean;
+	/** 思考时长的记录键（见 thinking-duration.ts）；消息没有时间戳时没有。 */
+	durationKey?: string;
+	/** 在途消息里这一块的本机起止时刻。 */
+	span?: ThinkingSpan;
 }) {
 	const { t } = useTranslation();
+	// 在途消息直接用本机起止时刻；入库的条目没有计时，按同一个键读回构建器记下的时长
+	const thoughtMs =
+		span?.end !== undefined
+			? span.end - span.start
+			: durationKey
+				? readThinkingDuration(durationKey)
+				: undefined;
 	const expand = useToolsExpand();
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
 	const [prevEpoch, setPrevEpoch] = useState(expand.epoch);
@@ -1176,7 +1212,11 @@ const ThinkingBlock = memo(function ThinkingBlock({
 			>
 				<Icon name="brain" size={14} className="shrink-0 text-faint" />
 				<span className="shrink-0 whitespace-nowrap">
-					{streaming ? t("transcript.thinkingLive") : t("transcript.thinking")}
+					{streaming
+						? t("transcript.thinkingLive")
+						: thoughtMs !== undefined
+							? thoughtForLabel(t, thoughtMs)
+							: t("transcript.thinking")}
 				</span>
 				<span className="min-w-0 flex-1 truncate text-faint italic">
 					{open ? "" : thinkingPreview(text, streaming)}
@@ -1238,7 +1278,7 @@ const ProgressUpdate = memo(function ProgressUpdate({
 	);
 });
 
-function toolResultLike(raw: unknown): ToolResultLike | undefined {
+export function toolResultLike(raw: unknown): ToolResultLike | undefined {
 	if (!isRecord(raw)) return undefined;
 	return {
 		content: Array.isArray(raw.content)
@@ -1611,12 +1651,38 @@ function turnText(turn: TurnUsage): string {
 const META_CHIP =
 	"inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-1.5 tabular-nums [&_svg]:text-faint";
 
+/** 最新回复下常显的操作按钮（复制 / 重新生成）：窄屏只留图标。 */
+const LATEST_ACTION =
+	"inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-muted hover:bg-inset hover:text-fg disabled:opacity-50 [&_svg]:text-faint";
+
 /**
  * 回合脚注：整回合的累计用量（每项一个细描边胶囊）+ 消息操作；只挂在回合最后一条助手消息下。
  * 始终单行：按自身宽度（容器查询）先藏缓存、再藏耗时。模型名不在这里重复（见回合顶部的头像行）。
+ * 线程里最新的已结束回合（`latest`）另常显「复制 / 重新生成」：出错的回合重试，其余回到该回合的用户消息之前重发。
  */
-function TurnMeta({ turn, entryId }: { turn: TurnUsage; entryId?: string }) {
+function TurnMeta({
+	turn,
+	entryId,
+	latest,
+}: {
+	turn: TurnUsage;
+	entryId?: string;
+	latest?: LatestTurn;
+}) {
 	const { t } = useTranslation();
+	const ctx = useTranscriptContext();
+	const [regenerating, setRegenerating] = useState(false);
+	const canRegenerate =
+		latest !== undefined && (latest.failed || latest.userEntryId !== undefined);
+	const regenerate = () => {
+		if (!latest || regenerating) return;
+		setRegenerating(true);
+		regenerateTurn(ctx.threadId, latest)
+			.catch((e: unknown) =>
+				showToast({ tone: "err", text: describeError(e, t) }),
+			)
+			.finally(() => setRegenerating(false));
+	};
 	return (
 		<div className="@container mt-2">
 			<div className="flex min-w-0 flex-nowrap items-center gap-1.5 text-2xs text-muted">
@@ -1656,6 +1722,41 @@ function TurnMeta({ turn, entryId }: { turn: TurnUsage; entryId?: string }) {
 					</span>
 				)}
 				<span className="flex-1" />
+				{latest && (
+					<button
+						type="button"
+						className={LATEST_ACTION}
+						onClick={() => void copyWithToast(turnText(turn))}
+						title={t("transcript.copyReply")}
+						data-testid="latest-copy"
+					>
+						<Icon name="copy" size={13} />
+						<span className="@max-md:sr-only">{t("transcript.copyReply")}</span>
+					</button>
+				)}
+				{canRegenerate && (
+					<button
+						type="button"
+						className={LATEST_ACTION}
+						onClick={regenerate}
+						disabled={regenerating}
+						title={
+							latest?.failed
+								? t("transcript.regenerateRetryHint")
+								: t("transcript.regenerateHint")
+						}
+						data-testid="latest-regenerate"
+					>
+						<Icon
+							name="refresh"
+							size={13}
+							className={regenerating ? "motion-safe:animate-spin" : undefined}
+						/>
+						<span className="@max-md:sr-only">
+							{t("transcript.regenerate")}
+						</span>
+					</button>
+				)}
 				<MessageMenu entryId={entryId} copyText={() => turnText(turn)} />
 			</div>
 		</div>
@@ -1847,13 +1948,18 @@ function AssistantMessage({
 	live,
 	turn,
 	endedBlocks,
+	thinkingClock,
 	reacts,
+	latest,
 }: {
 	message: JsonRecord;
 	entryId?: string;
 	live: boolean;
 	turn?: TurnUsage;
 	endedBlocks?: readonly number[];
+	thinkingClock?: Readonly<Record<number, ThinkingSpan>>;
+	/** 线程里最新的已结束回合：脚注常显「复制 / 重新生成」。 */
+	latest?: LatestTurn;
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
 }) {
@@ -1922,7 +2028,12 @@ function AssistantMessage({
 				node = isProgressUpdate(b) ? (
 					<ProgressUpdate text={String(b.thinking)} streaming={streaming} />
 				) : (
-					<ThinkingBlock text={String(b.thinking)} streaming={streaming} />
+					<ThinkingBlock
+						text={String(b.thinking)}
+						streaming={streaming}
+						durationKey={thinkingDurationKey(message, i)}
+						span={thinkingClock?.[i]}
+					/>
 				);
 				break;
 			case "redactedThinking":
@@ -2007,7 +2118,9 @@ function AssistantMessage({
 					</Callout>
 				</div>
 			)}
-			{!live && turn && <TurnMeta turn={turn} entryId={entryId} />}
+			{!live && turn && (
+				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
+			)}
 		</div>
 	);
 }
@@ -2197,14 +2310,20 @@ export function MessageView({
 	turn,
 	turnStart,
 	endedBlocks,
+	thinkingClock,
 	reaction,
 	reacts,
+	latest,
 }: {
 	message: JsonRecord;
 	entryId?: string;
 	live: boolean;
 	/** 只在回合最后一条助手消息上传入：整回合的累计用量脚注。 */
 	turn?: TurnUsage;
+	/** 在途消息里思考块的本机起止时刻（按 contentIndex）。 */
+	thinkingClock?: Readonly<Record<number, ThinkingSpan>>;
+	/** 线程里最新的已结束回合（只给它的脚注那一行）：脚注常显「复制 / 重新生成」。 */
+	latest?: LatestTurn;
 	/** 这条消息是回合起点（用户：右侧放用户头像；助手的头像行由 Transcript 放在行首）。 */
 	turnStart?: boolean;
 	/** 在途消息里已收到 `*_end` 的内容块（按 contentIndex）：这些块不再算流式中。 */
@@ -2234,7 +2353,9 @@ export function MessageView({
 					live={live}
 					turn={turn}
 					endedBlocks={endedBlocks}
+					thinkingClock={thinkingClock}
 					reacts={reacts}
+					latest={latest}
 				/>
 			);
 		case "bashExecution":
