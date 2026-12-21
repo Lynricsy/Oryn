@@ -615,6 +615,68 @@ function badGitPair(name?: string, email?: string): Response | null {
 	);
 }
 
+/** 进程排行：只展示进程名，受管服务随启停状态变化。 */
+function procTop(orb: Orb, query: URLSearchParams): Response {
+	const limits = query.getAll("limit");
+	const sorts = query.getAll("sort");
+	const raw = limits[0] ?? "10";
+	const limit = /^[+-]?\d+$/.test(raw) ? BigInt(raw) : null;
+	const sort = sorts[0] ?? "cpu";
+	// 与控制面的查询绑定一致：拒绝重复参数、非整数和 int64 溢出。
+	if (
+		limits.length > 1 ||
+		sorts.length > 1 ||
+		limit === null ||
+		BigInt.asIntN(64, limit) !== limit
+	)
+		return json({ code: "bad_request", message: "limit / sort" }, 400);
+	if (limit <= 0 || (sort !== "cpu" && sort !== "rss"))
+		return json({ code: "invalid_request", message: "limit / sort" }, 400);
+
+	const processes: Schemas["OrbProcess"][] = [];
+	const add = (
+		pid: number,
+		name: string,
+		cpuPct: number,
+		rssMiB: number,
+		owner: Schemas["OrbProcessOwner"],
+	) => {
+		processes.push({
+			pid,
+			name,
+			cpuPct,
+			rssBytes: rssMiB * 1024 * 1024,
+			owner,
+		});
+	};
+	add(813, "orbd", 2, 16, { kind: "other" });
+	const threadId = orb.threadIds[0];
+	if (threadId) {
+		add(808, "zsh", 2, 16, { kind: "terminal", threadId, terminalId: "t1" });
+		add(815, "esbuild", 2, 160, {
+			kind: "background",
+			threadId,
+			terminalId: "build",
+		});
+		add(1000, "omp", 112.5, 160, { kind: "agent", threadId });
+	}
+	for (const svc of orb.services ?? []) {
+		if (svc.status === "running" && svc.pid)
+			add(svc.pid, "bun", 8, 512, { kind: "service", serviceName: svc.name });
+	}
+	// 空闲的浏览器子进程使列表足够长，可体验不同的截取条数。
+	for (let i = 0; i < 48; i++) {
+		add(200 + i, "chromium", 0, 12, { kind: "other" });
+	}
+	processes.sort((a, b) => {
+		const cpu = b.cpuPct - a.cpuPct;
+		const rss = b.rssBytes - a.rssBytes;
+		return (sort === "cpu" ? cpu || rss : rss || cpu) || a.pid - b.pid;
+	});
+	processes.length = Math.min(processes.length, Number(limit), 50);
+	return json({ processes });
+}
+
 /** 预热 orb 数越界（0–3，M11a；与服务端一致回 400）。 */
 function badWarmOrbs(n?: number): Response | null {
 	if (n === undefined || (Number.isInteger(n) && n >= 0 && n <= 3)) return null;
@@ -2123,12 +2185,15 @@ export class MockServer {
 			url,
 		);
 		if (shareRes) return shareRes;
-		const searchOrb = /^\/api\/v1\/orbs\/([^/]+)\/fs\/search$/.exec(path);
-		if (searchOrb && req.method === "GET") {
-			const orb = this.orbs.get(decodeURIComponent(searchOrb[1] ?? ""));
+		const readyRead = /^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top)$/.exec(
+			path,
+		);
+		if (readyRead && req.method === "GET") {
+			const orb = this.orbs.get(decodeURIComponent(readyRead[1] ?? ""));
 			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
 			if (orb.state !== "ready")
 				return json({ code: "orb_not_ready", message: orb.state }, 409);
+			if (readyRead[2] === "proc/top") return procTop(orb, url.searchParams);
 			const thread = url.searchParams.get("thread");
 			if (thread && this.threads.get(thread)?.orbId !== orb.id)
 				return json({ code: "invalid_request", message: "thread" }, 400);

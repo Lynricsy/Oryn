@@ -4103,6 +4103,33 @@ func (e OrbPoolState) Valid() bool {
 	}
 }
 
+// Defines values for OrbProcessOwnerKind.
+const (
+	OrbProcAgent      OrbProcessOwnerKind = "agent"
+	OrbProcBackground OrbProcessOwnerKind = "background"
+	OrbProcOther      OrbProcessOwnerKind = "other"
+	OrbProcService    OrbProcessOwnerKind = "service"
+	OrbProcTerminal   OrbProcessOwnerKind = "terminal"
+)
+
+// Valid indicates whether the value is a known member of the OrbProcessOwnerKind enum.
+func (e OrbProcessOwnerKind) Valid() bool {
+	switch e {
+	case OrbProcAgent:
+		return true
+	case OrbProcBackground:
+		return true
+	case OrbProcOther:
+		return true
+	case OrbProcService:
+		return true
+	case OrbProcTerminal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrbSandboxJobState.
 const (
 	OrbSandboxJobExited  OrbSandboxJobState = "exited"
@@ -7871,6 +7898,24 @@ func (e ListNewThreadMentionableThreadsParamsTarget) Valid() bool {
 	case ListNewThreadMentionableThreadsParamsTargetAssistant:
 		return true
 	case ListNewThreadMentionableThreadsParamsTargetWork:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetOrbProcTopParamsSort.
+const (
+	OrbProcSortCPU GetOrbProcTopParamsSort = "cpu"
+	OrbProcSortRSS GetOrbProcTopParamsSort = "rss"
+)
+
+// Valid indicates whether the value is a known member of the GetOrbProcTopParamsSort enum.
+func (e GetOrbProcTopParamsSort) Valid() bool {
+	switch e {
+	case OrbProcSortCPU:
+		return true
+	case OrbProcSortRSS:
 		return true
 	default:
 		return false
@@ -16673,6 +16718,43 @@ type OrbPortalPublic struct {
 	ExpiresAt TimestampMs `json:"expiresAt"`
 }
 
+// OrbProcTop defines model for OrbProcTop.
+type OrbProcTop struct {
+	Processes []OrbProcess `json:"processes"`
+}
+
+// OrbProcess defines model for OrbProcess.
+type OrbProcess struct {
+	// CPUPct 单核占满为 100，多核可超过 100
+	CPUPct float32 `json:"cpuPct"`
+
+	// Name 内核 comm，不含命令行参数
+	Name  string          `json:"name"`
+	Owner OrbProcessOwner `json:"owner"`
+	Pid   int             `json:"pid"`
+
+	// RssBytes 常驻内存字节数
+	RssBytes int64 `json:"rssBytes"`
+}
+
+// OrbProcessOwner defines model for OrbProcessOwner.
+type OrbProcessOwner struct {
+	// Kind 受管服务、Core 主进程、Core 后台子进程、终端、其他
+	Kind OrbProcessOwnerKind `json:"kind"`
+
+	// ServiceName 受管服务名
+	ServiceName *string `json:"serviceName,omitempty"`
+
+	// TerminalID Core 可识别的终端或后台命令 ID
+	TerminalID *string `json:"terminalId,omitempty"`
+
+	// ThreadID 所属 Core 线程
+	ThreadID *string `json:"threadId,omitempty"`
+}
+
+// OrbProcessOwnerKind 受管服务、Core 主进程、Core 后台子进程、终端、其他
+type OrbProcessOwnerKind string
+
 // OrbRollback 可回滚的已完成热换（M37）
 type OrbRollback struct {
 	// FromOrbID 保留的旧 orb
@@ -23978,6 +24060,16 @@ type GetOrbMetricsParams struct {
 	Step *int `form:"step,omitempty" json:"step,omitempty"`
 }
 
+// GetOrbProcTopParams defines parameters for GetOrbProcTop.
+type GetOrbProcTopParams struct {
+	// Limit 返回条数，超过 50 按 50 处理
+	Limit *int                     `form:"limit,omitempty" json:"limit,omitempty"`
+	Sort  *GetOrbProcTopParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+}
+
+// GetOrbProcTopParamsSort defines parameters for GetOrbProcTop.
+type GetOrbProcTopParamsSort string
+
 // GetOrbServiceLogParams defines parameters for GetOrbServiceLog.
 type GetOrbServiceLogParams struct {
 	// Tail 返回末尾至多多少字节
@@ -29330,6 +29422,9 @@ type ServerInterface interface {
 	// SetOrbPortalShare 限时公开该端口的 portal（首次公开与续期同一接口：`expiresAt = now + duration`）
 	// (PUT /api/v1/orbs/{id}/portals/{port}/share)
 	SetOrbPortalShare(w http.ResponseWriter, r *http.Request, id OrbIDPath, port PortalPortPath)
+	// GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+	// (GET /api/v1/orbs/{id}/proc/top)
+	GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams)
 	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
 	// (POST /api/v1/orbs/{id}/resume)
 	ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
@@ -32129,6 +32224,12 @@ func (_ Unimplemented) EndOrbPortalShare(w http.ResponseWriter, r *http.Request,
 // SetOrbPortalShare 限时公开该端口的 portal（首次公开与续期同一接口：`expiresAt = now + duration`）
 // (PUT /api/v1/orbs/{id}/portals/{port}/share)
 func (_ Unimplemented) SetOrbPortalShare(w http.ResponseWriter, r *http.Request, id OrbIDPath, port PortalPortPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+// (GET /api/v1/orbs/{id}/proc/top)
+func (_ Unimplemented) GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -43124,6 +43225,61 @@ func (siw *ServerInterfaceWrapper) SetOrbPortalShare(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetOrbProcTop operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbProcTop(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbProcTopParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbProcTop(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResumeOrb operation middleware
 func (siw *ServerInterfaceWrapper) ResumeOrb(w http.ResponseWriter, r *http.Request) {
 
@@ -52035,6 +52191,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/metrics", wrapper.GetOrbMetrics)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/proc/top", wrapper.GetOrbProcTop)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/setup-runs", wrapper.ListOrbSetupRuns)

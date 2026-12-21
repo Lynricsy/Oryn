@@ -1103,7 +1103,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
 	// workspace-archive（M39）：本机 API 的 /workspace/export、/workspace/import、/workspace/inspect（wsarchive.go）。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive", "linked-repos"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive", "linked-repos"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}

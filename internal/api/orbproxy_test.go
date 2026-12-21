@@ -310,6 +310,11 @@ func (e *servicesEnv) orbdAPI(w http.ResponseWriter, r *http.Request) {
 // readyOrb 插入一个 ready 的 orb，并以 features 接入一个假 orbd（服务 fs 流）。
 func (e *servicesEnv) readyOrb(features ...string) string {
 	e.t.Helper()
+	return e.readyOrbWith(e.orbdAPI, features...)
+}
+
+func (e *servicesEnv) readyOrbWith(handler http.HandlerFunc, features ...string) string {
+	e.t.Helper()
 	ctx := context.Background()
 	id, tok := ids.Orb(), ids.Token("oot")
 	require.NoError(e.t, e.st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: id, ProviderID: "prov_1", Type: "small", State: orbs.StateReady, StateChangedAt: 1, TokenHash: ids.Hash(tok), CreatedAt: 1}))
@@ -322,7 +327,7 @@ func (e *servicesEnv) readyOrb(features ...string) string {
 		return apigen.LinkCtlOkResult{Ok: true}, nil
 	}})
 	l := link.NewStreamListener("fs")
-	hs := &http.Server{Handler: http.HandlerFunc(e.orbdAPI), ReadHeaderTimeout: 5 * time.Second}
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = hs.Serve(l) }()
 	e.t.Cleanup(func() { _ = hs.Close() })
 	go func() {

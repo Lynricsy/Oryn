@@ -2084,6 +2084,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/proc/top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+         * @description 只返回进程名，不含命令行或参数。按选定指标降序，同值按另一指标降序、PID 升序。未就绪返回 409 orb_not_ready。
+         */
+        get: operations["getOrbProcTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/setup-runs": {
         parameters: {
             query?: never;
@@ -17250,6 +17272,35 @@ export interface components {
             /** Format: int64 */
             netTxBytes: number;
         };
+        OrbProcessOwner: {
+            /**
+             * @description 受管服务、Core 主进程、Core 后台子进程、终端、其他
+             * @enum {string}
+             */
+            kind: "service" | "agent" | "background" | "terminal" | "other";
+            /** @description 受管服务名 */
+            serviceName?: string;
+            /** @description 所属 Core 线程 */
+            threadId?: string;
+            /** @description Core 可识别的终端或后台命令 ID */
+            terminalId?: string;
+        };
+        OrbProcess: {
+            pid: number;
+            /** @description 内核 comm，不含命令行参数 */
+            name: string;
+            owner: components["schemas"]["OrbProcessOwner"];
+            /** @description 单核占满为 100，多核可超过 100 */
+            cpuPct: number;
+            /**
+             * Format: int64
+             * @description 常驻内存字节数
+             */
+            rssBytes: number;
+        };
+        OrbProcTop: {
+            processes: components["schemas"]["OrbProcess"][];
+        };
         OrbMetrics: {
             orbId: components["schemas"]["OrbId"];
             /** @description 实际步长（秒） */
@@ -24745,6 +24796,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrbMetrics"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbProcTop: {
+        parameters: {
+            query?: {
+                /** @description 返回条数，超过 50 按 50 处理 */
+                limit?: number;
+                sort?: "cpu" | "rss";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 两次采样间的 CPU 占用与末次常驻内存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbProcTop"];
                 };
             };
             default: components["responses"]["Error"];
