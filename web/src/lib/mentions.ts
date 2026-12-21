@@ -510,27 +510,55 @@ export function threadCandidate(
 	};
 }
 
-/**
- * 当前作用域需要哪些数据源（`threads`：输入框能提及的线程，见 {@link mentionableThreads}）。`inThread`：有线程（Core 候选
- * 可用）；`chat`：线程候选可用（线程里总是可用，首页按将要新建的对话由控制面算）。
- */
-export function mentionSources(o: {
+/** 输入框所在的位置：`inThread` 有线程（Core 候选可用）；`chat` 线程候选可用（线程里总是可用，首页按将要新建的对话由控制面算）；
+ * `space` 是 Space 协调对话。 */
+export interface MentionPlace {
 	inThread: boolean;
 	chat: boolean;
-	scope: MentionScopeId | undefined;
-	typed: string;
-}): { core: boolean; secrets: boolean; threads: boolean } {
+	space?: boolean;
+}
+
+/** Space 协调对话用不了的作用域：协调者的 Core 跑在协调宿主的空目录里，没有仓库、MCP 与 SSH 主机。 */
+const SPACE_UNAVAILABLE: Partial<Record<MentionScopeId, true>> = {
+	files: true,
+	git: true,
+	mcp: true,
+	ssh: true,
+};
+
+/** 作用域在这个位置能不能用：首页只有 Secrets 与（可用时的）Chat；Space 协调对话没有 Files / Git / MCP / SSH。 */
+export function mentionScopeAvailable(
+	s: MentionScopeId,
+	p: MentionPlace,
+): boolean {
+	if (s === "secrets") return true;
+	if (s === "chat") return p.chat;
+	if (!p.inThread) return false;
+	return !(p.space && SPACE_UNAVAILABLE[s]);
+}
+
+/**
+ * 当前作用域需要哪些数据源（`threads`：输入框能提及的线程，见 {@link mentionableThreads}）。不可用的作用域什么都不取。
+ * Space 协调对话的裸 `@` 不问 Core（它对空查询只列文件，协调者的目录是空的），改列能提及的线程。
+ */
+export function mentionSources(
+	o: MentionPlace & { scope: MentionScopeId | undefined; typed: string },
+): { core: boolean; secrets: boolean; threads: boolean } {
+	if (o.scope !== undefined && !mentionScopeAvailable(o.scope, o))
+		return { core: false, secrets: false, threads: false };
 	if (o.scope === "secrets")
 		return { core: false, secrets: true, threads: false };
-	if (o.scope === "chat")
-		return { core: false, secrets: false, threads: o.chat };
-	const mixed = o.scope === undefined && o.typed.trim() !== "";
+	if (o.scope === "chat") return { core: false, secrets: false, threads: true };
+	const typed = o.typed.trim() !== "";
+	const mixed = o.scope === undefined && typed;
 	if (!o.inThread)
 		return {
 			core: false,
 			secrets: o.scope === undefined,
 			threads: o.chat && mixed,
 		};
+	if (o.space && o.scope === undefined && !typed)
+		return { core: false, secrets: false, threads: true };
 	return { core: true, secrets: mixed, threads: mixed };
 }
 
@@ -542,10 +570,12 @@ export function mentionSources(o: {
  *   （orb 上的 omp 会话与本机 agent，在 Oryn 里没有意义）一律不列，`@chat:` 跳转行保留；
  *   不限作用域且有输入时再附最多 {@link MIXED_THREAD_CAP} 条线程与 {@link MIXED_SECRET_CAP} 条密钥；
  * - 首页（不在线程里）：不限作用域时有输入先附最多 {@link MIXED_THREAD_CAP} 条线程，再列匹配的密钥；Files 等要 Core 的
- *   作用域为空（界面提示「进入线程后可用」）。
+ *   作用域为空（界面提示「进入线程后可用」）；
+ * - Space 协调对话（`space`）的裸 `@`：同 Chat 作用域，列能提及的线程。
  */
 export function buildMentionEntries(o: {
 	inThread: boolean;
+	space?: boolean;
 	scope: MentionScopeId | undefined;
 	typed: string;
 	core: readonly MentionCandidate[] | undefined;
@@ -582,6 +612,10 @@ export function buildMentionEntries(o: {
 					out.push(cand(c));
 			for (const s of o.secrets ?? []) out.push(cand(s));
 		}
+		return out;
+	}
+	if (o.space && o.scope === undefined && o.typed.trim() === "") {
+		for (const c of o.threads ?? []) out.push(cand(c));
 		return out;
 	}
 	const want = o.scope && mentionScope(o.scope).category;

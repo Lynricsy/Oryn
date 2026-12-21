@@ -625,6 +625,7 @@
 		"noMcpResources": "Nothing to mention: no connected MCP server offers resources (@int references resources, not tools)",
 		"noSecrets": "No saved secrets yet",
 		"needsThread": "Available once you are in a thread",
+		"notInSpace": "Not available in Space conversations: the coordinator has no repository, MCP or SSH hosts",
 		"homeHint": "Files, models and more are available in a thread; press Tab for Chat or Secrets",
 		"createSecret": "New secret…",
 		"createSecretNamed": "New secret named “{{name}}”…",

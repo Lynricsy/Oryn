@@ -48,12 +48,14 @@ type Inserted = {
 function Harness({
 	threadId,
 	newThread,
+	space,
 	initial,
 	onInsert,
 	onCreateSecret,
 }: {
 	threadId?: string;
 	newThread?: NewThreadMention;
+	space?: boolean;
 	initial: string;
 	onInsert: (i: Inserted) => void;
 	onCreateSecret?: (hint?: string) => void;
@@ -67,6 +69,7 @@ function Harness({
 	const mention = useMentionMenu({
 		threadId,
 		newThread,
+		space,
 		projectId: "prj_1",
 		text: state.text,
 		caret: state.caret,
@@ -432,6 +435,54 @@ describe("useMentionMenu（线程）", () => {
 		).toBeTruthy();
 		type("@int:abc");
 		expect(await screen.findByText(i18n.t("mentions.empty"))).toBeTruthy();
+	});
+
+	it("Space 协调对话：裸 @ 列能提及的线程、不问 Core；Tab 跳过 Files / Git / MCP / SSH；显式写这些作用域时写明不可用", async () => {
+		const sib = "T-0193a1b2-0000-7000-8000-000000000a02";
+		indexStore.setState({
+			threads: {
+				[sib]: {
+					id: sib,
+					title: "同项目的线程",
+					titleSource: "user",
+					state: "idle",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 1,
+				},
+			},
+		});
+		getMentionable.mockResolvedValue({ data: { threadIds: [sib] } });
+		cmd.mockResolvedValue(items());
+		const { input, type, key } = setup({
+			threadId: T,
+			initial: "",
+			space: true,
+		});
+		type("@");
+		await waitFor(() =>
+			expect(
+				option(`chat:thread://${sib}`)?.getAttribute("aria-selected"),
+			).toBe("true"),
+		);
+		expect(cmd).not.toHaveBeenCalled();
+
+		// 不限 → Models → Chat → Secrets → （跳过 Files）Models
+		const tabs = ["@m:", "@chat:", "@s:", "@m:"];
+		for (const want of tabs) {
+			key("Tab");
+			expect(input.value).toBe(want);
+		}
+
+		type("@git:");
+		expect(await screen.findByText(i18n.t("mentions.notInSpace"))).toBeTruthy();
+		expect(cmd).not.toHaveBeenCalledWith(
+			T,
+			expect.objectContaining({ lock: "vcs" }),
+		);
 	});
 });
 

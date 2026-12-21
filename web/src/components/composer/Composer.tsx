@@ -333,6 +333,7 @@ export const Composer = memo(function Composer({
 		replaceRange: tok.replaceRange,
 		onCreateSecret: (name) => tok.openSecretDialog(name ? { name } : undefined),
 		enabled: !disabled && !text.startsWith("/"),
+		space: kind === "space",
 	});
 	const ime = useImeComposition();
 	/** 最近一次从预测插入的文本（轮换用）；之后的任何其他编辑都清掉它。 */
