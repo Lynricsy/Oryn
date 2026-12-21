@@ -26,7 +26,7 @@ func TestAuthorizeURLAndExchange(t *testing.T) {
 
 	au, err := e.s.BeginAuthorize(e.ctx, ServerSpec{URL: e.f.mcpURL() + "/"})
 	require.NoError(t, err)
-	u, err := url.Parse(au)
+	u, err := url.Parse(au.URL)
 	require.NoError(t, err)
 	q := u.Query()
 	assert.Equal(t, "code", q.Get("response_type"))
@@ -37,8 +37,8 @@ func TestAuthorizeURLAndExchange(t *testing.T) {
 	assert.Equal(t, "https://oryn.example"+CallbackPath, q.Get("redirect_uri"))
 	assert.True(t, strings.HasPrefix(q.Get("state"), "mos_"))
 
-	code, state := e.f.approve(t, au)
-	key, err := e.s.FinishAuthorize(e.ctx, code, state)
+	code, state := e.f.approve(t, au.URL)
+	key, err := e.s.FinishAuthorize(e.ctx, code, state, "")
 	require.NoError(t, err)
 	assert.Equal(t, agentcfg.MCPRouteKey(e.canonical()), key)
 	tr := e.f.lastTokenReq()
@@ -76,7 +76,7 @@ func TestAuthorizeScopePrecedence(t *testing.T) {
 	scopeOf := func(e *testEnv, spec ServerSpec) string {
 		au, err := e.s.BeginAuthorize(e.ctx, spec)
 		require.NoError(t, err)
-		u, _ := url.Parse(au)
+		u, _ := url.Parse(au.URL)
 		return u.Query().Get("scope")
 	}
 	e := newTestEnv(t, func(f *fakeAS) { f.challengeScope = "c"; f.scopesSupported = []string{"a", "b"} })
@@ -86,14 +86,6 @@ func TestAuthorizeScopePrecedence(t *testing.T) {
 	assert.Equal(t, "c", scopeOf(e, e.spec()))
 	e.f.set(func(f *fakeAS) { f.challengeScope = "" })
 	assert.Equal(t, "a b", scopeOf(e, e.spec()))
-}
-
-func TestAuthorizePublicURLRequired(t *testing.T) {
-	e := newTestEnv(t)
-	s := New(Config{Store: e.st, Box: e.box, HTTP: e.f.srv.Client()})
-	_, err := s.BeginAuthorize(e.ctx, e.spec())
-	requireCode(t, err, "public_url_required", http.StatusConflict)
-	assert.Zero(t, e.f.hitCount("/mcp"))
 }
 
 // TestAuthorizePKCEUnsupported 覆盖 D5：声明了 code_challenge_methods_supported 却不含 S256 才拒绝。
@@ -115,15 +107,15 @@ func TestAuthorizeOwnerClientPreferred(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTestEnv(t, func(f *fakeAS) { f.authMethods = c.methods })
 			secret := "s3cret/+"
-			require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "owner-id", &secret))
+			require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "owner-id", &secret, ""))
 			spec := e.spec()
 			spec.ClientID = "cfg-id"
 			au, err := e.s.BeginAuthorize(e.ctx, spec)
 			require.NoError(t, err)
-			u, _ := url.Parse(au)
+			u, _ := url.Parse(au.URL)
 			assert.Equal(t, "owner-id", u.Query().Get("client_id"))
-			code, state := e.f.approve(t, au)
-			key, err := e.s.FinishAuthorize(e.ctx, code, state)
+			code, state := e.f.approve(t, au.URL)
+			key, err := e.s.FinishAuthorize(e.ctx, code, state, "")
 			require.NoError(t, err)
 			tr := e.f.lastTokenReq()
 			if c.name == "basic" {
@@ -152,16 +144,16 @@ func TestAuthorizeOwnerClientPreferred(t *testing.T) {
 func TestAuthorizeOwnerClientChange(t *testing.T) {
 	e := newTestEnv(t)
 	secret := "s1"
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", &secret))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", &secret, ""))
 	key := e.authorize(e.spec())
 
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", nil, ""))
 	cred, _, err := e.s.Get(e.ctx, key)
 	require.NoError(t, err)
 	assert.True(t, cred.HasSecret)
 	assert.Equal(t, "ok", cred.Status)
 
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "b", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "b", nil, ""))
 	cred, _, err = e.s.Get(e.ctx, key)
 	require.NoError(t, err)
 	assert.Equal(t, "unauthorized", cred.Status)
@@ -172,13 +164,13 @@ func TestAuthorizeOwnerClientChange(t *testing.T) {
 	_, err = e.s.AccessToken(e.ctx, key)
 	requireCode(t, err, "mcp_oauth_required", http.StatusUnauthorized)
 
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "", nil, ""))
 	cred, _, err = e.s.Get(e.ctx, key)
 	require.NoError(t, err)
 	assert.Empty(t, cred.ClientSource)
 	assert.Empty(t, cred.ClientID)
 
-	err = e.s.SetOwnerClient(e.ctx, "ftp://x", "a", nil)
+	err = e.s.SetOwnerClient(e.ctx, "ftp://x", "a", nil, "")
 	requireCode(t, err, "invalid_request", http.StatusBadRequest)
 }
 
@@ -187,29 +179,29 @@ func TestAuthorizeStateInvalid(t *testing.T) {
 	e := newTestEnv(t)
 	au, err := e.s.BeginAuthorize(e.ctx, e.spec())
 	require.NoError(t, err)
-	code, state := e.f.approve(t, au)
-	_, err = e.s.FinishAuthorize(e.ctx, code, state)
+	code, state := e.f.approve(t, au.URL)
+	_, err = e.s.FinishAuthorize(e.ctx, code, state, "")
 	require.NoError(t, err)
-	_, err = e.s.FinishAuthorize(e.ctx, code, state)
+	_, err = e.s.FinishAuthorize(e.ctx, code, state, "")
 	requireCode(t, err, "state_invalid", http.StatusBadRequest)
 
 	au, err = e.s.BeginAuthorize(e.ctx, e.spec())
 	require.NoError(t, err)
-	code, state = e.f.approve(t, au)
+	code, state = e.f.approve(t, au.URL)
 	e.clock.Add(stateTTL + time.Second)
-	_, err = e.s.FinishAuthorize(e.ctx, code, state)
+	_, err = e.s.FinishAuthorize(e.ctx, code, state, "")
 	requireCode(t, err, "state_invalid", http.StatusBadRequest)
 
-	_, err = e.s.FinishAuthorize(e.ctx, "c", "mos_unknown")
+	_, err = e.s.FinishAuthorize(e.ctx, "c", "mos_unknown", "")
 	requireCode(t, err, "state_invalid", http.StatusBadRequest)
-	_, err = e.s.FinishAuthorize(e.ctx, "c", "")
+	_, err = e.s.FinishAuthorize(e.ctx, "c", "", "")
 	requireCode(t, err, "state_invalid", http.StatusBadRequest)
 
 	au, err = e.s.BeginAuthorize(e.ctx, e.spec())
 	require.NoError(t, err)
-	code, state = e.f.approve(t, au)
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "other", nil))
-	_, err = e.s.FinishAuthorize(e.ctx, code, state)
+	code, state = e.f.approve(t, au.URL)
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "other", nil, ""))
+	_, err = e.s.FinishAuthorize(e.ctx, code, state, "")
 	requireCode(t, err, "state_invalid", http.StatusBadRequest)
 }
 

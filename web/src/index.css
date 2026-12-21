@@ -220,7 +220,7 @@ body {
 .quick-chat,
 .quick-chat :has(> .morph-late),
 .quick-chat .morph-late,
-.quick-header .veil > i:first-child,
+.quick-header .veil > i,
 .quick-header .veil::after,
 .quick-header .veil-host {
 	--sq-s: 1;
@@ -230,14 +230,56 @@ body {
 .quick-chat .morph-late {
 	border-radius: var(--quick-inner);
 }
-.quick-header .veil > i:first-child,
+.quick-header .veil > i,
 .quick-header .veil::after,
 .quick-header .veil-host {
 	border-radius: var(--quick-inner) var(--quick-inner) 0 0;
 }
+/*
+ * 纱要与面板同一个顶角，但页头收起时纱只有 32px 高：第 1 层（bottom: 32%）约 22px、第 2 层约 28px、::after 32px，
+ * 都矮于 34px 圆角，圆角按盒高等比缩小（CSS 圆角重叠规则），第 2、3 层原本还从 40%、66% 处起、不带圆角。
+ * 面板不裁剪（overflow: visible），这些盒子就伸出面板圆弧外；macOS WKWebView 的 backdrop-filter 会把窗口背后的
+ * 画面糊进去，顶角成了一圈毛边（Chromium 取不到桌面，看不出来）。
+ * 所以各层都从顶边起、至少与圆角一样高，原来的色带改用纱高（cqh）写在遮罩与底色渐变里，位置不变。
+ */
 .quick-header .veil {
+	container-type: size;
 	max-height: 64px;
 	transition: max-height 180ms var(--ease);
+}
+.quick-header .veil > i,
+.quick-header .veil::after {
+	top: 0;
+	bottom: auto;
+	height: max(100cqh, var(--quick-inner));
+}
+.quick-header .veil > i:nth-child(1) {
+	--m: linear-gradient(to bottom, #000 42.16cqh, transparent 68cqh);
+}
+.quick-header .veil > i:nth-child(2) {
+	--m: linear-gradient(
+		to bottom,
+		transparent 40cqh,
+		#000 57.48cqh,
+		#000 65.76cqh,
+		transparent 86cqh
+	);
+}
+.quick-header .veil > i:nth-child(3) {
+	--m: linear-gradient(
+		to bottom,
+		transparent 66cqh,
+		#000 81.3cqh,
+		transparent 100cqh
+	);
+}
+.quick-header .veil::after {
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklab, var(--panel) 62%, transparent),
+		color-mix(in oklab, var(--panel) 34%, transparent) 60cqh,
+		transparent 100cqh
+	);
 }
 .quick-header .veil-host {
 	transition:

@@ -12,6 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/mcpauth"
 )
 
@@ -99,12 +100,36 @@ func (s *Server) AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request,
 		WriteError(w, http.StatusNotFound, "not_found", "没有这个 OAuth MCP 服务器")
 		return
 	}
-	u, err := ms.BeginAuthorize(r.Context(), spec)
+	a, err := ms.BeginAuthorize(r.Context(), spec)
 	if err != nil {
 		writeMCPAuthErr(w, r, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, apigen.McpOAuthAuthorizeResult{AuthorizeURL: u})
+	WriteJSON(w, http.StatusOK, apigen.McpOAuthAuthorizeResult{AuthorizeURL: a.URL, RedirectURI: a.RedirectURI, Manual: a.Manual})
+}
+
+// FinishMcpOAuthManual 对应 `POST /api/v1/mcp/oauth/{key}/callback`：主人粘贴 loopback 回调链接完成授权。
+func (s *Server) FinishMcpOAuthManual(w http.ResponseWriter, r *http.Request, key string) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	cs, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	ms, ok := s.mcpAuthSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.McpOAuthCallbackInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if _, err := ms.FinishManual(r.Context(), key, in.CallbackURL); err != nil {
+		writeMCPAuthErr(w, r, err)
+		return
+	}
+	s.writeMcpOAuthServer(w, r, cs, key)
 }
 
 // DisconnectMcpOAuthServer 对应 `DELETE /api/v1/mcp/oauth/{key}`。
@@ -146,10 +171,19 @@ func (s *Server) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key s
 		WriteError(w, http.StatusNotFound, "not_found", "没有这个 OAuth MCP 服务器")
 		return
 	}
-	if err := ms.SetOwnerClient(r.Context(), spec.URL, in.ClientID, in.ClientSecret); err != nil {
+	mode := ""
+	if in.CallbackMode != nil {
+		mode = string(*in.CallbackMode)
+	}
+	if err := ms.SetOwnerClient(r.Context(), spec.URL, in.ClientID, in.ClientSecret, mode); err != nil {
 		writeMCPAuthErr(w, r, err)
 		return
 	}
+	s.writeMcpOAuthServer(w, r, cs, key)
+}
+
+// writeMcpOAuthServer 回写 key 对应的服务器列表项；不在列表里时 404。
+func (s *Server) writeMcpOAuthServer(w http.ResponseWriter, r *http.Request, cs *coord.Service, key string) {
 	servers, err := cs.MCPOAuthServers(r.Context())
 	if err != nil {
 		writeCoordErr(w, r, err)
@@ -189,7 +223,11 @@ func (s *Server) FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params a
 	if params.State != nil {
 		state = *params.State
 	}
-	key, err := ms.FinishAuthorize(r.Context(), code, state)
+	iss := ""
+	if params.Iss != nil {
+		iss = *params.Iss
+	}
+	key, err := ms.FinishAuthorize(r.Context(), code, state, iss)
 	if err != nil {
 		var me *mcpauth.Error
 		if errors.As(err, &me) {

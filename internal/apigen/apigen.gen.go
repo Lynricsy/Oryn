@@ -3344,6 +3344,24 @@ func (e MainMessageSource) Valid() bool {
 	}
 }
 
+// Defines values for McpOAuthCallbackMode.
+const (
+	McpCallbackAuto   McpOAuthCallbackMode = "auto"
+	McpCallbackManual McpOAuthCallbackMode = "manual"
+)
+
+// Valid indicates whether the value is a known member of the McpOAuthCallbackMode enum.
+func (e McpOAuthCallbackMode) Valid() bool {
+	switch e {
+	case McpCallbackAuto:
+		return true
+	case McpCallbackManual:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpOAuthClientSource.
 const (
 	McpClientConfig McpOAuthClientSource = "config"
@@ -14917,7 +14935,34 @@ type MainTurnTitlePage struct {
 type McpOAuthAuthorizeResult struct {
 	// AuthorizeURL 授权服务器的授权地址（在浏览器里打开）
 	AuthorizeURL string `json:"authorizeUrl"`
+
+	// Manual 为真时用的是 loopback 回调：同意后把浏览器地址栏的链接经 `finishMcpOAuthManual` 粘贴回来
+	Manual bool `json:"manual"`
+
+	// RedirectURI 这次授权用的回调地址
+	RedirectURI string `json:"redirectUri"`
 }
+
+// McpOAuthCallback 服务器的回调方式与回调地址（给主人在授权服务器登记客户端用）
+type McpOAuthCallback struct {
+	// LoopbackRedirectURI 该服务器专属的 loopback 回调地址
+	LoopbackRedirectURI string `json:"loopbackRedirectUri"`
+
+	// Mode 回调方式：`auto` 有公网回调用公网，没配 `public_url` 或动态注册拒绝公网回调时退到 loopback；`manual` 一律 loopback，主人粘贴回调链接
+	Mode McpOAuthCallbackMode `json:"mode"`
+
+	// PublicRedirectURI 公网回调地址；没配 `public_url` 时省略
+	PublicRedirectURI *string `json:"publicRedirectUri,omitempty"`
+}
+
+// McpOAuthCallbackInput defines model for McpOAuthCallbackInput.
+type McpOAuthCallbackInput struct {
+	// CallbackURL 授权后浏览器地址栏里的完整链接
+	CallbackURL string `json:"callbackUrl"`
+}
+
+// McpOAuthCallbackMode 回调方式：`auto` 有公网回调用公网，没配 `public_url` 或动态注册拒绝公网回调时退到 loopback；`manual` 一律 loopback，主人粘贴回调链接
+type McpOAuthCallbackMode string
 
 // McpOAuthClient 授权用的 OAuth 客户端（不回传 secret）
 type McpOAuthClient struct {
@@ -14933,6 +14978,9 @@ type McpOAuthClientSource string
 
 // McpOAuthClientInput defines model for McpOAuthClientInput.
 type McpOAuthClientInput struct {
+	// CallbackMode 回调方式：`auto` 有公网回调用公网，没配 `public_url` 或动态注册拒绝公网回调时退到 loopback；`manual` 一律 loopback，主人粘贴回调链接
+	CallbackMode *McpOAuthCallbackMode `json:"callbackMode,omitempty"`
+
 	// ClientID 空串 = 清除主人登记的客户端
 	ClientID string `json:"clientId"`
 
@@ -14942,6 +14990,9 @@ type McpOAuthClientInput struct {
 
 // McpOAuthServer 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M43）
 type McpOAuthServer struct {
+	// Callback 服务器的回调方式与回调地址（给主人在授权服务器登记客户端用）
+	Callback McpOAuthCallback `json:"callback"`
+
 	// Client 授权用的 OAuth 客户端（不回传 secret）
 	Client *McpOAuthClient `json:"client,omitempty"`
 
@@ -23868,6 +23919,9 @@ type ReceiveGitHubWebhookJSONBody map[string]interface{}
 type FinishMcpOAuthParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
 	State *string `form:"state,omitempty" json:"state,omitempty"`
+
+	// Iss RFC 9207 授权服务器标识；带了就必须与这次授权的 issuer 一致
+	Iss   *string `form:"iss,omitempty" json:"iss,omitempty"`
 	Error *string `form:"error,omitempty" json:"error,omitempty"`
 }
 
@@ -24506,6 +24560,9 @@ type TriageGitHubIssueJSONRequestBody = GitHubTriageRequest
 
 // UpdateGitHubTriggerJSONRequestBody defines body for UpdateGitHubTrigger for application/json ContentType.
 type UpdateGitHubTriggerJSONRequestBody = GitHubTriggerPatch
+
+// FinishMcpOAuthManualJSONRequestBody defines body for FinishMcpOAuthManual for application/json ContentType.
+type FinishMcpOAuthManualJSONRequestBody = McpOAuthCallbackInput
 
 // PutMcpOAuthClientJSONRequestBody defines body for PutMcpOAuthClient for application/json ContentType.
 type PutMcpOAuthClientJSONRequestBody = McpOAuthClientInput
@@ -28727,6 +28784,9 @@ type ServerInterface interface {
 	// AuthorizeMcpOAuthServer 开始授权：发现授权服务器、准备客户端，返回授权地址
 	// (POST /api/v1/mcp/oauth/{key}/authorize)
 	AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string)
+	// FinishMcpOAuthManual 粘贴 loopback 回调链接完成授权（只接受主人的网页会话或设备）
+	// (POST /api/v1/mcp/oauth/{key}/callback)
+	FinishMcpOAuthManual(w http.ResponseWriter, r *http.Request, key string)
 	// PutMcpOAuthClient 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
 	// (PUT /api/v1/mcp/oauth/{key}/client)
 	PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key string)
@@ -31280,6 +31340,12 @@ func (_ Unimplemented) DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.R
 // AuthorizeMcpOAuthServer 开始授权：发现授权服务器、准备客户端，返回授权地址
 // (POST /api/v1/mcp/oauth/{key}/authorize)
 func (_ Unimplemented) AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FinishMcpOAuthManual 粘贴 loopback 回调链接完成授权（只接受主人的网页会话或设备）
+// (POST /api/v1/mcp/oauth/{key}/callback)
+func (_ Unimplemented) FinishMcpOAuthManual(w http.ResponseWriter, r *http.Request, key string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -39759,6 +39825,32 @@ func (siw *ServerInterfaceWrapper) AuthorizeMcpOAuthServer(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// FinishMcpOAuthManual operation middleware
+func (siw *ServerInterfaceWrapper) FinishMcpOAuthManual(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishMcpOAuthManual(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutMcpOAuthClient operation middleware
 func (siw *ServerInterfaceWrapper) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request) {
 
@@ -45602,6 +45694,19 @@ func (siw *ServerInterfaceWrapper) FinishMcpOAuth(w http.ResponseWriter, r *http
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "iss" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "iss", r.URL.Query(), &params.Iss, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "iss"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "iss", Err: err})
 		}
 		return
 	}
@@ -51621,6 +51726,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/mcp/oauth/{key}/client", wrapper.PutMcpOAuthClient)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/mcp/oauth/{key}/callback", wrapper.FinishMcpOAuthManual)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/provider-logins", wrapper.GetProviderLogins)

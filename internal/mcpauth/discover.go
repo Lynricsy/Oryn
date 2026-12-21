@@ -32,6 +32,8 @@ type authServerMeta struct {
 	// CodeChallengeMethodsSupported 为 nil 表示元数据没有声明（D5：照常用 S256）。
 	CodeChallengeMethodsSupported     *[]string `json:"code_challenge_methods_supported"`
 	TokenEndpointAuthMethodsSupported []string  `json:"token_endpoint_auth_methods_supported"`
+	// IssParameterSupported 为真时授权响应必须带 iss（RFC 9207）。
+	IssParameterSupported bool `json:"authorization_response_iss_parameter_supported"`
 }
 
 // discovery 是一次发现的结果。

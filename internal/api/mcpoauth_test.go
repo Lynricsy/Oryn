@@ -293,6 +293,87 @@ func TestMcpOAuthAuthorizeAndCallback(t *testing.T) {
 	assert.NotContains(t, string(body), "SENTINEL", "列表不含令牌")
 }
 
+// 手动回调：putMcpOAuthClient 设 callbackMode=manual 后授权结果 manual 为真、回调是该服务器的 loopback 地址；
+// 公开回调入口拒收这次的 state 且不消费；粘贴接口只放行主人，错链接 400 且不消费，正确链接完成授权并回服务器。
+func TestMcpOAuthManualCallback(t *testing.T) {
+	me := newMcpRestEnv(t)
+	me.putGlobalMCP(`{"mcpServers":{"fake":{"type":"http","url":"` + me.mcpURL() + `","oauth":{}}}}`)
+	key := me.key()
+	loopback := mcpauth.LoopbackCallbackURL(key)
+
+	resp, body := me.do("web", "PUT", "/api/v1/mcp/oauth/"+key+"/client", map[string]any{"clientId": "", "callbackMode": "manual"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var srv apigen.McpOAuthServer
+	require.NoError(t, json.Unmarshal(body, &srv))
+	assert.Equal(t, apigen.McpOAuthCallback{Mode: apigen.McpCallbackManual, LoopbackRedirectURI: loopback,
+		PublicRedirectURI: new(h2PublicURL + mcpauth.CallbackPath)}, srv.Callback)
+
+	resp, body = me.do("web", "POST", "/api/v1/mcp/oauth/"+key+"/authorize", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var res apigen.McpOAuthAuthorizeResult
+	require.NoError(t, json.Unmarshal(body, &res))
+	assert.True(t, res.Manual)
+	assert.Equal(t, loopback, res.RedirectURI)
+	code, state := me.as.approve(t, res.AuthorizeURL)
+	q := url.Values{"code": {code}, "state": {state}}
+
+	resp, body = me.do("", "GET", "/api/v1/public/mcp/oauth/callback?"+q.Encode(), nil)
+	require.Equal(t, http.StatusFound, resp.StatusCode, string(body))
+	assert.Equal(t, h2PublicURL+"/settings/mcp?error=state_invalid", resp.Header.Get("Location"))
+
+	path := "/api/v1/mcp/oauth/" + key + "/callback"
+	link := map[string]any{"callbackUrl": loopback + "?" + q.Encode()}
+	status, out := me.assistant("POST", path, link)
+	assert.Equal(t, http.StatusForbidden, status, string(out))
+	resp, body = me.do("recovery", "POST", path, link)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
+	resp, body = me.do("web", "POST", path, map[string]any{"callbackUrl": h2PublicURL + mcpauth.CallbackPath + "?" + q.Encode()})
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Equal(t, "callback_invalid", mcpErrCode(t, body))
+
+	resp, body = me.do("web", "POST", path, link)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.NoError(t, json.Unmarshal(body, &srv))
+	assert.Equal(t, apigen.McpOAuthOk, srv.Status)
+	assert.NotContains(t, string(body), "SENTINEL", "响应不含令牌")
+	resp, body = me.do("web", "POST", path, link)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Equal(t, "state_invalid", mcpErrCode(t, body))
+}
+
+// putMcpOAuthClient 带非法 callbackMode：400 invalid_request，且什么都不写（主人登记的客户端、令牌与回调方式都不变）。
+func TestMcpOAuthPutClientInvalidModeWritesNothing(t *testing.T) {
+	me := newMcpRestEnv(t)
+	me.putGlobalMCP(`{"mcpServers":{"fake":{"type":"http","url":"` + me.mcpURL() + `","oauth":{}}}}`)
+	key := me.key()
+	path := "/api/v1/mcp/oauth/" + key + "/client"
+	resp, body := me.do("web", "PUT", path, map[string]any{"clientId": "owner-cid"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = me.do("web", "POST", "/api/v1/mcp/oauth/"+key+"/authorize", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var res apigen.McpOAuthAuthorizeResult
+	require.NoError(t, json.Unmarshal(body, &res))
+	code, state := me.as.approve(t, res.AuthorizeURL)
+	resp, body = me.do("", "GET", "/api/v1/public/mcp/oauth/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), nil)
+	require.Equal(t, http.StatusFound, resp.StatusCode, string(body))
+	require.Equal(t, h2PublicURL+"/settings/mcp?authorized="+key, resp.Header.Get("Location"))
+
+	resp, body = me.do("web", "PUT", path, map[string]any{"clientId": "", "callbackMode": "bad"})
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Equal(t, "invalid_request", mcpErrCode(t, body))
+
+	resp, body = me.do("web", "GET", "/api/v1/mcp/oauth", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var list apigen.McpOAuthServerList
+	require.NoError(t, json.Unmarshal(body, &list))
+	require.Len(t, list.Servers, 1)
+	srv := list.Servers[0]
+	assert.Equal(t, apigen.McpOAuthOk, srv.Status, "令牌没被清掉")
+	require.NotNil(t, srv.Client)
+	assert.Equal(t, apigen.McpOAuthClient{Source: apigen.McpClientOwner, ClientID: "owner-cid"}, *srv.Client)
+	assert.Equal(t, apigen.McpCallbackAuto, srv.Callback.Mode)
+}
+
 // putMcpServer：名字、URL、字段组合的校验；同名 409；写入对应层的 mcp.json 并保留原有内容；oauth 条目返回规范 URL 的路由键。
 func TestPutMcpServer(t *testing.T) {
 	me := newMcpRestEnv(t)

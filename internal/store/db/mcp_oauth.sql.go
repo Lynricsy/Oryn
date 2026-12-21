@@ -26,22 +26,16 @@ func (q *Queries) ClearMcpOAuthTokens(ctx context.Context, arg ClearMcpOAuthToke
 	return err
 }
 
-const consumeMcpOAuthState = `-- name: ConsumeMcpOAuthState :one
-DELETE FROM mcp_oauth_states WHERE state_hash = ?1 RETURNING state_hash, credential_id, verifier_enc, client_id, redirect_uri, expires_at
+const consumeMcpOAuthState = `-- name: ConsumeMcpOAuthState :execrows
+DELETE FROM mcp_oauth_states WHERE state_hash = ?1
 `
 
-func (q *Queries) ConsumeMcpOAuthState(ctx context.Context, stateHash string) (McpOauthState, error) {
-	row := q.db.QueryRowContext(ctx, consumeMcpOAuthState, stateHash)
-	var i McpOauthState
-	err := row.Scan(
-		&i.StateHash,
-		&i.CredentialID,
-		&i.VerifierEnc,
-		&i.ClientID,
-		&i.RedirectUri,
-		&i.ExpiresAt,
-	)
-	return i, err
+func (q *Queries) ConsumeMcpOAuthState(ctx context.Context, stateHash string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeMcpOAuthState, stateHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteExpiredMcpOAuthStates = `-- name: DeleteExpiredMcpOAuthStates :exec
@@ -54,7 +48,7 @@ func (q *Queries) DeleteExpiredMcpOAuthStates(ctx context.Context, now int64) er
 }
 
 const getMcpOAuthCredentialByID = `-- name: GetMcpOAuthCredentialByID :one
-SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials WHERE id = ?1
+SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at, callback_mode FROM mcp_oauth_credentials WHERE id = ?1
 `
 
 func (q *Queries) GetMcpOAuthCredentialByID(ctx context.Context, id string) (McpOauthCredential, error) {
@@ -83,13 +77,14 @@ func (q *Queries) GetMcpOAuthCredentialByID(ctx context.Context, id string) (Mcp
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CallbackMode,
 	)
 	return i, err
 }
 
 const getMcpOAuthCredentialByKey = `-- name: GetMcpOAuthCredentialByKey :one
 
-SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials WHERE route_key = ?1
+SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at, callback_mode FROM mcp_oauth_credentials WHERE route_key = ?1
 `
 
 // M43 MCP OAuth credentials (internal/mcpauth). Keep comments ASCII: sqlc miscomputes offsets after multibyte text.
@@ -119,12 +114,13 @@ func (q *Queries) GetMcpOAuthCredentialByKey(ctx context.Context, routeKey strin
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CallbackMode,
 	)
 	return i, err
 }
 
 const getMcpOAuthCredentialByURL = `-- name: GetMcpOAuthCredentialByURL :one
-SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials WHERE server_url = ?1
+SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at, callback_mode FROM mcp_oauth_credentials WHERE server_url = ?1
 `
 
 func (q *Queries) GetMcpOAuthCredentialByURL(ctx context.Context, serverUrl string) (McpOauthCredential, error) {
@@ -153,6 +149,28 @@ func (q *Queries) GetMcpOAuthCredentialByURL(ctx context.Context, serverUrl stri
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CallbackMode,
+	)
+	return i, err
+}
+
+const getMcpOAuthState = `-- name: GetMcpOAuthState :one
+SELECT state_hash, credential_id, verifier_enc, client_id, redirect_uri, expires_at, manual, issuer, iss_required FROM mcp_oauth_states WHERE state_hash = ?1
+`
+
+func (q *Queries) GetMcpOAuthState(ctx context.Context, stateHash string) (McpOauthState, error) {
+	row := q.db.QueryRowContext(ctx, getMcpOAuthState, stateHash)
+	var i McpOauthState
+	err := row.Scan(
+		&i.StateHash,
+		&i.CredentialID,
+		&i.VerifierEnc,
+		&i.ClientID,
+		&i.RedirectUri,
+		&i.ExpiresAt,
+		&i.Manual,
+		&i.Issuer,
+		&i.IssRequired,
 	)
 	return i, err
 }
@@ -181,8 +199,10 @@ func (q *Queries) InsertMcpOAuthCredential(ctx context.Context, arg InsertMcpOAu
 }
 
 const insertMcpOAuthState = `-- name: InsertMcpOAuthState :exec
-INSERT INTO mcp_oauth_states (state_hash, credential_id, verifier_enc, client_id, redirect_uri, expires_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+INSERT INTO mcp_oauth_states (state_hash, credential_id, verifier_enc, client_id, redirect_uri, expires_at,
+    manual, issuer, iss_required)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+    ?7, ?8, ?9)
 `
 
 type InsertMcpOAuthStateParams struct {
@@ -192,6 +212,9 @@ type InsertMcpOAuthStateParams struct {
 	ClientID     string `json:"clientId"`
 	RedirectUri  string `json:"redirectUri"`
 	ExpiresAt    int64  `json:"expiresAt"`
+	Manual       int64  `json:"manual"`
+	Issuer       string `json:"issuer"`
+	IssRequired  int64  `json:"issRequired"`
 }
 
 func (q *Queries) InsertMcpOAuthState(ctx context.Context, arg InsertMcpOAuthStateParams) error {
@@ -202,12 +225,15 @@ func (q *Queries) InsertMcpOAuthState(ctx context.Context, arg InsertMcpOAuthSta
 		arg.ClientID,
 		arg.RedirectUri,
 		arg.ExpiresAt,
+		arg.Manual,
+		arg.Issuer,
+		arg.IssRequired,
 	)
 	return err
 }
 
 const listMcpOAuthCredentials = `-- name: ListMcpOAuthCredentials :many
-SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials ORDER BY server_url
+SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at, callback_mode FROM mcp_oauth_credentials ORDER BY server_url
 `
 
 func (q *Queries) ListMcpOAuthCredentials(ctx context.Context) ([]McpOauthCredential, error) {
@@ -242,6 +268,7 @@ func (q *Queries) ListMcpOAuthCredentials(ctx context.Context) ([]McpOauthCreden
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CallbackMode,
 		); err != nil {
 			return nil, err
 		}
@@ -317,6 +344,21 @@ func (q *Queries) RotateMcpOAuthTokens(ctx context.Context, arg RotateMcpOAuthTo
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setMcpOAuthCallbackMode = `-- name: SetMcpOAuthCallbackMode :exec
+UPDATE mcp_oauth_credentials SET callback_mode = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetMcpOAuthCallbackModeParams struct {
+	CallbackMode string `json:"callbackMode"`
+	Now          int64  `json:"now"`
+	ID           string `json:"id"`
+}
+
+func (q *Queries) SetMcpOAuthCallbackMode(ctx context.Context, arg SetMcpOAuthCallbackModeParams) error {
+	_, err := q.db.ExecContext(ctx, setMcpOAuthCallbackMode, arg.CallbackMode, arg.Now, arg.ID)
+	return err
 }
 
 const setMcpOAuthClient = `-- name: SetMcpOAuthClient :exec

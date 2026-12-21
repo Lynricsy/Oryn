@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -31,38 +32,74 @@ type clientAuth struct {
 	id, secret, method string
 }
 
-// chooseClient 按 D4 取本次授权用的客户端：主人登记的 > mcp.json 的 oauth.clientId > 已存且回调相同的 DCR 注册 >
-// 新做一次 DCR；都没有时回 409 oauth_client_required。返回的客户端已写进凭据行（主人登记的本来就在）。
-func (s *Service) chooseClient(ctx context.Context, row db.McpOauthCredential, spec ServerSpec, as authServerMeta, callback string) (clientAuth, error) {
-	src, id := deref(row.ClientSource), deref(row.ClientID)
+// chooseClient 按 D4 取本次授权用的客户端：主人登记的 > mcp.json 的 oauth.clientId > 已存且回调可用的 DCR 注册 >
+// 新做一次 DCR；授权服务器没有注册端点时回 409 oauth_client_required，注册失败回 409 oauth_registration_failed。
+// 返回的客户端已写进凭据行（主人登记的本来就在），并返回本次授权用的回调地址。
+//
+// 回调：manual 为真（主人选了手动，或没有 public_url）时只用 loopback；否则用公网回调 public，但 DCR 拒绝公网回调
+// （invalid_redirect_uri / invalid_client_metadata）时改用 loopback（已有 loopback 注册就复用）。自动模式每次授权都先试
+// 公网回调，授权服务器以后接受了公网回调或主人从手动切回自动，都会回到自动回调。
+func (s *Service) chooseClient(ctx context.Context, row db.McpOauthCredential, spec ServerSpec, as authServerMeta, public, loopback string, manual bool) (clientAuth, string, error) {
+	callback := public
+	if manual {
+		callback = loopback
+	}
+	src, id, redirect := deref(row.ClientSource), deref(row.ClientID), deref(row.RedirectUri)
 	switch {
 	case src == sourceOwner && id != "":
 		if len(row.ClientSecretEnc) == 0 {
-			return clientAuth{id: id, method: authNone}, nil
+			return clientAuth{id: id, method: authNone}, callback, nil
 		}
-		return clientAuth{id: id, method: secretMethod(as.TokenEndpointAuthMethodsSupported)}, nil
+		return clientAuth{id: id, method: secretMethod(as.TokenEndpointAuthMethodsSupported)}, callback, nil
 	case spec.ClientID != "":
-		if src != sourceConfig || id != spec.ClientID || deref(row.RedirectUri) != callback {
+		if src != sourceConfig || id != spec.ClientID || redirect != callback {
 			if err := s.setClient(ctx, row.ID, spec.ClientID, sourceConfig, callback); err != nil {
-				return clientAuth{}, err
+				return clientAuth{}, "", err
 			}
 		}
-		return clientAuth{id: spec.ClientID, method: authNone}, nil
-	case src == sourceDCR && id != "" && deref(row.RedirectUri) == callback:
-		return clientAuth{id: id, method: authNone}, nil
+		return clientAuth{id: spec.ClientID, method: authNone}, callback, nil
+	case src == sourceDCR && id != "" && redirect == callback:
+		return clientAuth{id: id, method: authNone}, callback, nil
 	case as.RegistrationEndpoint != "":
 		newID, err := s.register(ctx, row.ServerUrl, as.RegistrationEndpoint, callback)
+		var re *registrationError
+		if err != nil && callback != loopback && errors.As(err, &re) && re.redirectRejected() {
+			slog.Info("mcpauth: 动态注册拒绝公网回调，改用 loopback 回调", "server", row.ServerUrl, "err", err)
+			callback = loopback
+			if src == sourceDCR && id != "" && redirect == loopback {
+				return clientAuth{id: id, method: authNone}, callback, nil
+			}
+			newID, err = s.register(ctx, row.ServerUrl, as.RegistrationEndpoint, callback)
+		}
 		if err != nil {
-			return clientAuth{}, errf(http.StatusConflict, "oauth_client_required",
+			return clientAuth{}, "", errf(http.StatusConflict, "oauth_registration_failed",
 				"dynamic client registration failed ("+err.Error()+"); register an OAuth client for this server in Oryn settings")
 		}
 		if err := s.setClient(ctx, row.ID, newID, sourceDCR, callback); err != nil {
-			return clientAuth{}, err
+			return clientAuth{}, "", err
 		}
-		return clientAuth{id: newID, method: authNone}, nil
+		return clientAuth{id: newID, method: authNone}, callback, nil
 	}
-	return clientAuth{}, errf(http.StatusConflict, "oauth_client_required",
+	return clientAuth{}, "", errf(http.StatusConflict, "oauth_client_required",
 		"the authorization server does not support dynamic client registration; register an OAuth client for this server in Oryn settings")
+}
+
+// registrationError 是注册端点回的错误（RFC 7591 §3.2.2）。
+type registrationError struct {
+	status            int
+	code, description string
+}
+
+func (e *registrationError) Error() string {
+	if e.code == "" {
+		return fmt.Sprintf("HTTP %d", e.status)
+	}
+	return fmt.Sprintf("HTTP %d: %s %s", e.status, e.code, e.description)
+}
+
+// redirectRejected 报告注册是否因回调地址（或整体客户端元数据）被拒，值得换 loopback 回调再试一次。
+func (e *registrationError) redirectRejected() bool {
+	return e.code == "invalid_redirect_uri" || e.code == "invalid_client_metadata"
 }
 
 // setClient 把 mcp.json 或 DCR 来的公开客户端写进凭据行（不带 secret）。
@@ -110,10 +147,7 @@ func (s *Service) register(ctx context.Context, serverURL, endpoint, callback st
 	}
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		if out.Error != "" {
-			return "", fmt.Errorf("HTTP %d: %s %s", resp.StatusCode, out.Error, out.ErrorDescription)
-		}
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", &registrationError{status: resp.StatusCode, code: out.Error, description: out.ErrorDescription}
 	}
 	if out.ClientID == "" {
 		return "", fmt.Errorf("registration response has no client_id")

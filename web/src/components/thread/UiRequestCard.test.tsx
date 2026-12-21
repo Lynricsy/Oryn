@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { formatDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
@@ -375,16 +381,32 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 	} as const;
 	const AUTHORIZE_URL = "https://auth.example.com/oauth/authorize?state=x";
 
-	function mcpCard() {
+	const LOOPBACK =
+		"http://127.0.0.1:47823/oryn/mcp/oauth/callback/o3f1c2a9b8e7d6054";
+
+	/** `manual` 为真时 authorize 回手动回调结果，`/callback` 记下请求体并回 200。 */
+	function mcpCard(manual = false) {
 		vi.mocked(answerUi).mockClear();
 		const calls: string[] = [];
+		const bodies: unknown[] = [];
 		const open = vi.fn<Window["open"]>(() => null);
 		vi.stubGlobal("open", open);
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (input: Request) => {
-				calls.push(`${input.method} ${new URL(input.url).pathname}`);
-				return Response.json({ authorizeUrl: AUTHORIZE_URL });
+				const path = new URL(input.url).pathname;
+				calls.push(`${input.method} ${path}`);
+				if (path.endsWith("/callback")) {
+					bodies.push(await input.json());
+					return Response.json({});
+				}
+				return Response.json({
+					authorizeUrl: AUTHORIZE_URL,
+					redirectUri: manual
+						? LOOPBACK
+						: "https://oryn.example.com/api/v1/public/mcp/oauth/callback",
+					manual,
+				});
 			}),
 		);
 		const qc = new QueryClient({
@@ -395,7 +417,7 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 				<UiRequestCard threadId="T-ui" req={req} queued={0} />
 			</QueryClientProvider>,
 		);
-		return { view, calls, open };
+		return { view, calls, bodies, open };
 	}
 
 	it("标题用语言包文案，显示服务器地址与三个按钮", () => {
@@ -422,6 +444,45 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 		expect(calls).toEqual([
 			"POST /api/v1/mcp/oauth/o3f1c2a9b8e7d6054/authorize",
 		]);
+		expect(answerUi).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
+
+	it("去授权得到手动回调：弹出粘贴回调链接对话框，提交后关闭，不作答", async () => {
+		const { calls, bodies, open } = mcpCard(true);
+		fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+		await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+		const dialog = await screen.findByTestId("mcp-oauth-manual");
+		expect(screen.getByTestId("mcp-oauth-manual-redirect")).toHaveTextContent(
+			LOOPBACK,
+		);
+		// 关掉后卡片里能重新打开
+		fireEvent.click(
+			within(screen.getByRole("dialog", { name: "粘贴回调链接" })).getByRole(
+				"button",
+				{ name: "取消" },
+			),
+		);
+		await waitFor(() =>
+			expect(screen.queryByTestId("mcp-oauth-manual")).toBeNull(),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "粘贴回调链接" }));
+		const again = await screen.findByTestId("mcp-oauth-manual");
+		const link = `${LOOPBACK}?code=c&state=s`;
+		fireEvent.change(within(again).getByLabelText("回调链接"), {
+			target: { value: link },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "完成授权" }));
+		await waitFor(() =>
+			expect(screen.queryByTestId("mcp-oauth-manual")).toBeNull(),
+		);
+		expect(calls).toEqual([
+			"POST /api/v1/mcp/oauth/o3f1c2a9b8e7d6054/authorize",
+			"POST /api/v1/mcp/oauth/o3f1c2a9b8e7d6054/callback",
+		]);
+		expect(bodies).toEqual([{ callbackUrl: link }]);
+		expect(dialog).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "粘贴回调链接" })).toBeNull();
 		expect(answerUi).not.toHaveBeenCalled();
 		vi.unstubAllGlobals();
 	});

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,6 +65,8 @@ type fakeAS struct {
 	authServers      []string // PRM 的 authorization_servers；空 = [srv.URL]
 	tokenEndpoint    string   // 空 = srv.URL + "/token"
 	noDCR            bool
+	loopbackOnlyDCR  bool // DCR 只接受 http://127.0.0.1 回调，其余回 invalid_redirect_uri
+	issSupported     bool // 元数据声明 authorization_response_iss_parameter_supported
 	authMethods      []string
 	challengeMethods []string // 非 nil 时写进 code_challenge_methods_supported
 	challengeScope   string
@@ -196,7 +199,16 @@ func (f *fakeAS) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.registers = append(f.registers, body)
 		id := fmt.Sprintf("dcr-%d", len(f.registers))
+		loopbackOnly := f.loopbackOnlyDCR
 		f.mu.Unlock()
+		if uris, _ := body["redirect_uris"].([]any); loopbackOnly {
+			for _, u := range uris {
+				if s, _ := u.(string); !strings.HasPrefix(s, "http://127.0.0.1:") {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_redirect_uri", "error_description": "not a valid scheme or host"})
+					return
+				}
+			}
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"client_id": id})
 	case "/token":
 		f.token(w, r)
@@ -229,7 +241,21 @@ func (f *fakeAS) asMeta(base string) map[string]any {
 	if f.challengeMethods != nil {
 		meta["code_challenge_methods_supported"] = f.challengeMethods
 	}
+	if f.issSupported {
+		meta["authorization_response_iss_parameter_supported"] = true
+	}
 	return meta
+}
+
+// callbackLink 扮演主人的浏览器同意后停在回调地址上：返回地址栏里的链接（iss 为空时不带）。
+func (f *fakeAS) callbackLink(t *testing.T, a Authorization, iss string) string {
+	t.Helper()
+	code, state := f.approve(t, a.URL)
+	q := url.Values{"code": {code}, "state": {state}}
+	if iss != "" {
+		q.Set("iss", iss)
+	}
+	return a.RedirectURI + "?" + q.Encode()
 }
 
 func (f *fakeAS) token(w http.ResponseWriter, r *http.Request) {
@@ -393,8 +419,8 @@ func (e *testEnv) authorize(spec ServerSpec) string {
 	e.t.Helper()
 	au, err := e.s.BeginAuthorize(e.ctx, spec)
 	require.NoError(e.t, err)
-	code, state := e.f.approve(e.t, au)
-	key, err := e.s.FinishAuthorize(e.ctx, code, state)
+	code, state := e.f.approve(e.t, au.URL)
+	key, err := e.s.FinishAuthorize(e.ctx, code, state, "")
 	require.NoError(e.t, err)
 	return key
 }

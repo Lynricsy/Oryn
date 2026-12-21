@@ -477,6 +477,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, none, "disconnectMcpOAuthServer", "putMcpServer")
 	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "authorizeMcpOAuthServer")
 	set("settings", opDeny, deny(denyCredential), "putMcpOAuthClient")
+	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "finishMcpOAuthManual")
 	// M50 Antigravity：启用与风险确认要主人本人；登录的授权地址与授权码是凭据；安装与登出经确认卡
 	set("settings", opRead, none, "getAntigravity")
 	set("settings", opWrite, none, "refreshAntigravityQuota")

@@ -4475,29 +4475,33 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 ### 存储
 
 - `mcp_oauth_credentials`（迁移 `0097_mcp_oauth.sql`）：每个规范 URL 一行。授权服务器元数据、客户端（`client_source`: `owner` | `config` | `dcr`）、`status`（`pending` | `ok` | `reauth`，对外 `pending` 显示为 `unauthorized`）、scope、过期时间、`last_error`。access token、refresh token 与主人登记的 client secret 分别用 `secrets.Box` 加密（AAD `mcp-oauth/<id>/access|refresh|client_secret`），不进 `secrets` 表，不参与 env 注入与占位符解析。
-- `mcp_oauth_states`：授权途中的一次性 state（存哈希），带 PKCE verifier 的密文、客户端与回调地址，10 分钟过期，回调时 `DELETE … RETURNING` 消费。
+- `mcp_oauth_states`：授权途中的一次性 state（存哈希），带 PKCE verifier 的密文、客户端、回调地址、回调方式（`manual`）与期望的 issuer（`issuer`、`iss_required`），10 分钟过期。兑换时先读出核对，全部通过才删除（消费）。
+- `mcp_oauth_credentials.callback_mode`（迁移 `0145_mcp_oauth_manual_callback.sql`）：主人选的回调方式，`auto`（默认）或 `manual`。
 
 ### 授权流程（`internal/mcpauth`）
 
 1. 发现：先对服务器 URL 做匿名 `initialize`，从 401 的 `WWW-Authenticate` 取 `resource_metadata`；否则依次试 RFC 9728 的 `/.well-known/oauth-protected-resource{,<路径>}`；取到授权服务器后试 RFC 8414 与 OIDC 元数据。都没有时把服务器源站当作授权服务器（MCP 2025-03-26 的做法）。
-2. 客户端：主人登记的（`putMcpOAuthClient`）> `mcp.json` 的 `oauth.clientId` > 动态注册（RFC 7591，注册结果存库复用）。都没有 → 409 `oauth_client_required`。`mcp.json` 里的 `clientSecret` 一律忽略。
-3. 授权地址带 `response_type=code`、PKCE `S256`、`state`、`resource`（RFC 8707）与 scope（`mcp.json` 的 `oauth.scope` > 挑战里的 scope > 元数据的 `scopes_supported`）。回调固定为 `<public_url>/api/v1/public/mcp/oauth/callback`，没有 `public_url` → 409 `public_url_required`。
-4. 回调换令牌成功后凭据置 `ok`，按登记顺序调用 `OnAuthorized` 钩子：撤回等这个服务器的授权卡片（CAS 成 approved 并投递结果），并让引用该路由键、agent 正在运行的线程逐个服务器发 `{"type":"mcp_action","name":<名>,"action":"reconnect"}`（不唤醒 orb）。
-5. 令牌：`AccessToken` 在过期前 120 秒内先刷新，同一凭据的并发刷新单飞；刷新被拒（`invalid_grant` / `invalid_client`）或没有 refresh token → `reauth`；临时失败时旧令牌未过期照常用，已过期回 502 `refresh_failed`。`TokenRejected`（上游 401）强制刷新一次，只在同一授权代际内返回新令牌。`Disconnect` 先尽力调吊销端点（RFC 7009），再清空令牌。
-6. 出站限制：令牌、注册与吊销端点不在 MCP 服务器同一 `host:port` 时必须是 https，且只连公网地址；只跟随同主机重定向，最多 5 次，响应体上限 1 MiB，超时 20 秒。
+2. 客户端：主人登记的（`putMcpOAuthClient`）> `mcp.json` 的 `oauth.clientId` > 动态注册（RFC 7591，注册结果存库复用）。授权服务器没有注册端点 → 409 `oauth_client_required`；注册失败 → 409 `oauth_registration_failed`（message 带授权服务器给的原因）。`mcp.json` 里的 `clientSecret` 一律忽略。
+3. 回调地址：公网回调是 `<public_url>/api/v1/public/mcp/oauth/callback`；手动回调（loopback）是每台服务器专属的 `http://127.0.0.1:47823/oryn/mcp/oauth/callback/<路由键>`（端口固定，便于预先登记；路径按路由键区分，不同服务器不共用回调地址）。`callback_mode = manual` 或没配 `public_url` 时一律用 loopback；`auto` 时用公网回调，动态注册以 `invalid_redirect_uri` / `invalid_client_metadata` 拒绝公网回调时改用 loopback 注册（已有 loopback 注册就复用），每次授权都先试公网回调。
+4. 授权地址带 `response_type=code`、PKCE `S256`、`state`、`resource`（RFC 8707）与 scope（`mcp.json` 的 `oauth.scope` > 挑战里的 scope > 元数据的 `scopes_supported`）。
+5. 兑换：公开回调入口只兑换自动回调的 state；手动回调时主人在授权服务器同意后浏览器停在打不开的 loopback 地址，把地址栏链接经 `finishMcpOAuthManual` 粘贴回来，链接必须以这次 state 记录的回调地址开头、只带一个 `code` 与一个 `state`，且 state 属于路径里的服务器。两个入口都按 RFC 9207 核对 `iss`：带了就必须与授权服务器 issuer 一致，元数据声明 `authorization_response_iss_parameter_supported` 时必须带。任何一项核对不过都不消费 state（入口用错、链接贴错可以改正重来）。
+6. 换令牌成功后凭据置 `ok`，按登记顺序调用 `OnAuthorized` 钩子：撤回等这个服务器的授权卡片（CAS 成 approved 并投递结果），并让引用该路由键、agent 正在运行的线程逐个服务器发 `{"type":"mcp_action","name":<名>,"action":"reconnect"}`（不唤醒 orb）。
+7. 令牌：`AccessToken` 在过期前 120 秒内先刷新，同一凭据的并发刷新单飞；刷新被拒（`invalid_grant` / `invalid_client`）或没有 refresh token → `reauth`；临时失败时旧令牌未过期照常用，已过期回 502 `refresh_failed`。`TokenRejected`（上游 401）强制刷新一次，只在同一授权代际内返回新令牌。`Disconnect` 先尽力调吊销端点（RFC 7009），再清空令牌。
+8. 出站限制：令牌、注册与吊销端点不在 MCP 服务器同一 `host:port` 时必须是 https，且只连公网地址；只跟随同主机重定向，最多 5 次，响应体上限 1 MiB，超时 20 秒。
 
 ### REST（tag `settings`）
 
 |路径|operationId|助手策略|说明|
 |---|---|---|---|
 |`GET /api/v1/mcp/oauth`|`listMcpOAuthServers`|read|`McpOAuthServerList{servers: McpOAuthServer[]}`：按规范 URL 合并全局与全部项目的 OAuth 服务器，附凭据状态；配置已删、只剩凭据行的也列出（`refs` 为空）。按 `serverUrl` 排序|
-|`POST /api/v1/mcp/oauth/{key}/authorize`|`authorizeMcpOAuthServer`|deny|只接受主人的网页会话（非恢复会话）或设备。返回 `{authorizeUrl}`；未知 key → 404|
+|`POST /api/v1/mcp/oauth/{key}/authorize`|`authorizeMcpOAuthServer`|deny|只接受主人的网页会话（非恢复会话）或设备。返回 `{authorizeUrl, redirectUri, manual}`，`manual` 为真时要粘贴回调链接；未知 key → 404|
+|`POST /api/v1/mcp/oauth/{key}/callback`|`finishMcpOAuthManual`|deny|只接受主人的网页会话或设备。`McpOAuthCallbackInput{callbackUrl}`：粘贴 loopback 回调链接完成授权，返回 `McpOAuthServer`。核对不过 400 `callback_invalid` / `issuer_mismatch`，授权服务器回了 `error` 400 `access_denied`（都不消费 state）；state 不存在、过期或已用 400 `state_invalid`；换令牌失败 502 `token_exchange_failed`|
 |`DELETE /api/v1/mcp/oauth/{key}`|`disconnectMcpOAuthServer`|confirm|204|
-|`PUT /api/v1/mcp/oauth/{key}/client`|`putMcpOAuthClient`|deny|只接受主人的网页会话或设备。`McpOAuthClientInput{clientId, clientSecret?}`：`clientId` 空串清除登记；`clientSecret` 省略且 `clientId` 未变时保留，空串去掉；`clientId` 变化时清空令牌。响应 `McpOAuthServer`，只有 `client.hasSecret`|
-|`GET /api/v1/public/mcp/oauth/callback`|`finishMcpOAuth`|deny|公开（限速同登录）。302 到 `/settings/mcp?authorized=<key>` 或 `?error=<code>`（`access_denied`、`state_invalid`、`token_exchange_failed` 等）|
+|`PUT /api/v1/mcp/oauth/{key}/client`|`putMcpOAuthClient`|deny|只接受主人的网页会话或设备。`McpOAuthClientInput{clientId, clientSecret?, callbackMode?}`：`clientId` 空串清除登记；`clientSecret` 省略且 `clientId` 未变时保留，空串去掉；`clientId` 变化时清空令牌；`callbackMode`（`auto` \| `manual`）省略不变，只影响之后开始的授权。响应 `McpOAuthServer`，只有 `client.hasSecret`|
+|`GET /api/v1/public/mcp/oauth/callback`|`finishMcpOAuth`|deny|公开（限速同登录）。只兑换自动回调的 state，带 `iss` 时核对。302 到 `/settings/mcp?authorized=<key>` 或 `?error=<code>`（`access_denied`、`state_invalid`、`issuer_mismatch`、`token_exchange_failed` 等）|
 |`PUT /api/v1/mcp/servers/{name}`|`putMcpServer`|confirm|`McpServerInput{layer: global\|project, projectId?, url, transport?: http\|sse, oauth?, clientId?, scope?}`：在对应层的 `mcp.json` 新增条目（只新增，同名 409 `already_exists`；不接受请求头），写入后与编辑配置文件一样热下发。返回 `McpServerWriteResult{layer, projectId?, name, key?}`，`oauth` 为真时带路由键|
 
-- `McpOAuthServer{key, serverUrl, refs: McpServerRef{layer, projectId?, name}[], status: unauthorized|ok|reauth, scope?, expiresAt?, issuer?, connectedAt?, lastError?, client?: {source: owner|config|dcr, clientId, hasSecret}, clientSecretIgnored}`。任何响应都不含令牌或 secret。
+- `McpOAuthServer{key, serverUrl, refs: McpServerRef{layer, projectId?, name}[], status: unauthorized|ok|reauth, scope?, expiresAt?, issuer?, connectedAt?, lastError?, client?: {source: owner|config|dcr, clientId, hasSecret}, clientSecretIgnored, callback: {mode: auto|manual, publicRedirectUri?, loopbackRedirectUri}}`。任何响应都不含令牌或 secret。
 - `listAssistantMcpServers` 里 OAuth 服务器 `usable: true`，带 `auth: oauth`、`authStatus` 与 `oauthKey`；`listAssistantMcpServerTools` 对 OAuth 服务器现取令牌（未授权 → 400 `invalid_request`）。
 
 ### 下发改写与出站代理
