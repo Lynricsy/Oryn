@@ -2,7 +2,7 @@
  * 子 agent 整页：只渲染该子 agent 自己会话的转录（主会话同一套构建），输入坞发引导；agent 不可查询时只读。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../api/client";
@@ -125,6 +125,39 @@ describe("SubagentPage", () => {
 			}),
 		);
 		await vi.waitFor(() => expect(box).toHaveValue(""));
+	});
+
+	it("回执未到：连按 Enter 只发一次；期间改了草稿，回执成功后不清掉新草稿", async () => {
+		setup({ agentStatus: "ready", entries: ENTRIES });
+		// web 的 lib 目标没有 Promise.withResolvers
+		let resolveAck: (v: unknown) => void = () => undefined;
+		const ack = new Promise((resolve) => {
+			resolveAck = resolve;
+		});
+		cmd.mockImplementation((_t: string, frame: { type: string }) =>
+			frame.type === "steer_subagent" ? ack : Promise.resolve({}),
+		);
+		const steers = () =>
+			cmd.mock.calls.filter(([, frame]) => frame?.type === "steer_subagent");
+		const box = steerBox();
+		fireEvent.change(box, { target: { value: "先看 hub.go" } });
+		fireEvent.keyDown(box, { key: "Enter" });
+		fireEvent.keyDown(box, { key: "Enter" });
+		expect(steers()).toHaveLength(1);
+		expect(
+			screen.getByRole("button", { name: i18n.t("common.send") }),
+		).toBeDisabled();
+
+		fireEvent.change(box, { target: { value: "先看 hub.go，再看 socket.ts" } });
+		await act(async () => {
+			resolveAck({});
+			await ack;
+		});
+		expect(box).toHaveValue("先看 hub.go，再看 socket.ts");
+		expect(steers()).toHaveLength(1);
+		expect(
+			screen.getByRole("button", { name: i18n.t("common.send") }),
+		).toBeEnabled();
 	});
 
 	it("引导失败：输入保留，错误显示在输入坞", async () => {

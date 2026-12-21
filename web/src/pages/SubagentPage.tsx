@@ -606,12 +606,21 @@ function SubagentComposer({
 		el.style.height = "auto";
 		el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
 	}, [text]);
+	// 等回执期间不再发送（ref 挡住同一帧里的连按，state 驱动按钮禁用）
+	const inflight = useRef(false);
+	const [sending, setSending] = useState(false);
 	const message = text.trim();
-	const canSend = controllable && message !== "";
+	const canSend = controllable && message !== "" && !sending;
 	const send = () => {
-		if (!canSend) return;
+		if (!canSend || inflight.current) return;
+		inflight.current = true;
+		setSending(true);
+		const sent = text;
 		void onSteer(message).then((ok) => {
-			if (ok) setText("");
+			inflight.current = false;
+			setSending(false);
+			// 只清空发出的那一版：等回执期间接着输入的草稿保留
+			if (ok) setText((cur) => (cur === sent ? "" : cur));
 		});
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
