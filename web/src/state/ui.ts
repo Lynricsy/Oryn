@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Schemas } from "../api/client";
 import type { Attachment } from "../lib/attachments";
+import type { RunChanges } from "../lib/run-changes";
 import {
 	loadSectionPaths,
 	SECTION_PATHS_KEY,
@@ -244,6 +245,16 @@ export interface UiState {
 	artifactSel: Record<string, string>;
 	/** 在线程的右面板里打开一个 artifact：记下选择、切到 Artifacts 标签并打开面板。 */
 	openArtifact(threadId: string, artifactId: string): void;
+	/**
+	 * Changes 标签里打开的本轮改动回看（T02，按线程，不持久化）。数据是从已存转录算出的那一轮改动，
+	 * 不随工作区变化；关掉后 Changes 标签回到相对基线的改动列表。
+	 */
+	runReview: Record<string, RunReviewSel>;
+	/** 打开某一轮的改动回看：记下数据、切到 Changes 标签并打开面板。 */
+	openRunReview(threadId: string, sel: RunReviewSel): void;
+	/** 进行中的回合有了新改动：只在打开的正是这一轮（`key` 相同）时换上新数据，不动面板。 */
+	refreshRunReview(threadId: string, sel: RunReviewSel): void;
+	closeRunReview(threadId: string): void;
 	/** Files 标签待打开的文件（按线程，不持久化）：`n` 每次请求自增，同一路径再请求也会重新打开。 */
 	fileSel: Record<string, { path: string; n: number; line?: number }>;
 	/**
@@ -273,6 +284,17 @@ export interface UiState {
 	 * Desktop 缩放回默认 `fit`。删掉对应的 localStorage 键（与首次打开时一样按默认渲染）；不动主题、壁纸、语言。
 	 */
 	resetLayout(): void;
+}
+
+/** 一轮改动回看（`UiState.runReview`）。 */
+export interface RunReviewSel {
+	/** 回合键（整轮折叠的 `fold.key`）。 */
+	key: string;
+	/** 回合开始时间（毫秒）。 */
+	startedAt?: number;
+	/** 线程工作目录（相对路径据此补全后打开文件）。 */
+	cwd?: string;
+	run: RunChanges;
 }
 
 /** `openFile` 的请求序号（见 `UiState.fileSel`）。 */
@@ -442,6 +464,24 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			...panelTarget(s, "artifacts"),
 			artifactSel: { ...s.artifactSel, [threadId]: artifactId },
 		})),
+	runReview: {},
+	openRunReview: (threadId, sel) =>
+		set((s) => ({
+			...panelTarget(s, "changes"),
+			runReview: { ...s.runReview, [threadId]: sel },
+		})),
+	refreshRunReview: (threadId, sel) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			if (cur?.key !== sel.key || cur.run.sig === sel.run.sig) return s;
+			return { runReview: { ...s.runReview, [threadId]: sel } };
+		}),
+	closeRunReview: (threadId) =>
+		set((s) => {
+			if (!s.runReview[threadId]) return s;
+			const { [threadId]: _, ...rest } = s.runReview;
+			return { runReview: rest };
+		}),
 	fileSel: {},
 	openFile: (threadId, path, line) => {
 		// 序号全局递增：清掉请求后再打开同一文件，n 也不会与 FileBrowser 已处理过的重复

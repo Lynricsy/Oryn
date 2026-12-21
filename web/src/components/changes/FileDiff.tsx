@@ -260,7 +260,7 @@ export function syncReviewDiff(
 }
 
 /** 选区端点所在的 diff 行下标；不在行上（如容器的内边距）时为 null。 */
-function rowOf(el: Element): number | null {
+export function rowOf(el: Element): number | null {
 	const row = el.closest("[data-row]")?.getAttribute("data-row");
 	return row == null ? null : Number(row);
 }
