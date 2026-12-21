@@ -6785,3 +6785,15 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - **项目镜像**：`GET /api/v1/projects/{id}/search?commit=main&q=TODO&path=src` 只读已有仓库，不克隆、不拉取、不访问 orb。`commit` 必填，按分支、标签、提交 SHA 解析后搜索该提交的文本文件。镜像未就绪返回 `409 repo_not_ready`，引用不存在返回 `404 ref_not_found`。
 - **共同参数**：`q` 必填，1–4096 个 Unicode 码点，不含换行或 NUL。默认按字面量、不区分大小写；`case=true` 区分大小写，`regex=true` 启用正则（工作区用 ripgrep 语法，镜像用 `git grep -E`）。`path` 为根下的相对子目录，用 `/` 分隔，不允许 `..` 段。`limit` 为所有文件合计的命中行数，默认 200，最小 1，超过 1000 按 1000 处理。取消请求会终止搜索，15 秒超时返回 `503 search_timeout`。
 - **响应**：`{"files":[{"path":"src/main.go","matches":[{"line":7,"col":4,"text":"// TODO"}]}],"truncated":false}`。路径相对所选根目录，包含 `path` 前缀。每个命中行只返回一次，行号和首个匹配在原行中的 UTF-8 字节列均从 1 开始。`text` 为去掉换行符的前 400 个 Unicode 码点，列可能在预览之外；只有存在更多命中行时 `truncated` 才为 `true`。没有命中时 `files` 为 `[]`。
+
+## T49：SQLite 只读浏览
+
+`GET /api/v1/orbs/{id}/fs/sqlite/{tables|schema|rows}` 只向在线 orbd 转发对应的 `GET /fs/sqlite/*`。orb 未就绪返回 `409 orb_not_ready`，不唤醒，也不从离线文件接口下载数据库。查询在 orb 内执行，不能提交 SQL，助手不能直接访问这三个接口。
+
+- `path` 必填，可相对选定目录，或用该目录内的绝对路径、`~/…`。默认目录是工作目录，可用 `root`（绝对路径或 `~/…`）或 `mount`（关联仓库名）指定，不能同时传。路径不能含 `..`，跟随符号链接后仍须在范围内。`thread` 与文件接口相同，runner 必填。
+- `tables` → `{"tables":["events"]}`。仅列普通用户表，不列视图、虚拟表、影子表和系统表。
+- `schema?table=events` → `{"columns":[{"name":"id","type":"INTEGER","notNull":false,"primaryKey":1}]}`。`type` 是声明类型，`notNull` 是列声明的约束，`primaryKey` 是复合主键中的序号（从 1 开始；非主键为 0）。
+- `rows?table=events&limit=100&offset=0&order=id%20desc` → `{"columns":["id"],"rows":[["42"]],"hasMore":false}`。`limit` 默认 100，范围 1–500；`offset` 默认 0，非负。`order` 可省略，提供时为完整列名、空格和 `asc` 或 `desc`。按原值排序再分页。表名、列名精确匹配。NULL 为 `null`，其他值为字符串；文本最多 4096 个 UTF-8 字节（含截断标记 `…`），二进制只显示 `<BLOB n 字节>`。响应达到大小限制时可能提前结束；`hasMore` 为真时按实际收到的行数递增 `offset`。不计总行数。
+- 每次请求独立打开只读连接（`mode=ro`、`query_only=1`、只读 VFS）。有 WAL 时在连接内重建索引，读取已提交的 WAL 数据，不创建或更新 `-shm`；无 WAL 数据时按 `immutable=1` 读取。不会恢复日志或锁定写者，非空回滚日志或检测到文件变化时返回 `409 sqlite_busy`。建议在数据库停止写入后重试；并发写入时不保证快照一致，跨页可能重复或漏行。
+- 绑定错误为 `400 bad_request`，参数或路径错误为 `400 invalid_request` / `invalid_path`，越出文件服务范围沿用文件接口的 403。表不存在返回 `404 table_not_found`，单行或元数据超预算返回 `413 too_large`，库不可读返回 `422 sqlite_error`。查询随请求取消，10 秒超时返回 `422 sqlite_timeout`。
+- Web 从 `web/src/lib/sqlite-api.ts` 调用 `sqliteTables(orbId, query, signal?)`、`sqliteSchema(orbId, query, signal?)`、`sqliteRows(orbId, query, signal?)`。`query` 用上述同名参数，切换文件、表或页时可用 `AbortController` 取消旧请求。

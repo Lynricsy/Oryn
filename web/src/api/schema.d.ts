@@ -2272,6 +2272,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/fs/sqlite/tables": {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+         * @description SQLite 预览只经在线 orbd 的只读 VFS，不接受 SQL，不唤醒 orb、不计用户交互。查询限时 10 秒，随请求取消。
+         *     参数绑定失败 → 400 `bad_request`；参数或路径无效 → 400 `invalid_request` / `invalid_path`。
+         *     orb 未就绪 → 409 `orb_not_ready`；数据库变动或有待恢复的回滚日志 → 409 `sqlite_busy`；
+         *     结果过大 → 413 `too_large`；读取失败或超时 → 422 `sqlite_error` / `sqlite_timeout`。
+         */
+        get: operations["listOrbSQLiteTables"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/sqlite/schema": {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取 SQLite 表的列信息
+         * @description 同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+         */
+        get: operations["getOrbSQLiteSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/sqlite/rows": {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 分页读取 SQLite 表的行，可按一列排序
+         * @description 同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+         *     结果大小受限，一页可能不足 `limit` 行；`hasMore` 为真时，下一页用 `offset + rows.length`。
+         *     分页请求之间不共享快照，数据变动可能导致行重复或遗漏。
+         */
+        get: operations["getOrbSQLiteRows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/fs/mkdir": {
         parameters: {
             query?: {
@@ -18404,6 +18518,30 @@ export interface components {
              */
             overwrite: boolean;
         };
+        SQLiteTables: {
+            tables: string[];
+        };
+        SQLiteSchema: {
+            columns: components["schemas"]["SQLiteColumn"][];
+        };
+        SQLiteColumn: {
+            name: string;
+            /** @description 声明类型 */
+            type: string;
+            notNull: boolean;
+            /** @description 主键中的顺序（从 1 开始），非主键列为 0 */
+            primaryKey: number;
+        };
+        SQLiteRows: {
+            columns: string[];
+            /**
+             * @description 单元格按 `columns` 排列。NULL 保留为 `null`，数字用字符串显示以免丢失精度，BLOB 显示为 `<BLOB n 字节>`。
+             *     文本最多 4096 个 UTF-8 字节（截断时含末尾的 `…`）。
+             */
+            rows: (string | null)[][];
+            /** @description 是否还有下一页 */
+            hasMore: boolean;
+        };
         /**
          * @description 改动范围：`all` 基线 merge-base → 工作区（无基线时等同 `uncommitted`）；
          *     `uncommitted` HEAD → 工作区；`commit` 单个提交（`<sha>^1` → `<sha>`，须带 `commit`）。
@@ -21602,6 +21740,14 @@ export interface components {
          *     runner 的 orb（M11b）：范围改为 `thread` 线程的工作目录（越界 → 403 `dir_not_served`）。
          */
         FsPathQuery: string;
+        /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+        SQLiteRootQuery: string;
+        /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+        SQLiteMountQuery: string;
+        /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+        SQLitePathQuery: string;
+        /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+        SQLiteTableQuery: string;
         /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
         OrbBackgroundQuery: boolean;
         /**
@@ -25066,6 +25212,124 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FsEntry"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listOrbSQLiteTables: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户表名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLiteTables"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbSQLiteSchema: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 列信息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLiteSchema"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbSQLiteRows: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+                /** @description 最多返回的行数；超出范围 → 400 `invalid_request` */
+                limit?: number;
+                /** @description 跳过的行数 */
+                offset?: number;
+                /** @description `<列名> asc` 或 `<列名> desc`；列名可含空格，不接受 SQL 表达式 */
+                order?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 一页数据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLiteRows"];
                 };
             };
             default: components["responses"]["Error"];

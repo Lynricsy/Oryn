@@ -408,6 +408,21 @@ func (s *Server) WriteOrbFile(w http.ResponseWriter, r *http.Request, id apigen.
 	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{maxBody: MaxFileBytes, upload: true})
 }
 
+// ListOrbSQLiteTables 列出普通用户表；SQLite 预览始终不唤醒 orb、不记用户交互。
+func (s *Server) ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.ListOrbSQLiteTablesParams) {
+	s.proxyOrb(w, r, id, "/fs/sqlite/tables", orbProxyOpt{bg: true})
+}
+
+// GetOrbSQLiteSchema 读取指定表的列信息。
+func (s *Server) GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.GetOrbSQLiteSchemaParams) {
+	s.proxyOrb(w, r, id, "/fs/sqlite/schema", orbProxyOpt{bg: true})
+}
+
+// GetOrbSQLiteRows 分页读取指定表。
+func (s *Server) GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.GetOrbSQLiteRowsParams) {
+	s.proxyOrb(w, r, id, "/fs/sqlite/rows", orbProxyOpt{bg: true})
+}
+
 // MkdirOrbFs 实现 POST /api/v1/orbs/{id}/fs/mkdir。
 func (s *Server) MkdirOrbFs(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.MkdirOrbFsParams) {
 	s.proxyOrb(w, r, id, "/fs/mkdir", orbProxyOpt{maxBody: maxOrbJSONBody})
