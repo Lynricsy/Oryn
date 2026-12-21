@@ -1,0 +1,176 @@
+/* 命令透镜（bash 输出的结构化视图）。颜色与字体沿用 tool-render.css 的 --tv-* 变量。 */
+
+.tv-lens {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+.tv-lens-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	font-size: 11px;
+}
+
+.tv-lens-format {
+	flex: none;
+	color: var(--tv-muted);
+	font-weight: 600;
+}
+
+.tv-lens-trunc {
+	min-width: 0;
+	color: var(--tv-warn);
+	overflow-wrap: anywhere;
+}
+
+.tv-lens-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+}
+
+.tv-lens-counts {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.tv-lens-ok {
+	color: var(--tv-ok);
+}
+
+.tv-lens-err {
+	color: var(--tv-err);
+}
+
+.tv-lens-warn {
+	color: var(--tv-warn);
+}
+
+.tv-lens-faint {
+	color: var(--tv-faint);
+}
+
+.tv-lens-mono {
+	font-family: var(--tv-mono);
+}
+
+.tv-lens-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	min-width: 0;
+}
+
+.tv-lens-list--dense {
+	gap: 2px;
+}
+
+.tv-lens-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.tv-lens-item-head,
+.tv-lens-row,
+.tv-lens-commit {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+	min-width: 0;
+	font-size: 12px;
+}
+
+.tv-lens-title {
+	min-width: 0;
+	color: var(--tv-fg);
+	overflow-wrap: anywhere;
+}
+
+.tv-lens-hash {
+	color: var(--tv-accent);
+}
+
+.tv-lens-loc {
+	font-family: var(--tv-mono);
+	font-size: 11px;
+	color: var(--tv-muted);
+	overflow-wrap: anywhere;
+}
+
+.tv-lens-loc--link,
+.tv-lens-quote {
+	padding: 0;
+	border: 0;
+	background: none;
+	cursor: pointer;
+	text-align: start;
+}
+
+.tv-lens-loc--link {
+	color: var(--tv-accent);
+	text-decoration: underline dotted;
+	text-underline-offset: 2px;
+}
+
+.tv-lens-loc--link:hover {
+	text-decoration-style: solid;
+}
+
+.tv-lens-quote {
+	margin-left: auto;
+	font-family: var(--tv-sans);
+	font-size: 11px;
+	color: var(--tv-faint);
+}
+
+.tv-lens-quote:hover {
+	color: var(--tv-fg);
+}
+
+.tv-lens-loc--link:focus-visible,
+.tv-lens-quote:focus-visible {
+	outline: 2px solid var(--tv-ring);
+	outline-offset: 1px;
+	border-radius: var(--r-xs, 4px);
+}
+
+.tv-lens-group {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.tv-lens-group-title {
+	font-size: 11px;
+	color: var(--tv-faint);
+}
+
+.tv-lens-change {
+	flex: none;
+	min-width: 4.5em;
+	font-size: 11px;
+	color: var(--tv-muted);
+}
+
+.tv-lens-change--added,
+.tv-lens-change--untracked {
+	color: var(--tv-ok);
+}
+
+.tv-lens-change--deleted,
+.tv-lens-change--unmerged {
+	color: var(--tv-err);
+}

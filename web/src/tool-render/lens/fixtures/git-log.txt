@@ -1,0 +1,19 @@
+commit e878d211eefceea650d4b83751a8fbf2572e6540 (HEAD -> main, tag: v0.1.0)
+Author: Dev Two <dev2@example.com>
+Date:   Sun Dec 20 10:15:02 2026 +0800
+
+    fix(api): handle empty body
+    
+    Body line explaining why.
+
+commit 55e2206d61e243936dc87c7d66422074d2ee1987 (origin/main)
+Author: Dev One <dev1@example.com>
+Date:   Sun Dec 20 10:15:02 2026 +0800
+
+    feat(cart): add totals
+
+commit ed9e5a97da82cfa1d8425916a40c72d0b343c116
+Author: Dev One <dev1@example.com>
+Date:   Sun Dec 20 10:15:02 2026 +0800
+
+    chore: init
