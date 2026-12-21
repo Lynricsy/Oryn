@@ -4,8 +4,16 @@
  * 四种状态：you = 等待输入；ready = 空闲且未读（做完了还没看）；stopped = 出错；running = 工作中 / 准备环境中。
  * 空闲且已读的线程不列出。fork / 协调者派生的子线程各自按自己的状态分类（不并入父线程）。
  */
-import type { Thread } from "../api/client";
+import type { Schemas, Thread } from "../api/client";
+import {
+	type AttentionWaiting,
+	botCards,
+	waitingHref,
+	waitingKey,
+} from "./attention";
 import { isCoordinatorThread } from "./thread-kind";
+
+type Notification = Schemas["Notification"];
 
 export type InboxState = "you" | "ready" | "stopped" | "running";
 
@@ -116,6 +124,134 @@ export function inboxBadgeCount(
 		if (s && s !== "running") n++;
 	}
 	return n;
+}
+
+/**
+ * 等你作答的一项（快答浮层、「下一个等我的线程」、标签页标题计数共用）：等待输入的工作线程，或 Bot 卡（不含 worker，
+ * worker 本身就是这里列到的工作线程）。
+ */
+export interface WaitingEntry {
+	/** 跨刷新不变的键：工作线程为 `thread:<id>`，Bot 卡同 `waitingKey` */
+	key: string;
+	threadId: string;
+	/**
+	 * 等待起点，取服务端时间：工作线程取 `Thread.stateChangedAt`（进入 awaiting_input 的时刻），
+	 * Bot 卡取 `AttentionWaiting.createdAt`（卡挂出的时刻）。
+	 */
+	since: number;
+	/** 工作线程 */
+	thread?: Thread;
+	/** Bot 卡 */
+	card?: AttentionWaiting;
+	/** 工作线程这次等待的未解决 input 通知（一触作答与「在等什么」的来源）；通知 store 只有最近 50 条，取不到时省略 */
+	input?: Notification;
+}
+
+/**
+ * 通知与线程状态之间允许的先后差：input 通知与线程进入 awaiting_input 由服务端在同一时刻前后产生，
+ * 通知建得早于这个差的算上一轮等待的。
+ */
+const INPUT_SLACK_MS = 10_000;
+
+/** 每个线程最近的一条 input 通知（已解决的也算）。`items` 新的在前（通知 store 的顺序）。 */
+export function latestInputs(
+	items: readonly Notification[],
+): Map<string, Notification> {
+	const out = new Map<string, Notification>();
+	for (const n of items)
+		if (n.kind === "input" && n.threadId && !out.has(n.threadId))
+			out.set(n.threadId, n);
+	return out;
+}
+
+/** 最近一条 input 通知是否属于线程当前这次等待（早于等待起点超过 `INPUT_SLACK_MS` 的算上一轮的）。 */
+function inputOfWait(
+	n: Notification | undefined,
+	thread: Thread,
+): Notification | undefined {
+	return n && n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt
+		? n
+		: undefined;
+}
+
+/** 线程这次等待的未解决 input 通知（侧栏线程行「在等你回答什么」）；`items` 新的在前。 */
+export function waitingInputOf(
+	items: readonly Notification[],
+	thread: Thread,
+): Notification | undefined {
+	const n = inputOfWait(
+		items.find((x) => x.kind === "input" && x.threadId === thread.id),
+		thread,
+	);
+	return n?.resolvedAt ? undefined : n;
+}
+
+/**
+ * 等你作答的队列：等得最久的在前（`since` 升序，同时刻按键）。
+ * 另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：
+ * 工作线程这次等待的 input 通知已解决、Bot 卡的通知已解决，都不再列。
+ */
+export function waitingQueue(
+	threads: readonly Thread[],
+	waiting: readonly AttentionWaiting[],
+	notifications: readonly Notification[],
+	now: number,
+): WaitingEntry[] {
+	const inputs = latestInputs(notifications);
+	const out: WaitingEntry[] = [];
+	for (const thread of threads) {
+		if (inboxStateOf(thread, now) !== "you") continue;
+		const current = inputOfWait(inputs.get(thread.id), thread);
+		if (current?.resolvedAt) continue;
+		out.push({
+			key: `thread:${thread.id}`,
+			threadId: thread.id,
+			since: thread.stateChangedAt,
+			thread,
+			input: current,
+		});
+	}
+	const resolved = new Set(
+		notifications.filter((n) => n.resolvedAt).map((n) => n.id),
+	);
+	for (const card of botCards(waiting)) {
+		if (card.notificationId && resolved.has(card.notificationId)) continue;
+		out.push({
+			key: waitingKey(card),
+			threadId: card.threadId,
+			since: card.createdAt,
+			card,
+		});
+	}
+	return out.sort((a, b) => a.since - b.since || a.key.localeCompare(b.key));
+}
+
+/** 一项的落点：工作线程到线程页，Bot 卡同卡片的「去处理」。 */
+export function waitingEntryHref(
+	e: WaitingEntry,
+	threads: Readonly<Record<string, Thread>>,
+): string {
+	return e.card
+		? waitingHref(e.card, threads[e.card.threadId])
+		: `/t/${e.threadId}`;
+}
+
+/**
+ * 「下一个等我的线程」的目标：当前所在落点之后的下一项（按队列顺序循环，跳过同一落点的其余项）；
+ * 不在任何一项的落点上时取等得最久的一项。队列里只剩当前落点时为 null。
+ */
+export function nextWaiting(
+	queue: readonly WaitingEntry[],
+	current: string,
+	hrefOf: (e: WaitingEntry) => string,
+): WaitingEntry | null {
+	const hrefs = queue.map(hrefOf);
+	const at = hrefs.lastIndexOf(current);
+	for (let i = 1; i <= queue.length; i++) {
+		const j = (at + i) % queue.length;
+		if (hrefs[j] !== current) return queue[j] ?? null;
+	}
+	return null;
 }
 
 export type InboxGroupBy = "state" | "project";

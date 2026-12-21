@@ -16,6 +16,7 @@ import { actionById, effectiveCombos, useKeymap } from "../../lib/actions";
 import { useRail } from "../../lib/rail";
 import { formatCombo } from "../../lib/shortcuts";
 import { uiStore } from "../../state/ui";
+import { WaitingPill } from "../attention/QuickAnswerOverlay";
 import { NotificationBell } from "../notify/NotificationBell";
 import { openPalette } from "../palette/palette-state";
 import { Icon } from "../ui/icons";
@@ -52,6 +53,7 @@ export const Sidebar = memo(function Sidebar({
 		>
 			{!floating && <SidebarChromeRow />}
 			<SidebarBrandRow compact={sink}>
+				<WaitingPill />
 				<NotificationBell />
 				<IconButton
 					icon="sidebar"

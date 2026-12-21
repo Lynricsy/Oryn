@@ -421,9 +421,9 @@ function listChannels(): Response {
 	return json({ channels: state.channels });
 }
 
-/** 通知按钮作答成功后由 MockServer 推进线程状态（等你处理 → 工作中）。 */
+/** 通知按钮作答成功后由 MockServer 推进线程状态（等你处理 → 工作中）并广播 `notifications.resolved`（同服务端）。 */
 export interface NotifyHooks {
-	answered(threadId: string): void;
+	answered(threadId: string, notificationId: string, at: number): void;
 }
 
 export async function handleNotifyFetch(
@@ -455,7 +455,7 @@ export async function handleNotifyFetch(
 			return error(400, "invalid_option", "option out of range");
 		n.resolvedAt = Date.now();
 		n.quickAnswer = undefined;
-		hooks?.answered(n.threadId);
+		hooks?.answered(n.threadId, n.id, n.resolvedAt);
 		return json({ threadId: n.threadId });
 	}
 	if (p === "/api/v1/notifications/read" && m === "POST") {
