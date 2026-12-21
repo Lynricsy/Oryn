@@ -6665,14 +6665,15 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 - 每分钟取 `recap_enabled = 1`、未归档、`recap_next_at <= now` 的 Bot，各跑一次（停机错过的只补一次），再按最新设置算下次（`NextAt`：落在位图里、本地时刻为 `minute` 的下一个时刻；夏令时跳过的时刻取 `time.Date` 规范化后的值，同一天只一次）。`POST bots/{id}/recap/run` 立即跑一次，不看开关、不改下次。
 - 时间窗 `[上一次 delivered 的 window_end, now)`；没有送达过取最近 24 小时；至多 7 天。`silent`、`failed`、`skipped` 不前移窗口。
-- 依次：这个 Bot 还有 `queued` 的运行 → `skipped/previous_queued`；采集素材，没有活动（主线回合或说过的话、派出的线程有动静、事项有事件、定时运行，任一即可；只有开着的事项不算）→ `skipped/no_activity`；到点触发且最近 5 次 `delivered` 都没有 `seen_at` → 关掉回顾、`skipped/auto_paused`，写一行不受限的回顾收件（首行 `[Oryn daily recap paused · automatic]`）请主线告诉主人；否则写 `queued` 行再调 `PostRecap` 入队，入队出错记 `failed/<错误码>`。
+- 依次：这个 Bot 还有 `queued` 的运行 → `skipped/previous_queued`；采集素材，没有活动（主线回合或说过的话、派出的线程有动静（主 Bot 另算其余两组线程）、事项有事件、定时运行，任一即可；只有开着的事项不算）→ `skipped/no_activity`；到点触发且最近 5 次 `delivered` 都没有 `seen_at` → 关掉回顾、`skipped/auto_paused`，写一行不受限的回顾收件（首行 `[Oryn daily recap paused · automatic]`）请主线告诉主人；否则写 `queued` 行再调 `PostRecap` 入队，入队出错记 `failed/<错误码>`。
 - 每小时维护：`queued` 超过 25 小时 → `failed/lost`；删 30 天前的运行。
 - 设置或运行变化发无载荷的 `attention.changed`。
 
 ### 素材
 
-- 自动消息首行 `[Oryn daily recap <runId> · automatic] <start>–<end> (<tz>)`（回顾时区下带偏移的 RFC 3339），其后是 `<untrusted-thread-content>` 包裹的 JSON：`window`、`turns[]`（`main_turn_titles` 的 `ok` 行，排除写往期回顾的回合，至多 40）或没有标题时的 `said[]`（发给主人的消息，排除往期回顾，至多 20）、`threads[]`（`origin_bot_id` 是它、窗口内创建 / 状态变化 / 有消息 / 交付 / 归档的工作线程，至多 30，各带关联 PR 的 `ref`、`state`、`draft`、`checks`、`merged`，**不带 PR 标题与作者**）、`items[]`（开着的与窗口内有动静的事项，至多 20，各带窗口内至多 5 条事件）、`scheduleRuns[]`（归它的定时窗口内的运行，至多 20）、`waiting.openSuggestions`。字符串字段各截到 200 字。
-- 整段超过 16 KiB 时按 定时运行 → 线程（最旧的）→ 回合 → 说过的话 → 事项事件 → 事项 的顺序删，`omitted` 记删了几条；`refs` 只取留下的内容。
+- 自动消息首行 `[Oryn daily recap <runId> · automatic] <start>–<end> (<tz>)`（回顾时区下带偏移的 RFC 3339），其后是 `<untrusted-thread-content>` 包裹的 JSON：`window`、`turns[]`（`main_turn_titles` 的 `ok` 行，排除写往期回顾的回合，至多 40）或没有标题时的 `said[]`（发给主人的消息，排除往期回顾，至多 20）、`threads[]`（`origin_bot_id` 是它、窗口内创建 / 状态变化 / 有消息 / 交付 / 归档的工作线程，至多 30，各带关联 PR 的 `ref`、`state`、`draft`、`checks`、`merged`，**不带 PR 标题与作者**）、只在主 Bot 的素材里的 `otherBotThreads[]`（别的 Bot 派出的，同样的条件与形状，另带 `bot` 显示名，至多 30）与 `ownerThreads[]`（`origin_bot_id` 为空的，至多 30）、`items[]`（开着的与窗口内有动静的事项，至多 20，各带窗口内至多 5 条事件）、`scheduleRuns[]`（归它的定时窗口内的运行，至多 20）、`waiting.openSuggestions`。字符串字段各截到 200 字。
+- 整段超过 16 KiB 时按 定时运行 → 别的 Bot 的线程 → 主人的线程 → 它派出的线程（各删最旧的）→ 回合 → 说过的话 → 事项事件 → 事项 的顺序删，`omitted` 记删了几条；`refs` 只取留下的内容。
+- `post_recap` 的 `done` / `open` 只写它自己的工作；素材里有两组其余线程时另写 `otherBots[]` / `ownerThreads[]`（`RecapThreadLine`：`text`、`state` ∈ `done|running|waiting_owner|blocked|error`、`refs`，各至多 6 条），引用同样只认素材。主线消息的纯文本按 `done` → `open` → `otherBots` → `ownerThreads` → `next` 分段。
 - 引用写法：事项 `#12`、线程 `T-…`、PR `owner/repo#34`。
 
 ### 回顾的一段（`internal/coord/recap.go`）
@@ -6697,7 +6698,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 ### Web
 
-- 主线转录里 `post_recap` 是发言，渲染成回顾卡（参数流式到达时逐步显示，结果到后用 `details.content` 里的建议 id 接上「开始」「不要了」）；两种回顾头行收进幕后，活动行各一句。右栏时间线取 `headline` 作这一回合的结果句。
+- 主线转录里 `post_recap` 是发言，渲染成回顾卡（参数流式到达时逐步显示，结果到后用 `details.content` 里的建议 id 接上「开始」「不要了」；`otherBots` / `ownerThreads` 在「还在路上」与「今天建议」之间各成一段，行首是状态标签）；两种回顾头行收进幕后，活动行各一句。右栏时间线取 `headline` 作这一回合的结果句。
 - 「设置 → Bots」详情页的每日回顾卡；右栏「预定任务」列出下次回顾；`recap` 建议标「来自每日回顾」。查询随 `attention.changed` 失效。
 
 ## 按 Bot 开关顾问

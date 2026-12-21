@@ -12,6 +12,9 @@ export const POST_RECAP_TOOL = "post_recap";
 
 export type RecapOpenState = Schemas["RecapOpenLine"]["state"];
 
+/** 主 Bot 回顾里两节线程（其他 Bot 的、主人自己的）的状态：多一个 `done`。 */
+export type RecapThreadState = Schemas["RecapThreadLine"]["state"];
+
 export interface RecapLineView {
 	text: string;
 	refs: string[];
@@ -19,6 +22,10 @@ export interface RecapLineView {
 
 export interface RecapOpenView extends RecapLineView {
 	state: RecapOpenState;
+}
+
+export interface RecapThreadView extends RecapLineView {
+	state: RecapThreadState;
 }
 
 export interface RecapNextView {
@@ -34,6 +41,10 @@ export interface RecapView {
 	headline: string;
 	done: RecapLineView[];
 	open: RecapOpenView[];
+	/** 主 Bot 的回顾：别的 Bot 派出的线程 */
+	otherBots: RecapThreadView[];
+	/** 主 Bot 的回顾：不归任何 Bot 的线程（主人自己开的） */
+	ownerThreads: RecapThreadView[];
 	next: RecapNextView[];
 }
 
@@ -51,7 +62,29 @@ const OPEN_STATES: Record<RecapOpenState, true> = {
 	error: true,
 };
 
+const THREAD_STATES: Record<RecapThreadState, true> = {
+	...OPEN_STATES,
+	done: true,
+};
+
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+
+/** 带状态的条目：没有正文的跳过，状态认不出的「还在路上」按 `running`。 */
+function stateLines<S extends string>(
+	v: unknown,
+	states: Record<S, true>,
+): (RecapLineView & { state: S })[] {
+	return items(v)
+		.map((it) => ({
+			text: text(it.text),
+			state:
+				typeof it.state === "string" && Object.hasOwn(states, it.state)
+					? (it.state as S)
+					: ("running" as S),
+			refs: refsOf(it.refs),
+		}))
+		.filter((it) => it.text !== "");
+}
 
 function refsOf(v: unknown): string[] {
 	if (!Array.isArray(v)) return [];
@@ -76,16 +109,9 @@ export function normalizeRecap(raw: unknown): RecapView {
 		done: items(r.done)
 			.map((it) => ({ text: text(it.text), refs: refsOf(it.refs) }))
 			.filter((it) => it.text !== ""),
-		open: items(r.open)
-			.map((it) => ({
-				text: text(it.text),
-				state:
-					typeof it.state === "string" && Object.hasOwn(OPEN_STATES, it.state)
-						? (it.state as RecapOpenState)
-						: "running",
-				refs: refsOf(it.refs),
-			}))
-			.filter((it) => it.text !== ""),
+		open: stateLines(r.open, OPEN_STATES),
+		otherBots: stateLines(r.otherBots, THREAD_STATES),
+		ownerThreads: stateLines(r.ownerThreads, THREAD_STATES),
 		next: items(r.next)
 			.map((it) => {
 				const sid = text(it.suggestionId);

@@ -110,6 +110,25 @@ WHERE w.kind = 'work' AND w.origin_bot_id = CAST(@bot_id AS TEXT) AND w.hidden =
 ORDER BY COALESCE(w.last_message_at, w.state_changed_at, w.created_at) DESC, w.id
 LIMIT @lim;
 
+-- The primary bot's recap also covers every other work thread active in the window, in two groups: unassigned = 1 lists
+-- threads no bot sent out (the owner's own, their sub-threads, automations without a bot); unassigned = 0 lists threads
+-- other bots sent out, with the bot's display name.
+-- name: ListRecapOtherThreads :many
+SELECT w.id, w.title, w.state, w.created_at, w.state_changed_at, w.last_message_at, w.shipped_at, w.archived_at,
+       CAST(COALESCE(b.name, b.short_id, w.origin_bot_id, '') AS TEXT) AS bot_name
+FROM threads w
+LEFT JOIN bots b ON b.id = w.origin_bot_id
+WHERE w.kind = 'work' AND w.hidden = 0
+  AND CASE WHEN CAST(@unassigned AS INTEGER) = 1 THEN w.origin_bot_id IS NULL
+           ELSE w.origin_bot_id IS NOT NULL AND w.origin_bot_id != CAST(@bot_id AS TEXT) END
+  AND ((w.created_at >= @since AND w.created_at < @until)
+       OR (w.state_changed_at >= @since AND w.state_changed_at < @until)
+       OR (w.last_message_at >= @since AND w.last_message_at < @until)
+       OR (w.shipped_at >= @since AND w.shipped_at < @until)
+       OR (w.archived_at >= @since AND w.archived_at < @until))
+ORDER BY COALESCE(w.last_message_at, w.state_changed_at, w.created_at) DESC, w.id
+LIMIT @lim;
+
 -- Pull requests linked to the given threads (no title or author: text outsiders control stays out of the prompt).
 -- name: ListRecapPulls :many
 SELECT tp.thread_id, p.repo_full_name, p.number, p.state, p.draft, p.checks, p.merged_at

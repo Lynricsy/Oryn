@@ -98,9 +98,11 @@ func TestPostRecap(t *testing.T) {
 			Name: name, Args: json.RawMessage(args), Variant: research.VariantMainRestricted, TurnTag: tag})
 	}
 	const thread = "T-0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
-	run := e.queuedRecap("#7", thread, "acme/app#34")
+	const owned = "T-0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+	run := e.queuedRecap("#7", thread, owned, "acme/app#34")
 	good := `{"headline":"合了 PR，还剩一件等你","done":[{"text":"合并了登录修复","refs":["acme/app#34"]}],` +
 		`"open":[{"text":"迁移在等你确认","state":"waiting_owner","refs":["#7"]}],` +
+		`"ownerThreads":[{"text":"你开的文档线程已交付","state":"done","refs":["` + owned + `"]}],` +
 		`"next":[{"title":"确认迁移方案","why":"线程卡在这一步","ask":"把迁移方案发给我看，等我点头再动手","refs":["` + thread + `"]},` +
 		`{"title":"看一眼事项","why":"三天没动静","refs":["#7"]}]}`
 
@@ -120,6 +122,10 @@ func TestPostRecap(t *testing.T) {
 	require.Equal(t, CodeInvalid, errCodeOf(t, r))
 	assert.Contains(t, r.Text, "#99")
 	errText(t, call(ToolPostRecap, tag, `{"headline":"x","open":[{"text":"y","state":"sleeping"}]}`), CodeInvalid)
+	errText(t, call(ToolPostRecap, tag, `{"headline":"x","otherBots":[{"text":"y","state":"sleeping"}]}`), CodeInvalid)
+	r = call(ToolPostRecap, tag, `{"headline":"x","otherBots":[{"text":"y","state":"done","refs":["T-nope"]}]}`)
+	require.Equal(t, CodeInvalid, errCodeOf(t, r), "两节线程的引用同样只认素材")
+	assert.Contains(t, r.Text, "T-nope")
 	errText(t, call(ToolPostRecap, tag, `{"headline":"x","next":[{"title":"a","why":"b","refs":[]}]}`), CodeInvalid)
 	assert.Equal(t, recap.StatusQueued, e.recapRun(run).Status, "被拒的调用不改运行")
 
@@ -132,10 +138,13 @@ func TestPostRecap(t *testing.T) {
 	require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT text FROM main_messages WHERE id = ?`, *got.MainMessageID).Scan(&text))
 	assert.True(t, strings.HasPrefix(text, "合了 PR，还剩一件等你\n"), text)
 	assert.Contains(t, text, "✓ 合并了登录修复 (acme/app#34)")
+	assert.Contains(t, text, "✓ 你开的文档线程已交付 ("+owned+")")
 
 	var c apigen.RecapContent
 	require.NotNil(t, got.Content)
 	require.NoError(t, json.Unmarshal([]byte(*got.Content), &c))
+	require.Len(t, c.OwnerThreads, 1)
+	assert.Equal(t, apigen.RecapThreadDone, c.OwnerThreads[0].State)
 	require.Len(t, c.Next, 2)
 	require.NotNil(t, c.Next[0].SuggestionID, "带 ask 的下一步写成建议卡")
 	assert.Nil(t, c.Next[1].SuggestionID, "没有 ask 的只展示")

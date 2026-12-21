@@ -20,6 +20,10 @@ describe("normalizeRecap", () => {
 					{ text: "还在写", state: "sleeping" },
 					{ state: "error" },
 				],
+				otherBots: [
+					{ text: "运维 Bot 的证书续期做完了", state: "done", refs: ["T-1"] },
+				],
+				ownerThreads: [{ text: "你的文档线程", state: "napping" }],
 				next: [
 					{
 						title: "合并 #142",
@@ -39,6 +43,10 @@ describe("normalizeRecap", () => {
 				{ text: "在等你", state: "waiting_owner", refs: [] },
 				{ text: "还在写", state: "running", refs: [] },
 			],
+			otherBots: [
+				{ text: "运维 Bot 的证书续期做完了", state: "done", refs: ["T-1"] },
+			],
+			ownerThreads: [{ text: "你的文档线程", state: "running", refs: [] }],
 			next: [
 				{
 					title: "合并 #142",
@@ -54,6 +62,8 @@ describe("normalizeRecap", () => {
 			headline: "",
 			done: [],
 			open: [],
+			otherBots: [],
+			ownerThreads: [],
 			next: [],
 		});
 	});

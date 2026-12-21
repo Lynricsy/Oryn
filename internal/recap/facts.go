@@ -1,6 +1,7 @@
 // Package recap 是每日回顾（M54）：按 Bot 的开关与时间到点，把这个 Bot 在时间窗里的工作汇成一份事实清单（素材）；有活动
-// 才交给它的主线，由主线受限的一段用 post_recap 写成结构化的回顾（coord/recap.go）。素材只来自库里的事实，外人可控的文字
-// （PR 标题、作者）不进来；线程与事项标题、事件数据按不可信数据由 coord 包裹。
+// 才交给它的主线，由主线受限的一段用 post_recap 写成结构化的回顾（coord/recap.go）。主 Bot 的素材另带窗口里有动静的其余
+// 工作线程，分两组：别的 Bot 派出的、不归任何 Bot 的（主人自己开的）。素材只来自库里的事实，外人可控的文字（PR 标题、
+// 作者）不进来；线程与事项标题、事件数据按不可信数据由 coord 包裹。
 package recap
 
 import (
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -28,14 +30,17 @@ const (
 
 // Facts 是一次回顾的素材。时间按 Bot 的时区写成「2006-01-02 15:04」。
 type Facts struct {
-	Window       Window         `json:"window"`
-	Turns        []Turn         `json:"turns,omitempty"`
-	Said         []Said         `json:"said,omitempty"`
-	Threads      []Thread       `json:"threads,omitempty"`
-	Items        []Item         `json:"items,omitempty"`
-	ScheduleRuns []Run          `json:"scheduleRuns,omitempty"`
-	Waiting      Waiting        `json:"waiting"`
-	Omitted      map[string]int `json:"omitted,omitempty"`
+	Window  Window   `json:"window"`
+	Turns   []Turn   `json:"turns,omitempty"`
+	Said    []Said   `json:"said,omitempty"`
+	Threads []Thread `json:"threads,omitempty"`
+	// OtherBotThreads 与 OwnerThreads 只出现在主 Bot 的素材里：别的 Bot 派出的线程（带 bot），不归任何 Bot 的线程。
+	OtherBotThreads []Thread       `json:"otherBotThreads,omitempty"`
+	OwnerThreads    []Thread       `json:"ownerThreads,omitempty"`
+	Items           []Item         `json:"items,omitempty"`
+	ScheduleRuns    []Run          `json:"scheduleRuns,omitempty"`
+	Waiting         Waiting        `json:"waiting"`
+	Omitted         map[string]int `json:"omitted,omitempty"`
 
 	// events 是窗口内的事项事件总数（判断有没有活动；删减后不变）。
 	events int
@@ -61,10 +66,12 @@ type Said struct {
 	Text string `json:"text"`
 }
 
-// Thread 是它派出的一条在窗口里有动静的工作线程。
+// Thread 是一条在窗口里有动静的工作线程。
 type Thread struct {
-	Ref          string `json:"ref"`
-	Title        string `json:"title"`
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
+	// Bot 是派出它的 Bot 的显示名（只在 OtherBotThreads 里）。
+	Bot          string `json:"bot,omitempty"`
 	State        string `json:"state"`
 	Created      string `json:"created,omitempty"`
 	StateChanged string `json:"stateChanged,omitempty"`
@@ -147,41 +154,46 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 		}
 	}
 
-	ths, err := q.ListRecapThreads(ctx, db.ListRecapThreadsParams{BotID: botID, Since: s, Until: u, Lim: maxThreads})
-	if err != nil {
-		return nil, fmt.Errorf("recap: 读取派出的线程: %w", err)
-	}
 	inWindow := func(ms *int64) string {
 		if ms == nil || *ms < s || *ms >= u {
 			return ""
 		}
 		return at(*ms)
 	}
-	ids := make([]string, 0, len(ths))
-	for _, t := range ths {
-		ids = append(ids, t.ID)
-		changed := t.StateChangedAt
-		f.Threads = append(f.Threads, Thread{
-			Ref: t.ID, Title: clip(t.Title), State: t.State, Created: inWindow(&t.CreatedAt), StateChanged: inWindow(&changed),
-			LastMessage: inWindow(t.LastMessageAt), Shipped: inWindow(t.ShippedAt), Archived: inWindow(t.ArchivedAt),
-		})
+	thread := func(id, title, state string, created, changed int64, last, shipped, archived *int64) Thread {
+		return Thread{
+			Ref: id, Title: clip(title), State: state, Created: inWindow(&created), StateChanged: inWindow(&changed),
+			LastMessage: inWindow(last), Shipped: inWindow(shipped), Archived: inWindow(archived),
+		}
 	}
-	if len(ids) > 0 {
-		pulls, err := q.ListRecapPulls(ctx, ids)
-		if err != nil {
-			return nil, fmt.Errorf("recap: 读取 PR: %w", err)
-		}
-		for _, p := range pulls {
-			i := slices.IndexFunc(f.Threads, func(t Thread) bool { return t.Ref == p.ThreadID })
-			if i < 0 {
-				continue
+	ths, err := q.ListRecapThreads(ctx, db.ListRecapThreadsParams{BotID: botID, Since: s, Until: u, Lim: maxThreads})
+	if err != nil {
+		return nil, fmt.Errorf("recap: 读取派出的线程: %w", err)
+	}
+	for _, t := range ths {
+		f.Threads = append(f.Threads, thread(t.ID, t.Title, t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt))
+	}
+	if botID == bots.PrimaryID {
+		for _, unassigned := range []int64{0, 1} {
+			rows, err := q.ListRecapOtherThreads(ctx, db.ListRecapOtherThreadsParams{
+				Unassigned: unassigned, BotID: botID, Since: s, Until: u, Lim: maxThreads,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("recap: 读取其余线程: %w", err)
 			}
-			pl := Pull{Ref: PullRef(p.RepoFullName, p.Number), State: p.State, Draft: p.Draft, Merged: atp(p.MergedAt)}
-			if p.Checks != nil {
-				pl.Checks = *p.Checks
+			for _, t := range rows {
+				x := thread(t.ID, t.Title, t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt)
+				if unassigned == 1 {
+					f.OwnerThreads = append(f.OwnerThreads, x)
+				} else {
+					x.Bot = clip(t.BotName)
+					f.OtherBotThreads = append(f.OtherBotThreads, x)
+				}
 			}
-			f.Threads[i].Pulls = append(f.Threads[i].Pulls, pl)
 		}
+	}
+	if err := f.addPulls(ctx, q, atp); err != nil {
+		return nil, err
 	}
 
 	items, err := q.ListRecapItems(ctx, db.ListRecapItemsParams{BotID: botID, Since: s, Until: u, Lim: maxItems})
@@ -235,13 +247,47 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 	return f, nil
 }
 
-// Active 报告窗口里有没有活动：主线回合或说过的话、派出的线程有动静、事项有动态、定时跑过，任一即可。只有开着的事项不算。
-func (f *Facts) Active() bool {
-	return len(f.Turns) > 0 || len(f.Said) > 0 || len(f.Threads) > 0 || f.events > 0 || len(f.ScheduleRuns) > 0
+// addPulls 给三组线程接上关联的 PR（一次查询）。
+func (f *Facts) addPulls(ctx context.Context, q *db.Queries, atp func(*int64) string) error {
+	groups := [][]Thread{f.Threads, f.OtherBotThreads, f.OwnerThreads}
+	var ids []string
+	for _, g := range groups {
+		for _, t := range g {
+			ids = append(ids, t.Ref)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	pulls, err := q.ListRecapPulls(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("recap: 读取 PR: %w", err)
+	}
+	for _, p := range pulls {
+		pl := Pull{Ref: PullRef(p.RepoFullName, p.Number), State: p.State, Draft: p.Draft, Merged: atp(p.MergedAt)}
+		if p.Checks != nil {
+			pl.Checks = *p.Checks
+		}
+		// 线程 id 全局唯一，至多落在一组里；组内元素经切片共享底层数组，改的就是 f 里的那条
+		for _, g := range groups {
+			if i := slices.IndexFunc(g, func(t Thread) bool { return t.Ref == p.ThreadID }); i >= 0 {
+				g[i].Pulls = append(g[i].Pulls, pl)
+				break
+			}
+		}
+	}
+	return nil
 }
 
-// Encode 返回素材的 JSON，超过 MaxFactsBytes 时按 定时运行 → 线程 → 回合 → 说过的话 → 事项动态 的顺序从旧往新删，并在
-// omitted 里记下删了几条。
+// Active 报告窗口里有没有活动：主线回合或说过的话、线程（它派出的；主 Bot 另算其余两组）有动静、事项有动态、定时跑过，
+// 任一即可。只有开着的事项不算。
+func (f *Facts) Active() bool {
+	return len(f.Turns) > 0 || len(f.Said) > 0 || len(f.Threads) > 0 || len(f.OtherBotThreads) > 0 ||
+		len(f.OwnerThreads) > 0 || f.events > 0 || len(f.ScheduleRuns) > 0
+}
+
+// Encode 返回素材的 JSON，超过 MaxFactsBytes 时按 定时运行 → 别的 Bot 的线程 → 主人的线程 → 它派出的线程 → 回合 →
+// 说过的话 → 事项动态 的顺序从旧往新删，并在 omitted 里记下删了几条。
 func (f *Facts) Encode() ([]byte, error) {
 	for {
 		b, err := json.Marshal(f)
@@ -266,8 +312,14 @@ func (f *Facts) shrink() bool {
 	case len(f.ScheduleRuns) > 0:
 		f.ScheduleRuns = f.ScheduleRuns[1:]
 		drop("scheduleRuns")
+	// 线程按最近活动从新到旧，删最后一条（最旧）
+	case len(f.OtherBotThreads) > 0:
+		f.OtherBotThreads = f.OtherBotThreads[:len(f.OtherBotThreads)-1]
+		drop("otherBotThreads")
+	case len(f.OwnerThreads) > 0:
+		f.OwnerThreads = f.OwnerThreads[:len(f.OwnerThreads)-1]
+		drop("ownerThreads")
 	case len(f.Threads) > 0:
-		// 线程按最近活动从新到旧，删最后一条（最旧）
 		f.Threads = f.Threads[:len(f.Threads)-1]
 		drop("threads")
 	case len(f.Turns) > 0:
@@ -297,10 +349,12 @@ func (f *Facts) shrink() bool {
 // Refs 返回素材里出现的全部引用（去重、排好序）：事项 #n、线程 T-…、PR owner/repo#n。post_recap 只认这些。
 func (f *Facts) Refs() []string {
 	set := map[string]bool{}
-	for _, t := range f.Threads {
-		set[t.Ref] = true
-		for _, p := range t.Pulls {
-			set[p.Ref] = true
+	for _, g := range [][]Thread{f.Threads, f.OtherBotThreads, f.OwnerThreads} {
+		for _, t := range g {
+			set[t.Ref] = true
+			for _, p := range t.Pulls {
+				set[p.Ref] = true
+			}
 		}
 	}
 	for _, it := range f.Items {

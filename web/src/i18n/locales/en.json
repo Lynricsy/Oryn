@@ -10577,6 +10577,8 @@
 			"writing": "Writing the recap…",
 			"done": "Done",
 			"open": "Still in progress",
+			"bots": "Other bots' threads",
+			"owner": "Your threads",
 			"next": "Suggested for today",
 			"statDone": "done",
 			"statOpen": "open",
@@ -10585,6 +10587,7 @@
 			"showMore_other": "Show {{count}} more",
 			"showFewer": "Show less",
 			"state": {
+				"done": "Done",
 				"running": "Running",
 				"waiting_owner": "Waiting on you",
 				"blocked": "Blocked",
@@ -10643,7 +10646,7 @@
 			"manual": "Manual",
 			"seen": "Read",
 			"openInMain": "View in main thread",
-			"hint": "On schedule, summarizes this bot's work in the window (main-thread turns, threads and PRs it started, items, scheduled runs) into a recap card in its main thread. Nothing under \"Suggested for today\" happens until you press Start. No activity means no recap, no model call and no cost; after 5 unread recaps it pauses itself."
+			"hint": "On schedule, summarizes this bot's work in the window (main-thread turns, threads and PRs it started, items, scheduled runs) into a recap card in its main thread. The primary bot's recap also covers, in their own sections, threads other bots started and threads you opened yourself. Nothing under \"Suggested for today\" happens until you press Start. No activity means no recap, no model call and no cost; after 5 unread recaps it pauses itself."
 		},
 		"journal": {
 			"title": "Work journal",

@@ -96,7 +96,7 @@ describe("RecapCard", () => {
 		expect(screen.queryByRole("heading", { level: 4 })).toBeNull();
 	});
 
-	it("结果到了：三段、折叠、状态文字；开始一条建议后它显示已开始", async () => {
+	it("结果到了：各段、折叠、状态文字；开始一条建议后它显示已开始", async () => {
 		wrap(
 			<RecapCard
 				name="post_recap"
@@ -110,7 +110,17 @@ describe("RecapCard", () => {
 			within(card)
 				.getAllByRole("heading", { level: 4 })
 				.map((h) => h.textContent),
-		).toEqual(["做成了4", "还在路上3", "今天建议"]);
+		).toEqual([
+			"做成了4",
+			"还在路上3",
+			"其他 Bot 的线程2",
+			"你开的线程",
+			"今天建议",
+		]);
+		const others = within(card)
+			.getByRole("heading", { name: "其他 Bot 的线程2" })
+			.closest("section") as HTMLElement;
+		expect(within(others).getByText("做完了")).toBeInTheDocument();
 		const done = within(card).getAllByRole("list")[0] as HTMLElement;
 		expect(within(done).getAllByRole("listitem")).toHaveLength(3);
 		fireEvent.click(within(card).getByTestId("recap-done-more"));

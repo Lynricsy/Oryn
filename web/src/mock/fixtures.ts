@@ -6632,6 +6632,25 @@ export const M54_RECAP = {
 				refs: ["oryn-demo/webapp#141"],
 			},
 		],
+		otherBots: [
+			{
+				text: "服务器运维：三台机器的证书续期做完了",
+				state: "done",
+				refs: [M9_IDS.run1],
+			},
+			{
+				text: "服务器运维：磁盘清理卡在旧快照的保留策略上",
+				state: "blocked",
+				refs: [M9_IDS.run2],
+			},
+		],
+		ownerThreads: [
+			{
+				text: "你开的「补 M9 截图矩阵」还在跑，今天能出对比图",
+				state: "running",
+				refs: [M9_IDS.run3],
+			},
+		],
 		next: [
 			{
 				title: "合并 webapp#142",
@@ -6661,6 +6680,8 @@ export function m54RecapContent(): Schemas["RecapContent"] {
 		headline: c.headline,
 		done: c.done.map((d) => ({ ...d, refs: [...("refs" in d ? d.refs : [])] })),
 		open: c.open.map((o) => ({ ...o, refs: [...o.refs] })),
+		otherBots: c.otherBots.map((o) => ({ ...o, refs: [...o.refs] })),
+		ownerThreads: c.ownerThreads.map((o) => ({ ...o, refs: [...o.refs] })),
 		next: c.next.map((n, i) => {
 			const sid = M54_RECAP.suggestionIds[i];
 			return { ...n, refs: [...n.refs], ...(sid ? { suggestionId: sid } : {}) };
