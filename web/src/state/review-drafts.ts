@@ -2,7 +2,10 @@
  * 改动面板的私有评审草稿（T04 行级评论、T14「已看」）：只存在本机 localStorage，不跨设备、不上传服务器，
  * 也绝不发到 GitHub。草稿按「线程 + 仓库 + 比较范围 + 基线 / 提交」隔离，键见 `reviewKey`。
  *
- * - `fileSeen[path]`：标为已看时该文件 diff 文本的哈希；之后 diff 哈希变了才取消已看。
+ * - `fileSeen[path]`：标为已看时该文件的内容标识（`SeenMark`）。有 `contentVersion`（git blob ID）时只按它判断：
+ *   前后两次都有且相等才算未变，任一缺失都当作变了。拿不到版本的文件（删除、读取失败、过大）只在本次会话的内存里
+ *   记已看（`temp`，不写 localStorage），以完整文本 patch 的哈希校验；连 patch 都没有的在前台刷新时作废。
+ *   旧数据只有 diff 哈希：文本文件继续按哈希校验（版本一致时升级为版本记录），二进制 / 过大的旧记录读入时作废。
  * - 评论锚在某一侧（old / new）的某一行，带该行上下各 2 行原文（`quote`）；diff 刷新后按 `quote`
  *   在同一侧重新定位，取离原行号最近的匹配，找不到标 `stale`。
  * - 「交给 agent」把各视图里未处理、未交付过的评论按仓库、文件汇总成一条消息放进输入框（不自动发送），并记下 `sentAt`。
@@ -35,8 +38,22 @@ export interface ReviewComment {
 	sentAt?: number;
 }
 
+/**
+ * 一次拿到的文件内容标识：`v` = 服务端的 `contentVersion`；`h` = 完整文本 patch 的哈希
+ * （二进制、过大、patch 被截断时没有：截断的 patch 不覆盖全部内容）。
+ */
+export interface FileFingerprint {
+	v?: string;
+	h?: string;
+}
+
+/** 「已看」记录：有 `v` 时只按版本判断；否则按 `h`。`temp` = 拿不到版本，只在本次会话内存里有效。 */
+export interface SeenMark extends FileFingerprint {
+	temp?: true;
+}
+
 export interface ReviewDraft {
-	fileSeen: Record<string, string>;
+	fileSeen: Record<string, SeenMark>;
 	comments: ReviewComment[];
 }
 
@@ -61,7 +78,7 @@ export interface SideLine {
 const PREFIX = "oryn.review.";
 const QUOTE_AROUND = 2;
 const EMPTY: ReviewDraft = Object.freeze({
-	fileSeen: Object.freeze({}) as Record<string, string>,
+	fileSeen: Object.freeze({}) as Record<string, SeenMark>,
 	comments: Object.freeze([]) as unknown as ReviewComment[],
 });
 
@@ -144,6 +161,29 @@ export function diffHash(text: string): string {
 	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
+/** 标为已看时记下的内容：有版本只记版本；没有版本的只在本次会话有效（`temp`）。 */
+export function seenMarkOf(fp: FileFingerprint): SeenMark {
+	if (fp.v !== undefined) return { v: fp.v };
+	return fp.h !== undefined ? { h: fp.h, temp: true } : { temp: true };
+}
+
+/**
+ * 已看记录对当前内容是否仍然成立：有版本的记录要求当前也有且相等；没有版本的（旧数据、`temp`）要求
+ * 两边都有完整 patch 哈希且相等。任何一方缺少可比较的标识都当作内容变了。
+ */
+export function seenStillValid(mark: SeenMark, fp: FileFingerprint): boolean {
+	if (mark.v !== undefined) return fp.v !== undefined && fp.v === mark.v;
+	return mark.h !== undefined && fp.h !== undefined && fp.h === mark.h;
+}
+
+/**
+ * 按当前内容更新一条已看记录：失效 → null；按哈希确认未变且当前有版本 → 升级为版本记录（可持久化）；否则原样。
+ */
+function nextSeenMark(mark: SeenMark, fp: FileFingerprint): SeenMark | null {
+	if (!seenStillValid(mark, fp)) return null;
+	return mark.v === undefined && fp.v !== undefined ? { v: fp.v } : mark;
+}
+
 /** `line` 及上下各 2 行（只取该侧出现在 diff 里的行）；`line` 本身不在时为 null。 */
 export function quoteAround(
 	lines: readonly SideLine[],
@@ -205,9 +245,17 @@ export function quoteFence(text: string): string {
 	return "`".repeat(n);
 }
 
-/** 仓库段的显示名：关联仓库用挂载名，主仓库（含选定目录）用「主仓库」。 */
-export function reviewRepoLabel(view: ReviewView): string {
-	return view.mount ?? i18n.t("review.repoMain");
+/**
+ * 仓库段的显示名：关联仓库用挂载名；手动选定了目录的写出目录（不同目录下的同名文件才分得清）；
+ * 线程工作目录用「主仓库」。
+ */
+export function reviewRepoLabel({
+	mount,
+	root,
+}: Pick<ReviewView, "mount" | "root">): string {
+	if (mount) return mount;
+	if (root) return i18n.t("review.repoDir", { root });
+	return i18n.t("review.repoMain");
 }
 
 /** 视图标题：仓库名，非缺省的范围 / 基线附在后面。 */
@@ -281,12 +329,31 @@ const cache = new Map<string, ReviewDraft>();
 const version = createStore<{ n: number }>(() => ({ n: 0 }));
 const bump = () => version.setState((s) => ({ n: s.n + 1 }));
 
+/** 旧版按种类记的二进制 / 过大文件的「哈希」：内容换了也不变，读入时作废。 */
+const LEGACY_KIND_HASHES = new Set([diffHash("\0binary"), diffHash("\0large")]);
+
+/** 读入已看记录：旧版字符串（diff 哈希）迁移为 `{ h }`，按种类记的作废；新版只认 `v` / `h` 字符串。 */
+function parseSeen(raw: unknown): Record<string, SeenMark> {
+	const out: Record<string, SeenMark> = {};
+	if (!raw || typeof raw !== "object") return out;
+	for (const [path, m] of Object.entries(raw)) {
+		if (typeof m === "string") {
+			if (!LEGACY_KIND_HASHES.has(m)) out[path] = { h: m };
+		} else if (m && typeof m === "object") {
+			const { v, h } = m as Record<string, unknown>;
+			if (typeof v === "string") out[path] = { v };
+			else if (typeof h === "string") out[path] = { h };
+		}
+	}
+	return out;
+}
+
 function parseDraft(raw: string | null): ReviewDraft {
 	if (!raw) return EMPTY;
 	try {
 		const v = JSON.parse(raw) as Partial<ReviewDraft>;
 		return {
-			fileSeen: v.fileSeen && typeof v.fileSeen === "object" ? v.fileSeen : {},
+			fileSeen: parseSeen(v.fileSeen),
 			comments: Array.isArray(v.comments) ? v.comments : [],
 		};
 	} catch {
@@ -313,9 +380,13 @@ export function getReviewDraft(key: string): ReviewDraft {
 function writeDraft(key: string, d: ReviewDraft): void {
 	cache.set(key, d);
 	try {
-		if (Object.keys(d.fileSeen).length === 0 && d.comments.length === 0)
+		// 只在本次会话有效的已看（拿不到内容版本）不落盘
+		const fileSeen = Object.fromEntries(
+			Object.entries(d.fileSeen).filter(([, m]) => !m.temp),
+		);
+		if (Object.keys(fileSeen).length === 0 && d.comments.length === 0)
 			localStorage.removeItem(key);
-		else localStorage.setItem(key, JSON.stringify(d));
+		else localStorage.setItem(key, JSON.stringify({ ...d, fileSeen }));
 	} catch {
 		// 不可写（隐私模式、配额）时只保留在内存
 	}
@@ -369,42 +440,75 @@ export function usePendingReviewCount(threadId: string): number {
 	);
 }
 
-/** 标记 / 取消已看；`hash` 为 null 时取消。 */
+/** 标记 / 取消已看；`mark` 为 null 时取消。 */
 export function setFileSeen(
 	key: string,
 	path: string,
-	hash: string | null,
+	mark: SeenMark | null,
 ): void {
 	update(key, (d) => {
-		if ((d.fileSeen[path] ?? null) === hash) return d;
 		const fileSeen = { ...d.fileSeen };
-		if (hash === null) delete fileSeen[path];
-		else fileSeen[path] = hash;
+		if (mark === null) {
+			if (!(path in fileSeen)) return d;
+			delete fileSeen[path];
+		} else fileSeen[path] = mark;
 		return { ...d, fileSeen };
 	});
 }
 
+/** 按 `next` 逐条更新已看记录（返回 null 即删除）；没有变化时返回原对象。 */
+function mapSeen(
+	seen: Record<string, SeenMark>,
+	next: (path: string, mark: SeenMark) => SeenMark | null,
+): Record<string, SeenMark> {
+	let changed = false;
+	const out: Record<string, SeenMark> = {};
+	for (const [path, mark] of Object.entries(seen)) {
+		const m = next(path, mark);
+		if (m !== mark) changed = true;
+		if (m !== null) out[path] = m;
+	}
+	return changed ? out : seen;
+}
+
 /**
- * 某个文件拿到了最新 diff：哈希与已看时不同则取消已看；按新 diff 重新定位它的评论。
- * 两者都没变时不写存储。
+ * 某个文件拿到了最新 diff：已看记录对当前内容不再成立则取消（哈希确认未变且有了版本的升级为版本记录）；
+ * 按新 diff 重新定位它的评论。都没变时不写存储。
  */
 export function syncReviewFile(
 	key: string,
 	path: string,
-	hash: string,
+	fp: FileFingerprint,
 	sides: Record<ReviewSide, readonly SideLine[]>,
 ): void {
 	update(key, (d) => {
-		const seen = d.fileSeen[path];
-		const fileSeen =
-			seen !== undefined && seen !== hash
-				? Object.fromEntries(
-						Object.entries(d.fileSeen).filter(([p]) => p !== path),
-					)
-				: d.fileSeen;
+		const fileSeen = mapSeen(d.fileSeen, (p, m) =>
+			p === path ? nextSeenMark(m, fp) : m,
+		);
 		const comments = relocateComments(d.comments, path, sides);
 		if (fileSeen === d.fileSeen && comments === d.comments) return d;
 		return { fileSeen, comments };
+	});
+}
+
+/**
+ * 按 git status 里的内容版本校验有版本的已看记录（不用拉 diff）：列表里的文件版本缺失或不同即取消已看；
+ * 不在列表里的文件不动。`dropUnverifiable` 时一并作废既没有版本也没有 patch 哈希的会话内记录（前台刷新）。
+ */
+export function syncSeenVersions(
+	key: string,
+	files: readonly { path: string; contentVersion?: string }[],
+	dropUnverifiable = false,
+): void {
+	const versions = new Map(files.map((f) => [f.path, f]));
+	update(key, (d) => {
+		const fileSeen = mapSeen(d.fileSeen, (path, m) => {
+			if (m.v === undefined)
+				return dropUnverifiable && m.h === undefined ? null : m;
+			const f = versions.get(path);
+			return !f || seenStillValid(m, { v: f.contentVersion }) ? m : null;
+		});
+		return fileSeen === d.fileSeen ? d : { ...d, fileSeen };
 	});
 }
 

@@ -10961,6 +10961,7 @@
 	},
 	"review": {
 		"repoMain": "主仓库",
+		"repoDir": "目录 {{root}}",
 		"explainHere": "解释这里",
 		"changeHere": "请改这里",
 		"addComment": "评论这一行",
@@ -10980,6 +10981,8 @@
 		"progress": "已审 {{seen}}/{{total}}",
 		"next": "下一个未审",
 		"seenFile": "已看：{{path}}",
+		"seenTemp": "拿不到这个文件的内容版本，「已看」只在本次会话有效，刷新后可能失效",
+		"seenTempHint": "已看（仅本次会话有效，拿不到内容版本）：{{path}}",
 		"comments": "评论（{{n}}）",
 		"commentCount": "{{n}} 条待改评论",
 		"status": {

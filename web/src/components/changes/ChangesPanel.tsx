@@ -8,9 +8,10 @@
  * 后台请求的取消 / 超时不报错。
  * 面板卸载即停止请求。不做 hunk 级暂存、提交与丢弃。
  * 审阅（T14 / T04）：私有评审草稿只存本机（`state/review-drafts`），按「线程 + 仓库（挂载 / 目录）+ 范围 + 基线 / 提交」隔离。
- * 文件行可标「已看」（记下当时 diff 的哈希，diff 变了才取消；后台刷新只对元数据变了的已看文件、agent 活动与前台刷新对全部
- * 已看文件重拉 diff 校验），顶部「已审 3/12」与「下一个未审」；diff 行可写评论，「交给 agent」先按当前 diff 重新定位，
- * 再把线程各视图里待交付的评论汇总进输入框（不发送）。不调用 GitHub，也没有服务端接口。
+ * 文件行可标「已看」（记下当时的内容版本 `contentVersion`，每次 status 直接比对版本，变了或缺失即取消；拿不到版本的文件
+ * 只在本次会话有效并在按钮上注明，按 patch 哈希校验：后台刷新只对元数据变了的、agent 活动与前台刷新对全部重拉 diff），
+ * 顶部「已审 3/12」与「下一个未审」；diff 行可写评论，「交给 agent」先按各视图当前的 status（取重命名前路径）与 diff
+ * 重新定位，再把线程各视图里待交付的评论汇总进输入框（不发送）。不调用 GitHub，也没有服务端接口。
  * 关联仓库（M53）：线程有就绪的关联仓库时第一行多一个仓库选择（主仓库 + 各挂载名），选择按线程记住；
  * 选中关联仓库时请求带 `mount=`，推送状态、「推送」按钮都换成该仓库的。
  */
@@ -32,13 +33,17 @@ import { joinPath } from "../../lib/file-source";
 import { host } from "../../lib/host";
 import { workAlertOf, workStateDetails } from "../../lib/work-state";
 import {
+	type FileFingerprint,
 	getReviewDraft,
 	handOffReview,
 	isPending,
 	parseReviewKey,
 	reviewKey,
 	reviewKeysOf,
+	reviewRepoLabel,
+	seenMarkOf,
 	setFileSeen,
+	syncSeenVersions,
 	usePendingReviewCount,
 	useReviewDraft,
 } from "../../state/review-drafts";
@@ -171,14 +176,16 @@ const SPLIT_MIN_WIDTH = 720;
 /** 仓库选择里主仓库的值（挂载名以字母数字开头，不会与它相同）。 */
 const MAIN_REPO = ":main";
 
-/** 判断「已看」是否过期用的文件元数据：变了说明 diff 一定变了。 */
+/** 判断「已看」是否过期用的文件元数据（含内容版本）：变了说明内容可能变了。 */
 function changeSig(f: GitFileChange): string {
-	return `${f.status}|${f.oldPath ?? ""}|${f.additions ?? ""}|${f.deletions ?? ""}`;
+	return `${f.status}|${f.oldPath ?? ""}|${f.additions ?? ""}|${f.deletions ?? ""}|${f.contentVersion ?? ""}`;
 }
 
 /**
- * 重拉已看文件的 diff 校验哈希（变了即取消已看，并顺带重新定位评论）。`all` 为假时只校验元数据变了的
- * （后台轮询）；`sigs` 记着每个视图上次的元数据。逐个请求、以 bg 发出，失败即停（等下一次）。
+ * 校验已看：有版本的记录直接按 status 里的版本比对（缺失或不同即取消）；没有版本的（旧数据、本次会话内的）
+ * 重拉 diff 按 patch 哈希校验，并顺带重新定位评论。`all` 为假时只重拉元数据变了的（后台轮询），为真时（前台刷新、
+ * agent 活动）全部重拉，并作废连 patch 哈希都没有的会话内记录；`sigs` 记着每个视图上次的元数据。
+ * 逐个请求、以 bg 发出，失败即停（等下一次）。
  */
 async function verifySeen(
 	target: GitTarget,
@@ -191,12 +198,16 @@ async function verifySeen(
 	const prev = sigs.get(key);
 	const next = new Map(files.map((f) => [f.path, changeSig(f)]));
 	sigs.set(key, next);
+	syncSeenVersions(key, files, all);
 	const seen = getReviewDraft(key).fileSeen;
-	const todo = files.filter(
-		(f) =>
-			seen[f.path] !== undefined &&
-			(all || prev?.get(f.path) !== next.get(f.path)),
-	);
+	const todo = files.filter((f) => {
+		const m = seen[f.path];
+		return (
+			m?.h !== undefined &&
+			m.v === undefined &&
+			(all || prev?.get(f.path) !== next.get(f.path))
+		);
+	});
 	for (const f of todo) {
 		try {
 			syncReviewDiff(key, f.path, await getGitDiff(target, f, true, signal));
@@ -206,13 +217,17 @@ async function verifySeen(
 	}
 }
 
-/** 交给 agent 之前：按各视图当前的 diff 重新定位待交付的评论；拉不到 diff 的保持原位。 */
+/**
+ * 交给 agent 之前：按各视图当前的 diff 重新定位待交付的评论。先取该视图的 status 拿到重命名前的路径
+ * （服务端靠新旧两个路径一起做重命名检测，只给新路径时重命名会变成纯新增、旧侧评论全部过期）；
+ * 拿不到 status / diff、或 status 截断且不含该文件时保持原位。
+ */
 async function relocatePending(
 	orbId: string,
 	threadId: string,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const jobs = reviewKeysOf(threadId).flatMap((key) => {
+	const views = reviewKeysOf(threadId).flatMap((key) => {
 		const view = parseReviewKey(key);
 		if (!view) return [];
 		const paths = new Set(
@@ -220,19 +235,37 @@ async function relocatePending(
 				.comments.filter(isPending)
 				.map((c) => c.path),
 		);
-		return [...paths].map((path) => ({ key, view, path }));
+		return paths.size > 0 ? [{ key, target: { ...view, orbId }, paths }] : [];
 	});
 	await Promise.all(
-		jobs.map(async ({ key, view, path }) => {
+		views.map(async ({ key, target, paths }) => {
+			let status: GitStatus;
 			try {
-				syncReviewDiff(
-					key,
-					path,
-					await getGitDiff({ ...view, orbId }, { path }, true, signal),
-				);
+				status = await getGitStatus(target, true, signal);
 			} catch {
-				// 保留原位置
+				return; // 保留原位置
 			}
+			const byPath = new Map(status.files.map((f) => [f.path, f]));
+			await Promise.all(
+				[...paths].map(async (path) => {
+					const f = byPath.get(path);
+					if (!f && status.truncated) return;
+					try {
+						syncReviewDiff(
+							key,
+							path,
+							await getGitDiff(
+								target,
+								{ path, oldPath: f?.oldPath },
+								true,
+								signal,
+							),
+						);
+					} catch {
+						// 保留原位置
+					}
+				}),
+			);
 		}),
 	);
 }
@@ -404,8 +437,8 @@ export default function ChangesPanel({
 	const draft = useReviewDraft(draftKey);
 	const pending = usePendingReviewCount(threadId);
 	const [handing, setHanding] = useState(false);
-	// 各视图里已打开文件最近一次 diff 的哈希（标已看时直接用，不再请求）
-	const hashes = useRef(new Map<string, string>());
+	// 各视图里已打开文件最近一次 diff 的内容标识（只记有版本的）：与 status 的版本一致时标已看直接用，不再请求
+	const prints = useRef(new Map<string, FileFingerprint>());
 	// 已看校验用：各视图上次的文件元数据；agent 活动后的那次刷新校验全部已看文件
 	const sigs = useRef(new Map<string, Map<string, string>>());
 	const activity = useRef(false);
@@ -452,6 +485,13 @@ export default function ChangesPanel({
 				if (n !== seq.current) return;
 				setStatus(s);
 				setError(null);
+				// 内容版本变了（或没了）的文件，缓存的 diff 标识作废
+				const key = reviewKey(target);
+				for (const f of s.files) {
+					const k = `${key}\0${f.path}`;
+					if (prints.current.get(k)?.v !== (f.contentVersion ?? null))
+						prints.current.delete(k);
+				}
 				// 单个 commit 的 diff 不会变，不用校验
 				if (s.repo && target.scope.scope !== "commit") {
 					const all = !bg || activity.current;
@@ -623,6 +663,9 @@ export default function ChangesPanel({
 	const selectedFile = files.find((f) => f.path === selected) ?? null;
 	const groups = groupByDir(files);
 	const isSeen = (f: GitFileChange) => draft.fileSeen[f.path] !== undefined;
+	/** 拿不到内容版本、只在本次会话有效的已看 */
+	const isTempSeen = (f: GitFileChange) =>
+		draft.fileSeen[f.path]?.temp === true;
 	const seenCount = files.filter(isSeen).length;
 	const openComments = (path: string) =>
 		draft.comments.filter((c) => c.path === path && c.status === "open").length;
@@ -644,10 +687,11 @@ export default function ChangesPanel({
 			setFileSeen(key, f.path, null);
 			return;
 		}
-		let hash = hashes.current.get(`${key}\0${f.path}`);
-		if (hash === undefined)
+		// 打开过的文件：缓存的版本与 status 一致才直接用；否则（没打开、版本变了、拿不到版本）现拉 diff
+		let fp = prints.current.get(`${key}\0${f.path}`);
+		if (fp?.v === undefined || fp.v !== f.contentVersion)
 			try {
-				hash = syncReviewDiff(
+				fp = syncReviewDiff(
 					key,
 					f.path,
 					await getGitDiff(
@@ -661,7 +705,9 @@ export default function ChangesPanel({
 				if (!isAbort(e)) setError(e);
 				return;
 			}
-		setFileSeen(key, f.path, hash);
+		const mark = seenMarkOf(fp);
+		setFileSeen(key, f.path, mark);
+		if (mark.temp) showToast({ text: t("review.seenTemp") });
 	};
 
 	const handOff = async () => {
@@ -684,9 +730,14 @@ export default function ChangesPanel({
 			size={13}
 			icon={isSeen(f) ? "check" : "eye"}
 			label={t("review.seenFile", { path: f.path })}
+			title={
+				isTempSeen(f) ? t("review.seenTempHint", { path: f.path }) : undefined
+			}
 			active={isSeen(f)}
-			data-seen={isSeen(f) ? "" : undefined}
-			className={isSeen(f) ? "text-ok" : "opacity-70"}
+			data-seen={isTempSeen(f) ? "temp" : isSeen(f) ? "" : undefined}
+			className={
+				isTempSeen(f) ? "text-warn" : isSeen(f) ? "text-ok" : "opacity-70"
+			}
 			onClick={() => void toggleSeen(f)}
 		/>
 	);
@@ -1046,10 +1097,12 @@ export default function ChangesPanel({
 				file={selectedFile}
 				refresh={refresh}
 				onBack={split ? undefined : () => setSelected(null)}
-				review={{ key: draftKey, repo: mount ?? t("review.repoMain") }}
-				onDiff={(path, hash) =>
-					hashes.current.set(`${draftKey}\0${path}`, hash)
-				}
+				review={{ key: draftKey, repo: reviewRepoLabel({ mount, root }) }}
+				onDiff={(path, fp) => {
+					const k = `${draftKey}\0${path}`;
+					if (fp.v === undefined) prints.current.delete(k);
+					else prints.current.set(k, fp);
+				}}
 				actions={
 					<>
 						{seenButton(selectedFile)}

@@ -23,6 +23,7 @@ import { anchorOf } from "../../lib/context-menu/selection";
 import { insertIntoComposer } from "../../state/composer-drafts";
 import {
 	diffHash,
+	type FileFingerprint,
 	quoteAround,
 	quoteFence,
 	type ReviewSide,
@@ -235,28 +236,37 @@ export function formatPatchQuote({
 	].join("\n");
 }
 
-/** 已拉到的 diff 的内容哈希（「已看」比较用）；二进制 / 过大没有 patch，按种类记。 */
-export function fileDiffHash(diff: GitFileDiff): string {
-	return diffHash(diff.kind === "text" ? diff.patch : `\0${diff.kind}`);
+/**
+ * 已拉到的 diff 的内容标识（「已看」比较用）：服务端的 `contentVersion`，以及完整文本 patch 的哈希；
+ * 二进制、过大、截断的 diff 没有可靠的 patch 哈希（同大小换内容时 diff 不变）。
+ */
+export function fileFingerprint(diff: GitFileDiff): FileFingerprint {
+	return {
+		v: diff.contentVersion,
+		h:
+			diff.kind === "text" && !diff.truncated
+				? diffHash(diff.patch)
+				: undefined,
+	};
 }
 
 /**
- * 用一个文件当前的 diff 同步评审草稿（取消过期的已看、重新定位评论），返回内容哈希。
+ * 用一个文件当前的 diff 同步评审草稿（取消过期的已看、重新定位评论），返回内容标识。
  * 给没打开的文件用（已看校验、交给 agent 前的重新定位）；打开的文件由 FileDiff 自己同步。
  */
 export function syncReviewDiff(
 	key: string,
 	path: string,
 	diff: GitFileDiff,
-): string {
-	const hash = fileDiffHash(diff);
+): FileFingerprint {
+	const fp = fileFingerprint(diff);
 	const raw = diff.kind === "text" ? patchRawLines(diff.patch) : [];
 	const lines = patchLines(raw);
-	syncReviewFile(key, path, hash, {
+	syncReviewFile(key, path, fp, {
 		old: patchSideLines(raw, lines, "old"),
 		new: patchSideLines(raw, lines, "new"),
 	});
-	return hash;
+	return fp;
 }
 
 /** 选区端点所在的 diff 行下标；不在行上（如容器的内边距）时为 null。 */
@@ -283,8 +293,8 @@ export function FileDiff({
 	review?: { key: string; repo: string };
 	/** 标题行右侧的额外按钮（已看、下一个未审） */
 	actions?: ReactNode;
-	/** 每次拉到 diff（含后台刷新）时回报其内容哈希 */
-	onDiff?(path: string, hash: string): void;
+	/** 每次拉到 diff（含后台刷新）时回报其内容标识 */
+	onDiff?(path: string, fp: FileFingerprint): void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const { orbId, threadId, root, mount, base, scope } = target;
@@ -343,21 +353,16 @@ export function FileDiff({
 		};
 	}, [diff]);
 
-	// 拉到新 diff：回报哈希；评审草稿按它取消过期的「已看」、重新定位本文件的评论
+	// 拉到新 diff：回报内容标识；评审草稿按它取消过期的「已看」、重新定位本文件的评论
 	const reviewKey = review?.key;
 	const path = file.path;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在 diff 内容变化时同步；onDiff 是回调
 	useEffect(() => {
 		if (!diff) return;
-		const hash = fileDiffHash(diff);
-		onDiff?.(path, hash);
+		const fp = fileFingerprint(diff);
+		onDiff?.(path, fp);
 		if (reviewKey)
-			syncReviewFile(
-				reviewKey,
-				path,
-				hash,
-				model?.sides ?? { old: [], new: [] },
-			);
+			syncReviewFile(reviewKey, path, fp, model?.sides ?? { old: [], new: [] });
 	}, [diff, model, reviewKey, path]);
 
 	const draft = useReviewDraft(reviewKey ?? null);
