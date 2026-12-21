@@ -51,6 +51,7 @@ import {
 	type OmpFrame,
 	snapshotEffects,
 } from "../state/thread-reducer";
+import { uiOpenStore } from "../state/ui-open";
 
 export class OmpCommandError extends Error {
 	readonly code: string;
@@ -940,6 +941,7 @@ export class RealtimeClient {
 		this.suspendTimer = null;
 		this.suspended = false;
 		this.dropConnection();
+		uiOpenStore.getState().reset();
 	}
 
 	/** 连接作废时的统一清理：停 ping、放开连接引用、丢掉待执行的副作用。在途命令留到重连后用同一个幂等键重发
@@ -1587,6 +1589,9 @@ export class RealtimeClient {
 			}
 			case "notification":
 				notificationsStore.getState().onNotification(msg.notification);
+				return;
+			case "ui_open":
+				uiOpenStore.getState().onUiOpen(msg);
 				return;
 			case "schedules.changed":
 				this.emitSchedulesChanged();

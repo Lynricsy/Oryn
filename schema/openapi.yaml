@@ -24848,6 +24848,7 @@ components:
         - $ref: '#/components/schemas/WsServerPong'
         - $ref: '#/components/schemas/WsServerTermLagged'
         - $ref: '#/components/schemas/WsServerTermResized'
+        - $ref: '#/components/schemas/WsServerUiOpen'
         - $ref: '#/components/schemas/WsServerNotification'
         - $ref: '#/components/schemas/WsServerNotificationsRead'
         - $ref: '#/components/schemas/WsServerNotificationsResolved'
@@ -24896,6 +24897,7 @@ components:
           pong: '#/components/schemas/WsServerPong'
           term.lagged: '#/components/schemas/WsServerTermLagged'
           term.resized: '#/components/schemas/WsServerTermResized'
+          ui_open: '#/components/schemas/WsServerUiOpen'
           notification: '#/components/schemas/WsServerNotification'
           notifications.read: '#/components/schemas/WsServerNotificationsRead'
           notifications.resolved: '#/components/schemas/WsServerNotificationsResolved'
@@ -25154,6 +25156,14 @@ components:
         terminalId: { type: string }
         cols: { type: integer }
         rows: { type: integer }
+    WsServerUiOpen:
+      type: object
+      description: 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。
+      required: [type, ref, id]
+      properties:
+        type: { type: string, enum: [ui_open] }
+        ref: { type: string, description: "已校验的 oryn:// 引用，限 thread、artifact、item 或 project。" }
+        id: { type: string, description: 本次打开请求的唯一标识，供客户端去重 }
     WsServerNotification:
       type: object
       description: 新通知（发给全部私有连接）
