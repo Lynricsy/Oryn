@@ -6778,3 +6778,10 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - **确认**：保持原请求参数不变，附加 `acknowledgeFindings=true&ackToken=<上次的 scanToken>`。服务端重新扫描，指纹绑定线程、格式、活动叶子、实际序号范围、内容及扫描结果。指纹缺失或不一致（如新增消息、切换分支、原地改写结果）仍返回 409，附最新扫描、指纹和上界；即使新分支没有命中也不会沿用旧确认。应展示新结果，不能自动循环确认。
 - **CLI**：`oryn thread export <id> --format md|json|html [-o 文件] [--yes]`，在 orb 外使用，默认写标准输出。`-o` 下载成功后才替换文件；`--yes` 只用本次命令首次扫描返回的指纹重试一次，版本变化则失败退出。
 - **Web**：从 `web/src/lib/thread-export.ts` 调用 `exportThread(threadId, options)`，`options` 包含 `format` 和可选的 `mode`、`after`、`untilSeq`。成功得到 `{ blob, filename }`，包括 JSON 也按附件处理。捕获错误后用 `isThreadExportConflict(error)` 收窄，展示 `error.body.scan` 和 `error.body.untilSeq`。用户确认后调用 `exportThread(threadId, { ...options, acknowledgeFindings: true, ackToken: error.body.scanToken })`，再次 409 时重新展示并等待确认；其余错误按通用 `ApiError` 处理。函数不会自动确认或触发保存。
+
+## 项目内容搜索（T27）
+
+- **当前工作区**：`GET /api/v1/orbs/{id}/fs/search?q=TODO&path=src` 转发到 orbd 的 `GET /fs/search`。搜索含未提交改动的文件，使用 `rg --json`，遵守 `.gitignore`。`root`（绝对路径或 `~/…`）和 `mount`（关联仓库挂载名）互斥，均省略时使用工作目录。`thread` 同文件接口，runner 必填。请求始终不唤醒 orb；未就绪返回 `409 orb_not_ready`，缺少 ripgrep 返回 `501 rg_unavailable`，子目录越界返回 `400 invalid_path`。
+- **项目镜像**：`GET /api/v1/projects/{id}/search?commit=main&q=TODO&path=src` 只读已有仓库，不克隆、不拉取、不访问 orb。`commit` 必填，按分支、标签、提交 SHA 解析后搜索该提交的文本文件。镜像未就绪返回 `409 repo_not_ready`，引用不存在返回 `404 ref_not_found`。
+- **共同参数**：`q` 必填，1–4096 个 Unicode 码点，不含换行或 NUL。默认按字面量、不区分大小写；`case=true` 区分大小写，`regex=true` 启用正则（工作区用 ripgrep 语法，镜像用 `git grep -E`）。`path` 为根下的相对子目录，用 `/` 分隔，不允许 `..` 段。`limit` 为所有文件合计的命中行数，默认 200，最小 1，超过 1000 按 1000 处理。取消请求会终止搜索，15 秒超时返回 `503 search_timeout`。
+- **响应**：`{"files":[{"path":"src/main.go","matches":[{"line":7,"col":4,"text":"// TODO"}]}],"truncated":false}`。路径相对所选根目录，包含 `path` 前缀。每个命中行只返回一次，行号和首个匹配在原行中的 UTF-8 字节列均从 1 开始。`text` 为去掉换行符的前 400 个 Unicode 码点，列可能在预览之外；只有存在更多命中行时 `truncated` 才为 `true`。没有命中时 `files` 为 `[]`。

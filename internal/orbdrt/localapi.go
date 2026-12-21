@@ -40,6 +40,7 @@ func (r *Runtime) localHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /fs/roots", r.handleFsRoots)
 	mux.HandleFunc("GET /fs/list", r.handleFsList)
+	mux.HandleFunc("GET /fs/search", r.handleFsSearch)
 	mux.HandleFunc("GET /fs/stat", r.handleFsStat)
 	mux.HandleFunc("GET /fs/file", r.handleFsRead)
 	mux.HandleFunc("PUT /fs/file", r.handleFsWrite)
