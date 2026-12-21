@@ -7,6 +7,7 @@
  * 目录请求按「来源 + 根」的代次与每个目录的请求序号校验，过期的结果（旧 orb、同目录更早的请求）一律丢弃。
  * 未保存的草稿在 `drafts` store 里，不随查看器卸载丢失；树上以圆点标出。
  * 给了 `artifactImporter` 时，该来源的 Office 文件可「转为 artifact」（树的菜单与查看器顶栏），完成后弹出带「打开」的提示。
+ * 给了 `git` 时，该来源的树按当前根所在仓库的未提交改动加 Git 标记（随 `refreshKey` 与手动刷新重拉）。
  */
 import {
 	Fragment,
@@ -48,6 +49,7 @@ import {
 import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
 import { type DirState, type FileAction, FileTree } from "./FileTree";
 import { FileViewer } from "./FileViewer";
+import { useGitMarks } from "./git-marks";
 import {
 	isOrbdOutdated,
 	type RetryWait,
@@ -132,9 +134,12 @@ export function FileBrowser({
 	renderError,
 	openPath,
 	onOpened,
+	git,
 }: {
 	sources: FileSource[];
 	storageKey: string;
+	/** 这个来源（orb）的树显示 Git 标记：按线程请求 orb 的 git 状态 */
+	git?: { sourceId: string; orbId: string; threadId: string };
 	/** 变化时刷新已展开的目录 */
 	refreshKey?: number;
 	publisher?: FilePublisher;
@@ -238,6 +243,13 @@ export function FileBrowser({
 	const source = root?.source;
 	const rootPath = root?.path;
 	const draftPaths = useDraftPaths(source?.id);
+	// 手动刷新也重拉 Git 标记
+	const [gitTick, setGitTick] = useState(0);
+	const gitMarks = useGitMarks(
+		git && source?.id === git.sourceId ? git : null,
+		rootPath,
+		refreshKey + gitTick,
+	);
 
 	// 「来源 + 根」的代次：换根时递增，之前发出的目录请求结果作废
 	const generation = useRef(0);
@@ -339,6 +351,7 @@ export function FileBrowser({
 	expandedRef.current = expanded;
 	const refreshAll = useCallback(() => {
 		if (rootPath === undefined) return;
+		setGitTick((n) => n + 1);
 		void loadDir(rootPath);
 		for (const [p, open] of Object.entries(expandedRef.current))
 			if (open) void loadDir(p);
@@ -642,6 +655,7 @@ export function FileBrowser({
 				expanded={expanded}
 				selectedPath={selected}
 				dirtyPaths={draftPaths}
+				gitMarks={gitMarks}
 				caps={{
 					...source.caps,
 					publish: publisher?.sourceId === source.id,
