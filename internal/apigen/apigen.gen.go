@@ -2519,6 +2519,36 @@ func (e GitScope) Valid() bool {
 	}
 }
 
+// Defines values for GitSnapshotReason.
+const (
+	GitSnapshotGitError     GitSnapshotReason = "git_error"
+	GitSnapshotIncomplete   GitSnapshotReason = "incomplete"
+	GitSnapshotMisaligned   GitSnapshotReason = "misaligned"
+	GitSnapshotMissing      GitSnapshotReason = "missing"
+	GitSnapshotTimeout      GitSnapshotReason = "timeout"
+	GitSnapshotTooManyFiles GitSnapshotReason = "too_many_files"
+)
+
+// Valid indicates whether the value is a known member of the GitSnapshotReason enum.
+func (e GitSnapshotReason) Valid() bool {
+	switch e {
+	case GitSnapshotGitError:
+		return true
+	case GitSnapshotIncomplete:
+		return true
+	case GitSnapshotMisaligned:
+		return true
+	case GitSnapshotMissing:
+		return true
+	case GitSnapshotTimeout:
+		return true
+	case GitSnapshotTooManyFiles:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageContentType.
 const (
 	Image ImageContentType = "image"
@@ -12420,7 +12450,7 @@ type GitFileDiff struct {
 	Kind    GitFileDiffKind `json:"kind"`
 	OldPath *string         `json:"oldPath,omitempty"`
 
-	// Patch unified diff（`-U3`），≤1MiB
+	// Patch unified diff（默认 `-U3`），≤1MiB
 	Patch string `json:"patch"`
 	Path  string `json:"path"`
 
@@ -12893,6 +12923,25 @@ type GitPathsRequest struct {
 // GitScope 改动范围：`all` 基线 merge-base → 工作区（无基线时等同 `uncommitted`）；
 // `uncommitted` HEAD → 工作区；`commit` 单个提交（`<sha>^1` → `<sha>`，须带 `commit`）。
 type GitScope string
+
+// GitSnapshotDiff 不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
+// 和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
+type GitSnapshotDiff struct {
+	Available bool             `json:"available"`
+	Diff      *GitFileDiff     `json:"diff,omitempty"`
+	Files     *[]GitFileChange `json:"files,omitempty"`
+
+	// Reason `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+	// `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+	Reason *GitSnapshotReason `json:"reason,omitempty"`
+
+	// Truncated 文件列表是否截断
+	Truncated *bool `json:"truncated,omitempty"`
+}
+
+// GitSnapshotReason `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+// `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+type GitSnapshotReason string
 
 // GitStatus defines model for GitStatus.
 type GitStatus struct {
@@ -23260,6 +23309,9 @@ type GitBaseQuery = string
 // GitCommitQuery defines model for GitCommitQuery.
 type GitCommitQuery = string
 
+// GitDiffContextQuery defines model for GitDiffContextQuery.
+type GitDiffContextQuery = int
+
 // GitDiffOldPathQuery defines model for GitDiffOldPathQuery.
 type GitDiffOldPathQuery = string
 
@@ -24141,8 +24193,38 @@ type GetOrbGitDiffParams struct {
 	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
 	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
 
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
+
 	// Bg 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true`
 	Bg *OrbBackgroundQuery `form:"bg,omitempty" json:"bg,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbGitSnapshotDiffParams defines parameters for GetOrbGitSnapshotDiff.
+type GetOrbGitSnapshotDiffParams struct {
+	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
+	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `form:"turn" json:"turn"`
+
+	// Path 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+
+	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
+	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
+
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -29592,6 +29674,9 @@ type ServerInterface interface {
 	// GetOrbGitDiff 单个文件的 unified diff（≤1MiB，按行截断）
 	// (GET /api/v1/orbs/{id}/git/diff)
 	GetOrbGitDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitDiffParams)
+	// GetOrbGitSnapshotDiff 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+	// (GET /api/v1/orbs/{id}/git/snapshot-diff)
+	GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitSnapshotDiffParams)
 	// StageOrbGit 暂存文件（`git add -A -- <paths>`）
 	// (POST /api/v1/orbs/{id}/git/stage)
 	StageOrbGit(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StageOrbGitParams)
@@ -32391,6 +32476,12 @@ func (_ Unimplemented) ListOrbGitCommits(w http.ResponseWriter, r *http.Request,
 // GetOrbGitDiff 单个文件的 unified diff（≤1MiB，按行截断）
 // (GET /api/v1/orbs/{id}/git/diff)
 func (_ Unimplemented) GetOrbGitDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitDiffParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbGitSnapshotDiff 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+// (GET /api/v1/orbs/{id}/git/snapshot-diff)
+func (_ Unimplemented) GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitSnapshotDiffParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -43324,6 +43415,19 @@ func (siw *ServerInterfaceWrapper) GetOrbGitDiff(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "bg" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "bg", r.URL.Query(), &params.Bg, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
@@ -43352,6 +43456,126 @@ func (siw *ServerInterfaceWrapper) GetOrbGitDiff(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOrbGitDiff(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbGitSnapshotDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbGitSnapshotDiffParams
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "turn" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "turn", r.URL.Query(), &params.Turn, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "oldPath" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "oldPath", r.URL.Query(), &params.OldPath, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "oldPath"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "oldPath", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbGitSnapshotDiff(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -52762,6 +52986,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/diff", wrapper.GetOrbGitDiff)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/snapshot-diff", wrapper.GetOrbGitSnapshotDiff)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/commits", wrapper.ListOrbGitCommits)

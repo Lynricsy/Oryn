@@ -452,7 +452,7 @@ func (r *Runtime) runnerInfo() *apigen.LinkRunnerInfo {
 
 // serveRunnerSocket 在 runner.sock（0600）上服务到 ctx 结束，只认 artifact.call（M14，runner 上 agent 的 artifact
 // 工具经它转给控制面）、library.put（M21，oryn_library_put 工具，只收线程工作目录内的文件）与 refs.list（M51，list_refs
-// 工具），其余方法回 method_not_found；监听失败只记日志（不影响 runner 其它功能）。
+// 工具）以及本线程工作目录的快照屏障，其余方法回 method_not_found；监听失败只记日志（不影响 runner 其它功能）。
 func (r *Runtime) serveRunnerSocket(ctx context.Context) {
 	path := orbsock.RunnerPath(r.home)
 	ln, err := orbsock.Listen(path)
@@ -462,6 +462,8 @@ func (r *Runtime) serveRunnerSocket(ctx context.Context) {
 	}
 	orbsock.Serve(ctx, ln, func(ctx context.Context, method string, params json.RawMessage, _ *orbsock.Responder) (any, error) {
 		switch method {
+		case orbsock.MethodSnapshotCapture, orbsock.MethodSnapshotConfirm:
+			return r.snapshotCall(ctx, method, params)
 		case orbsock.MethodArtifactCall:
 			return r.artifactCall(ctx, params)
 		case orbsock.MethodLibraryPut:

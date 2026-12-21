@@ -210,14 +210,15 @@ func (o *outbox) takeLost() (start uint64, ok bool) {
 
 // thread 汇集一个线程在 orb 内的全部状态：会话目录 tailer、帧缓冲与 agent 流转发、agent 监督器。
 type thread struct {
-	r      *Runtime
-	ctx    context.Context // 线程寿命；dropThread 时取消
-	cancel context.CancelFunc
-	id     string
-	dir    string
-	out    outbox
-	poke   chan struct{}
-	tail   *tailer
+	r        *Runtime
+	ctx      context.Context // 线程寿命；dropThread 时取消
+	cancel   context.CancelFunc
+	id       string
+	dir      string
+	out      outbox
+	poke     chan struct{}
+	tail     *tailer
+	snapshot pendingSnapshot
 
 	mu     sync.Mutex
 	sup    *supervisor

@@ -55,6 +55,7 @@ func (r *Runtime) localHandler() http.Handler {
 	mux.HandleFunc("GET /proc/top", r.handleProcTop)
 	mux.HandleFunc("GET /git/status", r.handleGitStatus)
 	mux.HandleFunc("GET /git/diff", r.handleGitDiff)
+	mux.HandleFunc("GET /git/snapshot-diff", r.handleGitSnapshotDiff)
 	mux.HandleFunc("GET /git/commits", r.handleGitCommits)
 	mux.HandleFunc("POST /git/stage", r.handleGitStage)
 	mux.HandleFunc("POST /git/unstage", r.handleGitUnstage)

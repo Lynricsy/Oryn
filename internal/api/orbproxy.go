@@ -81,6 +81,8 @@ type orbProxyOpt struct {
 	maxBody int64
 	// injectBase：query 无 base 时以 orb 所属项目的 base_branch 补上（git/status|diff|commits）。
 	injectBase bool
+	// checkMount：快照只核对挂载存在，不按项目分支补基线。
+	checkMount bool
 	// filename 是 raw 响应的下载文件名。
 	filename string
 	// text：成功响应是纯文本（服务日志），Content-Type 置 text/plain; charset=utf-8；其余同 JSON 路由。
@@ -155,27 +157,28 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 	}
 	q.Del("bg")
 	q.Del("offline")
-	if opt.injectBase && q.Get("base") == "" {
+	needBase := opt.injectBase && q.Get("base") == ""
+	if needBase {
 		q.Del("base")
-		base := ""
-		if mount := q.Get("mount"); mount != "" {
-			// M53：关联仓库的改动按该关联项目的基线比较；orb 没有这个挂载 → 404
-			row, err := s.Store.Q.GetOrbRepoByMount(clientCtx, db.GetOrbRepoByMountParams{OrbID: orbID, MountName: mount})
-			if errors.Is(err, sql.ErrNoRows) {
-				WriteError(w, http.StatusNotFound, "not_found", "orb has no linked repository "+mount)
-				return
-			}
-			if err != nil {
-				writeErr(w, r, err)
-				return
-			}
-			if row.BaseBranch != nil {
-				base = strings.TrimSpace(*row.BaseBranch)
-			}
-		} else {
-			base = s.orbBaseBranch(clientCtx, orbID)
+	}
+	if mount := q.Get("mount"); mount != "" && (needBase || opt.checkMount) {
+		// M53：关联仓库的改动按该关联项目的基线比较；orb 没有这个挂载 → 404
+		row, err := s.Store.Q.GetOrbRepoByMount(clientCtx, db.GetOrbRepoByMountParams{OrbID: orbID, MountName: mount})
+		if errors.Is(err, sql.ErrNoRows) {
+			WriteError(w, http.StatusNotFound, "not_found", "orb has no linked repository "+mount)
+			return
 		}
-		if base != "" {
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if needBase && row.BaseBranch != nil {
+			if base := strings.TrimSpace(*row.BaseBranch); base != "" {
+				q.Set("base", base)
+			}
+		}
+	} else if needBase {
+		if base := s.orbBaseBranch(clientCtx, orbID); base != "" {
 			q.Set("base", base)
 		}
 	}
@@ -445,9 +448,33 @@ func (s *Server) GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id apig
 	s.proxyOrb(w, r, id, "/git/status", orbProxyOpt{bg: bgFlag(params.Bg), injectBase: true})
 }
 
+// 越界的上下文请求在尝试唤醒 orb 之前拒绝。
+func validGitDiffContext(w http.ResponseWriter, n *int) bool {
+	if n != nil && (*n < 0 || *n > 200) {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "context must be an integer between 0 and 200")
+		return false
+	}
+	return true
+}
+
 // GetOrbGitDiff 实现 GET /api/v1/orbs/{id}/git/diff。
 func (s *Server) GetOrbGitDiff(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.GetOrbGitDiffParams) {
+	if !validGitDiffContext(w, params.Context) {
+		return
+	}
 	s.proxyOrb(w, r, id, "/git/diff", orbProxyOpt{bg: bgFlag(params.Bg), injectBase: true})
+}
+
+// GetOrbGitSnapshotDiff 实现 GET /api/v1/orbs/{id}/git/snapshot-diff，历史回看不唤醒 orb。
+func (s *Server) GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.GetOrbGitSnapshotDiffParams) {
+	if !validGitDiffContext(w, params.Context) {
+		return
+	}
+	if params.Mount != nil && params.Root != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "root and mount are mutually exclusive")
+		return
+	}
+	s.proxyOrb(w, r, id, "/git/snapshot-diff", orbProxyOpt{bg: true, checkMount: true})
 }
 
 // ListOrbGitCommits 实现 GET /api/v1/orbs/{id}/git/commits。

@@ -76,7 +76,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/orbs/{id}/fs/rename`|`renameOrbFs`|`FsRenameRequest{from, to, overwrite?}`|`FsEntry`（目标）|
 |`POST /api/v1/orbs/{id}/fs/delete`|`deleteOrbFs`|`FsPathRequest`|`204`|
 |`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `light?`, `bg?`|`GitStatus`|
-|`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `bg?`|`GitFileDiff`|
+|`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `context?`, `bg?`|`GitFileDiff`|
+|`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`POST /api/v1/orbs/{id}/git/stage`|`stageOrbGit`|`GitPathsRequest{root?, paths[]}`|`204`|
 |`POST /api/v1/orbs/{id}/git/unstage`|`unstageOrbGit`|同上|`204`|
@@ -85,11 +86,11 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/attachments/{id}/content`|`getAttachmentContent`|`inline?`；头 `Range?`|字节|
 |`DELETE /api/v1/attachments/{id}`|`deleteAttachment`|—|`204`|
 
-- `bg=1`：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互（Changes 面板的 10s 轮询用）。缺省：记一次用户交互并唤醒，至多等 25s。
+- `bg=1`：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互（Changes 面板的 10s 轮询用）。缺省：记一次用户交互并唤醒，至多等 25s。`git/snapshot-diff` 始终不唤醒 orb，未就绪时回 409 `orb_not_ready`。
 - 代理只向 orbd 转发白名单内的请求头（`Content-Type`、`Content-Length`、`Range`、`If-Range`、`If-Match`、`If-None-Match`、`If-Modified-Since`、`Accept`），`Cookie`、`Authorization`、`X-Oryn-CSRF`、`X-Forwarded-*`、前置代理加的身份头与浏览器指纹头一律丢弃；orbd 响应只放行 `Content-Type`、`Content-Length`、`Content-Range`、`Accept-Ranges`、`Etag`、`Last-Modified`（`Set-Cookie` 等一律删除）；`fs/file` 的 GET 强制 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`、`Cache-Control: no-store`，`Content-Type` 为 `application/octet-stream`，唯独白名单内的音视频扩展名（mp4 / m4v / webm / mov / ogv / mkv / mp3 / wav / ogg / oga / opus / flac / m4a / aac / weba）按扩展名回真实类型，供文件面板直接以下载地址流式播放（WebKit 按 Content-Type 选媒体管线，拒播 octet-stream）；其余强制 `Content-Type: application/json`。
 - orbd 一律视为不可信：只接受 orbd 本机 API 会返回的状态码（200、204、206、304、400、403、404、409、412、413、416、422、500、507），其余（1xx / 101、3xx、401 等）回 502 `orbd_bad_response`；1xx 中间响应不转发；JSON 响应体上限 32MiB（声明长度超限回 502 `orbd_bad_response`，未声明长度的读到上限即中止响应）。
 - 截止时间：JSON 路由一次 orbd 调用（含响应体）45s，`fs/rename` / `fs/delete` 5min；`fs/file` 的 GET 等响应头 30s，之后下载不限时；`fs/file` 的 PUT（上传）不设截止时间，由客户端取消。超时回 504 `orbd_timeout`。
-- `git/*` 的 `base` 缺省时控制面以 orb 所属项目的 `baseBranch` 补上。
+- 使用分支基线的 `git/*` 请求缺省 `base` 时，控制面以 orb 所属项目的 `baseBranch` 补上。`git/diff` 和 `git/snapshot-diff` 都接受 `context`（改动前后各保留的行数，整数 0–200，默认 3；0 只显示改动，非法值回 400）。
 - `CreateThreadRequest.attachments`（≤20 个 `att_…`）：建线程的事务中绑定并投递；`prompt`、`images`、`attachments` 至少其一非空。WS `cmd` 的 `prompt` / `steer` / `follow_up` / `abort_and_prompt` 帧与引导子 agent 的 `steer_subagent` 帧可带 Oryn 扩展字段 `orynAttachments: string[]`，控制面投递后从帧里删除该字段，并在 `message` 末尾追加 `<oryn-attachments>` 块。这四类消息命令（以及带附件的 `steer_subagent`）按受理顺序下发：带附件的消息受理时即占位，投递完成后才下发，其后受理的消息不越过它；其它命令（终端输入、`abort` 等）不等投递。客户端消息投递失败以失败应答结束该命令；控制面关闭打断的投递不算失败，新建线程的首条提示词留待重启后重新投递。
 - `FsEntry.etag` = `"<mtimeUnixNano>-<size>"`（含引号，直接用作 `If-Match`），仅文件；`mime` / `text` 仅 `stat` 返回。
 
@@ -103,7 +104,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |表格视图（CSV / TSV / 电子表格）|每表前 10000 行、前 200 列|
 |压缩包目录|前 5000 项|
 |目录列表|≤5000 条|
-|diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；commits ≤200|
+|diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；snapshot-diff ≤5000 个文件；commits ≤200|
 |附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
@@ -171,10 +172,19 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |路由|实现要点|
 |---|---|
 |`GET /git/status`|`git diff --no-ext-diff -M --raw --numstat -z <from> [<to>]`（提交范围加 `--no-abbrev`）；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
-|`GET /git/diff`|`git diff --no-ext-diff -M -U3 <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U3 -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
+|`GET /git/diff`|`git diff --no-ext-diff -M -U<context> <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U<context> -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
+|`GET /git/snapshot-diff`|仅比较本轮起拍树和收拍树，文件列表与单文件 diff 共用这对树；参数和返回规则见下节|
 |`GET /git/commits`|`git log --format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s%x1e -n <limit+1> <mergeBase>..HEAD`（无基线时为 `HEAD`）；`ts` 换算为毫秒|
 |`POST /git/stage`|`GitPathsRequest`；`git add -A -- <paths>`|
 |`POST /git/unstage`|`GitPathsRequest`；`git reset -q HEAD -- <paths>`（HEAD 未出生时 `git rm -r -q --cached -- <paths>`）。stderr 含 `index.lock` → 409 `git_busy`|
+
+**本轮改动回看（`git/snapshot-diff`）**
+
+主 agent 通过本地 socket 通知 orbd 起拍和收拍，工具屏障让本轮工具在起拍后执行，收拍完成再放行下一轮。主仓库与各挂载仓库分别用临时 `GIT_INDEX_FILE` 执行 `git add -A`、`git write-tree`，不改真实索引或暂存状态。每次拍摄限时 10 秒，改动文件超过 5000 个时放弃该仓库的快照；每个仓库只保留最近 200 轮。对比的是这段时间内的工作区净变化，包含 bash 和并发写入造成的改动；先改再还原的内容不出现，之后的编辑不影响旧回合。
+
+- `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
+- 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
+- 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
 
 附件（`attachments` 特性；不经 REST 暴露）：
 

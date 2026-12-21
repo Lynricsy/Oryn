@@ -108,7 +108,12 @@ import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
 import { MockOnePassword } from "./onepassword";
-import { handleOrbFetch, seedLinkedRepo, seedOrbFiles } from "./orbfs";
+import {
+	handleOrbFetch,
+	seedLinkedRepo,
+	seedOrbFiles,
+	seedReviewSnapshot,
+} from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
@@ -2290,9 +2295,10 @@ export class MockServer {
 			url,
 		);
 		if (shareRes) return shareRes;
-		const readyRead = /^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top)$/.exec(
-			path,
-		);
+		const readyRead =
+			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff)$/.exec(
+				path,
+			);
 		if (readyRead && req.method === "GET") {
 			const orb = this.orbs.get(decodeURIComponent(readyRead[1] ?? ""));
 			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
@@ -6679,9 +6685,9 @@ export class MockServer {
 			return;
 		}
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
-		// 之后每轮再改一次 a.ts（复查上一轮时 agent 又改同一文件，上一轮的回看不变）
+		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用。
 		if (/回看|run review/i.test(text)) {
-			await this.runReviewTurn(threadId);
+			await this.runReviewTurn(threadId, /超时|timeout/i.test(text));
 			return;
 		}
 
@@ -6997,13 +7003,15 @@ export class MockServer {
 	private reviewRounds = new Map<string, number>();
 
 	/** 本轮改动回看示例：Core 带行号格式的 diff；第一轮 K=3、M=4，之后每轮只改 a.ts 一次。 */
-	private async runReviewTurn(threadId: string) {
+	private async runReviewTurn(threadId: string, timeout: boolean) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
 		const round = (this.reviewRounds.get(threadId) ?? 0) + 1;
 		this.reviewRounds.set(threadId, round);
 		const a = "web/src/review/a.ts";
 		const b = "web/src/review/b.ts";
 		const aDiff = (n: number) =>
-			`@@ -${n},3 +${n},3 @@\n ${n}|export const name = "a";\n-${n + 1}|export const version = ${n - 1};\n+${n + 1}|export const version = ${n};\n ${n + 2}|export default name;`;
+			`@@ -1,3 +1,3 @@\n 1|export const name = "a";\n-2|export const version = ${n - 1};\n+2|export const version = ${n};\n 3|export default name;`;
 		const ok = (details: Json): Json => ({
 			content: [{ type: "text", text: "ok" }],
 			details,
@@ -7031,12 +7039,12 @@ export class MockServer {
 							thinking: "a.ts 与 b.ts 一起改。",
 							name: "edit",
 							args: {
-								input: `[${a}]\nPUT 3.=3:\n+v2\n[${b}]\nPUT 1.=1:\n+b`,
+								input: `[${a}]\nPUT 2.=2:\n+v2\n[${b}]\nPUT 1.=1:\n+b`,
 								i: "一起改 a 与 b",
 							},
 							result: ok({
 								perFileResults: [
-									{ path: a, diff: aDiff(2), firstChangedLine: 3 },
+									{ path: a, diff: aDiff(2), firstChangedLine: 2 },
 									{
 										path: b,
 										diff: ' 1|import a from "./a";\n+2|export const b = a;',
@@ -7045,24 +7053,35 @@ export class MockServer {
 								],
 							}),
 						},
+						{
+							thinking: "用命令生成构建标记。",
+							name: "bash",
+							args: {
+								command: "echo ready > web/src/review/build.txt",
+								i: "生成构建标记",
+							},
+							result: ok({ exitCode: 0 }),
+						},
 					]
 				: [
 						{
 							thinking: "再改一次 a.ts。",
 							name: "edit",
-							args: { input: `[${a}]\nPUT 9.=9:\n+again`, i: "再改 a.ts" },
+							args: { input: `[${a}]\nPUT 2.=2:\n+again`, i: "再改 a.ts" },
 							result: ok({
 								path: a,
-								diff: aDiff(round + 8),
-								firstChangedLine: round + 9,
+								diff: aDiff(round + 1),
+								firstChangedLine: 2,
 							}),
 						},
 					];
 		await this.runToolSteps(threadId, steps, false);
+		if (orbId && turn)
+			seedReviewSnapshot(orbId, turn, timeout ? "timeout" : round);
 		await this.runTextReply(
 			threadId,
 			round === 1
-				? "改好了：a.ts 改了两次，新建了 NOTES.md，b.ts 引用了 a。"
+				? "改好了：a.ts 改了两次，新建了 NOTES.md，b.ts 引用了 a，命令生成了 build.txt。"
 				: `又改了一次 a.ts（第 ${round} 轮）。`,
 		);
 	}

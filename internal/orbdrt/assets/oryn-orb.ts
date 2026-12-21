@@ -27,6 +27,7 @@ import { type FileHandle, mkdtemp, open, rename, rm, writeFile } from "node:fs/p
 import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { setImmediate as nextLoop } from "node:timers/promises";
 
 const GUIDE = `# Oryn orb 环境
 你运行在 Oryn orb 中：一台 Arch Linux 系隔离机器（x64 官方 Arch，ARM64 为 Arch Linux ARM），用户 \`user\`（免密 sudo），仓库默认在 ~/workspace/repo。
@@ -3356,9 +3357,119 @@ function withoutInheritedGuide(base: string[], head: string): string[] {
 	return base.filter((s) => !s.startsWith(head));
 }
 
+// 转录按用户消息切分；连续的 user 共用首条的 entryId。只沿当前分支回溯，
+// 不用 RPC 命令 id（排队、插话、本地处理与实际写入的消息并非一一对应）。
+function snapshotTurn(ctx: ExtensionContext, lastLeaf: string | undefined) {
+	const sm = ctx.sessionManager;
+	let turn = "";
+	let toolsRan = false;
+	for (let e = sm.getLeafEntry(); e; e = e.parentId ? sm.getEntry(e.parentId) : undefined) {
+		// 没有新 user 就不必再沿旧分支回溯；连续 user 仍要追溯到第一条。
+		if (!turn && e.id === lastLeaf) break;
+		if (e.type === "custom_message" && e.customType === "skill-prompt") break;
+		if (e.type !== "message") continue;
+		if (e.message.role === "user") turn = e.id;
+		else if (e.message.role === "assistant" || e.message.role === "toolResult") {
+			if (turn) break;
+			if (e.message.role === "toolResult") toolsRan = true;
+		}
+	}
+	return { turn, toolsRan };
+}
+
+// message_end 与 agent_end 是异步通知，只有 tool_call 在工具执行前被 Core 等待。
+// 首拍与收拍共用队列；工具只放行已确认的边界。断线或迟到时宁可没有对比也不补拍。
+function registerTurnSnapshots(pi: ExtensionAPI) {
+	const sock = process.env.ORYN_ARTIFACT_SOCK;
+	const threadId = process.env.ORYN_THREAD_ID;
+	if (!sock || !threadId) return;
+
+	let current = "";
+	let sealed = false;
+	let executions = 0;
+	let lastLeaf: string | undefined;
+	let pendingUser: Promise<void> | undefined;
+	let missedStart = false;
+	let tail = Promise.resolve();
+	const enqueue = (turn: string, phase: "start" | "end", missed = false) => {
+		const params = { threadId, turn, phase, token: crypto.randomUUID() };
+		const before = executions;
+		// 从入队开始计时，不能把卡在上一轮收拍后面的等待另算。
+		const deadline = AbortSignal.timeout(10_000);
+		tail = tail.then(async () => {
+			let reason = "";
+			if (!missed && !deadline.aborted) {
+				try {
+					const reply = await artifactSockCall(sock, { method: "snapshot.capture", params }, deadline);
+					if (!reply.ok) reason = "git_error";
+				} catch {
+					reason = "git_error";
+				}
+			}
+			if (deadline.aborted) reason = "timeout";
+			if (missed || executions !== before) reason = "misaligned";
+			try {
+				const reply = await artifactSockCall(
+					sock, { method: "snapshot.confirm", params: { ...params, reason } }, AbortSignal.timeout(2_500),
+				);
+				if (!reply.ok) console.error(`oryn-orb: snapshot.confirm: ${reply.code}: ${reply.message}`);
+			} catch (err) {
+				console.error("oryn-orb: snapshot.confirm failed:", err);
+			}
+		});
+	};
+	const observe = (ctx: ExtensionContext, late = false) => {
+		const { turn, toolsRan } = snapshotTurn(ctx, lastLeaf);
+		lastLeaf = ctx.sessionManager.getLeafId() ?? undefined;
+		if (!turn || turn === current) return;
+		late ||= missedStart;
+		missedStart = false;
+		// 插话和 follow_up 可能在同一个 run 内送达，没有终态 agent_end。
+		if (current && !sealed) enqueue(current, "end", late || toolsRan);
+		current = turn;
+		sealed = false;
+		enqueue(turn, "start", late || toolsRan);
+	};
+
+	pi.on("message_end", async (event, ctx) => {
+		if (ctx.agent.kind !== "main" || event.message.role !== "user") return;
+		// message_end 的持久化与通知并行，在下一次事件循环读新条目；tool_call 再同步核对。
+		const pending = nextLoop();
+		pendingUser = pending;
+		await pending;
+		if (pendingUser === pending) {
+			pendingUser = undefined;
+			observe(ctx);
+		}
+	});
+	pi.on("tool_call", async (_event, ctx) => {
+		if (ctx?.agent.kind !== "main") return;
+		if (pendingUser) await pendingUser;
+		observe(ctx);
+		await tail;
+	});
+	pi.on("tool_execution_start", (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		executions++;
+		observe(ctx, true);
+		if (!current || sealed) missedStart = true;
+	});
+	pi.on("agent_end", (event, ctx) => {
+		if (ctx?.agent.kind !== "main" || event.willContinue) return;
+		observe(ctx);
+		if (current && !sealed) {
+			sealed = true;
+			enqueue(current, "end");
+		}
+		// 不阻塞同一通知上的设计副本封存等其他处理器；下轮 tool_call 会等待队列。
+	});
+	pi.on("session_shutdown", () => tail);
+}
+
 export default function orynOrbExtension(pi: ExtensionAPI) {
 	// bash 卡片的 pseudo 视图：orb 与 Runner 都注册（Runner 上的 omp 版本不定，原生模块缺失时自动跳过）
 	registerRoleTools(pi);
+	registerTurnSnapshots(pi);
 	registerShellPseudo(pi);
 	const artifacts = registerArtifacts(pi);
 	// 可引用的控制面对象（M51）：orb 与 Runner 都注册

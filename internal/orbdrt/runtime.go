@@ -328,6 +328,8 @@ type Runtime struct {
 	gitStatus gitStatusFlights
 	// gitBlobs 供完整 status 和单文件 diff 复用工作区 blob 版本。
 	gitBlobs gitBlobCache
+	// 不同线程（包括同一仓库的多个 worktree）可能共用一份回合 ref 目录。
+	snapshotSaveMu sync.Mutex
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState
