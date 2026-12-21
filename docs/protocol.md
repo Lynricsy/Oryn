@@ -6727,7 +6727,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 ## 按 Bot 的 MCP 访问
 
-- `mcp_bot_access`（`0146_mcp_bot_access.sql`）：`(server, tool)` 为主键，`tool = ''` 是服务器级；`bots` 是 Bot id 的 JSON 数组（可为空 = 没有 Bot 能用）。没有行 = 所有 Bot 可用；工具行优先于服务器行。规则按全局 `mcp.json` 的服务器名与工具名记，改名后失效。普通线程用不用这个服务器仍只看条目的 `botsOnly`（`agentcfg.SetMCPBotsOnly` 只改同名条目内部，同名条目一起改）。
+- `mcp_bot_access`（`0147_mcp_bot_access.sql`）：`(server, tool)` 为主键，`tool = ''` 是服务器级；`bots` 是 Bot id 的 JSON 数组（可为空 = 没有 Bot 能用）。没有行 = 所有 Bot 可用；工具行优先于服务器行。规则按全局 `mcp.json` 的服务器名与工具名记，改名后失效。普通线程用不用这个服务器仍只看条目的 `botsOnly`（`agentcfg.SetMCPBotsOnly` 只改同名条目内部，同名条目一起改）。
 - 执行点都在协调宿主的出站代理（所有 Bot 共用一份 `mcp.json`，按对话签发的 MCP 凭据认出对话 → `threads.bot_id`，没有的按主 Bot；对话查不到时报错）：
   - `egress.MCPGate.MCPAccess(caller, server)` → `MCPFilter{Keep, NoServer}`，合并守门人的工具级 deny 与访问规则；两者都不限制这个对话时为零值，请求与应答原样转交。只对 `tools/list`、GET 事件流与 `initialize` / `ping` / `server/discover` / `notifications/*` / `tools/call` 以外的方法现查；读不到时 JSON-RPC 请求回 `-32001`、GET 回 503，上游收不到。旧格式凭据（不归属对话）只能用没有规则的服务器与工具。
   - 受限（`Keep` 非 nil）时应答严格过滤：非 2xx 原样；202 / 204 没有正文时原样（旧式 SSE 的 POST）；其余必须是未压缩的 `application/json`（整体 ≤4 MiB）或 `text/event-stream`，否则换成 502。JSON 消息（对象或批量数组）的 `result.tools` 只留 `Keep` 为真的工具，工具条目不是带字符串 `name` 的对象时算过滤失败。SSE 按事件：`endpoint` 须是单行、≤2 KiB 的 data，原样转交、不当 JSON 解析；`message`（含没写类型的）严格过滤；其它类型丢弃；超限（单个事件 4 MiB，超过读缓冲的长行拼完整再算）或过滤失败时丢掉该事件并断开流，之前已转交的事件不受影响。
