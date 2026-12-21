@@ -106,6 +106,7 @@ func newEnv(t *testing.T, hold bool, opts ...func(*Config)) *env {
 	clk := &clock{t: time.Date(2026, 11, 14, 2, 0, 0, 0, time.UTC)}
 	sched := schedule.New(schedule.Config{Now: clk.Now}, st, th, nopSchedOrbs{}, nopNotifier{})
 	cfg := Config{Now: clk.Now, PublicURL: "https://oryn.test/"}
+	cfg.Watching = func(id string) bool { return th.Presence.Watch(id, clk.Now(), time.Minute).Active }
 	for _, opt := range opts {
 		opt(&cfg)
 	}

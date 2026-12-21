@@ -19244,7 +19244,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -19477,6 +19477,18 @@ export interface components {
             terminalId: string;
             cols: number;
             rows: number;
+        };
+        /** @description 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。 */
+        WsServerUiOpen: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ui_open";
+            /** @description 已校验的 oryn:// 引用，限 thread、artifact、item 或 project。 */
+            ref: string;
+            /** @description 本次打开请求的唯一标识，供客户端去重 */
+            id: string;
         };
         /** @description 新通知（发给全部私有连接） */
         WsServerNotification: {

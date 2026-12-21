@@ -7793,6 +7793,21 @@ func (e WsServerTranscriptResetType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerUIOpenType.
+const (
+	UIOpen WsServerUIOpenType = "ui_open"
+)
+
+// Valid indicates whether the value is a known member of the WsServerUIOpenType enum.
+func (e WsServerUIOpenType) Valid() bool {
+	switch e {
+	case UIOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerUIResolvedType.
 const (
 	UIResolved WsServerUIResolvedType = "ui.resolved"
@@ -23069,6 +23084,19 @@ type WsServerTranscriptReset struct {
 // WsServerTranscriptResetType defines model for WsServerTranscriptReset.Type.
 type WsServerTranscriptResetType string
 
+// WsServerUIOpen 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。
+type WsServerUIOpen struct {
+	// ID 本次打开请求的唯一标识，供客户端去重
+	ID string `json:"id"`
+
+	// Ref 已校验的 oryn:// 引用，限 thread、artifact、item 或 project。
+	Ref  string             `json:"ref"`
+	Type WsServerUIOpenType `json:"type"`
+}
+
+// WsServerUIOpenType defines model for WsServerUIOpen.Type.
+type WsServerUIOpenType string
+
 // WsServerUIResolved defines model for WsServerUiResolved.
 type WsServerUIResolved struct {
 	RequestID string `json:"requestId"`
@@ -27236,6 +27264,40 @@ func (t *WsServerMessage) MergeWsServerTermResized(v WsServerTermResized) error 
 	return err
 }
 
+// AsWsServerUIOpen returns the union data inside the WsServerMessage as a WsServerUIOpen
+func (t WsServerMessage) AsWsServerUIOpen() (WsServerUIOpen, error) {
+	var body WsServerUIOpen
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerUIOpen overwrites any union data inside the WsServerMessage as the provided WsServerUIOpen
+func (t *WsServerMessage) FromWsServerUIOpen(v WsServerUIOpen) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"ui_open"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerUIOpen performs a merge with any union data inside the WsServerMessage, using the provided WsServerUIOpen
+func (t *WsServerMessage) MergeWsServerUIOpen(v WsServerUIOpen) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"ui_open"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerNotification returns the union data inside the WsServerMessage as a WsServerNotification
 func (t WsServerMessage) AsWsServerNotification() (WsServerNotification, error) {
 	var body WsServerNotification
@@ -28324,6 +28386,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerTranscriptReset()
 	case "ui.resolved":
 		return t.AsWsServerUIResolved()
+	case "ui_open":
+		return t.AsWsServerUIOpen()
 	case "work_items.changed":
 		return t.AsWsServerWorkItemsChanged()
 	default:

@@ -218,7 +218,7 @@ func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.I
 		return "", pushResult{}, nil
 	}
 	s.th.MarkSpoke(ctx, threadID)
-	if s.th.Focused(threadID) {
+	if s.cfg.Watching != nil && s.cfg.Watching(threadID) {
 		if err := s.st.Q.SetMainMessageSeen(ctx, db.SetMainMessageSeenParams{SeenAt: &now, ID: p.ID}); err != nil {
 			slog.Warn("coord: 标记主线消息已看失败", "message", p.ID, "err", err)
 		}
