@@ -67,6 +67,15 @@ let waiting: Schemas["AttentionWaiting"][] = [];
 /** 设了就让答题接口等它放行（慢网络） */
 let answerGate: Promise<void> | null = null;
 
+function delayAnswer() {
+	// web 的 tsconfig lib 早于 ES2024，没有 Promise.withResolvers
+	let release = () => {};
+	answerGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	return release;
+}
+
 const DESKTOP_QUICK = {
 	question: "需要你操作桌面（登录）：登录 GitHub",
 	options: [
@@ -150,6 +159,46 @@ describe("快答浮层", () => {
 		// 不切路由
 		expect(screen.getByTestId("where")).toHaveTextContent("/inbox");
 	});
+
+	it.each(["本地先到", "跨轮回执", "服务端先到"])(
+		"客户端快一分钟，%s：旧回答不压掉下一轮等待，解决时间以服务端为准",
+		async (order) => {
+			vi.spyOn(Date, "now").mockReturnValue(NOW + 60_000);
+			const release = delayAnswer();
+			document.title = "Oryn";
+			const { unmount } = mount();
+			act(() => openQuickAnswer());
+			fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
+			await waitFor(() => expect(answers).toEqual(["n-a"]));
+
+			const confirm = () =>
+				act(() => notificationsStore.getState().onResolved(["n-a"], NOW));
+			const next = () =>
+				act(() =>
+					indexStore.getState().upsertThread({
+						...th("a", 0),
+						stateChangedAt: NOW + 1000,
+						updatedAt: NOW + 1000,
+					}),
+				);
+			if (order === "服务端先到") confirm();
+			if (order === "跨轮回执") next();
+			await act(async () => release());
+			const note = () =>
+				notificationsStore.getState().items.find((n) => n.id === "n-a");
+			await waitFor(() => expect(note()?.quickAnswer).toBeUndefined());
+			if (order !== "跨轮回执") {
+				expect(document.title).toBe("(1) Oryn");
+				next();
+			}
+			// 新通知还没到，仍须有进入线程处理的入口。
+			expect(document.title).toBe("(2) Oryn");
+			if (order !== "服务端先到") confirm();
+			expect(note()?.resolvedAt).toBe(NOW);
+			expect(document.title).toBe("(2) Oryn");
+			unmount();
+		},
+	);
 
 	it("数字键作答，答完显示下一条；上一张卡按着的键不落到新卡，松开后才接受", async () => {
 		mount();
@@ -268,11 +317,7 @@ describe("快答浮层", () => {
 	});
 
 	it("慢网络下提交后跳过再切回：仍是提交中，同一条通知不会再提交一次", async () => {
-		// web 的 tsconfig lib 早于 ES2024，没有 Promise.withResolvers
-		let release = () => {};
-		answerGate = new Promise<void>((r) => {
-			release = r;
-		});
+		const release = delayAnswer();
 		mount();
 		act(() => openQuickAnswer());
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });

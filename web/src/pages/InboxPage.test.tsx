@@ -353,8 +353,8 @@ describe("收件箱页", () => {
 			notificationsStore
 				.getState()
 				.items.find((n) => n.id === "ntf_01JD0000000000000000000004")
-				?.resolvedAt,
-		).toBeDefined();
+				?.quickAnswer,
+		).toBeUndefined();
 
 		// 本地还当它未决、后端已解决：409 → 提示并撤掉，露出下一条
 		act(() =>
