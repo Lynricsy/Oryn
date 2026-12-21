@@ -63,6 +63,25 @@ func (p *Presence) update(connID string, change func(*viewer)) {
 	}
 }
 
+// MostRecentActive 返回最近仍活跃的连接 ID，无匹配时返回空串。不要求聚焦线程，
+// 也不把仅上报焦点的旧客户端视为可接收操作的设备；同一时刻按连接 ID 取最小值。
+func (p *Presence) MostRecentActive(now time.Time, idle time.Duration) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cutoff := now.Add(-idle)
+	var id string
+	var latest time.Time
+	for connID, v := range p.conns {
+		if !v.active || v.surface == "" || !v.lastActiveAt.After(cutoff) {
+			continue
+		}
+		if id == "" || v.lastActiveAt.After(latest) || (v.lastActiveAt.Equal(latest) && connID < id) {
+			id, latest = connID, v.lastActiveAt
+		}
+	}
+	return id
+}
+
 // Watch 是同一线程所有观看者的合并结果。Until 为下一次需要复查的时间，零值表示无需按时间复查。
 type Watch struct {
 	Active, MobileOnly bool

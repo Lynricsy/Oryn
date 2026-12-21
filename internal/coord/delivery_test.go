@@ -177,6 +177,26 @@ func TestFocusedMarksSeen(t *testing.T) {
 	assert.Empty(t, d.pushed)
 }
 
+// 焦点可能留在后台或冻结的页面上；只有确实在看的连接能抑制推送。
+func TestTellOwnerPresence(t *testing.T) {
+	d := newDeliveryEnv(t)
+	p := &d.th.Presence
+	p.Focus("web", d.main.ID)
+	p.Report("web", true, "web", d.clk.Now())
+	d.clk.Add(time.Minute)
+	p.Focus("phone", d.main.ID)
+	p.Report("phone", true, "mobile", d.clk.Now())
+	watched := d.tell(`{"text":"手机在看"}`, true, "")
+	require.Equal(t, pushFocused, delivery(t, watched)["reason"])
+	assert.NotNil(t, d.msgRow(watched).SeenAt)
+
+	p.Report("phone", false, "mobile", d.clk.Now())
+	away := d.tell(`{"text":"页面失活"}`, true, "")
+	assert.Equal(t, true, delivery(t, away)["pushed"])
+	assert.Nil(t, d.msgRow(away).SeenAt)
+	assert.Equal(t, []string{"页面失活"}, d.pushed)
+}
+
 // M55：主人打开主线（Seen）后，此前没看过的主线消息记为已看。
 func TestMainMessagesSeen(t *testing.T) {
 	d := newDeliveryEnv(t)

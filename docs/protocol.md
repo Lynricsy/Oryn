@@ -475,9 +475,12 @@ Sec-Fetch-Site 不存在：
 
 私有 WS 客户端上报 `{"type":"presence","active":true,"surface":"web"}`（`WsClientPresence`）。`surface` 为 `web`、`desktop` 或 `mobile`，按宿主区分，不按屏幕宽度。首连与重连先报当前状态再发 `focus`；前后台切换、窗口获焦或失焦时更新。前台输入至多每 15 秒续报一次，60 秒无输入报 `false`。只发活跃标志和宿主类别，不发键值、坐标等输入内容。`presence` 本身不清线程未读、不唤醒 orb。`oryn thread attach` 首连和重连都只发 `sub`，不算在看，也不清未读。
 
+私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。
+
 ### 通知与投递
 
 - 在看：至少一条连接 `focus` 于该线程、`active` 为真且最近一次活跃上报未满 60 秒（服务端计时）。从未上报过 `presence` 的旧连接只看 `focus`。切换线程、失活、超时或断开时重新判断，其他仍在看的连接继续生效。
+- 主线的 `tell_owner` 和兜底消息也按此判断：有人在看才标记消息已看并抑制推送。后台页面仍有焦点但已失活时，消息保留未看状态，照常按推送配额处理。
 - `input`：按 `(thread_id, request_id)` 登记待答请求（计划提案用 `"plan"`）。无人在看时去抖 2 秒再通知；有人在看时暂缓，若只有手机 App 在看，待答满 30 秒仍通知。查看或操作线程不移除待答项，离开后仍待答则重新去抖；作答或取消会撤销。未决通知唯一，控制面重启后 orbd 重放请求时去重。
 - `done`（`idle` 且上一状态 ∈ `working / awaiting_input`）与 `error`（转入 `error`）只在无人在看时触发。去抖期间有人在看、操作线程或线程回到 `working` 都会取消，不在离开后补发。
 - 投递目标：启用且 `events` 含该 kind 的渠道，以及全部可投递的推送订阅（所属设备未吊销；`gateway` 订阅只在配置了网关、且其 endpoint 属于当前网关时投递）；每个目标一行 `pending` 投递。网络错误、408、429、5xx 可重试，其余 4xx 不重试；Web Push 404 / 410、网关 410 / 403 删除订阅。`budget` 与无线程的 `error` 由 `PostSystem` / `Post` 立即生成，不去抖、不看 focus。
@@ -6785,6 +6788,18 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - **项目镜像**：`GET /api/v1/projects/{id}/search?commit=main&q=TODO&path=src` 只读已有仓库，不克隆、不拉取、不访问 orb。`commit` 必填，按分支、标签、提交 SHA 解析后搜索该提交的文本文件。镜像未就绪返回 `409 repo_not_ready`，引用不存在返回 `404 ref_not_found`。
 - **共同参数**：`q` 必填，1–4096 个 Unicode 码点，不含换行或 NUL。默认按字面量、不区分大小写；`case=true` 区分大小写，`regex=true` 启用正则（工作区用 ripgrep 语法，镜像用 `git grep -E`）。`path` 为根下的相对子目录，用 `/` 分隔，不允许 `..` 段。`limit` 为所有文件合计的命中行数，默认 200，最小 1，超过 1000 按 1000 处理。取消请求会终止搜索，15 秒超时返回 `503 search_timeout`。
 - **响应**：`{"files":[{"path":"src/main.go","matches":[{"line":7,"col":4,"text":"// TODO"}]}],"truncated":false}`。路径相对所选根目录，包含 `path` 前缀。每个命中行只返回一次，行号和首个匹配在原行中的 UTF-8 字节列均从 1 开始。`text` 为去掉换行符的前 400 个 Unicode 码点，列可能在预览之外；只有存在更多命中行时 `truncated` 才为 `true`。没有命中时 `files` 为 `[]`。
+
+## T49：SQLite 只读浏览
+
+`GET /api/v1/orbs/{id}/fs/sqlite/{tables|schema|rows}` 只向在线 orbd 转发对应的 `GET /fs/sqlite/*`。orb 未就绪返回 `409 orb_not_ready`，不唤醒，也不从离线文件接口下载数据库。查询在 orb 内执行，不能提交 SQL，助手不能直接访问这三个接口。
+
+- `path` 必填，可相对选定目录，或用该目录内的绝对路径、`~/…`。默认目录是工作目录，可用 `root`（绝对路径或 `~/…`）或 `mount`（关联仓库名）指定，不能同时传。路径不能含 `..`，跟随符号链接后仍须在范围内。`thread` 与文件接口相同，runner 必填。
+- `tables` → `{"tables":["events"]}`。仅列普通用户表，不列视图、虚拟表、影子表和系统表。
+- `schema?table=events` → `{"columns":[{"name":"id","type":"INTEGER","notNull":false,"primaryKey":1}]}`。`type` 是声明类型，`notNull` 是列声明的约束，`primaryKey` 是复合主键中的序号（从 1 开始；非主键为 0）。
+- `rows?table=events&limit=100&offset=0&order=id%20desc` → `{"columns":["id"],"rows":[["42"]],"hasMore":false}`。`limit` 默认 100，范围 1–500；`offset` 默认 0，非负。`order` 可省略，提供时为完整列名、空格和 `asc` 或 `desc`。按原值排序再分页。表名、列名精确匹配。NULL 为 `null`，其他值为字符串；文本最多 4096 个 UTF-8 字节（含截断标记 `…`），二进制只显示 `<BLOB n 字节>`。响应达到大小限制时可能提前结束；`hasMore` 为真时按实际收到的行数递增 `offset`。不计总行数。
+- 每次请求独立打开只读连接（`mode=ro`、`query_only=1`、只读 VFS）。有 WAL 时在连接内重建索引，读取已提交的 WAL 数据，不创建或更新 `-shm`；无 WAL 数据时按 `immutable=1` 读取。不会恢复日志或锁定写者，非空回滚日志或检测到文件变化时返回 `409 sqlite_busy`。建议在数据库停止写入后重试；并发写入时不保证快照一致，跨页可能重复或漏行。
+- 绑定错误为 `400 bad_request`，参数或路径错误为 `400 invalid_request` / `invalid_path`，越出文件服务范围沿用文件接口的 403。表不存在返回 `404 table_not_found`，单行或元数据超预算返回 `413 too_large`，库不可读返回 `422 sqlite_error`。查询随请求取消，10 秒超时返回 `422 sqlite_timeout`。
+- Web 从 `web/src/lib/sqlite-api.ts` 调用 `sqliteTables(orbId, query, signal?)`、`sqliteSchema(orbId, query, signal?)`、`sqliteRows(orbId, query, signal?)`。`query` 用上述同名参数，切换文件、表或页时可用 `AbortController` 取消旧请求。
 
 ## orb 进程占用排行（T50）
 

@@ -7793,6 +7793,21 @@ func (e WsServerTranscriptResetType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerUIOpenType.
+const (
+	UIOpen WsServerUIOpenType = "ui_open"
+)
+
+// Valid indicates whether the value is a known member of the WsServerUIOpenType enum.
+func (e WsServerUIOpenType) Valid() bool {
+	switch e {
+	case UIOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerUIResolvedType.
 const (
 	UIResolved WsServerUIResolvedType = "ui.resolved"
@@ -19978,6 +19993,40 @@ type RunnerList struct {
 	Runners []Runner `json:"runners"`
 }
 
+// SQLiteColumn defines model for SQLiteColumn.
+type SQLiteColumn struct {
+	Name    string `json:"name"`
+	NotNull bool   `json:"notNull"`
+
+	// PrimaryKey 主键中的顺序（从 1 开始），非主键列为 0
+	PrimaryKey int `json:"primaryKey"`
+
+	// Type 声明类型
+	Type string `json:"type"`
+}
+
+// SQLiteRows defines model for SQLiteRows.
+type SQLiteRows struct {
+	Columns []string `json:"columns"`
+
+	// HasMore 是否还有下一页
+	HasMore bool `json:"hasMore"`
+
+	// Rows 单元格按 `columns` 排列。NULL 保留为 `null`，数字用字符串显示以免丢失精度，BLOB 显示为 `<BLOB n 字节>`。
+	// 文本最多 4096 个 UTF-8 字节（截断时含末尾的 `…`）。
+	Rows [][]*string `json:"rows"`
+}
+
+// SQLiteSchema defines model for SQLiteSchema.
+type SQLiteSchema struct {
+	Columns []SQLiteColumn `json:"columns"`
+}
+
+// SQLiteTables defines model for SQLiteTables.
+type SQLiteTables struct {
+	Tables []string `json:"tables"`
+}
+
 // Sandbox agent 沙箱：线程临时开出的零凭据平级环境，用完即焚
 type Sandbox struct {
 	// Backend `kvm` = Firecracker provider；`docker` = docker provider（含 sysbox 类型）
@@ -23069,6 +23118,19 @@ type WsServerTranscriptReset struct {
 // WsServerTranscriptResetType defines model for WsServerTranscriptReset.Type.
 type WsServerTranscriptResetType string
 
+// WsServerUIOpen 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。
+type WsServerUIOpen struct {
+	// ID 本次打开请求的唯一标识，供客户端去重
+	ID string `json:"id"`
+
+	// Ref 已校验的 oryn:// 引用，限 thread、artifact、item 或 project。
+	Ref  string             `json:"ref"`
+	Type WsServerUIOpenType `json:"type"`
+}
+
+// WsServerUIOpenType defines model for WsServerUIOpen.Type.
+type WsServerUIOpenType string
+
 // WsServerUIResolved defines model for WsServerUiResolved.
 type WsServerUIResolved struct {
 	RequestID string `json:"requestId"`
@@ -23310,6 +23372,18 @@ type RepoShaPath = string
 
 // RoomIDPath defines model for RoomIdPath.
 type RoomIDPath = string
+
+// SQLiteMountQuery defines model for SQLiteMountQuery.
+type SQLiteMountQuery = string
+
+// SQLitePathQuery defines model for SQLitePathQuery.
+type SQLitePathQuery = string
+
+// SQLiteRootQuery defines model for SQLiteRootQuery.
+type SQLiteRootQuery = string
+
+// SQLiteTableQuery defines model for SQLiteTableQuery.
+type SQLiteTableQuery = string
 
 // ScheduleIDPath `sch_<ulid>`（M9）
 type ScheduleIDPath = ScheduleID
@@ -23928,6 +24002,72 @@ type SearchOrbFilesParams struct {
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
 	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
 	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbSQLiteRowsParams defines parameters for GetOrbSQLiteRows.
+type GetOrbSQLiteRowsParams struct {
+	// Limit 最多返回的行数；超出范围 → 400 `invalid_request`
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset 跳过的行数
+	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Order `<列名> asc` 或 `<列名> desc`；列名可含空格，不接受 SQL 表达式
+	Order *string `form:"order,omitempty" json:"order,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Root 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+	Root *SQLiteRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+	Mount *SQLiteMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Path SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+	Path SQLitePathQuery `form:"path" json:"path"`
+
+	// Table `listOrbSQLiteTables` 返回的表名，须精确匹配
+	Table SQLiteTableQuery `form:"table" json:"table"`
+}
+
+// GetOrbSQLiteSchemaParams defines parameters for GetOrbSQLiteSchema.
+type GetOrbSQLiteSchemaParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Root 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+	Root *SQLiteRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+	Mount *SQLiteMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Path SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+	Path SQLitePathQuery `form:"path" json:"path"`
+
+	// Table `listOrbSQLiteTables` 返回的表名，须精确匹配
+	Table SQLiteTableQuery `form:"table" json:"table"`
+}
+
+// ListOrbSQLiteTablesParams defines parameters for ListOrbSQLiteTables.
+type ListOrbSQLiteTablesParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Root 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+	Root *SQLiteRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+	Mount *SQLiteMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Path SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+	Path SQLitePathQuery `form:"path" json:"path"`
 }
 
 // StatOrbFsParams defines parameters for StatOrbFs.
@@ -27236,6 +27376,40 @@ func (t *WsServerMessage) MergeWsServerTermResized(v WsServerTermResized) error 
 	return err
 }
 
+// AsWsServerUIOpen returns the union data inside the WsServerMessage as a WsServerUIOpen
+func (t WsServerMessage) AsWsServerUIOpen() (WsServerUIOpen, error) {
+	var body WsServerUIOpen
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerUIOpen overwrites any union data inside the WsServerMessage as the provided WsServerUIOpen
+func (t *WsServerMessage) FromWsServerUIOpen(v WsServerUIOpen) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"ui_open"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerUIOpen performs a merge with any union data inside the WsServerMessage, using the provided WsServerUIOpen
+func (t *WsServerMessage) MergeWsServerUIOpen(v WsServerUIOpen) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"ui_open"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerNotification returns the union data inside the WsServerMessage as a WsServerNotification
 func (t WsServerMessage) AsWsServerNotification() (WsServerNotification, error) {
 	var body WsServerNotification
@@ -28324,6 +28498,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerTranscriptReset()
 	case "ui.resolved":
 		return t.AsWsServerUIResolved()
+	case "ui_open":
+		return t.AsWsServerUIOpen()
 	case "work_items.changed":
 		return t.AsWsServerWorkItemsChanged()
 	default:
@@ -29392,6 +29568,15 @@ type ServerInterface interface {
 	// SearchOrbFiles 搜索当前工作区（含未提交内容），不唤醒 orb
 	// (GET /api/v1/orbs/{id}/fs/search)
 	SearchOrbFiles(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SearchOrbFilesParams)
+	// GetOrbSQLiteRows 分页读取 SQLite 表的行，可按一列排序
+	// (GET /api/v1/orbs/{id}/fs/sqlite/rows)
+	GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteRowsParams)
+	// GetOrbSQLiteSchema 读取 SQLite 表的列信息
+	// (GET /api/v1/orbs/{id}/fs/sqlite/schema)
+	GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteSchemaParams)
+	// ListOrbSQLiteTables 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+	// (GET /api/v1/orbs/{id}/fs/sqlite/tables)
+	ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbSQLiteTablesParams)
 	// StatOrbFs 文件或目录元数据（含 `mime` 与 `text`）
 	// (GET /api/v1/orbs/{id}/fs/stat)
 	StatOrbFs(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StatOrbFsParams)
@@ -32164,6 +32349,24 @@ func (_ Unimplemented) GetOrbFsRoots(w http.ResponseWriter, r *http.Request, id 
 // SearchOrbFiles 搜索当前工作区（含未提交内容），不唤醒 orb
 // (GET /api/v1/orbs/{id}/fs/search)
 func (_ Unimplemented) SearchOrbFiles(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SearchOrbFilesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbSQLiteRows 分页读取 SQLite 表的行，可按一列排序
+// (GET /api/v1/orbs/{id}/fs/sqlite/rows)
+func (_ Unimplemented) GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteRowsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbSQLiteSchema 读取 SQLite 表的列信息
+// (GET /api/v1/orbs/{id}/fs/sqlite/schema)
+func (_ Unimplemented) GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteSchemaParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOrbSQLiteTables 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+// (GET /api/v1/orbs/{id}/fs/sqlite/tables)
+func (_ Unimplemented) ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbSQLiteTablesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42510,6 +42713,314 @@ func (siw *ServerInterfaceWrapper) SearchOrbFiles(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetOrbSQLiteRows operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbSQLiteRowsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "order" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "order", r.URL.Query(), &params.Order, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "order"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "order", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "table" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "table", r.URL.Query(), &params.Table, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "table"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "table", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbSQLiteRows(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbSQLiteSchema operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbSQLiteSchemaParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "table" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "table", r.URL.Query(), &params.Table, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "table"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "table", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbSQLiteSchema(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOrbSQLiteTables operation middleware
+func (siw *ServerInterfaceWrapper) ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOrbSQLiteTablesParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrbSQLiteTables(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StatOrbFs operation middleware
 func (siw *ServerInterfaceWrapper) StatOrbFs(w http.ResponseWriter, r *http.Request) {
 
@@ -52218,6 +52729,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/orbs/{id}/fs/file", wrapper.WriteOrbFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/sqlite/tables", wrapper.ListOrbSQLiteTables)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/sqlite/schema", wrapper.GetOrbSQLiteSchema)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/sqlite/rows", wrapper.GetOrbSQLiteRows)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/fs/mkdir", wrapper.MkdirOrbFs)

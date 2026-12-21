@@ -3,9 +3,13 @@ package realtime
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 func BenchmarkFrameFanout(b *testing.B) {
@@ -99,6 +103,48 @@ func TestTerminalWatchDuringReplay(t *testing.T) {
 	assert.Equal(t, len(want)+len(s.buf[1]), c.pending)
 	h.unsubscribe(c, tid, s)
 	assert.Zero(t, c.pending)
+}
+
+func TestOpenInAppUnicast(t *testing.T) {
+	const ref = "oryn://thread/T-1"
+	h := &Hub{svc: &threads.Service{}, MaxPending: MaxPendingBytes}
+	web := &conn{h: h, id: "ws-1", principal: auth.Principal{Kind: auth.KindWeb}, indexReady: true}
+	phone := &conn{h: h, id: "ws-2", principal: auth.Principal{Kind: auth.KindDevice}, indexReady: true}
+	guest := &conn{h: h, public: true}
+	h.conns = map[*conn]struct{}{web: {}, phone: {}}
+	h.pubs = map[string]map[*conn]*pubSub{"T-1": {guest: {}}}
+
+	now := time.Now()
+	p := &h.svc.Presence
+	p.Focus(web.id, "T-1")
+	p.Report(phone.id, false, "mobile", now)
+	require.False(t, h.OpenInApp(ref, "inactive"))
+	p.Report(web.id, true, "web", now.Add(-100*time.Second))
+	p.Report(phone.id, true, "mobile", now.Add(-90*time.Second))
+	require.True(t, h.OpenInApp(ref, "open-1"))
+	require.Len(t, phone.queue, 1)
+	assert.JSONEq(t, `{"type":"ui_open","ref":"oryn://thread/T-1","id":"open-1"}`, string(phone.queue[0].b))
+	assert.Empty(t, web.queue)
+	assert.Empty(t, guest.queue)
+
+	// 目标正在关闭但尚未从在场表移除，不能误报成功或改投另一台。
+	phone.closing = true
+	assert.False(t, h.OpenInApp(ref, "closing"))
+	assert.Len(t, phone.queue, 1)
+	assert.Empty(t, web.queue)
+	p.Drop(phone.id)
+	require.True(t, h.OpenInApp(ref, "open-2"))
+	require.Len(t, web.queue, 1)
+	assert.JSONEq(t, `{"type":"ui_open","ref":"oryn://thread/T-1","id":"open-2"}`, string(web.queue[0].b))
+}
+
+func TestOpenInAppRejectsNonOwner(t *testing.T) {
+	h := &Hub{svc: &threads.Service{}, MaxPending: MaxPendingBytes}
+	c := &conn{h: h, id: "ws-1", principal: auth.Principal{Kind: auth.KindToken}}
+	h.conns = map[*conn]struct{}{c: {}}
+	h.svc.Presence.Report(c.id, true, "web", time.Now())
+	assert.False(t, h.OpenInApp("oryn://thread/T-1", "open-1"))
+	assert.Empty(t, c.queue)
 }
 
 func TestHomeComposerDraftPrivateBroadcast(t *testing.T) {

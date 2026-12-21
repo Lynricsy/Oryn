@@ -14,6 +14,7 @@ import {
 	resetThreadStores,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
+import { uiOpenStore } from "../state/ui-open";
 import {
 	CONNECT_TIMEOUT_MS,
 	MOBILE_SUSPEND_MS,
@@ -1343,6 +1344,35 @@ describe("RealtimeClient", () => {
 				expect(ws.readyState).toBe(FakeWS.OPEN);
 			});
 		});
+	});
+
+	it("ui_open 只交付最新请求，旧消费者和重复帧不能覆盖新请求", async () => {
+		const ws = await connected(client);
+		const first = { type: "ui_open", id: "open1", ref: `oryn://thread/${TID}` };
+		const next = { type: "ui_open", id: "open2", ref: "oryn://item/12" };
+		const { consume } = uiOpenStore.getState();
+		ws.recv(first);
+		expect(uiOpenStore.getState().pending).toEqual(first);
+		ws.recv(next);
+		ws.recv(first);
+		expect(consume(first.id)).toBeNull();
+		expect(uiOpenStore.getState().pending).toEqual(next);
+		expect(consume(next.id)).toEqual(next);
+		ws.recv(next);
+		expect(uiOpenStore.getState().pending).toBeNull();
+		expect(consume(next.id)).toBeNull();
+	});
+
+	it("ui_open 允许再次打开同一目标，主动关闭连接时丢弃未消费请求", async () => {
+		const ws = await connected(client);
+		const request = { type: "ui_open", id: "open1", ref: "oryn://item/12" };
+		ws.recv(request);
+		expect(uiOpenStore.getState().consume(request.id)).toEqual(request);
+		const again = { ...request, id: "open2" };
+		ws.recv(again);
+		expect(uiOpenStore.getState().pending).toEqual(again);
+		client.close();
+		expect(uiOpenStore.getState().pending).toBeNull();
 	});
 
 	it("notification / notifications.read 交给通知 store（M5）", async () => {

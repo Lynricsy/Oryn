@@ -159,6 +159,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("thread-files", opDeny, deny(denyNative("list_thread_files")), "listOrbFs")
 	// 搜索结果包含原文；和直接读文件一样，助手须经线程工具，不能按任意 orb id 读取。
 	set("thread-files", opDeny, deny(denyNative("read_thread_file")), "readOrbFile", "searchOrbFiles")
+	set("thread-files", opDeny, deny("SQLite previews are for the owner's file browser; ask the thread to inspect the database"),
+		"listOrbSQLiteTables", "getOrbSQLiteSchema", "getOrbSQLiteRows")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
 	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff")
 
