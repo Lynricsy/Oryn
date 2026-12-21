@@ -667,13 +667,11 @@ async function handleFs(
  * 与 orbd 一致：重命名的文件只给新路径（不带 `oldPath`）时做不了重命名检测，diff 是新路径的纯新增
  * （原 patch 里的新增行与上下文行），旧侧没有任何行。
  */
-function addedOnly(path: string, patch: string): string {
-	const lines = patch
-		.split("\n")
-		.filter(
-			(l) => (l.startsWith("+") && !l.startsWith("+++")) || l.startsWith(" "),
-		)
-		.map((l) => `+${l.slice(1)}`);
+function addedOnly({ path, hunk }: GitFile): string {
+	if (!hunk) return "";
+	const lines = [...hunk.before, ...hunk.added, ...hunk.after].map(
+		(l) => `+${l}`,
+	);
 	return [
 		`diff --git a/${path} b/${path}`,
 		"new file mode 100644",
@@ -781,14 +779,18 @@ async function handleGit(
 		frozen: boolean,
 	): S["GitFileDiff"] => {
 		const file = files.find((f) => f.path === path);
+		if (!file) return { path, kind: "text", patch: "", truncated: false };
+		const renamed =
+			file.oldPath !== undefined && q.get("oldPath") === file.oldPath;
 		return {
 			path,
-			oldPath: file?.oldPath,
-			contentVersion: file
-				? contentVersion(fs, repoDir, file, frozen)
-				: undefined,
-			kind: file?.binary ? "binary" : "text",
-			patch: file ? patchOf(file, context) : "",
+			oldPath: renamed ? file.oldPath : undefined,
+			contentVersion: contentVersion(fs, repoDir, file, frozen),
+			kind: file.binary ? "binary" : "text",
+			patch:
+				file.oldPath !== undefined && !renamed
+					? addedOnly(file)
+					: patchOf(file, context),
 			truncated: false,
 		};
 	};
