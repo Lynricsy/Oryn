@@ -56,12 +56,20 @@ SET access_enc = NULL, refresh_enc = NULL, expires_at = NULL, scope = '', status
     last_error = NULL, updated_at = @now
 WHERE id = @id;
 
--- name: InsertMcpOAuthState :exec
-INSERT INTO mcp_oauth_states (state_hash, credential_id, verifier_enc, client_id, redirect_uri, expires_at)
-VALUES (@state_hash, @credential_id, @verifier_enc, @client_id, @redirect_uri, @expires_at);
+-- name: SetMcpOAuthCallbackMode :exec
+UPDATE mcp_oauth_credentials SET callback_mode = @callback_mode, updated_at = @now WHERE id = @id;
 
--- name: ConsumeMcpOAuthState :one
-DELETE FROM mcp_oauth_states WHERE state_hash = @state_hash RETURNING *;
+-- name: InsertMcpOAuthState :exec
+INSERT INTO mcp_oauth_states (state_hash, credential_id, verifier_enc, client_id, redirect_uri, expires_at,
+    manual, issuer, iss_required)
+VALUES (@state_hash, @credential_id, @verifier_enc, @client_id, @redirect_uri, @expires_at,
+    @manual, @issuer, @iss_required);
+
+-- name: GetMcpOAuthState :one
+SELECT * FROM mcp_oauth_states WHERE state_hash = @state_hash;
+
+-- name: ConsumeMcpOAuthState :execrows
+DELETE FROM mcp_oauth_states WHERE state_hash = @state_hash;
 
 -- name: DeleteExpiredMcpOAuthStates :exec
 DELETE FROM mcp_oauth_states WHERE expires_at < @now;

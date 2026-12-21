@@ -4711,9 +4711,12 @@ export interface paths {
         put?: never;
         /**
          * 开始授权：发现授权服务器、准备客户端，返回授权地址
-         * @description 回调地址固定为 `<public_url>/api/v1/public/mcp/oauth/callback`。找不到 → 404；没配 `public_url` → 409 `public_url_required`；
-         *     没有可用的客户端（没有登记、`mcp.json` 没写 `oauth.clientId`、授权服务器也不支持动态注册）→ 409 `oauth_client_required`；
-         *     发现失败 → 502 `discovery_failed`。
+         * @description 回调按服务器的回调方式定：`auto` 用 `<public_url>/api/v1/public/mcp/oauth/callback`，没配 `public_url`、或动态注册拒绝公网回调
+         *     （`invalid_redirect_uri` / `invalid_client_metadata`）时改用该服务器的 loopback 回调；`manual` 一律用 loopback 回调
+         *     `http://127.0.0.1:47823/oryn/mcp/oauth/callback/<key>`。用 loopback 回调时结果 `manual` 为真：主人同意后浏览器停在打不开的
+         *     loopback 地址，要把地址栏的链接经 `finishMcpOAuthManual` 粘贴回来。找不到 → 404；
+         *     没有可用的客户端（没有登记、`mcp.json` 没写 `oauth.clientId`、授权服务器也没有注册端点）→ 409 `oauth_client_required`；
+         *     动态注册失败 → 409 `oauth_registration_failed`（message 带授权服务器给的原因）；发现失败 → 502 `discovery_failed`。
          */
         post: operations["authorizeMcpOAuthServer"];
         delete?: never;
@@ -4735,10 +4738,35 @@ export interface paths {
         /**
          * 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
          * @description `clientId` 为空串时清除登记，回落到 `mcp.json` 的 `oauth.clientId` 或动态注册；`clientSecret` 省略且 `clientId` 未变时保留原值；
-         *     `clientId` 变化时清空已有令牌，需要重新授权。
+         *     `clientId` 变化时清空已有令牌，需要重新授权。`callbackMode` 省略 = 不变；只影响之后开始的授权。
          */
         put: operations["putMcpOAuthClient"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 粘贴 loopback 回调链接完成授权（只接受主人的网页会话或设备）
+         * @description 链接必须以这次授权的 loopback 回调地址开头，只带一个 `code` 与一个 `state`，且 `state` 属于路径里的服务器、是手动回调的授权；
+         *     授权服务器声明了 `authorization_response_iss_parameter_supported` 时还要带一致的 `iss`（带了 `iss` 时一律核对）。
+         *     核对不过 → 400 `callback_invalid` / `issuer_mismatch`，授权服务器回了 `error` → 400 `access_denied`，这些都不消费 state，可以改正后重贴；
+         *     state 不存在、过期或已用 → 400 `state_invalid`；换令牌失败 → 502 `token_exchange_failed`。
+         */
+        post: operations["finishMcpOAuthManual"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9140,7 +9168,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`） */
+        /**
+         * MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+         * @description 只兑换自动回调的授权；手动回调（loopback）的 state 在这里回 `state_invalid` 且不被消费。
+         */
         get: operations["finishMcpOAuth"];
         put?: never;
         post?: never;
@@ -14106,6 +14137,24 @@ export interface components {
             client?: components["schemas"]["McpOAuthClient"];
             /** @description 某个引用条目在 `mcp.json` 里写了 `oauth.clientSecret`（不会生效，须经 `putMcpOAuthClient` 登记） */
             clientSecretIgnored: boolean;
+            callback: components["schemas"]["McpOAuthCallback"];
+        };
+        /**
+         * @description 回调方式：`auto` 有公网回调用公网，没配 `public_url` 或动态注册拒绝公网回调时退到 loopback；`manual` 一律 loopback，主人粘贴回调链接
+         * @enum {string}
+         */
+        McpOAuthCallbackMode: "auto" | "manual";
+        /** @description 服务器的回调方式与回调地址（给主人在授权服务器登记客户端用） */
+        McpOAuthCallback: {
+            mode: components["schemas"]["McpOAuthCallbackMode"];
+            /** @description 公网回调地址；没配 `public_url` 时省略 */
+            publicRedirectUri?: string;
+            /** @description 该服务器专属的 loopback 回调地址 */
+            loopbackRedirectUri: string;
+        };
+        McpOAuthCallbackInput: {
+            /** @description 授权后浏览器地址栏里的完整链接 */
+            callbackUrl: string;
         };
         McpOAuthServerList: {
             servers: components["schemas"]["McpOAuthServer"][];
@@ -14113,12 +14162,17 @@ export interface components {
         McpOAuthAuthorizeResult: {
             /** @description 授权服务器的授权地址（在浏览器里打开） */
             authorizeUrl: string;
+            /** @description 这次授权用的回调地址 */
+            redirectUri: string;
+            /** @description 为真时用的是 loopback 回调：同意后把浏览器地址栏的链接经 `finishMcpOAuthManual` 粘贴回来 */
+            manual: boolean;
         };
         McpOAuthClientInput: {
             /** @description 空串 = 清除主人登记的客户端 */
             clientId: string;
             /** @description 省略且 `clientId` 未变 = 保留原值 */
             clientSecret?: string;
+            callbackMode?: components["schemas"]["McpOAuthCallbackMode"];
         };
         McpServerInput: {
             /** @enum {string} */
@@ -28451,6 +28505,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    finishMcpOAuthManual: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpOAuthCallbackInput"];
+            };
+        };
+        responses: {
+            /** @description 授权后的服务器 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getProviderLogins: {
         parameters: {
             query?: never;
@@ -35029,6 +35110,8 @@ export interface operations {
             query?: {
                 code?: string;
                 state?: string;
+                /** @description RFC 9207 授权服务器标识；带了就必须与这次授权的 issuer 一致 */
+                iss?: string;
                 error?: string;
             };
             header?: never;

@@ -1024,6 +1024,7 @@ type McpOauthCredential struct {
 	LastError             *string `json:"lastError"`
 	CreatedAt             int64   `json:"createdAt"`
 	UpdatedAt             int64   `json:"updatedAt"`
+	CallbackMode          string  `json:"callbackMode"`
 }
 
 type McpOauthState struct {
@@ -1033,6 +1034,9 @@ type McpOauthState struct {
 	ClientID     string `json:"clientId"`
 	RedirectUri  string `json:"redirectUri"`
 	ExpiresAt    int64  `json:"expiresAt"`
+	Manual       int64  `json:"manual"`
+	Issuer       string `json:"issuer"`
+	IssRequired  int64  `json:"issRequired"`
 }
 
 type MemoryCandidate struct {

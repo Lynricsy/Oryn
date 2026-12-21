@@ -18,33 +18,38 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// BeginAuthorize 为服务器开始一次授权：发现授权服务器、按 D4 取客户端、生成 PKCE（S256）与一次性 state，
-// 返回主人浏览器要打开的授权地址。
-func (s *Service) BeginAuthorize(ctx context.Context, spec ServerSpec) (string, error) {
-	callback := s.callbackURL()
-	if callback == "" {
-		return "", errf(http.StatusConflict, "public_url_required", "public_url must be configured to authorize MCP servers")
-	}
+// Authorization 是 BeginAuthorize 的结果。Manual 为真时 RedirectURI 是 loopback 回调：主人在授权服务器同意后，
+// 浏览器会停在打不开的 RedirectURI 上，要把地址栏的链接经 FinishManual 粘贴回来。
+type Authorization struct {
+	URL, RedirectURI string
+	Manual           bool
+}
+
+// BeginAuthorize 为服务器开始一次授权：发现授权服务器、按 D4 取客户端、按回调方式定回调、生成 PKCE（S256）与
+// 一次性 state，返回主人浏览器要打开的授权地址。
+func (s *Service) BeginAuthorize(ctx context.Context, spec ServerSpec) (Authorization, error) {
 	serverURL, err := canonical(spec.URL)
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	d, err := s.discover(ctx, serverURL)
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	// D5：只有声明了 code_challenge_methods_supported 却不含 S256 才拒绝
 	if m := d.as.CodeChallengeMethodsSupported; m != nil && !slices.Contains(*m, "S256") {
-		return "", discoveryFailed("authorization server %s does not support PKCE S256", d.issuer)
+		return Authorization{}, discoveryFailed("authorization server %s does not support PKCE S256", d.issuer)
 	}
 	row, err := s.ensureCredential(ctx, serverURL)
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
-	client, err := s.chooseClient(ctx, row, spec, d.as, callback)
+	public, loopback := s.PublicCallbackURL(), LoopbackCallbackURL(row.RouteKey)
+	client, callback, err := s.chooseClient(ctx, row, spec, d.as, public, loopback, row.CallbackMode == ModeManual || public == "")
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
+	manual := callback == loopback
 	resource := d.resource.Resource
 	if resource == "" {
 		resource = serverURL
@@ -59,7 +64,7 @@ func (s *Service) BeginAuthorize(ctx context.Context, spec ServerSpec) (string, 
 		TokenEndpoint: &d.as.TokenEndpoint, RevocationEndpoint: strPtr(d.as.RevocationEndpoint),
 		TokenAuthMethod: &method, Now: s.nowMs(), ID: row.ID,
 	}); err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 
 	scope := spec.Scope
@@ -74,14 +79,15 @@ func (s *Service) BeginAuthorize(ctx context.Context, spec ServerSpec) (string, 
 	stateHash := ids.Hash(state)
 	verifierEnc, err := s.cfg.Box.Seal(aadVerifier(stateHash), []byte(verifier))
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	expiresAt := s.now().Add(stateTTL).UnixMilli()
 	if err := s.st.Q.InsertMcpOAuthState(ctx, db.InsertMcpOAuthStateParams{
 		StateHash: stateHash, CredentialID: row.ID, VerifierEnc: verifierEnc,
 		ClientID: client.id, RedirectUri: callback, ExpiresAt: expiresAt,
+		Manual: boolInt(manual), Issuer: issuer, IssRequired: boolInt(d.as.IssParameterSupported),
 	}); err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	if scope != "" {
 		s.mu.Lock()
@@ -91,7 +97,7 @@ func (s *Service) BeginAuthorize(ctx context.Context, spec ServerSpec) (string, 
 
 	au, err := url.Parse(d.as.AuthorizationEndpoint)
 	if err != nil {
-		return "", discoveryFailed("invalid authorization_endpoint: %v", err)
+		return Authorization{}, discoveryFailed("invalid authorization_endpoint: %v", err)
 	}
 	q := au.Query()
 	q.Set("response_type", "code")
@@ -105,21 +111,72 @@ func (s *Service) BeginAuthorize(ctx context.Context, spec ServerSpec) (string, 
 		q.Set("scope", scope)
 	}
 	au.RawQuery = q.Encode()
-	return au.String(), nil
+	return Authorization{URL: au.String(), RedirectURI: callback, Manual: manual}, nil
 }
 
-// FinishAuthorize 处理授权回调：消费 state（不存在、过期或客户端已在授权途中被换掉 → 400 state_invalid），
-// 用授权码与 PKCE verifier 换令牌并加密落库，授权代际 connected_at 严格递增；成功后调用 OnAuthorized 回调。
-func (s *Service) FinishAuthorize(ctx context.Context, code, state string) (string, error) {
+// maxCallbackLink 是粘贴的回调链接的长度上限。
+const maxCallbackLink = 8192
+
+// FinishAuthorize 处理公开回调入口（自动回调）：只兑换自动回调的 state；手动回调的 state 拒收且不消费。
+func (s *Service) FinishAuthorize(ctx context.Context, code, state, iss string) (string, error) {
+	return s.finish(ctx, code, state, iss, func(st db.McpOauthState, _ db.McpOauthCredential) error {
+		if st.Manual != 0 {
+			return errf(http.StatusBadRequest, "state_invalid", "this authorization expects its callback link to be pasted in Oryn settings")
+		}
+		return nil
+	})
+}
+
+// FinishManual 处理主人粘贴的回调链接（手动回调）：链接必须是 state 记录的回调地址加查询串，只带一个 code 与一个
+// state，state 属于路由键 key 且是手动回调。核对不过回 400 callback_invalid，授权服务器回了 error 时回 400
+// access_denied，都不消费 state。
+func (s *Service) FinishManual(ctx context.Context, key, link string) (string, error) {
+	link = strings.TrimSpace(link)
+	invalid := func(msg string) error { return errf(http.StatusBadRequest, "callback_invalid", msg) }
+	if link == "" || len(link) > maxCallbackLink || strings.ContainsAny(link, " \t\r\n\x00#") {
+		return "", invalid("paste the full address from the browser's address bar")
+	}
+	base, rawQuery, ok := strings.Cut(link, "?")
+	if !ok {
+		return "", invalid("the link has no query string")
+	}
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "", invalid("the link's query string is malformed")
+	}
+	if e := q.Get("error"); e != "" {
+		msg := e
+		if d := q.Get("error_description"); d != "" {
+			msg += ": " + d
+		}
+		return "", errf(http.StatusBadRequest, "access_denied", msg)
+	}
+	if len(q["code"]) != 1 || q.Get("code") == "" || len(q["state"]) != 1 || len(q["iss"]) > 1 {
+		return "", invalid("the link must carry exactly one code and one state")
+	}
+	return s.finish(ctx, q.Get("code"), q.Get("state"), q.Get("iss"), func(st db.McpOauthState, row db.McpOauthCredential) error {
+		switch {
+		case st.Manual == 0:
+			return invalid("this authorization completes through the Oryn callback, not a pasted link")
+		case row.RouteKey != key:
+			return invalid("the link belongs to another MCP server")
+		case base != st.RedirectUri:
+			return invalid("the link does not start with this authorization's callback address " + st.RedirectUri)
+		}
+		return nil
+	})
+}
+
+// finish 兑换授权码：先读 state 与凭据核对（不存在、过期 → 400 state_invalid；check 不过照它的错误；RFC 9207 的 iss
+// 与 state 记录的 issuer 不一致、或声明了支持却没带 → 400 issuer_mismatch），全部通过才消费 state（已被并发消费 →
+// state_invalid），再核对客户端未在授权途中被换掉，用授权码与 PKCE verifier 换令牌并加密落库，授权代际 connected_at
+// 严格递增；成功后调用 OnAuthorized 回调。
+func (s *Service) finish(ctx context.Context, code, state, iss string, check func(db.McpOauthState, db.McpOauthCredential) error) (string, error) {
 	if state == "" {
 		return "", errf(http.StatusBadRequest, "state_invalid", "missing state")
 	}
 	stateHash := ids.Hash(state)
-	s.mu.Lock()
-	requested := s.scopes[stateHash].scope
-	delete(s.scopes, stateHash)
-	s.mu.Unlock()
-	st, err := s.st.Q.ConsumeMcpOAuthState(ctx, stateHash)
+	st, err := s.st.Q.GetMcpOAuthState(ctx, stateHash)
 	if isNoRows(err) {
 		return "", errf(http.StatusBadRequest, "state_invalid", "state not found or already used")
 	}
@@ -136,6 +193,26 @@ func (s *Service) FinishAuthorize(ctx context.Context, code, state string) (stri
 	if err != nil {
 		return "", err
 	}
+	if err := check(st, row); err != nil {
+		return "", err
+	}
+	switch {
+	case iss != "" && st.Issuer != "" && iss != st.Issuer:
+		return "", errf(http.StatusBadRequest, "issuer_mismatch", "the callback came from issuer "+iss+", expected "+st.Issuer)
+	case iss == "" && st.IssRequired != 0:
+		return "", errf(http.StatusBadRequest, "issuer_mismatch", "the callback is missing the iss parameter")
+	}
+	n, err := s.st.Q.ConsumeMcpOAuthState(ctx, stateHash)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", errf(http.StatusBadRequest, "state_invalid", "state not found or already used")
+	}
+	s.mu.Lock()
+	requested := s.scopes[stateHash].scope
+	delete(s.scopes, stateHash)
+	s.mu.Unlock()
 	if deref(row.ClientID) != st.ClientID {
 		return "", errf(http.StatusBadRequest, "state_invalid", "the OAuth client changed during authorization")
 	}
@@ -260,6 +337,33 @@ func (s *Service) SetOwnerClient(ctx context.Context, rawURL, clientID string, c
 		// 令牌绑定在发它的客户端上：换客户端后旧令牌无法刷新
 		return q.ClearMcpOAuthTokens(ctx, db.ClearMcpOAuthTokensParams{Now: now, ID: row.ID})
 	})
+}
+
+// SetCallbackMode 设置服务器的回调方式（ModeAuto | ModeManual）。只影响之后开始的授权：已有令牌照常使用，
+// 授权途中的 state 仍按开始时的回调兑换。
+func (s *Service) SetCallbackMode(ctx context.Context, rawURL, mode string) error {
+	if mode != ModeAuto && mode != ModeManual {
+		return errf(http.StatusBadRequest, "invalid_request", "callback mode must be auto or manual")
+	}
+	serverURL, err := canonical(rawURL)
+	if err != nil {
+		return err
+	}
+	row, err := s.ensureCredential(ctx, serverURL)
+	if err != nil {
+		return err
+	}
+	if row.CallbackMode == mode {
+		return nil
+	}
+	return s.st.Q.SetMcpOAuthCallbackMode(ctx, db.SetMcpOAuthCallbackModeParams{CallbackMode: mode, Now: s.nowMs(), ID: row.ID})
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // tokenResponse 是令牌端点的响应（成功或 RFC 6749 §5.2 错误）。

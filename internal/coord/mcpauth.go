@@ -38,6 +38,7 @@ type MCPAuth interface {
 	Get(ctx context.Context, key string) (mcpauth.Credential, bool, error)
 	List(ctx context.Context) ([]mcpauth.Credential, error)
 	AccessToken(ctx context.Context, key string) (string, error)
+	PublicCallbackURL() string
 }
 
 // ProjectConfigHomes 是各项目的 omp 配置根（*agentcfg.ProjectHomes 实现）。
@@ -202,15 +203,20 @@ func (s *Service) MCPOAuthServers(ctx context.Context) ([]apigen.McpOAuthServer,
 			creds[c.Key] = c
 		}
 	}
+	public := ""
+	if s.mcpAuth != nil {
+		public = s.mcpAuth.PublicCallbackURL()
+	}
 	out := make([]apigen.McpOAuthServer, 0, len(cat)+len(creds))
 	seen := map[string]bool{}
 	for _, e := range cat {
 		seen[e.Key] = true
 		item := apigen.McpOAuthServer{
 			Key: e.Key, ServerURL: e.ServerURL, Refs: e.Refs, Status: apigen.McpOAuthUnauthorized, ClientSecretIgnored: e.ClientSecretIgnored,
+			Callback: mcpOAuthCallback(e.Key, public, mcpauth.ModeAuto),
 		}
 		if c, ok := creds[e.Key]; ok {
-			fillMCPOAuthServer(&item, c)
+			fillMCPOAuthServer(&item, c, public)
 		}
 		if item.Client == nil && e.Spec.ClientID != "" {
 			item.Client = &apigen.McpOAuthClient{Source: apigen.McpClientConfig, ClientID: e.Spec.ClientID}
@@ -222,16 +228,26 @@ func (s *Service) MCPOAuthServers(ctx context.Context) ([]apigen.McpOAuthServer,
 			continue
 		}
 		item := apigen.McpOAuthServer{Key: c.Key, ServerURL: c.ServerURL, Refs: []apigen.McpServerRef{}, Status: apigen.McpOAuthUnauthorized}
-		fillMCPOAuthServer(&item, c)
+		fillMCPOAuthServer(&item, c, public)
 		out = append(out, item)
 	}
 	slices.SortFunc(out, func(a, b apigen.McpOAuthServer) int { return strings.Compare(a.ServerURL, b.ServerURL) })
 	return out, nil
 }
 
+// mcpOAuthCallback 是列表项的回调方式与回调地址；public 为空（没配 public_url）时不给公网回调。
+func mcpOAuthCallback(key, public, mode string) apigen.McpOAuthCallback {
+	cb := apigen.McpOAuthCallback{Mode: apigen.McpOAuthCallbackMode(mode), LoopbackRedirectURI: mcpauth.LoopbackCallbackURL(key)}
+	if public != "" {
+		cb.PublicRedirectURI = &public
+	}
+	return cb
+}
+
 // fillMCPOAuthServer 把凭据状态填进列表项（不含任何令牌或 secret）。
-func fillMCPOAuthServer(item *apigen.McpOAuthServer, c mcpauth.Credential) {
+func fillMCPOAuthServer(item *apigen.McpOAuthServer, c mcpauth.Credential, public string) {
 	item.Status = apigen.McpOAuthStatus(c.Status)
+	item.Callback = mcpOAuthCallback(c.Key, public, c.CallbackMode)
 	item.ExpiresAt, item.ConnectedAt = c.ExpiresAt, c.ConnectedAt
 	if c.Scope != "" {
 		item.Scope = &c.Scope
