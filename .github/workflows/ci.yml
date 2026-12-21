@@ -58,9 +58,10 @@ jobs:
         run: make check-gen
       - run: go vet ./...
 
-  # go test 按包分成三片各占一台 runner：单台 4 核跑全部包要 14 分钟以上，且包之间争 CPU 会放大测试里的时序问题。
-  # 分片按 2026-12 的单包耗时手工配平：internal/server 单包约 7 分钟，独占一片；core 是其余最慢的六个包；
-  # rest 是除前两片以外的所有包（由 go list 算出，新增的包自动落进来，不会漏测）。
+  # go test 按包分成四片各占一台 runner：单台 4 核跑全部包要 14 分钟以上，且包之间争 CPU 会放大测试里的时序问题。
+  # 分片按 2026-12 的单包耗时手工配平：internal/server 单包约 7 分钟，独占一片；internal/threads 与别的慢包同片时
+  # 争 CPU 拖到 go test 默认的 10 分钟时限被杀（2026-12-21 run 50719502674 两轮都是整包 600s 超时，单独跑约 4 分钟），
+  # 也独占一片；core 是其余最慢的五个包；rest 是除前三片以外的所有包（由 go list 算出，新增的包自动落进来，不会漏测）。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -71,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [server, core, rest]
+        shard: [server, threads, core, rest]
     env:
       # M9：协调宿主的沙箱测试在条件不满足时不得跳过（Landlock ABI < 2 即失败）
       ORYN_REQUIRE_SANDBOX: "1"
@@ -80,7 +81,8 @@ jobs:
       ORYN_REQUIRE_GIT_LFS: "1"
       SHARD: ${{ matrix.shard }}
       SHARD_SERVER: ./internal/server
-      SHARD_CORE: ./internal/threads ./internal/api ./internal/coord ./internal/orbs ./internal/artifacts ./internal/github
+      SHARD_THREADS: ./internal/threads
+      SHARD_CORE: ./internal/api ./internal/coord ./internal/orbs ./internal/artifacts ./internal/github
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,11 +102,13 @@ jobs:
         run: |
           set -euo pipefail
           read -ra server <<<"$SHARD_SERVER"
+          read -ra threads <<<"$SHARD_THREADS"
           read -ra core <<<"$SHARD_CORE"
           case $SHARD in
             server) list=$(go list "${server[@]}") ;;
+            threads) list=$(go list "${threads[@]}") ;;
             core) list=$(go list "${core[@]}") ;;
-            rest) list=$(go list ./... | grep -vxF -f <(go list "${server[@]}" "${core[@]}")) ;;
+            rest) list=$(go list ./... | grep -vxF -f <(go list "${server[@]}" "${threads[@]}" "${core[@]}")) ;;
           esac
           mapfile -t pkgs <<<"$list"
           echo "本片 ${#pkgs[@]} 个包"
