@@ -293,7 +293,18 @@
 		"lastRun": "last ran {{when}}",
 		"neverRun": "hasn't run yet",
 		"runs_one": "{{count}} run",
-		"runs_other": "{{count}} runs"
+		"runs_other": "{{count}} runs",
+		"waited": "Waited {{d}}",
+		"quick": {
+			"title": "Waiting for you",
+			"count": "{{i}} of {{n}}",
+			"pill_one": "{{count}} waiting",
+			"pill_other": "{{count}} waiting",
+			"empty": "Nothing is waiting for you.",
+			"hint": "Enter to open · Esc to close",
+			"hintQuick": "Number keys answer · Esc to close",
+			"skip": "Skip"
+		}
 	},
 	"botBranch": {
 		"backToMain": "Back to {{name}}'s main thread"
@@ -1968,6 +1979,8 @@
 		"projects": "Switch to Projects",
 		"more": "Switch to More",
 		"switchModel": "Switch model",
+		"quickAnswer": "Quick answer what's waiting for you",
+		"nextWaitingThread": "Next thread waiting for you",
 		"abortRun": "Stop current run",
 		"fork": "Fork current thread",
 		"share": "Share current thread",

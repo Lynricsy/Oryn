@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Thread } from "../api/client";
+import type { AttentionWaiting } from "./attention";
 import {
 	groupByProject,
 	groupByState,
@@ -8,7 +9,11 @@ import {
 	inboxItems,
 	inboxStateOf,
 	loadInboxGroupBy,
+	nextWaiting,
 	saveInboxGroupBy,
+	type WaitingEntry,
+	waitingInputOf,
+	waitingQueue,
 } from "./inbox";
 
 const NOW = 1_800_000_000_000;
@@ -151,5 +156,130 @@ describe("收件箱分类", () => {
 		expect(loadInboxGroupBy()).toBe("project");
 		localStorage.setItem(INBOX_GROUP_KEY, "bogus");
 		expect(loadInboxGroupBy()).toBe("state");
+	});
+});
+
+describe("等你作答的队列", () => {
+	type Note = Parameters<typeof waitingQueue>[2][number];
+	const input = (
+		id: string,
+		threadId: string,
+		p: Partial<Note> = {},
+	): Note => ({
+		id,
+		kind: "input",
+		threadId,
+		title: threadId,
+		body: `问 ${threadId}`,
+		url: `/t/${threadId}`,
+		createdAt: NOW - 60_000,
+		deliveries: [],
+		...p,
+	});
+	const card = (
+		threadId: string,
+		createdAt: number,
+		p: Partial<AttentionWaiting> = {},
+	): AttentionWaiting => ({
+		kind: "ask",
+		botId: "bot_primary",
+		threadId,
+		requestId: `req-${threadId}`,
+		title: threadId,
+		summary: "",
+		createdAt,
+		...p,
+	});
+
+	it("等得最久的在前：线程按进入等待的时刻、Bot 卡按挂出时刻混排；worker 卡、稍后提醒、协调对话不列", () => {
+		const q = waitingQueue(
+			[
+				th("new", { state: "awaiting_input", stateChangedAt: NOW - 60_000 }),
+				th("old", {
+					state: "awaiting_input",
+					stateChangedAt: NOW - 30 * 60_000,
+				}),
+				th("snoozed", {
+					state: "awaiting_input",
+					stateChangedAt: NOW - 90 * 60_000,
+					snoozedUntil: NOW + 60_000,
+				}),
+				th("space", {
+					kind: "space",
+					state: "awaiting_input",
+					stateChangedAt: NOW - 90 * 60_000,
+				}),
+				th("busy", { state: "working", stateChangedAt: NOW - 90 * 60_000 }),
+			],
+			[
+				card("A-1", NOW - 10 * 60_000),
+				card("old", NOW - 99 * 60_000, { kind: "worker" }),
+			],
+			[],
+			NOW,
+		);
+		expect(q.map((e) => [e.key, e.since])).toEqual([
+			["thread:old", NOW - 30 * 60_000],
+			["ask:req-A-1", NOW - 10 * 60_000],
+			["thread:new", NOW - 60_000],
+		]);
+	});
+
+	it("这次等待的问题已在别处作答就出列（不等线程状态推送）；上一轮已解决的通知不影响新一轮等待", () => {
+		const threads = [
+			th("a", { state: "awaiting_input", stateChangedAt: NOW - 120_000 }),
+			th("b", { state: "awaiting_input", stateChangedAt: NOW - 60_000 }),
+		];
+		const q = waitingQueue(
+			threads,
+			[card("A-1", NOW - 5_000, { notificationId: "n-card" })],
+			[
+				input("n-a", "a", { createdAt: NOW - 120_000, resolvedAt: NOW }),
+				// b 的已解决通知早于这次等待：属于上一轮
+				input("n-b-old", "b", {
+					createdAt: NOW - 3_600_000,
+					resolvedAt: NOW - 3_000_000,
+				}),
+				input("n-card", "A-1", { resolvedAt: NOW }),
+			],
+			NOW,
+		);
+		expect(q.map((e) => e.key)).toEqual(["thread:b"]);
+		expect(q[0]?.input).toBeUndefined();
+	});
+
+	it("线程带这次等待的未解决 input 通知（最新一条）", () => {
+		const t = th("a", {
+			state: "awaiting_input",
+			stateChangedAt: NOW - 60_000,
+		});
+		const items = [
+			input("n2", "a"),
+			input("n1", "a", { createdAt: NOW - 50_000 }),
+		];
+		expect(waitingQueue([t], [], items, NOW)[0]?.input?.id).toBe("n2");
+		expect(waitingInputOf(items, t)?.id).toBe("n2");
+		expect(
+			waitingInputOf([input("n3", "a", { resolvedAt: NOW })], t),
+		).toBeUndefined();
+	});
+
+	it("下一个：当前落点之后循环，同一落点的其余项跳过；不在任何一项上时取等得最久的", () => {
+		const q = waitingQueue(
+			[
+				th("a", { state: "awaiting_input", stateChangedAt: NOW - 3_000 }),
+				th("b", { state: "awaiting_input", stateChangedAt: NOW - 2_000 }),
+				th("c", { state: "awaiting_input", stateChangedAt: NOW - 1_000 }),
+			],
+			[],
+			[],
+			NOW,
+		);
+		const href = (e: WaitingEntry) => `/t/${e.threadId}`;
+		expect(nextWaiting(q, "/inbox", href)?.threadId).toBe("a");
+		expect(nextWaiting(q, "/t/a", href)?.threadId).toBe("b");
+		expect(nextWaiting(q, "/t/c", href)?.threadId).toBe("a");
+		expect(nextWaiting(q.slice(0, 1), "/t/a", href)).toBeNull();
+		expect(nextWaiting([], "/t/a", href)).toBeNull();
 	});
 });
