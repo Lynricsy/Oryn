@@ -232,7 +232,12 @@ export function ImageAnnotator({
 							{t(`imageAnnotator.tool.${id}`)}
 						</button>
 					))}
-					<span aria-hidden className="mx-1 h-5 w-px bg-border" />
+				</div>
+				{/* 提示与撤销 / 重做同一行：手机宽度下工具条不折行 */}
+				<div className="flex items-center gap-1">
+					<p className="min-w-0 flex-1 text-faint text-xs">
+						{t(`imageAnnotator.hint.${tool}`)}
+					</p>
 					<button
 						type="button"
 						aria-label={t("imageAnnotator.undo")}
@@ -254,7 +259,6 @@ export function ImageAnnotator({
 						<Icon name="redo" size={15} />
 					</button>
 				</div>
-				<p className="text-faint text-xs">{t(`imageAnnotator.hint.${tool}`)}</p>
 				<div className="flex min-h-40 items-center justify-center rounded-lg bg-inset p-2">
 					{loadError ? (
 						<p role="alert" className="text-err text-xs">
