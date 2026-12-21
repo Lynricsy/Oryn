@@ -36,7 +36,7 @@ import {
 	type ViewAnswer,
 } from "../lib/view/answer";
 import { isRecord } from "../tool-render/util";
-import type { JsonRecord } from "./message-builder";
+import type { JsonRecord, ThinkingSpan } from "./message-builder";
 import type { LiveTool, Notice, ThreadViewState } from "./thread-reducer";
 import { toolResultIdOf } from "./thread-reducer";
 
@@ -53,6 +53,8 @@ export type TranscriptItem =
 			rowKey?: string;
 			/** 在途消息里已收到 `*_end` 的内容块（按 contentIndex）。 */
 			endedBlocks?: readonly number[];
+			/** 在途消息里思考块的本机起止时刻（见 `LiveMessage.thinkingClock`）。 */
+			thinkingClock?: Readonly<Record<number, ThinkingSpan>>;
 			/** 助手消息：走到它之前的模型来源轨迹（在途消息为分支末端的）。 */
 			trail?: SourceTrail;
 			/** 用户消息：紧随其后的回复开头的回应 Emoji。 */
@@ -783,6 +785,7 @@ export function buildTranscript(
 			message: live.message,
 			live: !live.ended,
 			endedBlocks: live.endedBlocks,
+			thinkingClock: live.thinkingClock,
 			...(live.message.role === "assistant" ? { trail: history.trail } : {}),
 		};
 		overlay.push(item);

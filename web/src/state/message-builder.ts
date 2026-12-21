@@ -1,9 +1,14 @@
 /**
  * 流式消息重建：把 `message_start` / `message_update`（`messageUpdates:"delta"` 增量投影或完整形态）/
- * `message_end` 还原成一条完整的 AgentMessage，供叠加层渲染。纯函数，便于测试。
+ * `message_end` 还原成一条完整的 AgentMessage，供叠加层渲染。纯函数，便于测试；唯一的副作用是思考块结束时
+ * 把时长记进本机缓存（见 thinking-duration.ts），这一刻之后在途消息可能随即被入库条目替换、来不及渲染。
  */
 
 import { isRecord } from "../tool-render/util";
+import {
+	recordThinkingDuration,
+	thinkingDurationKey,
+} from "./thinking-duration";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -28,7 +33,37 @@ export interface LiveMessage {
 	 * （思考结束后模型还在准备正文），渲染也不再把它当作「进行中」。
 	 */
 	endedBlocks?: readonly number[];
+	/**
+	 * 思考块的本机起止时刻（按 contentIndex，epoch ms）：收到 `thinking_start` 记起点、`thinking_end` 记终点。
+	 * Core 不给思考时长，「思考了 N 秒」据此推算；中途加入（没看到 `thinking_start`）的块没有记录。
+	 */
+	thinkingClock?: Readonly<Record<number, ThinkingSpan>>;
 	ended: boolean;
+}
+
+/** 一个思考块的本机起止时刻（epoch ms）；`end` 未到时还在思考。 */
+export interface ThinkingSpan {
+	start: number;
+	end?: number;
+}
+
+/**
+ * 按事件更新思考块计时：只认先看到起点、再看到终点的块；终点到达时记下时长。没有变化时返回原对象。
+ */
+function tickThinkingClock(
+	clock: LiveMessage["thinkingClock"],
+	type: unknown,
+	idx: number,
+	now: number,
+	message: JsonRecord,
+): LiveMessage["thinkingClock"] {
+	if (idx < 0) return clock;
+	if (type === "thinking_start") return { ...clock, [idx]: { start: now } };
+	const span = clock?.[idx];
+	if (type !== "thinking_end" || !span || span.end !== undefined) return clock;
+	const key = thinkingDurationKey(message, idx);
+	if (key) recordThinkingDuration(key, now - span.start);
+	return { ...clock, [idx]: { start: span.start, end: now } };
 }
 
 function cloneMessage(m: unknown): JsonRecord {
@@ -132,6 +167,7 @@ export function applyMessageUpdateBatch(
 		partialJson: Record<number, string>;
 	} | null = null;
 	let endedBlocks: number[] | null = null;
+	let thinkingClock = live.thinkingClock;
 	let dirtyToolIndices: Set<number> | null = null;
 	const clonedBlocks = new Set<number>();
 
@@ -164,6 +200,7 @@ export function applyMessageUpdateBatch(
 			message: { ...cur.message, content },
 			partialJson,
 			endedBlocks: endedBlocks ?? cur.endedBlocks,
+			thinkingClock,
 		};
 		draft = null;
 		endedBlocks = null;
@@ -198,6 +235,7 @@ export function applyMessageUpdateBatch(
 		) {
 			commitDraft();
 			cur = applyMessageUpdate(cur, frame);
+			thinkingClock = cur.thinkingClock;
 			continue;
 		}
 
@@ -207,6 +245,13 @@ export function applyMessageUpdateBatch(
 				: [],
 			partialJson: { ...cur.partialJson },
 		};
+		thinkingClock = tickThinkingClock(
+			thinkingClock,
+			ev.type,
+			idx,
+			Date.now(),
+			cur.message,
+		);
 		if (marksEnd) {
 			const list: number[] = endedBlocks ?? [...(cur.endedBlocks ?? [])];
 			if (!list.includes(idx)) list.push(idx);
@@ -332,6 +377,13 @@ export function applyMessageUpdate(
 		!live.endedBlocks?.includes(idx)
 			? [...(live.endedBlocks ?? []), idx]
 			: live.endedBlocks;
+	const thinkingClock = tickThinkingClock(
+		live.thinkingClock,
+		ev?.type,
+		idx,
+		Date.now(),
+		live.message,
+	);
 	// 完整形态：帧里直接带了整条消息
 	if (frameMsg && Array.isArray(frameMsg.content) && (!ev || "partial" in ev)) {
 		const message = cloneMessage(frameMsg);
@@ -340,6 +392,7 @@ export function applyMessageUpdate(
 			message,
 			role: (message.role as string) ?? live.role,
 			endedBlocks,
+			thinkingClock,
 		};
 	}
 	if (!ev) return live;
@@ -360,6 +413,7 @@ export function applyMessageUpdate(
 					message: cloneMessage(ev.message),
 					partialJson: {},
 					endedBlocks: undefined,
+					thinkingClock: undefined,
 				};
 			return live;
 		case "text_start":
@@ -452,7 +506,7 @@ export function applyMessageUpdate(
 		default:
 			return live;
 	}
-	return { ...live, message, partialJson, endedBlocks };
+	return { ...live, message, partialJson, endedBlocks, thinkingClock };
 }
 
 export function endLiveMessage(

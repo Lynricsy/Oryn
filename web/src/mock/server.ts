@@ -6661,6 +6661,12 @@ export class MockServer {
 			await this.runDraftReply(threadId);
 			return;
 		}
+		// 提示词含「长回合」：多步工具调用（改多个文件、一步失败），手测整轮折叠（T01）与思考时长（T15）；
+		// 再含「确认」时最后一步前停下等主人确认（折叠行的待确认标记）
+		if (/长回合|long turn/i.test(text)) {
+			await this.runLongTurn(threadId, text);
+			return;
+		}
 
 		const ts1 = Date.now();
 		const mid1 = `m${this.idSeq++}`;
@@ -6968,6 +6974,172 @@ export class MockServer {
 		];
 		this.predictions.set(threadId, choices);
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
+	}
+
+	/** 长回合示例：五步工具调用（读、改两个文件、测试失败、改一个文件、检查），每步一条带思考的助手消息，最后是答复。 */
+	private async runLongTurn(threadId: string, text: string) {
+		const d = this.delay;
+		const diff = (n: number) => `@@ -${n} +${n},2 @@\n-old\n+new\n+more`;
+		const steps: {
+			thinking: string;
+			name: string;
+			args: Json;
+			result: Json;
+			isError?: boolean;
+		}[] = [
+			{
+				thinking: "先读一下重连逻辑。",
+				name: "read",
+				args: { path: "web/src/realtime/socket.ts", i: "读重连逻辑" },
+				result: { content: [{ type: "text", text: "export class Socket {}" }] },
+			},
+			{
+				thinking: "改退避与补拉两处。",
+				name: "edit",
+				args: {
+					input:
+						"[web/src/realtime/socket.ts]\nPUT 1.=1:\n+backoff\n[web/src/realtime/replay.ts]\nPUT 2.=2:\n+afterSeq",
+					i: "改退避与补拉",
+				},
+				result: {
+					content: [{ type: "text", text: "ok" }],
+					details: {
+						perFileResults: [
+							{ path: "web/src/realtime/socket.ts", diff: diff(1) },
+							{ path: "web/src/realtime/replay.ts", diff: diff(2) },
+						],
+					},
+				},
+			},
+			{
+				thinking: "跑一下测试。",
+				name: "bash",
+				args: { command: "bun test realtime", i: "跑测试" },
+				result: {
+					content: [{ type: "text", text: "1 fail" }],
+					details: { exitCode: 1 },
+				},
+				isError: true,
+			},
+			{
+				thinking: "测试缺了一个断言，补上。",
+				name: "edit",
+				args: {
+					input: "[web/src/realtime/socket.test.ts]\nPUT 3.=3:\n+expect",
+					i: "补测试断言",
+				},
+				result: {
+					content: [{ type: "text", text: "ok" }],
+					details: {
+						perFileResults: [
+							{ path: "web/src/realtime/socket.test.ts", diff: diff(3) },
+						],
+					},
+				},
+			},
+			{
+				thinking: "再跑一遍检查。",
+				name: "bash",
+				args: { command: "bun run check", i: "跑检查" },
+				result: {
+					content: [{ type: "text", text: "ok" }],
+					details: { exitCode: 0 },
+				},
+			},
+		];
+		for (const [k, step] of steps.entries()) {
+			if (k === steps.length - 1 && /确认|confirm/i.test(text)) {
+				const reqId = `ui-${this.idSeq++}`;
+				const req = {
+					type: "extension_ui_request",
+					id: reqId,
+					method: "confirm",
+					title: "要跑全量检查吗？",
+					message: "全量检查大约需要 1 分钟。",
+				};
+				this.pendingUi.set(threadId, [
+					...(this.pendingUi.get(threadId) ?? []),
+					req,
+				]);
+				this.frame(threadId, req);
+				this.refreshThreadState(threadId);
+				await this.waitFor(reqId);
+			}
+			const ts = Date.now();
+			const mid = `m${this.idSeq++}`;
+			const toolCallId = `toolu_${this.idSeq++}`;
+			const call = {
+				type: "toolCall",
+				id: toolCallId,
+				name: step.name,
+				arguments: step.args,
+			};
+			this.frame(threadId, {
+				type: "message_start",
+				messageId: mid,
+				message: assistant([], ts, {
+					stopReason: undefined,
+					...this.turnModel(threadId),
+				}),
+			});
+			const upd = (ev: Json) =>
+				this.frame(threadId, {
+					type: "message_update",
+					messageId: mid,
+					message: { role: "assistant" },
+					assistantMessageEvent: ev,
+				});
+			upd({
+				type: "thinking_start",
+				contentIndex: 0,
+				block: { type: "thinking", thinking: "" },
+			});
+			for (const chunk of step.thinking.match(/.{1,2}/gu) ?? []) {
+				upd({ type: "thinking_delta", contentIndex: 0, delta: chunk });
+				await sleep(d * 3);
+			}
+			upd({ type: "thinking_end", contentIndex: 0, content: step.thinking });
+			upd({ type: "toolcall_start", contentIndex: 1, block: { ...call } });
+			upd({ type: "toolcall_end", contentIndex: 1, toolCall: call });
+			const msg = assistant(
+				[{ type: "thinking", thinking: step.thinking }, call],
+				ts,
+				{ stopReason: "toolUse", ...this.turnModel(threadId) },
+			);
+			this.frame(threadId, {
+				type: "message_end",
+				messageId: mid,
+				message: msg,
+			});
+			this.commit(threadId, mid, this.appendEntry(threadId, msg));
+			this.frame(threadId, {
+				type: "tool_execution_start",
+				toolCallId,
+				toolName: step.name,
+				args: step.args,
+			});
+			await sleep(d * 20);
+			this.frame(threadId, {
+				type: "tool_execution_end",
+				toolCallId,
+				toolName: step.name,
+				result: step.result,
+				isError: step.isError === true,
+			});
+			this.appendEntry(threadId, {
+				role: "toolResult",
+				toolCallId,
+				toolName: step.name,
+				...step.result,
+				isError: step.isError === true,
+				timestamp: Date.now(),
+			});
+			await sleep(d * 4);
+		}
+		await this.runTextReply(
+			threadId,
+			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
+		);
 	}
 
 	/** 写作块示例。 */
