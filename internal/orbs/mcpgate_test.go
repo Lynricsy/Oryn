@@ -28,7 +28,9 @@ type fakeGateHook struct {
 	verdict egress.MCPVerdict
 	denied  map[string]bool
 	deniedE error
-	done    int
+	// accessThreads 是 MCPAccess 收到的对话 id（旧格式凭据为空串）
+	accessThreads []string
+	done          int
 }
 
 func (f *fakeGateHook) MCPReview(_ context.Context, c MCPGateCall) egress.MCPVerdict {
@@ -42,11 +44,17 @@ func (f *fakeGateHook) MCPReview(_ context.Context, c MCPGateCall) egress.MCPVer
 	return v
 }
 
-func (f *fakeGateHook) MCPDeniedTools(_ context.Context, server string) (map[string]bool, error) {
-	if server != "mail" {
-		return nil, nil
+func (f *fakeGateHook) MCPAccess(_ context.Context, threadID, server string) (egress.MCPFilter, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accessThreads = append(f.accessThreads, threadID)
+	if server != "mail" || (len(f.denied) == 0 && f.deniedE == nil) {
+		return egress.MCPFilter{}, nil
 	}
-	return f.denied, f.deniedE
+	if f.deniedE != nil {
+		return egress.MCPFilter{}, f.deniedE
+	}
+	return egress.MCPFilter{Keep: func(tool string) bool { return !f.denied[tool] }}, nil
 }
 
 // mcpUpstream 是 Streamable HTTP 的假 MCP 服务器（mcpprobe 与出站代理都能用）：按 JSON-RPC 方法计数，记下最后一次
@@ -172,9 +180,13 @@ func TestEgressMCPGate(t *testing.T) {
 	assert.NotContains(t, b, `"wipe"`, "剔除工具级 deny 的工具")
 	assert.Len(t, hook.calls, n, "tools/list 不经审查")
 
+	assert.Equal(t, "thr-9", hook.accessThreads[len(hook.accessThreads)-1], "可见范围按凭据里的对话取")
+
 	hook.deniedE = errors.New("db down")
+	lists := up.count("tools/list")
 	b = post(`{"jsonrpc":"2.0","id":4,"method":"tools/list"}`)
-	assert.Contains(t, b, `"wipe"`, "读不到设置时不剔除（tools/call 仍由守门人拒绝）")
+	assert.NotContains(t, b, `"wipe"`, "读不到设置时不转发（失败关闭）")
+	assert.Equal(t, lists, up.count("tools/list"))
 }
 
 // M42 S4：批准后按重放时的配置以服务器名找到路由，重放打到上游恰好一次，返回结果文本；服务器已不在配置里时

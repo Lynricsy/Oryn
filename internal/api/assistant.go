@@ -55,6 +55,16 @@ func (s *Server) ListAssistantMcpServers(w http.ResponseWriter, r *http.Request)
 		writeCoordErr(w, r, err)
 		return
 	}
+	raw, err := s.rawGlobalMCP()
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	for i := range servers {
+		if mcpManaged(raw, servers[i].Name) {
+			servers[i].WorkersLocked = new(true)
+		}
+	}
 	WriteJSON(w, http.StatusOK, apigen.AssistantMcpServerList{Servers: servers})
 }
 

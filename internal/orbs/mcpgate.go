@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -40,8 +39,9 @@ type MCPGateCall struct {
 type MCPGate interface {
 	// MCPReview 审一次工具调用，同步返回结论。
 	MCPReview(ctx context.Context, c MCPGateCall) egress.MCPVerdict
-	// MCPDeniedTools 返回服务器 server 上主人设为工具级 deny 的工具名。
-	MCPDeniedTools(ctx context.Context, server string) (map[string]bool, error)
+	// MCPAccess 返回对话 threadID（空 = 未归属到对话的旧格式凭据）在服务器 server 上的可见范围：守门人的工具级 deny
+	// 与按 Bot 的访问规则；读不到时返回错误。
+	MCPAccess(ctx context.Context, threadID, server string) (egress.MCPFilter, error)
 }
 
 // SetMCPGate 设置 MCP 守门人；须在服务对外可用之前调用。
@@ -78,18 +78,23 @@ func (r egressResolver) MCPToolCall(ctx context.Context, c egress.MCPToolCall) e
 	})
 }
 
-// MCPHiddenTools 实现 egress.MCPGate：读不到设置时不剔除（只影响列表；tools/call 仍由守门人按工具级 deny 拒绝）。
-func (r egressResolver) MCPHiddenTools(ctx context.Context, server string) map[string]bool {
+// errMCPGateMissing 表示没有注入守门人，看不了 MCP 可见范围。
+var errMCPGateMissing = errors.New("the MCP action gate is not available")
+
+// MCPAccess 实现 egress.MCPGate：没有守门人或路由没有服务器名时报错（出站代理据此不转发，失败关闭）。
+func (r egressResolver) MCPAccess(ctx context.Context, caller egress.MCPCaller, server string) (egress.MCPFilter, error) {
 	g := r.s.mcpGate
-	if g == nil || server == "" {
-		return nil
+	if g == nil {
+		return egress.MCPFilter{}, errMCPGateMissing
 	}
-	denied, err := g.MCPDeniedTools(ctx, server)
-	if err != nil {
-		slog.Warn("orbs: 读取守门人的工具级覆盖失败，tools/list 不剔除", "server", server, "err", err)
-		return nil
+	if server == "" {
+		return egress.MCPFilter{}, errors.New("the MCP server of this route is not identified")
 	}
-	return denied
+	threadID := ""
+	if caller.Attributed {
+		threadID = caller.ThreadID
+	}
+	return g.MCPAccess(ctx, threadID, server)
 }
 
 // ErrMCPServerGone 表示重放时主人已删除或关掉了那个 MCP 服务器（或协调宿主不在）。

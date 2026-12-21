@@ -3,6 +3,7 @@ package agentcfg
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -311,4 +312,36 @@ func TestStripBotsOnlyMCP(t *testing.T) {
 
 	_, _, err = StripBotsOnlyMCP([]byte(`{"mcpServers": {"a": {"botsOnly": true},}}`))
 	require.Error(t, err)
+}
+
+// SetMCPBotsOnly 只改目标条目（其余字节原样），同名条目一起改；打开后 StripBotsOnlyMCP 剔除它，去掉后不再剔除。
+func TestSetMCPBotsOnly(t *testing.T) {
+	cases := []struct {
+		name, in string
+		on       bool
+		want     string
+	}{
+		{"插入标记", "{\n  \"mcpServers\": {\n    \"w\": {\"url\": \"https://w\"},\n    \"k\": {\"url\": \"https://k\"}\n  }\n}\n", true,
+			"{\n  \"mcpServers\": {\n    \"w\": {\"botsOnly\": true, \"url\": \"https://w\"},\n    \"k\": {\"url\": \"https://k\"}\n  }\n}\n"},
+		{"空条目", `{"mcpServers": {"w": {}}}`, true, `{"mcpServers": {"w": {"botsOnly": true}}}`},
+		{"false 改成 true", `{"mcpServers": {"w": {"url": "https://w", "botsOnly": false}}}`, true,
+			`{"mcpServers": {"w": {"url": "https://w", "botsOnly": true}}}`},
+		{"已标了不动", `{"mcpServers": {"w": {"botsOnly": "yes"}}}`, true, `{"mcpServers": {"w": {"botsOnly": "yes"}}}`},
+		{"去掉全部同名标记", `{"mcpServers": {"w": {"url": "https://a", "botsOnly": true}, "w": {"botsOnly": 1, "url": "https://b"}, "k": {"botsOnly": true}}}`, false,
+			`{"mcpServers": {"w": {"url": "https://a"}, "w": {"url": "https://b"}, "k": {"botsOnly": true}}}`},
+	}
+	for _, c := range cases {
+		out, err := SetMCPBotsOnly([]byte(c.in), "w", c.on)
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.want, string(out), c.name)
+		_, removed, err := StripBotsOnlyMCP(out)
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.on, slices.Contains(removed, "w"), c.name)
+	}
+	_, err := SetMCPBotsOnly([]byte(`{"mcpServers": {"k": {}}}`), "w", true)
+	assert.ErrorIs(t, err, ErrMCPServerNotFound)
+	_, err = SetMCPBotsOnly(nil, "w", true)
+	assert.ErrorIs(t, err, ErrMCPServerNotFound)
+	_, err = SetMCPBotsOnly([]byte(`{"mcpServers": {"w": "x"}}`), "w", true)
+	assert.Error(t, err, "条目不是对象")
 }

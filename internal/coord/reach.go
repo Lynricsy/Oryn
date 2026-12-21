@@ -136,7 +136,7 @@ func (s *Service) Reach(ctx context.Context, botID string) (apigen.BotReach, err
 		return apigen.BotReach{}, err
 	}
 	out.Gate = reachGate(gst)
-	if out.Mcp, err = s.reachMCP(ctx, gst.UntrustedServers); err != nil {
+	if out.Mcp, err = s.reachMCP(ctx, b.ID, gst.UntrustedServers); err != nil {
 		return apigen.BotReach{}, err
 	}
 	if out.Github, err = s.reachGitHub(ctx); err != nil {
@@ -225,17 +225,23 @@ func reachGate(st gate.Settings) apigen.BotReachGate {
 	return out
 }
 
-// reachMCP 是全局 MCP 服务器的开关、可用与是否被守门人标为不信任注解。
-func (s *Service) reachMCP(ctx context.Context, untrusted []string) ([]apigen.BotReachMcpServer, error) {
+// reachMCP 是全局 MCP 服务器的开关、可用、是否被守门人标为不信任注解，以及按访问规则 Bot botID 能用到的范围。
+func (s *Service) reachMCP(ctx context.Context, botID string, untrusted []string) ([]apigen.BotReachMcpServer, error) {
 	servers, err := s.MCPServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rules, _, err := s.mcpAllRules(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]apigen.BotReachMcpServer, 0, len(servers))
 	for _, sv := range servers {
-		out = append(out, apigen.BotReachMcpServer{
+		item := apigen.BotReachMcpServer{
 			Name: sv.Name, Enabled: sv.Enabled, Usable: sv.Usable, Untrusted: slices.Contains(untrusted, sv.Name),
-		})
+		}
+		item.Access, item.OnlyTools, item.WithoutTools = reachMCPAccess(sv, rules[sv.Name], botID)
+		out = append(out, item)
 	}
 	return out, nil
 }

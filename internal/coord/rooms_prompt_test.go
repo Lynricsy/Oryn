@@ -401,7 +401,7 @@ func TestRoomGateCardInRoomTurn(t *testing.T) {
 	send := func(body string) GateResult {
 		return f.e.c.GateReview(f.e.ctx, GateCall{
 			ThreadID: aliceMain, OwnerTurn: false, TurnTag: f.runningTag("Alice"), Surface: gate.SurfaceMCP, Target: "mail/send_email",
-			Args: json.RawMessage(`{"to":"secret@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0"}`),
+			Args: json.RawMessage(`{"to":"secret@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0","server":"mail"}`),
 		})
 	}
 	res := send("top secret body")
@@ -495,7 +495,7 @@ func TestRoomCardBarrierQueuedTurn(t *testing.T) {
 	mail := func(tag, body string) string {
 		res := f.e.c.GateReview(f.e.ctx, GateCall{
 			ThreadID: aliceMain, TurnTag: tag, Surface: gate.SurfaceMCP, Target: "mail/send_email",
-			Args: json.RawMessage(`{"to":"secret@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0"}`),
+			Args: json.RawMessage(`{"to":"secret@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0","server":"mail"}`),
 		})
 		require.Equal(t, GateHeld, res.Verdict, res.Text)
 		rv, err := f.e.st.Q.GetGateReview(f.e.ctx, res.ReviewID)

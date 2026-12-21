@@ -2520,10 +2520,29 @@ func (s *Service) ReconnectMCP(users map[string][]string) {
 	if len(users) == 0 {
 		return
 	}
+	s.reconnectMCP(func(t *thread) []string { return users[t.orbID] })
+}
+
+// ReconnectAssistantMCP 让协调宿主 orbID 上 agent 正在运行的助手对话（kind = assistant，含各 Bot 的主线）重连服务器
+// names：按 Bot 的 MCP 访问规则变更后刷新它们的工具清单。Space 协调者没有 MCP，不发。同样不唤醒、失败只记日志。
+func (s *Service) ReconnectAssistantMCP(orbID string, names []string) {
+	if orbID == "" || len(names) == 0 {
+		return
+	}
+	s.reconnectMCP(func(t *thread) []string {
+		if t.orbID != orbID || t.kind != KindAssistant {
+			return nil
+		}
+		return names
+	})
+}
+
+// reconnectMCP 对 pick 给出非空服务器名的已加载线程逐个发 mcp_action reconnect（pick 在 t.mu 下调用）。
+func (s *Service) reconnectMCP(pick func(t *thread) []string) {
 	for _, t := range s.loadedThreads() {
 		t.mu.Lock()
-		names, ok := users[t.orbID]
-		live := ok && t.agentReady() && s.orbState(t.orbID) == orbStateReady
+		names := pick(t)
+		live := len(names) > 0 && t.agentReady() && s.orbState(t.orbID) == orbStateReady
 		t.mu.Unlock()
 		if !live {
 			continue

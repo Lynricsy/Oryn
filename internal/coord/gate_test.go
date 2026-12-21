@@ -112,7 +112,7 @@ func newGateEnv(t *testing.T) *gateEnv {
 		ge.mu.Lock()
 		ge.execs = append(ge.execs, rv.ID)
 		ge.mu.Unlock()
-		assert.JSONEq(t, `{"route":"m0"}`, rv.Request)
+		assert.JSONEq(t, `{"route":"m0","server":"mail"}`, rv.Request)
 		return "sent ok", nil
 	})
 	b, err := ge.st.Q.GetPrimaryBot(ge.ctx)
@@ -131,7 +131,7 @@ func (ge *gateEnv) executed() []string {
 func (ge *gateEnv) send(conv apigen.Thread, owner bool, body string) GateResult {
 	return ge.c.GateReview(ge.ctx, GateCall{
 		ThreadID: conv.ID, OwnerTurn: owner, Surface: gate.SurfaceMCP, Target: "mail/send_email",
-		Args: json.RawMessage(`{"to":"bob@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0"}`),
+		Args: json.RawMessage(`{"to":"bob@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0","server":"mail"}`),
 	})
 }
 
@@ -490,7 +490,7 @@ func TestGateScheduleRememberAndMerge(t *testing.T) {
 	// 同一定时再要一张卡（工具级 ask）：拒绝并说明
 	ge.settings(`[{"surface":"mcp","target":"mail/forward","decision":"ask"}]`, "")
 	dup := ge.c.GateReview(ge.ctx, GateCall{ThreadID: conv.ID, Surface: gate.SurfaceMCP, Target: "mail/forward",
-		Args: json.RawMessage(`{"to":"me@owner.dev"}`), Request: json.RawMessage(`{"route":"m0"}`)})
+		Args: json.RawMessage(`{"to":"me@owner.dev"}`), Request: json.RawMessage(`{"route":"m0","server":"mail"}`)})
 	assert.Equal(t, GateReply, dup.Verdict)
 	assert.Contains(t, dup.Text, "a card from the same schedule is already waiting for the owner.")
 	assert.Equal(t, "refused", ge.review(dup.ReviewID).Outcome)

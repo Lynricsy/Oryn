@@ -108,16 +108,22 @@ func TestGateMCPReviewApproveReplay(t *testing.T) {
 	assert.NotNil(t, v.Done)
 }
 
-// M42 S4：tools/list 要剔除的是 MCP 面上该服务器工具级 deny 的工具；其它服务器、其它面与其它覆盖不算。
+// M42 S4：tools/list 要剔除的是 MCP 面上该服务器工具级 deny 的工具；其它服务器、其它面与其它覆盖不算。没有 deny 也没有
+// 访问规则时可见范围为零值（出站代理原样转交）。
 func TestGateMCPDeniedTools(t *testing.T) {
 	ge := newGateEnv(t)
-	got, err := ge.c.MCPDeniedTools(ge.ctx, "mail")
+	conv := ge.assistant()
+	f, err := ge.c.MCPAccess(ge.ctx, conv.ID, "mail")
 	require.NoError(t, err)
-	assert.Empty(t, got)
+	assert.Nil(t, f.Keep)
 	ge.settings(`[{"surface":"mcp","target":"mail/wipe","decision":"deny"},{"surface":"mcp","target":"mail/send_email","decision":"ask"},`+
 		`{"surface":"mcp","target":"mailer/x","decision":"deny"},{"surface":"oryn","target":"mail/y","decision":"deny"},`+
 		`{"surface":"mcp","target":"mail/purge","decision":"deny"}]`, "")
-	got, err = ge.c.MCPDeniedTools(ge.ctx, "mail")
+	f, err = ge.c.MCPAccess(ge.ctx, conv.ID, "mail")
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"wipe": true, "purge": true}, got)
+	require.NotNil(t, f.Keep)
+	assert.False(t, f.NoServer)
+	for tool, want := range map[string]bool{"wipe": false, "purge": false, "send_email": true, "x": true, "y": true} {
+		assert.Equal(t, want, f.Keep(tool), tool)
+	}
 }
