@@ -58,7 +58,7 @@ export function ImageAnnotator({
 	origin: AnnotateOrigin;
 	onCancel: () => void;
 	/**
-	 * 完成：扁平化后的 PNG 副本。返回一段原因表示副本没被采用（如超出附件上限）：对话框不关，保留编辑并提示原图未替换。
+	 * 完成：扁平化后的 PNG 副本。返回拒绝原因时对话框不关，保留编辑供重试。
 	 */
 	onDone: (file: File) => string | undefined;
 }): ReactNode {
@@ -70,7 +70,7 @@ export function ImageAnnotator({
 	const [draft, setDraft] = useState<AnnotateOp | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<unknown>(null);
-	/** 上一次「完成」没被采用的原因（原图仍在草稿里）；编辑保留，改小后可再试 */
+	/** 上一次「完成」没被采用的原因；编辑保留，改小后可再试 */
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const dragFrom = useRef<Point | null>(null);
@@ -205,6 +205,15 @@ export function ImageAnnotator({
 			onClose={saving ? undefined : onCancel}
 			footer={
 				<div className="flex flex-wrap items-center justify-end gap-2">
+					{refusal !== null && (
+						<p
+							role="alert"
+							data-testid="annotator-refusal"
+							className="min-w-0 flex-auto rounded-lg bg-err/8 px-3 py-2 text-err text-xs"
+						>
+							{t("imageAnnotator.notReplaced", { reason: refusal })}
+						</p>
+					)}
 					<Button onClick={onCancel} disabled={saving}>
 						{t("common.cancel")}
 					</Button>
@@ -296,15 +305,6 @@ export function ImageAnnotator({
 				{saveError !== null && (
 					<p role="alert" className="text-err text-xs">
 						{describeError(saveError, t)}
-					</p>
-				)}
-				{refusal !== null && (
-					<p
-						role="alert"
-						data-testid="annotator-refusal"
-						className="rounded-lg bg-err/8 px-3 py-2 text-err text-xs"
-					>
-						{t("imageAnnotator.notReplaced", { reason: refusal })}
 					</p>
 				)}
 			</div>
