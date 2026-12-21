@@ -28,6 +28,18 @@ func (s *Server) shareSvc(w http.ResponseWriter) (*share.Service, bool) {
 
 // writeThreadShareErr 写出分享服务的错误：*share.Error 按其状态码，附件服务的错误按附件领域的映射。
 func writeThreadShareErr(w http.ResponseWriter, err error) {
+	var conflict *share.ExportConflict
+	if errors.As(err, &conflict) {
+		WriteJSON(w, http.StatusConflict, conflict)
+		return
+	}
+	var scanErr *share.ScanError
+	if errors.As(err, &scanErr) {
+		WriteJSON(w, http.StatusConflict, apigen.ShareScanConflict{
+			Code: apigen.ShareScanConflictCodeSecretsFound, Message: "transcript contains secret-like strings", Scan: scanErr.Scan,
+		})
+		return
+	}
 	var se *share.Error
 	if errors.As(err, &se) {
 		if se.Status == http.StatusServiceUnavailable {
@@ -76,13 +88,6 @@ func (s *Server) CreateThreadShare(w http.ResponseWriter, r *http.Request, id ap
 	}
 	ack := req.AcknowledgeFindings != nil && *req.AcknowledgeFindings
 	sh, err := svc.Create(r.Context(), id, req.Mode, ack)
-	var scanErr *share.ScanError
-	if errors.As(err, &scanErr) {
-		WriteJSON(w, http.StatusConflict, apigen.ShareScanConflict{
-			Code: apigen.ShareScanConflictCodeSecretsFound, Message: "transcript contains secret-like strings", Scan: scanErr.Scan,
-		})
-		return
-	}
 	if err != nil {
 		writeThreadShareErr(w, err)
 		return

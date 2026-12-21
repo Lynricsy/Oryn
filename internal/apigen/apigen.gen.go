@@ -7937,6 +7937,27 @@ func (e GetThreadSpotlightParamsVariant) Valid() bool {
 	}
 }
 
+// Defines values for ExportThreadParamsFormat.
+const (
+	ThreadExportHTML     ExportThreadParamsFormat = "html"
+	ThreadExportJSON     ExportThreadParamsFormat = "json"
+	ThreadExportMarkdown ExportThreadParamsFormat = "md"
+)
+
+// Valid indicates whether the value is a known member of the ExportThreadParamsFormat enum.
+func (e ExportThreadParamsFormat) Valid() bool {
+	switch e {
+	case ThreadExportHTML:
+		return true
+	case ThreadExportJSON:
+		return true
+	case ThreadExportMarkdown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListWorkItemsParamsStatus.
 const (
 	WorkItemStatusClassAll    ListWorkItemsParamsStatus = "all"
@@ -20452,14 +20473,14 @@ type ShareScan struct {
 	Truncated bool `json:"truncated"`
 }
 
-// ShareScanConflict `createThreadShare` 的 409 体：扫描有命中且未确认
+// ShareScanConflict 分享、导出或发布时的 409 体：扫描有命中且未确认
 type ShareScanConflict struct {
 	Code    ShareScanConflictCode `json:"code"`
 	Message string                `json:"message"`
 	Scan    ShareScan             `json:"scan"`
 }
 
-// ShareScanConflictCode defines model for ShareScanConflict.Code.
+// ShareScanConflictCode defines model for ShareScanConflictCode.
 type ShareScanConflictCode string
 
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
@@ -21242,6 +21263,19 @@ type ThreadExecutorRunnerKind string
 type ThreadExecutorRunnerWorktree struct {
 	// Name worktree 与分支的名字（目录 `<repo 的父目录>/<repo 名>-<name>`，重名依次加 `-2`、`-3`…）
 	Name string `json:"name"`
+}
+
+// ThreadExportConflict defines model for ThreadExportConflict.
+type ThreadExportConflict struct {
+	Code    ShareScanConflictCode `json:"code"`
+	Message string                `json:"message"`
+	Scan    ShareScan             `json:"scan"`
+
+	// ScanToken 本次导出的不透明确认指纹，重试时原样传给 ackToken
+	ScanToken string `json:"scanToken"`
+
+	// UntilSeq 本次实际使用的序号上界（含）
+	UntilSeq int64 `json:"untilSeq"`
 }
 
 // ThreadID `T-<uuidv7>`
@@ -24467,6 +24501,29 @@ type GetThreadSpotlightParams struct {
 
 // GetThreadSpotlightParamsVariant defines parameters for GetThreadSpotlight.
 type GetThreadSpotlightParamsVariant string
+
+// ExportThreadParams defines parameters for ExportThread.
+type ExportThreadParams struct {
+	Format ExportThreadParamsFormat `form:"format" json:"format"`
+
+	// Mode 沿用分享的范围模式。单次下载两种模式都截至请求时的活动叶子，默认 snapshot。
+	Mode *ShareMode `form:"mode,omitempty" json:"mode,omitempty"`
+
+	// After 不含此序号
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+
+	// UntilSeq 包含此序号，默认线程当前 last_seq
+	UntilSeq *int64 `form:"untilSeq,omitempty" json:"untilSeq,omitempty"`
+
+	// AcknowledgeFindings 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。
+	AcknowledgeFindings *bool `form:"acknowledgeFindings,omitempty" json:"acknowledgeFindings,omitempty"`
+
+	// AckToken 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。
+	AckToken *string `form:"ackToken,omitempty" json:"ackToken,omitempty"`
+}
+
+// ExportThreadParamsFormat defines parameters for ExportThread.
+type ExportThreadParamsFormat string
 
 // DeleteThreadPullParams defines parameters for DeleteThreadPull.
 type DeleteThreadPullParams struct {
@@ -30005,6 +30062,9 @@ type ServerInterface interface {
 	// GetThreadSpotlight 读取工具结果的 Spotlight 原文或对照组裁剪稿
 	// (GET /api/v1/threads/{id}/entries/{seq}/spotlight)
 	GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id ThreadIDPath, seq int64, params GetThreadSpotlightParams)
+	// ExportThread 下载工作线程当前活动分支的对话
+	// (GET /api/v1/threads/{id}/export)
+	ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams)
 	// ForkThread fork 线程（共用 orb 或连环境分叉）
 	// (POST /api/v1/threads/{id}/fork)
 	ForkThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -33533,6 +33593,12 @@ func (_ Unimplemented) ListThreadEntries(w http.ResponseWriter, r *http.Request,
 // GetThreadSpotlight 读取工具结果的 Spotlight 原文或对照组裁剪稿
 // (GET /api/v1/threads/{id}/entries/{seq}/spotlight)
 func (_ Unimplemented) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id ThreadIDPath, seq int64, params GetThreadSpotlightParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExportThread 下载工作线程当前活动分支的对话
+// (GET /api/v1/threads/{id}/export)
+func (_ Unimplemented) ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -50349,6 +50415,113 @@ func (siw *ServerInterfaceWrapper) GetThreadSpotlight(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ExportThread operation middleware
+func (siw *ServerInterfaceWrapper) ExportThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportThreadParams
+
+	// ------------- Required query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mode", r.URL.Query(), &params.Mode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mode", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "untilSeq" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "untilSeq", r.URL.Query(), &params.UntilSeq, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "untilSeq"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "untilSeq", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "acknowledgeFindings" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "acknowledgeFindings", r.URL.Query(), &params.AcknowledgeFindings, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "acknowledgeFindings"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "acknowledgeFindings", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ackToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ackToken", r.URL.Query(), &params.AckToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ackToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ackToken", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ForkThread operation middleware
 func (siw *ServerInterfaceWrapper) ForkThread(w http.ResponseWriter, r *http.Request) {
 
@@ -51823,6 +51996,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)
