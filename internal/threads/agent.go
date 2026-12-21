@@ -2040,7 +2040,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 
 // ---- 消息附件（M3 计划 5.3）----
 
-// orynAttachmentsKey 是客户端在 prompt / steer / follow_up / abort_and_prompt 帧上携带附件 id 的 Oryn 扩展字段；
+// orynAttachmentsKey 是客户端在 prompt / steer / follow_up / abort_and_prompt / steer_subagent 帧上携带附件 id 的 Oryn 扩展字段；
 // 控制面在下发前删除它（omp 永远看不到），投递完成后把附件块追加到 message 末尾。
 const orynAttachmentsKey = "orynAttachments"
 
@@ -2050,13 +2050,17 @@ const maxAttachmentsPerMessage = 20
 // messageCommands 是消息命令（都有 message 字段）：可以带附件，且按受理顺序下发（见 thread.msgOrder）。
 var messageCommands = map[string]bool{"prompt": true, "steer": true, "follow_up": true, "abort_and_prompt": true}
 
+// attachmentCommands 是可以带附件的命令：消息命令，加上引导子 agent（`steer_subagent` 同样有 message 字段，
+// 附件块追加在它末尾；它不是主会话的用户输入，不进消息命令的草稿、回合与崩溃续跑逻辑）。
+var attachmentCommands = map[string]bool{"prompt": true, "steer": true, "follow_up": true, "abort_and_prompt": true, "steer_subagent": true}
+
 // takeAttachments 取出并删除帧上的 orynAttachments，返回附件 id 与去掉该字段后的帧；没有该字段时原样返回。
 func takeAttachments(cmdType string, frame json.RawMessage) ([]string, json.RawMessage, error) {
 	return takeIDList(cmdType, frame, orynAttachmentsKey)
 }
 
 // takeIDList 取出并删除帧上的 id 列表扩展字段 key（orynAttachments / orynFiles），返回 id 与去掉该字段后的帧；
-// 没有该字段时原样返回。只有消息命令可以带非空列表，列表须满足 checkIDList。
+// 没有该字段时原样返回。只有 attachmentCommands 可以带非空列表，列表须满足 checkIDList。
 func takeIDList(cmdType string, frame json.RawMessage, key string) ([]string, json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(frame, &m) != nil {
@@ -2073,7 +2077,7 @@ func takeIDList(cmdType string, frame json.RawMessage, key string) ([]string, js
 			return nil, nil, errf(RouteInvalidFrame, key+" must be an array of ids")
 		}
 	}
-	if len(ids) > 0 && !messageCommands[cmdType] {
+	if len(ids) > 0 && !attachmentCommands[cmdType] {
 		return nil, nil, errf(RouteInvalidFrame, cmdType+" does not accept "+key)
 	}
 	if err := checkIDList(key, ids); err != nil {
