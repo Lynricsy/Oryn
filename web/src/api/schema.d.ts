@@ -18951,7 +18951,7 @@ export interface components {
             expiresIn: number;
         };
         /** @description 客户端 → 服务端 WS 消息 */
-        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
+        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
         /** @description 当前正在看的线程（用于未读、通知抑制、唤醒）；记为一次用户交互 */
         WsClientFocus: {
             /**
@@ -18961,6 +18961,17 @@ export interface components {
             type: "focus";
             /** @description 线程 id；null 表示不看任何线程 */
             threadId: string | null;
+        };
+        /** @description 本连接的短时在场信号，与 focus 合用；不携带输入内容，不改变未读或唤醒状态。 */
+        WsClientPresence: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "presence";
+            active: boolean;
+            /** @enum {string} */
+            surface: "web" | "desktop" | "mobile";
         };
         WsClientSub: {
             /**

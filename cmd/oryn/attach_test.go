@@ -106,13 +106,11 @@ func (c *fakeConn) close() {
 	})
 }
 
-// expectSub 读掉连接开头的 focus 与 sub，返回 sub。
+// expectSub 断言连接的第一条消息就是订阅。
 func (c *fakeConn) expectSub() map[string]any {
 	c.t.Helper()
-	focus := c.next()
-	assert.Equal(c.t, map[string]any{"type": "focus", "threadId": attachThread}, focus)
 	sub := c.next()
-	assert.Equal(c.t, "sub", sub["type"])
+	require.Equal(c.t, "sub", sub["type"])
 	assert.Equal(c.t, attachThread, sub["threadId"])
 	return sub
 }
@@ -410,6 +408,35 @@ func TestAttachExitCodes(t *testing.T) {
 			assert.Equal(t, want, code)
 		})
 	}
+}
+
+func TestAttachPendingApprovalOnlySubscribesOnConnectAndReconnect(t *testing.T) {
+	ws := newFakeWS(t)
+	pending := snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{
+		"status": "ready", "subagents": []any{}, "live": []any{}, "pendingUi": []any{},
+		"planProposal": planFrame("Pending plan", "execute", "refine"),
+	}})
+	r := startAttach(t, ws, attachOpts{}, true)
+	c := ws.accept()
+	c.expectSub()
+	c.send(pending)
+	r.out.waitFor(t, "[plan] Pending plan")
+
+	// 等同一条连接上的 pong，确保订阅后若还有消息，服务端已读到，再断开。
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, c.c.Ping(ctx))
+	c.close()
+	assert.Nil(t, c.next(), "首连订阅后不应发送 focus 或 presence")
+
+	c2 := ws.accept()
+	c2.expectSub()
+	c2.send(pending)
+	r.line(t, "/quit")
+	code, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
+	assert.Nil(t, c2.next(), "重连订阅后不应发送 focus 或 presence")
 }
 
 func TestAttachReconnectResumes(t *testing.T) {

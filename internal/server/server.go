@@ -581,7 +581,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Artifacts.RegisterOrbMethod(s.Orbs, s.LibrarySync)
 	s.Notify, err = notify.New(notify.Config{
 		PublicURL: cfg.PublicURL, DataDir: cfg.DataDir, Box: box, DoneDelay: notifyDoneDelay, InputDelay: notifyInputDelay,
-		Gateway: notify.GatewayConfig{Origin: cfg.Push.Gateway.URL},
+		Gateway:  notify.GatewayConfig{Origin: cfg.Push.Gateway.URL},
+		Presence: &s.Threads.Presence,
 		// M46：主人正打开着的房间不发通知
 		RoomWatched: s.Hub.RoomWatched,
 	}, s.Store, s.Threads, s.Hub)

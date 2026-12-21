@@ -105,7 +105,8 @@ func TestObserverStateChanged(t *testing.T) {
 	f.frame(th, `{"type":"agent_end","isTerminal":true}`)
 	got = o.snapshot().states
 	require.Len(t, got, 4)
-	assert.True(t, got[3].Focused)
+	assert.True(t, f.s.Focused(th.id))
+	assert.False(t, th.unread)
 	f.s.Focus(f.ctx, "c1", "")
 	assert.False(t, f.s.Focused(th.id))
 

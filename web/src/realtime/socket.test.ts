@@ -1106,6 +1106,7 @@ describe("RealtimeClient", () => {
 		let visibility: DocumentVisibilityState;
 		beforeEach(() => {
 			visibility = "visible";
+			vi.spyOn(document, "hasFocus").mockReturnValue(true);
 			vi.spyOn(document, "visibilityState", "get").mockImplementation(
 				() => visibility,
 			);
@@ -1116,6 +1117,69 @@ describe("RealtimeClient", () => {
 		};
 		const focuses = (ws: FakeWS) =>
 			ws.sent.filter((m) => m.type === "focus").map((m) => m.threadId);
+		const presences = (ws: FakeWS) =>
+			ws.sent.filter((m) => m.type === "presence");
+		const active = { type: "presence", active: true, surface: "web" };
+		const away = { ...active, active: false };
+
+		it("presence：输入共享 15 秒节流，空闲从最后一次输入起算 60 秒，恢复不传按键", async () => {
+			// 同步推进 Date.now 与定时器；心跳照常收到回应，不靠重连触发上报。
+			vi.useRealTimers();
+			vi.useFakeTimers();
+			const ws = await connected(client);
+			vi.advanceTimersByTime(15_000);
+			document.body.dispatchEvent(new Event("pointerdown"));
+			document.dispatchEvent(new Event("touchstart"));
+			vi.advanceTimersByTime(14_999);
+			ws.recv({ type: "pong" });
+			document.dispatchEvent(new Event("wheel"));
+			expect(presences(ws)).toEqual([active, active]);
+			vi.advanceTimersByTime(1);
+			expect(presences(ws)).toEqual([active, active, active]);
+
+			vi.advanceTimersByTime(25_000);
+			ws.recv({ type: "pong" });
+			vi.advanceTimersByTime(34_998);
+			expect(presences(ws)).toEqual([active, active, active]);
+			vi.advanceTimersByTime(1);
+			expect(presences(ws).at(-1)).toEqual(away);
+			document.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+			expect(presences(ws)).toEqual([active, active, active, away, active]);
+		});
+
+		it("presence：失焦立即离开，聚焦或回前台恢复，后台输入不能续期", async () => {
+			const ws = await connected(client);
+			document.dispatchEvent(new Event("wheel"));
+			window.dispatchEvent(new Event("blur"));
+			document.dispatchEvent(new Event("keydown"));
+			vi.advanceTimersByTime(15_000);
+			expect(presences(ws)).toEqual([active, away]);
+			window.dispatchEvent(new Event("focus"));
+			client.focus(TID);
+			setVisibility("hidden");
+			document.dispatchEvent(new Event("pointerdown"));
+			setVisibility("visible");
+			expect(presences(ws)).toEqual([active, away, active, away, active]);
+			expect(focuses(ws)).toEqual([null, TID, null, TID]);
+		});
+
+		it("presence：首连和重连都先于 focus，休眠跨过空闲期后重连不会续期", async () => {
+			const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			client.focus(TID);
+			const ws = await connected(client);
+			const focus = { type: "focus", threadId: TID };
+			expect(ws.sent.slice(0, 2)).toEqual([active, focus]);
+			ws.drop();
+			// 休眠期间空闲定时器没有机会执行。
+			now.mockReturnValue(1_060_000);
+			await vi.advanceTimersByTimeAsync(500);
+			await vi.waitFor(() => expect(FakeWS.instances).toHaveLength(2));
+			const next = FakeWS.instances[1] as FakeWS;
+			next.accept();
+			expect(next.sent.slice(0, 2)).toEqual([away, focus]);
+			document.dispatchEvent(new Event("touchstart"));
+			expect(presences(next)).toEqual([away, active]);
+		});
 
 		it("隐藏时发 focus null，恢复可见时重发想看的线程；连接建立时按可见性发", async () => {
 			const ws = await connected(client);
@@ -1133,7 +1197,10 @@ describe("RealtimeClient", () => {
 			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
 			const ws2 = FakeWS.instances[1] as FakeWS;
 			ws2.accept();
-			expect(focuses(ws2)).toEqual([null]);
+			expect(ws2.sent.slice(0, 2)).toEqual([
+				away,
+				{ type: "focus", threadId: null },
+			]);
 			setVisibility("visible");
 			expect(focuses(ws2)).toEqual([null, TID]);
 		});
@@ -1147,7 +1214,21 @@ describe("RealtimeClient", () => {
 			expect(focuses(ws)).toEqual([null, TID, null]);
 		});
 
-		it("桌面壳报告窗口不可见（标签页仍可见）→ 发 focus null，恢复后重发（M6）", async () => {
+		it("桌面壳隐藏窗口时离开并发 focus null，恢复时先报在场再重发 focus", async ({
+			onTestFinished,
+		}) => {
+			const desktop = host.desktop;
+			onTestFinished(() => {
+				host.desktop = desktop;
+			});
+			host.desktop = {
+				info: vi.fn(),
+				setSettings: vi.fn(),
+				checkUpdate: vi.fn(),
+				installUpdate: vi.fn(),
+				changeServer: vi.fn(),
+				localAgent: null,
+			};
 			let windowVisible = true;
 			let notify: (() => void) | undefined;
 			vi.spyOn(host, "isForeground").mockImplementation(
@@ -1165,6 +1246,16 @@ describe("RealtimeClient", () => {
 			notify?.();
 			windowVisible = true;
 			notify?.();
+			const desktopActive = { ...active, surface: "desktop" };
+			expect(presences(ws)).toEqual([
+				desktopActive,
+				{ ...away, surface: "desktop" },
+				desktopActive,
+			]);
+			expect(ws.sent.slice(-2)).toEqual([
+				desktopActive,
+				{ type: "focus", threadId: TID },
+			]);
 			expect(focuses(ws)).toEqual([null, TID, null, TID]);
 			client.close();
 			expect(notify).toBeUndefined();
@@ -1210,6 +1301,7 @@ describe("RealtimeClient", () => {
 				const ws2 = FakeWS.instances[1] as FakeWS;
 				ws2.accept();
 				expect(connectionStore.getState().status).toBe("open");
+				expect(presences(ws2)).toEqual([{ ...active, surface: "mobile" }]);
 				expect(ws2.subs().map((m) => m.threadId)).toEqual([TID]);
 			});
 

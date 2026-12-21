@@ -392,6 +392,37 @@ func TestThreadEndToEnd(t *testing.T) {
 	}
 }
 
+func TestPresenceFrames(t *testing.T) {
+	e := newEnv(t)
+	a := e.dial("dev_a")
+	th, err := e.svc.Create(t.Context(), threads.CreateParams{Prompt: "focus"})
+	require.NoError(t, err)
+	syncFrames := func() threads.Watch {
+		a.send(map[string]any{"type": "ping"})
+		m := a.next(func(m msg) bool { return m.Type == "pong" || m.Type == "error" })
+		require.Equal(t, "pong", m.Type)
+		return e.svc.Presence.Watch(th.ID, time.Now(), time.Minute)
+	}
+	for _, invalid := range []map[string]any{
+		{"type": "presence", "surface": "web"},
+		{"type": "presence", "active": true, "surface": "cli"},
+	} {
+		a.send(invalid)
+		require.Equal(t, "bad_message", a.next(func(m msg) bool { return m.Type == "error" }).Code)
+	}
+	a.send(map[string]any{"type": "presence", "active": false, "surface": "web"})
+	a.send(map[string]any{"type": "focus", "threadId": th.ID})
+	assert.False(t, syncFrames().Active)
+	assert.True(t, e.svc.Focused(th.ID))
+	a.send(map[string]any{"type": "focus", "threadId": nil})
+	a.send(map[string]any{"type": "focus", "threadId": th.ID})
+	assert.False(t, syncFrames().Active, "取消焦点不丢失活跃状态")
+	a.send(map[string]any{"type": "presence", "active": true, "surface": "mobile"})
+	assert.True(t, syncFrames().MobileOnly)
+	require.NoError(t, a.ws.CloseNow())
+	require.Eventually(t, func() bool { return !e.svc.Focused(th.ID) }, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestBadTicket(t *testing.T) {
 	e := newEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
