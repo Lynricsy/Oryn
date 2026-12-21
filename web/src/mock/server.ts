@@ -1969,7 +1969,12 @@ export class MockServer {
 			);
 		const notifyRes = await handleNotifyFetch(req, {
 			// 通知按钮作答 = 线程收到回复：等你处理 → 工作中
-			answered: (id) => {
+			answered: (id, notificationId, at) => {
+				this.broadcast({
+					type: "notifications.resolved",
+					ids: [notificationId],
+					at,
+				});
 				const t = this.threads.get(id);
 				if (t?.state === "awaiting_input")
 					this.upsertThread({
