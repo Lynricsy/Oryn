@@ -72,13 +72,16 @@ func (s *gitBlobScan) version(ctx context.Context, path string, before os.FileIn
 	if !before.Mode().IsRegular() || before.Size() > maxGitBlobBytes {
 		return nil
 	}
-	key := filepath.Join(s.root.Name(), path)
+	var key string
 	c := s.cache
-	c.mu.Lock()
-	entry, ok := c.entries[key]
-	c.mu.Unlock()
-	if ok && (len(entry.oid) == 64) == s.sha256 && sameGitBlob(before, entry.info) {
-		return &entry.oid
+	if gitBlobCacheEnabled {
+		key = filepath.Join(s.root.Name(), path)
+		c.mu.Lock()
+		entry, ok := c.entries[key]
+		c.mu.Unlock()
+		if ok && (len(entry.oid) == 64) == s.sha256 && sameGitBlob(before, entry.info) {
+			return &entry.oid
+		}
 	}
 	if before.Size() > s.remaining {
 		return nil
@@ -118,6 +121,9 @@ func (s *gitBlobScan) version(ctx context.Context, path string, before os.FileIn
 		return nil
 	}
 	oid := hex.EncodeToString(h.Sum(nil))
+	if !gitBlobCacheEnabled {
+		return &oid
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {

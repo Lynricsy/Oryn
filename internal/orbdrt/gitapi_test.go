@@ -291,6 +291,35 @@ func TestGitContentVersion(t *testing.T) {
 	}
 }
 
+func TestGitContentVersionRestoredMtime(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a")
+	writeFile(t, path, "one")
+	stamp := time.Unix(1700000000, 0)
+	require.NoError(t, os.Chtimes(path, stamp, stamp))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+	scan := gitBlobScan{root: root, cache: &gitBlobCache{}, remaining: 6}
+	before, err := root.Lstat("a")
+	require.NoError(t, err)
+	first := scan.version(t.Context(), "a", before)
+	require.NotNil(t, first)
+
+	// 等文件系统时钟跨过一个刻度，再原地改写等长内容并恢复 mtime。
+	time.Sleep(20 * time.Millisecond)
+	require.NoError(t, os.WriteFile(path, []byte("two"), 0600))
+	require.NoError(t, os.Chtimes(path, stamp, stamp))
+	after, err := root.Lstat("a")
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after))
+	require.Equal(t, before.Size(), after.Size())
+	require.True(t, before.ModTime().Equal(after.ModTime()))
+	next := scan.version(t.Context(), "a", after)
+	require.NotNil(t, next)
+	require.NotEqual(t, *first, *next)
+}
+
 func TestGitContentVersionCache(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a")
@@ -306,7 +335,9 @@ func TestGitContentVersionCache(t *testing.T) {
 	require.NotNil(t, first)
 	require.Zero(t, scan.remaining)
 	// 读取预算耗尽后，只有缓存命中才能拿到版本；同大小同时间换 inode 必须失效。
-	assert.Equal(t, first, scan.version(t.Context(), "a", fi))
+	if gitBlobCacheEnabled {
+		assert.Equal(t, first, scan.version(t.Context(), "a", fi))
+	}
 	writeFile(t, path+".new", "two")
 	require.NoError(t, os.Chtimes(path+".new", fi.ModTime(), fi.ModTime()))
 	require.NoError(t, os.Rename(path+".new", path))
