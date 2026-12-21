@@ -443,6 +443,7 @@ describe("service worker：通知上的作答按钮", () => {
 	it.each([
 		[200, "Answered", false],
 		[409, "Already answered elsewhere", false],
+		[422, "Tap to open the thread and respond there.", false],
 		[500, "Allow tool: bash\nCouldn't answer. Tap to open Oryn.", true],
 		[
 			new TypeError("offline"),

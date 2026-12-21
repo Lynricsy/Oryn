@@ -47,6 +47,7 @@ import {
 } from "../components/ui/primitives";
 import { botCards } from "../lib/attention";
 import { useContextTarget } from "../lib/context-menu/registry";
+import { isDesktopAsk } from "../lib/desktop-ask";
 import { formatRelative } from "../lib/format";
 import {
 	activityOf,
@@ -464,7 +465,8 @@ function previewOf(
 		case "you":
 			return {
 				text: n?.input?.body || undefined,
-				ask: n?.input?.quickAnswer ? n.input : undefined,
+				ask:
+					n?.input?.quickAnswer && !isDesktopAsk(n.input) ? n.input : undefined,
 			};
 		case "ready":
 			return { text: n?.done };

@@ -246,6 +246,7 @@
 		"markAllRead": "Mark all as read",
 		"answer": "Answer",
 		"answeredElsewhere": "Already answered elsewhere",
+		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
 		"exitCode": "exit code {{code}}",
 		"cause": {
 			"image_pull_denied": "Pulling the environment image was denied: it doesn't exist or access is missing",
