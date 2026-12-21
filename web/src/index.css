@@ -220,7 +220,7 @@ body {
 .quick-chat,
 .quick-chat :has(> .morph-late),
 .quick-chat .morph-late,
-.quick-header .veil > i:first-child,
+.quick-header .veil > i,
 .quick-header .veil::after,
 .quick-header .veil-host {
 	--sq-s: 1;
@@ -230,10 +230,36 @@ body {
 .quick-chat .morph-late {
 	border-radius: var(--quick-inner);
 }
-.quick-header .veil > i:first-child,
+.quick-header .veil > i,
 .quick-header .veil::after,
 .quick-header .veil-host {
 	border-radius: var(--quick-inner) var(--quick-inner) 0 0;
+}
+/*
+ * 页头收起时纱只有 32px 高，第 2、3 层原本从 40%、66%（约 13px、21px）处起、不带圆角，正落在 34px 顶角圆弧里；
+ * 面板又不裁剪（overflow: visible），方角就伸出圆弧外。macOS WKWebView 的 backdrop-filter 会把窗口背后的画面
+ * 糊进这块方角，顶角成了一圈毛边（Chromium 取不到桌面，看不出来）。
+ * 三层都从顶边起、与面板同一个顶角，各自的色带改由遮罩留出，位置与原来一致。
+ */
+.quick-header .veil > i {
+	top: 0;
+}
+.quick-header .veil > i:nth-child(2) {
+	--m: linear-gradient(
+		to bottom,
+		transparent 46.5%,
+		#000 66.8%,
+		#000 76.5%,
+		transparent 100%
+	);
+}
+.quick-header .veil > i:nth-child(3) {
+	--m: linear-gradient(
+		to bottom,
+		transparent 66%,
+		#000 81.3%,
+		transparent 100%
+	);
 }
 .quick-header .veil {
 	max-height: 64px;
