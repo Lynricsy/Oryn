@@ -245,13 +245,13 @@ export function formatPatchQuote({
 
 /**
  * 已拉到的 diff 的内容标识（「已看」比较用）：服务端的 `contentVersion`，以及完整文本 patch 的哈希；
- * 二进制、过大、截断的 diff 没有可靠的 patch 哈希（同大小换内容时 diff 不变）。
+ * 二进制、过大、截断、空 patch 的 diff 没有可靠的 patch 哈希（内容换了 diff 也可能不变）。
  */
 export function fileFingerprint(diff: GitFileDiff): FileFingerprint {
 	return {
 		v: diff.contentVersion,
 		h:
-			diff.kind === "text" && !diff.truncated
+			diff.kind === "text" && !diff.truncated && diff.patch !== ""
 				? diffHash(diff.patch)
 				: undefined,
 	};
