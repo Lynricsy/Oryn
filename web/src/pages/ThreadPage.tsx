@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
+import { runChangesSlot } from "../components/changes/RunChangesChip";
 import { Composer } from "../components/composer/Composer";
 import { DockPill, useDockCollapse } from "../components/composer/DockPill";
 import {
@@ -77,6 +78,7 @@ import {
 import { FleetContext } from "../components/transcript/fleet";
 import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
+import { TurnFoldSlotContext } from "../components/transcript/TurnFoldLine";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
@@ -905,26 +907,31 @@ export function ThreadScreen({
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
-										<Transcript
-											// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-											// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
-											key={`${threadId}:${process ? "process" : "chat"}`}
-											intentKey={intentKey}
-											items={transcriptItems}
-											footer={rewind.active ? undefined : transcriptFooter}
-											insetTop={topInset + bleedTop + (rewind.active ? 32 : 0)}
-											insetBottom={dockH + 16}
-											onReadDirection={
-												collapsible ? onReadDirection : undefined
-											}
-											trayTop={mini && miniH > 0 ? miniH : undefined}
-											mainline={mainline && !process && !rewind.active}
-											onHiddenReveal={mainline ? showProcess : undefined}
-											rewind={rewind.transcript}
-											{...(tail !== undefined
-												? { windowStart, onLoadEarlier: loadEarlier }
-												: {})}
-										/>
+										{/* 整轮折叠行上的本轮改动芯片（T02），点开在右栏 Changes 标签里回看 */}
+										<TurnFoldSlotContext.Provider value={runChangesSlot}>
+											<Transcript
+												// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
+												// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+												key={`${threadId}:${process ? "process" : "chat"}`}
+												intentKey={intentKey}
+												items={transcriptItems}
+												footer={rewind.active ? undefined : transcriptFooter}
+												insetTop={
+													topInset + bleedTop + (rewind.active ? 32 : 0)
+												}
+												insetBottom={dockH + 16}
+												onReadDirection={
+													collapsible ? onReadDirection : undefined
+												}
+												trayTop={mini && miniH > 0 ? miniH : undefined}
+												mainline={mainline && !process && !rewind.active}
+												onHiddenReveal={mainline ? showProcess : undefined}
+												rewind={rewind.transcript}
+												{...(tail !== undefined
+													? { windowStart, onLoadEarlier: loadEarlier }
+													: {})}
+											/>
+										</TurnFoldSlotContext.Provider>
 									</ToolsExpandContext.Provider>
 								)}
 							</div>

@@ -10957,6 +10957,42 @@
 		"footnotes": "脚注",
 		"footnoteBack": "回到正文"
 	},
+	"runReview": {
+		"chipEdits_one": "{{count}} 次改动",
+		"chipEdits_other": "{{count}} 次改动",
+		"chipFiles_one": "{{files}} 个文件 · {{count}} 次改动",
+		"chipFiles_other": "{{files}} 个文件 · {{count}} 次改动",
+		"open": "回看本轮改动",
+		"title": "本轮改动",
+		"titleAt": "本轮改动 · {{time}}",
+		"summary_one": "{{files}} 个文件 · {{count}} 次改动",
+		"summary_other": "{{files}} 个文件 · {{count}} 次改动",
+		"back": "返回改动列表",
+		"note": "只含已记录的编辑；bash 等命令改动的文件不在其中",
+		"files": "本轮改动的文件",
+		"times_one": "{{count}} 次",
+		"times_other": "{{count}} 次",
+		"pick": "选择一个文件查看逐次改动",
+		"empty": "这一轮没有记录到文件改动",
+		"nth": "第 {{n}} 次 · {{tool}}",
+		"line": "第 {{line}} 行起",
+		"movedFrom": "从 {{from}} 移动",
+		"openFile": "打开当前文件",
+		"openFileHint": "打开工作区里这个文件现在的内容（可能已被之后的改动修改）",
+		"op": {
+			"create": "新建",
+			"delete": "删除",
+			"move": "移动",
+			"overwrite": "覆盖"
+		},
+		"noDiff": {
+			"create": "新建文件，没有 diff 记录",
+			"overwrite": "覆盖写入，没有 diff 记录",
+			"delete": "删除了这个文件",
+			"move": "移动了这个文件，没有 diff 记录",
+			"other": "没有 diff 记录"
+		}
+	},
 	"review": {
 		"repoMain": "主仓库",
 		"explainHere": "解释这里",

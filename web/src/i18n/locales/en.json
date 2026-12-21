@@ -10957,6 +10957,42 @@
 		"footnotes": "Footnotes",
 		"footnoteBack": "Back to content"
 	},
+	"runReview": {
+		"chipEdits_one": "{{count}} edit",
+		"chipEdits_other": "{{count}} edits",
+		"chipFiles_one": "{{files}} files · {{count}} edit",
+		"chipFiles_other": "{{files}} files · {{count}} edits",
+		"open": "Review this turn's changes",
+		"title": "This turn's changes",
+		"titleAt": "Turn changes · {{time}}",
+		"summary_one": "{{files}} files · {{count}} edit",
+		"summary_other": "{{files}} files · {{count}} edits",
+		"back": "Back to changes",
+		"note": "Recorded edits only; files changed by bash or other commands are not included",
+		"files": "Files changed this turn",
+		"times_one": "{{count}}×",
+		"times_other": "{{count}}×",
+		"pick": "Pick a file to see each edit",
+		"empty": "No file changes were recorded in this turn",
+		"nth": "Edit {{n}} · {{tool}}",
+		"line": "from line {{line}}",
+		"movedFrom": "moved from {{from}}",
+		"openFile": "Open current file",
+		"openFileHint": "Open the file as it is in the workspace now (later edits may have changed it)",
+		"op": {
+			"create": "New",
+			"delete": "Deleted",
+			"move": "Moved",
+			"overwrite": "Overwritten"
+		},
+		"noDiff": {
+			"create": "New file, no diff recorded",
+			"overwrite": "Overwritten, no diff recorded",
+			"delete": "This file was deleted",
+			"move": "File moved, no diff recorded",
+			"other": "No diff recorded"
+		}
+	},
 	"review": {
 		"repoMain": "main repo",
 		"explainHere": "Explain this",
