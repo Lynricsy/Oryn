@@ -129,6 +129,15 @@ import { MockWorkItems } from "./workitems";
 
 type Json = Record<string, unknown>;
 
+/** 多步工具调用示例里的一步（`runToolSteps`）。 */
+interface MockToolStep {
+	thinking: string;
+	name: string;
+	args: Json;
+	result: Json;
+	isError?: boolean;
+}
+
 export interface MockSocket {
 	/** FakeWebSocket 的连接地址：匿名分享 WS 据此分流。 */
 	readonly url?: string;
@@ -6667,6 +6676,12 @@ export class MockServer {
 			await this.runLongTurn(threadId, text);
 			return;
 		}
+		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
+		// 之后每轮再改一次 a.ts（复查上一轮时 agent 又改同一文件，上一轮的回看不变）
+		if (/回看|run review/i.test(text)) {
+			await this.runReviewTurn(threadId);
+			return;
+		}
 
 		const ts1 = Date.now();
 		const mid1 = `m${this.idSeq++}`;
@@ -6976,17 +6991,84 @@ export class MockServer {
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
 	}
 
+	/** 「回看」场景已跑的轮数（按线程）。 */
+	private reviewRounds = new Map<string, number>();
+
+	/** 本轮改动回看示例：Core 带行号格式的 diff；第一轮 K=3、M=4，之后每轮只改 a.ts 一次。 */
+	private async runReviewTurn(threadId: string) {
+		const round = (this.reviewRounds.get(threadId) ?? 0) + 1;
+		this.reviewRounds.set(threadId, round);
+		const a = "web/src/review/a.ts";
+		const b = "web/src/review/b.ts";
+		const aDiff = (n: number) =>
+			`@@ -${n},3 +${n},3 @@\n ${n}|export const name = "a";\n-${n + 1}|export const version = ${n - 1};\n+${n + 1}|export const version = ${n};\n ${n + 2}|export default name;`;
+		const ok = (details: Json): Json => ({
+			content: [{ type: "text", text: "ok" }],
+			details,
+		});
+		const steps: MockToolStep[] =
+			round === 1
+				? [
+						{
+							thinking: "先改 a.ts 的版本号。",
+							name: "edit",
+							args: { input: `[${a}]\nPUT 2.=2:\n+v1`, i: "改版本号" },
+							result: ok({ path: a, diff: aDiff(1), firstChangedLine: 2 }),
+						},
+						{
+							thinking: "补一份说明。",
+							name: "write",
+							args: {
+								path: "web/src/review/NOTES.md",
+								content: "# 说明\n\n回看示例。\n",
+								i: "新建说明",
+							},
+							result: { content: [{ type: "text", text: "ok" }] },
+						},
+						{
+							thinking: "a.ts 与 b.ts 一起改。",
+							name: "edit",
+							args: {
+								input: `[${a}]\nPUT 3.=3:\n+v2\n[${b}]\nPUT 1.=1:\n+b`,
+								i: "一起改 a 与 b",
+							},
+							result: ok({
+								perFileResults: [
+									{ path: a, diff: aDiff(2), firstChangedLine: 3 },
+									{
+										path: b,
+										diff: ' 1|import a from "./a";\n+2|export const b = a;',
+										firstChangedLine: 2,
+									},
+								],
+							}),
+						},
+					]
+				: [
+						{
+							thinking: "再改一次 a.ts。",
+							name: "edit",
+							args: { input: `[${a}]\nPUT 9.=9:\n+again`, i: "再改 a.ts" },
+							result: ok({
+								path: a,
+								diff: aDiff(round + 8),
+								firstChangedLine: round + 9,
+							}),
+						},
+					];
+		await this.runToolSteps(threadId, steps, false);
+		await this.runTextReply(
+			threadId,
+			round === 1
+				? "改好了：a.ts 改了两次，新建了 NOTES.md，b.ts 引用了 a。"
+				: `又改了一次 a.ts（第 ${round} 轮）。`,
+		);
+	}
+
 	/** 长回合示例：五步工具调用（读、改两个文件、测试失败、改一个文件、检查），每步一条带思考的助手消息，最后是答复。 */
 	private async runLongTurn(threadId: string, text: string) {
-		const d = this.delay;
 		const diff = (n: number) => `@@ -${n} +${n},2 @@\n-old\n+new\n+more`;
-		const steps: {
-			thinking: string;
-			name: string;
-			args: Json;
-			result: Json;
-			isError?: boolean;
-		}[] = [
+		const steps: MockToolStep[] = [
 			{
 				thinking: "先读一下重连逻辑。",
 				name: "read",
@@ -7047,8 +7129,22 @@ export class MockServer {
 				},
 			},
 		];
+		await this.runToolSteps(threadId, steps, /确认|confirm/i.test(text));
+		await this.runTextReply(
+			threadId,
+			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
+		);
+	}
+
+	/** 逐步跑工具调用：每步一条带思考的助手消息 + 工具执行；`confirmLast` 时最后一步前等主人确认。 */
+	private async runToolSteps(
+		threadId: string,
+		steps: MockToolStep[],
+		confirmLast: boolean,
+	) {
+		const d = this.delay;
 		for (const [k, step] of steps.entries()) {
-			if (k === steps.length - 1 && /确认|confirm/i.test(text)) {
+			if (k === steps.length - 1 && confirmLast) {
 				const reqId = `ui-${this.idSeq++}`;
 				const req = {
 					type: "extension_ui_request",
@@ -7136,10 +7232,6 @@ export class MockServer {
 			});
 			await sleep(d * 4);
 		}
-		await this.runTextReply(
-			threadId,
-			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
-		);
 	}
 
 	/** 写作块示例。 */
