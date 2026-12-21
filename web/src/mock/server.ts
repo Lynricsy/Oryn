@@ -108,7 +108,7 @@ import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
 import { MockOnePassword } from "./onepassword";
-import { handleOrbFetch, seedLinkedRepo } from "./orbfs";
+import { handleOrbFetch, seedLinkedRepo, seedOrbFiles } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
@@ -548,6 +548,93 @@ function json(body: unknown, status = 200): Response {
 		status,
 		headers: { "Content-Type": "application/json" },
 	});
+}
+
+// 主线程工作区的 demo.sqlite：超过两页，含带空格的列名、NULL 和 BLOB 展示值。
+const sqliteSamples: {
+	name: string;
+	columns: Schemas["SQLiteColumn"][];
+	rows: Schemas["SQLiteRows"]["rows"];
+}[] = [
+	{
+		name: "events",
+		columns: [
+			{ name: "id", type: "INTEGER", notNull: true, primaryKey: 1 },
+			{ name: "event name", type: "TEXT", notNull: true, primaryKey: 0 },
+			{ name: "payload", type: "BLOB", notNull: false, primaryKey: 0 },
+		],
+		rows: Array.from({ length: 237 }, (_, i) => [
+			String(i + 1),
+			`Event ${String(i + 1).padStart(3, "0")}`,
+			i % 3 === 0 ? "<BLOB 128 字节>" : null,
+		]),
+	},
+	{
+		name: "projects",
+		columns: [
+			{ name: "id", type: "INTEGER", notNull: true, primaryKey: 1 },
+			{ name: "name", type: "TEXT", notNull: true, primaryKey: 0 },
+		],
+		rows: [
+			["1", "Oryn"],
+			["2", "Oryn Core"],
+		],
+	},
+];
+
+function mockSQLite(op: string, q: URLSearchParams): Response {
+	const invalid = (message: string) =>
+		json({ code: "invalid_request", message }, 400);
+	const path = q.get("path");
+	if (!path) return invalid("缺少 path");
+	if (q.has("root") && q.has("mount")) return invalid("root 与 mount 互斥");
+	if (path.split("/").includes(".."))
+		return json({ code: "invalid_path", message: "路径不能包含 .." }, 400);
+	if (op === "tables")
+		return json({
+			tables: sqliteSamples.map((t) => t.name),
+		} satisfies Schemas["SQLiteTables"]);
+	const name = q.get("table");
+	if (!name) return invalid("缺少 table");
+	const table = sqliteSamples.find((t) => t.name === name);
+	if (!table) return json({ code: "table_not_found", message: name }, 404);
+	if (op === "schema")
+		return json({ columns: table.columns } satisfies Schemas["SQLiteSchema"]);
+
+	const limit = Number(q.get("limit") ?? 100);
+	const offset = Number(q.get("offset") ?? 0);
+	if (
+		!Number.isInteger(limit) ||
+		limit < 1 ||
+		limit > 500 ||
+		!Number.isSafeInteger(offset) ||
+		offset < 0
+	)
+		return invalid("分页参数无效");
+	const columns = table.columns.map((c) => c.name);
+	let rows = table.rows;
+	const order = q.get("order");
+	if (order !== null) {
+		const match = /^(.+) (asc|desc)$/i.exec(order);
+		const index = match?.[1] ? columns.indexOf(match[1]) : -1;
+		if (!match || index < 0) return invalid("排序列或方向无效");
+		const direction = match[2]?.toLowerCase() === "desc" ? -1 : 1;
+		const numeric = table.columns[index]?.type === "INTEGER";
+		rows = rows.toSorted((a, b) => {
+			const x = a[index] ?? null;
+			const y = b[index] ?? null;
+			if (x === y) return 0;
+			if (x === null) return -direction;
+			if (y === null) return direction;
+			if (numeric) return direction * (Number(x) - Number(y));
+			return x < y ? -direction : direction;
+		});
+	}
+	return json({
+		columns,
+		rows: rows.slice(offset, offset + limit),
+		hasMore: offset + limit < rows.length,
+	} satisfies Schemas["SQLiteRows"]);
 }
 
 const OPS_HOUR = 3_600_000;
@@ -1440,6 +1527,10 @@ export class MockServer {
 			);
 		for (const t of fixtureThreads) {
 			this.threads.set(t.id, { ...t, portalUrlTemplate: MOCK_PORTAL_TEMPLATE });
+			if (t.id === MAIN_THREAD && t.orbId)
+				seedOrbFiles(t.orbId, {
+					"workspace/repo/demo.sqlite": "SQLite format 3\0",
+				});
 			// M53：克隆好的关联仓库在 orb 文件树里（文件面板的根、改动面板的 `mount=`）
 			if (t.orbId)
 				for (const r of t.linkedRepos ?? [])
@@ -2202,6 +2293,18 @@ export class MockServer {
 			const thread = url.searchParams.get("thread");
 			if (thread && this.threads.get(thread)?.orbId !== orb.id)
 				return json({ code: "invalid_request", message: "thread" }, 400);
+		}
+		const sqlite =
+			/^\/api\/v1\/orbs\/([^/]+)\/fs\/sqlite\/(tables|schema|rows)$/.exec(path);
+		if (req.method === "GET" && sqlite?.[1] && sqlite[2]) {
+			const orbId = decodeURIComponent(sqlite[1]);
+			const scope = this.runnerScope(orbId, url.searchParams.get("thread"));
+			if (scope instanceof Response) return scope;
+			const orb = this.orbs.get(orbId);
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (orb.state !== "ready")
+				return json({ code: "orb_not_ready", message: orb.state }, 409);
+			return mockSQLite(sqlite[2], url.searchParams);
 		}
 		const orbRes = await handleOrbFetch(req, this.runnerScope);
 		if (orbRes) return orbRes;

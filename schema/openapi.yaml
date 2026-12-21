@@ -2811,6 +2811,85 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FsEntry' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/sqlite/tables:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+      - { $ref: '#/components/parameters/SQLiteRootQuery' }
+      - { $ref: '#/components/parameters/SQLiteMountQuery' }
+      - { $ref: '#/components/parameters/SQLitePathQuery' }
+    get:
+      tags: [orbs]
+      operationId: listOrbSQLiteTables
+      summary: 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+      description: |
+        SQLite 预览只经在线 orbd 的只读 VFS，不接受 SQL，不唤醒 orb、不计用户交互。查询限时 10 秒，随请求取消。
+        参数绑定失败 → 400 `bad_request`；参数或路径无效 → 400 `invalid_request` / `invalid_path`。
+        orb 未就绪 → 409 `orb_not_ready`；数据库变动或有待恢复的回滚日志 → 409 `sqlite_busy`；
+        结果过大 → 413 `too_large`；读取失败或超时 → 422 `sqlite_error` / `sqlite_timeout`。
+      responses:
+        '200':
+          description: 用户表名
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SQLiteTables' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/sqlite/schema:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+      - { $ref: '#/components/parameters/SQLiteRootQuery' }
+      - { $ref: '#/components/parameters/SQLiteMountQuery' }
+      - { $ref: '#/components/parameters/SQLitePathQuery' }
+      - { $ref: '#/components/parameters/SQLiteTableQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbSQLiteSchema
+      summary: 读取 SQLite 表的列信息
+      description: 同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+      responses:
+        '200':
+          description: 列信息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SQLiteSchema' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/sqlite/rows:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+      - { $ref: '#/components/parameters/SQLiteRootQuery' }
+      - { $ref: '#/components/parameters/SQLiteMountQuery' }
+      - { $ref: '#/components/parameters/SQLitePathQuery' }
+      - { $ref: '#/components/parameters/SQLiteTableQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbSQLiteRows
+      summary: 分页读取 SQLite 表的行，可按一列排序
+      description: |
+        同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+        结果大小受限，一页可能不足 `limit` 行；`hasMore` 为真时，下一页用 `offset + rows.length`。
+        分页请求之间不共享快照，数据变动可能导致行重复或遗漏。
+      parameters:
+        - name: limit
+          in: query
+          description: 最多返回的行数；超出范围 → 400 `invalid_request`
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          description: 跳过的行数
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: order
+          in: query
+          description: '`<列名> asc` 或 `<列名> desc`；列名可含空格，不接受 SQL 表达式'
+          schema: { type: string }
+      responses:
+        '200':
+          description: 一页数据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SQLiteRows' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/fs/mkdir:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -12452,6 +12531,28 @@ components:
         orb 内路径：绝对路径或 `~/…`；跟随符号链接后必须位于 `$HOME` 之下（否则 403 `outside_home`）。响应中的路径一律为绝对路径。
         runner 的 orb（M11b）：范围改为 `thread` 线程的工作目录（越界 → 403 `dir_not_served`）。
       schema: { type: string, minLength: 1, maxLength: 4096 }
+    SQLiteRootQuery:
+      name: root
+      in: query
+      description: 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+      schema: { type: string, maxLength: 4096 }
+    SQLiteMountQuery:
+      name: mount
+      in: query
+      description: 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+      schema: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
+    SQLitePathQuery:
+      name: path
+      in: query
+      required: true
+      description: SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+      schema: { type: string, minLength: 1, maxLength: 4096 }
+    SQLiteTableQuery:
+      name: table
+      in: query
+      required: true
+      description: '`listOrbSQLiteTables` 返回的表名，须精确匹配'
+      schema: { type: string, minLength: 1 }
     OrbBackgroundQuery:
       name: bg
       in: query
@@ -23715,6 +23816,47 @@ components:
           type: boolean
           default: false
           description: 目标已存在时是否替换
+    SQLiteTables:
+      type: object
+      required: [tables]
+      properties:
+        tables:
+          type: array
+          items: { type: string }
+    SQLiteSchema:
+      type: object
+      required: [columns]
+      properties:
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/SQLiteColumn' }
+    SQLiteColumn:
+      type: object
+      required: [name, type, notNull, primaryKey]
+      properties:
+        name: { type: string }
+        type: { type: string, description: 声明类型 }
+        notNull: { type: boolean }
+        primaryKey: { type: integer, minimum: 0, description: 主键中的顺序（从 1 开始），非主键列为 0 }
+    SQLiteRows:
+      type: object
+      required: [columns, rows, hasMore]
+      properties:
+        columns:
+          type: array
+          items: { type: string }
+        rows:
+          type: array
+          maxItems: 500
+          description: |
+            单元格按 `columns` 排列。NULL 保留为 `null`，数字用字符串显示以免丢失精度，BLOB 显示为 `<BLOB n 字节>`。
+            文本最多 4096 个 UTF-8 字节（截断时含末尾的 `…`）。
+          items:
+            type: array
+            items: { type: string, nullable: true }
+        hasMore:
+          type: boolean
+          description: 是否还有下一页
     GitScope:
       type: string
       description: |

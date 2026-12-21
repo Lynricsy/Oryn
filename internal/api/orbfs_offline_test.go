@@ -215,6 +215,26 @@ func TestOfflineFsRelay(t *testing.T) {
 	}
 }
 
+// SQLite 预览只经在线 orbd；即使客户端显式关闭后台模式，也不能唤醒 orb 或记为用户交互。
+func TestOrbSQLiteDoesNotWake(t *testing.T) {
+	e := newOrbsEnv(t)
+	orb := e.createOrb("prov_1", orbs.StateFrozen, nil)
+	base := "/api/v1/orbs/" + orb + "/fs/sqlite/"
+	for _, path := range []string{
+		"tables?path=data.db",
+		"schema?path=data.db&table=logs",
+		"rows?path=data.db&table=logs&bg=false&order=created+at+desc",
+	} {
+		res, body := e.get(base+path, nil)
+		require.Equal(t, http.StatusConflict, res.StatusCode, "%s: %s", path, body)
+		assert.Equal(t, "orb_not_ready", errCodeOf(t, body), path)
+	}
+	cur, err := e.svc.Get(t.Context(), orb)
+	require.NoError(t, err)
+	assert.Equal(t, orbs.StateFrozen, cur.State)
+	assert.Nil(t, cur.LastUserInteractionAt)
+}
+
 func TestOfflineFsUnsupported(t *testing.T) {
 	e := newOrbsEnv(t)
 	ctx := context.Background()
