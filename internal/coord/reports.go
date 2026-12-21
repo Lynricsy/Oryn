@@ -379,7 +379,10 @@ func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.
 }
 
 // reportAcked 处理终态回报的应答：接受则消费登记，报错则退避重投。按代号操作：登记已被替换时什么也不改。
+// 在 ack 起的 goroutine 里调用，自己取 repMu（consume 与「登记 + 投递」、回话鉴权互斥）。
 func (s *Service) reportAcked(ctx context.Context, r db.ThreadReport, err error) {
+	s.repMu.Lock()
+	defer s.repMu.Unlock()
 	if err == nil {
 		s.consume(ctx, r.ThreadID, r.Gen)
 		return

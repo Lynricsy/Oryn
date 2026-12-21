@@ -45,8 +45,12 @@ var errReplyDenied = ctlErr(CodeForbidden, "a Bot or Space conversation can only
 	"while that thread's report to it is pending or within 24 hours after the report was delivered; "+
 	"answer its messages in your reply instead (the final reply of the turn is delivered back to it automatically)")
 
-// canReply 报告 c 现在能否给协调对话 to 回话：c 的回报登记指向 to，或 to 的登记结束不到 replyWindow。
+// canReply 报告 c 现在能否给协调对话 to 回话：c 的回报登记指向 to，或 to 的登记结束不到 replyWindow。持 repMu 读：
+// send_message 在 repMu 下先写登记再投递、投递失败回滚，不加锁会把还没投递成功的临时登记当成授权；登记的消费
+// （删除登记 + 记释放时间）同样在 repMu 下，读不到两步之间的中间态。只在读的时候持锁，投递在锁外。
 func (s *Service) canReply(ctx context.Context, c, to string) (bool, error) {
+	s.repMu.Lock()
+	defer s.repMu.Unlock()
 	r, err := s.st.Q.GetThreadReport(ctx, c)
 	switch {
 	case err == nil && r.ReportTo == to:

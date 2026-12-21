@@ -1,7 +1,9 @@
 package coord
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +12,59 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
+
+// 回话鉴权与登记的写入 / 回滚 / 消费互斥：send_message 在 repMu 下写了临时登记、投递失败回滚，期间到达的回话不能
+// 把临时登记当授权；终态回报的应答在锁外到达时，也要等锁释放后才消费登记（回话读不到「已删登记、未记释放」的中间态）。
+func TestThreadReplyWaitsForRegistrationLock(t *testing.T) {
+	e := newEnv(t, true)
+	asst := e.assistant()
+	x := e.newOrb()
+	w := e.threadOn(x, "", e.project("alpha"), "")
+	const wait = 100 * time.Millisecond
+
+	// send_message 持锁写下临时登记（投递还没结束）
+	e.c.repMu.Lock()
+	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w.ID, ReportTo: asst.ID, RequestedAt: e.c.nowMs(), Gen: "rep_tmp"}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: w.ID, Target: asst.ID, Message: "hi"}))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		e.c.repMu.Unlock()
+		t.Fatalf("回话没有等登记的锁：%v", err)
+	case <-time.After(wait):
+	}
+	// 投递失败，回滚登记后放锁
+	_, err := e.st.Q.DeleteThreadReportGen(e.ctx, db.DeleteThreadReportGenParams{ThreadID: w.ID, Gen: "rep_tmp"})
+	require.NoError(t, err)
+	e.c.repMu.Unlock()
+	assert.Equal(t, CodeForbidden, ctlCode(t, <-done), "回滚掉的临时登记不算授权")
+	assert.Empty(t, e.sent())
+
+	// 终态回报的应答在别人持锁时到达：放锁之前不消费登记
+	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w.ID, ReportTo: asst.ID, RequestedAt: e.c.nowMs(), Gen: "rep_live"}))
+	r := e.report(w.ID)
+	e.c.repMu.Lock()
+	acked := make(chan struct{})
+	go func() {
+		e.c.reportAcked(e.ctx, r, nil)
+		close(acked)
+	}()
+	time.Sleep(wait)
+	assert.Equal(t, "rep_live", e.report(w.ID).Gen, "持锁期间不消费登记")
+	e.c.repMu.Unlock()
+	<-acked
+	_, err = e.st.Q.GetThreadReport(e.ctx, w.ID)
+	assert.True(t, errors.Is(err, sql.ErrNoRows), "放锁后消费")
+	require.NoError(t, func() error {
+		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: w.ID, Target: asst.ID, Message: "补充"}))
+		return err
+	}(), "消费后进入 24 小时回话窗口")
+}
 
 // 工作线程回话：回报登记指向某协调对话时（回合再长也一样）线程能用 thread.send 补发给它（形同回报、outcome = message）；
 // 登记被消费或被别的对话替换后 24 小时内仍可，之后不行；没发过消息的对话、别的线程不行；按线程对限频；仍读不了协调对话。
