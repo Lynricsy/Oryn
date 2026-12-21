@@ -293,34 +293,56 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 // 父线程、子线程、同项目、同 Space 与本 orb 挂载了其仓库的项目的工作线程（全自动 orb 上的线程只与亲属互通）。跑在 runner
 // 上的线程只有亲属能联系：平级不向主人机器上的 agent 下指令。
 func (s *Service) contactTarget(ctx context.Context, caller db.Thread, targetID string) (db.Thread, error) {
-	t, err := s.st.Q.GetThread(ctx, targetID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return db.Thread{}, errContactDenied
-	}
+	t, err := s.contactThread(ctx, targetID)
 	if err != nil {
 		return db.Thread{}, err
 	}
-	rel, err := s.threadRelation(ctx, caller, t)
-	if err != nil {
+	if err := s.checkContact(ctx, caller, t); err != nil {
 		return db.Thread{}, err
-	}
-	switch rel {
-	case "":
-		return db.Thread{}, errContactDenied
-	case apigen.ThreadRelationParent, apigen.ThreadRelationChild:
-		return t, nil
-	}
-	runner, err := s.isRunnerThread(ctx, t)
-	if err != nil {
-		return db.Thread{}, err
-	}
-	if runner {
-		return db.Thread{}, ctlErr(threads.CodeRunnerUnsupported, t.ID+" runs on a runner; only its parent and children can contact it")
 	}
 	return t, nil
 }
 
+// contactThread 取联系目标；不存在时同「不可联系」（不泄露 id 是否存在）。
+func (s *Service) contactThread(ctx context.Context, targetID string) (db.Thread, error) {
+	t, err := s.st.Q.GetThread(ctx, targetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Thread{}, errContactDenied
+	}
+	return t, err
+}
+
+// checkContact 是 contactTarget 对已取出的目标的校验。协调对话（全局助手、Bot、Space 协调者）不是工作线程：
+// thread.send 只在回话窗口内能发给它（replies.go），这里给出怎样回它消息的说明。
+func (s *Service) checkContact(ctx context.Context, caller, t db.Thread) error {
+	if t.Kind != threads.KindWork {
+		return errConversationContact
+	}
+	rel, err := s.threadRelation(ctx, caller, t)
+	if err != nil {
+		return err
+	}
+	switch rel {
+	case "":
+		return errContactDenied
+	case apigen.ThreadRelationParent, apigen.ThreadRelationChild:
+		return nil
+	}
+	runner, err := s.isRunnerThread(ctx, t)
+	if err != nil {
+		return err
+	}
+	if runner {
+		return ctlErr(threads.CodeRunnerUnsupported, t.ID+" runs on a runner; only its parent and children can contact it")
+	}
+	return nil
+}
+
 var errContactDenied = ctlErr(CodeForbidden, "only threads of the same project or Space, of projects whose repositories this orb mounts, and this thread's parent and children, can be contacted")
+
+var errConversationContact = ctlErr(CodeForbidden, "this is a Bot or Space conversation, not a work thread: its state cannot be read; "+
+	"answer its messages in your reply (the final reply of the turn is delivered back to it automatically), "+
+	"or `oryn thread reply` to it while your report to it is pending or within 24 hours after the report was delivered")
 
 // uriInt 读一个可选的非负整数查询参数（缺省 0）。
 func uriInt(q url.Values, key string) (int64, error) {

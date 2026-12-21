@@ -244,7 +244,7 @@ type Service struct {
 	sentItemMail func(mainID, text string)
 	// afterSend（仅测试）在 send_message 的 Deliver 成功返回之后、释放 repMu 之前调用。
 	afterSend func()
-	// sentReport（仅测试）在一条回报投递成功之后调用（持 repMu）。
+	// sentReport（仅测试）在一条回报投递成功之后（持 repMu）或一条回话投递成功之后（不持锁）调用。
 	sentReport func(reportTo, text string)
 	// autoDeliver（仅测试）替换回报与恢复提示的投递入口（模拟 queue_full 与应答）；nil = threads.Service.Deliver。
 	autoDeliver func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error)
@@ -327,6 +327,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.noticeRecovery(ctx)
 	s.trimActions(ctx)
 	s.trimIntents(ctx)
+	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
@@ -348,6 +349,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-trim.C:
 			s.trimActions(ctx)
 			s.trimIntents(ctx)
+			s.trimReplyGrants(ctx)
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
 		case <-inbox.C:
