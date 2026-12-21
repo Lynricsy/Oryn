@@ -116,16 +116,7 @@ const (
 func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (apigen.ShareScan, error) {
 	res := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
 	needles := s.vaultNeedles(ctx)
-	push := func(fs []apigen.ShareFinding) {
-		for _, f := range fs {
-			if len(res.Findings) >= MaxFindings {
-				res.Truncated = true
-				return
-			}
-			res.Findings = append(res.Findings, f)
-		}
-	}
-	push(scanText(titleFindingID, sc.title, needles))
+	addFindings(&res, scanText(titleFindingID, sc.title, needles))
 	after := int64(0)
 	for {
 		// 按字节分页：扫描只需逐条看，没必要一次把 rangeBatch 条完整 payload 读进内存
@@ -135,7 +126,7 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 		}
 		for _, e := range es {
 			res.Scanned++
-			push(scanEntry(e, needles))
+			addFindings(&res, scanEntry(e, needles))
 		}
 		release()
 		if !more || len(es) == 0 {
@@ -144,9 +135,17 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 		after = es[len(es)-1].Seq
 	}
 	for _, a := range atts {
-		push(scanText(attachmentFindingPrefix+a.ID, a.Name, needles))
+		addFindings(&res, scanText(attachmentFindingPrefix+a.ID, a.Name, needles))
 	}
 	return res, nil
+}
+
+func addFindings(res *apigen.ShareScan, fs []apigen.ShareFinding) {
+	if left := MaxFindings - len(res.Findings); len(fs) > left {
+		res.Truncated = true
+		fs = fs[:left]
+	}
+	res.Findings = append(res.Findings, fs...)
 }
 
 // scanEntry 返回一条条目的全部命中（先 vault_secret，再按规则表顺序）。
