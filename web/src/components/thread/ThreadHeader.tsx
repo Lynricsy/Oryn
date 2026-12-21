@@ -15,6 +15,7 @@ import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
+import { threadHomePath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { host } from "../../lib/host";
@@ -524,7 +525,7 @@ export function useThreadActions(threadId: string): {
 					return;
 				act(async () => {
 					await deleteThread(threadId);
-					navigate("/");
+					navigate(threadHomePath(thread));
 				})();
 			},
 		},

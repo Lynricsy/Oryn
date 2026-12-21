@@ -7,9 +7,9 @@ import type { HostActivity } from "./host";
 
 const LOCAL_ONLY = /^\/(?:intake|settings)(?:\/|$)/;
 
-/** 线程页 `/t/<id>` 的线程 id（取标题用）；其它页面为 null。 */
+/** 线程页 `/t/<id>`（含 Bot 线程的 `/assistant/b/<botId>/t/<id>`）的线程 id（取标题用）；其它页面为 null。 */
 export function handoffThreadId(pathname: string): string | null {
-	const m = /^\/t\/([^/]+)\/?$/.exec(pathname);
+	const m = /^(?:\/assistant\/b\/[^/]+)?\/t\/([^/]+)\/?$/.exec(pathname);
 	if (!m?.[1]) return null;
 	try {
 		return decodeURIComponent(m[1]);

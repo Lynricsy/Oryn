@@ -16,7 +16,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { api, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
-import { assistantThreadPath, roomRoute } from "../lib/bots";
+import { assistantThreadPath, roomRoute, workThreadPath } from "../lib/bots";
 import { host } from "../lib/host";
 import {
 	prepareNotificationAvatar,
@@ -26,7 +26,7 @@ import { withoutNerdIcon } from "../lib/title";
 import { indexStore } from "./stores";
 
 /**
- * 正停在这条通知的落点上：线程页、助手对话页，或该线程在助手分区的地址（专职 Bot 的主线是它的落地页）；
+ * 正停在这条通知的落点上：线程页、助手对话页，或该线程在助手分区的地址（专职 Bot 的主线是它的落地页、Bot 线程在派出它的 Bot 下）；
  * 没有线程的房间通知（M46，`url = /assistant/rooms/<id>`）停在该房间页时同样算。
  */
 function viewingThreadOf(n: AppNotification): boolean {
@@ -42,7 +42,11 @@ function viewingThreadOf(n: AppNotification): boolean {
 	)
 		return true;
 	const th = indexStore.getState().threads[n.threadId];
-	return th?.kind === "assistant" && p === assistantThreadPath(th);
+	if (!th) return false;
+	return (
+		p ===
+		(th.kind === "assistant" ? assistantThreadPath(th) : workThreadPath(th))
+	);
 }
 
 export type AppNotification = Schemas["Notification"];

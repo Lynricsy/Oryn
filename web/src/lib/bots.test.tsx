@@ -16,6 +16,13 @@ describe("assistantRoute / roomRoute", () => {
 		expect(assistantRoute("/assistant/rooms/room_A")).toBeNull();
 		expect(assistantRoute("/assistant/T-1")).toEqual({ threadId: "T-1" });
 		expect(assistantRoute("/assistant/b/bot_x")).toEqual({ botId: "bot_x" });
+		// Bot 线程页与它的子 agent 页：当前 Bot 是派出它的 Bot
+		expect(assistantRoute("/assistant/b/bot_x/t/T-1")).toEqual({
+			botId: "bot_x",
+		});
+		expect(assistantRoute("/assistant/b/bot_x/t/T-1/agent/a1")).toEqual({
+			botId: "bot_x",
+		});
 	});
 
 	it("roomRoute 只认 /assistant/rooms/<id>", () => {
