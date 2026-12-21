@@ -56,6 +56,13 @@ type attachOpts struct {
 	backoff func(attempt int) time.Duration
 }
 
+const desktopAskHint = "需要在电脑上完成操作，请在 Oryn 中打开当前线程的「桌面」面板。"
+
+type attachAsk struct {
+	frame   json.RawMessage
+	desktop bool
+}
+
 // attacher 是一次 attach 的本地状态（跨重连保留）。
 type attacher struct {
 	o attachOpts
@@ -77,7 +84,7 @@ type attacher struct {
 	streaming bool // 本次附着后见过 message_start 的在途 assistant 消息
 	inLine    bool // 正在输出一行流式文本
 
-	pending    map[string]json.RawMessage // 未决的待答请求
+	pending    map[string]attachAsk // 未决的待答请求
 	pendOrder  []string
 	askPrinted map[string]bool
 
@@ -99,7 +106,7 @@ func newAttacher(o attachOpts) *attacher {
 	}
 	return &attacher{
 		o: o, printed: map[string]bool{}, ended: map[string]bool{}, awaiting: map[string]bool{},
-		pending: map[string]json.RawMessage{}, askPrinted: map[string]bool{},
+		pending: map[string]attachAsk{}, askPrinted: map[string]bool{},
 	}
 }
 
@@ -309,7 +316,8 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		if s.LeafEntryID != nil {
 			a.leaf = s.LeafEntryID
 		}
-		a.pending, a.pendOrder = map[string]json.RawMessage{}, nil
+		clear(a.pending)
+		a.pendOrder = nil
 		for _, f := range s.Agent.PendingUI {
 			a.uiRequest(f)
 		}
@@ -346,7 +354,8 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			a.streaming = false
 			// 缺口里可能丢了提交帧；awaiting 保留（条目通道不受帧缺口影响）
 			clear(a.ended)
-			a.pending, a.pendOrder = map[string]json.RawMessage{}, nil
+			clear(a.pending)
+			a.pendOrder = nil
 			a.setPlan(nil)
 		}
 	case "transcript.reset":
@@ -621,7 +630,9 @@ func (a *attacher) uiRequest(frame json.RawMessage) {
 	if _, ok := a.pending[f.ID]; !ok {
 		a.pendOrder = append(a.pendOrder, f.ID)
 	}
-	a.pending[f.ID] = frame
+	// 桌面请求仍占据待答位置，避免把输入误投给更早的请求或当作普通消息发出。
+	c, _ := uiprompt.SingleChoice(frame, uiprompt.Labels{})
+	a.pending[f.ID] = attachAsk{frame: frame, desktop: uiprompt.IsDesktopAsk(frame, c)}
 }
 
 func (a *attacher) resolve(id string) {
@@ -638,23 +649,26 @@ func (a *attacher) resolve(id string) {
 }
 
 // latestPending 是最近一个未决请求（输入行作答它）。
-func (a *attacher) latestPending() (string, json.RawMessage) {
+func (a *attacher) latestPending() attachAsk {
 	if len(a.pendOrder) == 0 {
-		return "", nil
+		return attachAsk{}
 	}
-	id := a.pendOrder[len(a.pendOrder)-1]
-	return id, a.pending[id]
+	return a.pending[a.pendOrder[len(a.pendOrder)-1]]
 }
 
 func (a *attacher) printAsk(id string) {
-	frame, ok := a.pending[id]
+	ask, ok := a.pending[id]
 	if !ok || a.askPrinted[id] || a.o.json {
 		return
 	}
 	a.askPrinted[id] = true
-	p := uiprompt.Describe(frame, uiprompt.Labels{Yes: "是", No: "否"})
+	p := uiprompt.Describe(ask.frame, uiprompt.Labels{Yes: "是", No: "否"})
 	a.endLine()
 	fmt.Fprintf(a.o.out, "[ask] %s\n", p.Title)
+	if ask.desktop {
+		fmt.Fprintln(a.o.out, desktopAskHint)
+		return
+	}
 	if p.Body != "" {
 		fmt.Fprintln(a.o.out, p.Body)
 	}
@@ -759,7 +773,7 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 	line = strings.TrimSpace(line)
 	if line == "" {
 		if a.state == string(apigen.ThreadStateWorking) && a.queuedCount > 0 && a.plan == nil {
-			if _, frame := a.latestPending(); frame == nil {
+			if a.latestPending().frame == nil {
 				return false, a.cmd(ctx, conn, map[string]any{"type": "abort_and_deliver_queue"})
 			}
 		}
@@ -772,11 +786,15 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 	case "/abort":
 		return false, a.cmd(ctx, conn, map[string]any{"type": "abort"})
 	}
-	if _, frame := a.latestPending(); frame != nil {
-		resp, err := uiprompt.AnswerText(frame, line)
+	if ask := a.latestPending(); ask.frame != nil {
+		if ask.desktop {
+			fmt.Fprintln(a.o.errw, desktopAskHint)
+			return false, nil
+		}
+		resp, err := uiprompt.AnswerText(ask.frame, line)
 		switch {
 		case errors.Is(err, uiprompt.ErrNeedOption):
-			fmt.Fprintf(a.o.errw, "请输入选项编号（1-%d）\n", len(uiprompt.Describe(frame, uiprompt.Labels{}).Options))
+			fmt.Fprintf(a.o.errw, "请输入选项编号（1-%d）\n", len(uiprompt.Describe(ask.frame, uiprompt.Labels{}).Options))
 			return false, nil
 		case errors.Is(err, uiprompt.ErrUnsupported):
 			fmt.Fprintln(a.o.errw, "这个请求无法在命令行作答，请在 Web 端处理")

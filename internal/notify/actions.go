@@ -12,8 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -46,25 +44,11 @@ var (
 	errInvalidOption = &Error{Status: http.StatusBadRequest, Code: "invalid_option", Message: "option out of range"}
 )
 
-// desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
-var desktopAskTitle = regexp.MustCompile(`^需要你操作桌面(?:（(?:登录|输入验证码|人工验证)）)?：[\s\S]+$`)
-
-func isDesktopAsk(frame json.RawMessage, c uiprompt.Choice) bool {
-	var meta struct {
-		Kind   string `json:"kind"`
-		Source string `json:"source"`
-	}
-	if json.Unmarshal(frame, &meta) == nil && (meta.Kind == "desktop_ask" || meta.Source == "desktop_ask") {
-		return true
-	}
-	return slices.Equal(c.Options, []string{"完成", "跳过"}) && desktopAskTitle.MatchString(c.Text)
-}
-
 // quickChoice 判断请求能否用通知按钮作答：uiprompt.SingleChoice 认可、2–3 个选项、每个选项是不超过
 // maxActionLabel 个字符的单行文字。桌面请求必须进线程操作，旧通知的按钮也不能直接作答。
 func quickChoice(frame json.RawMessage) (uiprompt.Choice, bool) {
 	c, ok := uiprompt.SingleChoice(frame, uiprompt.Labels{})
-	if !ok || c.Text == "" || len(c.Options) < minPushActions || len(c.Options) > maxPushActions || isDesktopAsk(frame, c) {
+	if !ok || c.Text == "" || len(c.Options) < minPushActions || len(c.Options) > maxPushActions || uiprompt.IsDesktopAsk(frame, c) {
 		return uiprompt.Choice{}, false
 	}
 	for _, o := range c.Options {

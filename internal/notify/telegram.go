@@ -245,7 +245,7 @@ func labelsFor(locale string) uiprompt.Labels {
 // Telegram 还支持长选项、表单和自由文本，只复用桌面判定，不套用推送的 quickChoice 限制。
 func telegramDesktopAsk(frame json.RawMessage) bool {
 	c, _ := uiprompt.SingleChoice(frame, uiprompt.Labels{})
-	return isDesktopAsk(frame, c)
+	return uiprompt.IsDesktopAsk(frame, c)
 }
 
 // telegramText 组装消息正文与（input 且可点选时的）按钮。
