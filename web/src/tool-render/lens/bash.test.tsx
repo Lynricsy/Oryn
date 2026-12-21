@@ -54,7 +54,7 @@ describe("bash 读数（T08）", () => {
 			/>,
 		);
 		const meta = container.querySelector(".tv-meta");
-		expect(meta?.querySelector(".tv-meta-err")).toHaveTextContent("exit 1");
+		expect(meta?.querySelector(".tv-meta-err")).toHaveTextContent("退出码 1");
 		expect(meta).toHaveTextContent("1 failed");
 		expect(meta?.querySelector(".tv-meta-ok")).toHaveTextContent("5 passed");
 	});

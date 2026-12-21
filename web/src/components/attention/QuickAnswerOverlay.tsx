@@ -2,11 +2,14 @@
  * 跨线程原地快答浮层（T05）与等待队列的应用级接线（T10、T19）。
  * - 队列：`lib/inbox.ts` 的 `waitingQueue`（等待输入的工作线程 + Bot 卡，等得最久的在前）。
  * - 唤出：动作「快答」（默认 ⇧⌘Y）或侧栏铃铛旁的「N 件等你」胶囊；不自动弹出，不切路由，原页面的滚动与草稿不受影响。
- * - 一次显示一项：可一触作答的复用 `QuickAnswer`（数字键 n 选第 n 个选项）；复杂审批、守门人、登录、桌面接管与没有快答的线程
- *   只给「去处理」（跳回原页面）。答完一项显示下一项；另一端已作答（`notifications.resolved` 或线程离开等你状态）时撤下这张卡。
+ * - 一次显示一项：可一触作答的复用 `QuickAnswer`（数字键 n 选第 n 个选项）；复杂审批、守门人、桌面请求（登录、验证码、
+ *   桌面接管等 `desktop_ask_user`，不论来自工作线程还是 Bot）与没有快答的线程只给「去处理」（跳回原页面）：桌面请求的
+ *   「完成」必须在桌面上真做完才能点，浮层里点了等于对 agent 谎报已完成。答完一项显示下一项；另一端已作答
+ *   （`notifications.resolved` 或线程离开等你状态）时撤下这张卡。同一线程几个待答请求并存时按请求（通知 id）各算一张卡。
  * - 预览不算已读：不发 focus、不标已读（在场推送据 focus 判断）。
- * - 键盘：Esc 关闭并把焦点还给唤出前的元素；输入法组字中的回车不响应；新卡出现时若还有键按着，要等它松开才接受数字键，
- *   上一张卡的按键（含自动重复）不会落到新卡上。
+ * - 键盘：Esc 关闭并把焦点还给唤出前的元素；Tab 在浮层内循环；输入法组字中的回车不响应；新卡出现时若还有键按着，要等它
+ *   松开才接受数字键、回车与空格（含按钮的键盘激活），上一张卡的按键（含自动重复）不会落到新卡上。
+ * - 浮层限高在视口内：问题正文独立滚动，选项与底部操作始终可见（站内快答不限问题长度）。
  * - `QuickAnswerHost`（应用壳挂一次）另登记「下一个等我的线程」（默认 ⇧⌘U，循环），并把等你作答的数量写进标签页标题
  *   「(N) Oryn」与 PWA 角标。
  */
@@ -27,6 +30,7 @@ import { useAttention } from "../../api/attention-queries";
 import { useRegisterActions } from "../../lib/actions";
 import type { AttentionQuickAnswer } from "../../lib/attention";
 import { useSharedClock } from "../../lib/clock";
+import { parseDesktopAsk } from "../../lib/desktop-ask";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	nextWaiting,
@@ -34,6 +38,7 @@ import {
 	waitingEntryHref,
 	waitingQueue,
 } from "../../lib/inbox";
+import { trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
@@ -146,20 +151,39 @@ export function WaitingPill(): ReactNode {
 	);
 }
 
-/** 一张卡的身份：同一线程再次进入等待（等待起点变了）算新卡。 */
+/**
+ * 一张卡的身份：同一线程再次进入等待（等待起点变了）或换了一个待答请求（通知 id 变了：同线程几个请求并存时答掉一个、
+ * 新一轮的通知晚于线程状态到达）都算新卡。
+ */
 function cardId(e: WaitingEntry): string {
-	return `${e.key}@${e.since}`;
+	return `${e.key}@${e.since}#${e.input?.id ?? e.card?.notificationId ?? ""}`;
 }
 
-/** 可一触作答时的通知与问题；复杂审批、守门人、桌面接管与没有快答的线程为 null（只给「去处理」）。 */
+/**
+ * 是否桌面请求（`desktop_ask_user`：登录、验证码、人工验证、桌面接管等）：Bot 卡按卡的种类，另按问题与选项的格式
+ * 识别（工作线程的 input 通知只是普通的「完成 / 跳过」二选一，服务端照样给快答）。
+ */
+function isDesktopAsk(e: WaitingEntry): boolean {
+	if (e.card?.kind === "desktop_ask") return true;
+	const q = e.card ? e.card.quickAnswer : e.input?.quickAnswer;
+	return (
+		q !== undefined &&
+		parseDesktopAsk(
+			q.question,
+			q.options.map((o) => o.label),
+		) !== null
+	);
+}
+
+/** 可一触作答时的通知与问题；复杂审批、守门人、桌面请求与没有快答的线程为 null（只给「去处理」）。 */
 function quickOf(
 	e: WaitingEntry,
 ): { id: string; quick: AttentionQuickAnswer } | null {
+	if (isDesktopAsk(e)) return null;
 	const c = e.card;
 	if (c)
 		return c.notificationId &&
 			c.quickAnswer &&
-			c.kind !== "desktop_ask" &&
 			c.kind !== "gate" &&
 			c.kind !== "gate_queued"
 			? { id: c.notificationId, quick: c.quickAnswer }
@@ -211,6 +235,7 @@ export function QuickAnswerOverlay({
 	const current = currentOf(visible, cursor);
 	const id = current ? cardId(current) : null;
 	const quick = current ? quickOf(current) : null;
+	const desktop = current ? isDesktopAsk(current) : false;
 
 	// 按着的键（code）；新卡出现时还有键按着就先不接受数字键，等全部松开
 	const held = useRef(new Set<string>());
@@ -255,10 +280,10 @@ export function QuickAnswerOverlay({
 		const n = visible[(i + 1) % visible.length];
 		if (n) setCursor({ key: n.key, since: n.since });
 	};
-	const done = () => {
-		if (!current) return;
-		const k = cardId(current);
-		setCursor({ key: current.key, since: current.since });
+	// 作答的提交可能晚于跳过才返回：按提交时的那张卡出列，不动当前显示的卡
+	const done = (e: WaitingEntry) => {
+		const k = cardId(e);
+		setCursor((c) => c ?? { key: e.key, since: e.since });
 		setAnswered((s) => new Set(s).add(k));
 	};
 
@@ -274,17 +299,29 @@ export function QuickAnswerOverlay({
 			e.preventDefault();
 			return;
 		}
+		if (e.key === "Tab") {
+			trapTab(e, e.currentTarget);
+			return;
+		}
 		const fresh = !held.current.has(e.code || e.key);
 		held.current.add(e.code || e.key);
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (e.key === "Enter" && e.target === e.currentTarget) {
-			e.preventDefault();
-			go();
+		// 换卡保护：这张卡出现之前就按着的键（含自动重复）要先松开；回车、空格（含按钮的键盘激活）与数字键共用
+		const ready = !e.repeat && fresh && armed.current === idRef.current;
+		if (e.key === "Enter" || e.key === " ") {
+			if (!ready) {
+				e.preventDefault();
+				return;
+			}
+			if (e.key === "Enter" && e.target === e.currentTarget) {
+				e.preventDefault();
+				go();
+			}
 			return;
 		}
 		if (/^[1-9]$/.test(e.key) && quick) {
 			e.preventDefault();
-			if (e.repeat || !fresh || armed.current !== idRef.current) return;
+			if (!ready) return;
 			const option = quick.quick.options[Number(e.key) - 1];
 			if (option) pick.current?.(option.i);
 		}
@@ -292,7 +329,7 @@ export function QuickAnswerOverlay({
 
 	const index = current ? visible.indexOf(current) + 1 : 0;
 	return (
-		<div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(12vh,calc(var(--safe-top)+1rem))]">
+		<div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(12vh,calc(var(--safe-top)+1rem))] pb-[max(1rem,var(--safe-bottom))]">
 			<button
 				type="button"
 				aria-label={t("common.close")}
@@ -308,9 +345,9 @@ export function QuickAnswerOverlay({
 				tabIndex={-1}
 				data-quick-overlay=""
 				onKeyDown={onKeyDown}
-				className="relative flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-lg outline-none"
+				className="relative flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-lg outline-none"
 			>
-				<header className="flex items-center gap-2 border-border border-b px-4 py-2.5 text-xs">
+				<header className="flex shrink-0 items-center gap-2 border-border border-b px-4 py-2.5 text-xs">
 					<Icon name="bolt" size={13} aria-hidden className="text-accent-ink" />
 					<span className="min-w-0 flex-1 truncate font-medium text-fg">
 						{t("attention.quick.title")}
@@ -336,6 +373,7 @@ export function QuickAnswerOverlay({
 						key={id ?? ""}
 						entry={current}
 						quick={quick}
+						desktop={desktop}
 						now={now}
 						pick={pick}
 						onDone={done}
@@ -346,7 +384,7 @@ export function QuickAnswerOverlay({
 					</p>
 				)}
 				{current && (
-					<footer className="flex items-center gap-2 border-border border-t px-4 py-2.5">
+					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
 							{t(quick ? "attention.quick.hintQuick" : "attention.quick.hint")}
 						</span>
@@ -360,11 +398,7 @@ export function QuickAnswerOverlay({
 							data-quick-go=""
 							onClick={go}
 						>
-							{t(
-								current.card?.kind === "desktop_ask"
-									? "attention.openComputer"
-									: "attention.handle",
-							)}
+							{t(desktop ? "attention.openComputer" : "attention.handle")}
 							<Icon name="chevronRight" size={12} aria-hidden />
 						</Button>
 					</footer>
@@ -377,15 +411,18 @@ export function QuickAnswerOverlay({
 function EntryBody({
 	entry,
 	quick,
+	desktop,
 	now,
 	pick,
 	onDone,
 }: {
 	entry: WaitingEntry;
 	quick: { id: string; quick: AttentionQuickAnswer } | null;
+	/** 桌面请求：只给「去处理」，标出要去电脑上操作 */
+	desktop: boolean;
 	now: number;
 	pick: { current: ((option: number) => void) | null };
-	onDone: () => void;
+	onDone: (entry: WaitingEntry) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const title = entry.card
@@ -395,17 +432,21 @@ function EntryBody({
 	return (
 		<div
 			data-quick-card={entry.key}
-			className="flex min-w-0 flex-col gap-2 px-4 pt-3 pb-3.5"
+			className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-4 pt-3 pb-3.5"
 		>
-			<div className="flex min-w-0 items-baseline gap-2">
+			<div className="flex min-w-0 shrink-0 items-baseline gap-2">
 				<h3 className="m-0 min-w-0 flex-1 truncate font-medium text-fg text-sm">
 					{title}
 				</h3>
 				<Waited since={entry.since} now={now} className="shrink-0 text-2xs" />
 			</div>
-			{entry.card && (
-				<p className="-mt-1 m-0 truncate text-muted text-xs">
-					{t(waitingActionKey(entry.card))}
+			{(entry.card || desktop) && (
+				<p className="-mt-1 m-0 shrink-0 truncate text-muted text-xs">
+					{t(
+						entry.card
+							? waitingActionKey(entry.card)
+							: "attention.action.desktop_ask",
+					)}
 				</p>
 			)}
 			{quick ? (
@@ -413,11 +454,11 @@ function EntryBody({
 					id={quick.id}
 					quick={quick.quick}
 					pick={pick}
-					onDone={onDone}
+					onDone={() => onDone(entry)}
 				/>
 			) : (
 				preview && (
-					<p className="m-0 line-clamp-4 whitespace-pre-wrap break-words rounded-md bg-inset px-3 py-2 text-muted text-xs leading-relaxed">
+					<p className="m-0 line-clamp-4 shrink-0 whitespace-pre-wrap break-words rounded-md bg-inset px-3 py-2 text-muted text-xs leading-relaxed">
 						{preview}
 					</p>
 				)
@@ -446,5 +487,13 @@ function QuickBody({
 			pick.current = null;
 		};
 	});
-	return <QuickAnswerBody quick={quick} state={state} hotkeys />;
+	return (
+		<QuickAnswerBody
+			quick={quick}
+			state={state}
+			className="flex-1"
+			hotkeys
+			scrollable
+		/>
+	);
 }

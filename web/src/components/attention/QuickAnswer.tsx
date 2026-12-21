@@ -3,9 +3,13 @@
  * 真正会执行的命令）+ 选项按钮，走 `POST notifications/{id}/answer`。作答成功或得到 409 `input_resolved`（已在别处作答 / 取消）
  * 都把这条通知记为已解决并调 `onDone`，这一块随之消失；409 另用 toast 说明。
  * 快答浮层要用键盘选项（数字键）：作答逻辑在 `useQuickAnswer`，界面在 `QuickAnswerBody`，`QuickAnswer` 是两者的组合。
+ * 「提交中」按通知 id 记在组件之外：卡片卸载又挂回（浮层跳过再切回、关掉再打开、收件箱行重排）后仍是提交中，
+ * 同一条通知不会在请求未返回时再提交一次。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
 import { notificationsStore } from "../../state/notifications";
@@ -20,16 +24,27 @@ export interface QuickAnswerState {
 	pick(option: number): Promise<void>;
 }
 
+/** 正在提交的作答：通知 id → 选项（见文件头）。 */
+const submitting = createStore<ReadonlyMap<string, number>>(() => new Map());
+
+function setSubmitting(id: string, option: number | null): void {
+	const next = new Map(submitting.getState());
+	if (option === null) next.delete(id);
+	else next.set(id, option);
+	submitting.setState(next, true);
+}
+
 /** 一触作答的提交（见文件头）：`id` 为通知 id，`onDone` 在作答成功或已在别处作答时调用。 */
 export function useQuickAnswer(
 	id: string,
 	onDone?: () => void,
 ): QuickAnswerState {
 	const { t } = useTranslation();
-	const [busy, setBusy] = useState<number | null>(null);
+	const busy = useStore(submitting, (s) => s.get(id) ?? null);
 	const [error, setError] = useState<unknown>(null);
 	const pick = async (option: number) => {
-		setBusy(option);
+		if (submitting.getState().has(id)) return;
+		setSubmitting(id, option);
 		setError(null);
 		try {
 			await unwrap(
@@ -41,7 +56,6 @@ export function useQuickAnswer(
 			notificationsStore.getState().onResolved([id], Date.now());
 			onDone?.();
 		} catch (e) {
-			setBusy(null);
 			if (e instanceof ApiError && e.code === "input_resolved") {
 				showToast({ text: t("inbox.answeredElsewhere") });
 				notificationsStore.getState().onResolved([id], Date.now());
@@ -49,6 +63,8 @@ export function useQuickAnswer(
 				return;
 			}
 			setError(e);
+		} finally {
+			setSubmitting(id, null);
 		}
 	};
 	return { busy, error, pick };
@@ -77,17 +93,30 @@ export function QuickAnswerBody({
 	state: { busy, error, pick },
 	className = "",
 	hotkeys = false,
+	scrollable = false,
 }: {
 	quick: AttentionQuickAnswer;
 	state: QuickAnswerState;
 	className?: string;
 	/** 选项前标出数字键（快答浮层：第 n 个选项按 n） */
 	hotkeys?: boolean;
+	/**
+	 * 外层限高时问题独立滚动、选项始终可见（快答浮层）：问题区可聚焦，键盘也能滚动。
+	 * 站内快答不限问题长度（审批里的多行命令），不能让正文把选项推出视口。
+	 */
+	scrollable?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
-		<div data-inbox-quick="" className={`flex flex-col gap-2.5 ${className}`}>
-			<p className="flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm">
+		<div
+			data-inbox-quick=""
+			className={`flex min-h-0 flex-col gap-2.5 ${className}`}
+		>
+			<p
+				data-quick-scroll={scrollable ? "" : undefined}
+				tabIndex={scrollable ? 0 : undefined}
+				className={`flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm ${scrollable ? "min-h-0 overflow-y-auto overscroll-contain outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]" : ""}`}
+			>
 				<Icon
 					name="question"
 					size={13}
@@ -105,7 +134,7 @@ export function QuickAnswerBody({
 			<div
 				role="group"
 				aria-label={t("inbox.answer")}
-				className="flex flex-wrap items-center gap-1.5"
+				className="flex shrink-0 flex-wrap items-center gap-1.5"
 			>
 				{quick.options.map((o, n) => (
 					<Button
