@@ -242,13 +242,13 @@ describe("收件箱页", () => {
 		expect(indexStore.getState().threads.wt?.archivedAt).toBeUndefined();
 	});
 
-	it("可一触作答：审批原文纯文本显示；作答后按钮消失；409 时提示并换成同线程更早的未决提问；WS 解决事件同样撤掉", async () => {
-		// mock 后端里两条带 quickAnswer 的 input 通知：…04（Docker 审批）与 …05（侧栏折叠）
-		const ask = (
-			id: string,
-			createdAt: number,
-			question: string,
-		): AppNotification => ({
+	function ask(
+		id: string,
+		createdAt: number,
+		question: string,
+		labels = ["允许", "拒绝"],
+	): AppNotification {
+		return {
 			id,
 			kind: "input",
 			threadId: "wait",
@@ -259,12 +259,70 @@ describe("收件箱页", () => {
 			deliveries: [],
 			quickAnswer: {
 				question,
-				options: [
-					{ i: 0, label: "允许" },
-					{ i: 1, label: "拒绝" },
-				],
+				options: labels.map((label, i) => ({ i, label })),
 			},
+		};
+	}
+
+	const desktop = ask("n-desk", NOW, "需要你操作桌面（登录）：登录 GitHub", [
+		"完成",
+		"跳过",
+	]);
+
+	it("旧通知里的桌面请求只链接到工作线程，不显示完成或跳过", () => {
+		notificationsStore.setState({ items: [desktop] });
+		indexStore.getState().setAll([th("wait", { state: "awaiting_input" })], 1);
+		mount();
+		expect(screen.queryByRole("button", { name: /^(完成|跳过)$/ })).toBeNull();
+		expect(screen.getByRole("link", { name: /登录 GitHub/ })).toHaveAttribute(
+			"href",
+			"/t/wait",
+		);
+	});
+
+	it.each(["desktop_ask", "ask"])(
+		"Bot 桌面请求（%s）即使附有快答也只给跳转入口",
+		async (kind) => {
+			attention = {
+				...EMPTY,
+				waiting: [
+					{
+						kind,
+						botId: "bot_primary",
+						threadId: "bt",
+						requestId: "req",
+						notificationId: "n-bot",
+						title: "登录邮箱",
+						summary: "",
+						createdAt: NOW,
+						quickAnswer: desktop.quickAnswer,
+					},
+				],
+			};
+			mount();
+			const card = await screen.findByRole("article");
+			expect(within(card).queryByRole("button")).toBeNull();
+			expect(within(card).getByRole("link")).toHaveAttribute(
+				"href",
+				kind === "desktop_ask" ? "/assistant/computer" : "/assistant/bt",
+			);
+		},
+	);
+
+	it("旧快答被服务端拒绝时保留待答状态，提示进线程处理", async () => {
+		// 本地仍有按钮，但 mock 后端的 …03 不支持快答。
+		notificationsStore.setState({
+			items: [ask("ntf_01JD0000000000000000000003", NOW, "继续吗？")],
 		});
+		indexStore.getState().setAll([th("wait", { state: "awaiting_input" })], 1);
+		mount();
+		fireEvent.click(screen.getByRole("button", { name: "允许" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("打开线程");
+		expect(notificationsStore.getState().items[0]?.resolvedAt).toBeUndefined();
+	});
+
+	it("可一触作答：审批原文纯文本显示；作答后按钮消失；409 时提示并换成同线程更早的未决提问；WS 解决事件同样撤掉", async () => {
+		// mock 后端里两条带 quickAnswer 的 input 通知：…04（Docker 审批）与 …05（侧栏折叠）
 		const q2 = "Command: echo `rm -rf /tmp/x`\n允许？";
 		// 线程状态在通知之后才变（agent 断线重放同一请求）：通知仍有效
 		notificationsStore.setState({

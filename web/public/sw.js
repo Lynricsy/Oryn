@@ -43,6 +43,7 @@ const TEXT = /^zh\b/i.test(self.navigator.language ?? "")
 			no: "否",
 			answered: "已作答",
 			elsewhere: "已在别处作答",
+			openThread: "请点按打开线程处理",
 			failed: "作答失败，点按打开 Oryn",
 		}
 	: {
@@ -50,6 +51,7 @@ const TEXT = /^zh\b/i.test(self.navigator.language ?? "")
 			no: "No",
 			answered: "Answered",
 			elsewhere: "Already answered elsewhere",
+			openThread: "Tap to open the thread and respond there.",
 			failed: "Couldn't answer. Tap to open Oryn.",
 		};
 
@@ -169,6 +171,7 @@ async function answer(n, action) {
 			});
 			if (res.ok) result = "answered";
 			else if (res.status === 409) result = "elsewhere";
+			else if (res.status === 422) result = "openThread";
 		} catch {
 			// 网络错误：按失败处理
 		}
@@ -177,7 +180,10 @@ async function answer(n, action) {
 	const shown = await self.registration.getNotifications({ tag: n.tag });
 	const same = shown.find((x) => x.data?.id === data.id);
 	if (!same && shown.length > 0) return;
-	if (failed && (withdrawn.has(data.id) || same?.data?.state === "elsewhere"))
+	if (
+		(failed || result === "openThread") &&
+		(withdrawn.has(data.id) || same?.data?.state === "elsewhere")
+	)
 		return;
 	await self.registration.showNotification(
 		n.title,

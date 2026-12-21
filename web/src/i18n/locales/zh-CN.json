@@ -246,6 +246,7 @@
 		"markAllRead": "全部标为已读",
 		"answer": "作答",
 		"answeredElsewhere": "已在别处作答",
+		"openToAnswer": "此请求不能一触作答，请打开线程处理。",
 		"exitCode": "退出码 {{code}}",
 		"cause": {
 			"image_pull_denied": "拉取环境镜像被拒绝：镜像不存在或没有权限",

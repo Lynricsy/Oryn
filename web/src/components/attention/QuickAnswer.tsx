@@ -62,7 +62,11 @@ export function useQuickAnswer(
 				onDone?.();
 				return;
 			}
-			setError(e);
+			setError(
+				e instanceof ApiError && e.code === "not_answerable"
+					? t("inbox.openToAnswer")
+					: e,
+			);
 		} finally {
 			setSubmitting(id, null);
 		}

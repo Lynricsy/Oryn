@@ -30,7 +30,7 @@ import { useAttention } from "../../api/attention-queries";
 import { useRegisterActions } from "../../lib/actions";
 import type { AttentionQuickAnswer } from "../../lib/attention";
 import { useSharedClock } from "../../lib/clock";
-import { parseDesktopAsk } from "../../lib/desktop-ask";
+import { isDesktopAsk } from "../../lib/desktop-ask";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	nextWaiting,
@@ -159,27 +159,10 @@ function cardId(e: WaitingEntry): string {
 	return `${e.key}@${e.since}#${e.input?.id ?? e.card?.notificationId ?? ""}`;
 }
 
-/**
- * 是否桌面请求（`desktop_ask_user`：登录、验证码、人工验证、桌面接管等）：Bot 卡按卡的种类，另按问题与选项的格式
- * 识别（工作线程的 input 通知只是普通的「完成 / 跳过」二选一，服务端照样给快答）。
- */
-function isDesktopAsk(e: WaitingEntry): boolean {
-	if (e.card?.kind === "desktop_ask") return true;
-	const q = e.card ? e.card.quickAnswer : e.input?.quickAnswer;
-	return (
-		q !== undefined &&
-		parseDesktopAsk(
-			q.question,
-			q.options.map((o) => o.label),
-		) !== null
-	);
-}
-
-/** 可一触作答时的通知与问题；复杂审批、守门人、桌面请求与没有快答的线程为 null（只给「去处理」）。 */
+/** 可一触作答时的通知与问题；复杂审批、守门人与没有快答的线程为 null（只给「去处理」）。 */
 function quickOf(
 	e: WaitingEntry,
 ): { id: string; quick: AttentionQuickAnswer } | null {
-	if (isDesktopAsk(e)) return null;
 	const c = e.card;
 	if (c)
 		return c.notificationId &&
@@ -234,8 +217,8 @@ export function QuickAnswerOverlay({
 	);
 	const current = currentOf(visible, cursor);
 	const id = current ? cardId(current) : null;
-	const quick = current ? quickOf(current) : null;
-	const desktop = current ? isDesktopAsk(current) : false;
+	const desktop = isDesktopAsk(current?.card ?? current?.input);
+	const quick = current && !desktop ? quickOf(current) : null;
 
 	// 按着的键（code）；新卡出现时还有键按着就先不接受数字键，等全部松开
 	const held = useRef(new Set<string>());

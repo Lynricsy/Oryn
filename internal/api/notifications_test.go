@@ -431,6 +431,7 @@ func TestAnswerNotificationAPI(t *testing.T) {
 		insert("done", "", ""),
 		insert("input", "r2", `{"type":"extension_ui_request","id":"r2","method":"input","title":"名字？"}`),
 		insert("input", "r3", `{"type":"plan_proposal","title":"计划"}`),
+		insert("input", "r4", `{"type":"extension_ui_request","id":"r4","method":"select","title":"需要你操作桌面（登录）：登录 GitHub","options":["完成","跳过"]}`),
 	} {
 		st, code, _ = answer(id, map[string]int{"option": 0})
 		assert.Equal(t, 422, st)

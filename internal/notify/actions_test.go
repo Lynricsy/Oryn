@@ -116,6 +116,57 @@ func (f *fixture) inputNotification(threadID, requestID string, fr json.RawMessa
 	return db.Notification{}
 }
 
+func TestQuickChoiceDesktopAsk(t *testing.T) {
+	both := []string{"完成", "跳过"}
+	for _, tc := range []struct {
+		name    string
+		title   string
+		options []string
+		allow   bool
+	}{
+		{"登录", "需要你操作桌面（登录）：登录 GitHub", both, false},
+		{"验证码", "需要你操作桌面（输入验证码）：短信", both, false},
+		{"多行原因", "需要你操作桌面（人工验证）：完成验证\n再继续", both, false},
+		{"其他", "需要你操作桌面：确认", both, false},
+		{"普通二选一", "任务进度？", both, true},
+		{"选项顺序不同", "需要你操作桌面：确认", []string{"跳过", "完成"}, true},
+		{"未知事项", "需要你操作桌面（未知）：确认", both, true},
+		{"缺少原因", "需要你操作桌面：", both, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := frame(map[string]any{"method": "select", "title": tc.title, "options": tc.options})
+			_, ok := quickChoice(req)
+			assert.Equal(t, tc.allow, ok)
+		})
+	}
+	for _, key := range []string{"kind", "source"} {
+		t.Run(key, func(t *testing.T) {
+			req := frame(map[string]any{"method": "select", "title": "请操作", "options": both, key: "desktop_ask"})
+			_, ok := quickChoice(req)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func TestDesktopAskOnlyOpensThread(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	req := frame(map[string]any{"method": "select", "title": "需要你操作桌面（登录）：登录 GitHub", "options": []string{"完成", "跳过"}})
+	n := f.inputNotification(id, "r1", req)
+	assert.Nil(t, QuickAnswer(n))
+	b, err := pushPayload(Message{NotificationID: n.ID, Kind: KindInput, ThreadID: id, Request: req, Body: n.Body})
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(b, &payload))
+	assert.NotContains(t, payload, "actions")
+	assert.Equal(t, "/t/"+id, payload["url"])
+	for _, option := range []int{0, 1} {
+		_, err := f.s.Answer(f.ctx, n.ID, option)
+		assert.ErrorIs(t, err, errNotAnswerable)
+	}
+	assert.Empty(t, f.th.UICalls())
+}
+
 func TestAnswer(t *testing.T) {
 	f := newFixture(t)
 	id := f.thread("t")
