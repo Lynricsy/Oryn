@@ -15235,17 +15235,17 @@ export interface components {
         /**
          * @description 回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
          *     `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
-         *     `done` / `open` 是这个 Bot 自己的工作；`otherBots` / `ownerThreads` 只在主 Bot 的回顾里出现。
+         *     `done` / `open` 是这个 Bot 自己的工作；`projects` / `otherBots` 只在主 Bot 的回顾里出现。
          */
         RecapContent: {
             /** @description 一句话总览（≤120 字） */
             headline: string;
+            /** @description 主 Bot 的回顾：主人自己开的线程（不归任何 Bot），按项目各写一段总体进展；回顾卡放在导语下、不带段标题 */
+            projects?: components["schemas"]["RecapProjectLine"][];
             done?: components["schemas"]["RecapLine"][];
             open?: components["schemas"]["RecapOpenLine"][];
             /** @description 主 Bot 的回顾：别的 Bot 派出的线程 */
             otherBots?: components["schemas"]["RecapThreadLine"][];
-            /** @description 主 Bot 的回顾：不归任何 Bot 的线程（主人自己开的） */
-            ownerThreads?: components["schemas"]["RecapThreadLine"][];
             next?: components["schemas"]["RecapNext"][];
         };
         RecapLine: {
@@ -15258,6 +15258,13 @@ export interface components {
             text: string;
             /** @enum {string} */
             state: "running" | "waiting_owner" | "blocked" | "error";
+            refs?: string[];
+        };
+        RecapProjectLine: {
+            /** @description 项目名（≤40 字；不属于项目的线程由 Bot 起一个名字，如「其他」） */
+            project: string;
+            /** @description 这个项目在时间窗里的总体进展（≤300 字） */
+            text: string;
             refs?: string[];
         };
         RecapThreadLine: {

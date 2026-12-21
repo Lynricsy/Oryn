@@ -3,8 +3,9 @@
  * - 刊头：强调色淡染的一条（`recap-card.css`），左边是日历块（月 + 大号日期，时间窗终点，按设置的时区与界面语言），中间是
  *   「每日回顾」+ 星期与覆盖起点，宽卡右侧三格数字（做成 / 在路上 / 建议）。
  * - 导语（`headline`）比正文大一档、左侧一道强调色竖线；还没流到时是两条占位。
- * - 各段，空段不显示，段标题前是同色系的图标色块：「做成了」（完成色圆底的勾，超过 {@link DONE_FIRST} 条折叠其余）、
- *   「还在路上」（行首是带图标的状态标签，颜色不是唯一的信号）；主 Bot 的回顾另有「其他 Bot 的线程」「你开的线程」两段
+ * - 主 Bot 的回顾在导语下先列主人自己开的线程，按项目各一段总体进展（项目名 + 正文 + 引用），不带段标题：这是回顾的主体。
+ * - 其后各段，空段不显示，段标题前是同色系的图标色块：「做成了」（完成色圆底的勾，超过 {@link DONE_FIRST} 条折叠其余）、
+ *   「还在路上」（行首是带图标的状态标签，颜色不是唯一的信号）；主 Bot 的回顾另有「其他 Bot 的线程」
  *   （行首同样是状态标签，多一个「做完了」）；「今天建议」（每条一块浅底瓦片：实心序号、标题、淡色理由；带建议卡的给「开始」「不要了」，
  *   状态随建议卡实时变化：已开始 / 已不要 / 已过期；结果到之前按钮不可点；没有 `ask` 的只展示）。
  * - 引用是紧凑的胶囊：事项（状态点 + 编号 + 标题，取已缓存的事项列表）、线程（索引里的标题与状态，点进线程）、PR（`repo#34`，
@@ -86,14 +87,13 @@ const STATE_ICON: Record<RecapThreadState, IconName> = {
 	error: "alert",
 };
 
-/** 段落标题前的色块：做成了用完成色，还在路上用强调色，两段线程用中性色，今天建议用提示色。 */
-type SectionTone = "done" | "open" | "bots" | "owner" | "next";
+/** 段落标题前的色块：做成了用完成色，还在路上用强调色，其他 Bot 的线程用中性色，今天建议用提示色。 */
+type SectionTone = "done" | "open" | "bots" | "next";
 
 const SECTION_BADGE: Record<SectionTone, string> = {
 	done: "bg-ok/12 text-ok-ink",
 	open: "bg-accent/12 text-accent-ink",
 	bots: "bg-fg/[0.06] text-muted",
-	owner: "bg-fg/[0.06] text-muted",
 	next: "bg-warn/15 text-warn-ink",
 };
 
@@ -101,7 +101,6 @@ const SECTION_ICON: Record<SectionTone, IconName> = {
 	done: "checkCircle",
 	open: "circleHalf",
 	bots: "robot",
-	owner: "user",
 	next: "lightbulb",
 };
 
@@ -246,6 +245,39 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 						<span aria-hidden className="recap-skel h-3.5 w-3/5" />
 					</div>
 				)}
+				{recap.projects.length > 0 && (
+					<section
+						aria-label={t("proactive.recap.projects")}
+						data-testid="recap-projects"
+						className={`mt-4 ${fade}`}
+					>
+						<ul className="m-0 flex list-none flex-col gap-3 p-0">
+							{recap.projects.map((p, i) => (
+								<li
+									// biome-ignore lint/suspicious/noArrayIndexKey: 条目没有 id，流式中只在末尾追加
+									key={i}
+									className={`grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
+								>
+									<span
+										aria-hidden
+										className="mt-[5px] flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-accent/12 text-accent-ink"
+									>
+										<Icon name="folder" size={11} />
+									</span>
+									<div className="min-w-0">
+										<p className="m-0 font-semibold text-fg text-sm leading-7">
+											{p.project}
+										</p>
+										<p className="m-0 break-words text-fg text-sm leading-6">
+											{p.text}
+											<InlineRefs refs={p.refs} items={items} />
+										</p>
+									</div>
+								</li>
+							))}
+						</ul>
+					</section>
+				)}
 				{recap.done.length > 0 && (
 					<Section
 						label={t("proactive.recap.done")}
@@ -297,7 +329,6 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 					[
 						["open", recap.open],
 						["bots", recap.otherBots],
-						["owner", recap.ownerThreads],
 					] as const
 				).map(
 					([tone, lines]) =>
@@ -612,10 +643,10 @@ const NO_ITEMS: ItemIndex = new Map();
 
 function hasItemRef(recap: RecapView): boolean {
 	return [
+		...recap.projects,
 		...recap.done,
 		...recap.open,
 		...recap.otherBots,
-		...recap.ownerThreads,
 		...recap.next,
 	].some((l) => l.refs.some((r) => parseRecapRef(r).kind === "item"));
 }

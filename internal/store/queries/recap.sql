@@ -112,12 +112,14 @@ LIMIT @lim;
 
 -- The primary bot's recap also covers every other work thread active in the window, in two groups: unassigned = 1 lists
 -- threads no bot sent out (the owner's own, their sub-threads, automations without a bot); unassigned = 0 lists threads
--- other bots sent out, with the bot's display name.
+-- other bots sent out, with the bot's display name. Both carry the project name ('' = no project).
 -- name: ListRecapOtherThreads :many
 SELECT w.id, w.title, w.state, w.created_at, w.state_changed_at, w.last_message_at, w.shipped_at, w.archived_at,
-       CAST(COALESCE(b.name, b.short_id, w.origin_bot_id, '') AS TEXT) AS bot_name
+       CAST(COALESCE(b.name, b.short_id, w.origin_bot_id, '') AS TEXT) AS bot_name,
+       CAST(COALESCE(p.name, '') AS TEXT) AS project_name
 FROM threads w
 LEFT JOIN bots b ON b.id = w.origin_bot_id
+LEFT JOIN projects p ON p.id = w.project_id
 WHERE w.kind = 'work' AND w.hidden = 0
   AND CASE WHEN CAST(@unassigned AS INTEGER) = 1 THEN w.origin_bot_id IS NULL
            ELSE w.origin_bot_id IS NOT NULL AND w.origin_bot_id != CAST(@bot_id AS TEXT) END

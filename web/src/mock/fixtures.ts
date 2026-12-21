@@ -6644,11 +6644,16 @@ export const M54_RECAP = {
 				refs: [M9_IDS.run2],
 			},
 		],
-		ownerThreads: [
+		projects: [
 			{
-				text: "你开的「补 M9 截图矩阵」还在跑，今天能出对比图",
-				state: "running",
-				refs: [M9_IDS.run3],
+				project: "Oryn",
+				text: "开了 5 条线程：侧栏折叠和定时对话框两条已交付，截图矩阵还在跑、今天能出对比图；有一条在等你确认要不要算已归档的运行。",
+				refs: [M9_IDS.run3, M9_IDS.spaceNeedsYou],
+			},
+			{
+				project: "oryn-demo/webapp",
+				text: "两条线程都在收尾：#142 评审意见处理完，#141 的迁移测试还在查超时。",
+				refs: ["oryn-demo/webapp#142"],
 			},
 		],
 		next: [
@@ -6680,8 +6685,8 @@ export function m54RecapContent(): Schemas["RecapContent"] {
 		headline: c.headline,
 		done: c.done.map((d) => ({ ...d, refs: [...("refs" in d ? d.refs : [])] })),
 		open: c.open.map((o) => ({ ...o, refs: [...o.refs] })),
+		projects: c.projects.map((p) => ({ ...p, refs: [...p.refs] })),
 		otherBots: c.otherBots.map((o) => ({ ...o, refs: [...o.refs] })),
-		ownerThreads: c.ownerThreads.map((o) => ({ ...o, refs: [...o.refs] })),
 		next: c.next.map((n, i) => {
 			const sid = M54_RECAP.suggestionIds[i];
 			return { ...n, refs: [...n.refs], ...(sid ? { suggestionId: sid } : {}) };

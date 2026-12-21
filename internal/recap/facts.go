@@ -24,6 +24,8 @@ const (
 	// textMax 是每个字符串字段的字数上限。
 	textMax                                                     = 200
 	maxTurns, maxSaid, maxThreads, maxItems, maxEvents, maxRuns = 40, 20, 30, 20, 60, 20
+	// maxOwnerThreads 是主人自己线程的条数上限：这是主 Bot 回顾的主体，一天可能很多，比别的组多取一倍。
+	maxOwnerThreads = 2 * maxThreads
 	// maxEventsPerItem 是每件事项带的窗口内事件上限。
 	maxEventsPerItem = 5
 )
@@ -34,9 +36,11 @@ type Facts struct {
 	Turns   []Turn   `json:"turns,omitempty"`
 	Said    []Said   `json:"said,omitempty"`
 	Threads []Thread `json:"threads,omitempty"`
-	// OtherBotThreads 与 OwnerThreads 只出现在主 Bot 的素材里：别的 Bot 派出的线程（带 bot），不归任何 Bot 的线程。
+	// OtherBotThreads、OwnerThreads 与 OwnerProjects 只出现在主 Bot 的素材里：别的 Bot 派出的线程（带 bot），不归任何 Bot
+	// 的线程（带 project），以及后者按项目的计数（取自裁剪前的全部，回顾按项目写总体时用）。
 	OtherBotThreads []Thread       `json:"otherBotThreads,omitempty"`
 	OwnerThreads    []Thread       `json:"ownerThreads,omitempty"`
+	OwnerProjects   []Project      `json:"ownerProjects,omitempty"`
 	Items           []Item         `json:"items,omitempty"`
 	ScheduleRuns    []Run          `json:"scheduleRuns,omitempty"`
 	Waiting         Waiting        `json:"waiting"`
@@ -71,7 +75,9 @@ type Thread struct {
 	Ref   string `json:"ref"`
 	Title string `json:"title"`
 	// Bot 是派出它的 Bot 的显示名（只在 OtherBotThreads 里）。
-	Bot          string `json:"bot,omitempty"`
+	Bot string `json:"bot,omitempty"`
+	// Project 是所属项目名（只在 OtherBotThreads、OwnerThreads 里；没有项目时省略）。
+	Project      string `json:"project,omitempty"`
 	State        string `json:"state"`
 	Created      string `json:"created,omitempty"`
 	StateChanged string `json:"stateChanged,omitempty"`
@@ -79,6 +85,16 @@ type Thread struct {
 	Shipped      string `json:"shipped,omitempty"`
 	Archived     string `json:"archived,omitempty"`
 	Pulls        []Pull `json:"pulls,omitempty"`
+}
+
+// Project 是主人的线程在一个项目里的计数（project 为空 = 不属于任何项目）。
+type Project struct {
+	Project string `json:"project"`
+	Threads int    `json:"threads"`
+	// States 是这些线程现在的状态 → 条数。
+	States  map[string]int `json:"states"`
+	Created int            `json:"created,omitempty"`
+	Shipped int            `json:"shipped,omitempty"`
 }
 
 // Pull 是线程关联的 PR（不带标题与作者）。
@@ -175,14 +191,19 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 	}
 	if botID == bots.PrimaryID {
 		for _, unassigned := range []int64{0, 1} {
+			lim := int64(maxThreads)
+			if unassigned == 1 {
+				lim = maxOwnerThreads
+			}
 			rows, err := q.ListRecapOtherThreads(ctx, db.ListRecapOtherThreadsParams{
-				Unassigned: unassigned, BotID: botID, Since: s, Until: u, Lim: maxThreads,
+				Unassigned: unassigned, BotID: botID, Since: s, Until: u, Lim: lim,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("recap: 读取其余线程: %w", err)
 			}
 			for _, t := range rows {
 				x := thread(t.ID, t.Title, t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt)
+				x.Project = clip(t.ProjectName)
 				if unassigned == 1 {
 					f.OwnerThreads = append(f.OwnerThreads, x)
 				} else {
@@ -191,6 +212,7 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 				}
 			}
 		}
+		f.OwnerProjects = projectCounts(f.OwnerThreads)
 	}
 	if err := f.addPulls(ctx, q, atp); err != nil {
 		return nil, err
@@ -245,6 +267,34 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 		return nil, fmt.Errorf("recap: 读取建议: %w", err)
 	}
 	return f, nil
+}
+
+// projectCounts 按项目数主人的线程，项目按条数从多到少（同样多按名字）。
+func projectCounts(ths []Thread) []Project {
+	var out []Project
+	for _, t := range ths {
+		i := slices.IndexFunc(out, func(p Project) bool { return p.Project == t.Project })
+		if i < 0 {
+			out = append(out, Project{Project: t.Project, States: map[string]int{}})
+			i = len(out) - 1
+		}
+		p := &out[i]
+		p.Threads++
+		p.States[t.State]++
+		if t.Created != "" {
+			p.Created++
+		}
+		if t.Shipped != "" {
+			p.Shipped++
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Project) int {
+		if a.Threads != b.Threads {
+			return b.Threads - a.Threads
+		}
+		return strings.Compare(a.Project, b.Project)
+	})
+	return out
 }
 
 // addPulls 给三组线程接上关联的 PR（一次查询）。
@@ -308,17 +358,19 @@ func (f *Facts) shrink() bool {
 		}
 		f.Omitted[name]++
 	}
-	// dropThread 从条数最多、且多于 keep 条的那组线程删最旧的一条（线程按最近活动从新到旧排）：三组轮流变短，繁忙时
-	// 哪一组都不会整组消失；同样多时先删别的 Bot 的、再删主人的、最后删它自己派出的。
+	// dropThread 从多于 keep 条的组里挑「条数 × 权重」最大的一组删最旧的一条（线程按最近活动从新到旧排）：三组轮流变短，
+	// 繁忙时哪一组都不会整组消失。主人的线程是主 Bot 回顾的主体，权重减半，保留的条数约是别组的两倍；同样大时先删别的
+	// Bot 的、再删它自己派出的、最后删主人的。
 	dropThread := func(keep int) bool {
 		groups := []struct {
-			name string
-			list *[]Thread
-		}{{"otherBotThreads", &f.OtherBotThreads}, {"ownerThreads", &f.OwnerThreads}, {"threads", &f.Threads}}
-		pick := -1
+			name   string
+			list   *[]Thread
+			weight int
+		}{{"otherBotThreads", &f.OtherBotThreads, 2}, {"threads", &f.Threads, 2}, {"ownerThreads", &f.OwnerThreads, 1}}
+		pick, best := -1, 0
 		for i, g := range groups {
-			if n := len(*g.list); n > keep && (pick < 0 || n > len(*groups[pick].list)) {
-				pick = i
+			if n := len(*g.list); n > keep && n*g.weight > best {
+				pick, best = i, n*g.weight
 			}
 		}
 		if pick < 0 {

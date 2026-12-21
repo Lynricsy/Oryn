@@ -23,7 +23,10 @@ describe("normalizeRecap", () => {
 				otherBots: [
 					{ text: "运维 Bot 的证书续期做完了", state: "done", refs: ["T-1"] },
 				],
-				ownerThreads: [{ text: "你的文档线程", state: "napping" }],
+				projects: [
+					{ project: " Oryn ", text: "文档交付了", refs: ["T-2", "T-2"] },
+					{ project: "还没流到正文" },
+				],
 				next: [
 					{
 						title: "合并 #142",
@@ -46,7 +49,7 @@ describe("normalizeRecap", () => {
 			otherBots: [
 				{ text: "运维 Bot 的证书续期做完了", state: "done", refs: ["T-1"] },
 			],
-			ownerThreads: [{ text: "你的文档线程", state: "running", refs: [] }],
+			projects: [{ project: "Oryn", text: "文档交付了", refs: ["T-2"] }],
 			next: [
 				{
 					title: "合并 #142",
@@ -62,8 +65,8 @@ describe("normalizeRecap", () => {
 			headline: "",
 			done: [],
 			open: [],
+			projects: [],
 			otherBots: [],
-			ownerThreads: [],
 			next: [],
 		});
 	});

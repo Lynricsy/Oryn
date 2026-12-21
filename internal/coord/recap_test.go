@@ -102,7 +102,7 @@ func TestPostRecap(t *testing.T) {
 	run := e.queuedRecap("#7", thread, owned, "acme/app#34")
 	good := `{"headline":"合了 PR，还剩一件等你","done":[{"text":"合并了登录修复","refs":["acme/app#34"]}],` +
 		`"open":[{"text":"迁移在等你确认","state":"waiting_owner","refs":["#7"]}],` +
-		`"ownerThreads":[{"text":"你开的文档线程已交付","state":"done","refs":["` + owned + `"]}],` +
+		`"projects":[{"project":"Oryn","text":"文档线程已交付，另两条还在改","refs":["` + owned + `"]}],` +
 		`"next":[{"title":"确认迁移方案","why":"线程卡在这一步","ask":"把迁移方案发给我看，等我点头再动手","refs":["` + thread + `"]},` +
 		`{"title":"看一眼事项","why":"三天没动静","refs":["#7"]}]}`
 
@@ -123,6 +123,10 @@ func TestPostRecap(t *testing.T) {
 	assert.Contains(t, r.Text, "#99")
 	errText(t, call(ToolPostRecap, tag, `{"headline":"x","open":[{"text":"y","state":"sleeping"}]}`), CodeInvalid)
 	errText(t, call(ToolPostRecap, tag, `{"headline":"x","otherBots":[{"text":"y","state":"sleeping"}]}`), CodeInvalid)
+	errText(t, call(ToolPostRecap, tag, `{"headline":"x","projects":[{"project":"","text":"y"}]}`), CodeInvalid)
+	r = call(ToolPostRecap, tag, `{"headline":"x","projects":[{"project":"Oryn","text":"y","refs":["T-gone"]}]}`)
+	require.Equal(t, CodeInvalid, errCodeOf(t, r), "项目一节的引用同样只认素材")
+	assert.Contains(t, r.Text, "T-gone")
 	r = call(ToolPostRecap, tag, `{"headline":"x","otherBots":[{"text":"y","state":"done","refs":["T-nope"]}]}`)
 	require.Equal(t, CodeInvalid, errCodeOf(t, r), "两节线程的引用同样只认素材")
 	assert.Contains(t, r.Text, "T-nope")
@@ -138,13 +142,13 @@ func TestPostRecap(t *testing.T) {
 	require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT text FROM main_messages WHERE id = ?`, *got.MainMessageID).Scan(&text))
 	assert.True(t, strings.HasPrefix(text, "合了 PR，还剩一件等你\n"), text)
 	assert.Contains(t, text, "✓ 合并了登录修复 (acme/app#34)")
-	assert.Contains(t, text, "✓ 你开的文档线程已交付 ("+owned+")")
+	assert.True(t, strings.HasPrefix(text, "合了 PR，还剩一件等你\n\n▸ Oryn: 文档线程已交付，另两条还在改 ("+owned+")\n"), "项目一节紧跟导语：%s", text)
 
 	var c apigen.RecapContent
 	require.NotNil(t, got.Content)
 	require.NoError(t, json.Unmarshal([]byte(*got.Content), &c))
-	require.Len(t, c.OwnerThreads, 1)
-	assert.Equal(t, apigen.RecapThreadDone, c.OwnerThreads[0].State)
+	require.Len(t, c.Projects, 1)
+	assert.Equal(t, "Oryn", c.Projects[0].Project)
 	require.Len(t, c.Next, 2)
 	require.NotNil(t, c.Next[0].SuggestionID, "带 ask 的下一步写成建议卡")
 	assert.Nil(t, c.Next[1].SuggestionID, "没有 ask 的只展示")

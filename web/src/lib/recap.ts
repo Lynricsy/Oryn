@@ -12,7 +12,7 @@ export const POST_RECAP_TOOL = "post_recap";
 
 export type RecapOpenState = Schemas["RecapOpenLine"]["state"];
 
-/** 主 Bot 回顾里两节线程（其他 Bot 的、主人自己的）的状态：多一个 `done`。 */
+/** 主 Bot 回顾里「其他 Bot 的线程」的状态：多一个 `done`。 */
 export type RecapThreadState = Schemas["RecapThreadLine"]["state"];
 
 export interface RecapLineView {
@@ -28,6 +28,11 @@ export interface RecapThreadView extends RecapLineView {
 	state: RecapThreadState;
 }
 
+/** 主 Bot 的回顾：主人自己开的线程按项目写的一段总体进展。 */
+export interface RecapProjectView extends RecapLineView {
+	project: string;
+}
+
 export interface RecapNextView {
 	title: string;
 	why: string;
@@ -39,12 +44,12 @@ export interface RecapNextView {
 
 export interface RecapView {
 	headline: string;
+	/** 主 Bot 的回顾：主人自己开的线程，按项目（回顾的主体，紧跟导语） */
+	projects: RecapProjectView[];
 	done: RecapLineView[];
 	open: RecapOpenView[];
 	/** 主 Bot 的回顾：别的 Bot 派出的线程 */
 	otherBots: RecapThreadView[];
-	/** 主 Bot 的回顾：不归任何 Bot 的线程（主人自己开的） */
-	ownerThreads: RecapThreadView[];
 	next: RecapNextView[];
 }
 
@@ -106,12 +111,18 @@ export function normalizeRecap(raw: unknown): RecapView {
 	const r = isRecord(raw) ? raw : {};
 	return {
 		headline: text(r.headline),
+		projects: items(r.projects)
+			.map((it) => ({
+				project: text(it.project),
+				text: text(it.text),
+				refs: refsOf(it.refs),
+			}))
+			.filter((it) => it.text !== ""),
 		done: items(r.done)
 			.map((it) => ({ text: text(it.text), refs: refsOf(it.refs) }))
 			.filter((it) => it.text !== ""),
 		open: stateLines(r.open, OPEN_STATES),
 		otherBots: stateLines(r.otherBots, THREAD_STATES),
-		ownerThreads: stateLines(r.ownerThreads, THREAD_STATES),
 		next: items(r.next)
 			.map((it) => {
 				const sid = text(it.suggestionId);

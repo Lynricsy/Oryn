@@ -110,18 +110,21 @@ describe("RecapCard", () => {
 			within(card)
 				.getAllByRole("heading", { level: 4 })
 				.map((h) => h.textContent),
-		).toEqual([
-			"做成了4",
-			"还在路上3",
-			"其他 Bot 的线程2",
-			"你开的线程",
-			"今天建议",
-		]);
+		).toEqual(["做成了4", "还在路上3", "其他 Bot 的线程2", "今天建议"]);
+		// 主人的项目紧跟导语、没有段标题，排在所有段之前
+		const projects = within(card).getByRole("region", { name: "你的项目" });
+		expect(within(projects).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(projects).queryByRole("heading")).toBeNull();
+		expect(
+			projects.compareDocumentPosition(
+				within(card).getAllByRole("heading", { level: 4 })[0] as HTMLElement,
+			) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
 		const others = within(card)
 			.getByRole("heading", { name: "其他 Bot 的线程2" })
 			.closest("section") as HTMLElement;
 		expect(within(others).getByText("做完了")).toBeInTheDocument();
-		const done = within(card).getAllByRole("list")[0] as HTMLElement;
+		const done = within(card).getAllByRole("list")[1] as HTMLElement;
 		expect(within(done).getAllByRole("listitem")).toHaveLength(3);
 		fireEvent.click(within(card).getByTestId("recap-done-more"));
 		expect(within(done).getAllByRole("listitem")).toHaveLength(4);

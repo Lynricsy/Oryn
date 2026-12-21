@@ -10663,7 +10663,7 @@ type BotRecapRun struct {
 
 	// Content 回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
 	// `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
-	// `done` / `open` 是这个 Bot 自己的工作；`otherBots` / `ownerThreads` 只在主 Bot 的回顾里出现。
+	// `done` / `open` 是这个 Bot 自己的工作；`projects` / `otherBots` 只在主 Bot 的回顾里出现。
 	Content *RecapContent `json:"content,omitempty"`
 
 	// CreatedAt UTC 毫秒时间戳
@@ -19041,7 +19041,7 @@ type ReauthResult struct {
 
 // RecapContent 回顾的结构化内容，即主线 `post_recap` 调用的参数（M54；Web 从转录里的调用参数渲染回顾卡，流式中字段可能不全）。
 // `refs` 的写法：`#12` 事项、`T-…` 线程、`owner/repo#34` PR，都出自这次的素材。
-// `done` / `open` 是这个 Bot 自己的工作；`otherBots` / `ownerThreads` 只在主 Bot 的回顾里出现。
+// `done` / `open` 是这个 Bot 自己的工作；`projects` / `otherBots` 只在主 Bot 的回顾里出现。
 type RecapContent struct {
 	Done []RecapLine `json:"done,omitempty"`
 
@@ -19053,8 +19053,8 @@ type RecapContent struct {
 	// OtherBots 主 Bot 的回顾：别的 Bot 派出的线程
 	OtherBots []RecapThreadLine `json:"otherBots,omitempty"`
 
-	// OwnerThreads 主 Bot 的回顾：不归任何 Bot 的线程（主人自己开的）
-	OwnerThreads []RecapThreadLine `json:"ownerThreads,omitempty"`
+	// Projects 主 Bot 的回顾：主人自己开的线程（不归任何 Bot），按项目各写一段总体进展；回顾卡放在导语下、不带段标题
+	Projects []RecapProjectLine `json:"projects,omitempty"`
 }
 
 // RecapLine defines model for RecapLine.
@@ -19093,6 +19093,16 @@ type RecapOpenLine struct {
 
 // RecapOpenLineState defines model for RecapOpenLine.State.
 type RecapOpenLineState string
+
+// RecapProjectLine defines model for RecapProjectLine.
+type RecapProjectLine struct {
+	// Project 项目名（≤40 字；不属于项目的线程由 Bot 起一个名字，如「其他」）
+	Project string   `json:"project"`
+	Refs    []string `json:"refs,omitempty"`
+
+	// Text 这个项目在时间窗里的总体进展（≤300 字）
+	Text string `json:"text"`
+}
 
 // RecapThreadLine defines model for RecapThreadLine.
 type RecapThreadLine struct {
