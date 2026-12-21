@@ -31,6 +31,12 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import {
+	actionById,
+	effectiveCombos,
+	SECTION_ACTIONS,
+	useKeymap,
+} from "../../lib/actions";
 import { host, type NativeTabBarSpec } from "../../lib/host";
 import { toHexColor } from "../../lib/host-chrome";
 import {
@@ -44,6 +50,7 @@ import {
 	SECTION_ORDER,
 	type SectionId,
 } from "../../lib/sections";
+import { formatCombo } from "../../lib/shortcuts";
 import { useConnection, useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { StatusDot } from "../ui/data";
@@ -77,11 +84,6 @@ export function tabBarHeight(
 				: "0.5rem";
 	return `calc(${PILL} + 0.375rem + ${bottom})`;
 }
-
-/** 快捷键提示：macOS / iOS 用 ⌘n，其余 Ctrl+n（侧栏的命令面板按钮同用）。 */
-export const MAC =
-	typeof navigator !== "undefined" &&
-	/^(Mac|iPhone|iPad|iPod)/.test(navigator.platform);
 
 type Frame = NativeTabBarSpec["frame"];
 
@@ -149,6 +151,7 @@ export function SectionTabBar({
 	const { t } = useTranslation();
 	const { section, labels, conn, connTone, assistantUnread } = useSectionTabs();
 	const rail = tone === "rail";
+	const map = useKeymap();
 	const tap = useSectionTap(rail);
 	const selected = useContext(SectionPreview) ?? section;
 	const index = SECTION_ORDER.indexOf(selected);
@@ -295,10 +298,13 @@ export function SectionTabBar({
 								: { translate: `${index * 100}%` }
 						}
 					/>
-					{SECTION_ORDER.map((key, i) => {
+					{SECTION_ORDER.map((key) => {
 						const on = key === selected;
 						const label = labels[key];
-						const keys = MAC ? `⌘${i + 1}` : `Ctrl+${i + 1}`;
+						const combo = effectiveCombos(
+							actionById(SECTION_ACTIONS[key]),
+							map,
+						)[0];
 						return (
 							<button
 								key={key}
@@ -306,7 +312,14 @@ export function SectionTabBar({
 								data-tab={key}
 								tabIndex={hidden ? -1 : undefined}
 								aria-current={on ? "true" : undefined}
-								title={t("sections.tabTitle", { label, keys })}
+								title={
+									combo
+										? t("sections.tabTitle", {
+												label,
+												keys: formatCombo(combo),
+											})
+										: label
+								}
 								onPointerEnter={() => preloadSection(key)}
 								onFocus={() => preloadSection(key)}
 								onClick={() => tap(key)}

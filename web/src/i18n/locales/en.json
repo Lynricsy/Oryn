@@ -1962,6 +1962,27 @@
 		"warningCount_one": "{{count}} warning",
 		"warningCount_other": "{{count}} warnings"
 	},
+	"actions": {
+		"threads": "Switch to Threads",
+		"bots": "Switch to Bots",
+		"projects": "Switch to Projects",
+		"more": "Switch to More",
+		"switchModel": "Switch model",
+		"abortRun": "Stop current run",
+		"fork": "Fork current thread",
+		"share": "Share current thread",
+		"archive": "Archive current thread",
+		"record": "Record shortcut for {{name}}",
+		"cancelRecord": "Cancel recording for {{name}}",
+		"recordHint": "Press Ctrl or ⌘ with another key. Press Esc to cancel.",
+		"disable": "Disable shortcut for {{name}}",
+		"reset": "Restore default shortcut for {{name}}",
+		"resetAll": "Restore all defaults",
+		"conflict": "This shortcut is already used by “{{name}}”.",
+		"disabled": "Disabled",
+		"unbound": "Not set",
+		"composer": "Composer shortcuts (read-only)"
+	},
 	"palette": {
 		"title": "Command palette",
 		"open": "Search and commands",
@@ -1992,14 +2013,13 @@
 			"close": "Close"
 		},
 		"actions": {
-			"newThread": "New thread",
 			"inbox": "Open inbox",
 			"stats": "Open stats",
 			"artifacts": "Open Artifacts",
 			"boxes": "Open Boxes",
 			"providersOverview": "Open Providers Overview",
 			"settings": "Open settings",
-			"theme": "Toggle light / dark"
+			"theme": "Switch appearance"
 		}
 	},
 	"panel": {
@@ -10335,7 +10355,6 @@
 			"newThread": "New conversation",
 			"sidebar": "Collapse / expand sidebar",
 			"assistant": "Global assistant",
-			"sections": "Switch section (threads / assistant / projects / more)",
 			"roleNext": "Next role model",
 			"rolePrev": "Previous role model",
 			"send": "Send",

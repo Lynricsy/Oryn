@@ -1,0 +1,434 @@
+/**
+ * 新增动作：在下面加一项（id 是本机存储键，发布后保持稳定），在拥有操作的组件中调用
+ * useRegisterActions({ myAction: canRun ? run : undefined })。不需要再写键盘监听或面板行。
+ * 目录始终可供设置页改键；只有已挂载且提供执行函数的动作才参与面板搜索和快捷键分发。
+ */
+import { useLayoutEffect, useRef } from "react";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
+import { closePalette } from "../components/palette/palette-state";
+import type { IconName } from "../components/ui/icons";
+import { isImeKeyEvent } from "./ime";
+import type { SectionId } from "./sections";
+import type { KeyCombo } from "./shortcuts";
+
+interface Definition {
+	id: string;
+	title: string;
+	icon: IconName;
+	scope: "app" | "thread";
+	keywords?: string;
+	combos: readonly KeyCombo[];
+	notInInput?: boolean;
+	keepOpen?: boolean;
+}
+
+const mod = (key: string, shift = false): KeyCombo => ({
+	key,
+	code:
+		key === "/"
+			? "Slash"
+			: /^\d$/.test(key)
+				? `Digit${key}`
+				: `Key${key.toUpperCase()}`,
+	mod: true,
+	shift,
+});
+
+const definitions = [
+	{
+		id: "newThread",
+		scope: "app",
+		title: "inputSettings.shortcuts.newThread",
+		icon: "plus",
+		keywords: "new thread 新建线程",
+		combos: [mod("o", true)],
+	},
+	{
+		id: "inbox",
+		scope: "app",
+		title: "palette.actions.inbox",
+		icon: "tray",
+		keywords: "inbox",
+		combos: [],
+	},
+	{
+		id: "stats",
+		scope: "app",
+		title: "palette.actions.stats",
+		icon: "chart",
+		keywords: "stats usage",
+		combos: [],
+	},
+	{
+		id: "artifacts",
+		scope: "app",
+		title: "palette.actions.artifacts",
+		icon: "shapes",
+		keywords: "artifacts",
+		combos: [],
+	},
+	{
+		id: "boxes",
+		scope: "app",
+		title: "palette.actions.boxes",
+		icon: "hardDrives",
+		keywords: "boxes deploy apps machine 部署 机器",
+		combos: [],
+	},
+	{
+		id: "providers-overview",
+		scope: "app",
+		title: "palette.actions.providersOverview",
+		icon: "gauge",
+		keywords:
+			"providers overview orbs memory storage cpu disk 节点 算力 内存 存储",
+		combos: [],
+	},
+	{
+		id: "settings",
+		scope: "app",
+		title: "palette.actions.settings",
+		icon: "settings",
+		keywords: "settings preferences",
+		combos: [],
+	},
+	{
+		id: "theme",
+		scope: "app",
+		title: "palette.actions.theme",
+		icon: "monitor",
+		keywords: "theme dark light mode system 切换明暗 浅色 深色 跟随系统",
+		combos: [],
+		keepOpen: true,
+	},
+	{
+		id: "palette",
+		scope: "app",
+		title: "inputSettings.shortcuts.palette",
+		icon: "search",
+		keywords: "command palette",
+		combos: [mod("k")],
+		keepOpen: true,
+	},
+	{
+		id: "sidebar",
+		scope: "app",
+		title: "inputSettings.shortcuts.sidebar",
+		icon: "sidebar",
+		keywords: "sidebar",
+		combos: [mod("b")],
+		notInInput: true,
+	},
+	{
+		id: "assistant",
+		scope: "app",
+		title: "inputSettings.shortcuts.assistant",
+		icon: "sparkle",
+		keywords: "assistant",
+		combos: [mod("/")],
+	},
+	{
+		id: "sections",
+		scope: "app",
+		title: "actions.threads",
+		icon: "chats",
+		combos: [mod("1")],
+	},
+	{
+		id: "sectionBots",
+		scope: "app",
+		title: "actions.bots",
+		icon: "sparkle",
+		combos: [mod("2")],
+	},
+	{
+		id: "sectionProjects",
+		scope: "app",
+		title: "actions.projects",
+		icon: "folder",
+		combos: [mod("3")],
+	},
+	{
+		id: "sectionMore",
+		scope: "app",
+		title: "actions.more",
+		icon: "more",
+		combos: [mod("4")],
+	},
+	{
+		id: "roleNext",
+		scope: "thread",
+		title: "inputSettings.shortcuts.roleNext",
+		icon: "robot",
+		combos: [mod("p")],
+	},
+	{
+		id: "rolePrev",
+		scope: "thread",
+		title: "inputSettings.shortcuts.rolePrev",
+		icon: "robot",
+		combos: [mod("p", true)],
+	},
+	{
+		id: "switchModel",
+		scope: "thread",
+		title: "actions.switchModel",
+		icon: "cpu",
+		keywords: "switch model",
+		combos: [],
+	},
+	{
+		id: "abortRun",
+		scope: "thread",
+		title: "actions.abortRun",
+		icon: "stop",
+		keywords: "abort stop 中断回合 停止",
+		combos: [],
+	},
+	{
+		id: "fork",
+		scope: "thread",
+		title: "actions.fork",
+		icon: "fork",
+		keywords: "fork 分支",
+		combos: [],
+	},
+	{
+		id: "share",
+		scope: "thread",
+		title: "actions.share",
+		icon: "share",
+		keywords: "share",
+		combos: [],
+	},
+	{
+		id: "archive",
+		scope: "thread",
+		title: "actions.archive",
+		icon: "archive",
+		keywords: "archive",
+		combos: [],
+	},
+] as const satisfies readonly Definition[];
+
+export type ActionId = (typeof definitions)[number]["id"];
+export interface AppAction extends Definition {
+	id: ActionId;
+	title: (typeof definitions)[number]["title"];
+}
+export const ACTIONS: readonly AppAction[] = definitions;
+export const SECTION_ACTIONS = {
+	threads: "sections",
+	assistant: "sectionBots",
+	projects: "sectionProjects",
+	more: "sectionMore",
+} as const satisfies Record<SectionId, ActionId>;
+
+export function actionById(id: ActionId): AppAction {
+	const action = ACTIONS.find((a) => a.id === id);
+	if (!action) throw new Error(`Unknown action: ${id}`);
+	return action;
+}
+
+export type Keymap = Partial<Record<ActionId, readonly KeyCombo[] | null>>;
+const STORAGE_KEY = "oryn.keymap";
+const reserved = [
+	"Control",
+	"Meta",
+	"Alt",
+	"Shift",
+	"AltGraph",
+	"Enter",
+	"Tab",
+	"Escape",
+	"Dead",
+	"Process",
+	"Unidentified",
+];
+
+function validCombo(value: unknown): value is KeyCombo {
+	if (!value || typeof value !== "object") return false;
+	const c = value as Partial<KeyCombo>;
+	return (
+		c.mod === true &&
+		typeof c.key === "string" &&
+		c.key.length > 0 &&
+		!reserved.includes(c.key) &&
+		typeof c.code === "string" &&
+		(c.shift === undefined || typeof c.shift === "boolean") &&
+		(c.alt === undefined || typeof c.alt === "boolean")
+	);
+}
+
+export function loadKeymap(): Keymap {
+	const map: Keymap = {};
+	try {
+		const saved: unknown = JSON.parse(
+			localStorage.getItem(STORAGE_KEY) ?? "{}",
+		);
+		if (saved && typeof saved === "object") {
+			for (const { id } of ACTIONS) {
+				const value: unknown = Reflect.get(saved, id);
+				if (
+					value === null ||
+					(Array.isArray(value) && value.length && value.every(validCombo))
+				)
+					map[id] = value;
+			}
+		}
+	} catch {
+		/* 隐私模式或无法解析的旧数据：用默认键。 */
+	}
+	return map;
+}
+
+const keymap = createStore<Keymap>(loadKeymap);
+export function useKeymap(): Keymap {
+	return useStore(keymap);
+}
+
+export function effectiveCombos(
+	action: AppAction,
+	map: Keymap,
+): readonly KeyCombo[] {
+	const value = map[action.id];
+	return value === undefined ? action.combos : (value ?? []);
+}
+
+function save(map: Keymap) {
+	keymap.setState(map, true);
+	try {
+		if (Object.keys(map).length)
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+		else localStorage.removeItem(STORAGE_KEY);
+	} catch {
+		/* 存储不可写时仍在当前标签生效。 */
+	}
+}
+
+export function resetKeymap(): void {
+	save({});
+}
+
+/** 数字按物理位置（含 AZERTY）；其余按字符，斜线与角色轮换保留物理键回退。 */
+function sameCombo(a: KeyCombo, b: KeyCombo): boolean {
+	if (!!a.shift !== !!b.shift || !!a.alt !== !!b.alt || !!a.mod !== !!b.mod)
+		return false;
+	if (/^Digit\d$/.test(a.code) || /^Digit\d$/.test(b.code))
+		return a.code === b.code;
+	return (
+		a.key.toLowerCase() === b.key.toLowerCase() ||
+		(a.code === b.code && (a.code === "Slash" || a.code === "KeyP"))
+	);
+}
+
+/** 成功返回 undefined。全局与线程动作会同时生效，改键和恢复均不可占用对方的键。 */
+export function setBinding(
+	action: AppAction,
+	value: readonly KeyCombo[] | null | undefined,
+): AppAction | undefined {
+	const map = { ...keymap.getState() };
+	if (value === undefined) delete map[action.id];
+	else map[action.id] = value;
+	const combos = effectiveCombos(action, map);
+	const conflict = ACTIONS.find(
+		(other) =>
+			other.id !== action.id &&
+			effectiveCombos(other, map).some((b) =>
+				combos.some((a) => sameCombo(a, b)),
+			),
+	);
+	if (!conflict) save(map);
+	return conflict;
+}
+
+export function recordCombo(e: KeyboardEvent): KeyCombo | undefined {
+	if (
+		isImeKeyEvent(e) ||
+		!(e.ctrlKey || e.metaKey) ||
+		e.getModifierState("AltGraph")
+	)
+		return;
+	const digit = /^Digit(\d)$/.exec(e.code)?.[1];
+	const combo = {
+		key: digit ?? (e.key.length === 1 ? e.key.toLowerCase() : e.key),
+		code: e.code,
+		mod: true,
+		shift: e.shiftKey,
+		alt: e.altKey,
+	};
+	if (validCombo(combo)) return combo;
+}
+
+type Handlers = Partial<Record<ActionId, (() => void) | undefined>>;
+const owners = new Set<{ current: Handlers }>();
+const available = createStore<readonly AppAction[]>(() => []);
+
+function handler(id: ActionId) {
+	for (const owner of owners) if (owner.current[id]) return owner.current[id];
+}
+
+function refresh() {
+	available.setState(
+		ACTIONS.filter(({ id }) => handler(id)),
+		true,
+	);
+}
+
+export function useAvailableActions(): readonly AppAction[] {
+	return useStore(available);
+}
+
+export function runAction(id: ActionId): boolean {
+	const run = handler(id);
+	if (!run) return false;
+	run();
+	if (!actionById(id).keepOpen) closePalette(false);
+	return true;
+}
+
+function dispatch(e: KeyboardEvent) {
+	if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
+	const target = e.target instanceof Element ? e.target : null;
+	if (
+		target?.closest(
+			'.xterm, .xterm-helper-textarea, .cm-editor, [contenteditable]:not([contenteditable="false"])',
+		)
+	)
+		return;
+	const combo = recordCombo(e);
+	if (!combo) return;
+	for (const action of available.getState()) {
+		if (
+			!effectiveCombos(action, keymap.getState()).some((c) =>
+				sameCombo(c, combo),
+			)
+		)
+			continue;
+		if (action.notInInput && target?.closest("input, textarea, select")) return;
+		e.preventDefault();
+		if (!e.repeat) runAction(action.id);
+		return;
+	}
+}
+
+/** 每次提交后使用最新的闭包；只在可用动作集合变化时通知面板，避免把输入或流式更新广播出去。 */
+export function useRegisterActions(handlers: Handlers): void {
+	const owner = useRef(handlers);
+	useLayoutEffect(() => {
+		const prev = owner.current;
+		owner.current = handlers;
+		if (ACTIONS.some(({ id }) => !!prev[id] !== !!handlers[id])) refresh();
+	});
+	useLayoutEffect(() => {
+		if (!owners.size) window.addEventListener("keydown", dispatch);
+		owners.add(owner);
+		refresh();
+		return () => {
+			owners.delete(owner);
+			if (!owners.size) window.removeEventListener("keydown", dispatch);
+			refresh();
+		};
+	}, []);
+}
