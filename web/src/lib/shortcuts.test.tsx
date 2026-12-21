@@ -253,6 +253,47 @@ describe("动作注册和本机改键", () => {
 		expect(effectiveCombos(palette, loadKeymap())).toEqual(palette.combos);
 	});
 
+	it("助手接受德式 Shift+7 的斜线和美式 Slash，分区仍按物理数字键触发", () => {
+		const calls: string[] = [];
+		renderHook(() =>
+			useRegisterActions({
+				assistant: () => calls.push("assistant"),
+				sections: () => calls.push("sections"),
+			}),
+		);
+		const slash = { key: "/", code: "Digit7", shift: true, mod: true };
+		expect(press(slash, ctrl)).toBe(true);
+		expect(press({ key: "/", code: "Slash", mod: true }, ctrl)).toBe(true);
+		expect(press({ ...slash, key: "?", code: "Slash" }, ctrl)).toBe(true);
+		expect(press({ ...slash, alt: true }, ctrl)).toBe(false);
+		expect(press({ ...slash, key: "&" }, ctrl)).toBe(false);
+		expect(press({ key: "&", code: "Digit1", mod: true }, ctrl)).toBe(true);
+		expect(press({ key: "1", code: "Numpad1", mod: true }, ctrl)).toBe(false);
+		expect(calls).toEqual(["assistant", "assistant", "assistant", "sections"]);
+	});
+
+	it("德式斜线改键与恢复默认双向查重，改绑后不会吞掉美式 Shift+7", () => {
+		const assistant = actionById("assistant");
+		const slash = recordCombo(
+			new KeyboardEvent("keydown", {
+				key: "/",
+				code: "Digit7",
+				shiftKey: true,
+				...ctrl,
+			}),
+		);
+		if (!slash) throw new Error("未录制斜线");
+		expect(setBinding(next, [slash])?.id).toBe("assistant");
+		setBinding(assistant, null);
+		expect(setBinding(next, [slash])).toBeUndefined();
+		expect(setBinding(assistant, undefined)?.id).toBe("roleNext");
+		const run = vi.fn();
+		renderHook(() => useRegisterActions({ roleNext: run }));
+		expect(press({ key: "/", code: "Slash", mod: true }, ctrl)).toBe(true);
+		expect(press({ ...slash, key: "&" }, ctrl)).toBe(false);
+		expect(run).toHaveBeenCalledTimes(1);
+	});
+
 	it("非法存储不吞普通输入；数字按物理键位录制和查重", () => {
 		localStorage.setItem(
 			"oryn.keymap",
