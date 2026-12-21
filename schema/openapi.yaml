@@ -2594,6 +2594,34 @@ paths:
               schema: { $ref: '#/components/schemas/OrbMetrics' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/orbs/{id}/proc/top:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+    get:
+      tags: [orbs]
+      operationId: getOrbProcTop
+      summary: 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+      description: 只返回进程名，不含命令行或参数。按选定指标降序，同值按另一指标降序、PID 升序。未就绪返回 409 orb_not_ready。
+      parameters:
+        - name: limit
+          in: query
+          description: 返回条数，超过 50 按 50 处理
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [cpu, rss]
+            x-enum-varnames: [OrbProcSortCPU, OrbProcSortRSS]
+            default: cpu
+      responses:
+        '200':
+          description: 两次采样间的 CPU 占用与末次常驻内存
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrbProcTop' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/orbs/{id}/setup-runs:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -22232,6 +22260,36 @@ components:
           description: 未计入 memUsedMB 的可回收页缓存（cgroup 为 memory.stat 的 inactive_file，/proc 为 MemAvailable − MemFree）。旧 orbd 不上报
         netRxBytes: { type: integer, format: int64 }
         netTxBytes: { type: integer, format: int64 }
+    OrbProcessOwner:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [service, agent, background, terminal, other]
+          x-enum-varnames: [OrbProcService, OrbProcAgent, OrbProcBackground, OrbProcTerminal, OrbProcOther]
+          description: 受管服务、Core 主进程、Core 后台子进程、终端、其他
+        serviceName: { type: string, description: 受管服务名 }
+        threadId: { type: string, description: 所属 Core 线程 }
+        terminalId: { type: string, description: Core 可识别的终端或后台命令 ID }
+    OrbProcess:
+      type: object
+      required: [pid, name, owner, cpuPct, rssBytes]
+      properties:
+        pid: { type: integer, minimum: 1 }
+        name: { type: string, description: 内核 comm，不含命令行参数 }
+        owner: { $ref: '#/components/schemas/OrbProcessOwner' }
+        cpuPct: { type: number, minimum: 0, description: 单核占满为 100，多核可超过 100 }
+        rssBytes: { type: integer, format: int64, minimum: 0, description: 常驻内存字节数 }
+    OrbProcTop:
+      type: object
+      required: [processes]
+      properties:
+        processes:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/OrbProcess' }
+
     OrbMetrics:
       type: object
       required: [orbId, step, samples]

@@ -52,6 +52,7 @@ func (r *Runtime) localHandler() http.Handler {
 	mux.HandleFunc("POST /fs/delete", r.handleFsDelete)
 	mux.HandleFunc("GET /fs/tar", r.handleFsTarGet)
 	mux.HandleFunc("PUT /fs/tar", r.handleFsTarPut)
+	mux.HandleFunc("GET /proc/top", r.handleProcTop)
 	mux.HandleFunc("GET /git/status", r.handleGitStatus)
 	mux.HandleFunc("GET /git/diff", r.handleGitDiff)
 	mux.HandleFunc("GET /git/commits", r.handleGitCommits)

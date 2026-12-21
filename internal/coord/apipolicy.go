@@ -287,7 +287,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"previewBotImport", "importBots", "exportBot", "listBotTemplates", "getBotImportPrompt")
 
 	// orbs
-	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
+	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "getOrbProcTop", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
 		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners", "getWorkspaceArchiveUsage")
 	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService", "cancelOrbSwap")
 	set("orbs", opWrite, opPolicy{Guard: guardOrb, Timeout: 90 * time.Second}, "startOrbService", "restartOrbService")
