@@ -245,6 +245,7 @@ export const Composer = memo(function Composer({
 		src: string;
 		origin: AnnotateOrigin;
 		revoke: boolean;
+		refused?: boolean;
 	} | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
@@ -682,7 +683,7 @@ export const Composer = memo(function Composer({
 	/**
 	 * 标注完成：副本替换原附件（原图摘出草稿、删除上传，不随消息发送），输入框里指向原图的占位改指副本；
 	 * 草稿里不再留任何引用原图的占位或附件 id。替换成功才关掉标注层；没替换（副本超限、原附件已不在）时返回原因，
-	 * 标注层保留编辑并提示原图未被替换，避免主人以为已打码而把原图发出去。
+	 * 标注层保留编辑供重试，原图不再可发送。
 	 */
 	const finishAnnotation = (file: File): string | undefined => {
 		const cur = annotating;
@@ -690,7 +691,10 @@ export const Composer = memo(function Composer({
 		const inFlight =
 			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
 		const res = att.replace(cur.key, file, inFlight);
-		if ("error" in res) return res.error;
+		if ("error" in res) {
+			setAnnotating({ ...cur, refused: true });
+			return res.error;
+		}
 		closeAnnotator();
 		const { key } = res;
 		const { tokens: table } = getComposerDraft(threadId);
@@ -924,6 +928,7 @@ export const Composer = memo(function Composer({
 	};
 
 	const submit = async (mode: SendMode) => {
+		if (annotating) return;
 		// 密钥还在等回答（粘贴的内容还没落进草稿）：不发送，焦点交给询问面板
 		if (tok.pending) {
 			tok.focusPrompt();
@@ -1376,6 +1381,7 @@ export const Composer = memo(function Composer({
 	// 上传未完成、密钥还在等回答时不能发送（否则附件 / 粘贴会被悄悄漏掉）；出错的文件不随消息发送
 	const canSend =
 		!disabled &&
+		!annotating &&
 		!att.uploading &&
 		!tok.pending &&
 		(text.trim() !== "" || att.hasFiles);
@@ -1645,7 +1651,10 @@ export const Composer = memo(function Composer({
 					src={annotating.src}
 					name={annotating.name}
 					origin={annotating.origin}
-					onCancel={closeAnnotator}
+					onCancel={() => {
+						if (annotating.refused) removeAttachment(annotating.key);
+						closeAnnotator();
+					}}
 					onDone={finishAnnotation}
 				/>
 			)}

@@ -264,7 +264,29 @@ describe("附件的标注副本（T28）", () => {
 		expect(frame?.message).not.toContain("[Attachment #1: shot.png]");
 	});
 
-	it("副本超出附件上限：不关标注层、提示原图未替换，草稿里仍是原图；编辑保留，放宽后再点完成才替换", async () => {
+	it("打码副本超限后取消再发送：消息不带原图及其占位，其他附件照常发送", async () => {
+		mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
+		limit.mockReturnValue(16);
+		redact(await openAnnotator("shot.png"));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
+		);
+		await screen.findByTestId("annotator-refusal");
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("common.cancel") }),
+		);
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		const [frame] = framesOf("prompt");
+		expect(frame?.orynAttachments).toEqual([NOTES.id]);
+		expect(frame?.message).toContain("[Attachment #1: notes.txt]");
+		expect(frame?.message).not.toContain("shot.png");
+	});
+
+	it("副本超出附件上限：不关标注层，移除原图；编辑保留，放宽后再点完成才上传副本", async () => {
 		mount();
 		await attach(new File(["x"], "shot.png", { type: "image/png" }));
 		const oldKey = getComposerDraft(A).attachments[0]?.key;
@@ -290,24 +312,29 @@ describe("附件的标注副本（T28）", () => {
 		expect(Array.from(ctx?.getImageData(10, 10, 1, 1).data ?? [])).toEqual([
 			0, 0, 0, 255,
 		]);
-		// 原图与它的占位原样在草稿里，没有上传副本、没有删原图
-		expect(stripNames()).toEqual(["shot.png"]);
 		expect(upload).toHaveBeenCalledTimes(1);
-		expect(del).not.toHaveBeenCalled();
-		const draft = getComposerDraft(A);
-		expect(draft.attachments.map((a) => a.attachment?.id)).toEqual([
-			ORIGINAL.id,
-		]);
-		expect(
-			draft.tokens.some(
-				(x) => (x.kind === "image" || x.kind === "file") && x.key === oldKey,
-			),
-		).toBe(true);
+		expect(del).toHaveBeenCalledWith(ORIGINAL.id);
+		expect(getComposerDraft(A).attachments).toEqual([]);
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(framesOf("prompt")).toEqual([]);
 
 		limit.mockReturnValue(null);
 		done();
 		await waitFor(() => expect(stripNames()).toEqual(["shot-annotated.png"]));
 		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
-		expect(del).toHaveBeenCalledWith(ORIGINAL.id);
+		expect(
+			getComposerDraft(A).tokens.some(
+				(x) => (x.kind === "image" || x.kind === "file") && x.key === oldKey,
+			),
+		).toBe(false);
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		const [frame] = framesOf("prompt");
+		expect(frame?.orynAttachments).toEqual([COPY.id]);
+		expect(frame?.message).toContain("[Attachment #1: shot-annotated.png]");
+		expect(del).toHaveBeenCalledTimes(1);
 	});
 });
