@@ -258,7 +258,8 @@ func serveOrbProxy(w http.ResponseWriter, r *http.Request, rt http.RoundTripper,
 		ModifyResponse: func(res *http.Response) error {
 			// 响应头已到：GET fs/file 的下载不再限时
 			stopTimer()
-			if !proxyStatuses[res.StatusCode] || (!opt.raw && res.ContentLength > maxOrbJSONResponse) {
+			searchError := upstream == "/fs/search" && (res.StatusCode == http.StatusNotImplemented || res.StatusCode == http.StatusServiceUnavailable)
+			if (!proxyStatuses[res.StatusCode] && !searchError) || (!opt.raw && res.ContentLength > maxOrbJSONResponse) {
 				_ = res.Body.Close()
 				return fmt.Errorf("%w: status %d, %d bytes", errOrbBadResponse, res.StatusCode, res.ContentLength)
 			}

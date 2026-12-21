@@ -1988,6 +1988,16 @@ export class MockServer {
 			url,
 		);
 		if (shareRes) return shareRes;
+		const searchOrb = /^\/api\/v1\/orbs\/([^/]+)\/fs\/search$/.exec(path);
+		if (searchOrb && req.method === "GET") {
+			const orb = this.orbs.get(decodeURIComponent(searchOrb[1] ?? ""));
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (orb.state !== "ready")
+				return json({ code: "orb_not_ready", message: orb.state }, 409);
+			const thread = url.searchParams.get("thread");
+			if (thread && this.threads.get(thread)?.orbId !== orb.id)
+				return json({ code: "invalid_request", message: "thread" }, 400);
+		}
 		const orbRes = await handleOrbFetch(req, this.runnerScope);
 		if (orbRes) return orbRes;
 		const p = path.slice("/api/v1/".length);

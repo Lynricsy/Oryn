@@ -11689,6 +11689,34 @@ type ComposerSuggestions struct {
 	Scope *string `json:"scope,omitempty"`
 }
 
+// ContentSearchFile defines model for ContentSearchFile.
+type ContentSearchFile struct {
+	Matches []ContentSearchMatch `json:"matches"`
+
+	// Path 相对搜索根目录的文件路径（含指定的子目录）
+	Path string `json:"path"`
+}
+
+// ContentSearchMatch defines model for ContentSearchMatch.
+type ContentSearchMatch struct {
+	// Col 首个匹配在原行的 UTF-8 字节列（从 1 开始）
+	Col int `json:"col"`
+
+	// Line 行号
+	Line int `json:"line"`
+
+	// Text 行首至多 400 个 Unicode 码点，不含换行符
+	Text string `json:"text"`
+}
+
+// ContentSearchResult defines model for ContentSearchResult.
+type ContentSearchResult struct {
+	Files []ContentSearchFile `json:"files"`
+
+	// Truncated 还有命中行未返回
+	Truncated bool `json:"truncated"`
+}
+
 // CoordinatorSandbox defines model for CoordinatorSandbox.
 type CoordinatorSandbox struct {
 	// IpcScope Landlock ABI ≥ 6 的信号与抽象 unix socket 作用域
@@ -23012,6 +23040,21 @@ type BrowserProfileIDPath = BrowserProfileID
 // BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
 type BrowserProxyIDPath = BrowserProxyID
 
+// ContentSearchCase defines model for ContentSearchCase.
+type ContentSearchCase = bool
+
+// ContentSearchLimit defines model for ContentSearchLimit.
+type ContentSearchLimit = int
+
+// ContentSearchPath defines model for ContentSearchPath.
+type ContentSearchPath = string
+
+// ContentSearchQuery defines model for ContentSearchQuery.
+type ContentSearchQuery = string
+
+// ContentSearchRegex defines model for ContentSearchRegex.
+type ContentSearchRegex = bool
+
 // DeviceIDPath `dev_<ulid>`
 type DeviceIDPath = DeviceID
 
@@ -23742,6 +23785,35 @@ type GetOrbFsRootsParams struct {
 	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
 }
 
+// SearchOrbFilesParams defines parameters for SearchOrbFiles.
+type SearchOrbFilesParams struct {
+	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
+	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 关联仓库挂载名，与 root 互斥
+	Mount *string `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Q 非空单行查询词
+	Q ContentSearchQuery `form:"q" json:"q"`
+
+	// Regex 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则）
+	Regex *ContentSearchRegex `form:"regex,omitempty" json:"regex,omitempty"`
+
+	// Case 区分大小写
+	Case *ContentSearchCase `form:"case,omitempty" json:"case,omitempty"`
+
+	// Path 相对根目录的子目录，以 / 分隔，不含 .. 段
+	Path *ContentSearchPath `form:"path,omitempty" json:"path,omitempty"`
+
+	// Limit 全部文件合计的命中行数上限，超过 1000 按 1000 处理
+	Limit *ContentSearchLimit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
 // StatOrbFsParams defines parameters for StatOrbFs.
 type StatOrbFsParams struct {
 	// Path orb 内路径：绝对路径或 `~/…`；跟随符号链接后必须位于 `$HOME` 之下（否则 403 `outside_home`）。响应中的路径一律为绝对路径。
@@ -24010,6 +24082,27 @@ type GetProjectRepoTreeParams struct {
 
 	// LastCommits 目录时给每个直接子项找最后一次改动它的提交（有时限，可能不全，见 `lastCommitsComplete`）
 	LastCommits *bool `form:"lastCommits,omitempty" json:"lastCommits,omitempty"`
+}
+
+// SearchProjectFilesParams defines parameters for SearchProjectFiles.
+type SearchProjectFilesParams struct {
+	// Commit 提交 SHA、分支名或标签名
+	Commit string `form:"commit" json:"commit"`
+
+	// Q 非空单行查询词
+	Q ContentSearchQuery `form:"q" json:"q"`
+
+	// Regex 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则）
+	Regex *ContentSearchRegex `form:"regex,omitempty" json:"regex,omitempty"`
+
+	// Case 区分大小写
+	Case *ContentSearchCase `form:"case,omitempty" json:"case,omitempty"`
+
+	// Path 相对根目录的子目录，以 / 分隔，不含 .. 段
+	Path *ContentSearchPath `form:"path,omitempty" json:"path,omitempty"`
+
+	// Limit 全部文件合计的命中行数上限，超过 1000 按 1000 处理
+	Limit *ContentSearchLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // DeleteProjectSnapshotsParams defines parameters for DeleteProjectSnapshots.
@@ -29147,6 +29240,9 @@ type ServerInterface interface {
 	// GetOrbFsRoots orb 内的文件根（`$HOME` 与当前工作目录）
 	// (GET /api/v1/orbs/{id}/fs/roots)
 	GetOrbFsRoots(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbFsRootsParams)
+	// SearchOrbFiles 搜索当前工作区（含未提交内容），不唤醒 orb
+	// (GET /api/v1/orbs/{id}/fs/search)
+	SearchOrbFiles(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SearchOrbFilesParams)
 	// StatOrbFs 文件或目录元数据（含 `mime` 与 `text`）
 	// (GET /api/v1/orbs/{id}/fs/stat)
 	StatOrbFs(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StatOrbFsParams)
@@ -29411,6 +29507,9 @@ type ServerInterface interface {
 	// GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 	// (GET /api/v1/projects/{id}/repo/tree)
 	GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams)
+	// SearchProjectFiles 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
+	// (GET /api/v1/projects/{id}/search)
+	SearchProjectFiles(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params SearchProjectFilesParams)
 	// ListProjectSecrets 项目级环境变量与 Git 令牌（M24 阶段 ④；保密条目不含值）
 	// (GET /api/v1/projects/{id}/secrets)
 	ListProjectSecrets(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -31907,6 +32006,12 @@ func (_ Unimplemented) GetOrbFsRoots(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// SearchOrbFiles 搜索当前工作区（含未提交内容），不唤醒 orb
+// (GET /api/v1/orbs/{id}/fs/search)
+func (_ Unimplemented) SearchOrbFiles(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SearchOrbFilesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // StatOrbFs 文件或目录元数据（含 `mime` 与 `text`）
 // (GET /api/v1/orbs/{id}/fs/stat)
 func (_ Unimplemented) StatOrbFs(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StatOrbFsParams) {
@@ -32432,6 +32537,12 @@ func (_ Unimplemented) SyncProjectRepo(w http.ResponseWriter, r *http.Request, i
 // GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 // (GET /api/v1/projects/{id}/repo/tree)
 func (_ Unimplemented) GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SearchProjectFiles 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
+// (GET /api/v1/projects/{id}/search)
+func (_ Unimplemented) SearchProjectFiles(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params SearchProjectFilesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42099,6 +42210,139 @@ func (siw *ServerInterfaceWrapper) GetOrbFsRoots(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// SearchOrbFiles operation middleware
+func (siw *ServerInterfaceWrapper) SearchOrbFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchOrbFilesParams
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "regex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "regex", r.URL.Query(), &params.Regex, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "regex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "regex", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "case" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "case", r.URL.Query(), &params.Case, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "case"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "case", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchOrbFiles(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StatOrbFs operation middleware
 func (siw *ServerInterfaceWrapper) StatOrbFs(w http.ResponseWriter, r *http.Request) {
 
@@ -45166,6 +45410,113 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoTree(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProjectRepoTree(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchProjectFiles operation middleware
+func (siw *ServerInterfaceWrapper) SearchProjectFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchProjectFilesParams
+
+	// ------------- Required query parameter "commit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "commit", r.URL.Query(), &params.Commit, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "commit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "commit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "regex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "regex", r.URL.Query(), &params.Regex, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "regex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "regex", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "case" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "case", r.URL.Query(), &params.Case, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "case"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "case", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchProjectFiles(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -51306,6 +51657,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/refs", wrapper.ListProjectRepoRefs)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/search", wrapper.SearchProjectFiles)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/commits", wrapper.ListProjectRepoCommits)
 	})
 	r.Group(func(r chi.Router) {
@@ -51514,6 +51868,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/roots", wrapper.GetOrbFsRoots)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/search", wrapper.SearchOrbFiles)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/list", wrapper.ListOrbFs)

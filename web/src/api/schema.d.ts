@@ -883,6 +883,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 在项目镜像的指定提交中搜索文本，不克隆或更新镜像 */
+        get: operations["searchProjectFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/commits": {
         parameters: {
             query?: never;
@@ -2101,6 +2120,35 @@ export interface paths {
          * @description 经 orb link 的 `fs` 流转发到 orbd 本机 API（`GET /fs/roots` 等，见 docs/protocol.md M3 节）。orb 冻结 / 停机时默认唤醒并至多等待 25s；`bg=true` 时不唤醒、不计用户交互。
          */
         get: operations["getOrbFsRoots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/search": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 搜索当前工作区（含未提交内容），不唤醒 orb
+         * @description 遵守 `.gitignore`。未就绪 → 409 `orb_not_ready`，未安装 rg → 501 `rg_unavailable`。
+         */
+        get: operations["searchOrbFiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -18265,6 +18313,24 @@ export interface components {
             /** @description 绝对路径 */
             path: string;
         };
+        ContentSearchResult: {
+            files: components["schemas"]["ContentSearchFile"][];
+            /** @description 还有命中行未返回 */
+            truncated: boolean;
+        };
+        ContentSearchFile: {
+            /** @description 相对搜索根目录的文件路径（含指定的子目录） */
+            path: string;
+            matches: components["schemas"]["ContentSearchMatch"][];
+        };
+        ContentSearchMatch: {
+            /** @description 行号 */
+            line: number;
+            /** @description 首个匹配在原行的 UTF-8 字节列（从 1 开始） */
+            col: number;
+            /** @description 行首至多 400 个 Unicode 码点，不含换行符 */
+            text: string;
+        };
         FsEntry: {
             /** @description 绝对路径 */
             path: string;
@@ -21517,6 +21583,16 @@ export interface components {
          *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
          */
         OrbThreadQuery: components["schemas"]["ThreadId"];
+        /** @description 非空单行查询词 */
+        ContentSearchQuery: string;
+        /** @description 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则） */
+        ContentSearchRegex: boolean;
+        /** @description 区分大小写 */
+        ContentSearchCase: boolean;
+        /** @description 相对根目录的子目录，以 / 分隔，不含 .. 段 */
+        ContentSearchPath: string;
+        /** @description 全部文件合计的命中行数上限，超过 1000 按 1000 处理 */
+        ContentSearchLimit: number;
         /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
         GitRootQuery: string;
         /**
@@ -22811,6 +22887,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoRefList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchProjectFiles: {
+        parameters: {
+            query: {
+                /** @description 提交 SHA、分支名或标签名 */
+                commit: string;
+                /** @description 非空单行查询词 */
+                q: components["parameters"]["ContentSearchQuery"];
+                /** @description 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则） */
+                regex?: components["parameters"]["ContentSearchRegex"];
+                /** @description 区分大小写 */
+                case?: components["parameters"]["ContentSearchCase"];
+                /** @description 相对根目录的子目录，以 / 分隔，不含 .. 段 */
+                path?: components["parameters"]["ContentSearchPath"];
+                /** @description 全部文件合计的命中行数上限，超过 1000 按 1000 处理 */
+                limit?: components["parameters"]["ContentSearchLimit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 指定提交中的命中行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSearchResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -24637,6 +24749,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FsRoots"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchOrbFiles: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
+                root?: components["parameters"]["GitRootQuery"];
+                /** @description 关联仓库挂载名，与 root 互斥 */
+                mount?: string;
+                /** @description 非空单行查询词 */
+                q: components["parameters"]["ContentSearchQuery"];
+                /** @description 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则） */
+                regex?: components["parameters"]["ContentSearchRegex"];
+                /** @description 区分大小写 */
+                case?: components["parameters"]["ContentSearchCase"];
+                /** @description 相对根目录的子目录，以 / 分隔，不含 .. 段 */
+                path?: components["parameters"]["ContentSearchPath"];
+                /** @description 全部文件合计的命中行数上限，超过 1000 按 1000 处理 */
+                limit?: components["parameters"]["ContentSearchLimit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 工作区中的命中行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSearchResult"];
                 };
             };
             default: components["responses"]["Error"];

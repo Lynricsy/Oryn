@@ -4,6 +4,7 @@
  * 特例：id 以 `e4` 结尾的 orb 模拟旧版 orbd（409 `orbd_outdated`），以 `e8` 结尾的 orb 工作目录不是仓库。
  */
 import type { components } from "../api/schema";
+import { searchContents } from "./content-search";
 
 type S = components["schemas"];
 
@@ -383,6 +384,37 @@ interface Scope {
 	workdir: string;
 }
 
+/** 只解码选定目录中的文本；模拟 rg 跳过隐藏路径及夹具 .gitignore 中的目录。 */
+function* searchFiles(
+	fs: OrbFs,
+	root: string,
+	dir: string,
+): Iterable<[string, string]> {
+	const decoder = new TextDecoder();
+	const ignore = fs.nodes.get(`${root}/.gitignore`);
+	const ignored = new Set(
+		ignore?.type === "file"
+			? decoder
+					.decode(ignore.data)
+					.split(/\r?\n/)
+					.filter((p) => p.endsWith("/"))
+			: [],
+	);
+	const prefix = `${dir}/`;
+	for (const [path, node] of fs.nodes) {
+		if (node.type !== "file" || !path.startsWith(prefix)) continue;
+		const relative = path.slice(root.length + 1);
+		if (
+			relative
+				.split("/")
+				.some((p) => p.startsWith(".") || ignored.has(`${p}/`)) ||
+			!isText(node.data)
+		)
+			continue;
+		yield [relative, decoder.decode(node.data)];
+	}
+}
+
 async function handleFs(
 	fs: OrbFs,
 	scope: Scope,
@@ -433,6 +465,33 @@ async function handleFs(
 	};
 	const qpath = url.searchParams.get("path");
 
+	if (op === "search" && m === "GET") {
+		const q = url.searchParams;
+		const mount = q.get("mount");
+		const base = q.get("root");
+		if (mount && (base || !/^[a-z0-9][a-z0-9._-]{0,39}$/.test(mount)))
+			return fail(400, "invalid_request");
+		const raw = mount ? `${LINKED}/${mount}` : base || scope.workdir;
+		if (raw.includes("\0") || raw.length > 4096)
+			return fail(400, "invalid_path");
+		const root = resolve(raw, false);
+		if (typeof root !== "string") return root;
+		if (
+			qpath &&
+			(qpath.length > 4096 ||
+				qpath.startsWith("/") ||
+				qpath.includes("\0") ||
+				qpath.includes("\\") ||
+				qpath.split("/").includes(".."))
+		)
+			return fail(400, "invalid_path");
+		const dir = qpath ? normalize(`${root}/${qpath}`) : root;
+		if (!dir || (qpath && dir === root)) return fail(400, "invalid_path");
+		const node = fs.nodes.get(dir);
+		if (!node) return fail(404, "not_found");
+		if (node.type !== "dir") return fail(400, "invalid_path");
+		return searchContents(req, q, searchFiles(fs, root, dir));
+	}
 	if (op === "list" && m === "GET") {
 		const p = resolve(qpath, false);
 		if (typeof p !== "string") return p;
