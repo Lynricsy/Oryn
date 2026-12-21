@@ -38,7 +38,7 @@ const MISSING_YIELD_PREFIX =
 	"SYSTEM WARNING: Subagent exited without calling yield tool";
 
 /** One spawned unit of work, normalized across the batch (`tasks[]`) and flat arg shapes. */
-interface TaskItemView {
+export interface TaskItemView {
 	name: string | null;
 	agent: string | null;
 	/** Single-prompt instructions; null for a stepped spawn. */
@@ -63,7 +63,7 @@ function taskItem(entry: Record<string, unknown>): TaskItemView {
 	};
 }
 
-function taskItems(args: Record<string, unknown>): TaskItemView[] {
+export function taskItems(args: Record<string, unknown>): TaskItemView[] {
 	if (Array.isArray(args.tasks))
 		return args.tasks.filter(isRecord).map(taskItem);
 	const flat = taskItem(args);
@@ -83,9 +83,9 @@ function taskIdLabel(id: string): string {
 }
 
 /** 一个子 agent 的结局：中止 / 合并失败 / 完成 / 失败，同 TUI 的划分。 */
-type Outcome = "done" | "mergeFailed" | "aborted" | "failed";
+export type Outcome = "done" | "mergeFailed" | "aborted" | "failed";
 
-function outcomeOf(res: Record<string, unknown>): Outcome {
+export function outcomeOf(res: Record<string, unknown>): Outcome {
 	if (res.aborted === true) return "aborted";
 	if (num(res.exitCode) === 0) return str(res.error) ? "mergeFailed" : "done";
 	return "failed";
@@ -214,7 +214,7 @@ function Summary({ args, host }: ToolRenderProps): ReactNode {
 }
 
 /** 名册的一行：该子 agent 有最终结果时画结果，否则画它的最新进度。 */
-type RosterRow =
+export type RosterRow =
 	| { kind: "result"; res: Record<string, unknown> }
 	| { kind: "progress"; p: Record<string, unknown> };
 
@@ -222,7 +222,7 @@ type RosterRow =
  * 名册按派工顺序（index）。混合批次（阻塞项与后台项同一次调用）里 `results` 只有阻塞项，`progress` 覆盖整批
  * （后台项只在这里），所以以 `progress` 为主干、按 id 换上已有的结果；对不上进度行的结果也各占一行。
  */
-function rosterOf(
+export function rosterOf(
 	results: Record<string, unknown>[],
 	progress: Record<string, unknown>[],
 ): RosterRow[] {

@@ -106,7 +106,7 @@ function parsePatch(input: string): PatchFile[] {
 }
 
 /** One file's outcome — top-level `details` and `perFileResults[i]` share this shape. */
-interface FileEntry {
+export interface FileEntry {
 	path: string | null;
 	diff: string | null;
 	firstChangedLine: number | null;
@@ -136,7 +136,7 @@ function fileEntry(d: Record<string, unknown>): FileEntry {
 }
 
 /** 本次调用涉及的文件：补丁段头（hashline / apply_patch）→ path 参数 → edits[].path，去重保序。 */
-function editPaths(args: Record<string, unknown>): string[] {
+export function editPaths(args: Record<string, unknown>): string[] {
 	const input = str(args.input) ?? str(args._input);
 	const paths = input
 		? parsePatch(input)
@@ -158,7 +158,7 @@ function editPaths(args: Record<string, unknown>): string[] {
  * 逐文件的结局：perFileResults，或顶层 details 的单文件（路径缺省时取参数里的路径）。
  * 结果里的路径是绝对路径；能对上补丁里的相对路径时按补丁里的写法显示。
  */
-function editOutcome(
+export function editOutcome(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
 ): FileEntry[] {
