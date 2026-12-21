@@ -54,6 +54,8 @@ func (f *fakeMCPAuth) AccessToken(context.Context, string) (string, error) {
 	return "", errors.New("fakeMCPAuth: no tokens")
 }
 
+func (f *fakeMCPAuth) PublicCallbackURL() string { return "" }
+
 // mcpKeyOf 返回 raw 的路由键（先规范化）。
 func mcpKeyOf(t *testing.T, raw string) string {
 	t.Helper()

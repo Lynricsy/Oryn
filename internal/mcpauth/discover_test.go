@@ -26,7 +26,7 @@ func TestDiscoverResourceMetadataPaths(t *testing.T) {
 			e := newTestEnv(t, func(f *fakeAS) { f.prmMode = c.mode })
 			au, err := e.s.BeginAuthorize(e.ctx, e.spec())
 			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(au, e.f.srv.URL+"/authorize?"), au)
+			assert.True(t, strings.HasPrefix(au.URL, e.f.srv.URL+"/authorize?"), au)
 			assert.Equal(t, 1, e.f.hitCount("/mcp"), "匿名 initialize 探测")
 			for p, n := range c.hits {
 				assert.Equal(t, n, e.f.hitCount(p), p)

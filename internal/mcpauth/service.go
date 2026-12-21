@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,25 @@ import (
 // CallbackPath 是授权回调的公开路径（拼在 public_url 之后）。
 const CallbackPath = "/api/v1/public/mcp/oauth/callback"
 
+// 手动回调（loopback）：授权服务器把主人的浏览器带到 http://127.0.0.1:<LoopbackPort><LoopbackPathPrefix><路由键>，
+// 那里通常没有服务，主人把地址栏的链接粘贴回 Oryn。端口固定，便于要求回调完全一致的授权服务器预先登记；
+// 路径按路由键区分，不同服务器（授权服务器）不共用回调地址。
+const (
+	LoopbackPort       = 47823
+	LoopbackPathPrefix = "/oryn/mcp/oauth/callback/"
+)
+
+// 回调方式（凭据的 callback_mode，主人的选择）。
+const (
+	ModeAuto   = "auto"   // 有公网回调用公网；没有 public_url、或动态注册拒绝公网回调时退到 loopback
+	ModeManual = "manual" // 一律 loopback，主人粘贴回调链接
+)
+
+// LoopbackCallbackURL 是路由键 key 的手动回调地址。
+func LoopbackCallbackURL(key string) string {
+	return "http://127.0.0.1:" + strconv.Itoa(LoopbackPort) + LoopbackPathPrefix + key
+}
+
 const (
 	stateTTL           = 10 * time.Minute  // 授权 state 有效期，一次性消费
 	refreshSkew        = 120 * time.Second // access token 距过期不足此值时先刷新（R5）
@@ -35,7 +55,7 @@ const (
 type Config struct {
 	Store *store.Store
 	Box   *secrets.Box
-	// PublicURL 是实例对外地址：回调 = strings.TrimRight(PublicURL, "/") + CallbackPath；空时授权回 409 public_url_required。
+	// PublicURL 是实例对外地址：公网回调 = strings.TrimRight(PublicURL, "/") + CallbackPath；空时一律用 loopback 回调。
 	PublicURL string
 	// HTTP 是发现、注册、换令牌、刷新与吊销用的客户端；nil 时用默认客户端（20s 超时、不跟随跨主机重定向、R9 拨号守卫）。
 	HTTP *http.Client
@@ -71,6 +91,7 @@ type Credential struct {
 	ExpiresAt, ConnectedAt   *int64
 	ClientSource, ClientID   string // ClientSource: "" | "owner" | "config" | "dcr"
 	HasSecret                bool
+	CallbackMode             string // ModeAuto | ModeManual（主人的选择）
 }
 
 // Service 是 MCP OAuth 的控制面服务。
@@ -111,8 +132,8 @@ func New(cfg Config) *Service {
 
 func (s *Service) nowMs() int64 { return s.now().UnixMilli() }
 
-// callbackURL 是授权回调地址；未配置 public_url 时为空。
-func (s *Service) callbackURL() string {
+// PublicCallbackURL 是公网授权回调地址；未配置 public_url 时为空。
+func (s *Service) PublicCallbackURL() string {
 	base := strings.TrimRight(strings.TrimSpace(s.cfg.PublicURL), "/")
 	if base == "" {
 		return ""
@@ -199,6 +220,7 @@ func credentialOf(r db.McpOauthCredential) Credential {
 		Scope: r.Scope, Issuer: deref(r.Issuer), LastError: deref(r.LastError),
 		ExpiresAt: copyInt(r.ExpiresAt), ConnectedAt: copyInt(r.ConnectedAt),
 		ClientSource: deref(r.ClientSource), ClientID: deref(r.ClientID), HasSecret: len(r.ClientSecretEnc) > 0,
+		CallbackMode: r.CallbackMode,
 	}
 }
 
