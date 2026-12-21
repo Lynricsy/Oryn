@@ -1,0 +1,9 @@
+--- FAIL: TestMul (0.00s)
+    --- FAIL: TestMul/small (0.00s)
+        calc_test.go:16: Mul(2, 3) = 5, want 6
+    --- FAIL: TestMul/zero (0.00s)
+        calc_test.go:16: Mul(0, 5) = 5, want 0
+FAIL
+FAIL	example.com/shop/calc	0.012s
+ok  	example.com/shop/str	(cached)
+FAIL

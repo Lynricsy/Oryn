@@ -1,0 +1,10 @@
+
+/home/dev/shop/web/src/app.js
+  2:1  warning  Unexpected console statement         no-console
+  3:7  error    Expected '===' and instead saw '=='  eqeqeq
+
+/home/dev/shop/web/src/util.js
+  2:7  error  'b' is assigned a value but never used  no-unused-vars
+
+✖ 3 problems (2 errors, 1 warning)
+

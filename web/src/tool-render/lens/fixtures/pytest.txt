@@ -1,0 +1,29 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.10, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/dev/shop/api
+collected 5 items
+
+tests/test_cart.py F.s.                                                  [ 80%]
+tests/test_err.py F                                                      [100%]
+
+=================================== FAILURES ===================================
+_______________________________ test_total_empty _______________________________
+
+    def test_total_empty():
+>       assert total([]) == 0
+E       assert 1 == 0
+E        +  where 1 = total([])
+
+tests/test_cart.py:7: AssertionError
+_________________________________ test_import __________________________________
+
+    def test_import():
+>       raise ValueError("boom")
+E       ValueError: boom
+
+tests/test_err.py:2: ValueError
+=========================== short test summary info ============================
+FAILED tests/test_cart.py::test_total_empty - assert 1 == 0
+ +  where 1 = total([])
+FAILED tests/test_err.py::test_import - ValueError: boom
+==================== 2 failed, 2 passed, 1 skipped in 0.02s ====================

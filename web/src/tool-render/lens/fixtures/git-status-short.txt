@@ -1,0 +1,6 @@
+## main...origin/main [ahead 1]
+M  a.txt
+D  b.txt
+RM old.txt -> new.txt
+?? b.txt
+?? notes.md
