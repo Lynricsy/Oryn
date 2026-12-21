@@ -107,7 +107,7 @@ func TestAuthorizeOwnerClientPreferred(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTestEnv(t, func(f *fakeAS) { f.authMethods = c.methods })
 			secret := "s3cret/+"
-			require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "owner-id", &secret))
+			require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "owner-id", &secret, ""))
 			spec := e.spec()
 			spec.ClientID = "cfg-id"
 			au, err := e.s.BeginAuthorize(e.ctx, spec)
@@ -144,16 +144,16 @@ func TestAuthorizeOwnerClientPreferred(t *testing.T) {
 func TestAuthorizeOwnerClientChange(t *testing.T) {
 	e := newTestEnv(t)
 	secret := "s1"
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", &secret))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", &secret, ""))
 	key := e.authorize(e.spec())
 
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "a", nil, ""))
 	cred, _, err := e.s.Get(e.ctx, key)
 	require.NoError(t, err)
 	assert.True(t, cred.HasSecret)
 	assert.Equal(t, "ok", cred.Status)
 
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "b", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "b", nil, ""))
 	cred, _, err = e.s.Get(e.ctx, key)
 	require.NoError(t, err)
 	assert.Equal(t, "unauthorized", cred.Status)
@@ -164,13 +164,13 @@ func TestAuthorizeOwnerClientChange(t *testing.T) {
 	_, err = e.s.AccessToken(e.ctx, key)
 	requireCode(t, err, "mcp_oauth_required", http.StatusUnauthorized)
 
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "", nil, ""))
 	cred, _, err = e.s.Get(e.ctx, key)
 	require.NoError(t, err)
 	assert.Empty(t, cred.ClientSource)
 	assert.Empty(t, cred.ClientID)
 
-	err = e.s.SetOwnerClient(e.ctx, "ftp://x", "a", nil)
+	err = e.s.SetOwnerClient(e.ctx, "ftp://x", "a", nil, "")
 	requireCode(t, err, "invalid_request", http.StatusBadRequest)
 }
 
@@ -200,7 +200,7 @@ func TestAuthorizeStateInvalid(t *testing.T) {
 	au, err = e.s.BeginAuthorize(e.ctx, e.spec())
 	require.NoError(t, err)
 	code, state = e.f.approve(t, au.URL)
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "other", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "other", nil, ""))
 	_, err = e.s.FinishAuthorize(e.ctx, code, state, "")
 	requireCode(t, err, "state_invalid", http.StatusBadRequest)
 }

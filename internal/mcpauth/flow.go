@@ -288,9 +288,16 @@ func (s *Service) nextConnectedAt(ctx context.Context, q *db.Queries, credID str
 	return connectedAt, nil
 }
 
-// SetOwnerClient 登记主人的 OAuth 客户端（D4 的最高优先级）。clientID 为空串时清除主人登记的客户端；
-// clientSecret 为 nil 且 clientID 未变时保留原密文（非 nil 的空串表示去掉 secret）；客户端变了就清空令牌、状态回 pending。
-func (s *Service) SetOwnerClient(ctx context.Context, rawURL, clientID string, clientSecret *string) error {
+// SetOwnerClient 登记主人的 OAuth 客户端（D4 的最高优先级）并可同时设置回调方式。clientID 为空串时清除主人登记的
+// 客户端；clientSecret 为 nil 且 clientID 未变时保留原密文（非 nil 的空串表示去掉 secret）；客户端变了就清空令牌、
+// 状态回 pending。mode 为空串时回调方式不变，否则须是 ModeAuto / ModeManual（先校验，不合法时什么都不写）。
+// 客户端与回调方式在同一事务里写入。
+func (s *Service) SetOwnerClient(ctx context.Context, rawURL, clientID string, clientSecret *string, mode string) error {
+	if mode != "" {
+		if err := checkMode(mode); err != nil {
+			return err
+		}
+	}
 	serverURL, err := canonical(rawURL)
 	if err != nil {
 		return err
@@ -301,16 +308,24 @@ func (s *Service) SetOwnerClient(ctx context.Context, rawURL, clientID string, c
 		return err
 	}
 	now := s.nowMs()
-	prevID := deref(row.ClientID)
-	if clientID == "" {
-		if deref(row.ClientSource) != sourceOwner {
+	setMode := func(q *db.Queries) error {
+		if mode == "" || mode == row.CallbackMode {
 			return nil
 		}
+		return q.SetMcpOAuthCallbackMode(ctx, db.SetMcpOAuthCallbackModeParams{CallbackMode: mode, Now: now, ID: row.ID})
+	}
+	prevID := deref(row.ClientID)
+	if clientID == "" {
 		return s.st.Tx(ctx, func(q *db.Queries) error {
-			if err := q.SetMcpOAuthClient(ctx, db.SetMcpOAuthClientParams{RedirectUri: row.RedirectUri, Now: now, ID: row.ID}); err != nil {
-				return err
+			if deref(row.ClientSource) == sourceOwner {
+				if err := q.SetMcpOAuthClient(ctx, db.SetMcpOAuthClientParams{RedirectUri: row.RedirectUri, Now: now, ID: row.ID}); err != nil {
+					return err
+				}
+				if err := q.ClearMcpOAuthTokens(ctx, db.ClearMcpOAuthTokensParams{Now: now, ID: row.ID}); err != nil {
+					return err
+				}
 			}
-			return q.ClearMcpOAuthTokens(ctx, db.ClearMcpOAuthTokensParams{Now: now, ID: row.ID})
+			return setMode(q)
 		})
 	}
 	changed := prevID != clientID
@@ -331,19 +346,29 @@ func (s *Service) SetOwnerClient(ctx context.Context, rawURL, clientID string, c
 		}); err != nil {
 			return err
 		}
-		if !changed {
-			return nil
+		if changed {
+			// 令牌绑定在发它的客户端上：换客户端后旧令牌无法刷新
+			if err := q.ClearMcpOAuthTokens(ctx, db.ClearMcpOAuthTokensParams{Now: now, ID: row.ID}); err != nil {
+				return err
+			}
 		}
-		// 令牌绑定在发它的客户端上：换客户端后旧令牌无法刷新
-		return q.ClearMcpOAuthTokens(ctx, db.ClearMcpOAuthTokensParams{Now: now, ID: row.ID})
+		return setMode(q)
 	})
+}
+
+// checkMode 校验回调方式取值。
+func checkMode(mode string) error {
+	if mode != ModeAuto && mode != ModeManual {
+		return errf(http.StatusBadRequest, "invalid_request", "callback mode must be auto or manual")
+	}
+	return nil
 }
 
 // SetCallbackMode 设置服务器的回调方式（ModeAuto | ModeManual）。只影响之后开始的授权：已有令牌照常使用，
 // 授权途中的 state 仍按开始时的回调兑换。
 func (s *Service) SetCallbackMode(ctx context.Context, rawURL, mode string) error {
-	if mode != ModeAuto && mode != ModeManual {
-		return errf(http.StatusBadRequest, "invalid_request", "callback mode must be auto or manual")
+	if err := checkMode(mode); err != nil {
+		return err
 	}
 	serverURL, err := canonical(rawURL)
 	if err != nil {

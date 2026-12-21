@@ -73,7 +73,7 @@ func TestManualWithoutPublicURL(t *testing.T) {
 // 非法取值回 invalid_request。
 func TestManualOwnerChoice(t *testing.T) {
 	e := newTestEnv(t)
-	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "owner-id", nil))
+	require.NoError(t, e.s.SetOwnerClient(e.ctx, e.f.mcpURL(), "owner-id", nil, ""))
 	require.NoError(t, e.s.SetCallbackMode(e.ctx, e.f.mcpURL(), ModeManual))
 	cred, _, err := e.s.Get(e.ctx, e.key())
 	require.NoError(t, err)

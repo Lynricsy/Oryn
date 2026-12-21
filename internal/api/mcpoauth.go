@@ -171,15 +171,13 @@ func (s *Server) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key s
 		WriteError(w, http.StatusNotFound, "not_found", "没有这个 OAuth MCP 服务器")
 		return
 	}
-	if err := ms.SetOwnerClient(r.Context(), spec.URL, in.ClientID, in.ClientSecret); err != nil {
+	mode := ""
+	if in.CallbackMode != nil {
+		mode = string(*in.CallbackMode)
+	}
+	if err := ms.SetOwnerClient(r.Context(), spec.URL, in.ClientID, in.ClientSecret, mode); err != nil {
 		writeMCPAuthErr(w, r, err)
 		return
-	}
-	if in.CallbackMode != nil {
-		if err := ms.SetCallbackMode(r.Context(), spec.URL, string(*in.CallbackMode)); err != nil {
-			writeMCPAuthErr(w, r, err)
-			return
-		}
 	}
 	s.writeMcpOAuthServer(w, r, cs, key)
 }
