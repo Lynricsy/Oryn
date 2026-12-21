@@ -8,6 +8,7 @@ import { closeContextMenu } from "../../lib/context-menu/store";
 import type { FileEntry } from "../../lib/file-source";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { actionsFor, type DirState, FileTree } from "./FileTree";
+import { type GitMarks, gitMarksOf } from "./git-marks";
 
 const file = (path: string): FileEntry => ({
 	path,
@@ -34,10 +35,12 @@ const DIRS: Record<string, DirState> = {
 
 function Harness({
 	dirtyPaths,
+	gitMarks = null,
 	onOpen,
 	onToggle,
 }: {
 	dirtyPaths: string[];
+	gitMarks?: GitMarks | null;
 	onOpen: (path: string) => void;
 	onToggle: (path: string) => void;
 }) {
@@ -49,6 +52,7 @@ function Harness({
 			expanded={expanded}
 			selectedPath={null}
 			dirtyPaths={dirtyPaths}
+			gitMarks={gitMarks}
 			caps={{
 				write: true,
 				mkdir: true,
@@ -67,12 +71,17 @@ function Harness({
 	);
 }
 
-function setup(dirtyPaths: string[] = []) {
+function setup(dirtyPaths: string[] = [], gitMarks: GitMarks | null = null) {
 	const onOpen = vi.fn();
 	const onToggle = vi.fn();
 	render(
 		<>
-			<Harness dirtyPaths={dirtyPaths} onOpen={onOpen} onToggle={onToggle} />
+			<Harness
+				dirtyPaths={dirtyPaths}
+				gitMarks={gitMarks}
+				onOpen={onOpen}
+				onToggle={onToggle}
+			/>
 			<ContextMenuHost />
 		</>,
 	);
@@ -174,6 +183,70 @@ describe("FileTree 键盘", () => {
 			item("src").querySelector(`[aria-label="${unsaved}"]`),
 		).not.toBeNull();
 		expect(item("a.txt").querySelector(`[aria-label="${unsaved}"]`)).toBeNull();
+	});
+});
+
+describe("FileTree Git 标记与过滤", () => {
+	const marks = gitMarksOf({
+		repo: true,
+		root: "/r",
+		scope: "uncommitted",
+		truncated: false,
+		files: [
+			{
+				path: "a.txt",
+				status: "renamed",
+				oldPath: "old.txt",
+				binary: false,
+				staged: "none",
+			},
+			{ path: "b.txt", status: "untracked", binary: false, staged: "none" },
+			{
+				path: "src/main.ts",
+				status: "conflicted",
+				binary: false,
+				staged: "none",
+			},
+			{ path: "gone.txt", status: "deleted", binary: false, staged: "none" },
+		],
+	});
+
+	it("按 GitStatus 标出已改 / 未跟踪 / 冲突，目录标「含有改动」；与未保存标记互不混用", () => {
+		expect(marks?.files.has("/r/gone.txt")).toBe(false);
+		setup(["/r/a.txt"], marks);
+		const git = (name: string) =>
+			item(name).querySelector("[data-git]")?.getAttribute("aria-label");
+		expect(git("a.txt")).toBe(i18n.t("review.git.modified"));
+		expect(git("b.txt")).toBe(i18n.t("review.git.untracked"));
+		expect(git("src")).toBe(i18n.t("review.git.dir"));
+		fireEvent.click(item("src"));
+		expect(git("main.ts")).toBe(i18n.t("review.git.conflicted"));
+		// 未保存草稿另有圆点，Git 标记只看 GitStatus
+		const unsaved = i18n.t("files.unsaved");
+		expect(
+			item("a.txt").querySelector(`[aria-label="${unsaved}"]`),
+		).not.toBeNull();
+		expect(item("b.txt").querySelector(`[aria-label="${unsaved}"]`)).toBeNull();
+	});
+
+	it("文件名过滤：只留匹配项并展开其祖先；名称匹配的目录展开后显示全部子项；清空恢复", () => {
+		setup();
+		const names = () =>
+			screen.getAllByRole("treeitem").map((i) => i.getAttribute("aria-label"));
+		const box = screen.getByRole("searchbox", {
+			name: i18n.t("review.filter.label"),
+		});
+		fireEvent.change(box, { target: { value: "MAIN" } });
+		expect(names()).toEqual(["src", "main.ts"]);
+		fireEvent.change(box, { target: { value: "src" } });
+		expect(names()).toEqual(["src"]);
+		fireEvent.click(item("src"));
+		expect(names()).toEqual(["src", "main.ts"]);
+		fireEvent.change(box, { target: { value: "nothing" } });
+		expect(screen.queryAllByRole("treeitem")).toEqual([]);
+		expect(screen.getByText(i18n.t("review.filter.empty"))).toBeInTheDocument();
+		fireEvent.keyDown(box, { key: "Escape" });
+		expect(names()).toEqual(["src", "main.ts", "a.txt", "b.txt"]);
 	});
 });
 

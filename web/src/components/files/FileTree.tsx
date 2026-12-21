@@ -4,6 +4,8 @@
  * 支持把文件拖到目录行（放进该目录）或空白处（放进当前根）。
  * 键盘按 WAI-ARIA tree 模式：整棵树一个 Tab 停靠点（roving tabindex），
  * ↑↓ 移动、→ 展开 / 进入首个子项、← 收起 / 回到父目录、Home / End 首尾、Enter / Space 打开或展开。
+ * 顶部的文件名过滤框在已加载的目录里找名称含关键字的项，自动展开其祖先；名称匹配的目录展开后显示全部子项。
+ * Git 标记（已改 / 新增 / 未跟踪 / 冲突，见 `git-marks`）与「未保存」圆点是两种标记，互不混用。
  */
 import {
 	type DragEvent,
@@ -24,9 +26,11 @@ import type { MenuGroup } from "../../lib/context-menu/types";
 import { type FileEntry, isDirEntry, isWithin } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
 import { SHARE_MAX_BYTES } from "../../lib/share-sheet";
+import { STATUS_LETTER, STATUS_TONE } from "../changes/git";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon, type IconName } from "../ui/icons";
-import { describeError, Spinner } from "../ui/primitives";
+import { describeError, Spinner, TextInput } from "../ui/primitives";
+import { type GitMarks, MARK_STATUS } from "./git-marks";
 
 export type DirState =
 	| { status: "loading" }
@@ -115,29 +119,92 @@ interface VisibleItem {
 	setsize: number;
 }
 
-/** 当前可见（祖先均已展开且已加载）的树项，按显示顺序。 */
+/** 文件名过滤：要显示的项（名称含关键字的项及其祖先目录）与自动展开的目录（含匹配项的祖先）。 */
+export interface TreeFilter {
+	/** 小写的关键字 */
+	query: string;
+	show: ReadonlySet<string>;
+	open: ReadonlySet<string>;
+}
+
+/** 在已加载的目录里过滤；关键字为空时为 null（不过滤）。 */
+export function filterTree(
+	rootPath: string,
+	dirs: Record<string, DirState>,
+	query: string,
+): TreeFilter | null {
+	const q = query.trim().toLowerCase();
+	if (!q) return null;
+	const show = new Set<string>();
+	const open = new Set<string>();
+	const walk = (dir: string): boolean => {
+		const st = dirs[dir];
+		if (st?.status !== "ok") return false;
+		let any = false;
+		for (const e of st.entries) {
+			const inner = isDirEntry(e) && walk(e.path);
+			if (inner) open.add(e.path);
+			if (inner || e.name.toLowerCase().includes(q)) {
+				show.add(e.path);
+				any = true;
+			}
+		}
+		return any;
+	};
+	walk(rootPath);
+	return { query: q, show, open };
+}
+
+/** 某目录下显示的项：不过滤或在名称匹配的目录里（`free`）时全部显示。 */
+function shownEntries(
+	entries: FileEntry[],
+	filter: TreeFilter | null,
+	free: boolean,
+): FileEntry[] {
+	return free || !filter
+		? entries
+		: entries.filter((e) => filter.show.has(e.path));
+}
+
+/** 子目录里是否全部显示：已在自由区，或这个目录自己名称匹配。 */
+function freeBelow(
+	e: FileEntry,
+	filter: TreeFilter | null,
+	free: boolean,
+): boolean {
+	return (
+		free || (filter !== null && e.name.toLowerCase().includes(filter.query))
+	);
+}
+
+/** 当前可见（祖先均已展开且已加载）的树项，按显示顺序；有过滤时只含过滤后显示的项。 */
 export function visibleItems(
 	rootPath: string,
 	dirs: Record<string, DirState>,
 	expanded: Record<string, boolean>,
+	filter: TreeFilter | null = null,
 ): VisibleItem[] {
 	const out: VisibleItem[] = [];
-	const walk = (dir: string, depth: number) => {
+	const walk = (dir: string, depth: number, free: boolean) => {
 		const st = dirs[dir];
 		if (st?.status !== "ok") return;
-		st.entries.forEach((entry, i) => {
+		const entries = shownEntries(st.entries, filter, free);
+		entries.forEach((entry, i) => {
 			out.push({
 				entry,
 				depth,
 				parent: dir,
 				posinset: i + 1,
-				setsize: st.entries.length,
+				setsize: entries.length,
 			});
-			if (isDirEntry(entry) && expanded[entry.path])
-				walk(entry.path, depth + 1);
+			if (
+				isDirEntry(entry) &&
+				(expanded[entry.path] || filter?.open.has(entry.path))
+			)
+				walk(entry.path, depth + 1, freeBelow(entry, filter, free));
 		});
 	};
-	walk(rootPath, 0);
+	walk(rootPath, 0, false);
 	return out;
 }
 
@@ -147,6 +214,7 @@ export function FileTree({
 	expanded,
 	selectedPath,
 	dirtyPaths = [],
+	gitMarks = null,
 	caps,
 	onToggle,
 	onOpen,
@@ -159,6 +227,8 @@ export function FileTree({
 	selectedPath: string | null;
 	/** 有未保存草稿的文件；其所在目录也会标出 */
 	dirtyPaths?: readonly string[];
+	/** 当前根所在仓库的 Git 标记；没有（不在仓库、非 orb 来源）时为 null */
+	gitMarks?: GitMarks | null;
 	caps: TreeCaps;
 	onToggle(entry: FileEntry): void;
 	onOpen(entry: FileEntry): void;
@@ -169,10 +239,15 @@ export function FileTree({
 	const [dropTarget, setDropTarget] = useState<string | null>(null);
 	const [focusPath, setFocusPath] = useState<string | null>(null);
 	const rows = useRef(new Map<string, HTMLDivElement>());
+	const [query, setQuery] = useState("");
+	const filter = useMemo(
+		() => filterTree(rootPath, dirs, query),
+		[rootPath, dirs, query],
+	);
 
 	const visible = useMemo(
-		() => visibleItems(rootPath, dirs, expanded),
-		[rootPath, dirs, expanded],
+		() => visibleItems(rootPath, dirs, expanded, filter),
+		[rootPath, dirs, expanded, filter],
 	);
 	const index = useMemo(
 		() => new Map(visible.map((v, i) => [v.entry.path, i])),
@@ -237,7 +312,7 @@ export function FileTree({
 		if (i === undefined) return;
 		const item = visible[i];
 		const dir = isDirEntry(e);
-		const open = dir && Boolean(expanded[e.path]);
+		const open = dir && Boolean(expanded[e.path] || filter?.open.has(e.path));
 		let handled = true;
 		switch (ev.key) {
 			case "ArrowDown":
@@ -301,7 +376,7 @@ export function FileTree({
 				}
 			: {};
 
-	const renderDir = (path: string, depth: number): ReactNode => {
+	const renderDir = (path: string, depth: number, free = false): ReactNode => {
 		const st = dirs[path];
 		if (!st || st.status === "loading")
 			return (
@@ -319,18 +394,19 @@ export function FileTree({
 					{describeError(st.error, t)}
 				</p>
 			);
-		if (st.entries.length === 0)
+		const entries = shownEntries(st.entries, filter, free);
+		if (entries.length === 0)
 			return (
 				<p
 					className="py-1 text-faint text-xs"
 					style={{ paddingLeft: 8 + depth * 14 }}
 				>
-					{t("files.emptyDir")}
+					{t(filter && depth === 0 ? "review.filter.empty" : "files.emptyDir")}
 				</p>
 			);
 		return (
 			<>
-				{st.entries.map((e) => renderEntry(e, depth))}
+				{entries.map((e) => renderEntry(e, depth, free))}
 				{st.entries.length >= LIST_LIMIT && (
 					<p
 						className="py-1 text-warn text-xs"
@@ -343,9 +419,15 @@ export function FileTree({
 		);
 	};
 
-	const renderEntry = (e: FileEntry, depth: number): ReactNode => {
+	const renderEntry = (
+		e: FileEntry,
+		depth: number,
+		free: boolean,
+	): ReactNode => {
 		const dir = isDirEntry(e);
-		const open = dir && expanded[e.path];
+		const open = dir && Boolean(expanded[e.path] || filter?.open.has(e.path));
+		const mark = dir ? undefined : gitMarks?.files.get(e.path);
+		const dirMarked = dir && gitMarks?.dirs.has(e.path);
 		const selected = selectedPath === e.path;
 		const item = visible[index.get(e.path) ?? -1];
 		const tabIndex = tabbable === e.path ? 0 : -1;
@@ -402,6 +484,26 @@ export function FileTree({
 							className="mx-1 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
 						/>
 					)}
+					{mark && (
+						<span
+							role="img"
+							data-git={mark}
+							aria-label={t(`review.git.${mark}`)}
+							title={t(`review.git.${mark}`)}
+							className={`inline-grid h-4 w-4 shrink-0 place-items-center rounded font-mono font-semibold text-[10px] ${STATUS_TONE[MARK_STATUS[mark]]}`}
+						>
+							{STATUS_LETTER[MARK_STATUS[mark]]}
+						</span>
+					)}
+					{dirMarked && (
+						<span
+							role="img"
+							data-git="dir"
+							aria-label={t("review.git.dir")}
+							title={t("review.git.dir")}
+							className="mx-1 h-1.5 w-1.5 shrink-0 rounded-sm bg-warn"
+						/>
+					)}
 					{!dir && (
 						<span className="shrink-0 font-normal text-2xs text-faint tabular-nums">
 							{formatBytes(e.size)}
@@ -433,21 +535,44 @@ export function FileTree({
 				</div>
 				{open && (
 					// biome-ignore lint/a11y/useSemanticElements: WAI-ARIA tree 的子项分组，不是表单字段集
-					<div role="group">{renderDir(e.path, depth + 1)}</div>
+					<div role="group">
+						{renderDir(e.path, depth + 1, freeBelow(e, filter, free))}
+					</div>
 				)}
 			</div>
 		);
 	};
 
 	return (
-		<div
-			ref={treeRef}
-			role="tree"
-			aria-label={rootPath || "/"}
-			className={`focus-inset min-h-full p-1 pb-8 ${dropTarget === rootPath ? "bg-accent/5 ring-1 ring-accent ring-inset" : ""}`}
-			{...dropProps(rootPath)}
-		>
-			{renderDir(rootPath, 0)}
-		</div>
+		<>
+			<div className="sticky top-0 z-10 bg-[color-mix(in_oklab,var(--panel)_94%,transparent)] px-1 pt-1">
+				<TextInput
+					type="search"
+					aria-label={t("review.filter.label")}
+					placeholder={t("review.filter.placeholder")}
+					spellCheck={false}
+					autoCapitalize="off"
+					autoCorrect="off"
+					value={query}
+					onChange={(ev) => setQuery(ev.target.value)}
+					onKeyDown={(ev) => {
+						if (ev.key === "Escape" && query) {
+							ev.stopPropagation();
+							setQuery("");
+						}
+					}}
+					className="h-7 w-full py-0 text-xs"
+				/>
+			</div>
+			<div
+				ref={treeRef}
+				role="tree"
+				aria-label={rootPath || "/"}
+				className={`focus-inset min-h-full p-1 pb-8 ${dropTarget === rootPath ? "bg-accent/5 ring-1 ring-accent ring-inset" : ""}`}
+				{...dropProps(rootPath)}
+			>
+				{renderDir(rootPath, 0)}
+			</div>
+		</>
 	);
 }

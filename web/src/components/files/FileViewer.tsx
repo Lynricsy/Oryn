@@ -13,6 +13,8 @@
  * 读取遇到唤醒超时或停机预览的索引构建中时按 `withWakeRetry` 等待重试。
  * 草稿存在 `drafts` store（按来源 + 路径），换文件、关面板、换线程回来后仍在；
  * 保存期间继续编辑时，保存完成只把基线前移，不覆盖较新的草稿。
+ * 预览（非编辑器）里的选区有「解释这里」「请改这里」：带路径插入输入框（不发送）；选中文字在显示的文本里
+ * 恰好出现一次时附上行号。
  */
 import {
 	lazy,
@@ -26,6 +28,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
+import i18n from "../../i18n";
 import {
 	isLegacyOfficeName,
 	officeTypeOfName,
@@ -46,6 +49,8 @@ import {
 	type TextRender,
 } from "../../lib/preview-kind";
 import { AROUND_MAX } from "../../lib/side-ask";
+import { insertIntoComposer } from "../../state/composer-drafts";
+import { quoteFence } from "../../state/review-drafts";
 import { Markdown, type RelativeUrls } from "../markdown/Markdown";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
@@ -55,6 +60,7 @@ import {
 	Dialog,
 	ErrorText,
 	IconButton,
+	type MenuItem,
 	Spinner,
 	tabClass,
 } from "../ui/primitives";
@@ -173,6 +179,35 @@ function TextView({
 		case "svg":
 			return svg && <ImagePreview blob={svg} name={name} decoder="image" />;
 	}
+}
+
+/**
+ * 文件预览选区的精确引用：首行「前缀 `路径` 第 a–b 行」，之后是选中文字的代码块。
+ * 选中文字（去掉首尾空行）在 `shown` 里恰好出现一次时才有行号：渲染后的预览与源码对不上时宁可不写。
+ */
+export function formatFileQuote({
+	prefix,
+	path,
+	text,
+	shown,
+}: {
+	prefix: string;
+	path: string;
+	text: string;
+	/** 预览所显示的原文；没有（如 PDF）时为 null */
+	shown: string | null;
+}): string {
+	const body = text.replace(/^\n+|\n+$/g, "");
+	const at = shown && body ? shown.indexOf(body) : -1;
+	let head = `${prefix}\`${path}\``;
+	if (shown && at >= 0 && shown.indexOf(body, at + 1) < 0) {
+		const start = shown.slice(0, at).split("\n").length;
+		const end = start + body.split("\n").length - 1;
+		const range = start === end ? `${start}` : `${start}–${end}`;
+		head += ` ${i18n.t("review.quote.lines", { range })}`;
+	}
+	const f = quoteFence(body);
+	return [head, f, body, f].join("\n");
 }
 
 export function FileViewer({
@@ -412,14 +447,46 @@ export function FileViewer({
 
 	// Markdown 预览等非编辑器视图里的选区；编辑器里的选区由 CodeEditor 自己的登记接管
 	const ctxRef = useContextTarget<HTMLDivElement>({
-		selection: (sel, req) => ({
-			threadId: req.askThreadId,
-			text: sel.text,
-			before: sel.before(rootEl.current ?? sel.root, AROUND_MAX),
-			after: sel.after(rootEl.current ?? sel.root, AROUND_MAX),
-			source: { kind: "file", path },
-			anchor: anchorOf(sel, req.x, req.y),
-		}),
+		selection: (sel, req) => {
+			const threadId = req.askThreadId;
+			const quote = (prefix: string) => () => {
+				if (threadId)
+					insertIntoComposer(
+						threadId,
+						formatFileQuote({
+							prefix,
+							path,
+							text: sel.text,
+							shown: previewText,
+						}),
+					);
+			};
+			const actions: MenuItem[] = threadId
+				? [
+						{
+							key: "explainHere",
+							icon: "sparkle",
+							label: t("review.explainHere"),
+							onSelect: quote(t("review.quote.explainFile")),
+						},
+						{
+							key: "changeHere",
+							icon: "edit",
+							label: t("review.changeHere"),
+							onSelect: quote(t("review.quote.changeDiff")),
+						},
+					]
+				: [];
+			return {
+				threadId,
+				text: sel.text,
+				before: sel.before(rootEl.current ?? sel.root, AROUND_MAX),
+				after: sel.after(rootEl.current ?? sel.root, AROUND_MAX),
+				source: { kind: "file", path },
+				anchor: anchorOf(sel, req.x, req.y),
+				actions,
+			};
+		},
 	});
 
 	return (

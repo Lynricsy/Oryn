@@ -7,6 +7,30 @@ export type GitFileDiff = Schemas["GitFileDiff"];
 export type GitCommit = Schemas["GitCommit"];
 export type GitScope = Schemas["GitScope"];
 
+/** 状态字母（改动列表与文件树共用）。 */
+export const STATUS_LETTER: Record<GitFileChange["status"], string> = {
+	added: "A",
+	modified: "M",
+	deleted: "D",
+	renamed: "R",
+	copied: "C",
+	typechange: "T",
+	untracked: "U",
+	conflicted: "!",
+};
+
+/** 状态字母方块的底色与字色（语义色 12–15% 底）。 */
+export const STATUS_TONE: Record<GitFileChange["status"], string> = {
+	added: "bg-ok/12 text-ok-ink",
+	modified: "bg-warn/15 text-warn",
+	deleted: "bg-err/10 text-err",
+	conflicted: "bg-err/10 text-err",
+	renamed: "bg-frost/12 text-frost",
+	copied: "bg-frost/12 text-frost",
+	typechange: "bg-inset text-muted",
+	untracked: "bg-inset text-muted",
+};
+
 /** 当前查看的范围；`commit` 时带 sha。 */
 export type ChangeScope =
 	| { scope: "all" | "uncommitted" }

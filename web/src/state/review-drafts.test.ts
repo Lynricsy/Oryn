@@ -1,0 +1,263 @@
+/** 私有评审草稿：存储键隔离、按引用原文重新定位、已看哈希、汇总交给 agent（T04 / T14）。 */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import i18n from "../i18n";
+import { getComposerDraft, resetComposerDrafts } from "./composer-drafts";
+import {
+	addReviewComment,
+	formatHandoff,
+	getReviewDraft,
+	handOffReview,
+	locateQuote,
+	parseReviewKey,
+	quoteAround,
+	type ReviewView,
+	relocateComments,
+	resetReviewDrafts,
+	reviewKey,
+	type SideLine,
+	setFileSeen,
+	syncReviewFile,
+} from "./review-drafts";
+
+const T = "T-review";
+const side = (from: number, texts: string[]): SideLine[] =>
+	texts.map((text, i) => ({ line: from + i, text }));
+const NO_SIDE = { old: [], new: [] };
+
+beforeEach(() => {
+	localStorage.clear();
+	resetReviewDrafts();
+	resetComposerDrafts();
+});
+afterEach(() => {
+	localStorage.clear();
+	resetReviewDrafts();
+});
+
+/** 在一个视图里写一条评论，返回该视图的键。 */
+function commentIn(view: ReviewView, body: string): string {
+	const key = reviewKey(view);
+	addReviewComment(key, {
+		path: "a.ts",
+		side: "new",
+		line: 1,
+		quote: "x",
+		body,
+	});
+	return key;
+}
+
+const bodies = (view: ReviewView) =>
+	getReviewDraft(reviewKey(view)).comments.map((c) => c.body);
+
+describe("存储键隔离", () => {
+	it("切 root / mount / base / scope 后看不到原评论；切回来（含重新从 localStorage 读）原样恢复", () => {
+		const home: ReviewView = { threadId: T, scope: { scope: "all" } };
+		commentIn(home, "原评论");
+		const others: ReviewView[] = [
+			{ ...home, root: "/home/user/workspace/other" },
+			{ ...home, mount: "oryn-core" },
+			{ ...home, base: "release/1.0" },
+			{ ...home, scope: { scope: "uncommitted" } },
+			{ ...home, scope: { scope: "commit", sha: "1a2b3c4" } },
+			{ ...home, threadId: "T-other" },
+		];
+		for (const v of others) expect(bodies(v)).toEqual([]);
+		resetReviewDrafts();
+		expect(bodies(home)).toEqual(["原评论"]);
+		// root 末尾的 / 不算不同仓库
+		expect(reviewKey({ ...home, root: "/w/repo/" })).toBe(
+			reviewKey({ ...home, root: "/w/repo" }),
+		);
+	});
+
+	it("仓库 / 基线里的点号不会碰撞：root foo.all + base main 与 root foo + base all.main 互不串评", () => {
+		const a: ReviewView = {
+			threadId: T,
+			root: "foo.all",
+			base: "main",
+			scope: { scope: "all" },
+		};
+		const b: ReviewView = {
+			threadId: T,
+			root: "foo",
+			base: "all.main",
+			scope: { scope: "all" },
+		};
+		commentIn(a, "A");
+		commentIn(b, "B");
+		resetReviewDrafts();
+		expect(bodies(a)).toEqual(["A"]);
+		expect(bodies(b)).toEqual(["B"]);
+	});
+
+	it("名为 default 的分支与空基线互不串评；commit 范围忽略 base", () => {
+		const empty: ReviewView = { threadId: T, scope: { scope: "all" } };
+		const named: ReviewView = { ...empty, base: "default" };
+		commentIn(empty, "空基线");
+		commentIn(named, "default 分支");
+		expect(bodies(empty)).toEqual(["空基线"]);
+		expect(bodies(named)).toEqual(["default 分支"]);
+		const commit = { scope: "commit", sha: "abc" } as const;
+		expect(reviewKey({ ...empty, scope: commit })).toBe(
+			reviewKey({ ...named, scope: commit }),
+		);
+	});
+
+	it("键可以还原成视图（交给 agent 时按它重拉各仓库的 diff）", () => {
+		const v: ReviewView = {
+			threadId: T,
+			mount: "oryn-core",
+			base: "dev.x",
+			scope: { scope: "uncommitted" },
+		};
+		expect(parseReviewKey(reviewKey(v))).toEqual(v);
+		expect(
+			parseReviewKey(
+				reviewKey({ threadId: T, scope: { scope: "commit", sha: "s" } }),
+			),
+		).toEqual({ threadId: T, scope: { scope: "commit", sha: "s" } });
+		expect(parseReviewKey("oryn.changes.root.T")).toBeNull();
+	});
+});
+
+describe("重新定位", () => {
+	const before = side(10, ["a", "b", "target", "d", "e"]);
+	const quote = quoteAround(before, 12) ?? "";
+
+	it("引用该行及上下各 2 行；行号变了按引用原文找回，取离原行号最近的匹配", () => {
+		expect(quote).toBe("a\nb\ntarget\nd\ne");
+		// 上面插了两行：原文整体下移
+		const shifted = side(10, ["x", "y", "a", "b", "target", "d", "e"]);
+		expect(locateQuote(shifted, quote, 12)).toBe(14);
+		// 同一段出现两次：取更近的一处
+		const twice = side(1, [
+			"a",
+			"b",
+			"target",
+			"d",
+			"e",
+			"-",
+			"-",
+			"-",
+			"-",
+			"a",
+			"b",
+			"target",
+			"d",
+			"e",
+		]);
+		expect(locateQuote(twice, quote, 12)).toBe(12);
+		expect(locateQuote(twice, quote, 4)).toBe(3);
+	});
+
+	it("原文改了就标过期；已处理的评论不动", () => {
+		const comments = [
+			{
+				id: "1",
+				path: "a.ts",
+				side: "new" as const,
+				line: 12,
+				quote,
+				body: "改这里",
+				status: "open" as const,
+				createdAt: 0,
+			},
+			{
+				id: "2",
+				path: "a.ts",
+				side: "new" as const,
+				line: 12,
+				quote,
+				body: "已改",
+				status: "done" as const,
+				createdAt: 0,
+			},
+		];
+		const edited = side(10, ["a", "b", "target!", "d", "e"]);
+		const next = relocateComments(comments, "a.ts", {
+			old: [],
+			new: edited,
+		});
+		expect(next.map((c) => c.status)).toEqual(["stale", "done"]);
+		// 没有任何变化时返回原数组（不写存储）
+		expect(relocateComments(comments, "a.ts", { old: [], new: before })).toBe(
+			comments,
+		);
+	});
+});
+
+describe("已看", () => {
+	it("diff 哈希不变时保留已看，变了才取消", () => {
+		const key = reviewKey({ threadId: T, scope: { scope: "all" } });
+		setFileSeen(key, "a.ts", "h1");
+		syncReviewFile(key, "a.ts", "h1", NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": "h1" });
+		syncReviewFile(key, "b.ts", "h9", NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({ "a.ts": "h1" });
+		syncReviewFile(key, "a.ts", "h2", NO_SIDE);
+		expect(getReviewDraft(key).fileSeen).toEqual({});
+	});
+});
+
+describe("交给 agent", () => {
+	it("按仓库、文件分组汇总（@@ 头、侧别、行号、引用、评论），放进输入框并记下 sentAt；再交一次没有新内容", () => {
+		const main = reviewKey({ threadId: T, scope: { scope: "all" } });
+		const linked = reviewKey({
+			threadId: T,
+			mount: "oryn-core",
+			scope: { scope: "all" },
+		});
+		addReviewComment(main, {
+			path: "src/util.ts",
+			side: "new",
+			line: 3,
+			quote: "const a = 1;",
+			body: "改成常量表",
+		});
+		addReviewComment(linked, {
+			path: "packages/x.ts",
+			side: "old",
+			line: 12,
+			quote: "\treturn { ok: true };",
+			body: "别删这一行",
+		});
+		// 别的线程的评论不混进来
+		addReviewComment(reviewKey({ threadId: "T-x", scope: { scope: "all" } }), {
+			path: "z.ts",
+			side: "new",
+			line: 1,
+			quote: "z",
+			body: "无关",
+		});
+		expect(handOffReview(T, 1000)).toBe(2);
+		const text = getComposerDraft(T).insert?.text ?? "";
+		expect(text).toContain(i18n.t("review.handoff.title", { n: 2 }));
+		expect(text).toContain(
+			i18n.t("review.handoff.repo", { repo: i18n.t("review.repoMain") }),
+		);
+		expect(text).toContain(
+			i18n.t("review.handoff.repo", { repo: "oryn-core" }),
+		);
+		expect(text).toContain("### `packages/x.ts`");
+		expect(text).toContain(
+			`- @@ -12 @@ ${i18n.t("review.side.oldLine", { line: 12 })}`,
+		);
+		expect(text).toContain(
+			`- @@ +3 @@ ${i18n.t("review.side.newLine", { line: 3 })}`,
+		);
+		expect(text).toContain("  \treturn { ok: true };");
+		expect(text).toContain(`${i18n.t("review.handoff.comment")}别删这一行`);
+		expect(text).not.toContain("无关");
+		expect(getReviewDraft(linked).comments[0]?.sentAt).toBe(1000);
+		expect(handOffReview(T, 2000)).toBe(0);
+	});
+
+	it("没有评论时不生成消息", () => {
+		expect(
+			formatHandoff([
+				{ view: { threadId: T, scope: { scope: "all" } }, comments: [] },
+			]),
+		).toBeNull();
+	});
+});

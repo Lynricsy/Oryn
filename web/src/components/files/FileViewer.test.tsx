@@ -11,7 +11,7 @@ import {
 	type FileSource,
 	MAX_PREVIEW_BLOB_BYTES,
 } from "../../lib/file-source";
-import { FileViewer } from "./FileViewer";
+import { FileViewer, formatFileQuote } from "./FileViewer";
 import { lockdownHtml } from "./preview/InertFrame";
 
 function memSource(entry: Partial<FileEntry>, content: string) {
@@ -209,5 +209,38 @@ describe("lockdownHtml", () => {
 		).toBe(true);
 		expect(out).toContain("default-src 'none'");
 		expect(lockdownHtml("<b>x</b>").startsWith("<meta")).toBe(true);
+	});
+});
+
+describe("formatFileQuote（文件预览的精确引用）", () => {
+	const shown = "# 标题\n\n第一段\n第二段\n\n第一段\n";
+	const prefix = i18n.t("review.quote.explainFile");
+
+	it("选中文字在原文里恰好出现一次：带行号", () => {
+		expect(
+			formatFileQuote({ prefix, path: "docs/a.md", text: "第二段\n\n", shown }),
+		).toBe(
+			[
+				`${prefix}\`docs/a.md\` ${i18n.t("review.quote.lines", { range: "4" })}`,
+				"```",
+				"第二段",
+				"```",
+			].join("\n"),
+		);
+		expect(
+			formatFileQuote({ prefix, path: "a.md", text: "第一段\n第二段", shown }),
+		).toContain(i18n.t("review.quote.lines", { range: "3–4" }));
+	});
+
+	it("出现多次、对不上原文或没有原文时不写行号；正文里的 ``` 不会截断代码块", () => {
+		const head = `${prefix}\`a.md\``;
+		expect(
+			formatFileQuote({ prefix, path: "a.md", text: "第一段", shown }).split(
+				"\n",
+			)[0],
+		).toBe(head);
+		expect(
+			formatFileQuote({ prefix, path: "a.md", text: "x\n```\ny", shown: null }),
+		).toBe([head, "````", "x\n```\ny", "````"].join("\n"));
 	});
 });
