@@ -143,9 +143,10 @@ export function useResearchRuns(limit = 50, enabled = true) {
  * 列出一个 MCP 服务器的工具（orynd 现连上游）。失败不重试：上游不通时每次要等到超时；`unsupported_transport`
  * 等错误由调用方退回手动输入。
  */
-export function useAssistantMcpServerTools(server: string) {
+export function useAssistantMcpServerTools(server: string, enabled = true) {
 	return useQuery({
 		queryKey: researchKeys.mcpTools(server),
+		enabled,
 		retry: false,
 		staleTime: 60_000,
 		queryFn: () =>

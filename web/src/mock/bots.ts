@@ -39,7 +39,8 @@ const MAX_NOTES = 1500;
 export interface ReachGlobals {
 	web: boolean;
 	customPrompt: boolean;
-	mcp: Schemas["BotReachMcpServer"][];
+	/** 这个 Bot 能碰到的 MCP 服务器（访问范围按 Bot 算） */
+	mcp(botId: string): Schemas["BotReachMcpServer"][];
 	gate: Schemas["AssistantGateSettings"];
 	github: Pick<Schemas["GitHubStatus"], "identities" | "automationIdentity">;
 	ssh: { name: string; allowAutomation: boolean }[];
@@ -546,7 +547,7 @@ export class MockBots {
 			},
 			memory,
 			web: { access: g.web },
-			mcp: g.mcp,
+			mcp: g.mcp(id),
 			gate,
 			github: {
 				...(user ? { user } : {}),

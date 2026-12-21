@@ -11,6 +11,9 @@
  * 跟进话题的列出 / 新建 / 读取 / 修改 / 删除（置 `dismissed`）/ 立即检查，以及空的运行记录。校验同服务端。
  * 列出 MCP 服务器的工具（M26）：可用的 HTTP 服务器回 `MOCK_MCP_TOOLS`；SSE → 400 `unsupported_transport`；
  * 不可用 → 400 `invalid_request`；找不到 → 404。
+ * 按 Bot 的 MCP 访问：`GET / PUT /assistant/mcp-servers/{name}/access`（`mcpAccess`，缺省普通线程拿得到、所有 Bot 可用、
+ * 没有工具规则）；列表带 `workers` / `bots` / `toolRules`；托管服务器（`workersLocked`）改 `workers` → 409 `managed`；
+ * Bot 不存在或已归档、工具重复 → 400；「能碰到什么」的 `access` 由 `mcpReach` 按同服务端的优先级算出。
  * 主动消息（M55）：`GET / PUT /assistant/proactive`（缺省值同服务端，过去 24 小时用量是演示值）与
  * `GET /assistant/proactive/versions`（偏好文字变化时把旧文字压进版本表，最多 10 版，新的在前）。校验同服务端。
  * 主 Bot 技能（M41 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
@@ -47,7 +50,20 @@ export interface AssistantDeps {
 	desktop(): Schemas["OrbDesktop"];
 	/** OAuth 服务器的授权状态（M43，`MockMcpOAuth.status`） */
 	mcpOAuthStatus?(key: string): Schemas["McpOAuthStatus"] | undefined;
+	/** Bot 的状态（MCP 访问规则校验 Bot 名单） */
+	botState?(id: string): "ok" | "archived" | undefined;
 }
+
+/** 一台 MCP 服务器的访问规则（同 `McpServerAccess`，不含名字）。 */
+export interface McpAccessState {
+	workers: boolean;
+	workersLocked?: boolean;
+	bots: string[] | null;
+	tools: Schemas["McpToolAccess"][];
+}
+
+/** MCP 访问规则里工具条数的上限（同服务端）。 */
+const MAX_TOOL_RULES = 200;
 
 const MAX_DISABLED = 200;
 const MAX_NAME = 200;
@@ -65,7 +81,10 @@ const THINKING_LEVELS: Record<string, true> = {
 };
 
 /** 全局 `mcp.json` 解析后的服务器（按名字排序，同服务端）。 */
-export const MOCK_MCP_SERVERS: readonly Omit<McpServer, "enabled">[] = [
+export const MOCK_MCP_SERVERS: readonly Omit<
+	McpServer,
+	"enabled" | "workers" | "workersLocked" | "bots" | "toolRules"
+>[] = [
 	{
 		name: "filesystem",
 		transport: "stdio",
@@ -196,6 +215,13 @@ export class MockAssistant {
 	readonly sharedComputer: ComputerSlot = { toolsReady: false };
 	private seq = 0;
 	private readonly deps: AssistantDeps | undefined;
+	/** 按 Bot 的 MCP 访问规则（按服务器名） */
+	mcpAccess: Record<string, McpAccessState> = Object.fromEntries(
+		MOCK_MCP_SERVERS.map((s) => [
+			s.name,
+			{ workers: true, bots: null, tools: [] } satisfies McpAccessState,
+		]),
+	);
 	/** 主线备忘（M19）：`GET / PUT /assistant/main/notes`，上限 1500 个 Unicode 字符。 */
 	notes: Schemas["AssistantNotes"] = {
 		text: "- 主人早上 9 点前不看消息，简报放到 9 点后\n- 周五提醒写周报",
@@ -317,13 +343,33 @@ export class MockAssistant {
 						s.auth === "oauth" && s.oauthKey
 							? (this.deps?.mcpOAuthStatus?.(s.oauthKey) ?? "unauthorized")
 							: undefined;
+					const a = this.accessOf(s.name);
 					return {
 						...s,
 						...(status ? { authStatus: status } : {}),
 						enabled: !this.settings.disabledMcpServers.includes(s.name),
+						workers: a.workers,
+						...(a.workersLocked ? { workersLocked: true } : {}),
+						bots: a.bots,
+						...(a.tools.length ? { toolRules: a.tools.length } : {}),
 					};
 				}),
 			});
+		const access = /^assistant\/mcp-servers\/([^/]+)\/access$/.exec(p);
+		if (access && (m === "GET" || m === "PUT")) {
+			const name = decodeURIComponent(access[1] ?? "");
+			if (!MOCK_MCP_SERVERS.some((s) => s.name === name))
+				return json(
+					{ code: "not_found", message: `no MCP server named "${name}"` },
+					404,
+				);
+			if (m === "PUT")
+				return this.putAccess(
+					name,
+					(await req.json()) as Schemas["McpServerAccessInput"],
+				);
+			return json(this.accessBody(name));
+		}
 		const probe = /^assistant\/mcp-servers\/([^/]+)\/tools$/.exec(p);
 		if (probe && m === "GET") {
 			const name = decodeURIComponent(probe[1] ?? "");
@@ -699,6 +745,78 @@ export class MockAssistant {
 		}
 		this.deleteComputer(slot);
 		return json(this.computerView(slot, binding, screen));
+	}
+
+	private accessOf(name: string): McpAccessState {
+		const a = this.mcpAccess[name] ?? { workers: true, bots: null, tools: [] };
+		this.mcpAccess[name] = a;
+		return a;
+	}
+
+	private accessBody(name: string): Schemas["McpServerAccess"] {
+		const a = this.accessOf(name);
+		return {
+			name,
+			workers: a.workers,
+			...(a.workersLocked ? { workersLocked: true } : {}),
+			bots: a.bots,
+			tools: [...a.tools].sort((x, y) => x.tool.localeCompare(y.tool)),
+		};
+	}
+
+	private putAccess(
+		name: string,
+		b: Schemas["McpServerAccessInput"],
+	): Response {
+		const a = this.accessOf(name);
+		if (!Array.isArray(b.tools)) return invalid("tools is required");
+		if (b.tools.length > MAX_TOOL_RULES)
+			return invalid(`at most ${MAX_TOOL_RULES} tool rules`);
+		const seen = new Set<string>();
+		for (const r of b.tools) {
+			if (!r.tool?.trim()) return invalid("tool name is required");
+			if (seen.has(r.tool)) return invalid(`duplicate tool "${r.tool}"`);
+			seen.add(r.tool);
+		}
+		const ids = [...(b.bots ?? []), ...b.tools.flatMap((r) => r.bots)];
+		const bad = ids.find(
+			(id) => this.deps?.botState && this.deps.botState(id) !== "ok",
+		);
+		if (bad) return invalid(`bot "${bad}" does not exist or is archived`);
+		if (b.workers !== undefined && b.workers !== a.workers && a.workersLocked)
+			return json(
+				{ code: "managed", message: `MCP server "${name}" is managed by Oryn` },
+				409,
+			);
+		if (b.workers !== undefined) a.workers = b.workers;
+		a.bots = b.bots ? [...new Set(b.bots)] : null;
+		a.tools = b.tools.map((r) => ({
+			tool: r.tool,
+			bots: [...new Set(r.bots)],
+		}));
+		return json(this.accessBody(name));
+	}
+
+	/** 某个 Bot 对一台 MCP 服务器能用到的范围：工具规则优先于服务器级名单。 */
+	mcpReach(
+		botId: string,
+		name: string,
+	): Pick<
+		Schemas["BotReachMcpServer"],
+		"access" | "onlyTools" | "withoutTools"
+	> {
+		const a = this.accessOf(name);
+		const server = a.bots === null || a.bots.includes(botId);
+		const differ = a.tools
+			.filter((r) => r.bots.includes(botId) !== server)
+			.map((r) => r.tool);
+		if (server)
+			return differ.length
+				? { access: "some", withoutTools: differ }
+				: { access: "all" };
+		return differ.length
+			? { access: "some", onlyTools: differ }
+			: { access: "none" };
 	}
 
 	private put(b: Settings): Response {

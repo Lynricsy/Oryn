@@ -1,7 +1,7 @@
 /**
  * 设置 → Bots → 某个 Bot：「能碰到什么」卡（M48，`BotReachCard`）。电脑卡之后出现；凭据写「能调用、拿不到值」，
- * env 模式另列；全局项标「所有 Bot 共用」并链到设置页；放宽项用警示色；两栏说明；工具组清单可折叠；不用电脑时
- * 没有 computer 组、SSH 写「连不上」。走 mock 后端（`MockBots`）。
+ * env 模式另列；全局项标「所有 Bot 共用」并链到设置页（MCP 标「按 Bot 设定」，逐台写这个 Bot 能用到的范围）；放宽项用
+ * 警示色；两栏说明；工具组清单可折叠；不用电脑时没有 computer 组、SSH 写「连不上」。走 mock 后端（`MockBots`）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -67,8 +67,9 @@ describe("BotReachCard", () => {
 		expect(within(c).getByTestId("reach-env-secrets")).toHaveTextContent(
 			"以环境变量下发到电脑，电脑上读得到值： NPM_TOKEN",
 		);
-		// 全局项：标「所有 Bot 共用」，链到各自的设置页
-		expect(within(c).getAllByText("所有 Bot 共用")).toHaveLength(6);
+		// 全局项：标「所有 Bot 共用」，链到各自的设置页；MCP 按 Bot 设定（使用范围在全局助手设置里）
+		expect(within(c).getAllByText("所有 Bot 共用")).toHaveLength(5);
+		expect(within(c).getAllByText("按 Bot 设定")).toHaveLength(1);
 		const hrefs = within(c)
 			.getAllByRole("link")
 			.map((a) => a.getAttribute("href"));
@@ -78,10 +79,11 @@ describe("BotReachCard", () => {
 				"/settings/git",
 				"/settings/ssh",
 				"/settings/assistant",
-				"/settings/mcp",
 				"/settings/assistant-gate",
 			]),
 		);
+		// 没有规则：所有 Bot 全部工具，不加字
+		expect(c.querySelector("[data-mcp-access]")).toBeNull();
 		// 放宽项：联网开着、工具级 allow、允许全自动的 SSH 主机
 		const warns = [...c.querySelectorAll("[data-reach-warn]")].map(
 			(e) => e.textContent,
@@ -110,6 +112,37 @@ describe("BotReachCard", () => {
 		expect(
 			tools.querySelector('[data-tool-group="computer"]'),
 		).toHaveTextContent("首次启动后出现");
+	});
+
+	it("MCP 的范围按这个 Bot 算：只给部分工具、不给部分工具、整台不给；不可用的不写「不给」", async () => {
+		const me = M44_IDS.researcher;
+		server.assistant.mcpAccess = {
+			filesystem: { workers: true, bots: [], tools: [] },
+			github: {
+				workers: true,
+				bots: [],
+				tools: [{ tool: "list_issues", bots: [me] }],
+			},
+			linear: { workers: true, bots: [M44_IDS.primary], tools: [] },
+			notion: {
+				workers: true,
+				bots: null,
+				tools: [{ tool: "create_issue", bots: [M44_IDS.primary] }],
+			},
+		};
+		mount(me);
+		const c = await card();
+		const mcp = (name: string) =>
+			c.querySelector(`[data-mcp="${name}"]`) as HTMLElement;
+		await waitFor(() => expect(mcp("github")).not.toBeNull());
+		expect(mcp("github")).toHaveTextContent("部分工具 (只给：list_issues)");
+		expect(
+			mcp("github").querySelector('[data-mcp-access="some"]'),
+		).toHaveAttribute("title", "只给：list_issues");
+		expect(mcp("notion")).toHaveTextContent("部分工具 (不给：create_issue)");
+		expect(mcp("linear")).toHaveTextContent("不给这个 Bot");
+		expect(mcp("filesystem")).toHaveTextContent("不可用");
+		expect(mcp("filesystem")).not.toHaveTextContent("不给这个 Bot");
 	});
 
 	it("不用电脑：没有 computer 组，强制项写明没有电脑工具，SSH 连不上", async () => {

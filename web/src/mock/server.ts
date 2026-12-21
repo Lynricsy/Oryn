@@ -799,6 +799,7 @@ export class MockServer {
 		setOrb: (orb) => this.setOrb(orb),
 		desktop: () => this.desktop.computerDesktop(),
 		mcpOAuthStatus: (key) => this.mcpOAuth.status(key),
+		botState: (id): "ok" | "archived" | undefined => this.bots.state(id),
 	});
 	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
 	readonly antigravity = new MockAntigravity();
@@ -885,12 +886,16 @@ export class MockServer {
 			globals: (): ReachGlobals => ({
 				web: this.assistant.settings.webAccess,
 				customPrompt: Boolean(this.assistant.settings.systemPrompt?.trim()),
-				mcp: MOCK_MCP_SERVERS.map((s) => ({
-					name: s.name,
-					enabled: !this.assistant.settings.disabledMcpServers.includes(s.name),
-					usable: s.usable,
-					untrusted: this.gate.settings.untrustedServers.includes(s.name),
-				})),
+				mcp: (botId) =>
+					MOCK_MCP_SERVERS.map((s) => ({
+						name: s.name,
+						enabled: !this.assistant.settings.disabledMcpServers.includes(
+							s.name,
+						),
+						usable: s.usable,
+						untrusted: this.gate.settings.untrustedServers.includes(s.name),
+						...this.assistant.mcpReach(botId, s.name),
+					})),
 				gate: this.gate.settings,
 				github: this.github.status,
 				ssh: this.ssh.globalHosts(),
