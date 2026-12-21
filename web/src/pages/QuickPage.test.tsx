@@ -178,6 +178,28 @@ describe("快速提问小窗", () => {
 		expect(screen.queryByTestId("thread-screen")).toBeNull();
 	});
 
+	it("中文输入法回车确认英文不发送：组字中或 compositionend 后补发的 229 都忽略，再按 Enter 才发送", async () => {
+		h.create.mockResolvedValue({ id: "T-new", title: "" });
+		mount();
+		const input = quickInput();
+		fireEvent.compositionStart(input);
+		fireEvent.change(input, { target: { value: "hello" } });
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 13, isComposing: false });
+		fireEvent.compositionEnd(input, { data: "hello" });
+		fireEvent.keyDown(input, {
+			key: "Enter",
+			keyCode: 229,
+			isComposing: false,
+		});
+		expect(h.create).not.toHaveBeenCalled();
+		expect(input).toHaveValue("hello");
+
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+		await waitFor(() =>
+			expect(h.create).toHaveBeenCalledWith({ prompt: "hello" }),
+		);
+	});
+
 	it("Shift+Enter 换行不发送；空输入不发送", () => {
 		mount();
 		const input = quickInput();
