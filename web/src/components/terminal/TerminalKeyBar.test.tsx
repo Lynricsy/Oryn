@@ -6,16 +6,22 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalKeyBar } from "./TerminalKeyBar";
 
-const { fakeHost, session, others, sent, targets } = vi.hoisted(() => ({
-	fakeHost: { platform: null as string | null },
-	/** term-1 的会话 */
-	session: { transform: null as ((d: string) => string) | null },
-	/** 其它终端的会话 */
-	others: {} as Record<string, { transform: ((d: string) => string) | null }>,
-	sent: [] as string[],
-	/** 与 `sent` 一一对应的目标终端 */
-	targets: [] as string[],
-}));
+const { fakeHost, session, others, sent, targets } = vi.hoisted(() => {
+	const sent: string[] = [];
+	return {
+		fakeHost: { platform: null as string | null },
+		/** term-1 的会话；粘贴经 `term.paste`（与 xterm 一样不经粘滞改写） */
+		session: {
+			transform: null as ((d: string) => string) | null,
+			term: { paste: (d: string) => void sent.push(d) },
+		},
+		/** 其它终端的会话 */
+		others: {} as Record<string, { transform: ((d: string) => string) | null }>,
+		sent,
+		/** 与 `sent` 一一对应的目标终端 */
+		targets: [] as string[],
+	};
+});
 
 vi.mock("../../lib/host", () => ({ host: fakeHost }));
 vi.mock("../../state/terminals", () => {
@@ -28,6 +34,7 @@ vi.mock("../../state/terminals", () => {
 		terminalHub: {
 			ensure: (_t: string, id: string) => sessionOf(id),
 			session: (_t: string, id: string) => sessionOf(id),
+			store: () => ({ getState: () => ({ terminals: {} }) }),
 			// 与真实实现一致：按 terminalId 取会话，经过粘滞改写再入队
 			input: (_t: string, id: string, data: string) => {
 				const s = sessionOf(id);
