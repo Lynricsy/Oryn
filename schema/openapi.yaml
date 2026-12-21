@@ -24439,6 +24439,7 @@ components:
       description: 客户端 → 服务端 WS 消息
       oneOf:
         - $ref: '#/components/schemas/WsClientFocus'
+        - $ref: '#/components/schemas/WsClientPresence'
         - $ref: '#/components/schemas/WsClientSub'
         - $ref: '#/components/schemas/WsClientUnsub'
         - $ref: '#/components/schemas/WsClientCmd'
@@ -24453,6 +24454,7 @@ components:
         propertyName: type
         mapping:
           focus: '#/components/schemas/WsClientFocus'
+          presence: '#/components/schemas/WsClientPresence'
           sub: '#/components/schemas/WsClientSub'
           unsub: '#/components/schemas/WsClientUnsub'
           cmd: '#/components/schemas/WsClientCmd'
@@ -24473,6 +24475,17 @@ components:
           type: string
           nullable: true
           description: 线程 id；null 表示不看任何线程
+    WsClientPresence:
+      type: object
+      description: 本连接的短时在场信号，与 focus 合用；不携带输入内容，不改变未读或唤醒状态。
+      required: [type, active, surface]
+      properties:
+        type: { type: string, enum: [presence] }
+        active: { type: boolean }
+        surface:
+          type: string
+          enum: [web, desktop, mobile]
+          x-enum-varnames: [PresenceWeb, PresenceDesktop, PresenceMobile]
     WsClientSub:
       type: object
       required: [type, threadId]

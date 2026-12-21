@@ -22,7 +22,10 @@ func TestTriggerMatrix(t *testing.T) {
 	type step func(f *fixture, id string)
 	state := func(prev, st string, focused bool) step {
 		return func(f *fixture, id string) {
-			f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: prev, State: st, Focused: focused, Reason: "orb crashed"})
+			if focused {
+				f.s.cfg.Presence.Focus("old", id)
+			}
+			f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: prev, State: st, Reason: "orb crashed"})
 		}
 	}
 	// cardsEnd：回合结束回到只剩控制面确认卡的 awaiting_input（M42）
@@ -31,7 +34,10 @@ func TestTriggerMatrix(t *testing.T) {
 	}
 	input := func(req string, focused bool) step {
 		return func(f *fixture, id string) {
-			f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: req, Frame: uiFrame(req), Focused: focused})
+			if focused {
+				f.s.cfg.Presence.Focus("old", id)
+			}
+			f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: req, Frame: uiFrame(req)})
 		}
 	}
 	resolved := func(req string) step { return func(f *fixture, id string) { f.s.InputResolved(id, req) } }

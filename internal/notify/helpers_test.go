@@ -39,6 +39,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 type fakeTimer struct {
+	due     time.Time
 	d       time.Duration
 	f       func()
 	stopped bool
@@ -46,14 +47,18 @@ type fakeTimer struct {
 }
 
 type fakeTimers struct {
-	mu sync.Mutex
-	ts []*fakeTimer
+	clock *fakeClock
+	mu    sync.Mutex
+	ts    []*fakeTimer
 }
 
 func (ft *fakeTimers) AfterFunc(d time.Duration, f func()) func() {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
 	t := &fakeTimer{d: d, f: f}
+	if ft.clock != nil {
+		t.due = ft.clock.Now().Add(d)
+	}
 	ft.ts = append(ft.ts, t)
 	return func() {
 		ft.mu.Lock()
@@ -101,6 +106,31 @@ func (ft *fakeTimers) FireAll() {
 	ft.mu.Unlock()
 	for _, t := range due {
 		t.f()
+	}
+}
+
+// advance 按到期顺序推进假时钟，连同回调新排的定时器一起处理。
+func (f *fixture) advance(d time.Duration) {
+	end := f.clock.Now().Add(d)
+	for {
+		f.timers.mu.Lock()
+		var next *fakeTimer
+		for _, timer := range f.timers.ts {
+			if !timer.stopped && !timer.fired && !timer.due.After(end) && (next == nil || timer.due.Before(next.due)) {
+				next = timer
+			}
+		}
+		if next == nil {
+			f.timers.mu.Unlock()
+			f.clock.Advance(end.Sub(f.clock.Now()))
+			f.s.processEvents(f.ctx)
+			return
+		}
+		next.fired = true
+		f.timers.mu.Unlock()
+		f.clock.Advance(max(0, next.due.Sub(f.clock.Now())))
+		next.f()
+		f.s.processEvents(f.ctx)
 	}
 }
 
@@ -255,6 +285,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	f := &fixture{t: t, ctx: ctx, dir: dir, st: st, box: box,
 		clock: &fakeClock{now: time.UnixMilli(1_800_000_000_000)}, timers: &fakeTimers{}, th: &fakeThreads{st: st}, out: &recBroadcaster{}}
+	f.timers.clock = f.clock
 	f.s = f.newService()
 	return f
 }
@@ -262,7 +293,7 @@ func newFixture(t *testing.T) *fixture {
 // newService 在同一个库上新建一个服务实例（模拟控制面重启）。
 func (f *fixture) newService() *Service {
 	f.t.Helper()
-	s, err := New(Config{PublicURL: "https://oryn.test", DataDir: f.dir, Box: f.box, Now: f.clock.Now, AfterFunc: f.timers.AfterFunc}, f.st, f.th, f.out)
+	s, err := New(Config{PublicURL: "https://oryn.test", DataDir: f.dir, Box: f.box, Now: f.clock.Now, AfterFunc: f.timers.AfterFunc, Presence: &threads.Presence{}}, f.st, f.th, f.out)
 	require.NoError(f.t, err)
 	return s
 }

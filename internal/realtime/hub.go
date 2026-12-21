@@ -226,7 +226,7 @@ func (h *Hub) drop(c *conn) {
 	h.unwatchAll(c)
 	h.unwatchRooms(c)
 	if !c.public {
-		h.svc.Focus(context.Background(), c.id, "")
+		h.svc.Presence.Drop(c.id)
 	}
 }
 
@@ -484,9 +484,11 @@ type clientMsg struct {
 	AfterSeq      *int64 `json:"afterSeq"`
 	TranscriptRev *int64 `json:"transcriptRev"`
 	// Tail 是 sub 的补发窗口（M19）：从 seq 0 补发时只补最近 Tail 条，夹到 50–2000。
-	Tail  *int            `json:"tail"`
-	Frame json.RawMessage `json:"frame"`
-	On    *bool           `json:"on"`
+	Tail    *int                           `json:"tail"`
+	Frame   json.RawMessage                `json:"frame"`
+	On      *bool                          `json:"on"`
+	Active  *bool                          `json:"active"`
+	Surface apigen.WsClientPresenceSurface `json:"surface"`
 	// Page 是 artifact.watch 的画布页 id。
 	Page *string `json:"page"`
 	// RoomID 是 room.watch / room.unwatch 的房间 id（M46）。
@@ -546,6 +548,12 @@ func (c *conn) handle(m clientMsg) {
 		c.send(map[string]string{"type": "pong"})
 	case "focus":
 		c.h.svc.Focus(c.ctx, c.id, tid)
+	case "presence":
+		if m.Active == nil || !m.Surface.Valid() {
+			c.sendError("bad_message", "presence requires active and a valid surface", nil, m.ID)
+			return
+		}
+		c.h.svc.Presence.Report(c.id, *m.Active, string(m.Surface), time.Now())
 	case "sub":
 		if !needThread() {
 			return

@@ -112,6 +112,8 @@ type Service struct {
 	orbs Orbs
 	sink atomic.Pointer[sinkBox]
 	obs  atomic.Pointer[observerList]
+	// Presence 由实时连接更新，通知服务与其他在场判定共用。
+	Presence Presence
 	// obsMu 串行化 AddObserver。
 	obsMu sync.Mutex
 	// coord 是协调服务（M9，SetCoordinator 在服务对外可用之前设置；nil = 不支持协调线程）。
@@ -153,7 +155,6 @@ type Service struct {
 
 	mu        sync.Mutex
 	threads   map[string]*thread
-	focus     map[string]string // 连接 id → 正在看的线程
 	orbStates map[string]orbCache
 	touched   map[string]time.Time  // orb → 上次 TouchAgent（节流）
 	userTouch map[string]time.Time  // orb → 上次 TouchUser（节流）
@@ -249,7 +250,6 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
 		threads:     map[string]*thread{},
-		focus:       map[string]string{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
 		userTouch:   map[string]time.Time{},
@@ -866,12 +866,12 @@ func (s *Service) applyOrbState(orbID, state string, seq int64, maintenance bool
 	return true
 }
 
-// Focused 报告是否有连接正在看该线程。
+// Focused 只判断焦点（用于线程未读），不表示近期有输入；在场判断用 Presence.Watch。
 func (s *Service) Focused(threadID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, id := range s.focus {
-		if id == threadID {
+	s.Presence.mu.Lock()
+	defer s.Presence.mu.Unlock()
+	for _, v := range s.Presence.conns {
+		if threadID != "" && v.threadID == threadID {
 			return true
 		}
 	}
@@ -935,7 +935,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	if err != nil {
 		slog.Warn("threads: 写入线程状态失败", "thread", t.id, "err", err)
 	}
-	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
+	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
 		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)

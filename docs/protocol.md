@@ -473,9 +473,13 @@ Sec-Fetch-Site 不存在：
 
 私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
 
+私有 WS 客户端上报 `{"type":"presence","active":true,"surface":"web"}`（`WsClientPresence`）。`surface` 为 `web`、`desktop` 或 `mobile`，按宿主区分，不按屏幕宽度。首连与重连先报当前状态再发 `focus`；前后台切换、窗口获焦或失焦时更新。前台输入至多每 15 秒续报一次，60 秒无输入报 `false`。只发活跃标志和宿主类别，不发键值、坐标等输入内容。`presence` 本身不清线程未读、不唤醒 orb。`oryn thread attach` 首连和重连都只发 `sub`，不算在看，也不清未读。
+
 ### 通知与投递
 
-- 触发：`done`（`idle` 且上一状态 ∈ `working / awaiting_input`）与 `error`（转入 `error`）来自线程状态转换；`input` 来自新进入实时缓冲的待答请求（计划提案的 `request_id = "plan"`）。触发时有设备 focus 于该线程则不通知；去抖期间线程回到 `working`、被 focus / 操作、请求被作答都会取消。`(thread_id, request_id)` 的未决通知唯一（控制面重启后 orbd 重放待答请求时去重）。
+- 在看：至少一条连接 `focus` 于该线程、`active` 为真且最近一次活跃上报未满 60 秒（服务端计时）。从未上报过 `presence` 的旧连接只看 `focus`。切换线程、失活、超时或断开时重新判断，其他仍在看的连接继续生效。
+- `input`：按 `(thread_id, request_id)` 登记待答请求（计划提案用 `"plan"`）。无人在看时去抖 2 秒再通知；有人在看时暂缓，若只有手机 App 在看，待答满 30 秒仍通知。查看或操作线程不移除待答项，离开后仍待答则重新去抖；作答或取消会撤销。未决通知唯一，控制面重启后 orbd 重放请求时去重。
+- `done`（`idle` 且上一状态 ∈ `working / awaiting_input`）与 `error`（转入 `error`）只在无人在看时触发。去抖期间有人在看、操作线程或线程回到 `working` 都会取消，不在离开后补发。
 - 投递目标：启用且 `events` 含该 kind 的渠道，以及全部可投递的推送订阅（所属设备未吊销；`gateway` 订阅只在配置了网关、且其 endpoint 属于当前网关时投递）；每个目标一行 `pending` 投递。网络错误、408、429、5xx 可重试，其余 4xx 不重试；Web Push 404 / 410、网关 410 / 403 删除订阅。`budget` 与无线程的 `error` 由 `PostSystem` / `Post` 立即生成，不去抖、不看 focus。
 - Webhook：`POST <url>`，头 `Content-Type: application/json`、`User-Agent: Oryn/<version>`、`X-Oryn-Event: <event>`、配置的自定义头；有 `secret` 时 `X-Oryn-Signature: sha256=<hex(HMAC-SHA256(secret, body))>`。`event` 取 `thread.<kind>`、`budget.alert`（预算告警）或 `test`（测试）。有线程时体为 `{"event","id","ts","thread":{"id","title","state","url"},"title","body"}`；没有线程时**不出现 `thread` 键**，改带顶层 `"url"`（绝对地址）。消费方应忽略不认识的 `event`。
 - ntfy：`POST <server>` JSON 发布 `{"topic","title","message","click","tags","priority"}`（`input` priority 4，其余 3）；有 `token` 时 `Authorization: Bearer`。Bark：`POST <server>/push` `{"device_key","title","body","url","group":"Oryn","level"}`，HTTP 200 且 `code == 200` 才算成功。

@@ -69,8 +69,6 @@ func appendUserMessage(msgs []UserMessage, e Entry, turnTS, now int64) []UserMes
 // StateEvent 是一次线程状态变化。Reason 只在 State == error 时可能非空（所在 orb 失败的原因，或 agent 没能启动的原因）。
 type StateEvent struct {
 	ThreadID, Prev, State, Reason string
-	// Focused 为真表示变化发生时有连接正在看该线程。
-	Focused bool
 	// PromptError 为真表示 State == error 的原因只是 prompt_result 报错（线程未失败、orb 不是 failed、
 	// agent 重启未耗尽）：带标签投递的消费方据此等待 TurnEnded（契约 C1）。
 	PromptError bool
@@ -98,9 +96,8 @@ func (ev StateEvent) Settled() bool {
 type InputEvent struct {
 	ThreadID, RequestID string
 	// Frame 是 extension_ui_request 或 plan_proposal 帧。
-	Frame   json.RawMessage
-	Plan    bool
-	Focused bool
+	Frame json.RawMessage
+	Plan  bool
 }
 
 // PlanRequestID 是计划提案在 Observer 回调里的请求 id。
