@@ -142,21 +142,50 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 // JSON 的 Unicode 和斜杠转义可能把密钥拆开。此时还要按解码后的键和值检查，
 // 包括不显示在工具结果节选里的深层字段；不改动实际导出的原始条目。
 func scanExportEntry(e transcript.Entry, needles []vaultNeedle) []apigen.ShareFinding {
-	if fs := scanEntry(e, needles); len(fs) > 0 || (!bytes.Contains(e.Payload, []byte(`\u`)) && !bytes.Contains(e.Payload, []byte(`\/`))) {
-		return fs
+	hits := scanEntry(e, needles)
+	if !bytes.Contains(e.Payload, []byte(`\u`)) && !bytes.Contains(e.Payload, []byte(`\/`)) {
+		return hits
 	}
 	dec := json.NewDecoder(bytes.NewReader(e.Payload))
 	dec.UseNumber()
 	var decoded any
 	if dec.Decode(&decoded) != nil {
-		return nil
+		return hits
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if enc.Encode(decoded) != nil {
-		return nil
+		return hits
 	}
 	e.Payload = buf.Bytes()
-	return scanEntry(e, needles)
+	decodedHits := scanEntry(e, needles)
+	if len(hits) == 0 {
+		return decodedHits
+	}
+	// 两次扫描覆盖同一条目，按规则（密钥库另按名称）取较大次数，避免重复计算明文。
+	// 保留原始预览，便于最终文件扫描扣除已经报告的命中。
+	type findingKey struct {
+		rule apigen.ShareFindingRule
+		name string
+	}
+	key := func(f apigen.ShareFinding) findingKey {
+		k := findingKey{rule: f.Rule}
+		if f.SecretName != nil {
+			k.name = *f.SecretName
+		}
+		return k
+	}
+	raw := make(map[findingKey]int, len(hits))
+	for i, hit := range hits {
+		raw[key(hit)] = i
+	}
+	for _, hit := range decodedHits {
+		if i, ok := raw[key(hit)]; ok {
+			hits[i].Count = max(hits[i].Count, hit.Count)
+		} else {
+			hits = append(hits, hit)
+		}
+	}
+	return hits
 }
