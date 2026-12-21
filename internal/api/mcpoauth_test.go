@@ -341,6 +341,39 @@ func TestMcpOAuthManualCallback(t *testing.T) {
 	assert.Equal(t, "state_invalid", mcpErrCode(t, body))
 }
 
+// putMcpOAuthClient 带非法 callbackMode：400 invalid_request，且什么都不写（主人登记的客户端、令牌与回调方式都不变）。
+func TestMcpOAuthPutClientInvalidModeWritesNothing(t *testing.T) {
+	me := newMcpRestEnv(t)
+	me.putGlobalMCP(`{"mcpServers":{"fake":{"type":"http","url":"` + me.mcpURL() + `","oauth":{}}}}`)
+	key := me.key()
+	path := "/api/v1/mcp/oauth/" + key + "/client"
+	resp, body := me.do("web", "PUT", path, map[string]any{"clientId": "owner-cid"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = me.do("web", "POST", "/api/v1/mcp/oauth/"+key+"/authorize", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var res apigen.McpOAuthAuthorizeResult
+	require.NoError(t, json.Unmarshal(body, &res))
+	code, state := me.as.approve(t, res.AuthorizeURL)
+	resp, body = me.do("", "GET", "/api/v1/public/mcp/oauth/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), nil)
+	require.Equal(t, http.StatusFound, resp.StatusCode, string(body))
+	require.Equal(t, h2PublicURL+"/settings/mcp?authorized="+key, resp.Header.Get("Location"))
+
+	resp, body = me.do("web", "PUT", path, map[string]any{"clientId": "", "callbackMode": "bad"})
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Equal(t, "invalid_request", mcpErrCode(t, body))
+
+	resp, body = me.do("web", "GET", "/api/v1/mcp/oauth", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var list apigen.McpOAuthServerList
+	require.NoError(t, json.Unmarshal(body, &list))
+	require.Len(t, list.Servers, 1)
+	srv := list.Servers[0]
+	assert.Equal(t, apigen.McpOAuthOk, srv.Status, "令牌没被清掉")
+	require.NotNil(t, srv.Client)
+	assert.Equal(t, apigen.McpOAuthClient{Source: apigen.McpClientOwner, ClientID: "owner-cid"}, *srv.Client)
+	assert.Equal(t, apigen.McpCallbackAuto, srv.Callback.Mode)
+}
+
 // putMcpServer：名字、URL、字段组合的校验；同名 409；写入对应层的 mcp.json 并保留原有内容；oauth 条目返回规范 URL 的路由键。
 func TestPutMcpServer(t *testing.T) {
 	me := newMcpRestEnv(t)
