@@ -543,7 +543,7 @@ function SubagentHeader({
 				{parent && (
 					<>
 						<Link
-							to={subagentPath(threadId, parent.row.id, parent.row.file)}
+							to={subagentPath(threadPath, parent.row.id, parent.row.file)}
 							title={t("subagent.parent")}
 							className="hidden min-w-0 max-w-40 shrink truncate text-muted hover:text-fg @xl/header:inline"
 						>
