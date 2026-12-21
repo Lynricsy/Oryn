@@ -5,6 +5,7 @@
  *
  * 插槽（U4 本轮改动回看等）：在 `TurnFoldSlotContext` 里给一个渲染函数，折叠行在读数之后、展开按钮之外调用它，
  * 传入这一轮的折叠方案、逐次调用的事实与汇总。插槽内容不在按钮里，可以放可交互的芯片。
+ * 渲染函数带 `ownsFileCount: true` 时折叠行不写「编辑了 N 个文件」，文件数由插槽给出（U4 的改动芯片），不重复显示。
  */
 import {
 	createContext,
@@ -40,10 +41,14 @@ export interface TurnFoldSlotProps {
 	summary: ToolFactsSummary;
 }
 
-/** 折叠行插槽：返回要挂在读数后面的内容（没有时返回 null）。不提供时折叠行只有自己的读数。 */
-export const TurnFoldSlotContext = createContext<
-	((props: TurnFoldSlotProps) => ReactNode) | null
->(null);
+/** 折叠行插槽：返回要挂在读数后面的内容（没有时返回 null）。 */
+export type TurnFoldSlot = ((props: TurnFoldSlotProps) => ReactNode) & {
+	/** 为真时文件数读数交给插槽显示，折叠行自己不写。 */
+	ownsFileCount?: boolean;
+};
+
+/** 不提供插槽时折叠行只有自己的读数。 */
+export const TurnFoldSlotContext = createContext<TurnFoldSlot | null>(null);
 
 const NO_LIVE_TOOLS: Record<string, LiveTool> = {};
 
@@ -182,7 +187,7 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 		);
 	parts.push(t("transcript.turnFold.steps", { count: summary.steps }));
 	// 只改了一个文件时不写文件数：「编辑了 1 个文件」不比展开看更省事
-	if (summary.files.length > 1)
+	if (summary.files.length > 1 && !slot?.ownsFileCount)
 		parts.push(
 			t("transcript.turnFold.editedFiles", { count: summary.files.length }),
 		);

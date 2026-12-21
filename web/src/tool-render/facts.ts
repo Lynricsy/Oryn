@@ -3,6 +3,7 @@
  * 工具名、状态、目标文件、实际改动的文件与计数读数。卡片的 Summary / Meta 仍各自渲染 JSX；这里只给要做汇总的地方用。
  *
  * 目前逐工具覆盖 `edit`（含 `apply_patch`）、`write`、`bash`、`task`；其余工具只给通用的状态与空读数。
+ * edit / write 另给逐文件的改动（`changes`：路径、操作、diff、首个改动行），供 `lib/run-changes.ts` 按回合聚合。
  * 派发调用（`write xd://…`、只调用了一次工具命令的 `bash`）先换成真实工具与参数，与卡片显示的一致。
  * 纯函数：同样的输入给出同样的结果，不读任何 store。
  */
@@ -61,6 +62,25 @@ export interface ToolCounts {
 	tokens?: number;
 }
 
+/**
+ * 一次调用对一个文件的一次改动（T02 本轮改动回看）。只含结果确认成功的文件。
+ */
+export interface ToolFileChange {
+	/** 改动后的路径（移动时为目标路径），写法与 `ToolFacts.changed` 一致。 */
+	path: string;
+	/** 移动前的路径（只有移动时才有）。 */
+	from?: string;
+	/**
+	 * 操作：edit 取结果里的 `op`（`create` / `delete` / `update` …，没写时为 null）；
+	 * write 为 `create`（新建）或 `overwrite`（覆盖已有文件）。
+	 */
+	op: string | null;
+	/** 工具记录的 diff（Core 的带行号格式）；没有时为 null（如新建文件的 write）。 */
+	diff: string | null;
+	/** 第一处改动所在的新文件行号（从 1 起）。 */
+	firstChangedLine: number | null;
+}
+
 export interface ToolFacts {
 	/** 真实工具名：去掉 `computer_` 前缀，派发调用换成被调用的工具。 */
 	tool: string;
@@ -70,6 +90,8 @@ export interface ToolFacts {
 	/** 结果确认已改动的文件（失败的文件不在内；移动时另含目标路径）。没有结果或只读工具为空。 */
 	changed: string[];
 	counts: ToolCounts;
+	/** 逐文件的改动，按结果里的顺序；只有 edit / write 确认改动了文件时才有。 */
+	changes?: ToolFileChange[];
 }
 
 /** 一组调用（如一个回合）的汇总。 */
@@ -117,10 +139,11 @@ export function toolCallStatus(input: ToolCallInput): ToolCallStatus {
 function editFacts(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
-): Pick<ToolFacts, "files" | "changed" | "counts"> {
+): Pick<ToolFacts, "files" | "changed" | "counts" | "changes"> {
 	const files = editPaths(args);
 	if (!result) return { files, changed: [], counts: {} };
 	const changed: string[] = [];
+	const changes: ToolFileChange[] = [];
 	let added = 0;
 	let removed = 0;
 	for (const e of editOutcome(args, result)) {
@@ -129,33 +152,50 @@ function editFacts(
 		if (!touched) continue;
 		changed.push(e.path);
 		if (e.move) changed.push(e.move);
+		changes.push({
+			path: e.move ?? e.path,
+			...(e.move ? { from: e.path } : {}),
+			op: e.op,
+			diff: e.diff || null,
+			firstChangedLine: e.firstChangedLine,
+		});
 		if (e.diff) {
 			const s = diffStats(e.diff);
 			added += s.added;
 			removed += s.removed;
 		}
 	}
-	const counts: ToolCounts = changed.length > 0 ? { added, removed } : {};
+	if (changed.length === 0)
+		return { files: [...new Set(files)], changed: [], counts: {} };
 	return {
 		files: [...new Set([...files, ...changed])],
 		changed: [...new Set(changed)],
-		counts,
+		counts: { added, removed },
+		changes,
 	};
 }
 
 function writeFacts(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
-): Pick<ToolFacts, "files" | "changed" | "counts"> {
+): Pick<ToolFacts, "files" | "changed" | "counts" | "changes"> {
 	const path = str(args.file_path) ?? str(args.path);
 	const files = path ? [path] : [];
 	if (!result || result.isError || !path)
 		return { files, changed: [], counts: {} };
 	const d = detailsRecord(result);
-	const diff = d ? str(d.diff) : null;
-	if (diff) return { files, changed: files, counts: diffStats(diff) };
-	const content = typeof args.content === "string" ? args.content : null;
+	const diff = (d ? str(d.diff) : null) || null;
 	const overwritten = d?.overwritten === true;
+	const changes: ToolFileChange[] = [
+		{
+			path,
+			op: overwritten ? "overwrite" : "create",
+			diff,
+			firstChangedLine: d ? num(d.firstChangedLine) : null,
+		},
+	];
+	if (diff) return { files, changed: files, counts: diffStats(diff), changes };
+	const content = typeof args.content === "string" ? args.content : null;
 	return {
 		files,
 		changed: files,
@@ -163,6 +203,7 @@ function writeFacts(
 			content !== null && !overwritten
 				? { added: content ? countLines(content) : 0, removed: 0 }
 				: {},
+		changes,
 	};
 }
 

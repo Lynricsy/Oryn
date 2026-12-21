@@ -71,6 +71,7 @@ import { InfoPanel } from "./InfoPanel";
 import { useOrbOf } from "./ThreadHeader";
 
 const ChangesPanel = lazy(() => import("../changes/ChangesPanel"));
+const RunReview = lazy(() => import("../changes/RunReview"));
 const FilesPanel = lazy(() => import("../files/FilesPanel"));
 const TerminalPanel = lazy(() => import("../terminal/TerminalPanel"));
 const PortalPanel = lazy(() => import("../portal/PortalPanel"));
@@ -677,6 +678,8 @@ export const RightPanel = memo(function RightPanel({
 	const { tabs, settled } = useThreadTabs(threadId, peer);
 	// peer 模式下 threadTab 非 agent 时与 panelTab 同步，这里统一按 panelTab 显示；标签不在时先按信息标签显示
 	const shown: PanelTab = tabs.includes(tab) ? tab : "info";
+	// Changes 标签里打开了某一轮的改动回看（T02）时显示回看，关掉后回到相对基线的改动
+	const runReview = useUi((s) => s.runReview[threadId]);
 	useEffect(() => {
 		if (settled && !tabs.includes(tab)) uiStore.getState().setPanelTab("info");
 	}, [tab, tabs, settled]);
@@ -782,14 +785,22 @@ export const RightPanel = memo(function RightPanel({
 								</div>
 							}
 						>
-							{shown === "changes" && (
-								// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
-								<ChangesPanel
-									key={threadId}
-									threadId={threadId}
-									orbId={orbId}
-								/>
-							)}
+							{shown === "changes" &&
+								(runReview ? (
+									<RunReview
+										key={`${threadId}:${runReview.key}`}
+										threadId={threadId}
+										review={runReview}
+										onClose={() => uiStore.getState().closeRunReview(threadId)}
+									/>
+								) : (
+									// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
+									<ChangesPanel
+										key={threadId}
+										threadId={threadId}
+										orbId={orbId}
+									/>
+								))}
 							{shown === "files" && (
 								<FilesPanel
 									threadId={threadId}
