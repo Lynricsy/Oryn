@@ -133,11 +133,17 @@ import {
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip } from "./attachments";
-import { attachmentRefs, syncedAttachments } from "./attachments-core";
+import {
+	annotateSource,
+	attachmentRefs,
+	syncedAttachments,
+} from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ComposerConflicts } from "./ComposerConflicts";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
+import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
+import { type AnnotateOrigin, ImageAnnotator } from "./ImageAnnotator";
 import { useMentionMenu } from "./MentionMenu";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
@@ -228,6 +234,18 @@ export const Composer = memo(function Composer({
 	const escAt = useRef<number | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
+	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
+	const [expanded, setExpanded] = useState(false);
+	/** 切换放大前记下的选区：输入块换了挂载点，新输入框挂上后还原（同一份草稿与光标）。 */
+	const expandSel = useRef<{ start: number; end: number } | null>(null);
+	/** 正在标注的附件（T28）：`src` 是本机 blob 地址时关闭后释放。 */
+	const [annotating, setAnnotating] = useState<{
+		key: string;
+		name: string;
+		src: string;
+		origin: AnnotateOrigin;
+		revoke: boolean;
+	} | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
 	const assistant = kind === "assistant";
@@ -500,11 +518,29 @@ export const Composer = memo(function Composer({
 		};
 	}, [threadId]);
 
+	// 放大 / 收起后输入框换了一个：聚焦新的并还原切换前的选区
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只由切换触发
+	useLayoutEffect(() => {
+		const sel = expandSel.current;
+		const el = ref.current;
+		if (!sel || !el) return;
+		expandSel.current = null;
+		el.focus({ preventScroll: true });
+		el.setSelectionRange(sel.start, sel.end);
+		setCaret(sel.start);
+	}, [expanded]);
+
 	// 文本或幽灵字变化后按内容高度自适应：单行增长且未缩小时避免先写 height="auto" 触发多余的强制同步布局
 	const prevAutoSizeRef = useRef({ len: 0, ghostLen: 0, hasHint: false, h: 0 });
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
+		if (expanded) {
+			// 放大编辑层里输入框铺满面板（CSS 定高）；收起后新输入框从头量一次
+			el.style.height = "";
+			prevAutoSizeRef.current = { len: 0, ghostLen: 0, hasHint: false, h: 0 };
+			return;
+		}
 		const prev = prevAutoSizeRef.current;
 		const ghostLen = ghost?.suffix?.length ?? 0;
 		const hasHint = Boolean(argHint);
@@ -529,7 +565,7 @@ export const Composer = memo(function Composer({
 			hasHint,
 			h: target,
 		};
-	}, [text, ghost?.suffix, argHint]);
+	}, [text, ghost?.suffix, argHint, expanded]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选数变化时重置高亮项
 	useEffect(() => {
@@ -620,6 +656,58 @@ export const Composer = memo(function Composer({
 	const removeAttachment = (key: string) => {
 		discardAttachment(key);
 		tok.dropAttachmentTokens([key]);
+	};
+
+	/** 附件条上的「标注」：打开标注对话框（原图已上传与否决定对话框里的说明）。 */
+	const openAnnotator = (key: string) => {
+		const item = att.items.find((i) => i.key === key);
+		const source = item && annotateSource(item);
+		if (!item || !source) return;
+		const src = source.file ? URL.createObjectURL(source.file) : source.src;
+		if (!src) return;
+		setAnnotating({
+			key,
+			name: item.name,
+			src,
+			origin: source.uploaded ? "uploaded" : "local",
+			revoke: !!source.file,
+		});
+	};
+
+	const closeAnnotator = () => {
+		if (annotating?.revoke) URL.revokeObjectURL(annotating.src);
+		setAnnotating(null);
+	};
+
+	/**
+	 * 标注完成：副本替换原附件（原图摘出草稿、删除上传，不随消息发送），输入框里指向原图的占位改指副本；
+	 * 草稿里不再留任何引用原图的占位或附件 id。
+	 */
+	const finishAnnotation = (file: File) => {
+		const cur = annotating;
+		closeAnnotator();
+		if (!cur) return;
+		const inFlight =
+			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
+		const key = att.replace(cur.key, file, inFlight);
+		if (!key) return;
+		const { tokens: table } = getComposerDraft(threadId);
+		patchComposerDraft(threadId, {
+			tokens: table.map((x) =>
+				(x.kind === "image" || x.kind === "file") && x.key === cur.key
+					? { ...x, key }
+					: x,
+			),
+		});
+	};
+
+	/** 打开 / 收起放大编辑层：记下当前选区，换挂载点后还原。 */
+	const toggleExpanded = (next: boolean) => {
+		const el = ref.current;
+		expandSel.current = el
+			? { start: el.selectionStart, end: el.selectionEnd }
+			: { start: text.length, end: text.length };
+		setExpanded(next);
 	};
 
 	/**
@@ -1183,6 +1271,12 @@ export const Composer = memo(function Composer({
 			setMenuDismissed(true);
 			return;
 		}
+		// 放大编辑层里 Esc 收起（菜单先吃掉 Esc；组字中的 Esc 在入口已被忽略）
+		if (expanded && e.key === "Escape") {
+			e.preventDefault();
+			toggleExpanded(false);
+			return;
+		}
 		// 空输入框里在开头按退格：先移除引用，其次是选中的元素（与删掉一个字符同一个手势）
 		if (
 			(quote || artifactSelection) &&
@@ -1269,6 +1363,8 @@ export const Composer = memo(function Composer({
 			case "abort_and_prompt":
 				e.preventDefault();
 				void submit(decision.action);
+				// 从放大编辑层发出：发出后回到输入坞
+				if (expanded) toggleExpanded(false);
 				return;
 			default:
 				return;
@@ -1324,7 +1420,10 @@ export const Composer = memo(function Composer({
 				type="button"
 				aria-label={busy ? t("composer.steer") : t("composer.send")}
 				disabled={!canSend}
-				onClick={() => void submit(busy ? "steer" : "prompt")}
+				onClick={() => {
+					void submit(busy ? "steer" : "prompt");
+					if (expanded) toggleExpanded(false);
+				}}
 				// 空态只降不透明度，仍是强调色实心方块（D 稿）
 				className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
 			>
@@ -1332,16 +1431,17 @@ export const Composer = memo(function Composer({
 			</button>
 		</>
 	);
-	return (
-		<div
-			ref={rootRef}
-			className="relative"
-			{...(dropHandledByParent ? {} : fileDrop.bind)}
-		>
-			{!dropHandledByParent && (
-				<FileDropOverlay active={fileDrop.dragging} compact />
-			)}
-			<RoleTrack threadId={threadId} anchorRef={rootRef} />
+	const expandKey = (
+		<IconButton
+			icon="maximize"
+			label={t("composerExpand.open")}
+			disabled={disabled}
+			onClick={() => toggleExpanded(true)}
+		/>
+	);
+	// 补全菜单与密钥询问：相对输入坞（或放大编辑层的底栏）向上弹出
+	const popovers = (
+		<>
 			{menuOpen && (
 				<CommandMenu
 					entries={entries}
@@ -1362,6 +1462,118 @@ export const Composer = memo(function Composer({
 			{mention.element}
 			{/* 密钥询问停靠在输入框上方（不弹窗） */}
 			{tok.dialogs}
+		</>
+	);
+	/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */
+	const inputBlock = (
+		<div
+			className={
+				expanded
+					? "relative flex min-h-0 flex-1 flex-col"
+					: mainline
+						? "relative min-w-0 flex-1"
+						: "relative"
+			}
+		>
+			<RefHighlight
+				text={text}
+				inputRef={ref}
+				className={`${inputPad} text-[14px] leading-5`}
+			/>
+			<TokenHighlight
+				text={text}
+				tokens={tokens}
+				inputRef={ref}
+				disabled={disabled}
+				className={`${inputPad} text-[14px] leading-5`}
+			/>
+			<textarea
+				ref={ref}
+				rows={1}
+				value={text}
+				disabled={disabled}
+				aria-label={t("composer.label")}
+				aria-describedby={ghost ? ghostHintId : undefined}
+				placeholder={
+					ghost && text === ""
+						? ""
+						: busy
+							? t("composer.placeholderBusy")
+							: t("composer.placeholder")
+				}
+				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${mainline ? "min-h-8" : "min-h-[52px]"}`} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
+				onChange={(e) => {
+					// 编辑让某附件的最后一个占位消失时一并移除附件
+					tok.onEdit(e.target.value, (e.nativeEvent as InputEvent).isComposing);
+					setCaret(e.target.selectionStart);
+					setMenuDismissed(false);
+					setInserted(null);
+				}}
+				onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+				onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
+				onKeyDown={onKeyDown}
+				onCompositionStart={ime.onCompositionStart}
+				onCompositionEnd={ime.onCompositionEnd}
+				onBlur={ime.onBlur}
+				onScroll={(e) => {
+					if (ghostRef.current)
+						ghostRef.current.scrollTop = e.currentTarget.scrollTop;
+				}}
+				onPaste={(e) => {
+					const files = canAttach ? [...e.clipboardData.files] : [];
+					if (files.length > 0) {
+						e.preventDefault();
+						void att.addFiles(files);
+						return;
+					}
+					tok.onPaste(e);
+				}}
+			/>
+			{(ghost || argHint) && (
+				<div
+					ref={ghostRef}
+					aria-hidden
+					data-testid={ghost ? "composer-ghost" : "composer-arg-hint"}
+					className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${inputPad} text-[14px] leading-5`}
+				>
+					<span className="invisible">{text}</span>
+					{ghost ? (
+						// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘用 Tab / → 接受，这里只给指针与触屏
+						// biome-ignore lint/a11y/noStaticElementInteractions: 同上，幽灵字本身对辅助技术隐藏，说明见 aria-describedby
+						<span
+							className="pointer-events-auto cursor-text text-faint"
+							// 不抢输入框焦点
+							onMouseDown={(e) => e.preventDefault()}
+							onClick={() => {
+								reportAccepted(ghost.choice);
+								acceptPrediction(ghost.choice);
+							}}
+						>
+							{ghost.suffix}
+						</span>
+					) : (
+						<span className="text-faint">{argHint}</span>
+					)}
+				</div>
+			)}
+			{ghost && (
+				<span id={ghostHintId} className="sr-only">
+					{t("composer.prediction", { text: ghost.choice })}
+				</span>
+			)}
+		</div>
+	);
+	return (
+		<div
+			ref={rootRef}
+			className="relative"
+			{...(dropHandledByParent ? {} : fileDrop.bind)}
+		>
+			{!dropHandledByParent && (
+				<FileDropOverlay active={fileDrop.dragging} compact />
+			)}
+			<RoleTrack threadId={threadId} anchorRef={rootRef} />
+			{!expanded && popovers}
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip
@@ -1384,6 +1596,7 @@ export const Composer = memo(function Composer({
 			<AttachmentStrip
 				items={att.items}
 				onRemove={removeAttachment}
+				onAnnotate={openAnnotator}
 				extra={
 					cards.length > 0 ? (
 						<TokenCards
@@ -1402,105 +1615,38 @@ export const Composer = memo(function Composer({
 				{mainline && attach && (
 					<div className="flex h-8 shrink-0 items-center">{attach}</div>
 				)}
-				{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
-				<div className={mainline ? "relative min-w-0 flex-1" : "relative"}>
-					<RefHighlight
-						text={text}
-						inputRef={ref}
-						className={`${inputPad} text-[14px] leading-5`}
-					/>
-					<TokenHighlight
-						text={text}
-						tokens={tokens}
-						inputRef={ref}
-						disabled={disabled}
-						className={`${inputPad} text-[14px] leading-5`}
-					/>
-					<textarea
-						ref={ref}
-						rows={1}
-						value={text}
-						disabled={disabled}
-						aria-label={t("composer.label")}
-						aria-describedby={ghost ? ghostHintId : undefined}
-						placeholder={
-							ghost && text === ""
-								? ""
-								: busy
-									? t("composer.placeholderBusy")
-									: t("composer.placeholder")
-						}
-						className={`relative block max-h-[40vh] w-full resize-none bg-transparent ${mainline ? "min-h-8" : "min-h-[52px]"} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
-						onChange={(e) => {
-							// 编辑让某附件的最后一个占位消失时一并移除附件
-							tok.onEdit(
-								e.target.value,
-								(e.nativeEvent as InputEvent).isComposing,
-							);
-							setCaret(e.target.selectionStart);
-							setMenuDismissed(false);
-							setInserted(null);
-						}}
-						onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-						onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
-						onKeyDown={onKeyDown}
-						onCompositionStart={ime.onCompositionStart}
-						onCompositionEnd={ime.onCompositionEnd}
-						onBlur={ime.onBlur}
-						onScroll={(e) => {
-							if (ghostRef.current)
-								ghostRef.current.scrollTop = e.currentTarget.scrollTop;
-						}}
-						onPaste={(e) => {
-							const files = canAttach ? [...e.clipboardData.files] : [];
-							if (files.length > 0) {
-								e.preventDefault();
-								void att.addFiles(files);
-								return;
-							}
-							tok.onPaste(e);
-						}}
-					/>
-					{(ghost || argHint) && (
-						<div
-							ref={ghostRef}
-							aria-hidden
-							data-testid={ghost ? "composer-ghost" : "composer-arg-hint"}
-							className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${inputPad} text-[14px] leading-5`}
-						>
-							<span className="invisible">{text}</span>
-							{ghost ? (
-								// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘用 Tab / → 接受，这里只给指针与触屏
-								// biome-ignore lint/a11y/noStaticElementInteractions: 同上，幽灵字本身对辅助技术隐藏，说明见 aria-describedby
-								<span
-									className="pointer-events-auto cursor-text text-faint"
-									// 不抢输入框焦点
-									onMouseDown={(e) => e.preventDefault()}
-									onClick={() => {
-										reportAccepted(ghost.choice);
-										acceptPrediction(ghost.choice);
-									}}
-								>
-									{ghost.suffix}
-								</span>
-							) : (
-								<span className="text-faint">{argHint}</span>
-							)}
-						</div>
-					)}
-					{ghost && (
-						<span id={ghostHintId} className="sr-only">
-							{t("composer.prediction", { text: ghost.choice })}
-						</span>
-					)}
-				</div>
+				{expanded ? mainline && <div className="min-w-0 flex-1" /> : inputBlock}
 				{mainline && (
 					<div className="flex h-8 shrink-0 items-center">
 						{bashStop}
+						{expandKey}
 						{sendKeys}
 					</div>
 				)}
 			</div>
+			{expanded && (
+				<ExpandedEditor
+					onCollapse={() => toggleExpanded(false)}
+					footer={
+						<>
+							{popovers}
+							{bashStop}
+							{sendKeys}
+						</>
+					}
+				>
+					{inputBlock}
+				</ExpandedEditor>
+			)}
+			{annotating && (
+				<ImageAnnotator
+					src={annotating.src}
+					name={annotating.name}
+					origin={annotating.origin}
+					onCancel={closeAnnotator}
+					onDone={finishAnnotation}
+				/>
+			)}
 			{/*
 			 * 工具行：附件 + 分隔、可换行的选项（模式、模型）、停止 + 发送。停止与发送始终在第一行最右；
 			 * ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才在容器里折到下一行。
@@ -1527,6 +1673,7 @@ export const Composer = memo(function Composer({
 							<ModelChip threadId={threadId} />
 						</span>
 					</div>
+					<div className="flex h-8 shrink-0 items-center">{expandKey}</div>
 					{sendKeys}
 				</div>
 			)}
