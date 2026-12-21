@@ -282,4 +282,22 @@ describe("等你作答的队列", () => {
 		expect(nextWaiting(q.slice(0, 1), "/t/a", href)).toBeNull();
 		expect(nextWaiting([], "/t/a", href)).toBeNull();
 	});
+
+	it("下一个：同一落点的几项与别的项交错（A、B、A、C）时，连续跳转仍走遍每个落点", () => {
+		const q = ["a", "b", "a", "c"].map((threadId, i) => ({
+			key: `k${i}`,
+			threadId,
+			since: NOW - (4 - i) * 1_000,
+		}));
+		const href = (e: WaitingEntry) => `/t/${e.threadId}`;
+		const visited: string[] = [];
+		let at = "/inbox";
+		for (let i = 0; i < 4; i++) {
+			const n = nextWaiting(q, at, href);
+			if (!n) break;
+			at = href(n);
+			visited.push(n.threadId);
+		}
+		expect(visited).toEqual(["a", "b", "c", "a"]);
+	});
 });

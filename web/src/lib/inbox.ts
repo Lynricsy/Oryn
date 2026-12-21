@@ -237,21 +237,26 @@ export function waitingEntryHref(
 }
 
 /**
- * 「下一个等我的线程」的目标：当前所在落点之后的下一项（按队列顺序循环，跳过同一落点的其余项）；
- * 不在任何一项的落点上时取等得最久的一项。队列里只剩当前落点时为 null。
+ * 「下一个等我的线程」的目标：按落点去重（同一落点只留等得最久的那项，即首次出现的位置）后，取当前落点的下一个，循环；
+ * 不在任何一项的落点上时取等得最久的一项。只剩当前落点时为 null。
+ * 必须先去重：同一对话的几张卡与别的项交错时（A、B、A、C），按最后一次出现的位置找下一个会在 A、C 之间来回，永远到不了 B。
  */
 export function nextWaiting(
 	queue: readonly WaitingEntry[],
 	current: string,
 	hrefOf: (e: WaitingEntry) => string,
 ): WaitingEntry | null {
-	const hrefs = queue.map(hrefOf);
-	const at = hrefs.lastIndexOf(current);
-	for (let i = 1; i <= queue.length; i++) {
-		const j = (at + i) % queue.length;
-		if (hrefs[j] !== current) return queue[j] ?? null;
+	const places = new Map<string, WaitingEntry>();
+	for (const e of queue) {
+		const href = hrefOf(e);
+		if (!places.has(href)) places.set(href, e);
 	}
-	return null;
+	const hrefs = [...places.keys()];
+	const at = hrefs.indexOf(current);
+	const next = hrefs[(at + 1) % hrefs.length];
+	return next === undefined || next === current
+		? null
+		: (places.get(next) ?? null);
 }
 
 export type InboxGroupBy = "state" | "project";
