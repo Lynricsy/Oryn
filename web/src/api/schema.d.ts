@@ -1834,6 +1834,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 下载工作线程当前活动分支的对话
+         * @description 按分享的主会话活动分支取一次快照，再按 `after < seq <= untilSeq` 过滤，不创建公开分享。
+         *     Markdown 和离线 HTML 含用户与助手正文、工具参数和结果节选；JSON 为未做公开过滤的 Entry 数组。
+         *     扫描所选内容和最终文件，未确认的命中返回 409。工作线程不存在或不可导出时返回 404。
+         */
+        get: operations["exportThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/shares": {
         parameters: {
             query?: never;
@@ -18504,10 +18528,20 @@ export interface components {
             /** @description 命中超过 200 项，只返回前 200 项 */
             truncated: boolean;
         };
-        /** @description `createThreadShare` 的 409 体：扫描有命中且未确认 */
+        ThreadExportConflict: components["schemas"]["ShareScanConflict"] & {
+            /** @description 本次导出的不透明确认指纹，重试时原样传给 ackToken */
+            scanToken: string;
+            /**
+             * Format: int64
+             * @description 本次实际使用的序号上界（含）
+             */
+            untilSeq: number;
+        };
+        /** @enum {string} */
+        ShareScanConflictCode: "secrets_found";
+        /** @description 分享、导出或发布时的 409 体：扫描有命中且未确认 */
         ShareScanConflict: {
-            /** @enum {string} */
-            code: "secrets_found";
+            code: components["schemas"]["ShareScanConflictCode"];
             message: string;
             scan: components["schemas"]["ShareScan"];
         };
@@ -24248,6 +24282,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadRefsResolveResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportThread: {
+        parameters: {
+            query: {
+                format: "md" | "json" | "html";
+                /** @description 沿用分享的范围模式。单次下载两种模式都截至请求时的活动叶子，默认 snapshot。 */
+                mode?: components["schemas"]["ShareMode"];
+                /** @description 不含此序号 */
+                after?: number;
+                /** @description 包含此序号，默认线程当前 last_seq */
+                untilSeq?: number;
+                /** @description 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。 */
+                acknowledgeFindings?: boolean;
+                /** @description 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。 */
+                ackToken?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description UTF-8 对话附件 */
+            200: {
+                headers: {
+                    /** @description 附件名为线程 ID 加格式扩展名 */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                    "text/html": string;
+                    "application/json": components["schemas"]["Entry"][];
+                };
+            };
+            /** @description 检测到疑似密钥，或确认指纹缺失、过期。须重新检查本次扫描结果。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadExportConflict"];
                 };
             };
             default: components["responses"]["Error"];

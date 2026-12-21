@@ -2260,6 +2260,68 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadRefsResolveResult' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/export:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: exportThread
+      summary: 下载工作线程当前活动分支的对话
+      description: |
+        按分享的主会话活动分支取一次快照，再按 `after < seq <= untilSeq` 过滤，不创建公开分享。
+        Markdown 和离线 HTML 含用户与助手正文、工具参数和结果节选；JSON 为未做公开过滤的 Entry 数组。
+        扫描所选内容和最终文件，未确认的命中返回 409。工作线程不存在或不可导出时返回 404。
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [md, json, html]
+            x-enum-varnames: [ThreadExportMarkdown, ThreadExportJSON, ThreadExportHTML]
+        - name: mode
+          in: query
+          description: 沿用分享的范围模式。单次下载两种模式都截至请求时的活动叶子，默认 snapshot。
+          schema: { $ref: '#/components/schemas/ShareMode' }
+        - name: after
+          in: query
+          description: 不含此序号
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: untilSeq
+          in: query
+          description: 包含此序号，默认线程当前 last_seq
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: acknowledgeFindings
+          in: query
+          description: 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。
+          schema: { type: boolean, default: false }
+        - name: ackToken
+          in: query
+          description: 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。
+          schema: { type: string }
+      responses:
+        '200':
+          description: UTF-8 对话附件
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: 附件名为线程 ID 加格式扩展名
+          content:
+            text/markdown:
+              schema: { type: string }
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Entry' }
+        '409':
+          description: 检测到疑似密钥，或确认指纹缺失、过期。须重新检查本次扫描结果。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadExportConflict' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/threads/{id}/shares:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -23795,15 +23857,29 @@ components:
         truncated:
           type: boolean
           description: 命中超过 200 项，只返回前 200 项
+    ThreadExportConflict:
+      allOf:
+        - $ref: '#/components/schemas/ShareScanConflict'
+        - type: object
+          required: [scanToken, untilSeq]
+          properties:
+            scanToken:
+              type: string
+              description: 本次导出的不透明确认指纹，重试时原样传给 ackToken
+            untilSeq:
+              type: integer
+              format: int64
+              description: 本次实际使用的序号上界（含）
+    ShareScanConflictCode:
+      type: string
+      enum: [secrets_found]
+      x-enum-varnames: [ShareScanConflictCodeSecretsFound]
     ShareScanConflict:
       type: object
-      description: '`createThreadShare` 的 409 体：扫描有命中且未确认'
+      description: '分享、导出或发布时的 409 体：扫描有命中且未确认'
       required: [code, message, scan]
       properties:
-        code:
-          type: string
-          enum: [secrets_found]
-          x-enum-varnames: [ShareScanConflictCodeSecretsFound]
+        code: { $ref: '#/components/schemas/ShareScanConflictCode' }
         message: { type: string }
         scan: { $ref: '#/components/schemas/ShareScan' }
     PublishedFile:
