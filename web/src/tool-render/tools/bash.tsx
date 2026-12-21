@@ -416,7 +416,7 @@ function Meta({ name, args, result, running }: ToolRenderProps): ReactNode {
 			)}
 			{exitCode !== undefined && exitCode !== 0 && (
 				<span className="tv-meta-err">
-					{t("toolRender.meta.exit", { code: exitCode })}
+					{t("toolRender.lens.exit", { code: exitCode })}
 				</span>
 			)}
 			{tests && tests.failed > 0 && (

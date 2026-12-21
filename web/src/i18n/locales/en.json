@@ -4566,6 +4566,7 @@
 		},
 		"lens": {
 			"label": "Output view",
+			"exit": "exit {{code}}",
 			"mode": {
 				"lens": "Structured",
 				"raw": "Raw"
