@@ -13,9 +13,9 @@ import {
 import { getComposerDraft } from "../../state/composer-drafts";
 import { getThreadStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
-import vitestOutput from "../lens/fixtures/vitest.txt?raw";
 import { ToolView } from "../ToolView";
 import type { ToolResultLike } from "../types";
+import vitestOutput from "./fixtures/vitest.txt?raw";
 
 const T = "t-bash-lens";
 
