@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -752,6 +753,75 @@ func threadFork(ctx context.Context, c *apiClient, id, entry, env string) (apige
 	return out.Thread, nil
 }
 
+func newThreadExportCmd() *cobra.Command {
+	var format, output string
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "export <id> --format md|json|html",
+		Short: "导出线程活动分支的对话，默认写到标准输出",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if inOrb() {
+				return errUnavailableInOrb("thread export")
+			}
+			if err := checkEnum("format", format, []string{"md", "json", "html"}); err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("output") && output == "" {
+				return usageErr("-o 需要指定文件名")
+			}
+			c, err := newClient()
+			if err != nil {
+				return err
+			}
+			q := url.Values{"format": {format}}
+			if yes {
+				q.Set("acknowledgeFindings", "true")
+			}
+			body, err := c.getRaw(cmd.Context(), "/api/v1/threads/"+url.PathEscape(args[0])+"/export?"+q.Encode())
+			if err != nil {
+				var ae *apiError
+				if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Code == "secrets_found" {
+					return fmt.Errorf("%w；确认要导出含疑似密钥的对话后，请加 --yes 重试", err)
+				}
+				return err
+			}
+			defer body.Close()
+			if output != "" {
+				return saveThreadExport(output, body)
+			}
+			w := cmd.OutOrStdout()
+			if f, ok := w.(*os.File); ok && isTerminal(f) {
+				return copyTermSafe(w, body)
+			}
+			_, err = io.Copy(w, body)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&format, "format", "", "导出格式（必填：md、json 或 html）")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "保存到文件，下载成功后替换原文件")
+	cmd.Flags().BoolVar(&yes, "yes", false, "确认即使检测到疑似密钥也导出")
+	return cmd
+}
+
+// saveThreadExport 在目标目录用 0600 临时文件接收，避免下载中断时覆盖原文件。
+func saveThreadExport(output string, body io.Reader) error {
+	tmp, err := os.CreateTemp(filepath.Dir(output), ".oryn-export-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.Copy(tmp, body)
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), output)
+}
+
 // newThreadRestoreCmd 构造 `oryn thread restore`（M39：恢复闲置回收时保存的工作区）；client 在测试时替换为假服务端。
 func newThreadRestoreCmd(client func() (*apiClient, error)) *cobra.Command {
 	var asJSON bool
@@ -891,6 +961,6 @@ func init() {
 	threadWaitCmd.Flags().BoolVar(&threadWaitOpts.json, "json", false, "以 JSON 输出线程信息")
 	threadPullCmd.Flags().BoolVar(&threadPullOpts.json, "json", false, "以 JSON 输出对方仓库的状态")
 	threadCmd.AddCommand(threadNewCmd, threadListCmd, threadShowCmd, threadSendCmd, threadReplyCmd, threadArchiveCmd, threadWaitCmd, threadPullCmd,
-		threadRPCCmd, threadAbortCmd, threadForkCmd, newThreadRestoreCmd(newClient))
+		threadRPCCmd, threadAbortCmd, threadForkCmd, newThreadExportCmd(), newThreadRestoreCmd(newClient))
 	root.AddCommand(threadCmd)
 }
