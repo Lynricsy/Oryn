@@ -9697,6 +9697,16 @@
 		"authorize": "授权",
 		"reauthorize": "重新授权",
 		"openAgain": "没有自动打开？点这里打开授权页",
+		"pasteCallback": "粘贴回调链接",
+		"manual": {
+			"title": "粘贴回调链接",
+			"intro": "在授权服务器上同意后，浏览器会跳到 127.0.0.1 并显示「无法访问此网站」，这是正常的。请复制地址栏里的完整链接，粘贴到这里完成授权。",
+			"redirect": "这次的回调地址，粘贴的链接应以它开头：",
+			"link": "回调链接",
+			"submit": "完成授权",
+			"restart": "重新授权"
+		},
+		"errorDetail": "原因：{{detail}}",
 		"more": "{{url}} 的更多操作",
 		"registerClient": "登记客户端",
 		"disconnect": "断开",
@@ -9726,7 +9736,18 @@
 			"secretKeep": "留空保留原值",
 			"clearHint": "清空 Client ID 并保存即清除登记，改用 mcp.json 的 clientId 或动态注册。",
 			"fallbackHint": "不登记时使用 mcp.json 的 clientId，或向授权服务器动态注册。",
-			"changeHint": "修改 Client ID 会清空已有令牌，需要重新授权。"
+			"changeHint": "修改 Client ID 会清空已有令牌，需要重新授权。",
+			"callback": {
+				"label": "回调方式",
+				"auto": "自动（跳回 Oryn）",
+				"autoHint": "授权后跳回 Oryn 自动完成；授权服务器拒绝 Oryn 的公网回调时改用本机回调。",
+				"manual": "手动粘贴（本机回调）",
+				"manualHint": "授权后浏览器停在打不开的本机地址，把地址栏的链接粘贴回 Oryn 完成授权。适合不接受 Oryn 公网回调的授权服务器。",
+				"uri": "回调地址",
+				"noPublic": "控制面没有配置 public_url，会使用本机回调。",
+				"uriHint": "在授权服务器登记 OAuth 客户端时，把这个地址填为回调地址（Redirect URI）。",
+				"copy": "复制回调地址"
+			}
 		},
 		"notice": {
 			"authorized": "已授权 {{url}}",
@@ -9737,8 +9758,10 @@
 			"token_exchange_failed": "向授权服务器换取令牌失败，请重试。",
 			"access_denied": "授权服务器拒绝了这次授权。",
 			"discovery_failed": "找不到这个服务器的授权服务器（发现失败）。",
-			"public_url_required": "需要先在控制面配置 public_url：授权回调要用它。",
-			"oauth_client_required": "授权服务器不支持动态注册，请先「登记客户端」。",
+			"oauth_client_required": "授权服务器没有动态注册端点，请先「登记客户端」。",
+			"oauth_registration_failed": "授权服务器拒绝了动态注册。请先「登记客户端」，或在「登记客户端」里把回调方式改为手动粘贴后重试。",
+			"callback_invalid": "这不是这次授权的回调链接。请复制浏览器地址栏里以回调地址开头、带 code 与 state 的完整链接。",
+			"issuer_mismatch": "回调链接的签发方与这次授权的授权服务器不一致，请确认粘贴的是这台服务器的链接。",
 			"not_found": "这个服务器已不在任何 mcp.json 里。",
 			"unknown": "授权失败（{{code}}）。"
 		},

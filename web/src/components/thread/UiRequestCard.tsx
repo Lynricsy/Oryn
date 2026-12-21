@@ -4,6 +4,7 @@
  * 多端镜像：每个订阅者都显示同一请求；任一端作答后控制面广播 `ui.resolved`，其余端自动关闭（先答者生效）。
  * `ask` 超时：回 `{cancelled, timedOut}`，由 omp 取 recommended。
  * 全局助手的 MCP 授权卡（M43，`oryn.action === "request_mcp_authorization"`）：「去授权」在本端开始授权并打开地址（不作答），
+ * 授权结果是手动回调（`manual`）时同时弹出与设置页共用的「粘贴回调链接」对话框，关掉后卡片里留重新打开的入口；
  * 「我已完成」作答 true、「取消」作答 false；控制面在授权完成后自行收起卡片。
  * 卡片 body（`SelectBody`、`ConfirmBody`、`McpAuthorizationBody`）与标题工具（`requestHeading`、`TitleDetail`）导出给
  * 「Bot 等你的」紧凑卡（`components/attention/WaitingCard.tsx`）复用，行为与输入坞里一致。
@@ -31,7 +32,10 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
-import { McpAuthorizeError } from "../../pages/settings/McpOAuthSettings";
+import {
+	ManualCallbackDialog,
+	McpAuthorizeError,
+} from "../../pages/settings/McpOAuthSettings";
 import { answerUi } from "../../state/actions";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
@@ -241,8 +245,19 @@ export function McpAuthorizationBody({
 }) {
 	const { t } = useTranslation();
 	const authorize = useAuthorizeMcpOAuthServer();
+	/** 进行中的手动授权的回调地址（粘贴成功前保留「粘贴回调链接」入口） */
+	const [manual, setManual] = useState<string | null>(null);
+	const [pasting, setPasting] = useState(false);
 	const reply = (confirmed: boolean) =>
 		answer({ type: "extension_ui_response", id: req.id, confirmed });
+	const start = () =>
+		authorize.mutate(mcpKey, {
+			onSuccess: (res) => {
+				setManual(res.manual ? res.redirectUri : null);
+				setPasting(res.manual);
+				openAuthorizeUrl(res.authorizeUrl);
+			},
+		});
 	return (
 		<div data-testid="mcp-auth-card" className="flex flex-col gap-2">
 			{serverUrl && (
@@ -256,14 +271,15 @@ export function McpAuthorizationBody({
 					variant="primary"
 					icon="external"
 					disabled={authorize.isPending}
-					onClick={() =>
-						authorize.mutate(mcpKey, {
-							onSuccess: (res) => openAuthorizeUrl(res.authorizeUrl),
-						})
-					}
+					onClick={start}
 				>
 					{t("mcpOAuth.card.go")}
 				</Button>
+				{manual && (
+					<Button size="sm" icon="link" onClick={() => setPasting(true)}>
+						{t("mcpOAuth.pasteCallback")}
+					</Button>
+				)}
 				<Button size="sm" icon="check" onClick={() => reply(true)}>
 					{t("mcpOAuth.card.done")}
 				</Button>
@@ -271,6 +287,22 @@ export function McpAuthorizationBody({
 					{t("common.cancel")}
 				</Button>
 			</div>
+			{manual && pasting && (
+				<ManualCallbackDialog
+					mcpKey={mcpKey}
+					redirectUri={manual}
+					onClose={() => setPasting(false)}
+					onDone={() => {
+						// 控制面在授权完成后自行收起卡片
+						setPasting(false);
+						setManual(null);
+					}}
+					onRestart={() => {
+						setPasting(false);
+						start();
+					}}
+				/>
+			)}
 		</div>
 	);
 }

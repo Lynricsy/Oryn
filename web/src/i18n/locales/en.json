@@ -9697,6 +9697,16 @@
 		"authorize": "Authorize",
 		"reauthorize": "Re-authorize",
 		"openAgain": "Didn't open? Open the authorization page",
+		"pasteCallback": "Paste callback link",
+		"manual": {
+			"title": "Paste callback link",
+			"intro": "After you approve on the authorization server, the browser goes to 127.0.0.1 and shows \"This site can't be reached\". That's expected. Copy the full link from the address bar and paste it here to finish.",
+			"redirect": "This authorization's callback address; the pasted link should start with it:",
+			"link": "Callback link",
+			"submit": "Finish authorization",
+			"restart": "Authorize again"
+		},
+		"errorDetail": "Reason: {{detail}}",
 		"more": "More actions for {{url}}",
 		"registerClient": "Register client",
 		"disconnect": "Disconnect",
@@ -9726,7 +9736,18 @@
 			"secretKeep": "Leave empty to keep it",
 			"clearHint": "Clear the Client ID and save to remove the registration and fall back to the mcp.json clientId or dynamic registration.",
 			"fallbackHint": "Without a registration, the mcp.json clientId or dynamic registration is used.",
-			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again."
+			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again.",
+			"callback": {
+				"label": "Callback",
+				"auto": "Automatic (back to Oryn)",
+				"autoHint": "Authorization returns to Oryn and finishes on its own; if the authorization server rejects Oryn's public callback, the local callback is used instead.",
+				"manual": "Paste manually (local callback)",
+				"manualHint": "After authorizing, the browser stops at a local address that won't load; paste the address bar link back into Oryn to finish. For authorization servers that don't accept Oryn's public callback.",
+				"uri": "Callback URL",
+				"noPublic": "public_url isn't configured on the control plane, so the local callback is used.",
+				"uriHint": "Use this as the redirect URI when registering the OAuth client with the authorization server.",
+				"copy": "Copy callback URL"
+			}
 		},
 		"notice": {
 			"authorized": "Authorized {{url}}",
@@ -9737,8 +9758,10 @@
 			"token_exchange_failed": "Couldn't exchange the code for tokens with the authorization server. Try again.",
 			"access_denied": "The authorization server denied the request.",
 			"discovery_failed": "Couldn't find the authorization server for this server (discovery failed).",
-			"public_url_required": "Set public_url on the control plane first: the authorization callback needs it.",
-			"oauth_client_required": "The authorization server doesn't support dynamic registration. Register a client first.",
+			"oauth_client_required": "The authorization server has no dynamic registration endpoint. Register a client first.",
+			"oauth_registration_failed": "The authorization server rejected dynamic registration. Register a client, or switch the callback to paste manually under Register client and try again.",
+			"callback_invalid": "This isn't the callback link for this authorization. Copy the full link from the address bar: it starts with the callback address and carries code and state.",
+			"issuer_mismatch": "The callback link was issued by a different authorization server. Make sure you pasted the link for this server.",
 			"not_found": "This server is no longer in any mcp.json.",
 			"unknown": "Authorization failed ({{code}})."
 		},
