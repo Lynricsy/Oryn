@@ -1,17 +1,22 @@
 /**
  * xterm.js 工厂（计划 M3 2.5）：默认 DOM 渲染器（不装 WebGL / canvas 插件），fit / web-links / unicode11 插件；
  * 主题取界面 CSS 变量；`Ctrl+Shift+C/V` 复制粘贴。只由终端面板模块导入，主包不含 xterm。
+ * 粘贴（`Ctrl+Shift+V` 与原生 paste 事件）不直接写入，交给视图设置的粘贴处理（多行确认，见 paste.ts）；
+ * 回滚搜索用 search 插件；绑定到终端动作的组合键不交给 PTY，留给动作注册表分发。
  */
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { isScopedActionKey } from "../../lib/actions";
 import { cssColor } from "../../lib/css-color";
 import type {
 	TermFactory,
 	TermHandlers,
 	TermLike,
+	TermSearchResults,
 } from "../../state/terminals";
 
 /** 与 index.css 的 `--mono` 同栈（xterm 不解析 CSS 变量，只能写字面量）。 */
@@ -34,11 +39,38 @@ function theme(): ITheme {
 	};
 }
 
+/** 两个 `#rrggbb` 按比例混合（搜索高亮须是不透明色，与背景混出浅色块，文字仍可读）。 */
+function mix(a: string, b: string, t: number): string {
+	const ch = (hex: string, i: number) =>
+		Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+	return `#${[0, 1, 2]
+		.map((i) =>
+			Math.round(ch(a, i) * (1 - t) + ch(b, i) * t)
+				.toString(16)
+				.padStart(2, "0"),
+		)
+		.join("")}`;
+}
+
+function searchDecorations() {
+	const bg = cssColor("--inset", "#1e1e1e");
+	const warn = cssColor("--warn", "#d4a72c");
+	const brand = cssColor("--brand", "#e0823d");
+	return {
+		matchBackground: mix(bg, warn, 0.35),
+		matchOverviewRuler: warn,
+		activeMatchBackground: mix(bg, brand, 0.6),
+		activeMatchColorOverviewRuler: brand,
+	};
+}
+
 class XtermTerm implements TermLike {
 	private readonly term: Terminal;
 	private readonly fit = new FitAddon();
+	private readonly finder = new SearchAddon();
 	private readonly onFocus: () => void;
 	private focusBound = false;
+	private pasteHandler: ((text: string) => void) | null = null;
 	/** 已 write 但 xterm 尚未解析的字符数。 */
 	private pending = 0;
 
@@ -59,11 +91,15 @@ class XtermTerm implements TermLike {
 		this.term.loadAddon(this.fit);
 		this.term.loadAddon(new WebLinksAddon());
 		this.term.loadAddon(new Unicode11Addon());
+		this.term.loadAddon(this.finder);
 		this.term.unicode.activeVersion = "11";
 		this.term.onData((d) => handlers.onInput(d));
 		this.term.onBinary((d) => handlers.onInput(d));
 		this.term.attachCustomKeyEventHandler((ev) => {
-			if (ev.type !== "keydown" || !ev.ctrlKey || !ev.shiftKey) return true;
+			if (ev.type !== "keydown") return true;
+			// 终端动作（如搜索）的键：xterm 不处理也不拦截，冒泡给动作注册表
+			if (isScopedActionKey(ev, "terminal")) return false;
+			if (!ev.ctrlKey || !ev.shiftKey) return true;
 			const key = ev.key.toLowerCase();
 			if (key === "c") {
 				const sel = this.term.getSelection();
@@ -73,7 +109,7 @@ class XtermTerm implements TermLike {
 			if (key === "v") {
 				void navigator.clipboard
 					?.readText()
-					.then((text) => this.paste(text))
+					.then((text) => this.requestPaste(text))
 					.catch(() => {});
 				return false;
 			}
@@ -112,6 +148,35 @@ class XtermTerm implements TermLike {
 	paste(text: string) {
 		if (text) this.term.paste(text);
 	}
+	/** 用户发起的粘贴：交给视图的确认流程；没有视图（不可能收到按键）时丢弃，绝不绕过确认直写。 */
+	private requestPaste(text: string) {
+		if (text) this.pasteHandler?.(text);
+	}
+	setPasteHandler(handler: ((text: string) => void) | null) {
+		this.pasteHandler = handler;
+	}
+	bracketedPaste() {
+		return this.term.modes.bracketedPasteMode;
+	}
+	search(query: string, dir: "next" | "prev", incremental = false) {
+		if (!query) {
+			this.finder.clearDecorations();
+			return;
+		}
+		const opts = { incremental, decorations: searchDecorations() };
+		if (dir === "prev") this.finder.findPrevious(query, opts);
+		else this.finder.findNext(query, opts);
+	}
+	clearSearch() {
+		this.finder.clearDecorations();
+		this.term.clearSelection();
+	}
+	onSearchResults(cb: (r: TermSearchResults) => void) {
+		const sub = this.finder.onDidChangeResults((r) =>
+			cb({ index: r.resultIndex, count: r.resultCount }),
+		);
+		return () => sub.dispose();
+	}
 	focus() {
 		this.term.focus();
 	}
@@ -120,9 +185,19 @@ class XtermTerm implements TermLike {
 		if (node) {
 			if (node.parentElement !== el) el.appendChild(node);
 		} else this.term.open(el);
-		if (!this.focusBound && this.term.textarea) {
+		if (!this.focusBound && this.term.textarea && this.term.element) {
 			this.focusBound = true;
 			this.term.textarea.addEventListener("focus", () => this.onFocus());
+			// 原生粘贴（⌘V、中键等）在捕获阶段截下，xterm 自己的 paste 监听收不到
+			this.term.element.addEventListener(
+				"paste",
+				(ev) => {
+					ev.preventDefault();
+					ev.stopPropagation();
+					this.requestPaste(ev.clipboardData?.getData("text/plain") ?? "");
+				},
+				true,
+			);
 		}
 	}
 	refont() {

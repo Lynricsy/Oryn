@@ -24,7 +24,9 @@ import {
 	Spinner,
 	tabClass,
 } from "../ui/primitives";
+import { PasteConfirmHost } from "./PasteConfirm";
 import { TerminalKeyBar } from "./TerminalKeyBar";
+import { TerminalNotice } from "./TerminalNotice";
 import { TerminalView } from "./TerminalView";
 import { createXterm } from "./xterm";
 
@@ -141,45 +143,6 @@ function Offline({ threadId }: { threadId: string }) {
 	);
 }
 
-function Notice({
-	threadId,
-	terminalId,
-	entry,
-}: {
-	threadId: string;
-	terminalId: string;
-	entry: TerminalEntry;
-}) {
-	const { t } = useTranslation();
-	if (entry.status === "live") return null;
-	const lost = entry.status === "lost";
-	const text = lost
-		? t("terminal.lost")
-		: entry.info.exitCode === undefined
-			? t("terminal.killed")
-			: t("terminal.exited", { code: entry.info.exitCode });
-	return (
-		<div data-testid="terminal-notice" className="shrink-0 px-2 pt-2">
-			<Callout
-				tone={lost ? "err" : "neutral"}
-				icon={lost ? "alert" : "info"}
-				actions={
-					<Button
-						size="sm"
-						variant="ghost"
-						className="-my-1"
-						onClick={() => void terminalHub.close(threadId, terminalId)}
-					>
-						{t("terminal.dismiss")}
-					</Button>
-				}
-			>
-				{text}
-			</Callout>
-		</div>
-	);
-}
-
 export default function TerminalPanel({
 	threadId,
 }: {
@@ -282,7 +245,11 @@ export default function TerminalPanel({
 				</div>
 			)}
 			{active && activeId && (
-				<Notice threadId={threadId} terminalId={activeId} entry={active} />
+				<TerminalNotice
+					threadId={threadId}
+					terminalId={activeId}
+					entry={active}
+				/>
 			)}
 			<div className="relative min-h-0 flex-1 p-2">
 				<div className="h-full overflow-hidden rounded-lg border border-border bg-inset p-1.5">
@@ -312,6 +279,7 @@ export default function TerminalPanel({
 			{coarse && active?.status === "live" && activeId && (
 				<TerminalKeyBar threadId={threadId} terminalId={activeId} />
 			)}
+			<PasteConfirmHost />
 		</div>
 	);
 }
