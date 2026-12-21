@@ -10830,5 +10830,67 @@
 		"anchor": "链接到这一节",
 		"footnotes": "脚注",
 		"footnoteBack": "回到正文"
+	},
+	"review": {
+		"repoMain": "主仓库",
+		"explainHere": "解释这里",
+		"changeHere": "请改这里",
+		"addComment": "评论这一行",
+		"quote": {
+			"explainDiff": "解释这段改动：",
+			"changeDiff": "请修改这里：",
+			"explainFile": "解释这段内容：",
+			"new": "新 {{range}}",
+			"old": "旧 {{range}}",
+			"lines": "第 {{range}} 行",
+			"repo": "（仓库：{{repo}}）"
+		},
+		"side": {
+			"oldLine": "旧 第 {{line}} 行",
+			"newLine": "新 第 {{line}} 行"
+		},
+		"progress": "已审 {{seen}}/{{total}}",
+		"next": "下一个未审",
+		"seenFile": "已看：{{path}}",
+		"comments": "评论（{{n}}）",
+		"commentCount": "{{n}} 条待改评论",
+		"status": {
+			"open": "待改",
+			"done": "已处理",
+			"stale": "已过期",
+			"sent": "已交给 agent"
+		},
+		"jump": "跳到这一行",
+		"markDone": "标为已处理",
+		"reopen": "重新打开",
+		"edit": "编辑",
+		"remove": "删除",
+		"dialogTitle": "行评论",
+		"bodyLabel": "评论内容",
+		"bodyPlaceholder": "写给 agent 的修改意见",
+		"private": "私有评审草稿：只存在这台设备上，不会发到 GitHub",
+		"handoff": {
+			"button": "交给 agent（{{n}}）",
+			"done": "已把 {{n}} 条评论放进输入框",
+			"none": "没有待交付的评论（定位不到原文的已标为过期）",
+			"title": "请按下面的代码评审意见修改（共 {{n}} 条）：",
+			"repo": "## 仓库：{{repo}}",
+			"commit": "提交 {{sha}}",
+			"uncommitted": "未提交",
+			"base": "基线 {{base}}",
+			"comment": "评论："
+		},
+		"git": {
+			"modified": "已改",
+			"added": "新增",
+			"untracked": "未跟踪",
+			"conflicted": "冲突",
+			"dir": "含有改动"
+		},
+		"filter": {
+			"label": "按文件名过滤",
+			"placeholder": "过滤文件名…",
+			"empty": "已加载的目录里没有匹配的文件"
+		}
 	}
 }

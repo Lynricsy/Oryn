@@ -122,6 +122,8 @@ export function selectionGroups(sel: SelectionContext): MenuGroup[] {
 		});
 	const groups: MenuGroup[] = [];
 	if (threadId) groups.push(aiGroup(sel, threadId));
+	if (sel.actions?.length)
+		groups.push({ key: "selection.actions", items: sel.actions });
 	groups.push({ key: "selection", items });
 	return groups;
 }
