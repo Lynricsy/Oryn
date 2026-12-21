@@ -293,7 +293,18 @@
 		"lastRun": "上次 {{when}}",
 		"neverRun": "还没运行过",
 		"runs_one": "共 {{count}} 次",
-		"runs_other": "共 {{count}} 次"
+		"runs_other": "共 {{count}} 次",
+		"waited": "已等 {{d}}",
+		"quick": {
+			"title": "等你作答",
+			"count": "第 {{i}} / {{n}} 项",
+			"pill_one": "{{count}} 件等你",
+			"pill_other": "{{count}} 件等你",
+			"empty": "没有等你作答的了。",
+			"hint": "回车去处理 · Esc 关闭",
+			"hintQuick": "按数字键作答 · Esc 关闭",
+			"skip": "跳过"
+		}
 	},
 	"botBranch": {
 		"backToMain": "回到 {{name}} 的主线"
@@ -1968,6 +1979,8 @@
 		"projects": "切换到项目分区",
 		"more": "切换到更多分区",
 		"switchModel": "切换模型",
+		"quickAnswer": "快答等你的问题",
+		"nextWaitingThread": "下一个等我的线程",
 		"abortRun": "中止当前运行",
 		"fork": "从当前线程分叉（Fork）",
 		"share": "分享当前线程",

@@ -90,6 +90,7 @@ import {
 import { showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
+import { QuickAnswerHost } from "../attention/QuickAnswerOverlay";
 import { AiDataConsentGate } from "../consent/AiDataConsentGate";
 import { IntakePicker } from "../intake/IntakePicker";
 import { NotificationToasts } from "../notify/NotificationToasts";
@@ -622,6 +623,7 @@ function Shell(): ReactNode {
 			</SinkLayout>
 			<BottomDock />
 			<NotificationToasts />
+			<QuickAnswerHost />
 			<PaletteHost />
 			<ThreadRowDialogs />
 			<IntakePicker />
