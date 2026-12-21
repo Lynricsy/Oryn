@@ -399,6 +399,30 @@ func TestOrbThreadCommands(t *testing.T) {
 	assert.False(t, inOrb())
 }
 
+// `oryn thread reply` 走 thread.send：--queue 改为不插入对方当前回合；orb 外不可用。
+func TestOrbThreadReply(t *testing.T) {
+	f := startOrbThreadSock(t, func(_ context.Context, method string, _ json.RawMessage, _ *orbsock.Responder) (any, error) {
+		if method == orbsock.MethodThreadSend {
+			return map[string]any{}, nil
+		}
+		return nil, orbsock.Errorf(orbsock.CodeMethodNotFound, "%s", method)
+	})
+	threadReplyCmd.SetContext(context.Background())
+	require.NoError(t, threadReplyCmd.Flags().Set("queue", "true"))
+	t.Cleanup(func() { threadReplyOpts.queue = false })
+	require.NoError(t, threadReplyCmd.RunE(threadReplyCmd, []string{"T-bot", "进度"}))
+	reqs := f.requests()
+	require.Len(t, reqs, 1)
+	assert.Equal(t, orbsock.MethodThreadSend, reqs[0].Method)
+	assert.JSONEq(t, `{"threadId":"T-caller","target":"T-bot","message":"进度","steer":false}`, string(reqs[0].Params))
+
+	t.Setenv("ORYN_API_TOKEN", "odt_x")
+	var ec *exitCodeError
+	require.ErrorAs(t, threadReplyCmd.RunE(threadReplyCmd, []string{"T-bot", "进度"}), &ec)
+	assert.Equal(t, 2, ec.code)
+	assert.Len(t, f.requests(), 1, "orb 外不发请求")
+}
+
 func TestThreadWaitExitCodes(t *testing.T) {
 	var reply func() (any, error)
 	f := startOrbThreadSock(t, func(_ context.Context, method string, _ json.RawMessage, _ *orbsock.Responder) (any, error) {

@@ -342,7 +342,7 @@ var errContactDenied = ctlErr(CodeForbidden, "only threads of the same project o
 
 var errConversationContact = ctlErr(CodeForbidden, "this is a Bot or Space conversation, not a work thread: its state cannot be read; "+
 	"answer its messages in your reply (the final reply of the turn is delivered back to it automatically), "+
-	"or `oryn thread send` it within 24 hours after it last messaged this thread")
+	"or `oryn thread reply` to it while your report to it is pending or within 24 hours after the report was delivered")
 
 // uriInt 读一个可选的非负整数查询参数（缺省 0）。
 func uriInt(q url.Values, key string) (int64, error) {

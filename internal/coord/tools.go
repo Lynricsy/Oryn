@@ -556,7 +556,6 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	newID = t.ID
-	s.grantReply(ctx, t.ID, c.ThreadID)
 	if uerr := s.st.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: t.ID, ReportTo: c.ThreadID, RequestedAt: requestedAt, Gen: gen}); uerr != nil {
 		slog.Warn("coord: 登记回报失败", "thread", t.ID, "reportTo", c.ThreadID, "err", uerr)
 	} else {
@@ -676,7 +675,9 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
-	s.grantReply(ctx, a.ThreadID, c.ThreadID)
+	if hasPrev && prev.ReportTo != c.ThreadID {
+		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算
+	}
 	if s.afterSend != nil {
 		s.afterSend()
 	}

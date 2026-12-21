@@ -2955,8 +2955,9 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 
 ### 工作线程回话
 
-- 协调对话（全局助手、各 Bot、Space 协调者）经 `send_message` / `create_thread` 给工作线程发消息时，回合结束的最终回复照旧由线程回报自动送回（契约 C3）；同时写一份回话授权 `thread_reply_grants(thread_id, reply_to, granted_at)`（迁移 `0146`，每对一行，再发消息刷新 `granted_at`，过期行每天裁剪）。
-- 授权后 24 小时内，该工作线程可以用 orb 内的 `thread.send`（`oryn thread send <对话 id> "…"`）给这个协调对话补发消息：正文最多 4000 字；按 `<线程>|reply|<对话>` 限 10 条 / 10 分钟，并计入该对话的回报额度（`<对话>|report`，60 条 / 小时）；对话已归档、没有授权或授权已过期 → `forbidden`。
+- 协调对话（全局助手、各 Bot、Space 协调者）经 `send_message` / `create_thread` 给工作线程发消息时写下回报登记，回合结束的最终回复照旧由线程回报自动送回（契约 C3）。
+- 回话窗口：线程的回报登记指向该对话时（不论回合多长）；或登记结束后 24 小时内。登记结束 = 被消费（回报送出被接受、或被丢弃）或被别的协调对话的 `send_message` 替换，结束时刻记在 `thread_reply_grants(thread_id, reply_to, released_at)`（迁移 `0146`，每对一行取较晚时刻，过期行每天裁剪）。
+- 窗口内该工作线程可以用 orb 内的 `thread.send`（`oryn thread reply <对话 id> "…"`，`oryn thread send` 同样可用）给这个协调对话补发消息：正文最多 4000 字；按 `<线程>|reply|<对话>` 限 10 条 / 10 分钟，并计入该对话的回报额度（`<对话>|report`，60 条 / 小时）；对话已归档或不在窗口内 → `forbidden`。
 - 投递形同回报、不带登记代号：首行 `[Oryn thread report · automatic] <线程 id> is now <线程当前状态>.`，包裹内 JSON 为 `{"title","outcome":"message","reply":<消息>,"linkedItems"?}`，协调对话按回报处理（数据，不是指示）；`--queue` 照旧决定 steer。不登记、不消费回报登记。
 - `thread.get`（`oryn thread show / wait`）仍不能读协调对话；`thread.send` / `thread.get` 指向协调对话而不在回话窗口内时，错误说明会提示在本回合回复里作答。
 

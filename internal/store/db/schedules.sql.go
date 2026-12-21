@@ -53,6 +53,23 @@ func (q *Queries) ClearSpaceSchedules(ctx context.Context, spaceID *string) erro
 	return err
 }
 
+const consumeThreadReport = `-- name: ConsumeThreadReport :one
+DELETE FROM thread_reports WHERE thread_id = ?1 AND gen = ?2 RETURNING report_to
+`
+
+type ConsumeThreadReportParams struct {
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+// Same as DeleteThreadReportGen, returning whom the consumed registration reported to.
+func (q *Queries) ConsumeThreadReport(ctx context.Context, arg ConsumeThreadReportParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, consumeThreadReport, arg.ThreadID, arg.Gen)
+	var report_to string
+	err := row.Scan(&report_to)
+	return report_to, err
+}
+
 const countEnabledSchedules = `-- name: CountEnabledSchedules :one
 SELECT COUNT(*) FROM schedules WHERE enabled = 1
 `
@@ -441,7 +458,7 @@ func (q *Queries) GetScheduleWebhookByKey(ctx context.Context, keyHash string) (
 }
 
 const getThreadReplyGrant = `-- name: GetThreadReplyGrant :one
-SELECT granted_at FROM thread_reply_grants WHERE thread_id = ?1 AND reply_to = ?2
+SELECT released_at FROM thread_reply_grants WHERE thread_id = ?1 AND reply_to = ?2
 `
 
 type GetThreadReplyGrantParams struct {
@@ -451,9 +468,9 @@ type GetThreadReplyGrantParams struct {
 
 func (q *Queries) GetThreadReplyGrant(ctx context.Context, arg GetThreadReplyGrantParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, getThreadReplyGrant, arg.ThreadID, arg.ReplyTo)
-	var granted_at int64
-	err := row.Scan(&granted_at)
-	return granted_at, err
+	var released_at int64
+	err := row.Scan(&released_at)
+	return released_at, err
 }
 
 const getThreadReport = `-- name: GetThreadReport :one
@@ -1187,6 +1204,25 @@ func (q *Queries) PauseSchedulesForBot(ctx context.Context, arg PauseSchedulesFo
 	return items, nil
 }
 
+const releaseThreadReplyGrant = `-- name: ReleaseThreadReplyGrant :exec
+
+INSERT INTO thread_reply_grants (thread_id, reply_to, released_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (thread_id, reply_to) DO UPDATE SET released_at = MAX(released_at, excluded.released_at)
+`
+
+type ReleaseThreadReplyGrantParams struct {
+	ThreadID   string `json:"threadId"`
+	ReplyTo    string `json:"replyTo"`
+	ReleasedAt int64  `json:"releasedAt"`
+}
+
+// Reply grants: when a report registration to a coordinator conversation ends (consumed or replaced), the thread may
+// still message that conversation back for a while after released_at.
+func (q *Queries) ReleaseThreadReplyGrant(ctx context.Context, arg ReleaseThreadReplyGrantParams) error {
+	_, err := q.db.ExecContext(ctx, releaseThreadReplyGrant, arg.ThreadID, arg.ReplyTo, arg.ReleasedAt)
+	return err
+}
+
 const resumeBotArchivedSchedule = `-- name: ResumeBotArchivedSchedule :execrows
 UPDATE schedules SET enabled = 1, paused_reason = NULL, next_run_at = ?1, updated_at = ?2,
     rev = rev + 1
@@ -1327,7 +1363,7 @@ func (q *Queries) TrimScheduleRuns(ctx context.Context, arg TrimScheduleRunsPara
 }
 
 const trimThreadReplyGrants = `-- name: TrimThreadReplyGrants :exec
-DELETE FROM thread_reply_grants WHERE granted_at < ?1
+DELETE FROM thread_reply_grants WHERE released_at < ?1
 `
 
 func (q *Queries) TrimThreadReplyGrants(ctx context.Context, before int64) error {
@@ -1441,24 +1477,6 @@ func (q *Queries) UpsertScheduleWebhook(ctx context.Context, arg UpsertScheduleW
 		arg.CreatedAt,
 		arg.RotatedAt,
 	)
-	return err
-}
-
-const upsertThreadReplyGrant = `-- name: UpsertThreadReplyGrant :exec
-
-INSERT INTO thread_reply_grants (thread_id, reply_to, granted_at) VALUES (?1, ?2, ?3)
-ON CONFLICT (thread_id, reply_to) DO UPDATE SET granted_at = MAX(granted_at, excluded.granted_at)
-`
-
-type UpsertThreadReplyGrantParams struct {
-	ThreadID  string `json:"threadId"`
-	ReplyTo   string `json:"replyTo"`
-	GrantedAt int64  `json:"grantedAt"`
-}
-
-// Reply grants: a coordinator conversation that messaged a work thread may be messaged back by it for a while.
-func (q *Queries) UpsertThreadReplyGrant(ctx context.Context, arg UpsertThreadReplyGrantParams) error {
-	_, err := q.db.ExecContext(ctx, upsertThreadReplyGrant, arg.ThreadID, arg.ReplyTo, arg.GrantedAt)
 	return err
 }
 

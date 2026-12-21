@@ -555,9 +555,29 @@ var threadSendOpts struct {
 	timeout time.Duration
 }
 
+var threadReplyOpts struct {
+	queue bool
+}
+
+var threadReplyCmd = &cobra.Command{
+	Use:   "reply <对话 id> <message>",
+	Short: "（orb 内）给向本线程发过消息的全局助手、Bot 或 Space 对话补发消息：回报未送出时随时可发，送出后 24 小时内可发",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if !inOrb() {
+			return usageErr("`oryn thread reply` 只能在 orb 内使用")
+		}
+		if err := orbThreadSend(cmd.Context(), args[0], args[1], !threadReplyOpts.queue); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "已发送")
+		return nil
+	},
+}
+
 var threadSendCmd = &cobra.Command{
 	Use:   "send <id> <message>",
-	Short: "向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）；Bot / Space 对话只在它最后一次给本线程发消息起 24 小时内可发",
+	Short: "向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if inOrb() {
@@ -860,6 +880,7 @@ func init() {
 	threadShowCmd.Flags().BoolVar(&threadShowOpts.json, "json", false, "以 JSON 输出线程")
 	threadShowCmd.Flags().BoolVar(&threadShowOpts.entries, "entries", false, "按活动分支打印条目")
 	threadSendCmd.Flags().BoolVar(&threadSendOpts.queue, "queue", false, "排在当前回合之后，不插入当前回合")
+	threadReplyCmd.Flags().BoolVar(&threadReplyOpts.queue, "queue", false, "排在对方当前回合之后，不插入当前回合")
 	threadSendCmd.Flags().DurationVar(&threadSendOpts.timeout, "timeout", 5*time.Minute, "等待 agent 应答的时长（含唤醒 orb）")
 	threadRPCCmd.Flags().DurationVar(&threadRPCOpts.timeout, "timeout", 5*time.Minute, "等待 agent 应答的时长（含唤醒 orb）")
 	threadAbortCmd.Flags().DurationVar(&threadAbortOpts.timeout, "timeout", time.Minute, "等待 agent 应答的时长")
@@ -869,7 +890,7 @@ func init() {
 	threadWaitCmd.Flags().DurationVar(&threadWaitOpts.timeout, "timeout", defaultWaitTimeout, "最长等待时间（上限 24h）")
 	threadWaitCmd.Flags().BoolVar(&threadWaitOpts.json, "json", false, "以 JSON 输出线程信息")
 	threadPullCmd.Flags().BoolVar(&threadPullOpts.json, "json", false, "以 JSON 输出对方仓库的状态")
-	threadCmd.AddCommand(threadNewCmd, threadListCmd, threadShowCmd, threadSendCmd, threadArchiveCmd, threadWaitCmd, threadPullCmd,
+	threadCmd.AddCommand(threadNewCmd, threadListCmd, threadShowCmd, threadSendCmd, threadReplyCmd, threadArchiveCmd, threadWaitCmd, threadPullCmd,
 		threadRPCCmd, threadAbortCmd, threadForkCmd, newThreadRestoreCmd(newClient))
 	root.AddCommand(threadCmd)
 }

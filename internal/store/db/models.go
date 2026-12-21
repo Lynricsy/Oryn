@@ -2187,9 +2187,9 @@ type ThreadPull struct {
 }
 
 type ThreadReplyGrant struct {
-	ThreadID  string `json:"threadId"`
-	ReplyTo   string `json:"replyTo"`
-	GrantedAt int64  `json:"grantedAt"`
+	ThreadID   string `json:"threadId"`
+	ReplyTo    string `json:"replyTo"`
+	ReleasedAt int64  `json:"releasedAt"`
 }
 
 type ThreadReport struct {

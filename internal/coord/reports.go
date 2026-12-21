@@ -167,9 +167,13 @@ func (s *Service) curSeq() uint64 {
 	return s.seq
 }
 
-// consume 按代号消费登记，并清掉内存里的对应状态。调用方持 repMu。
+// consume 按代号消费登记（回话窗口从此刻起算，见 replies.go），并清掉内存里的对应状态。调用方持 repMu。
 func (s *Service) consume(ctx context.Context, threadID, gen string) {
-	if _, err := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: threadID, Gen: gen}); err != nil {
+	reportTo, err := s.st.Q.ConsumeThreadReport(context.WithoutCancel(ctx), db.ConsumeThreadReportParams{ThreadID: threadID, Gen: gen})
+	switch {
+	case err == nil:
+		s.releaseReply(ctx, threadID, reportTo)
+	case !errors.Is(err, sql.ErrNoRows):
 		slog.Warn("coord: 删除回报登记失败", "thread", threadID, "err", err)
 	}
 	s.mu.Lock()
