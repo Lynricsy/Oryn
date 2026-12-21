@@ -10849,5 +10849,67 @@
 		"anchor": "Link to this section",
 		"footnotes": "Footnotes",
 		"footnoteBack": "Back to content"
+	},
+	"review": {
+		"repoMain": "main repo",
+		"explainHere": "Explain this",
+		"changeHere": "Change this",
+		"addComment": "Comment on this line",
+		"quote": {
+			"explainDiff": "Explain this change: ",
+			"changeDiff": "Please change this: ",
+			"explainFile": "Explain this: ",
+			"new": "new {{range}}",
+			"old": "old {{range}}",
+			"lines": "lines {{range}}",
+			"repo": " (repo: {{repo}})"
+		},
+		"side": {
+			"oldLine": "old line {{line}}",
+			"newLine": "new line {{line}}"
+		},
+		"progress": "Reviewed {{seen}}/{{total}}",
+		"next": "Next unreviewed",
+		"seenFile": "Viewed: {{path}}",
+		"comments": "Comments ({{n}})",
+		"commentCount": "{{n}} open comments",
+		"status": {
+			"open": "To do",
+			"done": "Resolved",
+			"stale": "Outdated",
+			"sent": "Sent to agent"
+		},
+		"jump": "Jump to this line",
+		"markDone": "Mark resolved",
+		"reopen": "Reopen",
+		"edit": "Edit",
+		"remove": "Delete",
+		"dialogTitle": "Line comment",
+		"bodyLabel": "Comment",
+		"bodyPlaceholder": "What should the agent change?",
+		"private": "Private review draft: stays on this device and is never posted to GitHub",
+		"handoff": {
+			"button": "Send to agent ({{n}})",
+			"done": "Added {{n}} comments to the composer",
+			"none": "No comments to send (ones that no longer match the diff are marked outdated)",
+			"title": "Please address these review comments ({{n}} total):",
+			"repo": "## Repo: {{repo}}",
+			"commit": "commit {{sha}}",
+			"uncommitted": "uncommitted",
+			"base": "base {{base}}",
+			"comment": "Comment: "
+		},
+		"git": {
+			"modified": "Modified",
+			"added": "Added",
+			"untracked": "Untracked",
+			"conflicted": "Conflicted",
+			"dir": "Contains changes"
+		},
+		"filter": {
+			"label": "Filter by file name",
+			"placeholder": "Filter files…",
+			"empty": "No matching files in loaded folders"
+		}
 	}
 }

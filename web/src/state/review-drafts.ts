@@ -1,0 +1,492 @@
+/**
+ * 改动面板的私有评审草稿（T04 行级评论、T14「已看」）：只存在本机 localStorage，不跨设备、不上传服务器，
+ * 也绝不发到 GitHub。草稿按「线程 + 仓库 + 比较范围 + 基线 / 提交」隔离，键见 `reviewKey`。
+ *
+ * - `fileSeen[path]`：标为已看时该文件 diff 文本的哈希；之后 diff 哈希变了才取消已看。
+ * - 评论锚在某一侧（old / new）的某一行，带该行上下各 2 行原文（`quote`）；diff 刷新后按 `quote`
+ *   在同一侧重新定位，取离原行号最近的匹配，找不到标 `stale`。
+ * - 「交给 agent」把各视图里未处理、未交付过的评论按仓库、文件汇总成一条消息放进输入框（不自动发送），并记下 `sentAt`。
+ *
+ * 读取走模块内缓存（首次读时从 localStorage 取），写入同时落盘并递增版本号通知订阅者。
+ */
+import { useMemo } from "react";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
+import type { ChangeScope } from "../components/changes/git";
+import i18n from "../i18n";
+import { insertIntoComposer } from "./composer-drafts";
+
+export type ReviewSide = "old" | "new";
+export type ReviewStatus = "open" | "done" | "stale";
+
+export interface ReviewComment {
+	id: string;
+	/** 仓库内的相对路径 */
+	path: string;
+	side: ReviewSide;
+	/** 该侧的行号（删除侧为旧行号，新增 / 上下文为新行号或旧行号，取决于 side） */
+	line: number;
+	/** 该行及上下各 2 行原文（只含该侧出现在 diff 里的行），换行分隔 */
+	quote: string;
+	body: string;
+	status: ReviewStatus;
+	createdAt: number;
+	/** 最近一次「交给 agent」的时间；修改正文后清除 */
+	sentAt?: number;
+}
+
+export interface ReviewDraft {
+	fileSeen: Record<string, string>;
+	comments: ReviewComment[];
+}
+
+/** 一个评审视图：线程 + 仓库（关联仓库挂载名或目录）+ 比较范围 + 基线。 */
+export interface ReviewView {
+	threadId: string;
+	/** 关联仓库挂载名；有它时不看 root */
+	mount?: string;
+	/** 改动面板选定的仓库目录；缺省 = 线程工作目录 */
+	root?: string;
+	scope: ChangeScope;
+	/** 手动指定的基线分支；缺省 / 空 = 服务端推定 */
+	base?: string;
+}
+
+/** diff 里某一侧的一行：行号与去掉 `+` / `-` / 空格前缀后的原文。 */
+export interface SideLine {
+	line: number;
+	text: string;
+}
+
+const PREFIX = "oryn.review.";
+const QUOTE_AROUND = 2;
+const EMPTY: ReviewDraft = Object.freeze({
+	fileSeen: Object.freeze({}) as Record<string, string>,
+	comments: Object.freeze([]) as unknown as ReviewComment[],
+});
+
+// ---------------------------------------------------------------- 键
+
+/** 仓库段：关联仓库 `m:<mount>`，否则 `r:<去掉末尾 / 的 root>`（root 为空时 `r:.`）。 */
+export function reviewRepo({
+	mount,
+	root,
+}: Pick<ReviewView, "mount" | "root">): string {
+	if (mount) return `m:${mount}`;
+	if (!root) return "r:.";
+	return `r:${root.replace(/\/+$/, "") || "/"}`;
+}
+
+/**
+ * 结构化编码的存储键（JSON 数组，路径或分支名里的点号不会互相碰撞）：
+ * `[threadId, repo, scope, base ?? null, sha ?? null]`；commit 范围 base 恒为 null，其它范围 sha 恒为 null。
+ */
+export function reviewKey(view: ReviewView): string {
+	const commit = view.scope.scope === "commit" ? view.scope.sha : null;
+	const base = commit === null && view.base ? view.base : null;
+	return (
+		PREFIX +
+		JSON.stringify([
+			view.threadId,
+			reviewRepo(view),
+			view.scope.scope,
+			base,
+			commit,
+		])
+	);
+}
+
+/** `reviewKey` 的逆：取回视图；不是评审键时为 null。 */
+export function parseReviewKey(key: string): ReviewView | null {
+	if (!key.startsWith(PREFIX)) return null;
+	let parts: unknown;
+	try {
+		parts = JSON.parse(key.slice(PREFIX.length));
+	} catch {
+		return null;
+	}
+	if (!Array.isArray(parts) || parts.length !== 5) return null;
+	const [threadId, repo, scope, base, sha] = parts as unknown[];
+	if (typeof threadId !== "string" || typeof repo !== "string") return null;
+	const view: ReviewView = { threadId, scope: { scope: "all" } };
+	if (repo.startsWith("m:")) view.mount = repo.slice(2);
+	else if (repo.startsWith("r:")) {
+		const root = repo.slice(2);
+		if (root !== ".") view.root = root;
+	} else return null;
+	if (scope === "commit") {
+		if (typeof sha !== "string") return null;
+		view.scope = { scope: "commit", sha };
+	} else if (scope === "all" || scope === "uncommitted") {
+		view.scope = { scope };
+		if (typeof base === "string") view.base = base;
+	} else return null;
+	return view;
+}
+
+// ---------------------------------------------------------------- 纯函数
+
+/** diff 文本的哈希（cyrb53，非加密；只用来判断「内容变没变」）。 */
+export function diffHash(text: string): string {
+	let h1 = 0xdeadbeef;
+	let h2 = 0x41c6ce57;
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charCodeAt(i);
+		h1 = Math.imul(h1 ^ c, 2654435761);
+		h2 = Math.imul(h2 ^ c, 1597334677);
+	}
+	h1 =
+		Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+		Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+	h2 =
+		Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+		Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/** `line` 及上下各 2 行（只取该侧出现在 diff 里的行）；`line` 本身不在时为 null。 */
+export function quoteAround(
+	lines: readonly SideLine[],
+	line: number,
+	byLine: ReadonlyMap<number, string> = new Map(
+		lines.map((l) => [l.line, l.text]),
+	),
+): string | null {
+	if (!byLine.has(line)) return null;
+	const out: string[] = [];
+	for (let n = line - QUOTE_AROUND; n <= line + QUOTE_AROUND; n++) {
+		const text = byLine.get(n);
+		if (text !== undefined) out.push(text);
+	}
+	return out.join("\n");
+}
+
+/** 按引用原文在同一侧重新定位：取引用完全一致、离原行号最近的一行；找不到为 null。 */
+export function locateQuote(
+	lines: readonly SideLine[],
+	quote: string,
+	near: number,
+): number | null {
+	const byLine = new Map(lines.map((l) => [l.line, l.text]));
+	let best: number | null = null;
+	for (const { line } of lines) {
+		if (quoteAround(lines, line, byLine) !== quote) continue;
+		if (best === null || Math.abs(line - near) < Math.abs(best - near))
+			best = line;
+	}
+	return best;
+}
+
+/** 按某个文件当前的 diff 重新定位它的评论（已处理的不动）；没有任何变化时返回原数组。 */
+export function relocateComments(
+	comments: ReviewComment[],
+	path: string,
+	sides: Record<ReviewSide, readonly SideLine[]>,
+): ReviewComment[] {
+	let changed = false;
+	const next = comments.map((c) => {
+		if (c.path !== path || c.status === "done") return c;
+		const line = locateQuote(sides[c.side], c.quote, c.line);
+		const moved: ReviewComment =
+			line === null
+				? { ...c, status: "stale" }
+				: { ...c, line, status: "open" };
+		if (moved.line === c.line && moved.status === c.status) return c;
+		changed = true;
+		return moved;
+	});
+	return changed ? next : comments;
+}
+
+/** 能包住 `text` 的代码围栏（比其中最长的反引号串多一个，至少三个）。 */
+export function quoteFence(text: string): string {
+	const runs = text.match(/`{3,}/g) ?? [];
+	const n = Math.max(3, ...runs.map((r) => r.length + 1));
+	return "`".repeat(n);
+}
+
+/** 仓库段的显示名：关联仓库用挂载名，主仓库（含选定目录）用「主仓库」。 */
+export function reviewRepoLabel(view: ReviewView): string {
+	return view.mount ?? i18n.t("review.repoMain");
+}
+
+/** 视图标题：仓库名，非缺省的范围 / 基线附在后面。 */
+function viewLabel(view: ReviewView): string {
+	const parts = [reviewRepoLabel(view)];
+	if (view.scope.scope === "commit")
+		parts.push(
+			i18n.t("review.handoff.commit", { sha: view.scope.sha.slice(0, 7) }),
+		);
+	else if (view.scope.scope === "uncommitted")
+		parts.push(i18n.t("review.handoff.uncommitted"));
+	if (view.scope.scope !== "commit" && view.base)
+		parts.push(i18n.t("review.handoff.base", { base: view.base }));
+	return parts.join(" · ");
+}
+
+/** 一条评论的 @@ 头：旧侧 `@@ -12 @@`，新侧 `@@ +12 @@`。 */
+export function commentHunk(c: Pick<ReviewComment, "side" | "line">): string {
+	return `@@ ${c.side === "old" ? "-" : "+"}${c.line} @@`;
+}
+
+/**
+ * 汇总消息：按仓库（视图）、文件分组，每条写 @@ 头、侧别、行号、引用原文与评论正文。
+ * `groups` 里没有评论的视图 / 文件被忽略；全部为空时返回 null。
+ */
+export function formatHandoff(
+	groups: readonly { view: ReviewView; comments: readonly ReviewComment[] }[],
+): string | null {
+	const total = groups.reduce((n, g) => n + g.comments.length, 0);
+	if (total === 0) return null;
+	const out = [i18n.t("review.handoff.title", { n: total })];
+	for (const { view, comments } of groups) {
+		if (comments.length === 0) continue;
+		out.push("", i18n.t("review.handoff.repo", { repo: viewLabel(view) }));
+		const byPath = new Map<string, ReviewComment[]>();
+		for (const c of comments) {
+			const list = byPath.get(c.path);
+			if (list) list.push(c);
+			else byPath.set(c.path, [c]);
+		}
+		for (const [path, list] of [...byPath].sort(([a], [b]) =>
+			a.localeCompare(b),
+		)) {
+			out.push("", `### \`${path}\``);
+			for (const c of list.toSorted(
+				(a, b) => a.side.localeCompare(b.side) || a.line - b.line,
+			)) {
+				const f = quoteFence(c.quote);
+				out.push(
+					"",
+					`- ${commentHunk(c)} ${i18n.t(c.side === "old" ? "review.side.oldLine" : "review.side.newLine", { line: c.line })}`,
+					`  ${f}`,
+					...c.quote.split("\n").map((l) => `  ${l}`),
+					`  ${f}`,
+					...c.body
+						.trim()
+						.split("\n")
+						.map((l, i) =>
+							i === 0 ? `  ${i18n.t("review.handoff.comment")}${l}` : `  ${l}`,
+						),
+				);
+			}
+		}
+	}
+	return out.join("\n");
+}
+
+// ---------------------------------------------------------------- 存储
+
+const cache = new Map<string, ReviewDraft>();
+const version = createStore<{ n: number }>(() => ({ n: 0 }));
+const bump = () => version.setState((s) => ({ n: s.n + 1 }));
+
+function parseDraft(raw: string | null): ReviewDraft {
+	if (!raw) return EMPTY;
+	try {
+		const v = JSON.parse(raw) as Partial<ReviewDraft>;
+		return {
+			fileSeen: v.fileSeen && typeof v.fileSeen === "object" ? v.fileSeen : {},
+			comments: Array.isArray(v.comments) ? v.comments : [],
+		};
+	} catch {
+		return EMPTY;
+	}
+}
+
+/** 当前草稿（只读；没有时为共享的空草稿）。 */
+export function getReviewDraft(key: string): ReviewDraft {
+	let d = cache.get(key);
+	if (!d) {
+		let raw: string | null = null;
+		try {
+			raw = localStorage.getItem(key);
+		} catch {
+			// 不可读时视为空
+		}
+		d = parseDraft(raw);
+		cache.set(key, d);
+	}
+	return d;
+}
+
+function writeDraft(key: string, d: ReviewDraft): void {
+	cache.set(key, d);
+	try {
+		if (Object.keys(d.fileSeen).length === 0 && d.comments.length === 0)
+			localStorage.removeItem(key);
+		else localStorage.setItem(key, JSON.stringify(d));
+	} catch {
+		// 不可写（隐私模式、配额）时只保留在内存
+	}
+	bump();
+}
+
+function update(key: string, fn: (d: ReviewDraft) => ReviewDraft): void {
+	const prev = getReviewDraft(key);
+	const next = fn(prev);
+	if (next !== prev) writeDraft(key, next);
+}
+
+export function useReviewDraft(key: string | null): ReviewDraft {
+	useStore(version, (s) => s.n);
+	return key ? getReviewDraft(key) : EMPTY;
+}
+
+/** 这个线程在本机存过草稿的全部视图键（含只在内存里的）。 */
+export function reviewKeysOf(threadId: string): string[] {
+	const keys = new Set<string>();
+	try {
+		for (let i = 0; i < localStorage.length; i++) {
+			const k = localStorage.key(i);
+			if (k?.startsWith(PREFIX)) keys.add(k);
+		}
+	} catch {
+		// 不可读时只看内存
+	}
+	for (const k of cache.keys()) keys.add(k);
+	return [...keys]
+		.filter((k) => parseReviewKey(k)?.threadId === threadId)
+		.sort();
+}
+
+/** 待交付的评论：未处理（open）且未交给过 agent。 */
+export function isPending(c: ReviewComment): boolean {
+	return c.status === "open" && c.sentAt === undefined;
+}
+
+/** 这个线程各视图里待交付的评论数（订阅变化）。 */
+export function usePendingReviewCount(threadId: string): number {
+	const n = useStore(version, (s) => s.n);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: n 是存储的版本号，变化时重新统计
+	return useMemo(
+		() =>
+			reviewKeysOf(threadId).reduce(
+				(sum, k) => sum + getReviewDraft(k).comments.filter(isPending).length,
+				0,
+			),
+		[threadId, n],
+	);
+}
+
+/** 标记 / 取消已看；`hash` 为 null 时取消。 */
+export function setFileSeen(
+	key: string,
+	path: string,
+	hash: string | null,
+): void {
+	update(key, (d) => {
+		if ((d.fileSeen[path] ?? null) === hash) return d;
+		const fileSeen = { ...d.fileSeen };
+		if (hash === null) delete fileSeen[path];
+		else fileSeen[path] = hash;
+		return { ...d, fileSeen };
+	});
+}
+
+/**
+ * 某个文件拿到了最新 diff：哈希与已看时不同则取消已看；按新 diff 重新定位它的评论。
+ * 两者都没变时不写存储。
+ */
+export function syncReviewFile(
+	key: string,
+	path: string,
+	hash: string,
+	sides: Record<ReviewSide, readonly SideLine[]>,
+): void {
+	update(key, (d) => {
+		const seen = d.fileSeen[path];
+		const fileSeen =
+			seen !== undefined && seen !== hash
+				? Object.fromEntries(
+						Object.entries(d.fileSeen).filter(([p]) => p !== path),
+					)
+				: d.fileSeen;
+		const comments = relocateComments(d.comments, path, sides);
+		if (fileSeen === d.fileSeen && comments === d.comments) return d;
+		return { fileSeen, comments };
+	});
+}
+
+function newId(): string {
+	return typeof crypto !== "undefined" && "randomUUID" in crypto
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function addReviewComment(
+	key: string,
+	input: Pick<ReviewComment, "path" | "side" | "line" | "quote" | "body">,
+	now = Date.now(),
+): string {
+	const id = newId();
+	update(key, (d) => ({
+		...d,
+		comments: [...d.comments, { ...input, id, status: "open", createdAt: now }],
+	}));
+	return id;
+}
+
+/** 改正文（清除 sentAt，改过的要重新交付）或状态。 */
+export function updateReviewComment(
+	key: string,
+	id: string,
+	patch: Partial<Pick<ReviewComment, "body" | "status">>,
+): void {
+	update(key, (d) => ({
+		...d,
+		comments: d.comments.map((c) => {
+			if (c.id !== id) return c;
+			const next = { ...c, ...patch };
+			if (patch.body !== undefined && patch.body !== c.body) delete next.sentAt;
+			return next;
+		}),
+	}));
+}
+
+export function removeReviewComment(key: string, id: string): void {
+	update(key, (d) => ({
+		...d,
+		comments: d.comments.filter((c) => c.id !== id),
+	}));
+}
+
+/**
+ * 「交给 agent」：把线程各视图里待交付的评论汇总成一条消息插入输入框（不发送），并记下 sentAt。
+ * 返回交付的条数（0 = 没有可交付的，不动输入框）。
+ */
+export function handOffReview(threadId: string, now = Date.now()): number {
+	const groups = reviewKeysOf(threadId).flatMap((key) => {
+		const view = parseReviewKey(key);
+		const comments = getReviewDraft(key).comments.filter(isPending);
+		return view && comments.length > 0 ? [{ key, view, comments }] : [];
+	});
+	const text = formatHandoff(groups);
+	if (text === null) return 0;
+	insertIntoComposer(threadId, text);
+	for (const g of groups) {
+		const ids = new Set(g.comments.map((c) => c.id));
+		update(g.key, (d) => ({
+			...d,
+			comments: d.comments.map((c) =>
+				ids.has(c.id) ? { ...c, sentAt: now } : c,
+			),
+		}));
+	}
+	return groups.reduce((n, g) => n + g.comments.length, 0);
+}
+
+/** 仅测试用：丢弃内存缓存（localStorage 由测试自己清理）。 */
+export function resetReviewDrafts(): void {
+	cache.clear();
+	bump();
+}
+
+if (typeof window !== "undefined")
+	// 其它标签页改了草稿：丢掉缓存，下次读取时重新从 localStorage 取
+	window.addEventListener("storage", (e) => {
+		if (e.key === null) cache.clear();
+		else if (e.key.startsWith(PREFIX)) cache.delete(e.key);
+		else return;
+		bump();
+	});
