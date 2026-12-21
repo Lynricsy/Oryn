@@ -427,7 +427,20 @@ func (s *Service) onThreadSend(ctx context.Context, orbID string, params json.Ra
 	defer func() {
 		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionSendMessage), p.Target, "", p.Message, err)
 	}()
-	if _, err = s.contactTarget(ctx, c, p.Target); err != nil {
+	// 消息缺省 steer（目标正在工作时插进当前回合）；显式 false 才排在当前回合之后
+	steer := p.Steer == nil || *p.Steer
+	t, err := s.contactThread(ctx, p.Target)
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind != threads.KindWork {
+		// 协调对话：只在它给本线程发过消息之后的回话窗口内（replies.go）
+		if err = s.replyToConversation(ctx, c, t, p.Message, steer); err != nil {
+			return nil, err
+		}
+		return apigen.LinkCtlOkResult{Ok: true}, nil
+	}
+	if err = s.checkContact(ctx, c, t); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(p.Message) == "" {
@@ -435,8 +448,6 @@ func (s *Service) onThreadSend(ctx context.Context, orbID string, params json.Ra
 		return nil, err
 	}
 	text := threadSourceLine(c.ID) + "\n" + p.Message
-	// 线程之间的消息缺省 steer（目标正在工作时插进当前回合）；显式 false 才排在当前回合之后
-	steer := p.Steer == nil || *p.Steer
 	if _, derr := s.th.Deliver(ctx, p.Target, threads.AutoMessage{Text: text, Steer: steer}, nil); derr != nil {
 		err = asCtlErr(derr)
 		return nil, err

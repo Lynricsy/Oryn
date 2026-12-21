@@ -440,6 +440,22 @@ func (q *Queries) GetScheduleWebhookByKey(ctx context.Context, keyHash string) (
 	return i, err
 }
 
+const getThreadReplyGrant = `-- name: GetThreadReplyGrant :one
+SELECT granted_at FROM thread_reply_grants WHERE thread_id = ?1 AND reply_to = ?2
+`
+
+type GetThreadReplyGrantParams struct {
+	ThreadID string `json:"threadId"`
+	ReplyTo  string `json:"replyTo"`
+}
+
+func (q *Queries) GetThreadReplyGrant(ctx context.Context, arg GetThreadReplyGrantParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getThreadReplyGrant, arg.ThreadID, arg.ReplyTo)
+	var granted_at int64
+	err := row.Scan(&granted_at)
+	return granted_at, err
+}
+
 const getThreadReport = `-- name: GetThreadReport :one
 SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1
 `
@@ -1310,6 +1326,15 @@ func (q *Queries) TrimScheduleRuns(ctx context.Context, arg TrimScheduleRunsPara
 	return err
 }
 
+const trimThreadReplyGrants = `-- name: TrimThreadReplyGrants :exec
+DELETE FROM thread_reply_grants WHERE granted_at < ?1
+`
+
+func (q *Queries) TrimThreadReplyGrants(ctx context.Context, before int64) error {
+	_, err := q.db.ExecContext(ctx, trimThreadReplyGrants, before)
+	return err
+}
+
 const updateScheduleDef = `-- name: UpdateScheduleDef :execrows
 UPDATE schedules SET name = ?1, kind = ?2, spec = ?3, timezone = ?4, run_at = ?5,
     ends_at = ?6, prompt = ?7, enabled = ?8, paused_reason = ?9,
@@ -1416,6 +1441,24 @@ func (q *Queries) UpsertScheduleWebhook(ctx context.Context, arg UpsertScheduleW
 		arg.CreatedAt,
 		arg.RotatedAt,
 	)
+	return err
+}
+
+const upsertThreadReplyGrant = `-- name: UpsertThreadReplyGrant :exec
+
+INSERT INTO thread_reply_grants (thread_id, reply_to, granted_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (thread_id, reply_to) DO UPDATE SET granted_at = MAX(granted_at, excluded.granted_at)
+`
+
+type UpsertThreadReplyGrantParams struct {
+	ThreadID  string `json:"threadId"`
+	ReplyTo   string `json:"replyTo"`
+	GrantedAt int64  `json:"grantedAt"`
+}
+
+// Reply grants: a coordinator conversation that messaged a work thread may be messaged back by it for a while.
+func (q *Queries) UpsertThreadReplyGrant(ctx context.Context, arg UpsertThreadReplyGrantParams) error {
+	_, err := q.db.ExecContext(ctx, upsertThreadReplyGrant, arg.ThreadID, arg.ReplyTo, arg.GrantedAt)
 	return err
 }
 

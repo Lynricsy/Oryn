@@ -557,7 +557,7 @@ var threadSendOpts struct {
 
 var threadSendCmd = &cobra.Command{
 	Use:   "send <id> <message>",
-	Short: "向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）",
+	Short: "向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）；Bot / Space 对话只在它最后一次给本线程发消息起 24 小时内可发",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if inOrb() {

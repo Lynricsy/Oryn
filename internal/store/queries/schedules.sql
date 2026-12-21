@@ -200,6 +200,18 @@ ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_
 -- name: GetThreadReport :one
 SELECT * FROM thread_reports WHERE thread_id = @thread_id;
 
+-- Reply grants: a coordinator conversation that messaged a work thread may be messaged back by it for a while.
+
+-- name: UpsertThreadReplyGrant :exec
+INSERT INTO thread_reply_grants (thread_id, reply_to, granted_at) VALUES (@thread_id, @reply_to, @granted_at)
+ON CONFLICT (thread_id, reply_to) DO UPDATE SET granted_at = MAX(granted_at, excluded.granted_at);
+
+-- name: GetThreadReplyGrant :one
+SELECT granted_at FROM thread_reply_grants WHERE thread_id = @thread_id AND reply_to = @reply_to;
+
+-- name: TrimThreadReplyGrants :exec
+DELETE FROM thread_reply_grants WHERE granted_at < @before;
+
 -- Consumes a registration only if it is still the given generation.
 -- name: DeleteThreadReportGen :execrows
 DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;

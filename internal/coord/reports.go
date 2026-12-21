@@ -337,11 +337,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		return
 	}
 	body.Title = t.Title
-	if its, err := s.st.Q.ListWorkItemsByLink(ctx, db.ListWorkItemsByLinkParams{Kind: "thread", Ref: t.ID}); err == nil {
-		for _, it := range its {
-			body.LinkedItems = append(body.LinkedItems, it.Number)
-		}
-	}
+	body.LinkedItems = s.linkedItems(ctx, t.ID)
 	if readReply {
 		if body.Reply, err = s.lastAssistantText(ctx, t, maxReportRunes); err != nil {
 			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
@@ -452,8 +448,25 @@ func (s *Service) redeliverReport(ctx context.Context, r db.ThreadReport) {
 	s.deliverReport(ctx, cur, t.State, reportBody{Outcome: threads.TurnUnknown}, true, true)
 }
 
-// reportText 是回报正文（C9.2）：首行只有线程 id、状态与登记代号（at-least-once 投递时用来识别重复），来自线程的
-// 内容一律在包裹内的 JSON 里。
+// linkedItems 是链接了线程的事项编号（M49）；读库失败时为空。
+func (s *Service) linkedItems(ctx context.Context, threadID string) []int64 {
+	its, err := s.st.Q.ListWorkItemsByLink(ctx, db.ListWorkItemsByLinkParams{Kind: "thread", Ref: threadID})
+	if err != nil {
+		return nil
+	}
+	var out []int64
+	for _, it := range its {
+		out = append(out, it.Number)
+	}
+	return out
+}
+
+// reportText 是回报正文（C9.2）：首行只有线程 id、状态与登记代号（at-least-once 投递时用来识别重复；回话没有登记，
+// gen 为空时省掉），来自线程的内容一律在包裹内的 JSON 里。
 func reportText(threadID, gen, state string, body reportBody) string {
-	return "[Oryn thread report · automatic] " + threadID + " is now " + state + " (" + gen + ").\n" + wrapUntrusted(threadID, body)
+	head := "[Oryn thread report · automatic] " + threadID + " is now " + state
+	if gen != "" {
+		head += " (" + gen + ")"
+	}
+	return head + ".\n" + wrapUntrusted(threadID, body)
 }
