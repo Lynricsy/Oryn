@@ -3,7 +3,8 @@
  * - 刊头：强调色淡染的一条（`recap-card.css`），左边是日历块（月 + 大号日期，时间窗终点，按设置的时区与界面语言），中间是
  *   「每日回顾」+ 星期与覆盖起点，宽卡右侧三格数字（做成 / 在路上 / 建议）。
  * - 导语（`headline`）比正文大一档、左侧一道强调色竖线；还没流到时是两条占位。
- * - 主 Bot 的回顾在导语下先列主人自己开的线程，按项目各一段总体进展（项目名 + 正文 + 引用），不带段标题：这是回顾的主体。
+ * - 主 Bot 的回顾在导语下先列主人自己开的线程，按项目各一段总体进展（项目徽标 + 项目名 + 正文 + 引用），不带段标题：这是
+ *   回顾的主体。徽标按项目名取项目列表里的图标（与侧栏同一个 `ProjectBadge`）；对不上的（「其他」、已归档、分享页）用名字首字。
  * - 其后各段，空段不显示，段标题前是同色系的图标色块：「做成了」（完成色圆底的勾，超过 {@link DONE_FIRST} 条折叠其余）、
  *   「还在路上」（行首是带图标的状态标签，颜色不是唯一的信号）；主 Bot 的回顾另有「其他 Bot 的线程」
  *   （行首同样是状态标签，多一个「做完了」）；「今天建议」（每条一块浅底瓦片：实心序号、标题、淡色理由；带建议卡的给「开始」「不要了」，
@@ -33,6 +34,7 @@ import {
 	type BotSuggestionStatus,
 	useBotPatrol,
 } from "../../api/patrol-queries";
+import { useProjects } from "../../api/queries";
 import {
 	useWorkItems,
 	type WorkItem,
@@ -54,6 +56,7 @@ import { useIndex } from "../../state/stores";
 import type { ToolInlineProps } from "../../tool-render/types";
 import { detailsRecord } from "../../tool-render/util";
 import { useSuggestionResolve } from "../attention/SuggestionList";
+import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 import { useWorkItemLink } from "../workitems/item-link";
@@ -151,6 +154,8 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 	);
 	const states = useSuggestionStates(live ? botId : undefined, ids);
 	const items = useItemIndex(live && hasItemRef(recap) ? botId : undefined);
+	const projectList = useProjects(live && recap.projects.length > 0).data
+		?.projects;
 	const self = useRef<HTMLElement | null>(null);
 	const rootRef = p.rootRef;
 	const setRef = useCallback(
@@ -256,13 +261,17 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 								<li
 									// biome-ignore lint/suspicious/noArrayIndexKey: 条目没有 id，流式中只在末尾追加
 									key={i}
+									data-recap-project={p.project}
 									className={`grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
 								>
-									<span
-										aria-hidden
-										className="mt-[5px] flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-accent/12 text-accent-ink"
-									>
-										<Icon name="folder" size={11} />
+									<span className="mt-[5px] flex">
+										<ProjectBadge
+											name={p.project}
+											icon={
+												projectList?.find((x) => x.name === p.project)?.icon
+											}
+											size={18}
+										/>
 									</span>
 									<div className="min-w-0">
 										<p className="m-0 font-semibold text-fg text-sm leading-7">

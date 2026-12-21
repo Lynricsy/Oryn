@@ -114,6 +114,15 @@ describe("RecapCard", () => {
 		// 主人的项目紧跟导语、没有段标题，排在所有段之前
 		const projects = within(card).getByRole("region", { name: "你的项目" });
 		expect(within(projects).getAllByRole("listitem")).toHaveLength(2);
+		// 项目徽标取项目列表里的图标；对不上的项目用名字首字
+		await waitFor(() =>
+			expect(
+				projects.querySelector('[data-recap-project="Oryn"] .avatar'),
+			).toHaveTextContent("\u{F14DE}"),
+		);
+		expect(
+			projects.querySelector('[data-recap-project="oryn-demo/webapp"] .avatar'),
+		).toHaveTextContent("O");
 		expect(within(projects).queryByRole("heading")).toBeNull();
 		expect(
 			projects.compareDocumentPosition(
