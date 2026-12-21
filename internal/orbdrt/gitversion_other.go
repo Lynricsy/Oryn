@@ -1,10 +1,12 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package orbdrt
 
 import "os"
 
-// 其他平台不依赖特定的 Stat_t 布局，按文件身份、大小和高精度 mtime 判断。
+const gitBlobCacheEnabled = false
+
+// 仅用于单次读取前后的校验；没有可靠 ctime 时，不跨读取复用版本。
 func sameGitChangeTime(a, b os.FileInfo) bool {
 	return true
 }
