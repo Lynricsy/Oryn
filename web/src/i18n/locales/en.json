@@ -2189,7 +2189,7 @@
 		"agent-subagents": "Subagents",
 		"agent-instructions": "Skills & instructions",
 		"agent-extensions": "Extensions & tools",
-		"mcp": "MCP authorization",
+		"mcp": "MCP servers",
 		"agent-memory": "Memory",
 		"agent-config": "Config files",
 		"automations": "Automations",
@@ -2226,7 +2226,7 @@
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
 			"agent-extensions": "extensions tools hooks plugins crash auto-resume recovery 扩展",
-			"mcp": "MCP OAuth authorize authorization token client Client ID Client Secret mcp.json 授权",
+			"mcp": "MCP servers access bots threads research tools OAuth authorize authorization token client Client ID Client Secret mcp.json 授权 使用范围",
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
 			"automations": "schedules cron timers automation 定时",
@@ -9669,9 +9669,12 @@
 		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Authorize OAuth servers in Settings › MCP authorization. Only HTTP and SSE servers are supported.",
+		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). The switch decides whether bots use a server at all: off means no bot and no background research can reach it, while threads are unaffected. Access decides whether threads get it and which bots and tools may use it. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
+		"mcpEntry": "MCP servers",
+		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings › MCP servers.",
+		"mcpEntryLink": "Open",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
-		"mcpToggle": "Assistant uses {{name}}",
+		"mcpToggle": "Bots and background research use {{name}}",
 		"mcpAccess": {
 			"button": "Access",
 			"workersOn": "Threads ✓",
@@ -9687,6 +9690,8 @@
 			"workersHint": "Threads on worker orbs, untrusted orbs and runners get this server.",
 			"workersLocked": "Managed by Oryn: always bots only.",
 			"nobody": "Nobody can use this server right now.",
+			"botsOff": "This server is switched off for bots: no bot and no background research can reach it. The bot list and tool rules below are kept and apply once you switch it back on.",
+			"botsOffSummary": "Off for bots",
 			"bots": "Bots",
 			"botsAllOption": "All bots",
 			"botsSomeOption": "Chosen bots",
@@ -9723,6 +9728,9 @@
 		"computerProvider": "Provider",
 		"computerOrbType": "Type",
 		"computerDefault": "Default"
+	},
+	"mcpServers": {
+		"globalTitle": "Global mcp.json"
 	},
 	"mcpOAuth": {
 		"title": "OAuth servers",

@@ -3,11 +3,8 @@
  * 1. 主 Bot 的身份、技能与备忘：只放指向「设置 → Bots」里主 Bot 详情的入口（`BotsEntryCard`，M44；一个设置只有一个家）。
  * 2. 模型与思考档位：全局助手默认使用的模型与思考档位（留空跟随系统默认）；改动同时切换主线，已有其他对话不变。
  * 3. 自定义提示词：附加到全局助手系统提示词中的指令（最多 8000 字，不影响内置工具与安全规则）；改动后未归档助手对话在空闲后自动应用。
- * 4. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；全局 `mcp.json` 里的服务器——
- *    名字、主机、传输方式、不可用的原因，可用的逐个开关；OAuth 服务器（M43）另有授权状态，链到「设置 → MCP 授权」；
- *    可用且开着的行尾有「研究可用工具（N）」，打开 `McpResearchToolsDialog` 勾选后台研究可调用的工具（M26）。
- *    每行都有「使用范围」（`McpAccessDialog`）：说明里摘要普通线程拿不拿得到、哪些 Bot 能用（Bots 用不了的服务器不写）、
- *    几个工具单独设定。
+ * 4. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；MCP 服务器只放指向
+ *    「设置 → MCP 服务器」的入口（Bots 侧开关、使用范围、授权与研究可用工具都在那里，一个设置只有一个家）。
  * 5. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，整体 PUT 研究设置；
  *    标题行的「⋯」菜单打开「主动消息」对话框（M55，`ProactiveDialog`：三个每日推送上限、主动偏好与其历史版本）。
  * 6. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
@@ -19,19 +16,11 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
-	type AssistantMcpServer,
 	type AssistantSettings as Settings,
-	useAssistantMcpServers,
 	useAssistantSettings,
 	usePutAssistantSettings,
 } from "../../api/assistant-queries";
-import { useBots } from "../../api/bot-queries";
-import type { Schemas } from "../../api/client";
 import { useProviders } from "../../api/queries";
-import { useResearchSettings } from "../../api/research-queries";
-import { botLabel } from "../../components/assistant/bot-name";
-import { McpAccessDialog } from "../../components/assistant/McpAccessDialog";
-import { McpResearchToolsDialog } from "../../components/assistant/McpResearchToolsDialog";
 import { pickedModel } from "../../components/model-picker/ModelField";
 import {
 	ModelPicker,
@@ -58,13 +47,11 @@ import {
 	GroupList,
 	GroupPanel,
 	GroupRow,
-	StatusText,
 } from "../../components/ui/workbench";
 import { THINKING_LEVELS } from "../../lib/omp-config";
 import { useModelCaps } from "../../state/model-caps";
 import { OwnerMemorySection } from "./agent/memory/OwnerMemorySection";
-import { BotsEntryCard } from "./BotsSettings";
-import { STATUS_TONE } from "./McpOAuthSettings";
+import { BotsEntryCard, LINK_BUTTON } from "./BotsSettings";
 import { ResearchCard } from "./ResearchCard";
 
 /** 自定义附加系统提示词的字数上限（同服务端）。 */
@@ -72,151 +59,6 @@ const SYSTEM_PROMPT_LIMIT = 8000;
 
 /** 发起保存的分组：保存失败的错误显示在它下方。 */
 type Area = "model" | "prompt" | "titles" | "web" | "computer";
-
-/** 行说明里的分隔点 */
-const SEP = (
-	<span aria-hidden className="text-faint">
-		·
-	</span>
-);
-
-function ServerRow({
-	server,
-	bots,
-	enabled,
-	disabled,
-	researchTools,
-	onToggle,
-	onResearchTools,
-	onAccess,
-}: {
-	server: AssistantMcpServer;
-	/** Bot 列表（摘要里的名字从这里取） */
-	bots: readonly Schemas["Bot"][];
-	enabled: boolean;
-	disabled: boolean;
-	/** 已勾选的研究可用工具数 */
-	researchTools: number;
-	onToggle: (on: boolean) => void;
-	onResearchTools: () => void;
-	onAccess: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	const access = (
-		<Button size="sm" variant="ghost" onClick={onAccess}>
-			{t("assistantSettings.mcpAccess.button")}
-		</Button>
-	);
-	const botsSummary =
-		server.bots === null
-			? t("assistantSettings.mcpAccess.botsAll")
-			: server.bots.length === 0
-				? t("assistantSettings.mcpAccess.botsNone")
-				: t("assistantSettings.mcpAccess.botsOnly", {
-						names: server.bots
-							.map((id) => {
-								const bot = bots.find((b) => b.id === id);
-								return bot ? botLabel(bot, t) : id;
-							})
-							.join(t("assistantSettings.mcpAccess.listSep")),
-					});
-	return (
-		<GroupRow
-			icon={server.usable ? "link" : "alert"}
-			// 行的定位钩子挂在标题上（GroupRow 本身是 li，不再包一层）
-			title={
-				<span data-mcp-server={server.name} className="truncate">
-					{server.name}
-				</span>
-			}
-			meta={
-				<>
-					<span>{t(`assistantSettings.transport.${server.transport}`)}</span>
-					{server.host && (
-						<>
-							{SEP}
-							<span className="font-mono">{server.host}</span>
-						</>
-					)}
-					{!server.usable && server.reason && (
-						<>
-							{SEP}
-							<span>{t(`assistantSettings.reason.${server.reason}`)}</span>
-						</>
-					)}
-					{server.auth === "oauth" && (
-						<>
-							{SEP}
-							<Link
-								to="/settings/mcp"
-								data-mcp-auth-status={server.authStatus ?? "unauthorized"}
-								className="inline-flex min-w-0 underline-offset-2 hover:underline"
-							>
-								<StatusText
-									tone={STATUS_TONE[server.authStatus ?? "unauthorized"]}
-								>
-									{t(`mcpOAuth.status.${server.authStatus ?? "unauthorized"}`)}
-								</StatusText>
-							</Link>
-						</>
-					)}
-					{SEP}
-					<span data-mcp-workers={server.workers}>
-						{server.workers
-							? t("assistantSettings.mcpAccess.workersOn")
-							: t("assistantSettings.mcpAccess.workersOff")}
-					</span>
-					{server.usable && (
-						<>
-							{SEP}
-							<span data-mcp-bots className="truncate">
-								{botsSummary}
-							</span>
-							{(server.toolRules ?? 0) > 0 && (
-								<>
-									{SEP}
-									<span>
-										{t("assistantSettings.mcpAccess.toolRules", {
-											n: server.toolRules,
-										})}
-									</span>
-								</>
-							)}
-						</>
-					)}
-				</>
-			}
-			trailing={
-				server.usable ? (
-					<>
-						{access}
-						{enabled && (
-							<Button size="sm" variant="ghost" onClick={onResearchTools}>
-								{t("settings.research.mcpTools.button", {
-									n: researchTools,
-								})}
-							</Button>
-						)}
-						<Toggle
-							hideLabel
-							checked={enabled}
-							disabled={disabled}
-							label={t("assistantSettings.mcpToggle", { name: server.name })}
-							onChange={onToggle}
-						/>
-					</>
-				) : (
-					<>
-						{access}
-						<StatusText tone="warn">
-							{t("assistantSettings.unusable")}
-						</StatusText>
-					</>
-				)
-			}
-		/>
-	);
-}
 
 export default function AssistantSettings(): ReactNode {
 	const settings = useAssistantSettings();
@@ -243,20 +85,8 @@ export default function AssistantSettings(): ReactNode {
 /** 共用助手设置的各组：模型与思考、提示词、联网与 MCP，之后是后台研究（自有设置），最后助手的电脑。 */
 function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 	const { t } = useTranslation();
-	const servers = useAssistantMcpServers();
 	const put = usePutAssistantSettings();
 	const providers = useProviders();
-	const research = useResearchSettings();
-	// 正在编辑研究可用工具的服务器
-	const [toolsFor, setToolsFor] = useState<string | null>(null);
-	// 正在编辑使用范围的服务器
-	const [accessFor, setAccessFor] = useState<string | null>(null);
-	const accessServer = servers.data?.servers.find((s) => s.name === accessFor);
-	// 摘要里要写 Bot 名字时才拉 Bot 列表
-	const bots = useBots(
-		false,
-		servers.data?.servers.some((s) => s.usable && s.bots?.length) ?? false,
-	);
 	// 正在弹出全局助手模型选择器
 	const [pickingModel, setPickingModel] = useState(false);
 	// 自定义提示词草稿（null = 未编辑，显示服务端值）
@@ -275,10 +105,6 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 	};
 	const putError = (at: Area) =>
 		area === at ? <ErrorText error={put.error} /> : null;
-	const setServer = (name: string, on: boolean) => {
-		const rest = current.disabledMcpServers.filter((n) => n !== name);
-		save("web", { disabledMcpServers: on ? rest : [...rest, name] });
-	};
 	const model = current.model;
 	const thinking = current.thinkingLevel ?? "";
 	const modelCaps = useModelCaps(model ? `${model.provider}/${model.id}` : "");
@@ -546,54 +372,23 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 							/>
 						}
 					/>
-					{servers.isPending ? (
-						<GroupRow
-							icon="wrench"
-							title={t("assistantSettings.mcpTitle")}
-							trailing={<Spinner />}
-						/>
-					) : servers.isError ? (
-						<GroupRow icon="wrench" title={t("assistantSettings.mcpTitle")}>
-							<ErrorText error={servers.error} />
-						</GroupRow>
-					) : servers.data.servers.length === 0 ? (
-						<GroupRow
-							icon="wrench"
-							title={t("assistantSettings.mcpTitle")}
-							meta={t("assistantSettings.mcpEmpty")}
-						/>
-					) : (
-						servers.data.servers.map((s) => (
-							<ServerRow
-								key={s.name}
-								server={s}
-								enabled={!current.disabledMcpServers.includes(s.name)}
-								disabled={busy}
-								researchTools={
-									research.data?.settings.mcpTools[s.name]?.length ?? 0
-								}
-								bots={bots.data?.bots ?? []}
-								onToggle={(on) => setServer(s.name, on)}
-								onResearchTools={() => setToolsFor(s.name)}
-								onAccess={() => setAccessFor(s.name)}
-							/>
-						))
-					)}
+					<GroupRow
+						icon="wrench"
+						title={t("assistantSettings.mcpEntry")}
+						meta={<span>{t("assistantSettings.mcpEntryMeta")}</span>}
+						trailing={
+							<Link
+								to="/settings/mcp"
+								data-testid="mcp-entry"
+								className={LINK_BUTTON}
+							>
+								{t("assistantSettings.mcpEntryLink")}
+								<Icon name="chevronRight" size={13} aria-hidden />
+							</Link>
+						}
+					/>
 				</GroupList>
-				<GroupNote>{t("assistantSettings.mcpHint")}</GroupNote>
 				{putError("web")}
-				{toolsFor && (
-					<McpResearchToolsDialog
-						server={toolsFor}
-						onClose={() => setToolsFor(null)}
-					/>
-				)}
-				{accessServer && (
-					<McpAccessDialog
-						server={accessServer}
-						onClose={() => setAccessFor(null)}
-					/>
-				)}
 			</Group>
 			<ResearchCard />
 			<Group title={t("assistantSettings.computerTitle")}>

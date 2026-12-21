@@ -612,13 +612,13 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 需要 OAuth 的 HTTP / SSE MCP 服务器（全局 `mcp.json` 与项目 Agent 配置里的 `mcp.json` 都算）由控制面统一授权：每个规范化后的服务器地址在控制面只有一份凭据，所有线程、全局助手共用。访问令牌与刷新令牌用 orynd 的 Box 加密存库，不进任何 orb、不进 `secrets` 表，也不经 env 下发。
 
-- **授权**：「设置 → MCP 授权」列出所有标了 OAuth 的服务器、引用它们的配置（全局或项目 · 服务器名）与授权状态。点「授权」后 orynd 按 MCP 规范发现授权服务器（RFC 9728 受保护资源元数据、RFC 8414 / OIDC 元数据），按「设置页登记的客户端 → `mcp.json` 里的 `oauth.clientId` → 动态客户端注册（RFC 7591）」的顺序选客户端，生成带 PKCE（S256）与 `resource`（RFC 8707）的授权地址，主人在自己的浏览器里登录。授权服务器回调 `<public_url>/api/v1/public/mcp/oauth/callback`，orynd 换取令牌后 302 回设置页。授权服务器不接受这个公网回调（动态注册以 `invalid_redirect_uri` 拒绝，例如 Fastmail）或没有 `public_url` 时，改用该服务器专属的本机回调 `http://127.0.0.1:47823/oryn/mcp/oauth/callback/<路由键>`：同意后浏览器停在打不开的本机地址，把地址栏里的完整链接粘贴回设置页即可完成授权；也可以在「登记客户端」里把回调方式固定为「手动粘贴」（适合只允许 localhost 回调的 OAuth 应用）。全局助手也可以在对话里挂一张「授权」卡片请主人去授权，卡片在授权完成后自动收起。
-- **client secret**：`mcp.json` 里的 `oauth.clientSecret` / `auth.clientSecret` 一律不生效（下发时被删掉，设置页会提示）。需要 secret 的客户端在「设置 → MCP 授权 → 登记客户端」里填写，只存在凭据表的专属密文列；不要放进 env 密钥：env 密钥会以环境变量下发到每台普通 orb。
+- **授权**：「设置 → MCP 服务器」的「OAuth 服务器」组列出所有标了 OAuth 的服务器、引用它们的配置（全局或项目 · 服务器名）与授权状态。点「授权」后 orynd 按 MCP 规范发现授权服务器（RFC 9728 受保护资源元数据、RFC 8414 / OIDC 元数据），按「设置页登记的客户端 → `mcp.json` 里的 `oauth.clientId` → 动态客户端注册（RFC 7591）」的顺序选客户端，生成带 PKCE（S256）与 `resource`（RFC 8707）的授权地址，主人在自己的浏览器里登录。授权服务器回调 `<public_url>/api/v1/public/mcp/oauth/callback`，orynd 换取令牌后 302 回设置页。授权服务器不接受这个公网回调（动态注册以 `invalid_redirect_uri` 拒绝，例如 Fastmail）或没有 `public_url` 时，改用该服务器专属的本机回调 `http://127.0.0.1:47823/oryn/mcp/oauth/callback/<路由键>`：同意后浏览器停在打不开的本机地址，把地址栏里的完整链接粘贴回设置页即可完成授权；也可以在「登记客户端」里把回调方式固定为「手动粘贴」（适合只允许 localhost 回调的 OAuth 应用）。全局助手也可以在对话里挂一张「授权」卡片请主人去授权，卡片在授权完成后自动收起。
+- **client secret**：`mcp.json` 里的 `oauth.clientSecret` / `auth.clientSecret` 一律不生效（下发时被删掉，设置页会提示）。需要 secret 的客户端在「设置 → MCP 服务器 → OAuth 服务器 → 登记客户端」里填写，只存在凭据表的专属密文列；不要放进 env 密钥：env 密钥会以环境变量下发到每台普通 orb。
 - **下发与注入**：普通 orb 拿到的 `mcp.json` 里，OAuth 条目被改写成 `{"type": "http" | "sse", "url": "http://127.0.0.1:7811/mcp/<路由键>"}`（保留 `enabled`、`timeout`、`instructions`、`requestIdFormat`，删掉 `auth`、`oauth`、`headers`），其余条目逐字节不变。orb 内的出站代理不要求 `X-Oryn-MCP-Token`（只对有 OAuth 路由的普通 orb 开放；协调宿主仍要凭据），orynd 每次转发前现取令牌（快过期时先刷新，同一凭据并发只刷新一次）并注入 `Authorization: Bearer`，响应里回显的令牌会被抹掉。条目里其它请求头按 env 密钥与项目环境变量展开后由代理注入。
 - **失效**：上游回 401 时 orynd 强制刷新一次并重放；刷新被拒（`invalid_grant` / `invalid_client`）或没有刷新令牌时凭据转为「需要重新授权」。重放后仍是 401、或凭据不可用时，代理回 401，正文说明到 `<public_url>/settings/mcp` 授权，并去掉上游的 `WWW-Authenticate`，Core 不会在 orb 里自己发起 OAuth。授权完成后，orynd 让引用该服务器、agent 正在运行的会话重连这个 MCP 服务器，不必重启会话。
 - **runner**：runner（M21）下发的 `mcp.json` 不改写，OAuth 服务器仍由那台机器上的 Core 自己授权。
 - **授权服务器的地址**：令牌、注册与吊销端点若不在 MCP 服务器同一主机，必须是 https，且只连公网地址；MCP 服务器本身所在主机可以在内网。
-- **升级说明**：之前在普通 orb 里由 Core 本地完成授权的 OAuth 服务器（令牌在 orb 的 `agent.db`），升级后要在「设置 → MCP 授权」里授权一次；orb 里的旧令牌不再使用。
+- **升级说明**：之前在普通 orb 里由 Core 本地完成授权的 OAuth 服务器（令牌在 orb 的 `agent.db`），升级后要在「设置 → MCP 服务器」的「OAuth 服务器」组里授权一次；orb 里的旧令牌不再使用。
 
 ### 后台研究（M26）
 
