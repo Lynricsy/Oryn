@@ -53,6 +53,22 @@ const definitions = [
 		combos: [],
 	},
 	{
+		id: "quickAnswer",
+		scope: "app",
+		title: "actions.quickAnswer",
+		icon: "bolt",
+		keywords: "quick answer waiting 快答 等你 待答",
+		combos: [mod("y", true)],
+	},
+	{
+		id: "nextWaitingThread",
+		scope: "app",
+		title: "actions.nextWaitingThread",
+		icon: "chats",
+		keywords: "next waiting thread 下一个 等我 等你",
+		combos: [mod("u", true)],
+	},
+	{
 		id: "stats",
 		scope: "app",
 		title: "palette.actions.stats",

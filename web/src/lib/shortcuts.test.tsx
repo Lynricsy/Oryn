@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../api/queries";
 import { useRoleActions } from "../components/composer/RoleTrack";
 import { AppShell } from "../components/layout/AppShell";
+import { indexStore } from "../state/stores";
 import { uiStore } from "../state/ui";
 import {
 	ACTIONS,
@@ -57,6 +58,24 @@ beforeEach(() => {
 	window.innerWidth = 1280;
 	localStorage.clear();
 	uiStore.setState({ sidebarCollapsed: false, sidebarOpen: false });
+	// 「快答」「下一个等我的线程」只在有等你作答的线程时可用
+	const waiting = {
+		titleSource: "auto",
+		state: "awaiting_input",
+		stateChangedAt: 1,
+		pinned: false,
+		labels: [],
+		unread: false,
+		createdAt: 1,
+		updatedAt: 1,
+	} as const;
+	indexStore.getState().setAll(
+		[
+			{ ...waiting, id: "w-1", title: "w-1", labels: [] },
+			{ ...waiting, id: "w-2", title: "w-2", labels: [] },
+		],
+		1,
+	);
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL) => {
@@ -75,6 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	act(resetKeymap);
+	indexStore.getState().setAll([], 0);
 	vi.unstubAllGlobals();
 	window.innerWidth = 1024;
 });

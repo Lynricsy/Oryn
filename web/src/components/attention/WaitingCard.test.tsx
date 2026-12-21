@@ -79,7 +79,7 @@ describe("WaitingCard", () => {
 		const { unmount } = mount(<WaitingCard item={select} now={NOW} />);
 		const card = screen.getByRole("article");
 		expect(card).toHaveTextContent("在问你");
-		expect(card).toHaveTextContent("5分钟前");
+		expect(card).toHaveTextContent("已等 5分钟");
 		await waitFor(() => expect(card).toHaveTextContent("全局助手"));
 		unmount();
 		mount(<WaitingCard item={select} now={NOW} showBot={false} />);
