@@ -155,7 +155,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("thread-files", opWrite, orb, "mkdirOrbFs", "renameOrbFs", "stageOrbGit", "unstageOrbGit")
 	set("thread-files", opConfirm, orb, "deleteOrbFs")
 	set("thread-files", opDeny, deny(denyNative("list_thread_files")), "listOrbFs")
-	set("thread-files", opDeny, deny(denyNative("read_thread_file")), "readOrbFile")
+	// 搜索结果包含原文；和直接读文件一样，助手须经线程工具，不能按任意 orb id 读取。
+	set("thread-files", opDeny, deny(denyNative("read_thread_file")), "readOrbFile", "searchOrbFiles")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
 	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff")
 
@@ -163,7 +164,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
 		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
 		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
-		"listProjectLinks")
+		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos",
 		"putProjectLink")
