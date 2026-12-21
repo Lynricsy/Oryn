@@ -11043,6 +11043,8 @@
 		"redo": "Redo",
 		"canvas": "Annotation canvas for {{name}}",
 		"loadFailed": "Couldn't load the image: {{error}}",
+		"notReplaced": "The original was NOT replaced; the draft still holds it and would send it as is: {{reason}}. Your edits are kept: crop and press Done again.",
+		"gone": "The original attachment is no longer in the draft",
 		"added": "Annotated copy added to the draft",
 		"origin": {
 			"uploaded": "The original is already uploaded to Oryn, but it won't be sent with the message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",

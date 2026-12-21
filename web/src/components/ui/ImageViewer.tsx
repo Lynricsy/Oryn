@@ -93,6 +93,7 @@ export function ImageViewer(props: ImageViewerProps): ReactNode {
 						uiStore.getState().setThreadTab("agent");
 						showToast({ text: t("imageAnnotator.added") });
 						props.onClose();
+						return undefined;
 					}}
 				/>
 			</Suspense>

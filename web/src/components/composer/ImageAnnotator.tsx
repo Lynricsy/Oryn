@@ -57,8 +57,10 @@ export function ImageAnnotator({
 	name: string;
 	origin: AnnotateOrigin;
 	onCancel: () => void;
-	/** 完成：扁平化后的 PNG 副本 */
-	onDone: (file: File) => void;
+	/**
+	 * 完成：扁平化后的 PNG 副本。返回一段原因表示副本没被采用（如超出附件上限）：对话框不关，保留编辑并提示原图未替换。
+	 */
+	onDone: (file: File) => string | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [image, setImage] = useState<LoadedImage | null>(null);
@@ -68,6 +70,8 @@ export function ImageAnnotator({
 	const [draft, setDraft] = useState<AnnotateOp | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<unknown>(null);
+	/** 上一次「完成」没被采用的原因（原图仍在草稿里）；编辑保留，改小后可再试 */
+	const [refusal, setRefusal] = useState<string | null>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const dragFrom = useRef<Point | null>(null);
 
@@ -176,9 +180,16 @@ export function ImageAnnotator({
 		if (!image) return;
 		setSaving(true);
 		setSaveError(null);
+		setRefusal(null);
 		try {
 			const blob = await exportAnnotatedPng(image, history.ops);
-			onDone(new File([blob], annotatedName(name), { type: "image/png" }));
+			const refused = onDone(
+				new File([blob], annotatedName(name), { type: "image/png" }),
+			);
+			if (refused !== undefined) {
+				setRefusal(refused);
+				setSaving(false);
+			}
 		} catch (e) {
 			setSaveError(e);
 			setSaving(false);
@@ -285,6 +296,15 @@ export function ImageAnnotator({
 				{saveError !== null && (
 					<p role="alert" className="text-err text-xs">
 						{describeError(saveError, t)}
+					</p>
+				)}
+				{refusal !== null && (
+					<p
+						role="alert"
+						data-testid="annotator-refusal"
+						className="rounded-lg bg-err/8 px-3 py-2 text-err text-xs"
+					>
+						{t("imageAnnotator.notReplaced", { reason: refusal })}
 					</p>
 				)}
 			</div>
