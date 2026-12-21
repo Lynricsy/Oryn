@@ -7,6 +7,10 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../api/client";
 import i18n from "../i18n";
+import type * as AttachmentsLib from "../lib/attachments";
+import type { Attachment } from "../lib/attachments";
+import type * as ImagesLib from "../lib/images";
+import type { PreparedImage } from "../lib/images";
 import { getThreadStore, resetThreadStores } from "../state/stores";
 import type { ThreadViewState } from "../state/thread-reducer";
 import { uiStore } from "../state/ui";
@@ -21,6 +25,42 @@ vi.mock("../realtime/socket", () => ({
 	},
 	OmpCommandError: class extends Error {},
 }));
+
+const { upload, del, prepare } = vi.hoisted(() => ({
+	upload: vi.fn(),
+	del: vi.fn(),
+	prepare: vi.fn(),
+}));
+vi.mock("../lib/attachments", async (orig) => ({
+	...(await orig<typeof AttachmentsLib>()),
+	uploadAttachment: upload,
+	deleteAttachment: del,
+	attachmentMaxBytes: () => 1 << 30,
+	loadAttachmentLimits: () => undefined,
+}));
+vi.mock("../lib/images", async (orig) => ({
+	...(await orig<typeof ImagesLib>()),
+	prepareImage: prepare,
+}));
+
+function uploaded(id: string, name: string, size: number): Attachment {
+	return {
+		id,
+		name,
+		mime: "application/octet-stream",
+		size,
+		sha256: "0".repeat(64),
+		createdAt: 0,
+	};
+}
+
+const IMG: PreparedImage = {
+	type: "image",
+	data: "AAAA",
+	mimeType: "image/webp",
+	width: 1,
+	height: 1,
+} as PreparedImage;
 
 const T = "T-subagent-page";
 const ART = "2026-11-15T00-00-00_abc";
@@ -96,6 +136,9 @@ beforeEach(() => {
 	uiStore.getState().close();
 	cmd.mockReset();
 	cmd.mockResolvedValue({});
+	upload.mockReset();
+	del.mockReset();
+	prepare.mockReset();
 	// 虚拟列表按视口高度决定渲染哪些行；jsdom 没有布局
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(4000);
 });
@@ -118,7 +161,9 @@ describe("SubagentPage", () => {
 		fireEvent.change(box, { target: { value: "  再看看 bar  " } });
 		fireEvent.keyDown(box, { key: "Enter" });
 		await vi.waitFor(() =>
-			expect(cmd).toHaveBeenCalledWith(T, {
+			expect(
+				cmd.mock.calls.find(([, f]) => f?.type === "steer_subagent")?.[1],
+			).toEqual({
 				type: "steer_subagent",
 				subagentId: "0-Scout",
 				message: "再看看 bar",
@@ -172,6 +217,44 @@ describe("SubagentPage", () => {
 		fireEvent.keyDown(box, { key: "Enter" });
 		expect(await screen.findByRole("alert")).toHaveTextContent("subagent gone");
 		expect(box).toHaveValue("继续");
+	});
+
+	it("粘贴的图片与文件随引导发出：图片内联、文件以附件 id 交给控制面；发出后附件条清空且不删除上传", async () => {
+		setup({ agentStatus: "ready", entries: ENTRIES });
+		prepare.mockResolvedValue(IMG);
+		upload.mockImplementation(async (file: File) =>
+			file.name === "run.log"
+				? uploaded("att_log", "run.log", 7)
+				: uploaded("att_img", "shot.png", 5),
+		);
+		const box = steerBox();
+		fireEvent.paste(box, {
+			clipboardData: {
+				files: [
+					new File(["img"], "shot.png", { type: "image/png" }),
+					new File(["log"], "run.log", { type: "text/plain" }),
+				],
+			},
+		});
+		const send = screen.getByRole("button", { name: i18n.t("common.send") });
+		// 只有附件、没有文字也能发，但要等上传完
+		await vi.waitFor(() => expect(send).toBeEnabled());
+		fireEvent.click(send);
+		await vi.waitFor(() =>
+			expect(cmd).toHaveBeenCalledWith(
+				T,
+				{
+					type: "steer_subagent",
+					subagentId: "0-Scout",
+					message: "",
+					images: [{ type: "image", data: "AAAA", mimeType: "image/webp" }],
+					orynAttachments: ["att_img", "att_log"],
+				},
+				expect.any(Number),
+			),
+		);
+		await vi.waitFor(() => expect(screen.queryByText("run.log")).toBeNull());
+		expect(del).not.toHaveBeenCalled();
 	});
 
 	it("agent 不可查询：只读，输入坞禁用并说明原因，不发任何命令", async () => {

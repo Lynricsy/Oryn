@@ -2,8 +2,9 @@
  * 子 agent 整页（`/t/<线程>/agent/<子 agent id>`，侧栏的子 agent 行打开）：与线程页同一种版式——对话纸面里转录铺满，
  * 玻璃页头与玻璃输入坞绝对定位盖在其上，输入坞高度驱动转录底部留白。转录用主会话同一套构建与渲染（`buildTranscript` +
  * `Transcript`），数据与对话框共用 `useSubagentSession`（已入库的存档优先，没有才向 agent 拉取）。
- * 子 agent 不支持的线程功能不出现：没有右面板、附件、模式、模型切换、斜杠命令、回退 / 分叉 / 标注；输入坞发的是引导
- * （`steer_subagent`），运行中可停止（`cancel_subagent`），复活与终止在页头的更多菜单里。agent 不可查询或打开的是较早
+ * 子 agent 不支持的线程功能不出现：没有右面板、模式、模型切换、斜杠命令、回退 / 分叉 / 标注；输入坞发的是引导
+ * （`steer_subagent`，可带附件：图片内联、其余文件上传到线程附件，由控制面在正文末尾追加附件块），运行中可停止
+ * （`cancel_subagent`），复活与终止在页头的更多菜单里。agent 不可查询或打开的是较早
  * 主会话的同名存档时只读。
  */
 import {
@@ -19,6 +20,11 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useAgentFace } from "../api/identity-queries";
+import {
+	AttachButton,
+	AttachmentStrip,
+	useAttachments,
+} from "../components/composer/attachments";
 import {
 	ChromeLead,
 	useChromeSides,
@@ -51,6 +57,7 @@ import {
 	type MenuItem,
 	Spinner,
 } from "../components/ui/primitives";
+import { attachmentSendTimeoutMs } from "../lib/attachments";
 import { composerKeyAction } from "../lib/composer";
 import { useImeComposition } from "../lib/ime";
 import type { SessionFiles } from "../lib/local-url";
@@ -59,8 +66,9 @@ import { indexSpotlight, type SpotlightRecord } from "../lib/spotlight";
 import { subagentPath } from "../lib/subagent-path";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
-import type { OmpCommand } from "../omp/types";
+import type { ImageContent, OmpCommand } from "../omp/types";
 import { realtime } from "../realtime/socket";
+import { steerSubagentFrame } from "../state/actions";
 import {
 	TAIL_ENTRIES,
 	useConnection,
@@ -259,8 +267,18 @@ function SubagentScreen({
 
 	const running = session.state === "running" || session.state === "pending";
 	const steer = useCallback(
-		(message: string) =>
-			act({ type: "steer_subagent", subagentId: id, message }),
+		(input: SteerInput) =>
+			act(
+				steerSubagentFrame(
+					id,
+					input.message,
+					input.images,
+					input.attachmentIds,
+				),
+				input.attachmentIds.length > 0
+					? attachmentSendTimeoutMs(input.attachmentBytes)
+					: undefined,
+			),
 		[act, id],
 	);
 	const cancel = useCallback(
@@ -368,6 +386,7 @@ function SubagentScreen({
 									</p>
 								)}
 								<SubagentComposer
+									threadId={threadId}
 									controllable={session.controllable}
 									running={running}
 									model={session.model}
@@ -571,12 +590,22 @@ function SubagentHeader({
 	);
 }
 
+/** 引导的内容：正文、内联图片与已上传附件的 id（附件块由控制面追加在正文末尾）。 */
+interface SteerInput {
+	message: string;
+	images: ImageContent[];
+	attachmentIds: readonly string[];
+	/** 随引导发出的附件总字节（决定应答时限） */
+	attachmentBytes: number;
+}
+
 /**
- * 输入坞的输入区：与线程输入区同一套排版（输入框在上、工具行在下），只保留子 agent 支持的部分——
- * 文字引导（发送键偏好同线程输入区）、运行中的停止、所用模型与 role 的只读显示。
- * 不可控制（agent 不可查询 / 较早会话的存档）时禁用。
+ * 输入坞的输入区：与线程输入区同一套排版（输入框在上、附件条、工具行在下），只保留子 agent 支持的部分——
+ * 文字引导（发送键偏好同线程输入区）、附件（选文件 / 粘贴；图片内联、其余文件上传到线程附件）、运行中的停止、
+ * 所用模型与 role 的只读显示。不可控制（agent 不可查询 / 较早会话的存档）时禁用。
  */
 function SubagentComposer({
+	threadId,
 	controllable,
 	running,
 	model,
@@ -585,16 +614,18 @@ function SubagentComposer({
 	onSteer,
 	onCancel,
 }: {
+	threadId: string;
 	controllable: boolean;
 	running: boolean;
 	model?: string;
 	modelRole?: string;
 	error: unknown;
-	onSteer: (message: string) => Promise<boolean>;
+	onSteer: (input: SteerInput) => Promise<boolean>;
 	onCancel: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [text, setText] = useState("");
+	const att = useAttachments({ threadId });
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const escAt = useRef<number | null>(null);
 	const ime = useImeComposition();
@@ -610,17 +641,32 @@ function SubagentComposer({
 	const inflight = useRef(false);
 	const [sending, setSending] = useState(false);
 	const message = text.trim();
-	const canSend = controllable && message !== "" && !sending;
+	// 上传未完成时不能发送（否则附件会被悄悄漏掉）；只有附件、没有文字时也能发送
+	const canSend =
+		controllable &&
+		!sending &&
+		!att.uploading &&
+		(message !== "" || att.hasFiles);
 	const send = () => {
 		if (!canSend || inflight.current) return;
 		inflight.current = true;
 		setSending(true);
 		const sent = text;
-		void onSteer(message).then((ok) => {
+		const sentKeys = att.items
+			.filter((i) => i.status === "done")
+			.map((i) => i.key);
+		void onSteer({
+			message,
+			images: att.contents,
+			attachmentIds: att.attachmentIds,
+			attachmentBytes: att.attachmentBytes,
+		}).then((ok) => {
 			inflight.current = false;
 			setSending(false);
-			// 只清空发出的那一版：等回执期间接着输入的草稿保留
-			if (ok) setText((cur) => (cur === sent ? "" : cur));
+			if (!ok) return;
+			// 只清掉发出的那一版：等回执期间接着输入的草稿、新加的附件保留；发出的附件已绑定到消息，不删除上传
+			setText((cur) => (cur === sent ? "" : cur));
+			att.detach(sentKeys);
 		});
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -660,13 +706,31 @@ function SubagentComposer({
 				className="relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-not-allowed"
 				onChange={(e) => setText(e.target.value)}
 				onKeyDown={onKeyDown}
+				onPaste={(e) => {
+					const files = [...e.clipboardData.files];
+					if (files.length === 0) return;
+					e.preventDefault();
+					void att.addFiles(files);
+				}}
 				onCompositionStart={ime.onCompositionStart}
 				onCompositionEnd={ime.onCompositionEnd}
 				onBlur={ime.onBlur}
 			/>
-			{/* 工具行：所用模型与 role（只读）、停止 + 发送；发送始终在最右 */}
+			<AttachmentStrip items={att.items} onRemove={att.remove} />
+			{/* 工具行：附件 + 分隔、所用模型与 role（只读）、停止 + 发送；发送始终在最右 */}
 			<div className="flex items-start gap-0.5 px-3 pb-2">
-				<div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 pl-2">
+				{controllable && (
+					<div className="flex h-8 shrink-0 items-center">
+						<AttachButton onFiles={(files) => void att.addFiles(files)} />
+						<span
+							aria-hidden
+							className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
+						/>
+					</div>
+				)}
+				<div
+					className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${controllable ? "" : "pl-2"}`}
+				>
 					{model && (
 						<span
 							data-testid="subagent-model"
@@ -709,9 +773,9 @@ function SubagentComposer({
 					<Icon name="send" size={16} weight="bold" />
 				</button>
 			</div>
-			{error != null && (
+			{(error != null || att.error) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{describeError(error, t)}
+					{error != null ? describeError(error, t) : att.error}
 				</p>
 			)}
 		</div>

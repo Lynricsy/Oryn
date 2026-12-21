@@ -740,12 +740,15 @@ export function useSubagentSession(
 			local.length > 0 ? local : ((remote ?? []) as unknown as JsonRecord[]),
 		[local, remote],
 	);
-	/** 发一条控制命令；失败时错误交给调用方显示，返回是否成功（引导成功才清空输入）。 */
+	/**
+	 * 发一条控制命令；失败时错误交给调用方显示，返回是否成功（引导成功才清空输入）。`timeoutMs` 给带附件的引导
+	 * 放宽应答时限（见 `attachmentSendTimeoutMs`）。
+	 */
 	const act = useCallback(
-		async (frame: OmpCommand): Promise<boolean> => {
+		async (frame: OmpCommand, timeoutMs?: number): Promise<boolean> => {
 			setError(null);
 			try {
-				await realtime.cmd(threadId, frame);
+				await realtime.cmd(threadId, frame, timeoutMs);
 				return true;
 			} catch (e) {
 				setError(e);
