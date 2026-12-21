@@ -1,6 +1,7 @@
 /** 行下标 → 新旧行号的映射与精确引用的格式（T03；U4 / U14 复用这些导出）。 */
 import { describe, expect, it } from "vitest";
 import {
+	diffHash,
 	getReviewDraft,
 	resetReviewDrafts,
 	reviewKey,
@@ -136,6 +137,29 @@ describe("已看的内容标识", () => {
 			expect(getReviewDraft(key).fileSeen.blob).toBeUndefined();
 		},
 	);
+
+	it("空 patch 没有哈希：旧的空补丁记录不会被任意新版本的空补丁 diff 升级成已看", () => {
+		const key = reviewKey({ threadId: "T-fp-empty", scope: { scope: "all" } });
+		localStorage.setItem(
+			key,
+			JSON.stringify({ fileSeen: { "run.sh": diffHash("") }, comments: [] }),
+		);
+		resetReviewDrafts();
+		const empty = {
+			path: "run.sh",
+			kind: "text" as const,
+			patch: "",
+			truncated: false,
+			contentVersion: "any-new",
+		};
+		expect(fileFingerprint(empty)).toEqual({ v: "any-new", h: undefined });
+		syncReviewDiff(key, "run.sh", empty);
+		expect(getReviewDraft(key).fileSeen["run.sh"]).toBeUndefined();
+		// 会话内的空补丁记录也不带哈希：内容是否变化只能靠版本
+		setFileSeen(key, "run.sh", { h: diffHash(""), temp: true });
+		syncReviewDiff(key, "run.sh", empty);
+		expect(getReviewDraft(key).fileSeen["run.sh"]).toBeUndefined();
+	});
 
 	it("截断的 patch 不算完整哈希：没有版本时无法确认未变", () => {
 		expect(
