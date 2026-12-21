@@ -8,6 +8,7 @@ package uiprompt
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -634,6 +635,21 @@ type Choice struct {
 	Text    string
 	Options []string
 	Confirm bool
+}
+
+// desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
+var desktopAskTitle = regexp.MustCompile(`^需要你操作桌面(?:（(?:登录|输入验证码|人工验证)）)?：[\s\S]+$`)
+
+// IsDesktopAsk 按帧标记或 SingleChoice 解析的问题与选项识别需在桌面处理的请求。
+func IsDesktopAsk(frame json.RawMessage, c Choice) bool {
+	var meta struct {
+		Kind   string `json:"kind"`
+		Source string `json:"source"`
+	}
+	if json.Unmarshal(frame, &meta) == nil && (meta.Kind == "desktop_ask" || meta.Source == "desktop_ask") {
+		return true
+	}
+	return slices.Equal(c.Options, []string{"完成", "跳过"}) && desktopAskTitle.MatchString(c.Text)
 }
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的

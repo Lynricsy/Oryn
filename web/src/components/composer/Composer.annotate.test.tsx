@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
+import { formatBytes } from "../../lib/format";
 import type * as ImagesLib from "../../lib/images";
 import {
 	getComposerDraft,
@@ -26,17 +27,18 @@ import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { Composer } from "./Composer";
 import type * as AnnotateLib from "./image-annotate";
 
-const { cmd, upload, del, load } = vi.hoisted(() => ({
+const { cmd, upload, del, load, limit } = vi.hoisted(() => ({
 	cmd: vi.fn(),
 	upload: vi.fn(),
 	del: vi.fn(),
 	load: vi.fn(),
+	limit: vi.fn(),
 }));
 vi.mock("../../lib/attachments", async (orig) => ({
 	...(await orig<typeof AttachmentsLib>()),
 	uploadAttachment: upload,
 	deleteAttachment: del,
-	attachmentMaxBytes: () => null,
+	attachmentMaxBytes: limit,
 	loadAttachmentLimits: () => undefined,
 }));
 vi.mock("../../lib/images", async (orig) => ({
@@ -184,6 +186,8 @@ describe("附件的标注副本（T28）", () => {
 		);
 		del.mockReset();
 		del.mockResolvedValue(undefined);
+		limit.mockReset();
+		limit.mockReturnValue(null);
 		load.mockReset();
 		load.mockImplementation(() => Promise.resolve(whiteImage()));
 		resetThreadStores();
@@ -258,5 +262,52 @@ describe("附件的标注副本（T28）", () => {
 		// 输入框里原图的占位展开成副本（附件编号 1），不留空洞
 		expect(frame?.message).toContain("[Attachment #1: shot-annotated.png]");
 		expect(frame?.message).not.toContain("[Attachment #1: shot.png]");
+	});
+
+	it("副本超出附件上限：不关标注层、提示原图未替换，草稿里仍是原图；编辑保留，放宽后再点完成才替换", async () => {
+		mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		const oldKey = getComposerDraft(A).attachments[0]?.key;
+		// 原图 1 字节放得下，导出的 PNG 副本超限
+		limit.mockReturnValue(16);
+		const canvas = await openAnnotator("shot.png");
+		redact(canvas);
+		const done = () =>
+			fireEvent.click(
+				screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
+			);
+		done();
+		const refusal = await screen.findByTestId("annotator-refusal");
+		expect(refusal.textContent).toBe(
+			i18n.t("imageAnnotator.notReplaced", {
+				reason: i18n.t("attachments.tooLarge", { max: formatBytes(16) }),
+			}),
+		);
+		// 标注层还在，打码保留
+		const ctx = (
+			screen.getByTestId("annotator-canvas") as HTMLCanvasElement
+		).getContext("2d");
+		expect(Array.from(ctx?.getImageData(10, 10, 1, 1).data ?? [])).toEqual([
+			0, 0, 0, 255,
+		]);
+		// 原图与它的占位原样在草稿里，没有上传副本、没有删原图
+		expect(stripNames()).toEqual(["shot.png"]);
+		expect(upload).toHaveBeenCalledTimes(1);
+		expect(del).not.toHaveBeenCalled();
+		const draft = getComposerDraft(A);
+		expect(draft.attachments.map((a) => a.attachment?.id)).toEqual([
+			ORIGINAL.id,
+		]);
+		expect(
+			draft.tokens.some(
+				(x) => (x.kind === "image" || x.kind === "file") && x.key === oldKey,
+			),
+		).toBe(true);
+
+		limit.mockReturnValue(null);
+		done();
+		await waitFor(() => expect(stripNames()).toEqual(["shot-annotated.png"]));
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		expect(del).toHaveBeenCalledWith(ORIGINAL.id);
 	});
 });

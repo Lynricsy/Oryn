@@ -489,19 +489,23 @@ export function useAttachments({
 	/**
 	 * 用标注副本（T28）替换一个条目：副本占原位置、换新 key（返回它，调用方把输入框里的占位改指新 key），不插新占位。
 	 * 原条目同移除一样中止在途上传、删除已上传的原图（`keepUpload`：原图属于在途命令时只摘出）；原图不再随消息发送。
-	 * 副本超出单文件上限时不替换，返回 null。
+	 * 不替换时（原条目已不在草稿里、副本超出单文件上限）什么都不改，返回原因：原图与它的占位原样留在草稿里，由调用方告知主人。
 	 */
 	const replace = useCallback(
-		(oldKey: string, file: File, keepUpload = false): string | null => {
+		(
+			oldKey: string,
+			file: File,
+			keepUpload = false,
+		): { key: string } | { error: string } => {
 			const old = itemsRef.current.find((i) => i.key === oldKey);
-			if (!old) return null;
+			if (!old) return { error: t("imageAnnotator.gone") };
 			const maxBytes = libraryRef.current
 				? MAX_LIBRARY_FILE_BYTES
 				: attachmentMaxBytes();
-			if (maxBytes !== null && file.size > maxBytes) {
-				setError(t("attachments.tooLarge", { max: formatBytes(maxBytes) }));
-				return null;
-			}
+			if (maxBytes !== null && file.size > maxBytes)
+				return {
+					error: t("attachments.tooLarge", { max: formatBytes(maxBytes) }),
+				};
 			setError(null);
 			aborts.current.get(oldKey)?.abort();
 			aborts.current.delete(oldKey);
@@ -526,7 +530,7 @@ export function useAttachments({
 			revokePreview(old);
 			if (!keepUpload) discard(old);
 			void prepareAndUpload(key, file, true, ctl);
-			return key;
+			return { key };
 		},
 		[commit, t, prepareAndUpload],
 	);

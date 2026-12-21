@@ -681,16 +681,18 @@ export const Composer = memo(function Composer({
 
 	/**
 	 * 标注完成：副本替换原附件（原图摘出草稿、删除上传，不随消息发送），输入框里指向原图的占位改指副本；
-	 * 草稿里不再留任何引用原图的占位或附件 id。
+	 * 草稿里不再留任何引用原图的占位或附件 id。替换成功才关掉标注层；没替换（副本超限、原附件已不在）时返回原因，
+	 * 标注层保留编辑并提示原图未被替换，避免主人以为已打码而把原图发出去。
 	 */
-	const finishAnnotation = (file: File) => {
+	const finishAnnotation = (file: File): string | undefined => {
 		const cur = annotating;
-		closeAnnotator();
 		if (!cur) return;
 		const inFlight =
 			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
-		const key = att.replace(cur.key, file, inFlight);
-		if (!key) return;
+		const res = att.replace(cur.key, file, inFlight);
+		if ("error" in res) return res.error;
+		closeAnnotator();
+		const { key } = res;
 		const { tokens: table } = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
 			tokens: table.map((x) =>
