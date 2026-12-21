@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -271,6 +272,48 @@ func TestEncodeShrinks(t *testing.T) {
 	assert.Positive(t, f.Omitted["threads"])
 	assert.Len(t, f.Refs(), len(f.Threads))
 	assert.NotContains(t, f.Refs(), fmt.Sprintf("T-%036d", 199), "删掉的最旧线程不在引用表里")
+}
+
+// 主 Bot 繁忙时三组线程都满 30 条、标题都长：轮流删各组最旧的，三组都留下、条数相差不超过 1，引用只剩留下的。
+func TestEncodeShrinksThreadGroupsInTurn(t *testing.T) {
+	group := func(prefix int) []Thread {
+		var out []Thread
+		for i := range maxThreads {
+			out = append(out, Thread{Ref: fmt.Sprintf("T-%d-%034d", prefix, i), Title: strings.Repeat("长", textMax), State: "idle"})
+		}
+		return out
+	}
+	f := &Facts{Threads: group(1), OtherBotThreads: group(2), OwnerThreads: group(3)}
+	b, err := f.Encode()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(b), MaxFactsBytes)
+	lens := []int{len(f.Threads), len(f.OtherBotThreads), len(f.OwnerThreads)}
+	for _, n := range lens {
+		assert.Positive(t, n, "每组都留下：%v", lens)
+	}
+	assert.LessOrEqual(t, slices.Max(lens)-slices.Min(lens), 1, "轮流删，各组条数相差不超过 1：%v", lens)
+	for _, name := range []string{"threads", "otherBotThreads", "ownerThreads"} {
+		assert.Positive(t, f.Omitted[name], name)
+	}
+	assert.Len(t, f.Refs(), lens[0]+lens[1]+lens[2])
+	assert.NotContains(t, f.Refs(), fmt.Sprintf("T-2-%034d", maxThreads-1), "删的是最旧的")
+}
+
+// 每组只剩一条时先删回合等其余内容，三组各自最后一条留到最后。
+func TestEncodeKeepsLastThreadOfEachGroup(t *testing.T) {
+	f := &Facts{
+		Threads:         []Thread{{Ref: "T-1", Title: "a", State: "idle"}},
+		OtherBotThreads: []Thread{{Ref: "T-2", Title: "b", State: "idle", Bot: "运维"}},
+		OwnerThreads:    []Thread{{Ref: "T-3", Title: "c", State: "idle"}},
+	}
+	for range 200 {
+		f.Turns = append(f.Turns, Turn{At: "2026-12-20 09:00", Title: strings.Repeat("长", textMax)})
+	}
+	b, err := f.Encode()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(b), MaxFactsBytes)
+	assert.Positive(t, f.Omitted["turns"])
+	assert.Equal(t, []string{"T-1", "T-2", "T-3"}, f.Refs())
 }
 
 // TestJobs：开启后下次 = recap_next_at；一次没有活动而跳过的运行算正常，说明是 "skipped: no_activity"。

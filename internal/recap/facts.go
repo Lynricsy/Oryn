@@ -286,8 +286,8 @@ func (f *Facts) Active() bool {
 		len(f.OwnerThreads) > 0 || f.events > 0 || len(f.ScheduleRuns) > 0
 }
 
-// Encode 返回素材的 JSON，超过 MaxFactsBytes 时按 定时运行 → 别的 Bot 的线程 → 主人的线程 → 它派出的线程 → 回合 →
-// 说过的话 → 事项动态 的顺序从旧往新删，并在 omitted 里记下删了几条。
+// Encode 返回素材的 JSON，超过 MaxFactsBytes 时按 定时运行 → 线程（三组轮流，每组至少留一条）→ 回合 → 说过的话 →
+// 事项动态 → 事项 → 各组最后一条线程 的顺序从旧往新删，并在 omitted 里记下删了几条。
 func (f *Facts) Encode() ([]byte, error) {
 	for {
 		b, err := json.Marshal(f)
@@ -308,20 +308,32 @@ func (f *Facts) shrink() bool {
 		}
 		f.Omitted[name]++
 	}
+	// dropThread 从条数最多、且多于 keep 条的那组线程删最旧的一条（线程按最近活动从新到旧排）：三组轮流变短，繁忙时
+	// 哪一组都不会整组消失；同样多时先删别的 Bot 的、再删主人的、最后删它自己派出的。
+	dropThread := func(keep int) bool {
+		groups := []struct {
+			name string
+			list *[]Thread
+		}{{"otherBotThreads", &f.OtherBotThreads}, {"ownerThreads", &f.OwnerThreads}, {"threads", &f.Threads}}
+		pick := -1
+		for i, g := range groups {
+			if n := len(*g.list); n > keep && (pick < 0 || n > len(*groups[pick].list)) {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			return false
+		}
+		g := groups[pick]
+		*g.list = (*g.list)[:len(*g.list)-1]
+		drop(g.name)
+		return true
+	}
 	switch {
 	case len(f.ScheduleRuns) > 0:
 		f.ScheduleRuns = f.ScheduleRuns[1:]
 		drop("scheduleRuns")
-	// 线程按最近活动从新到旧，删最后一条（最旧）
-	case len(f.OtherBotThreads) > 0:
-		f.OtherBotThreads = f.OtherBotThreads[:len(f.OtherBotThreads)-1]
-		drop("otherBotThreads")
-	case len(f.OwnerThreads) > 0:
-		f.OwnerThreads = f.OwnerThreads[:len(f.OwnerThreads)-1]
-		drop("ownerThreads")
-	case len(f.Threads) > 0:
-		f.Threads = f.Threads[:len(f.Threads)-1]
-		drop("threads")
+	case dropThread(1):
 	case len(f.Turns) > 0:
 		f.Turns = f.Turns[1:]
 		drop("turns")
@@ -341,7 +353,7 @@ func (f *Facts) shrink() bool {
 			drop("items")
 			return true
 		}
-		return false
+		return dropThread(0)
 	}
 	return true
 }
