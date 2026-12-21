@@ -96,7 +96,7 @@ describe("RecapCard", () => {
 		expect(screen.queryByRole("heading", { level: 4 })).toBeNull();
 	});
 
-	it("结果到了：三段、折叠、状态文字；开始一条建议后它显示已开始", async () => {
+	it("结果到了：各段、折叠、状态文字；开始一条建议后它显示已开始", async () => {
 		wrap(
 			<RecapCard
 				name="post_recap"
@@ -110,8 +110,30 @@ describe("RecapCard", () => {
 			within(card)
 				.getAllByRole("heading", { level: 4 })
 				.map((h) => h.textContent),
-		).toEqual(["做成了4", "还在路上3", "今天建议"]);
-		const done = within(card).getAllByRole("list")[0] as HTMLElement;
+		).toEqual(["做成了4", "还在路上3", "其他 Bot 的线程2", "今天建议"]);
+		// 主人的项目紧跟导语、没有段标题，排在所有段之前
+		const projects = within(card).getByRole("region", { name: "你的项目" });
+		expect(within(projects).getAllByRole("listitem")).toHaveLength(2);
+		// 项目徽标取项目列表里的图标；对不上的项目用名字首字
+		await waitFor(() =>
+			expect(
+				projects.querySelector('[data-recap-project="Oryn"] .avatar'),
+			).toHaveTextContent("\u{F14DE}"),
+		);
+		expect(
+			projects.querySelector('[data-recap-project="oryn-demo/webapp"] .avatar'),
+		).toHaveTextContent("O");
+		expect(within(projects).queryByRole("heading")).toBeNull();
+		expect(
+			projects.compareDocumentPosition(
+				within(card).getAllByRole("heading", { level: 4 })[0] as HTMLElement,
+			) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		const others = within(card)
+			.getByRole("heading", { name: "其他 Bot 的线程2" })
+			.closest("section") as HTMLElement;
+		expect(within(others).getByText("做完了")).toBeInTheDocument();
+		const done = within(card).getAllByRole("list")[1] as HTMLElement;
 		expect(within(done).getAllByRole("listitem")).toHaveLength(3);
 		fireEvent.click(within(card).getByTestId("recap-done-more"));
 		expect(within(done).getAllByRole("listitem")).toHaveLength(4);

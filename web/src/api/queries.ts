@@ -125,9 +125,11 @@ export function useAccessTokenAudit(
 	});
 }
 
-export function useProjects() {
+/** 未归档的项目；`enabled` 为假时不请求（只读的分享页）。 */
+export function useProjects(enabled = true) {
 	return useQuery({
 		queryKey: qk.projects,
+		enabled,
 		queryFn: () => unwrap(api.GET("/api/v1/projects")),
 		staleTime: 30_000,
 	});

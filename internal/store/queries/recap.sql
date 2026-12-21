@@ -110,6 +110,45 @@ WHERE w.kind = 'work' AND w.origin_bot_id = CAST(@bot_id AS TEXT) AND w.hidden =
 ORDER BY COALESCE(w.last_message_at, w.state_changed_at, w.created_at) DESC, w.id
 LIMIT @lim;
 
+-- The primary bot's recap also covers every other work thread active in the window, in two groups: unassigned = 1 lists
+-- threads no bot sent out (the owner's own, their sub-threads, automations without a bot); unassigned = 0 lists threads
+-- other bots sent out, with the bot's display name. Both carry the project name ('' = no project).
+-- name: ListRecapOtherThreads :many
+SELECT w.id, w.title, w.state, w.created_at, w.state_changed_at, w.last_message_at, w.shipped_at, w.archived_at,
+       CAST(COALESCE(b.name, b.short_id, w.origin_bot_id, '') AS TEXT) AS bot_name,
+       CAST(COALESCE(p.name, '') AS TEXT) AS project_name
+FROM threads w
+LEFT JOIN bots b ON b.id = w.origin_bot_id
+LEFT JOIN projects p ON p.id = w.project_id
+WHERE w.kind = 'work' AND w.hidden = 0
+  AND CASE WHEN CAST(@unassigned AS INTEGER) = 1 THEN w.origin_bot_id IS NULL
+           ELSE w.origin_bot_id IS NOT NULL AND w.origin_bot_id != CAST(@bot_id AS TEXT) END
+  AND ((w.created_at >= @since AND w.created_at < @until)
+       OR (w.state_changed_at >= @since AND w.state_changed_at < @until)
+       OR (w.last_message_at >= @since AND w.last_message_at < @until)
+       OR (w.shipped_at >= @since AND w.shipped_at < @until)
+       OR (w.archived_at >= @since AND w.archived_at < @until))
+ORDER BY COALESCE(w.last_message_at, w.state_changed_at, w.created_at) DESC, w.id
+LIMIT @lim;
+
+-- Per-project counts of every thread ListRecapOtherThreads(unassigned = 1) would match, without its limit: the recap
+-- details stop at a limit, these totals do not.
+-- name: ListRecapOwnerProjects :many
+SELECT CAST(COALESCE(p.name, '') AS TEXT) AS project_name, w.state,
+       CAST(COUNT(*) AS INTEGER) AS threads,
+       CAST(COALESCE(SUM(CASE WHEN w.created_at >= @since AND w.created_at < @until THEN 1 ELSE 0 END), 0) AS INTEGER) AS created,
+       CAST(COALESCE(SUM(CASE WHEN w.shipped_at >= @since AND w.shipped_at < @until THEN 1 ELSE 0 END), 0) AS INTEGER) AS shipped
+FROM threads w
+LEFT JOIN projects p ON p.id = w.project_id
+WHERE w.kind = 'work' AND w.hidden = 0 AND w.origin_bot_id IS NULL
+  AND ((w.created_at >= @since AND w.created_at < @until)
+       OR (w.state_changed_at >= @since AND w.state_changed_at < @until)
+       OR (w.last_message_at >= @since AND w.last_message_at < @until)
+       OR (w.shipped_at >= @since AND w.shipped_at < @until)
+       OR (w.archived_at >= @since AND w.archived_at < @until))
+GROUP BY project_name, w.state
+ORDER BY project_name, w.state;
+
 -- Pull requests linked to the given threads (no title or author: text outsiders control stays out of the prompt).
 -- name: ListRecapPulls :many
 SELECT tp.thread_id, p.repo_full_name, p.number, p.state, p.draft, p.checks, p.merged_at

@@ -494,6 +494,150 @@ func (q *Queries) ListRecapItems(ctx context.Context, arg ListRecapItemsParams) 
 	return items, nil
 }
 
+const listRecapOtherThreads = `-- name: ListRecapOtherThreads :many
+SELECT w.id, w.title, w.state, w.created_at, w.state_changed_at, w.last_message_at, w.shipped_at, w.archived_at,
+       CAST(COALESCE(b.name, b.short_id, w.origin_bot_id, '') AS TEXT) AS bot_name,
+       CAST(COALESCE(p.name, '') AS TEXT) AS project_name
+FROM threads w
+LEFT JOIN bots b ON b.id = w.origin_bot_id
+LEFT JOIN projects p ON p.id = w.project_id
+WHERE w.kind = 'work' AND w.hidden = 0
+  AND CASE WHEN CAST(?1 AS INTEGER) = 1 THEN w.origin_bot_id IS NULL
+           ELSE w.origin_bot_id IS NOT NULL AND w.origin_bot_id != CAST(?2 AS TEXT) END
+  AND ((w.created_at >= ?3 AND w.created_at < ?4)
+       OR (w.state_changed_at >= ?3 AND w.state_changed_at < ?4)
+       OR (w.last_message_at >= ?3 AND w.last_message_at < ?4)
+       OR (w.shipped_at >= ?3 AND w.shipped_at < ?4)
+       OR (w.archived_at >= ?3 AND w.archived_at < ?4))
+ORDER BY COALESCE(w.last_message_at, w.state_changed_at, w.created_at) DESC, w.id
+LIMIT ?5
+`
+
+type ListRecapOtherThreadsParams struct {
+	Unassigned int64  `json:"unassigned"`
+	BotID      string `json:"botId"`
+	Since      int64  `json:"since"`
+	Until      int64  `json:"until"`
+	Lim        int64  `json:"lim"`
+}
+
+type ListRecapOtherThreadsRow struct {
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	State          string `json:"state"`
+	CreatedAt      int64  `json:"createdAt"`
+	StateChangedAt int64  `json:"stateChangedAt"`
+	LastMessageAt  *int64 `json:"lastMessageAt"`
+	ShippedAt      *int64 `json:"shippedAt"`
+	ArchivedAt     *int64 `json:"archivedAt"`
+	BotName        string `json:"botName"`
+	ProjectName    string `json:"projectName"`
+}
+
+// The primary bot's recap also covers every other work thread active in the window, in two groups: unassigned = 1 lists
+// threads no bot sent out (the owner's own, their sub-threads, automations without a bot); unassigned = 0 lists threads
+// other bots sent out, with the bot's display name. Both carry the project name (” = no project).
+func (q *Queries) ListRecapOtherThreads(ctx context.Context, arg ListRecapOtherThreadsParams) ([]ListRecapOtherThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecapOtherThreads,
+		arg.Unassigned,
+		arg.BotID,
+		arg.Since,
+		arg.Until,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecapOtherThreadsRow{}
+	for rows.Next() {
+		var i ListRecapOtherThreadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.State,
+			&i.CreatedAt,
+			&i.StateChangedAt,
+			&i.LastMessageAt,
+			&i.ShippedAt,
+			&i.ArchivedAt,
+			&i.BotName,
+			&i.ProjectName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecapOwnerProjects = `-- name: ListRecapOwnerProjects :many
+SELECT CAST(COALESCE(p.name, '') AS TEXT) AS project_name, w.state,
+       CAST(COUNT(*) AS INTEGER) AS threads,
+       CAST(COALESCE(SUM(CASE WHEN w.created_at >= ?1 AND w.created_at < ?2 THEN 1 ELSE 0 END), 0) AS INTEGER) AS created,
+       CAST(COALESCE(SUM(CASE WHEN w.shipped_at >= ?1 AND w.shipped_at < ?2 THEN 1 ELSE 0 END), 0) AS INTEGER) AS shipped
+FROM threads w
+LEFT JOIN projects p ON p.id = w.project_id
+WHERE w.kind = 'work' AND w.hidden = 0 AND w.origin_bot_id IS NULL
+  AND ((w.created_at >= ?1 AND w.created_at < ?2)
+       OR (w.state_changed_at >= ?1 AND w.state_changed_at < ?2)
+       OR (w.last_message_at >= ?1 AND w.last_message_at < ?2)
+       OR (w.shipped_at >= ?1 AND w.shipped_at < ?2)
+       OR (w.archived_at >= ?1 AND w.archived_at < ?2))
+GROUP BY project_name, w.state
+ORDER BY project_name, w.state
+`
+
+type ListRecapOwnerProjectsParams struct {
+	Since int64 `json:"since"`
+	Until int64 `json:"until"`
+}
+
+type ListRecapOwnerProjectsRow struct {
+	ProjectName string `json:"projectName"`
+	State       string `json:"state"`
+	Threads     int64  `json:"threads"`
+	Created     int64  `json:"created"`
+	Shipped     int64  `json:"shipped"`
+}
+
+// Per-project counts of every thread ListRecapOtherThreads(unassigned = 1) would match, without its limit: the recap
+// details stop at a limit, these totals do not.
+func (q *Queries) ListRecapOwnerProjects(ctx context.Context, arg ListRecapOwnerProjectsParams) ([]ListRecapOwnerProjectsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecapOwnerProjects, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecapOwnerProjectsRow{}
+	for rows.Next() {
+		var i ListRecapOwnerProjectsRow
+		if err := rows.Scan(
+			&i.ProjectName,
+			&i.State,
+			&i.Threads,
+			&i.Created,
+			&i.Shipped,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecapPulls = `-- name: ListRecapPulls :many
 SELECT tp.thread_id, p.repo_full_name, p.number, p.state, p.draft, p.checks, p.merged_at
 FROM thread_pulls tp

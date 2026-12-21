@@ -3,8 +3,11 @@
  * - 刊头：强调色淡染的一条（`recap-card.css`），左边是日历块（月 + 大号日期，时间窗终点，按设置的时区与界面语言），中间是
  *   「每日回顾」+ 星期与覆盖起点，宽卡右侧三格数字（做成 / 在路上 / 建议）。
  * - 导语（`headline`）比正文大一档、左侧一道强调色竖线；还没流到时是两条占位。
- * - 三段，空段不显示，段标题前是同色系的图标色块：「做成了」（完成色圆底的勾，超过 {@link DONE_FIRST} 条折叠其余）、
- *   「还在路上」（行首是带图标的状态标签，颜色不是唯一的信号）、「今天建议」（每条一块浅底瓦片：实心序号、标题、淡色理由；带建议卡的给「开始」「不要了」，
+ * - 主 Bot 的回顾在导语下先列主人自己开的线程，按项目各一段总体进展（项目徽标 + 项目名 + 正文 + 引用），不带段标题：这是
+ *   回顾的主体。徽标按项目名取项目列表里的图标（与侧栏同一个 `ProjectBadge`）；对不上的（「其他」、已归档、分享页）用名字首字。
+ * - 其后各段，空段不显示，段标题前是同色系的图标色块：「做成了」（完成色圆底的勾，超过 {@link DONE_FIRST} 条折叠其余）、
+ *   「还在路上」（行首是带图标的状态标签，颜色不是唯一的信号）；主 Bot 的回顾另有「其他 Bot 的线程」
+ *   （行首同样是状态标签，多一个「做完了」）；「今天建议」（每条一块浅底瓦片：实心序号、标题、淡色理由；带建议卡的给「开始」「不要了」，
  *   状态随建议卡实时变化：已开始 / 已不要 / 已过期；结果到之前按钮不可点；没有 `ask` 的只展示）。
  * - 引用是紧凑的胶囊：事项（状态点 + 编号 + 标题，取已缓存的事项列表）、线程（索引里的标题与状态，点进线程）、PR（`repo#34`，
  *   外链 GitHub）；认不出的原样小字显示。
@@ -31,6 +34,7 @@ import {
 	type BotSuggestionStatus,
 	useBotPatrol,
 } from "../../api/patrol-queries";
+import { useProjects } from "../../api/queries";
 import {
 	useWorkItems,
 	type WorkItem,
@@ -43,7 +47,8 @@ import {
 	normalizeRecap,
 	parseRecapRef,
 	type RecapNextView,
-	type RecapOpenState,
+	type RecapThreadState,
+	type RecapThreadView,
 	type RecapView,
 	recapWindow,
 } from "../../lib/recap";
@@ -51,6 +56,7 @@ import { useIndex } from "../../state/stores";
 import type { ToolInlineProps } from "../../tool-render/types";
 import { detailsRecord } from "../../tool-render/util";
 import { useSuggestionResolve } from "../attention/SuggestionList";
+import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 import { useWorkItemLink } from "../workitems/item-link";
@@ -66,34 +72,38 @@ const DONE_FIRST = 3;
 const REF_CHIP =
 	"inline-flex h-6 max-w-[15rem] items-center gap-1.5 rounded-full bg-fg/[0.045] px-2 text-muted text-xs transition-colors duration-150 hover:bg-fg/[0.08] hover:text-fg";
 
-/** 「还在路上」行首的状态标签：同色系的淡底加文字，颜色不是唯一的信号。 */
-const OPEN_TAG: Record<RecapOpenState, string> = {
+/** 带状态的行（「还在路上」与两段线程）行首的状态标签：同色系的淡底加文字，颜色不是唯一的信号。 */
+const STATE_TAG: Record<RecapThreadState, string> = {
+	done: "bg-ok/12 text-ok-ink",
 	running: "bg-fg/[0.06] text-muted",
 	waiting_owner: "bg-accent/12 text-accent-ink",
 	blocked: "bg-warn/15 text-warn-ink",
 	error: "bg-err/10 text-err",
 };
 
-/** 「还在路上」状态标签里的小图标。 */
-const OPEN_ICON: Record<RecapOpenState, IconName> = {
+/** 状态标签里的小图标。 */
+const STATE_ICON: Record<RecapThreadState, IconName> = {
+	done: "check",
 	running: "circleHalf",
 	waiting_owner: "hand",
 	blocked: "hourglass",
 	error: "alert",
 };
 
-/** 段落标题前的色块：做成了用完成色，还在路上用强调色，今天建议用提示色。 */
-type SectionTone = "done" | "open" | "next";
+/** 段落标题前的色块：做成了用完成色，还在路上用强调色，其他 Bot 的线程用中性色，今天建议用提示色。 */
+type SectionTone = "done" | "open" | "bots" | "next";
 
 const SECTION_BADGE: Record<SectionTone, string> = {
 	done: "bg-ok/12 text-ok-ink",
 	open: "bg-accent/12 text-accent-ink",
+	bots: "bg-fg/[0.06] text-muted",
 	next: "bg-warn/15 text-warn-ink",
 };
 
 const SECTION_ICON: Record<SectionTone, IconName> = {
 	done: "checkCircle",
 	open: "circleHalf",
+	bots: "robot",
 	next: "lightbulb",
 };
 
@@ -144,6 +154,8 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 	);
 	const states = useSuggestionStates(live ? botId : undefined, ids);
 	const items = useItemIndex(live && hasItemRef(recap) ? botId : undefined);
+	const projectList = useProjects(live && recap.projects.length > 0).data
+		?.projects;
 	const self = useRef<HTMLElement | null>(null);
 	const rootRef = p.rootRef;
 	const setRef = useCallback(
@@ -238,6 +250,43 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 						<span aria-hidden className="recap-skel h-3.5 w-3/5" />
 					</div>
 				)}
+				{recap.projects.length > 0 && (
+					<section
+						aria-label={t("proactive.recap.projects")}
+						data-testid="recap-projects"
+						className={`mt-4 ${fade}`}
+					>
+						<ul className="m-0 flex list-none flex-col gap-3 p-0">
+							{recap.projects.map((p, i) => (
+								<li
+									// biome-ignore lint/suspicious/noArrayIndexKey: 条目没有 id，流式中只在末尾追加
+									key={i}
+									data-recap-project={p.project}
+									className={`grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 ${fade}`}
+								>
+									<span className="mt-[5px] flex">
+										<ProjectBadge
+											name={p.project}
+											icon={
+												projectList?.find((x) => x.name === p.project)?.icon
+											}
+											size={18}
+										/>
+									</span>
+									<div className="min-w-0">
+										<p className="m-0 break-words font-semibold text-fg text-sm leading-7">
+											{p.project}
+										</p>
+										<p className="m-0 break-words text-fg text-sm leading-6">
+											{p.text}
+											<InlineRefs refs={p.refs} items={items} />
+										</p>
+									</div>
+								</li>
+							))}
+						</ul>
+					</section>
+				)}
 				{recap.done.length > 0 && (
 					<Section
 						label={t("proactive.recap.done")}
@@ -285,40 +334,24 @@ function RecapFull({ p }: { p: ToolInlineProps }): ReactNode {
 						)}
 					</Section>
 				)}
-				{recap.open.length > 0 && (
-					<Section
-						label={t("proactive.recap.open")}
-						count={recap.open.length}
-						tone="open"
-						fade={fade}
-					>
-						<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-							{recap.open.map((line, i) => (
-								<li
-									// biome-ignore lint/suspicious/noArrayIndexKey: 同上
-									key={i}
-									data-recap-state={line.state}
-									className={fade}
-								>
-									<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
-										<span
-											className={`mr-2 inline-flex h-5 items-center gap-1 rounded-full px-1.5 align-[1px] font-medium text-[11px] ${OPEN_TAG[line.state]}`}
-										>
-											<Icon
-												name={OPEN_ICON[line.state]}
-												size={11}
-												aria-hidden
-											/>
-											{t(`proactive.recap.state.${line.state}`)}
-											<span className="sr-only">：</span>
-										</span>
-										{line.text}
-										<InlineRefs refs={line.refs} items={items} />
-									</p>
-								</li>
-							))}
-						</ul>
-					</Section>
+				{(
+					[
+						["open", recap.open],
+						["bots", recap.otherBots],
+					] as const
+				).map(
+					([tone, lines]) =>
+						lines.length > 0 && (
+							<Section
+								key={tone}
+								label={t(`proactive.recap.${tone}`)}
+								count={lines.length}
+								tone={tone}
+								fade={fade}
+							>
+								<StateLines lines={lines} items={items} fade={fade} />
+							</Section>
+						),
 				)}
 				{recap.next.length > 0 && (
 					<Section label={t("proactive.recap.next")} tone="next" fade={fade}>
@@ -357,7 +390,7 @@ function Stat({
 }: {
 	value: number;
 	label: string;
-	tone: SectionTone;
+	tone: keyof typeof STAT_TEXT;
 }): ReactNode {
 	return (
 		<div className="flex min-w-[56px] flex-col items-center border-border/70 border-l px-3 first:border-l-0">
@@ -372,11 +405,48 @@ function Stat({
 	);
 }
 
-const STAT_TEXT: Record<SectionTone, string> = {
+const STAT_TEXT: Record<"done" | "open" | "next", string> = {
 	done: "text-ok-ink",
 	open: "text-accent-ink",
 	next: "text-warn-ink",
 };
+
+/** 带状态的行：行首是状态标签（图标 + 文字），其后正文与引用。 */
+function StateLines({
+	lines,
+	items,
+	fade,
+}: {
+	lines: readonly RecapThreadView[];
+	items: ItemIndex;
+	fade: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+			{lines.map((line, i) => (
+				<li
+					// biome-ignore lint/suspicious/noArrayIndexKey: 条目没有 id，流式中只在末尾追加
+					key={i}
+					data-recap-state={line.state}
+					className={fade}
+				>
+					<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
+						<span
+							className={`mr-2 inline-flex h-5 items-center gap-1 rounded-full px-1.5 align-[1px] font-medium text-[11px] ${STATE_TAG[line.state]}`}
+						>
+							<Icon name={STATE_ICON[line.state]} size={11} aria-hidden />
+							{t(`proactive.recap.state.${line.state}`)}
+							<span className="sr-only">：</span>
+						</span>
+						{line.text}
+						<InlineRefs refs={line.refs} items={items} />
+					</p>
+				</li>
+			))}
+		</ul>
+	);
+}
 
 function Section({
 	label,
@@ -581,9 +651,13 @@ type ItemIndex = ReadonlyMap<number, Pick<WorkItem, "title" | "status">>;
 const NO_ITEMS: ItemIndex = new Map();
 
 function hasItemRef(recap: RecapView): boolean {
-	return [...recap.done, ...recap.open, ...recap.next].some((l) =>
-		l.refs.some((r) => parseRecapRef(r).kind === "item"),
-	);
+	return [
+		...recap.projects,
+		...recap.done,
+		...recap.open,
+		...recap.otherBots,
+		...recap.next,
+	].some((l) => l.refs.some((r) => parseRecapRef(r).kind === "item"));
 }
 
 /** 这个 Bot 的事项（开着的与关了的，与右栏同一份查询）；`botId` 为空时不取。 */
