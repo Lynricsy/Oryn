@@ -5,7 +5,7 @@
  * - `fileSeen[path]`：标为已看时该文件的内容标识（`SeenMark`）。有 `contentVersion`（git blob ID）时只按它判断：
  *   前后两次都有且相等才算未变，任一缺失都当作变了。拿不到版本的文件（删除、读取失败、过大）只在本次会话的内存里
  *   记已看（`temp`，不写 localStorage），以完整文本 patch 的哈希校验；连 patch 都没有的在前台刷新时作废。
- *   旧数据只有 diff 哈希：文本文件继续按哈希校验（版本一致时升级为版本记录），二进制 / 过大的旧记录读入时作废。
+ *   旧数据只有 diff 哈希：文本文件继续按哈希校验（版本一致时升级为版本记录），二进制 / 过大 / 空 patch 的旧记录读入时作废。
  * - 评论锚在某一侧（old / new）的某一行，带该行上下各 2 行原文（`quote`）；diff 刷新后按 `quote`
  *   在同一侧重新定位，取离原行号最近的匹配，找不到标 `stale`。
  * - 「交给 agent」把各视图里未处理、未交付过的评论按仓库、文件汇总成一条消息放进输入框（不自动发送），并记下 `sentAt`。
@@ -329,20 +329,28 @@ const cache = new Map<string, ReviewDraft>();
 const version = createStore<{ n: number }>(() => ({ n: 0 }));
 const bump = () => version.setState((s) => ({ n: s.n + 1 }));
 
-/** 旧版按种类记的二进制 / 过大文件的「哈希」：内容换了也不变，读入时作废。 */
-const LEGACY_KIND_HASHES = new Set([diffHash("\0binary"), diffHash("\0large")]);
+/**
+ * 不代表内容的「哈希」，读入时作废：旧版按种类记的二进制 / 过大文件，以及空 patch（无 patch 的文本 diff）
+ * 的哈希——它们在内容换了之后仍然相同，会被误判为未变并升级成任意新版本。
+ */
+const CONTENTLESS_HASHES = new Set([
+	diffHash("\0binary"),
+	diffHash("\0large"),
+	diffHash(""),
+]);
 
-/** 读入已看记录：旧版字符串（diff 哈希）迁移为 `{ h }`，按种类记的作废；新版只认 `v` / `h` 字符串。 */
+/** 读入已看记录：旧版字符串（diff 哈希）迁移为 `{ h }`，不代表内容的哈希作废；新版只认 `v` / `h` 字符串。 */
 function parseSeen(raw: unknown): Record<string, SeenMark> {
 	const out: Record<string, SeenMark> = {};
 	if (!raw || typeof raw !== "object") return out;
 	for (const [path, m] of Object.entries(raw)) {
 		if (typeof m === "string") {
-			if (!LEGACY_KIND_HASHES.has(m)) out[path] = { h: m };
+			if (!CONTENTLESS_HASHES.has(m)) out[path] = { h: m };
 		} else if (m && typeof m === "object") {
 			const { v, h } = m as Record<string, unknown>;
 			if (typeof v === "string") out[path] = { v };
-			else if (typeof h === "string") out[path] = { h };
+			else if (typeof h === "string" && !CONTENTLESS_HASHES.has(h))
+				out[path] = { h };
 		}
 	}
 	return out;

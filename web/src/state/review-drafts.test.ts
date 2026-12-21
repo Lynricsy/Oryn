@@ -251,7 +251,7 @@ describe("已看", () => {
 		expect(getReviewDraft(key).fileSeen).toEqual({ "v.ts": { v: "v1" } });
 	});
 
-	it("旧数据：文本的 diff 哈希继续按哈希校验，确认未变且有了版本后升级；按种类记的二进制 / 过大作废", () => {
+	it("旧数据：文本的 diff 哈希继续按哈希校验，确认未变且有了版本后升级；按种类记的二进制 / 过大、空 patch 的作废", () => {
 		localStorage.setItem(
 			key,
 			JSON.stringify({
@@ -260,6 +260,9 @@ describe("已看", () => {
 					"b.ts": "h2",
 					"data.bin": diffHash("\0binary"),
 					"huge.log": diffHash("\0large"),
+					"empty.ts": diffHash(""),
+					// 已迁移成 { h } 的空 patch 记录同样作废
+					"mode.sh": { h: diffHash("") },
 				},
 				comments: [],
 			}),
