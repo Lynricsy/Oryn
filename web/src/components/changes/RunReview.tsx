@@ -6,12 +6,15 @@
  *   之后 agent 再改同一文件，这一轮的记录也不变。顶部常驻说明只含已记录的编辑。
  * - 新建文件的 write 没有 diff：写明「新建文件，没有 diff 记录」，给「打开当前文件」。
  * - diff 选区 / 右键某行有「解释这里」「请改这里」（T03 精确引用，带路径、新旧行号与 @@ 头插入输入框，不发送）；
- *   行号来自 `toolPatchModel`，引用格式复用 `FileDiff` 的 `patchSelection` / `formatPatchQuote`。这里不做行评论。
- * - `headerExtra`：标题行右侧的插槽（U14 的「完整对比」开关）。
+ *   行号来自 `toolPatchModel`，引用格式复用 `FileDiff` 的 `patchSelection` / `formatPatchQuote`，仓库名与仓库内路径按
+ *   文件实际所在的仓库（`runQuoteTarget`：关联仓库用挂载名，选定目录写「目录 <root>」）。这里不做行评论。
+ * - 部分操作被拒、其余已落地的编辑：照常显示已落地的 diff，另标「部分被拒」（悬停看被拒原因）。
+ * - `headerExtra`：标题行右侧的插槽（U14 的「完整对比」开关）。回看不要求至少有一条工具改动（空回合显示空状态）。
+ * - 宿主：右栏 Changes 标签，或没有右栏 Changes 的对话里的弹层（`RunReviewDialog`）；弹层自带关闭钮，不给 `onClose`，
+ *   打不开文件时 `openFile` 传 null。
  */
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import i18n from "../../i18n";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
 import { formatShortDateTime } from "../../lib/format";
@@ -19,9 +22,11 @@ import {
 	type RunChange,
 	type RunFile,
 	runFileAbsPath,
+	runQuoteTarget,
 	toolPatchModel,
 } from "../../lib/run-changes";
 import { insertIntoComposer } from "../../state/composer-drafts";
+import { useIndex } from "../../state/stores";
 import { type RunReviewSel, uiStore } from "../../state/ui";
 import { useWidthAtLeast } from "../files/hooks";
 import { Badge, Callout } from "../ui/data";
@@ -34,6 +39,7 @@ import {
 	type MenuItem,
 } from "../ui/primitives";
 import { formatPatchQuote, PatchView, patchSelection, rowOf } from "./FileDiff";
+import { readChangesRoot } from "./git";
 
 /** 宽度够时左右分栏，否则先列文件、点开再看改动。 */
 const SPLIT_MIN_WIDTH = 560;
@@ -52,16 +58,23 @@ export default function RunReview({
 	review,
 	onClose,
 	headerExtra,
+	openFile,
 }: {
 	threadId: string;
 	review: RunReviewSel;
-	/** 关掉回看，回到相对基线的改动列表 */
-	onClose(): void;
+	/** 关掉回看，回到相对基线的改动列表；不给时不显示返回钮（弹层自带关闭） */
+	onClose?(): void;
 	/** 标题行右侧的额外内容（U14「完整对比」开关） */
 	headerExtra?: ReactNode;
+	/** 「打开当前文件」（绝对路径）；缺省在右栏 Files 里打开，null = 没有能打开文件的地方，不显示该按钮 */
+	openFile?: ((path: string) => void) | null;
 }): ReactNode {
 	const { t } = useTranslation();
 	const { run, cwd } = review;
+	const open =
+		openFile === undefined
+			? (path: string) => uiStore.getState().openFile(threadId, path)
+			: openFile;
 	const hostRef = useRef<HTMLDivElement>(null);
 	const split = useWidthAtLeast(hostRef, SPLIT_MIN_WIDTH, SPLIT_MIN_WIDTH);
 	const [picked, setPicked] = useState<string | null>(null);
@@ -111,6 +124,7 @@ export default function RunReview({
 			threadId={threadId}
 			file={file}
 			cwd={cwd}
+			openFile={open}
 			onBack={split || single ? undefined : () => setPicked(null)}
 		/>
 	) : (
@@ -126,7 +140,13 @@ export default function RunReview({
 			data-run-review={review.key}
 		>
 			<div className="flex h-9 shrink-0 items-center gap-1.5 border-border border-b px-2">
-				<IconButton icon="back" label={t("runReview.back")} onClick={onClose} />
+				{onClose && (
+					<IconButton
+						icon="back"
+						label={t("runReview.back")}
+						onClick={onClose}
+					/>
+				)}
 				<Icon name="diff" size={14} className="shrink-0 text-faint" />
 				<span className="min-w-0 truncate font-medium text-sm">
 					{review.startedAt !== undefined
@@ -173,16 +193,19 @@ function FileChanges({
 	threadId,
 	file,
 	cwd,
+	openFile: open,
 	onBack,
 }: {
 	threadId: string;
 	file: RunFile;
 	cwd: string | undefined;
+	openFile: ((path: string) => void) | null;
 	onBack?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const openFile = () =>
-		uiStore.getState().openFile(threadId, runFileAbsPath(file.path, cwd));
+	const openFile = open
+		? () => open(runFileAbsPath(file.path, cwd))
+		: undefined;
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="flex h-9 shrink-0 items-center gap-1.5 border-border border-b px-2">
@@ -200,15 +223,17 @@ function FileChanges({
 				>
 					{file.path}
 				</span>
-				<Button
-					size="sm"
-					variant="ghost"
-					icon="file"
-					title={t("runReview.openFileHint")}
-					onClick={openFile}
-				>
-					{t("runReview.openFile")}
-				</Button>
+				{openFile && (
+					<Button
+						size="sm"
+						variant="ghost"
+						icon="file"
+						title={t("runReview.openFileHint")}
+						onClick={openFile}
+					>
+						{t("runReview.openFile")}
+					</Button>
+				)}
 			</div>
 			<ol className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2">
 				{file.changes.map((c, i) => (
@@ -217,6 +242,7 @@ function FileChanges({
 						key={`${c.callId}:${i}`}
 						threadId={threadId}
 						path={file.path}
+						cwd={cwd}
 						change={c}
 						n={i + 1}
 						onOpenFile={openFile}
@@ -231,15 +257,17 @@ function FileChanges({
 function ChangeSection({
 	threadId,
 	path,
+	cwd,
 	change,
 	n,
 	onOpenFile,
 }: {
 	threadId: string;
 	path: string;
+	cwd: string | undefined;
 	change: RunChange;
 	n: number;
-	onOpenFile(): void;
+	onOpenFile?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const op = opOf(change);
@@ -250,6 +278,11 @@ function ChangeSection({
 					{t("runReview.nth", { n, tool: change.tool })}
 				</span>
 				{op && <Badge tone="neutral">{t(`runReview.op.${op}`)}</Badge>}
+				{change.rejected && (
+					<Badge tone="warn" title={change.rejected}>
+						{t("runReview.partial")}
+					</Badge>
+				)}
 				{change.from && (
 					<span className="min-w-0 truncate font-mono" title={change.from}>
 						{t("runReview.movedFrom", { from: change.from })}
@@ -262,13 +295,18 @@ function ChangeSection({
 				)}
 			</div>
 			{change.diff ? (
-				<ChangeDiff threadId={threadId} path={path} diff={change.diff} />
+				<ChangeDiff
+					threadId={threadId}
+					path={path}
+					cwd={cwd}
+					diff={change.diff}
+				/>
 			) : (
 				<Callout
 					tone="neutral"
 					icon="info"
 					actions={
-						op !== "delete" ? (
+						op !== "delete" && onOpenFile ? (
 							<Button size="sm" onClick={onOpenFile}>
 								{t("runReview.openFile")}
 							</Button>
@@ -286,13 +324,16 @@ function ChangeSection({
 function ChangeDiff({
 	threadId,
 	path,
+	cwd,
 	diff,
 }: {
 	threadId: string;
 	path: string;
+	cwd: string | undefined;
 	diff: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const linked = useIndex((s) => s.threads[threadId]?.linkedRepos);
 	const model = useMemo(() => toolPatchModel(diff), [diff]);
 	const patch = useMemo(
 		() => ({ path, kind: "text" as const, patch: diff, truncated: false }),
@@ -301,11 +342,15 @@ function ChangeDiff({
 	const rowActions = (from: number, to: number): MenuItem[] => {
 		const sel = patchSelection(model.raw, model.lines, from, to);
 		if (!sel) return [];
-		const repo = i18n.t("review.repoMain");
+		const target = runQuoteTarget(path, {
+			cwd,
+			mounts: linked?.map((r) => r.mountName),
+			root: readChangesRoot(threadId),
+		});
 		const quote = (prefix: string) => () =>
 			insertIntoComposer(
 				threadId,
-				formatPatchQuote({ prefix, path, repo, sel }),
+				formatPatchQuote({ prefix, ...target, sel }),
 			);
 		return [
 			{
