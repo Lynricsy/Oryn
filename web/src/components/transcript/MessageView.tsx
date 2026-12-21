@@ -104,6 +104,7 @@ import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { useSmoothText } from "./smooth-text";
 import {
+	isNarration,
 	isProgressUpdate,
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
@@ -1684,8 +1685,8 @@ function blockKind(b: unknown): FlowKind | null {
 			return typeof b.text === "string" && b.text ? "prose" : null;
 		case "thinking":
 			if (typeof b.thinking !== "string" || !b.thinking) return null;
-			// narration 按正文渲染（见 presentNarrationAsAnswer）
-			return b.narration === true ? "prose" : "proc";
+			// narration 按正文渲染（见 presentNarrationAsAnswer），同时是进度更新的仍是过程行
+			return isNarration(b) ? "prose" : "proc";
 		case "redactedThinking":
 		case "toolCall":
 			return "proc";

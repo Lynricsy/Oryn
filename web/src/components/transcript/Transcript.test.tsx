@@ -502,17 +502,50 @@ describe("思考块随思考开合", () => {
 		);
 		expect(screen.queryByRole("button", { name: /思考/ })).toBeNull();
 
+		// 签名到 thinking_end 才到：块元数据此时补上 narration，进度行不能跳成正文
 		rerender(
 			liveRow(
 				upd(live, {
 					type: "thinking_end",
 					contentIndex: 1,
 					content: "auth.py 里令牌一小时过期，接着看 session.py",
+					block: {
+						type: "thinking",
+						thinkingSignature: "sig",
+						progressUpdate: true,
+						narration: true,
+					},
 				}),
 			),
 		);
 		expect(line()).toHaveLength(1);
+		expect(line()[0]?.textContent).toContain(
+			"auth.py 里令牌一小时过期，接着看 session.py",
+		);
 		expect(screen.queryByRole("button", { name: /思考/ })).toBeNull();
+	});
+
+	it("回放同时带 progressUpdate 与 narration 的块：仍是进度行，复制文本不含它", () => {
+		const content = [
+			{
+				type: "thinking",
+				thinking: "令牌一小时过期，接着看 session.py",
+				progressUpdate: true,
+				narration: true,
+			},
+			{ type: "text", text: "重试路径没有刷新令牌。" },
+		];
+		const { container } = render(
+			<TranscriptContext.Provider value={ctx}>
+				<MessageView message={{ role: "assistant", content }} live={false} />
+			</TranscriptContext.Provider>,
+		);
+		const lines = container.querySelectorAll("[data-progress-update]");
+		expect(lines).toHaveLength(1);
+		expect(lines[0]?.textContent).toContain(
+			"令牌一小时过期，接着看 session.py",
+		);
+		expect(textOfContent(content)).toBe("重试路径没有刷新令牌。");
 	});
 
 	it("没有 progressUpdate 标记的思考块（旧消息、回退为摘要的模型）照旧折叠为思考", () => {
