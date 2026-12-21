@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../../lib/attachments";
 import { getThreadStore } from "../../state/stores";
-import { draftFromLeafSwitch, rewindTo } from "./rewind";
+import { draftFromLeafSwitch, regenerateTurn, rewindTo } from "./rewind";
 
 const cmd = vi.fn();
 vi.mock("../../realtime/socket", () => ({
@@ -104,5 +104,50 @@ describe("rewindTo", () => {
 			.filter((c) => c[0] === T)
 			.map((c) => (c[1] as { type: string } | undefined)?.type);
 		expect(types).toEqual(["switch_leaf", "resume_after_ask_reanswer"]);
+	});
+});
+
+describe("regenerateTurn", () => {
+	beforeEach(() => cmd.mockReset());
+	const frames = (T: string) =>
+		cmd.mock.calls.filter((c) => c[0] === T).map((c) => c[1]);
+
+	it("出错结束的回合改发 retry，不动叶子", async () => {
+		const T = "T-regen-failed";
+		cmd.mockResolvedValue({ retried: true });
+		await regenerateTurn(T, { userEntryId: "u1", failed: true });
+		expect(frames(T)).toEqual([{ type: "retry" }]);
+	});
+
+	it("回到用户消息之前，把带回的原文与图片原样重发（旧回复留在分支里）", async () => {
+		const T = "T-regen-ok";
+		getThreadStore(T).setState({ leafEntryId: "a9" } as never);
+		cmd.mockImplementation(async (_t: string, frame?: { type: string }) =>
+			frame?.type === "switch_leaf"
+				? { cancelled: false, editorText: "再来一次", editorImages: [inline] }
+				: {},
+		);
+		await regenerateTurn(T, { userEntryId: "u1", failed: false });
+		expect(frames(T)).toEqual([
+			{ type: "switch_leaf", entryId: "u1" },
+			{ type: "prompt", message: "再来一次", images: [inline] },
+		]);
+	});
+
+	it("重发失败时叶子回到原处，错误交给调用方", async () => {
+		const T = "T-regen-fail-send";
+		getThreadStore(T).setState({ leafEntryId: "a9" } as never);
+		cmd.mockImplementation(async (_t: string, frame?: { type: string }) => {
+			if (frame?.type === "prompt") throw new Error("agent 不在线");
+			return frame?.type === "switch_leaf" ? { editorText: "再来一次" } : {};
+		});
+		await expect(
+			regenerateTurn(T, { userEntryId: "u1", failed: false }),
+		).rejects.toThrow("agent 不在线");
+		expect(frames(T)).toEqual([
+			{ type: "switch_leaf", entryId: "u1" },
+			{ type: "prompt", message: "再来一次" },
+			{ type: "switch_leaf", entryId: "a9" },
+		]);
 	});
 });

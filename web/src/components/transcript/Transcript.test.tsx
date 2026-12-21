@@ -1062,6 +1062,12 @@ describe("助手头像闪烁", () => {
 			threads: { [ctx.threadId]: { id: ctx.threadId, state } as Thread },
 		});
 		act(() => indexStore.setState(thread("idle")));
+		// 回合结束后整轮过程收进折叠行；点开后卡片仍是收起的
+		const fold = container.querySelector<HTMLElement>(
+			"[data-turn-fold] button",
+		);
+		if (!fold) throw new Error("缺少折叠行");
+		fireEvent.click(fold);
 		expect(head()).toHaveAttribute("aria-expanded", "false");
 		act(() => indexStore.setState(thread("working")));
 		rerenderRows([user(1), call, advisor]);
