@@ -489,7 +489,7 @@ export function useAttachments({
 	/**
 	 * 用标注副本（T28）替换一个条目：副本占原位置、换新 key（返回它，调用方把输入框里的占位改指新 key），不插新占位。
 	 * 原条目同移除一样中止在途上传、删除已上传的原图（`keepUpload`：原图属于在途命令时只摘出）；原图不再随消息发送。
-	 * 不替换时（原条目已不在草稿里、副本超出单文件上限）什么都不改，返回原因：原图与它的占位原样留在草稿里，由调用方告知主人。
+	 * 副本超限时也要移除原图，只保留不含文件数据的错误条目，供裁剪后在原位置重试；取消时调用方移除占位。
 	 */
 	const replace = useCallback(
 		(
@@ -502,13 +502,24 @@ export function useAttachments({
 			const maxBytes = libraryRef.current
 				? MAX_LIBRARY_FILE_BYTES
 				: attachmentMaxBytes();
-			if (maxBytes !== null && file.size > maxBytes)
-				return {
-					error: t("attachments.tooLarge", { max: formatBytes(maxBytes) }),
-				};
 			setError(null);
 			aborts.current.get(oldKey)?.abort();
 			aborts.current.delete(oldKey);
+			revokePreview(old);
+			if (!keepUpload) discard(old);
+			if (maxBytes !== null && file.size > maxBytes) {
+				const error = t("attachments.tooLarge", { max: formatBytes(maxBytes) });
+				const failed: AttachmentItem = {
+					key: oldKey,
+					name: file.name,
+					size: file.size,
+					status: "error",
+					progress: 0,
+					error,
+				};
+				commit((prev) => prev.map((i) => (i === old ? failed : i)));
+				return { error };
+			}
 			const key = nextKey();
 			const ctl = new AbortController();
 			aborts.current.set(key, ctl);
@@ -527,8 +538,6 @@ export function useAttachments({
 						: i,
 				),
 			);
-			revokePreview(old);
-			if (!keepUpload) discard(old);
 			void prepareAndUpload(key, file, true, ctl);
 			return { key };
 		},
