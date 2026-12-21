@@ -326,6 +326,8 @@ type Runtime struct {
 	syncs syncCoord
 	// gitStatus 合并同参数的并发 /git/status 并限制同时在算的份数（见 gitapi.go）；零值可用。
 	gitStatus gitStatusFlights
+	// gitBlobs 供完整 status 和单文件 diff 复用工作区 blob 版本。
+	gitBlobs gitBlobCache
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState

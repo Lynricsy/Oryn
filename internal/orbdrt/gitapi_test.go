@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -132,6 +133,12 @@ func TestGitStatusAndDiff(t *testing.T) {
 		"renamed.txt":   {Path: "renamed.txt", OldPath: &old, Status: apigen.GitFileChangeStatusRenamed, Additions: new(0), Deletions: new(0), Staged: full},
 		"staged.txt":    {Path: "staged.txt", Status: apigen.GitFileChangeStatusModified, Additions: new(1), Deletions: new(1), Staged: full},
 	}
+	for path, change := range want {
+		if change.Status != apigen.GitFileChangeStatusDeleted {
+			change.ContentVersion = new(gitIn(t, rt.home, f.repo, "hash-object", "--no-filters", "--", path))
+			want[path] = change
+		}
+	}
 	assert.Equal(t, want, filesByPath(st))
 	var order []string
 	for _, c := range st.Files {
@@ -148,7 +155,8 @@ func TestGitStatusAndDiff(t *testing.T) {
 
 	// scope=commit：只有该提交的文件，无暂存状态、无未跟踪文件；短 sha 同样可用。
 	st = statusOf(t, o, url.Values{"scope": {"commit"}, "commit": {f.c1[:10]}})
-	assert.Equal(t, []apigen.GitFileChange{{Path: "committed.txt", Status: apigen.GitFileChangeStatusAdded, Additions: new(2), Deletions: new(0), Staged: none}}, st.Files)
+	blob := gitIn(t, rt.home, f.repo, "rev-parse", f.c1+":committed.txt")
+	assert.Equal(t, []apigen.GitFileChange{{Path: "committed.txt", ContentVersion: &blob, Status: apigen.GitFileChangeStatusAdded, Additions: new(2), Deletions: new(0), Staged: none}}, st.Files)
 	// 根提交：父提交取空树。
 	st = statusOf(t, o, url.Values{"scope": {"commit"}, "commit": {f.base}})
 	assert.Len(t, st.Files, 7)
@@ -173,7 +181,7 @@ func TestGitStatusAndDiff(t *testing.T) {
 	require.NotNil(t, d.OldPath)
 
 	d = diff(url.Values{"path": {"img.bin"}})
-	assert.Equal(t, apigen.GitFileDiff{Path: "img.bin", Kind: apigen.Binary}, d)
+	assert.Equal(t, apigen.GitFileDiff{Path: "img.bin", Kind: apigen.Binary, ContentVersion: want["img.bin"].ContentVersion}, d)
 
 	d = diff(url.Values{"path": {"new.txt"}})
 	assert.Equal(t, apigen.Text, d.Kind)
@@ -182,11 +190,14 @@ func TestGitStatusAndDiff(t *testing.T) {
 
 	d = diff(url.Values{"path": {"del.txt"}})
 	assert.Contains(t, d.Patch, "deleted file mode")
+	assert.Nil(t, d.ContentVersion)
 	assert.Contains(t, d.Patch, "-bye")
 
 	// commit 范围的 diff。
+	writeFile(t, filepath.Join(f.repo, "committed.txt"), "not in commit\n")
 	d = diff(url.Values{"path": {"committed.txt"}, "scope": {"commit"}, "commit": {f.c1}})
 	assert.Contains(t, d.Patch, "+c1\n+c2\n")
+	assert.Equal(t, &blob, d.ContentVersion)
 	// 工作区改动不出现在 commit 范围里。
 	d = diff(url.Values{"path": {"a.txt"}, "scope": {"commit"}, "commit": {f.c1}})
 	assert.Empty(t, d.Patch)
@@ -194,9 +205,11 @@ func TestGitStatusAndDiff(t *testing.T) {
 	// 大于 4MiB 的未跟踪文件：large。
 	writeFile(t, filepath.Join(f.repo, "huge.txt"), strings.Repeat("y\n", 2<<20+1))
 	d = diff(url.Values{"path": {"huge.txt"}})
-	assert.Equal(t, apigen.GitFileDiff{Path: "huge.txt", Kind: apigen.Large}, d)
+	largeBlob := gitIn(t, rt.home, f.repo, "hash-object", "huge.txt")
+	assert.Equal(t, apigen.GitFileDiff{Path: "huge.txt", Kind: apigen.Large, ContentVersion: &largeBlob}, d)
 	st = statusOf(t, o, nil)
 	huge := filesByPath(st)["huge.txt"]
+	assert.Equal(t, &largeBlob, huge.ContentVersion)
 	assert.Nil(t, huge.Additions, "超过 1MiB 的未跟踪文件不给行数")
 	assert.False(t, huge.Binary)
 
@@ -213,6 +226,97 @@ func TestGitStatusAndDiff(t *testing.T) {
 	assert.LessOrEqual(t, len(d.Patch), 1<<20)
 	assert.True(t, strings.HasSuffix(d.Patch, "\n"))
 	assert.True(t, strings.HasPrefix(d.Patch, "diff --git a/a.txt b/a.txt\n"))
+}
+
+func TestGitContentVersion(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	o := newOrbHTTP(t, cp, rt)
+	f := newGitFixture(t, rt.home)
+	setWorkdir(rt, f.repo)
+	q := url.Values{"scope": {"uncommitted"}, "root": {f.repo}}
+	before := filesByPath(statusOf(t, o, q))
+	writeFile(t, filepath.Join(f.repo, "img.bin"), "\x00\x08\x08\x08")
+	writeFile(t, filepath.Join(f.repo, "a.txt"), "another\n")
+	after := filesByPath(statusOf(t, o, q))
+	for _, path := range []string{"img.bin", "a.txt"} {
+		assert.Equal(t, before[path].Additions, after[path].Additions)
+		assert.Equal(t, before[path].Deletions, after[path].Deletions)
+		require.NotNil(t, before[path].ContentVersion)
+		want := gitIn(t, rt.home, f.repo, "hash-object", path)
+		assert.NotEqual(t, before[path].ContentVersion, after[path].ContentVersion, path)
+		assert.Equal(t, &want, after[path].ContentVersion, path)
+		touch := time.Unix(1700000000, 0)
+		require.NoError(t, os.Chtimes(filepath.Join(f.repo, path), touch, touch))
+		q.Set("path", path)
+		var diff apigen.GitFileDiff
+		o.json(http.MethodGet, "/git/diff", q, nil, http.StatusOK, &diff)
+		assert.Equal(t, &want, diff.ContentVersion, path)
+	}
+	// 根提交用树里的内容，不取同名工作区文件。
+	root := filesByPath(statusOf(t, o, url.Values{"scope": {"commit"}, "commit": {f.base}}))
+	assert.Equal(t, new(gitIn(t, rt.home, f.repo, "rev-parse", f.base+":img.bin")), root["img.bin"].ContentVersion)
+
+	gitIn(t, rt.home, f.repo, "add", "-u")
+	gitIn(t, rt.home, f.repo, "commit", "-qm", "rename and delete")
+	sha := gitIn(t, rt.home, f.repo, "rev-parse", "HEAD")
+	cq := url.Values{"scope": {"commit"}, "commit": {sha}}
+	committed := filesByPath(statusOf(t, o, cq))
+	require.Contains(t, committed, "del.txt")
+	assert.Nil(t, committed["del.txt"].ContentVersion)
+	renamed := gitIn(t, rt.home, f.repo, "rev-parse", sha+":renamed.txt")
+	assert.Equal(t, &renamed, committed["renamed.txt"].ContentVersion)
+	cq.Set("path", "renamed.txt")
+	cq.Set("oldPath", "old.txt")
+	var renamedDiff apigen.GitFileDiff
+	o.json(http.MethodGet, "/git/diff", cq, nil, http.StatusOK, &renamedDiff)
+	assert.Equal(t, &renamed, renamedDiff.ContentVersion)
+
+	mount := rt.linkedMountDir("lib")
+	gitIn(t, rt.home, rt.home, "clone", "-q", f.origin, mount)
+	writeFile(t, filepath.Join(mount, "a.txt"), "mounted\n")
+	writeFile(t, filepath.Join(mount, "oversize"), "")
+	require.NoError(t, os.Truncate(filepath.Join(mount, "oversize"), (512<<20)+1))
+	mq := url.Values{"mount": {"lib"}}
+	m := filesByPath(statusOf(t, o, mq))
+	require.Contains(t, m, "oversize")
+	assert.Nil(t, m["oversize"].ContentVersion)
+	want := gitIn(t, rt.home, mount, "hash-object", "a.txt")
+	assert.Equal(t, &want, m["a.txt"].ContentVersion)
+	for _, path := range []string{"a.txt", "oversize"} {
+		var diff apigen.GitFileDiff
+		mq.Set("path", path)
+		o.json(http.MethodGet, "/git/diff", mq, nil, http.StatusOK, &diff)
+		assert.Equal(t, m[path].ContentVersion, diff.ContentVersion, path)
+	}
+}
+
+func TestGitContentVersionCache(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a")
+	writeFile(t, path, "one")
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+	var cache gitBlobCache
+	scan := gitBlobScan{root: root, cache: &cache, remaining: 3}
+	fi, err := root.Lstat("a")
+	require.NoError(t, err)
+	first := scan.version(t.Context(), "a", fi)
+	require.NotNil(t, first)
+	require.Zero(t, scan.remaining)
+	// 读取预算耗尽后，只有缓存命中才能拿到版本；同大小同时间换 inode 必须失效。
+	assert.Equal(t, first, scan.version(t.Context(), "a", fi))
+	writeFile(t, path+".new", "two")
+	require.NoError(t, os.Chtimes(path+".new", fi.ModTime(), fi.ModTime()))
+	require.NoError(t, os.Rename(path+".new", path))
+	replaced, err := root.Lstat("a")
+	require.NoError(t, err)
+	assert.Nil(t, scan.version(t.Context(), "a", replaced))
+	scan.remaining = 3
+	next := scan.version(t.Context(), "a", replaced)
+	require.NotNil(t, next)
+	assert.NotEqual(t, first, next)
 }
 
 func TestGitCommitsAndBaseResolution(t *testing.T) {

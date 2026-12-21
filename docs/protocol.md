@@ -75,8 +75,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/orbs/{id}/fs/mkdir`|`mkdirOrbFs`|`FsPathRequest{path}`|`FsEntry`|
 |`POST /api/v1/orbs/{id}/fs/rename`|`renameOrbFs`|`FsRenameRequest{from, to, overwrite?}`|`FsEntry`（目标）|
 |`POST /api/v1/orbs/{id}/fs/delete`|`deleteOrbFs`|`FsPathRequest`|`204`|
-|`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?`, `scope?`, `commit?`, `base?`, `light?`, `bg?`|`GitStatus`|
-|`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`|`GitFileDiff`|
+|`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `light?`, `bg?`|`GitStatus`|
+|`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `bg?`|`GitFileDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`POST /api/v1/orbs/{id}/git/stage`|`stageOrbGit`|`GitPathsRequest{root?, paths[]}`|`204`|
 |`POST /api/v1/orbs/{id}/git/unstage`|`unstageOrbGit`|同上|`204`|
@@ -162,9 +162,15 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`uncommitted`|`HEAD`（未出生用空树 `4b825dc642cb6eb9a060e54bf8d69288fbee4904`）|工作区|
 |`commit`|`<sha>^1`（无父提交用空树）|`<sha>`|
 
+`GET /git/status` 的 `files[]` 和 `GET /git/diff` 的响应均可带 `contentVersion`（字符串）。主仓库 `root` 和关联仓库 `mount` 语义相同：它只标识**当前侧（to）的文件内容**，不是 patch、路径或暂存状态的版本。同一视图下，两次都有值时才可用相等判断内容未变；缺失不能当成相同。二进制、`large` 和 patch 截断不影响取值。
+
+- `commit`：取目标树的完整 blob ID，重命名按新路径取，不读取工作区。
+- `all` / `uncommitted`：对普通文件原始字节流式计算 Git blob ID（`git hash-object --no-filters`）。只改 mtime 不改版本。按绝对路径、文件身份、大小和高精度 mtime 缓存，Linux 还校验 ctime。
+- 删除、非 blob、工作区非普通文件、工作区单文件超过 512 MiB、读取失败或检测到读取期间变化时省略。完整 status 每次最多为未命中缓存的文件读取 1 GiB，预算不足的文件本次省略，后续轮询可补齐。工作区 `light=1` 不计算也不返回版本；`bg=1` 本身不影响版本。
+
 |路由|实现要点|
 |---|---|
-|`GET /git/status`|`git diff --no-ext-diff -M --name-status -z <from> [<to>]` 与同参数 `--numstat -z`；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
+|`GET /git/status`|`git diff --no-ext-diff -M --raw --numstat -z <from> [<to>]`（提交范围加 `--no-abbrev`）；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
 |`GET /git/diff`|`git diff --no-ext-diff -M -U3 <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U3 -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
 |`GET /git/commits`|`git log --format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s%x1e -n <limit+1> <mergeBase>..HEAD`（无基线时为 `HEAD`）；`ts` 换算为毫秒|
 |`POST /git/stage`|`GitPathsRequest`；`git add -A -- <paths>`|

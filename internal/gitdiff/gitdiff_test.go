@@ -90,7 +90,7 @@ func TestParseRawNumstat(t *testing.T) {
 		"-\t-\tbin.png\x00" +
 		"0\t1\tdel.txt\x00" +
 		"2\t1\tmod.txt\x00")
-	byPath, order := ParseRawNumstat(raw)
+	byPath, order := ParseRawNumstat(raw, 0)
 	want := []string{"b.txt", "bin.png", "del.txt", "mod.txt"}
 	if len(order) != len(want) {
 		t.Fatalf("order = %q", order)

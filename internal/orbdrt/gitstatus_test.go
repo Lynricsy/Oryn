@@ -35,6 +35,8 @@ func TestGitStatusLight(t *testing.T) {
 	light := filesByPath(statusOf(t, o, url.Values{"scope": {"uncommitted"}, "light": {"1"}}))
 	require.Contains(t, light, "new.txt")
 	assert.Nil(t, light["new.txt"].Additions, "未跟踪文件不读内容")
+	assert.Nil(t, light["new.txt"].ContentVersion)
+	assert.Nil(t, light["a.txt"].ContentVersion)
 	assert.False(t, light["blob.bin"].Binary, "未跟踪文件不读内容")
 	assert.Equal(t, apigen.GitFileChangeStatusDeleted, light["old.txt"].Status, "不做重命名检测")
 	assert.Equal(t, apigen.GitFileChangeStatusAdded, light["renamed.txt"].Status)

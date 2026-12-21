@@ -18615,6 +18615,8 @@ export interface components {
             path: string;
             /** @description 重命名 / 复制前的路径 */
             oldPath?: string;
+            /** @description orb 比较范围当前侧的完整 Git blob ID。工作区轻量查询、删除或无法可靠确定时省略；缺失不表示内容相同。 */
+            contentVersion?: string;
             /** @enum {string} */
             status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typechange" | "untracked" | "conflicted";
             /** @description 新增行数；二进制或过大的未跟踪文件省略 */
@@ -18648,6 +18650,8 @@ export interface components {
         GitFileDiff: {
             path: string;
             oldPath?: string;
+            /** @description 与 orb GitFileChange 同义的当前侧 Git blob ID，不依赖 patch。删除或无法可靠确定时省略。 */
+            contentVersion?: string;
             /**
              * @description `text` 有 patch；`binary` 二进制（patch 为空）；`large` 未跟踪且 >4MiB（patch 为空）
              * @enum {string}

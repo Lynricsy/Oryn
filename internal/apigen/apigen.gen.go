@@ -12388,6 +12388,9 @@ type GitFileChange struct {
 	Additions *int `json:"additions,omitempty"`
 	Binary    bool `json:"binary"`
 
+	// ContentVersion orb 比较范围当前侧的完整 Git blob ID。工作区轻量查询、删除或无法可靠确定时省略；缺失不表示内容相同。
+	ContentVersion *string `json:"contentVersion,omitempty"`
+
 	// Deletions 删除行数；二进制或过大的未跟踪文件省略
 	Deletions *int `json:"deletions,omitempty"`
 
@@ -12410,6 +12413,9 @@ type GitFileChangeStatus string
 
 // GitFileDiff defines model for GitFileDiff.
 type GitFileDiff struct {
+	// ContentVersion 与 orb GitFileChange 同义的当前侧 Git blob ID，不依赖 patch。删除或无法可靠确定时省略。
+	ContentVersion *string `json:"contentVersion,omitempty"`
+
 	// Kind `text` 有 patch；`binary` 二进制（patch 为空）；`large` 未跟踪且 >4MiB（patch 为空）
 	Kind    GitFileDiffKind `json:"kind"`
 	OldPath *string         `json:"oldPath,omitempty"`

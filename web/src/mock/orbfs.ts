@@ -610,8 +610,19 @@ async function handleFs(
 	return fail(404, "not_found", `mock: ${m} fs/${op}`);
 }
 
-function publicFile({ patch: _patch, ...f }: GitFile): S["GitFileChange"] {
-	return f;
+/** 模拟内容版本：工作区随 fs/file 的写入变化，提交及仅存在于 Git 夹具的文件使用固定内容。 */
+function contentVersion(
+	fs: OrbFs,
+	repo: string,
+	file: GitFile,
+	commit: boolean,
+): string | undefined {
+	if (file.status === "deleted") return undefined;
+	const node = commit ? undefined : fs.nodes.get(`${repo}/${file.path}`);
+	const data = node?.type === "file" ? node.data : enc.encode(file.patch);
+	let h = 0x811c9dc5;
+	for (const b of data) h = Math.imul(h ^ b, 0x01000193);
+	return `mock-${(h >>> 0).toString(16)}`;
 }
 
 async function handleGit(
@@ -685,6 +696,7 @@ async function handleGit(
 		} else if (scope === "uncommitted") files = git.files;
 		else files = [...git.commits.flatMap((c) => c.files), ...git.files];
 		const byPath = new Map(files.map((f) => [f.path, f]));
+		const light = ["1", "true"].includes(url.searchParams.get("light") ?? "");
 		return json({
 			repo: true,
 			root: repoDir,
@@ -692,7 +704,17 @@ async function handleGit(
 			head: git.commits[0]?.sha,
 			base,
 			scope,
-			files: [...byPath.values()].map(publicFile),
+			files: [...byPath.values()].map((file) => {
+				const { patch: _patch, ...change } = file;
+				if (!light || scope === "commit")
+					change.contentVersion = contentVersion(
+						fs,
+						repoDir,
+						file,
+						scope === "commit",
+					);
+				return change;
+			}),
 			truncated: false,
 		} satisfies S["GitStatus"]);
 	}
@@ -717,6 +739,7 @@ async function handleGit(
 		return json({
 			path: f.path,
 			oldPath: f.oldPath,
+			contentVersion: contentVersion(fs, repoDir, f, scope === "commit"),
 			kind: f.binary ? "binary" : "text",
 			patch: f.patch,
 			truncated: false,
