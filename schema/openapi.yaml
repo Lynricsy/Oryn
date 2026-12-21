@@ -2293,8 +2293,12 @@ paths:
           schema: { type: integer, format: int64, minimum: 0 }
         - name: acknowledgeFindings
           in: query
-          description: 已检查密钥扫描命中项，仍然下载
+          description: 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。
           schema: { type: boolean, default: false }
+        - name: ackToken
+          in: query
+          description: 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。
+          schema: { type: string }
       responses:
         '200':
           description: UTF-8 对话附件
@@ -2312,10 +2316,10 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Entry' }
         '409':
-          description: 检测到疑似密钥，尚未确认
+          description: 检测到疑似密钥，或确认指纹缺失、过期。须重新检查本次扫描结果。
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ShareScanConflict' }
+              schema: { $ref: '#/components/schemas/ThreadExportConflict' }
         default: { $ref: '#/components/responses/Error' }
 
   /api/v1/threads/{id}/shares:
@@ -23853,15 +23857,29 @@ components:
         truncated:
           type: boolean
           description: 命中超过 200 项，只返回前 200 项
+    ThreadExportConflict:
+      allOf:
+        - $ref: '#/components/schemas/ShareScanConflict'
+        - type: object
+          required: [scanToken, untilSeq]
+          properties:
+            scanToken:
+              type: string
+              description: 本次导出的不透明确认指纹，重试时原样传给 ackToken
+            untilSeq:
+              type: integer
+              format: int64
+              description: 本次实际使用的序号上界（含）
+    ShareScanConflictCode:
+      type: string
+      enum: [secrets_found]
+      x-enum-varnames: [ShareScanConflictCodeSecretsFound]
     ShareScanConflict:
       type: object
       description: '分享、导出或发布时的 409 体：扫描有命中且未确认'
       required: [code, message, scan]
       properties:
-        code:
-          type: string
-          enum: [secrets_found]
-          x-enum-varnames: [ShareScanConflictCodeSecretsFound]
+        code: { $ref: '#/components/schemas/ShareScanConflictCode' }
         message: { type: string }
         scan: { $ref: '#/components/schemas/ShareScan' }
     PublishedFile:

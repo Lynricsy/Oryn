@@ -775,15 +775,23 @@ func newThreadExportCmd() *cobra.Command {
 				return err
 			}
 			q := url.Values{"format": {format}}
-			if yes {
-				q.Set("acknowledgeFindings", "true")
-			}
-			body, err := c.getRaw(cmd.Context(), "/api/v1/threads/"+url.PathEscape(args[0])+"/export?"+q.Encode())
-			if err != nil {
-				var ae *apiError
-				if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Code == "secrets_found" {
+			endpoint := "/api/v1/threads/" + url.PathEscape(args[0]) + "/export?"
+			body, err := c.getRaw(cmd.Context(), endpoint+q.Encode())
+			var ae *apiError
+			if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Code == "secrets_found" {
+				if !yes {
 					return fmt.Errorf("%w；确认要导出含疑似密钥的对话后，请加 --yes 重试", err)
 				}
+				var conflict apigen.ThreadExportConflict
+				if json.Unmarshal(ae.Body, &conflict) != nil || conflict.ScanToken == "" {
+					return fmt.Errorf("%w；未取得扫描指纹，无法确认", err)
+				}
+				// --yes 只对本次调用的首次扫描有效，版本变化时不继续自动确认。
+				q.Set("acknowledgeFindings", "true")
+				q.Set("ackToken", conflict.ScanToken)
+				body, err = c.getRaw(cmd.Context(), endpoint+q.Encode())
+			}
+			if err != nil {
 				return err
 			}
 			defer body.Close()

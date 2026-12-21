@@ -26,8 +26,7 @@ func (s *Server) ExportThread(w http.ResponseWriter, r *http.Request, id apigen.
 		WriteError(w, http.StatusBadRequest, "invalid_request", "expected 0 <= after <= untilSeq")
 		return
 	}
-	ack := p.AcknowledgeFindings != nil && *p.AcknowledgeFindings
-	data, err := svc.Export(r.Context(), id, p.Format, after, p.UntilSeq, ack)
+	data, err := svc.Export(r.Context(), id, after, p)
 	if err != nil {
 		writeThreadShareErr(w, err)
 		return

@@ -43,7 +43,7 @@ func TestThreadExportConfirm(t *testing.T) {
 	f := threadExportAPI(t)
 	const route = "GET /api/v1/threads/T-1/export"
 	f.json(route, http.StatusConflict, map[string]any{
-		"code": "secrets_found", "message": "检测到密钥",
+		"code": "secrets_found", "message": "检测到密钥", "scanToken": "scan-1", "untilSeq": 5,
 		"scan": map[string]any{"findings": []any{map[string]any{"rule": "vault_secret", "count": 1}}, "scanned": 1, "truncated": false},
 	})
 	file := filepath.Join(t.TempDir(), "对话.html")
@@ -61,7 +61,13 @@ func TestThreadExportConfirm(t *testing.T) {
 	require.Len(t, f.requests(), 1, "不自动确认重试")
 
 	const html = "<!doctype html><p>完整对话</p>"
-	f.raw(route, "text/html", html)
+	f.mu.Lock()
+	first := f.routes[route]
+	f.routes[route] = func(w http.ResponseWriter, b []byte) {
+		first(w, b)
+		f.raw(route, "text/html", html)
+	}
+	f.mu.Unlock()
 	out, _, err = runOryn(t, append(args, "--yes")...)
 	require.NoError(t, err)
 	assert.Empty(t, out)
@@ -69,11 +75,23 @@ func TestThreadExportConfirm(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, html, string(data))
 	reqs := f.requests()
-	require.Len(t, reqs, 2)
-	q, err := url.ParseQuery(reqs[1].RawQuery)
+	require.Len(t, reqs, 3)
+	assert.Equal(t, "format=html", reqs[1].RawQuery)
+	q, err := url.ParseQuery(reqs[2].RawQuery)
 	require.NoError(t, err)
 	assert.Equal(t, "html", q.Get("format"))
 	assert.Equal(t, "true", q.Get("acknowledgeFindings"))
+	assert.Equal(t, "scan-1", q.Get("ackToken"))
+
+	f.json(route, http.StatusConflict, map[string]any{
+		"code": "secrets_found", "message": "扫描版本变化", "scanToken": "scan-2", "untilSeq": 6,
+	})
+	_, _, err = runOryn(t, append(args, "--yes")...)
+	require.ErrorAs(t, err, &ae)
+	require.Len(t, f.requests(), 5, "第二次 409 后不继续自动确认")
+	data, err = os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, html, string(data))
 }
 
 func TestThreadExportFailure(t *testing.T) {

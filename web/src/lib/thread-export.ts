@@ -3,9 +3,16 @@ import type { operations } from "../api/schema";
 import { isRecord } from "../tool-render/util";
 import { dispositionName } from "./artifacts/download";
 
-export type ThreadExportOptions =
-	operations["exportThread"]["parameters"]["query"];
-export type ThreadExportConflict = Schemas["ShareScanConflict"];
+type ExportQuery = operations["exportThread"]["parameters"]["query"];
+export type ThreadExportOptions = Omit<
+	ExportQuery,
+	"ackToken" | "acknowledgeFindings"
+> &
+	(
+		| { acknowledgeFindings?: false; ackToken?: never }
+		| { acknowledgeFindings: true; ackToken: string }
+	);
+export type ThreadExportConflict = Schemas["ThreadExportConflict"];
 
 /** 仅扫描命中可以在确认后重发；其余错误仍交给通用错误处理。 */
 export function isThreadExportConflict(
@@ -16,6 +23,9 @@ export function isThreadExportConflict(
 	return (
 		isRecord(body) &&
 		body.code === "secrets_found" &&
+		typeof body.scanToken === "string" &&
+		body.scanToken !== "" &&
+		typeof body.untilSeq === "number" &&
 		typeof body.message === "string" &&
 		isRecord(body.scan) &&
 		Array.isArray(body.scan.findings) &&

@@ -3,7 +3,11 @@ package share
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -11,9 +15,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
+// ExportConflict 要求客户端展示本次扫描结果，并在确认时带回本次指纹。
+type ExportConflict apigen.ThreadExportConflict
+
+func (c *ExportConflict) Error() string { return c.Message }
+
 // Export 按分享创建时的分支范围导出私有对话。先固定当前叶子的完整链，再裁剪序号，
 // 避免把上界之前恰好排在最后的已撤销分支当成当前分支。
-func (s *Service) Export(ctx context.Context, id string, format apigen.ExportThreadParamsFormat, after int64, until *int64, ack bool) ([]byte, error) {
+func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.ExportThreadParams) ([]byte, error) {
 	th, err := s.getThread(ctx, id)
 	if err != nil {
 		return nil, err
@@ -31,8 +40,20 @@ func (s *Service) Export(ctx context.Context, id string, format apigen.ExportThr
 	if err != nil {
 		return nil, err
 	}
-	if until != nil {
-		sc.until = min(*until, sc.until)
+	if p.UntilSeq != nil {
+		sc.until = min(*p.UntilSeq, sc.until)
+	}
+	format := p.Format
+	// 绑定本次选择的版本而不是仅绑定扫描预览。即使用户给了固定上界，换叶子也应重新确认。
+	mac := hmac.New(sha256.New, s.cfg.RoleKeySecret)
+	mac.Write([]byte("oryn-thread-export-v1\x00"))
+	meta := json.NewEncoder(mac)
+	var tip int64
+	if len(sc.branch) > 0 {
+		tip = sc.branch[len(sc.branch)-1]
+	}
+	if err := meta.Encode([]any{id, format, after, sc.until, sc.leaf, tip}); err != nil {
+		return nil, err
 	}
 	var out bytes.Buffer
 	var doc *transcript.ExportDocument
@@ -41,13 +62,10 @@ func (s *Service) Export(ctx context.Context, id string, format apigen.ExportThr
 	} else {
 		doc = transcript.NewExportDocument(&out, th.Title, format == apigen.ThreadExportHTML)
 	}
-	var needles []vaultNeedle
-	var scan apigen.ShareScan
-	if !ack {
-		needles = s.vaultNeedles(ctx)
-		if doc != nil {
-			addFindings(&scan, scanText(titleFindingID, th.Title, needles))
-		}
+	needles := s.vaultNeedles(ctx)
+	scan := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
+	if doc != nil {
+		addFindings(&scan, scanText(titleFindingID, th.Title, needles))
 	}
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
@@ -57,16 +75,14 @@ func (s *Service) Export(ctx context.Context, id string, format apigen.ExportThr
 			return nil
 		}
 		// 工具的 details、参数和被节选掉的结果也要检查，不能只看可见正文。
-		if !ack {
-			scan.Scanned++
-			if !scan.Truncated {
-				addFindings(&scan, scanExportEntry(e, needles))
-			}
-		}
-		if len(scan.Findings) != 0 {
-			return nil
+		scan.Scanned++
+		if !scan.Truncated {
+			addFindings(&scan, scanExportEntry(e, needles))
 		}
 		if doc != nil {
+			// 文件中只有节选，指纹还应覆盖完整工具结果；长度定界避免相邻条目粘连。
+			fmt.Fprintf(mac, "%d:%d:", e.Seq, len(e.Payload))
+			mac.Write(e.Payload)
 			return doc.Add(e)
 		}
 		if out.Len() > 1 {
@@ -77,9 +93,6 @@ func (s *Service) Export(ctx context.Context, id string, format apigen.ExportThr
 	if err != nil {
 		return nil, err
 	}
-	if len(scan.Findings) > 0 {
-		return nil, &ScanError{Scan: scan}
-	}
 	if doc != nil {
 		doc.Close()
 	} else {
@@ -87,17 +100,43 @@ func (s *Service) Export(ctx context.Context, id string, format apigen.ExportThr
 	}
 	// 渲染可能产生新命中（如 Markdown 实体解码），JSON 还含条目元数据。
 	// 必须在发响应头之前扫描实际返回的同一份字节，不二次读库或重渲染。
-	if !ack {
-		findings := scanBytes(out.Bytes(), needles, func(f apigen.ShareFinding) apigen.ShareFinding {
-			f.EntryID = id + "." + string(format)
-			return f
-		})
-		if len(findings) > 0 {
-			addFindings(&scan, findings)
-			return nil, &ScanError{Scan: scan}
+	fileHits := scanBytes(out.Bytes(), needles, func(f apigen.ShareFinding) apigen.ShareFinding {
+		f.EntryID = id + "." + string(format)
+		return f
+	})
+	// 原始条目已报告的命中保留其定位，只补充文件里额外出现的次数。
+	for _, hit := range fileHits {
+		for _, prev := range scan.Findings {
+			if prev.Rule == hit.Rule && prev.Preview == hit.Preview && (hit.SecretName == nil || (prev.SecretName != nil && *prev.SecretName == *hit.SecretName)) {
+				hit.Count -= prev.Count
+			}
+		}
+		if hit.Count > 0 {
+			addFindings(&scan, []apigen.ShareFinding{hit})
 		}
 	}
-	return out.Bytes(), nil
+	ack := p.AcknowledgeFindings != nil && *p.AcknowledgeFindings
+	if len(scan.Findings) == 0 && !ack && p.AckToken == nil {
+		return out.Bytes(), nil
+	}
+	// 绑定下载字节和规则命中（例如密钥库变化）；只放行本次重算一致的响应。
+	digest := sha256.Sum256(out.Bytes())
+	mac.Write(digest[:])
+	if err := meta.Encode(scan); err != nil {
+		return nil, err
+	}
+	token := hex.EncodeToString(mac.Sum(nil))
+	if ack && p.AckToken != nil && hmac.Equal([]byte(*p.AckToken), []byte(token)) {
+		return out.Bytes(), nil
+	}
+	message := "transcript contains secret-like strings"
+	if ack || p.AckToken != nil {
+		message = "export confirmation missing or stale; review the current scan"
+	}
+	return nil, &ExportConflict{
+		Code: apigen.ShareScanConflictCodeSecretsFound, Message: message, Scan: scan,
+		ScanToken: token, UntilSeq: sc.until,
+	}
 }
 
 // JSON 的 Unicode 和斜杠转义可能把密钥拆开。此时还要按解码后的键和值检查，

@@ -28,6 +28,11 @@ func (s *Server) shareSvc(w http.ResponseWriter) (*share.Service, bool) {
 
 // writeThreadShareErr 写出分享服务的错误：*share.Error 按其状态码，附件服务的错误按附件领域的映射。
 func writeThreadShareErr(w http.ResponseWriter, err error) {
+	var conflict *share.ExportConflict
+	if errors.As(err, &conflict) {
+		WriteJSON(w, http.StatusConflict, conflict)
+		return
+	}
 	var scanErr *share.ScanError
 	if errors.As(err, &scanErr) {
 		WriteJSON(w, http.StatusConflict, apigen.ShareScanConflict{

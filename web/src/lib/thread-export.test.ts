@@ -84,9 +84,11 @@ describe("对话导出", () => {
 			});
 			expect(JSON.stringify(error.body)).not.toContain(marker);
 
+			expect(error.body.untilSeq).toBe(4);
 			const { blob, filename } = await exportThread(MAIN_THREAD, {
 				format,
 				acknowledgeFindings: true,
+				ackToken: error.body.scanToken,
 			});
 			expect(filename).toBe(`${MAIN_THREAD}.${format}`);
 			const text = await blob.text();
@@ -119,6 +121,33 @@ describe("对话导出", () => {
 			expect(selected).not.toContain("看一下");
 		},
 	);
+
+	it("追加消息或切换叶子后不接受旧的确认指纹", async () => {
+		const server = conversation();
+		const scan = async (ackToken?: string) => {
+			const error = await exportThread(
+				MAIN_THREAD,
+				ackToken
+					? { format: "md", acknowledgeFindings: true, ackToken }
+					: { format: "md" },
+			).catch((e: unknown) => e);
+			if (!isThreadExportConflict(error)) throw new Error("未要求重新确认");
+			return error.body;
+		};
+		const initial = await scan();
+		server.entries
+			.get(MAIN_THREAD)
+			?.push(message(5, "e4", { role: "user", content: marker }));
+		const added = await scan(initial.scanToken);
+		expect(added.untilSeq).toBe(5);
+		expect(added.scanToken).not.toBe(initial.scanToken);
+		const thread = server.threads.get(MAIN_THREAD);
+		if (!thread) throw new Error("缺少工作线程样本");
+		server.threads.set(thread.id, { ...thread, leafEntryId: "e2" });
+		const switched = await scan(added.scanToken);
+		expect(switched.scanToken).not.toBe(added.scanToken);
+		expect(switched.scan.findings[0]?.entryId).toBe("e2");
+	});
 
 	it("先回溯活动分支再按序号过滤，截止在旧分支时不导出旧分支", async () => {
 		conversation();

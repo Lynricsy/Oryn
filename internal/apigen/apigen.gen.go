@@ -20452,7 +20452,7 @@ type ShareScanConflict struct {
 	Scan    ShareScan             `json:"scan"`
 }
 
-// ShareScanConflictCode defines model for ShareScanConflict.Code.
+// ShareScanConflictCode defines model for ShareScanConflictCode.
 type ShareScanConflictCode string
 
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
@@ -21235,6 +21235,19 @@ type ThreadExecutorRunnerKind string
 type ThreadExecutorRunnerWorktree struct {
 	// Name worktree 与分支的名字（目录 `<repo 的父目录>/<repo 名>-<name>`，重名依次加 `-2`、`-3`…）
 	Name string `json:"name"`
+}
+
+// ThreadExportConflict defines model for ThreadExportConflict.
+type ThreadExportConflict struct {
+	Code    ShareScanConflictCode `json:"code"`
+	Message string                `json:"message"`
+	Scan    ShareScan             `json:"scan"`
+
+	// ScanToken 本次导出的不透明确认指纹，重试时原样传给 ackToken
+	ScanToken string `json:"scanToken"`
+
+	// UntilSeq 本次实际使用的序号上界（含）
+	UntilSeq int64 `json:"untilSeq"`
 }
 
 // ThreadID `T-<uuidv7>`
@@ -24409,8 +24422,11 @@ type ExportThreadParams struct {
 	// UntilSeq 包含此序号，默认线程当前 last_seq
 	UntilSeq *int64 `form:"untilSeq,omitempty" json:"untilSeq,omitempty"`
 
-	// AcknowledgeFindings 已检查密钥扫描命中项，仍然下载
+	// AcknowledgeFindings 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。
 	AcknowledgeFindings *bool `form:"acknowledgeFindings,omitempty" json:"acknowledgeFindings,omitempty"`
+
+	// AckToken 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。
+	AckToken *string `form:"ackToken,omitempty" json:"ackToken,omitempty"`
 }
 
 // ExportThreadParamsFormat defines parameters for ExportThread.
@@ -50127,6 +50143,19 @@ func (siw *ServerInterfaceWrapper) ExportThread(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "acknowledgeFindings"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "acknowledgeFindings", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ackToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ackToken", r.URL.Query(), &params.AckToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ackToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ackToken", Err: err})
 		}
 		return
 	}

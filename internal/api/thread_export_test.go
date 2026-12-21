@@ -68,7 +68,7 @@ func TestThreadExport(t *testing.T) {
 			require.Equal(t, 409, blocked.Code)
 			assert.Empty(t, blocked.Header().Get("Content-Disposition"))
 			assert.NotContains(t, blocked.Body.String(), marker)
-			var c apigen.ShareScanConflict
+			var c apigen.ThreadExportConflict
 			require.NoError(t, json.Unmarshal(blocked.Body.Bytes(), &c))
 			assert.Equal(t, apigen.ShareScanConflictCodeSecretsFound, c.Code)
 			require.Len(t, c.Scan.Findings, 1)
@@ -78,7 +78,10 @@ func TestThreadExport(t *testing.T) {
 			assert.Contains(t, clean.Body.String(), "第一问")
 			assert.NotContains(t, clean.Body.String(), "旧分支")
 			assert.NotContains(t, clean.Body.String(), "第二问")
-			w := get(tid, q+"&acknowledgeFindings=true")
+			require.Equal(t, int64(6), c.UntilSeq)
+			require.NotEmpty(t, c.ScanToken)
+			assert.Equal(t, 409, get(tid, q+"&acknowledgeFindings=true").Code)
+			w := get(tid, q+"&acknowledgeFindings=true&ackToken="+c.ScanToken)
 			require.Equal(t, 200, w.Code)
 			assert.Equal(t, media, strings.Split(w.Header().Get("Content-Type"), ";")[0])
 			disp, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
@@ -121,4 +124,38 @@ func TestThreadExport(t *testing.T) {
 	assert.Equal(t, 409, get(tid, "format=md&after=7&untilSeq=8").Code)
 	assert.Equal(t, 409, get(tid, "format=html&after=8").Code)
 	assert.Equal(t, 200, get(tid, "format=md&after=8").Code)
+
+	// 即使确认时给了旧上界，换叶子也要重新确认；同一叶子原地改写则只有内容摘要能发现。
+	conflict := func(query string) apigen.ThreadExportConflict {
+		t.Helper()
+		w := get(tid, query)
+		require.Equal(t, 409, w.Code)
+		var c apigen.ThreadExportConflict
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &c))
+		require.NotEmpty(t, c.ScanToken)
+		return c
+	}
+	const confirm = "format=md&acknowledgeFindings=true&ackToken="
+	initial := conflict("format=md")
+	assert.Equal(t, 200, get(tid, confirm+initial.ScanToken).Code)
+	conflict("format=json&acknowledgeFindings=true&ackToken=" + initial.ScanToken)
+	conflict(confirm + initial.ScanToken + "&after=1")
+	put("new", "html", "message", `"message":{"role":"user","content":"`+marker+`"}`)
+	require.NoError(t, st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{ID: tid, LeafEntryID: new("new")}))
+	added := conflict(confirm + initial.ScanToken)
+	assert.Equal(t, int64(10), added.UntilSeq)
+	assert.NotEqual(t, initial.ScanToken, added.ScanToken)
+	assert.Equal(t, 200, get(tid, confirm+added.ScanToken).Code)
+	// 只改工具结果里不出现在 Markdown 节选中的字段，扫描预览和文件本身都不变。
+	put("r2", "a2", "message", `"message":{"role":"toolResult","toolCallId":"c1","toolName":"lookup","content":[{"type":"text","text":"结果正文"}],"details":{"nested":[{"value":"sk-X`+strings.Repeat("Z", 21)+`XX"}]}}`)
+	rewritten := conflict(confirm + added.ScanToken)
+	assert.NotEqual(t, added.ScanToken, rewritten.ScanToken)
+	limited := conflict("format=md&untilSeq=6")
+	require.NoError(t, st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{ID: tid, LeafEntryID: new("html")}))
+	switched := conflict(confirm + limited.ScanToken + "&untilSeq=6")
+	assert.NotEqual(t, limited.ScanToken, switched.ScanToken)
+	assert.Equal(t, 200, get(tid, confirm+switched.ScanToken+"&untilSeq=6").Code)
+	require.NoError(t, st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{ID: tid, LeafEntryID: new("a1")}))
+	clean := conflict(confirm + switched.ScanToken + "&untilSeq=6")
+	assert.Empty(t, clean.Scan.Findings)
 }

@@ -1915,23 +1915,47 @@ export class MockServer {
 				return json({ code: "invalid_request", message: "export" }, 400);
 
 			// 先按当前叶子回溯，再裁范围；否则 untilSeq 可能把旧分支当作活动分支。
-			const entries = activeBranch(
-				this.entries.get(tid) ?? [],
-				thread.leafEntryId,
-			)
+			const list = this.entries.get(tid) ?? [];
+			const leaf = thread.leafEntryId ?? this.leafOf(tid, list);
+			const untilSeq = Math.min(until, list.at(-1)?.seq ?? 0);
+			const entries = activeBranch(list, leaf)
 				.flat()
 				.filter(
 					(e) =>
 						e.seq > after &&
-						e.seq <= until &&
+						e.seq <= untilSeq &&
 						(format === "json" || e.type === "message"),
 				);
 			const content = renderThreadExport(entries, format);
-			if (ack !== "true") {
-				const scan = this.scanShare(entries, content);
-				if (scan.findings.length)
+			const scan = this.scanShare(entries, content);
+			if (scan.findings.length || ack === "true" || q.has("ackToken")) {
+				const digest = await crypto.subtle.digest(
+					"SHA-256",
+					new TextEncoder().encode(
+						JSON.stringify([
+							tid,
+							format,
+							leaf,
+							after,
+							untilSeq,
+							entries,
+							content,
+							scan,
+						]),
+					),
+				);
+				const scanToken = Array.from(new Uint8Array(digest), (b) =>
+					b.toString(16).padStart(2, "0"),
+				).join("");
+				if (ack !== "true" || q.get("ackToken") !== scanToken)
 					return json(
-						{ code: "secrets_found", message: "发现疑似密钥", scan },
+						{
+							code: "secrets_found",
+							message: "请检查最新扫描结果",
+							scan,
+							scanToken,
+							untilSeq,
+						},
 						409,
 					);
 			}

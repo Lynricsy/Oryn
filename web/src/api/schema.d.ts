@@ -18528,10 +18528,20 @@ export interface components {
             /** @description 命中超过 200 项，只返回前 200 项 */
             truncated: boolean;
         };
+        ThreadExportConflict: components["schemas"]["ShareScanConflict"] & {
+            /** @description 本次导出的不透明确认指纹，重试时原样传给 ackToken */
+            scanToken: string;
+            /**
+             * Format: int64
+             * @description 本次实际使用的序号上界（含）
+             */
+            untilSeq: number;
+        };
+        /** @enum {string} */
+        ShareScanConflictCode: "secrets_found";
         /** @description 分享、导出或发布时的 409 体：扫描有命中且未确认 */
         ShareScanConflict: {
-            /** @enum {string} */
-            code: "secrets_found";
+            code: components["schemas"]["ShareScanConflictCode"];
             message: string;
             scan: components["schemas"]["ShareScan"];
         };
@@ -24287,8 +24297,10 @@ export interface operations {
                 after?: number;
                 /** @description 包含此序号，默认线程当前 last_seq */
                 untilSeq?: number;
-                /** @description 已检查密钥扫描命中项，仍然下载 */
+                /** @description 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。 */
                 acknowledgeFindings?: boolean;
+                /** @description 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。 */
+                ackToken?: string;
             };
             header?: never;
             path: {
@@ -24311,13 +24323,13 @@ export interface operations {
                     "application/json": components["schemas"]["Entry"][];
                 };
             };
-            /** @description 检测到疑似密钥，尚未确认 */
+            /** @description 检测到疑似密钥，或确认指纹缺失、过期。须重新检查本次扫描结果。 */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShareScanConflict"];
+                    "application/json": components["schemas"]["ThreadExportConflict"];
                 };
             };
             default: components["responses"]["Error"];
