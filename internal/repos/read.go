@@ -493,7 +493,7 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 	if err != nil {
 		return out, err
 	}
-	byPath, order := gitdiff.ParseRawNumstat(raw.out)
+	byPath, order := gitdiff.ParseRawNumstat(raw.out, 0)
 	out.Truncated = raw.truncated
 	for _, p := range order {
 		c := byPath[p]

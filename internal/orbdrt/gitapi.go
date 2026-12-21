@@ -610,12 +610,16 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, li
 		renames = "--no-renames"
 	}
 	// 单次 --raw --numstat -z 替代原先的 --name-status + --numstat 两次完整 diff，省去重复的 -M 重命名检测。
-	diffArgs := append([]string{"diff", "--no-ext-diff", renames, "--raw", "--numstat", "-z"}, rng.args()...)
+	diffArgs := []string{"diff", "--no-ext-diff", renames, "--raw", "--numstat", "-z"}
+	if !rng.worktree {
+		diffArgs = append(diffArgs, "--no-abbrev")
+	}
+	diffArgs = append(diffArgs, rng.args()...)
 	combined, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, append(diffArgs, "--")...)
 	if err != nil {
 		return nil, false, err
 	}
-	byPath, order := gitdiff.ParseRawNumstat(combined)
+	byPath, order := gitdiff.ParseRawNumstat(combined, len(rng.to))
 	add := func(c *apigen.GitFileChange) {
 		if _, ok := byPath[c.Path]; !ok {
 			order = append(order, c.Path)
@@ -645,6 +649,9 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, li
 			break
 		}
 		files = append(files, *byPath[p])
+	}
+	if rng.worktree && !light && len(files) > 0 {
+		r.worktreeVersions(ctx, top, rng, files)
 	}
 	return files, truncated, nil
 }
@@ -858,26 +865,29 @@ func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
 	var out []byte
 	var truncated bool
 	untracked := false
+	var before os.FileInfo
 	if st.rng.worktree {
-		ls, _, err := r.gitOK(ctx, top, nil, 64<<10, "ls-files", "--others", "--exclude-standard", "-z", "--", literal(path))
+		// 只为 git 可见的文件提供版本，不读取被忽略的路径或 .git 内部文件。
+		ls, _, err := r.gitOK(ctx, top, nil, 64<<10, "ls-files", "-t", "--cached", "--others", "--exclude-standard", "-z", "--", literal(path))
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		untracked = slices.Contains(gitdiff.NULFields(ls), path)
+		for _, record := range gitdiff.NULFields(ls) {
+			if len(record) > 2 && record[2:] == path {
+				untracked = record[0] == '?'
+				before, err = os.Lstat(filepath.Join(top, path))
+				if err != nil && untracked {
+					writeErr(w, err)
+					return
+				}
+				break
+			}
+		}
 	}
-	if untracked {
-		abs := filepath.Join(top, path)
-		fi, err := os.Lstat(abs)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if fi.Size() > untrackedDiffBytes {
-			res.Kind = apigen.Large
-			writeJSON(w, http.StatusOK, res)
-			return
-		}
+	if untracked && before.Size() > untrackedDiffBytes {
+		res.Kind = apigen.Large
+	} else if untracked {
 		gr, err := r.git(ctx, top, nil, maxPatchBytes, "diff", "--no-index", "--no-ext-diff", "-U3", "--", "/dev/null", path)
 		if err != nil {
 			writeErr(w, err)
@@ -908,6 +918,7 @@ func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
+	res.ContentVersion = r.diffVersion(ctx, top, st.rng, path, before)
 	if truncated {
 		out = gitdiff.CutTruncated(out)
 		res.Truncated = true

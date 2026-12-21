@@ -2306,6 +2306,8 @@ export class MockServer {
 				return json({ code: "orb_not_ready", message: orb.state }, 409);
 			return mockSQLite(sqlite[2], url.searchParams);
 		}
+		// 演示审阅刷新：用 PUT fs/file 覆盖 data.bin，再查 git/status 和 git/diff；
+		// 即使同大小、无 patch，两个响应的 contentVersion 也会一起变化。
 		const orbRes = await handleOrbFetch(req, this.runnerScope);
 		if (orbRes) return orbRes;
 		const p = path.slice("/api/v1/".length);

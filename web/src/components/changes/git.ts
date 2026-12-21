@@ -2,6 +2,7 @@
 import { api, type Schemas, unwrap } from "../../api/client";
 
 export type GitStatus = Schemas["GitStatus"];
+/** status 文件项与 diff 透传 contentVersion?: string；缺失时无法据此判断内容是否相同。 */
 export type GitFileChange = Schemas["GitFileChange"];
 export type GitFileDiff = Schemas["GitFileDiff"];
 export type GitCommit = Schemas["GitCommit"];
@@ -126,7 +127,7 @@ export function isAbort(e: unknown): boolean {
 
 /**
  * `bg=true`：后台轮询，orb 不可用时 409 `orb_not_ready`，不唤醒、不计用户交互。
- * `light=true`：轻量状态（后台改动提示用）：不做重命名检测、不读未跟踪文件（无行数），orbd 只跑 git 不扫文件内容。
+ * `light=true`：轻量状态（后台改动提示用）：不做重命名检测、不读未跟踪文件（无行数），工作区不返回 contentVersion。
  */
 export function getGitStatus(
 	target: GitTarget,
