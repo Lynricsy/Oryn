@@ -114,14 +114,14 @@ func TestArtifactAssistantTools(t *testing.T) {
 	errText(t, e.call(asst, ToolUpdateArtifact, `{"id":"`+id+`","baseVersion":3,"html":"<p>x</p>"}`, true), artifacts.CodeDeleted)
 }
 
-// M14 1.8 / M19 1.5：Space 协调者没有 artifact 工具（调用回 unknown_tool，工具表与系统提示里都没有）；助手的工具表有
+// M14 1.8 / M19 1.5：没有项目的 Space 协调者没有 artifact 工具（工具表与系统提示里都没有；绑定了项目的见 TestSpaceArtifactScope）；助手的工具表有
 // 全部 artifact 工具（含截图与 M19 的补充工具）；list_projects 给出项目 id 供 projectId 使用。
 func TestArtifactToolsAssistantOnly(t *testing.T) {
 	e := newEnv(t, true)
 	e.withArtifacts()
 	chat := e.spaceChat(e.space("Alpha", ""))
 	errText(t, e.call(chat, ToolCreateArtifact, `{"title":"x","html":"<p>x</p>"}`, true), "unknown_tool")
-	errText(t, e.call(chat, ToolListArtifacts, `{}`, true), "unknown_tool")
+	errText(t, e.call(chat, ToolListArtifacts, `{}`, true), CodeForbidden)
 
 	names := func(inSpace bool) map[string]bool {
 		out := map[string]bool{}
@@ -130,7 +130,7 @@ func TestArtifactToolsAssistantOnly(t *testing.T) {
 		}
 		return out
 	}
-	// 顶层只有 6 个 artifact 工具，其余是 oryn 技能的原生操作；Space 协调者都没有
+	// 顶层只有 6 个 artifact 工具，其余是 oryn 技能的原生操作；没有项目的 Space 协调者都没有
 	asst, space := names(false), names(true)
 	for n := range topLevelArtifactTools {
 		assert.True(t, asst[n], n)
