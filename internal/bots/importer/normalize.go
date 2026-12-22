@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/identity"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 )
 
@@ -138,30 +139,6 @@ type Secret struct{ Name, Description string }
 func Digest(name, body string) string {
 	h := sha256.Sum256([]byte(name + "\n" + body))
 	return hex.EncodeToString(h[:])
-}
-
-// secretPatterns 是 10 种疑似密钥（与 RokBot 迁移的口径一致）：私钥块、OpenAI / xAI 风格、Anthropic、apikey_、GitHub、
-// Slack、AWS Access Key、Google API Key、JWT、Bearer 令牌。
-var secretPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`),
-	regexp.MustCompile(`\b(?:sk|xai|rk|pk)-[A-Za-z0-9_-]{20,}\b`),
-	regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}\b`),
-	regexp.MustCompile(`\bapikey_[a-f0-9_]{40,}\b`),
-	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{24,}\b`),
-	regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}\b`),
-	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
-	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
-	regexp.MustCompile(`\b[Bb]earer\s+[A-Za-z0-9._~+/-]{24,}=*`),
-}
-
-// RedactSecrets 把疑似密钥替换成 Redacted，返回替换后的文本与替换处数。
-func RedactSecrets(s string) (string, int) {
-	n := 0
-	for _, re := range secretPatterns {
-		s = re.ReplaceAllStringFunc(s, func(string) string { n++; return Redacted })
-	}
-	return s, n
 }
 
 var (
@@ -662,7 +639,7 @@ func text(w *warner, v any, maxRunes int, label string, single bool) string {
 	if single {
 		s = oneLine(s)
 	}
-	s, n := RedactSecrets(s)
+	s, n := redact.Secrets(s, Redacted)
 	w.redactions += n
 	if maxRunes >= 0 && utf8.RuneCountInString(s) > maxRunes {
 		w.warn("%s超过 %d 字，已截断", label, maxRunes)
