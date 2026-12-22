@@ -1,3 +1,7 @@
+//go:build linux
+
+// 协调宿主只在 Linux 上跑；本文件引用的 internal/coord 在 Windows 上也编译不了。
+
 package orbdrt_test
 
 import (
