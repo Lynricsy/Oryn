@@ -9,7 +9,7 @@ import { Badge, Meter } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Button, Spinner } from "../ui/primitives";
+import { Button, Dialog, Spinner } from "../ui/primitives";
 import {
 	type AttachmentItem,
 	annotateSource,
@@ -24,7 +24,9 @@ function AttachmentStatus({ it }: { it: AttachmentItem }) {
 		return <span className="block truncate text-err">{it.error}</span>;
 	if (it.withheld)
 		return (
-			<span className="block text-warn-ink">{t("attachments.withheld")}</span>
+			<span className="block text-warn-ink">
+				{t(it.unsure ? "attachments.unsure" : "attachments.withheld")}
+			</span>
 		);
 	if (it.status === "preparing")
 		return (
@@ -56,6 +58,57 @@ function AttachmentStatus({ it }: { it: AttachmentItem }) {
 	);
 }
 
+/** 恢复前先让主人看清是哪一张：同一张图的几个版本名字相近、缩略图很小。 */
+function RestoreDialog({
+	it,
+	onConfirm,
+	onClose,
+}: {
+	it: AttachmentItem;
+	onConfirm: () => void;
+	onClose: () => void;
+}) {
+	const { t } = useTranslation();
+	const src = attachmentThumbSrc(it);
+	return (
+		<Dialog
+			open
+			title={t("attachments.restoreTitle")}
+			onClose={onClose}
+			footer={
+				<div className="flex flex-wrap justify-end gap-2">
+					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button
+						variant="primary"
+						onClick={() => {
+							onConfirm();
+							onClose();
+						}}
+					>
+						{t("attachments.restoreConfirm")}
+					</Button>
+				</div>
+			}
+		>
+			<div className="flex flex-col gap-3">
+				<p className="text-sm">
+					{t(
+						it.unsure ? "attachments.restoreUnsure" : "attachments.restoreBody",
+						{ name: it.name },
+					)}
+				</p>
+				{src && (
+					<img
+						src={src}
+						alt={it.name}
+						className="max-h-[50dvh] max-w-full self-center rounded-lg bg-inset object-contain"
+					/>
+				)}
+			</div>
+		</Dialog>
+	);
+}
+
 export function AttachmentStrip({
 	items,
 	onRemove,
@@ -67,13 +120,15 @@ export function AttachmentStrip({
 	onRemove: (key: string) => void;
 	/** 图片附件的「标注」（T28）：标注副本替换这个附件；不给则不显示入口 */
 	onAnnotate?: (key: string) => void;
-	/** 打码未完成而被扣下的原图：明确恢复为可发送 */
+	/** 不可发送的图片：主人看过大图、确认之后恢复这一张 */
 	onSendOriginal?: (key: string) => void;
 	/** 排在附件后面的卡片（`<li>`，如输入框里折叠的粘贴与密钥，见 `TokenCards`） */
 	extra?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+	const [restoring, setRestoring] = useState<string | null>(null);
+	const restoreItem = items.find((i) => i.key === restoring && i.withheld);
 	if (items.length === 0 && !extra) return null;
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByKey = new Map<string, number>();
@@ -108,7 +163,7 @@ export function AttachmentStrip({
 							data-status={it.status}
 							// 还没传完的附件不进草稿，换页就丢
 							data-unsaved={busy ? "" : undefined}
-							className={`attachment-chip-in relative flex max-w-60 items-center gap-2 rounded-lg border bg-panel py-1 pr-2.5 pl-1 text-xs shadow-xs ${
+							className={`attachment-chip-in relative flex ${it.withheld ? "max-w-80" : "max-w-60"} items-center gap-2 rounded-lg border bg-panel py-1 pr-2.5 pl-1 text-xs shadow-xs ${
 								it.status === "error"
 									? "border-err/50"
 									: it.withheld
@@ -182,7 +237,7 @@ export function AttachmentStrip({
 									className="shrink-0"
 									aria-label={t("attachments.sendOriginal", { name: it.name })}
 									title={t("attachments.sendOriginal", { name: it.name })}
-									onClick={() => onSendOriginal(it.key)}
+									onClick={() => setRestoring(it.key)}
 								>
 									{t("attachments.restoreOriginal")}
 								</Button>
@@ -211,6 +266,13 @@ export function AttachmentStrip({
 				})}
 				{extra}
 			</ul>
+			{restoreItem && (
+				<RestoreDialog
+					it={restoreItem}
+					onConfirm={() => onSendOriginal?.(restoreItem.key)}
+					onClose={() => setRestoring(null)}
+				/>
+			)}
 			{previewIndex !== null && gallery.length > 0 && (
 				<ImageViewer
 					images={gallery}

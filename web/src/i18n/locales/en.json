@@ -826,7 +826,11 @@
 			"empty": "(empty draft)",
 			"insert": "Insert at cursor",
 			"replace": "Replace current",
-			"dismiss": "Discard"
+			"dismiss": "Discard",
+			"replacedWithheld_one": "The draft now shows the other device's version. {{count}} image in it isn't redacted and won't be sent. This device's draft is above the composer",
+			"replacedWithheld_other": "The draft now shows the other device's version. {{count}} images in it aren't redacted and won't be sent. This device's draft is above the composer",
+			"conflictWithheld_one": "{{count}} image isn't redacted and won't be sent",
+			"conflictWithheld_other": "{{count}} images aren't redacted and won't be sent"
 		},
 		"prediction": "Suggested next message: {{text}}. Press Tab or → to insert it.",
 		"predictionCycle": "Press Tab for the next suggestion"
@@ -2364,7 +2368,7 @@
 		"use_oryn_fork": "Use Oryn's fork instead",
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
 		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
-		"attachment_withheld": "An image you redacted is still marked as not to be sent, so nothing was sent. Remove it, or restore the original on its attachment card, then send again",
+		"attachment_withheld": "Nothing was sent: the message has an unredacted image, and another version of it was redacted. Remove it, or restore it on its attachment card, then send again",
 		"orb_unavailable": "The orb is unavailable",
 		"disconnected": "Not connected to the server",
 		"timeout": "Request timed out",
@@ -6832,15 +6836,15 @@
 		"fileOnly": "file only",
 		"remove": "Remove {{name}}",
 		"waitUpload": "Attachments are still uploading — send once they finish",
-		"withheldUnsaved": "Couldn't save that the original image must not be sent, so nothing was sent or changed. Check the connection and try again",
-		"restoreFailed": "Couldn't restore the original image, it still won't be sent: {{error}}",
+		"withheldUnsaved": "Couldn't save where this image came from or that it must not be sent, so nothing was changed. Check your connection and try again",
+		"restoreFailed": "Couldn't restore this image, it still won't be sent: {{error}}",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
 		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
 		"onOtherDevice": "This image is only on another device (it wasn't uploaded), so it won't be sent from here",
-		"withheld": "Redacted original. It won't be sent",
-		"withheldOnly": "Nothing to send: the original of a redacted image isn't sent. Restore it or remove it.",
+		"withheld": "Not redacted, won't be sent: another version of this image was. Remove, redact, or restore it",
+		"withheldOnly": "Nothing to send: the attached image isn't redacted and won't be sent. Redact it, restore it, or remove it.",
 		"restoreOriginal": "Restore",
-		"sendOriginal": "Send the original {{name}} after all",
+		"sendOriginal": "Send {{name}} anyway",
 		"inMessage": "Message attachments",
 		"title": "Attachments",
 		"empty": "This thread has no attachments yet",
@@ -6848,7 +6852,14 @@
 		"delete": "Delete",
 		"deleteConfirm": "Delete attachment {{name}}?",
 		"deleteConfirmBody": "The copy inside the orb is removed too.",
-		"hint": "Attachments are stored in Oryn with the thread and never enter the repository; they are deleted with the thread."
+		"hint": "Attachments are stored in Oryn with the thread and never enter the repository; they are deleted with the thread.",
+		"unsure": "Not sent for now: may be the same image as one you redacted. Restore it if not, otherwise remove it",
+		"unsureNotice": "{{names}} may be the same image as the one you just redacted, so it won't be sent for now. If it isn't, restore it from the attachment strip",
+		"nameSep": ", ",
+		"restoreTitle": "Send this image?",
+		"restoreBody": "“{{name}}” isn't redacted and will be sent as is. Only the image below is restored; other unredacted versions still won't be sent.",
+		"restoreUnsure": "“{{name}}” has a name close to the redacted image and no record of where it came from. Check that the image below shows nothing you meant to hide. Only this image is restored.",
+		"restoreConfirm": "Restore this image"
 	},
 	"portal": {
 		"toolbar": "Portal toolbar",
@@ -11675,7 +11686,10 @@
 			"uploaded": "The original is already uploaded to Oryn, but it won't be sent with the message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
 			"local": "The original only lives in this draft on this device and was not uploaded: when you finish, it is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
 			"chat": "The annotated copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
-		}
+		},
+		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent.",
+		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
+		"appendedRedacted": "The draft just switched to the other device's version. The redacted copy was added at the end, and unredacted versions of this image won't be sent"
 	},
 	"imageRead": {
 		"gone": "the image is no longer available, please reopen it",

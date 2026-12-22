@@ -134,6 +134,7 @@ import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockSubagents } from "./subagents";
+import { WithheldModel } from "./withheld-model";
 import { MockWorkItems } from "./workitems";
 
 type Json = Record<string, unknown>;
@@ -1355,14 +1356,8 @@ export class MockServer {
 		string,
 		Omit<Schemas["ComposerDraft"], "withheld">
 	>();
-	/** 不可发送的附件（T28），规则同 internal/threads/withheld.go；`released` 是撤销过的标记，不再复活。 */
-	private withheldMarks: {
-		scope: string;
-		ref: string;
-		mark: string;
-		released: boolean;
-	}[] = [];
-	private withheldRev = 0;
+	/** 不可发送的附件与图片来源（T28）。 */
+	private readonly withheld = new WithheldModel();
 	private readonly sockets = new Set<MockSocket>();
 	private readonly subs = new Map<MockSocket, Set<string>>();
 	private readonly waiters = new Map<string, (value: Json) => void>();
@@ -3527,7 +3522,7 @@ export class MockServer {
 				);
 		}
 		const composerMatch =
-			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)(?:\/conflicts\/([^/]+)|\/(withheld(?:\/release)?))?$/.exec(
+			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)(?:\/conflicts\/([^/]+)|\/(withheld(?:\/release)?|derivations))?$/.exec(
 				p,
 			);
 		if (composerMatch) {
@@ -3554,12 +3549,19 @@ export class MockServer {
 				});
 				return new Response(null, { status: 204 });
 			}
-			if (composerMatch[3])
-				return this.setWithheld(
-					tid,
-					(await body()) as Schemas["WithheldAttachmentsInput"],
-					composerMatch[3] !== "withheld",
+			if (composerMatch[3] === "derivations") {
+				const b = (await body()) as Schemas["ComposerDerivationInput"];
+				return this.changeWithheld(tid, b.device, b.parents, () =>
+					this.withheld.derive(b, tid),
 				);
+			}
+			if (composerMatch[3]) {
+				const b = (await body()) as Schemas["WithheldAttachmentsInput"];
+				const release = composerMatch[3] !== "withheld";
+				return this.changeWithheld(tid, b.device, b.refs, () =>
+					this.withheld.set(b.refs, b.marks, release, b.withdraw, tid),
+				);
+			}
 			const full = (d: typeof cur): Schemas["ComposerDraft"] => ({
 				...d,
 				withheld: this.withheldRecord(tid),
@@ -4375,6 +4377,8 @@ export class MockServer {
 				...(threadId ? { threadId } : {}),
 			};
 			this.attachments.set(meta.id, { meta, data });
+			const itemKey = url.searchParams.get("itemKey");
+			if (itemKey) this.withheld.link(itemKey, meta.id);
 			return json(meta, 201);
 		}
 		const listMatch = /^threads\/([^/]+)\/attachments$/.exec(p);
@@ -4525,26 +4529,19 @@ export class MockServer {
 
 	/** 一个输入框看得到的不可发送记录：自己登记的，加上本线程附件在别处登记的。 */
 	private withheldRecord(scope: string): Schemas["WithheldAttachments"] {
-		const items = new Map<string, Set<string>>();
-		for (const m of this.withheldMarks) {
-			const mine =
-				m.scope === scope ||
-				this.attachments.get(m.ref)?.meta.threadId === scope;
-			if (m.released || !mine) continue;
-			items.set(m.ref, (items.get(m.ref) ?? new Set()).add(m.mark));
-		}
-		return {
-			rev: this.withheldRev,
-			items: [...items].map(([ref, marks]) => ({ ref, marks: [...marks] })),
-		};
+		return this.withheld.record(
+			(ref, at) =>
+				at === scope || this.attachments.get(ref)?.meta.threadId === scope,
+		);
 	}
 
-	private setWithheld(
+	private changeWithheld(
 		scope: string,
-		b: Schemas["WithheldAttachmentsInput"],
-		release: boolean,
+		device: string,
+		refs: readonly string[],
+		change: () => void,
 	): Response {
-		const missing = b.refs.filter((ref) => {
+		const missing = refs.filter((ref) => {
 			if (!ref.startsWith("att_")) return false;
 			const a = this.attachments.get(ref);
 			return !a || (a.meta.threadId && a.meta.threadId !== scope);
@@ -4558,21 +4555,12 @@ export class MockServer {
 				},
 				404,
 			);
-		this.withheldRev += 1;
-		for (const ref of b.refs)
-			for (const mark of b.marks) {
-				const same = this.withheldMarks.filter(
-					(m) => m.ref === ref && m.mark === mark,
-				);
-				if (release) for (const m of same) m.released = true;
-				if (same.length === 0)
-					this.withheldMarks.push({ scope, ref, mark, released: release });
-			}
+		change();
 		const event = {
 			type: "composer.draft" as const,
 			threadId: scope,
 			rev: this.composerDrafts.get(scope)?.rev ?? 0,
-			device: b.device,
+			device,
 			cause: "withheld" as const,
 		};
 		for (const s of this.sockets) s.deliver(event);
@@ -4582,9 +4570,7 @@ export class MockServer {
 	/** 这批附件里不可发送的，点名给出错误；没有时返回 null。 */
 	private withheldError(ids: unknown): Schemas["AttachmentRefsError"] | null {
 		const hit = Array.isArray(ids)
-			? ids.filter((id) =>
-					this.withheldMarks.some((m) => m.ref === id && !m.released),
-				)
+			? ids.filter((id) => this.withheld.has(id))
 			: [];
 		return hit.length === 0
 			? null

@@ -214,7 +214,10 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		cmd.mockReset();
 		cmd.mockResolvedValue({});
 		upload.mockReset();
-		upload.mockResolvedValue(COPY);
+		upload.mockImplementation((_file: File, opts: { itemKey: string }) => {
+			withheld.link(opts.itemKey, COPY.id);
+			return Promise.resolve(COPY);
+		});
 		del.mockReset();
 		del.mockResolvedValue(undefined);
 		withheld = new FakeWithheld();
@@ -277,12 +280,23 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			).toBe("done"),
 		);
 	};
-	const restore = () =>
+	const restore = (name = "shot.png") => {
 		fireEvent.click(
 			strip().getByRole("button", {
-				name: i18n.t("attachments.sendOriginal", { name: "shot.png" }),
+				name: i18n.t("attachments.sendOriginal", { name }),
 			}),
 		);
+		const dialog = within(
+			screen.getByRole("dialog", { name: i18n.t("attachments.restoreTitle") }),
+		);
+		// 确认框里看得到要恢复的是哪一张
+		expect(dialog.getByRole("img", { name })).toBeInTheDocument();
+		fireEvent.click(
+			dialog.getByRole("button", {
+				name: i18n.t("attachments.restoreConfirm"),
+			}),
+		);
+	};
 	const pressEnter = () =>
 		act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
@@ -395,8 +409,7 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		draw(canvas);
 		await finish();
 		expect(await sentIds()).toEqual([NOTES.id]);
-		// 副本传完才有 id：记录跟着补上，服务端也拦得住
-		await waitFor(() => expect(withheld.has(COPY.id)).toBe(true));
+		expect(withheld.has(COPY.id)).toBe(true);
 	});
 
 	it("原图带着标记，重新打码后点完成：发出打码副本", async () => {
@@ -639,6 +652,101 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			insertComposerConflict(A, conflict([SHOT]), 0);
 		});
 		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
+	});
+
+	/** 另一台设备由同一张图画了箭头的副本。 */
+	const ARROW: SyncedAttachment = {
+		key: "arrow",
+		name: "shot-annotated.png",
+		size: 3,
+		attachment: meta("att-arrow", "shot-annotated.png"),
+	};
+	const arrowFromB = () => {
+		withheld.derive({
+			child: ARROW.key,
+			parents: REFS,
+			redacted: false,
+			name: ARROW.name,
+			seenRev: 0,
+			device: "dev-b",
+		});
+		withheld.link(ARROW.key, "att-arrow");
+	};
+
+	it("打码途中草稿换成别的设备画了箭头的版本：打码副本加进来，箭头副本标出且不发送", async () => {
+		await mount();
+		fireEvent.change(box(), { target: { value: "离线写的" } });
+		const canvas = await annotate();
+		// B 画了箭头并保存；A 的保存在「完成」时才发出、被拒
+		arrowFromB();
+		remote([ARROW, NOTE], "");
+		draw(canvas);
+		click(i18n.t("imageAnnotator.done"));
+		await waitFor(() =>
+			expect(screen.queryByTestId("annotator-canvas")).toBeNull(),
+		);
+		await waitFor(() => expect(upload).toHaveBeenCalled());
+		await waitFor(() => expect(withheld.has("att-arrow")).toBe(true));
+		const rows = [
+			...screen.getByTestId("attachment-strip").querySelectorAll("li"),
+		];
+		expect(rows.map((li) => li.title)).toEqual([
+			"shot-annotated.png",
+			"notes.txt",
+			"shot-annotated.png",
+		]);
+		expect(rows[0]?.textContent).toContain(i18n.t("attachments.withheld"));
+		expect(rows[2]?.textContent).not.toContain(i18n.t("attachments.withheld"));
+		expect(server.conflicts[0]?.text).toBe("离线写的");
+		expect(await sentIds()).toEqual([NOTES.id, COPY.id]);
+	});
+
+	it("标注途中原图已不在草稿里才画打码：照样登记，同源版本不发送", async () => {
+		await mount();
+		const canvas = await annotate();
+		arrowFromB();
+		remote([ARROW, NOTE]);
+		await push();
+		draw(canvas);
+		await waitFor(() => expect(withheld.has("att-arrow")).toBe(true));
+		click(i18n.t("common.cancel"));
+		click(i18n.t("imageAnnotator.exit.remove"));
+		expect(await sentIds()).toEqual([NOTES.id]);
+	});
+
+	it("放弃打码：标记从全部同源版本上撤回", async () => {
+		arrowFromB();
+		await mount([SHOT, ARROW, NOTE]);
+		draw(await annotate());
+		await waitFor(() => expect(withheld.has("att-arrow")).toBe(true));
+		click(i18n.t("common.cancel"));
+		click(i18n.t("imageAnnotator.exit.keep"));
+		await waitFor(() => expect(withheld.record().items).toEqual([]));
+		expect(await sentIds()).toEqual([ORIGINAL.id, "att-arrow", NOTES.id]);
+	});
+
+	it("恢复一个版本：同一张图的其他版本仍不发送", async () => {
+		arrowFromB();
+		await mount([SHOT, ARROW, NOTE]);
+		withheld.set(REFS, OTHER);
+		await push();
+		restore();
+		await waitFor(() => expect(withheld.has(ORIGINAL.id)).toBe(false));
+		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
+	});
+
+	it("无法确认来源的旧副本：说明原因，主人确认后可以发送", async () => {
+		await mount([SHOT, ARROW, NOTE]);
+		withheld.set([ARROW.key, "att-arrow"], ["unsure:m1"]);
+		await push();
+		expect(strip().getByText(i18n.t("attachments.unsure"))).toBeInTheDocument();
+		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
+		await act(async () => {
+			insertComposerConflict(A, conflict([ARROW]), 0);
+		});
+		restore(ARROW.name);
+		await waitFor(() => expect(withheld.has("att-arrow")).toBe(false));
+		expect(await sentIds()).toEqual(["att-arrow"]);
 	});
 
 	it("恢复没存上：原图仍不可发送", async () => {
