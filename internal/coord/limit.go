@@ -22,6 +22,8 @@ var (
 	setScheduleRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	// askOwnerRules 覆盖 Space 协调者的 ask_owner（键 `<对话>|ask`）：同时待答的上限之外，再防反复提问又撤回。
 	askOwnerRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
+	// searchRules 覆盖 Space 协调者的 search_history（键 `<对话>|search`）：也压低靠大量查询试探被遮内容的速度。
+	searchRules = []rule{{30, 10 * time.Minute}, {300, 24 * time.Hour}}
 	// mutateRules 覆盖全局助手 M19 新增的写类工具与确认卡请求（键 `<对话>|mutate`，合计计数）。
 	mutateRules = []rule{{30, 10 * time.Minute}, {200, 24 * time.Hour}}
 	// fileRules 覆盖线程文件与项目 Agent 配置工具（键 `<对话>|file`）。

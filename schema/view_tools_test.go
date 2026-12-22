@@ -7,7 +7,8 @@ import (
 	"testing"
 )
 
-// 视图工具契约：每个请求都带这两份 schema 与指引，压缩后的体积是 token 成本的上限。
+// 视图工具契约的体积上限：整个文件（两份工具定义与三段指引）去空白后的字节数，用来限制 token 成本，不是协议或模型 API 的限制。
+// 写作块与内嵌引用两段指引每个请求都带；工具定义与视图指引在加载 views 组之后才带。
 // 上限从 20 KiB 放宽到 22 KiB，多出来的是写作块指引（writingGuide）。
 // 再放宽到 25 KiB：场景块（timeline / range / sources）、list 的图标与尾值、按钮的 url / compose。
 const maxViewToolsCompact = 25 << 10

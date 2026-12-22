@@ -272,6 +272,9 @@ func (s *Service) readSpaceArtifactComments(ctx context.Context, c toolCtx) (thr
 	for i := range ts {
 		an := &ts[i].Anchor
 		an.Text = omitCutExcerpt(an.Text)
+		if an.TextCut {
+			an.Text = cutExcerpt
+		}
 		if an.Page != nil {
 			an.Page = &artifacts.AnchorPage{Number: an.Page.Number, Name: omitCutExcerpt(an.Page.Name)}
 		}

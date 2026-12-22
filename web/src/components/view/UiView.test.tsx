@@ -315,14 +315,133 @@ describe("UiView 块渲染", () => {
 		expect(screen.queryByRole("button")).toBeNull();
 	});
 
+	it("tree：深于 collapsedDepth 的先收起，父节点是带展开状态的按钮，叶子不是；流式中晚到的 collapsedDepth 也生效", () => {
+		const nodes = [
+			{ title: "src", depth: 0, icon: "folder" },
+			{ title: "net", depth: 1 },
+			{ title: "retry.ts", depth: 2, meta: "已改", tone: "success" },
+		];
+		const view = (extra: object) => (
+			<UiView
+				spec={spec({ blocks: [{ type: "tree", nodes, ...extra }] })}
+				toolCallId="toolu_1"
+				answers={new Map()}
+				interactive={false}
+			/>
+		);
+		const { rerender } = render(view({}));
+		expect(screen.getByText("retry.ts")).toBeInTheDocument();
+		expect(screen.getByText("已改")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /retry\.ts/ })).toBeNull();
+
+		rerender(view({ collapsedDepth: 1 }));
+		expect(screen.queryByText("retry.ts")).toBeNull();
+		const net = screen.getByRole("button", { name: "net" });
+		expect(net).toHaveAttribute("aria-expanded", "false");
+		// 只读页（interactive=false）里折叠仍可用：它不回传任何东西
+		fireEvent.click(net);
+		expect(net).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("retry.ts")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "src" }));
+		expect(screen.queryByText("net")).toBeNull();
+	});
+
+	it("tree：超出节点数与层数上限时写明", () => {
+		renderView({
+			blocks: [
+				{
+					type: "tree",
+					nodes: [
+						...Array.from({ length: 10 }, (_, i) => ({
+							title: `d${i}`,
+							depth: i,
+						})),
+						...Array.from({ length: 195 }, (_, i) => ({
+							title: `r${i}`,
+							depth: 0,
+						})),
+					],
+				},
+			],
+		});
+		expect(
+			screen.getByText("只显示前 200 个节点，还有 5 个没有显示"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText("层级最多显示 8 层，更深的节点并到第 8 层"),
+		).toBeInTheDocument();
+	});
+
+	it("checklist：只读，状态有读屏文案，写出完成数；没有可操作的控件", () => {
+		const onAnswer = vi.fn();
+		renderView(
+			{
+				blocks: [
+					{
+						type: "checklist",
+						items: [
+							{ title: "备份", state: "done" },
+							{ title: "迁移", state: "doing", description: "约十分钟" },
+							{ title: "通知", state: "todo" },
+						],
+					},
+				],
+			},
+			{ onAnswer },
+		);
+		expect(screen.getByText("已完成 1 / 3")).toBeInTheDocument();
+		expect(screen.getByText("备份")).toHaveTextContent("备份 · 已完成");
+		expect(screen.getByText("迁移")).toHaveTextContent("· 进行中");
+		expect(screen.getByText("通知")).toHaveTextContent("通知 · 未完成");
+		expect(screen.getByText("约十分钟")).toBeInTheDocument();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.queryByRole("button")).toBeNull();
+		fireEvent.click(screen.getByText("通知"));
+		expect(onAnswer).not.toHaveBeenCalled();
+	});
+
+	it("checklist：超出上限时写明没有显示的条数", () => {
+		renderView({
+			blocks: [
+				{
+					type: "checklist",
+					items: Array.from({ length: 52 }, (_, i) => ({
+						title: `t${i}`,
+						state: "todo",
+					})),
+				},
+			],
+		});
+		expect(
+			screen.getByText("只显示前 50 条，还有 2 条没有显示"),
+		).toBeInTheDocument();
+	});
+
+	it("tree 与 checklist 的文字按纯文本显示，不解析 HTML 与 Markdown", () => {
+		const text = '<img src=x onerror="alert(1)"> **粗**';
+		const { container } = renderView({
+			blocks: [
+				{ type: "tree", nodes: [{ title: text, depth: 0, meta: "<b>m</b>" }] },
+				{
+					type: "checklist",
+					items: [{ title: text, state: "todo", description: "<b>d</b>" }],
+				},
+			],
+		});
+		expect(screen.getAllByText(text, { exact: false })).toHaveLength(2);
+		expect(screen.getByText("<b>m</b>")).toBeInTheDocument();
+		expect(screen.getByText("<b>d</b>")).toBeInTheDocument();
+		expect(container.querySelector("img, b, strong")).toBeNull();
+	});
+
 	it("不认识的块：写出类型名与原块里的文字，文字不按 Markdown 解析", () => {
 		renderView({
 			blocks: [
-				{ type: "checklist", items: [{ label: "**备份**" }] },
+				{ type: "kanban", items: [{ label: "**备份**" }] },
 				{ type: "text", text: "后面照常" },
 			],
 		});
-		expect(screen.getByText("不支持的组件：checklist")).toBeInTheDocument();
+		expect(screen.getByText("不支持的组件：kanban")).toBeInTheDocument();
 		expect(screen.getByText("**备份**")).toBeInTheDocument();
 		expect(screen.getByText("后面照常")).toBeInTheDocument();
 	});
