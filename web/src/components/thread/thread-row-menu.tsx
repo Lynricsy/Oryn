@@ -135,6 +135,12 @@ export function threadRowGroups(
 					onSelect: run(() => patchThread(id, { pinned: !thread.pinned })),
 				},
 				{
+					key: "mute",
+					icon: "bell",
+					label: thread.muted ? t("thread.unmute") : t("thread.mute"),
+					onSelect: run(() => patchThread(id, { muted: !thread.muted })),
+				},
+				{
 					key: "snooze",
 					icon: "clock",
 					label: t("thread.snooze"),

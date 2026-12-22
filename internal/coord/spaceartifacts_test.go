@@ -317,6 +317,36 @@ func TestSpaceArtifactCutExcerptOmitted(t *testing.T) {
 	}
 }
 
+// 客户端没读完元素的文本就停了（开头大段空白用尽预算）：摘录远不到上限也省略，锚点随新版本重新定位后仍然省略；
+// 同样短、没有标记的摘录照常给出。助手读到的不变。
+func TestSpaceArtifactUnfinishedExcerptOmitted(t *testing.T) {
+	e := newEnv(t, true)
+	arts := e.withArtifacts()
+	prj := e.project("Alpha")
+	chat := e.spaceChat(e.space("s", prj))
+	work := e.spaceWork(chat)
+	e.c.SetReadSecrets(namedSecret{value: "synthetic-first-second"}, fakeReadSecrets{})
+	a := e.artifact(arts, prj, work, "t", "index.html", "<p>x</p>")
+	for text, cut := range map[string]bool{"synthetic-fir": true, "short whole": false} {
+		_, err := arts.Comment(e.ctx, a.ID, artifacts.Anchor{Version: 1, Path: "index.html", Offset: new(0), Tag: new("p"), Text: text, TextCut: cut}, "看这里")
+		require.NoError(t, err)
+	}
+	check := func() {
+		_, body := artifactPart(t, e.call(chat, ToolReadArtifactComments, `{"id":"`+a.ID+`"}`, true))
+		assert.NotContains(t, body, "synthetic")
+		assert.Contains(t, body, "short whole")
+		assert.Equal(t, 1, strings.Count(body, cutExcerpt))
+		assert.Equal(t, 2, strings.Count(body, `"offset":`), "位置照常给出")
+	}
+	check()
+	_, err := arts.Write(e.ctx, artifacts.WriteParams{ID: a.ID, BaseVersion: 1, Author: artifacts.Author{ThreadID: work.ID},
+		Files: fileChanges([]string{"index.html", "<h1>新</h1><p>x</p>"})})
+	require.NoError(t, err)
+	check()
+	r := e.call(e.assistant(), ToolReadArtifactComments, `{"id":"`+a.ID+`"}`, true)
+	assert.Contains(t, r.Text, "synthetic-fir")
+}
+
 // 续读必须带校验值；内容变了就拒绝。标记固定了版本，照着它续读时，中途出了新版本仍读完原来那一版。
 func TestSpaceArtifactContinuation(t *testing.T) {
 	e := newEnv(t, true)

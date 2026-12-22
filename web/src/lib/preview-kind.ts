@@ -1,6 +1,6 @@
 /**
  * 文件预览分流：按扩展名（其次 MIME 与服务端的 `text` 嗅探结果）决定文件查看器用哪种预览。
- * - `text`：CodeMirror 编辑器；`render` 非空时另有渲染视图（Markdown、表格、HTML、Notebook、mermaid、SVG）；
+ * - `text`：CodeMirror 编辑器；`render` 非空时另有渲染视图（Markdown、表格、JSONL、HTML、Notebook、mermaid、SVG）；
  * - `blob`：整份读入后交给对应的预览组件（PDF、Office、图片解码、字体、压缩包、3D 模型）；
  * - `media`：音视频直接用下载地址流式播放（支持 Range 拖动），不整份读入；
  * - `sqlite`：在 orb 里分页查询，不读入文件；扩展名只是线索，调用方还要用 `isSqliteFile` 核对文件头，不是时按 `binary` 处理；
@@ -10,6 +10,7 @@
 export type TextRender =
 	| "markdown"
 	| "table"
+	| "jsonl"
 	| "html"
 	| "notebook"
 	| "mermaid"
@@ -69,6 +70,8 @@ const TEXT_RENDER: Record<string, TextRender> = {
 	markdown: "markdown",
 	csv: "table",
 	tsv: "table",
+	jsonl: "jsonl",
+	ndjson: "jsonl",
 	html: "html",
 	htm: "html",
 	xhtml: "html",

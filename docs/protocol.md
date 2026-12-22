@@ -2547,7 +2547,7 @@ Space 绑定了项目时，协调者的工具表里另有三个只读工具；�
 - 顺序固定：判断范围 → 取原文 → 整份脱敏 → 分页 → 不可信包裹。遮住协调者读得到的全部线程、写过这个 artifact 的线程与评论作者自己的线程级密钥；任一条密钥解不开就拒绝。
 - 作者是助手对话或范围外的线程时，只写 `(a conversation outside this Space)`，不给标题。
 - 每页至多 10000 个字符，低于 Core 对工具结果落盘的 50 KB。没给全时结尾写 `…[续读：<工具> <参数> offset=N check=X，还剩 M 字]`；续读必须带 `check`，对不上（内容或密钥变过）→ `content_changed`，要从头重读。`read_artifact` 的标记固定了版本号，中途出了新版本仍能读完原来那一版。
-- 客户端提交评论时已把锚点文本截到 120 字，凭据可能只剩前半段、认不出来，所以给 Space 协调者的结果里，到了上限（按码点，119 字也算：末尾空格入库前会被去掉）的片段与页名整个换成「摘录可能被截断，已省略」；评论正文、串 id、版本与位置（文件、偏移、标签、页序号等）照常返回。全局助手与工作线程读到的不变。
+- 客户端提交评论时已把锚点文本截到 120 字，凭据可能只剩前半段、认不出来，所以给 Space 协调者的结果里，到了上限（按码点，119 字也算：末尾空格入库前会被去掉）的片段与页名整个换成「摘录可能被截断，已省略」；页面运行时收集元素文字另有 4096 字符的预算（折叠空白之前计算），预算用尽而元素还没读完时锚点带 `textCut: true`，这样的片段不论长短同样省略；评论正文、串 id、版本与位置（文件、偏移、标签、页序号等）照常返回。全局助手与工作线程读到的不变。`textCut` 出现之前的评论没有这个标记，只按上限判断。
 
 M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
 
@@ -4028,7 +4028,7 @@ agent 用 `render_ui`（声明式组件）或 `render_html`（沙箱 HTML）在�
 
 ### 工具与单一真源
 
-- `schema/view-tools.json`（Go：`schema.ViewTools`）：`{ guide, tools: [{ name, label, description, parameters }] }`，两个工具的描述、JSON Schema 与系统提示词指引只在这里。`render_ui` 的容器（`card / columns / tabs`）按层展开（`$defs` 的 `leaf → block1 → block2 → block`），不递归，最多嵌套 3 层；所有对象 `additionalProperties: false`。压缩后约 18 KiB（o200k 约 4.7k token），开关开启时每个请求都带。
+- `schema/view-tools.json`（Go：`schema.ViewTools`）：`{ guide, tools: [{ name, label, description, parameters }] }`，两个工具的描述、JSON Schema 与系统提示词指引只在这里。`render_ui` 的容器（`card / columns / tabs`）按层展开（`$defs` 的 `leaf → block1 → block2 → block`），不递归，最多嵌套 3 层；所有对象 `additionalProperties: false`。整个文件去空白后（`json.Compact`，不是 gzip）不得超过 25 KiB（25 600 字节），由 `schema/view_tools_test.go` 检查。`writingGuide` 与 `embedGuide` 在开关开启时一直在主 agent 的系统提示词里；两个工具的 `description`、`parameters` 与 `guide` 在模型加载 `views` 组之后才进请求。
 - **工作线程**（orb 与 Runner 的主 agent）：orbd 每次启动把同一份字节写到 `$HOME/.oryn/core/view-tools.json`（Runner：`$HOME/.oryn/orbd/view-tools.json`）。`LinkCtlAgentStartParams.viewTools = true` 时 orbd 设 `ORYN_VIEW_TOOLS=<该文件的绝对路径>`，否则清掉（用户环境变量不能伪造它）；只在工作线程分支设置，协调宿主不设。Core 扩展 `oryn-orb.ts` 读到变量才注册工具（`loadMode: "essential"`、`approval: "read"`）。子 agent（`ctx.agent.kind !== "main"`，含 task 派出、eval `agent()`、`/tan` 克隆与 advisor）在 `session_start` / `session_switch` 里把两个工具移出激活列表，`execute` 开头再硬拒绝一次。`guide` 只在主 agent 且激活列表含 `render_ui` 时追加到系统提示词。
 - **全局助手**：宿主工具表追加两个工具（`essential`），条件是开关开启且不是 Space 协调者、研究员或受限主线；`guide` 接在内置规则之后、主人自定义提示词之前。`HostToolTimeout` 对这两个工具为 11 分钟。
 - **开关**：`GET / PUT /api/v1/settings/generative-ui`（`getGenerativeUISettings` / `putGenerativeUISettings`，`GenerativeUISettings{enabled}`；尚未初始化所有者时 GET 回缺省值 `true`、PUT 409）。值变化时助手对话在静止后重启；工作线程在下次 agent 启动时生效。存储：`0072_generative_ui.sql`，`owner.generative_ui INTEGER NOT NULL DEFAULT 1`。
@@ -6866,6 +6866,25 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 - **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。
+
+## 线程静音
+
+Space 协调者与 Bot 用 `create_thread` 派出的线程，完成、出错、待回答都会回报给派出方；同样的事再通知主人一遍是重复打扰。这些线程缺省 **静音**：不发通知，由派出方决定告诉主人什么。
+
+- **存储**（`0154_thread_muted.sql`）：`threads.muted INTEGER NOT NULL DEFAULT 0`，1 = 静音。迁移不改已有线程。
+- **写入点**
+
+|入口|规则|
+|---|---|
+|宿主工具 `create_thread`（Space 协调者与助手对话）|缺省静音；`notify: true` 时照常通知|
+|orb 内 `thread.create`|继承调用方线程|
+|`Fork`|不继承（主人开的，没有派出方收回报）|
+|主人手建、定时 `new_thread`、GitHub 触发与发布哨兵|不静音。定时与触发的结果只有带 `handToAssistant` 时才交给 Bot，此时完成通知按原规则不发|
+|`PATCH threads/{id} {muted}`|随时开关，只对 `kind = work` 的线程有效，否则 `coordinator_restricted`|
+
+- **通知服务**：静音线程的 `done`、`error` 与 `PostThread`（含 PR 合并、GitHub 回流暂停等）不留通知行。`input` 仍写通知行，供收件箱与「等你的」就地作答，但写入时就带 `read_at`、不排投递；WS `notification` 照发，客户端对到达时已带 `readAt` 的通知不弹提示、不计未读。
+- **API**：`Thread.muted`（不是时省略），随 `index` / `index.patch` 推送。
+- **Web**：线程侧栏行菜单与线程页「更多操作」里的「关闭通知 / 开启通知」。侧栏的未读点、等待状态与收件箱不受静音影响。
 
 ## T22：对话导出
 

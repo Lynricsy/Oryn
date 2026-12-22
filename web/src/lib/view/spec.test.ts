@@ -2,15 +2,34 @@
 import { describe, expect, it } from "vitest";
 import viewTools from "../../../../schema/view-tools.json";
 import {
+	CHECKLIST_MAX_ITEMS,
 	findBlock,
 	interactiveBlocks,
 	normalizeHtmlSpec,
 	normalizeUiSpec,
 	stripPrototypeKeys,
+	TREE_MAX_LEVELS,
+	TREE_MAX_NODES,
+	type TreeNode,
 	type ViewBlock,
 } from "./spec";
 
 const paths = (blocks: readonly ViewBlock[]) => blocks.map((b) => b.path);
+
+/** 单个 tree 块归一化后的结果；取不到时抛错。 */
+function treeOf(raw: object, partial = false) {
+	const block = normalizeUiSpec({ blocks: [{ type: "tree", ...raw }] }, partial)
+		?.blocks[0];
+	if (block?.type !== "tree") throw new Error("没有得到 tree 块");
+	return block;
+}
+/** 树写成 `a(b(c) d)` 的形状，便于比较层级。 */
+const shape = (nodes: readonly TreeNode[]): string =>
+	nodes
+		.map((n) =>
+			n.children.length ? `${n.title}(${shape(n.children)})` : n.title,
+		)
+		.join(" ");
 
 describe("normalizeUiSpec", () => {
 	it("取不到任何块时为 null", () => {
@@ -63,8 +82,8 @@ describe("normalizeUiSpec", () => {
 	});
 
 	it("不认识的块类型降级成 unknown：摘要取原块里的文字（含嵌套），不含 type；路径不变", () => {
-		const checklist = {
-			type: "checklist",
+		const board = {
+			type: "kanban",
 			title: "上线前",
 			done: 3,
 			items: [
@@ -75,7 +94,7 @@ describe("normalizeUiSpec", () => {
 		const spec = normalizeUiSpec({
 			blocks: [
 				{ type: "divider" },
-				{ type: "card", blocks: [checklist, { type: "spacer", size: 2 }] },
+				{ type: "card", blocks: [board, { type: "spacer", size: 2 }] },
 				// 已知块缺必填字段：照旧跳过，不降级
 				{ type: "heading" },
 				{ type: "" },
@@ -85,7 +104,7 @@ describe("normalizeUiSpec", () => {
 		expect(findBlock(spec?.blocks ?? [], "1.0")).toEqual({
 			type: "unknown",
 			path: "1.0",
-			original: checklist,
+			original: board,
 			text: "上线前\n备份数据库\n通知值班",
 		});
 		expect(findBlock(spec?.blocks ?? [], "1.1")).toMatchObject({
@@ -96,7 +115,7 @@ describe("normalizeUiSpec", () => {
 
 	it("unknown 的摘要最多 2000 字：刚好 2000 字不动，超出时截断并以省略号结尾", () => {
 		const textOf = (block: Record<string, unknown>) => {
-			const b = normalizeUiSpec({ blocks: [{ type: "tree", ...block }] })
+			const b = normalizeUiSpec({ blocks: [{ type: "kanban", ...block }] })
 				?.blocks[0];
 			return b?.type === "unknown" ? b.text : undefined;
 		};
@@ -169,6 +188,123 @@ describe("normalizeUiSpec", () => {
 			["{没写完", 10],
 			[false, 0],
 		]);
+	});
+
+	it("tree：按 depth 搭成层级，跳级不留空层，回退后接到正确的父节点；没有标题的节点跳过", () => {
+		const block = treeOf({
+			nodes: [
+				{ title: "a", depth: 0, icon: "folder", meta: "3", tone: "info" },
+				{ title: "b", depth: 1 },
+				{ title: "c", depth: 4, icon: "rocket", tone: "loud" },
+				{ title: "d", depth: 1 },
+				{ depth: 1 },
+				{ title: "e", depth: 0 },
+			],
+		});
+		expect(shape(block.nodes)).toBe("a(b(c) d) e");
+		expect(block.nodes[0]).toMatchObject({
+			icon: "folder",
+			meta: "3",
+			tone: "info",
+		});
+		// 枚举外的图标与语气丢掉
+		expect(block.nodes[0]?.children[0]?.children[0]).toEqual({
+			title: "c",
+			children: [],
+		});
+		expect(block).toMatchObject({
+			collapsedDepth: 2,
+			omitted: 0,
+			flattened: false,
+		});
+		expect(normalizeUiSpec({ blocks: [{ type: "tree", nodes: [] }] })).toBe(
+			null,
+		);
+	});
+
+	it("tree：负的 depth 按根层算（流式中的参数还没经过 schema 校验）", () => {
+		const nodes = [
+			{ title: "a", depth: -1 },
+			{ title: "b", depth: "-3" },
+			{ title: "c", depth: 1 },
+		];
+		expect(shape(treeOf({ nodes }).nodes)).toBe("a b(c)");
+		expect(shape(treeOf({ nodes }, true).nodes)).toBe("a b(c)");
+	});
+
+	it("tree：刚好到上限不提示，超出的节点计数、超出的层并到最深一层，都留下记录", () => {
+		const chain = (n: number) =>
+			Array.from({ length: n }, (_, i) => ({ title: `n${i}`, depth: i }));
+		const fits = treeOf({ nodes: chain(TREE_MAX_LEVELS) });
+		expect(fits.flattened).toBe(false);
+		const deep = treeOf({
+			nodes: [
+				...chain(TREE_MAX_LEVELS + 2),
+				{ title: "back", depth: 1 },
+				{ title: "root", depth: 0 },
+			],
+		});
+		expect(deep.flattened).toBe(true);
+		expect(shape(deep.nodes)).toBe(
+			"n0(n1(n2(n3(n4(n5(n6(n7 n8 n9)))))) back) root",
+		);
+
+		const flat = (n: number) =>
+			Array.from({ length: n }, (_, i) => ({ title: `n${i}`, depth: 0 }));
+		expect(treeOf({ nodes: flat(TREE_MAX_NODES) }).omitted).toBe(0);
+		const many = treeOf({ nodes: flat(TREE_MAX_NODES + 7) });
+		expect(many.nodes).toHaveLength(TREE_MAX_NODES);
+		expect(many.omitted).toBe(7);
+	});
+
+	it("流式中 depth / state 还没到的末尾节点与条目先不显示；收完后才按缺省补", () => {
+		const nodes = [{ title: "a", depth: 0 }, { title: "b" }];
+		expect(shape(treeOf({ nodes }, true).nodes)).toBe("a");
+		expect(shape(treeOf({ nodes }).nodes)).toBe("a b");
+		const list = {
+			blocks: [
+				{
+					type: "checklist",
+					items: [
+						{ title: "x", state: "done" },
+						{ title: "y", state: "do" },
+					],
+				},
+			],
+		};
+		expect(normalizeUiSpec(list, true)?.blocks[0]).toMatchObject({ total: 1 });
+		// 状态不认识时按未完成，绝不当成已完成
+		expect(normalizeUiSpec(list)?.blocks[0]).toMatchObject({
+			items: [
+				{ title: "x", state: "done" },
+				{ title: "y", state: "todo" },
+			],
+			done: 1,
+			total: 2,
+		});
+	});
+
+	it("checklist：超过上限时只留前面的条目，完成数与总数按全部条目算", () => {
+		const items = Array.from({ length: CHECKLIST_MAX_ITEMS + 3 }, (_, i) => ({
+			title: `t${i}`,
+			state: i >= CHECKLIST_MAX_ITEMS ? "done" : "todo",
+		}));
+		const block = normalizeUiSpec({ blocks: [{ type: "checklist", items }] })
+			?.blocks[0];
+		expect(block?.type === "checklist" && block.items).toHaveLength(
+			CHECKLIST_MAX_ITEMS,
+		);
+		expect(block).toMatchObject({ done: 3, total: CHECKLIST_MAX_ITEMS + 3 });
+	});
+
+	it("tree / checklist 的上限与契约一致：契约放行的内容前端都能完整显示", () => {
+		const defs = viewTools.tools[0]?.parameters.$defs;
+		const tree = defs?.tree.properties;
+		expect(tree?.nodes.maxItems).toBe(TREE_MAX_NODES);
+		expect(tree?.nodes.items.properties.depth.maximum).toBe(
+			TREE_MAX_LEVELS - 1,
+		);
+		expect(defs?.checklist.properties.items.maxItems).toBe(CHECKLIST_MAX_ITEMS);
 	});
 
 	it("契约里的每种叶子块前端都认识", () => {

@@ -230,6 +230,8 @@ export const notificationsStore = createStore<NotificationsState>(
 					items: [n, ...s.items].slice(0, LIST_LIMIT),
 					unread: n.readAt ? s.unread : s.unread + 1,
 				});
+				// 到达时已读 = 静音线程的待答请求：只进列表供就地作答，不弹任何提示
+				if (n.readAt) return;
 				if (host.isForeground()) {
 					if (viewingThreadOf(n)) return;
 					set({ toasts: [...get().toasts, n].slice(-MAX_TOASTS) });
