@@ -7002,7 +7002,7 @@ export class MockServer {
 	/** 「回看」场景已跑的轮数（按线程）。 */
 	private reviewRounds = new Map<string, number>();
 
-	/** 本轮改动回看示例：Core 带行号格式的 diff；第一轮 K=3、M=4，之后每轮只改 a.ts 一次。 */
+	/** 本轮改动回看示例：第一轮含移动、部分成功、挂载和 Bash，之后每轮只改 a.ts 一次。 */
 	private async runReviewTurn(threadId: string, timeout: boolean) {
 		const orbId = this.threads.get(threadId)?.orbId;
 		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
@@ -7011,7 +7011,7 @@ export class MockServer {
 		const a = "web/src/review/a.ts";
 		const b = "web/src/review/b.ts";
 		const aDiff = (n: number) =>
-			`@@ -1,3 +1,3 @@\n 1|export const name = "a";\n-2|export const version = ${n - 1};\n+2|export const version = ${n};\n 3|export default name;`;
+			`@@ -1,3 +1,3 @@\n 1|export const name = "a";\n-2|export const version = ${n - 1};\n+2|export const version = ${n};\n 3|export default ${n > 2 ? "{ name }" : "name"};`;
 		const ok = (details: Json): Json => ({
 			content: [{ type: "text", text: "ok" }],
 			details,
@@ -7054,6 +7054,15 @@ export class MockServer {
 							}),
 						},
 						{
+							thinking: "用命令生成构建标记。",
+							name: "bash",
+							args: {
+								command: "echo ready > web/src/review/build.txt",
+								i: "生成构建标记",
+							},
+							result: ok({ exitCode: 0 }),
+						},
+						{
 							// Core 的移动结果：path / move 都是目标，原路径在 sourcePath
 							thinking: "把 b.ts 改名为 c.ts。",
 							name: "edit",
@@ -7071,14 +7080,14 @@ export class MockServer {
 							thinking: "a.ts 再改两处。",
 							name: "edit",
 							args: {
-								input: `[${a}]\nPUT 4.=4:\n+x\nPUT 9.=9:\n+y`,
+								input: `[${a}]\nPUT 3.=3:\n+x\nPUT 9.=9:\n+y`,
 								i: "a.ts 再改两处",
 							},
 							result: ok({
 								path: a,
 								op: "update",
-								diff: "-4|export default name;\n+4|export default { name };",
-								firstChangedLine: 4,
+								diff: "-3|export default name;\n+3|export default { name };",
+								firstChangedLine: 3,
 								rejected: "Operation 2 makes no change to web/src/review/a.ts.",
 							}),
 							isError: true,
@@ -7117,7 +7126,7 @@ export class MockServer {
 		await this.runTextReply(
 			threadId,
 			round === 1
-				? "改好了：a.ts 改了两次，新建了 NOTES.md，b.ts 引用了 a，命令生成了 build.txt。"
+				? "修改了 a.ts，新建了 NOTES.md，把 b.ts 改名为 c.ts，同步了关联仓库，命令生成了 build.txt。"
 				: `又改了一次 a.ts（第 ${round} 轮）。`,
 		);
 	}

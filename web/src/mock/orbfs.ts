@@ -36,7 +36,10 @@ interface OrbFs {
 	};
 	/** 关联仓库的 git 假数据（挂载名 → 数据），第一次访问时生成 */
 	linked: Map<string, OrbFs["git"]>;
-	snapshots: Map<string, GitFile[] | S["GitSnapshotReason"]>;
+	snapshots: Map<
+		string,
+		{ main: GitFile[]; core: GitFile[] } | S["GitSnapshotReason"]
+	>;
 }
 
 const enc = new TextEncoder();
@@ -285,29 +288,49 @@ export function seedReviewSnapshot(
 		return;
 	}
 	const dir = "web/src/review";
-	const files = [
+	const first = round === 1;
+	const main = [
 		change(
 			`${dir}/a.ts`,
 			"modified",
-			[`export const version = ${round === 1 ? 0 : round};`],
-			[`export const version = ${round + 1};`],
+			[
+				`export const version = ${first ? 0 : round};`,
+				...(first ? ["export default name;"] : []),
+			],
+			[
+				`export const version = ${round + 1};`,
+				...(first ? ["export default { name };"] : []),
+			],
 			['export const name = "a";'],
-			["export default name;"],
+			first ? [] : ["export default { name };"],
 		),
 	];
-	if (round === 1)
-		files.push(
+	const core: GitFile[] = [];
+	if (first) {
+		main.push(
 			change(`${dir}/NOTES.md`, "added", [], ["# 说明", "", "回看示例。"]),
-			change(
-				`${dir}/b.ts`,
-				"modified",
-				[],
-				["export const b = a;"],
-				['import a from "./a";'],
-			),
+			{
+				...change(
+					`${dir}/c.ts`,
+					"renamed",
+					[],
+					["export const b = a;"],
+					['import a from "./a";'],
+				),
+				oldPath: `${dir}/b.ts`,
+			},
 			change(`${dir}/build.txt`, "added", [], ["ready"]),
 		);
-	snapshots.set(turn, files);
+		core.push(
+			change(
+				"src/session.ts",
+				"modified",
+				["export const seq = 0;"],
+				["export const seq = 1;"],
+			),
+		);
+	}
+	snapshots.set(turn, { main, core });
 }
 
 function orbFs(orbId: string): OrbFs {
@@ -818,8 +841,8 @@ async function handleGit(
 				available: false,
 				reason: saved ?? "missing",
 			} satisfies S["GitSnapshotDiff"]);
-		// 「回看」示例只改主仓库，挂载仓库的快照可用但没有改动。
-		const files = mount === null ? saved : [];
+		const files =
+			mount === null ? saved.main : mount === "oryn-core" ? saved.core : [];
 		return json({
 			available: true,
 			...(path

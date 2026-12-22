@@ -57,30 +57,32 @@ it("快照按回合和仓库读取，合并多次编辑、包含 bash 新文件�
 	const file = { path: "web/src/review/a.ts" };
 	const change = list.files?.find((f) => f.path === file.path);
 	expect(change).toMatchObject({
-		additions: 1,
-		deletions: 1,
+		additions: 2,
+		deletions: 2,
 		contentVersion: expect.any(String),
 	});
 	expect(list.files?.map((f) => f.path)).toContain("web/src/review/build.txt");
+	const linked = { ...target, mount: "oryn-core" };
 	expect(
-		await getSnapshotDiff(first, { ...target, mount: "oryn-core" }),
-	).toEqual({
-		available: true,
-		files: [],
-		truncated: false,
-	});
+		(await getSnapshotDiff(first, linked)).files?.map((f) => f.path),
+	).toEqual(["src/session.ts"]);
+	const moved = { path: "web/src/review/c.ts", oldPath: "web/src/review/b.ts" };
+	expect((await getSnapshotDiff(first, target, moved)).diff?.oldPath).toBe(
+		moved.oldPath,
+	);
 	const second = await review();
+	expect((await getSnapshotDiff(second, linked)).files).toEqual([]);
 	const latest = await getSnapshotDiff(second, target, file);
 	const frozen = await getSnapshotDiff(first, target, file, undefined, 0);
 	expect(latest.diff?.contentVersion).not.toBe(change?.contentVersion);
 	expect(latest.diff?.patch).toContain("+export const version = 3;");
 	expect(frozen.diff?.contentVersion).toBe(change?.contentVersion);
 	expect(frozen.diff?.patch).toContain(
-		"-export const version = 0;\n+export const version = 2;",
+		"-export const version = 0;\n-export default name;\n+export const version = 2;\n+export default { name };",
 	);
-	expect(frozen.diff?.patch).not.toContain("export default name;");
+	expect(frozen.diff?.patch).not.toContain("export const name");
 	const expanded = await getSnapshotDiff(first, target, file, undefined, 200);
-	expect(expanded.diff?.patch).toContain("export default name;");
+	expect(expanded.diff?.patch).toContain("export const name");
 });
 
 it("快照不可用返回原因，参数错误和未就绪分别拒绝请求", async () => {
