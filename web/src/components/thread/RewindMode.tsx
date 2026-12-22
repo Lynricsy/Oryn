@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { Entry } from "../../api/client";
+import { isImeKeyEvent } from "../../lib/ime";
 import { showToast } from "../../state/toasts";
 import type { ToolsExpandState } from "../transcript/active-tools";
 import { Icon } from "../ui/icons";
@@ -388,7 +389,7 @@ export function useRewindMode({
 	useEffect(() => {
 		if (!active) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.isComposing) return;
+			if (isImeKeyEvent(e)) return;
 			// 回退条旁边的待答表单（ThreadPage 的 `data-rewind-ui`）：表单里的按键交给表单
 			if (e.target instanceof Element && e.target.closest("[data-rewind-ui]"))
 				return;

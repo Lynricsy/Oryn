@@ -71,6 +71,7 @@ import {
 } from "../components/ui/primitives";
 import { ARTIFACT_KINDS, kindIcon, kindLabelKey } from "../lib/artifacts/kinds";
 import { useContextTarget } from "../lib/context-menu/registry";
+import { isImeKeyEvent } from "../lib/ime";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
@@ -96,8 +97,9 @@ function cardsIn(root: HTMLElement | null): HTMLButtonElement[] {
 	];
 }
 
-/** 焦点在输入框、或有对话框 / 菜单打开时，`Esc` 不归页面。 */
+/** 输入法组字中、或有对话框 / 菜单打开时，`Esc` 不归页面。 */
 function escOwnedElsewhere(e: KeyboardEvent): boolean {
+	if (isImeKeyEvent(e)) return true;
 	if (document.querySelector("[role=dialog], [role=menu]")) return true;
 	return e.defaultPrevented;
 }

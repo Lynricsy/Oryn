@@ -32,6 +32,7 @@ import {
 	draftTitle,
 } from "../../lib/draft-blocks";
 import type { DraftEditRef } from "../../lib/draft-edits";
+import { isImeKeyEvent } from "../../lib/ime";
 import { isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { openShareSheet } from "../../lib/share-sheet";
 import { flushDraftSaves, resetDraft } from "../../state/draft-saves";
@@ -469,7 +470,7 @@ function FullscreenLayer({
 				trapTab(e, dialog);
 				return;
 			}
-			if (e.key === "Escape") {
+			if (e.key === "Escape" && !isImeKeyEvent(e)) {
 				e.preventDefault();
 				onCloseRef.current();
 			}

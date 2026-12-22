@@ -62,6 +62,7 @@ import {
 	STICKY_WIDTH,
 	TEXT_SIZE,
 } from "../../../lib/artifacts/canvas-doc";
+import { isImeKeyEvent } from "../../../lib/ime";
 import { useBreakpoint } from "../../../lib/viewport";
 import { realtime, watchArtifact } from "../../../realtime/socket";
 import { showToast } from "../../../state/toasts";
@@ -2104,6 +2105,7 @@ function EditBox({
 			onChange={(e) => onChange(e.target.value)}
 			onBlur={onDone}
 			onKeyDown={(e) => {
+				if (isImeKeyEvent(e.nativeEvent)) return;
 				if (
 					e.key === "Escape" ||
 					(e.key === "Enter" && (e.metaKey || e.ctrlKey))

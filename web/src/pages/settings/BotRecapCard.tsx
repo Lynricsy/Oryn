@@ -34,6 +34,7 @@ import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatUpcoming } from "../../lib/attention";
 import { botPath } from "../../lib/bots";
 import { formatRelative } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import {
 	clockToMinute,
 	formatInZone,
@@ -392,7 +393,8 @@ function TimezoneRow({
 						onChange={(e) => setDraft(e.target.value)}
 						onBlur={commit}
 						onKeyDown={(e) => {
-							if (e.key === "Enter") e.currentTarget.blur();
+							if (e.key === "Enter" && !isImeKeyEvent(e.nativeEvent))
+								e.currentTarget.blur();
 						}}
 					/>
 				</>

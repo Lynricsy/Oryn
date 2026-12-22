@@ -23,6 +23,7 @@ import {
 	useRunners,
 } from "../../api/queries";
 import type { PickedFolder } from "../../lib/host";
+import { isImeKeyEvent } from "../../lib/ime";
 import { type LocalAgent, useLocalAgent } from "../../lib/local-agent";
 import { normalizeRunnerPath, runnerBaseName } from "../../lib/runner-path";
 import { useIndex } from "../../state/stores";
@@ -307,7 +308,7 @@ function OtherPathRow({
 							setInvalid(false);
 						}}
 						onKeyDown={(e) => {
-							if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+							if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent)) return;
 							e.preventDefault();
 							const path = normalizeRunnerPath(os, value);
 							if (path) onChoose(path);

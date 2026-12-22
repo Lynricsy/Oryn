@@ -5,6 +5,7 @@
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isImeKeyEvent } from "../../lib/ime";
 import type { TermLike, TermSearchResults } from "../../state/terminals";
 import { Icon } from "../ui/icons";
 
@@ -76,6 +77,7 @@ export function TerminalSearch({
 						term.search?.(q, "next", true);
 					}}
 					onKeyDown={(e) => {
+						if (isImeKeyEvent(e.nativeEvent)) return;
 						if (e.key === "Escape") {
 							e.preventDefault();
 							e.stopPropagation();
