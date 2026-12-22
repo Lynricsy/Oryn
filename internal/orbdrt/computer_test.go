@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 )
 
 // 工具执行器（M19 步骤 4.2）的测试：fakeomp 实现 oryn_tool_defs / oryn_tool_call / oryn_tool_cancel 与 oryn_tool_update。
@@ -72,8 +73,8 @@ func TestComputerStartReturnsDefs(t *testing.T) {
 	assert.Equal(t, rt.home, d.Env["HOME"])
 	assert.Equal(t, "off", d.Env["PI_NOTIFICATIONS"])
 	assert.Equal(t, "orb-test", d.Env["ORYN_ORB_ID"])
-	assert.NotContains(t, d.Env, "ORYN_THREAD_ID")
-	assert.NotContains(t, d.Env, "ORYN_ORB_TOKEN")
+	envtest.Absent(t, d.Env, "ORYN_THREAD_ID")
+	envtest.Absent(t, d.Env, "ORYN_ORB_TOKEN")
 
 	// 再次 start 复用同一个进程
 	require.NoError(t, cp.call(t, string(apigen.MethodComputerStart), apigen.LinkCtlComputerStartParams{Names: []string{"bash"}}, &res))

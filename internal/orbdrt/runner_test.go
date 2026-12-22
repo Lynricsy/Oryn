@@ -25,6 +25,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 	"github.com/Lynricsy/Oryn/schema"
@@ -414,7 +415,7 @@ func TestRunnerAgentStartCwd(t *testing.T) {
 	assert.Equal(t, "1", rec.Env["ORYN_RUNNER"])
 	assert.Equal(t, f.home, rec.Env["HOME"])
 	for _, k := range []string{"ORYN_ORB", "ORYN_ORB_ID", "ORYN_RUNNER_TOKEN", "ORYN_ORB_TOKEN", "PI_CODING_AGENT_DIR", "PI_PROFILE"} {
-		assert.NotContains(t, rec.Env, k)
+		envtest.Absent(t, rec.Env, k)
 	}
 	assert.Equal(t, ".oryn/omp", rec.Env["PI_CONFIG_DIR"])
 	assert.Equal(t, "1", rec.Env["ORYN_ISOLATE_USER_SOURCES"])
@@ -1046,12 +1047,12 @@ func TestRunnerManagedStencilEnv(t *testing.T) {
 	}
 	env := apply("oryn-managed-stencil")
 	assert.Equal(t, "http://"+f.rt.EgressAddr()+"/llm/stencil", env["STENCIL_CLOUD_URL"])
-	assert.Equal(t, "oryn-managed-stencil", env["STENCIL_API_KEY"])
-	assert.NotContains(t, env, "STENCIL_SEARCH_URL")
-	assert.NotContains(t, env, "STENCIL_SPOTLIGHT_URL")
+	envtest.Equal(t, env, "STENCIL_API_KEY", "oryn-managed-stencil")
+	envtest.Absent(t, env, "STENCIL_SEARCH_URL")
+	envtest.Absent(t, env, "STENCIL_SPOTLIGHT_URL")
 	env = apply("CUSTOM_KEY")
 	for k, want := range extra {
-		assert.Equal(t, want, env[k], k)
+		envtest.Equal(t, env, k, want)
 	}
 }
 

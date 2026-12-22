@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/schema"
 )
@@ -164,7 +165,7 @@ func TestWorkThreadRolePromptAndTools(t *testing.T) {
 	cp.waitNotif(t, 0, "agent.status", statusIs(threadNil, "ready"))
 	recNil := setupDump(t, dump, threadNil)
 	assert.NotContains(t, recNil.Args, "--no-tools")
-	assert.NotContains(t, recNil.Env, "ORYN_ROLE_TOOLS")
+	envtest.Absent(t, recNil.Env, "ORYN_ROLE_TOOLS")
 }
 
 // 全局语言设置经 agent.start 的 language 字段以 ORYN_LANGUAGE 环境变量传给工作线程与协调线程；
@@ -198,7 +199,7 @@ func TestAgentStartLanguageEnv(t *testing.T) {
 	}, &res))
 	cp.waitNotif(t, 0, "agent.status", statusIs(threadNoLang, "ready"))
 	recNoLang := setupDump(t, dump, threadNoLang)
-	assert.NotContains(t, recNoLang.Env, "ORYN_LANGUAGE")
+	envtest.Absent(t, recNoLang.Env, "ORYN_LANGUAGE")
 
 	// 协调宿主同样通过 ORYN_LANGUAGE 注入全局语言
 	crt, _, _, _ := startCoordinator(t)
@@ -242,10 +243,10 @@ func TestManagedStencilAgentEnv(t *testing.T) {
 			require.NoError(t, err)
 			if tc.want {
 				assert.Equal(t, base, env["STENCIL_CLOUD_URL"])
-				assert.Equal(t, "oryn-managed-stencil", env["STENCIL_API_KEY"])
+				envtest.Equal(t, env, "STENCIL_API_KEY", "oryn-managed-stencil")
 			} else {
-				assert.NotContains(t, env, "STENCIL_CLOUD_URL")
-				assert.NotContains(t, env, "STENCIL_API_KEY")
+				envtest.Absent(t, env, "STENCIL_CLOUD_URL")
+				envtest.Absent(t, env, "STENCIL_API_KEY")
 			}
 		})
 	}
@@ -285,7 +286,7 @@ func TestAgentStartViewToolsEnv(t *testing.T) {
 		if c.view != nil && *c.view {
 			assert.Equal(t, want, rec.Env["ORYN_VIEW_TOOLS"])
 		} else {
-			assert.NotContains(t, rec.Env, "ORYN_VIEW_TOOLS", "viewTools=%v", c.view)
+			envtest.Absent(t, rec.Env, "ORYN_VIEW_TOOLS", c.thread)
 		}
 	}
 }
