@@ -1,7 +1,7 @@
 /**
  * Space 页（M9）：Space = 名称 + 目标 + 默认项目 + 一个协调聊天。
- * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列 320px（进度图 → 定时 → 线程）。
- * medium / compact：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、定时与线程列表；聊天切走时保持挂载。
+ * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列 320px（进度图 → 笔记 → 定时 → 线程）。
+ * medium / compact：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、笔记、定时与线程列表；聊天切走时保持挂载。
  * 页头：Space 名、可点开编辑的目标、项目徽标、菜单（编辑 / 归档 / 删除）。
  * 进度图在本 Space 线程的归档 / 交付 / 新建变化时重取（Space 没有实时推送，线程索引有）。
  */
@@ -25,6 +25,7 @@ import {
 	useUpdateSpace,
 } from "../api/space-queries";
 import { SpaceDialog } from "../components/space/SpaceDialog";
+import { SpaceNotes } from "../components/space/SpaceNotes";
 import { SpaceProgress } from "../components/space/SpaceProgress";
 import { SpaceSchedules } from "../components/space/SpaceSchedules";
 import { SpaceThreads } from "../components/space/SpaceThreads";
@@ -229,7 +230,7 @@ function SpaceHeader({
 	);
 }
 
-/** 右列 / 「线程」标签：进度图、定时、线程。 */
+/** 右列 / 「线程」标签：进度图、笔记、定时、线程。 */
 function SpaceSide({ space }: { space: Space }): ReactNode {
 	const { t } = useTranslation();
 	const progress = useSpaceProgress(space.id);
@@ -247,6 +248,7 @@ function SpaceSide({ space }: { space: Space }): ReactNode {
 					<Spinner size={12} />
 				)}
 			</section>
+			<SpaceNotes key={space.id} spaceId={space.id} />
 			<SpaceSchedules space={space} />
 			<SpaceThreads spaceId={space.id} />
 		</div>
