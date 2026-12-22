@@ -7,7 +7,7 @@
  * `relativeTo`（M24，仓库 README 等）：相对地址的链接改成站内路由（react-router Link，不新开窗口），相对图片改成可加载的地址。
  * `document`（仓库文件、README 等文档）：按 GitHub 渲染文件的方式——单个换行不断行（不用 remark-breaks）、内嵌 HTML
  * 经 rehype-raw 解析后同样过 rehype-sanitize（GitHub 的白名单：`<div align>`、`<img width>`、`<details>` 等），样式见 `.md-doc`。
- * 外链图片不带 Referer；Space 协调者的对话里外部媒体不自动加载（`embeds/held.tsx`）。
+ * 外链图片不带 Referer。
  */
 
 import {
@@ -22,7 +22,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useTranslation } from "react-i18next";
 import ReactMarkdown, {
 	type Components,
 	defaultUrlTransform,
@@ -60,11 +59,6 @@ import {
 	OPENER_RE,
 } from "../../lib/markdown/vocabulary";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
-import {
-	HoldExternalMediaContext,
-	InLinkContext,
-	useHeldMedia,
-} from "../embeds/held";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { parseItemHref, WorkItemLink } from "../workitems/item-link";
@@ -298,28 +292,6 @@ export const CodeBlock = memo(function CodeBlock({
 	);
 });
 
-/**
- * 不自动加载外部媒体时的 mermaid 图：节点、标签与样式都能带外部图片地址，渲染时就会去取，分辨不出哪张图是干净的。
- * 所以先显示源码，点了才渲染。
- */
-function HeldMermaid({ code }: { code: string }): ReactNode {
-	const { t } = useTranslation();
-	const [shown, setShown] = useState(false);
-	if (shown) return <MermaidBlock code={code} />;
-	return (
-		<>
-			<CodeBlock code={code} lang="mermaid" />
-			<button
-				type="button"
-				className="md-embed-action"
-				onClick={() => setShown(true)}
-			>
-				{t("embed.renderDiagram")}
-			</button>
-		</>
-	);
-}
-
 const MarkdownRenderContext = createContext({
 	streaming: false,
 	images: true,
@@ -335,7 +307,6 @@ function MdCode({
 	...rest
 }: ComponentProps<"code"> & { node?: unknown }): ReactNode {
 	const { streaming, images } = useContext(MarkdownRenderContext);
-	const hold = useContext(HoldExternalMediaContext);
 	const text = String(children ?? "").replace(/\n$/, "");
 	const m = /language-([\w+#-]+)/.exec(className ?? "");
 	const lang = m?.[1];
@@ -350,7 +321,7 @@ function MdCode({
 	}
 	// 禁图模式不交给 mermaid：它渲染时会加载节点里写的图片地址（`img:`），等于自动向外站发请求
 	if (lang === "mermaid" && !streaming && images)
-		return hold ? <HeldMermaid code={text} /> : <MermaidBlock code={text} />;
+		return <MermaidBlock code={text} />;
 	return (
 		<CodeBlock
 			code={text}
@@ -743,7 +714,7 @@ function MdLink({
 	}
 	return (
 		<a href={href} target="_blank" rel="noopener noreferrer">
-			<InLinkContext.Provider value>{children}</InLinkContext.Provider>
+			{children}
 		</a>
 	);
 }
@@ -755,7 +726,6 @@ function MdImage({
 	...rest
 }: ComponentProps<"img"> & { node?: unknown }): ReactNode {
 	const rel = useContext(RelativeUrlContext);
-	const heldMedia = useHeldMedia();
 	const raw = typeof src === "string" ? src : undefined;
 	const relative = raw !== undefined && isRelativeUrl(raw);
 	const resolved = relative && rel ? rel.image(raw) : null;
@@ -767,14 +737,11 @@ function MdImage({
 			</span>
 		);
 	}
-	const url = resolved ?? raw;
-	const held = url === undefined ? null : heldMedia(url, "image", alt ?? "");
-	if (held) return held;
 	// rest 只剩清洗白名单里的属性（内嵌 HTML 的 width / height / align / title）
 	return (
 		<img
 			{...rest}
-			src={url}
+			src={resolved ?? raw}
 			alt={alt ?? ""}
 			loading="lazy"
 			referrerPolicy="no-referrer"
