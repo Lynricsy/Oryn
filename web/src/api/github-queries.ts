@@ -6,12 +6,14 @@
  */
 import {
 	keepPreviousData,
+	queryOptions,
 	useInfiniteQuery,
 	useMutation,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { mergePullDetail } from "../lib/pull-detail";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
 import { qk } from "./queries";
@@ -38,6 +40,9 @@ export interface GitHubAuditFilter {
 	repo?: string;
 }
 
+/** 定位线程关联的一个 PR：不同仓库可以有同号 PR，要带 `repo`。 */
+export type PullRef = Pick<Schemas["ThreadPull"], "repo" | "number">;
+
 export const githubKeys = {
 	all: ["github"] as const,
 	status: ["github", "status"] as const,
@@ -50,6 +55,8 @@ export const githubKeys = {
 		["github", "audit", f.thread ?? "", f.repo ?? ""] as const,
 	tasks: ["github", "tasks"] as const,
 	presets: ["github", "presets"] as const,
+	pull: (threadId: string, pull: PullRef) =>
+		["github", "pull", threadId, pull.repo.toLowerCase(), pull.number] as const,
 };
 
 /**
@@ -336,6 +343,58 @@ export function unlinkThreadPull(
 			},
 		}),
 	);
+}
+
+/**
+ * 关联 PR 的详情（T24）：头提交、失败的检查、未解决的评审意见。每次打开都现查；
+ * 与缓存里的上一份按提交合并（`mergePullDetail`），头提交换了之后旧提交的失败仍在，由界面标为过时。
+ */
+export function usePullDetail(threadId: string, pull: PullRef) {
+	const qc = useQueryClient();
+	const queryKey = githubKeys.pull(threadId, pull);
+	return useQuery({
+		queryKey,
+		queryFn: async ({ signal }) => {
+			const next = await unwrap(
+				api.GET("/api/v1/threads/{id}/github/pulls/{number}", {
+					params: {
+						path: { id: threadId, number: pull.number },
+						query: { repo: pull.repo },
+					},
+					signal,
+				}),
+			);
+			return mergePullDetail(
+				qc.getQueryData<Schemas["GitHubPullDetail"]>(queryKey),
+				next,
+			);
+		},
+		staleTime: 0,
+		retry: false,
+	});
+}
+
+/** 头提交上一个 Actions job 的日志末尾；job 已经跑完，内容不再变。 */
+export function pullJobLogQuery(
+	threadId: string,
+	pull: PullRef,
+	jobId: number,
+) {
+	return queryOptions({
+		queryKey: [...githubKeys.pull(threadId, pull), "log", jobId] as const,
+		queryFn: ({ signal }) =>
+			unwrap(
+				api.GET("/api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log", {
+					params: {
+						path: { id: threadId, number: pull.number, jobId },
+						query: { repo: pull.repo },
+					},
+					signal,
+				}),
+			),
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	});
 }
 
 /**

@@ -519,7 +519,7 @@ coordinator:
   web_allow_hosts: []                   # M19：全局助手联网时额外允许连接的非公网目标（小写 host 或 host:port），见下文
 ```
 
-`dir` 下的内容：`bin/omp`（`omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷）、`homes/`（0755，属于 orynd）与其下每个协调 orb 一个的 `homes/<orb id>/`（0700，属于降权账号，协调 agent 唯一可写的目录：会话文件、`.omp/agent/` 里下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、natives 缓存、`.oryn/coordinator/prompts/<线程 id>.md` 系统提示词、`.oryn/coordinator/` 下的覆盖层（`overlay.yml`、`overlay-web.yml`，以及 M26 研究员的 `overlay-research-web.yml` 与 `overlay-research-private.yml`）、生图结果所在的 `tmp/`）、`host.log`（子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`）。`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。
+`dir` 下的内容：`bin/omp`（`omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷）、`homes/`（0755，属于 orynd）与其下每个协调 orb 一个的 `homes/<orb id>/`（0700，属于降权账号，协调 agent 唯一可写的目录：会话文件、`.omp/agent/` 里下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、natives 缓存、`.oryn/coordinator/prompts/<线程 id>.md` 系统提示词、`.oryn/coordinator/` 下的覆盖层（`overlay-space.yml`、`overlay-web.yml`、受限主线的 `overlay.yml`，以及 M26 研究员的 `overlay-research-web.yml` 与 `overlay-research-private.yml`）、生图结果所在的 `tmp/`）、`host.log`（子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`）。`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。
 
 每个协调 orb 有自己的 HOME：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
 
@@ -552,7 +552,7 @@ orynd 以 root 运行时，沙箱降权到一个只属于这个 Oryn 实例的�
 
 | 层 | 内容 |
 |---|---|
-| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `read,write`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
+| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `read,write,todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
 | 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；每次协调 agent 启动前重写一遍（助手用 `write` 改过的会被还原）。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。`write` 能写 HOME 里任何地方，系统提示要求助手只写 `~/library/out/`；能存进文件库的只有 `~/library/out/` 与 `~/tmp/` 下的文件；cwd 是空目录 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
 | Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
@@ -612,13 +612,13 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 需要 OAuth 的 HTTP / SSE MCP 服务器（全局 `mcp.json` 与项目 Agent 配置里的 `mcp.json` 都算）由控制面统一授权：每个规范化后的服务器地址在控制面只有一份凭据，所有线程、全局助手共用。访问令牌与刷新令牌用 orynd 的 Box 加密存库，不进任何 orb、不进 `secrets` 表，也不经 env 下发。
 
-- **授权**：「设置 → MCP 授权」列出所有标了 OAuth 的服务器、引用它们的配置（全局或项目 · 服务器名）与授权状态。点「授权」后 orynd 按 MCP 规范发现授权服务器（RFC 9728 受保护资源元数据、RFC 8414 / OIDC 元数据），按「设置页登记的客户端 → `mcp.json` 里的 `oauth.clientId` → 动态客户端注册（RFC 7591）」的顺序选客户端，生成带 PKCE（S256）与 `resource`（RFC 8707）的授权地址，主人在自己的浏览器里登录。授权服务器回调 `<public_url>/api/v1/public/mcp/oauth/callback`，orynd 换取令牌后 302 回设置页。授权服务器不接受这个公网回调（动态注册以 `invalid_redirect_uri` 拒绝，例如 Fastmail）或没有 `public_url` 时，改用该服务器专属的本机回调 `http://127.0.0.1:47823/oryn/mcp/oauth/callback/<路由键>`：同意后浏览器停在打不开的本机地址，把地址栏里的完整链接粘贴回设置页即可完成授权；也可以在「登记客户端」里把回调方式固定为「手动粘贴」（适合只允许 localhost 回调的 OAuth 应用）。全局助手也可以在对话里挂一张「授权」卡片请主人去授权，卡片在授权完成后自动收起。
-- **client secret**：`mcp.json` 里的 `oauth.clientSecret` / `auth.clientSecret` 一律不生效（下发时被删掉，设置页会提示）。需要 secret 的客户端在「设置 → MCP 授权 → 登记客户端」里填写，只存在凭据表的专属密文列；不要放进 env 密钥：env 密钥会以环境变量下发到每台普通 orb。
+- **授权**：「设置 → MCP 服务器」的「OAuth 服务器」组列出所有标了 OAuth 的服务器、引用它们的配置（全局或项目 · 服务器名）与授权状态。点「授权」后 orynd 按 MCP 规范发现授权服务器（RFC 9728 受保护资源元数据、RFC 8414 / OIDC 元数据），按「设置页登记的客户端 → `mcp.json` 里的 `oauth.clientId` → 动态客户端注册（RFC 7591）」的顺序选客户端，生成带 PKCE（S256）与 `resource`（RFC 8707）的授权地址，主人在自己的浏览器里登录。授权服务器回调 `<public_url>/api/v1/public/mcp/oauth/callback`，orynd 换取令牌后 302 回设置页。授权服务器不接受这个公网回调（动态注册以 `invalid_redirect_uri` 拒绝，例如 Fastmail）或没有 `public_url` 时，改用该服务器专属的本机回调 `http://127.0.0.1:47823/oryn/mcp/oauth/callback/<路由键>`：同意后浏览器停在打不开的本机地址，把地址栏里的完整链接粘贴回设置页即可完成授权；也可以在「登记客户端」里把回调方式固定为「手动粘贴」（适合只允许 localhost 回调的 OAuth 应用）。全局助手也可以在对话里挂一张「授权」卡片请主人去授权，卡片在授权完成后自动收起。
+- **client secret**：`mcp.json` 里的 `oauth.clientSecret` / `auth.clientSecret` 一律不生效（下发时被删掉，设置页会提示）。需要 secret 的客户端在「设置 → MCP 服务器 → OAuth 服务器 → 登记客户端」里填写，只存在凭据表的专属密文列；不要放进 env 密钥：env 密钥会以环境变量下发到每台普通 orb。
 - **下发与注入**：普通 orb 拿到的 `mcp.json` 里，OAuth 条目被改写成 `{"type": "http" | "sse", "url": "http://127.0.0.1:7811/mcp/<路由键>"}`（保留 `enabled`、`timeout`、`instructions`、`requestIdFormat`，删掉 `auth`、`oauth`、`headers`），其余条目逐字节不变。orb 内的出站代理不要求 `X-Oryn-MCP-Token`（只对有 OAuth 路由的普通 orb 开放；协调宿主仍要凭据），orynd 每次转发前现取令牌（快过期时先刷新，同一凭据并发只刷新一次）并注入 `Authorization: Bearer`，响应里回显的令牌会被抹掉。条目里其它请求头按 env 密钥与项目环境变量展开后由代理注入。
 - **失效**：上游回 401 时 orynd 强制刷新一次并重放；刷新被拒（`invalid_grant` / `invalid_client`）或没有刷新令牌时凭据转为「需要重新授权」。重放后仍是 401、或凭据不可用时，代理回 401，正文说明到 `<public_url>/settings/mcp` 授权，并去掉上游的 `WWW-Authenticate`，Core 不会在 orb 里自己发起 OAuth。授权完成后，orynd 让引用该服务器、agent 正在运行的会话重连这个 MCP 服务器，不必重启会话。
 - **runner**：runner（M21）下发的 `mcp.json` 不改写，OAuth 服务器仍由那台机器上的 Core 自己授权。
 - **授权服务器的地址**：令牌、注册与吊销端点若不在 MCP 服务器同一主机，必须是 https，且只连公网地址；MCP 服务器本身所在主机可以在内网。
-- **升级说明**：之前在普通 orb 里由 Core 本地完成授权的 OAuth 服务器（令牌在 orb 的 `agent.db`），升级后要在「设置 → MCP 授权」里授权一次；orb 里的旧令牌不再使用。
+- **升级说明**：之前在普通 orb 里由 Core 本地完成授权的 OAuth 服务器（令牌在 orb 的 `agent.db`），升级后要在「设置 → MCP 服务器」的「OAuth 服务器」组里授权一次；orb 里的旧令牌不再使用。
 
 ### 后台研究（M26）
 

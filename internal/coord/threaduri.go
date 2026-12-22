@@ -19,7 +19,7 @@ import (
 // thread:// 的读取（见 threads/threaduri.go 与 docs/protocol.md「线程提及」）。读取范围沿用各类对话原有的规则，
 // 不因提及而放宽：
 // - 工作线程：与 thread.pull 相同（父线程、子线程、同项目、同 Space；全自动 orb 上的只与亲属互通；runner 线程不作目标）；
-// - Space 协调者：与 read_thread 相同（任一非 runner 的工作线程）；
+// - Space 协调者：与 read_thread 相同（本 Space 与 Space 所属项目的非 runner 工作线程，见 spacescope.go）；
 // - 全局助手与各 Bot：与 read_thread 相同（任一线程）。
 
 // maxURIList 是 `thread://` 列出的线程上限。
@@ -75,12 +75,16 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 	if before != nil && around != nil {
 		return "", errf(CodeInvalid, "give aroundSeq or beforeSeq, not both")
 	}
-	msgs, err := s.readMessages(ctx, t, n, around, before)
+	red, err := s.readRedactor(ctx, caller, t.ID)
+	if err != nil {
+		return "", err
+	}
+	msgs, err := s.readMessages(ctx, t, n, around, before, red)
 	if err != nil {
 		return "", err
 	}
 	v := map[string]any{
-		"thread":   map[string]any{"id": t.ID, "title": t.Title, "state": t.State, "kind": t.Kind},
+		"thread":   map[string]any{"id": t.ID, "title": red.Text(t.Title), "state": t.State, "kind": t.Kind},
 		"messages": msgs,
 	}
 	return uriSendHint(caller, t.ID) + "\n" + wrapUntrusted(t.ID, v), nil
@@ -113,7 +117,11 @@ func (s *Service) uriTarget(ctx context.Context, caller db.Thread, id string) (d
 	case threads.KindAssistant:
 		return s.resolveReadTarget(ctx, id)
 	default:
-		return s.resolveTarget(ctx, id)
+		sp, err := s.spaceOf(ctx, caller)
+		if err != nil {
+			return db.Thread{}, err
+		}
+		return s.resolveTarget(ctx, sp, id)
 	}
 }
 
@@ -127,7 +135,7 @@ type uriThread struct {
 }
 
 // mentionableThreads 是调用方能提及、也就读得到的线程，与 uriTarget 的读取范围一致：工作线程同 thread.list
-// （pullCandidates）；Space 协调者列本 Space 的非 runner 工作线程；全局助手列全部工作线程，其它 Bot 列它派出的。
+// （pullCandidates）；Space 协调者列本 Space 与 Space 所属项目的非 runner 工作线程；全局助手列全部工作线程，其它 Bot 列它派出的。
 // 都不含已归档的线程与协调对话。先按 q 过滤标题（不区分大小写，空 = 不过滤）、按最近活动排序（不看置顶），再取前
 // maxThreadList 条，所以再旧的线程也能按标题搜到。
 func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q string) ([]uriThread, error) {
@@ -138,18 +146,18 @@ func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q st
 		}
 		return s.pullableItems(ctx, sc, q)
 	}
-	f := threads.ListFilter{}
-	space := caller.Kind == threads.KindSpace
-	switch {
-	case space:
-		f.Space = derefStr(caller.SpaceID)
-		if f.Space == "" {
-			return nil, errf(CodeForbidden, "space coordinator has no space")
+	if caller.Kind == threads.KindSpace {
+		sp, err := s.spaceOf(ctx, caller)
+		if err != nil {
+			return nil, err
 		}
-	case s.threadBotID(ctx, caller.ID) != bots.PrimaryID:
-		f.OriginBot = s.threadBotID(ctx, caller.ID)
+		return s.coordMentionable(ctx, threads.ListFilter{}, sp, q)
 	}
-	return s.coordMentionable(ctx, f, space, q)
+	f := threads.ListFilter{}
+	if bot := s.threadBotID(ctx, caller.ID); bot != bots.PrimaryID {
+		f.OriginBot = bot
+	}
+	return s.coordMentionable(ctx, f, nil, q)
 }
 
 // pullableItems 是 pullableIn 的结果写成 `thread://` 列表项。
@@ -170,10 +178,19 @@ func (s *Service) pullableItems(ctx context.Context, sc pullScope, q string) ([]
 	return items, nil
 }
 
-// coordMentionable 是协调对话（Space 协调者、全局助手、其它 Bot）的候选：f 筛出的工作线程，space 时去掉 runner 线程。
-func (s *Service) coordMentionable(ctx context.Context, f threads.ListFilter, space bool, q string) ([]uriThread, error) {
+// coordMentionable 是协调对话（Space 协调者、全局助手、其它 Bot）的候选：f 筛出的工作线程；sp 非 nil 时只留该 Space
+// 协调者范围内的，并去掉 runner 线程。
+func (s *Service) coordMentionable(ctx context.Context, f threads.ListFilter, sp *db.Space, q string) ([]uriThread, error) {
 	items := []uriThread{}
-	list, err := s.th.List(ctx, f)
+	var (
+		list []apigen.Thread
+		err  error
+	)
+	if sp != nil {
+		list, err = s.listSpaceThreads(ctx, sp, f)
+	} else {
+		list, err = s.th.List(ctx, f)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +198,7 @@ func (s *Service) coordMentionable(ctx context.Context, f threads.ListFilter, sp
 		if !titleMatches(t.Title, q) {
 			continue
 		}
-		if space {
+		if sp != nil {
 			// Space 协调者读不了 runner 线程（resolveTarget）
 			runner, err := s.isRunnerThread(ctx, db.Thread{Cwd: t.Cwd, OrbID: t.OrbID})
 			if err != nil {
@@ -242,7 +259,7 @@ type NewThreadMention struct {
 func (s *Service) NewThreadMentionable(ctx context.Context, p NewThreadMention, q string) ([]string, error) {
 	q = strings.TrimSpace(q)
 	if p.Assistant {
-		items, err := s.coordMentionable(ctx, threads.ListFilter{}, false, q)
+		items, err := s.coordMentionable(ctx, threads.ListFilter{}, nil, q)
 		if err != nil {
 			return nil, err
 		}
@@ -286,6 +303,13 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 		return "", err
 	}
 	items = items[:min(len(items), maxURIList)]
+	for i, id := range uriIDs(items) {
+		red, err := s.readRedactor(ctx, caller, id)
+		if err != nil {
+			return "", err
+		}
+		items[i].Title = red.Text(items[i].Title)
+	}
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/bots/templates"
+	"github.com/Lynricsy/Oryn/internal/redact"
 )
 
 var testNow = time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
@@ -321,12 +322,12 @@ func TestRedactSecrets(t *testing.T) {
 	}
 	for name, secret := range cases {
 		t.Run(name, func(t *testing.T) {
-			out, n := RedactSecrets("前 " + secret + " 后")
+			out, n := redact.Secrets("前 "+secret+" 后", Redacted)
 			assert.Equal(t, 1, n)
 			assert.Equal(t, "前 "+Redacted+" 后", out)
 		})
 	}
-	out, n := RedactSecrets("sk-short 与普通文本")
+	out, n := redact.Secrets("sk-short 与普通文本", Redacted)
 	assert.Zero(t, n)
 	assert.Equal(t, "sk-short 与普通文本", out)
 }

@@ -8,7 +8,8 @@
  * 选中插入 `thread://<id>`，agent 经控制面读取（见 docs/protocol.md「线程提及」）；Secrets 作用域来自 Oryn 的对话密钥接口
  * `GET /api/v1/chat-secrets?projectId=`（键 `["chat-secrets", projectId]`，与设置页、粘贴保存共享缓存）。
  * 首页（没有 threadId）只有 Chat 与 Secrets 可用：Chat 按将要新建的对话（`newThread`）问控制面
- * `GET /api/v1/mentionable-threads`，其它作用域显示「进入线程后可用」。MCP 作用域只有资源（Core 不列工具），
+ * `GET /api/v1/mentionable-threads`，其它作用域显示「进入线程后可用」。Space 协调对话（`space`）的 Core 跑在没有仓库、
+ * MCP 与 SSH 主机的空目录里，也不派子 agent：同样只有 Chat 与 Secrets，从不问 Core，`@` 直接列能提及的线程。MCP 作用域只有资源（Core 不列工具），
  * 没有服务器提供资源时空列表写明这一点。
  *
  * 作用域：语法指明的（`@m:` 等命名空间、`@./` 等路径、`@#`）就是当前作用域；裸 `@查询` 不限作用域（Core 混排，Files 在前），
@@ -62,6 +63,7 @@ import {
 	mentionLabels,
 	mentionRowView,
 	mentionScope,
+	mentionScopeAvailable,
 	mentionScopeToken,
 	mentionSources,
 	mentionTokenSpec,
@@ -94,6 +96,8 @@ export interface MentionMenuOptions {
 	threadId?: string | null;
 	/** 首页（没有 threadId）将要新建的对话；不传时首页的 Chat 作用域也不可用 */
 	newThread?: NewThreadMention;
+	/** Space 协调对话：没有 Files / Git / MCP / SSH 作用域，裸 `@` 列能提及的线程 */
+	space?: boolean;
 	/** 当前项目：密钥列表带上该项目的项目级密钥 */
 	projectId?: string | null;
 	text: string;
@@ -137,12 +141,8 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 	const newThread = threadId === null ? o.newThread : undefined;
 	const chat = threadId !== null || newThread !== undefined;
 	const typed = trig?.typed ?? "";
-	const sources = mentionSources({
-		inThread: threadId !== null,
-		chat,
-		scope,
-		typed,
-	});
+	const place = { inThread: threadId !== null, chat, space: o.space };
+	const sources = mentionSources({ ...place, scope, typed });
 
 	const token = trig?.raw ?? "";
 	const debounced = useDebounced(token, DEBOUNCE_MS);
@@ -266,6 +266,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 	const entries = open
 		? buildMentionEntries({
 				inThread: threadId !== null,
+				space: o.space,
 				scope,
 				typed,
 				core: sources.core ? core.data?.items : undefined,
@@ -327,14 +328,10 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			return handled();
 		}
 		if (e.key === "Tab" && trig.typed === "" && (e.shiftKey || !chosen)) {
-			// 首页跳过要 Core 的作用域，只在 Chat（可用时）与 Secrets 之间轮换
+			// 跳过这里用不了的作用域（首页只在 Chat 与 Secrets 之间轮换，Space 协调对话跳过 Files / Git / MCP / SSH）
 			setScope(
-				nextMentionScope(
-					scope,
-					e.shiftKey ? -1 : 1,
-					threadId === null
-						? (s) => s === "secrets" || (s === "chat" && chat)
-						: undefined,
+				nextMentionScope(scope, e.shiftKey ? -1 : 1, (s) =>
+					mentionScopeAvailable(s, place),
 				),
 			);
 			return handled();
@@ -384,6 +381,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 				typed={typed}
 				inThread={threadId !== null}
 				chat={chat}
+				space={o.space === true}
 				secretsEmpty={
 					sources.secrets && secretsSettled && matchedSecrets.length === 0
 				}
@@ -404,6 +402,7 @@ function MentionMenu({
 	typed,
 	inThread,
 	chat,
+	space,
 	secretsEmpty,
 	onPick,
 	onScope,
@@ -415,6 +414,7 @@ function MentionMenu({
 	typed: string;
 	inThread: boolean;
 	chat: boolean;
+	space: boolean;
 	secretsEmpty: boolean;
 	onPick: (e: MentionEntry) => void;
 	onScope: (s: MentionScopeId) => void;
@@ -428,7 +428,10 @@ function MentionMenu({
 			?.scrollIntoView?.({ block: "nearest" });
 	}, [active]);
 	const unavailable = (s: MentionScopeId) =>
-		!inThread && s !== "secrets" && !(s === "chat" && chat);
+		!mentionScopeAvailable(s, { inThread, chat, space });
+	const unavailableText = t(
+		inThread ? "mentions.notInSpace" : "mentions.needsThread",
+	);
 	// 不限作用域的混排：每个类别前加一行小标题
 	const mixed =
 		scope === undefined &&
@@ -440,7 +443,7 @@ function MentionMenu({
 	let lastCategory: TokenCategory | null = null;
 	const message =
 		scope !== undefined && unavailable(scope)
-			? t("mentions.needsThread")
+			? unavailableText
 			: !inThread && scope === undefined
 				? t("mentions.homeHint")
 				: scope === "secrets" && secretsEmpty && !pending
@@ -450,7 +453,8 @@ function MentionMenu({
 					: entries.length === 0
 						? pending
 							? t("mentions.loading")
-							: typed.trim() === "" && scope === "chat"
+							: typed.trim() === "" &&
+									(scope === "chat" || (space && scope === undefined))
 								? t("mentions.noThreads")
 								: typed.trim() === "" && scope === "mcp"
 									? t("mentions.noMcpResources")
@@ -482,7 +486,7 @@ function MentionMenu({
 									aria-selected={on}
 									aria-label={name}
 									data-scope={s.id}
-									title={off ? `${name} · ${t("mentions.needsThread")}` : name}
+									title={off ? `${name} · ${unavailableText}` : name}
 									className={`flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs transition-colors duration-150 ${
 										on
 											? `${tone.bg} ${tone.ink} font-semibold`

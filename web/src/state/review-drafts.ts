@@ -7,7 +7,8 @@
  *   记已看（`temp`，不写 localStorage），以完整文本 patch 的哈希校验；连 patch 都没有的在前台刷新时作废。
  *   旧数据只有 diff 哈希：文本文件继续按哈希校验（版本一致时升级为版本记录），二进制 / 过大 / 空 patch 的旧记录读入时作废。
  * - 评论锚在某一侧（old / new）的某一行，带该行上下各 2 行原文（`quote`）；diff 刷新后按 `quote`
- *   在同一侧重新定位，取离原行号最近的匹配，找不到标 `stale`。
+ *   在同一侧重新定位，取离原行号最近的匹配，找不到标 `stale`。引用原文按写评论时 diff 的上下文行数（`context`）取，
+ *   重新定位也按同样的行数比对：之后展开上下文或回到缺省行数，都不会把评论误判为过期。
  * - 「交给 agent」把各视图里未处理、未交付过的评论按仓库、文件汇总成一条消息放进输入框（不自动发送），并记下 `sentAt`。
  *
  * 读取走模块内缓存（首次读时从 localStorage 取），写入同时落盘并递增版本号通知订阅者。
@@ -15,7 +16,7 @@
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { ChangeScope } from "../components/changes/git";
+import { type ChangeScope, DIFF_CONTEXT } from "../components/changes/git";
 import i18n from "../i18n";
 import { insertIntoComposer } from "./composer-drafts";
 
@@ -31,6 +32,8 @@ export interface ReviewComment {
 	line: number;
 	/** 该行及上下各 2 行原文（只含该侧出现在 diff 里的行），换行分隔 */
 	quote: string;
+	/** 写评论时 diff 的上下文行数；缺省 = `DIFF_CONTEXT`（只在展开过时记） */
+	context?: number;
 	body: string;
 	status: ReviewStatus;
 	createdAt: number;
@@ -74,6 +77,11 @@ export interface SideLine {
 	line: number;
 	text: string;
 }
+
+/** 一份 diff 两侧出现的行。 */
+export type ReviewSides = Record<ReviewSide, readonly SideLine[]>;
+/** 按上下文行数取两侧的行；这份 diff 覆盖不到那么多行时为 null。 */
+export type ReviewSidesAt = (context: number) => ReviewSides | null;
 
 const PREFIX = "oryn.review.";
 const QUOTE_AROUND = 2;
@@ -217,16 +225,21 @@ export function locateQuote(
 	return best;
 }
 
-/** 按某个文件当前的 diff 重新定位它的评论（已处理的不动）；没有任何变化时返回原数组。 */
+/**
+ * 按某个文件当前的 diff 重新定位它的评论（已处理的、这份 diff 的上下文不够比对的不动）；没有任何变化时返回原数组。
+ */
 export function relocateComments(
 	comments: ReviewComment[],
 	path: string,
-	sides: Record<ReviewSide, readonly SideLine[]>,
+	sides: ReviewSides | ReviewSidesAt,
 ): ReviewComment[] {
 	let changed = false;
 	const next = comments.map((c) => {
 		if (c.path !== path || c.status === "done") return c;
-		const line = locateQuote(sides[c.side], c.quote, c.line);
+		const at =
+			typeof sides === "function" ? sides(c.context ?? DIFF_CONTEXT) : sides;
+		if (!at) return c;
+		const line = locateQuote(at[c.side], c.quote, c.line);
 		const moved: ReviewComment =
 			line === null
 				? { ...c, status: "stale" }
@@ -369,6 +382,16 @@ function parseDraft(raw: string | null): ReviewDraft {
 	}
 }
 
+/** 这些评论重新定位所需的上下文行数（至少为缺省值；已处理的不算）。 */
+export function contextOfComments(
+	comments: readonly Pick<ReviewComment, "context" | "status">[],
+): number {
+	return comments.reduce(
+		(n, c) => (c.status === "done" ? n : Math.max(n, c.context ?? 0)),
+		DIFF_CONTEXT,
+	);
+}
+
 /** 当前草稿（只读；没有时为共享的空草稿）。 */
 export function getReviewDraft(key: string): ReviewDraft {
 	let d = cache.get(key);
@@ -481,18 +504,19 @@ function mapSeen(
 
 /**
  * 某个文件拿到了最新 diff：已看记录对当前内容不再成立则取消（哈希确认未变且有了版本的升级为版本记录）；
- * 按新 diff 重新定位它的评论。都没变时不写存储。
+ * 按新 diff 重新定位它的评论。都没变时不写存储。`fp` 为 null（展开了上下文的 diff，patch 哈希不可比）时不动已看，
+ * 由 status 的内容版本与缺省行数的 diff 校验。
  */
 export function syncReviewFile(
 	key: string,
 	path: string,
-	fp: FileFingerprint,
-	sides: Record<ReviewSide, readonly SideLine[]>,
+	fp: FileFingerprint | null,
+	sides: ReviewSides | ReviewSidesAt,
 ): void {
 	update(key, (d) => {
-		const fileSeen = mapSeen(d.fileSeen, (p, m) =>
-			p === path ? nextSeenMark(m, fp) : m,
-		);
+		const fileSeen = fp
+			? mapSeen(d.fileSeen, (p, m) => (p === path ? nextSeenMark(m, fp) : m))
+			: d.fileSeen;
 		const comments = relocateComments(d.comments, path, sides);
 		if (fileSeen === d.fileSeen && comments === d.comments) return d;
 		return { fileSeen, comments };
@@ -528,7 +552,10 @@ function newId(): string {
 
 export function addReviewComment(
 	key: string,
-	input: Pick<ReviewComment, "path" | "side" | "line" | "quote" | "body">,
+	input: Pick<
+		ReviewComment,
+		"path" | "side" | "line" | "quote" | "context" | "body"
+	>,
 	now = Date.now(),
 ): string {
 	const id = newId();

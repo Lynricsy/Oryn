@@ -1,6 +1,6 @@
 /**
  * 线程页头的 PR 徽标（M14）：线程关联的 GitHub PR——图标（已合并用 merge，其余 pullRequest）、`#编号`（页头够宽时）、
- * CI 汇总的状态点。关闭与草稿用弱化前景色；已合并保持默认前景色（不用强调色）。点开是菜单：在 GitHub 打开、
+ * CI 汇总的状态点。关闭与草稿用弱化前景色；已合并保持默认前景色（不用强调色）。点开是菜单：详情（T24）、在 GitHub 打开、
  * 暂停 / 恢复事件回流、取消关联。线程随 `index.patch` 更新，操作后不需要手动刷新。
  * PR 不在线程主项目的仓库里（关联仓库，M53）时编号前带仓库名：`oryn-core#12`（见 `prRepoLabel`）。
  */
@@ -15,6 +15,7 @@ import {
 import { StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Menu } from "../ui/primitives";
+import { PullDetailDialog } from "./PullDetailDialog";
 
 type ThreadPull = Schemas["ThreadPull"];
 
@@ -55,7 +56,7 @@ export function openPull(pull: ThreadPull): void {
  * `mainRepo` 是主项目绑定的 `owner/repo`；主项目没有绑定（托管、未绑定或还没读到）时，只给属于某个关联仓库的 PR 加。
  */
 export function prRepoLabel(
-	pull: ThreadPull,
+	pull: Pick<ThreadPull, "repo">,
 	mainRepo: string | undefined,
 	linked: readonly Schemas["LinkedRepo"][] | undefined,
 ): string | undefined {
@@ -79,6 +80,7 @@ export function PrChip({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [error, setError] = useState<string | null>(null);
+	const [detail, setDetail] = useState(false);
 	const faint = pull.state === "closed" || pull.draft;
 	const label = t("thread.pr.label", {
 		repo: repoLabel ?? "",
@@ -97,6 +99,12 @@ export function PrChip({
 				className="shrink-0"
 				align="left"
 				items={[
+					{
+						key: "detail",
+						icon: "info",
+						label: t("thread.pr.detail.open"),
+						onSelect: () => setDetail(true),
+					},
 					{
 						key: "open",
 						icon: "external",
@@ -141,6 +149,15 @@ export function PrChip({
 					</button>
 				)}
 			/>
+			{detail && (
+				<PullDetailDialog
+					threadId={threadId}
+					pull={pull}
+					repoLabel={repoLabel}
+					status={prStatusText(pull, t)}
+					onClose={() => setDetail(false)}
+				/>
+			)}
 			{error && (
 				<span className="max-w-40 truncate text-err text-xs" title={error}>
 					{error}

@@ -207,7 +207,7 @@ func (s *Service) followRename(ctx context.Context, repoID int64, fullName strin
 	return nil
 }
 
-// BindProjects 按仓库地址重新绑定全部候选项目；单个失败只记日志。
+// BindProjects 按仓库地址重新绑定全部候选项目；单个失败只记日志，限流时结束本轮并返回错误（其余项目同样会失败）。
 func (s *Service) BindProjects(ctx context.Context) error {
 	prjs, err := s.st.Q.ListGithubCandidateProjects(ctx)
 	if err != nil {
@@ -215,6 +215,9 @@ func (s *Service) BindProjects(ctx context.Context) error {
 	}
 	for _, p := range prjs {
 		if err := s.BindProject(ctx, p.ID); err != nil {
+			if errKind(err) == kindRateLimited {
+				return err
+			}
 			slog.Warn("github: 绑定项目失败", "project", p.ID, "err", err)
 		}
 	}

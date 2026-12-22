@@ -5,7 +5,7 @@
  * `localStorage["oryn.mock.github"] = "none"` 时初始为未配置（截图与验收用），之后 `PUT github/oauth-app` 即为已配置。
  * 连接账号不会真的去 GitHub：只给出一个 GitHub 授权地址的样子，要在 mock 里连上 Agent 账号用 `connectAgent()`。
  * 线程 ↔ PR 关联（步骤 5.4）：`PUT / DELETE threads/{id}/github/pulls/{n}` 改线程的 `pulls` 后经 `upsertThread` 广播；
- * `setChecks()` 模拟 CI 汇总变化。
+ * `setChecks()` 模拟 CI 汇总变化（置为 `pending` 即有新提交）；PR 详情与 job 日志（T24）见 `pullDetail()`。
  * 仓库列表（步骤 2.3）：`GET github/repos` 给 6 个仓库（支持 `q`）；`projectGitHub(repoUrl)` 供项目新建 / 编辑时补上绑定字段。
  * 输入框 `#` 引用（步骤 8.2）：`GET projects/{id}/github/refs` 给 8 条固定的 issue / PR（`q` 按标题过滤，纯数字按编号）。
  * 触发规则（步骤 7.2）：项目的规则增删改查（初始给第一个项目一条「打标签 oryn」规则）；`fireTrigger()` 模拟一次命中：
@@ -399,11 +399,87 @@ function m15Fields(
 	return out as Partial<Schemas["GitHubTrigger"]>;
 }
 
+/** PR 详情里 job 日志的末尾 60 行（含 ANSI 颜色码与反引号，演示清洗与围栏）。 */
+const MOCK_LOG = [
+	...Array.from(
+		{ length: 48 },
+		(_, i) =>
+			` \u001b[32m✓\u001b[39m src/lib/module-${i + 1}.test.ts (${(i % 7) + 2} tests) ${12 + i}ms`,
+	),
+	" \u001b[31m❯\u001b[39m src/auth/redirect.test.ts (4 tests | 1 failed) 87ms",
+	"   \u001b[31m× 登录后回到原页面\u001b[39m",
+	"     → expected '/login?next=%2Flogin' to be '/dashboard'",
+	"",
+	" FAIL  src/auth/redirect.test.ts > 登录后回到原页面",
+	"AssertionError: expected '/login?next=%2Flogin' to be '/dashboard'",
+	"  - Expected: /dashboard",
+	"  + Received: /login?next=%2Flogin",
+	"",
+	" Test Files  1 failed | 48 passed (49)",
+	"      Tests  1 failed | 231 passed (232)",
+	"##[error]Process completed with exit code 1.",
+].join("\n");
+
+function mockFailures(
+	url: string,
+	push: number,
+): Schemas["GitHubFailedCheck"][] {
+	const jobId = 48_120_000 + push * 10 + 1;
+	return [
+		{
+			id: `check_run:${jobId}`,
+			name: "web",
+			workflow: "CI",
+			conclusion: "failure",
+			url: `${url}/checks?check_run_id=${jobId}`,
+			jobId,
+			steps: ["Run bun run test"],
+		},
+		{
+			id: `status:${jobId + 1}`,
+			name: "deploy/preview",
+			conclusion: "error",
+			url: `${url}/checks`,
+			steps: [],
+		},
+	];
+}
+
+function mockReviews(url: string): Schemas["GitHubReviewThread"][] {
+	const now = Date.now();
+	return [
+		{
+			id: "PRRT_mock1",
+			path: "src/auth/redirect.ts",
+			line: 42,
+			outdated: false,
+			author: "alice",
+			body: '`next` 指向登录页自己时会形成循环，建议在这里先排除：\n\n```ts\nif (next.startsWith("/login")) return "/";\n```',
+			url: `${url}#discussion_r1001`,
+			createdAt: now - 40 * MIN,
+			replies: 1,
+		},
+		{
+			id: "PRRT_mock2",
+			path: "src/auth/session.ts",
+			line: 17,
+			outdated: true,
+			author: "bob",
+			body: "这个超时时间最好提成常量。",
+			url: `${url}#discussion_r1002`,
+			createdAt: now - 3 * 60 * MIN,
+			replies: 0,
+		},
+	];
+}
+
 export class MockGitHub {
 	status: Status;
 	/** 触发规则，按项目 id */
 	readonly triggers = new Map<string, Trigger[]>();
 	private readonly deps: GitHubDeps;
+	/** PR → 推过的提交次数与「上一个提交失败过」，决定详情里的头提交与过时的结果 */
+	private readonly pushes = new Map<string, { n: number; failed: boolean }>();
 
 	constructor(deps: GitHubDeps) {
 		this.deps = deps;
@@ -862,21 +938,32 @@ export class MockGitHub {
 				),
 			});
 		}
+		const log =
+			/^threads\/([^/]+)\/github\/pulls\/(\d+)\/jobs\/(\d+)\/log$/.exec(p);
+		if (log && m === "GET") {
+			const hit = this.findPull(log[1], Number(log[2]), url);
+			if (hit instanceof Response) return hit;
+			const { headSha, commits } = this.pullDetail(hit);
+			const jobId = Number(log[3]);
+			if (!commits[0]?.failures.some((f) => f.jobId === jobId))
+				return error(409, "check_outdated", "not on the head commit");
+			return json({
+				headSha,
+				tail: MOCK_LOG,
+				truncated: true,
+			} satisfies Schemas["GitHubJobLog"]);
+		}
+		const detail = /^threads\/([^/]+)\/github\/pulls\/(\d+)$/.exec(p);
+		if (detail && m === "GET") {
+			const hit = this.findPull(detail[1], Number(detail[2]), url);
+			return hit instanceof Response ? hit : json(this.pullDetail(hit));
+		}
 		const pr = /^threads\/([^/]+)\/github\/pulls\/(\d+)$/.exec(p);
 		if (pr && (m === "PUT" || m === "DELETE")) {
 			const t = this.deps.threads.get(pr[1] ?? "");
-			const n = Number(pr[2]);
-			const repo = url.searchParams.get("repo")?.toLowerCase();
-			const hits = (t?.pulls ?? []).filter(
-				(x) =>
-					x.number === n &&
-					(repo === undefined || x.repo.toLowerCase() === repo),
-			);
-			if (!t?.pulls || hits.length === 0)
-				return error(404, "not_found", "pull request not linked");
-			if (hits.length > 1)
-				return error(409, "conflict", "pass repo to pick one");
-			const hit = hits[0];
+			const hit = this.findPull(pr[1], Number(pr[2]), url);
+			if (hit instanceof Response) return hit;
+			if (!t?.pulls) return null;
 			let pulls: Schemas["ThreadPull"][];
 			if (m === "PUT") {
 				const b = (await body()) as Json;
@@ -988,6 +1075,73 @@ export class MockGitHub {
 		return null;
 	}
 
+	/** 线程关联的 PR；没有关联或同号有多条时是错误响应。 */
+	private findPull(
+		threadId: string | undefined,
+		number: number,
+		url: URL,
+	): Schemas["ThreadPull"] | Response {
+		const repo = url.searchParams.get("repo")?.toLowerCase();
+		const [hit, ...more] = (
+			this.deps.threads.get(threadId ?? "")?.pulls ?? []
+		).filter(
+			(x) =>
+				x.number === number &&
+				(repo === undefined || x.repo.toLowerCase() === repo),
+		);
+		if (!hit) return error(404, "not_found", "pull request not linked");
+		if (more.length > 0) return error(409, "conflict", "pass repo to pick one");
+		return hit;
+	}
+
+	/** PR 详情：CI 汇总为失败时给两项失败的检查，打开的 PR 带两条未解决的意见；推过新提交后带上一个提交的失败。 */
+	private pullDetail(pull: Schemas["ThreadPull"]): Schemas["GitHubPullDetail"] {
+		const push = this.pushes.get(`${pull.repo}#${pull.number}`) ?? {
+			n: 0,
+			failed: false,
+		};
+		const sha = (n: number) =>
+			`${(pull.number * 7919 + n * 104729 + 0xa1b2c3).toString(16)}`.padEnd(
+				40,
+				"4d5e6f708192a3b4",
+			);
+		const headSha = sha(push.n);
+		const failed = pull.checks === "failure";
+		const reviews = pull.state === "open" ? mockReviews(pull.url) : [];
+		return {
+			repo: pull.repo,
+			number: pull.number,
+			title: pull.title,
+			url: pull.url,
+			state: pull.state,
+			headSha,
+			commits: [
+				{
+					sha: headSha,
+					state: pull.checks ?? "none",
+					failureCount: failed ? 2 : 0,
+					failures: failed ? mockFailures(pull.url, push.n) : [],
+				},
+				...(push.failed
+					? [
+							{
+								sha: sha(push.n - 1),
+								state: "failure" as const,
+								failureCount: 2,
+								failures: mockFailures(pull.url, push.n - 1).map(
+									({ jobId: _jobId, workflow: _workflow, ...f }) => ({
+										...f,
+										steps: [],
+									}),
+								),
+							},
+						]
+					: []),
+			],
+			reviews: { total: reviews.length, incomplete: false, threads: reviews },
+		};
+	}
+
 	/** 改线程上某个关联 PR 的 CI 汇总（截图与验收用）；省略 `checks` 表示尚未汇总。 */
 	setChecks(
 		threadId: string,
@@ -996,6 +1150,15 @@ export class MockGitHub {
 	): void {
 		const t = this.deps.threads.get(threadId);
 		if (!t?.pulls) return;
+		if (checks === "pending")
+			for (const x of t.pulls)
+				if (x.number === number) {
+					const key = `${x.repo}#${x.number}`;
+					this.pushes.set(key, {
+						n: (this.pushes.get(key)?.n ?? 0) + 1,
+						failed: x.checks === "failure",
+					});
+				}
 		this.deps.upsertThread({
 			...t,
 			pulls: t.pulls.map((x) => {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,6 +145,28 @@ func TestHookNoAdmin(t *testing.T) {
 	require.NoError(t, e.s.ResyncHooks(e.ctx))
 	assert.Equal(t, hookActive, e.hookRow(42).Status)
 	assert.Len(t, e.fakeHooks(), 1)
+}
+
+// 额度用尽的 403 说明不了 hook 的状态：保持 active（否则仓库会退回 REST 轮询、再多耗额度），本轮同步在第一次限流时停下。
+func TestHookRateLimitKeepsStatus(t *testing.T) {
+	e := newEnv(t)
+	e.hookEnv()
+	e.bindWidgets()
+	require.Equal(t, hookActive, e.hookRow(42).Status)
+	e.fake.Lock()
+	e.fake.ExhaustedUntil = e.clock.Now().Add(20 * time.Minute)
+	e.fake.Calls = nil
+	e.fake.Unlock()
+
+	assert.Equal(t, kindRateLimited, errKind(e.s.ResyncHooks(e.ctx)))
+	row := e.hookRow(42)
+	assert.Equal(t, hookActive, row.Status)
+	assert.Nil(t, row.Error)
+	assert.Equal(t, 1, e.ghCalls())
+
+	e.project("https://github.com/acme/other")
+	assert.Equal(t, kindRateLimited, errKind(e.s.BindProjects(e.ctx)))
+	assert.Equal(t, 2, e.ghCalls(), "第一个项目限流后不再试其余的")
 }
 
 func TestHookOrgRestricted(t *testing.T) {

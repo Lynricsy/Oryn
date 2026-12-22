@@ -648,6 +648,52 @@ describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () =
 	});
 });
 
+describe("ThreadPage：Bot 线程在派出它的 Bot 下打开", () => {
+	function open(path: string, thread: Partial<Thread>) {
+		indexStore.getState().setAll(
+			// 服务端对工作线程省略 `kind`
+			[{ id: "T-b", title: "b", ...thread } as Thread],
+			1,
+		);
+		getThreadStore("T-b")
+			.getState()
+			.patchLocal({ thread: { id: "T-b" } as Thread, snapshotReceived: true });
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+		});
+		return render(
+			<QueryClientProvider client={qc}>
+				<MemoryRouter initialEntries={[path]}>
+					<Nav />
+					<Where />
+					<Routes>
+						<Route path="/t/:threadId" element={<ThreadPage />} />
+						<Route
+							path="/assistant/b/:botId/t/:threadId"
+							element={<ThreadPage />}
+						/>
+					</Routes>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+	}
+
+	afterEach(() => indexStore.getState().setAll([], 0));
+
+	it("经 /t/<id>（通知、收件箱、命令面板）打开 → /assistant/b/<originBotId>/t/<id>，在那里照常显示线程", () => {
+		open("/t/T-b", { botOnly: true, originBotId: "bot_r" });
+		expect(screen.getByTestId("where")).toHaveTextContent(
+			"/assistant/b/bot_r/t/T-b",
+		);
+		expect(screen.getByTestId("transcript-pane")).toBeInTheDocument();
+	});
+
+	it("不是 Bot 线程却走了 Bot 下的地址 → /t/<id>", () => {
+		open("/assistant/b/bot_r/t/T-b", { originBotId: "bot_r" });
+		expect(screen.getByTestId("where")).toHaveTextContent("/t/T-b");
+	});
+});
+
 describe("ThreadScreen 主线：查看过程", () => {
 	const TID = "T-mainline-process";
 	afterEach(() => uiStore.getState().setProcess(null));

@@ -54,13 +54,13 @@ const COMMANDS: RpcAvailableSlashCommand[] = [
 	{ name: "skill:review", source: "skill", description: "Review a diff" },
 ];
 
-function mount() {
+function mount(coordinator = false) {
 	getThreadStore(A).getState().patchLocal({ commands: COMMANDS });
 	const client = new QueryClient();
 	render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
-				<Composer threadId={A} />
+				<Composer threadId={A} coordinator={coordinator} />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -88,6 +88,18 @@ describe("CommandMenu", () => {
 		expect(all).toContain("/branch");
 		expect(all).toContain("/git");
 		expect(all).toContain("/effort");
+	});
+
+	it("协调对话只列白名单客户端命令：Core 公布的命令不列，参数阶段也不认", () => {
+		const box = mount(true);
+		type(box, "/");
+		const all = labels();
+		expect(all).toContain("/model");
+		expect(all).not.toContain("/git");
+		expect(all).not.toContain("/effort");
+		expect(all).not.toContain("/skill:review");
+		type(box, "/effort ");
+		expect(screen.queryByTestId("menu-usage")).toBeNull();
 	});
 
 	it("/precise 依据会话能力而非同名命令显示菜单和参数提示", () => {

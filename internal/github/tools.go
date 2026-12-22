@@ -43,7 +43,7 @@ func (e *Error) CtlError() *link.CtlError {
 	if msg == "" {
 		msg = e.Code
 	}
-	return &link.CtlError{Code: e.Code, Message: msg}
+	return &link.CtlError{Code: e.Code, Message: msg, RetryAt: e.RetryAt}
 }
 
 // Call 执行一次 orb 内 GitHub 工具调用（ctl github.call）。未知工具名回 invalid_params。
@@ -58,9 +58,11 @@ func (s *Service) Call(ctx context.Context, orbID, threadID string, p apigen.Lin
 	case "github_release_status":
 		return s.toolReleaseStatus(ctx, threadID, p.Params)
 	case "github_ci_status":
-		return s.toolCIStatus(ctx, threadID, p.Params)
+		res, err := s.toolCIStatus(ctx, threadID, p.Params)
+		return res, ciToolErr(err)
 	case "github_ci_ack":
-		return s.toolCIAck(ctx, threadID, p.Params)
+		res, err := s.toolCIAck(ctx, threadID, p.Params)
+		return res, ciToolErr(err)
 	case toolGatesName:
 		return s.toolGates(ctx, orbID, p.Params)
 	case "github_abort_task":

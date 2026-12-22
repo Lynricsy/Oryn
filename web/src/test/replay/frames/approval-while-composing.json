@@ -1,0 +1,133 @@
+[
+	{
+		"at": 0,
+		"recv": {
+			"type": "index",
+			"rev": 1,
+			"threads": [
+				{
+					"id": "T-a",
+					"title": "整理发布说明",
+					"titleSource": "auto",
+					"state": "working",
+					"stateChangedAt": 1767225590000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767225500000,
+					"updatedAt": 1767225590000,
+					"orbId": "orb-a"
+				}
+			]
+		}
+	},
+	{
+		"at": 10,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "整理发布说明",
+				"titleSource": "auto",
+				"state": "working",
+				"stateChangedAt": 1767225590000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767225500000,
+				"updatedAt": 1767225590000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": true,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 1,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 20,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 1,
+			"entries": [
+				{
+					"seq": 1,
+					"file": "s.jsonl",
+					"entryId": "a1",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a1",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225590000,
+							"content": [
+								{
+									"type": "text",
+									"text": "整理发布说明"
+								}
+							]
+						},
+						"parentId": null
+					}
+				}
+			]
+		}
+	},
+	{
+		"at": 200,
+		"pause": "可以打字"
+	},
+	{
+		"at": 1000,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "extension_ui_request",
+				"id": "ui-1",
+				"method": "select",
+				"title": "Allow tool: bash\nrm -rf build",
+				"options": ["Approve", "Deny"]
+			}
+		}
+	},
+	{
+		"at": 1200,
+		"pause": "审批已到"
+	},
+	{
+		"at": 1300,
+		"recv": {
+			"type": "ui.resolved",
+			"threadId": "T-a",
+			"requestId": "ui-1"
+		}
+	},
+	{
+		"at": 1400,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "extension_ui_request",
+				"id": "ui-2",
+				"method": "input",
+				"title": "发布说明的标题",
+				"placeholder": "标题"
+			}
+		}
+	},
+	{
+		"at": 1600,
+		"pause": "提问已到"
+	}
+]

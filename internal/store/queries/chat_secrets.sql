@@ -1,6 +1,7 @@
 -- Chat secrets (pasted credentials referenced as @s:<id>; see migration 0118). Listing never returns ciphertext.
 -- A thread is untrusted when threads.untrusted or its orb's orbs.untrusted is set; untrusted threads only resolve
 -- thread-scoped secrets pasted in that very thread (pasted = 1 and bound to it).
+-- A Space's coordinator thread has no project of its own (threads.project_id is NULL): its project is spaces.project_id.
 
 -- name: InsertChatSecret :exec
 INSERT INTO chat_secrets (id, scope, project_id, thread_id, label, pasted, value_enc, length, created_at, updated_at)
@@ -22,10 +23,11 @@ DELETE FROM chat_secrets WHERE scope = @scope AND project_id IS sqlc.narg(projec
 -- name: ListChatSecretsByID :many
 SELECT scope, project_id, thread_id, pasted FROM chat_secrets WHERE id = @id;
 
--- Threads that reference an id, with their project and trust.
+-- Threads that reference an id, with their project (their own, else the Space's they coordinate) and trust.
 -- name: ListChatSecretRefThreads :many
-SELECT r.thread_id, t.project_id, CAST(t.untrusted OR COALESCE(o.untrusted, 0) AS BOOLEAN) AS untrusted
+SELECT r.thread_id, t.project_id, s.project_id AS space_project_id, CAST(t.untrusted OR COALESCE(o.untrusted, 0) AS BOOLEAN) AS untrusted
 FROM thread_chat_secret_refs r JOIN threads t ON t.id = r.thread_id LEFT JOIN orbs o ON o.id = t.orb_id
+  LEFT JOIN spaces s ON s.thread_id = t.id
 WHERE r.secret_id = @secret_id
 ORDER BY r.thread_id;
 
@@ -46,6 +48,12 @@ SELECT id, scope, project_id, thread_id, label, length, created_at, updated_at F
 WHERE scope = 'global' OR (scope = 'project' AND project_id = sqlc.narg(project_id))
 ORDER BY updated_at DESC, scope, id;
 
+-- Every named secret (global and all projects) with its ciphertext: masking text shown to a Space coordinator.
+-- name: ListNamedChatSecretValues :many
+SELECT id, scope, project_id, value_enc FROM chat_secrets
+WHERE scope <> 'thread'
+ORDER BY id, scope, project_id;
+
 -- What @s:<id> mentions in a thread's message can resolve to: the thread's own or unbound thread-scoped secrets,
 -- the thread's project's, and global ones (the caller picks thread > project > global per id). An untrusted thread
 -- gets only the thread-scoped secrets pasted in it.
@@ -53,7 +61,7 @@ ORDER BY updated_at DESC, scope, id;
 -- The slice comes last: SQLite numbers the expanded plain `?` after the highest earlier index, so @thread_id stays ?1.
 SELECT c.* FROM chat_secrets c
 WHERE ((c.scope = 'thread' AND (c.thread_id IS NULL OR c.thread_id = @thread_id))
-    OR (c.scope = 'project' AND c.project_id = (SELECT t.project_id FROM threads t WHERE t.id = @thread_id))
+    OR (c.scope = 'project' AND c.project_id = (SELECT COALESCE(t.project_id, s.project_id) FROM threads t LEFT JOIN spaces s ON s.thread_id = t.id WHERE t.id = @thread_id))
     OR c.scope = 'global')
   AND ((c.scope = 'thread' AND c.thread_id = @thread_id AND c.pasted)
     OR NOT (SELECT t.untrusted OR COALESCE(o.untrusted, 0) FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id WHERE t.id = @thread_id))
@@ -75,7 +83,7 @@ SELECT c.id, c.scope, c.project_id, c.value_enc
 FROM thread_chat_secret_refs r JOIN chat_secrets c ON c.id = r.secret_id
 WHERE r.thread_id = @thread_id
   AND ((c.scope = 'thread' AND c.thread_id = @thread_id)
-    OR (c.scope = 'project' AND c.project_id = (SELECT t.project_id FROM threads t WHERE t.id = @thread_id))
+    OR (c.scope = 'project' AND c.project_id = (SELECT COALESCE(t.project_id, s.project_id) FROM threads t LEFT JOIN spaces s ON s.thread_id = t.id WHERE t.id = @thread_id))
     OR c.scope = 'global')
   AND ((c.scope = 'thread' AND c.pasted)
     OR NOT (SELECT t.untrusted OR COALESCE(o.untrusted, 0) FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id WHERE t.id = @thread_id))
@@ -85,7 +93,7 @@ ORDER BY r.created_at, r.secret_id;
 -- name: DeleteUnboundChatSecretsBefore :execrows
 DELETE FROM chat_secrets WHERE scope = 'thread' AND thread_id IS NULL AND created_at < @before;
 
--- A thread's project and trust (chat secret creation).
+-- A thread's project (its own, else the Space's it coordinates) and trust (chat secret creation).
 -- name: GetThreadForChatSecret :one
-SELECT t.project_id, CAST(t.untrusted OR COALESCE(o.untrusted, 0) AS BOOLEAN) AS untrusted
-FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id WHERE t.id = @id;
+SELECT t.project_id, s.project_id AS space_project_id, CAST(t.untrusted OR COALESCE(o.untrusted, 0) AS BOOLEAN) AS untrusted
+FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id LEFT JOIN spaces s ON s.thread_id = t.id WHERE t.id = @id;

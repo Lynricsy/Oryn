@@ -5,13 +5,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Entry } from "../api/client";
+import type { Entry, Thread } from "../api/client";
 import i18n from "../i18n";
 import type * as AttachmentsLib from "../lib/attachments";
 import type { Attachment } from "../lib/attachments";
 import type * as ImagesLib from "../lib/images";
 import type { PreparedImage } from "../lib/images";
-import { getThreadStore, resetThreadStores } from "../state/stores";
+import { getThreadStore, indexStore, resetThreadStores } from "../state/stores";
 import type { ThreadViewState } from "../state/thread-reducer";
 import { uiStore } from "../state/ui";
 import { SubagentPage } from "./SubagentPage";
@@ -110,16 +110,23 @@ const ENTRIES: Entry[] = [
 	entry(5, SUB, "title_change", { title: "核对 foo", source: "auto" }, "e4"),
 ];
 
-function setup(patch: Partial<ThreadViewState>) {
+function setup(
+	patch: Partial<ThreadViewState>,
+	path = `/t/${T}/agent/0-Scout`,
+) {
 	getThreadStore(T)
 		.getState()
 		.patchLocal({ snapshotReceived: true, ...patch });
 	return render(
 		<QueryClientProvider client={new QueryClient()}>
-			<MemoryRouter initialEntries={[`/t/${T}/agent/0-Scout`]}>
+			<MemoryRouter initialEntries={[path]}>
 				<Routes>
 					<Route
 						path="/t/:threadId/agent/:subagentId"
+						element={<SubagentPage />}
+					/>
+					<Route
+						path="/assistant/b/:botId/t/:threadId/agent/:subagentId"
 						element={<SubagentPage />}
 					/>
 				</Routes>
@@ -145,9 +152,52 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	indexStore.getState().setAll([], 0);
 });
 
 describe("SubagentPage", () => {
+	describe("页头回到线程与上级 agent 的链接落在所属线程页下", () => {
+		const WORKER = `${ART}/0-Scout/0-Scout.0-Worker.jsonl`;
+		const NESTED: Entry[] = [
+			...ENTRIES,
+			entry(6, WORKER, "session_init", { agent: "worker", tools: [] }),
+		];
+		const parentHref = () =>
+			screen
+				.getByTitle(i18n.t("subagent.parent"))
+				.closest("a")
+				?.getAttribute("href");
+		const threadHref = () =>
+			screen.getByTestId("subagent-thread").getAttribute("href");
+		const fileQuery = `?file=${encodeURIComponent(SUB)}`;
+
+		it("普通线程：/t/<id> 下", async () => {
+			setup({ entries: NESTED }, `/t/${T}/agent/0-Scout.0-Worker`);
+			expect(await screen.findByTestId("subagent-thread")).toBeInTheDocument();
+			expect(threadHref()).toBe(`/t/${T}`);
+			expect(parentHref()).toBe(`/t/${T}/agent/0-Scout${fileQuery}`);
+		});
+
+		it("Bot 线程：派出它的 Bot 下", async () => {
+			indexStore.getState().setAll(
+				[
+					{
+						id: T,
+						title: "t",
+						botOnly: true,
+						originBotId: "bot_r",
+					} as Thread,
+				],
+				1,
+			);
+			const base = `/assistant/b/bot_r/t/${T}`;
+			setup({ entries: NESTED }, `${base}/agent/0-Scout.0-Worker`);
+			expect(await screen.findByTestId("subagent-thread")).toBeInTheDocument();
+			expect(threadHref()).toBe(base);
+			expect(parentHref()).toBe(`${base}/agent/0-Scout${fileQuery}`);
+		});
+	});
+
 	it("只显示该子 agent 会话的转录，页头是它的标题；Enter 发引导并清空输入", async () => {
 		setup({ agentStatus: "ready", entries: ENTRIES });
 		expect(await screen.findByText("子 agent 的回答")).toBeInTheDocument();

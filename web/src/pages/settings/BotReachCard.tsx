@@ -31,8 +31,7 @@ const SETTINGS = {
 	github: "/settings/git",
 	ssh: "/settings/ssh",
 	web: "/settings/assistant",
-	// 使用范围在全局助手设置的 MCP 服务器行里
-	mcp: "/settings/assistant",
+	mcp: "/settings/mcp",
 	gate: "/settings/assistant-gate",
 } as const;
 

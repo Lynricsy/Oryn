@@ -469,6 +469,42 @@ describe("Boxes 执行位置（M23）", () => {
 	});
 });
 
+describe("从 Space 协调对话 /new 过来", () => {
+	const seed = () =>
+		uiStore.getState().seedHome({
+			text: "",
+			projectId: "prj_a",
+			space: { id: "spc_A", name: "登录改造" },
+		});
+
+	it("托盘里写明加入哪个 Space，发送的请求带 spaceId 与 Space 的项目", async () => {
+		seed();
+		renderHome();
+		expect(await screen.findByTestId("home-space-chip")).toHaveTextContent(
+			"登录改造",
+		);
+		await send("修登录");
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]).toMatchObject({
+			path: "/api/v1/threads",
+			body: { projectId: "prj_a", spaceId: "spc_A" },
+		});
+	});
+
+	it("点 chip 的关闭钮后再发送：不带 spaceId", async () => {
+		seed();
+		renderHome();
+		const chip = await screen.findByTestId("home-space-chip");
+		fireEvent.click(
+			within(chip).getByRole("button", { name: i18n.t("space.detachNew") }),
+		);
+		expect(screen.queryByTestId("home-space-chip")).toBeNull();
+		await send("修登录");
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).not.toHaveProperty("spaceId");
+	});
+});
+
 describe("从项目待办派发", () => {
 	const seed = () =>
 		uiStore.getState().seedHome({

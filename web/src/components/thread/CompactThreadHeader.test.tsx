@@ -5,7 +5,13 @@
  * 原生回传的 id 在最新的菜单项里找回调。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Thread } from "../../api/client";
@@ -167,6 +173,42 @@ describe("CompactThreadHeader 标题菜单", () => {
 		fireEvent.click(env);
 		expect(uiStore.getState().threadTab).toBe("info");
 		expect(item("info")).toBeNull();
+	});
+
+	it("PR 行进子菜单：「详情」打开详情对话框，「在 GitHub 打开」仍是外部跳转；切线程后对话框关闭", async () => {
+		const pull = {
+			repo: "oryn-demo/webapp",
+			number: 7,
+			title: "修复登录",
+			state: "open",
+			draft: false,
+			url: "https://github.com/oryn-demo/webapp/pull/7",
+			listening: true,
+		} as const;
+		const thread = getThreadStore(A).getState().thread;
+		if (!thread) throw new Error("没有线程");
+		getThreadStore(A)
+			.getState()
+			.apply([{ type: "thread", thread: { ...thread, pulls: [pull] } }]);
+		const opened = vi.spyOn(window, "open").mockReturnValue(null);
+		const show = mount();
+		const row = () => {
+			fireEvent.click(capsule());
+			const pr = item("pr-oryn-demo/webapp-7");
+			if (!pr) throw new Error("没有 PR 行");
+			fireEvent.click(pr);
+		};
+		row();
+		fireEvent.click(item("open") as HTMLButtonElement);
+		expect(opened).toHaveBeenCalledWith(pull.url, "_blank", "noopener");
+		// 退出动画结束、菜单卸载后再打开，才回到第一层
+		await waitFor(() => expect(screen.queryByTestId("title-menu")).toBeNull());
+		row();
+		fireEvent.click(item("detail") as HTMLButtonElement);
+		expect(await screen.findByTestId("pull-detail")).toBeInTheDocument();
+		show(B);
+		expect(screen.queryByTestId("pull-detail")).toBeNull();
+		opened.mockRestore();
 	});
 
 	it("菜单选「删除」后取消确认：焦点回到标题胶囊，不掉到 body", async () => {

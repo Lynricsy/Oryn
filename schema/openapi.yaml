@@ -2187,7 +2187,7 @@ paths:
       summary: 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
       description: |
         与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
-        全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+        全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 与 Space 所属项目的非 runner 工作线程；全局助手列全部工作线程，
         其它 Bot 列它派出的。都不含已归档的线程与协调对话。先按 `q` 过滤标题、按最近活动排序（新的在前，不看置顶），
         再取前 100 条，所以再旧的线程也能按标题搜到。不唤醒任何 orb。
       parameters:
@@ -10913,6 +10913,21 @@ paths:
       - { $ref: '#/components/parameters/ThreadIdPath' }
       - { $ref: '#/components/parameters/GitHubNumberPath' }
       - { $ref: '#/components/parameters/ThreadPullRepoQuery' }
+    get:
+      tags: [github]
+      operationId: getThreadPullDetail
+      summary: 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+      description: |
+        以 Oryn 已连接的 GitHub 身份现查，只读。只接受线程未取消的关联：没有这条关联 → 404 `not_found`；不给 `repo` 且同号有多条关联 → 409 `conflict`。
+        GitHub 账号读不到该 PR（仓库无权限、组织限制、需要 SSO 授权）→ 403 `github_forbidden`；其余上游故障 → 502 `github_upstream`。
+        标题、评审意见、检查名与步骤名来自 GitHub，是外部不可信内容。
+      responses:
+        '200':
+          description: PR 详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubPullDetail' }
+        default: { $ref: '#/components/responses/Error' }
     put:
       tags: [github]
       operationId: putThreadPull
@@ -10951,6 +10966,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Thread' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/GitHubNumberPath' }
+      - name: jobId
+        in: path
+        required: true
+        description: Actions job id（`GitHubFailedCheck.jobId`）
+        schema: { type: integer, format: int64, minimum: 1 }
+      - { $ref: '#/components/parameters/ThreadPullRepoQuery' }
+    get:
+      tags: [github]
+      operationId: getThreadPullJobLog
+      summary: 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+      description: |
+        PR 的定位与权限同 `getThreadPullDetail`。job 不属于 PR 现在的头提交（PR 有了新提交）→ 409 `check_outdated`；
+        日志已过期、被清理或 GitHub 账号无权下载 → 404 `log_unavailable`；日志大于 64 MiB → 422 `log_too_large`。
+        日志是外部不可信内容。
+      responses:
+        '200':
+          description: 日志末尾
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubJobLog' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/public/github/webhook:
     post:
@@ -14311,6 +14351,117 @@ components:
       required: [listening]
       properties:
         listening: { type: boolean }
+    GitHubPullDetail:
+      type: object
+      required: [repo, number, title, url, state, headSha, commits, reviews]
+      properties:
+        repo:
+          type: string
+          description: '`owner/repo`'
+        number: { type: integer, format: int64 }
+        title: { type: string }
+        url: { type: string }
+        state:
+          type: string
+          enum: [open, closed, merged]
+        headSha:
+          type: string
+          description: 当前头提交
+        commits:
+          type: array
+          description: |
+            按提交分组的 CI 结果，每个提交只出现一次：第一项是头提交；头提交之前最近一个 CI 失败的提交（如果有）排在其后。
+            `sha` 不等于 `headSha` 的结果已经过时，只供参考。
+          items: { $ref: '#/components/schemas/GitHubCommitChecks' }
+        reviews: { $ref: '#/components/schemas/GitHubOpenReviews' }
+    GitHubCommitChecks:
+      type: object
+      required: [sha, state, failureCount, failures]
+      properties:
+        sha: { type: string }
+        state:
+          type: string
+          description: 该提交的 CI 总体状态；`none` = 还没有任何检查
+          enum: [none, pending, success, failure]
+        failureCount:
+          type: integer
+          description: 失败的检查总数；`failures` 至多列 20 项
+        failures:
+          type: array
+          items: { $ref: '#/components/schemas/GitHubFailedCheck' }
+    GitHubFailedCheck:
+      type: object
+      required: [id, name, conclusion, url, steps]
+      properties:
+        id:
+          type: string
+          description: '`check_run:<id>` 或 `status:<id>`'
+        name:
+          type: string
+          description: 检查名（Actions 为 job 名）
+        workflow:
+          type: string
+          description: Actions 工作流名；只有头提交的 Actions job 才查
+        conclusion: { type: string }
+        url: { type: string }
+        jobId:
+          type: integer
+          format: int64
+          description: Actions job id；有它才能读日志。过时提交上的检查不给
+        steps:
+          type: array
+          description: 失败的步骤名；不是 Actions job、过时提交上的检查或查不到时为空
+          items: { type: string }
+    GitHubOpenReviews:
+      type: object
+      required: [total, incomplete, threads]
+      properties:
+        total:
+          type: integer
+          description: 未解决的评审会话数
+        incomplete:
+          type: boolean
+          description: PR 的评审会话超过读取上限（300 个），`total` 只计已读到的
+        threads:
+          type: array
+          description: 至多 50 个
+          items: { $ref: '#/components/schemas/GitHubReviewThread' }
+    GitHubReviewThread:
+      type: object
+      required: [id, path, outdated, author, body, url, createdAt, replies]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        line:
+          type: integer
+          description: 意见所在行；针对整个文件时省略。`outdated` 时是提出意见时的行号
+        outdated:
+          type: boolean
+          description: 所评代码在之后的提交里已改动
+        author:
+          type: string
+          description: GitHub 登录名；账号已删除时为 `ghost`
+        body:
+          type: string
+          description: 首条评论的 Markdown 原文，至多 4000 字符
+        url: { type: string }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        replies:
+          type: integer
+          description: 首条评论之后的回复数
+    GitHubJobLog:
+      type: object
+      required: [headSha, tail, truncated]
+      properties:
+        headSha:
+          type: string
+          description: 日志所属的提交（PR 现在的头提交）
+        tail:
+          type: string
+          description: 日志末尾，至多 60 行、16 KiB，单行至多 400 字符
+        truncated:
+          type: boolean
+          description: 日志在 `tail` 之前还有内容
     GitHubTriggerEvent:
       type: string
       enum: [issue_opened, issue_reopened, issue_labeled, mention, pull_request_opened, workflow_run_completed]
@@ -26366,7 +26517,12 @@ components:
             M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
             以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
             `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
+            `github.call` 另有 `github_rate_limited`（GitHub 额度用尽，带 `retryAt`）。
         message: { type: string }
+        retryAt:
+          type: integer
+          format: int64
+          description: 可以重试的时刻（毫秒时间戳）；不带表示未知。
     LinkCtlNotification:
       type: object
       required: [method, params]

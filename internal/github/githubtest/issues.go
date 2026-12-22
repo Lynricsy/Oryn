@@ -39,6 +39,24 @@ type Pull struct {
 	BaseRef  string
 	// HeadRepoID 是头分支所在仓库；0 = 与 base 同仓库。
 	HeadRepoID int64
+	// Commits 是头提交之前的提交 sha（旧 → 新），供 GraphQL 的 commits(last:) 使用。
+	Commits []string
+	// ReviewThreads 是 PR 的行内评审会话，供 GraphQL 的 reviewThreads 使用。
+	ReviewThreads []ReviewThread
+}
+
+// ReviewThread 是一个行内评审会话；Line 为 0 时以 null 输出，Author 为空表示账号已删除。
+type ReviewThread struct {
+	ID           string
+	Resolved     bool
+	Outdated     bool
+	Path         string
+	Line         int
+	OriginalLine int
+	Author       string
+	Body         string
+	CreatedAt    time.Time
+	Replies      int
 }
 
 // Comment 是 issue / PR 的会话评论；Path 非空时是 PR 的行内评审评论。
@@ -226,6 +244,7 @@ func (s *Server) issueRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{number}/comments", s.etagged(s.listReviewComments))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/commits/{sha}/pulls", s.commitPulls)
 	mux.HandleFunc("GET /repos/{owner}/{repo}/commits/{sha}/check-runs", s.etagged(s.checkRuns))
+	mux.HandleFunc("GET /repos/{owner}/{repo}/check-runs/{id}", s.getCheckRun)
 	mux.HandleFunc("GET /repos/{owner}/{repo}/commits/{sha}/status", s.etagged(s.commitStatus))
 	mux.HandleFunc("POST /repos/{owner}/{repo}/forks", s.createFork)
 	mux.HandleFunc("GET /search/issues", s.searchIssues)
@@ -525,6 +544,40 @@ func (s *Server) commitPulls(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// checkRunJSON 是检查运行的公共字段。
+func checkRunJSON(c CheckRun) map[string]any {
+	status := c.Status
+	if status == "" {
+		status = "completed"
+	}
+	run := map[string]any{"id": c.ID, "name": c.Name, "status": status, "conclusion": nullable(c.Conclusion), "html_url": c.URL,
+		"started_at": ts(c.StartedAt), "completed_at": ts(c.CompletedAt)}
+	if c.App != "" {
+		run["app"] = map[string]any{"slug": c.App}
+	}
+	return run
+}
+
+// getCheckRun 是单个检查运行（带 head_sha）。
+func (s *Server) getCheckRun(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readableRepo(w, r, "/check-runs/"+r.PathValue("id")) == nil {
+		return
+	}
+	for sha, runs := range s.CheckRuns {
+		for _, c := range runs {
+			if strconv.FormatInt(c.ID, 10) == r.PathValue("id") {
+				run := checkRunJSON(c)
+				run["head_sha"] = sha
+				writeJSON(w, http.StatusOK, run)
+				return
+			}
+		}
+	}
+	fail(w, http.StatusNotFound, "Not Found")
+}
+
 func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -534,16 +587,7 @@ func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	runs := []map[string]any{}
 	for _, c := range s.CheckRuns[r.PathValue("sha")] {
-		status := c.Status
-		if status == "" {
-			status = "completed"
-		}
-		run := map[string]any{"id": c.ID, "name": c.Name, "status": status, "conclusion": nullable(c.Conclusion), "html_url": c.URL,
-			"started_at": ts(c.StartedAt), "completed_at": ts(c.CompletedAt)}
-		if c.App != "" {
-			run["app"] = map[string]any{"slug": c.App}
-		}
-		runs = append(runs, run)
+		runs = append(runs, checkRunJSON(c))
 	}
 	lo, hi := s.paginate(w, r, len(runs))
 	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": runs[lo:hi]})
@@ -690,6 +734,11 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 			"errors": []map[string]any{{"message": "Could not resolve to a PullRequest"}}})
 		return
 	}
+	if strings.Contains(in.Query, "reviewThreads(") {
+		after, _ := anyVars["after"].(string)
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": s.pullOverview(pr, after)}}})
+		return
+	}
 	var rollup any
 	if st := s.Rollups[pr.HeadSHA]; st != "" {
 		rollup = map[string]any{"state": st}
@@ -698,6 +747,45 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		"headRefOid": pr.HeadSHA,
 		"commits":    map[string]any{"nodes": []map[string]any{{"commit": map[string]any{"statusCheckRollup": rollup}}}},
 	}}}})
+}
+
+// pullOverview 是 PR 详情查询的 pullRequest 节点：提交的 CI 汇总与从 after 起的一页（100 个）评审会话。调用方持锁。
+func (s *Server) pullOverview(pr *Pull, after string) map[string]any {
+	commits := []map[string]any{}
+	for _, sha := range append(slices.Clone(pr.Commits), pr.HeadSHA) {
+		var rollup any
+		if st := s.Rollups[sha]; st != "" {
+			rollup = map[string]any{"state": st}
+		}
+		commits = append(commits, map[string]any{"commit": map[string]any{"oid": sha, "statusCheckRollup": rollup}})
+	}
+	lo, _ := strconv.Atoi(after)
+	hi := min(lo+100, len(pr.ReviewThreads))
+	threads := []map[string]any{}
+	for _, t := range pr.ReviewThreads[lo:hi] {
+		var line, original, author any
+		if t.Line != 0 {
+			line = t.Line
+		}
+		if t.OriginalLine != 0 {
+			original = t.OriginalLine
+		}
+		if t.Author != "" {
+			author = map[string]any{"login": t.Author}
+		}
+		threads = append(threads, map[string]any{
+			"id": t.ID, "isResolved": t.Resolved, "isOutdated": t.Outdated, "path": t.Path, "line": line, "originalLine": original,
+			"comments": map[string]any{"totalCount": t.Replies + 1, "nodes": []map[string]any{{
+				"author": author, "body": t.Body, "url": "https://github.test/review/" + t.ID, "createdAt": t.CreatedAt.Format(time.RFC3339),
+			}}},
+		})
+	}
+	return map[string]any{
+		"commits": map[string]any{"nodes": commits},
+		"reviewThreads": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": hi < len(pr.ReviewThreads), "endCursor": strconv.Itoa(hi)}, "nodes": threads,
+		},
+	}
 }
 
 // commitAuthors 回答 `repository(owner,name){object(oid){... on Commit{authors{nodes{email name user{login avatarUrl}}}}}}`。

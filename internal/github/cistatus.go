@@ -36,8 +36,6 @@ const (
 const (
 	// ciMaxWait 是 github_ci_status 一次长轮询的最长等待（秒）；ctl github.call 整体上限 2 分钟。
 	ciMaxWait = 50
-	// ciPollInterval 是长轮询期间没有 CI 事件时现查的间隔（每次 4 个请求：PR、检查运行、提交状态、Actions 运行）。
-	ciPollInterval = 20 * time.Second
 	// ciRunPages / ciStatusPages 是检查运行、提交状态至多翻页数（每页 100）。更多时列表不完整（Incomplete）：
 	// 不判「全部通过」、等待不结束、回流不据此判定失败已消失。
 	ciRunPages    = 10
@@ -134,52 +132,11 @@ func (s ciSnapshot) running() bool {
 	return s.d.Counts.Total == 0 || s.d.Counts.Queued+s.d.Counts.InProgress > 0 || s.d.Incomplete || len(s.d.ActiveRuns) > 0
 }
 
-// ciWaiter 是一次长轮询的唤醒登记；sha 为空表示还不知道头提交，该仓库的任何 CI 事件都唤醒它。受 Service.mu 保护。
-type ciWaiter struct {
-	repoID int64
-	sha    string
-	ch     chan struct{}
-}
-
-func (s *Service) addCIWaiter(w *ciWaiter) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ciWaiters == nil {
-		s.ciWaiters = map[*ciWaiter]struct{}{}
-	}
-	s.ciWaiters[w] = struct{}{}
-}
-
-func (s *Service) removeCIWaiter(w *ciWaiter) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.ciWaiters, w)
-}
-
-func (s *Service) setCIWaiterSHA(w *ciWaiter, sha string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w.sha = sha
-}
-
-// wakeCIWaiters 在提交 sha 的 CI 有变化（check_suite / status 事件）时唤醒等它的长轮询。
-func (s *Service) wakeCIWaiters(repoID int64, sha string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for w := range s.ciWaiters {
-		if w.repoID == repoID && (w.sha == "" || w.sha == sha) {
-			select {
-			case w.ch <- struct{}{}:
-			default:
-			}
-		}
-	}
-}
-
 // ---------- github_ci_status ----------
 
 // toolCIStatus 实现 github_ci_status：PR 头提交上的检查运行现状。since 等于当前 version、CI 还没结束时长轮询至多
-// waitSeconds 秒，期间收到该提交的 CI 事件就提前重查，否则每 ciPollInterval 现查一次。final 时给失败项附日志尾，
+// waitSeconds 秒，期间收到该提交的 CI 事件或该 PR 的事件就提前重查，否则每 ciPollInterval 现查一次（现状跨调用共享，
+// 见 cishared.go）。不带 since（含 final）时总是现查。final 时给失败项附日志尾，
 // 并把返回的全部已完成失败运行记入已知集合（source wait）。
 func (s *Service) toolCIStatus(ctx context.Context, threadID string, params map[string]any) (apigen.LinkCtlGithubCallResult, error) {
 	var p struct {
@@ -221,38 +178,6 @@ func (s *Service) toolCIStatus(ctx context.Context, threadID string, params map[
 		return apigen.LinkCtlGithubCallResult{}, err
 	}
 	return apigen.LinkCtlGithubCallResult{Text: ciText(snap), Details: details}, nil
-}
-
-// ciWait 取一次现状；since 等于它的 version、PR 仍打开且 CI 还没结束时等到有变化、wait 用完或 ctx 取消。
-func (s *Service) ciWait(ctx context.Context, tgt ciTarget, since string, wait time.Duration) (ciSnapshot, error) {
-	w := &ciWaiter{repoID: tgt.repoID, ch: make(chan struct{}, 1)}
-	if since != "" && wait > 0 {
-		// 先登记再现查：现查之后到达的事件一定能唤醒它
-		s.addCIWaiter(w)
-		defer s.removeCIWaiter(w)
-	}
-	deadline := s.now().Add(wait)
-	for {
-		snap, err := s.ciSnapshot(ctx, tgt)
-		if err != nil {
-			return snap, err
-		}
-		left := deadline.Sub(s.now())
-		if since == "" || snap.d.Version != since || snap.d.PRState != "open" || !snap.running() || left <= 0 {
-			return snap, nil
-		}
-		s.setCIWaiterSHA(w, snap.d.HeadSHA)
-		tick := make(chan struct{}, 1)
-		stop := s.cfg.AfterFunc(min(ciPollInterval, left), func() { tick <- struct{}{} })
-		select {
-		case <-w.ch:
-		case <-tick:
-		case <-ctx.Done():
-			stop()
-			return snap, ctx.Err()
-		}
-		stop()
-	}
 }
 
 // ciTarget 定位调用对准的 PR：给了 number 时按 linkedPullRepoID 取仓库；没给时取调用线程未取消关联里打开的 PR
@@ -315,18 +240,21 @@ func (s *Service) ciTarget(ctx context.Context, threadID, repo string, number in
 	return t, nil
 }
 
-// ciSnapshot 现查 PR（状态与头提交）及其头提交上的检查运行与提交状态。
-func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, error) {
-	var pr struct {
-		Title   string `json:"title"`
-		State   string `json:"state"`
-		Merged  bool   `json:"merged"`
-		HTMLURL string `json:"html_url"`
-		Head    struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-	}
-	if err := s.callAs(ctx, tgt.slot, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d", tgt.full, tgt.number), nil, &pr); err != nil {
+// ciPull 是 fetchCI 用到的 PR 字段。
+type ciPull struct {
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Merged  bool   `json:"merged"`
+	HTMLURL string `json:"html_url"`
+	Head    struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+}
+
+// fetchCI 向 GitHub 现查 PR（状态与头提交）及其头提交上的检查运行、提交状态与 Actions 运行；只由 refreshCI 调用。
+func (s *Service) fetchCI(ctx context.Context, tgt ciTarget, c *ciEtags) (ciSnapshot, error) {
+	pr, err := ciGet[ciPull](ctx, s, tgt.slot, fmt.Sprintf("/repos/%s/pulls/%d", tgt.full, tgt.number), c)
+	if err != nil {
 		return ciSnapshot{}, err
 	}
 	snap := ciSnapshot{d: ciStatusDetails{
@@ -336,7 +264,7 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 	if pr.Merged {
 		snap.d.PRState = "merged"
 	}
-	checks, complete, err := s.commitChecks(ctx, tgt.slot, tgt.full, snap.d.HeadSHA)
+	checks, complete, err := s.commitChecks(ctx, tgt.slot, tgt.full, snap.d.HeadSHA, c)
 	if err != nil {
 		return snap, err
 	}
@@ -345,7 +273,7 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 		snap.d.Incomplete = true
 		snap.notes = append(snap.notes, fmt.Sprintf("GitHub reports more checks than the %d listed; the overall state stays pending until the list is complete (gh pr checks %d shows all).", len(checks), tgt.number))
 	}
-	runs, complete, err := s.activeRuns(ctx, tgt.slot, tgt.full, snap.d.HeadSHA)
+	runs, complete, err := s.activeRuns(ctx, tgt.slot, tgt.full, snap.d.HeadSHA, c)
 	if err != nil {
 		return snap, err
 	}
@@ -361,20 +289,52 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 // ciRunsPerPage 是 activeRuns 取的 Actions 运行数（一页）；一个提交上的运行超过它时列表不完整。
 const ciRunsPerPage = 100
 
+// ciRunsPage / ciChecksPage / ciStatusesPage 是 Actions 运行、检查运行与提交状态列表的一页。
+type ciRunsPage struct {
+	TotalCount int `json:"total_count"`
+	Runs       []struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Status     string `json:"status"`
+		RunAttempt int    `json:"run_attempt"`
+		HTMLURL    string `json:"html_url"`
+	} `json:"workflow_runs"`
+}
+
+type ciChecksPage struct {
+	TotalCount int `json:"total_count"`
+	CheckRuns  []struct {
+		ID          int64   `json:"id"`
+		Name        string  `json:"name"`
+		Status      string  `json:"status"`
+		Conclusion  *string `json:"conclusion"`
+		HTMLURL     string  `json:"html_url"`
+		DetailsURL  string  `json:"details_url"`
+		StartedAt   *string `json:"started_at"`
+		CompletedAt *string `json:"completed_at"`
+		App         *struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+	} `json:"check_runs"`
+}
+
+type ciStatusesPage struct {
+	TotalCount int `json:"total_count"`
+	Statuses   []struct {
+		ID        int64   `json:"id"`
+		Context   string  `json:"context"`
+		State     string  `json:"state"`
+		TargetURL *string `json:"target_url"`
+		CreatedAt *string `json:"created_at"`
+		UpdatedAt *string `json:"updated_at"`
+	} `json:"statuses"`
+}
+
 // activeRuns 以槽位 slot 的令牌列出提交 sha 上还没结束的 Actions 运行（按名称、id 排序）。complete 为假表示提交上的运行
-// 比取到的一页多，没取到的可能还在跑。
-func (s *Service) activeRuns(ctx context.Context, slot, repo, sha string) (runs []ciRun, complete bool, err error) {
-	var page struct {
-		TotalCount int `json:"total_count"`
-		Runs       []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			RunAttempt int    `json:"run_attempt"`
-			HTMLURL    string `json:"html_url"`
-		} `json:"workflow_runs"`
-	}
-	if err := s.callAs(ctx, slot, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs?head_sha=%s&per_page=%d", repo, sha, ciRunsPerPage), nil, &page); err != nil {
+// 比取到的一页多，没取到的可能还在跑。c 见 ciGet。
+func (s *Service) activeRuns(ctx context.Context, slot, repo, sha string, c *ciEtags) (runs []ciRun, complete bool, err error) {
+	page, err := ciGet[ciRunsPage](ctx, s, slot, fmt.Sprintf("/repos/%s/actions/runs?head_sha=%s&per_page=%d", repo, sha, ciRunsPerPage), c)
+	if err != nil {
 		return nil, false, err
 	}
 	for _, r := range page.Runs {
@@ -388,28 +348,13 @@ func (s *Service) activeRuns(ctx context.Context, slot, repo, sha string) (runs 
 
 // commitChecks 以槽位 slot 的令牌列出提交 sha 上的检查运行（每项检查最近一次运行）与提交状态，按 API 顺序。
 // 翻页至多 ciRunPages / ciStatusPages 页；complete 为假表示 GitHub 报告的总数比取到的多，调用方不能据此判定
-// 「全部通过」或「失败已消失」。
-func (s *Service) commitChecks(ctx context.Context, slot, repo, sha string) (checks []ciCheck, complete bool, err error) {
+// 「全部通过」或「失败已消失」。c 见 ciGet。
+func (s *Service) commitChecks(ctx context.Context, slot, repo, sha string, c *ciEtags) (checks []ciCheck, complete bool, err error) {
 	base := fmt.Sprintf("/repos/%s/commits/%s", repo, sha)
 	runsDone := false
 	for page := 1; page <= ciRunPages && !runsDone; page++ {
-		var runs struct {
-			TotalCount int `json:"total_count"`
-			CheckRuns  []struct {
-				ID          int64   `json:"id"`
-				Name        string  `json:"name"`
-				Status      string  `json:"status"`
-				Conclusion  *string `json:"conclusion"`
-				HTMLURL     string  `json:"html_url"`
-				DetailsURL  string  `json:"details_url"`
-				StartedAt   *string `json:"started_at"`
-				CompletedAt *string `json:"completed_at"`
-				App         *struct {
-					Slug string `json:"slug"`
-				} `json:"app"`
-			} `json:"check_runs"`
-		}
-		if err := s.callAs(ctx, slot, http.MethodGet, fmt.Sprintf("%s/check-runs?filter=latest&per_page=100&page=%d", base, page), nil, &runs); err != nil {
+		runs, err := ciGet[ciChecksPage](ctx, s, slot, fmt.Sprintf("%s/check-runs?filter=latest&per_page=100&page=%d", base, page), c)
+		if err != nil {
 			return nil, false, err
 		}
 		for _, r := range runs.CheckRuns {
@@ -434,18 +379,8 @@ func (s *Service) commitChecks(ctx context.Context, slot, repo, sha string) (che
 	nRuns := len(checks)
 	statusesDone := false
 	for page := 1; page <= ciStatusPages && !statusesDone; page++ {
-		var st struct {
-			TotalCount int `json:"total_count"`
-			Statuses   []struct {
-				ID        int64   `json:"id"`
-				Context   string  `json:"context"`
-				State     string  `json:"state"`
-				TargetURL *string `json:"target_url"`
-				CreatedAt *string `json:"created_at"`
-				UpdatedAt *string `json:"updated_at"`
-			} `json:"statuses"`
-		}
-		if err := s.callAs(ctx, slot, http.MethodGet, fmt.Sprintf("%s/status?per_page=100&page=%d", base, page), nil, &st); err != nil {
+		st, err := ciGet[ciStatusesPage](ctx, s, slot, fmt.Sprintf("%s/status?per_page=100&page=%d", base, page), c)
+		if err != nil {
 			return nil, false, err
 		}
 		for _, x := range st.Statuses {
@@ -528,7 +463,7 @@ func (s *Service) ciFailures(ctx context.Context, tgt ciTarget, snap *ciSnapshot
 		f := ciFailure{ID: c.ID, Name: c.Name, Conclusion: c.Conclusion, URL: c.URL}
 		if c.job != 0 && logs < ciLogJobs {
 			logs++
-			tail, cut, err := s.ciJobLogTail(ctx, tgt.slot, tgt.full, c.job)
+			tail, cut, err := s.ciJobLogTail(ctx, tgt.slot, tgt.full, c.job, ciLogLines, ciLogBytes)
 			if err != nil {
 				f.logErr = err.Error()
 			}
@@ -538,9 +473,11 @@ func (s *Service) ciFailures(ctx context.Context, tgt ciTarget, snap *ciSnapshot
 	}
 }
 
-// ciJobLogTail 以槽位 slot 的令牌下载 Actions job 日志（302 到预签名地址，见 jobLogTail），取末尾至多 ciLogLines 行、
-// ciLogBytes 字节；cut 表示日志比返回的更长。
-func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int64) (tail string, cut bool, err error) {
+var errJobLogTooLarge = fmt.Errorf("job log is larger than %d MiB; open the job URL for its end", releaseLogMax>>20)
+
+// ciJobLogTail 以槽位 slot 的令牌下载 Actions job 日志（302 到预签名地址，见 jobLogTail），取末尾至多 maxLines 行、
+// maxBytes 字节；cut 表示日志比返回的更长。日志超过 releaseLogMax 时返回 errJobLogTooLarge。
+func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int64, maxLines, maxBytes int) (tail string, cut bool, err error) {
 	req, err := s.newRequest(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/jobs/%d/logs", full, jobID), nil)
 	if err != nil {
 		return "", false, err
@@ -552,18 +489,18 @@ func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int
 	defer resp.Body.Close()
 	// 多取一行：取满说明前面还有。日志超过 releaseLogMax 时读到的只是开头，没有末尾可给
 	body := &countingReader{r: io.LimitReader(resp.Body, releaseLogMax+1)}
-	text, err := tailLines(body, ciLogLines+1)
+	text, err := tailLines(body, maxLines+1)
 	if err != nil {
 		return "", false, err
 	}
 	if body.n > releaseLogMax {
-		return "", false, fmt.Errorf("job log is larger than %d MiB; open the job URL for its end", releaseLogMax>>20)
+		return "", false, errJobLogTooLarge
 	}
 	lines := strings.Split(text, "\n")
-	if len(lines) > ciLogLines {
+	if len(lines) > maxLines {
 		lines, cut = lines[1:], true
 	}
-	for size := len(strings.Join(lines, "\n")); size > ciLogBytes && len(lines) > 1; {
+	for size := len(strings.Join(lines, "\n")); size > maxBytes && len(lines) > 1; {
 		size -= len(lines[0]) + 1
 		lines, cut = lines[1:], true
 	}

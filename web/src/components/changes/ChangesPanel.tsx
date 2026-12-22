@@ -33,6 +33,7 @@ import { joinPath } from "../../lib/file-source";
 import { host } from "../../lib/host";
 import { workAlertOf, workStateDetails } from "../../lib/work-state";
 import {
+	contextOfComments,
 	type FileFingerprint,
 	getReviewDraft,
 	handOffReview,
@@ -78,6 +79,7 @@ import {
 	type ChangeScope,
 	changesMountKey,
 	changesRootKey,
+	DIFF_CONTEXT,
 	type GitCommit,
 	type GitFileChange,
 	type GitStatus,
@@ -230,11 +232,13 @@ async function relocatePending(
 	const views = reviewKeysOf(threadId).flatMap((key) => {
 		const view = parseReviewKey(key);
 		if (!view) return [];
-		const paths = new Set(
-			getReviewDraft(key)
-				.comments.filter(isPending)
-				.map((c) => c.path),
-		);
+		const pending = getReviewDraft(key).comments.filter(isPending);
+		const paths = new Map<string, typeof pending>();
+		for (const c of pending) {
+			const list = paths.get(c.path);
+			if (list) list.push(c);
+			else paths.set(c.path, [c]);
+		}
 		return paths.size > 0 ? [{ key, target: { ...view, orbId }, paths }] : [];
 	});
 	await Promise.all(
@@ -247,9 +251,11 @@ async function relocatePending(
 			}
 			const byPath = new Map(status.files.map((f) => [f.path, f]));
 			await Promise.all(
-				[...paths].map(async (path) => {
+				[...paths].map(async ([path, comments]) => {
 					const f = byPath.get(path);
 					if (!f && status.truncated) return;
+					// 评论写在展开出来的上下文里时，按同样的行数拉 diff 才找得到原文
+					const context = contextOfComments(comments);
 					try {
 						syncReviewDiff(
 							key,
@@ -259,7 +265,9 @@ async function relocatePending(
 								{ path, oldPath: f?.oldPath },
 								true,
 								signal,
+								context === DIFF_CONTEXT ? undefined : context,
 							),
+							context,
 						);
 					} catch {
 						// 保留原位置

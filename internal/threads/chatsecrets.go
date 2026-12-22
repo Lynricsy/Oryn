@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -40,6 +41,8 @@ type ChatSecrets interface {
 	// 不可信线程只认本线程粘贴的线程级密钥），再返回线程全部引用的明文（按引用时间）。mentions 为空时只读不写。
 	// 在持有线程锁时调用，必须快。
 	ThreadSecrets(ctx context.Context, threadID string, mentions []string) ([]secrets.ChatValue, error)
+	// ThreadSecretsStrict 只读地返回线程全部引用的明文；任一条解不开就返回错误（secrets.ErrUnreadable）。
+	ThreadSecretsStrict(ctx context.Context, threadID string) ([]secrets.ChatValue, error)
 }
 
 // SetChatSecrets 设置对话密钥库；须在 orb link 接入之前调用。
@@ -103,8 +106,61 @@ func (s *Service) registerChatSecretsLocked(t *thread, mentions []string) string
 		if err != nil || !t.agent.send(line) {
 			return agentStreamBusy
 		}
+		if !slices.Contains(t.chatValues, v.Value) {
+			t.chatValues = append(t.chatValues, v.Value)
+		}
 	}
 	return ""
+}
+
+// HoldsChatSecret 报告宿主工具参数 args 的字符串值里是否含线程引用过的对话密钥原值。Core 执行工具前把模型写的别名逐字
+// 还原进字符串值（键不变），所以解码后按子串比较就能认出，与 JSON 转义、嵌套层级无关；再短的值也算（宁可多拒）。
+// 参数解析不了时按含有处理。读库失败或有引用的密钥解不开时返回错误，调用方不得执行该调用：解不开的值 Core 可能仍注册着。
+func (s *Service) HoldsChatSecret(ctx context.Context, threadID string, args []byte) (bool, error) {
+	if s.chatSecrets == nil || len(args) == 0 {
+		return false, nil
+	}
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, chatSecretTimeout)
+	defer cancel()
+	vals, err := s.chatSecrets.ThreadSecretsStrict(ctx, threadID)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	held := slices.Clone(t.chatValues)
+	t.mu.Unlock()
+	for _, v := range vals {
+		held = append(held, v.Value)
+	}
+	if len(held) == 0 {
+		return false, nil
+	}
+	var doc any
+	if json.Unmarshal(args, &doc) != nil {
+		return true, nil
+	}
+	return jsonHolds(doc, held), nil
+}
+
+// jsonHolds 报告解码后的 JSON 值 v 里是否有字符串值含 held 中的任何一个。
+func jsonHolds(v any, held []string) bool {
+	switch v := v.(type) {
+	case string:
+		return slices.ContainsFunc(held, func(h string) bool { return strings.Contains(v, h) })
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return jsonHolds(e, held) })
+	case map[string]any:
+		for _, e := range v {
+			if jsonHolds(e, held) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // flushChatUnregisterLocked 写出待发的 oryn_unregister_secret；返回是否全部写出（没写出的留着下次再发）。调用方持有 t.mu。
