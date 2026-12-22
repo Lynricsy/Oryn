@@ -259,6 +259,7 @@ export default function BrowserProxiesGroup(): ReactNode {
 	const edited = list.find((p) => p.id === editing);
 	return (
 		<Group
+			id="browser-proxies"
 			title={t("browserProfiles.proxy.title")}
 			action={
 				<Button size="sm" icon="plus" onClick={() => setEditing("new")}>

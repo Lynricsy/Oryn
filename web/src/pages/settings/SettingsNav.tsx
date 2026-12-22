@@ -1,32 +1,50 @@
 /**
  * 设置导航：搜索 + 四组分区。宽屏是设置页左侧的导航栏（`rail`），手机是 `/settings` 的分组首页（`index`，D 分组列表）。
- * 搜索按分区名与该分区的关键词（`settings.keywords.<id>`，列出页内各项设置的叫法）匹配，不区分大小写。
+ * 搜索按分区名与该分区的关键词（`settings.keywords.<id>`，列出页内各项设置的叫法）匹配，不区分大小写；
+ * 同时按设置行索引（lib/settings-index）匹配到页内的具体一行，列在所属分区下面，点了跳到那一行。
  */
-import { type ReactNode, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink } from "react-router";
+import { Link, NavLink } from "react-router";
 import { Icon } from "../../components/ui/icons";
 import { TextInput } from "../../components/ui/primitives";
 import { Group, GroupList, Tile } from "../../components/ui/workbench";
 import { host } from "../../lib/host";
+import { SETTINGS_ROWS, type SettingsRow } from "../../lib/settings-index";
 import {
 	SETTINGS_GROUPS,
 	type SettingsEntry,
 	visibleEntries,
 } from "./registry";
 
-/** 按搜索词过滤可见分区；空词返回全部。 */
-function useFiltered(query: string): readonly SettingsEntry[] {
+const rowPath = (r: SettingsRow) => `/settings/${r.page}#${r.id}`;
+
+interface Match {
+	entry: SettingsEntry;
+	/** 命中的设置行；没有搜索词时为空 */
+	rows: readonly SettingsRow[];
+}
+
+/** 按搜索词过滤可见分区与其中的设置行；空词返回全部分区。 */
+function useFiltered(query: string): readonly Match[] {
 	const { t } = useTranslation();
 	return useMemo(() => {
 		const all = visibleEntries(host.desktop !== null);
 		const q = query.trim().toLocaleLowerCase();
-		if (!q) return all;
-		return all.filter((e) =>
-			`${t(`settings.${e.id}`)} ${t(`settings.keywords.${e.id}`)} ${e.id}`
-				.toLocaleLowerCase()
-				.includes(q),
-		);
+		if (!q) return all.map((entry) => ({ entry, rows: [] }));
+		const hit = (text: string) => text.toLocaleLowerCase().includes(q);
+		return all
+			.map((entry) => ({
+				entry,
+				rows: SETTINGS_ROWS.filter(
+					(r) => r.page === entry.id && hit(`${t(r.labelKey)} ${r.keywords}`),
+				),
+			}))
+			.filter(
+				({ entry: { id }, rows }) =>
+					rows.length > 0 ||
+					hit(`${t(`settings.${id}`)} ${t(`settings.keywords.${id}`)} ${id}`),
+			);
 	}, [query, t]);
 }
 
@@ -37,10 +55,10 @@ export function SettingsNav({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
-	const entries = useFiltered(query);
+	const matches = useFiltered(query);
 	const groups = SETTINGS_GROUPS.map((g) => ({
 		g,
-		items: entries.filter((e) => e.group === g),
+		items: matches.filter((m) => m.entry.group === g),
 	})).filter((x) => x.items.length > 0);
 	return (
 		<nav
@@ -69,26 +87,41 @@ export function SettingsNav({
 						<h2 className="px-2 pb-1 font-semibold text-[12.5px] text-muted">
 							{t(`settings.groups.${g}`)}
 						</h2>
-						{items.map((e) => (
-							<NavLink
-								key={e.id}
-								to={`/settings/${e.id}`}
-								data-settings-entry={e.id}
-								className={({ isActive }) =>
-									`flex h-8 items-center gap-2.5 rounded-[9px] px-2 text-[13.5px] transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-fg hover:bg-hover"}`
-								}
-							>
-								<Icon name={e.icon} size={15} className="shrink-0 text-muted" />
-								<span className="min-w-0 flex-1 truncate">
-									{t(`settings.${e.id}`)}
-								</span>
-							</NavLink>
+						{items.map(({ entry: e, rows }) => (
+							<Fragment key={e.id}>
+								<NavLink
+									to={`/settings/${e.id}`}
+									data-settings-entry={e.id}
+									className={({ isActive }) =>
+										`flex h-8 items-center gap-2.5 rounded-[9px] px-2 text-[13.5px] transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-fg hover:bg-hover"}`
+									}
+								>
+									<Icon
+										name={e.icon}
+										size={15}
+										className="shrink-0 text-muted"
+									/>
+									<span className="min-w-0 flex-1 truncate">
+										{t(`settings.${e.id}`)}
+									</span>
+								</NavLink>
+								{rows.map((r) => (
+									<Link
+										key={r.id}
+										to={rowPath(r)}
+										data-settings-hit-link={r.id}
+										className="flex min-h-7 items-center rounded-[9px] py-1 pr-2 pl-[33px] text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
+									>
+										<span className="min-w-0 truncate">{t(r.labelKey)}</span>
+									</Link>
+								))}
+							</Fragment>
 						))}
 					</section>
 				) : (
 					<Group key={g} title={t(`settings.groups.${g}`)}>
 						<GroupList>
-							{items.map((e) => (
+							{items.map(({ entry: e, rows }) => (
 								<li key={e.id}>
 									<NavLink
 										to={`/settings/${e.id}`}
@@ -105,6 +138,16 @@ export function SettingsNav({
 											className="shrink-0 text-faint"
 										/>
 									</NavLink>
+									{rows.map((r) => (
+										<Link
+											key={r.id}
+											to={rowPath(r)}
+											data-settings-hit-link={r.id}
+											className="flex min-h-11 items-center py-2 pr-3 pl-[54px] text-muted text-sm transition-colors duration-150 hover:bg-raised hover:text-fg"
+										>
+											<span className="min-w-0 truncate">{t(r.labelKey)}</span>
+										</Link>
+									))}
 								</li>
 							))}
 						</GroupList>

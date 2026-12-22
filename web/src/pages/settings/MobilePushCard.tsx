@@ -282,6 +282,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 			<Group title={t("notifySettings.device.title")}>
 				<GroupList>
 					<GroupRow
+						id="push"
 						icon="phone"
 						title={t("notifySettings.device.push")}
 						meta={meta}

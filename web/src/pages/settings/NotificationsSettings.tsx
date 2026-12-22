@@ -326,6 +326,7 @@ function DeviceCard() {
 					/>
 					{(supported || homeScreen) && (
 						<GroupRow
+							id="push"
 							icon="broadcast"
 							title={t("notifySettings.device.push")}
 							meta={
@@ -1058,6 +1059,7 @@ function ChannelsCard() {
 	const hasTelegram = list.some((c) => c.kind === "telegram");
 	return (
 		<Group
+			id="notify-channels"
 			title={t("notifySettings.channels")}
 			action={
 				<Menu
@@ -1144,7 +1146,7 @@ function RecentCard() {
 	const recent = useRecentNotifications(20);
 	const list = recent.data?.notifications ?? [];
 	return (
-		<Group title={t("notifySettings.recent")}>
+		<Group id="notify-recent" title={t("notifySettings.recent")}>
 			{recent.isPending && <Spinner />}
 			<ErrorText error={recent.error} />
 			{recent.data && list.length === 0 && (
@@ -1263,7 +1265,7 @@ function SummaryGroup(): ReactNode {
 		if (seconds !== saved.timeoutSeconds) save({ timeoutSeconds: seconds });
 	};
 	return (
-		<Group title={t("notifySettings.summary.title")}>
+		<Group id="notify-summary" title={t("notifySettings.summary.title")}>
 			<GroupList>
 				<GroupRow
 					icon="sparkle"

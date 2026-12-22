@@ -46,7 +46,7 @@ function CliGroup({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
 			? t("onePassword.cli.update", { version })
 			: t("onePassword.cli.install", { version });
 	return (
-		<Group title={t("onePassword.cli.title")}>
+		<Group id="op-cli" title={t("onePassword.cli.title")}>
 			<GroupList>
 				<GroupRow
 					icon="terminal"
@@ -367,6 +367,7 @@ export default function OnePasswordSettings(): ReactNode {
 			<ErrorText error={error} />
 			<CliGroup cli={cli} />
 			<Group
+				id="op-account"
 				title={t("onePassword.account.title")}
 				meta={
 					<Badge tone={account?.signedIn ? "ok" : "neutral"}>

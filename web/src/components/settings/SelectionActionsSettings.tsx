@@ -116,6 +116,7 @@ export default function SelectionActionsSettings(): ReactNode {
 
 	return (
 		<Group
+			id="selection-actions"
 			title={t("selectionActions.title")}
 			meta={full ? t("selectionActions.limit") : undefined}
 			action={

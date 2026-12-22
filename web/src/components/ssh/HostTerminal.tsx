@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
 import type { SshHost } from "../../api/ssh-queries";
+import { themeStore } from "../../state/theme";
 import { confirmPaste } from "../terminal/paste";
 import { createXterm } from "../terminal/xterm";
 import { Button, describeError, Spinner } from "../ui/primitives";
@@ -84,24 +85,29 @@ function TerminalSession({
 		);
 		const size = term.propose?.();
 		if (size) term.resize(size.cols, size.rows);
+		const refit = () => {
+			const next = term.propose?.();
+			if (!next || (next.cols === term.cols && next.rows === term.rows)) return;
+			term.resize(next.cols, next.rows);
+			if (ws?.readyState === WebSocket.OPEN)
+				ws.send(
+					JSON.stringify({
+						type: "resize",
+						cols: next.cols,
+						rows: next.rows,
+					}),
+				);
+		};
 		const ro = new ResizeObserver(() => {
 			clearTimeout(timer);
-			timer = setTimeout(() => {
-				const next = term.propose?.();
-				if (!next || (next.cols === term.cols && next.rows === term.rows))
-					return;
-				term.resize(next.cols, next.rows);
-				if (ws?.readyState === WebSocket.OPEN)
-					ws.send(
-						JSON.stringify({
-							type: "resize",
-							cols: next.cols,
-							rows: next.rows,
-						}),
-					);
-			}, 100);
+			timer = setTimeout(refit, 100);
 		});
 		ro.observe(box);
+		const unscale = themeStore.subscribe((s, prev) => {
+			if (s.textScale === prev.textScale) return;
+			term.rescale?.();
+			refit();
+		});
 
 		const closeReason = (code: number, raw: string): string => {
 			switch (code) {
@@ -162,6 +168,7 @@ function TerminalSession({
 			disposed = true;
 			clearTimeout(timer);
 			ro.disconnect();
+			unscale();
 			ws?.close(1000);
 			term.dispose();
 		};

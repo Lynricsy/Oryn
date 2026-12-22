@@ -218,6 +218,16 @@ func TestExcluded(t *testing.T) {
 		"skill-repositories/x/.git/objects/pack/p.pack": true, "extensions/a/node_modules/b/index.js": true,
 		"ssh-keys/id_ed25519": true, "remote-pairing.json": true, "models.yml.bak.20260714-220351": true,
 		"ssh.json": true, "skills/a/ssh.json": false,
+		// history* 只匹配根目录：根目录的提示历史库仍排除，技能里的同名前缀文件照常上传
+		"history.db-wal": true, "history.jsonl": true, "history": true,
+		"skills/git-workflow/references/history-rewrite-guardrails.md": false,
+		"extensions/a/history.ts":                                      false, "agents/history-keeper.md": false,
+		// 运行时目录只看首段
+		"cache/x.json": true, "logs/omp.log": true, "terminal-sessions/t1": true, "memories/m.json": true,
+		"skills/cache/SKILL.md": false, "skills/logs/notes.md": false,
+		// 凭据与数据库任意深度都排除
+		"extensions/a/state.db": true, "extensions/a/state.db-shm": true, "skills/a/auth.json": true,
+		"extensions/a/remote-pairing.json": true, "skills/a/models.yml.bak": true,
 	} {
 		assert.Equal(t, want, Excluded(p), p)
 	}

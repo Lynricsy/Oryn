@@ -6,7 +6,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatFormAnswer, type ViewAnswer } from "../../lib/view/answer";
 import { type FormBlock, normalizeUiSpec } from "../../lib/view/spec";
 import { UiView, type UiViewProps } from "./UiView";
@@ -27,6 +27,10 @@ vi.mock("chart.js/auto", () => ({
 		}
 	},
 }));
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 const SVG =
 	'<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" style="fill:var(--c1)"/><script>alert(1)</script></svg>';
@@ -260,6 +264,67 @@ describe("UiView 块渲染", () => {
 		expect(config.type).toBe("bar");
 		expect(config.data.datasets[0]?.backgroundColor).toMatch(/^#/);
 		expect(screen.getByRole("img", { name: "趋势" }).tagName).toBe("CANVAS");
+	});
+
+	it("code：代码块带语言名与复制按钮", () => {
+		renderView({
+			blocks: [{ type: "code", language: "text", code: "make gen" }],
+		});
+		expect(screen.getByText("make gen")).toBeInTheDocument();
+		expect(screen.getByText("text")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /复制/ })).toBeInTheDocument();
+	});
+
+	it("json：深于 collapsedDepth 的先收起，点开后显示；流式中晚到的 collapsedDepth 也生效", () => {
+		const long = "很长的一段说明".repeat(12);
+		const value = { outer: { inner: long } };
+		const view = (extra: object) => (
+			<UiView
+				spec={spec({ blocks: [{ type: "json", value, ...extra }] })}
+				toolCallId="toolu_1"
+				answers={new Map()}
+				interactive
+			/>
+		);
+		const { rerender } = render(view({}));
+		expect(screen.getByText(new RegExp(long))).toBeInTheDocument();
+		rerender(view({ collapsedDepth: 1 }));
+		expect(screen.queryByText(new RegExp(long))).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "1 个键" }));
+		expect(screen.getByText(new RegExp(long))).toBeInTheDocument();
+	});
+
+	it("diff：挂载后就显示补丁行（单栏），没有评审操作", () => {
+		// jsdom 没有布局：给虚拟列表的滚动容器一个高度
+		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+		renderView({
+			blocks: [
+				{ type: "diff", patch: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b" },
+			],
+		});
+		// 含补上的 diff --git 行
+		const rows = screen.getByTestId("diff-rows").children;
+		expect([...rows].map((r) => r.textContent)).toEqual([
+			"diff --git a/x b/x",
+			"--- a/x",
+			"+++ b/x",
+			"@@ -1 +1 @@",
+			"-a",
+			"+b",
+		]);
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("不认识的块：写出类型名与原块里的文字，文字不按 Markdown 解析", () => {
+		renderView({
+			blocks: [
+				{ type: "checklist", items: [{ label: "**备份**" }] },
+				{ type: "text", text: "后面照常" },
+			],
+		});
+		expect(screen.getByText("不支持的组件：checklist")).toBeInTheDocument();
+		expect(screen.getByText("**备份**")).toBeInTheDocument();
+		expect(screen.getByText("后面照常")).toBeInTheDocument();
 	});
 
 	it("Markdown 正文不加载图片、不渲染内嵌 HTML", () => {

@@ -29,7 +29,7 @@ function AiSharingGroup(): ReactNode {
 	const revoke = useAsync();
 	const data = q.data;
 	return (
-		<Group title={t("privacy.aiTitle")}>
+		<Group id="ai-consent" title={t("privacy.aiTitle")}>
 			{q.isPending && <Spinner />}
 			{q.error && (
 				<div className="flex flex-wrap items-center gap-2 px-1.5">
@@ -96,10 +96,10 @@ export default function PrivacySettings(): ReactNode {
 	return (
 		<>
 			<AiSharingGroup />
-			<Group title={t("privacy.pushTitle")}>
+			<Group id="push-privacy" title={t("privacy.pushTitle")}>
 				<p className="px-1.5 text-muted text-sm">{t("privacy.pushBody")}</p>
 			</Group>
-			<Group title={t("privacy.policyTitle")}>
+			<Group id="privacy-policy" title={t("privacy.policyTitle")}>
 				<p className="px-1.5 text-sm">
 					<PrivacyPolicyLink />
 				</p>

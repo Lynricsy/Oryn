@@ -43,7 +43,7 @@ oryn config push --project <项目名或 id>
 目录参数省略时，上传当前目录下的 `.omp`，整体替换该项目的 Agent 配置。
 
 - 不收 `models.yml` 与 `plans/`。
-- 与全局推送相同的排除规则：默认排除 `sessions/` `blobs/` `cache/` `logs/` `natives/` `terminal-sessions/` `*.db` `*.db-*` `auth.json` `history*`，另可用 `--exclude <glob>`（可重复）和目录里的 `.orynignore`。
+- 与全局推送相同的排除规则：默认排除根目录下的 `sessions/` `blobs/` `cache/` `logs/` `natives/` `terminal-sessions/` `ssh-keys/` `memories/` `skill-repositories/` 与 `history*` `ssh.json`，以及任意深度的 `*.db` `*.db-*` `auth.json` `remote-pairing.json` `*.bak` `*.bak.*` `.git/` `node_modules/`，另可用 `--exclude <glob>`（可重复）和目录里的 `.orynignore`。
 - 只收普通文件；`rules/` 下的文件与 `*.md` `*.yml` `*.yaml` `*.json` 必须是 UTF-8 文本，含 NUL 或非 UTF-8 字节时拒绝上传。
 
 为防止不可信仓库借符号链接把本机文件（如 `~/.ssh`）传上去，项目推送拒绝以下情况：推送目录本身是符号链接，或其中有指向目录外、无法解析、指向被排除路径的链接。`--exclude` 与 `.orynignore` 同时按链接名和真实路径匹配。

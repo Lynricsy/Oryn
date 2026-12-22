@@ -115,7 +115,7 @@ export function ArtifactPublishing(): ReactNode {
 	const setPrefs = useSetArtifactPrefs();
 	const list = useArtifactPublications();
 	return (
-		<Group title={t("artifacts.share.settings.title")}>
+		<Group id="artifact-publishing" title={t("artifacts.share.settings.title")}>
 			<GroupList>
 				{/* 自动发布开关只有一行，作为本组首行，不单独占一组 */}
 				<GroupRow

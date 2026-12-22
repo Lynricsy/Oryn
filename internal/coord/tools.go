@@ -482,6 +482,8 @@ type createThreadArgs struct {
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinkingLevel"`
 	OrbType       string `json:"orbType"`
+	// ModelRole 仅 Space 协调者：新线程按哪个模型角色选模型（cycleOrder / modelRoles / 内置），与 Model 互斥；可与 role 组合。
+	ModelRole string `json:"modelRole"`
 	// Files 是要带给新线程的文件库 id（M13 4.4；M52 起 Space 协调者也可用）：逐个复制成附件，随首条提示词投递进新线程的 orb。
 	Files []string `json:"files"`
 	// Linked 是目标项目里要挂载的关联仓库的挂载名（M53）：nil = 项目的缺省挂载，空数组 = 不挂。
@@ -495,7 +497,12 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	err := decodeArgs(c.Args, &a)
 	newID := ""
 	defer func() {
-		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(apigen.ActionCreateThread), newID, "", a.Prompt, err)
+		summary := a.Prompt
+		if mr := cleanOneLine(a.ModelRole, maxRoleEcho); mr != "" && c.inSpace() {
+			// 摘要会截断，放在提示词之前
+			summary = "modelRole: " + mr + " · " + summary
+		}
+		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(apigen.ActionCreateThread), newID, "", summary, err)
 	}()
 	if err != nil {
 		return nil, err
@@ -587,6 +594,9 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole
+	}
+	if mr := strings.TrimSpace(a.ModelRole); mr != "" && c.inSpace() {
+		res["modelRole"] = mr
 	}
 	if linked.ID != "" {
 		s.items.Notify(linked.BotID)
@@ -1086,6 +1096,12 @@ func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleA
 				return in, "", nil, errf(CodeInvalidSchedule, "model must be provider/id")
 			}
 			in.Model = m
+		}
+		if role := strings.TrimSpace(a.Role); role != "" && c.inSpace() {
+			// 与 create_thread 的 modelRole 同一个校验；全局助手不查（目标项目的 config.yml 可以另有角色）
+			if err := checkModelRole(parseModelRoles(s.globalConfigBytes()), role); err != nil {
+				return in, "", nil, err
+			}
 		}
 		switch {
 		case a.Project != "":

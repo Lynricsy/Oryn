@@ -60,27 +60,37 @@ func EnvFallbackName(providerKey string) string {
 	return "ORYN_MODEL_KEY_" + strings.ToUpper(nonAlnumRe.ReplaceAllString(providerKey, "_"))
 }
 
-// excludedDirs / excludedGlobs 是 `oryn config push` 不上传的路径。
+// excludedDirs / excludedRootGlobs / excludedGlobs 是 `oryn config push` 不上传的路径。
+//
+// omp 的运行时数据只写在配置根（~/.omp/agent）这一层，所以目录与 history* 只匹配根目录，
+// 不误伤 skills/、extensions/ 里同名的正常文件（如 skills/x/references/history-rewrite.md）。
+// 凭据与数据库不论在哪一层都不是文本配置，按任意深度匹配。
 var (
-	// ssh-keys/（私钥）、remote-pairing.json（配对令牌）、*.bak（常为含明文密钥的 models.yml 备份）同样不上传：
-	// 它们不是文本配置，却会把凭据带进 orb。
-	// memories/（记忆库运行时数据）与 skill-repositories/（按 agent-config-hub.json 克隆的技能仓库缓存，
-	// 可由配置重新拉取，体积常达上百 MiB）同样排除。
-	excludedDirs  = []string{"sessions", "blobs", "cache", "logs", "natives", "terminal-sessions", "ssh-keys", "memories", "skill-repositories"}
-	excludedGlobs = []string{"*.db", "*.db-*", "auth.json", "history*", "remote-pairing.json", "*.bak", "*.bak.*"}
+	// ssh-keys/（私钥）、memories/（记忆库运行时数据）与 skill-repositories/（按 agent-config-hub.json 克隆的
+	// 技能仓库缓存，可由配置重新拉取，体积常达上百 MiB）同样排除。只看路径首段。
+	excludedDirs = []string{"sessions", "blobs", "cache", "logs", "natives", "terminal-sessions", "ssh-keys", "memories", "skill-repositories"}
+	// 只匹配根目录下的文件名：history*（history.db 及其旁路文件等提示历史）；
+	// ssh.json 由 orb 内的 SSH 网关生成（M18，主机在 设置 → SSH 主机 登记）。
+	excludedRootGlobs = []string{"history*", "ssh.json"}
+	// 任意深度匹配文件名：SQLite 数据库及旁路文件（agent.db 存加密凭据）、auth.json、
+	// remote-pairing.json（配对令牌）、*.bak（常为含明文密钥的 models.yml 备份）——它们会把凭据带进 orb。
+	excludedGlobs = []string{"*.db", "*.db-*", "auth.json", "remote-pairing.json", "*.bak", "*.bak.*"}
 )
 
 // Excluded 判断相对路径（以 / 分隔）是否应排除在导入之外。
 func Excluded(rel string) bool {
 	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
-	// M18：orb 内的 ssh.json 由 SSH 网关生成（主机在 设置 → SSH 主机 登记）；只拦根目录这一个文件
-	if rel == "ssh.json" {
-		return true
-	}
-	first, _, _ := strings.Cut(rel, "/")
+	first, _, nested := strings.Cut(rel, "/")
 	for _, d := range excludedDirs {
 		if first == d {
 			return true
+		}
+	}
+	if !nested {
+		for _, g := range excludedRootGlobs {
+			if ok, _ := path.Match(g, first); ok {
+				return true
+			}
 		}
 	}
 	// 版本库元数据与依赖目录不是配置（且常含超大文件）

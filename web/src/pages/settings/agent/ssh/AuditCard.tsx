@@ -29,7 +29,7 @@ export function AuditCard(): ReactNode {
 	const th = "px-1 py-1 font-medium";
 	const td = "px-1 py-1.5 align-top";
 	return (
-		<Group title={t("sshPage.audit.title")}>
+		<Group id="ssh-audit" title={t("sshPage.audit.title")}>
 			<GroupPanel>
 				<p className="text-[12.5px] text-muted">{t("sshPage.audit.intro")}</p>
 				<Select

@@ -4,6 +4,7 @@
 
 import { type ReactNode, useMemo } from "react";
 import { createRoot } from "react-dom/client";
+import { followSystemReduce } from "../../../src/lib/motion";
 import { THEME_EVENT } from "../../../src/lib/theme-event";
 import { useViewerBridge } from "../shared/bridge";
 import {
@@ -28,6 +29,7 @@ function applyScheme(): void {
 	window.dispatchEvent(new Event(THEME_EVENT));
 }
 applyScheme();
+followSystemReduce();
 dark.addEventListener("change", applyScheme);
 
 function App({

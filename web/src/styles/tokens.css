@@ -2,6 +2,9 @@
  * 明暗与主题色由 <html data-theme data-accent> 决定（应用见 state/theme.ts；查看器按系统明暗写 data-theme）。 */
 
 :root {
+	/* 显示偏好的默认档；其余档由 state/theme.ts 写成 <html> 的内联变量（首帧由 theme-init.js 写） */
+	--text-scale: 1;
+	--conv-max-w: 48rem;
 	/* 主题色预设只改这五个 */
 	--tint-h: 235;
 	--accent-h: 205;

@@ -515,7 +515,7 @@ export default function ServerSettings(): ReactNode {
 
 	return (
 		<>
-			<Group title={t("serverSettings.groups.idle")}>
+			<Group id="idle-reclaim" title={t("serverSettings.groups.idle")}>
 				<GroupList>
 					{rows("idle", IDLE)}
 					<GroupRow
@@ -568,15 +568,18 @@ export default function ServerSettings(): ReactNode {
 				</GroupList>
 				{groupError("idle")}
 			</Group>
-			<Group title={t("serverSettings.groups.retention")}>
+			<Group id="data-retention" title={t("serverSettings.groups.retention")}>
 				<GroupList>{rows("retention", RETENTION)}</GroupList>
 				{groupError("retention")}
 			</Group>
-			<Group title={t("serverSettings.groups.disk")}>
+			<Group id="disk-limits" title={t("serverSettings.groups.disk")}>
 				<GroupList>{rows("disk", DISK)}</GroupList>
 				{groupError("disk")}
 			</Group>
-			<Group title={t("serverSettings.groups.workspace")}>
+			<Group
+				id="workspace-reclaim"
+				title={t("serverSettings.groups.workspace")}
+			>
 				<GroupList>
 					{rows("workspace", WORKSPACE)}
 					<ArchiveUsageRow />
