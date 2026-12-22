@@ -167,7 +167,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
 		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
-		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
+		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos", "listProjectTodoSpaceEdits",
 		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos",

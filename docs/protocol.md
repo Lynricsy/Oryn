@@ -4085,11 +4085,12 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ## 项目待办
 
-每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`。服务 `internal/todos`。
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`；`0153_project_todo_space_edits.sql` 加 `revision`、`source_space`、`done_space`、`edited_by?` / `edited_thread_id?` / `edited_at?`、`space_edited_at?`，并建表 `project_todo_space_edits`。服务 `internal/todos`。
 
 ### 模型
 
-- `ProjectTodo{id, text, origin: owner|assistant|agent, doneAt?, threadId?, sourceThreadId?, doneThreadId?, doneCommit?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出；`doneThreadId` / `doneCommit` 只在 orb 内 agent 用 `todo.done` 勾选时给出（勾选它的线程、附上的小写提交哈希），主人勾选与交付自动完成时省略，重新打开时清空。
+- `ProjectTodo{id, text, origin: owner|assistant|agent, revision, doneAt?, threadId?, sourceThreadId?, sourceSpace?, doneThreadId?, doneSpace?, doneCommit?, spaceEditedAt?, lastEdit?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出；`doneThreadId` / `doneCommit` 只在 orb 内 agent 用 `todo.done` 或 Space 协调者用 `complete_todo` 勾选时给出（勾选它的线程、附上的小写提交哈希），主人勾选与交付自动完成时省略，重新打开时清空。
+- `revision` 每次改文字、完成、重新打开、换承接线程时加一。`sourceSpace` / `doneSpace` 为真表示对应的线程是 Space 协调对话。`lastEdit{by: owner|assistant|agent|space, at, threadId?}` 是最后改文字、完成或重新打开它的一方，交付自动完成不算。`spaceEditedAt` 是协调者最近一次改文字的时间，之后别人再改也保留。
 - `ProjectTodoList{todos}`：未完成的按 `position` 升序在前，已完成的按 `doneAt` 倒序在后。
 - `ProjectTodoCreate{text 1–2000}`；`ProjectTodoPatch{text?, done?, threadId?}`（`threadId` 空串 = 解除关联）；`ProjectTodoOrder{ids ≤500}`。
 
@@ -4103,10 +4104,20 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 |`clearDoneProjectTodos`|`DELETE /api/v1/projects/{id}/todos`|删除全部已完成的，返回剩下的|
 |`updateProjectTodo`|`PATCH /api/v1/projects/{id}/todos/{todoId}`|`done:false` 重新打开时排到未完成末尾并清掉 `doneThreadId`、`doneCommit`；`threadId` 须是本项目的工作线程|
 |`deleteProjectTodo`|`DELETE /api/v1/projects/{id}/todos/{todoId}`|→ 204|
+|`listProjectTodoSpaceEdits`|`GET /api/v1/projects/{id}/todos/{todoId}/space-edits`|`ProjectTodoSpaceEditList{edits: [{threadId, at, action: text\|done\|reopen, beforeText?, afterText?, basis?}]}`，旧的在前|
 
 错误：`invalid_request` 400（文本为空或超过 2000 字符、PATCH 三个字段都没给、`threadId` 不是本项目的工作线程）；`not_found` 404（项目或待办不存在）；`project_archived` 409（已归档项目的写操作，读照常）；`todo_limit` 409（项目已有 500 条）。
 
-全局助手的 API 策略：`listProjectTodos` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡。
+全局助手的 API 策略：`listProjectTodos`、`listProjectTodoSpaceEdits` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡。
+
+### Space 协调者的工具
+
+`list_todos{state?, offset?}`、`add_todo{text}`、`update_todo{todoId, baseRevision, text?, reopen?, basis}`、`complete_todo{todoId, baseRevision, basis, commit?}`。只下发给绑定了项目的 Space，只作用于该项目；不论谁登记都可以改、完成、改回未完成，没有删除。
+
+- **读**：先脱敏再放进不可信包裹，每页至多 50 条、约 3 万字，单条不截断，`next` 是下一页的 `offset`。任一密钥取不到时拒绝，错误同其它读工具（`coordinator_unavailable`），不说明有没有待办。
+- **写**：`baseRevision` 与当前不符 → `conflict`，什么都不写，返回脱敏后的最新内容。`origin` 与 `sourceThreadId` 不变。同一事务里写 `project_todo_space_edits`；文字与依据先脱敏。待办文字里有被遮住的凭据时，改文字 → `forbidden`（协调者看不到那部分，改写会丢掉它），完成与改回未完成照常。
+- **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 30 次 / 10 分钟、100 次 / 24 小时，且一个回合至多 5 条。回合计数只在内存，控制面重启后清零。
+- **操作记录**：`add_todo`、`edit_todo`、`done_todo`，失败也记；摘要含修改前后的文字（各截 150 字）与依据，已脱敏。
 
 ### 与线程的关联
 

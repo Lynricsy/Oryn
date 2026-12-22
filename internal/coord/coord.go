@@ -169,8 +169,10 @@ type Service struct {
 	// research / topics 是 M26 的后台研究（SetResearch 设置）；nil 时研究员没有工具、orb 内 follow.add 不可用。
 	research Research
 	topics   Topics
-	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 不可用。
+	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 与协调者的待办工具不可用。
 	todos Todos
+	// todoDone 记各协调对话本回合完成的待办条数（spacetodos.go）。
+	todoDone turnTodoDone
 	// bots 是 M41 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
 	bots *bots.Service
 	// items 是 M49 的事项服务（缺省只读写库、不通知；server 用 SetWorkItems 换成接好了 WS 通知的那份）。
