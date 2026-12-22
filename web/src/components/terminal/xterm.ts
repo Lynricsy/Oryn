@@ -18,6 +18,7 @@ import type {
 	TermLike,
 	TermSearchResults,
 } from "../../state/terminals";
+import { confirmPaste } from "./paste";
 
 /** 与 index.css 的 `--mono` 同栈（xterm 不解析 CSS 变量，只能写字面量）。 */
 const FONT_FAMILY =
@@ -69,6 +70,7 @@ class XtermTerm implements TermLike {
 	private readonly fit = new FitAddon();
 	private readonly finder = new SearchAddon();
 	private readonly onFocus: () => void;
+	private readonly onInput: (data: string) => void;
 	private focusBound = false;
 	private pasteHandler: ((text: string) => void) | null = null;
 	/** 已 write 但 xterm 尚未解析的字符数。 */
@@ -116,6 +118,7 @@ class XtermTerm implements TermLike {
 			return true;
 		});
 		this.onFocus = handlers.onFocus;
+		this.onInput = handlers.onInput;
 	}
 
 	get cols() {
@@ -148,9 +151,17 @@ class XtermTerm implements TermLike {
 	paste(text: string) {
 		if (text) this.term.paste(text);
 	}
-	/** 用户发起的粘贴：交给视图的确认流程；没有视图（不可能收到按键）时丢弃，绝不绕过确认直写。 */
+	/** 用户发起的粘贴：交给视图设置的处理（带终端名）；没设时同样走 `confirmPaste`，绝不绕过确认直写。 */
 	private requestPaste(text: string) {
-		if (text) this.pasteHandler?.(text);
+		if (!text) return;
+		if (this.pasteHandler) this.pasteHandler(text);
+		else
+			void confirmPaste(text, {
+				name: "",
+				bracketed: () => this.bracketedPaste(),
+				paste: (t) => this.paste(t),
+				enter: () => this.onInput("\r"),
+			});
 	}
 	setPasteHandler(handler: ((text: string) => void) | null) {
 		this.pasteHandler = handler;
