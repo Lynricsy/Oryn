@@ -105,7 +105,7 @@ type AgentProfile struct {
 	// Skills 是全局助手对话加载的技能白名单（M44：agent.start 的 skills，按对话所属的 Bot 算出；只在 Web 时下发）；
 	// nil = 不带，协调宿主用内置缺省。
 	Skills []string
-	// Advisor 非 nil 时，初始化帧以 set_setting（scope runtime）把 advisor.enabled 覆盖为它（按 Bot 开关顾问）：只作用于
+	// Advisor 非 nil 时，初始化帧以 set_setting（scope runtime）把 advisor.enabled 覆盖为它（按 Bot 开关顾问；研究员恒为关）：只作用于
 	// 这个 agent 进程，不写回 config.yml；nil = 跟随全局 config.yml。
 	Advisor *bool
 }

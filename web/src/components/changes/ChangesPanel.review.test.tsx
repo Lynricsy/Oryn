@@ -797,7 +797,7 @@ describe("展开上下文", () => {
 					binary: false,
 				}}
 				refresh={{ n: 0, bg: false }}
-				review={{ key, repo: "r" }}
+				review={{ key, repo: "r", onComment: () => {} }}
 				source={{
 					key: "s",
 					repo: "r",

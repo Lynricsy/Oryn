@@ -69,7 +69,11 @@ import {
 	onIntentStart,
 	useIntentNavigation,
 } from "../../lib/intent";
-import { confirmLeave, needsLeaveConfirm } from "../../lib/leave-page";
+import {
+	confirmLeave,
+	leaveNow,
+	needsLeaveConfirm,
+} from "../../lib/leave-page";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
@@ -126,7 +130,7 @@ const HOST_STATUS_DEBOUNCE_MS = 300;
 const HOST_OPEN_TOAST = "host-open";
 
 /**
- * 壳请求打开站内路径（快速提问小窗里的链接、托盘、系统通知、深链接）时用的导航函数。
+ * 页面之外请求打开站内路径（快速提问小窗里的链接、托盘、壳与浏览器的系统通知、网页推送、深链接）时用的导航函数。
  * 桌面主窗口有未保存的内容或开着模态对话框时先确认；没去成就留在原页，给一条可再次打开的提示。
  * 壳只给路径、不说来源，新旧壳都经这里，不需要改协议。移动壳没有小窗，照旧直接跳。
  */
@@ -140,7 +144,7 @@ function useHostOpen(open: (path: string) => void): (path: string) => void {
 		const go = () => {
 			// 上一次没去成的提示到这里就过时了
 			dismissToast(HOST_OPEN_TOAST);
-			live.current.open(path);
+			leaveNow(() => live.current.open(path));
 		};
 		const stay = () =>
 			showToast({
@@ -493,13 +497,13 @@ function Shell(): ReactNode {
 		};
 	}, [authenticated, qc]);
 
-	// navigate 随路由变化换实例：经 ref 调用，service worker 只在鉴权通过时注册一次
+	// 点系统通知与网页推送：有没保存的内容时先确认。函数不随路由变化，service worker 只在鉴权通过时注册一次
 	const open = useIntentNavigation();
-	const navRef = useRef(open);
-	navRef.current = open;
-	useEffect(() => {
-		return setNotificationNavigator((url) => navRef.current(url));
-	}, []);
+	const openFromNotification = useHostOpen(open);
+	useEffect(
+		() => setNotificationNavigator(openFromNotification),
+		[openFromNotification],
+	);
 
 	useEffect(() => {
 		if (conn === "open") void notificationsStore.getState().load();
@@ -508,7 +512,7 @@ function Shell(): ReactNode {
 	useEffect(() => {
 		if (!me.data || import.meta.env.VITE_MOCK === "1") return;
 		const off = registerServiceWorker({
-			navigate: (url) => navRef.current(url),
+			navigate: openFromNotification,
 			// 页面可见且实时连接在线时，通知会经 WS 弹成站内 toast（见 state/notifications）
 			showsToasts: () =>
 				host.isForeground() && connectionStore.getState().status === "open",
@@ -519,7 +523,7 @@ function Shell(): ReactNode {
 			() => undefined,
 		);
 		return off;
-	}, [me.data]);
+	}, [me.data, openFromNotification]);
 
 	useEffect(() => {
 		const onUnauthorized = () => {

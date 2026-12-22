@@ -293,9 +293,12 @@ describe("对话框只对打开它的那台 Box 生效（WP1-03）", () => {
 		schedule: { on: "00:00", off: "23:30", tz: "UTC" },
 	};
 	let patches: { path: string; body: unknown }[];
+	/** 删除请求的应答等它放行 */
+	let deleting: Promise<void> | undefined;
 
 	beforeEach(() => {
 		patches = [];
+		deleting = undefined;
 		vi.stubGlobal(
 			"fetch",
 			async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -312,6 +315,10 @@ describe("对话框只对打开它的那台 Box 生效（WP1-03）", () => {
 				if (req.method === "PATCH") {
 					patches.push({ path, body: await req.json() });
 					return Response.json(box);
+				}
+				if (box && req.method === "DELETE") {
+					await deleting;
+					return new Response(null, { status: 204 });
 				}
 				if (box && path === `/api/v1/boxes/${box.id}`)
 					return Response.json(box);
@@ -385,6 +392,32 @@ describe("对话框只对打开它的那台 Box 生效（WP1-03）", () => {
 			target: { value: "07:30" },
 		});
 		await backToBAndSave();
+	});
+
+	it("删除 A 在途时后退到 B：结果回来后仍在 B，不被带去列表页", async () => {
+		await mountBThenA();
+		let release = () => {};
+		deleting = new Promise<void>((r) => {
+			release = r;
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("boxes.menu.label") }),
+		);
+		fireEvent.click(
+			await screen.findByRole("menuitem", {
+				name: i18n.t("boxes.menu.delete"),
+			}),
+		);
+		await answerConfirm(true);
+		act(() => nav(-1));
+		await heading("bravo");
+		await act(async () => {
+			release();
+			await new Promise((r) => setTimeout(r, 30));
+		});
+		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+			"bravo",
+		);
 	});
 
 	it("改名：A 的改名草稿在后退到已缓存的 B 后不会保存到 B", async () => {

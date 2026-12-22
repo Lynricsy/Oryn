@@ -1,6 +1,13 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { realtime } from "../../realtime/socket";
+import { getComposerDraft } from "../../state/composer-drafts";
 import {
 	addOptimisticQueue,
 	getThreadStore,
@@ -8,6 +15,7 @@ import {
 	resetThreadStores,
 	settleOptimisticQueue,
 } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { queryWrapper } from "../../test/query";
 import { QueueBar } from "./QueueBar";
 
@@ -475,5 +483,96 @@ describe("QueueBar：引导与排队消息展示", () => {
 		expect(num).toBeVisible();
 		expect(screen.queryByText(/日志甲/)).toBeNull();
 		expect(screen.getByText(/再说/)).toBeVisible();
+	});
+
+	describe("编辑中的草稿", () => {
+		const queue = (tid: string, items: [string, string][]) =>
+			act(() =>
+				getThreadStore(tid)
+					.getState()
+					.apply([
+						{
+							type: "frame",
+							frame: {
+								type: "queue_update",
+								steering: [],
+								followUp: items.map(([id, text]) => ({
+									id,
+									text,
+									editable: true,
+									timestamp: 1,
+								})),
+							},
+						},
+					]),
+			);
+		const show = (tid: string) =>
+			render(<QueueBar key={tid} threadId={tid} />, {
+				wrapper: queryWrapper(),
+			});
+		const box = () => screen.getByRole("textbox");
+		const startEdit = (tid: string, text: string) => {
+			queue(tid, [["f1", "跑测试"]]);
+			const view = show(tid);
+			fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+			fireEvent.change(box(), { target: { value: text } });
+			return view;
+		};
+
+		it("切到别的线程再回来接着写，不抢焦点；别的线程同 id 的消息不受影响", () => {
+			startEdit("T-q1", "跑测试并看覆盖率").unmount();
+			queue("T-q2", [["f1", "跑测试"]]);
+			const other = show("T-q2");
+			expect(screen.queryByRole("textbox")).toBeNull();
+			other.unmount();
+			show("T-q1");
+			expect(box()).toHaveValue("跑测试并看覆盖率");
+			expect(box()).not.toHaveFocus();
+		});
+
+		it("原消息已发出或删除：说明情况，文字能放回输入框；没改过的不提", () => {
+			startEdit("T-q3", "跑测试并看覆盖率");
+			queue("T-q3", []);
+			const lost = screen.getByTestId("queue-lost-edit");
+			expect(lost).toHaveTextContent("跑测试并看覆盖率");
+			fireEvent.click(screen.getByRole("button", { name: "放进输入框" }));
+			expect(getComposerDraft("T-q3").insert?.text).toBe("跑测试并看覆盖率");
+			expect(screen.queryByTestId("queue-lost-edit")).toBeNull();
+
+			startEdit("T-q4", "跑测试");
+			queue("T-q4", []);
+			expect(screen.queryByTestId("queue-lost-edit")).toBeNull();
+		});
+
+		it("同一个 id 换成了另一条消息：不把改动写进去", () => {
+			startEdit("T-q5", "跑测试并看覆盖率");
+			queue("T-q5", [["f1", "发布到线上"]]);
+			expect(screen.queryByRole("textbox")).toBeNull();
+			expect(screen.getByTestId("queue-lost-edit")).toHaveTextContent(
+				"跑测试并看覆盖率",
+			);
+		});
+
+		it("保存失败（消息刚被发出）：文字留着并提示；保存成功后草稿清掉", async () => {
+			const cmd = vi
+				.spyOn(realtime, "cmd")
+				.mockRejectedValue(new Error("已发出"));
+			startEdit("T-q6", "跑测试并看覆盖率");
+			fireEvent.click(screen.getByRole("button", { name: "保存" }));
+			await waitFor(() =>
+				expect(toastsStore.getState().toasts.at(-1)?.tone).toBe("err"),
+			);
+			expect(box()).toHaveValue("跑测试并看覆盖率");
+			const saved = {
+				id: "f1",
+				text: "跑测试并看覆盖率",
+				editable: true,
+				timestamp: 1,
+			};
+			cmd.mockResolvedValue({ steering: [], followUp: [saved] } as never);
+			fireEvent.click(screen.getByRole("button", { name: "保存" }));
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			expect(screen.queryByTestId("queue-lost-edit")).toBeNull();
+		});
 	});
 });

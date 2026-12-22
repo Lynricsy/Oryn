@@ -179,9 +179,10 @@ describe("设置 → 自动化：定时任务", () => {
 			expect((await nameField()).value).toBe(nameOf(M9_IDS.projectSchedule)),
 		);
 		fireEvent.change(await nameField(), { target: { value: "只改原来那个" } });
-		act(() => void go(-1));
-		const field = await nameField();
-		expect(field.value).toBe(nameOf(M9_IDS.failingSchedule));
+		act(() => void go(at(M9_IDS.failingSchedule)));
+		await waitFor(async () =>
+			expect((await nameField()).value).toBe(nameOf(M9_IDS.failingSchedule)),
+		);
 		fireEvent.click(screen.getByRole("button", { name: "保存" }));
 		await waitFor(() =>
 			expect(puts).toMatchObject([

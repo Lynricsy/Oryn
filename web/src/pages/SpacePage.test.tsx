@@ -405,6 +405,44 @@ describe("SpacePage", () => {
 			expect(writes).toEqual([]);
 		});
 
+		it("改过按 Esc 也先确认，取消则内容还在；没改过直接关", async () => {
+			await openA(BrowserRouter);
+			const form = edit();
+			fireEvent.keyDown(form.getByLabelText(/名称/), { key: "Escape" });
+			expect(dialog()).toBeNull();
+			const again = edit();
+			fireEvent.change(again.getByLabelText(/名称/), {
+				target: { value: "发布 M10" },
+			});
+			fireEvent.keyDown(again.getByLabelText(/名称/), { key: "Escape" });
+			await answerConfirm(false);
+			expect(again.getByLabelText(/名称/)).toHaveValue("发布 M10");
+			fireEvent.keyDown(again.getByLabelText(/名称/), { key: "Escape" });
+			await answerConfirm(true);
+			await waitFor(() => expect(dialog()).toBeNull());
+			expect(writes).toEqual([]);
+		});
+
+		it("新建定时填到一半：后退先确认，取消则还在原页且内容还在", async () => {
+			await openA(BrowserRouter);
+			fireEvent.click(
+				within(await screen.findByTestId("space-schedules")).getByRole(
+					"button",
+					{ name: "创建" },
+				),
+			);
+			const name = within(screen.getByRole("dialog")).getByLabelText(/名称/);
+			fireEvent.change(name, { target: { value: "每周巡检" } });
+			act(() => window.history.back());
+			expect((await answerConfirm(false)).title).toBe("放弃对这条定时的修改？");
+			expect(window.location.pathname).toBe(`/space/${A}`);
+			expect(name).toHaveValue("每周巡检");
+			act(() => window.history.back());
+			await answerConfirm(true);
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect(window.location.pathname).toBe(`/space/${A}`);
+		});
+
 		it("没有改动：后退直接换页并关掉编辑", async () => {
 			await openA(BrowserRouter);
 			edit();
