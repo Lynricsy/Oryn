@@ -225,6 +225,25 @@ async function synced(d: Device, thread: string, names: string[]) {
 	);
 }
 
+/** 扣住这台设备的草稿保存；`release` 等到扣住了至少一次再放行，之后的不再拦。 */
+async function holdSaves(d: Device, thread: string) {
+	const held: Route[] = [];
+	let through = false;
+	await d.context.route(`**${draftUrl(thread)}`, (r) =>
+		r.request().method() === "PUT" && !through
+			? void held.push(r)
+			: r.fallback(),
+	);
+	return {
+		async release(missing: string) {
+			await until(() => held.length > 0, missing);
+			// 先放开再放行：放行途中发出的下一次保存也不能扣着
+			through = true;
+			for (const r of held) await r.continue();
+		},
+	};
+}
+
 /** 按 key 与附件 id 直接用接口发：旧页面、没同步的设备会这样发。返回错误码，发出去了返回空串。 */
 async function sendIds(d: Device, thread: string, ids: string[]) {
 	const res = await d.context.request.post(
@@ -510,11 +529,7 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 				await b.page.reload();
 				await chip(b, COPY).last().waitFor();
 				// 草稿先扣着不存：A 的输入框换成 B 的版本时确认框会随那一份一起关掉
-				const held: Route[] = [];
-				const put = `**${draftUrl(thread)}`;
-				await b.context.route(put, (r) =>
-					r.request().method() === "PUT" ? void held.push(r) : r.fallback(),
-				);
+				const saves = await holdSaves(b, thread);
 				await annotate(b, COPY, cover("Z"));
 				await dialog.getByRole("button", { name: CONFIRM }).click();
 				await dialog.getByText("刚才的确认没有生效").waitFor();
@@ -531,9 +546,7 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 				await dialog.getByRole("button", { name: CONFIRM }).click();
 				await dialog.waitFor({ state: "detached" });
 				assert((await replay()) === 200, "重放已经生效的确认应当没有变化");
-				await until(() => held.length > 0, "B 没有保存草稿");
-				for (const r of held.splice(0)) await r.continue();
-				await b.context.unroute(put);
+				await saves.release("B 没有保存草稿");
 				await synced(b, thread, [COPY, BOTH]);
 				await chip(b, BOTH).waitFor();
 				await annotate(b, BOTH, cover("X"));
@@ -722,17 +735,11 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 				await type(a, "offline-a");
 				await annotate(b, NAME, arrow);
 				await synced(b, thread, [COPY]);
-				const held: Route[] = [];
-				const put = `**${draftUrl(thread)}`;
-				await a.context.route(put, (r) =>
-					r.request().method() === "PUT" ? void held.push(r) : r.fallback(),
-				);
+				const saves = await holdSaves(a, thread);
 				await a.context.setOffline(false);
 				await open(a, NAME);
 				await redact(a);
-				await until(() => held.length > 0, "A 没有保存草稿");
-				for (const r of held.splice(0)) await r.continue();
-				await a.context.unroute(put);
+				await saves.release("A 没有保存草稿");
 				await chip(a, COPY).waitFor({ state: "attached" });
 				await finish(a);
 
