@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -395,7 +396,8 @@ func isWord(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// JSON 返回 v 经 JSON 编码再解码的副本，其中每个字符串值与对象的键都已脱敏。nil 的 Redactor 原样返回 v。
+// JSON 返回 v 经 JSON 编码再解码的副本，其中每个字符串值、数字与对象的键都已脱敏（命中的数字变成占位符字符串）。nil 的
+// Redactor 原样返回 v。
 func (r *Redactor) JSON(v any) (any, error) {
 	if r == nil {
 		return v, nil
@@ -404,19 +406,61 @@ func (r *Redactor) JSON(v any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var out any
-	if err := dec.Decode(&out); err != nil {
+	out, err := decodeJSON(b)
+	if err != nil {
 		return nil, err
 	}
 	return r.walk(out), nil
+}
+
+// decodeJSON 解码 JSON，数字保持原文。
+func decodeJSON(b []byte) (v any, err error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	err = dec.Decode(&v)
+	return v, err
+}
+
+// RawJSON 遮掉 JSON 文本 raw 里的密钥，返回结果与是否改动过；没有改动时原样返回。优先在原文上替换，保留键的顺序与重复的
+// 键；替换后不再是合法 JSON（如数字就是密钥）时改为逐个值替换。raw 不是合法 JSON 时按普通文本处理。
+func (r *Redactor) RawJSON(raw json.RawMessage) (json.RawMessage, bool) {
+	if r == nil || len(raw) == 0 {
+		return raw, false
+	}
+	text := json.RawMessage(r.Text(string(raw)))
+	if !json.Valid(raw) {
+		return text, !bytes.Equal(text, raw)
+	}
+	src := text
+	if !json.Valid(src) {
+		src = raw
+	}
+	// 值里嵌着的 JSON 文本要再解一层才认得出来
+	before, err1 := decodeJSON(src)
+	after, err2 := r.JSON(src)
+	if err1 != nil || err2 != nil {
+		return json.RawMessage(`"[REDACTED]"`), true // 已验过合法性，实际不会发生
+	}
+	if !reflect.DeepEqual(before, after) {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(after) != nil {
+			return json.RawMessage(`"[REDACTED]"`), true
+		}
+		return bytes.TrimSpace(b.Bytes()), true
+	}
+	return src, !bytes.Equal(src, raw)
 }
 
 func (r *Redactor) walk(v any) any {
 	switch t := v.(type) {
 	case string:
 		return r.Text(t)
+	case json.Number:
+		if s := r.Text(t.String()); s != t.String() {
+			return s
+		}
 	case []any:
 		for i := range t {
 			t[i] = r.walk(t[i])

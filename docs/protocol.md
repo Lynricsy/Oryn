@@ -4487,7 +4487,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 
 - `gate_settings`（单行，`id = 1`）：`mode ∈ ask|auto|allow`（缺省 `auto`）、`tool_rules`（JSON `[{surface, target, decision ∈ allow|ask|deny|floor}]`）、`untrusted_servers`（JSON 服务器名数组）、`quota_hourly`（100）、`quota_new_recipients_daily`（50）、`quota_per_message`（50）、`bulk_delete_threshold`（10）、`identities`、`environment`、`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）、`block_instructions`、`updated_at`。
 - `gate_recipients(bot_id, address, first_sent_at)`，PK `(bot_id, address)`：对外消息执行成功后写入，已有则不动，供「每日新收件人」计数。
-- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的原始请求）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
+- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的请求；含密钥时是 `{sealed: true, masked: <脱敏后的请求>}`，见下）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
 
 ### 判定（`internal/gate`）
 
@@ -4524,6 +4524,9 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 - 已归属令牌的 `tools/call` 严格解析（批量、畸形、压缩体拒绝），经 `egress.MCPGate` → `coord.MCPReview` 判定；不放行回 JSON-RPC error（code `-32001`，文案为 `GateResult.Text`）。未归属令牌不能调 `tools/call`；研究员令牌不经守门人。`tools/list`（含 SSE 流）剔除工具级 deny 的工具。
 - 工具注解由 `orbs.MCPToolCache` 惰性取得：成功缓存 10 分钟、失败 30 秒，`singleflight`；设置页工具清单共用同一缓存。
 - 批准后 orynd 按服务器名重放（`mcpprobe.CallTool`，只支持 Streamable HTTP）；服务器已不在配置里 → `not_available`，其它失败 → `upstream_failed`。
+- **密钥不落明文**（两个面都适用）：判定（收件人、来源、限额、指纹）用原参数；写进 `gate_reviews`、卡面、`coord_actions`、`gate_recipients`、服务日志与发给审查模型的内容（参数、目标、主人原话与设置）先脱敏，占位符与取值同「Space 协调者的读取脱敏」：密钥库、全部命名对话密钥、本对话引用的密钥与可识别格式；编码、拆分后的变形值认不出来。取不到密钥或有一条解不开时按守门人自身出错处理：不执行、不写记录、不出卡，把原因回给 Bot。
+- **加密原文**：占位符反推不出原值，所以含密钥、又能被批准的请求另存一份到 `gate_sealed_requests{review_id, thread_id, sealed, expires_at}`，用主密钥加密，附加数据绑定记录 id 与归属、目标、指纹、脱敏请求、卡面的摘要：挪到别的记录或改了卡面都解不开。批准时先解密核对再执行；原文不在、过期或对不上时记 `failed`，不执行。记录一离开 `queued` / `carded`，触发器在同一事务里删除原文；对话删除时级联删除；另有 7 天上限（排队太久的不再出卡），启动时与每小时清扫。没有接口返回它。
+- 升级前留下的待批卡，`request` 就是原文，没有加密行：照旧按它执行，作答后不改写。旧记录里可能仍有明文，不自动清理。含密钥的新记录多包了一层，回退到旧版本后批准会失败，不会把占位符发出去。
 
 ### oryn 面
 
