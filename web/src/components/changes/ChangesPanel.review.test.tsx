@@ -642,6 +642,37 @@ describe("并排显示", () => {
 		).toBeInTheDocument();
 	});
 
+	it("从一侧拖选到改动后的上下文行：评论锚在这一侧的行号，引用原文也取这一侧", async () => {
+		const T = "T-split-context";
+		setDiffSplit(true);
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await openRow(LONG, 8);
+		const comment = (body: string) => {
+			fireEvent.click(menuItem(t("review.addComment")));
+			fireEvent.change(
+				screen.getByRole("textbox", { name: t("review.bodyLabel") }),
+				{ target: { value: body } },
+			);
+			fireEvent.click(screen.getByRole("button", { name: t("common.save") }));
+			return getReviewDraft(
+				reviewKey({ threadId: T, scope: { scope: "all" } }),
+			).comments.find((c) => c.body === body);
+		};
+
+		// 第 13 行是两侧共有的上下文：旧 63 / 新 64
+		dragSelect(cell(8, "old"), contentEnd(cell(13, "old")));
+		const left = comment("左栏");
+		expect(left).toMatchObject({ side: "old", line: 63 });
+		expect(left?.quote).toContain("timeout = 30_000");
+		expect(left?.quote).not.toContain("timeout = 45_000");
+
+		dragSelect(cell(10, "new"), contentEnd(cell(13, "new")));
+		const right = comment("右栏");
+		expect(right).toMatchObject({ side: "new", line: 64 });
+		expect(right?.quote).toContain("timeout = 45_000");
+		expect(right?.quote).not.toContain("timeout = 30_000");
+	});
+
 	it("行高按实际字号量出：大字号下每行更高，展开后的滚动补偿也按它算", async () => {
 		// 大字号档：13.5px 字号的 1.5 倍行高
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);

@@ -124,10 +124,11 @@ type Config struct {
 	HandOff func(ctx context.Context, h schedule.HandOff)
 }
 
-// Error 是 GitHub 服务的领域错误；Status 为 0 时由调用方按 Code 映射。
+// Error 是 GitHub 服务的领域错误；Status 为 0 时由调用方按 Code 映射。RetryAt 非 0 时是可以重试的时刻（毫秒，额度用尽）。
 type Error struct {
 	Status        int
 	Code, Message string
+	RetryAt       int64
 }
 
 func (e *Error) Error() string {
@@ -165,8 +166,9 @@ type Service struct {
 	// PR 跟踪（步骤 5.1 / 5.2，受 mu 保护，惰性初始化）：线程 → 上次按 HEAD 反查过 PR 的 sha；排队中的 CI 汇总。
 	sampledHeads map[string]string
 	rollups      map[pullKey]*pendingRollup
-	// ciWaiters 是 github_ci_status 正在长轮询的登记（受 mu 保护，惰性初始化），CI 事件到达时唤醒，见 cistatus.go。
-	ciWaiters map[*ciWaiter]struct{}
+	// ciShared 是各 PR 的共享 CI 现状，quotaUntil 是核心额度用尽的槽位的恢复时刻（受 mu 保护，惰性初始化），见 cishared.go。
+	ciShared   map[ciSharedKey]*ciShared
+	quotaUntil map[string]time.Time
 	// pullNodes 是 PR 的 node id 缓存（pullKey → string，node id 不会变）：出站代理截取的 gh pr checks（node(id) 形式）
 	// 按它对上线程关联的 PR，见 ciegress.go。
 	pullNodes sync.Map

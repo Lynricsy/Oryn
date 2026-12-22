@@ -105,7 +105,7 @@ func TestCIStatusMapping(t *testing.T) {
 	assert.Equal(t, []any{}, d["checks"])
 }
 
-// 长轮询：since 等于当前 version 时等待；轮询计时器到点但现状没变时继续等，收到该头提交的 CI 事件时提前重查并返回。
+// 长轮询：since 等于当前 version 时等待，开始等待本身不请求 GitHub；收到该头提交的 CI 事件时重查并返回，别的提交的不算。
 func TestCIStatusLongPollWakesOnEvent(t *testing.T) {
 	e, ft, th := ciEnv(t)
 	e.fake.SetChecks(shaA, []githubtest.CheckRun{{ID: 1, Name: "build", Status: "in_progress"}}, nil)
@@ -121,23 +121,13 @@ func TestCIStatusLongPollWakesOnEvent(t *testing.T) {
 		done <- out{res, err}
 	}()
 	require.Eventually(t, func() bool { return ft.count() == 1 }, 5*time.Second, time.Millisecond, "等待中登记一个轮询计时器")
-	assert.Equal(t, ciPollInterval, ft.delays[0])
-	calls := len(e.fake.CallsTo("GET", "/repos/Acme/Widgets/commits/"+shaA+"/check-runs"))
-
-	// 计时器到点、现状没变：现查一次后继续等
-	ft.fire(0)
-	require.Eventually(t, func() bool { return ft.count() == 2 }, 5*time.Second, time.Millisecond)
-	assert.Len(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/commits/"+shaA+"/check-runs"), calls+1)
-	select {
-	case o := <-done:
-		t.Fatalf("现状没变时不应返回：%+v", o)
-	default:
-	}
+	assert.Equal(t, 50*time.Second, ft.delays[0], "兜底现查还没到，等到 waitSeconds 用完")
+	assert.Len(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/commits/"+shaA+"/check-runs"), 1, "开始等待不现查")
 
 	// 别的提交的 CI 事件不唤醒：不会多出一次现查
 	e.deliver("check_suite", checkSuiteEvent(shaB))
 	time.Sleep(50 * time.Millisecond)
-	assert.Len(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/commits/"+shaA+"/check-runs"), calls+1, "别的提交的事件不应触发现查")
+	assert.Len(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/commits/"+shaA+"/check-runs"), 1, "别的提交的事件不应触发现查")
 	select {
 	case o := <-done:
 		t.Fatalf("别的提交的事件不应让长轮询返回：%+v", o)
@@ -155,10 +145,6 @@ func TestCIStatusLongPollWakesOnEvent(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("CI 事件没有唤醒长轮询")
 	}
-	e.s.mu.Lock()
-	assert.Empty(t, e.s.ciWaiters, "返回后注销")
-	e.s.mu.Unlock()
-
 	// version 已不同时不等待
 	res := e.ciStatus(th, map[string]any{"waitSeconds": 50, "since": v})
 	assert.NotEqual(t, v, res.Details["version"])

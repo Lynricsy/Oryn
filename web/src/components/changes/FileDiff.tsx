@@ -74,7 +74,12 @@ import {
 	samePatchRow,
 } from "./patch-layout";
 import { type CommentEditor, ReviewComments } from "./ReviewComments";
-import { type CharRange, type WordDiff, wordDiff } from "./word-diff";
+import {
+	type CharRange,
+	WORD_DIFF_BATCH_CELLS,
+	type WordDiff,
+	wordDiff,
+} from "./word-diff";
 
 // ---------------------------------------------------------------- 行号映射（U4 / U14 复用）
 
@@ -663,8 +668,11 @@ export function FileDiff({
 			let anchor: { side: ReviewSide; line: number } | null = null;
 			for (let i = Math.max(from, to); i >= Math.min(from, to); i--) {
 				const p = model.lines[i];
-				if (side && p?.[side] === undefined) continue;
-				if (p?.new !== undefined) anchor = { side: "new", line: p.new };
+				if (side) {
+					// 并排拖选：上下文行两侧都有，也按拖选的那一侧锚定，引用原文才不会带上另一栏的改动
+					const line = p?.[side];
+					if (line !== undefined) anchor = { side, line };
+				} else if (p?.new !== undefined) anchor = { side: "new", line: p.new };
 				else if (p?.old !== undefined) anchor = { side: "old", line: p.old };
 				if (anchor) break;
 			}
@@ -1038,18 +1046,21 @@ function VirtualPatch({
 	/** 一行去掉前缀后的内容，与 `diffRows` 同样换掉制表符与 ANSI 转义 */
 	const contentOf = (row: number) =>
 		replaceTabs(stripAnsi((parsed.raw[row] ?? "").slice(1)));
-	// 只对挂载到的行求单词级差异，按删除行记下结果
+	// 只对挂载到的行求单词级差异，按删除行记下结果（来回切换单栏 / 并排不重算）。
+	// 每次渲染只算一批，没轮到的行先整行着色，下面的 effect 再安排一次渲染接着算
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换补丁即清空
 	const words = useMemo(() => new Map<number, WordDiff | null>(), [parsed]);
+	const batch = { left: WORD_DIFF_BATCH_CELLS, deferred: false };
 	const wordsOf = (row: number): readonly CharRange[] | undefined => {
 		const other = pairs.get(row);
 		if (other === undefined) return undefined;
 		const isDel = parsed.lines[row]?.kind === "del";
 		const [d, a] = isDel ? [row, other] : [other, row];
 		let w = words.get(d);
-		if (w === undefined) {
-			w = wordDiff(contentOf(d), contentOf(a));
-			words.set(d, w);
+		if (w === undefined && !batch.deferred) {
+			w = wordDiff(contentOf(d), contentOf(a), batch);
+			if (w === undefined) batch.deferred = true;
+			else words.set(d, w);
 		}
 		return isDel ? w?.del : w?.add;
 	};
@@ -1096,6 +1107,12 @@ function VirtualPatch({
 		// 等滚动事件要到下一帧：先按新位置再画一次，不闪空白
 		virtualizer.scrollOffset = el.scrollTop;
 		repaint((n) => n + 1);
+	});
+
+	useEffect(() => {
+		if (!batch.deferred) return;
+		const id = setTimeout(() => repaint((n) => n + 1));
+		return () => clearTimeout(id);
 	});
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在请求序号变化时滚动
