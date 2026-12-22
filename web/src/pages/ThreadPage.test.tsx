@@ -13,7 +13,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
 import {
 	MemoryRouter,
 	type NavigateFunction,
@@ -38,6 +38,7 @@ import {
 	type WsThreadSnapshot,
 } from "../api/client";
 import type * as DockPillModule from "../components/composer/DockPill";
+import { HoldExternalMediaContext } from "../components/embeds/held";
 import type * as CompactThreadHeaderModule from "../components/thread/CompactThreadHeader";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
@@ -84,9 +85,11 @@ vi.mock("../components/transcript/Transcript", () => ({
 		mainline?: boolean;
 	}) => {
 		reportRead = onReadDirection;
+		const hold = useContext(HoldExternalMediaContext);
 		return (
 			<div
 				data-testid="transcript"
+				data-hold-media={String(hold)}
 				data-mainline={String(Boolean(mainline))}
 				data-inset-top={insetTop}
 				data-window-start={windowStart}
@@ -774,6 +777,44 @@ describe("ThreadPage：Bot 线程在派出它的 Bot 下打开", () => {
 describe("ThreadScreen 主线：查看过程", () => {
 	const TID = "T-mainline-process";
 	afterEach(() => uiStore.getState().setProcess(null));
+
+	it("只有 Space 的对话不自动加载外部媒体；还不知道是哪种对话时也先不加载", () => {
+		getThreadStore(TID).setState({
+			entries: [
+				{
+					seq: 1,
+					file: "s.jsonl",
+					entryId: "e1",
+					type: "message",
+					payload: {
+						type: "message",
+						message: { role: "assistant", content: "x" },
+					},
+				},
+			],
+		});
+		const thread = { id: TID, state: "idle" } as Thread;
+		const view = render(
+			<MemoryRouter>
+				<ThreadScreen
+					threadId={TID}
+					variant="coordinator"
+					header={() => null}
+				/>
+			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
+		);
+		const hold = (threads: Thread[]) => {
+			act(() => indexStore.getState().setAll(threads, 0));
+			return screen.getByTestId("transcript").getAttribute("data-hold-media");
+		};
+		expect(hold([{ ...thread, kind: "assistant" }])).toBe("false");
+		expect(hold([{ ...thread, kind: "work" }])).toBe("false");
+		expect(hold([{ ...thread, kind: "space" }])).toBe("true");
+		expect(hold([])).toBe("true");
+		view.unmount();
+		indexStore.getState().setAll([], 0);
+	});
 
 	it("切到过程视图时转录不按气泡显示、顶部有「返回聊天」；点它回到聊天；离开页面复位", () => {
 		// 有条目才挂转录（否则是加载中）
