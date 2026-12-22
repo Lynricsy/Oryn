@@ -19,8 +19,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 第三层的线程文件操作（M19 步骤 2.4，只给全局助手；oryn 技能的原生操作）。经 orbd 本机 API（/fs/*、/git/*）读写
-// 线程 orb 里的文件（Runner 线程带工作目录头，范围是线程的工作目录）。读到的内容一律是不可信数据；写类操作写审计。
+// 第三层的线程文件操作（M19 步骤 2.4，oryn 技能的原生操作）。经 orbd 本机 API（/fs/*、/git/*）读写线程 orb 里的文件
+// （Runner 线程带工作目录头，范围是线程的工作目录）。读到的内容一律是不可信数据；写类操作写审计。这里是全局助手的；
+// Space 协调者只有其中三个只读的，另有实现（spacefiles.go）。
 
 // 工具名。
 const (
@@ -119,8 +120,11 @@ func fileToolDefs() []apigen.OmpFrame {
 	}
 }
 
-// fileTool 分派线程文件操作：只给全局助手；每个对话按 fileRules 合计计数。
+// fileTool 分派线程文件操作：全局助手与 Space 协调者（spaceFileTool）；每个对话按 fileRules 合计计数。
 func (s *Service) fileTool(ctx context.Context, c toolCtx) threads.HostToolResult {
+	if c.inSpace() {
+		return s.spaceFileTool(ctx, c)
+	}
 	if c.Kind != threads.KindAssistant {
 		return failResult(errf("unknown_tool", "no tool named %q", c.Name))
 	}
@@ -191,6 +195,10 @@ type orbRequest struct {
 	size int64
 	// wait 是等 orb 唤醒的时长（0 = fileOrbWait）
 	wait time.Duration
+	// admitWake 非空表示这是 agent 代读：不记用户交互，确要唤醒 orb 时先问它（见 orbs.EnsureUsableForAgent）
+	admitWake func() error
+	// needHeader 非空时应答（含错误）必须带这个头且值为 1，否则 orbd 太旧、不能保证不读到范围外：应答不用
+	needHeader string
 }
 
 // orbDo 向线程 t 的 orb 发一次 orbd 本机 API 请求：先确认 orb 可用（必要时唤醒，至多 r.wait），Runner 线程带
@@ -212,7 +220,13 @@ func (s *Service) orbDoAt(ctx context.Context, m Machines, orbID string, cwd *st
 	if wait == 0 {
 		wait = fileOrbWait
 	}
-	if err := m.EnsureUsable(ctx, orbID, feature, true, wait); err != nil {
+	var err error
+	if r.admitWake != nil {
+		err = m.EnsureUsableForAgent(ctx, orbID, feature, wait, r.admitWake)
+	} else {
+		err = m.EnsureUsable(ctx, orbID, feature, true, wait)
+	}
+	if err != nil {
 		return nil, err
 	}
 	u := url.URL{Scheme: "http", Host: "orbd", Path: r.path, RawQuery: r.query.Encode()}
@@ -227,6 +241,10 @@ func (s *Service) orbDoAt(ctx context.Context, m Machines, orbID string, cwd *st
 	res, err := m.Do(ctx, orbID, req)
 	if err != nil {
 		return nil, err
+	}
+	if r.needHeader != "" && res.Header.Get(r.needHeader) != "1" {
+		_ = res.Body.Close()
+		return nil, orbs.ErrOrbdOutdated
 	}
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return res, nil
@@ -245,6 +263,11 @@ func (s *Service) orbJSON(ctx context.Context, m Machines, t db.Thread, r orbReq
 	if err != nil {
 		return err
 	}
+	return decodeOrb(res, out)
+}
+
+// decodeOrb 解码并关闭 orbd 的 JSON 应答。
+func decodeOrb(res *http.Response, out any) error {
 	defer res.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(res.Body, orbJSONMax)).Decode(out); err != nil {
 		return errf("orbd_error", "the orb answered an invalid response: %s", err.Error())

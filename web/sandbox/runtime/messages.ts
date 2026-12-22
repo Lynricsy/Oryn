@@ -120,6 +120,8 @@ export interface PageSelection {
 	style: EditableStyle;
 	/** 设计画布：元素或最近祖先的 `data-oryn-loc`；没有时为 `null`。旧运行时不带这个字段。 */
 	loc?: string | null;
+	/** 元素的文本没有读完就停了（`text` 不足上限也可能缺后半段）；读完了、旧运行时都不带。 */
+	textCut?: boolean;
 }
 
 /** 父页面 → 页面。 */
@@ -438,7 +440,7 @@ export function parseDesignInfo(x: unknown): DesignFrameInfo | null {
 function parseSelection(x: unknown): PageSelection | null {
 	if (!isFields(x)) return null;
 	const src = offsetOrNull(x.src);
-	const { path, tag, text, textOnly, style, loc } = x;
+	const { path, tag, text, textOnly, style, loc, textCut } = x;
 	if (
 		src === undefined ||
 		typeof path !== "string" ||
@@ -448,7 +450,8 @@ function parseSelection(x: unknown): PageSelection | null {
 		runeCount(text) > SELECTION_TEXT_CHARS ||
 		typeof textOnly !== "boolean" ||
 		!isFields(style) ||
-		(loc !== undefined && loc !== null && !isLoc(loc))
+		(loc !== undefined && loc !== null && !isLoc(loc)) ||
+		(textCut !== undefined && typeof textCut !== "boolean")
 	) {
 		return null;
 	}
@@ -460,6 +463,7 @@ function parseSelection(x: unknown): PageSelection | null {
 	}
 	const out: PageSelection = { path, src, tag, text, textOnly, style: values };
 	if (loc !== undefined) out.loc = loc;
+	if (textCut) out.textCut = true;
 	return out;
 }
 

@@ -91,7 +91,7 @@ func TestForkInheritsOriginBot(t *testing.T) {
 		src.mu.Unlock()
 		attach(src, fakeAgent(8), apigen.AgentStatusReady)
 		if origin != "" {
-			_, err := f.st.DB.ExecContext(f.ctx, `UPDATE threads SET bot_only = 1 WHERE id = ?`, src.id)
+			_, err := f.st.DB.ExecContext(f.ctx, `UPDATE threads SET bot_only = 1, muted = 1 WHERE id = ?`, src.id)
 			require.NoError(t, err)
 		}
 		child, err := f.s.Fork(f.ctx, src.id, nil, "copy")
@@ -102,6 +102,7 @@ func TestForkInheritsOriginBot(t *testing.T) {
 			assert.Nil(t, child.BotOnly)
 			continue
 		}
+		assert.Nil(t, child.Muted, "静音不随 fork 继承")
 		require.NotNil(t, child.BotOnly, "Bot 线程的 fork 仍是 Bot 线程")
 		assert.True(t, *child.BotOnly)
 		require.NotNil(t, f.m48Origin(child.ID))

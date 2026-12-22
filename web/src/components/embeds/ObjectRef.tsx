@@ -99,6 +99,8 @@ function ResolvedRef({
 }): ReactNode {
 	const { t } = useTranslation();
 	const q = useThreadRef(env.threadId, oryn.ref, !live);
+	// Space 协调者可能引用已删掉的对象：触屏没有悬停提示，所以把「不可用」写在标签后面
+	const inSpace = useIndex((s) => s.threads[env.threadId]?.kind === "space");
 	const look = LOOK[oryn.kind];
 	const fallback = text || `${oryn.kind}/${oryn.id}`;
 	const r = q.data;
@@ -135,6 +137,7 @@ function ResolvedRef({
 				tone={look.tone}
 				category={look.category}
 				unavailable={unavailable}
+				note={unavailable && inSpace ? t("embed.unavailableNote") : undefined}
 			/>
 		);
 	}

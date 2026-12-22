@@ -61,7 +61,7 @@ const TONE_ICON = {
 } as const satisfies Record<Tone, IconName>;
 
 /** 小状态标签：圆点 + 语气色字，淡语气底的胶囊。 */
-function TonePill({
+export function TonePill({
 	tone,
 	children,
 	title,

@@ -134,7 +134,7 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 				text, isErr := read()
 				assert.True(t, isErr, where)
 				assert.True(t, strings.HasPrefix(text, CodeContentChanged+":"), "%s: %.200s", where, text)
-				assert.Contains(t, text, "offset 0", where)
+				assert.Contains(t, text, "without offset", where)
 				assert.NotContains(t, text, now[3], "%s：不给出现在的校验值", where)
 			}
 			for where, read := range map[string]func() (string, bool){
@@ -346,8 +346,13 @@ func TestReadTitlesDropNerdIcon(t *testing.T) {
 	}
 }
 
-// Space 没有 search_history 工具，工具描述里不能提它。
-func TestSpaceToolsDoNotMentionSearchHistory(t *testing.T) {
-	assert.NotContains(t, fmt.Sprint(ToolDefs(ToolSet{InSpace: true})), "search_history")
-	assert.Contains(t, fmt.Sprint(ToolDefs(ToolSet{})), "search_history")
+// Space 与全局助手的 read_thread 描述都说明怎样打开 search_history 的命中。
+func TestReadThreadMentionsSearchHistory(t *testing.T) {
+	for _, inSpace := range []bool{true, false} {
+		for _, d := range ToolDefs(ToolSet{InSpace: inSpace}) {
+			if frameName(d) == ToolReadThread {
+				assert.Contains(t, fmt.Sprint(d), "search_history hit")
+			}
+		}
+	}
 }

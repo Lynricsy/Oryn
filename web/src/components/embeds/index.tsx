@@ -149,6 +149,7 @@ export function useMarkdownEmbeds({
 	entries,
 	entryId,
 	snapshotOnly,
+	libraryOnly,
 	text,
 	threadId,
 	threadCwd,
@@ -158,6 +159,8 @@ export function useMarkdownEmbeds({
 	entries: readonly Entry[];
 	entryId?: string;
 	snapshotOnly: boolean;
+	/** Space 协调者的回复（见 `EmbedEnv.libraryOnly`） */
+	libraryOnly: boolean;
 	text: string;
 	threadId: string;
 	threadCwd?: string;
@@ -186,9 +189,19 @@ export function useMarkdownEmbeds({
 				readOnly,
 				snapshots,
 				snapshotOnly,
+				libraryOnly,
 				atoms,
 				openArtifact,
 			}),
-		[threadId, cwd, readOnly, snapshots, snapshotOnly, atoms, openArtifact],
+		[
+			threadId,
+			cwd,
+			readOnly,
+			snapshots,
+			snapshotOnly,
+			libraryOnly,
+			atoms,
+			openArtifact,
+		],
 	);
 }

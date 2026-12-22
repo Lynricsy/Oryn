@@ -39,7 +39,9 @@ export function FileRef({
 	const snap = path.startsWith("~/library/")
 		? snapshotOf(env, path)
 		: undefined;
-	const local = !env.snapshotOnly && !snap;
+	// 没有可供活读的文件系统：主线发言、Space 协调者的回复
+	const snapshotOnly = env.snapshotOnly || env.libraryOnly;
+	const local = !snapshotOnly && !snap;
 	const file = useLocalFile(env, path, active && local);
 	const name = fileNameOf(path);
 	const download = active && snap ? assets.blob(snap.sha256) : undefined;
@@ -47,7 +49,7 @@ export function FileRef({
 		active && local && file.path
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
-	if (!solo || live || (env.snapshotOnly && !snap))
+	if (!solo || live || (snapshotOnly && !snap))
 		return (
 			<RefPill
 				marker="file"
@@ -57,7 +59,7 @@ export function FileRef({
 				tone="file"
 				href={download}
 				download={download ? name : undefined}
-				unavailable={env.snapshotOnly && !snap && !live}
+				unavailable={snapshotOnly && !snap && !live}
 				onOpen={open}
 			/>
 		);

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -65,11 +66,11 @@ type gitResult struct {
 // git 在 dir 中执行 git（20s 超时），stdout 至多读 limit 字节，超出即杀掉整个进程组并置 truncated。
 // 只有无法启动、超时或被信号杀死（且非截断）时返回错误；非零退出码由调用方按 code 判断。
 func (r *Runtime) git(ctx context.Context, dir string, stdin []byte, limit int, args ...string) (gitResult, error) {
-	return r.gitWithIndex(ctx, dir, "", stdin, limit, args...)
+	return r.gitWithEnv(ctx, dir, nil, stdin, limit, args...)
 }
 
-// gitWithIndex 只在本次命令中指定临时索引，不影响并发的普通 Git 请求。
-func (r *Runtime) gitWithIndex(ctx context.Context, dir, index string, stdin []byte, limit int, args ...string) (gitResult, error) {
+// gitWithEnv 同 git，extra 里的环境变量（如临时索引）只对本次命令生效，不影响并发的普通 Git 请求。
+func (r *Runtime) gitWithEnv(ctx context.Context, dir string, extra map[string]string, stdin []byte, limit int, args ...string) (gitResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	full := append([]string{
@@ -79,9 +80,7 @@ func (r *Runtime) gitWithIndex(ctx context.Context, dir, index string, stdin []b
 	}, args...)
 	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
 	env := r.baseEnv()
-	if index != "" {
-		env["GIT_INDEX_FILE"] = index
-	}
+	maps.Copy(env, extra)
 	env["GIT_OPTIONAL_LOCKS"] = "0"
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	env["LC_ALL"] = "C"
@@ -835,6 +834,10 @@ func hasNUL(path string) (bool, error) {
 
 // ---- diff ----
 
+// DiffNoFollowHeader 是 git/diff 的每个应答（含错误）都带的响应头（值为 1）：表示这个 orbd 不会跟随未跟踪的符号链接去读
+// 链接目标。更早的 orbd 会，所以控制面给只能看工作目录的调用方（Space 协调者）取 diff 时，没有这个头的应答一律不用。
+const DiffNoFollowHeader = "X-Oryn-Diff-Nofollow"
+
 type gitDiffOptions struct {
 	path, oldPath, unified string
 }
@@ -859,6 +862,7 @@ func parseDiffOptions(q url.Values, allowList bool) (gitDiffOptions, error) {
 }
 
 func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set(DiffNoFollowHeader, "1")
 	query := req.URL.Query()
 	q, err := parseGitQuery(query)
 	if err != nil {
@@ -925,6 +929,10 @@ func (r *Runtime) fileDiff(ctx context.Context, top string, st repoState, opts g
 	}
 	if untracked && before.Size() > untrackedDiffBytes {
 		res.Kind = apigen.Large
+	} else if untracked && before.Mode()&os.ModeSymlink != 0 {
+		if out, truncated, err = r.untrackedLinkPatch(ctx, top, path, opts.unified); err != nil {
+			return res, err
+		}
 	} else if untracked {
 		gr, err := r.git(ctx, top, nil, maxPatchBytes, "diff", "--no-index", "--no-ext-diff", opts.unified, "--", "/dev/null", path)
 		if err != nil {
@@ -963,6 +971,42 @@ func (r *Runtime) fileDiff(ctx context.Context, top string, st repoState, opts g
 	}
 	res.Patch = string(out)
 	return res, nil
+}
+
+// untrackedLinkPatch 返回未跟踪的符号链接 path 的 patch：只有链接本身（新增、内容是目标路径）。不能交给
+// `git diff --no-index`：链接指向目录时它改去比较「目录/null」，会读出仓库外的内容，也能看出那个目录在不在。这里在临时索引
+// 里登记 path 再比较，git 按链接处理，不看目标；真实索引与对象库都不写。
+func (r *Runtime) untrackedLinkPatch(ctx context.Context, top, path, unified string) ([]byte, bool, error) {
+	if err := os.MkdirAll(r.tmpDir(), 0o700); err != nil {
+		return nil, false, err
+	}
+	tmp, err := os.MkdirTemp(r.tmpDir(), "link-")
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.RemoveAll(tmp)
+	objects := filepath.Join(tmp, "objects")
+	if err := os.Mkdir(objects, 0o700); err != nil { // 不存在时 git 不认这个仓库
+		return nil, false, err
+	}
+	env := map[string]string{"GIT_INDEX_FILE": filepath.Join(tmp, "index"), "GIT_OBJECT_DIRECTORY": objects}
+	run := func(args ...string) ([]byte, bool, error) {
+		// 不触发仓库钩子；不受稀疏检出与 core.symlinks=false 影响
+		args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false",
+			"-c", "core.sparseCheckout=false", "-c", "core.symlinks=true"}, args...)
+		res, err := r.gitWithEnv(ctx, top, env, nil, maxPatchBytes, args...)
+		if err != nil {
+			return nil, false, err
+		}
+		if res.code != 0 && !res.truncated {
+			return nil, false, gitFailure("diff", res)
+		}
+		return res.out, res.truncated, nil
+	}
+	if _, _, err := run("add", "--intent-to-add", "--", literal(path)); err != nil {
+		return nil, false, err
+	}
+	return run("diff", "--no-ext-diff", unified, "--", literal(path))
 }
 
 // indexPatches 返回 path 的暂存 patch（HEAD→索引，HEAD 未出生时相对空树）与未暂存 patch（索引→工作区）

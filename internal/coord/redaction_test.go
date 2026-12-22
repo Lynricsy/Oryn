@@ -90,6 +90,8 @@ type toolCase struct {
 	code string
 	// masked 要求结果里出现 [REDACTED:：证明这次调用真的碰到了凭据，不是空跑。
 	masked bool
+	// secretsFirst 表示密钥读不出来时还没执行就拒绝：错误是取不到密钥的原因，不是 code。
+	secretsFirst bool
 	// models 替换模型目录。
 	models ModelCatalog
 }
@@ -128,7 +130,9 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"<V>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 		{args: `{"action":"set","mode":"new_thread","name":"x","kind":"every","every":"1h","timezone":"<E>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 	},
-	ToolListProjects:   {{args: `{}`, masked: true}},
+	ToolListProjects: {{args: `{}`, masked: true}},
+	ToolSearchHistory: {{args: `{"query":"done"}`, masked: true}, {args: `{"query":"use","threadId":"<T>"}`, masked: true},
+		{args: `{"query":"<E>"}`}, {args: `{"query":"done","threadId":"<E>"}`, code: CodeForbidden, masked: true}, {args: `{"query":"done","cursor":"<E>"}`, code: CodeInvalid}},
 	ToolReadSpaceNotes: {{args: `{}`, masked: true}},
 	ToolUpdateSpaceNotes: {{args: `{"text":"<E>","baseRevision":<R>}`}, {args: `{"text":"<E>"}`, code: CodeInvalid},
 		{args: `{"text":"<E>","baseRevision":999}`, code: CodeConflict}},
@@ -136,6 +140,16 @@ var spaceTools = map[string][]toolCase{
 		{args: `{}`, masked: true, models: leakyModels{}},
 		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
 	},
+	// 看线程的产出：先取密钥再碰 orb
+	ToolListThreadFiles: {{args: `{"threadId":"<T>"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"missing"}`, code: CodeNotFound, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"/<E>"}`, code: CodeForbidden, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolReadThreadFile: {{args: `{"threadId":"<T>","path":"a.txt"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"missing"}`, code: CodeNotFound, masked: true, secretsFirst: true}},
+	ToolGetThreadChanges: {{args: `{"threadId":"<T>"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"a.txt"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"<E>"}`, code: CodeNotFound, masked: true, secretsFirst: true}},
 	ToolListFiles:     {{args: `{}`, masked: true}, {args: `{"scope":1}`, code: CodeInvalid}},
 	ToolReadFile:      {{args: `{"id":"<F>"}`, masked: true}, {args: `{"id":"<E>"}`, code: CodeInvalid}, {args: `{"id":"afl_01JD0000000000000000000000"}`, code: CodeNotFound}},
 	ToolListArtifacts: {{args: `{}`, masked: true}, {args: `{"offset":1}`, code: CodeInvalid}},
@@ -173,6 +187,7 @@ func newLeakySpace(t *testing.T) *leakySpace {
 	repo := "https://user:" + fakeVaultSecret + "@git.example/x.git"
 	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
 	l.chat = l.spaceChat(l.space("s", l.project))
+	l.c.SetMachines(&spaceOrb{rt: handlerRT{leakyOrb{}}})
 	l.lib, _, _ = l.withLibrary()
 	l.arts = l.withArtifacts()
 	l.readable()
@@ -192,6 +207,8 @@ func (l *leakySpace) target() *strings.Replacer {
 	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, Title: "t " + text})
 	require.NoError(l.t, err)
 	l.targets[w.ID] = true
+	// search_history 只取引用表里有记录的线程的密钥
+	l.exec(l.t, `INSERT INTO thread_chat_secret_refs (thread_id, secret_id, created_at) VALUES (?, 'deploy', 1)`, w.ID)
 	uniq := w.ID[len(w.ID)-12:]
 	u := l.entry(w.ID, "", "user", "use "+text, "", "", 1)
 	a := l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
@@ -261,8 +278,12 @@ func TestSpaceToolsNeverLeak(t *testing.T) {
 					failed = failed || r.IsError
 					if broken {
 						assert.NotContains(t, r.Text, untrustedMark, where)
-						if tc.code != "" {
-							assert.True(t, strings.HasPrefix(r.Text, tc.code+":"), "%s 应当保留错误码：%s", where, r.Text)
+						code := tc.code
+						if tc.secretsFirst {
+							code = CodeCoordinatorUnavailable
+						}
+						if code != "" {
+							assert.True(t, strings.HasPrefix(r.Text, code+":"), "%s 应当保留错误码：%s", where, r.Text)
 						}
 						continue
 					}

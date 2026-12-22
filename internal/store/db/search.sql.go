@@ -318,6 +318,357 @@ func (q *Queries) SearchMessagesShort(ctx context.Context, arg SearchMessagesSho
 	return items, nil
 }
 
+const searchScopeBeyondScan = `-- name: SearchScopeBeyondScan :one
+SELECT CAST(COUNT(*) AS INTEGER) FROM (
+    SELECT d.id FROM threads t CROSS JOIN search_docs d ON d.thread_id = t.id
+    WHERE (d.ts < ?1 OR (d.ts = ?1 AND d.id < ?2)) AND d.ts >= ?3
+      AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?4 = '' OR t.id = ?4)
+      AND (t.space_id = ?5 OR t.project_id = ?6)
+      AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+    LIMIT 1 OFFSET ?7
+)
+`
+
+type SearchScopeBeyondScanParams struct {
+	BeforeTs int64       `json:"beforeTs"`
+	BeforeID int64       `json:"beforeId"`
+	AfterTs  int64       `json:"afterTs"`
+	Thread   interface{} `json:"thread"`
+	Space    *string     `json:"space"`
+	Project  *string     `json:"project"`
+	Scan     int64       `json:"scan"`
+}
+
+// Whether the scope holds more than @scan rows in the same range, i.e. SearchScopeShortMatches did not look at all of them.
+func (q *Queries) SearchScopeBeyondScan(ctx context.Context, arg SearchScopeBeyondScanParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, searchScopeBeyondScan,
+		arg.BeforeTs,
+		arg.BeforeID,
+		arg.AfterTs,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+		arg.Scan,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const searchScopeBody = `-- name: SearchScopeBody :one
+SELECT CAST(f.body AS TEXT) AS body
+FROM search_docs d JOIN search_fts f ON f.rowid = d.id JOIN threads t ON t.id = d.thread_id
+WHERE d.id = ?1 AND d.thread_id = ?2 AND d.seq = ?3 AND d.entry_id = ?4 AND d.ts = ?5
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?6 = '' OR t.id = ?6)
+  AND (t.space_id = ?7 OR t.project_id = ?8)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+`
+
+type SearchScopeBodyParams struct {
+	ID        int64       `json:"id"`
+	HitThread string      `json:"hitThread"`
+	HitSeq    int64       `json:"hitSeq"`
+	EntryID   string      `json:"entryId"`
+	Ts        int64       `json:"ts"`
+	Thread    interface{} `json:"thread"`
+	Space     *string     `json:"space"`
+	Project   *string     `json:"project"`
+}
+
+// Body of one match. Row ids are reused after a delete, so the row must still be the very message that was matched, and its
+// thread still in the scope; no row otherwise.
+func (q *Queries) SearchScopeBody(ctx context.Context, arg SearchScopeBodyParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, searchScopeBody,
+		arg.ID,
+		arg.HitThread,
+		arg.HitSeq,
+		arg.EntryID,
+		arg.Ts,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+	)
+	var body string
+	err := row.Scan(&body)
+	return body, err
+}
+
+const searchScopeCopies = `-- name: SearchScopeCopies :many
+SELECT d.id, d.thread_id, d.seq
+FROM search_docs d JOIN threads t ON t.id = d.thread_id
+WHERE d.entry_id = ?1 AND d.ts = ?2
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?3 = '' OR t.id = ?3)
+  AND (t.space_id = ?4 OR t.project_id = ?5)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+ORDER BY t.created_at, t.id, d.id
+`
+
+type SearchScopeCopiesParams struct {
+	EntryID string      `json:"entryId"`
+	Ts      int64       `json:"ts"`
+	Thread  interface{} `json:"thread"`
+	Space   *string     `json:"space"`
+	Project *string     `json:"project"`
+}
+
+type SearchScopeCopiesRow struct {
+	ID       int64  `json:"id"`
+	ThreadID string `json:"threadId"`
+	Seq      int64  `json:"seq"`
+}
+
+// The copies of one message inside the scope (forks keep entry id and time), earliest thread first.
+func (q *Queries) SearchScopeCopies(ctx context.Context, arg SearchScopeCopiesParams) ([]SearchScopeCopiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchScopeCopies,
+		arg.EntryID,
+		arg.Ts,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchScopeCopiesRow{}
+	for rows.Next() {
+		var i SearchScopeCopiesRow
+		if err := rows.Scan(&i.ID, &i.ThreadID, &i.Seq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchScopeMatches = `-- name: SearchScopeMatches :many
+
+SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role
+FROM search_fts f
+JOIN search_docs d ON d.id = f.rowid
+JOIN threads t ON t.id = d.thread_id
+WHERE f.body MATCH ?1
+  AND NOT EXISTS (SELECT 1 FROM json_each(?2) s WHERE instr(lower(f.body), lower(s.value)) = 0)
+  AND (d.ts < ?3 OR (d.ts = ?3 AND d.id < ?4)) AND d.ts >= ?5
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?6 = '' OR t.id = ?6)
+  AND (t.space_id = ?7 OR t.project_id = ?8)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+ORDER BY d.ts DESC, d.id DESC
+LIMIT ?9
+`
+
+type SearchScopeMatchesParams struct {
+	Match    string      `json:"match"`
+	Short    interface{} `json:"short"`
+	BeforeTs int64       `json:"beforeTs"`
+	BeforeID int64       `json:"beforeId"`
+	AfterTs  int64       `json:"afterTs"`
+	Thread   interface{} `json:"thread"`
+	Space    *string     `json:"space"`
+	Project  *string     `json:"project"`
+	Limit    int64       `json:"limit"`
+}
+
+// Space coordinator search (M56, internal/search/scope.go). The scope is part of every query below, so threads outside it
+// influence neither the hits nor the budgets: work threads of the space (@space) or of its project (@project; NULL = the space
+// has none and matches nothing), no hidden and no runner threads; @thread narrows to one of them (” = any).
+// Same rule as coord.spaceCovers / resolveTarget.
+// Matching index rows, newest first, strictly below (@before_ts, @before_id) and at or after @after_ts; bodies are not
+// returned: they are read one by one while checking.
+func (q *Queries) SearchScopeMatches(ctx context.Context, arg SearchScopeMatchesParams) ([]SearchDoc, error) {
+	rows, err := q.db.QueryContext(ctx, searchScopeMatches,
+		arg.Match,
+		arg.Short,
+		arg.BeforeTs,
+		arg.BeforeID,
+		arg.AfterTs,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchDoc{}
+	for rows.Next() {
+		var i SearchDoc
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.Seq,
+			&i.EntryID,
+			&i.Ts,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchScopePosition = `-- name: SearchScopePosition :one
+SELECT d.ts, d.id
+FROM search_docs d JOIN threads t ON t.id = d.thread_id
+WHERE d.thread_id = ?1 AND d.seq = ?2
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?3 = '' OR t.id = ?3)
+  AND (t.space_id = ?4 OR t.project_id = ?5)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+`
+
+type SearchScopePositionParams struct {
+	HitThread string      `json:"hitThread"`
+	HitSeq    int64       `json:"hitSeq"`
+	Thread    interface{} `json:"thread"`
+	Space     *string     `json:"space"`
+	Project   *string     `json:"project"`
+}
+
+type SearchScopePositionRow struct {
+	Ts int64 `json:"ts"`
+	ID int64 `json:"id"`
+}
+
+// Position of a hit returned earlier, to continue after it; no row when it left the scope or the index.
+func (q *Queries) SearchScopePosition(ctx context.Context, arg SearchScopePositionParams) (SearchScopePositionRow, error) {
+	row := q.db.QueryRowContext(ctx, searchScopePosition,
+		arg.HitThread,
+		arg.HitSeq,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+	)
+	var i SearchScopePositionRow
+	err := row.Scan(&i.Ts, &i.ID)
+	return i, err
+}
+
+const searchScopeSecretThreads = `-- name: SearchScopeSecretThreads :many
+SELECT t.id FROM threads t
+WHERE t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?1 = '' OR t.id = ?1)
+  AND (t.space_id = ?2 OR t.project_id = ?3)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+  AND EXISTS (SELECT 1 FROM thread_chat_secret_refs r WHERE r.thread_id = t.id)
+ORDER BY t.id
+`
+
+type SearchScopeSecretThreadsParams struct {
+	Thread  interface{} `json:"thread"`
+	Space   *string     `json:"space"`
+	Project *string     `json:"project"`
+}
+
+// Threads of the scope that reference chat secrets: their values are masked whether or not such a thread has a match, so a
+// secret that cannot be read fails the search without telling anything about the matches.
+func (q *Queries) SearchScopeSecretThreads(ctx context.Context, arg SearchScopeSecretThreadsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, searchScopeSecretThreads, arg.Thread, arg.Space, arg.Project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchScopeShortMatches = `-- name: SearchScopeShortMatches :many
+SELECT w.id, w.thread_id, w.seq, w.entry_id, w.ts, w.role
+FROM (
+    SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role
+    FROM threads t CROSS JOIN search_docs d ON d.thread_id = t.id
+    WHERE (d.ts < ?1 OR (d.ts = ?1 AND d.id < ?2)) AND d.ts >= ?3
+      AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?4 = '' OR t.id = ?4)
+      AND (t.space_id = ?5 OR t.project_id = ?6)
+      AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+    ORDER BY d.ts DESC, d.id DESC
+    LIMIT ?7
+) w
+JOIN search_fts f ON f.rowid = w.id
+WHERE NOT EXISTS (SELECT 1 FROM json_each(?8) s WHERE instr(lower(f.body), lower(s.value)) = 0)
+ORDER BY w.ts DESC, w.id DESC
+LIMIT ?9
+`
+
+type SearchScopeShortMatchesParams struct {
+	BeforeTs int64       `json:"beforeTs"`
+	BeforeID int64       `json:"beforeId"`
+	AfterTs  int64       `json:"afterTs"`
+	Thread   interface{} `json:"thread"`
+	Space    *string     `json:"space"`
+	Project  *string     `json:"project"`
+	Scan     int64       `json:"scan"`
+	Short    interface{} `json:"short"`
+	Limit    int64       `json:"limit"`
+}
+
+// Same for queries whose terms are all shorter than a trigram: instr over the newest @scan rows of the scope. The cross join
+// keeps threads as the outer loop, so the work depends on the scope only and not on the whole index.
+func (q *Queries) SearchScopeShortMatches(ctx context.Context, arg SearchScopeShortMatchesParams) ([]SearchDoc, error) {
+	rows, err := q.db.QueryContext(ctx, searchScopeShortMatches,
+		arg.BeforeTs,
+		arg.BeforeID,
+		arg.AfterTs,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+		arg.Scan,
+		arg.Short,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchDoc{}
+	for rows.Next() {
+		var i SearchDoc
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.Seq,
+			&i.EntryID,
+			&i.Ts,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchShortScanEdge = `-- name: SearchShortScanEdge :one
 SELECT ts, id FROM search_docs
 WHERE ts <= ?1 AND (ts < ?1 OR (ts = ?1 AND id < ?2))

@@ -248,6 +248,11 @@ export class MockWorkItems {
 
 	// ---- 写入 ----
 
+	/** 内嵌引用 `oryn://item/<n>` 的解析（`refs/resolve`） */
+	refInfo(n: number): { title: string; status: string } | undefined {
+		return this.find(String(n));
+	}
+
 	private find(ref: string): Stored | undefined {
 		return /^\d+$/.test(ref)
 			? this.items.find((it) => it.number === Number(ref))

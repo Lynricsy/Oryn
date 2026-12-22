@@ -20,6 +20,11 @@ type fakeLibrary struct {
 	sources map[string]LibrarySource
 }
 
+func (l *fakeLibrary) ReplySource(_ context.Context, _, target string) (LibrarySource, bool, error) {
+	src, ok := l.sources[target]
+	return src, ok, nil
+}
+
 func (l *fakeLibrary) SnapshotSource(_ context.Context, _, target string) (LibrarySource, error) {
 	if src, ok := l.sources[target]; ok {
 		return src, nil
