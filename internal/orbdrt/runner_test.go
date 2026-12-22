@@ -271,7 +271,7 @@ func TestRunnerWhoamiRejected(t *testing.T) {
 	f := newRunnerHome(t)
 	cp := newFakeCP(t)
 	cp.token.Store(testRunnerToken)
-	cfg := Config{URL: cp.srv.URL, Token: "ort_revoked", Home: f.home, AgentBin: fakeompBin, Runner: &RunnerConfig{Dirs: []string{f.work}}}
+	cfg := Config{URL: cp.srv.URL, Token: "ort_revoked", Home: f.home, AgentBin: fakeompBin, EgressAddr: "127.0.0.1:0", Runner: &RunnerConfig{Dirs: []string{f.work}}}
 	_, err := New(cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rejected")

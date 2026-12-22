@@ -86,11 +86,12 @@ type Config struct {
 	OnLocalRequest func(*http.Request)
 
 	// 受管服务的测试钩子（生产为零值）：ServiceBackoff 是第 n 次（从 1 起）连续短命退出后的重启等待
-	// （缺省 1s/2s/4s/8s/16s/30s）；ServiceProbeInterval 是就绪探测间隔（缺省 500ms，unhealthy 判定与
-	// 慢速探测按它的倍数缩放）；OnServiceStatus 在每次服务状态变化时同步回调。
-	ServiceBackoff       func(n int) time.Duration
-	ServiceProbeInterval time.Duration
-	OnServiceStatus      func(apigen.OrbService)
+	// （缺省 1s/2s/4s/8s/16s/30s）；ServiceProbeInterval 是就绪探测间隔（缺省 500ms，慢速探测按它的
+	// 倍数缩放）；ServiceUnhealthyAfter 是多久没就绪就标 unhealthy（缺省 60s）；OnServiceStatus 在每次服务状态变化时同步回调。
+	ServiceBackoff        func(n int) time.Duration
+	ServiceProbeInterval  time.Duration
+	ServiceUnhealthyAfter time.Duration
+	OnServiceStatus       func(apigen.OrbService)
 
 	// 桌面（M8）：Desktop 为真且找得到 Xvnc、openbox、chromium 时启用（ConfigFromEnv 读 ORYN_DESKTOP=1）。
 	// DesktopCDPAddr 是 CDP 前门的监听地址（默认 127.0.0.1:7822，ORYN_DESKTOP_CDP_ADDR 覆盖，测试用 127.0.0.1:0）。

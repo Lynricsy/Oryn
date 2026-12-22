@@ -988,6 +988,11 @@
 			"continueHint": "Send a message asking the agent to pick up the interrupted work",
 			"continuePrompt": "Continue the work interrupted in the last turn. The step that was running when the agent process crashed may have partly completed: first check its actual state (background jobs, leftover processes, half-written files), then carry on."
 		},
+		"coordinatorStop": {
+			"title": "The coordinator of Space “{{space}}” stopped this turn",
+			"titleUnknown": "A Space coordinator stopped this turn",
+			"reason": "Reason: {{reason}}"
+		},
 		"automated": "Automated",
 		"branchSummary": "Branch summary",
 		"cancelled": "cancelled",
@@ -11313,11 +11318,6 @@
 		"download": "Download",
 		"libraryOnly": "Can't be shown: only attachments of this conversation and shared files",
 		"libraryOnlyNamed": "{{name}} (can't be shown: only attachments of this conversation and shared files)",
-		"externalImage": "External image",
-		"externalVideo": "External video",
-		"externalAudio": "External audio",
-		"openExternal": "Open {{url}} in a new tab",
-		"renderDiagram": "Render diagram (may load external images)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {

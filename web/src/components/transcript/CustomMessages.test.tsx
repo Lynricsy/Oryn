@@ -324,6 +324,40 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 	});
 });
 
+describe("CoordinatorStopLine：Space 协调者中止本回合", () => {
+	const stop = (details?: JsonRecord): JsonRecord => ({
+		role: "custom",
+		customType: "oryn-coordinator-stop",
+		display: true,
+		excludeFromContext: true,
+		content: "x",
+		...(details ? { details } : {}),
+	});
+
+	it("写明哪个 Space 与原因，原因里的标记不解释", () => {
+		renderInTranscript(
+			<MessageView
+				message={stop({
+					space: "甲",
+					reason: "**跑偏** <b>x</b> [a](http://b)",
+				})}
+				live={false}
+			/>,
+		);
+		const line = screen.getByTestId("coordinator-stop");
+		expect(line.textContent).toContain("Space「甲」的协调者中止了本回合");
+		expect(line.textContent).toContain("原因：**跑偏** <b>x</b> [a](http://b)");
+		expect(line.querySelector("b, strong, a")).toBeNull();
+	});
+
+	it("公开分享里没有 Space 名与原因时仍写明是协调者中止的", () => {
+		renderInTranscript(<MessageView message={stop()} live={false} />);
+		expect(screen.getByTestId("coordinator-stop").textContent).toBe(
+			"Space 协调者中止了本回合",
+		);
+	});
+});
+
 describe("AgentCrashCard：agent 回合中途崩溃（issue #9）", () => {
 	const crash: JsonRecord = {
 		role: "custom",

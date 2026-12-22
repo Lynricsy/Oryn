@@ -278,6 +278,8 @@ type pendingCmd struct {
 	// extraTags 是随这条 prompt 一起结算的其余标签（崩溃续跑接手多个被打断投递时，见 crashresume.go）：受理成功后
 	// 登记为等终态 agent_end（同 steer），本地处理按 completed 结算，失败（含进程退出时的合成失败）随 tag 一起按 error 结算。
 	extraTags []string
+	// source 非零时是这条消息的来源（segsource.go），不按 origin 推：崩溃续跑继承被打断的回合。
+	source inputSource
 	// omfg 是客户端发起的 omfg 命令在保存位置对话框里的作答记录（M12.2，admitOmfgLocked / noteOmfgChoiceLocked）；
 	// 其它命令为 nil。授权随命令结束（应答、失败、删除）一起消失。
 	omfg *omfgChoice
@@ -820,7 +822,8 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	t.lastYield = nil
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t, true)
-	t.autoActive, t.segMsgs = false, false
+	resetSegmentLocked(t)
+	t.source, t.sourceSeen, t.waiting = sourceNone, false, nil
 	resetTurnTagLocked(t, true)
 	t.sessionStartPending = false
 	cancelHostCallsLocked(t)
@@ -851,6 +854,7 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	t.unsynced = true
 	// 缺口里可能丢了 user 输入：当前回合归属不明
 	resetTurnTagLocked(t, false)
+	loseSourceLocked(t)
 	// 已下发的带标签消息仍在 agent 里执行：转为等 prompt_result / 重新同步，不按失败结算
 	s.trackLostLocked(t)
 	s.failPendingLocked(t, "agent frames lost while disconnected", false)
@@ -1303,11 +1307,18 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)
 		t.advisorTurnStartLocked()
+		t.releaseQueue = false
+		beginRunLocked(t)
+	case "queue_update":
+		s.releaseQueueLocked(t)
 	case "message_start":
 		onMessageStartLocked(t, line)
+		noteTurnKeyLocked(t, line)
+		beginInputLocked(t, line)
 	case "session_settled":
 		t.settled = true
-		t.autoActive, t.segMsgs = false, false
+		resetSegmentLocked(t)
+		restSourceLocked(t)
 		resetTurnTagLocked(t, true)
 		t.crashResumed = false
 		if t.refresh {
@@ -1338,12 +1349,14 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.cacheSlashCommandsLocked(ctx, t, line)
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
+		clearTurnKeyLocked(t, line)
 		onRunEndLocked(t, line)
 		s.advisorTurnEndLocked(t, line)
 	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
 		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
 		s.onPromptResultLocked(t, line)
+		finishInputLocked(t, line)
 	}
 	s.out().Frame(t.id, frame)
 	if eff.UIResolved != "" {
@@ -1402,6 +1415,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	if messageCommands[p.cmdType] && !r.Success {
 		dropInputLocked(t, env.ID) // 没被受理：不会作为 user 输入出现
 	}
+	answerInputLocked(t, env.ID, r.Success)
 	switch p.cmdType {
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
@@ -1446,6 +1460,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		if !r.Success || (d.AgentInvoked != nil && !*d.AgentInvoked) {
 			t.live.working = false
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
+			answerInputLocked(t, env.ID, false)
 		}
 	case "resume":
 		if !r.Success {
@@ -1528,6 +1543,8 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 	}
 	noteDispatchLocked(t, h.Type, h.ID, frame, p)
+	noteOriginLocked(t, h.Type, p)
+	noteInputLocked(t, h.Type, h.ID, frame, p)
 	if messageCommands[h.Type] {
 		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 [SILENT] 失效
 		if t.segMsgs {
@@ -1652,6 +1669,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
 		rs := t.live.SetState(data)
+		if rs.IsStreaming != nil && *rs.IsStreaming && t.source == sourceNone && len(t.waiting) == 0 {
+			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
+		}
 		if t.unsynced {
 			// 重新同步（重启 / gap / agent 重启）后的第一份快照：以它恢复 working 与 settled（CP10）
 			if rs.IsStreaming != nil {
@@ -1664,6 +1684,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 			// M13 6.3：重新同步前静止状态未知，挂起的 reload_plugins 在这里补发
 			defer s.reloadPluginsLocked(t)
 			if rs.IsStreaming != nil && !*rs.IsStreaming && rs.IsSettled != nil && *rs.IsSettled {
+				restSourceLocked(t)
 				// 断连期间回合已结束、帧已丢：仍在跟踪的投递得不到 prompt_result（规则 7）
 				s.endAllTurnsLocked(t, TurnUnknown, "")
 			}
@@ -1804,6 +1825,15 @@ func (s *Service) SetModel(ctx context.Context, threadID string, m apigen.ModelR
 // Abort 以自动化来源中止线程正在进行的回合（abort 帧；M15 R25 的任务时限）。agent 没有就绪或线程不在工作中时什么也不做：
 // 不为一次中止唤醒 orb，也不把 abort 排进队列等到下一个回合才生效。
 func (s *Service) Abort(ctx context.Context, threadID string) error {
+	return s.abort(ctx, threadID, originAuto)
+}
+
+// AbortByAssistant 同 Abort，中止者记为全局助手。
+func (s *Service) AbortByAssistant(ctx context.Context, threadID string) error {
+	return s.abort(ctx, threadID, originAssistant)
+}
+
+func (s *Service) abort(ctx context.Context, threadID string, origin cmdOrigin) error {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
 		return err
@@ -1814,7 +1844,7 @@ func (s *Service) Abort(ctx context.Context, threadID string) error {
 	if !working {
 		return nil
 	}
-	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, "")
+	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, origin, "")
 	return err
 }
 
@@ -2461,6 +2491,11 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 	if needWake {
 		s.wake(t.id, orbID)
 	}
+	return s.awaitCall(ctx, t, id, typ.Type, ch)
+}
+
+// awaitCall 等一条 internal 命令的应答（至多 CallTimeout）；失败应答与超时都是错误。
+func (s *Service) awaitCall(ctx context.Context, t *thread, id, typ string, ch <-chan json.RawMessage) (omprpc.Envelope, json.RawMessage, error) {
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.CallTimeout)
 	defer cancel()
 	select {
@@ -2472,12 +2507,12 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 		var r responseHead
 		_ = json.Unmarshal(resp, &r)
 		if !env.OK() {
-			return env, r.Data, errf("agent_error", fmt.Sprintf("%s: %s", typ.Type, env.ErrorText()))
+			return env, r.Data, errf("agent_error", fmt.Sprintf("%s: %s", typ, env.ErrorText()))
 		}
 		return env, r.Data, nil
 	case <-cctx.Done():
 		s.abandonCall(t, id)
-		return omprpc.Envelope{}, nil, errf("timeout", typ.Type+" timed out")
+		return omprpc.Envelope{}, nil, errf("timeout", typ+" timed out")
 	}
 }
 

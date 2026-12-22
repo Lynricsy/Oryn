@@ -176,7 +176,7 @@ func SystemPrompt(space *apigen.Space, projectName, threadID string, webAccess b
 		if space.ProjectID != nil {
 			files += "\n\n" + spaceArtifacts
 		}
-		untrusted, howTo, limits, targets, refer = "", spaceHowTo, spaceLimits, spaceTargets, spaceRefer
+		untrusted, howTo, limits, targets, refer = "", spaceHowTo+spaceAbortHowTo, spaceLimits, spaceTargets, spaceRefer
 	}
 	return strings.NewReplacer("<CAPS>", caps, "<SCOPE>", scope, "<FILES>", files, "<UNTRUSTED>", untrusted,
 		"<HOWTO>", howTo, "<LIMITS>", limits, "<TARGETS>", targets, "<REFER>", refer).Replace(systemPromptTemplate)
@@ -573,6 +573,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		}),
 	}
 	if inSpace {
+		defs = append(defs, spaceAbortDef())
 		defs = append(defs,
 			tool(ToolReadThreadActivity, "Read what a work thread actually did: tool calls (name and arguments), tool results and shell output, with isError on failures; no reasoning and no messages (use read_thread for those). "+
 				"One block per seq, the latest by default; parts, continuation lines (…[续读：read_thread_activity seq=390 offset=8000 check=1f0c9a2e77b4，还剩 1312 字]), refusal when the content has changed, 已省略 lines, limits and escapes work as in read_thread. "+

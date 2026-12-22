@@ -540,6 +540,28 @@ export function parseAgentCrash(message: JsonRecord): ParsedAgentCrash | null {
 	};
 }
 
+// ─── Coordinator Stop ─────────────────────────────────────────────────────────
+
+/** Space 协调者中止本回合的记录（`internal/orbdrt/assets/oryn-orb.ts` 的 `STOP_NOTICE_TYPE`）。 */
+export const COORDINATOR_STOP_MESSAGE_TYPE = "oryn-coordinator-stop";
+
+export interface ParsedCoordinatorStop {
+	/** Space 名与原因；公开分享里没有，为空串。 */
+	space: string;
+	reason: string;
+}
+
+export function parseCoordinatorStop(
+	message: JsonRecord,
+): ParsedCoordinatorStop | null {
+	if (message.customType !== COORDINATOR_STOP_MESSAGE_TYPE) return null;
+	const d = isRecord(message.details) ? message.details : {};
+	return {
+		space: typeof d.space === "string" ? d.space : "",
+		reason: typeof d.reason === "string" ? d.reason : "",
+	};
+}
+
 // ─── Generic Custom Message Preview ───────────────────────────────────────────
 
 /** 匹配独占一行的 XML 开/闭/自闭合包裹标签（含属性，如 `<system-notice id="foo">`）。 */

@@ -23,7 +23,7 @@ type LibrarySource struct {
 type LibraryFiles interface {
 	// SnapshotSource 解析发言里的文件库路径，只允许本对话的文件和共享文件。
 	SnapshotSource(ctx context.Context, threadID, target string) (LibrarySource, error)
-	// ReplySource 判断对话 threadID 的回复能否显示 target 指的文件（Space 协调者正文里的媒体）。不能显示时 ok=false，
+	// ReplySource 判断对话 threadID 的回复能否显示 target 指的文件（Space 协调者与研究员正文里的媒体）。不能显示时 ok=false，
 	// 不说明原因；err 只表示查库失败。
 	ReplySource(ctx context.Context, threadID, target string) (src LibrarySource, ok bool, err error)
 	// BindTx 在 q 的事务里把文件绑定到助手对话，按 ids 顺序返回附件块要列出的文件（Path 为协调宿主沙箱内的路径）。
