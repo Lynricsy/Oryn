@@ -25,6 +25,15 @@ func nowMs() int64 { return time.Now().UnixMilli() }
 // ptyWordRe 匹配提示词中独立的单词 `pty`（不误伤 empty 之类的词）。
 var ptyWordRe = regexp.MustCompile(`(?i)\bpty\b`)
 
+// randomIDRe 匹配控制面生成的编号（前缀 + ULID，如 grv_01M…）。
+var randomIDRe = regexp.MustCompile(`\b[a-z]+_[0-9A-Z]{26}\b`)
+
+// wantsAsk 报告提示词是否要替身弹选择框：含 `ask`（不分大小写，task、asked 也算）。编号不算：里面碰巧出现 ASK 时，
+// 同一个用例会随机多出一个选择框。
+func wantsAsk(message string) bool {
+	return strings.Contains(strings.ToLower(randomIDRe.ReplaceAllString(message, "")), "ask")
+}
+
 func (s *server) runTurn(base context.Context, p promptReq) {
 	ctx, cancel := context.WithCancel(base)
 	s.mu.Lock()
@@ -215,7 +224,7 @@ func (t *turn) runDefault(p promptReq) {
 	}
 
 	intro := "I'll run a quick command to check the environment."
-	if strings.Contains(strings.ToLower(p.message), "ask") {
+	if wantsAsk(p.message) {
 		answer, ok := t.ask(map[string]any{
 			"method": "select", "title": "fakeomp: pick an option", "options": []string{"alpha", "beta", "gamma"},
 		})

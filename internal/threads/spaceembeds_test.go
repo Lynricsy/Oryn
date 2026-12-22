@@ -153,3 +153,33 @@ func TestSpaceEmbedsWithoutLibrary(t *testing.T) {
 		assert.Len(t, page.Entries[0].Embeds, want, kind)
 	}
 }
+
+// 两种研究员读不到协调宿主上的文件，回复里的媒体同样只来自本对话可见的库文件；之前入库的越界快照也不再给出。
+func TestResearcherEmbedsOnlyFromVisibleLibraryFiles(t *testing.T) {
+	f := newFixture(t, Config{})
+	sink := &embedSink{}
+	f.s.SetSink(sink)
+	orb := f.orb("ready")
+	body := []byte("合成图片")
+	file := filepath.Join(t.TempDir(), "bytes")
+	require.NoError(t, os.WriteFile(file, body, 0o600))
+	src := LibrarySource{Path: file, SHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Size: int64(len(body))}
+	const shared, foreign = "~/library/shared/afl_1/a.png", "~/library/threads/T-other/afl_9/secret.png"
+	f.s.SetLibrary(&fakeLibrary{sources: map[string]LibrarySource{shared: src}})
+	reported := []apigen.LinkCtlEntryEmbed{{Line: 0, Target: foreign, Sha256: shaOf('b'), Size: 1, Mime: "image/png"}}
+	want := []apigen.EntryEmbed{{Target: shared, Sha256: src.SHA256, Size: src.Size, Mime: "image/png"}}
+	for _, role := range []string{"web", "private"} {
+		out, err := f.s.CreateCoordinator(f.ctx, CoordinatorParams{Kind: KindAssistant, OrbID: orb, Hidden: true, Research: role})
+		require.NoError(t, err)
+		th, err := f.s.get(f.ctx, out.ID)
+		require.NoError(t, err)
+		f.appendEmbeds(th, orb, 0, reported, embedMsg("a1", "", "assistant", "![共享]("+shared+") ![别的]("+foreign+")"))
+		assert.Equal(t, want, sink.take()["a1"].Embeds, role)
+		_, err = f.st.Q.InsertEntryEmbed(f.ctx, db.InsertEntryEmbedParams{ThreadID: th.id, EntryID: "a1", Target: foreign, Sha256: shaOf('b'), Size: 1, Mime: "image/png"})
+		require.NoError(t, err)
+		page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+		require.NoError(t, err)
+		require.Len(t, page.Entries, 1)
+		assert.Equal(t, want, page.Entries[0].Embeds, role)
+	}
+}

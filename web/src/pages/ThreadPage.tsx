@@ -41,7 +41,6 @@ import {
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
-import { HoldExternalMediaContext } from "../components/embeds/held";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -391,7 +390,21 @@ const AgentViews = memo(function AgentViews({
 	);
 });
 
-interface ThreadScreenProps {
+export function ThreadScreen({
+	threadId,
+	variant,
+	space,
+	header,
+	edgeRight = true,
+	subheader,
+	disabled = false,
+	dockNotice,
+	mainline = false,
+	tail,
+	deferSubscribe = false,
+	hidden = false,
+	headerVeil: headerVeilOverride,
+}: {
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
 	variant: "thread" | "coordinator";
@@ -416,52 +429,7 @@ interface ThreadScreenProps {
 	hidden?: boolean;
 	/** 页头纱的高度（px），给了就取代缺省值（主线的头像页头更高） */
 	headerVeil?: number;
-}
-
-/** 是不是 Space 的协调对话；还不知道时为 undefined。以普通线程页打开时（所属 Space 找不到）`inSpace` 为假，看线程自己的种类。 */
-function useSpaceReply(
-	threadId: string,
-	inSpace: boolean,
-): boolean | undefined {
-	const indexed = useIndex((s) => {
-		const th = s.threads[threadId];
-		return th && (th.kind ?? "work");
-	});
-	const loaded = useThread(
-		threadId,
-		(s) => s.thread && (s.thread.kind ?? "work"),
-	);
-	if (inSpace) return true;
-	const kind = indexed ?? loaded;
-	return kind ? kind === "space" : undefined;
-}
-
-export function ThreadScreen(props: ThreadScreenProps): ReactNode {
-	// 还不知道是哪种对话时也先不加载外部媒体：转录可能先于线程信息显示
-	const hold =
-		useSpaceReply(props.threadId, props.space !== undefined) !== false;
-	return (
-		<HoldExternalMediaContext.Provider value={hold}>
-			<ThreadScreenBody {...props} />
-		</HoldExternalMediaContext.Provider>
-	);
-}
-
-function ThreadScreenBody({
-	threadId,
-	variant,
-	space,
-	header,
-	edgeRight = true,
-	subheader,
-	disabled = false,
-	dockNotice,
-	mainline = false,
-	tail,
-	deferSubscribe = false,
-	hidden = false,
-	headerVeil: headerVeilOverride,
-}: ThreadScreenProps): ReactNode {
+}): ReactNode {
 	const coordinator = variant === "coordinator";
 	const intentKey = useIntentKey();
 	const { t } = useTranslation();
@@ -538,7 +506,10 @@ function ThreadScreenBody({
 		(s) => s.snapshotReceived && !s.thread?.orbId && !s.thread?.workspace,
 	);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
-	const spaceReply = useSpaceReply(threadId, space !== undefined) === true;
+	const loadedKind = useThread(threadId, (s) => s.thread?.kind);
+	// Space 的聊天也可能以普通线程页打开（所属 Space 找不到时），所以不只看 `space`
+	const spaceReply =
+		space !== undefined || kind === "space" || loadedKind === "space";
 	const composerDisabled = disabled || (orbGone && !coordinator);
 	// 协调对话里只有走助手文件库的（全局助手、Space）能收附件，与 Composer 的 canAttach 同一判断
 	const canAttach =

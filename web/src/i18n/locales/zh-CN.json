@@ -11311,11 +11311,6 @@
 		"libraryOnly": "不能显示：文件已删除或不再共享，或者不是本对话的文件",
 		"libraryOnlyNamed": "{{name}}（不能显示：文件已删除或不再共享，或者不是本对话的文件）",
 		"libraryOnlyNote": "（不能显示：文件已删除或不再共享，或者不是本对话的文件）",
-		"externalImage": "外部图片",
-		"externalVideo": "外部视频",
-		"externalAudio": "外部音频",
-		"openExternal": "在新标签打开 {{url}}",
-		"renderDiagram": "渲染图表（可能加载外部图片）",
 		"refUnavailable": "对象不存在或无权查看"
 	},
 	"threadExport": {

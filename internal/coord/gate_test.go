@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -584,4 +585,40 @@ func TestGateUnconfiguredAndMissingExecutor(t *testing.T) {
 	rv, err = ce.st.Q.GetGateReview(ce.ctx, r.ReviewID)
 	require.NoError(t, err)
 	assert.Equal(t, "failed", rv.Outcome)
+}
+
+// 主人批准与 24 小时过期同时发生：两边都读到了待批的卡，后写的那边不得再生效。批准在先恰好执行一次且不再报过期；
+// 过期在先则不执行，也不报批准。
+func TestGateApproveRacesExpiry(t *testing.T) {
+	for _, approveFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("approveFirst=%v", approveFirst), func(t *testing.T) {
+			ge := newGateEnv(t)
+			ge.settings(gateAskRule, "")
+			conv := ge.assistant()
+			r := ge.send(conv, false, "hi")
+			require.Equal(t, GateHeld, r.Verdict, r.Text)
+			row, err := ge.st.Q.GetAssistantConfirmation(ge.ctx, *ge.review(r.ReviewID).ConfirmationID)
+			require.NoError(t, err)
+			require.Equal(t, confirmPending, row.State)
+			answer, _ := json.Marshal(map[string]any{"type": "extension_ui_response", "id": row.ID, "value": gateOptApprove})
+			ge.clk.Add(25 * time.Hour)
+
+			approve := func() { ge.c.gateAnswered(ge.ctx, row, answer) }
+			expire := func() { ge.c.expireConfirmation(ge.ctx, row) }
+			if approveFirst {
+				approve()
+				expire()
+				assert.Contains(t, ge.result(), "it ran")
+				assert.Equal(t, "approved", ge.review(r.ReviewID).Outcome)
+				assert.Equal(t, []string{r.ReviewID}, ge.executed())
+			} else {
+				expire()
+				approve()
+				assert.Contains(t, ge.result(), "it was not run")
+				assert.Equal(t, "expired", ge.review(r.ReviewID).Outcome)
+				assert.Empty(t, ge.executed())
+			}
+			assert.Empty(t, ge.results, "只告知一次")
+		})
+	}
 }

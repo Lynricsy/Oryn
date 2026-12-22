@@ -24,9 +24,14 @@ import {
 	mediaKindOfMime,
 } from "../../lib/embed-target";
 import { uiStore } from "../../state/ui";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
-import { KIND_ICON, MediaBlocked, useHeldMedia } from "./held";
+
+const KIND_ICON: Record<MediaKind, IconName> = {
+	image: "image",
+	video: "videoCamera",
+	audio: "waveform",
+};
 
 export type MediaSource =
 	| { kind: "local"; path: string }
@@ -56,6 +61,27 @@ export function MediaPlaceholder({
 				{name}
 			</span>
 			{unavailable && <span className="sr-only">{t("embed.unavailable")}</span>}
+		</span>
+	);
+}
+
+/** Space 协调者的回复里不能显示的媒体：同一句说明，不写路径，也不说文件是否存在。 */
+function MediaBlocked({
+	kind,
+	label,
+}: {
+	kind: MediaKind;
+	label: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<span data-embed-media="blocked" className="md-embed-missing">
+			<Icon name={KIND_ICON[kind]} size={14} className="shrink-0" />
+			<span>
+				{label
+					? t("embed.libraryOnlyNamed", { name: label })
+					: t("embed.libraryOnly")}
+			</span>
 		</span>
 	);
 }
@@ -101,9 +127,6 @@ export function EmbedMedia({
 			? source.url
 			: file.url;
 	const [failed, setFailed] = useState<string | null>(null);
-	const heldMedia = useHeldMedia();
-	const held = source.kind === "http" ? heldMedia(source.url, kind, alt) : null;
-	if (held) return held;
 	if (live || (!src && file.pending))
 		return (
 			<MediaPlaceholder
