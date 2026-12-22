@@ -41,6 +41,7 @@ export function RefPill({
 	download,
 	onOpen,
 	unavailable = false,
+	note,
 	marker,
 }: {
 	g: RefGlyph;
@@ -53,6 +54,8 @@ export function RefPill({
 	download?: string;
 	onOpen?(): void;
 	unavailable?: boolean;
+	/** 标签后面的一句说明（不加删除线） */
+	note?: string;
 	/** `data-embed-ref`（种类标记，便于定位） */
 	marker?: string;
 }): ReactNode {
@@ -67,6 +70,7 @@ export function RefPill({
 			>
 				{label}
 			</span>
+			{note && <span className="shrink-0 text-xs">{note}</span>}
 		</>
 	);
 	const common = { "data-embed-ref": marker, title };

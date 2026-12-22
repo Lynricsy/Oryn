@@ -1171,7 +1171,8 @@ function ThreadScreenBody({
 										<OwnerQuestions threadId={threadId} />
 									)}
 									{dockNotice}
-									<QueueBar threadId={threadId} />
+									{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}
+									<QueueBar key={`queue:${threadId}`} threadId={threadId} />
 									<AboveEditorWidgets threadId={threadId} />
 									<Composer
 										key={`composer:${threadId}`}

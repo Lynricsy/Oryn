@@ -8233,6 +8233,9 @@
 		"detachNew": "Don't add to this Space",
 		"new": "New Space",
 		"edit": "Edit Space",
+		"discardTitle": "Discard changes to “{{name}}”?",
+		"discardBody": "Your changes haven't been saved. They will be lost if you discard them.",
+		"discard": "Discard changes",
 		"name": "Name",
 		"nameHint": "For example “Ship 2.0”",
 		"nameTaken": "A Space with that name already exists",
@@ -11229,6 +11232,7 @@
 	},
 	"embed": {
 		"unavailable": "Unavailable",
+		"unavailableNote": "(unavailable)",
 		"unavailableAt": "{{path}} (unavailable)",
 		"videoFailed": "Can't play {{name}}",
 		"audioFailed": "Can't play {{name}}",

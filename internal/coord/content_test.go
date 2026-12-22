@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -17,8 +17,7 @@ import (
 func contentService(t testing.TB) (*Service, db.Thread) {
 	t.Helper()
 	ctx := t.Context()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	o, err := threadstest.NewOrbs(st, "", t.TempDir())
 	require.NoError(t, err)
