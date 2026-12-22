@@ -11235,6 +11235,8 @@
 		"openInFiles": "Open in Files",
 		"open": "Open",
 		"download": "Download",
+		"libraryOnly": "Can't be shown: only attachments of this conversation and shared files",
+		"libraryOnlyNamed": "{{name}} (can't be shown: only attachments of this conversation and shared files)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {

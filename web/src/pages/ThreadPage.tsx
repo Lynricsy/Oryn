@@ -506,6 +506,10 @@ export function ThreadScreen({
 		(s) => s.snapshotReceived && !s.thread?.orbId && !s.thread?.workspace,
 	);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
+	const loadedKind = useThread(threadId, (s) => s.thread?.kind);
+	// Space 的聊天也可能以普通线程页打开（所属 Space 找不到时），所以不只看 `space`
+	const spaceReply =
+		space !== undefined || kind === "space" || loadedKind === "space";
 	const composerDisabled = disabled || (orbGone && !coordinator);
 	// 协调对话里只有走助手文件库的（全局助手、Space）能收附件，与 Composer 的 canAttach 同一判断
 	const canAttach =
@@ -664,6 +668,7 @@ export function ThreadScreen({
 				coordinator
 					? navigate(`/artifacts/${id}`)
 					: uiStore.getState().openArtifact(threadId, id),
+			spaceReply,
 			view,
 		}),
 		[
@@ -672,6 +677,7 @@ export function ThreadScreen({
 			model.interruptedTools,
 			model.sessionFiles,
 			coordinator,
+			spaceReply,
 			view,
 			navigate,
 		],
