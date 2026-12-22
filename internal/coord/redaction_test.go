@@ -65,6 +65,9 @@ var spaceTools = map[string]struct {
 	ToolSetSchedule:   {},
 	ToolListProjects:  {},
 	ToolListModels:    {},
+	// 只回显本对话自己提过的问题
+	ToolAskOwner:         {},
+	ToolWithdrawQuestion: {},
 }
 
 func TestSpaceReadToolsRedact(t *testing.T) {
