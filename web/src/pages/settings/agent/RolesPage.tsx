@@ -46,6 +46,7 @@ import { Group, GroupList, GroupRow } from "../../../components/ui/workbench";
 import i18n from "../../../i18n";
 import { roleDefaultGlyph } from "../../../lib/avatar-defaults";
 import { confirmAction } from "../../../lib/confirm";
+import { isImeKeyEvent } from "../../../lib/ime";
 import { BUILTIN_ROLE_NAMES, parseCycleOrder } from "../../../lib/model-roles";
 import {
 	defaultThinkingLevel,
@@ -206,6 +207,7 @@ function CommitInput({
 			onChange={(e) => setDraft(e.target.value)}
 			onBlur={commit}
 			onKeyDown={(e) => {
+				if (isImeKeyEvent(e.nativeEvent)) return;
 				if (e.key === "Enter") {
 					e.preventDefault();
 					commit();

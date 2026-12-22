@@ -27,6 +27,7 @@ import {
 	type WorkItemStatus,
 } from "../../api/workitem-queries";
 import { formatDateTime, formatRelative } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
@@ -763,6 +764,7 @@ function ItemBody({ item }: { item: WorkItem }): ReactNode {
 						placeholder={t("workItems.commentPlaceholder")}
 						onChange={(e) => setText(e.target.value)}
 						onKeyDown={(e) => {
+							if (isImeKeyEvent(e.nativeEvent)) return;
 							if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 								e.preventDefault();
 								sendComment();

@@ -21,6 +21,7 @@ import {
 	useRoomBoardVersions,
 } from "../../api/room-queries";
 import { formatDateTime, formatRelative } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { Markdown } from "../markdown/Markdown";
 import { MD_SIZE } from "../transcript/NoticeLine";
 import { Icon } from "../ui/icons";
@@ -258,7 +259,7 @@ function BoardDialog({
 					className="min-h-48 resize-y text-sm leading-relaxed"
 					onChange={(e) => setDraft(e.target.value)}
 					onKeyDown={(e) => {
-						if (e.nativeEvent.isComposing) return;
+						if (isImeKeyEvent(e.nativeEvent)) return;
 						if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
 							save();

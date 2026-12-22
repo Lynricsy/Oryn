@@ -17,6 +17,7 @@ import {
 } from "../../api/schedule-queries";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -213,7 +214,8 @@ export function ScheduleWebhookSection({
 									onChange={(e) => setSecret(e.target.value)}
 									onKeyDown={(e) => {
 										// 在定时表单里：回车只保存密钥，不提交整张表单
-										if (e.key !== "Enter") return;
+										if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent))
+											return;
 										e.preventDefault();
 										void saveSecret();
 									}}

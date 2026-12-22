@@ -24,6 +24,7 @@ import type {
 	DomSelection,
 	SelectionContext,
 } from "../../lib/context-menu/types";
+import { isImeKeyEvent } from "../../lib/ime";
 import { normalizeQuote } from "../../lib/quote";
 import { runSideAsk, useSideAskBusy } from "../../state/side-ask";
 import { Icon } from "../ui/icons";
@@ -264,6 +265,7 @@ export function useQuoteSelection({
 			timer = setTimeout(evaluate, 0);
 		};
 		const onKeyDown = (e: KeyboardEvent) => {
+			if (isImeKeyEvent(e)) return;
 			const cur = captured.current;
 			if (e.key === "Escape" && cur && dismissed.current !== cur.sig) {
 				dismissed.current = cur.sig;
