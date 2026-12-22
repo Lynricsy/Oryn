@@ -13,7 +13,6 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -215,7 +214,8 @@ func (s *Service) withPending(ctx context.Context, c toolCtx, err error) error {
 	if e != nil || len(rows) == 0 {
 		return err
 	}
-	red, e := s.questionRedactor(ctx, c)
+	// 看不出问题转述的是哪条线程，所以遮住协调者现在读得到的每条线程的密钥
+	red, e := s.spaceRedactor(ctx, c)
 	if e != nil {
 		return errf(errCode(err), "%s. The waiting questions are withheld: %s", errMessage(err), errMessage(e))
 	}
@@ -224,22 +224,6 @@ func (s *Service) withPending(ctx context.Context, c toolCtx, err error) error {
 		waiting[i] = map[string]string{"questionId": r.ID, "question": truncRunes(red.Text(r.Question), 120)}
 	}
 	return errf(errCode(err), "%s. Waiting now:\n%s", errMessage(err), wrapUntrusted("", waiting))
-}
-
-// questionRedactor 是提问文本的脱敏器。看不出问题转述的是哪条线程，所以遮住协调者现在读得到的每条线程（含已归档的）自己的
-// 线程级密钥；已经移出范围的线程不在内。只在工具出错、要附上待答清单时用，逐条线程取值的开销可以接受。
-func (s *Service) questionRedactor(ctx context.Context, c toolCtx) (*redact.Redactor, error) {
-	var targets []string
-	for _, archived := range []bool{false, true} {
-		list, err := s.listSpaceThreads(ctx, c.space, threads.ListFilter{Archived: &archived})
-		if err != nil {
-			return nil, redactUnavailable(c.ThreadID, err)
-		}
-		for _, t := range list {
-			targets = append(targets, t.ID)
-		}
-	}
-	return s.readRedactor(ctx, c.reader(), targets...)
 }
 
 func (s *Service) withdrawQuestion(ctx context.Context, c toolCtx) (any, string, error) {
