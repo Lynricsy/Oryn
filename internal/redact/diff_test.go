@@ -1,0 +1,51 @@
+package redact
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// 多行密钥，多数行短到单独出现时认不出来。
+var multiKey = []string{"key-v1:", "ab12cd34", "ef56gh78", "ij90kl12", "mn34op56", "}"}
+
+func diffRedactor() *Redactor {
+	return New([]Value{{ID: "k", Secret: strings.Join(multiKey, "\n")}, {ID: "t", Secret: "single-line-secret-1"}})
+}
+
+func prefixed(p string, lines ...string) string {
+	return p + strings.Join(lines, "\n"+p) + "\n"
+}
+
+func TestDiffMasksMultilineSecrets(t *testing.T) {
+	k := multiKey
+	for name, c := range map[string]struct{ in, want string }{
+		"整段新增": {"@@ -0,0 +1,8 @@\n+a\n" + prefixed("+", k...) + "+b\n",
+			"@@ -0,0 +1,8 @@\n+a\n" + strings.Repeat("+[REDACTED:k]\n", 6) + "+b\n"},
+		"增删混排：旧侧是完整的密钥": {"@@ -1,8 +1,8 @@\n a\n " + k[0] + "\n-" + k[1] + "\n-" + k[2] + "\n+new1\n+new2\n " + k[3] + "\n " + k[4] + "\n " + k[5] + "\n z\n",
+			"@@ -1,8 +1,8 @@\n a\n [REDACTED:k]\n-[REDACTED:k]\n-[REDACTED:k]\n+new1\n+new2\n [REDACTED:k]\n [REDACTED:k]\n [REDACTED:k]\n z\n"},
+		"hunk 从密钥中间开始、在中间结束": {"@@ -3,3 +3,3 @@ " + k[0] + "\n " + k[2] + "\n-" + k[3] + "\n+x\n " + k[4] + "\n",
+			"@@ -3,3 +3,3 @@\n [REDACTED:k]\n-[REDACTED:k]\n+x\n [REDACTED:k]\n"},
+		"只露出前半段":     {"@@ -1 +1,3 @@\n a\n" + prefixed("+", k[:2]...), "@@ -1 +1,3 @@\n a\n+[REDACTED:k]\n+[REDACTED:k]\n"},
+		"只露出后半段":     {"@@ -5,3 +5,3 @@\n " + k[4] + "\n " + k[5] + "\n-a\n+b\n", "@@ -5,3 +5,3 @@\n [REDACTED:k]\n [REDACTED:k]\n-a\n+b\n"},
+		"单独一个常见的行不算": {"@@ -5,2 +5,2 @@\n }\n-a\n+b\n", "@@ -5,2 +5,2 @@\n }\n-a\n+b\n"},
+		"组合 diff": {"@@@ -1,2 -1,2 +1,8 @@@ ctx\n  a\n" + prefixed("++", k...) + "- b\n",
+			"@@@ -1,2 -1,2 +1,8 @@@\n  a\n" + strings.Repeat("++[REDACTED:k]\n", 6) + "- b\n"},
+		"文件头、单行密钥与下一个 hunk": {"--- a/single-line-secret-1\n+++ b/x\n@@ -1 +1 @@\n--- single-line-secret-1\n+ok\n\\ No newline at end of file\n@@ -9 +9 @@ single-line-se\n-a\n+ghp_A1b2C3d4E5f6A1b2C3d4E5f6A1b2C3d4E5f6",
+			"--- a/[REDACTED:t]\n+++ b/x\n@@ -1 +1 @@\n--- [REDACTED:t]\n+ok\n\\ No newline at end of file\n@@ -9 +9 @@\n-a\n+[REDACTED:credential]"},
+		"私钥块只露出尾部": {"@@ -9,4 +9,3 @@\n AbCdEfGh\n IjKl==\n -----END RSA PRIVATE KEY-----\n-a\n",
+			"@@ -9,4 +9,3 @@\n [REDACTED:credential]\n [REDACTED:credential]\n [REDACTED:credential]\n-a\n"},
+	} {
+		assert.Equal(t, c.want, diffRedactor().Diff(c.in), name)
+	}
+	assert.Equal(t, "@@ -1 +1 @@ ctx\n", (*Redactor)(nil).Diff("@@ -1 +1 @@ ctx\n"), "不需要脱敏的调用方原样返回")
+}
+
+// 跨行的命中不改变行数，前后各行的行号不变。
+func TestLinesKeepsLineCount(t *testing.T) {
+	in := "a\n  " + strings.Join(multiKey, "\r\n  ") + "\nb\n-----BEGIN PRIVATE KEY-----\nAbC\n\nDeF\n-----END PRIVATE KEY-----\nc\n"
+	const cred = "[REDACTED:credential]\n"
+	want := "a\n  " + strings.Repeat("[REDACTED:k]\n", 6) + "b\n" + cred + cred + "\n" + cred + cred + "c\n"
+	assert.Equal(t, want, diffRedactor().Lines(in))
+}
