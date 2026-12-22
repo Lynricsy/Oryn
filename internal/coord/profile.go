@@ -372,6 +372,8 @@ type ToolSet struct {
 	BotMemory bool
 	// Main 为真时（主线）追加主线专属工具。
 	Main bool
+	// Primary 为真时（对话属于全局助手的主 Bot）主线另有 open_in_app（T48）；专职 Bot 的主线没有。
+	Primary bool
 	// Views 为真时（生成式 UI 开启的全局助手）追加视图工具 render_ui / render_html（M33）。
 	Views bool
 	// NoComputer 为真时（对话所属 Bot 的电脑绑定为 none，M44）不下发任何 computer_* 工具。
@@ -547,6 +549,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	}
 	if o.Main {
 		defs = append(defs, mainToolDefs()...)
+		if o.Primary {
+			defs = append(defs, openInAppDef())
+		}
 	}
 	if o.Views {
 		defs = append(defs, viewToolDefs()...)

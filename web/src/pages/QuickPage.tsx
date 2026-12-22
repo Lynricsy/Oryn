@@ -31,6 +31,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { WHO } from "../components/composer/HomeHeading";
 import { RoleCapsule, type Target } from "../components/composer/RoleCapsule";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { UiOpenHost } from "../components/layout/UiOpenHost";
 import { ShareSheetFallback } from "../components/share-sheet/ShareSheetFallback";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
@@ -176,6 +177,7 @@ export function QuickApp(): ReactNode {
 	return (
 		<ErrorBoundary>
 			<QuickEscape />
+			<UiOpenHost canReturn={false} />
 			<QuickPage />
 			<ContextMenuHost />
 			<ConfirmHost />

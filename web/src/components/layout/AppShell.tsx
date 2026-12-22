@@ -103,6 +103,7 @@ import { Toasts } from "../ui/Toasts";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { SinkLayout } from "./SinkLayout";
+import { UiOpenHost } from "./UiOpenHost";
 import { useAppActions } from "./useAppActions";
 import {
 	SectionPreview,
@@ -624,6 +625,7 @@ function Shell(): ReactNode {
 			<BottomDock />
 			<NotificationToasts />
 			<QuickAnswerHost />
+			<UiOpenHost />
 			<PaletteHost />
 			<ThreadRowDialogs />
 			<IntakePicker />
