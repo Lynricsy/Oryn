@@ -106,6 +106,8 @@ export function AttachmentStrip({
 						<li
 							key={it.key}
 							data-status={it.status}
+							// 还没传完的附件不进草稿，换页就丢
+							data-unsaved={busy ? "" : undefined}
 							className={`attachment-chip-in relative flex max-w-60 items-center gap-2 rounded-lg border bg-panel py-1 pr-2.5 pl-1 text-xs shadow-xs ${
 								it.status === "error"
 									? "border-err/50"

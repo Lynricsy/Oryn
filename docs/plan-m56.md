@@ -126,7 +126,7 @@ artifact 没有比项目更细的可见性：「公开」设置只管对外链�
 |---|---|
 | R | 本文与 `internal/redact`，接入现有读出口 |
 | A | `read_thread` 分段续读，不再静默截断 |
-| B | 线程活动、状态与更完整的回报（第一档） |
+| B | `read_thread_activity`、`get_thread_status`、`list_threads` 的 `detail`；回报写明续读位置与丢弃数（第一档） |
 | D1 | Space 笔记（第三档） |
 | G3 | 只读查看所属项目的 artifact（第一档） |
 

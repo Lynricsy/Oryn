@@ -6826,6 +6826,7 @@
 		"confirmService": "Stop the service “{{name}}”? All of its processes will end.",
 		"confirmTask": "Stop this background task? All of its processes will end.",
 		"empty": "No processes to show.",
+		"unnamed": "Unknown process",
 		"hint": "100% CPU is one full core. Refreshes every 2 seconds while open."
 	},
 	"services": {
@@ -11334,6 +11335,9 @@
 		"opened": "The assistant opened “{{title}}”",
 		"open": "Open",
 		"back": "Go back",
+		"leaveTitle": "Leave this page?",
+		"leaveBody": "There is unsaved content here. It will be lost if you leave.",
+		"leave": "Leave and open",
 		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."

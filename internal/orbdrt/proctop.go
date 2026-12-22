@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -85,13 +86,24 @@ func (r *Runtime) sampleProcesses(ctx context.Context, byRSS bool, limit int) ([
 		query.collect(terminals)
 	}
 	for i := range rows {
+		rows[i].Name = exeName(root, rows[i].Pid)
 		rows[i].Owner = procOwner(rows[i].Pid, after, roots, terminals)
 	}
 	return rows, nil
 }
 
+// exeName 是进程可执行文件的文件名。不用 comm 和 cmdline：进程能自己改写它们（Node 设 process.title 后 comm 形如
+// `npm exec demo -`，带出参数）。读不到（其他用户的进程、内核线程、已退出）或内存里的匿名文件（名字由进程自取）时返回空串，
+// 不拿 comm 兜底。
+func exeName(root string, pid int) string {
+	exe, err := os.Readlink(filepath.Join(root, strconv.Itoa(pid), "exe"))
+	if err != nil || strings.HasPrefix(exe, "/memfd:") {
+		return ""
+	}
+	return filepath.Base(strings.TrimSuffix(exe, " (deleted)"))
+}
+
 type procStat struct {
-	name         string
 	ppid         int
 	tty          bool
 	start, ticks uint64
@@ -112,7 +124,7 @@ func readProcStats(ctx context.Context, root string) (map[int]procStat, error) {
 		if err != nil || pid <= 0 || !entry.IsDir() {
 			continue
 		}
-		// 进程可能已退出或不可读；不读 cmdline，也不拿它兜底。
+		// 进程可能已退出或不可读。
 		data, err := os.ReadFile(filepath.Join(root, entry.Name(), "stat"))
 		if err != nil {
 			continue
@@ -126,8 +138,8 @@ func readProcStats(ctx context.Context, root string) (map[int]procStat, error) {
 
 func parseProcStat(data []byte) (procStat, bool) {
 	// comm 内可以有空格和右括号；最后一个右括号之后从第 3 列 state 开始。
-	l, r := bytes.IndexByte(data, '('), bytes.LastIndexByte(data, ')')
-	if l < 0 || r <= l {
+	r := bytes.LastIndexByte(data, ')')
+	if r < 0 {
 		return procStat{}, false
 	}
 	f := bytes.Fields(data[r+1:])
@@ -142,14 +154,14 @@ func parseProcStat(data []byte) (procStat, bool) {
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || pages < 0 {
 		return procStat{}, false
 	}
-	return procStat{name: string(data[l+1 : r]), ppid: ppid, tty: string(f[4]) != "0",
+	return procStat{ppid: ppid, tty: string(f[4]) != "0",
 		start: start, ticks: user + system, rss: pages * int64(os.Getpagesize())}, true
 }
 
 func rankProcesses(before, after map[int]procStat, elapsed time.Duration, byRSS bool, limit int) []apigen.OrbProcess {
 	rows := make([]apigen.OrbProcess, 0, len(after))
 	for pid, cur := range after {
-		row := apigen.OrbProcess{Pid: pid, Name: cur.name, RssBytes: cur.rss}
+		row := apigen.OrbProcess{Pid: pid, RssBytes: cur.rss}
 		// 新进程或复用的 PID 没有可比的起点，仍可参与内存排行。
 		if prev, ok := before[pid]; ok && cur.start == prev.start && cur.ticks >= prev.ticks {
 			row.CPUPct = float32(float64(cur.ticks-prev.ticks) * 100 / procUserHZ / elapsed.Seconds())

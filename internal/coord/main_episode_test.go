@@ -259,7 +259,7 @@ func TestMainBriefSpeech(t *testing.T) {
 
 	th, err := e.st.Q.GetThread(e.ctx, main.ID)
 	require.NoError(t, err)
-	page, err := e.c.readMessages(e.ctx, th, maxReadTail, nil, nil, nil)
+	page, err := e.c.recentMessages(e.ctx, th, maxReadTail)
 	require.NoError(t, err)
 	var got []string
 	for _, m := range page.Messages {

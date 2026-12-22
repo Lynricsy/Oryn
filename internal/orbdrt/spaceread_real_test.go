@@ -266,7 +266,7 @@ func contentText(raw json.RawMessage) string {
 var (
 	headRe    = regexp.MustCompile(`^\[seq (\d+) · (user|assistant) · (\d+) 字 · 本段 (\d+)–(\d+)\]$`)
 	moreRe    = regexp.MustCompile(`^…\[续读：read_thread seq=(\d+) offset=(\d+) check=([0-9a-f]{12})，还剩 (\d+) 字\]$`)
-	omittedRe = regexp.MustCompile(`^\[已省略 seq (\d+)–(\d+)：(\d+) 条，合计超过 40000 字；补读：read_thread beforeSeq=(\d+)\]$`)
+	omittedRe = regexp.MustCompile(`^\[已省略 seq (\d+)–(\d+)：(\d+) 条，合计超过 40000 字；补读：read_thread beforeSeq=(\d+) tail=(\d+)\]$`)
 )
 
 // reader 是脚本里的模型：只凭收到的文本，按续读与省略标记把线程读全。
@@ -328,7 +328,8 @@ func (r *reader) take(result string) {
 		} else if m := omittedRe.FindStringSubmatch(line); m != nil {
 			r.omitted++
 			n, _ := strconv.Atoi(m[4])
-			r.read(map[string]any{"beforeSeq": n, "tail": 30})
+			tail, _ := strconv.Atoi(m[5])
+			r.read(map[string]any{"beforeSeq": n, "tail": tail})
 		} else if i > 0 { // 第 0 行是线程信息
 			require.NotEmpty(r.t, seq, "块外的行：%.200s", line)
 			lines = append(lines, line)
