@@ -309,6 +309,7 @@ export function SpacePage(): ReactNode {
 				<ThreadScreen
 					threadId={s.threadId}
 					variant="coordinator"
+					space={s}
 					header={header}
 					edgeRight={false}
 				/>
@@ -342,6 +343,7 @@ export function SpacePage(): ReactNode {
 				<ThreadScreen
 					threadId={s.threadId}
 					variant="coordinator"
+					space={s}
 					header={header}
 					subheader={tabs}
 					hidden={away}
