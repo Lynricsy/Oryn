@@ -299,6 +299,52 @@ docker provider 开启沙箱后，`backend: docker` 的沙箱是一个容器：`
 
 开发环境的 `dev/provider.yaml` 已带 `sandbox: { enabled: true, network: "oryn-sbx", dns: ["1.1.1.1"] }`，先跑一次 `sudo deploy/docker/oryn-sbx-net.sh up`。
 
+### 升级 orb 镜像（orbd）
+
+orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
+
+**1. 升级**
+
+先按第 1 节换 `orynd`、`oryn`，按第 8 节「升级」换 `omp` 并重启 orynd，再在每台 provider 主机上换镜像：
+
+- **Docker，GHCR 镜像**：`docker pull ghcr.io/lynricsy/oryn-orb:<新版本>`，把 `provider.yaml` 的 `docker.image` 改成新标签，`sudo systemctl restart oryn-provider`（配置只在启动时读取）。`docker.pull_interval` 只重新拉取配置里的那个标签；标签写着旧版本号时，每天的重建里仍是旧版本的 `orbd`。
+- **Docker，本机构建**：检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`。标签仍是 `oryn-orb:dev` 时不用改配置。provider 在另一台主机时，要在那台主机上构建。
+- **Docker，官方 VS Code 派生镜像**：provider 不会自动更新它。换完底镜像后用 `BASE=<新底镜像> make image-vscode` 重新构建，再让 `docker.image` 指向新的派生镜像。
+- **Firecracker**：Release 不带根盘。检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`、`make fc-artifacts`，再按第 12 节「产物」用 `install` 把 `rootfs.ext4` 换成新文件，不能原地覆盖。
+
+Docker 与 Firecracker 的 provider 会随心跳上报新的基础镜像身份，之后旧的项目快照与预热 orb 不再选用。`dispatch` 驱动上报的只是镜像标签，标签不变就认不出内容变了，旧项目快照最长还会用到 `snapshots.max_age`（默认 72 小时）；它的镜像怎样更新没有核实，不在这里说明。
+
+**2. 确认镜像版本**
+
+```bash
+orynd --version
+# Docker：<镜像> 是 provider.yaml 里 docker.image 的值
+docker run --rm --network none --entrypoint orbd <镜像> --version
+docker image inspect <镜像> --format '{{index .Config.Labels "org.opencontainers.image.version"}}'
+# Firecracker：从根盘里取出 orbd（debugfs 属于 e2fsprogs）
+debugfs -R "dump /usr/local/bin/orbd /tmp/orbd-check" /var/lib/oryn-fc/artifacts/rootfs.ext4
+chmod +x /tmp/orbd-check && /tmp/orbd-check --version && rm /tmp/orbd-check
+```
+
+`orbd` 与 `orynd` 的版本号应当相同。某一台 orb 实际在跑的版本，看 `GET /api/v1/orbs/{id}` 的 `orbdVersion`，或 orynd 日志里它连上时的 `orbd hello` 一行；Docker 的 orb 也可以用 `docker exec <orb id> orbd --version`。
+
+**3. 用新 orb 验证**
+
+1. 在一个 Space 里新开一条线程。不要用分叉，也不要挂到已有的 orb 上，这两种都沿用旧 `orbd`。
+2. 让它在仓库里新建一个不提交的文本文件，再建一个指向仓库外目录的符号链接，例如 `mkdir -p /tmp/outside && echo outside > /tmp/outside/null && ln -s /tmp/outside link-check`。
+3. 让 Space 协调者看这两个文件的 diff。文本文件应正常显示新增的行；`link-check` 应只显示 `new file mode 120000` 与目标路径，没有 `outside` 这一行内容。
+4. 返回 `orbd_outdated` 说明这台 orb 的 `orbd` 仍是旧的，按上一步查它的 `orbdVersion`。
+
+Space 能拿到 diff，就说明 `orbd` 的应答带着 `X-Oryn-Diff-Nofollow: 1`：控制面没看到这个头时一律返回 `orbd_outdated`。这个头只在控制面与 orb 之间传，REST 接口 `GET /api/v1/orbs/{id}/git/diff` 会把它去掉，在浏览器或 `curl` 里看不到。
+
+**4. 已有的 orb**
+
+- **不会更新的操作**：重启、冻结后唤醒、停机后唤醒，以及同一 provider 内的热换（从旧 orb 的快照建）。从旧 orb 分叉出的线程同样是旧 `orbd`。
+- **会换新的情况**：orb 被闲置回收，线程再次使用时在新 orb 上恢复。`workspace.reclaim_after` 默认 `168h`（7 天），从最后活动起算，不是从停机起算，且只回收已停机的 orb；Space 读取线程的文件也算一次活动，会推迟回收。还要有可用的沙箱做删盘前验收，没有配置沙箱或该项为 `0` 时永远不回收，条件见第 10 节「工作区回收」。
+- **换新之前**：Space 带 `path` 看 diff 会得到 `orbd_outdated`，重试没有用。仍可以不带 `path` 看改动列表、用 `list_thread_files` 与 `read_thread_file` 列目录和读文件，或直接问那条线程。急着看 diff 时新开一条线程。主人在网页上看 diff 与全局助手都不受影响。
+
+以上按代码与部署脚本核对；其中版本查看的 `orbd --version` 与从 ext4 盘取出 `orbd` 两步实际跑过，整套升级与第 3 步还没有在真实部署上走过。
+
 ## 6. omp 配置
 
 ```bash

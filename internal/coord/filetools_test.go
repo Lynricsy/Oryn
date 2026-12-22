@@ -146,7 +146,7 @@ func (m *fsMachines) last() fsReq {
 }
 
 // M19 2.4：list / read / write / get_thread_changes 经 orbd 本机 API 操作线程的 orb；读类结果带不可信包裹，写入写审计；
-// Runner 线程带工作目录头；Space 协调者没有这些工具。
+// Runner 线程带工作目录头。Space 协调者的见 spacefiles_test.go。
 func TestThreadFileTools(t *testing.T) {
 	e := newEnv(t, true)
 	asst := e.assistant()
@@ -233,7 +233,7 @@ func TestThreadFileTools(t *testing.T) {
 	details(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+w.ID+`"}`, true))
 	assert.Equal(t, "/w/app", m.last().workdir)
 
-	// 没有 orb、目标不是工作线程、Space 协调者
+	// 没有 orb、目标不是工作线程、Space 协调者看范围外的线程
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET orb_id = NULL WHERE id = ?`, w.ID)
 	require.NoError(t, err)
 	assert.Equal(t, CodeNoOrb, errCodeOf(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+w.ID+`"}`, true)))
@@ -246,7 +246,7 @@ func TestThreadFileTools(t *testing.T) {
 	assert.Equal(t, threads.CodeWorkspaceSaved, errCodeOf(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+w.ID+`"}`, true)))
 	assert.Equal(t, CodeInvalidTarget, errCodeOf(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+asst.ID+`"}`, true)))
 	chat := e.spaceChat(e.space("Alpha", ""))
-	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(chat, ToolReadThreadFile, `{"threadId":"`+w.ID+`","path":"/x"}`, true)))
+	assert.Equal(t, CodeForbidden, errCodeOf(t, e.call(chat, ToolReadThreadFile, `{"threadId":"`+w.ID+`","path":"/x"}`, true)))
 }
 
 // M19 2.4：fetch_thread_file 把线程 orb 里的文件存进文件库（source=assistant、sourceThreadId=该线程、属于本对话）并同步到

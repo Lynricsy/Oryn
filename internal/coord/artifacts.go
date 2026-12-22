@@ -29,6 +29,17 @@ func (s *Service) SetArtifacts(a *artifacts.Service) { s.artifacts = a }
 
 // toolArtifact 执行 artifact 工具 op（只给全局助手对话）。
 func (s *Service) toolArtifact(ctx context.Context, c toolCtx, op string) threads.HostToolResult {
+	if c.Kind == threads.KindSpace {
+		// 只读三项，限所属项目（spaceartifacts.go）
+		res, err := s.spaceArtifact(ctx, c, op)
+		if oe, ok := artifacts.AsOpError(err); ok {
+			return threads.HostToolResult{Text: oe.Code + ": " + oe.Message, IsError: true}
+		}
+		if err != nil {
+			return failResult(err)
+		}
+		return res
+	}
 	if c.Kind != threads.KindAssistant {
 		return failResult(errf("unknown_tool", "no tool named %q", c.Name))
 	}

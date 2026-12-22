@@ -132,6 +132,44 @@ describe("EmbedMedia", () => {
 		expect(video?.getAttribute("preload")).toBe("metadata");
 	});
 
+	it("Space 协调者的回复：快照照常显示，没有快照的媒体都是同一句说明，不请求、不写路径", () => {
+		const e = env({
+			libraryOnly: true,
+			snapshots: [
+				{
+					target: "~/library/shared/afl_1/a.png",
+					sha256: SHA,
+					size: 1,
+					mime: "image/png",
+				},
+			],
+		});
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(e)}
+					text={
+						"![有](~/library/shared/afl_1/a.png)\n\n![](~/library/threads/T-other/afl_2/secret.png)\n\n![](/no/such.png)\n\n![录屏](out/clip.mp4)\n\n[文件](~/library/threads/T-other/afl_2/x.png)"
+					}
+				/>,
+			),
+		);
+		expect(
+			[...container.querySelectorAll("img, video, audio")].map((n) =>
+				n.getAttribute("src"),
+			),
+		).toEqual([`/api/v1/blobs/${SHA}`]);
+		const notes = [
+			...container.querySelectorAll('[data-embed-media="blocked"]'),
+		];
+		expect(notes).toHaveLength(4);
+		// 别的对话的文件与不存在的文件看不出区别
+		expect(notes[0]?.outerHTML).toBe(notes[1]?.outerHTML);
+		for (const n of notes)
+			expect(n.outerHTML).not.toMatch(/library\/|secret|such/);
+		expect(posts).toEqual([]);
+	});
+
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
 		const { container } = render(
 			wrap(

@@ -13,14 +13,23 @@ import {
 	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import {
+	BrowserRouter,
+	MemoryRouter,
+	type NavigateFunction,
+	Route,
+	Routes,
+	useNavigate,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
+import { confirmStore } from "../lib/confirm";
 import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { indexStore } from "../state/stores";
 import { answerConfirm } from "../test/confirm";
+import { pickOption } from "../test/select";
 import { SpacePage } from "./SpacePage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -75,6 +84,12 @@ afterEach(() => {
 	window.innerWidth = initialWidth;
 	indexStore.getState().setAll([], 0);
 });
+
+let go: NavigateFunction;
+function Nav() {
+	go = useNavigate();
+	return null;
+}
 
 function Notifications({ spaceId }: { spaceId: string }) {
 	const notify = useIntentNavigation();
@@ -280,6 +295,181 @@ describe("SpacePage", () => {
 			expect(server.threads.has(M9_IDS.spaceChat)).toBe(false),
 		);
 		expect(screen.getByText("助手页")).toBeVisible();
+	});
+
+	describe("编辑途中换到另一个 Space", () => {
+		const A = M9_IDS.space;
+		const B = "spc_01JD0000000000000000SPC002";
+		let writes: { path: string; body: unknown }[];
+		/** 写请求的应答等它放行；缺省立即放行 */
+		let gate: Promise<void> | undefined;
+
+		/** 历史是 B → A，停在 A；两个 Space 都已在缓存里。`Router` 用浏览器历史时才有真的后退事件。 */
+		async function openA(Router: typeof MemoryRouter | typeof BrowserRouter) {
+			window.innerWidth = 1280;
+			server.automation.spaces.push({
+				id: B,
+				name: "另一个空间",
+				goal: "另一个目标",
+				threadId: M9_IDS.spaceIdle,
+				createdAt: 1,
+				updatedAt: 1,
+			});
+			writes = [];
+			gate = undefined;
+			const handle = server.handleFetch.bind(server);
+			vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+				if (req.method !== "GET")
+					writes.push({
+						path: `${req.method} ${new URL(req.url).pathname}`,
+						body: await req.clone().json(),
+					});
+				const res = await handle(req);
+				if (req.method !== "GET") await gate;
+				return res;
+			});
+			window.history.replaceState(null, "", "/");
+			render(
+				<QueryClientProvider
+					client={
+						new QueryClient({ defaultOptions: { queries: { retry: false } } })
+					}
+				>
+					<Router>
+						<Nav />
+						<Routes>
+							<Route path="/space/:spaceId" element={<SpacePage />} />
+							<Route path="/" element={<div>首页</div>} />
+						</Routes>
+					</Router>
+				</QueryClientProvider>,
+			);
+			act(() => void go(`/space/${B}`));
+			await screen.findByRole("heading", { name: "另一个空间" });
+			act(() => void go(`/space/${A}`));
+			await screen.findByRole("heading", { name: "发布 M9" });
+		}
+		const edit = () => {
+			fireEvent.click(screen.getByTestId("space-goal"));
+			return within(screen.getByRole("dialog", { name: "编辑空间" }));
+		};
+		const dialog = () => screen.queryByRole("dialog", { name: "编辑空间" });
+		const heading = (name: string) =>
+			screen.findByRole("heading", { name, hidden: true });
+
+		it("一次越过多步的后退：编辑还开着，名称、目标、项目都只写回原来的 Space", async () => {
+			await openA(MemoryRouter);
+			const form = edit();
+			fireEvent.change(form.getByLabelText(/名称/), {
+				target: { value: "发布 M10" },
+			});
+			fireEvent.change(form.getByLabelText(/目标/), {
+				target: { value: "新目标" },
+			});
+			pickOption(form.getByRole("combobox"), "无项目");
+			// MemoryRouter 的后退不经过浏览器历史，等于越过了拦截
+			act(() => void go(-1));
+			await heading("另一个空间");
+			expect(form.getByLabelText(/名称/)).toHaveValue("发布 M10");
+			fireEvent.click(form.getByRole("button", { name: "保存" }));
+			await waitFor(() => expect(dialog()).toBeNull());
+			expect(writes).toEqual([
+				{
+					path: `PATCH /api/v1/spaces/${A}`,
+					body: { name: "发布 M10", goal: "新目标", projectId: "" },
+				},
+			]);
+			// 再编辑 B：看到的是 B 自己的值
+			const other = edit();
+			expect(other.getByLabelText(/名称/)).toHaveValue("另一个空间");
+			expect(other.getByLabelText(/目标/)).toHaveValue("另一个目标");
+		});
+
+		it("后退时有改动：先确认；取消就留在原页且内容还在，放弃才关，不发请求", async () => {
+			await openA(BrowserRouter);
+			const form = edit();
+			fireEvent.change(form.getByLabelText(/名称/), {
+				target: { value: "发布 M10" },
+			});
+			act(() => window.history.back());
+			expect((await answerConfirm(false)).title).toBe(
+				"放弃对「发布 M9」的修改？",
+			);
+			expect(window.location.pathname).toBe(`/space/${A}`);
+			expect(form.getByLabelText(/名称/)).toHaveValue("发布 M10");
+
+			act(() => window.history.back());
+			await answerConfirm(true);
+			await waitFor(() => expect(dialog()).toBeNull());
+			expect(window.location.pathname).toBe(`/space/${A}`);
+			expect(writes).toEqual([]);
+		});
+
+		it("没有改动：后退直接换页并关掉编辑", async () => {
+			await openA(BrowserRouter);
+			edit();
+			act(() => window.history.back());
+			await waitFor(() => expect(dialog()).toBeNull());
+			await heading("另一个空间");
+			expect(confirmStore.getState().pending).toBeNull();
+		});
+
+		it("离开前已经确认过的跳转：不再问，编辑随之关掉", async () => {
+			await openA(MemoryRouter);
+			fireEvent.change(edit().getByLabelText(/名称/), {
+				target: { value: "发布 M10" },
+			});
+			act(() => void go(`/space/${B}`));
+			await heading("另一个空间");
+			expect(dialog()).toBeNull();
+			expect(confirmStore.getState().pending).toBeNull();
+			expect(writes).toEqual([]);
+		});
+
+		it("请求已发出、返回前换到 B 并打开编辑：只写 A，迟到的结果不关掉 B 的编辑", async () => {
+			await openA(MemoryRouter);
+			let resume!: () => void;
+			gate = new Promise<void>((resolve) => {
+				resume = resolve;
+			});
+			const form = edit();
+			fireEvent.change(form.getByLabelText(/名称/), {
+				target: { value: "发布 M10" },
+			});
+			fireEvent.click(form.getByRole("button", { name: "保存" }));
+			await waitFor(() => expect(writes).toHaveLength(1));
+			fireEvent.click(form.getByRole("button", { name: "取消" }));
+			act(() => void go(-1));
+			await heading("另一个空间");
+			const other = edit();
+			fireEvent.change(other.getByLabelText(/名称/), {
+				target: { value: "B 的新名字" },
+			});
+			await act(async () => resume());
+			await waitFor(() =>
+				expect(server.automation.spaces.find((s) => s.id === A)?.name).toBe(
+					"发布 M10",
+				),
+			);
+			await act(async () => {});
+			expect(other.getByLabelText(/名称/)).toHaveValue("B 的新名字");
+			expect(writes.map((w) => w.path)).toEqual([`PATCH /api/v1/spaces/${A}`]);
+		});
+
+		it("填到一半的新定时、打开的线程选择器不带到另一个 Space", async () => {
+			await openA(MemoryRouter);
+			fireEvent.click(await screen.findByRole("button", { name: "加入线程" }));
+			fireEvent.click(
+				within(screen.getByTestId("space-schedules")).getByRole("button", {
+					name: "创建",
+				}),
+			);
+			expect(screen.getByRole("dialog")).toBeInTheDocument();
+			act(() => void go(-1));
+			await heading("另一个空间");
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(screen.queryByRole("textbox", { name: "搜索线程" })).toBeNull();
+		});
 	});
 
 	it("找不到 Space：空状态", async () => {
