@@ -198,6 +198,14 @@ func TestPtyTriggerIsWordOnly(t *testing.T) {
 	assert.False(t, ptyWordRe.MatchString("an empty file"))
 }
 
+// 控制面的自动消息带随机编号，编号里碰巧出现的 ASK 不能让替身弹选择框。
+func TestAskTriggerIsWordOnly(t *testing.T) {
+	assert.True(t, askWordRe.MatchString("please ask me"))
+	assert.True(t, askWordRe.MatchString("Ask"))
+	assert.False(t, askWordRe.MatchString("mail/send_email (grv_01MAEASK5V6W7X8Y9Z0A1B2C3D) expired"))
+	assert.False(t, askWordRe.MatchString("finish the task"))
+}
+
 // omp 的 terminal_output 帧以 `{"type":"terminal_output"` 起头（orbd 据此判断可丢弃）：替身保持同样的字节形状。
 func TestTerminalOutputFramePrefix(t *testing.T) {
 	inR, inW := io.Pipe()

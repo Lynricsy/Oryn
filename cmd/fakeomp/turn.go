@@ -25,6 +25,9 @@ func nowMs() int64 { return time.Now().UnixMilli() }
 // ptyWordRe 匹配提示词中独立的单词 `pty`（不误伤 empty 之类的词）。
 var ptyWordRe = regexp.MustCompile(`(?i)\bpty\b`)
 
+// askWordRe 匹配提示词中独立的单词 `ask`：随机编号（如 grv_…ASK…）与 task 之类的词不弹选择框。
+var askWordRe = regexp.MustCompile(`(?i)\bask\b`)
+
 func (s *server) runTurn(base context.Context, p promptReq) {
 	ctx, cancel := context.WithCancel(base)
 	s.mu.Lock()
@@ -215,7 +218,7 @@ func (t *turn) runDefault(p promptReq) {
 	}
 
 	intro := "I'll run a quick command to check the environment."
-	if strings.Contains(strings.ToLower(p.message), "ask") {
+	if askWordRe.MatchString(p.message) {
 		answer, ok := t.ask(map[string]any{
 			"method": "select", "title": "fakeomp: pick an option", "options": []string{"alpha", "beta", "gamma"},
 		})
