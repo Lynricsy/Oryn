@@ -346,8 +346,13 @@ func TestReadTitlesDropNerdIcon(t *testing.T) {
 	}
 }
 
-// Space 没有 search_history 工具，工具描述里不能提它。
-func TestSpaceToolsDoNotMentionSearchHistory(t *testing.T) {
-	assert.NotContains(t, fmt.Sprint(ToolDefs(ToolSet{InSpace: true})), "search_history")
-	assert.Contains(t, fmt.Sprint(ToolDefs(ToolSet{})), "search_history")
+// Space 与全局助手的 read_thread 描述都说明怎样打开 search_history 的命中。
+func TestReadThreadMentionsSearchHistory(t *testing.T) {
+	for _, inSpace := range []bool{true, false} {
+		for _, d := range ToolDefs(ToolSet{InSpace: inSpace}) {
+			if frameName(d) == ToolReadThread {
+				assert.Contains(t, fmt.Sprint(d), "search_history hit")
+			}
+		}
+	}
 }

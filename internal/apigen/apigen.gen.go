@@ -865,6 +865,7 @@ const (
 	ActionRemoveTodo          AutomationActionAction = "remove_todo"
 	ActionRepoAdd             AutomationActionAction = "repo_add"
 	ActionRevokeShare         AutomationActionAction = "revoke_share"
+	ActionSearchHistory       AutomationActionAction = "search_history"
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
 	ActionSetBoxSchedule      AutomationActionAction = "set_box_schedule"
@@ -960,6 +961,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionRepoAdd:
 		return true
 	case ActionRevokeShare:
+		return true
+	case ActionSearchHistory:
 		return true
 	case ActionSendMessage:
 		return true
@@ -8977,6 +8980,9 @@ type ArtifactCommentAnchor struct {
 	// Text 元素文本片段（折叠空白后前 120 个字符）
 	Text string `json:"text"`
 
+	// TextCut 客户端没有读完元素的文本就停了，`text` 不足 120 个字符也可能缺后半段；省略 = 读完了，或评论来自没有这个字段的旧客户端
+	TextCut *bool `json:"textCut,omitempty"`
+
 	// Version 锚点最近一次定位所在的版本
 	Version int `json:"version"`
 
@@ -10089,7 +10095,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）；`search_history` 是 Space 协调者搜历史消息（M56），`summary` 是脱敏后的查询词
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -10121,7 +10127,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）；`search_history` 是 Space 协调者搜历史消息（M56），`summary` 是脱敏后的查询词
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.

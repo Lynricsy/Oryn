@@ -483,4 +483,25 @@ describe("选择类消息的协议", () => {
 			parsePageMessage({ ...env, kind: "select", selection: null, path: 1 }),
 		).toBeNull();
 	});
+
+	it("预算在开头的空白上用尽时标 textCut：摘录很短也说明没读完；读完了不标", () => {
+		const { deliver, posted, el, click } = setup();
+		deliver({ kind: "select-mode", mode: "comment", accent: "" });
+		const pick = (html: string) => {
+			posted.mockClear();
+			const p = el("para");
+			p.innerHTML = html;
+			click(p);
+			const msg = parsePageMessage(posted.mock.calls[0]?.[0]);
+			return msg?.kind === "select" ? msg.selection : null;
+		};
+		const cut = pick(`${" ".repeat(5000)}sk-ab<i>cdef</i>`);
+		expect(cut?.text).toBe("sk-ab");
+		expect(cut?.textCut).toBe(true);
+		// 同样长的空白，但后面没有节点了：文本是完整的
+		const whole = pick(`${" ".repeat(5000)}sk-abcdef`);
+		expect(whole?.text).toBe("sk-abcdef");
+		expect(whole).not.toHaveProperty("textCut");
+		expect(pick("短<i>句</i>")).not.toHaveProperty("textCut");
+	});
 });

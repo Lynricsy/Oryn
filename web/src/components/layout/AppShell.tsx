@@ -24,6 +24,7 @@ import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
 	Suspense,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useOptimistic,
@@ -55,6 +56,7 @@ import { useRealtimeSshSync } from "../../api/ssh-queries";
 import { useRealtimeTurnTitlesSync } from "../../api/turn-titles-queries";
 import { useRealtimeWorkItemsSync } from "../../api/workitem-queries";
 import { releaseSplash } from "../../lib/boot-splash";
+import { confirmStore } from "../../lib/confirm";
 import { handoffActivity, handoffThreadId } from "../../lib/handoff";
 import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
@@ -67,6 +69,7 @@ import {
 	onIntentStart,
 	useIntentNavigation,
 } from "../../lib/intent";
+import { confirmLeave, needsLeaveConfirm } from "../../lib/leave-page";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
@@ -88,7 +91,7 @@ import {
 	useConnection,
 	useIndex,
 } from "../../state/stores";
-import { showToast } from "../../state/toasts";
+import { dismissToast, showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
 import { QuickAnswerHost } from "../attention/QuickAnswerOverlay";
@@ -118,6 +121,54 @@ import { ChromeBar, FullscreenLights } from "./WindowControls";
 const DRAWER_MS = 260;
 /** 托盘状态的去抖间隔：流式期间索引频繁变化（activity），不逐次打扰壳。 */
 const HOST_STATUS_DEBOUNCE_MS = 300;
+/** 「没有打开新页面」的提示：新的替换旧的。 */
+const HOST_OPEN_TOAST = "host-open";
+
+/**
+ * 壳请求打开站内路径（快速提问小窗里的链接、托盘、系统通知、深链接）时用的导航函数。
+ * 桌面主窗口有未保存的内容或开着模态对话框时先确认；没去成就留在原页，给一条可再次打开的提示。
+ * 壳只给路径、不说来源，新旧壳都经这里，不需要改协议。移动壳没有小窗，照旧直接跳。
+ */
+function useHostOpen(open: (path: string) => void): (path: string) => void {
+	const { t } = useTranslation();
+	const live = useRef({ t, open });
+	live.current = { t, open };
+	/** 正在问的那一次；后来的请求取代它 */
+	const asking = useRef<symbol | null>(null);
+	return useCallback(function run(path: string) {
+		const go = () => {
+			// 上一次没去成的提示到这里就过时了
+			dismissToast(HOST_OPEN_TOAST);
+			live.current.open(path);
+		};
+		const stay = () =>
+			showToast({
+				id: HOST_OPEN_TOAST,
+				text: live.current.t("hostOpen.stayed"),
+				action: {
+					label: live.current.t("uiOpen.open"),
+					run: () => run(path),
+				},
+			});
+		if (host.mobile || !needsLeaveConfirm()) {
+			go();
+			return;
+		}
+		// 主人正在答另一个确认：同时只能有一个，再问会把它按取消结算
+		if (confirmStore.getState().pending && !asking.current) {
+			stay();
+			return;
+		}
+		const turn = Symbol();
+		asking.current = turn;
+		void confirmLeave(live.current.t).then((ok) => {
+			if (asking.current !== turn) return;
+			asking.current = null;
+			if (ok) go();
+			else stay();
+		});
+	}, []);
+}
 
 /** 挂在懒加载边界之外，公开页也能接收后续导航，但不连接私有实时通道。 */
 export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
@@ -126,6 +177,7 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	const location = useLocation();
 	const navRef = useRef(navigate);
 	navRef.current = navigate;
+	const openFromHost = useHostOpen(navigate);
 	const tRef = useRef(t);
 	tRef.current = t;
 	const start = useRef(location);
@@ -173,7 +225,7 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	useEffect(() => {
 		if (host.kind !== "tauri") return;
 		let live = true;
-		const off = host.onNavigate((path) => navRef.current(path));
+		const off = host.onNavigate(openFromHost);
 		const from = start.current;
 		const initialPath = from.pathname + from.search + from.hash;
 		// IPC 失联不能锁住首屏；热点击已提交时不等回包，旧 WebView 仍可用原路径启动。
@@ -195,7 +247,7 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 			window.clearTimeout(timer);
 			off();
 		};
-	}, [i18n]);
+	}, [i18n, openFromHost]);
 	// 在宿主交接完成前不挂载首页或旧对话，以免误标已读。换页后即便返回原记录也不再等待。
 	useEffect(() => {
 		if (location.key !== start.current.key) setWaiting(false);

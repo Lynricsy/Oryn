@@ -53,14 +53,15 @@ func (e *invalidError) Unwrap() error { return ErrInvalid }
 // Service 是搜索服务。
 type Service struct {
 	st *store.Store
-	// shortScan、timeout 默认取 shortScanBudget、queryTimeout；测试可改小。
-	shortScan int
-	timeout   time.Duration
+	// shortScan、candidates、timeout 默认取 shortScanBudget、scopeCandidates、queryTimeout；测试可改小。
+	shortScan  int
+	candidates int
+	timeout    time.Duration
 }
 
 // New 返回搜索服务。
 func New(st *store.Store) *Service {
-	return &Service{st: st, shortScan: shortScanBudget, timeout: queryTimeout}
+	return &Service{st: st, shortScan: shortScanBudget, candidates: scopeCandidates, timeout: queryTimeout}
 }
 
 // query 是解析后的查询：long 拼成 FTS5 表达式，short 走子串过滤，terms 是全部词（已折叠，用于高亮）。
