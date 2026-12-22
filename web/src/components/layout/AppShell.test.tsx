@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -141,6 +142,45 @@ afterEach(() => {
 });
 
 describe("侧栏收起（expanded）", () => {
+	it("点网页推送（service worker 的 oryn.navigate）：有没保存的内容先确认，取消内容还在，确认才打开", async () => {
+		const worker = Object.assign(new EventTarget(), {
+			register: vi.fn(async () => ({})),
+			getRegistration: vi.fn(async () => undefined),
+		});
+		Object.defineProperty(navigator, "serviceWorker", {
+			value: worker,
+			configurable: true,
+		});
+		try {
+			setup(<input aria-label="草稿" />);
+			const draft = () => screen.queryByLabelText("草稿");
+			await waitFor(() => expect(worker.register).toHaveBeenCalled());
+			const push = () =>
+				act(() => {
+					worker.dispatchEvent(
+						new MessageEvent("message", {
+							data: { type: "oryn.navigate", url: "/items/42" },
+						}),
+					);
+				});
+			fireEvent.input(draft() as HTMLElement, {
+				target: { value: "写到一半" },
+			});
+			push();
+			await answerConfirm(false);
+			expect(draft()).toHaveValue("写到一半");
+			push();
+			expect(draft()).toHaveValue("写到一半");
+			await answerConfirm(true);
+			await waitFor(() => expect(draft()).toBeNull());
+		} finally {
+			// 先卸载：注销监听还要用到它
+			cleanup();
+			Reflect.deleteProperty(navigator, "serviceWorker");
+			for (const x of toastsStore.getState().toasts) dismissToast(x.id);
+		}
+	});
+
 	it("浏览器里点系统通知：有没保存的内容先确认，取消留在原页，没有则直接打开", async () => {
 		const shown: { onclick?: () => void }[] = [];
 		class FakeNotification {
