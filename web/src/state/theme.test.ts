@@ -4,6 +4,7 @@ import { WALLPAPER_IMAGE_KEY } from "../lib/wallpaper";
 import {
 	applyDisplay,
 	applyTheme,
+	installTheme,
 	parseTheme,
 	resolveMode,
 	THEME_KEY,
@@ -188,6 +189,66 @@ describe("themeStore", () => {
 			wallpaper: "aurora",
 			tone: undefined,
 		});
+	});
+
+	it("别的标签页刚改过、本页还没收到通知：只改自己那一项，不把它写回去", () => {
+		// 另一个标签页改了字号、宽度与动效
+		const other = {
+			...DEFAULTS,
+			textScale: "l",
+			convWidth: "wide",
+			motion: "reduce",
+		};
+		localStorage.setItem(THEME_KEY, JSON.stringify(other));
+		themeStore.getState().setAccent("fox");
+		expect(JSON.parse(localStorage.getItem(THEME_KEY) ?? "null")).toEqual({
+			...other,
+			accent: "fox",
+		});
+		expect(themeStore.getState()).toMatchObject({ textScale: "l" });
+		themeStore
+			.getState()
+			.setDisplay({ textScale: "m", convWidth: "standard", motion: "system" });
+	});
+
+	it("别的标签页改了外观：本页收到 storage 事件就应用", () => {
+		installTheme();
+		const root = document.documentElement;
+		const stored = JSON.stringify({
+			...DEFAULTS,
+			accent: "cobalt",
+			textScale: "l",
+			motion: "reduce",
+		});
+		localStorage.setItem(THEME_KEY, stored);
+		window.dispatchEvent(
+			new StorageEvent("storage", { key: THEME_KEY, newValue: stored }),
+		);
+		expect(root.dataset.accent).toBe("cobalt");
+		expect(root.dataset.motion).toBe("reduce");
+		expect(root.style.getPropertyValue("--text-scale")).toBe("1.125");
+		// 整个清空：回到默认
+		localStorage.clear();
+		window.dispatchEvent(new StorageEvent("storage", { key: null }));
+		expect(root.dataset.accent).toBeUndefined();
+		expect(root.style.getPropertyValue("--text-scale")).toBe("");
+	});
+
+	it("存不下来时本页的选择不丢：接着改别的项不会退回旧值", () => {
+		const set = vi
+			.spyOn(Storage.prototype, "setItem")
+			.mockImplementation(() => {
+				throw new DOMException("full", "QuotaExceededError");
+			});
+		themeStore.getState().setAccent("fox");
+		themeStore.getState().setMode("dark");
+		set.mockRestore();
+		expect(themeStore.getState()).toMatchObject({
+			accent: "fox",
+			mode: "dark",
+		});
+		themeStore.getState().setAccent("teal");
+		themeStore.getState().setMode("system");
 	});
 
 	it("cycleMode 三步回到原值并持久化", () => {

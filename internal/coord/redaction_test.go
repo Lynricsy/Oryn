@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/schedule"
@@ -82,7 +83,7 @@ func assertNoSecrets(t *testing.T, text, where string) {
 
 // toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
 // 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡，
-// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<R> 协调者笔记当前的修订号。
+// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<A> 目标线程的 artifact（标题、文件名、正文与评论带凭据），<R> 协调者笔记当前的修订号。
 type toolCase struct {
 	args string
 	// code 非空时调用必须失败，且错误以它开头。
@@ -96,9 +97,12 @@ type toolCase struct {
 // spaceTools 登记对 Space 协调者每个工具的调用。所有调用的返回与错误一律检查，没有「不返回线程内容所以不查」的工具；新增
 // 工具没有登记成功的调用、或从未走到错误，TestSpaceToolsNeverLeak 就失败。
 var spaceTools = map[string][]toolCase{
-	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"detail":true}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
 	ToolReadThread: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<T>","seq":2}`, masked: true},
 		{args: `{"threadId":"<T>","offset":5}`, code: CodeInvalid}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolReadThreadActivity: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<T>","seq":3}`, masked: true},
+		{args: `{"threadId":"<T>","offset":5}`, code: CodeInvalid}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolGetThreadStatus: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
 	ToolListSchedules: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true},
 		{args: `{"scope":1}`, code: CodeInvalid}},
 	ToolGetStats: {
@@ -134,9 +138,14 @@ var spaceTools = map[string][]toolCase{
 		{args: `{}`, masked: true, models: leakyModels{}},
 		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
 	},
-	ToolListFiles: {{args: `{}`, masked: true}, {args: `{"scope":1}`, code: CodeInvalid}},
-	ToolReadFile:  {{args: `{"id":"<F>"}`, masked: true}, {args: `{"id":"<E>"}`, code: CodeInvalid}, {args: `{"id":"afl_01JD0000000000000000000000"}`, code: CodeNotFound}},
-	ToolAskOwner:  {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
+	ToolListFiles:     {{args: `{}`, masked: true}, {args: `{"scope":1}`, code: CodeInvalid}},
+	ToolReadFile:      {{args: `{"id":"<F>"}`, masked: true}, {args: `{"id":"<E>"}`, code: CodeInvalid}, {args: `{"id":"afl_01JD0000000000000000000000"}`, code: CodeNotFound}},
+	ToolListArtifacts: {{args: `{}`, masked: true}, {args: `{"offset":1}`, code: CodeInvalid}},
+	ToolReadArtifact: {{args: `{"id":"<A>"}`, masked: true}, {args: `{"id":"<A>","files":true}`, masked: true},
+		{args: `{"id":"<E>"}`, code: artifacts.CodeNotFound, masked: true}, {args: `{"id":"<A>","path":"<E>"}`, code: CodeInvalid, masked: true},
+		{args: `{"id":"<A>","version":9}`, code: artifacts.CodeNotFound}},
+	ToolReadArtifactComments: {{args: `{"id":"<A>"}`, masked: true}, {args: `{"id":"<E>"}`, code: artifacts.CodeNotFound, masked: true}},
+	ToolAskOwner:             {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
 	// 撤不掉时列出还在等的问题
 	ToolWithdrawQuestion: {{args: `{"questionId":"<Q>","reason":"<E>"}`}, {args: `{"questionId":"<Q>x","reason":"r"}`, code: CodeNotFound, masked: true}},
 }
@@ -157,6 +166,7 @@ type leakySpace struct {
 	project string
 	targets map[string]bool
 	lib     *library.Service
+	arts    *artifacts.Service
 }
 
 func newLeakySpace(t *testing.T) *leakySpace {
@@ -166,6 +176,7 @@ func newLeakySpace(t *testing.T) *leakySpace {
 	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
 	l.chat = l.spaceChat(l.space("s", l.project))
 	l.lib, _, _ = l.withLibrary()
+	l.arts = l.withArtifacts()
 	l.readable()
 	return l
 }
@@ -187,7 +198,8 @@ func (l *leakySpace) target() *strings.Replacer {
 	l.exec(l.t, `INSERT INTO thread_chat_secret_refs (thread_id, secret_id, created_at) VALUES (?, 'deploy', 1)`, w.ID)
 	uniq := w.ID[len(w.ID)-12:]
 	u := l.entry(w.ID, "", "user", "use "+text, "", "", 1)
-	l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
+	a := l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
+	l.message(w.ID, a, map[string]any{"role": "bashExecution", "command": "echo " + text, "output": text, "exitCode": 0})
 	own, err := l.sched.PutForThread(l.ctx, w.ID, schedule.Input{Mode: "thread", Name: untrustedMark + " " + fakeChatSecret, Kind: "every", Every: "1h", Prompt: "go " + text}, "user")
 	require.NoError(l.t, err)
 	fresh, err := l.sched.Put(l.ctx, "", schedule.Input{Mode: "new_thread", SpaceID: *l.chat.SpaceID, ProjectID: l.project, Name: untrustedMark + " " + fakeNamedSecret + " " + uniq,
@@ -199,13 +211,16 @@ func (l *leakySpace) target() *strings.Replacer {
 	file, err := l.lib.Put(l.ctx, library.PutParams{Name: untrustedMark + " " + fakeChatSecret + ".txt", Scope: library.ScopeShared, Source: library.SourceOrb,
 		SourceThreadID: w.ID, R: strings.NewReader("key " + text)})
 	require.NoError(l.t, err)
+	art := l.artifact(l.arts, l.project, w, untrustedMark+" "+fakeChatSecret, "index.html", "<p>"+text+"</p>", fakeVaultSecret+".txt", text)
+	_, err = l.arts.Comment(l.ctx, art.ID, artifacts.Anchor{Version: 1, Path: "index.html", Offset: new(0), Tag: new("p"), Text: fakeShared}, "see "+text)
+	require.NoError(l.t, err)
 	n, err := l.c.loadSpaceNotes(l.ctx, *l.chat.SpaceID)
 	require.NoError(l.t, err)
 	n, err = l.c.writeSpaceNotes(l.ctx, *l.chat.SpaceID, func(q *db.Queries) (int64, error) {
 		return q.SetSpaceAgentNotes(l.ctx, db.SetSpaceAgentNotesParams{SpaceID: *l.chat.SpaceID, Notes: untrustedMark + " " + fakeShared, BaseRevision: n.NotesRevision})
 	})
 	require.NoError(l.t, err)
-	return strings.NewReplacer("<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
+	return strings.NewReplacer("<A>", art.ID, "<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
 }
 
 func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
@@ -222,7 +237,7 @@ func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
 // Space 协调者的每个宿主工具，成功与失败都不能带出凭据；密钥读不出来时不能带出未核对的内容。
 func TestSpaceToolsNeverLeak(t *testing.T) {
 	seen := map[string]bool{}
-	for _, def := range ToolDefs(ToolSet{InSpace: true}) {
+	for _, def := range ToolDefs(ToolSet{InSpace: true, SpaceProject: true}) {
 		name := def["name"].(string)
 		seen[name] = true
 		t.Run(name, func(t *testing.T) {
@@ -452,7 +467,8 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 			e.refer(cs, target, secrets.ChatCreate{Name: "one", Scope: secrets.ChatScopeGlobal, Value: value})
 			_, err = vault.Put(e.ctx, "TWO", secrets.ModeEnv, value, nil)
 			require.NoError(t, err)
-			e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
+			a := e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
+			e.message(target.ID, a, map[string]any{"role": "bashExecution", "command": "env", "output": "body " + value, "exitCode": 0})
 			tool := func(name, args string) func() (string, bool) {
 				return func() (string, bool) {
 					r := e.call(chat, name, strings.ReplaceAll(args, "<T>", target.ID), true)
@@ -467,11 +483,14 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 			}
 			check := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Details.(map[string]any)["messages"].([]textMessage)[0].Check
 			reads := map[string]func() (string, bool){
-				"read_thread":    tool(ToolReadThread, `{"threadId":"<T>"}`),
-				"read_thread 续读": tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2,"check":"`+check+`"}`),
-				"thread://":      uri(""),
-				"thread:// 续读":   uri("?seq=1&offset=2&check=" + check),
-				"list_threads":   tool(ToolListThreads, `{}`),
+				"read_thread":          tool(ToolReadThread, `{"threadId":"<T>"}`),
+				"read_thread 续读":       tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2,"check":"`+check+`"}`),
+				"thread://":            uri(""),
+				"thread:// 续读":         uri("?seq=1&offset=2&check=" + check),
+				"list_threads":         tool(ToolListThreads, `{}`),
+				"list_threads detail":  tool(ToolListThreads, `{"detail":true}`),
+				"get_thread_status":    tool(ToolGetThreadStatus, `{"threadId":"<T>"}`),
+				"read_thread_activity": tool(ToolReadThreadActivity, `{"threadId":"<T>"}`),
 			}
 			for where, read := range reads {
 				text, isErr := read()
@@ -573,13 +592,16 @@ func TestKnownLimitationRetiredSecretStaysVisible(t *testing.T) {
 			cs := e.useChatSecrets()
 			e.c.SetReadSecrets(cs, nil)
 			id := e.refer(cs, target, secrets.ChatCreate{Name: "retired", Scope: secrets.ChatScopeGlobal, Value: old})
-			e.entry(target.ID, "", "assistant", "history "+old, "stop", "", 1)
+			b := e.message(target.ID, "", map[string]any{"role": "bashExecution", "command": "true", "output": "env " + old, "exitCode": 0})
+			e.entry(target.ID, b, "assistant", "history "+old, "stop", "", 1)
 			outputs := func() map[string]string {
 				t.Helper()
 				out := map[string]string{
-					ToolReadThread:  e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
-					ToolListThreads: e.call(chat, ToolListThreads, `{}`, true).Text,
-					"thread://":     e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
+					ToolReadThread:         e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolReadThreadActivity: e.call(chat, ToolReadThreadActivity, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolGetThreadStatus:    e.call(chat, ToolGetThreadStatus, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolListThreads:        e.call(chat, ToolListThreads, `{"detail":true}`, true).Text,
+					"thread://":            e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
 				}
 				details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
 				e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: e.report(target.ID).Gen, Status: threads.TurnCompleted, Text: "history " + old, HasText: true})

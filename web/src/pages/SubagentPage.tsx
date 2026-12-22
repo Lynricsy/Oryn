@@ -44,8 +44,8 @@ import {
 	type TranscriptContextValue,
 	type TurnIdentities,
 } from "../components/transcript/context";
+import { SubagentModelContext } from "../components/transcript/SubagentModelContext";
 import {
-	SubagentContext,
 	SubagentNow,
 	SubagentTime,
 } from "../components/transcript/SubagentReadout";
@@ -451,10 +451,10 @@ function SubagentStrip({
 				)}
 			</span>
 			<SubagentTime running={live} timing={timing} />
-			{live && (
-				<SubagentContext
-					tokens={progress?.contextTokens}
-					contextWindow={progress?.contextWindow}
+			{live && progress?.contextTokens && progress.resolvedModel && (
+				<SubagentModelContext
+					tokens={progress.contextTokens}
+					model={progress.resolvedModel}
 				/>
 			)}
 		</div>

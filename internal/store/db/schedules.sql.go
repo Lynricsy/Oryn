@@ -9,6 +9,22 @@ import (
 	"context"
 )
 
+const addReportDrops = `-- name: AddReportDrops :exec
+INSERT INTO report_drops (report_to, dropped) VALUES (?1, ?2)
+ON CONFLICT (report_to) DO UPDATE SET dropped = dropped + excluded.dropped
+`
+
+type AddReportDropsParams struct {
+	ReportTo string `json:"reportTo"`
+	N        int64  `json:"n"`
+}
+
+// Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
+func (q *Queries) AddReportDrops(ctx context.Context, arg AddReportDropsParams) error {
+	_, err := q.db.ExecContext(ctx, addReportDrops, arg.ReportTo, arg.N)
+	return err
+}
+
 const advanceSchedule = `-- name: AdvanceSchedule :exec
 UPDATE schedules SET next_run_at = ?1, last_run_at = ?2, run_count = ?3,
     rev = rev + (CASE WHEN enabled = ?4 THEN 0 ELSE 1 END),
@@ -125,7 +141,7 @@ func (q *Queries) CountOpenScheduleRuns(ctx context.Context, arg CountOpenSchedu
 	return count, err
 }
 
-const deferThreadReport = `-- name: DeferThreadReport :exec
+const deferThreadReport = `-- name: DeferThreadReport :execrows
 UPDATE thread_reports SET attempts = attempts + 1, next_at = ?1, sent_at = NULL
 WHERE thread_id = ?2 AND gen = ?3
 `
@@ -137,9 +153,12 @@ type DeferThreadReportParams struct {
 }
 
 // A final report could not be delivered: back off before the next attempt (M40).
-func (q *Queries) DeferThreadReport(ctx context.Context, arg DeferThreadReportParams) error {
-	_, err := q.db.ExecContext(ctx, deferThreadReport, arg.NextAt, arg.ThreadID, arg.Gen)
-	return err
+func (q *Queries) DeferThreadReport(ctx context.Context, arg DeferThreadReportParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deferThreadReport, arg.NextAt, arg.ThreadID, arg.Gen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSchedule = `-- name: DeleteSchedule :execrows
@@ -761,7 +780,6 @@ type ListDueThreadReportsParams struct {
 	BootedAt *int64 `json:"bootedAt"`
 }
 
-// Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
 func (q *Queries) ListDueThreadReports(ctx context.Context, arg ListDueThreadReportsParams) ([]ThreadReport, error) {
 	rows, err := q.db.QueryContext(ctx, listDueThreadReports, arg.Now, arg.BootedAt)
 	if err != nil {
@@ -1420,6 +1438,17 @@ type SetScheduleRunThreadParams struct {
 func (q *Queries) SetScheduleRunThread(ctx context.Context, arg SetScheduleRunThreadParams) error {
 	_, err := q.db.ExecContext(ctx, setScheduleRunThread, arg.ThreadID, arg.ID)
 	return err
+}
+
+const takeReportDrops = `-- name: TakeReportDrops :one
+DELETE FROM report_drops WHERE report_to = ?1 RETURNING dropped
+`
+
+func (q *Queries) TakeReportDrops(ctx context.Context, reportTo string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, takeReportDrops, reportTo)
+	var dropped int64
+	err := row.Scan(&dropped)
+	return dropped, err
 }
 
 const touchScheduleWebhook = `-- name: TouchScheduleWebhook :exec

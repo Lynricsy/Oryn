@@ -78,6 +78,8 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 		return "开头 " + v + " " + filler + " " + v + strings.Repeat("子丑寅卯", 900)
 	}
 	plain := withSecret("明文")
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
 	for name, tc := range map[string]struct {
 		before, after         string
 		keysBefore, keysAfter vaultValues
@@ -94,8 +96,6 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 		"等长新密钥": {before: withSecret(short), after: withSecret(same), keysBefore: vaultValues{"K": short}, keysAfter: vaultValues{"Z": same}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, true)
-			chat := e.spaceChat(e.space("s", ""))
 			target := e.spaceWork(chat)
 			id := e.entry(target.ID, "", "assistant", tc.before, "stop", "", 1)
 			tool := func(args string) (string, bool) {
@@ -207,22 +207,99 @@ func TestReadThreadOmitted(t *testing.T) {
 		return r.Text
 	}
 	text := read(`"tail":30`)
-	assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread beforeSeq=%d]\n[seq %d ", seqs[0], seqs[2], seqs[3], seqs[3]))
+	assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread beforeSeq=%d tail=3]\n[seq %d ", seqs[0], seqs[2], seqs[3], seqs[3]))
 	text = read(fmt.Sprintf(`"tail":30,"beforeSeq":%d`, seqs[3]))
 	assert.NotContains(t, text, "已省略")
 	assert.Contains(t, text, fmt.Sprintf("[seq %d ", seqs[0]))
 	text = read(fmt.Sprintf(`"tail":30,"aroundSeq":%d`, seqs[1]))
-	assert.Contains(t, text, fmt.Sprintf("\n[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread aroundSeq=%d]\n</untrusted", seqs[5], seqs[7], seqs[5]))
+	assert.Contains(t, text, fmt.Sprintf("\n[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread aroundSeq=%d tail=30]\n</untrusted", seqs[5], seqs[7], seqs[5]))
 
 	// 锚点之前的长消息已经够占满上限时，锚点也要读得到，补读才能前进
 	for _, i := range []int{6, 7} {
 		text = read(fmt.Sprintf(`"tail":30,"aroundSeq":%d`, seqs[i]))
 		assert.Contains(t, text, fmt.Sprintf("\n[seq %d ", seqs[i]))
-		assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread beforeSeq=%d]\n[seq %d ", seqs[0], seqs[2], seqs[3], seqs[3]))
+		assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread beforeSeq=%d tail=3]\n[seq %d ", seqs[0], seqs[2], seqs[3], seqs[3]))
 	}
 	text = read(fmt.Sprintf(`"tail":30,"aroundSeq":%d`, seqs[3]))
-	assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：1 条，合计超过 40000 字；补读：read_thread beforeSeq=%d]\n[seq %d ", seqs[0], seqs[0], seqs[1], seqs[1]))
-	assert.Contains(t, text, fmt.Sprintf("\n[已省略 seq %d–%d：2 条，合计超过 40000 字；补读：read_thread aroundSeq=%d]\n</untrusted", seqs[6], seqs[7], seqs[6]))
+	assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：1 条，合计超过 40000 字；补读：read_thread beforeSeq=%d tail=1]\n[seq %d ", seqs[0], seqs[0], seqs[1], seqs[1]))
+	assert.Contains(t, text, fmt.Sprintf("\n[已省略 seq %d–%d：2 条，合计超过 40000 字；补读：read_thread aroundSeq=%d tail=30]\n</untrusted", seqs[6], seqs[7], seqs[6]))
+}
+
+var testOmittedRe = regexp.MustCompile(`\n\[已省略 seq (\d+)–(\d+)：(\d+) 条，合计超过 40000 字；补读：(read_thread (beforeSeq|aroundSeq)=(\d+) tail=(\d+)|read (thread://\S+))\]\n`)
+
+// 照抄省略标记就能把选中的 30 条长消息全部读完：从最早一条往后，或从最新一条往前；每次都写明那个方向还剩哪些。
+func TestReadThreadOmittedMarkersReadAll(t *testing.T) {
+	const n = 30
+	e := newEnv(t, true)
+	asst := e.assistant()
+	target := e.work("w")
+	seqs := e.addMsgs(target.ID, n, func(i int) string { return strings.Repeat(string(rune('a'+i%26)), maxSegmentRunes) })
+	at := map[int64]int{}
+	for i, q := range seqs {
+		at[q] = i
+	}
+	tool := func(args string) string {
+		r := e.call(asst, ToolReadThread, `{"threadId":"`+target.ID+`",`+args+`}`, true)
+		require.False(t, r.IsError, r.Text)
+		return r.Text
+	}
+	uri := func(url string) string {
+		r := e.readURI(e.row(asst.ID), url)
+		require.False(t, r.IsError, r.Content)
+		return r.Content
+	}
+	headRe := regexp.MustCompile(`(?m)^\[seq (\d+) · `)
+	for name, tc := range map[string]struct {
+		first string
+		newer bool // 往后读；否则往前
+	}{
+		"从最早往后":           {first: tool(fmt.Sprintf(`"tail":%d,"aroundSeq":%d`, n, seqs[0])), newer: true},
+		"从最新往前":           {first: tool(fmt.Sprintf(`"tail":%d`, n))},
+		"thread:// 从最早往后": {first: uri(fmt.Sprintf("thread://%s?tail=%d&aroundSeq=%d", target.ID, n, seqs[0])), newer: true},
+		"thread:// 从最新往前": {first: uri(fmt.Sprintf("thread://%s?tail=%d", target.ID, n))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := map[int]bool{}
+			for text, calls := tc.first, 1; ; calls++ {
+				require.LessOrEqual(t, calls, n, "补读应当前进")
+				lo, hi := n, -1
+				for _, m := range headRe.FindAllStringSubmatch(text, -1) {
+					q, err := strconv.ParseInt(m[1], 10, 64)
+					require.NoError(t, err)
+					i, ok := at[q]
+					require.True(t, ok, m[0])
+					got[i], lo, hi = true, min(lo, i), max(hi, i)
+				}
+				var next []string
+				for _, m := range testOmittedRe.FindAllStringSubmatch(text, -1) {
+					from, _ := strconv.ParseInt(m[1], 10, 64)
+					if (at[from] > hi) == tc.newer {
+						next = m
+					}
+				}
+				left := lo
+				if tc.newer {
+					left = n - 1 - hi
+				}
+				if left == 0 {
+					assert.Nil(t, next, "没有剩下的就不写标记")
+					break
+				}
+				require.NotNil(t, next, "还剩 %d 条却没有写明", left)
+				from, to := seqs[0], seqs[max(lo-1, 0)]
+				if tc.newer {
+					from, to = seqs[hi+1], seqs[n-1]
+				}
+				assert.Equal(t, []string{strconv.FormatInt(from, 10), strconv.FormatInt(to, 10), strconv.Itoa(left)}, next[1:4], "写明还剩哪些")
+				if next[8] != "" {
+					text = uri(next[8])
+				} else {
+					text = tool(fmt.Sprintf(`"%s":%s,"tail":%s`, next[5], next[6], next[7]))
+				}
+			}
+			assert.Len(t, got, n, "30 条全部读到")
+		})
+	}
 }
 
 func TestReadThreadSeqErrors(t *testing.T) {

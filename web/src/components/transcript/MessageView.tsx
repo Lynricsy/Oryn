@@ -116,6 +116,7 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { QuestionLine } from "./QuestionLine";
+import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
 	isNarration,
@@ -1536,6 +1537,7 @@ export const ToolCard = memo(function ToolCard({
 						libraryFileUrl: (id: string) => assistantFileContentUrl(id),
 						AgentAvatar,
 						AgentElapsed,
+						AgentContext: SubagentModelContext,
 						view,
 					},
 		[

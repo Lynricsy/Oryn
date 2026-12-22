@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 )
 
-// M14 3.2：助手能读评论（不可信包裹，第一行是数据声明）、以本对话的名义回复并标为已解决；Space 协调者没有这三个工具。
+// M14 3.2：助手能读评论（不可信包裹，第一行是数据声明）、以本对话的名义回复并标为已解决；没有项目的 Space 协调者没有这三个工具。
 func TestArtifactCommentTools(t *testing.T) {
 	e := newEnv(t, true)
 	arts := e.withArtifacts()
@@ -54,5 +54,6 @@ func TestArtifactCommentTools(t *testing.T) {
 		assert.False(t, names[n], n)
 	}
 	chat := e.spaceChat(e.space("Alpha", ""))
-	errText(t, e.call(chat, ToolReadArtifactComments, `{"id":"`+id+`"}`, true), "unknown_tool")
+	errText(t, e.call(chat, ToolReadArtifactComments, `{"id":"`+id+`"}`, true), CodeForbidden)
+	errText(t, e.call(chat, ToolReplyArtifactComment, `{"id":"`+id+`"}`, true), "unknown_tool")
 }

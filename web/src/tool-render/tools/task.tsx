@@ -6,7 +6,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentStateLabel } from "../../components/transcript/AgentAvatar";
-import { SubagentContext } from "../../components/transcript/SubagentReadout";
 import {
 	AgentStatusAvatar,
 	type AgentVisualState,
@@ -517,7 +516,9 @@ function AgentProgressRow({
 	const durationMs = num(p.durationMs);
 	const model = str(p.resolvedModel);
 	const label = agentStateLabel(t, state);
+	const contextTokens = num(p.contextTokens);
 	const Elapsed = host?.AgentElapsed;
+	const Context = host?.AgentContext;
 	return (
 		<SubagentRow
 			id={id}
@@ -535,11 +536,8 @@ function AgentProgressRow({
 					: durationMs
 						? formatDuration(durationMs)
 						: null,
-				live && num(p.contextTokens) && num(p.contextWindow) && (
-					<SubagentContext
-						tokens={num(p.contextTokens)}
-						contextWindow={num(p.contextWindow)}
-					/>
+				live && Context && contextTokens && model && (
+					<Context tokens={contextTokens} model={model} />
 				),
 				toolCount ? t("toolRender.task.tools", { count: toolCount }) : null,
 				tokens

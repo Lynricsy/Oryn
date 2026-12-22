@@ -73,6 +73,14 @@ type Caller struct {
 	Internal bool
 }
 
+// effective 把没有项目的 ScopeProject 收窄成 ScopeThread。
+func (c Caller) effective() Caller {
+	if c.Scope == ScopeProject && (c.ProjectID == nil || *c.ProjectID == "") {
+		c.Scope = ScopeThread
+	}
+	return c
+}
+
 // Image 是工具结果里的图片（Data 为 base64）。
 type Image struct{ MimeType, Data string }
 
@@ -93,9 +101,7 @@ func (s *Service) Call(ctx context.Context, c Caller, op string, params json.Raw
 			s.recordActivity(ctx, c, op, params, res)
 		}
 	}()
-	if c.Scope == ScopeProject && (c.ProjectID == nil || *c.ProjectID == "") {
-		c.Scope = ScopeThread
-	}
+	c = c.effective()
 	switch op {
 	case OpCreate:
 		return s.agentCreate(ctx, c, params)
@@ -209,6 +215,11 @@ func (s *Service) visible(ctx context.Context, c Caller, a Artifact) (bool, erro
 		return false, err
 	}
 	return slices.Contains(authors, c.ThreadID), nil
+}
+
+// Visible 取调用方范围内、未删除的 artifact；不存在与不在范围内是同一个 not_found。
+func (s *Service) Visible(ctx context.Context, c Caller, id string) (Artifact, error) {
+	return s.lookup(ctx, c.effective(), id, true)
 }
 
 // lookup 取调用方范围内的 artifact；不存在或不在范围内 → not_found。live 为真时回收站里的报 deleted。

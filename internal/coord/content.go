@@ -49,10 +49,11 @@ func segment(seq int64, role, text string, offset int) textMessage {
 }
 
 // readPage 是一次读取的结果（时间正序）。Older 与 Newer 是选中了却因合计超限没有给出的消息的 seq：分别在 Messages 之前与
-// 之后；它们非空时 Messages 也非空。
+// 之后；它们非空时 Messages 也非空。Tail 是选中时的条数上限，写进补读标记。
 type readPage struct {
 	Messages     []textMessage
 	Older, Newer []int64
+	Tail         int
 }
 
 // fitPage 从 msgs（时间正序）里取合计不超过 maxReadRunes 的连续一段：先放 anchor，再向更早、更晚两边轮流各取一条，一边
@@ -98,12 +99,19 @@ func (s *Service) activeBranch(ctx context.Context, t db.Thread) ([]transcript.E
 
 // recentMessages 返回活动分支上最近 n 条 user / assistant 文本消息（时间正序），见 readMessages。
 func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) (readPage, error) {
-	return s.readMessages(ctx, t, n, nil, nil, nil)
+	text, err := s.messageText(ctx, t, nil)
+	if err != nil {
+		return readPage{}, err
+	}
+	return s.readMessages(ctx, t, n, nil, nil, text)
 }
+
+// visibleText 取一条条目给调用方看的头行标签与正文（已脱敏、未截断）；不属于这次读取的条目 ok 为假。
+type visibleText func(transcript.Entry) (role, text string, ok bool)
 
 // messageText 返回取一条条目可见正文的函数：只认 user / assistant 的非空文本；主线的 assistant 消息只取发给主人的正文
 // （M41，transcript.Speech），草稿不算。red 非 nil 时正文已脱敏（未截断）。
-func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Redactor) (func(transcript.Entry) (role, text string, ok bool), error) {
+func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Redactor) (visibleText, error) {
 	sp, err := bots.Speech(ctx, s.st.Reader(), t)
 	if err != nil {
 		return nil, err
@@ -124,14 +132,10 @@ func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Reda
 	}, nil
 }
 
-// readSegment 读一条消息从 offset 起的一段（read_thread 的 seq + offset + check）。seq 不是活动分支上的可见消息时 not_found，
-// 全文与上次读时不同（check 对不上）时 content_changed，offset 到达或超过全文末尾时 invalid_request。
-func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offset int, check string, red *redact.Redactor) (readPage, error) {
+// readSegment 读一条消息从 offset 起的一段（seq + offset + check）。seq 不是活动分支上的可见消息时 not_found（what 说明要的是
+// 哪种消息），全文与上次读时不同（check 对不上）时 content_changed，offset 到达或超过全文末尾时 invalid_request。
+func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offset int, check, what string, visible visibleText) (readPage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
-	if err != nil {
-		return readPage{}, err
-	}
-	visible, err := s.messageText(ctx, t, red)
 	if err != nil {
 		return readPage{}, err
 	}
@@ -144,7 +148,7 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 		role, text, ok = visible(e)
 	}
 	if !ok {
-		return readPage{}, errf(CodeNotFound, "seq %d is not a user or assistant message on this thread's current branch", seq)
+		return readPage{}, errf(CodeNotFound, "seq %d is not %s on this thread's current branch", seq, what)
 	}
 	n := utf8.RuneCountInString(text)
 	if offset > 0 {
@@ -158,15 +162,11 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 	return readPage{Messages: []textMessage{segment(seq, role, text, offset)}}, nil
 }
 
-// readMessages 返回活动分支上的 n 条 user / assistant 文本消息（时间正序）：默认最近的 n 条；给了 before 时是
+// readMessages 返回活动分支上 text 认可的 n 条消息（时间正序）：默认最近的 n 条；给了 before 时是
 // seq 小于它的最近 n 条；给了 around 时是以它为中心的 n 条（之前约一半）。单条给出前 maxSegmentRunes 字符，合计不超过
 // maxReadRunes（fitPage：从最近的一条或 around 指的那条起向外取，放不下的记进 Older / Newer）。
-func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64, red *redact.Redactor) (readPage, error) {
+func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64, text visibleText) (readPage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
-	if err != nil {
-		return readPage{}, err
-	}
-	text, err := s.messageText(ctx, t, red)
 	if err != nil {
 		return readPage{}, err
 	}
@@ -224,7 +224,9 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 			}
 		}
 	}
-	return fitPage(msgs, max(anchor, 0)), nil
+	page := fitPage(msgs, max(anchor, 0))
+	page.Tail = n
+	return page, nil
 }
 
 // lastAssistantText 返回活动分支上最后一条有文本的 assistant 消息，截到 maxRunes 个字符。

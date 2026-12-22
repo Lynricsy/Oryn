@@ -54,6 +54,22 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 	return red, nil
 }
 
+// spaceRedactor 是看不出内容出自哪条线程时用的脱敏器：遮住 Space 协调者现在读得到的每条线程（含已归档的）自己的线程级
+// 密钥，另加 extra 里的线程（已知的作者，可能已经移出范围；空串略去）。逐条线程取值，500 条约 7 ms，不要放在高频路径上。
+func (s *Service) spaceRedactor(ctx context.Context, c toolCtx, extra ...string) (*redact.Redactor, error) {
+	targets := slices.DeleteFunc(extra, func(id string) bool { return id == "" })
+	for _, archived := range []bool{false, true} {
+		list, err := s.listSpaceThreads(ctx, c.space, threads.ListFilter{Archived: &archived})
+		if err != nil {
+			return nil, redactUnavailable(c.ThreadID, err)
+		}
+		for _, t := range list {
+			targets = append(targets, t.ID)
+		}
+	}
+	return s.readRedactor(ctx, c.reader(), targets...)
+}
+
 // secretRedactor 是取值本身，不看读取方：threadIDs 引用的对话密钥、全部命名对话密钥与密钥库的全部保密条目。出错时 failed 是
 // 取不到密钥的线程（与线程无关的来源记第一个），错误只来自读库与解密、不含值。
 func (s *Service) secretRedactor(ctx context.Context, threadIDs ...string) (red *redact.Redactor, failed string, err error) {
