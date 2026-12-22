@@ -197,6 +197,8 @@ type orbRequest struct {
 	wait time.Duration
 	// admitWake 非空表示这是 agent 代读：不记用户交互，确要唤醒 orb 时先问它（见 orbs.EnsureUsableForAgent）
 	admitWake func() error
+	// needHeader 非空时应答（含错误）必须带这个头且值为 1，否则 orbd 太旧、不能保证不读到范围外：应答不用
+	needHeader string
 }
 
 // orbDo 向线程 t 的 orb 发一次 orbd 本机 API 请求：先确认 orb 可用（必要时唤醒，至多 r.wait），Runner 线程带
@@ -239,6 +241,10 @@ func (s *Service) orbDoAt(ctx context.Context, m Machines, orbID string, cwd *st
 	res, err := m.Do(ctx, orbID, req)
 	if err != nil {
 		return nil, err
+	}
+	if r.needHeader != "" && res.Header.Get(r.needHeader) != "1" {
+		_ = res.Body.Close()
+		return nil, orbs.ErrOrbdOutdated
 	}
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return res, nil

@@ -38,6 +38,8 @@ const (
 	spaceTailMax = 1 << 10
 	// confinedHeader 是 orbd 认得 confine 时在应答里回的头（orbdrt.ConfinedHeader）。
 	confinedHeader = "X-Oryn-Confined"
+	// diffNoFollowHeader 是不跟随未跟踪链接的 orbd 在 git/diff 的应答里回的头（orbdrt.DiffNoFollowHeader）。
+	diffNoFollowHeader = "X-Oryn-Diff-Nofollow"
 )
 
 // spaceFileToolDefs 是 Space 协调者的三个工具。
@@ -390,7 +392,14 @@ func (r *spaceReader) changes(ctx context.Context, a spaceFileArgs) (viewPage, e
 	}
 	q.Set("path", a.Path)
 	var d apigen.GitFileDiff
-	if err := r.s.orbJSON(ctx, r.m, r.t, r.request("/git/diff", q), &d); err != nil {
+	req := r.request("/git/diff", q)
+	req.needHeader = diffNoFollowHeader
+	err = r.s.orbJSON(ctx, r.m, r.t, req, &d)
+	if errors.Is(err, orbs.ErrOrbdOutdated) {
+		return viewPage{}, errf("orbd_outdated", "the thread's orb was created with an older Oryn version whose diffs may follow links out of the working directory, so nothing was returned. "+
+			"Retrying will not help; the list of changed files (call without path) and read_thread_file still work, or ask the thread itself")
+	}
+	if err != nil {
 		return viewPage{}, err
 	}
 	switch d.Kind {

@@ -52,7 +52,7 @@ func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason str
 	// 不触发 post-index-change 等仓库钩子，也不向真实仓库写入 sharedindex。
 	run := func(limit int, args ...string) (gitResult, error) {
 		args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"}, args...)
-		return r.gitWithIndex(ctx, top, idx, nil, limit, args...)
+		return r.gitWithEnv(ctx, top, map[string]string{"GIT_INDEX_FILE": idx}, nil, limit, args...)
 	}
 	st, err := os.Lstat(src)
 	switch {

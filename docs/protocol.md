@@ -172,7 +172,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |路由|实现要点|
 |---|---|
 |`GET /git/status`|`git diff --no-ext-diff -M --raw --numstat -z <from> [<to>]`（提交范围加 `--no-abbrev`）；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
-|`GET /git/diff`|`git diff --no-ext-diff -M -U<context> <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U<context> -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
+|`GET /git/diff`|`git diff --no-ext-diff -M -U<context> <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U<context> -- /dev/null <path>`（退出码 1 视为成功）；未跟踪的符号链接除外：`--no-index` 遇到指向目录的链接会改去比较「目录/null」、读到仓库外，所以在临时索引与临时对象目录里登记后比较，只给出链接本身（`new file mode 120000` 与目标路径）。每个应答（含错误）带 `X-Oryn-Diff-Nofollow: 1`，表示这个 orbd 有此保证。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
 |`GET /git/snapshot-diff`|仅比较本轮起拍树和收拍树，文件列表与单文件 diff 共用这对树；参数和返回规则见下节|
 |`GET /git/commits`|`git log --format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s%x1e -n <limit+1> <mergeBase>..HEAD`（无基线时为 `HEAD`）；`ts` 换算为毫秒|
 |`POST /git/stage`|`GitPathsRequest`；`git add -A -- <paths>`|
@@ -6908,6 +6908,7 @@ Space 协调者有三个只读的线程文件工具（`internal/coord/spacefiles
 |`get_thread_changes{threadId, path?, scope?, mount?, offset?, column?, check?}`|不带 `path` 列出改动的文件（`状态⇥增删行数⇥路径`，重命名另写 ` ← 原路径`），带 `path` 给这个文件的 diff；`mount` 看关联仓库。没有改动的路径 → `not_found`，二进制 → `not_text`，不在仓库里 → `not_a_repo`|
 
 - **能读哪里**：只有线程的工作目录与关联仓库（`~/workspace/linked/<名称>`），不能读 `$HOME` 的其余部分（那里有凭据），也不能读 `.git`。`path` 可以相对工作目录；字面上在范围外 → `forbidden`，不向 orb 求证它存不存在；经符号链接指到范围外 → `not_found`（orbd 按真实路径判断，`confine`）。orbd 太旧、应答不带 `X-Oryn-Confined` → `orbd_outdated`，不返回内容。git 往上找到的仓库超出范围（如 `$HOME` 自己是仓库）→ `forbidden`。
+- **旧 orb 的 diff**：Docker 与 Firecracker 的 orb 一直用建它时的镜像，里面的 orbd 不随控制面升级。没有上述保证的旧 orbd 会跟随未跟踪的目录链接，所以 `get_thread_changes` 带 `path` 时应答没有 `X-Oryn-Diff-Nofollow` → `orbd_outdated`，成败都不给内容；不带 `path` 的改动列表、列目录与读文件照常。线程换到用新镜像建的 orb 上后恢复：控制面与 provider 镜像都升级之后新开的线程，或 orb 被闲置回收、再用到时在新 orb 上恢复的线程（同一 provider 热换从旧 orb 的快照建，orbd 仍是旧的）。全局助手与 REST 不核对这个头。
 - **范围复核**：读取可能要等 orb 唤醒，所以交出内容前按当时的归属再判断一次；期间线程离开了 Space 的范围 → `forbidden`。
 - **脱敏**：顺序是判断范围 → 取原文 → 脱敏 → 选行 → 不可信包裹。脱敏器在碰 orb 之前取好：密钥解不开或读不出来时拒绝，也不唤醒 orb。跨行的密钥每行各留一个占位符，行号与原文件一致。diff 去掉 `+` / `-` 前缀、按旧侧与新侧各匹配一遍；多行密钥被 hunk 边界或 orbd 的 1 MiB 上限切断时，贴着边界的那几行也遮掉；`@@` 行尾的上文一律去掉（git 会把它截到约 80 字节，可能是认不出的半截密钥），`index` 行的 blob 哈希也去掉（它是对未脱敏的原文算的，能用来验证猜测）。文件名、路径、分支名与链接目标同样脱敏。遮不住的与上文「Space 协调者的读取脱敏」列的相同，另有：没有登记过的私钥，diff 只露出它中间几行、两端的标记都不在时。
 - **唤醒**：orb 冻结或停机时会被唤醒。只有这次调用真正引起了唤醒才计数（在状态变化的同一事务里），orb 已在运行、已在唤醒中都不计；正在冻结或停机时先等它停稳，暂停失败、orb 回到运行则不计；超限时不唤醒。读取记作 agent 活动而不是用户交互（`orbs.EnsureUsableForAgent`）。orb 已回收 → `workspace_saved`，没有 orb → `no_orb`，25 秒内没唤醒好 → `orb_not_ready`。

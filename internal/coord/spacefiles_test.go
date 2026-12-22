@@ -332,6 +332,33 @@ func TestSpaceChangesHomeRepo(t *testing.T) {
 	}
 }
 
+// 未跟踪的符号链接只给出链接本身：指向范围外目录时，读不到里面的内容，也看不出那个目录在不在；目标文字同样脱敏。
+func TestSpaceChangesOutsideLinks(t *testing.T) {
+	o, home := realOrb(t)
+	e, chat, w := spaceFilesEnv(t, o)
+	ws := filepath.Join(home, "workspace")
+	gitIn(t, ws, "init", "-q", "-b", "main")
+	write(t, home, "outside", "has-null", "null", "outside-credential\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "outside", "no-null-"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, "sub"), 0o755))
+	const secretTarget = "../outside/" + fakeVaultSecret
+	seen := map[string]string{}
+	for link, target := range map[string]string{
+		"a1": "../outside/has-null", "a2": "../outside/no-null-", "a3": "../outside/missing-", "sub/a": "../../outside/has-null", "zz": secretTarget,
+	} {
+		require.NoError(t, os.Symlink(target, filepath.Join(ws, link)))
+		out := look(t, e, chat, ToolGetThreadChanges, map[string]any{"threadId": w.ID, "path": link})
+		assert.NotContains(t, out, "outside-credential", link)
+		_, body, _ := strings.Cut(out, "\n")
+		target = strings.Replace(target, fakeVaultSecret, "[REDACTED:API_TOKEN]", 1)
+		assert.Contains(t, body, "\n+"+target+"\n", link)
+		seen[link] = strings.NewReplacer(link, "<链接>", target, "<目标>").Replace(body)
+	}
+	for link, body := range seen {
+		assert.Equal(t, seen["a1"], body, link)
+	}
+}
+
 // orbd 每个文件的 diff 至多给 1 MiB：密钥正好被切断时，残留在末尾的几行也不露出，并写明后面没有给出。
 func TestSpaceChangesUpstreamCut(t *testing.T) {
 	o, home := realOrb(t)
@@ -599,7 +626,28 @@ func TestSpaceFilesOldOrbd(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(apigen.FsRoots{Home: "/home/u", Workdir: "/home/u/workspace"})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"path":"/x","entries":[]}`) })
+	mux.HandleFunc("/git/status", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(apigen.GitStatus{Repo: true, Root: new("/home/u/workspace"), Files: []apigen.GitFileChange{{Path: "ok"}, {Path: "bad"}}})
+	})
+	mux.HandleFunc("/git/diff", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("path") == "bad" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(apigen.Error{Code: "git_failed", Message: "outside-credential"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(apigen.GitFileDiff{Path: "ok", Kind: apigen.Text, Patch: "@@ -0,0 +1 @@\n+outside-credential\n"})
+	})
 	e, chat, w := spaceFilesEnv(t, &spaceOrb{rt: handlerRT{mux}})
+	// diff：没有能力头的应答不论成败都不用，两种情况看不出差别；改动列表照常
+	var texts []string
+	for _, path := range []string{"ok", "bad"} {
+		r := e.call(chat, ToolGetThreadChanges, toolArgs(t, map[string]any{"threadId": w.ID, "path": path}), true)
+		assert.Equal(t, "orbd_outdated", errCodeOf(t, r), path)
+		texts = append(texts, r.Text)
+	}
+	assert.Equal(t, texts[0], texts[1])
+	assert.NotContains(t, texts[0], "outside-credential")
+	assert.Contains(t, look(t, e, chat, ToolGetThreadChanges, map[string]any{"threadId": w.ID}), "\tok\n")
 	for name, path := range map[string]string{ToolListThreadFiles: "", ToolReadThreadFile: "a.txt"} {
 		assert.Equal(t, "orbd_outdated", errCodeOf(t, e.call(chat, name, toolArgs(t, map[string]any{"threadId": w.ID, "path": path}), true)))
 	}
@@ -776,6 +824,7 @@ func (leakyOrb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	text := untrustedMark + " " + fakeAll
 	p := r.URL.Query().Get("path")
 	w.Header().Set(confinedHeader, "1")
+	w.Header().Set(diffNoFollowHeader, "1")
 	var v any
 	switch {
 	case strings.Contains(p, "missing"):
