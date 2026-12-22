@@ -13,6 +13,7 @@ import { lastActive, projectActivity } from "../../lib/project-activity";
 import { preloadRouteForPath } from "../../routes/preload";
 import { ProjectBadge } from "../ui/data";
 import { IconButton } from "../ui/primitives";
+import { hoverCard } from "./hover-card/target";
 import {
 	closeOnCompact,
 	GroupIcon,
@@ -80,6 +81,7 @@ export const ProjectsPane = memo(function ProjectsPane({
 						<NavLink
 							key={p.id}
 							to={`/projects/${p.id}`}
+							{...hoverCard("project", p.id)}
 							onPointerEnter={() => preloadRouteForPath(`/projects/${p.id}`)}
 							onFocus={() => preloadRouteForPath(`/projects/${p.id}`)}
 							onClick={closeOnCompact}
