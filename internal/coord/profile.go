@@ -62,7 +62,7 @@ const assistantLimits = "- Deleting things, making anything public, and changing
 
 // spaceHowTo 接在 Space 协调者的 How to work 段末尾：指导按需使用 agent role / model / thinkingLevel，大部分任务默认用 default。
 const spaceHowTo = `
-- When dispatching work with create_thread, use default for most tasks (omit role or pass "default"). Only choose a specialist agent role (from the available roles below; never cycle roles) when the task clearly fits it, and optionally pass model (check list_models if needed) and/or thinkingLevel to override defaults.`
+- When dispatching work with create_thread, use default for most tasks (omit role or pass "default"). Only choose a specialist agent role (from the available roles below) when the task clearly fits it, and optionally pass modelRole (from the model roles below) or model (check list_models if needed) and/or thinkingLevel to override defaults.`
 
 // assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手、oryn 技能与 oryn-docs 文档。电脑的用法在
 // computer 组（toolgroups.go）。
@@ -244,7 +244,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	if space != nil {
 		cat := s.loadSpaceRoles(ctx)
-		prof.SystemPrompt += "\n\n" + formatSpaceRolesPrompt(cat.specs)
+		prof.SystemPrompt += "\n\n" + formatSpaceRolesPrompt(cat)
 	}
 	if memOn {
 		brief, err := s.mem.Brief(ctx, threadID)
@@ -423,9 +423,11 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 			"description": "Mount names of the target project's linked repositories to clone into the new thread's orb (~/workspace/linked/<name>); omit for the project's defaults, [] for none."},
 	}
 	if inSpace {
-		createProps["role"] = str(`Optional agent role (subagent profile, excluding cycle roles) to configure the thread's prompt, tools, and default model. Omit or pass "default" for most tasks.`)
-		createProps["model"] = str("Optional model override as provider/id (use list_models to see available models). Overrides the role's default model; omit to use the role or default.")
+		createProps["role"] = str(`Optional agent role (subagent profile) to configure the thread's prompt, tools, and default model. Omit or pass "default" for most tasks. Model roles go in modelRole, not here.`)
+		createProps["modelRole"] = str(`Optional model role (e.g. "smol", "slow", or a name the owner configured; see the model roles in your instructions): picks the model only, and overrides the agent role's default model. Can be combined with role; excludes model.`)
+		createProps["model"] = str("Optional model override as provider/id (use list_models to see available models). Overrides the role's default model; omit to use the role or default. Excludes modelRole.")
 		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
+		scheduleProps["role"] = str(`mode "new_thread": model role the new threads start with (same names as create_thread's modelRole, not an agent role); excludes model.`)
 	}
 	sendDesc := "Send a message to a work thread. You get a report when it settles."
 	sendProps := obj{

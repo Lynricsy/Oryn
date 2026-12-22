@@ -103,7 +103,7 @@ export function ChatSecretsGroup(): ReactNode {
 	const { t } = useTranslation();
 	const { pending, secrets, remove, busy, error } = useScopedChatSecrets();
 	return (
-		<Group title={t("chatSecrets.title")}>
+		<Group id="chat-secrets" title={t("chatSecrets.title")}>
 			<p className="px-1.5 text-muted text-sm">{t("chatSecrets.intro")}</p>
 			{pending && <Spinner />}
 			<ErrorText error={error} />

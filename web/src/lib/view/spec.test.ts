@@ -1,5 +1,6 @@
 /** 视图规格的宽容归一化（docs/plan-m33.md 的 C2 / C10）。 */
 import { describe, expect, it } from "vitest";
+import viewTools from "../../../../schema/view-tools.json";
 import {
 	findBlock,
 	interactiveBlocks,
@@ -16,7 +17,7 @@ describe("normalizeUiSpec", () => {
 		expect(normalizeUiSpec(undefined)).toBeNull();
 		expect(normalizeUiSpec({ title: "x" })).toBeNull();
 		expect(normalizeUiSpec({ blocks: [] })).toBeNull();
-		expect(normalizeUiSpec({ blocks: [{ type: "nope" }] })).toBeNull();
+		expect(normalizeUiSpec({ blocks: [{ type: "text" }] })).toBeNull();
 	});
 
 	it("跳过不合格的块，后面的块路径不错位", () => {
@@ -46,6 +47,137 @@ describe("normalizeUiSpec", () => {
 		expect(spec?.blocks.map((b) => b.type)).toEqual(["stats"]);
 		// 第一个块的 type 都还没到
 		expect(normalizeUiSpec({ blocks: [{}] })).toBeNull();
+		// type 只到了一半：不能当成不认识的块闪一下，仍算还没有能显示的内容
+		expect(normalizeUiSpec({ blocks: [{ type: "hea" }] }, true)).toBeNull();
+		const nested = normalizeUiSpec(
+			{
+				blocks: [
+					{ type: "card", blocks: [{ type: "te" }] },
+					{ type: "columns", columns: [{ blocks: [{ type: "te" }] }] },
+					{ type: "tabs", tabs: [{ label: "t", blocks: [{ type: "te" }] }] },
+				],
+			},
+			true,
+		);
+		expect(JSON.stringify(nested)).not.toContain("unknown");
+	});
+
+	it("不认识的块类型降级成 unknown：摘要取原块里的文字（含嵌套），不含 type；路径不变", () => {
+		const checklist = {
+			type: "checklist",
+			title: "上线前",
+			done: 3,
+			items: [
+				{ type: "item", label: "备份数据库", checked: true },
+				{ label: "通知值班", note: "  " },
+			],
+		};
+		const spec = normalizeUiSpec({
+			blocks: [
+				{ type: "divider" },
+				{ type: "card", blocks: [checklist, { type: "spacer", size: 2 }] },
+				// 已知块缺必填字段：照旧跳过，不降级
+				{ type: "heading" },
+				{ type: "" },
+			],
+		});
+		expect(paths(spec?.blocks ?? [])).toEqual(["0", "1"]);
+		expect(findBlock(spec?.blocks ?? [], "1.0")).toEqual({
+			type: "unknown",
+			path: "1.0",
+			original: checklist,
+			text: "上线前\n备份数据库\n通知值班",
+		});
+		expect(findBlock(spec?.blocks ?? [], "1.1")).toMatchObject({
+			type: "unknown",
+			text: "",
+		});
+	});
+
+	it("unknown 的摘要最多 2000 字：刚好 2000 字不动，超出时截断并以省略号结尾", () => {
+		const textOf = (block: Record<string, unknown>) => {
+			const b = normalizeUiSpec({ blocks: [{ type: "tree", ...block }] })
+				?.blocks[0];
+			return b?.type === "unknown" ? b.text : undefined;
+		};
+		expect(textOf({ a: "x".repeat(2000) })).toBe("x".repeat(2000));
+		expect(textOf({ a: "x".repeat(2001) })).toBe(`${"x".repeat(1999)}…`);
+		// 前面的字段刚好填满，后面还有内容：同样要标出被截断
+		expect(textOf({ a: "x".repeat(2000), b: "y" })).toBe(
+			`${"x".repeat(1999)}…`,
+		);
+	});
+
+	it("code：语言可省，末尾空行去掉；没有代码的跳过", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{ type: "code", language: "ts", code: "\tconst a = 1;\n\n" },
+				{ type: "code", language: 3, code: "ls" },
+				{ type: "code", language: "ts" },
+				{ type: "code", code: "\n" },
+			],
+		});
+		expect(spec?.blocks).toEqual([
+			{ type: "code", path: "0", language: "ts", code: "\tconst a = 1;" },
+			{ type: "code", path: "1", code: "ls" },
+		]);
+	});
+
+	it("diff：没写 diff --git 行的补丁逐个文件补上，写了的原样保留；空补丁跳过", () => {
+		const hunk = "@@ -1 +1 @@\n-a\n+b\n";
+		const git = `diff --git a/x b/x\n--- a/x\n+++ b/x\n${hunk}`;
+		const spec = normalizeUiSpec({
+			blocks: [
+				{ type: "diff", patch: git },
+				{
+					type: "diff",
+					patch: `--- a/x\t2026\n+++ b/x\n${hunk}--- /dev/null\n+++ b/y\n${hunk}`,
+				},
+				{ type: "diff", patch: hunk },
+				{ type: "diff", patch: " \n" },
+				{ type: "diff", patch: 1 },
+			],
+		});
+		expect(
+			spec?.blocks.map((b) => (b.type === "diff" ? b.patch : b.type)),
+		).toEqual([
+			git,
+			`diff --git a/x b/x\n--- a/x\t2026\n+++ b/x\n${hunk}diff --git /dev/null b/y\n--- /dev/null\n+++ b/y\n${hunk}`,
+			hunk,
+		]);
+	});
+
+	it("json：任何 JSON 值都收（含 null），字符串里的对象还原；collapsedDepth 缺省 2、夹在 0–10", () => {
+		const spec = normalizeUiSpec({
+			blocks: [
+				{ type: "json", value: { a: [1] } },
+				{ type: "json", value: null, collapsedDepth: 0 },
+				{ type: "json", value: ' {"a":1}', collapsedDepth: "3" },
+				{ type: "json", value: "{没写完", collapsedDepth: 99 },
+				{ type: "json", value: false, collapsedDepth: -1 },
+				{ type: "json", collapsedDepth: 1 },
+			],
+		});
+		expect(
+			spec?.blocks.map((b) =>
+				b.type === "json" ? [b.value, b.collapsedDepth] : b.type,
+			),
+		).toEqual([
+			[{ a: [1] }, 2],
+			[null, 0],
+			[{ a: 1 }, 3],
+			["{没写完", 10],
+			[false, 0],
+		]);
+	});
+
+	it("契约里的每种叶子块前端都认识", () => {
+		const defs = viewTools.tools[0]?.parameters.$defs;
+		const types = (defs?.leaf.anyOf ?? []).map((r) => r.$ref.split("/").at(-1));
+		expect(types).toContain("json");
+		// 只给 type：认识的块因缺字段被跳过（divider 除外），不认识的才会降级
+		const spec = normalizeUiSpec({ blocks: types.map((type) => ({ type })) });
+		expect(spec?.blocks.map((b) => b.type)).toEqual(["divider"]);
 	});
 
 	it("容器内的块路径：card 用下标，columns 写 c<i>，tabs 写 t<i>", () => {
@@ -57,7 +189,7 @@ describe("normalizeUiSpec", () => {
 					type: "tabs",
 					tabs: [
 						{ label: "一", blocks: [leaf] },
-						{ label: "二", blocks: [{ type: "bad" }, leaf] },
+						{ label: "二", blocks: [{ type: "text" }, leaf] },
 					],
 				},
 				{

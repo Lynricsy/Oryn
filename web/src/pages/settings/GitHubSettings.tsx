@@ -284,7 +284,7 @@ function OAuthAppGroup({ status }: { status: GitHubStatus }): ReactNode {
 	const [editing, setEditing] = useState(false);
 	const app = status.oauthApp;
 	return (
-		<Group title={t("github.oauth.title")}>
+		<Group id="github-oauth" title={t("github.oauth.title")}>
 			<GroupList>
 				<GroupRow
 					icon="key"
@@ -523,6 +523,7 @@ function AutomationRow({ status }: { status: GitHubStatus }): ReactNode {
 	const current = set.isPending ? set.variables : status.automationIdentity;
 	return (
 		<GroupRow
+			id="github-automation"
 			icon="bolt"
 			title={t("github.automation.title")}
 			meta={
@@ -562,7 +563,7 @@ function AccountsGroup({ status }: { status: GitHubStatus }): ReactNode {
 			onSuccess: (res) => setPending({ slot, url: res.url }),
 		});
 	return (
-		<Group title={t("github.identity.title")}>
+		<Group id="github-accounts" title={t("github.identity.title")}>
 			<GroupList>
 				{(["user", "agent"] as const).map((slot) => (
 					<IdentityRow
@@ -716,6 +717,7 @@ function HooksGroup({ status }: { status: GitHubStatus }): ReactNode {
 		: undefined;
 	return (
 		<Group
+			id="github-webhooks"
 			title={t("github.hooks.title")}
 			meta={
 				status.lastDeliveryAt !== undefined && (
@@ -898,7 +900,7 @@ export default function GitHubSettings(): ReactNode {
 			{data ? (
 				<OAuthAppGroup status={data} />
 			) : (
-				<Group title={t("github.oauth.title")}>
+				<Group id="github-oauth" title={t("github.oauth.title")}>
 					{status.isPending && <Spinner />}
 					<ErrorText error={status.error} />
 				</Group>

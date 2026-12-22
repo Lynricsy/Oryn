@@ -16,7 +16,7 @@ oryn config push ~/.omp/agent
 
 这条命令打包上传整个目录，整体替换控制面上的全局 omp 配置。目录参数省略时默认就是 `~/.omp/agent`。
 
-- 自动排除：`sessions/` `blobs/` `cache/` `logs/` `natives/` `terminal-sessions/` `*.db` `*.db-*` `auth.json` `history*`。
+- 自动排除 omp 运行时数据：根目录下的 `sessions/` `blobs/` `cache/` `logs/` `natives/` `terminal-sessions/` `ssh-keys/` `memories/` `skill-repositories/` 与 `history*` `ssh.json`（只看根目录，`skills/` 等子目录里的同名文件照常上传）；任意深度的 `*.db` `*.db-*` `auth.json` `remote-pairing.json` `*.bak` `*.bak.*` `.git/` `node_modules/`。
 - `models.yml` 里的字面 `apiKey` 由控制面抽进密钥库，存下的配置里只留引用；其它文件原样保存，其中形似密钥的字符串只给出警告。
 - 只上传普通文件：设备、FIFO、socket 会直接报错，可用 `--exclude` 排除。`rules/` 下的文件与 `*.md` `*.yml` `*.yaml` `*.json` 必须是 UTF-8 文本。
 - 全局推送会跟随目录里的符号链接（包括指向目录之外的目录），悬空链接与指向被排除路径的链接跳过并提示。

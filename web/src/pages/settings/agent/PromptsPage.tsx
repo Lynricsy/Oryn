@@ -68,7 +68,7 @@ export default function PromptsPage() {
 	);
 
 	return (
-		<Group title={t("agentPages.context.title")}>
+		<Group id="prompt-files" title={t("agentPages.context.title")}>
 			{sizes.has("SYSTEM.md") && systemWarning}
 			{files.error ? (
 				<ErrorText error={files.error} />

@@ -46,6 +46,8 @@ export interface TermLike {
 	refont?(): void;
 	/** 明暗 / 主题色切换后重取配色。 */
 	retheme?(): void;
+	/** 文字大小设置变化后重取字号（单元格尺寸随之变化，调用方要重新 fit）。 */
+	rescale?(): void;
 	/** 当前选中的文字（没有选区为空串）。 */
 	getSelection?(): string;
 	selectAll?(): void;

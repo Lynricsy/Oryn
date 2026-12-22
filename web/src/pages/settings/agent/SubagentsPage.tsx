@@ -415,6 +415,7 @@ export default function SubagentsPage(): ReactNode {
 		<>
 			<AgentPageHead />
 			<Group
+				id="subagents-bundled"
 				title={t("agentPages.subagents.bundledTitle")}
 				action={avatars.isPending && <Spinner />}
 			>
@@ -434,6 +435,7 @@ export default function SubagentsPage(): ReactNode {
 				<GroupNote>{t("agentPages.subagents.bundledHint")}</GroupNote>
 			</Group>
 			<Group
+				id="subagents-custom"
 				title={t("agentPages.subagents.customTitle")}
 				action={
 					<Button size="sm" icon="plus" onClick={() => setEditing("new")}>

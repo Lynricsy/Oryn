@@ -534,7 +534,7 @@ function AuditGroup(): ReactNode {
 	const th = "px-1 py-1 font-medium";
 	const td = "px-1 py-1.5 align-top";
 	return (
-		<Group title={t("accessTokens.audit.title")}>
+		<Group id="access-token-audit" title={t("accessTokens.audit.title")}>
 			<GroupPanel>
 				<p className="text-[12.5px] text-muted">
 					{t("accessTokens.audit.intro")}

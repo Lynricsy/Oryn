@@ -5,6 +5,7 @@
  */
 import { type FloatSurface, parseFloatSurface } from "./float-surface";
 import { findInvoke, HOST_EVENT } from "./host";
+import { reducedMotion } from "./motion";
 
 export interface QuickShowEvent {
 	/** 空闲多少分钟后再唤起回到输入条（0 = 从不）。 */
@@ -63,7 +64,7 @@ export function createQuickHost(win: Window): QuickHost | null {
 				mode,
 				height,
 				...(mode === "chat" &&
-					!win.matchMedia?.("(prefers-reduced-motion: reduce)").matches && {
+					!reducedMotion(win) && {
 						animate: true,
 					}),
 			}),

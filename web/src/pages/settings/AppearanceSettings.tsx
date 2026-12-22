@@ -1,8 +1,9 @@
 /**
- * 设置页「外观」（default export，由设置页接入），三组：
+ * 设置页「外观」（default export，由设置页接入），四组：
  * 1. 主题：明暗（分段）、主题色（色块）、壁纸（缩略卡 + 自定义图片）、App 图标（仅 iOS 移动壳）。
- * 2. 语言：全局语言（分段，跨设备同步），全站唯一入口。
- * 3. 布局：重置界面布局（侧栏、面板宽度、卡片折叠、Desktop 缩放；只影响这台设备）。
+ * 2. 显示：文字大小、对话宽度、动效、透明效果（分段；只影响这台设备）。
+ * 3. 语言：全局语言（分段，跨设备同步），全站唯一入口。
+ * 4. 布局：重置界面布局（侧栏、面板宽度、卡片折叠、Desktop 缩放；只影响这台设备）。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,11 +24,14 @@ import { useAsync } from "../../components/settings/useAsync";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
+import { REDUCE_PREFS } from "../../lib/motion";
 import { processWallpaper, readWallpaperImage } from "../../lib/wallpaper";
 import {
 	ACCENTS,
 	type AccentName,
+	CONV_WIDTHS,
 	MODES,
+	TEXT_SCALES,
 	type ThemeMode,
 	themeStore,
 	useTheme,
@@ -195,6 +199,7 @@ function WallpaperRow() {
 	);
 	return (
 		<GroupRow
+			id="wallpaper"
 			icon="image"
 			title={t("appearance.wallpaper")}
 			meta={t("appearance.wallpaperHint")}
@@ -297,6 +302,7 @@ function ThemeGroup() {
 		<Group title={t("appearance.theme")}>
 			<GroupList>
 				<GroupRow
+					id="theme-mode"
 					icon="circleHalf"
 					title={t("appearance.mode")}
 					trailing={
@@ -312,11 +318,97 @@ function ThemeGroup() {
 						/>
 					}
 				/>
-				<GroupRow icon="palette" title={t("appearance.accent")}>
+				<GroupRow
+					id="accent-color"
+					icon="palette"
+					title={t("appearance.accent")}
+				>
 					<AccentPicker />
 				</GroupRow>
 				<WallpaperRow />
 				<AppIconPicker />
+			</GroupList>
+		</Group>
+	);
+}
+
+/** 「显示」组：可读性与无障碍偏好，改了立刻生效。 */
+function DisplayGroup() {
+	const { t } = useTranslation();
+	const textScale = useTheme((s) => s.textScale);
+	const convWidth = useTheme((s) => s.convWidth);
+	const motion = useTheme((s) => s.motion);
+	const transparency = useTheme((s) => s.transparency);
+	const setDisplay = useTheme((s) => s.setDisplay);
+	const reduceOptions = REDUCE_PREFS.map((value) => ({
+		value,
+		label: t(`appearance.reducePrefs.${value}`),
+	}));
+	return (
+		<Group title={t("appearance.display")}>
+			<GroupList>
+				<GroupRow
+					id="text-scale"
+					icon="textT"
+					title={t("appearance.textScale")}
+					meta={t("appearance.textScaleHint")}
+					trailing={
+						<Segmented
+							label={t("appearance.textScale")}
+							value={textScale}
+							options={TEXT_SCALES.map((value) => ({
+								value,
+								label: t(`appearance.textScales.${value}`),
+							}))}
+							onChange={(textScale) => setDisplay({ textScale })}
+						/>
+					}
+				/>
+				<GroupRow
+					id="conv-width"
+					icon="maximize"
+					title={t("appearance.convWidth")}
+					meta={t("appearance.convWidthHint")}
+					trailing={
+						<Segmented
+							label={t("appearance.convWidth")}
+							value={convWidth}
+							options={CONV_WIDTHS.map((value) => ({
+								value,
+								label: t(`appearance.convWidths.${value}`),
+							}))}
+							onChange={(convWidth) => setDisplay({ convWidth })}
+						/>
+					}
+				/>
+				<GroupRow
+					id="motion"
+					icon="bolt"
+					title={t("appearance.motion")}
+					meta={t("appearance.motionHint")}
+					trailing={
+						<Segmented
+							label={t("appearance.motion")}
+							value={motion}
+							options={reduceOptions}
+							onChange={(motion) => setDisplay({ motion })}
+						/>
+					}
+				/>
+				<GroupRow
+					id="transparency"
+					icon="stack"
+					title={t("appearance.transparency")}
+					meta={t("appearance.transparencyHint")}
+					trailing={
+						<Segmented
+							label={t("appearance.transparency")}
+							value={transparency}
+							options={reduceOptions}
+							onChange={(transparency) => setDisplay({ transparency })}
+						/>
+					}
+				/>
 			</GroupList>
 		</Group>
 	);
@@ -338,6 +430,7 @@ function LanguageGroup() {
 		<Group title={t("language.label")}>
 			<GroupList>
 				<GroupRow
+					id="language"
 					icon="globe"
 					title={t("language.title")}
 					meta={t("language.hint")}
@@ -371,6 +464,7 @@ function LayoutGroup() {
 		<Group title={t("appearance.layout")}>
 			<GroupList>
 				<GroupRow
+					id="reset-layout"
 					icon="sidebar"
 					title={t("appearance.resetLayout")}
 					meta={t("appearance.resetLayoutHint")}
@@ -403,6 +497,7 @@ export default function AppearanceSettings(): ReactNode {
 	return (
 		<>
 			<ThemeGroup />
+			<DisplayGroup />
 			<LanguageGroup />
 			<LayoutGroup />
 		</>

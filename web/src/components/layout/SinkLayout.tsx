@@ -14,7 +14,7 @@
  *   在侧栏里点链接导航后标记留在栈里，日后返回落到它上面时自动再退一步。
  * - 打开时卡片 `inert`（不可点、读屏忽略），侧栏获得焦点；关闭后焦点还原到打开前的元素。触屏上不还原到输入框
  *   （关闭那一下是用户手势，聚焦输入框会弹出软键盘；原生侧栏钮不夺网页焦点，打开前的焦点常是首页的输入框）。
- * - `prefers-reduced-motion`：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，保持圆角与投影直到落位。
+ * - 减少动效（lib/motion）：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，保持圆角与投影直到落位。
  * - iOS 根滚动模式（bridge 8，`lib/native-sink.ts`）：挂载即请求原生跟随根滚动；接管后 `<html data-sink-native>`，
  *   文档可横向滚动；拖动与减速由系统处理，原生给松手落点，不装上面的 JS 手势。根滚动停稳后提交到 `sidebarOpen`；
  *   `sidebarOpen` 由别处改变时请求原生滚到对应一端；非本页引起的横向位移立即拉回。
@@ -32,10 +32,10 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useRef,
-	useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { SIDEBAR_MARK } from "../../lib/intent";
+import { useReducedMotion } from "../../lib/motion";
 import {
 	createSinkScroll,
 	nativeSink,
@@ -100,22 +100,6 @@ export function settleSink(progress: number, velocity: number): boolean {
 export function sinkProgress(start: number, dx: number, width: number): number {
 	if (width <= 0) return start;
 	return Math.min(1, Math.max(0, start + dx / width));
-}
-
-const REDUCE = "(prefers-reduced-motion: reduce)";
-
-function subscribeReduce(cb: () => void) {
-	const mq = window.matchMedia?.(REDUCE);
-	mq?.addEventListener("change", cb);
-	return () => mq?.removeEventListener("change", cb);
-}
-
-function useReducedMotion(): boolean {
-	return useSyncExternalStore(
-		subscribeReduce,
-		() => window.matchMedia?.(REDUCE).matches ?? false,
-		() => false,
-	);
 }
 
 function marked(): boolean {

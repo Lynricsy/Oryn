@@ -115,7 +115,10 @@ function AwaitNote(): ReactNode {
 
 function RenderUiInline(p: ToolInlineProps): ReactNode {
 	const call = viewCall(p);
-	const spec = useMemo(() => normalizeUiSpec(call.source), [call.source]);
+	const spec = useMemo(
+		() => normalizeUiSpec(call.source, p.streaming),
+		[call.source, p.streaming],
+	);
 	if (call.failed) return <ViewFailed p={p} />;
 	if (!spec)
 		return p.result || p.started ? <ViewFailed p={p} /> : <ViewPending p={p} />;

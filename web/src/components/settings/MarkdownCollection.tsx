@@ -26,6 +26,7 @@ import {
 	stringifyFrontmatter,
 } from "../../lib/frontmatter-yaml";
 import { toggleDisabled } from "../../lib/omp-config";
+import type { SettingsRowId } from "../../lib/settings-index";
 import { Badge, Callout } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import {
@@ -65,6 +66,8 @@ export interface FieldSpec {
 export type CollectionLayout = "dir-skill" | "flat-md";
 
 export interface MarkdownCollectionProps {
+	/** 设置搜索跳转的锚点（lib/settings-index） */
+	id?: SettingsRowId;
 	/** 相对 omp-home 的目录，如 `skills`、`commands` */
 	dir: string;
 	layout: CollectionLayout;
@@ -185,6 +188,7 @@ function parseEntry(
 
 export function MarkdownCollection(props: MarkdownCollectionProps) {
 	const {
+		id,
 		dir,
 		layout,
 		extensions = DEFAULT_EXTENSIONS,
@@ -254,6 +258,7 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 
 	return (
 		<Group
+			id={id}
 			title={title}
 			action={
 				<div className="flex items-center gap-1.5">

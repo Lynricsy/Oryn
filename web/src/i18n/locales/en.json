@@ -90,7 +90,31 @@
 		"resetLayout": "Reset interface layout",
 		"resetLayoutHint": "Restores the collapsed sidebar, thread side panel width, collapsed info cards and desktop view scaling to their defaults. Only affects this device; theme, wallpaper and language stay as they are.",
 		"resetLayoutAction": "Reset",
-		"resetLayoutDone": "Restored defaults"
+		"resetLayoutDone": "Restored defaults",
+		"display": "Display",
+		"textScale": "Text size",
+		"textScaleHint": "Scales the interface, terminal and code editor together.",
+		"textScales": {
+			"s": "Small",
+			"m": "Default",
+			"l": "Large"
+		},
+		"convWidth": "Conversation width",
+		"convWidthHint": "Maximum width of messages and the composer. Narrow screens always use the full width.",
+		"convWidths": {
+			"standard": "Standard",
+			"wide": "Wide",
+			"full": "Full"
+		},
+		"motion": "Motion",
+		"motionHint": "When reduced, transitions and animations finish instantly.",
+		"transparency": "Transparency",
+		"transparencyHint": "When reduced, frosted glass becomes solid panels.",
+		"reducePrefs": {
+			"system": "System",
+			"reduce": "Reduced",
+			"full": "Full"
+		}
 	},
 	"stat": {
 		"input": "Input",
@@ -10561,6 +10585,7 @@
 			"chartFailed": "The chart couldn't load. Reload the page to retry.",
 			"svg": "Illustration",
 			"svgInvalid": "This SVG can't be shown safely",
+			"unknown": "Unsupported component: {{type}}",
 			"tableEmpty": "No data",
 			"progress": "Progress",
 			"yes": "Yes",

@@ -209,6 +209,7 @@ function PasskeyGroup({ account }: { account: Account }) {
 
 	return (
 		<Group
+			id="passkeys"
 			title={t("account.passkeys.title")}
 			action={
 				webauthn && canVerify ? (
@@ -421,7 +422,7 @@ function PasswordGroup({ account }: { account: Account }) {
 	};
 
 	return (
-		<Group title={t("account.password.title")}>
+		<Group id="password-login" title={t("account.password.title")}>
 			<GroupList>
 				<GroupRow
 					icon="lock"
@@ -532,7 +533,7 @@ function RecoveryGroup({ account }: { account: Account }) {
 	};
 
 	return (
-		<Group title={t("account.recovery.title")}>
+		<Group id="recovery-codes" title={t("account.recovery.title")}>
 			{status.isPending ? (
 				<GroupPanel>
 					<Spinner />

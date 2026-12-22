@@ -62,6 +62,31 @@ func TestPushExclusions(t *testing.T) {
 	assert.Equal(t, []string{"config.yml", "extensions/keep.ts"}, rels)
 }
 
+// 默认排除只拦 omp 根目录下的 history*，技能里的 history-*.md 照常上传；其余运行时数据照旧排除。
+func TestPushDefaultExclusionsAnchored(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"config.yml": "x", "history.db": "x", "history.db-wal": "x", "agent.db": "x", "auth.json": "x",
+		"sessions/s.jsonl": "x", "cache/c.json": "x",
+		"skills/git-workflow/SKILL.md":                                 "x",
+		"skills/git-workflow/references/history-rewrite-guardrails.md": "x",
+		"skills/sessions/SKILL.md":                                     "x",
+		"extensions/a/state.db":                                        "x",
+	})
+	files, err := collectPushFiles(dir, agentcfg.Excluded, nil, false, io.Discard)
+	require.NoError(t, err)
+	var rels []string
+	for _, f := range files {
+		rels = append(rels, f.rel)
+	}
+	assert.ElementsMatch(t, []string{
+		"config.yml",
+		"skills/git-workflow/SKILL.md",
+		"skills/git-workflow/references/history-rewrite-guardrails.md",
+		"skills/sessions/SKILL.md",
+	}, rels)
+}
+
 func TestConfigScopeDefaultDir(t *testing.T) {
 	dir, err := configScope{project: "demo"}.defaultDir(nil)
 	require.NoError(t, err)

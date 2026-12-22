@@ -39,6 +39,7 @@ import {
 	TimelineView,
 } from "./blocks";
 import { ChartView } from "./ChartView";
+import { CodeView, DiffView, JsonView, UnknownView } from "./code-blocks";
 import { useView, ViewContext, type ViewContextValue } from "./context";
 import { FormView } from "./FormView";
 import { SvgView } from "./SvgView";
@@ -198,6 +199,14 @@ function Block({ block }: { block: ViewBlock }): ReactNode {
 			return <ChartView block={block} streaming={streaming} />;
 		case "svg":
 			return <SvgView block={block} streaming={streaming} />;
+		case "code":
+			return <CodeView block={block} streaming={streaming} />;
+		case "diff":
+			return <DiffView block={block} />;
+		case "json":
+			return <JsonView block={block} />;
+		case "unknown":
+			return <UnknownView block={block} />;
 		case "form":
 			return <FormView block={block} />;
 		case "actions":

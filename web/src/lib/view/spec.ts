@@ -3,8 +3,8 @@
  *
  * 契约见 docs/plan-m33.md 的 C2。归一化同时服务于三种来源（C10）：结果的 `details.view.spec`、
  * `tool_execution_start` 的已修复参数、流式中逐 delta 补全括号解析出的残缺参数——所以对每个块只做最低要求
- * 检查，不满足的跳过（不报错），其余字段按类型取用、取不到就省略。每个块带上它在原始参数里的块路径
- * （跳过的块不让后面的块路径错位），作答与锁定都按块路径记。
+ * 检查，不满足的跳过（不报错），其余字段按类型取用、取不到就省略。不认识的块类型降级成 `unknown`（显示原块里的文字）。
+ * 每个块带上它在原始参数里的块路径（跳过的块不让后面的块路径错位），作答与锁定都按块路径记。
  */
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -186,6 +186,29 @@ export interface SvgBlock extends BlockBase {
 	svg: string;
 	caption?: string;
 }
+export interface CodeBlock extends BlockBase {
+	type: "code";
+	language?: string;
+	code: string;
+}
+export interface DiffBlock extends BlockBase {
+	type: "diff";
+	/** git patch；缺 `diff --git` 行的已补上（见 `gitPatch`）。 */
+	patch: string;
+}
+export interface JsonBlock extends BlockBase {
+	type: "json";
+	value: unknown;
+	/** 展开显示的层数，更深的先收起。 */
+	collapsedDepth: number;
+}
+/** 不认识的块类型（契约比客户端新，或模型写错）：显示类型名与原块里的文字。 */
+export interface UnknownBlock extends BlockBase {
+	type: "unknown";
+	original: Record<string, unknown>;
+	/** 原块里的字符串字段按出现顺序逐行拼成，最多 2000 字；没有文字时为空串。 */
+	text: string;
+}
 export interface FormBlock extends BlockBase {
 	type: "form";
 	title?: string;
@@ -244,6 +267,10 @@ export type LeafBlock =
 	| ImageBlock
 	| ChartBlock
 	| SvgBlock
+	| CodeBlock
+	| DiffBlock
+	| JsonBlock
+	| UnknownBlock
 	| FormBlock
 	| ActionsBlock
 	| TimelineBlock
@@ -465,7 +492,58 @@ function normalizeField(raw: unknown): FormField | null {
 	return field;
 }
 
-function normalizeLeaf(raw: Json, path: string): LeafBlock | null {
+const UNKNOWN_TEXT_MAX = 2000;
+
+/** 不认识的块里的全部字符串字段（含嵌套，`type` 除外）逐行拼成摘要；超长时截断并以省略号结尾。 */
+function unknownText(raw: Json): string {
+	const parts: string[] = [];
+	let length = -1;
+	const walk = (v: unknown, key?: string) => {
+		if (length > UNKNOWN_TEXT_MAX) return;
+		if (typeof v === "string") {
+			if (key === "type" || v.trim() === "") return;
+			parts.push(v);
+			length += v.length + 1;
+		} else if (Array.isArray(v)) {
+			for (const x of v) walk(x);
+		} else if (isObj(v)) {
+			for (const [k, x] of Object.entries(v)) walk(x, k);
+		}
+	};
+	walk(raw);
+	const text = parts.join("\n");
+	return text.length > UNKNOWN_TEXT_MAX
+		? `${text.slice(0, UNKNOWN_TEXT_MAX - 1)}…`
+		: text;
+}
+
+/**
+ * 模型常省掉 `diff --git` 行，只写 `---` / `+++` 文件头；`diffRows` 靠那一行认出文件头，
+ * 没有时会把文件头当成增删行上色，所以整份补丁都没有时逐个文件补上。
+ */
+function gitPatch(patch: string): string {
+	if (/^diff --git /m.test(patch)) return patch;
+	return patch.replace(
+		/^--- ([^\t\n]+).*\n\+\+\+ ([^\t\n]+).*\n(?=@@)/gm,
+		(head, from: string, to: string) => `diff --git ${from} ${to}\n${head}`,
+	);
+}
+
+/** 模型偶尔把对象 / 数组序列化成字符串再给：能解析就还原，否则原样当字符串显示。 */
+function jsonValue(v: unknown): unknown {
+	if (typeof v !== "string" || !/^\s*[[{]/.test(v)) return v;
+	try {
+		return JSON.parse(v);
+	} catch {
+		return v;
+	}
+}
+
+function normalizeLeaf(
+	raw: Json,
+	path: string,
+	partial: boolean,
+): LeafBlock | null {
 	switch (raw.type) {
 		case "heading": {
 			const text = str(raw.text, 200);
@@ -741,6 +819,29 @@ function normalizeLeaf(raw: Json, path: string): LeafBlock | null {
 			if (caption) block.caption = caption;
 			return block;
 		}
+		case "code": {
+			const code = str(raw.code, 20_000)?.replace(/\n+$/, "");
+			if (!code) return null;
+			const block: CodeBlock = { type: "code", path, code };
+			const language = str(raw.language, 40);
+			if (language) block.language = language;
+			return block;
+		}
+		case "diff": {
+			const patch = str(raw.patch, 50_000);
+			return patch?.trim()
+				? { type: "diff", path, patch: gitPatch(patch) }
+				: null;
+		}
+		case "json":
+			// null 是合法的 JSON 值，只有没给 value 才跳过
+			if (raw.value === undefined) return null;
+			return {
+				type: "json",
+				path,
+				value: jsonValue(raw.value),
+				collapsedDepth: clamp(Math.round(num(raw.collapsedDepth) ?? 2), 0, 10),
+			};
 		case "form": {
 			const fields: FormField[] = [];
 			const names = new Set<string>();
@@ -793,7 +894,9 @@ function normalizeLeaf(raw: Json, path: string): LeafBlock | null {
 			return buttons.length ? { type: "actions", path, buttons } : null;
 		}
 		default:
-			return null;
+			// 流式中 type 可能只到了一半（`hea`），不能当成不认识的块
+			if (partial || raw.type === "") return null;
+			return { type: "unknown", path, original: raw, text: unknownText(raw) };
 	}
 }
 
@@ -802,6 +905,7 @@ function normalizeBlocks(
 	parent: string,
 	depth: number,
 	limit: number,
+	partial: boolean,
 ): ViewBlock[] {
 	const out: ViewBlock[] = [];
 	arr(raw)
@@ -811,6 +915,7 @@ function normalizeBlocks(
 				b,
 				parent ? `${parent}.${i}` : String(i),
 				depth,
+				partial,
 			);
 			if (block) out.push(block);
 		});
@@ -828,18 +933,19 @@ function normalizeBlock(
 	raw: unknown,
 	path: string,
 	depth: number,
+	partial: boolean,
 ): ViewBlock | null {
 	if (!isObj(raw) || typeof raw.type !== "string") return null;
 	const t = raw.type;
 	if (t !== "card" && t !== "columns" && t !== "tabs")
-		return normalizeLeaf(raw, path);
+		return normalizeLeaf(raw, path, partial);
 	// depth 是当前块所在的容器层数；容器本身再加一层，超过上限的容器整个跳过
 	if (depth >= MAX_CONTAINER_DEPTH) return null;
 	if (t === "card") {
 		const block: CardBlock = {
 			type: "card",
 			path,
-			blocks: normalizeBlocks(raw.blocks, path, depth + 1, 20),
+			blocks: normalizeBlocks(raw.blocks, path, depth + 1, 20, partial),
 		};
 		const title = str(raw.title, 200);
 		if (title) block.title = title;
@@ -856,6 +962,7 @@ function normalizeBlock(
 					`${path}.c${i}`,
 					depth + 1,
 					20,
+					partial,
 				),
 			}));
 		if (!columns.length) return null;
@@ -877,7 +984,13 @@ function normalizeBlock(
 			return [
 				{
 					label,
-					blocks: normalizeBlocks(tab.blocks, `${path}.t${i}`, depth + 1, 20),
+					blocks: normalizeBlocks(
+						tab.blocks,
+						`${path}.t${i}`,
+						depth + 1,
+						20,
+						partial,
+					),
 				},
 			];
 		});
@@ -886,11 +999,14 @@ function normalizeBlock(
 
 /**
  * 归一化 `render_ui` 的参数（规格来源见 C10）。取不到任何块时返回 null（还在流式开头，或参数完全不对）。
- * 只读取，不修改入参。
+ * 只读取，不修改入参。`partial` 为真表示参数还在流式中：不认识的块类型先跳过，等参数收完再降级显示。
  */
-export function normalizeUiSpec(raw: unknown): UiViewSpec | null {
+export function normalizeUiSpec(
+	raw: unknown,
+	partial = false,
+): UiViewSpec | null {
 	if (!isObj(raw)) return null;
-	const blocks = normalizeBlocks(raw.blocks, "", 0, 40);
+	const blocks = normalizeBlocks(raw.blocks, "", 0, 40, partial);
 	if (!blocks.length) return null;
 	const spec: UiViewSpec = {
 		width: raw.width === "wide" ? "wide" : "normal",
