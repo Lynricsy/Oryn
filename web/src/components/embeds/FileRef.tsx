@@ -17,6 +17,7 @@ import { uiStore } from "../../state/ui";
 import { Icon } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
 import { CARD_ACTION, RefCard, RefPill } from "./RefParts";
+import { SourceNote } from "./SourceNote";
 
 export function FileRef({
 	env,
@@ -86,6 +87,7 @@ export function FileRef({
 			resolved={local && file.path !== null}
 			url={download ?? file.url}
 			snapshotSize={snap?.size}
+			sourceThreadId={snap?.sourceThreadId}
 			onOpen={open}
 			openLabel={t("embed.open")}
 			downloadLabel={t("embed.download")}
@@ -100,6 +102,7 @@ function FileCard({
 	resolved,
 	url,
 	snapshotSize,
+	sourceThreadId,
 	onOpen,
 	openLabel,
 	downloadLabel,
@@ -110,6 +113,7 @@ function FileCard({
 	resolved: boolean;
 	url: string | null;
 	snapshotSize?: number;
+	sourceThreadId?: string;
 	onOpen?(): void;
 	openLabel: string;
 	downloadLabel: string;
@@ -142,6 +146,12 @@ function FileCard({
 							{dir ? " · " : ""}
 							{formatBytes(size)}
 						</span>
+					)}
+					{sourceThreadId && (
+						<>
+							{" · "}
+							<SourceNote threadId={sourceThreadId} />
+						</>
 					)}
 				</>
 			}

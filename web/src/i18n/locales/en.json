@@ -11324,6 +11324,7 @@
 	"embed": {
 		"unavailable": "Unavailable",
 		"unavailableNote": "(unavailable)",
+		"sourceThread": "From",
 		"unavailableAt": "{{path}} (unavailable)",
 		"videoFailed": "Can't play {{name}}",
 		"audioFailed": "Can't play {{name}}",

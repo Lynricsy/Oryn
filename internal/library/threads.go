@@ -55,7 +55,7 @@ func (a ThreadFiles) ReplySource(ctx context.Context, threadID, target string) (
 }
 
 func (a ThreadFiles) source(f File) threads.LibrarySource {
-	return threads.LibrarySource{Path: a.S.path(f.ID), SHA256: f.Sha256, Size: f.Size}
+	return threads.LibrarySource{Path: a.S.path(f.ID), SHA256: f.Sha256, Size: f.Size, SourceThreadID: f.SourceThreadID}
 }
 
 // BindTx 在 q 的事务里把文件绑定到对话，按 ids 顺序返回附件块要列出的文件（Path 为沙箱内路径）。
