@@ -26,6 +26,7 @@ export default function SkillsPage() {
 	];
 	return (
 		<MarkdownCollection
+			id="skills"
 			dir="skills"
 			layout="dir-skill"
 			keyOf={skillKey}

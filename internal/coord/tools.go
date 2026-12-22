@@ -39,6 +39,11 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 	if s.walletLeak(c.ThreadID, c.Name, c.Args) {
 		return failResult(errf(CodeForbidden, walletLeakText))
 	}
+	// 对话密钥同理：Core 已把别名还原成原值，写进别的线程、定时、记录之前在这唯一入口拒绝（chatsecret.go）
+	summary, err := s.chatSecretGate(ctx, c)
+	if err != nil {
+		return failResult(err)
+	}
 	// M26：研究员对话的工具表随运行变化，放行以控制面记下的当前管线为准（表外一律 unknown_tool）；受限的主线只放行
 	// 只读工具与 tell_owner
 	if c.Research != "" {
@@ -68,7 +73,7 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 	// M40：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
 	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。摘要先遮掉本对话取过的卡（填卡的 computer_* 调用带着原值）。
 	if class := toolIntentClass[c.Name]; class != "" {
-		summary := s.walletCards.mask(c.ThreadID, string(c.Args), s.cfg.Now())
+		summary = s.walletCards.mask(c.ThreadID, summary, s.cfg.Now())
 		return s.withIntent(ctx, tc, c.Name, class, summary, func(ctx context.Context) threads.HostToolResult {
 			return s.runHostTool(ctx, tc)
 		})

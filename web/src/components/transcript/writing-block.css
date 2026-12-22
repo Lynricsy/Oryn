@@ -47,7 +47,7 @@
 		opacity: 0.45;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.wb-composing {
 		animation: none;
 	}

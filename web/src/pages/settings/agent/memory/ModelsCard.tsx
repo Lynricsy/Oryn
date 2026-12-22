@@ -69,7 +69,7 @@ export function ModelsCard(): ReactNode {
 	const { t } = useTranslation();
 	const q = useMemoryModels();
 	return (
-		<Group title={t("memoryPage.models.title")}>
+		<Group id="memory-models" title={t("memoryPage.models.title")}>
 			{q.isPending ? (
 				<Spinner />
 			) : q.error ? (

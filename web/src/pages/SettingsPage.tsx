@@ -4,7 +4,13 @@
  * - 手机（compact）：`/settings` 是分组首页，点进分区后页头左侧是返回。
  * 「桌面应用」分区（M6）只在桌面壳内出现，浏览器与移动壳访问时回到设置首页。项目设置在项目分区（`/projects/<id>`）。
  */
-import { type ComponentType, lazy, type ReactNode, Suspense } from "react";
+import {
+	type ComponentType,
+	lazy,
+	type ReactNode,
+	Suspense,
+	useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate } from "react-router";
 import {
@@ -24,6 +30,7 @@ import DesktopSettings from "./settings/DesktopSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/registry";
 import { SettingsNav } from "./settings/SettingsNav";
+import { useRowAnchor } from "./settings/useRowAnchor";
 
 // 首页、账户和常用外观项直接可用，其余分区不让设置首页连带下载编辑器、文件树和转录。
 const VIEWS: Record<SettingsSection, ComponentType> = {
@@ -44,7 +51,7 @@ const VIEWS: Record<SettingsSection, ComponentType> = {
 	"agent-subagents": lazy(() => import("./settings/agent/SubagentsPage")),
 	"agent-instructions": lazy(() => import("./settings/agent/InstructionsPage")),
 	"agent-extensions": lazy(() => import("./settings/agent/ExtensionsPage")),
-	mcp: lazy(() => import("./settings/McpOAuthSettings")),
+	mcp: lazy(() => import("./settings/McpServersSettings")),
 	"agent-memory": lazy(() => import("./settings/agent/MemoryPage")),
 	"agent-config": lazy(() => import("./settings/AgentConfigSettings")),
 	automations: lazy(() => import("./settings/AutomationsSettings")),
@@ -70,6 +77,8 @@ export function SettingsPage({
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
 	const sidebarToggle = useSidebarToggleShown();
+	const contentRef = useRef<HTMLDivElement>(null);
+	useRowAnchor(contentRef);
 	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
 	const chromeLeft = usePageChromeLeft();
 	// 「桌面应用」分区只在桌面壳里有：浏览器与移动壳都没有
@@ -133,7 +142,10 @@ export function SettingsPage({
 					</div>
 				)}
 				<div className="min-h-0 flex-1 overflow-y-auto p-3 pb-safe sm:p-5">
-					<div className="mx-auto flex max-w-3xl flex-col gap-[30px]">
+					<div
+						ref={contentRef}
+						className="mx-auto flex max-w-3xl flex-col gap-[30px]"
+					>
 						<Suspense fallback={<Spinner size={18} />}>
 							{View ? <View /> : <SettingsNav variant="index" />}
 						</Suspense>

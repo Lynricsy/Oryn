@@ -21,7 +21,7 @@ function ConnectionGroup() {
 	const logout = useAsync();
 	const changeServer = changeServerFn();
 	return (
-		<Group title={t("account.connection")}>
+		<Group id="connection" title={t("account.connection")}>
 			<GroupList>
 				{changeServer ? (
 					<GroupRow

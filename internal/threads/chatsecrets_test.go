@@ -130,6 +130,33 @@ func TestChatSecretsReregisteredOnReady(t *testing.T) {
 	assert.Equal(t, [][]string{nil}, fake.calls)
 }
 
+// 主人覆盖密钥后、Core 收到新值之前，别名还会还原成旧值：新旧值都认得。只看字符串值（含嵌套、转义），不看键与数字；
+// 解析不了的参数按含有处理。
+func TestHoldsChatSecret(t *testing.T) {
+	f := newFixture(t, Config{})
+	fake := &fakeChatSecrets{vals: []secrets.ChatValue{{ID: "k", Value: "old\n\"1\""}}}
+	f.s.SetChatSecrets(fake)
+	th := f.thread(f.orb("ready"), StateIdle)
+	attach(th, fakeAgent(16), apigen.AgentStatusReady)
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"use @s:k"}`), noReply))
+	fake.mu.Lock()
+	fake.vals = []secrets.ChatValue{{ID: "k", Value: "4242"}}
+	fake.mu.Unlock()
+
+	for args, want := range map[string]bool{
+		`{"a":[{"b":"x old\n\"1\" y"}]}`:      true,
+		`{"a":"\u006fld\u000a\u00221\u0022"}`: true,
+		`{"a":"url/4242@h"}`:                  true,
+		`{"a":"`:                              true,
+		`{"4242":"x","n":4242}`:               false,
+		`{"a":"clean"}`:                       false,
+	} {
+		got, err := f.s.HoldsChatSecret(f.ctx, th.id, []byte(args))
+		require.NoError(t, err)
+		assert.Equal(t, want, got, args)
+	}
+}
+
 // 客户端不能直接下发 oryn_register_secret（明文只经 /chat-secrets 进控制面）。
 func TestRegisterSecretManaged(t *testing.T) {
 	route, _ := RouteCommand(json.RawMessage(`{"type":"oryn_register_secret","secretId":"x","value":"y"}`))

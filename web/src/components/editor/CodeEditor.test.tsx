@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
+import { themeStore } from "../../state/theme";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import CodeEditor from "./CodeEditor";
 
@@ -53,6 +54,20 @@ describe("CodeEditor", () => {
 		);
 		expect(viewOf(container).state.doc.toString()).toBe("v2 reloaded");
 		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it("字号随文字大小设置实时变化，不重建编辑器", () => {
+		const { container } = render(<CodeEditor value="x" path="a.ts" />);
+		const view = viewOf(container);
+		const px = () => Number.parseFloat(getComputedStyle(view.dom).fontSize);
+		try {
+			expect(px()).toBeCloseTo(12.5);
+			act(() => themeStore.getState().setDisplay({ textScale: "l" }));
+			expect(px()).toBeCloseTo(12.5 * 1.125);
+			expect(viewOf(container)).toBe(view);
+		} finally {
+			act(() => themeStore.getState().setDisplay({ textScale: "m" }));
+		}
 	});
 
 	it("jumpTo：选中该行；n 变化再跳一次；超出末行取末行", () => {

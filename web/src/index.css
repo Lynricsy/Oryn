@@ -2,6 +2,10 @@
 
 @import "./styles/tokens.css";
 
+/* 减少动效看 <html data-motion>（设置或系统，见 lib/motion.ts），不直接看媒体查询 */
+@custom-variant motion-reduce (&:where([data-motion="reduce"] *));
+@custom-variant motion-safe (&:where(:root:not([data-motion="reduce"]) *));
+
 /* Nerd Font 符号（omp 标题卡图标等私有区字形）：只覆盖私有区，出现时才下载 */
 @font-face {
 	font-family: "Symbols Nerd Font Mono";
@@ -143,6 +147,8 @@ body,
  */
 html {
 	overflow: hidden;
+	/* 文字大小三档：rem 随根字号走，样式表里写死的 px 字号由 vite.text-scale.ts 乘上同一个系数 */
+	font-size: calc(100% * var(--text-scale));
 }
 
 body {
@@ -159,7 +165,7 @@ body {
 
 /*
  * 浮窗（快速提问小窗、托盘面板，lib/float-surface.ts）：窗口本身透明，内容画在一块带边线与圆角的 .float-surface 上。
- * 有材质（macOS 毛玻璃、Windows 11 合成层模糊）时面板令牌换成半透明，让背后的模糊透出来；实色时与主界面同一套令牌。
+ * 有材质（macOS 毛玻璃、Windows 11 合成层模糊）时面板令牌换成半透明，让背后的模糊透出来；实色或减少透明时与主界面同一套令牌。
  * 无层：要压过 @layer 里的 body 底色与 Tailwind 工具类。
  */
 :root[data-float] body {
@@ -296,7 +302,7 @@ body {
 		max-height: 32px;
 	}
 }
-@media (prefers-reduced-motion: no-preference) {
+:where(:root:not([data-motion="reduce"])) {
 	.quick-chat .morph-late {
 		animation: morph-late 420ms ease-out;
 	}
@@ -314,26 +320,29 @@ body {
  * 输入坞（.glass-dock）：主界面里它压在不透明的转录上，薄底色加模糊就是一块实在的磨砂板；浮窗里底下是透明页面，
  * backdrop-filter 取不到桌面，照搬薄底色会透成一层薄纱。这里给它近乎不透明的底，叠在面板上与主界面观感一致。
  */
-:root[data-float]:is(
+:root[data-float]:not([data-transparency="reduce"]):is(
 	[data-material="vibrancy"],
 	[data-material="acrylic"],
 	[data-material="glass"]
 ) {
 	--dock-bg: oklch(0.992 0.003 var(--tint-h) / 0.82);
 }
-:root[data-float][data-theme="dark"]:is(
+:root[data-float]:not([data-transparency="reduce"])[data-theme="dark"]:is(
 	[data-material="vibrancy"],
 	[data-material="acrylic"],
 	[data-material="glass"]
 ) {
 	--dock-bg: oklch(0.18 0.011 var(--tint-h) / 0.82);
 }
-:root[data-float]:is([data-material="vibrancy"], [data-material="acrylic"]) {
+:root[data-float]:not([data-transparency="reduce"]):is(
+	[data-material="vibrancy"],
+	[data-material="acrylic"]
+) {
 	--bg: transparent;
 	--panel: oklch(0.992 0.003 var(--tint-h) / 0.55);
 	--raised: oklch(0.972 0.005 var(--tint-h) / 0.6);
 }
-:root[data-float][data-theme="dark"]:is(
+:root[data-float]:not([data-transparency="reduce"])[data-theme="dark"]:is(
 	[data-material="vibrancy"],
 	[data-material="acrylic"]
 ) {
@@ -344,12 +353,14 @@ body {
  * Linux 玻璃（有合成器时）：窗口透明，背后能不能模糊看合成器（KWin、开了 blur 的 picom 会模糊，GNOME 不会），
  * 所以底色比系统材质更实，没有模糊时字也压得住。
  */
-:root[data-float][data-material="glass"] {
+:root[data-float]:not([data-transparency="reduce"])[data-material="glass"] {
 	--bg: transparent;
 	--panel: oklch(0.992 0.003 var(--tint-h) / 0.8);
 	--raised: oklch(0.972 0.005 var(--tint-h) / 0.82);
 }
-:root[data-float][data-theme="dark"][data-material="glass"] {
+:root[data-float]:not(
+	[data-transparency="reduce"]
+)[data-theme="dark"][data-material="glass"] {
 	--panel: oklch(0.195 0.012 var(--tint-h) / 0.78);
 	--raised: oklch(0.225 0.013 var(--tint-h) / 0.82);
 }
@@ -881,7 +892,11 @@ main.pt-safe[data-safe-bleed] {
 			background: var(--panel);
 		}
 	}
-	@media (prefers-reduced-transparency: reduce) {
+	:root[data-transparency="reduce"] {
+		--dock-bg: var(--panel);
+		--dock-filter: none;
+	}
+	:where(:root[data-transparency="reduce"]) {
 		.glass::before {
 			background: var(--panel);
 			-webkit-backdrop-filter: none;
@@ -996,7 +1011,7 @@ main.pt-safe[data-safe-bleed] {
 			border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 		}
 	}
-	@media (prefers-reduced-transparency: reduce) {
+	:where(:root[data-transparency="reduce"]) {
 		.veil {
 			display: none;
 		}
@@ -1259,7 +1274,8 @@ main.pt-safe[data-safe-bleed] {
 			display: none;
 		}
 	}
-	@media (prefers-reduced-transparency: reduce) {
+	:where(:root[data-transparency="reduce"]) {
+		/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 		.glass-sidebar {
 			box-shadow:
 				0 0 0 1px var(--line),
@@ -1540,7 +1556,7 @@ main.pt-safe[data-safe-bleed] {
 	will-change: opacity;
 	animation: agent-ring-breathe 2.4s var(--ease) infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.agent-ring-arc {
 		stroke-dasharray: none;
 	}
@@ -2048,7 +2064,7 @@ main.pt-safe[data-safe-bleed] {
 	will-change: opacity;
 	animation: caret-blink 1.06s steps(1) infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.caret-blink {
 		animation: none;
 	}
@@ -2070,7 +2086,7 @@ main.pt-safe[data-safe-bleed] {
 .typing-dot {
 	animation: typing-dot 1.2s var(--ease) infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.typing-dot {
 		animation: none;
 	}
@@ -2199,7 +2215,7 @@ main.pt-safe[data-safe-bleed] {
 		translate: 223% 0;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.view-composing-sweep {
 		display: none;
 	}
@@ -2554,7 +2570,7 @@ main.pt-safe[data-safe-bleed] {
 		opacity: 0;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.live-leave {
 		display: none;
 	}
@@ -2682,11 +2698,14 @@ main.pt-safe[data-safe-bleed] {
 	display: none;
 }
 /* 减少动态效果：插入符不闪、光不扫，点阵中央留一束静止的主题色；交接改为整体淡出（boot-splash.ts） */
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	.boot-splash-caret,
-	.boot-splash-sweep {
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
+		.boot-splash-sweep {
 		animation: none;
 	}
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	.boot-splash-sweep {
 		translate: 33% 0;
 	}
@@ -2705,7 +2724,8 @@ main.pt-safe[data-safe-bleed] {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	*,
 	*::before,
 	*::after {
@@ -2789,7 +2809,7 @@ main.pt-safe[data-safe-bleed] {
 	display: inline-block;
 	animation: role-pop 160ms var(--ease) 200ms both;
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	/* 减少动效时只保留颜色变化：描边闪色不是位移，照常播放；滑块不滑、名字不弹 */
 	.glass[data-role-flash] {
 		/* biome-ignore lint/complexity/noImportantStyles: 压过全局减少动效规则里的 1ms */
@@ -2819,7 +2839,7 @@ main.pt-safe[data-safe-bleed] {
 			opacity: 0;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
+	:where(:root[data-motion="reduce"]) {
 		/* 减少动态：轨道不滑（全局规则把过渡压成 0s），新分区改为淡入。分层里的 !important 优先于全局规则里未分层的 !important */
 		.section-pane[data-active] {
 			animation: section-fade 150ms ease-out both;
@@ -2888,6 +2908,49 @@ main.pt-safe[data-safe-bleed] {
 		inset 0 1px 0 var(--glass-hi),
 		var(--sh-xl);
 }
+/* 减少透明：其余用工具类写的毛玻璃（遮罩、浮在图片上的角标与工具条）关掉模糊，半透明面板换成实色；遮罩保留压暗 */
+:where(:root[data-transparency="reduce"]) {
+	.title-menu {
+		background: var(--panel);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+	[class*="backdrop-blur"] {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+	[class*="backdrop-blur"]:is(
+			[class*="bg-panel/"],
+			[class*="bg-accent-soft/"]
+		) {
+		background-color: var(--panel);
+	}
+	[class*="backdrop-blur"]:is(
+			[class*="bg-[#12151c]/"],
+			[class*="bg-[#141821]/"],
+			[class*="bg-black/"]
+		) {
+		background-color: #12151c;
+	}
+}
+
+/* 设置搜索跳到的那一行（pages/settings/useRowAnchor.ts 挂 data-settings-hit，1.8s 后撤掉） */
+[data-settings-row] {
+	scroll-margin-top: 12px;
+	outline: 2px solid transparent;
+	outline-offset: -2px;
+	transition:
+		outline-color 300ms ease-out,
+		background-color 300ms ease-out;
+}
+section[data-settings-row] {
+	border-radius: 22px;
+	outline-offset: 6px;
+}
+[data-settings-row][data-settings-hit] {
+	outline-color: var(--ring);
+	background-color: var(--accent-soft);
+}
 
 /* 进度只给本层平移用，逐帧变化不能把样式失效传播到整棵转录和分区列表。 */
 @property --sink-p {
@@ -2947,7 +3010,7 @@ main.pt-safe[data-safe-bleed] {
 		scale: 0.94;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	/* 减少动态效果：助手点阵不呼吸、线上没有流光（只靠颜色区分对象）；线出场改为淡入 */
 	.home-stage[data-target="assistant"] .home-dots::before {
 		animation: none;
@@ -3010,7 +3073,7 @@ main.pt-safe[data-safe-bleed] {
 		translate: 0 -5px;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.inbox-intro,
 	.inbox-arrive,
 	.inbox-pop {
@@ -3099,7 +3162,7 @@ main.pt-safe[data-safe-bleed] {
 		10px -10px,
 		-10px 0;
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.attachment-chip-in,
 	.attachment-indeterminate::after,
 	.file-drop-overlay,

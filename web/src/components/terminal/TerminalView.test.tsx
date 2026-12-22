@@ -5,6 +5,7 @@ import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
 import { THEME_EVENT } from "../../lib/theme-event";
 import { type TerminalSession, terminalHub } from "../../state/terminals";
+import { themeStore } from "../../state/theme";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { TerminalView } from "./TerminalView";
 
@@ -79,6 +80,44 @@ describe("TerminalView", () => {
 		} finally {
 			vi.useRealTimers();
 			Reflect.deleteProperty(document, "fonts");
+		}
+	});
+
+	it("文字大小设置变化：换字号后立即重新 fit；卸载后不再响应", () => {
+		const order: string[] = [];
+		const term = {
+			cols: 80,
+			rows: 24,
+			write: vi.fn(),
+			reset: vi.fn(),
+			resize: vi.fn(),
+			dispose: vi.fn(),
+			text: () => "",
+			mount: vi.fn(),
+			propose: vi.fn(() => ({ cols: 70, rows: 20 })),
+			rescale: vi.fn(() => void order.push("rescale")),
+		};
+		vi.spyOn(terminalHub, "ensure").mockReturnValue({
+			term,
+			refit: null,
+		} as unknown as TerminalSession);
+		vi.spyOn(terminalHub, "claimSize").mockImplementation(() => {});
+		const fitted = vi
+			.spyOn(terminalHub, "fitted")
+			.mockImplementation(() => void order.push("fit"));
+		const view = render(
+			<TerminalView threadId="T-1" terminalId="t1" autoFocus={false} />,
+		);
+		try {
+			order.length = 0;
+			themeStore.getState().setDisplay({ textScale: "l" });
+			expect(order).toEqual(["rescale", "fit"]);
+			expect(fitted).toHaveBeenCalledWith("T-1", "t1", { cols: 70, rows: 20 });
+			view.unmount();
+			themeStore.getState().setDisplay({ textScale: "s" });
+			expect(order).toEqual(["rescale", "fit"]);
+		} finally {
+			themeStore.getState().setDisplay({ textScale: "m" });
 		}
 	});
 
