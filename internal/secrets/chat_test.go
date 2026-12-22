@@ -235,6 +235,49 @@ func TestChatSecretsThreadSecrets(t *testing.T) {
 	assert.Contains(t, vals, secrets.ChatValue{ID: "k", Value: "global-k"})
 }
 
+// Space 的协调线程自己没有项目：项目密钥按 Space 的项目解析、复用与注销；Space 换项目后不再解析到旧项目的。
+func TestChatSecretsSpaceProject(t *testing.T) {
+	ctx := context.Background()
+	c, st := newChatSecrets(t)
+	createProject(t, st, "prj_a", "a")
+	createProject(t, st, "prj_b", "b")
+	createThread(t, st, "T-space", nil)
+	createThread(t, st, "T-none", nil)
+	_, err := st.DB.ExecContext(ctx, `INSERT INTO spaces (id, name, project_id, thread_id, created_at, updated_at)
+		VALUES ('spc_a', 'S', 'prj_a', 'T-space', 1, 1)`)
+	require.NoError(t, err)
+	for _, in := range []secrets.ChatCreate{
+		{Value: "value-of-a", Scope: secrets.ChatScopeProject, Name: "k", ProjectID: "prj_a"},
+		{Value: "value-of-b", Scope: secrets.ChatScopeProject, Name: "k", ProjectID: "prj_b"},
+	} {
+		_, _, err := c.Create(ctx, in)
+		require.NoError(t, err)
+	}
+
+	vals, err := c.ThreadSecrets(ctx, "T-space", []string{"k"})
+	require.NoError(t, err)
+	assert.Equal(t, []secrets.ChatValue{{ID: "k", Value: "value-of-a"}}, vals)
+	vals, err = c.ThreadSecrets(ctx, "T-none", []string{"k"})
+	require.NoError(t, err)
+	assert.Empty(t, vals, "不属于 Space 的无项目线程解析不到项目密钥")
+
+	// 在协调对话里粘贴同一个值：复用 Space 项目的命名密钥
+	m, reused, err := c.Create(ctx, secrets.ChatCreate{Value: "value-of-a", ThreadID: "T-space"})
+	require.NoError(t, err)
+	assert.True(t, reused)
+	assert.Equal(t, "k", m.ID)
+
+	_, err = st.DB.ExecContext(ctx, `UPDATE spaces SET project_id = 'prj_b' WHERE id = 'spc_a'`)
+	require.NoError(t, err)
+	vals, err = c.ThreadSecrets(ctx, "T-space", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []secrets.ChatValue{{ID: "k", Value: "value-of-b"}}, vals)
+
+	_, revoked, err := c.Delete(ctx, secrets.ChatScopeProject, "prj_b", "k")
+	require.NoError(t, err)
+	assert.Equal(t, []secrets.ChatRevoked{{ThreadID: "T-space"}}, revoked)
+}
+
 // 未绑定的线程级密钥 24 小时后由清理回收；绑定过的、命名的保留。
 func TestChatSecretsUnboundCleanup(t *testing.T) {
 	ctx := context.Background()
