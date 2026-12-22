@@ -302,8 +302,9 @@ export const Composer = memo(function Composer({
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];
 	const threadProjectId = useIndex((s) => s.threads[threadId]?.projectId);
+	const projectId = space?.projectId ?? threadProjectId;
 	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
-	const project = useThreadProject(space?.projectId ?? threadProjectId);
+	const project = useThreadProject(projectId);
 	const [caret, setCaret] = useState(0);
 	const tok = useComposerTokens({
 		get: () => {
@@ -315,7 +316,7 @@ export const Composer = memo(function Composer({
 		inputRef: ref,
 		onCaret: setCaret,
 		threadId,
-		projectId: threadProjectId,
+		projectId,
 		addFiles: canAttach ? (files) => void att.addFiles(files) : undefined,
 		removeAttachments: (keys) => {
 			for (const k of keys) discardAttachment(k);
@@ -345,7 +346,7 @@ export const Composer = memo(function Composer({
 	// `@` 提及调色板：选中候选插入提及占位；「新建密钥…」打开掩码输入对话框（输入 `/` 命令时不启用）
 	const mention = useMentionMenu({
 		threadId,
-		projectId: threadProjectId,
+		projectId,
 		text,
 		caret,
 		insertToken: tok.insertToken,
