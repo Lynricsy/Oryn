@@ -41,7 +41,14 @@ import {
 	subscribeComposerContent,
 } from "./composer-drafts";
 import { showToast } from "./toasts";
-import { applyWithheld, resetWithheld, resumeWithheld } from "./withheld";
+import {
+	applyWithheld,
+	getWithheld,
+	isUnsure,
+	resetWithheld,
+	resumeWithheld,
+	withheldMarks,
+} from "./withheld";
 
 export type ServerComposerDraft = Schemas["ComposerDraft"];
 export type ComposerConflict = Schemas["ComposerConflict"];
@@ -219,6 +226,11 @@ function save(threadId: string, keepalive = false): Promise<void> {
 			} else if (localKey(threadId) === key) {
 				// 被拒且输入框还是那份：换成主草稿，被拒的内容在冲突副本里等主人处理
 				applyRemote(threadId, r, res.draft);
+				const held = withheldCount(threadId, res.draft.state);
+				if (held > 0)
+					showToast({
+						text: i18n.t("composer.sync.replacedWithheld", { count: held }),
+					});
 			}
 		} catch (e) {
 			if (e instanceof ApiError && e.code === "invalid_composer_draft") {
@@ -273,6 +285,39 @@ async function load(threadId: string): Promise<void> {
 		r.loading = null;
 	});
 	return r.loading;
+}
+
+/** 一份草稿里不可发送的附件数。 */
+export function withheldCount(threadId: string, state: string): number {
+	const record = getWithheld(threadId);
+	return decodeSyncState(state).attachments.filter(
+		(a) => withheldMarks(record, a).length > 0,
+	).length;
+}
+
+/** 草稿与冲突副本里因为无法确认来源而不发送的图片：条目 key → 文件名。 */
+export function unsureImages(threadId: string): Map<string, string> {
+	const record = getWithheld(threadId);
+	const all = [
+		...getComposerDraft(threadId).attachments,
+		...(conflictsStore.getState()[threadId] ?? NO_CONFLICTS).flatMap(
+			(c) => decodeSyncState(c.state).attachments,
+		),
+	];
+	return new Map(
+		all
+			.filter((a) => isUnsure(withheldMarks(record, a)))
+			.map((a) => [a.key, a.name]),
+	);
+}
+
+/**
+ * 取回最新的草稿、存好本机的改动：别的设备先改过草稿的话，输入框在这里就换成那一版，之后的操作基于它。
+ * 标注完成、副本放进草稿之前调用，免得副本刚放进去就随被拒的保存一起换掉。
+ */
+export async function settleComposerSync(threadId: string): Promise<void> {
+	await load(threadId);
+	await save(threadId);
 }
 
 let installed = false;

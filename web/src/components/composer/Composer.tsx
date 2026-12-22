@@ -113,6 +113,8 @@ import {
 	endComposerSend,
 	refreshComposer,
 	settleComposerSave,
+	settleComposerSync,
+	unsureImages,
 } from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
 import {
@@ -126,13 +128,13 @@ import {
 } from "../../state/stores";
 import { subagentFiles } from "../../state/subagent-entries";
 import type { HeldReason } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
-	getWithheld,
 	newWithholdMark,
+	recordDerivation,
 	releaseAttachments,
 	settleWithheld,
-	withheldMarks,
 	withheldRefs,
 	withholdAttachments,
 } from "../../state/withheld";
@@ -274,6 +276,10 @@ export const Composer = memo(function Composer({
 		origin: AnnotateOrigin;
 		/** 副本没被采用，原图已从草稿移除 */
 		refused?: boolean;
+		/** 打开时原图的条目 key 与附件 id：标注途中草稿可能换成别的设备的版本，条目随之不在了 */
+		refs: readonly string[];
+		/** 打开时已有的「无法确认来源」的图片，完成后只提示新出现的 */
+		unsure: ReadonlyMap<string, string>;
 	} | null>(null);
 	/** 这次标注眼下的打码在原图上加的不可发送标记；没有打码（或撤销了）时为空。 */
 	const redactMark = useRef<string | null>(null);
@@ -704,28 +710,42 @@ export const Composer = memo(function Composer({
 			name: item.name,
 			src,
 			origin: source.uploaded ? "uploaded" : "local",
+			refs: withheldRefs(item),
+			unsure: unsureImages(threadId),
 		});
 		redactMark.current = null;
 	};
 
+	/** 正在标注的原图的条目 key 与附件 id。 */
+	const annotatedRefs = (): readonly string[] => {
+		const item = draftRef.current.items.find((i) => i.key === annotating?.key);
+		return item ? withheldRefs(item) : (annotating?.refs ?? []);
+	};
+
 	/**
-	 * 标注层里有打码时，原图立即登记为不可发送：切线程、关页面、别的设备接手都不会把它发出去。撤销打码只撤这次加的标记，
-	 * 别处加的不动；撤销过的标记不能再用，重画时换一个。
+	 * 标注层里有打码时，原图立即登记为不可发送（同一张图的其他未打码版本由服务端一并登记）：切线程、关页面、别的设备接手都不会
+	 * 把它发出去。撤销打码从全部版本上撤回这次加的标记，别处加的不动；撤销过的标记不能再用，重画时换一个。
 	 */
 	const onRedactedChange = (redacted: boolean) => {
-		const item = att.items.find((i) => i.key === annotating?.key);
+		const refs = annotatedRefs();
 		const mark = redactMark.current;
-		if (!item || redacted === (mark !== null)) return;
+		if (refs.length === 0 || redacted === (mark !== null)) return;
 		if (mark === null) {
 			redactMark.current = newWithholdMark();
-			withholdAttachments(threadId, withheldRefs(item), [redactMark.current]);
+			withholdAttachments(threadId, refs, [redactMark.current]);
 		} else {
-			redactMark.current = null;
-			// 撤不掉时原图仍不可发送，主人可以在附件条上恢复
-			void releaseAttachments(threadId, withheldRefs(item), [mark]).catch(
-				() => undefined,
-			);
+			withdrawRedaction();
 		}
+	};
+
+	/** 这次打码没有完成：撤回它的标记。撤不掉时图片仍不可发送，主人可以在附件条上恢复。 */
+	const withdrawRedaction = () => {
+		const mark = redactMark.current;
+		if (mark === null) return;
+		redactMark.current = null;
+		void releaseAttachments(threadId, annotatedRefs(), [mark], true).catch(
+			() => undefined,
+		);
 	};
 
 	const closeAnnotator = () => {
@@ -736,29 +756,53 @@ export const Composer = memo(function Composer({
 	 * 标注完成：副本替换原附件（原图摘出草稿、删除上传，不随消息发送），输入框里指向原图的占位改指副本；
 	 * 草稿里不再留任何引用原图的占位或附件 id。替换成功才关掉标注层；没替换（副本超限、原附件已不在）时返回原因，
 	 * 标注层保留编辑供重试，原图不再可发送。
-	 * 原图的不可发送登记在服务端存好之前副本不进草稿：没存上时抛出，标注层显示原因，可以再点「完成」。
-	 * 没有打码的副本仍带着原图的内容：原图别处来的标记跟到副本上。
+	 * 副本的来源在服务端存好之前副本不进草稿：没存上时抛出，标注层显示原因，可以再点「完成」。
+	 * 放进草稿之前先与服务端对齐：别的设备改过草稿时输入框换成那一版，原图可能已不在里面，这时副本加在末尾并说明；
+	 * 那一版里没打码的图由来源关系标为不可发送。
 	 */
-	const finishAnnotation = async (file: File): Promise<string | undefined> => {
+	const finishAnnotation = async (
+		file: File,
+		redacted: boolean,
+	): Promise<string | undefined> => {
 		const cur = annotating;
 		if (!cur) return;
 		const key = newAttachmentKey();
-		const item = draftRef.current.items.find((i) => i.key === cur.key);
-		if (item?.withheld)
-			withholdAttachments(
-				threadId,
-				redactMark.current ? withheldRefs(item) : [key],
-				withheldMarks(getWithheld(threadId), item),
-			);
-		await settleWithheld(threadId);
+		await recordDerivation(
+			threadId,
+			{ key, name: file.name },
+			{ refs: annotatedRefs(), redacted },
+		);
+		await settleComposerSync(threadId);
+		// 对齐时换上的附件由 effect 放进附件条，先让它落地
+		flushSync(() => undefined);
 		const inFlight =
 			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
-		const refused = att.replace(cur.key, key, file, { keepUpload: inFlight });
+		const { refused, appended } = att.replace(cur.key, key, file, {
+			keepUpload: inFlight,
+		});
 		if (refused !== undefined) {
 			setAnnotating({ ...cur, refused: true });
 			return refused;
 		}
+		redactMark.current = null;
 		closeAnnotator();
+		if (appended)
+			showToast({
+				text: t(
+					redacted
+						? "imageAnnotator.appendedRedacted"
+						: "imageAnnotator.appended",
+				),
+			});
+		const unsure = [...unsureImages(threadId)].filter(
+			([k]) => !cur.unsure.has(k),
+		);
+		if (unsure.length > 0)
+			showToast({
+				text: t("attachments.unsureNotice", {
+					names: unsure.map(([, name]) => name).join(t("attachments.nameSep")),
+				}),
+			});
 		const { tokens: table } = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
 			tokens: table.map((x) =>
@@ -1767,6 +1811,7 @@ export const Composer = memo(function Composer({
 										closeAnnotator();
 									},
 									onKeep: () => {
+										withdrawRedaction();
 										att.release(annotating.key);
 										closeAnnotator();
 									},

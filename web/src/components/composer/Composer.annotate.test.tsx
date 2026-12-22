@@ -432,6 +432,7 @@ describe("附件的标注副本（T28）", () => {
 				name: i18n.t("attachments.sendOriginal", { name: "shot.png" }),
 			}),
 		);
+		click(i18n.t("attachments.restoreConfirm"));
 		await waitFor(() =>
 			expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull(),
 		);

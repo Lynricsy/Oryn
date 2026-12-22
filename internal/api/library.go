@@ -93,7 +93,11 @@ func (s *Server) UploadAssistantFile(w http.ResponseWriter, r *http.Request, par
 			return
 		}
 	}
-	f, err := svc.Upload(r.Context(), params.Name, threadID, http.MaxBytesReader(w, r.Body, library.MaxBytes))
+	itemKey, ok := uploadItemKey(w, params.ItemKey)
+	if !ok {
+		return
+	}
+	f, err := svc.UploadItem(r.Context(), params.Name, threadID, itemKey, http.MaxBytesReader(w, r.Body, library.MaxBytes))
 	if err != nil {
 		writeLibraryErr(w, r, err)
 		return

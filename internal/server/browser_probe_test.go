@@ -31,7 +31,9 @@ type webProbeManifest struct {
 	// Orb 上跑着项目仓库，脚本在它上面开工作线程（附件走线程附件）；Space 是 Space 协调对话（附件走文件库）。
 	Orb   string `json:"orb"`
 	Space string `json:"space"`
-	Done  string `json:"done"`
+	// Home 是这台 orb 的家目录：脚本从 agent 的会话文件与投递下来的附件看它实际收到了什么图片。
+	Home string `json:"home"`
+	Done string `json:"done"`
 }
 
 func TestWebCSPProbeServer(t *testing.T) {
@@ -87,12 +89,12 @@ func TestWebCSPProbeServer(t *testing.T) {
 		close(finished)
 	}), "")
 	defer ctl.Close()
-	b, err := json.Marshal(webProbeManifest{URL: s.cfg.PublicURL, Session: session, Orb: orb, Space: sp.ThreadID, Done: ctl.URL})
+	b, err := json.Marshal(webProbeManifest{URL: s.cfg.PublicURL, Session: session, Orb: orb, Space: sp.ThreadID, Home: s.drv.HomeDir(orb), Done: ctl.URL})
 	require.NoError(t, err)
 	// 先写临时文件再改名：脚本看到文件时内容已完整
 	require.NoError(t, os.WriteFile(out+".tmp", b, 0o600))
 	require.NoError(t, os.Rename(out+".tmp", out))
-	limit := 5 * time.Minute
+	limit := 10 * time.Minute
 	if d, err := time.ParseDuration(os.Getenv("ORYN_WEB_CSP_PROBE_HOLD")); err == nil {
 		limit = d // 本地手工排查时让控制面多留一会儿
 	}

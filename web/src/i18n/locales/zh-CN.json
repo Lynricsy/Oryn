@@ -826,7 +826,11 @@
 			"empty": "（空草稿）",
 			"insert": "插到光标处",
 			"replace": "替换当前",
-			"dismiss": "丢弃"
+			"dismiss": "丢弃",
+			"replacedWithheld_one": "草稿换成了另一台设备的版本，其中 {{count}} 张图片没有打码，不会发送。这台设备的内容在输入框上方",
+			"replacedWithheld_other": "草稿换成了另一台设备的版本，其中 {{count}} 张图片没有打码，不会发送。这台设备的内容在输入框上方",
+			"conflictWithheld_one": "其中 {{count}} 张图片没有打码，不会发送",
+			"conflictWithheld_other": "其中 {{count}} 张图片没有打码，不会发送"
 		},
 		"prediction": "预测的下一条消息：{{text}}。按 Tab 或 → 插入。",
 		"predictionCycle": "按 Tab 换下一条预测"
@@ -2365,7 +2369,7 @@
 		"use_oryn_fork": "请使用 Oryn 的分叉功能",
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
 		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
-		"attachment_withheld": "消息里有一张打过码的原图，所以没有发送。请移除它，或在附件条上恢复原图后再发",
+		"attachment_withheld": "消息没有发送：里面有一张图没有打码，而这张图的某个版本打过码。请移除它，或在附件条上恢复后再发",
 		"orb_unavailable": "orb 不可用",
 		"disconnected": "未连接到服务器",
 		"timeout": "请求超时",
@@ -6943,15 +6947,15 @@
 		"fileOnly": "仅文件",
 		"remove": "移除 {{name}}",
 		"waitUpload": "附件仍在上传，请稍候再发送",
-		"withheldUnsaved": "没能保存「原图不可发送」，所以没有继续，内容都还在。请检查网络后重试",
-		"restoreFailed": "没能恢复原图，它仍不会发送：{{error}}",
+		"withheldUnsaved": "没能保存图片的来源或「不可发送」记录，所以没有继续，内容都还在。请检查网络后重试",
+		"restoreFailed": "没能恢复这张图片，它仍不会发送：{{error}}",
 		"notForAssistant": "系统分享的附件只能发给普通线程",
 		"notForThread": "助手文件库里的文件只能发给全局助手、Bot 与 Space 对话",
 		"onOtherDevice": "这张图片只在另一台设备上（没有上传），从这里发送时不会带上",
-		"withheld": "打过码的原图，不会随消息发送",
-		"withheldOnly": "没有可发送的内容：打过码的原图不会发送。请恢复它，或移除它。",
+		"withheld": "没有打码，不会发送：同一张图的某个版本打过码。可以移除、打码或恢复",
+		"withheldOnly": "没有可发送的内容：附件里的图片没有打码，不会发送。请给它打码、恢复它，或移除它。",
 		"restoreOriginal": "恢复",
-		"sendOriginal": "恢复发送原图 {{name}}",
+		"sendOriginal": "恢复发送 {{name}}",
 		"inMessage": "消息附件",
 		"title": "附件",
 		"empty": "这个线程还没有附件",
@@ -6959,7 +6963,14 @@
 		"delete": "删除",
 		"deleteConfirm": "删除附件 {{name}}？",
 		"deleteConfirmBody": "orb 内的副本也会被删除。",
-		"hint": "附件保存在 Oryn 中、随线程保留，不会进入仓库；删除线程时一并删除。"
+		"hint": "附件保存在 Oryn 中、随线程保留，不会进入仓库；删除线程时一并删除。",
+		"unsure": "先不发送：无法确认它和打过码的图是不是同一张。无关就恢复，否则移除",
+		"unsureNotice": "无法确认 {{names}} 和刚打码的图是不是同一张，先不发送。无关的话，在附件条上点「恢复」",
+		"nameSep": "、",
+		"restoreTitle": "恢复发送这张图片？",
+		"restoreBody": "「{{name}}」没有打码，恢复后会原样随消息发送。只恢复下面这一张，这张图的其他未打码版本仍不发送。",
+		"restoreUnsure": "「{{name}}」和打过码的图名字相近，没有来源记录。请确认下面这张里没有要遮住的内容。只恢复这一张。",
+		"restoreConfirm": "恢复这一张"
 	},
 	"portal": {
 		"toolbar": "Portal 工具条",
@@ -11786,7 +11797,10 @@
 			"uploaded": "原图已上传到 Oryn，但不会随消息发送：完成后草稿里的原图会换成这份标注副本（导出的 PNG 不带原图的 EXIF 等元数据）。",
 			"local": "原图只在本机草稿里，没有上传：完成后草稿里的原图会换成这份标注副本（导出的 PNG 不带原图的 EXIF 等元数据）。",
 			"chat": "标注副本会作为新附件加入当前线程的草稿，原图保持不变（导出的 PNG 不带原图的 EXIF 等元数据）。"
-		}
+		},
+		"redactedNote": "画了打码后，这张图没有打码的版本都不再随消息发送。",
+		"appended": "草稿刚换成了另一台设备的版本，标注副本加在了最后",
+		"appendedRedacted": "草稿刚换成了另一台设备的版本，打码副本加在了最后；这张图没有打码的版本不会发送"
 	},
 	"imageRead": {
 		"gone": "图片地址已失效，请重新打开",

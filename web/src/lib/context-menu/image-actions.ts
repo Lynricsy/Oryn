@@ -6,6 +6,8 @@ import i18n from "../../i18n";
 import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
+import { setFileOrigin } from "../../state/withheld";
+import { fileIdOfSrc } from "../attachments";
 import { readImageBlob } from "../image-blob";
 import { openShareSheet } from "../share-sheet";
 import type { MenuGroup } from "./types";
@@ -141,6 +143,8 @@ export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
 							`image-${Date.now()}.${extOf(src, blob.type)}`,
 							{ type: blob.type || "image/png" },
 						);
+						const id = fileIdOfSrc(src);
+						if (id) setFileOrigin(file, { refs: [id], redacted: false });
 						enqueueComposerFiles(askThreadId, [file]);
 						uiStore.getState().setThreadTab("agent");
 					},

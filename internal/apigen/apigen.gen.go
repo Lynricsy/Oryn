@@ -11873,6 +11873,27 @@ type ComposerConflict struct {
 	Text   string `json:"text"`
 }
 
+// ComposerDerivationInput defines model for ComposerDerivationInput.
+type ComposerDerivationInput struct {
+	// Child 副本的附件条目 key
+	Child string `json:"child"`
+
+	// Device 浏览器本地生成的设备 id
+	Device string `json:"device"`
+
+	// Name 副本的文件名
+	Name string `json:"name"`
+
+	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片
+	Parents []string `json:"parents"`
+
+	// Redacted 副本里画了打码
+	Redacted bool `json:"redacted"`
+
+	// SeenRev 标注时手上不可发送记录的 `rev`：来源上那时已经恢复的标记不再传给副本
+	SeenRev int64 `json:"seenRev"`
+}
+
 // ComposerDraft defines model for ComposerDraft.
 type ComposerDraft struct {
 	// Conflicts 冲突副本，按时间升序
@@ -11908,7 +11929,7 @@ type ComposerDraftInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
-	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出旧版页面写入的不可发送标记
+	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出附件条目与附件 id 的对应、旧版页面写入的不可发送标记
 	State string `json:"state"`
 
 	// Text 输入框正文（≤ 256 KiB）
@@ -22547,8 +22568,11 @@ type WithheldAttachmentsInput struct {
 	// Marks 标记（`[A-Za-z0-9:_-]{1,128}`），每次打码用一个新的；对每个 ref 都生效
 	Marks []string `json:"marks"`
 
-	// Refs 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）
+	// Refs 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）。登记会传给全部同源的未打码版本
 	Refs []string `json:"refs"`
+
+	// Withdraw 只用于恢复：这次打码没有完成（撤销、放弃），标记从它传到过的全部同源版本上一并作废。缺省只恢复 `refs` 列出的版本
+	Withdraw *bool `json:"withdraw,omitempty"`
 }
 
 // WorkItem defines model for WorkItem.
@@ -24279,6 +24303,9 @@ type UploadAssistantFileParams struct {
 
 	// ThreadID 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
+
+	// ItemKey 输入框草稿里这个附件条目的 key。登记它与上传结果是同一份内容：条目已经不可发送时，这个附件从一开始就不可发送
+	ItemKey *string `form:"itemKey,omitempty" json:"itemKey,omitempty"`
 }
 
 // GetAssistantFileContentParams defines parameters for GetAssistantFileContent.
@@ -24323,6 +24350,9 @@ type UploadAttachmentParams struct {
 
 	// ThreadID 直接绑定到该线程；缺省 = 暂不绑定（随 `POST threads` 的 `attachments` 或 `prompt.orynAttachments` 绑定）
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
+
+	// ItemKey 输入框草稿里这个附件条目的 key。登记它与上传结果是同一份内容：条目已经不可发送时，这个附件从一开始就不可发送
+	ItemKey *string `form:"itemKey,omitempty" json:"itemKey,omitempty"`
 }
 
 // GetAttachmentContentParams defines parameters for GetAttachmentContent.
@@ -26116,6 +26146,9 @@ type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
 
 // PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
 type PutComposerDraftJSONRequestBody = ComposerDraftInput
+
+// RecordComposerDerivationJSONRequestBody defines body for RecordComposerDerivation for application/json ContentType.
+type RecordComposerDerivationJSONRequestBody = ComposerDerivationInput
 
 // WithholdComposerAttachmentsJSONRequestBody defines body for WithholdComposerAttachments for application/json ContentType.
 type WithholdComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
@@ -31195,6 +31228,9 @@ type ServerInterface interface {
 	// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
 	// (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
 	DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string)
+	// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
+	// (POST /api/v1/threads/{id}/composer-draft/derivations)
+	RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/threads/{id}/composer-draft/withheld)
 	WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -34828,6 +34864,12 @@ func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
+// (POST /api/v1/threads/{id}/composer-draft/derivations)
+func (_ Unimplemented) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 // (POST /api/v1/threads/{id}/composer-draft/withheld)
 func (_ Unimplemented) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
@@ -37142,6 +37184,19 @@ func (siw *ServerInterfaceWrapper) UploadAssistantFile(w http.ResponseWriter, r 
 		return
 	}
 
+	// ------------- Optional query parameter "itemKey" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "itemKey", r.URL.Query(), &params.ItemKey, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "itemKey"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "itemKey", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UploadAssistantFile(w, r, params)
 	}))
@@ -37889,6 +37944,19 @@ func (siw *ServerInterfaceWrapper) UploadAttachment(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "threadId"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "threadId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "itemKey" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "itemKey", r.URL.Query(), &params.ItemKey, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "itemKey"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "itemKey", Err: err})
 		}
 		return
 	}
@@ -52216,6 +52284,32 @@ func (siw *ServerInterfaceWrapper) DeleteComposerConflict(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// RecordComposerDerivation operation middleware
+func (siw *ServerInterfaceWrapper) RecordComposerDerivation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordComposerDerivation(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WithholdComposerAttachments operation middleware
 func (siw *ServerInterfaceWrapper) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request) {
 
@@ -55505,6 +55599,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/withheld/release", wrapper.ReleaseComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/derivations", wrapper.RecordComposerDerivation)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}", wrapper.DeleteComposerConflict)

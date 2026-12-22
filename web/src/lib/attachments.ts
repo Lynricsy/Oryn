@@ -65,6 +65,8 @@ export function attachmentMaxBytes(): number | null {
 export interface UploadOptions {
 	/** 直接绑定到该线程（线程输入区）；缺省 = 暂不绑定（新建线程框，随 `POST threads` 绑定）。 */
 	threadId?: string;
+	/** 输入框草稿里这个条目的 key：服务端据此知道这份内容是不是已经不可发送（T28）。 */
+	itemKey?: string;
 	onProgress?(sent: number, total: number): void;
 	signal?: AbortSignal;
 }
@@ -92,9 +94,10 @@ function postBytes<T>(
 	});
 }
 
-function uploadQuery(file: File, threadId: string | undefined): string {
+function uploadQuery(file: File, { threadId, itemKey }: UploadOptions): string {
 	const q = new URLSearchParams({ name: file.name || "file" });
 	if (threadId) q.set("threadId", threadId);
+	if (itemKey) q.set("itemKey", itemKey);
 	return q.toString();
 }
 
@@ -103,7 +106,7 @@ export function uploadAttachment(
 	opts: UploadOptions = {},
 ): Promise<Attachment> {
 	return postBytes<Attachment>(
-		`/api/v1/attachments?${uploadQuery(file, opts.threadId)}`,
+		`/api/v1/attachments?${uploadQuery(file, opts)}`,
 		file,
 		opts,
 	);
@@ -118,7 +121,7 @@ export function uploadAssistantFile(
 	opts: UploadOptions = {},
 ): Promise<AssistantFile> {
 	return postBytes<AssistantFile>(
-		`/api/v1/assistant/files?${uploadQuery(file, opts.threadId)}`,
+		`/api/v1/assistant/files?${uploadQuery(file, opts)}`,
 		file,
 		opts,
 	);
@@ -134,6 +137,13 @@ export async function deleteAssistantFile(id: string): Promise<void> {
 export function attachmentContentUrl(id: string, inline = false): string {
 	const base = `/api/v1/attachments/${encodeURIComponent(id)}/content`;
 	return inline ? `${base}?inline=true` : base;
+}
+
+/** 图片地址指向附件或文件库文件时取出它的 id（标注副本据此登记来源）；别的地址返回 undefined。 */
+export function fileIdOfSrc(src: string): string | undefined {
+	return /\/api\/v1\/(?:attachments|assistant\/files)\/((?:att|afl)_[0-9A-Z]+)\/content(?:\?|$)/.exec(
+		src,
+	)?.[1];
 }
 
 export async function listThreadAttachments(

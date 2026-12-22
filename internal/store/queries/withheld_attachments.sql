@@ -11,11 +11,16 @@ ORDER BY w.ref, w.mark;
 -- name: GetWithheldRev :one
 SELECT CAST(COALESCE(MAX(rev), 0) AS INTEGER) AS rev FROM withheld_attachments;
 
--- Records a mark; a mark that was already recorded (active or released) is left untouched.
+-- Records a mark on one version, active or as a tombstone (released, when a restored version passes its state on). A mark already
+-- known for this version is left untouched, so a released one never comes back; file ids are the same version in every composer.
 -- name: AddWithheldMark :execrows
 INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at)
-VALUES (@scope, @thread_id, @ref, @mark, 0, @rev, @now, @now)
-ON CONFLICT (scope, ref, mark) DO NOTHING;
+SELECT CAST(@scope AS TEXT), sqlc.narg('thread_id'), CAST(@ref AS TEXT), CAST(@mark AS TEXT), CAST(@released AS INTEGER),
+    CAST(@rev AS INTEGER), CAST(@now AS INTEGER), CAST(@now AS INTEGER)
+WHERE NOT EXISTS (
+    SELECT 1 FROM withheld_attachments AS w
+    WHERE w.ref = CAST(@ref AS TEXT) AND w.mark = CAST(@mark AS TEXT)
+      AND (w.scope = CAST(@scope AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*'));
 
 -- Releases a mark. File ids are released wherever the mark was recorded, draft item keys only in their own composer.
 -- name: ReleaseWithheldMark :execrows
@@ -23,11 +28,19 @@ UPDATE withheld_attachments SET released = 1, rev = @rev, updated_at = @now
 WHERE ref = @ref AND mark = @mark AND released = 0
   AND (scope = @scope OR ref GLOB 'att_*' OR ref GLOB 'afl_*');
 
--- Leaves a tombstone for a released mark that has not arrived yet.
--- name: AddWithheldTombstone :exec
-INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at)
-VALUES (@scope, @thread_id, @ref, @mark, 1, @rev, @now, @now)
-ON CONFLICT (scope, ref, mark) DO NOTHING;
+-- Every mark ever recorded on a ref (keys: filter by scope), including released ones.
+-- name: ListMarksOfRef :many
+SELECT scope, ref, mark, released, withdrawn, rev FROM withheld_attachments WHERE ref = @ref;
+
+-- Every mark recorded by one composer.
+-- name: ListMarksOfScope :many
+SELECT scope, ref, mark, released, withdrawn, rev FROM withheld_attachments WHERE scope = @scope ORDER BY ref, mark;
+
+-- A redaction that was not completed: its mark is void on every version it reached.
+-- name: WithdrawWithheldMark :many
+UPDATE withheld_attachments SET released = 1, withdrawn = 1, rev = @rev, updated_at = @now
+WHERE mark = @mark AND withdrawn = 0
+RETURNING scope, ref;
 
 -- Which of these attachment / library file ids must not reach an agent (recorded by any composer).
 -- name: ListWithheldAmong :many
@@ -43,3 +56,21 @@ DELETE FROM withheld_attachments
 WHERE scope = 'home' AND updated_at < @before
   AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.id = ref)
   AND NOT EXISTS (SELECT 1 FROM assistant_files f WHERE f.id = ref);
+
+-- name: AddLineage :execrows
+INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at)
+VALUES (@scope, @thread_id, @child, @parent, @kind, @name, @now)
+ON CONFLICT DO NOTHING;
+
+-- Every recorded relation of a ref (keys: filter by scope).
+-- name: ListLineageOfRef :many
+SELECT * FROM attachment_lineage AS l WHERE l.child = @ref OR l.parent = @ref;
+
+-- Home composer entries whose file no longer exists and that no derived image refers to (threads take theirs along).
+-- name: DeleteStaleHomeLineage :execrows
+DELETE FROM attachment_lineage AS l
+WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < @before
+  AND NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = l.parent)
+  AND NOT EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = l.parent)
+  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS d WHERE d.scope = 'home' AND d.kind <> 'same'
+    AND (d.child = l.child OR d.parent IN (l.child, l.parent)));

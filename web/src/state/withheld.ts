@@ -1,10 +1,13 @@
 /**
- * 不可发送的附件（T28）：给图片打码后，原图不再交给 agent，直到主人明确恢复。服务端规则见 `internal/threads/withheld.go`。
+ * 不可发送的附件（T28）：给图片打码后，原图和同一张图的其他未打码版本不再交给 agent，直到主人明确恢复。服务端规则见
+ * `internal/threads/withheld.go`、`lineage.go`：哪些版本同源由服务端按登记的来源算，本机只登记标记与来源。
  *
  * 记录按输入框（线程或首页）存在服务端，与草稿分开；这里是它的本机副本，加上还没存上的登记：
  * - 登记（`withholdAttachments`）当即在本机生效，随后存到服务端，失败会重试；没存上之前 `settleWithheld` 一直拒绝，
  *   输入区据此既不发送、也不让打码副本进草稿。没存上的登记另记在 localStorage，刷新、关页面后接着存。
  * - 恢复（`releaseAttachments`）只撤销主人当时看得到的标记，服务端应答后才在本机生效：同时别的设备又打了码的仍不可发送。
+ *   只恢复那一个版本；撤回没有完成的打码（`withdraw`）则让那个标记从全部同源版本上作废。
+ * - 来源（`recordDerivation`）在标注副本进附件条、上传之前存好：之后不论哪个版本、在哪台设备上打码，服务端都找得到它。
  * ref 是附件条目的 key（上传完成前就能登记）或线程附件 / 文件库文件的 id，两者都记。
  */
 import { createStore, useStore } from "zustand";
@@ -127,6 +130,14 @@ export function useWithheld(scope: string | undefined): WithheldRecord {
 	return useStore(records, (s) => (scope && s[scope]) || EMPTY);
 }
 
+/** 服务端无法确认是不是同源（没有来源记录的旧副本）时加的标记的开头。 */
+const UNSURE = "unsure:";
+
+/** 只因为无法确认来源才不发送：主人可以确认无关后恢复。 */
+export function isUnsure(marks: readonly string[]): boolean {
+	return marks.length > 0 && marks.every((m) => m.startsWith(UNSURE));
+}
+
 let seq = 0;
 const PREFIX = Math.random().toString(36).slice(2, 12);
 /** 一次打码用的标记：各设备、各次互不相同；撤销过的不能再用。 */
@@ -137,9 +148,15 @@ function post(
 	refs: readonly string[],
 	marks: readonly string[],
 	release: boolean,
+	withdraw?: true,
 ): Promise<ServerRecord> {
 	const options = {
-		body: { refs: [...refs], marks: [...marks], device: composerDeviceId() },
+		body: {
+			refs: [...refs],
+			marks: [...marks],
+			device: composerDeviceId(),
+			withdraw,
+		},
 		// 画完紧接着关页面也要送到
 		keepalive: true,
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -167,6 +184,25 @@ function missingRefs(e: unknown): string[] {
 		: [];
 }
 
+/** 用 `refs` 发请求；服务端说已不存在的附件从中去掉再试（条目 key 总在）。全都不在了返回 null。 */
+async function withoutMissing(
+	refs: readonly string[],
+	send: (refs: readonly string[]) => Promise<ServerRecord>,
+): Promise<ServerRecord | null> {
+	let left = refs;
+	while (left.length > 0) {
+		try {
+			return await send(left);
+		} catch (e) {
+			const gone = missingRefs(e);
+			const rest = left.filter((r) => !gone.includes(r));
+			if (rest.length === left.length) throw e;
+			left = rest;
+		}
+	}
+	return null;
+}
+
 /** 逐条存上登记；已不存在的附件从中去掉（key 照记）。 */
 async function flush(scope: string): Promise<void> {
 	for (;;) {
@@ -176,18 +212,9 @@ async function flush(scope: string): Promise<void> {
 			flushing.delete(scope);
 			return;
 		}
-		let refs = p.refs;
-		let saved: ServerRecord | null = null;
-		while (!saved && refs.length > 0) {
-			try {
-				saved = await post(scope, refs, p.marks, false);
-			} catch (e) {
-				const gone = missingRefs(e);
-				const left = refs.filter((r) => !gone.includes(r));
-				if (left.length === refs.length) throw e;
-				refs = left;
-			}
-		}
+		const saved = await withoutMissing(p.refs, (refs) =>
+			post(scope, refs, p.marks, false),
+		);
 		pending = pendingList().filter((x) => x !== p);
 		persist(p, false);
 		if (saved) applyWithheld(scope, saved);
@@ -228,26 +255,6 @@ export function withholdAttachments(
 	void startFlush(scope).catch(() => undefined);
 }
 
-const mirrored = new Set<string>();
-
-/**
- * 标记只记在条目 key 上时（打码时原图还没传完），补到它的附件 id 上：服务端按 id 把关。每个标记只补一次——
- * id 上撤销过的标记不会复活，应答里也就一直没有它。
- */
-export function mirrorWithheld(scope: string, item: WithheldTarget): void {
-	const marks = withheldMarks(getWithheld(scope), item);
-	for (const ref of withheldRefs(item)) {
-		if (ref === item.key) continue;
-		const todo = marks.filter((m) => {
-			const id = `${scope} ${ref} ${m}`;
-			if (mirrored.has(id)) return false;
-			mirrored.add(id);
-			return true;
-		});
-		if (todo.length > 0) withholdAttachments(scope, [ref], todo);
-	}
-}
-
 /** 全部登记存上才完成；存不上时以可读的错误拒绝（登记留着，稍后与下次调用时重试）。没有时返回 undefined。 */
 function settlePending(scope: string): Promise<void> | undefined {
 	if (!pendingList().some((p) => p.scope === scope)) return undefined;
@@ -280,18 +287,78 @@ export function resumeWithheld(scope: string): void {
 	void settlePending(scope)?.catch(() => undefined);
 }
 
-/** 撤销这些标记；服务端应答后才生效，失败时抛出、附件仍不可发送。 */
+/** 一份图片由哪个版本而来。`refs` 为空：来源是聊天里没有 id 的图片。 */
+export interface ImageOrigin {
+	refs: readonly string[];
+	/** 副本里画了打码 */
+	redacted: boolean;
+}
+
+const origins = new WeakMap<File, ImageOrigin>();
+
+/** 记下一份还没加入附件条的图片文件的来源（聊天里标注、引用的图片），加入时登记。 */
+export function setFileOrigin(file: File, origin: ImageOrigin): void {
+	origins.set(file, origin);
+}
+
+export const fileOrigin = (file: File): ImageOrigin | undefined =>
+	origins.get(file);
+
+/**
+ * 登记一个标注副本的来源，存好才完成：之后它才能进附件条、上传。存不上时以可读的错误拒绝，副本不要用。
+ * 打码副本让来源所在的全部未打码版本不可发送；没打码的副本与来源同进退，应答生效后本机就能看出来。
+ */
+export async function recordDerivation(
+	threadId: string,
+	child: { key: string; name: string },
+	origin: ImageOrigin,
+): Promise<void> {
+	await settleWithheld(threadId);
+	const seenRev = server.get(threadId)?.rev ?? 0;
+	const send = (parents: readonly string[]) =>
+		unwrap(
+			api.POST("/api/v1/threads/{id}/composer-draft/derivations", {
+				params: { path: { id: threadId } },
+				body: {
+					child: child.key,
+					name: child.name,
+					parents: [...parents],
+					redacted: origin.redacted,
+					seenRev,
+					device: composerDeviceId(),
+				},
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			}),
+		);
+	try {
+		applyWithheld(
+			threadId,
+			(await withoutMissing(origin.refs, send)) ?? (await send([])),
+		);
+	} catch {
+		throw new Error(i18n.t("attachments.withheldUnsaved"));
+	}
+}
+
+/**
+ * 恢复这个版本：撤销这些标记。`withdraw`：这次打码没有完成，标记从全部同源版本上作废。
+ * 服务端应答后才生效，失败时抛出、附件仍不可发送。
+ */
 export async function releaseAttachments(
 	scope: string,
 	refs: readonly string[],
 	marks: readonly string[],
+	withdraw?: true,
 ): Promise<void> {
 	if (refs.length === 0 || marks.length === 0) return;
 	const prev = releasing.get(scope);
 	const run = (async () => {
 		await prev?.catch(() => undefined);
 		await settlePending(scope);
-		applyWithheld(scope, await post(scope, refs, marks, true));
+		const rec = await withoutMissing(refs, (left) =>
+			post(scope, left, marks, true, withdraw),
+		);
+		if (rec) applyWithheld(scope, rec);
 	})();
 	releasing.set(scope, run);
 	try {
@@ -308,7 +375,6 @@ export function resetWithheld(): void {
 	flushing.clear();
 	releasing.clear();
 	server.clear();
-	mirrored.clear();
 	pending = null;
 	records.setState({}, true);
 }
