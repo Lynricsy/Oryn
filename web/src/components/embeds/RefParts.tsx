@@ -38,6 +38,7 @@ export function RefPill({
 	category,
 	to,
 	href,
+	download,
 	onOpen,
 	unavailable = false,
 	note,
@@ -50,6 +51,7 @@ export function RefPill({
 	category?: TokenCategory;
 	to?: string;
 	href?: string;
+	download?: string;
 	onOpen?(): void;
 	unavailable?: boolean;
 	/** 标签后面的一句说明（不加删除线） */
@@ -90,7 +92,8 @@ export function RefPill({
 			<a
 				{...common}
 				href={href}
-				target="_blank"
+				download={download}
+				target={download ? undefined : "_blank"}
 				rel="noopener noreferrer"
 				className={interactive}
 			>
