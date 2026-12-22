@@ -18,6 +18,13 @@ import {
 	unwrap,
 } from "../api/client";
 import { repoBlobUrl } from "../api/repo-queries";
+import {
+	type SQLiteColumn,
+	type SQLiteRows,
+	sqliteRows,
+	sqliteSchema,
+	sqliteTables,
+} from "./sqlite-api";
 
 export type FileEntry = Schemas["FsEntry"];
 
@@ -39,9 +46,33 @@ export interface WriteOptions {
 	onProgress?(sent: number, total: number): void;
 }
 
+/** SQLite 数据库的只读浏览；查询在文件所在的机器上执行，不下载数据库。 */
+export interface SqliteReader {
+	tables(path: string, signal: AbortSignal): Promise<string[]>;
+	schema(
+		path: string,
+		table: string,
+		signal: AbortSignal,
+	): Promise<SQLiteColumn[]>;
+	/** 可能提前截断：`hasMore` 时下一页从 `offset + rows.length` 开始 */
+	rows(
+		path: string,
+		page: { table: string; limit: number; offset: number },
+		signal: AbortSignal,
+	): Promise<SQLiteRows>;
+}
+
+export interface FileRoot {
+	label: string;
+	path: string;
+	name?: string;
+}
+
 export interface FileSource {
 	/** `"orb:<orbId>"` | `"ssh:<hostId>"` | `"agent-config"` */
 	id: string;
+	/** 只有运行中的 orb 才有；没有时 SQLite 文件只能下载 */
+	sqlite?: SqliteReader;
 	/**
 	 * `write`：可写入（新建、上传、重命名、删除、保存）；为 false 时一切变更入口都隐藏，其余各项随之失效。
 	 * `mkdir` / `rename` / `upload` 只在可写时有意义。
@@ -54,7 +85,7 @@ export interface FileSource {
 		download: boolean;
 	};
 	/** `label` 为 i18n 键（`files.roots.*`）；`name` 非空时标签直接显示它（关联仓库的挂载名，M53），`label` 作说明。 */
-	roots(): Promise<{ label: string; path: string; name?: string }[]>;
+	roots(): Promise<FileRoot[]>;
 	list(path: string): Promise<FileEntry[]>;
 	stat(path: string): Promise<FileEntry>;
 	readText(
@@ -134,8 +165,6 @@ const BINARY_EXT: Record<string, true> = {
 	wasm: true,
 	so: true,
 	bin: true,
-	db: true,
-	sqlite: true,
 };
 
 function extOf(path: string): string {
@@ -150,6 +179,8 @@ export function guessType(path: string): { mime: string; text: boolean } {
 	const image = IMAGE_MIME[ext];
 	if (image) return { mime: image, text: ext === "svg" };
 	if (BINARY_EXT[ext]) return { mime: "application/octet-stream", text: false };
+	if (ext === "db" || ext === "sqlite" || ext === "sqlite3")
+		return { mime: "application/vnd.sqlite3", text: false };
 	if (ext === "md") return { mime: "text/markdown", text: true };
 	if (ext === "json") return { mime: "application/json", text: true };
 	if (ext === "yml" || ext === "yaml")
@@ -196,6 +227,18 @@ export async function readCapped(
 /** 读取到的字节按 UTF-8 解码；截断时丢掉末尾残缺的码点。 */
 function decodeUtf8(buf: Uint8Array, truncated: boolean): string {
 	return new TextDecoder("utf-8").decode(buf, { stream: truncated });
+}
+
+const SQLITE_MAGIC = "SQLite format 3\0";
+
+/** 文件头是否为 SQLite 3 数据库（只读开头 16 字节）：`.db` 也被 Berkeley DB、缩略图缓存等格式使用。 */
+export async function isSqliteFile(
+	source: FileSource,
+	path: string,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	const { text } = await source.readText(path, SQLITE_MAGIC.length, signal);
+	return text === SQLITE_MAGIC;
 }
 
 /** 目录在前、按名不分大小写排序（与 orbd 一致）。 */
@@ -344,6 +387,44 @@ async function readTextRange(
 // ---------------------------------------------------------------- orb
 
 /**
+ * orb 的 SQLite 接口按 `root` 限定范围，缺省是工作目录；文件面板还能打开主目录与关联仓库里的文件，
+ * 所以取包含该文件的最外层根（符号链接指到工作目录之外时也读得到）。根只在第一次查询时取一次，取失败下次重取。
+ */
+function orbSqlite(
+	orbId: string,
+	thread: { thread?: string },
+	loadRoots: () => Promise<FileRoot[]>,
+): SqliteReader {
+	let roots: Promise<FileRoot[]> | undefined;
+	const file = async (path: string) => {
+		roots ??= loadRoots().catch((e: unknown) => {
+			roots = undefined;
+			throw e;
+		});
+		let root: string | undefined;
+		for (const r of await roots)
+			if (
+				isWithin(path, r.path) &&
+				(root === undefined || r.path.length < root.length)
+			)
+				root = r.path;
+		return { ...thread, path, ...(root === undefined ? {} : { root }) };
+	};
+	return {
+		async tables(path, signal) {
+			return (await sqliteTables(orbId, await file(path), signal)).tables;
+		},
+		async schema(path, table, signal) {
+			const query = { ...(await file(path)), table };
+			return (await sqliteSchema(orbId, query, signal)).columns;
+		},
+		async rows(path, page, signal) {
+			return sqliteRows(orbId, { ...(await file(path)), ...page }, signal);
+		},
+	};
+}
+
+/**
  * `threadId`：当前线程，给出时所有请求都带 `thread`——runner 的 orb 必须带（范围是该线程的工作目录），普通 orb 由控制面校验后照旧；
  * 省略时（M19 助手的电脑，不属于任何线程）请求不带 `thread`。
  * runner 线程的 `workdir` 与 `home` 是同一个目录（线程的工作目录），此时只给一个根。
@@ -459,7 +540,8 @@ export function orbFileSource(
 		},
 		downloadUrl: fileUrl,
 	};
-	if (!offline) return source;
+	if (!offline)
+		return { ...source, sqlite: orbSqlite(orbId, thread, source.roots) };
 	const readOnly = (): Promise<never> =>
 		Promise.reject(
 			new ApiError(409, "read_only", "orb is stopped; files are read-only"),

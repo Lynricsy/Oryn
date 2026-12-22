@@ -207,9 +207,12 @@ orb 是线程的执行环境，不是要用户挑选或清理的资源：
 | 可渲染的文本 | Markdown、CSV / TSV、HTML、Jupyter Notebook、mermaid 与 SVG，可在「预览 / 源码」间切换，预览跟随未保存的草稿 |
 | 文档 | PDF（pdf.js 懒渲染、可缩放、可选中文字）；Word、Excel / ODS / Numbers 与 PowerPoint 在本地解析渲染，不经第三方服务 |
 | 图片 | 常见位图可缩放并显示透明底；HEIC/HEIF、TIFF（多页）与 PSD 在本地解码 |
+| SQLite 数据库 | 只读浏览表、字段与分页数据；查询在运行中的 orb 里执行，不下载数据库，也不能执行 SQL |
 | 其它 | 音视频按 Range 流式播放；字体显示样张与字形；zip / tar / tar.gz 列出目录；STL / OBJ / PLY / glTF / GLB 3D 模型可交互查看 |
 
 HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
+
+在线程里打开 Notebook 时，点左侧的序号栏可以选中一个或多个单元格，右键（触屏长按序号栏）或点底部的「交给 agent 解释」，路径、序号、源码与输出摘要就会插入输入框，由你补充后再发送。预览不启动内核，也不执行单元格。
 
 ### 收件箱与命令面板
 

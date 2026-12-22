@@ -5,6 +5,7 @@
  *   预览跟随未保存的草稿；源码被截断时预览改读整份文件（≤64MiB）；
  * - 整份读入的预览（≤64MiB）：图片（含 HEIC / TIFF / PSD 本地解码）、PDF、Word、电子表格、演示文稿、字体、压缩包目录、3D 模型；
  * - 音视频：下载地址直接作 `<video>` / `<audio>` 的 src，按 Range 流式播放；
+ * - SQLite：核对文件头后在 orb 里分页查询，不下载数据库；来源不支持查询（没有运行中的 orb）时给出说明；
  * - 其它或超过上限：类型、大小与下载按钮。
  * 不可信内容的边界：HTML 类内容只进惰性 iframe（不执行脚本、不发请求，见 InertFrame）；图片只经 `<img>`；
  * 表格、压缩包目录等一律作为文本交给 React 转义。
@@ -38,9 +39,11 @@ import { anchorOf } from "../../lib/context-menu/selection";
 import {
 	type FileEntry,
 	type FileSource,
+	isSqliteFile,
 	MAX_EDIT_BYTES,
 	MAX_PREVIEW_BLOB_BYTES,
 	PREVIEW_BYTES,
+	type SqliteReader,
 } from "../../lib/file-source";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import {
@@ -87,6 +90,7 @@ const ArchivePreview = lazy(() => import("./preview/ArchivePreview"));
 const ModelPreview = lazy(() => import("./preview/ModelPreview"));
 const CsvPreview = lazy(() => import("./preview/CsvPreview"));
 const NotebookPreview = lazy(() => import("./preview/NotebookPreview"));
+const SqlitePreview = lazy(() => import("./preview/SqlitePreview"));
 
 type Loaded =
 	| {
@@ -101,11 +105,15 @@ type Loaded =
 	  }
 	| { kind: "blob"; entry: FileEntry; viewer: BlobViewer; blob: Blob }
 	| { kind: "media"; entry: FileEntry; media: "video" | "audio"; src: string }
+	| { kind: "sqlite"; entry: FileEntry; reader: SqliteReader }
 	| {
 			kind: "binary";
 			entry: FileEntry;
-			/** 有预览方式但超过 `MAX_PREVIEW_BLOB_BYTES` */
-			tooLarge: boolean;
+			/**
+			 * 有预览方式但这里用不了：`tooLarge` 超过 `MAX_PREVIEW_BLOB_BYTES`；
+			 * `noOrb` 是 SQLite 数据库，但来源没有运行中的 orb 可查询
+			 */
+			reason?: "tooLarge" | "noOrb";
 	  };
 
 function BlobView({
@@ -145,11 +153,13 @@ function TextView({
 	render,
 	text,
 	name,
+	path,
 	relativeTo,
 }: {
 	render: TextRender;
 	text: string;
 	name: string;
+	path: string;
 	relativeTo?: RelativeUrls;
 }): ReactNode {
 	// SVG 以 Blob 交给图片查看器（`data:` URL 显示）；只随内容变化重建
@@ -175,7 +185,7 @@ function TextView({
 		case "html":
 			return <InertFrame html={text} title={name} />;
 		case "notebook":
-			return <NotebookPreview text={text} />;
+			return <NotebookPreview text={text} path={path} />;
 		case "svg":
 			return svg && <ImagePreview blob={svg} name={name} decoder="image" />;
 	}
@@ -290,7 +300,7 @@ export function FileViewer({
 				const big = entry.size > MAX_EDIT_BYTES;
 				if (kind.kind === "text" && kind.render === "svg" && big)
 					return entry.size > MAX_PREVIEW_BLOB_BYTES
-						? { kind: "binary", entry, tooLarge: true }
+						? { kind: "binary", entry, reason: "tooLarge" }
 						: {
 								kind: "blob",
 								entry,
@@ -299,7 +309,7 @@ export function FileViewer({
 							};
 				if (kind.kind === "blob") {
 					if (entry.size > MAX_PREVIEW_BLOB_BYTES)
-						return { kind: "binary", entry, tooLarge: true };
+						return { kind: "binary", entry, reason: "tooLarge" };
 					return {
 						kind: "blob",
 						entry,
@@ -310,8 +320,15 @@ export function FileViewer({
 				if (kind.kind === "media") {
 					const src = source.downloadUrl(path);
 					if (src) return { kind: "media", entry, media: kind.media, src };
-					return { kind: "binary", entry, tooLarge: false };
+					return { kind: "binary", entry };
 				}
+				if (
+					kind.kind === "sqlite" &&
+					(await isSqliteFile(source, path, ctl.signal))
+				)
+					return source.sqlite
+						? { kind: "sqlite", entry, reader: source.sqlite }
+						: { kind: "binary", entry, reason: "noOrb" };
 				if (kind.kind === "text") {
 					const r = await source.readText(
 						path,
@@ -328,7 +345,7 @@ export function FileViewer({
 						render: kind.render,
 					};
 				}
-				return { kind: "binary", entry, tooLarge: false };
+				return { kind: "binary", entry };
 			},
 			(w) => !cancelled && setWait(w),
 			{ signal: ctl.signal },
@@ -656,6 +673,7 @@ export function FileViewer({
 													render={loaded.render}
 													text={previewText}
 													name={namePart}
+													path={path}
 													relativeTo={relativeTo}
 												/>
 											</PreviewBoundary>,
@@ -688,6 +706,14 @@ export function FileViewer({
 							</Suspense>
 						</PreviewBoundary>,
 					)
+				) : loaded.kind === "sqlite" ? (
+					sized(
+						<PreviewBoundary key={key}>
+							<Suspense fallback={loading}>
+								<SqlitePreview reader={loaded.reader} path={path} />
+							</Suspense>
+						</PreviewBoundary>,
+					)
 				) : loaded.kind === "media" ? (
 					sized(
 						<PreviewBoundary key={key}>
@@ -716,11 +742,13 @@ export function FileViewer({
 								size: formatBytes(loaded.entry.size),
 							})}
 						</div>
-						{loaded.tooLarge && (
+						{loaded.reason && (
 							<div className="text-muted text-xs">
-								{t("files.viewer.tooLargeToPreview", {
-									max: formatBytes(MAX_PREVIEW_BLOB_BYTES),
-								})}
+								{loaded.reason === "noOrb"
+									? t("files.preview.sqlite.noOrb")
+									: t("files.viewer.tooLargeToPreview", {
+											max: formatBytes(MAX_PREVIEW_BLOB_BYTES),
+										})}
 							</div>
 						)}
 						<div className="text-faint text-xs tabular-nums">
