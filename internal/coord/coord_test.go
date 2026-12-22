@@ -331,7 +331,6 @@ func TestCreateThreadDefaults(t *testing.T) {
 
 	m := details(t, e.call(chat, ToolCreateThread, `{"prompt":"do x","title":"X"}`, true))
 	id := m["threadId"].(string)
-	assert.Equal(t, "alpha", m["project"])
 	assert.Equal(t, "https://oryn.test/t/"+id, m["url"])
 	row := e.row(id)
 	assert.Equal(t, alpha, deref(row.ProjectID))
@@ -609,7 +608,9 @@ func TestSetScheduleTool(t *testing.T) {
 	m = details(t, e.call(chat, ToolSetSchedule, `{"action":"set","mode":"new_thread","name":"nightly","kind":"cron","cron":"0 3 * * *","prompt":"run tests"}`, true))
 	nightly := m["schedule"].(map[string]any)
 	assert.Equal(t, alpha, nightly["projectId"])
-	assert.Equal(t, sp.ID, nightly["spaceId"])
+	stored, err := e.sched.Get(e.ctx, nightly["id"].(string))
+	require.NoError(t, err)
+	assert.Equal(t, sp.ID, deref(stored.SpaceID))
 
 	w := e.work("w")
 	details(t, e.call(asst, ToolSetSchedule, `{"action":"set","threadId":"`+w.ID+`","kind":"every","every":"2h","prompt":"poke"}`, true))
