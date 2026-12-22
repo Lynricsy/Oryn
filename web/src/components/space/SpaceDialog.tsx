@@ -1,10 +1,11 @@
 /**
  * 新建 / 编辑 Space：名称、目标、项目（含「无项目」）。新建需要协调宿主可用：不可用时禁用提交并给出原因；
  * 服务端 409 `coordinator_unavailable` 显示其 `message`，`space_name_taken` 标在名称框上。新建成功后跳到 Space 页。
+ * 编辑时改动过就拦下后退（`useBackGuard`），确认放弃才关；保存始终写回打开时的那个 Space。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useNavigate, useNavigationType } from "react-router";
 import { ApiError } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
 import { useProjects } from "../../api/queries";
@@ -13,6 +14,8 @@ import {
 	useCreateSpace,
 	useUpdateSpace,
 } from "../../api/space-queries";
+import { useBackGuard } from "../../lib/back-guard";
+import { confirmAction } from "../../lib/confirm";
 import { Callout } from "../ui/data";
 import {
 	Button,
@@ -26,10 +29,13 @@ import {
 
 export function SpaceDialog({
 	space,
+	away = false,
 	onClose,
 }: {
-	/** 给出时为编辑 */
+	/** 给出时为编辑；打开期间保持同一份，不随页面换 Space */
 	space?: Space;
+	/** 页面已经换到别的 Space */
+	away?: boolean;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -46,16 +52,47 @@ export function SpaceDialog({
 	const error = create.error ?? update.error;
 	const nameTaken =
 		error instanceof ApiError && error.code === "space_name_taken";
+	const dirty =
+		space !== undefined &&
+		(name !== space.name ||
+			goal !== space.goal ||
+			projectId !== (space.projectId ?? ""));
+	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
+	const [guarded, setGuarded] = useState(false);
+	if (dirty && !guarded) setGuarded(true);
+	const leave = async () => {
+		if (busy) return;
+		if (
+			!dirty ||
+			(await confirmAction({
+				title: t("space.discardTitle", { name: space.name }),
+				body: t("space.discardBody"),
+				action: t("space.discard"),
+			}))
+		)
+			onClose();
+	};
+	useBackGuard(guarded, () => void leave());
+	const navigation = useNavigationType();
+	// 换到了别的 Space。一次后退多步会越过上面的标记，那时由 `leave` 去问，问完之前对话框留着；
+	// 其余跳转离开前已经确认过（`lib/leave-page.ts`），或没有改动，直接关掉
+	const asking = guarded && navigation === "POP";
+	useEffect(() => {
+		if (away && !asking) onClose();
+	}, [away, asking, onClose]);
 	const submit = async () => {
 		const trimmed = name.trim();
 		if (!trimmed) return;
 		if (space) {
-			await update.mutateAsync({
-				...(trimmed !== space.name ? { name: trimmed } : {}),
-				...(goal !== space.goal ? { goal } : {}),
-				...(projectId !== (space.projectId ?? "") ? { projectId } : {}),
-			});
-			onClose();
+			// 回调只在对话框还开着时触发：取消后迟到的结果不会关掉另一次编辑
+			update.mutate(
+				{
+					...(trimmed !== space.name ? { name: trimmed } : {}),
+					...(goal !== space.goal ? { goal } : {}),
+					...(projectId !== (space.projectId ?? "") ? { projectId } : {}),
+				},
+				{ onSuccess: onClose },
+			);
 			return;
 		}
 		const created = await create.mutateAsync({

@@ -6,13 +6,21 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+	MemoryRouter,
+	type NavigateFunction,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
 import { BROWSER_PROFILE_IDS, M44_IDS } from "../../mock/fixtures";
@@ -50,7 +58,10 @@ afterEach(() => {
 	toastsStore.setState({ toasts: [] });
 });
 
+let go: NavigateFunction;
+
 function Where() {
+	go = useNavigate();
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
@@ -237,6 +248,45 @@ describe("设置 → Bots", () => {
 		expect(
 			await screen.findByDisplayValue(/主人更关心评测方法/),
 		).toBeInTheDocument();
+	});
+
+	it("详情：改到一半换到另一个 Bot，草稿与删除确认都不带过去，保存只写新 Bot 自己的内容", async () => {
+		mount(`/settings/bots/${M44_IDS.researcher}`);
+		const card = () => within(screen.getByTestId("identity-assistant"));
+		await waitFor(() =>
+			expect(card().getByLabelText("名字")).toHaveValue("研究员"),
+		);
+		fireEvent.change(card().getByLabelText("工作内容"), {
+			target: { value: "给研究员写的工作内容" },
+		});
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: `删除技能 b${M44_IDS.researcherShort}-arxiv-digest`,
+			}),
+		);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+		act(() => void go(`/settings/bots/${M44_IDS.primary}`));
+		await waitFor(() =>
+			expect(card().getByLabelText("工作内容")).toBeEnabled(),
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(card().getByLabelText("工作内容")).not.toHaveValue(
+			"给研究员写的工作内容",
+		);
+		fireEvent.change(card().getByLabelText("工作内容"), {
+			target: { value: "给全局助手写的" },
+		});
+		fireEvent.click(card().getByRole("button", { name: "保存工作内容" }));
+		await waitFor(() =>
+			expect(calls.filter((c) => c.method !== "GET")).toMatchObject([
+				{
+					method: "PUT",
+					path: `/api/v1/bots/${M44_IDS.primary}/identity`,
+					body: { duties: "给全局助手写的" },
+				},
+			]),
+		);
 	});
 
 	it("详情：保存工作内容带回名字、头衔与 persona，再改名字不丢工作内容", async () => {
