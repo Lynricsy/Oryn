@@ -520,6 +520,26 @@ pub async fn app_session(base: &str, token: &str) -> Result<String, ApiError> {
     Ok(resp.json::<AppSessionBody>().await.map_err(network)?.code)
 }
 
+/// `PUT /api/v1/health-data/days`（M57）：`body` 是 iOS 插件读出的每日汇总，原样上传。
+#[cfg(any(test, target_os = "ios"))]
+pub async fn put_health_days(
+    base: &str,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<(), ApiError> {
+    let resp = client()
+        .put(endpoint(base, "/api/v1/health-data/days"))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .map_err(network)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    Ok(())
+}
+
 /// `DELETE /api/v1/devices/<id>`（Bearer 设备令牌）。
 pub async fn revoke_self(base: &str, token: &str, device_id: &str) -> Result<(), ApiError> {
     let id: String = url::form_urlencoded::byte_serialize(device_id.as_bytes()).collect();

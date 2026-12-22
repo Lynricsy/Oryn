@@ -42,8 +42,9 @@ targets:
       - path: ../../ios/NotificationService/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../../plugins/oryn-mobile/ios/Sources/Shared
-        # 分享进来的组容器、令牌与清单代码只给主 App 与分享扩展；NSE 用不到，也不带 App Group 偏好的调用（隐私清单为空）
-        excludes: ["Intake*.swift"]
+        # 分享进来的组容器、令牌与清单代码只给主 App 与分享扩展；NSE 用不到，也不带 App Group 偏好的调用（隐私清单为空）。
+        # 健康数据的汇总（M57）只给主 App
+        excludes: ["Intake*.swift", "Health*.swift"]
       - path: ../../plugins/oryn-mobile/android/src/main/assets/fonts/SymbolsNerdFontMono-Regular.ttf
         buildPhase: resources
     configFiles:
@@ -86,6 +87,7 @@ targets:
       - path: ../../ios/ShareExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../../plugins/oryn-mobile/ios/Sources/Shared
+        excludes: ["Health*.swift"]
       - path: ../../plugins/oryn-mobile/android/src/main/assets/fonts/SymbolsNerdFontMono-Regular.ttf
         buildPhase: resources
     configFiles:

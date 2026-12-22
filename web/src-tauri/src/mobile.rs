@@ -141,10 +141,18 @@ pub async fn intake_prefs(app: &AppHandle, d: &Desktop) {
 /// iOS：解除配对（注销、吊销、换服务器、令牌丢失）时清空组内偏好与组容器里的待处理分享。
 #[cfg(target_os = "ios")]
 pub fn intake_prefs_clear(app: &AppHandle) {
+    // 健康数据的同步是为那台服务器开的，一并停掉
+    crate::health::disable(app);
     let Some(p) = ios::plugin(app) else { return };
     if let Err(e) = p.intake_prefs_set(None, None) {
         eventlog::log("intake.prefs_error", json!({"error": e.to_string()}));
     }
+}
+
+/// iOS 插件句柄（健康数据同步用，见 `health.rs`）。
+#[cfg(target_os = "ios")]
+pub fn ios_plugin(app: &AppHandle) -> Option<tauri_plugin_oryn_mobile::OrynMobile<tauri::Wry>> {
+    ios::plugin(app)
 }
 
 /// iOS：分享槽空着时让 Swift 扫描组容器，发来最早的一条待处理分享（`host_ready`、回到前台、每次确认之后）。
@@ -417,6 +425,67 @@ pub async fn host_tab_bar_set(app: AppHandle, spec: Option<TabBarSpec>) -> Res<(
             }),
         );
         Ok(())
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Err("unsupported".into())
+    }
+}
+
+/// 健康数据（bridge 22，M57）在这台设备上的状态；没有 HealthKit 的平台 `available = false`。
+#[tauri::command]
+pub async fn host_health_state(
+    app: AppHandle,
+    d: State<'_, Arc<Desktop>>,
+) -> Res<crate::health::HealthInfo> {
+    #[cfg(target_os = "ios")]
+    {
+        let conn = connection(&d).await;
+        crate::health::info(&app, conn.as_ref().map(|c| c.base.as_str()))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, d);
+        Ok(crate::health::HealthInfo {
+            available: false,
+            enabled: false,
+        })
+    }
+}
+
+/// 弹系统授权页、为当前服务器开启同步并做首次同步。已开启、只是首次同步失败时也返回错误，状态以
+/// `host_health_state` 为准。
+#[tauri::command]
+pub async fn host_health_enable(app: AppHandle, d: State<'_, Arc<Desktop>>) -> Res<()> {
+    #[cfg(target_os = "ios")]
+    {
+        let conn = connection(&d).await.ok_or("not_connected")?;
+        crate::health::enable(&app, &conn.base).await
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, d);
+        Err("unsupported".into())
+    }
+}
+
+/// 停止在这台设备上读取与同步；服务器上的数据由撤回同意删除。
+#[tauri::command]
+pub async fn host_health_disable(app: AppHandle) -> Res<()> {
+    #[cfg(target_os = "ios")]
+    crate::health::disable(&app);
+    #[cfg(not(target_os = "ios"))]
+    let _ = app;
+    Ok(())
+}
+
+/// 立即同步一次。
+#[tauri::command]
+pub async fn host_health_sync(app: AppHandle) -> Res<()> {
+    #[cfg(target_os = "ios")]
+    {
+        crate::health::sync_now(&app).await
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -802,8 +871,12 @@ mod ios {
                 let app = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     intake_rescan(&app, &m);
-                    sync_push(&app, &d, &m, false).await;
+                    tokio::join!(sync_push(&app, &d, &m, false), crate::health::resumed(&app));
                 });
+            }
+            Event::Health => {
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move { crate::health::changed(&app).await });
             }
             Event::Share { share } => {
                 let (Some(d), Some(m)) = (host::desktop(&handle), runtime(&handle)) else {
