@@ -4,7 +4,8 @@
  * 四种状态：you = 等待输入；ready = 空闲且未读（做完了还没看）；stopped = 出错；running = 工作中 / 准备环境中。
  * 空闲且已读的线程不列出。fork / 协调者派生的子线程各自按自己的状态分类（不并入父线程）。
  */
-import type { Schemas, Thread } from "../api/client";
+import type { Thread } from "../api/client";
+import type { AppNotification as Notification } from "../state/notifications";
 import {
 	type AttentionWaiting,
 	botCards,
@@ -13,7 +14,10 @@ import {
 } from "./attention";
 import { isCoordinatorThread } from "./thread-kind";
 
-type Notification = Schemas["Notification"];
+/** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
+export function inputAnswered(n: Notification): boolean {
+	return n.resolvedAt !== undefined || n.localAnswerFor !== undefined;
+}
 
 export type InboxState = "you" | "ready" | "stopped" | "running";
 
@@ -168,15 +172,13 @@ export function waitingInputOf(
 		(n) =>
 			n.kind === "input" &&
 			n.threadId === thread.id &&
-			!n.resolvedAt &&
+			!inputAnswered(n) &&
 			n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt,
 	);
 }
 
 /**
- * 这次等待的请求是否已在别处作答完：线程没有未解决的 input 通知，且有一条在这次等待开始之后才解决的
- * （`resolvedAt` 与 `stateChangedAt` 都是服务端时间）。上一轮刚解决、新一轮的通知还没建出时，那条通知解决得
- * 早于这次等待的起点，不算。
+ * 已无未决通知时，服务端解决时间须不早于本轮等待；本地回执则只认提交时的那一轮。
  */
 function answeredElsewhere(
 	items: readonly Notification[],
@@ -186,8 +188,9 @@ function answeredElsewhere(
 		(n) =>
 			n.kind === "input" &&
 			n.threadId === thread.id &&
-			n.resolvedAt !== undefined &&
-			n.resolvedAt >= thread.stateChangedAt,
+			(n.resolvedAt !== undefined
+				? n.resolvedAt >= thread.stateChangedAt
+				: n.localAnswerFor === thread.stateChangedAt),
 	);
 }
 
@@ -224,7 +227,7 @@ export function waitingQueue(
 		});
 	}
 	const resolved = new Set(
-		notifications.filter((n) => n.resolvedAt).map((n) => n.id),
+		notifications.filter(inputAnswered).map((n) => n.id),
 	);
 	for (const card of botCards(waiting)) {
 		if (card.notificationId && resolved.has(card.notificationId)) continue;
