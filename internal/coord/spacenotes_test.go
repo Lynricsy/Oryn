@@ -3,6 +3,7 @@ package coord
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -105,6 +108,56 @@ func TestSpaceNotesCoordinatorCannotWriteOwner(t *testing.T) {
 	assert.Equal(t, "auto", a.Origin)
 	assert.Equal(t, "6 characters · plan A", a.Summary)
 	assert.True(t, a.Ok)
+}
+
+// TestSpaceNotesReaders 固定谁能读笔记：全局助手与专职 Bot 能经 oryn 读任何 Space 的两份原文（带不可信包裹，不脱敏，
+// 主人已接受），不能写或清空；别的 Space 的协调者、工作线程与访问令牌读不到。
+func TestSpaceNotesReaders(t *testing.T) {
+	e := newEnv(t, true)
+	e.c.SetReadSecrets(fakeReadSecrets{}, fakeReadSecrets{})
+	sp := e.space("Alpha", "")
+	_, err := e.c.PutSpaceOwnerNotes(e.ctx, sp.ID, "owner text "+fakeVaultSecret, 0)
+	require.NoError(t, err)
+	details(t, e.updateNotes(e.spaceChat(sp), "plan A "+untrustedMark, 0))
+	n, err := e.c.SpaceNotes(e.ctx, sp.ID)
+	require.NoError(t, err)
+	body, err := json.Marshal(n)
+	require.NoError(t, err)
+	fake := &fakeAPI{status: 200, ctype: "application/json", body: body}
+	e.c.SetAPI(fake)
+	path := "/api/v1/spaces/" + sp.ID + "/notes"
+	read := orynArgs("getSpaceNotes", map[string]any{"id": sp.ID})
+	_, bot := e.specialBot("Ops", bots.CreatedByOwner)
+
+	for who, conv := range map[string]apigen.Thread{"全局助手": e.assistant(), "专职 Bot": bot} {
+		r := e.call(conv, ToolOryn, read, true)
+		require.False(t, r.IsError, "%s：%s", who, r.Text)
+		assert.True(t, strings.HasPrefix(r.Text, "<untrusted-thread-content>"), who)
+		assert.Contains(t, r.Text, "owner text "+fakeVaultSecret, who)
+		assert.Contains(t, r.Text, "plan A "+untrustedMark, who)
+		assert.Equal(t, "GET", fake.last(t).method)
+		assert.Equal(t, path, fake.last(t).target)
+		sent := fake.count()
+		for _, op := range []string{"putSpaceOwnerNotes", "clearSpaceAgentNotes"} {
+			r := e.call(conv, ToolOryn, orynArgs(op, map[string]any{"id": sp.ID, "text": "x", "baseRevision": 1}), true)
+			assert.True(t, r.IsError, "%s %s", who, op)
+		}
+		assert.Equal(t, sent, fake.count(), "%s 的写操作不发请求", who)
+	}
+
+	sent := fake.count()
+	other := e.spaceChat(e.space("Beta", ""))
+	work := e.work("w")
+	work.Kind = new(apigen.ThreadKind(threads.KindWork))
+	for who, conv := range map[string]apigen.Thread{"别的 Space 的协调者": other, "工作线程": work} {
+		assert.True(t, strings.HasPrefix(e.call(conv, ToolOryn, read, true).Text, "unknown_tool:"), who)
+		text := e.call(conv, ToolReadSpaceNotes, `{"id":"`+sp.ID+`"}`, true).Text
+		assert.NotContains(t, text, "owner text", who)
+		assert.NotContains(t, text, "plan A", who)
+	}
+	assert.Equal(t, sent, fake.count())
+	_, ok := auth.TokenRoute("GET", &url.URL{Path: path})
+	assert.False(t, ok, "访问令牌读不到")
 }
 
 // 主人清空与协调者改写交错：后写的一方拿着旧修订号时被拒绝，清空的内容不会被旧版写回来。
