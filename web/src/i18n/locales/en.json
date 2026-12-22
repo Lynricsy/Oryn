@@ -236,6 +236,7 @@
 		"scheduledRuns": "Scheduled runs",
 		"allRuns": "All runs",
 		"projectSettings": "Settings for “{{name}}”",
+		"spaceThreads": "Threads in “{{name}}”",
 		"projectThreads_one": "{{count}} thread",
 		"projectThreads_other": "{{count}} threads",
 		"profileAppearance": "Profile and appearance",

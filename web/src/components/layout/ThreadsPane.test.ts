@@ -161,6 +161,40 @@ describe("侧边栏分区（M9）", () => {
 		]);
 	});
 
+	it("列出的空间的线程（含定时运行）只进空间；置顶、未活动、稍后提醒照旧；空间没列出时回到项目分组", () => {
+		const inSpace = (id: string, p: Partial<Thread> = {}) =>
+			th(id, { projectId: "p1", spaceId: "spc", ...p });
+		const threads = [
+			th("own", { projectId: "p1" }),
+			inSpace("a"),
+			inSpace("other", { projectId: "p2" }),
+			inSpace("noProject", { projectId: undefined }),
+			inSpace("run1", { scheduleRun: { scheduleId: "sch", run: 1 } }),
+			inSpace("run2", { scheduleRun: { scheduleId: "sch", run: 2 } }),
+			inSpace("pinned", { pinned: true }),
+			inSpace("old", { lastMessageAt: NOW - 80 * 3600_000 }),
+			inSpace("snoozed", { snoozedUntil: NOW + 1000 }),
+			th("gone", { projectId: "p1", spaceId: "archivedSpace" }),
+		];
+		const g = groupThreads(threads, NOW, new Set(["spc", "emptySpace"]));
+		expect([...g.bySpace.keys()]).toEqual(["spc"]);
+		const spc = g.bySpace.get("spc");
+		expect(spc?.threads.map((t) => t.id)).toEqual(["a", "other", "noProject"]);
+		expect(spc?.stacks.map((s) => s.threads.map((t) => t.id))).toEqual([
+			["run2", "run1"],
+		]);
+		expect(
+			g.byProject.map((x) => [
+				x.projectId,
+				x.threads.map((t) => t.id),
+				x.stacks.length,
+			]),
+		).toEqual([["p1", ["own", "gone"], 0]]);
+		expect(g.pinned.map((t) => t.id)).toEqual(["pinned"]);
+		expect(g.inactive.map((t) => t.id)).toEqual(["old"]);
+		expect(g.snoozed.map((t) => t.id)).toEqual(["snoozed"]);
+	});
+
 	it("定时运行按定时折叠：新的在前、不进 72 小时未活动；置顶与稍后提醒照旧；项目计数含折叠", () => {
 		const run = (id: string, scheduleId: string, n: number, p = {}) =>
 			th(id, {

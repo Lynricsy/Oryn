@@ -502,6 +502,26 @@ export function Avatar({
 	);
 }
 
+/** 行尾的小号项目徽标：外观同 `ProjectBadge`，字形放在伪元素里，不进链接的 textContent；项目名在悬浮提示与无障碍名里。 */
+export function ProjectMark({
+	name,
+	icon,
+}: {
+	name: string;
+	icon?: string | null;
+}): ReactNode {
+	return (
+		<span
+			role="img"
+			aria-label={name}
+			title={name}
+			data-glyph={icon || firstGrapheme(name)}
+			className="avatar inline-flex shrink-0 items-center justify-center rounded-xs font-semibold text-[9px] leading-none before:content-[attr(data-glyph)]"
+			style={hueStyle(nameHue(name), 14)}
+		/>
+	);
+}
+
 /** 项目徽标：圆角方块，有图标字形（Nerd/emoji）用图标，否则用名字首字。 */
 export function ProjectBadge({
 	name,
