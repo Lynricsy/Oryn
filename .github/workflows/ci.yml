@@ -183,6 +183,10 @@ jobs:
       - name: Artifact 真浏览器探针
         working-directory: web
         run: bun run probe:artifact-browser
+      # 网页跑在真实 orynd 上（真实 CSP、假 agent）：标注等功能可用，且全程没有 CSP 违规。dev:mock 与 jsdom 测不出这类问题
+      - name: 网页真实 CSP 探针
+        working-directory: web
+        run: bun run probe:web-csp
       # 焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为（dev:mock，只用 Chromium，不重试）
       - name: 网页浏览器回归用例
         working-directory: web

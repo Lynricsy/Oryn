@@ -346,7 +346,8 @@ func TestProactiveInboxTag(t *testing.T) {
 	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	id := e.workRow()
-	e.c.PostFinding(e.ctx, research.Finding{RunID: "rsr_p", Pipeline: research.PipelineInternal, Title: "Conflict", Summary: "A vs B",
+	// 摘要里的 ask 让替身弹选择框、主动那一回合停着不结束：真正的回合终态会撤掉登记，抢在下面查登记之前到就查不到
+	e.c.PostFinding(e.ctx, research.Finding{RunID: "rsr_p", Pipeline: research.PipelineInternal, Title: "Conflict", Summary: "A vs B, ask",
 		ThreadID: id, Proactive: true})
 	e.c.PostFinding(e.ctx, research.Finding{RunID: "rsr_q", Pipeline: research.PipelineWeb, Title: "Asked", Summary: "done", ThreadID: id})
 	rows, err := e.st.Q.ListPendingAssistantInbox(e.ctx, 10)

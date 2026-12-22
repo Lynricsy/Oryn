@@ -98,7 +98,7 @@ func (s *Service) toolSpaceSearch(ctx context.Context, c toolCtx) (r threads.Hos
 	}
 	scope := search.Scope{SpaceID: c.space.ID, ProjectID: c.space.ProjectID, ThreadID: a.ThreadID}
 	var red *redact.Redactor
-	res, e := search.New(s.st).SearchScope(ctx, search.ScopeParams{
+	res, e := s.search.SearchScope(ctx, search.ScopeParams{
 		Q: a.Query, Scope: scope, AfterTS: a.After, BeforeTS: a.Before, Next: next, Limit: a.Limit,
 		Mask: func(ctx context.Context) (func(string) string, error) {
 			ids, err := s.st.Reader().SearchScopeSecretThreads(ctx, db.SearchScopeSecretThreadsParams{

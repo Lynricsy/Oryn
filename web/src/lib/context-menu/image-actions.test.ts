@@ -2,8 +2,8 @@
  * 图片菜单：
  * - 「复制图片」：WebKit 只认用户手势里同步发起的 clipboard.write，所以写剪贴板必须在取图之前、同一个调用栈里
  *   发起，PNG 以 Promise 交给 ClipboardItem，取到并转好再兑现（WL1-01）。
- * - 「下载」：跨源地址的 download 属性会被浏览器忽略、退化成把应用页导航走，所以跨源图片先取成 Blob URL 再下载，
- *   取不到（没有 CORS）就在新标签页打开（WL1-02）。
+ * - 「下载」：跨源地址的 download 属性会被浏览器忽略、退化成把应用页导航走，字节又被页面 CSP 挡着读不到，
+ *   所以跨源图片在新标签页打开（WL1-02）。
  */
 import {
 	afterEach,
@@ -87,7 +87,7 @@ describe("复制图片", () => {
 		expect(write).toHaveBeenCalledTimes(1);
 		expect(pngOf(0)).toBeInstanceOf(Promise);
 		fetches[0]?.resolve(new Response(null, { status: 404 }));
-		await expect(done).rejects.toThrow("HTTP 404");
+		await expect(done).rejects.toThrow("404");
 	});
 });
 
@@ -137,23 +137,9 @@ describe("下载图片（WL1-02）", () => {
 		expect(clicked[1]?.download).toMatch(/^image-\d+\.jpg$/);
 	});
 
-	it("跨源图片取成 Blob URL 再下载，不点原地址", async () => {
+	it("跨源图片在新标签页打开原图，应用页不动", () => {
 		download();
-		expect(clicked).toEqual([]);
-		expect(fetches).toHaveLength(1);
-		fetches[0]?.resolve(
-			new Response("jpg", { headers: { "Content-Type": "image/jpeg" } }),
-		);
-		await vi.waitFor(() => expect(clicked).toHaveLength(1));
-		expect(clicked[0]?.href).toBe("blob:http://localhost/fake");
-		expect(clicked[0]?.download).toMatch(/^image-\d+\.jpg$/);
-		expect(open).not.toHaveBeenCalled();
-	});
-
-	it("跨源取不到（没有 CORS）时在新标签页打开原图，应用页不动", async () => {
-		download();
-		fetches[0]?.reject(new TypeError("Failed to fetch"));
-		await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+		expect(fetches).toHaveLength(0);
 		expect(open).toHaveBeenCalledWith(
 			"https://img.example.com/pic",
 			"_blank",
