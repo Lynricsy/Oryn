@@ -6,7 +6,8 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { leaveThen, needsLeaveConfirm } from "../lib/leave-page";
 import { OmpCommandError, realtime } from "../realtime/socket";
 import { useConnection, useIndex } from "../state/stores";
 import { Icon } from "./ui/icons";
@@ -22,6 +23,7 @@ function ServerErrorsList(): ReactNode {
 	const { t } = useTranslation();
 	const errors = useConnection((s) => s.errors);
 	const threads = useIndex((s) => s.threads);
+	const navigate = useNavigate();
 	return (
 		<section
 			aria-label={t("alerts.region")}
@@ -58,6 +60,11 @@ function ServerErrorsList(): ReactNode {
 							<div className="mt-1.5 flex items-center gap-2 pl-6 text-xs">
 								<Link
 									to={`/t/${e.threadId}`}
+									onClick={(ev) => {
+										if (!needsLeaveConfirm()) return;
+										ev.preventDefault();
+										leaveThen(t, () => navigate(`/t/${e.threadId}`));
+									}}
 									className="min-w-0 flex-1 truncate text-muted hover:text-fg"
 								>
 									{thread?.title || t("thread.untitled")}

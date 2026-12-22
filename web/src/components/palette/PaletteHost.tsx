@@ -3,8 +3,10 @@
  * 挂着期间登记自己（`claimPalette`），上下文菜单据此决定有没有「搜索」。文件模式（快速打开）是另一个面板，外壳相同。
  */
 import { lazy, type ReactNode, Suspense, useEffect } from "react";
+import { useLocation } from "react-router";
 import {
 	claimPalette,
+	closePalette,
 	usePaletteFilesOf,
 	usePaletteOpen,
 } from "./palette-state";
@@ -20,6 +22,11 @@ const FilePalette = lazy(() =>
 export function PaletteHost(): ReactNode {
 	useEffect(claimPalette, []);
 	const filesOf = usePaletteFilesOf();
+	const { pathname } = useLocation();
+	// 开着面板换了页（提示里的「打开」、通知）：不盖在新页面上，也不把焦点从新页面抢回来
+	useEffect(() => {
+		if (pathname) return () => closePalette(false);
+	}, [pathname]);
 	if (!usePaletteOpen()) return null;
 	return (
 		<Suspense fallback={null}>

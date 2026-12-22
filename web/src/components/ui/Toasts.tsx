@@ -1,17 +1,27 @@
 /**
  * 操作结果的轻提示（`state/toasts.ts`）：屏幕底部居中的一列玻璃条，带可选的操作按钮（撤销、重试）与关闭。
  * 与右上角的通知 toast 分开放，互不遮挡。挂在 AppShell 的底部提示栏（`BottomDock`），排在服务端错误提示下面。
+ * 弹窗开着时也能操作（`ToastLayer`）；会换页的操作先走未保存确认。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { leaveThen } from "../../lib/leave-page";
 import { dismissToast, type Toast, useToasts } from "../../state/toasts";
 import { Icon } from "./icons";
 import { Button, IconButton, Spinner } from "./primitives";
+import { useToastFocusReturn } from "./ToastLayer";
 
 function ToastRow({ toast }: { toast: Toast }): ReactNode {
 	const { t } = useTranslation();
+	const ref = useToastFocusReturn();
+	const { action } = toast;
+	const run = () => {
+		dismissToast(toast.id);
+		action?.run();
+	};
 	return (
 		<div
+			ref={ref}
 			role={toast.tone === "err" ? "alert" : "status"}
 			data-testid="action-toast"
 			className="glass pop-in pointer-events-auto flex items-center gap-2 rounded-lg py-1.5 pr-1.5 pl-3"
@@ -28,16 +38,13 @@ function ToastRow({ toast }: { toast: Toast }): ReactNode {
 			<span className="min-w-0 flex-1 break-words text-fg text-sm">
 				{toast.text}
 			</span>
-			{toast.action && (
+			{action && (
 				<Button
 					size="sm"
 					variant="ghost"
-					onClick={() => {
-						dismissToast(toast.id);
-						toast.action?.run();
-					}}
+					onClick={action.leaves ? () => leaveThen(t, run) : run}
 				>
-					{toast.action.label}
+					{action.label}
 				</Button>
 			)}
 			<IconButton

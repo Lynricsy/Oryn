@@ -193,6 +193,7 @@ function useStartEnvThread(threadId: string) {
 			action: {
 				label: t("env.openThread"),
 				run: () => navigate(`/t/${thread.id}`),
+				leaves: true,
 			},
 		});
 	};

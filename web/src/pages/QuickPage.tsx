@@ -39,6 +39,7 @@ import { ContextMenuHost } from "../components/ui/ContextMenu";
 import { AssistantAvatar } from "../components/ui/IdentityAvatar";
 import { Icon } from "../components/ui/icons";
 import { Button, Spinner } from "../components/ui/primitives";
+import { ToastLayer } from "../components/ui/ToastLayer";
 import { Toasts } from "../components/ui/Toasts";
 import { releaseSplash } from "../lib/boot-splash";
 import { assistantThreadPath } from "../lib/bots";
@@ -182,9 +183,12 @@ export function QuickApp(): ReactNode {
 			<ContextMenuHost />
 			<ConfirmHost />
 			<ShareSheetFallback />
-			<div className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3">
+			<ToastLayer
+				id="toast-layer-actions"
+				className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3"
+			>
 				<Toasts />
-			</div>
+			</ToastLayer>
 		</ErrorBoundary>
 	);
 }

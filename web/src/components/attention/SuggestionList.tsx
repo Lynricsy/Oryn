@@ -209,6 +209,7 @@ export function useSuggestionResolve(
 										action: {
 											label: t("proactive.suggestion.openMain"),
 											run: () => navigate(botPath(s.botId)),
+											leaves: true,
 										},
 									}
 								: {}),

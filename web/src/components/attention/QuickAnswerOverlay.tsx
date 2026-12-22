@@ -134,6 +134,10 @@ export function QuickAnswerHost(): ReactNode {
 		nextWaitingThread: next ? () => navigate(hrefOf(next)) : undefined,
 	});
 	useWaitingTitle(queue.length);
+	// 开着浮层换了页（提示里的「打开」、通知）：不盖在新页面上
+	useEffect(() => {
+		if (pathname) return closeQuickAnswer;
+	}, [pathname]);
 	return open ? (
 		<QuickAnswerOverlay queue={queue} onClose={closeQuickAnswer} />
 	) : null;
