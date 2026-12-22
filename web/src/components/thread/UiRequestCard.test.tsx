@@ -6,7 +6,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { answerUi } from "../../state/actions";
@@ -54,6 +54,66 @@ describe("UiRequestCard", () => {
 		);
 		// confirm 里没有校验状态
 		expect(rule?.querySelector("[data-validation]")).toBeNull();
+	});
+
+	describe.each<{ name: string; req: ExtensionUiRequest }>([
+		{
+			name: "input",
+			req: {
+				type: "extension_ui_request",
+				id: "f1",
+				method: "input",
+				title: "标题",
+			},
+		},
+		{
+			name: "editor",
+			req: {
+				type: "extension_ui_request",
+				id: "f2",
+				method: "editor",
+				title: "说明",
+			},
+		},
+	])("$name 提问卡出现时的焦点", ({ req }) => {
+		it.each(["textarea", "div", "iframe"])(
+			"主人正在别处（%s）输入：不抢焦点",
+			(tag) => {
+				const el = document.createElement(tag);
+				if (tag === "div") {
+					el.setAttribute("contenteditable", "true");
+					el.tabIndex = 0;
+				}
+				document.body.append(el);
+				onTestFinished(() => el.remove());
+				el.focus();
+				card(req);
+				expect(el).toHaveFocus();
+			},
+		);
+
+		it("没有在输入：聚焦作答框", () => {
+			card(req);
+			expect(screen.getByRole("textbox")).toHaveFocus();
+		});
+
+		it("上一张卡的作答框随作答换下：接着聚焦下一张", () => {
+			const view = render(
+				<UiRequestCard key="a" threadId="T-ui" req={req} queued={1} />,
+			);
+			const first = screen.getByRole("textbox");
+			expect(first).toHaveFocus();
+			view.rerender(
+				<UiRequestCard
+					key="b"
+					threadId="T-ui"
+					req={{ ...req, id: "next" }}
+					queued={0}
+				/>,
+			);
+			expect(first).not.toBeInTheDocument();
+			expect(screen.getByRole("textbox")).toHaveFocus();
+		});
 	});
 
 	it("普通 confirm 原样", () => {
