@@ -214,11 +214,14 @@ describe("分步填写的键盘", () => {
 		const inside = (name: string) =>
 			within(screen.getByRole("region", { name }));
 		digit(document.body, 1);
-		digit(inside("乙").getByTestId("ask-steps"), 1);
-		expect(inside("乙").getByRole("radio", { name: "SQLite" })).toBeChecked();
 		expect(
-			inside("甲").getByRole("radio", { name: "SQLite" }),
-		).not.toBeChecked();
+			screen.getAllByRole<HTMLInputElement>("radio").filter((r) => r.checked),
+		).toEqual([]);
+		digit(inside("甲").getByTestId("ask-steps"), 2);
+		digit(inside("乙").getByTestId("ask-steps"), 1);
+		// 两张卡的题目 id 相同：单选不能串成一组，乙作答后甲已选的仍在
+		expect(inside("甲").getByRole("radio", { name: "Postgres" })).toBeChecked();
+		expect(inside("乙").getByRole("radio", { name: "SQLite" })).toBeChecked();
 	});
 
 	it("快答浮层开着时一次按键只触发一处：浮层作答，卡片不动；反过来也一样", async () => {

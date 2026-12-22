@@ -10,6 +10,7 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -97,6 +98,8 @@ function QuestionBlock({
 	stepped?: boolean;
 }) {
 	const { t } = useTranslation();
+	// 题目 id 只在一次提问内唯一：同页两张卡的单选若同名，浏览器会当成一组互相取消
+	const group = useId();
 	return (
 		<fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
 			{q.header && (
@@ -119,7 +122,7 @@ function QuestionBlock({
 						className={`flex cursor-pointer items-start gap-2.5 ${OPTION} ${checked ? OPTION_ON : OPTION_IDLE}`}
 					>
 						<Control
-							name={q.id}
+							name={group}
 							className="mt-0.5"
 							checked={checked}
 							onChange={() =>
