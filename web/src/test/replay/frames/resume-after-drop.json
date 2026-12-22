@@ -1,0 +1,511 @@
+[
+	{
+		"at": 0,
+		"recv": {
+			"type": "index",
+			"rev": 1,
+			"threads": [
+				{
+					"id": "T-a",
+					"title": "迁移脚本",
+					"titleSource": "auto",
+					"state": "working",
+					"stateChangedAt": 1767225599000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224700000,
+					"updatedAt": 1767225599000,
+					"orbId": "orb-a"
+				}
+			]
+		}
+	},
+	{
+		"at": 10,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "迁移脚本",
+				"titleSource": "auto",
+				"state": "working",
+				"stateChangedAt": 1767225599000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225599000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": true,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 5,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 20,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 5,
+			"entries": [
+				{
+					"seq": 1,
+					"file": "s.jsonl",
+					"entryId": "a1",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a1",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225001000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第一条：检查迁移脚本"
+								}
+							]
+						},
+						"parentId": null
+					}
+				},
+				{
+					"seq": 2,
+					"file": "s.jsonl",
+					"entryId": "a2",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a2",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225002000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第二条：脚本没有问题"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a1"
+					},
+					"parentId": "a1"
+				},
+				{
+					"seq": 3,
+					"file": "s.jsonl",
+					"entryId": "a3",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a3",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225003000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第三条：在副本上跑一遍"
+								}
+							]
+						},
+						"parentId": "a2"
+					},
+					"parentId": "a2"
+				},
+				{
+					"seq": 4,
+					"file": "s.jsonl",
+					"entryId": "a4",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a4",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225004000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第四条：副本上已跑通"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a3"
+					},
+					"parentId": "a3"
+				},
+				{
+					"seq": 5,
+					"file": "s.jsonl",
+					"entryId": "a5",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a5",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225005000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第五条：核对行数"
+								}
+							]
+						},
+						"parentId": "a4"
+					},
+					"parentId": "a4"
+				}
+			]
+		}
+	},
+	{
+		"at": 300,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_start",
+				"messageId": "m6",
+				"message": {
+					"role": "assistant",
+					"content": [],
+					"timestamp": 1767225600000
+				}
+			}
+		}
+	},
+	{
+		"at": 320,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "第六条：行数一致"
+				}
+			}
+		}
+	},
+	{
+		"at": 900,
+		"pause": "第一次断线前"
+	},
+	{
+		"at": 1000,
+		"drop": true
+	},
+	{
+		"at": 2000,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "迁移脚本",
+				"titleSource": "auto",
+				"state": "working",
+				"stateChangedAt": 1767225599000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225599000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": true,
+				"pendingUi": [],
+				"subagents": [],
+				"live": [
+					{
+						"type": "message_start",
+						"messageId": "m6",
+						"message": {
+							"role": "assistant",
+							"content": [],
+							"timestamp": 1767225600000
+						}
+					},
+					{
+						"type": "message_update",
+						"assistantMessageEvent": {
+							"type": "text_delta",
+							"contentIndex": 0,
+							"delta": "第六条：行数一致"
+						}
+					},
+					{
+						"type": "message_update",
+						"assistantMessageEvent": {
+							"type": "text_delta",
+							"contentIndex": 0,
+							"delta": "，没有丢数据"
+						}
+					},
+					{
+						"type": "message_end",
+						"messageId": "m6",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225006000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第六条：行数一致，没有丢数据"
+								}
+							],
+							"stopReason": "stop"
+						}
+					},
+					{
+						"type": "oryn_entry_committed",
+						"messageId": "m6",
+						"entryId": "a6"
+					}
+				]
+			},
+			"lastSeq": 8,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 2010,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 7,
+			"entries": [
+				{
+					"seq": 4,
+					"file": "s.jsonl",
+					"entryId": "a4",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a4",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225004000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第四条：副本上已跑通"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a3"
+					},
+					"parentId": "a3"
+				},
+				{
+					"seq": 5,
+					"file": "s.jsonl",
+					"entryId": "a5",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a5",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225005000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第五条：核对行数"
+								}
+							]
+						},
+						"parentId": "a4"
+					},
+					"parentId": "a4"
+				},
+				{
+					"seq": 6,
+					"file": "s.jsonl",
+					"entryId": "a6",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a6",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225006000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第六条：行数一致，没有丢数据"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a5"
+					},
+					"parentId": "a5"
+				},
+				{
+					"seq": 7,
+					"file": "s.jsonl",
+					"entryId": "a7",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a7",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225007000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第七条：写一段总结"
+								}
+							]
+						},
+						"parentId": "a6"
+					},
+					"parentId": "a6"
+				}
+			]
+		}
+	},
+	{
+		"at": 2300,
+		"pause": "补到一半"
+	},
+	{
+		"at": 2400,
+		"drop": true
+	},
+	{
+		"at": 4000,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "迁移脚本",
+				"titleSource": "auto",
+				"state": "idle",
+				"stateChangedAt": 1767225603000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225603000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": false,
+				"pendingUi": [],
+				"subagents": [],
+				"live": [
+					{
+						"type": "message_start",
+						"messageId": "m6",
+						"message": {
+							"role": "assistant",
+							"content": [],
+							"timestamp": 1767225600000
+						}
+					},
+					{
+						"type": "message_update",
+						"assistantMessageEvent": {
+							"type": "text_delta",
+							"contentIndex": 0,
+							"delta": "第六条：行数一致"
+						}
+					},
+					{
+						"type": "message_update",
+						"assistantMessageEvent": {
+							"type": "text_delta",
+							"contentIndex": 0,
+							"delta": "，没有丢数据"
+						}
+					},
+					{
+						"type": "message_end",
+						"messageId": "m6",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225006000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第六条：行数一致，没有丢数据"
+								}
+							],
+							"stopReason": "stop"
+						}
+					},
+					{
+						"type": "oryn_entry_committed",
+						"messageId": "m6",
+						"entryId": "a6"
+					}
+				]
+			},
+			"lastSeq": 8,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 4010,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 8,
+			"entries": [
+				{
+					"seq": 8,
+					"file": "s.jsonl",
+					"entryId": "a8",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a8",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225008000,
+							"content": [
+								{
+									"type": "text",
+									"text": "第八条：迁移可以上线"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a7"
+					},
+					"parentId": "a7"
+				}
+			]
+		}
+	},
+	{
+		"at": 4300,
+		"pause": "补完"
+	}
+]
