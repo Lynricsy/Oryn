@@ -15,6 +15,7 @@ import (
 func chatSecretJSON(m secrets.ChatMeta) apigen.ChatSecret {
 	out := apigen.ChatSecret{
 		ID: m.ID, Scope: apigen.ChatSecretScope(m.Scope), Length: int(m.Length), CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		Unreadable: unreadable(m.Unreadable),
 	}
 	if m.ProjectID != "" {
 		out.ProjectID = &m.ProjectID

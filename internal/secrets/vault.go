@@ -27,6 +27,8 @@ type Meta struct {
 	Hosts     []string
 	CreatedAt int64
 	UpdatedAt int64
+	// Unreadable 为真表示保存的密文解不开，要主人重填或删除；只由列表填写。
+	Unreadable bool
 }
 
 // ProjectEntry 是项目级条目；Value 只对不保密的条目填写（解密失败时为 nil 并记日志）。
@@ -163,7 +165,7 @@ func (v *Vault) Get(ctx context.Context, name string) (string, Meta, bool, error
 	return val, metaOf(row.ID, row.Name, row.Mode, row.Hosts, row.CreatedAt, row.UpdatedAt), true, nil
 }
 
-// List 返回全部密钥的元数据（按名称排序，不解密）。
+// List 返回全部密钥的元数据（按名称排序）；逐条试解密，解不开的标为 Unreadable。
 func (v *Vault) List(ctx context.Context) ([]Meta, error) {
 	rows, err := v.st.Q.ListSecrets(ctx)
 	if err != nil {
@@ -171,7 +173,9 @@ func (v *Vault) List(ctx context.Context) ([]Meta, error) {
 	}
 	out := make([]Meta, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, metaOf(r.ID, r.Name, r.Mode, r.Hosts, r.CreatedAt, r.UpdatedAt))
+		m := metaOf(r.ID, r.Name, r.Mode, r.Hosts, r.CreatedAt, r.UpdatedAt)
+		m.Unreadable = !v.box.Readable(r.Name, r.ValueEnc)
+		out = append(out, m)
 	}
 	return out, nil
 }
@@ -349,7 +353,7 @@ func (v *Vault) PutProject(ctx context.Context, projectID, name, mode, value str
 	return projectMetaOf(row), nil
 }
 
-// ListProject 返回项目级条目（按名称排序）；只解密不保密的条目。
+// ListProject 返回项目级条目（按名称排序）；只给出不保密条目的值，解不开的标为 Unreadable。
 func (v *Vault) ListProject(ctx context.Context, projectID string) ([]ProjectEntry, error) {
 	rows, err := v.st.Q.ListProjectSecrets(ctx, projectID)
 	if err != nil {
@@ -358,12 +362,13 @@ func (v *Vault) ListProject(ctx context.Context, projectID string) ([]ProjectEnt
 	out := make([]ProjectEntry, 0, len(rows))
 	for _, r := range rows {
 		e := ProjectEntry{Meta: projectMetaOf(r)}
-		if !r.Secret {
-			if val, err := v.open(r); err != nil {
-				slog.Warn("解密项目环境变量失败", "project", projectID, "name", r.Name, "err", err)
-			} else {
-				e.Value = &val
-			}
+		val, err := v.open(r)
+		switch {
+		case err != nil:
+			slog.Warn("解密项目级条目失败", "project", projectID, "name", r.Name, "err", err)
+			e.Unreadable = true
+		case !r.Secret:
+			e.Value = &val
 		}
 		out = append(out, e)
 	}

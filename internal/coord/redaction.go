@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/stats"
@@ -88,8 +89,15 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 var errSecretUnreadable = errf(CodeCoordinatorUnavailable, "a secret stored in Oryn cannot be decrypted, so thread content cannot be checked for secrets and is withheld from Space coordinators. "+
 	"Retrying will not help: tell the owner to re-enter or delete the unreadable secret (a chat secret, a vault secret or an SSH host password; the server log names it)")
 
-// redactUnavailable 记下原因（错误只来自读库与解密，不含值），给调用方一个不带密钥名的错误。
+// invalidThreadIDLog 在日志里代替格式不对的线程 id。
+const invalidThreadIDLog = "(格式无效)"
+
+// redactUnavailable 记下原因（错误只来自读库与解密，不含值），给调用方一个不带密钥名的错误。threadID 可能是模型给的
+// 参数（误填的凭据），格式不对时不写进日志。
 func redactUnavailable(threadID string, err error) error {
+	if !ids.IsThread(threadID) {
+		threadID = invalidThreadIDLog
+	}
 	slog.Warn("coord: 读取脱敏用的密钥失败，拒绝返回线程内容", "thread", threadID, "err", err)
 	if errors.Is(err, secrets.ErrUnreadable) {
 		return errSecretUnreadable
@@ -97,7 +105,7 @@ func redactUnavailable(threadID string, err error) error {
 	return errf(CodeCoordinatorUnavailable, "stored secrets could not be loaded, so thread content cannot be checked for secrets and is withheld; try again later")
 }
 
-// contentThreads 返回工具结果 v 里带有其内容的线程：线程内定时的目标、按线程分组的统计的各组。这些线程自己引用的对话
+// contentThreads 返回工具结果 v 里带有其内容的线程：线程内定时的目标、按线程分组的统计的各组、文件的来源线程。这些线程自己引用的对话
 // 密钥也要遮住。
 func contentThreads(v any) []string {
 	var out []string
@@ -112,6 +120,12 @@ func contentThreads(v any) []string {
 		if string(t.GroupBy) == stats.GroupThread {
 			for _, g := range t.Groups {
 				out = append(out, g.Key)
+			}
+		}
+	case fileList:
+		for _, f := range t.Files {
+			if f.SourceThreadID != "" {
+				out = append(out, f.SourceThreadID)
 			}
 		}
 	}
