@@ -6799,10 +6799,10 @@ button.tv-term-row:hover {
 		transform: none;
 		animation: none;
 	}
+}
 
-	@keyframes tv-pulse {
-		50% {
-			opacity: 0.35;
-		}
+@keyframes tv-pulse {
+	50% {
+		opacity: 0.35;
 	}
 }
