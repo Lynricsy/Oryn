@@ -2,15 +2,18 @@
  * 图片标注副本（T28）：在原图上裁剪、画箭头、放编号标记、打码（实色块），可撤销 / 重做，完成时扁平化成一份 PNG 副本交给调用方。
  * 原图不被修改；取消不产生任何文件。指针事件统一处理鼠标与触屏（画布 `touch-action: none`，拖动不滚动页面）。
  * `origin` 决定对话框里关于原图去向的说明：草稿里已上传的原图会被副本替换、不随消息发送；聊天里的图片只加一份副本。
+ * 给了 `redactedExit`（原图在草稿里）时，画着打码的任何退出方式（取消、Esc、点遮罩、返回手势）都先询问原图怎么办。
  */
 import {
 	type ReactNode,
 	type PointerEvent as ReactPointerEvent,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useBackGuard } from "../../lib/back-guard";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, Dialog, describeError, Spinner } from "../ui/primitives";
 import {
@@ -51,6 +54,8 @@ export function ImageAnnotator({
 	origin,
 	onCancel,
 	onDone,
+	redactedExit,
+	onRedactedChange,
 }: {
 	/** 原图地址（本机 blob、data URL 或同源附件地址） */
 	src: string;
@@ -61,6 +66,10 @@ export function ImageAnnotator({
 	 * 完成：扁平化后的 PNG 副本。返回拒绝原因时对话框不关，保留编辑供重试。
 	 */
 	onDone: (file: File) => string | undefined;
+	/** 有打码时退出的两种去向；不给则照常走 `onCancel`，不询问 */
+	redactedExit?: { onRemove: () => void; onKeep: () => void };
+	/** 当前编辑里有没有打码（撤销掉的不算），随每次变化通知 */
+	onRedactedChange?: (redacted: boolean) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [image, setImage] = useState<LoadedImage | null>(null);
@@ -72,6 +81,8 @@ export function ImageAnnotator({
 	const [saveError, setSaveError] = useState<unknown>(null);
 	/** 上一次「完成」没被采用的原因；编辑保留，改小后可再试 */
 	const [refusal, setRefusal] = useState<string | null>(null);
+	/** 正在询问带着打码退出时原图怎么办 */
+	const [exiting, setExiting] = useState(false);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const dragFrom = useRef<Point | null>(null);
 
@@ -196,13 +207,31 @@ export function ImageAnnotator({
 		}
 	};
 
-	const redacted = history.ops.some((o) => o.kind === "redact");
+	const redacted = [...history.ops, draft].some((o) => o?.kind === "redact");
+	const onRedactedChangeRef = useRef(onRedactedChange);
+	onRedactedChangeRef.current = onRedactedChange;
+	// layout effect：和这次重画同一拍通知，画完紧接着被卸载也来得及标记原图
+	useLayoutEffect(() => {
+		onRedactedChangeRef.current?.(redacted);
+	}, [redacted]);
+
+	const requestExit = () => {
+		if (saving) return;
+		if (redacted && redactedExit) setExiting(true);
+		else onCancel();
+	};
+	// 画过打码就一直拦着返回手势：撤销后不撤标记，否则随后的重画会和异步的 history.back() 抢先后
+	const drewRedaction = [...history.ops, ...history.undone].some(
+		(o) => o.kind === "redact",
+	);
+	useBackGuard(!!redactedExit && drewRedaction, requestExit);
+
 	return (
 		<Dialog
 			open
 			size="xl"
 			title={t("imageAnnotator.title")}
-			onClose={saving ? undefined : onCancel}
+			onClose={saving ? undefined : requestExit}
 			footer={
 				<div className="flex flex-wrap items-center justify-end gap-2">
 					{refusal !== null && (
@@ -214,7 +243,7 @@ export function ImageAnnotator({
 							{t("imageAnnotator.notReplaced", { reason: refusal })}
 						</p>
 					)}
-					<Button onClick={onCancel} disabled={saving}>
+					<Button onClick={requestExit} disabled={saving}>
 						{t("common.cancel")}
 					</Button>
 					<Button
@@ -308,6 +337,34 @@ export function ImageAnnotator({
 					</p>
 				)}
 			</div>
+			{exiting && redactedExit && (
+				<Dialog
+					open
+					title={t("imageAnnotator.exit.title")}
+					onClose={() => setExiting(false)}
+					footer={
+						<>
+							<Button onClick={redactedExit.onKeep}>
+								{t("imageAnnotator.exit.keep")}
+							</Button>
+							<Button variant="danger" onClick={redactedExit.onRemove}>
+								{t("imageAnnotator.exit.remove")}
+							</Button>
+							<Button
+								variant="primary"
+								autoFocus
+								onClick={() => setExiting(false)}
+							>
+								{t("imageAnnotator.exit.continue")}
+							</Button>
+						</>
+					}
+				>
+					<p className="text-muted text-sm">
+						{t("imageAnnotator.exit.body", { name })}
+					</p>
+				</Dialog>
+			)}
 		</Dialog>
 	);
 }
