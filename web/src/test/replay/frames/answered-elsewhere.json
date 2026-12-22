@@ -1,0 +1,193 @@
+[
+	{
+		"at": 0,
+		"recv": {
+			"type": "index",
+			"rev": 1,
+			"threads": [
+				{
+					"id": "T-c",
+					"title": "写周报",
+					"titleSource": "auto",
+					"state": "idle",
+					"stateChangedAt": 1767225500000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767225500000,
+					"updatedAt": 1767225500000,
+					"orbId": "orb-c"
+				},
+				{
+					"id": "T-a",
+					"title": "清理构建目录",
+					"titleSource": "auto",
+					"state": "awaiting_input",
+					"stateChangedAt": 1767225000000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224000000,
+					"updatedAt": 1767225000000,
+					"orbId": "orb-a"
+				},
+				{
+					"id": "T-b",
+					"title": "升级依赖",
+					"titleSource": "auto",
+					"state": "awaiting_input",
+					"stateChangedAt": 1767225300000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224000000,
+					"updatedAt": 1767225300000,
+					"orbId": "orb-b"
+				}
+			]
+		}
+	},
+	{
+		"at": 10,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-c",
+			"thread": {
+				"id": "T-c",
+				"title": "写周报",
+				"titleSource": "auto",
+				"state": "idle",
+				"stateChangedAt": 1767225500000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767225500000,
+				"updatedAt": 1767225500000,
+				"orbId": "orb-c"
+			},
+			"agent": {
+				"status": "ready",
+				"working": false,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 0,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 20,
+		"recv": {
+			"type": "notification",
+			"notification": {
+				"id": "n-a",
+				"kind": "input",
+				"threadId": "T-a",
+				"title": "清理构建目录",
+				"body": "删除 build 目录？",
+				"url": "/t/T-a",
+				"createdAt": 1767225000000,
+				"deliveries": [],
+				"quickAnswer": {
+					"question": "删除 build 目录？",
+					"options": [
+						{
+							"i": 0,
+							"label": "允许",
+							"role": "yes"
+						},
+						{
+							"i": 1,
+							"label": "拒绝",
+							"role": "no"
+						}
+					]
+				}
+			}
+		}
+	},
+	{
+		"at": 20,
+		"recv": {
+			"type": "notification",
+			"notification": {
+				"id": "n-b",
+				"kind": "input",
+				"threadId": "T-b",
+				"title": "升级依赖",
+				"body": "允许联网安装？",
+				"url": "/t/T-b",
+				"createdAt": 1767225300000,
+				"deliveries": [],
+				"quickAnswer": {
+					"question": "允许联网安装？",
+					"options": [
+						{
+							"i": 0,
+							"label": "允许",
+							"role": "yes"
+						},
+						{
+							"i": 1,
+							"label": "拒绝",
+							"role": "no"
+						}
+					]
+				}
+			}
+		}
+	},
+	{
+		"at": 200,
+		"pause": "两件等你"
+	},
+	{
+		"at": 1000,
+		"recv": {
+			"type": "notifications.resolved",
+			"ids": ["n-a"],
+			"at": 1767225601000
+		}
+	},
+	{
+		"at": 1100,
+		"pause": "手机答了第一件"
+	},
+	{
+		"at": 1200,
+		"recv": {
+			"type": "index.patch",
+			"rev": 2,
+			"remove": [],
+			"upsert": [
+				{
+					"id": "T-a",
+					"title": "清理构建目录",
+					"titleSource": "auto",
+					"state": "working",
+					"stateChangedAt": 1767225601100,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224000000,
+					"updatedAt": 1767225601100,
+					"orbId": "orb-a"
+				}
+			]
+		}
+	},
+	{
+		"at": 1300,
+		"recv": {
+			"type": "notifications.resolved",
+			"ids": ["n-b"],
+			"at": 1767225601300
+		}
+	},
+	{
+		"at": 1400,
+		"pause": "手机答了第二件"
+	}
+]
