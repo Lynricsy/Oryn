@@ -658,6 +658,10 @@ func (s *Service) Write(ctx context.Context, p WriteParams) (Artifact, error) {
 	}
 	s.rateRecord(p.Author)
 	s.versioned(p.ID, int(n))
+	if s.afterCommit != nil {
+		s.afterCommit()
+	}
+	// 写锁还在手里，读回的就是版本 n。EditElement 的调用方按返回的版本换算偏移，不能是别人后写的版本
 	return s.Get(ctx, p.ID)
 }
 
