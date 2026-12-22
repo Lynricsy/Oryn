@@ -10939,6 +10939,17 @@
 				"current": "Now",
 				"upcoming": "Upcoming"
 			},
+			"tree": {
+				"omitted": "Showing the first {{max}} nodes; {{rest}} more not shown",
+				"flattened": "Up to {{max}} levels are shown; deeper nodes appear at level {{max}}"
+			},
+			"checklist": {
+				"progress": "{{done}} of {{total}} done",
+				"done": "Done",
+				"doing": "In progress",
+				"todo": "Not done",
+				"omitted": "Showing the first {{max}} items; {{rest}} more not shown"
+			},
 			"range": "{{label}}: {{low}} to {{high}}",
 			"sources": "Sources",
 			"asOf": "As of {{time}}",

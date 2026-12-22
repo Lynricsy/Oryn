@@ -10939,6 +10939,17 @@
 				"current": "进行中",
 				"upcoming": "接下来"
 			},
+			"tree": {
+				"omitted": "只显示前 {{max}} 个节点，还有 {{rest}} 个没有显示",
+				"flattened": "层级最多显示 {{max}} 层，更深的节点并到第 {{max}} 层"
+			},
+			"checklist": {
+				"progress": "已完成 {{done}} / {{total}}",
+				"done": "已完成",
+				"doing": "进行中",
+				"todo": "未完成",
+				"omitted": "只显示前 {{max}} 条，还有 {{rest}} 条没有显示"
+			},
 			"range": "{{label}}：{{low}} 到 {{high}}",
 			"sources": "来源",
 			"asOf": "截至 {{time}}",

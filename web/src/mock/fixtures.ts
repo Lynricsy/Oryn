@@ -6121,17 +6121,106 @@ const VIEW_CODE = {
 			collapsedDepth: 2,
 		},
 		{
-			type: "checklist",
+			type: "kanban",
 			title: "合并前",
 			items: [
-				{ label: "补上 502 / 503 的单测", checked: true },
-				{ label: "在 staging 观察一天", checked: false },
+				{ label: "补上 502 / 503 的单测" },
+				{ label: "在 staging 观察一天" },
 			],
 		},
 	],
 };
 
+/** 层级树（含 8 层深、长文本与 HTML 字样）、只读清单，以及一棵超出上限的树。 */
+const VIEW_OUTLINE = {
+	title: "重试改造的范围与进度",
+	icon: "folder",
+	blocks: [
+		{ type: "heading", text: "改动范围", level: 2 },
+		{
+			type: "tree",
+			nodes: [
+				{ title: "src", depth: 0, icon: "folder", meta: "6 个文件" },
+				{ title: "net", depth: 1, icon: "folder" },
+				{
+					title: "retry.ts",
+					depth: 2,
+					icon: "file",
+					meta: "已改",
+					tone: "success",
+				},
+				{
+					title:
+						"retry-with-exponential-backoff-and-jitter.integration.test.ts",
+					depth: 2,
+					icon: "file",
+					meta: "新增，等待在 staging 上跑一遍",
+					tone: "info",
+				},
+				{ title: "gateway", depth: 1, icon: "folder" },
+				{ title: "handlers", depth: 2, icon: "folder" },
+				{ title: "v2", depth: 3, icon: "folder" },
+				{ title: "internal", depth: 4, icon: "folder" },
+				{ title: "transport", depth: 5, icon: "folder" },
+				{ title: "http", depth: 6, icon: "folder" },
+				{
+					title: "client.ts",
+					depth: 7,
+					icon: "file",
+					meta: "有冲突",
+					tone: "danger",
+				},
+				{ title: "docs", depth: 0, icon: "folder" },
+				{ title: "<b>重试</b> 说明.md", depth: 1, icon: "file" },
+				{ title: "README.md", depth: 0, icon: "file", meta: "不改" },
+			],
+			collapsedDepth: 2,
+		},
+		{ type: "heading", text: "进度", level: 2 },
+		{
+			type: "checklist",
+			items: [
+				{ title: "把固定间隔改成指数退避", state: "done" },
+				{
+					title: "补上 502 / 503 的单测",
+					state: "done",
+					description: "顺带覆盖 ECONNRESET",
+				},
+				{
+					title: "在 staging 观察一天",
+					state: "doing",
+					description:
+						"看 gateway 的 p99 与重试次数，明早 10 点前没有异常就继续",
+				},
+				{ title: "合并并通知值班", state: "todo" },
+			],
+		},
+		{ type: "heading", text: "超出上限的树", level: 3 },
+		{
+			type: "tree",
+			nodes: [
+				...Array.from({ length: 10 }, (_, i) => ({
+					title: `第 ${i + 1} 层`,
+					depth: i,
+				})),
+				...Array.from({ length: 200 }, (_, i) => ({
+					title: `子项 ${i + 1}`,
+					depth: 1,
+				})),
+			],
+			collapsedDepth: 0,
+		},
+	],
+};
+
 const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
+	{
+		id: "toolu_zoo_view_outline",
+		name: "render_ui",
+		args: VIEW_OUTLINE,
+		text: VIEW_RENDERED,
+		details: viewRendered(VIEW_OUTLINE),
+	},
 	{
 		id: "toolu_zoo_view_code",
 		name: "render_ui",
