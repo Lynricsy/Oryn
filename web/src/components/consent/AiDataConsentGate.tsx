@@ -3,10 +3,11 @@
  * 或点遮罩关闭。按用途列出每个接收方（名称 + 主机），说明发送什么、为什么，数据从主人的 Oryn 服务器直接发给它们、
  * Oryn 的开发者收不到，并链接隐私政策。「同意」以当前全部接收方 id 记录同意；「不同意」说明 AI 功能用不了，
  * 给出更换服务器（两种壳）或退出登录（浏览器），下次加载再问。新接收方出现时 `required` 重新变真，随即再问。
+ * 健康数据（M57）是框里单独的一项，缺省不勾，不勾也能继续；勾了才另记一份同意，在 iPhone 上接着弹系统授权页。
  * 查不到同意状态（请求失败）时同样整页拦住并给出重试，不当作「不需要同意」放行；服务端在同意之前本来就拒绝发往第三方。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
@@ -17,10 +18,11 @@ import {
 	useAiDataConsentInvalidation,
 } from "../../api/ai-consent-queries";
 import { api, unwrap } from "../../api/client";
+import { setHealthConsent, syncHealthDevice } from "../../api/health-queries";
 import { changeServerFn } from "../../lib/change-server";
 import { privacyPolicyUrl } from "../../lib/privacy";
 import { useAsync } from "../settings/useAsync";
-import { Button, Dialog, ErrorText } from "../ui/primitives";
+import { Button, Checkbox, Dialog, ErrorText } from "../ui/primitives";
 
 const PURPOSES: readonly AiDataPurpose[] = ["chat", "memory", "web"];
 
@@ -97,6 +99,8 @@ export function AiDataConsentGate(): ReactNode {
 	useAiDataConsentInvalidation();
 	const consent = useAiDataConsent();
 	const [declined, setDeclined] = useState(false);
+	const [health, setHealth] = useState(false);
+	const healthId = useId();
 	const agree = useAsync();
 	const logout = useAsync();
 	const data = consent.data;
@@ -187,12 +191,20 @@ export function AiDataConsentGate(): ReactNode {
 						variant="primary"
 						disabled={agree.busy}
 						onClick={() =>
-							void agree.run(() =>
-								agreeAiDataConsent(
-									qc,
-									data.recipients.map((r) => r.id),
-								),
-							)
+							void agree
+								.run(async () => {
+									// 先记健康数据的同意：AI 的同意一成功，这个框就关了，失败没有地方显示
+									if (health) await setHealthConsent(qc, true);
+									await agreeAiDataConsent(
+										qc,
+										data.recipients.map((r) => r.id),
+									);
+								})
+								.then((ok) => {
+									// iPhone 上接着弹系统授权页；失败时在「设置 → 隐私与数据」里能看到并重试
+									if (ok && health)
+										syncHealthDevice(qc, "enable").catch(() => undefined);
+								})
 						}
 					>
 						{t("aiConsent.agree")}
@@ -203,6 +215,22 @@ export function AiDataConsentGate(): ReactNode {
 			<div className="flex flex-col gap-3 text-sm">
 				<p className="text-muted">{t("aiConsent.intro")}</p>
 				<RecipientGroups recipients={data.recipients} />
+				<label
+					htmlFor={healthId}
+					className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-raised px-3 py-2.5"
+				>
+					<Checkbox
+						id={healthId}
+						className="mt-0.5"
+						checked={health}
+						disabled={agree.busy}
+						onChange={(e) => setHealth(e.target.checked)}
+					/>
+					<span className="flex min-w-0 flex-col gap-0.5">
+						<span className="font-medium text-fg">{t("healthData.optIn")}</span>
+						<span className="text-muted text-xs">{t("healthData.terms")}</span>
+					</span>
+				</label>
 				<p className="text-muted">{t("aiConsent.terms")}</p>
 				<p>
 					<PrivacyPolicyLink />

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../components/ui/icons";
+import { HEALTH_CARD_TOOL } from "../lib/health-card";
 import { useExpand } from "../lib/use-expand";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../lib/view/spec";
 import { Elapsed } from "./parts";
@@ -101,6 +102,8 @@ const TOOL_ICON: Record<string, IconName> = {
 	// 视图（M33）直出、不出卡片头部；图标只在其它列出工具的地方用到
 	[VIEW_TOOL_UI]: "views",
 	[VIEW_TOOL_HTML]: "appWindow",
+	[HEALTH_CARD_TOOL]: "heartbeat",
+	get_health_data: "heartbeat",
 };
 
 type ToolCat = "read" | "edit" | "exec" | "web" | "agent" | "other";
@@ -153,6 +156,7 @@ const TOOL_CAT: Record<string, ToolCat> = {
 	[XDEV_DOCS_TOOL]: "read",
 	[VIEW_TOOL_UI]: "agent",
 	[VIEW_TOOL_HTML]: "agent",
+	[HEALTH_CARD_TOOL]: "agent",
 };
 
 // Artifacts 工具（M14）一律用 shapes 图标；会写入的归 edit，其余归 read

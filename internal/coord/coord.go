@@ -26,6 +26,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/github"
+	"github.com/Lynricsy/Oryn/internal/health"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -180,6 +181,8 @@ type Service struct {
 	bots *bots.Service
 	// items 是 M49 的事项服务（缺省只读写库、不通知；server 用 SetWorkItems 换成接好了 WS 通知的那份）。
 	items *workitems.Service
+	// health 是主人的健康数据（M57，health.go）。
+	health *health.Service
 	// refs 是 M51 控制面引用的发现（SetRefs 设置）；nil 时 refs.list 回 coordinator_unavailable。
 	refs *refs.Service
 	// itemMailMu 保护事项通知的投递（item_mail.go）：同一时刻只有一个 flushItemMail，与应答落库互斥。
@@ -293,8 +296,9 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
-		bots:  bots.New(bots.Config{Now: cfg.Now}, st),
-		items: workitems.New(workitems.Config{Now: cfg.Now}, st),
+		bots:   bots.New(bots.Config{Now: cfg.Now}, st),
+		items:  workitems.New(workitems.Config{Now: cfg.Now}, st),
+		health: health.New(st, cfg.Now),
 	}
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)

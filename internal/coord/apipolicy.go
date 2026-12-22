@@ -485,6 +485,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, none, "deleteChatSecret")
 	// AI 数据共享同意（App Store 5.1.2(i)）只能由主人本人在界面上给出或撤回，助手只读
 	set("settings", opDeny, deny(denyHuman), "putAiDataConsent", "deleteAiDataConsent")
+	// 健康数据的同意（M57）同样只能由主人本人给出或撤回；上传只接受 App 的设备令牌
+	set("settings", opRead, none, "getHealthSettings")
+	set("settings", opDeny, deny(denyHuman), "putHealthSettings")
+	set("settings", opDeny, deny(denyClient), "putHealthDays")
 	// M38 访问令牌：明文是凭据，只能由主人在设置页创建；助手可列出、看审计，吊销经确认卡（只会收紧权限，D4）
 	set("settings", opDeny, deny(denyCredential), "createAccessToken")
 	set("settings", opRead, none, "listAccessTokens", "listAccessTokenAudit")

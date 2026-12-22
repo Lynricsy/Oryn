@@ -328,6 +328,41 @@ mod native {
             Ok(())
         }
 
+        /// 健康数据（M57）在本机的状态。
+        pub fn health_state(&self) -> Result<HealthState> {
+            self.run("healthState", ())
+        }
+
+        /// 弹系统授权页（只读），之后为 `server` 开启后台投递。
+        pub async fn health_enable(&self, server: &str) -> Result<()> {
+            self.0
+                .run_mobile_plugin_async::<IgnoredAny>("healthEnable", json!({"server": server}))
+                .await?;
+            Ok(())
+        }
+
+        pub fn health_disable(&self) -> Result<()> {
+            self.call("healthDisable", ())
+        }
+
+        /// 最近 `days` 天的每日汇总，即上传的请求体。
+        pub async fn health_read(&self, days: u32) -> Result<serde_json::Value> {
+            Ok(self
+                .0
+                .run_mobile_plugin_async("healthRead", json!({"days": days}))
+                .await?)
+        }
+
+        /// 记下首次完整同步已成功。
+        pub fn health_synced(&self) -> Result<()> {
+            self.call("healthSynced", ())
+        }
+
+        /// 这一轮同步结束：插件向 HealthKit 应答攒着的投递。
+        pub fn health_done(&self) -> Result<()> {
+            self.call("healthDone", ())
+        }
+
         /// 组内偏好（M52 分享扩展读）：`server` 是已配对的服务器（与令牌存储用的同一个字符串）。
         /// `server = None` = 注销 / 吊销 / 换服务器：Swift 清空组内偏好并删掉组容器里全部待处理分享。
         pub fn intake_prefs_set(&self, server: Option<&str>, lang: Option<&str>) -> Result<()> {

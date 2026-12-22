@@ -63,6 +63,12 @@ var toolGroups = []toolGroup{
 		has:     func(n string) bool { return n == ToolRenderUI || n == ToolRenderHTML },
 	},
 	{
+		name:    "health",
+		summary: "the owner's daily health data from their iPhone (sleep, activity, heart, weight, workouts), and cards that show it. Load it whenever the owner asks about their sleep, exercise or health.",
+		guide:   func() string { return healthGuide },
+		has:     isHealthTool,
+	},
+	{
 		name:    "computer",
 		summary: "your own persistent Linux machine: run scripts, process files, use a browser, record its desktop.",
 		guide:   func() string { return computerGuide },
@@ -264,6 +270,7 @@ func (s *Service) assistantToolSet(ctx context.Context, row db.Thread, restricte
 		Main:       row.Main == 1,
 		Primary:    botID == bots.PrimaryID,
 		Views:      !restricted && s.generativeUI(ctx),
+		Health:     !restricted && s.health.Enabled(ctx),
 		NoComputer: key == "",
 		Alipay:     s.currentAlipay() != nil,
 		Computer:   s.computerDefs(ctx, key),

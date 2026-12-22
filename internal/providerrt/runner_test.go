@@ -27,11 +27,12 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
+// fakeOrbd 同真 orbd 一样最先注册信号：用例看到 started / ca 就会发 SIGHUP，那时还没 trap 的话脚本会被默认动作杀掉。
 const fakeOrbd = `#!/bin/sh
-echo "$ORYN_ORB_ID $ORYN_URL" > "$HOME/started"
-printf '%s' "${ORYN_ORB_CA_PEM-unset}" > "$HOME/ca"
 trap 'echo hup >> "$HOME/hup"' HUP
 trap 'exit 0' TERM
+echo "$ORYN_ORB_ID $ORYN_URL" > "$HOME/started"
+printf '%s' "${ORYN_ORB_CA_PEM-unset}" > "$HOME/ca"
 while true; do sleep 0.05; done
 `
 

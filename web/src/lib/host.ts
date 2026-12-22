@@ -590,8 +590,26 @@ export interface AppIconHost {
 	set(id: string): Promise<void>;
 }
 
+/** 健康数据（M57）在这台 iPhone 上的状态。 */
+export interface HealthHostState {
+	/** 有 HealthKit。 */
+	available: boolean;
+	/** 已为当前服务器开启同步。 */
+	enabled: boolean;
+}
+
+export interface HealthHost {
+	state(): Promise<HealthHostState>;
+	/** 弹系统授权页并做首次同步；拒绝时也可能已经开启（只是首次同步失败），以 `state()` 为准。 */
+	enable(): Promise<void>;
+	disable(): Promise<void>;
+	sync(): Promise<void>;
+}
+
 export interface MobileHost {
 	info(): Promise<MobileInfo>;
+	/** 健康数据（iOS 且 bridge ≥ 22）；其它情况为 null。 */
+	health: HealthHost | null;
 	/** 启用推送；`transport` 只在 `pushTransport` 为真（bridge ≥ 9）时传给壳，旧壳一律按缺省通道。 */
 	enablePush(transport?: MobilePushTransport): Promise<MobileInfo>;
 	disablePush(): Promise<MobileInfo>;
@@ -1080,9 +1098,18 @@ function mobileHost(
 	rail: boolean,
 	hero: boolean,
 	avatar: boolean,
+	health: boolean,
 ): MobileHost {
 	return {
 		info: () => invoke<MobileInfo>("host_mobile_info"),
+		health: health
+			? {
+					state: () => invoke<HealthHostState>("host_health_state"),
+					enable: () => invoke<void>("host_health_enable"),
+					disable: () => invoke<void>("host_health_disable"),
+					sync: () => invoke<void>("host_health_sync"),
+				}
+			: null,
 		enablePush: (transport) =>
 			pushTransport && transport
 				? invoke<MobileInfo>("host_push_enable", { transport })
@@ -1374,6 +1401,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 					platform === "ios" && bridge >= 13,
 					platform === "ios" && bridge >= 20,
 					platform === "ios" && bridge >= 21,
+					platform === "ios" && bridge >= 22,
 				)
 			: null,
 		desktop: isMobile

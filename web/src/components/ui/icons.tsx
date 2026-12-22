@@ -110,6 +110,7 @@ import { HandPalm } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { Handshake } from "@phosphor-icons/react/dist/csr/Handshake";
 import { HardDrive } from "@phosphor-icons/react/dist/csr/HardDrive";
 import { HardDrives } from "@phosphor-icons/react/dist/csr/HardDrives";
+import { Heartbeat } from "@phosphor-icons/react/dist/csr/Heartbeat";
 import { Highlighter } from "@phosphor-icons/react/dist/csr/Highlighter";
 import { Hourglass } from "@phosphor-icons/react/dist/csr/Hourglass";
 import { Image } from "@phosphor-icons/react/dist/csr/Image";
@@ -299,6 +300,7 @@ const ICONS = {
 	code: Code,
 	sun: Sun,
 	moon: Moon,
+	heartbeat: Heartbeat,
 	monitor: Monitor,
 	palette: Palette,
 	arrowDown: ArrowDown,

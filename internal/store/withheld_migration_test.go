@@ -51,12 +51,12 @@ func TestWithheldAttachmentsMigration(t *testing.T) {
 	assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "随线程删除")
 }
 
-// 0157：升级前的草稿没有来源关系。能可靠补上的只有条目与附件 id 的对应、旧版页面记过的打码副本；别的线程的附件、已不存在的不算。
+// 0158：升级前的草稿没有来源关系。能可靠补上的只有条目与附件 id 的对应、旧版页面记过的打码副本；别的线程的附件、已不存在的不算。
 func TestAttachmentLineageMigration(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t, t.TempDir())
 	p := githubProvider(t, s)
-	downTo(ctx, t, p, 156)
+	downTo(ctx, t, p, 157)
 	exec := func(q string, args ...any) {
 		_, err := s.DB.ExecContext(ctx, q, args...)
 		require.NoError(t, err)
@@ -98,5 +98,5 @@ func TestAttachmentLineageMigration(t *testing.T) {
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE scope = 'home' AND thread_id IS NULL AND ref = 'afl_C' AND released = 0`))
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`))
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
-	downTo(ctx, t, p, 156)
+	downTo(ctx, t, p, 157)
 }

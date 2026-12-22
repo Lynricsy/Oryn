@@ -804,6 +804,7 @@ describe("设置 → 桌面壳（M6）/ 移动壳（M7）", () => {
 			header: null,
 			rail: null,
 			appIcon: null,
+			health: null,
 		};
 	}
 	beforeEach(() => {
