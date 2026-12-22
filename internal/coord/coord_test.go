@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -96,8 +97,7 @@ func newEnv(t *testing.T, hold bool, opts ...func(*Config)) *env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, "data"))
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, filepath.Join(dir, "data"))
 	o, err := threadstest.NewOrbs(st, fakeomp(t), filepath.Join(dir, "orbs"), "FAKEOMP_DELAY_MS=1", "FAKEOMP_FORK=1")
 	require.NoError(t, err)
 	o.SetFeature("coordinator", true)
