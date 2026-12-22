@@ -102,7 +102,7 @@ type svcEnv struct {
 	sig    chan struct{}
 }
 
-func newSvcEnv(t *testing.T, cp *fakeCP, home string) *svcEnv {
+func newSvcEnv(t *testing.T, cp *fakeCP, home string, opts ...func(*Config)) *svcEnv {
 	t.Helper()
 	if cp == nil {
 		cp = newFakeCP(t)
@@ -111,7 +111,7 @@ func newSvcEnv(t *testing.T, cp *fakeCP, home string) *svcEnv {
 		home = t.TempDir()
 	}
 	e := &svcEnv{t: t, cp: cp, home: home, cursor: map[string]int{}, sig: make(chan struct{}, 1)}
-	rt, err := New(Config{
+	cfg := Config{
 		URL: cp.srv.URL, OrbID: "orb-test", Token: testToken, Home: home, AgentBin: fakeompBin,
 		EgressAddr: "127.0.0.1:0", Version: "test-orbd", PollInterval: 200 * time.Millisecond,
 		MetricsInterval: time.Hour, InitTimeout: 20 * time.Second,
@@ -126,7 +126,11 @@ func newSvcEnv(t *testing.T, cp *fakeCP, home string) *svcEnv {
 			default:
 			}
 		},
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	rt, err := New(cfg)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -427,7 +431,8 @@ func TestServiceLogRotationAndTail(t *testing.T) {
 // ---- 监督 ----
 
 func TestServiceSupervision(t *testing.T) {
-	e := newSvcEnv(t, nil, "")
+	// 只有这里要等到 unhealthy；别的用例用缺省的时限，慢机器上真实进程起得晚不算不健康
+	e := newSvcEnv(t, nil, "", func(c *Config) { c.ServiceUnhealthyAfter = 600 * time.Millisecond })
 	e.setup()
 
 	// TCP 探测：有 portal 的服务先 starting，端口连通后 running。helper 在测试打开门控 FIFO 之前不监听端口，
@@ -445,7 +450,7 @@ func TestServiceSupervision(t *testing.T) {
 	assert.GreaterOrEqual(t, *o.Port, servicePortMin)
 	assert.LessOrEqual(t, *o.Port, servicePortMax)
 
-	// health 探测：2xx 通过；一直 404 则（探测间隔 × 120 之后）unhealthy。
+	// health 探测：2xx 通过；一直 404 则（ServiceUnhealthyAfter 之后）unhealthy。
 	e.start(orbsock.ServiceStartParams{Name: "hp", Command: new(helperCmd("serve")), Health: "/healthz"})
 	e.wait("hp", statusIsSvc(apigen.OrbServiceStatusRunning))
 	e.start(orbsock.ServiceStartParams{Name: "sick", Command: new(helperCmd("serve")), Health: "/missing"})

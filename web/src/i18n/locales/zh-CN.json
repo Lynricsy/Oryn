@@ -988,6 +988,11 @@
 			"continueHint": "发一条消息，让 agent 接着做被中断的工作",
 			"continuePrompt": "继续上一轮被中断的工作。agent 进程崩溃前正在执行的那一步可能已部分完成，先确认它的实际状态（后台任务、残留进程、写了一半的文件），再接着做。"
 		},
+		"coordinatorStop": {
+			"title": "Space「{{space}}」的协调者中止了本回合",
+			"titleUnknown": "Space 协调者中止了本回合",
+			"reason": "原因：{{reason}}"
+		},
 		"automated": "自动投递",
 		"branchSummary": "分支摘要",
 		"cancelled": "已取消",

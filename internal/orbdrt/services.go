@@ -37,10 +37,9 @@ const (
 	serviceMaxShort             = 5
 	serviceProbeTimeout         = 2 * time.Second
 	defaultServiceProbeInterval = 500 * time.Millisecond
-	// serviceUnhealthyAfter 是标 unhealthy 前的探测间隔倍数（默认 500ms × 120 = 60s）；
-	// 之后探测间隔放宽为 serviceSlowProbe 倍（默认 5s）。
-	serviceUnhealthyAfter = 120
-	serviceSlowProbe      = 10
+	// defaultServiceUnhealthyAfter 是多久没就绪就标 unhealthy；之后探测间隔放宽为 serviceSlowProbe 倍（默认 5s）。
+	defaultServiceUnhealthyAfter = 60 * time.Second
+	serviceSlowProbe             = 10
 	// serviceSettleTimeout 是 start / restart / ensure 等待状态离开 starting 的上限。
 	serviceSettleTimeout = 60 * time.Second
 	servicePortMin       = 20000
@@ -152,7 +151,9 @@ type serviceSupervisor struct {
 	reserved   func(port int) bool
 	backoff    func(int) time.Duration
 	probeEvery time.Duration
-	onStatus   func(apigen.OrbService)
+	// unhealthyAfter 是多久没就绪就标 unhealthy。
+	unhealthyAfter time.Duration
+	onStatus       func(apigen.OrbService)
 	// hookRunExited 仅供测试：runLoop 在进程自然退出、决定是否重启之前调用（在此替换定义以固定交错）。
 	hookRunExited func(sv *svc)
 
@@ -189,25 +190,29 @@ type serviceSupervisor struct {
 
 func newServiceSupervisor(r *Runtime) *serviceSupervisor {
 	s := &serviceSupervisor{
-		r:          r,
-		statePath:  filepath.Join(r.home, ".oryn", "services", "state.json"),
-		statusPath: filepath.Join(r.home, ".oryn", "services-status.json"),
-		logDir:     filepath.Join(r.home, ".cache", "oryn", "logs", "services"),
-		reserved:   r.reservedPort,
-		backoff:    r.cfg.ServiceBackoff,
-		probeEvery: r.cfg.ServiceProbeInterval,
-		onStatus:   r.cfg.OnServiceStatus,
-		svcs:       map[string]*svc{},
-		changed:    make(chan struct{}),
-		dirty:      make(chan struct{}, 1),
-		logs:       map[string]*serviceLog{},
-		listeners:  map[int]func(string, string){},
+		r:              r,
+		statePath:      filepath.Join(r.home, ".oryn", "services", "state.json"),
+		statusPath:     filepath.Join(r.home, ".oryn", "services-status.json"),
+		logDir:         filepath.Join(r.home, ".cache", "oryn", "logs", "services"),
+		reserved:       r.reservedPort,
+		backoff:        r.cfg.ServiceBackoff,
+		probeEvery:     r.cfg.ServiceProbeInterval,
+		unhealthyAfter: r.cfg.ServiceUnhealthyAfter,
+		onStatus:       r.cfg.OnServiceStatus,
+		svcs:           map[string]*svc{},
+		changed:        make(chan struct{}),
+		dirty:          make(chan struct{}, 1),
+		logs:           map[string]*serviceLog{},
+		listeners:      map[int]func(string, string){},
 	}
 	if s.backoff == nil {
 		s.backoff = defaultServiceBackoff
 	}
 	if s.probeEvery <= 0 {
 		s.probeEvery = defaultServiceProbeInterval
+	}
+	if s.unhealthyAfter <= 0 {
+		s.unhealthyAfter = defaultServiceUnhealthyAfter
 	}
 	s.loadState()
 	return s
@@ -1270,10 +1275,10 @@ func killGroup(pid int, grace time.Duration, exited <-chan error) {
 	<-exited
 }
 
-// probe 做就绪探测：通过后置 running 并停止探测；serviceUnhealthyAfter 个间隔仍未通过则标 unhealthy 并放慢。
+// probe 做就绪探测：通过后置 running 并停止探测；unhealthyAfter 之后仍未通过则标 unhealthy 并放慢。
 func (s *serviceSupervisor) probe(ctx context.Context, sv *svc, run *svcRun, pid int, spec serviceSpec) {
 	interval := s.probeEvery
-	deadline := time.Now().Add(interval * serviceUnhealthyAfter)
+	deadline := time.Now().Add(s.unhealthyAfter)
 	unhealthy := false
 	for {
 		if probeOnce(ctx, spec) {
@@ -1298,7 +1303,7 @@ func (s *serviceSupervisor) probe(ctx context.Context, sv *svc, run *svcRun, pid
 				sv.status = apigen.OrbServiceStatusUnhealthy
 				return true
 			}); ok {
-				s.sysLine(spec.Name, fmt.Sprintf("%s is not ready after %s; still probing", spec.Name, s.probeEvery*serviceUnhealthyAfter))
+				s.sysLine(spec.Name, fmt.Sprintf("%s is not ready after %s; still probing", spec.Name, s.unhealthyAfter))
 			}
 		}
 		t := time.NewTimer(interval)

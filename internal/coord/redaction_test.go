@@ -132,6 +132,8 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"<V>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 		{args: `{"action":"set","mode":"new_thread","name":"x","kind":"every","every":"1h","timezone":"<E>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 	},
+	ToolAbortThread: {{args: `{"threadId":"<T>","reason":"<V> <E>"}`}, {args: `{"threadId":"<T>"}`, code: CodeInvalid},
+		{args: `{"threadId":"<E>","reason":"r"}`, code: CodeForbidden, masked: true}},
 	ToolListProjects: {{args: `{}`, masked: true}},
 	ToolListTodos:    {{args: `{}`, masked: true}, {args: `{"state":"all"}`, masked: true}, {args: `{"state":"<E>"}`, code: CodeInvalid}},
 	ToolAddTodo:      {{args: `{"text":"<V> <E>"}`}, {args: `{"text":" "}`, code: CodeInvalid}},
@@ -216,7 +218,7 @@ func (l *leakySpace) readable() {
 func (l *leakySpace) target() *strings.Replacer {
 	l.t.Helper()
 	text := untrustedMark + " " + fakeAll
-	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, Title: "t " + text})
+	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, ParentThreadID: l.chat.ID, Title: "t " + text})
 	require.NoError(l.t, err)
 	l.targets[w.ID] = true
 	// search_history 只取引用表里有记录的线程的密钥
