@@ -66,6 +66,7 @@ var providerLabels = map[string]string{
 	"cerebras":          "Cerebras",
 	"together":          "Together",
 	"fireworks":         "Fireworks",
+	"fireworks-nexus":   "Fireworks Nexus",
 	"github-copilot":    "GitHub Copilot",
 	"vercel-ai-gateway": "Vercel AI Gateway",
 	"antigravity":       "Antigravity",
@@ -74,8 +75,10 @@ var providerLabels = map[string]string{
 
 // hostLabels 是已知上游主机的显示名（记忆接口等只有地址、没有 provider 键的接收方用）。
 var hostLabels = func() map[string]string {
-	// opencode.ai 同时是 opencode-go 与 opencode-zen 的上游，预先给定显示名，免得按 map 遍历顺序随机取一个
-	m := map[string]string{"api.cohere.com": "Cohere", "api.cohere.ai": "Cohere", "api.voyageai.com": "Voyage AI", "api.jina.ai": "Jina AI", "opencode.ai": "OpenCode"}
+	// opencode.ai 同时是 opencode-go 与 opencode-zen 的上游，预先给定显示名，免得按 map 遍历顺序随机取一个；
+	// api.fireworks.ai 也由 Fireworks 平台与 Nexus 共用，只有地址时按平台名显示
+	m := map[string]string{"api.cohere.com": "Cohere", "api.cohere.ai": "Cohere", "api.voyageai.com": "Voyage AI", "api.jina.ai": "Jina AI",
+		"opencode.ai": "OpenCode", "api.fireworks.ai": "Fireworks"}
 	for key, base := range agentcfg.BuiltinBaseURLs {
 		if h := aiconsent.URLHost(base); h != "" && m[h] == "" {
 			m[h] = providerLabels[key]

@@ -128,7 +128,7 @@ Contact: <联系人姓名>, <联系邮箱或电话>
 
 - [ ] IPA 里有 `Oryn.app/PrivacyInfo.xcprivacy` 与 `Oryn.app/PlugIns/NotificationService.appex/PrivacyInfo.xcprivacy`（见 mobile.md「隐私清单」）。
 - [ ] 演示服务器的版本含 AI 同意闸门：第一次使用 AI 前弹出列出服务商的同意提示，「设置 → 隐私与数据」能看到接收方并撤回；撤回后发消息，回复是 `ai_consent_required` 的拒绝，重新同意后恢复。
-- [ ] 演示服务器的模型 Provider 写了 `baseUrl` 或在内置表里（anthropic、openai、google、deepseek、openrouter、opencode-go、opencode-zen、parallel、exa），没有以环境变量降级的 provider（它的撤回要到 orb 下一次 setup 才生效）。
+- [ ] 演示服务器的模型 Provider 写了 `baseUrl` 或在内置表里（anthropic、openai、google、deepseek、openrouter、opencode-go、opencode-zen、fireworks-nexus、parallel、exa），没有以环境变量降级的 provider（它的撤回要到 orb 下一次 setup 才生效）。
 - [ ] 演示服务器公网可达、证书有效，配好模型 Provider，审核备注里的恢复码未用过；按「审核备注模板」的步骤用一台没配对过的设备走一遍（走完后重新准备恢复码）。
 - [ ] `https://docs.oryn.best/privacy/` 与 `https://docs.oryn.best/privacy/en/` 能打开，内容与当前版本一致。
 - [ ] 「App 隐私」问卷按上表填好，与隐私清单一致。

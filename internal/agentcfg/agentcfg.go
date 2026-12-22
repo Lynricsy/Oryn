@@ -35,6 +35,8 @@ var BuiltinBaseURLs = map[string]string{
 	// opencode 两家按模型分协议：omp 去掉末尾 /v1 作根，openai 系模型再接 /v1，anthropic 系直接接 /v1/messages
 	"opencode-go":  "https://opencode.ai/inference/go/v1",
 	"opencode-zen": "https://opencode.ai/inference/v1",
+	// Fireworks Nexus 套餐：模型列表在 `/v1/serverless/models`，Core 从 baseUrl 去掉 /inference/v1 后拼出，同样经代理
+	"fireworks-nexus": "https://api.fireworks.ai/inference/v1",
 	// 搜索 provider：Core 把官方端点的路径接在 baseUrl 后面（Parallel /v1/search、Exa /search），
 	// 有了上游就经出站代理注入 key，全局助手（不下发降级密钥）也能用
 	"parallel": "https://api.parallel.ai",

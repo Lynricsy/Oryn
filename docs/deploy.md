@@ -521,6 +521,8 @@ orb 内的 git 请求经 orbd 的本机代理（`127.0.0.1:7811`）到达控制�
 
 `models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级；它若已绑定上游主机（`hosts` 非空），就不允许降级。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
 
+**Fireworks Nexus**：在 `models.yml` 的 `providers` 下写 `fireworks-nexus`，只需 `apiKey`，不用写 `baseUrl`。密钥请在 Nexus 设置里手动创建（`fw_…`）；`omp` 或 Nexus CLI 浏览器登录得到的密钥 7 天过期且不能续期，不适合后台任务，「供应商登录」因此不含 Nexus。可用模型由套餐决定：Pro 与 Team 只有自动路由 `auto`，Enterprise 另可直接选开源模型。
+
 ### AI 数据同意（App Store 5.1.2(i)）
 
 主人在「设置 → 隐私与数据」同意之前，orynd 不把数据发给任何第三方 AI 服务。接收方按当前配置推导（设置页列出的就是这些，id 规则在 `internal/aiconsent`）：模型上游 `model:<provider>@<主机>`（没有 baseUrl 也不在内置表里、以环境变量降级的 provider 是 `model:<provider>`）、记忆的嵌入 / 重排接口 `memory-embed:<主机>` / `memory-rerank:<主机>`、助手记忆的判断模型 `memory-decide:<主机>`，以及全局助手联网 `web:public`。本机、内网、链路本地、CGNAT 与单标签主机名上的上游不算第三方，不需要同意；本机的 `decision-rerank` 适配器按模型名把重排请求转给判断模型的官方上游：`gemini-decision-*` 按 `memory-rerank:generativelanguage.googleapis.com` 判定，`jev-*` 按 `memory-rerank:api.typesafe.ai` 判定。
@@ -695,7 +697,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 **受限的一段**：公网研究与 MCP 检查的发现进主线时，主线 agent 先以 `main_restricted` 变体重启：内置工具只有 `read`，没有 `PI_PROXY` 与 MCP 凭据，宿主工具只剩只读的一组与 `stay_silent`（没有 `oryn`、`computer_*`、`update_main_notes` 与写类工具）。orynd 只在 orbd 报回这个变体之后才投递，这一轮结束后主线下一次启动恢复完整工具表。主人恰好在这一轮里发来的消息由受限的 agent 回答，下一条消息起恢复。内部关联的发现与「交给助手」的运行结果照常交给完整工具表的主线。
 
-**花费**：研究员对话的模型用量照常记进统计。当天（本地时区）合计达到每日上限（缺省 20 美元，可设 0.1–1000）后，当天不再发起运行，并发一条 `budget` 类系统通知，每天至多一条。常驻占用不变：研究运行期间，每个研究员各多一个协调 omp。
+**花费**：研究员对话的模型用量照常记进统计。当天（本地时区）合计达到每日上限（缺省 20 美元，可设 0.1–1000）后，当天不再发起运行，并发一条 `budget` 类系统通知，每天至多一条。常驻占用不变：研究运行期间，每个研究员各多一个协调 omp。这个上限按 Core 上报的美元花费计算，不能代替订阅套餐的额度：Fireworks Nexus 的 `auto` 在上游没有给出价格时按 0 美元记账，不会触发上限，用量请看 Nexus 自己的额度。
 
 **残余风险**：
 

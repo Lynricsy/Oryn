@@ -61,6 +61,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 	cerebras: "Cerebras",
 	together: "Together",
 	fireworks: "Fireworks",
+	"fireworks-nexus": "Fireworks Nexus",
 	"github-copilot": "GitHub Copilot",
 	"vercel-ai-gateway": "Vercel AI Gateway",
 };

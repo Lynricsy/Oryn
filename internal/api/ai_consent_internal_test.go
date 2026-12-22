@@ -45,6 +45,11 @@ func TestDeriveAIRecipients(t *testing.T) {
 		assert.Equal(t, []apigen.AiDataRecipient{{ID: "model:antigravity@gw.example.com", Name: "Antigravity", Host: host("gw.example.com"), Purposes: chat}}, got)
 	})
 
+	t.Run("Fireworks Nexus 只写 apiKey 时按内置上游列出", func(t *testing.T) {
+		got := deriveAIRecipients(aiRecipientSources{ModelsYML: []byte("providers:\n  fireworks-nexus:\n    apiKey: \"${oryn:secret:omp/models/fireworks-nexus/apiKey}\"\n")})
+		assert.Equal(t, []apigen.AiDataRecipient{{ID: "model:fireworks-nexus@api.fireworks.ai", Name: "Fireworks Nexus", Host: host("api.fireworks.ai"), Purposes: chat}}, got)
+	})
+
 	t.Run("空配置没有接收方", func(t *testing.T) {
 		assert.Empty(t, deriveAIRecipients(aiRecipientSources{}))
 		assert.Empty(t, deriveAIRecipients(aiRecipientSources{ModelsYML: []byte("not: [valid")}))

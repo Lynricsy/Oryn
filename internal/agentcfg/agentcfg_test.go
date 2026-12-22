@@ -211,6 +211,22 @@ func TestRenderBuiltinSearchProviders(t *testing.T) {
 	}, out.Routes)
 }
 
+// Fireworks Nexus 只写 apiKey 时也走出站代理：不下发密钥的宿主（全局助手、后台研究）与记忆中转才用得了它。
+func TestRenderFireworksNexusBuiltin(t *testing.T) {
+	files := map[string][]byte{"models.yml": []byte("providers:\n  fireworks-nexus:\n    apiKey: \"${oryn:secret:omp/models/fireworks-nexus/apiKey}\"\n")}
+	r := fakeResolver{"omp/models/fireworks-nexus/apiKey": {"sn", "fw_literal-0123", ""}}
+	out, err := RenderWith(files, r, RenderOptions{EgressAddr: EgressAddr, NoEnvFallback: true})
+	require.NoError(t, err)
+	models := string(out.Files["models.yml"])
+	assert.Empty(t, out.Env)
+	assert.Empty(t, out.Warnings)
+	assert.NotContains(t, models, "literal")
+	assert.Contains(t, models, "http://127.0.0.1:7811/llm/fireworks-nexus/inference/v1")
+	assert.Equal(t, map[string]egress.Route{
+		"fireworks-nexus": {Origin: "https://api.fireworks.ai", Provider: "fireworks-nexus", SecretIDs: []string{"sn"}},
+	}, out.Routes)
+}
+
 func TestExcluded(t *testing.T) {
 	for p, want := range map[string]bool{
 		"sessions/a.jsonl": true, "blobs/x": true, "agent.db": true, "agent.db-wal": true,
