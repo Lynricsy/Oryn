@@ -2,11 +2,20 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	_ "image/jpeg"
+	"image/png"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +24,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // T28：打过码的原图登记为不可发送之后，服务端在每个把附件交给 agent 的入口拒绝它（真实控制面 + orbd + fakeomp）。
@@ -453,4 +464,119 @@ func TestE2EWithheldAfterAccepted(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(dir, shot.ID))
 	assert.FileExists(t, filepath.Join(dir, notes.ID, "notes.txt"))
 	assert.FileExists(t, filepath.Join(dir, cat.ID, "cat.png"))
+}
+
+// 真实 omp：插话与后续消息已经进了 agent 的排队区、模型还没读到时主人才打码，模型收到的只有无关的图；控制面重启过也一样。
+// 按模型端实际收到的像素判定。没有钉住的 omp 时跳过（CI 没有）。
+func TestE2EWithheldQueuedRealOmp(t *testing.T) {
+	r := newStopRig(t)
+	solid := func(c color.Color) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+		draw.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
+		var b bytes.Buffer
+		require.NoError(t, png.Encode(&b, img))
+		return b.Bytes()
+	}
+	red, green := solid(color.RGBA{255, 0, 0, 255}), solid(color.RGBA{0, 160, 0, 255})
+	dataURL := regexp.MustCompile(`data:image/[a-z]+;base64,([A-Za-z0-9+/=]+)`)
+	// colors 是模型端在最近一次请求里收到的每张图的颜色
+	colors := func() (out []string) {
+		r.llm.mu.Lock()
+		defer r.llm.mu.Unlock()
+		for _, m := range dataURL.FindAllSubmatch(r.llm.last, -1) {
+			raw, err := base64.StdEncoding.DecodeString(string(m[1]))
+			require.NoError(t, err)
+			img, _, err := image.Decode(bytes.NewReader(raw))
+			require.NoError(t, err)
+			rr, gg, _, _ := img.At(32, 32).RGBA()
+			out = append(out, map[bool]string{true: "red", false: "green"}[rr > gg])
+		}
+		return out
+	}
+	n := 0
+	for _, tc := range []struct {
+		name, behavior  string
+		redact, restart bool
+		want            []string
+	}{
+		{"后续消息", "followUp", true, false, []string{"green"}},
+		{"插话", "steer", true, false, []string{"green"}},
+		{"控制面重启过", "followUp", true, true, []string{}},
+		{"没有打码", "followUp", false, false, []string{"red", "green"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n++
+			before := len(colors())
+			shot, cat := r.upload("shot.png", r.id, red), r.upload("cat.png", r.id, green)
+			current := r.owner()
+			r.running(current)
+			text, next := r.hold()
+			inline := func(b []byte, ref string) map[string]string {
+				return map[string]string{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(b), "orynRef": ref}
+			}
+			frame, _ := json.Marshal(map[string]any{"type": "prompt", "message": "看 [Image #1] [Image #2] " + text, "streamingBehavior": tc.behavior,
+				"images": []any{inline(red, shot.ID), inline(green, cat.ID)}, "orynAttachments": []string{shot.ID, cat.ID}})
+			done := make(chan json.RawMessage, 1)
+			require.NoError(t, r.srv.Threads.Command(t.Context(), r.id, frame, func(b json.RawMessage) { done <- b }))
+			require.Contains(t, string(<-done), `"success":true`)
+			queued := func() string {
+				ch := make(chan json.RawMessage, 1)
+				if r.srv.Threads.Command(t.Context(), r.id, json.RawMessage(`{"type":"get_queue"}`), func(b json.RawMessage) { ch <- b }) != nil {
+					return ""
+				}
+				return string(<-ch)
+			}
+			require.Contains(t, queued(), shot.ID, "消息在 agent 的排队区里")
+			if tc.restart {
+				r.restart()
+				require.Eventually(t, func() bool { return strings.Contains(queued(), shot.ID) }, 30*time.Second, 50*time.Millisecond)
+			}
+			if tc.redact {
+				r.withhold(r.id, []string{shot.ID}, []string{fmt.Sprintf("m%d", n)})
+				require.Eventually(t, func() bool { q := queued(); return !strings.Contains(q, shot.ID) && strings.Contains(q, next) },
+					20*time.Second, 20*time.Millisecond, "撤回并重新排队")
+			}
+			close(r.llm.gate(current))
+			r.running(next)
+			assert.Equal(t, tc.want, colors()[before:])
+			r.llm.mu.Lock()
+			body := string(r.llm.last)
+			r.llm.mu.Unlock()
+			assert.Equal(t, !tc.redact, strings.Contains(body, shot.ID))
+			assert.Contains(t, body, cat.ID)
+			dir := filepath.Join(r.drv.HomeDir(r.threadRowOrb()), ".oryn", "attachments", r.id)
+			if tc.redact {
+				assert.Contains(t, body, "没有包含这张图的全部打码")
+				assert.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, shot.ID)); return os.IsNotExist(err) }, 5*time.Second, 20*time.Millisecond, "orb 里的副本也删掉")
+			}
+			assert.FileExists(t, filepath.Join(dir, cat.ID, "cat.png"))
+			close(r.llm.gate(next))
+			r.idle()
+			if tc.redact {
+				return
+			}
+			// 重新生成：打码之后回到这条消息，用 Core 带回的原文与附件重发，被拒
+			entries, err := r.srv.Store.Q.ListEntriesAfter(t.Context(), db.ListEntriesAfterParams{ThreadID: r.id, Limit: 1000})
+			require.NoError(t, err)
+			i := slices.IndexFunc(entries, func(e db.Entry) bool { return e.Type == "message" && bytes.Contains(e.Payload, []byte(next)) })
+			require.GreaterOrEqual(t, i, 0)
+			r.withhold(r.id, []string{shot.ID}, []string{"late"})
+			var back struct {
+				Data struct {
+					EditorText   string            `json:"editorText"`
+					EditorImages []json.RawMessage `json:"editorImages"`
+				}
+			}
+			ch := make(chan json.RawMessage, 1)
+			leaf, _ := json.Marshal(map[string]string{"type": "switch_leaf", "entryId": entries[i].EntryID})
+			require.NoError(t, r.srv.Threads.Command(t.Context(), r.id, leaf, func(b json.RawMessage) { ch <- b }))
+			require.NoError(t, json.Unmarshal(<-ch, &back))
+			require.Contains(t, back.Data.EditorText, shot.ID)
+			require.Len(t, back.Data.EditorImages, 2)
+			resend, _ := json.Marshal(map[string]any{"type": "prompt", "message": text, "images": back.Data.EditorImages, "orynAttachments": []string{shot.ID, cat.ID}})
+			var te *threads.Error
+			require.ErrorAs(t, r.srv.Threads.Command(t.Context(), r.id, resend, nil), &te)
+			assert.Equal(t, threads.CodeAttachmentWithheld, te.Code)
+		})
+	}
 }

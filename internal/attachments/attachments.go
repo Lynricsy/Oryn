@@ -378,6 +378,13 @@ func (s *Service) threadOrb(ctx context.Context, threadID string) string {
 	return *t.OrbID
 }
 
+// Revoke 实现 threads.Attachments：删掉 orb 内这些附件的投递副本。
+func (s *Service) Revoke(ctx context.Context, orbID, threadID string, ids []string) {
+	for _, id := range ids {
+		s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}, "id": {id}})
+	}
+}
+
 // deleteInOrb 尽力删除 orb 内的投递副本：orb 不可用（冻结、旧 orbd、已删除）时直接放弃。
 func (s *Service) deleteInOrb(ctx context.Context, orbID string, q url.Values) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bestEffortTimeout)

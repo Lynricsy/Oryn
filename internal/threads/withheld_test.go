@@ -211,7 +211,6 @@ func TestSetWithheldRejects(t *testing.T) {
 // 首条提示词受理之后、投递之前主人才打码：只去掉不可发送的原图；无关的附件与内联图片照常交给 agent，来源不明的内联图片去掉；
 // 编号对到剩下的附件，说明里有文件名、原因与补发办法。
 func TestDeliveryDropsOnlyWithheld(t *testing.T) {
-	const attNotes, attCat = "att_00000000000000000000NOTES", "att_0000000000000000000000CAT"
 	type sentFrame struct {
 		Message string              `json:"message"`
 		Images  []map[string]string `json:"images"`
@@ -340,4 +339,172 @@ func TestWithheldInlineImageRefused(t *testing.T) {
 	got := recvFrame(t, a)
 	assert.Contains(t, got, `"data":"D"`)
 	assert.NotContains(t, got, "orynRef")
+}
+
+const attCat, attNotes = "att_00000000000000000000000CAT", "att_000000000000000000000NOTES"
+
+type queueScene struct {
+	*fixture
+	th      *thread
+	a       *agentConn
+	replies chan json.RawMessage
+}
+
+func newQueueScene(t *testing.T) queueScene {
+	f := newFixture(t, Config{})
+	q := queueScene{f, f.thread(f.orb("ready"), StateIdle), fakeAgent(16), make(chan json.RawMessage, 4)}
+	attach(q.th, q.a, apigen.AgentStatusReady)
+	for id, name := range map[string]string{attShot: "shot.png", attCat: "cat.png", attNotes: "notes.txt"} {
+		require.NoError(t, f.st.Q.InsertAttachment(f.ctx, db.InsertAttachmentParams{ID: id, ThreadID: &q.th.id, Name: name, Mime: "image/png", CreatedAt: 1}))
+	}
+	f.s.SetAttachments(&stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
+		var out []DeliveredAttachment
+		for _, id := range ids {
+			out = append(out, DeliveredAttachment{ID: id, Path: "/home/user/.oryn/attachments/T/" + id + "/f.png"})
+		}
+		return out, nil
+	}})
+	return q
+}
+
+type queueFrame struct {
+	ID, Type, QueueID, Message, StreamingBehavior string
+	Images                                        []map[string]string
+}
+
+func (q queueScene) recv() (m queueFrame) {
+	q.t.Helper()
+	require.NoError(q.t, json.Unmarshal([]byte(recvFrame(q.t, q.a)), &m))
+	return m
+}
+
+func (q queueScene) answer(m queueFrame, data any) {
+	b, _ := json.Marshal(map[string]any{"type": "response", "id": m.ID, "command": m.Type, "success": true, "data": data})
+	q.s.onFrame(q.ctx, q.th, q.th.orbID, b)
+}
+
+func (q queueScene) send(typ, text string, ids ...string) {
+	q.t.Helper()
+	images := []map[string]string{}
+	for _, id := range ids {
+		if id != attNotes {
+			images = append(images, map[string]string{"type": "image", "mimeType": "image/png", "data": "D-" + id, "orynRef": id})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"type": typ, "message": text, "images": images, "orynAttachments": ids})
+	require.NoError(q.t, q.s.Command(q.ctx, q.th.id, b, func(b json.RawMessage) { q.replies <- b }))
+}
+
+func (q queueScene) redact() {
+	q.t.Helper()
+	_, err := q.setWithheld(q.th.id, false, []string{attShot}, []string{"m1"})
+	require.NoError(q.t, err)
+}
+
+// 附件投递完、还在控制面队列里等 agent 的消息：写进流的那一刻重新判定。有发起方的报错，没有的只去掉不可发送的图。
+func TestWithheldWhileQueuedForAgent(t *testing.T) {
+	q := newQueueScene(t)
+	q.th.mu.Lock()
+	q.th.stopping = true
+	q.th.agentStatus = apigen.AgentStatusStarting
+	q.th.mu.Unlock()
+	queue := func(id string, unattended bool) {
+		p := &pendingCmd{cmdType: "prompt", unattended: unattended, reply: func(b json.RawMessage) { q.replies <- b }}
+		frame, err := appendMessage(fmt.Appendf(nil, `{"id":%q,"type":"prompt","message":"看 [Image #1] [Image #2]","images":[{"type":"image","data":"SHOT","orynRef":%q},{"type":"image","data":"CAT","orynRef":%q}]}`,
+			id, attShot, attCat), attachmentBlock([]DeliveredAttachment{{ID: attShot, Path: "/a/" + attShot + "/shot.png"}, {ID: attCat, Path: "/a/" + attCat + "/cat.png"}}))
+		require.NoError(t, err)
+		q.th.mu.Lock()
+		defer q.th.mu.Unlock()
+		require.NoError(t, q.s.enqueueLocked(q.th, frame, p))
+	}
+	queue("c1", false)
+	queue("c2", true)
+	q.redact()
+	assert.Empty(t, q.a.out)
+	q.th.mu.Lock()
+	q.th.stopping, q.th.agentStatus = false, apigen.AgentStatusReady
+	q.s.dispatchReadyLocked(q.ctx, q.th)
+	q.th.mu.Unlock()
+
+	var m queueFrame
+	for m.Type != "prompt" {
+		m = q.recv()
+	}
+	assert.Equal(t, "c2", m.ID, "有发起方的那条没有发出")
+	require.Len(t, m.Images, 1)
+	assert.Equal(t, "CAT", m.Images[0]["data"])
+	assert.True(t, strings.HasPrefix(m.Message, "看 [未发送的图片：shot.png] [Image #1]\n\n[Oryn: "), m.Message)
+	assert.NotContains(t, m.Message, attShot)
+	assert.Contains(t, m.Message, attCat)
+	assert.True(t, strings.HasSuffix(m.Message, "</oryn-attachments>"))
+	var failed struct {
+		Success       bool
+		Code          string
+		AttachmentIDs []string `json:"attachmentIds"`
+	}
+	require.NoError(t, json.Unmarshal(<-q.replies, &failed))
+	assert.False(t, failed.Success)
+	assert.Equal(t, CodeAttachmentWithheld, failed.Code)
+	assert.Equal(t, []string{attShot}, failed.AttachmentIDs)
+}
+
+// agent 已经收下、模型还没读到的消息：又打码时撤回，去掉那张图后重新排队；无关的排队消息不动。
+func TestWithheldRecallsAgentQueue(t *testing.T) {
+	type entry = map[string]any
+	run := func(t *testing.T, typ, lane string, forget bool) {
+		q := newQueueScene(t)
+		q.send("prompt", "先跑着")
+		q.answer(q.recv(), nil)
+		q.send(typ, "看 [Image #1] [Image #2]", attShot, attCat, attNotes)
+		sent := q.recv()
+		q.answer(sent, nil)
+		q.send(typ, "无关", attCat)
+		other := q.recv()
+		q.answer(other, nil)
+		require.Len(t, sent.Images, 2)
+		if forget { // 控制面重启过：不记得内联图片是哪个附件
+			q.th.mu.Lock()
+			q.th.sentRefs = nil
+			q.th.mu.Unlock()
+		}
+		q.redact()
+		get := q.recv()
+		require.Equal(t, "get_queue", get.Type)
+		entries := []entry{{"id": "q1", "text": strings.TrimSpace(sent.Message), "images": sent.Images}}
+		if !forget {
+			entries = append(entries, entry{"id": "q2", "text": strings.TrimSpace(other.Message), "images": other.Images})
+		}
+		q.answer(get, map[string]any{"steering": []any{}, "followUp": []any{}, lane: entries})
+		rm := q.recv()
+		require.Equal(t, "queue_remove", rm.Type)
+		assert.Equal(t, "q1", rm.QueueID)
+		q.answer(rm, map[string]any{"removed": true})
+		again := q.recv()
+		assert.Equal(t, "prompt", again.Type)
+		assert.Equal(t, map[string]string{"steering": "steer", "followUp": "followUp"}[lane], again.StreamingBehavior)
+		assert.NotContains(t, again.Message, attShot)
+		assert.Contains(t, again.Message, attNotes)
+		assert.Contains(t, again.Message, "- shot.png：没有包含这张图的全部打码")
+		if forget {
+			assert.Empty(t, again.Images, "分不清来源的一并去掉")
+			assert.Contains(t, again.Message, attCat, "文件照常")
+		} else {
+			require.Len(t, again.Images, 1)
+			assert.Equal(t, "D-"+attCat, again.Images[0]["data"])
+		}
+		time.Sleep(50 * time.Millisecond)
+		assert.Empty(t, q.a.out, "无关的排队消息不动")
+	}
+	t.Run("插话", func(t *testing.T) { run(t, "steer", "steering", false) })
+	t.Run("后续消息", func(t *testing.T) { run(t, "follow_up", "followUp", false) })
+	t.Run("控制面重启过", func(t *testing.T) { run(t, "steer", "steering", true) })
+	t.Run("上一轮的收尾迟到", func(t *testing.T) {
+		q := newQueueScene(t)
+		q.send("follow_up", "看", attShot)
+		q.recv()
+		q.s.onFrame(q.ctx, q.th, q.th.orbID, []byte(`{"type":"session_settled"}`))
+		q.redact()
+		for m := q.recv(); m.Type != "get_queue"; m = q.recv() {
+		}
+	})
 }

@@ -290,6 +290,8 @@ type pendingCmd struct {
 	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
 	// 投递凭据（markSentLocked）。
 	beforeSend func(t *thread, line []byte)
+	// unattended 表示没有发起方可以报错（首条提示词、放出的暂持消息、撤回重排的消息）：重新判定时只去掉不可发送的附件。
+	unattended bool
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }
@@ -1317,6 +1319,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		beginInputLocked(t, line)
 	case "session_settled":
 		t.settled = true
+		dropSentLocked(t)
 		resetSegmentLocked(t)
 		restSourceLocked(t)
 		resetTurnTagLocked(t, true)
@@ -1508,6 +1511,19 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		ID   string `json:"id"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	if p := t.pending[h.ID]; attachmentCommands[h.Type] {
+		// 受理、投递之后又有打码：写进流的这一刻重新判定
+		checked, err := s.recheckLocked(t, h.Type, frame, p)
+		if err != nil {
+			delete(t.pending, h.ID)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
+		frame = checked
+	}
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
@@ -2306,6 +2322,7 @@ func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *
 		return err
 	}
 	t.deliveries++
+	p.unattended = fallback
 	s.go_(func(ctx context.Context) { s.runDelivery(ctx, t, sl, frame, ids, p, fallback, wait) })
 	return nil
 }
@@ -2347,11 +2364,10 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		s.failCmd(t, p, "thread deleted")
 		return
 	}
-	for _, n := range [][2]string{{"warning", note}, {"error", reason}} {
-		if n[1] != "" {
-			notice, _ := json.Marshal(map[string]string{"type": "notice", "level": n[0], "message": n[1], "source": "oryn"})
-			s.out().Frame(t.id, notice)
-		}
+	s.warnOwner(t.id, note)
+	if reason != "" {
+		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": reason, "source": "oryn"})
+		s.out().Frame(t.id, notice)
 	}
 	if err != nil {
 		s.failCmdWith(t, p, reason, err)

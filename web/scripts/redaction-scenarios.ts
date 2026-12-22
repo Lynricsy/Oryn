@@ -590,6 +590,50 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 			},
 		},
 		{
+			name: "打码：第一份还在 agent 的排队区里时又遮了一处，撤回那张图",
+			async run(openDevice) {
+				const { a, b, thread } = await spotsOnBoth(openDevice);
+				const old = (await draft(a, thread)).state;
+				await annotate(a, NAME, cover("X"));
+				await synced(a, thread, [COPY]);
+				const x = await lastId(a, thread);
+				// 假 agent 见到 ask 就停下等选择：之后发的消息排在它的队列里
+				await a.api("POST", `/api/v1/threads/${thread}/messages`, {
+					message: "ask first",
+					key: crypto.randomUUID(),
+				});
+				const choice = a.button("alpha");
+				await choice.waitFor();
+				await type(a, "queued-a");
+				await a.button("引导").last().click();
+				const copies = () =>
+					filesUnder(join(a.m.home, ".oryn", "attachments", thread)).filter(
+						(f) => f.includes(x),
+					).length;
+				await until(() => copies() > 0, "第一份没有投递到 orb");
+				await until(
+					async () => (await draft(a, thread)).state === "",
+					"发出后草稿没有清空",
+				);
+
+				await b.page.reload();
+				await box(b).waitFor();
+				await conflict(b, thread, old);
+				await b.button("替换当前").first().click();
+				await chip(b, NAME).waitFor();
+				await annotate(b, NAME, cover("Y"));
+				await until(() => copies() === 0, "orb 里还留着第一份");
+				await choice.click();
+				await delivered(a, thread, "queued-a");
+				assert(
+					heard(a, thread, "没有包含这张图的全部打码"),
+					"消息里没有说明少了哪张图",
+				);
+				assert(imagesOf(a, thread).length === 0, "agent 收到了第一份");
+				await refused(a, thread, x, "撤回之后又能直接发第一份");
+			},
+		},
+		{
 			name: "打码：画到一半放弃、刷新后放弃、刷新后补完",
 			async run(openDevice) {
 				const a = await openDevice();

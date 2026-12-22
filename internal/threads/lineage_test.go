@@ -596,6 +596,30 @@ func TestLineageConfirmIsExact(t *testing.T) {
 		in.Marks = append(in.Marks, l.shown("y").Marks...)
 		requireCode(t, confirm(l, in), CodeInvalidComposerDraft)
 	})
+	// 附件 id 只有一份，条目 key 却夹带了同源的另一份：整个拒绝，两份都不放行
+	t.Run("夹带另一份的条目", func(t *testing.T) {
+		l := setup(t)
+		in := l.shown("x")
+		in.Marks = append(in.Marks, l.shown("y").Marks...)
+		for _, key := range []string{itemKey("y"), itemKey("o")} {
+			for _, refs := range [][]string{{attID("x"), key}, {key, attID("x")}, {itemKey("x"), key}, {itemKey("x"), attID("x"), key}} {
+				in.Refs = refs
+				requireCode(t, confirm(l, in), CodeInvalidComposerDraft)
+			}
+		}
+		assert.Equal(t, []string{"o", "x", "y"}, l.held("o", "x", "y"))
+	})
+	// 附件刚放回输入框、草稿还没保存：新的条目 key 服务端没见过，确认照常生效，之后别的版本不能借它放行
+	t.Run("还没保存的条目", func(t *testing.T) {
+		l := setup(t)
+		in := l.shown("x")
+		in.Refs = []string{"k-fresh", attID("x")}
+		require.NoError(t, confirm(l, in))
+		assert.Equal(t, []string{"o", "y"}, l.held("o", "x", "y"))
+		y := l.shown("y")
+		y.Refs = append(y.Refs, "k-fresh")
+		requireCode(t, confirm(l, y), CodeInvalidComposerDraft)
+	})
 }
 
 // 包含哪些打码以服务端记录为准：条目引用别的附件、列出多个来源，都不能让没打码的内容算作打过码。
