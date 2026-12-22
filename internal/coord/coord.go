@@ -330,6 +330,7 @@ func (s *Service) Run(ctx context.Context) {
 		go s.keepWarmLoop(ctx)
 	}
 	s.expireConfirmations(ctx)
+	s.dropExpiredSealed(ctx)
 	s.restoreConfirmations(ctx)
 	s.restoreGateQueue(ctx)
 	s.interruptIntents(ctx)
@@ -363,6 +364,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.trimReplyGrants(ctx)
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
+			s.dropExpiredSealed(ctx)
 		case <-inbox.C:
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)

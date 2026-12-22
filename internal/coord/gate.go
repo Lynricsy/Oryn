@@ -18,7 +18,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/research"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -98,7 +100,8 @@ type GateCall struct {
 	Annotations *mcpprobe.Annotations
 	// ResearchTool：工具在主人勾选的研究可用清单里。
 	ResearchTool bool
-	// Request 是重放所需的原始请求（各面自定格式），原样存进 gate_reviews.request，批准后交给执行器。
+	// Request 是重放所需的原始请求（各面自定格式），批准后交给执行器。不含密钥时原样存进 gate_reviews.request；含密钥时
+	// 记录里只有脱敏形式，原文加密另存（gate_secret.go）。
 	Request json.RawMessage
 }
 
@@ -115,13 +118,16 @@ type GateResult struct {
 	Done func(ctx context.Context)
 }
 
-// GateExec 执行一次主人在卡上批准的动作（review.Request 是 GateCall.Request 原文），返回给 Bot 看的结果文本。
+// GateExec 执行一次主人在卡上批准的动作（review.Request 是 GateCall.Request 原文，可能含密钥，不能写进日志或记录），返回给
+// Bot 看的结果文本。
 type GateExec func(ctx context.Context, review db.GateReview) (string, error)
 
 // gateKeeper 是守门人的进程内状态。
 type gateKeeper struct {
 	// svc 是审查引擎（SetGate 设置）；nil 时用没有模型的引擎，审查一律按「审查失败」出卡。
 	svc *gate.Service
+	// box 加密待批请求的原文（SetGateSealer 设置）。
+	box *secrets.Box
 	// mu 保护 execs 与 breakers。
 	mu    sync.Mutex
 	execs map[gate.Surface]GateExec
@@ -273,6 +279,10 @@ func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, er
 	if err != nil {
 		return GateResult{}, err
 	}
+	red, err := s.gateRedactor(ctx, call.ThreadID)
+	if err != nil {
+		return GateResult{}, err
+	}
 	fp, err := gate.Fingerprint(bot.ID, call.Surface, call.Target, call.Args)
 	if err != nil {
 		// 参数读不了：引擎出 deny_only 卡；指纹按原文算，同样的坏参数仍能被识别为同一动作
@@ -288,12 +298,23 @@ func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, er
 		BotID: bot.ID, ThreadID: call.ThreadID, Surface: call.Surface, Target: call.Target, Args: call.Args,
 		Annotations: call.Annotations, ResearchTool: call.ResearchTool, OwnerTurn: call.OwnerTurn,
 		OwnerSchedule: gc.ownerSchedule, ScheduleID: gc.scheduleID, Trusted: gc.trusted, ToolResultText: gc.toolText,
+		Redactor: red,
 	}
 	if err := s.gateFacts(ctx, &req, fp, gc, now); err != nil {
 		return GateResult{}, err
 	}
 
 	d := s.gateEngine().Decide(ctx, st, req)
+	// 以下只用脱敏后的内容：记录、卡面、操作记录与回给 Bot 的说明
+	recipients := gateRecipients(d, red)
+	d = maskDecision(d, red)
+	gc.trigger.Label, gc.trigger.ScheduleName = red.Text(gc.trigger.Label), red.Text(gc.trigger.ScheduleName)
+	call.Args, _ = red.RawJSON(call.Args)
+	var original json.RawMessage
+	if masked, changed := red.RawJSON(call.Request); changed {
+		original = call.Request
+		call.Request = json.RawMessage(jsonText(maskedGateRequest{Sealed: true, Masked: masked}))
+	}
 
 	row := db.InsertGateReviewParams{
 		ID: ids.New("grv"), BotID: bot.ID, ThreadID: call.ThreadID, Surface: string(call.Surface), Target: call.Target,
@@ -329,7 +350,7 @@ func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, er
 			return GateResult{}, err
 		}
 		s.gateAllowed(call.ThreadID)
-		res.Verdict, res.Done = GateRun, s.gateDone(bot.ID, d)
+		res.Verdict, res.Done = GateRun, func(ctx context.Context) { s.recordRecipients(ctx, bot.ID, recipients) }
 		return res, nil
 	case gate.OutcomeBlock:
 		row.Outcome = "blocked"
@@ -351,20 +372,40 @@ func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, er
 
 	// 出卡
 	card := s.gateCardOf(call, d, req, gc)
+	card.Recipients = recipients
 	card.RoomID = s.roomTurnOf(ctx, call.ThreadID, call.OwnerTurn, call.TurnTag).roomID
 	row.Card = jsonText(card)
-	return s.gateCard(ctx, call, th, row, res)
+	return s.gateCard(ctx, call, th, row, original, res)
+}
+
+// maskDecision 遮掉结论里来自参数或上游错误的文字；判官的输出来自脱敏后的输入。
+func maskDecision(d gate.Decision, red *redact.Redactor) gate.Decision {
+	d.Reason, d.ReviewError = red.Text(d.Reason), red.Text(d.ReviewError)
+	d.Targets = slices.Clone(d.Targets)
+	for i := range d.Targets {
+		d.Targets[i].Value = red.Text(d.Targets[i].Value)
+	}
+	return d
 }
 
 // gateFacts 查库算出 Request 里需要查库的事实：已发地址、限额计数、被拒冷却、重试放行、坚持重提与对话里是否有卡亮着。
 func (s *Service) gateFacts(ctx context.Context, r *gate.Request, fp string, gc gateContext, now int64) error {
 	q := s.st.Q
 	if addrs, err := gate.RecipientValues(r.Args); err == nil && len(addrs) > 0 {
-		sent, err := q.ListGateRecipients(ctx, db.ListGateRecipientsParams{BotID: r.BotID, Addresses: addrs})
+		// gate_recipients 里存的是脱敏后的地址（地址本身就是密钥时）：按脱敏形式查，再换回原值与参数比对
+		masked := make([]string, len(addrs))
+		for i, a := range addrs {
+			masked[i] = r.Redactor.Text(a)
+		}
+		sent, err := q.ListGateRecipients(ctx, db.ListGateRecipientsParams{BotID: r.BotID, Addresses: masked})
 		if err != nil {
 			return err
 		}
-		r.SentAddresses = sent
+		for i, a := range addrs {
+			if slices.Contains(sent, masked[i]) {
+				r.SentAddresses = append(r.SentAddresses, a)
+			}
+		}
 	}
 	hourAgo, dayStart := now-time.Hour.Milliseconds(), s.gateDayStart(ctx)
 	n, err := q.CountOutboundSince(ctx, db.CountOutboundSinceParams{BotID: r.BotID, Since: hourAgo})
@@ -532,20 +573,15 @@ func (s *Service) gateContextOf(ctx context.Context, th db.Thread, ownerTurn boo
 	return gc, nil
 }
 
-// gateDone 返回放行动作执行成功后的回调：对外消息把非主人的收件人记进 gate_recipients（已有的不动）。
-func (s *Service) gateDone(botID string, d gate.Decision) func(ctx context.Context) {
-	return func(ctx context.Context) { s.recordRecipients(ctx, botID, gateRecipients(d)) }
-}
-
-// gateRecipients 是对外消息里要记进 gate_recipients 的地址：收件人类目标中不属于主人身份的。
-func gateRecipients(d gate.Decision) []string {
+// gateRecipients 是对外消息执行成功后要记进 gate_recipients 的地址（已脱敏）：收件人类目标中不属于主人身份的。
+func gateRecipients(d gate.Decision, red *redact.Redactor) []string {
 	if !d.Outbound {
 		return nil
 	}
 	var out []string
 	for _, t := range d.Targets {
 		if t.Recipient() && t.Source != gate.SourceOwnerIdentity {
-			out = append(out, t.Value)
+			out = append(out, red.Text(t.Value))
 		}
 	}
 	return out
@@ -705,7 +741,6 @@ func (s *Service) gateCardOf(call GateCall, d gate.Decision, r gate.Request, gc 
 	c := gateCardData{
 		Choices: d.CardOptions, Surface: call.Surface, Target: call.Target, Reason: d.Reason, Path: d.Path, Floor: d.Floor,
 		Quota: d.Quota, Audience: d.Audience, Targets: d.Targets, Trigger: gc.trigger, ReviewError: d.ReviewError,
-		Recipients: gateRecipients(d),
 	}
 	if as := d.Assessment; as != nil {
 		c.ActionDescription, c.Effect, c.WhoSeesIt = as.ActionDescription, as.Effect, as.WhoSeesIt
@@ -764,8 +799,8 @@ func (s *Service) gateCardOf(call GateCall, d gate.Decision, r gate.Request, gc 
 }
 
 // gateCard 处理出卡的结论：出不了卡（受限主线、研究员对话、同一定时已有待批卡）就拒绝；同一 Bot 已有亮着的卡就排队；
-// 否则亮卡，亮不出（达上限、RequestUI 失败）也拒绝。
-func (s *Service) gateCard(ctx context.Context, call GateCall, th db.Thread, row db.InsertGateReviewParams, res GateResult) (GateResult, error) {
+// 否则亮卡，亮不出（达上限、RequestUI 失败）也拒绝。original 非空时是含密钥的请求原文，随记录加密存下。
+func (s *Service) gateCard(ctx context.Context, call GateCall, th db.Thread, row db.InsertGateReviewParams, original json.RawMessage, res GateResult) (GateResult, error) {
 	refuse := func(why string) (GateResult, error) {
 		row.Outcome = "refused"
 		row.Reason = joinSentences(row.Reason, "No card: "+why)
@@ -796,7 +831,7 @@ func (s *Service) gateCard(ctx context.Context, call GateCall, th db.Thread, row
 		}
 	}
 	row.Outcome = "queued"
-	if err := s.st.Q.InsertGateReview(ctx, row); err != nil {
+	if err := s.insertCardedGateReview(ctx, row, original); err != nil {
 		return GateResult{}, err
 	}
 	carded, err := s.st.Q.HasCardedGateReview(ctx, row.BotID)
@@ -857,6 +892,12 @@ func (s *Service) lightGateCard(ctx context.Context, rv db.GateReview) error {
 	}
 	var card gateCardData
 	_ = json.Unmarshal([]byte(rv.Card), &card)
+	if slices.Contains(card.Options, gateOptApprove) {
+		// 在队列里等得太久、原文已过期的不再出卡：批准了也执行不了
+		if _, err := s.gateOriginal(ctx, rv); err != nil {
+			return err
+		}
+	}
 	summary := card.ActionDescription
 	if summary == "" {
 		summary = rv.Reason
@@ -1027,8 +1068,11 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 		}
 	}
 	state, outcome := confirmRejected, "denied"
+	var openErr error
 	if approve {
 		state, outcome = confirmApproved, "approved"
+		// 先取原文再改状态：记录一离开待批状态，加密原文就在同一事务里删除
+		rv.Request, openErr = s.gateOriginal(ctx, rv)
 	}
 	now := s.nowMs()
 	n, err := s.st.Q.DecideAssistantConfirmation(ctx, db.DecideAssistantConfirmationParams{State: state, DecidedAt: &now, ID: row.ID})
@@ -1060,10 +1104,15 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 	if remember {
 		note = s.gateRemember(ctx, card.Remember, card.RememberSchedule)
 	}
-	detail, err := s.gateRun(ctx, rv)
+	detail, err := "", openErr
+	if err == nil {
+		detail, err = s.gateRun(ctx, rv)
+	}
+	why := ""
 	if err != nil {
 		code := errCode(err)
-		reason := joinSentences(rv.Reason, "Execution failed: "+errMessage(err))
+		why = s.maskExecError(ctx, rv.ThreadID, err)
+		reason := joinSentences(rv.Reason, "Execution failed: "+why)
 		if _, e := s.st.Q.SetGateReviewOutcome(context.WithoutCancel(ctx), db.SetGateReviewOutcomeParams{
 			Outcome: "failed", Reason: &reason, DecidedAt: s.nowMs(), ID: rv.ID, ExpectedOutcome: "approved",
 		}); e != nil {
@@ -1083,7 +1132,7 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 	if err != nil {
 		text += " but it failed: " + errCode(err) + "."
 		if detail == "" {
-			detail = errMessage(err)
+			detail = why
 		}
 	} else {
 		text += "; it ran."

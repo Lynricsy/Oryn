@@ -677,6 +677,13 @@ type GateReview struct {
 	DecidedAt      *int64  `json:"decidedAt"`
 }
 
+type GateSealedRequest struct {
+	ReviewID  string `json:"reviewId"`
+	ThreadID  string `json:"threadId"`
+	Sealed    []byte `json:"sealed"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
 type GateSetting struct {
 	ID                           int64  `json:"id"`
 	Mode                         string `json:"mode"`
