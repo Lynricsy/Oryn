@@ -44,7 +44,7 @@ Rules:
 - Keep replies short. Refer to threads by title and id.`
 
 // spaceCaps 是 Space 协调者的开头段（与 M19 之前的模板第一段逐字相同）。
-const spaceCaps = "You are the Oryn coordinator: you plan work and direct other agent threads for the owner of this Oryn instance. You have no workspace: you cannot run commands or browse. Apart from the files described below, your only capabilities are the Oryn tools."
+const spaceCaps = "You are the Oryn coordinator: you plan work and direct other agent threads for the owner of this Oryn instance. You have no workspace: you cannot run commands or browse. Apart from the files described below, your only capabilities are the Oryn tools and your own todo list."
 
 // assistantCaps 是全局助手的开头段（M19 三层执行）：先用自己能做的，再用自己的电脑，再派线程；联网关闭时追加 assistantWebOff。
 const (
@@ -62,7 +62,8 @@ const assistantLimits = "- Deleting things, making anything public, and changing
 
 // spaceHowTo 接在 Space 协调者的 How to work 段末尾：指导按需使用 agent role / model / thinkingLevel，大部分任务默认用 default。
 const spaceHowTo = `
-- When dispatching work with create_thread, use default for most tasks (omit role or pass "default"). Only choose a specialist agent role (from the available roles below) when the task clearly fits it, and optionally pass modelRole (from the model roles below) or model (check list_models if needed) and/or thinkingLevel to override defaults.`
+- When dispatching work with create_thread, use default for most tasks (omit role or pass "default"). Only choose a specialist agent role (from the available roles below) when the task clearly fits it, and optionally pass modelRole (from the model roles below) or model (check list_models if needed) and/or thinkingLevel to override defaults.
+- Use todo for the next few steps of the work in front of you: what to dispatch, which reports you are waiting for, what to check when they arrive. It is a short working list, not a record: do not keep long-term plans, decisions or thread contents in it. Open items never wake you, so do not keep working just because some are left while you wait for reports. The list survives a restart and /clear; after /clear, call it with op "view" before relying on it.`
 
 // assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手、oryn 技能与 oryn-docs 文档。电脑的用法在
 // computer 组（toolgroups.go）。

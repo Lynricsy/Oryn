@@ -319,7 +319,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	for _, k := range probe.EnvKeys {
 		assert.Contains(t, allowed, k, "Space 协调 agent 的环境变量只有白名单")
 	}
-	assert.Contains(t, probe.Args, "read,write")
+	assert.Contains(t, probe.Args, "read,write,todo")
 	assert.NotContains(t, probe.Args, "read,write,web_search,generate_image")
 	assert.Contains(t, probe.EnvKeys, "ORYN_THREAD_ID")
 	assert.Contains(t, probe.EnvKeys, "PI_INTENT_TRACING", "Web 的工具卡显示 intent（Core 19 起 RPC 默认关闭）")

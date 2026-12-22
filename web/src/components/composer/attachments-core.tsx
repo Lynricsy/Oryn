@@ -79,6 +79,13 @@ export interface AttachmentItem {
 	 * 移除时只摘出、不删除（没发出去的上传服务端 24 小时后清理）。不同步出去。
 	 */
 	borrowed?: boolean;
+	/** 原图的打码没有完成（T28）：不随消息发送，直到主人明确恢复。随草稿同步。 */
+	withheld?: boolean;
+}
+
+/** 条目会随消息发出：已就绪，且不是打码未完成的原图。 */
+export function isSendable(it: AttachmentItem): boolean {
+	return it.status === "done" && !it.withheld;
 }
 
 /**
@@ -96,6 +103,7 @@ export function syncedAttachments(
 			name: it.name,
 			size: it.size,
 			...(it.restoredTag !== undefined ? { restoredTag: it.restoredTag } : {}),
+			...(it.withheld ? { withheld: true } : {}),
 		};
 		if (it.remoteOnly) {
 			out.push({ ...base, inline, local: true });
@@ -207,7 +215,7 @@ export interface AddedAttachment {
 export function attachmentRefs(
 	items: readonly AttachmentItem[],
 ): (token: { key: string }) => string {
-	const sendable = items.filter((i) => i.status === "done");
+	const sendable = items.filter(isSendable);
 	const images = sendable.filter((i) => i.image);
 	const files = sendable.filter((i) => i.attachment || i.libraryFile);
 	return ({ key }) => {
@@ -498,7 +506,8 @@ export function useAttachments({
 			keepUpload = false,
 		): { key: string } | { error: string } => {
 			const old = itemsRef.current.find((i) => i.key === oldKey);
-			if (!old) return { error: t("imageAnnotator.gone") };
+			// 导出途中输入区已卸载：副本没有地方上传，原条目留在草稿里
+			if (!old || disposed.current) return { error: t("imageAnnotator.gone") };
 			const maxBytes = libraryRef.current
 				? MAX_LIBRARY_FILE_BYTES
 				: attachmentMaxBytes();
@@ -691,6 +700,7 @@ export function useAttachments({
 				borrowed: true,
 				...(s.inline !== undefined ? { syncInline: s.inline } : {}),
 				...(s.restoredTag !== undefined ? { restoredTag: s.restoredTag } : {}),
+				...(s.withheld ? { withheld: true } : {}),
 			};
 			if (s.local) {
 				return s.image
@@ -758,7 +768,10 @@ export function useAttachments({
 				for (const s of op.items) {
 					const cur = byKey.get(s.key);
 					if (cur) {
-						next.push(cur);
+						const withheld = s.withheld === true;
+						next.push(
+							withheld === (cur.withheld === true) ? cur : { ...cur, withheld },
+						);
 						continue;
 					}
 					const r = fromSynced(s);
@@ -811,6 +824,16 @@ export function useAttachments({
 		[commit],
 	);
 
+	/** 标记 / 取消标记「打码未完成，原图不发送」；没有变化时不触发更新。 */
+	const withhold = useCallback(
+		(key: string, withheld: boolean) => {
+			const item = itemsRef.current.find((i) => i.key === key);
+			if (item && (item.withheld === true) !== withheld)
+				update(key, { withheld });
+		},
+		[update],
+	);
+
 	/** 只把条目摘出草稿、不删除上传：它们已随（或正随）消息发出，历史消息仍引用；中止对应在途句柄（WC1-08）。 */
 	const detach = useCallback(
 		(keys: readonly string[]) => {
@@ -835,7 +858,7 @@ export function useAttachments({
 		setError(null);
 	}, [commit]);
 
-	const sendable = items.filter((i) => i.status === "done");
+	const sendable = items.filter(isSendable);
 	const contents: ImageContent[] = sendable.flatMap((i) =>
 		i.image
 			? [{ type: "image", data: i.image.data, mimeType: i.image.mimeType }]
@@ -870,6 +893,7 @@ export function useAttachments({
 		applyRestore,
 		remove,
 		replace,
+		withhold,
 		detach,
 		clear,
 	};
