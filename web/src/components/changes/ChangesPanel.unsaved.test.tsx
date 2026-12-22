@@ -700,58 +700,161 @@ describe("已保存的评论", () => {
 		await waitFor(() => expect(handoffText(T)).toContain("留下的意见"));
 	});
 
+	/** 让 `src/main.ts` 的 diff 换成给定的新侧内容（`+` 开头为新增行，其余为上下文）。 */
+	function serveMain(lines: () => string[]) {
+		override = (url) => {
+			if (
+				!url.pathname.endsWith("/git/diff") ||
+				url.searchParams.get("path") !== MAIN
+			)
+				return null;
+			const body = lines();
+			const olds = body.filter((l) => l.startsWith(" ")).length;
+			return new Response(
+				JSON.stringify({
+					path: MAIN,
+					kind: "text",
+					truncated: false,
+					patch: [`@@ -1,${olds} +1,${body.length} @@`, ...body, ""].join("\n"),
+				}),
+				{ headers: { "Content-Type": "application/json" } },
+			);
+		};
+	}
+	const markedRows = () =>
+		Array.from(
+			screen.getByTestId("diff-rows").querySelectorAll("[data-comment]"),
+		).map((e) => e.textContent);
+	const toasts = () => toastsStore.getState().toasts.map((x) => x.text);
+
 	it.each([
-		{ above: 2, line: 9, status: "open", marks: ["+target"] },
-		// 目标行贴着 diff 开头，引用不足 5 行：相邻行的引用原文与它相同，插入后宁可标过期也不能标到旁边那行
-		{ above: 1, line: 2, status: "stale", marks: [] },
+		{
+			name: "只改了相邻行",
+			now: [" a1", "+B!", "+target", " c1", " d1"],
+			line: 3,
+		},
+		{
+			name: "上面插了行",
+			now: ["+n1", "+n2", "+n3", " a1", " b1", "+target", " c1", " d1"],
+			line: 6,
+		},
 	])(
-		"写的时候 agent 在上面插了行（目标上方 $above 行）：存下来标在挪动后的那一行，认不准就标过期",
-		async ({ above, line, status, marks }) => {
-			const T = `T-un-shift-${above}`;
-			const ctx = above === 2 ? [" a", " b", " c", " d"] : [" a", " b"];
-			let inserted = 0;
-			override = (url) => {
-				if (
-					!url.pathname.endsWith("/git/diff") ||
-					url.searchParams.get("path") !== MAIN
-				)
-					return null;
-				const adds = Array.from(
-					{ length: inserted },
-					(_, i) => `+// 插入 ${i}`,
-				);
-				return new Response(
-					JSON.stringify({
-						path: MAIN,
-						kind: "text",
-						truncated: false,
-						patch: [
-							`@@ -1,${ctx.length} +1,${ctx.length + 1 + inserted} @@`,
-							...adds,
-							...ctx.slice(0, above),
-							"+target",
-							...ctx.slice(above),
-							"",
-						].join("\n"),
-					}),
-					{ headers: { "Content-Type": "application/json" } },
-				);
-			};
+		"写的时候 agent $name：保存后标在那一行，按现在的行号与原文交付",
+		async ({ now, line }) => {
+			const T = `T-un-near-${line}`;
+			let body = [" a1", " b1", "+target", " c1", " d1"];
+			serveMain(() => body);
 			render(<ChangesPanel threadId={T} orbId={ORB} />);
-			await startComment(MAIN, above + 1);
+			await startComment(MAIN, 3);
 			write("改这一行");
-			inserted = 6;
+			body = now;
 			await backgroundRefresh(T);
 			save();
-			await waitFor(() =>
-				expect(stored({ threadId: T, scope: ALL })).toMatchObject([
-					{ line, status, body: "改这一行" },
-				]),
+			await waitFor(() => expect(markedRows()).toEqual(["+target"]));
+			expect(stored({ threadId: T, scope: ALL })).toMatchObject([
+				{ line, status: "open" },
+			]);
+			const quote = now
+				.slice(line - 3, line + 2)
+				.map((l) => l.slice(1))
+				.join("\n");
+			expect(await handOff(T, 1)).toContain(
+				item(
+					`@@ +${line} @@ ${t("review.side.newLine", { line })}`,
+					quote,
+					"改这一行",
+				),
 			);
-			const marked = screen
-				.getByTestId("diff-rows")
-				.querySelectorAll("[data-comment]");
-			expect(Array.from(marked).map((e) => e.textContent)).toEqual(marks);
+			expect(toasts()).toContain(t("review.handoff.done", { n: 1 }));
 		},
 	);
+
+	it("分不清是哪处的标过期：界面说明有几条，仍按原文交付；清空输入框后能再交付一次", async () => {
+		const T = "T-un-ambiguous";
+		const block = [" a1", " b1", "+target", " c1", " d1"];
+		let body = [...block, "+between", ...block];
+		serveMain(() => body);
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await startComment(MAIN, 3);
+		write("第一段的");
+		save();
+		await waitFor(() => expect(markedRows()).toEqual(["+target"]));
+		body = ["+n1", ...body];
+		await backgroundRefresh(T);
+		expect(markedRows()).toEqual([]);
+		fireEvent.click(button(t("review.comments", { n: 1 })));
+		const notice = await screen.findByText(
+			t("review.overview.moved", { n: 1 }),
+		);
+		expect(notice).toBeInTheDocument();
+		fireEvent.click(
+			within(screen.getByRole("dialog")).getByRole("button", {
+				name: t("review.handoff.button", { n: 1 }),
+			}),
+		);
+		const text = item(
+			t("review.handoff.moved", {
+				at: t("review.side.newLine", { line: 3 }),
+			}),
+			"a1\nb1\ntarget\nc1\nd1",
+			"第一段的",
+		);
+		await waitFor(() => expect(handoffText(T)).toContain(text));
+		expect(toasts()).toContain(
+			t("review.handoff.doneMoved", { n: 1, moved: 1 }),
+		);
+
+		act(() => resetComposerDrafts());
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		fireEvent.click(button(t("review.comments", { n: 1 })));
+		fireEvent.click(button(t("review.handoff.again", { n: 1 })));
+		await waitFor(() => expect(handoffText(T)).toContain(text));
+	});
+
+	it("跳到评论后换文件：新文件从头显示", async () => {
+		const T = "T-un-jump";
+		vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+			10_000,
+		);
+		// 两个文件都足够长：新文件太短时跳转会被钳到开头，看不出来
+		override = (url) => {
+			const path = url.searchParams.get("path");
+			if (!url.pathname.endsWith("/git/diff")) return null;
+			const rows = Array.from({ length: 200 }, (_, i) => `+${path} ${i + 1}`);
+			return new Response(
+				JSON.stringify({
+					path,
+					kind: "text",
+					truncated: false,
+					patch: ["@@ -0,0 +1,200 @@", ...rows, ""].join("\n"),
+				}),
+				{ headers: { "Content-Type": "application/json" } },
+			);
+		};
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await startComment(MAIN, 40);
+		write("第 40 行");
+		save();
+		const scroller = () =>
+			screen
+				.getByTestId("diff-rows")
+				.closest(".overflow-auto") as HTMLElement & { scrollTo: unknown };
+		const jumps = vi.fn();
+		scroller().scrollTo = jumps;
+		fireEvent.click(screen.getByTitle(t("review.jump")));
+		const far = () => jumps.mock.calls.filter(([to]) => to?.top > 0);
+		await waitFor(() => expect(far()).not.toEqual([]));
+		jumps.mockClear();
+		fireEvent.click(
+			listed("src/util.ts")?.querySelector(
+				"button[aria-current]",
+			) as HTMLElement,
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("diff-rows")).toHaveTextContent(
+				"src/util.ts 1",
+			),
+		);
+		expect(far()).toEqual([]);
+	});
 });

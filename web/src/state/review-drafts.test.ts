@@ -10,6 +10,7 @@ import {
 	handOffReview,
 	locateQuote,
 	parseReviewKey,
+	quoteAnchor,
 	quoteAround,
 	type ReviewView,
 	relocateComments,
@@ -128,12 +129,12 @@ describe("重新定位", () => {
 	const before = side(10, ["a", "b", "target", "d", "e"]);
 	const quote = quoteAround(before, 12) ?? "";
 
-	it("引用该行及上下各 2 行；行号变了按引用原文找回，取离原行号最近的匹配", () => {
+	it("引用该行及上下各 2 行；行号变了按引用原文找回，只有一处才认", () => {
 		expect(quote).toBe("a\nb\ntarget\nd\ne");
 		// 上面插了两行：原文整体下移
 		const shifted = side(10, ["x", "y", "a", "b", "target", "d", "e"]);
-		expect(locateQuote(shifted, quote, 12)).toBe(14);
-		// 同一段出现两次：取更近的一处
+		expect(locateQuote(shifted, { quote, line: 12 })).toBe(14);
+		// 同一段出现两次：原行号上还是它就不动，否则分不清是哪处
 		const twice = side(1, [
 			"a",
 			"b",
@@ -150,8 +151,125 @@ describe("重新定位", () => {
 			"d",
 			"e",
 		]);
-		expect(locateQuote(twice, quote, 12)).toBe(12);
-		expect(locateQuote(twice, quote, 4)).toBe(3);
+		expect(locateQuote(twice, { quote, line: 12 })).toBe(12);
+		expect(locateQuote(twice, { quote, line: 4 })).toBeNull();
+	});
+
+	const T1 = ["a1", "b1", "target", "d1", "e1"];
+	it.each<[string, string[], number, string[], number | null]>([
+		["只改了上一行", T1, 3, ["a1", "B!", "target", "d1", "e1"], 3],
+		["只改了下一行", T1, 3, ["a1", "b1", "target", "D!", "e1"], 3],
+		["紧挨着上面插了行", T1, 3, ["a1", "b1", "new", "target", "d1", "e1"], 4],
+		[
+			"上下文全变了，这一行全文件唯一",
+			T1,
+			3,
+			["x", "y", "z", "target", "w"],
+			4,
+		],
+		["这一行自己改了", T1, 3, ["a1", "b1", "target!", "d1", "e1"], null],
+		["这一行删了", T1, 3, ["a1", "b1", "d1", "e1"], null],
+		// 单独的括号认不出是哪一个
+		[
+			"括号行，上下文全变",
+			["a1", "b1", "}", "d1", "e1"],
+			3,
+			["x", "y", "}", "z"],
+			null,
+		],
+		[
+			"括号行，还对得上一行上下文",
+			["a1", "b1", "}", "d1", "e1"],
+			3,
+			["a1", "B!", "}", "d1"],
+			3,
+		],
+		// 两段完全相同，评论在第一段（第 3 行）
+		["两段都没动", [...T1, ...T1], 3, [...T1, ...T1], 3],
+		["两段一起下移", [...T1, "-", ...T1], 3, ["n", ...T1, "-", ...T1], null],
+		[
+			"两段相邻，插入的行数恰好等于一段",
+			[...T1, ...T1],
+			8,
+			["n1", "n2", "n3", "n4", "n5", ...T1, ...T1],
+			null,
+		],
+		[
+			"评论的那段删了，另一段补到原来的行号",
+			[...T1, ...T1, ...T1],
+			8,
+			[...T1, ...T1],
+			null,
+		],
+		[
+			"评论的那段改了相邻行，另一段原样",
+			["-", "-", ...T1, "-", "-", ...T1],
+			5,
+			["-", "-", "a1", "B!", "target", "d1", "e1", "-", "-", ...T1],
+			null,
+		],
+		// 同样的行有两处、上下文不同：一处没了，剩下的不当成它
+		[
+			"同样的行删了一处",
+			[...T1, "p1", "q1", "target", "d1"],
+			3,
+			["p1", "q1", "target", "d1"],
+			null,
+		],
+		[
+			"同样的行都在，改了相邻行",
+			[...T1, "p1", "q1", "target", "r1"],
+			3,
+			["a1", "B!", "target", "d1", "e1", "p1", "q1", "target", "r1"],
+			3,
+		],
+	])("%s", (_name, was, line, now, want) => {
+		const from = quoteAnchor(side(1, was), line);
+		expect(from).not.toBeNull();
+		if (from) expect(locateQuote(side(1, now), { ...from, line })).toBe(want);
+	});
+
+	it("旧数据没有定位信息：引用满 5 行的，相邻行变了也能找回；不满的只认整段原文", () => {
+		expect(
+			locateQuote(side(1, ["a1", "B!", "target", "d1", "e1"]), {
+				quote: T1.join("\n"),
+				line: 3,
+			}),
+		).toBe(3);
+		expect(
+			locateQuote(side(1, ["target", "D!", "e1"]), {
+				quote: "target\nd1\ne1",
+				line: 1,
+			}),
+		).toBeNull();
+	});
+
+	it("相邻行变了：引用更新成现在的原文，再变一次仍跟得上", () => {
+		const from = quoteAnchor(side(1, T1), 3);
+		if (!from) throw new Error("没有引用");
+		const comment = {
+			...from,
+			id: "1",
+			path: "a.ts",
+			side: "new" as const,
+			line: 3,
+			body: "改这里",
+			status: "open" as const,
+			createdAt: 0,
+		};
+		const step = (list: (typeof comment)[], texts: string[]) =>
+			relocateComments(list, "a.ts", {
+				old: [],
+				new: side(1, texts),
+			}) as (typeof comment)[];
+		const once = step([comment], ["a1", "B!", "target", "d1", "e1"]);
+		expect(once[0]).toMatchObject({
+			line: 3,
+			status: "open",
+			quote: "a1\nB!\ntarget\nd1\ne1",
+		});
+		const twice = step(once, ["n", "A!", "B!", "target", "D!", "E!"]);
+		expect(twice[0]).toMatchObject({ line: 4, status: "open" });
 	});
 
 	it("原文改了就标过期；已处理的评论不动", () => {
@@ -308,7 +426,11 @@ describe("交给 agent", () => {
 			quote: "z",
 			body: "无关",
 		});
-		expect(handOffReview(T, 1000)).toEqual({ n: 2, recorded: true });
+		expect(handOffReview(T, { now: 1000 })).toEqual({
+			n: 2,
+			moved: 0,
+			recorded: true,
+		});
 		const text = getComposerDraft(T).insert?.text ?? "";
 		expect(text).toContain(i18n.t("review.handoff.title", { n: 2 }));
 		expect(text).toContain(
@@ -328,7 +450,11 @@ describe("交给 agent", () => {
 		expect(text).toContain(`${i18n.t("review.handoff.comment")}别删这一行`);
 		expect(text).not.toContain("无关");
 		expect(getReviewDraft(linked).comments[0]?.sentAt).toBe(1000);
-		expect(handOffReview(T, 2000).n).toBe(0);
+		expect(handOffReview(T, { now: 2000 }).n).toBe(0);
+		// 输入框被清空后可以再交一次，内容不变
+		resetComposerDrafts();
+		expect(handOffReview(T, { now: 3000, again: true }).n).toBe(2);
+		expect(getComposerDraft(T).insert?.text).toBe(text);
 	});
 
 	it("不同目录下的同名文件分在两组，标题写出目录", () => {

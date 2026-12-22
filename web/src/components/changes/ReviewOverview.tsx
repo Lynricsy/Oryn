@@ -8,7 +8,9 @@ import { useTranslation } from "react-i18next";
 import {
 	commentsByPath,
 	formatComment,
+	isMoved,
 	isPending,
+	isUnresolved,
 	parseReviewKey,
 	reviewViewLabel,
 	useReviewGroups,
@@ -22,7 +24,7 @@ import {
 	useUnsavedCount,
 } from "../../state/review-unsaved";
 import { CopyButton } from "../ui/CopyButton";
-import { Badge } from "../ui/data";
+import { Badge, Callout } from "../ui/data";
 import { Button, Dialog, EmptyState, IconButton } from "../ui/primitives";
 import { confirmDiscardComment } from "./CommentEditorDialog";
 import { CommentActions, CommentStatus, sideLineLabel } from "./ReviewComments";
@@ -96,7 +98,8 @@ export function ReviewOverview({
 	handing: boolean;
 	onComment(target: CommentTarget): void;
 	onResume(c: UnsavedComment): void;
-	onHandOff(): void;
+	/** `again`：把交付过、未处理的再交一次 */
+	onHandOff(again: boolean): void;
 	onClose(): void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -111,10 +114,11 @@ export function ReviewOverview({
 		});
 		return () => ctl.abort();
 	}, []);
-	const pending = groups.reduce(
-		(n, g) => n + g.comments.filter(isPending).length,
-		0,
-	);
+	const unresolved = groups.flatMap((g) => g.comments).filter(isUnresolved);
+	const pending = unresolved.filter(isPending).length;
+	const moved = unresolved.filter((c) => isMoved(c, unlocated)).length;
+	// 都交付过了：输入框里的内容可能已被清掉，允许再交一次
+	const again = pending === 0 && unresolved.length > 0;
 	const viewLabel = (key: string) => {
 		const view = parseReviewKey(key);
 		return view ? reviewViewLabel(view, true) : "";
@@ -134,16 +138,23 @@ export function ReviewOverview({
 					<Button
 						variant="primary"
 						icon="send"
-						disabled={handing || pending === 0}
-						onClick={onHandOff}
+						disabled={handing || unresolved.length === 0}
+						onClick={() => onHandOff(again)}
 					>
-						{t("review.handoff.button", { n: pending })}
+						{again
+							? t("review.handoff.again", { n: unresolved.length })
+							: t("review.handoff.button", { n: pending })}
 					</Button>
 				</>
 			}
 		>
 			<div className="flex flex-col gap-4">
 				<p className="text-2xs text-faint">{t("review.private")}</p>
+				{moved > 0 && (
+					<Callout tone="warn" role="status">
+						{t("review.overview.moved", { n: moved })}
+					</Callout>
+				)}
 				{groups.length === 0 && unsaved.length === 0 && (
 					<EmptyState icon="message" title={t("review.overview.empty")} />
 				)}

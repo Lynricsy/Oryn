@@ -21,7 +21,7 @@ import {
 export interface UnsavedComment
 	extends Pick<
 		ReviewComment,
-		"id" | "path" | "side" | "line" | "quote" | "quoteAt" | "context" | "body"
+		"id" | "path" | "side" | "line" | "quote" | "anchor" | "context" | "body"
 	> {
 	/** 所属评审视图（`reviewKey`） */
 	key: string;

@@ -11567,7 +11567,8 @@
 		"moved": "Position may have changed",
 		"overview": {
 			"title": "All line comments",
-			"empty": "No comments"
+			"empty": "No comments",
+			"moved": "{{n}} could not be matched to their original position (the line changed, was removed, or appears in several places). They are still sent to the agent with the quoted text and a note that the position may have changed."
 		},
 		"unsaved": {
 			"title": "Unfinished comments",
@@ -11586,6 +11587,8 @@
 		"handoff": {
 			"button": "Send to agent ({{n}})",
 			"done": "Added {{n}} comments to the composer",
+			"doneMoved": "Added {{n}} comments to the composer; {{moved}} could not be matched to their original position, so the quoted text and “that position may have changed” are included",
+			"again": "Send again ({{n}})",
 			"none": "No comments to send",
 			"moved": "was at {{at}}; that position may have changed, so go by the quoted text below",
 			"title": "Please address these review comments ({{n}} total):",

@@ -7,7 +7,7 @@
  *   记已看（`temp`，不写 localStorage），以完整文本 patch 的哈希校验；连 patch 都没有的在前台刷新时作废。
  *   旧数据只有 diff 哈希：文本文件继续按哈希校验（版本一致时升级为版本记录），二进制 / 过大 / 空 patch 的旧记录读入时作废。
  * - 评论锚在某一侧（old / new）的某一行，带该行上下各 2 行原文（`quote`）；diff 刷新后按 `quote`
- *   在同一侧重新定位，取离原行号最近的匹配，找不到标 `stale`。引用原文按写评论时 diff 的上下文行数（`context`）取，
+ *   在同一侧重新定位（`locateQuote`）：相邻行变了但这一行没变的跟着走，找不到、或有几处分不清是哪处的标 `stale`。引用原文按写评论时 diff 的上下文行数（`context`）取，
  *   重新定位也按同样的行数比对：之后展开上下文或回到缺省行数，都不会把评论误判为过期。
  * - 「交给 agent」把各视图里未处理、未交付过的评论按仓库、文件汇总成一条消息放进输入框（不自动发送），并记下 `sentAt`。
  *   已过期或这次没能核对位置的也一并交付，写明原来的行号、原文和「该位置可能已变化」，不写成当前行号。
@@ -25,6 +25,18 @@ import { insertIntoComposer } from "./composer-drafts";
 export type ReviewSide = "old" | "new";
 export type ReviewStatus = "open" | "done" | "stale";
 
+/** 写下（或上次定位到）时引用的情况。 */
+export interface QuoteAnchor {
+	/** 评论的那一行是 `quote` 里的第几行（从 0 起）；diff 边缘的引用不足 5 行 */
+	at: number;
+	/** 这一侧有几处与引用完全相同（含自己） */
+	quotes: number;
+	/** 自己是其中从上往下第几处（从 0 起） */
+	nth: number;
+	/** 这一侧有几行与评论的那一行相同（含自己） */
+	lines: number;
+}
+
 export interface ReviewComment {
 	id: string;
 	/** 仓库内的相对路径 */
@@ -34,11 +46,8 @@ export interface ReviewComment {
 	line: number;
 	/** 该行及上下各 2 行原文（只含该侧出现在 diff 里的行），换行分隔 */
 	quote: string;
-	/**
-	 * 这一行是 `quote` 里的第几行（从 0 起）。diff 边缘的行引用不足 5 行，相邻几行的引用会完全相同，
-	 * 只比对原文会挪到旁边的行上。旧数据没有，只按原文定位。
-	 */
-	quoteAt?: number;
+	/** 重新定位用；旧数据没有 */
+	anchor?: QuoteAnchor;
 	/** 写评论时 diff 的上下文行数；缺省 = `DIFF_CONTEXT`（只在展开过时记） */
 	context?: number;
 	body: string;
@@ -216,9 +225,36 @@ export function quoteAround(
 	return out.join("\n");
 }
 
+/** 有字母或数字的行才认得出是哪一行；空行、单独的括号到处都是。 */
+const TELLING = /[\p{L}\p{N}]/u;
+
+/** `line` 的引用与它在这一侧的唯一程度；`line` 不在时为 null。 */
+export function quoteAnchor(
+	lines: readonly SideLine[],
+	line: number,
+	byLine: ReadonlyMap<number, string> = new Map(
+		lines.map((l) => [l.line, l.text]),
+	),
+): { quote: string; anchor: QuoteAnchor } | null {
+	const quote = quoteAround(lines, line, byLine);
+	if (quote === null) return null;
+	const at = quoteOffset(byLine, line);
+	const alike = lines.filter((l) => l.text === byLine.get(line));
+	const same = alike.filter(
+		(l) =>
+			quoteAround(lines, l.line, byLine) === quote &&
+			quoteOffset(byLine, l.line) === at,
+	);
+	const nth = same.findIndex((l) => l.line === line);
+	return {
+		quote,
+		anchor: { at, quotes: same.length, nth, lines: alike.length },
+	};
+}
+
 /** `line` 在它的引用（`quoteAround`）里是第几行。 */
-export function quoteOffset(
-	byLine: { has(line: number): boolean },
+function quoteOffset(
+	byLine: ReadonlyMap<number, string>,
 	line: number,
 ): number {
 	let n = 0;
@@ -226,23 +262,58 @@ export function quoteOffset(
 	return n;
 }
 
-/** 按引用原文（与行在其中的位置）在同一侧重新定位：取完全一致、离原行号最近的一行；找不到为 null。 */
+/**
+ * 在同一侧重新定位；认不准是哪一行时为 null，不取「最近的一处」。
+ * - 引用原文整段还在：只有一处就是它；写评论时就有几处相同的，只在份数没变、原行号上仍是其中同一次序的那处时认。
+ * - 整段不在了，但评论的那一行本身没变（相邻行被改）：要求它是唯一一处还对得上某行上下文的；
+ *   上下文全变了时，只认写评论时与现在都只出现一次的行。比写评论时少了几处的，剩下的可能不是它。
+ */
 export function locateQuote(
 	lines: readonly SideLine[],
-	quote: string,
-	near: number,
-	quoteAt?: number,
+	{
+		quote,
+		line: near,
+		anchor,
+	}: Pick<ReviewComment, "quote" | "line" | "anchor">,
 ): number | null {
 	const byLine = new Map(lines.map((l) => [l.line, l.text]));
-	let best: number | null = null;
-	for (const { line } of lines) {
-		if (quoteAround(lines, line, byLine) !== quote) continue;
-		if (quoteAt !== undefined && quoteOffset(byLine, line) !== quoteAt)
-			continue;
-		if (best === null || Math.abs(line - near) < Math.abs(best - near))
-			best = line;
+	const full = lines.filter(
+		({ line }) =>
+			quoteAround(lines, line, byLine) === quote &&
+			(!anchor || quoteOffset(byLine, line) === anchor.at),
+	);
+	const here = full.findIndex((l) => l.line === near);
+	if (full.length > 0) {
+		if (
+			here >= 0 &&
+			(!anchor || (full.length === anchor.quotes && here === anchor.nth))
+		)
+			return near;
+		const only = full.length === 1 && (!anchor || anchor.quotes === 1);
+		return only ? (full[0]?.line ?? null) : null;
 	}
-	return best;
+	if (anchor && anchor.quotes > 1) return null;
+	const quoted = quote.split("\n");
+	// 旧数据没记位置：引用满 5 行时评论的是正中那行，不满时不知道是哪行
+	const at =
+		anchor?.at ??
+		(quoted.length === 2 * QUOTE_AROUND + 1 ? QUOTE_AROUND : undefined);
+	if (at === undefined) return null;
+	const text = quoted[at];
+	const alike = lines.filter((l) => l.text === text);
+	if (alike.length < (anchor?.lines ?? 1)) return null;
+	const kept = alike.filter(({ line }) =>
+		quoted.some(
+			(q, i) => i !== at && TELLING.test(q) && byLine.get(line + i - at) === q,
+		),
+	);
+	if (kept.length === 1) return kept[0]?.line ?? null;
+	const unique =
+		kept.length === 0 &&
+		alike.length === 1 &&
+		anchor?.lines === 1 &&
+		TELLING.test(text ?? "");
+	return unique ? (alike[0]?.line ?? null) : null;
 }
 
 /**
@@ -259,12 +330,24 @@ export function relocateComments(
 		const at =
 			typeof sides === "function" ? sides(c.context ?? DIFF_CONTEXT) : sides;
 		if (!at) return c;
-		const line = locateQuote(at[c.side], c.quote, c.line, c.quoteAt);
-		const moved: ReviewComment =
-			line === null
-				? { ...c, status: "stale" }
-				: { ...c, line, status: "open" };
-		if (moved.line === c.line && moved.status === c.status) return c;
+		const line = locateQuote(at[c.side], c);
+		// 相邻行变了时引用跟着更新：交付的原文与行号都是现在的
+		const now = line === null ? null : quoteAnchor(at[c.side], line);
+		if (line === null || !now) {
+			if (c.status === "stale") return c;
+			changed = true;
+			return { ...c, status: "stale" };
+		}
+		if (
+			line === c.line &&
+			c.status === "open" &&
+			now.quote === c.quote &&
+			(!c.anchor ||
+				(now.anchor.quotes === c.anchor.quotes &&
+					now.anchor.lines === c.anchor.lines))
+		)
+			return c;
+		const moved: ReviewComment = { ...c, ...now, line, status: "open" };
 		changed = true;
 		return moved;
 	});
@@ -337,6 +420,14 @@ function commentLines(c: ReviewComment, moved: boolean): string[] {
 
 const NO_IDS: ReadonlySet<string> = new Set();
 
+/** 现在的行号不可信：已过期，或这次没能核对位置。 */
+export function isMoved(
+	c: ReviewComment,
+	unlocated: ReadonlySet<string>,
+): boolean {
+	return c.status === "stale" || unlocated.has(c.id);
+}
+
 /** 单条评论的可复制文本：来自哪个视图、哪个文件，以及位置、引用与正文。 */
 export function formatComment(
 	view: ReviewView,
@@ -348,7 +439,7 @@ export function formatComment(
 		"",
 		`### \`${c.path}\``,
 		"",
-		...commentLines(c, c.status === "stale" || unlocated.has(c.id)),
+		...commentLines(c, isMoved(c, unlocated)),
 	].join("\n");
 }
 
@@ -373,10 +464,7 @@ export function formatHandoff(
 		for (const [path, list] of commentsByPath(comments)) {
 			out.push("", `### \`${path}\``);
 			for (const c of list)
-				out.push(
-					"",
-					...commentLines(c, c.status === "stale" || unlocated.has(c.id)),
-				);
+				out.push("", ...commentLines(c, isMoved(c, unlocated)));
 		}
 	}
 	return out.join("\n");
@@ -533,9 +621,14 @@ export function reviewKeysOf(threadId: string): string[] {
 		.sort();
 }
 
+/** 还没标为已处理的评论。 */
+export function isUnresolved(c: ReviewComment): boolean {
+	return c.status !== "done";
+}
+
 /** 待交付的评论：未处理且未交给过 agent；已过期的也要交付，只是写明位置可能已变化。 */
 export function isPending(c: ReviewComment): boolean {
-	return c.status !== "done" && c.sentAt === undefined;
+	return isUnresolved(c) && c.sentAt === undefined;
 }
 
 /** 一个评审视图里保存的评论。 */
@@ -645,7 +738,7 @@ export function addReviewComment(
 	key: string,
 	input: Pick<
 		ReviewComment,
-		"path" | "side" | "line" | "quote" | "quoteAt" | "context" | "body"
+		"path" | "side" | "line" | "quote" | "anchor" | "context" | "body"
 	> & { id?: string },
 	now = Date.now(),
 ): string | null {
@@ -680,20 +773,24 @@ export function removeReviewComment(key: string, id: string): boolean {
 
 /**
  * 「交给 agent」：把线程各视图里待交付的评论汇总成一条消息插入输入框（不发送），并记下 sentAt。`unlocated` 为没能核对
- * 当前位置的评论。`n` 为交付的条数（0 = 没有可交付的，不动输入框）；`recorded` 为假表示 sentAt 没写进 localStorage，
- * 只在这次会话里记得已交付。
+ * 当前位置的评论；`again` 时把已交付过、未处理的也再交一次（输入框里的内容被清掉之后）。
+ * `n` 为交付的条数（0 = 没有可交付的，不动输入框），其中 `moved` 条写明了位置可能已变化；`recorded` 为假表示 sentAt
+ * 没写进 localStorage，只在这次会话里记得已交付。
  */
 export function handOffReview(
 	threadId: string,
-	now = Date.now(),
-	unlocated = NO_IDS,
-): { n: number; recorded: boolean } {
+	{
+		now = Date.now(),
+		unlocated = NO_IDS,
+		again = false,
+	}: { now?: number; unlocated?: ReadonlySet<string>; again?: boolean } = {},
+): { n: number; moved: number; recorded: boolean } {
 	const groups = reviewGroups(threadId).map((g) => ({
 		...g,
-		comments: g.comments.filter(isPending),
+		comments: g.comments.filter(again ? isUnresolved : isPending),
 	}));
 	const text = formatHandoff(groups, unlocated);
-	if (text === null) return { n: 0, recorded: true };
+	if (text === null) return { n: 0, moved: 0, recorded: true };
 	insertIntoComposer(threadId, text);
 	let recorded = true;
 	for (const g of groups) {
@@ -707,7 +804,12 @@ export function handOffReview(
 		}));
 		recorded &&= ok;
 	}
-	return { n: groups.reduce((n, g) => n + g.comments.length, 0), recorded };
+	const all = groups.flatMap((g) => g.comments);
+	return {
+		n: all.length,
+		moved: all.filter((c) => isMoved(c, unlocated)).length,
+		recorded,
+	};
 }
 
 /** 仅测试用：丢弃内存缓存（localStorage 由测试自己清理）。 */

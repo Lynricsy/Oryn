@@ -40,7 +40,7 @@ import {
 	type FileFingerprint,
 	getReviewDraft,
 	handOffReview,
-	isPending,
+	isUnresolved,
 	reviewGroups,
 	reviewKey,
 	reviewRepoLabel,
@@ -229,7 +229,7 @@ async function verifySeen(
 }
 
 /**
- * 按各视图当前的 diff 重新定位待交付的评论（交给 agent 之前、打开「全部评论」时）。先取该视图的 status 拿到重命名前的
+ * 按各视图当前的 diff 重新定位未处理的评论（交给 agent 之前、打开「全部评论」时）。先取该视图的 status 拿到重命名前的
  * 路径（服务端靠新旧两个路径一起做重命名检测，只给新路径时重命名会变成纯新增、旧侧评论全部过期）。
  * 拿不到 status / diff、或 status 截断且不含该文件时保持原位，并返回这些评论的 id：它们的行号没能核对。
  * 单个提交的内容不会变，不用核对。
@@ -242,7 +242,7 @@ async function relocatePending(
 	const unlocated = new Set<string>();
 	await Promise.all(
 		reviewGroups(threadId).map(async ({ key, view, comments: all }) => {
-			const pending = all.filter(isPending);
+			const pending = all.filter(isUnresolved);
 			if (pending.length === 0) return;
 			const keep = (comments: readonly { id: string }[]) => {
 				if (view.scope.scope !== "commit")
@@ -410,7 +410,7 @@ export default function ChangesPanel({
 
 	const comment = (target: CommentTarget) =>
 		setEditing(resumeComment(threadId, target));
-	const handOff = async () => {
+	const handOff = async (again = false) => {
 		setHanding(true);
 		try {
 			const unlocated = await relocatePending(
@@ -418,14 +418,21 @@ export default function ChangesPanel({
 				threadId,
 				lifetime.current?.signal,
 			);
-			const { n, recorded } = handOffReview(threadId, Date.now(), unlocated);
+			const { n, moved, recorded } = handOffReview(threadId, {
+				unlocated,
+				again,
+			});
 			setOverview(false);
 			if (!recorded)
 				showToast({ tone: "err", text: t("review.store.sentFailed", { n }) });
 			else
 				showToast({
 					text:
-						n > 0 ? t("review.handoff.done", { n }) : t("review.handoff.none"),
+						n === 0
+							? t("review.handoff.none")
+							: moved > 0
+								? t("review.handoff.doneMoved", { n, moved })
+								: t("review.handoff.done", { n }),
 				});
 		} finally {
 			setHanding(false);
@@ -460,7 +467,7 @@ export default function ChangesPanel({
 					handing={handing}
 					onComment={comment}
 					onResume={setEditing}
-					onHandOff={() => void handOff()}
+					onHandOff={(again) => void handOff(again)}
 					onClose={() => setOverview(false)}
 				/>
 			)}

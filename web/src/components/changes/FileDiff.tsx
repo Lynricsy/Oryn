@@ -27,9 +27,8 @@ import {
 	contextOfComments,
 	diffHash,
 	type FileFingerprint,
-	quoteAround,
+	quoteAnchor,
 	quoteFence,
-	quoteOffset,
 	type ReviewSide,
 	type ReviewSidesAt,
 	type SideLine,
@@ -645,9 +644,13 @@ export function FileDiff({
 		}
 		return s;
 	}, [comments, rowOfComment]);
-	const [scrollTo, setScrollTo] = useState<{ row: number; n: number } | null>(
-		null,
-	);
+	const [scrollTo, setScrollTo] = useState<{
+		key: string;
+		row: number;
+		n: number;
+	} | null>(null);
+	// 跳转只对当时的文件有效：换文件后从头显示
+	if (scrollTo && scrollTo.key !== key) setScrollTo(null);
 
 	/** 选中 / 右键的行区间对应的动作：两种精确引用 + 评论（锚在区间最后一个内容行）。 */
 	const rowActions = ({ from, to, side }: SelectedRows): MenuItem[] => {
@@ -686,9 +689,9 @@ export function FileDiff({
 				else if (p?.old !== undefined) anchor = { side: "old", line: p.old };
 				if (anchor) break;
 			}
-			const quoteText =
-				anchor && quoteAround(model.sides[anchor.side], anchor.line);
-			if (anchor && quoteText !== null)
+			const quoted =
+				anchor && quoteAnchor(model.sides[anchor.side], anchor.line);
+			if (anchor && quoted)
 				items.push({
 					key: "addComment",
 					icon: "message",
@@ -698,11 +701,7 @@ export function FileDiff({
 							...anchor,
 							key: review.key,
 							path,
-							quote: quoteText,
-							quoteAt: quoteOffset(
-								new Set(model.sides[anchor.side].map((l) => l.line)),
-								anchor.line,
-							),
+							...quoted,
 							...(diffContext === DIFF_CONTEXT ? {} : { context: diffContext }),
 							body: "",
 						}),
@@ -767,7 +766,8 @@ export function FileDiff({
 					onEdit={(c) => review.onComment(editTarget(review.key, c))}
 					onJump={(c) => {
 						const row = rowOfComment(c);
-						if (row !== null) setScrollTo((s) => ({ row, n: (s?.n ?? 0) + 1 }));
+						if (row !== null)
+							setScrollTo((s) => ({ key, row, n: (s?.n ?? 0) + 1 }));
 					}}
 					canJump={(c) => rowOfComment(c) !== null}
 				/>
