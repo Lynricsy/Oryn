@@ -64,9 +64,13 @@ func (s *Service) speechEmbeds(ctx context.Context, threadID string, payload []b
 	return es
 }
 
-// spaceEmbeds 给 Space 协调者的一条助手消息做快照：只认文件库里本对话可见的文件（ReplySource），字节直接取自控制面的
+// libraryMediaOnly 报告对话的回复是不是只能显示本对话附件与共享文件：Space 协调者与两种研究员都不能读协调宿主上的文件，
+// 回复里的媒体也不该来自那里。
+func libraryMediaOnly(kind, research string) bool { return kind == KindSpace || research != "" }
+
+// replyEmbeds 给这类对话（libraryMediaOnly）的一条助手消息做快照：只认文件库里本对话可见的文件（ReplySource），字节直接取自控制面的
 // 文件库。协调宿主是全部协调对话共用的沙箱、同一个账号，别的对话的文件都在里面，所以 orbd 上报的快照一概不采信。
-func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []byte) []apigen.EntryEmbed {
+func (s *Service) replyEmbeds(ctx context.Context, threadID string, payload []byte) []apigen.EntryEmbed {
 	if s.lib == nil {
 		return nil
 	}
@@ -82,14 +86,14 @@ func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []by
 		}
 		src, ok, err := s.lib.ReplySource(ctx, threadID, target)
 		if err != nil {
-			slog.Warn("threads: 核对 Space 回复里的媒体失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 核对 回复里的媒体失败", "thread", threadID, "err", err)
 			continue
 		}
 		if !ok || src.Size > embedref.MaxBytes {
 			continue
 		}
 		if err := s.storeLibraryBlob(ctx, src); err != nil {
-			slog.Warn("threads: 保存 Space 回复里的媒体失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 保存 回复里的媒体失败", "thread", threadID, "err", err)
 			continue
 		}
 		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
@@ -97,10 +101,10 @@ func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []by
 	return es
 }
 
-// visibleEmbeds 是给出条目快照前的最后一道检查：Space 协调者的快照须仍指向本对话可见的库文件，且字节就是那个文件。
+// visibleEmbeds 是给出条目快照前的最后一道检查：只能显示库文件的对话（libraryMediaOnly），快照须仍指向本对话可见的库文件，且字节就是那个文件。
 // 这条规则之前入库的越界快照、文件被删除或收回共享之后的快照都不再给出。其它线程原样返回。
-func (s *Service) visibleEmbeds(ctx context.Context, threadID, kind string, by map[string][]apigen.EntryEmbed) (map[string][]apigen.EntryEmbed, error) {
-	if kind != KindSpace || len(by) == 0 {
+func (s *Service) visibleEmbeds(ctx context.Context, threadID string, libraryOnly bool, by map[string][]apigen.EntryEmbed) (map[string][]apigen.EntryEmbed, error) {
+	if !libraryOnly || len(by) == 0 {
 		return by, nil
 	}
 	if s.lib == nil {
@@ -200,7 +204,7 @@ func validSha256(s string) bool {
 }
 
 // EmbedsOf 返回线程里这些条目 id 登记的快照（条目 id → embeds）；ids 为空时不查库。
-// 不检查来源：可能是 Space 协调对话的，结果要再过 visibleEmbeds（分享页只有工作线程，不用）。
+// 不检查来源：可能是只能显示库文件的对话的，结果要再过 visibleEmbeds（分享页只有工作线程，不用）。
 func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string) (map[string][]apigen.EntryEmbed, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -244,7 +248,7 @@ func (s *Service) withEmbeds(ctx context.Context, q *db.Queries, threadID string
 	if err != nil {
 		return err
 	}
-	if by, err = s.visibleEmbeds(ctx, threadID, row.Kind, by); err != nil {
+	if by, err = s.visibleEmbeds(ctx, threadID, libraryMediaOnly(row.Kind, derefStr(row.Research)), by); err != nil {
 		return err
 	}
 	for i := range es {
