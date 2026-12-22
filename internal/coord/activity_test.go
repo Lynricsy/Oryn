@@ -13,7 +13,9 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // message 按 omp 落库的形态写一条任意角色的消息条目，并把叶子指向它；返回条目 id。
@@ -123,6 +125,17 @@ func TestActivityRedactsAcrossPages(t *testing.T) {
 			}
 		}
 	}
+}
+
+// 库里的参数可能把 `<` `>` `&` 写成 \u003c 等，带这些字符的凭据仍要认出来。
+func TestActivityArgsEscapes(t *testing.T) {
+	const secret = `synthetic<&>"\value-77`
+	b, err := json.Marshal(map[string]any{"message": toolCallMsg("bash", map[string]any{"command": "echo '" + secret + "'"})})
+	require.NoError(t, err)
+	require.Contains(t, string(b), `\u003c\u0026`)
+	_, text, ok := activityText(redact.New([]redact.Value{{ID: "k", Secret: secret}}))(transcript.Entry{Type: "message", Payload: b})
+	require.True(t, ok)
+	assert.Equal(t, `bash {"command":"echo '[REDACTED:k]'"}`, text)
 }
 
 // list_threads 缺省不带详情；detail 与 get_thread_status 给出 PR、推送状态、费用、出错数与最后回复。最后回复先脱敏再截到

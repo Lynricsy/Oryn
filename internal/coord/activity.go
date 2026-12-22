@@ -43,7 +43,7 @@ func activityText(red *redact.Redactor) visibleText {
 			role = "toolCall"
 			lines := make([]string, len(a.Calls))
 			for i, c := range a.Calls {
-				lines[i] = c.Name + " " + argsText(red, c.Args)
+				lines[i] = c.Name + " " + argsText(c.Args)
 			}
 			text = strings.Join(lines, "\n")
 		case "toolResult":
@@ -78,39 +78,20 @@ func activityText(red *redact.Redactor) visibleText {
 	}
 }
 
-// argsText 把工具参数写成一行 JSON。字符串先逐个脱敏再编码：在编码后的文本里，转义会把凭据拆开或粘上前后的字符。
-func argsText(red *redact.Redactor, raw json.RawMessage) string {
+// argsText 把工具参数写成一行 JSON。解开再编码是为了统一转义：库里的 `<` `>` `&` 可能写成 \u003c 等，那种形态的凭据脱敏器
+// 认不出来。
+func argsText(raw json.RawMessage) string {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if dec.Decode(&v) != nil {
-		return string(raw) // 整段随后再脱敏一次（activityText）
+		return string(raw)
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if enc.Encode(redactStrings(red, v)) != nil {
-		return ""
-	}
+	_ = enc.Encode(v) // 刚解出来的 JSON 值，写内存不会失败
 	return strings.TrimSuffix(buf.String(), "\n")
-}
-
-func redactStrings(red *redact.Redactor, v any) any {
-	switch x := v.(type) {
-	case string:
-		return red.Text(x)
-	case []any:
-		for i := range x {
-			x[i] = redactStrings(red, x[i])
-		}
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, e := range x {
-			out[red.Text(k)] = redactStrings(red, e)
-		}
-		return out
-	}
-	return v
 }
 
 func (s *Service) toolReadThreadActivity(ctx context.Context, c toolCtx) threads.HostToolResult {
