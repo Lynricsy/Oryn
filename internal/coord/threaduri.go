@@ -75,12 +75,16 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 	if before != nil && around != nil {
 		return "", errf(CodeInvalid, "give aroundSeq or beforeSeq, not both")
 	}
-	msgs, err := s.readMessages(ctx, t, n, around, before)
+	red, err := s.readRedactor(ctx, caller, t.ID)
+	if err != nil {
+		return "", err
+	}
+	msgs, err := s.readMessages(ctx, t, n, around, before, red)
 	if err != nil {
 		return "", err
 	}
 	v := map[string]any{
-		"thread":   map[string]any{"id": t.ID, "title": t.Title, "state": t.State, "kind": t.Kind},
+		"thread":   map[string]any{"id": t.ID, "title": red.Text(t.Title), "state": t.State, "kind": t.Kind},
 		"messages": msgs,
 	}
 	return uriSendHint(caller, t.ID) + "\n" + wrapUntrusted(t.ID, v), nil
@@ -286,6 +290,13 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 		return "", err
 	}
 	items = items[:min(len(items), maxURIList)]
+	for i, id := range uriIDs(items) {
+		red, err := s.readRedactor(ctx, caller, id)
+		if err != nil {
+			return "", err
+		}
+		items[i].Title = red.Text(items[i].Title)
+	}
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -123,7 +124,8 @@ func (s *Service) InputRequested(ev threads.InputEvent) {
 		}
 	}
 	s.mu.Lock()
-	s.questions[ev.ThreadID] = truncRunes(title, maxReportRunes)
+	// 投递时先脱敏再截到 maxReportRunes（deliverReport），这里只防超长
+	s.questions[ev.ThreadID] = truncRunes(title, threads.MaxTurnTextRunes)
 	s.mu.Unlock()
 	if !ev.Plan {
 		s.attentionChanged()
@@ -309,7 +311,7 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) {
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
 	body := reportBody{Outcome: ev.Status, Error: ev.Error}
 	if ev.HasText {
-		body.Reply = truncRunes(ev.Text, maxReportRunes)
+		body.Reply = ev.Text
 	}
 	state := threads.StateIdle
 	if ev.Status == threads.TurnError {
@@ -320,7 +322,8 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 
 // deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
 // 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
-// 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。
+// 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
+// （回报对象是 Space 协调者时）并截断，调用方传原文。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
 	drop := func(why string) {
 		slog.Info("coord: 丢弃线程回报", "thread", r.ThreadID, "reportTo", r.ReportTo, "why", why)
@@ -340,13 +343,22 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		drop("thread gone")
 		return
 	}
-	body.Title = t.Title
-	body.LinkedItems = s.linkedItems(ctx, t.ID)
+	red, err := s.readRedactor(ctx, to, t.ID)
+	if err != nil {
+		if final {
+			s.deferReport(ctx, r, err)
+		}
+		return
+	}
 	if readReply {
-		if body.Reply, err = s.lastAssistantText(ctx, t, maxReportRunes); err != nil {
+		if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
 			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
 		}
 	}
+	body.Title = t.Title
+	body = body.redacted(red)
+	body.Reply, body.Question = truncRunes(body.Reply, maxReportRunes), truncRunes(body.Question, maxReportRunes)
+	body.LinkedItems = s.linkedItems(ctx, t.ID)
 	text := reportText(t.ID, r.Gen, state, body)
 	var ack func(error)
 	if final {
@@ -466,6 +478,12 @@ func (s *Service) linkedItems(ctx context.Context, threadID string) []int64 {
 		out = append(out, it.Number)
 	}
 	return out
+}
+
+// redacted 返回文本字段都脱敏后的正文。
+func (b reportBody) redacted(red *redact.Redactor) reportBody {
+	b.Title, b.Reply, b.Error, b.Question = red.Text(b.Title), red.Text(b.Reply), red.Text(b.Error), red.Text(b.Question)
+	return b
 }
 
 // reportText 是回报正文（C9.2）：首行只有线程 id、状态与登记代号（at-least-once 投递时用来识别重复；回话没有登记，
