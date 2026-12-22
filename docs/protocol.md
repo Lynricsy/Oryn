@@ -6546,7 +6546,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 每行最多 16 项，同一个 target 只取第一项。
 - **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
-- **Space 协调者的回复**：协调宿主是共用的沙箱，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
+- **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
   - 写法由 `list_files` 的 `link` 给出，协调者照抄。文件名带着要遮住的值时没有 `link`，这种文件不能发。
   - 每条消息最多 16 个目标、每个 ≤ 100 MiB，超出的不显示。
   - 类型按扩展名定，与主线发言一致：图片、视频、音频内嵌，其余（含 HTML）为 `application/octet-stream`，给下载卡片。SVG 照旧取文本清洗后显示。
@@ -6559,13 +6559,6 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 栅格图片照旧内联。
   - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。
   - SVG 永不内联，Web 取回文本、清洗后显示。
-- **Space 协调者对话里的外部媒体**：协调者读得到不可信的线程内容，自动加载外部地址会暴露主人的 IP，网址也能把信息带出去。所以整个 Space 对话（正文、线程回报、写作块）里的外部图片、视频、音频都不自动加载（`web/src/components/embeds/held.tsx`）：
-  - 显示成带域名的占位，点击后在新标签打开；点之前不发请求，也不做 DNS 预取、预连接或链接预览。
-  - 按浏览器解析后的地址判断是否外部，协议相对地址同样算。站内地址只放行 blob，其余按不能显示处理。
-  - 链接里的图片只显示占位，点击走外层链接。
-  - mermaid 图能在节点、标签、样式里带外部图片，先显示源码，点「渲染图表」才画。
-  - 聊天正文不解析 HTML，`<img>`、`<video>`、`srcset`、SVG 引用与 CSS `url()` 只会显示成文字或被丢掉；KaTeX 不加载图片。提问卡与笔记是纯文本，不渲染 Markdown。
-  - 还不知道对话是哪一种时也先不加载。工作线程、全局助手与 Bot 不变。
 - **分享页**：返回的 `embeds` 与 blob 授权，都要求 target 仍出现在清洗后的公开正文里（不在代码 span 里）、且条目在分享范围内。
 - **CSP**：Web 的 `media-src` 放行 `https:`，与 `img-src` 同一口径。
 

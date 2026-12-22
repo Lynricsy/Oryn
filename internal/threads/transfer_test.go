@@ -2,6 +2,7 @@ package threads_test
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -27,12 +28,16 @@ func (w *wsEnv) transfer(orbID string) threads.OrbSwap {
 	return v
 }
 
-// archiveGone 断言中转归档已释放：行 deleted、文件不在。
+// archiveGone 断言中转归档已释放：行 deleted、文件不在。文件在改绑提交之后才删（提交前删会在回滚时丢掉唯一的副本），
+// 所以看到操作已完成时它可能还在，要等一下。
 func (w *wsEnv) archiveGone(op db.SwapOp) {
 	w.t.Helper()
 	require.NotNil(w.t, op.ArchiveID)
 	assert.Equal(w.t, wsarchive.StateDeleted, w.archive(*op.ArchiveID).State, "中转归档已释放")
-	assert.NoFileExists(w.t, w.wa.Path(*op.ArchiveID))
+	assert.Eventually(w.t, func() bool {
+		_, err := os.Lstat(w.wa.Path(*op.ArchiveID))
+		return errors.Is(err, os.ErrNotExist)
+	}, 10*time.Second, 5*time.Millisecond, "中转归档的文件已删")
 }
 
 // 两 provider 上完成转移：两个线程（一个已归档）一起改绑到 other provider 上的新 orb；导出 / 导入各一次；Profile 与

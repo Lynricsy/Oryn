@@ -11312,11 +11312,6 @@
 		"libraryOnly": "Can't be shown: the file was deleted, is no longer shared, or isn't from this conversation",
 		"libraryOnlyNamed": "{{name}} (can't be shown: the file was deleted, is no longer shared, or isn't from this conversation)",
 		"libraryOnlyNote": "(can't be shown: deleted, no longer shared, or not from this conversation)",
-		"externalImage": "External image",
-		"externalVideo": "External video",
-		"externalAudio": "External audio",
-		"openExternal": "Open {{url}} in a new tab",
-		"renderDiagram": "Render diagram (may load external images)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {

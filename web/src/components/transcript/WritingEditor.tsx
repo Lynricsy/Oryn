@@ -13,15 +13,12 @@ import { Markdown as MarkdownExt } from "@tiptap/markdown";
 import {
 	type Editor,
 	EditorContent,
-	type NodeViewProps,
-	NodeViewWrapper,
-	ReactNodeViewRenderer,
 	useEditor,
 	useEditorState,
 } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { StarterKit } from "@tiptap/starter-kit";
-import { type ReactNode, useContext, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { DraftKind } from "../../lib/draft-blocks";
 import { normalizeQuote } from "../../lib/quote";
@@ -31,7 +28,6 @@ import {
 	hasPendingDraftSave,
 	scheduleDraftSave,
 } from "../../state/draft-saves";
-import { HoldExternalMediaContext, useHeldMedia } from "../embeds/held";
 import type { IconName } from "../ui/icons";
 import { IconButton } from "../ui/primitives";
 
@@ -50,48 +46,6 @@ export interface WritingEditorProps {
 	onEditor?(editor: Editor | null): void;
 }
 
-/** 图片节点：不自动加载外部媒体的对话里（Space 协调者）显示占位，正文 Markdown 不变。 */
-function DraftImage({ node }: NodeViewProps): ReactNode {
-	const heldMedia = useHeldMedia();
-	const { src, alt, title } = node.attrs as Record<string, string | null>;
-	return (
-		<NodeViewWrapper>
-			{heldMedia(src ?? "", "image", alt ?? "") ?? (
-				<img
-					src={src ?? undefined}
-					alt={alt ?? ""}
-					title={title ?? undefined}
-				/>
-			)}
-		</NodeViewWrapper>
-	);
-}
-
-/**
- * 节点自己的 DOM 里地址放在 `data-src`：React 视图挂上之前编辑器会先按 `renderHTML` 生成一次 DOM，带 `src` 的 `<img>`
- * 一生成就发请求。复制后粘回来时从 `data-src` 取回地址。
- */
-const HeldImage = Image.extend({
-	addAttributes() {
-		return {
-			...this.parent?.(),
-			src: {
-				default: null,
-				parseHTML: (el: HTMLElement) =>
-					el.getAttribute("src") ?? el.getAttribute("data-src"),
-				renderHTML: (attrs: Record<string, unknown>) => ({
-					"data-src": attrs.src,
-				}),
-			},
-		};
-	},
-	parseHTML: () => [
-		{ tag: 'img[src]:not([src^="data:"])' },
-		{ tag: "img[data-src]" },
-	],
-	addNodeView: () => ReactNodeViewRenderer(DraftImage),
-});
-
 /** 链接只接受 http(s) 与 mailto；其余（javascript: 等）一律拒绝。 */
 const SAFE_HREF = /^(https?:|mailto:)/i;
 
@@ -107,7 +61,6 @@ export default function WritingEditor({
 	onEditor,
 }: WritingEditorProps): ReactNode {
 	const { t } = useTranslation();
-	const hold = useContext(HoldExternalMediaContext);
 	const qc = useQueryClient();
 	// onUpdate 闭包只在创建编辑器时绑定一次：可变的入参经 ref 读最新值
 	const latest = useRef({ qc, threadId, entryId, blockKey, kind, title });
@@ -121,7 +74,7 @@ export default function WritingEditor({
 			TaskList,
 			TaskItem.configure({ nested: true }),
 			TableKit,
-			hold ? HeldImage : Image,
+			Image,
 			// breaks 与转录静态渲染的 remark-breaks 一致：邮件落款的单换行不被合并
 			MarkdownExt.configure({ markedOptions: { gfm: true, breaks: true } }),
 		],
