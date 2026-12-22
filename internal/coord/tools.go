@@ -130,6 +130,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolAskOwner, ToolWithdrawQuestion:
 		// 提问卡（只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
+	case ToolShareThreadFile:
+		v, err = s.toolShareThreadFile(ctx, tc)
 	case ToolReadFile:
 		// 读附件（只给 Space 协调者，toolReadFile 自己核对；全局助手用 omp 的 read）
 		return s.toolReadFile(ctx, tc)
@@ -260,7 +262,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
 	switch c.Name {
-	case ToolListThreads, ToolGetThreadStatus, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels:
+	case ToolListThreads, ToolGetThreadStatus, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels, ToolShareThreadFile:
 		// list_files 的文件名可能来自 orb 内的 agent（oryn library put）；list_models 含模型提供商与名称
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
@@ -568,6 +570,11 @@ func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int
 	}
 	if err != nil {
 		return failResult(err)
+	}
+	if tool == ToolReadThread && c.inSpace() {
+		if err := s.addMedia(ctx, t, red, &page); err != nil {
+			return failResult(err)
+		}
 	}
 	title := readTitle(red, t.Title)
 	return threads.HostToolResult{Text: readText(t, title, page, toolRef(tool)), Details: map[string]any{

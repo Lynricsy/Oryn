@@ -33,3 +33,9 @@ SELECT * FROM assistant_files WHERE bound = 0 AND created_at < @ts ORDER BY crea
 -- Deletes only while still unbound (a concurrent Bind wins over cleanup).
 -- name: DeleteUnboundAssistantFile :execrows
 DELETE FROM assistant_files WHERE id = @id AND bound = 0;
+
+-- The copy a conversation already holds of a file taken from a work thread (same bytes, same source thread).
+-- name: GetThreadFileCopy :one
+SELECT * FROM assistant_files
+WHERE thread_id = CAST(@thread_id AS TEXT) AND source_thread_id = CAST(@source_thread_id AS TEXT) AND sha256 = @sha256 AND bound = 1
+ORDER BY created_at, id LIMIT 1;

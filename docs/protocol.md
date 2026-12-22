@@ -2531,8 +2531,13 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 
 Space 协调者的工具表里没有 `save_file`、`share_file`，照样调用 → `unknown_tool`。它读附件用两个只读工具，都在控制面执行、不碰协调宿主：
 
-- `list_files {scope?}`：同全局助手，但结果不带沙箱路径 `path`；文件名先脱敏。
-- `list_files {scope?}` 给 Space 协调者的每一项没有 `path`，另有 `link`：写进回复就能把文件给主人看的 Markdown（见「Space 协调者的回复」）。
+- `list_files {scope?}`：同全局助手，但结果不带沙箱路径 `path`，另有 `link`：写进回复就能把文件给主人看的 Markdown（见「Space 协调者的回复」）；文件名先脱敏。
+- `share_thread_file {threadId, path}` 或 `{threadId, seq, media}`（只给 Space 协调者，两种写法给且只给一种，否则 `invalid`）：把工作线程的文件取进本对话的文件库，之后就是普通附件：主人能看能下载，协调者能用 `read_file` 读、能经 `create_thread` 的 `files` 带给别的线程，别的对话读不到。返回值同 `list_files` 的一项，带 `sourceThreadId` 与 `link`。
+  - `path`：线程工作区里的文件，≤ 100 MiB。范围、目录、符号链接与唤醒规则同 `read_thread_file`。
+  - `seq` + `media`：线程回复里的图片、视频、音频，取转录里已有的快照（`entry_embeds`）。不碰 orb、不计唤醒，原文件删了、orb 释放了也能取。消息要在当前活动分支上；快照没了、从未存成或消息已被回退 → `not_found`，写明原因。同一对话里同一份快照只存一次。
+  - `read_thread` 给 Space 协调者时，在 assistant 消息的头行之后逐个标出媒体：`[媒体 <标识> · <文件名> · <类型> · <N> 字节 · 有快照]`，没有快照的写 `没有快照`、不给标识。标识是快照 sha256 的前 16 位。标注只在 `offset` 为 0 的那段给，一次读取至多 48 行，不计入 `check`，所以快照后来没了不影响续读。
+  - 线程按 `read_thread` 的范围判断，Runner 拒绝；写入前按当时的归属再判断一次。限速与其它线程文件工具合计。
+  - 文件名与文本内容存库前先脱敏；图片、视频等二进制内容遮不住。
 - `read_file {id, offset?}`（只给 Space 协调者）：`id` 必须是 `afl_…`，不接受路径 → `invalid`；只认本对话已随消息发出的文件与共享文件，其余 → `not_found`。文本（合法 UTF-8、不含 NUL、≤ 4 MiB）整份脱敏后按字符分页，每页至多 12000 个字符（约 36 KB，低于 Core 对工具结果落盘的 50 KB），首行是 `{id, name, mime, size, offset, chars, totalChars, nextOffset?}`，还有内容时结尾写明续读的 `offset`。PNG / JPEG / GIF / WebP（≤ 3 MiB）作为图片块返回，图片里的文字不脱敏。其它类型 → `unsupported_file`，过大 → `too_large`，两者都提示改用 `create_thread.files` 交给线程。
 
 #### Space 协调者只读查看 artifact
@@ -6559,6 +6564,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 每条消息最多 16 个目标、每个 ≤ 100 MiB，超出的不显示。
   - 类型按扩展名定，与主线发言一致：图片、视频、音频内嵌，其余（含 HTML）为 `application/octet-stream`，给下载卡片。SVG 照旧取文本清洗后显示。
   - 只认本对话已随消息发出的文件与共享文件。
+  - 取自工作线程的文件（`share_thread_file`）带 `sourceThreadId`，每次下发时取自文件库，Web 在图片下方或卡片里标「来自 <线程>」。
   - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；绝对路径、`file://`、`..`、编码过的写法都不认。
   - 下发 `Entry.embeds` 前（分页、推送、回补）再判断一次，还要求 sha 与文件库里的一致。所以这条规则之前入库的越界快照不再下发；文件删除或收回共享之后，历史消息里也不再显示。
   - 不能显示的媒体与文件在正文里都是同一句「文件已删除或不再共享，或者不是本对话的文件」，不写路径，也不区分是哪一种；新旧消息一样。Web 对 Space 不活读。

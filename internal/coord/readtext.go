@@ -35,6 +35,12 @@ func (m textMessage) block(ref readRef) string {
 	var b strings.Builder
 	end := m.end()
 	fmt.Fprintf(&b, "[seq %d · %s · %d 字 · 本段 %d–%d]\n", m.Seq, escapeRead(oneLineText(m.Role)), m.Total, m.Offset, end)
+	for _, x := range m.Media {
+		b.WriteString(x.line())
+	}
+	if m.MediaOmitted > 0 {
+		fmt.Fprintf(&b, "[另有 %d 个媒体没有列出；用 seq=%d 单独读这条消息]\n", m.MediaOmitted, m.Seq)
+	}
 	b.WriteString(escapeRead(m.Text))
 	b.WriteByte('\n')
 	b.WriteString(continueLine(ref, end, m.Total, m.Check, "seq", strconv.FormatInt(m.Seq, 10)))
