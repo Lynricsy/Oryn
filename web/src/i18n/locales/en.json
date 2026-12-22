@@ -11310,6 +11310,11 @@
 		"download": "Download",
 		"libraryOnly": "Can't be shown: only attachments of this conversation and shared files",
 		"libraryOnlyNamed": "{{name}} (can't be shown: only attachments of this conversation and shared files)",
+		"externalImage": "External image",
+		"externalVideo": "External video",
+		"externalAudio": "External audio",
+		"openExternal": "Open {{url}} in a new tab",
+		"renderDiagram": "Render diagram (may load external images)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {
@@ -11416,6 +11421,9 @@
 		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
+	},
+	"hostOpen": {
+		"stayed": "Nothing was opened. This page stays as it was."
 	},
 	"openInApp": {
 		"action": "Open in app"
