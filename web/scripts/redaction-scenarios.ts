@@ -20,6 +20,9 @@ function assert(ok: unknown, why: string): asserts ok {
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
 const HELD = "没有打码，不会发送";
+const PARTIAL = "另一次打码遮住的地方，这份可能没遮";
+const UNFINISHED = "有一次打码没有画完";
+const CONFIRM = "确认发送这一份";
 
 /** 白底图片；`secret` 时左上角一块品红，否则是绿色（与打码无关的图片）。 */
 async function draw(page: Page, secret: boolean): Promise<Buffer> {
@@ -74,8 +77,67 @@ function filesUnder(dir: string): string[] {
 	}
 }
 
+/** 三处要遮的内容，各用一种高对比条纹：位置（占图的比例）与颜色。 */
+const SPOTS = {
+	X: { at: [0.05, 0.07, 0.3, 0.4], rgb: [255, 0, 255] },
+	Y: { at: [0.7, 0.07, 0.95, 0.4], rgb: [0, 0, 255] },
+	Z: { at: [0.7, 0.6, 0.95, 0.93], rgb: [255, 128, 0] },
+} as const;
+type Spot = keyof typeof SPOTS;
+
+function drawSpots(page: Page): Promise<string> {
+	return page.evaluate((spots) => {
+		const c = document.createElement("canvas");
+		c.width = 400;
+		c.height = 300;
+		const x = c.getContext("2d");
+		if (!x) throw new Error("no 2d canvas");
+		x.fillStyle = "#fff";
+		x.fillRect(0, 0, 400, 300);
+		for (const { at, rgb } of Object.values(spots)) {
+			x.fillStyle = `rgb(${rgb.join()})`;
+			for (let y = at[1] * 300; y < at[3] * 300; y += 20)
+				x.fillRect(at[0] * 400, y, (at[2] - at[0]) * 400, 10);
+		}
+		return c.toDataURL("image/png").split(",")[1] ?? "";
+	}, SPOTS);
+}
+
+/** 图片里还看得见哪几处，按字母连成一串；全遮住时是空串。 */
+function lookSpots(page: Page, bytes: Buffer): Promise<string> {
+	return page.evaluate(
+		async ([b64, spots]) => {
+			const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+			const bmp = await createImageBitmap(new Blob([bin]));
+			const c = document.createElement("canvas");
+			c.width = bmp.width;
+			c.height = bmp.height;
+			const x = c.getContext("2d");
+			if (!x) throw new Error("no 2d canvas");
+			x.drawImage(bmp, 0, 0);
+			const px = x.getImageData(0, 0, c.width, c.height).data;
+			return Object.entries(spots)
+				.filter(([, { rgb }]) => {
+					let n = 0;
+					for (let i = 0; i < px.length; i += 4)
+						if (rgb.every((v, k) => Math.abs(v - (px[i + k] ?? 0)) < 60)) n++;
+					return n > 100;
+				})
+				.map(([name]) => name)
+				.join("");
+		},
+		[bytes.toString("base64"), SPOTS] as const,
+	);
+}
+
 /** agent 到现在为止收到的全部图片。 */
 async function received(d: Device, thread: string): Promise<Seen[]> {
+	const out: Seen[] = [];
+	for (const b of imagesOf(d, thread)) out.push(await look(d.page, b));
+	return out;
+}
+
+function imagesOf(d: Device, thread: string): Buffer[] {
 	const images: Buffer[] = [];
 	for (const file of filesUnder(join(d.m.home, ".oryn", "threads", thread)))
 		if (file.endsWith(".jsonl"))
@@ -85,9 +147,7 @@ async function received(d: Device, thread: string): Promise<Seen[]> {
 				images.push(Buffer.from(m[1] ?? "", "base64"));
 	for (const file of filesUnder(join(d.m.home, ".oryn", "attachments", thread)))
 		if (/\.(png|jpe?g|webp)$/.test(file)) images.push(readFileSync(file));
-	const out: Seen[] = [];
-	for (const b of images) out.push(await look(d.page, b));
-	return out;
+	return images;
 }
 
 /** agent 收到的用户消息里有没有这段文字。 */
@@ -109,6 +169,17 @@ const strip = (d: Device) => d.page.getByTestId("attachment-strip");
 const chip = (d: Device, name: string) =>
 	strip(d).locator(`li[title="${name}"]`);
 const box = (d: Device) => d.page.locator("textarea").first();
+
+async function attachSpots(d: Device) {
+	const input = d.page.getByTestId("attach-file-input").first();
+	await input.waitFor({ state: "attached" });
+	await input.setInputFiles({
+		name: NAME,
+		mimeType: "image/png",
+		buffer: Buffer.from(await drawSpots(d.page), "base64"),
+	});
+	await strip(d).locator(`li[title="${NAME}"][data-status="done"]`).waitFor();
+}
 
 async function attach(d: Device, name = NAME, secret = true) {
 	const input = d.page.getByTestId("attach-file-input").first();
@@ -138,6 +209,7 @@ async function synced(d: Device, thread: string, names: string[]) {
 	await until(
 		async () => {
 			const { state } = await draft(d, thread);
+			if (state) lastDraft.set(thread, state);
 			const items = state
 				? (JSON.parse(state).attachments as {
 						name: string;
@@ -189,6 +261,34 @@ async function delivered(d: Device, thread: string, text: string) {
 		() => undefined,
 	);
 }
+
+async function expect409(send: () => Promise<number>, what: string) {
+	const status = await send();
+	assert(status === 409, `${what}应当被拒（409），得到 ${status}`);
+}
+
+/** 只有附件 `id` 这一份的草稿内容，取自现在的草稿或冲突副本。 */
+async function copyState(d: Device, thread: string, id: string) {
+	const { state, conflicts } = await d.api<{
+		state: string;
+		conflicts: { state: string }[];
+	}>("GET", draftUrl(thread), undefined);
+	for (const s of [
+		state,
+		lastDraft.get(thread) ?? "",
+		...conflicts.map((c) => c.state),
+	]) {
+		const items = (s ? JSON.parse(s).attachments : []) as {
+			attachment?: { id: string };
+		}[];
+		const item = items.find((i) => i.attachment?.id === id);
+		if (item) return { attachments: [item], tokens: [] };
+	}
+	throw new Error("草稿里没有这一份");
+}
+
+/** 每个线程最近一次看到的非空草稿：发送会清空草稿。 */
+const lastDraft = new Map<string, string>();
 
 export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 	const tool = (d: Device, name: string) =>
@@ -249,7 +349,308 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 			device: "old-device",
 		});
 
+	/** 遮住这一处。 */
+	const cover = (spot: Spot) => async (d: Device) => {
+		const [x0, y0, x1, y1] = SPOTS[spot].at;
+		await tool(d, "打码");
+		await dragOn(d.page, [x0 - 0.03, y0 - 0.03], [x1 + 0.03, y1 + 0.03]);
+	};
+	/** 打开附件条上最后一张叫这个名字的图片的「查看」。 */
+	const review = async (d: Device, name: string) => {
+		await d.button(`查看 ${name} 为什么不发送`).last().click();
+		const dialog = d.page.getByRole("dialog", { name: "这份图片先不发送" });
+		await dialog.getByRole("img", { name: "要发送的这份" }).waitFor();
+		return dialog;
+	};
+	const expectSpots = async (d: Device, thread: string, allowed: string[]) => {
+		const got: string[] = [];
+		for (const b of imagesOf(d, thread)) got.push(await lookSpots(d.page, b));
+		assert(
+			got.every((s) => allowed.includes(s)) &&
+				allowed.every((s) => got.includes(s)),
+			`agent 收到的图片还露着 [${got.map((s) => s || "无").join(", ")}]，应当是 [${allowed.map((s) => s || "无").join(", ")}]`,
+		);
+	};
+	/** 草稿里这一份（从后数第一张）的附件 id。 */
+	const lastId = async (d: Device, thread: string) => {
+		const ids = idsOf((await draft(d, thread)).state);
+		return ids.at(-1) ?? "";
+	};
+	const refused = async (d: Device, thread: string, id: string, why: string) =>
+		assert((await sendIds(d, thread, [id])) === "attachment_withheld", why);
+	/** 一张有三处内容的图，两台设备上都是原图。 */
+	const spotsOnBoth = async (openDevice: () => Promise<Device>) => {
+		const a = await openDevice();
+		const thread = await a.newThread();
+		await a.goto(`/t/${thread}`);
+		await attachSpots(a);
+		await synced(a, thread, [NAME]);
+		await a.page.reload();
+		await chip(a, NAME).waitFor();
+		const b = await openDevice();
+		await b.goto(`/t/${thread}`);
+		await chip(b, NAME).waitFor();
+		return { a, b, thread };
+	};
+	/** A 只遮 X、B 只遮 Y，都从原图开始。完成后两台的输入框里都是这两份。 */
+	const splitRedactions = async (openDevice: () => Promise<Device>) => {
+		const s = await spotsOnBoth(openDevice);
+		await open(s.b, NAME);
+		await annotate(s.a, NAME, cover("X"));
+		await synced(s.a, s.thread, [COPY]);
+		const x = await lastId(s.a, s.thread);
+		await cover("Y")(s.b);
+		await finish(s.b);
+		await synced(s.b, s.thread, [COPY, COPY]);
+		const y = await lastId(s.b, s.thread);
+		assert(x !== y, "两份副本是同一个附件");
+		for (const d of [s.a, s.b]) {
+			await until(
+				async () => (await strip(d).getByText(PARTIAL).count()) === 2,
+				"两份都应标出缺了另一次打码",
+			);
+		}
+		return { ...s, x, y };
+	};
+	const BOTH = COPY.replace(".png", "-annotated.png");
+
 	return [
+		{
+			name: "打码：两台设备各遮一处，补遮并确认之后才发送",
+			async run(openDevice) {
+				const { a, b, thread, x, y } = await splitRedactions(openDevice);
+				for (const id of [x, y])
+					await refused(a, thread, id, "缺一处的副本没有被拒");
+				await type(b, "partial-b");
+				await submit(b);
+				await delivered(b, thread, "partial-b");
+				assert(imagesOf(a, thread).length === 0, "缺一处的副本发出去了");
+
+				// B 在自己那份上补遮 X：默认按钮就是回去补遮，补完仍要确认
+				await b.page.reload();
+				await box(b).waitFor();
+				await conflict(
+					b,
+					thread,
+					JSON.stringify(await copyState(b, thread, y)),
+				);
+				await b.button("替换当前").first().click();
+				await chip(b, COPY).getByText(PARTIAL).waitFor();
+				const first = await review(b, COPY);
+				assert(
+					(await first.getByRole("img").count()) === 2,
+					"没有并排显示两份",
+				);
+				const back = first.getByRole("button", { name: "返回补遮" });
+				assert(
+					await back.evaluate((el) => el === document.activeElement),
+					"默认按钮不是「返回补遮」",
+				);
+				await back.click();
+				await canvas(b).waitFor();
+				await cover("X")(b);
+				await finish(b);
+				await synced(b, thread, [BOTH]);
+				const both = await lastId(b, thread);
+				await chip(b, BOTH).getByText(PARTIAL).waitFor();
+				await refused(b, thread, both, "没有确认就能发送");
+				const dialog = await review(b, BOTH);
+				await dialog.getByRole("button", { name: CONFIRM }).click();
+				await strip(b).getByText(PARTIAL).waitFor({ state: "detached" });
+				await type(b, "both-b");
+				await submit(b);
+				await delivered(b, thread, "both-b");
+				await expectSpots(a, thread, ["Z"]);
+				for (const id of [x, y])
+					await refused(a, thread, id, "确认一份把别的副本也放行了");
+			},
+		},
+		{
+			name: "打码：确认框开着时另一台又遮了一处，旧确认与重放都不生效",
+			async run(openDevice) {
+				const { a, b, thread, y } = await splitRedactions(openDevice);
+				const sent: string[] = [];
+				await a.page.exposeFunction("probeSent", (body: string) => {
+					sent.push(body);
+				});
+				// Playwright 读不到用 Request 对象发出的请求体，在页面里先留一份
+				await a.page.addInitScript(() => {
+					const real = window.fetch;
+					window.fetch = async (input, init) => {
+						if (
+							input instanceof Request &&
+							input.url.endsWith("/withheld/release")
+						)
+							await (
+								window as unknown as {
+									probeSent(body: string): Promise<void>;
+								}
+							).probeSent(await input.clone().text());
+						return real(input, init);
+					};
+				});
+				await a.page.reload();
+				await chip(a, COPY).first().waitFor();
+				// A 对着 X、Y 两份打开确认框
+				const dialog = await review(a, COPY);
+				/** 原样重放浏览器发过的第一次确认，返回状态码。 */
+				const replay = async () => {
+					const body = sent[0];
+					assert(body, "没有抓到确认请求");
+					const res = await a.context.request.post(
+						`${a.m.url}${draftUrl(thread)}/withheld/release`,
+						{
+							headers: { Origin: a.m.url, "X-Oryn-CSRF": "1" },
+							data: JSON.parse(body),
+						},
+					);
+					return res.status();
+				};
+				// B 又从原图的分支上遮了 Z
+				await b.page.reload();
+				await chip(b, COPY).last().waitFor();
+				// 草稿先扣着不存：A 的输入框换成 B 的版本时确认框会随那一份一起关掉
+				const held: Route[] = [];
+				const put = `**${draftUrl(thread)}`;
+				await b.context.route(put, (r) =>
+					r.request().method() === "PUT" ? void held.push(r) : r.fallback(),
+				);
+				await annotate(b, COPY, cover("Z"));
+				await dialog.getByRole("button", { name: CONFIRM }).click();
+				await dialog.getByText("刚才的确认没有生效").waitFor();
+				await until(
+					async () => (await dialog.getByRole("img").count()) >= 3,
+					"没有换成最新情况",
+				);
+				for (let i = 0; i < 2; i++) await expect409(replay, "重放的旧确认");
+				await refused(a, thread, y, "旧确认放行了缺 Z 的副本");
+				assert(imagesOf(a, thread).length === 0, "旧确认之后有图发出去了");
+
+				// 看过最新情况再确认：这一份如实发出，之后 B 再打码、重放这次确认都不放行
+				sent.length = 0;
+				await dialog.getByRole("button", { name: CONFIRM }).click();
+				await dialog.waitFor({ state: "detached" });
+				assert((await replay()) === 200, "重放已经生效的确认应当没有变化");
+				await until(() => held.length > 0, "B 没有保存草稿");
+				for (const r of held.splice(0)) await r.continue();
+				await b.context.unroute(put);
+				await synced(b, thread, [COPY, BOTH]);
+				await chip(b, BOTH).waitFor();
+				await annotate(b, BOTH, cover("X"));
+				await expect409(replay, "后来又打码之后重放的确认");
+				await refused(a, thread, y, "后来的打码没有让它重新不可发送");
+
+				// B 那份三处都遮了，只缺 A 的那一次：确认后 agent 收到的一处都不露
+				const last = BOTH.replace(".png", "-annotated.png");
+				const final = await review(b, last);
+				await final.getByRole("button", { name: CONFIRM }).click();
+				await final.waitFor({ state: "detached" });
+				await type(b, "all-b");
+				await submit(b);
+				await delivered(b, thread, "all-b");
+				await expectSpots(a, thread, [""]);
+			},
+		},
+		{
+			name: "打码：同一台设备连着补遮三次，不用确认",
+			async run(openDevice) {
+				const a = await openDevice();
+				const thread = await a.newThread();
+				await a.goto(`/t/${thread}`);
+				await attachSpots(a);
+				let name = NAME;
+				for (const spot of ["X", "Y", "Z"] as const) {
+					await annotate(a, name, cover(spot));
+					name = name.replace(".png", "-annotated.png");
+					await chip(a, name).waitFor();
+					assert(
+						(await strip(a)
+							.getByRole("button", { name: /^查看 / })
+							.count()) === 0,
+						`遮 ${spot} 之后要求确认`,
+					);
+				}
+				await type(a, "thrice-a");
+				await submit(a);
+				await delivered(a, thread, "thrice-a");
+				await expectSpots(a, thread, [""]);
+			},
+		},
+		{
+			name: "打码：画到一半放弃、刷新后放弃、刷新后补完",
+			async run(openDevice) {
+				const a = await openDevice();
+				const start = async () => {
+					const thread = await a.newThread();
+					await a.goto(`/t/${thread}`);
+					await attachSpots(a);
+					await annotate(a, NAME, cover("X"));
+					await synced(a, thread, [COPY]);
+					await open(a, COPY);
+					await cover("Y")(a);
+					const id = await lastId(a, thread);
+					await until(
+						async () =>
+							(await sendIds(a, thread, [id])) === "attachment_withheld",
+						"画着打码的图没有被拒",
+					);
+					return thread;
+				};
+				const send = async (thread: string, text: string, seen: string) => {
+					await type(a, text);
+					await submit(a);
+					await delivered(a, thread, text);
+					await expectSpots(a, thread, [seen]);
+				};
+
+				const quit = await start();
+				await a.page
+					.getByRole("dialog")
+					.getByRole("button", { name: "取消" })
+					.click();
+				await a.button("放弃打码，保留原图").click();
+				await strip(a)
+					.getByText(/先不发送/)
+					.waitFor({ state: "detached" });
+				await send(quit, "quit-a", "YZ");
+
+				const left = await start();
+				await a.page.reload();
+				await chip(a, COPY).getByText(UNFINISHED).waitFor();
+				const dialog = await review(a, COPY);
+				await dialog.getByRole("button", { name: "放弃这次打码" }).click();
+				await dialog.waitFor({ state: "detached" });
+				await send(left, "left-a", "YZ");
+
+				const redo = await start();
+				await a.page.reload();
+				await chip(a, COPY).getByText(UNFINISHED).waitFor();
+				await annotate(a, COPY, cover("Y"));
+				await strip(a)
+					.getByText(/先不发送/)
+					.waitFor({ state: "detached" });
+				await send(redo, "redo-a", "Z");
+			},
+		},
+		{
+			name: "打码：另一台遮第二处的同时发送第一份",
+			async run(openDevice) {
+				const { a, b, thread } = await spotsOnBoth(openDevice);
+				await open(b, NAME);
+				await annotate(a, NAME, cover("X"));
+				await synced(a, thread, [COPY]);
+				const x = await lastId(a, thread);
+				await type(a, "race-a");
+				await Promise.all([submit(a), cover("Y")(b)]);
+				await finish(b);
+				await delivered(a, thread, "race-a").catch(() => undefined);
+				// 先受理并交出的那一份只可能是遮了 X 的；B 的打码登记之后再也发不出去
+				const before = imagesOf(a, thread).length;
+				if (before > 0) await expectSpots(a, thread, ["YZ"]);
+				await refused(a, thread, x, "B 打码之后第一份仍能发送");
+				assert(imagesOf(a, thread).length === before, "打码之后又收到了图片");
+			},
+		},
 		{
 			name: "打码：另一台设备的草稿与冲突副本里的旧原图",
 			async run(openDevice) {
@@ -419,12 +820,8 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 				await expectReceived(a, thread, ["redacted"]);
 
 				// 恢复 B 的这一张：先看大图再确认；只有它能发，原图仍不能
-				await b.button(`恢复发送 ${COPY}`).click();
-				const dialog = b.page.getByRole("dialog", {
-					name: "恢复发送这张图片？",
-				});
-				await dialog.getByRole("img", { name: COPY }).waitFor();
-				await dialog.getByRole("button", { name: "恢复这一张" }).click();
+				const dialog = await review(b, COPY);
+				await dialog.getByRole("button", { name: CONFIRM }).click();
 				await strip(b).getByText(HELD).waitFor({ state: "detached" });
 				assert(
 					(await sendIds(b, thread, idsOf(old))) === "attachment_withheld",
