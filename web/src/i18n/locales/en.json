@@ -4238,6 +4238,116 @@
 		"loadErrorBody": "Your Oryn server doesn't send your data to third-party AI services until you agree. Retry once the server is reachable; if it keeps failing, change servers or sign out.",
 		"retry": "Retry"
 	},
+	"healthData": {
+		"title": "Health data",
+		"optIn": "Also let Bots use my health data (optional)",
+		"allow": "Let Bots use health data",
+		"terms": "When this is on, Oryn on your iPhone reads sleep, steps, distance, active energy, exercise time, heart rate, heart rate variability, blood oxygen, respiratory rate, weight and workouts from Health and saves daily summaries on your Oryn server. When a Bot uses them, they are sent to the AI services listed above. They are used only to answer you and make health cards, never for advertising, and Oryn's developers do not receive them. You can withdraw at any time, which deletes the health data on your server; what Bots already said stays in your conversations and memory.",
+		"revoke": "Withdraw and delete",
+		"revokeTitle": "Withdraw consent for health data?",
+		"revokeBody": "The health data on your server is deleted immediately and Bots can no longer read it. What is already in conversations and memory is not deleted. Data in the Health app is not affected.",
+		"sync": "Sync from iPhone",
+		"openOnPhone": "Open Oryn on your iPhone and turn on sync in Settings > Privacy & data",
+		"neverSynced": "Not synced yet",
+		"synced": "Synced {{when}}. Data available: {{metrics}}",
+		"syncedEmpty": "Synced {{when}}, no readable data. You can check Oryn's read access in the Health app",
+		"separator": ", ",
+		"enableHere": "Turn on for this iPhone",
+		"syncNow": "Sync now",
+		"error": {
+			"locked": "Health data cannot be read while the phone is locked. Unlock it and try again",
+			"not_determined": "Health access has not been set up yet. Turn it on again",
+			"not_connected": "Not connected to the server. Try again later",
+			"health_consent_required": "Consent was withdrawn. Allow health data again first",
+			"failed": "Sync failed. Try again later"
+		}
+	},
+	"healthCard": {
+		"goal": "Goal {{goal}}",
+		"unit": {
+			"steps": "{{value}} steps",
+			"km": "{{value}} km",
+			"kcal": "{{value}} kcal",
+			"min": "{{value}} min",
+			"bpm": "{{value}} bpm",
+			"perMin": "{{value}} /min",
+			"ms": "{{value}} ms",
+			"percent": "{{value}}%",
+			"kg": "{{value}} kg"
+		},
+		"duration": {
+			"m": "{{m}} min",
+			"h": "{{h}} h",
+			"hm": "{{h}} h {{m}} min"
+		},
+		"metric": {
+			"steps": "Steps",
+			"distance": "Walking and running distance",
+			"activeEnergy": "Active energy",
+			"exerciseMinutes": "Exercise time",
+			"heartRate": "Heart rate",
+			"restingHeartRate": "Resting heart rate",
+			"hrv": "Heart rate variability",
+			"oxygenSaturation": "Blood oxygen",
+			"respiratoryRate": "Respiratory rate",
+			"weight": "Weight",
+			"sleep": "Sleep",
+			"workouts": "Workout time"
+		},
+		"stage": {
+			"deep": "Deep",
+			"core": "Core",
+			"rem": "REM",
+			"awake": "Awake"
+		},
+		"sleep": {
+			"span": "Asleep {{start}}, awake {{end}}"
+		},
+		"trend": {
+			"mean": "{{metric}}, {{days}}-day average",
+			"range": "Low {{low}}, high {{high}}",
+			"baseline": "Dashed line: usual level {{value}}"
+		},
+		"workout": {
+			"start": "Started {{start}}",
+			"distance": "Distance",
+			"energy": "Energy",
+			"avgHeartRate": "Avg heart rate",
+			"maxHeartRate": "Max heart rate"
+		},
+		"workoutType": {
+			"running": "Running",
+			"walking": "Walking",
+			"hiking": "Hiking",
+			"cycling": "Cycling",
+			"swimming": "Swimming",
+			"yoga": "Yoga",
+			"pilates": "Pilates",
+			"rowing": "Rowing",
+			"elliptical": "Elliptical",
+			"stairClimbing": "Stair climbing",
+			"traditionalStrengthTraining": "Traditional strength training",
+			"functionalStrengthTraining": "Functional strength training",
+			"coreTraining": "Core training",
+			"highIntensityIntervalTraining": "High-intensity interval training",
+			"jumpRope": "Jump rope",
+			"dance": "Dance",
+			"cooldown": "Cooldown",
+			"basketball": "Basketball",
+			"soccer": "Soccer",
+			"badminton": "Badminton",
+			"tableTennis": "Table tennis",
+			"tennis": "Tennis",
+			"volleyball": "Volleyball",
+			"climbing": "Climbing",
+			"downhillSkiing": "Downhill skiing",
+			"snowboarding": "Snowboarding",
+			"martialArts": "Martial arts",
+			"taiChi": "Tai chi",
+			"mindAndBody": "Mind and body",
+			"other": "Workout"
+		}
+	},
 	"privacy": {
 		"aiTitle": "AI data sharing",
 		"none": "With the current configuration no data is sent to third-party AI services.",

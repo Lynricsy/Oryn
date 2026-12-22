@@ -1327,6 +1327,12 @@ export class MockServer {
 		consentedRecipientIds: ["model:anthropic@api.anthropic.com"],
 		required: false,
 	};
+	/** 健康数据的同意与同步状态（M57）。 */
+	healthSettings: Schemas["HealthSettings"] = {
+		consentedAt: null,
+		lastSyncAt: null,
+		metrics: [],
+	};
 	/** 生成式 UI 总开关（`owner.generative_ui`，M33）。 */
 	generativeUiSettings: Schemas["GenerativeUISettings"] = { enabled: true };
 	/** agent 崩溃后自动续跑（`owner.agent_auto_resume`，issue #9）。 */
@@ -2987,6 +2993,19 @@ export class MockServer {
 				(r) => !c.consentedRecipientIds.includes(r.id),
 			);
 			return json(c);
+		}
+		if (p === "settings/health") {
+			if (m === "PUT") {
+				const b = (await body()) as Schemas["HealthSettingsUpdate"];
+				this.healthSettings = b.enabled
+					? {
+							consentedAt: this.healthSettings.consentedAt ?? Date.now(),
+							lastSyncAt: Date.now(),
+							metrics: ["steps", "heartRate", "sleep", "workouts"],
+						}
+					: { consentedAt: null, lastSyncAt: null, metrics: [] };
+			}
+			return json(this.healthSettings);
 		}
 		if (p === "settings/generative-ui") {
 			if (m === "PUT") {

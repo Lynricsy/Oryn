@@ -4238,6 +4238,116 @@
 		"loadErrorBody": "在你同意之前，你的 Oryn 服务器不会把数据发给第三方 AI 服务。服务器能连上后请重试；一直失败可以更换服务器或退出登录。",
 		"retry": "重试"
 	},
+	"healthData": {
+		"title": "健康数据",
+		"optIn": "同时允许 Bot 使用我的健康数据（可选）",
+		"allow": "允许 Bot 使用健康数据",
+		"terms": "开启后，iPhone 上的 Oryn 从「健康」读取睡眠、步数、距离、活动能量、锻炼时间、心率、心率变异性、血氧、呼吸频率、体重和运动记录，按天汇总后存到你的 Oryn 服务器。Bot 用到时，这些数据会发给上面列出的 AI 服务。只用来回答你的问题和生成健康卡片，不用于广告，Oryn 的开发者收不到。可以随时撤回，撤回会删除服务器上的健康数据；Bot 已经在对话里说过的内容仍留在对话和记忆里。",
+		"revoke": "撤回并删除",
+		"revokeTitle": "撤回健康数据的同意？",
+		"revokeBody": "服务器上的健康数据会立即删除，Bot 不能再读取。已经出现在对话和记忆里的内容不会删除。「健康」App 里的数据不受影响。",
+		"sync": "从 iPhone 同步",
+		"openOnPhone": "在 iPhone 上打开 Oryn，到「设置 → 隐私与数据」开启同步",
+		"neverSynced": "还没有同步过",
+		"synced": "{{when}} 同步，有数据：{{metrics}}",
+		"syncedEmpty": "{{when}} 同步，没有可读数据。可以在「健康」App 里检查 Oryn 的读取权限",
+		"separator": "、",
+		"enableHere": "在这台 iPhone 上开启",
+		"syncNow": "立即同步",
+		"error": {
+			"locked": "手机锁定时读不到健康数据，解锁后重试",
+			"not_determined": "还没有完成「健康」的授权，请重新开启",
+			"not_connected": "没有连上服务器，请稍后重试",
+			"health_consent_required": "同意已撤回，请先重新允许",
+			"failed": "同步失败，请稍后重试"
+		}
+	},
+	"healthCard": {
+		"goal": "目标 {{goal}}",
+		"unit": {
+			"steps": "{{value}} 步",
+			"km": "{{value}} 公里",
+			"kcal": "{{value}} 千卡",
+			"min": "{{value}} 分钟",
+			"bpm": "{{value}} 次/分",
+			"perMin": "{{value}} 次/分",
+			"ms": "{{value}} 毫秒",
+			"percent": "{{value}}%",
+			"kg": "{{value}} 公斤"
+		},
+		"duration": {
+			"m": "{{m}} 分钟",
+			"h": "{{h}} 小时",
+			"hm": "{{h}} 小时 {{m}} 分"
+		},
+		"metric": {
+			"steps": "步数",
+			"distance": "步行与跑步距离",
+			"activeEnergy": "活动能量",
+			"exerciseMinutes": "锻炼时间",
+			"heartRate": "心率",
+			"restingHeartRate": "静息心率",
+			"hrv": "心率变异性",
+			"oxygenSaturation": "血氧",
+			"respiratoryRate": "呼吸频率",
+			"weight": "体重",
+			"sleep": "睡眠",
+			"workouts": "运动时长"
+		},
+		"stage": {
+			"deep": "深睡",
+			"core": "核心睡眠",
+			"rem": "快速眼动",
+			"awake": "清醒"
+		},
+		"sleep": {
+			"span": "{{start}} 入睡，{{end}} 醒来"
+		},
+		"trend": {
+			"mean": "{{metric}}，{{days}} 天平均",
+			"range": "最低 {{low}}，最高 {{high}}",
+			"baseline": "虚线是平时水平 {{value}}"
+		},
+		"workout": {
+			"start": "{{start}} 开始",
+			"distance": "距离",
+			"energy": "能量",
+			"avgHeartRate": "平均心率",
+			"maxHeartRate": "最高心率"
+		},
+		"workoutType": {
+			"running": "跑步",
+			"walking": "步行",
+			"hiking": "徒步",
+			"cycling": "骑行",
+			"swimming": "游泳",
+			"yoga": "瑜伽",
+			"pilates": "普拉提",
+			"rowing": "划船",
+			"elliptical": "椭圆机",
+			"stairClimbing": "爬楼梯",
+			"traditionalStrengthTraining": "传统力量训练",
+			"functionalStrengthTraining": "功能性力量训练",
+			"coreTraining": "核心训练",
+			"highIntensityIntervalTraining": "高强度间歇训练",
+			"jumpRope": "跳绳",
+			"dance": "舞蹈",
+			"cooldown": "整理放松",
+			"basketball": "篮球",
+			"soccer": "足球",
+			"badminton": "羽毛球",
+			"tableTennis": "乒乓球",
+			"tennis": "网球",
+			"volleyball": "排球",
+			"climbing": "攀岩",
+			"downhillSkiing": "高山滑雪",
+			"snowboarding": "单板滑雪",
+			"martialArts": "武术",
+			"taiChi": "太极",
+			"mindAndBody": "身心训练",
+			"other": "运动"
+		}
+	},
 	"privacy": {
 		"aiTitle": "AI 数据共享",
 		"none": "当前配置不会把数据发给第三方 AI 服务。",

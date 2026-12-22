@@ -7,6 +7,7 @@
  * 失败、待确认、后台任务的标记由折叠行自己汇总显示（见 TurnFoldLine）。
  */
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
+import { HEALTH_CARD_TOOL } from "../../lib/health-card";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
@@ -16,10 +17,11 @@ import { isAutoMessage } from "./mainline";
 /** 进行中的回合保持展开的最近 agent 行数（当前这条消息与上一批工具调用）。 */
 export const LIVE_TAIL_ROWS = 2;
 
-/** 折叠时仍然显示的工具：视图、提问表单、生成的图片。 */
+/** 折叠时仍然显示的工具：视图、健康卡片、提问表单、生成的图片。 */
 const KEEP_TOOLS: Readonly<Record<string, true>> = {
 	[VIEW_TOOL_UI]: true,
 	[VIEW_TOOL_HTML]: true,
+	[HEALTH_CARD_TOOL]: true,
 	ask: true,
 	generate_image: true,
 };

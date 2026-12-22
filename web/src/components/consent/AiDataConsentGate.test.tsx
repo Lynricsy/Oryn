@@ -120,6 +120,19 @@ describe("AiDataConsentGate", () => {
 		]);
 	});
 
+	it("健康数据缺省不勾；勾了才另记一份同意，且先于 AI 同意", async () => {
+		renderWith(REQUIRED);
+		const box = await screen.findByRole("checkbox", { name: /健康数据/ });
+		expect(box).not.toBeChecked();
+		fireEvent.click(box);
+		fireEvent.click(screen.getByRole("button", { name: "同意并继续" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(puts).toEqual([
+			{ enabled: true },
+			{ recipientIds: REQUIRED.recipients.map((r) => r.id) },
+		]);
+	});
+
 	it("不需要同意时不出现", async () => {
 		renderWith({
 			...REQUIRED,

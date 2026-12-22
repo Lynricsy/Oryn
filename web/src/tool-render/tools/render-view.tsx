@@ -70,7 +70,7 @@ function viewCall(p: ToolInlineProps): ViewCall {
 }
 
 /** 视图没有生成（参数没通过校验等）：一行安静的提示，悬停看原因。 */
-function ViewFailed({ p }: { p: ToolInlineProps }): ReactNode {
+export function ViewFailed({ p }: { p: ToolInlineProps }): ReactNode {
 	const { t } = useTranslation();
 	const reason = resultTextOf(p.result).trim();
 	return (
@@ -87,7 +87,7 @@ function ViewFailed({ p }: { p: ToolInlineProps }): ReactNode {
 }
 
 /** 参数还没流到第一个完整的块：与成品同样的外壳，标题（先流到）照常显示，下面是生成中的占位。 */
-function ViewPending({ p }: { p: ToolInlineProps }): ReactNode {
+export function ViewPending({ p }: { p: ToolInlineProps }): ReactNode {
 	const { t } = useTranslation();
 	const title = str((p.liveArgs ?? p.args).title)?.trim();
 	return (
