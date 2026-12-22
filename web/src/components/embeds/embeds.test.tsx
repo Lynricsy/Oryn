@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +209,44 @@ describe("EmbedMedia", () => {
 		);
 		expect(container.innerHTML).not.toContain("gone.csv");
 		expect(posts).toEqual([]);
+	});
+
+	it("文件库里的文件点「预览」看内容、句中的药丸点开也是；对话框里能下载，关掉回到正文", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response("# 合成标题\n\n正文", { status: 206 })),
+		);
+		const target = "~/library/threads/T-1/afl_1/说明.md";
+		const e = env({
+			libraryOnly: true,
+			snapshots: [
+				{ target, sha256: SHA, size: 30, mime: "application/octet-stream" },
+			],
+		});
+		render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(e)}
+					text={`[说明](${target})\n\n句中 [同一份](${target}) 完`}
+				/>,
+			),
+		);
+		for (const name of [t("embed.preview"), /同一份/]) {
+			fireEvent.click(screen.getByRole("button", { name }));
+			const dialog = await screen.findByRole("dialog");
+			expect(
+				await within(dialog).findByRole("heading", { name: "合成标题" }),
+			).not.toBeNull();
+			const link = within(dialog).getByRole("link", {
+				name: t("embed.download"),
+			});
+			expect(link.getAttribute("href")).toBe(`/api/v1/blobs/${SHA}`);
+			expect(link.getAttribute("download")).toBe("说明.md");
+			fireEvent.click(
+				within(dialog).getByRole("button", { name: t("common.close") }),
+			);
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		}
 	});
 
 	it("取自工作线程的文件标出来源线程、可点开；主人自己传的不标", () => {

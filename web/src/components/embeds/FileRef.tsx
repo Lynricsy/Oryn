@@ -1,11 +1,11 @@
 /**
  * 文件引用（M51）：`[文字](本地路径)`（目标是媒体且独占一段时改为内嵌预览，见 `index.tsx`），以及目标不是媒体的 `![说明](本地路径)`。
- * - 句中：药丸（按扩展名的 Nerd Font 图标 + 文字；agent 没写文字时用文件名），点开在文件面板打开。
- * - 独占一段：卡片（类型图标、文件名、所在目录、大小（stat 拿得到才显示），「打开」「下载」）。
+ * - 句中：药丸（按扩展名的 Nerd Font 图标 + 文字；agent 没写文字时用文件名），点开在文件面板打开；文件库里的文件点开预览。
+ * - 独占一段：卡片（类型图标、文件名、所在目录、大小（stat 拿得到才显示），「打开」「下载」）；文件库里的文件是「预览」「下载」。
  * 只读页（分享）不活读：药丸与卡片都只显示文字，不可点、不发请求。流式中的段只出药丸。
  */
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { fileGlyph } from "../../lib/composer-glyphs";
@@ -14,10 +14,13 @@ import { orbFileSource, parentPath } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
 import { threadOrb } from "../../lib/thread-orb";
 import { uiStore } from "../../state/ui";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
 import { CARD_ACTION, RefCard, RefPill } from "./RefParts";
 import { SourceNote } from "./SourceNote";
+
+// 查看器连着编辑器与各种文档解析，点开才加载
+const FilePreviewDialog = lazy(() => import("./FilePreviewDialog"));
 
 export function FileRef({
 	env,
@@ -46,10 +49,22 @@ export function FileRef({
 	const file = useLocalFile(env, path, active && local);
 	const name = fileNameOf(path);
 	const download = active && snap ? assets.blob(snap.sha256) : undefined;
-	const open =
-		active && local && file.path
+	const [previewing, setPreviewing] = useState(false);
+	const open = download
+		? () => setPreviewing(true)
+		: active && local && file.path
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
+	const preview = previewing && snap && download && (
+		<Suspense>
+			<FilePreviewDialog
+				name={name}
+				size={snap.size}
+				url={download}
+				onClose={() => setPreviewing(false)}
+			/>
+		</Suspense>
+	);
 	const missing = snapshotOnly && !snap && !live;
 	// Space 协调者的回复：触屏没有悬停提示，原因写在标签后面；与媒体同一句，不区分原因，也不写路径
 	const blocked = missing && env.libraryOnly;
@@ -63,8 +78,6 @@ export function FileRef({
 					blocked ? t("embed.libraryOnly") : snap ? name : (file.path ?? path)
 				}
 				tone="file"
-				href={download}
-				download={download ? name : undefined}
 				unavailable={missing}
 				onOpen={open}
 			/>
@@ -76,22 +89,29 @@ export function FileRef({
 				<span className="text-faint text-xs">{t("embed.libraryOnlyNote")}</span>
 			</>
 		) : (
-			pill
+			<>
+				{pill}
+				{preview}
+			</>
 		);
 	}
 	return (
-		<FileCard
-			env={env}
-			name={name}
-			path={file.path ?? path}
-			resolved={local && file.path !== null}
-			url={download ?? file.url}
-			snapshotSize={snap?.size}
-			sourceThreadId={snap?.sourceThreadId}
-			onOpen={open}
-			openLabel={t("embed.open")}
-			downloadLabel={t("embed.download")}
-		/>
+		<>
+			<FileCard
+				env={env}
+				name={name}
+				path={file.path ?? path}
+				resolved={local && file.path !== null}
+				url={download ?? file.url}
+				snapshotSize={snap?.size}
+				sourceThreadId={snap?.sourceThreadId}
+				onOpen={open}
+				openLabel={t(download ? "embed.preview" : "embed.open")}
+				openIcon={download ? "eye" : "folderOpen"}
+				downloadLabel={t("embed.download")}
+			/>
+			{preview}
+		</>
 	);
 }
 
@@ -105,6 +125,7 @@ function FileCard({
 	sourceThreadId,
 	onOpen,
 	openLabel,
+	openIcon,
 	downloadLabel,
 }: {
 	env: EmbedEnv;
@@ -116,6 +137,7 @@ function FileCard({
 	sourceThreadId?: string;
 	onOpen?(): void;
 	openLabel: string;
+	openIcon: IconName;
 	downloadLabel: string;
 }): ReactNode {
 	const orb = resolved && !env.readOnly ? threadOrb(env.threadId) : null;
@@ -162,7 +184,7 @@ function FileCard({
 					<>
 						{onOpen && (
 							<button type="button" className={CARD_ACTION} onClick={onOpen}>
-								<Icon name="folderOpen" size={13} />
+								<Icon name={openIcon} size={13} />
 								{openLabel}
 							</button>
 						)}
