@@ -11330,8 +11330,9 @@
 		"openInFiles": "Open in Files",
 		"open": "Open",
 		"download": "Download",
-		"libraryOnly": "Can't be shown: only attachments of this conversation and shared files",
-		"libraryOnlyNamed": "{{name}} (can't be shown: only attachments of this conversation and shared files)",
+		"libraryOnly": "Can't be shown: the file was deleted, is no longer shared, or isn't from this conversation",
+		"libraryOnlyNamed": "{{name}} (can't be shown: the file was deleted, is no longer shared, or isn't from this conversation)",
+		"libraryOnlyNote": "(can't be shown: deleted, no longer shared, or not from this conversation)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {

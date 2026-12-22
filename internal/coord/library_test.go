@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/attachments"
+	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -139,6 +140,43 @@ func TestLibraryTools(t *testing.T) {
 	assert.False(t, names[ToolSaveFile] || names[ToolShareFile], "Space 协调者不能存库与分享")
 }
 
+// list_files 给 Space 协调者的 link 写进回复就能显示：控制面按同一条规则认得出它指的文件；还没随消息发出的文件不给，
+// 助手的结果不带 link。
+func TestSpaceListFilesLink(t *testing.T) {
+	e := newEnv(t, true)
+	lib, _, _ := e.withLibrary()
+	chat, other := e.spaceChat(e.space("Alpha", "")), e.spaceChat(e.space("Beta", ""))
+	put := func(name, thread, scope string) library.File {
+		f, err := lib.Put(e.ctx, library.PutParams{Name: name, ThreadID: thread, Scope: scope, Source: library.SourceUpload, R: strings.NewReader(name)})
+		require.NoError(t, err)
+		return f
+	}
+	own, shared := put("图 [1] (a).png", chat.ID, ""), put("说明 #2.pdf", other.ID, library.ScopeShared)
+	links := map[string]string{}
+	for _, f := range details(t, e.call(chat, ToolListFiles, `{}`, true))["files"].([]any) {
+		m := f.(map[string]any)
+		links[m["id"].(string)] = m["link"].(string)
+		assert.NotContains(t, m, "path")
+	}
+	require.Len(t, links, 2)
+	assert.True(t, strings.HasPrefix(links[own.ID], "!["), "媒体内嵌")
+	assert.True(t, strings.HasPrefix(links[shared.ID], "["), "普通文件给链接")
+	src := library.ThreadFiles{S: lib}
+	for id, link := range links {
+		targets := embedref.LinkTargets(link)
+		require.Len(t, targets, 1, link)
+		_, ok, err := src.ReplySource(e.ctx, chat.ID, targets[0])
+		require.NoError(t, err)
+		assert.True(t, ok, link)
+		_, ok, err = src.ReplySource(e.ctx, other.ID, targets[0])
+		require.NoError(t, err)
+		assert.Equal(t, id == shared.ID, ok, "别的对话只能用共享的")
+	}
+	for _, f := range details(t, e.call(e.assistant(), ToolListFiles, `{}`, true))["files"].([]any) {
+		assert.NotContains(t, f, "link")
+	}
+}
+
 // Space 协调者按 id 读附件：只认本对话已发出的与共享的文件，不接受路径；整份脱敏之后再分页，跨页的凭据哪一页都不露；
 // 图片作为图片块返回；读不了的类型与过大的文件说明改派线程。
 func TestSpaceReadFile(t *testing.T) {
@@ -203,12 +241,18 @@ func TestSpaceReadFile(t *testing.T) {
 	assert.Contains(t, r.Text, "create_thread's files")
 	errText(t, read(put("big.txt", chat.ID, "", bytes.Repeat([]byte("a"), readFileTextMax+1)), 0), CodeTooLarge)
 
-	// 清单：文件名脱敏、不带沙箱路径、不含别的对话的私有文件
+	// 清单：文件名脱敏、名字要遮盖的不给写法、不含别的对话的私有文件
 	put(fake+".txt", chat.ID, "", []byte("x"))
 	r = e.call(chat, ToolListFiles, `{}`, true)
 	assert.NotContains(t, r.Text, fake)
-	assert.NotContains(t, r.Text, "~/library")
+	assert.NotContains(t, r.Text, strings.TrimPrefix(fake, "ghp_"), "写法里的转义不能让凭据漏过脱敏")
+	assert.NotContains(t, r.Text, `"path"`)
 	assert.NotContains(t, r.Text, "private.txt")
+	for _, f := range details(t, r)["files"].([]any) {
+		m := f.(map[string]any)
+		_, linked := m["link"]
+		assert.Equal(t, !strings.Contains(m["name"].(string), "[REDACTED"), linked, "名字要遮盖的文件不给写法：%v", m["name"])
+	}
 	assert.Contains(t, r.Text, "shared.txt")
 }
 

@@ -7081,6 +7081,33 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				"更早的 [截图对比](oryn://thread/T-0193a1b2-0000-7000-8000-0000000000ff) 已经删掉了。",
 			].join("\n"),
 		},
+		{ user: "把我传的截图和说明再发我一遍。" },
+		{
+			// 协调者发文件库里的文件（写法取自 list_files 的 link）：图片内嵌、普通文件给卡片，删掉的写明原因
+			assistant: [
+				"都在这儿：",
+				"",
+				`![侧栏截图.png](<~/library/threads/${M9_IDS.spaceChat}/afl_mock_png/侧栏截图.png>)`,
+				"",
+				`[发布说明.pdf](<~/library/shared/afl_mock_pdf/发布说明.pdf>)`,
+				"",
+				`旧的 [计数对比.csv](<~/library/threads/${M9_IDS.spaceChat}/afl_mock_gone/计数对比.csv>) 你已经删掉了。`,
+			].join("\n"),
+			embeds: [
+				{
+					target: `~/library/threads/${M9_IDS.spaceChat}/afl_mock_png/侧栏截图.png`,
+					sha256: CHART_SHA,
+					size: 1257,
+					mime: "image/png",
+				},
+				{
+					target: "~/library/shared/afl_mock_pdf/发布说明.pdf",
+					sha256: CHART_SHA,
+					size: 1257,
+					mime: "application/octet-stream",
+				},
+			],
+		},
 	]);
 	const waiting = {
 		threads: [

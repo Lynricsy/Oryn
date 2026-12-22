@@ -170,6 +170,40 @@ describe("EmbedMedia", () => {
 		expect(posts).toEqual([]);
 	});
 
+	it("Space 协调者发的普通文件：能下载；文件没了时写明原因、不写路径", () => {
+		const dir = "~/library/threads/T-1";
+		const snap = (name: string, mime: string) => ({
+			target: `${dir}/afl_1/${name}`,
+			sha256: SHA,
+			size: 2048,
+			mime,
+		});
+		const e = env({
+			libraryOnly: true,
+			snapshots: [snap("报告 #1.pdf", "application/octet-stream")],
+		});
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(e)}
+					text={`[报告](<${dir}/afl_1/报告 #1.pdf>)\n\n旧的 [清单](<${dir}/afl_2/gone.csv>) 没了`}
+				/>,
+			),
+		);
+		expect(container.querySelector("img, video, audio, iframe")).toBeNull();
+		expect(
+			[...container.querySelectorAll("a[download]")].map((a) => [
+				a.getAttribute("href"),
+				a.getAttribute("download"),
+			]),
+		).toEqual([[`/api/v1/blobs/${SHA}`, "报告 #1.pdf"]]);
+		expect(container.textContent).toContain(
+			`清单${t("embed.libraryOnlyNote")}`,
+		);
+		expect(container.innerHTML).not.toContain("gone.csv");
+		expect(posts).toEqual([]);
+	});
+
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
 		const { container } = render(
 			wrap(
