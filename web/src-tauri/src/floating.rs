@@ -218,11 +218,15 @@ pub fn finish(
     });
 }
 
-/// 页面换了外框圆角（CSS px，如小窗输入条与聊天段）：Windows 的模糊层跟着重裁；其它平台的形状不随之变。
+/// 页面换了外框圆角（CSS px，如小窗输入条与聊天段）：Windows 的模糊层、macOS 的毛玻璃跟着改；Linux 的形状不随之变。
+/// macOS 的 `radius` 不能超过窗口半高：AppKit 不像 CSS 那样等比缩小，上下圆弧会相交，两端成尖角。
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn set_corner(window: &WebviewWindow, radius: f64) {
     #[cfg(target_os = "windows")]
     win::fit(window, Some(radius));
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    mac::set_corner(window, radius);
+    #[cfg(target_os = "linux")]
     let _ = (window, radius);
 }
 
@@ -346,6 +350,7 @@ pub fn place_by_icon(icon: (f64, f64, f64, f64), size: (f64, f64), area: Area) -
 mod mac {
     #![allow(clippy::unused_unit)]
 
+    use objc2_app_kit::NSVisualEffectView;
     use serde_json::json;
     use tauri::{AppHandle, WebviewWindow};
     use tauri_nspanel::{
@@ -405,6 +410,26 @@ mod mac {
             let app = tauri::Manager::app_handle(&w).clone();
             handler.window_did_resign_key(move |_| on_dismiss(&app, Dismiss::Blur));
             panel.set_event_handler(Some(handler.as_ref()));
+        });
+    }
+
+    /// 改毛玻璃的圆角，并让系统按新形状重算窗口阴影。
+    pub fn set_corner(window: &WebviewWindow, radius: f64) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(ptr) = w.ns_window() else { return };
+            // SAFETY: Tauri 的 NSWindow 在主线程回调期间存活，借用不离开回调。
+            let panel = unsafe { &*ptr.cast::<objc2_app_kit::NSWindow>() };
+            // 毛玻璃由 window-vibrancy 直接加在 contentView 下（见 `decorate`）
+            let glass = panel.contentView().and_then(|v| {
+                v.subviews()
+                    .iter()
+                    .find_map(|s| s.downcast::<NSVisualEffectView>().ok())
+            });
+            let Some(glass) = glass else { return };
+            // SAFETY: 与 window-vibrancy 建视图时设圆角用的是同一个方法，参数是 CGFloat，无返回值
+            let () = unsafe { objc2::msg_send![&*glass, setCornerRadius: radius] };
+            panel.invalidateShadow();
         });
     }
 
