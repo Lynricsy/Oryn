@@ -2,10 +2,29 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// scriptPrompt 开头的提示词 `fakeomp:script <文件>` 只让这一回合按该脚本运行（浏览器探针用它放入各种工具结果的条目）。
+const scriptPrompt = "fakeomp:script "
+
+// readScript 读脚本文件，去掉空行与 # 开头的行。
+func readScript(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for l := range strings.Lines(string(b)) {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			lines = append(lines, l)
+		}
+	}
+	return lines, nil
+}
 
 // runScript 用 --script 文件替换默认的帧序列。脚本为 JSONL，每行一步（空行与 # 开头的行忽略）：
 //
@@ -19,11 +38,11 @@ import (
 // {{promptId}}、{{now}}（当前 Unix 毫秒）、{{answer}}（最近一次 ask 的应答值）。
 // 脚本完全接管回合：user 条目、agent_end、prompt_result、session_settled 都需自行写出；
 // 回合被 abort 时按默认方式收尾（agent_end + prompt_result{status:"aborted"} + session_settled）。
-func (t *turn) runScript(p promptReq) {
+func (t *turn) runScript(p promptReq, lines []string) {
 	esc, _ := json.Marshal(p.message)
 	prompt := string(esc[1 : len(esc)-1])
 	answer := ""
-	for _, raw := range t.s.script {
+	for _, raw := range lines {
 		r := strings.NewReplacer(
 			"{{prompt}}", prompt,
 			"{{promptId}}", p.id,
