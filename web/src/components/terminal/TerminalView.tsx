@@ -1,7 +1,7 @@
 /**
  * 单个终端的 xterm 视图：把模块级会话里的 xterm 挂进容器；容器变化（`ResizeObserver`，防抖 100ms）与
  * `visualViewport` 变化时重新 fit，属主窗口据此发 `terminal_resize`；标签激活时认领尺寸并聚焦。
- * 非属主窗口按属主的尺寸显示，容器可滚动。等宽 webfont 到位后重新测量并 fit；主题切换时重取配色。
+ * 非属主窗口按属主的尺寸显示，容器可滚动。等宽 webfont 到位或文字大小设置变化后重新测量并 fit；主题切换时重取配色。
  * 右键菜单：xterm 里有选区时给选区组（解释、引用到输入框、复制…），另有粘贴 / 全选 / 清屏；
  * 程序开了鼠标上报时右键交给程序。触屏长按留给 xterm 自己（不打 `data-ctx-touch`）。
  * 用户发起的粘贴一律经 `confirmPaste`；焦点在终端（含搜索条）时登记「终端搜索」动作。
@@ -16,6 +16,7 @@ import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
 import { THEME_EVENT } from "../../lib/theme-event";
 import { terminalHub } from "../../state/terminals";
+import { themeStore } from "../../state/theme";
 import type { MenuItem } from "../ui/primitives";
 import { confirmPaste, pasteIntoTerminal, pasteTarget } from "./paste";
 import { TerminalSearch } from "./TerminalSearch";
@@ -69,8 +70,9 @@ export function TerminalView({
 			const target = pasteTarget(threadId, terminalId);
 			if (target) void confirmPaste(text, target);
 		});
-		// 会话在视图卸载期间可能错过主题切换：挂载时先对齐一次
+		// 会话在视图卸载期间可能错过主题或文字大小的切换：挂载时先对齐一次
 		term.retheme?.();
+		term.rescale?.();
 		const refit = () => {
 			const size = term.propose?.();
 			if (size) terminalHub.fitted(threadId, terminalId, size);
@@ -103,6 +105,11 @@ export function TerminalView({
 			.catch(() => {});
 		const retheme = () => term.retheme?.();
 		window.addEventListener(THEME_EVENT, retheme);
+		const unscale = themeStore.subscribe((s, prev) => {
+			if (s.textScale === prev.textScale) return;
+			term.rescale?.();
+			refit();
+		});
 		// 非属主窗口按属主尺寸显示时 xterm 可能比容器小：点容器空白处也聚焦终端
 		const focus = () => term.focus?.();
 		el.addEventListener("click", focus);
@@ -112,6 +119,7 @@ export function TerminalView({
 			ro?.disconnect();
 			vv?.removeEventListener("resize", schedule);
 			window.removeEventListener(THEME_EVENT, retheme);
+			unscale();
 			el.removeEventListener("click", focus);
 			term.setPasteHandler?.(null);
 			if (session.refit === refit) session.refit = null;

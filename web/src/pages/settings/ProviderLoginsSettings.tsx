@@ -237,6 +237,7 @@ function Models({
 		return null;
 	return (
 		<Group
+			id="provider-models"
 			title={t("providerLogins.models")}
 			meta={status.models.length || undefined}
 		>
@@ -330,6 +331,7 @@ function ManagedSettings({
 				)}
 			</Group>
 			<Group
+				id="provider-accounts"
 				title={t("providerLogins.accounts")}
 				action={
 					<Button

@@ -41,7 +41,7 @@ export function CoordinatorAbout(): ReactNode {
 		: [];
 	return (
 		<div data-testid="coordinator-about" className="contents">
-			<Group title={t("coordinator.title")}>
+			<Group id="coordinator" title={t("coordinator.title")}>
 				{status.isPending ? (
 					<GroupPanel>
 						<Spinner />

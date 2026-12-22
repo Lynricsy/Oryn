@@ -56,6 +56,7 @@ function PaymentGroup({
 	const busy = job?.state === "running" || install.isPending;
 	return (
 		<Group
+			id={`payment-${provider}`}
 			title={t(`payments.${provider}.title`)}
 			meta={
 				<Badge tone={active ? "ok" : "neutral"}>

@@ -326,6 +326,7 @@ export function AgentIdentityCard(): ReactNode {
 	const cur = q.data;
 	return (
 		<Group
+			id="agent-identity"
 			title={t("identity.agentTitle")}
 			action={(save.busy || q.isPending) && <Spinner />}
 		>
@@ -472,6 +473,7 @@ export function NewThreadTargetCard(): ReactNode {
 	const base = useId();
 	return (
 		<Group
+			id="new-thread-target"
 			title={t("identity.newThreadTitle")}
 			action={(save.busy || q.isPending) && <Spinner />}
 		>
@@ -519,6 +521,7 @@ export function UserAvatarCard(): ReactNode {
 	const save = useAsync();
 	return (
 		<Group
+			id="user-avatar"
 			title={t("appearance.userAvatar")}
 			action={(save.busy || q.isPending) && <Spinner />}
 		>

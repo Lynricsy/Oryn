@@ -90,7 +90,31 @@
 		"resetLayout": "重置界面布局",
 		"resetLayoutHint": "侧栏收起、线程右侧面板宽度、信息卡片折叠与桌面画面缩放恢复默认；只影响这台设备，不动主题、壁纸与语言。",
 		"resetLayoutAction": "重置",
-		"resetLayoutDone": "已恢复默认"
+		"resetLayoutDone": "已恢复默认",
+		"display": "显示",
+		"textScale": "文字大小",
+		"textScaleHint": "界面、终端与代码编辑器一起缩放。",
+		"textScales": {
+			"s": "小",
+			"m": "标准",
+			"l": "大"
+		},
+		"convWidth": "对话宽度",
+		"convWidthHint": "对话正文与输入框的最大宽度；窄屏始终占满。",
+		"convWidths": {
+			"standard": "标准",
+			"wide": "宽",
+			"full": "全宽"
+		},
+		"motion": "动效",
+		"motionHint": "减少时过渡与动画直接到位。",
+		"transparency": "透明效果",
+		"transparencyHint": "减少时毛玻璃换成实色面板。",
+		"reducePrefs": {
+			"system": "跟随系统",
+			"reduce": "减少",
+			"full": "完整"
+		}
 	},
 	"stat": {
 		"input": "输入",

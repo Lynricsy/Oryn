@@ -28,7 +28,7 @@ export function ExportCard(): ReactNode {
 	const ex = q.data;
 	const running = create.isPending || ex?.state === "running";
 	return (
-		<Group title={t("memoryPage.export.title")}>
+		<Group id="memory-export" title={t("memoryPage.export.title")}>
 			<GroupList>
 				<GroupRow
 					icon="download"
