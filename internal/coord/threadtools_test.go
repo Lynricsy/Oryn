@@ -284,6 +284,7 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 	spaceOnly := []string{
 		ToolReadThreadActivity, ToolGetThreadStatus, // #243
 		ToolListModels, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+		ToolAbortThread, // #280
 	}
 	unbound := append([]string{
 		ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
