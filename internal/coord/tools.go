@@ -588,7 +588,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		}
 	}
 	if !s.lim.allow(c.ThreadID+"|create_thread", s.cfg.Now(), createThreadRules) {
-		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
+		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes per conversation)")
 		return nil, err
 	}
 	if p.Attachments, err = s.threadAttachments(ctx, c, a.Files); err != nil {

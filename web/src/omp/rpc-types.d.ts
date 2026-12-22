@@ -1844,6 +1844,23 @@ interface AnthropicCompat {
 	 */
 	supportsThinkingDisplayUpdates?: boolean;
 	/**
+	 * Whether the endpoint accepts `thinking.display: "titles"` (beta
+	 * `thinking-display-titles-2026-12-01`), which streams short status titles
+	 * in place of each thinking block's summary.
+	 */
+	supportsThinkingDisplayTitles?: boolean;
+	/**
+	 * Whether the model withholds each thinking summary until that block's
+	 * reasoning ends and sends empty `thinking_delta` events meanwhile. The
+	 * stream watchdog then counts those events as progress.
+	 */
+	sendsThinkingHeartbeat?: boolean;
+	/**
+	 * Whether strict tool schemas have no limit on optional and union-typed
+	 * parameters (Claude models later than 5.5).
+	 */
+	uncappedStrictSchemas?: boolean;
+	/**
 	 * Whether the endpoint accepts `thinking.block_binding` and reports
 	 * `input_transformations` under the thinking-binding-controls beta.
 	 */
@@ -1973,10 +1990,11 @@ interface AnthropicCompat {
 	stripThinkingHistory?: boolean;
 	/**
 	 * Wire form of a disabled-thinking turn: omit the field, send
-	 * `{ type: "disabled" }`, keep adaptive thinking, or send
-	 * `{ type: "between_tools" }`. Unset keeps the direct-provider behavior.
+	 * `{ type: "disabled" }`, keep adaptive thinking, send
+	 * `{ type: "between_tools" }`, or omit the field and pin effort to `low` for a
+	 * model that always thinks. Unset keeps the direct-provider behavior.
 	 */
-	disabledThinking?: "omit" | "disabled" | "adaptive" | "between-tools";
+	disabledThinking?: "omit" | "disabled" | "adaptive" | "between-tools" | "low-effort";
 	/** The model is a fast-mode SKU: send `speed: "fast"` with the fast-mode beta. Default: false. */
 	fastMode?: boolean;
 	/**
@@ -3424,7 +3442,7 @@ type Metadata = {
 type ThinkingBlockBinding = {
 	prefix_mismatch_behavior: "drop_block" | "error";
 };
-type ThinkingDisplay = "summarized" | "omitted" | "updates";
+type ThinkingDisplay = "summarized" | "omitted" | "updates" | "titles";
 type ThinkingConfigEnabled = {
 	type: "enabled";
 	budget_tokens: number;
@@ -3611,6 +3629,12 @@ interface ThinkingContent {
 	 * reasoning and stay unflagged. Replay is unaffected.
 	 */
 	progressUpdate?: boolean;
+	/**
+	 * `true`: `thinking` holds short status titles, one per line, that the provider
+	 * wrote in place of a summary (Anthropic `thinking.display: "titles"`). They
+	 * describe the reasoning without carrying it, so only the signed block replays.
+	 */
+	titles?: boolean;
 	/**
 	 * How long the model spent on this block (ms), from its `thinking_start` to its
 	 * `thinking_end` on the stream ({@link AssistantMessageEventStream} stamps it), so a
@@ -3841,6 +3865,8 @@ interface VideoReadToolResultMetadata {
 	type: "video_read";
 	execution: "client" | "server";
 	output: VideoReadMediaWireOutput | string;
+	/** Text sent to the model after the result, whose output has no field for it. */
+	note?: string;
 }
 type ToolResultProviderMetadata = ComputerToolResultMetadata | VideoMetadataToolResultMetadata | VideoReadToolResultMetadata;
 interface ToolCall {
@@ -4235,6 +4261,11 @@ interface ToolResultMessage<TDetails = unknown> {
 	attribution?: MessageAttribution;
 	/** Timestamp when output was pruned (ms since epoch). Undefined if unpruned. */
 	prunedAt?: number;
+	/**
+	 * Timestamp when output was structurally compacted (ms since epoch). Kept
+	 * separate from `prunedAt` so a tighter pass can still escalate it to full elision.
+	 */
+	compactedAt?: number;
 	/**
 	 * Timestamp when this tool result and its paired toolCall block were collapsed
 	 * out of LLM context together (ms since epoch). Persisted for transcript display,
@@ -4780,6 +4811,12 @@ interface CopyTarget {
 	content?: string;
 	copyMessage?: string;
 	children?: CopyTarget[];
+}
+interface LoopConditionConfig {
+	/** Shell command line, run through the user's configured shell. */
+	command: string;
+	/** `--until`: continue while the command *fails*. `--while`: while it succeeds. */
+	until: boolean;
 }
 type LoopLimitRuntime = {
 	kind: "iterations";
@@ -6403,6 +6440,9 @@ type AgentSessionEvent = AgentEvent | {
 } | {
 	type: "todo_auto_clear";
 } | {
+	type: "todo_updated";
+	phases: TodoPhase[];
+} | {
 	type: "irc_message";
 	message: CustomMessage$1;
 } | {
@@ -7900,6 +7940,11 @@ export interface OrynEntryCommittedFrame {
 	messageId: string;
 	entryId: string;
 }
+interface RpcLoopState {
+	state: "waiting" | "running" | "paused";
+	limit?: LoopLimitRuntime;
+	condition?: LoopConditionConfig;
+}
 /** Structured provenance preserved for GUI settings persistence/source displays. */
 export interface RpcSettingProvenance {
 	layers: ("global" | "project" | "overlay" | "runtime")[];
@@ -9170,6 +9215,8 @@ export interface RpcSessionState {
 	kind?: "chat";
 	/** Current goal-mode state; `null` when the session has no goal. */
 	goal: GoalModeState | null;
+	/** Current loop-mode state; `null` when loop mode is off. */
+	loop: RpcLoopState | null;
 }
 /** Authoritative selector/effective pair returned after set_thinking_level. */
 export interface RpcThinkingLevelState {
@@ -9491,7 +9538,13 @@ export interface RpcDictationEndFrame {
 	text: string;
 	error?: string;
 }
-export type RpcDictationFrame = RpcDictationStateFrame | RpcDictationTranscriptFrame | RpcDictationEndFrame;
+/** Microphone loudness (RMS, 0–1) while recording, at most every 100 ms; never sent after recording ends. */
+export interface RpcDictationLevelsFrame {
+	type: "dictation_levels";
+	captureId: string;
+	level: number;
+}
+export type RpcDictationFrame = RpcDictationStateFrame | RpcDictationTranscriptFrame | RpcDictationLevelsFrame | RpcDictationEndFrame;
 /** `open_session` result: `resumed` is false when a fresh session was started in the directory. */
 export interface RpcOpenSessionResult {
 	cancelled: boolean;
@@ -12625,6 +12678,11 @@ export interface RpcBtwDeltaFrame {
 	type: "btw_delta";
 	recordId: string;
 	delta: string;
+}
+/** Loop mode changed; `null` once it ended. */
+export interface RpcLoopUpdatedFrame {
+	type: "loop_updated";
+	loop: RpcLoopState | null;
 }
 /** Full record snapshot on every lifecycle change: started, complete, cancelled, error. */
 export interface RpcBtwRecordFrame {
