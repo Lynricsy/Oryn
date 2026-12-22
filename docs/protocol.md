@@ -2919,6 +2919,8 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`GET /api/v1/chat-secrets?projectId=`|`listChatSecrets`|—|`ChatSecretList{secrets}`：命名密钥（全局，加上该项目的），按 `updatedAt` 降序|
 |`DELETE /api/v1/chat-secrets/{id}?scope=&projectId=`|`deleteChatSecret`|`scope` 缺省 `global`；`project` 须带 `projectId`|204|
 
+`GET /api/v1/secrets`、`GET /api/v1/projects/{id}/secrets`、`GET /api/v1/chat-secrets` 逐条试解密，密文解不开（损坏、主密钥换过）的条目带 `unreadable: true`，`GET /api/v1/ssh/hosts` 里登录密码解不开的主机带 `passwordUnreadable: true`；能读时省略。只有这个标记，没有原因。Web 在对应条目上提示重新填写或删除。线程级对话密钥不在任何列表里，解不开时只能从服务器日志定位。
+
 - `ChatSecret{id, scope, projectId?, threadId?, label?, length, createdAt, updatedAt}`，从不含值。
 - 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目，Space 的协调线程取 Space 的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。`threadId` 指向不可信线程时只复用在该线程里粘贴的线程级密钥（不可信线程解析不到别的）。
 - 同名（同作用域、同项目）不同值且没给 `overwrite` → 409 `chat_secret_exists`；`overwrite` 覆盖值与 `label`，保留 id 与 `createdAt`。名字非法 / 保留、缺必填字段、值为空或超长、`label` 超长 → 400 `invalid_request`；`projectId` / `threadId` 指向不存在的项目 / 线程 → 404 `not_found`；删除不存在的 → 404 `not_found`。`scope = thread` 时 `name` 被忽略。

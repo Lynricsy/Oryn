@@ -12354,6 +12354,8 @@ export interface components {
             authType: components["schemas"]["SshAuthType"];
             keyId?: components["schemas"]["SshKeyId"];
             hasPassword: boolean;
+            /** @description 登录密码为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            passwordUnreadable?: boolean;
             jumpHostId?: components["schemas"]["SshHostId"];
             description: string;
             tags: string[];
@@ -17952,6 +17954,8 @@ export interface components {
             hosts?: string[];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            unreadable?: boolean;
         };
         SecretList: {
             secrets: components["schemas"]["SecretMeta"][];
@@ -17971,6 +17975,8 @@ export interface components {
             value?: string;
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            unreadable?: boolean;
         };
         ProjectSecretList: {
             secrets: components["schemas"]["ProjectSecret"][];
@@ -17996,6 +18002,8 @@ export interface components {
             length: number;
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            unreadable?: boolean;
         };
         ChatSecretCreate: {
             /** @description 明文；只经这个接口进控制面 */

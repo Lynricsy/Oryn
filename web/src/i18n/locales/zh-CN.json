@@ -2897,7 +2897,8 @@
 		"optional": "可选",
 		"more": "{{name}} 的更多操作",
 		"update": "更新值",
-		"updateTitle": "更新密钥 {{name}}"
+		"updateTitle": "更新密钥 {{name}}",
+		"unreadable": "无法读取：请重新填写或删除"
 	},
 	"chatSecrets": {
 		"title": "对话密钥（@s:）",

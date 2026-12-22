@@ -137,6 +137,8 @@ type ChatMeta struct {
 	Length    int64
 	CreatedAt int64
 	UpdatedAt int64
+	// Unreadable 为真表示保存的密文解不开，要主人重填或删除；只由 ListNamed 填写。
+	Unreadable bool
 }
 
 // ChatCreate 是创建请求；空串表示没给。
@@ -410,7 +412,7 @@ func (c *ChatSecrets) freeEphemeralID(ctx context.Context, q *db.Queries) (strin
 	return "", errors.New("生成对话密钥 id 失败：多次撞上已有 id")
 }
 
-// ListNamed 返回命名密钥（全局，加上 projectID 的项目密钥），按更新时间降序，不解密。
+// ListNamed 返回命名密钥（全局，加上 projectID 的项目密钥），按更新时间降序；逐条试解密，解不开的标为 Unreadable。
 func (c *ChatSecrets) ListNamed(ctx context.Context, projectID string) ([]ChatMeta, error) {
 	rows, err := c.st.Reader().ListNamedChatSecrets(ctx, ptrOf(projectID))
 	if err != nil {
@@ -421,6 +423,7 @@ func (c *ChatSecrets) ListNamed(ctx context.Context, projectID string) ([]ChatMe
 		out = append(out, ChatMeta{
 			ID: r.ID, Scope: r.Scope, ProjectID: strOf(r.ProjectID), ThreadID: strOf(r.ThreadID), Label: strOf(r.Label),
 			Length: r.Length, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			Unreadable: !c.box.Readable(chatAAD(r.Scope, strOf(r.ProjectID), r.ID), r.ValueEnc),
 		})
 	}
 	return out, nil

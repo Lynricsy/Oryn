@@ -1,4 +1,4 @@
--- Chat secrets (pasted credentials referenced as @s:<id>; see migration 0118). Listing never returns ciphertext.
+-- Chat secrets (pasted credentials referenced as @s:<id>; see migration 0118). Listing reads the ciphertext only for the unreadable check.
 -- A thread is untrusted when threads.untrusted or its orb's orbs.untrusted is set; untrusted threads only resolve
 -- thread-scoped secrets pasted in that very thread (pasted = 1 and bound to it).
 -- A Space's coordinator thread has no project of its own (threads.project_id is NULL): its project is spaces.project_id.
@@ -44,7 +44,7 @@ WHERE length = @length
 
 -- Named secrets for the mention palette / settings: global plus the project's, newest first.
 -- name: ListNamedChatSecrets :many
-SELECT id, scope, project_id, thread_id, label, length, created_at, updated_at FROM chat_secrets
+SELECT id, scope, project_id, thread_id, label, value_enc, length, created_at, updated_at FROM chat_secrets
 WHERE scope = 'global' OR (scope = 'project' AND project_id = sqlc.narg(project_id))
 ORDER BY updated_at DESC, scope, id;
 

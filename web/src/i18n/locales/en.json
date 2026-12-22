@@ -2897,7 +2897,8 @@
 		"optional": "Optional",
 		"more": "More actions for {{name}}",
 		"update": "Update value",
-		"updateTitle": "Update secret {{name}}"
+		"updateTitle": "Update secret {{name}}",
+		"unreadable": "Can't be read. Enter it again or delete it."
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
