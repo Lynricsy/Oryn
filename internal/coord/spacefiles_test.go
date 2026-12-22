@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -173,6 +174,11 @@ func spaceFilesEnv(t *testing.T, o *spaceOrb) (*env, apigen.Thread, apigen.Threa
 	return e, e.spaceChat(sp), w
 }
 
+// vaultOf 是内容给定的密钥库。
+type vaultOf map[string]string
+
+func (v vaultOf) AllStrict(context.Context) (map[string]string, error) { return v, nil }
+
 type keyVault struct{}
 
 func (keyVault) AllStrict(context.Context) (map[string]string, error) {
@@ -250,9 +256,10 @@ func TestSpaceThreadFiles(t *testing.T) {
 		}
 	}
 	out = look(t, e, chat, ToolReadThreadFile, args("path", "~/workspace/env.txt", "offset", 13))
-	assert.Equal(t, "[file "+ws+"/env.txt · 13 行 · 本段 13–13]\ntail\n", out)
+	check := checkOf(t, out)
+	assert.Equal(t, "[file "+ws+"/env.txt · 13 行 · 本段 13–13 · check="+check+"]\ntail\n", out)
 	out = look(t, e, chat, ToolReadThreadFile, args("path", "env.txt", "limit", 2))
-	assert.Contains(t, out, "本段 1–2]\nhead\nA=[REDACTED:deploy]\n…[续读：read_thread_file offset=3，还剩 11 行]\n")
+	assert.Contains(t, out, "本段 1–2 · check="+check+"]\nhead\nA=[REDACTED:deploy]\n…[续读：read_thread_file offset=3 check="+check+"，还剩 11 行]\n")
 
 	// 改动：列表、重命名、多行密钥每行带前缀且增删混排、文件名
 	out = look(t, e, chat, ToolGetThreadChanges, args())
@@ -287,7 +294,7 @@ func TestSpaceThreadFiles(t *testing.T) {
 		code string
 	}{
 		{ToolReadThreadFile, args("path", "env.txt", "offset", 14), CodeInvalid},
-		{ToolReadThreadFile, args("path", "env.txt", "offset", 13, "column", 5), CodeInvalid},
+		{ToolReadThreadFile, args("path", "env.txt", "offset", 13, "column", 5, "check", check), CodeInvalid},
 		{ToolReadThreadFile, args("path", "env.txt", "offset", -1), CodeInvalid},
 		{ToolListThreadFiles, args("path", "~"), CodeForbidden},
 		{ToolListThreadFiles, args("path", "env.txt"), "not_a_directory"},
@@ -334,13 +341,161 @@ func TestSpaceChangesUpstreamCut(t *testing.T) {
 	args := map[string]any{"threadId": w.ID, "path": "big.txt", "offset": 1}
 	r := e.call(chat, ToolGetThreadChanges, toolArgs(t, args), true)
 	require.False(t, r.IsError, r.Text)
-	assert.Contains(t, r.Text, "（orb 只给出前 1 MiB）")
+	assert.Contains(t, r.Text, "（orb 只给出前 1 MiB，后面还有没取到的，校验值只代表取到的部分）")
 	total := r.Details.(map[string]any)["total"].(int)
-	args["offset"] = total - 300
+	args["offset"], args["check"] = total-300, checkOf(t, r.Text)
 	out := look(t, e, chat, ToolGetThreadChanges, args)
 	assert.Contains(t, out, "+[REDACTED:KEY]\n")
 	assertNoKeyLines(t, out, "被切断的末尾")
 	assert.True(t, strings.HasSuffix(out, "]\n") && strings.Contains(out, "\n[已省略：这份 diff 超过 1 MiB"), "末尾写明没有给全")
+}
+
+var checkRe = regexp.MustCompile(`^(?:<untrusted.*\n)?\[.* · check=([0-9a-f]{12})\]\n`)
+
+// checkOf 取首行里的校验值。
+func checkOf(t *testing.T, out string) string {
+	t.Helper()
+	m := checkRe.FindStringSubmatch(out)
+	require.NotNil(t, m, out)
+	return m[1]
+}
+
+// 两次读取之间内容变了：续读一律拒绝、不给任何片段；只有被遮住的部分变了则照常续读。
+func TestSpaceFilesContentChanged(t *testing.T) {
+	o, home := realOrb(t)
+	e, chat, w := spaceFilesEnv(t, o)
+	ws := filepath.Join(home, "workspace")
+	file := func(s string) func() { return func() { write(t, ws, "a.txt", s) } }
+	secrets := func(vault map[string]string) func() {
+		return func() { e.c.SetReadSecrets(fakeReadSecrets{thread: w.ID}, vaultOf(vault)) }
+	}
+	const (
+		text = "one\ntwo\nthree\nkey=" + fakeVaultSecret + "\nvalue=plain-synthetic-value\n"
+		next = "synthetic-vault-rotated-88"
+	)
+	old := map[string]string{"API_TOKEN": fakeVaultSecret}
+	reset := func() {
+		secrets(old)()
+		require.NoError(t, os.RemoveAll(ws))
+		file(text)()
+		write(t, ws, "long.txt", strings.Repeat("x", 60000)+"\nend\n")
+		for _, n := range []string{"d/a", "d/b", "d/c"} {
+			write(t, ws, n, "x")
+		}
+		gitIn(t, ws, "init", "-q", "-b", "main")
+		gitIn(t, ws, "add", ".")
+		gitIn(t, ws, "commit", "-q", "-m", "base")
+		gitIn(t, ws, "checkout", "-q", "-b", "feature")
+		write(t, ws, "d/a", "1\n2\n3\n")
+		gitIn(t, ws, "commit", "-q", "-am", "first")
+		write(t, ws, "d/k", "k="+fakeVaultSecret+"\n")
+	}
+	commit := func() {
+		write(t, ws, "d/a", "0\n1\n2\n3\n")
+		gitIn(t, ws, "commit", "-q", "-am", "second")
+	}
+	long := map[string]any{"path": "long.txt", "column": 40000}
+	diff := map[string]any{"path": "d/a", "offset": 5}
+	for _, c := range []struct {
+		name, tool string
+		args       map[string]any
+		change     func()
+		same       bool
+	}{
+		{name: "没有变化", change: func() {}, same: true},
+		{name: "插入", change: file("zero\n" + text)},
+		{name: "删除", change: file(strings.TrimPrefix(text, "one\n"))},
+		{name: "已读过的部分等长替换", change: file("eno" + strings.TrimPrefix(text, "one"))},
+		{name: "末尾追加", change: file(text + "more\n")},
+		{name: "新增密钥，原来可见的值被遮住", change: secrets(map[string]string{"API_TOKEN": fakeVaultSecret, "NEW": "plain-synthetic-value"})},
+		{name: "轮换密钥，文件里还是旧值", change: secrets(map[string]string{"API_TOKEN": next})},
+		{name: "轮换密钥，文件也换成新值", change: func() {
+			secrets(map[string]string{"API_TOKEN": next})()
+			file(strings.Replace(text, fakeVaultSecret, next, 1))()
+		}, same: true},
+		{name: "目录没有变化", tool: ToolListThreadFiles, change: func() {}, same: true},
+		{name: "目录新增", tool: ToolListThreadFiles, change: func() { write(t, ws, "d/aa", "x") }},
+		{name: "目录删除", tool: ToolListThreadFiles, change: func() { require.NoError(t, os.Remove(filepath.Join(ws, "d/a"))) }},
+		{name: "目录重命名", tool: ToolListThreadFiles, change: func() { require.NoError(t, os.Rename(filepath.Join(ws, "d/a"), filepath.Join(ws, "d/z"))) }},
+		{name: "diff 没有变化", tool: ToolGetThreadChanges, args: diff, change: func() {}, same: true},
+		{name: "diff 中途又有新提交", tool: ToolGetThreadChanges, args: diff, change: commit},
+		{name: "diff 里只有被遮住的值变了", tool: ToolGetThreadChanges, args: map[string]any{"path": "d/k", "offset": 2}, change: func() {
+			secrets(map[string]string{"API_TOKEN": next})()
+			write(t, ws, "d/k", "k="+next+"\n")
+		}, same: true},
+		{name: "改动列表中途又有新提交", tool: ToolGetThreadChanges, args: map[string]any{"offset": 1}, change: commit},
+		{name: "超长行没有变化", args: long, change: func() {}, same: true},
+		{name: "超长行变了", args: long, change: func() { write(t, ws, "long.txt", "y"+strings.Repeat("x", 59999)+"\nend\n") }},
+	} {
+		reset()
+		tool, start := ToolReadThreadFile, map[string]any{"threadId": w.ID, "path": "a.txt"}
+		cont := map[string]any{"threadId": w.ID, "path": "a.txt", "offset": 3}
+		switch {
+		case c.args != nil:
+			delete(start, "path")
+			cont = map[string]any{"threadId": w.ID}
+			for k, v := range c.args {
+				cont[k] = v
+			}
+			if p, ok := c.args["path"]; ok {
+				start["path"] = p
+			}
+		case c.tool == ToolListThreadFiles:
+			start["path"], cont["path"], cont["offset"] = "d", "d", 2
+		}
+		if c.tool != "" {
+			tool = c.tool
+		}
+		cont["check"] = checkOf(t, look(t, e, chat, tool, start))
+		c.change()
+		r := e.call(chat, tool, toolArgs(t, cont), true)
+		e.clk.Add(time.Minute)
+		if c.same {
+			assert.False(t, r.IsError, "%s: %s", c.name, r.Text)
+			continue
+		}
+		if assert.True(t, r.IsError, "%s: %s", c.name, r.Text) {
+			assert.Equal(t, CodeContentChanged, errCodeOf(t, r), c.name)
+			assert.Contains(t, r.Text, "内容已变化，请从头重读", c.name)
+			assert.NotContains(t, r.Text, "three", c.name)
+			assert.NotRegexp(t, `[0-9a-f]{12}`, r.Text, "%s：不给出现在的校验值", c.name)
+			assert.Nil(t, r.Details, c.name)
+		}
+	}
+}
+
+// 续读没带校验值：不取内容、不唤醒就拒绝。读文件从指定行开始是一次新的读取，返回里有校验值。
+func TestSpaceFilesCheckRequired(t *testing.T) {
+	o := &spaceOrb{rt: handlerRT{leakyOrb{}}}
+	e, chat, w := spaceFilesEnv(t, o)
+	o.freeze()
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{ToolListThreadFiles, map[string]any{"offset": 2}},
+		{ToolGetThreadChanges, map[string]any{"offset": 2}},
+		{ToolGetThreadChanges, map[string]any{"path": "a.txt", "offset": 2}},
+		{ToolGetThreadChanges, map[string]any{"path": "a.txt", "column": 2}},
+		{ToolReadThreadFile, map[string]any{"path": "a.txt", "column": 2}},
+	} {
+		c.args["threadId"] = w.ID
+		r := e.call(chat, c.tool, toolArgs(t, c.args), true)
+		assert.Equal(t, CodeInvalid, errCodeOf(t, r), "%s %v", c.tool, c.args)
+		assert.Contains(t, r.Text, "check")
+	}
+	assert.Zero(t, o.wakes)
+	assert.Empty(t, o.reqs)
+
+	r, home := realOrb(t)
+	e.c.SetMachines(r)
+	write(t, home, "workspace", "a.txt", "1\n2\n3\n4\n")
+	args := map[string]any{"threadId": w.ID, "path": "a.txt", "offset": 2, "limit": 1}
+	out := look(t, e, chat, ToolReadThreadFile, args)
+	args["offset"], args["check"] = 3, checkOf(t, out)
+	assert.Contains(t, look(t, e, chat, ToolReadThreadFile, args), "\n3\n")
+	write(t, home, "workspace", "a.txt", "0\n1\n2\n3\n4\n")
+	assert.Equal(t, CodeContentChanged, errCodeOf(t, e.call(chat, ToolReadThreadFile, toolArgs(t, args), true)))
 }
 
 // 旧 orbd 不认 confine：它的应答不用。
@@ -505,7 +660,7 @@ func TestFileViewPaging(t *testing.T) {
 		if !more {
 			break
 		}
-		a.Offset, a.Column = p.details["nextOffset"].(int), 1
+		a.Offset, a.Column, a.Check = p.details["nextOffset"].(int), 1, p.details["check"].(string)
 		if c, ok := p.details["nextColumn"].(int); ok {
 			a.Column = c
 		} else {
@@ -516,7 +671,7 @@ func TestFileViewPaging(t *testing.T) {
 
 	p, err := fileView{tool: "t", kind: "file", name: "x", unit: "行"}.page(spaceFileArgs{Offset: 1, Column: 1, Limit: 1})
 	require.NoError(t, err)
-	assert.Equal(t, "[file x · 0 行 · 空]\n", p.text)
+	assert.Equal(t, "[file x · 0 行 · 空 · check="+p.details["check"].(string)+"]\n", p.text)
 }
 
 // leakyOrb 是处处带着凭据的 orb：文件名、正文、diff 与错误。

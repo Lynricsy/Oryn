@@ -6902,15 +6902,16 @@ Space 协调者有三个只读的线程文件工具（`internal/coord/spacefiles
 
 |工具|行为|
 |---|---|
-|`list_thread_files{threadId, path?, offset?}`|列目录，每行 `类型⇥大小⇥修改时间⇥名称`，符号链接另写 ` → 目标`；一次至多 500 项，orbd 至多给 5000 项|
-|`read_thread_file{threadId, path, offset?, limit?, column?}`|按行读 UTF-8 文本，≤1 MiB；`limit` 缺省 400、上限 2000。非文本 → `not_text`，过大 → `too_large`，目录 → `is_a_directory`|
-|`get_thread_changes{threadId, path?, scope?, mount?, offset?, column?}`|不带 `path` 列出改动的文件（`状态⇥增删行数⇥路径`，重命名另写 ` ← 原路径`），带 `path` 给这个文件的 diff；`mount` 看关联仓库。没有改动的路径 → `not_found`，二进制 → `not_text`，不在仓库里 → `not_a_repo`|
+|`list_thread_files{threadId, path?, offset?, check?}`|列目录，每行 `类型⇥大小⇥修改时间⇥名称`，符号链接另写 ` → 目标`；一次至多 500 项，orbd 至多给 5000 项|
+|`read_thread_file{threadId, path, offset?, limit?, column?, check?}`|按行读 UTF-8 文本，≤1 MiB；`limit` 缺省 400、上限 2000。非文本 → `not_text`，过大 → `too_large`，目录 → `is_a_directory`|
+|`get_thread_changes{threadId, path?, scope?, mount?, offset?, column?, check?}`|不带 `path` 列出改动的文件（`状态⇥增删行数⇥路径`，重命名另写 ` ← 原路径`），带 `path` 给这个文件的 diff；`mount` 看关联仓库。没有改动的路径 → `not_found`，二进制 → `not_text`，不在仓库里 → `not_a_repo`|
 
 - **能读哪里**：只有线程的工作目录与关联仓库（`~/workspace/linked/<名称>`），不能读 `$HOME` 的其余部分（那里有凭据），也不能读 `.git`。`path` 可以相对工作目录；字面上在范围外 → `forbidden`，不向 orb 求证它存不存在；经符号链接指到范围外 → `not_found`（orbd 按真实路径判断，`confine`）。orbd 太旧、应答不带 `X-Oryn-Confined` → `orbd_outdated`，不返回内容。git 往上找到的仓库超出范围（如 `$HOME` 自己是仓库）→ `forbidden`。
 - **范围复核**：读取可能要等 orb 唤醒，所以交出内容前按当时的归属再判断一次；期间线程离开了 Space 的范围 → `forbidden`。
-- **脱敏**：顺序是判断范围 → 取原文 → 脱敏 → 选行 → 不可信包裹。脱敏器在碰 orb 之前取好：密钥解不开或读不出来时拒绝，也不唤醒 orb。跨行的密钥每行各留一个占位符，行号与原文件一致。diff 去掉 `+` / `-` 前缀、按旧侧与新侧各匹配一遍；多行密钥被 hunk 边界或 orbd 的 1 MiB 上限切断时，贴着边界的那几行也遮掉；`@@` 行尾的上文一律去掉（git 会把它截到约 80 字节，可能是认不出的半截密钥）。文件名、路径、分支名与链接目标同样脱敏。遮不住的与上文「Space 协调者的读取脱敏」列的相同，另有：没有登记过的私钥，diff 只露出它中间几行、两端的标记都不在时。
+- **脱敏**：顺序是判断范围 → 取原文 → 脱敏 → 选行 → 不可信包裹。脱敏器在碰 orb 之前取好：密钥解不开或读不出来时拒绝，也不唤醒 orb。跨行的密钥每行各留一个占位符，行号与原文件一致。diff 去掉 `+` / `-` 前缀、按旧侧与新侧各匹配一遍；多行密钥被 hunk 边界或 orbd 的 1 MiB 上限切断时，贴着边界的那几行也遮掉；`@@` 行尾的上文一律去掉（git 会把它截到约 80 字节，可能是认不出的半截密钥），`index` 行的 blob 哈希也去掉（它是对未脱敏的原文算的，能用来验证猜测）。文件名、路径、分支名与链接目标同样脱敏。遮不住的与上文「Space 协调者的读取脱敏」列的相同，另有：没有登记过的私钥，diff 只露出它中间几行、两端的标记都不在时。
 - **唤醒**：orb 冻结或停机时会被唤醒。只有这次调用真正引起了唤醒才计数（在状态变化的同一事务里），orb 已在运行、已在唤醒中都不计；正在冻结或停机时先等它停稳，暂停失败、orb 回到运行则不计；超限时不唤醒。读取记作 agent 活动而不是用户交互（`orbs.EnsureUsableForAgent`）。orb 已回收 → `workspace_saved`，没有 orb → `no_orb`，25 秒内没唤醒好 → `orb_not_ready`。
-- **文本形态**：首行 `[file /home/user/workspace/repo/a.go · 1234 行 · 本段 1–400]`（`dir` / `file` / `changes` / `diff`），之后逐行原文。没给全时末行写 `…[续读：read_thread_file offset=401，还剩 834 行]`，带同样的参数加上它给的值再调用；一行就放不下时另给 `column`（从第几个字起）。orb 给的内容本身不全时，头行与最后一段的末尾都写明。`&` `<` `>` 写成 HTML 实体，行首与上述标记同形的 `[` 写成 `&#91;`，所以伪造不了结束标签与标记。一次结果不超过 48 KiB：Core 会把超过 50 KiB 的工具结果从中间掏空、存进溢出日志，Space 协调者读不了。
+- **续读校验**：两次读取之间内容可能变了（线程在改文件，密钥有增删），按原位置接着读会悄悄漏掉或重复。所以首行与续读标记都带 `check`：脱敏后完整内容（目录与改动列表是排好序的全部条目，含大小、修改时间与增删行数；diff 是这次请求的完整结果）的 SHA-256 前 12 位十六进制（`internal/coord/readcheck.go`）。续读时重新取原文、脱敏、计算，对不上 → `content_changed`（「内容已变化，请从头重读」），不返回任何片段，也不给出现在的校验值。`offset` 或 `column` 大于 1 却没带 `check` → `invalid_request`，不碰 orb；例外是 `read_thread_file` 只给 `offset`：算一次从该行开始的新读取。校验值只对脱敏后的内容计算，不能用来试探被遮住的值；只有被遮的部分变了、可见文字相同，视为没变。orb 给的内容本身不全时，校验值只代表取到的部分，首行会写明。
+- **文本形态**：首行 `[file /home/user/workspace/repo/a.go · 1234 行 · 本段 1–400 · check=1a2b3c4d5e6f]`（`dir` / `file` / `changes` / `diff`），之后逐行原文。没给全时末行写 `…[续读：read_thread_file offset=401 check=1a2b3c4d5e6f，还剩 834 行]`，带同样的参数加上它给的值再调用；一行就放不下时另给 `column`（从第几个字起）。orb 给的内容本身不全时，头行与最后一段的末尾都写明。`&` `<` `>` 写成 HTML 实体，行首与上述标记同形的 `[` 写成 `&#91;`，所以伪造不了结束标签与标记。一次结果不超过 48 KiB：Core 会把超过 50 KiB 的工具结果从中间掏空、存进溢出日志，Space 协调者读不了。
 
 ## Space 协调者的可访问范围
 
