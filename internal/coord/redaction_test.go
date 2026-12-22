@@ -93,7 +93,7 @@ type toolCase struct {
 // 工具没有登记成功的调用、或从未走到错误，TestSpaceToolsNeverLeak 就失败。
 var spaceTools = map[string][]toolCase{
 	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
-	ToolReadThread:  {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolReadThread:  {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
 	ToolListSchedules: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true},
 		{args: `{"scope":1}`, code: CodeInvalid}},
 	ToolGetStats: {
@@ -104,9 +104,9 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"project":"<E>"}`, code: CodeNotFound, masked: true},
 	},
 	ToolCreateThread: {{args: `{"prompt":"go"}`}, {args: `{"prompt":"go","title":"<V> <E>"}`}, {args: `{"prompt":"go","project":"<E>"}`, code: CodeNotFound, masked: true}},
-	ToolSendMessage:  {{args: `{"threadId":"<T>","message":"go"}`}, {args: `{"threadId":"<E>","message":"go"}`, code: CodeNotFound, masked: true}},
+	ToolSendMessage:  {{args: `{"threadId":"<T>","message":"go"}`}, {args: `{"threadId":"<E>","message":"go"}`, code: CodeForbidden, masked: true}},
 	ToolArchiveThread: {{args: `{"threadId":"<T>"}`}, {args: `{"threadId":"<T>","outcome":"shipped"}`},
-		{args: `{"threadId":"<E>"}`, code: CodeNotFound, masked: true}},
+		{args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
 	ToolSetSchedule: {
 		{args: `{"action":"pause","threadId":"<T>"}`}, {args: `{"action":"resume","threadId":"<T>"}`},
 		{args: `{"action":"pause","scheduleId":"<S>"}`}, {args: `{"action":"resume","scheduleId":"<S>"}`}, {args: `{"action":"delete","scheduleId":"<S>"}`},
@@ -114,8 +114,8 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"2h","prompt":"p"}`},
 		{args: `{"action":"set","threadId":"<T>","name":"<V>","kind":"every","every":"2h","prompt":"<V> <E>"}`},
 		{args: `{"action":"set","mode":"new_thread","name":"<V> <U>","kind":"every","every":"2h","prompt":"<V> <E>"}`},
-		{args: `{"action":"pause","scheduleId":"<E>"}`, code: schedule.CodeScheduleNotFound},
-		{args: `{"action":"pause","threadId":"<E>"}`, code: CodeNotFound, masked: true},
+		{args: `{"action":"pause","scheduleId":"<E>"}`, code: CodeForbidden, masked: true},
+		{args: `{"action":"pause","threadId":"<E>"}`, code: CodeForbidden, masked: true},
 		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"<V>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 		{args: `{"action":"set","mode":"new_thread","name":"x","kind":"every","every":"1h","timezone":"<E>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 	},
