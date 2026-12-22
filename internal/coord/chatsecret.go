@@ -2,9 +2,11 @@ package coord
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -25,6 +27,10 @@ func (s *Service) chatSecretGate(ctx context.Context, c threads.HostToolCall) (s
 	switch {
 	case err != nil:
 		slog.Warn("coord: 核对宿主工具参数里的对话密钥失败，不执行", "thread", c.ThreadID, "tool", c.Name, "err", err)
+		if errors.Is(err, secrets.ErrUnreadable) {
+			return "", errf(CodeCoordinatorUnavailable, "nothing was done: a secret used in this conversation cannot be decrypted, so the arguments cannot be checked for it. "+
+				"Retrying will not help: tell the owner to re-enter or delete the unreadable secret (the server log names it)")
+		}
 		return "", errf(CodeCoordinatorUnavailable, "the arguments could not be checked for protected secrets; nothing was done, try again")
 	case !held:
 		return string(c.Args), nil
