@@ -6845,6 +6845,35 @@ export class MockServer {
 						],
 						recommended: 0,
 					},
+					// 提示词另含「分步」：再加三题，走分步填写与汇总
+					...(text.includes("分步")
+						? [
+								{
+									id: "q2",
+									question: "结果发到哪些地方？",
+									options: [
+										{ label: "对话里" },
+										{ label: "收件箱" },
+										{ label: "邮件", description: "发到主人的邮箱" },
+									],
+									multi: true,
+								},
+								{
+									id: "q3",
+									question: "多久跑一次？",
+									options: [
+										{ label: "每天" },
+										{ label: "每周" },
+										{ label: "只跑这一次" },
+									],
+								},
+								{
+									id: "q4",
+									question: "报告叫什么名字？",
+									options: [{ label: "系统信息" }],
+								},
+							]
+						: []),
 				],
 				timeout: 120_000,
 			};
