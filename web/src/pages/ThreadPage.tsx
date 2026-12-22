@@ -343,6 +343,7 @@ const ThreadCommands = memo(function ThreadCommands({
 							? () => uiStore.getState().open({ kind: "fork" })
 							: undefined,
 					share: () => uiStore.getState().open({ kind: "share" }),
+					export: () => uiStore.getState().open({ kind: "export" }),
 					archive: thread.archivedAt
 						? undefined
 						: () => void archive(thread).catch(failed),

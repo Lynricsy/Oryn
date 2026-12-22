@@ -482,6 +482,12 @@ export function useThreadActions(threadId: string): {
 			onSelect: () => uiStore.getState().open({ kind: "share" }),
 		},
 		{
+			key: "export",
+			icon: "download",
+			label: t("threadExport.action"),
+			onSelect: () => uiStore.getState().open({ kind: "export" }),
+		},
+		{
 			key: "fork",
 			icon: "fork",
 			label: t("thread.fork"),
