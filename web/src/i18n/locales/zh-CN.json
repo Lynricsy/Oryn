@@ -2013,6 +2013,9 @@
 			"failed": "失败",
 			"aborted": "已中止"
 		},
+		"elapsed": "已运行",
+		"took": "用时",
+		"context": "上下文 {{n}}%（{{used}} / {{window}}）",
 		"modelRole": "所用 role",
 		"model": "所用模型：{{model}}",
 		"title": "子 agent",

@@ -2013,6 +2013,9 @@
 			"failed": "Failed",
 			"aborted": "Aborted"
 		},
+		"elapsed": "Running for",
+		"took": "Took",
+		"context": "Context {{n}}% ({{used}} / {{window}})",
 		"modelRole": "Role used",
 		"model": "Model used: {{model}}",
 		"title": "Subagent",
