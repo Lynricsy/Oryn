@@ -109,7 +109,7 @@ describe("输入法组字时来了审批", () => {
 });
 
 describe("另一端先作答", () => {
-	it("快答浮层即时撤卡、换下一件，全程不调答题接口；关掉后焦点与草稿选区还在", async () => {
+	it("快答浮层原处说明、不自动换下一件，按键全程不调答题接口；关掉后焦点与草稿选区还在", async () => {
 		const r = await replay(answeredElsewhere, { clock, path: "/t/T-c" });
 		await r.until("两件等你");
 		const box = composer();
@@ -123,8 +123,10 @@ describe("另一端先作答", () => {
 		expect(quickCard()).toBe("thread:T-a");
 
 		await r.until("手机答了第一件");
-		expect(quickCard()).toBe("thread:T-b");
+		expect(quickCard()).toBeUndefined();
+		expect(overlay).toHaveTextContent(i18n.t("attention.quick.gone"));
 		expect(overlay).toContainElement(document.activeElement as HTMLElement);
+		pressKey("1");
 
 		await r.until("手机答了第二件");
 		expect(quickCard()).toBeUndefined();

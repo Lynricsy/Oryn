@@ -372,7 +372,10 @@
 			"empty": "Nothing is waiting for you.",
 			"hint": "Enter to open · Esc to close",
 			"hintQuick": "Number keys answer · Esc to close",
-			"skip": "Skip"
+			"skip": "Skip",
+			"gone": "This one was answered elsewhere, withdrawn or expired. Nothing you press will be sent.",
+			"next": "Next",
+			"hintGone": "Number keys and Enter are off · Esc to close"
 		}
 	},
 	"botBranch": {
@@ -11334,6 +11337,7 @@
 		"openInFiles": "Open in Files",
 		"open": "Open",
 		"download": "Download",
+		"preview": "Preview",
 		"libraryOnly": "Can't be shown: the file was deleted, is no longer shared, or isn't from this conversation",
 		"libraryOnlyNamed": "{{name}} (can't be shown: the file was deleted, is no longer shared, or isn't from this conversation)",
 		"libraryOnlyNote": "(can't be shown: deleted, no longer shared, or not from this conversation)",

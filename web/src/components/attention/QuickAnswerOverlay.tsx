@@ -4,17 +4,23 @@
  * - 唤出：动作「快答」（默认 ⇧⌘Y）或侧栏铃铛旁的「N 件等你」胶囊；不自动弹出，不切路由，原页面的滚动与草稿不受影响。
  * - 一次显示一项：可一触作答的复用 `QuickAnswer`（数字键 n 选第 n 个选项）；复杂审批、守门人、桌面请求（登录、验证码、
  *   桌面接管等 `desktop_ask_user`，不论来自工作线程还是 Bot）与没有快答的线程只给「去处理」（跳回原页面）：桌面请求的
- *   「完成」必须在桌面上真做完才能点，浮层里点了等于对 agent 谎报已完成。答完一项显示下一项；另一端已作答
- *   （`notifications.resolved` 或线程离开等你状态）时撤下这张卡。同一线程几个待答请求并存时按请求（通知 id）各算一张卡。
+ *   「完成」必须在桌面上真做完才能点，浮层里点了等于对 agent 谎报已完成。同一线程几个待答请求并存时按请求（通知 id）各算一张卡。
+ * - 换卡只有两条路：主人自己答完或跳过后显示下一项；这张卡在别处作答、撤回或过期（`notifications.resolved`、线程离开等你状态、
+ *   作答得到 409）时**不换**，原处说明它已失效、什么都不提交，点「下一条」才换。否则正要按给旧卡的「1」会落到新卡上，
+ *   新卡是审批就等于误点允许。同一线程来了新请求也不顶掉正在看的那张。
  * - 预览不算已读：不发 focus、不标已读（在场推送据 focus 判断）。
  * - 键盘：Esc 关闭并把焦点还给唤出前的元素；Tab 在浮层内循环；输入法组字中的回车不响应；新卡出现时若还有键按着，要等它
- *   松开才接受数字键、回车与空格（含按钮的键盘激活），上一张卡的按键（含自动重复）不会落到新卡上。
+ *   松开才接受数字键、回车与空格（含按钮的键盘激活），上一张卡的按键（含自动重复）不会落到新卡上。鼠标与触屏同理：
+ *   换卡前按下、换卡后松开的那一下，以及双击的第二下，不算点在新卡上。
+ * - 浮层登记为模态层：背后的页面 `inert`，新来的提问抢不走焦点。
  * - 浮层限高在视口内：问题正文独立滚动，选项与底部操作始终可见（站内快答不限问题长度）。
  * - `QuickAnswerHost`（应用壳挂一次）另登记「下一个等我的线程」（默认 ⇧⌘U，循环），并把等你作答的数量写进标签页标题
  *   「(N) Oryn」与 PWA 角标。
  */
+import type { TFunction } from "i18next";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
+	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 	useEffect,
 	useLayoutEffect,
@@ -22,6 +28,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { useStore } from "zustand";
@@ -33,18 +40,19 @@ import { useSharedClock } from "../../lib/clock";
 import { isDesktopAsk } from "../../lib/desktop-ask";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
+	inputAnswered,
 	nextWaiting,
 	type WaitingEntry,
 	waitingEntryHref,
 	waitingQueue,
 } from "../../lib/inbox";
-import { trapTab } from "../../lib/modal";
+import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
-import { QuickAnswerBody, useQuickAnswer } from "./QuickAnswer";
+import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
 import { Waited } from "./Waited";
 import { waitingActionKey } from "./WaitingCard";
 
@@ -69,9 +77,8 @@ export function openQuickAnswer(): void {
 }
 
 export function closeQuickAnswer(): void {
-	const { returnFocus } = overlayStore.getState();
-	overlayStore.setState({ open: false, returnFocus: null });
-	if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+	// 焦点在浮层卸载时归还：在那之前背后的页面还是 inert，聚焦不了
+	overlayStore.setState({ open: false });
 }
 
 /** 等你作答的队列（见 `waitingQueue`）：随线程索引、Bot 卡、通知与分钟钟更新。 */
@@ -127,6 +134,10 @@ export function QuickAnswerHost(): ReactNode {
 		nextWaitingThread: next ? () => navigate(hrefOf(next)) : undefined,
 	});
 	useWaitingTitle(queue.length);
+	// 开着浮层换了页（提示里的「打开」、通知）：不盖在新页面上
+	useEffect(() => {
+		if (pathname) return closeQuickAnswer;
+	}, [pathname]);
 	return open ? (
 		<QuickAnswerOverlay queue={queue} onClose={closeQuickAnswer} />
 	) : null;
@@ -151,12 +162,18 @@ export function WaitingPill(): ReactNode {
 	);
 }
 
+/** 这张卡等的请求：工作线程为最新的未解决通知，Bot 卡为它的通知；通知还没到或已滚出列表时没有。 */
+function requestOf(e: WaitingEntry): string | undefined {
+	return e.input?.id ?? e.card?.notificationId;
+}
+
 /**
- * 一张卡的身份：同一线程再次进入等待（等待起点变了）或换了一个待答请求（通知 id 变了：同线程几个请求并存时答掉一个、
- * 新一轮的通知晚于线程状态到达）都算新卡。
+ * 一张卡的身份：同一线程换了一个待答请求（通知 id 变了：几个请求并存时答掉一个、新一轮的提问）算新卡；没有请求 id 时
+ * 按等待起点，再次进入等待算新卡。
  */
 function cardId(e: WaitingEntry): string {
-	return `${e.key}@${e.since}#${e.input?.id ?? e.card?.notificationId ?? ""}`;
+	const req = requestOf(e);
+	return req ? `${e.key}#${req}` : `${e.key}@${e.since}`;
 }
 
 /** 可一触作答时的通知与问题；复杂审批、守门人与没有快答的线程为 null（只给「去处理」）。 */
@@ -176,23 +193,38 @@ function quickOf(
 		: null;
 }
 
-type Cursor = { key: string; since: number };
-
-/** 当前显示的一项：游标所在的项；它已出列时取队列里排在它后面的下一项，再没有就回到队首。 */
-function currentOf(
+/** 换卡时的下一张：队列里排在 `from` 之后的第一张别的卡，没有就回到队首；`from` 为空取队首。 */
+function nextAfter(
 	visible: readonly WaitingEntry[],
-	cursor: Cursor | null,
+	from: WaitingEntry | null,
 ): WaitingEntry | undefined {
-	if (!cursor) return visible[0];
+	if (!from) return visible[0];
+	const others = visible.filter((e) => cardId(e) !== cardId(from));
 	return (
-		visible.find((e) => e.key === cursor.key) ??
-		visible.find(
-			(e) =>
-				e.since > cursor.since ||
-				(e.since === cursor.since && e.key > cursor.key),
-		) ??
-		visible[0]
+		others.find(
+			(e) => (e.since - from.since || e.key.localeCompare(from.key)) >= 0,
+		) ?? others[0]
 	);
+}
+
+/**
+ * 正在看的卡在队列里的最新样子；已在别处作答、撤回或过期时为 undefined。
+ * 卡出现时通知还没到的，通知到了仍是同一张；同一线程来了更新的请求时，旧请求没解决就仍有效。
+ */
+function liveOf(
+	visible: readonly WaitingEntry[],
+	card: WaitingEntry,
+	open: boolean,
+): WaitingEntry | undefined {
+	const id = cardId(card);
+	const same = visible.find((e) => cardId(e) === id);
+	if (same) return same;
+	const turn = visible.find(
+		(e) => e.key === card.key && e.since === card.since,
+	);
+	if (!turn) return undefined;
+	if (!requestOf(card)) return turn;
+	return open ? card : undefined;
 }
 
 export function QuickAnswerOverlay({
@@ -205,18 +237,44 @@ export function QuickAnswerOverlay({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const now = useSharedClock(60_000);
+	const hostRef = useRef<HTMLDivElement>(null);
 	const ref = useRef<HTMLDivElement>(null);
-	// 本次答完的卡：不等服务端的状态推送回来就先显示下一项
+	const [root] = useState(overlayRoot);
+	// 本次答完的卡：不等服务端的状态推送回来就先出列
 	const [answered, setAnswered] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
-	const [cursor, setCursor] = useState<Cursor | null>(null);
 	const visible = useMemo(
 		() => queue.filter((e) => !answered.has(cardId(e))),
 		[queue, answered],
 	);
-	const current = currentOf(visible, cursor);
-	const id = current ? cardId(current) : null;
+	// 正在看的卡，只在主人作答、跳过或点「下一条」时换（`advance`），队列变化不换。为空：打开以来的都答完了
+	const [slot, setSlot] = useState<{
+		card: WaitingEntry | null;
+		advance: boolean;
+	}>(() => ({ card: queue[0] ?? null, advance: false }));
+	const card = slot.advance
+		? (nextAfter(visible, slot.card) ?? null)
+		: slot.card;
+	const request = card ? requestOf(card) : undefined;
+	const unresolved = useNotifications((s) =>
+		s.items.some((n) => n.id === request && !inputAnswered(n)),
+	);
+	// 自己的作答还没返回时，它从队列里消失多半就是这次作答的结果：等回执，不当成别处作答
+	const answering = useAnswering(request);
+	const current = card
+		? (liveOf(visible, card, unresolved) ?? (answering ? card : undefined))
+		: undefined;
+	// 换到下一张；或卡出现之后通知才到，从此按这个请求认它
+	if (slot.advance || (!request && current && requestOf(current)))
+		setSlot({ card: current ?? card, advance: false });
+	const gone = card !== null && !current;
+	const following = nextAfter(visible, current ?? card);
+	const id = current
+		? cardId(current)
+		: card
+			? `gone:${cardId(card)}`
+			: "empty";
 	const desktop = isDesktopAsk(current?.card ?? current?.input);
 	const quick = current && !desktop ? quickOf(current) : null;
 
@@ -224,7 +282,17 @@ export function QuickAnswerOverlay({
 	const held = useRef(new Set<string>());
 	const armed = useRef<string | null>(null);
 	const idRef = useRef(id);
-	const pick = useRef<((option: number) => void) | null>(null);
+	const pick: PickRef = useRef(null);
+	useLayoutEffect(() => {
+		const host = hostRef.current;
+		if (!host) return;
+		const release = pushModal(host);
+		return () => {
+			release();
+			const { returnFocus } = overlayStore.getState();
+			if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+		};
+	}, []);
 	useLayoutEffect(() => {
 		idRef.current = id;
 		armed.current = held.current.size === 0 ? id : null;
@@ -233,23 +301,52 @@ export function QuickAnswerOverlay({
 		if (el && !el.contains(document.activeElement))
 			el.focus({ preventScroll: true });
 	}, [id]);
+	// 最近一次按下时、以及这串连击的第一下时显示的卡
+	const pressed = useRef<string | null>(null);
+	const clicking = useRef<string | null>(null);
 	useEffect(() => {
 		// 松键可能发生在焦点之外（按钮被禁用的那一刻）：在文档上记松开，只用于解除按键保护，不分发任何操作
 		const up = (e: KeyboardEvent) => {
-			held.current.delete(e.code || e.key);
+			// macOS 上按着 ⌘ 时别的键不发 keyup：⌘ 松开就当都松开了
+			if (e.key === "Meta") held.current.clear();
+			else held.current.delete(e.code || e.key);
 			if (held.current.size === 0) armed.current = idRef.current;
 		};
 		const reset = () => {
 			held.current.clear();
 			armed.current = idRef.current;
 		};
+		const down = () => {
+			pressed.current = idRef.current;
+		};
 		document.addEventListener("keyup", up, true);
+		document.addEventListener("pointerdown", down, true);
 		window.addEventListener("blur", reset);
 		return () => {
 			document.removeEventListener("keyup", up, true);
+			document.removeEventListener("pointerdown", down, true);
 			window.removeEventListener("blur", reset);
 		};
 	}, []);
+
+	/** 指针的换卡保护：按下与松开之间换了卡（触屏的点按落在松开时那个位置上的按钮），或双击的后几下落到了新卡上。 */
+	const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+		// 键盘与辅助技术的激活没有按下的过程，键盘由 onKeyDown 把关
+		if (e.detail === 0) return;
+		const down = pressed.current;
+		pressed.current = null;
+		if (e.detail === 1) clicking.current = id;
+		// 连点「跳过」是在一张张翻，不拦
+		const skipping =
+			e.target instanceof Element && e.target.closest("[data-quick-skip]");
+		if (
+			(down !== null && down !== id) ||
+			(e.detail > 1 && clicking.current !== id && !skipping)
+		) {
+			e.preventDefault();
+			e.stopPropagation();
+		}
+	};
 
 	const go = () => {
 		if (!current) return;
@@ -257,17 +354,15 @@ export function QuickAnswerOverlay({
 		onClose();
 		navigate(to);
 	};
-	const skip = () => {
-		if (!current || visible.length < 2) return;
-		const i = visible.indexOf(current);
-		const n = visible[(i + 1) % visible.length];
-		if (n) setCursor({ key: n.key, since: n.since });
-	};
-	// 作答的提交可能晚于跳过才返回：按提交时的那张卡出列，不动当前显示的卡
-	const done = (e: WaitingEntry) => {
+	const advance = () => setSlot({ card: current ?? card, advance: true });
+	// 作答的提交可能晚于跳过才返回：按提交时的那张卡出列，不动当前显示的卡。得到 409 是别处先答了，不换卡
+	const done = (e: WaitingEntry, elsewhere: boolean) => {
 		const k = cardId(e);
-		setCursor((c) => c ?? { key: e.key, since: e.since });
 		setAnswered((s) => new Set(s).add(k));
+		if (!elsewhere)
+			setSlot((s) =>
+				s.card && cardId(s.card) === k ? { card: s.card, advance: true } : s,
+			);
 	};
 
 	const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -306,13 +401,20 @@ export function QuickAnswerOverlay({
 			e.preventDefault();
 			if (!ready) return;
 			const option = quick.quick.options[Number(e.key) - 1];
-			if (option) pick.current?.(option.i);
+			if (option && pick.current?.id === quick.id) pick.current.run(option.i);
 		}
 	};
 
-	const index = current ? visible.indexOf(current) + 1 : 0;
-	return (
-		<div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(12vh,calc(var(--safe-top)+1rem))] pb-[max(1rem,var(--safe-bottom))]">
+	const index = current
+		? visible.findIndex((e) => e.key === current.key) + 1
+		: 0;
+	return createPortal(
+		<div
+			ref={hostRef}
+			// 含遮罩：换成矮一截的说明后，松开的位置可能已在遮罩上，不能把浮层关掉
+			onClickCapture={onClickCapture}
+			className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(12vh,calc(var(--safe-top)+1rem))] pb-[max(1rem,var(--safe-bottom))]"
+		>
 			<button
 				type="button"
 				aria-label={t("common.close")}
@@ -335,7 +437,7 @@ export function QuickAnswerOverlay({
 					<span className="min-w-0 flex-1 truncate font-medium text-fg">
 						{t("attention.quick.title")}
 					</span>
-					{current && (
+					{index > 0 && (
 						<span
 							data-quick-count=""
 							aria-live="polite"
@@ -353,7 +455,7 @@ export function QuickAnswerOverlay({
 				</header>
 				{current ? (
 					<EntryBody
-						key={id ?? ""}
+						key={id}
 						entry={current}
 						quick={quick}
 						desktop={desktop}
@@ -362,21 +464,49 @@ export function QuickAnswerOverlay({
 						onDone={done}
 					/>
 				) : (
-					<p className="m-0 px-4 py-6 text-center text-muted text-sm">
-						{t("attention.quick.empty")}
-					</p>
+					<div
+						role="status"
+						data-quick-gone={gone ? "" : undefined}
+						className="flex flex-col gap-1.5 px-4 py-6 text-center text-muted text-sm"
+					>
+						{gone && card && (
+							<span className="truncate font-medium text-fg">
+								{titleOf(card, t)}
+							</span>
+						)}
+						<span>
+							{gone
+								? t("attention.quick.gone")
+								: following
+									? t("attention.quick.pill", { count: visible.length })
+									: t("attention.quick.empty")}
+						</span>
+					</div>
+				)}
+				{!current && following && (
+					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
+						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
+							{t("attention.quick.hintGone")}
+						</span>
+						<Button key={id} data-quick-next="" onClick={advance}>
+							{t("attention.quick.next")}
+							<Icon name="chevronRight" size={12} aria-hidden />
+						</Button>
+					</footer>
 				)}
 				{current && (
 					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
 							{t(quick ? "attention.quick.hintQuick" : "attention.quick.hint")}
 						</span>
-						{visible.length > 1 && (
-							<Button variant="ghost" onClick={skip}>
+						{following && (
+							<Button variant="ghost" data-quick-skip="" onClick={advance}>
 								{t("attention.quick.skip")}
 							</Button>
 						)}
 						<Button
+							// 换卡就换一个按钮：在上一张卡上按下的空格，松开时不会激活它
+							key={id}
 							variant={quick ? "secondary" : "accent"}
 							data-quick-go=""
 							onClick={go}
@@ -387,9 +517,21 @@ export function QuickAnswerOverlay({
 					</footer>
 				)}
 			</div>
-		</div>
+		</div>,
+		root,
 	);
 }
+
+function titleOf(e: WaitingEntry, t: TFunction): string {
+	return e.card
+		? e.card.title
+		: parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
+}
+
+/** 当前卡的键盘作答入口，带着它所属的通知 id。 */
+type PickRef = {
+	current: { id: string; run(option: number): void } | null;
+};
 
 function EntryBody({
 	entry,
@@ -404,13 +546,11 @@ function EntryBody({
 	/** 桌面请求：只给「去处理」，标出要去电脑上操作 */
 	desktop: boolean;
 	now: number;
-	pick: { current: ((option: number) => void) | null };
-	onDone: (entry: WaitingEntry) => void;
+	pick: PickRef;
+	onDone: (entry: WaitingEntry, elsewhere: boolean) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const title = entry.card
-		? entry.card.title
-		: parseTitleCard(entry.thread?.title ?? "").text || t("thread.untitled");
+	const title = titleOf(entry, t);
 	const preview = entry.card ? entry.card.summary : (entry.input?.body ?? "");
 	return (
 		<div
@@ -437,7 +577,7 @@ function EntryBody({
 					id={quick.id}
 					quick={quick.quick}
 					pick={pick}
-					onDone={() => onDone(entry)}
+					onDone={(elsewhere) => onDone(entry, elsewhere)}
 				/>
 			) : (
 				preview && (
@@ -458,13 +598,16 @@ function QuickBody({
 }: {
 	id: string;
 	quick: AttentionQuickAnswer;
-	pick: { current: ((option: number) => void) | null };
-	onDone: () => void;
+	pick: PickRef;
+	onDone: (elsewhere: boolean) => void;
 }): ReactNode {
 	const state = useQuickAnswer(id, onDone);
 	useLayoutEffect(() => {
-		pick.current = (option) => {
-			if (state.busy === null) void state.pick(option);
+		pick.current = {
+			id,
+			run: (option) => {
+				if (state.busy === null) void state.pick(option);
+			},
 		};
 		return () => {
 			pick.current = null;

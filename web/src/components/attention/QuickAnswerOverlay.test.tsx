@@ -1,6 +1,6 @@
 /**
- * 快答浮层（T05）与等待队列的应用级接线（T10、T19）：T60「审代码时两条线程待答、手机先答一条」——另一端作答即时撤卡、
- * 浮层不替它调答题接口；数字键作答且按键不落到新卡；输入法组字中的回车不响应；Esc 还焦点；预览不发 focus、不标已读；标题计数。
+ * 快答浮层（T05）与等待队列的应用级接线（T10、T19）：T60「审代码时两条线程待答、手机先答一条」——另一端作答后原处
+ * 说明、不自动换卡，怎么按都不提交，点「下一条」才换；数字键作答且按键、点按都不落到新卡；输入法组字中的回车不响应；Esc 还焦点；预览不发 focus、不标已读；标题计数。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -10,12 +10,14 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas, Thread } from "../../api/client";
+import type { ExtensionUiRequestOf } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
+import { UiRequestCard } from "../thread/UiRequestCard";
 import {
 	closeQuickAnswer,
 	openQuickAnswer,
@@ -62,6 +64,8 @@ function input(id: string, threadId: string, waitedMin: number) {
 /** 答题接口的调用（按通知 id） */
 let answers: string[] = [];
 let reads = 0;
+/** 答题接口回 409（已在别处作答） */
+let resolved = false;
 /** Bot 卡（`GET assistant/attention`） */
 let waiting: Schemas["AttentionWaiting"][] = [];
 /** 设了就让答题接口等它放行（慢网络） */
@@ -94,6 +98,7 @@ function mount() {
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={["/inbox"]}>
 				<input aria-label="草稿" defaultValue="写到一半" />
+				<Link to="/stats">换页</Link>
 				<Routes>
 					<Route path="*" element={<Where />} />
 				</Routes>
@@ -113,6 +118,11 @@ beforeEach(() => {
 		if (m?.[1]) {
 			answers.push(m[1]);
 			if (answerGate) await answerGate;
+			if (resolved)
+				return Response.json(
+					{ code: "input_resolved", message: "" },
+					{ status: 409 },
+				);
 			return Response.json({ threadId: "x" });
 		}
 		if (path === "/api/v1/assistant/attention")
@@ -131,6 +141,7 @@ afterEach(() => {
 	act(() => closeQuickAnswer());
 	waiting = [];
 	answerGate = null;
+	resolved = false;
 	indexStore.getState().setAll([], 0);
 	notificationsStore.setState({ items: [], unread: 0, toasts: [] });
 	vi.unstubAllGlobals();
@@ -140,24 +151,184 @@ afterEach(() => {
 
 const card = () => document.querySelector("[data-quick-card]");
 const dialog = () => screen.getByRole("dialog");
+const gone = () => document.querySelector("[data-quick-gone]");
+const elsewhere = (id: string) =>
+	act(() => notificationsStore.getState().onResolved([id], Date.now()));
+const press = (key: string, init: KeyboardEventInit = {}) => {
+	const code = /^\d$/.test(key) ? `Digit${key}` : key;
+	fireEvent.keyDown(document.activeElement ?? dialog(), { key, code, ...init });
+	fireEvent.keyUp(document.activeElement ?? dialog(), { key, code });
+};
+/** 提交是异步的：留出请求发出的时间再断言没有发 */
+const settle = () => act(() => new Promise((r) => setTimeout(r, 30)));
+/** 真的鼠标 / 触屏点按（`detail` 为连击次数；键盘与读屏的激活为 0） */
+const tap = (el: Element, detail = 1) => {
+	fireEvent.pointerDown(el);
+	fireEvent.click(el, { detail });
+};
 
 describe("快答浮层", () => {
-	it("另一端答掉当前一条：即时撤卡、显示下一条，浮层不调答题接口；预览不发 focus、不标已读", async () => {
+	it("另一端答掉当前一条：原处说明、不换成下一张审批，按键与点击都不提交；点「下一条」后才能作答", async () => {
 		const focus = vi.spyOn(realtime, "focus");
 		mount();
 		act(() => openQuickAnswer());
 		// 等得最久的在前
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
 		expect(dialog()).toHaveTextContent("第 1 / 2 项");
+		const oldYes = screen.getByRole("button", { name: "是" });
 		// 手机先答了 a：WS notifications.resolved 先到，线程状态还没变
-		act(() => notificationsStore.getState().onResolved(["n-a"], Date.now()));
-		expect(card()?.getAttribute("data-quick-card")).toBe("thread:b");
-		expect(dialog()).toHaveTextContent("第 1 / 1 项");
+		elsewhere("n-a");
+		expect(card()).toBeNull();
+		expect(gone()).toHaveTextContent("线程 a");
+		expect(gone()).toHaveTextContent("已在别处作答");
+		press("1");
+		press("Enter");
+		press("1", { repeat: true });
+		fireEvent.click(oldYes, { detail: 1 });
+		expect(screen.queryByRole("button", { name: "是" })).toBeNull();
+		await settle();
+		// 晚几秒再按也一样：不靠冷却时间
+		vi.spyOn(performance, "now").mockReturnValue(performance.now() + 60_000);
+		vi.spyOn(Date, "now").mockReturnValue(NOW + 60_000);
+		press("1");
+		await settle();
 		expect(answers).toEqual([]);
+		expect(gone()).not.toBeNull();
+		// 预览不发 focus、不标已读，不切路由
 		expect(focus).not.toHaveBeenCalled();
 		expect(reads).toBe(0);
-		// 不切路由
 		expect(screen.getByTestId("where")).toHaveTextContent("/inbox");
+
+		tap(screen.getByRole("button", { name: "下一条" }));
+		expect(card()?.getAttribute("data-quick-card")).toBe("thread:b");
+		expect(dialog()).toHaveTextContent("第 1 / 1 项");
+		press("1");
+		await waitFor(() => expect(answers).toEqual(["n-b"]));
+	});
+
+	it("线程离开等你状态（撤回、过期）同样不换卡；连续几张都在别处被答掉，一直停在说明上", async () => {
+		indexStore.getState().setAll([th("a", 20), th("b", 9), th("c", 5)], 1);
+		notificationsStore.setState({
+			items: [
+				input("n-c", "c", 5),
+				input("n-b", "b", 9),
+				input("n-a", "a", 20),
+			],
+			loaded: true,
+		});
+		mount();
+		act(() => openQuickAnswer());
+		act(() =>
+			indexStore
+				.getState()
+				.patch([{ ...th("a", 20), state: "working" }], [], 2),
+		);
+		press("1");
+		elsewhere("n-b");
+		press("1");
+		expect(gone()).toHaveTextContent("线程 a");
+		tap(screen.getByRole("button", { name: "下一条" }));
+		expect(card()?.getAttribute("data-quick-card")).toBe("thread:c");
+		elsewhere("n-c");
+		press("1");
+		await settle();
+		expect(gone()).toHaveTextContent("线程 c");
+		expect(screen.queryByRole("button", { name: "下一条" })).toBeNull();
+		expect(answers).toEqual([]);
+	});
+
+	it("作答得到 409（别处先答了）：不自动换卡，接着按也不提交", async () => {
+		resolved = true;
+		mount();
+		act(() => openQuickAnswer());
+		press("1");
+		await waitFor(() => expect(gone()).toHaveTextContent("线程 a"));
+		press("1");
+		await settle();
+		expect(answers).toEqual(["n-a"]);
+	});
+
+	it("同一线程来了新的审批：不顶掉正在看的那张，答的是原来那条", async () => {
+		mount();
+		act(() => openQuickAnswer());
+		act(() =>
+			notificationsStore.setState((s) => ({
+				items: [
+					{
+						...input("n-a2", "a", 0),
+						quickAnswer: {
+							...input("n-a2", "a", 0).quickAnswer,
+							question: "允许 rm -rf？",
+						},
+					},
+					...s.items,
+				],
+			})),
+		);
+		expect(dialog()).not.toHaveTextContent("rm -rf");
+		press("1");
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+	});
+
+	it("换卡前按下、换卡后松开的点按不算点在新卡上", async () => {
+		const release = delayAnswer();
+		mount();
+		act(() => openQuickAnswer());
+		press("1");
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+		// 手指已按在浮层上，这时上一张的回执到了、换成 b
+		fireEvent.pointerDown(dialog());
+		await act(async () => release());
+		await waitFor(() =>
+			expect(card()?.getAttribute("data-quick-card")).toBe("thread:b"),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "是" }), { detail: 1 });
+		await settle();
+		expect(answers).toEqual(["n-a"]);
+		tap(screen.getByRole("button", { name: "是" }));
+		await waitFor(() => expect(answers).toEqual(["n-a", "n-b"]));
+	});
+
+	it("双击「下一条」：第二下落在新卡的选项上也不作答", async () => {
+		mount();
+		act(() => openQuickAnswer());
+		elsewhere("n-a");
+		tap(screen.getByRole("button", { name: "下一条" }), 1);
+		tap(screen.getByRole("button", { name: "是" }), 2);
+		await settle();
+		expect(answers).toEqual([]);
+		tap(screen.getByRole("button", { name: "是" }), 1);
+		await waitFor(() => expect(answers).toEqual(["n-b"]));
+	});
+
+	it("按着时卡被别处答掉，松开落在遮罩上：浮层不关", () => {
+		mount();
+		act(() => openQuickAnswer());
+		fireEvent.pointerDown(screen.getByRole("button", { name: "是" }));
+		elsewhere("n-a");
+		const scrim = dialog().parentElement?.firstElementChild as HTMLElement;
+		fireEvent.click(scrim, { detail: 1 });
+		expect(gone()).not.toBeNull();
+		tap(scrim);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("浮层开着时本页来了文字提问：焦点不被抢走，数字键答的仍是浮层里的卡", async () => {
+		const req: ExtensionUiRequestOf<"input"> = {
+			type: "extension_ui_request",
+			id: "ui-1",
+			method: "input",
+			title: "部署到哪",
+		};
+		const { unmount } = mount();
+		act(() => openQuickAnswer());
+		const overlay = dialog();
+		const page = render(<UiRequestCard threadId="T-ui" req={req} queued={0} />);
+		expect(document.activeElement).toBe(overlay);
+		press("1");
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+		page.unmount();
+		unmount();
 	});
 
 	it.each(["本地先到", "跨轮回执", "服务端先到"])(
@@ -299,7 +470,7 @@ describe("快答浮层", () => {
 		await waitFor(() => expect(answers).toEqual(["n-plain"]));
 	});
 
-	it("同一线程两个待答请求，另一端答掉新的那个：线程不出列，换成旧的那个请求作答", async () => {
+	it("同一线程两个待答请求，另一端答掉新的那个：线程不出列，点「下一条」后作答旧的那个", async () => {
 		indexStore.getState().setAll([th("a", 20)], 1);
 		notificationsStore.setState({
 			items: [input("n-a2", "a", 5), input("n-a1", "a", 20)],
@@ -308,7 +479,10 @@ describe("快答浮层", () => {
 		mount();
 		act(() => openQuickAnswer());
 		expect(dialog()).toHaveTextContent("第 1 / 1 项");
-		act(() => notificationsStore.getState().onResolved(["n-a2"], Date.now()));
+		elsewhere("n-a2");
+		press("1");
+		expect(card()).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "下一条" }));
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
 		expect(document.title).toBe("(1) Oryn");
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
@@ -399,6 +573,14 @@ describe("快答浮层", () => {
 			shiftKey: true,
 		});
 		expect(document.activeElement).toBe(go);
+	});
+
+	it("开着浮层时换了页（提示里的「打开」）：浮层关掉，不盖在新页面上", () => {
+		mount();
+		act(() => openQuickAnswer());
+		fireEvent.click(screen.getByText("换页"));
+		expect(screen.getByTestId("where")).toHaveTextContent("/stats");
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("Esc 关闭并把焦点还给唤出前的元素，草稿不动", () => {

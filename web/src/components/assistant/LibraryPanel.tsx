@@ -7,7 +7,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
-import { ApiError, rawFetch } from "../../api/client";
+import { rawFetch } from "../../api/client";
 import {
 	type AssistantFile,
 	assistantFileContentUrl,
@@ -20,12 +20,7 @@ import {
 	officeTypeOfName,
 } from "../../lib/artifacts/office/formats";
 import { confirmAction } from "../../lib/confirm";
-import {
-	type FileSource,
-	MAX_EDIT_BYTES,
-	MAX_PREVIEW_BLOB_BYTES,
-	readCapped,
-} from "../../lib/file-source";
+import type { FileSource } from "../../lib/file-source";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import {
@@ -33,6 +28,7 @@ import {
 	openShareSheet,
 	SHARE_MAX_BYTES,
 } from "../../lib/share-sheet";
+import { storedFileSource } from "../../lib/stored-file-source";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
@@ -50,76 +46,16 @@ import {
 	tabClass,
 } from "../ui/primitives";
 
-const TEXT_MIME =
-	/^text\/|^application\/(json|xml|yaml|x-yaml|toml|javascript|x-sh|x-ndjson)$|\+json$|\+xml$/;
-
-function readOnlyError(): Promise<never> {
-	return Promise.reject(
-		new ApiError(405, "read_only", "assistant library files are read-only"),
-	);
-}
-
-/** 单个库文件的只读来源：`FileViewer` 以文件名为路径读取它（内容接口支持 Range）。 */
+/** 单个库文件的只读来源：`FileViewer` 以文件名为路径读取它。 */
 function libraryFileSource(file: AssistantFile): FileSource {
-	const url = assistantFileContentUrl(file.id);
-	// 服务端嗅探出的 MIME 带参数（`text/plain; charset=utf-8`）；预览按不带参数的类型分流
-	const mime = file.mime.split(";")[0]?.trim().toLowerCase() ?? "";
-	const entry = {
-		path: file.name,
+	return storedFileSource({
+		id: `library:${file.id}`,
 		name: file.name,
-		type: "file" as const,
 		size: file.size,
 		mtime: file.createdAt,
-		mode: 0o444,
-		mime,
-		text: TEXT_MIME.test(mime),
-	};
-	return {
-		id: `library:${file.id}`,
-		caps: {
-			write: false,
-			mkdir: false,
-			rename: false,
-			upload: false,
-			download: true,
-		},
-		roots: async () => [],
-		list: async () => [],
-		stat: async () => entry,
-		async readText(_path, maxBytes = MAX_EDIT_BYTES) {
-			let res: Response;
-			try {
-				res = await rawFetch(url, {
-					headers: { Range: `bytes=0-${maxBytes - 1}` },
-				});
-			} catch (e) {
-				// 空文件上的 Range 请求按 RFC 9110 回 416
-				if (e instanceof ApiError && e.status === 416)
-					return { text: "", truncated: false };
-				throw e;
-			}
-			const { bytes, over } = await readCapped(res, maxBytes);
-			const truncated = over || file.size > maxBytes;
-			return {
-				text: new TextDecoder("utf-8").decode(bytes, { stream: truncated }),
-				truncated,
-			};
-		},
-		async readBlob() {
-			const { bytes, over } = await readCapped(
-				await rawFetch(url),
-				MAX_PREVIEW_BLOB_BYTES,
-			);
-			if (over)
-				throw new ApiError(413, "too_large", "file too large to preview");
-			return new Blob([bytes]);
-		},
-		write: readOnlyError,
-		mkdir: readOnlyError,
-		rename: readOnlyError,
-		remove: readOnlyError,
-		downloadUrl: () => url,
-	};
+		mime: file.mime,
+		url: assistantFileContentUrl(file.id),
+	});
 }
 
 function download(file: AssistantFile) {
@@ -372,6 +308,7 @@ export function LibraryPanel({ threadId }: { threadId: string }): ReactNode {
 						action: {
 							label: t("artifacts.menu.open"),
 							run: () => navigate(`/artifacts/${a.id}`),
+							leaves: true,
 						},
 					}),
 				(e: unknown) =>

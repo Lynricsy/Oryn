@@ -54,6 +54,7 @@ export function useTodoDispatch(projectId: string): {
 					action: {
 						label: t("projectTodos.openThread"),
 						run: () => navigate(`/t/${thread.id}`),
+						leaves: true,
 					},
 				});
 			} catch (e) {
