@@ -317,7 +317,7 @@ func TestDeliveryDropsOnlyWithheld(t *testing.T) {
 			mark(f, th)
 		})
 		assert.Contains(t, got.Message, "[Image not sent: shot.png]")
-		assert.Contains(t, got.Message, "not redacted")
+		assert.Contains(t, got.Message, "- shot.png: doesn't include every redaction")
 	})
 }
 
