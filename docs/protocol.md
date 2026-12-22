@@ -2920,7 +2920,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`DELETE /api/v1/chat-secrets/{id}?scope=&projectId=`|`deleteChatSecret`|`scope` 缺省 `global`；`project` 须带 `projectId`|204|
 
 - `ChatSecret{id, scope, projectId?, threadId?, label?, length, createdAt, updatedAt}`，从不含值。
-- 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。`threadId` 指向不可信线程时只复用在该线程里粘贴的线程级密钥（不可信线程解析不到别的）。
+- 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目，Space 的协调线程取 Space 的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。`threadId` 指向不可信线程时只复用在该线程里粘贴的线程级密钥（不可信线程解析不到别的）。
 - 同名（同作用域、同项目）不同值且没给 `overwrite` → 409 `chat_secret_exists`；`overwrite` 覆盖值与 `label`，保留 id 与 `createdAt`。名字非法 / 保留、缺必填字段、值为空或超长、`label` 超长 → 400 `invalid_request`；`projectId` / `threadId` 指向不存在的项目 / 线程 → 404 `not_found`；删除不存在的 → 404 `not_found`。`scope = thread` 时 `name` 被忽略。
 - 删除后让引用过它的线程注销（见下「删除与注销」）。
 - 全局助手：`listChatSecrets` 可读，`deleteChatSecret` 经确认卡，`createChatSecret` 拒绝（明文不能经过模型）。
@@ -2950,7 +2950,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 
 - 明文只出现在 `POST /api/v1/chat-secrets` 的请求体、`chat_secrets.value_enc`（加密）与 agent 流上的 `oryn_register_secret` 帧里；接口与列表从不返回值，消息帧、转录、`startup_frames`、实时广播与日志里只有 `@s:<id>`。
 - 协调对话（全局助手、Space 协调者）不能经宿主工具转交对话密钥：Core 执行宿主工具前会把别名还原成原值，控制面在 `coord.HostToolCall` 入口核对参数的字符串值（含嵌套），出现本对话引用过的密钥原值（含本进程注册过、之后被覆盖或删除的旧值）时不执行，回 `forbidden`，不留操作记录与意图，也不改绑密钥；核对不了（读库失败）时回 `coordinator_unavailable`、同样不执行。`computer_*` 放行（在助手的电脑上使用密钥），但意图摘要不记参数。目标线程要用密钥时，由主人在该线程的输入框里引用。
-- 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析。不可信线程只解析在它里面粘贴的线程级密钥。
+- 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析；Space 的协调线程自己没有 `project_id`，按 `spaces.project_id` 算（Space 换项目后协调 agent 重启，只按新项目注册）。不可信线程只解析在它里面粘贴的线程级密钥。
 - 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启；这段时间里控制面已不知道这个被删的值，上面对宿主工具参数的核对也认不出它。要消除得由 Core 对转交类宿主工具不还原别名。
 
 ## 线程提及
