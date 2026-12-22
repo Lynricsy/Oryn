@@ -2,6 +2,7 @@ package ids
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,19 @@ func TestFormats(t *testing.T) {
 	rt := RunnerToken()
 	assert.Regexp(t, regexp.MustCompile(`^ort_[A-Za-z0-9_-]{43}$`), rt)
 	assert.Equal(t, "ort", TokenPrefix(rt))
+}
+
+func TestIsThread(t *testing.T) {
+	id := Thread()
+	if !IsThread(id) {
+		t.Errorf("IsThread(%q) = false", id)
+	}
+	for _, bad := range []string{"", "T-", id[2:], id + "0", "x" + id, "T-{" + id[2:] + "}", "T-urn:uuid:" + id[2:],
+		"T-" + strings.Repeat("a", 36), "T-synthetic-credential-0123456789abcdef"} {
+		if IsThread(bad) {
+			t.Errorf("IsThread(%q) = true", bad)
+		}
+	}
 }
 
 func TestULIDMonotonic(t *testing.T) {
