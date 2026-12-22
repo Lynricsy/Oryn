@@ -677,6 +677,13 @@ type GateReview struct {
 	DecidedAt      *int64  `json:"decidedAt"`
 }
 
+type GateSealedRequest struct {
+	ReviewID  string `json:"reviewId"`
+	ThreadID  string `json:"threadId"`
+	Sealed    []byte `json:"sealed"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
 type GateSetting struct {
 	ID                           int64  `json:"id"`
 	Mode                         string `json:"mode"`
@@ -1997,6 +2004,16 @@ type Space struct {
 	CreatedAt  int64   `json:"createdAt"`
 	UpdatedAt  int64   `json:"updatedAt"`
 	ArchivedAt *int64  `json:"archivedAt"`
+}
+
+type SpaceNote struct {
+	SpaceID        string `json:"spaceId"`
+	OwnerNotes     string `json:"ownerNotes"`
+	OwnerRevision  int64  `json:"ownerRevision"`
+	OwnerUpdatedAt *int64 `json:"ownerUpdatedAt"`
+	Notes          string `json:"notes"`
+	NotesRevision  int64  `json:"notesRevision"`
+	NotesUpdatedAt *int64 `json:"notesUpdatedAt"`
 }
 
 type SpaceScopeNotice struct {

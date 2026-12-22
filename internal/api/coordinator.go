@@ -38,8 +38,10 @@ var coordErrStatus = map[string]int{
 	coord.CodeCoordinatorUnavailable: http.StatusConflict,
 	coord.CodeSpaceNotFound:          http.StatusNotFound,
 	coord.CodeSpaceNameTaken:         http.StatusConflict,
-	coord.CodeInvalid:                http.StatusBadRequest,
-	coord.CodeNotFound:               http.StatusNotFound,
+	// Space 笔记：修订号不符
+	coord.CodeConflict: http.StatusConflict,
+	coord.CodeInvalid:  http.StatusBadRequest,
+	coord.CodeNotFound: http.StatusNotFound,
 	// M19：助手的电脑在等待时长内没有就绪；电脑的 orb 状态不允许该操作、已删除、orbd 过旧或未就绪
 	coord.CodeComputerStarting: http.StatusConflict,
 	"invalid_state":            http.StatusConflict,

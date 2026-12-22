@@ -81,15 +81,23 @@ WHERE thread_id = (SELECT sp.thread_id FROM spaces sp WHERE sp.id = ?1)
                   WHERE c.id = thread_chat_secret_refs.secret_id AND c.scope = 'thread' AND c.thread_id = thread_chat_secret_refs.thread_id)
   AND (EXISTS (SELECT 1 FROM chat_secrets c JOIN spaces sp ON sp.project_id = c.project_id
                WHERE sp.id = ?1 AND c.scope = 'project' AND c.id = thread_chat_secret_refs.secret_id)
+    OR EXISTS (SELECT 1 FROM chat_secrets c
+               WHERE c.scope = 'project' AND c.project_id = CAST(?2 AS TEXT) AND c.id = thread_chat_secret_refs.secret_id)
     OR NOT EXISTS (SELECT 1 FROM chat_secrets c WHERE c.scope = 'global' AND c.id = thread_chat_secret_refs.secret_id))
 `
 
+type DropSpaceProjectSecretRefsParams struct {
+	SpaceID       string  `json:"spaceId"`
+	NextProjectID *string `json:"nextProjectId"`
+}
+
 // Run before a Space leaves its project (it switches, unbinds, or the project is deleted), in the same transaction. Drops
-// the coordinator thread's references that resolve to a secret of that project, and those that resolve to nothing: a
-// same-named secret of the next project must not reach the coordinator until the owner references it again. References to
-// the thread's own secrets, and to global ones no project secret shadowed, stay.
-func (q *Queries) DropSpaceProjectSecretRefs(ctx context.Context, spaceID string) error {
-	_, err := q.db.ExecContext(ctx, dropSpaceProjectSecretRefs, spaceID)
+// the coordinator thread's references that resolve to a secret of that project, those that resolve to nothing, and those a
+// same-named secret of the next project (@next_project_id; NULL = none) would take over from a global one: a secret of the
+// next project must not reach the coordinator until the owner references it again. References to the thread's own secrets,
+// and to global ones that keep resolving to the same secret, stay.
+func (q *Queries) DropSpaceProjectSecretRefs(ctx context.Context, arg DropSpaceProjectSecretRefsParams) error {
+	_, err := q.db.ExecContext(ctx, dropSpaceProjectSecretRefs, arg.SpaceID, arg.NextProjectID)
 	return err
 }
 

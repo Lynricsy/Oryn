@@ -2955,7 +2955,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - Core 命令：`{ type: "oryn_unregister_secret", secretId }` → `{ removed }`，同样不带 `id`、不登记未决、应答丢弃（旧 Core 的 `Unknown command` 同样丢弃）；客户端发来 → `managed_by_oryn`。
 - `DELETE /api/v1/chat-secrets/{id}` 在一个事务里找出引用曾解析到被删行的线程（同 id 被更高优先级的行遮蔽的线程不算），删除该行；删除后同 id 在该线程解析不到别的行的，删掉引用，解析得到的（如删了项目密钥、还有同 id 的全局密钥）保留引用。
 - 随后对这些线程中已加载的（`threads.Service.RevokeChatSecret`）：有 agent 流的立即写 `oryn_unregister_secret`，回落到别的行的再补注册本线程引用（Core 拿到新值）；流暂时不在的记在内存里，下次就绪先注销、再补注册。注销帧已排进流、但流结束时确定没写出的，同样记回内存（不按过期命令丢弃），下次就绪（新流已就绪则立即）先注销、再补注册。没加载的线程没有 agent；引用已更新，下次就绪不会再注册它。
-- Space 换项目、解绑项目或所属项目被删除时，在同一个事务里删掉协调线程解析到旧项目密钥的引用（以及已经解析不到任何密钥的引用），即使还有同名的全局密钥。引用只记密钥名，不删的话新项目的同名密钥会未经主人重新引用就注册给协调者。线程级与本来就解析到全局密钥的引用保留；换回原项目也要重新引用。读取时的遮盖不依赖引用，旧项目的密钥在旧线程里仍被遮住。
+- Space 换项目、解绑项目或所属项目被删除时，在同一个事务里删掉协调线程解析到旧项目密钥的引用（即使还有同名的全局密钥）、已经解析不到任何密钥的引用，以及原先解析到全局密钥、但新项目有同名密钥的引用（项目优先于全局，留着就会改指新项目的密钥）。引用只记密钥名，不删的话新项目的同名密钥会未经主人重新引用就注册给协调者。线程级的引用，以及换项目后仍解析到同一个全局密钥的引用保留；换回原项目也要重新引用。这只管换项目的那一刻：之后主人在当前项目里新建与某个全局密钥同名的项目密钥，已有引用照解析顺序改指项目密钥。读取时的遮盖不依赖引用，旧项目的密钥在旧线程里仍被遮住。
 
 
 ### 安全性
@@ -4463,7 +4463,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 
 - `gate_settings`（单行，`id = 1`）：`mode ∈ ask|auto|allow`（缺省 `auto`）、`tool_rules`（JSON `[{surface, target, decision ∈ allow|ask|deny|floor}]`）、`untrusted_servers`（JSON 服务器名数组）、`quota_hourly`（100）、`quota_new_recipients_daily`（50）、`quota_per_message`（50）、`bulk_delete_threshold`（10）、`identities`、`environment`、`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）、`block_instructions`、`updated_at`。
 - `gate_recipients(bot_id, address, first_sent_at)`，PK `(bot_id, address)`：对外消息执行成功后写入，已有则不动，供「每日新收件人」计数。
-- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的原始请求）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
+- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的请求；含密钥时是 `{sealed: true, masked: <脱敏后的请求>}`，见下）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
 
 ### 判定（`internal/gate`）
 
@@ -4500,6 +4500,9 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 - 已归属令牌的 `tools/call` 严格解析（批量、畸形、压缩体拒绝），经 `egress.MCPGate` → `coord.MCPReview` 判定；不放行回 JSON-RPC error（code `-32001`，文案为 `GateResult.Text`）。未归属令牌不能调 `tools/call`；研究员令牌不经守门人。`tools/list`（含 SSE 流）剔除工具级 deny 的工具。
 - 工具注解由 `orbs.MCPToolCache` 惰性取得：成功缓存 10 分钟、失败 30 秒，`singleflight`；设置页工具清单共用同一缓存。
 - 批准后 orynd 按服务器名重放（`mcpprobe.CallTool`，只支持 Streamable HTTP）；服务器已不在配置里 → `not_available`，其它失败 → `upstream_failed`。
+- **密钥不落明文**（两个面都适用）：判定（收件人、来源、限额、指纹）用原参数；写进 `gate_reviews`、卡面、`coord_actions`、`gate_recipients`、服务日志与发给审查模型的内容（参数、目标、主人原话与设置）先脱敏，占位符与取值同「Space 协调者的读取脱敏」：密钥库、全部命名对话密钥、本对话引用的密钥与可识别格式；编码、拆分后的变形值认不出来。取不到密钥或有一条解不开时按守门人自身出错处理：不执行、不写记录、不出卡，把原因回给 Bot。
+- **加密原文**：占位符反推不出原值，所以含密钥、又能被批准的请求另存一份到 `gate_sealed_requests{review_id, thread_id, sealed, expires_at}`，用主密钥加密，附加数据绑定记录 id 与归属、目标、指纹、脱敏请求、卡面的摘要：挪到别的记录或改了卡面都解不开。批准时先解密核对再执行；原文不在、过期或对不上时记 `failed`，不执行。记录一离开 `queued` / `carded`，触发器在同一事务里删除原文；对话删除时级联删除；另有 7 天上限（排队太久的不再出卡），启动时与每小时清扫。没有接口返回它。
+- 升级前留下的待批卡，`request` 就是原文，没有加密行：照旧按它执行，作答后不改写。旧记录里可能仍有明文，不自动清理。含密钥的新记录多包了一层，回退到旧版本后批准会失败，不会把占位符发出去。
 
 ### oryn 面
 
@@ -6930,3 +6933,25 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
   - 协调者仍可以按 `scheduleId` 或 `threadId` 暂停、删除自己设的这类定时，结果不含名称与提示词；恢复与修改仍是 `forbidden`。
   - 升级时按操作记录回填现有定时的归属。操作记录只留 90 天，更早设的查不到归属，不会自动暂停。
   - 删除 Space 时协调者随之消失，它设的线程内定时照旧保留并归主人。
+
+## Space 笔记
+
+每个 Space 有两份笔记（`space_notes` 表，每份 ≤4000 字），信任级别不同：
+
+|字段|谁写|在协调者那里|
+|---|---|---|
+|`ownerNotes`|主人（网页）|与 `goal` 同级，进入系统提示词的指令部分（`## Owner's notes for this Space`）|
+|`notes`|协调者（`update_space_notes` 整体改写），主人可以清空|不可信数据：恒在系统提示词末尾的 `<space-notes-data revision="N">` 里，`<`、`>`、`&` 转义|
+
+|方法与路径|operationId|对 Bot|请求|响应|
+|---|---|---|---|---|
+|`GET /api/v1/spaces/{id}/notes`|`getSpaceNotes`|read|—|`SpaceNotes{ownerNotes, ownerRevision, ownerUpdatedAt?, notes, notesRevision, notesUpdatedAt?}`|
+|`PUT /api/v1/spaces/{id}/notes/owner`|`putSpaceOwnerNotes`|deny|`{text, baseRevision}`|`SpaceNotes`|
+|`DELETE /api/v1/spaces/{id}/notes/coordinator?baseRevision=`|`clearSpaceAgentNotes`|deny|—|`SpaceNotes`|
+
+- **修订号**：每份各一个，从 0 开始，每次写入（含清空）加一。`baseRevision` 与当前值不符 → 409 `conflict`，不写入。主人清空之后，协调者手里基于旧版的改写会被拒绝，清掉的内容不会写回来。
+- **协调者的工具**（只在 Space 协调者的工具表里）：`read_space_notes{}` 返回两份的最新内容与修订号；`update_space_notes{text, baseRevision}` 改写自己的那份，每次调用无论成败记一条 `update_space_notes` 操作记录，限 10 次 / 10 分钟、200 次 / 24 小时。没有写 `ownerNotes` 的工具。
+- **脱敏**：`notes` 载入系统提示词与经 `read_space_notes` 返回之前都先脱敏（规则同线程内容）；取不到脱敏用的密钥时，系统提示词里只写原因、agent 照常启动，`read_space_notes` 报 `coordinator_unavailable`。`ownerNotes` 与 `goal` 一样原样给出。
+- **载入**：agent 每次启动时载入两份。主人改写或清空后，agent 在静止时停下，下一条命令以新的系统提示词启动；重启不触发回合。协调者自己改写后不重启，系统提示词里的那份因此可能较旧，`/clear` 或上下文压缩之后用 `read_space_notes` 取最新的。
+- **WS** `space_notes.changed{spaceId}`：任一份变了，发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次。
+- 界面把 `notes` 按纯文本显示，不渲染 Markdown。
