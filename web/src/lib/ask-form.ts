@@ -1142,6 +1142,36 @@ export function resolveAskFormDoc(
 
 // ---------------------------------------------------------------- 状态初始化、校验与提交
 
+/**
+ * 问这个字段的文字，最贴近的在前：自己的标签；没有标签的（分组选项、裸输入框）取它前面最近的标题或段落，再是分节标题。
+ * 一节只有这一个字段时，有标签也带上分节标题。
+ */
+export function fieldPrompts(doc: AskFormDoc, field: AskFormField): string[] {
+	const flat = (blocks: readonly AskFormBlock[]): AskFormBlock[] =>
+		blocks.flatMap((b) =>
+			b.kind === "details"
+				? [{ kind: "paragraph", nodes: b.summary }, ...flat(b.blocks)]
+				: [b],
+		);
+	for (const section of doc.sections) {
+		const blocks = flat(section.blocks);
+		const at = blocks.findIndex(
+			(b) => b.kind === "field" && b.field.name === field.name,
+		);
+		if (at < 0) continue;
+		const before = blocks
+			.slice(0, at)
+			.findLast((b) => b.kind === "heading" || b.kind === "paragraph");
+		const alone = blocks.filter((b) => b.kind === "field").length === 1;
+		const nodes =
+			field.label.length > 0
+				? [field.label, ...(alone ? [section.title] : [])]
+				: [before && "nodes" in before ? before.nodes : [], section.title];
+		return nodes.map((n) => richNodesToPlainText(n).trim()).filter(Boolean);
+	}
+	return [];
+}
+
 /** 表单没有自己的标题：取第一个分节标题、小标题、段落或字段题干，用来说明是哪一条提问；都没有时为空。 */
 export function askFormTitle(doc: AskFormDoc): string {
 	for (const { title, blocks } of doc.sections) {
