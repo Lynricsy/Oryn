@@ -129,7 +129,8 @@ export function useCommandMenu(
 				submit: !hint,
 			});
 		}
-		for (const c of server) {
+		// 协调对话只列白名单里的客户端命令：Core 公布的命令（/ssh、/browser、/commit…）在协调宿主上用不了
+		for (const c of scope === "coordinator" ? [] : server) {
 			if (seen.has(c.name) || hiddenFromMenu(c)) continue;
 			seen.add(c.name);
 			const takesArgs = Boolean(c.allowArgs || c.subcommands?.length);
@@ -159,7 +160,10 @@ export function useCommandMenu(
 
 	const client = clientShown(name);
 	const known =
-		client || (serverCmd !== undefined && !hiddenFromMenu(serverCmd));
+		client ||
+		(scope !== "coordinator" &&
+			serverCmd !== undefined &&
+			!hiddenFromMenu(serverCmd));
 	const entries: MenuEntry[] = [];
 	if (known) {
 		for (const sub of serverCmd?.subcommands ?? []) {
