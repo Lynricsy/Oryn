@@ -280,6 +280,37 @@ func TestSpaceProjectRepoURLWithoutUserinfo(t *testing.T) {
 	assert.Contains(t, e.call(e.assistant(), ToolListProjects, `{}`, true).Text, "user:pw@")
 }
 
+// brokenTargets 只读得出 reader 自己的密钥：别的线程一律失败，失败的就是调用里给的那个 id。
+type brokenTargets struct {
+	fakeReadSecrets
+	reader string
+}
+
+func (b brokenTargets) ThreadSecretsStrict(_ context.Context, id string) ([]secrets.ChatValue, error) {
+	if id == b.reader {
+		return nil, nil
+	}
+	return nil, errors.New("db closed")
+}
+
+// threadId 是模型给的，可能误填了凭据：取不到脱敏用的密钥时，服务日志只记格式合法的线程 id。
+func TestRedactUnavailableLogsOnlyValidThreadID(t *testing.T) {
+	logs := captureLogs(t)
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	target := e.spaceWork(chat)
+	e.c.SetReadSecrets(brokenTargets{reader: chat.ID}, nil)
+	for _, bad := range []string{fakeVaultSecret, "T-" + fakeFormat} {
+		r := e.call(chat, ToolReadThread, `{"threadId":"`+bad+`"}`, true)
+		assert.True(t, r.IsError)
+		assert.NotContains(t, logs.String(), bad)
+	}
+	assert.Contains(t, logs.String(), "db closed", "失败原因仍要记")
+	assert.Contains(t, logs.String(), invalidThreadIDLog)
+	e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
+	assert.Contains(t, logs.String(), "thread="+target.ID)
+}
+
 func TestSpaceThreadURIRedacts(t *testing.T) {
 	l := newLeakySpace(t)
 	target := l.target().Replace("<T>")
