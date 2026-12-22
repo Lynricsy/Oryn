@@ -13275,9 +13275,12 @@ type HealthResponse struct {
 // ImageContent defines model for ImageContent.
 type ImageContent struct {
 	// Data base64
-	Data     string           `json:"data"`
-	MimeType string           `json:"mimeType"`
-	Type     ImageContentType `json:"type"`
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
+
+	// OrynRef 这张内联图片是哪个附件：附件 id、文件库文件 id，没有上传时是草稿附件条目的 key。用来判断它能不能发送，交给 agent 之前删除
+	OrynRef *string          `json:"orynRef,omitempty"`
+	Type    ImageContentType `json:"type"`
 }
 
 // ImageContentType defines model for ImageContent.Type.

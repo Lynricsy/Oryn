@@ -380,3 +380,50 @@ func TestE2EWithheldLineage(t *testing.T) {
 	assert.Equal(t, "attachment_withheld", send(conv, "files", "lineage-lib", copied))
 	require.Eventually(t, func() bool { return !onHost() }, 30*time.Second, 50*time.Millisecond, "同源的文件从宿主撤掉")
 }
+
+// 新建线程受理之后、orb 还没起来时主人才打码：文字、无关的附件与内联图片照常到 agent，只少了那张图，消息里写明缺了什么。
+func TestE2EWithheldAfterAccepted(t *testing.T) {
+	s, _ := newM9Stack(t)
+	shot := s.upload("shot.png", "", []byte("\x89PNG\r\n\x1a\noriginal"))
+	notes := s.upload("notes.txt", "", []byte("notes"))
+	cat := s.upload("cat.png", "", []byte("\x89PNG\r\n\x1a\ncat"))
+	image := func(data, ref string) map[string]string {
+		return map[string]string{"type": "image", "mimeType": "image/png", "data": data, "orynRef": ref}
+	}
+	var created struct {
+		Thread threadView `json:"thread"`
+	}
+	s.rest("POST", "/api/v1/threads", map[string]any{
+		"prompt": "look [Image #1] [Image #2]", "attachments": []string{shot.ID, notes.ID, cat.ID},
+		"images":   []map[string]string{image("T1JJR0lOQUw=", shot.ID), image("Q0FU", cat.ID)},
+		"executor": map[string]any{"kind": "new_orb", "provider": "local"},
+	}, &created, 201)
+	th := created.Thread
+	s.withhold(th.ID, []string{shot.ID}, []string{"m1"})
+	ws := s.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	ws.answerAsk(th.ID)
+	th = s.idle(th.ID)
+
+	home := s.drv.HomeDir(th.OrbID)
+	files, err := filepath.Glob(filepath.Join(home, ".oryn", "threads", th.ID, "*.jsonl"))
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	var session []byte
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		require.NoError(t, err)
+		session = append(session, b...)
+	}
+	assert.NotContains(t, string(session), "T1JJR0lOQUw=", "agent 没有收到原图的内联副本")
+	assert.Contains(t, string(session), "Q0FU", "无关的内联图片照常")
+	text := s.userTexts(th.ID)[0]
+	assert.Contains(t, text, "look [未发送的图片：shot.png] [Image #1]")
+	assert.Contains(t, text, "- shot.png")
+	assert.Contains(t, text, notes.ID)
+	assert.NotContains(t, text, shot.ID)
+	dir := filepath.Join(home, ".oryn", "attachments", th.ID)
+	assert.NoDirExists(t, filepath.Join(dir, shot.ID))
+	assert.FileExists(t, filepath.Join(dir, notes.ID, "notes.txt"))
+	assert.FileExists(t, filepath.Join(dir, cat.ID, "cat.png"))
+}

@@ -896,7 +896,15 @@ export function useAttachments({
 	const sendable = shown.filter(isSendable);
 	const contents: ImageContent[] = sendable.flatMap((i) =>
 		i.image
-			? [{ type: "image", data: i.image.data, mimeType: i.image.mimeType }]
+			? [
+					{
+						type: "image",
+						data: i.image.data,
+						mimeType: i.image.mimeType,
+						// 服务端据此判断这一张能不能发送，交给 agent 之前删除
+						orynRef: i.attachment?.id ?? i.libraryFile?.id ?? i.key,
+					},
+				]
 			: [],
 	);
 	const attachmentIds = sendable.flatMap((i) =>

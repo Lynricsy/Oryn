@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,7 +144,7 @@ func TestWithheldSurvivesDraftSaves(t *testing.T) {
 	assert.Equal(t, []string{attShot}, f.withheldAmong(attShot))
 }
 
-// 受理之后、投递之前主人才打码：命令以带错误码与附件 id 的失败应答结束；没有发起方的首条提示词降级发出，但不带内联图片。
+// 受理之后、投递之前主人才打码：命令以带错误码与附件 id 的失败应答结束；没有发起方的首条提示词照样发出，只去掉它（另见 TestDeliveryDropsOnlyWithheld）。
 func TestWithheldAfterAcceptance(t *testing.T) {
 	for _, startup := range []bool{false, true} {
 		for _, down := range []bool{false, true} {
@@ -177,7 +178,8 @@ func TestWithheldAfterAcceptance(t *testing.T) {
 				close(release)
 				if startup {
 					got := recvFrame(t, a)
-					assert.Contains(t, got, "attachment delivery failed")
+					assert.Equal(t, down, strings.Contains(got, "attachment delivery failed"))
+					assert.Contains(t, got, "有图片没有随这条消息发送")
 					assert.NotContains(t, got, "SECRET")
 					return
 				}
@@ -240,4 +242,119 @@ func TestSetWithheldRejects(t *testing.T) {
 		_, err := f.s.SetWithheld(f.ctx, th.id, in)
 		requireCode(t, err, CodeInvalidComposerDraft)
 	}
+}
+
+// 首条提示词受理之后、投递之前主人才打码：只去掉不可发送的原图；无关的附件与内联图片照常交给 agent，来源不明的内联图片去掉；
+// 编号对到剩下的附件，说明里有文件名、原因与补发办法。
+func TestDeliveryDropsOnlyWithheld(t *testing.T) {
+	const attNotes, attCat = "att_00000000000000000000NOTES", "att_0000000000000000000000CAT"
+	type sentFrame struct {
+		Message string              `json:"message"`
+		Images  []map[string]string `json:"images"`
+	}
+	run := func(t *testing.T, deliver func(f *fixture, th *thread, ids []string) error, during func(f *fixture, th *thread)) (sentFrame, [][]string) {
+		f := newFixture(t, Config{})
+		th := f.thread(f.orb("ready"), StateIdle)
+		a := fakeAgent(8)
+		attach(th, a, apigen.AgentStatusReady)
+		for id, name := range map[string]string{attShot: "shot.png", attCat: "cat.png", attNotes: "notes.txt"} {
+			require.NoError(t, f.st.Q.InsertAttachment(f.ctx, db.InsertAttachmentParams{ID: id, ThreadID: &th.id, Name: name, Mime: "image/png", CreatedAt: 1}))
+		}
+		var calls [][]string
+		f.s.SetAttachments(&stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
+			calls = append(calls, ids)
+			if len(calls) == 1 {
+				during(f, th)
+			}
+			if err := deliver(f, th, ids); err != nil {
+				return nil, err
+			}
+			var out []DeliveredAttachment
+			for _, id := range ids {
+				out = append(out, DeliveredAttachment{ID: id, Path: "/att/" + id})
+			}
+			return out, nil
+		}})
+		frame := `{"type":"prompt","message":"[Image #1] 对比 [Image #2] 与 [Image #3]，见 [Attachment #3: notes.txt]、[Image #9]","images":[` +
+			`{"type":"image","mimeType":"image/png","data":"SECRET","orynRef":"` + attShot + `"},` +
+			`{"type":"image","mimeType":"image/png","data":"CAT","orynRef":"` + attCat + `"},` +
+			`{"type":"image","mimeType":"image/png","data":"UNKNOWN"}],` +
+			`"orynAttachments":["` + attShot + `","` + attCat + `","` + attNotes + `"]}`
+		th.mu.Lock()
+		f.s.queueStartupFrameLocked(th, json.RawMessage(frame), false, true, "")
+		th.mu.Unlock()
+		var got sentFrame
+		require.NoError(t, json.Unmarshal([]byte(recvFrame(t, a)), &got))
+		for _, img := range got.Images {
+			assert.NotContains(t, img, "orynRef", "不交给 agent")
+		}
+		return got, calls
+	}
+	mark := func(f *fixture, th *thread) {
+		_, err := f.setWithheld(th.id, false, []string{attShot}, []string{"m1"})
+		require.NoError(t, err)
+	}
+	check := func(f *fixture, th *thread, ids []string) error { return CheckWithheld(f.ctx, f.st.Q, th.id, ids) }
+
+	t.Run("投递途中打码", func(t *testing.T) {
+		got, calls := run(t, check, mark)
+		assert.Equal(t, [][]string{{attShot, attCat, attNotes}, {attCat, attNotes}}, calls)
+		require.Len(t, got.Images, 1)
+		assert.Equal(t, "CAT", got.Images[0]["data"])
+		assert.True(t, strings.HasPrefix(got.Message, "[未发送的图片：shot.png] 对比 [Image #1] 与 [未发送的图片]，见 [Attachment #2: notes.txt]、[Image #9]"), got.Message)
+		assert.Contains(t, got.Message, "- shot.png：没有打码")
+		assert.Contains(t, got.Message, "另有 1 张图片：无法确认")
+		assert.Contains(t, got.Message, "重新添加图片")
+		assert.NotContains(t, got.Message, attShot)
+		assert.True(t, strings.HasSuffix(got.Message, "</oryn-attachments>"), "附件块在最后，网页据此显示")
+		assert.Contains(t, got.Message, "/att/"+attNotes)
+	})
+	t.Run("附件刚投递完就打码", func(t *testing.T) {
+		got, calls := run(t, func(*fixture, *thread, []string) error { return nil }, mark)
+		assert.Len(t, calls, 2)
+		assert.Len(t, got.Images, 1)
+		assert.NotContains(t, got.Message, attShot)
+	})
+	t.Run("投递本身也失败", func(t *testing.T) {
+		got, _ := run(t, func(*fixture, *thread, []string) error { return errors.New("orbd unreachable") }, mark)
+		require.Len(t, got.Images, 1)
+		assert.Equal(t, "CAT", got.Images[0]["data"])
+		assert.Contains(t, got.Message, "shot.png")
+		assert.Contains(t, got.Message, "attachment delivery failed: orbd unreachable")
+	})
+	t.Run("没有打码", func(t *testing.T) {
+		got, _ := run(t, check, func(*fixture, *thread) {})
+		assert.Len(t, got.Images, 3, "来源不明的也照常")
+		assert.NotContains(t, got.Message, "没有随这条消息发送")
+	})
+	t.Run("英文界面", func(t *testing.T) {
+		got, _ := run(t, check, func(f *fixture, th *thread) {
+			_, err := f.st.DB.Exec(`INSERT INTO owner (id, display_name, user_handle, language, created_at) VALUES (1, 'o', x'00', 'en', 1)`)
+			require.NoError(t, err)
+			mark(f, th)
+		})
+		assert.Contains(t, got.Message, "[Image not sent: shot.png]")
+		assert.Contains(t, got.Message, "not redacted")
+	})
+}
+
+// 内联图片标着自己是哪个附件时，受理也查它：只随消息内联、没带附件 id 的同样拦得住。
+func TestWithheldInlineImageRefused(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := fakeAgent(8)
+	attach(th, a, apigen.AgentStatusReady)
+	f.attachment(attShot, &th.id)
+	_, err := f.setWithheld(th.id, false, []string{attShot, "k1"}, []string{"m1"})
+	require.NoError(t, err)
+	send := func(ref string) error {
+		return f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"x","images":[{"type":"image","data":"D","orynRef":"`+ref+`"}]}`), nil)
+	}
+	for _, ref := range []string{attShot, "k1"} {
+		requireCode(t, send(ref), CodeAttachmentWithheld)
+	}
+	require.NoError(t, send("k2"))
+	got := recvFrame(t, a)
+	assert.Contains(t, got, `"data":"D"`)
+	assert.NotContains(t, got, "orynRef")
 }

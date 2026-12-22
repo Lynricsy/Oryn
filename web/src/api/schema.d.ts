@@ -16573,6 +16573,8 @@ export interface components {
             /** @description base64 */
             data: string;
             mimeType: string;
+            /** @description 这张内联图片是哪个附件：附件 id、文件库文件 id，没有上传时是草稿附件条目的 key。用来判断它能不能发送，交给 agent 之前删除 */
+            orynRef?: string;
         };
         /** @description 线程执行位置（`runner` 为 M11b，`box` 为 M23） */
         ThreadExecutor: components["schemas"]["ThreadExecutorNewOrb"] | components["schemas"]["ThreadExecutorOrb"] | components["schemas"]["ThreadExecutorRunner"] | components["schemas"]["ThreadExecutorBox"];
