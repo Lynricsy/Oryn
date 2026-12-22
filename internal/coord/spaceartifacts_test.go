@@ -239,6 +239,31 @@ func TestSpaceArtifactRedactsBeforePaging(t *testing.T) {
 	}
 }
 
+// 只写过评论、没写过正文的范围外线程，它自己的线程级密钥也要遮住：正文作者的名单里没有它。
+func TestSpaceArtifactRedactsCommenterSecrets(t *testing.T) {
+	e := newEnv(t, true)
+	arts := e.withArtifacts()
+	prj := e.project("Alpha")
+	chat := e.spaceChat(e.space("s", prj))
+	work := e.spaceWork(chat)
+	commenter, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", Title: "outside"})
+	require.NoError(t, err)
+	e.c.SetReadSecrets(fakeReadSecrets{thread: commenter.ID}, fakeReadSecrets{})
+	a := e.artifact(arts, prj, work, "t", "index.html", "<p>x</p>")
+	th, err := arts.Comment(e.ctx, a.ID, artifacts.Anchor{Version: 1, Path: "index.html", Offset: new(0), Tag: new("p"), Text: "x"}, "看这里")
+	require.NoError(t, err)
+	_, err = arts.Reply(e.ctx, a.ID, th.ID, "用了 "+fakeChatSecret+" 部署", artifacts.Author{ThreadID: commenter.ID, Label: "outside"})
+	require.NoError(t, err)
+	authors, err := arts.AuthorThreads(e.ctx, a.ID)
+	require.NoError(t, err)
+	require.NotContains(t, authors, commenter.ID, "评论作者没有写过正文")
+
+	r := e.call(chat, ToolReadArtifactComments, `{"id":"`+a.ID+`"}`, true)
+	_, body := artifactPart(t, r)
+	assert.NotContains(t, r.Text, fakeChatSecret)
+	assert.Contains(t, body, "用了 [REDACTED:deploy] 部署")
+}
+
 // namedSecret 是只有一个命名密钥的取值来源。
 type namedSecret struct {
 	fakeReadSecrets
