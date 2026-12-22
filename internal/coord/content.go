@@ -49,10 +49,11 @@ func segment(seq int64, role, text string, offset int) textMessage {
 }
 
 // readPage 是一次读取的结果（时间正序）。Older 与 Newer 是选中了却因合计超限没有给出的消息的 seq：分别在 Messages 之前与
-// 之后；它们非空时 Messages 也非空。
+// 之后；它们非空时 Messages 也非空。Tail 是选中时的条数上限，写进补读标记。
 type readPage struct {
 	Messages     []textMessage
 	Older, Newer []int64
+	Tail         int
 }
 
 // fitPage 从 msgs（时间正序）里取合计不超过 maxReadRunes 的连续一段：先放 anchor，再向更早、更晚两边轮流各取一条，一边
@@ -223,7 +224,9 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 			}
 		}
 	}
-	return fitPage(msgs, max(anchor, 0)), nil
+	page := fitPage(msgs, max(anchor, 0))
+	page.Tail = n
+	return page, nil
 }
 
 // lastAssistantText 返回活动分支上最后一条有文本的 assistant 消息，截到 maxRunes 个字符。
