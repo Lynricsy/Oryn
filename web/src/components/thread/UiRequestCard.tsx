@@ -24,6 +24,7 @@ import {
 	DESKTOP_ASK_SKIP,
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
+import { useFocusUnlessTyping } from "../../lib/focus";
 import { parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import type {
@@ -310,6 +311,7 @@ function InputBody({
 }) {
 	const { t } = useTranslation();
 	const [value, setValue] = useState("");
+	const field = useFocusUnlessTyping<HTMLInputElement>();
 	const submit = () => {
 		if (!value && !req.allowEmpty) return;
 		answer({ type: "extension_ui_response", id: req.id, value });
@@ -323,7 +325,7 @@ function InputBody({
 			}}
 		>
 			<TextInput
-				autoFocus
+				ref={field}
 				type={req.secret ? "password" : "text"}
 				placeholder={req.placeholder}
 				value={value}
@@ -349,11 +351,12 @@ function EditorBody({
 }) {
 	const { t } = useTranslation();
 	const [value, setValue] = useState(req.prefill ?? "");
+	const field = useFocusUnlessTyping<HTMLTextAreaElement>();
 	return (
 		<div className="flex flex-col gap-2">
 			<TextArea
 				rows={8}
-				autoFocus
+				ref={field}
 				value={value}
 				onChange={(e) => setValue(e.target.value)}
 			/>
