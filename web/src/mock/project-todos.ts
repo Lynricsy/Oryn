@@ -1,12 +1,15 @@
 /**
- * mock 后端的项目待办：六个操作（列表、新增、重排、清除已完成、改一条、删一条），语义、校验与错误码同 orynd
+ * mock 后端的项目待办：七个操作（列表、新增、重排、清除已完成、改一条、删一条、协调者的改动记录），语义、校验与错误码同 orynd
  * （`internal/todos`）：未完成按排序在前、已完成按完成时间倒序在后；新增与重新打开排到未完成末尾；重排忽略未知与
  * 已完成的 id；已归档项目只读（409 `project_archived`）。写操作后 `deps.changed(projectId)` 推送 WS
  * `project_todos.changed`。`POST threads` 带 `todoId` 时由 `checkLinkable` 预检、建好后 `link` 挂到新线程。
  * `MockServer.handleFetch` 调 `handle`，不归这里的请求返回 null。预置数据见 `fixtures.projectTodos`。
  */
 import type { Project, Schemas, Thread } from "../api/client";
-import { projectTodos as fixtureTodos } from "./fixtures";
+import {
+	projectTodos as fixtureTodos,
+	projectTodoSpaceEdits,
+} from "./fixtures";
 
 type Todo = Schemas["ProjectTodo"];
 type Json = Record<string, unknown>;
@@ -91,6 +94,14 @@ export class MockProjectTodos {
 		m: string,
 		body: () => Promise<Json>,
 	): Promise<Response | null> {
+		const history = /^projects\/([^/]+)\/todos\/([^/]+)\/space-edits$/.exec(p);
+		if (history) {
+			if (m !== "GET") return null;
+			const id = decodeURIComponent(history[2] ?? "");
+			return this.byProject.get(history[1] ?? "")?.some((t) => t.id === id)
+				? json({ edits: projectTodoSpaceEdits[id] ?? [] })
+				: error(404, "not_found", "todo not found");
+		}
 		const match = /^projects\/([^/]+)\/todos(?:\/([^/]+))?$/.exec(p);
 		if (!match) return null;
 		const pid = match[1] ?? "";
@@ -129,6 +140,7 @@ export class MockProjectTodos {
 					id: this.newId(),
 					text,
 					origin: "owner",
+					revision: 0,
 					createdAt: now,
 					updatedAt: now,
 				};
@@ -180,7 +192,9 @@ export class MockProjectTodos {
 		)
 			return error(400, "invalid_request", "nothing to change");
 		if (!cur) return error(404, "not_found", "todo not found");
-		const next: Todo = { ...cur, updatedAt: now };
+		const next: Todo = { ...cur, revision: cur.revision + 1, updatedAt: now };
+		if (b.text !== undefined || b.done !== undefined)
+			next.lastEdit = { by: "owner", at: now };
 		if (b.text !== undefined) {
 			const text = b.text.trim();
 			const bad = checkText(text);
@@ -207,6 +221,9 @@ export class MockProjectTodos {
 		} else if (b.done === false && isDone(cur)) {
 			// 重新打开：排到未完成末尾
 			delete next.doneAt;
+			delete next.doneThreadId;
+			delete next.doneCommit;
+			delete next.doneSpace;
 			all.push(next);
 		} else all.splice(at, 0, next);
 		return done(json(next));

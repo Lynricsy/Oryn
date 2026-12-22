@@ -8583,6 +8583,23 @@
 		"sentHere": "已发到当前线程",
 		"fromAgent": "由线程添加",
 		"fromAssistant": "由助手添加",
+		"fromSpace": "由 Space 协调者添加",
+		"doneBySpace": "由 Space 协调者完成",
+		"spaceEdited": "Space 协调者改过文字",
+		"spaceReopened": "由 Space 协调者改回未完成",
+		"spaceEdits": {
+			"open": "改动记录",
+			"title": "Space 协调者的改动",
+			"hint": "协调者会读到不可信的线程内容。把待办交给 Agent 之前，先看看哪些字是它写的。凭据已遮住。",
+			"basis": "依据：{{basis}}",
+			"before": "修改前",
+			"after": "修改后",
+			"action": {
+				"text": "改了文字",
+				"done": "标为完成",
+				"reopen": "改回未完成"
+			}
+		},
 		"doneByAgent": "由线程勾选",
 		"doneCommit": "提交 {{hash}}",
 		"done_one": "已完成 {{count}} 条",

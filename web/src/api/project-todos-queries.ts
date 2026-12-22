@@ -20,10 +20,14 @@ import { invalidateRealtime } from "./realtime-sync";
 
 export type ProjectTodo = Schemas["ProjectTodo"];
 export type ProjectTodoPatch = Schemas["ProjectTodoPatch"];
+export type ProjectTodoSpaceEdit = Schemas["ProjectTodoSpaceEdit"];
 type TodoList = Schemas["ProjectTodoList"];
 
 export const projectTodoKeys = {
 	list: (projectId: string) => ["projects", projectId, "todos"] as const,
+	/** 在列表键之下：待办变了一并失效 */
+	spaceEdits: (projectId: string, todoId: string) =>
+		["projects", projectId, "todos", todoId, "space-edits"] as const,
 };
 
 /** 是否已完成。 */
@@ -47,6 +51,8 @@ export function patchTodos(
 	const flip =
 		(patch.done === true && !isTodoDone(cur)) ||
 		(patch.done === false && isTodoDone(cur));
+	if (flip || (patch.text !== undefined && patch.text !== cur.text))
+		next.lastEdit = { by: "owner", at: now };
 	if (!flip) return todos.map((t) => (t.id === id ? next : t));
 	if (patch.done) next.doneAt = now;
 	else {
@@ -54,6 +60,7 @@ export function patchTodos(
 		delete next.doneAt;
 		delete next.doneThreadId;
 		delete next.doneCommit;
+		delete next.doneSpace;
 	}
 	const rest = todos.filter((t) => t.id !== id);
 	return [
@@ -82,6 +89,19 @@ export function reorderTodos(
 		...open.filter((t) => byId.has(t.id)),
 		...todos.filter(isTodoDone),
 	];
+}
+
+/** Space 协调者对一条待办的改动记录（旧的在前）。 */
+export function useProjectTodoSpaceEdits(projectId: string, todoId: string) {
+	return useQuery({
+		queryKey: projectTodoKeys.spaceEdits(projectId, todoId),
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/todos/{todoId}/space-edits", {
+					params: { path: { id: projectId, todoId } },
+				}),
+			),
+	});
 }
 
 export function useProjectTodos(projectId: string) {

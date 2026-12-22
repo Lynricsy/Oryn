@@ -8583,6 +8583,23 @@
 		"sentHere": "Sent to this thread",
 		"fromAgent": "Added by a thread",
 		"fromAssistant": "Added by the assistant",
+		"fromSpace": "Added by the Space coordinator",
+		"doneBySpace": "Completed by the Space coordinator",
+		"spaceEdited": "Text changed by the Space coordinator",
+		"spaceReopened": "Reopened by the Space coordinator",
+		"spaceEdits": {
+			"open": "Change history",
+			"title": "Changes by the Space coordinator",
+			"hint": "The coordinator reads untrusted thread content. Before handing this todo to an agent, check which words it wrote. Credentials are masked.",
+			"basis": "Reason: {{basis}}",
+			"before": "Before",
+			"after": "After",
+			"action": {
+				"text": "Changed the text",
+				"done": "Marked as done",
+				"reopen": "Reopened"
+			}
+		},
 		"doneByAgent": "Checked off by a thread",
 		"doneCommit": "Commit {{hash}}",
 		"done_one": "{{count}} done",

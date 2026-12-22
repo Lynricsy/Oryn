@@ -47,6 +47,7 @@ import {
 	Spinner,
 	ThreadStateIcon,
 } from "../ui/primitives";
+import { TodoSpaceEditsDialog } from "./TodoSpaceEdits";
 import { useTodoDispatch } from "./use-todo-dispatch";
 
 const MAX_TEXT = 2000;
@@ -123,6 +124,7 @@ export function ProjectTodoList({
 					{open.map((todo, i) => (
 						<OpenRow
 							key={todo.id}
+							projectId={projectId}
 							todo={todo}
 							thread={todo.threadId ? threadById.get(todo.threadId) : undefined}
 							pad={pad}
@@ -276,6 +278,7 @@ export function ProjectTodoList({
 											{firstLine(todo.text)}
 										</p>
 										<TodoMeta
+											projectId={projectId}
 											todo={todo}
 											thread={
 												todo.threadId
@@ -317,6 +320,7 @@ interface DragHandlers {
 }
 
 function OpenRow({
+	projectId,
 	todo,
 	thread,
 	pad,
@@ -329,6 +333,7 @@ function OpenRow({
 	onEdit,
 	actions,
 }: {
+	projectId: string;
 	todo: ProjectTodo;
 	thread: Thread | undefined;
 	pad: string;
@@ -422,7 +427,7 @@ function OpenRow({
 				) : (
 					body
 				)}
-				<TodoMeta todo={todo} thread={thread} />
+				<TodoMeta projectId={projectId} todo={todo} thread={thread} />
 			</div>
 			{!readOnly && !editing && (
 				<div className={`flex shrink-0 items-center gap-0.5 ${HOVER_ONLY}`}>
@@ -455,17 +460,31 @@ function OpenRow({
 }
 
 /**
- * 行下弱色小字：承接它的线程（状态、标题、已交付）、来源（由线程 / 助手添加），以及 agent 勾选时的勾选线程与提交
- * （显示前 7 位，悬停看全哈希）。都没有时不渲染。
+ * 行下弱色小字：承接它的线程（状态、标题、已交付）、来源（由线程 / 助手 / Space 协调者添加），以及 agent 或协调者勾选时
+ * 的线程与提交（显示前 7 位，悬停看全哈希）。协调者改过文字，或最后动它的是协调者时，另有一项点开看改动记录。都没有时不渲染。
  */
 function TodoMeta({
+	projectId,
 	todo,
 	thread,
 }: {
+	projectId: string;
 	todo: ProjectTodo;
 	thread: Thread | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
+	const [history, setHistory] = useState(false);
+	const from = todo.sourceSpace
+		? t("projectTodos.fromSpace")
+		: t("projectTodos.fromAgent");
+	const spaceEdit =
+		todo.spaceEditedAt !== undefined
+			? t("projectTodos.spaceEdited")
+			: todo.lastEdit?.by !== "space"
+				? null
+				: isTodoDone(todo)
+					? t("projectTodos.spaceEdits.open")
+					: t("projectTodos.spaceReopened");
 	const origin =
 		todo.origin === "agent" ? (
 			todo.sourceThreadId ? (
@@ -473,10 +492,10 @@ function TodoMeta({
 					to={`/t/${todo.sourceThreadId}`}
 					className="hover:text-fg hover:underline"
 				>
-					{t("projectTodos.fromAgent")}
+					{from}
 				</Link>
 			) : (
-				<span>{t("projectTodos.fromAgent")}</span>
+				<span>{from}</span>
 			)
 		) : todo.origin === "assistant" ? (
 			<span>{t("projectTodos.fromAssistant")}</span>
@@ -490,7 +509,9 @@ function TodoMeta({
 				to={`/t/${todo.doneThreadId}`}
 				className="hover:text-fg hover:underline"
 			>
-				{t("projectTodos.doneByAgent")}
+				{todo.doneSpace
+					? t("projectTodos.doneBySpace")
+					: t("projectTodos.doneByAgent")}
 			</Link>
 			{todo.doneCommit && (
 				<code
@@ -503,7 +524,7 @@ function TodoMeta({
 		</span>
 	) : null;
 	// 关联线程找不到（已删除，或归档列表还没到）时不显示
-	if (!thread && !origin && !doneBy) return null;
+	if (!thread && !origin && !doneBy && !spaceEdit) return null;
 	return (
 		<div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-faint text-xs">
 			{thread && (
@@ -531,6 +552,23 @@ function TodoMeta({
 			)}
 			{origin}
 			{doneBy}
+			{spaceEdit && (
+				<button
+					type="button"
+					data-testid="project-todo-space-edited"
+					className="hover:text-fg hover:underline"
+					onClick={() => setHistory(true)}
+				>
+					{spaceEdit}
+				</button>
+			)}
+			{history && (
+				<TodoSpaceEditsDialog
+					projectId={projectId}
+					todoId={todo.id}
+					onClose={() => setHistory(false)}
+				/>
+			)}
 		</div>
 	);
 }
