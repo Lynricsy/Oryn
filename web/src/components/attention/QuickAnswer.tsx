@@ -35,10 +35,15 @@ function setSubmitting(id: string, option: number | null): void {
 	submitting.setState(next, true);
 }
 
-/** 一触作答的提交（见文件头）：`id` 为通知 id，`onDone` 在作答成功或已在别处作答时调用。 */
+/** 这条通知的作答正在提交。 */
+export function useAnswering(id: string | undefined): boolean {
+	return useStore(submitting, (s) => id !== undefined && s.has(id));
+}
+
+/** 一触作答的提交（见文件头）：`id` 为通知 id，`onDone` 在作答成功或已在别处作答（`elsewhere`）时调用。 */
 export function useQuickAnswer(
 	id: string,
-	onDone?: () => void,
+	onDone?: (elsewhere: boolean) => void,
 ): QuickAnswerState {
 	const { t } = useTranslation();
 	const busy = useStore(submitting, (s) => s.get(id) ?? null);
@@ -56,6 +61,7 @@ export function useQuickAnswer(
 			: undefined;
 		const localAnswerFor =
 			thread?.state === "awaiting_input" ? thread.stateChangedAt : null;
+		let elsewhere = false;
 		try {
 			await unwrap(
 				api.POST("/api/v1/notifications/{id}/answer", {
@@ -65,6 +71,7 @@ export function useQuickAnswer(
 			);
 		} catch (e) {
 			if (e instanceof ApiError && e.code === "input_resolved") {
+				elsewhere = true;
 				showToast({ text: t("inbox.answeredElsewhere") });
 			} else {
 				setError(
@@ -78,7 +85,7 @@ export function useQuickAnswer(
 			setSubmitting(id, null);
 		}
 		notificationsStore.getState().onResolved([id], { localAnswerFor });
-		onDone?.();
+		onDone?.(elsewhere);
 	};
 	return { busy, error, pick };
 }

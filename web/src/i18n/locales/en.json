@@ -372,7 +372,10 @@
 			"empty": "Nothing is waiting for you.",
 			"hint": "Enter to open · Esc to close",
 			"hintQuick": "Number keys answer · Esc to close",
-			"skip": "Skip"
+			"skip": "Skip",
+			"gone": "This one was answered elsewhere, withdrawn or expired. Nothing you press will be sent.",
+			"next": "Next",
+			"hintGone": "Number keys and Enter are off · Esc to close"
 		}
 	},
 	"botBranch": {
