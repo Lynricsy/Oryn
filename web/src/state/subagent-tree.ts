@@ -64,8 +64,6 @@ export interface SubagentProgress {
 	activity?: SubagentActivity;
 	/** 当前占用的上下文（最近一次应答的占用）。不是 `tokens`：那是整次运行累计的计费量，会超过窗口。 */
 	contextTokens?: number;
-	/** 正在用的模型的上下文窗口（Core 随进度给出，换到备用模型时跟着变）。 */
-	contextWindow?: number;
 }
 
 export interface SubagentActivity {
@@ -122,10 +120,9 @@ export function subagentProgress(raw: unknown): SubagentProgress | undefined {
 		const v = raw[k];
 		if (typeof v === "string" && v) out[k] = v;
 	}
-	for (const k of ["contextTokens", "contextWindow"] as const) {
-		const v = num(raw[k]);
-		if (v !== null && v > 0) out[k] = v;
-	}
+	const contextTokens = num(raw.contextTokens);
+	if (contextTokens !== null && contextTokens > 0)
+		out.contextTokens = contextTokens;
 	const activity = subagentActivity(raw);
 	if (activity) out.activity = activity;
 	return Object.keys(out).length > 0 ? out : undefined;

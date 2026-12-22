@@ -2703,6 +2703,49 @@ func (q *Queries) ListThreadPullLinksByNumber(ctx context.Context, arg ListThrea
 	return items, nil
 }
 
+const listThreadPullRefs = `-- name: ListThreadPullRefs :many
+SELECT gp.repo_full_name, gp.number, gp.head_ref, gp.base_ref
+FROM thread_pulls tp
+JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
+WHERE tp.thread_id = ?1 AND tp.unlinked = 0
+`
+
+type ListThreadPullRefsRow struct {
+	RepoFullName string `json:"repoFullName"`
+	Number       int64  `json:"number"`
+	HeadRef      string `json:"headRef"`
+	BaseRef      string `json:"baseRef"`
+}
+
+// PR summaries of one thread (not unlinked). Same column set as ListThreadPullSummaries.
+func (q *Queries) ListThreadPullRefs(ctx context.Context, threadID string) ([]ListThreadPullRefsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadPullRefs, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadPullRefsRow{}
+	for rows.Next() {
+		var i ListThreadPullRefsRow
+		if err := rows.Scan(
+			&i.RepoFullName,
+			&i.Number,
+			&i.HeadRef,
+			&i.BaseRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadPullSummaries = `-- name: ListThreadPullSummaries :many
 SELECT tp.thread_id, tp.repo_id, tp.number, tp.listening, gp.repo_full_name, gp.title, gp.state, gp.draft, gp.html_url, gp.checks
 FROM thread_pulls tp
@@ -2779,7 +2822,6 @@ type ListThreadPullsRow struct {
 	Checks       *string `json:"checks"`
 }
 
-// PR summaries of one thread (not unlinked). Same column set as ListThreadPullSummaries.
 func (q *Queries) ListThreadPulls(ctx context.Context, threadID string) ([]ListThreadPullsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadPulls, threadID)
 	if err != nil {

@@ -2251,6 +2251,24 @@ func (q *Queries) SumUsageCostQ(ctx context.Context, arg SumUsageCostQParams) (f
 	return cost_usd, err
 }
 
+const threadUsageTotals = `-- name: ThreadUsageTotals :one
+SELECT CAST((SELECT TOTAL(u.cost_usd) FROM usage_q u WHERE u.thread_id = ?1) AS REAL) AS cost_usd,
+    CAST((SELECT TOTAL(c.errors) FROM tool_q c WHERE c.thread_id = ?1) AS INTEGER) AS tool_errors
+`
+
+type ThreadUsageTotalsRow struct {
+	CostUsd    float64 `json:"costUsd"`
+	ToolErrors int64   `json:"toolErrors"`
+}
+
+// One thread's all-time cost (subagents included) and failed tool calls, from the quarter-hour rollups.
+func (q *Queries) ThreadUsageTotals(ctx context.Context, threadID string) (ThreadUsageTotalsRow, error) {
+	row := q.db.QueryRowContext(ctx, threadUsageTotals, threadID)
+	var i ThreadUsageTotalsRow
+	err := row.Scan(&i.CostUsd, &i.ToolErrors)
+	return i, err
+}
+
 const tombstoneToolCalls = `-- name: TombstoneToolCalls :exec
 UPDATE tool_calls SET project_id = ?1, space_id = ?2 WHERE thread_id = CAST(?3 AS TEXT)
 `

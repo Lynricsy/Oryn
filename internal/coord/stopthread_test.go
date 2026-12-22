@@ -221,3 +221,86 @@ func TestStoppedBySurvivesWithheldReport(t *testing.T) {
 	assert.Equal(t, "owner", b.StoppedBy)
 	assert.Empty(t, b.Reply)
 }
+
+// parent_thread_id 只有 create_thread 会写成协调对话 id：分叉与 orb 内 thread.create 的父线程必须是工作线程，它们建出的
+// 线程不算协调者派出的。
+func TestSpaceAbortParentOrigins(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Alpha", "")
+	chat := e.spaceChat(sp)
+	own := details(t, e.call(chat, ToolCreateThread, `{"prompt":"w"}`, true))["threadId"].(string)
+
+	child, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: sp.ID, ParentThreadID: own})
+	require.NoError(t, err)
+	r := e.call(chat, ToolAbortThread, abortArgs(child.ID, "r"), true)
+	assert.True(t, r.IsError && strings.HasPrefix(r.Text, CodeForbidden+":"), "它派出的线程自己再开或分叉出的：%s", r.Text)
+
+	entry := "e1"
+	_, err = e.th.Fork(e.ctx, chat.ID, &entry, "share")
+	assert.Equal(t, threads.CodeCoordinatorRestricted, errCode(err), "协调对话不能分叉")
+	row := e.row(chat.ID)
+	_, err = e.c.onThreadCreate(e.ctx, *row.OrbID, json.RawMessage(`{"threadId":"`+chat.ID+`","prompt":"w"}`))
+	require.Error(t, err, "协调对话不能经 orb 建线程")
+	n, err := e.st.Q.CountOpenChildren(e.ctx, chat.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n)
+}
+
+// 删掉 Space 再建同名的：新协调对话是另一个 id，旧对话派出的线程移进来也不能中止。
+func TestSpaceAbortAfterRebuild(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Alpha", "")
+	old := details(t, e.call(e.spaceChat(sp), ToolCreateThread, `{"prompt":"w"}`, true))["threadId"].(string)
+	require.NoError(t, e.c.DeleteSpace(e.ctx, sp.ID))
+	again := e.space("Alpha", "")
+	_, err := e.th.Patch(e.ctx, old, apigen.ThreadPatch{SpaceID: new(again.ID)})
+	require.NoError(t, err)
+	r := e.call(e.spaceChat(again), ToolAbortThread, abortArgs(old, "r"), true)
+	assert.True(t, r.IsError && strings.HasPrefix(r.Text, CodeForbidden+":"), r.Text)
+}
+
+// 中止来源与续读标记、丢弃说明、扣下正文的状态回报、范围通知叠加：前三种都说是谁中止的，范围外的一个字都不说。
+func TestStoppedByWithOtherReportFields(t *testing.T) {
+	d := departures()[0]
+	e, sp, chat, target := leaveEnv(t, d.inSpace)
+	send := func(dropped int64) string {
+		t.Helper()
+		sc := &reportScript{steps: []string{"ack"}}
+		e.c.autoDeliver = sc.deliver
+		if dropped > 0 {
+			e.c.reportDropped(e.ctx, chat.ID, dropped)
+		}
+		gen := e.askThread(chat, target.ID)
+		e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: gen, Status: threads.TurnAborted, HasText: true,
+			Text: "REPLY " + strings.Repeat("长", maxReportRunes), Stop: threads.Stopper{Kind: threads.StoppedByOwner}})
+		e.waitReport(target.ID)
+		require.Len(t, sc.sentTexts(), 1)
+		return sc.sentTexts()[0]
+	}
+	body := func(text string) (b reportBody) {
+		t.Helper()
+		require.NoError(t, json.Unmarshal([]byte(strings.Split(text, "\n")[2]), &b), text)
+		return b
+	}
+	b := body(send(2))
+	assert.Equal(t, "owner", b.StoppedBy)
+	assert.Contains(t, b.Continue, "read_thread")
+	assert.Contains(t, b.Notice, "2 条回报")
+
+	bad := &fakeReadSecrets{err: secrets.ErrUnreadable}
+	e.c.SetReadSecrets(bad, bad)
+	b = body(send(1))
+	assert.Equal(t, "owner", b.StoppedBy)
+	assert.Contains(t, b.Notice, "1 条回报")
+	assert.Empty(t, b.Reply+b.Continue+b.Title)
+
+	d.leave(e, sp, target.ID)
+	sc := &reportScript{steps: []string{"ack"}}
+	e.c.autoDeliver = sc.deliver
+	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{
+		ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_out"}))
+	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: "rep_out", Status: threads.TurnAborted, Stop: threads.Stopper{Kind: threads.StoppedByOwner}})
+	e.waitReport(target.ID)
+	require.Len(t, sc.sentTexts(), 1)
+	assertScopeNotice(t, sc.sentTexts()[0], target, "stoppedBy", "aborted", "owner\"")
+}

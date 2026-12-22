@@ -29,6 +29,7 @@ import {
 	downloadImage,
 } from "../../lib/context-menu/image-actions";
 import { isTopModal, pushModal, trapTab } from "../../lib/modal";
+import { motionAllowed } from "../../lib/motion";
 import { showToast } from "../../state/toasts";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./primitives";
@@ -179,7 +180,7 @@ export function ImageLightbox({
 	useEffect(() => {
 		const btn = thumbRefs.current.get(safeIndex);
 		btn?.scrollIntoView?.({
-			behavior: "smooth",
+			behavior: motionAllowed() ? "smooth" : "auto",
 			block: "nearest",
 			inline: "center",
 		});

@@ -26,6 +26,15 @@ func TestProcTop(t *testing.T) {
 	cmd, err := os.ReadFile(filepath.Join(root, "12/cmdline"))
 	require.NoError(t, err)
 	require.Contains(t, string(cmd), marker)
+	// comm 由进程自己改写（Node 的 process.title），也会带出参数；exe 不受进程控制
+	stat, err := os.ReadFile(filepath.Join(root, "12/stat"))
+	require.NoError(t, err)
+	require.Contains(t, string(stat), "(a ) worker)")
+	for pid, exe := range map[string]string{
+		"12": "/usr/lib/node/bin/node", "20": "/opt/omp (deleted)", "21": "/memfd:" + marker + " (deleted)",
+	} {
+		require.NoError(t, os.Symlink(exe, filepath.Join(root, pid, "exe")))
+	}
 	synctest.Test(t, func(t *testing.T) {
 		p := &proc{pid: 20, readyCh: make(chan struct{}), cmds: newCmdQueue(), waiters: map[string]chan omprpc.Envelope{}}
 		close(p.readyCh)
@@ -63,23 +72,30 @@ func TestProcTop(t *testing.T) {
 		require.Equal(t, time.Second, time.Since(start))
 		require.Equal(t, http.StatusOK, w.Code)
 		require.NotContains(t, w.Body.String(), marker)
+		require.NotContains(t, w.Body.String(), "worker")
 		var top apigen.OrbProcTop
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &top))
 		require.Len(t, top.Processes, 10)
 		require.Equal(t, apigen.OrbProcess{
-			Pid: 12, Name: "a ) worker", CPUPct: 125, RssBytes: 3 * int64(os.Getpagesize()),
+			Pid: 12, Name: "node", CPUPct: 125, RssBytes: 3 * int64(os.Getpagesize()),
 			Owner: apigen.OrbProcessOwner{Kind: "service", ServiceName: new("web")},
 		}, top.Processes[0])
 		owners := map[int]apigen.OrbProcessOwner{}
+		names := map[int]string{}
 		for _, row := range top.Processes[1:] {
 			require.Zero(t, row.CPUPct)
 			owners[row.Pid] = row.Owner
+			names[row.Pid] = row.Name
 		}
 		require.Equal(t, apigen.OrbProcessOwner{Kind: "agent", ThreadID: new("t1")}, owners[20])
 		require.Equal(t, apigen.OrbProcessOwner{Kind: "terminal", ThreadID: new("t1"), TerminalID: new("term-12345678-1")}, owners[22])
 		require.Equal(t, apigen.OrbProcessOwner{Kind: "background", ThreadID: new("t1"), TerminalID: new("term-12345678-2")}, owners[23])
 		require.Equal(t, apigen.OrbProcessOwner{Kind: "background", ThreadID: new("t1")}, owners[24])
 		require.Equal(t, apigen.OrbProcessOwnerKind("other"), owners[30].Kind)
+		require.Equal(t, "omp", names[20])
+		// 匿名内存文件、没有 exe 可读：不拿 comm 兜底
+		require.Empty(t, names[21])
+		require.Empty(t, names[22])
 		require.Empty(t, p.waiters)
 	})
 }

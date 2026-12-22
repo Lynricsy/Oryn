@@ -179,7 +179,8 @@ const definitions = [
 		title: "actions.quickOpen",
 		icon: "fileText",
 		keywords: "quick open file go to 快速打开 文件名 查找文件",
-		combos: [mod("e", true)],
+		// 不用 ⇧E：Ctrl+Shift+E 在 Firefox 是网络监视器，在 Edge 是侧栏搜索
+		combos: [mod("1", true)],
 		// 从命令面板里选它时换成文件模式，面板不关
 		keepOpen: true,
 	},

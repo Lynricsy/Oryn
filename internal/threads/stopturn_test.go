@@ -132,6 +132,13 @@ func TestStopTurnRefusals(t *testing.T) {
 			g.begin(1)
 			g.owner(`{"type":"prompt","message":"hi","streamingBehavior":"followUp"}`)
 		}, CodeOwnerTurn},
+		"主人插话的附件还在投递": {func(g *stopFixture) {
+			g.auto("a", "rep_1")
+			g.begin(1)
+			g.th.mu.Lock()
+			g.th.msgOrder = []*msgSlot{{p: &pendingCmd{cmdType: "steer", origin: originUser}}}
+			g.th.mu.Unlock()
+		}, CodeOwnerTurn},
 		"主人让它继续": {func(g *stopFixture) { g.owner(`{"type":"resume"}`); g.begin(1) }, CodeOwnerTurn},
 		"来源不明":   {func(g *stopFixture) { g.begin(1) }, CodeTurnUnknown},
 		"还没看到输入": {func(g *stopFixture) { g.auto("a", "rep_1"); g.frame(`{"type":"agent_start"}`) }, CodeTurnUnknown},

@@ -6831,6 +6831,7 @@
 		"confirmService": "停止服务「{{name}}」？它的全部进程都会结束。",
 		"confirmTask": "停止这个后台任务？它的全部进程都会结束。",
 		"empty": "没有可显示的进程。",
+		"unnamed": "未知进程",
 		"hint": "CPU 以单核占满为 100%。打开时每 2 秒刷新。"
 	},
 	"services": {
