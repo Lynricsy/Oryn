@@ -383,3 +383,55 @@ func TestSpaceScopeErrorsAreUniform(t *testing.T) {
 		assert.Equal(t, pause("sch_missing"), pause(outside))
 	}
 }
+
+// 归属变了但仍在范围内：范围是「本 Space 或所属项目」，只剩其中一条也算。定时不暂停，回报与回话照常带内容、不说已离开。
+func TestStillWithinScope(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(e *env, sp apigen.Space, id string)
+	}{
+		{"移出 Space，仍属于所属项目", func(e *env, _ apigen.Space, id string) {
+			_, err := e.th.Patch(e.ctx, id, apigen.ThreadPatch{SpaceID: new("")})
+			require.NoError(e.t, err)
+			require.Nil(e.t, e.row(id).SpaceID)
+		}},
+		{"Space 换项目，线程仍在本 Space", func(e *env, sp apigen.Space, _ string) {
+			p, err := e.st.Q.GetProjectByName(e.ctx, "beta")
+			require.NoError(e.t, err)
+			_, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{ProjectID: &p.ID})
+			require.NoError(e.t, err)
+		}},
+		{"Space 解除绑定，线程仍在本 Space", func(e *env, sp apigen.Space, _ string) {
+			_, err := e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{ProjectID: new("")})
+			require.NoError(e.t, err)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, true)
+			alpha := e.project("alpha")
+			e.project("beta")
+			sp := e.space("s", alpha)
+			chat := e.spaceChat(sp)
+			target := e.threadOn(e.newOrb(), "", alpha, sp.ID) // 既在 Space 里，也属于所属项目
+			details(t, e.call(chat, ToolSetSchedule, `{"action":"set","threadId":"`+target.ID+`","kind":"every","every":"1h","prompt":"p"}`, true))
+			gen := e.askThread(chat, target.ID)
+			e.sent()
+
+			tc.change(e, sp, target.ID)
+
+			e.sched.Tick(e.ctx) // 触发之前的重查同样不暂停
+			sc, err := e.sched.GetByThread(e.ctx, target.ID)
+			require.NoError(t, err)
+			assert.True(t, sc.Enabled, "定时不该暂停")
+			assert.Nil(t, sc.PausedReason)
+
+			_, err = e.c.onThreadSend(e.ctx, *target.OrbID, raw(apigen.LinkCtlThreadSendParams{ThreadID: target.ID, Target: chat.ID, Message: "REPLY-TEXT"}))
+			assert.NoError(t, err)
+			e.endTurn(target.ID, gen, "FINAL-TEXT")
+			texts := strings.Join(e.sent(), "\n")
+			assert.Contains(t, texts, "REPLY-TEXT", "回话照常送达")
+			assert.Contains(t, texts, "FINAL-TEXT", "回报照常送达")
+			assert.NotContains(t, texts, outcomeOutOfScope)
+		})
+	}
+}
