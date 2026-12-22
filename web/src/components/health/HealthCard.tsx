@@ -28,7 +28,7 @@ const KIND_ICON: Record<HealthCardView["kind"], IconName> = {
 
 const STAGE_COLOR: Record<SleepStage, string> = {
 	deep: "var(--viz-1)",
-	core: "var(--viz-2)",
+	core: "color-mix(in oklab, var(--viz-1) 45%, var(--panel))",
 	rem: "var(--viz-3)",
 	awake: "var(--line-strong)",
 };

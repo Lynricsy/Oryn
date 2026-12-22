@@ -891,6 +891,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_days_report_missing_consent() {
+        let s = MockServer::start().await;
+        let body = json!({"timezone": "Asia/Shanghai", "from": "2026-12-21", "to": "2026-12-21", "items": []});
+        Mock::given(method("PUT"))
+            .and(path("/api/v1/health-data/days"))
+            .and(header("authorization", "Bearer ok"))
+            .and(body_json(&body))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&s)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/v1/health-data/days"))
+            .and(header("authorization", "Bearer revoked"))
+            .respond_with(
+                ResponseTemplate::new(403).set_body_json(
+                    json!({"code": "health_consent_required", "message": "没有同意"}),
+                ),
+            )
+            .mount(&s)
+            .await;
+        put_health_days(&s.uri(), "ok", &body).await.unwrap();
+        let err = put_health_days(&s.uri(), "revoked", &body)
+            .await
+            .unwrap_err();
+        assert!(crate::health::consent_missing(&err), "{err}");
+    }
+
+    #[tokio::test]
     async fn healthz_variants() {
         let s = MockServer::start().await;
         Mock::given(method("GET"))

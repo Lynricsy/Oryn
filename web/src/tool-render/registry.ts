@@ -30,6 +30,7 @@ import {
 import { globRenderer } from "./tools/glob";
 import { goalRenderer } from "./tools/goal";
 import { grepRenderer } from "./tools/grep";
+import { healthCardRenderer } from "./tools/health-card";
 import { idaRenderer } from "./tools/ida";
 import { lspRenderer } from "./tools/lsp";
 import { mcpRenderer } from "./tools/mcp";

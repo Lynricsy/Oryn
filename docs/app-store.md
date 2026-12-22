@@ -59,6 +59,14 @@ Data handling:
   data to a third-party AI provider until consent is given in the app, and
   stops relaying requests to it as soon as consent is withdrawn
   (Guideline 5.1.2(i)).
+- HealthKit (optional, off by default, read only): if the user opts in, the app
+  reads sleep, activity, heart, weight and workout data, and sends daily
+  summaries to the user's own server so that their assistant can answer
+  questions about their health and show health cards. The opt-in is separate
+  from the AI consent, lists the data types, and says the data is sent to the AI
+  providers shown on the same screen. It is never used for advertising, and we
+  do not receive it. Withdrawing consent (Settings > Privacy & data) deletes the
+  health data on the server. Nothing is written to Health.
 - The only service we operate is the push gateway (push.oryn.best). It stores
   an encrypted APNs device token and public keys, never notification content:
   notifications are end-to-end encrypted and decrypted on device by a
@@ -95,6 +103,12 @@ Contact: <联系人姓名>, <联系邮箱或电话>
 
 以后 App 开始向开发者运营的服务发送新的数据时，问卷、隐私清单与隐私政策一起更新。
 
+### 健康数据（M57）
+
+健康数据的每日汇总发往用户自己的服务器，开发者无法访问，按上面同样的依据不勾「健康与健身」。审核可能质疑的一点：HealthKit 的隐私文档要求，即使用户同意，也只能把数据分享给同样向用户提供健康或健身服务的第三方，而 Bot 使用健康数据时会把它发给所有者配置的 AI 服务商。所有者已决定先按「单独征得同意」提交，被拒后按审核意见整改；退路是只允许本机与内网模型读取健康数据。
+
+提交前隐私政策要写明健康数据的种类、用途、接收方与删除方式，App 描述要写明使用「健康」。
+
 ## 出口合规
 
 与 [mobile.md 附录 A](mobile.md#附录-aios) 一致：`ITSAppUsesNonExemptEncryption` 没有写进 Info.plist，每个构建上传后在 App Store Connect 回答（构建显示「缺少合规证明」时）。
@@ -118,5 +132,6 @@ Contact: <联系人姓名>, <联系邮箱或电话>
 - [ ] 演示服务器公网可达、证书有效，配好模型 Provider，审核备注里的恢复码未用过；按「审核备注模板」的步骤用一台没配对过的设备走一遍（走完后重新准备恢复码）。
 - [ ] `https://docs.oryn.best/privacy/` 与 `https://docs.oryn.best/privacy/en/` 能打开，内容与当前版本一致。
 - [ ] 「App 隐私」问卷按上表填好，与隐私清单一致。
+- [ ] App ID 已开 HealthKit 与 Background Delivery，隐私政策（中英文）与 App 描述已写明健康数据。
 - [ ] 当前构建的出口合规已作答。
 - [ ] 审核备注、联系信息、隐私政策网址与支持网址已填。

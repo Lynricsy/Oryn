@@ -608,7 +608,17 @@ mod tests {
         ));
         assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 21);
         assert!(DESKTOP_HOST_PERMISSIONS.contains(&"allow-host-open-external"));
-        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 30);
+        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 34);
+        // 健康数据（M57）：只有移动端有
+        for p in [
+            "allow-host-health-state",
+            "allow-host-health-enable",
+            "allow-host-health-disable",
+            "allow-host-health-sync",
+        ] {
+            assert!(MOBILE_HOST_PERMISSIONS.contains(&p), "{p}");
+            assert!(!DESKTOP_HOST_PERMISSIONS.contains(&p), "{p}");
+        }
         // 分享出去、分享进来（桌面 S4 起）与 Handoff（其它平台空操作）：两端都有
         for p in [
             "allow-host-share-stage",
