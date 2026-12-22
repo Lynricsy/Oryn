@@ -96,3 +96,85 @@ SELECT ts, id FROM search_docs
 WHERE ts <= @before_ts AND (ts < @before_ts OR (ts = @before_ts AND id < @before_id))
 ORDER BY ts DESC, id DESC
 LIMIT 1 OFFSET @skip;
+
+-- Space coordinator search (M56, internal/search/scope.go). The scope is part of every query below, so threads outside it
+-- influence neither the hits nor the budgets: work threads of the space (@space) or of its project (@project; NULL = the space
+-- has none and matches nothing), no hidden and no runner threads; @thread narrows to one of them ('' = any).
+-- Same rule as coord.spaceCovers / resolveTarget.
+
+-- Matching index rows, newest first, strictly below (@before_ts, @before_id) and at or after @after_ts; bodies are not
+-- returned: they are read one by one while checking.
+-- name: SearchScopeMatches :many
+SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role
+FROM search_fts f
+JOIN search_docs d ON d.id = f.rowid
+JOIN threads t ON t.id = d.thread_id
+WHERE f.body MATCH @match
+  AND NOT EXISTS (SELECT 1 FROM json_each(@short) s WHERE instr(lower(f.body), lower(s.value)) = 0)
+  AND (d.ts < @before_ts OR (d.ts = @before_ts AND d.id < @before_id)) AND d.ts >= @after_ts
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+  AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+ORDER BY d.ts DESC, d.id DESC
+LIMIT @limit;
+
+-- Same for queries whose terms are all shorter than a trigram: instr over the newest @scan rows of the scope. The cross join
+-- keeps threads as the outer loop, so the work depends on the scope only and not on the whole index.
+-- name: SearchScopeShortMatches :many
+SELECT w.id, w.thread_id, w.seq, w.entry_id, w.ts, w.role
+FROM (
+    SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role
+    FROM threads t CROSS JOIN search_docs d ON d.thread_id = t.id
+    WHERE (d.ts < @before_ts OR (d.ts = @before_ts AND d.id < @before_id)) AND d.ts >= @after_ts
+      AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+      AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+      AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+    ORDER BY d.ts DESC, d.id DESC
+    LIMIT @scan
+) w
+JOIN search_fts f ON f.rowid = w.id
+WHERE NOT EXISTS (SELECT 1 FROM json_each(@short) s WHERE instr(lower(f.body), lower(s.value)) = 0)
+ORDER BY w.ts DESC, w.id DESC
+LIMIT @limit;
+
+-- Whether the scope holds more than @scan rows in the same range, i.e. SearchScopeShortMatches did not look at all of them.
+-- name: SearchScopeBeyondScan :one
+SELECT CAST(COUNT(*) AS INTEGER) FROM (
+    SELECT d.id FROM threads t CROSS JOIN search_docs d ON d.thread_id = t.id
+    WHERE (d.ts < @before_ts OR (d.ts = @before_ts AND d.id < @before_id)) AND d.ts >= @after_ts
+      AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+      AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+      AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+    LIMIT 1 OFFSET @scan
+);
+
+-- The copies of one message inside the scope (forks keep entry id and time), earliest thread first.
+-- name: SearchScopeCopies :many
+SELECT d.id, d.thread_id, d.seq
+FROM search_docs d JOIN threads t ON t.id = d.thread_id
+WHERE d.entry_id = @entry_id AND d.ts = @ts
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+  AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+ORDER BY t.created_at, t.id, d.id;
+
+-- Position of a hit returned earlier, to continue after it; no row when it left the scope or the index.
+-- name: SearchScopePosition :one
+SELECT d.ts, d.id
+FROM search_docs d JOIN threads t ON t.id = d.thread_id
+WHERE d.thread_id = @hit_thread AND d.seq = @hit_seq
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+  AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner');
+
+-- name: SearchBody :one
+SELECT CAST(f.body AS TEXT) AS body FROM search_docs d JOIN search_fts f ON f.rowid = d.id WHERE d.id = @id;
+
+-- Threads of the scope that reference chat secrets: their values are masked whether or not such a thread has a match, so a
+-- secret that cannot be read fails the search without telling anything about the matches.
+-- name: SearchScopeSecretThreads :many
+SELECT t.id FROM threads t
+WHERE t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+  AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+  AND EXISTS (SELECT 1 FROM thread_chat_secret_refs r WHERE r.thread_id = t.id)
+ORDER BY t.id;

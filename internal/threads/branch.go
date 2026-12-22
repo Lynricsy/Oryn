@@ -37,6 +37,15 @@ func (s *Service) MessageBranch(ctx context.Context, id string) (MessageBranch, 
 	return MessageBranch{q: s.st.Reader(), threadID: id, links: transcript.ActiveBranch(links, head.LeafEntryID)}, nil
 }
 
+// Seqs 返回分支上全部条目的 seq。
+func (b MessageBranch) Seqs() map[int64]struct{} {
+	out := make(map[int64]struct{}, len(b.links))
+	for _, e := range b.links {
+		out[e.Seq] = struct{}{}
+	}
+	return out
+}
+
 // After 返回指定条目之后的分支。游标不在活动链上时 ok 为假。
 func (b MessageBranch) After(file, entryID string) (rest MessageBranch, ok bool) {
 	for i, e := range b.links {

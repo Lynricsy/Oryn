@@ -7882,6 +7882,7 @@
 			"remove_todo": "撤回自己登记的项目待办",
 			"done_todo": "勾选完成项目待办",
 			"update_space_notes": "改写空间笔记",
+			"search_history": "搜索历史消息",
 			"ask_owner": "向你提问",
 			"withdraw_question": "撤回提问",
 			"answer_question": "回答提问",

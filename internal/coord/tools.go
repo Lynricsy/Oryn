@@ -160,7 +160,13 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot:
 		// M41：自管理工具；M44：建、归档专职 Bot（只给全局助手，botTool 自己核对）
 		v, err = s.botTool(ctx, tc)
-	case ToolRecallMemory, ToolSearchHistory, ToolRecallEngineering, ToolRemember:
+	case ToolSearchHistory:
+		// 同名的两个工具：Space 协调者只搜自己的范围（searchhistory.go），全局助手的属于记忆工具
+		if tc.inSpace() {
+			return s.toolSpaceSearch(ctx, tc)
+		}
+		return s.toolMemory(ctx, tc)
+	case ToolRecallMemory, ToolRecallEngineering, ToolRemember:
 		// 记忆工具只属于助手记忆正在运行的全局助手
 		return s.toolMemory(ctx, tc)
 	case ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolDeleteArtifact,
