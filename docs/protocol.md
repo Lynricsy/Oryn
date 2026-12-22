@@ -2469,9 +2469,10 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 
 ### 协调宿主：沙箱布局与 read / write
 
-- 协调档 omp 在 `--no-tools` 之后加 `--tools read,write`：内置工具恰为 `read` 与 `write`（钉住的 Core 实测 `get_active_tools` 为这两个加宿主工具）。Space 协调者另加 `todo`：清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
+- 协调档 omp 在 `--no-tools` 之后加 `--tools`：全局助手有 `read` 与 `write`（M19 起另有 `web_search`、`generate_image`）；Space 协调者只有 `todo`，没有任何读写宿主文件的工具（边界见 plan-m56.md）。它的 `overlay-space.yml` 另固定 `advisor.enabled: false`（顾问自带读文件的工具）与 `prompt.fileMentions: false`（不展开消息里的 `@路径`）。`todo` 的清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
 - 沙箱路径即 `library.SandboxPath`：共享文件 `~/library/shared/<fileId>/<name>`，对话文件 `~/library/threads/<threadId>/<fileId>/<name>`，同步进来的文件权限 0444。`~/library/out/`（0700）是系统提示规定的唯一可写目录（`write` 本身能写 HOME 里任何地方，受管文件靠启动前还原、库文件靠下次同步按摘要纠正）。
-- 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明不要使用 read / write。
+- 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明附件用 `read_file`、线程用 `read_thread` 读。
+- Space 协调对话的 `prompt` 正文是 `/todo import`、`/todo export`（按路径读写宿主文件）或 `/advisor` 时拒绝：`coordinator_restricted`；`/todo` 的其余子命令照常。
 
 ### `library.sync`（orynd→协调宿主）与推送
 
@@ -2495,7 +2496,12 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 |`share_file`|`{id, shared}`|只能操作本对话的或共享的文件（其余 → `not_found`）；别的对话的或不属于任何对话的共享文件不能改成私有（`forbidden`）。结果为改后的文件项（`path` 随 scope 变化）|
 |`create_thread`|新增 `files: string[]`|每个文件须属于本对话或已共享（否则 `not_found`），逐个复制成尚未绑定的附件（`library.CopyToAttachment(id, "")`），作为 `CreateParams.Attachments` 随新线程的首条提示词持久化为 `orynAttachments`，建线程时绑定到新线程|
 
-Space 协调者的工具表里没有 `save_file`、`list_files`、`share_file`，照样调用 → `unknown_tool`。M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
+Space 协调者的工具表里没有 `save_file`、`share_file`，照样调用 → `unknown_tool`。它读附件用两个只读工具，都在控制面执行、不碰协调宿主：
+
+- `list_files {scope?}`：同全局助手，但结果不带沙箱路径 `path`；文件名先脱敏。
+- `read_file {id, offset?}`（只给 Space 协调者）：`id` 必须是 `afl_…`，不接受路径 → `invalid`；只认本对话已随消息发出的文件与共享文件，其余 → `not_found`。文本（合法 UTF-8、不含 NUL、≤ 4 MiB）整份脱敏后按字符分页，每页至多 12000 个字符（约 36 KB，低于 Core 对工具结果落盘的 50 KB），首行是 `{id, name, mime, size, offset, chars, totalChars, nextOffset?}`，还有内容时结尾写明续读的 `offset`。PNG / JPEG / GIF / WebP（≤ 3 MiB）作为图片块返回，图片里的文字不脱敏。其它类型 → `unsupported_file`，过大 → `too_large`，两者都提示改用 `create_thread.files` 交给线程。
+
+M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
 
 ### 启动前还原受管文件
 
@@ -2953,7 +2959,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - 明文只出现在 `POST /api/v1/chat-secrets` 的请求体、`chat_secrets.value_enc`（加密）与 agent 流上的 `oryn_register_secret` 帧里；接口与列表从不返回值，消息帧、转录、`startup_frames`、实时广播与日志里只有 `@s:<id>`。
 - 协调对话（全局助手、Space 协调者）不能经宿主工具转交对话密钥：Core 执行宿主工具前会把别名还原成原值，控制面在 `coord.HostToolCall` 入口核对参数的字符串值（含嵌套），出现本对话引用过的密钥原值（含本进程注册过、之后被覆盖或删除的旧值）时不执行，回 `forbidden`，不留操作记录与意图，也不改绑密钥；核对不了（读库失败，或本对话引用的密钥有一条解不开）时回 `coordinator_unavailable`、同样不执行。核对在解析 JSON 之后按子串比较：拦得住原值、夹在别的文本里的原值、嵌套在对象或数组里的和用 JSON `\u` 转义写的；**拦不住**变形后的值，如 URL 编码、base64、hex、改大小写、倒序、拆进两个字段、中间插换行。它防的是照原样转交，不是防有意绕过。`computer_*` 放行（在助手的电脑上使用密钥），但意图摘要不记参数。目标线程要用密钥时，由主人在该线程的输入框里引用。
 - 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析；Space 的协调线程自己没有 `project_id`，按 `spaces.project_id` 算（Space 换项目后协调 agent 重启，只按新项目注册）。不可信线程只解析在它里面粘贴的线程级密钥。
-- 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启；这段时间里控制面已不知道这个被删的值，上面对宿主工具参数的核对也认不出它。要消除得由 Core 对转交类宿主工具不还原别名。
+- 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启；这段时间里控制面已不知道这个被删的值，上面对宿主工具参数的核对也认不出它。Space 换项目（含所属项目被删除）同理：协调 agent 随之重启、只按新项目注册，但控制面在它重启之前重启、而旧 agent 进程还活着时，旧项目密钥的注册留到 Core 重启，期间核对也认不出旧值。要消除得由 Core 对转交类宿主工具不还原别名。
 
 ## 线程提及
 
@@ -6889,14 +6895,21 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 
 |入口|范围内的行为|越界|
 |---|---|---|
-|`read_thread`、`thread://<id>`、`send_message`、`archive_thread`、`set_schedule` 的 `threadId`|照常；runner 线程 → `runner_unsupported`，协调对话 → `invalid_target`|`forbidden`|
+|`read_thread`、`thread://<id>`、`send_message`、`archive_thread`、`set_schedule` 的 `threadId`|照常；runner 线程 → `runner_unsupported`，本对话自己 → `invalid_target`|`forbidden`|
 |`set_schedule` 的 `scheduleId`（set / pause / resume / delete）|线程内定时看目标线程，`new_thread` 定时看它的 Space 与项目|`forbidden`|
 |`list_threads`、`list_schedules`|缺省只列本 Space；`scope: "all"` 加上 Space 所属项目的|不列出|
 |`get_stats`|恒只计本 Space；`thread` 须属于本 Space 或就是本对话，同项目但不在本 Space 的线程 → `invalid_request`；`project` 与本 Space 取交集|`thread` 越界 → `forbidden`|
 |`thread://` 列表、输入框 `@` 候选|与能读到的范围相同（不含 runner 线程与已归档的线程）|不列出|
 
-- 越界错误只回显调用方给出的 id，不含目标的标题、项目、Space 或内容。
-- `create_thread` 与 `new_thread` 定时仍可以在别的项目里建线程：新线程写入本 Space 的 `space_id`，所以之后仍可访问。主人把线程移出本 Space 后（且不属于 Space 的项目），协调者就不能再访问它；移出之前登记的回报仍会送达一次。
+- 不存在的 id、别的协调对话与越界的线程或定时，对 Space 协调者都是同一个 `forbidden` 与同一句文案（“不存在，或不在这个 Space 的可访问范围内”），只回显调用方给出的 id，不含目标的标题、项目、Space 或内容。
+- `create_thread` 与 `new_thread` 定时仍可以在别的项目里建线程：新线程写入本 Space 的 `space_id`，所以之后仍可访问。主人把线程移出本 Space 后（且不属于 Space 的项目），协调者就不能再访问它。
+- **线程离开范围之后**（主人移出线程、Space 换项目、项目删除；M56）：
+  - 回报与回话在投递前按当前归属重查，次序是先判断范围、再判断能否脱敏。不在范围内时不取正文，只送一条 `outcome = out_of_scope` 的回报（状态同为 `out_of_scope`，只有线程 id 与固定说明，不含标题、正文、状态与错误）；每次离开只送一次（`space_scope_notices`），之后的终态回报直接消费登记。回话的线程收到 `forbidden`，知道消息没有送达。通知本身计入回报限速；投递失败时按回报的规则退避重投。
+  - 线程回到范围内后，之后的回报与回话恢复正常；离开期间的正文不补送。
+  - 协调者设在线程上的定时（`schedules.coordinator_space_id`，由最后一次定义它的协调者决定）自动暂停，`pausedReason = out_of_scope`，界面显示原因。不自动恢复；主人恢复或改写后归主人，不再随范围暂停。主人与其它 agent 设的定时不动。漏掉通知时，每次触发定时之前也会重查。
+  - 协调者仍可以按 `scheduleId` 或 `threadId` 暂停、删除自己设的这类定时，结果不含名称与提示词；恢复与修改仍是 `forbidden`。
+  - 升级时按操作记录回填现有定时的归属。操作记录只留 90 天，更早设的查不到归属，不会自动暂停。
+  - 删除 Space 时协调者随之消失，它设的线程内定时照旧保留并归主人。
 
 ## Space 笔记
 

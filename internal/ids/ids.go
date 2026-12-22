@@ -16,6 +16,12 @@ import (
 // Thread 返回 T-<uuidv7>。
 func Thread() string { return "T-" + uuid.Must(uuid.NewV7()).String() }
 
+// IsThread 报告 id 是否为 Thread 的格式（`T-` 加标准写法的 UUID）；只看格式，不查线程是否存在。
+func IsThread(id string) bool {
+	u, ok := strings.CutPrefix(id, "T-")
+	return ok && len(u) == 36 && uuid.Validate(u) == nil
+}
+
 // Orb 返回 orb-<26 位小写 ULID>（同时用作容器名与 hostname）。
 func Orb() string { return "orb-" + strings.ToLower(newULID()) }
 

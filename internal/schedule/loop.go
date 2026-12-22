@@ -96,6 +96,7 @@ func stallStep(d, lo, hi time.Duration) time.Duration {
 // tickLocked 按 (next_run_at, id) 游标逐页走完全部到期定时并触发。触发事务失败的定时按次数翻倍隔离，隔离期内跳过，
 // 不再每轮重读同一批、也不挡住排在它后面的定时；读库失败则整体退避。结果记进 holdUntil 供 armLocked 上定时器。
 func (s *Service) tickLocked(ctx context.Context) {
+	s.pauseOutOfScope(ctx)
 	now := s.cfg.Now()
 	nowMs := now.UnixMilli()
 	s.holdUntil = 0
