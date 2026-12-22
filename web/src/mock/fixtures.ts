@@ -1000,7 +1000,8 @@ export const ownerQuestions: Schemas["OwnerQuestion"][] = [
 ];
 
 /**
- * 项目待办，按项目 id：Oryn 一条普通未完成、一条未完成且由主线程承接、一条已完成（由线程登记）。
+ * 项目待办，按项目 id：Oryn 一条普通未完成、一条未完成且由主线程承接、一条被 Space 协调者改过文字、一条由协调者登记、
+ * 一条由协调者完成、一条已完成（由线程登记）。
  * 顺序同服务端列表：未完成按排序在前，已完成按完成时间倒序在后。
  */
 export const projectTodos: Record<string, Schemas["ProjectTodo"][]> = {
@@ -1009,6 +1010,7 @@ export const projectTodos: Record<string, Schemas["ProjectTodo"][]> = {
 			id: "ptd_01JCZ0000000000000000TD001",
 			text: "给项目主页补一张「最近部署」卡片",
 			origin: "owner",
+			revision: 0,
 			createdAt: NOW - 3 * 24 * HOUR,
 			updatedAt: NOW - 3 * 24 * HOUR,
 		},
@@ -1016,18 +1018,78 @@ export const projectTodos: Record<string, Schemas["ProjectTodo"][]> = {
 			id: "ptd_01JCZ0000000000000000TD002",
 			text: "WebSocket 断线重连后补拉漏掉的条目\n\n重连时带上 afterSeq，服务端按序补发；补发期间新帧排队。",
 			origin: "owner",
+			revision: 1,
 			threadId: MAIN_THREAD,
 			createdAt: NOW - 2 * 24 * HOUR,
 			updatedAt: NOW - 5 * HOUR,
+		},
+		{
+			id: "ptd_01JCZ0000000000000000TD004",
+			text: "登录页在手机宽度下按钮被键盘挡住，补一条 390 宽度的回归测试",
+			origin: "owner",
+			revision: 1,
+			spaceEditedAt: NOW - 2 * HOUR,
+			lastEdit: { by: "space", at: NOW - 2 * HOUR, threadId: M9_IDS.spaceChat },
+			createdAt: NOW - 26 * HOUR,
+			updatedAt: NOW - 2 * HOUR,
+		},
+		{
+			id: "ptd_01JCZ0000000000000000TD005",
+			text: "发布 M9 后清理旧的进度图接口",
+			origin: "agent",
+			sourceThreadId: M9_IDS.spaceChat,
+			sourceSpace: true,
+			revision: 0,
+			createdAt: NOW - 4 * HOUR,
+			updatedAt: NOW - 4 * HOUR,
+		},
+		{
+			id: "ptd_01JCZ0000000000000000TD006",
+			text: "Space 页的进度图按自然日分组",
+			origin: "owner",
+			doneAt: NOW - 1 * HOUR,
+			doneThreadId: M9_IDS.spaceChat,
+			doneSpace: true,
+			doneCommit: "4be19c02d7",
+			lastEdit: { by: "space", at: NOW - 1 * HOUR, threadId: M9_IDS.spaceChat },
+			revision: 1,
+			createdAt: NOW - 50 * HOUR,
+			updatedAt: NOW - 1 * HOUR,
 		},
 		{
 			id: "ptd_01JCZ0000000000000000TD003",
 			text: "socket.ts 的退避常量缺单元测试",
 			origin: "agent",
 			sourceThreadId: "T-0193a1b2-0000-7000-8000-00000000a002",
+			revision: 1,
 			doneAt: NOW - 3 * HOUR,
 			createdAt: NOW - 30 * HOUR,
 			updatedAt: NOW - 3 * HOUR,
+		},
+	],
+};
+
+/** Space 协调者对待办的改动记录，按待办 id（旧的在前）。 */
+export const projectTodoSpaceEdits: Record<
+	string,
+	Schemas["ProjectTodoSpaceEdit"][]
+> = {
+	ptd_01JCZ0000000000000000TD004: [
+		{
+			threadId: M9_IDS.spaceChat,
+			at: NOW - 2 * HOUR,
+			action: "text",
+			beforeText: "登录页在手机上有问题",
+			afterText: "登录页在手机宽度下按钮被键盘挡住，补一条 390 宽度的回归测试",
+			basis: "主人在 Space 里要求写清楚现象",
+		},
+	],
+	ptd_01JCZ0000000000000000TD006: [
+		{
+			threadId: M9_IDS.spaceChat,
+			at: NOW - 1 * HOUR,
+			action: "done",
+			basis: "对应的 PR 已合并",
 		},
 	],
 };
@@ -7018,6 +7080,33 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				"",
 				"更早的 [截图对比](oryn://thread/T-0193a1b2-0000-7000-8000-0000000000ff) 已经删掉了。",
 			].join("\n"),
+		},
+		{ user: "把我传的截图和说明再发我一遍。" },
+		{
+			// 协调者发文件库里的文件（写法取自 list_files 的 link）：图片内嵌、普通文件给卡片，删掉的写明原因
+			assistant: [
+				"都在这儿：",
+				"",
+				`![侧栏截图.png](<~/library/threads/${M9_IDS.spaceChat}/afl_mock_png/侧栏截图.png>)`,
+				"",
+				`[发布说明.pdf](<~/library/shared/afl_mock_pdf/发布说明.pdf>)`,
+				"",
+				`旧的 [计数对比.csv](<~/library/threads/${M9_IDS.spaceChat}/afl_mock_gone/计数对比.csv>) 你已经删掉了。`,
+			].join("\n"),
+			embeds: [
+				{
+					target: `~/library/threads/${M9_IDS.spaceChat}/afl_mock_png/侧栏截图.png`,
+					sha256: CHART_SHA,
+					size: 1257,
+					mime: "image/png",
+				},
+				{
+					target: "~/library/shared/afl_mock_pdf/发布说明.pdf",
+					sha256: CHART_SHA,
+					size: 1257,
+					mime: "application/octet-stream",
+				},
+			],
 		},
 	]);
 	const waiting = {

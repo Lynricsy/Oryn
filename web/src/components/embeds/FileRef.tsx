@@ -49,20 +49,35 @@ export function FileRef({
 		active && local && file.path
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
-	if (!solo || live || (snapshotOnly && !snap))
-		return (
+	const missing = snapshotOnly && !snap && !live;
+	// Space 协调者的回复：触屏没有悬停提示，原因写在标签后面；与媒体同一句，不区分原因，也不写路径
+	const blocked = missing && env.libraryOnly;
+	if (!solo || live || missing) {
+		const pill = (
 			<RefPill
 				marker="file"
 				g={{ glyph: fileGlyph(name) }}
 				label={text || name}
-				title={snap ? name : (file.path ?? path)}
+				title={
+					blocked ? t("embed.libraryOnly") : snap ? name : (file.path ?? path)
+				}
 				tone="file"
 				href={download}
 				download={download ? name : undefined}
-				unavailable={snapshotOnly && !snap && !live}
+				unavailable={missing}
 				onOpen={open}
 			/>
 		);
+		// 说明放在药丸外面随正文换行：窄屏上放在里面会把文件名挤没
+		return blocked ? (
+			<>
+				{pill}
+				<span className="text-faint text-xs">{t("embed.libraryOnlyNote")}</span>
+			</>
+		) : (
+			pill
+		);
+	}
 	return (
 		<FileCard
 			env={env}
