@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
 
 const testThread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
@@ -105,8 +106,9 @@ func (o *orbRemote) Prepare(ctx context.Context, req apigen.OrbSyncPrepareReques
 	head := g(nil, "rev-parse", "HEAD")
 	idx := filepath.Join(g(nil, "rev-parse", "--absolute-git-dir"), "oryn-sync.index")
 	defer os.Remove(idx)
-	b, _ := os.ReadFile(filepath.Join(filepath.Dir(idx), "index"))
-	_ = os.WriteFile(idx, b, 0o600)
+	if err := gitindex.Copy(filepath.Join(filepath.Dir(idx), "index"), idx); err != nil {
+		panic(err)
+	}
 	env := []string{"GIT_INDEX_FILE=" + idx}
 	g(env, "add", "-A", "--", ".")
 	st = apigen.OrbSyncState{Root: o.dir, Head: head, Snapshot: head, Common: []string{}}

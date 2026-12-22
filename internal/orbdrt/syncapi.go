@@ -20,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
+	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
 
 // sync 接口（M5 计划 4.3，docs/protocol.md「orbd 本机 API（sync 特性）」）：把工作区（含未跟踪、遵守 .gitignore）
@@ -45,7 +46,9 @@ const (
 	// syncBundleTTL 之前的 sync-*.bundle 在下一次 prepare 时删除。
 	syncBundleTTL = 10 * time.Minute
 	// syncIndexName 是 <git-dir> 下同步专用 index 的文件名（跨轮保留）。
-	syncIndexName   = "oryn-sync.index"
+	syncIndexName = "oryn-sync-v2.index"
+	// syncIndexLegacy 是旧版本的文件名：它的初值没有沿用真实 index 的 mtime，可能一直把某个改动当成没改，不再沿用。
+	syncIndexLegacy = "oryn-sync.index"
 	syncRefSnapshot = "refs/oryn/sync/snapshot"
 	syncRefHead     = "refs/oryn/sync/head"
 	// syncBundlePart 是打包中的临时文件后缀；syncBundleLock 是旧版本让 git 直接写最终路径时留下的锁文件后缀。
@@ -376,18 +379,18 @@ func (r *Runtime) syncTree(ctx context.Context, top, gitDir string) (string, err
 	return tree, err
 }
 
-// seedSyncIndex 以真实 index 的副本（经临时文件原子替换）或 HEAD 的树初始化同步 index。
+// seedSyncIndex 以真实 index 的副本（经临时文件原子替换）或 HEAD 的树初始化同步 index。副本沿用原 mtime，与真实 index
+// 同一秒写入的文件由随后的 add -A 复查一次内容，git 随即重写同步 index，之后的轮次不再读取它们。
 func (r *Runtime) seedSyncIndex(ctx context.Context, top, gitDir, idx string, env map[string]string) error {
-	b, err := os.ReadFile(filepath.Join(gitDir, "index"))
+	_ = os.Remove(filepath.Join(gitDir, syncIndexLegacy))
+	tmp := idx + ".seed"
+	_ = os.Remove(tmp) // 上次复制到一半被杀时的残留
+	err := gitindex.Copy(filepath.Join(gitDir, "index"), tmp)
 	if errors.Is(err, os.ErrNotExist) {
 		_, err := r.gitLong(ctx, top, env, nil, "read-tree", "HEAD")
 		return err
 	}
 	if err != nil {
-		return fsError(err)
-	}
-	tmp := idx + ".seed"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		_ = os.Remove(tmp)
 		return fsError(err)
 	}
