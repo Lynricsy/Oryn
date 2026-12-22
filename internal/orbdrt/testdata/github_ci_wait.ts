@@ -17,7 +17,11 @@ function fail(msg: string): never {
 }
 
 type Params = Record<string, unknown>;
-type Reply = { result?: { text: string; details: Record<string, unknown> }; error?: { code: string; message: string }; hold?: boolean };
+type Reply = {
+	result?: { text: string; details: Record<string, unknown> };
+	error?: { code: string; message: string; retryAt?: number };
+	hold?: boolean;
+};
 
 const dir = mkdtempSync(join(tmpdir(), "oryn-ci-wait-"));
 // fail() 直接 process.exit：在 exit 时清理，失败的运行也不留临时目录
@@ -350,6 +354,83 @@ script = () => ({ error: { code: "no_pr", message: "no open pull request is link
 {
 	const { res } = await run({});
 	if (res.isError !== true || res.content[0].text !== "no_pr: no open pull request is linked to this thread") fail(`错误结果不对：${JSON.stringify(res)}`);
+}
+
+// ---- GitHub 额度用尽（错误带 retryAt）：在 orb 里等到恢复再继续，不当作工具错误 ----
+const limited = (retryAt: number): Reply => ({ error: { code: "github_rate_limited", message: "the GitHub API quota is used up", retryAt } });
+// quotaSleeps 把等额度的计时（不短于 5 秒、不是复查间隔）缩成 0 并记下原时长；onSleep 在每次开始等时调用。
+function quotaSleeps(onSleep: () => void = () => {}) {
+	const sleeps: number[] = [];
+	globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+		if (ms >= 5_000 && ms !== 15_000) {
+			sleeps.push(ms);
+			onSleep();
+			return realSetTimeout(fn, 0);
+		}
+		return fastSettle(fn, ms);
+	}) as unknown as typeof setTimeout;
+	return sleeps;
+}
+{
+	// 长轮询与 final 各遇到一次：都等到恢复，之后照常 done
+	const at = Date.now() + 19 * 60_000;
+	script = (p, n) => {
+		if (n === 1) return status({ version: "v1", running: 1 });
+		if (n === 2) return limited(at);
+		if (n === 4) return limited(at);
+		return status({ version: "v2", failed: 1, final: p.final === true });
+	};
+	const sleeps = quotaSleeps();
+	const { res, updates } = await run({});
+	globalThis.setTimeout = fastSettle;
+	if (res.isError || res.details?.phase !== "done" || res.details?.version !== "v2") fail(`额度恢复后应 done：${JSON.stringify(res)}`);
+	if (sleeps.length !== 2 || sleeps.some((ms) => ms < 18 * 60_000 || ms > 19 * 60_000)) fail(`应等到恢复时刻：${sleeps}`);
+	if (calls[2].params.since !== "v1") fail(`恢复后应以上次的 version 继续：${JSON.stringify(calls[2].params)}`);
+	if (calls[3].params.final !== true || calls.at(-1)?.params.final !== true) fail(`final 遇限流后应重新复查：${JSON.stringify(calls)}`);
+	const u = updates[1];
+	if (u.details?.rateLimitedUntil !== at || u.details?.phase !== "waiting" || u.details?.version !== "v1") fail(`等额度时应推带恢复时刻的进度：${JSON.stringify(u)}`);
+	if ("rateLimitedUntil" in (res.details ?? {})) fail("恢复后的结果不应带 rateLimitedUntil");
+}
+{
+	// 第一次现查就用尽：没有现状可附，仍等到恢复
+	script = (p, n) => (n === 1 ? limited(Date.now() - 1000) : status({ version: "v1", final: p.final === true }));
+	const sleeps = quotaSleeps();
+	const { res } = await run({});
+	globalThis.setTimeout = fastSettle;
+	if (res.details?.phase !== "done") fail(`首次限流后应继续：${JSON.stringify(res)}`);
+	if (sleeps.length !== 1 || sleeps[0] !== 5_000) fail(`恢复时刻已过时至少隔 5 秒再试：${sleeps}`);
+}
+for (const withSnapshot of [true, false]) {
+	// 恢复时刻晚于总时限：只等到总时限，之后不再请求
+	const realNow = Date.now;
+	const t0 = realNow();
+	let now = t0;
+	Date.now = () => now;
+	script = (_p, n) => (withSnapshot && n === 1 ? status({ version: "v1", failed: 1, running: 1 }) : limited(t0 + 60 * 60_000));
+	const sleeps = quotaSleeps(() => {
+		now = t0 + 30 * 60_000;
+	});
+	const { res } = await run({ timeout_minutes: 30 });
+	globalThis.setTimeout = fastSettle;
+	Date.now = realNow;
+	if (sleeps.length !== 1 || sleeps[0] !== 30 * 60_000) fail(`等额度不应超过总时限：${sleeps}`);
+	if (calls.length !== (withSnapshot ? 2 : 1)) fail(`到时限后不应再请求：${JSON.stringify(calls)}`);
+	if (withSnapshot) {
+		if (res.details?.phase !== "timeout" || !res.content[0].text.includes("the GitHub API quota is used up")) fail(`应超时并说明额度：${JSON.stringify(res)}`);
+	} else if (res.isError !== true || !res.content[0].text.startsWith("github_rate_limited: ")) {
+		fail(`没有现状时应回限流错误：${JSON.stringify(res)}`);
+	}
+}
+{
+	// 等额度期间可以取消
+	const ac = new AbortController();
+	script = (_p, n) => {
+		if (n === 1) return status({ version: "v1", running: 1 });
+		realSetTimeout(() => ac.abort(), 20);
+		return limited(Date.now() + 60_000);
+	};
+	const { res } = await run({}, ac.signal);
+	if (res.details?.phase !== "aborted" || calls.length !== 2) fail(`等额度时取消应为 aborted：${JSON.stringify(res)}`);
 }
 
 // ---- 新消息：转入后台任务，等待在任务里继续，结果交付给任务 ----

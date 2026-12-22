@@ -13718,8 +13718,12 @@ type LinkCtlError struct {
 	// M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
 	// 以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
 	// `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
+	// `github.call` 另有 `github_rate_limited`（GitHub 额度用尽，带 `retryAt`）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
+
+	// RetryAt 可以重试的时刻（毫秒时间戳）；不带表示未知。
+	RetryAt *int64 `json:"retryAt,omitempty"`
 }
 
 // LinkCtlFollowAddParams M26（orbd→orynd）：工作线程里主人要求跟进某件事时登记一个公网跟进话题（`origin = thread`）。

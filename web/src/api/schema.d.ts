@@ -20675,9 +20675,15 @@ export interface components {
              *     M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
              *     以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
              *     `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
+             *     `github.call` 另有 `github_rate_limited`（GitHub 额度用尽，带 `retryAt`）。
              */
             code: string;
             message: string;
+            /**
+             * Format: int64
+             * @description 可以重试的时刻（毫秒时间戳）；不带表示未知。
+             */
+            retryAt?: number;
         };
         LinkCtlNotification: {
             method: components["schemas"]["LinkCtlMethod"];
