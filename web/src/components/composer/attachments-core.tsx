@@ -30,7 +30,11 @@ import {
 	uploadAssistantFile,
 	uploadAttachment,
 } from "../../lib/attachments";
-import type { SyncedAttachment } from "../../lib/composer-sync-state";
+import {
+	addWithheld,
+	type SyncedAttachment,
+	withheldMarks,
+} from "../../lib/composer-sync-state";
 import { formatBytes } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import {
@@ -79,8 +83,10 @@ export interface AttachmentItem {
 	 * 移除时只摘出、不删除（没发出去的上传服务端 24 小时后清理）。不同步出去。
 	 */
 	borrowed?: boolean;
-	/** 原图的打码没有完成（T28）：不随消息发送，直到主人明确恢复。随草稿同步。 */
-	withheld?: boolean;
+	/** 原图的打码没有完成（T28）：不随消息发送，直到主人明确恢复。随草稿同步，见 `SyncedAttachment.withheld`。 */
+	withheld?: readonly string[];
+	/** 这份打码副本替换掉的原图 key，见 `SyncedAttachment.supersedes`。 */
+	supersedes?: readonly string[];
 }
 
 /** 条目会随消息发出：已就绪，且不是打码未完成的原图。 */
@@ -103,7 +109,8 @@ export function syncedAttachments(
 			name: it.name,
 			size: it.size,
 			...(it.restoredTag !== undefined ? { restoredTag: it.restoredTag } : {}),
-			...(it.withheld ? { withheld: true } : {}),
+			...(it.withheld ? { withheld: it.withheld } : {}),
+			...(it.supersedes ? { supersedes: it.supersedes } : {}),
 		};
 		if (it.remoteOnly) {
 			out.push({ ...base, inline, local: true });
@@ -174,6 +181,8 @@ let seq = 0;
 /** 本页的条目 key 前缀：附件 key 随草稿跨设备同步，占位按 key 指向附件，不同设备、不同页面不能撞号。 */
 const KEY_PREFIX = Math.random().toString(36).slice(2, 8);
 const nextKey = () => `att-${KEY_PREFIX}-${++seq}`;
+/** 一次标注用的不可发送标记（T28）：各设备、各次标注互不相同。 */
+export const newWithholdMark = nextKey;
 
 /** 创建本机临时缩略图地址（兼容不含 createObjectURL 的测试环境）。 */
 function makePreviewUrl(file: File): string | undefined {
@@ -498,12 +507,13 @@ export function useAttachments({
 	 * 用标注副本（T28）替换一个条目：副本占原位置、换新 key（返回它，调用方把输入框里的占位改指新 key），不插新占位。
 	 * 原条目同移除一样中止在途上传、删除已上传的原图（`keepUpload`：原图属于在途命令时只摘出）；原图不再随消息发送。
 	 * 副本超限时也要移除原图，只保留不含文件数据的错误条目，供裁剪后在原位置重试；取消时调用方移除占位。
+	 * `redacted`：副本上有打码。没有打码的副本仍带着原图的内容，原图的不可发送标记跟到副本上。
 	 */
 	const replace = useCallback(
 		(
 			oldKey: string,
 			file: File,
-			keepUpload = false,
+			{ redacted, keepUpload }: { redacted: boolean; keepUpload: boolean },
 		): { key: string } | { error: string } => {
 			const old = itemsRef.current.find((i) => i.key === oldKey);
 			// 导出途中输入区已卸载：副本没有地方上传，原条目留在草稿里
@@ -516,6 +526,14 @@ export function useAttachments({
 			aborts.current.delete(oldKey);
 			revokePreview(old);
 			if (!keepUpload) discard(old);
+			const superseded = [
+				...(old.supersedes ?? []),
+				...(redacted || old.withheld ? [oldKey] : []),
+			];
+			const kept = {
+				...(superseded.length > 0 ? { supersedes: superseded } : {}),
+				...(old.withheld && !redacted ? { withheld: old.withheld } : {}),
+			};
 			if (maxBytes !== null && file.size > maxBytes) {
 				const error = t("attachments.tooLarge", { max: formatBytes(maxBytes) });
 				const failed: AttachmentItem = {
@@ -525,6 +543,8 @@ export function useAttachments({
 					status: "error",
 					progress: 0,
 					error,
+					...(old.supersedes ? { supersedes: old.supersedes } : {}),
+					...(old.withheld ? { withheld: old.withheld } : {}),
 				};
 				commit((prev) => prev.map((i) => (i === old ? failed : i)));
 				return { error };
@@ -543,6 +563,7 @@ export function useAttachments({
 								progress: 0,
 								previewUrl: makePreviewUrl(file),
 								source: file,
+								...kept,
 							}
 						: i,
 				),
@@ -700,7 +721,8 @@ export function useAttachments({
 				borrowed: true,
 				...(s.inline !== undefined ? { syncInline: s.inline } : {}),
 				...(s.restoredTag !== undefined ? { restoredTag: s.restoredTag } : {}),
-				...(s.withheld ? { withheld: true } : {}),
+				...(s.withheld ? { withheld: s.withheld } : {}),
+				...(s.supersedes ? { supersedes: s.supersedes } : {}),
 			};
 			if (s.local) {
 				return s.image
@@ -753,7 +775,8 @@ export function useAttachments({
 	 * 回退带回的附件：`add` 以完成条目加入并插附件占位；去向不符的同 `addUploaded` 标为错误。
 	 * `add` 带 `shared`（系统分享进来的上传）时同 `addUploaded`：不插占位、不记批次。
 	 * `drop`（撤销那次回退）去掉这一批，不删除上传。
-	 * `unsent`：发送失败时放回先前清掉的条目（清空时没有删除上传），同 key 的不重复加入。
+	 * `unsent`：发送失败时放回先前清掉的条目（清空时没有删除上传），同 key 的不重复加入，任一方的不可发送标记都保留。
+	 * `withhold`：并入别处带来的不可发送标记。
 	 */
 	const applyRestore = useCallback(
 		(op: ComposerRestoreOp) => {
@@ -768,9 +791,10 @@ export function useAttachments({
 				for (const s of op.items) {
 					const cur = byKey.get(s.key);
 					if (cur) {
-						const withheld = s.withheld === true;
 						next.push(
-							withheld === (cur.withheld === true) ? cur : { ...cur, withheld },
+							cur.withheld?.join() === s.withheld?.join()
+								? cur
+								: { ...cur, withheld: s.withheld },
 						);
 						continue;
 					}
@@ -799,8 +823,12 @@ export function useAttachments({
 			if (op.kind === "unsent") {
 				commit((prev) => [
 					...op.items.filter((i) => !prev.some((p) => p.key === i.key)),
-					...prev,
+					...addWithheld(prev, withheldMarks(op.items)),
 				]);
+				return;
+			}
+			if (op.kind === "withhold") {
+				commit((prev) => [...addWithheld(prev, op.marks)]);
 				return;
 			}
 			if (op.shared) {
@@ -824,13 +852,21 @@ export function useAttachments({
 		[commit],
 	);
 
-	/** 标记 / 取消标记「打码未完成，原图不发送」；没有变化时不触发更新。 */
+	/** 加上 / 去掉一次标注自己的「打码未完成，原图不发送」标记，不动别处加的；没有变化时不触发更新。 */
 	const withhold = useCallback(
-		(key: string, withheld: boolean) => {
+		(key: string, mark: string, on: boolean) => {
 			const item = itemsRef.current.find((i) => i.key === key);
-			if (item && (item.withheld === true) !== withheld)
-				update(key, { withheld });
+			if (!item || (item.withheld?.includes(mark) === true) === on) return;
+			const rest = item.withheld?.filter((m) => m !== mark) ?? [];
+			const next = on ? [...rest, mark].sort() : rest;
+			update(key, { withheld: next.length > 0 ? next : undefined });
 		},
+		[update],
+	);
+
+	/** 主人明确要求发送原图：清掉所有不可发送标记。只有这里能清掉别处加的标记。 */
+	const release = useCallback(
+		(key: string) => update(key, { withheld: undefined }),
 		[update],
 	);
 
@@ -894,6 +930,7 @@ export function useAttachments({
 		remove,
 		replace,
 		withhold,
+		release,
 		detach,
 		clear,
 	};
