@@ -4,6 +4,7 @@
  * - 401 时广播 `oryn:unauthorized`，由路由守卫跳转登录页。
  */
 import createClient, { type Middleware } from "openapi-fetch";
+import { noteServerDate } from "../lib/server-clock";
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -144,13 +145,19 @@ async function fetchWithTimeout(
 export const api = createClient<paths>({
 	baseUrl: globalThis.location?.origin ?? "",
 	credentials: "same-origin",
-	fetch: (input: Request) =>
-		fetchWithTimeout(
+	fetch: async (input: Request) => {
+		const sentAt = Date.now();
+		const res = await fetchWithTimeout(
 			input,
 			undefined,
 			input.signal,
 			defaultTimeoutMs(input.method, input.url),
-		),
+		);
+		// 只取写请求的：读请求可能命中 HTTP 缓存，`Date` 是旧的
+		if (isMutation(input.method))
+			noteServerDate(res.headers.get("Date"), sentAt, Date.now());
+		return res;
+	},
 });
 api.use(csrf);
 

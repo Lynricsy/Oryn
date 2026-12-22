@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "../api/client";
-import { type JobsSnapshot, jobKeyOfEntry, mergeJobs } from "./jobs";
+import { summarizeToolFacts, toolFacts } from "../tool-render/facts";
+import { callJobs, type JobsSnapshot, jobKeyOfEntry, mergeJobs } from "./jobs";
 import type { LiveTool } from "./thread-reducer";
 
 let seq = 0;
@@ -204,5 +205,60 @@ describe("mergeJobs", () => {
 		expect(jobKeyOfEntry(entries, second.entryId, "bg_1")).toBe("bg_1#2");
 		// 不在转录里的条目（在途消息）查不到归属
 		expect(jobKeyOfEntry(entries, "live", "bg_1")).toBeUndefined();
+	});
+});
+
+describe("一次 task 调用派出多个后台子 agent", () => {
+	const details = {
+		async: {
+			state: "running",
+			jobId: "A",
+			jobIds: ["A", "B", "C"],
+			type: "task",
+		},
+	};
+	const spawn = [
+		entry("message", {
+			message: {
+				role: "toolResult",
+				toolCallId: "t",
+				toolName: "task",
+				content: [],
+				details,
+			},
+		}),
+	];
+	/** 折叠行画出的标记：后台、失败各几个。 */
+	const marks = (a: string, b: string, c: string) => {
+		const snapshot = {
+			jobs: Object.entries({ A: a, B: b, C: c }).map(([id, status]) => ({
+				id,
+				type: "task",
+				status,
+				label: id,
+			})),
+		} as unknown as JobsSnapshot;
+		const { status, failed } = callJobs(
+			mergeJobs(spawn, {}, snapshot, true),
+			"t",
+			details,
+		);
+		const sum = summarizeToolFacts([
+			toolFacts({
+				name: "task",
+				args: {},
+				result: { content: [], details },
+				jobStatus: status,
+				jobFailed: failed,
+			}),
+		]);
+		return [sum.background, sum.failed];
+	};
+
+	it("第一个先结束、别的还在跑：仍算后台；已有失败的同时标出；都结束后只剩失败", () => {
+		expect(marks("completed", "running", "running")).toEqual([1, 0]);
+		expect(marks("completed", "failed", "running")).toEqual([1, 1]);
+		expect(marks("completed", "failed", "completed")).toEqual([0, 1]);
+		expect(marks("completed", "completed", "completed")).toEqual([0, 0]);
 	});
 });

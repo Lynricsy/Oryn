@@ -14,12 +14,10 @@ import {
 	useCallback,
 	useEffect,
 	useId,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useArtifacts } from "../../api/artifact-queries";
@@ -35,20 +33,17 @@ import {
 import { kindIcon, kindLabelKey } from "../../lib/artifacts/kinds";
 import { formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
-import { pushModal, trapTab } from "../../lib/modal";
 import {
 	type Folded,
 	fold,
 	matchFields,
 	queryTerms,
-	splitHighlights,
 	type TextRange,
 } from "../../lib/palette-match";
 import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
-import { useBreakpoint } from "../../lib/viewport";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
 import { type ThemeMode, useTheme } from "../../state/theme";
@@ -57,13 +52,8 @@ import { recentAt } from "../artifacts/artifacts-model";
 import { revealWhenReady } from "../transcript/reveal";
 import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-import {
-	describeError,
-	IconButton,
-	Kbd,
-	Spinner,
-	ThreadStateIcon,
-} from "../ui/primitives";
+import { describeError, Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
+import { Highlighted, PaletteFrame } from "./PaletteFrame";
 import { closePalette, paletteStore } from "./palette-state";
 
 /** 输入停顿多久才发内容搜索 */
@@ -161,32 +151,9 @@ function rank(
 	return { rows: sliced.map((h) => h.c.row(h.ranges)), total };
 }
 
-function Highlighted({
-	text,
-	ranges,
-}: {
-	text: string;
-	ranges?: readonly TextRange[];
-}): ReactNode {
-	if (!ranges?.length) return text;
-	return splitHighlights(text, ranges).map((p, i) =>
-		p.hit ? (
-			// biome-ignore lint/suspicious/noArrayIndexKey: 片段按位置切出，顺序固定
-			<mark key={i} className="bg-transparent font-semibold text-fg">
-				{p.text}
-			</mark>
-		) : (
-			p.text
-		),
-	);
-}
-
 export function CommandPalette(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const compact = useBreakpoint() === "compact";
-	const hostRef = useRef<HTMLDivElement>(null);
-	const panelRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const listId = useId();
@@ -201,20 +168,6 @@ export function CommandPalette(): ReactNode {
 	const mode = useTheme((s) => s.mode);
 	const terms = useMemo(() => queryTerms(q), [q]);
 	const searching = terms.length > 0;
-
-	// 模态：背景 inert、Tab 圈在面板里；打开即聚焦输入框。卸载时先撤掉背景 inert，再按关闭方式还原焦点
-	// （见 palette-state；元素已不在文档里时不还原）
-	useLayoutEffect(() => {
-		const hostEl = hostRef.current;
-		if (!hostEl) return;
-		const release = pushModal(hostEl);
-		inputRef.current?.focus();
-		return () => {
-			release();
-			const opener = paletteStore.getState().opener;
-			if (opener?.isConnected) opener.focus();
-		};
-	}, []);
 
 	// 选中结果即跳转：不还原焦点；手机的下沉侧栏 / 抽屉随之收起（同侧栏里点线程）
 	const go = useCallback(
@@ -624,8 +577,6 @@ export function CommandPalette(): ReactNode {
 	};
 
 	const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-		// 输入法组字期间（含 Safari 在 compositionend 之后补发的 229）不处理任何键
-		if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 		const last = flat.length - 1;
 		switch (e.key) {
 			case "ArrowDown":
@@ -658,9 +609,6 @@ export function CommandPalette(): ReactNode {
 				if (expanded) setExpanded(null);
 				else closePalette();
 				break;
-			case "Tab":
-				if (panelRef.current) trapTab(e, panelRef.current);
-				break;
 		}
 	};
 
@@ -668,205 +616,141 @@ export function CommandPalette(): ReactNode {
 	const activeId = flat[activeIndex] ? `${listId}-${activeIndex}` : undefined;
 	let index = -1;
 
-	return createPortal(
-		<div
-			ref={hostRef}
-			className="fixed inset-0 z-50 flex items-start justify-center px-2 pt-[max(0.5rem,var(--safe-top))] sm:px-4 sm:pt-[12dvh]"
+	return (
+		<PaletteFrame
+			title={t("palette.title")}
+			placeholder={t("palette.placeholder")}
+			query={q}
+			maxLength={200}
+			onQuery={(v) => {
+				setQ(v);
+				if (!v.trim()) setExpanded(null);
+			}}
+			onKeyDown={onKeyDown}
+			inputRef={inputRef}
+			listRef={listRef}
+			listId={listId}
+			activeId={activeId}
+			escHint={expanded ? t("palette.back") : t("palette.hints.close")}
 		>
-			<button
-				type="button"
-				tabIndex={-1}
-				aria-label={t("common.close")}
-				className="absolute inset-0 bg-scrim backdrop-blur-[3px]"
-				onClick={() => closePalette()}
-			/>
-			<div
-				ref={panelRef}
-				role="dialog"
-				aria-modal="true"
-				aria-label={t("palette.title")}
-				className="pop-in relative flex max-h-[min(36rem,calc(100dvh-1rem))] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-panel shadow-xl ring-1 ring-[var(--glass-line)] sm:max-h-[min(36rem,76dvh)]"
-			>
-				<div className="flex h-14 shrink-0 items-center gap-3 border-border border-b pr-3 pl-5">
-					<Icon name="search" size={16} className="shrink-0 text-faint" />
-					<input
-						ref={inputRef}
-						value={q}
-						onChange={(e) => {
-							setQ(e.target.value);
-							if (!e.target.value.trim()) setExpanded(null);
-						}}
-						onKeyDown={onKeyDown}
-						maxLength={200}
-						placeholder={t("palette.placeholder")}
-						role="combobox"
-						aria-expanded="true"
-						aria-controls={listId}
-						aria-activedescendant={activeId}
-						aria-autocomplete="list"
-						autoComplete="off"
-						spellCheck={false}
-						enterKeyHint="go"
-						// 16px：iOS 不因聚焦放大页面
-						className="h-full min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-faint focus-visible:outline-none"
-					/>
-					{compact ? (
-						<IconButton
-							icon="close"
-							size={14}
-							box="sm"
-							label={t("common.close")}
-							className="rounded-full! bg-inset"
-							onClick={() => closePalette()}
-						/>
-					) : (
-						<Kbd>Esc</Kbd>
-					)}
-				</div>
-				<div
-					ref={listRef}
-					id={listId}
-					role="listbox"
-					aria-label={t("palette.title")}
-					className="min-h-0 flex-1 scroll-py-2 overflow-y-auto overscroll-contain p-2"
+			{expanded && (
+				<button
+					type="button"
+					tabIndex={-1}
+					onMouseDown={(e) => e.preventDefault()}
+					onClick={() => setExpanded(null)}
+					className="mb-1 flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
 				>
-					{expanded && (
-						<button
-							type="button"
-							tabIndex={-1}
-							onMouseDown={(e) => e.preventDefault()}
-							onClick={() => setExpanded(null)}
-							className="mb-1 flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
-						>
-							<Icon name="back" size={13} />
-							{t("palette.back")}
-						</button>
-					)}
-					{groups.length === 0 && (
-						<p className="px-2.5 py-6 text-center text-faint text-sm">
-							{t("palette.empty")}
+					<Icon name="back" size={13} />
+					{t("palette.back")}
+				</button>
+			)}
+			{groups.length === 0 && (
+				<p className="px-2.5 py-6 text-center text-faint text-sm">
+					{t("palette.empty")}
+				</p>
+			)}
+			{groups.map((g) => (
+				// biome-ignore lint/a11y/useSemanticElements: listbox 里的选项分组（WAI-ARIA group），不是表单的 fieldset
+				<div
+					key={g.key}
+					role="group"
+					aria-label={groupTitle(g.key)}
+					className="pb-1"
+				>
+					<div className="flex h-7 items-center gap-2 px-2.5 font-semibold text-muted text-xs">
+						<span className="truncate">{groupTitle(g.key)}</span>
+						{g.note && (
+							<span className="flex min-w-0 items-center font-normal">
+								{g.note}
+							</span>
+						)}
+					</div>
+					{g.key === "content" && contentFailed && (
+						<p className="px-2.5 py-1.5 text-err text-xs">
+							{t("palette.searchFailed", {
+								error: describeError(content.error, t),
+							})}
 						</p>
 					)}
-					{groups.map((g) => (
-						// biome-ignore lint/a11y/useSemanticElements: listbox 里的选项分组（WAI-ARIA group），不是表单的 fieldset
-						<div
-							key={g.key}
-							role="group"
-							aria-label={groupTitle(g.key)}
-							className="pb-1"
-						>
-							<div className="flex h-7 items-center gap-2 px-2.5 font-semibold text-muted text-xs">
-								<span className="truncate">{groupTitle(g.key)}</span>
-								{g.note && (
-									<span className="flex min-w-0 items-center font-normal">
-										{g.note}
-									</span>
-								)}
-							</div>
-							{g.key === "content" && contentFailed && (
-								<p className="px-2.5 py-1.5 text-err text-xs">
-									{t("palette.searchFailed", {
-										error: describeError(content.error, t),
-									})}
-								</p>
-							)}
-							{g.rows.map((row) => {
-								index++;
-								const i = index;
-								const selected = i === activeIndex;
-								return (
-									<button
-										key={row.key}
-										id={`${listId}-${i}`}
-										type="button"
-										role="option"
-										tabIndex={-1}
-										aria-selected={selected}
-										// 不抢输入框的焦点；指针移动（而非 enter）才改高亮，列表滚动经过指针时不跳
-										onMouseDown={(e) => e.preventDefault()}
-										onPointerMove={() => {
-											if (!selected) setActive(i);
-										}}
-										onClick={() => activate(row)}
-										className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors duration-100 ${selected ? "bg-hover" : ""} ${row.kind === "more" ? "h-8 text-muted text-xs" : "min-h-10 py-1.5"}`}
-									>
-										{row.kind === "more" ? (
-											<>
-												<span className="grid w-4 shrink-0 place-items-center">
-													<Icon name="chevronDown" size={13} />
+					{g.rows.map((row) => {
+						index++;
+						const i = index;
+						const selected = i === activeIndex;
+						return (
+							<button
+								key={row.key}
+								id={`${listId}-${i}`}
+								type="button"
+								role="option"
+								tabIndex={-1}
+								aria-selected={selected}
+								// 不抢输入框的焦点；指针移动（而非 enter）才改高亮，列表滚动经过指针时不跳
+								onMouseDown={(e) => e.preventDefault()}
+								onPointerMove={() => {
+									if (!selected) setActive(i);
+								}}
+								onClick={() => activate(row)}
+								className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors duration-100 ${selected ? "bg-hover" : ""} ${row.kind === "more" ? "h-8 text-muted text-xs" : "min-h-10 py-1.5"}`}
+							>
+								{row.kind === "more" ? (
+									<>
+										<span className="grid w-4 shrink-0 place-items-center">
+											<Icon name="chevronDown" size={13} />
+										</span>
+										<span className="truncate">{row.label}</span>
+									</>
+								) : (
+									<>
+										{/* 两行的项（带 detail）图标与时间对齐第一行，单行项居中 */}
+										<span
+											className={`grid w-4 shrink-0 place-items-center ${row.detail ? "self-start pt-0.5" : ""}`}
+										>
+											{row.leading}
+										</span>
+										<span className="flex min-w-0 flex-1 flex-col">
+											<span className="flex min-w-0 items-baseline gap-2">
+												<span className="truncate text-fg">
+													<Highlighted
+														text={row.label}
+														ranges={row.labelRanges}
+													/>
 												</span>
-												<span className="truncate">{row.label}</span>
-											</>
-										) : (
-											<>
-												{/* 两行的项（带 detail）图标与时间对齐第一行，单行项居中 */}
-												<span
-													className={`grid w-4 shrink-0 place-items-center ${row.detail ? "self-start pt-0.5" : ""}`}
-												>
-													{row.leading}
-												</span>
-												<span className="flex min-w-0 flex-1 flex-col">
-													<span className="flex min-w-0 items-baseline gap-2">
-														<span className="truncate text-fg">
-															<Highlighted
-																text={row.label}
-																ranges={row.labelRanges}
-															/>
-														</span>
-														{row.tags?.map((tag) => (
-															<span
-																key={tag}
-																className="shrink-0 text-2xs text-faint"
-															>
-																{tag}
-															</span>
-														))}
-													</span>
-													{row.detail && (
-														<span
-															className={`text-muted text-xs ${row.multiline ? "line-clamp-2 break-words" : "truncate"}`}
-														>
-															<Highlighted
-																text={row.detail}
-																ranges={row.detailRanges}
-															/>
-														</span>
-													)}
-												</span>
-												{row.shortcut && <Kbd>{row.shortcut}</Kbd>}
-												{row.meta && (
+												{row.tags?.map((tag) => (
 													<span
-														className={`shrink-0 text-faint text-xs ${row.detail ? "self-start pt-0.5" : ""}`}
+														key={tag}
+														className="shrink-0 text-2xs text-faint"
 													>
-														{row.meta}
+														{tag}
 													</span>
-												)}
-											</>
+												))}
+											</span>
+											{row.detail && (
+												<span
+													className={`text-muted text-xs ${row.multiline ? "line-clamp-2 break-words" : "truncate"}`}
+												>
+													<Highlighted
+														text={row.detail}
+														ranges={row.detailRanges}
+													/>
+												</span>
+											)}
+										</span>
+										{row.shortcut && <Kbd>{row.shortcut}</Kbd>}
+										{row.meta && (
+											<span
+												className={`shrink-0 text-faint text-xs ${row.detail ? "self-start pt-0.5" : ""}`}
+											>
+												{row.meta}
+											</span>
 										)}
-									</button>
-								);
-							})}
-						</div>
-					))}
+									</>
+								)}
+							</button>
+						);
+					})}
 				</div>
-				{!compact && (
-					<div className="flex h-9 shrink-0 items-center gap-4 border-border border-t px-5 text-faint text-xs">
-						<span className="flex items-center gap-1.5">
-							<Kbd>↑↓</Kbd>
-							{t("palette.hints.navigate")}
-						</span>
-						<span className="flex items-center gap-1.5">
-							<Kbd>↵</Kbd>
-							{t("palette.hints.open")}
-						</span>
-						<span className="flex items-center gap-1.5">
-							<Kbd>Esc</Kbd>
-							{expanded ? t("palette.back") : t("palette.hints.close")}
-						</span>
-					</div>
-				)}
-			</div>
-		</div>,
-		document.body,
+			))}
+		</PaletteFrame>
 	);
 }

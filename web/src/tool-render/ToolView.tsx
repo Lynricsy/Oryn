@@ -254,6 +254,7 @@ export const ToolView = memo(function ToolView(
 	const result = unwrap(props.result);
 	const renderer = resolveToolRenderer(name);
 	const renderProps: ToolRenderProps = {
+		toolCallId: props.toolCallId,
 		name,
 		args: xdev?.args ?? outerArgs,
 		result,
