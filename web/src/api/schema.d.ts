@@ -13284,6 +13284,8 @@ export interface components {
             tag: string | null;
             /** @description 元素文本片段（折叠空白后前 120 个字符） */
             text: string;
+            /** @description 客户端没有读完元素的文本就停了，`text` 不足 120 个字符也可能缺后半段；省略 = 读完了，或评论来自没有这个字段的旧客户端 */
+            textCut?: boolean;
             /** @description 元素在最新版本里已找不到 */
             missing: boolean;
             /** @description 设计画布的源码位置 `src/frames/x.tsx:行:列`（取自元素的 `data-oryn-loc`）；省略或 null = 没有 */
@@ -16704,6 +16706,8 @@ export interface components {
             originBotId?: components["schemas"]["BotId"];
             /** @description Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略 */
             readonly botOnly?: boolean;
+            /** @description 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略 */
+            muted?: boolean;
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
@@ -16829,6 +16833,8 @@ export interface components {
             title?: string;
             color?: string;
             pinned?: boolean;
+            /** @description 静音 / 取消静音。只对 `kind = work` 的线程有效 */
+            muted?: boolean;
             labels?: string[];
             archived?: boolean;
             snoozedUntil?: components["schemas"]["TimestampMs"];
@@ -18096,10 +18102,10 @@ export interface components {
              */
             origin: "owner" | "auto";
             /**
-             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）；`search_history` 是 Space 协调者搜历史消息（M56），`summary` 是脱敏后的查询词
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes" | "search_history";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */

@@ -31,6 +31,7 @@ import {
 	THREAD_HUE,
 	threadHue,
 } from "../../lib/thread-color";
+import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard, withTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { deleteThread, patchThread, renameThread } from "../../state/actions";
@@ -348,6 +349,18 @@ export function useThreadActions(threadId: string): {
 			label: thread?.pinned ? t("thread.unpin") : t("thread.pin"),
 			onSelect: act(() => patchThread(threadId, { pinned: !thread?.pinned })),
 		},
+		...(thread && !isCoordinatorThread(thread)
+			? [
+					{
+						key: "mute",
+						icon: "bell" as const,
+						label: thread.muted ? t("thread.unmute") : t("thread.mute"),
+						onSelect: act(() =>
+							patchThread(threadId, { muted: !thread.muted }),
+						),
+					},
+				]
+			: []),
 		{
 			key: "snooze",
 			icon: "clock",

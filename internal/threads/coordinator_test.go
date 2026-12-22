@@ -972,6 +972,37 @@ func (f *fixture) space(name string) (spaceID string, chat *thread) {
 	return spaceID, chat
 }
 
+// 主人可以开关工作线程的静音；改别的字段不影响它；协调对话不能静音。
+func TestPatchMuted(t *testing.T) {
+	f := newFixture(t, Config{})
+	sp, chat := f.space("m")
+	w := f.thread(f.orb("ready"), StateIdle)
+	yes, no := true, false
+
+	got, err := f.s.Patch(f.ctx, w.id, apigen.ThreadPatch{Muted: &yes})
+	require.NoError(t, err)
+	require.NotNil(t, got.Muted)
+	assert.True(t, *got.Muted)
+	got, err = f.s.Patch(f.ctx, w.id, apigen.ThreadPatch{SpaceID: &sp, Pinned: &yes})
+	require.NoError(t, err)
+	require.NotNil(t, got.Muted, "改别的字段不取消静音")
+	idx, err := f.s.Index(f.ctx)
+	require.NoError(t, err)
+	for _, th := range idx {
+		if th.ID == w.id {
+			assert.NotNil(t, th.Muted, "index 带静音")
+		}
+	}
+	got, err = f.s.Patch(f.ctx, w.id, apigen.ThreadPatch{Muted: &no})
+	require.NoError(t, err)
+	assert.Nil(t, got.Muted)
+
+	_, err = f.s.Patch(f.ctx, chat.id, apigen.ThreadPatch{Muted: &yes})
+	var te *Error
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, CodeCoordinatorRestricted, te.Code)
+}
+
 func TestPatchSpaceAndShipped(t *testing.T) {
 	f := newFixture(t, Config{})
 	sp, chat := f.space("m9")

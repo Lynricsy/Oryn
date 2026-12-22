@@ -236,7 +236,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
 	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
-		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes), slices.Collect(maps.Keys(space)))
+		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
 	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多三个只读工具")
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
@@ -269,6 +269,37 @@ func TestAssistantToolDefs(t *testing.T) {
 	}
 }
 
+// 实际下发给 Space 协调者的工具表：没绑定项目与绑定了项目的各核对一遍，每个工具恰好一份；全局助手拿到的 search_history 是
+// 自己的那个，不带只给 Space 协调者的工具。
+func TestSpaceAgentProfileTools(t *testing.T) {
+	e := newEnv(t, true)
+	names := func(id string) (out []string) {
+		p, err := e.c.AgentProfile(e.ctx, id)
+		require.NoError(t, err)
+		for _, d := range p.Tools {
+			out = append(out, d["name"].(string))
+		}
+		return out
+	}
+	spaceOnly := []string{
+		ToolReadThreadActivity, ToolGetThreadStatus, // #243
+		ToolListModels, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+	}
+	unbound := append([]string{
+		ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
+		ToolListSchedules, ToolListProjects, ToolGetStats, ToolListFiles, ToolReadFile,
+		ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges, // #258
+		ToolSearchHistory,
+	}, spaceOnly...)
+	assert.ElementsMatch(t, unbound, names(e.spaceChat(e.space("Alone", "")).ID))
+	assert.ElementsMatch(t, append(slices.Clone(unbound), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), // #275
+		names(e.spaceChat(e.space("Bound", e.project("demo"))).ID))
+	asst := names(e.assistant().ID)
+	for _, n := range spaceOnly {
+		assert.NotContains(t, asst, n)
+	}
+}
+
 // 系统提示词：助手的能力边界换成确认卡一句，第三层用法指向 oryn 技能、不再提已删除的工具；Space 协调者保持原句。
 func TestAssistantPromptThirdLayer(t *testing.T) {
 	a := SystemPrompt(nil, "", "T-1", true)
@@ -282,6 +313,7 @@ func TestAssistantPromptThirdLayer(t *testing.T) {
 	sp := SystemPrompt(&apigen.Space{Name: "S"}, "", "T-2", true)
 	assert.Contains(t, sp, "\n"+spaceLimits+"\n")
 	assert.Contains(t, sp, "- Use get_stats for questions about usage and cost."+spaceHowTo+"\n\nRules:")
-	assert.NotContains(t, sp, "oryn")
+	assert.NotContains(t, sp, "skill://oryn")
+	assert.NotContains(t, sp, "oryn{op")
 	assert.NotContains(t, sp, "confirmation")
 }

@@ -3422,6 +3422,7 @@ export class MockServer {
 					projects: this.projects,
 					artifact: (id) => this.artifacts.lookup(id),
 					box: (name) => this.boxes.refInfo(name),
+					item: (n) => this.workItems.refInfo(n),
 				}),
 			});
 		}
@@ -3725,6 +3726,7 @@ export class MockServer {
 				if (typeof b.title === "string")
 					Object.assign(next, { title: b.title, titleSource: "user" });
 				if (typeof b.pinned === "boolean") next.pinned = b.pinned;
+				if (typeof b.muted === "boolean") next.muted = b.muted || undefined;
 				if (typeof b.color === "string") next.color = b.color || undefined;
 				if (Array.isArray(b.labels)) next.labels = b.labels as string[];
 				if (typeof b.archived === "boolean")

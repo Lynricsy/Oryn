@@ -240,7 +240,8 @@ export function installSelection(
 		return true;
 	};
 
-	const textOf = (el: Element): string => {
+	// `cut`：预算用尽时后面还有节点没读。预算按折叠前的长度算，开头有大段空白时摘录很短也可能是截过的
+	const textOf = (el: Element): { text: string; cut: boolean } => {
 		let raw = "";
 		let n = dom.firstChild(el);
 		while (n && raw.length < RAW_TEXT_BUDGET) {
@@ -259,7 +260,10 @@ export function installSelection(
 			while (n && n !== el && !dom.nextSibling(n)) n = dom.parentNode(n);
 			n = n && n !== el ? dom.nextSibling(n) : null;
 		}
-		return firstRunes(raw.replace(SPACES, " ").trim(), SELECTION_TEXT_CHARS);
+		return {
+			text: firstRunes(raw.replace(SPACES, " ").trim(), SELECTION_TEXT_CHARS),
+			cut: n !== null,
+		};
 	};
 
 	const styleOf = (el: Element): EditableStyle => {
@@ -274,15 +278,20 @@ export function installSelection(
 		return out;
 	};
 
-	const describe = (el: Element): PageSelection => ({
-		path: config.path,
-		src: srcOf(el),
-		tag: tagOf(el),
-		text: textOf(el),
-		textOnly: isTextOnly(el),
-		style: styleOf(el),
-		loc: locOf(el),
-	});
+	const describe = (el: Element): PageSelection => {
+		const { text, cut } = textOf(el);
+		const out: PageSelection = {
+			path: config.path,
+			src: srcOf(el),
+			tag: tagOf(el),
+			text,
+			textOnly: isTextOnly(el),
+			style: styleOf(el),
+			loc: locOf(el),
+		};
+		if (cut) out.textCut = true;
+		return out;
+	};
 
 	const boxOf = (el: Element): Box => {
 		const r = dom.rect(el);

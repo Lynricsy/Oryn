@@ -119,7 +119,18 @@ func runesEqual(a, b []rune) bool {
 func buildSnippet(body string, terms [][]rune) (string, []apigen.TextRange) {
 	// 先折叠空白：片段与高亮都在折叠后的文本上计算
 	src := []rune(collapseSpace(body))
-	first := max(0, firstMatch(foldRunes(src), terms))
+	snippet := cutSnippet(src, max(0, firstMatch(foldRunes(src), terms)))
+	sr := []rune(snippet)
+	spans := matchSpans(foldRunes(sr), terms)
+	ranges := make([]apigen.TextRange, 0, len(spans))
+	for _, s := range spans {
+		ranges = append(ranges, apigen.TextRange{Start: utf16Len(sr[:s.start]), End: utf16Len(sr[:s.end])})
+	}
+	return snippet, ranges
+}
+
+// cutSnippet 截出 src（已折叠空白）里 first 附近的一段，两端被截断时补 `…`。
+func cutSnippet(src []rune, first int) string {
 	start := max(0, first-snippetLead)
 	end := min(len(src), start+snippetMax)
 	// 命中靠近末尾时往前多取，尽量凑满长度
@@ -132,14 +143,7 @@ func buildSnippet(body string, terms [][]rune) (string, []apigen.TextRange) {
 	if end < len(src) {
 		b.WriteString("…")
 	}
-	snippet := b.String()
-	sr := []rune(snippet)
-	spans := matchSpans(foldRunes(sr), terms)
-	ranges := make([]apigen.TextRange, 0, len(spans))
-	for _, s := range spans {
-		ranges = append(ranges, apigen.TextRange{Start: utf16Len(sr[:s.start]), End: utf16Len(sr[:s.end])})
-	}
-	return snippet, ranges
+	return b.String()
 }
 
 // collapseSpace 把连续空白（含换行、制表）折叠成一个空格，并去掉首尾空白。

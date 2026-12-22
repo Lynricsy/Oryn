@@ -170,7 +170,13 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot:
 		// M41：自管理工具；M44：建、归档专职 Bot（只给全局助手，botTool 自己核对）
 		v, err = s.botTool(ctx, tc)
-	case ToolRecallMemory, ToolSearchHistory, ToolRecallEngineering, ToolRemember:
+	case ToolSearchHistory:
+		// 同名的两个工具：Space 协调者只搜自己的范围（searchhistory.go），全局助手的属于记忆工具
+		if tc.inSpace() {
+			return s.toolSpaceSearch(ctx, tc)
+		}
+		return s.toolMemory(ctx, tc)
+	case ToolRecallMemory, ToolRecallEngineering, ToolRemember:
 		// 记忆工具只属于助手记忆正在运行的全局助手
 		return s.toolMemory(ctx, tc)
 	case ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolDeleteArtifact,
@@ -583,6 +589,8 @@ type createThreadArgs struct {
 	Files []string `json:"files"`
 	// Linked 是目标项目里要挂载的关联仓库的挂载名（M53）：nil = 项目的缺省挂载，空数组 = 不挂。
 	Linked *[]string `json:"linked"`
+	// Notify 为真时新线程照常给主人发通知；缺省静音（派出方会收到回报，由它决定告诉主人什么）。
+	Notify bool `json:"notify"`
 	// M19：执行位置、Space、role 与标签。除 role 外仅全局助手可用（Space 协调者的 role 用于选择 subagent 配置，其余忽略）。
 	assistantCreateArgs
 }
@@ -608,7 +616,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	}
 	// 首条提示词前加来源头行（C9.3），与 send_message 同形；标题只作占位，由 omp 按普通线程的规则自动命名后取代
 	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
-		LinkedNames: a.Linked}
+		LinkedNames: a.Linked, Muted: !a.Notify}
 	if a.Model != "" {
 		m, ok := parseModelRef(a.Model)
 		if !ok {
