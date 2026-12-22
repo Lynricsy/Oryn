@@ -292,6 +292,7 @@ describe("CompactThreadHeader iOS 原生页头", () => {
 		// 胶囊第二行的运行环境段与菜单的说明行同一档位
 		expect(title.meta.at(-1)?.icon?.orb).toBe("ready");
 		const groups = title.menu.groups.flat();
+		expect(groups.map((i) => i.id)).toContain("export");
 		expect(groups.find((i) => i.id === "link")?.copy).toBe(
 			`${location.origin}/t/${A}`,
 		);
