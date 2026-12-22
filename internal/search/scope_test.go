@@ -118,7 +118,7 @@ func TestScopeExcludesOtherKinds(t *testing.T) {
 			f.msg(id, "s.jsonl", "m-"+id, "user", 100, "needle zq")
 			if id == "runner" {
 				require.NoError(t, f.st.Q.CreateProvider(f.ctx, db.CreateProviderParams{ID: "prov_1", Name: "p", TokenHash: "h", CreatedAt: 1}))
-				err := f.st.Q.CreateOrb(f.ctx, db.CreateOrbParams{ID: "orb-r", ProviderID: "prov_1", Type: "t", State: "running", StateChangedAt: 1, TokenHash: "o", CreatedAt: 1, Kind: new("runner")})
+				err := f.st.Q.CreateOrb(f.ctx, db.CreateOrbParams{ID: "orb-r", ProviderID: "prov_1", Type: "t", State: "ready", StateChangedAt: 1, TokenHash: "o", CreatedAt: 1, Kind: new("runner")})
 				require.NoError(t, err)
 			}
 			_, err := f.st.DB.ExecContext(f.ctx, `UPDATE threads SET space_id = 's1', `+set+` WHERE id = ?`, id)
