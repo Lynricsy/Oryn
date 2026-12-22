@@ -2612,6 +2612,54 @@ func (e GitSnapshotReason) Valid() bool {
 	}
 }
 
+// Defines values for HealthMetric.
+const (
+	ActiveEnergy     HealthMetric = "activeEnergy"
+	Distance         HealthMetric = "distance"
+	ExerciseMinutes  HealthMetric = "exerciseMinutes"
+	HeartRate        HealthMetric = "heartRate"
+	Hrv              HealthMetric = "hrv"
+	OxygenSaturation HealthMetric = "oxygenSaturation"
+	RespiratoryRate  HealthMetric = "respiratoryRate"
+	RestingHeartRate HealthMetric = "restingHeartRate"
+	Sleep            HealthMetric = "sleep"
+	Steps            HealthMetric = "steps"
+	Weight           HealthMetric = "weight"
+	Workouts         HealthMetric = "workouts"
+)
+
+// Valid indicates whether the value is a known member of the HealthMetric enum.
+func (e HealthMetric) Valid() bool {
+	switch e {
+	case ActiveEnergy:
+		return true
+	case Distance:
+		return true
+	case ExerciseMinutes:
+		return true
+	case HeartRate:
+		return true
+	case Hrv:
+		return true
+	case OxygenSaturation:
+		return true
+	case RespiratoryRate:
+		return true
+	case RestingHeartRate:
+		return true
+	case Sleep:
+		return true
+	case Steps:
+		return true
+	case Weight:
+		return true
+	case Workouts:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageContentType.
 const (
 	Image ImageContentType = "image"
@@ -13245,10 +13293,92 @@ type GitStatus struct {
 	Truncated bool `json:"truncated"`
 }
 
+// HealthDayItem defines model for HealthDayItem.
+type HealthDayItem struct {
+	// Date 手机时区的本地日期（YYYY-MM-DD）
+	Date string   `json:"date"`
+	Max  *float64 `json:"max,omitempty"`
+
+	// Metric 每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+	// `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+	// `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+	Metric HealthMetric `json:"metric"`
+	Min    *float64     `json:"min,omitempty"`
+
+	// Sleep 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。
+	Sleep *HealthSleep `json:"sleep,omitempty"`
+	Value float64      `json:"value"`
+
+	// Workouts 只用于 `workouts`，至多 50 次
+	Workouts []HealthWorkout `json:"workouts,omitempty"`
+}
+
+// HealthDaysUpload defines model for HealthDaysUpload.
+type HealthDaysUpload struct {
+	// From 覆盖范围的第一天（YYYY-MM-DD）
+	From  string          `json:"from"`
+	Items []HealthDayItem `json:"items"`
+
+	// Timezone 手机的 IANA 时区
+	Timezone string `json:"timezone"`
+
+	// To 覆盖范围的最后一天（YYYY-MM-DD，含）
+	To string `json:"to"`
+}
+
+// HealthMetric 每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+// `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+// `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+type HealthMetric string
+
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
 	Ok      bool   `json:"ok"`
 	Version string `json:"version"`
+}
+
+// HealthSettings defines model for HealthSettings.
+type HealthSettings struct {
+	// ConsentedAt 同意的时间（Unix 毫秒）；null = 未同意或已撤回
+	ConsentedAt *int64 `json:"consentedAt"`
+
+	// LastSyncAt 最近一次上传的时间（Unix 毫秒）；null = 还没有同步过
+	LastSyncAt *int64 `json:"lastSyncAt"`
+
+	// Metrics 服务器上有数据的指标
+	Metrics []HealthMetric `json:"metrics"`
+}
+
+// HealthSettingsUpdate defines model for HealthSettingsUpdate.
+type HealthSettingsUpdate struct {
+	Enabled bool `json:"enabled"`
+}
+
+// HealthSleep 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。
+type HealthSleep struct {
+	Awake *float64 `json:"awake,omitempty"`
+	Core  *float64 `json:"core,omitempty"`
+	Deep  *float64 `json:"deep,omitempty"`
+
+	// End 醒来时刻（Unix 毫秒）
+	End int64    `json:"end"`
+	Rem *float64 `json:"rem,omitempty"`
+
+	// Start 入睡时刻（Unix 毫秒）
+	Start int64 `json:"start"`
+}
+
+// HealthWorkout defines model for HealthWorkout.
+type HealthWorkout struct {
+	DistanceKm *float64 `json:"distanceKm,omitempty"`
+	EnergyKcal *float64 `json:"energyKcal,omitempty"`
+	Minutes    float64  `json:"minutes"`
+
+	// Start 开始时刻（Unix 毫秒）
+	Start int64 `json:"start"`
+
+	// Type 运动类型，小写字母开头的字母数字（如 running、traditionalStrengthTraining），至多 40 字符
+	Type string `json:"type"`
 }
 
 // ImageContent defines model for ImageContent.
@@ -25681,6 +25811,9 @@ type TriageGitHubIssueJSONRequestBody = GitHubTriageRequest
 // UpdateGitHubTriggerJSONRequestBody defines body for UpdateGitHubTrigger for application/json ContentType.
 type UpdateGitHubTriggerJSONRequestBody = GitHubTriggerPatch
 
+// PutHealthDaysJSONRequestBody defines body for PutHealthDays for application/json ContentType.
+type PutHealthDaysJSONRequestBody = HealthDaysUpload
+
 // FinishMcpOAuthManualJSONRequestBody defines body for FinishMcpOAuthManual for application/json ContentType.
 type FinishMcpOAuthManualJSONRequestBody = McpOAuthCallbackInput
 
@@ -25920,6 +26053,9 @@ type PutGenerativeUISettingsJSONRequestBody = GenerativeUISettings
 
 // PutGitIdentityJSONRequestBody defines body for PutGitIdentity for application/json ContentType.
 type PutGitIdentityJSONRequestBody = GitIdentity
+
+// PutHealthSettingsJSONRequestBody defines body for PutHealthSettings for application/json ContentType.
+type PutHealthSettingsJSONRequestBody = HealthSettingsUpdate
 
 // PutLanguageSettingsJSONRequestBody defines body for PutLanguageSettings for application/json ContentType.
 type PutLanguageSettingsJSONRequestBody = LanguageSettings
@@ -30063,6 +30199,9 @@ type ServerInterface interface {
 	// UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 	// (PATCH /api/v1/github/triggers/{id})
 	UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath)
+	// PutHealthDays 上传健康数据的每日汇总（iOS App）
+	// (PUT /api/v1/health-data/days)
+	PutHealthDays(w http.ResponseWriter, r *http.Request)
 	// ListIntakeTargets 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
 	// (GET /api/v1/intake/targets)
 	ListIntakeTargets(w http.ResponseWriter, r *http.Request)
@@ -30864,6 +31003,12 @@ type ServerInterface interface {
 	// PutGitIdentity 设置 git 提交身份的全局默认值（下次 setup / 唤醒时写入 orb）
 	// (PUT /api/v1/settings/git-identity)
 	PutGitIdentity(w http.ResponseWriter, r *http.Request)
+	// GetHealthSettings 健康数据的同意与同步状态
+	// (GET /api/v1/settings/health)
+	GetHealthSettings(w http.ResponseWriter, r *http.Request)
+	// PutHealthSettings 同意或撤回健康数据的使用
+	// (PUT /api/v1/settings/health)
+	PutHealthSettings(w http.ResponseWriter, r *http.Request)
 	// GetLanguageSettings 全局语言设置
 	// (GET /api/v1/settings/language)
 	GetLanguageSettings(w http.ResponseWriter, r *http.Request)
@@ -32691,6 +32836,12 @@ func (_ Unimplemented) UpdateGitHubTrigger(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PutHealthDays 上传健康数据的每日汇总（iOS App）
+// (PUT /api/v1/health-data/days)
+func (_ Unimplemented) PutHealthDays(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListIntakeTargets 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
 // (GET /api/v1/intake/targets)
 func (_ Unimplemented) ListIntakeTargets(w http.ResponseWriter, r *http.Request) {
@@ -34290,6 +34441,18 @@ func (_ Unimplemented) GetGitIdentity(w http.ResponseWriter, r *http.Request) {
 // PutGitIdentity 设置 git 提交身份的全局默认值（下次 setup / 唤醒时写入 orb）
 // (PUT /api/v1/settings/git-identity)
 func (_ Unimplemented) PutGitIdentity(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetHealthSettings 健康数据的同意与同步状态
+// (GET /api/v1/settings/health)
+func (_ Unimplemented) GetHealthSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutHealthSettings 同意或撤回健康数据的使用
+// (PUT /api/v1/settings/health)
+func (_ Unimplemented) PutHealthSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -41302,6 +41465,20 @@ func (siw *ServerInterfaceWrapper) UpdateGitHubTrigger(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateGitHubTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutHealthDays operation middleware
+func (siw *ServerInterfaceWrapper) PutHealthDays(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutHealthDays(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -49766,6 +49943,34 @@ func (siw *ServerInterfaceWrapper) PutGitIdentity(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetHealthSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetHealthSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHealthSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutHealthSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutHealthSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutHealthSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetLanguageSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetLanguageSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -54358,6 +54563,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/generative-ui", wrapper.PutGenerativeUISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/settings/health", wrapper.GetHealthSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/settings/health", wrapper.PutHealthSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/health-data/days", wrapper.PutHealthDays)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/notification-summary", wrapper.GetNotificationSummarySettings)

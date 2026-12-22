@@ -21,6 +21,9 @@
 // 没登记上的订阅）与 {type: "pushchallenge", challengeId, nonce}（收到官方推送网关的 challenge，见 NotificationManager）。
 // AppDelegate 的注册回调钩子见 PushRegistrar。
 // iPhone Duo 竖栏（iOS 27.1+，RailProbe）：{type: "rail", side?, frame?, safeArea, probe}，几何变了就发，没有命令。
+// 健康数据（M57，HealthReader）：healthState 应答 {available, server?, backfilled}；healthEnable {server}（弹系统授权页）、
+// healthDisable；healthRead {days} 应答每日汇总的上传载荷，读不了以 unsupported / locked / not_determined / failed 拒绝；
+// healthSynced 记下首次完整同步已成功；healthDone 表示这一轮同步结束。数据有变化时发 {type: "health"}。
 import Tauri
 import UIKit
 import UserNotifications
@@ -39,6 +42,20 @@ struct PushSyncedArgs: Decodable {
 struct AppIconOut: Encodable {
   let supported: Bool
   let current: String?
+}
+
+struct HealthEnableArgs: Decodable {
+  let server: String
+}
+
+struct HealthReadArgs: Decodable {
+  let days: Int
+}
+
+struct HealthStateOut: Encodable {
+  let available: Bool
+  let server: String?
+  let backfilled: Bool
 }
 
 struct AssistantAvatarSyncArgs: Decodable {
@@ -91,6 +108,9 @@ class OrynMobilePlugin: Plugin {
         self?.trigger("event", data: ["type": "notificationtap", "id": id, "path": path])
       }
       self?.startPush()
+      HealthReader.shared.start { [weak self] in
+        DispatchQueue.main.async { self?.trigger("event", data: ["type": "health"]) }
+      }
       self?.attachRail(attempt: 0)
     }
   }
@@ -475,6 +495,46 @@ class OrynMobilePlugin: Plugin {
     NotificationManager.shared.clearDelivered(path: args.path) {
       invoke.resolve()
     }
+  }
+
+  // MARK: - 健康数据（M57）
+
+  @objc public func healthState(_ invoke: Invoke) {
+    invoke.resolve(
+      HealthStateOut(
+        available: HealthReader.available, server: HealthReader.server, backfilled: HealthReader.backfilled))
+  }
+
+  @objc public func healthEnable(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(HealthEnableArgs.self)
+    HealthReader.shared.enable(server: args.server) { failure in
+      if let failure { invoke.reject(failure.rawValue) } else { invoke.resolve() }
+    }
+  }
+
+  @objc public func healthDisable(_ invoke: Invoke) {
+    HealthReader.shared.disable()
+    invoke.resolve()
+  }
+
+  @objc public func healthRead(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(HealthReadArgs.self)
+    HealthReader.shared.read(days: args.days) { result in
+      switch result {
+      case .success(let upload): invoke.resolve(upload)
+      case .failure(let failure): invoke.reject(failure.rawValue)
+      }
+    }
+  }
+
+  @objc public func healthSynced(_ invoke: Invoke) {
+    HealthReader.backfilled = true
+    invoke.resolve()
+  }
+
+  @objc public func healthDone(_ invoke: Invoke) {
+    HealthReader.shared.done()
+    invoke.resolve()
   }
 
   // MARK: - 推送（APNs）

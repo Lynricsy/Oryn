@@ -197,6 +197,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolRenderUI, ToolRenderHTML:
 		// M33：视图（只给全局助手）
 		return s.toolView(ctx, tc)
+	case ToolGetHealthData, ToolHealthCard:
+		// M57：健康数据与健康卡片（只给全局助手，toolHealth 自己核对种类与同意）
+		return s.toolHealth(ctx, tc)
 	case ToolOryn:
 		// oryn 技能的操作（只给全局助手）
 		if c.Kind != threads.KindAssistant {

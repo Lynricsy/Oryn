@@ -37,7 +37,13 @@ let info: MobileInfo;
 let fake: {
 	[K in Exclude<
 		keyof MobileHost,
-		"sink" | "tabBar" | "header" | "rail" | "appIcon" | "pushTransport"
+		| "sink"
+		| "tabBar"
+		| "header"
+		| "rail"
+		| "appIcon"
+		| "health"
+		| "pushTransport"
 	>]: Mock<MobileHost[K]>;
 } & {
 	pushTransport: boolean;
@@ -46,6 +52,7 @@ let fake: {
 	header: null;
 	rail: null;
 	appIcon: null;
+	health: null;
 };
 let mobileCb: (() => void) | undefined;
 const h = host as { mobile: MobileHost | null };
@@ -69,6 +76,7 @@ beforeEach(() => {
 		header: null,
 		rail: null,
 		appIcon: null,
+		health: null,
 	};
 	h.mobile = fake;
 	vi.spyOn(host, "onMobile").mockImplementation((cb) => {
