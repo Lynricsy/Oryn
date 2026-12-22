@@ -8036,6 +8036,7 @@
 			"remove_todo": "Withdrew a project todo it added",
 			"done_todo": "Completed a project todo",
 			"update_space_notes": "Rewrote the Space notes",
+			"search_history": "Searched message history",
 			"ask_owner": "Asked you a question",
 			"withdraw_question": "Withdrew a question",
 			"answer_question": "Answered a question",
