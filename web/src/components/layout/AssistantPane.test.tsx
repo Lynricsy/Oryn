@@ -548,8 +548,12 @@ describe("AssistantPane：多 Bot（M44）", () => {
 		mount("/assistant/A-old");
 		await waitFor(() => expect(strip()).not.toBeNull());
 		const chips = stripBots();
-		// 头像条只画头像：名字在读屏名字（sr-only）与悬停提示里
-		expect(chips.map((a) => a.title)).toEqual(["全局助手", "研究员", "写手"]);
+		// 头像条只画头像：名字在读屏名字（sr-only）与悬停卡片里
+		expect(chips.map((a) => a.querySelector(".sr-only")?.textContent)).toEqual([
+			"全局助手",
+			"研究员",
+			"写手",
+		]);
 		expect(
 			within(strip() as HTMLElement)
 				.getByRole("link", { name: "研究员" })
