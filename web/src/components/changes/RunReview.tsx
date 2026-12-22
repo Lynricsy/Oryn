@@ -44,7 +44,14 @@ import {
 	DiffSplitToggle,
 	useDiffSplit,
 } from "./diff-view";
-import { formatPatchQuote, PatchView, patchSelection, rowOf } from "./FileDiff";
+import {
+	formatPatchQuote,
+	PatchView,
+	patchSelection,
+	rowOf,
+	type SelectedRows,
+	selectedRows,
+} from "./FileDiff";
 import { readChangesRoot } from "./git";
 
 /** 宽度够时左右分栏，否则先列文件、点开再看改动。 */
@@ -375,8 +382,8 @@ function ChangeDiff({
 		() => ({ path, kind: "text" as const, patch: diff, truncated: false }),
 		[path, diff],
 	);
-	const rowActions = (from: number, to: number): MenuItem[] => {
-		const sel = patchSelection(model.raw, model.lines, from, to);
+	const rowActions = ({ from, to, side }: SelectedRows): MenuItem[] => {
+		const sel = patchSelection(model.raw, model.lines, from, to, side);
 		if (!sel) return [];
 		const target = runQuoteTarget(path, {
 			cwd,
@@ -408,8 +415,7 @@ function ChangeDiff({
 	const [mounted, setMounted] = useState(false);
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		selection: (sel, req) => {
-			const from = rowOf(sel.startEl);
-			const to = rowOf(sel.endEl);
+			const rows = selectedRows(sel);
 			return {
 				threadId: req.askThreadId,
 				text: sel.text,
@@ -417,13 +423,13 @@ function ChangeDiff({
 				after: "",
 				source: { kind: "diff", path },
 				anchor: anchorOf(sel, req.x, req.y),
-				actions: from !== null && to !== null ? rowActions(from, to) : [],
+				actions: rows ? rowActions(rows) : [],
 			};
 		},
 		items: (req) => {
 			const row = rowOf(req.target);
 			if (row === null) return null;
-			const items = rowActions(row, row);
+			const items = rowActions({ from: row, to: row });
 			return items.length > 0 ? [{ key: "diffRow", items }] : null;
 		},
 	});

@@ -90,6 +90,16 @@ export function readDomSelection(): DomSelection | null {
 			r.setStart(endContainer, endOffset);
 			return squeeze(r.toString(), max, false);
 		},
+		covers(el) {
+			const r = document.createRange();
+			r.selectNodeContents(el);
+			const start = r.comparePoint(startContainer, startOffset);
+			const end = r.comparePoint(endContainer, endOffset);
+			if (start > 0 || end < 0) return false;
+			if (start === 0) r.setStart(startContainer, startOffset);
+			if (end === 0) r.setEnd(endContainer, endOffset);
+			return r.toString() !== "";
+		},
 	};
 }
 
