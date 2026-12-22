@@ -189,16 +189,9 @@ export function QuestionBlock({
 	);
 }
 
-/** 一道题在草稿里的样子。有选项可选的题问的不是密钥本身，至多不写进磁盘。 */
+/** 一道题在草稿里的样子。每题都能自己填，有选项可选的题同样可能填进密钥。 */
 function fieldOf(q: AskQuestion, index: number, label: string): AskField {
-	const secrecy = secrecyOf(q.question);
-	return {
-		id: q.id,
-		index,
-		label,
-		from: "",
-		secrecy: secrecy === "secret" && q.options.length > 0 ? "memory" : secrecy,
-	};
+	return { id: q.id, index, label, from: "", secrecy: secrecyOf(q.question) };
 }
 
 /** 单个问题：选项与提交同屏。写到一半的回答存在页面之外（`state/ask-drafts.ts`），换页再回来接着填。 */

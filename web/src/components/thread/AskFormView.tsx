@@ -29,6 +29,7 @@ import {
 	askFormTitle,
 	buildAskFormData,
 	createInitialFormValues,
+	fieldPrompts,
 	isFieldAnswered,
 	parseAskHtml,
 	type RichNode,
@@ -910,10 +911,19 @@ function FormBlockView({
 	}
 }
 
-/** 一个表单字段在草稿里的样子。选项类字段问的不是密钥本身，至多不写进磁盘。 */
-function draftFieldOf(field: AskFormField, index: number): AskField {
-	const label = richNodesToPlainText(field.label).trim() || field.name;
-	const secrecy = secrecyOf(label, field.name);
+/** 一个表单字段在草稿里的样子。没有「其他」输入框的选项类字段填不进密钥，至多不写进磁盘。 */
+function draftFieldOf(
+	doc: AskFormDoc,
+	field: AskFormField,
+	index: number,
+): AskField {
+	const prompts = fieldPrompts(doc, field);
+	const label = prompts[0] ?? field.name;
+	const secrecy = secrecyOf(
+		...prompts,
+		field.name,
+		field.kind === "text" ? field.placeholder : "",
+	);
 	return {
 		id: field.name,
 		index,
@@ -922,7 +932,7 @@ function draftFieldOf(field: AskFormField, index: number): AskField {
 		secrecy:
 			field.kind === "text" && field.type === "password"
 				? "secret"
-				: field.kind === "choice" && secrecy === "secret"
+				: field.kind === "choice" && !field.other && secrecy === "secret"
 					? "memory"
 					: secrecy,
 	};
@@ -1001,7 +1011,7 @@ export function AskFormBody({
 	const handleFieldChange = (name: string, next: AskFieldValue) => {
 		const index = doc.fields.findIndex((f) => f.name === name);
 		const field = doc.fields[index];
-		if (field) write(draftFieldOf(field, index), next);
+		if (field) write(draftFieldOf(doc, field, index), next);
 	};
 
 	const submitForm = () => {
