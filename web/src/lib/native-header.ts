@@ -98,6 +98,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	play: "play",
 	trash: "trash",
 	clock: "clock",
+	bell: "bell",
 	repeat: "clock.arrow.2.circlepath",
 	globe: "globe",
 	pullRequest: "arrow.triangle.pull",

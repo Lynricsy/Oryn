@@ -6794,6 +6794,25 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。
 
+## 线程静音
+
+Space 协调者与 Bot 用 `create_thread` 派出的线程，完成、出错、待回答都会回报给派出方；同样的事再通知主人一遍是重复打扰。这些线程缺省 **静音**：不发通知，由派出方决定告诉主人什么。
+
+- **存储**（`0148_thread_muted.sql`）：`threads.muted INTEGER NOT NULL DEFAULT 0`，1 = 静音。迁移不改已有线程。
+- **写入点**
+
+|入口|规则|
+|---|---|
+|宿主工具 `create_thread`（Space 协调者与助手对话）|缺省静音；`notify: true` 时照常通知|
+|orb 内 `thread.create`|继承调用方线程|
+|`Fork`|不继承（主人开的，没有派出方收回报）|
+|主人手建、定时 `new_thread`、GitHub 触发与发布哨兵|不静音。定时与触发的结果只有带 `handToAssistant` 时才交给 Bot，此时完成通知按原规则不发|
+|`PATCH threads/{id} {muted}`|随时开关，只对 `kind = work` 的线程有效，否则 `coordinator_restricted`|
+
+- **通知服务**：静音线程的 `done`、`error` 与 `PostThread`（含 PR 合并、GitHub 回流暂停等）不留通知行。`input` 仍写通知行，供收件箱与「等你的」就地作答，但写入时就带 `read_at`、不排投递；WS `notification` 照发，客户端对到达时已带 `readAt` 的通知不弹提示、不计未读。
+- **API**：`Thread.muted`（不是时省略），随 `index` / `index.patch` 推送。
+- **Web**：线程侧栏行菜单与线程页「更多操作」里的「关闭通知 / 开启通知」。侧栏的未读点、等待状态与收件箱不受静音影响。
+
 ## T22：对话导出
 
 `GET /api/v1/threads/{id}/export?format=md|json|html` 使用网页会话或设备令牌，下载 UTF-8 附件 `<线程 ID>.<格式>`（`Content-Disposition: attachment`，`Cache-Control: no-store`）。不创建分享链接。线程不存在或为不可导出的协调对话时返回 `404 not_found`。

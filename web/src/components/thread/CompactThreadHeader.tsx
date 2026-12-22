@@ -289,6 +289,7 @@ export function CompactThreadHeader({
 			"labels",
 			"color",
 			"pin",
+			"mute",
 			"snooze",
 			// 已有定时时由上面的状态行打开
 			...(schedule ? [] : ["schedule"]),

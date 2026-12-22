@@ -94,6 +94,8 @@ type CreateParams struct {
 	// BotOnly 为真时新线程是 Bot 线程（threads.bot_only）：只在 OriginBotID 那个 Bot 的界面出现、不进线程侧栏，其余与普通
 	// 工作线程相同。只能用于有 Bot 来源、无项目、无 Space 的线程（项目与 Space 里的线程一律显示）。
 	BotOnly bool
+	// Muted 为真时新线程静音（threads.muted）：不发通知。主人之后可以用 Patch 开关。
+	Muted bool
 	// LinkedProjects / LinkedNames 是新 orb 上要挂载的关联仓库（M53；至多一个非 nil）：前者按项目 id（REST），后者按
 	// 挂载名（orb 内派线程）。nil = 取项目里 autoMount 的关联；指向空切片 = 不挂。只对新开 orb 的工作线程有效：
 	// Runner、box、挂到已有 orb 时给非空列表 → invalid；不可信线程给非空列表 → invalid，省略时不挂。
@@ -401,6 +403,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	if p.BotOnly {
 		row.BotOnly = new(int64(1))
+	}
+	if p.Muted {
+		row.Muted = new(int64(1))
 	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
@@ -934,6 +939,9 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	if t.research != "" && ((p.Archived != nil && *p.Archived) || (p.Shipped != nil && *p.Shipped)) {
 		return apigen.Thread{}, errf(CodeCoordinatorRestricted, "researcher conversations cannot be archived")
 	}
+	if p.Muted != nil && t.kind != KindWork {
+		return apigen.Thread{}, errf(CodeCoordinatorRestricted, "only work threads can be muted")
+	}
 	var newSpace *string // p.SpaceID 给出时的新值（nil = 移出）
 	if p.SpaceID != nil {
 		if t.kind != KindWork {
@@ -961,7 +969,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	now := s.now()
 	m := db.UpdateThreadMetaParams{
 		ID: id, Title: row.Title, TitleSource: row.TitleSource, Color: row.Color, Pinned: row.Pinned,
-		SnoozedUntil: row.SnoozedUntil, ArchivedAt: row.ArchivedAt, Unread: row.Unread, UpdatedAt: now,
+		SnoozedUntil: row.SnoozedUntil, ArchivedAt: row.ArchivedAt, Unread: row.Unread, Muted: row.Muted, UpdatedAt: now,
 	}
 	renamed := ""
 	if p.Title != nil {
@@ -979,6 +987,12 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	}
 	if p.Pinned != nil {
 		m.Pinned = *p.Pinned
+	}
+	if p.Muted != nil {
+		m.Muted = 0
+		if *p.Muted {
+			m.Muted = 1
+		}
 	}
 	if p.SnoozedUntil != nil {
 		m.SnoozedUntil = nil
@@ -1663,7 +1677,7 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		Cwd: row.Cwd,
 		// 按 subagent 配置启动的线程：fork 后沿用角色配置
 		AgentRole: row.AgentRole, AppendSystemPrompt: row.AppendSystemPrompt, AllowedTools: row.AllowedTools,
-		// M48：fork 继承源线程的 Bot 来源；Bot 线程的 fork 仍是 Bot 线程
+		// M48：fork 继承源线程的 Bot 来源；Bot 线程的 fork 仍是 Bot 线程。静音不继承：fork 是主人开的，没有派出方收回报
 		OriginBotID: row.OriginBotID,
 	}
 	if row.BotOnly == 1 {

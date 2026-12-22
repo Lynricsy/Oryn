@@ -7,11 +7,12 @@
 -- bot_id (M44): the bot an assistant conversation belongs to; NULL for other kinds. An assistant conversation created
 -- without one belongs to the primary bot (so threads_main still allows one main conversation per bot).
 -- bot_only (0142): a bot's thread kept off the owner's thread sidebar (shown on the bot's page only).
+-- muted (0148): the thread sends no notifications.
 -- name: CreateThread :exec
 INSERT INTO threads (id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
                      forked_from_entry_id, session_dir, model, thinking_level, color, created_at, updated_at, short_code,
                      kind, space_id, schedule_id, schedule_run, cwd, worktree, main, hidden, research,
-                     agent_role, append_system_prompt, allowed_tools, untrusted, bot_id, origin_bot_id, bot_only)
+                     agent_role, append_system_prompt, allowed_tools, untrusted, bot_id, origin_bot_id, bot_only, muted)
 VALUES (@id, @project_id, @orb_id, @title, @title_source, @state, @state_changed_at, @parent_thread_id,
         @forked_from_entry_id, @session_dir, @model, @thinking_level, @color, @created_at, @updated_at, @short_code,
         @kind, @space_id, @schedule_id, @schedule_run, sqlc.narg(cwd), sqlc.narg(worktree),
@@ -19,7 +20,8 @@ VALUES (@id, @project_id, @orb_id, @title, @title_source, @state, @state_changed
         sqlc.narg(research), sqlc.narg(agent_role), sqlc.narg(append_system_prompt), sqlc.narg(allowed_tools), @untrusted,
         COALESCE(CAST(sqlc.narg(bot_id) AS TEXT),
                  CASE WHEN @kind = 'assistant' THEN (SELECT b.id FROM bots b WHERE b.is_primary = 1) END),
-        sqlc.narg(origin_bot_id), COALESCE(CAST(sqlc.narg(bot_only) AS INTEGER), 0));
+        sqlc.narg(origin_bot_id), COALESCE(CAST(sqlc.narg(bot_only) AS INTEGER), 0),
+        COALESCE(CAST(sqlc.narg(muted) AS INTEGER), 0));
 
 -- Oldest spare assistant conversation on the coordinator orb (hidden = 1, see 0052). Researchers are never spares.
 -- name: GetSpareThread :one
@@ -63,7 +65,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
-       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.hidden, t.workspace_archive_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.muted, t.hidden, t.workspace_archive_id,
        CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t LEFT JOIN (
@@ -84,7 +86,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.parent_thread_id, t.forked_from_entry_id, t.leaf_entry_id, t.model, t.thinking_level,
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
-       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.hidden, t.workspace_archive_id,
+       t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.muted, t.hidden, t.workspace_archive_id,
        CAST(c.total AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t CROSS JOIN (
@@ -138,7 +140,7 @@ LIMIT CAST(@lim AS INTEGER);
 -- Full write-back for PATCH threads/{id} (handler reads, merges, writes).
 -- name: UpdateThreadMeta :execrows
 UPDATE threads SET title = @title, title_source = @title_source, color = @color, pinned = @pinned,
-    snoozed_until = @snoozed_until, archived_at = @archived_at, unread = @unread, updated_at = @updated_at
+    snoozed_until = @snoozed_until, archived_at = @archived_at, unread = @unread, muted = @muted, updated_at = @updated_at
 WHERE id = @id;
 
 -- name: SetThreadState :exec

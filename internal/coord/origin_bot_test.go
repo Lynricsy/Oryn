@@ -64,6 +64,38 @@ func TestCreateThreadBotOnly(t *testing.T) {
 	}
 }
 
+// Space 协调者与 Bot 派出的线程缺省静音，notify: true 时照常通知；orb 内派出的子线程跟随调用方线程。
+func TestCreateThreadMuted(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Beta", "")
+	_, botConv := e.botConv("Writer")
+	for _, tc := range []struct {
+		name, args string
+		conv       apigen.Thread
+		want       bool
+	}{
+		{"主 Bot", `{"prompt":"x"}`, e.assistant(), true},
+		{"专职 Bot", `{"prompt":"x"}`, botConv, true},
+		{"Space 协调者", `{"prompt":"x"}`, e.spaceChat(sp), true},
+		{"Bot 要求通知", `{"prompt":"x","notify":true}`, botConv, false},
+		{"Space 要求通知", `{"prompt":"x","notify":true}`, e.spaceChat(sp), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := details(t, e.call(tc.conv, ToolCreateThread, tc.args, true))["threadId"].(string)
+			got, err := e.th.Get(e.ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Muted != nil && *got.Muted, "Thread.muted")
+
+			x := e.newOrb()
+			_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET orb_id = ? WHERE id = ?`, x, id)
+			require.NoError(t, err)
+			res, err := e.c.onThreadCreate(e.ctx, x, raw(apigen.LinkCtlThreadCreateParams{ThreadID: id, Prompt: "sub"}))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, e.row(res.(apigen.LinkCtlThreadInfo).ID).Muted == 1, "子线程跟随调用方")
+		})
+	}
+}
+
 // M48：orb 内 thread.create 的子线程继承调用方的 Bot 来源；调用方没有来源时子线程也没有。
 func TestOrbThreadCreateInheritsOriginBot(t *testing.T) {
 	e := newEnv(t, true)

@@ -16456,6 +16456,8 @@ export interface components {
             originBotId?: components["schemas"]["BotId"];
             /** @description Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略 */
             readonly botOnly?: boolean;
+            /** @description 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略 */
+            muted?: boolean;
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
@@ -16581,6 +16583,8 @@ export interface components {
             title?: string;
             color?: string;
             pinned?: boolean;
+            /** @description 静音 / 取消静音。只对 `kind = work` 的线程有效 */
+            muted?: boolean;
             labels?: string[];
             archived?: boolean;
             snoozedUntil?: components["schemas"]["TimestampMs"];
