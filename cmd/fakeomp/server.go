@@ -199,6 +199,7 @@ type server struct {
 	pending        int // 已接受但尚未结束的 prompt 数（含进行中的一个）
 	messageCount   int
 	cancelTurn     context.CancelFunc
+	turnKey        int64 // 当前回合 user 输入的时间戳（oryn_stop_turn 据此核对回合）
 	// 宿主工具（M9）：set_host_tools 注册的工具；hostWait 是等待 host_tool_result 的调用（按 host_tool_call 的 id）；
 	// hostCalls 是这些调用对应的工具调用（M19：host_tool_update 转成该调用的 tool_execution_update）。
 	hostDescs []hostTool

@@ -17,12 +17,14 @@ import {
 	type AdvisorRank,
 	type ParsedAdvisorMessage,
 	type ParsedAgentCrash,
+	type ParsedCoordinatorStop,
 	type ParsedIrcMessage,
 	type ParsedLateDiagnostics,
 	type ParsedSkillPrompt,
 	type ParsedTanDispatch,
 	parseAdvisorMessage,
 	parseAgentCrash,
+	parseCoordinatorStop,
 	parseIrcCustomMessage,
 	parseLateDiagnostics,
 	parseSkillPrompt,
@@ -817,6 +819,42 @@ export function AgentCrashCard({
 	);
 }
 
+// ─── CoordinatorStopLine ──────────────────────────────────────────────────────
+
+/** Space 协调者中止了本回合：一行系统记录加原因。原因出自 agent，只按纯文本显示。 */
+export function CoordinatorStopLine({
+	parsed,
+}: {
+	parsed: ParsedCoordinatorStop;
+}): ReactNode {
+	const { t } = useTranslation();
+	const title = parsed.space
+		? t("transcript.coordinatorStop.title", { space: parsed.space })
+		: t("transcript.coordinatorStop.titleUnknown");
+	return (
+		<section
+			data-testid="coordinator-stop"
+			aria-label={title}
+			className="flex min-w-0 items-start gap-2 py-0.5 text-xs"
+		>
+			<span
+				aria-hidden
+				className="mt-[3px] inline-grid size-[18px] shrink-0 place-items-center rounded bg-warn/15 text-warn-ink"
+			>
+				<Icon name="stop" size={11} weight="bold" />
+			</span>
+			<div className="min-w-0 flex-1 leading-6">
+				<div className="font-medium text-warn-ink">{title}</div>
+				{parsed.reason && (
+					<div className="break-words text-muted">
+						{t("transcript.coordinatorStop.reason", { reason: parsed.reason })}
+					</div>
+				)}
+			</div>
+		</section>
+	);
+}
+
 // ─── Unified Dispatcher ───────────────────────────────────────────────────────
 
 /**
@@ -830,6 +868,9 @@ export function renderKnownCustomMessage(
 ): ReactNode | null {
 	const crash = parseAgentCrash(message);
 	if (crash) return <AgentCrashCard parsed={crash} entryId={entryId} />;
+
+	const stop = parseCoordinatorStop(message);
+	if (stop) return <CoordinatorStopLine parsed={stop} />;
 
 	const advisor = parseAdvisorMessage(message);
 	if (advisor) return <AdvisorCard parsed={advisor} />;

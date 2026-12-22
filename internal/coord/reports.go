@@ -223,6 +223,8 @@ type reportBody struct {
 	Reply    string `json:"reply,omitempty"`
 	Error    string `json:"error,omitempty"`
 	Question string `json:"question,omitempty"`
+	// StoppedBy 只在 outcome = aborted 时有：谁中止了回合（stopthread.go）。
+	StoppedBy string `json:"stoppedBy,omitempty"`
 	// LinkedItems 是链接了这条线程的事项编号（M49）：Bot 不用回头翻就知道这份回报属于哪件事。放在 JSON 里而不是另起
 	// 一行：Web 的回报解析要求首行之后就是包裹。
 	LinkedItems []int64 `json:"linkedItems,omitempty"`
@@ -356,7 +358,7 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) {
 
 // finalFromTurn 以回合终态投递终态回报并消费登记（C2：正文取 TurnEvent.Text；HasText 为假时才读库）。
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
-	body := reportBody{Outcome: ev.Status, Error: ev.Error}
+	body := reportBody{Outcome: ev.Status, Error: ev.Error, StoppedBy: stoppedBy(ev, r.ReportTo)}
 	if ev.HasText {
 		body.Reply = ev.Text
 	}
@@ -417,7 +419,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	case err != nil:
 		// 重试没有用（密钥解不开）、重投次数用尽，或这次回报不会重投（等输入）：照样告诉对方状态，不悄悄丢掉。标题、
 		// 错误与问题都可能含密钥，一律不带，换成原因与怎样拿到正文
-		body = reportBody{Outcome: body.Outcome, Error: errMessage(err) + withheldHint}
+		body = reportBody{Outcome: body.Outcome, StoppedBy: body.StoppedBy, Error: errMessage(err) + withheldHint}
 	default:
 		if readReply {
 			if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {

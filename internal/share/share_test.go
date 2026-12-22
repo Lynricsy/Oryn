@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -953,5 +954,32 @@ func TestPublicEntriesRedactAgentCrashStderr(t *testing.T) {
 		md := do(t, e.svc.PageHandler(spa()), http.MethodGet, "/s/"+sh.Slug+".md")
 		require.Equal(t, http.StatusOK, md.Code)
 		assert.NotContains(t, md.Body.String(), sentinel, mode)
+	}
+}
+
+// 协调者中止的记录在公开面（条目分页、`.md`、实时帧）只写明被中止，不带 Space 名与原因。
+func TestPublicStopNoticeHidesReason(t *testing.T) {
+	e := newEnv(t)
+	e.thread(tid, "Stop", nil)
+	const space, reason = "SPACE-SENTINEL-11", "REASON-SENTINEL-22"
+	notice := map[string]any{"customType": "oryn-coordinator-stop", "display": true, "excludeFromContext": true,
+		"content": space + " " + reason, "details": map[string]string{"space": space, "reason": reason}}
+	e.add(tid, "s1.jsonl", "u1", "", "message", msg("user", "build it"))
+	e.add(tid, "s1.jsonl", "c1", "u1", "custom_message", notice)
+	e.leaf(tid, "c1")
+	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	require.NoError(t, err)
+	got := e.allEntries(sh.Slug, 500)
+	require.Equal(t, []string{"u1", "c1"}, ids(got))
+	entries, _ := json.Marshal(got)
+	md := do(t, e.svc.PageHandler(spa()), http.MethodGet, "/s/"+sh.Slug+".md")
+	notice["role"] = "custom"
+	raw, _ := json.Marshal(notice)
+	live, ok := transcript.PublicLiveMessage(raw)
+	require.True(t, ok)
+	for where, text := range map[string]string{"条目": string(entries), "md": md.Body.String(), "实时帧": string(live)} {
+		assert.Contains(t, text, "A Space coordinator stopped this turn", where)
+		assert.NotContains(t, text, space, where)
+		assert.NotContains(t, text, reason, where)
 	}
 }

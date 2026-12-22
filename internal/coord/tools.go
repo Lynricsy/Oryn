@@ -206,6 +206,11 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		// M49：事项（只给全局助手，itemTool 自己核对）
 		return s.itemTool(ctx, tc)
 	case ToolAbortThread, ToolSetThreadModel:
+		if tc.inSpace() && c.Name == ToolAbortThread {
+			// M56 G1：Space 协调者只能中止自己派出的线程（stopthread.go）
+			v, err = s.toolSpaceAbort(ctx, tc)
+			break
+		}
 		// M19 第三层：中止与改模型（只给全局助手，经 oryn 转来）
 		if c.Kind != threads.KindAssistant {
 			err = errf("unknown_tool", "no tool named %q", c.Name)
