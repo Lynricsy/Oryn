@@ -660,7 +660,8 @@ func (g *Gateway) refreshModel(q *gwReq, id string) {
 }
 
 // createModel 只允许创建 project-conventions-<P> / project-decisions-<P>，且 tags 恰为 [project:P]；
-// trigger 只保留 mode 与 refresh_after_consolidation，并强制 tags_match=all_strict（只从本项目记忆提炼）。
+// trigger 只保留 mode 与 refresh_after_consolidation，并强制 tags_match=all_strict（只从本项目记忆提炼）
+// 与刷新策略（见 fullRefreshCron）。
 func (g *Gateway) createModel(q *gwReq) {
 	body, ok := q.readBody()
 	if !ok {
@@ -687,6 +688,8 @@ func (g *Gateway) createModel(q *gwReq) {
 		}
 	}
 	trig["tags_match"] = rawJSON("all_strict")
+	trig["full_refresh_cron"] = rawJSON(fullRefreshCron)
+	trig["exclude_mental_models"] = rawJSON(true)
 	out["trigger"] = rawJSON(trig)
 	if status, raw, ok := q.forward(http.MethodPost, "/mental-models", nil, out); ok {
 		writeRaw(q.w, status, raw)
