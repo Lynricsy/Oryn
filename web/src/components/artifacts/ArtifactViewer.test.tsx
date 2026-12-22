@@ -11,7 +11,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
@@ -22,6 +22,21 @@ import { ArtifactViewer, safeBlockedUrl } from "./ArtifactViewer";
 const ID = "art_01JDNAWEB0000000000000000A";
 const FRAME_URL = "https://a-abcdefghijklmnopqrstuvwxyz.example.test/";
 const NOW = Date.now();
+
+/** 带 `?v=1` 的整页查看器；`reopen` 相当于再次打开同一地址。 */
+let reopen: () => void;
+function Reopenable() {
+	const [n, setN] = useState(0);
+	reopen = () => setN((v) => v + 1);
+	return (
+		<ArtifactViewer
+			artifactId={ID}
+			variant="page"
+			initialVersion={1}
+			openedKey={String(n)}
+		/>
+	);
+}
 
 function artifact(
 	patch: Partial<Schemas["Artifact"]> = {},
@@ -494,6 +509,34 @@ describe("ArtifactViewer", () => {
 				expect(document.querySelector('button[data-version="1"]')).toBeTruthy(),
 			);
 			expect(screen.queryByTestId("artifact-pinned")).toBeNull();
+		});
+
+		it("回到最新后再次打开同一版本：重新钉到那个版本（T48）", async () => {
+			const base = vi.mocked(fetch).getMockImplementation();
+			vi.mocked(fetch).mockImplementation(async (input, init) => {
+				const url = input instanceof Request ? input.url : String(input);
+				if (url.endsWith(`/api/v1/artifacts/${ID}/versions`))
+					return Response.json({
+						versions: [3, 2, 1].map((version) => ({
+							version,
+							createdAt: NOW - (4 - version) * 1000,
+							authorLabel: "",
+							size: 100,
+							pages: 1,
+						})),
+					});
+				return (base as typeof fetch)(input, init);
+			});
+			wrap(<Reopenable />);
+			await screen.findByTestId("artifact-pinned");
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: i18n.t("artifacts.history.backToLatest"),
+				}),
+			);
+			expect(screen.queryByTestId("artifact-pinned")).toBeNull();
+			act(() => reopen());
+			expect(screen.getByTestId("artifact-pinned")).toBeTruthy();
 		});
 
 		it("钉住历史版本后从更多菜单在浏览器中打开：open-link 申请的是所看版本（WR1-09）", async () => {
