@@ -52,7 +52,11 @@ function FindingRow({
 		thread !== null && f.entryId.startsWith(ATTACHMENT_FINDING)
 			? f.entryId.slice(ATTACHMENT_FINDING.length)
 			: null;
-	const inEntry = thread !== null && !inTitle && attachmentId === null;
+	// 导出文件渲染后才出现的命中：`entryId` 是文件名、序号为 0，没有对应的消息
+	const inFile =
+		f.seq === 0 && !inTitle && attachmentId === null && thread !== null;
+	const inEntry =
+		thread !== null && !inTitle && attachmentId === null && !inFile;
 	return (
 		<li className="flex items-start gap-2.5 px-3 py-2 text-xs">
 			<span className="mt-px shrink-0">
@@ -61,7 +65,7 @@ function FindingRow({
 			<span className="min-w-0 flex-1">
 				<code className="block truncate font-mono text-fg">{f.preview}</code>
 				<span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-faint">
-					{thread === null && (
+					{(thread === null || inFile) && (
 						<span className="min-w-0 truncate font-mono" title={f.entryId}>
 							{f.entryId}
 						</span>
@@ -127,6 +131,7 @@ export function ScanFindings({
 	ack,
 	onAck,
 	hint,
+	ackLabel,
 }: {
 	source: FindingSource;
 	scan: ShareScan;
@@ -134,6 +139,8 @@ export function ScanFindings({
 	onAck: (v: boolean) => void;
 	/** 换掉提示正文（缺省是线程分享的说法） */
 	hint?: string;
+	/** 换掉确认勾选的文字（缺省是分享的说法） */
+	ackLabel?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const threadId = source.kind === "thread" ? source.threadId : "";
@@ -173,7 +180,7 @@ export function ScanFindings({
 			{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input） */}
 			<label className="flex cursor-pointer items-center gap-2 text-sm">
 				<Checkbox checked={ack} onChange={(e) => onAck(e.target.checked)} />
-				{t("share.findings.ack")}
+				{ackLabel ?? t("share.findings.ack")}
 			</label>
 		</section>
 	);
