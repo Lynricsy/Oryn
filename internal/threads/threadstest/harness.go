@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1299,7 +1300,8 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 		return
 	}
 	for i, f := range p.InitFrames {
-		frame := map[string]any(f)
+		// 复制后再改：p 已登记进 Orbs.starts，用例会经 Starts 并发读同一批帧
+		frame := maps.Clone(map[string]any(f))
 		if frame["type"] == "open_session" {
 			frame["sessionDir"] = dir
 		}
