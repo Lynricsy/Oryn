@@ -8,18 +8,26 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { type ITheme, Terminal } from "@xterm/xterm";
+import {
+	type IBufferCellPosition,
+	type ILink,
+	type ITheme,
+	Terminal,
+} from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { isScopedActionKey } from "../../lib/actions";
 import { cssColor } from "../../lib/css-color";
+import { findView, type TermView, takeView } from "../../lib/term-view";
 import type {
 	TermFactory,
 	TermHandlers,
 	TermLike,
+	TermPathLinks,
 	TermSearchResults,
 } from "../../state/terminals";
 import { textScaleFactor } from "../../state/theme";
 import { confirmPaste } from "./paste";
+import { findPathLinks } from "./path-links";
 
 /** 与 index.css 的 `--mono` 同栈（xterm 不解析 CSS 变量，只能写字面量）。 */
 const FONT_FAMILY =
@@ -66,6 +74,9 @@ function searchDecorations() {
 	};
 }
 
+/** 逻辑行最多往前后各拼几个折行：一整屏的压缩产物不必认链接。 */
+const MAX_WRAPS = 20;
+
 class XtermTerm implements TermLike {
 	private readonly term: Terminal;
 	private readonly fit = new FitAddon();
@@ -76,6 +87,9 @@ class XtermTerm implements TermLike {
 	private readonly onInput: (data: string) => void;
 	private focusBound = false;
 	private pasteHandler: ((text: string) => void) | null = null;
+	private pathLinks: TermPathLinks | null = null;
+	/** 最近一次按下来自触屏。 */
+	private touching = false;
 	/** 已 write 但 xterm 尚未解析的字符数。 */
 	private pending = 0;
 
@@ -99,6 +113,11 @@ class XtermTerm implements TermLike {
 		this.term.loadAddon(new Unicode11Addon());
 		this.term.loadAddon(this.finder);
 		this.term.unicode.activeVersion = "11";
+		this.term.registerLinkProvider({
+			provideLinks: (y, cb) => {
+				void this.linksAt(y).then((links) => cb(links.map((l) => l.link)));
+			},
+		});
 		this.term.onData((d) => handlers.onInput(d));
 		this.term.onBinary((d) => handlers.onInput(d));
 		this.term.attachCustomKeyEventHandler((ev) => {
@@ -173,6 +192,90 @@ class XtermTerm implements TermLike {
 	bracketedPaste() {
 		return this.term.modes.bracketedPasteMode;
 	}
+	setPathLinks(links: TermPathLinks | null) {
+		this.pathLinks = links;
+	}
+	/** 第 `y` 行（1 起）所在逻辑行的文字，以及每个 UTF-16 单元在哪个格子。 */
+	private lineCells(y: number): {
+		text: string;
+		cells: IBufferCellPosition[];
+	} {
+		const buf = this.term.buffer.active;
+		let top = y - 1;
+		for (let n = 0; n < MAX_WRAPS && buf.getLine(top)?.isWrapped; n++) top--;
+		let text = "";
+		const cells: IBufferCellPosition[] = [];
+		for (let row = top; row < y + MAX_WRAPS; row++) {
+			const line = buf.getLine(row);
+			if (!line || (row > top && !line.isWrapped)) break;
+			for (let x = 0; x < line.length; x++) {
+				const cell = line.getCell(x);
+				// 宽字符占两格，后一格宽度为 0
+				if (!cell || cell.getWidth() === 0) continue;
+				const chars = cell.getChars() || " ";
+				text += chars;
+				for (let i = 0; i < chars.length; i++)
+					cells.push({ x: x + 1, y: row + 1 });
+			}
+		}
+		return { text, cells };
+	}
+	/** 经过第 `y` 行的「路径:行」链接。 */
+	private async linksAt(y: number): Promise<{ link: ILink; open(): void }[]> {
+		const handler = this.pathLinks;
+		if (!handler) return [];
+		const { text, cells } = this.lineCells(y);
+		const found = await Promise.all(
+			findPathLinks(text).map(async (h) => {
+				const start = cells[h.start];
+				const end = cells[h.end - 1];
+				if (!start || !end || start.y > y || end.y < y) return null;
+				const path = await handler.resolve(h.path);
+				if (!path) return null;
+				const open = () => handler.open(path, h.line);
+				const link: ILink = {
+					text: text.slice(h.start, h.end),
+					range: { start, end },
+					activate: (ev) => {
+						// 右键留给菜单；拖选经过链接不算点击；触屏由 openTapped 处理
+						if (ev.button === 0 && !this.touching && !this.term.hasSelection())
+							open();
+					},
+				};
+				return { link, open };
+			}),
+		);
+		return found.filter((l) => l !== null);
+	}
+	/** 触屏没有悬停，xterm 在轻点的那一刻还不知道有没有链接：自己按点中的格子查，查到再打开。 */
+	private async openTapped(ev: MouseEvent) {
+		const screen = this.term.element?.querySelector(".xterm-screen");
+		if (!screen || this.term.hasSelection()) return;
+		const box = screen.getBoundingClientRect();
+		const { cols, rows } = this.term;
+		const x = Math.floor(((ev.clientX - box.left) / box.width) * cols) + 1;
+		const row = Math.floor(((ev.clientY - box.top) / box.height) * rows);
+		if (x < 1 || x > cols || row < 0 || row >= rows) return;
+		const y = this.term.buffer.active.viewportY + row + 1;
+		const cell = y * cols + x;
+		const hit = (await this.linksAt(y)).find(({ link: { range } }) => {
+			const start = range.start.y * cols + range.start.x;
+			return cell >= start && cell <= range.end.y * cols + range.end.x;
+		});
+		hit?.open();
+	}
+	captureView(force = false) {
+		const buf = this.term.buffer.active;
+		if (buf.type !== "normal") return null;
+		if (!force && buf.viewportY >= buf.baseY) return null;
+		return takeView(buf, buf.viewportY);
+	}
+	restoreView(view: TermView) {
+		this.term.write("", () => {
+			const buf = this.term.buffer.active;
+			if (buf.type === "normal") this.term.scrollToLine(findView(buf, view));
+		});
+	}
 	search(query: string, dir: "next" | "prev", incremental = false) {
 		if (!query) {
 			this.finder.clearDecorations();
@@ -203,6 +306,12 @@ class XtermTerm implements TermLike {
 		if (!this.focusBound && this.term.textarea && this.term.element) {
 			this.focusBound = true;
 			this.term.textarea.addEventListener("focus", () => this.onFocus());
+			this.term.element.addEventListener("pointerdown", (ev) => {
+				this.touching = ev.pointerType === "touch";
+			});
+			this.term.element.addEventListener("click", (ev) => {
+				if (this.touching) void this.openTapped(ev);
+			});
 			// 原生粘贴（⌘V、中键等）在捕获阶段截下，xterm 自己的 paste 监听收不到
 			this.term.element.addEventListener(
 				"paste",

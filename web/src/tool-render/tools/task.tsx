@@ -6,6 +6,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentStateLabel } from "../../components/transcript/AgentAvatar";
+import { SubagentContext } from "../../components/transcript/SubagentReadout";
 import {
 	AgentStatusAvatar,
 	type AgentVisualState,
@@ -13,6 +14,7 @@ import {
 import { agentDefaultGlyph } from "../../lib/avatar-defaults";
 import { formatDuration, formatTokens } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
+import { subagentActivity } from "../../state/subagent-tree";
 import {
 	AgentLink,
 	Badge,
@@ -487,12 +489,14 @@ function AgentResult({
 	);
 }
 
-/** Live (still-running) snapshot for one agent: 阶段 + 完成百分比、当前动作、限流重试。 */
+/** Live (still-running) snapshot for one agent: 已用时长与上下文占用、阶段 + 完成百分比、当前动作、限流重试。 */
 function AgentProgressRow({
 	p,
+	toolCallId,
 	host,
 }: {
 	p: Record<string, unknown>;
+	toolCallId?: string;
 	host?: ToolRenderHost;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -505,15 +509,15 @@ function AgentProgressRow({
 		percentRaw === null
 			? null
 			: Math.max(0, Math.min(100, Math.round(percentRaw)));
-	const stage = str(p.stage) ?? str(p.lastIntent);
-	const tool = str(p.currentTool);
-	const toolWhat = str(p.currentToolIntent) ?? str(p.currentToolArgs);
+	const stage = str(p.stage);
+	const activity = subagentActivity(p);
 	const retry = isRecord(p.retryState) ? p.retryState : null;
 	const toolCount = num(p.toolCount);
 	const tokens = num(p.tokens);
 	const durationMs = num(p.durationMs);
 	const model = str(p.resolvedModel);
 	const label = agentStateLabel(t, state);
+	const Elapsed = host?.AgentElapsed;
 	return (
 		<SubagentRow
 			id={id}
@@ -526,7 +530,17 @@ function AgentProgressRow({
 				) : null
 			}
 			stats={[
-				durationMs ? formatDuration(durationMs) : null,
+				live
+					? Elapsed && <Elapsed id={id} toolCallId={toolCallId} />
+					: durationMs
+						? formatDuration(durationMs)
+						: null,
+				live && num(p.contextTokens) && num(p.contextWindow) && (
+					<SubagentContext
+						tokens={num(p.contextTokens)}
+						contextWindow={num(p.contextWindow)}
+					/>
+				),
 				toolCount ? t("toolRender.task.tools", { count: toolCount }) : null,
 				tokens
 					? t("toolRender.task.tokens", { n: formatTokens(tokens) })
@@ -554,12 +568,16 @@ function AgentProgressRow({
 					)}
 				</div>
 			)}
-			{live && tool && (
+			{live && activity && (
 				<div className="tv-subagent-now">
-					<span className="tv-subagent-tool">{tool}</span>
-					{toolWhat && (
-						<span className="tv-subagent-now-what">
-							{truncate(normalizeWs(toolWhat), 140)}
+					{activity.tool && (
+						<span className="tv-subagent-tool" title={activity.tool}>
+							{activity.tool}
+						</span>
+					)}
+					{activity.intent && (
+						<span className="tv-subagent-now-what" title={activity.intent}>
+							{activity.intent}
 						</span>
 					)}
 				</div>
@@ -750,6 +768,7 @@ function Result(props: ToolRenderProps): ReactNode {
 							<AgentProgressRow
 								key={str(row.p.id) ?? i}
 								p={row.p}
+								toolCallId={props.toolCallId}
 								host={host}
 							/>
 						),

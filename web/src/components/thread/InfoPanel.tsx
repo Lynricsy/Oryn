@@ -72,6 +72,11 @@ import { boxThreadLabel } from "../boxes/box-model";
 import { DesktopProfileRow } from "../desktop/profile-status";
 import { ProjectTodoList } from "../project-todos/ProjectTodoList";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
+import {
+	SubagentContext,
+	SubagentNow,
+	SubagentTime,
+} from "../transcript/SubagentReadout";
 import { AgentStatusRing } from "../ui/AgentStatusAvatar";
 import { ListRow, Meter, type Tone, thresholdTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -1212,6 +1217,8 @@ function SubagentBranch({
 	const { row } = node;
 	const children = kids.get(row.key) ?? [];
 	const state = subagentVisualState(row);
+	const live = state === "running";
+	const now = live ? row.progress?.activity : undefined;
 	// 引导线挂在上级头像的中线上：本节点坐标系里是 DOT_X - 缩进
 	const parentX = DOT_X - SUBAGENT_INDENT - 0.75;
 	return (
@@ -1267,8 +1274,27 @@ function SubagentBranch({
 					}
 					title={<span className="truncate font-medium">{row.agent}</span>}
 					meta={
-						row.description && (
-							<span className="min-w-0 truncate">{row.description}</span>
+						(row.description || now) && (
+							// 头像要保持在行的中线上（引导线接在那里），所以当前动作放进 meta 而不是 detail
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								{row.description && (
+									<span className="min-w-0 truncate">{row.description}</span>
+								)}
+								<SubagentNow activity={now} />
+							</span>
+						)
+					}
+					trailing={
+						(row.timing || (live && row.progress?.contextWindow)) && (
+							<span className="flex flex-col items-end gap-1 text-faint text-xs">
+								<SubagentTime running={live} timing={row.timing} />
+								{live && (
+									<SubagentContext
+										tokens={row.progress?.contextTokens}
+										contextWindow={row.progress?.contextWindow}
+									/>
+								)}
+							</span>
 						)
 					}
 					onClick={() => openSubagent(row)}

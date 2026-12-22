@@ -6,11 +6,18 @@
  * orb 已停机（`stopped`）时改用只读的停机预览（不唤醒 orb），顶部提示并给出「唤醒以编辑」；
  * orb 离开停机状态后自动换回在线来源。停机预览不可用（provider 不支持 / 不在线）时就地提示。
  */
-import { type ReactNode, useMemo, useReducer, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useMemo,
+	useReducer,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useBoxOfOrb } from "../../api/box-queries";
 import { ApiError } from "../../api/client";
 import { usePublishOrbFile } from "../../api/share-queries";
+import { runAction, useAvailableActions } from "../../lib/actions";
 import {
 	agentConfigSource,
 	orbFileSource,
@@ -21,12 +28,13 @@ import { useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { BoxStartLink } from "../boxes/BoxStartLink";
 import { Icon } from "../ui/icons";
-import { Button, ErrorText, Spinner } from "../ui/primitives";
+import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
 import {
 	type FileArtifactImporter,
 	FileBrowser,
 	type FilePublisher,
 } from "./FileBrowser";
+import { FileOriginBar } from "./FileOriginBar";
 import { useWorkspaceActivity } from "./hooks";
 import { useFileToArtifact } from "./to-artifact";
 
@@ -146,6 +154,26 @@ export default function FilesPanel({
 		return null;
 	};
 	useWorkspaceActivity(orbId ? threadId : undefined, bump);
+	const onDirtyChange = useCallback(
+		(dirty: boolean) => uiStore.getState().noteFileDirty(threadId, dirty),
+		[threadId],
+	);
+	// 手机上没有快捷键：页头给出入口
+	const actions = useAvailableActions();
+	const tools = (["quickOpen", "searchContent"] as const).flatMap((id) => {
+		const action = actions.find((a) => a.id === id);
+		return action
+			? [
+					<IconButton
+						key={id}
+						icon={action.icon}
+						size={15}
+						label={t(action.title)}
+						onClick={() => runAction(id)}
+					/>,
+				]
+			: [];
+	});
 	// 从转录 / 改动列表等处请求打开的文件（`uiStore.openFile`）
 	const openPath = useUi((s) => s.fileSel[threadId]);
 	return (
@@ -176,6 +204,7 @@ export default function FilesPanel({
 					</Button>
 				</div>
 			)}
+			<FileOriginBar threadId={threadId} />
 			<div className="min-h-0 flex-1">
 				<FileBrowser
 					// 换线程即重建：根、已选文件与目录树都属于该线程（草稿另存，不受影响）
@@ -188,6 +217,8 @@ export default function FilesPanel({
 					renderError={renderError}
 					openPath={openPath}
 					onOpened={(n) => uiStore.getState().clearFileSel(threadId, n)}
+					onDirtyChange={onDirtyChange}
+					tools={tools}
 					// 停机预览没有 git：只在 orb 在线时请求（bg，不唤醒）
 					git={
 						orbId && !offline

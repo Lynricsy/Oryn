@@ -11,6 +11,8 @@ import type { Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { handleOrbFetch, resetOrbFs } from "../../mock/orbfs";
 import { getThreadStore } from "../../state/stores";
+import { uiStore } from "../../state/ui";
+import { discardDraft, draftKey, editDraft } from "./drafts";
 import FilesPanel from "./FilesPanel";
 import { ACTIVITY_DEBOUNCE_MS } from "./hooks";
 
@@ -20,6 +22,7 @@ vi.mock("../../state/terminals", () => ({
 
 const t = (k: string, o: Record<string, unknown> = {}) =>
 	i18n.t(k as "common.save", o);
+const REPO = "/home/user/workspace/repo";
 const ORB = "orb-files00000000000000000001";
 /** 停机预览对这台 orb 回 409 `offline_unsupported`（provider 不支持） */
 const ORB_NO_OFFLINE = "orb-nooff00000000000000000001";
@@ -115,6 +118,32 @@ describe("FilesPanel", () => {
 		expect(await screen.findByText("README.md")).toBeInTheDocument();
 		fireEvent.click(await tab("files.roots.agentConfig"));
 		expect(await screen.findByText("AGENTS.md")).toBeInTheDocument();
+	});
+
+	it("正显示的文件有未保存改动时登记，改回或关掉面板即撤销（快速打开据此不预览）", async () => {
+		localStorage.setItem(
+			"oryn.files.thread.T-dirty",
+			JSON.stringify({
+				root: `orb:${ORB}|${REPO}`,
+				selected: `${REPO}/README.md`,
+			}),
+		);
+		const view = renderPanel("T-dirty", ORB);
+		await tab("files.roots.workspace");
+		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
+		const key = draftKey(`orb:${ORB}`, `${REPO}/README.md`);
+		const other = draftKey(`orb:${ORB}`, `${REPO}/src/main.ts`);
+		act(() => editDraft(other, "y", { text: "x" }));
+		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
+		act(() => editDraft(key, "y", { text: "x" }));
+		expect(uiStore.getState().fileDirty["T-dirty"]).toBe(true);
+		act(() => discardDraft(key));
+		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
+		act(() => editDraft(key, "y", { text: "x" }));
+		view.unmount();
+		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
+		discardDraft(key);
+		discardDraft(other);
 	});
 
 	it("orb 已删除：只剩 Agent 配置并提示", async () => {

@@ -73,6 +73,7 @@ import { useOrbOf } from "./ThreadHeader";
 const ChangesPanel = lazy(() => import("../changes/ChangesPanel"));
 const TurnReview = lazy(() => import("../changes/TurnReview"));
 const FilesPanel = lazy(() => import("../files/FilesPanel"));
+const FilePreviewPane = lazy(() => import("../files/FilePreviewPane"));
 const TerminalPanel = lazy(() => import("../terminal/TerminalPanel"));
 const PortalPanel = lazy(() => import("../portal/PortalPanel"));
 const ArtifactPanel = lazy(() => import("../artifacts/ArtifactPanel"));
@@ -687,6 +688,14 @@ export const RightPanel = memo(function RightPanel({
 		if (settled && !tabs.includes(tab)) uiStore.getState().setPanelTab("info");
 	}, [tab, tabs, settled]);
 	const canMax = !peer && bp === "expanded" && !segments;
+	const preview = useUi((s) =>
+		s.filePreview?.threadId === threadId ? s.filePreview : null,
+	);
+	// 右栏本来收着、只为预览展开：不挂载原标签的内容（免得白白启动终端、桌面），直到真的打开右栏
+	const panelOpen = useUi((s) => s.panelOpen);
+	const previewOnly = useRef(false);
+	if (!canMax || panelOpen) previewOnly.current = false;
+	else if (preview) previewOnly.current = true;
 	// 手机：不常驻标签条，用右上角视图菜单切换
 	const viewMenu = peer && bp === "compact";
 	const sides = useChromeSides();
@@ -774,8 +783,17 @@ export const RightPanel = memo(function RightPanel({
 				)}
 				{chromeRight && <WindowControls side="right" className="ml-1" />}
 			</div>
-			<div className="min-h-0 flex-1">
-				{shown === "info" ? (
+			<div className="relative min-h-0 flex-1">
+				{preview && orbId && (
+					<div className="absolute inset-0 z-20 bg-panel">
+						<PanelBoundary key={preview.path}>
+							<Suspense fallback={null}>
+								<FilePreviewPane preview={preview} orbId={orbId} />
+							</Suspense>
+						</PanelBoundary>
+					</div>
+				)}
+				{previewOnly.current ? null : shown === "info" ? (
 					<InfoPanel threadId={threadId} compact={viewMenu} />
 				) : (
 					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，

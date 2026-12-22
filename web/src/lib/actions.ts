@@ -174,6 +174,24 @@ const definitions = [
 		combos: [mod("4")],
 	},
 	{
+		id: "quickOpen",
+		scope: "thread",
+		title: "actions.quickOpen",
+		icon: "fileText",
+		keywords: "quick open file go to 快速打开 文件名 查找文件",
+		combos: [mod("e", true)],
+		// 从命令面板里选它时换成文件模式，面板不关
+		keepOpen: true,
+	},
+	{
+		id: "searchContent",
+		scope: "thread",
+		title: "actions.searchContent",
+		icon: "search",
+		keywords: "search in files find content grep 项目 内容 搜索 全文 代码",
+		combos: [mod("f", true)],
+	},
+	{
 		id: "roleNext",
 		scope: "thread",
 		title: "inputSettings.shortcuts.roleNext",

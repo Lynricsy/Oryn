@@ -7,10 +7,13 @@ import { act, fireEvent, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Orb } from "../api/client";
 import { qk } from "../api/queries";
 import { useRoleActions } from "../components/composer/RoleTrack";
 import { AppShell } from "../components/layout/AppShell";
-import { indexStore } from "../state/stores";
+import { closePalette } from "../components/palette/palette-state";
+import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
+import { getThreadStore, indexStore } from "../state/stores";
 import { uiStore } from "../state/ui";
 import {
 	ACTIONS,
@@ -171,7 +174,7 @@ describe("应用级快捷键（AppShell）", () => {
 	});
 });
 
-describe("线程页快捷键（RoleTrack.useRoleActions）", () => {
+describe("线程页快捷键（RoleTrack.useRoleActions、ThreadFileCommands）", () => {
 	const thread = ACTIONS.filter((s) => s.scope === "thread");
 
 	it.each(
@@ -182,12 +185,19 @@ describe("线程页快捷键（RoleTrack.useRoleActions）", () => {
 		),
 	)("$id：$name 版被处理", ({ c, mod }) => {
 		const qc = client();
+		getThreadStore("T-1").setState({
+			orb: { id: "orb-1", state: "ready", stateChangedAt: 1 } as Orb,
+		});
 		renderHook(() => useRoleActions("T-1"), {
 			wrapper: ({ children }: { children: ReactNode }) => (
-				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+				<QueryClientProvider client={qc}>
+					<ThreadFileCommands threadId="T-1" />
+					{children}
+				</QueryClientProvider>
 			),
 		});
 		expect(press(c, mod)).toBe(true);
+		act(() => closePalette());
 	});
 });
 
