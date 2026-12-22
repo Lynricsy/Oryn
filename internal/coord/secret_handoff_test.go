@@ -194,6 +194,20 @@ func TestSecretHandoffRefused(t *testing.T) {
 	assert.False(t, carriesValue(logs.String(), handoffValue), "服务日志")
 }
 
+// Space 协调者解析得到 Space 项目的密钥，同样不能转交：给同项目的线程也不行。
+func TestSecretHandoffSpaceProject(t *testing.T) {
+	e := newEnv(t, true)
+	cs := e.useChatSecrets()
+	prj := e.project("alpha")
+	conv := e.spaceChat(e.space("S", prj))
+	e.refer(cs, conv, secrets.ChatCreate{Value: handoffValue, Scope: secrets.ChatScopeProject, Name: "alpha-key", ProjectID: prj})
+
+	res := e.call(conv, ToolCreateThread, toolArgs(t, map[string]any{"projectId": prj, "prompt": "deploy with " + handoffValue}), true)
+	assert.True(t, strings.HasPrefix(res.Text, CodeForbidden), res.Text)
+	assert.False(t, carriesValue(res.Text, handoffValue))
+	assert.Empty(t, e.actions())
+}
+
 // 只认本对话引用过的密钥：别的对话的同一文本不受影响；很短的值同样拒绝；线程级密钥不因转交改绑。
 func TestSecretHandoffScope(t *testing.T) {
 	e := newEnv(t, true)
