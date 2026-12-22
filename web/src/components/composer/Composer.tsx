@@ -5,7 +5,7 @@
  * 协调对话里全局助手对话（M13）与 Space 协调对话（M52）有附件：文件传进助手文件库，以 `orynFiles` 携带。
  * 线程的项目已绑定 GitHub 时（M14），键入 `#` 弹出该仓库的 issue / PR 候选（`RefMenu`），选中即换成 `issue://owner/repo/N` / `pr://owner/repo/N`
  * 留在输入框里（`RefHighlight` 画底色）；
- * `/` 命令菜单打开时（整段以 `/` 开头）与协调对话里不启用。
+ * `/` 命令菜单打开时（整段以 `/` 开头）与全局助手对话里不启用；Space 协调对话（`space`）取 Space 所属项目的仓库。
  * omp 推来下一条消息预测时（`composerPrediction`，规则见 `lib/composer-prediction.ts`）在草稿后叠一层灰色幽灵字：
  * Tab / → 或点一下插入（从不发送），有多个候选时插入后再按 Tab 轮换。
  * 常用语与习惯（M47，合并规则见 `lib/composer-suggestions.ts`）：Core 没有灰字时，草稿非空时从常用语与习惯里做本地前缀
@@ -32,6 +32,7 @@ import {
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import type { Schemas } from "../../api/client";
 import {
 	composerKeys,
 	markComposerShown,
@@ -42,7 +43,11 @@ import {
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
-import { composerKeyAction, parseComposerInput } from "../../lib/composer";
+import {
+	composerKeyAction,
+	type ParsedInput,
+	parseComposerInput,
+} from "../../lib/composer";
 import {
 	composerGhost,
 	composerKey,
@@ -182,17 +187,28 @@ function heldByServer(e: unknown): boolean {
 			(e.code === "disconnected" && e.message !== "not connected"))
 	);
 }
-/** memo：线程页因页头、面板、侧栏开合重渲染时输入区不跟着重算（props 都是原始值）。 */
+
+/** 协调对话没有工作区 / Python 内核，且不开放 /btw：这几种前缀（`!`、`$`、`?`）按普通文本发送。 */
+const COORDINATOR_PLAIN_TEXT: Partial<Record<ParsedInput["kind"], true>> = {
+	bash: true,
+	eval: true,
+	btw: true,
+};
+
+/** memo：线程页因页头、面板、侧栏开合重渲染时输入区不跟着重算（props 是原始值，`space` 是查询缓存里的同一个对象）。 */
 export const Composer = memo(function Composer({
 	threadId,
 	disabled,
 	coordinator = false,
+	space,
 	dropHandledByParent = false,
 	mainline = false,
 }: {
 	threadId: string;
 	disabled?: boolean;
 	coordinator?: boolean;
+	/** Space 协调对话所属的 Space：协调线程自己没有 `projectId`，项目记在 Space 上 */
+	space?: Schemas["Space"];
 	/** Bot 主线：模型与思考档位在页头的 Bot 菜单里，输入坞不放模型胶囊与页脚读数 */
 	mainline?: boolean;
 	/** 外层容器（如线程页整张对话纸面）已接管文件拖拽投放与遮罩时为真，避免双层遮罩与重复加入。 */
@@ -287,7 +303,7 @@ export const Composer = memo(function Composer({
 	const entries = menu?.entries ?? [];
 	const threadProjectId = useIndex((s) => s.threads[threadId]?.projectId);
 	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
-	const project = useThreadProject(threadProjectId);
+	const project = useThreadProject(space?.projectId ?? threadProjectId);
 	const [caret, setCaret] = useState(0);
 	const tok = useComposerTokens({
 		get: () => {
@@ -310,7 +326,10 @@ export const Composer = memo(function Composer({
 		() => cardTokens(tokensInText(text, tokens)),
 		[text, tokens],
 	);
-	const refsOn = !coordinator && !text.startsWith("/");
+	const refsOn = (!coordinator || space !== undefined) && !text.startsWith("/");
+	// 前缀在协调对话里不起作用时输入中就写明，不悄悄按普通文本发出
+	const prefixAsText =
+		coordinator && COORDINATOR_PLAIN_TEXT[parseComposerInput(text).kind];
 	const refMenu = useRefMenu({
 		projectId: refsOn && project?.github?.bound ? project.id : undefined,
 		// 关联仓库（M53）：克隆就绪的那些也取候选
@@ -884,6 +903,12 @@ export const Composer = memo(function Composer({
 				ui.open({ kind: "report", report: action.report });
 				return;
 			case "new_thread":
+				if (space)
+					ui.seedHome({
+						text: "",
+						projectId: space.projectId,
+						space: { id: space.id, name: space.name },
+					});
 				navigate("/");
 				return;
 			case "thread_search":
@@ -955,12 +980,8 @@ export const Composer = memo(function Composer({
 		rememberSentTokens(sent.tokens);
 		// 不带走附件的命令（bash、eval、btw、多数斜杠命令）：附件占位展开为空，不指向没发出去的附件
 		const expandBare = (s: string) => expandTokens(s, sent.tokens);
-		// 协调对话没有工作区/Python 内核，且不开放 /btw：这些前缀按原文发送
 		const asText =
-			coordinator &&
-			(parsed.kind === "bash" ||
-				parsed.kind === "eval" ||
-				parsed.kind === "btw")
+			coordinator && COORDINATOR_PLAIN_TEXT[parsed.kind]
 				? { kind: "text" as const, text: sent.text.trim() }
 				: parsed;
 		setError(null);
@@ -1692,6 +1713,16 @@ export const Composer = memo(function Composer({
 			{(error || att.error) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
 					{error ? describeError(error, t) : att.error}
+				</p>
+			)}
+			{prefixAsText && (
+				<p
+					role="status"
+					data-testid="composer-prefix-as-text"
+					className="flex items-center gap-1.5 px-5 pb-2 text-muted text-xs"
+				>
+					<Icon name="info" size={13} aria-hidden className="shrink-0" />
+					{t("composer.prefixAsText", { prefix: text.trimStart()[0] })}
 				</p>
 			)}
 			{keptFor && att.items.length > 0 && !error && (

@@ -767,6 +767,7 @@
 		"send": "Send",
 		"steer": "Steer",
 		"coordinatorUnavailable": "“{{name}}” isn't available in coordinator chats",
+		"prefixAsText": "A leading “{{prefix}}” does nothing special in coordinator chats; this is sent as a normal message",
 		"quoting": "Quoting: ",
 		"removeQuote": "Remove quote",
 		"sync": {
@@ -8017,6 +8018,8 @@
 		}
 	},
 	"space": {
+		"joinSpace": "Joins Space",
+		"detachNew": "Don't add to this Space",
 		"new": "New Space",
 		"edit": "Edit Space",
 		"name": "Name",
