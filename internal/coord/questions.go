@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -163,7 +164,7 @@ func (s *Service) askOwner(ctx context.Context, c toolCtx) (any, string, error) 
 	})
 	if err != nil {
 		if errCode(err) == CodeRateLimited {
-			err = s.withPending(ctx, c.ThreadID, err)
+			err = s.withPending(ctx, c, err)
 		}
 		return nil, summary, err
 	}
@@ -207,17 +208,38 @@ func checkQuestion(question string, options []questionOption, multi bool, recomm
 	return nil
 }
 
-// withPending 在错误说明后面附上本对话待答的卡：/clear 之后协调者手里没有 id，靠它找回。
-func (s *Service) withPending(ctx context.Context, threadID string, err error) error {
-	rows, e := s.st.Q.ListPendingOwnerQuestions(ctx, threadID)
+// withPending 在错误说明后面附上本对话待答的卡：/clear 之后协调者手里没有 id，靠它找回。问题可能转述了线程内容，所以先
+// 脱敏再截断（先截断会留下跨在边界上的半个凭据，错误出口的脱敏认不出来），并加不可信包裹。
+func (s *Service) withPending(ctx context.Context, c toolCtx, err error) error {
+	rows, e := s.st.Q.ListPendingOwnerQuestions(ctx, c.ThreadID)
 	if e != nil || len(rows) == 0 {
 		return err
 	}
+	red, e := s.questionRedactor(ctx, c)
+	if e != nil {
+		return errf(errCode(err), "%s. The waiting questions are withheld: %s", errMessage(err), errMessage(e))
+	}
 	waiting := make([]map[string]string, len(rows))
 	for i, r := range rows {
-		waiting[i] = map[string]string{"questionId": r.ID, "question": truncRunes(r.Question, 120)}
+		waiting[i] = map[string]string{"questionId": r.ID, "question": truncRunes(red.Text(r.Question), 120)}
 	}
-	return errf(errCode(err), "%s. Waiting now: %s", errMessage(err), jsonText(waiting))
+	return errf(errCode(err), "%s. Waiting now:\n%s", errMessage(err), wrapUntrusted("", waiting))
+}
+
+// questionRedactor 是提问文本的脱敏器。看不出问题转述的是哪条线程，所以遮住协调者现在读得到的每条线程（含已归档的）自己的
+// 线程级密钥；已经移出范围的线程不在内。只在工具出错、要附上待答清单时用，逐条线程取值的开销可以接受。
+func (s *Service) questionRedactor(ctx context.Context, c toolCtx) (*redact.Redactor, error) {
+	var targets []string
+	for _, archived := range []bool{false, true} {
+		list, err := s.listSpaceThreads(ctx, c.space, threads.ListFilter{Archived: &archived})
+		if err != nil {
+			return nil, redactUnavailable(c.ThreadID, err)
+		}
+		for _, t := range list {
+			targets = append(targets, t.ID)
+		}
+	}
+	return s.readRedactor(ctx, c.reader(), targets...)
 }
 
 func (s *Service) withdrawQuestion(ctx context.Context, c toolCtx) (any, string, error) {
@@ -235,7 +257,7 @@ func (s *Service) withdrawQuestion(ctx context.Context, c toolCtx) (any, string,
 	}
 	row, err := s.openQuestion(ctx, a.QuestionID, c.ThreadID)
 	if errCode(err) == CodeNotFound {
-		err = s.withPending(ctx, c.ThreadID, err)
+		err = s.withPending(ctx, c, err)
 	}
 	if err != nil {
 		return nil, summary, err

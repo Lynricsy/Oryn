@@ -6847,7 +6847,7 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住回合直到作答，期间线程回报送不进来，orynd 重启就丢。
 
-- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡）。
+- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡；`withdraw_question` 找不到卡时也附）。附上的问题先脱敏再截到 120 字，放在不可信包裹里；看不出问题转述自哪条线程，所以遮住协调者现在读得到的全部线程（含已归档的）的线程级密钥，已移出范围的线程除外。
 - `withdraw_question{questionId, reason}` 撤回一张待答的卡，记为 `withdrawn`，不算回答。
 - 存储：`owner_questions`。状态从 `pending` 到 `answered` / `dismissed` / `withdrawn` / `expired` / `closed` 只走一次，由一条带 `state = 'pending'` 条件的更新完成，答案与要送回的消息同时写下。
 - 有效期 7 天：答案本身不触发操作，隔几天再答仍有用；更久则提问的前提多半已变。到期记 `expired`；对话归档记 `closed`，恢复对话后才送达。两种都不代选。
