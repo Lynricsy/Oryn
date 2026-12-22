@@ -38,10 +38,12 @@ export function isThreadExportConflict(
 export async function exportThread(
 	threadId: string,
 	options: ThreadExportOptions,
+	signal?: AbortSignal,
 ): Promise<{ blob: Blob; filename: string }> {
 	const res = await api.GET("/api/v1/threads/{id}/export", {
 		params: { path: { id: threadId }, query: options },
 		parseAs: "blob",
+		signal,
 	});
 	// Content-Length 为 0 时 openapi-fetch 跳过解析，响应体仍可直接读取。
 	const blob =
