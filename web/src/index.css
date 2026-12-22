@@ -1049,6 +1049,27 @@ main.pt-safe[data-safe-bleed] {
 		color: inherit;
 		background: transparent;
 	}
+	/* 侧栏悬停卡片：行内小图标的原生 title 与卡片说的是同一件事，不让两个提示叠在一起（点击仍落在行上） */
+	@media (hover: hover) and (min-width: 600px) {
+		[data-hc] [title] {
+			pointer-events: none;
+		}
+	}
+	/* 卡片顶部的柔光：色相取条目自己的颜色（线程色、项目徽标），由 --h 给出 */
+	.hover-card-wash {
+		background: radial-gradient(
+			110% 100% at 0% 0%,
+			oklch(0.82 0.1 var(--h) / 0.34),
+			transparent 72%
+		);
+	}
+	:root[data-theme="dark"] .hover-card-wash {
+		background: radial-gradient(
+			110% 100% at 0% 0%,
+			oklch(0.5 0.1 var(--h) / 0.34),
+			transparent 72%
+		);
+	}
 	/*
 	 * L0 桌面壁纸：铺在三栏背后，主要透过左栏玻璃与栏间 8px 缝露出来，让各处模糊有东西可透。
 	 * <html data-wallpaper="aurora|waves|grain|custom"> 切换（state/theme.ts，首帧由 theme-init.js 写）。
