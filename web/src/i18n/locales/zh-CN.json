@@ -9669,7 +9669,7 @@
 		"turnTitlesHint": "每个回合结束后用 smol 模型给右栏时间线写一个标题与一句结果（每个 Bot 每天至多 200 次）。关掉后不再生成，已有的标题保留，没有标题的回合显示从对话里摘出的文字。",
 		"webHint": "助手经 Oryn 的代理访问公网，用于 web_search 与读网页；内网地址默认拒绝。关闭后这两项会失败。改动在助手对话空闲后生效。",
 		"mcpTitle": "MCP 服务器",
-		"mcpHint": "来自全局 mcp.json（Agent › 扩展与工具）。行尾开关管 Bots 用不用这台服务器：关掉后所有 Bot 和后台研究都碰不到它，普通线程不受影响；「使用范围」管普通线程拿不拿得到，以及具体哪些 Bot、哪些工具。鉴权头与 OAuth 令牌由 Oryn 注入，不进助手的沙箱；Bots 只支持 HTTP 与 SSE 服务器。",
+		"mcpHint": "服务器来自「设置 › 配置文件」中的全局 mcp.json。关闭行尾开关后，所有 Bot 和后台研究都无法使用这台服务器，普通线程不受影响。在「使用范围」里可以设置是否允许普通线程使用，以及哪些 Bot 能用哪些工具。Oryn 负责注入鉴权头与 OAuth 令牌，不把它们送进助手沙箱。Bot 只支持 HTTP 与 SSE 服务器。",
 		"mcpEntry": "MCP 服务器",
 		"mcpEntryMeta": "Bots 的开关、使用范围（普通线程、Bot、工具）、OAuth 授权与研究可用工具，都在「设置 › MCP 服务器」。",
 		"mcpEntryLink": "去设置",
@@ -9734,7 +9734,7 @@
 	},
 	"mcpOAuth": {
 		"title": "OAuth 服务器",
-		"hint": "全局与各项目 mcp.json 里标了 OAuth 的 HTTP / SSE 服务器由 Oryn 控制面统一授权：在这里授权一次，全局助手和所有线程都能用。令牌只存在控制面，经出站代理注入，不进任何 orb。",
+		"hint": "全局与各项目 mcp.json 里标了 OAuth 的 HTTP / SSE 服务器由 Oryn 控制面统一授权。只有获准使用该服务器的线程与 Bot 共用这份授权。令牌只存在控制面，经出站代理注入，不进任何 orb。",
 		"empty": "全局与项目的 mcp.json 里还没有标记为 OAuth 的服务器。",
 		"emptyHint": "在 HTTP / SSE 服务器条目里加上 \"oauth\": {} 即可标记（可选写 clientId 与 scope），保存后会出现在这里：",
 		"status": {

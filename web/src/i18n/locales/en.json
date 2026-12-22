@@ -9669,7 +9669,7 @@
 		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). The switch decides whether bots use a server at all: off means no bot and no background research can reach it, while threads are unaffected. Access decides whether threads get it and which bots and tools may use it. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
+		"mcpHint": "Servers come from the global mcp.json in Settings › Config files. Turning off a server disables it for all bots and background research without affecting regular threads. Use Access to choose whether regular threads can use the server and which bots can use each tool. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
 		"mcpEntry": "MCP servers",
 		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings › MCP servers.",
 		"mcpEntryLink": "Open",
@@ -9734,7 +9734,7 @@
 	},
 	"mcpOAuth": {
 		"title": "OAuth servers",
-		"hint": "HTTP / SSE servers marked as OAuth in the global or project mcp.json are authorized once by the Oryn control plane, and the global assistant and every thread can use them. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
+		"hint": "The Oryn control plane handles authorization for HTTP and SSE servers marked as OAuth in the global or project mcp.json. Only threads and bots with access to a server share its authorization. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
 		"empty": "No server in the global or project mcp.json is marked as OAuth yet.",
 		"emptyHint": "Add \"oauth\": {} to an HTTP / SSE server entry to mark it (clientId and scope are optional); it shows up here once saved:",
 		"status": {
