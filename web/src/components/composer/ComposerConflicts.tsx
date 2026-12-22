@@ -4,11 +4,11 @@
  */
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { composerDeviceId } from "../../lib/composer-device";
 import { decodeSyncState } from "../../lib/composer-sync-state";
 import { findTokens, tokenLabel } from "../../lib/composer-tokens";
 import {
 	type ComposerConflict,
-	composerDeviceId,
 	dismissComposerConflict,
 	insertComposerConflict,
 	replaceWithComposerConflict,

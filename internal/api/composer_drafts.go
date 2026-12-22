@@ -97,7 +97,7 @@ func (s *Server) deleteComposerConflict(w http.ResponseWriter, r *http.Request, 
 }
 
 func composerDraftAPI(d threads.ComposerDraft) apigen.ComposerDraft {
-	out := apigen.ComposerDraft{Rev: d.Rev, Text: d.Text, State: d.State, UpdatedAt: d.UpdatedAt, Conflicts: make([]apigen.ComposerConflict, len(d.Conflicts))}
+	out := apigen.ComposerDraft{Rev: d.Rev, Text: d.Text, State: d.State, UpdatedAt: d.UpdatedAt, Withheld: d.Withheld, Conflicts: make([]apigen.ComposerConflict, len(d.Conflicts))}
 	if d.Device != "" {
 		out.Device = &d.Device
 	}
@@ -105,4 +105,45 @@ func composerDraftAPI(d threads.ComposerDraft) apigen.ComposerDraft {
 		out.Conflicts[i] = apigen.ComposerConflict{ID: c.ID, Device: c.Device, Text: c.Text, State: c.State, BaseRev: c.BaseRev, CreatedAt: c.CreatedAt}
 	}
 	return out
+}
+
+// WithholdComposerAttachments 对应 `POST /api/v1/threads/{id}/composer-draft/withheld`。
+func (s *Server) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if validDraftThread(w, id) {
+		s.setWithheld(w, r, id, false)
+	}
+}
+
+// ReleaseComposerAttachments 对应 `POST /api/v1/threads/{id}/composer-draft/withheld/release`。
+func (s *Server) ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if validDraftThread(w, id) {
+		s.setWithheld(w, r, id, true)
+	}
+}
+
+// WithholdHomeComposerAttachments 是首页输入框的登记。
+func (s *Server) WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
+	s.setWithheld(w, r, threads.HomeComposerID, false)
+}
+
+// ReleaseHomeComposerAttachments 是首页输入框的恢复。
+func (s *Server) ReleaseHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
+	s.setWithheld(w, r, threads.HomeComposerID, true)
+}
+
+func (s *Server) setWithheld(w http.ResponseWriter, r *http.Request, id string, release bool) {
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.WithheldAttachmentsInput
+	if !decodeThreadBody(w, r, &in) {
+		return
+	}
+	out, err := svc.SetWithheld(r.Context(), id, threads.WithheldInput{Refs: in.Refs, Marks: in.Marks, Device: in.Device, Release: release})
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
 }

@@ -1903,6 +1903,10 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
+	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files)); err != nil {
+		return nil, err
+	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
 		// 改稿块必须早于附件块追加（附件块保持在消息最后）；读库失败不阻断用户消息
@@ -2323,6 +2327,8 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		slog.Warn("threads: 附件投递失败", "thread", t.id, "err", err)
 		if fallback {
 			text = "\n\n[Oryn: " + reason + "]"
+			// 受理之后主人才打码：图片的内联副本也不能随降级的消息发出
+			frame = s.withoutWithheldImages(ctx, frame, ids)
 		}
 	}
 	final := frame
@@ -2348,7 +2354,7 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		s.out().Frame(t.id, notice)
 	}
 	if err != nil && !fallback {
-		s.failCmd(t, p, reason)
+		s.failCmdWith(t, p, reason, err)
 		s.readyMsgLocked(t, sl, nil, nil)
 	} else {
 		s.readyMsgLocked(t, sl, final, p)
@@ -2362,12 +2368,22 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 
 // failCmd 以合成的失败应答结束尚未入队的命令（带标签时按 error 结算）；随命令附上的改稿撤销送达标记，
 // 认领的输入框草稿还原。
-func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) {
+func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) { s.failCmdWith(t, p, reason, nil) }
+
+// failCmdWith 同 failCmd；cause 是附件不可发送（attachment_withheld）时应答带上错误码与附件 id。
+func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause error) {
 	if len(p.drafts) > 0 {
 		s.restoreDrafts(context.Background(), t.id, p.drafts)
 	}
 	s.restoreComposerDraft(context.Background(), t.id, p.composer)
-	resp, _ := json.Marshal(map[string]any{"type": "response", "id": s.newCmdID(), "command": p.cmdType, "success": false, "error": reason})
+	m := map[string]any{"type": "response", "id": s.newCmdID(), "command": p.cmdType, "success": false, "error": reason}
+	var te *Error
+	if errors.As(cause, &te) {
+		if b, ok := te.Body.(apigen.AttachmentRefsError); ok {
+			m["code"], m["attachmentIds"] = b.Code, b.AttachmentIds
+		}
+	}
+	resp, _ := json.Marshal(m)
 	s.deliver(p, resp)
 	s.failTagged(t.id, p, reason)
 }
