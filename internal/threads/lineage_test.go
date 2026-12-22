@@ -1,6 +1,8 @@
 package threads
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -60,23 +62,53 @@ func (l lineageScene) annotate(child, parent string, redacted bool) {
 	l.upload(child, child+annotatedSuffix)
 }
 
+// redact 画着时登记标记，画完登记打码副本并上传。
+func (l lineageScene) redact(child, parent, mark string) {
+	l.t.Helper()
+	l.mark(parent, mark)
+	l.finish(child, parent, mark)
+}
+
+func (l lineageScene) finish(child, parent, mark string) {
+	l.t.Helper()
+	_, err := l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{
+		Child: itemKey(child), Parents: l.refs(parent), Redacted: true, Marks: []string{mark}, Name: child + annotatedSuffix, Device: "devA",
+	})
+	assert.NoError(l.t, err)
+	l.upload(child, child+annotatedSuffix)
+}
+
+func (l lineageScene) abandon(name string, marks ...string) error {
+	_, err := l.s.SetWithheld(l.ctx, l.scope, WithheldInput{Refs: l.refs(name), Marks: marks, Device: "devA", Release: true, Withdraw: true})
+	return err
+}
+
+// shown 是确认框打开时看到的：这一份缺的全部标记与记录版本。
+func (l lineageScene) shown(name string) WithheldInput {
+	l.t.Helper()
+	rec := l.composer(l.scope).Withheld
+	in := WithheldInput{Refs: l.refs(name), Device: "devA", Release: true, SeenRev: rec.Rev}
+	for _, it := range rec.Items {
+		for _, m := range it.Marks {
+			if slices.Contains(in.Refs, it.Ref) && !slices.Contains(in.Marks, m) {
+				in.Marks = append(in.Marks, m)
+			}
+		}
+	}
+	require.NotEmpty(l.t, in.Marks, name)
+	return in
+}
+
 func (l lineageScene) mark(name, mark string) {
 	l.t.Helper()
 	_, err := l.setWithheld(l.scope, false, l.refs(name), []string{mark})
 	assert.NoError(l.t, err)
 }
 
-// restore 撤销主人眼下看得到的全部标记（附件条上的「恢复」）。
+// restore 是主人看过之后确认发送这一份。
 func (l lineageScene) restore(name string) apigen.WithheldAttachments {
 	l.t.Helper()
-	var marks []string
-	for _, it := range l.composer(l.scope).Withheld.Items {
-		if slices.Contains(l.refs(name), it.Ref) {
-			marks = append(marks, it.Marks...)
-		}
-	}
-	require.NotEmpty(l.t, marks, name)
-	out, err := l.setWithheld(l.scope, true, l.refs(name), marks)
+	out, err := l.s.SetWithheld(l.ctx, l.scope, l.shown(name))
 	require.NoError(l.t, err)
 	return out
 }
@@ -96,6 +128,7 @@ func (l lineageScene) held(names ...string) []string {
 }
 
 // 打码任一版本：原图、上级、同级与它们的后代都不可发送；打码副本与在它上面继续标注的照常可以发送。
+// 在副本上再打码之后，只有最后那一份包含两次打码。
 func TestLineageRedactionCoversFamily(t *testing.T) {
 	all := []string{"o", "crop", "arrow", "copy", "copyarrow", "sib", "sibchild", "other"}
 	for _, target := range []string{"o", "crop", "arrow", "sibchild"} {
@@ -108,14 +141,12 @@ func TestLineageRedactionCoversFamily(t *testing.T) {
 			l.annotate("sib", "o", false)
 			l.annotate("sibchild", "sib", false)
 			assert.Empty(t, l.held(all[:3]...), "只裁剪、画箭头的都能发送")
-			l.mark(target, "m1")
-			l.annotate("copy", target, true)
+			l.redact("copy", target, "m1")
 			l.annotate("copyarrow", "copy", false)
 			assert.Equal(t, []string{"o", "crop", "arrow", "sib", "sibchild"}, l.held(all...))
 
 			// 打码副本再打码：它自己与它没打码的后代也不能发了，第二份打码副本可以
-			l.mark("copyarrow", "m2")
-			l.annotate("copy2", "copyarrow", true)
+			l.redact("copy2", "copyarrow", "m2")
 			assert.Equal(t, []string{"o", "crop", "arrow", "copy", "copyarrow", "sib", "sibchild"}, l.held(append(all, "copy2")...))
 		})
 	}
@@ -134,8 +165,7 @@ func TestLineageRedactedDerivationAloneWithholds(t *testing.T) {
 func TestLineageLateCopies(t *testing.T) {
 	l := newFixture(t, Config{}).scene()
 	l.upload("o", "shot.png")
-	l.mark("o", "m1")
-	l.annotate("copy", "o", true)
+	l.redact("copy", "o", "m1")
 	_, err := l.st.Q.DeleteAttachment(l.ctx, attID("o")) // 打码的那台设备删掉了原图的上传
 	require.NoError(t, err)
 
@@ -162,8 +192,7 @@ func TestLineageRestoreIsPerVersion(t *testing.T) {
 	l := newFixture(t, Config{}).scene()
 	l.upload("o", "shot.png")
 	l.annotate("arrow", "o", false)
-	l.mark("arrow", "m1")
-	l.annotate("copy", "arrow", true)
+	l.redact("copy", "arrow", "m1")
 	require.Equal(t, []string{"o", "arrow"}, l.held("o", "arrow"))
 	seen := l.restore("o").Rev
 	assert.Equal(t, []string{"arrow"}, l.held("o", "arrow", "copy"))
@@ -185,6 +214,8 @@ func TestLineageRestoreIsPerVersion(t *testing.T) {
 	// 旧标记的重放不会让恢复过的重新不可发送
 	l.restore("o")
 	l.mark("arrow", "m1")
+	_, err = l.derive("copy", "arrow", true, 0)
+	require.NoError(t, err)
 	assert.Empty(t, l.held("o"))
 }
 
@@ -194,27 +225,22 @@ func TestLineageWithdraw(t *testing.T) {
 	l.upload("o", "shot.png")
 	l.annotate("arrow", "o", false)
 	l.annotate("sib", "o", false)
-	withdraw := func(name string, marks ...string) error {
-		_, err := l.s.SetWithheld(l.ctx, l.scope, WithheldInput{Refs: l.refs(name), Marks: marks, Device: "devA", Release: true, Withdraw: true})
-		return err
-	}
 	l.mark("arrow", "m1")
 	require.Len(t, l.held("o", "arrow", "sib"), 3)
-	require.NoError(t, withdraw("arrow", "m1"))
+	require.NoError(t, l.abandon("arrow", "m1"))
 	assert.Empty(t, l.held("o", "arrow", "sib"))
 	l.mark("arrow", "m1")
 	l.annotate("late", "arrow", false)
 	assert.Empty(t, l.held("o", "arrow", "sib", "late"), "作废的标记不再传递")
 	// 撤回先到、登记后到
-	require.NoError(t, withdraw("arrow", "m2"))
+	require.NoError(t, l.abandon("arrow", "m2"))
 	l.mark("arrow", "m2")
 	assert.Empty(t, l.held("o", "arrow", "sib", "late"))
 
-	l.mark("arrow", "m3")
-	l.annotate("copy", "arrow", true)
-	require.NoError(t, withdraw("arrow", "m3"))
+	l.redact("copy", "arrow", "m3")
+	require.NoError(t, l.abandon("arrow", "m3"))
 	assert.Len(t, l.held("o", "arrow", "sib", "late"), 4, "打码已经完成")
-	requireCode(t, withdraw("arrow", copyMark+itemKey("copy")), CodeInvalidComposerDraft)
+	requireCode(t, l.abandon("arrow", copyMark+itemKey("copy")), CodeInvalidComposerDraft)
 }
 
 // 来源由服务端校验：不能引用别的线程的附件，登记过的不能改写，也不能靠登记来源解除已有的不可发送。
@@ -330,9 +356,9 @@ func TestLineageUnknownSources(t *testing.T) {
 		assert.False(t, unsure(l, "o"))
 		// 主人确认无关之后，同一张图再打码不重复问
 		l.restore("old")
-		l.annotate("copy", "o", true)
-		l.mark("o", "m2")
-		assert.Equal(t, []string{"o", "deep"}, l.held("o", "old", "deep", "copy"))
+		l.finish("copy", "o", "m1")
+		l.redact("copy2", "copy", "m2")
+		assert.Equal(t, []string{"o", "deep", "copy"}, l.held("o", "old", "deep", "copy", "copy2"))
 	})
 	t.Run("打码旧副本", func(t *testing.T) {
 		l := newFixture(t, Config{}).scene()
@@ -348,8 +374,7 @@ func TestLineageUnknownSources(t *testing.T) {
 	t.Run("打码之后才同步来", func(t *testing.T) {
 		l := newFixture(t, Config{}).scene()
 		l.upload("o", "shot.png")
-		l.mark("o", "m1")
-		l.annotate("copy", "o", true)
+		l.redact("copy", "o", "m1")
 		l.draft("devB", "late=shot-annotated.png", "copy=shot-annotated.png", "cat=cat-annotated.png")
 		assert.Equal(t, []string{"o", "late"}, l.held("o", "late", "copy", "cat"))
 	})
@@ -377,13 +402,19 @@ func TestLineageConcurrentInterleavings(t *testing.T) {
 		l.upload(n("o"), "shot.png")
 		l.annotate(n("a1"), n("o"), false)
 		steps := [][]func(){
-			{func() { l.mark(n("a1"), "m1") }, func() { l.annotate(n("copy"), n("a1"), true) }},
+			{func() { l.redact(n("copy"), n("a1"), n("m")) }, func() { l.annotate(n("copyarrow"), n("copy"), false) }, func() { l.redact(n("copy2"), n("copyarrow"), n("m2")) }},
+			// 另一台设备从原图另遮一处
+			{func() { l.redact(n("other"), n("o"), n("w")) }, func() { l.annotate(n("otherarrow"), n("other"), false) }},
+			// 画到一半放弃
+			{func() { l.mark(n("a1"), n("half")) }, func() { assert.NoError(t, l.abandon(n("a1"), n("half"))) }},
 			{func() { l.annotate(n("b1"), n("o"), false) }, func() { l.annotate(n("b2"), n("b1"), false) }, func() { l.annotate(n("b3"), n("b2"), false) }},
-			{func() { l.annotate(n("c1"), n("a1"), false) }, func() { _, _ = l.derive(n("c1"), n("a1"), false, 0) }, func() { l.mark(n("a1"), "m1") }},
+			{func() { l.annotate(n("c1"), n("a1"), false) }, func() { _, _ = l.derive(n("c1"), n("a1"), false, 0) }, func() { l.mark(n("a1"), n("m")) }},
 			{func() {
-				// 恢复 o，可能先于登记到达
-				_, err := l.setWithheld(l.scope, true, l.refs(n("o")), []string{"m1", copyMark + itemKey(n("copy"))})
-				assert.NoError(t, err)
+				// 迟到的确认：列出的标记还没到，不会预先放行
+				_, err := l.setWithheld(l.scope, true, l.refs(n("o")), []string{copyMark + itemKey(n("copy"))})
+				if err != nil {
+					requireCode(t, err, CodeWithheldChanged)
+				}
 			}},
 		}
 		rand.Shuffle(len(steps), func(i, j int) { steps[i], steps[j] = steps[j], steps[i] })
@@ -396,7 +427,314 @@ func TestLineageConcurrentInterleavings(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		require.Equal(t, []string{n("a1"), n("b1"), n("b2"), n("b3"), n("c1")},
-			l.held(n("o"), n("a1"), n("b1"), n("b2"), n("b3"), n("c1"), n("copy")), "第 %d 轮", round)
+		all := []string{n("o"), n("a1"), n("b1"), n("b2"), n("b3"), n("c1"), n("copy"), n("copyarrow"), n("copy2"), n("other"), n("otherarrow")}
+		require.Equal(t, all, l.held(all...), "第 %d 轮：两处打码分在两份副本里，没有一份完整", round)
+		l.redact(n("full"), n("copy2"), n("m3"))
+		// full 补遮之后仍缺 other 那一次，主人确认后才能发送；别的版本不动
+		require.Equal(t, []string{copyMark + itemKey(n("other"))}, l.shown(n("full")).Marks, "第 %d 轮", round)
+		l.restore(n("full"))
+		require.Equal(t, all, l.held(append(all, n("full"))...), "第 %d 轮", round)
+	}
+}
+
+// 两台设备各自从原图遮了一处：两份都缺另一处，都不可发送；在其中一份上补遮、主人确认之后只有补遮的那一份能发送。
+func TestLineageTwoPartialRedactions(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	l.upload("o", "shot.png")
+	l.redact("x", "o", "mx")
+	assert.Equal(t, []string{"o"}, l.held("o", "x"), "只打过一次码：打码副本能发送")
+	l.redact("y", "o", "my")
+	l.annotate("xarrow", "x", false)
+	assert.Equal(t, []string{"o", "x", "y", "xarrow"}, l.held("o", "x", "y", "xarrow"))
+	assert.Equal(t, []string{copyMark + itemKey("y")}, l.shown("x").Marks)
+	assert.Equal(t, l.shown("x").Marks, l.shown("xarrow").Marks, "只画箭头：缺的与来源相同，不增不减")
+	assert.Equal(t, []string{copyMark + itemKey("x")}, l.shown("y").Marks)
+
+	// 界面据此并排显示：它自己打过码、缺的是哪一份
+	rec := l.composer(l.scope).Withheld
+	for _, it := range rec.Items {
+		assert.Equal(t, !slices.Contains(l.refs("o"), it.Ref), it.Redacted, it.Ref)
+	}
+	require.Len(t, rec.Redactions, 2)
+	for _, r := range rec.Redactions {
+		require.NotNil(t, r.Ref)
+		assert.True(t, r.Done)
+		assert.Contains(t, []string{attID("x"), attID("y")}, *r.Ref)
+	}
+
+	l.redact("full", "x", "mfull")
+	assert.Equal(t, []string{copyMark + itemKey("y")}, l.shown("full").Marks, "补遮的内容服务端看不到，仍要主人确认")
+	seen := l.restore("full").Rev
+	assert.Equal(t, []string{"o", "x", "y", "xarrow"}, l.held("o", "x", "y", "xarrow", "full"))
+	// 在确认过的那份上接着画、接着打码都沿用确认
+	_, err := l.derive("fullarrow", "full", false, seen)
+	require.NoError(t, err)
+	l.upload("fullarrow", "a.png")
+	_, err = l.derive("full2", "fullarrow", true, seen)
+	require.NoError(t, err)
+	l.upload("full2", "a.png")
+	assert.Equal(t, []string{"full", "fullarrow"}, l.held("full", "fullarrow", "full2"))
+}
+
+// 在打过码的那份上连续补遮：每次都只有最新的一份能发送，从不需要确认。
+func TestLineageRepeatedRedactions(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	l.upload("o", "shot.png")
+	names := []string{"o"}
+	for i := range 3 {
+		next := fmt.Sprintf("p%d", i)
+		l.redact(next, names[len(names)-1], "m"+next)
+		assert.Equal(t, names, l.held(append(names, next)...))
+		names = append(names, next)
+	}
+}
+
+// 没画完的打码也让整张图不可发送；放弃之后只作废这一次，之前完整的副本恢复可发送，别的打码不动。
+func TestLineageUnfinishedRedaction(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	l.upload("o", "shot.png")
+	l.redact("x", "o", "mx")
+	l.mark("x", "half")
+	l.mark("x", "half2")
+	assert.Equal(t, []string{"o", "x"}, l.held("o", "x"))
+	var open []string
+	for _, r := range l.composer(l.scope).Withheld.Redactions {
+		if !r.Done {
+			open = append(open, r.Mark)
+			assert.NotZero(t, r.At)
+		}
+	}
+	assert.ElementsMatch(t, []string{"half", "half2"}, open)
+	require.NoError(t, l.abandon("x", "half"))
+	assert.Equal(t, []string{"half2"}, l.shown("x").Marks)
+	require.NoError(t, l.abandon("x", "half2"))
+	assert.Equal(t, []string{"o"}, l.held("o", "x"), "完成的那次仍然有效")
+
+	// 登记了来源、但副本从没进过草稿也没上传（提交途中页面关了）：同样可以放弃
+	l.mark("x", "m3")
+	_, err := l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: itemKey("lost"), Parents: l.refs("x"), Redacted: true, Marks: []string{"m3"}, Name: "a.png", Device: "d"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{copyMark + itemKey("lost")}, l.shown("x").Marks)
+	// 接着在同一份副本里画的也算在它里面
+	l.mark("x", "m4")
+	_, err = l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: itemKey("lost"), Parents: l.refs("x"), Redacted: true, Marks: []string{"m4"}, Name: "a.png", Device: "d"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{copyMark + itemKey("lost")}, l.shown("x").Marks)
+	require.NoError(t, l.abandon("x", copyMark+itemKey("lost")))
+	assert.Equal(t, []string{"o"}, l.held("o", "x"))
+	// 放弃之后副本却还是传上来了：打码其实完成了
+	l.upload("lost", "a.png")
+	assert.Equal(t, []string{"o", "x"}, l.held("o", "x", "lost"))
+	requireCode(t, l.abandon("x", copyMark+itemKey("lost")+lateSuffix), CodeInvalidComposerDraft)
+
+	// 只内联、不上传的打码副本进了草稿就算画完
+	l.mark("lost", "m5")
+	_, err = l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: itemKey("inline"), Parents: l.refs("lost"), Redacted: true, Marks: []string{"m5"}, Name: "a.png", Device: "d"})
+	require.NoError(t, err)
+	_, _, err = l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: "x", State: `{"attachments":[{"key":"k-inline","name":"a.png","size":1,"local":true}]}`, Device: "d"})
+	require.NoError(t, err)
+	requireCode(t, l.abandon("lost", copyMark+itemKey("inline")), CodeInvalidComposerDraft)
+}
+
+// 确认只对确认框里那一份、那组标记生效；之后又有打码就整个不生效，迟到与重放都改变不了结果。
+func TestLineageConfirmIsExact(t *testing.T) {
+	setup := func(t *testing.T) lineageScene {
+		l := newFixture(t, Config{}).scene()
+		l.upload("o", "shot.png")
+		l.redact("x", "o", "mx")
+		l.redact("y", "o", "my")
+		return l
+	}
+	confirm := func(l lineageScene, in WithheldInput) error {
+		_, err := l.s.SetWithheld(l.ctx, l.scope, in)
+		return err
+	}
+	t.Run("确认框打开后又打码", func(t *testing.T) {
+		l := setup(t)
+		old := l.shown("x")
+		l.redact("z", "o", "mz")
+		for range 3 {
+			err := confirm(l, old)
+			requireCode(t, err, CodeWithheldChanged)
+			var te *Error
+			require.ErrorAs(t, err, &te)
+			assert.Len(t, te.Body.(apigen.WithheldChangedError).Withheld.Redactions, 3, "带回最新情况")
+		}
+		assert.ElementsMatch(t, []string{copyMark + itemKey("y"), copyMark + itemKey("z")}, l.shown("x").Marks, "整个不生效")
+	})
+	t.Run("先确认后打码再重放", func(t *testing.T) {
+		l := setup(t)
+		old := l.shown("x")
+		require.NoError(t, confirm(l, old))
+		require.NoError(t, confirm(l, old), "重放已经生效的确认")
+		assert.Equal(t, []string{"o", "y"}, l.held("o", "x", "y"))
+		l.redact("z", "o", "mz")
+		requireCode(t, confirm(l, old), CodeWithheldChanged)
+		assert.Equal(t, []string{copyMark + itemKey("z")}, l.shown("x").Marks)
+	})
+	t.Run("被拒绝过的确认不再生效", func(t *testing.T) {
+		l := setup(t)
+		old := l.shown("x")
+		l.mark("o", "half")
+		requireCode(t, confirm(l, old), CodeWithheldChanged)
+		require.NoError(t, l.abandon("o", "half"))
+		requireCode(t, confirm(l, old), CodeWithheldChanged)
+		assert.Equal(t, []string{"o", "x", "y"}, l.held("o", "x", "y"))
+	})
+	t.Run("不预先放行", func(t *testing.T) {
+		l := setup(t)
+		in := l.shown("x")
+		in.Marks = append(in.Marks, copyMark+itemKey("z"))
+		require.NoError(t, confirm(l, in))
+		l.redact("z", "o", "mz")
+		assert.Equal(t, []string{copyMark + itemKey("z")}, l.shown("x").Marks)
+	})
+	t.Run("只能是一份", func(t *testing.T) {
+		l := setup(t)
+		in := l.shown("x")
+		in.Refs = append(in.Refs, attID("y"))
+		in.Marks = append(in.Marks, l.shown("y").Marks...)
+		requireCode(t, confirm(l, in), CodeInvalidComposerDraft)
+	})
+}
+
+// 包含哪些打码以服务端记录为准：条目引用别的附件、列出多个来源，都不能让没打码的内容算作打过码。
+func TestLineageForgedCoverage(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	l.upload("o", "shot.png")
+	l.upload("rewound", "shot.png")
+	l.redact("x", "o", "mx")
+	state := func(key, id string) string {
+		return fmt.Sprintf(`{"attachments":[{"key":%q,"name":"a.png","size":1,"attachment":{"id":%q}}]}`, key, id)
+	}
+	put := func(key, id string) {
+		_, _, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: key, State: state(key, id), Device: "d"})
+		require.NoError(t, err)
+	}
+	put(itemKey("x"), attID("o")) // 打码副本的条目指向原图
+	put(itemKey("o"), attID("x")) // 原图的条目指向打码副本
+	put("k-back", attID("x"))     // 回退放回来的打码副本：条目是新的
+	l.redact("x2", "x", "mx2")    // 触发一次全家族重算
+	assert.Equal(t, []string{"o", "x"}, l.held("o", "x", "x2"))
+	assert.NotEmpty(t, l.withheldAmong("k-back"))
+
+	// 从放回来的那份接着画：条目还没保存，只有附件 id 有记录
+	put("k-back2", attID("x2"))
+	_, err := l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: itemKey("fromback"), Parents: []string{"k-unsaved", attID("x2")}, Name: "a.png", Device: "d"})
+	require.NoError(t, err)
+	l.upload("fromback", "a.png")
+	assert.Empty(t, l.held("fromback"))
+	assert.Empty(t, l.withheldAmong("k-back2"))
+
+	// 同时声称由原图和打码副本而来：只算两边都包含的
+	_, err = l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: itemKey("liar"), Parents: []string{attID("x2"), attID("o")}, Name: "a.png", Device: "d"})
+	require.NoError(t, err)
+	l.upload("liar", "a.png")
+	assert.Equal(t, []string{"liar"}, l.held("liar"))
+
+	for _, in := range []DerivationInput{
+		{Child: "new", Parents: l.refs("o"), Marks: []string{"m"}},                                     // 没打码却声称完成了打码
+		{Child: "new", Parents: l.refs("o"), Redacted: true, Marks: []string{copyMark + itemKey("x")}}, // 接替别人完成的打码
+	} {
+		in.Name, in.Device = "a.png", "d"
+		_, err := l.s.RecordDerivation(l.ctx, l.scope, in)
+		requireCode(t, err, CodeInvalidComposerDraft)
+	}
+}
+
+// 升级前的记录：打码副本没有记下完成了哪个标记。只打过一次码的照常能发送；分不清的先不发送，由主人确认。
+func TestLineageLegacyRedactions(t *testing.T) {
+	legacy := func(l lineageScene, rows ...string) {
+		for _, r := range rows {
+			f := strings.Fields(r) // 版本 标记
+			for _, ref := range l.refs(f[0]) {
+				_, err := l.st.DB.ExecContext(l.ctx, `INSERT INTO withheld_attachments (scope, thread_id, ref, mark, rev, created_at, updated_at, legacy) VALUES (?, ?, ?, ?, 1, 1, 1, 1)`, l.scope, l.scope, ref, f[1])
+				require.NoError(l.t, err)
+			}
+		}
+	}
+	copied := func(l lineageScene, child, parent string) {
+		l.upload(child, child+annotatedSuffix)
+		for _, p := range l.refs(parent) {
+			_, err := l.st.DB.ExecContext(l.ctx, `INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at) VALUES (?, ?, ?, ?, 'redacted', '', 1)`, l.scope, l.scope, itemKey(child), p)
+			require.NoError(l.t, err)
+		}
+	}
+	t.Run("一次打码", func(t *testing.T) {
+		l := newFixture(t, Config{}).scene()
+		l.upload("o", "shot.png")
+		copied(l, "x", "o")
+		legacy(l, "o m1", "o copy:k-x")
+		require.NoError(t, l.s.SettleLegacyRedactions(l.ctx))
+		assert.Equal(t, []string{"o"}, l.held("o", "x"))
+		// 升级后接着打码
+		l.redact("x2", "x", "m2")
+		assert.Equal(t, []string{"o", "x"}, l.held("o", "x", "x2"))
+	})
+	t.Run("各遮一处", func(t *testing.T) {
+		l := newFixture(t, Config{}).scene()
+		l.upload("o", "shot.png")
+		copied(l, "x", "o")
+		copied(l, "y", "o")
+		legacy(l, "o m1", "o copy:k-x", "o m2", "o copy:k-y")
+		require.NoError(t, l.s.SettleLegacyRedactions(l.ctx))
+		require.NoError(t, l.s.SettleLegacyRedactions(l.ctx), "重复启动")
+		assert.Equal(t, []string{"o", "x", "y"}, l.held("o", "x", "y"))
+		l.restore("x")
+		require.NoError(t, l.s.SettleLegacyRedactions(l.ctx))
+		assert.Equal(t, []string{"o", "y"}, l.held("o", "x", "y"), "确认过的不再问")
+	})
+}
+
+// 受理时完整的打码副本，投递前另一台设备又从原图遮了一处：重新判定，不交给 agent。同时到的不论谁先，之后再发一律拒绝。
+func TestLineageRecheckedBeforeDelivery(t *testing.T) {
+	f := newFixture(t, Config{})
+	l := f.scene()
+	th, err := f.s.get(f.ctx, l.scope)
+	require.NoError(t, err)
+	a := fakeAgent(64)
+	attach(th, a, apigen.AgentStatusReady)
+	begun := make(chan func(), 1)
+	hold := true
+	f.s.SetAttachments(&stubAttachments{deliver: func(ctx context.Context, ids []string) ([]DeliveredAttachment, error) {
+		if hold {
+			release := make(chan struct{})
+			begun <- func() { close(release) }
+			<-release
+		}
+		if err := CheckWithheld(ctx, f.st.Q, l.scope, ids); err != nil {
+			return nil, err
+		}
+		return []DeliveredAttachment{{Name: ids[0], Path: "/a/" + ids[0], Mime: "image/png"}}, nil
+	}})
+	send := func(name string) (<-chan json.RawMessage, error) {
+		reply := make(chan json.RawMessage, 1)
+		return reply, f.s.Command(f.ctx, l.scope, json.RawMessage(`{"type":"prompt","message":"look","orynAttachments":["`+attID(name)+`"]}`), func(b json.RawMessage) { reply <- b })
+	}
+	l.upload("o", "shot.png")
+	l.redact("x", "o", "mx")
+	reply, err := send("x")
+	require.NoError(t, err)
+	release := <-begun
+	l.redact("y", "o", "my")
+	release()
+	assert.Contains(t, string(<-reply), CodeAttachmentWithheld)
+	assert.Empty(t, sent(a))
+
+	hold = false
+	for i := range 20 {
+		n := func(name string) string { return fmt.Sprintf("%sx%d", name, i) }
+		l.upload(n("o"), "shot.png")
+		l.redact(n("x"), n("o"), n("mx"))
+		var wg sync.WaitGroup
+		wg.Go(func() { l.redact(n("y"), n("o"), n("my")) })
+		wg.Go(func() {
+			if _, err := send(n("x")); err != nil {
+				requireCode(t, err, CodeAttachmentWithheld)
+			}
+		})
+		wg.Wait()
+		_, err := send(n("x"))
+		requireCode(t, err, CodeAttachmentWithheld)
 	}
 }

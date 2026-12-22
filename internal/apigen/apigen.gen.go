@@ -11881,6 +11881,9 @@ type ComposerDerivationInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
+	// Marks 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替
+	Marks []string `json:"marks,omitempty"`
+
 	// Name 副本的文件名
 	Name string `json:"name"`
 
@@ -22547,14 +22550,20 @@ type WebhookChannelConfig struct {
 
 // WithheldAttachment defines model for WithheldAttachment.
 type WithheldAttachment struct {
-	// Marks 还没撤销的标记（至少一个）
+	// Marks 这个版本不包含的、还没撤销的打码（至少一个）
 	Marks []string `json:"marks"`
-	Ref   string   `json:"ref"`
+
+	// Redacted 它自己打过码，只是缺了别的打码
+	Redacted bool   `json:"redacted"`
+	Ref      string `json:"ref"`
 }
 
 // WithheldAttachments 一个输入框的不可发送记录。与草稿的 `rev` 无关
 type WithheldAttachments struct {
 	Items []WithheldAttachment `json:"items"`
+
+	// Redactions `items` 的标记对应的各次打码（`unsure:` 开头的除外）
+	Redactions []WithheldRedaction `json:"redactions"`
 
 	// Rev 记录的版本，只增不减；客户端丢弃比手上旧的
 	Rev int64 `json:"rev"`
@@ -22571,8 +22580,36 @@ type WithheldAttachmentsInput struct {
 	// Refs 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）。登记会传给全部同源的未打码版本
 	Refs []string `json:"refs"`
 
-	// Withdraw 只用于恢复：这次打码没有完成（撤销、放弃），标记从它传到过的全部同源版本上一并作废。缺省只恢复 `refs` 列出的版本
+	// SeenRev 确认发送时必填：主人确认时界面上那份记录的 `rev`
+	SeenRev *int64 `json:"seenRev,omitempty"`
+
+	// Withdraw 只用于恢复：放弃没有画完的打码，点名的标记从全部同源版本上一并作废，别的打码不动。缺省是确认发送 `refs` 这一份
 	Withdraw *bool `json:"withdraw,omitempty"`
+}
+
+// WithheldChangedError 确认没有生效（`withheld_changed`）：确认框打开之后这张图又有过打码
+type WithheldChangedError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+
+	// Withheld 一个输入框的不可发送记录。与草稿的 `rev` 无关
+	Withheld WithheldAttachments `json:"withheld"`
+}
+
+// WithheldRedaction 一次打码
+type WithheldRedaction struct {
+	// At 开始画（没画完）或画完的时间，毫秒
+	At int64 `json:"at"`
+
+	// Done 画完了、有一份打码副本；否则还没画完，可以放弃
+	Done bool   `json:"done"`
+	Mark string `json:"mark"`
+
+	// Name 打码副本的文件名；没画完时为空
+	Name string `json:"name"`
+
+	// Ref 打码副本的附件或文件库文件 id；已删除、不属于这个输入框时省略
+	Ref *string `json:"ref,omitempty"`
 }
 
 // WorkItem defines model for WorkItem.
@@ -30115,7 +30152,7 @@ type ServerInterface interface {
 	// WithholdHomeComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/composer/home-draft/withheld)
 	WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request)
-	// ReleaseHomeComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+	// ReleaseHomeComposerAttachments 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
 	// (POST /api/v1/composer/home-draft/withheld/release)
 	ReleaseHomeComposerAttachments(w http.ResponseWriter, r *http.Request)
 	// ListComposerPhrases 常用语（按排序）
@@ -31234,7 +31271,7 @@ type ServerInterface interface {
 	// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/threads/{id}/composer-draft/withheld)
 	WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// ReleaseComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+	// ReleaseComposerAttachments 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
 	// (POST /api/v1/threads/{id}/composer-draft/withheld/release)
 	ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ListThreadDrafts 本线程写作块的用户改稿（按 `updatedAt` 升序）
@@ -32638,7 +32675,7 @@ func (_ Unimplemented) WithholdHomeComposerAttachments(w http.ResponseWriter, r 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ReleaseHomeComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+// ReleaseHomeComposerAttachments 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
 // (POST /api/v1/composer/home-draft/withheld/release)
 func (_ Unimplemented) ReleaseHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -34876,7 +34913,7 @@ func (_ Unimplemented) WithholdComposerAttachments(w http.ResponseWriter, r *htt
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ReleaseComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+// ReleaseComposerAttachments 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
 // (POST /api/v1/threads/{id}/composer-draft/withheld/release)
 func (_ Unimplemented) ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)

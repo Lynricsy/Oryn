@@ -1193,7 +1193,7 @@ export function HomePage(): ReactNode {
 												att.remove(key);
 												tok.dropAttachmentTokens([key]);
 											}}
-											onSendOriginal={att.release}
+											review={att.review}
 											extra={
 												cards.length > 0 ? (
 													<TokenCards
