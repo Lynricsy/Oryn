@@ -6970,7 +6970,7 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 
 Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同名操作没有 `reason`，行为不变）。`reason` 必填，至多 500 字符。
 
-- 返回 `{threadId, stopped}`；没有进行中的回合时 `stopped: false` 带 `note`，不是错误、不占限额。不归档、不删除；排队的消息照常执行：Core 中止后会停住 follow-up 队列，控制面用 `promote_queued_message` 放行第一条。
+- 返回 `{threadId, stopped}`；没有进行中的回合时 `stopped: false` 带 `note`，不是错误、不占限额。不归档、不删除；排队的消息照常执行：Core 中止后会停住 follow-up 队列，控制面用 `promote_queued_message` 放行第一条。中止可能落在 Core 取走下一条、还没开始执行的时候，那一条随后才退回队列，所以到下一个 `agent_start` 为止，每次 `queue_update` 都再看一次。
 - 错误码：`owner_turn`（从上次静止到现在主人发过消息或推进线程的命令）、`turn_unknown`（认不出回合是谁开的，例如控制面刚重启）、`turn_changed`（核对后换了回合，没有中止）、`agent_unavailable`、`agent_outdated`（orb 里的扩展还没有下面的工具，agent 用新扩展重启后可用）、`rate_limited`（每对话每小时 5 次，只计真正下发的）。
 - 下发：`oryn_tool_call {toolName: "oryn_stop_turn", arguments: {turn, space, reason}}`。`oryn_stop_turn` 是 `oryn-orb.ts` 的隐藏工具，不进模型的工具表。`turn` 是当前回合最近一条 user / custom 输入的 `timestamp`，控制面与扩展各自从 `message_start` 取；扩展比对一致才中止，结果在 `details.outcome`：`stopped` / `idle` / `changed`。
 - 记录：扩展在中止前写一条 `custom_message {customType: "oryn-coordinator-stop", display: true, excludeFromContext: true, details: {space, reason}}`。公开分享与 `.md` 里去掉 Space 名与原因。

@@ -97,7 +97,7 @@ func (t *thread) stopOfLocked(status string) Stopper {
 // resetSegmentLocked 在一段活动结束（session_settled、agent 退出）时清空它的来源记录。调用方持有 t.mu。
 func resetSegmentLocked(t *thread) {
 	t.autoActive, t.segMsgs, t.ownerSeg = false, false, false
-	t.turnKey, t.stops = 0, nil
+	t.turnKey, t.stops, t.releaseQueue = 0, nil, false
 }
 
 // noteTurnKeyLocked 记下工作线程当前回合的标识：最近一条 user / custom 输入的时间戳（每条输入各不相同）。oryn-orb.ts 的
@@ -207,6 +207,7 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams) (id string, ch cha
 	added := t.addStopLocked(by)
 	cmd := &pendingCmd{cmdType: cmdToolCall, origin: originAuto, internal: ch, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if env.OK() && stopOutcome(data) == "stopped" {
+			t.releaseQueue = true
 			s.releaseQueueLocked(t)
 		} else if added {
 			t.stops = slices.DeleteFunc(t.stops, func(st Stopper) bool { return st == by })
@@ -224,15 +225,23 @@ func (t *thread) ownerMessageWaitingLocked() bool {
 }
 
 // releaseQueueLocked 放行中止后停住的队列：Core 把中止当作用户打断，排队的 follow-up 要等下一次输入才执行。把第一条提升为
-// steer，它开始的 run 会接着执行其余的；队列里已有 steer 时 Core 自己会继续。调用方持有 t.mu。
+// steer，它开始的 run 会接着执行其余的；队列里已有 steer 时 Core 自己会继续。中止可能落在 Core 取走下一条、还没开始执行的
+// 时候：那时队列看着是空的，随后 Core 把它退回队列，所以在下一个 run 开始之前，队列每次变化都再试。调用方持有 t.mu。
 func (s *Service) releaseQueueLocked(t *thread) {
+	if !t.releaseQueue {
+		return
+	}
 	var q struct {
 		Steering []json.RawMessage `json:"steering"`
 		FollowUp []struct {
 			Text string `json:"text"`
 		} `json:"followUp"`
 	}
-	if json.Unmarshal(t.live.Queue, &q) != nil || len(q.Steering) > 0 || len(q.FollowUp) == 0 {
+	if json.Unmarshal(t.live.Queue, &q) != nil || len(q.Steering)+len(q.FollowUp) == 0 {
+		return
+	}
+	t.releaseQueue = false
+	if len(q.Steering) > 0 {
 		return
 	}
 	const promote = "promote_queued_message"

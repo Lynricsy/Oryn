@@ -1303,6 +1303,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)
 		t.advisorTurnStartLocked()
+		t.releaseQueue = false
+	case "queue_update":
+		s.releaseQueueLocked(t)
 	case "message_start":
 		onMessageStartLocked(t, line)
 		noteTurnKeyLocked(t, line)

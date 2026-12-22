@@ -243,6 +243,32 @@ func TestTurnStopper(t *testing.T) {
 	}
 }
 
+// 中止落在 Core 取走下一条、还没开始执行的时候：队列先是空的，那一条随后退回来，仍要放行，且只放行一次；下一个 run
+// 已经开始之后的队列变化与这次中止无关。
+func TestStopTurnReleasesReturnedMessage(t *testing.T) {
+	const back = `{"type":"queue_update","steering":[],"followUp":[{"text":"two"}]}`
+	stopped := func() *stopFixture {
+		g := newStopFixture(t)
+		g.auto("a", "rep_1")
+		g.begin(1)
+		g.frame(`{"type":"queue_update","steering":[],"followUp":[]}`)
+		res := g.stop()
+		g.respond(g.th, recvFrame(t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)
+		<-res
+		assert.Empty(t, sent(g.a))
+		return g
+	}
+	g := stopped()
+	g.frame(back)
+	g.frame(back)
+	assert.Equal(t, []string{"promote_queued_message"}, typesOf(sent(g.a)))
+
+	g = stopped()
+	g.frame(`{"type":"agent_start"}`)
+	g.frame(back)
+	assert.Empty(t, sent(g.a))
+}
+
 // Core 中止后不会自己执行排队的 follow-up：放行第一条，其余随它的 run 执行；没中止成、或已有 steer 时不动队列。
 func TestStopTurnReleasesQueue(t *testing.T) {
 	for name, tc := range map[string]struct {

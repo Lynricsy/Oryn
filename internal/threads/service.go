@@ -505,6 +505,8 @@ type thread struct {
 	ownerSeg bool
 	turnKey  int64
 	stops    []Stopper
+	// releaseQueue 为真表示协调者刚中止了回合，还要放行停住的队列（releaseQueueLocked）；下一个 run 开始时清零。
+	releaseQueue bool
 	// inputs / turnTag / groupInputs 是协调线程的回合归属（M46，见 turntag.go）：已下发、还没作为 user 输入出现在 agent 流上的
 	// 消息命令；当前回合实际在执行的投递标签（空 = 主人消息、无标签或归属不明）；自上一条 assistant 消息以来出现的 user 输入数。
 	inputs      []turnInput
