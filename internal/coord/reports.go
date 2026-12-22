@@ -326,7 +326,8 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 }
 
 // deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
-// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
+// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。脱敏用的密钥暂时读不到时同样退避；解不开或重投次数用尽时送出
+// 不带正文的状态回报。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
 // 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
 // （回报对象是 Space 协调者时）并截断，调用方传原文。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
@@ -349,19 +350,23 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		return
 	}
 	red, err := s.readRedactor(ctx, to, t.ID)
-	if err != nil {
-		if final {
-			s.deferReport(ctx, r, err)
-		}
+	switch {
+	case err != nil && final && !errors.Is(err, errSecretUnreadable) && r.Attempts+1 < reportMaxAttempts:
+		s.deferReport(ctx, r, err)
 		return
-	}
-	if readReply {
-		if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
-			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
+	case err != nil:
+		// 重试没有用（密钥解不开）、重投次数用尽，或这次回报不会重投（等输入）：照样告诉对方状态，不悄悄丢掉。标题、
+		// 错误与问题都可能含密钥，一律不带，换成原因与怎样拿到正文
+		body = reportBody{Outcome: body.Outcome, Error: errMessage(err) + withheldHint}
+	default:
+		if readReply {
+			if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
+				slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
+			}
 		}
+		body.Title = t.Title
+		body = body.redacted(red)
 	}
-	body.Title = t.Title
-	body = body.redacted(red)
 	body.Reply, body.Question = truncRunes(body.Reply, maxReportRunes), truncRunes(body.Question, maxReportRunes)
 	body.LinkedItems = s.linkedItems(ctx, t.ID)
 	text := reportText(t.ID, r.Gen, state, body)
@@ -386,6 +391,9 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		s.sentReport(r.ReportTo, text)
 	}
 }
+
+// withheldHint 接在不带正文的回报的原因之后。
+const withheldHint = ". This report therefore has no title, reply or error text; once that is fixed, use read_thread to read what the thread said"
 
 // autoDeliverFn 是回报与恢复提示的投递入口（测试可替换以模拟投递失败与应答）。
 func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {

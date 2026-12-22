@@ -95,6 +95,10 @@ type Server struct {
 	Unreachable bool
 	// Fail 注入失败："METHOD /path" → 状态码；命中的请求直接回该状态码（仍记进 Calls）。
 	Fail map[string]int
+	// ExhaustedUntil 非零时模拟核心额度用尽：所有请求（仍记进 Calls）回 403 与额度头，恢复时刻是它。
+	ExhaustedUntil time.Time
+	// NotModified 是回了 304 的请求数（GitHub 不计额度）。
+	NotModified int
 	// BeforeReactions 非 nil 时，评论 reactions 列表请求在取锁之前先调用它（测试用来阻塞请求、在其间投递别的事件）。
 	BeforeReactions func()
 	// ExpiringTokens 为真时模拟 GitHub 2026-08-14 起新建 OAuth App 的短命令牌：
@@ -281,8 +285,15 @@ func (s *Server) handler() http.Handler {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		s.mu.Lock()
 		s.Calls = append(s.Calls, Call{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Auth: r.Header.Get("Authorization"), Body: body})
-		code := s.Fail[r.Method+" "+r.URL.Path]
+		code, exhausted := s.Fail[r.Method+" "+r.URL.Path], s.ExhaustedUntil
 		s.mu.Unlock()
+		if !exhausted.IsZero() {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(exhausted.Unix(), 10))
+			w.Header().Set("X-RateLimit-Resource", "core")
+			fail(w, http.StatusForbidden, "API rate limit exceeded for user ID 1.")
+			return
+		}
 		if code != 0 {
 			fail(w, code, "injected failure")
 			return

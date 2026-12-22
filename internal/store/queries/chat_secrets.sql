@@ -48,6 +48,12 @@ SELECT id, scope, project_id, thread_id, label, length, created_at, updated_at F
 WHERE scope = 'global' OR (scope = 'project' AND project_id = sqlc.narg(project_id))
 ORDER BY updated_at DESC, scope, id;
 
+-- Every named secret (global and all projects) with its ciphertext: masking text shown to a Space coordinator.
+-- name: ListNamedChatSecretValues :many
+SELECT id, scope, project_id, value_enc FROM chat_secrets
+WHERE scope <> 'thread'
+ORDER BY id, scope, project_id;
+
 -- What @s:<id> mentions in a thread's message can resolve to: the thread's own or unbound thread-scoped secrets,
 -- the thread's project's, and global ones (the caller picks thread > project > global per id). An untrusted thread
 -- gets only the thread-scoped secrets pasted in it.

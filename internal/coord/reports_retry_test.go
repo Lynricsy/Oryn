@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -49,15 +50,20 @@ func (r *reportScript) sentTexts() []string {
 // armFinished 让助手 asst 给新工作线程发一条消息、在转录里写好那次投递与回复，再以终态结束回合；返回目标线程 id。
 func (e *env) armFinished(reply string) (string, string) {
 	e.t.Helper()
-	asst := e.assistant()
 	target := e.work("w")
-	details(e.t, e.call(asst, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"run checks"}`, true))
-	r := e.report(target.ID)
-	u := e.entry(target.ID, "", "user", "[Oryn message from assistant \"\" ("+asst.ID+") — sent by an agent, not typed by the owner]\nrun checks", "", "", r.RequestedAt+1)
-	e.entry(target.ID, u, "assistant", reply, "stop", "", r.RequestedAt+2)
-	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: r.Gen, Status: threads.TurnCompleted, Text: reply, HasText: true})
-	e.waitReport(target.ID)
-	return target.ID, r.Gen
+	return target.ID, e.finish(e.assistant(), target.ID, reply)
+}
+
+// finish 让协调对话 conv 给线程 id 发一条消息并跑完那个回合；返回登记代号。
+func (e *env) finish(conv apigen.Thread, id, reply string) string {
+	e.t.Helper()
+	details(e.t, e.call(conv, ToolSendMessage, `{"threadId":"`+id+`","message":"run checks"}`, true))
+	r := e.report(id)
+	u := e.entry(id, "", "user", "[Oryn message from assistant \"\" ("+conv.ID+") — sent by an agent, not typed by the owner]\nrun checks", "", "", r.RequestedAt+1)
+	e.entry(id, u, "assistant", reply, "stop", "", r.RequestedAt+2)
+	e.c.TurnEnded(threads.TurnEvent{ThreadID: id, Tag: r.Gen, Status: threads.TurnCompleted, Text: reply, HasText: true})
+	e.waitReport(id)
+	return r.Gen
 }
 
 // M40 S3：终态回报投递失败（同步 queue_full、应答报错）时保留登记并按退避重投；重投正文从转录重推，与首次一致；

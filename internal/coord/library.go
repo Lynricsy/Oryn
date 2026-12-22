@@ -66,6 +66,11 @@ type fileItem struct {
 	CreatedAt      int64  `json:"createdAt"`
 }
 
+// fileList 是 list_files 的结果。
+type fileList struct {
+	Files []fileItem `json:"files"`
+}
+
 func toFileItem(f library.File) fileItem {
 	return fileItem{
 		ID: f.ID, Name: f.Name, Mime: f.Mime, Size: f.Size, Scope: f.Scope, Source: f.Source, Path: library.SandboxPath(f),
@@ -185,7 +190,7 @@ func (s *Service) toolListFiles(ctx context.Context, c toolCtx) (any, error) {
 			items[i].Path = ""
 		}
 	}
-	return map[string]any{"files": items}, nil
+	return fileList{Files: items}, nil
 }
 
 // ---- share_file ----
