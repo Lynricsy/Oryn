@@ -47,7 +47,11 @@ func (s *Service) ListHosts(ctx context.Context) (apigen.SSHHostList, error) {
 	}
 	out := apigen.SSHHostList{Hosts: make([]apigen.SSHHost, 0, len(rows))}
 	for _, h := range rows {
-		out.Hosts = append(out.Hosts, hostView(h))
+		v := hostView(h)
+		if v.HasPassword && !s.cfg.Box.Readable(passwordAAD(h.ID), h.PasswordEnc) {
+			v.PasswordUnreadable = new(true)
+		}
+		out.Hosts = append(out.Hosts, v)
 	}
 	return out, nil
 }

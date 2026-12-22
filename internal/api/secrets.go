@@ -10,7 +10,16 @@ import (
 func secretJSON(m secrets.Meta) apigen.SecretMeta {
 	return apigen.SecretMeta{
 		Name: m.Name, Mode: apigen.SecretMode(m.Mode), Hosts: m.Hosts, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		Unreadable: unreadable(m.Unreadable),
 	}
+}
+
+// unreadable 把解不开的标记写成可选字段：能读时省略。
+func unreadable(v bool) *bool {
+	if !v {
+		return nil
+	}
+	return &v
 }
 
 // ListSecrets 列出密钥元数据（不含值）。

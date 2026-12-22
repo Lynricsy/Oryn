@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -130,6 +131,29 @@ func TestHostPasswordAndAuthSwitch(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, h.KeyID)
 	require.True(t, h.HasPassword)
+}
+
+// 主机列表逐台标出密码解不开的；没有密码的与能读的不带标记。
+func TestListHostsFlagsUnreadablePassword(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	for _, n := range []string{"bad1", "bad2", "good"} {
+		e.mustHost(t, apigen.SSHHostCreate{Name: n, Address: "h", Username: "u", AuthType: apigen.SSHAuthPassword, Password: new("hunter2")})
+	}
+	k := e.key(t, "k")
+	e.mustHost(t, apigen.SSHHostCreate{Name: "key", Address: "h", Username: "u", AuthType: apigen.SSHAuthKey, KeyID: &k.ID})
+	_, err := e.st.DB.ExecContext(ctx, `UPDATE ssh_hosts SET password_enc = x'00' WHERE name LIKE 'bad%'`)
+	require.NoError(t, err)
+	list, err := e.svc.ListHosts(ctx)
+	require.NoError(t, err)
+	got := map[string]bool{}
+	for _, h := range list.Hosts {
+		got[h.Name] = h.PasswordUnreadable != nil && *h.PasswordUnreadable
+	}
+	require.Equal(t, map[string]bool{"bad1": true, "bad2": true, "good": false, "key": false}, got)
+	_, err = e.svc.Secrets(ctx)
+	require.ErrorIs(t, err, secrets.ErrUnreadable)
+	require.ErrorContains(t, err, "bad1", "日志能定位到主机")
 }
 
 func TestJumpRules(t *testing.T) {

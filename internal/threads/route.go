@@ -169,6 +169,25 @@ func managedSlash(frame json.RawMessage) (string, bool) {
 	return "/" + name + " " + sub, true
 }
 
+// spaceDeniedSlash 报告 prompt 帧的 message 是否是 Space 协调对话里禁用的内置斜杠命令，返回 `/名字[ 子命令]`：
+// `/todo import|export` 按路径读写协调宿主上的文件；`/advisor` 能在对话里重新打开顾问（顾问自带读文件的工具）。
+func spaceDeniedSlash(frame json.RawMessage) (string, bool) {
+	name, args, ok := parseSlash(frame)
+	if !ok {
+		return "", false
+	}
+	switch name {
+	case "advisor":
+		return "/advisor", true
+	case "todo":
+		verb, _ := splitVerb(args)
+		if verb = strings.ToLower(verb); verb == "import" || verb == "export" {
+			return "/todo " + verb, true
+		}
+	}
+	return "", false
+}
+
 // sshManageCommand 报告命令是否会改动 omp 的 SSH 主机目录（ssh.json）：`ssh_manage` RPC，或 prompt 正文是
 // `/ssh add|remove|rm …`（子命令不分大小写，其后可以有余参）。orb 线程的主机由 Oryn 集中管理（M18），这类命令要拦下；
 // 只读的 get_ssh_hosts、ssh_test、`/ssh list`、`/ssh help` 照常直通。

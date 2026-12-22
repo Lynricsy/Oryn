@@ -15500,6 +15500,7 @@ components:
         authType: { $ref: '#/components/schemas/SshAuthType' }
         keyId: { $ref: '#/components/schemas/SshKeyId' }
         hasPassword: { type: boolean }
+        passwordUnreadable: { type: boolean, description: '登录密码为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因' }
         jumpHostId: { $ref: '#/components/schemas/SshHostId' }
         description: { type: string }
         tags:
@@ -23163,6 +23164,7 @@ components:
           items: { type: string }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        unreadable: { type: boolean, description: '为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因' }
     SecretList:
       type: object
       required: [secrets]
@@ -23190,6 +23192,7 @@ components:
         value: { type: string, description: '只在 `secret:false` 时给出' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        unreadable: { type: boolean, description: '为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因' }
     ProjectSecretList:
       type: object
       required: [secrets]
@@ -23225,6 +23228,7 @@ components:
         length: { type: integer, description: 值的字符数（Unicode 码点） }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        unreadable: { type: boolean, description: '为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因' }
     ChatSecretCreate:
       type: object
       required: [value]
