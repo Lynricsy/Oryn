@@ -770,6 +770,13 @@ function OrbSection({ threadId }: { threadId: string }) {
 	const metrics = useOrbMetrics(pollMetrics ? orb.id : undefined);
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
 	const samples = metrics.data?.samples ?? NO_SAMPLES;
+	// 排行只读在线的 orb，不唤醒；本机 runner 上不列全机进程
+	const procOrb =
+		orb?.state === "ready" && orb.kind !== "runner" ? orb.id : undefined;
+	const proc = useMemo(
+		() => (procOrb ? { orbId: procOrb, threadId } : undefined),
+		[procOrb, threadId],
+	);
 	const cpuValues = useMemo(() => samples.map(cpuShare), [samples]);
 	if (!orb) {
 		if (workspace)
@@ -853,7 +860,9 @@ function OrbSection({ threadId }: { threadId: string }) {
 				<SwapNotice orb={orb} />
 				<OrbSpecs threadId={threadId} orb={orb} box={box} />
 			</InfoBlock>
-			{orb.state !== "deleted" && <OrbMetricTiles samples={samples} />}
+			{orb.state !== "deleted" && (
+				<OrbMetricTiles samples={samples} proc={proc} />
+			)}
 		</>
 	);
 }
