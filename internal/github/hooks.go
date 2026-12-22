@@ -71,7 +71,7 @@ func (s *Service) webhookBase(ctx context.Context) (base string, ok bool, err er
 // ensureHook 在仓库上建立或校正 Oryn 的 webhook，并把结果写进 github_hooks：
 //   - 以我的账号 GET /repos/{full}，permissions.admin 为假时记 no_admin；403 按 R4 记 org_restricted / sso_required；
 //   - 库里有 hook id 时 PATCH 它；否则找同 URL 的已有 hook 接管（PATCH 写入我们的 secret），都没有才创建；
-//   - 其余上游错误记 error 与 message。
+//   - 其余上游错误记 error 与 message；限流说明不了 hook 的状态，保持现状并返回错误。
 //
 // 没有 OAuth App 配置或我的账号不可用时什么都不做；网络等本地错误原样返回（下轮重试）。
 func (s *Service) ensureHook(ctx context.Context, repoID int64, full string) error {
@@ -195,7 +195,7 @@ func (s *Service) findHook(ctx context.Context, full, url string) (int64, error)
 }
 
 // hookFailed 把 ensureHook 途中的错误落到 hook 状态：我的账号不可用时保持现状；R4 的 403 记为对应状态；
-// 其余上游错误记 error；网络等非上游错误原样返回。
+// 其余上游错误记 error；限流与网络等非上游错误不改状态、原样返回。限流时若记 error，仓库会退回 REST 轮询，再多耗额度。
 func (s *Service) hookFailed(ctx context.Context, repoID int64, full string, err error) error {
 	var de *Error
 	if errors.As(err, &de) && de.Code == "github_identity_required" {
@@ -206,6 +206,8 @@ func (s *Service) hookFailed(ctx context.Context, repoID int64, full string, err
 		return err
 	}
 	switch ge.Kind {
+	case kindRateLimited:
+		return err
 	case kindSSORequired:
 		msg := ge.SSOURL // 界面给出授权链接
 		if msg == "" {
@@ -321,7 +323,8 @@ func (s *Service) isOrynHook(ctx context.Context, repo string, hookID int64) boo
 }
 
 // ResyncHooks 对全部已绑定（未归档、记录了 github_repo_id）的仓库重新校正 hook，并删除已无项目绑定的仓库上的 hook。
-// 由 hookSyncInterval 循环调用；webhook 基址变化时 SetOAuthApp 也会调用（全量改写 config.url）。单个仓库失败只记日志。
+// 由 hookSyncInterval 循环调用；webhook 基址变化时 SetOAuthApp 也会调用（全量改写 config.url）。单个仓库失败只记日志，
+// 限流时结束本轮并返回错误（其余仓库同样会失败）。
 func (s *Service) ResyncHooks(ctx context.Context) error {
 	if _, ok, err := s.webhookBase(ctx); err != nil || !ok {
 		return err
@@ -347,6 +350,9 @@ func (s *Service) ResyncHooks(ctx context.Context) error {
 		if err := s.ensureHook(ctx, id, want[id]); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if errKind(err) == kindRateLimited {
+				return err
 			}
 			slog.Warn("github: 校正仓库 hook 失败", "repo", want[id], "err", err)
 		}

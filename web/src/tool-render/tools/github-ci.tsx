@@ -11,7 +11,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { asyncFrameOf } from "../../lib/async-jobs";
-import { formatDuration } from "../../lib/format";
+import { formatClock, formatDuration } from "../../lib/format";
 import { SmartText } from "../generic";
 import {
 	Badge,
@@ -96,6 +96,8 @@ interface WaitView {
 	background: boolean;
 	startedAt: number | null;
 	elapsedMs: number | null;
+	/** 正在等 GitHub 额度恢复：恢复的时刻（毫秒）；检查现状是额度用尽前的。 */
+	rateLimitedUntil: number | null;
 	checks: CheckRow[];
 	counts: Counts;
 	failures: FailureRow[];
@@ -265,6 +267,7 @@ function waitViewOf(result: ToolResultLike | undefined): WaitView | null {
 		background: asyncFrameOf(d) !== null,
 		startedAt: num(d.startedAt),
 		elapsedMs: num(d.elapsedMs),
+		rateLimitedUntil: num(d.rateLimitedUntil),
 		checks,
 		counts: countsOf(d.counts, checks),
 		failures,
@@ -750,7 +753,7 @@ const OUTCOME_NOTE: Record<NoteOutcome, "warn" | undefined> = {
 };
 
 function WaitResult({ result, partial }: ToolRenderProps): ReactNode {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const label = useCheckLabel();
 	const current = result ?? partial;
 	const view = waitViewOf(current);
@@ -783,6 +786,13 @@ function WaitResult({ result, partial }: ToolRenderProps): ReactNode {
 			{note && (
 				<Note tone={OUTCOME_NOTE[note]}>
 					{t(`toolRender.github.ci.note.${note}`)}
+				</Note>
+			)}
+			{view.rateLimitedUntil !== null && (
+				<Note tone="warn">
+					{t("toolRender.github.ci.note.rateLimited", {
+						time: formatClock(view.rateLimitedUntil, i18n.language),
+					})}
 				</Note>
 			)}
 			<CountsLine counts={view.counts} />
