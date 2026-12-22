@@ -160,7 +160,7 @@ func (s *Service) toolGetThreadStatus(ctx context.Context, c toolCtx) (any, erro
 	}
 	st := threadStatus{threadItem: newThreadItem(t, red, names, schedIDs), Kind: threads.KindWork, CreatedAt: t.CreatedAt, URL: s.threadURL(t.ID)}
 	if t.Model != nil {
-		st.Model = t.Model.Provider + "/" + t.Model.ID
+		st.Model = red.Text(t.Model.Provider + "/" + t.Model.ID)
 	}
 	for _, l := range t.Labels {
 		st.Labels = append(st.Labels, red.Text(l))

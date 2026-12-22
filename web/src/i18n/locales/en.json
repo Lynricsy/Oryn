@@ -1356,6 +1356,7 @@
 		"formTitle": "Please fill in",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
+		"writeAnswer": "Write your answer…",
 		"recommended": "Recommended",
 		"required": "Required",
 		"multiChoice": "Multi-select",
@@ -2319,7 +2320,12 @@
 		"workspace_saved": "The workspace is saved. Send a message to restore it.",
 		"workspace_restoring": "The workspace is being restored. Try again once it's done.",
 		"import_in_progress": "This source is already being imported. Try again once it's done.",
-		"bot_memory_unavailable": "Memory isn't available (off, or Hindsight isn't configured), so it can't be exported. Uncheck “Include memory” and try again."
+		"bot_memory_unavailable": "Memory isn't available (off, or Hindsight isn't configured), so it can't be exported. Uncheck “Include memory” and try again.",
+		"question_answered": "This question was already answered",
+		"question_dismissed": "This question was already dismissed",
+		"question_withdrawn": "The coordinator withdrew this question",
+		"question_expired": "This question has expired",
+		"question_closed": "This question was closed when its conversation was archived"
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
@@ -2897,7 +2903,8 @@
 		"optional": "Optional",
 		"more": "More actions for {{name}}",
 		"update": "Update value",
-		"updateTitle": "Update secret {{name}}"
+		"updateTitle": "Update secret {{name}}",
+		"unreadable": "Can't be read. Enter it again or delete it."
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
@@ -7850,6 +7857,10 @@
 			"edit_todo": "Corrected a project todo it added",
 			"remove_todo": "Withdrew a project todo it added",
 			"done_todo": "Completed a project todo",
+			"ask_owner": "Asked you a question",
+			"withdraw_question": "Withdrew a question",
+			"answer_question": "Answered a question",
+			"dismiss_question": "Dismissed a question",
 			"repo_add": "Mounted a linked repository",
 			"add_item": "Created an item",
 			"update_item": "Updated an item",
@@ -8082,6 +8093,18 @@
 		}
 	},
 	"space": {
+		"questions": {
+			"title": "Question from the coordinator",
+			"prev": "Previous question",
+			"next": "Next question",
+			"collapse": "Collapse question",
+			"expand": "Expand question",
+			"badge_one": "{{count}} question",
+			"badge_other": "{{count}} questions",
+			"section": "Questions from Space coordinators",
+			"dismiss": "No answer needed",
+			"expires": "Expires {{time}}"
+		},
 		"joinSpace": "Joins Space",
 		"detachNew": "Don't add to this Space",
 		"new": "New Space",
@@ -8176,6 +8199,12 @@
 		"suggestion": "Started from a suggestion · {{title}}",
 		"suggestionUntitled": "Started from a suggestion",
 		"recap": "Wrote the daily recap (covering since {{since}})",
+		"question": {
+			"answered": "You answered the coordinator's question",
+			"dismissed": "You dismissed the coordinator's question",
+			"expired": "The coordinator's question expired without an answer",
+			"closed": "The coordinator's question was closed when the conversation was archived"
+		},
 		"recapPaused": "Daily recap paused automatically: the last 5 went unread",
 		"researchSources": "Sources",
 		"researchThread": "Open the related conversation",

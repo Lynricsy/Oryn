@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -124,6 +125,49 @@ func TestActivityRedactsAcrossPages(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+type vaultValues map[string]string
+
+func (v vaultValues) AllStrict(context.Context) (map[string]string, error) { return v, nil }
+
+// 多行密钥出现在真实的工具输出形态里：每行带着 read、grep（`*` 标命中行）、cat -n 与 diff 加的前缀，或换成 CRLF。短行单独
+// 认不出来，只能整段遮住。
+func TestActivityRedactsNumberedOutput(t *testing.T) {
+	lines := []string{"-----BEGIN SYNTHETIC BLOCK-----", "synthetic-row-one-4471-abcdef", "tail-9q", "", "-----END SYNTHETIC BLOCK-----"}
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	target := e.spaceWork(chat)
+	e.c.SetReadSecrets(fakeReadSecrets{}, vaultValues{"DEPLOY_KEY": strings.Join(lines, "\n")})
+	leaf := ""
+	for name, row := range map[string]func(i int, line string) string{
+		"read":      func(i int, line string) string { return fmt.Sprintf("%d:%s", i+9, line) },
+		"grep":      func(i int, line string) string { return fmt.Sprintf("%s%d|%s", []string{" ", "*"}[(i+2)%2], i+9, line) },
+		"grep 全命中":  func(i int, line string) string { return fmt.Sprintf("*%d:%s", i+9, line) },
+		"cat -n":    func(i int, line string) string { return fmt.Sprintf("%6d\t%s", i+9, line) },
+		"git diff":  func(_ int, line string) string { return "+" + line },
+		"edit diff": func(i int, line string) string { return fmt.Sprintf("+%d|%s", i+9, line) },
+		"CRLF":      func(_ int, line string) string { return line + "\r" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows := []string{row(-1, "before")}
+			for i, line := range lines {
+				rows = append(rows, row(i, line))
+			}
+			out := strings.Join(append(rows, row(len(lines), "after")), "\n")
+			leaf = e.message(target.ID, leaf, map[string]any{"role": "toolResult", "toolName": "read", "content": textBlocks(out)})
+			r := e.call(chat, ToolReadThreadActivity, `{"threadId":"`+target.ID+`","tail":1}`, true)
+			require.False(t, r.IsError, r.Text)
+			for _, line := range lines {
+				if line != "" {
+					assert.NotContains(t, r.Text, line)
+				}
+			}
+			assert.Contains(t, r.Text, "[REDACTED:DEPLOY_KEY]")
+			assert.Contains(t, r.Text, "before")
+			assert.Contains(t, r.Text, "after")
+		})
 	}
 }
 

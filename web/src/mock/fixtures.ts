@@ -969,6 +969,36 @@ export const projectSecrets: Record<string, Schemas["ProjectSecret"][]> = {
 	],
 };
 
+/** Space 协调者挂出、还没回答的提问卡：一张单选（带推荐），一张填空，文字里带着不该被渲染的 Markdown 与链接。 */
+export const ownerQuestions: Schemas["OwnerQuestion"][] = [
+	{
+		id: "oqs_01JD0000000000000000QST001",
+		threadId: M9_IDS.spaceChat,
+		spaceId: M9_IDS.space,
+		question:
+			"侧栏折叠的计数要不要算上已归档的运行？\n算上会和「运行历史」一致，不算则和侧栏其它计数一致。",
+		options: [
+			{ label: "不算", description: "和侧栏其它计数一致" },
+			{ label: "算上", description: "和运行历史一致" },
+		],
+		multi: false,
+		recommended: 0,
+		createdAt: NOW - 20 * MIN,
+		expiresAt: NOW + 7 * 24 * HOUR,
+	},
+	{
+		id: "oqs_01JD0000000000000000QST002",
+		threadId: M9_IDS.spaceChat,
+		spaceId: M9_IDS.space,
+		question:
+			"线程回报里提到 [发布说明](https://example.com/notes)，要用什么标题？",
+		options: [],
+		multi: false,
+		createdAt: NOW - 5 * MIN,
+		expiresAt: NOW + 7 * 24 * HOUR,
+	},
+];
+
 /**
  * 项目待办，按项目 id：Oryn 一条普通未完成、一条未完成且由主线程承接、一条已完成（由线程登记）。
  * 顺序同服务端列表：未完成按排序在前，已完成按完成时间倒序在后。

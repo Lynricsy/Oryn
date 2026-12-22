@@ -160,6 +160,16 @@ func TestSecretHandoffRefused(t *testing.T) {
 			{ToolSendMessage, map[string]any{"threadId": target.ID, "message": text}},
 			{ToolSetSchedule, every},
 		}
+		if who == "space" {
+			calls = append(calls, []struct {
+				name string
+				args any
+			}{
+				{ToolAskOwner, map[string]any{"question": text}},
+				{ToolAskOwner, map[string]any{"question": "x", "options": []map[string]any{{"label": text}, {"label": "b"}}}},
+				{ToolWithdrawQuestion, map[string]any{"questionId": "oqs_x", "reason": text}},
+			}...)
+		}
 		if who == "assistant" {
 			calls = append(calls, []struct {
 				name string
@@ -231,6 +241,55 @@ type brokenChatSecrets struct{}
 
 func (brokenChatSecrets) ThreadSecrets(context.Context, string, []string) ([]secrets.ChatValue, error) {
 	return nil, errors.New("db down")
+}
+
+func (brokenChatSecrets) ThreadSecretsStrict(context.Context, string) ([]secrets.ChatValue, error) {
+	return nil, errors.New("db down")
+}
+
+// 每个宿主工具都经过转交核对（computer_* 除外），不靠逐个工具登记：参数在解析之前就被拒绝，所以同一份参数适用于所有工具。
+func TestSecretHandoffEveryTool(t *testing.T) {
+	e := newEnv(t, true)
+	cs := e.useChatSecrets()
+	all := ToolSet{Memory: true, BotMemory: true, Main: true, Views: true, Alipay: true, NoComputer: true}
+	for who, c := range map[string]struct {
+		conv apigen.Thread
+		set  ToolSet
+	}{
+		"space":     {e.spaceChat(e.space("Alpha", "")), ToolSet{InSpace: true}},
+		"assistant": {e.assistant(), all},
+	} {
+		e.refer(cs, c.conv, secrets.ChatCreate{Value: handoffValue, Scope: secrets.ChatScopeGlobal, Name: "deploy-key"})
+		args := toolArgs(t, map[string]any{"any": []any{map[string]any{"nested": "x " + handoffValue}}})
+		defs := ToolDefs(c.set)
+		require.NotEmpty(t, defs)
+		for _, def := range defs {
+			name := def["name"].(string)
+			res := e.call(c.conv, name, args, true)
+			assert.Equal(t, CodeForbidden+": "+chatSecretText, res.Text, "%s 的 %s 没有经过转交核对", who, name)
+		}
+	}
+	assert.Empty(t, e.actions())
+	assert.Empty(t, e.tablesCarrying(handoffValue))
+}
+
+// 引用的密钥解不开时核对不了参数：一律拒绝，说明要找主人处理，而不是跳过它继续执行。
+func TestSecretHandoffRefusedOnUnreadableSecret(t *testing.T) {
+	e := newEnv(t, true)
+	cs := e.useChatSecrets()
+	sp := e.space("Alpha", "")
+	target := e.workIn(sp, "target")
+	for who, conv := range map[string]apigen.Thread{"space": e.spaceChat(sp), "assistant": e.assistant()} {
+		e.exec(t, `DELETE FROM chat_secrets`)
+		id := e.refer(cs, conv, secrets.ChatCreate{Value: handoffValue, Scope: secrets.ChatScopeGlobal, Name: "deploy-key"})
+		e.exec(t, `UPDATE chat_secrets SET value_enc = x'00'`)
+		res := e.call(conv, ToolSendMessage, toolArgs(t, map[string]any{"threadId": target.ID, "message": handoffValue}), true)
+		assert.True(t, strings.HasPrefix(res.Text, CodeCoordinatorUnavailable+":"), "%s: %s", who, res.Text)
+		assert.Contains(t, res.Text, "re-enter or delete the unreadable secret", who)
+		assert.NotContains(t, res.Text, id, "错误里不带密钥名")
+	}
+	assert.Empty(t, e.actions())
+	assert.Empty(t, e.tablesCarrying(handoffValue))
 }
 
 // 核对不了参数时不执行。

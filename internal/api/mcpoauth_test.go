@@ -133,6 +133,10 @@ func newMcpRestEnv(t *testing.T) *mcpRestEnv {
 				ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: auth.KindWeb, ID: "ws_2", Recovery: true})
 			case "device":
 				ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: auth.KindDevice, ID: "dev_1"})
+			case "assistant":
+				ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: auth.KindAssistant, ID: "T-1"})
+			case "token":
+				ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: auth.KindToken, ID: "tok_1"})
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

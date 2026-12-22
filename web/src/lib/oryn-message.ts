@@ -85,6 +85,8 @@ export type OrynHeader =
 			error?: string;
 			subject?: string;
 	  }
+	/** Space 协调者的提问卡结了（`internal/coord/questions.go`） */
+	| { kind: "question"; id: string; outcome: QuestionOutcome }
 	/** 交给助手的定时 / 触发规则运行结果，合并进主线的一条消息（M19） */
 	| { kind: "automation"; count: number }
 	/** 后台研究的发现，合并进主线的一条消息（M26） */
@@ -108,6 +110,18 @@ export type ConfirmationOutcome =
 	| "failed"
 	| "expired"
 	| "authorized";
+
+/** 提问卡的结局；协调者自己撤回的没有消息。 */
+export type QuestionOutcome = "answered" | "dismissed" | "expired" | "closed";
+
+/** 提问卡结果里的原问题与主人的回答。 */
+export interface OrynQuestion {
+	question: string;
+	/** 选中项的文字 */
+	selected: string[];
+	/** 主人自己写的文字 */
+	text?: string;
+}
 
 /** 线程报告的包裹内容。 */
 export interface OrynReport {
@@ -165,6 +179,8 @@ export interface OrynMessage {
 	body: string;
 	/** 线程报告：被包裹的内容 */
 	report?: OrynReport;
+	/** 提问卡结果：原问题与回答 */
+	question?: OrynQuestion;
 	/** 运行结果：包裹里的各项 */
 	automation?: OrynAutomationItem[];
 	/** 后台研究的发现：包裹里的各项 */
@@ -186,6 +202,8 @@ const CONFIRMATION_RE =
 	/^\[Oryn confirmation · automatic\] ([a-z_]+) (.+?): (approved and done|rejected by the owner|approved but failed: ([a-z_]+)|expired without an answer|authorized by the owner)\.$/;
 /** 确认结果第二行的对象名（`internal/coord/confirm.go` 的 `confirmSubject`，Go 引号串） */
 const SUBJECT_RE = /^Subject: ("(?:[^"\\]|\\.)*")(?:\n|$)/;
+const QUESTION_RE =
+	/^\[Oryn question (oqs_[0-9A-Z]+) · automatic\] (answered|dismissed|expired|closed) (?:by the owner|without an answer)$/;
 const AUTOMATION_RE =
 	/^\[Oryn automation results · automatic\] (\d+) results?(?:\(s\))?\.$/;
 const RESEARCH_RE =
@@ -285,6 +303,13 @@ export function parseOrynHeader(line: string): OrynHeader {
 			target: cf[2] ?? "",
 			outcome: confirmationOutcome(cf[3] ?? ""),
 			...(cf[4] !== undefined ? { error: cf[4] } : {}),
+		};
+	const qu = QUESTION_RE.exec(line);
+	if (qu)
+		return {
+			kind: "question",
+			id: qu[1] ?? "",
+			outcome: qu[2] as QuestionOutcome,
 		};
 	const au = AUTOMATION_RE.exec(line);
 	if (au) return { kind: "automation", count: Number(au[1]) };
@@ -451,6 +476,28 @@ function unwrapResearch(rest: string): OrynResearchFinding[] | null {
 	return out;
 }
 
+/** 提问卡结果的正文：一行说明 + 一行 JSON。认不出时返回 null（按原文显示）。 */
+function questionBody(rest: string): OrynQuestion | null {
+	try {
+		const v = JSON.parse(rest.slice(rest.indexOf("\n") + 1)) as Record<
+			string,
+			unknown
+		> | null;
+		const question = str(v?.question);
+		if (!question) return null;
+		const text = str(v?.text);
+		return {
+			question,
+			selected: Array.isArray(v?.selected)
+				? v.selected.filter((s) => typeof s === "string")
+				: [],
+			...(text !== undefined ? { text } : {}),
+		};
+	} catch {
+		return null;
+	}
+}
+
 /** 以 `[Oryn ` 开头的消息拆成首行与正文；不是这种消息时返回 null。 */
 export function parseOrynMessage(text: string): OrynMessage | null {
 	if (!text.startsWith("[Oryn ")) return null;
@@ -469,6 +516,10 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 	if (header.kind === "research") {
 		const research = unwrapResearch(rest);
 		if (research) return { line, header, body: "", research };
+	}
+	if (header.kind === "question") {
+		const question = questionBody(rest);
+		if (question) return { line, header, body: "", question };
 	}
 	if (header.kind === "confirmation") {
 		const s = SUBJECT_RE.exec(rest);
@@ -512,6 +563,9 @@ export function orynTone(msg: OrynMessage): OrynTone {
 			return h.outcome === "approved" || h.outcome === "authorized"
 				? "ok"
 				: "neutral";
+		case "question":
+			if (h.outcome === "answered") return "ok";
+			return h.outcome === "dismissed" ? "neutral" : "warn";
 		case "automation":
 			return msg.automation?.some(
 				(it) => it.outcome === "failed" || it.outcome === "error",
@@ -611,6 +665,8 @@ export function describeOrynHeader(
 				what: confirmationWhat(h, t),
 				error: h.error ?? "",
 			});
+		case "question":
+			return t(`oryn.question.${h.outcome}`);
 		case "automation":
 			return t("oryn.automation", { count: h.count });
 		case "research":

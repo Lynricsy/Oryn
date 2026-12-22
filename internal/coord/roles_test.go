@@ -299,7 +299,9 @@ func TestSpaceScheduleModelRole(t *testing.T) {
 		return `{"action":"set","mode":"new_thread","name":"` + name + `","kind":"cron","cron":"0 3 * * *","prompt":"p","role":"` + role + `"}`
 	}
 	m := details(t, e.call(chat, ToolSetSchedule, args("ok", "Cyrene"), true))
-	assert.Equal(t, "Cyrene", m["schedule"].(map[string]any)["role"])
+	stored, err := e.sched.Get(e.ctx, m["schedule"].(map[string]any)["id"].(string))
+	require.NoError(t, err)
+	assert.Equal(t, "Cyrene", deref(stored.Role))
 
 	res := e.call(chat, ToolSetSchedule, args("bad", "nope"), true)
 	assert.Equal(t, CodeInvalid, errCodeOf(t, res))

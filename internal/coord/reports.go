@@ -61,6 +61,11 @@ func (s *Service) push(e repEvent) {
 	e.seq = s.seq
 	s.events = append(s.events, e)
 	s.mu.Unlock()
+	s.kick()
+}
+
+// kick 让 Run 立即走一轮；已有一次待处理的唤醒时合并。
+func (s *Service) kick() {
 	select {
 	case s.wake <- struct{}{}:
 	default:

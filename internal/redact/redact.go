@@ -6,10 +6,13 @@ package redact
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -18,8 +21,10 @@ const (
 	minAnywhere = 8
 	// minValue 是参与按值脱敏的最短长度：再短的值几乎必然误伤，不参与。
 	minValue = 4
-	// minLine 是多行值里单独参与匹配的行的最短长度（工具输出常带行号或只含其中几行）。
-	minLine = 20
+	// minLine 是多行值里单独参与匹配的行的最短长度（工具输出可能只含其中几行）；minLineDistinct 是这种行至少要有的不同
+	// 字符数，排除分隔线。更短的行只在前后各行都对得上时（见 matchLines）才算命中。
+	minLine         = 20
+	minLineDistinct = 8
 	// formatLabel 是只按格式命中、不知道是哪个密钥时的标签。
 	formatLabel = "credential"
 )
@@ -87,12 +92,15 @@ type needle struct {
 	id, text string
 	// word 为真时只在独立成词处匹配（两侧不是 ASCII 字母、数字或下划线）。
 	word bool
+	// rest 非空时 text 是多行值的首行，rest 是其余各行（去掉首尾空白），须依次接在后面。
+	rest []string
 }
 
 // Redactor 按格式与按值脱敏。nil 的 Redactor 原样返回文本（不需要脱敏的调用方）。
 type Redactor struct{ needles []needle }
 
-// New 建一个 Redactor。每个值除原文外还匹配它的 JSON 转义与百分号编码形态，多行值另按行匹配。
+// New 建一个 Redactor。每个值除原文外还匹配它的 JSON 转义与百分号编码形态（各种等价写法由 Text 解码后匹配），多行值另
+// 按行匹配：整段（各行可以带行号、换了缩进或换行符），以及够长的单独一行。
 func New(vals []Value) *Redactor {
 	r := &Redactor{}
 	seen := map[string]bool{}
@@ -112,16 +120,84 @@ func New(vals []Value) *Redactor {
 		for _, form := range []string{s, jsonEscape(s), url.QueryEscape(s), url.PathEscape(s)} {
 			add(v.ID, form, word)
 		}
+		// 查询串里空格写成 +，其余字符的百分号编码由 Text 解掉
+		add(v.ID, strings.ReplaceAll(s, " ", "+"), word)
 		if strings.Contains(s, "\n") {
-			for line := range strings.Lines(s) {
-				line = strings.TrimSpace(line)
-				if utf8.RuneCountInString(line) >= minLine && !strings.ContainsAny(line, " \t") {
-					add(v.ID, line, false)
+			lines := strings.Split(s, "\n")
+			for i, line := range lines {
+				lines[i] = strings.TrimSpace(line)
+				if standaloneLine(lines[i]) {
+					add(v.ID, lines[i], false)
 				}
 			}
+			r.needles = append(r.needles, needle{id: v.ID, text: lines[0], rest: lines[1:]})
 		}
 	}
 	return r
+}
+
+// standaloneLine 报告多行值里的一行是否足够特别，单独出现也当作密钥：够长、不是分隔线，也不是 PEM 的首尾行（每个同类
+// 密钥都一样）。
+func standaloneLine(line string) bool {
+	if utf8.RuneCountInString(line) < minLine || strings.HasPrefix(line, "-----BEGIN ") || strings.HasPrefix(line, "-----END ") {
+		return false
+	}
+	distinct := map[rune]struct{}{}
+	for _, c := range line {
+		distinct[c] = struct{}{}
+	}
+	return len(distinct) >= minLineDistinct
+}
+
+// matchLines 报告 rest 各行是否从 s[at:] 起依次出现，每行前面可以有缩进、标记与行号；返回最后一行的结束位置。
+func matchLines(s string, at int, rest []string) (int, bool) {
+	for _, line := range rest {
+		t := strings.TrimPrefix(strings.TrimLeft(s[at:], " \t"), "\r")
+		if !strings.HasPrefix(t, "\n") {
+			return 0, false
+		}
+		t, ok := trimLinePrefix(t[1:], line)
+		if !ok {
+			return 0, false
+		}
+		at = len(s) - len(t) + len(line)
+	}
+	return at, true
+}
+
+// trimLinePrefix 去掉行首由工具加上的前缀，直到剩下的文本以 line 开头：依次是缩进、一个标记（grep 的 `*`、diff 的 `+` 与
+// `-`）、行号、一个分隔符（`12:`、`12|`、`12\t`、`12→` 等），各部分都可以没有。每去掉一部分就比对一次，因为 line 自己也可能以
+// 这些字符开头。
+func trimLinePrefix(s, line string) (string, bool) {
+	match := func() bool {
+		s = strings.TrimLeft(s, " \t")
+		if line == "" {
+			return strings.HasPrefix(strings.TrimPrefix(s, "\r"), "\n")
+		}
+		return strings.HasPrefix(s, line)
+	}
+	if match() {
+		return s, true
+	}
+	if s != "" && strings.IndexByte("*+-", s[0]) >= 0 {
+		if s = s[1:]; match() {
+			return s, true
+		}
+	}
+	t := strings.TrimLeft(s, "0123456789")
+	if len(t) == len(s) {
+		return s, false
+	}
+	if s = t; match() {
+		return s, true
+	}
+	for _, sep := range []string{":", "|", "→", "│", "-", "."} {
+		if u, ok := strings.CutPrefix(s, sep); ok {
+			s = u
+			return s, match()
+		}
+	}
+	return s, false
 }
 
 // jsonEscape 是 s 作为 JSON 字符串内容的形态（不转义 HTML 字符，同 JS 的 JSON.stringify）。
@@ -139,13 +215,102 @@ type span struct {
 	id       string
 }
 
-// Text 返回脱敏后的文本：命中已知密钥写成 [REDACTED:<id>]，只按格式命中写成 [REDACTED:credential]。所有命中都在原文上
-// 找，重叠的合并成一处，所以一个值是另一个凭据的一部分时不会留下剩余片段。
-func (r *Redactor) Text(s string) string {
-	if r == nil || s == "" {
-		return s
+// view 是原文解掉一层转义后的文本；marks 是每处转义之后的位置对应，两个 mark 之间逐字节相同。
+type view struct {
+	text  string
+	marks []mark
+}
+
+type mark struct{ at, raw int }
+
+// raw 返回 v.text 的位置 at 在原文里的位置。
+func (v view) raw(at int) int {
+	i, ok := slices.BinarySearchFunc(v.marks, at, func(m mark, at int) int { return m.at - at })
+	if !ok {
+		i--
 	}
-	var spans []span
+	if i < 0 {
+		return at
+	}
+	return v.marks[i].raw + at - v.marks[i].at
+}
+
+// decode 用 unescape 解开 s 里以 lead 开头的转义；没有能解的转义时 ok 为假。unescape 返回转义代表的文本与它的长度，
+// 长度为 0 表示不是转义，照原样保留。
+func decode(s string, lead byte, unescape func(s string) (string, int)) (v view, ok bool) {
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); {
+		j := strings.IndexByte(s[i:], lead)
+		if j < 0 {
+			break
+		}
+		i += j
+		text, n := unescape(s[i:])
+		if n == 0 {
+			i++
+			continue
+		}
+		b.WriteString(s[last:i])
+		b.WriteString(text)
+		i += n
+		last = i
+		v.marks = append(v.marks, mark{b.Len(), i})
+	}
+	if len(v.marks) == 0 {
+		return view{}, false
+	}
+	b.WriteString(s[last:])
+	v.text = b.String()
+	return v, true
+}
+
+// unescapeJSON 解开 s 开头的一个 JSON 转义（含 `\/` 与代理对）。
+func unescapeJSON(s string) (string, int) {
+	if len(s) < 2 {
+		return "", 0
+	}
+	if i := strings.IndexByte(`"\/bfnrt`, s[1]); i >= 0 {
+		return "\"\\/\b\f\n\r\t"[i : i+1], 2
+	}
+	r, ok := unicodeEscape(s)
+	if !ok {
+		return "", 0
+	}
+	if utf16.IsSurrogate(r) {
+		if low, ok := unicodeEscape(s[6:]); ok {
+			if pair := utf16.DecodeRune(r, low); pair != utf8.RuneError {
+				return string(pair), 12
+			}
+		}
+	}
+	return string(r), 6
+}
+
+// unicodeEscape 解析 s 开头的 `\uXXXX`。
+func unicodeEscape(s string) (rune, bool) {
+	if len(s) < 6 || s[0] != '\\' || s[1] != 'u' {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s[2:6], 16, 16)
+	return rune(n), err == nil
+}
+
+// unescapePercent 解开 s 开头的 `%XX`（大小写都认）。
+func unescapePercent(s string) (string, int) {
+	if len(s) < 3 {
+		return "", 0
+	}
+	n, err := strconv.ParseUint(s[1:3], 16, 8)
+	if err != nil {
+		return "", 0
+	}
+	return string([]byte{byte(n)}), 3
+}
+
+// find 在 v 里找各个密钥，把命中位置换算到原文后追加到 spans。
+func (r *Redactor) find(v view, spans []span) []span {
+	s := v.text
 	for _, n := range r.needles {
 		for i := 0; i < len(s); {
 			j := strings.Index(s[i:], n.text)
@@ -157,8 +322,36 @@ func (r *Redactor) Text(s string) string {
 				i = from + 1
 				continue
 			}
-			spans = append(spans, span{from, to, n.id})
+			if n.rest != nil {
+				end, ok := matchLines(s, to, n.rest)
+				if !ok {
+					i = to
+					continue
+				}
+				to = end
+			}
+			spans = append(spans, span{v.raw(from), v.raw(to), n.id})
 			i = to
+		}
+	}
+	return spans
+}
+
+// Text 返回脱敏后的文本：命中已知密钥写成 [REDACTED:<id>]，只按格式命中写成 [REDACTED:credential]。已知密钥在原文、解掉
+// 一层 JSON 转义与解掉一层百分号编码的文本里各找一遍；所有命中都换算到原文上，重叠的合并成一处，所以一个值是另一个凭据
+// 的一部分时不会留下剩余片段。
+func (r *Redactor) Text(s string) string {
+	if r == nil || s == "" {
+		return s
+	}
+	var spans []span
+	if len(r.needles) > 0 {
+		spans = r.find(view{text: s}, spans)
+		if v, ok := decode(s, '\\', unescapeJSON); ok {
+			spans = r.find(v, spans)
+		}
+		if v, ok := decode(s, '%', unescapePercent); ok {
+			spans = r.find(v, spans)
 		}
 	}
 	for _, res := range [][]*regexp.Regexp{patterns, threadPatterns} {
@@ -202,7 +395,7 @@ func isWord(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// JSON 返回 v 经 JSON 编码再解码的副本，其中每个字符串值都已脱敏（对象的键不动）。nil 的 Redactor 原样返回 v。
+// JSON 返回 v 经 JSON 编码再解码的副本，其中每个字符串值与对象的键都已脱敏。nil 的 Redactor 原样返回 v。
 func (r *Redactor) JSON(v any) (any, error) {
 	if r == nil {
 		return v, nil
@@ -229,8 +422,20 @@ func (r *Redactor) walk(v any) any {
 			t[i] = r.walk(t[i])
 		}
 	case map[string]any:
-		for k := range t {
-			t[k] = r.walk(t[k])
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			val := r.walk(t[k])
+			key := r.Text(k)
+			if key != k {
+				delete(t, k)
+				// 两个键遮掉后相同时都留下
+				for n, base := 2, key; ; n++ {
+					if _, taken := t[key]; !taken {
+						break
+					}
+					key = base + "#" + strconv.Itoa(n)
+				}
+			}
+			t[key] = val
 		}
 	}
 	return v
