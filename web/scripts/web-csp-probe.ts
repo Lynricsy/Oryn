@@ -7,7 +7,7 @@
  * `connect-src 'self'` 挡掉 `fetch(blob:)` 这类问题看不出来（T28 标注就这样漏过）。
  *
  * 用法（web/ 目录）：bun run probe:web-csp [-- <只跑名字含这个词的项>]
- * 前提：`make web`（orynd 嵌入 Web 产物）；协调宿主沙箱可用（同 `internal/server` 的协调对话用例）。
+ * 前提：`make web`（orynd 嵌入 Web 产物）；协调宿主沙箱可用（同 `internal/server` 的协调对话用例）；装有 rg（内容搜索用）。
  * Chromium 取 $CHROMIUM，缺省 /usr/bin/chromium，没有时用 Playwright 自带的。
  * 本地反复调试：先 `ORYN_WEB_CSP_PROBE=<文件> ORYN_WEB_CSP_PROBE_HOLD=2h go test ./internal/server -run
  * '^TestWebCSPProbeServer$' -count=1 -timeout 3h` 留住控制面，再设 WEB_CSP_PROBE_ATTACH=<文件> 跑本脚本。
