@@ -11,13 +11,16 @@ import (
 	"github.com/Lynricsy/Oryn/internal/todos"
 )
 
-// Todos 是项目待办服务（*todos.Service 实现；orb 内 oryn todo 用）。
+// Todos 是项目待办服务（*todos.Service 实现；orb 内 oryn todo 与 Space 协调者的待办工具用）。
 type Todos interface {
 	List(ctx context.Context, projectID string) ([]apigen.ProjectTodo, error)
 	Add(ctx context.Context, projectID string, in todos.AddInput) (apigen.ProjectTodo, error)
 	EditOwn(ctx context.Context, projectID, threadID, id, text string) (apigen.ProjectTodo, error)
 	RemoveOwn(ctx context.Context, projectID, threadID, id string) error
 	Complete(ctx context.Context, projectID, threadID, id, commit string) (apigen.ProjectTodo, error)
+	Get(ctx context.Context, projectID, id string) (apigen.ProjectTodo, error)
+	SpaceEditors(ctx context.Context, projectID string) ([]string, error)
+	EditBySpace(ctx context.Context, projectID, id string, in todos.SpaceEdit) (apigen.ProjectTodo, error)
 }
 
 // SetTodos 设置项目待办服务；须在服务对外可用之前调用。未设置时 orb 内 todo.* 回 coordinator_unavailable。

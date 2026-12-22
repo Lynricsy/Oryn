@@ -71,6 +71,8 @@ type AddInput struct {
 	Origin apigen.ProjectTodoOrigin
 	// SourceThreadID 只在 Origin = agent 时给：登记它的线程。
 	SourceThreadID string
+	// SourceSpace 为真表示 SourceThreadID 是 Space 协调对话。
+	SourceSpace bool
 }
 
 // List 返回项目的全部待办：未完成的按排序在前，已完成的按完成时间倒序在后。
@@ -109,8 +111,12 @@ func (s *Service) Add(ctx context.Context, projectID string, in AddInput) (apige
 		if in.Origin == apigen.ProjectTodoOriginAgent && in.SourceThreadID != "" {
 			src = &in.SourceThreadID
 		}
+		space := int64(0)
+		if src != nil && in.SourceSpace {
+			space = 1
+		}
 		if err := q.InsertProjectTodo(ctx, db.InsertProjectTodoParams{ID: id, ProjectID: projectID, Text: text, Position: pos + 1,
-			Origin: string(in.Origin), SourceThreadID: src, CreatedAt: now, UpdatedAt: now}); err != nil {
+			Origin: string(in.Origin), SourceThreadID: src, SourceSpace: space, CreatedAt: now, UpdatedAt: now}); err != nil {
 			return err
 		}
 		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
@@ -123,8 +129,8 @@ func (s *Service) Add(ctx context.Context, projectID string, in AddInput) (apige
 	return toAPI(row), nil
 }
 
-// Patch 修改一条待办的文本、完成状态或承接线程。
-func (s *Service) Patch(ctx context.Context, projectID, id string, p apigen.ProjectTodoPatch) (apigen.ProjectTodo, error) {
+// Patch 修改一条待办的文本、完成状态或承接线程；by 是主人或全局助手，改了文本或完成状态时记为最后修改者。
+func (s *Service) Patch(ctx context.Context, projectID, id string, p apigen.ProjectTodoPatch, by apigen.ProjectTodoEditor) (apigen.ProjectTodo, error) {
 	if p.Text == nil && p.Done == nil && p.ThreadID == nil {
 		return apigen.ProjectTodo{}, errf(CodeInvalid, "nothing to change")
 	}
@@ -149,22 +155,21 @@ func (s *Service) Patch(ctx context.Context, projectID, id string, p apigen.Proj
 		if err != nil {
 			return err
 		}
-		up := db.UpdateProjectTodoParams{Text: cur.Text, Position: cur.Position, DoneAt: cur.DoneAt, ThreadID: cur.ThreadID,
-			DoneThreadID: cur.DoneThreadID, DoneCommit: cur.DoneCommit, UpdatedAt: now, ID: id, ProjectID: projectID}
-		if p.Text != nil {
+		up := updateOf(cur, now)
+		if p.Text != nil && text != cur.Text {
 			up.Text = text
+			editedBy(&up, by, "", now)
 		}
 		if p.Done != nil {
 			switch {
 			case *p.Done && cur.DoneAt == nil:
 				up.DoneAt = &now
+				editedBy(&up, by, "", now)
 			case !*p.Done && cur.DoneAt != nil:
-				// 重新打开：排到未完成的末尾，agent 勾选时留下的线程与提交一并清掉。
-				pos, err := q.MaxProjectTodoPosition(ctx, projectID)
-				if err != nil {
+				if err := reopen(ctx, q, &up); err != nil {
 					return err
 				}
-				up.DoneAt, up.Position, up.DoneThreadID, up.DoneCommit = nil, pos+1, nil, nil
+				editedBy(&up, by, "", now)
 			}
 		}
 		if p.ThreadID != nil {
@@ -286,9 +291,10 @@ func (s *Service) EditOwn(ctx context.Context, projectID, threadID, id, text str
 		if err != nil {
 			return err
 		}
-		if _, err := q.UpdateProjectTodo(ctx, db.UpdateProjectTodoParams{Text: text, Position: cur.Position, DoneAt: cur.DoneAt,
-			ThreadID: cur.ThreadID, DoneThreadID: cur.DoneThreadID, DoneCommit: cur.DoneCommit, UpdatedAt: now, ID: id,
-			ProjectID: projectID}); err != nil {
+		up := updateOf(cur, now)
+		up.Text = text
+		editedBy(&up, apigen.ProjectTodoEditorAgent, threadID, now)
+		if _, err := q.UpdateProjectTodo(ctx, up); err != nil {
 			return err
 		}
 		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
@@ -327,31 +333,27 @@ var commitRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 // 记下勾选它的线程 threadID，commit 非空时一并记下（证明它已完成的提交哈希，存为小写）。已完成 → invalid_request（不覆盖
 // 别人的勾选记录）；不存在 → not_found。主人可以随时重新打开，重新打开时这两项清空。
 func (s *Service) Complete(ctx context.Context, projectID, threadID, id, commit string) (apigen.ProjectTodo, error) {
-	var hash *string
-	if c := strings.ToLower(strings.TrimSpace(commit)); c != "" {
-		if !commitRe.MatchString(c) {
-			return apigen.ProjectTodo{}, errf(CodeInvalid, "commit must be a 7-64 character hex commit hash")
-		}
-		hash = &c
+	hash, err := cleanCommit(commit)
+	if err != nil {
+		return apigen.ProjectTodo{}, err
 	}
 	now := s.now()
 	var row db.ProjectTodo
-	err := s.st.Tx(ctx, func(q *db.Queries) error {
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if _, err := project(ctx, q, projectID, true); err != nil {
 			return err
 		}
-		cur, err := q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
-		if errors.Is(err, sql.ErrNoRows) {
-			return errf(CodeNotFound, "todo not found")
-		}
+		cur, err := getTodo(ctx, q, projectID, id)
 		if err != nil {
 			return err
 		}
 		if cur.DoneAt != nil {
 			return errf(CodeInvalid, "todo is already done")
 		}
-		if _, err := q.UpdateProjectTodo(ctx, db.UpdateProjectTodoParams{Text: cur.Text, Position: cur.Position, DoneAt: &now,
-			ThreadID: cur.ThreadID, DoneThreadID: &threadID, DoneCommit: hash, UpdatedAt: now, ID: id, ProjectID: projectID}); err != nil {
+		up := updateOf(cur, now)
+		up.DoneAt, up.DoneThreadID, up.DoneCommit, up.DoneSpace = &now, &threadID, hash, 0
+		editedBy(&up, apigen.ProjectTodoEditorAgent, threadID, now)
+		if _, err := q.UpdateProjectTodo(ctx, up); err != nil {
 			return err
 		}
 		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
@@ -454,6 +456,18 @@ func project(ctx context.Context, q *db.Queries, projectID string, write bool) (
 	return p, nil
 }
 
+// cleanCommit 规整提交哈希（小写）；空 → nil，格式不对 → invalid_request。
+func cleanCommit(s string) (*string, error) {
+	c := strings.ToLower(strings.TrimSpace(s))
+	if c == "" {
+		return nil, nil
+	}
+	if !commitRe.MatchString(c) {
+		return nil, errf(CodeInvalid, "commit must be a 7-64 character hex commit hash")
+	}
+	return &c, nil
+}
+
 func cleanText(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -478,7 +492,22 @@ func list(ctx context.Context, q *db.Queries, projectID string) ([]apigen.Projec
 }
 
 func toAPI(r db.ProjectTodo) apigen.ProjectTodo {
+	flag := func(v int64) *bool {
+		if v == 0 {
+			return nil
+		}
+		return new(true)
+	}
+	var last *apigen.ProjectTodoLastEdit
+	if r.EditedBy != nil && r.EditedAt != nil {
+		last = &apigen.ProjectTodoLastEdit{By: apigen.ProjectTodoEditor(*r.EditedBy), At: *r.EditedAt, ThreadID: r.EditedThreadID}
+	}
 	return apigen.ProjectTodo{
+		Revision:       r.Revision,
+		SourceSpace:    flag(r.SourceSpace),
+		DoneSpace:      flag(r.DoneSpace),
+		SpaceEditedAt:  r.SpaceEditedAt,
+		LastEdit:       last,
 		ID:             r.ID,
 		Text:           r.Text,
 		Origin:         apigen.ProjectTodoOrigin(r.Origin),

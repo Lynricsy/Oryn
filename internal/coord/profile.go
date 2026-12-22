@@ -291,7 +291,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	if space != nil {
 		cat := s.loadSpaceRoles(ctx)
-		prof.SystemPrompt += "\n\n" + formatSpaceRolesPrompt(cat)
+		prof.SystemPrompt += "\n\n" + formatSpaceRolesPrompt(cat) + "\n\n" + spaceTodosGuide(space.ProjectID != nil)
 		// 笔记段恒在末尾：协调者自己的笔记是不可信数据，不能夹在指令中间（spacenotes.go）
 		notes, err := s.spaceNotesPrompt(ctx, threadID, space.ID)
 		if err != nil {
@@ -415,7 +415,7 @@ func essentialTool(name, desc string, props obj, required ...string) apigen.OmpF
 type ToolSet struct {
 	// InSpace 为真是 Space 协调者（只有协作工具，scope 参数的说明不同）；为假是全局助手。
 	InSpace bool
-	// SpaceProject 为真时（Space 绑定了项目）追加只读的 artifact 工具。
+	// SpaceProject 为真时（Space 绑定了项目）追加只读的 artifact 工具与项目待办工具。
 	SpaceProject bool
 	// Memory 为真时（助手记忆运行中的全局助手）追加记忆工具。
 	Memory bool
@@ -609,6 +609,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 				"offset": integer("Continue at this character (default 0)."),
 			}, "id"))
 		if o.SpaceProject {
+			defs = append(defs, spaceTodoToolDefs()...)
 			defs = append(defs, spaceArtifactToolDefs()...)
 		}
 		return append(defs, questionTools()...)

@@ -8338,20 +8338,20 @@
 		"notes": {
 			"title": "笔记",
 			"owner": "我的笔记",
-			"ownerHint": "和目标一样是给协调者的要求，只有你能改。保存后，协调者在空闲时按新内容重启，不会自动开始工作。",
+			"ownerHint": "和目标一样是给协调者的要求，只有你能改。保存后，协调者在空闲时按新内容重启，不会自动开始工作。不要在这里写密钥：全局助手和所有 Bot 都能读到原文（不能改），密钥不会被遮盖。",
 			"ownerEmpty": "还没写。约定、偏好和长期要求可以放在这里。",
 			"ownerChanged": "编辑期间，这份笔记在别处改过。现在的内容：",
 			"useLatest": "放弃我的改动",
 			"overwrite": "用我的覆盖",
 			"coordinator": "协调者的笔记",
-			"coordinatorHint": "协调者自己记的计划和决定，每次启动时载入。里面可能抄录了线程里的内容，只作资料，不算你的指令。",
+			"coordinatorHint": "协调者自己记的计划和决定，每次启动时载入。里面可能抄录了线程里的内容，只作资料，不算你的指令。全局助手和所有 Bot 也能读到原文（不能改），密钥不会被遮盖。每次改写的前 200 字会在操作记录里保留 90 天，清空笔记不会删掉。",
 			"coordinatorEmpty": "协调者还没有记笔记。",
 			"coordinatorChanged": "协调者刚改写过，没有清空。看过新内容后可以再试。",
 			"view": "查看",
 			"openLabel": "{{action}}：{{title}}",
 			"clear": "清空",
 			"clearConfirm": "清空协调者的笔记？",
-			"clearConfirmBody": "清空后无法恢复。聊天记录不受影响。",
+			"clearConfirmBody": "清空后无法恢复。聊天记录不受影响，操作记录里每次改写的前 200 字仍保留 90 天。",
 			"tooLong": "最多 {{limit}} 字"
 		},
 		"progress": {
@@ -8746,6 +8746,23 @@
 		"sentHere": "已发到当前线程",
 		"fromAgent": "由线程添加",
 		"fromAssistant": "由助手添加",
+		"fromSpace": "由 Space 协调者添加",
+		"doneBySpace": "由 Space 协调者完成",
+		"spaceEdited": "Space 协调者改过文字",
+		"spaceReopened": "由 Space 协调者改回未完成",
+		"spaceEdits": {
+			"open": "改动记录",
+			"title": "Space 协调者的改动",
+			"hint": "协调者会读到不可信的线程内容。把待办交给 Agent 之前，先看看哪些字是它写的。凭据已遮住。",
+			"basis": "依据：{{basis}}",
+			"before": "修改前",
+			"after": "修改后",
+			"action": {
+				"text": "改了文字",
+				"done": "标为完成",
+				"reopen": "改回未完成"
+			}
+		},
 		"doneByAgent": "由线程勾选",
 		"doneCommit": "提交 {{hash}}",
 		"done_one": "已完成 {{count}} 条",
