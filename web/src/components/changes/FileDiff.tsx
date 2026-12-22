@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
+import type { DomSelection } from "../../lib/context-menu/types";
 import { insertIntoComposer } from "../../state/composer-drafts";
 import {
 	contextOfComments,
@@ -225,15 +226,100 @@ export interface PatchSelection {
 	lines: string[];
 }
 
-/** 行下标区间 `[from, to]`（任意顺序）→ 选中的补丁；区间里没有内容行时为 null。 */
+/** 选区里没有某一侧的行时，`@@` 头里写它的插入点前一行（行数 0，与 git 一致）；`first` 为选中的第一条内容行。 */
+function lineBefore(
+	raw: readonly string[],
+	lines: readonly PatchLine[],
+	first: number,
+	side: ReviewSide,
+): number {
+	const at = lines[first]?.at;
+	if (at) return (side === "old" ? at.old : at.new) - 1;
+	const hunk = lines[first]?.hunk ?? 0;
+	for (let i = first - 1; i > hunk; i--) {
+		const n = side === "old" ? lines[i]?.old : lines[i]?.new;
+		if (n !== undefined) return n;
+	}
+	const start = hunkStart(raw[hunk] ?? "");
+	return (start ? (side === "old" ? start.old : start.new) : 1) - 1;
+}
+
+/**
+ * 并排时只选了一侧：`[a, b]` 里只取这一侧有的行（上下文行与这一侧的改动行），另一侧的改动行不算选中。
+ * 这一侧行号不连续处（跨 hunk）分段，每段按取到的行合成自己的 `@@` 头，行数与内容相符。
+ */
+function sideSelection(
+	raw: readonly string[],
+	lines: readonly PatchLine[],
+	a: number,
+	b: number,
+	side: ReviewSide,
+): PatchSelection | null {
+	const segments: { rows: number[]; body: string[] }[] = [];
+	const olds: number[] = [];
+	const news: number[] = [];
+	let prev: number | undefined;
+	for (let i = a; i <= b; i++) {
+		const p = lines[i];
+		const no = p?.[side];
+		if (!p || no === undefined) continue;
+		if (prev === undefined || no !== prev + 1)
+			segments.push({ rows: [], body: [] });
+		prev = no;
+		const seg = segments.at(-1);
+		seg?.rows.push(i);
+		seg?.body.push(raw[i] ?? "");
+		// `\ No newline` 说明跟着它前面那一行；同全选时一样，选区末尾的不带
+		if (lines[i + 1]?.kind === "note" && i + 1 < b)
+			seg?.body.push(raw[i + 1] ?? "");
+		if (p.old !== undefined) olds.push(p.old);
+		if (p.new !== undefined) news.push(p.new);
+	}
+	const headerOf = (rows: number[]): string => {
+		const span = (s: ReviewSide) => {
+			const ns = rows.flatMap((i) => lines[i]?.[s] ?? []);
+			return ns.length > 0
+				? `${ns[0]},${ns.length}`
+				: `${lineBefore(raw, lines, rows[0] ?? 0, s)},0`;
+		};
+		return `@@ -${span("old")} +${span("new")} @@`;
+	};
+	const [first, ...rest] = segments;
+	if (!first) return null;
+	const own = side === "old" ? olds : news;
+	const other = side === "old" ? news : olds;
+	const ownRange: [number, number] = [own[0] ?? 0, own.at(-1) ?? 0];
+	// 另一侧的行号只在中间没有略过它的行时才写：否则这个范围会把没选中的行说成选中
+	const otherRange: [number, number] | undefined =
+		other.length > 0 &&
+		(other.at(-1) ?? 0) - (other[0] ?? 0) + 1 === other.length
+			? [other[0] ?? 0, other.at(-1) ?? 0]
+			: undefined;
+	return {
+		old: side === "old" ? ownRange : otherRange,
+		new: side === "new" ? ownRange : otherRange,
+		header: headerOf(first.rows),
+		lines: [
+			...first.body,
+			...rest.flatMap((s) => [headerOf(s.rows), ...s.body]),
+		],
+	};
+}
+
+/**
+ * 行下标区间 `[from, to]`（任意顺序）→ 选中的补丁；区间里没有内容行时为 null。
+ * `side` 给出时（并排、从一侧拖选）只取那一侧的行。
+ */
 export function patchSelection(
 	raw: readonly string[],
 	lines: readonly PatchLine[],
 	from: number,
 	to: number,
+	side?: ReviewSide,
 ): PatchSelection | null {
 	const a = Math.max(0, Math.min(from, to));
 	const b = Math.min(lines.length - 1, Math.max(from, to));
+	if (side) return sideSelection(raw, lines, a, b, side);
 	let first = -1;
 	let last = -1;
 	for (let i = a; i <= b; i++) {
@@ -254,22 +340,10 @@ export function patchSelection(
 		if (p.new !== undefined) news.push(p.new);
 		body.push(raw[i] ?? "");
 	}
-	// 某侧没有选中行时，@@ 头里写插入点前一行、行数 0（与 git 一致）
-	const before = (side: ReviewSide): number => {
-		const at = lines[first]?.at;
-		if (at) return (side === "old" ? at.old : at.new) - 1;
-		const hunk = lines[first]?.hunk ?? 0;
-		for (let i = first - 1; i > hunk; i--) {
-			const n = side === "old" ? lines[i]?.old : lines[i]?.new;
-			if (n !== undefined) return n;
-		}
-		const start = hunkStart(raw[hunk] ?? "");
-		return (start ? (side === "old" ? start.old : start.new) : 1) - 1;
-	};
-	const span = (ns: number[], side: ReviewSide) =>
+	const span = (ns: number[], s: ReviewSide) =>
 		ns.length > 0
 			? `${ns[0]},${(ns.at(-1) ?? 0) - (ns[0] ?? 0) + 1}`
-			: `${before(side)},0`;
+			: `${lineBefore(raw, lines, first, s)},0`;
 	const range = (ns: number[]): [number, number] | undefined =>
 		ns.length > 0 ? [ns[0] ?? 0, ns.at(-1) ?? 0] : undefined;
 	return {
@@ -356,6 +430,38 @@ export function syncReviewDiff(
 export function rowOf(el: Element): number | null {
 	const row = el.closest("[data-row]")?.getAttribute("data-row");
 	return row == null ? null : Number(row);
+}
+
+/** 选区覆盖的 diff 行：行下标区间；并排时从一侧拖选的带 `side`，只算那一侧。 */
+export interface SelectedRows {
+	from: number;
+	to: number;
+	side?: ReviewSide;
+}
+
+/**
+ * 选区 → 覆盖的 diff 行；端点不在行上时为 null。并排时另一侧不进选区（CSS），但选区端点仍可能落在它的格子边界上，
+ * 所以按那一侧真正选到字的格子取行，不看端点。
+ */
+export function selectedRows(sel: DomSelection): SelectedRows | null {
+	const host = sel.startEl.closest<HTMLElement>(".tv-diff--split");
+	const side = host?.dataset.selectSide;
+	if (host && (side === "old" || side === "new")) {
+		// 端点所在的行已被虚拟列表卸载（端点退到容器上）、或拖出了 diff：选了哪些行已不可知
+		if (sel.startEl === host || sel.endEl === host || !host.contains(sel.endEl))
+			return null;
+		const rows = Array.from(
+			host.querySelectorAll(`[data-row][data-side="${side}"]`),
+		)
+			.filter((el) => sel.covers(el))
+			.map((el) => Number(el.getAttribute("data-row")));
+		const [from] = rows;
+		const to = rows.at(-1);
+		return from === undefined || to === undefined ? null : { from, to, side };
+	}
+	const from = rowOf(sel.startEl);
+	const to = rowOf(sel.endEl);
+	return from === null || to === null ? null : { from, to };
 }
 
 /** 不是 `git/diff` 的 diff 来源（本轮快照对比）：`key` 区分结果，`repo` 为引用里的仓库名。 */
@@ -534,9 +640,9 @@ export function FileDiff({
 	const [editor, setEditor] = useState<CommentEditor | null>(null);
 
 	/** 选中 / 右键的行区间对应的动作：两种精确引用 + 评论（锚在区间最后一个内容行）。 */
-	const rowActions = (from: number, to: number): MenuItem[] => {
+	const rowActions = ({ from, to, side }: SelectedRows): MenuItem[] => {
 		if (!model) return [];
-		const sel = patchSelection(model.raw, model.lines, from, to);
+		const sel = patchSelection(model.raw, model.lines, from, to, side);
 		if (!sel) return [];
 		const repo = source?.repo ?? review?.repo ?? i18n.t("review.repoMain");
 		const quote = (prefix: string) => () =>
@@ -562,6 +668,7 @@ export function FileDiff({
 			let anchor: { side: ReviewSide; line: number } | null = null;
 			for (let i = Math.max(from, to); i >= Math.min(from, to); i--) {
 				const p = model.lines[i];
+				if (side && p?.[side] === undefined) continue;
 				if (p?.new !== undefined) anchor = { side: "new", line: p.new };
 				else if (p?.old !== undefined) anchor = { side: "old", line: p.old };
 				if (anchor) break;
@@ -589,8 +696,7 @@ export function FileDiff({
 	// diff 里的选区：以「改动面板里某文件的 diff」为来源接入旁路提问；端点所在行给出精确引用与评论
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		selection: (sel, req) => {
-			const from = rowOf(sel.startEl);
-			const to = rowOf(sel.endEl);
+			const rows = selectedRows(sel);
 			return {
 				threadId: req.askThreadId,
 				text: sel.text,
@@ -598,14 +704,14 @@ export function FileDiff({
 				after: "",
 				source: { kind: "diff", path },
 				anchor: anchorOf(sel, req.x, req.y),
-				actions: from !== null && to !== null ? rowActions(from, to) : [],
+				actions: rows ? rowActions(rows) : [],
 			};
 		},
 		// 没有选区时右键某一行：只针对这一行
 		items: (req) => {
 			const row = rowOf(req.target);
 			if (row === null) return null;
-			const items = rowActions(row, row);
+			const items = rowActions({ from: row, to: row });
 			return items.length > 0 ? [{ key: "diffRow", items }] : null;
 		},
 	});

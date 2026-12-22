@@ -386,31 +386,33 @@ func TestListThreadsScope(t *testing.T) {
 	assert.NotContains(t, got, chat.ID)
 }
 
-// 限速是失控保护：同一对话 10 分钟内至多 10 次 create_thread、60 次 send_message；回报每小时 60 次。
+// 新建线程只限制短时突发；发消息和接收回报各自计数。
 func TestRateLimits(t *testing.T) {
 	e := newEnv(t, true)
 	asst := e.assistant()
-	for i := range 10 {
+	for range 10 {
 		details(t, e.call(asst, ToolCreateThread, `{"prompt":"n"}`, true))
-		_ = i
 	}
 	r := e.call(asst, ToolCreateThread, `{"prompt":"n"}`, true)
 	assert.True(t, strings.HasPrefix(r.Text, CodeRateLimited+":"), r.Text)
 	assert.Equal(t, CodeRateLimited, deref(e.actions()[0].Error))
 	other := e.assistant()
 	details(t, e.call(other, ToolCreateThread, `{"prompt":"n"}`, true))
-	e.clk.Add(10 * time.Minute)
-	details(t, e.call(asst, ToolCreateThread, `{"prompt":"n"}`, true))
+	// 每隔 10 分钟再派一批，第 41 次不再受每日累计次数影响。
+	for range 4 {
+		e.clk.Add(10 * time.Minute)
+		for range 10 {
+			details(t, e.call(asst, ToolCreateThread, `{"prompt":"n"}`, true))
+		}
+	}
 
-	// 规则本身（含 24 小时窗口与 send_message）
 	l := newLimiter()
 	now := time.Unix(0, 0)
-	for i := range 40 {
-		require.True(t, l.allow("k", now, createThreadRules), i)
-		now = now.Add(61 * time.Second) // 10 分钟内至多 10 次也满足
+	for range 120 {
+		require.True(t, l.allow("r", now, reportRules))
 	}
-	assert.False(t, l.allow("k", now, createThreadRules), "24 小时内第 41 次")
-	assert.True(t, l.allow("k", now.Add(24*time.Hour), createThreadRules))
+	assert.False(t, l.allow("r", now.Add(time.Hour-time.Second), reportRules))
+	assert.True(t, l.allow("r", now.Add(time.Hour), reportRules))
 	for range 60 {
 		require.True(t, l.allow("s", now, sendMessageRules))
 	}
