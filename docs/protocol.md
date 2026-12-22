@@ -2960,7 +2960,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |输入框所在的对话|能提及的线程（都不含自己、已归档的线程与协调对话）|
 |---|---|
 |工作线程|同 `thread.list`：父线程、子线程，以及同一项目、同一 Space 或所在 orb 挂载的关联项目（M53，单向）的工作线程（双方有一边在全自动 orb 上时只列亲属）；runner 线程不列|
-|Space 协调对话|本 Space 的工作线程，以及 Space 所属项目的工作线程（Space 没有项目时只有前者；runner 线程不列）|
+|Space 协调对话|本 Space 与 Space 所属项目的工作线程（runner 线程不列）；没有绑定项目时只有本 Space 的|
 |全局助手（主 Bot）的对话|全部工作线程|
 |其它 Bot 的对话|它派出的工作线程（`originBotId`）|
 
@@ -2978,7 +2978,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 **读取**。agent 启动时控制面在初始化帧末尾发 `set_host_uri_schemes{schemes:[{scheme:"thread"}]}`（runner 线程不发：runner 跑的 Core 随那台机器的 orbd 而定），模型 `read thread://<id>` 时 Core 发 `host_uri_request{id, operation:"read", url}`，控制面（`threads/threaduri.go` → `coord.ReadThreadURI`）按调用方原有的读取范围解析，写回 `host_uri_result{id, content, contentType:"text/plain", isError?}`；Core 发 `host_uri_cancel{targetId}` 时结果作废，单次上限 20 秒，`operation` 不是 `read` 时报错。读取范围不因提及而放宽：
 
 - 工作线程：同 `thread.pull`（父线程、子线程、同项目、同 Space；全自动 orb 上的线程只与亲属互通；runner 线程不作目标）；
-- Space 协调对话：同其 `read_thread`（任一非 runner 的工作线程）；
+- Space 协调对话：同其 `read_thread`（本 Space 与 Space 所属项目的非 runner 工作线程，见「Space 协调者的可访问范围」）；
 - 全局助手与各 Bot：同其 `read_thread`（任一线程）。
 
 **联系**。提及不授予额外权限：orb 内的 `thread.send`、`thread.get`（`oryn thread send / show / wait`）本来就能联系 `thread.pull` 范围内的线程（runner 线程只限亲属），工作线程读得到的线程都发得出消息；协调对话只能在它给本线程发过消息后回话（见下节）。协调对话本来就有 `send_message`。早先「提及过才能联系」的 `thread_mentions` 表（`0120`）已由 `0131_drop_thread_mentions.sql` 删除。
@@ -3043,7 +3043,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 
 ### 宿主工具（只给全局助手）
 
-工具名常量在 `internal/coord`，定义在 `ToolDefs(ToolSet{InSpace, Memory, Main, Computer})`。Space 协调者照样调用这些工具 → `unknown_tool`；非主线的对话调用主线工具同样 → `unknown_tool`。目标校验：助手经 `resolveActTarget` 可以操作 `kind = work` 的线程（含 runner 线程），`send_message` 与线程内定时还可以指向 `kind = space` 的协调对话，`read_thread` 可以读 Space 对话；`kind = assistant` 的对话一律 `invalid_target`。Space 协调者仍走 M9 的 `resolveTarget`：只认非 runner 的工作线程，以 runner 线程为目标 → `runner_unsupported`。
+工具名常量在 `internal/coord`，定义在 `ToolDefs(ToolSet{InSpace, Memory, Main, Computer})`。Space 协调者照样调用这些工具 → `unknown_tool`；非主线的对话调用主线工具同样 → `unknown_tool`。目标校验：助手经 `resolveActTarget` 可以操作 `kind = work` 的线程（含 runner 线程），`send_message` 与线程内定时还可以指向 `kind = space` 的协调对话，`read_thread` 可以读 Space 对话；`kind = assistant` 的对话一律 `invalid_target`。Space 协调者走 `resolveTarget`：只认本 Space 与 Space 所属项目的非 runner 工作线程（见「Space 协调者的可访问范围」），以 runner 线程为目标 → `runner_unsupported`。
 
 |类|工具|要点|
 |---|---|---|
@@ -6851,3 +6851,18 @@ Space 协调者的 `create_thread` 有两个名字空间不同的参数，可以
 - 项目级 `config.yml` 里另加的角色不在可选值内。
 - 结果带 `modelRole`；操作记录的摘要以 `modelRole: <角色> · ` 开头。限速沿用 `create_thread`。
 - 系统提示词的「Model roles」一段按上述顺序列出角色、显示名（`modelTags.<role>.name`）与 `modelRoles.<role>` 的原始值。
+
+## Space 协调者的可访问范围
+
+Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.space_id`），以及 Space 所属项目的线程（`spaces.project_id = threads.project_id`，不论它在不在别的 Space）。Space 没有绑定项目时只有前者。每次调用按当前的归属判断（`coord.spaceCovers`，`internal/coord/spacescope.go`）；全局助手与各 Bot 不受影响。
+
+|入口|范围内的行为|越界|
+|---|---|---|
+|`read_thread`、`thread://<id>`、`send_message`、`archive_thread`、`set_schedule` 的 `threadId`|照常；runner 线程 → `runner_unsupported`，协调对话 → `invalid_target`|`forbidden`|
+|`set_schedule` 的 `scheduleId`（set / pause / resume / delete）|线程内定时看目标线程，`new_thread` 定时看它的 Space 与项目|`forbidden`|
+|`list_threads`、`list_schedules`|缺省只列本 Space；`scope: "all"` 加上 Space 所属项目的|不列出|
+|`get_stats`|恒只计本 Space；`thread` 须属于本 Space 或就是本对话，同项目但不在本 Space 的线程 → `invalid_request`；`project` 与本 Space 取交集|`thread` 越界 → `forbidden`|
+|`thread://` 列表、输入框 `@` 候选|与能读到的范围相同（不含 runner 线程与已归档的线程）|不列出|
+
+- 越界错误只回显调用方给出的 id，不含目标的标题、项目、Space 或内容。
+- `create_thread` 与 `new_thread` 定时仍可以在别的项目里建线程：新线程写入本 Space 的 `space_id`，所以之后仍可访问。主人把线程移出本 Space 后（且不属于 Space 的项目），协调者就不能再访问它；移出之前登记的回报仍会送达一次。
