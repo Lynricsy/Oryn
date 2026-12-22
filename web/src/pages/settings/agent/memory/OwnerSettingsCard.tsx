@@ -29,6 +29,7 @@ import {
 	GroupRow,
 } from "../../../../components/ui/workbench";
 import { isImeKeyEvent } from "../../../../lib/ime";
+import { useUnsaved } from "../../../../lib/leave-page";
 import { MemoryError } from "./errors";
 
 /** 与服务端 `normalizeNames` 一致。 */
@@ -113,6 +114,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 	const dirty =
 		names.length !== settings.ownerNames.length ||
 		names.some((n, i) => n !== settings.ownerNames[i]);
+	useUnsaved(dirty || candidate !== "");
 	const add = () => {
 		if (nameProblem(candidate, names)) return;
 		setNames([...names, candidate]);
@@ -131,6 +133,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 					<div className="flex min-w-0 flex-wrap gap-2">
 						<TextInput
 							{...p}
+							data-draft-kept=""
 							value={draft}
 							onChange={(e) => setDraft(e.target.value.replace(/[\r\n]/g, ""))}
 							onKeyDown={(e) => {
@@ -227,6 +230,12 @@ export function OwnerDecideCard({
 		setApiKey("");
 	}, [decide]);
 	const busy = put.isPending || del.isPending;
+	// 没配置过时预填的默认值不算改动
+	useUnsaved(
+		baseUrl.trim() !== (decide?.baseUrl ?? DEFAULT_DECIDE_BASE_URL) ||
+			model.trim() !== (decide?.model ?? DEFAULT_DECIDE_MODEL) ||
+			apiKey !== "",
+	);
 	const dirty =
 		decide === undefined ||
 		baseUrl.trim() !== decide.baseUrl ||
@@ -252,6 +261,7 @@ export function OwnerDecideCard({
 				<form
 					className="flex flex-col gap-3"
 					data-testid="owner-decide-form"
+					data-draft-kept=""
 					onSubmit={(e) => {
 						e.preventDefault();
 						if (canSave && !busy) save();

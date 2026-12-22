@@ -26,7 +26,6 @@ import {
 } from "../../lib/desktop-ask";
 import { useFocusUnlessTyping } from "../../lib/focus";
 import { parseGateCard } from "../../lib/gate-card";
-import { useUnsaved } from "../../lib/leave-page";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import type {
 	ExtensionUiRequest,
@@ -38,7 +37,7 @@ import {
 	McpAuthorizeError,
 } from "../../pages/settings/McpOAuthSettings";
 import { answerUi } from "../../state/actions";
-import { dropAskDraft, useAskDraft } from "../../state/ask-drafts";
+import { dropAskDraft, secrecyOf, useAskDraft } from "../../state/ask-drafts";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
@@ -310,51 +309,36 @@ interface TextBodyProps<M extends "input" | "editor"> {
 	answer: Answer;
 }
 
-function InputBody(props: TextBodyProps<"input">) {
-	return props.req.secret ? (
-		<SecretInput {...props} />
-	) : (
-		<KeptInput {...props} />
-	);
-}
-
-/** 密码不留在卡片之外：换页会丢，离开前先确认。 */
-function SecretInput(props: TextBodyProps<"input">) {
-	const [value, setValue] = useState("");
-	useUnsaved(value !== "");
-	return <InputForm {...props} value={value} onChange={setValue} />;
-}
-
-function KeptInput(props: TextBodyProps<"input">) {
+/** input / editor 只有一段文字：它在草稿里的值与更新函数。`secret`：Core 标明要的是密码。 */
+function useTextDraft(
+	threadId: string,
+	req: ExtensionUiRequestOf<"input"> | ExtensionUiRequestOf<"editor">,
+	{ from = "", secret = false }: { from?: string; secret?: boolean },
+): [string, (text: string) => void] {
 	const { t } = useTranslation();
-	const { threadId, req } = props;
-	const [draft, setDraft] = useAskDraft(threadId, {
-		reqId: req.id,
-		title: requestHeading(req, t).head,
+	const title = requestHeading(req, t).head;
+	const draft = useAskDraft(threadId, { reqId: req.id, title });
+	return [
+		draft.answers[0]?.text ?? from,
+		(text) =>
+			draft.write(
+				{
+					id: "",
+					index: 0,
+					label: "",
+					from,
+					secrecy: secret ? "secret" : secrecyOf(title),
+				},
+				{ text, selected: [] },
+			),
+	];
+}
+
+function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
+	const { t } = useTranslation();
+	const [value, onChange] = useTextDraft(threadId, req, {
+		secret: req.secret,
 	});
-	return (
-		<InputForm
-			{...props}
-			kept
-			value={draft.text}
-			onChange={(text) => setDraft({ text, selected: [] })}
-		/>
-	);
-}
-
-function InputForm({
-	req,
-	answer,
-	value,
-	onChange,
-	kept = false,
-}: TextBodyProps<"input"> & {
-	value: string;
-	onChange: (value: string) => void;
-	/** 内容另有草稿，换页不丢 */
-	kept?: boolean;
-}) {
-	const { t } = useTranslation();
 	const field = useFocusUnlessTyping<HTMLInputElement>();
 	const submit = () => {
 		if (!value && !req.allowEmpty) return;
@@ -372,7 +356,7 @@ function InputForm({
 				ref={field}
 				type={req.secret ? "password" : "text"}
 				placeholder={req.placeholder}
-				data-draft-kept={kept ? "" : undefined}
+				data-draft-kept=""
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
 			/>
@@ -389,11 +373,7 @@ function InputForm({
 
 function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
 	const { t } = useTranslation();
-	const [{ text: value }, setDraft] = useAskDraft(threadId, {
-		reqId: req.id,
-		title: requestHeading(req, t).head,
-		from: req.prefill,
-	});
+	const [value, setValue] = useTextDraft(threadId, req, { from: req.prefill });
 	const field = useFocusUnlessTyping<HTMLTextAreaElement>();
 	return (
 		<div className="flex flex-col gap-2">
@@ -402,7 +382,7 @@ function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
 				ref={field}
 				data-draft-kept=""
 				value={value}
-				onChange={(e) => setDraft({ text: e.target.value, selected: [] })}
+				onChange={(e) => setValue(e.target.value)}
 			/>
 			<div className="flex justify-end">
 				<Button

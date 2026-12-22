@@ -1142,6 +1142,27 @@ export function resolveAskFormDoc(
 
 // ---------------------------------------------------------------- 状态初始化、校验与提交
 
+/** 表单没有自己的标题：取第一个分节标题、小标题、段落或字段题干，用来说明是哪一条提问；都没有时为空。 */
+export function askFormTitle(doc: AskFormDoc): string {
+	for (const { title, blocks } of doc.sections) {
+		const candidates = [
+			title,
+			...blocks.map((b) =>
+				b.kind === "heading" || b.kind === "paragraph"
+					? b.nodes
+					: b.kind === "field"
+						? b.field.label
+						: [],
+			),
+		];
+		for (const nodes of candidates) {
+			const text = richNodesToPlainText(nodes).replace(/\s+/g, " ").trim();
+			if (text) return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+		}
+	}
+	return "";
+}
+
 export function createInitialFormValues(doc: AskFormDoc): AskFormValues {
 	const values: AskFormValues = {};
 	for (const f of doc.fields) {

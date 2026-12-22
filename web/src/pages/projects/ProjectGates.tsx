@@ -19,6 +19,7 @@ import {
 	TextArea,
 	Toggle,
 } from "../../components/ui/primitives";
+import { useUnsaved } from "../../lib/leave-page";
 
 /** 项目还没配置门禁时的值（默认关闭）。 */
 export const DEFAULT_GATES: GitHubGates = {
@@ -150,10 +151,15 @@ export function ProjectGatesCard({
 	const save = useAsync();
 	// null = 没改过
 	const [gates, setGates] = useState<GitHubGates | null>(null);
+	useUnsaved(
+		gates !== null &&
+			JSON.stringify(normalizeGates(gates)) !==
+				JSON.stringify(normalizeGates(project.githubGates ?? DEFAULT_GATES)),
+	);
 	if (!project.github) return null;
 	return (
 		<Card>
-			<div className="flex flex-col gap-3">
+			<div data-draft-kept="" className="flex flex-col gap-3">
 				<ProjectGates
 					value={gates ?? project.githubGates ?? DEFAULT_GATES}
 					onChange={setGates}

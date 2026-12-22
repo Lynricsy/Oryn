@@ -1398,6 +1398,7 @@
 		"askTitle": "agent 在提问",
 		"askSteps": {
 			"label": "分步回答",
+			"title": "{{title}}（共 {{n}} 题）",
 			"progress": "回答进度",
 			"position": "第 {{i}} 题，共 {{n}} 题",
 			"review": "汇总",

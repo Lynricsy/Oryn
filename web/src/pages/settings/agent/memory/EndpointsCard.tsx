@@ -26,6 +26,7 @@ import {
 	TextInput,
 } from "../../../../components/ui/primitives";
 import { Group, GroupPanel } from "../../../../components/ui/workbench";
+import { useUnsaved } from "../../../../lib/leave-page";
 import { MemoryError } from "./errors";
 import { MEMORY_REEMBED_DOC_URL } from "./shared";
 
@@ -146,6 +147,7 @@ function EndpointForm({
 		(isEmbed && dimsNum !== endpoint?.dimensions) ||
 		apiKey !== "" ||
 		clearKey;
+	useUnsaved(dirty);
 	const canSave =
 		dirty && baseUrl.trim() !== "" && model.trim() !== "" && dimsValid;
 	const save = () =>
@@ -164,6 +166,7 @@ function EndpointForm({
 		<form
 			className="flex flex-col gap-2.5"
 			data-endpoint={kind}
+			data-draft-kept=""
 			onSubmit={(e) => {
 				e.preventDefault();
 				if (canSave) save();

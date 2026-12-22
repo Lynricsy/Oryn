@@ -20,6 +20,7 @@ import {
 } from "../../../components/ui/primitives";
 import { confirmAction } from "../../../lib/confirm";
 import { formatRelative } from "../../../lib/format";
+import { useUnsaved } from "../../../lib/leave-page";
 import { shellArg } from "../../../lib/shell-quote";
 import { CopyIconButton } from "../home/HeaderActions";
 
@@ -62,10 +63,12 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 	};
 	const dirty =
 		url.trim() !== (hook?.url ?? "") || secret !== "" || clearSecret;
+	useUnsaved(dirty);
 	const secretBody = secret ? { secret } : clearSecret ? { secret: "" } : {};
 	return (
 		<section
 			data-testid="hosted-webhook"
+			data-draft-kept=""
 			aria-labelledby={headingId}
 			className="flex flex-col gap-3 border-border border-t pt-3"
 		>

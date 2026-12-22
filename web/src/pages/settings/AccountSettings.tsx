@@ -11,6 +11,7 @@ import { useAsync } from "../../components/settings/useAsync";
 import { Button, ErrorText } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { changeServerFn } from "../../lib/change-server";
+import { clearAskDrafts } from "../../state/ask-drafts";
 import DevicesSettings from "./DevicesSettings";
 import { UserAvatarCard } from "./IdentitySettings";
 import PasskeySettings from "./PasskeySettings";
@@ -63,7 +64,9 @@ function ConnectionGroup() {
 									void logout
 										.run(() => unwrap(api.POST("/api/v1/auth/logout")))
 										.then((ok) => {
-											if (ok) navigate("/login");
+											if (!ok) return;
+											clearAskDrafts();
+											navigate("/login");
 										})
 								}
 							>

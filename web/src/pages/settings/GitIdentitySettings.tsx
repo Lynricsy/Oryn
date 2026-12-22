@@ -18,6 +18,7 @@ import {
 } from "../../components/ui/primitives";
 import { FormField, Group, GroupPanel } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useUnsaved } from "../../lib/leave-page";
 
 function GitIdentityForm({
 	initial,
@@ -34,9 +35,11 @@ function GitIdentityForm({
 	const dirty =
 		name.trim() !== (initial?.name ?? "") ||
 		email.trim() !== (initial?.email ?? "");
+	useUnsaved(dirty);
 	return (
 		<form
 			className="flex flex-col gap-3"
+			data-draft-kept=""
 			onSubmit={async (e) => {
 				e.preventDefault();
 				setSaved(false);

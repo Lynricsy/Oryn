@@ -14,6 +14,7 @@ import { qk, useSecrets } from "../../../api/queries";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Card } from "../../../components/ui/data";
 import { Button, Checkbox, ErrorText } from "../../../components/ui/primitives";
+import { useUnsaved } from "../../../lib/leave-page";
 
 type Credential = Schemas["UntrustedCredential"];
 type Kind = Credential["kind"];
@@ -81,6 +82,10 @@ export function UntrustedCredentialsCard({
 	const saved = project.untrustedCredentials;
 	// null = 没改过
 	const [draft, setDraft] = useState<Set<string> | null>(null);
+	useUnsaved(
+		draft !== null &&
+			(draft.size !== saved.length || saved.some((c) => !draft.has(keyOf(c)))),
+	);
 	const chosen = draft ?? new Set(saved.map(keyOf));
 	const options = untrustedOptions(secrets, projectSecrets, mcp, saved);
 	const toggle = (c: Credential, on: boolean) => {
@@ -91,7 +96,11 @@ export function UntrustedCredentialsCard({
 	};
 	return (
 		<Card title={t("projectSettings.untrusted.title")} icon="lock">
-			<div data-testid="untrusted-credentials" className="flex flex-col gap-3">
+			<div
+				data-testid="untrusted-credentials"
+				data-draft-kept=""
+				className="flex flex-col gap-3"
+			>
 				<p className="text-faint text-xs">
 					{t("projectSettings.untrusted.intro")}
 				</p>
