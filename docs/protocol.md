@@ -6514,6 +6514,8 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
   - 全局助手：`coord/profile.go`。
   - 两处都跟随「生成式 UI」开关。
+- Space 协调者另有一份精简写法（`coord/profile.go` 的 `spaceRefs` 与 `spaceArtifacts`），不跟随开关：只列 `oryn://` 的 `thread`、`project`、`item`、`artifact`（Space 绑定了项目时），`pr://<owner>/<repo>/<编号>` 与网页链接。解析走主人页面的 `refs/resolve`，结果不回给协调者。
+- Space 协调对话里，解析为 `unavailable` 的句中引用在标签后写明「（不可用）」；其它对话只有删除线与悬停提示。
 
 ### 快照
 

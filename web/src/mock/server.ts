@@ -3422,6 +3422,7 @@ export class MockServer {
 					projects: this.projects,
 					artifact: (id) => this.artifacts.lookup(id),
 					box: (name) => this.boxes.refInfo(name),
+					item: (n) => this.workItems.refInfo(n),
 				}),
 			});
 		}

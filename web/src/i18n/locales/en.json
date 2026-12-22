@@ -11229,6 +11229,7 @@
 	},
 	"embed": {
 		"unavailable": "Unavailable",
+		"unavailableNote": "(unavailable)",
 		"unavailableAt": "{{path}} (unavailable)",
 		"videoFailed": "Can't play {{name}}",
 		"audioFailed": "Can't play {{name}}",

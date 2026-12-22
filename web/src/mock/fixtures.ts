@@ -6913,6 +6913,23 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			assistant:
 				"折叠线程在问：折叠行的计数要不要包含已归档的运行。它倾向于不包含（数量本来就受保留数限制），我也建议不包含——你点开它确认一下就行。",
 		},
+		{ user: "把手上这几件事的入口给我。" },
+		{
+			// 协调者的引用写法（系统提示词 References 段列出的几种，外加一条已经不在的线程）
+			assistant: [
+				`等你拿主意的是 [折叠运行线程](oryn://thread/${M9_IDS.spaceNeedsYou})，它在做事项 [编号 5](oryn://item/5)；相关改动在 [定时折叠](pr://oryn-demo/webapp/12)。`,
+				"",
+				`<oryn://thread/${M9_IDS.spaceWorking}>`,
+				"",
+				`项目是 <oryn://project/${projects[0]?.id}>，参考 [GitHub 文档](https://docs.github.com)。`,
+				"",
+				"设计稿：",
+				"",
+				"[导航的几个方案](oryn://artifact/art_01JDNAVARIANTS000000000000)",
+				"",
+				"更早的 [截图对比](oryn://thread/T-0193a1b2-0000-7000-8000-0000000000ff) 已经删掉了。",
+			].join("\n"),
+		},
 	]);
 	const waiting = {
 		threads: [
