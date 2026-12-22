@@ -38,7 +38,7 @@ var intentFreeTools = map[string]string{
 	ToolListThreads: "read", ToolReadThread: "read", ToolListSchedules: "read", ToolListProjects: "read",
 	ToolGetStats: "read", ToolListModels: "read", ToolListFiles: "read", ToolRecallMemory: "read",
 	ToolReadSpaceNotes: "read",
-	ToolSearchHistory: "read", ToolRecallEngineering: "read", ToolReadArtifact: "read", ToolListArtifacts: "read",
+	ToolSearchHistory:  "read", ToolRecallEngineering: "read", ToolReadArtifact: "read", ToolListArtifacts: "read",
 	ToolListArtifactVersions: "read", ToolReadArtifactGuide: "read", ToolReadArtifactComments: "read",
 	ToolReadArtifactData: "read", ToolScreenshotArtifact: "read", ToolCheckArtifact: "read", ToolDesignNotes: "read",
 	ToolListThreadFiles: "read", ToolReadThreadFile: "read", ToolGetThreadChanges: "read", ToolComputerStatus: "read",
