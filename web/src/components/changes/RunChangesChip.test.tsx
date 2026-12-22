@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Entry, Orb } from "../../api/client";
 import { qk } from "../../api/queries";
 import type { JsonRecord } from "../../state/message-builder";
+import { getThreadStore } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
 import { uiStore } from "../../state/ui";
 import {
@@ -10,8 +12,12 @@ import {
 	type TranscriptContextValue,
 } from "../transcript/context";
 import { Transcript } from "../transcript/Transcript";
-import { TurnFoldSlotContext } from "../transcript/TurnFoldLine";
-import { runChangesSlot } from "./RunChangesChip";
+import {
+	type TurnFoldSlot,
+	TurnFoldSlotContext,
+} from "../transcript/TurnFoldLine";
+import { runChangesDialogSlot, runChangesSlot } from "./RunChangesChip";
+import { RunReviewDialog } from "./RunReviewDialog";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -92,7 +98,11 @@ const editA = (id: string, diff: string): Step => ({
 
 const THREAD = "T-run-changes";
 
-function view(turns: Turn[]) {
+function view(
+	turns: Turn[],
+	slot: TurnFoldSlot = runChangesSlot,
+	panel = true,
+) {
 	const ctx: TranscriptContextValue = {
 		threadId: THREAD,
 		toolResults: new Map(turns.flatMap((t) => t.results)),
@@ -105,14 +115,15 @@ function view(turns: Turn[]) {
 	};
 	return (
 		<TranscriptContext.Provider value={ctx}>
-			<TurnFoldSlotContext.Provider value={runChangesSlot}>
+			<TurnFoldSlotContext.Provider value={slot}>
 				<Transcript items={turns.flatMap((t) => t.items)} />
 			</TurnFoldSlotContext.Provider>
+			<RunReviewDialog threadId={THREAD} panel={panel} />
 		</TranscriptContext.Provider>
 	);
 }
 
-function mount(turns: Turn[]) {
+function mount(turns: Turn[], slot?: TurnFoldSlot, panel?: boolean) {
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(4000);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
 	const client = new QueryClient({
@@ -124,7 +135,9 @@ function mount(turns: Turn[]) {
 	client.setQueryData(qk.userIdentity, {});
 	client.setQueryData(qk.gitIdentity, {});
 	const wrap = (t: Turn[]) => (
-		<QueryClientProvider client={client}>{view(t)}</QueryClientProvider>
+		<QueryClientProvider client={client}>
+			{view(t, slot, panel)}
+		</QueryClientProvider>
 	);
 	const r = render(wrap(turns));
 	return { ...r, update: (t: Turn[]) => r.rerender(wrap(t)) };
@@ -151,6 +164,127 @@ describe("本轮改动芯片", () => {
 		]);
 		expect(foldButtons()).toHaveLength(1);
 		expect(chips()).toHaveLength(0);
+	});
+
+	it("部分操作被拒、其余已落地的编辑：芯片计入已落地的改动，折叠行照样标失败", () => {
+		mount([
+			turn(0, [
+				{
+					...editA("e1", "-2|v0\n+2|v1"),
+					details: {
+						path: "a.ts",
+						op: "update",
+						diff: "-2|v0\n+2|v1",
+						rejected: "Operation 2 makes no change",
+					},
+					isError: true,
+				},
+			]),
+		]);
+		expect(chips().map((c) => c.textContent)).toEqual(["1 次改动"]);
+		expect(foldButtons()[0]?.textContent).toContain("1 步失败");
+	});
+
+	it("没有右栏的对话（协调对话）：点芯片在弹层里打开回看，不切右栏标签", async () => {
+		uiStore.setState({ panelTab: "info" });
+		mount(
+			[turn(0, [editA("e1", "-2|v0\n+2|v1")])],
+			runChangesDialogSlot,
+			false,
+		);
+		const [chip] = chips();
+		if (!chip) throw new Error("没有芯片");
+		fireEvent.click(chip);
+		expect(uiStore.getState().runReview[THREAD]?.dialog).toBe(true);
+		expect(uiStore.getState().panelTab).toBe("info");
+		const dialog = await screen.findByRole("dialog", { name: "回看本轮改动" });
+		expect(
+			await within(dialog).findByText(
+				"只含已记录的编辑；bash 等命令改动的文件不在其中",
+			),
+		).toBeInTheDocument();
+		// 弹层里没有能打开文件的地方：不给「打开当前文件」
+		expect(
+			within(dialog).queryByRole("button", { name: "打开当前文件" }),
+		).toBeNull();
+		fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+		expect(uiStore.getState().runReview[THREAD]).toBeUndefined();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("右栏没有 Changes 标签（未声明 Git 的 runner orb）：同样开在弹层里", async () => {
+		getThreadStore(THREAD).setState({
+			orb: {
+				id: "orb-runner",
+				kind: "runner",
+				features: ["fs", "terminal"],
+				state: "ready",
+				stateChangedAt: 1,
+			} as Orb,
+		});
+		try {
+			mount([turn(0, [editA("e1", "-2|v0\n+2|v1")])]);
+			fireEvent.click(chips()[0] as HTMLButtonElement);
+			expect(uiStore.getState().runReview[THREAD]?.dialog).toBe(true);
+			const dialog = await screen.findByRole("dialog", {
+				name: "回看本轮改动",
+			});
+			// 右栏有 Files 标签：弹层里可以打开文件（关掉弹层、在右栏打开）
+			const [open] = await within(dialog).findAllByRole("button", {
+				name: "打开当前文件",
+			});
+			fireEvent.click(open as HTMLElement);
+			expect(uiStore.getState().runReview[THREAD]).toBeUndefined();
+			expect(uiStore.getState().fileSel[THREAD]?.path).toBe("a.ts");
+		} finally {
+			getThreadStore(THREAD).setState({ orb: undefined });
+		}
+	});
+
+	it("普通 orb 线程没有 cwd：按 Core 会话的工作目录把绝对路径与相对路径归到同一个文件", () => {
+		getThreadStore(THREAD).setState({
+			entries: [
+				{
+					entryId: "S1",
+					seq: 1,
+					payload: { type: "session", cwd: "/home/user/workspace/repo" },
+				},
+			] as unknown as Entry[],
+		});
+		try {
+			mount([
+				turn(0, [
+					editA("e1", "+1|x"),
+					{
+						id: "e2",
+						name: "edit",
+						args: { path: "web/b.ts" },
+						details: {
+							path: "/home/user/workspace/repo/a.ts",
+							move: "/home/user/workspace/repo/a.ts",
+							sourcePath: "/home/user/workspace/repo/web/b.ts",
+							op: "update",
+							diff: "",
+						},
+					},
+				]),
+			]);
+			fireEvent.click(chips()[0] as HTMLButtonElement);
+			const run = uiStore.getState().runReview[THREAD]?.run;
+			expect(
+				run?.files.map((f) => [f.path, f.changes.map((c) => c.from)]),
+			).toEqual([["a.ts", [undefined, "web/b.ts"]]]);
+		} finally {
+			getThreadStore(THREAD).setState({ entries: [] });
+		}
+	});
+
+	it("有右栏的线程：回看开在右栏 Changes 标签，不弹层", () => {
+		mount([turn(0, [editA("e1", "-2|v0\n+2|v1")])]);
+		fireEvent.click(chips()[0] as HTMLButtonElement);
+		expect(uiStore.getState().runReview[THREAD]?.dialog).toBeUndefined();
+		expect(uiStore.getState().panelTab).toBe("changes");
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("K=1：只写「M 次改动」，不写文件数", () => {

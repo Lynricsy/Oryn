@@ -13,6 +13,7 @@ import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
 import { notificationsStore } from "../../state/notifications";
+import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText, Spinner } from "../ui/primitives";
@@ -46,6 +47,15 @@ export function useQuickAnswer(
 		if (submitting.getState().has(id)) return;
 		setSubmitting(id, option);
 		setError(null);
+		// HTTP 回执可能晚于下一轮等待，不能到回执时才取轮次，也不能用客户端时钟代替服务端时间。
+		const threadId = notificationsStore
+			.getState()
+			.items.find((n) => n.id === id)?.threadId;
+		const thread = threadId
+			? indexStore.getState().threads[threadId]
+			: undefined;
+		const localAnswerFor =
+			thread?.state === "awaiting_input" ? thread.stateChangedAt : null;
 		try {
 			await unwrap(
 				api.POST("/api/v1/notifications/{id}/answer", {
@@ -53,23 +63,22 @@ export function useQuickAnswer(
 					body: { option },
 				}),
 			);
-			notificationsStore.getState().onResolved([id], Date.now());
-			onDone?.();
 		} catch (e) {
 			if (e instanceof ApiError && e.code === "input_resolved") {
 				showToast({ text: t("inbox.answeredElsewhere") });
-				notificationsStore.getState().onResolved([id], Date.now());
-				onDone?.();
+			} else {
+				setError(
+					e instanceof ApiError && e.code === "not_answerable"
+						? t("inbox.openToAnswer")
+						: e,
+				);
 				return;
 			}
-			setError(
-				e instanceof ApiError && e.code === "not_answerable"
-					? t("inbox.openToAnswer")
-					: e,
-			);
 		} finally {
 			setSubmitting(id, null);
 		}
+		notificationsStore.getState().onResolved([id], { localAnswerFor });
+		onDone?.();
 	};
 	return { busy, error, pick };
 }

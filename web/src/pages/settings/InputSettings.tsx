@@ -215,7 +215,7 @@ function ShortcutRow({
 		<GroupRow
 			title={name}
 			meta={t(
-				`inputSettings.shortcuts.scope.${action.scope === "thread" ? "thread" : action.notInInput ? "appNotInInput" : "app"}`,
+				`inputSettings.shortcuts.scope.${action.scope === "app" ? (action.notInInput ? "appNotInInput" : "app") : action.scope}`,
 			)}
 			trailing={
 				<div className="flex max-w-52 flex-wrap items-center justify-end gap-1">

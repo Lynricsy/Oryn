@@ -16,7 +16,8 @@ interface Definition {
 	id: string;
 	title: string;
 	icon: IconName;
-	scope: "app" | "thread";
+	/** `terminal`：只在焦点位于终端（xterm 或带 `data-terminal-scope` 的终端附属控件）时由快捷键触发。 */
+	scope: "app" | "thread" | "terminal";
 	keywords?: string;
 	combos: readonly KeyCombo[];
 	notInInput?: boolean;
@@ -226,6 +227,14 @@ const definitions = [
 		keywords: "archive",
 		combos: [],
 	},
+	{
+		id: "terminalSearch",
+		scope: "terminal",
+		title: "terminal.search.action",
+		icon: "search",
+		keywords: "terminal find search scrollback 终端 搜索 查找",
+		combos: [mod("f")],
+	},
 ] as const satisfies readonly Definition[];
 
 export type ActionId = (typeof definitions)[number]["id"];
@@ -418,24 +427,41 @@ export function runAction(id: ActionId): boolean {
 	return true;
 }
 
+const TERMINAL_SCOPE = ".xterm, [data-terminal-scope]";
+
+function matchesAction(action: AppAction, combo: KeyCombo): boolean {
+	return effectiveCombos(action, keymap.getState()).some((c) =>
+		matchesCombo(c, combo),
+	);
+}
+
+/** 按键是否命中某个已注册的该作用域动作：xterm 据此把键留给注册表，不发给 PTY。 */
+export function isScopedActionKey(
+	e: KeyboardEvent,
+	scope: AppAction["scope"],
+): boolean {
+	const combo = eventCombo(e);
+	return (
+		!!combo &&
+		available
+			.getState()
+			.some((action) => action.scope === scope && matchesAction(action, combo))
+	);
+}
+
 function dispatch(e: KeyboardEvent) {
 	if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
 	const target = e.target instanceof Element ? e.target : null;
-	if (
-		target?.closest(
-			'.xterm, .xterm-helper-textarea, .cm-editor, [contenteditable]:not([contenteditable="false"])',
-		)
-	)
-		return;
+	const inTerminal = !!target?.closest(TERMINAL_SCOPE);
+	// 终端、代码编辑器与富文本里只分发终端动作（焦点在终端时），其余键交给它们自己
+	const editor = !!target?.closest(
+		'.xterm, .xterm-helper-textarea, .cm-editor, [contenteditable]:not([contenteditable="false"])',
+	);
 	const combo = eventCombo(e);
 	if (!combo) return;
 	for (const action of available.getState()) {
-		if (
-			!effectiveCombos(action, keymap.getState()).some((c) =>
-				matchesCombo(c, combo),
-			)
-		)
-			continue;
+		if (action.scope === "terminal" ? !inTerminal : editor) continue;
+		if (!matchesAction(action, combo)) continue;
 		if (action.notInInput && target?.closest("input, textarea, select")) return;
 		e.preventDefault();
 		if (!e.repeat) runAction(action.id);

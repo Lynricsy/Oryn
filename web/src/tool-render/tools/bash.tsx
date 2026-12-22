@@ -355,7 +355,8 @@ function bashLens(
 	return lensed;
 }
 
-function Result({ args, result }: ToolRenderProps): ReactNode {
+function Result(props: ToolRenderProps): ReactNode {
+	const { args, result } = props;
 	const details = detailsRecord(result);
 	const timeoutSeconds = num(args.timeout) ?? num(details?.timeoutSeconds);
 	const requestedTimeoutSeconds = num(details?.requestedTimeoutSeconds);
@@ -371,11 +372,17 @@ function Result({ args, result }: ToolRenderProps): ReactNode {
 	if (rawOutput) stats.push(`raw output ${rawOutput}`);
 
 	const lensed = bashLens(args, result);
+	const facts = lensed && toolFacts(props);
 	return (
 		<>
 			<ResultImages result={result} />
-			{lensed ? (
-				<LensOutput lensed={lensed} result={result} cwd={str(args.cwd)} />
+			{lensed && facts ? (
+				<LensOutput
+					lensed={lensed}
+					result={result}
+					cwd={str(args.cwd)}
+					succeeded={facts.status === "ok" && facts.counts.exitCode === 0}
+				/>
 			) : (
 				<ResultText result={result} maxLines={12} />
 			)}

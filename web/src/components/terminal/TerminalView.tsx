@@ -4,9 +4,11 @@
  * 非属主窗口按属主的尺寸显示，容器可滚动。等宽 webfont 到位后重新测量并 fit；主题切换时重取配色。
  * 右键菜单：xterm 里有选区时给选区组（解释、引用到输入框、复制…），另有粘贴 / 全选 / 清屏；
  * 程序开了鼠标上报时右键交给程序。触屏长按留给 xterm 自己（不打 `data-ctx-touch`）。
+ * 用户发起的粘贴一律经 `confirmPaste`；焦点在终端（含搜索条）时登记「终端搜索」动作。
  */
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import i18n from "../../i18n";
+import { useRegisterActions } from "../../lib/actions";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
 import { selectionGroups } from "../../lib/context-menu/selection-groups";
@@ -15,7 +17,8 @@ import { host } from "../../lib/host";
 import { THEME_EVENT } from "../../lib/theme-event";
 import { terminalHub } from "../../state/terminals";
 import type { MenuItem } from "../ui/primitives";
-import { pasteIntoTerminal } from "./paste";
+import { confirmPaste, pasteIntoTerminal, pasteTarget } from "./paste";
+import { TerminalSearch } from "./TerminalSearch";
 
 const FIT_DEBOUNCE_MS = 100;
 /** 与 main.tsx 预加载的字体一致。 */
@@ -31,6 +34,30 @@ export function TerminalView({
 	autoFocus: boolean;
 }): ReactNode {
 	const ref = useRef<HTMLDivElement | null>(null);
+	const wrapRef = useRef<HTMLDivElement>(null);
+	const [focused, setFocused] = useState(false);
+	// 焦点在终端或搜索条里才登记终端动作
+	useEffect(() => {
+		const wrap = wrapRef.current;
+		if (!wrap) return;
+		const onIn = () => setFocused(true);
+		const onOut = (e: FocusEvent) => {
+			if (!wrap.contains(e.relatedTarget as Node | null)) setFocused(false);
+		};
+		wrap.addEventListener("focusin", onIn);
+		wrap.addEventListener("focusout", onOut);
+		return () => {
+			wrap.removeEventListener("focusin", onIn);
+			wrap.removeEventListener("focusout", onOut);
+		};
+	}, []);
+	/** 搜索条呼出次数（0 = 关闭）；再次呼出时递增以重新聚焦输入框。 */
+	const [searchSeq, setSearchSeq] = useState(0);
+	const term = terminalHub.session(threadId, terminalId)?.term;
+	useRegisterActions({
+		terminalSearch:
+			focused && term?.search ? () => setSearchSeq((n) => n + 1) : undefined,
+	});
 
 	useEffect(() => {
 		const el = ref.current;
@@ -38,6 +65,10 @@ export function TerminalView({
 		const term = session?.term;
 		if (!el || !session || !term) return;
 		term.mount?.(el);
+		term.setPasteHandler?.((text) => {
+			const target = pasteTarget(threadId, terminalId);
+			if (target) void confirmPaste(text, target);
+		});
 		// 会话在视图卸载期间可能错过主题切换：挂载时先对齐一次
 		term.retheme?.();
 		const refit = () => {
@@ -82,6 +113,7 @@ export function TerminalView({
 			vv?.removeEventListener("resize", schedule);
 			window.removeEventListener(THEME_EVENT, retheme);
 			el.removeEventListener("click", focus);
+			term.setPasteHandler?.(null);
 			if (session.refit === refit) session.refit = null;
 		};
 	}, [threadId, terminalId, autoFocus]);
@@ -140,14 +172,23 @@ export function TerminalView({
 	});
 
 	return (
-		<div
-			ref={(el) => {
-				ref.current = el;
-				ctxRef(el);
-			}}
-			data-testid="terminal-view"
-			data-terminal-id={terminalId}
-			className="oryn-term h-full w-full overflow-auto"
-		/>
+		<div ref={wrapRef} className="relative h-full w-full">
+			<div
+				ref={(el) => {
+					ref.current = el;
+					ctxRef(el);
+				}}
+				data-testid="terminal-view"
+				data-terminal-id={terminalId}
+				className="oryn-term h-full w-full overflow-auto"
+			/>
+			{searchSeq > 0 && term && (
+				<TerminalSearch
+					term={term}
+					focusSeq={searchSeq}
+					onClose={() => setSearchSeq(0)}
+				/>
+			)}
+		</div>
 	);
 }

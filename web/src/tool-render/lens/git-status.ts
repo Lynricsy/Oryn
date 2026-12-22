@@ -137,7 +137,8 @@ function parseShort(
 ): GitStatusLens | null {
 	const body = lines.filter((l) => l.trim());
 	const head = SHORT_HEAD.exec(body[0] ?? "");
-	if (!head && hint !== "git") return null;
+	// 单独的「## Summary」也可能只是 Markdown 标题。
+	if (hint !== "git" && (!head || body.length === 1)) return null;
 	const lens: GitStatusLens = {
 		kind: "git-status",
 		branch: null,

@@ -2,6 +2,7 @@
  * 命令透镜入口：截出可解析的输出窗口（去掉 Core 的截断提示、记下截断范围），按内容特征依次试各解析器。
  * 命令只取第一个词作提示：把对应解析器排到前面，并放行没有自我标识的 `git status -s` / `git log --oneline`。
  */
+import { isTrace } from "../spotlight";
 import { isRecord, stripAnsi } from "../util";
 import { parseBun } from "./bun";
 import { parseEslint } from "./eslint";
@@ -71,6 +72,7 @@ const SHOWING =
 	/^\[Showing lines (\d+)-(\d+)(?: and (\d+)-(\d+))? of (\d+)|^\[Showing (\d+) of (\d+) lines/;
 /** 中间省略标记（`[…120ln elided…]`）。 */
 const ELIDED = /^\[…\d+(?:ln|B|ch) elided…\]$/;
+const CUT = /^\[cut: local:\/\/\d+\.log\]$/;
 
 function rangeOf(v: unknown): { start: number; end: number } | null {
 	if (!isRecord(v)) return null;
@@ -112,11 +114,33 @@ export function lensWindow(
 	let truncated = metaTruncation(opts.details);
 	const mark = (): LensTruncation =>
 		(truncated ??= { ranges: [], total: null, head: null, tail: null });
+	const details = opts.details;
+	if (
+		details?.outputIncomplete === true ||
+		details?.timedOut === true ||
+		details?.cancelled === true
+	)
+		mark();
+	// 对照组与为编辑保留的输出未实际采用剪裁，不能仅凭存在轨迹判定截断。
+	const trace = details?.spotlight;
+	if (isTrace(trace) && trace.original && !trace.holdout && !trace.gated) {
+		const { kept, lines: total } = trace.original;
+		if (
+			trace.outChars < trace.inChars ||
+			kept.reduce((n, [start, end]) => n + end - start + 1, 0) < total
+		)
+			mark();
+	}
 	// 末尾的提示块（可能夹着空行）
 	let end = lines.length;
 	while (end > 0) {
 		const l = (lines[end - 1] ?? "").trim();
 		if (l === "") {
+			end--;
+			continue;
+		}
+		if (CUT.test(l)) {
+			mark();
 			end--;
 			continue;
 		}
@@ -134,7 +158,8 @@ export function lensWindow(
 	}
 	const kept: string[] = [];
 	for (const l of lines.slice(0, end)) {
-		if (ELIDED.test(l.trim())) mark();
+		const line = l.trim();
+		if (ELIDED.test(line) || CUT.test(line)) mark();
 		else kept.push(l);
 	}
 	if (opts.head !== null) mark().head = opts.head;
@@ -156,12 +181,13 @@ export function testReadout(
 }
 
 /**
- * 测试结论：看到失败就是失败（截断也不改变）；「全部通过」只在输出完整、且有汇总行（Go：有包级结果且都是 ok）时给；
+ * 测试结论：看到失败就是失败；「全部通过」要求命令成功退出、输出完整且有汇总行（Go：有包级结果且都是 ok）；
  * 其余都是 unknown。
  */
 export function testVerdict(
 	lens: TestsLens,
 	truncated: LensTruncation | null,
+	succeeded: boolean,
 ): "passed" | "failed" | "unknown" {
 	const counts = testReadout(lens, truncated);
 	if (
@@ -170,7 +196,7 @@ export function testVerdict(
 		lens.packages?.some((p) => !p.ok)
 	)
 		return "failed";
-	if (truncated) return "unknown";
+	if (truncated || !succeeded) return "unknown";
 	if (lens.summary) return lens.summary.passed > 0 ? "passed" : "unknown";
 	if (lens.packages && lens.packages.length > 0) return "passed";
 	return "unknown";

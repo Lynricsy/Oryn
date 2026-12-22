@@ -4,6 +4,8 @@
  *
  * 目前逐工具覆盖 `edit`（含 `apply_patch`）、`write`、`bash`、`task`；其余工具只给通用的状态与空读数。
  * edit / write 另给逐文件的改动（`changes`：路径、操作、diff、首个改动行），供 `lib/run-changes.ts` 按回合聚合。
+ * 「调用是否失败」（`status`）与「文件是否实际改动」（`changed` / `changes`）分开算：Core 对部分操作被拒、
+ * 其余已落地的编辑返回 `isError: true`，这时 `status` 为 `error`，已落地的文件仍在 `changes` 里（带 `rejected`）。
  * 派发调用（`write xd://…`、只调用了一次工具命令的 `bash`）先换成真实工具与参数，与卡片显示的一致。
  * 纯函数：同样的输入给出同样的结果，不读任何 store。
  */
@@ -63,13 +65,16 @@ export interface ToolCounts {
 }
 
 /**
- * 一次调用对一个文件的一次改动（T02 本轮改动回看）。只含结果确认成功的文件。
+ * 一次调用对一个文件的一次改动（T02 本轮改动回看）。只含结果确认实际改动了的文件（含部分操作被拒、其余已落地的）；
+ * 整个文件没改成的（逐文件失败、操作全被拒）不在其中。
  */
 export interface ToolFileChange {
 	/** 改动后的路径（移动时为目标路径），写法与 `ToolFacts.changed` 一致。 */
 	path: string;
-	/** 移动前的路径（只有移动时才有）。 */
+	/** 移动前的路径（只有移动时才有；取自 Core 的 `sourcePath`）。 */
 	from?: string;
+	/** 这个文件里被拒绝的操作说明（部分成功：diff 是已落地的那部分）。 */
+	rejected?: string;
 	/**
 	 * 操作：edit 取结果里的 `op`（`create` / `delete` / `update` …，没写时为 null）；
 	 * write 为 `create`（新建）或 `overwrite`（覆盖已有文件）。
@@ -87,7 +92,10 @@ export interface ToolFacts {
 	status: ToolCallStatus;
 	/** 这次调用要改的文件（取自参数，结果出来前就有；去重保序）。只读工具为空。 */
 	files: string[];
-	/** 结果确认已改动的文件（失败的文件不在内；移动时另含目标路径）。没有结果或只读工具为空。 */
+	/**
+	 * 结果确认已改动的文件（失败的文件不在内，部分操作被拒但已落地的在内；移动时原路径与目标路径都在）。
+	 * 与调用状态无关：调用 `error` 时也可能有。没有结果或只读工具为空。
+	 */
 	changed: string[];
 	counts: ToolCounts;
 	/** 逐文件的改动，按结果里的顺序；只有 edit / write 确认改动了文件时才有。 */
@@ -103,7 +111,7 @@ export interface ToolFactsSummary {
 	failed: number;
 	interrupted: number;
 	pending: number;
-	/** 实际改动过的文件，按首次改动的顺序去重。 */
+	/** 实际改动过的文件（移动只记目标路径，与本轮改动芯片同一口径），按首次改动的顺序去重。 */
 	files: string[];
 	/** 改动了文件的调用次数。 */
 	edits: number;
@@ -146,15 +154,22 @@ function editFacts(
 	const changes: ToolFileChange[] = [];
 	let added = 0;
 	let removed = 0;
-	for (const e of editOutcome(args, result)) {
+	for (const e of editOutcome(args, result, { partial: true })) {
 		if (e.isError || !e.path) continue;
-		const touched = e.diff !== null || e.op !== null || e.move !== null;
-		if (!touched) continue;
-		changed.push(e.path);
-		if (e.move) changed.push(e.move);
+		// 操作全被拒的文件在 Core 里仍有一条 `op: "update"`、diff 为空的结局：没有落地，不算改动
+		const landed =
+			!!e.diff || e.move !== null || e.op === "create" || e.op === "delete";
+		if (!landed) continue;
+		const to = e.move ?? e.path;
+		// Core：`path` / `move` 都是目标、原路径在 `sourcePath`；旧形状 `path` 是原路径
+		const from =
+			e.sourcePath ?? (e.move !== null && e.move !== e.path ? e.path : null);
+		if (from) changed.push(from);
+		changed.push(to);
 		changes.push({
-			path: e.move ?? e.path,
-			...(e.move ? { from: e.path } : {}),
+			path: to,
+			...(from ? { from } : {}),
+			...(e.rejected ? { rejected: e.rejected } : {}),
 			op: e.op,
 			diff: e.diff || null,
 			firstChangedLine: e.firstChangedLine,
@@ -252,12 +267,14 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 		xdev?.unwrap ? unwrapXdevResult(r) : r;
 	const result = unwrap(input.result);
 	const status = toolCallStatus(input);
+	// 中断的结果是宿主补的（`orynInterrupted`），不能证明文件改动了
+	const landed = status === "interrupted" ? undefined : result;
 	switch (tool) {
 		case "edit":
 		case "apply_patch":
-			return { tool, status, ...editFacts(args, result) };
+			return { tool, status, ...editFacts(args, landed) };
 		case "write":
-			return { tool, status, ...writeFacts(args, result) };
+			return { tool, status, ...writeFacts(args, landed) };
 		case "bash": {
 			const code = num(detailsRecord(result)?.exitCode);
 			return {
@@ -305,7 +322,7 @@ export function summarizeToolFacts(
 		else if (f.status === "interrupted") sum.interrupted++;
 		else if (f.status === "pending") sum.pending++;
 		if (f.changed.length > 0) sum.edits++;
-		for (const p of f.changed)
+		for (const p of f.changes?.map((c) => c.path) ?? f.changed)
 			if (!seen.has(p)) {
 				seen.add(p);
 				sum.files.push(p);

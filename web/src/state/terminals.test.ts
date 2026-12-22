@@ -232,6 +232,24 @@ describe("TerminalHub 同步", () => {
 		expect(h.state().terminals.t1).toBeUndefined();
 	});
 
+	it("lost 终端「在此目录新开」：terminal_open 带原工作目录，不发任何输入", async () => {
+		const h = setup();
+		h.omp.terminals = [info("t1", { cwd: "/home/user/workspace/repo" })];
+		h.hub.setVisible(TID, true);
+		await vi.advanceTimersByTimeAsync(0);
+		h.omp.terminals = [];
+		h.hub.onLiveReset(TID);
+		await vi.advanceTimersByTimeAsync(1100);
+		const lost = h.state().terminals.t1;
+		expect(lost?.status).toBe("lost");
+		await h.hub.newShell(TID, lost?.info.cwd);
+		expect(h.omp.calls.at(-1)).toMatchObject({
+			type: "terminal_open",
+			cwd: "/home/user/workspace/repo",
+		});
+		expect(h.omp.count("terminal_input")).toBe(0);
+	});
+
 	it("用户关掉最后一个 shell 后不再自动新开", async () => {
 		const h = setup();
 		h.omp.terminals = [info("t1")];

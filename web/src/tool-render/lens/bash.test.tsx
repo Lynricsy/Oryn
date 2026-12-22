@@ -144,6 +144,94 @@ describe("bash 输出段的命令透镜（T11）", () => {
 		expect(screen.getByText("没有看到汇总行，结果不完整")).toBeInTheDocument();
 	});
 
+	const ok = "ok  \texample.com/shop/str\t0.002s";
+	const spotlight = {
+		tool: "bash",
+		steps: ["rank"],
+		inChars: 80,
+		inTokens: 28,
+		outChars: 30,
+		outTokens: 12,
+		savedTokens: 16,
+		original: {
+			url: "local://3.log",
+			lines: 3,
+			start: 1,
+			heat: "9--",
+			kept: [[1, 1]],
+		},
+	};
+
+	it.each([
+		["输出未收完", { outputIncomplete: true }, ok],
+		["Spotlight 脚注", {}, `${ok}\n\n[cut: local://3.log]`],
+		["Spotlight 保留首行", { spotlight }, ok],
+		["超时", { timedOut: true }, ok],
+		["取消", { cancelled: true }, ok],
+	] as const)("%s：可见包通过不代表全部通过", (_, details, text) => {
+		render(
+			<ToolView
+				name="bash"
+				args={{ command: "go test ./..." }}
+				defaultOpen
+				result={result(text, { exitCode: 0, ...details })}
+			/>,
+		);
+		expect(screen.getByText("example.com/shop/str")).toBeInTheDocument();
+		expect(screen.queryByText("全部通过")).toBeNull();
+		expect(screen.getByText(/输出被截断/)).toBeInTheDocument();
+	});
+
+	it.each([
+		["正常退出", { exitCode: 0 }, true],
+		[
+			"未采用裁切",
+			{ exitCode: 0, spotlight: { ...spotlight, holdout: true } },
+			true,
+		],
+		["退出码非零", { exitCode: 1 }, false],
+		["没有退出码", {}, false],
+	] as const)("%s：仅成功退出且输出完整才显示全部通过", (_, details, pass) => {
+		render(
+			<ToolView
+				name="bash"
+				args={{ command: "go test ./..." }}
+				defaultOpen
+				result={result(ok, details)}
+			/>,
+		);
+		expect(screen.getByText("example.com/shop/str")).toBeInTheDocument();
+		expect(screen.queryByText("全部通过") !== null).toBe(pass);
+	});
+
+	it("非 git 命令输出单行 Markdown 标题时显示原文", () => {
+		const { container } = render(
+			<ToolView
+				name="bash"
+				args={{ command: "cat summary.md" }}
+				defaultOpen
+				result={result("## Summary", { exitCode: 0 })}
+			/>,
+		);
+		expect(container.querySelector(".tv-lens")).toBeNull();
+		expect(screen.getByText("## Summary")).toBeInTheDocument();
+	});
+
+	it.each([0, 1])(
+		"git 单行分支头：退出码 %i 时按命令结果判断干净状态",
+		(exitCode) => {
+			render(
+				<ToolView
+					name="bash"
+					args={{ command: "git status -sb" }}
+					defaultOpen
+					result={result("## main", { exitCode })}
+				/>,
+			);
+			expect(screen.queryByText("工作区干净") !== null).toBe(exitCode === 0);
+		},
+	);
+
 	it("认不出的输出显示原文，没有视图切换", () => {
 		const { container } = render(
 			<ToolView

@@ -679,7 +679,10 @@ export const RightPanel = memo(function RightPanel({
 	// peer 模式下 threadTab 非 agent 时与 panelTab 同步，这里统一按 panelTab 显示；标签不在时先按信息标签显示
 	const shown: PanelTab = tabs.includes(tab) ? tab : "info";
 	// Changes 标签里打开了某一轮的改动回看（T02）时显示回看，关掉后回到相对基线的改动
-	const runReview = useUi((s) => s.runReview[threadId]);
+	const runReview = useUi((s) => {
+		const r = s.runReview[threadId];
+		return r?.dialog ? undefined : r;
+	});
 	useEffect(() => {
 		if (settled && !tabs.includes(tab)) uiStore.getState().setPanelTab("info");
 	}, [tab, tabs, settled]);

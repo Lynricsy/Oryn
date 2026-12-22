@@ -61,6 +61,11 @@ export interface PatchLine {
 	new?: number;
 	/** 所在 hunk 头的行下标；文件头（meta）没有 */
 	hunk?: number;
+	/**
+	 * 这一行之前两侧的「下一行」行号（插入点）。没有 `@@` 头的工具 diff（`toolPatchModel`）靠它定位只选了一侧时
+	 * 另一侧的位置；有 hunk 头的补丁可以不给（从 hunk 头推算）。
+	 */
+	at?: { old: number; new: number };
 }
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -181,6 +186,8 @@ export function patchSelection(
 	}
 	// 某侧没有选中行时，@@ 头里写插入点前一行、行数 0（与 git 一致）
 	const before = (side: ReviewSide): number => {
+		const at = lines[first]?.at;
+		if (at) return (side === "old" ? at.old : at.new) - 1;
 		const hunk = lines[first]?.hunk ?? 0;
 		for (let i = first - 1; i > hunk; i--) {
 			const n = side === "old" ? lines[i]?.old : lines[i]?.new;

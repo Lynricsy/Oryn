@@ -1051,13 +1051,44 @@ export const Transcript = memo(function Transcript({
 	const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
-	const toggleFold = useCallback((key: string) => {
-		setOpenFolds((prev) => {
-			const next = new Set(prev);
-			if (!next.delete(key)) next.add(key);
-			return next;
-		});
+	// 主人手动开合：暂停贴底跟随，以刚点的折叠行为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
+	// 展开的过程从它下面长出、不把它推出视口。主人自己滚动时放下锚点，滚回底部恢复跟随
+	const foldAnchor = useRef<{ key: string; top: number } | null>(null);
+	const foldLineTop = useCallback((key: string) => {
+		for (const node of scrollRef.current?.querySelectorAll<HTMLElement>(
+			"[data-fold-key]",
+		) ?? [])
+			if (node.dataset.foldKey === key) return node.getBoundingClientRect().top;
+		return null;
 	}, []);
+	const keepFoldAnchor = useCallback(() => {
+		const anchor = foldAnchor.current;
+		const el = scrollRef.current;
+		if (!anchor || !el) return;
+		const top = foldLineTop(anchor.key);
+		if (top !== null && Math.abs(top - anchor.top) > 0.5)
+			el.scrollTop += top - anchor.top;
+	}, [foldLineTop]);
+	const toggleFold = useCallback(
+		(key: string) => {
+			const top = foldLineTop(key);
+			if (top !== null) {
+				foldAnchor.current = { key, top };
+				stick.current = false;
+				// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
+				intentUntil.current = 0;
+				forwardUntil.current = 0;
+				cancelAnimationFrame(glide.current);
+				glide.current = 0;
+			}
+			setOpenFolds((prev) => {
+				const next = new Set(prev);
+				if (!next.delete(key)) next.add(key);
+				return next;
+			});
+		},
+		[foldLineTop],
+	);
 	const liveKey =
 		openTurn !== undefined && rows[openTurn]
 			? rowKeyOf(rows[openTurn] as BubbleRow)
@@ -1422,7 +1453,18 @@ export const Transcript = memo(function Transcript({
 		const movedUp = delta < -1;
 		lastTop.current = top;
 		const bottom = el.scrollHeight - top - el.clientHeight < 48;
-		if (bottom) stick.current = true;
+		// 折叠行锚点：主人自己滚动就放下；否则（测高补偿等非用户滚动）把折叠行放回原处，到底也不恢复跟随
+		if (foldAnchor.current) {
+			if (
+				now < intentUntil.current ||
+				now < forwardUntil.current ||
+				dragging.current ||
+				touching.current
+			)
+				foldAnchor.current = null;
+			else keepFoldAnchor();
+		}
+		if (bottom && !foldAnchor.current) stick.current = true;
 		else if (now < intentUntil.current || (dragging.current && movedUp))
 			stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
@@ -1456,7 +1498,7 @@ export const Transcript = memo(function Transcript({
 			travel.current = { dir, px: 0 };
 			report(dir < 0 ? "back" : "forward");
 		}
-	}, [scrollToEnd, syncVeilIdle]);
+	}, [scrollToEnd, syncVeilIdle, keepFoldAnchor]);
 
 	// 只观察、不拦截（被动监听）：哪些滚动出自用户往上 / 往下翻的动作
 	useEffect(() => {
@@ -1524,7 +1566,12 @@ export const Transcript = memo(function Transcript({
 	// 内容增长（新条目 / 流式增量 / 输入坞变高）时，贴底则跟随；行高重测走上面的 onResize。
 	// 输入坞变高（多行输入、软键盘）直接贴底：滑动的那几帧里最新内容会被输入坞盖住
 	onResize.current = () => {
-		if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
+		const el = scrollRef.current;
+		if (foldAnchor.current && el) {
+			keepFoldAnchor();
+			// 位置没变就没有滚动事件：展开后离了底，由这里亮出「回到底部」
+			setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+		} else if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
 	};
 	// 提交末尾（行位置与总高已写好）：丢掉本次读好的行高，行测高攒下的总高变化在这里贴底一次
 	useLayoutEffect(() => {
@@ -1590,6 +1637,7 @@ export const Transcript = memo(function Transcript({
 	const jumpToEnd = useCallback(
 		(mode: "jump" | "snap") => {
 			stick.current = true;
+			foldAnchor.current = null;
 			intentUntil.current = 0;
 			setAtBottom(true);
 			scrollToEnd(mode);
@@ -1895,6 +1943,7 @@ export const Transcript = memo(function Transcript({
 						{fold && (
 							// 整轮折叠行：挂在回合头下面，收起时本行其余内容只剩保留块（没有时行里只剩它，不留下边距）
 							<div
+								data-fold-key={fold.key}
 								style={{
 									marginBottom:
 										!foldOpen &&
