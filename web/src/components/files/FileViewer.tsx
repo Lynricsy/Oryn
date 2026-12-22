@@ -806,9 +806,11 @@ export function FileViewer({
 										})}
 							</div>
 						)}
-						<div className="text-faint text-xs tabular-nums">
-							{formatDateTime(loaded.entry.mtime)}
-						</div>
+						{loaded.entry.mtime > 0 && (
+							<div className="text-faint text-xs tabular-nums">
+								{formatDateTime(loaded.entry.mtime)}
+							</div>
+						)}
 						{onDownload && source.caps.download && (
 							<Button
 								size="sm"

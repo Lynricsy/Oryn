@@ -1,11 +1,13 @@
 /**
  * 应用内通知 toast（M5 计划 6.3）：右上角玻璃卡片，6s 自动消失（计时在通知 store 里）。
- * 点正文 → 跳到它的 `url` 并按 `readTargetOf` 标已读；× 只关闭。挂在 AppShell。
+ * 点正文 → 跳到它的 `url` 并按 `readTargetOf` 标已读（有没保存的内容或开着弹窗时先确认）；× 只关闭。挂在 AppShell，
+ * 弹窗开着时也能操作（`ToastLayer`）。
  * 最上面一张的右上角与屏幕圆角同心（`.dc-tr`，离边 12px），其余保持令牌圆角。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useIntentNavigation } from "../../lib/intent";
+import { leaveThen } from "../../lib/leave-page";
 import {
 	type AppNotification,
 	notificationsStore,
@@ -15,6 +17,7 @@ import {
 } from "../../state/notifications";
 import { Icon } from "../ui/icons";
 import { IconButton } from "../ui/primitives";
+import { ToastLayer, useToastFocusReturn } from "../ui/ToastLayer";
 import { kindIcon } from "./NotificationBell";
 
 function Toast({ n }: { n: AppNotification }) {
@@ -23,19 +26,23 @@ function Toast({ n }: { n: AppNotification }) {
 	const { title, body } = notificationText(n, t);
 	const kind = kindIcon(n.kind);
 	const store = notificationsStore.getState();
+	const ref = useToastFocusReturn();
 	return (
 		<div
+			ref={ref}
 			role="status"
 			className="glass pop-in dc-tr pointer-events-auto flex items-start gap-1 rounded-lg py-1.5 pr-1.5 pl-1 [--dc-gap:100vmax] [--dc-r:var(--r-lg)] first:[--dc-gap:0.75rem]"
 		>
 			<button
 				type="button"
 				className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md px-2 py-1 text-left"
-				onClick={() => {
-					store.dismissToast(n.id);
-					navigate(n.url);
-					void store.markRead(readTargetOf(n)).catch(() => {});
-				}}
+				onClick={() =>
+					leaveThen(t, () => {
+						store.dismissToast(n.id);
+						navigate(n.url);
+						void store.markRead(readTargetOf(n)).catch(() => {});
+					})
+				}
 			>
 				<Icon
 					name={kind.icon}
@@ -64,15 +71,18 @@ function Toast({ n }: { n: AppNotification }) {
 export function NotificationToasts(): ReactNode {
 	const { t } = useTranslation();
 	const toasts = useNotifications((s) => s.toasts);
-	if (toasts.length === 0) return null;
 	return (
-		<section
-			aria-label={t("notify.toastRegion")}
-			className="pointer-events-none fixed top-3 right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe"
-		>
-			{toasts.map((n) => (
-				<Toast key={n.id} n={n} />
-			))}
-		</section>
+		<ToastLayer id="toast-layer-notify">
+			{toasts.length > 0 && (
+				<section
+					aria-label={t("notify.toastRegion")}
+					className="pointer-events-none fixed top-3 right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe"
+				>
+					{toasts.map((n) => (
+						<Toast key={n.id} n={n} />
+					))}
+				</section>
+			)}
+		</ToastLayer>
 	);
 }

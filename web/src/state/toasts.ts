@@ -2,11 +2,14 @@
  * 操作结果的轻提示（toast）：「已移到最近删除」带撤销、「正在导出…」→「已导出」、恢复版本冲突等。
  * 与通知 toast（`state/notifications.ts`，服务端推来的通知）分开：这里只是本机操作的反馈，不进通知列表。
  * - 同一个 `id` 再次 `showToast` 就原地替换（进度 → 结果），计时重新开始。
- * - `busy` 的提示（进行中）不自动消失，等结果把它替换掉；其余 6 秒后消失。
+ * - `busy` 的提示（进行中）不自动消失，等结果把它替换掉；其余 6 秒后消失。开着弹窗时带操作的提示不消失，弹窗全部关闭后
+ *   重新计时：主人多半正忙着弹窗里的事，过一会儿才顾得上它。
+ * - 超出条数时先挤掉不带操作的。
  * 由 `components/ui/Toasts.tsx` 渲染，挂在 AppShell。
  */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { modalHosts, whenModalsClosed } from "../lib/modal";
 
 export const ACTION_TOAST_MS = 6_000;
 const MAX_TOASTS = 4;
@@ -14,6 +17,8 @@ const MAX_TOASTS = 4;
 export interface ToastAction {
 	label: string;
 	run(): void;
+	/** 会换到别的页面：页面上有没保存的内容或开着弹窗时先确认，取消则提示留着 */
+	leaves?: boolean;
 }
 
 export interface Toast {
@@ -65,16 +70,33 @@ export function showToast(input: ToastInput): string {
 	toastsStore.setState((s) => {
 		const at = s.toasts.findIndex((x) => x.id === id);
 		if (at >= 0) return { toasts: s.toasts.with(at, toast) };
-		return { toasts: [...s.toasts, toast].slice(-MAX_TOASTS) };
+		if (s.toasts.length < MAX_TOASTS) return { toasts: [...s.toasts, toast] };
+		const drop = Math.max(
+			0,
+			s.toasts.findIndex((x) => !x.action),
+		);
+		return { toasts: [...s.toasts.toSpliced(drop, 1), toast] };
 	});
 	clearTimeout(timers.get(id));
 	timers.delete(id);
-	if (!toast.busy)
-		timers.set(
-			id,
-			setTimeout(() => dismissToast(id), ACTION_TOAST_MS),
-		);
+	if (!toast.busy) expireLater(toast);
 	return id;
+}
+
+function expireLater(toast: Toast): void {
+	timers.set(
+		toast.id,
+		setTimeout(() => {
+			if (!toast.action || modalHosts().length === 0) {
+				dismissToast(toast.id);
+				return;
+			}
+			whenModalsClosed(() => {
+				// 这期间被关掉或替换的不再管
+				if (toastsStore.getState().toasts.includes(toast)) expireLater(toast);
+			});
+		}, ACTION_TOAST_MS),
+	);
 }
 
 export function useToasts(): Toast[] {
