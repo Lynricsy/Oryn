@@ -183,6 +183,10 @@ jobs:
       - name: Artifact 真浏览器探针
         working-directory: web
         run: bun run probe:artifact-browser
+      # 焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为（dev:mock，只用 Chromium，不重试）
+      - name: 网页浏览器回归用例
+        working-directory: web
+        run: bun run test:browser
 
   web:
     needs: changes
