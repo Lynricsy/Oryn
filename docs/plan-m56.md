@@ -117,6 +117,7 @@ artifact 没有比项目更细的可见性：「公开」设置只管对外链�
 | `/todo import`、`/todo export` | 控制面拒绝 |
 | 主人的附件 | `list_files`、`read_file`：只认本对话的与共享的文件，按 id，先脱敏再分页 |
 | 主人提及的 `thread://<id>` | `read_thread` |
+| 回复里的 `![说明](路径)` | 协调宿主上报的快照不采信。控制面按文件归属判断，只显示本对话附件与共享文件，字节取自文件库（见 [protocol.md「快照」](protocol.md#快照)） |
 | 所属项目的 artifact | `list_artifacts`、`read_artifact`、`read_artifact_comments`：只读，按当前绑定的项目，先脱敏再分页 |
 
 覆盖层盖得过主人的 `config.yml`，由真实 omp 的 `TestRealOmpSpaceNoHostFiles` 核对。
