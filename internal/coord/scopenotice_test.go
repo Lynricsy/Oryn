@@ -64,7 +64,7 @@ func leaveEnv(t *testing.T, inSpace bool) (e *env, sp apigen.Space, chat apigen.
 	return e, sp, e.spaceChat(sp), target
 }
 
-func (e *env) ask(chat apigen.Thread, id string) string {
+func (e *env) askThread(chat apigen.Thread, id string) string {
 	e.t.Helper()
 	details(e.t, e.call(chat, ToolSendMessage, `{"threadId":"`+id+`","message":"go"}`, true))
 	return e.report(id).Gen
@@ -98,7 +98,7 @@ func TestReportOutsideScope(t *testing.T) {
 				require.Eventually(t, func() bool { return !e.hasReport(target.ID) }, 5*time.Second, 10*time.Millisecond)
 			}
 
-			gen := e.ask(chat, target.ID)
+			gen := e.askThread(chat, target.ID)
 			d.leave(e, sp, target.ID)
 			e.endTurn(target.ID, gen, "REPLY-ONE")
 			consumed()
@@ -114,13 +114,13 @@ func TestReportOutsideScope(t *testing.T) {
 
 			d.goBack(e, sp, target.ID)
 			assert.Len(t, sc.sentTexts(), 1, "回到范围内不补送")
-			e.endTurn(target.ID, e.ask(chat, target.ID), "REPLY-THREE")
+			e.endTurn(target.ID, e.askThread(chat, target.ID), "REPLY-THREE")
 			consumed()
 			require.Len(t, sc.sentTexts(), 2)
 			assert.Contains(t, sc.sentTexts()[1], `"reply":"REPLY-THREE"`)
 			assert.NotContains(t, sc.sentTexts()[1], "REPLY-ONE")
 
-			gen = e.ask(chat, target.ID)
+			gen = e.askThread(chat, target.ID)
 			d.leave(e, sp, target.ID)
 			e.endTurn(target.ID, gen, "REPLY-FOUR")
 			consumed()
@@ -141,7 +141,7 @@ func TestQuestionOutsideScope(t *testing.T) {
 		}
 		return sc.deliver(ctx, id, m, ack)
 	}
-	gen := e.ask(chat, target.ID)
+	gen := e.askThread(chat, target.ID)
 	d.leave(e, sp, target.ID)
 	for range 2 {
 		e.c.repMu.Lock()
@@ -163,7 +163,7 @@ func TestScopeNoticeRetried(t *testing.T) {
 	e, sp, chat, target := leaveEnv(t, d.inSpace)
 	sc := &reportScript{steps: []string{"sync_fail", "ack_fail", "ack"}}
 	e.c.autoDeliver = sc.deliver
-	gen := e.ask(chat, target.ID)
+	gen := e.askThread(chat, target.ID)
 	d.leave(e, sp, target.ID)
 	e.endTurn(target.ID, gen, "REPLY-TEXT")
 	for n := 2; n <= 3; n++ {
@@ -191,7 +191,7 @@ func TestReportOutsideScopeWithUnreadableSecret(t *testing.T) {
 			e.c.autoDeliver = sc.deliver
 			src := &fakeReadSecrets{err: readErr}
 			e.c.SetReadSecrets(src, src)
-			gen := e.ask(chat, target.ID)
+			gen := e.askThread(chat, target.ID)
 			d.leave(e, sp, target.ID)
 			e.endTurn(target.ID, gen, "REPLY-TEXT")
 			require.Eventually(t, func() bool { return !e.hasReport(target.ID) }, 5*time.Second, 10*time.Millisecond)
@@ -210,7 +210,7 @@ func TestReplyOutsideScope(t *testing.T) {
 				_, err := e.c.onThreadSend(e.ctx, *target.OrbID, raw(apigen.LinkCtlThreadSendParams{ThreadID: target.ID, Target: chat.ID, Message: msg}))
 				return err
 			}
-			e.ask(chat, target.ID)
+			e.askThread(chat, target.ID)
 			e.sent()
 			d.leave(e, sp, target.ID)
 			for range 2 {
