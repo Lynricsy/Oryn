@@ -41,7 +41,8 @@ export interface QuestionAnswer {
 	custom: string;
 }
 
-type Answers = Record<string, QuestionAnswer>;
+/** 按题目 id 存；id 由 agent 起，可能与对象原型上的名字相同（如 `constructor`），所以用 Map。 */
+type Answers = ReadonlyMap<string, QuestionAnswer>;
 
 export const EMPTY: QuestionAnswer = { selected: [], custom: "" };
 
@@ -55,7 +56,7 @@ function askResponse(req: AskRequest, answers: Answers): ExtensionUiResponse {
 			type: "extension_ui_response",
 			id: req.id,
 			answers: req.questions.map((q) => {
-				const a = answers[q.id] ?? EMPTY;
+				const a = answers.get(q.id) ?? EMPTY;
 				return a.custom.trim()
 					? {
 							id: q.id,
@@ -71,7 +72,7 @@ function askResponse(req: AskRequest, answers: Answers): ExtensionUiResponse {
 		askDialog: {
 			kind: "submit",
 			results: (req.questions as AskQuestion[]).map((q) => {
-				const a = answers[q.id] ?? EMPTY;
+				const a = answers.get(q.id) ?? EMPTY;
 				return {
 					id: q.id,
 					question: q.question,
@@ -199,16 +200,16 @@ export function AskBody({
 }) {
 	const { t } = useTranslation();
 	const questions = req.questions as AskQuestion[];
-	const [answers, setAnswers] = useState<Answers>({});
-	const complete = questions.every((q) => isAnswered(answers[q.id]));
+	const [answers, setAnswers] = useState<Answers>(() => new Map());
+	const complete = questions.every((q) => isAnswered(answers.get(q.id)));
 	return (
 		<div className="flex flex-col gap-4">
 			{questions.map((q) => (
 				<QuestionBlock
 					key={q.id}
 					q={q}
-					value={answers[q.id] ?? EMPTY}
-					onChange={(v) => setAnswers((prev) => ({ ...prev, [q.id]: v }))}
+					value={answers.get(q.id) ?? EMPTY}
+					onChange={(v) => setAnswers((prev) => new Map(prev).set(q.id, v))}
 				/>
 			))}
 			<div className="flex justify-end">
@@ -256,14 +257,14 @@ export function AskStepper({
 		const saved = drafts.get(threadId);
 		return saved?.reqId === req.id
 			? saved.draft
-			: { answers: {}, step: 0, editing: false };
+			: { answers: new Map(), step: 0, editing: false };
 	});
 	useEffect(() => {
 		drafts.set(threadId, { reqId: req.id, draft });
 	}, [threadId, req.id, draft]);
 	const { answers, step, editing } = draft;
 	const question = questions[step];
-	const ready = question !== undefined && isAnswered(answers[question.id]);
+	const ready = question !== undefined && isAnswered(answers.get(question.id));
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	/** 换步后要聚焦的元素；只有主人在卡里换步才设，挂载时不抢焦点 */
@@ -346,11 +347,11 @@ export function AskStepper({
 					<QuestionBlock
 						stepped
 						q={question}
-						value={answers[question.id] ?? EMPTY}
+						value={answers.get(question.id) ?? EMPTY}
 						onChange={(v) =>
 							setDraft((d) => ({
 								...d,
-								answers: { ...d.answers, [question.id]: v },
+								answers: new Map(d.answers).set(question.id, v),
 							}))
 						}
 					/>
@@ -364,7 +365,7 @@ export function AskStepper({
 							{t("ui.askSteps.reviewTitle")}
 						</h4>
 						{questions.map((q, i) => {
-							const a = answers[q.id] ?? EMPTY;
+							const a = answers.get(q.id) ?? EMPTY;
 							const summary = [...a.selected, a.custom.trim()]
 								.filter(Boolean)
 								.join("\n");
@@ -424,7 +425,7 @@ export function AskStepper({
 				) : (
 					<Button
 						variant="accent"
-						disabled={!questions.every((q) => isAnswered(answers[q.id]))}
+						disabled={!questions.every((q) => isAnswered(answers.get(q.id)))}
 						onClick={() => answer(askResponse(req, answers))}
 					>
 						{t("common.submit")}

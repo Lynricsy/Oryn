@@ -1,7 +1,7 @@
 /**
  * ask / askDialog 的提交载荷：内联快照由改成分步填写之前的平铺界面（`750b5ef1`）生成，分步界面填同样的内容必须逐字段一致。
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AskQuestion } from "../../omp/types";
 import { answerUi } from "../../state/actions";
@@ -231,3 +231,52 @@ it("只有一个问题的 askDialog", () => {
 		}
 	`);
 });
+
+it.each(["ask", "askDialog"] as const)(
+	"%s：题目 id 与对象原型上的名字相同也照常作答",
+	(method) => {
+		const odd: AskQuestion[] = ["constructor", "__proto__", "toString"].map(
+			(id, i) => ({
+				id,
+				question: `第 ${i} 题`,
+				options: [{ label: `选项${i}` }],
+			}),
+		);
+		const [single] = odd;
+		render(
+			<UiRequestCard
+				threadId="T-odd"
+				queued={0}
+				req={{
+					type: "extension_ui_request",
+					id: `odd-${method}`,
+					method,
+					questions: [single as AskQuestion],
+				}}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+		pick("选项0");
+		fireEvent.click(screen.getByRole("button", { name: "提交" }));
+		expect(JSON.stringify(vi.mocked(answerUi).mock.calls[0]?.[1])).toContain(
+			'"id":"constructor"',
+		);
+		cleanup();
+
+		render(
+			<UiRequestCard
+				threadId="T-odd"
+				queued={0}
+				req={{
+					type: "extension_ui_request",
+					id: `odd-many-${method}`,
+					method,
+					questions: odd,
+				}}
+			/>,
+		);
+		// 都没答：走到汇总页，不能提交
+		for (let i = 0; i < odd.length; i++) next();
+		expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+	},
+);

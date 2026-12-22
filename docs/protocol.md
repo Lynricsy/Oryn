@@ -6875,7 +6875,7 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - `GET /api/v1/orbs/{id}/proc/top?limit=10&sort=cpu` 通过 `fs` 流请求 orbd 的 `GET /proc/top`（hello 能力 `proc`）。不唤醒、不续期；未就绪返回 `409 orb_not_ready`。不在本机 runner、协调宿主或临时沙箱提供全机进程列表。
 - `limit` 默认为 10，超过 50 按 50 处理；`sort=cpu`（默认）或 `sort=rss`。非正整数或未知排序返回 400。按指定指标降序，同值按另一指标降序、PID 升序。
 - 每次请求间隔 1 秒读取两次 `/proc/<pid>/stat`，不在后台持续采样。`cpuPct` 是用户态和内核态时间增量除以实际间隔的百分比，单核占满为 100；新出现或 PID 被复用的进程记 0。`rssBytes` 是第二次采样的常驻内存字节数。已退出或无法读取的进程不列出。
-- 响应示例：`{"processes":[{"pid":42,"name":"node","owner":{"kind":"service","serviceName":"web"},"cpuPct":125,"rssBytes":67108864}]}`。只取内核进程名 `comm`，不返回命令行、参数或终端标题，没有显示参数的开关。
+- 响应示例：`{"processes":[{"pid":42,"name":"node","owner":{"kind":"service","serviceName":"web"},"cpuPct":125,"rssBytes":67108864}]}`。`name` 是 `/proc/<pid>/exe` 指向的可执行文件名，脚本显示为解释器（如 `node`）；读不到时（其他用户的进程、匿名内存文件）为空串。不用进程能自己改写的 `comm`，不返回命令行、参数或终端标题，没有显示参数的开关。
 - `owner` 沿父进程链归因：受管服务 `service` 带 `serviceName`；Core 主进程 `agent`、后台子进程 `background`、终端 `terminal` 带 `threadId`。能在 Core 的活跃终端列表中匹配的终端及后台命令另带 `terminalId`，列表未及时返回时根据控制终端区分子进程。其他进程为 `{"kind":"other"}`。
 - Web 调用 `getOrbProcTop(orbId, { sort: "rss", limit: 10 }, signal)`。一次调用只请求一份排行；关闭面板时取消请求并停止发起新请求。
 

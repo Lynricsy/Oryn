@@ -155,6 +155,10 @@ describe("Markdown 既有元素", () => {
 		expect(link).not.toHaveAttribute("target");
 		fireEvent.click(link);
 		expect(scroll).toHaveBeenCalledTimes(1);
+		document.documentElement.dataset.motion = "reduce";
+		fireEvent.click(container.querySelector("sup a") as HTMLElement);
+		delete document.documentElement.dataset.motion;
+		expect(scroll.mock.lastCall?.[0]).toMatchObject({ behavior: "auto" });
 		expect(container.querySelector("sup a")).toHaveAttribute(
 			"data-footnote-ref",
 		);
