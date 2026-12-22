@@ -26,6 +26,8 @@ var (
 	mutateRules = []rule{{30, 10 * time.Minute}, {200, 24 * time.Hour}}
 	// fileRules 覆盖线程文件与项目 Agent 配置工具（键 `<对话>|file`）。
 	fileRules = []rule{{120, 10 * time.Minute}}
+	// spaceWakeRules 限制 Space 协调者看线程产出时唤醒 orb 的次数（键 `space|<Space>|wake`），只计真正引起的唤醒。
+	spaceWakeRules = []rule{{30, time.Hour}}
 	// shareRules 覆盖对外分享类工具（键 `<对话>|share`）。
 	shareRules = []rule{{10, 10 * time.Minute}}
 	// followAddRules 覆盖 orb 内的 follow.add（键 `<线程>|follow_add`）。
@@ -54,6 +56,12 @@ func newLimiter() *limiter { return &limiter{hits: map[string][]time.Time{}} }
 
 // allow 在 key 的全部规则都未超限时记一次并返回 true。
 func (l *limiter) allow(key string, now time.Time, rules []rule) bool {
+	ok, _ := l.take(key, now, rules)
+	return ok
+}
+
+// take 同 allow；超限时另返回最早能再记一次的时间。
+func (l *limiter) take(key string, now time.Time, rules []rule) (bool, time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var longest time.Duration
@@ -68,6 +76,7 @@ func (l *limiter) allow(key string, now time.Time, rules []rule) bool {
 		}
 	}
 	hs = keep
+	var retry time.Time
 	for _, r := range rules {
 		n := 0
 		for _, h := range hs {
@@ -76,10 +85,16 @@ func (l *limiter) allow(key string, now time.Time, rules []rule) bool {
 			}
 		}
 		if n >= r.n {
-			l.hits[key] = hs
-			return false
+			// hs 按时间递增：倒数第 r.n 次滑出窗口后才有空位
+			if at := hs[len(hs)-r.n].Add(r.window); at.After(retry) {
+				retry = at
+			}
 		}
 	}
+	if !retry.IsZero() {
+		l.hits[key] = hs
+		return false, retry
+	}
 	l.hits[key] = append(hs, now)
-	return true
+	return true, time.Time{}
 }

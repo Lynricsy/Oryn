@@ -20,6 +20,8 @@ M19 的 D10 规定“新权限只给全局助手，Space 协调者的现有工�
 
 继续不给：公网、MCP、技能、写线程文件、删除、改设置或密钥、触达 runner。
 
+第二档只看得到线程的工作目录与关联仓库，看不到 orb 的 `$HOME` 其余部分：那里有凭据文件，其中的值控制面不一定登记过。只计真正引起的唤醒，读取不算用户交互。
+
 可操作范围收窄为：本 Space 的线程，加上 Space 所属项目的线程。范围按当前归属判断：线程离开之后，之前登记的回报与回话不再带内容，协调者设在它上面的定时自动暂停（见 [protocol.md「Space 协调者的可访问范围」](protocol.md#space-协调者的可访问范围)）。所有以线程为目标的工具统一经 `resolveTarget` 校验。
 
 两点有意保留的行为：
@@ -65,7 +67,8 @@ M19 之前就有的 `create_thread`、`send_message`、`archive_thread`、`set_s
 
 - 密钥轮换或删除后，控制面不再持有旧值。旧值若已写进历史条目、标题、定时提示词等处，又不像常见格式，协调者会读到明文。`TestKnownLimitationRetiredSecretStaysVisible` 用合成值固定了这个现状。#223 只拦新的转交，不处理已有数据；线上历史数据没有查过，是否清理由主人决定。
 - 经 base64、hex 等变换后的值认不出来；JSON 转义与百分号编码各只解一层。
-- 多行密钥里不足 20 字符的行、分隔线与 PEM 首尾行单独出现时不遮，免得误伤普通文本；整段出现时（可带行号、CRLF）全部遮住。
+- 多行密钥里不足 20 字符的行、分隔线与 PEM 首尾行单独出现时不遮，免得误伤普通文本；整段出现时（可带行号、CRLF）全部遮住。diff 里另外遮住贴着 hunk 边界的残段。
+- 没有登记过的私钥，diff 只露出中间几行、两端的 BEGIN / END 都不在时认不出来。
 - 项目里标为“不保密”的环境变量不脱敏。
 
 ### 缩小旧值缺口的办法（只评估，未实现）
@@ -116,6 +119,7 @@ artifact 没有比项目更细的可见性：「公开」设置只管对外链�
 | `/todo import`、`/todo export` | 控制面拒绝 |
 | 主人的附件 | `list_files`、`read_file`：只认本对话的与共享的文件，按 id，先脱敏再分页 |
 | 主人提及的 `thread://<id>` | `read_thread` |
+| 回复里的 `![说明](路径)` | 协调宿主上报的快照不采信。控制面按文件归属判断，只显示本对话附件与共享文件，字节取自文件库（见 [protocol.md「快照」](protocol.md#快照)） |
 | 所属项目的 artifact | `list_artifacts`、`read_artifact`、`read_artifact_comments`：只读，按当前绑定的项目，先脱敏再分页 |
 
 覆盖层盖得过主人的 `config.yml`，由真实 omp 的 `TestRealOmpSpaceNoHostFiles` 核对。
@@ -129,6 +133,7 @@ artifact 没有比项目更细的可见性：「公开」设置只管对外链�
 | R | 本文与 `internal/redact`，接入现有读出口 |
 | A | `read_thread` 分段续读，不再静默截断 |
 | B | `read_thread_activity`、`get_thread_status`、`list_threads` 的 `detail`；回报写明续读位置与丢弃数（第一档） |
+| C | 看线程的产出：列文件、读文件、看 diff（第二档） |
 | D1 | Space 笔记（第三档） |
 | G3 | 只读查看所属项目的 artifact（第一档） |
 

@@ -28,10 +28,34 @@ func (a ThreadFiles) SnapshotSource(ctx context.Context, threadID, target string
 	if err != nil {
 		return threads.LibrarySource{}, err
 	}
-	if !f.Bound || (f.Scope != ScopeShared && f.ThreadID != threadID) || SandboxPath(f) != target {
+	if !f.Bound || !f.VisibleTo(threadID) || SandboxPath(f) != target {
 		return threads.LibrarySource{}, ErrForbidden
 	}
-	return threads.LibrarySource{Path: a.S.path(id), SHA256: f.Sha256, Size: f.Size}, nil
+	return a.source(f), nil
+}
+
+// ReplySource 判断对话 threadID 的回复能否显示 target 指的文件，能则给出控制面上的字节来源。target 只用来取出文件 id
+// 与核对写法，从不当作路径打开；能不能显示由文件归属决定（VisibleTo），与路径里写的是哪个对话无关。
+//
+// 认两种写法：共享时的 ~/library/shared/<id>/<name> 与所属对话的 ~/library/threads/<threadId>/<id>/<name>——文件的共享
+// 状态会变，附件块给出的旧写法要继续认。其余写法（`..`、绝对路径、file:、编码过的）、不存在的与没有权限的一律
+// ok=false，不区分原因；err 只表示查库失败。
+func (a ThreadFiles) ReplySource(ctx context.Context, threadID, target string) (threads.LibrarySource, bool, error) {
+	f, err := a.S.Visible(ctx, threadID, path.Base(path.Dir(target)))
+	if errors.Is(err, ErrNotFound) {
+		return threads.LibrarySource{}, false, nil
+	}
+	if err != nil {
+		return threads.LibrarySource{}, false, err
+	}
+	if !f.Bound || (target != sharedPath(f) && (f.ThreadID == "" || target != conversationPath(f))) {
+		return threads.LibrarySource{}, false, nil
+	}
+	return a.source(f), true, nil
+}
+
+func (a ThreadFiles) source(f File) threads.LibrarySource {
+	return threads.LibrarySource{Path: a.S.path(f.ID), SHA256: f.Sha256, Size: f.Size}
 }
 
 // BindTx 在 q 的事务里把文件绑定到对话，按 ids 顺序返回附件块要列出的文件（Path 为沙箱内路径）。

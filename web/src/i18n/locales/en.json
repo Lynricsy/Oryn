@@ -8233,6 +8233,9 @@
 		"detachNew": "Don't add to this Space",
 		"new": "New Space",
 		"edit": "Edit Space",
+		"discardTitle": "Discard changes to “{{name}}”?",
+		"discardBody": "Your changes haven't been saved. They will be lost if you discard them.",
+		"discard": "Discard changes",
 		"name": "Name",
 		"nameHint": "For example “Ship 2.0”",
 		"nameTaken": "A Space with that name already exists",
@@ -11235,6 +11238,8 @@
 		"openInFiles": "Open in Files",
 		"open": "Open",
 		"download": "Download",
+		"libraryOnly": "Can't be shown: only attachments of this conversation and shared files",
+		"libraryOnlyNamed": "{{name}} (can't be shown: only attachments of this conversation and shared files)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {

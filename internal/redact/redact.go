@@ -98,7 +98,16 @@ type needle struct {
 }
 
 // Redactor 按格式与按值脱敏。nil 的 Redactor 原样返回文本（不需要脱敏的调用方）。
-type Redactor struct{ needles []needle }
+type Redactor struct {
+	needles []needle
+	// multi 是多行值的各行（去掉首尾空白），Diff 用它认出被 hunk 边界切断的值。
+	multi []multiline
+}
+
+type multiline struct {
+	id    string
+	lines []string
+}
 
 // New 建一个 Redactor。每个值除原文外还匹配它的 JSON 转义与百分号编码形态（各种等价写法由 Text 解码后匹配），多行值另
 // 按行匹配：整段（各行可以带行号、换了缩进或换行符），以及够长的单独一行。
@@ -132,6 +141,7 @@ func New(vals []Value) *Redactor {
 				}
 			}
 			r.needles = append(r.needles, needle{id: v.ID, text: lines[0], rest: lines[1:]})
+			r.multi = append(r.multi, multiline{v.ID, lines})
 		}
 	}
 	return r
@@ -345,6 +355,19 @@ func (r *Redactor) Text(s string) string {
 	if r == nil || s == "" {
 		return s
 	}
+	return mask(s, merge(r.spans(s)), false)
+}
+
+// Lines 同 Text，但行数不变：跨行的命中在每一行各留一个占位符，脱敏之后再按行号选行不会错位。
+func (r *Redactor) Lines(s string) string {
+	if r == nil || s == "" {
+		return s
+	}
+	return mask(s, merge(r.spans(s)), true)
+}
+
+// spans 找出 s 里的全部命中（未排序，可能重叠）。
+func (r *Redactor) spans(s string) []span {
 	var spans []span
 	if len(r.needles) > 0 {
 		spans = r.find(view{text: s}, spans)
@@ -362,12 +385,13 @@ func (r *Redactor) Text(s string) string {
 			}
 		}
 	}
-	if len(spans) == 0 {
-		return s
-	}
+	return spans
+}
+
+// merge 按位置排序并合并重叠的命中，没有 id 的写成 formatLabel。
+func merge(spans []span) []span {
 	slices.SortStableFunc(spans, func(a, b span) int { return a.from - b.from })
-	var b strings.Builder
-	last := 0
+	out := spans[:0]
 	for i := 0; i < len(spans); {
 		cur := spans[i]
 		for i++; i < len(spans) && spans[i].from < cur.to; i++ {
@@ -379,9 +403,34 @@ func (r *Redactor) Text(s string) string {
 		if cur.id == "" {
 			cur.id = formatLabel
 		}
-		b.WriteString(s[last:cur.from])
-		b.WriteString("[REDACTED:" + cur.id + "]")
-		last = cur.to
+		out = append(out, cur)
+	}
+	return out
+}
+
+// mask 把 s 里的命中（已合并）换成占位符；keepLines 时跨行的命中保留换行，每个非空行各写一个占位符。
+func mask(s string, spans []span, keepLines bool) string {
+	if len(spans) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, sp := range spans {
+		label := "[REDACTED:" + sp.id + "]"
+		b.WriteString(s[last:sp.from])
+		b.WriteString(label)
+		if keepLines {
+			for i, line := range strings.Split(s[sp.from:sp.to], "\n") {
+				if i == 0 {
+					continue
+				}
+				b.WriteByte('\n')
+				if strings.TrimSpace(line) != "" {
+					b.WriteString(label)
+				}
+			}
+		}
+		last = sp.to
 	}
 	b.WriteString(s[last:])
 	return b.String()
