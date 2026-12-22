@@ -155,13 +155,10 @@ export function McpAuthorizeError({ error }: { error: unknown }): ReactNode {
 	);
 }
 
-/** 授权回调结果（?authorized= / ?error=）：只在进入页面时读一次，随后清掉 query，提示留在本地状态里。 */
-function McpOAuthNotice({
-	servers,
-}: {
-	servers: McpOAuthServer[] | undefined;
-}): ReactNode {
+/** 授权回调结果（?authorized= / ?error=）：只在进入页面时读一次，随后清掉 query，提示留在本地状态里。放在页首。 */
+export function McpOAuthNotice(): ReactNode {
 	const { t } = useTranslation();
+	const servers = useMcpOAuthServers().data?.servers;
 	const [params] = useSearchParams();
 	const navigate = useNavigate();
 	const [notice] = useState(() => mcpCallbackNotice(params));
@@ -718,40 +715,48 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 	);
 }
 
-export default function McpOAuthSettings(): ReactNode {
+/** OAuth 服务器组：授权、客户端登记与手动回调。 */
+export function McpOAuthGroup(): ReactNode {
 	const { t } = useTranslation();
 	const list = useMcpOAuthServers();
 	return (
+		<Group title={t("mcpOAuth.title")}>
+			{list.isPending ? (
+				<GroupPanel>
+					<Spinner />
+				</GroupPanel>
+			) : list.isError ? (
+				<GroupPanel>
+					<ErrorText error={list.error} />
+				</GroupPanel>
+			) : list.data.servers.length === 0 ? (
+				<GroupPanel>
+					<p className="text-[13px] text-muted" data-testid="mcp-oauth-empty">
+						{t("mcpOAuth.empty")}
+					</p>
+					<p className="text-[13px] text-muted">{t("mcpOAuth.emptyHint")}</p>
+					<pre className="overflow-x-auto rounded-sm bg-inset px-3 py-2 font-mono text-fg text-xs">
+						{EXAMPLE}
+					</pre>
+				</GroupPanel>
+			) : (
+				<GroupList>
+					{list.data.servers.map((s) => (
+						<ServerRow key={s.key} server={s} />
+					))}
+				</GroupList>
+			)}
+			<GroupNote>{t("mcpOAuth.hint")}</GroupNote>
+		</Group>
+	);
+}
+
+/** 只有 OAuth 部分（回调提示 + OAuth 组）；「设置 → MCP 服务器」页在两者之间放全局服务器组。 */
+export default function McpOAuthSettings(): ReactNode {
+	return (
 		<>
-			<McpOAuthNotice servers={list.data?.servers} />
-			<Group title={t("mcpOAuth.title")}>
-				{list.isPending ? (
-					<GroupPanel>
-						<Spinner />
-					</GroupPanel>
-				) : list.isError ? (
-					<GroupPanel>
-						<ErrorText error={list.error} />
-					</GroupPanel>
-				) : list.data.servers.length === 0 ? (
-					<GroupPanel>
-						<p className="text-[13px] text-muted" data-testid="mcp-oauth-empty">
-							{t("mcpOAuth.empty")}
-						</p>
-						<p className="text-[13px] text-muted">{t("mcpOAuth.emptyHint")}</p>
-						<pre className="overflow-x-auto rounded-sm bg-inset px-3 py-2 font-mono text-fg text-xs">
-							{EXAMPLE}
-						</pre>
-					</GroupPanel>
-				) : (
-					<GroupList>
-						{list.data.servers.map((s) => (
-							<ServerRow key={s.key} server={s} />
-						))}
-					</GroupList>
-				)}
-				<GroupNote>{t("mcpOAuth.hint")}</GroupNote>
-			</Group>
+			<McpOAuthNotice />
+			<McpOAuthGroup />
 		</>
 	);
 }
