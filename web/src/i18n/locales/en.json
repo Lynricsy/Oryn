@@ -8175,20 +8175,20 @@
 		"notes": {
 			"title": "Notes",
 			"owner": "My notes",
-			"ownerHint": "Guidance for the coordinator, just like the goal. Only you can change it. After you save, the coordinator restarts with it once idle; it doesn't start working on its own.",
+			"ownerHint": "Guidance for the coordinator, just like the goal. Only you can change it. After you save, the coordinator restarts with it once idle; it doesn't start working on its own. Don't put secrets here: the global assistant and Bots can read this text as is, with secrets unmasked.",
 			"ownerEmpty": "Nothing yet. Put agreements, preferences and standing requests here.",
 			"ownerChanged": "These notes were changed elsewhere while you were editing. They now say:",
 			"useLatest": "Discard my changes",
 			"overwrite": "Overwrite with mine",
 			"coordinator": "Coordinator's notes",
-			"coordinatorHint": "Plans and decisions the coordinator wrote down, loaded each time it starts. They may quote thread content, so they count as reference, not as your instructions.",
+			"coordinatorHint": "Plans and decisions the coordinator wrote down, loaded each time it starts. They may quote thread content, so they count as reference, not as your instructions. The global assistant and Bots can read them as is, with secrets unmasked. The activity log keeps the first 200 characters of every rewrite for 90 days; clearing the notes doesn't remove them.",
 			"coordinatorEmpty": "The coordinator hasn't written any notes.",
 			"coordinatorChanged": "The coordinator just rewrote its notes, so nothing was cleared. Read the new text, then try again.",
 			"view": "View",
 			"openLabel": "{{action}}: {{title}}",
 			"clear": "Clear",
 			"clearConfirm": "Clear the coordinator's notes?",
-			"clearConfirmBody": "This can't be undone. The chat is not affected.",
+			"clearConfirmBody": "This can't be undone. The chat is not affected, and the activity log still keeps the first 200 characters of every rewrite for 90 days.",
 			"tooLong": "At most {{limit}} characters"
 		},
 		"progress": {
