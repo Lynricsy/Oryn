@@ -1546,7 +1546,7 @@ ORYN_AGY_LIVE=1 ORYN_AGY_DIR=/var/lib/oryn-antigravity \
 
 artifact 帧（`a-<令牌>.oryn.ling.plus`）与发布页（`p-<slug>.oryn.ling.plus`）运行在不透明源里，CSP 用显式的自身源。改动帧响应头后在 `web/` 跑 `bun run probe:artifact-browser`：它用 WebKit 与 Chromium 打开真实的查看器、网页 artifact 与发布页（CI 的 go 任务也会跑）。只在 Chromium 里验证会漏掉 Safari 与 macOS / iOS App 的问题。
 
-网页本身的 CSP 在 `internal/webui/webui.go`。改动它，或新增读取 `blob:` / `data:`、worker、WebAssembly、字体、下载的界面后，在 `web/` 跑 `bun run probe:web-csp`（先 `make web`）：它起一套真实的 orynd（假 agent），用 Chromium 走完各功能，出现 CSP 违规或功能不可用就失败，CI 也会跑。`dev:mock` 没有服务端，测不出这类问题。
+网页本身的 CSP 写在 `internal/webui/csp.txt`（每行一条指令）。改动它，或新增读取 `blob:` / `data:`、worker、WebAssembly、字体、下载的界面后，在 `web/` 跑 `bun run probe:web-csp`（先 `make web`）：它起一套真实的 orynd（假 agent），用 Chromium 走完各功能，出现 CSP 违规或功能不可用就失败，CI 也会跑。开发服务器与 `vite preview` 读同一份策略（`web/vite.csp.ts`），会直接拦截；`dev:mock` 只在控制台报告、不拦截（`fetch` 除外），以探针结果为准。
 
 升级流程：在 `/root/Oryn/src` 检出目标提交并放好与 `core/source.json` 哈希一致的 `build/core/x64/omp`，改 `ops/build-production.sh` 头部的提交、版本、基础镜像与目标镜像，运行它（只构建与离线冒烟，不碰运行中的服务）；再改 `ops/install-production.sh` 头部的版本与镜像并运行：停控制面与 provider，先把 `data/` 整目录归档、把 `bin/`、`lib/`、`etc/` 原样（保留属主、权限与 ACL）拷到 `backups/pre-<版本>/`，然后才改 `etc/provider.yaml` 的 `image` 并安装新产物，启动后数据库迁移随 orynd 自动执行。备份只收紧备份根目录（0700），里面的文件保持原权限：`decision-rerank` 以动态非特权账号运行，拷回的二进制必须仍是 0755。
 
