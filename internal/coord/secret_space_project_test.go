@@ -116,3 +116,37 @@ func TestSpaceProjectChangeDropsSecretRefs(t *testing.T) {
 		})
 	}
 }
+
+// 引用原本解析到全局密钥，而新项目有同名密钥：项目优先于全局，留着引用就会改指新项目的密钥，所以同样要主人重新引用。
+// 新项目没有同名密钥时引用保留。
+func TestSpaceProjectChangeDropsShadowedGlobalRefs(t *testing.T) {
+	const globalValue, betaValue, otherValue = "Zq7-synthetic-global-3", "Zq7-synthetic-beta-44pWm", "Zq7-synthetic-other-5"
+	e := newEnv(t, true)
+	cs := e.useChatSecrets()
+	alpha, beta := e.project("alpha"), e.project("beta")
+	sp := e.space("s", alpha)
+	chat := e.spaceChat(sp)
+	e.refer(cs, chat, secrets.ChatCreate{Value: globalValue, Scope: secrets.ChatScopeGlobal, Name: "shared-key"})
+	for _, req := range []secrets.ChatCreate{
+		{Value: otherValue, Scope: secrets.ChatScopeGlobal, Name: "other-key"},
+		{Value: betaValue, Scope: secrets.ChatScopeProject, Name: "shared-key", ProjectID: beta},
+	} {
+		_, _, err := cs.Create(e.ctx, req)
+		require.NoError(t, err)
+	}
+	held := func(mentions ...string) []string {
+		t.Helper()
+		vals, err := cs.ThreadSecrets(e.ctx, chat.ID, mentions)
+		require.NoError(t, err)
+		var out []string
+		for _, v := range vals {
+			out = append(out, v.Value)
+		}
+		return out
+	}
+	require.ElementsMatch(t, []string{globalValue, otherValue}, held("other-key"))
+	_, err := e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{ProjectID: &beta})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{otherValue}, held(), "新项目的同名密钥不能未经重新引用就给协调者")
+	assert.ElementsMatch(t, []string{otherValue, betaValue}, held("shared-key"), "重新引用后按新项目解析")
+}

@@ -172,7 +172,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if projectChanged {
 			// 引用只记密钥名：不删的话，新项目的同名密钥会未经主人重新引用就注册给协调者
-			if err := q.DropSpaceProjectSecretRefs(ctx, id); err != nil {
+			if err := q.DropSpaceProjectSecretRefs(ctx, db.DropSpaceProjectSecretRefsParams{SpaceID: id, NextProjectID: next.ProjectID}); err != nil {
 				return err
 			}
 		}
