@@ -668,8 +668,11 @@ export function FileDiff({
 			let anchor: { side: ReviewSide; line: number } | null = null;
 			for (let i = Math.max(from, to); i >= Math.min(from, to); i--) {
 				const p = model.lines[i];
-				if (side && p?.[side] === undefined) continue;
-				if (p?.new !== undefined) anchor = { side: "new", line: p.new };
+				if (side) {
+					// 并排拖选：上下文行两侧都有，也按拖选的那一侧锚定，引用原文才不会带上另一栏的改动
+					const line = p?.[side];
+					if (line !== undefined) anchor = { side, line };
+				} else if (p?.new !== undefined) anchor = { side: "new", line: p.new };
 				else if (p?.old !== undefined) anchor = { side: "old", line: p.old };
 				if (anchor) break;
 			}
