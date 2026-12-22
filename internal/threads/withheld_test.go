@@ -508,3 +508,47 @@ func TestWithheldRecallsAgentQueue(t *testing.T) {
 		}
 	})
 }
+
+// 两条排队消息正文与图片数都相同、图不同，只有内联图：Core 的队列里分不出哪条是哪张图。其中一张打码后两条都撤回、去掉
+// 内联图，不能把无关那张的身份套给被禁的那张；两张都无关时不动。
+func TestWithheldRecallsLookalikes(t *testing.T) {
+	const attOther = "att_00000000000000000000OTHER"
+	run := func(t *testing.T, first, second string, recalled bool) {
+		q := newQueueScene(t)
+		q.send("prompt", "先跑着")
+		q.answer(q.recv(), nil)
+		var entries []map[string]any
+		for i, ref := range []string{first, second} {
+			b, _ := json.Marshal(map[string]any{"type": "steer", "message": "看这张", "images": []any{map[string]string{"type": "image", "data": "D-" + ref, "orynRef": ref}}})
+			require.NoError(t, q.s.Command(q.ctx, q.th.id, b, func(b json.RawMessage) { q.replies <- b }))
+			m := q.recv()
+			q.answer(m, nil)
+			entries = append(entries, map[string]any{"id": fmt.Sprintf("q%d", i), "text": m.Message, "images": m.Images})
+		}
+		q.redact()
+		get := q.recv()
+		require.Equal(t, "get_queue", get.Type)
+		q.answer(get, map[string]any{"steering": entries, "followUp": []any{}})
+		if !recalled {
+			time.Sleep(50 * time.Millisecond)
+			assert.Empty(t, q.a.out)
+			return
+		}
+		for i := range entries {
+			rm := q.recv()
+			require.Equal(t, "queue_remove", rm.Type)
+			assert.Equal(t, fmt.Sprintf("q%d", i), rm.QueueID)
+			q.answer(rm, map[string]any{"removed": true})
+			again := q.recv()
+			assert.Equal(t, "prompt", again.Type)
+			assert.Empty(t, again.Images)
+			assert.Contains(t, again.Message, "看这张")
+			assert.Contains(t, again.Message, "另有 1 张图片：无法确认")
+			assert.NotContains(t, again.Message, "shot.png", "不说成是哪一张")
+			q.answer(again, nil)
+		}
+	}
+	t.Run("先无关后被禁", func(t *testing.T) { run(t, attCat, attShot, true) })
+	t.Run("先被禁后无关", func(t *testing.T) { run(t, attShot, attCat, true) })
+	t.Run("都无关", func(t *testing.T) { run(t, attCat, attOther, false) })
+}

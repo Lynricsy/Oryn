@@ -456,19 +456,22 @@ func (s *Service) recallQueued(ctx context.Context, t *thread) {
 	}
 }
 
-// recallOne 撤回一条排队消息：带着不可发送的附件，或有内联图片、却对不上发出的是哪一条（例如控制面重启过，分不清来源）。
+// recallOne 撤回一条排队消息：带着不可发送的附件，或有内联图片、却分不清发出的是哪一条（控制面重启过，或有几条正文相同、图不同）。
 func (s *Service) recallOne(ctx context.Context, t *thread, behavior string, e coreQueued, sent []sentMessage, held []string) {
 	refs := blockRefs(e.Text)
 	images := make([]string, len(e.Images))
-	from := slices.IndexFunc(sent, func(m sentMessage) bool {
-		return m.text == strings.TrimSpace(e.Text) && len(m.imageRefs) == len(e.Images)
+	from := slices.DeleteFunc(slices.Clone(sent), func(m sentMessage) bool {
+		return m.text != strings.TrimSpace(e.Text) || len(m.imageRefs) != len(e.Images)
 	})
-	if from >= 0 {
-		copy(images, sent[from].imageRefs)
-		refs = append(refs, sent[from].refs...)
+	isHeld := func(r string) bool { return slices.Contains(held, r) }
+	// 正文与图片数相同、图不同的有好几条：分不出是哪一条，其中有不可发送的就当作来源不明，不套用某一条的身份
+	same := !slices.ContainsFunc(from, func(m sentMessage) bool { return !slices.Equal(m.imageRefs, from[0].imageRefs) })
+	unclear := len(e.Images) > 0 && (len(from) == 0 || !same && slices.ContainsFunc(from, func(m sentMessage) bool { return slices.ContainsFunc(m.refs, isHeld) }))
+	if len(from) > 0 && same {
+		copy(images, from[0].imageRefs)
+		refs = append(refs, from[0].refs...)
 	}
-	unclear := len(e.Images) > 0 && from < 0
-	if !unclear && !slices.ContainsFunc(refs, func(r string) bool { return slices.Contains(held, r) }) {
+	if !unclear && !slices.ContainsFunc(refs, isHeld) {
 		return
 	}
 	remove, _ := json.Marshal(map[string]string{"type": "queue_remove", "queueId": e.ID})
@@ -495,8 +498,9 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior string, e c
 	mine := slices.DeleteFunc(slices.Clone(held), func(r string) bool { return !slices.Contains(refs, r) })
 	out, note := s.stripHeld(ctx, frame, mine, unclear)
 	p := &pendingCmd{cmdType: "prompt", unattended: true}
-	if from >= 0 {
-		p.origin, p.source = sent[from].origin, sent[from].source
+	// 几条的来源不一致时按主人的消息算：协调者不会因此误停主人的回合
+	if len(from) > 0 && !slices.ContainsFunc(from, func(m sentMessage) bool { return m.origin != from[0].origin || m.source != from[0].source }) {
+		p.origin, p.source = from[0].origin, from[0].source
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
