@@ -340,12 +340,63 @@ export function useKeymap(): Keymap {
 	return useStore(keymap);
 }
 
+export interface DisplacedDefault {
+	combo: KeyCombo;
+	/** 显式设了这个键的动作 */
+	owner: AppAction;
+}
+
+interface Defaults {
+	active: readonly KeyCombo[];
+	displaced: readonly DisplacedDefault[];
+}
+
+// 每次按键都会查询：键位对象不可变，按对象记住结果
+const defaultsCache = new WeakMap<Keymap, Map<ActionId, Defaults>>();
+
+/**
+ * 没有自定义值的动作的默认键：与其他动作的自定义键相撞的让位，自定义键释放后自动恢复。
+ * 动作的作用域不同也算相撞，与 `setBinding` 一致。
+ */
+function defaultsOf(action: AppAction, map: Keymap): Defaults {
+	let cached = defaultsCache.get(map);
+	if (!cached) {
+		cached = new Map();
+		defaultsCache.set(map, cached);
+	}
+	let result = cached.get(action.id);
+	if (!result) {
+		const active: KeyCombo[] = [];
+		const displaced: DisplacedDefault[] = [];
+		for (const combo of action.combos) {
+			const owner = ACTIONS.find(
+				({ id }) =>
+					id !== action.id && map[id]?.some((c) => combosClash(c, combo)),
+			);
+			if (owner) displaced.push({ combo, owner });
+			else active.push(combo);
+		}
+		result = { active, displaced };
+		cached.set(action.id, result);
+	}
+	return result;
+}
+
+/** 动作当前生效的键：有自定义值时用自定义值，否则是没有让位的默认键。 */
 export function effectiveCombos(
 	action: AppAction,
 	map: Keymap,
 ): readonly KeyCombo[] {
 	const value = map[action.id];
-	return value === undefined ? action.combos : (value ?? []);
+	return value === undefined ? defaultsOf(action, map).active : (value ?? []);
+}
+
+/** 已让位的默认键及各自的占用者；动作有自定义值（含禁用）时为空。 */
+export function displacedDefaults(
+	action: AppAction,
+	map: Keymap,
+): readonly DisplacedDefault[] {
+	return map[action.id] === undefined ? defaultsOf(action, map).displaced : [];
 }
 
 function save(map: Keymap) {
@@ -379,24 +430,30 @@ function matchesCombo(binding: KeyCombo, input: KeyCombo): boolean {
 	);
 }
 
+function combosClash(a: KeyCombo, b: KeyCombo): boolean {
+	return matchesCombo(a, b) || matchesCombo(b, a);
+}
+
 /** 成功返回 undefined。全局与线程动作会同时生效，改键和恢复均不可占用对方的键。 */
 export function setBinding(
 	action: AppAction,
 	value: readonly KeyCombo[] | null | undefined,
 ): AppAction | undefined {
-	const map = { ...keymap.getState() };
-	if (value === undefined) delete map[action.id];
-	else map[action.id] = value;
-	const combos = effectiveCombos(action, map);
+	const current = keymap.getState();
+	const combos = value === undefined ? action.combos : (value ?? []);
+	// 对方的键按改动前的键位取：按改动后的取，对方的默认键已经让位，冲突就查不出来
 	const conflict = ACTIONS.find(
 		(other) =>
 			other.id !== action.id &&
-			effectiveCombos(other, map).some((b) =>
-				combos.some((a) => matchesCombo(a, b) || matchesCombo(b, a)),
+			effectiveCombos(other, current).some((b) =>
+				combos.some((a) => combosClash(a, b)),
 			),
 	);
-	if (!conflict) save(map);
-	return conflict;
+	if (conflict) return conflict;
+	const map = { ...current };
+	if (value === undefined) delete map[action.id];
+	else map[action.id] = value;
+	save(map);
 }
 
 function eventCombo(e: KeyboardEvent): KeyCombo | undefined {
