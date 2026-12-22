@@ -205,6 +205,17 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return failResult(err)
 	}
 	switch c.Name {
+	case ToolListSchedules, ToolGetStats:
+		// 定时的名称与提示词、统计里的线程标题：给 Space 协调者的先脱敏
+		red, err := s.readRedactor(ctx, tc.reader())
+		if err != nil {
+			return failResult(err)
+		}
+		if v, err = red.JSON(v); err != nil {
+			return failResult(err)
+		}
+	}
+	switch c.Name {
 	case ToolListThreads, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels:
 		// list_files 的文件名可能来自 orb 内的 agent（oryn library put）；list_models 含模型提供商与名称
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
@@ -391,7 +402,11 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		if len(items) >= limit {
 			break
 		}
-		it := threadItem{ID: t.ID, Title: t.Title, State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
+		red, err := s.readRedactor(ctx, c.reader(), t.ID)
+		if err != nil {
+			return nil, err
+		}
+		it := threadItem{ID: t.ID, Title: red.Text(t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
 			ScheduleID: schedIDs[t.ID], UpdatedAt: t.UpdatedAt}
 		if t.ProjectID != nil {
 			it.Project = names[*t.ProjectID]
@@ -437,12 +452,16 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 		n = defaultReadTail
 	}
 	n = min(n, maxReadTail)
-	msgs, err := s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq)
+	red, err := s.readRedactor(ctx, c.reader(), t.ID)
+	if err != nil {
+		return failResult(err)
+	}
+	msgs, err := s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
 	if err != nil {
 		return failResult(err)
 	}
 	v := map[string]any{
-		"thread":   map[string]any{"id": t.ID, "title": t.Title, "state": t.State, "kind": t.Kind},
+		"thread":   map[string]any{"id": t.ID, "title": red.Text(t.Title), "state": t.State, "kind": t.Kind},
 		"messages": msgs,
 	}
 	return threads.HostToolResult{Text: wrapUntrusted(t.ID, v), Details: v}
