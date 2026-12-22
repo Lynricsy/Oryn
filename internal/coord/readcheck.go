@@ -36,7 +36,7 @@ func verifyReadCheck(given, current string) error {
 		return nil
 	}
 	return errf(CodeContentChanged, "the content has changed since you read the earlier part (内容已变化，请从头重读): "+
-		"the offset no longer points to the right place, so drop the earlier parts and read again from offset 0")
+		"the offset no longer points to the right place, so drop the earlier parts and read again from the beginning, without offset")
 }
 
 // needReadCheck 拒绝没带校验值的续读：那样无法发现漏字或重复。取正文之前就能判断。
@@ -44,7 +44,7 @@ func needReadCheck(offset int, check string) error {
 	if offset <= 0 || check != "" {
 		return nil
 	}
-	return errf(CodeInvalid, "an offset above 0 needs the check value from the same continuation line; without it, read again from offset 0")
+	return errf(CodeInvalid, "an offset past the beginning needs the check value from the same continuation line; without it, read again from the beginning, without offset")
 }
 
 // readRef 写出怎样再读：参数对是 名称、值 相间（toolRef 是工具参数，uriRef 是 thread:// 的查询参数）。

@@ -50,6 +50,93 @@ func TestSnapshotSourceRequiresVisibleBoundLibraryPath(t *testing.T) {
 	require.ErrorIs(t, err, ErrForbidden)
 }
 
+// 回复里能显示的文件由归属决定，不看路径写的是哪个对话；共享状态变化后，附件块给过的旧写法继续认。
+func TestReplySource(t *testing.T) {
+	s, st, _, _ := newSvc(t)
+	ctx := t.Context()
+	tid, other := ids.Thread(), ids.Thread()
+	mkThread(t, st, tid)
+	mkThread(t, st, other)
+	put := func(p PutParams) File {
+		t.Helper()
+		p.Source, p.R = SourceAssistant, strings.NewReader(p.Name)
+		f, err := s.Put(ctx, p)
+		require.NoError(t, err)
+		return f
+	}
+	own := put(PutParams{Name: "图 #1.png", ThreadID: tid})
+	foreign := put(PutParams{Name: "secret.png", ThreadID: other})
+	shared := put(PutParams{Name: "logo.png", ThreadID: other, Scope: ScopeShared})
+	loose := put(PutParams{Name: "loose.png", Scope: ScopeShared})
+	tf := ThreadFiles{S: s}
+	source := func(thread, target string) (threads.LibrarySource, bool) {
+		t.Helper()
+		src, ok, err := tf.ReplySource(ctx, thread, target)
+		require.NoError(t, err)
+		return src, ok
+	}
+	for _, c := range []struct {
+		target string
+		f      File
+	}{
+		{"~/library/threads/" + tid + "/" + own.ID + "/图 #1.png", own},
+		{"~/library/shared/" + shared.ID + "/logo.png", shared},
+		{"~/library/threads/" + other + "/" + shared.ID + "/logo.png", shared},
+		{"~/library/shared/" + loose.ID + "/loose.png", loose},
+	} {
+		src, ok := source(tid, c.target)
+		require.True(t, ok, c.target)
+		assert.Equal(t, threads.LibrarySource{Path: s.path(c.f.ID), SHA256: c.f.Sha256, Size: c.f.Size}, src)
+	}
+	for _, target := range []string{
+		"~/library/threads/" + other + "/" + foreign.ID + "/secret.png",
+		// 把别的文件 id 放进自己的目录、共享目录
+		"~/library/threads/" + tid + "/" + foreign.ID + "/secret.png",
+		"~/library/shared/" + foreign.ID + "/secret.png",
+		"~/library/threads/" + tid + "/../" + other + "/" + foreign.ID + "/secret.png",
+		// 借自己或共享文件的 id 指向别处
+		"~/library/threads/" + other + "/" + own.ID + "/图 #1.png",
+		"~/library/threads/" + tid + "/" + own.ID + "/../" + own.ID + "/图 #1.png",
+		"~/library/threads/" + tid + "/" + own.ID + "/secret.png",
+		"~/library/threads//" + loose.ID + "/loose.png",
+		"/etc/" + own.ID + "/图 #1.png",
+		"/home/oryn/library/threads/" + tid + "/" + own.ID + "/图 #1.png",
+		"file:///home/oryn/library/shared/" + shared.ID + "/logo.png",
+		"~/library/SHARED/" + shared.ID + "/logo.png",
+		"~/library/shared/" + strings.ToUpper(shared.ID) + "/logo.png",
+		"~/library/shared/" + shared.ID + "/%6Cogo.png",
+		"~/library%2Fshared/" + shared.ID + "/logo.png",
+		"~/library/shared/" + ids.New("afl") + "/none.png",
+		"", ".", "/",
+	} {
+		src, ok := source(tid, target)
+		assert.False(t, ok, target)
+		assert.Zero(t, src, target)
+	}
+
+	// 共享之后，附件块里给过的对话路径仍能显示；收回共享后只有所属对话能看
+	target := SandboxPath(own)
+	require.NoError(t, s.SetScope(ctx, own.ID, ScopeShared))
+	for _, thread := range []string{tid, other} {
+		_, ok := source(thread, target)
+		assert.True(t, ok, thread)
+	}
+	require.NoError(t, s.SetScope(ctx, own.ID, ScopeConversation))
+	_, ok := source(tid, "~/library/shared/"+own.ID+"/图 #1.png")
+	assert.True(t, ok)
+	_, ok = source(other, target)
+	assert.False(t, ok)
+
+	// 上传了还没发出的、已删除的都不能显示
+	draft, err := s.Upload(ctx, "draft.png", tid, strings.NewReader("draft"))
+	require.NoError(t, err)
+	_, ok = source(tid, SandboxPath(draft))
+	assert.False(t, ok)
+	require.NoError(t, s.Delete(ctx, own.ID))
+	_, ok = source(tid, target)
+	assert.False(t, ok)
+}
+
 // ThreadFiles 在调用方的事务里绑定，按顺序返回沙箱路径；业务错误转成 *threads.Error，出错时全部不绑定。
 func TestThreadFilesBindTx(t *testing.T) {
 	s, st, _, _ := newSvc(t)

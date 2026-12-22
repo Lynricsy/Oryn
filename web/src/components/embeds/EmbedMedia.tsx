@@ -3,7 +3,7 @@
  *
  * 来源优先级：该条目 `Entry.embeds` 里 target 精确相等的快照 → `assets.blob(sha)`（分享页自动换成公开地址）；
  * 没有快照时活读线程 orb 上的文件（`useLocalFile`，只读页不活读）；http(s) 目标直接用地址（`referrerPolicy=no-referrer`）。
- * 都没有时是「不可用」占位：显示文件名，悬停看路径。
+ * 都没有时是「不可用」占位：显示文件名，悬停看路径。Space 协调者的回复（`env.libraryOnly`）只有快照，没有时显示统一的说明。
  *
  * - 图片：`<img>`，点击进正文的灯箱画廊（`Markdown` 统一处理）。SVG 不直接加载（blob / 文件接口都不内联 SVG）：
  *   取回文本经 `sanitizeSvgMarkup` 清洗后作 `data:` 图片显示。
@@ -65,6 +65,27 @@ export function MediaPlaceholder({
 	);
 }
 
+/** Space 协调者的回复里不能显示的媒体：同一句说明，不写路径，也不说文件是否存在。 */
+function MediaBlocked({
+	kind,
+	label,
+}: {
+	kind: MediaKind;
+	label: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<span data-embed-media="blocked" className="md-embed-missing">
+			<Icon name={KIND_ICON[kind]} size={14} className="shrink-0" />
+			<span>
+				{label
+					? t("embed.libraryOnlyNamed", { name: label })
+					: t("embed.libraryOnly")}
+			</span>
+		</span>
+	);
+}
+
 export function EmbedMedia({
 	env,
 	target,
@@ -90,7 +111,11 @@ export function EmbedMedia({
 	const file = useLocalFile(
 		env,
 		source.kind === "local" ? source.path : "",
-		source.kind === "local" && !env.snapshotOnly && !snap && !live,
+		source.kind === "local" &&
+			!env.snapshotOnly &&
+			!env.libraryOnly &&
+			!snap &&
+			!live,
 	);
 	const raw = source.kind === "local" ? source.path : source.url;
 	const library = snap && raw.startsWith("~/library/");
@@ -111,6 +136,7 @@ export function EmbedMedia({
 				unavailable={false}
 			/>
 		);
+	if (!src && env.libraryOnly) return <MediaBlocked kind={kind} label={alt} />;
 	if (!src || (failed === src && kind === "image"))
 		return <MediaPlaceholder kind={kind} name={name} hint={raw} unavailable />;
 	const wrap = solo ? "md-embed md-embed-block" : "md-embed";

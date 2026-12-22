@@ -54,7 +54,8 @@ export function AtomRef({
 				!live &&
 				entry.link &&
 				media?.kind === "video" &&
-				!env.readOnly
+				!env.readOnly &&
+				!env.libraryOnly
 			)
 				return (
 					<EmbedMedia

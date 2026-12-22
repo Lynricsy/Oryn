@@ -134,7 +134,7 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 				text, isErr := read()
 				assert.True(t, isErr, where)
 				assert.True(t, strings.HasPrefix(text, CodeContentChanged+":"), "%s: %.200s", where, text)
-				assert.Contains(t, text, "offset 0", where)
+				assert.Contains(t, text, "without offset", where)
 				assert.NotContains(t, text, now[3], "%s：不给出现在的校验值", where)
 			}
 			for where, read := range map[string]func() (string, bool){

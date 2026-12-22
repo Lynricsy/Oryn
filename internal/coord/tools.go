@@ -213,7 +213,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		}
 		v, err = s.threadTool(ctx, tc)
 	case ToolListThreadFiles, ToolReadThreadFile, ToolWriteThreadFile, ToolFetchThreadFile, ToolPutThreadFile, ToolGetThreadChanges:
-		// M19 第三层：线程文件（只给全局助手，经 oryn 转来）
+		// M19 第三层：线程文件（全局助手经 oryn 转来）；M56：Space 协调者只有三个只读的
 		return s.fileTool(ctx, tc)
 	case ToolRequestMCPAuthorization:
 		// M43：MCP 授权卡片（只给全局助手，经 oryn 转来；toolRequestMCPAuthorization 自己核对）

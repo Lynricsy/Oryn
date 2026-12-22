@@ -11,6 +11,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -113,7 +114,6 @@ vi.mock("../components/thread/ModeBar", () => ({
 	AboveEditorWidgets: () => null,
 	BelowEditorWidgets: () => null,
 }));
-vi.mock("../components/thread/QueueBar", () => ({ QueueBar: () => null }));
 vi.mock("../components/thread/UiRequestCard", () => ({
 	UiRequestCard: () => null,
 }));
@@ -477,6 +477,61 @@ describe("ThreadPage 窄屏同级标签", () => {
 			expect(screen.getByTestId("header-edit")).toHaveValue("");
 		},
 	);
+
+	it("排队消息改到一半切到别的线程：两边排队 id 相同也不会改到另一个线程", async () => {
+		const OTHER = "T-tp-queue";
+		getThreadStore(OTHER)
+			.getState()
+			.patchLocal({ thread: { id: OTHER } as Thread, snapshotReceived: true });
+		// Core 的排队 id 每个线程各自从 1 数起
+		for (const [id, text] of [
+			[ID, "原线程的排队消息"],
+			[OTHER, "另一个线程的排队消息"],
+		] as const)
+			getThreadStore(id)
+				.getState()
+				.apply([
+					{
+						type: "frame",
+						frame: {
+							type: "queue_update",
+							steering: [],
+							followUp: [{ id: "f1", text, editable: true, timestamp: 1 }],
+						},
+					},
+				]);
+		renderPage(1280);
+		const bar = () => within(screen.getByTestId("queue-bar"));
+		fireEvent.click(bar().getByRole("button", { name: "编辑" }));
+		fireEvent.change(bar().getByRole("textbox"), {
+			target: { value: "改到一半" },
+		});
+		act(() => navigateTo(`/t/${OTHER}`));
+		expect(bar().queryByRole("textbox")).toBeNull();
+		expect(bar().getByText("另一个线程的排队消息")).toBeInTheDocument();
+
+		vi.mocked(realtime.cmd).mockClear();
+		fireEvent.click(bar().getByRole("button", { name: "编辑" }));
+		const field = bar().getByRole("textbox");
+		expect(field).toHaveValue("另一个线程的排队消息");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() =>
+			expect(
+				vi
+					.mocked(realtime.cmd)
+					.mock.calls.filter(([, f]) => f.type === "queue_edit"),
+			).toEqual([
+				[
+					OTHER,
+					{
+						type: "queue_edit",
+						queueId: "f1",
+						text: "另一个线程的排队消息",
+					},
+				],
+			]),
+		);
+	});
 
 	it("compact 下输入坞托盘底角与屏幕圆角同心，medium 不贴边不加", () => {
 		const { unmount } = renderPage(390);

@@ -294,6 +294,24 @@ func (s *Service) Get(ctx context.Context, id string) (File, error) {
 	return fromRow(r), nil
 }
 
+// VisibleTo 报告对话 threadID 能不能用这个文件：属于该对话，或已共享。
+func (f File) VisibleTo(threadID string) bool {
+	return f.Scope == ScopeShared || f.ThreadID == threadID
+}
+
+// Visible 取对话 threadID 能用的文件；不存在与没有权限都是 ErrNotFound（不暴露别的对话有什么文件）。
+// 包括上传了还没随消息发出的文件（Bound 为假），不该给出它们的调用方自己检查。
+func (s *Service) Visible(ctx context.Context, threadID, id string) (File, error) {
+	f, err := s.Get(ctx, id)
+	if err != nil {
+		return File{}, err
+	}
+	if !f.VisibleTo(threadID) {
+		return File{}, ErrNotFound
+	}
+	return f, nil
+}
+
 // Open 打开文件内容（可 seek，供 Range 下载）；调用方负责关闭。
 func (s *Service) Open(ctx context.Context, id string) (*os.File, File, error) {
 	f, err := s.Get(ctx, id)
@@ -394,8 +412,14 @@ func (s *Service) BindTx(ctx context.Context, q *db.Queries, threadID string, li
 // 共享文件为 ~/library/shared/<id>/<name>，对话文件为 ~/library/threads/<threadId>/<id>/<name>。
 func SandboxPath(f File) string {
 	if f.Scope == ScopeShared {
-		return "~/library/shared/" + f.ID + "/" + f.Name
+		return sharedPath(f)
 	}
+	return conversationPath(f)
+}
+
+func sharedPath(f File) string { return "~/library/shared/" + f.ID + "/" + f.Name }
+
+func conversationPath(f File) string {
 	return "~/library/threads/" + f.ThreadID + "/" + f.ID + "/" + f.Name
 }
 

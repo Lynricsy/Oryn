@@ -80,12 +80,12 @@ func toFileItem(f library.File) fileItem {
 
 // visibleFile 取 id 对应的文件：必须属于对话 threadID 或已共享，否则按不存在处理（不暴露别的对话的文件）。
 func (s *Service) visibleFile(ctx context.Context, threadID, id string) (library.File, error) {
-	f, err := s.lib.Get(ctx, id)
+	f, err := s.lib.Visible(ctx, threadID, id)
+	if errors.Is(err, library.ErrNotFound) {
+		return library.File{}, errf(CodeNotFound, "file %s not found", id)
+	}
 	if err != nil {
 		return library.File{}, libErr(err)
-	}
-	if f.ThreadID != threadID && f.Scope != library.ScopeShared {
-		return library.File{}, errf(CodeNotFound, "file %s not found", id)
 	}
 	return f, nil
 }

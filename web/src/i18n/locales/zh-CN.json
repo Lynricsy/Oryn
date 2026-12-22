@@ -8234,6 +8234,9 @@
 		"detachNew": "不加入这个 Space",
 		"new": "新建空间",
 		"edit": "编辑空间",
+		"discardTitle": "放弃对「{{name}}」的修改？",
+		"discardBody": "改动还没有保存，放弃后会丢失。",
+		"discard": "放弃修改",
 		"name": "名称",
 		"nameHint": "比如「发布 2.0」",
 		"nameTaken": "已有同名的空间",
@@ -11236,6 +11239,8 @@
 		"openInFiles": "在文件中打开",
 		"open": "打开",
 		"download": "下载",
+		"libraryOnly": "不能显示：只支持本对话附件和共享文件",
+		"libraryOnlyNamed": "{{name}}（不能显示：只支持本对话附件和共享文件）",
 		"refUnavailable": "对象不存在或无权查看"
 	},
 	"threadExport": {
