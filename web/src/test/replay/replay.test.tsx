@@ -68,9 +68,7 @@ describe("输入法组字时来了审批", () => {
 		expect(r.sent("ui.response")).toEqual([]);
 	});
 
-	// 产品缺陷，待办 ptd_01MADS7WBWGWS1Y1N2NB9335TV：input / editor 提问卡的 autoFocus 会抢走组字中的焦点。
-	// 修好后本用例会变红，把 it.fails 改回 it 即可
-	it.fails("来的是文字提问：焦点留在正在组字的输入框", async () => {
+	it("来的是文字提问：焦点留在正在组字的输入框", async () => {
 		const r = await replay(approvalWhileComposing, { clock, path: "/t/T-a" });
 		await r.until("可以打字");
 		composeDraft("先别删，等我看看");
