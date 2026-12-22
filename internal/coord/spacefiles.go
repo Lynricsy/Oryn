@@ -60,7 +60,7 @@ func spaceFileToolDefs() []apigen.OmpFrame {
 		tool(ToolReadThreadFile, "Read a text file (up to 1 MiB) in a work thread's working directory or linked repositories, by lines. Binary files cannot be read."+common, obj{
 			"threadId": id,
 			"path":     str("File: relative to the working directory, absolute, or ~/…"),
-			"offset":   integer("First line to return, from 1 (default 1). Without check this is a new read from that line; to continue an earlier read, pass its check."),
+			"offset":   integer("First line to return, from 1 (default 1). Without check this is a new read from that line; to continue an earlier read you must pass its check."),
 			"limit":    integer("Number of lines (default 400, max 2000)."),
 			"column":   column,
 			"check":    check,
@@ -160,10 +160,16 @@ func (a *spaceFileArgs) normalize(name string) error {
 	if a.Offset < 0 || a.Limit < 0 || a.Column < 0 {
 		return errf(CodeInvalid, "offset, limit and column must be positive")
 	}
+	// column 只由续读标记给出，给了就是续读，与 offset 是多少无关（首行就超长时 offset 还在开头）
+	if a.Column > 0 && a.Check == "" {
+		return errf(CodeInvalid, "column only continues an earlier read, so it needs the check value from the same 续读 line; without it, start over without offset and column")
+	}
 	a.Offset, a.Column = max(a.Offset, 1), max(a.Column, 1)
-	// 只有读文件可以不带校验值从指定行读起：那是一次新的读取，不是接着读
-	if a.Check == "" && (a.Column > 1 || a.Offset > 1 && name != ToolReadThreadFile) {
-		return errf(CodeInvalid, "continuing needs the check value given with the earlier part; without it, start over without offset and column")
+	// offset 从 1 数。只有读文件可以不带校验值从指定行读起：那是一次新的读取，不是接着读
+	if name != ToolReadThreadFile {
+		if err := needReadCheck(a.Offset-1, a.Check); err != nil {
+			return err
+		}
 	}
 	switch name {
 	case ToolReadThreadFile:
@@ -546,7 +552,8 @@ func (v fileView) page(a spaceFileArgs) (viewPage, error) {
 			body.WriteString(escapeFileLine(part) + "\n")
 			plain.WriteString(part)
 			details["nextOffset"], details["nextColumn"] = a.Offset, column+count
-			tail = fmt.Sprintf("…[续读：%s offset=%d column=%d check=%s，本行还剩 %d 字，之后还有 %d %s]\n", v.tool, a.Offset, column+count, check,
+			tail = fmt.Sprintf("…[续读：%s，本行还剩 %d 字，之后还有 %d %s]\n",
+				toolRef(v.tool)("offset", strconv.Itoa(a.Offset), "column", strconv.Itoa(column+count), "check", check),
 				utf8.RuneCountInString(line)-count, total-next-1, v.unit)
 			break
 		}
@@ -565,7 +572,7 @@ func (v fileView) page(a spaceFileArgs) (viewPage, error) {
 	case tail != "":
 	case next < total:
 		details["nextOffset"] = next + 1
-		tail = fmt.Sprintf("…[续读：%s offset=%d check=%s，还剩 %d %s]\n", v.tool, next+1, check, total-next, v.unit)
+		tail = fmt.Sprintf("…[续读：%s，还剩 %d %s]\n", toolRef(v.tool)("offset", strconv.Itoa(next+1), "check", check), total-next, v.unit)
 	case v.cut != "":
 		tail = "[已省略：" + v.cut + "]\n"
 	}

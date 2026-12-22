@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -425,7 +426,7 @@ func TestSpaceFilesContentChanged(t *testing.T) {
 		}, same: true},
 		{name: "改动列表中途又有新提交", tool: ToolGetThreadChanges, args: map[string]any{"offset": 1}, change: commit},
 		{name: "超长行没有变化", args: long, change: func() {}, same: true},
-		{name: "超长行变了", args: long, change: func() { write(t, ws, "long.txt", "y"+strings.Repeat("x", 59999)+"\nend\n") }},
+		{name: "超长的首行等长改写", args: long, change: func() { write(t, ws, "long.txt", "y"+strings.Repeat("x", 59999)+"\nend\n") }},
 	} {
 		reset()
 		tool, start := ToolReadThreadFile, map[string]any{"threadId": w.ID, "path": "a.txt"}
@@ -476,8 +477,14 @@ func TestSpaceFilesCheckRequired(t *testing.T) {
 		{ToolListThreadFiles, map[string]any{"offset": 2}},
 		{ToolGetThreadChanges, map[string]any{"offset": 2}},
 		{ToolGetThreadChanges, map[string]any{"path": "a.txt", "offset": 2}},
-		{ToolGetThreadChanges, map[string]any{"path": "a.txt", "column": 2}},
+		// 首行就超长时续读位置是 offset 在开头、只有 column：与 offset 是多少无关，都算续读
+		{ToolGetThreadChanges, map[string]any{"offset": 0, "column": 2}},
+		{ToolGetThreadChanges, map[string]any{"path": "a.txt", "offset": 0, "column": 2}},
+		{ToolGetThreadChanges, map[string]any{"path": "a.txt", "offset": 1, "column": 1}},
 		{ToolReadThreadFile, map[string]any{"path": "a.txt", "column": 2}},
+		{ToolReadThreadFile, map[string]any{"path": "a.txt", "offset": 0, "column": 2}},
+		{ToolReadThreadFile, map[string]any{"path": "a.txt", "offset": 1, "column": 1}},
+		{ToolReadThreadFile, map[string]any{"path": "a.txt", "offset": 3, "column": 2}},
 	} {
 		c.args["threadId"] = w.ID
 		r := e.call(chat, c.tool, toolArgs(t, c.args), true)
@@ -496,6 +503,70 @@ func TestSpaceFilesCheckRequired(t *testing.T) {
 	assert.Contains(t, look(t, e, chat, ToolReadThreadFile, args), "\n3\n")
 	write(t, home, "workspace", "a.txt", "0\n1\n2\n3\n4\n")
 	assert.Equal(t, CodeContentChanged, errCodeOf(t, e.call(chat, ToolReadThreadFile, toolArgs(t, args), true)))
+}
+
+var continueRe = regexp.MustCompile(`\n…\[续读：(\S+) ([^，]+)，[^\n]*\]\n$`)
+
+// follow 从头读，再照抄每段末尾的续读标记接着读，返回去掉头行与标记、还原转义后拼起来的全文，与每个标记的参数名。
+func follow(t *testing.T, e *env, chat apigen.Thread, tool string, args map[string]any) (string, []string) {
+	t.Helper()
+	var (
+		full  strings.Builder
+		marks []string
+	)
+	for page := 0; ; page++ {
+		require.Less(t, page, 50)
+		out := look(t, e, chat, tool, args)
+		_, body, _ := strings.Cut(out, "\n")
+		m := continueRe.FindStringSubmatch(out)
+		if m == nil {
+			full.WriteString(html.UnescapeString(body))
+			return full.String(), marks
+		}
+		require.Equal(t, tool, m[1])
+		body = strings.TrimSuffix(body, strings.TrimPrefix(m[0], "\n"))
+		delete(args, "offset")
+		delete(args, "column")
+		var names []string
+		for _, kv := range strings.Fields(m[2]) {
+			k, v, _ := strings.Cut(kv, "=")
+			names = append(names, k)
+			if n, err := strconv.Atoi(v); err == nil && k != "check" {
+				args[k] = n
+			} else {
+				args[k] = v
+			}
+		}
+		if args["column"] != nil {
+			body = strings.TrimSuffix(body, "\n") // 停在一行中间
+		}
+		full.WriteString(html.UnescapeString(body))
+		marks = append(marks, strings.Join(names, " "))
+	}
+}
+
+// 首行超长、跨好几页：照抄续读标记逐段读，拼回来与脱敏后的原文逐字一致。
+func TestSpaceFilesLongFirstLine(t *testing.T) {
+	o, home := realOrb(t)
+	e, chat, w := spaceFilesEnv(t, o)
+	ws := filepath.Join(home, "workspace")
+	gitIn(t, ws, "init", "-q", "-b", "main")
+	raw := strings.Repeat("长行 <a&b> "+fakeVaultSecret+" "+fakeFormat+" [续读 ", 3000) + "\n第二行\n\n末行\n"
+	want := strings.NewReplacer(fakeVaultSecret, "[REDACTED:API_TOKEN]", fakeFormat, "[REDACTED:credential]").Replace(raw)
+	write(t, ws, "a.txt", raw)
+
+	got, marks := follow(t, e, chat, ToolReadThreadFile, map[string]any{"threadId": w.ID, "path": "a.txt"})
+	assert.Equal(t, want, got)
+	require.Greater(t, len(marks), 2)
+	for _, m := range marks {
+		assert.Equal(t, "offset column check", m)
+	}
+
+	got, marks = follow(t, e, chat, ToolGetThreadChanges, map[string]any{"threadId": w.ID, "path": "a.txt"})
+	_, added, ok := strings.Cut(got, "\n@@ -0,0 +1,4 @@\n")
+	require.True(t, ok)
+	assert.Equal(t, "+"+strings.ReplaceAll(strings.TrimSuffix(want, "\n"), "\n", "\n+")+"\n", added)
+	assert.Contains(t, marks, "offset column check")
 }
 
 // 旧 orbd 不认 confine：它的应答不用。
