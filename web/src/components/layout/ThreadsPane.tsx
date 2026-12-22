@@ -32,6 +32,7 @@ import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
 import { botCards } from "../../lib/attention";
+import { workThreadPath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
@@ -317,7 +318,8 @@ function ThreadLink({
 	t: TFunction;
 	children: ReactNode;
 }) {
-	const to = `/t/${thread.id}`;
+	// Bot 线程在派出它的 Bot 下打开（助手分区），其余是 `/t/<id>`
+	const to = workThreadPath(thread);
 	// 只认线程页本身：打开它的子 agent 整页（`/t/<id>/agent/…`）时选中的是那一行子 agent
 	const { anchor, links, isActive } = usePaneLink(to, true);
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
@@ -499,7 +501,11 @@ export const ThreadRow = memo(function ThreadRow({
 					last={i === subs.length - 1 && !kids?.length}
 					center
 				>
-					<SubagentRow threadId={thread.id} sub={sub} depth={depth + 1} />
+					<SubagentRow
+						threadPath={workThreadPath(thread)}
+						sub={sub}
+						depth={depth + 1}
+					/>
 				</TreeBranch>
 			))}
 			{kids?.map((c, i, siblings) => (
@@ -533,20 +539,21 @@ const SUBAGENT_GAP = 10;
 /**
  * 线程下的一个子代理：状态在头像上（同右栏），名称取派发时的描述（没有时取 id），下一行是最新一步的意图。名称与意图
  * 作为一个整体和头像按同一条横向中轴对齐，引导线的拐角也落在这条中轴上（`TreeBranch` 的 `center`）。
- * 点开是该子代理的整页（`/t/<线程>/agent/<id>`，与线程页同一种版式）；组合键与中键交给浏览器原生行为（新标签等）。
+ * 点开是该子代理的整页（线程页地址 + `/agent/<id>`，与线程页同一种版式）；组合键与中键交给浏览器原生行为（新标签等）。
  * 链接的 textContent 只有名称：头像（含默认字形）叠在链接左侧、不在链接里且不接指针（点它即点链接），意图走 data 属性 + 伪元素。
  */
 function SubagentRow({
-	threadId,
+	threadPath,
 	sub,
 	depth,
 }: {
-	threadId: string;
+	/** 所属线程页的地址（`workThreadPath`） */
+	threadPath: string;
 	sub: ThreadSubagent;
 	depth: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { anchor, isActive } = usePaneLink(subagentPath(threadId, sub.id));
+	const { anchor, isActive } = usePaneLink(subagentPath(threadPath, sub.id));
 	const state: AgentVisualState = sub.status;
 	const label = sub.description || sub.id;
 	const stateLabel = agentStateLabel(t, state) ?? sub.agent;

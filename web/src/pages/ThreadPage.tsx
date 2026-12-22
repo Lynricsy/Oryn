@@ -90,7 +90,7 @@ import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { describeError, Spinner } from "../components/ui/primitives";
 import { useRegisterActions } from "../lib/actions";
-import { assistantThreadPath } from "../lib/bots";
+import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
@@ -268,8 +268,19 @@ export function ThreadPage(): ReactNode {
 		const th = s.threads[threadId];
 		return th?.kind === "assistant" ? assistantThreadPath(th) : undefined;
 	});
+	// 工作线程的规范地址：Bot 线程经 `/t/<id>`（通知、收件箱、命令面板）打开时落到派出它的 Bot 下，反之亦然
+	const workPath = useIndex((s) => {
+		const th = s.threads[threadId];
+		// `kind` 缺省即工作线程
+		return th && th.kind !== "assistant" && th.kind !== "space"
+			? workThreadPath(th)
+			: undefined;
+	});
+	const { pathname } = useLocation();
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
+	if (workPath && pathname.replace(/\/$/, "") !== workPath)
+		return <ChatRedirect pathname={workPath} />;
 	return (
 		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
 	);

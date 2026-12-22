@@ -25,8 +25,11 @@ import { preloadRouteForPath } from "../../routes/preload";
 import { indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 
-/** 线程种类一律取索引（索引里还没有的线程视为未知）。 */
-const kindOf: ThreadKindOf = (id) => indexStore.getState().threads[id]?.kind;
+/** 线程种类一律取索引（索引里还没有的线程视为未知）；Bot 线程单列为 `bot`。 */
+const kindOf: ThreadKindOf = (id) => {
+	const th = indexStore.getState().threads[id];
+	return th?.botOnly ? "bot" : th?.kind;
+};
 
 /**
  * `/t/<id>` 的种类还判定不了：索引尚未到达且其中没有该线程。此时线程页还不知道要不要重定向到助手 / Space，

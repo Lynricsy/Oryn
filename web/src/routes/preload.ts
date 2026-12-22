@@ -71,9 +71,13 @@ export function preloadSubagentPage(): void {
 export function preloadRouteForPath(pathname: string): void {
 	if (pathname === "/" || pathname === "") return;
 	if (pathname === "/quick") fire("quick", loadQuickPage);
-	else if (/^\/t\/[^/]+\/agent\//.test(pathname))
+	else if (/^(?:\/assistant\/b\/[^/]+)?\/t\/[^/]+\/agent\//.test(pathname))
 		fire("subagent", loadSubagentPage);
-	else if (pathname.startsWith("/t/")) fire("thread", loadThreadPage);
+	else if (
+		pathname.startsWith("/t/") ||
+		/^\/assistant\/b\/[^/]+\/t\//.test(pathname)
+	)
+		fire("thread", loadThreadPage);
 	else if (pathname.startsWith("/space/")) fire("space", loadSpacePage);
 	else if (pathname.startsWith("/assistant/rooms/")) fire("room", loadRoomPage);
 	else if (
