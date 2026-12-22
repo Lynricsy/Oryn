@@ -8977,6 +8977,9 @@ type ArtifactCommentAnchor struct {
 	// Text 元素文本片段（折叠空白后前 120 个字符）
 	Text string `json:"text"`
 
+	// TextCut 客户端没有读完元素的文本就停了，`text` 不足 120 个字符也可能缺后半段；省略 = 读完了，或评论来自没有这个字段的旧客户端
+	TextCut *bool `json:"textCut,omitempty"`
+
 	// Version 锚点最近一次定位所在的版本
 	Version int `json:"version"`
 

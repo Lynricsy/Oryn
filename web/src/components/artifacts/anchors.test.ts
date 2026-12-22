@@ -63,6 +63,12 @@ function thread(
 }
 
 describe("anchorOf", () => {
+	it("没读完文本的标记随锚点提交；读完了不带这个字段", () => {
+		const shown = { version: 1, path: "index.html" };
+		expect(anchorOf(selection({ textCut: true }), shown).textCut).toBe(true);
+		expect(anchorOf(selection(), shown)).not.toHaveProperty("textCut");
+	});
+
 	it("选中元素：offset 取 src，标签、文本与路径取自选中", () => {
 		expect(
 			anchorOf(selection({ path: "about.html" }), {

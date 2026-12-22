@@ -48,6 +48,7 @@ type AnchorPage struct {
 
 // Anchor 是评论串的锚点（以 JSON 存在 anchor 列）。Offset 是元素起始标签在 Path 里的 UTF-8 字节偏移；
 // Offset 与 Tag 都为空表示整个页面，只有 Offset 为空表示页面脚本生成的元素。Version 是锚点最近一次定位所在的版本。
+// TextCut 表示客户端没读完元素的文本就停了：Text 不足上限也可能缺后半段。
 // Loc 是设计画布元素的源码位置（`src/frames/x.tsx:行:列`，M29）；构建产物里没有稳定的字节偏移，靠它定位源码。
 // X、Y、Range、Block 只用于类型化 artifact（M31）：页内归一化坐标（同空表示整页）、表格的单元格区域、Markdown 的块序号（从 0 起）。
 type Anchor struct {
@@ -57,6 +58,7 @@ type Anchor struct {
 	Offset  *int        `json:"offset"`
 	Tag     *string     `json:"tag"`
 	Text    string      `json:"text"`
+	TextCut bool        `json:"textCut,omitempty"`
 	Missing bool        `json:"missing"`
 	Loc     *string     `json:"loc,omitempty"`
 	X       *float64    `json:"x,omitempty"`
@@ -71,6 +73,7 @@ func AnchorFromAPI(a apigen.ArtifactCommentAnchor) Anchor {
 		Version: a.Version, Path: a.Path, Offset: a.Offset, Tag: a.Tag, Text: a.Text, Missing: a.Missing, Loc: a.Loc,
 		X: widen(a.X), Y: widen(a.Y), Range: a.Range, Block: a.Block,
 	}
+	out.TextCut = a.TextCut != nil && *a.TextCut
 	if a.Page != nil {
 		out.Page = &AnchorPage{Number: a.Page.Number, Name: a.Page.Name}
 	}
@@ -82,6 +85,9 @@ func (a Anchor) API() apigen.ArtifactCommentAnchor {
 	out := apigen.ArtifactCommentAnchor{
 		Version: a.Version, Path: a.Path, Offset: a.Offset, Tag: a.Tag, Text: a.Text, Missing: a.Missing, Loc: a.Loc,
 		X: narrow(a.X), Y: narrow(a.Y), Range: a.Range, Block: a.Block,
+	}
+	if a.TextCut {
+		out.TextCut = &a.TextCut
 	}
 	if a.Page != nil {
 		out.Page = &struct {
