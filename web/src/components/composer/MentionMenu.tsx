@@ -9,7 +9,7 @@
  * `GET /api/v1/chat-secrets?projectId=`（键 `["chat-secrets", projectId]`，与设置页、粘贴保存共享缓存）。
  * 首页（没有 threadId）只有 Chat 与 Secrets 可用：Chat 按将要新建的对话（`newThread`）问控制面
  * `GET /api/v1/mentionable-threads`，其它作用域显示「进入线程后可用」。Space 协调对话（`space`）的 Core 跑在没有仓库、
- * MCP 与 SSH 主机的空目录里：这四个作用域不可用，裸 `@` 不问 Core、直接列能提及的线程。MCP 作用域只有资源（Core 不列工具），
+ * MCP 与 SSH 主机的空目录里，也不派子 agent：同样只有 Chat 与 Secrets，从不问 Core，`@` 直接列能提及的线程。MCP 作用域只有资源（Core 不列工具），
  * 没有服务器提供资源时空列表写明这一点。
  *
  * 作用域：语法指明的（`@m:` 等命名空间、`@./` 等路径、`@#`）就是当前作用域；裸 `@查询` 不限作用域（Core 混排，Files 在前），

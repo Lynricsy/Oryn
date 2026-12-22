@@ -437,7 +437,7 @@ describe("useMentionMenu（线程）", () => {
 		expect(await screen.findByText(i18n.t("mentions.empty"))).toBeTruthy();
 	});
 
-	it("Space 协调对话：裸 @ 列能提及的线程、不问 Core；Tab 跳过 Files / Git / MCP / SSH；显式写这些作用域时写明不可用", async () => {
+	it("Space 协调对话：从不问 Core；裸 @ 与 @查询 列能提及的线程；Tab 只在 Chat 与 Secrets 间轮换；显式写其它作用域时写明不可用", async () => {
 		const sib = "T-0193a1b2-0000-7000-8000-000000000a02";
 		indexStore.setState({
 			threads: {
@@ -468,21 +468,24 @@ describe("useMentionMenu（线程）", () => {
 				option(`chat:thread://${sib}`)?.getAttribute("aria-selected"),
 			).toBe("true"),
 		);
-		expect(cmd).not.toHaveBeenCalled();
+		type("@同项");
+		await waitFor(() => expect(option(`chat:thread://${sib}`)).toBeTruthy());
+		type("@");
 
-		// 不限 → Models → Chat → Secrets → （跳过 Files）Models
-		const tabs = ["@m:", "@chat:", "@s:", "@m:"];
+		// 不限 → Chat → Secrets → （跳过 Files / Models）Chat
+		const tabs = ["@chat:", "@s:", "@chat:"];
 		for (const want of tabs) {
 			key("Tab");
 			expect(input.value).toBe(want);
 		}
 
-		type("@git:");
-		expect(await screen.findByText(i18n.t("mentions.notInSpace"))).toBeTruthy();
-		expect(cmd).not.toHaveBeenCalledWith(
-			T,
-			expect.objectContaining({ lock: "vcs" }),
-		);
+		for (const scoped of ["@m:", "@git:"]) {
+			type(scoped);
+			expect(
+				await screen.findByText(i18n.t("mentions.notInSpace")),
+			).toBeTruthy();
+		}
+		expect(cmd).not.toHaveBeenCalled();
 	});
 });
 

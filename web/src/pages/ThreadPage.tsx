@@ -479,9 +479,12 @@ export function ThreadScreen({
 		threadId,
 		(s) => s.snapshotReceived && !s.thread?.orbId && !s.thread?.workspace,
 	);
-	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
+	const kind = useIndex((s) => s.threads[threadId]?.kind);
 	const composerDisabled = disabled || (orbGone && !coordinator);
-	const canAttach = (!coordinator || assistant) && !composerDisabled;
+	// 协调对话里只有走助手文件库的（全局助手、Space）能收附件，与 Composer 的 canAttach 同一判断
+	const canAttach =
+		(!coordinator || kind === "assistant" || kind === "space") &&
+		!composerDisabled;
 
 	useEffect(() => {
 		if (!threadId || deferSubscribe) return;

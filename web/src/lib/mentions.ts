@@ -521,12 +521,14 @@ export interface MentionPlace {
 /** Space 协调对话用不了的作用域：协调者的 Core 跑在协调宿主的空目录里，没有仓库、MCP 与 SSH 主机。 */
 const SPACE_UNAVAILABLE: Partial<Record<MentionScopeId, true>> = {
 	files: true,
+	models: true,
 	git: true,
 	mcp: true,
 	ssh: true,
 };
 
-/** 作用域在这个位置能不能用：首页只有 Secrets 与（可用时的）Chat；Space 协调对话没有 Files / Git / MCP / SSH。 */
+/** 作用域在这个位置能不能用：首页只有 Secrets 与（可用时的）Chat；Space 协调对话也只有这两个（`@m:` 是给 `task`
+ * 派子 agent 用的代号，协调者没有 `task`）。 */
 export function mentionScopeAvailable(
 	s: MentionScopeId,
 	p: MentionPlace,
@@ -539,7 +541,7 @@ export function mentionScopeAvailable(
 
 /**
  * 当前作用域需要哪些数据源（`threads`：输入框能提及的线程，见 {@link mentionableThreads}）。不可用的作用域什么都不取。
- * Space 协调对话的裸 `@` 不问 Core（它对空查询只列文件，协调者的目录是空的），改列能提及的线程。
+ * Space 协调对话从不问 Core（它能给的作用域在这里都不可用）：不限作用域时列能提及的线程，有输入时再附密钥。
  */
 export function mentionSources(
 	o: MentionPlace & { scope: MentionScopeId | undefined; typed: string },
@@ -557,8 +559,7 @@ export function mentionSources(
 			secrets: o.scope === undefined,
 			threads: o.chat && mixed,
 		};
-	if (o.space && o.scope === undefined && !typed)
-		return { core: false, secrets: false, threads: true };
+	if (o.space) return { core: false, secrets: mixed, threads: true };
 	return { core: true, secrets: mixed, threads: mixed };
 }
 
@@ -571,7 +572,7 @@ export function mentionSources(
  *   不限作用域且有输入时再附最多 {@link MIXED_THREAD_CAP} 条线程与 {@link MIXED_SECRET_CAP} 条密钥；
  * - 首页（不在线程里）：不限作用域时有输入先附最多 {@link MIXED_THREAD_CAP} 条线程，再列匹配的密钥；Files 等要 Core 的
  *   作用域为空（界面提示「进入线程后可用」）；
- * - Space 协调对话（`space`）的裸 `@`：同 Chat 作用域，列能提及的线程。
+ * - Space 协调对话（`space`）不限作用域：能提及的线程（按输入过滤），有输入时再附最多 {@link MIXED_SECRET_CAP} 条密钥。
  */
 export function buildMentionEntries(o: {
 	inThread: boolean;
@@ -614,8 +615,12 @@ export function buildMentionEntries(o: {
 		}
 		return out;
 	}
-	if (o.space && o.scope === undefined && o.typed.trim() === "") {
+	if (o.space) {
+		if (o.scope !== undefined) return out;
 		for (const c of o.threads ?? []) out.push(cand(c));
+		if (o.typed.trim() !== "")
+			for (const s of (o.secrets ?? []).slice(0, MIXED_SECRET_CAP))
+				out.push(cand(s));
 		return out;
 	}
 	const want = o.scope && mentionScope(o.scope).category;
