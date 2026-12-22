@@ -3,6 +3,7 @@ package schema
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,11 @@ import (
 // 上限从 20 KiB 放宽到 22 KiB，多出来的是写作块指引（writingGuide）。
 // 再放宽到 25 KiB：场景块（timeline / range / sources）、list 的图标与尾值、按钮的 url / compose。
 const maxViewToolsCompact = 25 << 10
+
+// $ref 全部内联后 render_ui 参数的体积上限。Core 给 Google 系模型下发工具时这样展开，每个请求都带；20 多种块在三层容器里
+// 重复 40 份，加一个块字段就放大 40 倍。工作线程由 oryn-orb.ts 在发出前瘦身，全局助手的宿主工具没有这一步。
+// 现值约 534 KB（不计 Core 另加的约束说明）。不要为新增块调高它：先减少重复。
+const maxRenderUIInlined = 540_000
 
 type viewToolsDoc struct {
 	Guide        string `json:"guide"`
@@ -66,6 +72,18 @@ func TestViewToolsContract(t *testing.T) {
 		}
 	}
 
+	params := doc.Tools[0].Parameters
+	defs, _ := params["$defs"].(map[string]any)
+	var inlined bytes.Buffer
+	enc := json.NewEncoder(&inlined)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(inlineRefs(params, defs)); err != nil {
+		t.Fatal(err)
+	}
+	if inlined.Len() > maxRenderUIInlined {
+		t.Fatalf("render_ui 参数内联 $ref 后 %d 字节，超过 %d", inlined.Len(), maxRenderUIInlined)
+	}
+
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, ViewTools); err != nil {
 		t.Fatal(err)
@@ -73,6 +91,31 @@ func TestViewToolsContract(t *testing.T) {
 	if compact.Len() > maxViewToolsCompact {
 		t.Fatalf("view-tools.json 压缩后 %d 字节，超过 %d", compact.Len(), maxViewToolsCompact)
 	}
+}
+
+// inlineRefs 把 $ref 换成它指向的定义（同层的其它关键字并入），去掉 $defs。只用于已确认没有递归引用的契约。
+func inlineRefs(node any, defs map[string]any) any {
+	switch v := node.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		if ref, ok := v["$ref"].(string); ok {
+			target, _ := inlineRefs(defs[strings.TrimPrefix(ref, "#/$defs/")], defs).(map[string]any)
+			maps.Copy(out, target)
+		}
+		for key, child := range v {
+			if key != "$ref" && key != "$defs" {
+				out[key] = inlineRefs(child, defs)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, child := range v {
+			out[i] = inlineRefs(child, defs)
+		}
+		return out
+	}
+	return node
 }
 
 // collectRefs 检查每个 $ref 都指向存在的 $defs，并记下定义之间的引用关系。

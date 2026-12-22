@@ -3067,6 +3067,102 @@ function viewAwaitTitle(params: Record<string, unknown>): string {
 	return process.env.ORYN_LANGUAGE === "en" ? "A view is waiting for your input" : "有一个视图等你操作";
 }
 
+const VIEW_CONTAINERS: readonly unknown[] = ["card", "columns", "tabs"];
+
+/** 容器里再套容器时给 Google 系模型的定义：三种容器合成一份，内层块只留 type，完整写法见外层。 */
+const NESTED_BLOCKS = {
+	type: "array",
+	items: {
+		type: "object",
+		properties: { type: { type: "string" } },
+		required: ["type"],
+		description: "Any block, with all the fields that block type takes at the top level.",
+	},
+};
+const NESTED_CONTAINER = {
+	type: "object",
+	description:
+		"A container inside a container: card takes blocks, columns takes columns, tabs takes tabs, exactly as at the top level. At most 3 containers deep.",
+	properties: {
+		type: { type: "string", enum: VIEW_CONTAINERS },
+		title: { type: "string", description: "card only." },
+		description: { type: "string", description: "card only." },
+		blocks: { ...NESTED_BLOCKS, description: "card only, required there." },
+		weights: { type: "array", items: { type: "number" }, description: "columns only." },
+		columns: {
+			type: "array",
+			items: { type: "object", properties: { blocks: NESTED_BLOCKS }, required: ["blocks"] },
+			description: "columns only, required there.",
+		},
+		tabs: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: { label: { type: "string" }, blocks: NESTED_BLOCKS },
+				required: ["label", "blocks"],
+			},
+			description: "tabs only, required there.",
+		},
+	},
+	required: ["type"],
+};
+
+function isViewContainer(node: unknown): boolean {
+	if (!isObject(node) || !isObject(node.properties) || !isObject(node.properties.type)) {
+		return false;
+	}
+	const kinds = node.properties.type.enum;
+	return Array.isArray(kinds) && VIEW_CONTAINERS.includes(kinds[0]);
+}
+
+/** 把已展开的定义里容器内的容器换成 NESTED_CONTAINER；inside 表示已在某个容器之内。不改传入的对象。 */
+function trimNestedContainers(node: unknown, inside: boolean): unknown {
+	if (Array.isArray(node)) {
+		return node.map((child) => trimNestedContainers(child, inside));
+	}
+	if (!isObject(node)) {
+		return node;
+	}
+	if (inside && Array.isArray(node.anyOf) && node.anyOf.some(isViewContainer)) {
+		return { ...node, anyOf: [...node.anyOf.filter((variant) => !isViewContainer(variant)), NESTED_CONTAINER] };
+	}
+	const within = inside || isViewContainer(node);
+	return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, trimNestedContainers(child, within)]));
+}
+
+// Core 给 Google 系模型下发工具时把 $ref 全部内联，三层容器会把 20 多种块重复 40 份（500 KB 以上，每个请求都带）。这里只改
+// 这类请求里 render_ui 的定义，留顶层与容器内第一层的完整写法。调用参数仍由 Core 按注册的完整契约校验，接受与拒绝的输入不变。
+// propertyOrdering 只有 Core 的 Google 归一化会加，据此认出这条路径；其它模型的请求原样不动。
+function trimGoogleViewSchema(payload: unknown): void {
+	if (!isObject(payload)) {
+		return;
+	}
+	const config = isObject(payload.config) ? payload.config : payload;
+	if (!Array.isArray(config.tools)) {
+		return;
+	}
+	for (const tool of config.tools) {
+		if (!isObject(tool)) {
+			continue;
+		}
+		// Gemini / Vertex：functionDeclarations；OpenAI 兼容：function；Interactions 与 Devin：工具本身
+		const declarations = Array.isArray(tool.functionDeclarations) ? tool.functionDeclarations : [tool.function ?? tool];
+		for (const declaration of declarations) {
+			if (!isObject(declaration) || declaration.name !== "render_ui") {
+				continue;
+			}
+			for (const key of ["parametersJsonSchema", "parameters", "jsonSchemaString"]) {
+				const value = declaration[key];
+				const schema: unknown = typeof value === "string" ? JSON.parse(value) : value;
+				if (isObject(schema) && "propertyOrdering" in schema) {
+					const trimmed = trimNestedContainers(schema, false);
+					declaration[key] = typeof value === "string" ? JSON.stringify(trimmed) : trimmed;
+				}
+			}
+		}
+	}
+}
+
 // 注册 render_ui / render_html（按需加载的 views 组，见 TOOL_GROUPS），返回视图指引（加载 views 后给出）与取写作块、内嵌引用
 // 指引的函数（before_agent_start 调用：只给主 agent，不依赖视图工具是否加载）；没注册时为 undefined。须在 registerRoleTools 之后调用：
 // session_start 的处理器按注册顺序依次执行，角色白名单先定激活集，这里再从子 agent 的激活集里去掉两个工具。Core 把扩展重新
@@ -3149,6 +3245,7 @@ function registerViews(pi: ExtensionAPI):
 	};
 	pi.on("session_start", hideInSubagents);
 	pi.on("session_switch", hideInSubagents);
+	pi.on("before_provider_request", (event) => trimGoogleViewSchema(event.payload));
 	return {
 		guide: file.guide,
 		// 写作块指引只给主 agent，契约里有就放
