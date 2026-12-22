@@ -1304,7 +1304,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		resetTurnTagLocked(t, false)
 		t.advisorTurnStartLocked()
 	case "message_start":
-		onMessageStartLocked(t, line)
+		s.onMessageStartLocked(t, line)
+	case "message_end":
+		onMessageEndLocked(t, line)
 	case "session_settled":
 		t.settled = true
 		t.autoActive, t.segMsgs = false, false

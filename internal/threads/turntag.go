@@ -50,9 +50,9 @@ func inputHead(text string) string {
 }
 
 // noteDispatchLocked 在命令写到 agent 流之后登记回合归属：消息命令记进 inputs；steer 与 abort 类命令让当前标签归属不明。
-// 只用于协调线程（工作线程没有宿主工具调用）。调用方持有 t.mu。
+// 工作线程没有宿主工具调用、不需要当前标签，只登记带标签的投递（中途回复的归属，见 interim.go）。调用方持有 t.mu。
 func noteDispatchLocked(t *thread, typ, id string, frame []byte, p *pendingCmd) {
-	if t.kind == KindWork {
+	if t.kind == KindWork && (p == nil || p.tag == "") {
 		return
 	}
 	if typ == "steer" || strings.HasPrefix(typ, "abort") {
@@ -111,8 +111,8 @@ func takeInputLocked(t *thread, text string) (in turnInput, ok, sure bool) {
 
 // onMessageStartLocked 处理 message_start：assistant 消息开始新的一批注入；user 输入按 inputs 认领，定出当前标签。
 // 调用方持有 t.mu。
-func onMessageStartLocked(t *thread, line []byte) {
-	if t.kind == KindWork {
+func (s *Service) onMessageStartLocked(t *thread, line []byte) {
+	if t.kind == KindWork && len(t.inputs)+len(t.readTags) == 0 {
 		return
 	}
 	var f struct {
@@ -130,7 +130,7 @@ func onMessageStartLocked(t *thread, line []byte) {
 	}
 	switch h.Role {
 	case "assistant":
-		t.groupInputs = 0
+		t.groupInputs, t.finalReply = 0, ""
 		return
 	case "user":
 	default:
@@ -140,7 +140,8 @@ func onMessageStartLocked(t *thread, line []byte) {
 	t.groupInputs++
 	_, text := messageText(f.Message)
 	in, ok, sure := takeInputLocked(t, text)
-	if !ok || !sure || in.steer || in.mixed || h.Steering || t.groupInputs > 1 {
+	s.interimReplyLocked(t, in.tag, ok && sure)
+	if t.kind == KindWork || !ok || !sure || in.steer || in.mixed || h.Steering || t.groupInputs > 1 {
 		t.turnTag = ""
 		return
 	}
@@ -150,16 +151,16 @@ func onMessageStartLocked(t *thread, line []byte) {
 // resetTurnTagLocked 让当前标签归属不明；dropInputs 为真时另清空登记（session_settled、agent 退出：已没有排队的消息）。
 // 调用方持有 t.mu。
 func resetTurnTagLocked(t *thread, dropInputs bool) {
-	t.turnTag, t.groupInputs = "", 0
+	t.turnTag, t.groupInputs, t.finalReply = "", 0, ""
 	if dropInputs {
-		t.inputs = nil
+		t.inputs, t.readTags = nil, nil
 	}
 }
 
 // onRunEndLocked 处理 agent_end：yield（终态，或 yielded 为真）之后的 run 只会是新的 user 输入（另行认领）或 omp 自己的
 // 后续工作（归属不明），当前标签清空；重试、压缩等不 yield 的 agent_end 保留。调用方持有 t.mu。
 func onRunEndLocked(t *thread, line []byte) {
-	if t.kind == KindWork {
+	if t.kind == KindWork && len(t.readTags) == 0 {
 		return
 	}
 	var f struct {
@@ -175,5 +176,6 @@ func onRunEndLocked(t *thread, line []byte) {
 	}
 	if yielded {
 		resetTurnTagLocked(t, false)
+		t.readTags = nil
 	}
 }

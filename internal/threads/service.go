@@ -532,6 +532,9 @@ type thread struct {
 	turns     []turnRef
 	steers    []string
 	lastYield *yieldInfo
+	// readTags 是模型已读到、还没得到最终回复的带标签投递；finalReply 是刚写完的最终回复（interim.go）。
+	readTags   []string
+	finalReply string
 	// cfgSyncs 是 omfg 应答已移交后台、仍在回写中央配置的条数（M12.2，omfgSaveLocked 登记、finishOmfg 撤销）：
 	// 应答已离开 pending，靠它挡住冻结闸门，免得回写读 orb 时 orb 被冻结。
 	cfgSyncs int
