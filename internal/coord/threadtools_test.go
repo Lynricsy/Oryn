@@ -238,7 +238,8 @@ func TestAssistantToolDefs(t *testing.T) {
 	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolAbortThread, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
 		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
-	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多三个只读工具")
+	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments,
+		ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多 artifact 的三个只读工具与待办工具")
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,
@@ -293,10 +294,11 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 		ToolSearchHistory,
 	}, spaceOnly...)
 	assert.ElementsMatch(t, unbound, names(e.spaceChat(e.space("Alone", "")).ID))
-	assert.ElementsMatch(t, append(slices.Clone(unbound), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), // #275
+	todoTools := []string{ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo}                                                         // #269
+	assert.ElementsMatch(t, append(append(slices.Clone(unbound), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), todoTools...), // #275
 		names(e.spaceChat(e.space("Bound", e.project("demo"))).ID))
 	asst := names(e.assistant().ID)
-	for _, n := range spaceOnly {
+	for _, n := range append(spaceOnly, todoTools...) {
 		assert.NotContains(t, asst, n)
 	}
 }

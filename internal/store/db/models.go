@@ -1636,6 +1636,24 @@ type ProjectTodo struct {
 	UpdatedAt      int64   `json:"updatedAt"`
 	DoneThreadID   *string `json:"doneThreadId"`
 	DoneCommit     *string `json:"doneCommit"`
+	Revision       int64   `json:"revision"`
+	SourceSpace    int64   `json:"sourceSpace"`
+	DoneSpace      int64   `json:"doneSpace"`
+	EditedBy       *string `json:"editedBy"`
+	EditedThreadID *string `json:"editedThreadId"`
+	EditedAt       *int64  `json:"editedAt"`
+	SpaceEditedAt  *int64  `json:"spaceEditedAt"`
+}
+
+type ProjectTodoSpaceEdit struct {
+	ID         int64   `json:"id"`
+	TodoID     string  `json:"todoId"`
+	ThreadID   string  `json:"threadId"`
+	At         int64   `json:"at"`
+	Action     string  `json:"action"`
+	BeforeText *string `json:"beforeText"`
+	AfterText  *string `json:"afterText"`
+	Basis      string  `json:"basis"`
 }
 
 type ProjectWebhook struct {

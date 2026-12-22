@@ -99,27 +99,27 @@ func TestPatchDoneAndReopen(t *testing.T) {
 	ctx := context.Background()
 	a, b, c := e.add(t, "prj_a", "a"), e.add(t, "prj_a", "b"), e.add(t, "prj_a", "c")
 	done := true
-	got, err := e.s.Patch(ctx, "prj_a", a.ID, apigen.ProjectTodoPatch{Done: &done})
+	got, err := e.s.Patch(ctx, "prj_a", a.ID, apigen.ProjectTodoPatch{Done: &done}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	require.NotNil(t, got.DoneAt)
 	assert.Equal(t, []string{"b", "c", "a"}, e.texts(t, "prj_a"))
 
-	_, err = e.s.Patch(ctx, "prj_a", b.ID, apigen.ProjectTodoPatch{Done: &done})
+	_, err = e.s.Patch(ctx, "prj_a", b.ID, apigen.ProjectTodoPatch{Done: &done}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	reopen := false
-	got, err = e.s.Patch(ctx, "prj_a", a.ID, apigen.ProjectTodoPatch{Done: &reopen})
+	got, err = e.s.Patch(ctx, "prj_a", a.ID, apigen.ProjectTodoPatch{Done: &reopen}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	assert.Nil(t, got.DoneAt)
 	assert.Equal(t, []string{"c", "a", "b"}, e.texts(t, "prj_a"), "重新打开排到未完成末尾")
 
 	text := " c2 "
-	got, err = e.s.Patch(ctx, "prj_a", c.ID, apigen.ProjectTodoPatch{Text: &text})
+	got, err = e.s.Patch(ctx, "prj_a", c.ID, apigen.ProjectTodoPatch{Text: &text}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	assert.Equal(t, "c2", got.Text)
 
-	_, err = e.s.Patch(ctx, "prj_a", c.ID, apigen.ProjectTodoPatch{})
+	_, err = e.s.Patch(ctx, "prj_a", c.ID, apigen.ProjectTodoPatch{}, apigen.ProjectTodoEditorOwner)
 	assert.Equal(t, CodeInvalid, code(err))
-	_, err = e.s.Patch(ctx, "prj_b", c.ID, apigen.ProjectTodoPatch{Done: &done})
+	_, err = e.s.Patch(ctx, "prj_b", c.ID, apigen.ProjectTodoPatch{Done: &done}, apigen.ProjectTodoEditorOwner)
 	assert.Equal(t, CodeNotFound, code(err), "别的项目的待办")
 }
 
@@ -130,7 +130,7 @@ func TestPatchThreadLink(t *testing.T) {
 	e.thread(t, "T-b", "prj_b", "work")
 	td := e.add(t, "prj_a", "a")
 	link := func(id string) (apigen.ProjectTodo, error) {
-		return e.s.Patch(ctx, "prj_a", td.ID, apigen.ProjectTodoPatch{ThreadID: &id})
+		return e.s.Patch(ctx, "prj_a", td.ID, apigen.ProjectTodoPatch{ThreadID: &id}, apigen.ProjectTodoEditorOwner)
 	}
 	_, err := link("T-b")
 	assert.Equal(t, CodeInvalid, code(err), "别的项目的线程")
@@ -150,7 +150,7 @@ func TestReorderIgnoresUnknown(t *testing.T) {
 	ctx := context.Background()
 	a, _, c, d := e.add(t, "prj_a", "a"), e.add(t, "prj_a", "b"), e.add(t, "prj_a", "c"), e.add(t, "prj_a", "d")
 	done := true
-	_, err := e.s.Patch(ctx, "prj_a", d.ID, apigen.ProjectTodoPatch{Done: &done})
+	_, err := e.s.Patch(ctx, "prj_a", d.ID, apigen.ProjectTodoPatch{Done: &done}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	list, err := e.s.Reorder(ctx, "prj_a", []string{c.ID, "ptd_unknown", d.ID, c.ID, a.ID})
 	require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestArchivedProjectReadOnly(t *testing.T) {
 	_, err = e.s.Add(ctx, "prj_a", AddInput{Text: "b", Origin: apigen.ProjectTodoOriginOwner})
 	assert.Equal(t, CodeProjectArchived, code(err))
 	done := true
-	_, err = e.s.Patch(ctx, "prj_a", td.ID, apigen.ProjectTodoPatch{Done: &done})
+	_, err = e.s.Patch(ctx, "prj_a", td.ID, apigen.ProjectTodoPatch{Done: &done}, apigen.ProjectTodoEditorOwner)
 	assert.Equal(t, CodeProjectArchived, code(err))
 	_, err = e.s.Reorder(ctx, "prj_a", nil)
 	assert.Equal(t, CodeProjectArchived, code(err))
@@ -186,7 +186,7 @@ func TestChangedFiresOncePerWrite(t *testing.T) {
 	td := e.add(t, "prj_a", "a")
 	e.add(t, "prj_b", "b")
 	done := true
-	_, err := e.s.Patch(ctx, "prj_a", td.ID, apigen.ProjectTodoPatch{Done: &done})
+	_, err := e.s.Patch(ctx, "prj_a", td.ID, apigen.ProjectTodoPatch{Done: &done}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	_, err = e.s.Reorder(ctx, "prj_a", nil)
 	require.NoError(t, err)
@@ -219,11 +219,11 @@ func TestEditOwnAndRemoveOwnOnlyTouchOwnOpenTodos(t *testing.T) {
 	owner := e.add(t, "prj_a", "主人的")
 	done := byAgent("T-me", "已完成的")
 	yes := true
-	_, err := e.s.Patch(ctx, "prj_a", done.ID, apigen.ProjectTodoPatch{Done: &yes})
+	_, err := e.s.Patch(ctx, "prj_a", done.ID, apigen.ProjectTodoPatch{Done: &yes}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	taken := byAgent("T-me", "已派出的")
 	work := "T-work"
-	_, err = e.s.Patch(ctx, "prj_a", taken.ID, apigen.ProjectTodoPatch{ThreadID: &work})
+	_, err = e.s.Patch(ctx, "prj_a", taken.ID, apigen.ProjectTodoPatch{ThreadID: &work}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	e.changed = nil
 
@@ -261,7 +261,7 @@ func TestCompleteAnyOpenTodo(t *testing.T) {
 	e.thread(t, "T-work", "prj_a", "work")
 	owner := e.add(t, "prj_a", "主人登记、已派出的")
 	work := "T-work"
-	_, err := e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{ThreadID: &work})
+	_, err := e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{ThreadID: &work}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	plain := e.add(t, "prj_a", "不附提交")
 	e.changed = nil
@@ -294,13 +294,13 @@ func TestCompleteAnyOpenTodo(t *testing.T) {
 	assert.Equal(t, []string{"prj_a", "prj_a"}, e.changed)
 
 	no := false
-	got, err = e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{Done: &no})
+	got, err = e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{Done: &no}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	assert.Nil(t, got.DoneAt)
 	assert.Nil(t, got.DoneThreadID, "重新打开清掉勾选线程")
 	assert.Nil(t, got.DoneCommit, "重新打开清掉提交")
 	yes := true
-	got, err = e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{Done: &yes})
+	got, err = e.s.Patch(ctx, "prj_a", owner.ID, apigen.ProjectTodoPatch{Done: &yes}, apigen.ProjectTodoEditorOwner)
 	require.NoError(t, err)
 	assert.NotNil(t, got.DoneAt)
 	assert.Nil(t, got.DoneThreadID, "主人勾选不记勾选线程")

@@ -523,7 +523,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 
 |路由|行为|
 |---|---|
-|`POST /sync/prepare`|体 `OrbSyncPrepareRequest`。用同步专用 index（`<git-dir>/oryn-sync.index`，跨轮保留以复用 stat 缓存；首次或出错后以真实 index 的副本为初值，无真实 index 时 `read-tree HEAD`；不碰真实 index、不跑钩子）`git add -A`，再按真实 index 对齐「被忽略但已跟踪」的文件（`ls-files -c -i --exclude-standard`），然后 `write-tree`；树与 HEAD 相同 → `snapshot = head`、`dirty=false`，否则 `commit-tree <tree> -p <head>`（作者 / 提交者固定为 `Oryn Sync <sync@oryn.invalid>`、时间 `@0 +0000`：同树同父 → 同 sha）；更新 `refs/oryn/sync/{snapshot,head}`；`common` = `have` 中本仓库已有的提交；`snapshot ∉ have` 时 `git bundle create - refs/oryn/sync/snapshot refs/oryn/sync/head --not <common…>`，stdout 写入 `$HOME/.oryn/tmp/sync-<16 hex>.bundle.part`，完成后改名为 `sync-<16 hex>.bundle`。同一仓库排队中的请求合并为一批（一次快照，`common` 相同者共用一个 bundle），全部请求离开后取消；各批串行。git 在独立进程组中运行，取消 / 超时（单次 5 分钟）/ 超限时整组 SIGKILL（含 `pack-objects`）。单个 bundle ≤1GiB，全部 bundle 合计 ≤2GiB（不足时回收 1 分钟前的旧 bundle），写入时计数、超限即停；`.part` 与旧版遗留的 `.lock` 在每批开始与 orbd 启动时删除，10 分钟前的 bundle 每批开始时删除、启动时全部删除|
+|`POST /sync/prepare`|体 `OrbSyncPrepareRequest`。用同步专用 index（`<git-dir>/oryn-sync-v2.index`，跨轮保留以复用 stat 缓存；首次或出错后以真实 index 的副本为初值，副本沿用原 mtime，否则与它同一秒写入的等长改动会漏掉，无真实 index 时 `read-tree HEAD`；不碰真实 index、不跑钩子）`git add -A`，再按真实 index 对齐「被忽略但已跟踪」的文件（`ls-files -c -i --exclude-standard`），然后 `write-tree`；树与 HEAD 相同 → `snapshot = head`、`dirty=false`，否则 `commit-tree <tree> -p <head>`（作者 / 提交者固定为 `Oryn Sync <sync@oryn.invalid>`、时间 `@0 +0000`：同树同父 → 同 sha）；更新 `refs/oryn/sync/{snapshot,head}`；`common` = `have` 中本仓库已有的提交；`snapshot ∉ have` 时 `git bundle create - refs/oryn/sync/snapshot refs/oryn/sync/head --not <common…>`，stdout 写入 `$HOME/.oryn/tmp/sync-<16 hex>.bundle.part`，完成后改名为 `sync-<16 hex>.bundle`。同一仓库排队中的请求合并为一批（一次快照，`common` 相同者共用一个 bundle），全部请求离开后取消；各批串行。git 在独立进程组中运行，取消 / 超时（单次 5 分钟）/ 超限时整组 SIGKILL（含 `pack-objects`）。单个 bundle ≤1GiB，全部 bundle 合计 ≤2GiB（不足时回收 1 分钟前的旧 bundle），写入时计数、超限即停；`.part` 与旧版遗留的 `.lock` 在每批开始与 orbd 启动时删除，10 分钟前的 bundle 每批开始时删除、启动时全部删除|
 |`GET /sync/bundle?id=`|`http.ServeContent`；文件不存在 → 404 `sync_bundle_gone`|
 
 hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面代理：`prepare` 截止 6 分钟（`bg=1` 时 orb 不可用直接 409 `orb_not_ready`，不唤醒、不计交互），`bundle` 以原始字节转发。
@@ -2532,6 +2532,7 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 Space 协调者的工具表里没有 `save_file`、`share_file`，照样调用 → `unknown_tool`。它读附件用两个只读工具，都在控制面执行、不碰协调宿主：
 
 - `list_files {scope?}`：同全局助手，但结果不带沙箱路径 `path`；文件名先脱敏。
+- `list_files {scope?}` 给 Space 协调者的每一项没有 `path`，另有 `link`：写进回复就能把文件给主人看的 Markdown（见「Space 协调者的回复」）。
 - `read_file {id, offset?}`（只给 Space 协调者）：`id` 必须是 `afl_…`，不接受路径 → `invalid`；只认本对话已随消息发出的文件与共享文件，其余 → `not_found`。文本（合法 UTF-8、不含 NUL、≤ 4 MiB）整份脱敏后按字符分页，每页至多 12000 个字符（约 36 KB，低于 Core 对工具结果落盘的 50 KB），首行是 `{id, name, mime, size, offset, chars, totalChars, nextOffset?}`，还有内容时结尾写明续读的 `offset`。PNG / JPEG / GIF / WebP（≤ 3 MiB）作为图片块返回，图片里的文字不脱敏。其它类型 → `unsupported_file`，过大 → `too_large`，两者都提示改用 `create_thread.files` 交给线程。
 
 #### Space 协调者只读查看 artifact
@@ -4132,11 +4133,12 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ## 项目待办
 
-每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`。服务 `internal/todos`。
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`；`0155_project_todo_space_edits.sql` 加 `revision`、`source_space`、`done_space`、`edited_by?` / `edited_thread_id?` / `edited_at?`、`space_edited_at?`，并建表 `project_todo_space_edits`。服务 `internal/todos`。
 
 ### 模型
 
-- `ProjectTodo{id, text, origin: owner|assistant|agent, doneAt?, threadId?, sourceThreadId?, doneThreadId?, doneCommit?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出；`doneThreadId` / `doneCommit` 只在 orb 内 agent 用 `todo.done` 勾选时给出（勾选它的线程、附上的小写提交哈希），主人勾选与交付自动完成时省略，重新打开时清空。
+- `ProjectTodo{id, text, origin: owner|assistant|agent, revision, doneAt?, threadId?, sourceThreadId?, sourceSpace?, doneThreadId?, doneSpace?, doneCommit?, spaceEditedAt?, lastEdit?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出；`doneThreadId` / `doneCommit` 只在 orb 内 agent 用 `todo.done` 或 Space 协调者用 `complete_todo` 勾选时给出（勾选它的线程、附上的小写提交哈希），主人勾选与交付自动完成时省略，重新打开时清空。
+- `revision` 每次改文字、完成、重新打开、换承接线程时加一。`sourceSpace` / `doneSpace` 为真表示对应的线程是 Space 协调对话。`lastEdit{by: owner|assistant|agent|space, at, threadId?}` 是最后改文字、完成或重新打开它的一方，交付自动完成不算。`spaceEditedAt` 是协调者最近一次改文字的时间，之后别人再改也保留。这几个字段随 `ProjectTodo` 出现在所有读出口：网页、全局助手与 Bot 的 `listProjectTodos`、工作线程的 `todo.list`（`oryn todo ls --json`）；只增不改，旧客户端忽略即可。
 - `ProjectTodoList{todos}`：未完成的按 `position` 升序在前，已完成的按 `doneAt` 倒序在后。
 - `ProjectTodoCreate{text 1–2000}`；`ProjectTodoPatch{text?, done?, threadId?}`（`threadId` 空串 = 解除关联）；`ProjectTodoOrder{ids ≤500}`。
 
@@ -4150,10 +4152,20 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 |`clearDoneProjectTodos`|`DELETE /api/v1/projects/{id}/todos`|删除全部已完成的，返回剩下的|
 |`updateProjectTodo`|`PATCH /api/v1/projects/{id}/todos/{todoId}`|`done:false` 重新打开时排到未完成末尾并清掉 `doneThreadId`、`doneCommit`；`threadId` 须是本项目的工作线程|
 |`deleteProjectTodo`|`DELETE /api/v1/projects/{id}/todos/{todoId}`|→ 204|
+|`listProjectTodoSpaceEdits`|`GET /api/v1/projects/{id}/todos/{todoId}/space-edits`|`ProjectTodoSpaceEditList{edits: [{threadId, at, action: text\|done\|reopen, beforeText?, afterText?, basis?}]}`，旧的在前|
 
 错误：`invalid_request` 400（文本为空或超过 2000 字符、PATCH 三个字段都没给、`threadId` 不是本项目的工作线程）；`not_found` 404（项目或待办不存在）；`project_archived` 409（已归档项目的写操作，读照常）；`todo_limit` 409（项目已有 500 条）。
 
-全局助手的 API 策略：`listProjectTodos` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡。
+全局助手的 API 策略：`listProjectTodos` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡；`listProjectTodoSpaceEdits` 不开放。
+
+### Space 协调者的工具
+
+`list_todos{state?, offset?}`、`add_todo{text}`、`update_todo{todoId, baseRevision, text?, reopen?, basis}`、`complete_todo{todoId, baseRevision, basis, commit?}`。只下发给绑定了项目的 Space，只作用于该项目；不论谁登记都可以改、完成、改回未完成，没有删除。
+
+- **读**：先脱敏再放进不可信包裹，每页至多 50 条、约 3 万字，单条不截断，`next` 是下一页的 `offset`。按值脱敏覆盖登记、承接、完成待办的线程，以及改动过本项目待办的全部 Space 协调对话。任一密钥取不到时拒绝，错误同其它读工具（`coordinator_unavailable`），不说明有没有待办。
+- **写**：`baseRevision` 与当前不符 → `conflict`，什么都不写，返回最新内容，按最新的承接线程重新脱敏；写入事务里再核对一次。`origin` 与 `sourceThreadId` 不变。同一事务里写 `project_todo_space_edits`；文字与依据先脱敏。待办文字里有被遮住的凭据时，改文字 → `forbidden`（协调者看不到那部分，改写会丢掉它），完成与改回未完成照常。
+- **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 30 次 / 10 分钟、100 次 / 24 小时，且一个回合至多 5 条。回合计数只在内存，控制面重启后清零。
+- **操作记录**：`add_todo`、`edit_todo`、`done_todo`，失败也记；摘要含修改前后的文字（各截 150 字）与依据，已脱敏；`todoId` 不合格式时只记“格式无效”。
 
 ### 与线程的关联
 
@@ -6560,11 +6572,14 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 每行最多 16 项，同一个 target 只取第一项。
 - **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
-- **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库：
+- **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
+  - 写法由 `list_files` 的 `link` 给出，协调者照抄。文件名带着要遮住的值时没有 `link`，这种文件不能发。
+  - 每条消息最多 16 个目标、每个 ≤ 100 MiB，超出的不显示。
+  - 类型按扩展名定，与主线发言一致：图片、视频、音频内嵌，其余（含 HTML）为 `application/octet-stream`，给下载卡片。SVG 照旧取文本清洗后显示。
   - 只认本对话已随消息发出的文件与共享文件。
   - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；绝对路径、`file://`、`..`、编码过的写法都不认。
   - 下发 `Entry.embeds` 前（分页、推送、回补）再判断一次，还要求 sha 与文件库里的一致。所以这条规则之前入库的越界快照不再下发；文件删除或收回共享之后，历史消息里也不再显示。
-  - 不能显示的媒体在正文里都是同一句说明，不写路径，也不说文件是否存在；Web 对 Space 不活读。
+  - 不能显示的媒体与文件在正文里都是同一句「文件已删除或不再共享，或者不是本对话的文件」，不写路径，也不区分是哪一种；新旧消息一样。Web 对 Space 不活读。
 - **blob 内联**：`GET /blobs/{sha}` 与分享页的 blob 接口：
   - 栅格图片照旧内联。
   - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。
@@ -7083,6 +7098,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **修订号**：每份各一个，从 0 开始，每次写入（含清空）加一。`baseRevision` 与当前值不符 → 409 `conflict`，不写入。主人清空之后，协调者手里基于旧版的改写会被拒绝，清掉的内容不会写回来。
 - **协调者的工具**（只在 Space 协调者的工具表里）：`read_space_notes{}` 返回两份的最新内容与修订号；`update_space_notes{text, baseRevision}` 改写自己的那份，每次调用无论成败记一条 `update_space_notes` 操作记录，限 10 次 / 10 分钟、200 次 / 24 小时。没有写 `ownerNotes` 的工具。
 - **脱敏**：`notes` 载入系统提示词与经 `read_space_notes` 返回之前都先脱敏（规则同线程内容）；取不到脱敏用的密钥时，系统提示词里只写原因、agent 照常启动，`read_space_notes` 报 `coordinator_unavailable`。`ownerNotes` 与 `goal` 一样原样给出。
+- **全局助手与 Bot**：都能经 `oryn` 的 `getSpaceNotes` 读到所有 Space 的两份笔记，不脱敏，带不可信包裹；只能读，不能写或清空。这是主人已明确接受的例外，不同于 M56“只影响 Space 协调者”的原约定。别的 Space 的协调者没有 `oryn`，`read_space_notes` 只读自己的 Space；访问令牌的白名单里没有这个接口，工作线程读不到。
 - **载入**：agent 每次启动时载入两份。主人改写或清空后，agent 在静止时停下，下一条命令以新的系统提示词启动；重启不触发回合。协调者自己改写后不重启，系统提示词里的那份因此可能较旧，`/clear` 或上下文压缩之后用 `read_space_notes` 取最新的。
 - **WS** `space_notes.changed{spaceId}`：任一份变了，发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次。
 - 界面把 `notes` 按纯文本显示，不渲染 Markdown。

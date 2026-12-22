@@ -165,6 +165,8 @@ export const kit = {
 	repoStatus: NO_REPO as Schemas["ProjectRepoStatus"],
 	/** 项目待办：项目 id → 服务端顺序的清单（未完成在前） */
 	todos: {} as Record<string, ProjectTodo[]>,
+	/** Space 协调者的改动记录，按待办 id */
+	todoSpaceEdits: {} as Record<string, Schemas["ProjectTodoSpaceEdit"][]>,
 	/** 项目关联：直接用 mock 后端（语义同服务端：缺省挂载名、冲突、上限、反向） */
 	links: newLinks(),
 };
@@ -241,6 +243,7 @@ function projectTodos(
 				id: `ptd_NEW${all.length}`,
 				text: String(body.text ?? ""),
 				origin: "owner",
+				revision: 0,
 				createdAt: 9,
 				updatedAt: 9,
 			};
@@ -387,6 +390,11 @@ export async function handle(req: Request): Promise<Response> {
 		}
 		return Response.json(next);
 	}
+	const spaceEdits = /\/todos\/([^/]+)\/space-edits$/.exec(path);
+	if (spaceEdits)
+		return Response.json({
+			edits: kit.todoSpaceEdits[spaceEdits[1] ?? ""] ?? [],
+		});
 	const todos = /^\/api\/v1\/projects\/([^/]+)\/todos(?:\/([^/]+))?$/.exec(
 		path,
 	);
@@ -475,6 +483,7 @@ export function resetKit(): void {
 	kit.snapshots = [];
 	kit.agentFiles = {};
 	kit.todos = {};
+	kit.todoSpaceEdits = {};
 	kit.links = newLinks();
 	kit.usage = usageByProject({});
 	kit.memoryProjects = [];

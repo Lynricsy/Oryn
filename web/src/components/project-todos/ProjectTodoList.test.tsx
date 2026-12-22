@@ -30,7 +30,15 @@ function todo(
 	text: string,
 	p: Partial<ProjectTodo> = {},
 ): ProjectTodo {
-	return { id, text, origin: "owner", createdAt: 1, updatedAt: 1, ...p };
+	return {
+		id,
+		text,
+		origin: "owner",
+		revision: 0,
+		createdAt: 1,
+		updatedAt: 1,
+		...p,
+	};
 }
 
 const A = todo("ptd_A", "第一条");
@@ -182,6 +190,39 @@ describe("ProjectTodoList", () => {
 		expect(screen.queryByRole("button", { name: "更多操作" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "交给 Agent" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "清除已完成" })).toBeNull();
+	});
+
+	it("Space 协调者登记、完成、改过的都写明，点开能看到修改前的文字与依据", async () => {
+		const chat = "T-chat";
+		kit.todos[ORYN.id] = [
+			{ ...A, spaceEditedAt: 4, lastEdit: { by: "owner", at: 5 } },
+			{ ...B, origin: "agent", sourceThreadId: chat, sourceSpace: true },
+			{ ...C, doneThreadId: chat, doneSpace: true },
+		];
+		kit.todoSpaceEdits[A.id] = [
+			{
+				threadId: chat,
+				at: 4,
+				action: "text",
+				beforeText: "主人原来的字",
+				afterText: "第一条",
+				basis: "主人要求",
+			},
+		];
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		expect(
+			within(row(B.id)).getByRole("link", { name: "由 Space 协调者添加" }),
+		).toHaveAttribute("href", `/t/${chat}`);
+		expect(within(row(B.id)).queryByText(/改过文字/)).toBeNull();
+		// 主人之后又改过，协调者写的字仍可能在里面，标记保留
+		fireEvent.click(
+			within(row(A.id)).getByRole("button", { name: "Space 协调者改过文字" }),
+		);
+		expect(await screen.findByText("主人原来的字")).toBeInTheDocument();
+		expect(screen.getByText("依据：主人要求")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /已完成 1 条/ }));
+		expect(screen.getByText("由 Space 协调者完成")).toBeInTheDocument();
 	});
 
 	it("「交给 Agent」把原文、项目与待办 id 交给首屏并跳过去", async () => {
