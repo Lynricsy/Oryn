@@ -53,13 +53,14 @@ func realOmp(t *testing.T) string {
 	return abs
 }
 
-// spaceRig 是一个 Space、它的协调对话与一条工作线程，只有库里的行。
+// spaceRig 是一个 Space、它的协调对话与一条工作线程，只有库里的行。asAssistant 把协调对话换成全局助手的。
 type spaceRig struct {
 	t                   *testing.T
 	st                  *store.Store
 	c                   *coord.Service
 	space, chat, target string
 	leaf                *string
+	kind                string // 协调对话的种类：Space 协调者或全局助手
 }
 
 func newSpaceRig(t *testing.T) *spaceRig {
@@ -74,7 +75,7 @@ func newSpaceRig(t *testing.T) *spaceRig {
 	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, orbs)
 	t.Cleanup(func() { orbs.Close(); th.Close(); _ = st.Close() })
 	r := &spaceRig{t: t, st: st, c: coord.New(coord.Config{}, st, th, nil, nil, nil),
-		space: ids.New("spc"), chat: "T-spacechat", target: "T-spacework"}
+		space: ids.New("spc"), chat: "T-spacechat", target: "T-spacework", kind: threads.KindSpace}
 	thread := func(id, kind string, space *string) {
 		require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{ID: id, Title: id, TitleSource: "auto", State: "idle",
 			StateChangedAt: 1, SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: kind, SpaceID: space}))
@@ -82,6 +83,14 @@ func newSpaceRig(t *testing.T) *spaceRig {
 	thread(r.chat, threads.KindSpace, nil)
 	require.NoError(t, st.Q.CreateSpace(ctx, db.CreateSpaceParams{ID: r.space, Name: "s", ThreadID: r.chat, CreatedAt: 1, UpdatedAt: 1}))
 	thread(r.target, threads.KindWork, &r.space)
+	return r
+}
+
+func (r *spaceRig) asAssistant() *spaceRig {
+	r.t.Helper()
+	r.kind, r.chat = threads.KindAssistant, "T-assistant"
+	require.NoError(r.t, r.st.Q.CreateThread(r.t.Context(), db.CreateThreadParams{ID: r.chat, Title: "a", TitleSource: "auto", State: "idle",
+		StateChangedAt: 1, SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: r.kind}))
 	return r
 }
 
@@ -131,14 +140,20 @@ func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
 		// 标题生成等旁路请求没有宿主工具，不归脚本管
 		if slices.ContainsFunc(body.Tools, func(t struct{ Function struct{ Name string } }) bool { return t.Function.Name == coord.ToolReadThread }) {
 			for _, tool := range body.Tools {
-				assert.NotContains(t, []string{"read", "write"}, tool.Function.Name, "Space 协调者读不到溢出日志，读全不能依赖它")
+				if r.kind == threads.KindSpace {
+					assert.NotContains(t, []string{"read", "write"}, tool.Function.Name, "Space 协调者读不到溢出日志，读全不能依赖它")
+				}
 			}
 			mu.Lock()
-			result := ""
+			result, mine := "", calls == 0 // 开始之后，末尾不是工具结果的是旁路请求
 			if last := body.Messages[len(body.Messages)-1]; last.Role == "tool" {
-				result = contentText(last.Content)
+				result, mine = contentText(last.Content), true
 			}
-			if c := scripted(next, result); c != nil && assert.Less(t, calls, 80, "脚本没有收敛") {
+			var c *toolCall
+			if mine {
+				c = scripted(next, result)
+			}
+			if c != nil && assert.Less(t, calls, 80, "脚本没有收敛") {
 				calls++
 				args, _ := json.Marshal(c.args)
 				delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", calls),
@@ -166,10 +181,13 @@ func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
     api: openai-completions
     models: [{id: fake-model, name: Fake, reasoning: false, input: [text], contextWindow: 2000000, maxTokens: 1000}]
 `, llm.URL), 0o600))
-	// 主人的配置要求整形全部工具：没有 read 的会话里不起作用
-	require.NoError(t, os.WriteFile(filepath.Join(agent, "config.yml"),
-		[]byte("spotlight: {experiment: {enabled: true, holdout: 0, scoreFree: 0, tools: [\"*\"]}}\n"), 0o600))
-	args, cwd, penv, err := orbdrt.SpaceAgentSpec(home, r.chat, "You are the Oryn coordinator in a test.\nReply briefly.")
+	assistant := r.kind == threads.KindAssistant
+	if !assistant {
+		// 主人的配置要求整形全部工具：没有 read 的会话里不起作用。全局助手按缺省（关闭）测
+		require.NoError(t, os.WriteFile(filepath.Join(agent, "config.yml"),
+			[]byte("spotlight: {experiment: {enabled: true, holdout: 0, scoreFree: 0, tools: [\"*\"]}}\n"), 0o600))
+	}
+	args, cwd, penv, err := orbdrt.CoordinatorAgentSpec(home, r.chat, "You are the Oryn coordinator in a test.\nReply briefly.", assistant)
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -192,7 +210,7 @@ func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
 		require.NoError(t, err)
 	}
 	send(map[string]any{"type": "open_session", "sessionDir": filepath.Join(home, ".oryn", "threads", r.chat), "provider": "fake", "modelId": "fake-model"})
-	send(map[string]any{"type": "set_host_tools", "tools": coord.ToolDefs(coord.ToolSet{InSpace: true})})
+	send(map[string]any{"type": "set_host_tools", "tools": coord.ToolDefs(coord.ToolSet{InSpace: !assistant})})
 	send(map[string]any{"id": "p1", "type": "prompt", "message": "Read the thread."})
 	sc := bufio.NewScanner(out)
 	sc.Buffer(nil, 64<<20)
@@ -206,8 +224,12 @@ func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
 		}
 		switch f.Type {
 		case "host_tool_call":
-			res := r.c.HostToolCall(ctx, threads.HostToolCall{ThreadID: r.chat, Kind: threads.KindSpace, SpaceID: r.space,
-				CallID: f.ID, ToolCallID: f.ToolCallID, Name: f.ToolName, Args: f.Arguments, OwnerTurn: true})
+			call := threads.HostToolCall{ThreadID: r.chat, Kind: r.kind,
+				CallID: f.ID, ToolCallID: f.ToolCallID, Name: f.ToolName, Args: f.Arguments, OwnerTurn: true}
+			if !assistant {
+				call.SpaceID = r.space
+			}
+			res := r.c.HostToolCall(ctx, call)
 			send(map[string]any{"type": "host_tool_result", "id": f.ID, "isError": res.IsError,
 				"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": res.Text}}, "details": res.Details}})
 		case "agent_end":
@@ -389,4 +411,54 @@ func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
 			t.Logf("模型一次最多收到 %d 字节", largest)
 		})
 	}
+}
+
+// 全局助手的溢出阈值是 Core 缺省的 50 KiB，它有 read。工具描述说的两条路都读得全：从结果写明的 local://<N>.log 读回被掏空的
+// 整份结果，或逐条用 seq、offset 与 check 读。
+func TestRealOmpAssistantReadsWholeThread(t *testing.T) {
+	omp := realOmp(t)
+	msgs := []string{chinese(0), chinese(1), chinese(2) + chinese(3)}
+	logRe := regexp.MustCompile(`local://\d+\.log`)
+	t.Run("溢出日志", func(t *testing.T) {
+		r := newSpaceRig(t).asAssistant()
+		for _, m := range msgs[:2] {
+			r.say("assistant", m)
+			r.say("assistant", m+"尾")
+		}
+		model, log := newReader(t, r.target, 30), ""
+		r.run(omp, func(result string) *toolCall {
+			switch {
+			case result == "":
+				return model.pop()
+			case log == "":
+				require.Less(t, len(result), 60<<10, "整份约 96 KB，应当被掏空")
+				log = logRe.FindString(result)
+				require.NotEmpty(t, log, "%.300s", result)
+				return &toolCall{"read", map[string]any{"path": log + ":1-3000:raw", "i": "读溢出日志"}}
+			default:
+				model.take(strings.TrimSpace(result))
+				return model.pop()
+			}
+		})
+		model.want([]string{msgs[0], msgs[0] + "尾", msgs[1], msgs[1] + "尾"})
+	})
+	t.Run("逐条分段", func(t *testing.T) {
+		r := newSpaceRig(t).asAssistant()
+		for _, m := range msgs {
+			r.say("assistant", m)
+		}
+		model := newReader(t, r.target, 30)
+		model.todo = nil
+		for i := range msgs {
+			model.read(map[string]any{"seq": i + 1})
+		}
+		r.run(omp, func(result string) *toolCall {
+			if result != "" {
+				assert.NotRegexp(t, logRe, result, "单段不到 50 KiB，不会被掏空")
+				model.take(result)
+			}
+			return model.pop()
+		})
+		model.want(msgs)
+	})
 }

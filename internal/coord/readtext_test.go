@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -152,6 +153,36 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 			}
 			assert.True(t, got == want, "从头重读应当拼回现在的全文")
 		})
+	}
+}
+
+// 全局助手的 read_thread：同样是按消息分块的文本、单段至多 8000 字、按校验值续读；内容不脱敏，能读的范围也不变。
+func TestAssistantReadThread(t *testing.T) {
+	e := newSpaceScopeEnv(t)
+	asst := e.assistant()
+	e.c.SetReadSecrets(fakeReadSecrets{}, vaultValues{"K": fakeVaultSecret})
+	body := "用 " + fakeVaultSecret + " 登录\n" + strings.Repeat("甲乙丙丁戊己庚辛壬癸", 900)
+	id := e.entry(e.other.ID, "", "assistant", body, "stop", "", 1)
+	read := func(args string) threads.HostToolResult {
+		return e.call(asst, ToolReadThread, `{"threadId":"`+e.other.ID+`"`+args+`}`, true)
+	}
+	first := read("")
+	require.False(t, first.IsError, first.Text)
+	m := testPartRe.FindStringSubmatch(first.Text)
+	require.NotNil(t, m, "%.300s", first.Text)
+	assert.Equal(t, []string{"0", strconv.Itoa(maxSegmentRunes)}, m[3:5])
+	ref := testRefRe.FindStringSubmatch(m[6])
+	require.NotNil(t, ref)
+	next := fmt.Sprintf(`,"seq":%s,"offset":%s,"check":"%s"`, ref[1], ref[2], ref[3])
+	rest := read(next)
+	require.False(t, rest.IsError, rest.Text)
+	assert.True(t, body == m[5]+testPartRe.FindStringSubmatch(rest.Text)[5], "拼回原文，不脱敏")
+	e.rewrite(e.other.ID, id, "改"+body)
+	assert.Equal(t, CodeContentChanged, errCodeOf(t, read(next)))
+
+	for where, id := range map[string]string{"别的项目": e.other.ID, "无项目": e.loose.ID, "runner": e.runner.ID, "Space 协调对话": e.bound.ID} {
+		r := e.call(asst, ToolReadThread, `{"threadId":"`+id+`"}`, true)
+		assert.False(t, r.IsError, "%s：%.200s", where, r.Text)
 	}
 }
 

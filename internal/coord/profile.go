@@ -407,7 +407,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	aroundDesc := "Read the messages around this seq."
 	if !inSpace {
 		aroundDesc = "Read the messages around this seq (e.g. a search_history hit)."
-		readDesc += " You may also read the owner's other assistant conversations, runner threads and Space conversations."
+		readDesc += " You may also read the owner's other assistant conversations, runner threads and Space conversations. " +
+			"When a whole result is over about 50 KB, its middle is cut and the full text is saved to the local://<N>.log named in the result: " +
+			"read that log with read, or read the messages one at a time with seq, then offset and check."
 	}
 	threadStat := "usage / tools: only this thread (T-…)."
 	if inSpace {
