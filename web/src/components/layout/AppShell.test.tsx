@@ -19,6 +19,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import { qk, useMe } from "../../api/queries";
+import i18n from "../../i18n";
+import { confirmAction, confirmStore, settleConfirm } from "../../lib/confirm";
 import {
 	createHost,
 	type HostIntake,
@@ -32,7 +34,9 @@ import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
 import { shareIntakeStore } from "../../state/share-intake";
 import { connectionStore, indexStore } from "../../state/stores";
+import { dismissToast, toastsStore } from "../../state/toasts";
 import { SIDEBAR_COLLAPSED_KEY, uiStore } from "../../state/ui";
+import { answerConfirm } from "../../test/confirm";
 import { ModelPicker } from "../model-picker/ModelPicker";
 import { ThreadHeader } from "../thread/ThreadHeader";
 import { AppShell, HostIntents } from "./AppShell";
@@ -393,6 +397,103 @@ describe("桌面壳里（M6）", () => {
 		);
 		act(() => onNav?.("/settings/desktop"));
 		expect(screen.getByTestId("where")).toHaveTextContent("/settings/desktop");
+	});
+
+	describe("主窗口有未保存内容时，壳（快速提问小窗、托盘、通知）来的跳转先确认", () => {
+		const where = () => screen.getByTestId("where").textContent;
+		const toast = () => screen.queryByText(i18n.t("hostOpen.stayed"));
+		let onNav: (path: string) => void;
+		let extra: HTMLElement;
+
+		/** 停在 /t/T-1，页面上另有 `html`。 */
+		async function open(html: string) {
+			vi.spyOn(host, "ready").mockResolvedValue(null);
+			vi.spyOn(host, "onNavigate").mockImplementation((cb) => {
+				onNav = (path) => act(() => cb(path));
+				return () => {};
+			});
+			mount(null);
+			await act(async () => {});
+			extra = document.body.appendChild(document.createElement("div"));
+			extra.innerHTML = html;
+		}
+		const type = (value: string) =>
+			fireEvent.input(extra.querySelector("input") as HTMLElement, {
+				target: { value },
+			});
+
+		afterEach(() => {
+			extra.remove();
+			for (const x of toastsStore.getState().toasts) dismissToast(x.id);
+		});
+
+		it("没有未保存内容：直接打开", async () => {
+			await open("<input />");
+			onNav("/artifacts/art_9?v=2");
+			expect(where()).toBe("/artifacts/art_9");
+			expect(confirmStore.getState().pending).toBeNull();
+		});
+
+		it("取消：留在原页、内容还在、提示没有打开；从提示里再打开并确认才换页", async () => {
+			await open("<input />");
+			type("写到一半");
+			onNav("/items/42");
+			expect(where()).toBe("/t/T-1");
+			expect((await answerConfirm(false)).title).toBe(
+				i18n.t("uiOpen.leaveTitle"),
+			);
+			expect(await screen.findByText(i18n.t("hostOpen.stayed"))).toBeVisible();
+			expect(where()).toBe("/t/T-1");
+			expect(extra.querySelector("input")).toHaveValue("写到一半");
+
+			fireEvent.click(
+				screen.getByRole("button", { name: i18n.t("uiOpen.open") }),
+			);
+			expect(where()).toBe("/t/T-1");
+			await answerConfirm(true);
+			await waitFor(() => expect(where()).toBe("/items/42"));
+			expect(toast()).toBeNull();
+		});
+
+		it("只开着模态对话框也先确认", async () => {
+			await open('<div role="dialog" aria-modal="true"></div>');
+			onNav("/items/42");
+			expect(where()).toBe("/t/T-1");
+			await answerConfirm(true);
+			await waitFor(() => expect(where()).toBe("/items/42"));
+		});
+
+		it("确认期间又点了另一个链接：只打开后一个", async () => {
+			await open("<input />");
+			type("写到一半");
+			onNav("/items/1");
+			onNav("/items/2");
+			await answerConfirm(true);
+			await waitFor(() => expect(where()).toBe("/items/2"));
+			expect(toast()).toBeNull();
+		});
+
+		it("主人正在答别的确认：不替他取消，只提示没有打开", async () => {
+			await open('<div role="dialog" aria-modal="true"></div>');
+			const deleting = confirmAction({ title: "删除？", action: "删除" });
+			onNav("/items/42");
+			expect(confirmStore.getState().pending?.title).toBe("删除？");
+			expect(toast()).toBeVisible();
+			expect(where()).toBe("/t/T-1");
+			settleConfirm(true);
+			expect(await deleting).toBe(true);
+		});
+
+		it("移动壳照旧直接跳", async () => {
+			// 测试里的宿主是网页形态，没有 mobile；只看有没有它
+			const shell = host as { mobile: unknown };
+			await open("<input />");
+			type("写到一半");
+			shell.mobile = {};
+			onNav("/items/42");
+			shell.mobile = null;
+			expect(where()).toBe("/items/42");
+		});
 	});
 
 	it("旧壳握手返回前点了另一条通知，迟到的待开路径不能抢回页面", async () => {

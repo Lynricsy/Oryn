@@ -11,11 +11,11 @@ import { useStore } from "zustand";
 import { ensureBotMain } from "../../api/bot-queries";
 import { resolveThreadRef, type ThreadRef } from "../../api/refs-queries";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
-import { confirmAction } from "../../lib/confirm";
 import { type OrynKind, parseOrynRef } from "../../lib/embed-target";
 import { useIntentNavigation } from "../../lib/intent";
 import {
 	canLeaveUnasked,
+	confirmLeave,
 	installEditTracking,
 	needsLeaveConfirm,
 } from "../../lib/leave-page";
@@ -112,16 +112,11 @@ export function UiOpenHost({
 				return;
 			}
 			const askThenJump = async () => {
-				const { t } = live.current;
 				// 小窗自己不换页，没有会丢的内容
 				if (
 					canReturn &&
 					needsLeaveConfirm() &&
-					!(await confirmAction({
-						title: t("uiOpen.leaveTitle"),
-						body: t("uiOpen.leaveBody"),
-						action: t("uiOpen.leave"),
-					}))
+					!(await confirmLeave(live.current.t))
 				)
 					return;
 				if (mounted.current) jump();
