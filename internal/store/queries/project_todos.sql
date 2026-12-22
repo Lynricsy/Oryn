@@ -49,6 +49,11 @@ RETURNING project_id;
 INSERT INTO project_todo_space_edits (todo_id, thread_id, at, action, before_text, after_text, basis)
 VALUES (@todo_id, @thread_id, @at, @action, sqlc.narg(before_text), sqlc.narg(after_text), @basis);
 
+-- Every coordinator conversation that changed a todo of this project.
+-- name: ListProjectTodoSpaceEditors :many
+SELECT DISTINCT e.thread_id FROM project_todo_space_edits e JOIN project_todos t ON t.id = e.todo_id
+WHERE t.project_id = @project_id;
+
 -- Oldest first.
 -- name: ListProjectTodoSpaceEdits :many
 SELECT * FROM project_todo_space_edits WHERE todo_id = @todo_id ORDER BY id;

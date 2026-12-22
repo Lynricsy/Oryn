@@ -207,6 +207,35 @@ func (q *Queries) LinkProjectTodoThread(ctx context.Context, arg LinkProjectTodo
 	return result.RowsAffected()
 }
 
+const listProjectTodoSpaceEditors = `-- name: ListProjectTodoSpaceEditors :many
+SELECT DISTINCT e.thread_id FROM project_todo_space_edits e JOIN project_todos t ON t.id = e.todo_id
+WHERE t.project_id = ?1
+`
+
+// Every coordinator conversation that changed a todo of this project.
+func (q *Queries) ListProjectTodoSpaceEditors(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectTodoSpaceEditors, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectTodoSpaceEdits = `-- name: ListProjectTodoSpaceEdits :many
 SELECT id, todo_id, thread_id, at, "action", before_text, after_text, basis FROM project_todo_space_edits WHERE todo_id = ?1 ORDER BY id
 `

@@ -4134,7 +4134,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 ### 模型
 
 - `ProjectTodo{id, text, origin: owner|assistant|agent, revision, doneAt?, threadId?, sourceThreadId?, sourceSpace?, doneThreadId?, doneSpace?, doneCommit?, spaceEditedAt?, lastEdit?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出；`doneThreadId` / `doneCommit` 只在 orb 内 agent 用 `todo.done` 或 Space 协调者用 `complete_todo` 勾选时给出（勾选它的线程、附上的小写提交哈希），主人勾选与交付自动完成时省略，重新打开时清空。
-- `revision` 每次改文字、完成、重新打开、换承接线程时加一。`sourceSpace` / `doneSpace` 为真表示对应的线程是 Space 协调对话。`lastEdit{by: owner|assistant|agent|space, at, threadId?}` 是最后改文字、完成或重新打开它的一方，交付自动完成不算。`spaceEditedAt` 是协调者最近一次改文字的时间，之后别人再改也保留。
+- `revision` 每次改文字、完成、重新打开、换承接线程时加一。`sourceSpace` / `doneSpace` 为真表示对应的线程是 Space 协调对话。`lastEdit{by: owner|assistant|agent|space, at, threadId?}` 是最后改文字、完成或重新打开它的一方，交付自动完成不算。`spaceEditedAt` 是协调者最近一次改文字的时间，之后别人再改也保留。这几个字段随 `ProjectTodo` 出现在所有读出口：网页、全局助手与 Bot 的 `listProjectTodos`、工作线程的 `todo.list`（`oryn todo ls --json`）；只增不改，旧客户端忽略即可。
 - `ProjectTodoList{todos}`：未完成的按 `position` 升序在前，已完成的按 `doneAt` 倒序在后。
 - `ProjectTodoCreate{text 1–2000}`；`ProjectTodoPatch{text?, done?, threadId?}`（`threadId` 空串 = 解除关联）；`ProjectTodoOrder{ids ≤500}`。
 
@@ -4158,10 +4158,10 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 `list_todos{state?, offset?}`、`add_todo{text}`、`update_todo{todoId, baseRevision, text?, reopen?, basis}`、`complete_todo{todoId, baseRevision, basis, commit?}`。只下发给绑定了项目的 Space，只作用于该项目；不论谁登记都可以改、完成、改回未完成，没有删除。
 
-- **读**：先脱敏再放进不可信包裹，每页至多 50 条、约 3 万字，单条不截断，`next` 是下一页的 `offset`。任一密钥取不到时拒绝，错误同其它读工具（`coordinator_unavailable`），不说明有没有待办。
-- **写**：`baseRevision` 与当前不符 → `conflict`，什么都不写，返回脱敏后的最新内容。`origin` 与 `sourceThreadId` 不变。同一事务里写 `project_todo_space_edits`；文字与依据先脱敏。待办文字里有被遮住的凭据时，改文字 → `forbidden`（协调者看不到那部分，改写会丢掉它），完成与改回未完成照常。
+- **读**：先脱敏再放进不可信包裹，每页至多 50 条、约 3 万字，单条不截断，`next` 是下一页的 `offset`。按值脱敏覆盖登记、承接、完成待办的线程，以及改动过本项目待办的全部 Space 协调对话。任一密钥取不到时拒绝，错误同其它读工具（`coordinator_unavailable`），不说明有没有待办。
+- **写**：`baseRevision` 与当前不符 → `conflict`，什么都不写，返回最新内容，按最新的承接线程重新脱敏；写入事务里再核对一次。`origin` 与 `sourceThreadId` 不变。同一事务里写 `project_todo_space_edits`；文字与依据先脱敏。待办文字里有被遮住的凭据时，改文字 → `forbidden`（协调者看不到那部分，改写会丢掉它），完成与改回未完成照常。
 - **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 30 次 / 10 分钟、100 次 / 24 小时，且一个回合至多 5 条。回合计数只在内存，控制面重启后清零。
-- **操作记录**：`add_todo`、`edit_todo`、`done_todo`，失败也记；摘要含修改前后的文字（各截 150 字）与依据，已脱敏。
+- **操作记录**：`add_todo`、`edit_todo`、`done_todo`，失败也记；摘要含修改前后的文字（各截 150 字）与依据，已脱敏；`todoId` 不合格式时只记“格式无效”。
 
 ### 与线程的关联
 

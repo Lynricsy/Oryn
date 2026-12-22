@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -40,6 +41,16 @@ type SpaceEdit struct {
 	Commit, Basis string
 	// Redact 遮住凭据，用于改动记录；原文里有它要遮的内容时不许改文字：协调者看不到那部分，整体改写会把它丢掉。
 	Redact func(string) string
+}
+
+var idRe = regexp.MustCompile(`^ptd_[0-9A-Z]{26}$`)
+
+// ValidID 报告 id 是否是待办 id 的格式（不查是否存在）。
+func ValidID(id string) bool { return idRe.MatchString(id) }
+
+// SpaceEditors 返回改动过该项目待办的全部 Space 协调对话。
+func (s *Service) SpaceEditors(ctx context.Context, projectID string) ([]string, error) {
+	return s.st.Q.ListProjectTodoSpaceEditors(ctx, projectID)
 }
 
 // Get 读一条待办；不存在或不属于该项目 → not_found。

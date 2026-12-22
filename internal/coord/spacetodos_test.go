@@ -2,10 +2,13 @@ package coord
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -277,6 +280,104 @@ func TestSpaceTodosFailClosedOnUnreadableSecret(t *testing.T) {
 			assert.Equal(t, int64(0), s.get(v.ID).Revision)
 		})
 	}
+}
+
+// racingTodos 在协调者核对过修订号、写入之前插进一次别人的改动。
+type racingTodos struct {
+	*todos.Service
+	before func()
+}
+
+func (r racingTodos) EditBySpace(ctx context.Context, project, id string, in todos.SpaceEdit) (apigen.ProjectTodo, error) {
+	r.before()
+	return r.Service.EditBySpace(ctx, project, id, in)
+}
+
+// 核对之后、写入之前主人改了文字并换了承接线程：写入事务里再核对一次，主人的文字不丢；返回的最新内容按新的承接线程
+// 脱敏。
+func TestSpaceTodosRaceInsideWrite(t *testing.T) {
+	for _, name := range []string{ToolUpdateTodo, ToolCompleteTodo} {
+		t.Run(name, func(t *testing.T) {
+			s := newTodoSpace(t)
+			w, err := s.th.Create(s.ctx, threads.CreateParams{Prompt: "w", ProjectID: s.project})
+			require.NoError(t, err)
+			s.c.SetReadSecrets(fakeReadSecrets{thread: w.ID}, fakeReadSecrets{})
+			v := s.owner(s.project, "first")
+			text := "owner latest " + fakeChatSecret
+			s.c.SetTodos(racingTodos{s.svc, func() {
+				_, err := s.svc.Patch(s.ctx, s.project, v.ID, apigen.ProjectTodoPatch{Text: &text, ThreadID: &w.ID}, apigen.ProjectTodoEditorOwner)
+				require.NoError(t, err)
+			}})
+			r := s.do(name, map[string]any{"todoId": v.ID, "baseRevision": 0, "text": "stale"})
+			assert.True(t, strings.HasPrefix(r.Text, CodeConflict+":"), r.Text)
+			got := s.get(v.ID)
+			assert.Equal(t, text, got.Text, "主人的文字不丢")
+			assert.Nil(t, got.DoneAt)
+			edits, err := s.svc.SpaceEdits(s.ctx, s.project, v.ID)
+			require.NoError(t, err)
+			assert.Empty(t, edits)
+
+			assert.Contains(t, r.Text, "owner latest [REDACTED:deploy]")
+			assert.NotContains(t, r.Text, fakeChatSecret)
+		})
+	}
+}
+
+// 别的 Space 协调者改过文字、之后主人又改过：列表与冲突返回仍遮住那个协调对话自己的密钥。
+func TestSpaceTodosRedactEveryEditor(t *testing.T) {
+	s := newTodoSpace(t)
+	other := s.spaceChat(s.env.space("Beta", s.project))
+	s.c.SetReadSecrets(fakeReadSecrets{thread: other.ID}, fakeReadSecrets{})
+	v := s.owner(s.project, "first")
+	text := "from the other coordinator " + fakeChatSecret
+	_, err := s.svc.EditBySpace(s.ctx, s.project, v.ID, todos.SpaceEdit{ThreadID: other.ID, Text: &text, Basis: "b", Redact: func(x string) string { return x }})
+	require.NoError(t, err)
+	text += " and the owner"
+	_, err = s.svc.Patch(s.ctx, s.project, v.ID, apigen.ProjectTodoPatch{Text: &text}, apigen.ProjectTodoEditorOwner)
+	require.NoError(t, err)
+	for _, r := range []threads.HostToolResult{
+		s.do(ToolListTodos, map[string]any{}),
+		s.do(ToolCompleteTodo, map[string]any{"todoId": v.ID, "baseRevision": 0}),
+	} {
+		assert.Contains(t, r.Text, "from the other coordinator [REDACTED:deploy] and the owner")
+		assert.NotContains(t, r.Text, fakeChatSecret)
+	}
+}
+
+// 不合格式的 todoId 不进操作记录：它可能是任何内容，包括凭据。
+func TestSpaceTodosInvalidIDNotAudited(t *testing.T) {
+	s := newTodoSpace(t)
+	const odd = "meadow.lantern.quartz.4471" // 合成值，按值和按格式都认不出来
+	for _, name := range []string{ToolUpdateTodo, ToolCompleteTodo} {
+		r := s.do(name, map[string]any{"todoId": odd, "baseRevision": 0, "text": "x"})
+		assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
+		assert.Equal(t, "(invalid todo id)", s.actions()[0].Summary)
+	}
+}
+
+// 修改限速：20 次 / 10 分钟、60 次 / 24 小时；超出的不写入。
+func TestSpaceTodosEditRateLimit(t *testing.T) {
+	s := newTodoSpace(t)
+	v := s.owner(s.project, "x")
+	n := 0
+	edit := func() string {
+		r := s.do(ToolUpdateTodo, map[string]any{"todoId": v.ID, "baseRevision": n, "text": "x" + strconv.Itoa(n)})
+		if !r.IsError {
+			n++
+		}
+		return r.Text
+	}
+	for range 3 {
+		for range 20 {
+			require.Contains(t, edit(), `"ok":true`)
+		}
+		assert.True(t, strings.HasPrefix(edit(), CodeRateLimited+":"), "10 分钟内第 21 次")
+		s.clk.Add(11 * time.Minute)
+	}
+	assert.True(t, strings.HasPrefix(edit(), CodeRateLimited+":"), "24 小时内第 61 次")
+	assert.Equal(t, int64(60), s.get(v.ID).Revision)
+	s.clk.Add(24 * time.Hour)
+	assert.Contains(t, edit(), `"ok":true`)
 }
 
 // 分页：单条不截断，放不下的留给下一页，翻完不重不漏。

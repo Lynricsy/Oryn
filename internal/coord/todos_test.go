@@ -40,6 +40,8 @@ func (f *fakeTodos) Get(context.Context, string, string) (apigen.ProjectTodo, er
 	return apigen.ProjectTodo{}, errors.New("not used")
 }
 
+func (f *fakeTodos) SpaceEditors(context.Context, string) ([]string, error) { return nil, nil }
+
 func (f *fakeTodos) EditBySpace(context.Context, string, string, todos.SpaceEdit) (apigen.ProjectTodo, error) {
 	return apigen.ProjectTodo{}, errors.New("not used")
 }

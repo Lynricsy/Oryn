@@ -147,9 +147,13 @@ func toSpaceTodo(t apigen.ProjectTodo, chatID string) spaceTodo {
 		SourceThreadID: t.SourceThreadID, ThreadID: t.ThreadID, LastEdit: t.LastEdit}
 }
 
-// todoThreads 返回待办涉及的线程：文字可能抄自它们，脱敏时要带上它们自己的对话密钥。
-func todoThreads(list ...apigen.ProjectTodo) []string {
-	var out []string
+// todoRedactor 返回读 list 用的脱敏器：文字可能来自登记、承接、完成它的线程，也可能来自改过它的任何一个 Space 协调对话
+// （最后修改者之外的也算），要带上它们自己的对话密钥。须在读到 list 之后调用，才不会漏掉读之前刚改过它的一方。
+func (s *Service) todoRedactor(ctx context.Context, c toolCtx, project string, list ...apigen.ProjectTodo) (*redact.Redactor, error) {
+	out, err := s.todos.SpaceEditors(ctx, project)
+	if err != nil {
+		return nil, err
+	}
 	for _, t := range list {
 		for _, id := range []*string{t.SourceThreadID, t.ThreadID, t.DoneThreadID} {
 			if id != nil {
@@ -157,7 +161,7 @@ func todoThreads(list ...apigen.ProjectTodo) []string {
 			}
 		}
 	}
-	return out
+	return s.readRedactor(ctx, c.reader(), out...)
 }
 
 // todoErr 把待办服务的错误换成同码的协调错误。
@@ -234,7 +238,7 @@ func (s *Service) toolListTodos(ctx context.Context, c toolCtx, project string) 
 		end++
 	}
 	page := match[start:end]
-	red, err := s.readRedactor(ctx, c.reader(), todoThreads(page...)...)
+	red, err := s.todoRedactor(ctx, c, project, page...)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +322,12 @@ func (s *Service) toolEditTodo(ctx context.Context, c toolCtx, project string) t
 			in.Done = new(false)
 		}
 	}
-	summary := "(not found) " + a.TodoID
+	// 传来的 id 不合格式时可能是任何内容（包括凭据），不写进操作记录
+	valid := todos.ValidID(a.TodoID)
+	summary := "(invalid todo id)"
+	if valid {
+		summary = "(not found) " + a.TodoID
+	}
 	fail := func(err error) threads.HostToolResult {
 		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(action), "", "", summary, err)
 		return failResult(err)
@@ -330,17 +339,20 @@ func (s *Service) toolEditTodo(ctx context.Context, c toolCtx, project string) t
 	} else if !s.lim.allow(c.ThreadID+"|todo_edit", s.cfg.Now(), spaceTodoEditRules) {
 		return fail(errf(CodeRateLimited, "changing project todos is limited to 20 per 10 minutes and 60 per 24 hours"))
 	}
+	if !valid {
+		return fail(errf(CodeInvalid, "todoId must be an id from list_todos (ptd_…)"))
+	}
 	cur, err := s.todos.Get(ctx, project, a.TodoID)
 	if err != nil {
 		return fail(todoErr(err))
 	}
 	summary = a.TodoID
-	red, redErr := s.readRedactor(ctx, c.reader(), todoThreads(cur)...)
-	// conflict 返回最新内容：错误码在前，内容脱敏后放在不可信包裹里；取不到密钥时只说有冲突
+	// conflict 返回最新内容：错误码在前，内容脱敏后放在不可信包裹里；取不到密钥时只说有冲突。脱敏器按 latest 重新取：
+	// 主人可能连承接线程一起换了，按读到时的线程取会漏掉新线程的密钥
 	conflict := func(latest apigen.ProjectTodo) threads.HostToolResult {
 		e := errf(CodeConflict, "the todo changed since you read it; nothing was written. Decide again from its current content")
 		r := fail(e)
-		if redErr == nil {
+		if red, err := s.todoRedactor(ctx, c, project, latest); err == nil {
 			latest.Text = red.Text(latest.Text)
 			r.Text += ":\n" + wrapUntrusted("", toSpaceTodo(latest, c.ThreadID))
 		}
@@ -349,8 +361,9 @@ func (s *Service) toolEditTodo(ctx context.Context, c toolCtx, project string) t
 	if cur.Revision != in.Base {
 		return conflict(cur)
 	}
-	if redErr != nil {
-		return fail(redErr)
+	red, err := s.todoRedactor(ctx, c, project, cur)
+	if err != nil {
+		return fail(err)
 	}
 	in.Redact = red.Text
 	summary = editSummary(red, cur, in)

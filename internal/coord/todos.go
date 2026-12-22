@@ -19,6 +19,7 @@ type Todos interface {
 	RemoveOwn(ctx context.Context, projectID, threadID, id string) error
 	Complete(ctx context.Context, projectID, threadID, id, commit string) (apigen.ProjectTodo, error)
 	Get(ctx context.Context, projectID, id string) (apigen.ProjectTodo, error)
+	SpaceEditors(ctx context.Context, projectID string) ([]string, error)
 	EditBySpace(ctx context.Context, projectID, id string, in todos.SpaceEdit) (apigen.ProjectTodo, error)
 }
 
