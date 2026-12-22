@@ -34,6 +34,8 @@ func TestDiffMasksMultilineSecrets(t *testing.T) {
 			"@@@ -1,2 -1,2 +1,8 @@@\n  a\n" + strings.Repeat("++[REDACTED:k]\n", 6) + "- b\n"},
 		"文件头、单行密钥与下一个 hunk": {"--- a/single-line-secret-1\n+++ b/x\n@@ -1 +1 @@\n--- single-line-secret-1\n+ok\n\\ No newline at end of file\n@@ -9 +9 @@ single-line-se\n-a\n+ghp_A1b2C3d4E5f6A1b2C3d4E5f6A1b2C3d4E5f6",
 			"--- a/[REDACTED:t]\n+++ b/x\n@@ -1 +1 @@\n--- [REDACTED:t]\n+ok\n\\ No newline at end of file\n@@ -9 +9 @@\n-a\n+[REDACTED:credential]"},
+		"index 行的原文哈希": {"diff --git a/x b/x\nindex 780f465..e2a2c11 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-index 780f465..e2a2c11\n+b\n",
+			"diff --git a/x b/x\nindex … 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-index 780f465..e2a2c11\n+b\n"},
 		"私钥块只露出尾部": {"@@ -9,4 +9,3 @@\n AbCdEfGh\n IjKl==\n -----END RSA PRIVATE KEY-----\n-a\n",
 			"@@ -9,4 +9,3 @@\n [REDACTED:credential]\n [REDACTED:credential]\n [REDACTED:credential]\n-a\n"},
 	} {

@@ -9,6 +9,8 @@ import (
 var (
 	// hunkRe 是 hunk 头到第二组 @ 为止的部分；组合 diff（`git diff` 合并冲突）有 n 个父提交时是 n+1 个 @。
 	hunkRe = regexp.MustCompile(`^(@@+)(?: [-+][0-9]+(?:,[0-9]+)?)+ @@+`)
+	// indexRe 是文件头里 `index <旧 blob>..<新 blob>` 的哈希部分。
+	indexRe = regexp.MustCompile(`(?m)^index [0-9a-f]+(?:,[0-9a-f]+)*\.\.[0-9a-f]+`)
 	// pemEndRe / pemBodyRe 认出开头落在 hunk 之外的私钥块的尾部。
 	pemEndRe  = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY-----`)
 	pemBodyRe = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
@@ -17,7 +19,7 @@ var (
 // Diff 给 unified diff 脱敏，行数与每行的 + / - 前缀不变。hunk 里的行带前缀且增删混排，直接匹配认不出多行密钥，所以去掉
 // 前缀、按旧侧与新侧各还原一遍原文再匹配，命中换算回各行。hunk 只截取文件的一段：多行密钥只露出前半、后半或中间
 // 几行时，贴着 hunk 边界的那几行也遮掉。hunk 头 `@@ … @@` 之后的上文被 git 截到约 80 字节，可能是认不出的半截密钥，
-// 一律去掉。
+// 一律去掉。文件头 index 行的 blob 哈希是对未脱敏的原文算的，能拿来验证对被遮内容的猜测，同样去掉。
 func (r *Redactor) Diff(patch string) string {
 	if r == nil || patch == "" {
 		return patch
@@ -30,7 +32,8 @@ func (r *Redactor) Diff(patch string) string {
 			for j < len(lines) && !hunkRe.MatchString(lines[j]) {
 				j++
 			}
-			copy(lines[i:j], strings.Split(r.Lines(strings.Join(lines[i:j], "\n")), "\n"))
+			head := indexRe.ReplaceAllString(r.Lines(strings.Join(lines[i:j], "\n")), "index …")
+			copy(lines[i:j], strings.Split(head, "\n"))
 			i = j
 			continue
 		}
