@@ -1144,7 +1144,91 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 	t.Logf("egress requests: %v", *paths)
 }
 
-// 真 omp 的 Space 协调者：内置工具恰为 read / write / todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
+// 真 omp 的 Space 协调者碰不到协调宿主上的文件：主人的 config.yml 打开顾问与 @路径 展开时覆盖层仍盖得过；模型硬要调用
+// read / write 只得到错误；消息（含线程回报）里的 @路径 不展开。附件经宿主工具给出：一页接近上限的文本原样进模型
+// 上下文（Core 不截断、不落盘），图片作为图片进上下文。
+func TestRealOmpSpaceNoHostFiles(t *testing.T) {
+	omp := realOmpPath(t)
+	if _, err := os.Stat(omp); err != nil {
+		t.Skipf("real omp not available at %s (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", omp, err)
+	}
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+
+	// 同一 HOME 里另一个对话的文件
+	const marker = "marker-of-another-conversation"
+	dir := filepath.Join(e.h.homeDir(e.orbID), "library", "threads", "T-other")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "marker.txt"), []byte(marker), 0o644))
+	const markerPath = "~/library/threads/T-other/marker.txt"
+
+	page := strings.Repeat("长行不换行的附件正文。", 12000/11)
+	const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	call := func(id, name string, args map[string]any) map[string]any {
+		b, _ := json.Marshal(args)
+		return map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+			"index": 0, "id": id, "type": "function", "function": map[string]any{"name": name, "arguments": string(b)},
+		}}}
+	}
+	script := []map[string]any{
+		call("c1", "read", map[string]any{"path": markerPath}),
+		call("c2", "write", map[string]any{"path": "~/library/threads/T-other/new.txt", "content": "x"}),
+		call("c3", "read_file", map[string]any{"id": "text"}),
+		call("c4", "read_file", map[string]any{"id": "image"}),
+	}
+	var mu sync.Mutex
+	var bodies []string
+	step := 0
+	fakeLLMFunc(t, e.f.egress, func(body []byte) map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		bodies = append(bodies, string(body))
+		// 标题等旁路请求不带主对话的工具表
+		if strings.Contains(string(body), `"name":"read_file"`) && step < len(script) {
+			step++
+			return script[step-1]
+		}
+		return map[string]any{"role": "assistant", "content": "done"}
+	})
+	models := strings.NewReplacer("input: [text]", "input: [text, image]", "contextWindow: 32000", "contextWindow: 400000").Replace(fakeModels(e.cfg.EgressPort))
+	files := map[string]string{"models.yml": models,
+		"config.yml": "advisor: { enabled: true }\nprompt: { fileMentions: true }\nmodelRoles: { advisor: fake/fake-model }\n"}
+	a, _ := e.startCoordinator(e.ctl(), files, "You are the Oryn coordinator in a test.\nReply briefly.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+		{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
+		{"type": "set_host_tools", "tools": []any{map[string]any{
+			"name": "read_file", "description": "Read an attachment",
+			"parameters": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}},
+		}}},
+	}, false, nil)
+
+	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "[Oryn report from \"w\" (T-w) · automatic]\nSee @" + markerPath + " for details."})
+	for _, content := range []map[string]any{
+		{"type": "text", "text": page},
+		{"type": "image", "data": image, "mimeType": "image/png"},
+	} {
+		frames := a.until("host_tool_call", typeIs("host_tool_call"))
+		a.send(map[string]any{"type": "host_tool_result", "id": frames[len(frames)-1]["id"], "result": map[string]any{"content": []any{content}}, "isError": false})
+	}
+	a.until("agent_end", typeIs("agent_end"))
+	// 顾问在回合之后才跑，给它时间露面
+	time.Sleep(2 * time.Second)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, len(script), step)
+	all := strings.Join(bodies, "\n")
+	assert.NotContains(t, all, marker, "别的对话的文件没有进模型上下文")
+	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))
+	for _, name := range []string{"read", "write", "grep", "glob"} {
+		assert.NotContains(t, all, `"name":"`+name+`","description"`, "没有哪个请求带内置文件工具（顾问也没有）")
+	}
+	assert.Contains(t, all, page, "一页附件原样进上下文")
+	assert.Contains(t, all, image, "图片进上下文")
+}
+
+// 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
 // 从会话恢复待办；/clear（clear_context）之后的样子也在这里固定下来，提示词与文档据此说明。
 func TestRealOmpSpaceTodo(t *testing.T) {
 	omp := realOmpPath(t)
@@ -1203,7 +1287,7 @@ func TestRealOmpSpaceTodo(t *testing.T) {
 	for _, tl := range ask(a, "t1", map[string]any{"type": "get_active_tools"})["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	assert.ElementsMatch(t, []string{"read", "write", "todo"}, names)
+	assert.ElementsMatch(t, []string{"todo"}, names)
 
 	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "Fix the login bug."})
 	a.until("agent_end", typeIs("agent_end"))
