@@ -42,6 +42,9 @@ func (s *Service) libraryBlockTx(ctx context.Context, q *db.Queries, threadID st
 	if s.lib == nil {
 		return nil, errf("invalid", "library files are not supported")
 	}
+	if err := CheckWithheld(ctx, q, threadID, ids); err != nil {
+		return nil, err
+	}
 	d, err := s.lib.BindTx(ctx, q, threadID, ids)
 	if err != nil {
 		return nil, err

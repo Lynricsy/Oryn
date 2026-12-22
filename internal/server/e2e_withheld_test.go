@@ -1,0 +1,300 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+// T28：打过码的原图登记为不可发送之后，服务端在每个把附件交给 agent 的入口拒绝它（真实控制面 + orbd + fakeomp）。
+
+const withheldState = `{"attachments":[{"attachment":{"createdAt":0,"id":"%ID%","mime":"image/png","name":"shot.png","sha256":"","size":3},"key":"att-old-1","name":"shot.png","size":3}],"tokens":[]}`
+
+func (s *stack) withhold(scope string, ids, marks []string) apigen.WithheldAttachments {
+	s.t.Helper()
+	return s.setWithheld(scope, "/withheld", ids, marks)
+}
+
+func (s *stack) release(scope string, ids, marks []string) apigen.WithheldAttachments {
+	s.t.Helper()
+	return s.setWithheld(scope, "/withheld/release", ids, marks)
+}
+
+func (s *stack) setWithheld(scope, path string, ids, marks []string) (out apigen.WithheldAttachments) {
+	s.t.Helper()
+	base := "/api/v1/threads/" + scope + "/composer-draft"
+	if scope == "home" {
+		base = "/api/v1/composer/home-draft"
+	}
+	s.rest("POST", base+path, map[string]any{"refs": ids, "marks": marks, "device": "devA"}, &out, 200)
+	return out
+}
+
+// wsOutcome 等 `cmd` 的结果：受理后的应答，或当即的 error。
+func (w *rawWS) wsOutcome(id string) (ok bool, code string, attachments []string) {
+	w.t.Helper()
+	deadline := time.After(60 * time.Second)
+	for {
+		select {
+		case b, open := <-w.ch:
+			require.True(w.t, open, "WS 连接被关闭")
+			var m struct {
+				Type          string   `json:"type"`
+				ID            string   `json:"id"`
+				Code          string   `json:"code"`
+				AttachmentIDs []string `json:"attachmentIds"`
+				Response      struct {
+					Success bool   `json:"success"`
+					Code    string `json:"code"`
+				} `json:"response"`
+			}
+			if json.Unmarshal(b, &m) != nil || m.ID != id {
+				continue
+			}
+			if m.Type == "error" {
+				return false, m.Code, m.AttachmentIDs
+			}
+			if m.Type == "res" {
+				return m.Response.Success, m.Response.Code, nil
+			}
+		case <-deadline:
+			w.t.Fatal("等待命令结果超时")
+		}
+	}
+}
+
+func (s *stack) uploadLibrary(threadID string) string {
+	s.t.Helper()
+	q := url.Values{"name": {"shot.png"}}
+	if threadID != "" {
+		q.Set("threadId", threadID)
+	}
+	resp := s.orbReq("POST", "/api/v1/assistant/files?"+q.Encode(), bytes.NewReader([]byte("\x89PNG\r\n\x1a\noriginal")), map[string]string{"Content-Type": "application/octet-stream"})
+	b := readAll(s.t, resp)
+	require.Equal(s.t, http.StatusCreated, resp.StatusCode, "%s", b)
+	var f struct {
+		ID string `json:"id"`
+	}
+	require.NoError(s.t, json.Unmarshal(b, &f))
+	return f.ID
+}
+
+func TestE2EWithheldThreadEntrances(t *testing.T) {
+	s, _ := newM9Stack(t)
+	th := s.newThread(map[string]any{"prompt": "start"})
+	ws := s.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	png := []byte("\x89PNG\r\n\x1a\noriginal")
+	shot := s.upload("shot.png", th.ID, png)
+	plain := s.upload("plain.png", th.ID, []byte("\x89PNG\r\n\x1a\nplain"))
+	inOrb := filepath.Join(s.drv.HomeDir(th.OrbID), ".oryn", "attachments", th.ID, shot.ID)
+	s.withhold(th.ID, []string{shot.ID}, []string{"m1"})
+
+	// 首次发送、重新生成、编辑后重发（同一线程里再次引用同一附件 id）、排队、插话、引导子 agent 都是这些帧
+	frames := []string{"prompt", "steer", "follow_up", "abort_and_prompt", "steer_subagent"}
+	for _, typ := range frames {
+		id := "held-" + typ
+		ws.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": id, "frame": map[string]any{
+			"type": typ, "subagentId": "Scout", "message": "leak " + typ, "orynAttachments": []string{plain.ID, shot.ID},
+			"images": []map[string]string{{"type": "image", "mimeType": "image/png", "data": "b3JpZ2luYWw="}},
+		}})
+		ok, code, atts := ws.wsOutcome(id)
+		assert.False(t, ok, typ)
+		assert.Equal(t, "attachment_withheld", code, typ)
+		assert.Equal(t, []string{shot.ID}, atts, typ)
+	}
+	// REST 发消息（CLI、快速回复、系统分享）
+	var refs apigen.AttachmentRefsError
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "leak rest", "key": "key-rest-1", "attachments": []string{shot.ID}}, &refs, 409)
+	assert.Equal(t, "attachment_withheld", refs.Code)
+	assert.Equal(t, []string{shot.ID}, refs.AttachmentIds)
+	_, err := os.Stat(inOrb)
+	assert.True(t, os.IsNotExist(err), "原图没有进 orb")
+	for _, text := range s.userTexts(th.ID) {
+		assert.NotContains(t, text, "leak")
+	}
+
+	// 没打过码的照常发送；主人恢复后原图也可以
+	ws.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": "plain", "frame": map[string]any{"type": "prompt", "message": "plain one", "orynAttachments": []string{plain.ID}}})
+	ok, code, _ := ws.wsOutcome("plain")
+	assert.True(t, ok, code)
+	ws.answerAsk(th.ID) // 附件块里有 "asked"：fakeomp 见到 "ask" 就发一个 select 请求
+	assert.Empty(t, s.release(th.ID, []string{shot.ID}, []string{"m1"}).Items)
+	for _, typ := range frames[:3] { // 假 omp 不认 abort_and_prompt
+		s.idle(th.ID)
+		ws.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": "ok-" + typ, "frame": map[string]any{"type": typ, "message": "fine", "orynAttachments": []string{shot.ID}}})
+		ok, code, _ := ws.wsOutcome("ok-" + typ)
+		assert.True(t, ok, "%s %s", typ, code)
+		ws.answerAsk(th.ID)
+	}
+	got, err := os.ReadFile(filepath.Join(inOrb, "shot.png"))
+	require.NoError(t, err)
+	assert.Equal(t, png, got)
+
+	// fork 出的线程借不走原线程的附件；登记在原线程里的标记也不向它透露
+	s.idle(th.ID)
+	s.withhold(th.ID, []string{shot.ID}, []string{"m2"})
+	other := s.newThread(map[string]any{"prompt": "other"})
+	ws.send(map[string]any{"type": "cmd", "threadId": other.ID, "id": "foreign", "frame": map[string]any{"type": "prompt", "message": "steal", "orynAttachments": []string{shot.ID}}})
+	ok, code, atts := ws.wsOutcome("foreign")
+	assert.False(t, ok)
+	assert.NotEqual(t, "attachment_withheld", code)
+	assert.Empty(t, atts)
+	// 别的线程既不能登记也不能恢复它
+	for _, path := range []string{"/withheld", "/withheld/release"} {
+		var e apigen.AttachmentRefsError
+		s.rest("POST", "/api/v1/threads/"+other.ID+"/composer-draft"+path, map[string]any{"refs": []string{shot.ID}, "marks": []string{"m2"}, "device": "d"}, &e, 404)
+		assert.Equal(t, "attachment_not_found", e.Code)
+	}
+	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "x", "key": "key-rest-2", "attachments": []string{shot.ID}}, 409))
+}
+
+// 新建线程（首页、快速提问的工作线程）：还没有线程 id，记在首页名下。
+func TestE2EWithheldCreateThread(t *testing.T) {
+	s, _ := newM9Stack(t)
+	shot := s.upload("shot.png", "", []byte("\x89PNG\r\n\x1a\noriginal"))
+	s.withhold("home", []string{shot.ID}, []string{"m1"})
+	body := map[string]any{"prompt": "look", "attachments": []string{shot.ID}, "executor": map[string]any{"kind": "new_orb", "provider": "local"}}
+	var refs apigen.AttachmentRefsError
+	s.rest("POST", "/api/v1/threads", body, &refs, 409)
+	assert.Equal(t, "attachment_withheld", refs.Code)
+	assert.Equal(t, []string{shot.ID}, refs.AttachmentIds)
+	var list apigen.ThreadList
+	s.rest("GET", "/api/v1/threads", nil, &list, 200)
+	assert.Empty(t, list.Threads, "没有留下线程")
+
+	s.release("home", []string{shot.ID}, []string{"m1"})
+	var created struct {
+		Thread threadView `json:"thread"`
+	}
+	s.rest("POST", "/api/v1/threads", body, &created, 201)
+	th := created.Thread
+	ws := s.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	ws.answerAsk(th.ID)
+	s.idle(th.ID)
+	assert.Contains(t, s.userTexts(th.ID)[0], shot.ID)
+	// 在首页登记的附件随建线程归了这条线程：线程里看得到，也能恢复
+	s.withhold(th.ID, []string{shot.ID}, []string{"m2"})
+	var d apigen.ComposerDraft
+	s.rest("GET", "/api/v1/threads/"+th.ID+"/composer-draft", nil, &d, 200)
+	require.Len(t, d.Withheld.Items, 1)
+	assert.Equal(t, shot.ID, d.Withheld.Items[0].Ref)
+}
+
+// 助手对话用文件库：WS 的 orynFiles、REST 发消息、新建助手对话的首条消息（快速提问小窗）、协调者派线程时带的文件；
+// 上传后还没发出的文件已经同步进协调宿主，登记后从宿主撤掉。
+func TestE2EWithheldLibraryEntrances(t *testing.T) {
+	s, _ := newM9Stack(t)
+	var asst apigen.ThreadEnvelope
+	s.rest("POST", "/api/v1/assistant/conversations", nil, &asst, 201)
+	conv := asst.Thread.ID
+	s.prompt(conv, "hello")
+	ws := s.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": conv, "afterSeq": 0})
+	file := s.uploadLibrary(conv)
+	onHost := func() bool {
+		found := false
+		_ = filepath.WalkDir(s.cfg.Coordinator.Dir, func(p string, _ os.DirEntry, _ error) error {
+			found = found || strings.HasSuffix(p, filepath.Join("library", "threads", conv, file, "shot.png"))
+			return nil
+		})
+		return found
+	}
+	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "上传后同步进宿主")
+	s.withhold(conv, []string{file}, []string{"m1"})
+	require.Eventually(t, func() bool { return !onHost() }, 30*time.Second, 50*time.Millisecond, "登记后从宿主撤掉")
+
+	for _, typ := range []string{"prompt", "steer", "follow_up", "abort_and_prompt"} {
+		ws.send(map[string]any{"type": "cmd", "threadId": conv, "id": typ, "frame": map[string]any{"type": typ, "message": "leak", "orynFiles": []string{file}}})
+		ok, code, atts := ws.wsOutcome(typ)
+		assert.False(t, ok, typ)
+		assert.Equal(t, "attachment_withheld", code, typ)
+		assert.Equal(t, []string{file}, atts, typ)
+	}
+	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+conv+"/messages", map[string]any{"message": "leak", "key": "key-rest-4", "files": []string{file}}, 409))
+	s.prompt(conv, `hosttool create_thread {"prompt":"leak","files":["`+file+`"]}`)
+	assert.True(t, strings.HasPrefix(lastAssistant(t, s, conv), "host:create_thread:error:attachment_withheld"), lastAssistant(t, s, conv))
+
+	fresh := s.uploadLibrary("")
+	s.withhold("home", []string{fresh}, []string{"m1"})
+	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/assistant/conversations", map[string]any{"prompt": "leak", "files": []string{fresh}}, 409))
+
+	s.release("home", []string{fresh}, []string{"m1"})
+	s.rest("POST", "/api/v1/assistant/conversations", map[string]any{"prompt": "fine", "files": []string{fresh}}, nil, 201)
+	s.release(conv, []string{file}, []string{"m1"})
+	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "恢复后放回宿主")
+	s.idle(conv)
+	ws.send(map[string]any{"type": "cmd", "threadId": conv, "id": "fine", "frame": map[string]any{"type": "prompt", "message": "fine", "orynFiles": []string{file}}})
+	ok, code, _ := ws.wsOutcome("fine")
+	assert.True(t, ok, code)
+}
+
+// 复现终审给出的路径：原图来自草稿恢复（所以没有被删），另有一份更早、没有标记的冲突副本。打码、发送、移除副本、处理冲突
+// 副本、旧设备再保存旧草稿之后，拿着旧草稿的设备直接发原图仍被拒；它发出时认领的草稿与正文都还在。
+func TestE2EWithheldSurvivesOldDrafts(t *testing.T) {
+	s, _ := newM9Stack(t)
+	th := s.newThread(map[string]any{"prompt": "start"})
+	a, b := s.dialRaw(), s.dialRaw()
+	a.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	shot := s.upload("shot.png", th.ID, []byte("\x89PNG\r\n\x1a\noriginal"))
+	copied := s.upload("shot-annotated.png", th.ID, []byte("\x89PNG\r\n\x1a\nredacted"))
+	state := strings.ReplaceAll(withheldState, "%ID%", shot.ID)
+	base := "/api/v1/threads/" + th.ID + "/composer-draft"
+	put := func(rev int64, device, text, state string) (r apigen.ComposerDraftSaveResult) {
+		s.rest("PUT", base, map[string]any{"baseRev": rev, "text": text, "state": state, "device": device}, &r, 200)
+		return r
+	}
+	put(0, "devA", "", state)
+	require.Len(t, put(0, "devB", "旧副本", state).Draft.Conflicts, 1)
+
+	// A 打码（此时可能只知道条目 key）、发出副本
+	s.withhold(th.ID, []string{"att-old-1"}, []string{"m1"})
+	a.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": "copy", "frame": map[string]any{
+		"type": "prompt", "message": "看副本", "orynAttachments": []string{copied.ID}, "orynDraft": map[string]any{"rev": 1, "device": "devA", "edited": true},
+	}})
+	ok, code, _ := a.wsOutcome("copy")
+	require.True(t, ok, code)
+	a.answerAsk(th.ID)
+	var d apigen.ComposerDraft
+	s.rest("GET", base, nil, &d, 200)
+	require.Empty(t, d.Text)
+	require.Len(t, d.Conflicts, 1)
+	s.rest("DELETE", base+"/conflicts/"+d.Conflicts[0].ID, nil, nil, 204)
+	s.rest("DELETE", "/api/v1/attachments/"+copied.ID, nil, nil, 204)
+
+	// B 一直没刷新：保存旧草稿，然后直接发原图
+	saved := put(d.Rev, "devB", "旧草稿", state)
+	require.True(t, saved.Saved)
+	assert.NotEmpty(t, saved.Draft.Withheld.Items)
+	s.idle(th.ID)
+	b.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": "old", "frame": map[string]any{
+		"type": "prompt", "message": "旧草稿", "orynAttachments": []string{shot.ID}, "orynDraft": map[string]any{"rev": saved.Draft.Rev, "device": "devB", "edited": false},
+	}})
+	ok, code, atts := b.wsOutcome("old")
+	assert.False(t, ok)
+	assert.Equal(t, "attachment_withheld", code)
+	assert.Equal(t, []string{shot.ID}, atts)
+	s.rest("GET", base, nil, &d, 200)
+	assert.Equal(t, "旧草稿", d.Text, "被拒时草稿没有清空")
+	assert.Equal(t, saved.Draft.Rev, d.Rev)
+
+	// 原图文件还在、控制面重启也不影响
+	assert.Equal(t, 200, s.status("GET", "/api/v1/attachments/"+shot.ID+"/content"))
+	s.restart()
+	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "x", "key": "key-rest-2", "attachments": []string{shot.ID}}, 409))
+	// 恢复要用看得到的标记（记在 key 上的那个），两处一起撤销
+	s.release(th.ID, []string{"att-old-1", shot.ID}, []string{"m1"})
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "x", "key": "key-rest-3", "attachments": []string{shot.ID}}, nil, 202)
+}
