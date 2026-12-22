@@ -2503,6 +2503,22 @@ Space 协调者的工具表里没有 `save_file`、`share_file`，照样调用 �
 - `list_files {scope?}`：同全局助手，但结果不带沙箱路径 `path`；文件名先脱敏。
 - `read_file {id, offset?}`（只给 Space 协调者）：`id` 必须是 `afl_…`，不接受路径 → `invalid`；只认本对话已随消息发出的文件与共享文件，其余 → `not_found`。文本（合法 UTF-8、不含 NUL、≤ 4 MiB）整份脱敏后按字符分页，每页至多 12000 个字符（约 36 KB，低于 Core 对工具结果落盘的 50 KB），首行是 `{id, name, mime, size, offset, chars, totalChars, nextOffset?}`，还有内容时结尾写明续读的 `offset`。PNG / JPEG / GIF / WebP（≤ 3 MiB）作为图片块返回，图片里的文字不脱敏。其它类型 → `unsupported_file`，过大 → `too_large`，两者都提示改用 `create_thread.files` 交给线程。
 
+#### Space 协调者只读查看 artifact
+
+Space 绑定了项目时，协调者的工具表里另有三个只读工具；没有项目时不下发。其余 artifact 操作（创建、修改、评论、版本、页面数据、截图、导入导出、`design_*`）一律 `unknown_tool`。
+
+- `list_artifacts {query?, offset?, check?}`：所属项目的 artifact，每行一个。`query` 在脱敏后的标题上匹配，免得用子串猜出被遮住的值。
+- `read_artifact {id, version?, path?, files?, offset?, check?}`：一个文件的源文本，不渲染、不加载外部资源。首行写明读到的版本 `version` 与最新版本 `head`；文件清单超过 6000 字节时首行只有 `fileCount`，用 `files: true` 分页列出。图片、Office / PDF、二进制与超过 4 MiB 的文件只说明类型（`binary: true`），提示交给项目里的线程处理。
+- `read_artifact_comments {id, resolved?, offset?, check?}`：每行一个评论串。缺省不含已解决的，首行的 `resolvedNotShown` 是略去的串数。
+
+规则：
+
+- 范围按每次调用时 `spaces.project_id` 判断，换项目、解绑立即生效；没有项目 → `forbidden`。别的项目的、不属于任何项目的与不存在的 artifact 是同一个 `not_found`。
+- 顺序固定：判断范围 → 取原文 → 整份脱敏 → 分页 → 不可信包裹。遮住协调者读得到的全部线程、写过这个 artifact 的线程与评论作者自己的线程级密钥；任一条密钥解不开就拒绝。
+- 作者是助手对话或范围外的线程时，只写 `(a conversation outside this Space)`，不给标题。
+- 每页至多 10000 个字符，低于 Core 对工具结果落盘的 50 KB。没给全时结尾写 `…[续读：<工具> <参数> offset=N check=X，还剩 M 字]`；续读必须带 `check`，对不上（内容或密钥变过）→ `content_changed`，要从头重读。`read_artifact` 的标记固定了版本号，中途出了新版本仍能读完原来那一版。
+- 客户端提交评论时已把锚点文本截到 120 字，凭据可能只剩前半段、认不出来，所以到了上限的片段去掉末尾那个 ASCII 词。
+
 M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
 
 ### 启动前还原受管文件

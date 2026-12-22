@@ -168,7 +168,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		ToolReadArtifactComments, ToolReplyArtifactComment, ToolResolveArtifactComment,
 		ToolReadArtifactData, ToolWriteArtifactData, ToolScreenshotArtifact,
 		ToolCheckArtifact, ToolDesignDirections, ToolDesignDirection, ToolDesignNotes, ToolDesignResolveNote:
-		// artifact 工具只属于全局助手；工具名就是 artifacts 的操作名
+		// 全局助手有全部 artifact 工具，Space 协调者只有三个读操作（toolArtifact 自己核对）；工具名就是 artifacts 的操作名
 		return s.toolArtifact(ctx, tc, c.Name)
 	case ToolExportArtifact, ToolImportArtifact:
 		// M19：artifact 的补充工具（只给全局助手），coord 自己实现
