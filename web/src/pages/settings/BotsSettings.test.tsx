@@ -155,8 +155,11 @@ describe("设置 → Bots", () => {
 		const bot = server.bots.activeBots().find((b) => b.name === "周报员");
 		expect(bot?.firstRun).toBe(true);
 		expect(bot?.duties).toBe("每周五整理进展");
-		expect(screen.getByTestId("where")).toHaveTextContent(
-			`/assistant/b/${bot?.id}`,
+		// 路由更新是 transition，可能比对话框关闭晚一次提交
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent(
+				`/assistant/b/${bot?.id}`,
+			),
 		);
 		expect(toastsStore.getState().toasts).toEqual([]);
 	});
@@ -182,7 +185,9 @@ describe("设置 → Bots", () => {
 		expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
 			expect.stringContaining("已有 23 个专职 Bot"),
 		]);
-		expect(screen.getByTestId("where")).toHaveTextContent("/assistant/b/");
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent("/assistant/b/"),
+		);
 	});
 
 	it("归档先确认并说明后果；取消不发请求，确认后移到「已归档」，展开可取消归档", async () => {
