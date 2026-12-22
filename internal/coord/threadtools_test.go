@@ -269,6 +269,37 @@ func TestAssistantToolDefs(t *testing.T) {
 	}
 }
 
+// 实际下发给 Space 协调者的工具表：没绑定项目与绑定了项目的各核对一遍，每个工具恰好一份；全局助手拿到的 search_history 是
+// 自己的那个，不带只给 Space 协调者的工具。
+func TestSpaceAgentProfileTools(t *testing.T) {
+	e := newEnv(t, true)
+	names := func(id string) (out []string) {
+		p, err := e.c.AgentProfile(e.ctx, id)
+		require.NoError(t, err)
+		for _, d := range p.Tools {
+			out = append(out, d["name"].(string))
+		}
+		return out
+	}
+	spaceOnly := []string{
+		ToolReadThreadActivity, ToolGetThreadStatus, // #243
+		ToolListModels, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+	}
+	unbound := append([]string{
+		ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
+		ToolListSchedules, ToolListProjects, ToolGetStats, ToolListFiles, ToolReadFile,
+		ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges, // #258
+		ToolSearchHistory,
+	}, spaceOnly...)
+	assert.ElementsMatch(t, unbound, names(e.spaceChat(e.space("Alone", "")).ID))
+	assert.ElementsMatch(t, append(slices.Clone(unbound), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), // #275
+		names(e.spaceChat(e.space("Bound", e.project("demo"))).ID))
+	asst := names(e.assistant().ID)
+	for _, n := range spaceOnly {
+		assert.NotContains(t, asst, n)
+	}
+}
+
 // 系统提示词：助手的能力边界换成确认卡一句，第三层用法指向 oryn 技能、不再提已删除的工具；Space 协调者保持原句。
 func TestAssistantPromptThirdLayer(t *testing.T) {
 	a := SystemPrompt(nil, "", "T-1", true)

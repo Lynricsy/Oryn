@@ -354,6 +354,21 @@ func TestSpaceSearchIgnoresRunnerSecrets(t *testing.T) {
 	}
 }
 
+// 范围外的线程引用的密钥解不开，不影响搜索：否则搜索结果会透出范围外有坏密钥，也会被别的 Space 拖垮。
+func TestSpaceSearchIgnoresOutsideSecrets(t *testing.T) {
+	e := newSearchEnv(t)
+	cs := e.useChatSecrets()
+	e.c.SetReadSecrets(cs, nil)
+	id := e.thread(threads.CreateParams{SpaceID: e.sp.ID}, "needle")
+	w, err := e.th.Get(e.ctx, e.thread(threads.CreateParams{SpaceID: e.sp.ID}, "needle"))
+	require.NoError(t, err)
+	e.refer(cs, w, secrets.ChatCreate{Value: "meadow.quartz.4471", Scope: secrets.ChatScopeThread, ThreadID: w.ID})
+	e.exec(t, `UPDATE chat_secrets SET value_enc = x'00'`)
+	require.True(t, e.search(map[string]any{"query": "needle"}).IsError, "前提：还在范围内时要拒绝")
+	e.exec(t, `UPDATE threads SET space_id = NULL, project_id = NULL WHERE id = ?`, w.ID)
+	assert.Equal(t, []string{id}, e.page(map[string]any{"query": "needle"}).threads())
+}
+
 // 审计记下脱敏后的查询词与限定的线程；本对话引用的密钥在入口就被拒绝，不进审计。
 func TestSpaceSearchAudit(t *testing.T) {
 	e := newSearchEnv(t)
