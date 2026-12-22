@@ -6521,6 +6521,11 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 每行最多 16 项，同一个 target 只取第一项。
 - **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
+- **Space 协调者的回复**：协调宿主是共用的沙箱，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库：
+  - 只认本对话已随消息发出的文件与共享文件。
+  - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；绝对路径、`file://`、`..`、编码过的写法都不认。
+  - 下发 `Entry.embeds` 前（分页、推送、回补）再判断一次，还要求 sha 与文件库里的一致。所以这条规则之前入库的越界快照不再下发；文件删除或收回共享之后，历史消息里也不再显示。
+  - 不能显示的媒体在正文里都是同一句说明，不写路径，也不说文件是否存在；Web 对 Space 不活读。
 - **blob 内联**：`GET /blobs/{sha}` 与分享页的 blob 接口：
   - 栅格图片照旧内联。
   - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。

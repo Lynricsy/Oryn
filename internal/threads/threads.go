@@ -1367,7 +1367,7 @@ func (s *Service) entryPage(ctx context.Context, id string, seq int64, limit int
 			page.Entries[i] = entryFromDB(&rows[i])
 		}
 	}
-	if err := withEmbeds(ctx, rq, id, page.Entries); err != nil {
+	if err := s.withEmbeds(ctx, rq, id, page.Entries); err != nil {
 		return EntryPage{}, err
 	}
 	return page, nil
@@ -1476,7 +1476,7 @@ func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64
 		e := &rows[i]
 		out[i] = Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 	}
-	if err := withEmbeds(ctx, rq, id, out); err != nil {
+	if err := s.withEmbeds(ctx, rq, id, out); err != nil {
 		return nil, err
 	}
 	return out, nil

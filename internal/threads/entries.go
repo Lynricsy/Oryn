@@ -154,7 +154,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		}
 		parsed = append(parsed, pe)
 		es := byLine[i]
-		if main && t.main && pe.Assistant && s.lib != nil && strings.Contains(line, "~/library/") {
+		switch {
+		case t.kind == KindSpace && pe.Assistant:
+			es = s.spaceEmbeds(ctx, t.id, pe.Payload) // 不采信上报的
+		case main && t.main && pe.Assistant && s.lib != nil && strings.Contains(line, "~/library/"):
 			es = s.speechEmbeds(ctx, t.id, pe.Payload, es)
 		}
 		if len(es) > 0 && pe.Assistant {
@@ -317,7 +320,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 	blobs = append(blobs, embedBlobs...)
 	// 推送的条目带上库里登记的快照（第一次为准，不一定是本批上报的）；查不到只记日志，条目照常推送，客户端回落到活读
-	if by, err := EmbedsOf(ctx, s.st.Q, t.id, embedIDs); err != nil {
+	by, err := EmbedsOf(ctx, s.st.Q, t.id, embedIDs)
+	if err == nil {
+		by, err = s.visibleEmbeds(ctx, t.id, t.kind, by)
+	}
+	if err != nil {
 		slog.Warn("threads: 读取条目快照失败", "thread", t.id, "err", err)
 	} else if len(by) > 0 {
 		for i := range entries {
