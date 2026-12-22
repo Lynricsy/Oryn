@@ -345,6 +345,11 @@ export function HomePage(): ReactNode {
 		projectId: string;
 		title: string;
 	} | null>(null);
+	// 从 Space 协调对话 `/new` 过来（种子带 space）：建出的线程加入该 Space。改发给全局助手就不带
+	const [seedSpace, setSeedSpace] = useState<{
+		id: string;
+		name: string;
+	} | null>(null);
 	// 用户在 role 胶囊里选的对象；还没选时跟随首屏偏好（偏好没读到或读取失败时是 default role）
 	const [picked, setPicked] = useState<Target | null>(null);
 	const prefs = useComposerPrefs();
@@ -550,6 +555,7 @@ export function HomePage(): ReactNode {
 					}
 				: null,
 		);
+		setSeedSpace(seed.space ?? null);
 		// box 页的「新线程」：立即预选（不等 box 列表——seed 取走即清空），对象切回工作线程（偏好是全局助手时也一样）
 		if (seed.executor) {
 			setBoxPick({
@@ -558,8 +564,8 @@ export function HomePage(): ReactNode {
 			});
 			setRunnerPick(null);
 		}
-		// 系统分享进来的附件是线程附件：对象同样切回工作线程
-		if (seed.executor || seed.attachments)
+		// 系统分享进来的附件是线程附件、Space 里只能放工作线程：对象同样切回工作线程
+		if (seed.executor || seed.attachments || seed.space)
 			setPicked({ kind: "role", role: "default" });
 		if (seed.attachments) addUploaded({ attachments: seed.attachments });
 		requestAnimationFrame(() => {
@@ -837,6 +843,7 @@ export function HomePage(): ReactNode {
 							: executor,
 					...(projectId ? { projectId } : {}),
 					...(linkedTodo ? { todoId: linkedTodo.id } : {}),
+					...(seedSpace ? { spaceId: seedSpace.id } : {}),
 					...(projectId
 						? linkedProjectsField(linkedSel, projectLinks, newOrb)
 						: {}),
@@ -979,6 +986,7 @@ export function HomePage(): ReactNode {
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
 			morphToThread(trayRef.current, () => {
 				setSeedTodo(null);
+				setSeedSpace(null);
 				navigate(`/t/${thread.id}`);
 				sending.current = false;
 			});
@@ -1215,6 +1223,30 @@ export function HomePage(): ReactNode {
 											size={12}
 											label={t("projectTodos.detach")}
 											onClick={() => setSeedTodo(null)}
+										/>
+									</div>
+								)}
+								{seedSpace && !assistantTarget && (
+									<div
+										data-testid="home-space-chip"
+										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
+									>
+										<Icon
+											name="target"
+											size={14}
+											aria-hidden
+											className="shrink-0 text-faint"
+										/>
+										<span className="shrink-0 text-faint">
+											{t("space.joinSpace")}
+										</span>
+										<span className="min-w-0 truncate">{seedSpace.name}</span>
+										<IconButton
+											icon="close"
+											box="sm"
+											size={12}
+											label={t("space.detachNew")}
+											onClick={() => setSeedSpace(null)}
 										/>
 									</div>
 								)}

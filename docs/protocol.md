@@ -2969,6 +2969,8 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 
 首页 Tab 只在 Chat 与 Secrets 之间轮换，Files 等要 Core 的作用域仍显示「进入线程后可用」。不限作用域有输入时先附最多 3 条线程，再列匹配的密钥。
 
+**Space 协调对话**。协调者的 omp 跑在协调宿主的空目录里，没有仓库、MCP 与 SSH 主机，也没有派子 agent 的 `task`，所以 Files / Models / Git / MCP / SSH 作用域不可用（Tab 跳过，显式写出时写明不可用），输入框从不问 Core：不限作用域时列上表的可提及线程（按输入过滤），有输入时再附匹配的密钥。命令菜单在协调对话里只列客户端白名单命令，不列 Core 公布的命令。
+
 转录与排队条把 `thread://<id>` 认回线程占位，标签取线程索引里的现标题（不在索引里时写 id 前缀）。
 
 **读取**。agent 启动时控制面在初始化帧末尾发 `set_host_uri_schemes{schemes:[{scheme:"thread"}]}`（runner 线程不发：runner 跑的 Core 随那台机器的 orbd 而定），模型 `read thread://<id>` 时 Core 发 `host_uri_request{id, operation:"read", url}`，控制面（`threads/threaduri.go` → `coord.ReadThreadURI`）按调用方原有的读取范围解析，写回 `host_uri_result{id, content, contentType:"text/plain", isError?}`；Core 发 `host_uri_cancel{targetId}` 时结果作废，单次上限 20 秒，`operation` 不是 `read` 时报错。读取范围不因提及而放宽：
