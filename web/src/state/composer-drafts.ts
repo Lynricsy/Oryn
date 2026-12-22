@@ -10,7 +10,10 @@ import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
 import type { ArtifactSelectionRef } from "../lib/artifacts/prompt";
 import type { AssistantFile, Attachment } from "../lib/attachments";
-import type { SyncedAttachment } from "../lib/composer-sync-state";
+import type {
+	SyncedAttachment,
+	WithheldMarks,
+} from "../lib/composer-sync-state";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
 import { uiStore } from "./ui";
@@ -231,12 +234,14 @@ export interface RestoredAttachment {
  * `add` 带 `shared`：系统分享进来、尚未绑定的上传（M52）——不插附件占位，移除时同普通上传一样删掉。
  * `sync`：附件条对齐到这份可同步列表（重新挂载放回、远端草稿落地、冲突副本插入 / 替换）：缺的按 key 加入，
  * 已同步过但不在列表里的摘出（不删除上传），上传中与出错的本机条目不动。
+ * `withhold`：并入别处带来的不可发送标记（T28），只加不减。
  */
 export type ComposerRestoreOp =
 	| { kind: "add"; tag: string; items: RestoredAttachment[]; shared?: boolean }
 	| { kind: "drop"; tag: string }
 	| { kind: "unsent"; items: readonly AttachmentItem[] }
-	| { kind: "sync"; items: readonly SyncedAttachment[] };
+	| { kind: "sync"; items: readonly SyncedAttachment[] }
+	| { kind: "withhold"; marks: WithheldMarks };
 
 const pendingRestores = createStore<Record<string, ComposerRestoreOp[]>>(
 	() => ({}),

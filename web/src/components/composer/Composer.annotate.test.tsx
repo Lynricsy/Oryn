@@ -446,7 +446,7 @@ describe("附件的标注副本（T28）", () => {
 			enqueueComposerRestore(A, {
 				kind: "sync",
 				items: synced.map((a) =>
-					a.name === "shot.png" ? { ...a, withheld: true } : a,
+					a.name === "shot.png" ? { ...a, withheld: ["dev-b-1"] } : a,
 				),
 			}),
 		);
