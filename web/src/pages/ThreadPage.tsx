@@ -7,6 +7,7 @@
  * 页面主体是 `ThreadScreen`：Space 页与助手页以 `variant="coordinator"` 复用它（没有右面板与面板开关、页头由调用方给、
  * 输入区是协调档）。协调对话（`kind` 为 space / assistant）经 `/t/<id>` 打开时重定向到对应页面（通知与深链接仍指向 `/t/<id>`）。
  */
+
 import {
 	type CSSProperties,
 	type KeyboardEvent,
@@ -52,6 +53,7 @@ import {
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
+import { LostAnswers } from "../components/thread/LostAnswers";
 import {
 	AboveEditorWidgets,
 	BelowEditorWidgets,
@@ -76,7 +78,7 @@ import {
 	HEADER_VEIL,
 	ThreadHeader,
 } from "../components/thread/ThreadHeader";
-import { LostAnswers, UiRequestCard } from "../components/thread/UiRequestCard";
+import { UiRequestCard } from "../components/thread/UiRequestCard";
 import { ToolsExpandContext } from "../components/transcript/active-tools";
 import {
 	TranscriptContext,

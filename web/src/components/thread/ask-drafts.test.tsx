@@ -12,7 +12,8 @@ import {
 	resetThreadStores,
 	useThread,
 } from "../../state/stores";
-import { LostAnswers, UiRequestCard } from "./UiRequestCard";
+import { LostAnswers } from "./LostAnswers";
+import { UiRequestCard } from "./UiRequestCard";
 
 const LONG = "第一段写了很久。第二段也写了很久。";
 let n = 0;
