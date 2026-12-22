@@ -191,3 +191,54 @@ func TestSpaceReportsRedact(t *testing.T) {
 	text = turn(threads.TurnEvent{Status: threads.TurnCompleted, HasText: true, Text: "note " + fakeAll})
 	assert.Contains(t, text, "note "+fakeAll, "全局助手收到原文")
 }
+
+// 已知限制（docs/plan-m56.md「脱敏」）：密钥轮换或删除后控制面不再持有旧值，格式又不像常见凭据时，历史条目里的旧值
+// 两种办法都认不出来，Space 协调者会读到明文。这里断言的是现状，不是期望；补上这个缺口时应改成断言不出现。
+func TestKnownLimitationRetiredSecretStaysVisible(t *testing.T) {
+	const old = "meadow.lantern.quartz.4471" // 合成值，不像任何常见格式
+	for name, retire := range map[string]func(*env, *secrets.ChatSecrets, string){
+		"轮换": func(e *env, cs *secrets.ChatSecrets, id string) {
+			_, _, err := cs.Create(e.ctx, secrets.ChatCreate{Name: id, Scope: secrets.ChatScopeGlobal, Value: "harbor.violet.copper.9023", Overwrite: true})
+			require.NoError(e.t, err)
+		},
+		"删除": func(e *env, cs *secrets.ChatSecrets, id string) {
+			ok, _, err := cs.Delete(e.ctx, secrets.ChatScopeGlobal, "", id)
+			require.NoError(e.t, err)
+			require.True(e.t, ok)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, true)
+			chat := e.spaceChat(e.space("s", ""))
+			target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID, Title: "t " + old})
+			require.NoError(t, err)
+			cs := e.useChatSecrets()
+			e.c.SetReadSecrets(cs, nil)
+			id := e.refer(cs, target, secrets.ChatCreate{Name: "retired", Scope: secrets.ChatScopeGlobal, Value: old})
+			e.entry(target.ID, "", "assistant", "history "+old, "stop", "", 1)
+			outputs := func() map[string]string {
+				t.Helper()
+				out := map[string]string{
+					ToolReadThread:  e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolListThreads: e.call(chat, ToolListThreads, `{}`, true).Text,
+					"thread://":     e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
+				}
+				details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
+				e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: e.report(target.ID).Gen, Status: threads.TurnCompleted, Text: "history " + old, HasText: true})
+				e.waitReport(target.ID)
+				got := e.sent()
+				require.Len(t, got, 1)
+				out["回报"] = got[0]
+				return out
+			}
+			for where, text := range outputs() {
+				assert.NotContains(t, text, old, "%s：现行值必须遮住", where)
+				assert.Contains(t, text, "[REDACTED:retired]", where)
+			}
+			retire(e, cs, id)
+			for where, text := range outputs() {
+				assert.Contains(t, text, old, "%s：已知限制变了，请更新 docs/plan-m56.md 与本用例", where)
+			}
+		})
+	}
+}
