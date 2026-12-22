@@ -201,7 +201,7 @@ function Schedules(): ReactNode {
 				/>
 			)}
 			{editing?.kind === "byId" && (
-				<DialogById id={editing.id} onClose={close} />
+				<DialogById key={editing.id} id={editing.id} onClose={close} />
 			)}
 		</>
 	);

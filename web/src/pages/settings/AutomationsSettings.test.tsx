@@ -5,13 +5,14 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, type NavigateFunction, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	threads as fixtureThreads,
@@ -53,6 +54,12 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	indexStore.getState().setAll([], 0);
 });
+
+let go: NavigateFunction;
+function Nav() {
+	go = useNavigate();
+	return null;
+}
 
 function mount(node: React.ReactNode, path = "/settings/automations") {
 	const qc = new QueryClient({
@@ -135,6 +142,54 @@ describe("设置 → 自动化：定时任务", () => {
 		const dialog = await screen.findByRole("dialog", { name: "编辑定时" });
 		await waitFor(() =>
 			expect(within(dialog).getByDisplayValue("nightly")).toBeVisible(),
+		);
+	});
+
+	it("直达链接换成另一个定时：表单换成它自己的内容，保存不带上一个的改动", async () => {
+		const puts: { path: string; body: unknown }[] = [];
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			if (req.method === "PUT")
+				puts.push({
+					path: new URL(req.url).pathname,
+					body: await req.clone().json(),
+				});
+			return handle(req);
+		});
+		const at = (id: string) => `/settings/automations?schedule=${id}`;
+		mount(
+			<>
+				<Nav />
+				<AutomationsSettings />
+			</>,
+			at(M9_IDS.failingSchedule),
+		);
+		const nameField = async () => {
+			const dialog = await screen.findByRole("dialog", { name: "编辑定时" });
+			return Array.from(dialog.querySelectorAll("label"))
+				.find((l) => l.firstElementChild?.textContent === "名称")
+				?.querySelector("input") as HTMLInputElement;
+		};
+		const nameOf = (id: string) =>
+			server.automation.schedules.find((s) => s.id === id)?.name;
+		// 先看过一次，后面换过去时定义已在缓存里，不经过加载占位
+		expect((await nameField()).value).toBe(nameOf(M9_IDS.failingSchedule));
+		act(() => void go(at(M9_IDS.projectSchedule)));
+		await waitFor(async () =>
+			expect((await nameField()).value).toBe(nameOf(M9_IDS.projectSchedule)),
+		);
+		fireEvent.change(await nameField(), { target: { value: "只改原来那个" } });
+		act(() => void go(-1));
+		const field = await nameField();
+		expect(field.value).toBe(nameOf(M9_IDS.failingSchedule));
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(puts).toMatchObject([
+				{
+					path: `/api/v1/schedules/${M9_IDS.failingSchedule}`,
+					body: { name: nameOf(M9_IDS.failingSchedule) },
+				},
+			]),
 		);
 	});
 
