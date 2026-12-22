@@ -79,14 +79,18 @@ func toWorkState(w *apigen.ThreadWorkState) *workStateItem {
 func (s *Service) threadDetail(ctx context.Context, t apigen.Thread, row db.Thread, red *redact.Redactor, replyRunes int) (*threadDetail, error) {
 	d := &threadDetail{WorkState: toWorkState(t.WorkState)}
 	for _, p := range t.Pulls {
-		it := pullItem{Repo: p.Repo, Number: p.Number, Title: red.Text(p.Title), State: string(p.State), Draft: p.Draft, URL: p.URL}
+		it := pullItem{Repo: red.Text(p.Repo), Number: p.Number, Title: red.Text(p.Title), State: string(p.State), Draft: p.Draft}
+		// 先去用户信息再脱敏：反过来占位符会让地址解析不了
+		if u := withoutUserinfo(&p.URL); u != nil {
+			it.URL = red.Text(*u)
+		}
 		if p.Checks != nil {
 			it.Checks = string(*p.Checks)
 		}
 		d.Pulls = append(d.Pulls, it)
 	}
 	for _, r := range t.LinkedRepos {
-		d.LinkedRepos = append(d.LinkedRepos, linkedRepoItem{Name: r.MountName, WorkState: toWorkState(r.WorkState)})
+		d.LinkedRepos = append(d.LinkedRepos, linkedRepoItem{Name: red.Text(r.MountName), WorkState: toWorkState(r.WorkState)})
 	}
 	if e := t.Error; e != nil {
 		text := e.Reason
@@ -173,11 +177,10 @@ func (s *Service) toolGetThreadStatus(ctx context.Context, c toolCtx) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	for i := range st.Detail.Pulls {
-		p := &st.Detail.Pulls[i]
+	for i, p := range t.Pulls { // 与 st.Detail.Pulls 一一对应；那边的仓库名已脱敏，不能用来匹配
 		for _, r := range refs {
 			if r.RepoFullName == p.Repo && r.Number == p.Number {
-				p.HeadRef, p.BaseRef = red.Text(r.HeadRef), red.Text(r.BaseRef)
+				st.Detail.Pulls[i].HeadRef, st.Detail.Pulls[i].BaseRef = red.Text(r.HeadRef), red.Text(r.BaseRef)
 			}
 		}
 	}

@@ -305,6 +305,25 @@ func (s *Service) reportDropped(ctx context.Context, reportTo string, n int64) {
 	}
 }
 
+// reportLost 把不会再送的终态回报 r 计入丢弃数。线程已不在回报对象的范围内时不计：没送成的只是范围通知，回报本来就不给它。
+func (s *Service) reportLost(ctx context.Context, r db.ThreadReport) {
+	ctx = context.WithoutCancel(ctx)
+	to, err := s.st.Q.GetThread(ctx, r.ReportTo)
+	if err == nil {
+		var t db.Thread
+		if t, err = s.st.Q.GetThread(ctx, r.ThreadID); err == nil {
+			var covered bool
+			if covered, err = s.reportCovered(ctx, to, t); err == nil && !covered {
+				return
+			}
+		}
+	}
+	if err != nil {
+		slog.Warn("coord: 判断丢弃的回报是否在范围内失败", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
+	}
+	s.reportDropped(ctx, r.ReportTo, 1)
+}
+
 // takeDropped 取走回报对象的丢弃数，交给正要投出的回报；那条回报没送达时由调用方加回去。
 func (s *Service) takeDropped(ctx context.Context, reportTo string) int64 {
 	n, err := s.st.Q.TakeReportDrops(context.WithoutCancel(ctx), reportTo)
@@ -525,7 +544,7 @@ const (
 func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause error) {
 	if r.Attempts+1 >= reportMaxAttempts {
 		slog.Info("coord: 丢弃线程回报", "thread", r.ThreadID, "reportTo", r.ReportTo, "why", "delivery failed", "err", cause)
-		s.reportDropped(ctx, r.ReportTo, 1)
+		s.reportLost(ctx, r)
 		s.consume(ctx, r.ThreadID, r.Gen)
 		return
 	}
@@ -539,7 +558,7 @@ func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause erro
 	case err != nil:
 		slog.Warn("coord: 记录回报重投时间失败", "thread", r.ThreadID, "err", err)
 	case n == 0:
-		s.reportDropped(ctx, r.ReportTo, 1) // 等应答期间登记被新消息顶替：没有可重投的了
+		s.reportLost(ctx, r) // 等应答期间登记被新消息顶替：没有可重投的了
 	}
 }
 

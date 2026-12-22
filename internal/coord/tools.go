@@ -804,7 +804,7 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	}
 	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
 	if hasPrev && prev.NextAt != nil {
-		s.reportDropped(ctx, prev.ReportTo, 1) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
+		s.reportLost(ctx, prev) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
 	}
 	if hasPrev && prev.ReportTo != c.ThreadID {
 		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算

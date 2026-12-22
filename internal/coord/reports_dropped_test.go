@@ -107,6 +107,46 @@ func TestWithheldReportDropCounted(t *testing.T) {
 	assert.Contains(t, sc.sentTexts()[0], "期间丢弃了 1 条回报")
 }
 
+// 线程离开范围后，没送成的只是范围通知，不算丢弃的回报：投递失败到放弃，或等重投时登记被别的对话顶替。
+func TestScopeNoticeNotCountedAsDropped(t *testing.T) {
+	d := departures()[0]
+	e, sp, chat, target := leaveEnv(t, d.inSpace)
+	asst := e.assistant()
+	for name, lose := range map[string]func(){
+		"投递失败到放弃": func() {
+			for range reportMaxAttempts - 1 {
+				require.True(t, e.hasReport(target.ID))
+				e.clk.Add(reportBackoffMax)
+				e.c.retryReports(e.ctx)
+			}
+			require.False(t, e.hasReport(target.ID))
+		},
+		"登记被顶替": func() { e.askThread(asst, target.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sc := &reportScript{steps: []string{"sync_fail"}}
+			e.c.autoDeliver = sc.deliver
+			gen := e.askThread(chat, target.ID)
+			d.leave(e, sp, target.ID)
+			e.endTurn(target.ID, gen, "REPLY-TEXT")
+			require.NotNil(t, e.report(target.ID).NextAt)
+			lose()
+			for _, text := range sc.sentTexts() {
+				assertScopeNotice(t, text, target, "REPLY-TEXT")
+			}
+
+			d.goBack(e, sp, target.ID)
+			sc = &reportScript{steps: []string{"ack"}}
+			e.c.autoDeliver = sc.deliver
+			e.endTurn(target.ID, e.askThread(chat, target.ID), "NEXT")
+			require.Len(t, sc.sentTexts(), 1)
+			assert.Contains(t, sc.sentTexts()[0], "NEXT")
+			assert.NotContains(t, sc.sentTexts()[0], "期间丢弃了")
+			require.Eventually(t, func() bool { return !e.hasReport(target.ID) }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
 // 回报里没给全的回复写明 seq 与偏移；照着读，拼起来就是脱敏后的全文。
 func TestReportContinue(t *testing.T) {
 	e := newEnv(t, true)
