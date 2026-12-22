@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -69,6 +70,8 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 			return failResult(errf(CodeCoordinatorUnavailable, "space could not be loaded"))
 		}
 		tc.space = &sp
+		// Space 协调者不记意图（recordsIntents），直接执行
+		return s.redactToolError(ctx, tc, s.runHostTool(ctx, tc))
 	}
 	// M40：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
 	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。摘要先遮掉本对话取过的卡（填卡的 computer_* 调用带着原值）。
@@ -210,15 +213,18 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return failResult(err)
 	}
 	switch c.Name {
-	case ToolListSchedules, ToolGetStats:
-		// 定时的名称与提示词、统计里的线程标题：给 Space 协调者的先脱敏
-		red, err := s.readRedactor(ctx, tc.reader())
+	case ToolListSchedules, ToolGetStats, ToolListProjects, ToolListModels:
+		// 定时的名称与提示词、统计里的线程标题、仓库地址、模型名称：给 Space 协调者的先脱敏
+		red, err := s.readRedactor(ctx, tc.reader(), contentThreads(v)...)
 		if err != nil {
 			return failResult(err)
 		}
 		if v, err = red.JSON(v); err != nil {
 			return failResult(err)
 		}
+	}
+	if c.Name == ToolListProjects && tc.inSpace() {
+		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
 	switch c.Name {
 	case ToolListThreads, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels:
@@ -427,7 +433,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		it := threadItem{ID: t.ID, Title: red.Text(t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
 			ScheduleID: schedIDs[t.ID], UpdatedAt: t.UpdatedAt}
 		if t.ProjectID != nil {
-			it.Project = names[*t.ProjectID]
+			it.Project = red.Text(names[*t.ProjectID])
 		}
 		if t.SpaceID != nil {
 			it.SpaceID = *t.SpaceID
@@ -611,8 +617,10 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	} else {
 		s.setArmed(t.ID, armedReport{gen: gen, seq: seq0})
 	}
-	res := map[string]any{
-		"threadId": t.ID, "title": t.Title, "project": projectName, "url": s.threadURL(t.ID), "threadIds": []string{t.ID},
+	res := map[string]any{"threadId": t.ID, "url": s.threadURL(t.ID), "threadIds": []string{t.ID}}
+	if !c.inSpace() {
+		// 线程已经建好，Space 协调者的结果不能因为脱敏取不到密钥而报错，所以不回显标题与项目名
+		res["title"], res["project"] = t.Title, projectName
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole
@@ -947,7 +955,27 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.inSpace() {
+		return map[string]any{"schedule": newScheduleState(sc)}, nil
+	}
 	return map[string]any{"schedule": sc}, nil
+}
+
+// scheduleState 是 set_schedule 给 Space 协调者的结果：只有标识与状态。名称、提示词、闸门命令等存量内容要看就用
+// list_schedules（脱敏并带不可信包裹）；写入已经生效，这里不能因为脱敏取不到密钥而报错。
+type scheduleState struct {
+	ID           string                       `json:"id"`
+	Mode         apigen.ScheduleMode          `json:"mode"`
+	ThreadID     *string                      `json:"threadId,omitempty"`
+	ProjectID    *string                      `json:"projectId,omitempty"`
+	Enabled      bool                         `json:"enabled"`
+	PausedReason *apigen.SchedulePausedReason `json:"pausedReason,omitempty"`
+	NextRunAt    *int64                       `json:"nextRunAt,omitempty"`
+}
+
+func newScheduleState(sc apigen.Schedule) scheduleState {
+	return scheduleState{ID: sc.ID, Mode: sc.Mode, ThreadID: sc.ThreadID, ProjectID: sc.ProjectID, Enabled: sc.Enabled,
+		PausedReason: sc.PausedReason, NextRunAt: sc.NextRunAt}
 }
 
 // scheduleThreadTarget 返回 thread 模式定时的目标解析：缺省 = 本对话；给了别的线程则按 resolveActTarget 校验（助手还可
@@ -1324,7 +1352,12 @@ func (s *Service) toolListSchedules(ctx context.Context, c toolCtx) (any, error)
 	if list == nil {
 		list = []apigen.Schedule{}
 	}
-	return map[string]any{"schedules": list}, nil
+	return scheduleList{Schedules: list}, nil
+}
+
+// scheduleList 是 list_schedules 的结果；contentThreads 按它取目标线程。
+type scheduleList struct {
+	Schedules []apigen.Schedule `json:"schedules"`
 }
 
 type projectItem struct {
@@ -1359,12 +1392,30 @@ func (s *Service) toolListProjects(ctx context.Context, c toolCtx) (any, error) 
 	items := make([]projectItem, 0, len(rows))
 	for _, p := range rows {
 		it := projectItem{ID: p.ID, Name: p.Name, RepoURL: p.RepoUrl, DefaultProvider: p.DefaultProvider, DefaultOrbType: p.DefaultOrbType}
-		if !c.inSpace() {
+		if c.inSpace() {
+			it.RepoURL = withoutUserinfo(p.RepoUrl)
+		} else {
 			it.Archived = new(p.ArchivedAt != nil)
 		}
 		items = append(items, it)
 	}
 	return map[string]any{"projects": items}, nil
+}
+
+// withoutUserinfo 去掉仓库地址里的用户名与密码；解析不了的 URL 不返回。`git@host:path` 形式不带密码，原样返回。
+func withoutUserinfo(raw *string) *string {
+	if raw == nil || !strings.Contains(*raw, "://") {
+		return raw
+	}
+	u, err := url.Parse(*raw)
+	if err != nil {
+		return nil
+	}
+	if u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return new(u.String())
 }
 
 // statsArgs 是 get_stats 的参数（计划 M10 3.9）。
