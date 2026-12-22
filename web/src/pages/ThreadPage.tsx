@@ -76,7 +76,7 @@ import {
 	HEADER_VEIL,
 	ThreadHeader,
 } from "../components/thread/ThreadHeader";
-import { UiRequestCard } from "../components/thread/UiRequestCard";
+import { LostAnswers, UiRequestCard } from "../components/thread/UiRequestCard";
 import { ToolsExpandContext } from "../components/transcript/active-tools";
 import {
 	TranscriptContext,
@@ -1121,6 +1121,7 @@ export function ThreadScreen({
 											queued={pendingUi.length - 1}
 										/>
 									)}
+									<LostAnswers threadId={threadId} />
 									{!coordinator && !desktopShown && (
 										<DesktopLiveCard
 											key={`live:${threadId}`}

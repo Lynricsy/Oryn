@@ -24,7 +24,6 @@ import {
 import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
 import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import { insertIntoComposer } from "../../state/composer-drafts";
 import {
 	currentQueueEdit,
 	dropQueueEdit,
@@ -43,13 +42,13 @@ import { showToast } from "../../state/toasts";
 import { useOrynSender } from "../transcript/oryn-sender";
 import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
 import { UserTokenPill } from "../transcript/UserText";
-import { CopyButton } from "../ui/CopyButton";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
 import { Button, describeError, IconButton, TextArea } from "../ui/primitives";
 import { TokenPill } from "../ui/TokenPill";
+import { LostText } from "./LostText";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -125,35 +124,13 @@ function LostEdit({
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
-		<div
-			role="status"
-			data-testid="queue-lost-edit"
-			className="mb-2 flex flex-col gap-1.5 rounded-lg border border-border bg-panel/70 px-2.5 py-2 text-xs"
-		>
-			<p className="text-muted">{t("queue.lost")}</p>
-			<p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-fg">
-				{edit.text}
-			</p>
-			<div className="flex flex-wrap items-center gap-1.5">
-				<Button
-					size="sm"
-					onClick={() => {
-						insertIntoComposer(threadId, edit.text);
-						dropQueueEdit(threadId, edit);
-					}}
-				>
-					{t("queue.lostToComposer")}
-				</Button>
-				<CopyButton text={edit.text} />
-				<Button
-					size="sm"
-					variant="ghost"
-					onClick={() => dropQueueEdit(threadId, edit)}
-				>
-					{t("queue.lostDiscard")}
-				</Button>
-			</div>
-		</div>
+		<LostText
+			testId="queue-lost-edit"
+			threadId={threadId}
+			message={t("queue.lost")}
+			text={edit.text}
+			onDone={() => dropQueueEdit(threadId, edit)}
+		/>
 	);
 }
 

@@ -555,7 +555,12 @@ export function ScheduleDialog({
 			: null;
 	if (q?.pending)
 		return (
-			<Dialog open onClose={onClose} title={t("schedule.title")}>
+			<Dialog
+				open
+				onClose={onClose}
+				title={t("schedule.title")}
+				unsaved={false}
+			>
 				<div className="flex justify-center py-6 text-muted">
 					<Spinner />
 				</div>
@@ -570,6 +575,7 @@ export function ScheduleDialog({
 				open
 				onClose={onClose}
 				title={t("schedule.title")}
+				unsaved={false}
 				footer={
 					<>
 						<Button onClick={onClose}>{t("common.close")}</Button>
@@ -807,6 +813,7 @@ function ScheduleForm({
 		<Dialog
 			open
 			wide
+			unsaved={dirty || saving}
 			onClose={() => void leave()}
 			title={
 				existing

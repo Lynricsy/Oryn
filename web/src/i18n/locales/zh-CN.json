@@ -1411,6 +1411,7 @@
 			"hint": "数字键选择，回车继续"
 		},
 		"formTitle": "请填写",
+		"lostAnswer": "「{{title}}」已在别处作答、被撤回或已过期，你写的回答没有提交。",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
 		"writeAnswer": "写下回答…",

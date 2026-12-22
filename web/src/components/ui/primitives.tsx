@@ -24,6 +24,8 @@ import { isImeKeyEvent } from "../../lib/ime";
 import {
 	focusablesIn,
 	isTopModal,
+	modalHosts,
+	OVER_MODAL,
 	overlayRoot,
 	pushModal,
 	trapTab,
@@ -176,6 +178,7 @@ export function Dialog({
 	header,
 	divided,
 	bodyTestId,
+	unsaved,
 }: {
 	open: boolean;
 	onClose?: () => void;
@@ -193,6 +196,11 @@ export function Dialog({
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
 	bodyTestId?: string;
+	/**
+	 * 里面有没有还没保存的内容；为 false 时换页不用先确认（`lib/leave-page.ts`）。不给就当作可能有。
+	 * 正文里另有自己状态的部分（不算进这个值的）要自己标 `data-unsaved`。
+	 */
+	unsaved?: boolean;
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -239,6 +247,9 @@ export function Dialog({
 		return () => {
 			window.removeEventListener("keydown", onKey);
 			release();
+			// 从提示层打开、下面还有模态：`release` 已把焦点交还那层模态，再拉回提示层的话模态自己的按键就不起作用了
+			if (modalHosts().length > 0 && previous?.closest(`[${OVER_MODAL}]`))
+				return;
 			if (previous?.isConnected) previous.focus();
 		};
 	}, [open]);
@@ -266,6 +277,7 @@ export function Dialog({
 				ref={panelRef}
 				role="dialog"
 				aria-modal="true"
+				data-leave-free={unsaved === false ? "" : undefined}
 				tabIndex={-1}
 				aria-label={typeof title === "string" ? title : undefined}
 				className={`pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col rounded-t-xl bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"} pb-safe`}
