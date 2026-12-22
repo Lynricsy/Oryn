@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -288,6 +289,19 @@ func TestCommentValidation(t *testing.T) {
 	assert.Equal(t, CodeNotFound, codeOf(err))
 	_, err = agentCall(t, e.s, threadCaller("thr_b"), OpReplyComment, `{"id":"`+a.ID+`","thread":"`+whole.ID+`","text":"x"}`)
 	assert.Equal(t, CodeNotFound, codeOf(err))
+
+	// 没读完文本的标记：从 REST 进来、存下、再从 REST 出去都在；没标的不带这个字段
+	cut, err := e.s.Comment(ctx, a.ID, AnchorFromAPI(apigen.ArtifactCommentAnchor{Version: 1, Path: "index.html", Tag: new("button"), Text: "开", TextCut: new(true)}), "看不全")
+	require.NoError(t, err)
+	_, stored, err := e.s.Threads(ctx, a.ID)
+	require.NoError(t, err)
+	for _, th := range stored {
+		if th.ID == cut.ID {
+			assert.Equal(t, new(true), th.Anchor.API().TextCut)
+		} else {
+			assert.Nil(t, th.Anchor.API().TextCut)
+		}
+	}
 }
 
 // 类型化 artifact 的锚点（M31 契约 C6）：页 + 归一化坐标、表格区域、Markdown 块序号；不能带 offset / tag / loc。

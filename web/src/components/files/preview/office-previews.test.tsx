@@ -59,7 +59,7 @@ describe("Office 文件预览", () => {
 	] as const)(
 		"%s 视图拿到 %s 的字节、主站资源与中文文案",
 		async (label, Preview, name) => {
-			render(<Preview blob={blob} name={name} />);
+			render(<Preview blob={blob} name={name} path={`/r/${name}`} />);
 			expect(
 				await screen.findByText(
 					`${label} bytes=5 view=full pickable=false ooxml=${root}office/ooxml/ pdfjs=${root}pdfjs/ 已渲染 2 页 1 / 3`,
@@ -71,7 +71,7 @@ describe("Office 文件预览", () => {
 	it("非 OOXML 表格走 SheetJS", async () => {
 		render(
 			<Suspense fallback={null}>
-				<SheetPreview blob={blob} name="old.ods" />
+				<SheetPreview blob={blob} name="old.ods" path="/r/old.ods" />
 			</Suspense>,
 		);
 		expect(await screen.findByText("sheetjs old.ods")).toBeInTheDocument();

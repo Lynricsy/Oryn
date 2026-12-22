@@ -61,7 +61,7 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 		LeafEntryID: t.LeafEntryID, Model: t.Model, ThinkingLevel: t.ThinkingLevel, Color: t.Color, Pinned: t.Pinned,
 		SnoozedUntil: t.SnoozedUntil, ArchivedAt: t.ArchivedAt, Unread: t.Unread, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		LastMessageAt: t.LastMessageAt, LastPromptAt: t.LastPromptAt, SpaceID: t.SpaceID, ShippedAt: t.ShippedAt,
-		Kind: t.Kind, Main: t.Main, BotID: t.BotID, OriginBotID: t.OriginBotID, BotOnly: t.BotOnly, ScheduleID: t.ScheduleID, ScheduleRun: t.ScheduleRun,
+		Kind: t.Kind, Main: t.Main, BotID: t.BotID, OriginBotID: t.OriginBotID, BotOnly: t.BotOnly, Muted: t.Muted, ScheduleID: t.ScheduleID, ScheduleRun: t.ScheduleRun,
 		Cwd: t.Cwd, Worktree: t.Worktree,
 	}, labels)
 }
@@ -114,6 +114,9 @@ func threadSummary(t *db.ListThreadSummariesRow, labels []string) apigen.Thread 
 	}
 	if t.BotOnly == 1 {
 		out.BotOnly = new(true)
+	}
+	if t.Muted == 1 {
+		out.Muted = new(true)
 	}
 	if t.ScheduleID != nil && t.ScheduleRun != nil {
 		out.ScheduleRun = &apigen.ThreadScheduleRun{ScheduleID: *t.ScheduleID, Run: *t.ScheduleRun}

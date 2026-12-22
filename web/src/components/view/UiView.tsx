@@ -42,6 +42,7 @@ import { ChartView } from "./ChartView";
 import { CodeView, DiffView, JsonView, UnknownView } from "./code-blocks";
 import { useView, ViewContext, type ViewContextValue } from "./context";
 import { FormView } from "./FormView";
+import { ChecklistView, TreeView } from "./outline-blocks";
 import { SvgView } from "./SvgView";
 import { VIEW_DESC, VIEW_HEAD, VIEW_SURFACE, VIEW_TITLE } from "./shell";
 
@@ -205,6 +206,10 @@ function Block({ block }: { block: ViewBlock }): ReactNode {
 			return <DiffView block={block} />;
 		case "json":
 			return <JsonView block={block} />;
+		case "tree":
+			return <TreeView block={block} />;
+		case "checklist":
+			return <ChecklistView block={block} />;
 		case "unknown":
 			return <UnknownView block={block} />;
 		case "form":
