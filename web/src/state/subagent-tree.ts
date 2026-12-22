@@ -10,7 +10,8 @@
  *   在线行缺 `parentSubagentId` 时也用它对应存档的路径推父。
  */
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
-import { isRecord } from "../tool-render/util";
+import { serverToLocal } from "../lib/server-clock";
+import { isRecord, normalizeWs, num, str } from "../tool-render/util";
 import type { SubagentFile } from "./subagent-entries";
 import { subagentFileOf, subagentLabel } from "./subagent-entries";
 
@@ -27,6 +28,8 @@ export interface SubagentSource {
 	updatedAt?: number;
 	/** 快照：Core 记的最后更新时刻（epoch ms；复活后随之更新）。 */
 	lastUpdate?: number;
+	/** 实时帧：这次运行的起跑时刻，在本机时间线上（见 `SubagentLive.startedAt`）。 */
+	startedAt?: number;
 }
 
 export interface SubagentRow {
@@ -43,8 +46,10 @@ export interface SubagentRow {
 	description?: string;
 	/** 上级行的 key；根上缺失。未经防环，展示用 `subagentTree` 的结果。 */
 	parent?: string;
-	/** 在线行的最新进度里用到的字段：排队判定与详情里的 role / 模型。 */
+	/** 在线行的最新进度里用到的字段：排队判定、行上的实时读数与详情里的 role / 模型。 */
 	progress?: SubagentProgress;
+	/** 起跑时刻与已用时长（见 `subagentTiming`）。 */
+	timing?: SubagentTiming;
 	/** 只有存档的行：为什么只剩保存的转录（见 `SubagentArchiveReason`）。 */
 	archiveReason?: SubagentArchiveReason;
 	/** 在线 / 快照行最后一次活动的时刻（epoch ms）：实时帧的 `updatedAt`，其次同 id 快照的 `lastUpdate`。 */
@@ -55,6 +60,24 @@ export interface SubagentProgress {
 	status?: string;
 	modelRole?: string;
 	resolvedModel?: string;
+	/** 正在用的工具与意图；没有在用工具时是最近一次的意图。 */
+	activity?: SubagentActivity;
+	/** 当前占用的上下文（最近一次应答的占用）。不是 `tokens`：那是整次运行累计的计费量，会超过窗口。 */
+	contextTokens?: number;
+	/** 正在用的模型的上下文窗口（Core 随进度给出，换到备用模型时跟着变）。 */
+	contextWindow?: number;
+}
+
+export interface SubagentActivity {
+	tool?: string;
+	intent?: string;
+}
+
+export interface SubagentTiming {
+	/** 起跑时刻，在本机时间线上；推算不出时缺失（运行中的行不显示时长）。 */
+	startedAt?: number;
+	/** Core 报过的最新时长；已结束时就是最终用时。 */
+	durationMs?: number;
 }
 
 /**
@@ -76,15 +99,63 @@ export function parentFileOf(file: string): string | undefined {
 	return i < 0 ? undefined : `${file.slice(0, i)}.jsonl`;
 }
 
-/** Core 原始 `AgentProgress` 里头像与详情用到的字段；一个都没有时为 undefined。 */
-function progressOf(raw: unknown): SubagentProgress | undefined {
+/**
+ * 进度里的当前动作：正在用的工具与它的意图（没有意图时只有工具名）；没有在用工具时取最近一次的意图，
+ * 两次工具调用之间行不会塌掉一截。都没有时为 undefined。
+ */
+export function subagentActivity(
+	raw: Record<string, unknown>,
+): SubagentActivity | undefined {
+	const tool = str(raw.currentTool);
+	const intent = normalizeWs(
+		str(tool ? raw.currentToolIntent : raw.lastIntent) ?? "",
+	);
+	if (!tool && !intent) return undefined;
+	return { ...(tool ? { tool } : {}), ...(intent ? { intent } : {}) };
+}
+
+/** Core 原始 `AgentProgress` 里头像、行上读数与详情用到的字段；一个都没有时为 undefined。 */
+export function subagentProgress(raw: unknown): SubagentProgress | undefined {
 	if (!isRecord(raw)) return undefined;
 	const out: SubagentProgress = {};
 	for (const k of ["status", "modelRole", "resolvedModel"] as const) {
 		const v = raw[k];
 		if (typeof v === "string" && v) out[k] = v;
 	}
+	for (const k of ["contextTokens", "contextWindow"] as const) {
+		const v = num(raw[k]);
+		if (v !== null && v > 0) out[k] = v;
+	}
+	const activity = subagentActivity(raw);
+	if (activity) out.activity = activity;
 	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const durationOf = (source: SubagentSource | undefined): number | undefined =>
+	isRecord(source?.progress)
+		? (num(source.progress.durationMs) ?? undefined)
+		: undefined;
+
+/**
+ * 一个子 agent 的计时。起跑时刻优先用实时帧记下的；页面刷新后重放的帧没有，改由 Core 快照推算：
+ * `lastUpdate`（服务端时刻，先换算到本机）减去快照里的 `durationMs`。本机与服务端差多少还不知道、
+ * 或快照没有这两项（旧数据）时缺失。
+ */
+export function subagentTiming(
+	live: SubagentSource | undefined,
+	snapshot?: SubagentSource,
+): SubagentTiming {
+	const saved = durationOf(snapshot);
+	const at =
+		saved !== undefined && snapshot?.lastUpdate !== undefined
+			? serverToLocal(snapshot.lastUpdate)
+			: undefined;
+	return {
+		startedAt:
+			live?.startedAt ??
+			(at !== undefined && saved !== undefined ? at - saved : undefined),
+		durationMs: durationOf(live) ?? saved,
+	};
 }
 
 /**
@@ -106,7 +177,9 @@ const STATUS_VISUAL = new Map<string, AgentVisualState>([
  * 一行的头像状态：只剩存档（`archiveReason`）为 archived；行状态已到终态时以它为准（进度帧可能落后于生命周期帧）；
  * 否则以更细的进度状态为准——生命周期只有 `started`，排队要看 `progress.status === "pending"`。
  */
-export function subagentVisualState(row: SubagentRow): AgentVisualState {
+export function subagentVisualState(
+	row: Pick<SubagentRow, "archiveReason" | "status" | "progress">,
+): AgentVisualState {
 	if (row.archiveReason) return "archived";
 	const own = STATUS_VISUAL.get(row.status);
 	if (own && own !== "running" && own !== "pending") return own;
@@ -141,10 +214,8 @@ export function subagentRows(
 	const seen = new Set<string>();
 	const parentIds = new Map<string, string>();
 	const online: SubagentRow[] = [];
-	// Core 记的最后更新时刻：快照重放出来的实时行没有可信时刻，取同 id 快照的
-	const coreUpdated = new Map<string, number>();
-	for (const s of snapshots)
-		if (s.id && s.lastUpdate !== undefined) coreUpdated.set(s.id, s.lastUpdate);
+	// 快照重放出来的实时行没有可信时刻，最后更新时刻与计时取同 id 快照的
+	const core = new Map(snapshots.map((s) => [s.id, s]));
 	for (const s of [...live, ...snapshots]) {
 		if (!s.id || seen.has(s.id)) continue;
 		seen.add(s.id);
@@ -157,9 +228,13 @@ export function subagentRows(
 			status: s.status ?? "",
 			description: subagentLabel(s.description, saved),
 		};
-		const progress = progressOf(s.progress);
+		const snapshot = core.get(s.id);
+		const progress = subagentProgress(s.progress ?? snapshot?.progress);
 		if (progress) row.progress = progress;
-		const updatedAt = s.updatedAt ?? coreUpdated.get(s.id);
+		const timing = subagentTiming(s, snapshot);
+		if (timing.startedAt !== undefined || timing.durationMs !== undefined)
+			row.timing = timing;
+		const updatedAt = s.updatedAt ?? snapshot?.lastUpdate;
 		if (updatedAt !== undefined) row.updatedAt = updatedAt;
 		if (saved) row.archive = saved.file;
 		online.push(row);
