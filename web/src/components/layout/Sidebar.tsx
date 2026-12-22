@@ -12,14 +12,17 @@
 import { type CSSProperties, memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import { actionById, effectiveCombos, useKeymap } from "../../lib/actions";
 import { useRail } from "../../lib/rail";
+import { formatCombo } from "../../lib/shortcuts";
 import { uiStore } from "../../state/ui";
+import { WaitingPill } from "../attention/QuickAnswerOverlay";
 import { NotificationBell } from "../notify/NotificationBell";
 import { openPalette } from "../palette/palette-state";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { SectionPanes } from "./SectionPanes";
-import { MAC, SectionTabBar, tabBarHeight } from "./SectionTabBar";
+import { SectionTabBar, tabBarHeight } from "./SectionTabBar";
 import { SidebarBrandRow, SidebarChromeRow } from "./WindowControls";
 
 /**
@@ -50,6 +53,7 @@ export const Sidebar = memo(function Sidebar({
 		>
 			{!floating && <SidebarChromeRow />}
 			<SidebarBrandRow compact={sink}>
+				<WaitingPill />
 				<NotificationBell />
 				<IconButton
 					icon="sidebar"
@@ -82,13 +86,19 @@ export const Sidebar = memo(function Sidebar({
 /** 搜索入口：外观沿用原来的过滤框（填充底、放大镜、占位文字），点开命令面板；有键盘的设备在右端提示快捷键。 */
 function SidebarSearch(): ReactNode {
 	const { t } = useTranslation();
+	const combo = effectiveCombos(actionById("palette"), useKeymap())[0];
+	const keys = combo && formatCombo(combo, false);
 	return (
 		<div className="shrink-0 px-2.5 pb-2">
 			<button
 				type="button"
 				data-testid="sidebar-search"
 				aria-label={t("palette.open")}
-				aria-keyshortcuts="Control+K Meta+K"
+				aria-keyshortcuts={
+					keys
+						? `${keys.replace("Ctrl", "Control")} ${keys.replace("Ctrl", "Meta")}`
+						: undefined
+				}
 				onClick={() => openPalette()}
 				className="flex h-8 w-full items-center gap-2 rounded-lg bg-[var(--sb-field)] pr-1.5 pl-2.5 text-faint text-sm transition-colors duration-150 hover:text-muted"
 			>
@@ -96,9 +106,11 @@ function SidebarSearch(): ReactNode {
 				<span className="min-w-0 flex-1 truncate text-left">
 					{t("sidebar.search")}
 				</span>
-				<kbd className="shrink-0 rounded-sm px-1 font-sans text-[11px] text-faint pointer-coarse:hidden">
-					{MAC ? "⌘K" : "Ctrl K"}
-				</kbd>
+				{combo && (
+					<kbd className="shrink-0 rounded-sm px-1 font-sans text-[11px] text-faint pointer-coarse:hidden">
+						{formatCombo(combo)}
+					</kbd>
+				)}
 			</button>
 		</div>
 	);

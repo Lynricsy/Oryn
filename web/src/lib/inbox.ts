@@ -5,7 +5,19 @@
  * 空闲且已读的线程不列出。fork / 协调者派生的子线程各自按自己的状态分类（不并入父线程）。
  */
 import type { Thread } from "../api/client";
+import type { AppNotification as Notification } from "../state/notifications";
+import {
+	type AttentionWaiting,
+	botCards,
+	waitingHref,
+	waitingKey,
+} from "./attention";
 import { isCoordinatorThread } from "./thread-kind";
+
+/** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
+export function inputAnswered(n: Notification): boolean {
+	return n.resolvedAt !== undefined || n.localAnswerFor !== undefined;
+}
 
 export type InboxState = "you" | "ready" | "stopped" | "running";
 
@@ -116,6 +128,150 @@ export function inboxBadgeCount(
 		if (s && s !== "running") n++;
 	}
 	return n;
+}
+
+/**
+ * 等你作答的一项（快答浮层、「下一个等我的线程」、标签页标题计数共用）：等待输入的工作线程，或 Bot 卡（不含 worker，
+ * worker 本身就是这里列到的工作线程）。
+ */
+export interface WaitingEntry {
+	/** 跨刷新不变的键：工作线程为 `thread:<id>`，Bot 卡同 `waitingKey` */
+	key: string;
+	threadId: string;
+	/**
+	 * 等待起点，取服务端时间：工作线程取 `Thread.stateChangedAt`（进入 awaiting_input 的时刻），
+	 * Bot 卡取 `AttentionWaiting.createdAt`（卡挂出的时刻）。
+	 */
+	since: number;
+	/** 工作线程 */
+	thread?: Thread;
+	/** Bot 卡 */
+	card?: AttentionWaiting;
+	/**
+	 * 工作线程这次等待的未解决 input 通知中最新的一条（一触作答与「在等什么」的来源）。同一线程可有几个待答请求并存，
+	 * 答掉一个后这里换成下一个；通知 store 只有最近 50 条，取不到（或新一轮的通知还没建出）时省略。
+	 */
+	input?: Notification;
+}
+
+/**
+ * 通知与线程状态之间允许的先后差：input 通知与线程进入 awaiting_input 由服务端在同一时刻前后产生，
+ * 未解决的通知建得早于这个差的算上一轮遗留的。
+ */
+const INPUT_SLACK_MS = 10_000;
+
+/**
+ * 线程这次等待的未解决 input 通知（最新一条；侧栏线程行「在等你回答什么」与等待队列共用）。不看已解决的：同一线程的
+ * 几个待答请求并存时，答掉最新的一个不代表整个线程不等了。`items` 新的在前（通知 store 的顺序）。
+ */
+export function waitingInputOf(
+	items: readonly Notification[],
+	thread: Thread,
+): Notification | undefined {
+	return items.find(
+		(n) =>
+			n.kind === "input" &&
+			n.threadId === thread.id &&
+			!inputAnswered(n) &&
+			n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt,
+	);
+}
+
+/**
+ * 已无未决通知时，服务端解决时间须不早于本轮等待；本地回执则只认提交时的那一轮。
+ */
+function answeredElsewhere(
+	items: readonly Notification[],
+	thread: Thread,
+): boolean {
+	return items.some(
+		(n) =>
+			n.kind === "input" &&
+			n.threadId === thread.id &&
+			(n.resolvedAt !== undefined
+				? n.resolvedAt >= thread.stateChangedAt
+				: n.localAnswerFor === thread.stateChangedAt),
+	);
+}
+
+/**
+ * 等你作答的队列：等得最久的在前（`since` 升序，同时刻按键）。每个工作线程一项（带这次等待最新的未解决请求），
+ * 计数口径同收件箱角标。另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：
+ * 工作线程这次等待的请求都已解决（见 `answeredElsewhere`）、Bot 卡的通知已解决，都不再列。
+ */
+export function waitingQueue(
+	threads: readonly Thread[],
+	waiting: readonly AttentionWaiting[],
+	notifications: readonly Notification[],
+	now: number,
+): WaitingEntry[] {
+	const inputs = new Map<string, Notification[]>();
+	for (const n of notifications) {
+		if (n.kind !== "input" || !n.threadId) continue;
+		const list = inputs.get(n.threadId);
+		if (list) list.push(n);
+		else inputs.set(n.threadId, [n]);
+	}
+	const out: WaitingEntry[] = [];
+	for (const thread of threads) {
+		if (inboxStateOf(thread, now) !== "you") continue;
+		const mine = inputs.get(thread.id) ?? [];
+		const current = waitingInputOf(mine, thread);
+		if (!current && answeredElsewhere(mine, thread)) continue;
+		out.push({
+			key: `thread:${thread.id}`,
+			threadId: thread.id,
+			since: thread.stateChangedAt,
+			thread,
+			input: current,
+		});
+	}
+	const resolved = new Set(
+		notifications.filter(inputAnswered).map((n) => n.id),
+	);
+	for (const card of botCards(waiting)) {
+		if (card.notificationId && resolved.has(card.notificationId)) continue;
+		out.push({
+			key: waitingKey(card),
+			threadId: card.threadId,
+			since: card.createdAt,
+			card,
+		});
+	}
+	return out.sort((a, b) => a.since - b.since || a.key.localeCompare(b.key));
+}
+
+/** 一项的落点：工作线程到线程页，Bot 卡同卡片的「去处理」。 */
+export function waitingEntryHref(
+	e: WaitingEntry,
+	threads: Readonly<Record<string, Thread>>,
+): string {
+	return e.card
+		? waitingHref(e.card, threads[e.card.threadId])
+		: `/t/${e.threadId}`;
+}
+
+/**
+ * 「下一个等我的线程」的目标：按落点去重（同一落点只留等得最久的那项，即首次出现的位置）后，取当前落点的下一个，循环；
+ * 不在任何一项的落点上时取等得最久的一项。只剩当前落点时为 null。
+ * 必须先去重：同一对话的几张卡与别的项交错时（A、B、A、C），按最后一次出现的位置找下一个会在 A、C 之间来回，永远到不了 B。
+ */
+export function nextWaiting(
+	queue: readonly WaitingEntry[],
+	current: string,
+	hrefOf: (e: WaitingEntry) => string,
+): WaitingEntry | null {
+	const places = new Map<string, WaitingEntry>();
+	for (const e of queue) {
+		const href = hrefOf(e);
+		if (!places.has(href)) places.set(href, e);
+	}
+	const hrefs = [...places.keys()];
+	const at = hrefs.indexOf(current);
+	const next = hrefs[(at + 1) % hrefs.length];
+	return next === undefined || next === current
+		? null
+		: (places.get(next) ?? null);
 }
 
 export type InboxGroupBy = "state" | "project";

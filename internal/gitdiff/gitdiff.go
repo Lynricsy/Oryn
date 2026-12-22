@@ -97,7 +97,8 @@ func ParseChanges(nameStatus, numstat []byte) (byPath map[string]*apigen.GitFile
 
 // ParseRawNumstat 解析单次 `git diff --no-ext-diff [-M] --raw --numstat -z` 的合并输出，
 // 替代分别运行 --name-status 与 --numstat 两次完整 diff（在启用 -M 重命名检测时可省一半耗时）。
-func ParseRawNumstat(combined []byte) (byPath map[string]*apigen.GitFileChange, order []string) {
+// blobOIDLen 非零表示两端都是提交且指定了 --no-abbrev，取新侧完整 blob ID。
+func ParseRawNumstat(combined []byte, blobOIDLen int) (byPath map[string]*apigen.GitFileChange, order []string) {
 	byPath = map[string]*apigen.GitFileChange{}
 	toks := NULFields(combined)
 	i := 0
@@ -110,6 +111,12 @@ func ParseRawNumstat(combined []byte) (byPath map[string]*apigen.GitFileChange, 
 		}
 		code := hdr[sp+1:]
 		c := &apigen.GitFileChange{Staged: apigen.GitFileChangeStagedNone, Status: Status(code[0])}
+		if blobOIDLen > 0 && code[0] != 'D' {
+			fields := strings.Fields(hdr[:sp])
+			if len(fields) == 4 && fields[1] != "160000" && len(fields[3]) == blobOIDLen && strings.Trim(fields[3], "0") != "" {
+				c.ContentVersion = &fields[3]
+			}
+		}
 		if code[0] == 'R' || code[0] == 'C' {
 			if i+2 >= len(toks) {
 				break

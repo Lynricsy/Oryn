@@ -206,7 +206,7 @@ function RoomBody({
 				// 输入坞整体独立悬浮（同协调对话页）：外层透明，只有托盘是玻璃
 				className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 			>
-				<div className="relative mx-auto w-full max-w-3xl">
+				<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
 					<div
 						ref={trayRef}
 						data-testid="room-dock"

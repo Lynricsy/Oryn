@@ -124,18 +124,26 @@ type repoRead struct {
 	dir string
 }
 
-// openRead 是每个读接口的入口：项目没有仓库（地址或托管）→ no_repo；git 不可用 → repo_unavailable；仓库目录不在 → repo_not_ready。
-// 与 Status 一样经 ensure 核对地址，未归档项目按需在后台克隆或拉取（不阻塞）。
-func (s *Service) openRead(ctx context.Context, projectID string) (repoRead, error) {
+// readProject 只检查项目与 git 是否可用，不触发镜像同步。
+func (s *Service) readProject(ctx context.Context, projectID string) (db.Project, error) {
 	prj, err := s.project(ctx, projectID)
 	if err != nil {
-		return repoRead{}, err
+		return prj, err
 	}
 	if !hasRepo(prj) && !prj.Hosted {
-		return repoRead{}, errNoRepo
+		return prj, errNoRepo
 	}
 	if s.reason != "" {
-		return repoRead{}, errUnavailable
+		return prj, errUnavailable
+	}
+	return prj, nil
+}
+
+// openRead 与 Status 一样经 ensure 核对地址，未归档项目按需在后台克隆或拉取（不阻塞）。
+func (s *Service) openRead(ctx context.Context, projectID string) (repoRead, error) {
+	prj, err := s.readProject(ctx, projectID)
+	if err != nil {
+		return repoRead{}, err
 	}
 	row, err := s.ensure(ctx, prj, prj.ArchivedAt == nil)
 	if err != nil {
@@ -485,7 +493,7 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 	if err != nil {
 		return out, err
 	}
-	byPath, order := gitdiff.ParseRawNumstat(raw.out)
+	byPath, order := gitdiff.ParseRawNumstat(raw.out, 0)
 	out.Truncated = raw.truncated
 	for _, p := range order {
 		c := byPath[p]

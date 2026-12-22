@@ -138,6 +138,10 @@ const (
 	// `oryn://<kind>/<id>` 的对象（密钥只有 id 与名字）。orbd.sock 与 runner.sock 都提供。
 	MethodRefsList = "refs.list"
 
+	// 主 agent 的回合屏障：先采集工作树，扩展确认未错过工具边界后才发布为可读快照。
+	MethodSnapshotCapture = "snapshot.capture"
+	MethodSnapshotConfirm = "snapshot.confirm"
+
 	// Agent 沙箱（M30，docs/plan-m30.md C5）：sandbox.call（SandboxCallParams）由 orbd 在 link 上打开一条 `sandbox` 流转给
 	// 控制面，op 与 params 原样放进请求行；exec 的输出作为 stdout / stderr 日志流回，结果是控制面回的 result 原文，
 	// 控制面的错误码原样透传。threadId 恒为调用方线程。只在 orbd.sock 上，runner.sock 与沙箱自身不提供。

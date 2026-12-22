@@ -220,6 +220,11 @@ func (sc *scope) references(ctx context.Context, q *db.Queries, needle []byte) (
 // 页里还没有条目时阻塞申请（至多 readBudgetWait，超时 errReadBusy）；已有条目时只尝试申请，拿不到就把这页收在此处，
 // 不持有一部分额度再去等更多（避免读者之间互相等待）。
 func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, limit, maxBytes int) ([]transcript.Entry, bool, func(), error) {
+	return sc.readPage(ctx, q, after, upTo, limit, maxBytes, sc.accept)
+}
+
+// readPage 只负责分支分页和读取预算。公开面固定经过 page → accept；仅私有下载读取未清洗的行。
+func (sc *scope) readPage(ctx context.Context, q *db.Queries, after, upTo int64, limit, maxBytes int, project func(db.Entry) (transcript.Entry, bool)) ([]transcript.Entry, bool, func(), error) {
 	var held []func()
 	fail := func(err error) ([]transcript.Entry, bool, func(), error) {
 		releaseAll(held)()
@@ -293,7 +298,7 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 				return fail(err)
 			}
 			for _, r := range rows {
-				if pe, ok := sc.accept(r); ok {
+				if pe, ok := project(r); ok {
 					out = append(out, pe)
 					size += len(pe.Payload)
 				}
@@ -312,10 +317,16 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 // 分支按 seq 递增（常态：子条目总在父条目之后写入）时顺着 seq 分页；否则按分支顺序逐条读。
 // 每页（或每条）交给 fn 处理完即归还全局读取预算。
 func (sc *scope) eachBranchEntry(ctx context.Context, q *db.Queries, maxBytes int, fn func(transcript.Entry) error) error {
+	return sc.walkBranch(ctx, q, 0, maxBytes, sc.accept, fn)
+}
+
+func (sc *scope) walkBranch(ctx context.Context, q *db.Queries, after int64, maxBytes int, project func(db.Entry) (transcript.Entry, bool), fn func(transcript.Entry) error) error {
+	if after >= sc.until {
+		return nil
+	}
 	if slices.IsSorted(sc.branch) {
-		after := int64(0)
 		for {
-			es, more, release, err := sc.page(ctx, q, after, sc.until, rangeBatch, maxBytes)
+			es, more, release, err := sc.readPage(ctx, q, after, sc.until, rangeBatch, maxBytes, project)
 			if err != nil {
 				return err
 			}
@@ -333,15 +344,15 @@ func (sc *scope) eachBranchEntry(ctx context.Context, q *db.Queries, maxBytes in
 		}
 	}
 	for _, seq := range sc.branch {
-		if err := ctx.Err(); err != nil {
-			return err
+		if seq <= after || seq > sc.until {
+			continue
 		}
-		e, ok, release, err := sc.row(ctx, q, seq)
+		es, _, release, err := sc.readPage(ctx, q, seq-1, seq, 1, maxBytes, project)
 		if err != nil {
 			return err
 		}
-		if ok {
-			err = fn(e)
+		if len(es) > 0 {
+			err = fn(es[0])
 		}
 		release()
 		if err != nil {

@@ -2519,6 +2519,36 @@ func (e GitScope) Valid() bool {
 	}
 }
 
+// Defines values for GitSnapshotReason.
+const (
+	GitSnapshotGitError     GitSnapshotReason = "git_error"
+	GitSnapshotIncomplete   GitSnapshotReason = "incomplete"
+	GitSnapshotMisaligned   GitSnapshotReason = "misaligned"
+	GitSnapshotMissing      GitSnapshotReason = "missing"
+	GitSnapshotTimeout      GitSnapshotReason = "timeout"
+	GitSnapshotTooManyFiles GitSnapshotReason = "too_many_files"
+)
+
+// Valid indicates whether the value is a known member of the GitSnapshotReason enum.
+func (e GitSnapshotReason) Valid() bool {
+	switch e {
+	case GitSnapshotGitError:
+		return true
+	case GitSnapshotIncomplete:
+		return true
+	case GitSnapshotMisaligned:
+		return true
+	case GitSnapshotMissing:
+		return true
+	case GitSnapshotTimeout:
+		return true
+	case GitSnapshotTooManyFiles:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageContentType.
 const (
 	Image ImageContentType = "image"
@@ -4097,6 +4127,33 @@ func (e OrbPoolState) Valid() bool {
 	case OrbPoolStatePrebuild:
 		return true
 	case OrbPoolStateWarming:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbProcessOwnerKind.
+const (
+	OrbProcAgent      OrbProcessOwnerKind = "agent"
+	OrbProcBackground OrbProcessOwnerKind = "background"
+	OrbProcOther      OrbProcessOwnerKind = "other"
+	OrbProcService    OrbProcessOwnerKind = "service"
+	OrbProcTerminal   OrbProcessOwnerKind = "terminal"
+)
+
+// Valid indicates whether the value is a known member of the OrbProcessOwnerKind enum.
+func (e OrbProcessOwnerKind) Valid() bool {
+	switch e {
+	case OrbProcAgent:
+		return true
+	case OrbProcBackground:
+		return true
+	case OrbProcOther:
+		return true
+	case OrbProcService:
+		return true
+	case OrbProcTerminal:
 		return true
 	default:
 		return false
@@ -6845,6 +6902,42 @@ func (e WsClientPingType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientPresenceSurface.
+const (
+	PresenceDesktop WsClientPresenceSurface = "desktop"
+	PresenceMobile  WsClientPresenceSurface = "mobile"
+	PresenceWeb     WsClientPresenceSurface = "web"
+)
+
+// Valid indicates whether the value is a known member of the WsClientPresenceSurface enum.
+func (e WsClientPresenceSurface) Valid() bool {
+	switch e {
+	case PresenceDesktop:
+		return true
+	case PresenceMobile:
+		return true
+	case PresenceWeb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsClientPresenceType.
+const (
+	Presence WsClientPresenceType = "presence"
+)
+
+// Valid indicates whether the value is a known member of the WsClientPresenceType enum.
+func (e WsClientPresenceType) Valid() bool {
+	switch e {
+	case Presence:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsClientRoomUnwatchType.
 const (
 	WsClientRoomUnwatchTypeRoomUnwatch WsClientRoomUnwatchType = "room.unwatch"
@@ -7730,6 +7823,21 @@ func (e WsServerTranscriptResetType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerUIOpenType.
+const (
+	UIOpen WsServerUIOpenType = "ui_open"
+)
+
+// Valid indicates whether the value is a known member of the WsServerUIOpenType enum.
+func (e WsServerUIOpenType) Valid() bool {
+	switch e {
+	case UIOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerUIResolvedType.
 const (
 	UIResolved WsServerUIResolvedType = "ui.resolved"
@@ -7841,6 +7949,24 @@ func (e ListNewThreadMentionableThreadsParamsTarget) Valid() bool {
 	}
 }
 
+// Defines values for GetOrbProcTopParamsSort.
+const (
+	OrbProcSortCPU GetOrbProcTopParamsSort = "cpu"
+	OrbProcSortRSS GetOrbProcTopParamsSort = "rss"
+)
+
+// Valid indicates whether the value is a known member of the GetOrbProcTopParamsSort enum.
+func (e GetOrbProcTopParamsSort) Valid() bool {
+	switch e {
+	case OrbProcSortCPU:
+		return true
+	case OrbProcSortRSS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListOwnerMemoryFactsParamsType.
 const (
 	Observation ListOwnerMemoryFactsParamsType = "observation"
@@ -7895,6 +8021,27 @@ func (e GetThreadSpotlightParamsVariant) Valid() bool {
 	case Original:
 		return true
 	case Shaped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportThreadParamsFormat.
+const (
+	ThreadExportHTML     ExportThreadParamsFormat = "html"
+	ThreadExportJSON     ExportThreadParamsFormat = "json"
+	ThreadExportMarkdown ExportThreadParamsFormat = "md"
+)
+
+// Valid indicates whether the value is a known member of the ExportThreadParamsFormat enum.
+func (e ExportThreadParamsFormat) Valid() bool {
+	switch e {
+	case ThreadExportHTML:
+		return true
+	case ThreadExportJSON:
+		return true
+	case ThreadExportMarkdown:
 		return true
 	default:
 		return false
@@ -11653,6 +11800,34 @@ type ComposerSuggestions struct {
 	Scope *string `json:"scope,omitempty"`
 }
 
+// ContentSearchFile defines model for ContentSearchFile.
+type ContentSearchFile struct {
+	Matches []ContentSearchMatch `json:"matches"`
+
+	// Path 相对搜索根目录的文件路径（含指定的子目录）
+	Path string `json:"path"`
+}
+
+// ContentSearchMatch defines model for ContentSearchMatch.
+type ContentSearchMatch struct {
+	// Col 首个匹配在原行的 UTF-8 字节列（从 1 开始）
+	Col int `json:"col"`
+
+	// Line 行号
+	Line int `json:"line"`
+
+	// Text 行首至多 400 个 Unicode 码点，不含换行符
+	Text string `json:"text"`
+}
+
+// ContentSearchResult defines model for ContentSearchResult.
+type ContentSearchResult struct {
+	Files []ContentSearchFile `json:"files"`
+
+	// Truncated 还有命中行未返回
+	Truncated bool `json:"truncated"`
+}
+
 // CoordinatorSandbox defines model for CoordinatorSandbox.
 type CoordinatorSandbox struct {
 	// IpcScope Landlock ABI ≥ 6 的信号与抽象 unix socket 作用域
@@ -12243,6 +12418,9 @@ type GitFileChange struct {
 	Additions *int `json:"additions,omitempty"`
 	Binary    bool `json:"binary"`
 
+	// ContentVersion orb 比较范围当前侧的完整 Git blob ID。工作区轻量查询、删除或无法可靠确定时省略；缺失不表示内容相同。
+	ContentVersion *string `json:"contentVersion,omitempty"`
+
 	// Deletions 删除行数；二进制或过大的未跟踪文件省略
 	Deletions *int `json:"deletions,omitempty"`
 
@@ -12265,11 +12443,14 @@ type GitFileChangeStatus string
 
 // GitFileDiff defines model for GitFileDiff.
 type GitFileDiff struct {
+	// ContentVersion 与 orb GitFileChange 同义的当前侧 Git blob ID，不依赖 patch。删除或无法可靠确定时省略。
+	ContentVersion *string `json:"contentVersion,omitempty"`
+
 	// Kind `text` 有 patch；`binary` 二进制（patch 为空）；`large` 未跟踪且 >4MiB（patch 为空）
 	Kind    GitFileDiffKind `json:"kind"`
 	OldPath *string         `json:"oldPath,omitempty"`
 
-	// Patch unified diff（`-U3`），≤1MiB
+	// Patch unified diff（默认 `-U3`），≤1MiB
 	Patch string `json:"patch"`
 	Path  string `json:"path"`
 
@@ -12742,6 +12923,25 @@ type GitPathsRequest struct {
 // GitScope 改动范围：`all` 基线 merge-base → 工作区（无基线时等同 `uncommitted`）；
 // `uncommitted` HEAD → 工作区；`commit` 单个提交（`<sha>^1` → `<sha>`，须带 `commit`）。
 type GitScope string
+
+// GitSnapshotDiff 不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
+// 和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
+type GitSnapshotDiff struct {
+	Available bool             `json:"available"`
+	Diff      *GitFileDiff     `json:"diff,omitempty"`
+	Files     *[]GitFileChange `json:"files,omitempty"`
+
+	// Reason `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+	// `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+	Reason *GitSnapshotReason `json:"reason,omitempty"`
+
+	// Truncated 文件列表是否截断
+	Truncated *bool `json:"truncated,omitempty"`
+}
+
+// GitSnapshotReason `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+// `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+type GitSnapshotReason string
 
 // GitStatus defines model for GitStatus.
 type GitStatus struct {
@@ -16588,6 +16788,43 @@ type OrbPortalPublic struct {
 	ExpiresAt TimestampMs `json:"expiresAt"`
 }
 
+// OrbProcTop defines model for OrbProcTop.
+type OrbProcTop struct {
+	Processes []OrbProcess `json:"processes"`
+}
+
+// OrbProcess defines model for OrbProcess.
+type OrbProcess struct {
+	// CPUPct 单核占满为 100，多核可超过 100
+	CPUPct float32 `json:"cpuPct"`
+
+	// Name 内核 comm，不含命令行参数
+	Name  string          `json:"name"`
+	Owner OrbProcessOwner `json:"owner"`
+	Pid   int             `json:"pid"`
+
+	// RssBytes 常驻内存字节数
+	RssBytes int64 `json:"rssBytes"`
+}
+
+// OrbProcessOwner defines model for OrbProcessOwner.
+type OrbProcessOwner struct {
+	// Kind 受管服务、Core 主进程、Core 后台子进程、终端、其他
+	Kind OrbProcessOwnerKind `json:"kind"`
+
+	// ServiceName 受管服务名
+	ServiceName *string `json:"serviceName,omitempty"`
+
+	// TerminalID Core 可识别的终端或后台命令 ID
+	TerminalID *string `json:"terminalId,omitempty"`
+
+	// ThreadID 所属 Core 线程
+	ThreadID *string `json:"threadId,omitempty"`
+}
+
+// OrbProcessOwnerKind 受管服务、Core 主进程、Core 后台子进程、终端、其他
+type OrbProcessOwnerKind string
+
 // OrbRollback 可回滚的已完成热换（M37）
 type OrbRollback struct {
 	// FromOrbID 保留的旧 orb
@@ -19811,6 +20048,40 @@ type RunnerList struct {
 	Runners []Runner `json:"runners"`
 }
 
+// SQLiteColumn defines model for SQLiteColumn.
+type SQLiteColumn struct {
+	Name    string `json:"name"`
+	NotNull bool   `json:"notNull"`
+
+	// PrimaryKey 主键中的顺序（从 1 开始），非主键列为 0
+	PrimaryKey int `json:"primaryKey"`
+
+	// Type 声明类型
+	Type string `json:"type"`
+}
+
+// SQLiteRows defines model for SQLiteRows.
+type SQLiteRows struct {
+	Columns []string `json:"columns"`
+
+	// HasMore 是否还有下一页
+	HasMore bool `json:"hasMore"`
+
+	// Rows 单元格按 `columns` 排列。NULL 保留为 `null`，数字用字符串显示以免丢失精度，BLOB 显示为 `<BLOB n 字节>`。
+	// 文本最多 4096 个 UTF-8 字节（截断时含末尾的 `…`）。
+	Rows [][]*string `json:"rows"`
+}
+
+// SQLiteSchema defines model for SQLiteSchema.
+type SQLiteSchema struct {
+	Columns []SQLiteColumn `json:"columns"`
+}
+
+// SQLiteTables defines model for SQLiteTables.
+type SQLiteTables struct {
+	Tables []string `json:"tables"`
+}
+
 // Sandbox agent 沙箱：线程临时开出的零凭据平级环境，用完即焚
 type Sandbox struct {
 	// Backend `kvm` = Firecracker provider；`docker` = docker provider（含 sysbox 类型）
@@ -20388,14 +20659,14 @@ type ShareScan struct {
 	Truncated bool `json:"truncated"`
 }
 
-// ShareScanConflict `createThreadShare` 的 409 体：扫描有命中且未确认
+// ShareScanConflict 分享、导出或发布时的 409 体：扫描有命中且未确认
 type ShareScanConflict struct {
 	Code    ShareScanConflictCode `json:"code"`
 	Message string                `json:"message"`
 	Scan    ShareScan             `json:"scan"`
 }
 
-// ShareScanConflictCode defines model for ShareScanConflict.Code.
+// ShareScanConflictCode defines model for ShareScanConflictCode.
 type ShareScanConflictCode string
 
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
@@ -21178,6 +21449,19 @@ type ThreadExecutorRunnerKind string
 type ThreadExecutorRunnerWorktree struct {
 	// Name worktree 与分支的名字（目录 `<repo 的父目录>/<repo 名>-<name>`，重名依次加 `-2`、`-3`…）
 	Name string `json:"name"`
+}
+
+// ThreadExportConflict defines model for ThreadExportConflict.
+type ThreadExportConflict struct {
+	Code    ShareScanConflictCode `json:"code"`
+	Message string                `json:"message"`
+	Scan    ShareScan             `json:"scan"`
+
+	// ScanToken 本次导出的不透明确认指纹，重试时原样传给 ackToken
+	ScanToken string `json:"scanToken"`
+
+	// UntilSeq 本次实际使用的序号上界（含）
+	UntilSeq int64 `json:"untilSeq"`
 }
 
 // ThreadID `T-<uuidv7>`
@@ -22111,6 +22395,19 @@ type WsClientPing struct {
 // WsClientPingType defines model for WsClientPing.Type.
 type WsClientPingType string
 
+// WsClientPresence 本连接的短时在场信号，与 focus 合用；不携带输入内容，不改变未读或唤醒状态。
+type WsClientPresence struct {
+	Active  bool                    `json:"active"`
+	Surface WsClientPresenceSurface `json:"surface"`
+	Type    WsClientPresenceType    `json:"type"`
+}
+
+// WsClientPresenceSurface defines model for WsClientPresence.Surface.
+type WsClientPresenceSurface string
+
+// WsClientPresenceType defines model for WsClientPresence.Type.
+type WsClientPresenceType string
+
 // WsClientRoomUnwatch defines model for WsClientRoomUnwatch.
 type WsClientRoomUnwatch struct {
 	// RoomID `room_<ULID>`（M46 房间）
@@ -22876,6 +23173,19 @@ type WsServerTranscriptReset struct {
 // WsServerTranscriptResetType defines model for WsServerTranscriptReset.Type.
 type WsServerTranscriptResetType string
 
+// WsServerUIOpen 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。
+type WsServerUIOpen struct {
+	// ID 本次打开请求的唯一标识，供客户端去重
+	ID string `json:"id"`
+
+	// Ref 已校验的 oryn:// 引用，限 thread、artifact、item 或 project。
+	Ref  string             `json:"ref"`
+	Type WsServerUIOpenType `json:"type"`
+}
+
+// WsServerUIOpenType defines model for WsServerUIOpen.Type.
+type WsServerUIOpenType string
+
 // WsServerUIResolved defines model for WsServerUiResolved.
 type WsServerUIResolved struct {
 	RequestID string `json:"requestId"`
@@ -22963,6 +23273,21 @@ type BrowserProfileIDPath = BrowserProfileID
 // BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
 type BrowserProxyIDPath = BrowserProxyID
 
+// ContentSearchCase defines model for ContentSearchCase.
+type ContentSearchCase = bool
+
+// ContentSearchLimit defines model for ContentSearchLimit.
+type ContentSearchLimit = int
+
+// ContentSearchPath defines model for ContentSearchPath.
+type ContentSearchPath = string
+
+// ContentSearchQuery defines model for ContentSearchQuery.
+type ContentSearchQuery = string
+
+// ContentSearchRegex defines model for ContentSearchRegex.
+type ContentSearchRegex = bool
+
 // DeviceIDPath `dev_<ulid>`
 type DeviceIDPath = DeviceID
 
@@ -22983,6 +23308,9 @@ type GitBaseQuery = string
 
 // GitCommitQuery defines model for GitCommitQuery.
 type GitCommitQuery = string
+
+// GitDiffContextQuery defines model for GitDiffContextQuery.
+type GitDiffContextQuery = int
 
 // GitDiffOldPathQuery defines model for GitDiffOldPathQuery.
 type GitDiffOldPathQuery = string
@@ -23102,6 +23430,18 @@ type RepoShaPath = string
 
 // RoomIDPath defines model for RoomIdPath.
 type RoomIDPath = string
+
+// SQLiteMountQuery defines model for SQLiteMountQuery.
+type SQLiteMountQuery = string
+
+// SQLitePathQuery defines model for SQLitePathQuery.
+type SQLitePathQuery = string
+
+// SQLiteRootQuery defines model for SQLiteRootQuery.
+type SQLiteRootQuery = string
+
+// SQLiteTableQuery defines model for SQLiteTableQuery.
+type SQLiteTableQuery = string
 
 // ScheduleIDPath `sch_<ulid>`（M9）
 type ScheduleIDPath = ScheduleID
@@ -23693,6 +24033,101 @@ type GetOrbFsRootsParams struct {
 	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
 }
 
+// SearchOrbFilesParams defines parameters for SearchOrbFiles.
+type SearchOrbFilesParams struct {
+	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
+	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 关联仓库挂载名，与 root 互斥
+	Mount *string `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Q 非空单行查询词
+	Q ContentSearchQuery `form:"q" json:"q"`
+
+	// Regex 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则）
+	Regex *ContentSearchRegex `form:"regex,omitempty" json:"regex,omitempty"`
+
+	// Case 区分大小写
+	Case *ContentSearchCase `form:"case,omitempty" json:"case,omitempty"`
+
+	// Path 相对根目录的子目录，以 / 分隔，不含 .. 段
+	Path *ContentSearchPath `form:"path,omitempty" json:"path,omitempty"`
+
+	// Limit 全部文件合计的命中行数上限，超过 1000 按 1000 处理
+	Limit *ContentSearchLimit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbSQLiteRowsParams defines parameters for GetOrbSQLiteRows.
+type GetOrbSQLiteRowsParams struct {
+	// Limit 最多返回的行数；超出范围 → 400 `invalid_request`
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset 跳过的行数
+	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Order `<列名> asc` 或 `<列名> desc`；列名可含空格，不接受 SQL 表达式
+	Order *string `form:"order,omitempty" json:"order,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Root 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+	Root *SQLiteRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+	Mount *SQLiteMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Path SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+	Path SQLitePathQuery `form:"path" json:"path"`
+
+	// Table `listOrbSQLiteTables` 返回的表名，须精确匹配
+	Table SQLiteTableQuery `form:"table" json:"table"`
+}
+
+// GetOrbSQLiteSchemaParams defines parameters for GetOrbSQLiteSchema.
+type GetOrbSQLiteSchemaParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Root 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+	Root *SQLiteRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+	Mount *SQLiteMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Path SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+	Path SQLitePathQuery `form:"path" json:"path"`
+
+	// Table `listOrbSQLiteTables` 返回的表名，须精确匹配
+	Table SQLiteTableQuery `form:"table" json:"table"`
+}
+
+// ListOrbSQLiteTablesParams defines parameters for ListOrbSQLiteTables.
+type ListOrbSQLiteTablesParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Root 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+	Root *SQLiteRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+	Mount *SQLiteMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Path SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+	Path SQLitePathQuery `form:"path" json:"path"`
+}
+
 // StatOrbFsParams defines parameters for StatOrbFs.
 type StatOrbFsParams struct {
 	// Path orb 内路径：绝对路径或 `~/…`；跟随符号链接后必须位于 `$HOME` 之下（否则 403 `outside_home`）。响应中的路径一律为绝对路径。
@@ -23758,8 +24193,38 @@ type GetOrbGitDiffParams struct {
 	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
 	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
 
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
+
 	// Bg 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true`
 	Bg *OrbBackgroundQuery `form:"bg,omitempty" json:"bg,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbGitSnapshotDiffParams defines parameters for GetOrbGitSnapshotDiff.
+type GetOrbGitSnapshotDiffParams struct {
+	// Root 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录
+	Root *GitRootQuery `form:"root,omitempty" json:"root,omitempty"`
+
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `form:"turn" json:"turn"`
+
+	// Path 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+
+	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
+	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
+
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -23822,6 +24287,16 @@ type GetOrbMetricsParams struct {
 	// Step 降采样步长（秒）；缺省 = 原始采样（15s）
 	Step *int `form:"step,omitempty" json:"step,omitempty"`
 }
+
+// GetOrbProcTopParams defines parameters for GetOrbProcTop.
+type GetOrbProcTopParams struct {
+	// Limit 返回条数，超过 50 按 50 处理
+	Limit *int                     `form:"limit,omitempty" json:"limit,omitempty"`
+	Sort  *GetOrbProcTopParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+}
+
+// GetOrbProcTopParamsSort defines parameters for GetOrbProcTop.
+type GetOrbProcTopParamsSort string
 
 // GetOrbServiceLogParams defines parameters for GetOrbServiceLog.
 type GetOrbServiceLogParams struct {
@@ -23961,6 +24436,27 @@ type GetProjectRepoTreeParams struct {
 
 	// LastCommits 目录时给每个直接子项找最后一次改动它的提交（有时限，可能不全，见 `lastCommitsComplete`）
 	LastCommits *bool `form:"lastCommits,omitempty" json:"lastCommits,omitempty"`
+}
+
+// SearchProjectFilesParams defines parameters for SearchProjectFiles.
+type SearchProjectFilesParams struct {
+	// Commit 提交 SHA、分支名或标签名
+	Commit string `form:"commit" json:"commit"`
+
+	// Q 非空单行查询词
+	Q ContentSearchQuery `form:"q" json:"q"`
+
+	// Regex 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则）
+	Regex *ContentSearchRegex `form:"regex,omitempty" json:"regex,omitempty"`
+
+	// Case 区分大小写
+	Case *ContentSearchCase `form:"case,omitempty" json:"case,omitempty"`
+
+	// Path 相对根目录的子目录，以 / 分隔，不含 .. 段
+	Path *ContentSearchPath `form:"path,omitempty" json:"path,omitempty"`
+
+	// Limit 全部文件合计的命中行数上限，超过 1000 按 1000 处理
+	Limit *ContentSearchLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // DeleteProjectSnapshotsParams defines parameters for DeleteProjectSnapshots.
@@ -24325,6 +24821,29 @@ type GetThreadSpotlightParams struct {
 
 // GetThreadSpotlightParamsVariant defines parameters for GetThreadSpotlight.
 type GetThreadSpotlightParamsVariant string
+
+// ExportThreadParams defines parameters for ExportThread.
+type ExportThreadParams struct {
+	Format ExportThreadParamsFormat `form:"format" json:"format"`
+
+	// Mode 沿用分享的范围模式。单次下载两种模式都截至请求时的活动叶子，默认 snapshot。
+	Mode *ShareMode `form:"mode,omitempty" json:"mode,omitempty"`
+
+	// After 不含此序号
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+
+	// UntilSeq 包含此序号，默认线程当前 last_seq
+	UntilSeq *int64 `form:"untilSeq,omitempty" json:"untilSeq,omitempty"`
+
+	// AcknowledgeFindings 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。
+	AcknowledgeFindings *bool `form:"acknowledgeFindings,omitempty" json:"acknowledgeFindings,omitempty"`
+
+	// AckToken 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。
+	AckToken *string `form:"ackToken,omitempty" json:"ackToken,omitempty"`
+}
+
+// ExportThreadParamsFormat defines parameters for ExportThread.
+type ExportThreadParamsFormat string
 
 // DeleteThreadPullParams defines parameters for DeleteThreadPull.
 type DeleteThreadPullParams struct {
@@ -25657,6 +26176,40 @@ func (t *WsClientMessage) MergeWsClientFocus(v WsClientFocus) error {
 	return err
 }
 
+// AsWsClientPresence returns the union data inside the WsClientMessage as a WsClientPresence
+func (t WsClientMessage) AsWsClientPresence() (WsClientPresence, error) {
+	var body WsClientPresence
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientPresence overwrites any union data inside the WsClientMessage as the provided WsClientPresence
+func (t *WsClientMessage) FromWsClientPresence(v WsClientPresence) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"presence"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientPresence performs a merge with any union data inside the WsClientMessage, using the provided WsClientPresence
+func (t *WsClientMessage) MergeWsClientPresence(v WsClientPresence) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"presence"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsClientSub returns the union data inside the WsClientMessage as a WsClientSub
 func (t WsClientMessage) AsWsClientSub() (WsClientSub, error) {
 	var body WsClientSub
@@ -26021,6 +26574,8 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientFocus()
 	case "ping":
 		return t.AsWsClientPing()
+	case "presence":
+		return t.AsWsClientPresence()
 	case "room.unwatch":
 		return t.AsWsClientRoomUnwatch()
 	case "room.watch":
@@ -26900,6 +27455,40 @@ func (t *WsServerMessage) MergeWsServerTermResized(v WsServerTermResized) error 
 		return err
 	}
 	b, err = runtime.JSONMerge(b, []byte(`{"type":"term.resized"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerUIOpen returns the union data inside the WsServerMessage as a WsServerUIOpen
+func (t WsServerMessage) AsWsServerUIOpen() (WsServerUIOpen, error) {
+	var body WsServerUIOpen
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerUIOpen overwrites any union data inside the WsServerMessage as the provided WsServerUIOpen
+func (t *WsServerMessage) FromWsServerUIOpen(v WsServerUIOpen) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"ui_open"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerUIOpen performs a merge with any union data inside the WsServerMessage, using the provided WsServerUIOpen
+func (t *WsServerMessage) MergeWsServerUIOpen(v WsServerUIOpen) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"ui_open"}`))
 	if err != nil {
 		return err
 	}
@@ -27997,6 +28586,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerTranscriptReset()
 	case "ui.resolved":
 		return t.AsWsServerUIResolved()
+	case "ui_open":
+		return t.AsWsServerUIOpen()
 	case "work_items.changed":
 		return t.AsWsServerWorkItemsChanged()
 	default:
@@ -29062,6 +29653,18 @@ type ServerInterface interface {
 	// GetOrbFsRoots orb 内的文件根（`$HOME` 与当前工作目录）
 	// (GET /api/v1/orbs/{id}/fs/roots)
 	GetOrbFsRoots(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbFsRootsParams)
+	// SearchOrbFiles 搜索当前工作区（含未提交内容），不唤醒 orb
+	// (GET /api/v1/orbs/{id}/fs/search)
+	SearchOrbFiles(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SearchOrbFilesParams)
+	// GetOrbSQLiteRows 分页读取 SQLite 表的行，可按一列排序
+	// (GET /api/v1/orbs/{id}/fs/sqlite/rows)
+	GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteRowsParams)
+	// GetOrbSQLiteSchema 读取 SQLite 表的列信息
+	// (GET /api/v1/orbs/{id}/fs/sqlite/schema)
+	GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteSchemaParams)
+	// ListOrbSQLiteTables 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+	// (GET /api/v1/orbs/{id}/fs/sqlite/tables)
+	ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbSQLiteTablesParams)
 	// StatOrbFs 文件或目录元数据（含 `mime` 与 `text`）
 	// (GET /api/v1/orbs/{id}/fs/stat)
 	StatOrbFs(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StatOrbFsParams)
@@ -29071,6 +29674,9 @@ type ServerInterface interface {
 	// GetOrbGitDiff 单个文件的 unified diff（≤1MiB，按行截断）
 	// (GET /api/v1/orbs/{id}/git/diff)
 	GetOrbGitDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitDiffParams)
+	// GetOrbGitSnapshotDiff 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+	// (GET /api/v1/orbs/{id}/git/snapshot-diff)
+	GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitSnapshotDiffParams)
 	// StageOrbGit 暂存文件（`git add -A -- <paths>`）
 	// (POST /api/v1/orbs/{id}/git/stage)
 	StageOrbGit(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StageOrbGitParams)
@@ -29092,6 +29698,9 @@ type ServerInterface interface {
 	// SetOrbPortalShare 限时公开该端口的 portal（首次公开与续期同一接口：`expiresAt = now + duration`）
 	// (PUT /api/v1/orbs/{id}/portals/{port}/share)
 	SetOrbPortalShare(w http.ResponseWriter, r *http.Request, id OrbIDPath, port PortalPortPath)
+	// GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+	// (GET /api/v1/orbs/{id}/proc/top)
+	GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams)
 	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
 	// (POST /api/v1/orbs/{id}/resume)
 	ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
@@ -29326,6 +29935,9 @@ type ServerInterface interface {
 	// GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 	// (GET /api/v1/projects/{id}/repo/tree)
 	GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams)
+	// SearchProjectFiles 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
+	// (GET /api/v1/projects/{id}/search)
+	SearchProjectFiles(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params SearchProjectFilesParams)
 	// ListProjectSecrets 项目级环境变量与 Git 令牌（M24 阶段 ④；保密条目不含值）
 	// (GET /api/v1/projects/{id}/secrets)
 	ListProjectSecrets(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -29821,6 +30433,9 @@ type ServerInterface interface {
 	// GetThreadSpotlight 读取工具结果的 Spotlight 原文或对照组裁剪稿
 	// (GET /api/v1/threads/{id}/entries/{seq}/spotlight)
 	GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id ThreadIDPath, seq int64, params GetThreadSpotlightParams)
+	// ExportThread 下载工作线程当前活动分支的对话
+	// (GET /api/v1/threads/{id}/export)
+	ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams)
 	// ForkThread fork 线程（共用 orb 或连环境分叉）
 	// (POST /api/v1/threads/{id}/fork)
 	ForkThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -31822,6 +32437,30 @@ func (_ Unimplemented) GetOrbFsRoots(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// SearchOrbFiles 搜索当前工作区（含未提交内容），不唤醒 orb
+// (GET /api/v1/orbs/{id}/fs/search)
+func (_ Unimplemented) SearchOrbFiles(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SearchOrbFilesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbSQLiteRows 分页读取 SQLite 表的行，可按一列排序
+// (GET /api/v1/orbs/{id}/fs/sqlite/rows)
+func (_ Unimplemented) GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteRowsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbSQLiteSchema 读取 SQLite 表的列信息
+// (GET /api/v1/orbs/{id}/fs/sqlite/schema)
+func (_ Unimplemented) GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSQLiteSchemaParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOrbSQLiteTables 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+// (GET /api/v1/orbs/{id}/fs/sqlite/tables)
+func (_ Unimplemented) ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbSQLiteTablesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // StatOrbFs 文件或目录元数据（含 `mime` 与 `text`）
 // (GET /api/v1/orbs/{id}/fs/stat)
 func (_ Unimplemented) StatOrbFs(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StatOrbFsParams) {
@@ -31837,6 +32476,12 @@ func (_ Unimplemented) ListOrbGitCommits(w http.ResponseWriter, r *http.Request,
 // GetOrbGitDiff 单个文件的 unified diff（≤1MiB，按行截断）
 // (GET /api/v1/orbs/{id}/git/diff)
 func (_ Unimplemented) GetOrbGitDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitDiffParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbGitSnapshotDiff 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+// (GET /api/v1/orbs/{id}/git/snapshot-diff)
+func (_ Unimplemented) GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitSnapshotDiffParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -31879,6 +32524,12 @@ func (_ Unimplemented) EndOrbPortalShare(w http.ResponseWriter, r *http.Request,
 // SetOrbPortalShare 限时公开该端口的 portal（首次公开与续期同一接口：`expiresAt = now + duration`）
 // (PUT /api/v1/orbs/{id}/portals/{port}/share)
 func (_ Unimplemented) SetOrbPortalShare(w http.ResponseWriter, r *http.Request, id OrbIDPath, port PortalPortPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+// (GET /api/v1/orbs/{id}/proc/top)
+func (_ Unimplemented) GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -32347,6 +32998,12 @@ func (_ Unimplemented) SyncProjectRepo(w http.ResponseWriter, r *http.Request, i
 // GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 // (GET /api/v1/projects/{id}/repo/tree)
 func (_ Unimplemented) GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SearchProjectFiles 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
+// (GET /api/v1/projects/{id}/search)
+func (_ Unimplemented) SearchProjectFiles(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params SearchProjectFilesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -33337,6 +33994,12 @@ func (_ Unimplemented) ListThreadEntries(w http.ResponseWriter, r *http.Request,
 // GetThreadSpotlight 读取工具结果的 Spotlight 原文或对照组裁剪稿
 // (GET /api/v1/threads/{id}/entries/{seq}/spotlight)
 func (_ Unimplemented) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id ThreadIDPath, seq int64, params GetThreadSpotlightParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExportThread 下载工作线程当前活动分支的对话
+// (GET /api/v1/threads/{id}/export)
+func (_ Unimplemented) ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42014,6 +42677,447 @@ func (siw *ServerInterfaceWrapper) GetOrbFsRoots(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// SearchOrbFiles operation middleware
+func (siw *ServerInterfaceWrapper) SearchOrbFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchOrbFilesParams
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "regex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "regex", r.URL.Query(), &params.Regex, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "regex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "regex", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "case" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "case", r.URL.Query(), &params.Case, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "case"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "case", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchOrbFiles(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbSQLiteRows operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbSQLiteRowsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "order" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "order", r.URL.Query(), &params.Order, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "order"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "order", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "table" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "table", r.URL.Query(), &params.Table, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "table"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "table", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbSQLiteRows(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbSQLiteSchema operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbSQLiteSchema(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbSQLiteSchemaParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "table" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "table", r.URL.Query(), &params.Table, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "table"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "table", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbSQLiteSchema(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOrbSQLiteTables operation middleware
+func (siw *ServerInterfaceWrapper) ListOrbSQLiteTables(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOrbSQLiteTablesParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrbSQLiteTables(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StatOrbFs operation middleware
 func (siw *ServerInterfaceWrapper) StatOrbFs(w http.ResponseWriter, r *http.Request) {
 
@@ -42311,6 +43415,19 @@ func (siw *ServerInterfaceWrapper) GetOrbGitDiff(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "bg" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "bg", r.URL.Query(), &params.Bg, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
@@ -42339,6 +43456,126 @@ func (siw *ServerInterfaceWrapper) GetOrbGitDiff(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOrbGitDiff(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbGitSnapshotDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbGitSnapshotDiffParams
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "turn" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "turn", r.URL.Query(), &params.Turn, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "oldPath" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "oldPath", r.URL.Query(), &params.OldPath, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "oldPath"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "oldPath", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbGitSnapshotDiff(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -42720,6 +43957,61 @@ func (siw *ServerInterfaceWrapper) SetOrbPortalShare(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetOrbPortalShare(w, r, id, port)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbProcTop operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbProcTop(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbProcTopParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbProcTop(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -45081,6 +46373,113 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoTree(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProjectRepoTree(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchProjectFiles operation middleware
+func (siw *ServerInterfaceWrapper) SearchProjectFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchProjectFilesParams
+
+	// ------------- Required query parameter "commit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "commit", r.URL.Query(), &params.Commit, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "commit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "commit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "regex" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "regex", r.URL.Query(), &params.Regex, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "regex"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "regex", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "case" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "case", r.URL.Query(), &params.Case, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "case"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "case", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchProjectFiles(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -49913,6 +51312,113 @@ func (siw *ServerInterfaceWrapper) GetThreadSpotlight(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ExportThread operation middleware
+func (siw *ServerInterfaceWrapper) ExportThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportThreadParams
+
+	// ------------- Required query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mode", r.URL.Query(), &params.Mode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mode", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "untilSeq" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "untilSeq", r.URL.Query(), &params.UntilSeq, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "untilSeq"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "untilSeq", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "acknowledgeFindings" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "acknowledgeFindings", r.URL.Query(), &params.AcknowledgeFindings, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "acknowledgeFindings"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "acknowledgeFindings", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ackToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ackToken", r.URL.Query(), &params.AckToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ackToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ackToken", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ForkThread operation middleware
 func (siw *ServerInterfaceWrapper) ForkThread(w http.ResponseWriter, r *http.Request) {
 
@@ -51221,6 +52727,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/refs", wrapper.ListProjectRepoRefs)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/search", wrapper.SearchProjectFiles)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/commits", wrapper.ListProjectRepoCommits)
 	})
 	r.Group(func(r chi.Router) {
@@ -51386,6 +52895,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)
 	})
 	r.Group(func(r chi.Router) {
@@ -51422,6 +52934,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/metrics", wrapper.GetOrbMetrics)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/proc/top", wrapper.GetOrbProcTop)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/setup-runs", wrapper.ListOrbSetupRuns)
 	})
 	r.Group(func(r chi.Router) {
@@ -51429,6 +52944,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/roots", wrapper.GetOrbFsRoots)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/search", wrapper.SearchOrbFiles)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/list", wrapper.ListOrbFs)
@@ -51441,6 +52959,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/orbs/{id}/fs/file", wrapper.WriteOrbFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/sqlite/tables", wrapper.ListOrbSQLiteTables)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/sqlite/schema", wrapper.GetOrbSQLiteSchema)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/fs/sqlite/rows", wrapper.GetOrbSQLiteRows)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/fs/mkdir", wrapper.MkdirOrbFs)
@@ -51459,6 +52986,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/diff", wrapper.GetOrbGitDiff)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/snapshot-diff", wrapper.GetOrbGitSnapshotDiff)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/commits", wrapper.ListOrbGitCommits)

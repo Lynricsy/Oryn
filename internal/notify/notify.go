@@ -71,6 +71,9 @@ type Config struct {
 	// DoneDelay / InputDelay 是去抖时长（默认 3s / 2s）；TitleWait 是首轮无标题线程等待自动命名的最长时间（默认 8s）；
 	// AdvisorWait 是完成通知等待 advisor 全部表态的最长时间（默认 90s，见 threads/advisor.go）。
 	DoneDelay, InputDelay, TitleWait, AdvisorWait time.Duration
+	// Presence 与线程服务共用。活跃信号默认 60 秒失效，仅手机前台在看时待答最多缓推 30 秒。
+	Presence                            *threads.Presence
+	PresenceIdle, MobileForegroundGrace time.Duration
 	// Gateway 是官方推送网关参数；Gateway.Origin 为空 = 关闭网关（不登记、不投递 gateway 订阅）。
 	Gateway GatewayConfig
 	// RoomWatched 报告主人是否正打开着房间（realtime Hub 的 room.watch，M46）；为真时不发该房间的通知。可为 nil。
@@ -134,7 +137,7 @@ type Service struct {
 	gatewayHTTP *http.Client
 
 	mu sync.Mutex
-	// timers 是线程 → 该线程的去抖定时器（按 kind / 请求区分）。
+	// timers 是线程 → 待通知项（按 kind / 请求区分），含有人在看时暂缓的待答项。
 	timers map[string]map[timerKey]*pendingTimer
 	// threadGen 在线程发生 Seen 或 StateChanged 时递增，避免等待自动标题重排期覆盖并发到达的取消；
 	// titleGen 在线程自动标题写入库后递增，避免 emit 读库与 TitleUpdated 之间的窗口丢失唤醒。
@@ -178,6 +181,8 @@ type pendingTimer struct {
 	stop   func()
 	reason string          // error
 	frame  json.RawMessage // input
+	since  time.Time       // input：首次请求时间，重放和活跃续期都不重置
+	watch  threads.Watch   // input：排期时的在场状态
 	plan   bool
 	// auto（done）：这段活动只由自动化投递引起；emit 时若线程是“交给助手”的运行则不发（由助手在主线里决定）
 	auto bool
@@ -195,7 +200,9 @@ type pendingTimer struct {
 
 // release 停掉定时器并取消它的后台总结。
 func (pt *pendingTimer) release() {
-	pt.stop()
+	if pt.stop != nil {
+		pt.stop()
+	}
 	if pt.sum != nil {
 		pt.sum.cancel()
 	}
@@ -248,6 +255,12 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 	if cfg.InputDelay <= 0 {
 		cfg.InputDelay = defaultInputDelay
 	}
+	if cfg.PresenceIdle <= 0 {
+		cfg.PresenceIdle = time.Minute
+	}
+	if cfg.MobileForegroundGrace <= 0 {
+		cfg.MobileForegroundGrace = 30 * time.Second
+	}
 	if cfg.TitleWait <= 0 {
 		cfg.TitleWait = defaultTitleWait
 	}
@@ -284,6 +297,9 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 	}
 	if err := s.loadUnread(context.Background()); err != nil {
 		return nil, err
+	}
+	if cfg.Presence != nil {
+		cfg.Presence.Changed = s.presenceChanged
 	}
 	return s, nil
 }
@@ -404,7 +420,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	tgen := s.titleGen[ev.ThreadID]
 	done, errk := timerKey{kind: KindDone}, timerKey{kind: KindError}
 	switch {
-	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !ev.Focused:
+	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !s.Watching(ev.ThreadID):
 		s.cancelLocked(ev.ThreadID, errk)
 		if ev.Quiet {
 			// 不算有话要说：工作线程的自动化回合以 [SILENT] 收尾，或主线（M41：它的每条消息在写入时单独推送）
@@ -420,7 +436,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 		}
 		s.armLocked(ev.ThreadID, done, s.cfg.DoneDelay, pt)
 		s.startSummaryLocked(ev.ThreadID, pt)
-	case ev.State == threads.StateError && ev.Prev != threads.StateError && !ev.Focused:
+	case ev.State == threads.StateError && ev.Prev != threads.StateError && !s.Watching(ev.ThreadID):
 		s.cancelLocked(ev.ThreadID, done)
 		s.armLocked(ev.ThreadID, errk, s.cfg.DoneDelay, &pendingTimer{reason: ev.Reason, gen: gen, titleGen: tgen})
 	default:
@@ -429,15 +445,17 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	}
 }
 
-// InputRequested 实现 threads.Observer：无人在看时按 (线程, 请求) 排去抖定时器。
+// InputRequested 先登记待答项。查看线程只改变排期，作答或取消才撤销。
 func (s *Service) InputRequested(ev threads.InputEvent) {
-	if ev.Focused {
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	frame := append(json.RawMessage(nil), ev.Frame...)
-	s.armLocked(ev.ThreadID, timerKey{kind: KindInput, request: ev.RequestID}, s.cfg.InputDelay, &pendingTimer{frame: frame, plan: ev.Plan})
+	key := timerKey{kind: KindInput, request: ev.RequestID}
+	now := s.cfg.Now()
+	pt := &pendingTimer{frame: append(json.RawMessage(nil), ev.Frame...), plan: ev.Plan, since: now}
+	if old := s.timers[ev.ThreadID][key]; old != nil {
+		pt.since = old.since
+	}
+	s.scheduleInputLocked(ev.ThreadID, key, pt, now, s.cfg.Presence.Watch(ev.ThreadID, now, s.cfg.PresenceIdle))
 }
 
 // InputResolved 实现 threads.Observer：取消对应定时器，并在后台把已发出的通知标为已解决、撤回 Telegram 按钮与推送按钮。
@@ -459,11 +477,7 @@ func (s *Service) Seen(threadID string) {
 		s.mu.Unlock()
 		return
 	}
-	for k, pt := range tm {
-		pt.release()
-		delete(tm, k)
-	}
-	delete(s.timers, threadID)
+	s.reconsiderLocked(threadID, true)
 	if unread {
 		delete(s.unread, threadID)
 		s.queue = append(s.queue, event{kind: evRead, threadID: threadID})
@@ -515,13 +529,20 @@ func (s *Service) EntriesAppended(string) {}
 
 // armLocked 排（或重置）一个定时器。调用方持有 s.mu。
 func (s *Service) armLocked(threadID string, key timerKey, d time.Duration, pt *pendingTimer) {
-	s.cancelLocked(threadID, key)
 	tm := s.timers[threadID]
 	if tm == nil {
 		tm = map[timerKey]*pendingTimer{}
 		s.timers[threadID] = tm
 	}
+	if old := tm[key]; old != nil {
+		old.release()
+	}
 	tm[key] = pt
+	if pt.watch.Active && pt.watch.Until.IsZero() {
+		// 旧客户端没有活跃期限，等焦点变化或断开即可。
+		pt.stop = nil
+		return
+	}
 	pt.stop = s.cfg.AfterFunc(d, func() { s.fire(threadID, key, pt) })
 }
 
@@ -569,6 +590,10 @@ func (s *Service) processEvents(ctx context.Context) {
 		if ev.kind == evEmit {
 			// 触发后被取消（Seen / 状态回到 working / 请求已作答）：放弃
 			if s.timers[ev.threadID][ev.key] != ev.timer {
+				s.mu.Unlock()
+				continue
+			}
+			if !s.readyLocked(ev) {
 				s.mu.Unlock()
 				continue
 			}

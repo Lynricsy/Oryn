@@ -47,6 +47,10 @@ type HostChecker interface {
 type Config struct {
 	// Now 默认 time.Now（限速、回报、审计与进度图用）。
 	Now func() time.Time
+	// Watching 复用通知服务的在场判定；未接入时视为无人观看。
+	Watching func(threadID string) bool
+	// OpenInApp 向主人最近活跃的连接投递站内引用，返回是否已入队。
+	OpenInApp func(ref, id string) bool
 	// Model 是协调对话的默认模型（coordinator.model，"provider/id"；空 = omp 配置的默认模型）。
 	Model string
 	// PublicURL 用于线程链接（<public_url>/t/<id>）。

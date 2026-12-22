@@ -24,6 +24,11 @@ import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
+import {
+	runChangesDialogSlot,
+	runChangesSlot,
+} from "../components/changes/RunChangesChip";
+import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { Composer } from "../components/composer/Composer";
 import { DockPill, useDockCollapse } from "../components/composer/DockPill";
 import {
@@ -35,6 +40,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { useChromeSides } from "../components/layout/WindowControls";
+import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
 import {
 	PlanProposalDialog,
@@ -76,10 +82,12 @@ import {
 import { FleetContext } from "../components/transcript/fleet";
 import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
+import { TurnFoldSlotContext } from "../components/transcript/TurnFoldLine";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
-import { Spinner } from "../components/ui/primitives";
+import { describeError, Spinner } from "../components/ui/primitives";
+import { useRegisterActions } from "../lib/actions";
 import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
@@ -93,7 +101,7 @@ import {
 	useViewportSegments,
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
-import { submitViewAnswer } from "../state/actions";
+import { isThreadBusy, submitViewAnswer } from "../state/actions";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -112,6 +120,7 @@ import {
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
+import { showToast } from "../state/toasts";
 import { buildTranscript, buildTranscriptHistory } from "../state/transcript";
 import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
 
@@ -306,6 +315,53 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
+
+/** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
+const ThreadCommands = memo(function ThreadCommands({
+	threadId,
+	setMini,
+}: {
+	threadId: string;
+	setMini: (mini: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const thread = useThread(threadId, (s) => s.thread);
+	const busy = useThread(threadId, isThreadBusy);
+	// 省略叶子时沿用末条；空串表示明确的空分支，不可分叉。
+	const hasLeaf = useThread(threadId, (s) =>
+		Boolean(s.leafEntryId ?? s.thread?.leafEntryId ?? s.entries.length),
+	);
+	const { archive, dialog } = useArchiveThread();
+	const failed = (e: unknown) =>
+		showToast({ text: describeError(e, t), tone: "err" });
+	// 已保存工作区能发消息触发恢复，但换模型、中止和分叉都需要实际的 orb。
+	useRegisterActions(
+		thread && (thread.kind ?? "work") === "work" && !dialog
+			? {
+					switchModel: thread.orbId
+						? () => {
+								setMini(false);
+								uiStore.getState().open({ kind: "model" });
+							}
+						: undefined,
+					abortRun:
+						thread.orbId && busy
+							? () =>
+									void realtime.cmd(threadId, { type: "abort" }).catch(failed)
+							: undefined,
+					fork:
+						thread.orbId && hasLeaf
+							? () => uiStore.getState().open({ kind: "fork" })
+							: undefined,
+					share: () => uiStore.getState().open({ kind: "share" }),
+					archive: thread.archivedAt
+						? undefined
+						: () => void archive(thread).catch(failed),
+				}
+			: {},
+	);
+	return dialog;
+});
 
 // 同级标签的订阅只在当前页头里挂一份；orb / artifact 更新时不牵动整张转录纸面。
 const AgentViews = memo(function AgentViews({
@@ -866,26 +922,35 @@ export function ThreadScreen({
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
-										<Transcript
-											// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-											// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
-											key={`${threadId}:${process ? "process" : "chat"}`}
-											intentKey={intentKey}
-											items={transcriptItems}
-											footer={rewind.active ? undefined : transcriptFooter}
-											insetTop={topInset + bleedTop + (rewind.active ? 32 : 0)}
-											insetBottom={dockH + 16}
-											onReadDirection={
-												collapsible ? onReadDirection : undefined
+										{/* 整轮折叠行上的本轮改动芯片（T02）：在右栏 Changes 标签里回看，协调对话没有右栏，开在弹层 */}
+										<TurnFoldSlotContext.Provider
+											value={
+												coordinator ? runChangesDialogSlot : runChangesSlot
 											}
-											trayTop={mini && miniH > 0 ? miniH : undefined}
-											mainline={mainline && !process && !rewind.active}
-											onHiddenReveal={mainline ? showProcess : undefined}
-											rewind={rewind.transcript}
-											{...(tail !== undefined
-												? { windowStart, onLoadEarlier: loadEarlier }
-												: {})}
-										/>
+										>
+											<Transcript
+												// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
+												// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+												key={`${threadId}:${process ? "process" : "chat"}`}
+												intentKey={intentKey}
+												items={transcriptItems}
+												footer={rewind.active ? undefined : transcriptFooter}
+												insetTop={
+													topInset + bleedTop + (rewind.active ? 32 : 0)
+												}
+												insetBottom={dockH + 16}
+												onReadDirection={
+													collapsible ? onReadDirection : undefined
+												}
+												trayTop={mini && miniH > 0 ? miniH : undefined}
+												mainline={mainline && !process && !rewind.active}
+												onHiddenReveal={mainline ? showProcess : undefined}
+												rewind={rewind.transcript}
+												{...(tail !== undefined
+													? { windowStart, onLoadEarlier: loadEarlier }
+													: {})}
+											/>
+										</TurnFoldSlotContext.Provider>
 									</ToolsExpandContext.Provider>
 								)}
 							</div>
@@ -973,7 +1038,7 @@ export function ThreadScreen({
 						// 底部间距取安全区与「软键盘 + 12px」的大者，避免手势条安全区再叠加 12px 留白显得底部过空
 						className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 					>
-						<div className="relative mx-auto w-full max-w-3xl">
+						<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
 							{/*
 							 * 一整块玻璃托盘：各节透明无边框，节间只有发丝线；不裁剪，命令菜单要伸出去。
 							 * compact 下托盘离屏幕左右 12px（px-3）、底部按安全区或键盘留白，底部两角跟屏幕圆角同心；
@@ -1107,7 +1172,19 @@ export function ThreadScreen({
 					left={chromeLeft && panelFull}
 				/>
 			)}
+			{!coordinator &&
+				!away &&
+				snapshotReceived &&
+				!composerDisabled &&
+				!dialog && (
+					<ThreadCommands
+						key={threadId}
+						threadId={threadId}
+						setMini={setMini}
+					/>
+				)}
 			<ThreadDialogs threadId={threadId} />
+			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />
 		</div>
 	);

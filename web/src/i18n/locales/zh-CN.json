@@ -90,7 +90,31 @@
 		"resetLayout": "重置界面布局",
 		"resetLayoutHint": "侧栏收起、线程右侧面板宽度、信息卡片折叠与桌面画面缩放恢复默认；只影响这台设备，不动主题、壁纸与语言。",
 		"resetLayoutAction": "重置",
-		"resetLayoutDone": "已恢复默认"
+		"resetLayoutDone": "已恢复默认",
+		"display": "显示",
+		"textScale": "文字大小",
+		"textScaleHint": "界面、终端与代码编辑器一起缩放。",
+		"textScales": {
+			"s": "小",
+			"m": "标准",
+			"l": "大"
+		},
+		"convWidth": "对话宽度",
+		"convWidthHint": "对话正文与输入框的最大宽度；窄屏始终占满。",
+		"convWidths": {
+			"standard": "标准",
+			"wide": "宽",
+			"full": "全宽"
+		},
+		"motion": "动效",
+		"motionHint": "减少时过渡与动画直接到位。",
+		"transparency": "透明效果",
+		"transparencyHint": "减少时毛玻璃换成实色面板。",
+		"reducePrefs": {
+			"system": "跟随系统",
+			"reduce": "减少",
+			"full": "完整"
+		}
 	},
 	"stat": {
 		"input": "输入",
@@ -246,6 +270,7 @@
 		"markAllRead": "全部标为已读",
 		"answer": "作答",
 		"answeredElsewhere": "已在别处作答",
+		"openToAnswer": "此请求不能一触作答，请打开线程处理。",
 		"exitCode": "退出码 {{code}}",
 		"cause": {
 			"image_pull_denied": "拉取环境镜像被拒绝：镜像不存在或没有权限",
@@ -293,7 +318,18 @@
 		"lastRun": "上次 {{when}}",
 		"neverRun": "还没运行过",
 		"runs_one": "共 {{count}} 次",
-		"runs_other": "共 {{count}} 次"
+		"runs_other": "共 {{count}} 次",
+		"waited": "已等 {{d}}",
+		"quick": {
+			"title": "等你作答",
+			"count": "第 {{i}} / {{n}} 项",
+			"pill_one": "{{count}} 件等你",
+			"pill_other": "{{count}} 件等你",
+			"empty": "没有等你作答的了。",
+			"hint": "回车去处理 · Esc 关闭",
+			"hintQuick": "按数字键作答 · Esc 关闭",
+			"skip": "跳过"
+		}
 	},
 	"botBranch": {
 		"backToMain": "回到 {{name}} 的主线"
@@ -969,6 +1005,41 @@
 		"synthetic": "系统注入",
 		"thinking": "思考",
 		"thinkingLive": "思考中…",
+		"thoughtForSeconds_one": "思考了 {{count}} 秒",
+		"thoughtForSeconds_other": "思考了 {{count}} 秒",
+		"thoughtForMinutes": "思考了 {{minutes}} 分 {{seconds}} 秒",
+		"copyReply": "复制",
+		"regenerate": "重新生成",
+		"regenerateHint": "重发上一条消息，当前回复保留在分支里",
+		"regenerateRetryHint": "重试失败的这一轮",
+		"regenerated": "正在重新生成，旧回复保留在分支里",
+		"regenerateNothing": "没有可重试的回合",
+		"regenerateEmpty": "没能取回原来的消息",
+		"regenerateAttachmentMissing": "原消息的附件「{{name}}」已取不到",
+		"regenerateRolledBack": "已取消重新生成：{{error}}。已回到原来的回复。",
+		"regenerateNotRolledBack": "已取消重新生成：{{error}}。没能切回原来的回复，请在会话树里切回。",
+		"turnFold": {
+			"worked": "已工作 {{duration}}",
+			"working": "工作中 {{duration}}",
+			"seconds_one": "{{count}} 秒",
+			"seconds_other": "{{count}} 秒",
+			"minutes_one": "{{count}} 分钟",
+			"minutes_other": "{{count}} 分钟",
+			"hours": "{{hours}} 小时 {{minutes}} 分",
+			"steps_one": "{{count}} 步",
+			"steps_other": "{{count}} 步",
+			"editedFiles_one": "编辑了 {{count}} 个文件",
+			"editedFiles_other": "编辑了 {{count}} 个文件",
+			"failed_one": "{{count}} 步失败",
+			"failed_other": "{{count}} 步失败",
+			"interrupted_one": "{{count}} 步中断",
+			"interrupted_other": "{{count}} 步中断",
+			"awaiting": "等你确认",
+			"background_one": "后台 {{count}} 个在跑",
+			"background_other": "后台 {{count}} 个在跑",
+			"expand": "展开整轮过程",
+			"collapse": "收起整轮过程"
+		},
 		"progressUpdate": "进度更新",
 		"you": "你",
 		"chip": {
@@ -1211,6 +1282,20 @@
 		"approvalOrigin": "来源",
 		"approvalReason": "原因",
 		"askTitle": "agent 在提问",
+		"askSteps": {
+			"label": "分步回答",
+			"progress": "回答进度",
+			"position": "第 {{i}} 题，共 {{n}} 题",
+			"review": "汇总",
+			"reviewTitle": "检查你的回答，点某一项可以修改",
+			"unanswered": "还没回答",
+			"edit": "修改",
+			"back": "上一步",
+			"next": "下一步",
+			"check": "检查回答",
+			"toReview": "回到汇总",
+			"hint": "数字键选择，回车继续"
+		},
 		"formTitle": "请填写",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
@@ -1962,6 +2047,29 @@
 		"warningCount_one": "{{count}} 条警告",
 		"warningCount_other": "{{count}} 条警告"
 	},
+	"actions": {
+		"threads": "切换到线程分区",
+		"bots": "切换到 Bots 分区",
+		"projects": "切换到项目分区",
+		"more": "切换到更多分区",
+		"switchModel": "切换模型",
+		"quickAnswer": "快答等你的问题",
+		"nextWaitingThread": "下一个等我的线程",
+		"abortRun": "中止当前运行",
+		"fork": "从当前线程分叉（Fork）",
+		"share": "分享当前线程",
+		"archive": "归档当前线程",
+		"record": "录制快捷键：{{name}}",
+		"cancelRecord": "取消录制：{{name}}",
+		"recordHint": "按 Ctrl 或 ⌘ 加一个键，按 Esc 取消。",
+		"disable": "禁用快捷键：{{name}}",
+		"reset": "恢复默认快捷键：{{name}}",
+		"resetAll": "全部恢复默认",
+		"conflict": "「{{name}}」已使用此快捷键。",
+		"disabled": "已禁用",
+		"unbound": "未设置",
+		"composer": "输入框快捷键（只读）"
+	},
 	"palette": {
 		"title": "命令面板",
 		"open": "搜索与命令",
@@ -1992,14 +2100,13 @@
 			"close": "关闭"
 		},
 		"actions": {
-			"newThread": "新建线程",
 			"inbox": "打开收件箱",
 			"stats": "打开统计",
 			"artifacts": "打开 Artifacts",
 			"boxes": "打开 Boxes",
 			"providersOverview": "打开 Provider 总览",
 			"settings": "打开设置",
-			"theme": "切换明暗"
+			"theme": "切换外观"
 		}
 	},
 	"panel": {
@@ -4499,6 +4606,69 @@
 			"pseudo": "伪代码",
 			"raw": "原始"
 		},
+		"lens": {
+			"label": "输出视图",
+			"exit": "退出码 {{code}}",
+			"mode": {
+				"lens": "结构化",
+				"raw": "原文"
+			},
+			"format": {
+				"go": "Go test",
+				"vitest": "Vitest",
+				"bun": "bun test",
+				"pytest": "pytest",
+				"tsc": "TypeScript",
+				"rust": "Rust",
+				"eslint": "ESLint",
+				"git-status": "git status",
+				"git-log": "git log"
+			},
+			"truncatedRange": "输出被截断：只解析了第 {{ranges}} 行（共 {{total}} 行）",
+			"truncatedHead": "命令只取了前 {{count}} 行：只解析了这一段",
+			"truncatedTail": "命令只取了末尾 {{count}} 行：只解析了这一段",
+			"truncated": "输出被截断：只解析了可见的部分",
+			"allPassed": "全部通过",
+			"hasFailures": "有失败",
+			"noSummary": "没有看到汇总行，结果不完整",
+			"counted": "（按可见的逐条结果统计）",
+			"passed": "{{count}} 通过",
+			"failed": "{{count}} 失败",
+			"skipped": "{{count}} 跳过",
+			"errors_one": "{{count}} 个错误",
+			"errors_other": "{{count}} 个错误",
+			"warnings_one": "{{count}} 个警告",
+			"warnings_other": "{{count}} 个警告",
+			"severity": {
+				"error": "错误",
+				"warning": "警告"
+			},
+			"failures": "失败项",
+			"quote": "引用到输入框",
+			"quotePrefix": "命令输出里的失败：",
+			"openAt": "在文件中打开 {{path}}",
+			"git": {
+				"ahead": "领先 {{count}}",
+				"behind": "落后 {{count}}",
+				"clean": "工作区干净",
+				"area": {
+					"staged": "已暂存",
+					"unstaged": "未暂存",
+					"untracked": "未跟踪",
+					"unmerged": "冲突"
+				},
+				"change": {
+					"modified": "修改",
+					"added": "新增",
+					"deleted": "删除",
+					"renamed": "改名",
+					"copied": "复制",
+					"typechange": "类型变更",
+					"unmerged": "冲突",
+					"untracked": "未跟踪"
+				}
+			}
+		},
 		"toolCommands": {
 			"label": "工具调用",
 			"help": "查阅用法",
@@ -6033,7 +6203,36 @@
 		"wake": "唤醒",
 		"exited": "进程已退出，退出码 {{code}}。",
 		"killed": "进程已被终止。",
-		"lost": "agent 进程已重启，终端会话已终止。",
+		"lost": "终端进程已随 agent 重启结束。",
+		"reopenHere": "在此目录新开终端",
+		"search": {
+			"action": "终端搜索",
+			"placeholder": "搜索终端输出",
+			"hint": "只搜当前缓存的回滚，最多 5000 行。",
+			"count": "{{index}}/{{count}}",
+			"none": "无结果",
+			"many": "超过 {{count}} 处",
+			"prev": "上一个",
+			"next": "下一个",
+			"close": "关闭搜索"
+		},
+		"pasteGuard": {
+			"title": "粘贴到「{{name}}」",
+			"content": "要粘贴的内容",
+			"lines_one": "{{count}} 行",
+			"lines_other": "{{count}} 行",
+			"trailing": "末尾有换行",
+			"noTrailing": "末尾无换行",
+			"bracketedOn": "bracketed paste：已开启",
+			"bracketedOff": "bracketed paste：未开启",
+			"controlsRemoved_one": "已去掉 {{count}} 个控制字符。",
+			"controlsRemoved_other": "已去掉 {{count}} 个控制字符。",
+			"insert": "插入（不执行）",
+			"execute": "执行",
+			"insertHint": "「插入」会去掉末尾换行，整块粘贴，不会执行。",
+			"unsafeHint": "终端没有开启 bracketed paste，每个换行都会让前面那行立即执行。「插入」只接受单行内容：请把内容编辑成一行，或点「执行」直接运行。",
+			"emptyHint": "没有可插入的内容。"
+		},
 		"dismiss": "关闭",
 		"syncFailed": "终端同步失败：{{message}}",
 		"needsInput": "等待输入",
@@ -10329,13 +10528,13 @@
 				"thread": "线程页",
 				"composer": "输入框",
 				"composerBusy": "输入框，回合进行中",
-				"composerEmpty": "空输入框"
+				"composerEmpty": "空输入框",
+				"terminal": "终端获得焦点时"
 			},
 			"palette": "命令面板",
 			"newThread": "新对话",
 			"sidebar": "收起 / 展开侧边栏",
 			"assistant": "全局助手",
-			"sections": "切换分区（线程 / 助手 / 项目 / 更多）",
 			"roleNext": "下一个角色模型",
 			"rolePrev": "上一个角色模型",
 			"send": "发送",
@@ -10385,6 +10584,7 @@
 			"chartFailed": "图表没能加载，刷新页面后重试",
 			"svg": "插图",
 			"svgInvalid": "这段 SVG 无法安全显示",
+			"unknown": "不支持的组件：{{type}}",
 			"tableEmpty": "没有数据",
 			"progress": "进度",
 			"yes": "是",
@@ -10830,5 +11030,144 @@
 		"anchor": "链接到这一节",
 		"footnotes": "脚注",
 		"footnoteBack": "回到正文"
+	},
+	"runReview": {
+		"chipEdits_one": "{{count}} 次改动",
+		"chipEdits_other": "{{count}} 次改动",
+		"chipFiles_one": "{{files}} 个文件 · {{count}} 次改动",
+		"chipFiles_other": "{{files}} 个文件 · {{count}} 次改动",
+		"open": "回看本轮改动",
+		"title": "本轮改动",
+		"titleAt": "本轮改动 · {{time}}",
+		"summary_one": "{{files}} 个文件 · {{count}} 次改动",
+		"summary_other": "{{files}} 个文件 · {{count}} 次改动",
+		"back": "返回改动列表",
+		"note": "只含已记录的编辑；bash 等命令改动的文件不在其中",
+		"files": "本轮改动的文件",
+		"times_one": "{{count}} 次",
+		"times_other": "{{count}} 次",
+		"pick": "选择一个文件查看逐次改动",
+		"empty": "这一轮没有记录到文件改动",
+		"nth": "第 {{n}} 次 · {{tool}}",
+		"line": "第 {{line}} 行起",
+		"movedFrom": "从 {{from}} 移动",
+		"openFile": "打开当前文件",
+		"openFileHint": "打开工作区里这个文件现在的内容（可能已被之后的改动修改）",
+		"partial": "部分被拒",
+		"op": {
+			"create": "新建",
+			"delete": "删除",
+			"move": "移动",
+			"overwrite": "覆盖"
+		},
+		"noDiff": {
+			"create": "新建文件，没有 diff 记录",
+			"overwrite": "覆盖写入，没有 diff 记录",
+			"delete": "删除了这个文件",
+			"move": "移动了这个文件，没有 diff 记录",
+			"other": "没有 diff 记录"
+		}
+	},
+	"review": {
+		"repoMain": "主仓库",
+		"repoDir": "目录 {{root}}",
+		"explainHere": "解释这里",
+		"changeHere": "请改这里",
+		"addComment": "评论这一行",
+		"quote": {
+			"explainDiff": "解释这段改动：",
+			"changeDiff": "请修改这里：",
+			"explainFile": "解释这段内容：",
+			"new": "新 {{range}}",
+			"old": "旧 {{range}}",
+			"lines": "第 {{range}} 行",
+			"repo": "（仓库：{{repo}}）"
+		},
+		"side": {
+			"oldLine": "旧 第 {{line}} 行",
+			"newLine": "新 第 {{line}} 行"
+		},
+		"progress": "已审 {{seen}}/{{total}}",
+		"next": "下一个未审",
+		"seenFile": "已看：{{path}}",
+		"seenTemp": "拿不到这个文件的内容版本，「已看」只在本次会话有效，刷新后可能失效",
+		"seenTempHint": "已看（仅本次会话有效，拿不到内容版本）：{{path}}",
+		"comments": "评论（{{n}}）",
+		"commentCount": "{{n}} 条待改评论",
+		"status": {
+			"open": "待改",
+			"done": "已处理",
+			"stale": "已过期",
+			"sent": "已交给 agent"
+		},
+		"jump": "跳到这一行",
+		"markDone": "标为已处理",
+		"reopen": "重新打开",
+		"edit": "编辑",
+		"remove": "删除",
+		"dialogTitle": "行评论",
+		"bodyLabel": "评论内容",
+		"bodyPlaceholder": "写给 agent 的修改意见",
+		"private": "私有评审草稿：只存在这台设备上，不会发到 GitHub",
+		"handoff": {
+			"button": "交给 agent（{{n}}）",
+			"done": "已把 {{n}} 条评论放进输入框",
+			"none": "没有待交付的评论（定位不到原文的已标为过期）",
+			"title": "请按下面的代码评审意见修改（共 {{n}} 条）：",
+			"repo": "## 仓库：{{repo}}",
+			"commit": "提交 {{sha}}",
+			"uncommitted": "未提交",
+			"base": "基线 {{base}}",
+			"comment": "评论："
+		},
+		"git": {
+			"modified": "已改",
+			"added": "新增",
+			"untracked": "未跟踪",
+			"conflicted": "冲突",
+			"dir": "含有改动"
+		},
+		"filter": {
+			"label": "按文件名过滤",
+			"placeholder": "过滤文件名…",
+			"empty": "已加载的目录里没有匹配的文件"
+		}
+	},
+	"imageAnnotator": {
+		"title": "标注副本",
+		"open": "标注 {{name}}",
+		"copy": "标注副本",
+		"done": "完成",
+		"tools": "标注工具",
+		"tool": {
+			"crop": "裁剪",
+			"arrow": "箭头",
+			"number": "编号",
+			"redact": "打码"
+		},
+		"hint": {
+			"crop": "拖出要保留的区域",
+			"arrow": "从起点拖到箭头指向的位置",
+			"number": "点一下放一个编号，依次递增",
+			"redact": "拖出要遮住的区域，用不透明的实色块覆盖"
+		},
+		"undo": "撤销",
+		"redo": "重做",
+		"canvas": "{{name}} 的标注画布",
+		"loadFailed": "读取图片失败：{{error}}",
+		"notReplaced": "未添加副本：{{reason}}。原图已从草稿移除，不会发送。编辑已保留，可裁剪后再点「完成」。",
+		"gone": "原附件已不在草稿里",
+		"added": "标注副本已加入草稿",
+		"origin": {
+			"uploaded": "原图已上传到 Oryn，但不会随消息发送：完成后草稿里的原图会换成这份标注副本（导出的 PNG 不带原图的 EXIF 等元数据）。",
+			"local": "原图只在本机草稿里，没有上传：完成后草稿里的原图会换成这份标注副本（导出的 PNG 不带原图的 EXIF 等元数据）。",
+			"chat": "标注副本会作为新附件加入当前线程的草稿，原图保持不变（导出的 PNG 不带原图的 EXIF 等元数据）。"
+		}
+	},
+	"composerExpand": {
+		"title": "放大编辑",
+		"open": "放大编辑",
+		"collapse": "收起",
+		"escHint": "Esc 收起"
 	}
 }

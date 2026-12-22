@@ -1,7 +1,7 @@
 /**
  * 「Bot 等你的」紧凑卡（M48）：收件箱的「Bot 等你的」节与 Bot 主线右栏共用，只靠 props 工作（不读收件箱页状态）。
  * 宽度从右栏的 288px 到收件箱 `max-w-3xl` 的一列都能放下。
- * - 卡面：Bot 头像 + 名字（`showBot`）+ 卡的动作、相对时间；标题与摘要。
+ * - 卡面：Bot 头像 + 名字（`showBot`）+ 卡的动作、已等多久（`Waited`：越久越接近 warn 色）；标题与摘要。
  * - 作答区（`lib/attention.ts` 的 `waitingAnswerOf`）：帧原文是 confirm / select / 守门人卡时复用输入坞卡片的 body，
  *   作答走 `answerUi(threadId, response)`（WS `ui.response`，不要求已订阅该线程）；只有一触作答时复用收件箱的一触作答；
  *   其余给「去处理」深链（对话 / 电脑页 / 线程页）。
@@ -21,7 +21,6 @@ import {
 	waitingKey,
 } from "../../lib/attention";
 import { parseConfirmCard } from "../../lib/confirm-card";
-import { formatRelative } from "../../lib/format";
 import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
 import type { ExtensionUiResponse } from "../../omp/types";
@@ -41,10 +40,11 @@ import {
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { QuickAnswer } from "./QuickAnswer";
+import { Waited } from "./Waited";
 
 export interface WaitingCardProps {
 	item: AttentionWaiting;
-	/** 相对时间的基准（调用方的分钟钟，见 `pane-parts` 的 `useNow`） */
+	/** 等待时长的基准（调用方的分钟钟，见 `pane-parts` 的 `useNow`） */
 	now: number;
 	/** 卡头显示 Bot 头像与名字（跨 Bot 列表要；单个 Bot 的右栏可关），默认显示 */
 	showBot?: boolean;
@@ -140,9 +140,11 @@ export function WaitingCard({
 				<span className="min-w-0 flex-1 truncate text-muted">
 					{t(waitingActionKey(item))}
 				</span>
-				<span className="shrink-0 text-2xs text-faint tabular-nums">
-					{formatRelative(item.createdAt, now)}
-				</span>
+				<Waited
+					since={item.createdAt}
+					now={now}
+					className="shrink-0 text-2xs"
+				/>
 			</header>
 			{mode.kind !== "gate" && (
 				<div className="flex min-w-0 flex-col gap-1 px-3.5 pt-1.5">

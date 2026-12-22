@@ -50,6 +50,24 @@ export function parseDesktopAsk(
 	};
 }
 
+/** Bot 卡有明确种类；旧通知可能还带快答，必须同时核对问题和选项。 */
+export function isDesktopAsk(item?: {
+	kind: string;
+	quickAnswer?: Schemas["NotificationQuickAnswer"];
+	body?: string;
+}): boolean {
+	if (item?.kind === "desktop_ask") return true;
+	const q = item?.quickAnswer;
+	// 新通知已无快答，正文仅用于标出浮层的「去电脑上操作」入口。
+	if (!q) return item?.kind === "input" && TITLE_RE.test(item.body ?? "");
+	return (
+		parseDesktopAsk(
+			q.question,
+			q.options.map((o) => o.label),
+		) !== null
+	);
+}
+
 /** 按约定拼标题（mock 与测试用；真实请求由扩展拼）。 */
 export function desktopAskTitle(kind: DesktopAskKind, reason: string): string {
 	const label = LABEL_BY_KIND[kind];

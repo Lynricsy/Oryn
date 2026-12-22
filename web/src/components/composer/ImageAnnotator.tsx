@@ -1,0 +1,313 @@
+/**
+ * 图片标注副本（T28）：在原图上裁剪、画箭头、放编号标记、打码（实色块），可撤销 / 重做，完成时扁平化成一份 PNG 副本交给调用方。
+ * 原图不被修改；取消不产生任何文件。指针事件统一处理鼠标与触屏（画布 `touch-action: none`，拖动不滚动页面）。
+ * `origin` 决定对话框里关于原图去向的说明：草稿里已上传的原图会被副本替换、不随消息发送；聊天里的图片只加一份副本。
+ */
+import {
+	type ReactNode,
+	type PointerEvent as ReactPointerEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { Icon, type IconName } from "../ui/icons";
+import { Button, Dialog, describeError, Spinner } from "../ui/primitives";
+import {
+	type AnnotateHistory,
+	type AnnotateOp,
+	type AnnotateTool,
+	annotatedName,
+	cropOf,
+	EMPTY_HISTORY,
+	exportAnnotatedPng,
+	type LoadedImage,
+	loadAnnotatorImage,
+	nextNumber,
+	type Point,
+	pushOp,
+	rectFrom,
+	redoOp,
+	renderAnnotations,
+	undoOp,
+} from "./image-annotate";
+
+/** 原图从哪来：草稿里已上传的、只在本机的，或聊天消息里的。 */
+export type AnnotateOrigin = "uploaded" | "local" | "chat";
+
+const TOOLS: readonly { tool: AnnotateTool; icon: IconName }[] = [
+	{ tool: "crop", icon: "frameCorners" },
+	{ tool: "arrow", icon: "arrowUpRight" },
+	{ tool: "number", icon: "listNumbers" },
+	{ tool: "redact", icon: "rectangle" },
+];
+
+/** 小于这个边长（原图像素）的拖动当作误触，不落定。 */
+const MIN_DRAG = 4;
+
+export function ImageAnnotator({
+	src,
+	name,
+	origin,
+	onCancel,
+	onDone,
+}: {
+	/** 原图地址（本机 blob、data URL 或同源附件地址） */
+	src: string;
+	name: string;
+	origin: AnnotateOrigin;
+	onCancel: () => void;
+	/**
+	 * 完成：扁平化后的 PNG 副本。返回拒绝原因时对话框不关，保留编辑供重试。
+	 */
+	onDone: (file: File) => string | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [image, setImage] = useState<LoadedImage | null>(null);
+	const [loadError, setLoadError] = useState<unknown>(null);
+	const [tool, setTool] = useState<AnnotateTool>("redact");
+	const [history, setHistory] = useState<AnnotateHistory>(EMPTY_HISTORY);
+	const [draft, setDraft] = useState<AnnotateOp | null>(null);
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState<unknown>(null);
+	/** 上一次「完成」没被采用的原因；编辑保留，改小后可再试 */
+	const [refusal, setRefusal] = useState<string | null>(null);
+	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const dragFrom = useRef<Point | null>(null);
+
+	useEffect(() => {
+		let live = true;
+		setImage(null);
+		setLoadError(null);
+		loadAnnotatorImage(src).then(
+			(img) => {
+				if (live) setImage(img);
+			},
+			(e: unknown) => {
+				if (live) setLoadError(e);
+			},
+		);
+		return () => {
+			live = false;
+		};
+	}, [src]);
+
+	const view = image ? cropOf(history.ops, image.width, image.height) : null;
+
+	// 每次操作变化重画（画布尺寸跟随裁剪框；改 width/height 会清空画布，必须先于绘制）
+	useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas || !image || !view) return;
+		if (canvas.width !== view.w) canvas.width = view.w;
+		if (canvas.height !== view.h) canvas.height = view.h;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		renderAnnotations(
+			ctx,
+			image.source,
+			image.width,
+			image.height,
+			history.ops,
+			draft,
+		);
+	}, [image, view, history.ops, draft]);
+
+	/** 指针位置 → 原图像素坐标（限制在当前裁剪框里）。 */
+	const toImage = (e: ReactPointerEvent<HTMLCanvasElement>): Point | null => {
+		if (!view) return null;
+		const r = e.currentTarget.getBoundingClientRect();
+		if (r.width === 0 || r.height === 0) return null;
+		const x = view.x + ((e.clientX - r.left) * view.w) / r.width;
+		const y = view.y + ((e.clientY - r.top) * view.h) / r.height;
+		return {
+			x: Math.min(view.x + view.w, Math.max(view.x, x)),
+			y: Math.min(view.y + view.h, Math.max(view.y, y)),
+		};
+	};
+
+	const opFor = (a: Point, b: Point): AnnotateOp | null => {
+		if (!view) return null;
+		if (tool === "arrow") return { kind: "arrow", from: a, to: b };
+		if (tool === "number") return null;
+		const rect = rectFrom(a, b, view);
+		return tool === "crop" ? { kind: "crop", rect } : { kind: "redact", rect };
+	};
+
+	const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (e.button !== 0 || saving) return;
+		const p = toImage(e);
+		if (!p) return;
+		e.preventDefault();
+		e.currentTarget.setPointerCapture?.(e.pointerId);
+		if (tool === "number") {
+			setHistory((h) =>
+				pushOp(h, { kind: "number", at: p, n: nextNumber(h.ops) }),
+			);
+			return;
+		}
+		dragFrom.current = p;
+		setDraft(null);
+	};
+
+	const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+		const from = dragFrom.current;
+		if (!from) return;
+		const p = toImage(e);
+		if (p) setDraft(opFor(from, p));
+	};
+
+	const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+		const from = dragFrom.current;
+		dragFrom.current = null;
+		setDraft(null);
+		if (!from) return;
+		const p = toImage(e) ?? from;
+		const op = opFor(from, p);
+		if (!op) return;
+		const big =
+			op.kind === "arrow"
+				? Math.hypot(op.to.x - op.from.x, op.to.y - op.from.y) >= MIN_DRAG
+				: "rect" in op && op.rect.w >= MIN_DRAG && op.rect.h >= MIN_DRAG;
+		if (big) setHistory((h) => pushOp(h, op));
+	};
+
+	const onPointerCancel = () => {
+		dragFrom.current = null;
+		setDraft(null);
+	};
+
+	const done = async () => {
+		if (!image) return;
+		setSaving(true);
+		setSaveError(null);
+		setRefusal(null);
+		try {
+			const blob = await exportAnnotatedPng(image, history.ops);
+			const refused = onDone(
+				new File([blob], annotatedName(name), { type: "image/png" }),
+			);
+			if (refused !== undefined) {
+				setRefusal(refused);
+				setSaving(false);
+			}
+		} catch (e) {
+			setSaveError(e);
+			setSaving(false);
+		}
+	};
+
+	const redacted = history.ops.some((o) => o.kind === "redact");
+	return (
+		<Dialog
+			open
+			size="xl"
+			title={t("imageAnnotator.title")}
+			onClose={saving ? undefined : onCancel}
+			footer={
+				<div className="flex flex-wrap items-center justify-end gap-2">
+					{refusal !== null && (
+						<p
+							role="alert"
+							data-testid="annotator-refusal"
+							className="min-w-0 flex-auto rounded-lg bg-err/8 px-3 py-2 text-err text-xs"
+						>
+							{t("imageAnnotator.notReplaced", { reason: refusal })}
+						</p>
+					)}
+					<Button onClick={onCancel} disabled={saving}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => void done()}
+						disabled={!image || saving}
+					>
+						{saving && <Spinner size={12} />}
+						{t("imageAnnotator.done")}
+					</Button>
+				</div>
+			}
+		>
+			<div className="flex flex-col gap-3">
+				<p
+					data-testid="annotator-origin"
+					className={`rounded-lg px-3 py-2 text-xs ${redacted ? "bg-warn/10 text-fg" : "bg-inset text-muted"}`}
+				>
+					{t(`imageAnnotator.origin.${origin}`)}
+				</p>
+				<div
+					role="toolbar"
+					aria-label={t("imageAnnotator.tools")}
+					className="flex flex-wrap items-center gap-1"
+				>
+					{TOOLS.map(({ tool: id, icon }) => (
+						<button
+							key={id}
+							type="button"
+							aria-pressed={tool === id}
+							onClick={() => setTool(id)}
+							className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors duration-150 ${tool === id ? "bg-accent text-accent-fg" : "bg-inset text-fg hover:bg-hover"}`}
+						>
+							<Icon name={icon} size={15} />
+							{t(`imageAnnotator.tool.${id}`)}
+						</button>
+					))}
+				</div>
+				{/* 提示与撤销 / 重做同一行：手机宽度下工具条不折行 */}
+				<div className="flex items-center gap-1">
+					<p className="min-w-0 flex-1 text-faint text-xs">
+						{t(`imageAnnotator.hint.${tool}`)}
+					</p>
+					<button
+						type="button"
+						aria-label={t("imageAnnotator.undo")}
+						title={t("imageAnnotator.undo")}
+						disabled={history.ops.length === 0 || saving}
+						onClick={() => setHistory(undoOp)}
+						className="inline-flex size-9 items-center justify-center rounded-lg bg-inset text-fg hover:bg-hover disabled:opacity-40"
+					>
+						<Icon name="undo" size={15} />
+					</button>
+					<button
+						type="button"
+						aria-label={t("imageAnnotator.redo")}
+						title={t("imageAnnotator.redo")}
+						disabled={history.undone.length === 0 || saving}
+						onClick={() => setHistory(redoOp)}
+						className="inline-flex size-9 items-center justify-center rounded-lg bg-inset text-fg hover:bg-hover disabled:opacity-40"
+					>
+						<Icon name="redo" size={15} />
+					</button>
+				</div>
+				<div className="flex min-h-40 items-center justify-center rounded-lg bg-inset p-2">
+					{loadError ? (
+						<p role="alert" className="text-err text-xs">
+							{t("imageAnnotator.loadFailed", {
+								error: describeError(loadError, t),
+							})}
+						</p>
+					) : !image ? (
+						<Spinner size={16} />
+					) : (
+						<canvas
+							ref={canvasRef}
+							data-testid="annotator-canvas"
+							aria-label={t("imageAnnotator.canvas", { name })}
+							className="block h-auto max-h-[55dvh] w-auto max-w-full touch-none select-none"
+							style={{ cursor: tool === "number" ? "copy" : "crosshair" }}
+							onPointerDown={onPointerDown}
+							onPointerMove={onPointerMove}
+							onPointerUp={onPointerUp}
+							onPointerCancel={onPointerCancel}
+						/>
+					)}
+				</div>
+				{saveError !== null && (
+					<p role="alert" className="text-err text-xs">
+						{describeError(saveError, t)}
+					</p>
+				)}
+			</div>
+		</Dialog>
+	);
+}

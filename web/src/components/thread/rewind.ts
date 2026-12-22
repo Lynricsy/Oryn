@@ -6,12 +6,14 @@
 import i18n from "../../i18n";
 import {
 	type Attachment,
+	attachmentSendTimeoutMs,
 	listThreadAttachments,
 	parseAttachmentBlock,
 } from "../../lib/attachments";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import type { ImageContent } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { promptFrame } from "../../state/actions";
 import {
 	enqueueComposerRestore,
 	getComposerDraft,
@@ -222,6 +224,118 @@ async function undoRewind(
 	if (tag) enqueueComposerRestore(threadId, { kind: "drop", tag });
 	showToast({ text: i18n.t("rewind.undone") });
 }
+/** 重新生成时原样重发的消息：正文、内联图片、线程附件 id、助手文件库 id，以及线程附件总字节（决定应答时限）。 */
+interface ResendMessage {
+	text: string;
+	images: ImageContent[];
+	attachmentIds: string[];
+	fileIds: string[];
+	attachmentBytes: number;
+}
+
+/**
+ * 从 `switch_leaf` 带回的草稿严格还原原消息（不同于放回输入区的 {@link draftFromLeafSwitch}，这里不允许降级）：
+ * 内联图片原样保留，附件块里的线程附件（`att_…`）对上线程附件列表、文件库文件（`afl_…`）取回 id。
+ * 有附件认不出、已不在线程附件里，或附件列表取不到时抛出，调用方据此回滚，不发出缺附件的消息。
+ */
+async function restoreForResend(
+	threadId: string,
+	draft: LeafSwitchDraft,
+): Promise<ResendMessage> {
+	const parsed = parseAttachmentBlock(draft.editorText ?? "");
+	const { text } = parseDraftEditsBlock(parsed.text);
+	const images = draft.editorImages ?? [];
+	const missing = (name: string) =>
+		new Error(i18n.t("transcript.regenerateAttachmentMissing", { name }));
+	const attachmentIds: string[] = [];
+	const names = new Map<string, string>();
+	const fileIds: string[] = [];
+	for (const a of parsed.attachments) {
+		if (a.id) {
+			attachmentIds.push(a.id);
+			names.set(a.id, a.name);
+		} else if (a.fileId) fileIds.push(a.fileId);
+		else throw missing(a.name);
+	}
+	let attachmentBytes = 0;
+	if (attachmentIds.length > 0) {
+		const byId = new Map(
+			(await listThreadAttachments(threadId)).map((a) => [a.id, a]),
+		);
+		for (const id of attachmentIds) {
+			const a = byId.get(id);
+			if (!a) throw missing(names.get(id) ?? id);
+			attachmentBytes += a.size;
+		}
+	}
+	if (
+		!text.trim() &&
+		images.length === 0 &&
+		attachmentIds.length === 0 &&
+		fileIds.length === 0
+	)
+		throw new Error(i18n.t("transcript.regenerateEmpty"));
+	return { text, images, attachmentIds, fileIds, attachmentBytes };
+}
+
+/**
+ * 重新生成最新的回合（T16）：
+ * - 回合以出错结束：发 `retry`，由 Core 重试这一轮；
+ * - 否则回到该回合的用户消息之前（`switch_leaf`，原来的回复留在分支里，会话树里可切回），把带回的原文、内联图片、
+ *   线程附件与文件库文件原样重发（带线程附件时用与普通发送相同的应答时限）。原消息还原不全（附件缺失、附件列表
+ *   取不到）或重发失败时不发出残缺消息，叶子回到原处、不丢原来的回复，抛出的错误说明已取消。
+ * 回合不是由主人消息开始的（没有 `userEntryId`）且没出错时无从重发，调用方不提供入口。
+ */
+export async function regenerateTurn(
+	threadId: string,
+	target: { userEntryId?: string; failed: boolean },
+): Promise<void> {
+	if (target.failed) {
+		const res = await realtime.cmd(threadId, { type: "retry" });
+		if (!res.retried)
+			showToast({ text: i18n.t("transcript.regenerateNothing") });
+		return;
+	}
+	if (!target.userEntryId) return;
+	const prevLeaf = getThreadStore(threadId).getState().leafEntryId;
+	const res = await realtime.cmd(
+		threadId,
+		{ type: "switch_leaf", entryId: target.userEntryId },
+		600_000,
+	);
+	if (res.cancelled || res.aborted) return;
+	try {
+		const m = await restoreForResend(threadId, res);
+		await realtime.cmd(
+			threadId,
+			promptFrame("prompt", m.text, m.images, m.attachmentIds, m.fileIds),
+			m.attachmentIds.length > 0
+				? attachmentSendTimeoutMs(m.attachmentBytes)
+				: undefined,
+		);
+	} catch (e) {
+		const error = describeError(e, i18n.t);
+		const restored = prevLeaf
+			? await realtime
+					.cmd(threadId, { type: "switch_leaf", entryId: prevLeaf })
+					.then(
+						() => true,
+						() => false,
+					)
+			: false;
+		throw new Error(
+			i18n.t(
+				restored
+					? "transcript.regenerateRolledBack"
+					: "transcript.regenerateNotRolledBack",
+				{ error },
+			),
+			{ cause: e },
+		);
+	}
+	showToast({ text: i18n.t("transcript.regenerated") });
+}
+
 /** 消息菜单的「回到这里编辑」：失败时以提示条报错。 */
 export function rewindWithToast(threadId: string, entryId: string): void {
 	void rewindTo(threadId, entryId).catch((e: unknown) =>

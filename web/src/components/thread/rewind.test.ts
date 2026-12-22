@@ -1,11 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Attachment } from "../../lib/attachments";
+import type * as AttachmentsModule from "../../lib/attachments";
+import {
+	type Attachment,
+	attachmentSendTimeoutMs,
+} from "../../lib/attachments";
 import { getThreadStore } from "../../state/stores";
-import { draftFromLeafSwitch, rewindTo } from "./rewind";
+import { draftFromLeafSwitch, regenerateTurn, rewindTo } from "./rewind";
 
 const cmd = vi.fn();
 vi.mock("../../realtime/socket", () => ({
 	realtime: { cmd: (...a: unknown[]) => cmd(...a) },
+}));
+const listThreadAttachments = vi.fn();
+vi.mock("../../lib/attachments", async (importOriginal) => ({
+	...(await importOriginal<typeof AttachmentsModule>()),
+	listThreadAttachments: (...a: unknown[]) => listThreadAttachments(...a),
 }));
 vi.mock("../../state/toasts", () => ({ showToast: vi.fn() }));
 
@@ -104,5 +113,139 @@ describe("rewindTo", () => {
 			.filter((c) => c[0] === T)
 			.map((c) => (c[1] as { type: string } | undefined)?.type);
 		expect(types).toEqual(["switch_leaf", "resume_after_ask_reanswer"]);
+	});
+});
+
+describe("regenerateTurn", () => {
+	beforeEach(() => {
+		cmd.mockReset();
+		listThreadAttachments.mockReset();
+	});
+	const frames = (T: string) =>
+		cmd.mock.calls.filter((c) => c[0] === T).map((c) => c[1]);
+
+	it("出错结束的回合改发 retry，不动叶子", async () => {
+		const T = "T-regen-failed";
+		cmd.mockResolvedValue({ retried: true });
+		await regenerateTurn(T, { userEntryId: "u1", failed: true });
+		expect(frames(T)).toEqual([{ type: "retry" }]);
+	});
+
+	it("回到用户消息之前，把带回的原文与图片原样重发（旧回复留在分支里）", async () => {
+		const T = "T-regen-ok";
+		getThreadStore(T).setState({ leafEntryId: "a9" } as never);
+		cmd.mockImplementation(async (_t: string, frame?: { type: string }) =>
+			frame?.type === "switch_leaf"
+				? { cancelled: false, editorText: "再来一次", editorImages: [inline] }
+				: {},
+		);
+		await regenerateTurn(T, { userEntryId: "u1", failed: false });
+		expect(frames(T)).toEqual([
+			{ type: "switch_leaf", entryId: "u1" },
+			{ type: "prompt", message: "再来一次", images: [inline] },
+		]);
+	});
+
+	/** switch_leaf 带回 `draft`、其余命令成功；返回各命令的 [帧, 时限]。 */
+	function serve(T: string, draft: Record<string, unknown>) {
+		getThreadStore(T).setState({ leafEntryId: "a9" } as never);
+		cmd.mockImplementation(async (_t: string, frame?: { type: string }) =>
+			frame?.type === "switch_leaf" ? { cancelled: false, ...draft } : {},
+		);
+		return () =>
+			cmd.mock.calls.filter((c) => c[0] === T).map((c) => [c[1], c[2]]);
+	}
+	const PNG2 = "att_01HZZZZZZZZZZZZZZZZZZZZZZ3";
+	const LIB = "afl_01JDN000000000000000000007";
+
+	it("文件库文件（afl_）以 orynFiles 重发", async () => {
+		const T = "T-regen-library";
+		const calls = serve(T, {
+			editorText: `看看笔记${block(
+				`- ~/library/threads/${T}/${LIB}/notes.md (text/markdown, 12 bytes)`,
+			)}`,
+		});
+		await regenerateTurn(T, { userEntryId: "u1", failed: false });
+		expect(calls()[1]?.[0]).toEqual({
+			type: "prompt",
+			message: "看看笔记",
+			orynFiles: [LIB],
+		});
+		expect(listThreadAttachments).not.toHaveBeenCalled();
+	});
+
+	it("两张图片只有一张进了内联预算：内联副本原样保留，两张都作为附件重发，带附件时用附件发送的时限", async () => {
+		const T = "T-regen-images";
+		listThreadAttachments.mockResolvedValue([
+			att(PNG, "a.png", "image/png"),
+			{ ...att(PNG2, "b.png", "image/png"), size: 50 * 1024 * 1024 },
+		]);
+		const calls = serve(T, {
+			editorText: `两张图${block(
+				`- /a/${PNG}/a.png (image/png, 10 bytes)`,
+				`- /a/${PNG2}/b.png (image/png, 52428800 bytes)`,
+			)}`,
+			editorImages: [inline],
+		});
+		await regenerateTurn(T, { userEntryId: "u1", failed: false });
+		expect(calls()[1]).toEqual([
+			{
+				type: "prompt",
+				message: "两张图",
+				images: [inline],
+				orynAttachments: [PNG, PNG2],
+			},
+			attachmentSendTimeoutMs(10 + 50 * 1024 * 1024),
+		]);
+	});
+
+	it.each([
+		[
+			"附件列表取不到",
+			() => listThreadAttachments.mockRejectedValue(new Error("网络断了")),
+			"网络断了",
+		],
+		[
+			"附件已不在线程里",
+			() => listThreadAttachments.mockResolvedValue([]),
+			"shot.png",
+		],
+	])(
+		"%s：不发出缺附件的消息，叶子回到原处并说明已取消",
+		async (_n, arrange, reason) => {
+			const T = `T-regen-missing-${reason}`;
+			arrange();
+			const calls = serve(T, {
+				editorText: `有正文${block(`- /a/${PNG}/shot.png (image/png, 10 bytes)`)}`,
+				editorImages: [inline],
+			});
+			const err = await regenerateTurn(T, {
+				userEntryId: "u1",
+				failed: false,
+			}).catch((e: Error) => e);
+			expect(err).toBeInstanceOf(Error);
+			expect((err as Error).message).toContain(reason);
+			expect(calls().map((c) => c[0])).toEqual([
+				{ type: "switch_leaf", entryId: "u1" },
+				{ type: "switch_leaf", entryId: "a9" },
+			]);
+		},
+	);
+
+	it("重发失败时叶子回到原处，错误交给调用方", async () => {
+		const T = "T-regen-fail-send";
+		getThreadStore(T).setState({ leafEntryId: "a9" } as never);
+		cmd.mockImplementation(async (_t: string, frame?: { type: string }) => {
+			if (frame?.type === "prompt") throw new Error("agent 不在线");
+			return frame?.type === "switch_leaf" ? { editorText: "再来一次" } : {};
+		});
+		await expect(
+			regenerateTurn(T, { userEntryId: "u1", failed: false }),
+		).rejects.toThrow("agent 不在线");
+		expect(frames(T)).toEqual([
+			{ type: "switch_leaf", entryId: "u1" },
+			{ type: "prompt", message: "再来一次" },
+			{ type: "switch_leaf", entryId: "a9" },
+		]);
 	});
 });

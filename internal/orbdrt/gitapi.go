@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,11 @@ type gitResult struct {
 // git 在 dir 中执行 git（20s 超时），stdout 至多读 limit 字节，超出即杀掉整个进程组并置 truncated。
 // 只有无法启动、超时或被信号杀死（且非截断）时返回错误；非零退出码由调用方按 code 判断。
 func (r *Runtime) git(ctx context.Context, dir string, stdin []byte, limit int, args ...string) (gitResult, error) {
+	return r.gitWithIndex(ctx, dir, "", stdin, limit, args...)
+}
+
+// gitWithIndex 只在本次命令中指定临时索引，不影响并发的普通 Git 请求。
+func (r *Runtime) gitWithIndex(ctx context.Context, dir, index string, stdin []byte, limit int, args ...string) (gitResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	full := append([]string{
@@ -73,6 +79,9 @@ func (r *Runtime) git(ctx context.Context, dir string, stdin []byte, limit int, 
 	}, args...)
 	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
 	env := r.baseEnv()
+	if index != "" {
+		env["GIT_INDEX_FILE"] = index
+	}
 	env["GIT_OPTIONAL_LOCKS"] = "0"
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	env["LC_ALL"] = "C"
@@ -185,8 +194,7 @@ type gitQuery struct {
 	root, mount, scope, commit, base string
 }
 
-func parseGitQuery(req *http.Request) (gitQuery, error) {
-	q := req.URL.Query()
+func parseGitQuery(q url.Values) (gitQuery, error) {
 	g := gitQuery{root: q.Get("root"), mount: q.Get("mount"), scope: q.Get("scope"), commit: q.Get("commit"), base: q.Get("base")}
 	if g.scope == "" {
 		g.scope = string(apigen.All)
@@ -446,7 +454,7 @@ func (r *Runtime) repoState(ctx context.Context, top string, q gitQuery) (repoSt
 // ---- status ----
 
 func (r *Runtime) handleGitStatus(w http.ResponseWriter, req *http.Request) {
-	q, err := parseGitQuery(req)
+	q, err := parseGitQuery(req.URL.Query())
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -501,7 +509,7 @@ func (r *Runtime) gitStatusOf(ctx context.Context, scopeRoot, wd string, q gitQu
 	if err != nil {
 		return apigen.GitStatus{}, err
 	}
-	files, truncated, err := r.changedFiles(ctx, loc.top, st.rng, light)
+	files, truncated, err := r.changedFiles(ctx, loc.top, st.rng, light, maxGitFiles)
 	if err != nil {
 		return apigen.GitStatus{}, err
 	}
@@ -604,18 +612,22 @@ func (f *gitStatusFlights) run(ctx context.Context, k string, fl *statusFlight, 
 }
 
 // changedFiles 计算范围内的文件改动；to 为工作区时并入未跟踪文件与暂存状态。light 见 gitStatusOf。
-func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, light bool) ([]apigen.GitFileChange, bool, error) {
+func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, light bool, limit int) ([]apigen.GitFileChange, bool, error) {
 	renames := "-M"
 	if light {
 		renames = "--no-renames"
 	}
 	// 单次 --raw --numstat -z 替代原先的 --name-status + --numstat 两次完整 diff，省去重复的 -M 重命名检测。
-	diffArgs := append([]string{"diff", "--no-ext-diff", renames, "--raw", "--numstat", "-z"}, rng.args()...)
+	diffArgs := []string{"diff", "--no-ext-diff", renames, "--raw", "--numstat", "-z"}
+	if !rng.worktree {
+		diffArgs = append(diffArgs, "--no-abbrev")
+	}
+	diffArgs = append(diffArgs, rng.args()...)
 	combined, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, append(diffArgs, "--")...)
 	if err != nil {
 		return nil, false, err
 	}
-	byPath, order := gitdiff.ParseRawNumstat(combined)
+	byPath, order := gitdiff.ParseRawNumstat(combined, len(rng.to))
 	add := func(c *apigen.GitFileChange) {
 		if _, ok := byPath[c.Path]; !ok {
 			order = append(order, c.Path)
@@ -626,7 +638,7 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, li
 		if err := r.mergeIndexState(ctx, top, light, byPath, add); err != nil {
 			return nil, false, err
 		}
-		ut, err := r.untracked(ctx, top, maxGitFiles+1-len(order), !light)
+		ut, err := r.untracked(ctx, top, limit+1-len(order), !light)
 		if err != nil {
 			return nil, false, err
 		}
@@ -638,13 +650,16 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, li
 		}
 	}
 	slices.Sort(order)
-	files := make([]apigen.GitFileChange, 0, min(len(order), maxGitFiles))
+	files := make([]apigen.GitFileChange, 0, min(len(order), limit))
 	for _, p := range order {
-		if len(files) == maxGitFiles {
+		if len(files) == limit {
 			truncated = true
 			break
 		}
 		files = append(files, *byPath[p])
+	}
+	if rng.worktree && !light && len(files) > 0 {
+		r.worktreeVersions(ctx, top, rng, files)
 	}
 	return files, truncated, nil
 }
@@ -820,19 +835,39 @@ func hasNUL(path string) (bool, error) {
 
 // ---- diff ----
 
+type gitDiffOptions struct {
+	path, oldPath, unified string
+}
+
+// 快照还可省略 path 列举文件，其他路径规则和上下文限制与普通 diff 相同。
+func parseDiffOptions(q url.Values, allowList bool) (gitDiffOptions, error) {
+	d := gitDiffOptions{path: q.Get("path"), oldPath: q.Get("oldPath"), unified: "-U3"}
+	if (!allowList || q.Has("path") || q.Has("oldPath")) && !validRelPath(d.path) {
+		return d, badPath("invalid path %q", d.path)
+	}
+	if d.oldPath != "" && !validRelPath(d.oldPath) {
+		return d, badPath("invalid oldPath %q", d.oldPath)
+	}
+	if q.Has("context") {
+		n, err := strconv.Atoi(q.Get("context"))
+		if err != nil || len(q["context"]) != 1 || n < 0 || n > 200 {
+			return d, badRequest("context must be an integer between 0 and 200")
+		}
+		d.unified = "-U" + strconv.Itoa(n)
+	}
+	return d, nil
+}
+
 func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
-	q, err := parseGitQuery(req)
+	query := req.URL.Query()
+	q, err := parseGitQuery(query)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	path, oldPath := req.URL.Query().Get("path"), req.URL.Query().Get("oldPath")
-	if !validRelPath(path) {
-		writeErr(w, badPath("invalid path %q", path))
-		return
-	}
-	if oldPath != "" && !validRelPath(oldPath) {
-		writeErr(w, badPath("invalid oldPath %q", oldPath))
+	opts, err := parseDiffOptions(query, false)
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
 	ctx := req.Context()
@@ -851,63 +886,73 @@ func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	res, err := r.fileDiff(ctx, top, st, opts)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// fileDiff 共用工作区、提交与快照的单文件比较；只有工作区范围才读取真实索引和文件。
+func (r *Runtime) fileDiff(ctx context.Context, top string, st repoState, opts gitDiffOptions) (apigen.GitFileDiff, error) {
+	path, oldPath := opts.path, opts.oldPath
 	res := apigen.GitFileDiff{Path: path, Kind: apigen.Text}
 	if oldPath != "" {
 		res.OldPath = &oldPath
 	}
 	var out []byte
 	var truncated bool
+	var err error
 	untracked := false
+	var before os.FileInfo
 	if st.rng.worktree {
-		ls, _, err := r.gitOK(ctx, top, nil, 64<<10, "ls-files", "--others", "--exclude-standard", "-z", "--", literal(path))
+		// 只为 git 可见的文件提供版本，不读取被忽略的路径或 .git 内部文件。
+		ls, _, err := r.gitOK(ctx, top, nil, 64<<10, "ls-files", "-t", "--cached", "--others", "--exclude-standard", "-z", "--", literal(path))
 		if err != nil {
-			writeErr(w, err)
-			return
+			return res, err
 		}
-		untracked = slices.Contains(gitdiff.NULFields(ls), path)
+		for _, record := range gitdiff.NULFields(ls) {
+			if len(record) > 2 && record[2:] == path {
+				untracked = record[0] == '?'
+				before, err = os.Lstat(filepath.Join(top, path))
+				if err != nil && untracked {
+					return res, err
+				}
+				break
+			}
+		}
 	}
-	if untracked {
-		abs := filepath.Join(top, path)
-		fi, err := os.Lstat(abs)
+	if untracked && before.Size() > untrackedDiffBytes {
+		res.Kind = apigen.Large
+	} else if untracked {
+		gr, err := r.git(ctx, top, nil, maxPatchBytes, "diff", "--no-index", "--no-ext-diff", opts.unified, "--", "/dev/null", path)
 		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if fi.Size() > untrackedDiffBytes {
-			res.Kind = apigen.Large
-			writeJSON(w, http.StatusOK, res)
-			return
-		}
-		gr, err := r.git(ctx, top, nil, maxPatchBytes, "diff", "--no-index", "--no-ext-diff", "-U3", "--", "/dev/null", path)
-		if err != nil {
-			writeErr(w, err)
-			return
+			return res, err
 		}
 		if gr.code > 1 && !gr.truncated {
-			writeErr(w, gitFailure("diff", gr))
-			return
+			return res, gitFailure("diff", gr)
 		}
 		out, truncated = gr.out, gr.truncated
 	} else {
-		args := append([]string{"diff", "--no-ext-diff", "-M", "-U3"}, st.rng.args()...)
-		args = append(args, "--", literal(path))
+		args := append([]string{"diff", "--no-ext-diff", "-M", opts.unified}, st.rng.args()...)
+		paths := []string{"--", literal(path)}
 		if oldPath != "" && oldPath != path {
-			args = append(args, literal(oldPath))
+			paths = append(paths, literal(oldPath))
 		}
-		out, truncated, err = r.gitOK(ctx, top, nil, maxPatchBytes, args...)
+		out, truncated, err = r.gitOK(ctx, top, nil, maxPatchBytes, append(args, paths...)...)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return res, err
 		}
 		if st.rng.worktree && len(out) == 0 {
 			// 净差异为空但索引与工作区各有改动（暂存后又把工作区改回）：依次给出暂存（HEAD→索引）与
 			// 未暂存（索引→工作区）两段 patch，二者互相抵消；都为空时仍是空 patch。
-			if out, truncated, err = r.indexPatches(ctx, top, st.head, path, oldPath); err != nil {
-				writeErr(w, err)
-				return
+			if out, truncated, err = r.indexPatches(ctx, top, st.head, opts.unified, paths); err != nil {
+				return res, err
 			}
 		}
 	}
+	res.ContentVersion = r.diffVersion(ctx, top, st.rng, path, before)
 	if truncated {
 		out = gitdiff.CutTruncated(out)
 		res.Truncated = true
@@ -917,24 +962,20 @@ func (r *Runtime) handleGitDiff(w http.ResponseWriter, req *http.Request) {
 		out = nil
 	}
 	res.Patch = string(out)
-	writeJSON(w, http.StatusOK, res)
+	return res, nil
 }
 
 // indexPatches 返回 path 的暂存 patch（HEAD→索引，HEAD 未出生时相对空树）与未暂存 patch（索引→工作区）
 // 的拼接，总长受 maxPatchBytes 限制。
-func (r *Runtime) indexPatches(ctx context.Context, top, head, path, oldPath string) ([]byte, bool, error) {
+func (r *Runtime) indexPatches(ctx context.Context, top, head, unified string, paths []string) ([]byte, bool, error) {
 	if head == "" {
 		head = emptyTree
 	}
-	paths := []string{"--", literal(path)}
-	if oldPath != "" && oldPath != path {
-		paths = append(paths, literal(oldPath))
-	}
-	staged, truncated, err := r.gitOK(ctx, top, nil, maxPatchBytes, append([]string{"diff", "--no-ext-diff", "-M", "-U3", "--cached", head}, paths...)...)
+	staged, truncated, err := r.gitOK(ctx, top, nil, maxPatchBytes, append([]string{"diff", "--no-ext-diff", "-M", unified, "--cached", head}, paths...)...)
 	if err != nil || truncated {
 		return staged, truncated, err
 	}
-	unstaged, truncated, err := r.gitOK(ctx, top, nil, maxPatchBytes-len(staged), append([]string{"diff", "--no-ext-diff", "-M", "-U3"}, paths...)...)
+	unstaged, truncated, err := r.gitOK(ctx, top, nil, maxPatchBytes-len(staged), append([]string{"diff", "--no-ext-diff", "-M", unified}, paths...)...)
 	if err != nil {
 		return nil, false, err
 	}

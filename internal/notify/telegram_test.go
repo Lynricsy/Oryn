@@ -146,10 +146,12 @@ func TestTelegramCreateAndLink(t *testing.T) {
 // inputDelivery 生成一条 select 待答通知并投递到 Telegram，返回投递 id 与消息 id。
 func (f *fixture) inputDelivery(b *notifytest.Bot, threadID, req string) (string, int64) {
 	f.t.Helper()
-	f.s.InputRequested(threads.InputEvent{ThreadID: threadID, RequestID: req, Frame: uiFrame(req)})
-	f.flush()
-	ns := f.notifications()
-	ds := f.deliveries(ns[0].ID)
+	return f.deliverTelegramInput(f.inputNotification(threadID, req, uiFrame(req)))
+}
+
+func (f *fixture) deliverTelegramInput(n db.Notification) (string, int64) {
+	f.t.Helper()
+	ds := f.deliveries(n.ID)
 	require.Len(f.t, ds, 1)
 	require.Equal(f.t, 1, f.deliverDue())
 	d := f.delivery(ds[0].ID)
@@ -158,6 +160,63 @@ func (f *fixture) inputDelivery(b *notifytest.Bot, threadID, req string) (string
 	_, msg, ok := parseRef(*d.ExternalRef)
 	require.True(f.t, ok)
 	return d.ID, msg
+}
+
+func TestTelegramDesktopAsk(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  json.RawMessage
+	}{
+		{"桌面登录", frame(map[string]any{"method": "select", "title": "需要你操作桌面（登录）：登录 GitHub", "options": []string{"完成", "跳过"}})},
+		{"显式标记", frame(map[string]any{"method": "select", "source": "desktop_ask", "title": "请操作", "options": []string{"完成", "跳过"}})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			b := newTestBot(t)
+			ch := f.linked(b)
+			id := f.thread("登录")
+			del, msg := f.deliverTelegramInput(f.inputNotification(id, "r1", tc.req))
+			checkLink := func() {
+				t.Helper()
+				c := next(t, b, "sendMessage")
+				assert.Empty(t, c.Buttons())
+				assert.Contains(t, c.Str("text"), "电脑")
+				assert.Contains(t, c.Str("text"), "https://oryn.test/t/"+id)
+				assert.NotContains(t, c.Str("text"), text("zh-CN", "answerHint"))
+				assert.NotContains(t, c.Str("text"), "1. 完成")
+			}
+			checkLink()
+
+			for _, reply := range []string{"完成", "2"} {
+				f.push(b, ch.ID, notifytest.Reply(linkedChat, msg, reply))
+				assert.Empty(t, f.th.UICalls(), "文字回复 %q 不得作答", reply)
+				assert.Empty(t, f.th.Commands())
+				checkLink()
+			}
+
+			// 手工构造旧消息的「完成」回调，不依赖本次投递是否真的生成了按钮。
+			f.push(b, ch.ID, notifytest.Callback(linkedChat, msg, "o:"+del+":0"))
+			assert.Empty(t, f.th.UICalls(), "旧按钮不得作答")
+			assert.Empty(t, f.th.Commands())
+			assert.Contains(t, next(t, b, "answerCallbackQuery").Str("text"), "电脑")
+			checkLink()
+			assert.EqualValues(t, msg, next(t, b, "editMessageReplyMarkup").Int("message_id"))
+		})
+	}
+}
+
+func TestTelegramOrdinaryDoneSkip(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	ch := f.linked(b)
+	id := f.thread("进度")
+	req := frame(map[string]any{"method": "select", "title": "任务进度？", "options": []string{"完成", "跳过"}})
+	_, msg := f.deliverTelegramInput(f.inputNotification(id, "r1", req))
+	require.Len(t, next(t, b, "sendMessage").Buttons(), 2)
+	f.push(b, ch.ID, notifytest.Reply(linkedChat, msg, "完成"))
+	ui := f.th.UICalls()
+	require.Len(t, ui, 1)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"完成"}`, string(ui[0].Frame))
 }
 
 func TestTelegramInputButtonsAndCallback(t *testing.T) {

@@ -17,6 +17,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { formatCost } from "../../lib/format";
+import { reducedMotion } from "../../lib/motion";
 import { isThreadBusy } from "../../state/actions";
 import { useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
@@ -326,10 +327,7 @@ export function useDockCollapse({
 		const running = animated
 			? tray.getAnimations().find((a) => a.id === "dock-collapse")
 			: undefined;
-		const reduce = window.matchMedia?.(
-			"(prefers-reduced-motion: reduce)",
-		).matches;
-		if (reduce || !animated) {
+		if (reducedMotion() || !animated) {
 			running?.cancel();
 			settle();
 			return;

@@ -40,6 +40,7 @@ import type * as DockPillModule from "../components/composer/DockPill";
 import type * as CompactThreadHeaderModule from "../components/thread/CompactThreadHeader";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
+import { runAction } from "../lib/actions";
 import { realtime } from "../realtime/socket";
 import {
 	getThreadStore,
@@ -54,6 +55,7 @@ import { ThreadPage, ThreadScreen } from "./ThreadPage";
 
 vi.mock("../realtime/socket", () => ({
 	realtime: {
+		cmd: vi.fn(async () => undefined),
 		subscribe: () => () => {},
 		focus: () => {},
 		onBrowserRelayState: () => () => {},
@@ -234,6 +236,110 @@ afterEach(() => {
 	window.innerWidth = initialWidth;
 	delete window.viewport;
 	resetThreadStores();
+});
+
+describe("线程动作", () => {
+	const thread: Thread = {
+		id: ID,
+		orbId: "orb-tp",
+		title: "测试线程",
+		titleSource: "user",
+		state: "idle",
+		stateChangedAt: 1,
+		pinned: false,
+		unread: false,
+		labels: [],
+		createdAt: 1,
+		updatedAt: 1,
+	};
+
+	beforeEach(() => {
+		getThreadStore(ID).setState({ thread });
+		vi.mocked(realtime.cmd).mockClear();
+	});
+
+	afterEach(() => uiStore.getState().close());
+
+	it("中止只在回合运行时发给当前线程，回合结束后立即失效", () => {
+		renderPage(700);
+		expect(runAction("abortRun")).toBe(false);
+		act(() => getThreadStore(ID).setState({ running: true }));
+		act(() => {
+			expect(runAction("abortRun")).toBe(true);
+		});
+		act(() => getThreadStore(ID).setState({ running: false }));
+		expect(runAction("abortRun")).toBe(false);
+		expect(realtime.cmd).toHaveBeenCalledExactlyOnceWith(ID, { type: "abort" });
+	});
+
+	it("手机切模型先展开输入坞；切到面板后不能把选择器开在隐藏的转录上", () => {
+		renderPage(390);
+		act(() => reportRead?.("back"));
+		act(() => {
+			runAction("switchModel");
+		});
+		expect(screen.getByTestId("dock-tray")).toHaveAttribute(
+			"data-dock",
+			"open",
+		);
+		expect(uiStore.getState().dialog).toEqual({ kind: "model" });
+		act(() => {
+			uiStore.getState().close();
+			uiStore.getState().setThreadTab("files");
+		});
+		expect(runAction("switchModel")).toBe(false);
+		expect(uiStore.getState().dialog).toBeNull();
+	});
+
+	it("有活动叶才能从当前分支 fork，分享走独立对话框", () => {
+		renderPage(700);
+		expect(runAction("fork")).toBe(false);
+		act(() => getThreadStore(ID).setState({ leafEntryId: "e1" }));
+		act(() => {
+			runAction("fork");
+		});
+		expect(uiStore.getState().dialog).toEqual({ kind: "fork" });
+		act(() => uiStore.getState().close());
+		act(() => {
+			runAction("share");
+		});
+		expect(uiStore.getState().dialog).toEqual({ kind: "share" });
+	});
+
+	it("不反向取消归档；有 worktree 的线程归档前保留移除确认", () => {
+		const worktree = { repo: "/repo", dir: "/work/tp", branch: "topic" };
+		const store = getThreadStore(ID);
+		store.setState({ thread: { ...thread, worktree, archivedAt: 2 } });
+		renderPage(700);
+		expect(runAction("archive")).toBe(false);
+		act(() => store.setState({ thread: { ...thread, worktree } }));
+		act(() => {
+			runAction("archive");
+		});
+		expect(screen.getByTestId("archive-dialog")).toHaveTextContent("/work/tp");
+	});
+
+	it.each(["只读", "协调"] as const)("%s对话不接受工作线程动作", (kind) => {
+		getThreadStore(ID).setState({
+			thread: kind === "只读" ? { ...thread, orbId: undefined } : thread,
+			running: true,
+			leafEntryId: "e1",
+		});
+		render(
+			<MemoryRouter>
+				<ThreadScreen
+					threadId={ID}
+					variant={kind === "协调" ? "coordinator" : "thread"}
+				/>
+			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
+		);
+		expect(runAction("abortRun")).toBe(false);
+		expect(runAction("switchModel")).toBe(false);
+		expect(runAction("fork")).toBe(false);
+		expect(runAction("share")).toBe(false);
+		expect(runAction("archive")).toBe(false);
+	});
 });
 
 describe("ThreadPage 窄屏同级标签", () => {

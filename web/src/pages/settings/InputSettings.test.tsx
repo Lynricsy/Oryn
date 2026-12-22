@@ -1,9 +1,11 @@
 /**
  * 设置 → 输入与快捷键：发送键（本机偏好，真实改变 composerKeyAction 的判定，快捷键一览随之更新）、
- * 输入预测两个开关写 config.yml、快捷键一览取自清单。jsdom 不是 mac：组合键显示 Ctrl。
+ * 输入预测两个开关写 config.yml、动作快捷键录制与冲突处理。jsdom 不是 mac：组合键显示 Ctrl。
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetKeymap } from "../../lib/actions";
 import {
 	composerKeyAction,
 	SEND_KEY_STORAGE,
@@ -21,6 +23,7 @@ import InputSettings from "./InputSettings";
 beforeEach(() => {
 	resetHome({});
 	setSendKey("enter");
+	resetKeymap();
 	localStorage.clear();
 	vi.stubGlobal("fetch", agentFetch);
 });
@@ -100,7 +103,7 @@ describe("输入预测", () => {
 	});
 });
 
-describe("快捷键一览", () => {
+describe("快捷键", () => {
 	it("应用级与线程页组合键来自清单，非 mac 显示 Ctrl；输入框按键带上忙时说明", () => {
 		renderPage(<InputSettings />);
 		expect(row("快捷键", "命令面板")).toHaveTextContent("Ctrl+K");
@@ -108,11 +111,104 @@ describe("快捷键一览", () => {
 		expect(row("快捷键", "收起 / 展开侧边栏")).toHaveTextContent(
 			"焦点不在输入框时",
 		);
-		expect(
-			row("快捷键", "切换分区（线程 / 助手 / 项目 / 更多）"),
-		).toHaveTextContent(/Ctrl\+1.*Ctrl\+4/);
 		expect(row("快捷键", "上一个角色模型")).toHaveTextContent("Ctrl+Shift+P");
-		expect(row("快捷键", "中断回合")).toHaveTextContent("回合进行中");
-		expect(row("快捷键", "中断回合")).toHaveTextContent("EscEsc");
+		const abort = row("输入框快捷键（只读）", "中断回合");
+		expect(abort).toHaveTextContent("回合进行中");
+		expect(abort).toHaveTextContent("EscEsc");
+		expect(within(abort).queryByRole("button")).toBeNull();
+	});
+
+	it("四个分区可以分别改键，禁用、单项恢复和全部恢复互不混淆", () => {
+		renderPage(<InputSettings />);
+		const shortcuts = within(region("快捷键"));
+		const first = row("快捷键", "切换到线程分区");
+		const second = shortcuts.getByText("Ctrl+2").closest("li");
+		if (!second) throw new Error("missing second section");
+		expect(first).toHaveTextContent("Ctrl+1");
+		const edit = within(first).getByRole("button", { name: /录制快捷键/ });
+		fireEvent.click(edit);
+		fireEvent.keyDown(edit, { key: "g", code: "KeyG", ctrlKey: true });
+		expect(first).toHaveTextContent("Ctrl+G");
+		expect(first).not.toHaveTextContent("Ctrl+1");
+		expect(second).toHaveTextContent("Ctrl+2");
+
+		fireEvent.click(within(second).getByRole("button", { name: /禁用快捷键/ }));
+		expect(second).toHaveTextContent("已禁用");
+		expect(second).not.toHaveTextContent("Ctrl+2");
+		fireEvent.click(
+			within(first).getByRole("button", { name: /恢复默认快捷键/ }),
+		);
+		expect(first).toHaveTextContent("Ctrl+1");
+		expect(second).toHaveTextContent("已禁用");
+		fireEvent.click(shortcuts.getByRole("button", { name: "全部恢复默认" }));
+		expect(second).toHaveTextContent("Ctrl+2");
+		for (const digit of [3, 4]) {
+			const section = shortcuts.getByText(`Ctrl+${digit}`).closest("li");
+			expect(section).toHaveTextContent("录制快捷键");
+		}
+	});
+
+	it("冲突保留双方原键位，录制不冒泡；释放键位后恢复默认也要检查冲突", () => {
+		renderPage(<InputSettings />);
+		const palette = row("快捷键", "命令面板");
+		const thread = row("快捷键", "新对话");
+		const edit = within(thread).getByRole("button", { name: /录制快捷键/ });
+		const key = { key: "k", code: "KeyK", ctrlKey: true };
+		const bubbled: string[] = [];
+		const listen = (e: KeyboardEvent) => bubbled.push(e.key);
+		window.addEventListener("keydown", listen);
+		try {
+			fireEvent.click(edit);
+			expect(fireEvent.keyDown(edit, key)).toBe(false);
+			expect(bubbled).toEqual([]);
+			expect(within(thread).getByRole("alert")).toHaveTextContent("命令面板");
+			expect(thread).toHaveTextContent("Ctrl+Shift+O");
+			expect(palette).toHaveTextContent("Ctrl+K");
+			fireEvent.keyDown(edit, { key: "Escape" });
+			expect(within(thread).queryByRole("alert")).toBeNull();
+		} finally {
+			window.removeEventListener("keydown", listen);
+		}
+
+		fireEvent.click(
+			within(palette).getByRole("button", { name: /禁用快捷键/ }),
+		);
+		fireEvent.click(edit);
+		fireEvent.keyDown(edit, key);
+		expect(thread).toHaveTextContent("Ctrl+K");
+		fireEvent.click(
+			within(palette).getByRole("button", { name: /恢复默认快捷键/ }),
+		);
+		expect(within(palette).getByRole("alert")).toHaveTextContent("新对话");
+		expect(palette).toHaveTextContent("已禁用");
+		expect(thread).toHaveTextContent("Ctrl+K");
+	});
+
+	it("键盘启动录制，忽略组字，Esc、Tab 与失焦取消录制", async () => {
+		const user = userEvent.setup();
+		renderPage(<InputSettings />);
+		const palette = within(row("快捷键", "命令面板"));
+		const edit = palette.getByRole("button", { name: /录制快捷键/ });
+		edit.focus();
+		await user.keyboard("{Enter}");
+		fireEvent.keyDown(edit, {
+			key: "g",
+			code: "KeyG",
+			ctrlKey: true,
+			isComposing: true,
+		});
+		expect(edit).toHaveAccessibleName(/取消录制/);
+		await user.keyboard("{Escape}");
+		expect(edit).toHaveAccessibleName(/录制快捷键/);
+		expect(palette.getByText("Ctrl+K")).toBeVisible();
+
+		await user.keyboard("{Enter}");
+		await user.tab();
+		expect(palette.getByRole("button", { name: /禁用快捷键/ })).toHaveFocus();
+		expect(edit).toHaveAccessibleName(/录制快捷键/);
+		await user.click(edit);
+		await user.click(document.body);
+		expect(edit).toHaveAccessibleName(/录制快捷键/);
+		expect(palette.getByText("Ctrl+K")).toBeVisible();
 	});
 });

@@ -86,7 +86,7 @@ function DeviceList() {
 		if (ok) await qc.invalidateQueries({ queryKey: qk.devices });
 	};
 	return (
-		<Group title={t("devices.title")}>
+		<Group id="devices" title={t("devices.title")}>
 			{devices.isPending ? (
 				<GroupPanel>
 					<Spinner />
@@ -161,7 +161,7 @@ function PairGroup() {
 	const appSession = me.data?.auth.kind === "web" && !!me.data.auth.deviceId;
 	const online = relayClients.data?.clients.length ?? 0;
 	return (
-		<Group title={t("devices.pairTitle")}>
+		<Group id="pair-device" title={t("devices.pairTitle")}>
 			<GroupList>
 				{appSession ? (
 					<GroupRow

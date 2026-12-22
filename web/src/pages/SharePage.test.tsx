@@ -833,6 +833,8 @@ describe("SharePage task 卡片的 agent 头像（M13 R9）", () => {
 			toolCall("c2", {
 				tasks: [{ name: "Beta", agent: "reviewer", task: "b" }],
 			}),
+			// 带正文的消息是这一轮的答复，不随整轮折叠收起
+			{ type: "text", text: "派好了" },
 		]),
 	];
 

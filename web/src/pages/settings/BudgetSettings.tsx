@@ -84,6 +84,7 @@ export function BudgetGroup(): ReactNode {
 	const s = budget.data;
 	return (
 		<Group
+			id="budget"
 			title={t("notifySettings.budget.title")}
 			action={
 				<>

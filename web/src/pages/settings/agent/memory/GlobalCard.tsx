@@ -43,6 +43,7 @@ export function GlobalCard(): ReactNode {
 	const docs = q.data?.items ?? [];
 	return (
 		<Group
+			id="memory-global"
 			title={t("memoryPage.global.title")}
 			action={
 				!adding && (

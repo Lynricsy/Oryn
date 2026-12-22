@@ -75,8 +75,9 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/orbs/{id}/fs/mkdir`|`mkdirOrbFs`|`FsPathRequest{path}`|`FsEntry`|
 |`POST /api/v1/orbs/{id}/fs/rename`|`renameOrbFs`|`FsRenameRequest{from, to, overwrite?}`|`FsEntry`（目标）|
 |`POST /api/v1/orbs/{id}/fs/delete`|`deleteOrbFs`|`FsPathRequest`|`204`|
-|`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?`, `scope?`, `commit?`, `base?`, `light?`, `bg?`|`GitStatus`|
-|`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`|`GitFileDiff`|
+|`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `light?`, `bg?`|`GitStatus`|
+|`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `context?`, `bg?`|`GitFileDiff`|
+|`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`POST /api/v1/orbs/{id}/git/stage`|`stageOrbGit`|`GitPathsRequest{root?, paths[]}`|`204`|
 |`POST /api/v1/orbs/{id}/git/unstage`|`unstageOrbGit`|同上|`204`|
@@ -85,11 +86,11 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/attachments/{id}/content`|`getAttachmentContent`|`inline?`；头 `Range?`|字节|
 |`DELETE /api/v1/attachments/{id}`|`deleteAttachment`|—|`204`|
 
-- `bg=1`：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互（Changes 面板的 10s 轮询用）。缺省：记一次用户交互并唤醒，至多等 25s。
+- `bg=1`：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互（Changes 面板的 10s 轮询用）。缺省：记一次用户交互并唤醒，至多等 25s。`git/snapshot-diff` 始终不唤醒 orb，未就绪时回 409 `orb_not_ready`。
 - 代理只向 orbd 转发白名单内的请求头（`Content-Type`、`Content-Length`、`Range`、`If-Range`、`If-Match`、`If-None-Match`、`If-Modified-Since`、`Accept`），`Cookie`、`Authorization`、`X-Oryn-CSRF`、`X-Forwarded-*`、前置代理加的身份头与浏览器指纹头一律丢弃；orbd 响应只放行 `Content-Type`、`Content-Length`、`Content-Range`、`Accept-Ranges`、`Etag`、`Last-Modified`（`Set-Cookie` 等一律删除）；`fs/file` 的 GET 强制 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`、`Cache-Control: no-store`，`Content-Type` 为 `application/octet-stream`，唯独白名单内的音视频扩展名（mp4 / m4v / webm / mov / ogv / mkv / mp3 / wav / ogg / oga / opus / flac / m4a / aac / weba）按扩展名回真实类型，供文件面板直接以下载地址流式播放（WebKit 按 Content-Type 选媒体管线，拒播 octet-stream）；其余强制 `Content-Type: application/json`。
 - orbd 一律视为不可信：只接受 orbd 本机 API 会返回的状态码（200、204、206、304、400、403、404、409、412、413、416、422、500、507），其余（1xx / 101、3xx、401 等）回 502 `orbd_bad_response`；1xx 中间响应不转发；JSON 响应体上限 32MiB（声明长度超限回 502 `orbd_bad_response`，未声明长度的读到上限即中止响应）。
 - 截止时间：JSON 路由一次 orbd 调用（含响应体）45s，`fs/rename` / `fs/delete` 5min；`fs/file` 的 GET 等响应头 30s，之后下载不限时；`fs/file` 的 PUT（上传）不设截止时间，由客户端取消。超时回 504 `orbd_timeout`。
-- `git/*` 的 `base` 缺省时控制面以 orb 所属项目的 `baseBranch` 补上。
+- 使用分支基线的 `git/*` 请求缺省 `base` 时，控制面以 orb 所属项目的 `baseBranch` 补上。`git/diff` 和 `git/snapshot-diff` 都接受 `context`（改动前后各保留的行数，整数 0–200，默认 3；0 只显示改动，非法值回 400）。
 - `CreateThreadRequest.attachments`（≤20 个 `att_…`）：建线程的事务中绑定并投递；`prompt`、`images`、`attachments` 至少其一非空。WS `cmd` 的 `prompt` / `steer` / `follow_up` / `abort_and_prompt` 帧与引导子 agent 的 `steer_subagent` 帧可带 Oryn 扩展字段 `orynAttachments: string[]`，控制面投递后从帧里删除该字段，并在 `message` 末尾追加 `<oryn-attachments>` 块。这四类消息命令（以及带附件的 `steer_subagent`）按受理顺序下发：带附件的消息受理时即占位，投递完成后才下发，其后受理的消息不越过它；其它命令（终端输入、`abort` 等）不等投递。客户端消息投递失败以失败应答结束该命令；控制面关闭打断的投递不算失败，新建线程的首条提示词留待重启后重新投递。
 - `FsEntry.etag` = `"<mtimeUnixNano>-<size>"`（含引号，直接用作 `If-Match`），仅文件；`mime` / `text` 仅 `stat` 返回。
 
@@ -103,7 +104,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |表格视图（CSV / TSV / 电子表格）|每表前 10000 行、前 200 列|
 |压缩包目录|前 5000 项|
 |目录列表|≤5000 条|
-|diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；commits ≤200|
+|diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；snapshot-diff ≤5000 个文件；commits ≤200|
 |附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
@@ -162,13 +163,28 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`uncommitted`|`HEAD`（未出生用空树 `4b825dc642cb6eb9a060e54bf8d69288fbee4904`）|工作区|
 |`commit`|`<sha>^1`（无父提交用空树）|`<sha>`|
 
+`GET /git/status` 的 `files[]` 和 `GET /git/diff` 的响应均可带 `contentVersion`（字符串）。主仓库 `root` 和关联仓库 `mount` 语义相同：它只标识**当前侧（to）的文件内容**，不是 patch、路径或暂存状态的版本。同一视图下，两次都有值时才可用相等判断内容未变；缺失不能当成相同。二进制、`large` 和 patch 截断不影响取值。
+
+- `commit`：取目标树的完整 blob ID，重命名按新路径取，不读取工作区。
+- `all` / `uncommitted`：对普通文件原始字节流式计算 Git blob ID（`git hash-object --no-filters`）。只改 mtime 不改版本。按绝对路径、文件身份、大小和高精度 mtime 缓存，Linux 还校验 ctime。
+- 删除、非 blob、工作区非普通文件、工作区单文件超过 512 MiB、读取失败或检测到读取期间变化时省略。完整 status 每次最多为未命中缓存的文件读取 1 GiB，预算不足的文件本次省略，后续轮询可补齐。工作区 `light=1` 不计算也不返回版本；`bg=1` 本身不影响版本。
+
 |路由|实现要点|
 |---|---|
-|`GET /git/status`|`git diff --no-ext-diff -M --name-status -z <from> [<to>]` 与同参数 `--numstat -z`；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
-|`GET /git/diff`|`git diff --no-ext-diff -M -U3 <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U3 -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
+|`GET /git/status`|`git diff --no-ext-diff -M --raw --numstat -z <from> [<to>]`（提交范围加 `--no-abbrev`）；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
+|`GET /git/diff`|`git diff --no-ext-diff -M -U<context> <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U<context> -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
+|`GET /git/snapshot-diff`|仅比较本轮起拍树和收拍树，文件列表与单文件 diff 共用这对树；参数和返回规则见下节|
 |`GET /git/commits`|`git log --format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s%x1e -n <limit+1> <mergeBase>..HEAD`（无基线时为 `HEAD`）；`ts` 换算为毫秒|
 |`POST /git/stage`|`GitPathsRequest`；`git add -A -- <paths>`|
 |`POST /git/unstage`|`GitPathsRequest`；`git reset -q HEAD -- <paths>`（HEAD 未出生时 `git rm -r -q --cached -- <paths>`）。stderr 含 `index.lock` → 409 `git_busy`|
+
+**本轮改动回看（`git/snapshot-diff`）**
+
+主 agent 通过本地 socket 通知 orbd 起拍和收拍，工具屏障让本轮工具在起拍后执行，收拍完成再放行下一轮。主仓库与各挂载仓库分别用临时 `GIT_INDEX_FILE` 执行 `git add -A`、`git write-tree`，不改真实索引或暂存状态。每次拍摄限时 10 秒，改动文件超过 5000 个时放弃该仓库的快照；每个仓库只保留最近 200 轮。对比的是这段时间内的工作区净变化，包含 bash 和并发写入造成的改动；先改再还原的内容不出现，之后的编辑不影响旧回合。
+
+- `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
+- 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
+- 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
 
 附件（`attachments` 特性；不经 REST 暴露）：
 
@@ -473,9 +489,16 @@ Sec-Fetch-Site 不存在：
 
 私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
 
+私有 WS 客户端上报 `{"type":"presence","active":true,"surface":"web"}`（`WsClientPresence`）。`surface` 为 `web`、`desktop` 或 `mobile`，按宿主区分，不按屏幕宽度。首连与重连先报当前状态再发 `focus`；前后台切换、窗口获焦或失焦时更新。前台输入至多每 15 秒续报一次，60 秒无输入报 `false`。只发活跃标志和宿主类别，不发键值、坐标等输入内容。`presence` 本身不清线程未读、不唤醒 orb。`oryn thread attach` 首连和重连都只发 `sub`，不算在看，也不清未读。
+
+私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。
+
 ### 通知与投递
 
-- 触发：`done`（`idle` 且上一状态 ∈ `working / awaiting_input`）与 `error`（转入 `error`）来自线程状态转换；`input` 来自新进入实时缓冲的待答请求（计划提案的 `request_id = "plan"`）。触发时有设备 focus 于该线程则不通知；去抖期间线程回到 `working`、被 focus / 操作、请求被作答都会取消。`(thread_id, request_id)` 的未决通知唯一（控制面重启后 orbd 重放待答请求时去重）。
+- 在看：至少一条连接 `focus` 于该线程、`active` 为真且最近一次活跃上报未满 60 秒（服务端计时）。从未上报过 `presence` 的旧连接只看 `focus`。切换线程、失活、超时或断开时重新判断，其他仍在看的连接继续生效。
+- 主线的 `tell_owner` 和兜底消息也按此判断：有人在看才标记消息已看并抑制推送。后台页面仍有焦点但已失活时，消息保留未看状态，照常按推送配额处理。
+- `input`：按 `(thread_id, request_id)` 登记待答请求（计划提案用 `"plan"`）。无人在看时去抖 2 秒再通知；有人在看时暂缓，若只有手机 App 在看，待答满 30 秒仍通知。查看或操作线程不移除待答项，离开后仍待答则重新去抖；作答或取消会撤销。未决通知唯一，控制面重启后 orbd 重放请求时去重。
+- `done`（`idle` 且上一状态 ∈ `working / awaiting_input`）与 `error`（转入 `error`）只在无人在看时触发。去抖期间有人在看、操作线程或线程回到 `working` 都会取消，不在离开后补发。
 - 投递目标：启用且 `events` 含该 kind 的渠道，以及全部可投递的推送订阅（所属设备未吊销；`gateway` 订阅只在配置了网关、且其 endpoint 属于当前网关时投递）；每个目标一行 `pending` 投递。网络错误、408、429、5xx 可重试，其余 4xx 不重试；Web Push 404 / 410、网关 410 / 403 删除订阅。`budget` 与无线程的 `error` 由 `PostSystem` / `Post` 立即生成，不去抖、不看 focus。
 - Webhook：`POST <url>`，头 `Content-Type: application/json`、`User-Agent: Oryn/<version>`、`X-Oryn-Event: <event>`、配置的自定义头；有 `secret` 时 `X-Oryn-Signature: sha256=<hex(HMAC-SHA256(secret, body))>`。`event` 取 `thread.<kind>`、`budget.alert`（预算告警）或 `test`（测试）。有线程时体为 `{"event","id","ts","thread":{"id","title","state","url"},"title","body"}`；没有线程时**不出现 `thread` 键**，改带顶层 `"url"`（绝对地址）。消费方应忽略不认识的 `event`。
 - ntfy：`POST <server>` JSON 发布 `{"topic","title","message","click","tags","priority"}`（`input` priority 4，其余 3）；有 `token` 时 `Authorization: Bearer`。Bark：`POST <server>/push` `{"device_key","title","body","url","group":"Oryn","level"}`，HTTP 200 且 `code == 200` 才算成功。
@@ -484,6 +507,8 @@ Sec-Fetch-Site 不存在：
 - Telegram：`getUpdates` 长轮询（不需要公网入站）；至多一个渠道、只接受绑定的那一个私聊（`/start <码>` 绑定，码 8 位、10 分钟）。`input` 且有选项时带 inline 按钮（`callback_data = "o:<deliveryID>:<序号>"`）；点按钮或回复通知作答待答请求，回复其它通知即发给该线程：线程 `working` 时发 `steer`，否则发 `prompt`（开启新回合，与 Web 输入区一致）；请求在别处被作答后撤回按钮。
 
 #### 推送上的作答按钮与撤回
+
+- 桌面操作请求（`desktop_ask_user`）必须打开对应线程或 Bot 电脑页处理。`kind` 或 `source` 为 `desktop_ask`，或问题和选项符合「桌面控制状态」约定时，Web Push / Android 推送不带 `actions`，站内通知不带 `quickAnswer`。旧通知点「完成」或「跳过」调用 `POST /api/v1/notifications/{id}/answer` 返回 `422 not_answerable`，不向线程发送作答，待答状态不变。Web Push 撤掉旧按钮并提示打开线程。
 
 - 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`；不含文字输入、密钥、多选、多题、表单与计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
@@ -6763,3 +6788,59 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 - **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。
+
+## T22：对话导出
+
+`GET /api/v1/threads/{id}/export?format=md|json|html` 使用网页会话或设备令牌，下载 UTF-8 附件 `<线程 ID>.<格式>`（`Content-Disposition: attachment`，`Cache-Control: no-store`）。不创建分享链接。线程不存在或为不可导出的协调对话时返回 `404 not_found`。
+
+- **范围**：同创建分享时的主会话活动分支，不含子 agent 或已撤销的分支。`mode=snapshot`（默认）和 `mode=live` 都只读请求时的分支，不持续推送。先按当前叶子确定分支，再用 `after < seq <= untilSeq` 截取；`after` 默认为 0，`untilSeq` 默认为当前 `last_seq`。非法格式、模式、负序号或显式上界小于下界返回 400。
+- **内容**：`md` 是用户和助手正文，工具调用以一行摘要显示，参数和结果节选（每条最多 4000 字符，超出标记截断）折叠在 `<details>` 里。`html` 是同样内容的离线单文件，不加载外部资源。`json` 是按分支顺序排列的原始 `Entry[]`，保留 `payload` 内所有字段，包括思考和工具详情，**未按公开分享规则清洗**。
+- **扫描**：按分享规则检查选中范围内的原始消息（包括工具参数、嵌套结果和未展示的节选余文），JSON 还检查非消息条目。发送前再检查文件字节；仅渲染后命中的位置用文件名作 `entryId`、`seq=0`。有命中时返回 `409 ThreadExportConflict`，在 `ShareScanConflict`（`code=secrets_found`）基础上增加 `scanToken` 和本次实际的 `untilSeq`，不返回附件。
+- **确认**：保持原请求参数不变，附加 `acknowledgeFindings=true&ackToken=<上次的 scanToken>`。服务端重新扫描，指纹绑定线程、格式、活动叶子、实际序号范围、内容及扫描结果。指纹缺失或不一致（如新增消息、切换分支、原地改写结果）仍返回 409，附最新扫描、指纹和上界；即使新分支没有命中也不会沿用旧确认。应展示新结果，不能自动循环确认。
+- **CLI**：`oryn thread export <id> --format md|json|html [-o 文件] [--yes]`，在 orb 外使用，默认写标准输出。`-o` 下载成功后才替换文件；`--yes` 只用本次命令首次扫描返回的指纹重试一次，版本变化则失败退出。
+- **Web**：从 `web/src/lib/thread-export.ts` 调用 `exportThread(threadId, options)`，`options` 包含 `format` 和可选的 `mode`、`after`、`untilSeq`。成功得到 `{ blob, filename }`，包括 JSON 也按附件处理。捕获错误后用 `isThreadExportConflict(error)` 收窄，展示 `error.body.scan` 和 `error.body.untilSeq`。用户确认后调用 `exportThread(threadId, { ...options, acknowledgeFindings: true, ackToken: error.body.scanToken })`，再次 409 时重新展示并等待确认；其余错误按通用 `ApiError` 处理。函数不会自动确认或触发保存。
+
+## 项目内容搜索（T27）
+
+- **当前工作区**：`GET /api/v1/orbs/{id}/fs/search?q=TODO&path=src` 转发到 orbd 的 `GET /fs/search`。搜索含未提交改动的文件，使用 `rg --json`，遵守 `.gitignore`。`root`（绝对路径或 `~/…`）和 `mount`（关联仓库挂载名）互斥，均省略时使用工作目录。`thread` 同文件接口，runner 必填。请求始终不唤醒 orb；未就绪返回 `409 orb_not_ready`，缺少 ripgrep 返回 `501 rg_unavailable`，子目录越界返回 `400 invalid_path`。
+- **项目镜像**：`GET /api/v1/projects/{id}/search?commit=main&q=TODO&path=src` 只读已有仓库，不克隆、不拉取、不访问 orb。`commit` 必填，按分支、标签、提交 SHA 解析后搜索该提交的文本文件。镜像未就绪返回 `409 repo_not_ready`，引用不存在返回 `404 ref_not_found`。
+- **共同参数**：`q` 必填，1–4096 个 Unicode 码点，不含换行或 NUL。默认按字面量、不区分大小写；`case=true` 区分大小写，`regex=true` 启用正则（工作区用 ripgrep 语法，镜像用 `git grep -E`）。`path` 为根下的相对子目录，用 `/` 分隔，不允许 `..` 段。`limit` 为所有文件合计的命中行数，默认 200，最小 1，超过 1000 按 1000 处理。取消请求会终止搜索，15 秒超时返回 `503 search_timeout`。
+- **响应**：`{"files":[{"path":"src/main.go","matches":[{"line":7,"col":4,"text":"// TODO"}]}],"truncated":false}`。路径相对所选根目录，包含 `path` 前缀。每个命中行只返回一次，行号和首个匹配在原行中的 UTF-8 字节列均从 1 开始。`text` 为去掉换行符的前 400 个 Unicode 码点，列可能在预览之外；只有存在更多命中行时 `truncated` 才为 `true`。没有命中时 `files` 为 `[]`。
+
+## T49：SQLite 只读浏览
+
+`GET /api/v1/orbs/{id}/fs/sqlite/{tables|schema|rows}` 只向在线 orbd 转发对应的 `GET /fs/sqlite/*`。orb 未就绪返回 `409 orb_not_ready`，不唤醒，也不从离线文件接口下载数据库。查询在 orb 内执行，不能提交 SQL，助手不能直接访问这三个接口。
+
+- `path` 必填，可相对选定目录，或用该目录内的绝对路径、`~/…`。默认目录是工作目录，可用 `root`（绝对路径或 `~/…`）或 `mount`（关联仓库名）指定，不能同时传。路径不能含 `..`，跟随符号链接后仍须在范围内。`thread` 与文件接口相同，runner 必填。
+- `tables` → `{"tables":["events"]}`。仅列普通用户表，不列视图、虚拟表、影子表和系统表。
+- `schema?table=events` → `{"columns":[{"name":"id","type":"INTEGER","notNull":false,"primaryKey":1}]}`。`type` 是声明类型，`notNull` 是列声明的约束，`primaryKey` 是复合主键中的序号（从 1 开始；非主键为 0）。
+- `rows?table=events&limit=100&offset=0&order=id%20desc` → `{"columns":["id"],"rows":[["42"]],"hasMore":false}`。`limit` 默认 100，范围 1–500；`offset` 默认 0，非负。`order` 可省略，提供时为完整列名、空格和 `asc` 或 `desc`。按原值排序再分页。表名、列名精确匹配。NULL 为 `null`，其他值为字符串；文本最多 4096 个 UTF-8 字节（含截断标记 `…`），二进制只显示 `<BLOB n 字节>`。响应达到大小限制时可能提前结束；`hasMore` 为真时按实际收到的行数递增 `offset`。不计总行数。
+- 每次请求独立打开只读连接（`mode=ro`、`query_only=1`、只读 VFS）。有 WAL 时在连接内重建索引，读取已提交的 WAL 数据，不创建或更新 `-shm`；无 WAL 数据时按 `immutable=1` 读取。不会恢复日志或锁定写者，非空回滚日志或检测到文件变化时返回 `409 sqlite_busy`。建议在数据库停止写入后重试；并发写入时不保证快照一致，跨页可能重复或漏行。
+- 绑定错误为 `400 bad_request`，参数或路径错误为 `400 invalid_request` / `invalid_path`，越出文件服务范围沿用文件接口的 403。表不存在返回 `404 table_not_found`，单行或元数据超预算返回 `413 too_large`，库不可读返回 `422 sqlite_error`。查询随请求取消，10 秒超时返回 `422 sqlite_timeout`。
+- Web 从 `web/src/lib/sqlite-api.ts` 调用 `sqliteTables(orbId, query, signal?)`、`sqliteSchema(orbId, query, signal?)`、`sqliteRows(orbId, query, signal?)`。`query` 用上述同名参数，切换文件、表或页时可用 `AbortController` 取消旧请求。
+
+## orb 进程占用排行（T50）
+
+- `GET /api/v1/orbs/{id}/proc/top?limit=10&sort=cpu` 通过 `fs` 流请求 orbd 的 `GET /proc/top`（hello 能力 `proc`）。不唤醒、不续期；未就绪返回 `409 orb_not_ready`。不在本机 runner、协调宿主或临时沙箱提供全机进程列表。
+- `limit` 默认为 10，超过 50 按 50 处理；`sort=cpu`（默认）或 `sort=rss`。非正整数或未知排序返回 400。按指定指标降序，同值按另一指标降序、PID 升序。
+- 每次请求间隔 1 秒读取两次 `/proc/<pid>/stat`，不在后台持续采样。`cpuPct` 是用户态和内核态时间增量除以实际间隔的百分比，单核占满为 100；新出现或 PID 被复用的进程记 0。`rssBytes` 是第二次采样的常驻内存字节数。已退出或无法读取的进程不列出。
+- 响应示例：`{"processes":[{"pid":42,"name":"node","owner":{"kind":"service","serviceName":"web"},"cpuPct":125,"rssBytes":67108864}]}`。只取内核进程名 `comm`，不返回命令行、参数或终端标题，没有显示参数的开关。
+- `owner` 沿父进程链归因：受管服务 `service` 带 `serviceName`；Core 主进程 `agent`、后台子进程 `background`、终端 `terminal` 带 `threadId`。能在 Core 的活跃终端列表中匹配的终端及后台命令另带 `terminalId`，列表未及时返回时根据控制终端区分子进程。其他进程为 `{"kind":"other"}`。
+- Web 调用 `getOrbProcTop(orbId, { sort: "rss", limit: 10 }, signal)`。一次调用只请求一份排行；关闭面板时取消请求并停止发起新请求。
+
+## Space 协调者的模型角色（modelRole）
+
+Space 协调者的 `create_thread` 有两个名字空间不同的参数，可以组合：
+
+|参数|含义|决定什么|
+|---|---|---|
+|`role`|子 Agent 配置（内置子 Agent 与 `agents/*.md`，不含被禁用的）|提示词、工具白名单、缺省模型与思考档位|
+|`modelRole`|模型角色：全局 `config.yml` 的 `cycleOrder`、`modelRoles` 的键或内置角色（`agentcfg.ParseKnownRoles`）|只决定模型，以 `oryn_select_model{role, startup:true}` 开场|
+
+- 模型：`modelRole` 或 `model` > 子 Agent 自带的模型（含 `task.agentModelOverrides`）> `default`。`modelRole` 与 `model` 同给 → `invalid_request`。
+- 思考档位：`thinkingLevel` > 子 Agent 的 `thinkingLevel` > 模型角色自带的档位（由 Core 应用，不写进线程参数）。
+- 未知的 `modelRole` → `invalid_request`，消息列出全部可选值。把模型角色名写进 `role` 同样 → `invalid_request`，并提示改用 `modelRole`；与模型角色同名的子 Agent 可以照常用 `role` 指定。
+- `set_schedule{mode: "new_thread"}` 的 `role` 就是模型角色，Space 协调者调用时与 `modelRole` 用同一个校验（`coord.checkModelRole`）。全局助手的 `set_schedule` 不校验角色是否存在。
+- 项目级 `config.yml` 里另加的角色不在可选值内。
+- 结果带 `modelRole`；操作记录的摘要以 `modelRole: <角色> · ` 开头。限速沿用 `create_thread`。
+- 系统提示词的「Model roles」一段按上述顺序列出角色、显示名（`modelTags.<role>.name`）与 `modelRoles.<role>` 的原始值。

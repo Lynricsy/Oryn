@@ -188,6 +188,12 @@ export default function FilesPanel({
 					renderError={renderError}
 					openPath={openPath}
 					onOpened={(n) => uiStore.getState().clearFileSel(threadId, n)}
+					// 停机预览没有 git：只在 orb 在线时请求（bg，不唤醒）
+					git={
+						orbId && !offline
+							? { sourceId: `orb:${orbId}`, orbId, threadId }
+							: undefined
+					}
 				/>
 			</div>
 		</div>

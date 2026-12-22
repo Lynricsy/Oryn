@@ -318,7 +318,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 		promptDraft !== null && promptDraft.trim() !== savedPrompt;
 	return (
 		<>
-			<Group title={t("assistantSettings.modelTitle")}>
+			<Group id="assistant-model" title={t("assistantSettings.modelTitle")}>
 				<div data-testid="assistant-model-card" className="contents">
 					<GroupList>
 						<GroupRow
@@ -442,7 +442,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 				<GroupNote>{t("assistantSettings.modelHint")}</GroupNote>
 				{putError("model")}
 			</Group>
-			<Group title={t("assistantSettings.promptTitle")}>
+			<Group id="assistant-prompt" title={t("assistantSettings.promptTitle")}>
 				<GroupPanel>
 					<div
 						data-testid="assistant-prompt-card"
@@ -514,6 +514,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 			<Group title={t("assistantSettings.turnTitlesTitle")}>
 				<GroupList>
 					<GroupRow
+						id="turn-titles"
 						icon="sparkle"
 						title={t("assistantSettings.turnTitles")}
 						meta={t("assistantSettings.turnTitlesHint")}
@@ -533,6 +534,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 			<Group title={t("assistantSettings.webMcpTitle")}>
 				<GroupList>
 					<GroupRow
+						id="web-access"
 						icon="globe"
 						title={t("assistantSettings.webAccess")}
 						meta={t("assistantSettings.webHint")}
@@ -596,7 +598,10 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 				)}
 			</Group>
 			<ResearchCard />
-			<Group title={t("assistantSettings.computerTitle")}>
+			<Group
+				id="assistant-computer"
+				title={t("assistantSettings.computerTitle")}
+			>
 				<GroupList>
 					<GroupRow
 						icon="box"

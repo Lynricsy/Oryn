@@ -78,6 +78,7 @@ function LearningGroup(): ReactNode {
 	};
 	return (
 		<Group
+			id="phrases"
 			title={t("composerSettings.title")}
 			action={put.isPending || clear.isPending ? <Spinner /> : undefined}
 		>

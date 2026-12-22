@@ -57,6 +57,7 @@ import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
+import { useRegisterActions } from "../lib/actions";
 
 // 仅在首页实际添加附件时按需加载附件条（内含 ~396KB 文件图标表与灯箱）
 const LazyAttachmentStrip = lazy(() =>
@@ -701,21 +702,14 @@ export function HomePage(): ReactNode {
 		setRailNote(undefined);
 		choose({ kind: "role", role: slot.id });
 	};
-	const cycleRef = useRef(cycleTarget);
-	cycleRef.current = cycleTarget;
-	// Ctrl+P / Shift+Ctrl+P（mac ⌘P）：轮换新对话的 role，并屏蔽浏览器的打印
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-			if (e.key.toLowerCase() !== "p" && e.code !== "KeyP") return;
-			e.preventDefault();
-			// 对话框打开时只屏蔽打印，不切换
-			if (uiStore.getState().dialog) return;
-			cycleRef.current(e.shiftKey ? -1 : 1);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, []);
+	useRegisterActions({
+		roleNext: () => {
+			if (!uiStore.getState().dialog) cycleTarget(1);
+		},
+		rolePrev: () => {
+			if (!uiStore.getState().dialog) cycleTarget(-1);
+		},
+	});
 	// 执行位置、项目、Profile 三个胶囊：hidden（不在 DOM 里）→ shown → leaving（FADE_MS 淡出后回到 hidden）
 	const [pillsPhase, setPillsPhase] = useState<Phase>(
 		assistantTarget ? "hidden" : "shown",

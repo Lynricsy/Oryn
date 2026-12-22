@@ -55,6 +55,7 @@ export function ResearchCard(): ReactNode {
 	const [proactive, setProactive] = useState(false);
 	return (
 		<Group
+			id="research"
 			title={t("settings.research.title")}
 			action={
 				<Menu

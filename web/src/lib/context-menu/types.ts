@@ -67,6 +67,8 @@ export interface SelectionContext {
 	quote?: () => void;
 	/** 给出时菜单里有「引用到输入框」，返回要插入草稿的文本 */
 	insert?: () => string;
+	/** 登记方自己的动作（diff / 文件预览的精确引用、行评论），排在 AI 动作之后成一组 */
+	actions?: MenuItem[];
 }
 
 export interface ContextRequest {

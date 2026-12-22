@@ -354,6 +354,7 @@ function ProvidersGroup(): ReactNode {
 	};
 	return (
 		<Group
+			id="providers"
 			title={t("providers.title")}
 			action={
 				<>
@@ -508,6 +509,7 @@ function RunnersGroup(): ReactNode {
 	};
 	return (
 		<Group
+			id="runners"
 			title={t("runner.title")}
 			action={
 				<Button size="sm" icon="plus" onClick={() => setCreating(true)}>

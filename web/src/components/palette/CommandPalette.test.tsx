@@ -10,8 +10,11 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { artifactQk } from "../../api/artifact-queries";
 import type { Schemas, Thread } from "../../api/client";
+import { actionById, resetKeymap, setBinding } from "../../lib/actions";
 import { host } from "../../lib/host";
 import { indexStore } from "../../state/stores";
+import { themeStore } from "../../state/theme";
+import { useAppActions } from "../layout/useAppActions";
 import { revealWhenReady } from "../transcript/reveal";
 import { CommandPalette } from "./CommandPalette";
 import { openPalette, paletteStore } from "./palette-state";
@@ -81,6 +84,7 @@ const ARTIFACTS: Schemas["Artifact"][] = [
 ];
 
 function Where() {
+	useAppActions();
 	const loc = useLocation();
 	return <p data-testid="where">{loc.pathname}</p>;
 }
@@ -146,6 +150,27 @@ describe("CommandPalette", () => {
 		fireEvent.keyDown(input(), { key: "Enter" });
 		expect(where()).toBe("/t/T-2");
 		expect(paletteStore.getState().open).toBe(false);
+	});
+
+	it("操作显示改后的键位，切换外观不关面板；不在对话中不出现线程动作", () => {
+		const theme = actionById("theme");
+		const initial = themeStore.getState().mode;
+		setBinding(theme, [{ key: "j", code: "KeyJ", mod: true }]);
+		try {
+			mount();
+			expect(screen.queryByRole("option", { name: /中止当前运行/ })).toBeNull();
+			type("theme");
+			const row = screen.getByRole("option", { name: /切换外观/ });
+			expect(row).toHaveTextContent("Ctrl+J");
+			fireEvent.click(row);
+			expect(themeStore.getState().mode).not.toBe(initial);
+			expect(paletteStore.getState().open).toBe(true);
+		} finally {
+			act(() => {
+				resetKeymap();
+				themeStore.getState().setMode(initial);
+			});
+		}
 	});
 
 	it("输入法组字期间的 Enter 与方向键不处理", () => {

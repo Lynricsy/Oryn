@@ -49,7 +49,10 @@ function viewingThreadOf(n: AppNotification): boolean {
 	);
 }
 
-export type AppNotification = Schemas["Notification"];
+export type AppNotification = Schemas["Notification"] & {
+	/** 本地已作答，等待服务端确认。记录提交时的等待轮次；无对应工作线程时为 null。 */
+	localAnswerFor?: number | null;
+};
 
 export const TOAST_MS = 6_000;
 const LIST_LIMIT = 50;
@@ -97,10 +100,13 @@ export interface NotificationsState {
 	onNotification(n: AppNotification): void;
 	onRead(target?: ReadTarget): void;
 	/**
-	 * input 通知对应的请求已解决（WS `notifications.resolved`，或本页作答成功 / 得到 409）：记 `resolvedAt`、去掉 `quickAnswer`。
+	 * WS `notifications.resolved` 传服务端解决时间；本页作答成功 / 得到 409 只标记作答轮次。两者都去掉快答入口。
 	 * 同样递增 readGeneration：在途的 load() 应答可能早于解决，丢弃后重取。
 	 */
-	onResolved(ids: readonly string[], at: number): void;
+	onResolved(
+		ids: readonly string[],
+		resolution: number | { localAnswerFor: number | null },
+	): void;
 	markRead(target?: ReadTarget): Promise<void>;
 	dismissToast(id: string): void;
 	setPushActive(on: boolean): void;
@@ -265,13 +271,17 @@ export const notificationsStore = createStore<NotificationsState>(
 				)
 					showSystemNotification(n);
 			},
-			onResolved: (ids, at) => {
+			onResolved: (ids, resolution) => {
 				readGeneration++;
 				const hit = new Set(ids);
+				const patch =
+					typeof resolution === "number"
+						? { resolvedAt: resolution, localAnswerFor: undefined }
+						: resolution;
 				set({
 					items: get().items.map((n) =>
-						hit.has(n.id) && !n.resolvedAt
-							? { ...n, resolvedAt: at, quickAnswer: undefined }
+						hit.has(n.id) && n.resolvedAt === undefined
+							? { ...n, ...patch, quickAnswer: undefined }
 							: n,
 					),
 				});

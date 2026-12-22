@@ -6038,7 +6038,62 @@ const VIEW_HTML = {
 	libs: ["chartjs"],
 };
 
+/** 代码、补丁、JSON 与一个客户端不认识的块（降级成文字）。 */
+const VIEW_CODE = {
+	title: "重试间隔改为指数退避",
+	icon: "pullRequest",
+	blocks: [
+		{ type: "text", text: "失败后的等待时间按次数翻倍，最长 30 秒。" },
+		{
+			type: "code",
+			language: "ts",
+			code: 'export function backoff(attempt: number): number {\n\tconst base = 500 * 2 ** attempt;\n\t// 上限 30 秒\n\treturn Math.min(base, 30_000);\n}\n\nconsole.log(backoff(3)); // "4000"',
+		},
+		{
+			type: "diff",
+			patch:
+				"--- a/src/net/retry.ts\n+++ b/src/net/retry.ts\n@@ -12,7 +12,8 @@ export async function withRetry<T>(run: () => Promise<T>) {\n \tfor (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {\n \t\ttry {\n \t\t\treturn await run();\n-\t\t} catch {\n-\t\t\tawait sleep(1000);\n+\t\t} catch (err) {\n+\t\t\tif (!isTransient(err)) throw err;\n+\t\t\tawait sleep(backoff(attempt)); // 之前固定等 1 秒，服务恢复前会把同一批请求同时打回去\n \t\t}\n \t}\n",
+		},
+		{
+			type: "json",
+			value: {
+				service: "gateway",
+				retry: {
+					maxAttempts: 5,
+					baseMs: 500,
+					capMs: 30000,
+					transient: ["ECONNRESET", "ETIMEDOUT", "502", "503", "504"],
+				},
+				lastRun: {
+					ok: true,
+					attempts: [
+						{ at: "10:02:11", status: 503, waitedMs: 500 },
+						{ at: "10:02:12", status: 503, waitedMs: 1000 },
+						{ at: "10:02:13", status: 200, waitedMs: 0 },
+					],
+				},
+			},
+			collapsedDepth: 2,
+		},
+		{
+			type: "checklist",
+			title: "合并前",
+			items: [
+				{ label: "补上 502 / 503 的单测", checked: true },
+				{ label: "在 staging 观察一天", checked: false },
+			],
+		},
+	],
+};
+
 const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
+	{
+		id: "toolu_zoo_view_code",
+		name: "render_ui",
+		args: VIEW_CODE,
+		text: VIEW_RENDERED,
+		details: viewRendered(VIEW_CODE),
+	},
 	{
 		id: "toolu_zoo_view_dash",
 		name: "render_ui",

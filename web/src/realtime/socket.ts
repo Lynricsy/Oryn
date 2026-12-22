@@ -1,6 +1,6 @@
 /**
  * 客户端 WebSocket（计划 C3）：票据 → `/api/v1/ws?ticket=`；断线指数退避重连（0.5s→15s），
- * 重连后重发 `focus` 与各线程 `sub{afterSeq}` 补拉；`cmd` 以客户端 id 关联 `res`；
+ * 重连后先报 `presence`，再重发 `focus` 与各线程 `sub{afterSeq}` 补拉；`cmd` 以客户端 id 关联 `res`；
  * 收到的线程消息按动画帧批量写入线程 store，避免流式时逐帧重渲染。
  * 终端（M3）：四种 `terminal_*` 帧不进 reducer，直接交给 `terminalHub`；`term.watch` 开关按线程记住，重连后重发；
  * `term.lagged` / `term.resized` 转给 `terminalHub`。
@@ -51,6 +51,7 @@ import {
 	type OmpFrame,
 	snapshotEffects,
 } from "../state/thread-reducer";
+import { uiOpenStore } from "../state/ui-open";
 
 export class OmpCommandError extends Error {
 	readonly code: string;
@@ -118,6 +119,9 @@ const TERMINAL_FRAMES: Record<string, true> = {
 	terminal_closed: true,
 };
 const PING_INTERVAL_MS = 25_000;
+const PRESENCE_INPUTS = ["pointerdown", "keydown", "wheel", "touchstart"];
+const PRESENCE_THROTTLE_MS = 15_000;
+const PRESENCE_IDLE_MS = 60_000;
 /** 心跳间隔的实际墙钟跨度超过此值时判定经历过系统休眠 / 冻结，立即走快速探活而不必再等 25s。 */
 const SLEEP_JUMP_MS = PING_INTERVAL_MS + 10_000;
 /** 回前台 / 恢复联网时若距上次收到服务端消息超过此值，立即发 ping 并在 `WAKE_PROBE_TIMEOUT_MS` 内验证连接存活。 */
@@ -182,6 +186,11 @@ export class RealtimeClient {
 	private focused: string | null = null;
 	/** 最近一次发出的 focus（`undefined` = 本连接尚未发过）。 */
 	private sentFocus: string | null | undefined = undefined;
+	/** null 表示窗口失焦或在后台；前台用墙钟截止时间，断线、休眠不会延长在场。 */
+	private activeUntil: number | null = null;
+	private nextPresenceAt = 0;
+	private presenceThrottle: Timer | undefined;
+	private presenceIdle: Timer | undefined;
 	/** 取消前台变化与系统唤醒监听（连接期间有效）。 */
 	private offForeground: (() => void) | null = null;
 	private offWake: (() => void) | null = null;
@@ -732,8 +741,9 @@ export class RealtimeClient {
 	}
 
 	private readonly onVisibility = () => {
-		this.sendFocus(false);
 		if (this.closedByUser) return;
+		this.updatePresence();
+		this.sendFocus(false);
 		if (!host.isForeground()) {
 			// 标签切到后台时把挂起的 rAF 写入切到 250ms 后台计时器，避免消息在队列里滞留到回前台（WS1-07）
 			this.rescheduleFlushForHidden();
@@ -762,8 +772,55 @@ export class RealtimeClient {
 		this.onWake(true);
 	};
 
-	private readonly onWindowFocus = () => {
+	private readonly onWindowFocus = (event: Event) => {
+		// pageshow 也会触发探活，但不能因此把空闲窗口算作有人在看。
+		if (event.type === "focus") this.updatePresence(true);
 		this.onWake(false);
+	};
+
+	private readonly onWindowBlur = () => {
+		this.updatePresence(false);
+	};
+
+	/** 前台变化由 host 汇总标签页和壳的可见性；移动壳回前台时 WebView 不一定获得键盘焦点。 */
+	private updatePresence(focused = !!host.mobile || document.hasFocus()) {
+		this.activeUntil =
+			focused && host.isForeground() ? Date.now() + PRESENCE_IDLE_MS : null;
+		this.sendPresence();
+	}
+
+	/** 只记输入时刻。节流窗口内合并到末尾补报，避免服务端比最后一次输入提前判定空闲。 */
+	private readonly onPresenceInput = () => {
+		if (this.activeUntil === null) return;
+		const now = Date.now();
+		this.activeUntil = now + PRESENCE_IDLE_MS;
+		if (this.presenceThrottle !== undefined || !this.ws) return;
+		const delay = this.nextPresenceAt - now;
+		if (delay <= 0) {
+			this.sendPresence();
+			return;
+		}
+		clearTimeout(this.presenceIdle);
+		this.presenceThrottle = setTimeout(this.sendPresence, delay);
+	};
+
+	private clearPresenceTimers() {
+		clearTimeout(this.presenceIdle);
+		clearTimeout(this.presenceThrottle);
+		this.presenceIdle = undefined;
+		this.presenceThrottle = undefined;
+	}
+
+	private readonly sendPresence = () => {
+		this.clearPresenceTimers();
+		if (this.ws?.readyState !== WebSocket.OPEN) return;
+		const now = Date.now();
+		const remaining = (this.activeUntil ?? 0) - now;
+		const active = remaining > 0 && host.isForeground();
+		const surface = host.mobile ? "mobile" : host.desktop ? "desktop" : "web";
+		this.send({ type: "presence", active, surface });
+		this.nextPresenceAt = active ? now + PRESENCE_THROTTLE_MS : 0;
+		if (active) this.presenceIdle = setTimeout(this.sendPresence, remaining);
 	};
 
 	/**
@@ -884,6 +941,7 @@ export class RealtimeClient {
 		this.suspendTimer = null;
 		this.suspended = false;
 		this.dropConnection();
+		uiOpenStore.getState().reset();
 	}
 
 	/** 连接作废时的统一清理：停 ping、放开连接引用、丢掉待执行的副作用。在途命令留到重连后用同一个幂等键重发
@@ -893,6 +951,7 @@ export class RealtimeClient {
 			this.ws = null;
 			this.sentFocus = undefined;
 		}
+		this.clearPresenceTimers();
 		clearInterval(this.pingTimer);
 		this.pingTimer = undefined;
 		clearTimeout(this.stableTimer);
@@ -1002,6 +1061,8 @@ export class RealtimeClient {
 			this.openCount++;
 			this.lastActivityAt = Date.now();
 			this.lastPingTickAt = this.lastActivityAt;
+			// 对外发布 open 之前先报在场，避免同步监听者发出的 focus 被按旧客户端处理。
+			this.sendPresence();
 			connectionStore.setState({ status: "open", lastError: undefined });
 			this.stableTimer = setTimeout(() => {
 				this.stableTimer = undefined;
@@ -1143,12 +1204,23 @@ export class RealtimeClient {
 			window.addEventListener("online", this.onOnline);
 			window.addEventListener("focus", this.onWindowFocus);
 			window.addEventListener("pageshow", this.onWindowFocus);
+			window.addEventListener("blur", this.onWindowBlur);
+			for (const input of PRESENCE_INPUTS)
+				window.addEventListener(input, this.onPresenceInput, {
+					capture: true,
+					passive: true,
+				});
+			this.updatePresence();
 			this.networkBound = true;
 		} else if (!on && this.networkBound) {
 			window.removeEventListener("offline", this.onOffline);
 			window.removeEventListener("online", this.onOnline);
 			window.removeEventListener("focus", this.onWindowFocus);
 			window.removeEventListener("pageshow", this.onWindowFocus);
+			window.removeEventListener("blur", this.onWindowBlur);
+			for (const input of PRESENCE_INPUTS)
+				window.removeEventListener(input, this.onPresenceInput, true);
+			this.activeUntil = null;
 			this.networkBound = false;
 		}
 	}
@@ -1517,6 +1589,9 @@ export class RealtimeClient {
 			}
 			case "notification":
 				notificationsStore.getState().onNotification(msg.notification);
+				return;
+			case "ui_open":
+				uiOpenStore.getState().onUiOpen(msg);
 				return;
 			case "schedules.changed":
 				this.emitSchedulesChanged();

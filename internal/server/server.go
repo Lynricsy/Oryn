@@ -581,7 +581,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Artifacts.RegisterOrbMethod(s.Orbs, s.LibrarySync)
 	s.Notify, err = notify.New(notify.Config{
 		PublicURL: cfg.PublicURL, DataDir: cfg.DataDir, Box: box, DoneDelay: notifyDoneDelay, InputDelay: notifyInputDelay,
-		Gateway: notify.GatewayConfig{Origin: cfg.Push.Gateway.URL},
+		Gateway:  notify.GatewayConfig{Origin: cfg.Push.Gateway.URL},
+		Presence: &s.Threads.Presence,
 		// M46：主人正打开着的房间不发通知
 		RoomWatched: s.Hub.RoomWatched,
 	}, s.Store, s.Threads, s.Hub)
@@ -612,6 +613,7 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL: cfg.PublicURL, Box: box,
 	}, s.Store, s.Threads, s.Orbs, s.Notify)
 	s.Coord = coord.New(coord.Config{Now: scheduleNow, AfterFunc: scheduleAfterFunc, Model: cfg.Coordinator.Model, PublicURL: cfg.PublicURL,
+		Watching: s.Notify.Watching, OpenInApp: s.Hub.OpenInApp,
 		MCPToken: mcpToken, ResearchMCPToken: researchToken, KeepWarm: coord.KeepWarmEvery},
 		s.Store, s.Threads, s.Orbs, s.Host, s.Schedules)
 	s.Coord.SetLibrary(s.Library, s.LibrarySync)

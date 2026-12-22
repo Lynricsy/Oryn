@@ -1070,6 +1070,31 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoRefList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/search:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: searchProjectFiles
+      summary: 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
+      parameters:
+        - name: commit
+          in: query
+          required: true
+          description: 提交 SHA、分支名或标签名
+          schema: { type: string, minLength: 1 }
+        - { $ref: '#/components/parameters/ContentSearchQuery' }
+        - { $ref: '#/components/parameters/ContentSearchRegex' }
+        - { $ref: '#/components/parameters/ContentSearchCase' }
+        - { $ref: '#/components/parameters/ContentSearchPath' }
+        - { $ref: '#/components/parameters/ContentSearchLimit' }
+      responses:
+        '200':
+          description: 指定提交中的命中行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentSearchResult' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/commits:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -2260,6 +2285,68 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadRefsResolveResult' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/export:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: exportThread
+      summary: 下载工作线程当前活动分支的对话
+      description: |
+        按分享的主会话活动分支取一次快照，再按 `after < seq <= untilSeq` 过滤，不创建公开分享。
+        Markdown 和离线 HTML 含用户与助手正文、工具参数和结果节选；JSON 为未做公开过滤的 Entry 数组。
+        扫描所选内容和最终文件，未确认的命中返回 409。工作线程不存在或不可导出时返回 404。
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [md, json, html]
+            x-enum-varnames: [ThreadExportMarkdown, ThreadExportJSON, ThreadExportHTML]
+        - name: mode
+          in: query
+          description: 沿用分享的范围模式。单次下载两种模式都截至请求时的活动叶子，默认 snapshot。
+          schema: { $ref: '#/components/schemas/ShareMode' }
+        - name: after
+          in: query
+          description: 不含此序号
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: untilSeq
+          in: query
+          description: 包含此序号，默认线程当前 last_seq
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: acknowledgeFindings
+          in: query
+          description: 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。
+          schema: { type: boolean, default: false }
+        - name: ackToken
+          in: query
+          description: 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。
+          schema: { type: string }
+      responses:
+        '200':
+          description: UTF-8 对话附件
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: 附件名为线程 ID 加格式扩展名
+          content:
+            text/markdown:
+              schema: { type: string }
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Entry' }
+        '409':
+          description: 检测到疑似密钥，或确认指纹缺失、过期。须重新检查本次扫描结果。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadExportConflict' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/threads/{id}/shares:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -2507,6 +2594,34 @@ paths:
               schema: { $ref: '#/components/schemas/OrbMetrics' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/orbs/{id}/proc/top:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+    get:
+      tags: [orbs]
+      operationId: getOrbProcTop
+      summary: 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+      description: 只返回进程名，不含命令行或参数。按选定指标降序，同值按另一指标降序、PID 升序。未就绪返回 409 orb_not_ready。
+      parameters:
+        - name: limit
+          in: query
+          description: 返回条数，超过 50 按 50 处理
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [cpu, rss]
+            x-enum-varnames: [OrbProcSortCPU, OrbProcSortRSS]
+            default: cpu
+      responses:
+        '200':
+          description: 两次采样间的 CPU 占用与末次常驻内存
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrbProcTop' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/orbs/{id}/setup-runs:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -2559,6 +2674,33 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FsRoots' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/search:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: searchOrbFiles
+      summary: 搜索当前工作区（含未提交内容），不唤醒 orb
+      description: '遵守 `.gitignore`。未就绪 → 409 `orb_not_ready`，未安装 rg → 501 `rg_unavailable`。'
+      parameters:
+        - { $ref: '#/components/parameters/GitRootQuery' }
+        - name: mount
+          in: query
+          description: 关联仓库挂载名，与 root 互斥
+          schema: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
+        - { $ref: '#/components/parameters/ContentSearchQuery' }
+        - { $ref: '#/components/parameters/ContentSearchRegex' }
+        - { $ref: '#/components/parameters/ContentSearchCase' }
+        - { $ref: '#/components/parameters/ContentSearchPath' }
+        - { $ref: '#/components/parameters/ContentSearchLimit' }
+      responses:
+        '200':
+          description: 工作区中的命中行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentSearchResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/fs/list:
     parameters:
@@ -2668,6 +2810,85 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FsEntry' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/sqlite/tables:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+      - { $ref: '#/components/parameters/SQLiteRootQuery' }
+      - { $ref: '#/components/parameters/SQLiteMountQuery' }
+      - { $ref: '#/components/parameters/SQLitePathQuery' }
+    get:
+      tags: [orbs]
+      operationId: listOrbSQLiteTables
+      summary: 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+      description: |
+        SQLite 预览只经在线 orbd 的只读 VFS，不接受 SQL，不唤醒 orb、不计用户交互。查询限时 10 秒，随请求取消。
+        参数绑定失败 → 400 `bad_request`；参数或路径无效 → 400 `invalid_request` / `invalid_path`。
+        orb 未就绪 → 409 `orb_not_ready`；数据库变动或有待恢复的回滚日志 → 409 `sqlite_busy`；
+        结果过大 → 413 `too_large`；读取失败或超时 → 422 `sqlite_error` / `sqlite_timeout`。
+      responses:
+        '200':
+          description: 用户表名
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SQLiteTables' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/sqlite/schema:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+      - { $ref: '#/components/parameters/SQLiteRootQuery' }
+      - { $ref: '#/components/parameters/SQLiteMountQuery' }
+      - { $ref: '#/components/parameters/SQLitePathQuery' }
+      - { $ref: '#/components/parameters/SQLiteTableQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbSQLiteSchema
+      summary: 读取 SQLite 表的列信息
+      description: 同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+      responses:
+        '200':
+          description: 列信息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SQLiteSchema' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/fs/sqlite/rows:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+      - { $ref: '#/components/parameters/SQLiteRootQuery' }
+      - { $ref: '#/components/parameters/SQLiteMountQuery' }
+      - { $ref: '#/components/parameters/SQLitePathQuery' }
+      - { $ref: '#/components/parameters/SQLiteTableQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbSQLiteRows
+      summary: 分页读取 SQLite 表的行，可按一列排序
+      description: |
+        同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+        结果大小受限，一页可能不足 `limit` 行；`hasMore` 为真时，下一页用 `offset + rows.length`。
+        分页请求之间不共享快照，数据变动可能导致行重复或遗漏。
+      parameters:
+        - name: limit
+          in: query
+          description: 最多返回的行数；超出范围 → 400 `invalid_request`
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          description: 跳过的行数
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: order
+          in: query
+          description: '`<列名> asc` 或 `<列名> desc`；列名可含空格，不接受 SQL 表达式'
+          schema: { type: string }
+      responses:
+        '200':
+          description: 一页数据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SQLiteRows' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/fs/mkdir:
     parameters:
@@ -2808,6 +3029,7 @@ paths:
         - { $ref: '#/components/parameters/GitBaseQuery' }
         - { $ref: '#/components/parameters/GitDiffPathQuery' }
         - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
         - { $ref: '#/components/parameters/OrbBackgroundQuery' }
       responses:
         '200':
@@ -2815,6 +3037,38 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GitFileDiff' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/snapshot-diff:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbGitSnapshotDiff
+      summary: 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+      description: |
+        不读当前工作区，不唤醒 orb。参数错误 → 400，orb 未就绪 → 409 `orb_not_ready`。
+        未拍、快照不完整或已清理等情况返回 200，`available=false` 并带 `reason`。
+      parameters:
+        - { $ref: '#/components/parameters/GitRootQuery' }
+        - { $ref: '#/components/parameters/GitMountQuery' }
+        - name: turn
+          in: query
+          required: true
+          description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - name: path
+          in: query
+          description: 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+        - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
+      responses:
+        '200':
+          description: 快照对比结果或不可用原因
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitSnapshotDiff' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/git/commits:
     parameters:
@@ -12310,6 +12564,28 @@ components:
         orb 内路径：绝对路径或 `~/…`；跟随符号链接后必须位于 `$HOME` 之下（否则 403 `outside_home`）。响应中的路径一律为绝对路径。
         runner 的 orb（M11b）：范围改为 `thread` 线程的工作目录（越界 → 403 `dir_not_served`）。
       schema: { type: string, minLength: 1, maxLength: 4096 }
+    SQLiteRootQuery:
+      name: root
+      in: query
+      description: 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥
+      schema: { type: string, maxLength: 4096 }
+    SQLiteMountQuery:
+      name: mount
+      in: query
+      description: 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥
+      schema: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,39}$' }
+    SQLitePathQuery:
+      name: path
+      in: query
+      required: true
+      description: SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段
+      schema: { type: string, minLength: 1, maxLength: 4096 }
+    SQLiteTableQuery:
+      name: table
+      in: query
+      required: true
+      description: '`listOrbSQLiteTables` 返回的表名，须精确匹配'
+      schema: { type: string, minLength: 1 }
     OrbBackgroundQuery:
       name: bg
       in: query
@@ -12332,6 +12608,32 @@ components:
         控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
         runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
       schema: { $ref: '#/components/schemas/ThreadId' }
+    ContentSearchQuery:
+      name: q
+      in: query
+      required: true
+      description: 非空单行查询词
+      schema: { type: string, minLength: 1, maxLength: 4096 }
+    ContentSearchRegex:
+      name: regex
+      in: query
+      description: 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则）
+      schema: { type: boolean, default: false }
+    ContentSearchCase:
+      name: case
+      in: query
+      description: 区分大小写
+      schema: { type: boolean, default: false }
+    ContentSearchPath:
+      name: path
+      in: query
+      description: 相对根目录的子目录，以 / 分隔，不含 .. 段
+      schema: { type: string, maxLength: 4096 }
+    ContentSearchLimit:
+      name: limit
+      in: query
+      description: 全部文件合计的命中行数上限，超过 1000 按 1000 处理
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
     GitRootQuery:
       name: root
       in: query
@@ -12374,6 +12676,11 @@ components:
       in: query
       description: 重命名 / 复制前的路径（`GitFileChange.oldPath`）
       schema: { type: string, maxLength: 4096 }
+    GitDiffContextQuery:
+      name: context
+      in: query
+      description: unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+      schema: { type: integer, minimum: 0, maximum: 200, default: 3 }
     RepoRefQuery:
       name: ref
       in: query
@@ -21991,6 +22298,36 @@ components:
           description: 未计入 memUsedMB 的可回收页缓存（cgroup 为 memory.stat 的 inactive_file，/proc 为 MemAvailable − MemFree）。旧 orbd 不上报
         netRxBytes: { type: integer, format: int64 }
         netTxBytes: { type: integer, format: int64 }
+    OrbProcessOwner:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [service, agent, background, terminal, other]
+          x-enum-varnames: [OrbProcService, OrbProcAgent, OrbProcBackground, OrbProcTerminal, OrbProcOther]
+          description: 受管服务、Core 主进程、Core 后台子进程、终端、其他
+        serviceName: { type: string, description: 受管服务名 }
+        threadId: { type: string, description: 所属 Core 线程 }
+        terminalId: { type: string, description: Core 可识别的终端或后台命令 ID }
+    OrbProcess:
+      type: object
+      required: [pid, name, owner, cpuPct, rssBytes]
+      properties:
+        pid: { type: integer, minimum: 1 }
+        name: { type: string, description: 内核 comm，不含命令行参数 }
+        owner: { $ref: '#/components/schemas/OrbProcessOwner' }
+        cpuPct: { type: number, minimum: 0, description: 单核占满为 100，多核可超过 100 }
+        rssBytes: { type: integer, format: int64, minimum: 0, description: 常驻内存字节数 }
+    OrbProcTop:
+      type: object
+      required: [processes]
+      properties:
+        processes:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/OrbProcess' }
+
     OrbMetrics:
       type: object
       required: [orbId, step, samples]
@@ -23425,6 +23762,31 @@ components:
       properties:
         mountName: { type: string }
         path: { type: string, description: 绝对路径 }
+    ContentSearchResult:
+      type: object
+      required: [files, truncated]
+      properties:
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/ContentSearchFile' }
+        truncated:
+          type: boolean
+          description: 还有命中行未返回
+    ContentSearchFile:
+      type: object
+      required: [path, matches]
+      properties:
+        path: { type: string, description: 相对搜索根目录的文件路径（含指定的子目录） }
+        matches:
+          type: array
+          items: { $ref: '#/components/schemas/ContentSearchMatch' }
+    ContentSearchMatch:
+      type: object
+      required: [line, col, text]
+      properties:
+        line: { type: integer, minimum: 1, description: 行号 }
+        col: { type: integer, minimum: 1, description: 首个匹配在原行的 UTF-8 字节列（从 1 开始） }
+        text: { type: string, maxLength: 400, description: 行首至多 400 个 Unicode 码点，不含换行符 }
     FsEntry:
       type: object
       required: [path, name, type, size, mtime, mode]
@@ -23492,6 +23854,47 @@ components:
           type: boolean
           default: false
           description: 目标已存在时是否替换
+    SQLiteTables:
+      type: object
+      required: [tables]
+      properties:
+        tables:
+          type: array
+          items: { type: string }
+    SQLiteSchema:
+      type: object
+      required: [columns]
+      properties:
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/SQLiteColumn' }
+    SQLiteColumn:
+      type: object
+      required: [name, type, notNull, primaryKey]
+      properties:
+        name: { type: string }
+        type: { type: string, description: 声明类型 }
+        notNull: { type: boolean }
+        primaryKey: { type: integer, minimum: 0, description: 主键中的顺序（从 1 开始），非主键列为 0 }
+    SQLiteRows:
+      type: object
+      required: [columns, rows, hasMore]
+      properties:
+        columns:
+          type: array
+          items: { type: string }
+        rows:
+          type: array
+          maxItems: 500
+          description: |
+            单元格按 `columns` 排列。NULL 保留为 `null`，数字用字符串显示以免丢失精度，BLOB 显示为 `<BLOB n 字节>`。
+            文本最多 4096 个 UTF-8 字节（截断时含末尾的 `…`）。
+          items:
+            type: array
+            items: { type: string, nullable: true }
+        hasMore:
+          type: boolean
+          description: 是否还有下一页
     GitScope:
       type: string
       description: |
@@ -23525,6 +23928,9 @@ components:
         oldPath:
           type: string
           description: 重命名 / 复制前的路径
+        contentVersion:
+          type: string
+          description: orb 比较范围当前侧的完整 Git blob ID。工作区轻量查询、删除或无法可靠确定时省略；缺失不表示内容相同。
         status:
           type: string
           enum: [added, modified, deleted, renamed, copied, typechange, untracked, conflicted]
@@ -23575,16 +23981,44 @@ components:
       properties:
         path: { type: string }
         oldPath: { type: string }
+        contentVersion:
+          type: string
+          description: 与 orb GitFileChange 同义的当前侧 Git blob ID，不依赖 patch。删除或无法可靠确定时省略。
         kind:
           type: string
           description: '`text` 有 patch；`binary` 二进制（patch 为空）；`large` 未跟踪且 >4MiB（patch 为空）'
           enum: [text, binary, large]
         patch:
           type: string
-          description: unified diff（`-U3`），≤1MiB
+          description: unified diff（默认 `-U3`），≤1MiB
         truncated:
           type: boolean
           description: patch 超过 1MiB，在最后一个换行处截断
+    GitSnapshotReason:
+      type: string
+      description: |
+        `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+        `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error]
+      x-enum-varnames: [GitSnapshotMissing, GitSnapshotIncomplete, GitSnapshotTimeout, GitSnapshotTooManyFiles, GitSnapshotMisaligned, GitSnapshotGitError]
+    GitSnapshotDiff:
+      type: object
+      required: [available]
+      description: |
+        不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
+        和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
+      properties:
+        available: { type: boolean }
+        reason: { $ref: '#/components/schemas/GitSnapshotReason' }
+        files:
+          type: array
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/GitFileChange' }
+          x-go-type-skip-optional-pointer: false
+        truncated:
+          type: boolean
+          description: 文件列表是否截断
+        diff: { $ref: '#/components/schemas/GitFileDiff' }
     GitCommit:
       type: object
       required: [sha, shortSha, subject, authorName, authorEmail, ts]
@@ -23795,15 +24229,29 @@ components:
         truncated:
           type: boolean
           description: 命中超过 200 项，只返回前 200 项
+    ThreadExportConflict:
+      allOf:
+        - $ref: '#/components/schemas/ShareScanConflict'
+        - type: object
+          required: [scanToken, untilSeq]
+          properties:
+            scanToken:
+              type: string
+              description: 本次导出的不透明确认指纹，重试时原样传给 ackToken
+            untilSeq:
+              type: integer
+              format: int64
+              description: 本次实际使用的序号上界（含）
+    ShareScanConflictCode:
+      type: string
+      enum: [secrets_found]
+      x-enum-varnames: [ShareScanConflictCodeSecretsFound]
     ShareScanConflict:
       type: object
-      description: '`createThreadShare` 的 409 体：扫描有命中且未确认'
+      description: '分享、导出或发布时的 409 体：扫描有命中且未确认'
       required: [code, message, scan]
       properties:
-        code:
-          type: string
-          enum: [secrets_found]
-          x-enum-varnames: [ShareScanConflictCodeSecretsFound]
+        code: { $ref: '#/components/schemas/ShareScanConflictCode' }
         message: { type: string }
         scan: { $ref: '#/components/schemas/ShareScan' }
     PublishedFile:
@@ -24439,6 +24887,7 @@ components:
       description: 客户端 → 服务端 WS 消息
       oneOf:
         - $ref: '#/components/schemas/WsClientFocus'
+        - $ref: '#/components/schemas/WsClientPresence'
         - $ref: '#/components/schemas/WsClientSub'
         - $ref: '#/components/schemas/WsClientUnsub'
         - $ref: '#/components/schemas/WsClientCmd'
@@ -24453,6 +24902,7 @@ components:
         propertyName: type
         mapping:
           focus: '#/components/schemas/WsClientFocus'
+          presence: '#/components/schemas/WsClientPresence'
           sub: '#/components/schemas/WsClientSub'
           unsub: '#/components/schemas/WsClientUnsub'
           cmd: '#/components/schemas/WsClientCmd'
@@ -24473,6 +24923,17 @@ components:
           type: string
           nullable: true
           description: 线程 id；null 表示不看任何线程
+    WsClientPresence:
+      type: object
+      description: 本连接的短时在场信号，与 focus 合用；不携带输入内容，不改变未读或唤醒状态。
+      required: [type, active, surface]
+      properties:
+        type: { type: string, enum: [presence] }
+        active: { type: boolean }
+        surface:
+          type: string
+          enum: [web, desktop, mobile]
+          x-enum-varnames: [PresenceWeb, PresenceDesktop, PresenceMobile]
     WsClientSub:
       type: object
       required: [type, threadId]
@@ -24598,6 +25059,7 @@ components:
         - $ref: '#/components/schemas/WsServerPong'
         - $ref: '#/components/schemas/WsServerTermLagged'
         - $ref: '#/components/schemas/WsServerTermResized'
+        - $ref: '#/components/schemas/WsServerUiOpen'
         - $ref: '#/components/schemas/WsServerNotification'
         - $ref: '#/components/schemas/WsServerNotificationsRead'
         - $ref: '#/components/schemas/WsServerNotificationsResolved'
@@ -24646,6 +25108,7 @@ components:
           pong: '#/components/schemas/WsServerPong'
           term.lagged: '#/components/schemas/WsServerTermLagged'
           term.resized: '#/components/schemas/WsServerTermResized'
+          ui_open: '#/components/schemas/WsServerUiOpen'
           notification: '#/components/schemas/WsServerNotification'
           notifications.read: '#/components/schemas/WsServerNotificationsRead'
           notifications.resolved: '#/components/schemas/WsServerNotificationsResolved'
@@ -24904,6 +25367,14 @@ components:
         terminalId: { type: string }
         cols: { type: integer }
         rows: { type: integer }
+    WsServerUiOpen:
+      type: object
+      description: 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。
+      required: [type, ref, id]
+      properties:
+        type: { type: string, enum: [ui_open] }
+        ref: { type: string, description: "已校验的 oryn:// 引用，限 thread、artifact、item 或 project。" }
+        id: { type: string, description: 本次打开请求的唯一标识，供客户端去重 }
     WsServerNotification:
       type: object
       description: 新通知（发给全部私有连接）

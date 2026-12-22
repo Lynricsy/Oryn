@@ -307,6 +307,7 @@ export function KeysCard(): ReactNode {
 	return (
 		<div data-testid="ssh-keys" className="contents">
 			<Group
+				id="ssh-keys"
 				title={t("sshPage.keys.title")}
 				action={
 					<>

@@ -90,7 +90,31 @@
 		"resetLayout": "Reset interface layout",
 		"resetLayoutHint": "Restores the collapsed sidebar, thread side panel width, collapsed info cards and desktop view scaling to their defaults. Only affects this device; theme, wallpaper and language stay as they are.",
 		"resetLayoutAction": "Reset",
-		"resetLayoutDone": "Restored defaults"
+		"resetLayoutDone": "Restored defaults",
+		"display": "Display",
+		"textScale": "Text size",
+		"textScaleHint": "Scales the interface, terminal and code editor together.",
+		"textScales": {
+			"s": "Small",
+			"m": "Default",
+			"l": "Large"
+		},
+		"convWidth": "Conversation width",
+		"convWidthHint": "Maximum width of messages and the composer. Narrow screens always use the full width.",
+		"convWidths": {
+			"standard": "Standard",
+			"wide": "Wide",
+			"full": "Full"
+		},
+		"motion": "Motion",
+		"motionHint": "When reduced, transitions and animations finish instantly.",
+		"transparency": "Transparency",
+		"transparencyHint": "When reduced, frosted glass becomes solid panels.",
+		"reducePrefs": {
+			"system": "System",
+			"reduce": "Reduced",
+			"full": "Full"
+		}
 	},
 	"stat": {
 		"input": "Input",
@@ -246,6 +270,7 @@
 		"markAllRead": "Mark all as read",
 		"answer": "Answer",
 		"answeredElsewhere": "Already answered elsewhere",
+		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
 		"exitCode": "exit code {{code}}",
 		"cause": {
 			"image_pull_denied": "Pulling the environment image was denied: it doesn't exist or access is missing",
@@ -293,7 +318,18 @@
 		"lastRun": "last ran {{when}}",
 		"neverRun": "hasn't run yet",
 		"runs_one": "{{count}} run",
-		"runs_other": "{{count}} runs"
+		"runs_other": "{{count}} runs",
+		"waited": "Waited {{d}}",
+		"quick": {
+			"title": "Waiting for you",
+			"count": "{{i}} of {{n}}",
+			"pill_one": "{{count}} waiting",
+			"pill_other": "{{count}} waiting",
+			"empty": "Nothing is waiting for you.",
+			"hint": "Enter to open · Esc to close",
+			"hintQuick": "Number keys answer · Esc to close",
+			"skip": "Skip"
+		}
 	},
 	"botBranch": {
 		"backToMain": "Back to {{name}}'s main thread"
@@ -969,6 +1005,41 @@
 		"synthetic": "injected",
 		"thinking": "Thinking",
 		"thinkingLive": "Thinking…",
+		"thoughtForSeconds_one": "Thought for {{count}} second",
+		"thoughtForSeconds_other": "Thought for {{count}} seconds",
+		"thoughtForMinutes": "Thought for {{minutes}}m {{seconds}}s",
+		"copyReply": "Copy",
+		"regenerate": "Regenerate",
+		"regenerateHint": "Send the last message again; the current reply stays in a branch",
+		"regenerateRetryHint": "Retry the failed turn",
+		"regenerated": "Regenerating — the previous reply is kept in a branch",
+		"regenerateNothing": "Nothing to retry",
+		"regenerateEmpty": "Couldn't recover the original message",
+		"regenerateAttachmentMissing": "attachment “{{name}}” of the original message is no longer available",
+		"regenerateRolledBack": "Regenerate cancelled: {{error}}. Back on the previous reply.",
+		"regenerateNotRolledBack": "Regenerate cancelled: {{error}}. Couldn't switch back to the previous reply; pick it in the session tree.",
+		"turnFold": {
+			"worked": "Worked {{duration}}",
+			"working": "Working {{duration}}",
+			"seconds_one": "{{count}} second",
+			"seconds_other": "{{count}} seconds",
+			"minutes_one": "{{count}} minute",
+			"minutes_other": "{{count}} minutes",
+			"hours": "{{hours}}h {{minutes}}m",
+			"steps_one": "{{count}} step",
+			"steps_other": "{{count}} steps",
+			"editedFiles_one": "edited {{count}} file",
+			"editedFiles_other": "edited {{count}} files",
+			"failed_one": "{{count}} failed",
+			"failed_other": "{{count}} failed",
+			"interrupted_one": "{{count}} interrupted",
+			"interrupted_other": "{{count}} interrupted",
+			"awaiting": "Needs you",
+			"background_one": "{{count}} running in background",
+			"background_other": "{{count}} running in background",
+			"expand": "Show all steps",
+			"collapse": "Hide steps"
+		},
 		"progressUpdate": "Progress update",
 		"you": "You",
 		"chip": {
@@ -1211,6 +1282,20 @@
 		"approvalOrigin": "Origin",
 		"approvalReason": "Reason",
 		"askTitle": "The agent has a question",
+		"askSteps": {
+			"label": "Step-by-step answers",
+			"progress": "Answer progress",
+			"position": "Question {{i}} of {{n}}",
+			"review": "Review",
+			"reviewTitle": "Check your answers. Select one to change it",
+			"unanswered": "Not answered yet",
+			"edit": "Edit",
+			"back": "Back",
+			"next": "Next",
+			"check": "Review answers",
+			"toReview": "Back to review",
+			"hint": "Number keys to choose, Enter to continue"
+		},
 		"formTitle": "Please fill in",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
@@ -1962,6 +2047,29 @@
 		"warningCount_one": "{{count}} warning",
 		"warningCount_other": "{{count}} warnings"
 	},
+	"actions": {
+		"threads": "Switch to Threads",
+		"bots": "Switch to Bots",
+		"projects": "Switch to Projects",
+		"more": "Switch to More",
+		"switchModel": "Switch model",
+		"quickAnswer": "Quick answer what's waiting for you",
+		"nextWaitingThread": "Next thread waiting for you",
+		"abortRun": "Stop current run",
+		"fork": "Fork current thread",
+		"share": "Share current thread",
+		"archive": "Archive current thread",
+		"record": "Record shortcut for {{name}}",
+		"cancelRecord": "Cancel recording for {{name}}",
+		"recordHint": "Press Ctrl or ⌘ with another key. Press Esc to cancel.",
+		"disable": "Disable shortcut for {{name}}",
+		"reset": "Restore default shortcut for {{name}}",
+		"resetAll": "Restore all defaults",
+		"conflict": "This shortcut is already used by “{{name}}”.",
+		"disabled": "Disabled",
+		"unbound": "Not set",
+		"composer": "Composer shortcuts (read-only)"
+	},
 	"palette": {
 		"title": "Command palette",
 		"open": "Search and commands",
@@ -1992,14 +2100,13 @@
 			"close": "Close"
 		},
 		"actions": {
-			"newThread": "New thread",
 			"inbox": "Open inbox",
 			"stats": "Open stats",
 			"artifacts": "Open Artifacts",
 			"boxes": "Open Boxes",
 			"providersOverview": "Open Providers Overview",
 			"settings": "Open settings",
-			"theme": "Toggle light / dark"
+			"theme": "Switch appearance"
 		}
 	},
 	"panel": {
@@ -4499,6 +4606,69 @@
 			"pseudo": "Pseudo",
 			"raw": "Raw"
 		},
+		"lens": {
+			"label": "Output view",
+			"exit": "exit {{code}}",
+			"mode": {
+				"lens": "Structured",
+				"raw": "Raw"
+			},
+			"format": {
+				"go": "Go test",
+				"vitest": "Vitest",
+				"bun": "bun test",
+				"pytest": "pytest",
+				"tsc": "TypeScript",
+				"rust": "Rust",
+				"eslint": "ESLint",
+				"git-status": "git status",
+				"git-log": "git log"
+			},
+			"truncatedRange": "Output truncated: only lines {{ranges}} of {{total}} were parsed",
+			"truncatedHead": "The command kept only the first {{count}} lines; only those were parsed",
+			"truncatedTail": "The command kept only the last {{count}} lines; only those were parsed",
+			"truncated": "Output truncated: only the visible part was parsed",
+			"allPassed": "All passed",
+			"hasFailures": "Failures",
+			"noSummary": "No summary line seen; results are incomplete",
+			"counted": "(counted from the visible per-test lines)",
+			"passed": "{{count}} passed",
+			"failed": "{{count}} failed",
+			"skipped": "{{count}} skipped",
+			"errors_one": "{{count}} error",
+			"errors_other": "{{count}} errors",
+			"warnings_one": "{{count}} warning",
+			"warnings_other": "{{count}} warnings",
+			"severity": {
+				"error": "error",
+				"warning": "warning"
+			},
+			"failures": "Failures",
+			"quote": "Quote in composer",
+			"quotePrefix": "Failure in command output: ",
+			"openAt": "Open {{path}} in Files",
+			"git": {
+				"ahead": "ahead {{count}}",
+				"behind": "behind {{count}}",
+				"clean": "Working tree clean",
+				"area": {
+					"staged": "Staged",
+					"unstaged": "Not staged",
+					"untracked": "Untracked",
+					"unmerged": "Conflicts"
+				},
+				"change": {
+					"modified": "modified",
+					"added": "added",
+					"deleted": "deleted",
+					"renamed": "renamed",
+					"copied": "copied",
+					"typechange": "typechange",
+					"unmerged": "conflict",
+					"untracked": "untracked"
+				}
+			}
+		},
 		"toolCommands": {
 			"label": "Tool calls",
 			"help": "Read usage",
@@ -6033,7 +6203,36 @@
 		"wake": "Wake",
 		"exited": "Process exited with code {{code}}.",
 		"killed": "Process was killed.",
-		"lost": "The agent process restarted; this terminal session has ended.",
+		"lost": "The terminal process ended when the agent restarted.",
+		"reopenHere": "New terminal in this folder",
+		"search": {
+			"action": "Search terminal",
+			"placeholder": "Search terminal output",
+			"hint": "Searches only the cached scrollback (up to 5,000 lines).",
+			"count": "{{index}}/{{count}}",
+			"none": "No results",
+			"many": "{{count}}+ matches",
+			"prev": "Previous match",
+			"next": "Next match",
+			"close": "Close search"
+		},
+		"pasteGuard": {
+			"title": "Paste into “{{name}}”",
+			"content": "Text to paste",
+			"lines_one": "{{count}} line",
+			"lines_other": "{{count}} lines",
+			"trailing": "Ends with a newline",
+			"noTrailing": "No trailing newline",
+			"bracketedOn": "Bracketed paste: on",
+			"bracketedOff": "Bracketed paste: off",
+			"controlsRemoved_one": "Removed {{count}} control character.",
+			"controlsRemoved_other": "Removed {{count}} control characters.",
+			"insert": "Insert (don’t run)",
+			"execute": "Run",
+			"insertHint": "Insert drops the trailing newline and pastes the text as one block without running it.",
+			"unsafeHint": "This terminal hasn’t turned on bracketed paste, so every newline would run the line before it. Insert only accepts a single line: edit the text down to one line, or click Run to run it.",
+			"emptyHint": "Nothing to insert."
+		},
 		"dismiss": "Close",
 		"syncFailed": "Terminal sync failed: {{message}}",
 		"needsInput": "waiting for input",
@@ -10329,13 +10528,13 @@
 				"thread": "Thread page",
 				"composer": "Composer",
 				"composerBusy": "Composer, while a turn is running",
-				"composerEmpty": "Empty composer"
+				"composerEmpty": "Empty composer",
+				"terminal": "Terminal, while focused"
 			},
 			"palette": "Command palette",
 			"newThread": "New conversation",
 			"sidebar": "Collapse / expand sidebar",
 			"assistant": "Global assistant",
-			"sections": "Switch section (threads / assistant / projects / more)",
 			"roleNext": "Next role model",
 			"rolePrev": "Previous role model",
 			"send": "Send",
@@ -10385,6 +10584,7 @@
 			"chartFailed": "The chart couldn't load. Reload the page to retry.",
 			"svg": "Illustration",
 			"svgInvalid": "This SVG can't be shown safely",
+			"unknown": "Unsupported component: {{type}}",
 			"tableEmpty": "No data",
 			"progress": "Progress",
 			"yes": "Yes",
@@ -10830,5 +11030,144 @@
 		"anchor": "Link to this section",
 		"footnotes": "Footnotes",
 		"footnoteBack": "Back to content"
+	},
+	"runReview": {
+		"chipEdits_one": "{{count}} edit",
+		"chipEdits_other": "{{count}} edits",
+		"chipFiles_one": "{{files}} files · {{count}} edit",
+		"chipFiles_other": "{{files}} files · {{count}} edits",
+		"open": "Review this turn's changes",
+		"title": "This turn's changes",
+		"titleAt": "Turn changes · {{time}}",
+		"summary_one": "{{files}} files · {{count}} edit",
+		"summary_other": "{{files}} files · {{count}} edits",
+		"back": "Back to changes",
+		"note": "Recorded edits only; files changed by bash or other commands are not included",
+		"files": "Files changed this turn",
+		"times_one": "{{count}}×",
+		"times_other": "{{count}}×",
+		"pick": "Pick a file to see each edit",
+		"empty": "No file changes were recorded in this turn",
+		"nth": "Edit {{n}} · {{tool}}",
+		"line": "from line {{line}}",
+		"movedFrom": "moved from {{from}}",
+		"openFile": "Open current file",
+		"openFileHint": "Open the file as it is in the workspace now (later edits may have changed it)",
+		"partial": "Partly rejected",
+		"op": {
+			"create": "New",
+			"delete": "Deleted",
+			"move": "Moved",
+			"overwrite": "Overwritten"
+		},
+		"noDiff": {
+			"create": "New file, no diff recorded",
+			"overwrite": "Overwritten, no diff recorded",
+			"delete": "This file was deleted",
+			"move": "File moved, no diff recorded",
+			"other": "No diff recorded"
+		}
+	},
+	"review": {
+		"repoMain": "main repo",
+		"repoDir": "directory {{root}}",
+		"explainHere": "Explain this",
+		"changeHere": "Change this",
+		"addComment": "Comment on this line",
+		"quote": {
+			"explainDiff": "Explain this change: ",
+			"changeDiff": "Please change this: ",
+			"explainFile": "Explain this: ",
+			"new": "new {{range}}",
+			"old": "old {{range}}",
+			"lines": "lines {{range}}",
+			"repo": " (repo: {{repo}})"
+		},
+		"side": {
+			"oldLine": "old line {{line}}",
+			"newLine": "new line {{line}}"
+		},
+		"progress": "Reviewed {{seen}}/{{total}}",
+		"next": "Next unreviewed",
+		"seenFile": "Viewed: {{path}}",
+		"seenTemp": "This file has no content version, so “Viewed” only lasts for this session and may be cleared on refresh",
+		"seenTempHint": "Viewed for this session only (no content version): {{path}}",
+		"comments": "Comments ({{n}})",
+		"commentCount": "{{n}} open comments",
+		"status": {
+			"open": "To do",
+			"done": "Resolved",
+			"stale": "Outdated",
+			"sent": "Sent to agent"
+		},
+		"jump": "Jump to this line",
+		"markDone": "Mark resolved",
+		"reopen": "Reopen",
+		"edit": "Edit",
+		"remove": "Delete",
+		"dialogTitle": "Line comment",
+		"bodyLabel": "Comment",
+		"bodyPlaceholder": "What should the agent change?",
+		"private": "Private review draft: stays on this device and is never posted to GitHub",
+		"handoff": {
+			"button": "Send to agent ({{n}})",
+			"done": "Added {{n}} comments to the composer",
+			"none": "No comments to send (ones that no longer match the diff are marked outdated)",
+			"title": "Please address these review comments ({{n}} total):",
+			"repo": "## Repo: {{repo}}",
+			"commit": "commit {{sha}}",
+			"uncommitted": "uncommitted",
+			"base": "base {{base}}",
+			"comment": "Comment: "
+		},
+		"git": {
+			"modified": "Modified",
+			"added": "Added",
+			"untracked": "Untracked",
+			"conflicted": "Conflicted",
+			"dir": "Contains changes"
+		},
+		"filter": {
+			"label": "Filter by file name",
+			"placeholder": "Filter files…",
+			"empty": "No matching files in loaded folders"
+		}
+	},
+	"imageAnnotator": {
+		"title": "Annotated copy",
+		"open": "Annotate {{name}}",
+		"copy": "Annotate a copy",
+		"done": "Done",
+		"tools": "Annotation tools",
+		"tool": {
+			"crop": "Crop",
+			"arrow": "Arrow",
+			"number": "Number",
+			"redact": "Redact"
+		},
+		"hint": {
+			"crop": "Drag out the area to keep",
+			"arrow": "Drag from the start to where the arrow points",
+			"number": "Tap to drop a numbered marker; numbers count up",
+			"redact": "Drag over the area to hide; it is covered with an opaque solid block"
+		},
+		"undo": "Undo",
+		"redo": "Redo",
+		"canvas": "Annotation canvas for {{name}}",
+		"loadFailed": "Couldn't load the image: {{error}}",
+		"notReplaced": "Copy not added: {{reason}}. The original was removed from the draft and won’t be sent. Your edits are kept. Crop and press Done again.",
+		"gone": "The original attachment is no longer in the draft",
+		"added": "Annotated copy added to the draft",
+		"origin": {
+			"uploaded": "The original is already uploaded to Oryn, but it won't be sent with the message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
+			"local": "The original only lives in this draft on this device and was not uploaded: when you finish, it is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
+			"chat": "The annotated copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
+		}
+	},
+	"composerExpand": {
+		"title": "Expanded editor",
+		"open": "Expand editor",
+		"collapse": "Collapse",
+		"escHint": "Esc to collapse"
 	}
 }

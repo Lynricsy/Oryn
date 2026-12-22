@@ -140,7 +140,7 @@ export default function GitIdentitySettings(): ReactNode {
 	const q = useGitIdentity();
 	const id = q.data?.identity;
 	return (
-		<Group title={t("gitIdentity.title")}>
+		<Group id="git-identity" title={t("gitIdentity.title")}>
 			<GroupPanel>
 				{q.isPending && <Spinner />}
 				<ErrorText error={q.error} />

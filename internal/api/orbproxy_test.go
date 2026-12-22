@@ -310,6 +310,11 @@ func (e *servicesEnv) orbdAPI(w http.ResponseWriter, r *http.Request) {
 // readyOrb 插入一个 ready 的 orb，并以 features 接入一个假 orbd（服务 fs 流）。
 func (e *servicesEnv) readyOrb(features ...string) string {
 	e.t.Helper()
+	return e.readyOrbWith(e.orbdAPI, features...)
+}
+
+func (e *servicesEnv) readyOrbWith(handler http.HandlerFunc, features ...string) string {
+	e.t.Helper()
 	ctx := context.Background()
 	id, tok := ids.Orb(), ids.Token("oot")
 	require.NoError(e.t, e.st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: id, ProviderID: "prov_1", Type: "small", State: orbs.StateReady, StateChangedAt: 1, TokenHash: ids.Hash(tok), CreatedAt: 1}))
@@ -322,7 +327,7 @@ func (e *servicesEnv) readyOrb(features ...string) string {
 		return apigen.LinkCtlOkResult{Ok: true}, nil
 	}})
 	l := link.NewStreamListener("fs")
-	hs := &http.Server{Handler: http.HandlerFunc(e.orbdAPI), ReadHeaderTimeout: 5 * time.Second}
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = hs.Serve(l) }()
 	e.t.Cleanup(func() { _ = hs.Close() })
 	go func() {
@@ -351,6 +356,59 @@ func (e *servicesEnv) do(method, path string) (*http.Response, []byte) {
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
 	return res, body
+}
+
+func TestOrbGitSnapshotDiffDoesNotWake(t *testing.T) {
+	e := newServicesEnv(t)
+	id := ids.Orb()
+	require.NoError(t, e.st.Q.CreateOrb(t.Context(), db.CreateOrbParams{ID: id, ProviderID: "prov_1", Type: "small", State: orbs.StateFrozen, StateChangedAt: 1, TokenHash: "h-" + id, CreatedAt: 1}))
+	res, body := e.do(http.MethodGet, "/api/v1/orbs/"+id+"/git/snapshot-diff?turn=t1&bg=false")
+	require.Equal(t, http.StatusConflict, res.StatusCode, string(body))
+	assert.Equal(t, "orb_not_ready", errCode(t, body))
+	cur, err := e.svc.Get(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, orbs.StateFrozen, cur.State)
+	assert.Nil(t, cur.LastUserInteractionAt)
+}
+
+func TestOrbGitDiffProxy(t *testing.T) {
+	e := newServicesEnv(t)
+	ctx := t.Context()
+	orb := e.readyOrbWith(func(w http.ResponseWriter, r *http.Request) {
+		e.seen <- r.URL.RequestURI() + "|" + r.Header.Get(orbs.HeaderWorkdir)
+		if r.URL.Path == "/git/snapshot-diff" {
+			WriteJSON(w, http.StatusOK, apigen.GitSnapshotDiff{Reason: new(apigen.GitSnapshotIncomplete)})
+			return
+		}
+		WriteJSON(w, http.StatusOK, apigen.GitFileDiff{Path: "a", Kind: apigen.Text})
+	}, "fs", "git")
+	thread, project := ids.Thread(), ids.New("prj")
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: thread, Kind: "work", OrbID: &orb, TitleSource: "auto",
+		State: "idle", SessionDir: "x", Cwd: new("/work/app"), CreatedAt: 1, UpdatedAt: 1}))
+	require.NoError(t, e.st.Q.CreateProject(ctx, db.CreateProjectParams{ID: project, Name: "lib", BaseBranch: new("dev"), CreatedAt: 1, UpdatedAt: 1}))
+	_, err := e.st.Q.InsertOrbRepo(ctx, db.InsertOrbRepoParams{OrbID: orb, ProjectID: project, MountName: "lib", CreatedAt: 1})
+	require.NoError(t, err)
+
+	base := "/api/v1/orbs/" + orb + "/git/"
+	res, body := e.do(http.MethodGet, base+"snapshot-diff?turn=t1&thread="+thread+"&mount=lib&context=0&path=a&oldPath=b")
+	require.Equal(t, http.StatusOK, res.StatusCode, string(body))
+	assert.JSONEq(t, `{"available":false,"reason":"incomplete"}`, string(body))
+	assert.Equal(t, "/git/snapshot-diff?context=0&mount=lib&oldPath=b&path=a&turn=t1|/work/app", <-e.seen, "快照不注入项目基线")
+
+	res, body = e.do(http.MethodGet, base+"diff?thread="+thread+"&mount=lib&context=200&path=a&bg=1")
+	require.Equal(t, http.StatusOK, res.StatusCode, string(body))
+	assert.Equal(t, "/git/diff?base=dev&context=200&mount=lib&path=a|/work/app", <-e.seen)
+	res, body = e.do(http.MethodGet, base+"snapshot-diff?turn=t1&mount=unknown")
+	require.Equal(t, http.StatusNotFound, res.StatusCode, string(body))
+	for _, query := range []string{
+		"snapshot-diff?thread=" + thread, "snapshot-diff?turn=t1&thread=unknown",
+		"snapshot-diff?turn=t1&mount=lib&root=/work/app", "snapshot-diff?turn=t1&context=-1",
+		"diff?path=a&context=201", "diff?path=a&context=no",
+	} {
+		res, body = e.do(http.MethodGet, base+query)
+		assert.Equal(t, http.StatusBadRequest, res.StatusCode, "%s: %s", query, body)
+	}
+	assert.Empty(t, e.seen)
 }
 
 func TestOrbServicesAPI(t *testing.T) {

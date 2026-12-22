@@ -33,6 +33,7 @@ export default function CollectionsPage() {
 	return (
 		<>
 			<MarkdownCollection
+				id="commands"
 				dir="commands"
 				layout="flat-md"
 				keyOf={slashCommandKey}
@@ -51,6 +52,7 @@ export default function CollectionsPage() {
 				emptyText={t("agentPages.commands.empty")}
 			/>
 			<MarkdownCollection
+				id="rules"
 				dir="rules"
 				layout="flat-md"
 				extensions={RULE_EXTENSIONS}
@@ -76,6 +78,7 @@ export default function CollectionsPage() {
 				emptyText={t("agentPages.rules.empty")}
 			/>
 			<MarkdownCollection
+				id="prompt-templates"
 				dir="prompts"
 				layout="flat-md"
 				keyOf={promptKey}
@@ -86,6 +89,7 @@ export default function CollectionsPage() {
 				emptyText={t("agentPages.prompts.empty")}
 			/>
 			<MarkdownCollection
+				id="instructions"
 				dir="instructions"
 				layout="flat-md"
 				keyOf={instructionKey}

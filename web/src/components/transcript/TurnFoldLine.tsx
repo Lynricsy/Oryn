@@ -1,0 +1,254 @@
+/**
+ * 整轮折叠行（T01）：回合头下一行「已工作 6 分钟 · 18 步 · 编辑了 4 个文件」，点按展开 / 收起整轮过程。
+ * 读数来自 `tool-render/facts.ts`：步数是工具调用次数，改动文件不止一个时才写文件数；失败、中断、待确认、
+ * 后台任务在跑的标记总在行上（收起时也看得到）。进行中的回合时长每秒走动。
+ *
+ * 插槽（U4 本轮改动回看等）：在 `TurnFoldSlotContext` 里给一个渲染函数，折叠行在读数之后、展开按钮之外调用它，
+ * 传入这一轮的折叠方案、逐次调用的事实与汇总。插槽内容不在按钮里，可以放可交互的芯片。
+ * 渲染函数带 `ownsFileCount: true` 时折叠行不写「编辑了 N 个文件」，文件数由插槽给出（U4 的改动芯片），不重复显示。
+ */
+import {
+	createContext,
+	memo,
+	type ReactNode,
+	useContext,
+	useMemo,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { asyncFrameOf } from "../../lib/async-jobs";
+import { useThread } from "../../state/stores";
+import type { LiveTool } from "../../state/thread-reducer";
+import {
+	summarizeToolFacts,
+	type ToolCallInput,
+	type ToolFacts,
+	type ToolFactsSummary,
+	toolFacts,
+} from "../../tool-render/facts";
+import { useLiveNow } from "../../tool-render/parts";
+import { useThreadJobs } from "../thread/jobs-hooks";
+import { Badge } from "../ui/data";
+import { Icon } from "../ui/icons";
+import { useTranscriptContext } from "./context";
+import { toolResultLike } from "./MessageView";
+import type { TurnFold } from "./turn-fold";
+
+/** 插槽拿到的这一轮数据。 */
+export interface TurnFoldSlotProps {
+	fold: TurnFold;
+	/** 与 `fold.calls` 一一对应的调用事实。 */
+	facts: readonly ToolFacts[];
+	summary: ToolFactsSummary;
+}
+
+/** 折叠行插槽：返回要挂在读数后面的内容（没有时返回 null）。 */
+export type TurnFoldSlot = ((props: TurnFoldSlotProps) => ReactNode) & {
+	/** 为真时文件数读数交给插槽显示，折叠行自己不写。 */
+	ownsFileCount?: boolean;
+};
+
+/** 不提供插槽时折叠行只有自己的读数。 */
+export const TurnFoldSlotContext = createContext<TurnFoldSlot | null>(null);
+
+const NO_LIVE_TOOLS: Record<string, LiveTool> = {};
+
+/** 「6 分钟」「45 秒」「1 小时 5 分」：只取到分钟，折叠行不需要秒级精度（一分钟内例外）。 */
+function useWorkedLabel(ms: number | undefined): string | null {
+	const { t } = useTranslation();
+	if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
+	const s = Math.max(1, Math.round(ms / 1000));
+	if (s < 60) return t("transcript.turnFold.seconds", { count: s });
+	const m = Math.floor(s / 60);
+	if (m < 60) return t("transcript.turnFold.minutes", { count: m });
+	return t("transcript.turnFold.hours", {
+		hours: Math.floor(m / 60),
+		minutes: m % 60,
+	});
+}
+
+/**
+ * 折叠行。`open` 为真时整轮过程已展开（行仍在，可再收起）。
+ */
+export const TurnFoldLine = memo(function TurnFoldLine({
+	fold,
+	open,
+	onToggle,
+}: {
+	fold: TurnFold;
+	open: boolean;
+	onToggle: (key: string) => void;
+}): ReactNode {
+	const ctx = useTranscriptContext();
+	// 结束的回合结果都已入库；进行中的回合才订阅在途工具（结果还没入库、运行状态）
+	const storeLive = useThread(ctx.threadId, (s) =>
+		fold.live && !ctx.readOnly ? s.liveTools : NO_LIVE_TOOLS,
+	);
+	const inputs = useMemo<ToolCallInput[]>(
+		() =>
+			fold.calls.map((c) => {
+				const live = storeLive[c.id] ?? ctx.liveTools?.[c.id];
+				const result = toolResultLike(
+					ctx.toolResults.get(c.id) ?? (live?.ended ? live.result : undefined),
+				);
+				const running = !result && Boolean(live && !live.ended);
+				return {
+					name: live?.toolName ?? c.name,
+					args: c.args ?? live?.args,
+					result,
+					partialResult: running
+						? toolResultLike(live?.partialResult)
+						: undefined,
+					running,
+					interrupted:
+						!result && !running && ctx.interruptedTools?.has(c.id) === true,
+				};
+			}),
+		[
+			fold.calls,
+			storeLive,
+			ctx.liveTools,
+			ctx.toolResults,
+			ctx.interruptedTools,
+		],
+	);
+	const background = useMemo(
+		() =>
+			ctx.readOnly
+				? []
+				: fold.calls.flatMap((c, i) =>
+						asyncFrameOf(inputs[i]?.result?.details) ? [c.id] : [],
+					),
+		[ctx.readOnly, fold.calls, inputs],
+	);
+	const props = { fold, open, onToggle, inputs };
+	// 转入后台的调用要看任务此刻的状态：只有出现这种调用时才订阅任务列表
+	return background.length > 0 ? (
+		<FoldWithJobs {...props} background={background} />
+	) : (
+		<FoldRow {...props} />
+	);
+});
+
+interface FoldRowProps {
+	fold: TurnFold;
+	open: boolean;
+	onToggle: (key: string) => void;
+	inputs: readonly ToolCallInput[];
+}
+
+function FoldWithJobs({
+	background,
+	...props
+}: FoldRowProps & { background: readonly string[] }): ReactNode {
+	const { threadId } = useTranscriptContext();
+	const jobs = useThreadJobs(threadId);
+	const inputs = useMemo(() => {
+		const ids = new Set(background);
+		return props.inputs.map((input, i) => {
+			const id = props.fold.calls[i]?.id;
+			if (!id || !ids.has(id)) return input;
+			const key = jobs.byToolCall.get(id);
+			const job = key ? jobs.byKey.get(key) : undefined;
+			return job ? { ...input, jobStatus: job.status } : input;
+		});
+	}, [background, props.inputs, props.fold.calls, jobs]);
+	return <FoldRow {...props} inputs={inputs} />;
+}
+
+function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
+	const { t } = useTranslation();
+	const ctx = useTranscriptContext();
+	const slot = useContext(TurnFoldSlotContext);
+	const awaiting = useThread(
+		ctx.threadId,
+		(s) => fold.live && !ctx.readOnly && s.pendingUi.length > 0,
+	);
+	const facts = useMemo(() => inputs.map(toolFacts), [inputs]);
+	const summary = useMemo(() => summarizeToolFacts(facts), [facts]);
+	const now = useLiveNow(fold.live);
+	// 已结束：到最后一条助手消息流式结束为止；没有这个时间时退回最晚的工具结果
+	let end = fold.live ? now : fold.endedAt;
+	if (!fold.live)
+		for (const c of fold.calls) {
+			const at = ctx.toolResults.get(c.id)?.timestamp;
+			if (typeof at === "number" && (end === undefined || at > end)) end = at;
+		}
+	const worked = useWorkedLabel(
+		fold.startedAt !== undefined && end !== undefined
+			? end - fold.startedAt
+			: undefined,
+	);
+	const parts: string[] = [];
+	if (worked)
+		parts.push(
+			fold.live
+				? t("transcript.turnFold.working", { duration: worked })
+				: t("transcript.turnFold.worked", { duration: worked }),
+		);
+	parts.push(t("transcript.turnFold.steps", { count: summary.steps }));
+	// 只改了一个文件时不写文件数：「编辑了 1 个文件」不比展开看更省事
+	if (summary.files.length > 1 && !slot?.ownsFileCount)
+		parts.push(
+			t("transcript.turnFold.editedFiles", { count: summary.files.length }),
+		);
+	const text = parts.join(" · ");
+	const extra = slot?.({ fold, facts, summary });
+	return (
+		<div
+			className="flex min-w-0 items-center gap-1.5"
+			data-turn-fold={fold.live ? "live" : "done"}
+		>
+			<button
+				type="button"
+				className="group/fold flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[12.5px] text-muted hover:text-fg"
+				aria-expanded={open}
+				onClick={() => onToggle(fold.key)}
+				title={
+					open
+						? t("transcript.turnFold.collapse")
+						: t("transcript.turnFold.expand")
+				}
+			>
+				<Icon
+					name={fold.live ? "hourglass" : "list"}
+					size={14}
+					className={`shrink-0 text-faint ${fold.live ? "motion-safe:animate-pulse" : ""}`}
+				/>
+				<span className="min-w-0 truncate">{text}</span>
+				<span className="flex shrink-0 items-center gap-1">
+					{summary.failed > 0 && (
+						<Badge tone="err" icon="xCircle">
+							{t("transcript.turnFold.failed", { count: summary.failed })}
+						</Badge>
+					)}
+					{summary.interrupted > 0 && (
+						<Badge tone="warn" icon="minusCircle">
+							{t("transcript.turnFold.interrupted", {
+								count: summary.interrupted,
+							})}
+						</Badge>
+					)}
+					{awaiting && (
+						<Badge tone="accent" icon="bell">
+							{t("transcript.turnFold.awaiting")}
+						</Badge>
+					)}
+					{summary.background > 0 && (
+						<Badge tone="accent" icon="hourglass">
+							{t("transcript.turnFold.background", {
+								count: summary.background,
+							})}
+						</Badge>
+					)}
+				</span>
+				<span className="flex-1" />
+				<Icon
+					name="chevronRight"
+					size={12}
+					className={`shrink-0 text-ghost transition-transform duration-150 group-hover/fold:text-faint ${open ? "rotate-90" : ""}`}
+				/>
+			</button>
+			{extra}
+		</div>
+	);
+}

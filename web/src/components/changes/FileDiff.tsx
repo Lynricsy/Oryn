@@ -2,6 +2,9 @@
  * 单个文件的 diff：`git/diff` → 虚拟滚动的 git patch 行（不折叠，只挂载视口附近的行；
  * 1MiB 的 patch 可达十几万行，全部挂载会卡住界面）；二进制 / 过大 / 截断各有说明行。
  * 主体 `PatchView` 与标题 `FileChangeLabel` 不依赖 GitTarget，项目仓库的提交详情（阶段 ②）复用它们。
+ * 每行挂 `data-row`（= `diffRows` 的行下标）；`patchLines` 把行下标映射到新旧行号，选区与行评论都从补丁数据取，
+ * 不读虚拟列表的 DOM 文本。选区 / 行的右键菜单有「解释这里」「请改这里」（带路径、新旧行号与 @@ 头插入输入框，
+ * 不发送）与「评论这一行」（私有评审草稿，见 `state/review-drafts`）。
  */
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -14,13 +17,30 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
+import { insertIntoComposer } from "../../state/composer-drafts";
+import {
+	diffHash,
+	type FileFingerprint,
+	quoteAround,
+	quoteFence,
+	type ReviewSide,
+	type SideLine,
+	syncReviewFile,
+	useReviewDraft,
+} from "../../state/review-drafts";
 import { diffRows } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
 import { Callout } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
-import { ErrorText, IconButton, Spinner } from "../ui/primitives";
+import {
+	ErrorText,
+	IconButton,
+	type MenuItem,
+	Spinner,
+} from "../ui/primitives";
 import {
 	type GitFileChange,
 	type GitFileDiff,
@@ -28,25 +48,267 @@ import {
 	getGitDiff,
 	isAbort,
 } from "./git";
+import { type CommentEditor, ReviewComments } from "./ReviewComments";
+
+// ---------------------------------------------------------------- 行号映射（U4 / U14 复用）
+
+/** 补丁里一行的角色与新旧行号；数组下标即 `diffRows` 的行下标（PatchView 行上的 `data-row`）。 */
+export interface PatchLine {
+	kind: "meta" | "hunk" | "context" | "add" | "del" | "note";
+	/** 旧文件行号：上下文行、删除行 */
+	old?: number;
+	/** 新文件行号：上下文行、新增行 */
+	new?: number;
+	/** 所在 hunk 头的行下标；文件头（meta）没有 */
+	hunk?: number;
+	/**
+	 * 这一行之前两侧的「下一行」行号（插入点）。没有 `@@` 头的工具 diff（`toolPatchModel`）靠它定位只选了一侧时
+	 * 另一侧的位置；有 hunk 头的补丁可以不给（从 hunk 头推算）。
+	 */
+	at?: { old: number; new: number };
+}
+
+const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/** 原始补丁行（不替换制表符），与 `diffRows(patch).lines` 一一对应。 */
+export function patchRawLines(patch: string): string[] {
+	return patch.replace(/\n+$/, "").split("\n");
+}
+
+/** hunk 头里两侧的「下一行」行号与行数：行数为 0 的一侧，git 写的是插入点前一行。 */
+function hunkStart(
+	line: string,
+): { old: number; new: number; oldCount: number; newCount: number } | null {
+	const m = HUNK_RE.exec(line);
+	if (!m) return null;
+	const oldCount = m[2] === undefined ? 1 : Number(m[2]);
+	const newCount = m[4] === undefined ? 1 : Number(m[4]);
+	return {
+		old: Number(m[1]) + (oldCount === 0 ? 1 : 0),
+		new: Number(m[3]) + (newCount === 0 ? 1 : 0),
+		oldCount,
+		newCount,
+	};
+}
+
+/**
+ * 行下标 → 新旧行号：删除行只有旧行号，新增行只有新行号，上下文行两者都有；
+ * hunk 头、`\ No newline` 说明与文件头没有行号。按 hunk 头声明的行数消费，内容里以 `--- ` 开头的删除行不会误判为文件头。
+ */
+export function patchLines(raw: readonly string[]): PatchLine[] {
+	let oldNo = 0;
+	let newNo = 0;
+	let oldLeft = 0;
+	let newLeft = 0;
+	let hunk: number | undefined;
+	return raw.map((line, i): PatchLine => {
+		const start = hunkStart(line);
+		if (start) {
+			oldNo = start.old;
+			newNo = start.new;
+			oldLeft = start.oldCount;
+			newLeft = start.newCount;
+			hunk = i;
+			return { kind: "hunk", hunk };
+		}
+		if (hunk !== undefined && line.startsWith("\\"))
+			return { kind: "note", hunk };
+		const c = line[0];
+		if (c === "+" && newLeft > 0) {
+			newLeft--;
+			return { kind: "add", new: newNo++, hunk };
+		}
+		if (c === "-" && oldLeft > 0) {
+			oldLeft--;
+			return { kind: "del", old: oldNo++, hunk };
+		}
+		if ((c === " " || c === undefined) && oldLeft > 0 && newLeft > 0) {
+			oldLeft--;
+			newLeft--;
+			return { kind: "context", old: oldNo++, new: newNo++, hunk };
+		}
+		hunk = undefined;
+		return { kind: "meta" };
+	});
+}
+
+/** 某一侧出现在 diff 里的行（行号 + 去掉前缀的原文），按行号升序。 */
+export function patchSideLines(
+	raw: readonly string[],
+	lines: readonly PatchLine[],
+	side: ReviewSide,
+): SideLine[] {
+	const out: SideLine[] = [];
+	lines.forEach((p, i) => {
+		const line = side === "old" ? p.old : p.new;
+		if (line !== undefined) out.push({ line, text: (raw[i] ?? "").slice(1) });
+	});
+	return out;
+}
+
+/** 选中的一段补丁：两侧的行号范围、按选中行合成的 @@ 头与原始补丁行。 */
+export interface PatchSelection {
+	old?: [number, number];
+	new?: [number, number];
+	header: string;
+	/** 原始补丁行：去掉文件头与选区首尾的 hunk 头（中间跨 hunk 的头保留） */
+	lines: string[];
+}
+
+/** 行下标区间 `[from, to]`（任意顺序）→ 选中的补丁；区间里没有内容行时为 null。 */
+export function patchSelection(
+	raw: readonly string[],
+	lines: readonly PatchLine[],
+	from: number,
+	to: number,
+): PatchSelection | null {
+	const a = Math.max(0, Math.min(from, to));
+	const b = Math.min(lines.length - 1, Math.max(from, to));
+	let first = -1;
+	let last = -1;
+	for (let i = a; i <= b; i++) {
+		const k = lines[i]?.kind;
+		if (k === "add" || k === "del" || k === "context") {
+			if (first < 0) first = i;
+			last = i;
+		}
+	}
+	if (first < 0) return null;
+	const olds: number[] = [];
+	const news: number[] = [];
+	const body: string[] = [];
+	for (let i = first; i <= last; i++) {
+		const p = lines[i];
+		if (!p || p.kind === "meta") continue;
+		if (p.old !== undefined) olds.push(p.old);
+		if (p.new !== undefined) news.push(p.new);
+		body.push(raw[i] ?? "");
+	}
+	// 某侧没有选中行时，@@ 头里写插入点前一行、行数 0（与 git 一致）
+	const before = (side: ReviewSide): number => {
+		const at = lines[first]?.at;
+		if (at) return (side === "old" ? at.old : at.new) - 1;
+		const hunk = lines[first]?.hunk ?? 0;
+		for (let i = first - 1; i > hunk; i--) {
+			const n = side === "old" ? lines[i]?.old : lines[i]?.new;
+			if (n !== undefined) return n;
+		}
+		const start = hunkStart(raw[hunk] ?? "");
+		return (start ? (side === "old" ? start.old : start.new) : 1) - 1;
+	};
+	const span = (ns: number[], side: ReviewSide) =>
+		ns.length > 0
+			? `${ns[0]},${(ns.at(-1) ?? 0) - (ns[0] ?? 0) + 1}`
+			: `${before(side)},0`;
+	const range = (ns: number[]): [number, number] | undefined =>
+		ns.length > 0 ? [ns[0] ?? 0, ns.at(-1) ?? 0] : undefined;
+	return {
+		old: range(olds),
+		new: range(news),
+		header: `@@ -${span(olds, "old")} +${span(news, "new")} @@`,
+		lines: body,
+	};
+}
+
+/** 行号区间的显示：`12` 或 `12–14`。 */
+export function formatLineRange([a, b]: [number, number]): string {
+	return a === b ? `${a}` : `${a}–${b}`;
+}
+
+/**
+ * 精确引用的文本：首行「前缀 `路径` 新 a–b / 旧 c–d（仓库：…）」，之后是 ```diff 代码块（合成的 @@ 头 + 选中的原始补丁行）。
+ */
+export function formatPatchQuote({
+	prefix,
+	path,
+	repo,
+	sel,
+}: {
+	prefix: string;
+	path: string;
+	repo: string;
+	sel: PatchSelection;
+}): string {
+	const sides = [
+		sel.new && i18n.t("review.quote.new", { range: formatLineRange(sel.new) }),
+		sel.old && i18n.t("review.quote.old", { range: formatLineRange(sel.old) }),
+	].filter(Boolean);
+	const block = [sel.header, ...sel.lines].join("\n");
+	const f = quoteFence(block);
+	return [
+		`${prefix}\`${path}\` ${sides.join(" / ")}${i18n.t("review.quote.repo", { repo })}`,
+		`${f}diff`,
+		block,
+		f,
+	].join("\n");
+}
+
+/**
+ * 已拉到的 diff 的内容标识（「已看」比较用）：服务端的 `contentVersion`，以及完整文本 patch 的哈希；
+ * 二进制、过大、截断、空 patch 的 diff 没有可靠的 patch 哈希（内容换了 diff 也可能不变）。
+ */
+export function fileFingerprint(diff: GitFileDiff): FileFingerprint {
+	return {
+		v: diff.contentVersion,
+		h:
+			diff.kind === "text" && !diff.truncated && diff.patch !== ""
+				? diffHash(diff.patch)
+				: undefined,
+	};
+}
+
+/**
+ * 用一个文件当前的 diff 同步评审草稿（取消过期的已看、重新定位评论），返回内容标识。
+ * 给没打开的文件用（已看校验、交给 agent 前的重新定位）；打开的文件由 FileDiff 自己同步。
+ */
+export function syncReviewDiff(
+	key: string,
+	path: string,
+	diff: GitFileDiff,
+): FileFingerprint {
+	const fp = fileFingerprint(diff);
+	const raw = diff.kind === "text" ? patchRawLines(diff.patch) : [];
+	const lines = patchLines(raw);
+	syncReviewFile(key, path, fp, {
+		old: patchSideLines(raw, lines, "old"),
+		new: patchSideLines(raw, lines, "new"),
+	});
+	return fp;
+}
+
+/** 选区端点所在的 diff 行下标；不在行上（如容器的内边距）时为 null。 */
+export function rowOf(el: Element): number | null {
+	const row = el.closest("[data-row]")?.getAttribute("data-row");
+	return row == null ? null : Number(row);
+}
 
 export function FileDiff({
 	target,
 	file,
 	refresh,
 	onBack,
+	review,
+	actions,
+	onDiff,
 }: {
 	target: GitTarget;
 	file: GitFileChange;
 	/** `n` 变化时重新拉取；`bg` 为真表示由后台轮询 / agent 活动触发 */
 	refresh: { n: number; bg: boolean };
 	onBack?(): void;
+	/** 评审草稿的键（`reviewKey`）与仓库显示名（主仓库或挂载名）；给出时有行评论，引用里写仓库 */
+	review?: { key: string; repo: string };
+	/** 标题行右侧的额外按钮（已看、下一个未审） */
+	actions?: ReactNode;
+	/** 每次拉到 diff（含后台刷新）时回报其内容标识 */
+	onDiff?(path: string, fp: FileFingerprint): void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { orbId, threadId, root, base, scope } = target;
+	const { orbId, threadId, root, mount, base, scope } = target;
 	const scopeKey =
 		scope.scope === "commit" ? `commit:${scope.sha}` : scope.scope;
-	// 结果按「文件 + 范围 + 基线」记键：换文件 / 范围 / 基线时不显示旧 diff，同键刷新时不闪烁
-	const key = `${orbId}|${threadId}|${root ?? ""}|${base ?? ""}|${scopeKey}|${file.oldPath ?? ""}|${file.path}`;
+	// 结果按「仓库 + 文件 + 范围 + 基线」记键：换文件 / 范围 / 基线时不显示旧 diff，同键刷新时不闪烁
+	const key = `${orbId}|${threadId}|${mount ?? ""}|${root ?? ""}|${base ?? ""}|${scopeKey}|${file.oldPath ?? ""}|${file.path}`;
 	const [loaded, setLoaded] = useState<{
 		key: string;
 		diff: GitFileDiff;
@@ -62,8 +324,9 @@ export function FileDiff({
 		// 只有同一文件的后台刷新才用 bg；换文件 / 范围是用户操作
 		const bg = refresh.bg && lastKey.current === key;
 		lastKey.current = key;
+		// 关联仓库带 mount（服务端按挂载注入关联项目的基线），否则按目录
 		getGitDiff(
-			{ orbId, threadId, root, base, scope },
+			{ orbId, threadId, root, mount, base, scope },
 			file,
 			bg,
 			ctl.signal,
@@ -83,17 +346,135 @@ export function FileDiff({
 	}, [key, refresh.n]);
 
 	const diff = loaded?.key === key ? loaded.diff : null;
+	const model = useMemo(() => {
+		if (diff?.kind !== "text" || diff.patch === "") return null;
+		const raw = patchRawLines(diff.patch);
+		const lines = patchLines(raw);
+		return {
+			raw,
+			lines,
+			sides: {
+				old: patchSideLines(raw, lines, "old"),
+				new: patchSideLines(raw, lines, "new"),
+			},
+		};
+	}, [diff]);
+
+	// 拉到新 diff：回报内容标识；评审草稿按它取消过期的「已看」、重新定位本文件的评论
+	const reviewKey = review?.key;
+	const path = file.path;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在 diff 内容变化时同步；onDiff 是回调
+	useEffect(() => {
+		if (!diff) return;
+		const fp = fileFingerprint(diff);
+		onDiff?.(path, fp);
+		if (reviewKey)
+			syncReviewFile(reviewKey, path, fp, model?.sides ?? { old: [], new: [] });
+	}, [diff, model, reviewKey, path]);
+
+	const draft = useReviewDraft(reviewKey ?? null);
+	const comments = useMemo(
+		() =>
+			draft.comments
+				.filter((c) => c.path === path)
+				.toSorted((a, b) => a.line - b.line || a.side.localeCompare(b.side)),
+		[draft, path],
+	);
+	// 评论所在的行（有评论的行在 diff 里加标记，列表里可跳过去）
+	const rowOfComment = useMemo(() => {
+		if (!model) return () => null;
+		const byOld = new Map<number, number>();
+		const byNew = new Map<number, number>();
+		model.lines.forEach((p, i) => {
+			if (p.old !== undefined) byOld.set(p.old, i);
+			if (p.new !== undefined) byNew.set(p.new, i);
+		});
+		return (c: { side: ReviewSide; line: number }) =>
+			(c.side === "old" ? byOld : byNew).get(c.line) ?? null;
+	}, [model]);
+	const marks = useMemo(() => {
+		const s = new Set<number>();
+		for (const c of comments) {
+			if (c.status !== "open") continue;
+			const r = rowOfComment(c);
+			if (r !== null) s.add(r);
+		}
+		return s;
+	}, [comments, rowOfComment]);
+	const [scrollTo, setScrollTo] = useState<{ row: number; n: number } | null>(
+		null,
+	);
+	const [editor, setEditor] = useState<CommentEditor | null>(null);
+
+	/** 选中 / 右键的行区间对应的动作：两种精确引用 + 评论（锚在区间最后一个内容行）。 */
+	const rowActions = (from: number, to: number): MenuItem[] => {
+		if (!model) return [];
+		const sel = patchSelection(model.raw, model.lines, from, to);
+		if (!sel) return [];
+		const repo = review?.repo ?? i18n.t("review.repoMain");
+		const quote = (prefix: string) => () =>
+			insertIntoComposer(
+				target.threadId,
+				formatPatchQuote({ prefix, path, repo, sel }),
+			);
+		const items: MenuItem[] = [
+			{
+				key: "explainHere",
+				icon: "sparkle",
+				label: t("review.explainHere"),
+				onSelect: quote(t("review.quote.explainDiff")),
+			},
+			{
+				key: "changeHere",
+				icon: "edit",
+				label: t("review.changeHere"),
+				onSelect: quote(t("review.quote.changeDiff")),
+			},
+		];
+		if (review) {
+			let anchor: { side: ReviewSide; line: number } | null = null;
+			for (let i = Math.max(from, to); i >= Math.min(from, to); i--) {
+				const p = model.lines[i];
+				if (p?.new !== undefined) anchor = { side: "new", line: p.new };
+				else if (p?.old !== undefined) anchor = { side: "old", line: p.old };
+				if (anchor) break;
+			}
+			const quoteText =
+				anchor && quoteAround(model.sides[anchor.side], anchor.line);
+			if (anchor && quoteText !== null)
+				items.push({
+					key: "addComment",
+					icon: "message",
+					label: t("review.addComment"),
+					onSelect: () => setEditor({ ...anchor, quote: quoteText, body: "" }),
+				});
+		}
+		return items;
+	};
+
 	const scrollRef = useRef<HTMLDivElement | null>(null);
-	// diff 里的选区：以「改动面板里某文件的 diff」为来源接入旁路提问
+	// diff 里的选区：以「改动面板里某文件的 diff」为来源接入旁路提问；端点所在行给出精确引用与评论
 	const ctxRef = useContextTarget<HTMLDivElement>({
-		selection: (sel, req) => ({
-			threadId: req.askThreadId,
-			text: sel.text,
-			before: "",
-			after: "",
-			source: { kind: "diff", path: file.path },
-			anchor: anchorOf(sel, req.x, req.y),
-		}),
+		selection: (sel, req) => {
+			const from = rowOf(sel.startEl);
+			const to = rowOf(sel.endEl);
+			return {
+				threadId: req.askThreadId,
+				text: sel.text,
+				before: "",
+				after: "",
+				source: { kind: "diff", path },
+				anchor: anchorOf(sel, req.x, req.y),
+				actions: from !== null && to !== null ? rowActions(from, to) : [],
+			};
+		},
+		// 没有选区时右键某一行：只针对这一行
+		items: (req) => {
+			const row = rowOf(req.target);
+			if (row === null) return null;
+			const items = rowActions(row, row);
+			return items.length > 0 ? [{ key: "diffRow", items }] : null;
+		},
 	});
 	// 合并的 ref 必须稳定：每次渲染换新回调会先置空再挂回，子组件（虚拟列表）的布局副作用会读到 null
 	const scrollHost = useCallback(
@@ -111,9 +492,30 @@ export function FileDiff({
 				)}
 				<FileTypeIcon name={file.path} size={15} className="ml-1" />
 				<FileChangeLabel file={file} />
+				{actions}
 			</div>
+			{review && (
+				<ReviewComments
+					reviewKey={review.key}
+					path={path}
+					comments={comments}
+					editor={editor}
+					onEditor={setEditor}
+					onJump={(c) => {
+						const row = rowOfComment(c);
+						if (row !== null) setScrollTo((s) => ({ row, n: (s?.n ?? 0) + 1 }));
+					}}
+					canJump={(c) => rowOfComment(c) !== null}
+				/>
+			)}
 			<div ref={scrollHost} className="min-h-0 flex-1 overflow-auto p-2">
-				<PatchView diff={diff} error={error} scrollRef={scrollRef} />
+				<PatchView
+					diff={diff}
+					error={error}
+					scrollRef={scrollRef}
+					marks={marks}
+					scrollTo={scrollTo}
+				/>
 			</div>
 		</div>
 	);
@@ -159,10 +561,16 @@ export function PatchView({
 	diff,
 	error,
 	scrollRef,
+	marks,
+	scrollTo,
 }: {
 	diff: GitFileDiff | null;
 	error: unknown;
 	scrollRef: RefObject<HTMLDivElement | null>;
+	/** 加标记的行下标（有待改评论的行） */
+	marks?: ReadonlySet<number>;
+	/** 把某行滚到视野中间（`n` 变化即再滚一次） */
+	scrollTo?: { row: number; n: number } | null;
 }): ReactNode {
 	const { t } = useTranslation();
 	if (error) return <ErrorText error={error} />;
@@ -202,7 +610,12 @@ export function PatchView({
 				overflow: "visible",
 			}}
 		>
-			<VirtualPatch patch={diff.patch} scrollRef={scrollRef} />
+			<VirtualPatch
+				patch={diff.patch}
+				scrollRef={scrollRef}
+				marks={marks}
+				scrollTo={scrollTo}
+			/>
 			{diff.truncated && (
 				<Callout tone="neutral" icon="info">
 					{t("changes.diff.truncated")}
@@ -220,9 +633,13 @@ const OVERSCAN = 40;
 function VirtualPatch({
 	patch,
 	scrollRef,
+	marks,
+	scrollTo,
 }: {
 	patch: string;
 	scrollRef: RefObject<HTMLDivElement | null>;
+	marks?: ReadonlySet<number>;
+	scrollTo?: { row: number; n: number } | null;
 }): ReactNode {
 	const { lines, classes } = useMemo(() => diffRows(patch, true), [patch]);
 	const virtualizer = useVirtualizer({
@@ -231,6 +648,10 @@ function VirtualPatch({
 		estimateSize: () => DIFF_ROW_PX,
 		overscan: OVERSCAN,
 	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在请求序号变化时滚动
+	useEffect(() => {
+		if (scrollTo) virtualizer.scrollToIndex(scrollTo.row, { align: "center" });
+	}, [scrollTo?.n]);
 	return (
 		<div className="tv-out">
 			<div
@@ -249,6 +670,9 @@ function VirtualPatch({
 						<div
 							key={v.key}
 							data-index={v.index}
+							data-row={v.index}
+							data-comment={marks?.has(v.index) ? "" : undefined}
+							data-ctx-touch=""
 							className={`tv-diff-row${cls ? ` tv-diff-row${cls}` : ""}`}
 							style={{
 								position: "absolute",
@@ -259,6 +683,10 @@ function VirtualPatch({
 								height: DIFF_ROW_PX,
 								lineHeight: `${DIFF_ROW_PX}px`,
 								transform: `translateY(${v.start}px)`,
+								// 有待改评论的行：左侧一道强调色
+								boxShadow: marks?.has(v.index)
+									? "inset 3px 0 0 var(--color-accent)"
+									: undefined,
 							}}
 						>
 							{lines[v.index] || " "}

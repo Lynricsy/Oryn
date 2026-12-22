@@ -1,0 +1,12 @@
+# example.com/shop/str [example.com/shop/str.test]
+str/bad.go:3:38: undefined: strings
+str/bad.go:3:59: undefined: undefinedVar
+--- FAIL: TestMul (0.00s)
+    --- FAIL: TestMul/small (0.00s)
+        calc_test.go:16: Mul(2, 3) = 5, want 6
+    --- FAIL: TestMul/zero (0.00s)
+        calc_test.go:16: Mul(0, 5) = 5, want 0
+FAIL
+FAIL	example.com/shop/calc	0.012s
+FAIL	example.com/shop/str [build failed]
+FAIL

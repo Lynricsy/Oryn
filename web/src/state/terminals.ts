@@ -46,6 +46,8 @@ export interface TermLike {
 	refont?(): void;
 	/** 明暗 / 主题色切换后重取配色。 */
 	retheme?(): void;
+	/** 文字大小设置变化后重取字号（单元格尺寸随之变化，调用方要重新 fit）。 */
+	rescale?(): void;
 	/** 当前选中的文字（没有选区为空串）。 */
 	getSelection?(): string;
 	selectAll?(): void;
@@ -53,6 +55,20 @@ export interface TermLike {
 	clear?(): void;
 	/** 终端里的程序开了鼠标上报（右键交给它，不出菜单）。 */
 	mouseTracking?(): boolean;
+	/** 终端里的程序开了 bracketed paste（`ESC[?2004h`）。 */
+	bracketedPaste?(): boolean;
+	/** 用户发起的粘贴（快捷键、原生 paste 事件）交给它确认；`null` 时丢弃。 */
+	setPasteHandler?(handler: ((text: string) => void) | null): void;
+	/** 回滚搜索；空串清除高亮。结果经 `onSearchResults` 回报。 */
+	search?(query: string, dir: "next" | "prev", incremental?: boolean): void;
+	clearSearch?(): void;
+	onSearchResults?(cb: (r: TermSearchResults) => void): () => void;
+}
+
+/** `index` 从 0 起；匹配数超过高亮上限时为 -1。 */
+export interface TermSearchResults {
+	index: number;
+	count: number;
 }
 
 export interface TermHandlers {
@@ -712,7 +728,7 @@ export class TerminalHub {
 		s.refit?.();
 	}
 
-	private async openShell(threadId: string) {
+	private async openShell(threadId: string, cwd?: string) {
 		const r = this.threads.get(threadId);
 		if (!r) return;
 		const size = r.fitSize ?? { cols: DEFAULT_COLS, rows: DEFAULT_ROWS };
@@ -720,6 +736,7 @@ export class TerminalHub {
 			type: "terminal_open",
 			cols: size.cols,
 			rows: size.rows,
+			...(cwd ? { cwd } : {}),
 		});
 		if (this.threads.get(threadId) !== r) return;
 		const fresh = !r.store.getState().terminals[info.terminalId];
@@ -731,13 +748,13 @@ export class TerminalHub {
 
 	// ------------------------------------------------------------ 用户操作
 
-	/** 用户点 `+`：新开 shell。 */
-	async newShell(threadId: string) {
+	/** 用户点 `+`：新开 shell；`cwd` 给定时在该目录打开（终端随 agent 重启结束后「在此目录新开」）。 */
+	async newShell(threadId: string, cwd?: string) {
 		const r = this.threads.get(threadId);
 		if (!r || !this.deps.readiness(threadId).ready) return;
 		r.userClosedShell = false;
 		try {
-			await this.openShell(threadId);
+			await this.openShell(threadId, cwd);
 		} catch (err) {
 			r.store.setState({
 				error: err instanceof Error ? err.message : String(err),

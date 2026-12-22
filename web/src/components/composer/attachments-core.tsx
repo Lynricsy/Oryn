@@ -138,6 +138,30 @@ export function attachmentThumbSrc(it: AttachmentItem): string | undefined {
 	return undefined;
 }
 
+/**
+ * 标注副本（T28）用的原图：本机选的原始文件优先（不经网络、尺寸最全），其次已上传的栅格图、库文件，最后是内联副本。
+ * 出错、还在压缩的条目与非栅格文件不可标注。`uploaded`：原图已经（或正在）传到 Oryn。
+ */
+export function annotateSource(
+	it: AttachmentItem,
+): { file?: File; src?: string; uploaded: boolean } | undefined {
+	if (it.status === "error" || it.status === "preparing") return undefined;
+	const uploaded =
+		it.status === "uploading" || !!it.attachment || !!it.libraryFile;
+	if (it.source && isLocalRasterImage(it.source))
+		return { file: it.source, uploaded };
+	if (it.attachment && rasterMime(it.attachment.mime))
+		return { src: attachmentContentUrl(it.attachment.id, true), uploaded };
+	if (it.libraryFile && rasterMime(it.libraryFile.mime))
+		return { src: assistantFileContentUrl(it.libraryFile.id, true), uploaded };
+	if (it.image)
+		return {
+			src: `data:${it.image.mimeType};base64,${it.image.data}`,
+			uploaded,
+		};
+	return undefined;
+}
+
 let seq = 0;
 /** 本页的条目 key 前缀：附件 key 随草稿跨设备同步，占位按 key 指向附件，不同设备、不同页面不能撞号。 */
 const KEY_PREFIX = Math.random().toString(36).slice(2, 8);
@@ -319,6 +343,50 @@ export function useAttachments({
 		[threadId, t, update],
 	);
 
+	/**
+	 * 已推入列表的本机文件：图片先按剩余内联预算压缩内联副本（失败只作为文件附件），再按当前去向上传。
+	 * 期间条目被移除（`ctl` 中止）或输入区卸载时不再上传。
+	 */
+	const prepareAndUpload = useCallback(
+		async (key: string, file: File, isImage: boolean, ctl: AbortController) => {
+			if (ctl.signal.aborted) {
+				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+				return;
+			}
+			let hasInline = false;
+			if (isImage) {
+				const { remaining } = checkBudget(
+					itemsRef.current
+						.filter((i) => i.key !== key)
+						.map((i) => i.image?.inlineBytes ?? 0),
+					0,
+				);
+				let prepared: PreparedImage | undefined;
+				try {
+					prepared = await prepareImage(file, file.name, remaining);
+				} catch {
+					// 预算用完或解码失败：只作为文件附件
+				}
+				// 预处理期间 composer 已卸载或条目被移除：不再上传
+				if (ctl.signal.aborted || disposed.current) {
+					if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+					return;
+				}
+				const current = itemsRef.current.find((i) => i.key === key);
+				if (prepared) {
+					revokePreview(current);
+					hasInline = true;
+					update(key, { image: prepared, previewUrl: undefined });
+				} else {
+					// 预算用完或解码失败：若本机已有缩略图则保留至上传完成，避免闪退回图标
+					update(key, { fileOnly: true });
+				}
+			}
+			upload(key, file, hasInline);
+		},
+		[update, upload],
+	);
+
 	// 去向改变（首屏换对象）：本机选的文件取消在途上传、删掉旧上传、按新去向重传；
 	// 别处已上传好的条目（系统分享、回退带回）去不了新去向：线程附件切到助手、库文件切到普通线程时标为错误，切回来恢复
 	useEffect(() => {
@@ -410,44 +478,70 @@ export function useAttachments({
 					image: q.isImage,
 				})),
 			);
-			for (const { key, file, isImage, ctl } of queued) {
+			for (const q of queued) {
 				if (disposed.current) return;
-				if (ctl.signal.aborted) {
-					if (aborts.current.get(key) === ctl) aborts.current.delete(key);
-					continue;
-				}
-				let hasInline = false;
-				if (isImage) {
-					const { remaining } = checkBudget(
-						itemsRef.current.map((i) => i.image?.inlineBytes ?? 0),
-						0,
-					);
-					let prepared: PreparedImage | undefined;
-					try {
-						prepared = await prepareImage(file, file.name, remaining);
-					} catch {
-						// 预算用完或解码失败：只作为文件附件
-					}
-					// 预处理期间 composer 已卸载或条目被移除：不再上传
-					if (ctl.signal.aborted || disposed.current) {
-						if (aborts.current.get(key) === ctl) aborts.current.delete(key);
-						if (disposed.current) return;
-						continue;
-					}
-					const current = itemsRef.current.find((i) => i.key === key);
-					if (prepared) {
-						revokePreview(current);
-						hasInline = true;
-						update(key, { image: prepared, previewUrl: undefined });
-					} else {
-						// 预算用完或解码失败：若本机已有缩略图则保留至上传完成，避免闪退回图标
-						update(key, { fileOnly: true });
-					}
-				}
-				upload(key, file, hasInline);
+				await prepareAndUpload(q.key, q.file, q.isImage, q.ctl);
 			}
 		},
-		[push, t, update, upload],
+		[push, t, prepareAndUpload],
+	);
+
+	/**
+	 * 用标注副本（T28）替换一个条目：副本占原位置、换新 key（返回它，调用方把输入框里的占位改指新 key），不插新占位。
+	 * 原条目同移除一样中止在途上传、删除已上传的原图（`keepUpload`：原图属于在途命令时只摘出）；原图不再随消息发送。
+	 * 副本超限时也要移除原图，只保留不含文件数据的错误条目，供裁剪后在原位置重试；取消时调用方移除占位。
+	 */
+	const replace = useCallback(
+		(
+			oldKey: string,
+			file: File,
+			keepUpload = false,
+		): { key: string } | { error: string } => {
+			const old = itemsRef.current.find((i) => i.key === oldKey);
+			if (!old) return { error: t("imageAnnotator.gone") };
+			const maxBytes = libraryRef.current
+				? MAX_LIBRARY_FILE_BYTES
+				: attachmentMaxBytes();
+			setError(null);
+			aborts.current.get(oldKey)?.abort();
+			aborts.current.delete(oldKey);
+			revokePreview(old);
+			if (!keepUpload) discard(old);
+			if (maxBytes !== null && file.size > maxBytes) {
+				const error = t("attachments.tooLarge", { max: formatBytes(maxBytes) });
+				const failed: AttachmentItem = {
+					key: oldKey,
+					name: file.name,
+					size: file.size,
+					status: "error",
+					progress: 0,
+					error,
+				};
+				commit((prev) => prev.map((i) => (i === old ? failed : i)));
+				return { error };
+			}
+			const key = nextKey();
+			const ctl = new AbortController();
+			aborts.current.set(key, ctl);
+			commit((prev) =>
+				prev.map((i) =>
+					i.key === oldKey
+						? {
+								key,
+								name: file.name,
+								size: file.size,
+								status: "preparing",
+								progress: 0,
+								previewUrl: makePreviewUrl(file),
+								source: file,
+							}
+						: i,
+				),
+			);
+			void prepareAndUpload(key, file, true, ctl);
+			return { key };
+		},
+		[commit, t, prepareAndUpload],
 	);
 
 	/**
@@ -775,6 +869,7 @@ export function useAttachments({
 		addUploaded,
 		applyRestore,
 		remove,
+		replace,
 		detach,
 		clear,
 	};

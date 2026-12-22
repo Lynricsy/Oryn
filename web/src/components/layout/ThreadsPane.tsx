@@ -36,7 +36,12 @@ import { workThreadPath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
-import { activityOf, inboxBadgeCount, promptedAt } from "../../lib/inbox";
+import {
+	activityOf,
+	inboxBadgeCount,
+	promptedAt,
+	waitingInputOf,
+} from "../../lib/inbox";
 import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
 import { isCoordinatorThread } from "../../lib/thread-kind";
@@ -48,8 +53,10 @@ import {
 	preloadThreadPage,
 } from "../../routes/preload";
 import { patchThread } from "../../state/actions";
+import { useNotifications } from "../../state/notifications";
 import { TAIL_ENTRIES } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
+import { Waited } from "../attention/Waited";
 import { threadRowGroups } from "../thread/thread-row-menu";
 
 const LazySpaceDialog = lazy(() =>
@@ -367,6 +374,12 @@ export const ThreadRow = memo(function ThreadRow({
 	const title = card.text || t("thread.untitled");
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
+	const waiting = thread.state === "awaiting_input";
+	// 在等你回答什么：这次等待的未解决 input 通知（与收件箱行同源；通知 store 只有最近 50 条，取不到只显示已等多久）
+	const input = useNotifications((s) =>
+		waiting ? waitingInputOf(s.items, thread) : undefined,
+	);
+	const question = input ? input.body || input.quickAnswer?.question : "";
 	const rawKids = childMap?.get(thread.id);
 	let seen: Set<string> | undefined;
 	let kids: Thread[] | undefined;
@@ -463,6 +476,21 @@ export const ThreadRow = memo(function ThreadRow({
 						data-activity={activity}
 						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
 					/>
+				)}
+				{waiting && (
+					<span
+						data-waiting-for=""
+						className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
+					>
+						<span className="min-w-0 flex-1 truncate text-muted">
+							{question}
+						</span>
+						<Waited
+							since={thread.stateChangedAt}
+							now={now ?? Date.now()}
+							className="shrink-0"
+						/>
+					</span>
 				)}
 			</ThreadLink>
 			{thread.subagents?.map((sub, i, subs) => (

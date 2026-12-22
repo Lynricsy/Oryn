@@ -178,6 +178,7 @@ export default function SpotlightSettings() {
 			>
 				<GroupList>
 					<GroupRow
+						id="spotlight-enabled"
 						icon="target"
 						title={t("spotlightSettings.enabled")}
 						meta={t("spotlightSettings.description")}
@@ -302,7 +303,7 @@ function OptionsForm({
 		? SPOTLIGHT_MODELS
 		: [...SPOTLIGHT_MODELS, base.model];
 	return (
-		<Group title={t("spotlightSettings.options")}>
+		<Group id="spotlight-options" title={t("spotlightSettings.options")}>
 			<GroupPanel>
 				<form
 					className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2"

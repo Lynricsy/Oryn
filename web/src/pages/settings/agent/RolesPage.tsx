@@ -422,6 +422,7 @@ export default function RolesPage(): ReactNode {
 			<Group title={t("agentPages.roles.sessionTitle")}>
 				<GroupList>
 					<GroupRow
+						id="default-thinking"
 						icon="brain"
 						title={t("agentPages.roles.thinking")}
 						meta={t("agentPages.roles.thinkingHint", {
@@ -450,6 +451,7 @@ export default function RolesPage(): ReactNode {
 				</GroupList>
 			</Group>
 			<Group
+				id="role-cycle"
 				title={t("agentPages.roles.cycleTitle")}
 				action={
 					<span className="inline-flex items-center gap-2">
@@ -477,7 +479,7 @@ export default function RolesPage(): ReactNode {
 				<GroupNote>{t("agentPages.roles.cycleHint")}</GroupNote>
 			</Group>
 			{config.doc !== undefined && others.length > 0 && (
-				<Group title={t("agentPages.roles.othersTitle")}>
+				<Group id="other-roles" title={t("agentPages.roles.othersTitle")}>
 					<div data-testid="roles-others" className="contents">
 						<GroupList>{others.map((r, i) => row(r, i, false))}</GroupList>
 					</div>

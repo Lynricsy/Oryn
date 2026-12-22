@@ -226,7 +226,7 @@ func (h *Hub) drop(c *conn) {
 	h.unwatchAll(c)
 	h.unwatchRooms(c)
 	if !c.public {
-		h.svc.Focus(context.Background(), c.id, "")
+		h.svc.Presence.Drop(c.id)
 	}
 }
 
@@ -246,13 +246,13 @@ func (h *Hub) revoke(kind, id string) {
 
 // ---- 写方向 ----
 
-func (c *conn) send(v any) {
+func (c *conn) send(v any) bool {
 	b, err := json.Marshal(v)
 	if err != nil {
 		slog.Error("realtime: 编码消息失败", "err", err)
-		return
+		return false
 	}
-	c.enqueue(b)
+	return c.enqueue(b)
 }
 
 // sendReplay 排入快照或补发批次：不计入 MaxPending 预算（不会因它断开），由调用方经 waitReplay 按发送进度流控。
@@ -338,11 +338,9 @@ func (c *conn) admit(n int) bool {
 	return true
 }
 
-// enqueue 排入一条待发消息；超过待发上限即断开。
-func (c *conn) enqueue(b []byte) {
-	if c.admit(len(b)) {
-		c.release([][]byte{b})
-	}
+// enqueue 报告消息是否成功入队；超过待发上限即断开。
+func (c *conn) enqueue(b []byte) bool {
+	return c.admit(len(b)) && c.release([][]byte{b})
 }
 
 // admitSoft 在待发不超过 limit（及 MaxPending）时计入预算并返回 true；否则不计入、不断开，返回 false。
@@ -363,21 +361,22 @@ func (c *conn) stash(dst *[][]byte, b []byte) {
 	}
 }
 
-// release 把已计入预算的消息放进发送队列。
-func (c *conn) release(bs [][]byte) {
+// release 把已计入预算的消息放进发送队列，返回是否实际入队。
+func (c *conn) release(bs [][]byte) bool {
 	if len(bs) == 0 {
-		return
+		return false
 	}
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
-		return
+		return false
 	}
 	for _, b := range bs {
 		c.queue = append(c.queue, outMsg{b: b})
 	}
 	c.mu.Unlock()
 	c.wakeWriter()
+	return true
 }
 
 func (c *conn) wakeWriter() {
@@ -484,9 +483,11 @@ type clientMsg struct {
 	AfterSeq      *int64 `json:"afterSeq"`
 	TranscriptRev *int64 `json:"transcriptRev"`
 	// Tail 是 sub 的补发窗口（M19）：从 seq 0 补发时只补最近 Tail 条，夹到 50–2000。
-	Tail  *int            `json:"tail"`
-	Frame json.RawMessage `json:"frame"`
-	On    *bool           `json:"on"`
+	Tail    *int                           `json:"tail"`
+	Frame   json.RawMessage                `json:"frame"`
+	On      *bool                          `json:"on"`
+	Active  *bool                          `json:"active"`
+	Surface apigen.WsClientPresenceSurface `json:"surface"`
 	// Page 是 artifact.watch 的画布页 id。
 	Page *string `json:"page"`
 	// RoomID 是 room.watch / room.unwatch 的房间 id（M46）。
@@ -546,6 +547,12 @@ func (c *conn) handle(m clientMsg) {
 		c.send(map[string]string{"type": "pong"})
 	case "focus":
 		c.h.svc.Focus(c.ctx, c.id, tid)
+	case "presence":
+		if m.Active == nil || !m.Surface.Valid() {
+			c.sendError("bad_message", "presence requires active and a valid surface", nil, m.ID)
+			return
+		}
+		c.h.svc.Presence.Report(c.id, *m.Active, string(m.Surface), time.Now())
 	case "sub":
 		if !needThread() {
 			return
@@ -794,6 +801,29 @@ func (h *Hub) ComposerDraft(threadID string, rev int64, device, cause string) {
 		return
 	}
 	h.toThread(threadID, msg)
+}
+
+// OpenInApp 只向最近两分钟内活跃的最新一条私有连接发送界面操作，不广播、不补发。
+// 返回值仅表示成功入队，不代表客户端已执行。
+func (h *Hub) OpenInApp(ref, id string) bool {
+	target := h.svc.Presence.MostRecentActive(time.Now(), 2*time.Minute)
+	if target == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.conns {
+		if c.id != target {
+			continue
+		}
+		// 单用户实例中，网页会话和配对设备都属于主人；匿名分享不在 conns 中。
+		p := c.principal
+		if p.Recovery || (p.Kind != auth.KindWeb && p.Kind != auth.KindDevice) {
+			return false
+		}
+		return c.send(apigen.WsServerUIOpen{Type: apigen.UIOpen, Ref: ref, ID: id})
+	}
+	return false
 }
 
 // toThread 把消息投递给线程的全部订阅者（补发中的订阅先缓冲）。

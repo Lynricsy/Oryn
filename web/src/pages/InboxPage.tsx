@@ -48,6 +48,7 @@ import {
 import { botCards } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
+import { isDesktopAsk } from "../lib/desktop-ask";
 import { formatRelative } from "../lib/format";
 import {
 	activityOf,
@@ -58,6 +59,7 @@ import {
 	type InboxItem,
 	type InboxState,
 	inboxItems,
+	inputAnswered,
 	loadInboxGroupBy,
 	saveInboxGroupBy,
 } from "../lib/inbox";
@@ -115,7 +117,7 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 	for (const n of items) {
 		if (!n.threadId) continue;
 		const slot = out.get(n.threadId) ?? {};
-		if (n.kind === "input" && !n.resolvedAt && !slot.input) slot.input = n;
+		if (n.kind === "input" && !inputAnswered(n) && !slot.input) slot.input = n;
 		if (n.kind === "done" && n.body && slot.done === undefined)
 			slot.done = n.body;
 		if (n.kind === "error" && n.body && slot.error === undefined)
@@ -465,7 +467,8 @@ function previewOf(
 		case "you":
 			return {
 				text: n?.input?.body || undefined,
-				ask: n?.input?.quickAnswer ? n.input : undefined,
+				ask:
+					n?.input?.quickAnswer && !isDesktopAsk(n.input) ? n.input : undefined,
 			};
 		case "ready":
 			return { text: n?.done };

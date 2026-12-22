@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	deriveDesktopControl,
 	desktopAskTitle,
+	isDesktopAsk,
 	parseDesktopAsk,
 } from "./desktop-ask";
 
@@ -41,6 +42,35 @@ describe("parseDesktopAsk", () => {
 				kind,
 				reason: "原因",
 			});
+	});
+});
+
+describe("isDesktopAsk", () => {
+	const question = "需要你操作桌面（人工验证）：通过验证";
+	const options = BOTH.map((label, i) => ({ label, i }));
+
+	it("优先认 Bot 卡类型；通知按问题和选项共同判定", () => {
+		expect(isDesktopAsk({ kind: "desktop_ask" })).toBe(true);
+		expect(
+			isDesktopAsk({ kind: "input", quickAnswer: { question, options } }),
+		).toBe(true);
+		expect(
+			isDesktopAsk({
+				kind: "input",
+				quickAnswer: { question: "任务进度？", options },
+			}),
+		).toBe(false);
+		expect(
+			isDesktopAsk({
+				kind: "ask",
+				quickAnswer: { question, options: [...options].reverse() },
+			}),
+		).toBe(false);
+	});
+
+	it("新通知省略快答时仍能从正文给浮层标出桌面入口", () => {
+		expect(isDesktopAsk({ kind: "input", body: question })).toBe(true);
+		expect(isDesktopAsk({ kind: "input", body: "普通提问" })).toBe(false);
 	});
 });
 

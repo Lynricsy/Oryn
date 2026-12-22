@@ -45,10 +45,10 @@ var (
 )
 
 // quickChoice 判断请求能否用通知按钮作答：uiprompt.SingleChoice 认可、2–3 个选项、每个选项是不超过
-// maxActionLabel 个字符的单行文字。
+// maxActionLabel 个字符的单行文字。桌面请求必须进线程操作，旧通知的按钮也不能直接作答。
 func quickChoice(frame json.RawMessage) (uiprompt.Choice, bool) {
 	c, ok := uiprompt.SingleChoice(frame, uiprompt.Labels{})
-	if !ok || c.Text == "" || len(c.Options) < minPushActions || len(c.Options) > maxPushActions {
+	if !ok || c.Text == "" || len(c.Options) < minPushActions || len(c.Options) > maxPushActions || uiprompt.IsDesktopAsk(frame, c) {
 		return uiprompt.Choice{}, false
 	}
 	for _, o := range c.Options {

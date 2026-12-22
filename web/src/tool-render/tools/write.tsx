@@ -94,7 +94,7 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 }
 
 /** 零分配统计正文行数（忽略末尾单个换行），避免流式写入时每帧 split 整篇大文件（WO2-10）。 */
-function countLines(content: string): number {
+export function countLines(content: string): number {
 	const end = content.endsWith("\n") ? content.length - 1 : content.length;
 	let lines = 1;
 	for (let i = 0; i < end; i++) if (content.charCodeAt(i) === 10) lines++;

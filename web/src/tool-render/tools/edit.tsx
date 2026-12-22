@@ -105,13 +105,20 @@ function parsePatch(input: string): PatchFile[] {
 	return files;
 }
 
-/** One file's outcome — top-level `details` and `perFileResults[i]` share this shape. */
-interface FileEntry {
+/**
+ * One file's outcome — top-level `details` and `perFileResults[i]` share this shape.
+ * Core 的移动结果里 `path` 与 `move` 都是目标路径，原路径在 `sourcePath`（旧形状只有 `path` = 原路径、`move` = 目标）。
+ */
+export interface FileEntry {
 	path: string | null;
 	diff: string | null;
 	firstChangedLine: number | null;
 	op: string | null;
 	move: string | null;
+	/** 移动前的路径（Core 的 `sourcePath`）；不是移动或旧形状时为 null。 */
+	sourcePath: string | null;
+	/** 这个文件里被拒绝的操作（其余操作已落地，Core 的 `rejected`）；没有时为 null。 */
+	rejected: string | null;
 	isError: boolean;
 	errorText: string | null;
 	diagText: string;
@@ -129,6 +136,8 @@ function fileEntry(d: Record<string, unknown>): FileEntry {
 		firstChangedLine: num(d.firstChangedLine),
 		op: str(d.op),
 		move: str(d.move),
+		sourcePath: str(d.sourcePath),
+		rejected: str(d.rejected),
 		isError: d.isError === true,
 		errorText: str(d.displayErrorText) ?? str(d.errorText),
 		diagText: messages.join("\n"),
@@ -136,7 +145,7 @@ function fileEntry(d: Record<string, unknown>): FileEntry {
 }
 
 /** 本次调用涉及的文件：补丁段头（hashline / apply_patch）→ path 参数 → edits[].path，去重保序。 */
-function editPaths(args: Record<string, unknown>): string[] {
+export function editPaths(args: Record<string, unknown>): string[] {
 	const input = str(args.input) ?? str(args._input);
 	const paths = input
 		? parsePatch(input)
@@ -157,10 +166,14 @@ function editPaths(args: Record<string, unknown>): string[] {
 /**
  * 逐文件的结局：perFileResults，或顶层 details 的单文件（路径缺省时取参数里的路径）。
  * 结果里的路径是绝对路径；能对上补丁里的相对路径时按补丁里的写法显示。
+ *
+ * 出错的单文件结果默认不给条目（卡片显示错误文本）；`partial` 为真时，部分操作被拒、其余已落地的单文件结果
+ * （Core 返回 `isError: true` 且顶层带 `rejected`）仍给出条目，供只关心「文件是否实际改动」的地方（`facts.ts`）用。
  */
-function editOutcome(
+export function editOutcome(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
+	{ partial = false }: { partial?: boolean } = {},
 ): FileEntry[] {
 	const details = detailsRecord(result);
 	if (!details) return [];
@@ -170,13 +183,24 @@ function editOutcome(
 	if (Array.isArray(details.perFileResults)) {
 		const entries = details.perFileResults.filter(isRecord).map(fileEntry);
 		if (entries.length > 0)
-			return entries.map((e) => ({ ...e, path: relative(e.path) }));
+			return entries.map((e) => ({
+				...e,
+				path: relative(e.path),
+				sourcePath: relative(e.sourcePath),
+			}));
 	}
-	if (result?.isError === true) return [];
 	const top = fileEntry(details);
+	if (result?.isError === true && !(partial && top.rejected !== null))
+		return [];
 	if (!top.diff && !top.diagText && top.move === null && top.op !== "delete")
 		return [];
-	return [{ ...top, path: relative(top.path) ?? named[0] ?? null }];
+	return [
+		{
+			...top,
+			path: relative(top.path) ?? named[0] ?? null,
+			sourcePath: relative(top.sourcePath),
+		},
+	];
 }
 
 function Summary({ args }: ToolRenderProps): ReactNode {

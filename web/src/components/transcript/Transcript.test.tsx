@@ -1062,6 +1062,12 @@ describe("助手头像闪烁", () => {
 			threads: { [ctx.threadId]: { id: ctx.threadId, state } as Thread },
 		});
 		act(() => indexStore.setState(thread("idle")));
+		// 回合结束后整轮过程收进折叠行；点开后卡片仍是收起的
+		const fold = container.querySelector<HTMLElement>(
+			"[data-turn-fold] button",
+		);
+		if (!fold) throw new Error("缺少折叠行");
+		fireEvent.click(fold);
 		expect(head()).toHaveAttribute("aria-expanded", "false");
 		act(() => indexStore.setState(thread("working")));
 		rerenderRows([user(1), call, advisor]);
@@ -1375,6 +1381,50 @@ describe("贴底跟随", () => {
 		fireEvent.scroll(el);
 		expect(m.top).toBe(0);
 		expect(jump()).not.toBeNull();
+	});
+
+	it("贴底时手动展开最新长回合：暂停跟随、折叠行留在原处；主人滚回底部才恢复跟随", () => {
+		const turn: TranscriptItem[] = [
+			user(1),
+			msg(2, {
+				role: "assistant",
+				content: [
+					{ type: "toolCall", id: "call_long", name: "bash", arguments: {} },
+				],
+			}),
+			msg(3, assistant("做完了", u)),
+		];
+		const { el, m, rerender } = mount(turn);
+		m.top = 500;
+		fireEvent.scroll(el);
+		// 折叠行在内容里的位置固定为 800px：视口里的位置随 scrollTop 变
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+			function (this: HTMLElement) {
+				const top = this.hasAttribute("data-fold-key") ? 800 - m.top : 0;
+				return DOMRect.fromRect({ x: 0, y: top, width: 800, height: 24 });
+			},
+		);
+		const fold = el.querySelector<HTMLElement>("[data-turn-fold] button");
+		if (!fold) throw new Error("缺少折叠行");
+		fireEvent.click(fold);
+		// 展开的过程测高：内容长到 3000，虚拟列表的测高补偿把位置推了 150px 并派发滚动事件
+		m.height = 3000;
+		m.top = 650;
+		fireEvent.scroll(el);
+		expect(m.top).toBe(500);
+		expect(jump()).not.toBeNull();
+		// 流式增长不抢回底部
+		m.height = 3400;
+		rerender([...turn, user(4)]);
+		expect(m.top).toBe(500);
+		// 主人往下翻回底部：恢复跟随，之后的增长照常贴底
+		fireEvent.wheel(el, { deltaY: 120 });
+		m.top = 2900;
+		fireEvent.scroll(el);
+		expect(jump()).toBeNull();
+		m.height = 3800;
+		rerender([...turn, user(4), user(5)]);
+		expect(m.top).toBe(3300);
 	});
 
 	it("越过滚动上限（回弹中卡片收起）时不写 scrollTop，回弹静止后拉回上限", () => {

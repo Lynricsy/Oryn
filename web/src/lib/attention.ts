@@ -10,7 +10,7 @@ import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
 import { assistantThreadPath, botComputerPath } from "./bots";
-import { parseDesktopAsk } from "./desktop-ask";
+import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
 import { formatRelative } from "./format";
 import { type GateCard, parseGateCard } from "./gate-card";
 
@@ -65,6 +65,7 @@ function requestOf(w: AttentionWaiting): ExtensionUiRequest | null {
 }
 
 export function waitingAnswerOf(w: AttentionWaiting): WaitingAnswer {
+	if (isDesktopAsk(w)) return { kind: "link" };
 	const req =
 		w.kind === "confirm" || w.kind === "gate" || w.kind === "ask"
 			? requestOf(w)
@@ -74,10 +75,10 @@ export function waitingAnswerOf(w: AttentionWaiting): WaitingAnswer {
 		const card = parseGateCard(req);
 		if (card) return { kind: "gate", req, card };
 		// 电脑屏上的请求只能在电脑页答（要先在桌面上操作）
-		if (!parseDesktopAsk(req.title, req.options))
-			return { kind: "select", req };
+		if (parseDesktopAsk(req.title, req.options)) return { kind: "link" };
+		return { kind: "select", req };
 	}
-	if (w.notificationId && w.quickAnswer && w.kind !== "desktop_ask")
+	if (w.notificationId && w.quickAnswer)
 		return {
 			kind: "quick",
 			notificationId: w.notificationId,

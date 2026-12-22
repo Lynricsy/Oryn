@@ -132,6 +132,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
+	// 对话附件可包含未清洗的原始条目，密钥命中只能由主人确认。
+	set("threads", opDeny, deny(denyClient), "exportThread")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
 	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
@@ -155,15 +157,18 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("thread-files", opWrite, orb, "mkdirOrbFs", "renameOrbFs", "stageOrbGit", "unstageOrbGit")
 	set("thread-files", opConfirm, orb, "deleteOrbFs")
 	set("thread-files", opDeny, deny(denyNative("list_thread_files")), "listOrbFs")
-	set("thread-files", opDeny, deny(denyNative("read_thread_file")), "readOrbFile")
+	// 搜索结果包含原文；和直接读文件一样，助手须经线程工具，不能按任意 orb id 读取。
+	set("thread-files", opDeny, deny(denyNative("read_thread_file")), "readOrbFile", "searchOrbFiles")
+	set("thread-files", opDeny, deny("SQLite previews are for the owner's file browser; ask the thread to inspect the database"),
+		"listOrbSQLiteTables", "getOrbSQLiteSchema", "getOrbSQLiteRows")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
-	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff")
+	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff", "getOrbGitSnapshotDiff")
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
 		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
 		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
-		"listProjectLinks")
+		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos",
 		"putProjectLink")
@@ -282,7 +287,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"previewBotImport", "importBots", "exportBot", "listBotTemplates", "getBotImportPrompt")
 
 	// orbs
-	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
+	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "getOrbProcTop", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
 		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners", "getWorkspaceArchiveUsage")
 	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService", "cancelOrbSwap")
 	set("orbs", opWrite, opPolicy{Guard: guardOrb, Timeout: 90 * time.Second}, "startOrbService", "restartOrbService")

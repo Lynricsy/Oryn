@@ -47,7 +47,7 @@ func (s *Service) RequestUI(ctx context.Context, threadID string, frame json.Raw
 	t.hostUI[h.ID] = frame
 	t.live.ApplyFrame(frame)
 	s.out().Frame(t.id, frame)
-	s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: h.ID, Frame: frame, Focused: s.Focused(t.id)})
+	s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: h.ID, Frame: frame})
 	s.recompute(ctx, t)
 	return nil
 }

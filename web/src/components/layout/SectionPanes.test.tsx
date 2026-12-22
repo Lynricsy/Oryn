@@ -248,13 +248,13 @@ describe("分区轨道的动效规则（index.css）", () => {
 		expect(rule).toContain("animation-duration: 150ms !important");
 		const chain = enclosing(css, ".section-pane[data-active] {");
 		expect(chain[0]).toBe("@layer components");
-		expect(chain).toContain("@media (prefers-reduced-motion: reduce)");
+		expect(chain).toContain(':where(:root[data-motion="reduce"])');
 		expect(block(css, css.indexOf("@keyframes section-fade"))).toContain(
 			"opacity: 0",
 		);
 		// 全局规则：未分层、过渡归零（轨道因此不滑）
 		const global = enclosing(css, "transition-duration: 0s !important");
-		expect(global[0]).toBe("@media (prefers-reduced-motion: reduce)");
+		expect(global[0]).toBe(':where(:root[data-motion="reduce"])');
 		expect(global.some((p) => p.startsWith("@layer"))).toBe(false);
 	});
 });

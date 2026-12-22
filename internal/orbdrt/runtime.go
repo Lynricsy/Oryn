@@ -326,6 +326,10 @@ type Runtime struct {
 	syncs syncCoord
 	// gitStatus 合并同参数的并发 /git/status 并限制同时在算的份数（见 gitapi.go）；零值可用。
 	gitStatus gitStatusFlights
+	// gitBlobs 供完整 status 和单文件 diff 复用工作区 blob 版本。
+	gitBlobs gitBlobCache
+	// 不同线程（包括同一仓库的多个 worktree）可能共用一份回合 ref 目录。
+	snapshotSaveMu sync.Mutex
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState
@@ -1103,7 +1107,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
 	// workspace-archive（M39）：本机 API 的 /workspace/export、/workspace/import、/workspace/inspect（wsarchive.go）。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive", "linked-repos"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive", "linked-repos"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}

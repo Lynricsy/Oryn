@@ -883,6 +883,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 在项目镜像的指定提交中搜索文本，不克隆或更新镜像 */
+        get: operations["searchProjectFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/commits": {
         parameters: {
             query?: never;
@@ -1834,6 +1853,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 下载工作线程当前活动分支的对话
+         * @description 按分享的主会话活动分支取一次快照，再按 `after < seq <= untilSeq` 过滤，不创建公开分享。
+         *     Markdown 和离线 HTML 含用户与助手正文、工具参数和结果节选；JSON 为未做公开过滤的 Entry 数组。
+         *     扫描所选内容和最终文件，未确认的命中返回 409。工作线程不存在或不可导出时返回 404。
+         */
+        get: operations["exportThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/shares": {
         parameters: {
             query?: never;
@@ -2041,6 +2084,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/proc/top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
+         * @description 只返回进程名，不含命令行或参数。按选定指标降序，同值按另一指标降序、PID 升序。未就绪返回 409 orb_not_ready。
+         */
+        get: operations["getOrbProcTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/setup-runs": {
         parameters: {
             query?: never;
@@ -2101,6 +2166,35 @@ export interface paths {
          * @description 经 orb link 的 `fs` 流转发到 orbd 本机 API（`GET /fs/roots` 等，见 docs/protocol.md M3 节）。orb 冻结 / 停机时默认唤醒并至多等待 25s；`bg=true` 时不唤醒、不计用户交互。
          */
         get: operations["getOrbFsRoots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/search": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 搜索当前工作区（含未提交内容），不唤醒 orb
+         * @description 遵守 `.gitignore`。未就绪 → 409 `orb_not_ready`，未安装 rg → 501 `rg_unavailable`。
+         */
+        get: operations["searchOrbFiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2193,6 +2287,120 @@ export interface paths {
          *     超过 512MiB → 413 `too_large`；磁盘满 → 507 `no_space`。写临时文件后原子替换，沿用原文件权限（新文件 0644）；目标是符号链接时写入其指向的文件。
          */
         put: operations["writeOrbFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/sqlite/tables": {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 列出 SQLite 普通用户表（不含视图、虚拟表、系统表和影子表）
+         * @description SQLite 预览只经在线 orbd 的只读 VFS，不接受 SQL，不唤醒 orb、不计用户交互。查询限时 10 秒，随请求取消。
+         *     参数绑定失败 → 400 `bad_request`；参数或路径无效 → 400 `invalid_request` / `invalid_path`。
+         *     orb 未就绪 → 409 `orb_not_ready`；数据库变动或有待恢复的回滚日志 → 409 `sqlite_busy`；
+         *     结果过大 → 413 `too_large`；读取失败或超时 → 422 `sqlite_error` / `sqlite_timeout`。
+         */
+        get: operations["listOrbSQLiteTables"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/sqlite/schema": {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取 SQLite 表的列信息
+         * @description 同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+         */
+        get: operations["getOrbSQLiteSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/fs/sqlite/rows": {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 分页读取 SQLite 表的行，可按一列排序
+         * @description 同 `listOrbSQLiteTables` 的只读、限时、不唤醒及错误约定；找不到指定用户表 → 404 `table_not_found`。
+         *     结果大小受限，一页可能不足 `limit` 行；`hasMore` 为真时，下一页用 `offset + rows.length`。
+         *     分页请求之间不共享快照，数据变动可能导致行重复或遗漏。
+         */
+        get: operations["getOrbSQLiteRows"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2355,6 +2563,36 @@ export interface paths {
         };
         /** 单个文件的 unified diff（≤1MiB，按行截断） */
         get: operations["getOrbGitDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/snapshot-diff": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+         * @description 不读当前工作区，不唤醒 orb。参数错误 → 400，orb 未就绪 → 409 `orb_not_ready`。
+         *     未拍、快照不完整或已清理等情况返回 200，`available=false` 并带 `reason`。
+         */
+        get: operations["getOrbGitSnapshotDiff"];
         put?: never;
         post?: never;
         delete?: never;
@@ -17178,6 +17416,35 @@ export interface components {
             /** Format: int64 */
             netTxBytes: number;
         };
+        OrbProcessOwner: {
+            /**
+             * @description 受管服务、Core 主进程、Core 后台子进程、终端、其他
+             * @enum {string}
+             */
+            kind: "service" | "agent" | "background" | "terminal" | "other";
+            /** @description 受管服务名 */
+            serviceName?: string;
+            /** @description 所属 Core 线程 */
+            threadId?: string;
+            /** @description Core 可识别的终端或后台命令 ID */
+            terminalId?: string;
+        };
+        OrbProcess: {
+            pid: number;
+            /** @description 内核 comm，不含命令行参数 */
+            name: string;
+            owner: components["schemas"]["OrbProcessOwner"];
+            /** @description 单核占满为 100，多核可超过 100 */
+            cpuPct: number;
+            /**
+             * Format: int64
+             * @description 常驻内存字节数
+             */
+            rssBytes: number;
+        };
+        OrbProcTop: {
+            processes: components["schemas"]["OrbProcess"][];
+        };
         OrbMetrics: {
             orbId: components["schemas"]["OrbId"];
             /** @description 实际步长（秒） */
@@ -18265,6 +18532,24 @@ export interface components {
             /** @description 绝对路径 */
             path: string;
         };
+        ContentSearchResult: {
+            files: components["schemas"]["ContentSearchFile"][];
+            /** @description 还有命中行未返回 */
+            truncated: boolean;
+        };
+        ContentSearchFile: {
+            /** @description 相对搜索根目录的文件路径（含指定的子目录） */
+            path: string;
+            matches: components["schemas"]["ContentSearchMatch"][];
+        };
+        ContentSearchMatch: {
+            /** @description 行号 */
+            line: number;
+            /** @description 首个匹配在原行的 UTF-8 字节列（从 1 开始） */
+            col: number;
+            /** @description 行首至多 400 个 Unicode 码点，不含换行符 */
+            text: string;
+        };
         FsEntry: {
             /** @description 绝对路径 */
             path: string;
@@ -18314,6 +18599,30 @@ export interface components {
              */
             overwrite: boolean;
         };
+        SQLiteTables: {
+            tables: string[];
+        };
+        SQLiteSchema: {
+            columns: components["schemas"]["SQLiteColumn"][];
+        };
+        SQLiteColumn: {
+            name: string;
+            /** @description 声明类型 */
+            type: string;
+            notNull: boolean;
+            /** @description 主键中的顺序（从 1 开始），非主键列为 0 */
+            primaryKey: number;
+        };
+        SQLiteRows: {
+            columns: string[];
+            /**
+             * @description 单元格按 `columns` 排列。NULL 保留为 `null`，数字用字符串显示以免丢失精度，BLOB 显示为 `<BLOB n 字节>`。
+             *     文本最多 4096 个 UTF-8 字节（截断时含末尾的 `…`）。
+             */
+            rows: (string | null)[][];
+            /** @description 是否还有下一页 */
+            hasMore: boolean;
+        };
         /**
          * @description 改动范围：`all` 基线 merge-base → 工作区（无基线时等同 `uncommitted`）；
          *     `uncommitted` HEAD → 工作区；`commit` 单个提交（`<sha>^1` → `<sha>`，须带 `commit`）。
@@ -18336,6 +18645,8 @@ export interface components {
             path: string;
             /** @description 重命名 / 复制前的路径 */
             oldPath?: string;
+            /** @description orb 比较范围当前侧的完整 Git blob ID。工作区轻量查询、删除或无法可靠确定时省略；缺失不表示内容相同。 */
+            contentVersion?: string;
             /** @enum {string} */
             status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typechange" | "untracked" | "conflicted";
             /** @description 新增行数；二进制或过大的未跟踪文件省略 */
@@ -18369,15 +18680,35 @@ export interface components {
         GitFileDiff: {
             path: string;
             oldPath?: string;
+            /** @description 与 orb GitFileChange 同义的当前侧 Git blob ID，不依赖 patch。删除或无法可靠确定时省略。 */
+            contentVersion?: string;
             /**
              * @description `text` 有 patch；`binary` 二进制（patch 为空）；`large` 未跟踪且 >4MiB（patch 为空）
              * @enum {string}
              */
             kind: "text" | "binary" | "large";
-            /** @description unified diff（`-U3`），≤1MiB */
+            /** @description unified diff（默认 `-U3`），≤1MiB */
             patch: string;
             /** @description patch 超过 1MiB，在最后一个换行处截断 */
             truncated: boolean;
+        };
+        /**
+         * @description `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+         *     `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+         * @enum {string}
+         */
+        GitSnapshotReason: "missing" | "incomplete" | "timeout" | "too_many_files" | "misaligned" | "git_error";
+        /**
+         * @description 不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
+         *     和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
+         */
+        GitSnapshotDiff: {
+            available: boolean;
+            reason?: components["schemas"]["GitSnapshotReason"];
+            files?: components["schemas"]["GitFileChange"][];
+            /** @description 文件列表是否截断 */
+            truncated?: boolean;
+            diff?: components["schemas"]["GitFileDiff"];
         };
         GitCommit: {
             sha: string;
@@ -18504,10 +18835,20 @@ export interface components {
             /** @description 命中超过 200 项，只返回前 200 项 */
             truncated: boolean;
         };
-        /** @description `createThreadShare` 的 409 体：扫描有命中且未确认 */
+        ThreadExportConflict: components["schemas"]["ShareScanConflict"] & {
+            /** @description 本次导出的不透明确认指纹，重试时原样传给 ackToken */
+            scanToken: string;
+            /**
+             * Format: int64
+             * @description 本次实际使用的序号上界（含）
+             */
+            untilSeq: number;
+        };
+        /** @enum {string} */
+        ShareScanConflictCode: "secrets_found";
+        /** @description 分享、导出或发布时的 409 体：扫描有命中且未确认 */
         ShareScanConflict: {
-            /** @enum {string} */
-            code: "secrets_found";
+            code: components["schemas"]["ShareScanConflictCode"];
             message: string;
             scan: components["schemas"]["ShareScan"];
         };
@@ -18951,7 +19292,7 @@ export interface components {
             expiresIn: number;
         };
         /** @description 客户端 → 服务端 WS 消息 */
-        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
+        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
         /** @description 当前正在看的线程（用于未读、通知抑制、唤醒）；记为一次用户交互 */
         WsClientFocus: {
             /**
@@ -18961,6 +19302,17 @@ export interface components {
             type: "focus";
             /** @description 线程 id；null 表示不看任何线程 */
             threadId: string | null;
+        };
+        /** @description 本连接的短时在场信号，与 focus 合用；不携带输入内容，不改变未读或唤醒状态。 */
+        WsClientPresence: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "presence";
+            active: boolean;
+            /** @enum {string} */
+            surface: "web" | "desktop" | "mobile";
         };
         WsClientSub: {
             /**
@@ -19082,7 +19434,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -19315,6 +19667,18 @@ export interface components {
             terminalId: string;
             cols: number;
             rows: number;
+        };
+        /** @description 全局助手请求打开站内对象。只发给最近活跃的一条私有连接，不补发。 */
+        WsServerUiOpen: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ui_open";
+            /** @description 已校验的 oryn:// 引用，限 thread、artifact、item 或 project。 */
+            ref: string;
+            /** @description 本次打开请求的唯一标识，供客户端去重 */
+            id: string;
         };
         /** @description 新通知（发给全部私有连接） */
         WsServerNotification: {
@@ -21491,6 +21855,14 @@ export interface components {
          *     runner 的 orb（M11b）：范围改为 `thread` 线程的工作目录（越界 → 403 `dir_not_served`）。
          */
         FsPathQuery: string;
+        /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+        SQLiteRootQuery: string;
+        /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+        SQLiteMountQuery: string;
+        /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+        SQLitePathQuery: string;
+        /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+        SQLiteTableQuery: string;
         /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
         OrbBackgroundQuery: boolean;
         /**
@@ -21506,6 +21878,16 @@ export interface components {
          *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
          */
         OrbThreadQuery: components["schemas"]["ThreadId"];
+        /** @description 非空单行查询词 */
+        ContentSearchQuery: string;
+        /** @description 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则） */
+        ContentSearchRegex: boolean;
+        /** @description 区分大小写 */
+        ContentSearchCase: boolean;
+        /** @description 相对根目录的子目录，以 / 分隔，不含 .. 段 */
+        ContentSearchPath: string;
+        /** @description 全部文件合计的命中行数上限，超过 1000 按 1000 处理 */
+        ContentSearchLimit: number;
         /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
         GitRootQuery: string;
         /**
@@ -21524,6 +21906,8 @@ export interface components {
         GitDiffPathQuery: string;
         /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
         GitDiffOldPathQuery: string;
+        /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+        GitDiffContextQuery: number;
         /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
         RepoRefQuery: string;
         /** @description 仓库内相对路径；空 = 根 */
@@ -22800,6 +23184,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoRefList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchProjectFiles: {
+        parameters: {
+            query: {
+                /** @description 提交 SHA、分支名或标签名 */
+                commit: string;
+                /** @description 非空单行查询词 */
+                q: components["parameters"]["ContentSearchQuery"];
+                /** @description 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则） */
+                regex?: components["parameters"]["ContentSearchRegex"];
+                /** @description 区分大小写 */
+                case?: components["parameters"]["ContentSearchCase"];
+                /** @description 相对根目录的子目录，以 / 分隔，不含 .. 段 */
+                path?: components["parameters"]["ContentSearchPath"];
+                /** @description 全部文件合计的命中行数上限，超过 1000 按 1000 处理 */
+                limit?: components["parameters"]["ContentSearchLimit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 指定提交中的命中行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSearchResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -24242,6 +24662,54 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    exportThread: {
+        parameters: {
+            query: {
+                format: "md" | "json" | "html";
+                /** @description 沿用分享的范围模式。单次下载两种模式都截至请求时的活动叶子，默认 snapshot。 */
+                mode?: components["schemas"]["ShareMode"];
+                /** @description 不含此序号 */
+                after?: number;
+                /** @description 包含此序号，默认线程当前 last_seq */
+                untilSeq?: number;
+                /** @description 已检查密钥扫描命中项，仍然下载。为 true 时必须同时提交 ackToken。 */
+                acknowledgeFindings?: boolean;
+                /** @description 上一次 409 返回的 scanToken。分支、范围或内容改变时需重新确认。 */
+                ackToken?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description UTF-8 对话附件 */
+            200: {
+                headers: {
+                    /** @description 附件名为线程 ID 加格式扩展名 */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                    "text/html": string;
+                    "application/json": components["schemas"]["Entry"][];
+                };
+            };
+            /** @description 检测到疑似密钥，或确认指纹缺失、过期。须重新检查本次扫描结果。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadExportConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listThreadShares: {
         parameters: {
             query?: never;
@@ -24545,6 +25013,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getOrbProcTop: {
+        parameters: {
+            query?: {
+                /** @description 返回条数，超过 50 按 50 处理 */
+                limit?: number;
+                sort?: "cpu" | "rss";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 两次采样间的 CPU 占用与末次常驻内存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbProcTop"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listOrbSetupRuns: {
         parameters: {
             query?: never;
@@ -24626,6 +25121,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FsRoots"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchOrbFiles: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
+                root?: components["parameters"]["GitRootQuery"];
+                /** @description 关联仓库挂载名，与 root 互斥 */
+                mount?: string;
+                /** @description 非空单行查询词 */
+                q: components["parameters"]["ContentSearchQuery"];
+                /** @description 使用正则表达式（工作区为 ripgrep 正则，镜像为 Git 扩展正则） */
+                regex?: components["parameters"]["ContentSearchRegex"];
+                /** @description 区分大小写 */
+                case?: components["parameters"]["ContentSearchCase"];
+                /** @description 相对根目录的子目录，以 / 分隔，不含 .. 段 */
+                path?: components["parameters"]["ContentSearchPath"];
+                /** @description 全部文件合计的命中行数上限，超过 1000 按 1000 处理 */
+                limit?: components["parameters"]["ContentSearchLimit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 工作区中的命中行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSearchResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -24817,6 +25356,124 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FsEntry"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listOrbSQLiteTables: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户表名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLiteTables"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbSQLiteSchema: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 列信息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLiteSchema"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbSQLiteRows: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 预览根目录（绝对路径或 `~/…`）；默认是当前工作目录，与 `mount` 互斥 */
+                root?: components["parameters"]["SQLiteRootQuery"];
+                /** @description 以该挂载名对应的关联仓库为预览根目录，与 `root` 互斥 */
+                mount?: components["parameters"]["SQLiteMountQuery"];
+                /** @description SQLite 文件路径；相对于选定根目录，也可用根目录内的绝对路径或 `~/…`，不得含 `..` 路径段 */
+                path: components["parameters"]["SQLitePathQuery"];
+                /** @description `listOrbSQLiteTables` 返回的表名，须精确匹配 */
+                table: components["parameters"]["SQLiteTableQuery"];
+                /** @description 最多返回的行数；超出范围 → 400 `invalid_request` */
+                limit?: number;
+                /** @description 跳过的行数 */
+                offset?: number;
+                /** @description `<列名> asc` 或 `<列名> desc`；列名可含空格，不接受 SQL 表达式 */
+                order?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 一页数据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLiteRows"];
                 };
             };
             default: components["responses"]["Error"];
@@ -25020,6 +25677,8 @@ export interface operations {
                 path: components["parameters"]["GitDiffPathQuery"];
                 /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
                 oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
                 /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
                 bg?: components["parameters"]["OrbBackgroundQuery"];
             };
@@ -25038,6 +25697,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitFileDiff"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbGitSnapshotDiff: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
+                root?: components["parameters"]["GitRootQuery"];
+                /**
+                 * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+                 *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+                 */
+                mount?: components["parameters"]["GitMountQuery"];
+                /** @description 本轮首条用户消息的 entryId */
+                turn: string;
+                /** @description 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff */
+                path?: string;
+                /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
+                oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 快照对比结果或不可用原因 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitSnapshotDiff"];
                 };
             };
             default: components["responses"]["Error"];

@@ -4,6 +4,9 @@ import { useTranslation } from "react-i18next";
 import { asyncFrameOf } from "../../lib/async-jobs";
 import { formatDuration } from "../../lib/format";
 import { revealTerminal } from "../../state/terminals";
+import { toolFacts } from "../facts";
+import { commandHint, lensWindow, parseLens, testReadout } from "../lens";
+import { type BashLens, LensOutput } from "../lens/LensView";
 import {
 	Badge,
 	Badges,
@@ -13,7 +16,7 @@ import {
 	ResultImages,
 	ResultText,
 } from "../parts";
-import type { ToolRenderer, ToolRenderProps } from "../types";
+import type { ToolRenderer, ToolRenderProps, ToolResultLike } from "../types";
 import {
 	detailsRecord,
 	display,
@@ -330,7 +333,30 @@ function Input({ args, result, partial, running }: ToolRenderProps): ReactNode {
 	);
 }
 
-function Result({ args, result }: ToolRenderProps): ReactNode {
+/** 同一个结果对象只解析一次（读数与输出段共用）。 */
+const LENS_CACHE = new WeakMap<ToolResultLike, BashLens | null>();
+
+/** 命令透镜：按输出内容识别格式；认不出时 null（输出段退回原文）。 */
+function bashLens(
+	args: Record<string, unknown>,
+	result: ToolResultLike | undefined,
+): BashLens | null {
+	if (!result) return null;
+	const cached = LENS_CACHE.get(result);
+	if (cached !== undefined) return cached;
+	const window = lensWindow(resultTextOf(result), {
+		details: detailsRecord(result),
+		head: num(args.head),
+		tail: num(args.tail),
+	});
+	const lens = parseLens(window.text, commandHint(str(args.command)));
+	const lensed = lens ? { lens, truncated: window.truncated } : null;
+	LENS_CACHE.set(result, lensed);
+	return lensed;
+}
+
+function Result(props: ToolRenderProps): ReactNode {
+	const { args, result } = props;
 	const details = detailsRecord(result);
 	const timeoutSeconds = num(args.timeout) ?? num(details?.timeoutSeconds);
 	const requestedTimeoutSeconds = num(details?.requestedTimeoutSeconds);
@@ -345,36 +371,31 @@ function Result({ args, result }: ToolRenderProps): ReactNode {
 	}
 	if (rawOutput) stats.push(`raw output ${rawOutput}`);
 
+	const lensed = bashLens(args, result);
+	const facts = lensed && toolFacts(props);
 	return (
 		<>
 			<ResultImages result={result} />
-			<ResultText result={result} maxLines={12} />
+			{lensed && facts ? (
+				<LensOutput
+					lensed={lensed}
+					result={result}
+					cwd={str(args.cwd)}
+					succeeded={facts.status === "ok" && facts.counts.exitCode === 0}
+				/>
+			) : (
+				<ResultText result={result} maxLines={12} />
+			)}
 			<Badges items={stats} />
 		</>
 	);
 }
 
-/** vitest（`Tests  1 failed | 5 passed`）或 bun test（`5 pass` / `1 fail`）的通过 / 失败数。 */
-function testCounts(text: string): { passed: number; failed: number } | null {
-	const vitest = /^\s*Tests\s+(.*)$/m.exec(text)?.[1];
-	if (vitest) {
-		const passed = /(\d+) passed/.exec(vitest);
-		const failed = /(\d+) failed/.exec(vitest);
-		if (passed || failed)
-			return {
-				passed: Number(passed?.[1] ?? 0),
-				failed: Number(failed?.[1] ?? 0),
-			};
-	}
-	const pass = /^\s*(\d+) pass$/m.exec(text);
-	const fail = /^\s*(\d+) fail$/m.exec(text);
-	if (pass || fail)
-		return { passed: Number(pass?.[1] ?? 0), failed: Number(fail?.[1] ?? 0) };
-	return null;
-}
-
-/** 右侧读数：运行中等待终端输入；非零退出码；否则测试通过 / 失败数与耗时。 */
-function Meta({ args, result, running }: ToolRenderProps): ReactNode {
+/**
+ * 右侧读数：运行中等待终端输入；否则非零退出码、测试失败 / 通过数与耗时并列——失败时恰恰最需要测试计数，
+ * 退出码不能把它挤掉（T08）。
+ */
+function Meta({ name, args, result, running }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	// 收起的卡片头部显示意图而不是命令，「等待输入」必须放在读数里才一直看得见
 	if (running && args.pty === true)
@@ -384,22 +405,25 @@ function Meta({ args, result, running }: ToolRenderProps): ReactNode {
 			</span>
 		);
 	const details = detailsRecord(result);
-	const exitCode = num(details?.exitCode);
+	const exitCode = toolFacts({ name, args, result, running }).counts.exitCode;
 	const wallTimeMs = num(details?.wallTimeMs);
 	// 脚本里执行过的工具命令（嵌套卡片在展开体里）：收起时也看得出这段脚本调了几次工具
 	const calls = toolCommandsOf(details).filter((c) => c.mode === "execute");
-	if (exitCode !== null && exitCode !== 0)
-		return (
-			<span className="tv-meta-err">
-				{t("toolRender.meta.exit", { code: exitCode })}
-			</span>
-		);
-	const tests = result ? testCounts(resultTextOf(result)) : null;
+	const lensed = bashLens(args, result);
+	const tests =
+		lensed?.lens.kind === "tests"
+			? testReadout(lensed.lens, lensed.truncated)
+			: null;
 	return (
 		<>
 			{calls.length > 0 && (
 				<span title={[...new Set(calls.map((c) => c.tool))].join("\n")}>
 					{t("toolRender.toolCommands.count", { count: calls.length })}
+				</span>
+			)}
+			{exitCode !== undefined && exitCode !== 0 && (
+				<span className="tv-meta-err">
+					{t("toolRender.lens.exit", { code: exitCode })}
 				</span>
 			)}
 			{tests && tests.failed > 0 && (

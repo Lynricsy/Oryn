@@ -39,6 +39,7 @@ import {
 	type NativeTool,
 } from "./host";
 import { toHexColor } from "./host-chrome";
+import { reducedMotion } from "./motion";
 import { latest, nativeSink, type SinkGate, sinkRest } from "./native-sink";
 import { COVER_POLL_MS } from "./native-tab-bar";
 
@@ -534,8 +535,7 @@ const browserEnv: HeaderEnv = {
 	clearTimeout: (id) => window.clearTimeout(id),
 	microtask: (cb) => queueMicrotask(cb),
 	blur: () => (document.activeElement as HTMLElement | null)?.blur?.(),
-	reduce: () =>
-		window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
+	reduce: () => reducedMotion(),
 	railed: () =>
 		host.mobile?.rail != null &&
 		document.documentElement.dataset.rail !== undefined,

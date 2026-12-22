@@ -2,10 +2,37 @@
 import { api, type Schemas, unwrap } from "../../api/client";
 
 export type GitStatus = Schemas["GitStatus"];
+/** status 文件项与 diff 透传 contentVersion?: string；缺失时无法据此判断内容是否相同。 */
 export type GitFileChange = Schemas["GitFileChange"];
 export type GitFileDiff = Schemas["GitFileDiff"];
+export type GitSnapshotDiff = Schemas["GitSnapshotDiff"];
+export type GitSnapshotReason = Schemas["GitSnapshotReason"];
 export type GitCommit = Schemas["GitCommit"];
 export type GitScope = Schemas["GitScope"];
+
+/** 状态字母（改动列表与文件树共用）。 */
+export const STATUS_LETTER: Record<GitFileChange["status"], string> = {
+	added: "A",
+	modified: "M",
+	deleted: "D",
+	renamed: "R",
+	copied: "C",
+	typechange: "T",
+	untracked: "U",
+	conflicted: "!",
+};
+
+/** 状态字母方块的底色与字色（语义色 12–15% 底）。 */
+export const STATUS_TONE: Record<GitFileChange["status"], string> = {
+	added: "bg-ok/12 text-ok-ink",
+	modified: "bg-warn/15 text-warn",
+	deleted: "bg-err/10 text-err",
+	conflicted: "bg-err/10 text-err",
+	renamed: "bg-frost/12 text-frost",
+	copied: "bg-frost/12 text-frost",
+	typechange: "bg-inset text-muted",
+	untracked: "bg-inset text-muted",
+};
 
 /** 当前查看的范围；`commit` 时带 sha。 */
 export type ChangeScope =
@@ -102,7 +129,7 @@ export function isAbort(e: unknown): boolean {
 
 /**
  * `bg=true`：后台轮询，orb 不可用时 409 `orb_not_ready`，不唤醒、不计用户交互。
- * `light=true`：轻量状态（后台改动提示用）：不做重命名检测、不读未跟踪文件（无行数），orbd 只跑 git 不扫文件内容。
+ * `light=true`：轻量状态（后台改动提示用）：不做重命名检测、不读未跟踪文件（无行数），工作区不返回 contentVersion。
  */
 export function getGitStatus(
 	target: GitTarget,
@@ -130,6 +157,7 @@ export function getGitDiff(
 	file: Pick<GitFileChange, "path" | "oldPath">,
 	bg = false,
 	signal?: AbortSignal,
+	context?: number,
 ): Promise<GitFileDiff> {
 	return unwrap(
 		api.GET("/api/v1/orbs/{id}/git/diff", {
@@ -140,6 +168,33 @@ export function getGitDiff(
 					path: file.path,
 					oldPath: file.oldPath,
 					bg: bg || undefined,
+					context,
+				},
+			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+/** 只读本轮首尾快照，不传当前视图的基线或范围。未指定文件时列出净改动。 */
+export function getSnapshotDiff(
+	turn: string,
+	target: GitRepo,
+	file?: Pick<GitFileChange, "path" | "oldPath">,
+	signal?: AbortSignal,
+	context?: number,
+): Promise<GitSnapshotDiff> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/snapshot-diff", {
+			params: {
+				path: { id: target.orbId },
+				query: {
+					thread: target.threadId,
+					...repoQuery(target),
+					turn,
+					path: file?.path,
+					oldPath: file?.oldPath,
+					context,
 				},
 			},
 			signal: requestSignal(signal),

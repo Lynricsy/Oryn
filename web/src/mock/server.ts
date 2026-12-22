@@ -39,6 +39,7 @@ import type {
 	SessionState,
 } from "../omp/types";
 import { activeBranch, isMainFile } from "../state/transcript";
+import { isRecord, normalizeWs, truncate } from "../tool-render/util";
 import { MockAccessTokens } from "./access-tokens";
 import { MockAntigravity } from "./antigravity";
 import { MockArtifacts } from "./artifacts";
@@ -107,7 +108,12 @@ import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
 import { MockOnePassword } from "./onepassword";
-import { handleOrbFetch, seedLinkedRepo } from "./orbfs";
+import {
+	handleOrbFetch,
+	seedLinkedRepo,
+	seedOrbFiles,
+	seedReviewSnapshot,
+} from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
@@ -121,12 +127,21 @@ import { MockRepo } from "./repo";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
-import { redact, SHARE_RULES } from "./share-scan";
+import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockWorkItems } from "./workitems";
 
 type Json = Record<string, unknown>;
+
+/** 多步工具调用示例里的一步（`runToolSteps`）。 */
+interface MockToolStep {
+	thinking: string;
+	name: string;
+	args: Json;
+	result: Json;
+	isError?: boolean;
+}
 
 export interface MockSocket {
 	/** FakeWebSocket 的连接地址：匿名分享 WS 据此分流。 */
@@ -549,6 +564,93 @@ function json(body: unknown, status = 200): Response {
 	});
 }
 
+// 主线程工作区的 demo.sqlite：超过两页，含带空格的列名、NULL 和 BLOB 展示值。
+const sqliteSamples: {
+	name: string;
+	columns: Schemas["SQLiteColumn"][];
+	rows: Schemas["SQLiteRows"]["rows"];
+}[] = [
+	{
+		name: "events",
+		columns: [
+			{ name: "id", type: "INTEGER", notNull: true, primaryKey: 1 },
+			{ name: "event name", type: "TEXT", notNull: true, primaryKey: 0 },
+			{ name: "payload", type: "BLOB", notNull: false, primaryKey: 0 },
+		],
+		rows: Array.from({ length: 237 }, (_, i) => [
+			String(i + 1),
+			`Event ${String(i + 1).padStart(3, "0")}`,
+			i % 3 === 0 ? "<BLOB 128 字节>" : null,
+		]),
+	},
+	{
+		name: "projects",
+		columns: [
+			{ name: "id", type: "INTEGER", notNull: true, primaryKey: 1 },
+			{ name: "name", type: "TEXT", notNull: true, primaryKey: 0 },
+		],
+		rows: [
+			["1", "Oryn"],
+			["2", "Oryn Core"],
+		],
+	},
+];
+
+function mockSQLite(op: string, q: URLSearchParams): Response {
+	const invalid = (message: string) =>
+		json({ code: "invalid_request", message }, 400);
+	const path = q.get("path");
+	if (!path) return invalid("缺少 path");
+	if (q.has("root") && q.has("mount")) return invalid("root 与 mount 互斥");
+	if (path.split("/").includes(".."))
+		return json({ code: "invalid_path", message: "路径不能包含 .." }, 400);
+	if (op === "tables")
+		return json({
+			tables: sqliteSamples.map((t) => t.name),
+		} satisfies Schemas["SQLiteTables"]);
+	const name = q.get("table");
+	if (!name) return invalid("缺少 table");
+	const table = sqliteSamples.find((t) => t.name === name);
+	if (!table) return json({ code: "table_not_found", message: name }, 404);
+	if (op === "schema")
+		return json({ columns: table.columns } satisfies Schemas["SQLiteSchema"]);
+
+	const limit = Number(q.get("limit") ?? 100);
+	const offset = Number(q.get("offset") ?? 0);
+	if (
+		!Number.isInteger(limit) ||
+		limit < 1 ||
+		limit > 500 ||
+		!Number.isSafeInteger(offset) ||
+		offset < 0
+	)
+		return invalid("分页参数无效");
+	const columns = table.columns.map((c) => c.name);
+	let rows = table.rows;
+	const order = q.get("order");
+	if (order !== null) {
+		const match = /^(.+) (asc|desc)$/i.exec(order);
+		const index = match?.[1] ? columns.indexOf(match[1]) : -1;
+		if (!match || index < 0) return invalid("排序列或方向无效");
+		const direction = match[2]?.toLowerCase() === "desc" ? -1 : 1;
+		const numeric = table.columns[index]?.type === "INTEGER";
+		rows = rows.toSorted((a, b) => {
+			const x = a[index] ?? null;
+			const y = b[index] ?? null;
+			if (x === y) return 0;
+			if (x === null) return -direction;
+			if (y === null) return direction;
+			if (numeric) return direction * (Number(x) - Number(y));
+			return x < y ? -direction : direction;
+		});
+	}
+	return json({
+		columns,
+		rows: rows.slice(offset, offset + limit),
+		hasMore: offset + limit < rows.length,
+	} satisfies Schemas["SQLiteRows"]);
+}
+
 const OPS_HOUR = 3_600_000;
 
 /** 控制面运维参数在 orynd.yaml 里的值（mock 取内建缺省）。 */
@@ -614,6 +716,68 @@ function badGitPair(name?: string, email?: string): Response | null {
 	);
 }
 
+/** 进程排行：只展示进程名，受管服务随启停状态变化。 */
+function procTop(orb: Orb, query: URLSearchParams): Response {
+	const limits = query.getAll("limit");
+	const sorts = query.getAll("sort");
+	const raw = limits[0] ?? "10";
+	const limit = /^[+-]?\d+$/.test(raw) ? BigInt(raw) : null;
+	const sort = sorts[0] ?? "cpu";
+	// 与控制面的查询绑定一致：拒绝重复参数、非整数和 int64 溢出。
+	if (
+		limits.length > 1 ||
+		sorts.length > 1 ||
+		limit === null ||
+		BigInt.asIntN(64, limit) !== limit
+	)
+		return json({ code: "bad_request", message: "limit / sort" }, 400);
+	if (limit <= 0 || (sort !== "cpu" && sort !== "rss"))
+		return json({ code: "invalid_request", message: "limit / sort" }, 400);
+
+	const processes: Schemas["OrbProcess"][] = [];
+	const add = (
+		pid: number,
+		name: string,
+		cpuPct: number,
+		rssMiB: number,
+		owner: Schemas["OrbProcessOwner"],
+	) => {
+		processes.push({
+			pid,
+			name,
+			cpuPct,
+			rssBytes: rssMiB * 1024 * 1024,
+			owner,
+		});
+	};
+	add(813, "orbd", 2, 16, { kind: "other" });
+	const threadId = orb.threadIds[0];
+	if (threadId) {
+		add(808, "zsh", 2, 16, { kind: "terminal", threadId, terminalId: "t1" });
+		add(815, "esbuild", 2, 160, {
+			kind: "background",
+			threadId,
+			terminalId: "build",
+		});
+		add(1000, "omp", 112.5, 160, { kind: "agent", threadId });
+	}
+	for (const svc of orb.services ?? []) {
+		if (svc.status === "running" && svc.pid)
+			add(svc.pid, "bun", 8, 512, { kind: "service", serviceName: svc.name });
+	}
+	// 空闲的浏览器子进程使列表足够长，可体验不同的截取条数。
+	for (let i = 0; i < 48; i++) {
+		add(200 + i, "chromium", 0, 12, { kind: "other" });
+	}
+	processes.sort((a, b) => {
+		const cpu = b.cpuPct - a.cpuPct;
+		const rss = b.rssBytes - a.rssBytes;
+		return (sort === "cpu" ? cpu || rss : rss || cpu) || a.pid - b.pid;
+	});
+	processes.length = Math.min(processes.length, Number(limit), 50);
+	return json({ processes });
+}
+
 /** 预热 orb 数越界（0–3，M11a；与服务端一致回 400）。 */
 function badWarmOrbs(n?: number): Response | null {
 	if (n === undefined || (Number.isInteger(n) && n >= 0 && n <= 3)) return null;
@@ -675,6 +839,57 @@ function mockMessageText(m: Json): string {
 			b && typeof b === "object" && "text" in b ? [String(b.text)] : [],
 		)
 		.join("\n");
+}
+
+/** 模拟下载的正文；HTML 不解析消息里的标签或加载外部资源。 */
+function renderThreadExport(entries: Entry[], format: "md" | "json" | "html") {
+	if (format === "json") return JSON.stringify(entries);
+	const html = format === "html";
+	const escapeHtml = (s: string) =>
+		s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+	const parts: string[] = [];
+	// 只关联本次范围内的调用和结果。单独选中的结果也保留。
+	const calls = new Map<string, number>();
+	for (const e of entries) {
+		const m = e.payload.message;
+		if (e.type !== "message" || !isRecord(m)) continue;
+		const text = mockMessageText(m);
+		if (m.role === "toolResult") {
+			const excerpt = text || JSON.stringify(m.details ?? m.content ?? "");
+			const result = `<pre>结果：${escapeHtml(truncate(excerpt, 4000))}</pre>`;
+			const at = typeof m.toolCallId === "string" && calls.get(m.toolCallId);
+			if (typeof at === "number") parts[at] = result;
+			else
+				parts.push(
+					`<details><summary>${escapeHtml(String(m.toolName ?? "工具"))}</summary>${result}</details>`,
+				);
+			continue;
+		}
+		if (m.role !== "user" && m.role !== "assistant") continue;
+		if (text) {
+			const role = m.role === "user" ? "用户" : "助手";
+			parts.push(
+				html
+					? `<h2>${role}</h2><p>${escapeHtml(text)}</p>`
+					: `## ${role}\n\n${text}`,
+			);
+		}
+		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+		for (const block of m.content) {
+			if (!isRecord(block) || block.type !== "toolCall") continue;
+			const name = normalizeWs(String(block.name ?? "工具"));
+			const args = JSON.stringify(block.arguments ?? {}, null, 2);
+			parts.push(
+				`<details><summary>${escapeHtml(name)}</summary><pre>参数：${escapeHtml(args)}</pre>`,
+			);
+			if (typeof block.id === "string") calls.set(block.id, parts.length);
+			parts.push("", "</details>");
+		}
+	}
+	const body = parts.join("\n\n");
+	return html
+		? `<!doctype html><html><head><meta charset="utf-8"><style>body{font:16px/1.5 system-ui}p,pre{white-space:pre-wrap}</style></head><body>${body}</body></html>`
+		: body;
 }
 
 /** 同 orynd（internal/threads/activity.go）：工具调用的意图，缺省时取 path / pattern / command，再缺省取工具名。 */
@@ -1326,6 +1541,10 @@ export class MockServer {
 			);
 		for (const t of fixtureThreads) {
 			this.threads.set(t.id, { ...t, portalUrlTemplate: MOCK_PORTAL_TEMPLATE });
+			if (t.id === MAIN_THREAD && t.orbId)
+				seedOrbFiles(t.orbId, {
+					"workspace/repo/demo.sqlite": "SQLite format 3\0",
+				});
 			// M53：克隆好的关联仓库在 orb 文件树里（文件面板的根、改动面板的 `mount=`）
 			if (t.orbId)
 				for (const r of t.linkedRepos ?? [])
@@ -1585,11 +1804,10 @@ export class MockServer {
 		return { until, leaf, entries };
 	}
 
-	private scanShare(share: MockShare): Schemas["ShareScan"] {
-		const { entries } = this.shareScope(share);
+	private scanShare(entries: Entry[], exported?: string): Schemas["ShareScan"] {
 		const findings: Schemas["ShareFinding"][] = [];
 		for (const e of entries) {
-			const text = JSON.stringify(e.payload);
+			const text = JSON.stringify(exported === undefined ? e.payload : e);
 			const p = (e.payload ?? {}) as Json;
 			const msg = (p.message ?? {}) as Json;
 			for (const { rule, re } of SHARE_RULES) {
@@ -1606,6 +1824,9 @@ export class MockServer {
 				});
 			}
 		}
+		// 原始条目没有命中时，再检查格式转换、文本拼接后才出现的命中。
+		if (exported !== undefined && !findings.length)
+			findings.push(...scanFiles([["__export__", exported]]).findings);
 		return {
 			findings: findings.slice(0, 200),
 			scanned: entries.length,
@@ -1837,6 +2058,87 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
+		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
+		if (threadExport && m === "GET") {
+			const tid = threadExport[1] ?? "";
+			const thread = this.threads.get(tid);
+			if (!thread || (thread.kind ?? "work") !== "work")
+				return json({ code: "not_found", message: "thread" }, 404);
+			const q = url.searchParams;
+			const format = q.get("format");
+			const mode = q.get("mode") ?? "snapshot";
+			const ack = q.get("acknowledgeFindings") ?? "false";
+			const after = Number(q.get("after") ?? 0);
+			const until = Number(q.get("untilSeq") ?? Number.MAX_SAFE_INTEGER);
+			if (
+				(format !== "md" && format !== "json" && format !== "html") ||
+				(mode !== "live" && mode !== "snapshot") ||
+				(ack !== "true" && ack !== "false") ||
+				!Number.isSafeInteger(after) ||
+				after < 0 ||
+				!Number.isSafeInteger(until) ||
+				until < after
+			)
+				return json({ code: "invalid_request", message: "export" }, 400);
+
+			// 先按当前叶子回溯，再裁范围；否则 untilSeq 可能把旧分支当作活动分支。
+			const list = this.entries.get(tid) ?? [];
+			const leaf = thread.leafEntryId ?? this.leafOf(tid, list);
+			const untilSeq = Math.min(until, list.at(-1)?.seq ?? 0);
+			const entries = activeBranch(list, leaf)
+				.flat()
+				.filter(
+					(e) =>
+						e.seq > after &&
+						e.seq <= untilSeq &&
+						(format === "json" || e.type === "message"),
+				);
+			const content = renderThreadExport(entries, format);
+			const scan = this.scanShare(entries, content);
+			if (scan.findings.length || ack === "true" || q.has("ackToken")) {
+				const digest = await crypto.subtle.digest(
+					"SHA-256",
+					new TextEncoder().encode(
+						JSON.stringify([
+							tid,
+							format,
+							leaf,
+							after,
+							untilSeq,
+							entries,
+							content,
+							scan,
+						]),
+					),
+				);
+				const scanToken = Array.from(new Uint8Array(digest), (b) =>
+					b.toString(16).padStart(2, "0"),
+				).join("");
+				if (ack !== "true" || q.get("ackToken") !== scanToken)
+					return json(
+						{
+							code: "secrets_found",
+							message: "请检查最新扫描结果",
+							scan,
+							scanToken,
+							untilSeq,
+						},
+						409,
+					);
+			}
+			const mime = {
+				md: "text/markdown",
+				json: "application/json",
+				html: "text/html",
+			};
+			return new Response(content, {
+				headers: {
+					"Content-Type": `${mime[format]}; charset=utf-8`,
+					"Content-Disposition": `attachment; filename*=UTF-8''${tid}.${format}`,
+					"Cache-Control": "no-store",
+				},
+			});
+		}
 		const threadShares = /^threads\/([^/]+)\/shares$/.exec(p);
 		if (threadShares) {
 			const tid = threadShares[1] ?? "";
@@ -1868,7 +2170,7 @@ export class MockServer {
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
 				};
-				const scan = this.scanShare(draft);
+				const scan = this.scanShare(this.shareScope(draft).entries);
 				const hits = scan.findings.reduce((n, f) => n + f.count, 0);
 				if (hits > 0 && b.acknowledgeFindings !== true)
 					return json(
@@ -1969,7 +2271,12 @@ export class MockServer {
 			);
 		const notifyRes = await handleNotifyFetch(req, {
 			// 通知按钮作答 = 线程收到回复：等你处理 → 工作中
-			answered: (id) => {
+			answered: (id, notificationId, at) => {
+				this.broadcast({
+					type: "notifications.resolved",
+					ids: [notificationId],
+					at,
+				});
 				const t = this.threads.get(id);
 				if (t?.state === "awaiting_input")
 					this.upsertThread({
@@ -1988,6 +2295,34 @@ export class MockServer {
 			url,
 		);
 		if (shareRes) return shareRes;
+		const readyRead =
+			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff)$/.exec(
+				path,
+			);
+		if (readyRead && req.method === "GET") {
+			const orb = this.orbs.get(decodeURIComponent(readyRead[1] ?? ""));
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (orb.state !== "ready")
+				return json({ code: "orb_not_ready", message: orb.state }, 409);
+			if (readyRead[2] === "proc/top") return procTop(orb, url.searchParams);
+			const thread = url.searchParams.get("thread");
+			if (thread && this.threads.get(thread)?.orbId !== orb.id)
+				return json({ code: "invalid_request", message: "thread" }, 400);
+		}
+		const sqlite =
+			/^\/api\/v1\/orbs\/([^/]+)\/fs\/sqlite\/(tables|schema|rows)$/.exec(path);
+		if (req.method === "GET" && sqlite?.[1] && sqlite[2]) {
+			const orbId = decodeURIComponent(sqlite[1]);
+			const scope = this.runnerScope(orbId, url.searchParams.get("thread"));
+			if (scope instanceof Response) return scope;
+			const orb = this.orbs.get(orbId);
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (orb.state !== "ready")
+				return json({ code: "orb_not_ready", message: orb.state }, 409);
+			return mockSQLite(sqlite[2], url.searchParams);
+		}
+		// 演示审阅刷新：用 PUT fs/file 覆盖 data.bin，再查 git/status 和 git/diff；
+		// 即使同大小、无 patch，两个响应的 contentVersion 也会一起变化。
 		const orbRes = await handleOrbFetch(req, this.runnerScope);
 		if (orbRes) return orbRes;
 		const p = path.slice("/api/v1/".length);
@@ -6343,6 +6678,18 @@ export class MockServer {
 			await this.runDraftReply(threadId);
 			return;
 		}
+		// 提示词含「长回合」：多步工具调用（改多个文件、一步失败），手测整轮折叠（T01）与思考时长（T15）；
+		// 再含「确认」时最后一步前停下等主人确认（折叠行的待确认标记）
+		if (/长回合|long turn/i.test(text)) {
+			await this.runLongTurn(threadId, text);
+			return;
+		}
+		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
+		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用。
+		if (/回看|run review/i.test(text)) {
+			await this.runReviewTurn(threadId, /超时|timeout/i.test(text));
+			return;
+		}
 
 		const ts1 = Date.now();
 		const mid1 = `m${this.idSeq++}`;
@@ -6498,6 +6845,35 @@ export class MockServer {
 						],
 						recommended: 0,
 					},
+					// 提示词另含「分步」：再加三题，走分步填写与汇总
+					...(text.includes("分步")
+						? [
+								{
+									id: "q2",
+									question: "结果发到哪些地方？",
+									options: [
+										{ label: "对话里" },
+										{ label: "收件箱" },
+										{ label: "邮件", description: "发到主人的邮箱" },
+									],
+									multi: true,
+								},
+								{
+									id: "q3",
+									question: "多久跑一次？",
+									options: [
+										{ label: "每天" },
+										{ label: "每周" },
+										{ label: "只跑这一次" },
+									],
+								},
+								{
+									id: "q4",
+									question: "报告叫什么名字？",
+									options: [{ label: "系统信息" }],
+								},
+							]
+						: []),
 				],
 				timeout: 120_000,
 			};
@@ -6650,6 +7026,307 @@ export class MockServer {
 		];
 		this.predictions.set(threadId, choices);
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
+	}
+
+	/** 「回看」场景已跑的轮数（按线程）。 */
+	private reviewRounds = new Map<string, number>();
+
+	/** 本轮改动回看示例：第一轮含移动、部分成功、挂载和 Bash，之后每轮只改 a.ts 一次。 */
+	private async runReviewTurn(threadId: string, timeout: boolean) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const round = (this.reviewRounds.get(threadId) ?? 0) + 1;
+		this.reviewRounds.set(threadId, round);
+		const a = "web/src/review/a.ts";
+		const b = "web/src/review/b.ts";
+		const aDiff = (n: number) =>
+			`@@ -1,3 +1,3 @@\n 1|export const name = "a";\n-2|export const version = ${n - 1};\n+2|export const version = ${n};\n 3|export default ${n > 2 ? "{ name }" : "name"};`;
+		const ok = (details: Json): Json => ({
+			content: [{ type: "text", text: "ok" }],
+			details,
+		});
+		const steps: MockToolStep[] =
+			round === 1
+				? [
+						{
+							thinking: "先改 a.ts 的版本号。",
+							name: "edit",
+							args: { input: `[${a}]\nPUT 2.=2:\n+v1`, i: "改版本号" },
+							result: ok({ path: a, diff: aDiff(1), firstChangedLine: 2 }),
+						},
+						{
+							thinking: "补一份说明。",
+							name: "write",
+							args: {
+								path: "web/src/review/NOTES.md",
+								content: "# 说明\n\n回看示例。\n",
+								i: "新建说明",
+							},
+							result: { content: [{ type: "text", text: "ok" }] },
+						},
+						{
+							thinking: "a.ts 与 b.ts 一起改。",
+							name: "edit",
+							args: {
+								input: `[${a}]\nPUT 2.=2:\n+v2\n[${b}]\nPUT 1.=1:\n+b`,
+								i: "一起改 a 与 b",
+							},
+							result: ok({
+								perFileResults: [
+									{ path: a, diff: aDiff(2), firstChangedLine: 2 },
+									{
+										path: b,
+										diff: ' 1|import a from "./a";\n+2|export const b = a;',
+										firstChangedLine: 2,
+									},
+								],
+							}),
+						},
+						{
+							thinking: "用命令生成构建标记。",
+							name: "bash",
+							args: {
+								command: "echo ready > web/src/review/build.txt",
+								i: "生成构建标记",
+							},
+							result: ok({ exitCode: 0 }),
+						},
+						{
+							// Core 的移动结果：path / move 都是目标，原路径在 sourcePath
+							thinking: "把 b.ts 改名为 c.ts。",
+							name: "edit",
+							args: { input: `[${b}]\nMV web/src/review/c.ts`, i: "改名 b.ts" },
+							result: ok({
+								path: "/home/user/workspace/repo/web/src/review/c.ts",
+								move: "/home/user/workspace/repo/web/src/review/c.ts",
+								sourcePath: "/home/user/workspace/repo/web/src/review/b.ts",
+								op: "update",
+								diff: "",
+							}),
+						},
+						{
+							// 部分成功：一处操作被拒，其余已落地（Core 返回 isError）
+							thinking: "a.ts 再改两处。",
+							name: "edit",
+							args: {
+								input: `[${a}]\nPUT 3.=3:\n+x\nPUT 9.=9:\n+y`,
+								i: "a.ts 再改两处",
+							},
+							result: ok({
+								path: a,
+								op: "update",
+								diff: "-3|export default name;\n+3|export default { name };",
+								firstChangedLine: 3,
+								rejected: "Operation 2 makes no change to web/src/review/a.ts.",
+							}),
+							isError: true,
+						},
+						{
+							thinking: "关联仓库 oryn-core 里同步一处。",
+							name: "edit",
+							args: {
+								input:
+									"[/home/user/workspace/linked/oryn-core/src/session.ts]\nPUT 2.=2:\n+seq",
+								i: "改关联仓库",
+							},
+							result: ok({
+								path: "/home/user/workspace/linked/oryn-core/src/session.ts",
+								op: "update",
+								diff: "-2|export const seq = 0;\n+2|export const seq = 1;",
+								firstChangedLine: 2,
+							}),
+						},
+					]
+				: [
+						{
+							thinking: "再改一次 a.ts。",
+							name: "edit",
+							args: { input: `[${a}]\nPUT 2.=2:\n+again`, i: "再改 a.ts" },
+							result: ok({
+								path: a,
+								diff: aDiff(round + 1),
+								firstChangedLine: 2,
+							}),
+						},
+					];
+		await this.runToolSteps(threadId, steps, false);
+		if (orbId && turn)
+			seedReviewSnapshot(orbId, turn, timeout ? "timeout" : round);
+		await this.runTextReply(
+			threadId,
+			round === 1
+				? "修改了 a.ts，新建了 NOTES.md，把 b.ts 改名为 c.ts，同步了关联仓库，命令生成了 build.txt。"
+				: `又改了一次 a.ts（第 ${round} 轮）。`,
+		);
+	}
+
+	/** 长回合示例：五步工具调用（读、改两个文件、测试失败、改一个文件、检查），每步一条带思考的助手消息，最后是答复。 */
+	private async runLongTurn(threadId: string, text: string) {
+		const diff = (n: number) => `@@ -${n} +${n},2 @@\n-old\n+new\n+more`;
+		const steps: MockToolStep[] = [
+			{
+				thinking: "先读一下重连逻辑。",
+				name: "read",
+				args: { path: "web/src/realtime/socket.ts", i: "读重连逻辑" },
+				result: { content: [{ type: "text", text: "export class Socket {}" }] },
+			},
+			{
+				thinking: "改退避与补拉两处。",
+				name: "edit",
+				args: {
+					input:
+						"[web/src/realtime/socket.ts]\nPUT 1.=1:\n+backoff\n[web/src/realtime/replay.ts]\nPUT 2.=2:\n+afterSeq",
+					i: "改退避与补拉",
+				},
+				result: {
+					content: [{ type: "text", text: "ok" }],
+					details: {
+						perFileResults: [
+							{ path: "web/src/realtime/socket.ts", diff: diff(1) },
+							{ path: "web/src/realtime/replay.ts", diff: diff(2) },
+						],
+					},
+				},
+			},
+			{
+				thinking: "跑一下测试。",
+				name: "bash",
+				args: { command: "bun test realtime", i: "跑测试" },
+				result: {
+					content: [{ type: "text", text: "1 fail" }],
+					details: { exitCode: 1 },
+				},
+				isError: true,
+			},
+			{
+				thinking: "测试缺了一个断言，补上。",
+				name: "edit",
+				args: {
+					input: "[web/src/realtime/socket.test.ts]\nPUT 3.=3:\n+expect",
+					i: "补测试断言",
+				},
+				result: {
+					content: [{ type: "text", text: "ok" }],
+					details: {
+						perFileResults: [
+							{ path: "web/src/realtime/socket.test.ts", diff: diff(3) },
+						],
+					},
+				},
+			},
+			{
+				thinking: "再跑一遍检查。",
+				name: "bash",
+				args: { command: "bun run check", i: "跑检查" },
+				result: {
+					content: [{ type: "text", text: "ok" }],
+					details: { exitCode: 0 },
+				},
+			},
+		];
+		await this.runToolSteps(threadId, steps, /确认|confirm/i.test(text));
+		await this.runTextReply(
+			threadId,
+			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
+		);
+	}
+
+	/** 逐步跑工具调用：每步一条带思考的助手消息 + 工具执行；`confirmLast` 时最后一步前等主人确认。 */
+	private async runToolSteps(
+		threadId: string,
+		steps: MockToolStep[],
+		confirmLast: boolean,
+	) {
+		const d = this.delay;
+		for (const [k, step] of steps.entries()) {
+			if (k === steps.length - 1 && confirmLast) {
+				const reqId = `ui-${this.idSeq++}`;
+				const req = {
+					type: "extension_ui_request",
+					id: reqId,
+					method: "confirm",
+					title: "要跑全量检查吗？",
+					message: "全量检查大约需要 1 分钟。",
+				};
+				this.pendingUi.set(threadId, [
+					...(this.pendingUi.get(threadId) ?? []),
+					req,
+				]);
+				this.frame(threadId, req);
+				this.refreshThreadState(threadId);
+				await this.waitFor(reqId);
+			}
+			const ts = Date.now();
+			const mid = `m${this.idSeq++}`;
+			const toolCallId = `toolu_${this.idSeq++}`;
+			const call = {
+				type: "toolCall",
+				id: toolCallId,
+				name: step.name,
+				arguments: step.args,
+			};
+			this.frame(threadId, {
+				type: "message_start",
+				messageId: mid,
+				message: assistant([], ts, {
+					stopReason: undefined,
+					...this.turnModel(threadId),
+				}),
+			});
+			const upd = (ev: Json) =>
+				this.frame(threadId, {
+					type: "message_update",
+					messageId: mid,
+					message: { role: "assistant" },
+					assistantMessageEvent: ev,
+				});
+			upd({
+				type: "thinking_start",
+				contentIndex: 0,
+				block: { type: "thinking", thinking: "" },
+			});
+			for (const chunk of step.thinking.match(/.{1,2}/gu) ?? []) {
+				upd({ type: "thinking_delta", contentIndex: 0, delta: chunk });
+				await sleep(d * 3);
+			}
+			upd({ type: "thinking_end", contentIndex: 0, content: step.thinking });
+			upd({ type: "toolcall_start", contentIndex: 1, block: { ...call } });
+			upd({ type: "toolcall_end", contentIndex: 1, toolCall: call });
+			const msg = assistant(
+				[{ type: "thinking", thinking: step.thinking }, call],
+				ts,
+				{ stopReason: "toolUse", ...this.turnModel(threadId) },
+			);
+			this.frame(threadId, {
+				type: "message_end",
+				messageId: mid,
+				message: msg,
+			});
+			this.commit(threadId, mid, this.appendEntry(threadId, msg));
+			this.frame(threadId, {
+				type: "tool_execution_start",
+				toolCallId,
+				toolName: step.name,
+				args: step.args,
+			});
+			await sleep(d * 20);
+			this.frame(threadId, {
+				type: "tool_execution_end",
+				toolCallId,
+				toolName: step.name,
+				result: step.result,
+				isError: step.isError === true,
+			});
+			this.appendEntry(threadId, {
+				role: "toolResult",
+				toolCallId,
+				toolName: step.name,
+				...step.result,
+				isError: step.isError === true,
+				timestamp: Date.now(),
+			});
+			await sleep(d * 4);
+		}
 	}
 
 	/** 写作块示例。 */
