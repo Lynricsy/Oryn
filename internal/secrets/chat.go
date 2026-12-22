@@ -560,6 +560,27 @@ func (c *ChatSecrets) ThreadSecretsStrict(ctx context.Context, threadID string) 
 	return c.pickValues(threadID, rows)
 }
 
+// NamedStrict 返回全部命名密钥（全局与每个项目的）的明文，只读，不记引用；任一条解密失败就返回错误（错误里只有 id）。只供
+// 遮盖文本里的明文使用：不按项目筛，不能拿来注册给线程。
+func (c *ChatSecrets) NamedStrict(ctx context.Context) ([]ChatValue, error) {
+	rows, err := c.st.Reader().ListNamedChatSecretValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ChatValue, 0, len(rows))
+	var failed error
+	for _, r := range rows {
+		v, err := c.open(r.Scope, r.ProjectID, r.ID, r.ValueEnc)
+		if err != nil {
+			slog.Warn("secrets: 解密对话密钥失败", "scope", r.Scope, "project", strOf(r.ProjectID), "id", r.ID, "err", err)
+			failed = errors.Join(failed, err)
+			continue
+		}
+		out = append(out, ChatValue{ID: r.ID, Value: v})
+	}
+	return out, failed
+}
+
 func refHas(rows []db.ListThreadChatSecretsRow, id string) bool {
 	for _, r := range rows {
 		if r.ID == id {

@@ -2,12 +2,16 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -19,6 +23,8 @@ import (
 // 少一个值就会把它的明文交给协调者。
 type ThreadSecretSource interface {
 	ThreadSecretsStrict(ctx context.Context, threadID string) ([]secrets.ChatValue, error)
+	// NamedStrict 给出全部命名密钥（全局与每个项目的），不看谁引用过。
+	NamedStrict(ctx context.Context) ([]secrets.ChatValue, error)
 }
 
 // VaultSource 给出密钥库里全部保密条目的明文（名称 → 值），含全局与各项目下发的 env 密钥；同样不能跳过解不开的条目。
@@ -32,7 +38,9 @@ func (s *Service) SetReadSecrets(chat ThreadSecretSource, vault VaultSource) {
 }
 
 // readRedactor 返回 reader 读 targets 的内容时用的脱敏器；reader 不是 Space 协调者时为 nil（不脱敏）。按值脱敏覆盖
-// targets 与 reader 自己引用的对话密钥（协调者转交给线程的密钥登记在它自己名下）以及密钥库的全部保密条目。
+// targets 与 reader 自己引用的对话密钥（协调者转交给线程的密钥登记在它自己名下）、全部命名对话密钥，以及密钥库的全部
+// 保密条目。命名密钥不按项目筛：Space 换过项目后，留下的线程仍含旧项目的值。这些值只用来遮盖，不登记给协调者。
+// 没有目标线程的内容（new_thread 定时、项目、模型）不传 targets。
 // 读库失败或任一条密钥解不开时返回错误，调用方不得把原文交给协调者。
 func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ...string) (*redact.Redactor, error) {
 	if reader.Kind != threads.KindSpace {
@@ -50,6 +58,13 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 			for _, c := range cs {
 				vals = append(vals, redact.Value{ID: c.ID, Secret: c.Value})
 			}
+		}
+		named, err := s.readChat.NamedStrict(ctx)
+		if err != nil {
+			return nil, redactUnavailable(reader.ID, err)
+		}
+		for _, c := range named {
+			vals = append(vals, redact.Value{ID: c.ID, Secret: c.Value})
 		}
 	}
 	if s.readVault != nil {
@@ -80,6 +95,50 @@ func redactUnavailable(threadID string, err error) error {
 		return errSecretUnreadable
 	}
 	return errf(CodeCoordinatorUnavailable, "stored secrets could not be loaded, so thread content cannot be checked for secrets and is withheld; try again later")
+}
+
+// contentThreads 返回工具结果 v 里带有其内容的线程：线程内定时的目标、按线程分组的统计的各组。这些线程自己引用的对话
+// 密钥也要遮住。
+func contentThreads(v any) []string {
+	var out []string
+	switch t := v.(type) {
+	case scheduleList:
+		for _, sc := range t.Schedules {
+			if sc.ThreadID != nil {
+				out = append(out, *sc.ThreadID)
+			}
+		}
+	case apigen.UsageStats:
+		if string(t.GroupBy) == stats.GroupThread {
+			for _, g := range t.Groups {
+				out = append(out, g.Key)
+			}
+		}
+	}
+	return out
+}
+
+// redactToolError 给 Space 协调者的工具错误脱敏：错误可能带着调用方给的值或下层（建线程、投递、模型目录）的原文。取不到
+// 密钥时只保留错误码与取不到的原因；写工具成功的结果不经过这里，不会被改成失败。
+func (s *Service) redactToolError(ctx context.Context, c toolCtx, r threads.HostToolResult) threads.HostToolResult {
+	if !r.IsError {
+		return r
+	}
+	var a struct {
+		ThreadID string `json:"threadId"`
+	}
+	_ = json.Unmarshal(c.Args, &a) // 参数不合法时没有目标线程
+	red, err := s.readRedactor(ctx, c.reader(), a.ThreadID)
+	if err != nil {
+		withheld := failResult(err)
+		if r.Text == withheld.Text {
+			return r
+		}
+		code, _, _ := strings.Cut(r.Text, ":")
+		return threads.HostToolResult{Text: code + ": the call failed, but the reason is withheld: " + errMessage(err), IsError: true}
+	}
+	r.Text = red.Text(r.Text)
+	return r
 }
 
 // reader 是这次宿主工具调用的读取方（readRedactor 只用到 id 与种类）。
