@@ -796,7 +796,7 @@ export function PatchView({
 	);
 }
 
-/** 缺省字号下的行高；实际行高按 `.tv-diff` 的字号量出来（界面字号可调），绝对定位后行高必须确定。 */
+/** 缺省字号下的行高；实际行高按 `.tv-diff` 的字号量出来（随「文字大小」缩放），绝对定位后行高必须确定。 */
 export const DIFF_ROW_PX = 18;
 /** 「展开上下文」行比文字行高出的部分（px），留出好点按的高度。 */
 const EXPAND_EXTRA_PX = 10;
@@ -827,6 +827,8 @@ interface PatchLayout {
 	rows: DisplayRow[];
 	/** 补丁行下标 → 显示行下标 */
 	at: Int32Array;
+	/** 单行的行高；变了即重新排版（并排的行随之重新测量） */
+	rowPx: number;
 }
 
 let layoutSeq = 0;
@@ -905,6 +907,8 @@ function VirtualPatch({
 	const { lines, classes } = useMemo(() => diffRows(patch, true), [patch]);
 	const parsed = useMemo(() => model ?? patchModel(patch), [model, patch]);
 	const context = expand?.context;
+	const probe = useRef<HTMLDivElement>(null);
+	const rowPx = useRowPx(probe);
 	const layout = useMemo<PatchLayout>(() => {
 		const gaps =
 			context === undefined ? undefined : hiddenGaps(parsed.lines, context);
@@ -919,8 +923,9 @@ function VirtualPatch({
 			lines: parsed.lines,
 			rows,
 			at: displayIndex(rows, parsed.lines.length),
+			rowPx,
 		};
-	}, [parsed, split, context, truncated]);
+	}, [parsed, split, context, truncated, rowPx]);
 	const { rows } = layout;
 
 	const pairs = useMemo(() => changePairs(parsed.lines), [parsed]);
@@ -943,8 +948,6 @@ function VirtualPatch({
 		return isDel ? w?.del : w?.add;
 	};
 
-	const probe = useRef<HTMLDivElement>(null);
-	const rowPx = useRowPx(probe);
 	const sizeOf = (i: number) =>
 		rows[i]?.kind === "expand" ? rowPx + EXPAND_EXTRA_PX : rowPx;
 	const getItemKey = useCallback(
@@ -966,14 +969,6 @@ function VirtualPatch({
 	});
 	const total = virtualizer.getTotalSize();
 
-	// 行高变了（界面字号）：作废已算的位置
-	const sizedFor = useRef(rowPx);
-	useLayoutEffect(() => {
-		if (sizedFor.current === rowPx) return;
-		sizedFor.current = rowPx;
-		virtualizer.measure();
-	}, [rowPx, virtualizer]);
-
 	const placed = useRef<{
 		layout: PatchLayout;
 		items: readonly VirtualItem[];
@@ -987,6 +982,8 @@ function VirtualPatch({
 		if (!prev || !el || prev.layout === layout) return;
 		// 用虚拟列表记着的偏移：内容变短时元素的 scrollTop 此刻可能已被钳住
 		const top = virtualizer.scrollOffset ?? el.scrollTop;
+		// 停在顶端时换字号（含首次量到行高）仍停在顶端
+		if (top <= 0 && prev.layout.rowPx !== rowPx) return;
 		const shift = anchorShift(prev, next, top, el.clientHeight);
 		if (shift === 0) return;
 		el.scrollTop = Math.max(0, top + shift);
@@ -1034,6 +1031,13 @@ function VirtualPatch({
 
 	return (
 		<div className="tv-out">
+			{/* 行高探针：借 `.tv-diff` 的字号，放在行容器外面（它的子元素都是显示行） */}
+			<div
+				ref={probe}
+				aria-hidden
+				className="tv-diff pointer-events-none invisible absolute"
+				style={{ height: "1.5em", padding: 0 }}
+			/>
 			{/* 并排时按下记住从哪一侧开始拖选，另一侧不进选区 */}
 			<div
 				className={`tv-diff${split ? " tv-diff--split" : ""}`}
@@ -1057,12 +1061,6 @@ function VirtualPatch({
 					height: total + 10,
 				}}
 			>
-				<div
-					ref={probe}
-					aria-hidden
-					className="pointer-events-none invisible absolute"
-					style={{ height: "1.5em" }}
-				/>
 				{virtualizer.getVirtualItems().map((v) => {
 					const r = rows[v.index];
 					if (!r) return null;
@@ -1107,7 +1105,12 @@ function VirtualPatch({
 								ref={virtualizer.measureElement}
 								data-index={v.index}
 								className="tv-diff-pair"
-								style={{ ...place, width: "100%", minHeight: rowPx }}
+								style={{
+									...place,
+									width: "100%",
+									minHeight: rowPx,
+									lineHeight: `${rowPx}px`,
+								}}
 							>
 								{cell(r.left, "old")}
 								{cell(r.right, "new")}

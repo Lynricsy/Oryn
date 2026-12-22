@@ -574,6 +574,19 @@ describe("并排显示", () => {
 		expect(row(8)).not.toHaveAttribute("data-comment");
 	});
 
+	it("行高按实际字号量出：大字号下每行更高，展开后的滚动补偿也按它算", async () => {
+		// 大字号档：13.5px 字号的 1.5 倍行高
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+		render(<ChangesPanel threadId="T-scale" orbId={ORB} />);
+		await openRow(LONG, 8);
+		expect(row(8).style.height).toBe("20px");
+		expect(row(8).style.lineHeight).toBe("20px");
+		await expandOnce();
+		expect(
+			screen.getByTestId("diff-rows").closest(".overflow-auto")?.scrollTop,
+		).toBe(400);
+	});
+
 	it("区域太窄时强制单栏，也不显示开关；本机的选择不变", async () => {
 		vi.stubGlobal(
 			"ResizeObserver",
