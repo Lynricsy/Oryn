@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -136,6 +137,8 @@ type ChatMeta struct {
 	Length    int64
 	CreatedAt int64
 	UpdatedAt int64
+	// Unreadable 为真表示保存的密文解不开，要主人重填或删除；只由 ListNamed 填写。
+	Unreadable bool
 }
 
 // ChatCreate 是创建请求；空串表示没给。
@@ -261,7 +264,7 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 				return err
 			}
 			if reuseProject == "" {
-				reuseProject = strOf(th.ProjectID)
+				reuseProject = strOf(cmp.Or(th.ProjectID, th.SpaceProjectID))
 			}
 			untrusted = th.Untrusted
 		}
@@ -409,7 +412,7 @@ func (c *ChatSecrets) freeEphemeralID(ctx context.Context, q *db.Queries) (strin
 	return "", errors.New("生成对话密钥 id 失败：多次撞上已有 id")
 }
 
-// ListNamed 返回命名密钥（全局，加上 projectID 的项目密钥），按更新时间降序，不解密。
+// ListNamed 返回命名密钥（全局，加上 projectID 的项目密钥），按更新时间降序；逐条试解密，解不开的标为 Unreadable。
 func (c *ChatSecrets) ListNamed(ctx context.Context, projectID string) ([]ChatMeta, error) {
 	rows, err := c.st.Reader().ListNamedChatSecrets(ctx, ptrOf(projectID))
 	if err != nil {
@@ -420,6 +423,7 @@ func (c *ChatSecrets) ListNamed(ctx context.Context, projectID string) ([]ChatMe
 		out = append(out, ChatMeta{
 			ID: r.ID, Scope: r.Scope, ProjectID: strOf(r.ProjectID), ThreadID: strOf(r.ThreadID), Label: strOf(r.Label),
 			Length: r.Length, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			Unreadable: !c.box.Readable(chatAAD(r.Scope, strOf(r.ProjectID), r.ID), r.ValueEnc),
 		})
 	}
 	return out, nil
@@ -492,7 +496,7 @@ func (c *ChatSecrets) Delete(ctx context.Context, scope, projectID, id string) (
 		}
 		rest := append(append([]db.ListChatSecretsByIDRow(nil), rows[:target]...), rows[target+1:]...)
 		for _, ref := range refs {
-			th := chatRefThread{threadID: ref.ThreadID, projectID: strOf(ref.ProjectID), untrusted: ref.Untrusted}
+			th := chatRefThread{threadID: ref.ThreadID, projectID: strOf(cmp.Or(ref.ProjectID, ref.SpaceProjectID)), untrusted: ref.Untrusted}
 			if resolveRow(rows, th, false) != target {
 				continue
 			}
@@ -515,6 +519,7 @@ func (c *ChatSecrets) Delete(ctx context.Context, scope, projectID, id string) (
 
 // ThreadSecrets 先把 mentions（消息里的 @s:<id>）里能解析的记入线程的引用，再返回线程全部引用的明文（按引用时间，同一时刻按 id）。
 // 解析顺序：本线程的线程级密钥（未绑定的绑定到本线程；属于别的线程的忽略）→ 线程项目的项目密钥 → 全局密钥。
+// Space 的协调线程自己没有项目，取 spaces.project_id。
 // 信任检查在 SQL 里（ListChatSecretCandidates / ListThreadChatSecrets）：线程不可信（threads.untrusted 或所在 orb 的
 // orbs.untrusted）时只解析创建时就绑定本线程的线程级密钥（pasted），命名密钥与未绑定的不解析、不绑定、不返回。
 // 稳态（提到的都已引用过）只读不写；解密失败的跳过并记日志（日志里没有值）。
@@ -541,7 +546,39 @@ func (c *ChatSecrets) ThreadSecrets(ctx context.Context, threadID string, mentio
 			}
 		}
 	}
-	return c.pickValues(threadID, rows), nil
+	vals, _ := c.pickValues(threadID, rows)
+	return vals, nil
+}
+
+// ThreadSecretsStrict 返回线程已引用的全部对话密钥的明文，只读；任一条解密失败就返回错误（错误里只有 id）。供漏掉一个值
+// 就会泄露明文的调用方使用。
+func (c *ChatSecrets) ThreadSecretsStrict(ctx context.Context, threadID string) ([]ChatValue, error) {
+	rows, err := c.st.Reader().ListThreadChatSecrets(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	return c.pickValues(threadID, rows)
+}
+
+// NamedStrict 返回全部命名密钥（全局与每个项目的）的明文，只读，不记引用；任一条解密失败就返回错误（错误里只有 id）。只供
+// 遮盖文本里的明文使用：不按项目筛，不能拿来注册给线程。
+func (c *ChatSecrets) NamedStrict(ctx context.Context) ([]ChatValue, error) {
+	rows, err := c.st.Reader().ListNamedChatSecretValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ChatValue, 0, len(rows))
+	var failed error
+	for _, r := range rows {
+		v, err := c.open(r.Scope, r.ProjectID, r.ID, r.ValueEnc)
+		if err != nil {
+			slog.Warn("secrets: 解密对话密钥失败", "scope", r.Scope, "project", strOf(r.ProjectID), "id", r.ID, "err", err)
+			failed = errors.Join(failed, err)
+			continue
+		}
+		out = append(out, ChatValue{ID: r.ID, Value: v})
+	}
+	return out, failed
 }
 
 func refHas(rows []db.ListThreadChatSecretsRow, id string) bool {
@@ -596,10 +633,11 @@ func (c *ChatSecrets) addRefs(ctx context.Context, threadID string, ids []string
 	return added, err
 }
 
-// pickValues 对每个引用取优先级最高的候选并解密（保持 rows 的引用顺序）。
-func (c *ChatSecrets) pickValues(threadID string, rows []db.ListThreadChatSecretsRow) []ChatValue {
+// pickValues 对每个引用取优先级最高的候选并解密（保持 rows 的引用顺序）。解密失败的记日志并跳过，其余照常返回，同时返回
+// 遇到的错误；能容忍缺失的调用方忽略它。
+func (c *ChatSecrets) pickValues(threadID string, rows []db.ListThreadChatSecretsRow) ([]ChatValue, error) {
 	if len(rows) == 0 {
-		return nil
+		return nil, nil
 	}
 	pick := make(map[string]db.ListThreadChatSecretsRow, len(rows))
 	order := make([]string, 0, len(rows))
@@ -613,14 +651,16 @@ func (c *ChatSecrets) pickValues(threadID string, rows []db.ListThreadChatSecret
 		}
 	}
 	out := make([]ChatValue, 0, len(order))
+	var failed error
 	for _, id := range order {
 		r := pick[id]
 		v, err := c.open(r.Scope, r.ProjectID, r.ID, r.ValueEnc)
 		if err != nil {
 			slog.Warn("secrets: 解密对话密钥失败", "thread", threadID, "scope", r.Scope, "id", r.ID, "err", err)
+			failed = errors.Join(failed, err)
 			continue
 		}
 		out = append(out, ChatValue{ID: r.ID, Value: v, Ephemeral: r.Scope == ChatScopeThread})
 	}
-	return out
+	return out, failed
 }

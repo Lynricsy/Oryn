@@ -1907,6 +1907,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		if !coordinatorAllowed(cmdType) {
 			return nil, errf(CodeCoordinatorRestricted, cmdType+" is not available in coordinator conversations")
 		}
+		if t.kind == KindSpace && cmdType == "prompt" {
+			if slash, denied := spaceDeniedSlash(frame); denied {
+				return nil, errf(CodeCoordinatorRestricted, slash+" is not available in Space conversations")
+			}
+		}
 		if len(ids) > 0 {
 			return nil, errf(CodeCoordinatorRestricted, "coordinator conversations do not accept attachments")
 		}

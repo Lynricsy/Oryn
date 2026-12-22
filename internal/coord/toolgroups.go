@@ -262,6 +262,7 @@ func (s *Service) assistantToolSet(ctx context.Context, row db.Thread, restricte
 		Memory:     s.memoryOn(ctx, row.Kind),
 		BotMemory:  s.botMemoryOn(ctx, row),
 		Main:       row.Main == 1,
+		Primary:    botID == bots.PrimaryID,
 		Views:      !restricted && s.generativeUI(ctx),
 		NoComputer: key == "",
 		Alipay:     s.currentAlipay() != nil,

@@ -10,6 +10,7 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Orb } from "../api/client";
+import type { TermView } from "../lib/term-view";
 import { applyOutput, type OutputChunk } from "../lib/terminal-seq";
 import type {
 	OmpCommand,
@@ -63,6 +64,18 @@ export interface TermLike {
 	search?(query: string, dir: "next" | "prev", incremental?: boolean): void;
 	clearSearch?(): void;
 	onSearchResults?(cb: (r: TermSearchResults) => void): () => void;
+	/** 记下视口位置；停在末尾（跟随新输出）时返回 null，`force` 时照样记。备用屏（全屏程序）没有回滚，总是 null。 */
+	captureView?(force?: boolean): TermView | null;
+	/** 滚回记下的位置；排在此前已 `write` 的数据之后。 */
+	restoreView?(view: TermView): void;
+	/** 输出里「路径:行」的链接；`null` 时不识别。 */
+	setPathLinks?(links: TermPathLinks | null): void;
+}
+
+export interface TermPathLinks {
+	/** 线程内文件的绝对路径；不是文件时为 null。 */
+	resolve(path: string): Promise<string | null>;
+	open(path: string, line: number): void;
 }
 
 /** `index` 从 0 起；匹配数超过高亮上限时为 -1。 */
@@ -214,6 +227,8 @@ interface ThreadRecord {
 	/** 最近一次视图 fit 出的尺寸（新开 shell 时用）。 */
 	fitSize: { cols: number; rows: number } | null;
 	exitListeners: Set<() => void>;
+	/** 离开终端时记下的滚动位置（按终端 id）；回来后的首次同步找回并清掉。 */
+	views: Map<string, TermView>;
 	/** 每次 detach 递增：作废在途的异步同步。 */
 	epoch: number;
 }
@@ -253,6 +268,7 @@ export class TerminalHub {
 				revealed: new Set(),
 				fitSize: null,
 				exitListeners: new Set(),
+				views: new Map(),
 				epoch: 0,
 			};
 			this.threads.set(threadId, r);
@@ -266,6 +282,24 @@ export class TerminalHub {
 
 	session(threadId: string, terminalId: string): TerminalSession | undefined {
 		return this.threads.get(threadId)?.sessions.get(terminalId);
+	}
+
+	/** 指定回到这个终端时要显示的位置（从终端跳去看源码前、点「返回终端」时）；优先于离开时自动记下的。 */
+	keepView(threadId: string, terminalId: string, view: TermView) {
+		this.threads.get(threadId)?.views.set(terminalId, view);
+	}
+
+	/** 视图卸载：记下滚动位置，已指定过就不动。 */
+	leaveView(threadId: string, terminalId: string) {
+		const r = this.threads.get(threadId);
+		if (!r || r.views.has(terminalId)) return;
+		const view = r.sessions.get(terminalId)?.term?.captureView?.();
+		if (view) r.views.set(terminalId, view);
+	}
+
+	/** 回到这个终端时要显示的位置；同步写完快照后清掉。 */
+	keptView(threadId: string, terminalId: string): TermView | undefined {
+		return this.threads.get(threadId)?.views.get(terminalId);
 	}
 
 	/** 视图挂载时取会话（必要时补建 xterm）。 */
@@ -509,6 +543,7 @@ export class TerminalHub {
 		delete terminals[id];
 		r.sessions.get(id)?.term?.dispose();
 		r.sessions.delete(id);
+		r.views.delete(id);
 		this.setEntries(r, terminals);
 	}
 
@@ -687,6 +722,8 @@ export class TerminalHub {
 		}
 		if (r.sessions.get(id) !== s) return;
 		const term = s.term;
+		// 快照整个重写画面：先记下位置，写完找回（正在往上翻日志时的重同步也不跳到末尾）
+		const view = r.views.get(id) ?? term?.captureView?.();
 		term?.reset();
 		term?.resize(snap.terminal.cols, snap.terminal.rows);
 		if (!s.owner)
@@ -721,10 +758,12 @@ export class TerminalHub {
 			term?.write(res.write);
 			s.lastSeq = res.lastSeq;
 		}
+		if (view) term?.restoreView?.(view);
 		if (gap) {
 			s.syncing = true;
 			r.again = true;
-		}
+			if (view) r.views.set(id, view);
+		} else r.views.delete(id);
 		s.refit?.();
 	}
 

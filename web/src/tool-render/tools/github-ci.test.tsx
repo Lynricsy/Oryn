@@ -144,6 +144,28 @@ describe("github_ci_wait 卡片", () => {
 		expect(q(container, ".tv-rawreport")).toBeNull();
 	});
 
+	it("等 GitHub 额度恢复：写明恢复时刻，仍列出用尽前的检查", () => {
+		const until = new Date(2026, 11, 22, 11, 29).getTime();
+		const { container } = render(
+			<ToolView
+				name="github_ci_wait"
+				args={{ number: 42 }}
+				running
+				partialResult={res(
+					"quota",
+					details("waiting", "pending", [check(2, "unit", "in_progress")], {
+						rateLimitedUntil: until,
+					}),
+				)}
+				defaultOpen
+			/>,
+		);
+		expect(q(container, ".tv-note")).toHaveTextContent(
+			"GitHub API 额度用尽，11:29 恢复后自动继续",
+		);
+		expect(container.querySelectorAll(".tv-ci-check")).toHaveLength(1);
+	});
+
 	it("全部通过：读数是结局，附模型收到的报告", () => {
 		const checks = [
 			check(1, "lint", "completed", "success"),

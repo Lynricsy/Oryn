@@ -58,6 +58,8 @@ describe("收件箱页", () => {
 
 	beforeEach(() => {
 		const server = new MockServer();
+		// Space 协调者的提问另有测试（components/space/OwnerQuestions.test.tsx）
+		server.ownerQuestions.open.length = 0;
 		attention = EMPTY;
 		vi.stubGlobal(
 			"fetch",

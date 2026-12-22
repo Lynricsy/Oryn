@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -92,15 +95,13 @@ type m30Env struct {
 }
 
 func TestE2EM30(t *testing.T) {
-	// process 驱动的 orbd 继承本进程环境：宿主 shell 里的 GH_* / HINDSIGHT*（例如 GH_PAGER）会经它进入沙箱，
-	// 与「沙箱零凭据」的断言无关（docker / Firecracker 的沙箱环境只有驱动给的变量），先摘掉。
-	for _, kv := range os.Environ() {
-		k, v, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "GH_") || strings.HasPrefix(k, "HINDSIGHT") {
-			require.NoError(t, os.Unsetenv(k))
-			t.Cleanup(func() { _ = os.Setenv(k, v) })
-		}
+	// process 驱动的 orbd 继承本进程环境：宿主注入的变量（orb 里有 GH_*、HINDSIGHT_*、ORYN_HINDSIGHT_PROJECT 与密钥）
+	// 会经它进入沙箱，与「沙箱零凭据」的断言无关（docker / Firecracker 的沙箱环境只有驱动给的变量），先摘掉。
+	// 合成一组同名变量，任何机器上都等于在 orb 里跑。
+	for _, k := range []string{"GH_PAGER", "HINDSIGHT_API_URL", "ORYN_HINDSIGHT_PROJECT"} {
+		t.Setenv(k, "synthetic-host-value")
 	}
+	envtest.Isolate(t)
 	offset := &atomic.Int64{}
 	prevTick, prevNow := sandboxesTick, sandboxesNow
 	sandboxesTick = 200 * time.Millisecond
@@ -179,13 +180,37 @@ func (e *m30Env) stepUp(t *testing.T) {
 	assert.Equal(t, "none", *o.SandboxNetwork)
 }
 
+// env 读出沙箱 id 里命令的环境。失败时不输出 stdout：里面是整个环境。
+func (c *sbxCaller) env(t *testing.T, id string, flags ...string) map[string]string {
+	t.Helper()
+	code, out, errOut := c.run(t, slices.Concat([]string{"exec"}, flags, []string{id, "--", "env", "-0"})...)
+	if code != 0 {
+		t.Fatalf("在沙箱里读环境失败：退出码 %d\nstderr: %s", code, errOut)
+	}
+	return envtest.Parse(strings.Split(out, "\x00"))
+}
+
+// failures 收集断言的失败信息，不让测试失败。
+type failures []string
+
+func (*failures) Helper() {}
+func (f *failures) Errorf(format string, args ...any) {
+	*f = append(*f, fmt.Sprintf(format, args...))
+}
+
 // S2：沙箱里的命令环境没有任何凭据，精简模式没有 core 与 orbd.sock。
 func (e *m30Env) stepClean(t *testing.T) {
-	env := e.a.ok(t, "exec", e.id, "--", "env")
-	assert.Contains(t, env, "HOME=")
-	for _, bad := range []string{"ORYN_ORB_TOKEN", "HINDSIGHT", "GH_"} {
-		assert.NotContains(t, env, bad)
-	}
+	banned := []string{"ORYN_ORB_TOKEN", "HINDSIGHT", "GH_"}
+	env := e.a.env(t, e.id)
+	envtest.Present(t, env, "HOME")
+	envtest.NoneContain(t, env, banned...)
+	// 真有凭据混进来时：断言失败，诊断里有变量名、没有值
+	const marker = "synthetic-secret-marker"
+	var got failures
+	envtest.NoneContain(&got, e.a.env(t, e.id, "--env", "ORYN_HINDSIGHT_LEAK="+marker), banned...)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "ORYN_HINDSIGHT_LEAK")
+	assert.NotContains(t, got[0], marker)
 	out := e.a.ok(t, "exec", e.id, "--", "test ! -e ~/.oryn/core && test ! -S ~/.oryn/orbd.sock && echo clean")
 	assert.Equal(t, "clean", strings.TrimSpace(out))
 }

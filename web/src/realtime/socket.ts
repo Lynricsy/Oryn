@@ -512,6 +512,21 @@ export class RealtimeClient {
 		for (const cb of [...this.projectRepoListeners]) cb(projectId);
 	}
 
+	/** 提问卡变更的监听者：收到 `owner_questions.changed` 与每次连接建立时调用。 */
+	private readonly ownerQuestionsListeners = new Set<() => void>();
+
+	/** 订阅「待答的提问卡可能变了」。返回取消订阅。 */
+	onOwnerQuestionsChanged(cb: () => void): () => void {
+		this.ownerQuestionsListeners.add(cb);
+		return () => {
+			this.ownerQuestionsListeners.delete(cb);
+		};
+	}
+
+	private emitOwnerQuestionsChanged() {
+		for (const cb of [...this.ownerQuestionsListeners]) cb();
+	}
+
 	/** 项目待办变更的监听者：收到 `project_todos.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
 	private readonly projectTodosListeners = new Set<
 		(projectId: string | null) => void
@@ -527,6 +542,23 @@ export class RealtimeClient {
 
 	private emitProjectTodosChanged(projectId: string | null) {
 		for (const cb of [...this.projectTodosListeners]) cb(projectId);
+	}
+
+	/** Space 笔记变更的监听者：收到 `space_notes.changed`（带 Space id）与每次连接建立时（null = 全部 Space）调用。 */
+	private readonly spaceNotesListeners = new Set<
+		(spaceId: string | null) => void
+	>();
+
+	/** 订阅「某个 Space 的笔记变了」；连接（重新）建立时以 null 通知（全部 Space）。返回取消订阅。 */
+	onSpaceNotesChanged(cb: (spaceId: string | null) => void): () => void {
+		this.spaceNotesListeners.add(cb);
+		return () => {
+			this.spaceNotesListeners.delete(cb);
+		};
+	}
+
+	private emitSpaceNotesChanged(spaceId: string | null) {
+		for (const cb of [...this.spaceNotesListeners]) cb(spaceId);
 	}
 
 	/** 项目关联变更的监听者（M53）：收到 `project_links.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
@@ -1109,6 +1141,8 @@ export class RealtimeClient {
 				this.emitSshChanged();
 				this.emitProjectRepoChanged(null);
 				this.emitProjectTodosChanged(null);
+				this.emitSpaceNotesChanged(null);
+				this.emitOwnerQuestionsChanged();
 				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
@@ -1641,8 +1675,14 @@ export class RealtimeClient {
 			case "project_repo.changed":
 				this.emitProjectRepoChanged(msg.projectId);
 				return;
+			case "owner_questions.changed":
+				this.emitOwnerQuestionsChanged();
+				return;
 			case "project_todos.changed":
 				this.emitProjectTodosChanged(msg.projectId);
+				return;
+			case "space_notes.changed":
+				this.emitSpaceNotesChanged(msg.spaceId);
 				return;
 			case "project_links.changed":
 				this.emitProjectLinksChanged(msg.projectId);

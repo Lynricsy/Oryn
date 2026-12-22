@@ -23,7 +23,9 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
+import { useOwnerQuestions } from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
+import { useSpaces } from "../api/space-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
@@ -135,11 +137,13 @@ export function InboxPage(): ReactNode {
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
 	const projects = useProjects();
+	const spaces = useSpaces();
 	const attention = useAttention();
 	const bots = useMemo(
 		() => botCards(attention.data?.waiting ?? []),
 		[attention.data],
 	);
+	const questions = useOwnerQuestions();
 	const upcoming = attention.data?.upcoming;
 	const { ahead, events } = useMemo(() => {
 		const list = upcoming ?? [];
@@ -178,10 +182,10 @@ export function InboxPage(): ReactNode {
 			running: 0,
 		};
 		for (const i of items) c[i.state]++;
-		// Bot 卡同样是「等你处理」（worker 已在线程里算过）
-		c.you += bots.length;
+		// Bot 卡与 Space 协调者的提问同样是「等你处理」（worker 已在线程里算过）
+		c.you += bots.length + questions.length;
 		return c;
-	}, [items, bots.length]);
+	}, [items, bots.length, questions.length]);
 	// 筛选的那一类清空了（实时变化）就回到全部
 	const only = filter && counts[filter] > 0 ? filter : null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
@@ -234,7 +238,47 @@ export function InboxPage(): ReactNode {
 		);
 	};
 	// 「Bot 等你的」：只在不筛选或筛「等你处理」时出现；按状态分组时紧跟「等你处理」，否则在最前
-	const botSection = () =>
+	const botSection = () => (
+		<>
+			{questionSection()}
+			{botCardSection()}
+		</>
+	);
+	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按纯文本显示
+	const questionSection = () =>
+		questions.length > 0 && (only === null || only === "you") ? (
+			<InboxSection
+				key="_questions"
+				id="questions"
+				motion={enter()}
+				head={
+					<>
+						<Icon name="target" size={14} aria-hidden className="shrink-0" />
+						{t("space.questions.section")}
+					</>
+				}
+				count={questions.length}
+			>
+				<ul className={PANEL}>
+					{questions.map((q) => (
+						<li key={q.id}>
+							<Link
+								to={`/space/${q.spaceId}`}
+								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
+							>
+								<span className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
+									{q.question}
+								</span>
+								<span className="truncate text-faint text-xs">
+									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name}
+								</span>
+							</Link>
+						</li>
+					))}
+				</ul>
+			</InboxSection>
+		) : null;
+	const botCardSection = () =>
 		bots.length > 0 && (only === null || only === "you") ? (
 			<InboxSection
 				key="_bots"
@@ -329,7 +373,7 @@ export function InboxPage(): ReactNode {
 				<WindowControls side="right" className="-mr-1" />
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
-				{live.length === 0 && bots.length === 0 ? (
+				{live.length === 0 && bots.length === 0 && questions.length === 0 ? (
 					<>
 						<div
 							data-testid="inbox-empty"

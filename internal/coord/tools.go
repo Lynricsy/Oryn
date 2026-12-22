@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -69,6 +70,8 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 			return failResult(errf(CodeCoordinatorUnavailable, "space could not be loaded"))
 		}
 		tc.space = &sp
+		// Space 协调者不记意图（recordsIntents），直接执行
+		return s.redactToolError(ctx, tc, s.runHostTool(ctx, tc))
 	}
 	// M40：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
 	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。摘要先遮掉本对话取过的卡（填卡的 computer_* 调用带着原值）。
@@ -114,9 +117,15 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListModels(ctx, tc)
+	case ToolAskOwner, ToolWithdrawQuestion:
+		// 提问卡（只给 Space 协调者，questionTool 自己核对）
+		v, err = s.questionTool(ctx, tc)
+	case ToolReadFile:
+		// 读附件（只给 Space 协调者，toolReadFile 自己核对；全局助手用 omp 的 read）
+		return s.toolReadFile(ctx, tc)
 	case ToolSaveFile, ToolListFiles, ToolShareFile:
-		// 文件库只属于全局助手（Space 协调者没有这些工具）
-		if c.Kind != threads.KindAssistant {
+		// 存库与分享只属于全局助手；list_files 两者都有
+		if c.Kind != threads.KindAssistant && (c.Kind != threads.KindSpace || c.Name != ToolListFiles) {
 			err = errf("unknown_tool", "no tool named %q", c.Name)
 			break
 		}
@@ -128,6 +137,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		default:
 			v, err = s.toolShareFile(ctx, tc)
 		}
+	case ToolReadSpaceNotes, ToolUpdateSpaceNotes:
+		// Space 笔记（只给 Space 协调者，spaceNotesTool 自己核对）
+		return s.spaceNotesTool(ctx, tc)
 	case ToolUpdateNotes:
 		// M19 3.2：主线专属（toolUpdateNotes 自己核对是主线）
 		v, err = s.toolUpdateNotes(ctx, tc)
@@ -210,15 +222,18 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return failResult(err)
 	}
 	switch c.Name {
-	case ToolListSchedules, ToolGetStats:
-		// 定时的名称与提示词、统计里的线程标题：给 Space 协调者的先脱敏
-		red, err := s.readRedactor(ctx, tc.reader())
+	case ToolListSchedules, ToolGetStats, ToolListProjects, ToolListModels, ToolListFiles:
+		// 定时的名称与提示词、统计里的线程标题、仓库地址、模型名称、文件名：给 Space 协调者的先脱敏
+		red, err := s.readRedactor(ctx, tc.reader(), contentThreads(v)...)
 		if err != nil {
 			return failResult(err)
 		}
 		if v, err = red.JSON(v); err != nil {
 			return failResult(err)
 		}
+	}
+	if c.Name == ToolListProjects && tc.inSpace() {
+		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
 	switch c.Name {
 	case ToolListThreads, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels:
@@ -243,16 +258,19 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// resolveTarget 是 Space 协调者写工具的目标校验：线程必须存在且是工作线程。协调对话之间不能互相发消息、归档、读取——
+// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（getSpaceTarget）。协调对话之间不能互相发消息、归档、读取——
 // 这是防止协调者互相唤醒成环的结构规则，不是权限。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
 // orb 内容可能带注入的指令，不能经它转成用户机器上的操作（sec S6）→ runner_unsupported。全局助手走 resolveActTarget。
-func (s *Service) resolveTarget(ctx context.Context, threadID string) (db.Thread, error) {
-	t, err := s.getTarget(ctx, threadID)
+func (s *Service) resolveTarget(ctx context.Context, sp *db.Space, threadID string) (db.Thread, error) {
+	if sp == nil {
+		return db.Thread{}, errf(CodeForbidden, "space coordinator has no space")
+	}
+	t, err := s.getSpaceTarget(ctx, sp, threadID)
 	if err != nil {
 		return db.Thread{}, err
 	}
 	if t.Kind != threads.KindWork {
-		return db.Thread{}, errf(CodeInvalidTarget, "%s is a coordinator conversation, not a work thread", threadID)
+		return db.Thread{}, errf(CodeInvalidTarget, "%s is this conversation, not a work thread", threadID)
 	}
 	runner, err := s.isRunnerThread(ctx, t)
 	if err != nil {
@@ -269,7 +287,7 @@ func (s *Service) resolveTarget(ctx context.Context, threadID string) (db.Thread
 // 仍不能互相操作（防止成环）。
 func (s *Service) resolveActTarget(ctx context.Context, c toolCtx, threadID string, allowSpace bool) (db.Thread, error) {
 	if c.Kind != threads.KindAssistant {
-		return s.resolveTarget(ctx, threadID)
+		return s.resolveTarget(ctx, c.space, threadID)
 	}
 	t, err := s.getTarget(ctx, threadID)
 	if err != nil {
@@ -371,7 +389,14 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if a.Archived {
 		f.Archived = &a.Archived
 	}
-	if c.inSpace() && a.Scope != "all" {
+	listThreads := s.th.List
+	switch {
+	case !c.inSpace():
+	case a.Scope == "all":
+		listThreads = func(ctx context.Context, f threads.ListFilter) ([]apigen.Thread, error) {
+			return s.listSpaceThreads(ctx, c.space, f)
+		}
+	default:
 		f.Space = c.space.ID
 	}
 	if a.Project != "" {
@@ -381,7 +406,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		}
 		f.Project = p.ID
 	}
-	list, err := s.th.List(ctx, f)
+	list, err := listThreads(ctx, f)
 	if err != nil {
 		return nil, err
 	}
@@ -411,10 +436,10 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		it := threadItem{ID: t.ID, Title: red.Text(t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
+		it := threadItem{ID: t.ID, Title: readTitle(red, t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
 			ScheduleID: schedIDs[t.ID], UpdatedAt: t.UpdatedAt}
 		if t.ProjectID != nil {
-			it.Project = names[*t.ProjectID]
+			it.Project = red.Text(names[*t.ProjectID])
 		}
 		if t.SpaceID != nil {
 			it.SpaceID = *t.SpaceID
@@ -434,6 +459,9 @@ type readThreadArgs struct {
 	Tail      int    `json:"tail"`
 	AroundSeq *int64 `json:"aroundSeq"`
 	BeforeSeq *int64 `json:"beforeSeq"`
+	Seq       *int64 `json:"seq"`
+	Offset    int    `json:"offset"`
+	Check     string `json:"check"`
 }
 
 func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToolResult {
@@ -441,14 +469,18 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
 	}
-	if a.AroundSeq != nil && a.BeforeSeq != nil {
-		return failResult(errf(CodeInvalid, "give aroundSeq or beforeSeq, not both"))
+	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset, a.Check); err != nil {
+		return failResult(err)
 	}
-	resolve := s.resolveTarget
+	var (
+		t   db.Thread
+		err error
+	)
 	if c.Kind == threads.KindAssistant {
-		resolve = s.resolveReadTarget
+		t, err = s.resolveReadTarget(ctx, a.ThreadID)
+	} else {
+		t, err = s.resolveTarget(ctx, c.space, a.ThreadID)
 	}
-	t, err := resolve(ctx, a.ThreadID)
 	if err != nil {
 		return failResult(err)
 	}
@@ -461,15 +493,20 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	if err != nil {
 		return failResult(err)
 	}
-	msgs, err := s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
+	var page readPage
+	if a.Seq != nil {
+		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, red)
+	} else {
+		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
+	}
 	if err != nil {
 		return failResult(err)
 	}
-	v := map[string]any{
-		"thread":   map[string]any{"id": t.ID, "title": red.Text(t.Title), "state": t.State, "kind": t.Kind},
-		"messages": msgs,
-	}
-	return threads.HostToolResult{Text: wrapUntrusted(t.ID, v), Details: v}
+	title := readTitle(red, t.Title)
+	return threads.HostToolResult{Text: readText(t, title, page, toolRef(ToolReadThread)), Details: map[string]any{
+		"thread":   map[string]any{"id": t.ID, "title": title, "state": t.State, "kind": t.Kind},
+		"messages": page.Messages,
+	}}
 }
 
 // resolveReadTarget 是全局助手 read_thread 的目标校验（R15 / M19）：除工作线程（含 Runner 线程）外，还可以读取主人的
@@ -573,7 +610,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		}
 	}
 	if !s.lim.allow(c.ThreadID+"|create_thread", s.cfg.Now(), createThreadRules) {
-		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
+		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes per conversation)")
 		return nil, err
 	}
 	if p.Attachments, err = s.threadAttachments(ctx, c, a.Files); err != nil {
@@ -596,8 +633,10 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	} else {
 		s.setArmed(t.ID, armedReport{gen: gen, seq: seq0})
 	}
-	res := map[string]any{
-		"threadId": t.ID, "title": t.Title, "project": projectName, "url": s.threadURL(t.ID), "threadIds": []string{t.ID},
+	res := map[string]any{"threadId": t.ID, "url": s.threadURL(t.ID), "threadIds": []string{t.ID}}
+	if !c.inSpace() {
+		// 线程已经建好，Space 协调者的结果不能因为脱敏取不到密钥而报错，所以不回显标题与项目名
+		res["title"], res["project"] = t.Title, projectName
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole
@@ -841,6 +880,25 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "set_schedule limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
 		return nil, err
 	}
+	if c.inSpace() && (a.Action == "pause" || a.Action == "delete") {
+		// 目标已离开范围的定时，协调者仍能停掉自己设的（审计照记名称：只给主人看）
+		own, outside, oerr := s.ownScheduleOutside(ctx, c, a.ScheduleID, a.ThreadID)
+		if oerr != nil {
+			err = oerr
+			return nil, err
+		}
+		if outside {
+			sc = own
+			var v any
+			v, err = s.stopScheduleOutside(ctx, sc, a.Action)
+			return v, err
+		}
+	}
+	if c.inSpace() && a.ScheduleID != "" {
+		if err = s.checkSpaceSchedule(ctx, c, a.ScheduleID); err != nil {
+			return nil, err
+		}
+	}
 	threadTarget := s.scheduleThreadTarget(ctx, c, a.ThreadID)
 	switch a.Action {
 	case "set":
@@ -927,7 +985,27 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.inSpace() {
+		return map[string]any{"schedule": newScheduleState(sc)}, nil
+	}
 	return map[string]any{"schedule": sc}, nil
+}
+
+// scheduleState 是 set_schedule 给 Space 协调者的结果：只有标识与状态。名称、提示词、闸门命令等存量内容要看就用
+// list_schedules（脱敏并带不可信包裹）；写入已经生效，这里不能因为脱敏取不到密钥而报错。
+type scheduleState struct {
+	ID           string                       `json:"id"`
+	Mode         apigen.ScheduleMode          `json:"mode"`
+	ThreadID     *string                      `json:"threadId,omitempty"`
+	ProjectID    *string                      `json:"projectId,omitempty"`
+	Enabled      bool                         `json:"enabled"`
+	PausedReason *apigen.SchedulePausedReason `json:"pausedReason,omitempty"`
+	NextRunAt    *int64                       `json:"nextRunAt,omitempty"`
+}
+
+func newScheduleState(sc apigen.Schedule) scheduleState {
+	return scheduleState{ID: sc.ID, Mode: sc.Mode, ThreadID: sc.ThreadID, ProjectID: sc.ProjectID, Enabled: sc.Enabled,
+		PausedReason: sc.PausedReason, NextRunAt: sc.NextRunAt}
 }
 
 // scheduleThreadTarget 返回 thread 模式定时的目标解析：缺省 = 本对话；给了别的线程则按 resolveActTarget 校验（助手还可
@@ -1061,6 +1139,9 @@ func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleA
 	in := schedule.Input{
 		Name: a.Name, Kind: a.Kind, Cron: a.Cron, Every: a.Every, Timezone: a.Timezone, Prompt: a.Prompt,
 		At: a.At, EndsAt: a.EndsAt, Enabled: a.Enabled, Mode: mode,
+	}
+	if c.inSpace() && mode == string(apigen.ScheduleModeThread) {
+		in.CoordinatorSpaceID = c.space.ID // 目标线程离开本 Space 的范围时自动暂停
 	}
 	var owner *string
 	if c.Kind == threads.KindAssistant {
@@ -1288,10 +1369,28 @@ func (s *Service) toolListSchedules(ctx context.Context, c toolCtx) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	if c.inSpace() && a.Scope == "all" {
+		in := make([]apigen.Schedule, 0, len(list))
+		for _, sc := range list {
+			ok, err := s.spaceCoversSchedule(ctx, c, sc)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				in = append(in, sc)
+			}
+		}
+		list = in
+	}
 	if list == nil {
 		list = []apigen.Schedule{}
 	}
-	return map[string]any{"schedules": list}, nil
+	return scheduleList{Schedules: list}, nil
+}
+
+// scheduleList 是 list_schedules 的结果；contentThreads 按它取目标线程。
+type scheduleList struct {
+	Schedules []apigen.Schedule `json:"schedules"`
 }
 
 type projectItem struct {
@@ -1326,12 +1425,30 @@ func (s *Service) toolListProjects(ctx context.Context, c toolCtx) (any, error) 
 	items := make([]projectItem, 0, len(rows))
 	for _, p := range rows {
 		it := projectItem{ID: p.ID, Name: p.Name, RepoURL: p.RepoUrl, DefaultProvider: p.DefaultProvider, DefaultOrbType: p.DefaultOrbType}
-		if !c.inSpace() {
+		if c.inSpace() {
+			it.RepoURL = withoutUserinfo(p.RepoUrl)
+		} else {
 			it.Archived = new(p.ArchivedAt != nil)
 		}
 		items = append(items, it)
 	}
 	return map[string]any{"projects": items}, nil
+}
+
+// withoutUserinfo 去掉仓库地址里的用户名与密码；解析不了的 URL 不返回。`git@host:path` 形式不带密码，原样返回。
+func withoutUserinfo(raw *string) *string {
+	if raw == nil || !strings.Contains(*raw, "://") {
+		return raw
+	}
+	u, err := url.Parse(*raw)
+	if err != nil {
+		return nil
+	}
+	if u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return new(u.String())
 }
 
 // statsArgs 是 get_stats 的参数（计划 M10 3.9）。
@@ -1355,7 +1472,7 @@ const (
 	statsMaxLimit     = 30
 )
 
-// toolGetStats 返回与对应 REST 相同的 JSON。Space 协调者：space 强制为本 Space，kind=orbs 被拒（orb 不属于 Space）；
+// toolGetStats 返回与对应 REST 相同的 JSON。Space 协调者：space 强制为本 Space，thread 须属于本 Space，kind=orbs 被拒（orb 不属于 Space）；
 // 全局助手不受限。project / space 接受名称或 id（以及 none）。
 func (s *Service) toolGetStats(ctx context.Context, c toolCtx) (any, error) {
 	var a statsArgs
@@ -1370,6 +1487,11 @@ func (s *Service) toolGetStats(ctx context.Context, c toolCtx) (any, error) {
 			return nil, errf(CodeForbidden, "orb stats are not available to a Space coordinator")
 		}
 		a.Space = c.space.ID
+		if a.Thread != "" {
+			if err := s.checkSpaceStatsThread(ctx, c, a.Thread); err != nil {
+				return nil, err
+			}
+		}
 	}
 	limit := a.Limit
 	switch {

@@ -13,7 +13,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	type ShareFinding,
 	type ShareMode,
 	type ShareScan,
 	shareQk,
@@ -26,8 +25,7 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { anchorOf, openShareSheet } from "../../lib/share-sheet";
 import { parseTitleCard } from "../../lib/title";
-import { peekThreadStore, useThread } from "../../state/stores";
-import { revealEntry, revealWhenReady } from "../transcript/reveal";
+import { useThread } from "../../state/stores";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
@@ -36,11 +34,12 @@ import {
 	Dialog,
 	ErrorText,
 	IconButton,
-	Radio,
 	Spinner,
 } from "../ui/primitives";
 import { QrCode } from "../ui/QrCode";
+import { ChoiceCard } from "./ChoiceCard";
 import { ConfirmButton } from "./ConfirmButton";
+import { locateFinding } from "./locate-finding";
 import { ScanFindings } from "./ScanFindings";
 import { ShareModeBadge, shortShareUrl } from "./share-url";
 
@@ -183,21 +182,6 @@ export function ShareDialog({
 		);
 	};
 
-	// 早于已加载窗口（尾部订阅）的条目：先向前补页再定位（定位函数每次重试驱动翻页），到了再关对话框
-	const locate = (f: ShareFinding): boolean | Promise<boolean> => {
-		const target = { entryId: f.entryId, seq: f.seq };
-		const windowStart = peekThreadStore(threadId)?.getState().windowStart ?? 0;
-		if (f.seq > windowStart) {
-			const found = revealEntry(threadId, target);
-			if (found) onClose();
-			return found;
-		}
-		return revealWhenReady(threadId, target).then((found) => {
-			if (found) onClose();
-			return found;
-		});
-	};
-
 	return (
 		<Dialog
 			open
@@ -307,32 +291,15 @@ export function ShareDialog({
 							</h3>
 							<div className="grid gap-2 sm:grid-cols-2">
 								{(["snapshot", "live"] as const).map((v) => (
-									// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
-									<label
+									<ChoiceCard
 										key={v}
-										className={`flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors duration-150 ${mode === v ? "border-accent bg-accent-soft" : "border-border bg-panel/60 hover:bg-hover"}`}
-									>
-										<Radio
-											name="share-mode"
-											checked={mode === v}
-											onChange={() => setMode(v)}
-											className="mt-0.5"
-										/>
-										<span className="min-w-0">
-											<span className="flex items-center gap-1.5 font-medium text-sm">
-												<Icon
-													name={v === "snapshot" ? "camera" : "broadcast"}
-													size={14}
-													aria-hidden
-													className="text-faint"
-												/>
-												{t(`share.mode.${v}`)}
-											</span>
-											<span className="block text-muted text-xs">
-												{t(`share.dialog.${v}Hint`)}
-											</span>
-										</span>
-									</label>
+										name="share-mode"
+										checked={mode === v}
+										onSelect={() => setMode(v)}
+										icon={v === "snapshot" ? "camera" : "broadcast"}
+										label={t(`share.mode.${v}`)}
+										hint={t(`share.dialog.${v}Hint`)}
+									/>
 								))}
 							</div>
 							<p
@@ -345,7 +312,11 @@ export function ShareDialog({
 						</section>
 						{scan && (
 							<ScanFindings
-								source={{ kind: "thread", threadId, onLocate: locate }}
+								source={{
+									kind: "thread",
+									threadId,
+									onLocate: (f) => locateFinding(threadId, f, onClose),
+								}}
 								scan={scan}
 								ack={ack}
 								onAck={setAck}

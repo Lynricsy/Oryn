@@ -1,0 +1,551 @@
+package coord
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/redact"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+// 提问卡（只给 Space 协调者）：ask_owner 挂卡后立即返回，不占回合，线程回报照常送达；卡片存在库里，orynd 重启不丢。
+//
+// 结卡只有四条路：主人带着卡片 id 提交答案或点「不用答了」（REST，只收主人本人的客户端）、协调者撤回、过期、对话归档。
+// 对话里的消息、线程回报、定时与别的 agent 的消息都不经过这里，所以结不了卡。终态、答案与要送回对话的消息由一条带
+// state = 'pending' 条件的更新同时写下：并发提交只有一个成功，进程在投递前退出也会补投。
+
+// 工具名。
+const (
+	ToolAskOwner         = "ask_owner"
+	ToolWithdrawQuestion = "withdraw_question"
+)
+
+// 提问卡的状态（owner_questions.state）。
+const (
+	questionPending   = "pending"
+	questionAnswered  = "answered"
+	questionDismissed = "dismissed"
+	questionWithdrawn = "withdrawn"
+	questionExpired   = "expired"
+	questionClosed    = "closed"
+)
+
+// 已结的卡再被提交或撤回时的错误码。
+const (
+	CodeQuestionAnswered  = "question_answered"
+	CodeQuestionDismissed = "question_dismissed"
+	CodeQuestionWithdrawn = "question_withdrawn"
+	CodeQuestionExpired   = "question_expired"
+	CodeQuestionClosed    = "question_closed"
+)
+
+const (
+	// questionTTL 是提问卡的有效期。比确认卡（24 小时）长：答案本身不触发任何操作，隔几天再答仍然有用，也要容得下主人
+	// 离开一个周末；再久，提问时的前提多半已经变了，应当重新问。
+	questionTTL = 7 * 24 * time.Hour
+	// maxPendingQuestions 是每个对话同时待答的提问卡上限（与确认卡相同）。
+	maxPendingQuestions = 5
+
+	questionTextMax    = 1000
+	questionOptionsMin = 2
+	questionOptionsMax = 8
+	questionLabelMax   = 200
+	questionDescMax    = 300
+	questionAnswerMax  = 4000
+	questionReasonMax  = 500
+)
+
+// questionOption 是一个选项（owner_questions.options 里的 JSON）。
+type questionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// SetQuestionsChanged 设置提问卡变化的通知（广播给全部私有连接）；须在服务对外可用之前调用。
+func (s *Service) SetQuestionsChanged(f func(threadID string)) { s.questionsChanged = f }
+
+func (s *Service) noteQuestions(threadID string) {
+	if s.questionsChanged != nil {
+		s.questionsChanged(threadID)
+	}
+}
+
+// QuestionThreadRetired 在线程归档或删除之后调用：归档的对话由 Run 立即结掉待答的卡，删除的已随线程行一起删掉。
+func (s *Service) QuestionThreadRetired(threadID string) {
+	s.kick()
+	s.noteQuestions(threadID)
+}
+
+// questionTools 是提问卡的工具定义。
+func questionTools() []apigen.OmpFrame {
+	return []apigen.OmpFrame{
+		tool(ToolAskOwner, "Put a question card in front of the owner and return at once; it does not wait. The answer arrives later as an automatic message beginning with \"[Oryn question <questionId>\". At most 5 cards can wait at a time; an unanswered card expires after 7 days. Nothing is ever chosen on the owner's behalf.", obj{
+			"question": str("The question, as plain text (max 1000 characters). Links and Markdown are not rendered. Include what the owner needs to decide."),
+			"options": obj{"type": "array", "maxItems": questionOptionsMax, "description": "2 to 8 choices. Omit for a free-text question. The owner can always write their own answer instead.",
+				"items": obj{"type": "object", "additionalProperties": false, "required": []string{"label"}, "properties": obj{
+					"label":       str("The choice, as plain text (max 200 characters)."),
+					"description": str("What choosing it means (max 300 characters)."),
+				}}},
+			"multi":       boolean("Let the owner pick several options (default false)."),
+			"recommended": integer("Zero-based index of the option you recommend. It is only marked, never preselected."),
+		}, "question"),
+		tool(ToolWithdrawQuestion, "Withdraw a question card that is still waiting, because the question no longer matters or the owner already settled it in chat. This does not record an answer.", obj{
+			"questionId": str("The id returned by ask_owner (oqs_…)."),
+			"reason":     str("Why it is withdrawn (max 500 characters)."),
+		}, "questionId", "reason"),
+	}
+}
+
+// questionTool 分派提问卡的工具；只给 Space 协调者。每次写操作无论成败都记审计。
+func (s *Service) questionTool(ctx context.Context, c toolCtx) (v any, err error) {
+	if c.Kind != threads.KindSpace {
+		return nil, errf("unknown_tool", "no tool named %q", c.Name)
+	}
+	var summary string
+	defer func() { s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, c.Name, "", "", summary, err) }()
+	if c.Name == ToolWithdrawQuestion {
+		v, summary, err = s.withdrawQuestion(ctx, c)
+	} else {
+		v, summary, err = s.askOwner(ctx, c)
+	}
+	return v, err
+}
+
+func (s *Service) askOwner(ctx context.Context, c toolCtx) (any, string, error) {
+	var a struct {
+		Question    string           `json:"question"`
+		Options     []questionOption `json:"options"`
+		Multi       bool             `json:"multi"`
+		Recommended *int64           `json:"recommended"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return nil, "", err
+	}
+	a.Question = strings.TrimSpace(a.Question)
+	summary := truncRunes(a.Question, 200)
+	if err := checkQuestion(a.Question, a.Options, a.Multi, a.Recommended); err != nil {
+		return nil, summary, err
+	}
+	if !s.lim.allow(c.ThreadID+"|ask", s.cfg.Now(), askOwnerRules) {
+		return nil, summary, errf(CodeRateLimited, "too many questions to the owner")
+	}
+	if a.Options == nil {
+		a.Options = []questionOption{}
+	}
+	opts, err := json.Marshal(a.Options)
+	if err != nil {
+		return nil, summary, err
+	}
+	id, now := ids.New("oqs"), s.nowMs()
+	expires := now + questionTTL.Milliseconds()
+	// 计数与写入在同一个写事务里：并发的两次提问不会都看到还有空位
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		n, err := q.CountPendingOwnerQuestions(ctx, c.ThreadID)
+		if err != nil {
+			return err
+		}
+		if n >= maxPendingQuestions {
+			return errf(CodeRateLimited, "%d questions are already waiting for the owner in this conversation; wait for the answers or withdraw one you no longer need", n)
+		}
+		return q.InsertOwnerQuestion(ctx, db.InsertOwnerQuestionParams{
+			ID: id, ThreadID: c.ThreadID, Question: a.Question, Options: string(opts), Multi: a.Multi, Recommended: a.Recommended,
+			CreatedAt: now, ExpiresAt: expires,
+		})
+	})
+	if err != nil {
+		if errCode(err) == CodeRateLimited {
+			err = s.withPending(ctx, c, err)
+		}
+		return nil, summary, err
+	}
+	s.noteQuestions(c.ThreadID)
+	return map[string]any{
+		"status": "awaiting_owner", "questionId": id, "expiresAt": time.UnixMilli(expires).UTC().Format(time.RFC3339),
+		"note": "The card is in front of the owner. Go on with work that does not depend on it, or end your turn; the answer will arrive as an automatic message. Do not ask again.",
+	}, summary, nil
+}
+
+// checkQuestion 校验 ask_owner 的参数，并就地去掉选项两端的空白。
+func checkQuestion(question string, options []questionOption, multi bool, recommended *int64) error {
+	switch {
+	case question == "":
+		return errf(CodeInvalid, "question is required")
+	case utf8.RuneCountInString(question) > questionTextMax:
+		return errf(CodeInvalid, "question must be at most %d characters", questionTextMax)
+	case len(options) == 0 && (multi || recommended != nil):
+		return errf(CodeInvalid, "multi and recommended need options")
+	case len(options) == 0:
+		return nil
+	case len(options) < questionOptionsMin || len(options) > questionOptionsMax:
+		return errf(CodeInvalid, "give %d to %d options, or none for a free-text question", questionOptionsMin, questionOptionsMax)
+	case recommended != nil && (*recommended < 0 || *recommended >= int64(len(options))):
+		return errf(CodeInvalid, "recommended must be the zero-based index of an option")
+	}
+	for i := range options {
+		o := &options[i]
+		o.Label, o.Description = strings.TrimSpace(o.Label), strings.TrimSpace(o.Description)
+		switch {
+		case o.Label == "":
+			return errf(CodeInvalid, "option %d has no label", i)
+		case utf8.RuneCountInString(o.Label) > questionLabelMax:
+			return errf(CodeInvalid, "option labels must be at most %d characters", questionLabelMax)
+		case utf8.RuneCountInString(o.Description) > questionDescMax:
+			return errf(CodeInvalid, "option descriptions must be at most %d characters", questionDescMax)
+		case slices.ContainsFunc(options[:i], func(p questionOption) bool { return p.Label == o.Label }):
+			return errf(CodeInvalid, "option %d repeats an earlier label", i)
+		}
+	}
+	return nil
+}
+
+// withPending 在错误说明后面附上本对话待答的卡：/clear 之后协调者手里没有 id，靠它找回。问题可能转述了线程内容，所以先
+// 脱敏再截断（先截断会留下跨在边界上的半个凭据，错误出口的脱敏认不出来），并加不可信包裹。
+func (s *Service) withPending(ctx context.Context, c toolCtx, err error) error {
+	rows, e := s.st.Q.ListPendingOwnerQuestions(ctx, c.ThreadID)
+	if e != nil || len(rows) == 0 {
+		return err
+	}
+	red, e := s.questionRedactor(ctx, c)
+	if e != nil {
+		return errf(errCode(err), "%s. The waiting questions are withheld: %s", errMessage(err), errMessage(e))
+	}
+	waiting := make([]map[string]string, len(rows))
+	for i, r := range rows {
+		waiting[i] = map[string]string{"questionId": r.ID, "question": truncRunes(red.Text(r.Question), 120)}
+	}
+	return errf(errCode(err), "%s. Waiting now:\n%s", errMessage(err), wrapUntrusted("", waiting))
+}
+
+// questionRedactor 是提问文本的脱敏器。看不出问题转述的是哪条线程，所以遮住协调者现在读得到的每条线程（含已归档的）自己的
+// 线程级密钥；已经移出范围的线程不在内。只在工具出错、要附上待答清单时用，逐条线程取值的开销可以接受。
+func (s *Service) questionRedactor(ctx context.Context, c toolCtx) (*redact.Redactor, error) {
+	var targets []string
+	for _, archived := range []bool{false, true} {
+		list, err := s.listSpaceThreads(ctx, c.space, threads.ListFilter{Archived: &archived})
+		if err != nil {
+			return nil, redactUnavailable(c.ThreadID, err)
+		}
+		for _, t := range list {
+			targets = append(targets, t.ID)
+		}
+	}
+	return s.readRedactor(ctx, c.reader(), targets...)
+}
+
+func (s *Service) withdrawQuestion(ctx context.Context, c toolCtx) (any, string, error) {
+	var a struct {
+		QuestionID string `json:"questionId"`
+		Reason     string `json:"reason"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return nil, "", err
+	}
+	a.Reason = strings.TrimSpace(a.Reason)
+	summary := truncRunes(a.QuestionID+" · "+a.Reason, 200)
+	if a.Reason == "" || utf8.RuneCountInString(a.Reason) > questionReasonMax {
+		return nil, summary, errf(CodeInvalid, "reason is required and must be at most %d characters", questionReasonMax)
+	}
+	row, err := s.openQuestion(ctx, a.QuestionID, c.ThreadID)
+	if errCode(err) == CodeNotFound {
+		err = s.withPending(ctx, c, err)
+	}
+	if err != nil {
+		return nil, summary, err
+	}
+	if err := s.settleQuestion(ctx, row, questionWithdrawn, nil, "", a.Reason); err != nil {
+		return nil, summary, err
+	}
+	return map[string]any{"status": questionWithdrawn, "questionId": row.ID}, summary, nil
+}
+
+// OwnerQuestions 列出全部 Space 待答的提问卡，先问的在前。
+func (s *Service) OwnerQuestions(ctx context.Context) ([]apigen.OwnerQuestion, error) {
+	rows, err := s.st.Reader().ListOpenOwnerQuestions(ctx, s.nowMs())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apigen.OwnerQuestion, 0, len(rows))
+	for _, r := range rows {
+		q := r.OwnerQuestion
+		v := apigen.OwnerQuestion{ID: q.ID, ThreadID: q.ThreadID, SpaceID: r.SpaceID, Question: q.Question, Options: []apigen.OwnerQuestionOption{},
+			Multi: q.Multi, CreatedAt: q.CreatedAt, ExpiresAt: q.ExpiresAt}
+		if err := json.Unmarshal([]byte(q.Options), &v.Options); err != nil {
+			return nil, err
+		}
+		if q.Recommended != nil {
+			v.Recommended = new(int(*q.Recommended))
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// AnswerQuestion 记下主人对一张卡的回答并把它送回协调对话。调用方必须已经核对过是主人本人的客户端。
+func (s *Service) AnswerQuestion(ctx context.Context, threadID, id string, selected []int, text string) (err error) {
+	defer func() { s.auditOwnerQuestion(ctx, threadID, id, apigen.ActionAnswerQuestion, err) }()
+	row, err := s.openQuestion(ctx, id, threadID)
+	if err != nil {
+		return err
+	}
+	var opts []questionOption
+	if err := json.Unmarshal([]byte(row.Options), &opts); err != nil {
+		return err
+	}
+	text = strings.TrimSpace(text)
+	selected = slices.Compact(slices.Sorted(slices.Values(selected)))
+	switch {
+	case len(selected) == 0 && text == "":
+		return errf(CodeInvalid, "选一项，或写下回答")
+	case utf8.RuneCountInString(text) > questionAnswerMax:
+		return errf(CodeInvalid, "回答最多 %d 个字符", questionAnswerMax)
+	case len(selected) > 1 && !row.Multi:
+		return errf(CodeInvalid, "这个问题只能选一项")
+	case len(selected) > 0 && (selected[0] < 0 || selected[len(selected)-1] >= len(opts)):
+		return errf(CodeInvalid, "没有这个选项")
+	}
+	return s.settleQuestion(ctx, row, questionAnswered, selected, text, "")
+}
+
+// DismissQuestion 记下主人不回答这张卡。调用方必须已经核对过是主人本人的客户端。
+func (s *Service) DismissQuestion(ctx context.Context, threadID, id string) (err error) {
+	defer func() { s.auditOwnerQuestion(ctx, threadID, id, apigen.ActionDismissQuestion, err) }()
+	row, err := s.openQuestion(ctx, id, threadID)
+	if err != nil {
+		return err
+	}
+	return s.settleQuestion(ctx, row, questionDismissed, nil, "", "")
+}
+
+// auditOwnerQuestion 记一次主人的作答（origin = owner）；答案内容不进操作记录。对话或卡片不存在时没有可记的对象。
+func (s *Service) auditOwnerQuestion(ctx context.Context, threadID, id string, action apigen.AutomationActionAction, err error) {
+	if errCode(err) == CodeNotFound {
+		return
+	}
+	s.audit(ctx, threads.KindSpace, threadID, true, string(action), "", "", id, err)
+}
+
+// openQuestion 取一张属于 threadID、仍可作答的卡。不存在与属于别的对话同样是 not_found；已过期或对话已归档而清扫还没
+// 轮到的，当场结掉。
+func (s *Service) openQuestion(ctx context.Context, id, threadID string) (db.OwnerQuestion, error) {
+	row, err := s.st.Q.GetOwnerQuestion(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ThreadID != threadID) {
+		return db.OwnerQuestion{}, errf(CodeNotFound, "no such question in this conversation")
+	}
+	if err != nil {
+		return db.OwnerQuestion{}, err
+	}
+	if row.State != questionPending {
+		return db.OwnerQuestion{}, settledQuestion(row.State)
+	}
+	t, err := s.st.Q.GetThread(ctx, threadID)
+	if err != nil {
+		return db.OwnerQuestion{}, err
+	}
+	end := ""
+	switch {
+	case t.ArchivedAt != nil:
+		end = questionClosed
+	case row.ExpiresAt <= s.nowMs():
+		end = questionExpired
+	default:
+		return row, nil
+	}
+	if err := s.settleQuestion(ctx, row, end, nil, "", ""); err != nil {
+		return db.OwnerQuestion{}, err
+	}
+	return db.OwnerQuestion{}, settledQuestion(end)
+}
+
+// settledQuestion 是对已结的卡再操作时的错误。
+func settledQuestion(state string) error {
+	switch state {
+	case questionAnswered:
+		return errf(CodeQuestionAnswered, "this question was already answered")
+	case questionDismissed:
+		return errf(CodeQuestionDismissed, "the owner already dismissed this question")
+	case questionWithdrawn:
+		return errf(CodeQuestionWithdrawn, "the coordinator already withdrew this question")
+	case questionExpired:
+		return errf(CodeQuestionExpired, "this question has expired")
+	}
+	return errf(CodeQuestionClosed, "this question was closed because its conversation was archived")
+}
+
+// settleQuestion 把 row 从 pending 结到 state：终态、答案与要送回的消息在一条更新里写下。已被别人先结掉时返回对应的错误。
+func (s *Service) settleQuestion(ctx context.Context, row db.OwnerQuestion, state string, selected []int, text, reason string) error {
+	if selected == nil {
+		selected = []int{}
+	}
+	sel, err := json.Marshal(selected)
+	if err != nil {
+		return err
+	}
+	var msg *string
+	// 协调者自己撤回的，工具结果已经告诉它了
+	if state != questionWithdrawn {
+		m, err := questionMessage(row, state, selected, text)
+		if err != nil {
+			return err
+		}
+		msg = &m
+	}
+	now := s.nowMs()
+	n, err := s.st.Q.SettleOwnerQuestion(ctx, db.SettleOwnerQuestionParams{
+		ID: row.ID, State: state, Selected: string(sel), Answer: text, Reason: reason, SettledAt: &now, Message: msg,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		cur, err := s.st.Q.GetOwnerQuestion(ctx, row.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(CodeNotFound, "no such question in this conversation")
+		}
+		if err != nil {
+			return err
+		}
+		return settledQuestion(cur.State)
+	}
+	s.noteQuestions(row.ThreadID)
+	s.kick()
+	return nil
+}
+
+// questionHeader 是送回消息的首行开头；重启后据它判断消息是否已经进了转录，Web 也按它识别（lib/oryn-message.ts）。
+func questionHeader(id string) string { return "[Oryn question " + id }
+
+// questionMessage 组出送回协调对话的消息：首行是结果，第二行说明，第三行是一行 JSON（原问题与答案）。
+func questionMessage(row db.OwnerQuestion, state string, selected []int, text string) (string, error) {
+	var opts []questionOption
+	if err := json.Unmarshal([]byte(row.Options), &opts); err != nil {
+		return "", err
+	}
+	body := struct {
+		Question json.RawMessage   `json:"question"`
+		Selected []json.RawMessage `json:"selected,omitempty"`
+		Text     string            `json:"text,omitempty"`
+	}{Question: quoteInert(row.Question), Text: text}
+	for _, i := range selected {
+		body.Selected = append(body.Selected, quoteInert(opts[i].Label))
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return "", err
+	}
+	var outcome, note string
+	switch state {
+	case questionAnswered:
+		outcome = "answered by the owner"
+		note = "The owner submitted this answer on the question card. It answers this question only and approves nothing else."
+	case questionDismissed:
+		outcome = "dismissed by the owner"
+		note = "The owner chose not to answer. Nothing was chosen; do not assume an answer."
+	case questionExpired:
+		outcome = "expired without an answer"
+		note = "Nothing was chosen; do not assume an answer. Ask again only if it still matters."
+	default:
+		outcome = "closed without an answer"
+		note = "This conversation was archived while the question was waiting. Nothing was chosen; ask again only if it still matters."
+	}
+	return questionHeader(row.ID) + " · automatic] " + outcome + "\n" + note + "\n" + string(b), nil
+}
+
+// quoteInert 把协调者写的文字编成 JSON 字符串，并让其中的 @s: 不再是密钥引用：线程服务会把消息里的引用绑定到对话，
+// 协调者（或它读到的注入内容）不能借自己的问题让一把密钥进来。解码后的文字不变。
+func quoteInert(text string) json.RawMessage {
+	b, _ := json.Marshal(text) // 字符串总能编码
+	return json.RawMessage(strings.ReplaceAll(string(b), "@s:", `\u0040s:`))
+}
+
+// questionTick 结掉过期与已归档对话里的卡，再投递还没送到的结果。
+func (s *Service) questionTick(ctx context.Context) {
+	stale, err := s.st.Q.ListStaleOwnerQuestions(ctx, s.nowMs())
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("coord: 读取过期的提问卡失败", "err", err)
+		}
+		return
+	}
+	for _, r := range stale {
+		// openQuestion 对这两种卡当场结掉并返回对应的错误
+		if _, err := s.openQuestion(ctx, r.ID, r.ThreadID); err != nil && !isQuestionSettled(err) {
+			slog.Warn("coord: 结掉过期的提问卡失败", "question", r.ID, "err", err)
+		}
+	}
+	now := s.nowMs()
+	due, err := s.st.Q.ListDueOwnerQuestionMessages(ctx, db.ListDueOwnerQuestionMessagesParams{Now: &now, BootedAt: &s.bootedAt})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("coord: 读取待送回的提问结果失败", "err", err)
+		}
+		return
+	}
+	for _, id := range due {
+		s.sendQuestionResult(ctx, id)
+	}
+}
+
+func isQuestionSettled(err error) bool {
+	switch errCode(err) {
+	case CodeQuestionAnswered, CodeQuestionDismissed, CodeQuestionWithdrawn, CodeQuestionExpired, CodeQuestionClosed, CodeNotFound:
+		return true
+	}
+	return false
+}
+
+// sendQuestionResult 投递一张已结的卡的结果。失败退避重投，不设次数上限：主人的回答不能悄悄丢掉。上次投出后没等到应答
+// （orynd 重启、agent 中断）时先看转录，已经在里面的只补记送达。
+func (s *Service) sendQuestionResult(ctx context.Context, id string) {
+	row, err := s.st.Q.GetOwnerQuestion(ctx, id)
+	if err != nil || row.Message == nil {
+		return
+	}
+	now := s.nowMs()
+	n, err := s.st.Q.ClaimOwnerQuestionMessage(ctx, db.ClaimOwnerQuestionMessageParams{ID: id, Now: &now, BootedAt: &s.bootedAt})
+	if err != nil || n == 0 {
+		return
+	}
+	if row.SentAt != nil {
+		seen, err := s.st.Q.OwnerQuestionMessageSeen(ctx, db.OwnerQuestionMessageSeenParams{ThreadID: row.ThreadID, Header: []byte(questionHeader(id))})
+		if err != nil {
+			s.questionAcked(ctx, row, err)
+			return
+		}
+		if seen {
+			s.questionAcked(ctx, row, nil)
+			return
+		}
+	}
+	bg := context.WithoutCancel(ctx)
+	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message}, func(err error) {
+		go s.questionAcked(bg, row, err)
+	}); err != nil {
+		s.questionAcked(bg, row, err)
+	}
+}
+
+// questionAcked 记下一次投递的结果：送达，或按次数退避到下次。
+func (s *Service) questionAcked(ctx context.Context, row db.OwnerQuestion, cause error) {
+	now := s.nowMs()
+	var err error
+	if cause == nil {
+		err = s.st.Q.MarkOwnerQuestionDelivered(ctx, db.MarkOwnerQuestionDeliveredParams{ID: row.ID, DeliveredAt: &now})
+	} else {
+		slog.Warn("coord: 送回提问结果失败，稍后重投", "question", row.ID, "thread", row.ThreadID, "attempts", row.Attempts+1, "err", cause)
+		next := now + min(reportBackoffMax, reportBackoffBase<<min(row.Attempts, 10)).Milliseconds()
+		err = s.st.Q.DeferOwnerQuestionMessage(ctx, db.DeferOwnerQuestionMessageParams{ID: row.ID, NextAt: &next})
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("coord: 记录提问结果的投递状态失败", "question", row.ID, "err", err)
+	}
+}

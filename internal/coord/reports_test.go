@@ -43,6 +43,16 @@ func (e *env) entry(threadID, parent, role, text, stop, errMsg string, ts int64)
 	return id
 }
 
+// rewrite 把条目 id（seq 1、无父条目的 assistant 消息）的正文改写成 text，seq 不变。
+func (e *env) rewrite(threadID, id, text string) {
+	e.t.Helper()
+	b, _ := json.Marshal(map[string]any{"type": "message", "id": id, "message": map[string]any{"role": "assistant", "content": textBlocks(text)}})
+	_, err := e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: threadID, File: "s.jsonl", EntryID: id, Type: "message", Payload: b})
+	require.NoError(e.t, err)
+}
+
+func textBlocks(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
+
 // F4：回报正文取 TurnEvent.Text（本轮回合的终态帧），不读库里的旧回复；之后补到的条目与 idle 不产生第二条回报。
 func TestReportUsesTurnText(t *testing.T) {
 	e := newEnv(t, true)
@@ -179,7 +189,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	e := newEnv(t, true)
 	sp := e.space("Alpha", "")
 	chat := e.spaceChat(sp)
-	target := e.work("w")
+	target := e.workIn(sp, "w")
 	details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"hello"}`, true))
 	r := e.report(target.ID)
 	sentText := `[Oryn message from Space "Alpha" (` + chat.ID + `) — sent by an agent, not typed by the owner]` + "\nhello"
@@ -211,7 +221,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	assert.True(t, e.awaitingAck(target.ID), "终态回报已投出，等应答")
 
 	// 非 tagged 登记 + prompt 错误：按转录结算（error）
-	w2 := e.work("w2")
+	w2 := e.workIn(sp, "w2")
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w2.ID, ReportTo: chat.ID, RequestedAt: at, Gen: "rep_pre"}))
 	u = e.entry(w2.ID, "", "user", "[Oryn message from assistant \"\" (x) — sent by an agent, not typed by the owner]\nrun", "", "", at+10)
 	e.entry(w2.ID, u, "assistant", "", "error", "model does-not-exist", at+11)
@@ -221,7 +231,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	assert.True(t, strings.HasPrefix(texts[1], "[Oryn thread report · automatic] "+w2.ID+" is now error (rep_pre).\n"), texts[1])
 	assert.Contains(t, texts[1], `"error":"model does-not-exist"`)
 	// 重启前排队的首条提示词带着登记代号：TurnEnded 照样结算
-	w3 := e.work("w3")
+	w3 := e.workIn(sp, "w3")
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w3.ID, ReportTo: chat.ID, RequestedAt: at, Gen: "rep_q"}))
 	c2.TurnEnded(threads.TurnEvent{ThreadID: w3.ID, Tag: "rep_q", Status: threads.TurnAborted})
 	c2.processReports(e.ctx)

@@ -116,6 +116,7 @@ import {
 	seedReviewSnapshot,
 } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
+import { MockOwnerQuestions } from "./owner-questions";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
 import { MockPayments } from "./payments";
@@ -1055,6 +1056,8 @@ export class MockServer {
 		},
 		schedulesChanged: (scheduleId) =>
 			this.broadcast({ type: "schedules.changed", scheduleId }),
+		spaceNotesChanged: (spaceId) =>
+			this.broadcast({ type: "space_notes.changed", spaceId }),
 		botState: (id) => this.bots.state(id),
 	});
 	/** 输入框常用语与习惯（M47）：主人发的消息经 `learn` 增量学习。 */
@@ -1163,6 +1166,10 @@ export class MockServer {
 		threads: this.threads,
 		orbs: this.orbs,
 	});
+	/** Space 协调者的提问卡。 */
+	readonly ownerQuestions = new MockOwnerQuestions((threadId) =>
+		this.broadcast({ type: "owner_questions.changed", threadId }),
+	);
 	/** 项目待办。 */
 	readonly projectTodos = new MockProjectTodos({
 		changed: (projectId) =>
@@ -3099,6 +3106,8 @@ export class MockServer {
 			}
 			return json(this.gitIdentity ? { identity: this.gitIdentity } : {});
 		}
+		const questionsRes = await this.ownerQuestions.handle(p, m, body);
+		if (questionsRes) return questionsRes;
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
 		const linksRes = await this.projectLinks.handle(p, m, body);
@@ -5187,6 +5196,16 @@ export class MockServer {
 			if (!term.aborted) this.termOut(threadId, term, PROMPT);
 			return;
 		}
+		if (line === "bun test") {
+			// 一段较长的日志，报错在中间：往上翻、点路径、拿报错去搜项目
+			const log = Array.from({ length: 60 }, (_, i) =>
+				i === 30
+					? 'error: greet("oryn") returned "hello, oryn"\r\n    at greet (src/util.ts:2:9)\r\n    at main (src/main.ts:4:14)'
+					: `✓ case ${i + 1}`,
+			);
+			this.termOut(threadId, term, `${log.join("\r\n")}\r\n${PROMPT}`);
+			return;
+		}
 		const echo = /^echo (.*)$/.exec(line);
 		const out = echo
 			? `${(echo[1] ?? "")
@@ -5891,6 +5910,10 @@ export class MockServer {
 					items: mockMentionCandidates(
 						String(frame.token ?? ""),
 						typeof frame.lock === "string" ? frame.lock : undefined,
+						this.threads
+							.get(threadId)
+							?.linkedRepos?.filter((r) => r.state === "ready")
+							.map((r) => r.mountName),
 					),
 				});
 			case "get_queue": {

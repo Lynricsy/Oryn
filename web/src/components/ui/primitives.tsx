@@ -590,7 +590,11 @@ export function Menu({
 export const FIELD =
 	"w-full rounded-[11px] bg-[var(--field)] px-3 text-[13.5px] text-fg caret-[var(--brand)] shadow-[var(--sh-field)] outline-none transition-[background-color,box-shadow,translate] duration-150 placeholder:text-faint focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]";
 
-export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
+export function TextInput(
+	props: InputHTMLAttributes<HTMLInputElement> & {
+		ref?: Ref<HTMLInputElement>;
+	},
+) {
 	return (
 		<input
 			{...props}
@@ -604,7 +608,10 @@ export function TextArea({
 	mono = true,
 	className = "",
 	...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement> & { mono?: boolean }) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & {
+	mono?: boolean;
+	ref?: Ref<HTMLTextAreaElement>;
+}) {
 	return (
 		<textarea
 			{...props}
@@ -1217,12 +1224,22 @@ const FRIENDLY_CODES = [
 	"swap_no_rollback",
 	// 访问令牌（M38）
 	"token_limit",
+	// PR 详情（T24）
+	"github_forbidden",
+	"check_outdated",
+	"log_unavailable",
+	"log_too_large",
 	// 工作区回收与恢复（M39）
 	"workspace_saved",
 	"workspace_restoring",
 	// Bot 导入导出（M47）
 	"import_in_progress",
 	"bot_memory_unavailable",
+	"question_answered",
+	"question_dismissed",
+	"question_withdrawn",
+	"question_expired",
+	"question_closed",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];

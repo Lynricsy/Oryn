@@ -1086,6 +1086,9 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		return apigen.Thread{}, err
 	}
 	s.todosChanged(todoProjects)
+	if p.SpaceID != nil && s.cfg.SpaceMoved != nil {
+		s.cfg.SpaceMoved(context.WithoutCancel(ctx))
+	}
 	if archived {
 		s.dropThreadKey(id)
 		s.threadRetired(id, false)

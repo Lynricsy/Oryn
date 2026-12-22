@@ -10,6 +10,7 @@ import {
 	type SectionId,
 } from "../lib/sections";
 import type { ReportKind } from "../lib/slash";
+import type { TermView } from "../lib/term-view";
 import {
 	breakpointFor,
 	RIGHT_COLUMN_AUTO_OPEN,
@@ -42,6 +43,7 @@ export type DialogState =
 	| { kind: "debug" }
 	| { kind: "attachments" }
 	| { kind: "share" }
+	| { kind: "export" }
 	| { kind: "setupLog"; orbId: string; run: Schemas["OrbSetupRun"] };
 
 export type PanelTab =
@@ -213,9 +215,12 @@ export interface UiState {
 	/** 侧栏里展开的定时折叠（按定时 id，不持久化）。 */
 	expandedStacks: Record<string, boolean>;
 	toggleStack(scheduleId: string): void;
-	/** 侧栏里线程过多、被手动展开全部的项目分组（键 = 项目 id，无项目为 `""`；不持久化）。 */
-	expandedProjects: Record<string, boolean>;
-	toggleProjectRows(projectKey: string): void;
+	/** 侧栏里线程过多、被手动展开全部的分组（键 = 项目 id，无项目为 `""`，空间为 `space:<id>`；不持久化）。 */
+	expandedSections: Record<string, boolean>;
+	toggleSectionRows(key: string): void;
+	/** 侧栏里收起了线程的空间（按 Space id，默认展开；不持久化）。 */
+	collapsedSpaces: Record<string, boolean>;
+	toggleSpace(spaceId: string): void;
 	open(d: DialogState): void;
 	close(): void;
 	setSidebar(open: boolean): void;
@@ -263,8 +268,26 @@ export interface UiState {
 	fileSel: Record<string, { path: string; n: number; line?: number }>;
 	/**
 	 * 在线程的右面板里打开一个文件（绝对路径）：记下请求、切到 Files 标签并打开面板。给了 `line`（从 1 起）时以源码打开并跳到该行。
+	 * `origin` 说明从哪里来（Files 标签据此给出「返回终端」等）；不给就清掉上一次的。正在临时预览的文件随之收起。
 	 */
-	openFile(threadId: string, path: string, line?: number): void;
+	openFile(
+		threadId: string,
+		path: string,
+		line?: number,
+		origin?: FileOrigin,
+	): void;
+	/** Files 标签里打开的文件从哪里来（按线程，不持久化）。 */
+	fileOrigin: Record<string, FileOrigin>;
+	clearFileOrigin(threadId: string): void;
+	/**
+	 * 右栏里临时预览的文件（快速打开里上下移动时），盖在原来的内容上面：不改面板开关、标签与已选文件，收起即恢复原样。
+	 */
+	filePreview: FilePreview | null;
+	/** 临时预览一个文件，`null` 收起。窄屏没有右栏、或右栏正显示有未保存改动的文件时不预览。 */
+	previewFile(preview: FilePreview | null): void;
+	/** 右栏 Files 标签正显示的文件有未保存的改动（按线程）。 */
+	fileDirty: Record<string, true>;
+	noteFileDirty(threadId: string, dirty: boolean): void;
 	/** Files 标签处理完第 `n` 个待打开请求后清掉它（面板重新挂载时不再重放）；已被更新的请求取代时不动。 */
 	clearFileSel(threadId: string, n: number): void;
 	/** Artifacts 标签的版本签名（按线程，同 `changesSig`）：有没看过的新版本时标签亮点。 */
@@ -288,6 +311,20 @@ export interface UiState {
 	 * Desktop 缩放回默认 `fit`。删掉对应的 localStorage 键（与首次打开时一样按默认渲染）；不动主题、壁纸、语言。
 	 */
 	resetLayout(): void;
+}
+
+export interface FilePreview {
+	threadId: string;
+	path: string;
+	line?: number;
+}
+
+/** 打开的文件从哪里来（`UiState.fileOrigin`）。 */
+export interface FileOrigin {
+	/** 从终端（路径链接，或拿选中的报错去搜项目）来：返回时回到这个终端的这个位置 */
+	terminal?: { id: string; view: TermView | null };
+	/** 从项目镜像某个提交的搜索结果来：打开的仍是当前工作区的文件，要说明 */
+	commit?: string;
 }
 
 /** 一轮改动回看（`UiState.runReview`）。 */
@@ -321,6 +358,11 @@ function panelTarget(s: UiState, panelTab: PanelTab) {
 				: s.threadTab,
 		panelMax: panelTab !== "info" && s.panelMax,
 	};
+}
+
+/** 线程页有没有与转录并排的右栏（没有时不做临时预览）。 */
+export function hasSidePanel(): boolean {
+	return threadLayout() !== "tabs";
 }
 
 export const uiStore = createStore<UiState>((set, get) => ({
@@ -362,13 +404,18 @@ export const uiStore = createStore<UiState>((set, get) => ({
 		set((s) => ({
 			expandedStacks: { ...s.expandedStacks, [id]: !s.expandedStacks[id] },
 		})),
-	expandedProjects: {},
-	toggleProjectRows: (key) =>
+	expandedSections: {},
+	toggleSectionRows: (key) =>
 		set((s) => ({
-			expandedProjects: {
-				...s.expandedProjects,
-				[key]: !s.expandedProjects[key],
+			expandedSections: {
+				...s.expandedSections,
+				[key]: !s.expandedSections[key],
 			},
+		})),
+	collapsedSpaces: {},
+	toggleSpace: (id) =>
+		set((s) => ({
+			collapsedSpaces: { ...s.collapsedSpaces, [id]: !s.collapsedSpaces[id] },
 		})),
 	setSidebarCollapsed: (sidebarCollapsed) => {
 		try {
@@ -504,18 +551,44 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			return { runReview: rest };
 		}),
 	fileSel: {},
-	openFile: (threadId, path, line) => {
+	openFile: (threadId, path, line, origin) => {
 		// 序号全局递增：清掉请求后再打开同一文件，n 也不会与 FileBrowser 已处理过的重复
 		fileSelSeq += 1;
 		const sel =
 			line === undefined
 				? { path, n: fileSelSeq }
 				: { path, n: fileSelSeq, line };
-		set((s) => ({
-			...panelTarget(s, "files"),
-			fileSel: { ...s.fileSel, [threadId]: sel },
-		}));
+		set((s) => {
+			const { [threadId]: _, ...origins } = s.fileOrigin;
+			return {
+				...panelTarget(s, "files"),
+				fileSel: { ...s.fileSel, [threadId]: sel },
+				fileOrigin: origin ? { ...origins, [threadId]: origin } : origins,
+				filePreview: null,
+			};
+		});
 	},
+	fileOrigin: {},
+	clearFileOrigin: (threadId) =>
+		set((s) => {
+			if (!s.fileOrigin[threadId]) return s;
+			const { [threadId]: _, ...rest } = s.fileOrigin;
+			return { fileOrigin: rest };
+		}),
+	filePreview: null,
+	previewFile: (preview) =>
+		set((s) =>
+			preview && (!hasSidePanel() || s.fileDirty[preview.threadId])
+				? s
+				: { filePreview: preview },
+		),
+	fileDirty: {},
+	noteFileDirty: (threadId, dirty) =>
+		set((s) => {
+			if (dirty === (s.fileDirty[threadId] ?? false)) return s;
+			const { [threadId]: _, ...rest } = s.fileDirty;
+			return { fileDirty: dirty ? { ...rest, [threadId]: true } : rest };
+		}),
 	clearFileSel: (threadId, n) =>
 		set((s) => {
 			if (s.fileSel[threadId]?.n !== n) return s;

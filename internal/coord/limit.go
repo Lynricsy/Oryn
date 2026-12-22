@@ -13,13 +13,15 @@ type rule struct {
 
 // 协调者的限额（每个对话）：失控保护，不是权限。
 var (
-	createThreadRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
+	createThreadRules = []rule{{10, 10 * time.Minute}}
 	sendMessageRules  = []rule{{60, 10 * time.Minute}}
-	reportRules       = []rule{{60, time.Hour}}
+	reportRules       = []rule{{120, time.Hour}}
 	// threadReplyRules 覆盖工作线程给协调对话回话（键 `<线程>|reply|<对话>`，见 replies.go）。
 	threadReplyRules = []rule{{10, 10 * time.Minute}}
 	// setScheduleRules 覆盖协调者的 set_schedule（四种 action）与 orb 内的 schedule.put / delete / enable（契约 C6.2）。
 	setScheduleRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
+	// askOwnerRules 覆盖 Space 协调者的 ask_owner（键 `<对话>|ask`）：同时待答的上限之外，再防反复提问又撤回。
+	askOwnerRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	// mutateRules 覆盖全局助手 M19 新增的写类工具与确认卡请求（键 `<对话>|mutate`，合计计数）。
 	mutateRules = []rule{{30, 10 * time.Minute}, {200, 24 * time.Hour}}
 	// fileRules 覆盖线程文件与项目 Agent 配置工具（键 `<对话>|file`）。

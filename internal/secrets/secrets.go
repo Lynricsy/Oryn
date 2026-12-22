@@ -76,13 +76,27 @@ func (b *Box) Seal(name string, plain []byte) ([]byte, error) {
 	return b.aead.Seal(nonce, nonce, plain, []byte(name)), nil
 }
 
-// Open 解密 Seal 的输出。
+// ErrUnreadable 表示密文解不开（损坏、主密钥换过或附加数据不符）：重试没有用，要主人重填或删除这个密钥。
+var ErrUnreadable = errors.New("密文解不开")
+
+// Readable 报告 Seal 的输出能不能解开；明文用完即清。
+func (b *Box) Readable(name string, sealed []byte) bool {
+	plain, err := b.Open(name, sealed)
+	clear(plain)
+	return err == nil
+}
+
+// Open 解密 Seal 的输出；解不开时返回 ErrUnreadable。
 func (b *Box) Open(name string, sealed []byte) ([]byte, error) {
 	n := b.aead.NonceSize()
 	if len(sealed) < n {
-		return nil, errors.New("密文过短")
+		return nil, fmt.Errorf("%w: 密文过短", ErrUnreadable)
 	}
-	return b.aead.Open(nil, sealed[:n], sealed[n:], []byte(name))
+	plain, err := b.aead.Open(nil, sealed[:n], sealed[n:], []byte(name))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
+	}
+	return plain, nil
 }
 
 // 密钥模式。

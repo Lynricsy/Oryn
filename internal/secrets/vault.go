@@ -27,6 +27,8 @@ type Meta struct {
 	Hosts     []string
 	CreatedAt int64
 	UpdatedAt int64
+	// Unreadable 为真表示保存的密文解不开，要主人重填或删除；只由列表填写。
+	Unreadable bool
 }
 
 // ProjectEntry 是项目级条目；Value 只对不保密的条目填写（解密失败时为 nil 并记日志）。
@@ -163,7 +165,7 @@ func (v *Vault) Get(ctx context.Context, name string) (string, Meta, bool, error
 	return val, metaOf(row.ID, row.Name, row.Mode, row.Hosts, row.CreatedAt, row.UpdatedAt), true, nil
 }
 
-// List 返回全部密钥的元数据（按名称排序，不解密）。
+// List 返回全部密钥的元数据（按名称排序）；逐条试解密，解不开的标为 Unreadable。
 func (v *Vault) List(ctx context.Context) ([]Meta, error) {
 	rows, err := v.st.Q.ListSecrets(ctx)
 	if err != nil {
@@ -171,7 +173,9 @@ func (v *Vault) List(ctx context.Context) ([]Meta, error) {
 	}
 	out := make([]Meta, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, metaOf(r.ID, r.Name, r.Mode, r.Hosts, r.CreatedAt, r.UpdatedAt))
+		m := metaOf(r.ID, r.Name, r.Mode, r.Hosts, r.CreatedAt, r.UpdatedAt)
+		m.Unreadable = !v.box.Readable(r.Name, r.ValueEnc)
+		out = append(out, m)
 	}
 	return out, nil
 }
@@ -179,7 +183,12 @@ func (v *Vault) List(ctx context.Context) ([]Meta, error) {
 // All 返回全部保密值的明文（键 → 值），即「已知密钥集合」：公开分享的密钥扫描、runner 无密钥校验与主人记忆脱敏共用。
 // 全局密钥的键是名称；项目级保密条目的键是 <项目名>:<名称>（项目名唯一，全局名不含 ':'，不会撞键）。
 // 不保密的项目值不在其中。解密失败的跳过并记日志。
-func (v *Vault) All(ctx context.Context) (map[string]string, error) {
+func (v *Vault) All(ctx context.Context) (map[string]string, error) { return v.all(ctx, false) }
+
+// AllStrict 同 All，但任一条解密失败就返回错误（错误里只有键名）：供漏掉一个值就会泄露明文的调用方使用。
+func (v *Vault) AllStrict(ctx context.Context) (map[string]string, error) { return v.all(ctx, true) }
+
+func (v *Vault) all(ctx context.Context, strict bool) (map[string]string, error) {
 	rows, err := v.st.Q.ListSealedSecrets(ctx)
 	if err != nil {
 		return nil, err
@@ -197,6 +206,9 @@ func (v *Vault) All(ctx context.Context) (map[string]string, error) {
 		}
 		b, err := v.box.Open(aad, r.ValueEnc)
 		if err != nil {
+			if strict {
+				return nil, fmt.Errorf("解密密钥 %s: %w", key, err)
+			}
 			slog.Warn("密钥扫描：解密失败，跳过", "name", key, "err", err)
 			continue
 		}
@@ -341,7 +353,7 @@ func (v *Vault) PutProject(ctx context.Context, projectID, name, mode, value str
 	return projectMetaOf(row), nil
 }
 
-// ListProject 返回项目级条目（按名称排序）；只解密不保密的条目。
+// ListProject 返回项目级条目（按名称排序）；只给出不保密条目的值，解不开的标为 Unreadable。
 func (v *Vault) ListProject(ctx context.Context, projectID string) ([]ProjectEntry, error) {
 	rows, err := v.st.Q.ListProjectSecrets(ctx, projectID)
 	if err != nil {
@@ -350,12 +362,13 @@ func (v *Vault) ListProject(ctx context.Context, projectID string) ([]ProjectEnt
 	out := make([]ProjectEntry, 0, len(rows))
 	for _, r := range rows {
 		e := ProjectEntry{Meta: projectMetaOf(r)}
-		if !r.Secret {
-			if val, err := v.open(r); err != nil {
-				slog.Warn("解密项目环境变量失败", "project", projectID, "name", r.Name, "err", err)
-			} else {
-				e.Value = &val
-			}
+		val, err := v.open(r)
+		switch {
+		case err != nil:
+			slog.Warn("解密项目级条目失败", "project", projectID, "name", r.Name, "err", err)
+			e.Unreadable = true
+		case !r.Secret:
+			e.Value = &val
 		}
 		out = append(out, e)
 	}

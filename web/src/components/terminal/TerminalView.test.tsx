@@ -4,6 +4,7 @@ import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
 import { THEME_EVENT } from "../../lib/theme-event";
+import { contentSearchStore, threadSearch } from "../../state/content-search";
 import { type TerminalSession, terminalHub } from "../../state/terminals";
 import { themeStore } from "../../state/theme";
 import { ContextMenuHost } from "../ui/ContextMenu";
@@ -203,6 +204,32 @@ describe("TerminalView", () => {
 		it("有选区：先给复制，再给终端组", () => {
 			mount("ls -la");
 			expect(keys()).toEqual(["copy", "paste", "selectAll", "clear"]);
+		});
+
+		it("「在项目里搜索」：预填选中的文字并记下当前位置，只在能搜索的线程页出现", () => {
+			contentSearchStore.setState({ available: "T-1", threads: {} });
+			try {
+				const { term } = mount("Error: a.b(c)");
+				const view = { lines: ["Error: a.b(c)"], index: 7, offset: 0 };
+				Object.assign(term, { captureView: () => view });
+				expect(keys()).toContain("searchProject");
+				fireEvent.click(
+					screen.getByRole("menuitem", {
+						name: i18n.t("terminal.searchProject"),
+					}),
+				);
+				expect(contentSearchStore.getState()).toMatchObject({
+					open: "T-1",
+					origin: { id: "t1", view },
+				});
+				expect(threadSearch("T-1").form).toMatchObject({
+					q: "Error: a.b(c)",
+					regex: false,
+					source: "workspace",
+				});
+			} finally {
+				contentSearchStore.setState({ available: null, open: null });
+			}
 		});
 
 		it("程序开了鼠标上报：拦下原生菜单但不出菜单（右键交给程序）", () => {

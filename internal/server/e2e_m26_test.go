@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/research"
 )
 
@@ -243,9 +244,9 @@ func TestE2EM26Web(t *testing.T) {
 	ov := web.overlay(t)
 	assert.Contains(t, ov, "remoteOnly: true")
 	assert.Contains(t, ov, "fileMentions: false")
-	assert.Contains(t, web.Env, "PI_PROXY")
-	assert.NotContains(t, web.Env, "ORYN_MCP_TOKEN")
-	assert.NotContains(t, web.Env, "ORYN_MCP_BASE")
+	envtest.Present(t, web.Env, "PI_PROXY")
+	envtest.Absent(t, web.Env, "ORYN_MCP_TOKEN")
+	envtest.Absent(t, web.Env, "ORYN_MCP_BASE")
 
 	// 受限收件
 	var kind string
@@ -271,8 +272,8 @@ func TestE2EM26Web(t *testing.T) {
 	tools, ok = restrictedDump.argValue("--tools")
 	assert.True(t, ok)
 	assert.Equal(t, "read", tools, "受限的一段只有 read")
-	assert.NotContains(t, restrictedDump.Env, "PI_PROXY")
-	assert.NotContains(t, restrictedDump.Env, "ORYN_MCP_TOKEN")
+	envtest.Absent(t, restrictedDump.Env, "PI_PROXY")
+	envtest.Absent(t, restrictedDump.Env, "ORYN_MCP_TOKEN")
 	s.settledReply(c.mainID)
 
 	// 回合结束后受限变体的 agent 静止后停掉；主人的下一条消息启动完整工具表的主线
@@ -285,7 +286,7 @@ func TestE2EM26Web(t *testing.T) {
 	full := c.dump(c.mainID)
 	tools, _ = full.argValue("--tools")
 	assert.Contains(t, strings.Split(tools, ","), "web_search", "主线恢复完整工具表：%v", full.Args)
-	assert.Contains(t, full.Env, "PI_PROXY")
+	envtest.Present(t, full.Env, "PI_PROXY")
 }
 
 // 自动挖掘：助手对话静止 30 分钟后私有研究员（不带 --tools、没有 PI_PROXY）从摘录里挖出话题，origin = mined。
@@ -332,8 +333,8 @@ func TestE2EM26Mine(t *testing.T) {
 	assert.False(t, hasTools, "私有研究员不带 --tools：%v", priv.Args)
 	assert.Contains(t, priv.Args, "--no-tools")
 	assert.Contains(t, priv.overlay(t), "fileMentions: false")
-	assert.NotContains(t, priv.Env, "PI_PROXY")
-	assert.NotContains(t, priv.Env, "ORYN_MCP_TOKEN", "挖掘运行没有 MCP 凭据")
+	envtest.Absent(t, priv.Env, "PI_PROXY")
+	envtest.Absent(t, priv.Env, "ORYN_MCP_TOKEN", "挖掘运行没有 MCP 凭据")
 }
 
 // orynCLI 以工作线程在 orb 里的身份跑真实的 `oryn <args…>`，返回退出码、标准输出与标准错误。

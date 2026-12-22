@@ -70,10 +70,10 @@ func TestReadMessagesAcrossFiles(t *testing.T) {
 		{"hidden anchor", new(int64(8)), nil, []int64{3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			msgs, err := s.readMessages(ctx, th, 2, tc.around, tc.before, nil)
+			page, err := s.readMessages(ctx, th, 2, tc.around, tc.before, nil)
 			require.NoError(t, err)
 			var got []int64
-			for _, m := range msgs {
+			for _, m := range page.Messages {
 				got = append(got, m.Seq)
 			}
 			require.Equal(t, tc.want, got)
@@ -116,9 +116,9 @@ func BenchmarkBranchRead(b *testing.B) {
 			})
 			b.Run("recent", func(b *testing.B) {
 				for b.Loop() {
-					msgs, err := s.recentMessages(ctx, th, 6)
-					if err != nil || len(msgs) != 6 || msgs[0].Seq != int64(count-50) {
-						b.Fatalf("recent: %+v, %v", msgs, err)
+					page, err := s.recentMessages(ctx, th, 6)
+					if msgs := page.Messages; err != nil || len(msgs) != 6 || msgs[0].Seq != int64(count-50) {
+						b.Fatalf("recent: %+v, %v", page, err)
 					}
 				}
 			})

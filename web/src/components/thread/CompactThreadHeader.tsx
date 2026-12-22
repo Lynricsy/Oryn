@@ -23,6 +23,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useBoxOfOrb } from "../../api/box-queries";
+import type { PullRef } from "../../api/github-queries";
 import { useSchedule } from "../../api/schedule-queries";
 import { formatCost, formatRelative } from "../../lib/format";
 import type { NativeIcon, NativeMark, NativeSeg } from "../../lib/host";
@@ -48,6 +49,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { boxThreadLabel } from "../boxes/box-model";
 import { useSessionCost } from "../composer/ComposerMeta";
 import { openPull, prIcon, prRepoLabel, prStatusText } from "../github/PrChip";
+import { PullDetailDialog } from "../github/PullDetailDialog";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { firstGrapheme, nameHue, ProjectBadge, StatusDot } from "../ui/data";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
@@ -114,11 +116,13 @@ export function CompactThreadHeader({
 	const { cost } = useSessionCost(threadId);
 	const { items, error, openSchedule, dialogs } = useThreadActions(threadId);
 	const [open, setOpen] = useState(false);
+	const [pullDetail, setPullDetail] = useState<PullRef | null>(null);
 	// 页头在切线程（返回 / 前进）时被复用：标题菜单是上一个线程的，立刻收起（渲染期重置，不留一帧旧菜单）
 	const [menuThread, setMenuThread] = useState(threadId);
 	if (menuThread !== threadId) {
 		setMenuThread(threadId);
 		setOpen(false);
+		setPullDetail(null);
 	}
 	const menu = usePresence(open, MENU_MS);
 	const capsuleRef = useRef<HTMLButtonElement>(null);
@@ -170,6 +174,14 @@ export function CompactThreadHeader({
 			onSelect: () => uiStore.getState().open({ kind: "tree" }),
 		} satisfies MenuItem,
 	];
+
+	const repoLabel = (p: PullRef) =>
+		prRepoLabel(p, project?.github?.fullName, thread?.linkedRepos);
+	const detailPull =
+		pullDetail &&
+		thread?.pulls?.find(
+			(p) => p.repo === pullDetail.repo && p.number === pullDetail.number,
+		);
 
 	const status: Row[] = [];
 	if (orb && env) {
@@ -262,9 +274,22 @@ export function CompactThreadHeader({
 		status.push({
 			key: `pr-${p.repo}-${p.number}`,
 			icon: prIcon(p),
-			label: `${prRepoLabel(p, project?.github?.fullName, thread?.linkedRepos) ?? ""}#${p.number} ${p.title}`,
+			label: `${repoLabel(p) ?? ""}#${p.number} ${p.title}`,
 			sub: prStatusText(p, t),
-			onSelect: () => openPull(p),
+			children: [
+				{
+					key: "detail",
+					icon: "info",
+					label: t("thread.pr.detail.open"),
+					onSelect: () => setPullDetail(p),
+				},
+				{
+					key: "open",
+					icon: "external",
+					label: t("thread.pr.open"),
+					onSelect: () => openPull(p),
+				},
+			],
 		});
 	const task = thread?.githubTask;
 	if (task) {
@@ -295,7 +320,7 @@ export function CompactThreadHeader({
 			...(schedule ? [] : ["schedule"]),
 		]),
 		[
-			...pick(["archiveShipped", "fork", "swapOrb", "attachments"]),
+			...pick(["archiveShipped", "fork", "swapOrb", "attachments", "export"]),
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
 			...pick(["link", "systemShare", "openInApp"]),
 		],
@@ -579,6 +604,15 @@ export function CompactThreadHeader({
 			{viewMenu}
 			{chromeRight && <WindowControls side="right" className="ml-1" />}
 			{dialogs}
+			{detailPull && (
+				<PullDetailDialog
+					threadId={threadId}
+					pull={detailPull}
+					repoLabel={repoLabel(detailPull)}
+					status={prStatusText(detailPull, t)}
+					onClose={() => setPullDetail(null)}
+				/>
+			)}
 		</header>
 	);
 }

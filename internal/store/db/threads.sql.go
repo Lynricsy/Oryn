@@ -181,7 +181,7 @@ type CreateThreadParams struct {
 // bot_id (M44): the bot an assistant conversation belongs to; NULL for other kinds. An assistant conversation created
 // without one belongs to the primary bot (so threads_main still allows one main conversation per bot).
 // bot_only (0142): a bot's thread kept off the owner's thread sidebar (shown on the bot's page only).
-// muted (0148): the thread sends no notifications.
+// muted (0152): the thread sends no notifications.
 func (q *Queries) CreateThread(ctx context.Context, arg CreateThreadParams) error {
 	_, err := q.db.ExecContext(ctx, createThread,
 		arg.ID,

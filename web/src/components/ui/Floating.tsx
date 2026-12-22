@@ -4,6 +4,7 @@
  * - 进顶层（Popover API `popover="manual"`）：不被祖先的 overflow 裁切，也不受任何层叠上下文的 z-index 影响；
  *   DOM 仍留在原处，外点判定（`contains`）、对话框的焦点圈、React 事件冒泡都不变。不支持 Popover API 时退化为 fixed + z-60。
  * - 按锚点（缺省 = DOM 父元素）定位：`side` 一侧放不下且另一侧更宽时翻面；横向夹在视口内；最大高度不超过该侧可用空间。
+ *   `side="right"` 与锚点顶端对齐、放在它右侧（放不下翻到左侧），纵向夹在视口内；此时忽略 `align`。
  * - 玻璃底（`.glass::before`）画在不滚动的外壳上，内容在内层滚动：滚动时模糊底不会跟着滚走。
  *
  * 开合、外点关闭、键盘由调用方负责；本组件只管「放在哪、画成什么」。
@@ -24,7 +25,7 @@ const SUPPORTS_POPOVER =
 
 export interface FloatingProps extends HTMLAttributes<HTMLDivElement> {
 	/** 优先展开的一侧；放不下时自动翻到另一侧 */
-	side?: "top" | "bottom";
+	side?: "top" | "bottom" | "right";
 	/** 与锚点左缘（start）或右缘（end）对齐，或横向撑满锚点宽度（stretch） */
 	align?: "start" | "end" | "stretch";
 	/** 与锚点的间距（px） */
@@ -73,7 +74,7 @@ function fixedContainingBlock(el: HTMLElement): HTMLElement | null {
 function positioner(
 	el: HTMLDivElement,
 	anchorEl: Element,
-	side: "top" | "bottom",
+	side: "top" | "bottom" | "right",
 	align: "start" | "end" | "stretch",
 	gap: number,
 	cap: number,
@@ -89,6 +90,24 @@ function positioner(
 
 	let measuredWidth = 0;
 	let measuredHeight = 0;
+	const setLimit = (next: number) => {
+		if (limit === next) return;
+		limit = next;
+		style.maxHeight = `${limit}px`;
+	};
+	const place = (x: number, y: number, s: string) => {
+		const nextLeft = Math.round(x);
+		const nextTop = Math.round(y);
+		if (left !== nextLeft) {
+			left = nextLeft;
+			style.left = `${left}px`;
+		}
+		if (top !== nextTop) {
+			top = nextTop;
+			style.top = `${top}px`;
+		}
+		if (el.dataset.side !== s) el.dataset.side = s;
+	};
 	const sync = () => {
 		const a = anchorEl.getBoundingClientRect();
 		const vw = document.documentElement.clientWidth;
@@ -99,6 +118,25 @@ function positioner(
 		const r = cb === anchorEl ? a : cb?.getBoundingClientRect();
 		const dx = cb && r ? r.left + cb.clientLeft - cb.scrollLeft : 0;
 		const dy = cb && r ? r.top + cb.clientTop - cb.scrollTop : 0;
+
+		if (side === "right") {
+			const vh = window.innerHeight;
+			setLimit(Math.max(Math.min(cap, vh - 2 * EDGE), 96));
+			const w = el.offsetWidth;
+			const h = el.offsetHeight;
+			measuredWidth = w;
+			measuredHeight = h;
+			const after = vw - a.right - gap - EDGE;
+			const before = a.left - gap - EDGE;
+			const flip = w > after && before > after;
+			const x = flip ? a.left - gap - w : a.right + gap;
+			place(
+				Math.max(Math.min(x, vw - EDGE - w), EDGE) - dx,
+				Math.max(Math.min(a.top, vh - EDGE - h), EDGE) - dy,
+				flip ? "left" : "right",
+			);
+			return;
+		}
 
 		// 只有宽度改变导致重新换行，或原先被截断而现在有更大空间，才需在测量前改约束。
 		const stretch =
@@ -125,7 +163,7 @@ function positioner(
 		natural ??= el.offsetHeight;
 		const w = el.offsetWidth;
 		const needed = Math.min(natural, Math.round(cap));
-		let s = side;
+		let s: "top" | "bottom" = side;
 		if (s === "bottom" && needed > below && above > below) s = "top";
 		else if (s === "top" && needed > above && below > above) s = "bottom";
 		const room = s === "bottom" ? below : above;
@@ -133,26 +171,11 @@ function positioner(
 		const h = Math.min(natural, Math.round(nextLimit));
 		const x = align === "end" ? a.right - w : a.left;
 		const y = s === "bottom" ? a.bottom + gap : a.top - gap - h;
-		const nextLeft = Math.round(
-			Math.min(Math.max(x, EDGE), vw - EDGE - w) - dx,
-		);
-		const nextTop = Math.round(y - dy);
 		measuredWidth = w;
 		measuredHeight = h;
 
-		if (limit !== nextLimit) {
-			limit = nextLimit;
-			style.maxHeight = `${limit}px`;
-		}
-		if (left !== nextLeft) {
-			left = nextLeft;
-			style.left = `${left}px`;
-		}
-		if (top !== nextTop) {
-			top = nextTop;
-			style.top = `${top}px`;
-		}
-		if (el.dataset.side !== s) el.dataset.side = s;
+		setLimit(nextLimit);
+		place(Math.min(Math.max(x, EDGE), vw - EDGE - w) - dx, y - dy, s);
 	};
 	// 自己刚写的限高 / 宽度也会触发观察器。只跳过这次回报，不吞掉同时发生的内容或锚点变化。
 	const changed = (entries: ResizeObserverEntry[]) => {

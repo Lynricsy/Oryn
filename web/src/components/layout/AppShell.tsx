@@ -42,6 +42,7 @@ import { useRealtimeGitHubSync } from "../../api/github-queries";
 import { useRealtimeAssistantIdentitySync } from "../../api/identity-queries";
 import { useIntakeTargetsSync } from "../../api/intake-queries";
 import { useLanguageSync } from "../../api/language-queries";
+import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import { useRealtimeProjectLinksSync } from "../../api/project-links-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
 import { qk, useMe } from "../../api/queries";
@@ -103,6 +104,7 @@ import { Toasts } from "../ui/Toasts";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { SinkLayout } from "./SinkLayout";
+import { UiOpenHost } from "./UiOpenHost";
 import { useAppActions } from "./useAppActions";
 import {
 	SectionPreview,
@@ -363,6 +365,8 @@ function Shell(): ReactNode {
 	useRealtimeRepoSync();
 	// 项目待办同理
 	useRealtimeProjectTodosSync();
+	// Space 协调者的提问卡同理
+	useRealtimeOwnerQuestionsSync();
 	// 项目关联（M53）同理
 	useRealtimeProjectLinksSync();
 	// Boxes（M23）同理
@@ -624,6 +628,7 @@ function Shell(): ReactNode {
 			<BottomDock />
 			<NotificationToasts />
 			<QuickAnswerHost />
+			<UiOpenHost />
 			<PaletteHost />
 			<ThreadRowDialogs />
 			<IntakePicker />

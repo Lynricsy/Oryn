@@ -6,7 +6,7 @@
  * - `InfoLink`：纸面上只做跳转的入口行（浏览器 Profile、报告与旁路提问）；
  * - `Spec` / `BigValue` / `OrbMetricTiles`：orb 规格项、大号读数与 CPU / 内存小块（线程信息面板与助手的电脑共用）。
  */
-import { memo, type ReactNode, useId, useMemo, useRef } from "react";
+import { memo, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
@@ -19,6 +19,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { type Tone, thresholdTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Sparkline } from "../ui/primitives";
+import { type ProcSort, ProcTopPopover } from "./ProcTopPopover";
 
 /** 入口行的展开状态：默认收起（展开才查询的小节就靠它），`collapsedCards` 里记「已展开」标记，键名以 `:expanded` 结尾。 */
 export function useExpandedKey(key: `${string}:expanded`) {
@@ -365,7 +366,52 @@ function chartTone(tone: Tone, base: string): string {
 	return base;
 }
 
-/** CPU / 内存小块：标题、大号读数，面积曲线铺满下半部、贴住块底边（颜色由 `className` 的文字色决定）。 */
+/** 读数小块点开的进程排行：取自哪个 orb、从哪个线程看。 */
+interface ProcSource {
+	orbId: string;
+	threadId: string;
+}
+
+/** 盖在读数小块上的按钮与它的弹层。展开状态随 orb 停机一起卸载，恢复后不会自己再弹出来。 */
+function ProcTopTrigger({
+	orbId,
+	threadId,
+	sort,
+	title,
+}: ProcSource & { sort: ProcSort; title: string | undefined }): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const label = t(`procTop.title.${sort}`);
+	return (
+		<>
+			<button
+				type="button"
+				aria-label={label}
+				aria-haspopup="dialog"
+				aria-expanded={open}
+				title={title ?? label}
+				// 弹层按 document 的 mousedown 判外点；不拦下的话再点一次会先关后开
+				onMouseDown={(e) => open && e.stopPropagation()}
+				onClick={() => setOpen((v) => !v)}
+				className="absolute inset-0 z-[2] cursor-pointer rounded-lg"
+			/>
+			{open && (
+				<ProcTopPopover
+					orbId={orbId}
+					threadId={threadId}
+					sort={sort}
+					align={sort === "cpu" ? "start" : "end"}
+					onClose={() => setOpen(false)}
+				/>
+			)}
+		</>
+	);
+}
+
+/**
+ * CPU / 内存小块：标题、大号读数，面积曲线铺满下半部、贴住块底边（颜色由 `className` 的文字色决定）。
+ * 给了 `proc` 时整块可点，打开按 `sort` 排序的进程排行。
+ */
 function MetricTile({
 	icon,
 	label,
@@ -374,6 +420,8 @@ function MetricTile({
 	hint,
 	chart,
 	className,
+	proc,
+	sort,
 }: {
 	icon: IconName;
 	label: string;
@@ -383,9 +431,15 @@ function MetricTile({
 	hint?: string;
 	chart: ReactNode;
 	className: string;
+	proc?: ProcSource;
+	sort: ProcSort;
 }): ReactNode {
-	return (
-		<InfoBlock icon={icon} title={label} className="h-28 pt-3 pb-0">
+	const tile = (
+		<InfoBlock
+			icon={icon}
+			title={label}
+			className={`h-28 pt-3 pb-0 ${proc ? "transition-colors duration-150 group-hover/tile:bg-hover" : ""}`}
+		>
 			<BigValue
 				value={value}
 				suffix={suffix}
@@ -395,17 +449,33 @@ function MetricTile({
 			<div className={`absolute inset-x-0 bottom-0 ${className}`}>{chart}</div>
 		</InfoBlock>
 	);
+	if (!proc) return tile;
+	return (
+		<div className="group/tile relative">
+			{tile}
+			{/* 换线程或换 orb 时重建：弹层关掉，选好还没确认的停止目标不带到另一个 orb */}
+			<ProcTopTrigger
+				key={`${proc.threadId}:${proc.orbId}`}
+				{...proc}
+				sort={sort}
+				title={hint}
+			/>
+		</div>
+	);
 }
 
 /**
  * orb 的 CPU / 内存两块（`GET orbs/{id}/metrics` 的采样，旧 → 新）：最新读数 + 面积曲线。
  * CPU 读数、着色与曲线都按占可用核数的比例（`cpuShare`，曲线顶格 = 配额打满），副读数给实际核数；
- * 内存是 working set，可回收的页缓存放在悬停说明里。
+ * 内存是 working set，可回收的页缓存放在悬停说明里。给了 `proc` 时点小块看进程排行。
  */
 export const OrbMetricTiles = memo(function OrbMetricTiles({
 	samples,
+	proc,
 }: {
 	samples: readonly Schemas["OrbMetricSample"][];
+	/** 须保持引用稳定（本组件是 memo） */
+	proc?: ProcSource;
 }): ReactNode {
 	const { t } = useTranslation();
 	const last = samples[samples.length - 1];
@@ -421,6 +491,8 @@ export const OrbMetricTiles = memo(function OrbMetricTiles({
 	return (
 		<div className="grid grid-cols-2 gap-2">
 			<MetricTile
+				proc={proc}
+				sort="cpu"
 				icon="cpu"
 				label={t("panel.cpu")}
 				value={lastCpu !== undefined ? formatPercent(lastCpu) : "—"}
@@ -436,6 +508,8 @@ export const OrbMetricTiles = memo(function OrbMetricTiles({
 				}
 			/>
 			<MetricTile
+				proc={proc}
+				sort="rss"
 				icon="memory"
 				label={t("panel.memory")}
 				value={last ? formatMemoryMB(last.memUsedMB) : "—"}

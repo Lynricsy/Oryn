@@ -38,8 +38,10 @@ var coordErrStatus = map[string]int{
 	coord.CodeCoordinatorUnavailable: http.StatusConflict,
 	coord.CodeSpaceNotFound:          http.StatusNotFound,
 	coord.CodeSpaceNameTaken:         http.StatusConflict,
-	coord.CodeInvalid:                http.StatusBadRequest,
-	coord.CodeNotFound:               http.StatusNotFound,
+	// Space 笔记：修订号不符
+	coord.CodeConflict: http.StatusConflict,
+	coord.CodeInvalid:  http.StatusBadRequest,
+	coord.CodeNotFound: http.StatusNotFound,
 	// M19：助手的电脑在等待时长内没有就绪；电脑的 orb 状态不允许该操作、已删除、orbd 过旧或未就绪
 	coord.CodeComputerStarting: http.StatusConflict,
 	"invalid_state":            http.StatusConflict,
@@ -62,6 +64,12 @@ var coordErrStatus = map[string]int{
 	// M49 事项：版本不符或检查后又有新链接；关闭时还有未完成的工作
 	workitems.CodeChanged:  http.StatusConflict,
 	workitems.CodeOpenWork: http.StatusConflict,
+	// 提问卡已经结掉（已回答、已忽略、已撤回、已过期、对话已归档）
+	coord.CodeQuestionAnswered:  http.StatusConflict,
+	coord.CodeQuestionDismissed: http.StatusConflict,
+	coord.CodeQuestionWithdrawn: http.StatusConflict,
+	coord.CodeQuestionExpired:   http.StatusConflict,
+	coord.CodeQuestionClosed:    http.StatusConflict,
 	// 改已归档 Bot 的顾问开关
 	coord.CodeBotArchived: http.StatusConflict,
 }

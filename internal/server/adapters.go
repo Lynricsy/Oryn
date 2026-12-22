@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -98,7 +97,17 @@ type shareSecrets struct {
 }
 
 func (s shareSecrets) All(ctx context.Context) (map[string]string, error) {
-	out, err := s.vault.All(ctx)
+	return s.withSSH(ctx, s.vault.All)
+}
+
+// AllStrict 同 All，但任一条解不开就返回错误（coord 给 Space 协调者脱敏用）。
+func (s shareSecrets) AllStrict(ctx context.Context) (map[string]string, error) {
+	return s.withSSH(ctx, s.vault.AllStrict)
+}
+
+// withSSH 在 all 的结果上并入 SSH 密码（SSH 一侧任一条解不开都返回错误）。
+func (s shareSecrets) withSSH(ctx context.Context, all func(context.Context) (map[string]string, error)) (map[string]string, error) {
+	out, err := all(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -137,13 +146,6 @@ func (r runnerAgent) NoteWithheld(ctx context.Context, orbID, threadID string, w
 func mcpGateExec(o *orbs.Service) coord.GateExec {
 	return func(ctx context.Context, rv db.GateReview) (string, error) {
 		text, err := o.ReplayMCP(ctx, json.RawMessage(rv.Request))
-		switch {
-		case err == nil:
-			return text, nil
-		case errors.Is(err, orbs.ErrMCPServerGone):
-			return text, &coord.Error{Code: coord.CodeNotAvailable, Message: err.Error()}
-		default:
-			return text, &coord.Error{Code: coord.CodeUpstreamFailed, Message: err.Error()}
-		}
+		return text, coord.MCPGateError(err)
 	}
 }

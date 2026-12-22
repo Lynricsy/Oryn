@@ -22,6 +22,13 @@ export interface SyncedAttachment {
 	local?: boolean;
 	/** 回退带回的旧消息附件（附件条目的批次标记）：属于已发出的消息，任何设备移除时都不能删除上传。 */
 	restoredTag?: string;
+	/**
+	 * 打码没有完成的原图（T28）：每次标注各加一个标记，还有标记就任何设备都不随消息发送。撤销打码只去掉自己加的那个，
+	 * 主人明确恢复才全部清掉；没有标记时省略（不写空数组）。
+	 */
+	withheld?: readonly string[];
+	/** 这份打码副本替换掉的原图 key：别的草稿版本把原图带回来时，据此仍标为不可发送。 */
+	supersedes?: readonly string[];
 	/** 仅本机内存：同一设备重新挂载输入区时直接复用，不编码进 state。 */
 	image?: PreparedImage;
 }
@@ -104,6 +111,37 @@ export function decodeSyncState(state: string): SyncState {
 	} catch {
 		return { tokens: [], attachments: [] };
 	}
+}
+
+/** 附件 key → 不可发送标记。 */
+export type WithheldMarks = ReadonlyMap<string, readonly string[]>;
+
+/** 一批附件里的不可发送标记，连同打码副本替换掉的原图（那些原图不一定在这批里）。 */
+export function withheldMarks(
+	items: readonly Pick<SyncedAttachment, "key" | "withheld" | "supersedes">[],
+): WithheldMarks {
+	const out = new Map<string, string[]>();
+	const add = (key: string, marks: readonly string[]) =>
+		out.set(key, [...(out.get(key) ?? []), ...marks]);
+	for (const i of items) {
+		if (i.withheld) add(i.key, i.withheld);
+		for (const key of i.supersedes ?? []) add(key, [`copy:${i.key}`]);
+	}
+	return out;
+}
+
+/** 把标记并进附件（只加不减，按字典序，各设备得到同样的字节）；没有新标记时原样返回。 */
+export function addWithheld<
+	T extends { key: string; withheld?: readonly string[] },
+>(items: readonly T[], marks: WithheldMarks): readonly T[] {
+	let changed = false;
+	const out = items.map((i) => {
+		const all = new Set([...(i.withheld ?? []), ...(marks.get(i.key) ?? [])]);
+		if (all.size === (i.withheld?.length ?? 0)) return i;
+		changed = true;
+		return { ...i, withheld: [...all].sort() };
+	});
+	return changed ? out : items;
 }
 
 /** 一份草稿内容的比较键（正文 + state）。 */

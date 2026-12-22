@@ -574,6 +574,105 @@ describe("并排显示", () => {
 		expect(row(8)).not.toHaveAttribute("data-comment");
 	});
 
+	/** 从一侧的格子按下拖选到 `end`，在起点上右键。 */
+	function dragSelect(
+		from: HTMLElement,
+		end: { node: Node; offset: number },
+	): void {
+		fireEvent.pointerDown(from, { button: 0 });
+		const range = document.createRange();
+		range.setStart(from.firstChild as Text, 0);
+		range.setEnd(end.node, end.offset);
+		const sel = document.getSelection();
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		act(() => {
+			fireEvent.contextMenu(from, { clientX: 5, clientY: 5 });
+		});
+	}
+	const cell = (n: number, side: "old" | "new") =>
+		screen
+			.getByTestId("diff-rows")
+			.querySelector(`[data-row="${n}"][data-side="${side}"]`) as HTMLElement;
+	const contentEnd = (el: HTMLElement) => ({
+		node: el as Node,
+		offset: el.childNodes.length,
+	});
+
+	it("从一侧跨行拖选：引用与评论只含那一侧选中的行，选区停在别的格子边界上也不多带", async () => {
+		const T = "T-split-drag";
+		setDiffSplit(true);
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await openRow(LONG, 8);
+		const explain = () => {
+			fireEvent.click(menuItem(t("review.explainHere")));
+			return getComposerDraft(T).insert?.text.split("\n");
+		};
+
+		// 右侧新 60–61：旧 61、62 在左栏，没有选中
+		dragSelect(cell(7, "new"), contentEnd(cell(10, "new")));
+		const right = explain();
+		expect(right?.[2]).toBe("@@ -60,1 +60,2 @@");
+		expect(right?.slice(3, -1).map((l) => l[0])).toEqual([" ", "+"]);
+
+		// 右侧新 62–63，终点停在下一行左栏格子的开头：右栏两行都在，下一行的上下文不算
+		dragSelect(cell(11, "new"), { node: cell(13, "old"), offset: 0 });
+		const adds = explain();
+		expect(adds?.[2]).toBe("@@ -62,0 +62,2 @@");
+		expect(adds?.slice(3, -1).map((l) => l[0])).toEqual(["+", "+"]);
+
+		// 左侧旧 61–62
+		dragSelect(cell(8, "old"), contentEnd(cell(9, "old")));
+		const left = explain();
+		expect(left?.[2]).toBe("@@ -61,2 +60,0 @@");
+		expect(left?.slice(3, -1).map((l) => l[0])).toEqual(["-", "-"]);
+
+		// 评论锚在这一侧选中的最后一行
+		dragSelect(cell(7, "old"), contentEnd(cell(9, "old")));
+		fireEvent.click(menuItem(t("review.addComment")));
+		fireEvent.change(
+			screen.getByRole("textbox", { name: t("review.bodyLabel") }),
+			{ target: { value: "左栏的评论" } },
+		);
+		fireEvent.click(screen.getByRole("button", { name: t("common.save") }));
+		expect(
+			within(commentList() as HTMLElement).getByText(
+				t("review.side.oldLine", { line: 62 }),
+			),
+		).toBeInTheDocument();
+	});
+
+	it("从一侧拖选到改动后的上下文行：评论锚在这一侧的行号，引用原文也取这一侧", async () => {
+		const T = "T-split-context";
+		setDiffSplit(true);
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await openRow(LONG, 8);
+		const comment = (body: string) => {
+			fireEvent.click(menuItem(t("review.addComment")));
+			fireEvent.change(
+				screen.getByRole("textbox", { name: t("review.bodyLabel") }),
+				{ target: { value: body } },
+			);
+			fireEvent.click(screen.getByRole("button", { name: t("common.save") }));
+			return getReviewDraft(
+				reviewKey({ threadId: T, scope: { scope: "all" } }),
+			).comments.find((c) => c.body === body);
+		};
+
+		// 第 13 行是两侧共有的上下文：旧 63 / 新 64
+		dragSelect(cell(8, "old"), contentEnd(cell(13, "old")));
+		const left = comment("左栏");
+		expect(left).toMatchObject({ side: "old", line: 63 });
+		expect(left?.quote).toContain("timeout = 30_000");
+		expect(left?.quote).not.toContain("timeout = 45_000");
+
+		dragSelect(cell(10, "new"), contentEnd(cell(13, "new")));
+		const right = comment("右栏");
+		expect(right).toMatchObject({ side: "new", line: 64 });
+		expect(right?.quote).toContain("timeout = 45_000");
+		expect(right?.quote).not.toContain("timeout = 30_000");
+	});
+
 	it("行高按实际字号量出：大字号下每行更高，展开后的滚动补偿也按它算", async () => {
 		// 大字号档：13.5px 字号的 1.5 倍行高
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);

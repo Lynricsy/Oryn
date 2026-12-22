@@ -191,6 +191,8 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 	for _, id := range ids {
 		r := e.readURI(chat, "thread://"+id)
 		require.False(t, r.IsError, r.Content)
+		read := e.call(e.spaceChat(sp), ToolReadThread, `{"threadId":"`+id+`"}`, true)
+		require.False(t, read.IsError, read.Text)
 	}
 
 	// 属于项目 alpha 的 Space：再加上 alpha 的工作线程（含全自动 orb 上的，去掉 runner 与已归档的），别的项目不列，都读得到
@@ -203,6 +205,8 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 	for _, id := range ids {
 		r := e.readURI(chatA, "thread://"+id)
 		require.False(t, r.IsError, r.Content)
+		read := e.call(e.spaceChat(spA), ToolReadThread, `{"threadId":"`+id+`"}`, true)
+		require.False(t, read.IsError, read.Text)
 	}
 
 	// 全局助手：全部未归档的工作线程

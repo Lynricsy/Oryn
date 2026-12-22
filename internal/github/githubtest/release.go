@@ -15,6 +15,8 @@ type WorkflowJob struct {
 	RunID  int64
 	RepoID int64
 	Name   string
+	// Workflow 是所属工作流名。
+	Workflow string
 	// Status 缺省 completed。
 	Status     string
 	Conclusion string
@@ -79,6 +81,7 @@ func (s *Server) AddTagObject(oid, commit string) {
 
 func (s *Server) releaseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /repos/{owner}/{repo}/actions/runs/{id}/jobs", s.listJobs)
+	mux.HandleFunc("GET /repos/{owner}/{repo}/actions/jobs/{id}", s.getJob)
 	mux.HandleFunc("GET /repos/{owner}/{repo}/actions/jobs/{id}/logs", s.jobLogs)
 	mux.HandleFunc("GET /_blobs/job-logs/{id}", s.jobLogBlob)
 	mux.HandleFunc("GET /repos/{owner}/{repo}/git/tags/{sha}", s.getTagObject)
@@ -103,16 +106,36 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	lo, hi := s.paginate(w, r, len(jobs))
 	items := []map[string]any{}
 	for _, j := range jobs[lo:hi] {
-		steps := []map[string]any{}
-		for _, st := range j.Steps {
-			steps = append(steps, map[string]any{"number": st.Number, "name": st.Name, "status": "completed", "conclusion": nullable(st.Conclusion)})
-		}
-		items = append(items, map[string]any{
-			"id": j.ID, "run_id": j.RunID, "name": j.Name, "status": j.Status, "conclusion": nullable(j.Conclusion), "steps": steps,
-			"html_url": fmt.Sprintf("%s/%s/actions/runs/%d/job/%d", s.baseURL(r), rp.FullName, j.RunID, j.ID),
-		})
+		items = append(items, jobJSON(j, s.baseURL(r)+"/"+rp.FullName))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(jobs), "jobs": items})
+}
+
+// jobJSON 是 job 的公共字段；repoURL 是仓库网页地址。
+func jobJSON(j *WorkflowJob, repoURL string) map[string]any {
+	steps := []map[string]any{}
+	for _, st := range j.Steps {
+		steps = append(steps, map[string]any{"number": st.Number, "name": st.Name, "status": "completed", "conclusion": nullable(st.Conclusion)})
+	}
+	return map[string]any{
+		"id": j.ID, "run_id": j.RunID, "name": j.Name, "workflow_name": nullable(j.Workflow), "status": j.Status, "conclusion": nullable(j.Conclusion), "steps": steps,
+		"html_url": fmt.Sprintf("%s/actions/runs/%d/job/%d", repoURL, j.RunID, j.ID),
+	}
+}
+
+// getJob 是单个 job。
+func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rp := s.readableRepo(w, r, "/actions/jobs/"+r.PathValue("id"))
+	if rp == nil {
+		return
+	}
+	if j := s.findJob(rp.ID, r.PathValue("id")); j != nil {
+		writeJSON(w, http.StatusOK, jobJSON(j, s.baseURL(r)+"/"+rp.FullName))
+		return
+	}
+	fail(w, http.StatusNotFound, "Not Found")
 }
 
 // jobLogs 与 GitHub 一样回 302，Location 是不需要鉴权的下载地址。

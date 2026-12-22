@@ -836,8 +836,10 @@ const (
 	ActionAbortThread         AutomationActionAction = "abort_thread"
 	ActionAddItem             AutomationActionAction = "add_item"
 	ActionAddTodo             AutomationActionAction = "add_todo"
+	ActionAnswerQuestion      AutomationActionAction = "answer_question"
 	ActionArchiveBot          AutomationActionAction = "archive_bot"
 	ActionArchiveThread       AutomationActionAction = "archive_thread"
+	ActionAskOwner            AutomationActionAction = "ask_owner"
 	ActionCreateBot           AutomationActionAction = "create_bot"
 	ActionCreateBox           AutomationActionAction = "create_box"
 	ActionCreateProject       AutomationActionAction = "create_project"
@@ -851,6 +853,7 @@ const (
 	ActionDeleteSpace         AutomationActionAction = "delete_space"
 	ActionDeleteThread        AutomationActionAction = "delete_thread"
 	ActionDeleteTrigger       AutomationActionAction = "delete_trigger"
+	ActionDismissQuestion     AutomationActionAction = "dismiss_question"
 	ActionDoneTodo            AutomationActionAction = "done_todo"
 	ActionEditTodo            AutomationActionAction = "edit_todo"
 	ActionFollowTopic         AutomationActionAction = "follow_topic"
@@ -879,9 +882,11 @@ const (
 	ActionUpdateProfile       AutomationActionAction = "update_profile"
 	ActionUpdateProject       AutomationActionAction = "update_project"
 	ActionUpdateSpace         AutomationActionAction = "update_space"
+	ActionUpdateSpaceNotes    AutomationActionAction = "update_space_notes"
 	ActionUpdateThread        AutomationActionAction = "update_thread"
 	ActionWakeOrb             AutomationActionAction = "wake_orb"
 	ActionWakeThread          AutomationActionAction = "wake_thread"
+	ActionWithdrawQuestion    AutomationActionAction = "withdraw_question"
 	ActionWriteProjectConfig  AutomationActionAction = "write_project_config"
 	ActionWriteSkill          AutomationActionAction = "write_skill"
 	ActionWriteThreadFile     AutomationActionAction = "write_thread_file"
@@ -898,9 +903,13 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionAddTodo:
 		return true
+	case ActionAnswerQuestion:
+		return true
 	case ActionArchiveBot:
 		return true
 	case ActionArchiveThread:
+		return true
+	case ActionAskOwner:
 		return true
 	case ActionCreateBot:
 		return true
@@ -927,6 +936,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionDeleteThread:
 		return true
 	case ActionDeleteTrigger:
+		return true
+	case ActionDismissQuestion:
 		return true
 	case ActionDoneTodo:
 		return true
@@ -984,11 +995,15 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionUpdateSpace:
 		return true
+	case ActionUpdateSpaceNotes:
+		return true
 	case ActionUpdateThread:
 		return true
 	case ActionWakeOrb:
 		return true
 	case ActionWakeThread:
+		return true
+	case ActionWithdrawQuestion:
 		return true
 	case ActionWriteProjectConfig:
 		return true
@@ -2186,6 +2201,30 @@ func (e GitFileDiffKind) Valid() bool {
 	}
 }
 
+// Defines values for GitHubCommitChecksState.
+const (
+	GitHubCommitChecksStateFailure GitHubCommitChecksState = "failure"
+	GitHubCommitChecksStateNone    GitHubCommitChecksState = "none"
+	GitHubCommitChecksStatePending GitHubCommitChecksState = "pending"
+	GitHubCommitChecksStateSuccess GitHubCommitChecksState = "success"
+)
+
+// Valid indicates whether the value is a known member of the GitHubCommitChecksState enum.
+func (e GitHubCommitChecksState) Valid() bool {
+	switch e {
+	case GitHubCommitChecksStateFailure:
+		return true
+	case GitHubCommitChecksStateNone:
+		return true
+	case GitHubCommitChecksStatePending:
+		return true
+	case GitHubCommitChecksStateSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GitHubHookLastDeliverySource.
 const (
 	GitHubHookLastDeliverySourcePoll    GitHubHookLastDeliverySource = "poll"
@@ -2282,6 +2321,27 @@ func (e GitHubPresetID) Valid() bool {
 	case GitHubPresetRobompReview:
 		return true
 	case GitHubPresetRobompTriage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GitHubPullDetailState.
+const (
+	GitHubPullDetailStateClosed GitHubPullDetailState = "closed"
+	GitHubPullDetailStateMerged GitHubPullDetailState = "merged"
+	GitHubPullDetailStateOpen   GitHubPullDetailState = "open"
+)
+
+// Valid indicates whether the value is a known member of the GitHubPullDetailState enum.
+func (e GitHubPullDetailState) Valid() bool {
+	switch e {
+	case GitHubPullDetailStateClosed:
+		return true
+	case GitHubPullDetailStateMerged:
+		return true
+	case GitHubPullDetailStateOpen:
 		return true
 	default:
 		return false
@@ -5663,6 +5723,7 @@ const (
 	SchedulePausedReasonBotArchived SchedulePausedReason = "bot_archived"
 	SchedulePausedReasonDone        SchedulePausedReason = "done"
 	SchedulePausedReasonFailures    SchedulePausedReason = "failures"
+	SchedulePausedReasonOutOfScope  SchedulePausedReason = "out_of_scope"
 	SchedulePausedReasonUser        SchedulePausedReason = "user"
 )
 
@@ -5676,6 +5737,8 @@ func (e SchedulePausedReason) Valid() bool {
 	case SchedulePausedReasonDone:
 		return true
 	case SchedulePausedReasonFailures:
+		return true
+	case SchedulePausedReasonOutOfScope:
 		return true
 	case SchedulePausedReasonUser:
 		return true
@@ -7598,6 +7661,21 @@ func (e WsServerOrbType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerOwnerQuestionsChangedType.
+const (
+	WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged WsServerOwnerQuestionsChangedType = "owner_questions.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerOwnerQuestionsChangedType enum.
+func (e WsServerOwnerQuestionsChangedType) Valid() bool {
+	switch e {
+	case WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerPlanResolvedType.
 const (
 	PlanResolved WsServerPlanResolvedType = "plan.resolved"
@@ -7742,6 +7820,21 @@ const (
 func (e WsServerSchedulesChangedType) Valid() bool {
 	switch e {
 	case WsServerSchedulesChangedTypeSchedulesChanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerSpaceNotesChangedType.
+const (
+	WsServerSpaceNotesChangedTypeSpaceNotesChanged WsServerSpaceNotesChangedType = "space_notes.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerSpaceNotesChangedType enum.
+func (e WsServerSpaceNotesChangedType) Valid() bool {
+	switch e {
+	case WsServerSpaceNotesChangedTypeSpaceNotesChanged:
 		return true
 	default:
 		return false
@@ -11600,6 +11693,9 @@ type ChatSecret struct {
 	// ThreadID `scope = thread` 时绑定的线程；尚未绑定时省略
 	ThreadID *ThreadID `json:"threadId,omitempty"`
 
+	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	Unreadable *bool `json:"unreadable,omitempty"`
+
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 }
@@ -12499,6 +12595,41 @@ type GitHubAuditList struct {
 	NextBefore *int64 `json:"nextBefore,omitempty"`
 }
 
+// GitHubCommitChecks defines model for GitHubCommitChecks.
+type GitHubCommitChecks struct {
+	// FailureCount 失败的检查总数；`failures` 至多列 20 项
+	FailureCount int                 `json:"failureCount"`
+	Failures     []GitHubFailedCheck `json:"failures"`
+	Sha          string              `json:"sha"`
+
+	// State 该提交的 CI 总体状态；`none` = 还没有任何检查
+	State GitHubCommitChecksState `json:"state"`
+}
+
+// GitHubCommitChecksState 该提交的 CI 总体状态；`none` = 还没有任何检查
+type GitHubCommitChecksState string
+
+// GitHubFailedCheck defines model for GitHubFailedCheck.
+type GitHubFailedCheck struct {
+	Conclusion string `json:"conclusion"`
+
+	// ID `check_run:<id>` 或 `status:<id>`
+	ID string `json:"id"`
+
+	// JobID Actions job id；有它才能读日志。过时提交上的检查不给
+	JobID *int64 `json:"jobId,omitempty"`
+
+	// Name 检查名（Actions 为 job 名）
+	Name string `json:"name"`
+
+	// Steps 失败的步骤名；不是 Actions job、过时提交上的检查或查不到时为空
+	Steps []string `json:"steps"`
+	URL   string   `json:"url"`
+
+	// Workflow Actions 工作流名；只有头提交的 Actions job 才查
+	Workflow *string `json:"workflow,omitempty"`
+}
+
 // GitHubGates 推送 / 开 PR 门禁（M15），由出站代理强制执行
 type GitHubGates struct {
 	CheckCmd *string `json:"checkCmd,omitempty"`
@@ -12573,6 +12704,18 @@ type GitHubIdentityStatus string
 // GitHubIdentitySlot `user` = 我的账号；`agent` = Agent 账号
 type GitHubIdentitySlot string
 
+// GitHubJobLog defines model for GitHubJobLog.
+type GitHubJobLog struct {
+	// HeadSha 日志所属的提交（PR 现在的头提交）
+	HeadSha string `json:"headSha"`
+
+	// Tail 日志末尾，至多 60 行、16 KiB，单行至多 400 字符
+	Tail string `json:"tail"`
+
+	// Truncated 日志在 `tail` 之前还有内容
+	Truncated bool `json:"truncated"`
+}
+
 // GitHubListen defines model for GitHubListen.
 type GitHubListen struct {
 	Ci       bool `json:"ci"`
@@ -12596,6 +12739,18 @@ type GitHubOAuthAppInput struct {
 	WebhookBase *string `json:"webhookBase,omitempty"`
 }
 
+// GitHubOpenReviews defines model for GitHubOpenReviews.
+type GitHubOpenReviews struct {
+	// Incomplete PR 的评审会话超过读取上限（300 个），`total` 只计已读到的
+	Incomplete bool `json:"incomplete"`
+
+	// Threads 至多 50 个
+	Threads []GitHubReviewThread `json:"threads"`
+
+	// Total 未解决的评审会话数
+	Total int `json:"total"`
+}
+
 // GitHubPreset defines model for GitHubPreset.
 type GitHubPreset struct {
 	// Gates 推送 / 开 PR 门禁（M15），由出站代理强制执行
@@ -12612,6 +12767,27 @@ type GitHubPresetID string
 type GitHubPresetList struct {
 	Presets []GitHubPreset `json:"presets"`
 }
+
+// GitHubPullDetail defines model for GitHubPullDetail.
+type GitHubPullDetail struct {
+	// Commits 按提交分组的 CI 结果，每个提交只出现一次：第一项是头提交；头提交之前最近一个 CI 失败的提交（如果有）排在其后。
+	// `sha` 不等于 `headSha` 的结果已经过时，只供参考。
+	Commits []GitHubCommitChecks `json:"commits"`
+
+	// HeadSha 当前头提交
+	HeadSha string `json:"headSha"`
+	Number  int64  `json:"number"`
+
+	// Repo `owner/repo`
+	Repo    string                `json:"repo"`
+	Reviews GitHubOpenReviews     `json:"reviews"`
+	State   GitHubPullDetailState `json:"state"`
+	Title   string                `json:"title"`
+	URL     string                `json:"url"`
+}
+
+// GitHubPullDetailState defines model for GitHubPullDetail.State.
+type GitHubPullDetailState string
 
 // GitHubRedirect defines model for GitHubRedirect.
 type GitHubRedirect struct {
@@ -12659,6 +12835,30 @@ type GitHubRepo struct {
 // GitHubRepoList defines model for GitHubRepoList.
 type GitHubRepoList struct {
 	Repos []GitHubRepo `json:"repos"`
+}
+
+// GitHubReviewThread defines model for GitHubReviewThread.
+type GitHubReviewThread struct {
+	// Author GitHub 登录名；账号已删除时为 `ghost`
+	Author string `json:"author"`
+
+	// Body 首条评论的 Markdown 原文，至多 4000 字符
+	Body string `json:"body"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+	ID        string      `json:"id"`
+
+	// Line 意见所在行；针对整个文件时省略。`outdated` 时是提出意见时的行号
+	Line *int `json:"line,omitempty"`
+
+	// Outdated 所评代码在之后的提交里已改动
+	Outdated bool   `json:"outdated"`
+	Path     string `json:"path"`
+
+	// Replies 首条评论之后的回复数
+	Replies int    `json:"replies"`
+	URL     string `json:"url"`
 }
 
 // GitHubSettings defines model for GitHubSettings.
@@ -13551,8 +13751,12 @@ type LinkCtlError struct {
 	// M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
 	// 以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
 	// `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
+	// `github.call` 另有 `github_rate_limited`（GitHub 额度用尽，带 `retryAt`）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
+
+	// RetryAt 可以重试的时刻（毫秒时间戳）；不带表示未知。
+	RetryAt *int64 `json:"retryAt,omitempty"`
 }
 
 // LinkCtlFollowAddParams M26（orbd→orynd）：工作线程里主人要求跟进某件事时登记一个公网跟进话题（`origin = thread`）。
@@ -17646,6 +17850,70 @@ type OwnerMemoryTopicVersionList struct {
 	PinnedVersionID *string                   `json:"pinnedVersionId,omitempty"`
 }
 
+// OwnerQuestion 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片
+type OwnerQuestion struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt TimestampMs `json:"expiresAt"`
+
+	// ID `oqs_<ulid>`
+	ID    OwnerQuestionID `json:"id"`
+	Multi bool            `json:"multi"`
+
+	// Options 空 = 填空
+	Options  []OwnerQuestionOption `json:"options"`
+	Question string                `json:"question"`
+
+	// Recommended 协调者推荐的选项下标，只作提示
+	Recommended *int `json:"recommended,omitempty"`
+
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID SpaceID `json:"spaceId"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// OwnerQuestionAnswer defines model for OwnerQuestionAnswer.
+type OwnerQuestionAnswer struct {
+	// Selected 选中项的下标
+	Selected []int `json:"selected,omitempty"`
+
+	// Text 主人写的文字；有选项的题也可以只写文字
+	Text *string `json:"text,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// OwnerQuestionDismiss defines model for OwnerQuestionDismiss.
+type OwnerQuestionDismiss struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// OwnerQuestionID `oqs_<ulid>`
+type OwnerQuestionID = string
+
+// OwnerQuestionList defines model for OwnerQuestionList.
+type OwnerQuestionList struct {
+	Questions []OwnerQuestion `json:"questions"`
+}
+
+// OwnerQuestionOption defines model for OwnerQuestionOption.
+type OwnerQuestionOption struct {
+	Description *string `json:"description,omitempty"`
+	Label       string  `json:"label"`
+}
+
 // Passkey defines model for Passkey.
 type Passkey struct {
 	// BackedUp 已同步到云端（凭据 Flags）
@@ -18454,6 +18722,9 @@ type ProjectSecret struct {
 
 	// Secret true = 保存后不可读（不给 `value`）；false = 普通环境变量
 	Secret bool `json:"secret"`
+
+	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	Unreadable *bool `json:"unreadable,omitempty"`
 
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
@@ -20224,7 +20495,7 @@ type Schedule struct {
 	// 线程内定时恒为 `skip`（`needs_input` 同样算未结束）。
 	Overlap ScheduleOverlap `json:"overlap"`
 
-	// PausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
+	// PausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
 	PausedReason *SchedulePausedReason `json:"pausedReason,omitempty"`
 
 	// ProjectID `new_thread` 模式的项目；省略 = 无项目
@@ -20386,7 +20657,7 @@ type ScheduleMode string
 // 线程内定时恒为 `skip`（`needs_input` 同样算未结束）。
 type ScheduleOverlap string
 
-// SchedulePausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
+// SchedulePausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
 type SchedulePausedReason string
 
 // SchedulePreview defines model for SchedulePreview.
@@ -20566,6 +20837,9 @@ type SecretMeta struct {
 	Mode SecretMode `json:"mode"`
 	Name string     `json:"name"`
 
+	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	Unreadable *bool `json:"unreadable,omitempty"`
+
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 }
@@ -20737,6 +21011,28 @@ type SpaceList struct {
 	Spaces []Space `json:"spaces"`
 }
 
+// SpaceNotes Space 的两份笔记，信任级别不同：`ownerNotes` 由主人写，与 `goal` 同级，进入协调者的指令；`notes` 由协调者用
+// `update_space_notes` 整体改写，可能抄录了不可信内容，只当数据用，界面按纯文本显示。修订号从 0 开始，每次写入加一。
+type SpaceNotes struct {
+	Notes         string `json:"notes"`
+	NotesRevision int64  `json:"notesRevision"`
+
+	// NotesUpdatedAt UTC 毫秒时间戳
+	NotesUpdatedAt *TimestampMs `json:"notesUpdatedAt,omitempty"`
+	OwnerNotes     string       `json:"ownerNotes"`
+	OwnerRevision  int64        `json:"ownerRevision"`
+
+	// OwnerUpdatedAt UTC 毫秒时间戳
+	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
+}
+
+// SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
+type SpaceOwnerNotesInput struct {
+	// BaseRevision 这次改写所依据的 `ownerRevision`
+	BaseRevision int64  `json:"baseRevision"`
+	Text         string `json:"text"`
+}
+
 // SpacePatch 只修改出现的字段；`name` / `goal` / `projectId` 变化后协调者在静止时以新设定重启
 type SpacePatch struct {
 	Archived *bool   `json:"archived,omitempty"`
@@ -20862,7 +21158,10 @@ type SSHHost struct {
 
 	// Name orb 内的主机名与 `ssh <名字>` 别名
 	Name string `json:"name"`
-	Port int    `json:"port"`
+
+	// PasswordUnreadable 登录密码为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	PasswordUnreadable *bool `json:"passwordUnreadable,omitempty"`
+	Port               int   `json:"port"`
 
 	// ProjectID 缺省 = 全局主机
 	ProjectID *ProjectID `json:"projectId,omitempty"`
@@ -22976,6 +23275,18 @@ type WsServerOrb struct {
 // WsServerOrbType defines model for WsServerOrb.Type.
 type WsServerOrbType string
 
+// WsServerOwnerQuestionsChanged 某个 Space 协调对话的提问卡变了（新提问、已回答、已忽略、已撤回、过期、归档）；发给全部私有连接。客户端让待答清单失效，WS 每次重新 open 后失效一次
+type WsServerOwnerQuestionsChanged struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                          `json:"threadId"`
+	Type     WsServerOwnerQuestionsChangedType `json:"type"`
+}
+
+// WsServerOwnerQuestionsChangedType defines model for WsServerOwnerQuestionsChanged.Type.
+type WsServerOwnerQuestionsChangedType string
+
 // WsServerPlanResolved 计划提案已被成功批准 / 处理（`plan_approval` 成功应答）：所有客户端清除该线程的 `planProposal`
 type WsServerPlanResolved struct {
 	// ThreadID `T-<uuidv7>`
@@ -23087,6 +23398,16 @@ type WsServerSchedulesChanged struct {
 
 // WsServerSchedulesChangedType defines model for WsServerSchedulesChanged.Type.
 type WsServerSchedulesChangedType string
+
+// WsServerSpaceNotesChanged Space 的任一份笔记变了（主人改写或清空、协调者改写）；发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次
+type WsServerSpaceNotesChanged struct {
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID SpaceID                       `json:"spaceId"`
+	Type    WsServerSpaceNotesChangedType `json:"type"`
+}
+
+// WsServerSpaceNotesChangedType defines model for WsServerSpaceNotesChanged.Type.
+type WsServerSpaceNotesChangedType string
 
 // WsServerSSHChanged M18：SSH 主机、钥匙、指纹或测试结果变了；发给全部私有连接。客户端据此让 SSH 相关查询失效
 type WsServerSSHChanged struct {
@@ -23400,6 +23721,9 @@ type OwnerMemoryFactIDPath = string
 
 // OwnerMemoryTopicIDPath defines model for OwnerMemoryTopicIdPath.
 type OwnerMemoryTopicIDPath = string
+
+// OwnerQuestionIDPath `oqs_<ulid>`
+type OwnerQuestionIDPath = OwnerQuestionID
 
 // PortalPortPath defines model for PortalPortPath.
 type PortalPortPath = int
@@ -24575,6 +24899,11 @@ type ListSpacesParams struct {
 	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
 }
 
+// ClearSpaceAgentNotesParams defines parameters for ClearSpaceAgentNotes.
+type ClearSpaceAgentNotesParams struct {
+	BaseRevision int64 `form:"baseRevision" json:"baseRevision"`
+}
+
 // GetSpaceProgressParams defines parameters for GetSpaceProgress.
 type GetSpaceProgressParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
@@ -24857,8 +25186,20 @@ type DeleteThreadPullParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// GetThreadPullDetailParams defines parameters for GetThreadPullDetail.
+type GetThreadPullDetailParams struct {
+	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
+	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
+}
+
 // PutThreadPullParams defines parameters for PutThreadPull.
 type PutThreadPullParams struct {
+	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
+	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
+}
+
+// GetThreadPullJobLogParams defines parameters for GetThreadPullJobLog.
+type GetThreadPullJobLogParams struct {
 	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
@@ -25271,6 +25612,12 @@ type PutOwnerMemorySettingsJSONRequestBody = OwnerMemorySettingsUpdate
 // PinOwnerMemoryTopicVersionJSONRequestBody defines body for PinOwnerMemoryTopicVersion for application/json ContentType.
 type PinOwnerMemoryTopicVersionJSONRequestBody = OwnerMemoryTopicPin
 
+// AnswerOwnerQuestionJSONRequestBody defines body for AnswerOwnerQuestion for application/json ContentType.
+type AnswerOwnerQuestionJSONRequestBody = OwnerQuestionAnswer
+
+// DismissOwnerQuestionJSONRequestBody defines body for DismissOwnerQuestion for application/json ContentType.
+type DismissOwnerQuestionJSONRequestBody = OwnerQuestionDismiss
+
 // PutOnePasswordAccountJSONRequestBody defines body for PutOnePasswordAccount for application/json ContentType.
 type PutOnePasswordAccountJSONRequestBody = OnePasswordAccountInput
 
@@ -25423,6 +25770,9 @@ type CreateSpaceJSONRequestBody = SpaceCreate
 
 // UpdateSpaceJSONRequestBody defines body for UpdateSpace for application/json ContentType.
 type UpdateSpaceJSONRequestBody = SpacePatch
+
+// PutSpaceOwnerNotesJSONRequestBody defines body for PutSpaceOwnerNotes for application/json ContentType.
+type PutSpaceOwnerNotesJSONRequestBody = SpaceOwnerNotesInput
 
 // CreateSSHHostJSONRequestBody defines body for CreateSSHHost for application/json ContentType.
 type CreateSSHHostJSONRequestBody = SSHHostCreate
@@ -28116,6 +28466,74 @@ func (t *WsServerMessage) MergeWsServerProjectTodosChanged(v WsServerProjectTodo
 	return err
 }
 
+// AsWsServerSpaceNotesChanged returns the union data inside the WsServerMessage as a WsServerSpaceNotesChanged
+func (t WsServerMessage) AsWsServerSpaceNotesChanged() (WsServerSpaceNotesChanged, error) {
+	var body WsServerSpaceNotesChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerSpaceNotesChanged overwrites any union data inside the WsServerMessage as the provided WsServerSpaceNotesChanged
+func (t *WsServerMessage) FromWsServerSpaceNotesChanged(v WsServerSpaceNotesChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"space_notes.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerSpaceNotesChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerSpaceNotesChanged
+func (t *WsServerMessage) MergeWsServerSpaceNotesChanged(v WsServerSpaceNotesChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"space_notes.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerOwnerQuestionsChanged returns the union data inside the WsServerMessage as a WsServerOwnerQuestionsChanged
+func (t WsServerMessage) AsWsServerOwnerQuestionsChanged() (WsServerOwnerQuestionsChanged, error) {
+	var body WsServerOwnerQuestionsChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerOwnerQuestionsChanged overwrites any union data inside the WsServerMessage as the provided WsServerOwnerQuestionsChanged
+func (t *WsServerMessage) FromWsServerOwnerQuestionsChanged(v WsServerOwnerQuestionsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"owner_questions.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerOwnerQuestionsChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerOwnerQuestionsChanged
+func (t *WsServerMessage) MergeWsServerOwnerQuestionsChanged(v WsServerOwnerQuestionsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"owner_questions.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerProjectLinksChanged returns the union data inside the WsServerMessage as a WsServerProjectLinksChanged
 func (t WsServerMessage) AsWsServerProjectLinksChanged() (WsServerProjectLinksChanged, error) {
 	var body WsServerProjectLinksChanged
@@ -28560,6 +28978,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerNotificationsResolved()
 	case "orb":
 		return t.AsWsServerOrb()
+	case "owner_questions.changed":
+		return t.AsWsServerOwnerQuestionsChanged()
 	case "plan.resolved":
 		return t.AsWsServerPlanResolved()
 	case "pong":
@@ -28580,6 +29000,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerSandboxesChanged()
 	case "schedules.changed":
 		return t.AsWsServerSchedulesChanged()
+	case "space_notes.changed":
+		return t.AsWsServerSpaceNotesChanged()
 	case "ssh.changed":
 		return t.AsWsServerSSHChanged()
 	case "term.lagged":
@@ -29824,6 +30246,15 @@ type ServerInterface interface {
 	// ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 	// (GET /api/v1/owner-memory/topics/{topicId}/versions)
 	ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
+	// ListOwnerQuestions 待答的提问卡
+	// (GET /api/v1/owner-questions)
+	ListOwnerQuestions(w http.ResponseWriter, r *http.Request)
+	// AnswerOwnerQuestion 回答一张提问卡
+	// (POST /api/v1/owner-questions/{id}/answer)
+	AnswerOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath)
+	// DismissOwnerQuestion 忽略一张提问卡（不用答了）
+	// (POST /api/v1/owner-questions/{id}/dismiss)
+	DismissOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath)
 	// DeleteOnePasswordAccount 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备）
 	// (DELETE /api/v1/passwords/onepassword)
 	DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request)
@@ -30301,6 +30732,15 @@ type ServerInterface interface {
 	// UpdateSpace 修改 Space（改名同步聊天线程标题；`archived` 同步归档聊天线程）
 	// (PATCH /api/v1/spaces/{id})
 	UpdateSpace(w http.ResponseWriter, r *http.Request, id SpaceIDPath)
+	// GetSpaceNotes Space 的两份笔记（主人的与协调者的）及各自的修订号
+	// (GET /api/v1/spaces/{id}/notes)
+	GetSpaceNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath)
+	// ClearSpaceAgentNotes 清空协调者的笔记（协调者在静止时重启，不触发回合）
+	// (DELETE /api/v1/spaces/{id}/notes/coordinator)
+	ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params ClearSpaceAgentNotesParams)
+	// PutSpaceOwnerNotes 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+	// (PUT /api/v1/spaces/{id}/notes/owner)
+	PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath)
 	// GetSpaceProgress 近 N 天的 Shipped / Archived / Open 进度（按自然日，最早的一天在前）
 	// (GET /api/v1/spaces/{id}/progress)
 	GetSpaceProgress(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params GetSpaceProgressParams)
@@ -30448,9 +30888,15 @@ type ServerInterface interface {
 	// DeleteThreadPull 取消线程与 PR 的关联（之后不会自动重连）
 	// (DELETE /api/v1/threads/{id}/github/pulls/{number})
 	DeleteThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params DeleteThreadPullParams)
+	// GetThreadPullDetail 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+	// (GET /api/v1/threads/{id}/github/pulls/{number})
+	GetThreadPullDetail(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params GetThreadPullDetailParams)
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
+	// GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+	// (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
+	GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams)
 	// MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
 	// (POST /api/v1/threads/{id}/linked-repos)
 	MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32773,6 +33219,24 @@ func (_ Unimplemented) ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *ht
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListOwnerQuestions 待答的提问卡
+// (GET /api/v1/owner-questions)
+func (_ Unimplemented) ListOwnerQuestions(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AnswerOwnerQuestion 回答一张提问卡
+// (POST /api/v1/owner-questions/{id}/answer)
+func (_ Unimplemented) AnswerOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DismissOwnerQuestion 忽略一张提问卡（不用答了）
+// (POST /api/v1/owner-questions/{id}/dismiss)
+func (_ Unimplemented) DismissOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // DeleteOnePasswordAccount 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备）
 // (DELETE /api/v1/passwords/onepassword)
 func (_ Unimplemented) DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
@@ -33727,6 +34191,24 @@ func (_ Unimplemented) UpdateSpace(w http.ResponseWriter, r *http.Request, id Sp
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetSpaceNotes Space 的两份笔记（主人的与协调者的）及各自的修订号
+// (GET /api/v1/spaces/{id}/notes)
+func (_ Unimplemented) GetSpaceNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ClearSpaceAgentNotes 清空协调者的笔记（协调者在静止时重启，不触发回合）
+// (DELETE /api/v1/spaces/{id}/notes/coordinator)
+func (_ Unimplemented) ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params ClearSpaceAgentNotesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutSpaceOwnerNotes 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+// (PUT /api/v1/spaces/{id}/notes/owner)
+func (_ Unimplemented) PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetSpaceProgress 近 N 天的 Shipped / Archived / Open 进度（按自然日，最早的一天在前）
 // (GET /api/v1/spaces/{id}/progress)
 func (_ Unimplemented) GetSpaceProgress(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params GetSpaceProgressParams) {
@@ -34021,9 +34503,21 @@ func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetThreadPullDetail 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+// (GET /api/v1/threads/{id}/github/pulls/{number})
+func (_ Unimplemented) GetThreadPullDetail(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params GetThreadPullDetailParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
 func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+// (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
+func (_ Unimplemented) GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45167,6 +45661,72 @@ func (siw *ServerInterfaceWrapper) ListOwnerMemoryTopicVersions(w http.ResponseW
 	handler.ServeHTTP(w, r)
 }
 
+// ListOwnerQuestions operation middleware
+func (siw *ServerInterfaceWrapper) ListOwnerQuestions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOwnerQuestions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AnswerOwnerQuestion operation middleware
+func (siw *ServerInterfaceWrapper) AnswerOwnerQuestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OwnerQuestionIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AnswerOwnerQuestion(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissOwnerQuestion operation middleware
+func (siw *ServerInterfaceWrapper) DismissOwnerQuestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OwnerQuestionIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissOwnerQuestion(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteOnePasswordAccount operation middleware
 func (siw *ServerInterfaceWrapper) DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
 
@@ -49259,6 +49819,100 @@ func (siw *ServerInterfaceWrapper) UpdateSpace(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetSpaceNotes operation middleware
+func (siw *ServerInterfaceWrapper) GetSpaceNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SpaceIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSpaceNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearSpaceAgentNotes operation middleware
+func (siw *ServerInterfaceWrapper) ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SpaceIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ClearSpaceAgentNotesParams
+
+	// ------------- Required query parameter "baseRevision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "baseRevision", r.URL.Query(), &params.BaseRevision, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "baseRevision"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "baseRevision", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearSpaceAgentNotes(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutSpaceOwnerNotes operation middleware
+func (siw *ServerInterfaceWrapper) PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SpaceIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutSpaceOwnerNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSpaceProgress operation middleware
 func (siw *ServerInterfaceWrapper) GetSpaceProgress(w http.ResponseWriter, r *http.Request) {
 
@@ -51502,6 +52156,57 @@ func (siw *ServerInterfaceWrapper) DeleteThreadPull(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadPullDetail operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadPullDetail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number GitHubNumberPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetThreadPullDetailParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadPullDetail(w, r, id, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutThreadPull operation middleware
 func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.Request) {
 
@@ -51544,6 +52249,66 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutThreadPull(w, r, id, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetThreadPullJobLog operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadPullJobLog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number GitHubNumberPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetThreadPullJobLogParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadPullJobLog(w, r, id, number, jobID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -53384,6 +54149,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/spaces", wrapper.CreateSpace)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/owner-questions", wrapper.ListOwnerQuestions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/owner-questions/{id}/answer", wrapper.AnswerOwnerQuestion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/owner-questions/{id}/dismiss", wrapper.DismissOwnerQuestion)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/spaces/{id}", wrapper.DeleteSpace)
 	})
 	r.Group(func(r chi.Router) {
@@ -53394,6 +54168,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/spaces/{id}/progress", wrapper.GetSpaceProgress)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/spaces/{id}/notes", wrapper.GetSpaceNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/spaces/{id}/notes/owner", wrapper.PutSpaceOwnerNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/spaces/{id}/notes/coordinator", wrapper.ClearSpaceAgentNotes)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/assistant/conversations", wrapper.CreateAssistantConversation)
@@ -54221,7 +55004,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.DeleteThreadPull)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.GetThreadPullDetail)
+	})
+	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.PutThreadPull)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log", wrapper.GetThreadPullJobLog)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/public/github/webhook", wrapper.ReceiveGitHubWebhook)

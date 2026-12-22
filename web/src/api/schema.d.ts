@@ -1773,7 +1773,7 @@ export interface paths {
         /**
          * 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
          * @description 与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
-         *     全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+         *     全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 与 Space 所属项目的非 runner 工作线程；全局助手列全部工作线程，
          *     其它 Bot 列它派出的。都不含已归档的线程与协调对话。先按 `q` 过滤标题、按最近活动排序（新的在前，不看置顶），
          *     再取前 100 条，所以再旧的线程也能按标题搜到。不唤醒任何 orb。
          */
@@ -4789,6 +4789,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/owner-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 待答的提问卡
+         * @description Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+         */
+        get: operations["listOwnerQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owner-questions/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OwnerQuestionIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 回答一张提问卡
+         * @description 只收主人本人的网页会话或设备，助手、访问令牌与恢复会话 → 403 `forbidden`。`selected` 与 `text` 至少给一个；下标越界、
+         *     单选选了多项、文字超过 4000 字符 → 400 `invalid_request`。卡片不存在或不属于 `threadId` → 404 `not_found`。
+         *     每张卡只结一次：已回答 → 409 `question_answered`，已忽略 → 409 `question_dismissed`，协调者已撤回 → 409
+         *     `question_withdrawn`，已过期 → 409 `question_expired`，对话已归档 → 409 `question_closed`。
+         */
+        post: operations["answerOwnerQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owner-questions/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OwnerQuestionIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 忽略一张提问卡（不用答了）
+         * @description 权限与错误码同 `answerOwnerQuestion`。协调者会收到「主人忽略了，没有答案」。
+         */
+        post: operations["dismissOwnerQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spaces/{id}": {
         parameters: {
             query?: never;
@@ -4824,6 +4891,69 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        /** Space 的两份笔记（主人的与协调者的）及各自的修订号 */
+        get: operations["getSpaceNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{id}/notes/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+         * @description `baseRevision` 与当前的 `ownerRevision` 不符 → 409 `conflict`，不写入；超过 4000 字 → 400 `invalid_request`
+         */
+        put: operations["putSpaceOwnerNotes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{id}/notes/coordinator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 清空协调者的笔记（协调者在静止时重启，不触发回合）
+         * @description `baseRevision` 与当前的 `notesRevision` 不符（协调者刚改写过）→ 409 `conflict`，不清空
+         */
+        delete: operations["clearSpaceAgentNotes"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9349,7 +9479,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+         * @description 以 Oryn 已连接的 GitHub 身份现查，只读。只接受线程未取消的关联：没有这条关联 → 404 `not_found`；不给 `repo` 且同号有多条关联 → 409 `conflict`。
+         *     GitHub 账号读不到该 PR（仓库无权限、组织限制、需要 SSO 授权）→ 403 `github_forbidden`；其余上游故障 → 502 `github_upstream`。
+         *     标题、评审意见、检查名与步骤名来自 GitHub，是外部不可信内容。
+         */
+        get: operations["getThreadPullDetail"];
         /**
          * 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
          * @description 按 `(线程, repo, number)` 定位线程未取消的关联：给了 `repo` 但没有这条关联 → 404 `not_found`。
@@ -9362,6 +9498,36 @@ export interface paths {
          * @description 定位规则同 `putThreadPull`（给了 `repo` 但没有这条关联 → 404 `not_found`；不给 `repo` 且同号有多条关联 → 409 `conflict`）。
          */
         delete: operations["deleteThreadPull"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log": {
+        parameters: {
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                number: components["parameters"]["GitHubNumberPath"];
+                /** @description Actions job id（`GitHubFailedCheck.jobId`） */
+                jobId: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+         * @description PR 的定位与权限同 `getThreadPullDetail`。job 不属于 PR 现在的头提交（PR 有了新提交）→ 409 `check_outdated`；
+         *     日志已过期、被清理或 GitHub 账号无权下载 → 404 `log_unavailable`；日志大于 64 MiB → 422 `log_too_large`。
+         *     日志是外部不可信内容。
+         */
+        get: operations["getThreadPullJobLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10610,6 +10776,8 @@ export interface components {
         BrowserProfileId: string;
         /** @description `bpx_<ulid>`（M36 浏览器出口代理） */
         BrowserProxyId: string;
+        /** @description `oqs_<ulid>` */
+        OwnerQuestionId: string;
         /** @description `spc_<ulid>`（M9） */
         SpaceId: string;
         /** @description `sch_<ulid>`（M9） */
@@ -11564,6 +11732,84 @@ export interface components {
         ThreadPullPatch: {
             listening: boolean;
         };
+        GitHubPullDetail: {
+            /** @description `owner/repo` */
+            repo: string;
+            /** Format: int64 */
+            number: number;
+            title: string;
+            url: string;
+            /** @enum {string} */
+            state: "open" | "closed" | "merged";
+            /** @description 当前头提交 */
+            headSha: string;
+            /**
+             * @description 按提交分组的 CI 结果，每个提交只出现一次：第一项是头提交；头提交之前最近一个 CI 失败的提交（如果有）排在其后。
+             *     `sha` 不等于 `headSha` 的结果已经过时，只供参考。
+             */
+            commits: components["schemas"]["GitHubCommitChecks"][];
+            reviews: components["schemas"]["GitHubOpenReviews"];
+        };
+        GitHubCommitChecks: {
+            sha: string;
+            /**
+             * @description 该提交的 CI 总体状态；`none` = 还没有任何检查
+             * @enum {string}
+             */
+            state: "none" | "pending" | "success" | "failure";
+            /** @description 失败的检查总数；`failures` 至多列 20 项 */
+            failureCount: number;
+            failures: components["schemas"]["GitHubFailedCheck"][];
+        };
+        GitHubFailedCheck: {
+            /** @description `check_run:<id>` 或 `status:<id>` */
+            id: string;
+            /** @description 检查名（Actions 为 job 名） */
+            name: string;
+            /** @description Actions 工作流名；只有头提交的 Actions job 才查 */
+            workflow?: string;
+            conclusion: string;
+            url: string;
+            /**
+             * Format: int64
+             * @description Actions job id；有它才能读日志。过时提交上的检查不给
+             */
+            jobId?: number;
+            /** @description 失败的步骤名；不是 Actions job、过时提交上的检查或查不到时为空 */
+            steps: string[];
+        };
+        GitHubOpenReviews: {
+            /** @description 未解决的评审会话数 */
+            total: number;
+            /** @description PR 的评审会话超过读取上限（300 个），`total` 只计已读到的 */
+            incomplete: boolean;
+            /** @description 至多 50 个 */
+            threads: components["schemas"]["GitHubReviewThread"][];
+        };
+        GitHubReviewThread: {
+            id: string;
+            path: string;
+            /** @description 意见所在行；针对整个文件时省略。`outdated` 时是提出意见时的行号 */
+            line?: number;
+            /** @description 所评代码在之后的提交里已改动 */
+            outdated: boolean;
+            /** @description GitHub 登录名；账号已删除时为 `ghost` */
+            author: string;
+            /** @description 首条评论的 Markdown 原文，至多 4000 字符 */
+            body: string;
+            url: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 首条评论之后的回复数 */
+            replies: number;
+        };
+        GitHubJobLog: {
+            /** @description 日志所属的提交（PR 现在的头提交） */
+            headSha: string;
+            /** @description 日志末尾，至多 60 行、16 KiB，单行至多 400 字符 */
+            tail: string;
+            /** @description 日志在 `tail` 之前还有内容 */
+            truncated: boolean;
+        };
         /** @enum {string} */
         GitHubTriggerEvent: "issue_opened" | "issue_reopened" | "issue_labeled" | "mention" | "pull_request_opened" | "workflow_run_completed";
         GitHubTrigger: {
@@ -12240,6 +12486,8 @@ export interface components {
             authType: components["schemas"]["SshAuthType"];
             keyId?: components["schemas"]["SshKeyId"];
             hasPassword: boolean;
+            /** @description 登录密码为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            passwordUnreadable?: boolean;
             jumpHostId?: components["schemas"]["SshHostId"];
             description: string;
             tags: string[];
@@ -17500,6 +17748,59 @@ export interface components {
         SpaceList: {
             spaces: components["schemas"]["Space"][];
         };
+        /**
+         * @description Space 的两份笔记，信任级别不同：`ownerNotes` 由主人写，与 `goal` 同级，进入协调者的指令；`notes` 由协调者用
+         *     `update_space_notes` 整体改写，可能抄录了不可信内容，只当数据用，界面按纯文本显示。修订号从 0 开始，每次写入加一。
+         */
+        SpaceNotes: {
+            ownerNotes: string;
+            /** Format: int64 */
+            ownerRevision: number;
+            ownerUpdatedAt?: components["schemas"]["TimestampMs"];
+            notes: string;
+            /** Format: int64 */
+            notesRevision: number;
+            notesUpdatedAt?: components["schemas"]["TimestampMs"];
+        };
+        SpaceOwnerNotesInput: {
+            text: string;
+            /**
+             * Format: int64
+             * @description 这次改写所依据的 `ownerRevision`
+             */
+            baseRevision: number;
+        };
+        OwnerQuestionOption: {
+            label: string;
+            description?: string;
+        };
+        /** @description 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片 */
+        OwnerQuestion: {
+            id: components["schemas"]["OwnerQuestionId"];
+            threadId: components["schemas"]["ThreadId"];
+            spaceId: components["schemas"]["SpaceId"];
+            question: string;
+            /** @description 空 = 填空 */
+            options: components["schemas"]["OwnerQuestionOption"][];
+            multi: boolean;
+            /** @description 协调者推荐的选项下标，只作提示 */
+            recommended?: number;
+            createdAt: components["schemas"]["TimestampMs"];
+            expiresAt: components["schemas"]["TimestampMs"];
+        };
+        OwnerQuestionList: {
+            questions: components["schemas"]["OwnerQuestion"][];
+        };
+        OwnerQuestionAnswer: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 选中项的下标 */
+            selected?: number[];
+            /** @description 主人写的文字；有选项的题也可以只写文字 */
+            text?: string;
+        };
+        OwnerQuestionDismiss: {
+            threadId: components["schemas"]["ThreadId"];
+        };
         SpaceProgress: {
             days: components["schemas"]["SpaceProgressDay"][];
         };
@@ -17536,10 +17837,10 @@ export interface components {
          */
         ScheduleOverlap: "skip" | "allow";
         /**
-         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
+         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
          * @enum {string}
          */
-        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived";
+        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived" | "out_of_scope";
         /** @enum {string} */
         ScheduleCreatedBy: "user" | "agent";
         /**
@@ -17802,7 +18103,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -17842,6 +18143,8 @@ export interface components {
             hosts?: string[];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            unreadable?: boolean;
         };
         SecretList: {
             secrets: components["schemas"]["SecretMeta"][];
@@ -17861,6 +18164,8 @@ export interface components {
             value?: string;
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            unreadable?: boolean;
         };
         ProjectSecretList: {
             secrets: components["schemas"]["ProjectSecret"][];
@@ -17886,6 +18191,8 @@ export interface components {
             length: number;
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
+            unreadable?: boolean;
         };
         ChatSecretCreate: {
             /** @description 明文；只经这个接口进控制面 */
@@ -19438,7 +19745,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -19870,6 +20177,24 @@ export interface components {
              */
             type: "project_todos.changed";
             projectId: components["schemas"]["ProjectId"];
+        };
+        /** @description Space 的任一份笔记变了（主人改写或清空、协调者改写）；发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次 */
+        WsServerSpaceNotesChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "space_notes.changed";
+            spaceId: components["schemas"]["SpaceId"];
+        };
+        /** @description 某个 Space 协调对话的提问卡变了（新提问、已回答、已忽略、已撤回、过期、归档）；发给全部私有连接。客户端让待答清单失效，WS 每次重新 open 后失效一次 */
+        WsServerOwnerQuestionsChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "owner_questions.changed";
+            threadId: components["schemas"]["ThreadId"];
         };
         /** @description M53：项目的关联变了（新建、修改、删除）；关联两端的项目各发一条，发给全部私有连接。客户端让该项目的关联查询失效，WS 每次重新 open 后整体失效一次 */
         WsServerProjectLinksChanged: {
@@ -20471,9 +20796,15 @@ export interface components {
              *     M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
              *     以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
              *     `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
+             *     `github.call` 另有 `github_rate_limited`（GitHub 额度用尽，带 `retryAt`）。
              */
             code: string;
             message: string;
+            /**
+             * Format: int64
+             * @description 可以重试的时刻（毫秒时间戳）；不带表示未知。
+             */
+            retryAt?: number;
         };
         LinkCtlNotification: {
             method: components["schemas"]["LinkCtlMethod"];
@@ -21966,6 +22297,7 @@ export interface components {
         OrbDesktopAppIdPath: components["schemas"]["OrbDesktopAppId"];
         OrbDesktopWindowIdPath: components["schemas"]["OrbDesktopWindowId"];
         OrbDesktopWindowActionPath: components["schemas"]["OrbDesktopWindowAction"];
+        OwnerQuestionIdPath: components["schemas"]["OwnerQuestionId"];
         SpaceIdPath: components["schemas"]["SpaceId"];
         ScheduleIdPath: components["schemas"]["ScheduleId"];
         GitHubIdentitySlotPath: components["schemas"]["GitHubIdentitySlot"];
@@ -29044,6 +29376,77 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listOwnerQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 待答的提问卡 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerQuestionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    answerOwnerQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OwnerQuestionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerQuestionAnswer"];
+            };
+        };
+        responses: {
+            /** @description 已记下，答案随后作为自动消息送回协调对话 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    dismissOwnerQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OwnerQuestionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerQuestionDismiss"];
+            };
+        };
+        responses: {
+            /** @description 已忽略 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getSpace: {
         parameters: {
             query?: never;
@@ -29137,6 +29540,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceProgress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSpaceNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 两份笔记 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSpaceOwnerNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceOwnerNotesInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的两份笔记 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearSpaceAgentNotes: {
+        parameters: {
+            query: {
+                baseRevision: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 清空后的两份笔记 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceNotes"];
                 };
             };
             default: components["responses"]["Error"];
@@ -35821,6 +36299,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getThreadPullDetail: {
+        parameters: {
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                number: components["parameters"]["GitHubNumberPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PR 详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubPullDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     putThreadPull: {
         parameters: {
             query?: {
@@ -35874,6 +36379,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Thread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadPullJobLog: {
+        parameters: {
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                number: components["parameters"]["GitHubNumberPath"];
+                /** @description Actions job id（`GitHubFailedCheck.jobId`） */
+                jobId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 日志末尾 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubJobLog"];
                 };
             };
             default: components["responses"]["Error"];

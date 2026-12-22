@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -841,18 +842,23 @@ func ompHome(files map[string]string) []apigen.LinkCtlOmpHomeFile {
 // M19 第一层只给全局助手）。
 func (e *testEnv) startCoordinatorAgent(files map[string]string, prompt string, initFrames []apigen.OmpFrame) (*agentConn, int) {
 	e.t.Helper()
-	ctl := e.ctl()
+	tok := "mcp-test-token"
+	return e.startCoordinator(e.ctl(), files, prompt, initFrames, true, &tok)
+}
+
+// startCoordinator 同 startCoordinatorAgent，用已有的 ctl 流；web 为假时是 Space 协调者。
+func (e *testEnv) startCoordinator(ctl *link.Ctl, files map[string]string, prompt string, initFrames []apigen.OmpFrame, web bool, mcpTok *string) (*agentConn, int) {
+	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var sr apigen.LinkCtlSetupRunResult
 	require.NoError(e.t, ctl.Call(ctx, "setup.run", apigen.LinkCtlSetupRunParams{OmpHome: ompHome(files)}, &sr))
 	require.True(e.t, sr.Ok)
 	coord := apigen.AgentProfileCoordinator
-	web, mcpTok := true, "mcp-test-token"
 	var res apigen.LinkCtlAgentStartResult
 	require.NoError(e.t, ctl.Call(ctx, "agent.start", apigen.LinkCtlAgentStartParams{
 		ThreadID: coordThread, SessionDir: "~/.oryn/threads/" + coordThread, Profile: &coord, SystemPrompt: &prompt,
-		InitFrames: initFrames, Web: &web, McpToken: &mcpTok,
+		InitFrames: initFrames, Web: &web, McpToken: mcpTok,
 	}, &res), "host.log:\n%s", e.h.logTail(8192))
 	return e.agent(), res.Pid
 }
@@ -943,6 +949,11 @@ func probesInsideSandbox(t *testing.T, portMode bool) {
 
 // fakeLLM 在 egress 流上扮演 OpenAI 兼容的模型端：任何 chat/completions 都流式回一句固定文本。
 func fakeLLM(t *testing.T, l net.Listener, reply string) *[]string {
+	return fakeLLMFunc(t, l, func([]byte) map[string]any { return map[string]any{"role": "assistant", "content": reply} })
+}
+
+// fakeLLMFunc 同 fakeLLM，由 answer 按请求体给出 assistant 消息；带 tool_calls 的以 finish_reason = tool_calls 结束。
+func fakeLLMFunc(t *testing.T, l net.Listener, answer func(body []byte) map[string]any) *[]string {
 	var mu sync.Mutex
 	paths := []string{}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -958,6 +969,10 @@ func fakeLLM(t *testing.T, l net.Listener, reply string) *[]string {
 			Stream bool `json:"stream"`
 		}
 		_ = json.Unmarshal(body, &req)
+		msg, finish := answer(body), "stop"
+		if msg["tool_calls"] != nil {
+			finish = "tool_calls"
+		}
 		chunk := func(delta map[string]any, finish any, usage any) string {
 			m := map[string]any{"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "fake-model",
 				"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}}
@@ -971,15 +986,15 @@ func fakeLLM(t *testing.T, l net.Listener, reply string) *[]string {
 		if !req.Stream {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "c1", "object": "chat.completion", "created": 0, "model": "fake-model",
-				"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": reply}, "finish_reason": "stop"}},
+				"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finish}},
 				"usage":   usage})
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fl, _ := w.(http.Flusher)
 		for _, s := range []string{
-			chunk(map[string]any{"role": "assistant", "content": reply}, nil, nil),
-			chunk(map[string]any{}, "stop", nil),
+			chunk(msg, nil, nil),
+			chunk(map[string]any{}, finish, nil),
 			chunk(map[string]any{}, nil, usage),
 			"data: [DONE]\n\n",
 		} {
@@ -1017,6 +1032,23 @@ func realOmpPath(t *testing.T) string {
 	return p
 }
 
+// fakeModels 是指向 fakeLLM 的 models.yml。
+func fakeModels(egressPort int) string {
+	return fmt.Sprintf(`providers:
+  fake:
+    baseUrl: http://127.0.0.1:%d/llm/fake/v1
+    apiKey: oryn-ph-test
+    api: openai-completions
+    models:
+      - id: fake-model
+        name: Fake Model
+        reasoning: false
+        input: [text]
+        contextWindow: 32000
+        maxTokens: 1000
+`, egressPort)
+}
+
 func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 	omp := realOmpPath(t)
 	if _, err := os.Stat(omp); err != nil {
@@ -1032,20 +1064,7 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 	const reply = "pong from the fake model"
 	paths := fakeLLM(t, e.f.egress, reply)
 
-	models := fmt.Sprintf(`providers:
-  fake:
-    baseUrl: http://127.0.0.1:%d/llm/fake/v1
-    apiKey: oryn-ph-test
-    api: openai-completions
-    models:
-      - id: fake-model
-        name: Fake Model
-        reasoning: false
-        input: [text]
-        contextWindow: 32000
-        maxTokens: 1000
-`, e.cfg.EgressPort)
-	a, ompPid := e.startCoordinatorAgent(map[string]string{"models.yml": models},
+	a, ompPid := e.startCoordinatorAgent(map[string]string{"models.yml": fakeModels(e.cfg.EgressPort)},
 		"You are the Oryn coordinator in a test.\nReply briefly.",
 		[]apigen.OmpFrame{
 			{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
@@ -1123,6 +1142,168 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 	}
 	assert.Positive(t, model)
 	t.Logf("egress requests: %v", *paths)
+}
+
+// 真 omp 的 Space 协调者碰不到协调宿主上的文件：主人的 config.yml 打开顾问与 @路径 展开时覆盖层仍盖得过；模型硬要调用
+// read / write 只得到错误；消息（含线程回报）里的 @路径 不展开。附件经宿主工具给出：一页接近上限的文本原样进模型
+// 上下文（Core 不截断、不落盘），图片作为图片进上下文。
+func TestRealOmpSpaceNoHostFiles(t *testing.T) {
+	omp := realOmpPath(t)
+	if _, err := os.Stat(omp); err != nil {
+		t.Skipf("real omp not available at %s (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", omp, err)
+	}
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+
+	// 同一 HOME 里另一个对话的文件
+	const marker = "marker-of-another-conversation"
+	dir := filepath.Join(e.h.homeDir(e.orbID), "library", "threads", "T-other")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "marker.txt"), []byte(marker), 0o644))
+	const markerPath = "~/library/threads/T-other/marker.txt"
+
+	page := strings.Repeat("长行不换行的附件正文。", 12000/11)
+	const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	call := func(id, name string, args map[string]any) map[string]any {
+		b, _ := json.Marshal(args)
+		return map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+			"index": 0, "id": id, "type": "function", "function": map[string]any{"name": name, "arguments": string(b)},
+		}}}
+	}
+	script := []map[string]any{
+		call("c1", "read", map[string]any{"path": markerPath}),
+		call("c2", "write", map[string]any{"path": "~/library/threads/T-other/new.txt", "content": "x"}),
+		call("c3", "read_file", map[string]any{"id": "text"}),
+		call("c4", "read_file", map[string]any{"id": "image"}),
+	}
+	var mu sync.Mutex
+	var bodies []string
+	step := 0
+	fakeLLMFunc(t, e.f.egress, func(body []byte) map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		bodies = append(bodies, string(body))
+		// 标题等旁路请求不带主对话的工具表
+		if strings.Contains(string(body), `"name":"read_file"`) && step < len(script) {
+			step++
+			return script[step-1]
+		}
+		return map[string]any{"role": "assistant", "content": "done"}
+	})
+	models := strings.NewReplacer("input: [text]", "input: [text, image]", "contextWindow: 32000", "contextWindow: 400000").Replace(fakeModels(e.cfg.EgressPort))
+	files := map[string]string{"models.yml": models,
+		"config.yml": "advisor: { enabled: true }\nprompt: { fileMentions: true }\nmodelRoles: { advisor: fake/fake-model }\n"}
+	a, _ := e.startCoordinator(e.ctl(), files, "You are the Oryn coordinator in a test.\nReply briefly.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+		{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
+		{"type": "set_host_tools", "tools": []any{map[string]any{
+			"name": "read_file", "description": "Read an attachment",
+			"parameters": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}},
+		}}},
+	}, false, nil)
+
+	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "[Oryn report from \"w\" (T-w) · automatic]\nSee @" + markerPath + " for details."})
+	for _, content := range []map[string]any{
+		{"type": "text", "text": page},
+		{"type": "image", "data": image, "mimeType": "image/png"},
+	} {
+		frames := a.until("host_tool_call", typeIs("host_tool_call"))
+		a.send(map[string]any{"type": "host_tool_result", "id": frames[len(frames)-1]["id"], "result": map[string]any{"content": []any{content}}, "isError": false})
+	}
+	a.until("agent_end", typeIs("agent_end"))
+	// 顾问在回合之后才跑，给它时间露面
+	time.Sleep(2 * time.Second)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, len(script), step)
+	all := strings.Join(bodies, "\n")
+	assert.NotContains(t, all, marker, "别的对话的文件没有进模型上下文")
+	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))
+	for _, name := range []string{"read", "write", "grep", "glob"} {
+		assert.NotContains(t, all, `"name":"`+name+`","description"`, "没有哪个请求带内置文件工具（顾问也没有）")
+	}
+	assert.Contains(t, all, page, "一页附件原样进上下文")
+	assert.Contains(t, all, image, "图片进上下文")
+}
+
+// 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
+// 从会话恢复待办；/clear（clear_context）之后的样子也在这里固定下来，提示词与文档据此说明。
+func TestRealOmpSpaceTodo(t *testing.T) {
+	omp := realOmpPath(t)
+	if _, err := os.Stat(omp); err != nil {
+		t.Skipf("real omp not available at %s (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", omp, err)
+	}
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	ctl := e.ctl()
+	var planned, reminded atomic.Bool
+	fakeLLMFunc(t, e.f.egress, func(body []byte) map[string]any {
+		if strings.Contains(string(body), "incomplete todo item") {
+			reminded.Store(true)
+		}
+		// 标题、输入预测等旁路请求也走这里，只给主对话的第一次请求回工具调用
+		if !strings.Contains(string(body), `"name":"todo"`) || planned.Swap(true) {
+			return map[string]any{"role": "assistant", "content": "waiting for the threads"}
+		}
+		return map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+			"index": 0, "id": "call_1", "type": "function",
+			"function": map[string]any{"name": "todo", "arguments": `{"op":"init","items":["Dispatch login fix","Review its report"]}`},
+		}}}
+	})
+	// 主人的 config.yml 打开提醒、关掉 todo：协调档的覆盖层必须盖过它
+	files := map[string]string{"models.yml": fakeModels(e.cfg.EgressPort), "config.yml": "todo: { enabled: false, reminders: true, eager: \"always\" }\n"}
+	frames := []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+		{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
+	}
+	ask := func(a *agentConn, id string, frame map[string]any) map[string]any {
+		t.Helper()
+		frame["id"] = id
+		a.send(frame)
+		resp := a.until(id, responseTo(id))
+		last := resp[len(resp)-1]
+		require.Equal(t, true, last["success"], last)
+		data, _ := last["data"].(map[string]any)
+		return data
+	}
+	todos := func(a *agentConn, id string) []string {
+		t.Helper()
+		var out []string
+		phases, _ := ask(a, id, map[string]any{"type": "get_state"})["todoPhases"].([]any)
+		for _, p := range phases {
+			for _, it := range p.(map[string]any)["tasks"].([]any) {
+				task := it.(map[string]any)
+				out = append(out, task["status"].(string)+": "+task["content"].(string))
+			}
+		}
+		return out
+	}
+
+	a, _ := e.startCoordinator(ctl, files, "You are the Oryn coordinator in a test.\nReply briefly.", frames, false, nil)
+	var names []string
+	for _, tl := range ask(a, "t1", map[string]any{"type": "get_active_tools"})["tools"].([]any) {
+		names = append(names, tl.(map[string]any)["name"].(string))
+	}
+	assert.ElementsMatch(t, []string{"todo"}, names)
+
+	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "Fix the login bug."})
+	a.until("agent_end", typeIs("agent_end"))
+	want := []string{"in_progress: Dispatch login fix", "pending: Review its report"}
+	assert.Equal(t, want, todos(a, "s1"))
+	time.Sleep(2 * time.Second)
+	assert.False(t, reminded.Load(), "有未完成的待办也不催它继续")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, ctl.Call(ctx, "agent.stop", apigen.LinkCtlAgentStopParams{ThreadID: coordThread, GraceSeconds: 10}, nil))
+	a, _ = e.startCoordinator(ctl, files, "You are the Oryn coordinator in a test.\nReply briefly.", frames, false, nil)
+	assert.Equal(t, want, todos(a, "s2"), "重启后从会话恢复")
+
+	ask(a, "c1", map[string]any{"type": "clear_context"})
+	t.Logf("clear_context 之后的待办：%v", todos(a, "s3"))
 }
 
 // 无网络命名空间时，保留的监听应跨暂停和唤醒交给子进程，不能当作端口冲突，也不能在换代间释放。

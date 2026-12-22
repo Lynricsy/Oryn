@@ -2,9 +2,9 @@
 // 以及协调动作的审计记录。协调对话本身是 threads 表里的线程（kind = space | assistant），跑在内置 provider @host
 // 的协调 orb 上（控制面宿主上受沙箱约束的 orynd coordinator-host）。
 //
-// 主人的决定：协调者动任意工作线程不设闸门，靠不可信内容包裹、来源头行与审计记录兜底；唯一的结构规则是
-// 宿主工具的目标必须是工作线程（协调对话之间不能互相操作，防止成环），限速只作失控保护。orb 内 agent 不在
-// 这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
+// 主人的决定：全局助手可以动任意工作线程；Space 协调者只能动本 Space 与 Space 所属项目的线程（spacescope.go）。
+// 范围之内不设闸门，靠不可信内容包裹、来源头行与审计记录兜底；宿主工具的目标必须是工作线程（协调对话之间不能
+// 互相操作，防止成环），限速只作失控保护。orb 内 agent 不在这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
 // 只能改自己线程的定时。
 package coord
 
@@ -51,6 +51,8 @@ type Config struct {
 	Watching func(threadID string) bool
 	// OpenInApp 向主人最近活跃的连接投递站内引用，返回是否已入队。
 	OpenInApp func(ref, id string) bool
+	// SpaceNotesChanged 在 Space 的任一份笔记写入后调用（推送 space_notes.changed）；可为 nil。
+	SpaceNotesChanged func(spaceID string)
 	// Model 是协调对话的默认模型（coordinator.model，"provider/id"；空 = omp 配置的默认模型）。
 	Model string
 	// PublicURL 用于线程链接（<public_url>/t/<id>）。
@@ -80,6 +82,10 @@ type Scheduler interface {
 	// BotArchived / BotUnarchived 暂停与恢复 Bot 的定时与它主线上的提醒（M44 D2；mainThreadID 空 = 没有主线）。
 	BotArchived(ctx context.Context, botID, mainThreadID string) error
 	BotUnarchived(ctx context.Context, botID, mainThreadID string) error
+	// ScopeChanged 在线程或 Space 的归属变化后暂停 Space 协调者设在范围外线程上的定时。
+	ScopeChanged(ctx context.Context)
+	// CoordinatorSpaceOf 返回定义线程内定时的协调者所属的 Space（"" = 不是协调者设的）。
+	CoordinatorSpaceOf(ctx context.Context, id string) (string, error)
 }
 
 // 错误码（REST 与宿主工具共用；工具结果的文本以错误码开头）。
@@ -195,6 +201,8 @@ type Service struct {
 	// readChat / readVault 是 Space 协调者读线程内容时按值脱敏的取值来源（SetReadSecrets 设置，redaction.go）。
 	readChat  ThreadSecretSource
 	readVault VaultSource
+	// questionsChanged 广播某个对话的提问卡变了（questions.go，SetQuestionsChanged 设置）；nil = 不通知。
+	questionsChanged func(threadID string)
 	// attn 是 M48 现场聚合的变化通知（attention.go）。
 	attn attentionState
 	// titles 是主线回合标题的模型入口与在跑的生成者（turntitle.go）。
@@ -328,6 +336,7 @@ func (s *Service) Run(ctx context.Context) {
 		go s.keepWarmLoop(ctx)
 	}
 	s.expireConfirmations(ctx)
+	s.dropExpiredSealed(ctx)
 	s.restoreConfirmations(ctx)
 	s.restoreGateQueue(ctx)
 	s.interruptIntents(ctx)
@@ -336,6 +345,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimIntents(ctx)
 	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
+	s.questionTick(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
 	if s.afterStartup != nil {
@@ -353,16 +363,19 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
+			s.questionTick(ctx)
 		case <-trim.C:
 			s.trimActions(ctx)
 			s.trimIntents(ctx)
 			s.trimReplyGrants(ctx)
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
+			s.dropExpiredSealed(ctx)
 		case <-inbox.C:
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.questionTick(ctx)
 			s.flushItemMail(ctx)
 			s.watchdog(ctx)
 			s.roomSweep(ctx)

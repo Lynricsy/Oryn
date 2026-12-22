@@ -100,6 +100,9 @@ func (r egressResolver) MCPAccess(ctx context.Context, caller egress.MCPCaller, 
 // ErrMCPServerGone 表示重放时主人已删除或关掉了那个 MCP 服务器（或协调宿主不在）。
 var ErrMCPServerGone = errors.New("the MCP server is no longer configured for the assistant")
 
+// ErrMCPToolFailed 表示工具自报失败（isError）；说明在结果文本里。
+var ErrMCPToolFailed = errors.New("the tool reported an error")
+
 // ReplayMCP 重放一次主人在卡上批准的 MCP 工具调用（M42 D4）：request 是 MCPReplay；上游地址与凭据按重放时协调宿主的
 // 出站策略、以服务器名重新解析（路由键可能已变）。返回结果文本（截断由调用方做）；工具自报失败（isError）时同时返回
 // 结果文本与错误。
@@ -164,7 +167,7 @@ func CallMCP(ctx context.Context, rt egress.MCPRoute, body json.RawMessage) (str
 	}
 	text, isErr := mcpResultText(res)
 	if isErr {
-		return text, errors.New("the tool reported an error")
+		return text, ErrMCPToolFailed
 	}
 	return text, nil
 }

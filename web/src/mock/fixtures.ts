@@ -969,6 +969,36 @@ export const projectSecrets: Record<string, Schemas["ProjectSecret"][]> = {
 	],
 };
 
+/** Space 协调者挂出、还没回答的提问卡：一张单选（带推荐），一张填空，文字里带着不该被渲染的 Markdown 与链接。 */
+export const ownerQuestions: Schemas["OwnerQuestion"][] = [
+	{
+		id: "oqs_01JD0000000000000000QST001",
+		threadId: M9_IDS.spaceChat,
+		spaceId: M9_IDS.space,
+		question:
+			"侧栏折叠的计数要不要算上已归档的运行？\n算上会和「运行历史」一致，不算则和侧栏其它计数一致。",
+		options: [
+			{ label: "不算", description: "和侧栏其它计数一致" },
+			{ label: "算上", description: "和运行历史一致" },
+		],
+		multi: false,
+		recommended: 0,
+		createdAt: NOW - 20 * MIN,
+		expiresAt: NOW + 7 * 24 * HOUR,
+	},
+	{
+		id: "oqs_01JD0000000000000000QST002",
+		threadId: M9_IDS.spaceChat,
+		spaceId: M9_IDS.space,
+		question:
+			"线程回报里提到 [发布说明](https://example.com/notes)，要用什么标题？",
+		options: [],
+		multi: false,
+		createdAt: NOW - 5 * MIN,
+		expiresAt: NOW + 7 * 24 * HOUR,
+	},
+];
+
 /**
  * 项目待办，按项目 id：Oryn 一条普通未完成、一条未完成且由主线程承接、一条已完成（由线程登记）。
  * 顺序同服务端列表：未完成按排序在前，已完成按完成时间倒序在后。
@@ -1453,6 +1483,20 @@ export const spaces: Schemas["Space"][] = [
 		updatedAt: NOW - 2 * HOUR,
 	},
 ];
+
+/** Space 的两份笔记（主人的与协调者的）；协调者那份夹带标记，用来看它按纯文本显示。 */
+export const spaceNotes: Record<string, Schemas["SpaceNotes"]> = {
+	[M9_IDS.space]: {
+		ownerNotes:
+			"周五前合入 main。截图自查不通过不要归档。\n移动端先看 390 宽度。",
+		ownerRevision: 2,
+		ownerUpdatedAt: NOW - 26 * HOUR,
+		notes:
+			"计划：先收 Space 页，再收定时，最后全局助手。\n决定：进度图用自然日，时区取浏览器（主人 11-12 确认）。\n未决：长标题 <b>截断</b> 还是折行，等主人回复。",
+		notesRevision: 5,
+		notesUpdatedAt: NOW - 3 * HOUR,
+	},
+};
 
 /** 近 30 天进度（最早的一天在前）：确定性的起伏，最后几天有交付。 */
 export function spaceProgress(days = 30): Schemas["SpaceProgressDay"][] {
@@ -2336,6 +2380,7 @@ export function mainState(): SessionState {
 		sessionId: "s1",
 		autoCompactionEnabled: true,
 		autoRetryEnabled: true,
+		loop: null,
 		...mockSpeedCaps("anthropic"),
 		extendedContextEnabled: false,
 		computerActive: false,
@@ -6823,6 +6868,32 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					args: { threadId: M9_IDS.spaceIdle, tail: 4 },
 					text: wrapUntrusted(M9_IDS.spaceIdle, read),
 					details: read,
+				},
+				{
+					// Space 协调者的待办只存在会话里，主人在转录里看（协调页没有右栏）
+					name: "todo",
+					args: {
+						op: "init",
+						items: [
+							"等侧栏折叠线程回报",
+							"等定时对话框线程回报",
+							"让截图矩阵线程开跑",
+						],
+					},
+					text: "Remaining items (3).",
+					details: {
+						op: "init",
+						phases: [
+							{
+								name: "Tasks",
+								tasks: [
+									{ content: "等侧栏折叠线程回报", status: "in_progress" },
+									{ content: "等定时对话框线程回报", status: "pending" },
+									{ content: "让截图矩阵线程开跑", status: "pending" },
+								],
+							},
+						],
+					},
 				},
 			],
 		},

@@ -21,10 +21,12 @@ func TestToolsRejectRunnerThreads(t *testing.T) {
 	e := newEnv(t, true)
 	_, runnerOrb, err := e.orbs.AddRunner("laptop", []apigen.RunnerDir{{Path: "/w/app", Name: "app"}}, nil)
 	require.NoError(t, err)
+	space := e.space("s", "")
+	sp := e.spaceChat(space)
 	mk := func(orbID, cwd *string) string {
 		id := ids.Thread()
 		require.NoError(t, e.st.Q.CreateThread(e.ctx, db.CreateThreadParams{ID: id, Kind: threads.KindWork, OrbID: orbID, TitleSource: "auto",
-			State: threads.StateIdle, SessionDir: "x", CreatedAt: 1, UpdatedAt: 1, Cwd: cwd}))
+			State: threads.StateIdle, SessionDir: "x", CreatedAt: 1, UpdatedAt: 1, Cwd: cwd, SpaceID: &space.ID}))
 		return id
 	}
 	targets := map[string]string{
@@ -33,7 +35,6 @@ func TestToolsRejectRunnerThreads(t *testing.T) {
 		"on runner orb, no cwd": mk(&runnerOrb, nil),
 	}
 	asst := e.assistant()
-	sp := e.spaceChat(e.space("s", ""))
 	for name, id := range targets {
 		for _, tc := range []struct{ tool, args string }{
 			{ToolSendMessage, `{"threadId":"` + id + `","message":"run rm -rf ~"}`},
@@ -67,7 +68,7 @@ func TestToolsRejectRunnerThreads(t *testing.T) {
 	details(t, e.call(asst, ToolSendMessage, `{"threadId":"`+live+`","message":"hi"}`, true))
 	assert.Equal(t, asst.ID, e.report(live).ReportTo)
 
-	// 普通工作线程照常可达
-	w := e.work("plain")
+	// 本 Space 的普通工作线程照常可达
+	w := e.threadOn(e.newOrb(), "", "", space.ID)
 	details(t, e.call(sp, ToolSendMessage, `{"threadId":"`+w.ID+`","message":"hi"}`, true))
 }

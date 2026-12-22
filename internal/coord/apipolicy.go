@@ -190,9 +190,14 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
 
 	// spaces
-	set("spaces", opRead, none, "listSpaces", "getSpace", "getSpaceProgress")
+	set("spaces", opRead, none, "listSpaces", "getSpace", "getSpaceProgress", "getSpaceNotes")
+	// 主人的笔记以指令身份进协调者的系统提示词；清空协调者的笔记会抹掉它的记录
+	set("spaces", opDeny, deny("only the owner edits their Space notes and clears the coordinator's, on the Space page"),
+		"putSpaceOwnerNotes", "clearSpaceAgentNotes")
 	set("spaces", opWrite, none, "createSpace", "updateSpace")
 	set("spaces", opConfirm, none, "deleteSpace")
+	set("spaces", opRead, none, "listOwnerQuestions")
+	set("spaces", opDeny, deny(denyHuman), "answerOwnerQuestion", "dismissOwnerQuestion")
 
 	// assistant
 	set("assistant", opRead, none, "listAssistantMcpServers", "getAssistantMain", "getAssistantNotes", "getAssistantComputer",
@@ -392,7 +397,7 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// github
 	set("github", opRead, none, "getGitHubStatus", "listGitHubRepos", "listGitHubHooks", "listGitHubAudit", "listGitHubTasks",
-		"listGitHubPresets", "listGitHubTriggers", "listGitHubRefs")
+		"listGitHubPresets", "listGitHubTriggers", "listGitHubRefs", "getThreadPullDetail", "getThreadPullJobLog")
 	set("github", opWrite, none, "cleanupGitHubTask")
 	// 分诊与重放把外部 issue / 投递交给触发规则开线程处理；触发规则决定以后对哪些外部事件动手
 	set("github", opWrite, review, "triageGitHubIssue", "replayGitHubDelivery")

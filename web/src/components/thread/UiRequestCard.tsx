@@ -24,6 +24,7 @@ import {
 	DESKTOP_ASK_SKIP,
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
+import { useFocusUnlessTyping } from "../../lib/focus";
 import { parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import type {
@@ -40,7 +41,7 @@ import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
 import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
@@ -310,6 +311,7 @@ function InputBody({
 }) {
 	const { t } = useTranslation();
 	const [value, setValue] = useState("");
+	const field = useFocusUnlessTyping<HTMLInputElement>();
 	const submit = () => {
 		if (!value && !req.allowEmpty) return;
 		answer({ type: "extension_ui_response", id: req.id, value });
@@ -323,7 +325,7 @@ function InputBody({
 			}}
 		>
 			<TextInput
-				autoFocus
+				ref={field}
 				type={req.secret ? "password" : "text"}
 				placeholder={req.placeholder}
 				value={value}
@@ -349,11 +351,12 @@ function EditorBody({
 }) {
 	const { t } = useTranslation();
 	const [value, setValue] = useState(req.prefill ?? "");
+	const field = useFocusUnlessTyping<HTMLTextAreaElement>();
 	return (
 		<div className="flex flex-col gap-2">
 			<TextArea
 				rows={8}
-				autoFocus
+				ref={field}
 				value={value}
 				onChange={(e) => setValue(e.target.value)}
 			/>
@@ -482,6 +485,50 @@ export function TitleDetail({ head, text }: { head: string; text: string }) {
 	);
 }
 
+/** 输入坞里待答卡片的外框：图标 + 标题 + 右侧操作的标题栏，下面是正文。Space 协调者的提问卡也用它。 */
+export function RequestFrame({
+	head,
+	icon = "message",
+	prominent = false,
+	actions,
+	children,
+	...rest
+}: {
+	head: string;
+	icon?: IconName;
+	/** 需要格外留意的守门人卡 */
+	prominent?: boolean;
+	actions: ReactNode;
+	children: ReactNode;
+	"data-testid"?: string;
+}): ReactNode {
+	return (
+		<div
+			{...rest}
+			role="dialog"
+			aria-label={head}
+			data-gate-prominent={prominent ? "" : undefined}
+			className="flex max-h-[58dvh] flex-col overflow-hidden"
+		>
+			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
+				<span
+					className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-warn/15 text-warn-ink" : "bg-accent-soft text-accent"}`}
+				>
+					<Icon name={icon} size={12} weight="fill" />
+				</span>
+				<h3
+					className="min-w-0 flex-1 truncate font-medium text-fg text-sm"
+					title={head}
+				>
+					{head}
+				</h3>
+				{actions}
+			</div>
+			{children}
+		</div>
+	);
+}
+
 export function UiRequestCard({
 	threadId,
 	req,
@@ -579,63 +626,49 @@ export function UiRequestCard({
 				)
 			: requestHeading(req, t);
 	return (
-		<div
-			role="dialog"
-			aria-label={head}
-			data-gate-prominent={gate?.prominent ? "" : undefined}
-			className="flex max-h-[58dvh] flex-col overflow-hidden"
+		<RequestFrame
+			head={head}
+			prominent={gate?.prominent}
+			icon={
+				gate
+					? gate.prominent
+						? "octagonAlert"
+						: "shield"
+					: desk
+						? "monitor"
+						: "message"
+			}
+			actions={
+				<>
+					{queued > 0 && (
+						<span className="text-faint text-xs tabular-nums">
+							{t("ui.moreQueued", { count: queued })}
+						</span>
+					)}
+					{left !== null && (
+						<Badge icon="timer" tone={left <= 10 ? "warn" : "neutral"}>
+							{t("ui.timeLeft", { s: left })}
+						</Badge>
+					)}
+					{/* 守门人卡的「拒绝」就是取消的效果，不再另给「忽略」 */}
+					{!ownLayout && (
+						<Button
+							size="sm"
+							variant="ghost"
+							onClick={() =>
+								answer({
+									type: "extension_ui_response",
+									id: req.id,
+									cancelled: true,
+								})
+							}
+						>
+							{t("common.dismiss")}
+						</Button>
+					)}
+				</>
+			}
 		>
-			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
-				<span
-					className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${gate?.prominent ? "bg-warn/15 text-warn-ink" : "bg-accent-soft text-accent"}`}
-				>
-					<Icon
-						name={
-							gate
-								? gate.prominent
-									? "octagonAlert"
-									: "shield"
-								: desk
-									? "monitor"
-									: "message"
-						}
-						size={12}
-						weight="fill"
-					/>
-				</span>
-				<h3
-					className="min-w-0 flex-1 truncate font-medium text-fg text-sm"
-					title={head}
-				>
-					{head}
-				</h3>
-				{queued > 0 && (
-					<span className="text-faint text-xs tabular-nums">
-						{t("ui.moreQueued", { count: queued })}
-					</span>
-				)}
-				{left !== null && (
-					<Badge icon="timer" tone={left <= 10 ? "warn" : "neutral"}>
-						{t("ui.timeLeft", { s: left })}
-					</Badge>
-				)}
-				{/* 守门人卡的「拒绝」就是取消的效果，不再另给「忽略」 */}
-				{!ownLayout && (
-					<Button
-						size="sm"
-						variant="ghost"
-						onClick={() =>
-							answer({
-								type: "extension_ui_response",
-								id: req.id,
-								cancelled: true,
-							})
-						}
-					>
-						{t("common.dismiss")}
-					</Button>
-				)}
-			</div>
 			{ownLayout || stepped ? (
 				body
 			) : (
@@ -644,6 +677,6 @@ export function UiRequestCard({
 					{body}
 				</div>
 			)}
-		</div>
+		</RequestFrame>
 	);
 }

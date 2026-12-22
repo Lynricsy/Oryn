@@ -58,6 +58,11 @@ func (s *Service) push(e repEvent) {
 	e.seq = s.seq
 	s.events = append(s.events, e)
 	s.mu.Unlock()
+	s.kick()
+}
+
+// kick 让 Run 立即走一轮；已有一次待处理的唤醒时合并。
+func (s *Service) kick() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -321,8 +326,10 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 }
 
 // deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
-// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
-// 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
+// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。目标线程已离开回报对象（Space 协调者）的范围时改走
+// reportOutOfScope，不判断脱敏。脱敏用的密钥暂时读不到时同样退避；解不开或重投次数用尽时送出不带正文的状态回报。
+// 回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条
+// 回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
 // （回报对象是 Space 协调者时）并截断，调用方传原文。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
 	drop := func(why string) {
@@ -334,29 +341,46 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		drop("report target archived or gone")
 		return
 	}
-	if !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
-		drop("report rate limit")
-		return
-	}
 	t, err := s.st.Q.GetThread(ctx, r.ThreadID)
 	if err != nil {
 		drop("thread gone")
 		return
 	}
-	red, err := s.readRedactor(ctx, to, t.ID)
+	// 先判断范围，再取正文与脱敏：线程可能在登记之后离开了 Space
+	covered, err := s.reportCovered(ctx, to, t)
 	if err != nil {
+		slog.Warn("coord: 判断回报是否在 Space 的范围内失败", "thread", t.ID, "reportTo", to.ID, "err", err)
 		if final {
 			s.deferReport(ctx, r, err)
 		}
 		return
 	}
-	if readReply {
-		if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
-			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
-		}
+	if !covered {
+		s.reportOutOfScope(ctx, r, final)
+		return
 	}
-	body.Title = t.Title
-	body = body.redacted(red)
+	if !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
+		drop("report rate limit")
+		return
+	}
+	red, err := s.readRedactor(ctx, to, t.ID)
+	switch {
+	case err != nil && final && !errors.Is(err, errSecretUnreadable) && r.Attempts+1 < reportMaxAttempts:
+		s.deferReport(ctx, r, err)
+		return
+	case err != nil:
+		// 重试没有用（密钥解不开）、重投次数用尽，或这次回报不会重投（等输入）：照样告诉对方状态，不悄悄丢掉。标题、
+		// 错误与问题都可能含密钥，一律不带，换成原因与怎样拿到正文
+		body = reportBody{Outcome: body.Outcome, Error: errMessage(err) + withheldHint}
+	default:
+		if readReply {
+			if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
+				slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
+			}
+		}
+		body.Title = t.Title
+		body = body.redacted(red)
+	}
 	body.Reply, body.Question = truncRunes(body.Reply, maxReportRunes), truncRunes(body.Question, maxReportRunes)
 	body.LinkedItems = s.linkedItems(ctx, t.ID)
 	text := reportText(t.ID, r.Gen, state, body)
@@ -377,10 +401,16 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		}
 		return
 	}
+	if to.Kind == threads.KindSpace {
+		s.forgetScopeNotice(ctx, t.ID, to.ID)
+	}
 	if s.sentReport != nil {
 		s.sentReport(r.ReportTo, text)
 	}
 }
+
+// withheldHint 接在不带正文的回报的原因之后。
+const withheldHint = ". This report therefore has no title, reply or error text; once that is fixed, use read_thread to read what the thread said"
 
 // autoDeliverFn 是回报与恢复提示的投递入口（测试可替换以模拟投递失败与应答）。
 func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
@@ -480,9 +510,13 @@ func (s *Service) linkedItems(ctx context.Context, threadID string) []int64 {
 	return out
 }
 
-// redacted 返回文本字段都脱敏后的正文。
+// redacted 返回给 Space 协调者的正文：文本字段都脱敏，标题去掉 Nerd 字形图标。red 为 nil（其它回报对象）时原样返回：
+// 标题上的图标 Web 要用。
 func (b reportBody) redacted(red *redact.Redactor) reportBody {
-	b.Title, b.Reply, b.Error, b.Question = red.Text(b.Title), red.Text(b.Reply), red.Text(b.Error), red.Text(b.Question)
+	if red == nil {
+		return b
+	}
+	b.Title, b.Reply, b.Error, b.Question = readTitle(red, b.Title), red.Text(b.Reply), red.Text(b.Error), red.Text(b.Question)
 	return b
 }
 
