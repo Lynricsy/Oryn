@@ -18,6 +18,7 @@ import {
 	useUpdateSshHost,
 } from "../../../../api/ssh-queries";
 import { FileBrowser } from "../../../../components/files/FileBrowser";
+import { UnreadableNote } from "../../../../components/settings/UnreadableNote";
 import { Badge } from "../../../../components/ui/data";
 import { Icon } from "../../../../components/ui/icons";
 import {
@@ -152,6 +153,7 @@ function HostRow({
 			}
 			meta={
 				<>
+					<UnreadableNote show={host.passwordUnreadable} />
 					<span className="font-mono text-xs">{sshTarget(host)}</span>
 					{jumpName && <span>{t("sshPage.row.via", { name: jumpName })}</span>}
 					{host.description && (

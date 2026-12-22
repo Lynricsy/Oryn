@@ -11690,6 +11690,9 @@ type ChatSecret struct {
 	// ThreadID `scope = thread` 时绑定的线程；尚未绑定时省略
 	ThreadID *ThreadID `json:"threadId,omitempty"`
 
+	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	Unreadable *bool `json:"unreadable,omitempty"`
+
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 }
@@ -18717,6 +18720,9 @@ type ProjectSecret struct {
 	// Secret true = 保存后不可读（不给 `value`）；false = 普通环境变量
 	Secret bool `json:"secret"`
 
+	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	Unreadable *bool `json:"unreadable,omitempty"`
+
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 
@@ -20828,6 +20834,9 @@ type SecretMeta struct {
 	Mode SecretMode `json:"mode"`
 	Name string     `json:"name"`
 
+	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	Unreadable *bool `json:"unreadable,omitempty"`
+
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 }
@@ -21146,7 +21155,10 @@ type SSHHost struct {
 
 	// Name orb 内的主机名与 `ssh <名字>` 别名
 	Name string `json:"name"`
-	Port int    `json:"port"`
+
+	// PasswordUnreadable 登录密码为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
+	PasswordUnreadable *bool `json:"passwordUnreadable,omitempty"`
+	Port               int   `json:"port"`
 
 	// ProjectID 缺省 = 全局主机
 	ProjectID *ProjectID `json:"projectId,omitempty"`

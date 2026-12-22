@@ -22,6 +22,7 @@ import {
 	putProjectSecret,
 	useProjectSecrets,
 } from "../../../api/project-secrets-queries";
+import { UnreadableNote } from "../../../components/settings/UnreadableNote";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Badge, Card, ListRow } from "../../../components/ui/data";
 import {
@@ -468,6 +469,7 @@ function SecretRow({
 				}
 				meta={
 					<>
+						<UnreadableNote show={s.unreadable} />
 						{s.secret ? (
 							<>
 								<span title={t("projectSecrets.hidden")}>

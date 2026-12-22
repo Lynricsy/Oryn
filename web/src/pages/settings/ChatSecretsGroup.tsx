@@ -12,6 +12,7 @@ import {
 	deleteChatSecret,
 	useChatSecrets,
 } from "../../api/chat-secret-queries";
+import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge, Card, ListRow } from "../../components/ui/data";
 import {
@@ -76,6 +77,7 @@ function ChatSecretRow({
 	);
 	const meta = (
 		<>
+			<UnreadableNote show={s.unreadable} />
 			<span>{t("chatSecrets.length", { count: s.length })}</span>
 			<span>{formatRelative(s.updatedAt)}</span>
 		</>
