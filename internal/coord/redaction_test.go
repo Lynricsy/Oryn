@@ -2,16 +2,22 @@ package coord
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -20,24 +26,34 @@ import (
 // 合成凭据：一个按对话密钥登记，一个在密钥库里，一个只能按格式认出。
 const (
 	fakeChatSecret  = "Zq7-synthetic-chat-91xKd"
+	fakeNamedSecret = "Hv3-synthetic-named-27pQs"
 	fakeVaultSecret = "synthetic-vault-55TtRr"
 	fakeFormat      = "ghp_A1b2C3d4E5f6A1b2C3d4E5f6A1b2C3d4E5f6"
-	fakeAll         = fakeChatSecret + " " + fakeVaultSecret + " " + fakeFormat
+	// fakeShared 是不属于某条线程的几种；fakeAll 另加目标线程自己的对话密钥
+	fakeShared = fakeNamedSecret + " " + fakeVaultSecret + " " + fakeFormat
+	fakeAll    = fakeChatSecret + " " + fakeShared
+	// untrustedMark 出现在线程标题、正文、定时名称与提示词里：带着它的结果必须有不可信包裹。
+	untrustedMark = "untrusted-mark"
 )
 
 type fakeReadSecrets struct {
-	thread string
-	err    error
+	thread  string
+	threads map[string]bool // 引用过 fakeChatSecret 的线程；thread 是只有一条时的写法
+	err     error
 }
 
 func (f fakeReadSecrets) ThreadSecretsStrict(_ context.Context, id string) ([]secrets.ChatValue, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if id != f.thread {
+	if id != f.thread && !f.threads[id] {
 		return nil, nil
 	}
 	return []secrets.ChatValue{{ID: "deploy", Value: fakeChatSecret}}, nil
+}
+
+func (f fakeReadSecrets) NamedStrict(context.Context) ([]secrets.ChatValue, error) {
+	return []secrets.ChatValue{{ID: "other-project", Value: fakeNamedSecret}}, f.err
 }
 
 func (f fakeReadSecrets) AllStrict(context.Context) (map[string]string, error) {
@@ -54,72 +70,266 @@ func (e *env) spaceWork(chat apigen.Thread) apigen.Thread {
 
 func assertNoSecrets(t *testing.T, text, where string) {
 	t.Helper()
-	for _, s := range []string{fakeChatSecret, fakeVaultSecret, fakeFormat} {
+	for _, s := range []string{fakeChatSecret, fakeNamedSecret, fakeVaultSecret, fakeFormat} {
 		assert.NotContains(t, text, s, where)
 	}
 }
 
-// spaceTools 登记 Space 协调者的每个工具。read 为真的会返回线程内容，以 args（<T> 换成目标线程 id）调用时必须经过脱敏。
-// 新增工具必须在这里登记：返回线程内容的写上能触发读取的参数。
-var spaceTools = map[string]struct {
-	read bool
+// toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
+// 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀。
+type toolCase struct {
 	args string
-}{
-	ToolListThreads:   {read: true, args: `{}`},
-	ToolReadThread:    {read: true, args: `{"threadId":"<T>"}`},
-	ToolListSchedules: {read: true, args: `{}`},
-	ToolGetStats:      {read: true, args: `{"kind":"usage","groupBy":"thread"}`},
-	ToolCreateThread:  {},
-	ToolSendMessage:   {},
-	ToolArchiveThread: {},
-	ToolSetSchedule:   {},
-	ToolListProjects:  {},
-	ToolListModels:    {},
+	// code 非空时调用必须失败，且错误以它开头。
+	code string
+	// masked 要求结果里出现 [REDACTED:：证明这次调用真的碰到了凭据，不是空跑。
+	masked bool
+	// models 替换模型目录。
+	models ModelCatalog
 }
 
-func TestSpaceReadToolsRedact(t *testing.T) {
-	e := newEnv(t, true)
-	chat := e.spaceChat(e.space("s", ""))
-	target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID, Title: "t " + fakeAll})
-	require.NoError(t, err)
-	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
-	u := e.entry(target.ID, "", "user", "use "+fakeAll, "", "", 1)
-	e.entry(target.ID, u, "assistant", "done "+fakeAll, "stop", "", 2)
-	args, _ := json.Marshal(map[string]any{"action": "set", "threadId": target.ID, "kind": "every", "every": "1h", "prompt": "go " + fakeVaultSecret + " " + fakeFormat})
-	details(t, e.call(chat, ToolSetSchedule, string(args), true))
+// spaceTools 登记对 Space 协调者每个工具的调用。所有调用的返回与错误一律检查，没有「不返回线程内容所以不查」的工具；新增
+// 工具没有登记成功的调用、或从未走到错误，TestSpaceToolsNeverLeak 就失败。
+var spaceTools = map[string][]toolCase{
+	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolReadThread: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<T>","seq":2}`, masked: true},
+		{args: `{"threadId":"<T>","offset":5}`, code: CodeInvalid}, {args: `{"threadId":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolListSchedules: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true},
+		{args: `{"scope":1}`, code: CodeInvalid}},
+	ToolGetStats: {
+		{args: `{"kind":"usage","groupBy":"thread"}`, masked: true},
+		{args: `{"kind":"usage","groupBy":"thread","series":"day"}`, masked: true},
+		{args: `{"kind":"usage","groupBy":"model","thread":"<T>"}`},
+		{args: `{"kind":"usage","groupBy":"project"}`}, {args: `{"kind":"tools"}`}, {args: `{"kind":"output","groupBy":"project"}`},
+		{args: `{"project":"<E>"}`, code: CodeNotFound, masked: true},
+	},
+	ToolCreateThread: {{args: `{"prompt":"go"}`}, {args: `{"prompt":"go","title":"<V> <E>"}`}, {args: `{"prompt":"go","project":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolSendMessage:  {{args: `{"threadId":"<T>","message":"go"}`}, {args: `{"threadId":"<E>","message":"go"}`, code: CodeNotFound, masked: true}},
+	ToolArchiveThread: {{args: `{"threadId":"<T>"}`}, {args: `{"threadId":"<T>","outcome":"shipped"}`},
+		{args: `{"threadId":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolSetSchedule: {
+		{args: `{"action":"pause","threadId":"<T>"}`}, {args: `{"action":"resume","threadId":"<T>"}`},
+		{args: `{"action":"pause","scheduleId":"<S>"}`}, {args: `{"action":"resume","scheduleId":"<S>"}`}, {args: `{"action":"delete","scheduleId":"<S>"}`},
+		{args: `{"action":"pause","scheduleId":"<N>"}`}, {args: `{"action":"resume","scheduleId":"<N>"}`}, {args: `{"action":"delete","scheduleId":"<N>"}`},
+		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"2h","prompt":"p"}`},
+		{args: `{"action":"set","threadId":"<T>","name":"<V>","kind":"every","every":"2h","prompt":"<V> <E>"}`},
+		{args: `{"action":"set","mode":"new_thread","name":"<V> <U>","kind":"every","every":"2h","prompt":"<V> <E>"}`},
+		{args: `{"action":"pause","scheduleId":"<E>"}`, code: schedule.CodeScheduleNotFound},
+		{args: `{"action":"pause","threadId":"<E>"}`, code: CodeNotFound, masked: true},
+		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"<V>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
+		{args: `{"action":"set","mode":"new_thread","name":"x","kind":"every","every":"1h","timezone":"<E>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
+	},
+	ToolListProjects: {{args: `{}`, masked: true}},
+	ToolListModels: {
+		{args: `{}`, masked: true, models: leakyModels{}},
+		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
+	},
+}
 
+// leakyModels 是名称或错误里带凭据的模型目录（与目标线程无关，所以不含它的对话密钥）。
+type leakyModels struct{ err error }
+
+func (m leakyModels) Models(context.Context) ([]ModelInfo, error) {
+	return []ModelInfo{{Provider: "p", ID: "m", Name: "model " + fakeShared}}, m.err
+}
+
+func (leakyModels) BundledAgents(context.Context) ([]agentcfg.AgentSpec, error) { return nil, nil }
+
+// leakySpace 是处处带着凭据的 Space；targets 是引用过 fakeChatSecret 的线程（协调者自己没有引用）。
+type leakySpace struct {
+	*env
+	chat    apigen.Thread
+	project string
+	targets map[string]bool
+}
+
+func newLeakySpace(t *testing.T) *leakySpace {
+	t.Helper()
+	l := &leakySpace{env: newEnv(t, true), project: ids.New("prj"), targets: map[string]bool{}}
+	repo := "https://user:" + fakeVaultSecret + "@git.example/x.git"
+	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
+	l.chat = l.spaceChat(l.space("s", l.project))
+	l.readable()
+	return l
+}
+
+// readable 让密钥读得出来。
+func (l *leakySpace) readable() {
+	l.c.SetReadSecrets(fakeReadSecrets{threads: l.targets}, fakeReadSecrets{})
+}
+
+// target 建一条标题与正文带凭据的线程、两种名称与提示词带凭据的定时与一条用量记录，返回 toolCase 占位的替换器。
+func (l *leakySpace) target() *strings.Replacer {
+	l.t.Helper()
+	text := untrustedMark + " " + fakeAll
+	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, Title: "t " + text})
+	require.NoError(l.t, err)
+	l.targets[w.ID] = true
+	uniq := w.ID[len(w.ID)-12:]
+	u := l.entry(w.ID, "", "user", "use "+text, "", "", 1)
+	l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
+	own, err := l.sched.PutForThread(l.ctx, w.ID, schedule.Input{Mode: "thread", Name: untrustedMark + " " + fakeChatSecret, Kind: "every", Every: "1h", Prompt: "go " + text}, "user")
+	require.NoError(l.t, err)
+	fresh, err := l.sched.Put(l.ctx, "", schedule.Input{Mode: "new_thread", SpaceID: *l.chat.SpaceID, ProjectID: l.project, Name: untrustedMark + " " + fakeNamedSecret + " " + uniq,
+		Kind: "every", Every: "1h", Prompt: "go " + untrustedMark + " " + fakeShared}, "user")
+	require.NoError(l.t, err)
+	_, err = l.st.Q.InsertUsageRecord(l.ctx, db.InsertUsageRecordParams{ThreadID: &w.ID, EntrySeq: 1, Ts: l.clk.Now().Add(-time.Minute).UnixMilli(),
+		Provider: "p", Model: "m", CostUsd: 1})
+	require.NoError(l.t, err)
+	return strings.NewReplacer("<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
+}
+
+func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
+	t.Helper()
+	d, err := json.Marshal(r.Details)
+	require.NoError(t, err)
+	assertNoSecrets(t, r.Text, where+" 的文本")
+	assertNoSecrets(t, string(d), where+" 的 details")
+	if strings.Contains(r.Text, untrustedMark) {
+		assert.True(t, strings.HasPrefix(r.Text, "<untrusted-thread-content"), "%s 带着线程内容却没有不可信包裹：%s", where, r.Text)
+	}
+}
+
+// Space 协调者的每个宿主工具，成功与失败都不能带出凭据；密钥读不出来时不能带出未核对的内容。
+func TestSpaceToolsNeverLeak(t *testing.T) {
 	seen := map[string]bool{}
 	for _, def := range ToolDefs(ToolSet{InSpace: true}) {
 		name := def["name"].(string)
 		seen[name] = true
-		tc, ok := spaceTools[name]
-		if !assert.True(t, ok, "%s 没有登记在 spaceTools：返回线程内容的工具必须先脱敏，并在这里登记", name) || !tc.read {
-			continue
-		}
-		r := e.call(chat, name, strings.ReplaceAll(tc.args, "<T>", target.ID), true)
-		require.False(t, r.IsError, "%s: %s", name, r.Text)
-		d, err := json.Marshal(r.Details)
-		require.NoError(t, err)
-		assertNoSecrets(t, r.Text, name+" 的文本")
-		assertNoSecrets(t, string(d), name+" 的 details")
-		if name != ToolGetStats { // 没有用量记录时统计里没有线程标题
-			assert.Contains(t, r.Text, "[REDACTED:", "%s 应当读到了含凭据的内容", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLeakySpace(t)
+			succeeded, failed := false, false
+			for _, tc := range spaceTools[name] {
+				for _, broken := range []bool{false, true} {
+					l.clk.Add(15 * time.Minute) // 不碰 set_schedule 的 10 分钟限速
+					repl := l.target()
+					l.readable()
+					l.c.SetModelCatalog(cmp.Or[ModelCatalog](tc.models, leakyModels{}))
+					where := name + " " + tc.args
+					if broken {
+						where += "（密钥读不出来）"
+						l.c.SetReadSecrets(fakeReadSecrets{err: errors.New("db closed")}, fakeReadSecrets{})
+					}
+					r := l.call(l.chat, name, repl.Replace(tc.args), true)
+					assertToolClean(t, r, where)
+					failed = failed || r.IsError
+					if broken {
+						assert.NotContains(t, r.Text, untrustedMark, where)
+						if tc.code != "" {
+							assert.True(t, strings.HasPrefix(r.Text, tc.code+":"), "%s 应当保留错误码：%s", where, r.Text)
+						}
+						continue
+					}
+					assert.Equal(t, tc.code != "", r.IsError, "%s: %s", where, r.Text)
+					assert.True(t, tc.code == "" || strings.HasPrefix(r.Text, tc.code+":"), "%s: %s", where, r.Text)
+					if tc.masked {
+						assert.Contains(t, r.Text, "[REDACTED:", "%s 应当碰到了凭据", where)
+					}
+					succeeded = succeeded || !r.IsError
+				}
+			}
+			assert.True(t, succeeded, "%s 在 spaceTools 里没有成功的调用", name)
+			assert.True(t, failed, "%s 在 spaceTools 里没有走到错误的调用", name)
+		})
 	}
 	for name := range spaceTools {
 		assert.True(t, seen[name], "%s 已不在 Space 的工具表里", name)
 	}
+}
 
-	for _, url := range []string{"thread://" + target.ID, "thread://"} {
-		r := e.readURI(e.row(chat.ID), url)
+// list_projects 给 Space 协调者的仓库地址不带用户名与密码（短密码按值、按格式都认不出来）；全局助手不变。
+func TestSpaceProjectRepoURLWithoutUserinfo(t *testing.T) {
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	want := map[string]any{}
+	for raw, clean := range map[string]any{
+		"https://user:pw@git.example/a.git": "https://git.example/a.git",
+		"https://user@git.example/b.git":    "https://git.example/b.git",
+		"https://git.example/c.git":         "https://git.example/c.git",
+		"git@git.example:d.git":             "git@git.example:d.git",
+		"https://user:pw@git.example:x/e":   nil, // 解析不了：不返回
+	} {
+		id := ids.New("prj")
+		require.NoError(t, e.st.Q.CreateProject(e.ctx, db.CreateProjectParams{ID: id, Name: id, RepoUrl: &raw, CreatedAt: 1, UpdatedAt: 1}))
+		want[id] = clean
+	}
+	r := e.call(chat, ToolListProjects, `{}`, true)
+	assert.True(t, strings.HasPrefix(r.Text, "<untrusted-thread-content"), r.Text)
+	got := map[string]any{}
+	for _, p := range details(t, r)["projects"].([]any) {
+		m := p.(map[string]any)
+		got[m["id"].(string)] = m["repoUrl"]
+	}
+	assert.Equal(t, want, got)
+	assert.Contains(t, e.call(e.assistant(), ToolListProjects, `{}`, true).Text, "user:pw@")
+}
+
+func TestSpaceThreadURIRedacts(t *testing.T) {
+	l := newLeakySpace(t)
+	target := l.target().Replace("<T>")
+	for _, url := range []string{"thread://" + target, "thread://"} {
+		r := l.readURI(l.row(l.chat.ID), url)
 		require.False(t, r.IsError, r.Content)
 		assertNoSecrets(t, r.Content, url)
 		assert.Contains(t, r.Content, "[REDACTED:deploy]", url)
 	}
 
 	// 全局助手不变
-	r := e.call(e.assistant(), ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
-	assert.Contains(t, r.Text, "done "+fakeAll)
+	r := l.call(l.assistant(), ToolReadThread, `{"threadId":"`+target+`"}`, true)
+	assert.Contains(t, r.Text, "done "+untrustedMark+" "+fakeAll)
+}
+
+// 命名密钥不看引用记录：线程与协调者都没引用过的（当前项目、别的项目、全局），以及 Space 换项目后旧项目的，都要遮住；
+// 协调者不能因此用上它们。
+func TestSpaceReadMasksUnreferencedNamedSecrets(t *testing.T) {
+	const former, current = "meadow.lantern.quartz.4471", "harbor.violet.copper.9023" // 合成值，按格式认不出来
+	e := newEnv(t, true)
+	oldPrj, newPrj := e.project("old"), e.project("new")
+	sp := e.space("s", oldPrj)
+	chat := e.spaceChat(sp)
+	target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", ProjectID: oldPrj, SpaceID: sp.ID, Title: "t " + former})
+	require.NoError(t, err)
+	cs := e.useChatSecrets()
+	e.c.SetReadSecrets(cs, nil)
+	// 同名密钥在两个项目里各有一个值；协调者在旧项目时引用过
+	id := e.refer(cs, chat, secrets.ChatCreate{Name: "deploy", Scope: secrets.ChatScopeProject, ProjectID: oldPrj, Value: former})
+	_, _, err = cs.Create(e.ctx, secrets.ChatCreate{Name: "deploy", Scope: secrets.ChatScopeProject, ProjectID: newPrj, Value: current})
+	require.NoError(t, err)
+	// 从没有人引用过的
+	values := []string{former, current}
+	for i, c := range []secrets.ChatCreate{
+		{Name: "unused-old", Scope: secrets.ChatScopeProject, ProjectID: oldPrj},
+		{Name: "unused-new", Scope: secrets.ChatScopeProject, ProjectID: newPrj},
+		{Name: "unused-global", Scope: secrets.ChatScopeGlobal},
+	} {
+		c.Value = "cobalt.meridian.fern.661" + strconv.Itoa(i)
+		_, _, err = cs.Create(e.ctx, c)
+		require.NoError(t, err)
+		values = append(values, c.Value)
+	}
+	e.entry(target.ID, "", "assistant", "body "+strings.Join(values, " "), "stop", "", 1)
+	e.exec(t, `UPDATE spaces SET project_id = ? WHERE id = ?`, newPrj, sp.ID)
+
+	for where, text := range map[string]string{
+		ToolReadThread:  e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
+		ToolListThreads: e.call(chat, ToolListThreads, `{}`, true).Text,
+		"thread://":     e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
+	} {
+		assert.Contains(t, text, "[REDACTED:deploy]", where)
+		for _, v := range values {
+			assert.NotContains(t, text, v, where)
+		}
+	}
+
+	// 只用于遮盖：读过之后，协调者名下仍只有它引用过的那一个，且解析到新项目的值
+	vals, err := cs.ThreadSecretsStrict(e.ctx, chat.ID)
+	require.NoError(t, err)
+	require.Len(t, vals, 1)
+	assert.Equal(t, id, vals[0].ID)
+	assert.Equal(t, current, vals[0].Value)
+	vals, err = cs.ThreadSecrets(e.ctx, chat.ID, []string{"unused-old"})
+	require.NoError(t, err)
+	assert.Len(t, vals, 1, "旧项目的密钥不能解析")
 }
 
 // 凭据跨在单条上限上：先截断再脱敏会留下认不出来的前半段。

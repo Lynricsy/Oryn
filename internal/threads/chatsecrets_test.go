@@ -35,6 +35,12 @@ func (f *fakeChatSecrets) ThreadSecrets(_ context.Context, _ string, mentions []
 	return f.vals, f.err
 }
 
+func (f *fakeChatSecrets) ThreadSecretsStrict(context.Context, string) ([]secrets.ChatValue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.vals, f.err
+}
+
 type registerFrame struct {
 	Type      string  `json:"type"`
 	ID        *string `json:"id"`
