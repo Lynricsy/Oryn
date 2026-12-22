@@ -95,6 +95,16 @@ Space 有两份笔记，分两个字段存，不能合并：
 
 转义只保证内容出不了数据段，不保证模型一定不受其影响；主人可以在 Space 页查看并清空它。
 
+## artifact（第一档）
+
+只开放三个读操作，范围限所属项目，规则见 [protocol.md「Space 协调者只读查看 artifact」](protocol.md#space-协调者只读查看-artifact)。写入、评论、公开与导入导出不开放：要改就派线程。
+
+artifact 没有比项目更细的可见性：「公开」设置只管对外链接，项目里的线程本来就能读全部内容，所以协调者看到的不比它们多。
+
+不经 `artifacts.Service.Call`：它先切页再返回，跨页的凭据事后认不出来。不能按源文本读的（图片、Office、二进制）不把字节交给模型，图片里的文字无法脱敏。
+
+评论锚点的文本在写入时就被客户端截断，凭据可能只剩一半，所以到上限的片段对 Space 协调者整个省略，写明「摘录可能被截断，已省略」，评论正文与位置照常返回。
+
 ## 协调宿主上的文件
 
 全局助手、各 Bot 与全部 Space 协调者跑在同一个协调宿主里：同一个系统账号、同一个 HOME，别的对话的转录与文件库都在里面。所以 Space 协调者的 omp 没有任何读写文件的途径，要读的东西都由控制面的宿主工具按范围给出：
@@ -107,6 +117,7 @@ Space 有两份笔记，分两个字段存，不能合并：
 | `/todo import`、`/todo export` | 控制面拒绝 |
 | 主人的附件 | `list_files`、`read_file`：只认本对话的与共享的文件，按 id，先脱敏再分页 |
 | 主人提及的 `thread://<id>` | `read_thread` |
+| 所属项目的 artifact | `list_artifacts`、`read_artifact`、`read_artifact_comments`：只读，按当前绑定的项目，先脱敏再分页 |
 
 覆盖层盖得过主人的 `config.yml`，由真实 omp 的 `TestRealOmpSpaceNoHostFiles` 核对。
 
@@ -121,5 +132,6 @@ Space 有两份笔记，分两个字段存，不能合并：
 | B | `read_thread_activity`、`get_thread_status`、`list_threads` 的 `detail`；回报写明续读位置与丢弃数（第一档） |
 | C | 看线程的产出：列文件、读文件、看 diff（第二档） |
 | D1 | Space 笔记（第三档） |
+| G3 | 只读查看所属项目的 artifact（第一档） |
 
 第二、三、四档的工具与范围收窄由各自的 PR 实现，本文只定边界。
