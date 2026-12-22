@@ -48,6 +48,8 @@ export interface ToolCallInput {
 	interrupted?: boolean;
 	/** 转入后台的任务此刻的状态（宿主合成，见 `ToolJobMark`）。 */
 	jobStatus?: ToolJobStatus;
+	/** 这次调用派出的后台任务里已有失败的（其余可能还在跑）。 */
+	jobFailed?: boolean;
 }
 
 /** 计数类读数；只出现这次调用有意义的项。 */
@@ -90,6 +92,8 @@ export interface ToolFacts {
 	/** 真实工具名：去掉 `computer_` 前缀，派发调用换成被调用的工具。 */
 	tool: string;
 	status: ToolCallStatus;
+	/** 还在后台跑，但其中已有任务失败：汇总时后台与失败各计一次。 */
+	partFailed?: boolean;
 	/** 这次调用要改的文件（取自参数，结果出来前就有；去重保序）。只读工具为空。 */
 	files: string[];
 	/**
@@ -289,6 +293,9 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 			return {
 				tool,
 				status,
+				...(status === "background" && input.jobFailed
+					? { partFailed: true }
+					: {}),
 				files: [],
 				changed: [],
 				counts: taskCounts(args, result, unwrap(input.partialResult)),
@@ -321,6 +328,7 @@ export function summarizeToolFacts(
 		else if (f.status === "error") sum.failed++;
 		else if (f.status === "interrupted") sum.interrupted++;
 		else if (f.status === "pending") sum.pending++;
+		if (f.partFailed) sum.failed++;
 		if (f.changed.length > 0) sum.edits++;
 		for (const p of f.changes?.map((c) => c.path) ?? f.changed)
 			if (!seen.has(p)) {

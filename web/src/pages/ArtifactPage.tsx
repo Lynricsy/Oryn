@@ -3,7 +3,7 @@
  * 带 `?history=1` 时直接打开版本历史（卡片菜单的「版本历史」）；带 `?v=N` 时先看那个历史版本。
  * 返回：站内有上一页就后退，否则（直接打开的链接）回首页。
  */
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
 	Navigate,
 	useLocation,
@@ -14,6 +14,7 @@ import {
 import { useMarkArtifactOpened } from "../api/artifact-queries";
 import { ArtifactViewer } from "../components/artifacts/ArtifactViewer";
 import { Sheet } from "../components/ui/data";
+import { useIntentKey } from "../lib/intent";
 import { useBreakpoint } from "../lib/viewport";
 
 export function ArtifactPage(): ReactNode {
@@ -27,6 +28,10 @@ function ArtifactScreen({ artifactId }: { artifactId: string }): ReactNode {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [sp] = useSearchParams();
+	// 记住最近一次显式打开：返回手势等 POP 会让意图 key 变回空，不能当成又打开了一次
+	const intentKey = useIntentKey();
+	const [openedKey, setOpenedKey] = useState(intentKey);
+	if (intentKey && intentKey !== openedKey) setOpenedKey(intentKey);
 	const { mutate: markOpened } = useMarkArtifactOpened();
 	useEffect(() => {
 		markOpened(artifactId);
@@ -43,6 +48,7 @@ function ArtifactScreen({ artifactId }: { artifactId: string }): ReactNode {
 				variant="page"
 				initialHistory={sp.get("history") === "1"}
 				initialVersion={version}
+				openedKey={openedKey}
 				onBack={() => (canGoBack ? navigate(-1) : navigate("/"))}
 			/>
 		</Sheet>

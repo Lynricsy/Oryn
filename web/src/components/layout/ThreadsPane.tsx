@@ -70,6 +70,7 @@ import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
+import { hoverCard } from "./hover-card/target";
 import {
 	CardGlyph,
 	CountPill,
@@ -342,6 +343,7 @@ function ThreadLink({
 			aria-current={anchor["aria-current"]}
 			onClick={anchor.onClick}
 			ref={ctxRef}
+			{...hoverCard("thread", thread.id)}
 			data-ctx-touch=""
 			data-busy={thread.state === "working" && thread.activity ? "" : undefined}
 			onPointerEnter={preloadThreadPage}
@@ -517,6 +519,7 @@ export const ThreadRow = memo(function ThreadRow({
 					center
 				>
 					<SubagentRow
+						threadId={thread.id}
 						threadPath={workThreadPath(thread)}
 						sub={sub}
 						depth={depth + 1}
@@ -558,10 +561,12 @@ const SUBAGENT_GAP = 10;
  * 链接的 textContent 只有名称：头像（含默认字形）叠在链接左侧、不在链接里且不接指针（点它即点链接），意图走 data 属性 + 伪元素。
  */
 function SubagentRow({
+	threadId,
 	threadPath,
 	sub,
 	depth,
 }: {
+	threadId: string;
 	/** 所属线程页的地址（`workThreadPath`） */
 	threadPath: string;
 	sub: ThreadSubagent;
@@ -578,9 +583,9 @@ function SubagentRow({
 				href={anchor.href}
 				aria-current={anchor["aria-current"]}
 				onClick={anchor.onClick}
+				{...hoverCard("subagent", `${threadId}/${sub.id}`)}
 				onPointerEnter={preloadSubagentPage}
 				onFocus={preloadSubagentPage}
-				title={`${sub.agent} · ${sub.id} · ${stateLabel}`}
 				className={`sb-row relative flex min-h-8 flex-col justify-center rounded-lg py-1 pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : "text-muted hover:bg-[var(--sb-hover)] hover:text-fg"}`}
 				// 左侧留给叠在上面的头像外框与间距
 				style={{
@@ -724,7 +729,7 @@ function ScheduleStack({
 			<button
 				type="button"
 				aria-expanded={open}
-				title={label}
+				{...hoverCard("schedule", stack.scheduleId)}
 				onClick={() => uiStore.getState().toggleStack(stack.scheduleId)}
 				className="flex h-8 w-full items-center gap-2 rounded-lg pr-2 text-left text-fg text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)]"
 				style={{ paddingLeft: `${0.5 + depth}rem` }}
@@ -1017,6 +1022,7 @@ const SpaceRow = memo(function SpaceRow({
 				href={anchor.href}
 				aria-current={anchor["aria-current"]}
 				onClick={anchor.onClick}
+				{...hoverCard("space", space.id)}
 				onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
 				onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
 				className={NAV_ROW({ isActive })}
@@ -1215,6 +1221,7 @@ const ThreadList = memo(function ThreadList({
 							key={g.projectId ?? "_none"}
 							title={head.name}
 							icon={head.icon}
+							projectId={g.projectId ?? undefined}
 							count={g.threads.length + g.stacks.length}
 						>
 							{() => (

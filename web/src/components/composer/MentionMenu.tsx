@@ -45,6 +45,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type ChatSecret, chatSecretKeys } from "../../api/chat-secret-queries";
 import { api, type Thread, unwrap } from "../../api/client";
+import { mentionCandidatesQuery } from "../../api/mention-queries";
 import { GLYPH } from "../../lib/composer-glyphs";
 import type { MentionTokenSpec } from "../../lib/composer-tokens";
 import { formatRelative } from "../../lib/format";
@@ -75,7 +76,6 @@ import {
 } from "../../lib/mentions";
 import { type TokenCategory, tokenTone } from "../../lib/token-style";
 import { useDebounced } from "../../lib/use-debounced";
-import { realtime } from "../../realtime/socket";
 import { useIndex } from "../../state/stores";
 
 const DEBOUNCE_MS = 120;
@@ -152,18 +152,9 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			? mentionScope(scope).core
 			: undefined;
 	const core = useQuery({
-		queryKey: ["rpc", threadId, "mention-candidates", debounced, lock],
+		...mentionCandidatesQuery(threadId ?? "", debounced, lock),
 		enabled: open && sources.core && threadId !== null && debounced !== "",
-		retry: false,
-		staleTime: 10_000,
 		placeholderData: keepPreviousData,
-		// 旧版 Core 忽略 `lock`，所以列表仍按 `group` 兜底过滤（见 `buildMentionEntries`）
-		queryFn: () =>
-			realtime.cmd(threadId ?? "", {
-				type: "get_mention_candidates",
-				token: debounced,
-				...(lock ? { lock } : {}),
-			}),
 	});
 	// 防抖期间 debounced 仍是上一次的 token，keepPreviousData 期间 data 是上一个 token 的：都不算当前查询的结果。
 	// 失败（旧版 Core 没有这条命令等）算已结束，列表为空

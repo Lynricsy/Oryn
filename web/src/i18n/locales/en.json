@@ -245,6 +245,49 @@
 		"moreThreads_other": "{{count}} more threads",
 		"showFewer": "Show fewer"
 	},
+	"hoverCard": {
+		"project": "Project",
+		"space": "Space",
+		"model": "Model",
+		"push": "Push",
+		"children": "Subthreads",
+		"childrenDone": "{{done}} of {{total}} done",
+		"subagents": "Subagents",
+		"subagentsRunning_one": "{{count}} running",
+		"subagentsRunning_other": "{{count}} running",
+		"schedule": "Schedule",
+		"snoozed": "Snoozed",
+		"origin": "Started by",
+		"linked": "Linked repos",
+		"labels": "Labels",
+		"branch": "Branch",
+		"repo": "Repository",
+		"pulls": "PRs",
+		"openPulls_one": "{{count}} open",
+		"openPulls_other": "{{count}} open",
+		"failingPulls_one": "{{count}} failing CI",
+		"failingPulls_other": "{{count}} failing CI",
+		"morePulls_one": "{{count}} more",
+		"morePulls_other": "{{count}} more",
+		"defaultProject": "Default project",
+		"noGoal": "No goal yet",
+		"recent": "Recent threads",
+		"dispatched": "Threads it started",
+		"runs": "Recent runs",
+		"noThreads": "No threads yet",
+		"active": "Active {{when}}",
+		"created": "Created {{date}}",
+		"agent": "Type",
+		"thread": "Thread",
+		"next": "Next",
+		"last": "Last",
+		"runCount_one": "Ran {{count}} time",
+		"runCount_other": "Ran {{count}} times",
+		"members": "Members",
+		"owner": "You",
+		"unread_one": "{{count}} unread",
+		"unread_other": "{{count}} unread"
+	},
 	"inbox": {
 		"title": "Inbox",
 		"entryLabel_one": "Inbox, {{count}} item to handle",
@@ -1973,6 +2016,9 @@
 			"failed": "Failed",
 			"aborted": "Aborted"
 		},
+		"elapsed": "Running for",
+		"took": "Took",
+		"context": "Context {{n}}% ({{used}} / {{window}})",
 		"modelRole": "Role used",
 		"model": "Model used: {{model}}",
 		"title": "Subagent",
@@ -2133,7 +2179,9 @@
 		"conflict": "This shortcut is already used by “{{name}}”.",
 		"disabled": "Disabled",
 		"unbound": "Not set",
-		"composer": "Composer shortcuts (read-only)"
+		"composer": "Composer shortcuts (read-only)",
+		"quickOpen": "Open file by name",
+		"searchContent": "Search in project"
 	},
 	"palette": {
 		"title": "Command palette",
@@ -2172,6 +2220,53 @@
 			"providersOverview": "Open Providers Overview",
 			"settings": "Open settings",
 			"theme": "Switch appearance"
+		}
+	},
+	"quickOpen": {
+		"title": "Open file",
+		"placeholder": "File name, optionally with :line",
+		"main": "Main repo",
+		"previewing": "Preview · Enter to open, Esc to cancel",
+		"dirtyNoPreview": "The file in the side panel has unsaved changes, so there is no preview. Enter still opens the file.",
+		"notReady": "The orb is {{state}}, so files can't be looked up right now.",
+		"empty": "No matching files"
+	},
+	"contentSearch": {
+		"title": "Search in project",
+		"query": "Search file contents",
+		"matchCase": "Match case",
+		"regex": "Regular expression",
+		"workspace": "Current workspace",
+		"commit": "A commit",
+		"commitRef": "Branch, tag, or commit",
+		"repo": "Repository",
+		"path": "Directory",
+		"pathPlaceholder": "Directory, e.g. src/lib",
+		"results": "Search results",
+		"hint": "Type the text to find. The current workspace includes uncommitted changes.",
+		"searching": "Searching…",
+		"cancel": "Cancel",
+		"canceled": "Canceled. Press Enter to search again.",
+		"empty": "No matches",
+		"summary": "Matching lines: {{n}} · Files: {{files}}",
+		"truncated": "Truncated to {{n}} matching lines. Use a more specific query or a directory to narrow it down.",
+		"needCommit": "Enter the branch, tag, or commit to search.",
+		"notReady": "The orb is {{state}}, so the current workspace can't be searched. Searching doesn't wake it.",
+		"regexWorkspace": "Uses ripgrep syntax: no lookaround or backreferences.",
+		"regexCommit": "Uses git grep's extended syntax (POSIX ERE), which differs from searching the current workspace. For example, write digits as [0-9].",
+		"commitNote": "Results are from {{ref}}. Opening one shows the file in the current workspace, whose content and line numbers may differ from that commit.",
+		"commitNoteOffline": "Results are from {{ref}}. The orb isn't ready, so opening one shows that commit's version on the repository page.",
+		"workspaceVersion": "The search result is from {{ref}}. This is the current workspace version, whose content and line numbers may differ.",
+		"backToTerminal": "Back to terminal",
+		"errors": {
+			"orbNotReady": "The orb isn't ready, so the current workspace can't be searched.",
+			"rgUnavailable": "ripgrep isn't installed on this orb, so the current workspace can't be searched.",
+			"repoNotReady": "The project's repository mirror isn't ready yet. Try again later.",
+			"refNotFound": "No such branch, tag, or commit.",
+			"invalidPath": "Invalid directory. Use a path relative to the repository, without “..”.",
+			"pathNotFound": "No such directory.",
+			"timeout": "The search timed out. Use a more specific query or a directory.",
+			"mountGone": "This linked repository is no longer on the orb."
 		}
 	},
 	"panel": {
@@ -6321,7 +6416,8 @@
 			"command": "agent command",
 			"background": "background",
 			"session": "session"
-		}
+		},
+		"searchProject": "Search in project"
 	},
 	"files": {
 		"roots": {
@@ -11243,6 +11339,9 @@
 		"opened": "The assistant opened “{{title}}”",
 		"open": "Open",
 		"back": "Go back",
+		"leaveTitle": "Leave this page?",
+		"leaveBody": "There is unsaved content here. It will be lost if you leave.",
+		"leave": "Leave and open",
 		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."

@@ -43,6 +43,16 @@ func (e *env) entry(threadID, parent, role, text, stop, errMsg string, ts int64)
 	return id
 }
 
+// rewrite 把条目 id（seq 1、无父条目的 assistant 消息）的正文改写成 text，seq 不变。
+func (e *env) rewrite(threadID, id, text string) {
+	e.t.Helper()
+	b, _ := json.Marshal(map[string]any{"type": "message", "id": id, "message": map[string]any{"role": "assistant", "content": textBlocks(text)}})
+	_, err := e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: threadID, File: "s.jsonl", EntryID: id, Type: "message", Payload: b})
+	require.NoError(e.t, err)
+}
+
+func textBlocks(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
+
 // F4：回报正文取 TurnEvent.Text（本轮回合的终态帧），不读库里的旧回复；之后补到的条目与 idle 不产生第二条回报。
 func TestReportUsesTurnText(t *testing.T) {
 	e := newEnv(t, true)

@@ -318,6 +318,34 @@ export function jobKeyOfEntry(
 	return transcriptJobs(entries).byEntry.get(entryId)?.get(id);
 }
 
+/**
+ * 一次调用转入后台的任务合起来的状态：`task` 一次派出多个子 agent 时每个各是一个任务（结果的 `details.async.jobIds`），
+ * 只看第一个会在它先结束时把还在跑的、失败的都漏掉。有一个在跑就算在跑，否则有一个失败就算失败。
+ */
+export function callJobs(
+	jobs: ThreadJobs,
+	toolCallId: string,
+	details: unknown,
+): { job?: JobView; status?: JobStatus; failed: boolean } {
+	const key = jobs.byToolCall.get(toolCallId);
+	const job = key ? jobs.byKey.get(key) : undefined;
+	if (!job) return { failed: false };
+	const frame = isRecord(details) ? details.async : undefined;
+	const ids: unknown[] =
+		isRecord(frame) && Array.isArray(frame.jobIds) ? frame.jobIds : [];
+	const all = [
+		job,
+		...jobs.jobs.filter((j) => j !== job && ids.includes(j.id)),
+	];
+	const failed = all.some((j) => j.status === "failed");
+	const status = all.some((j) => j.status === "running")
+		? "running"
+		: failed
+			? "failed"
+			: job.status;
+	return { job, status, failed };
+}
+
 function liveText(raw: unknown): string | undefined {
 	if (!isRecord(raw) || !Array.isArray(raw.content)) return undefined;
 	const parts: string[] = [];
