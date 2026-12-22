@@ -1267,7 +1267,8 @@ mod android {
                 }
             }
             // 这些是 iOS 插件事件，Kotlin 不发。
-            Event::TabBar { .. }
+            Event::Health
+            | Event::TabBar { .. }
             | Event::Header { .. }
             | Event::HeaderHit { .. }
             | Event::Sink { .. }

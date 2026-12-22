@@ -56,3 +56,5 @@
 - `health_card`：填写并发出一张卡片，`kind` 取 `sleep`、`activity`、`trend`、`workout`。主线上它自己就是一条消息，规则与 `render_ui` 相同：必须有标题，推送与搜索只取标题。
 
 卡片与 `render_ui` 分开放：独立的工具、独立的参数校验、独立的渲染组件。
+
+接口、存储与壳的契约见 [protocol.md「M57」](protocol.md#m57健康数据)。
