@@ -27,7 +27,7 @@ import {
 	contextOfComments,
 	diffHash,
 	type FileFingerprint,
-	quoteAround,
+	quoteAnchor,
 	quoteFence,
 	type ReviewSide,
 	type ReviewSidesAt,
@@ -35,6 +35,7 @@ import {
 	syncReviewFile,
 	useReviewDraft,
 } from "../../state/review-drafts";
+import { type CommentTarget, editTarget } from "../../state/review-unsaved";
 import { showToast } from "../../state/toasts";
 import { diffRows } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
@@ -73,7 +74,7 @@ import {
 	rowsWithinContext,
 	samePatchRow,
 } from "./patch-layout";
-import { type CommentEditor, ReviewComments } from "./ReviewComments";
+import { ReviewComments } from "./ReviewComments";
 import {
 	type CharRange,
 	WORD_DIFF_BATCH_CELLS,
@@ -490,8 +491,15 @@ export function FileDiff({
 	/** `n` 变化时重新拉取；`bg` 为真表示由后台轮询 / agent 活动触发 */
 	refresh: { n: number; bg: boolean };
 	onBack?(): void;
-	/** 评审草稿的键（`reviewKey`）与仓库显示名（主仓库或挂载名）；给出时有行评论，引用里写仓库 */
-	review?: { key: string; repo: string };
+	/**
+	 * 评审草稿的键（`reviewKey`）与仓库显示名（主仓库或挂载名）；给出时有行评论，引用里写仓库。
+	 * 评论框由调用方打开（`onComment`）：文件离开改动列表时本组件会卸载，正在写的内容不能放在这里
+	 */
+	review?: {
+		key: string;
+		repo: string;
+		onComment(target: CommentTarget): void;
+	};
 	/** 换掉 diff 的来源；缺省按 `target` 请求 `git/diff` */
 	source?: DiffSource;
 	/** 标题行右侧的额外按钮（已看、下一个未审） */
@@ -527,6 +535,8 @@ export function FileDiff({
 				.toSorted((a, b) => a.line - b.line || a.side.localeCompare(b.side)),
 		[draft, path],
 	);
+	// 写评论期间 diff 可能已经变了：新存进来的评论也要按手上的 diff 定位一次
+	const commentIds = comments.map((c) => c.id).join();
 	// 上下文行数：换文件 / 范围回到缺省；有评论写在展开出来的行上时，打开就展开到够定位它们
 	const needed = contextOfComments(comments);
 	const [ctx, setCtx] = useState({ key, n: needed });
@@ -611,7 +621,7 @@ export function FileDiff({
 				fp,
 				sidesAtOf(model, diffContext, diff.truncated),
 			);
-	}, [diff, diffContext, model, reviewKey, path]);
+	}, [diff, diffContext, model, reviewKey, path, commentIds]);
 
 	// 评论所在的行（有评论的行在 diff 里加标记，列表里可跳过去）
 	const rowOfComment = useMemo(() => {
@@ -634,10 +644,13 @@ export function FileDiff({
 		}
 		return s;
 	}, [comments, rowOfComment]);
-	const [scrollTo, setScrollTo] = useState<{ row: number; n: number } | null>(
-		null,
-	);
-	const [editor, setEditor] = useState<CommentEditor | null>(null);
+	const [scrollTo, setScrollTo] = useState<{
+		key: string;
+		row: number;
+		n: number;
+	} | null>(null);
+	// 跳转只对当时的文件有效：换文件后从头显示
+	if (scrollTo && scrollTo.key !== key) setScrollTo(null);
 
 	/** 选中 / 右键的行区间对应的动作：两种精确引用 + 评论（锚在区间最后一个内容行）。 */
 	const rowActions = ({ from, to, side }: SelectedRows): MenuItem[] => {
@@ -676,17 +689,19 @@ export function FileDiff({
 				else if (p?.old !== undefined) anchor = { side: "old", line: p.old };
 				if (anchor) break;
 			}
-			const quoteText =
-				anchor && quoteAround(model.sides[anchor.side], anchor.line);
-			if (anchor && quoteText !== null)
+			const quoted =
+				anchor && quoteAnchor(model.sides[anchor.side], anchor.line);
+			if (anchor && quoted)
 				items.push({
 					key: "addComment",
 					icon: "message",
 					label: t("review.addComment"),
 					onSelect: () =>
-						setEditor({
+						review.onComment({
 							...anchor,
-							quote: quoteText,
+							key: review.key,
+							path,
+							...quoted,
 							...(diffContext === DIFF_CONTEXT ? {} : { context: diffContext }),
 							body: "",
 						}),
@@ -747,13 +762,12 @@ export function FileDiff({
 			{review && (
 				<ReviewComments
 					reviewKey={review.key}
-					path={path}
 					comments={comments}
-					editor={editor}
-					onEditor={setEditor}
+					onEdit={(c) => review.onComment(editTarget(review.key, c))}
 					onJump={(c) => {
 						const row = rowOfComment(c);
-						if (row !== null) setScrollTo((s) => ({ row, n: (s?.n ?? 0) + 1 }));
+						if (row !== null)
+							setScrollTo((s) => ({ key, row, n: (s?.n ?? 0) + 1 }));
 					}}
 					canJump={(c) => rowOfComment(c) !== null}
 				/>
