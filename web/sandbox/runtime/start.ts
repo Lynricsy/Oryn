@@ -6,6 +6,7 @@ import { captureDom } from "./dom";
 import {
 	type DesignFrameInfo,
 	fitsMessageLimit,
+	isVersion,
 	type PageMessageBody,
 	PROTOCOL_VERSION,
 	parseDesignInfo,
@@ -22,6 +23,8 @@ export interface RuntimeConfig {
 	mark: string;
 	/** 页面在 artifact 版本里的路径。 */
 	path: string;
+	/** 这次响应的版本：随选中的元素与 `ready` 回报。设计画布的 dev 帧没有版本。 */
+	version?: number;
 	/** 帧根（以 `/` 结尾）：运行时端点是 `<root>_oryn/v1`。缺省为空串，这时能力一律不可用。 */
 	root: string;
 	/** 跟随最新版本的帧为真；钉住旧版本时为假，只保留滚动与链接拦截。 */
@@ -92,6 +95,7 @@ export function readConfig(raw: unknown): RuntimeConfig {
 		v: PROTOCOL_VERSION,
 		mark: valid ? (c.mark as string) : "",
 		path: valid ? (c.path as string) : "",
+		...(valid && isVersion(c.version) ? { version: c.version } : {}),
 		root:
 			valid && typeof c.root === "string" && c.root.endsWith("/") ? c.root : "",
 		runtime: valid && c.runtime === true,
@@ -141,17 +145,13 @@ export function install(win: Window, parent: Window, raw: unknown): void {
 	// `navigated`：帧内跳转后新页面重新 ready，父页面据此知道现在显示的是哪一帧
 	const sendReady = () => {
 		if (!config.runtime || !domReady) return;
-		const decl = params?.decl ?? {};
-		send(
-			config.design
-				? {
-						kind: "ready",
-						params: decl,
-						path: config.path,
-						design: config.design,
-					}
-				: { kind: "ready", params: decl, path: config.path },
-		);
+		send({
+			kind: "ready",
+			params: params?.decl ?? {},
+			path: config.path,
+			...(config.version ? { version: config.version } : {}),
+			...(config.design ? { design: config.design } : {}),
+		});
 		if (designFrame !== null) send({ kind: "navigated", frame: designFrame });
 	};
 

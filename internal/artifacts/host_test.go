@@ -119,7 +119,7 @@ func TestHostWildcard(t *testing.T) {
 	assert.Contains(t, body, `var s="<\/script>";`, "运行时里的 </script 被转义")
 	m := configRe.FindStringSubmatch(body)
 	require.NotNil(t, m, body)
-	assert.Regexp(t, `^\{"v":1,"mark":"[a-z0-9]{8}","path":"index.html","root":"/","runtime":true,"viewer":false\}$`, m[1])
+	assert.Regexp(t, `^\{"v":1,"mark":"[a-z0-9]{8}","path":"index.html","root":"/","runtime":true,"version":1,"viewer":false\}$`, m[1])
 	assert.Less(t, strings.Index(body, "<script>"), strings.Index(body, "<title"), "运行时在页面自己的内容之前")
 	assert.Greater(t, strings.Index(body, "<script>"), strings.Index(body, "<head"))
 
@@ -311,6 +311,7 @@ func TestHostFallbackPath(t *testing.T) {
 	assert.Contains(t, csp, "script-src "+root+" 'unsafe-inline'")
 	assert.Contains(t, csp, "frame-src "+root+";")
 	assert.Contains(t, rec.Body.String(), "__orynStart(")
+	assert.Contains(t, rec.Body.String(), `"version":1,`, "跟随最新的帧也要带上实际给出的版本")
 	assert.Equal(t, "h1{color:red}", do(mux, hostReq{host: "localhost:7600", path: "/_af/" + token + "/style.css"}).Body.String())
 
 	rec = do(mux, hostReq{host: "localhost:7600", path: "/_af/" + token})

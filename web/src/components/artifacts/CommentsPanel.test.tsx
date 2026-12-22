@@ -241,6 +241,47 @@ describe("CommentBox", () => {
 		missing: false,
 	};
 
+	it("提交在途时改点别的元素：先前的提交返回后不收起新的框，也不带走新写的字", async () => {
+		const done: string[] = [];
+		const box = (over: Partial<Schemas["ArtifactCommentAnchor"]>) => {
+			const at = { ...anchor, ...over };
+			return (
+				<QueryClientProvider client={qc}>
+					<CommentBox
+						artifactId={ID}
+						anchor={at}
+						at={{ x: 10, y: 10 }}
+						bounds={{ width: 800, height: 600 }}
+						onDone={() => done.push(at.text)}
+						onCancel={() => {}}
+					/>
+				</QueryClientProvider>
+			);
+		};
+		const qc = new QueryClient();
+		const view = render(box({ text: "甲" }));
+		const field = screen.getByRole("textbox");
+		fireEvent.change(field, { target: { value: "给甲的评论" } });
+		const answer = Promise.withResolvers<void>();
+		const send = globalThis.fetch;
+		vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+			const res = await send(...args);
+			await answer.promise;
+			return res;
+		});
+		fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+		await waitFor(() =>
+			expect(requests.some((r) => r.method === "POST")).toBe(true),
+		);
+		view.rerender(box({ text: "乙" }));
+		expect(field).toHaveValue("");
+		fireEvent.change(field, { target: { value: "给乙的评论" } });
+		answer.resolve();
+		// 收起哪个框由发起时的回调决定：甲的回调收到，乙的没有
+		await waitFor(() => expect(done).toEqual(["甲"]));
+		expect(field).toHaveValue("给乙的评论");
+	});
+
 	it("Mod+Enter 提交锚点与去掉首尾空白的正文；Esc 取消；超过 4000 字禁用提交", async () => {
 		const onDone = vi.fn();
 		const onCancel = vi.fn();

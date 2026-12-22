@@ -27,6 +27,7 @@ export class FrameLink {
 	readonly channel = newChannel();
 	private readonly frame: HTMLIFrameElement;
 	private readonly targetOrigin: string;
+	private readonly restoreSource: boolean;
 	private readonly handlers = new Map<
 		PageMessageKind,
 		Set<(msg: PageMessage) => void>
@@ -70,13 +71,21 @@ export class FrameLink {
 		if (this.mode) this.post(this.mode);
 		if (this.pins) this.post(this.pins);
 		if (this.anchorPins) this.post(this.anchorPins);
-		if (this.source) this.post(this.source);
+		if (this.source && this.restoreSource) this.post(this.source);
 		for (const cb of [...this.loadHandlers]) cb();
 	};
 
-	/** `targetOrigin`：帧的源；缺省 `*`（不透明源的 artifact 帧）。 */
-	constructor(frame: HTMLIFrameElement, targetOrigin = "*") {
+	/**
+	 * `targetOrigin`：帧的源；缺省 `*`（不透明源的 artifact 帧）。
+	 * `restoreSource: false`：加载后不重发选中。页面换了版本时原来的偏移可能指向别的元素，由调用方换算后自己恢复。
+	 */
+	constructor(
+		frame: HTMLIFrameElement,
+		targetOrigin = "*",
+		{ restoreSource = true }: { restoreSource?: boolean } = {},
+	) {
 		this.frame = frame;
+		this.restoreSource = restoreSource;
 		this.targetOrigin = targetOrigin;
 		window.addEventListener("message", this.onMessage);
 		frame.addEventListener("load", this.onLoad);

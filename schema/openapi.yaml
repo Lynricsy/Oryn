@@ -9069,7 +9069,7 @@ paths:
           description: 新版本
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ArtifactVersionRef' }
+              schema: { $ref: '#/components/schemas/ArtifactElementEdited' }
         '409':
           description: 元素所在的文件在 `baseVersion` 之后被改过，或偏移处已不是该标签
           content:
@@ -16879,6 +16879,14 @@ components:
       required: [version]
       properties:
         version: { type: integer }
+    ArtifactElementEdited:
+      type: object
+      required: [version, delta]
+      properties:
+        version: { type: integer }
+        delta:
+          type: integer
+          description: 文件变长（负数为变短）的字节数；排在被改元素之后的元素，偏移都加上它
     ArtifactCanvasState:
       type: object
       required: [version, seq, doc]

@@ -277,6 +277,21 @@ describe("选择与评论模式", () => {
 		expect(posted).not.toHaveBeenCalled();
 	});
 
+	it("恢复选中（restore）：版本对不上、或加载后用户已点选过，就不动", () => {
+		const { posted, deliver, el, click } = setup({ ...CONFIG, version: 4 });
+		deliver({ kind: "select-mode", mode: "select", accent: "" });
+		deliver({ kind: "select-source", src: 120, restore: 3 });
+		expect(selects(posted)).toHaveLength(0);
+		deliver({ kind: "select-source", src: 120, restore: 4 });
+		expect(selects(posted)).toMatchObject([
+			{ selection: { src: 120, version: 4 } },
+		]);
+		click(el("bold"), 1, 1);
+		deliver({ kind: "select-source", src: 120, restore: 4 });
+		expect(selects(posted)).toHaveLength(2);
+		expect(selects(posted)[1]).toMatchObject({ selection: { src: 210 } });
+	});
+
 	it("select-source 重新选中同一偏移，select-locate 回包围盒且不改选中", () => {
 		const { posted, deliver } = setup();
 		deliver({ kind: "select-source", src: 210 });

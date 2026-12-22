@@ -1095,7 +1095,8 @@ export class MockArtifacts {
 		);
 		return json({
 			version: a.meta.version,
-		} satisfies Schemas["ArtifactVersionRef"]);
+			delta: data.length - file.data.length,
+		} satisfies Schemas["ArtifactElementEdited"]);
 	}
 
 	/**
@@ -1442,7 +1443,13 @@ export class MockArtifacts {
 		const mark = Math.random().toString(36).slice(2, 10).padEnd(8, "0");
 		// 只有页面类型标源码（旧版本的帧不带运行时，标了也无妨）
 		const marked = a.meta.kind === "web" ? markSources(html, mark) : html;
-		const config = JSON.stringify({ v: 1, mark, path, runtime });
+		const config = JSON.stringify({
+			v: 1,
+			mark,
+			path,
+			runtime,
+			version: v.meta.version,
+		});
 		const origin = location.origin;
 		const inject = `<script type="module" src="${origin}/sandbox/runtime/main.ts"></script><script type="module">window.__orynStart(${config});</script>`;
 		const head = /<head[^>]*>/i.exec(marked);

@@ -186,6 +186,15 @@ export function sourceTextAt(
 	offset: number,
 	tag: string,
 ): string | null {
+	return textElementAt(src, offset, tag)?.text ?? null;
+}
+
+/** 同 {@link sourceTextAt}，另给出这个元素在源文件里到结束标签名为止的字节位置 `end`。 */
+export function textElementAt(
+	src: Uint8Array,
+	offset: number,
+	tag: string,
+): { text: string; end: number } | null {
 	if (offset < 0 || offset >= src.length || src[offset] !== 0x3c) return null;
 	// offset 处是 ASCII 的 `<`，从这里解码不会切开多字节字符
 	const s = new TextDecoder().decode(src.subarray(offset));
@@ -212,7 +221,9 @@ export function sourceTextAt(
 			isEnd(s[j + close.length]) &&
 			s[j + close.length] !== "/"
 		) {
-			return s.slice(start, j);
+			const end =
+				offset + new TextEncoder().encode(s.slice(0, j + close.length)).length;
+			return { text: s.slice(start, j), end };
 		}
 		return null;
 	}

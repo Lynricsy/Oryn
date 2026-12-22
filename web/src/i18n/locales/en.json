@@ -6049,6 +6049,12 @@
 			}
 		},
 		"edit": {
+			"unsavedConflict": "A newer version arrived first, so this was not saved. Select the element again to apply it.",
+			"failedClosed": "Your change to the page element wasn't saved: {{reason}}. Enter select mode to retry.",
+			"pick": "Click an element on the page to edit it",
+			"fill": "Apply to selected element",
+			"retry": "Retry",
+			"discard": "Discard",
 			"title": "Edit element",
 			"close": "Close editor",
 			"oldVersion": "Only the latest version can be edited",
@@ -6072,7 +6078,7 @@
 			"saving": "Saving…",
 			"saved": "Saved as v{{n}}",
 			"failed": "Not saved: {{reason}}",
-			"conflict": "A newer version arrived before saving, so nothing was saved. Select the element again in the new version to edit it."
+			"conflict": "A newer version arrived first, so your change to the page element wasn't saved. Enter select mode and select the element again to apply it."
 		},
 		"design": {
 			"live": "Live",
@@ -6103,6 +6109,8 @@
 			}
 		},
 		"comments": {
+			"failedOther": "The comment wasn't sent: {{reason}}",
+			"copyBody": "Copy comment",
 			"title": "Comments",
 			"tabHistory": "History",
 			"tabComments": "Comments",

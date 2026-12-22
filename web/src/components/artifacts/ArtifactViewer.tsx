@@ -74,6 +74,12 @@ import {
 	type PresentRequest,
 } from "./canvas/CanvasEditor";
 import { EditPanel } from "./EditPanel";
+import {
+	isEditing,
+	locateElement,
+	refOf,
+	useHasUnsavedEdits,
+} from "./element-edits";
 import { isOfficeEditable, OfficeEditor } from "./OfficeEditor";
 import {
 	type AnchorPickMessage,
@@ -240,6 +246,8 @@ export function ArtifactViewer({
 	const [draft, setDraft] = useState<CommentDraft | null>(null);
 	// 页面最近一次报来的选中元素（选择模式下在侧栏直接编辑它）
 	const [selection, setSelection] = useState<PageSelection | null>(null);
+	const selectionRef = useRef(selection);
+	selectionRef.current = selection;
 	// 画布右面板选择模式下选中的画框内元素（交给线程输入区引用条）
 	const [canvasSelection, setCanvasSelection] =
 		useState<CanvasSelectTarget | null>(null);
@@ -349,9 +357,12 @@ export function ArtifactViewer({
 		pinsShown && canAnchor && entry ? anchorPinsOf(commentThreads, entry) : [],
 	);
 	const shownDraft = activeMode === "comment" || canvasComments ? draft : null;
-	// 元素直接编辑（3.6）：整页里选择模式下有选中元素时显示
+	// 元素直接编辑（3.6）：整页里选择模式下有选中元素、或有没存上的改动时显示
+	const unsavedEdits = useHasUnsavedEdits(artifactId);
 	const editing =
-		variant === "page" && activeMode === "select" ? selection : null;
+		variant === "page" &&
+		activeMode === "select" &&
+		(selection !== null || unsavedEdits);
 	// 编辑面板在宽屏下占用侧栏列（历史 / 评论让位）；compact 下是帧下方的底部抽屉
 	const sideVisible =
 		showSide && !(editing && !compact) && (!compact || segment === "side");
@@ -458,6 +469,8 @@ export function ArtifactViewer({
 	const onPageSelect = (msg: PageSelectMessage) => {
 		// 定位应答不是新的选择
 		if (msg.located) return;
+		// 恢复选中时页面里找不到（用户点选的都带点击位置）：留着原来的，编辑面板里可能正在输入
+		if (!msg.selection && !msg.at) return;
 		setSelection(msg.selection);
 		// 整页点击没有 selection，路径取运行时报来的当前文档
 		const path = msg.selection?.path || msg.path || pagePath;
@@ -487,13 +500,29 @@ export function ArtifactViewer({
 		});
 	};
 
-	const closeDraft = () => {
+	// 页面重载后恢复原来的选中：偏移换算到新版本；用户期间改选过就不动
+	const onPageReady = async (page: { path?: string; version?: number }) => {
+		const el = selection && refOf(selection, head);
+		if (!el || page.version === undefined || page.path !== el.path) return;
+		const src = await locateElement(artifactId, el, page.version);
+		if (src === undefined || selectionRef.current !== selection) return;
+		if (src !== null)
+			post?.({ kind: "select-source", src, restore: page.version });
+		else if (!isEditing(artifactId, el)) setSelection(null);
+	};
+
+	const draftRef = useRef(draft);
+	draftRef.current = draft;
+	/** 收起 `which` 这个评论框；提交返回时用户可能已经在给别的元素写评论，那个不能动。 */
+	const closeDraft = (which: CommentDraft) => {
+		if (draftRef.current !== which) return;
 		setDraft(null);
+		setSelection(null);
 		// 页面上的选中框随之清掉
 		post?.({ kind: "select-source", src: null });
 	};
 
-	// 关掉编辑面板或保存冲突：页面与这里一起清掉选中
+	// 关掉编辑面板：页面与这里一起清掉选中
 	const clearSelection = () => {
 		setSelection(null);
 		setCanvasSelection(null);
@@ -545,15 +574,15 @@ export function ArtifactViewer({
 			clearSelection();
 	}, [selectionHeld]);
 
-	const editPanel = (sel: PageSelection) => (
+	const editPanel = () => (
 		<EditPanel
 			artifactId={artifactId}
-			selection={sel}
+			selection={selection}
 			version={head}
 			block={pinnedVersion ? "old-version" : live ? null : "deleted"}
 			post={post}
-			onConflict={clearSelection}
-			onClose={clearSelection}
+			// 没有选中时面板只剩没存上的改动，关掉它就是退出选择模式（改动仍留着）
+			onClose={selection ? clearSelection : () => setMode(null)}
 		/>
 	);
 
@@ -685,6 +714,7 @@ export function ArtifactViewer({
 					if (!p) setSelection(null);
 				}}
 				onSelect={onPageSelect}
+				onPageReady={(page) => void onPageReady(page)}
 				onAnchorPick={canAnchor ? onAnchorPick : undefined}
 			/>
 		);
@@ -1025,8 +1055,8 @@ export function ArtifactViewer({
 								anchor={shownDraft.anchor}
 								at={shownDraft.at}
 								bounds={shownDraft.bounds}
-								onDone={closeDraft}
-								onCancel={closeDraft}
+								onDone={() => closeDraft(shownDraft)}
+								onCancel={() => closeDraft(shownDraft)}
 							/>
 						)}
 					</div>
@@ -1041,7 +1071,7 @@ export function ArtifactViewer({
 								aria-hidden
 								className="mx-auto mt-1.5 h-1 w-9 shrink-0 rounded-full bg-border-strong"
 							/>
-							{editPanel(editing)}
+							{editPanel()}
 						</section>
 					)}
 				</div>
@@ -1056,7 +1086,7 @@ export function ArtifactViewer({
 								: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"
 						}
 					>
-						{editPanel(editing)}
+						{editPanel()}
 					</aside>
 				)}
 				{sideVisible && (
