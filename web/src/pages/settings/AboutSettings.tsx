@@ -92,7 +92,7 @@ export default function AboutSettings(): ReactNode {
 	const me = useMe();
 	return (
 		<>
-			<Group title={t("about.server")}>
+			<Group id="server-info" title={t("about.server")}>
 				<GroupList>
 					<InfoRow
 						label={t("about.version")}

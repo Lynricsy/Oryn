@@ -263,6 +263,7 @@ export default function SecretsSettings(): ReactNode {
 	return (
 		<>
 			<Group
+				id="secrets"
 				title={t("secrets.title")}
 				action={
 					<Button size="sm" icon="plus" onClick={() => setEditing("new")}>

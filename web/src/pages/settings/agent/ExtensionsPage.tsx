@@ -494,7 +494,7 @@ function GenerativeUiGroup(): ReactNode {
 	const settings = useGenerativeUiSettings();
 	const set = useSetGenerativeUi();
 	return (
-		<Group title={t("agentPages.code.views.title")}>
+		<Group id="generative-ui" title={t("agentPages.code.views.title")}>
 			<GroupList>
 				<GroupRow
 					icon="views"
@@ -528,7 +528,7 @@ function AgentAutoResumeGroup(): ReactNode {
 	const settings = useAgentAutoResumeSettings();
 	const set = useSetAgentAutoResume();
 	return (
-		<Group title={t("agentPages.code.autoResume.title")}>
+		<Group id="auto-resume" title={t("agentPages.code.autoResume.title")}>
 			<GroupList>
 				<GroupRow
 					icon="restart"

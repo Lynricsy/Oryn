@@ -398,7 +398,7 @@ function SystemJobs(): ReactNode {
 	const list = jobs.data?.jobs ?? [];
 	return (
 		<div data-testid="automation-jobs" className="contents">
-			<Group title={t("automation.jobs.title")}>
+			<Group id="system-jobs" title={t("automation.jobs.title")}>
 				{jobs.isPending && <Spinner />}
 				<ErrorText error={jobs.error} />
 				{list.length > 0 && (
@@ -421,7 +421,7 @@ function ActionsLog(): ReactNode {
 	const list = actions.data?.actions ?? [];
 	return (
 		<div data-testid="automation-actions" className="contents">
-			<Group title={t("automation.log")}>
+			<Group id="action-log" title={t("automation.log")}>
 				{actions.isPending && <Spinner />}
 				<ErrorText error={actions.error} />
 				{list.length > 0 && (

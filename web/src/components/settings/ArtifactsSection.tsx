@@ -105,7 +105,7 @@ export function ArtifactsSection(): ReactNode {
 		? new Map(projects.data.projects.map((p) => [p.id, p.name]))
 		: null;
 	return (
-		<Group title={t("artifacts.settings.granted")}>
+		<Group id="artifact-grants" title={t("artifacts.settings.granted")}>
 			{q.isPending && <Spinner />}
 			{q.error && (
 				<div className="flex flex-wrap items-center gap-2 px-1.5">

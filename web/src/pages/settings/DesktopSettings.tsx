@@ -62,6 +62,7 @@ function LocalAgentGroup() {
 		<Group title={t("desktop.groups.localAgent")}>
 			<GroupList>
 				<GroupRow
+					id="local-agent"
 					icon="laptop"
 					title={t("desktop.localAgent")}
 					meta={
@@ -361,6 +362,7 @@ export default function DesktopSettings(): ReactNode {
 				<GroupList>
 					<UpdateRow info={info} onChanged={refresh} />
 					<GroupRow
+						id="auto-update"
 						icon="refresh"
 						title={t("desktop.autoUpdate")}
 						meta={t("desktop.autoUpdateHint")}
@@ -381,6 +383,7 @@ export default function DesktopSettings(): ReactNode {
 					{info.settings.autostart !== undefined && (
 						<>
 							<GroupRow
+								id="autostart"
 								icon="rocket"
 								title={t("desktop.autostart")}
 								meta={
@@ -403,6 +406,7 @@ export default function DesktopSettings(): ReactNode {
 								}
 							/>
 							<GroupRow
+								id="start-hidden"
 								icon="eye"
 								title={t("desktop.startHidden")}
 								meta={t("desktop.startHiddenHint")}
@@ -419,6 +423,7 @@ export default function DesktopSettings(): ReactNode {
 						</>
 					)}
 					<GroupRow
+						id="close-to-tray"
 						icon="tray"
 						title={t("desktop.closeToTray")}
 						meta={t("desktop.closeToTrayHint")}
@@ -457,6 +462,7 @@ export default function DesktopSettings(): ReactNode {
 								}}
 							/>
 							<GroupRow
+								id="quick-reset"
 								icon="clock"
 								title={t("desktop.quickReset")}
 								meta={t("desktop.quickResetHint")}
@@ -488,6 +494,7 @@ export default function DesktopSettings(): ReactNode {
 			<Group title={t("desktop.groups.security")}>
 				<GroupList>
 					<GroupRow
+						id="token-store"
 						icon="lock"
 						title={t("desktop.tokenStore")}
 						meta={t("desktop.tokenStoreHint")}

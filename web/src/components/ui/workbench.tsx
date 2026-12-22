@@ -7,6 +7,7 @@
  * - 字段标题（L2）：标题 13/550，说明并到标题行右侧，只标「可选」；说明与「可选」经 aria-describedby 读给读屏。
  */
 import { type ReactNode, useId } from "react";
+import type { SettingsRowId } from "../../lib/settings-index";
 import { StatusDot, type Tone } from "./data";
 import { Icon, type IconName } from "./icons";
 
@@ -14,11 +15,14 @@ import { Icon, type IconName } from "./icons";
 
 /** 分组：标题行在面板外（可带右侧说明与动作），内容通常是一个 `GroupList`。 */
 export function Group({
+	id: anchor,
 	title,
 	meta,
 	action,
 	children,
 }: {
+	/** 设置搜索跳转的锚点 */
+	id?: SettingsRowId;
 	title: ReactNode;
 	meta?: ReactNode;
 	action?: ReactNode;
@@ -26,7 +30,12 @@ export function Group({
 }): ReactNode {
 	const id = useId();
 	return (
-		<section aria-labelledby={id} className="flex flex-col gap-1.5">
+		<section
+			id={anchor}
+			data-settings-row={anchor && ""}
+			aria-labelledby={id}
+			className="flex flex-col gap-1.5"
+		>
 			<header className="flex min-h-[22px] items-center gap-2.5 px-1.5">
 				<h3
 					id={id}
@@ -78,6 +87,7 @@ export function Tile({ icon }: { icon: IconName }): ReactNode {
  * 桌面宽度下行尾仍在同一行，各行的定宽状态列照常对齐。
  */
 export function GroupRow({
+	id,
 	icon,
 	leading,
 	title,
@@ -85,6 +95,8 @@ export function GroupRow({
 	trailing,
 	children,
 }: {
+	/** 设置搜索跳转的锚点 */
+	id?: SettingsRowId;
 	icon?: IconName;
 	/** 自定义行首图形（如 Profile 头像，宽 28px 与图标方块对齐）；与 `icon` 二选一 */
 	leading?: ReactNode;
@@ -94,7 +106,11 @@ export function GroupRow({
 	children?: ReactNode;
 }): ReactNode {
 	return (
-		<li className="group/row transition-colors duration-150 hover:bg-raised">
+		<li
+			id={id}
+			data-settings-row={id && ""}
+			className="group/row transition-colors duration-150 hover:bg-raised"
+		>
 			<div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 py-2 pr-3 pl-3.5">
 				{leading ?? (icon && <Tile icon={icon} />)}
 				<div className="flex min-w-40 flex-1 flex-col gap-0.5">

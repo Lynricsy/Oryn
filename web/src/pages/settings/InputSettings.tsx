@@ -91,6 +91,7 @@ function ComposerGroup(): ReactNode {
 		>
 			<GroupList>
 				<GroupRow
+					id="send-key"
 					icon="keyboard"
 					title={t("inputSettings.sendKey.title")}
 					meta={t("inputSettings.sendKey.hint")}
@@ -113,6 +114,7 @@ function ComposerGroup(): ReactNode {
 					}
 				/>
 				<GroupRow
+					id="predictions"
 					icon="sparkle"
 					title={t("inputSettings.predictions.title")}
 					meta={`${t("inputSettings.predictions.hint")} ${omp}`}
@@ -291,6 +293,7 @@ function ShortcutsGroup(): ReactNode {
 	const mac = isApplePlatform();
 	return (
 		<Group
+			id="shortcuts"
 			title={t("inputSettings.shortcuts.title")}
 			action={
 				<Button
