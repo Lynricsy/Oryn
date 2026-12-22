@@ -249,14 +249,39 @@ function SpaceSide({ space }: { space: Space }): ReactNode {
 				)}
 			</section>
 			<SpaceNotes key={space.id} spaceId={space.id} />
-			<SpaceSchedules space={space} />
-			<SpaceThreads spaceId={space.id} />
+			{/* 换 Space 时重建：填到一半的新定时、打开的线程选择器不带到另一个 Space */}
+			<SpaceSchedules key={`schedules:${space.id}`} space={space} />
+			<SpaceThreads key={`threads:${space.id}`} spaceId={space.id} />
 		</div>
 	);
 }
 
 export function SpacePage(): ReactNode {
 	const { spaceId = "" } = useParams();
+	/** 打开编辑那一刻的 Space：保存只写回它，不随地址变化 */
+	const [editing, setEditing] = useState<Space | null>(null);
+	return (
+		<>
+			<SpaceView spaceId={spaceId} onEdit={setEditing} />
+			{editing && (
+				<SpaceDialog
+					key={editing.id}
+					space={editing}
+					away={editing.id !== spaceId}
+					onClose={() => setEditing(null)}
+				/>
+			)}
+		</>
+	);
+}
+
+function SpaceView({
+	spaceId,
+	onEdit,
+}: {
+	spaceId: string;
+	onEdit: (space: Space) => void;
+}): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
@@ -264,7 +289,6 @@ export function SpacePage(): ReactNode {
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
 	const intentKey = useIntentKey();
-	const [editing, setEditing] = useState(false);
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
 	useLayoutEffect(() => setTab("chat"), [spaceId]);
@@ -276,14 +300,10 @@ export function SpacePage(): ReactNode {
 		() =>
 			s
 				? (layout: ScreenHeaderLayout) => (
-						<SpaceHeader
-							space={s}
-							layout={layout}
-							onEdit={() => setEditing(true)}
-						/>
+						<SpaceHeader space={s} layout={layout} onEdit={() => onEdit(s)} />
 					)
 				: undefined,
-		[s],
+		[s, onEdit],
 	);
 	if (!s || !header)
 		return (
@@ -302,9 +322,6 @@ export function SpacePage(): ReactNode {
 				)}
 			</Sheet>
 		);
-	const dialog = editing && (
-		<SpaceDialog space={s} onClose={() => setEditing(false)} />
-	);
 	if (expanded)
 		return (
 			<div data-testid="space-page" className="flex h-full min-w-0 flex-1">
@@ -323,7 +340,6 @@ export function SpacePage(): ReactNode {
 						<SpaceSide space={s} />
 					</Sheet>
 				</aside>
-				{dialog}
 			</div>
 		);
 	const tabs = <SpaceTabs tab={tab} onTab={setTab} />;
@@ -374,7 +390,6 @@ export function SpacePage(): ReactNode {
 					</div>
 				</Sheet>
 			)}
-			{dialog}
 		</div>
 	);
 }

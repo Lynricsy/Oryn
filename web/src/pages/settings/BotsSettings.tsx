@@ -841,8 +841,8 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 			</div>
 			{!q.isError && (
 				<>
-					<BotIdentityCard botId={botId} />
-					<BotSkillsCard botId={botId} />
+					<BotIdentityCard key={`identity-${botId}`} botId={botId} />
+					<BotSkillsCard key={`skills-${botId}`} botId={botId} />
 					<BotNotesCard key={botId} botId={botId} />
 					{bot && (
 						<BotJournalCard
@@ -858,6 +858,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotReachCard key={`reach-${botId}`} botId={botId} />
 					{bot && (
 						<BotExportCard
+							key={`export-${botId}`}
 							botId={botId}
 							name={name}
 							isPrimary={bot.isPrimary}

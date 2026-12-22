@@ -31,6 +31,9 @@ func (f *fakeMachines) Delete(context.Context, string) error                 { r
 func (f *fakeMachines) EnsureUsable(context.Context, string, string, bool, time.Duration) error {
 	return nil
 }
+func (f *fakeMachines) EnsureUsableForAgent(context.Context, string, string, time.Duration, func() error) error {
+	return nil
+}
 func (f *fakeMachines) Do(context.Context, string, *http.Request) (*http.Response, error) {
 	return nil, http.ErrNotSupported
 }
@@ -218,7 +221,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models + abort_thread + 笔记两个；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models、abort_thread、两个看线程活动的工具、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -232,7 +235,8 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolAbortThread, ToolReadThreadActivity, ToolGetThreadStatus, ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes), slices.Collect(maps.Keys(space)))
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolAbortThread, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
+		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
 	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多三个只读工具")
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
