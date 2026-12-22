@@ -46,6 +46,7 @@ import {
 	waitingEntryHref,
 	waitingQueue,
 } from "../../lib/inbox";
+import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
 import { useNotifications } from "../../state/notifications";
@@ -124,6 +125,7 @@ function hrefOf(e: WaitingEntry): string {
 
 /** 应用壳挂一次：两个动作、标题与角标、浮层。 */
 export function QuickAnswerHost(): ReactNode {
+	const { t } = useTranslation();
 	const queue = useWaitingQueue();
 	const open = useStore(overlayStore, (s) => s.open);
 	const navigate = useNavigate();
@@ -131,7 +133,9 @@ export function QuickAnswerHost(): ReactNode {
 	const next = nextWaiting(queue, placeOf(pathname), hrefOf);
 	useRegisterActions({
 		quickAnswer: queue.length > 0 ? openQuickAnswer : undefined,
-		nextWaitingThread: next ? () => navigate(hrefOf(next)) : undefined,
+		nextWaitingThread: next
+			? () => leaveThen(t, () => navigate(hrefOf(next)))
+			: undefined,
 	});
 	useWaitingTitle(queue.length);
 	// 开着浮层换了页（提示里的「打开」、通知）：不盖在新页面上
@@ -351,8 +355,10 @@ export function QuickAnswerOverlay({
 	const go = () => {
 		if (!current) return;
 		const to = hrefOf(current);
-		onClose();
-		navigate(to);
+		leaveThen(t, () => {
+			onClose();
+			navigate(to);
+		});
 	};
 	const advance = () => setSlot({ card: current ?? card, advance: true });
 	// 作答的提交可能晚于跳过才返回：按提交时的那张卡出列，不动当前显示的卡。得到 409 是别处先答了，不换卡
@@ -429,6 +435,7 @@ export function QuickAnswerOverlay({
 				aria-label={t("attention.quick.title")}
 				tabIndex={-1}
 				data-quick-overlay=""
+				data-leave-free=""
 				onKeyDown={onKeyDown}
 				className="relative flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-lg outline-none"
 			>

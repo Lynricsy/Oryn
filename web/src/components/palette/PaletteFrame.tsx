@@ -106,6 +106,7 @@ export function PaletteFrame({
 				ref={panelRef}
 				role="dialog"
 				aria-modal="true"
+				data-leave-free=""
 				aria-label={title}
 				className="pop-in relative flex max-h-[min(36rem,calc(100dvh-1rem))] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-panel shadow-xl ring-1 ring-[var(--glass-line)] sm:max-h-[min(36rem,76dvh)]"
 			>

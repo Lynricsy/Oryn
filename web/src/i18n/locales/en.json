@@ -1378,6 +1378,9 @@
 		"vibe": "Vibe"
 	},
 	"queue": {
+		"lost": "The queued message you were editing was already sent, removed or changed elsewhere. Your edit was not saved to it.",
+		"lostToComposer": "Put in the message box",
+		"lostDiscard": "Discard",
 		"clear": "Clear",
 		"edit": "Edit",
 		"promote": "Send now",
@@ -8093,6 +8096,9 @@
 		}
 	},
 	"schedule": {
+		"discardTitle": "Discard changes to this schedule?",
+		"discardBody": "Your changes are not saved and will be lost.",
+		"discard": "Discard changes",
 		"title": "Schedule",
 		"editTitle": "Edit schedule",
 		"newProjectTitle": "New schedule",
@@ -11444,6 +11450,9 @@
 		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
+	},
+	"leaveGuard": {
+		"leave": "Leave"
 	},
 	"hostOpen": {
 		"stayed": "Nothing was opened. This page stays as it was."

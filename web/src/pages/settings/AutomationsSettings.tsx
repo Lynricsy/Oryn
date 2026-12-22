@@ -114,17 +114,20 @@ function Schedules(): ReactNode {
 	const projects = useProjects();
 	const all = useSchedules({});
 	const [editing, setEditing] = useState<Editing | null>(null);
+	// 打开即从地址里去掉：对话框拦后退时在历史里压着标记，关闭时再改地址会让后退重新打开它
 	useEffect(() => {
-		if (deepLink) setEditing({ kind: "byId", id: deepLink });
-	}, [deepLink]);
-	const close = () => {
-		setEditing(null);
-		if (deepLink) {
-			const next = new URLSearchParams(params);
-			next.delete("schedule");
-			setParams(next, { replace: true });
-		}
-	};
+		if (!deepLink) return;
+		setEditing({ kind: "byId", id: deepLink });
+		setParams(
+			(prev) => {
+				const next = new URLSearchParams(prev);
+				next.delete("schedule");
+				return next;
+			},
+			{ replace: true },
+		);
+	}, [deepLink, setParams]);
+	const close = () => setEditing(null);
 	const edit = (s: Schedule) => setEditing({ kind: "edit", schedule: s });
 	const list = all.data?.schedules ?? [];
 	const projectRuns = list.filter(

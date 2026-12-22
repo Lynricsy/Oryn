@@ -1378,6 +1378,9 @@
 		"vibe": "vibe"
 	},
 	"queue": {
+		"lost": "你在编辑的这条排队消息已经发出、被删除或在别处改过，你的修改没有存进去。",
+		"lostToComposer": "放进输入框",
+		"lostDiscard": "不要了",
 		"clear": "清空",
 		"edit": "编辑",
 		"promote": "提前发送",
@@ -8093,6 +8096,9 @@
 		}
 	},
 	"schedule": {
+		"discardTitle": "放弃对这条定时的修改？",
+		"discardBody": "改过的内容还没保存，放弃后会丢失。",
+		"discard": "放弃修改",
 		"title": "定时",
 		"editTitle": "编辑定时",
 		"newProjectTitle": "新建定时任务",
@@ -11444,6 +11450,9 @@
 		"unsupported": "助手请求打开的链接无法识别，没有跳转。",
 		"unavailable": "助手请求打开的对象不存在或无权查看，没有跳转。",
 		"failed": "没能打开助手请求的对象，请让它再试一次。"
+	},
+	"leaveGuard": {
+		"leave": "离开"
 	},
 	"hostOpen": {
 		"stayed": "没有打开新页面，当前页面保持不变。"
