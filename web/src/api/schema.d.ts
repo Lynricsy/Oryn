@@ -17679,7 +17679,7 @@ export interface components {
         };
         OrbProcess: {
             pid: number;
-            /** @description 内核 comm，不含命令行参数 */
+            /** @description 可执行文件的文件名，不含命令行参数；读不到时为空串 */
             name: string;
             owner: components["schemas"]["OrbProcessOwner"];
             /** @description 单核占满为 100，多核可超过 100 */
