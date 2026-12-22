@@ -253,7 +253,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		cat := s.loadSpaceRoles(ctx)
 		prof.SystemPrompt += "\n\n" + formatSpaceRolesPrompt(cat)
 		// 笔记段恒在末尾：协调者自己的笔记是不可信数据，不能夹在指令中间（spacenotes.go）
-		notes, err := s.spaceNotesPrompt(ctx, space.ID)
+		notes, err := s.spaceNotesPrompt(ctx, threadID, space.ID)
 		if err != nil {
 			return threads.AgentProfile{}, err
 		}

@@ -2,6 +2,7 @@ package coord
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -126,7 +127,7 @@ func TestSpaceNotesConcurrentWrites(t *testing.T) {
 	assert.True(t, strings.HasPrefix(r.Text, CodeConflict+":"), r.Text)
 	assert.False(t, e.actions()[0].Ok, "失败也记审计")
 	r = e.call(chat, ToolReadSpaceNotes, `{}`, false)
-	assert.Contains(t, r.Text, "<space-notes-data revision=\"3\">\n(empty)\n")
+	assert.Contains(t, r.Text, `{"notes":"","revision":3}`)
 	details(t, e.updateNotes(chat, "v4", 3))
 
 	_, err = e.c.PutSpaceOwnerNotes(e.ctx, sp.ID, "a", 0)
@@ -139,6 +140,29 @@ func TestSpaceNotesConcurrentWrites(t *testing.T) {
 	_, err = e.c.PutSpaceOwnerNotes(e.ctx, sp.ID, "a", 1)
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, CodeSpaceNotFound, ce.Code)
+}
+
+// 笔记里的凭据：载入与读取都先脱敏；取不到密钥时不带出笔记，agent 仍能启动，主人的笔记照常载入。
+func TestSpaceNotesPromptRedacts(t *testing.T) {
+	l := newLeakySpace(t)
+	l.target()
+	_, err := l.c.PutSpaceOwnerNotes(l.ctx, *l.chat.SpaceID, "Ship on Friday.", 0)
+	require.NoError(t, err)
+	load := func() string {
+		p, err := l.c.AgentProfile(l.ctx, l.chat.ID)
+		require.NoError(t, err)
+		_, notes, ok := strings.Cut(p.SystemPrompt, spaceOwnerNotesHeader)
+		require.True(t, ok)
+		assertNoSecrets(t, notes, "系统提示词的笔记段")
+		assert.Contains(t, notes, "Ship on Friday.")
+		return notes
+	}
+	assert.Contains(t, load(), untrustedMark+" [REDACTED:other-project] [REDACTED:API_TOKEN] [REDACTED:credential]")
+
+	l.c.SetReadSecrets(fakeReadSecrets{err: errors.New("db closed")}, fakeReadSecrets{})
+	notes := load()
+	assert.NotContains(t, notes, untrustedMark)
+	assert.Contains(t, notes, "\n(withheld) ")
 }
 
 func TestSpaceNotesLimits(t *testing.T) {
