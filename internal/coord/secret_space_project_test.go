@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 )
 
@@ -40,4 +41,78 @@ func TestSecretHandoffSpaceProject(t *testing.T) {
 	vals, err = cs.ThreadSecrets(e.ctx, outside.ID, []string{id})
 	require.NoError(t, err)
 	assert.Empty(t, vals, "项目外的目标线程解析不到")
+}
+
+// Space 换项目（或解绑）时，协调者对旧项目密钥的引用随之删掉：新项目的同名密钥、被旧项目密钥遮住的同名全局密钥，都要主人
+// 重新引用才给它；线程级与本来就解析到全局的引用留着。旧线程里的旧项目密钥仍被遮住。
+func TestSpaceProjectChangeDropsSecretRefs(t *testing.T) {
+	const alphaValue, betaValue = "Zq7-synthetic-alpha-91xKd", "Zq7-synthetic-beta-44pWm"
+	const shadowed, shadowing, globalValue, pasted = "Zq7-synthetic-shadowed-1", "Zq7-synthetic-shadowing-2", "Zq7-synthetic-global-3", "Zq7-synthetic-pasted-4"
+	for _, to := range []string{"beta", ""} {
+		t.Run("换到 "+to, func(t *testing.T) {
+			e := newEnv(t, true)
+			cs := e.useChatSecrets()
+			e.c.SetReadSecrets(cs, nil)
+			alpha, beta := e.project("alpha"), e.project("beta")
+			sp := e.space("s", alpha)
+			chat := e.spaceChat(sp)
+			named := func(scope, project, name, value string) secrets.ChatCreate {
+				return secrets.ChatCreate{Value: value, Scope: scope, Name: name, ProjectID: project}
+			}
+			for _, req := range []secrets.ChatCreate{
+				named(secrets.ChatScopeProject, beta, "deploy-key", betaValue),
+				named(secrets.ChatScopeGlobal, "", "both-key", shadowed),
+			} {
+				_, _, err := cs.Create(e.ctx, req)
+				require.NoError(t, err)
+			}
+			e.refer(cs, chat, named(secrets.ChatScopeProject, alpha, "deploy-key", alphaValue))
+			for _, req := range []secrets.ChatCreate{
+				named(secrets.ChatScopeProject, alpha, "both-key", shadowing),
+				named(secrets.ChatScopeGlobal, "", "global-key", globalValue),
+				{Value: pasted, Scope: secrets.ChatScopeThread, ThreadID: chat.ID},
+			} {
+				meta, _, err := cs.Create(e.ctx, req)
+				require.NoError(t, err)
+				_, err = cs.ThreadSecrets(e.ctx, chat.ID, []string{meta.ID})
+				require.NoError(t, err)
+			}
+			held := func(mentions ...string) []string {
+				t.Helper()
+				vals, err := cs.ThreadSecrets(e.ctx, chat.ID, mentions)
+				require.NoError(t, err)
+				var out []string
+				for _, v := range vals {
+					out = append(out, v.Value)
+				}
+				return out
+			}
+			before := []string{alphaValue, shadowing, globalValue, pasted}
+			require.ElementsMatch(t, before, held())
+			old := e.workIn(sp, "w")
+			e.entry(old.ID, "", "assistant", "key is "+alphaValue, "stop", "", 1)
+
+			_, err := e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{Name: new("renamed"), ProjectID: &alpha})
+			require.NoError(t, err)
+			require.ElementsMatch(t, before, held(), "没换项目时引用不动")
+
+			project := map[string]string{"beta": beta}[to]
+			_, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{ProjectID: &project})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{globalValue, pasted}, held())
+
+			r := e.call(chat, ToolReadThread, `{"threadId":"`+old.ID+`"}`, true)
+			require.False(t, r.IsError, r.Text)
+			assert.NotContains(t, r.Text, alphaValue)
+			assert.Contains(t, r.Text, "[REDACTED:deploy-key]")
+
+			// 换回原项目也要重新引用；重新引用后按当前项目解析
+			if to == "beta" {
+				assert.ElementsMatch(t, []string{globalValue, pasted, betaValue}, held("deploy-key"))
+			}
+			_, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{ProjectID: &alpha})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{globalValue, pasted}, held())
+		})
+	}
 }

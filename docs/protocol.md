@@ -491,7 +491,9 @@ Sec-Fetch-Site 不存在：
 
 私有 WS 客户端上报 `{"type":"presence","active":true,"surface":"web"}`（`WsClientPresence`）。`surface` 为 `web`、`desktop` 或 `mobile`，按宿主区分，不按屏幕宽度。首连与重连先报当前状态再发 `focus`；前后台切换、窗口获焦或失焦时更新。前台输入至多每 15 秒续报一次，60 秒无输入报 `false`。只发活跃标志和宿主类别，不发键值、坐标等输入内容。`presence` 本身不清线程未读、不唤醒 orb。`oryn thread attach` 首连和重连都只发 `sub`，不算在看，也不清未读。
 
-私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。
+私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。`open_in_app` 只出现在全局助手主 Bot 主线的工具表里（`ToolSet.Primary`），受限的一段不带。
+
+Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再解析一次引用，取得地址与标题（`artifact` 的 `?v=N` 接到页面地址上）。空闲时直接跳转，提示带「返回」；焦点在可编辑元素且正在组字或最近 5 秒内有输入时不跳转，提示带「打开」。同一 `id` 只处理一次，解析期间来了新请求就丢弃旧的。引用无法识别、不可用或解析失败时只提示。桌面快速提问小窗收到时交给主窗口打开。
 
 ### 通知与投递
 
@@ -2952,6 +2954,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - Core 命令：`{ type: "oryn_unregister_secret", secretId }` → `{ removed }`，同样不带 `id`、不登记未决、应答丢弃（旧 Core 的 `Unknown command` 同样丢弃）；客户端发来 → `managed_by_oryn`。
 - `DELETE /api/v1/chat-secrets/{id}` 在一个事务里找出引用曾解析到被删行的线程（同 id 被更高优先级的行遮蔽的线程不算），删除该行；删除后同 id 在该线程解析不到别的行的，删掉引用，解析得到的（如删了项目密钥、还有同 id 的全局密钥）保留引用。
 - 随后对这些线程中已加载的（`threads.Service.RevokeChatSecret`）：有 agent 流的立即写 `oryn_unregister_secret`，回落到别的行的再补注册本线程引用（Core 拿到新值）；流暂时不在的记在内存里，下次就绪先注销、再补注册。注销帧已排进流、但流结束时确定没写出的，同样记回内存（不按过期命令丢弃），下次就绪（新流已就绪则立即）先注销、再补注册。没加载的线程没有 agent；引用已更新，下次就绪不会再注册它。
+- Space 换项目、解绑项目或所属项目被删除时，在同一个事务里删掉协调线程解析到旧项目密钥的引用（以及已经解析不到任何密钥的引用），即使还有同名的全局密钥。引用只记密钥名，不删的话新项目的同名密钥会未经主人重新引用就注册给协调者。线程级与本来就解析到全局密钥的引用保留；换回原项目也要重新引用。读取时的遮盖不依赖引用，旧项目的密钥在旧线程里仍被遮住。
 
 
 ### 安全性
@@ -4459,7 +4462,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 
 - `gate_settings`（单行，`id = 1`）：`mode ∈ ask|auto|allow`（缺省 `auto`）、`tool_rules`（JSON `[{surface, target, decision ∈ allow|ask|deny|floor}]`）、`untrusted_servers`（JSON 服务器名数组）、`quota_hourly`（100）、`quota_new_recipients_daily`（50）、`quota_per_message`（50）、`bulk_delete_threshold`（10）、`identities`、`environment`、`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）、`block_instructions`、`updated_at`。
 - `gate_recipients(bot_id, address, first_sent_at)`，PK `(bot_id, address)`：对外消息执行成功后写入，已有则不动，供「每日新收件人」计数。
-- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的原始请求）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
+- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的请求；含密钥时是 `{sealed: true, masked: <脱敏后的请求>}`，见下）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
 
 ### 判定（`internal/gate`）
 
@@ -4496,6 +4499,9 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 - 已归属令牌的 `tools/call` 严格解析（批量、畸形、压缩体拒绝），经 `egress.MCPGate` → `coord.MCPReview` 判定；不放行回 JSON-RPC error（code `-32001`，文案为 `GateResult.Text`）。未归属令牌不能调 `tools/call`；研究员令牌不经守门人。`tools/list`（含 SSE 流）剔除工具级 deny 的工具。
 - 工具注解由 `orbs.MCPToolCache` 惰性取得：成功缓存 10 分钟、失败 30 秒，`singleflight`；设置页工具清单共用同一缓存。
 - 批准后 orynd 按服务器名重放（`mcpprobe.CallTool`，只支持 Streamable HTTP）；服务器已不在配置里 → `not_available`，其它失败 → `upstream_failed`。
+- **密钥不落明文**（两个面都适用）：判定（收件人、来源、限额、指纹）用原参数；写进 `gate_reviews`、卡面、`coord_actions`、`gate_recipients`、服务日志与发给审查模型的内容（参数、目标、主人原话与设置）先脱敏，占位符与取值同「Space 协调者的读取脱敏」：密钥库、全部命名对话密钥、本对话引用的密钥与可识别格式；编码、拆分后的变形值认不出来。取不到密钥或有一条解不开时按守门人自身出错处理：不执行、不写记录、不出卡，把原因回给 Bot。
+- **加密原文**：占位符反推不出原值，所以含密钥、又能被批准的请求另存一份到 `gate_sealed_requests{review_id, thread_id, sealed, expires_at}`，用主密钥加密，附加数据绑定记录 id 与归属、目标、指纹、脱敏请求、卡面的摘要：挪到别的记录或改了卡面都解不开。批准时先解密核对再执行；原文不在、过期或对不上时记 `failed`，不执行。记录一离开 `queued` / `carded`，触发器在同一事务里删除原文；对话删除时级联删除；另有 7 天上限（排队太久的不再出卡），启动时与每小时清扫。没有接口返回它。
+- 升级前留下的待批卡，`request` 就是原文，没有加密行：照旧按它执行，作答后不改写。旧记录里可能仍有明文，不自动清理。含密钥的新记录多包了一层，回退到旧版本后批准会失败，不会把占位符发出去。
 
 ### oryn 面
 
@@ -6847,7 +6853,7 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住回合直到作答，期间线程回报送不进来，orynd 重启就丢。
 
-- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡）。
+- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡；`withdraw_question` 找不到卡时也附）。附上的问题先脱敏再截到 120 字，放在不可信包裹里；看不出问题转述自哪条线程，所以遮住协调者现在读得到的全部线程（含已归档的）的线程级密钥，已移出范围的线程除外。
 - `withdraw_question{questionId, reason}` 撤回一张待答的卡，记为 `withdrawn`，不算回答。
 - 存储：`owner_questions`。状态从 `pending` 到 `answered` / `dismissed` / `withdrawn` / `expired` / `closed` 只走一次，由一条带 `state = 'pending'` 条件的更新完成，答案与要送回的消息同时写下。
 - 有效期 7 天：答案本身不触发操作，隔几天再答仍有用；更久则提问的前提多半已变。到期记 `expired`；对话归档记 `closed`，恢复对话后才送达。两种都不代选。

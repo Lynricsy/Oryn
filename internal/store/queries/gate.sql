@@ -141,3 +141,17 @@ LIMIT @limit;
 SELECT path, outcome, stage, COUNT(*) AS n, CAST(COALESCE(SUM(latency_ms), 0) AS INTEGER) AS latency_ms
 FROM gate_reviews WHERE created_at >= @since AND created_at < @until
 GROUP BY path, outcome, stage ORDER BY path, outcome, stage;
+
+-- ---------- sealed requests ----------
+
+-- The encrypted original of a request that waits on a card and carries secrets. A trigger deletes it as soon as the
+-- review leaves queued / carded.
+-- name: InsertGateSealedRequest :exec
+INSERT INTO gate_sealed_requests (review_id, thread_id, sealed, expires_at)
+VALUES (@review_id, @thread_id, @sealed, @expires_at);
+
+-- name: GetGateSealedRequest :one
+SELECT * FROM gate_sealed_requests WHERE review_id = @review_id;
+
+-- name: DeleteExpiredGateSealedRequests :execrows
+DELETE FROM gate_sealed_requests WHERE expires_at <= @now;

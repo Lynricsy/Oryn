@@ -629,6 +629,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetAgentConfig(botsHome, s.Vault)
 	// M56：Space 协调者读线程内容前按值脱敏，密钥库部分与分享前扫描同一来源
 	s.Coord.SetReadSecrets(s.ChatSecrets, secretSrc)
+	s.Coord.SetGateSealer(box)
 	s.Coord.SetAlipay(pay.Alipay)
 	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
 		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.MCPFile) {
