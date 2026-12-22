@@ -204,6 +204,46 @@ describe("EmbedMedia", () => {
 		expect(posts).toEqual([]);
 	});
 
+	it("取自工作线程的文件标出来源线程、可点开；主人自己传的不标", () => {
+		const snap = (name: string, mime: string, sourceThreadId?: string) => ({
+			target: `~/library/threads/T-1/afl_1/${name}`,
+			sha256: SHA,
+			size: 2048,
+			mime,
+			...(sourceThreadId ? { sourceThreadId } : {}),
+		});
+		const e = env({
+			libraryOnly: true,
+			snapshots: [
+				snap("shot.png", "image/png", "T-src"),
+				snap("log.txt", "application/octet-stream", "T-src"),
+				snap("mine.png", "image/png"),
+			],
+		});
+		indexStore.setState({
+			threads: { "T-src": { id: "T-src", title: "修侧栏" } as never },
+		});
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(e)}
+					text={[
+						"![a](~/library/threads/T-1/afl_1/shot.png)",
+						"[b](~/library/threads/T-1/afl_1/log.txt)",
+						"![c](~/library/threads/T-1/afl_1/mine.png)",
+					].join("\n\n")}
+				/>,
+			),
+		);
+		const notes = [...container.querySelectorAll("[data-embed-source] a")];
+		expect(notes.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+			["修侧栏", "/t/T-src"],
+			["修侧栏", "/t/T-src"],
+		]);
+		expect(container.querySelectorAll("img")).toHaveLength(2);
+		indexStore.setState({ threads: {} });
+	});
+
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
 		const { container } = render(
 			wrap(

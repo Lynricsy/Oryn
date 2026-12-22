@@ -77,6 +77,38 @@ func (q *Queries) GetAssistantFile(ctx context.Context, id string) (AssistantFil
 	return i, err
 }
 
+const getThreadFileCopy = `-- name: GetThreadFileCopy :one
+SELECT id, name, mime, size, sha256, scope, thread_id, source, source_thread_id, bound, created_at FROM assistant_files
+WHERE thread_id = CAST(?1 AS TEXT) AND source_thread_id = CAST(?2 AS TEXT) AND sha256 = ?3 AND bound = 1
+ORDER BY created_at, id LIMIT 1
+`
+
+type GetThreadFileCopyParams struct {
+	ThreadID       string `json:"threadId"`
+	SourceThreadID string `json:"sourceThreadId"`
+	Sha256         string `json:"sha256"`
+}
+
+// The copy a conversation already holds of a file taken from a work thread (same bytes, same source thread).
+func (q *Queries) GetThreadFileCopy(ctx context.Context, arg GetThreadFileCopyParams) (AssistantFile, error) {
+	row := q.db.QueryRowContext(ctx, getThreadFileCopy, arg.ThreadID, arg.SourceThreadID, arg.Sha256)
+	var i AssistantFile
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Mime,
+		&i.Size,
+		&i.Sha256,
+		&i.Scope,
+		&i.ThreadID,
+		&i.Source,
+		&i.SourceThreadID,
+		&i.Bound,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertAssistantFile = `-- name: InsertAssistantFile :exec
 INSERT INTO assistant_files (id, name, mime, size, sha256, scope, thread_id, source, source_thread_id, bound, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)

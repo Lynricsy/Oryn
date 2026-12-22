@@ -27,6 +27,7 @@ import { uiStore } from "../../state/ui";
 import { Icon } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
 import { KIND_ICON, MediaBlocked, useHeldMedia } from "./held";
+import { SourceNote } from "./SourceNote";
 
 export type MediaSource =
 	| { kind: "local"; path: string }
@@ -155,6 +156,11 @@ export function EmbedMedia({
 			{kind !== "image" && failed !== src && (
 				<span className="md-embed-caption" title={raw}>
 					{alt || name}
+				</span>
+			)}
+			{snap?.sourceThreadId && (
+				<span className="md-embed-caption">
+					<SourceNote threadId={snap.sourceThreadId} />
 				</span>
 			)}
 		</span>

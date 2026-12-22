@@ -11302,6 +11302,7 @@
 	"embed": {
 		"unavailable": "不可用",
 		"unavailableNote": "（不可用）",
+		"sourceThread": "来自",
 		"unavailableAt": "{{path}}（不可用）",
 		"videoFailed": "视频无法播放：{{name}}",
 		"audioFailed": "音频无法播放：{{name}}",

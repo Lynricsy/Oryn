@@ -423,6 +423,18 @@ func conversationPath(f File) string {
 	return "~/library/threads/" + f.ThreadID + "/" + f.ID + "/" + f.Name
 }
 
+// ThreadCopy 返回对话 threadID 已有的、取自工作线程 sourceID 且内容相同的文件。
+func (s *Service) ThreadCopy(ctx context.Context, threadID, sourceID, sha string) (File, bool, error) {
+	row, err := s.st.Q.GetThreadFileCopy(ctx, db.GetThreadFileCopyParams{ThreadID: threadID, SourceThreadID: sourceID, Sha256: sha})
+	if errors.Is(err, sql.ErrNoRows) {
+		return File{}, false, nil
+	}
+	if err != nil {
+		return File{}, false, err
+	}
+	return fromRow(row), true, nil
+}
+
 // Delete 删除文件的行与字节；由它复制出的附件不受影响。
 func (s *Service) Delete(ctx context.Context, id string) error {
 	if !ValidID(id) {

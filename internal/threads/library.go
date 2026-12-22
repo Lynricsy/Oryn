@@ -17,6 +17,8 @@ const orynFilesKey = "orynFiles"
 type LibrarySource struct {
 	Path, SHA256 string
 	Size         int64
+	// SourceThreadID 是文件取自哪个工作线程；主人上传的为空。
+	SourceThreadID string
 }
 
 // LibraryFiles 是全局助手文件库（internal/library 的 ThreadFiles 实现）。

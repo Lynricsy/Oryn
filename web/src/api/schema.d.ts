@@ -16887,6 +16887,8 @@ export interface components {
             size: number;
             /** @description 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac） */
             mime: string;
+            /** @description Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略 */
+            sourceThreadId?: components["schemas"]["ThreadId"];
         };
         ThreadRefsResolveRequest: {
             /** @description `oryn://<kind>/<id>[?v=N]` 原文 */

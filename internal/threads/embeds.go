@@ -95,9 +95,17 @@ func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []by
 		if !ok {
 			mime = "application/octet-stream" // 普通文件：下载卡片
 		}
-		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
+		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime, SourceThreadID: src.source()})
 	}
 	return es
+}
+
+// source 是快照的来源线程（Entry.embeds[].sourceThreadId）；不登记，每次下发时取自文件库。
+func (src LibrarySource) source() *string {
+	if src.SourceThreadID == "" {
+		return nil
+	}
+	return &src.SourceThreadID
 }
 
 // visibleEmbeds 是给出条目快照前的最后一道检查：Space 协调者的快照须仍指向本对话可见的库文件，且字节就是那个文件。
@@ -117,6 +125,7 @@ func (s *Service) visibleEmbeds(ctx context.Context, threadID, kind string, by m
 				return nil, err
 			}
 			if ok && src.SHA256 == e.Sha256 {
+				e.SourceThreadID = src.source()
 				out[id] = append(out[id], e)
 			}
 		}

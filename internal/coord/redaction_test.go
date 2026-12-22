@@ -83,7 +83,8 @@ func assertNoSecrets(t *testing.T, text, where string) {
 
 // toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
 // 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡，
-// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<A> 目标线程的 artifact（标题、文件名、正文与评论带凭据），<R> 协调者笔记当前的修订号。
+// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<A> 目标线程的 artifact（标题、文件名、正文与评论带凭据），<R> 协调者笔记当前的修订号，
+// <M> 目标线程 seq 4 里图片快照的媒体标识（文件名带凭据）。
 type toolCase struct {
 	args string
 	// code 非空时调用必须失败，且错误以它开头。
@@ -150,8 +151,11 @@ var spaceTools = map[string][]toolCase{
 	ToolGetThreadChanges: {{args: `{"threadId":"<T>"}`, masked: true, secretsFirst: true},
 		{args: `{"threadId":"<T>","path":"a.txt"}`, masked: true, secretsFirst: true},
 		{args: `{"threadId":"<T>","path":"<E>"}`, code: CodeNotFound, masked: true, secretsFirst: true}},
-	ToolListFiles:     {{args: `{}`, masked: true}, {args: `{"scope":1}`, code: CodeInvalid}},
-	ToolReadFile:      {{args: `{"id":"<F>"}`, masked: true}, {args: `{"id":"<E>"}`, code: CodeInvalid}, {args: `{"id":"afl_01JD0000000000000000000000"}`, code: CodeNotFound}},
+	ToolListFiles: {{args: `{}`, masked: true}, {args: `{"scope":1}`, code: CodeInvalid}},
+	ToolReadFile:  {{args: `{"id":"<F>"}`, masked: true}, {args: `{"id":"<E>"}`, code: CodeInvalid}, {args: `{"id":"afl_01JD0000000000000000000000"}`, code: CodeNotFound}},
+	ToolShareThreadFile: {{args: `{"threadId":"<T>","seq":4,"media":"<M>"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"a.txt"}`, secretsFirst: true}, {args: `{"threadId":"<T>","path":"/<E>"}`, code: CodeForbidden, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","seq":1,"media":"<M>"}`, code: CodeNotFound, secretsFirst: true}, {args: `{"threadId":"<E>","seq":1,"media":"<M>"}`, code: CodeForbidden, masked: true}},
 	ToolListArtifacts: {{args: `{}`, masked: true}, {args: `{"offset":1}`, code: CodeInvalid}},
 	ToolReadArtifact: {{args: `{"id":"<A>"}`, masked: true}, {args: `{"id":"<A>","files":true}`, masked: true},
 		{args: `{"id":"<E>"}`, code: artifacts.CodeNotFound, masked: true}, {args: `{"id":"<A>","path":"<E>"}`, code: CodeInvalid, masked: true},
@@ -212,7 +216,10 @@ func (l *leakySpace) target() *strings.Replacer {
 	uniq := w.ID[len(w.ID)-12:]
 	u := l.entry(w.ID, "", "user", "use "+text, "", "", 1)
 	a := l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
-	l.message(w.ID, a, map[string]any{"role": "bashExecution", "command": "echo " + text, "output": text, "exitCode": 0})
+	b := l.message(w.ID, a, map[string]any{"role": "bashExecution", "command": "echo " + text, "output": text, "exitCode": 0})
+	shot := "/tmp/" + untrustedMark + " " + fakeAll + ".png"
+	pic := l.entry(w.ID, b, "assistant", "shot "+text+" ![x](<"+shot+">)", "stop", "", 4)
+	media := l.snapshot(w.ID, pic, shot, "image/png", fakePNG)
 	own, err := l.sched.PutForThread(l.ctx, w.ID, schedule.Input{Mode: "thread", Name: untrustedMark + " " + fakeChatSecret, Kind: "every", Every: "1h", Prompt: "go " + text}, "user")
 	require.NoError(l.t, err)
 	fresh, err := l.sched.Put(l.ctx, "", schedule.Input{Mode: "new_thread", SpaceID: *l.chat.SpaceID, ProjectID: l.project, Name: untrustedMark + " " + fakeNamedSecret + " " + uniq,
@@ -233,7 +240,7 @@ func (l *leakySpace) target() *strings.Replacer {
 		return q.SetSpaceAgentNotes(l.ctx, db.SetSpaceAgentNotesParams{SpaceID: *l.chat.SpaceID, Notes: untrustedMark + " " + fakeShared, BaseRevision: n.NotesRevision})
 	})
 	require.NoError(l.t, err)
-	return strings.NewReplacer("<A>", art.ID, "<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
+	return strings.NewReplacer("<M>", media, "<A>", art.ID, "<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
 }
 
 func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {

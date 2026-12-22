@@ -109,6 +109,12 @@ func localPath(target string) (string, bool) {
 	return p, p != ""
 }
 
+// PathOf 返回目标的本地路径部分（未解析）；不是本地路径时为空。
+func PathOf(target string) string {
+	p, _ := localPath(target)
+	return p
+}
+
 // Resolve 把目标解析成绝对路径（filepath.Clean 过）：绝对路径、`~` / `~/…`（相对 home）、file: URL，
 // 以及相对路径（相对 cwd，即会话的工作目录）。home / cwd 为空时对应形式解析失败；带其它 scheme 的目标失败。
 // 不访问文件系统，不展开符号链接。

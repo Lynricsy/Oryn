@@ -236,7 +236,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
 	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
-		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
+		ToolListFiles, ToolReadFile, ToolShareThreadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
 	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多三个只读工具")
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
@@ -287,7 +287,7 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 	}
 	unbound := append([]string{
 		ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
-		ToolListSchedules, ToolListProjects, ToolGetStats, ToolListFiles, ToolReadFile,
+		ToolListSchedules, ToolListProjects, ToolGetStats, ToolListFiles, ToolReadFile, ToolShareThreadFile,
 		ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges, // #258
 		ToolSearchHistory,
 	}, spaceOnly...)
