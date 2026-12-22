@@ -69,9 +69,12 @@ const (
 // coordinatorSpaceOverlay 固定 Space 协调者的几项设置（主人的 config.yml 也会下发，不能让它改掉）：
 //   - todo：提醒必须关，否则停下来等线程回报时，Core 会因为还有未完成项一再催它继续，白跑回合；
 //   - advisor：顾问自带读文件的工具，不受 --tools 限制；
-//   - prompt.fileMentions：消息里的 @路径 会把文件内容展开进上下文，线程回报的正文也是消息。
+//   - prompt.fileMentions：消息里的 @路径 会把文件内容展开进上下文，线程回报的正文也是消息；
+//   - tools.artifactSpillThreshold（KiB，Core 缺省 50）：read_thread 一次至多 40000 字，中文约 120 KB，全是要转义的字符时约
+//     200 KB。超过阈值 Core 会把结果中间掏空、存进溢出日志，而 Space 协调者没有办法读那份日志。控制面已经给每个工具设了上限。
 const coordinatorSpaceOverlay = "todo: { enabled: true, reminders: false, eager: \"default\", backend: \"native\" }\n" +
-	"advisor: { enabled: false }\nprompt: { fileMentions: false }\n"
+	"advisor: { enabled: false }\nprompt: { fileMentions: false }\n" +
+	"tools: { artifactSpillThreshold: 256 }\n"
 
 // coordinatorMode 是协调档一种启动方式的工具、覆盖层与出站环境。
 type coordinatorMode struct {

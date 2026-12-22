@@ -453,7 +453,13 @@ function MetricTile({
 	return (
 		<div className="group/tile relative">
 			{tile}
-			<ProcTopTrigger {...proc} sort={sort} title={hint} />
+			{/* 换线程或换 orb 时重建：弹层关掉，选好还没确认的停止目标不带到另一个 orb */}
+			<ProcTopTrigger
+				key={`${proc.threadId}:${proc.orbId}`}
+				{...proc}
+				sort={sort}
+				title={hint}
+			/>
 		</div>
 	);
 }

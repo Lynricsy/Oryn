@@ -1,6 +1,6 @@
 /**
  * 「助手」分区侧栏：全局助手的会话列表。不设分区标题行（底栏选中态已表明分区）。
- * 多 Bot（M44）：最上面（滚动区之外）是一行 Bot 头像条（`BotStrip`：只放 28px 头像，名字在悬停提示与读屏文字里，下面主线行
+ * 多 Bot（M44）：最上面（滚动区之外）是一行 Bot 头像条（`BotStrip`：只放 28px 头像，名字在悬停卡片与读屏文字里，下面主线行
  * 也写着当前 Bot 的名字；当前 Bot 的头像是圆角方块、底下一道强调色短线，悬停的露出更短的线；主线有未读时头像角上带未读点；
  * 主 Bot 在前，末尾「管理 Bots」→ 设置；Bot 多了换到下一行（不横滚：每一项和齿轮都始终看得见、点得到）；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
@@ -22,7 +22,7 @@
  * 顶部（滚动区之外，同线程分区的收件箱入口）：所有 Bot 合计有等你的事（`useAttention()` 的 `waiting`，含派出的线程）时一行
  * 「N 件等你」→ `/inbox`；没有时不显示。
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	lazy,
 	memo,
@@ -40,7 +40,7 @@ import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
-import { api, type Thread, unwrap } from "../../api/client";
+import type { Thread } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
 import { useBotIdentity } from "../../api/identity-queries";
 import { type Room, useRooms } from "../../api/room-queries";
@@ -49,6 +49,7 @@ import {
 	archivedAssistantKey,
 	selectAssistantConversations,
 	useArchiveAssistantConversation,
+	useArchivedConversations,
 } from "../../lib/assistant-conversations";
 import {
 	selectBotWorkers,
@@ -87,6 +88,7 @@ import { AvatarTile } from "../ui/AvatarTile";
 import { Callout, firstGrapheme } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
+import { hoverCard } from "./hover-card/target";
 import {
 	CardGlyph,
 	closeOnCompact,
@@ -123,7 +125,7 @@ function useRowMenu(thread: Thread, archive: Archive, to: string) {
 }
 
 /**
- * Bot 头像条里的一项：只有头像（名字在悬停提示与读屏文字里）；当前 Bot 的头像是圆角方块、底下一道强调色短线（`aria-current`），
+ * Bot 头像条里的一项：只有头像（名字在悬停卡片与读屏文字里）；当前 Bot 的头像是圆角方块、底下一道强调色短线（`aria-current`），
  * 其余是圆形，悬停时露出更短的线；主线有未读时头像右上角带未读点。
  * 头像可选：专职 Bot 没设头像时画名字首字（不是人人一样的 sparkle，触屏上没有悬停提示也认得出）；主 Bot 仍是 sparkle 标记。
  */
@@ -144,7 +146,9 @@ const BotStripItem = memo(function BotStripItem({
 			to={botPath(bot.id)}
 			onClick={closeOnCompact}
 			aria-current={current ? "true" : undefined}
-			title={name}
+			{...hoverCard("bot", bot.id)}
+			// 头像横排：卡片放在它下面，不隔着其它头像
+			data-hc-side="bottom"
 			data-bot={bot.id}
 			className="group/bot relative grid h-10 w-9 shrink-0 place-items-center rounded-lg"
 		>
@@ -252,6 +256,7 @@ const ConversationRow = memo(function ConversationRow({
 				aria-current={anchor["aria-current"]}
 				onClick={anchor.onClick}
 				ref={ctxRef}
+				{...hoverCard("thread", thread.id)}
 				data-ctx-touch=""
 				onPointerEnter={() => preloadRouteForPath(to)}
 				onFocus={() => preloadRouteForPath(to)}
@@ -338,6 +343,7 @@ function MainRow({
 			href={anchor.href}
 			onClick={anchor.onClick}
 			ref={ctxRef}
+			{...hoverCard("bot", botId)}
 			data-ctx-touch=""
 			aria-current={active ? "page" : undefined}
 			data-testid="assistant-main-row"
@@ -364,7 +370,7 @@ function MainRow({
 	);
 }
 
-/** 已归档的助手对话：`GET threads` 缺省只列工作线程，这里显式带 `kind=assistant`，再按当前 Bot 过滤。 */
+/** 已归档的助手对话，按当前 Bot 过滤。 */
 const ArchivedConversations = memo(function ArchivedConversations({
 	botId,
 	now,
@@ -376,16 +382,7 @@ const ArchivedConversations = memo(function ArchivedConversations({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	const archived = useQuery({
-		queryKey: archivedAssistantKey,
-		enabled: open,
-		queryFn: () =>
-			unwrap(
-				api.GET("/api/v1/threads", {
-					params: { query: { archived: true, kind: "assistant" } },
-				}),
-			),
-	});
+	const archived = useArchivedConversations(open);
 	const list = open
 		? archived.data?.threads.filter(
 				(th) => th.kind === "assistant" && threadBotId(th) === botId,
@@ -429,6 +426,7 @@ const RoomRow = memo(function RoomRow({
 			onClick={anchor.onClick}
 			onPointerEnter={() => preloadRouteForPath(roomPath(room.id))}
 			onFocus={() => preloadRouteForPath(roomPath(room.id))}
+			{...hoverCard("room", room.id)}
 			data-room={room.id}
 			className={NAV_ROW({ isActive })}
 		>
