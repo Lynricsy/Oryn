@@ -130,7 +130,9 @@ vi.mock("../components/thread/ThreadHeader", async (orig) => ({
 			data-testid="thread-header"
 			data-sidebar-toggle={String(sidebarToggle)}
 			data-veil={veil}
-		/>
+		>
+			<input data-testid="header-edit" />
+		</header>
 	),
 }));
 vi.mock("../components/thread/CompactThreadHeader", async (orig) => ({
@@ -150,6 +152,7 @@ vi.mock("../components/thread/CompactThreadHeader", async (orig) => ({
 			data-veil={veil}
 			data-visible={String(visible)}
 		>
+			<input data-testid="header-edit" />
 			{viewMenu}
 		</header>
 	),
@@ -455,6 +458,25 @@ describe("ThreadPage 窄屏同级标签", () => {
 		expect(uiStore.getState().dialog).toBeNull();
 		expect(uiStore.getState().threadTab).toBe("agent");
 	});
+
+	it.each([390, 1280])(
+		"%i 宽：标题改到一半切到别的线程，输入的内容不带过去",
+		(width) => {
+			const OTHER = "T-tp-other";
+			getThreadStore(OTHER)
+				.getState()
+				.patchLocal({
+					thread: { id: OTHER } as Thread,
+					snapshotReceived: true,
+				});
+			renderPage(width);
+			fireEvent.change(screen.getByTestId("header-edit"), {
+				target: { value: "给原线程起的名字" },
+			});
+			act(() => navigateTo(`/t/${OTHER}`));
+			expect(screen.getByTestId("header-edit")).toHaveValue("");
+		},
+	);
 
 	it("compact 下输入坞托盘底角与屏幕圆角同心，medium 不贴边不加", () => {
 		const { unmount } = renderPage(390);
