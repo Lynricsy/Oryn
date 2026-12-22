@@ -57,6 +57,9 @@ func (m *computerMachines) Delete(context.Context, string) error {
 func (m *computerMachines) EnsureUsable(context.Context, string, string, bool, time.Duration) error {
 	return nil
 }
+func (m *computerMachines) EnsureUsableForAgent(context.Context, string, string, time.Duration, func() error) error {
+	return nil
+}
 func (m *computerMachines) Do(context.Context, string, *http.Request) (*http.Response, error) {
 	return nil, http.ErrNotSupported
 }
