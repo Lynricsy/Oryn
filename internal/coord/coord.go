@@ -215,6 +215,9 @@ type Service struct {
 	seq    uint64
 	// armed 是目标线程 → 本进程内写下的登记；登记被消费或替换时更新。
 	armed map[string]armedReport
+	// superseded 是被后一条消息顶替的登记：代号 → 当时的回报对象。那次投递的回复写完时照样送达（reports.go 的
+	// earlierReplies），随后移除。只在内存里：判断依据（agent 的帧）也过不了重启。
+	superseded map[string]string
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcome 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck   map[string]bool
 	questions map[string]string
@@ -276,7 +279,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, superseded: map[string]string{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份

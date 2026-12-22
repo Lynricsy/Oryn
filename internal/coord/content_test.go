@@ -70,7 +70,9 @@ func TestReadMessagesAcrossFiles(t *testing.T) {
 		{"hidden anchor", new(int64(8)), nil, []int64{3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			page, err := s.readMessages(ctx, th, 2, tc.around, tc.before, nil)
+			visible, err := s.messageText(ctx, th, nil)
+			require.NoError(t, err)
+			page, err := s.readMessages(ctx, th, 2, tc.around, tc.before, visible)
 			require.NoError(t, err)
 			var got []int64
 			for _, m := range page.Messages {

@@ -65,16 +65,18 @@ var spaceTools = map[string]struct {
 	read bool
 	args string
 }{
-	ToolListThreads:   {read: true, args: `{}`},
-	ToolReadThread:    {read: true, args: `{"threadId":"<T>"}`},
-	ToolListSchedules: {read: true, args: `{}`},
-	ToolGetStats:      {read: true, args: `{"kind":"usage","groupBy":"thread"}`},
-	ToolCreateThread:  {},
-	ToolSendMessage:   {},
-	ToolArchiveThread: {},
-	ToolSetSchedule:   {},
-	ToolListProjects:  {},
-	ToolListModels:    {},
+	ToolListThreads:        {read: true, args: `{"detail":true}`},
+	ToolReadThread:         {read: true, args: `{"threadId":"<T>"}`},
+	ToolReadThreadActivity: {read: true, args: `{"threadId":"<T>"}`},
+	ToolGetThreadStatus:    {read: true, args: `{"threadId":"<T>"}`},
+	ToolListSchedules:      {read: true, args: `{}`},
+	ToolGetStats:           {read: true, args: `{"kind":"usage","groupBy":"thread"}`},
+	ToolCreateThread:       {},
+	ToolSendMessage:        {},
+	ToolArchiveThread:      {},
+	ToolSetSchedule:        {},
+	ToolListProjects:       {},
+	ToolListModels:         {},
 }
 
 func TestSpaceReadToolsRedact(t *testing.T) {
@@ -84,7 +86,8 @@ func TestSpaceReadToolsRedact(t *testing.T) {
 	require.NoError(t, err)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
 	u := e.entry(target.ID, "", "user", "use "+fakeAll, "", "", 1)
-	e.entry(target.ID, u, "assistant", "done "+fakeAll, "stop", "", 2)
+	a := e.message(target.ID, u, map[string]any{"role": "bashExecution", "command": "echo " + fakeAll, "output": fakeAll, "exitCode": 0})
+	e.entry(target.ID, a, "assistant", "done "+fakeAll, "stop", "", 2)
 	args, _ := json.Marshal(map[string]any{"action": "set", "threadId": target.ID, "kind": "every", "every": "1h", "prompt": "go " + fakeVaultSecret + " " + fakeFormat})
 	details(t, e.call(chat, ToolSetSchedule, string(args), true))
 
@@ -275,13 +278,16 @@ func TestKnownLimitationRetiredSecretStaysVisible(t *testing.T) {
 			cs := e.useChatSecrets()
 			e.c.SetReadSecrets(cs, nil)
 			id := e.refer(cs, target, secrets.ChatCreate{Name: "retired", Scope: secrets.ChatScopeGlobal, Value: old})
-			e.entry(target.ID, "", "assistant", "history "+old, "stop", "", 1)
+			b := e.message(target.ID, "", map[string]any{"role": "bashExecution", "command": "true", "output": "env " + old, "exitCode": 0})
+			e.entry(target.ID, b, "assistant", "history "+old, "stop", "", 1)
 			outputs := func() map[string]string {
 				t.Helper()
 				out := map[string]string{
-					ToolReadThread:  e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
-					ToolListThreads: e.call(chat, ToolListThreads, `{}`, true).Text,
-					"thread://":     e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
+					ToolReadThread:         e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolReadThreadActivity: e.call(chat, ToolReadThreadActivity, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolGetThreadStatus:    e.call(chat, ToolGetThreadStatus, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolListThreads:        e.call(chat, ToolListThreads, `{"detail":true}`, true).Text,
+					"thread://":            e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
 				}
 				details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
 				e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: e.report(target.ID).Gen, Status: threads.TurnCompleted, Text: "history " + old, HasText: true})

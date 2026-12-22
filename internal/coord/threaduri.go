@@ -87,11 +87,15 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 	if err != nil {
 		return "", err
 	}
+	visible, err := s.messageText(ctx, t, red)
+	if err != nil {
+		return "", err
+	}
 	var page readPage
 	if seq != nil {
-		page, err = s.readSegment(ctx, t, *seq, int(offset), red)
+		page, err = s.readSegment(ctx, t, *seq, int(offset), visibleMessage, visible)
 	} else {
-		page, err = s.readMessages(ctx, t, n, around, before, red)
+		page, err = s.readMessages(ctx, t, n, around, before, visible)
 	}
 	if err != nil {
 		return "", err

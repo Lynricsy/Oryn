@@ -60,12 +60,19 @@ func (s *Service) activeBranch(ctx context.Context, t db.Thread) ([]transcript.E
 
 // recentMessages 返回活动分支上最近 n 条 user / assistant 文本消息（时间正序），见 readMessages。
 func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) (readPage, error) {
-	return s.readMessages(ctx, t, n, nil, nil, nil)
+	text, err := s.messageText(ctx, t, nil)
+	if err != nil {
+		return readPage{}, err
+	}
+	return s.readMessages(ctx, t, n, nil, nil, text)
 }
+
+// visibleText 取一条条目给调用方看的头行标签与正文（已脱敏、未截断）；不属于这次读取的条目 ok 为假。
+type visibleText func(transcript.Entry) (role, text string, ok bool)
 
 // messageText 返回取一条条目可见正文的函数：只认 user / assistant 的非空文本；主线的 assistant 消息只取发给主人的正文
 // （M41，transcript.Speech），草稿不算。red 非 nil 时正文已脱敏（未截断）。
-func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Redactor) (func(transcript.Entry) (role, text string, ok bool), error) {
+func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Redactor) (visibleText, error) {
 	sp, err := bots.Speech(ctx, s.st.Reader(), t)
 	if err != nil {
 		return nil, err
@@ -86,14 +93,10 @@ func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Reda
 	}, nil
 }
 
-// readSegment 读一条消息从 offset 起的一段（read_thread 的 seq + offset）。seq 不是活动分支上的可见消息时 not_found，
-// offset 到达或超过全文末尾时 invalid_request。
-func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offset int, red *redact.Redactor) (readPage, error) {
+// readSegment 读一条消息从 offset 起的一段（seq + offset）。seq 不是活动分支上的可见消息时 not_found（what 说明要的是
+// 哪种消息），offset 到达或超过全文末尾时 invalid_request。
+func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offset int, what string, visible visibleText) (readPage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
-	if err != nil {
-		return readPage{}, err
-	}
-	visible, err := s.messageText(ctx, t, red)
 	if err != nil {
 		return readPage{}, err
 	}
@@ -106,7 +109,7 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 		role, text, ok = visible(e)
 	}
 	if !ok {
-		return readPage{}, errf(CodeNotFound, "seq %d is not a user or assistant message on this thread's current branch", seq)
+		return readPage{}, errf(CodeNotFound, "seq %d is not %s on this thread's current branch", seq, what)
 	}
 	if n := utf8.RuneCountInString(text); offset < 0 || offset >= n {
 		return readPage{}, errf(CodeInvalid, "offset %d is outside seq %d, which has %d characters", offset, seq, n)
@@ -114,15 +117,11 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 	return readPage{Messages: []textMessage{segment(seq, role, text, offset)}}, nil
 }
 
-// readMessages 返回活动分支上的 n 条 user / assistant 文本消息（时间正序）：默认最近的 n 条；给了 before 时是
+// readMessages 返回活动分支上 text 认可的 n 条消息（时间正序）：默认最近的 n 条；给了 before 时是
 // seq 小于它的最近 n 条；给了 around 时是以它为中心的 n 条（之前约一半）。单条给出前 maxSegmentRunes 字符，合计不超过
 // maxReadRunes（放不下时略去离锚点远的一端，记进 Omitted：默认与 before 略去更早的，around 略去更晚的）。
-func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64, red *redact.Redactor) (readPage, error) {
+func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64, text visibleText) (readPage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
-	if err != nil {
-		return readPage{}, err
-	}
-	text, err := s.messageText(ctx, t, red)
 	if err != nil {
 		return readPage{}, err
 	}

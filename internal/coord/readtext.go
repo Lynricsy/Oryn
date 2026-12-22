@@ -33,13 +33,15 @@ func escapeRead(s string) string {
 // readRef 写出怎样再读：参数对是 名称、值 相间（toolRef 是工具参数，uriRef 是 thread:// 的查询参数）。
 type readRef func(args ...string) string
 
-func toolRef(args ...string) string {
-	var b strings.Builder
-	b.WriteString("read_thread")
-	for i := 0; i < len(args); i += 2 {
-		b.WriteString(" " + args[i] + "=" + args[i+1])
+func toolRef(tool string) readRef {
+	return func(args ...string) string {
+		var b strings.Builder
+		b.WriteString(tool)
+		for i := 0; i < len(args); i += 2 {
+			b.WriteString(" " + args[i] + "=" + args[i+1])
+		}
+		return b.String()
 	}
-	return b.String()
 }
 
 func uriRef(id string) readRef {
@@ -56,7 +58,7 @@ func uriRef(id string) readRef {
 func (m textMessage) block(ref readRef) string {
 	var b strings.Builder
 	end := m.end()
-	fmt.Fprintf(&b, "[seq %d · %s · %d 字 · 本段 %d–%d]\n", m.Seq, m.Role, m.Total, m.Offset, end)
+	fmt.Fprintf(&b, "[seq %d · %s · %d 字 · 本段 %d–%d]\n", m.Seq, escapeRead(oneLineText(m.Role)), m.Total, m.Offset, end)
 	b.WriteString(escapeRead(m.Text))
 	b.WriteByte('\n')
 	if end < m.Total {

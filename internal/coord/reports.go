@@ -5,14 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // 线程回报（契约 C3）：协调者 send_message / create_thread 时写一份登记（目标线程 → 回报对象，代号 gen 同时是投递标签），
@@ -33,16 +36,26 @@ type armedReport struct {
 	seq uint64
 }
 
-// repEvent 是排队的回报事件：状态变化、带标签投递的终态，或「条目已入库」的重查（三者恰有其一）。
+// repEvent 是排队的回报事件：状态变化、带标签投递的终态、中途写完的回复，或「条目已入库」的重查（恰有其一）。
 type repEvent struct {
 	seq     uint64
 	state   *threads.StateEvent
 	turn    *threads.TurnEvent
+	reply   *interimReply
 	entries string
+}
+
+// interimReply 是 agent 写完最终回复、随即读入新消息接着做时的那条回复（threads.ReplyObserver）；tags 是它回答的投递。
+type interimReply struct {
+	threadID string
+	tags     []string
+	text     string
 }
 
 func (e repEvent) threadID() string {
 	switch {
+	case e.reply != nil:
+		return e.reply.threadID
 	case e.state != nil:
 		return e.state.ThreadID
 	case e.turn != nil:
@@ -95,6 +108,16 @@ func (s *Service) TurnEnded(ev threads.TurnEvent) {
 		s.proactiveTurnEnded(ev)
 	case strings.HasPrefix(ev.Tag, roomTagPrefix):
 		s.roomTurnEnded(ev)
+	}
+}
+
+// InterimReply 实现 threads.ReplyObserver：回报登记的投递得到了回复，但 run 接着做新消息，不会为它单独给终态。
+func (s *Service) InterimReply(threadID string, tags []string, text string) {
+	for _, t := range tags {
+		if strings.HasPrefix(t, reportTagPrefix) {
+			s.push(repEvent{reply: &interimReply{threadID: threadID, tags: tags, text: text}})
+			return
+		}
 	}
 }
 
@@ -217,6 +240,9 @@ type reportBody struct {
 	// LinkedItems 是链接了这条线程的事项编号（M49）：Bot 不用回头翻就知道这份回报属于哪件事。放在 JSON 里而不是另起
 	// 一行：Web 的回报解析要求首行之后就是包裹。
 	LinkedItems []int64 `json:"linkedItems,omitempty"`
+	// Continue 在 Reply 没给全时写明从哪里续读；Notice 是 Oryn 的说明（线程已接着做新消息、期间丢弃了几条回报）。
+	Continue string `json:"continue,omitempty"`
+	Notice   string `json:"notice,omitempty"`
 }
 
 // 回报的 outcome 取值（TurnEvent.Status 之外）。
@@ -226,6 +252,9 @@ const outcomeNeedsInput = "needs_input"
 func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	id := ev.threadID()
 	r, err := s.st.Q.GetThreadReport(ctx, id)
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		s.earlierReplies(ctx, r, ev)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		s.mu.Lock()
 		delete(s.recheck, id)
@@ -236,8 +265,8 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 		slog.Warn("coord: 读取回报登记失败", "thread", id, "err", err)
 		return
 	}
-	if r.NextAt != nil || r.SentAt != nil {
-		return // 终态回报已投出等应答，或在退避中：由应答与 retryReports 处理（M40）
+	if ev.reply != nil || r.NextAt != nil || r.SentAt != nil {
+		return // 中途回复已由 earlierReplies 处理；终态回报已投出等应答，或在退避中：由应答与 retryReports 处理（M40）
 	}
 	s.mu.Lock()
 	a, has := s.armed[id]
@@ -286,6 +315,81 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	}
 }
 
+// supersede 记下被新消息顶替的登记 prev。它的回复还没写完时，写完照样送达 prev 的回报对象（earlierReplies）；终态回报
+// 已在退避中的，这一顶替就再也送不出去，计入丢弃数（已投出、等应答的由 reportAcked 处理）。调用方持 repMu。
+func (s *Service) supersede(ctx context.Context, prev db.ThreadReport) {
+	switch {
+	case prev.NextAt != nil:
+		s.reportDropped(ctx, prev.ReportTo, 1)
+	case prev.SentAt == nil:
+		s.mu.Lock()
+		s.superseded[prev.Gen] = prev.ReportTo
+		s.mu.Unlock()
+	}
+}
+
+// earlierReplies 送达不会由当前登记 r（可能没有，此时为零值）的终态带出的回复：
+//   - agent 写完回复就读入了新消息（ev.reply）；
+//   - 被顶替的登记自己的终态到了（ev.turn），正文回答的是它，而不同时回答当前登记那次投递。
+//
+// 每份正文对同一个回报对象只送一次。不消费当前登记，之后的终态照常回报。归属不明（Answers 里没有这次投递）时不送：
+// 正文多半就是当前登记的终态要带的那一份。调用方持 repMu。
+func (s *Service) earlierReplies(ctx context.Context, r db.ThreadReport, ev repEvent) {
+	var tags []string
+	body := reportBody{Outcome: threads.TurnCompleted}
+	switch {
+	case ev.reply != nil:
+		tags, body.Reply = ev.reply.tags, ev.reply.text
+	case ev.turn != nil:
+		tags = ev.turn.Answers
+		body.Outcome, body.Error, body.Reply = ev.turn.Status, ev.turn.Error, ev.turn.Text
+	default:
+		return
+	}
+	// 回报对象 → 用哪个代号写进首行
+	to := map[string]string{}
+	covered := ""
+	s.mu.Lock()
+	for _, tag := range tags {
+		if target, ok := s.superseded[tag]; ok {
+			delete(s.superseded, tag)
+			to[target] = tag
+		} else if r.Gen != "" && tag == r.Gen {
+			if ev.reply != nil {
+				to[r.ReportTo] = tag
+			} else {
+				covered = r.ReportTo // 当前登记的终态带的就是这份正文
+			}
+		}
+	}
+	if ev.turn != nil {
+		delete(s.superseded, ev.turn.Tag)
+	}
+	s.mu.Unlock()
+	body.Notice = "The thread has already gone on to a newer message; this is its reply to the earlier one."
+	for target, gen := range to {
+		if target != covered {
+			s.deliverReport(ctx, db.ThreadReport{ThreadID: ev.threadID(), ReportTo: target, Gen: gen}, threads.StateWorking, body, false, false)
+		}
+	}
+}
+
+// reportDropped 给回报对象的丢弃数加 n；下一条送达的回报里注明（takeDropped）。
+func (s *Service) reportDropped(ctx context.Context, reportTo string, n int64) {
+	if err := s.st.Q.AddReportDrops(context.WithoutCancel(ctx), db.AddReportDropsParams{ReportTo: reportTo, N: n}); err != nil {
+		slog.Warn("coord: 记录丢弃的回报数失败", "reportTo", reportTo, "err", err)
+	}
+}
+
+// takeDropped 取走回报对象的丢弃数，交给正要投出的回报；那条回报没送达时由调用方加回去。
+func (s *Service) takeDropped(ctx context.Context, reportTo string) int64 {
+	n, err := s.st.Q.TakeReportDrops(context.WithoutCancel(ctx), reportTo)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn("coord: 读取丢弃的回报数失败", "reportTo", reportTo, "err", err)
+	}
+	return n
+}
+
 // recovered 从转录推断非 tagged 登记那次投递的终态（补充契约 C1.6）。
 func (s *Service) recovered(ctx context.Context, r db.ThreadReport) (threads.TurnEvent, bool) {
 	out, ok, err := s.th.RecoveredOutcome(ctx, r.ThreadID, reportAnchor, r.RequestedAt)
@@ -321,8 +425,8 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 }
 
 // deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
-// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
-// 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
+// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、目标线程已不存在时按代号消费登记后
+// 丢弃；超过回报限速时丢弃这一条（终态的同时消费登记）。限速与投递失败丢掉的计数，在下一条送达的回报里注明。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
 // （回报对象是 Space 协调者时）并截断，调用方传原文。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
 	drop := func(why string) {
@@ -335,7 +439,10 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		return
 	}
 	if !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
-		drop("report rate limit")
+		s.reportDropped(ctx, r.ReportTo, 1)
+		if final {
+			drop("report rate limit")
+		}
 		return
 	}
 	t, err := s.st.Q.GetThread(ctx, r.ThreadID)
@@ -360,29 +467,82 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		body.Title = t.Title
 		body = body.redacted(red)
 	}
+	if utf8.RuneCountInString(body.Reply) > maxReportRunes {
+		body.Continue = s.continueReply(ctx, t, body.Reply, red)
+	}
 	body.Reply, body.Question = truncRunes(body.Reply, maxReportRunes), truncRunes(body.Question, maxReportRunes)
 	body.LinkedItems = s.linkedItems(ctx, t.ID)
+	dropped := s.takeDropped(ctx, r.ReportTo)
+	if dropped > 0 {
+		body.Notice = strings.TrimSpace(fmt.Sprintf("%s 期间丢弃了 %d 条回报（超过限速或投递失败）；用 list_threads 核对各线程的状态。", body.Notice, dropped))
+	}
 	text := reportText(t.ID, r.Gen, state, body)
-	var ack func(error)
+	// ack 在线程锁下调用：库操作放到别的 goroutine。不是终态的回报不重投，没送达就计入丢弃数
+	ack := func(err error) {
+		if err != nil {
+			go s.reportDropped(ctx, r.ReportTo, dropped+1)
+		}
+	}
 	if final {
 		now := s.nowMs()
 		if err := s.st.Q.MarkThreadReportSent(ctx, db.MarkThreadReportSentParams{SentAt: &now, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
 			slog.Warn("coord: 记录回报投出时间失败", "thread", t.ID, "err", err)
 		}
-		// ack 在线程锁下调用：库操作放到别的 goroutine
-		ack = func(err error) { go s.reportAcked(context.WithoutCancel(ctx), r, err) }
+		ack = func(err error) {
+			go func() {
+				if err != nil && dropped > 0 {
+					s.reportDropped(ctx, r.ReportTo, dropped)
+				}
+				s.reportAcked(context.WithoutCancel(ctx), r, err)
+			}()
+		}
 	}
 	// 回报以 steer 送达：回报对象正在工作时插进当前回合，不排到它整个回合之后
 	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text, Steer: true}, ack); err != nil {
 		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
 		if final {
+			if dropped > 0 {
+				s.reportDropped(ctx, r.ReportTo, dropped)
+			}
 			s.deferReport(ctx, r, err)
+		} else {
+			s.reportDropped(ctx, r.ReportTo, dropped+1)
 		}
 		return
 	}
 	if s.sentReport != nil {
 		s.sentReport(r.ReportTo, text)
 	}
+}
+
+// continueReply 写明回报里没给全的回复从哪里续读。reply 是（脱敏后、可能已截到 MaxTurnTextRunes 的）正文，偏移与
+// read_thread 一致。对应条目还没入库时给不出 seq，改说怎样找到它。
+func (s *Service) continueReply(ctx context.Context, t db.Thread, reply string, red *redact.Redactor) string {
+	head := truncRunes(reply, maxReportRunes)
+	var out string
+	branch, err := s.th.MessageBranch(ctx, t.ID)
+	if err == nil {
+		looked := 0
+		err = branch.Backward(ctx, func(e transcript.Entry) bool {
+			m, ok := transcript.ParseMessage(e)
+			if !ok || m.Role != "assistant" || strings.TrimSpace(m.Text) == "" {
+				return true
+			}
+			if text := red.Text(m.Text); strings.HasPrefix(text, head) {
+				out = fmt.Sprintf("read_thread threadId=%s seq=%d offset=%d，还剩 %d 字", t.ID, e.Seq, maxReportRunes, utf8.RuneCountInString(text)-maxReportRunes)
+				return false
+			}
+			looked++
+			return looked < maxReadTail
+		})
+	}
+	if err != nil {
+		slog.Warn("coord: 查找回报正文的条目失败", "thread", t.ID, "err", err)
+	}
+	if out == "" {
+		out = fmt.Sprintf("回复超过 %d 字；先用 read_thread threadId=%s 找到它的 seq，再带 offset=%d 续读", maxReportRunes, t.ID, maxReportRunes)
+	}
+	return out
 }
 
 // autoDeliverFn 是回报与恢复提示的投递入口（测试可替换以模拟投递失败与应答）。
@@ -417,6 +577,7 @@ const (
 func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause error) {
 	if r.Attempts+1 >= reportMaxAttempts {
 		slog.Info("coord: 丢弃线程回报", "thread", r.ThreadID, "reportTo", r.ReportTo, "why", "delivery failed", "err", cause)
+		s.reportDropped(ctx, r.ReportTo, 1)
 		s.consume(ctx, r.ThreadID, r.Gen)
 		return
 	}
@@ -425,8 +586,12 @@ func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause erro
 		wait = min(reportBackoffMax, reportBackoffBase<<r.Attempts)
 	}
 	next := s.cfg.Now().Add(wait).UnixMilli()
-	if err := s.st.Q.DeferThreadReport(context.WithoutCancel(ctx), db.DeferThreadReportParams{NextAt: &next, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
+	n, err := s.st.Q.DeferThreadReport(context.WithoutCancel(ctx), db.DeferThreadReportParams{NextAt: &next, ThreadID: r.ThreadID, Gen: r.Gen})
+	switch {
+	case err != nil:
 		slog.Warn("coord: 记录回报重投时间失败", "thread", r.ThreadID, "err", err)
+	case n == 0:
+		s.reportDropped(ctx, r.ReportTo, 1) // 等应答期间登记被新消息顶替：没有可重投的了
 	}
 }
 
