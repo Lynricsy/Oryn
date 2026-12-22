@@ -64,6 +64,13 @@ func New(st *store.Store) *Service {
 	return &Service{st: st, shortScan: shortScanBudget, candidates: scopeCandidates, timeout: queryTimeout}
 }
 
+// WithShortScan 返回全短词查询一页最多检查 n 条候选的搜索服务；默认值见 shortScanBudget。
+func (s *Service) WithShortScan(n int) *Service {
+	c := *s
+	c.shortScan = n
+	return &c
+}
+
 // query 是解析后的查询：long 拼成 FTS5 表达式，short 走子串过滤，terms 是全部词（已折叠，用于高亮）。
 type query struct {
 	long  []string

@@ -278,7 +278,7 @@ func (s *Service) toolSearchHistory(ctx context.Context, c toolCtx) (any, error)
 	if limit <= 0 {
 		limit = 10
 	}
-	res, err := search.New(s.st).Search(ctx, search.Params{
+	res, err := s.search.Search(ctx, search.Params{
 		Q: a.Query, Limit: limit, Cursor: a.Cursor, Kinds: kinds, ProjectID: a.ProjectID, Before: a.Before,
 	})
 	if errors.Is(err, search.ErrInvalid) {

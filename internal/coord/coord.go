@@ -32,6 +32,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/search"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -124,13 +125,15 @@ func errf(code, format string, args ...any) *Error {
 
 // Service 是协调服务。
 type Service struct {
-	cfg   Config
-	st    *store.Store
-	th    *threads.Service
-	orbs  *orbs.Service
-	host  HostChecker
-	sched Scheduler
-	lim   *limiter
+	cfg Config
+	st  *store.Store
+	// search 是对话全文搜索（search_history）
+	search *search.Service
+	th     *threads.Service
+	orbs   *orbs.Service
+	host   HostChecker
+	sched  Scheduler
+	lim    *limiter
 	// lib / libHost 是全局助手文件库（M13，SetLibrary 设置）；nil 时文件工具与 orb 内 library.put 不可用。
 	lib     *library.Service
 	libHost LibraryHost
@@ -285,7 +288,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		}
 	}
 	s := &Service{
-		cfg: cfg, st: st, th: th, orbs: o, host: host, sched: sched,
+		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
 		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),

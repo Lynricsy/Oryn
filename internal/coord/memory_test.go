@@ -269,14 +269,17 @@ func TestSearchHistoryTool(t *testing.T) {
 	assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
 }
 
-// TestSearchHistoryCursor（审查 ST1-03）：较早的消息含短词「部署」，其后 5000 条都不含。全短词查询一页只检查 5000 条候选，
-// 首次调用没有命中，但带回 nextCursor；带上 cursor 续查后找到那条消息。
+// TestSearchHistoryCursor（审查 ST1-03）：较早的消息含短词「部署」，其后一整页候选都不含。全短词查询一页只检查有限的候选，
+// 首次调用没有命中，但带回 nextCursor；带上 cursor 续查后找到那条消息。每页候选数改小：按默认的 5000 条写数据，
+// `-race` 下纯 Go 的 SQLite 慢约 70 倍，单次查询会碰到 2 秒期限，与要测的续接无关。
 func TestSearchHistoryCursor(t *testing.T) {
 	e := newEnv(t, true)
 	conv := e.assistant()
 	e.c.SetOwnerMemory(&fakeOwnerMemory{on: true}, nil)
+	const scan = 20
+	e.c.search = e.c.search.WithShortScan(scan)
 	w := e.work("w")
-	e.addMsgs(w.ID, 5001, func(i int) string {
+	e.addMsgs(w.ID, scan+1, func(i int) string {
 		if i == 0 {
 			return "上线前的部署清单"
 		}

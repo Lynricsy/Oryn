@@ -462,7 +462,6 @@ func TestGateSealedExecErrorKeepsLocalCodeOnly(t *testing.T) {
 					_, err := se.vault.Put(se.ctx, "SMTP_PASS", secrets.ModeEnv, rotatedVault, nil)
 					return err
 				}
-				var rotateErr error
 				ups := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					var req struct {
 						ID     json.RawMessage `json:"id"`
@@ -474,7 +473,8 @@ func TestGateSealedExecErrorKeepsLocalCodeOnly(t *testing.T) {
 						reply(w, req.ID, `"result":{"protocolVersion":"2025-06-18"}`)
 					case "tools/call":
 						if when == "执行途中轮换" {
-							rotateErr = rotate()
+							// 在处理请求的 goroutine 里断言：连接中断时这里与用例之间没有先后同步，不能把错误写进共享变量再读
+							assert.NoError(t, rotate())
 						}
 						f.fail(w, req.ID)
 					default:
@@ -501,7 +501,6 @@ func TestGateSealedExecErrorKeepsLocalCodeOnly(t *testing.T) {
 				se.choose(se.conv, r.ReviewID, gateOptApprove)
 				assert.Equal(t, string(secretRequest(secretArgs())), recv(t, se.ran), "仍用批准时的原参数")
 				said := recv(t, se.results)
-				require.NoError(t, rotateErr)
 				require.Contains(t, raw, f.raw)
 				rv := se.review(r.ReviewID)
 				assert.Equal(t, "failed", rv.Outcome)
