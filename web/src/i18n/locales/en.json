@@ -1398,6 +1398,7 @@
 		"askTitle": "The agent has a question",
 		"askSteps": {
 			"label": "Step-by-step answers",
+			"title": "{{title}} ({{n}} questions)",
 			"progress": "Answer progress",
 			"position": "Question {{i}} of {{n}}",
 			"review": "Review",
